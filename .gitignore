@@ -1,0 +1,3 @@
+.check_tmp.mjs
+*.log
+.DS_Store
