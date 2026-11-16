@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+find src -name '*.js' -print0 | xargs -0 -n1 node --check
+find scripts tests -name '*.mjs' -print0 | xargs -0 -n1 node --check
+
+test -f vendor/three/build/three.module.js
+grep -q 'href="styles/main.css"' index.html
+grep -q 'src/main.js' index.html
+
+if grep -rniE --exclude=check.sh "todo|fixme|placeholder" index.html styles src scripts; then
+  echo "ERREUR: marqueur TODO/FIXME détecté" >&2
+  exit 1
+fi
+
+curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js | head -n 1
+curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/UnrealBloomPass.js | head -n 1
