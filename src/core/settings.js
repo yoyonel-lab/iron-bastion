@@ -1,3 +1,5 @@
+import { isCoarsePointer } from './device.js';
+
 export const STORAGE_KEY = 'iron_bastion_v5_settings';
 
 export const PRESETS = {
@@ -53,6 +55,19 @@ export const PRESETS = {
     ibl: 0.45,
     fpsFloor: 0,
   },
+  MOBILE: {
+    resScale: 85,
+    dprCap: '1.0',
+    msaa: 0,
+    pomMode: 0,
+    bloomStr: 0.16,
+    bloomDiv: 4,
+    exposure: 1.0,
+    grain: 0.02,
+    ca: 0.0006,
+    ibl: 0.45,
+    fpsFloor: 60,
+  },
 };
 
 export const defaultSettings = {
@@ -62,13 +77,19 @@ export const defaultSettings = {
   volSfx: 0.85,
   volBgm: 0.65,
   volComms: 0.9,
+  touchScale: 1.0,
+  touchOpacity: 0.75,
+  touchLeftHanded: false,
+  haptics: true,
+  autoFire: true,
 };
 
-export function loadSettings() {
+export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) settings = { ...defaultSettings, ...JSON.parse(saved) };
+    else if (isCoarsePointer(win)) settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
   } catch (_) {}
   return settings;
 }

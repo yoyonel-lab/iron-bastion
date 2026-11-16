@@ -19,15 +19,23 @@ import { bindInputHandlers } from './gameplay/input.js';
 import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
+import { createMobileShell } from './ui/mobileShell.js';
+import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
+import { createHaptics } from './input/haptics.js';
+import { createTouchControls } from './input/touchControls.js';
+import { createGamepadController } from './input/gamepad.js';
 
 const settings = loadSettings();
 const sound = new SoundEngine(settings);
 const comms = createComms(sound);
+const haptics = createHaptics(settings);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.info.autoReset = false;
 renderer.setPixelRatio(1);
-renderer.setSize(window.innerWidth, window.innerHeight);
+// updateStyle = false: three.js must never pin the canvas to a stale pixel size (breaks rotation / resize).
+renderer.setSize(window.innerWidth, window.innerHeight, false);
+fitCanvasToViewport(renderer.domElement);
 renderer.toneMapping = THREE.AgXToneMapping;
 renderer.toneMappingExposure = settings.exposure;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -53,6 +61,7 @@ const materials = createMaterialLibrary(textures, reliefSharedScale);
 const { skyUniforms, oceanUniforms } = createEnvironment(scene, renderer, textures, settings);
 
 let uiPanelRef = { isProfilerOpen: () => false };
+let touchRef = { applySettings: () => {} };
 const postfx = createPostFX({
   renderer,
   scene,
@@ -60,7 +69,16 @@ const postfx = createPostFX({
   settings,
   isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
 });
-uiPanelRef = initSettingsAndProfiler({ settings, renderer, scene, reliefSharedScale, sound, postfx });
+uiPanelRef = initSettingsAndProfiler({
+  settings,
+  renderer,
+  scene,
+  reliefSharedScale,
+  sound,
+  postfx,
+  onSettingsApplied: () => touchRef.applySettings(),
+});
+bindViewportEvents({ onResize: postfx.resizeRenderer });
 
 const arwing = createArwingRig(textures);
 scene.add(arwing.shipRoot);
@@ -92,6 +110,7 @@ const sim = createSimulation({
   orbitControls,
   sound,
   comms,
+  haptics,
 });
 
 const hud = createHudController({
@@ -119,6 +138,14 @@ const photo = createPhotoController({
   onResumeFlush: () => loopRef.flushResumeClock(),
 });
 
+const touch = createTouchControls({ state, kin, keys, sound, sim, photo, settings, haptics });
+touchRef = touch;
+const gamepad = createGamepadController({ state, kin, keys, sound, sim, photo, haptics });
+const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
+mobileShell.suppressGestures();
+mobileShell.bindTriggers(['btn-play', 'btn-start-boss', 'btn-replay']);
+mobileShell.bindFullscreenButton('btn-fullscreen');
+
 loopRef = createGameLoop({
   state,
   kin,
@@ -134,6 +161,7 @@ loopRef = createGameLoop({
   postfx,
   sim,
   hud,
+  pollInputs: gamepad.poll,
 });
 
 bindInputHandlers({
@@ -146,6 +174,7 @@ bindInputHandlers({
   photo,
   ui: uiPanelRef,
   postfx,
+  haptics,
 });
 
 window.__IRON_BASTION__ = {
@@ -160,6 +189,9 @@ window.__IRON_BASTION__ = {
   orbitControls,
   settings,
   sound,
+  touch,
+  gamepad,
+  haptics,
   togglePhotoMode: photo.togglePhotoMode,
   toggleProfiler: uiPanelRef.toggleProfiler,
   toggleSettings: uiPanelRef.toggleSettings,

@@ -1,7 +1,15 @@
 import { PRESETS, saveSettings, blurActiveControl } from '../core/settings.js';
 
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
-export function initSettingsAndProfiler({ settings, renderer, scene, reliefSharedScale, sound, postfx }) {
+export function initSettingsAndProfiler({
+  settings,
+  renderer,
+  scene,
+  reliefSharedScale,
+  sound,
+  postfx,
+  onSettingsApplied = () => {},
+}) {
   let profilerOpen = false;
   let settingsOpen = false;
 
@@ -49,6 +57,17 @@ export function initSettingsAndProfiler({ settings, renderer, scene, reliefShare
     document.getElementById('set-vol-comms').value = settings.volComms;
     document.getElementById('val-vol-comms').textContent = `${Math.round(settings.volComms * 100)}%`;
 
+    document.getElementById('set-touch-scale').value = settings.touchScale;
+    document.getElementById('val-touch-scale').textContent = `${Math.round(settings.touchScale * 100)}%`;
+    document.getElementById('set-touch-opacity').value = settings.touchOpacity;
+    document.getElementById('val-touch-opacity').textContent = `${Math.round(settings.touchOpacity * 100)}%`;
+    document.getElementById('set-touch-hand').value = String(settings.touchLeftHanded);
+    document.getElementById('val-touch-hand').textContent = settings.touchLeftHanded ? 'Left' : 'Right';
+    document.getElementById('set-haptics').value = String(settings.haptics);
+    document.getElementById('val-haptics').textContent = settings.haptics ? 'On' : 'Off';
+    document.getElementById('set-autofire').value = String(settings.autoFire);
+    document.getElementById('val-autofire').textContent = settings.autoFire ? 'On' : 'Off';
+
     document.querySelectorAll('.preset-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.preset === settings.preset);
     });
@@ -70,6 +89,7 @@ export function initSettingsAndProfiler({ settings, renderer, scene, reliefShare
     else postfx.resizeRenderer();
     syncSettingsUI();
     saveSettings(settings);
+    onSettingsApplied();
   }
 
   document.getElementById('btn-profiler').addEventListener('click', () => {
@@ -100,10 +120,10 @@ export function initSettingsAndProfiler({ settings, renderer, scene, reliefShare
     });
   });
 
-  const bindSlider = (id, key, rebuild = false) => {
+  const bindSlider = (id, key, rebuild = false, markCustom = true) => {
     document.getElementById(id).addEventListener('input', (e) => {
       settings[key] = parseFloat(e.target.value);
-      settings.preset = 'CUSTOM';
+      if (markCustom) settings.preset = 'CUSTOM';
       applySettingsToEngine(rebuild);
     });
   };
@@ -112,6 +132,14 @@ export function initSettingsAndProfiler({ settings, renderer, scene, reliefShare
       settings[key] = isInt ? parseInt(e.target.value, 10) : e.target.value;
       settings.preset = 'CUSTOM';
       applySettingsToEngine(rebuild);
+      blurActiveControl();
+    });
+  };
+
+  const bindToggle = (id, key) => {
+    document.getElementById(id).addEventListener('change', (e) => {
+      settings[key] = e.target.value === 'true';
+      applySettingsToEngine(false);
       blurActiveControl();
     });
   };
@@ -131,6 +159,11 @@ export function initSettingsAndProfiler({ settings, renderer, scene, reliefShare
   bindSlider('set-vol-sfx', 'volSfx', false);
   bindSlider('set-vol-bgm', 'volBgm', false);
   bindSlider('set-vol-comms', 'volComms', false);
+  bindSlider('set-touch-scale', 'touchScale', false, false);
+  bindSlider('set-touch-opacity', 'touchOpacity', false, false);
+  bindToggle('set-touch-hand', 'touchLeftHanded');
+  bindToggle('set-haptics', 'haptics');
+  bindToggle('set-autofire', 'autoFire');
 
   syncSettingsUI();
 

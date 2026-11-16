@@ -2,7 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#09121e" />
     <title>IRON BASTION // Star Fox Rail-Shooter</title>
     <link rel="stylesheet" href="styles/main.css" />
   </head>
@@ -37,7 +44,9 @@
         <span class="tel-sep">|</span>
         <span id="photo-subject">1. ARWING MK-IV</span>
         <span class="tel-sep">|</span>
-        <span class="photo-keys">[TAB] TARGET &middot; [R] RESET &middot; [H] HIDE UI &middot; [P] RESUME</span>
+        <span class="photo-keys keyboard-only"
+          >[TAB] TARGET &middot; [R] RESET &middot; [H] HIDE UI &middot; [P] RESUME</span
+        >
       </div>
 
       <div class="hud-top-right">
@@ -51,6 +60,9 @@
             <span class="tel-sep">|</span>
             <span id="tel-sim">SIM 60Hz</span>
           </div>
+          <button id="btn-fullscreen" class="icon-btn touch-inline" tabindex="-1" title="Fullscreen">
+            &#9974;
+          </button>
           <button id="btn-settings" class="icon-btn" tabindex="-1" title="Settings (F3)">&#9881;</button>
           <button id="btn-profiler" class="icon-btn" tabindex="-1" title="Hardware Profiler (F2)">
             &#128202;
@@ -87,6 +99,34 @@
       </div>
     </div>
 
+    <!-- Touch controls: shown only in body.touch-mode while the HUD is visible (sibling of #hud) -->
+    <div id="touch-controls" aria-hidden="true">
+      <div id="touch-steer-zone" class="touch-zone flight-ui">
+        <div id="touch-stick-base"><div id="touch-stick-knob"></div></div>
+      </div>
+      <div id="touch-action-zone" class="touch-zone flight-ui"></div>
+      <button id="touch-btn-fire" class="touch-btn flight-ui" tabindex="-1">FIRE</button>
+      <button id="touch-btn-boost" class="touch-btn flight-ui" tabindex="-1">BOOST</button>
+      <button id="touch-btn-brake" class="touch-btn flight-ui" tabindex="-1">BRAKE</button>
+      <button id="touch-btn-roll" class="touch-btn flight-ui" tabindex="-1">ROLL</button>
+      <button id="touch-btn-bomb" class="touch-btn flight-ui" tabindex="-1">BOMB</button>
+      <button id="touch-btn-photo" class="touch-btn flight-ui" tabindex="-1">PHOTO</button>
+      <div id="touch-photo-bar" class="glass-panel">
+        <button id="touch-photo-next" class="touch-pill" tabindex="-1">TARGET</button>
+        <button id="touch-photo-reset" class="touch-pill" tabindex="-1">RESET</button>
+        <button id="touch-photo-hide" class="touch-pill" tabindex="-1">HIDE UI</button>
+        <button id="touch-photo-resume" class="touch-pill primary-pill" tabindex="-1">RESUME</button>
+      </div>
+    </div>
+
+    <div id="rotate-overlay">
+      <div class="rotate-card glass-panel">
+        <div class="rotate-icon">&#10227;</div>
+        <div class="rotate-title">ROTATE YOUR DEVICE</div>
+        <div class="rotate-sub">Landscape orientation required for flight controls</div>
+      </div>
+    </div>
+
     <div id="start-screen" class="overlay active">
       <div class="card glass-panel">
         <div class="eyebrow">CORNERIA DEFENSE FORCE // OPERATION IRON BASTION</div>
@@ -95,7 +135,7 @@
           Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept Venomian X-Foil squadrons, and
           shatter the dreadnought carrier <strong>Iron Bastion</strong>.
         </p>
-        <div class="controls-grid">
+        <div class="controls-grid keyboard-only">
           <div class="ctrl-item"><span>Flight Steer</span><span class="kbd">WASD / ZQSD / ARROWS</span></div>
           <div class="ctrl-item"><span>Mouse Aim / BGM</span><span class="kbd">M / N</span></div>
           <div class="ctrl-item"><span>Auto-Fire / Homing</span><span class="kbd">LMB,J / K,Hold RMB</span></div>
@@ -104,6 +144,22 @@
           <div class="ctrl-item"><span>Nova Bomb</span><span class="kbd">B / Tap RMB</span></div>
           <div class="ctrl-item"><span>Photo Orbit Mode</span><span class="kbd">P (TAB / H / R)</span></div>
           <div class="ctrl-item"><span>Profiler / Settings</span><span class="kbd">F2 / F3</span></div>
+          <div class="ctrl-item">
+            <span>Gamepad</span><span class="kbd">Stick &middot; A B X &middot; LB RB LT RT &middot; Start</span>
+          </div>
+        </div>
+        <div class="controls-grid touch-only">
+          <div class="ctrl-item">
+            <span>Flight Steer</span><span class="kbd">Drag left thumb (floating stick)</span>
+          </div>
+          <div class="ctrl-item"><span>Fire</span><span class="kbd">Auto &middot; hold FIRE = lock-on</span></div>
+          <div class="ctrl-item">
+            <span>Barrel Roll</span><span class="kbd">Swipe &#9664; &#9654; / ROLL</span>
+          </div>
+          <div class="ctrl-item"><span>Boost / Air Brake</span><span class="kbd">Hold BOOST / BRAKE</span></div>
+          <div class="ctrl-item"><span>Nova Bomb</span><span class="kbd">BOMB</span></div>
+          <div class="ctrl-item"><span>Photo Orbit Mode</span><span class="kbd">PHOTO (drag = orbit)</span></div>
+          <div class="ctrl-item"><span>Gamepad</span><span class="kbd">Bluetooth pad supported</span></div>
         </div>
         <div class="btn-row">
           <button id="btn-play" class="primary">Launch Mission</button>
@@ -143,6 +199,7 @@
         <button class="preset-btn active" data-preset="HIGH" tabindex="-1">HIGH</button>
         <button class="preset-btn" data-preset="BALANCED" tabindex="-1">BALANCED</button>
         <button class="preset-btn" data-preset="PERFORMANCE" tabindex="-1">PERF</button>
+        <button class="preset-btn" data-preset="MOBILE" tabindex="-1">MOBILE</button>
       </div>
       <div class="set-sec">Display &amp; Pipeline</div>
       <div class="set-row">
@@ -226,6 +283,36 @@
       <div class="set-row">
         <div class="set-lbl"><span>Squadron Comms</span><span id="val-vol-comms">90%</span></div>
         <input id="set-vol-comms" type="range" min="0" max="1" step="0.02" value="0.90" tabindex="-1" />
+      </div>
+      <div class="set-sec">Touch &amp; Haptics</div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Control Size</span><span id="val-touch-scale">100%</span></div>
+        <input id="set-touch-scale" type="range" min="0.7" max="1.4" step="0.05" value="1" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Control Opacity</span><span id="val-touch-opacity">75%</span></div>
+        <input id="set-touch-opacity" type="range" min="0.3" max="1" step="0.05" value="0.75" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Handedness (stick side)</span><span id="val-touch-hand">Right</span></div>
+        <select id="set-touch-hand" tabindex="-1">
+          <option value="false" selected>Right-handed (stick left)</option>
+          <option value="true">Left-handed (stick right)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Auto-Fire (touch)</span><span id="val-autofire">On</span></div>
+        <select id="set-autofire" tabindex="-1">
+          <option value="true" selected>On (hold FIRE = lock-on)</option>
+          <option value="false">Off (hold FIRE = shoot)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Haptic Feedback</span><span id="val-haptics">On</span></div>
+        <select id="set-haptics" tabindex="-1">
+          <option value="true" selected>On (Android / Vibration API)</option>
+          <option value="false">Off</option>
+        </select>
       </div>
     </div>
 

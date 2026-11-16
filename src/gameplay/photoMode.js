@@ -86,6 +86,7 @@ export function createPhotoController({
   function togglePhotoMode() {
     if (!state.started || state.ended) return;
     state.simPaused = !state.simPaused;
+    document.body.classList.toggle('photo-mode', state.simPaused);
     const banner = document.getElementById('photo-banner');
     const hud = document.getElementById('hud');
     const telBadge = document.getElementById('telemetry-badge');
