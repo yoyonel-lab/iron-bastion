@@ -1,4 +1,4 @@
-export function createDomMock() {
+export function createDomMock({ coarse = false, search = '' } = {}) {
   const nodes = new Map();
   const winListeners = new Map();
 
@@ -12,7 +12,18 @@ export function createDomMock() {
       width: 64,
       height: 64,
       dataset: {},
-      style: { opacity: '0', width: '0%', background: '', left: '0px', top: '0px' },
+      style: {
+        opacity: '0',
+        width: '0%',
+        background: '',
+        left: '0px',
+        top: '0px',
+        setProperty(k, v) {
+          this[k] = v;
+        },
+      },
+      setPointerCapture() {},
+      getBoundingClientRect: () => ({ left: 0, top: 64, width: 640, height: 300 }),
       classList: {
         add: (c) => classes.add(c),
         remove: (c) => classes.delete(c),
@@ -63,22 +74,36 @@ export function createDomMock() {
   });
 
   const body = makeEl('body');
+  const docListeners = new Map();
   globalThis.document = {
     body,
     activeElement: body,
+    documentElement: makeEl('html'),
+    visibilityState: 'visible',
+    fullscreenElement: null,
     getElementById: (id) => {
       if (!nodes.has(id)) nodes.set(id, makeEl());
       return nodes.get(id);
     },
     querySelectorAll: (sel) => (sel === '.preset-btn' ? presetBtns : []),
     createElement: (tag) => makeEl(tag),
+    addEventListener: (ev, fn) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, []);
+      docListeners.get(ev).push(fn);
+    },
+    dispatchEvent: (ev) => {
+      const list = docListeners.get(ev.type) || [];
+      for (const fn of list) fn(ev);
+    },
   };
 
   globalThis.window = {
     innerWidth: 1280,
     innerHeight: 720,
     devicePixelRatio: 1,
-    location: { hash: '' },
+    location: { hash: '', search },
+    document: globalThis.document,
+    matchMedia: (q) => ({ matches: coarse && q.includes('coarse') }),
     addEventListener: (ev, fn) => {
       if (!winListeners.has(ev)) winListeners.set(ev, []);
       winListeners.get(ev).push(fn);

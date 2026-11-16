@@ -33,3 +33,37 @@ test('blurActiveControl blurs non-body activeElement safely', () => {
   blurActiveControl();
   assert.equal(blurred, true);
 });
+
+test('loadSettings picks the MOBILE preset on first launch with a coarse pointer', () => {
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  const coarse = { matchMedia: () => ({ matches: true }) };
+  const fine = { matchMedia: () => ({ matches: false }) };
+
+  const mobile = loadSettings(coarse);
+  assert.equal(mobile.preset, 'MOBILE');
+  assert.equal(mobile.dprCap, '1.0');
+  assert.equal(mobile.pomMode, 0);
+  assert.equal(mobile.fpsFloor, 60);
+  assert.equal(mobile.autoFire, true);
+  assert.equal(mobile.haptics, true);
+
+  assert.equal(loadSettings(fine).preset, 'HIGH');
+
+  saveSettings({ ...defaultSettings, preset: 'ULTRA', touchLeftHanded: true });
+  const saved = loadSettings(coarse);
+  assert.equal(saved.preset, 'ULTRA');
+  assert.equal(saved.touchLeftHanded, true);
+});
+
+test('default settings expose touch layout, haptics and auto-fire defaults', () => {
+  assert.equal(defaultSettings.touchScale, 1.0);
+  assert.equal(defaultSettings.touchOpacity, 0.75);
+  assert.equal(defaultSettings.touchLeftHanded, false);
+  assert.equal(defaultSettings.haptics, true);
+  assert.equal(defaultSettings.autoFire, true);
+  assert.ok(PRESETS.MOBILE);
+});

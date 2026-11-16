@@ -85,7 +85,18 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     resizeRenderer() {},
   };
 
-  const panel = initSettingsAndProfiler({ settings, renderer, scene, reliefSharedScale, sound, postfx });
+  let applied = 0;
+  const panel = initSettingsAndProfiler({
+    settings,
+    renderer,
+    scene,
+    reliefSharedScale,
+    sound,
+    postfx,
+    onSettingsApplied: () => {
+      applied++;
+    },
+  });
   panel.toggleProfiler(true);
   panel.toggleSettings(true);
   document.getElementById('btn-profiler').dispatchEvent({ type: 'click' });
@@ -99,6 +110,23 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   document.getElementById('set-msaa').dispatchEvent({ type: 'change', target: { value: '2' } });
   assert.equal(settings.resScale, 85);
   assert.equal(settings.msaa, 2);
+
+  const presetBefore = settings.preset;
+  document.getElementById('set-touch-scale').dispatchEvent({ type: 'input', target: { value: '1.2' } });
+  document.getElementById('set-touch-opacity').dispatchEvent({ type: 'input', target: { value: '0.5' } });
+  document.getElementById('set-touch-hand').dispatchEvent({ type: 'change', target: { value: 'true' } });
+  document.getElementById('set-haptics').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  document.getElementById('set-autofire').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  assert.equal(settings.touchScale, 1.2);
+  assert.equal(settings.touchOpacity, 0.5);
+  assert.equal(settings.touchLeftHanded, true);
+  assert.equal(settings.haptics, false);
+  assert.equal(settings.autoFire, false);
+  assert.equal(settings.preset, presetBefore);
+  assert.equal(document.getElementById('val-touch-hand').textContent, 'Left');
+  assert.equal(document.getElementById('val-haptics').textContent, 'Off');
+  assert.equal(document.getElementById('val-autofire').textContent, 'Off');
+  assert.equal(applied > 0, true);
 
   const state = {
     started: true,

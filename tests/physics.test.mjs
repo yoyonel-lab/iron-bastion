@@ -9,7 +9,7 @@ import { createSimulation } from '../src/gameplay/physics.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 
-function makeDeps() {
+function makeDeps(haptics) {
   createDomMock();
   const group = new THREE.Group();
   const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
@@ -64,9 +64,92 @@ function makeDeps() {
     sound,
     comms,
     orbitControls,
+    ...(haptics ? { haptics } : {}),
   });
   return { sim, state, kin, keys, arenas, boss, sceneryList };
 }
+
+function makeHaptics() {
+  const counts = { damage: 0, explosion: 0, bomb: 0, lock: 0, roll: 0 };
+  return {
+    counts,
+    supported: true,
+    damage: () => counts.damage++,
+    explosion: () => counts.explosion++,
+    bomb: () => counts.bomb++,
+    lock: () => counts.lock++,
+    roll: () => counts.roll++,
+  };
+}
+
+test('touch stick steers the ship and autoFire shoots without fireHeld', () => {
+  const { sim, state, kin, arenas } = makeDeps();
+  sim.startMission(false);
+  state.touchX = 1;
+  state.touchY = 1;
+  state.autoFire = true;
+  const x0 = kin.shipPos.x;
+  const y0 = kin.shipPos.y;
+  for (let i = 0; i < 20; i++) sim.stepPhysics(FIXED_DT);
+  assert.ok(kin.shipPos.x > x0 + 1);
+  assert.ok(kin.shipPos.y > y0 + 1);
+  assert.equal(state.fireHeld, false);
+  assert.ok(arenas.getStats().projActive > 0);
+});
+
+test('gamepad axes steer when no keyboard or touch input is present', () => {
+  const { sim, state, kin } = makeDeps();
+  sim.startMission(false);
+  state.padX = -1;
+  const x0 = kin.shipPos.x;
+  for (let i = 0; i < 20; i++) sim.stepPhysics(FIXED_DT);
+  assert.ok(kin.shipPos.x < x0 - 1);
+});
+
+test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
+  const haptics = makeHaptics();
+  const { sim, state, kin, arenas } = makeDeps(haptics);
+  sim.startMission(false);
+
+  state.invulnTimer = 0;
+  state.rollTimer = 0;
+  const e = arenas.acquireEnemy('xfoil');
+  e.currPos.copy(kin.shipPos);
+  e.baseX = kin.shipPos.x;
+  e.baseY = kin.shipPos.y;
+  sim.stepPhysics(FIXED_DT);
+  assert.ok(haptics.counts.damage >= 1);
+
+  sim.triggerNovaBomb();
+  assert.equal(haptics.counts.bomb, 1);
+  assert.ok(haptics.counts.explosion >= 1);
+
+  const target = arenas.acquireEnemy('xfoil');
+  target.currPos.set(kin.shipPos.x, kin.shipPos.y, -30);
+  target.baseX = kin.shipPos.x;
+  target.baseY = kin.shipPos.y;
+  state.rmbHeld = true;
+  state.rmbHoldTime = 0.3;
+  sim.stepPhysics(FIXED_DT);
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(haptics.counts.lock, 1);
+});
+
+test('damage vignette fades even when the hit ends the mission', () => {
+  const { sim, state, kin, arenas } = makeDeps();
+  sim.startMission(false);
+  state.shield = 5;
+  const e = arenas.acquireEnemy('xfoil');
+  e.currPos.copy(kin.shipPos);
+  e.baseX = kin.shipPos.x;
+  e.baseY = kin.shipPos.y;
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(state.ended, true);
+  assert.equal(document.getElementById('damage-vignette').style.opacity, '1');
+
+  for (let i = 0; i < 12; i++) sim.stepPhysics(FIXED_DT);
+  assert.equal(document.getElementById('damage-vignette').style.opacity, '0');
+});
 
 test('startMission and stepPhysics advance corridor, boost, brake, ring collect, and clamp bounds', () => {
   const { sim, state, kin, keys, arenas } = makeDeps();

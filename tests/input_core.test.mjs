@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { computeStick, resolveSteerInput } from '../src/input/steer.js';
+import {
+  triggerBarrelRoll,
+  beginLock,
+  releaseHomingLock,
+  setFire,
+  setVirtualKey,
+  photoNextTarget,
+  photoResetView,
+  photoToggleUi,
+} from '../src/input/actions.js';
+import { NOOP_HAPTICS, createHaptics } from '../src/input/haptics.js';
+import { isCoarsePointer, hasTouchOverride, isTouchPreferred, isPortrait } from '../src/core/device.js';
+import { createDomMock } from './helpers/mocks.mjs';
+import { createGameState } from '../src/gameplay/state.js';
+
+test('computeStick applies dead-zone, curve, clamp and flips y (up = +1)', () => {
+  const out = { knobX: 0, knobY: 0, x: 0, y: 0 };
+  computeStick(3, 2, 56, 0.14, out);
+  assert.equal(out.x, 0);
+  assert.equal(out.y, 0);
+
+  computeStick(56, 0, 56, 0.14, out);
+  assert.ok(Math.abs(out.x - 1) < 1e-9);
+  assert.equal(out.y === 0 || Object.is(out.y, -0), true);
+
+  computeStick(0, -200, 56, 0.14, out);
+  assert.ok(out.y > 0.99);
+  assert.equal(out.knobY, -56);
+
+  computeStick(0, 0, 56, 0.14, out);
+  assert.equal(out.knobX, 0);
+  const shared = computeStick(28, 0, 56);
+  assert.ok(shared.x > 0 && shared.x < 1);
+});
+
+test('resolveSteerInput priority: keyboard > touch > gamepad > mouse', () => {
+  const { state, keys } = createGameState();
+  state.mouseAim = true;
+  state.mouseX = 0.5;
+  state.mouseY = -0.25;
+  let s = resolveSteerInput(keys, state);
+  assert.ok(Math.abs(s.x - 0.675) < 1e-9);
+  assert.ok(Math.abs(s.y + 0.3375) < 1e-9);
+
+  state.padX = -0.4;
+  state.padY = 0.2;
+  s = resolveSteerInput(keys, state);
+  assert.equal(s.x, -0.4);
+
+  state.touchX = 0.9;
+  state.touchY = 0.1;
+  s = resolveSteerInput(keys, state);
+  assert.equal(s.x, 0.9);
+
+  keys.add('KeyA');
+  keys.add('KeyW');
+  s = resolveSteerInput(keys, state);
+  assert.equal(s.x, -1);
+  assert.equal(s.y, 1);
+
+  keys.clear();
+  keys.add('ArrowRight');
+  keys.add('ArrowDown');
+  s = resolveSteerInput(keys, state);
+  assert.equal(s.x, 1);
+  assert.equal(s.y, -1);
+});
+
+test('triggerBarrelRoll respects pause / cooldown and fires haptics + sound once', () => {
+  const { state, kin } = createGameState();
+  let rolls = 0;
+  let buzz = 0;
+  const sound = { playBarrelRoll: () => rolls++ };
+  const haptics = { ...NOOP_HAPTICS, roll: () => buzz++ };
+
+  triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
+  assert.equal(rolls, 0);
+
+  state.started = true;
+  triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
+  assert.equal(state.rollDir, 1);
+  assert.equal(kin.shipVel.x, -14.5);
+  assert.equal(rolls, 1);
+  assert.equal(buzz, 1);
+
+  triggerBarrelRoll('KeyE', state, kin, sound, haptics);
+  assert.equal(rolls, 1);
+
+  state.rollTimer = 0;
+  state.rollCooldown = 0;
+  triggerBarrelRoll('KeyE', state, kin, sound);
+  assert.equal(state.rollDir, -1);
+  assert.equal(rolls, 2);
+});
+
+test('lock, fire and virtual key helpers mutate shared state', () => {
+  const { state, keys } = createGameState();
+  let homings = 0;
+  const sim = { spawnHomingBolt: () => homings++ };
+
+  beginLock(state);
+  assert.equal(state.rmbHeld, true);
+  state.lockedTarget = { alive: true, genId: 3 };
+  state.lockedTargetGen = 3;
+  releaseHomingLock(state, sim);
+  assert.equal(homings, 1);
+  assert.equal(state.lockedTarget, null);
+
+  state.lockedTarget = { alive: false, genId: 3 };
+  state.lockedTargetGen = 3;
+  releaseHomingLock(state, sim);
+  assert.equal(homings, 1);
+
+  setFire(state, true);
+  assert.equal(state.fireHeld, true);
+  state.fireHoldTime = 5;
+  setFire(state, false);
+  assert.equal(state.fireHoldTime, 0);
+
+  setVirtualKey(keys, 'Space', true);
+  assert.ok(keys.has('Space'));
+  setVirtualKey(keys, 'Space', false);
+  assert.ok(!keys.has('Space'));
+});
+
+test('photo helpers drive the photo controller and HUD chrome toggle', () => {
+  createDomMock();
+  const { state } = createGameState();
+  const calls = [];
+  const photo = { focusPhotoSubject: (snap) => calls.push(snap) };
+  const sound = { playUiClick: (p) => calls.push(p) };
+
+  photoNextTarget(state, photo, sound);
+  assert.equal(state.photoTargetIndex, 1);
+  photoResetView(photo, sound);
+  assert.deepEqual(calls, [980, true, 820, true]);
+
+  photoToggleUi(state);
+  assert.equal(state.photoUiHidden, true);
+  assert.equal(document.getElementById('hud').classList.contains('chrome-hidden'), true);
+  photoToggleUi(state);
+  assert.equal(document.getElementById('hud').classList.contains('chrome-hidden'), false);
+});
+
+test('createHaptics honours support flag and user setting; NOOP is inert', () => {
+  const patterns = [];
+  const nav = { vibrate: (p) => patterns.push(p) };
+  const settings = { haptics: true };
+  const h = createHaptics(settings, nav);
+  assert.equal(h.supported, true);
+  h.damage();
+  h.explosion();
+  h.bomb();
+  h.roll();
+  h.lock();
+  assert.equal(patterns.length, 5);
+
+  settings.haptics = false;
+  h.damage();
+  assert.equal(patterns.length, 5);
+
+  const none = createHaptics({ haptics: true }, {});
+  assert.equal(none.supported, false);
+  none.damage();
+
+  NOOP_HAPTICS.damage();
+  NOOP_HAPTICS.explosion();
+  NOOP_HAPTICS.bomb();
+  NOOP_HAPTICS.roll();
+  NOOP_HAPTICS.lock();
+  assert.equal(NOOP_HAPTICS.supported, false);
+});
+
+test('device probes: coarse pointer, ?touch=1 override, portrait', () => {
+  assert.equal(isCoarsePointer({ matchMedia: () => ({ matches: true }) }), true);
+  assert.equal(isCoarsePointer({ matchMedia: () => ({ matches: false }) }), false);
+  assert.equal(isCoarsePointer({}), false);
+  assert.equal(isCoarsePointer(undefined), false);
+
+  assert.equal(hasTouchOverride({ location: { search: '?touch=1' } }), true);
+  assert.equal(hasTouchOverride({ location: { search: '?a=1&touch=1&b=2' } }), true);
+  assert.equal(hasTouchOverride({ location: { search: '?touch=10' } }), false);
+  assert.equal(hasTouchOverride({}), false);
+
+  assert.equal(isTouchPreferred({ location: { search: '?touch=1' } }), true);
+  assert.equal(isTouchPreferred({ location: { search: '' }, matchMedia: () => ({ matches: false }) }), false);
+
+  assert.equal(isPortrait({ innerWidth: 390, innerHeight: 844 }), true);
+  assert.equal(isPortrait({ innerWidth: 844, innerHeight: 390 }), false);
+  assert.equal(isPortrait(undefined), false);
+});

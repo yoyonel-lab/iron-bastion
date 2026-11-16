@@ -75,6 +75,7 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
 
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, true);
+  assert.equal(document.body.classList.contains('photo-mode'), true);
   assert.equal(ctx.orbitControls.enabled, true);
 
   ctx.state.photoTargetIndex = 1;
@@ -183,8 +184,12 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
 
   let stepped = 0;
   let hudCalls = 0;
+  let polls = 0;
   const loop = createGameLoop({
     ...ctx,
+    pollInputs: () => {
+      polls++;
+    },
     skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     renderer: { info: { reset() {} } },
@@ -206,5 +211,26 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
   rafCb(performance.now() + 34);
   assert.ok(stepped >= 1);
   assert.equal(hudCalls, 1);
+  assert.equal(polls, 1);
   loop.flushResumeClock();
+});
+
+test('createGameLoop works without a pollInputs hook', () => {
+  const ctx = makeRigAndWorld();
+  let rafCb = null;
+  globalThis.requestAnimationFrame = (cb) => {
+    rafCb = cb;
+    return 1;
+  };
+  const loop = createGameLoop({
+    ...ctx,
+    skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    renderer: { info: { reset() {} } },
+    postfx: { getCinematicPass: () => null, render() {}, pollGpuQueries() {} },
+    sim: { savePrevState() {}, stepPhysics() {} },
+    hud: { updateHud() {} },
+  });
+  loop.start();
+  rafCb(performance.now() + 20);
 });
