@@ -1,265 +1,269 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IRON BASTION // Star Fox Rail-Shooter</title>
-  <link rel="stylesheet" href="styles/main.css" />
-</head>
-<body>
-  <div id="damage-vignette"></div>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IRON BASTION // Star Fox Rail-Shooter</title>
+    <link rel="stylesheet" href="styles/main.css" />
+  </head>
+  <body>
+    <div id="damage-vignette"></div>
 
-  <div id="hud">
-    <div class="hud-top-left glass-panel">
-      <div class="stat-row">
-        <span>SHIELD // G-DIFFUSER</span>
-        <strong id="shield-pct">100%</strong>
-      </div>
-      <div class="bar-track"><div id="shield-bar" class="bar-fill"></div></div>
-
-      <div class="stat-row">
-        <span>TURBO BOOST</span>
-        <strong id="boost-pct">100%</strong>
-      </div>
-      <div class="bar-track"><div id="boost-bar" class="bar-fill"></div></div>
-
-      <div class="hud-pills">
-        <span class="pill" id="weapon-tier">SINGLE</span>
-        <span class="pill amber" id="bombs-pill">BOMBS: 3</span>
-        <span class="pill mode" id="input-mode-pill" title="Press M to toggle">MODE: KEYBOARD</span>
-        <span class="pill mode" id="bgm-pill" title="Press N to toggle music">BGM: ON</span>
-        <span class="pill mode" id="sfx-pill">SFX: ON</span>
-      </div>
-    </div>
-
-    <div id="photo-banner" class="glass-panel">
-      <span>PHOTO ORBIT</span>
-      <span class="tel-sep">|</span>
-      <span id="photo-subject">1. ARWING MK-IV</span>
-      <span class="tel-sep">|</span>
-      <span class="photo-keys">[TAB] TARGET &middot; [R] RESET &middot; [H] HIDE UI &middot; [P] RESUME</span>
-    </div>
-
-    <div class="hud-top-right">
-      <div class="tel-wrap">
-        <div id="telemetry-badge" class="glass-panel">
-          <span id="tel-fps">60 FPS</span>
-          <span class="tel-sep">|</span>
-          <span id="tel-ms">16.7 ms</span>
-          <span class="tel-sep">|</span>
-          <span id="tel-low">1% 60</span>
-          <span class="tel-sep">|</span>
-          <span id="tel-sim">SIM 60Hz</span>
-        </div>
-        <button id="btn-settings" class="icon-btn" tabindex="-1" title="Settings (F3)">&#9881;</button>
-        <button id="btn-profiler" class="icon-btn" tabindex="-1" title="Hardware Profiler (F2)">&#128202;</button>
-      </div>
-
-      <div class="score-box glass-panel">
+    <div id="hud">
+      <div class="hud-top-left glass-panel">
         <div class="stat-row">
-          <span>SCORE</span>
-          <span id="phase-tag">SECTOR 01 // CORRIDOR</span>
+          <span>SHIELD // G-DIFFUSER</span>
+          <strong id="shield-pct">100%</strong>
         </div>
-        <div id="score-val">000000</div>
-        <div id="boss-panel">
-          <div class="stat-row">
-            <span id="boss-label">APPROACHING IRON BASTION</span>
-            <span id="boss-pct">00:50</span>
+        <div class="bar-track"><div id="shield-bar" class="bar-fill"></div></div>
+
+        <div class="stat-row">
+          <span>TURBO BOOST</span>
+          <strong id="boost-pct">100%</strong>
+        </div>
+        <div class="bar-track"><div id="boost-bar" class="bar-fill"></div></div>
+
+        <div class="hud-pills">
+          <span class="pill" id="weapon-tier">SINGLE</span>
+          <span class="pill amber" id="bombs-pill">BOMBS: 3</span>
+          <span class="pill mode" id="input-mode-pill" title="Press M to toggle">MODE: KEYBOARD</span>
+          <span class="pill mode" id="bgm-pill" title="Press N to toggle music">BGM: ON</span>
+          <span class="pill mode" id="sfx-pill">SFX: ON</span>
+        </div>
+      </div>
+
+      <div id="photo-banner" class="glass-panel">
+        <span>PHOTO ORBIT</span>
+        <span class="tel-sep">|</span>
+        <span id="photo-subject">1. ARWING MK-IV</span>
+        <span class="tel-sep">|</span>
+        <span class="photo-keys">[TAB] TARGET &middot; [R] RESET &middot; [H] HIDE UI &middot; [P] RESUME</span>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="tel-wrap">
+          <div id="telemetry-badge" class="glass-panel">
+            <span id="tel-fps">60 FPS</span>
+            <span class="tel-sep">|</span>
+            <span id="tel-ms">16.7 ms</span>
+            <span class="tel-sep">|</span>
+            <span id="tel-low">1% 60</span>
+            <span class="tel-sep">|</span>
+            <span id="tel-sim">SIM 60Hz</span>
           </div>
-          <div class="bar-track"><div id="boss-bar" class="bar-fill" style="width: 0%"></div></div>
+          <button id="btn-settings" class="icon-btn" tabindex="-1" title="Settings (F3)">&#9881;</button>
+          <button id="btn-profiler" class="icon-btn" tabindex="-1" title="Hardware Profiler (F2)">
+            &#128202;
+          </button>
+        </div>
+
+        <div class="score-box glass-panel">
+          <div class="stat-row">
+            <span>SCORE</span>
+            <span id="phase-tag">SECTOR 01 // CORRIDOR</span>
+          </div>
+          <div id="score-val">000000</div>
+          <div id="boss-panel">
+            <div class="stat-row">
+              <span id="boss-label">APPROACHING IRON BASTION</span>
+              <span id="boss-pct">00:50</span>
+            </div>
+            <div class="bar-track"><div id="boss-bar" class="bar-fill" style="width: 0%"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="lock-hud"></div>
+
+      <div id="comms-box" class="glass-panel">
+        <canvas id="comms-portrait" width="64" height="64"></canvas>
+        <div class="comms-body">
+          <div class="comms-header">
+            <span id="comms-speaker">FOX // LEADER</span>
+            <canvas id="comms-wave" width="96" height="16"></canvas>
+          </div>
+          <div id="comms-text">All range wings locked. Skim low between the offshore rigs!</div>
         </div>
       </div>
     </div>
 
-    <div id="lock-hud"></div>
-
-    <div id="comms-box" class="glass-panel">
-      <canvas id="comms-portrait" width="64" height="64"></canvas>
-      <div class="comms-body">
-        <div class="comms-header">
-          <span id="comms-speaker">FOX // LEADER</span>
-          <canvas id="comms-wave" width="96" height="16"></canvas>
+    <div id="start-screen" class="overlay active">
+      <div class="card glass-panel">
+        <div class="eyebrow">CORNERIA DEFENSE FORCE // OPERATION IRON BASTION</div>
+        <h1>ARWING MK-IV<br />IRON BASTION</h1>
+        <p class="subtitle">
+          Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept Venomian X-Foil squadrons, and
+          shatter the dreadnought carrier <strong>Iron Bastion</strong>.
+        </p>
+        <div class="controls-grid">
+          <div class="ctrl-item"><span>Flight Steer</span><span class="kbd">WASD / ZQSD / ARROWS</span></div>
+          <div class="ctrl-item"><span>Mouse Aim / BGM</span><span class="kbd">M / N</span></div>
+          <div class="ctrl-item"><span>Auto-Fire / Homing</span><span class="kbd">LMB,J / K,Hold RMB</span></div>
+          <div class="ctrl-item"><span>Barrel Roll Deflect</span><span class="kbd">Q / E</span></div>
+          <div class="ctrl-item"><span>Boost / Air Brake</span><span class="kbd">SPACE / C</span></div>
+          <div class="ctrl-item"><span>Nova Bomb</span><span class="kbd">B / Tap RMB</span></div>
+          <div class="ctrl-item"><span>Photo Orbit Mode</span><span class="kbd">P (TAB / H / R)</span></div>
+          <div class="ctrl-item"><span>Profiler / Settings</span><span class="kbd">F2 / F3</span></div>
         </div>
-        <div id="comms-text">All range wings locked. Skim low between the offshore rigs!</div>
+        <div class="btn-row">
+          <button id="btn-play" class="primary">Launch Mission</button>
+          <button id="btn-start-boss" class="secondary">Direct Boss Assault (#boss)</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <div id="start-screen" class="overlay active">
-    <div class="card glass-panel">
-      <div class="eyebrow">CORNERIA DEFENSE FORCE // OPERATION IRON BASTION</div>
-      <h1>ARWING MK-IV<br/>IRON BASTION</h1>
-      <p class="subtitle">
-        Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept Venomian X-Foil squadrons,
-        and shatter the dreadnought carrier <strong>Iron Bastion</strong>.
-      </p>
-      <div class="controls-grid">
-        <div class="ctrl-item"><span>Flight Steer</span><span class="kbd">WASD / ZQSD / ARROWS</span></div>
-        <div class="ctrl-item"><span>Mouse Aim / BGM</span><span class="kbd">M / N</span></div>
-        <div class="ctrl-item"><span>Auto-Fire / Homing</span><span class="kbd">LMB,J / K,Hold RMB</span></div>
-        <div class="ctrl-item"><span>Barrel Roll Deflect</span><span class="kbd">Q / E</span></div>
-        <div class="ctrl-item"><span>Boost / Air Brake</span><span class="kbd">SPACE / C</span></div>
-        <div class="ctrl-item"><span>Nova Bomb</span><span class="kbd">B / Tap RMB</span></div>
-        <div class="ctrl-item"><span>Photo Orbit Mode</span><span class="kbd">P (TAB / H / R)</span></div>
-        <div class="ctrl-item"><span>Profiler / Settings</span><span class="kbd">F2 / F3</span></div>
+    <!-- F2 Live Hardware Profiler -->
+    <div id="profiler-panel" class="glass-panel">
+      <div class="panel-hdr">
+        <span>HARDWARE PROFILER [F2]</span>
+        <button id="btn-close-prof" class="close-mini" tabindex="-1">&#10005;</button>
       </div>
-      <div class="btn-row">
-        <button id="btn-play" class="primary">Launch Mission</button>
-        <button id="btn-start-boss" class="secondary">Direct Boss Assault (#boss)</button>
+      <div class="prof-row"><span>Resolution</span><b id="prof-res">1280&times;720</b></div>
+      <div class="prof-row"><span>Draw Calls / Tris</span><b id="prof-draw">0 / 0</b></div>
+      <div class="prof-row"><span>GPU Geo / Tex</span><b id="prof-mem">0 geo / 0 tex</b></div>
+      <div class="prof-row"><span>Arena Active</span><b id="prof-arena">P:0 E:0 F:0</b></div>
+      <div class="prof-sub">CPU Breakdown</div>
+      <div class="prof-row"><span>Sim60Hz</span><b id="prof-cpu-sim">0.00 ms</b></div>
+      <div class="prof-row"><span>ScenePrep</span><b id="prof-cpu-prep">0.00 ms</b></div>
+      <div class="prof-row"><span>RenderSubmit</span><b id="prof-cpu-sub">0.00 ms</b></div>
+      <div class="prof-sub">GPU Passes (WebGL2 Timer)</div>
+      <div class="prof-row"><span>GPU Scene</span><b id="prof-gpu-scene">--</b></div>
+      <div class="prof-row"><span>GPU Bloom</span><b id="prof-gpu-bloom">--</b></div>
+      <div class="prof-row"><span>GPU Grade+Grain</span><b id="prof-gpu-grade">--</b></div>
+    </div>
+
+    <!-- F3 Fine-Grained Settings Drawer -->
+    <div id="settings-drawer" class="glass-panel">
+      <div class="panel-hdr">
+        <span>SETTINGS [F3]</span>
+        <button id="btn-close-set" class="close-mini" tabindex="-1">&#10005;</button>
       </div>
-    </div>
-  </div>
-
-  <!-- F2 Live Hardware Profiler -->
-  <div id="profiler-panel" class="glass-panel">
-    <div class="panel-hdr">
-      <span>HARDWARE PROFILER [F2]</span>
-      <button id="btn-close-prof" class="close-mini" tabindex="-1">&#10005;</button>
-    </div>
-    <div class="prof-row"><span>Resolution</span><b id="prof-res">1280&times;720</b></div>
-    <div class="prof-row"><span>Draw Calls / Tris</span><b id="prof-draw">0 / 0</b></div>
-    <div class="prof-sub">CPU Breakdown</div>
-    <div class="prof-row"><span>Sim60Hz</span><b id="prof-cpu-sim">0.00 ms</b></div>
-    <div class="prof-row"><span>ScenePrep</span><b id="prof-cpu-prep">0.00 ms</b></div>
-    <div class="prof-row"><span>RenderSubmit</span><b id="prof-cpu-sub">0.00 ms</b></div>
-    <div class="prof-sub">GPU Passes (WebGL2 Timer)</div>
-    <div class="prof-row"><span>GPU Scene</span><b id="prof-gpu-scene">--</b></div>
-    <div class="prof-row"><span>GPU Bloom</span><b id="prof-gpu-bloom">--</b></div>
-    <div class="prof-row"><span>GPU Grade+Grain</span><b id="prof-gpu-grade">--</b></div>
-  </div>
-
-  <!-- F3 Fine-Grained Settings Drawer -->
-  <div id="settings-drawer" class="glass-panel">
-    <div class="panel-hdr">
-      <span>SETTINGS [F3]</span>
-      <button id="btn-close-set" class="close-mini" tabindex="-1">&#10005;</button>
-    </div>
-    <div class="preset-grid">
-      <button class="preset-btn" data-preset="ULTRA" tabindex="-1">ULTRA</button>
-      <button class="preset-btn active" data-preset="HIGH" tabindex="-1">HIGH</button>
-      <button class="preset-btn" data-preset="BALANCED" tabindex="-1">BALANCED</button>
-      <button class="preset-btn" data-preset="PERFORMANCE" tabindex="-1">PERF</button>
-    </div>
-    <div class="set-sec">Display &amp; Pipeline</div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Resolution Scale</span><span id="val-res-scale">100%</span></div>
-      <input id="set-res-scale" type="range" min="65" max="150" step="5" value="100" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Max DPR Cap</span><span id="val-dpr-cap">1.75</span></div>
-      <select id="set-dpr-cap" tabindex="-1">
-        <option value="1.0">1.0</option>
-        <option value="1.35">1.35</option>
-        <option value="1.75" selected>1.75 (v5 Default)</option>
-        <option value="native">Native</option>
-      </select>
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Anti-Aliasing (MSAA)</span><span id="val-msaa">Off</span></div>
-      <select id="set-msaa" tabindex="-1">
-        <option value="0" selected>Off (v5 Default)</option>
-        <option value="2">2x MSAA</option>
-        <option value="4">4x MSAA</option>
-      </select>
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Parallax Relief (6+1)</span><span id="val-pom">On</span></div>
-      <select id="set-pom" tabindex="-1">
-        <option value="0">Off (Normals)</option>
-        <option value="1" selected>6+1 Steep Relief (Default)</option>
-      </select>
-    </div>
-    <div class="set-sec">Post-Processing &amp; Color</div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Bloom Strength</span><span id="val-bloom-str">0.26</span></div>
-      <input id="set-bloom-str" type="range" min="0" max="0.60" step="0.02" value="0.26" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Bloom Resolution</span><span id="val-bloom-res">1/2</span></div>
-      <select id="set-bloom-res" tabindex="-1">
-        <option value="2" selected>1/2 (v5 Default)</option>
-        <option value="4">1/4 (Fast)</option>
-      </select>
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>AgX Exposure</span><span id="val-exposure">1.00</span></div>
-      <input id="set-exposure" type="range" min="0.75" max="1.30" step="0.01" value="1.00" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>35mm Film Grain</span><span id="val-grain">0.048</span></div>
-      <input id="set-grain" type="range" min="0" max="0.09" step="0.002" value="0.048" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Chromatic Aberration</span><span id="val-ca">0.0012</span></div>
-      <input id="set-ca" type="range" min="0" max="0.0030" step="0.0002" value="0.0012" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>IBL Intensity</span><span id="val-ibl">0.62</span></div>
-      <input id="set-ibl" type="range" min="0" max="1.0" step="0.02" value="0.62" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Auto-FPS Floor</span><span id="val-fps-floor">Off</span></div>
-      <select id="set-fps-floor" tabindex="-1">
-        <option value="0" selected>Off (Default)</option>
-        <option value="60">&gt;= 60 FPS</option>
-        <option value="90">&gt;= 90 FPS</option>
-        <option value="120">&gt;= 120 FPS</option>
-      </select>
-    </div>
-    <div class="set-sec">Audio Mixer</div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Master Volume</span><span id="val-vol-master">80%</span></div>
-      <input id="set-vol-master" type="range" min="0" max="1" step="0.02" value="0.80" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Weapons / SFX</span><span id="val-vol-sfx">85%</span></div>
-      <input id="set-vol-sfx" type="range" min="0" max="1" step="0.02" value="0.85" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Music (BGM)</span><span id="val-vol-bgm">65%</span></div>
-      <input id="set-vol-bgm" type="range" min="0" max="1" step="0.02" value="0.65" tabindex="-1">
-    </div>
-    <div class="set-row">
-      <div class="set-lbl"><span>Squadron Comms</span><span id="val-vol-comms">90%</span></div>
-      <input id="set-vol-comms" type="range" min="0" max="1" step="0.02" value="0.90" tabindex="-1">
-    </div>
-  </div>
-
-  <div id="end-screen" class="overlay">
-    <div class="card glass-panel">
-      <div class="eyebrow" id="end-eyebrow">MISSION COMPLETE</div>
-      <h1 id="end-title">IRON BASTION SUNK</h1>
-      <p class="subtitle" id="end-summary">Corridor secured. Final score: 000000</p>
-      <div class="btn-row">
-        <button id="btn-replay" class="primary">Fly Again</button>
+      <div class="preset-grid">
+        <button class="preset-btn" data-preset="ULTRA" tabindex="-1">ULTRA</button>
+        <button class="preset-btn active" data-preset="HIGH" tabindex="-1">HIGH</button>
+        <button class="preset-btn" data-preset="BALANCED" tabindex="-1">BALANCED</button>
+        <button class="preset-btn" data-preset="PERFORMANCE" tabindex="-1">PERF</button>
+      </div>
+      <div class="set-sec">Display &amp; Pipeline</div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Resolution Scale</span><span id="val-res-scale">100%</span></div>
+        <input id="set-res-scale" type="range" min="65" max="150" step="5" value="100" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Max DPR Cap</span><span id="val-dpr-cap">1.35</span></div>
+        <select id="set-dpr-cap" tabindex="-1">
+          <option value="1.0">1.0</option>
+          <option value="1.35" selected>1.35 (High Default)</option>
+          <option value="1.75">1.75 (Ultra)</option>
+          <option value="native">Native</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Anti-Aliasing (MSAA)</span><span id="val-msaa">Off</span></div>
+        <select id="set-msaa" tabindex="-1">
+          <option value="0" selected>Off (v5 Default)</option>
+          <option value="2">2x MSAA</option>
+          <option value="4">4x MSAA</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Parallax Relief (6+1)</span><span id="val-pom">On</span></div>
+        <select id="set-pom" tabindex="-1">
+          <option value="0">Off (Normals)</option>
+          <option value="1" selected>6+1 Steep Relief (Default)</option>
+        </select>
+      </div>
+      <div class="set-sec">Post-Processing &amp; Color</div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Bloom Strength</span><span id="val-bloom-str">0.26</span></div>
+        <input id="set-bloom-str" type="range" min="0" max="0.60" step="0.02" value="0.26" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Bloom Resolution</span><span id="val-bloom-res">1/4</span></div>
+        <select id="set-bloom-res" tabindex="-1">
+          <option value="2">1/2 (Ultra)</option>
+          <option value="4" selected>1/4 (Fast Default)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>AgX Exposure</span><span id="val-exposure">1.00</span></div>
+        <input id="set-exposure" type="range" min="0.75" max="1.30" step="0.01" value="1.00" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>35mm Film Grain</span><span id="val-grain">0.048</span></div>
+        <input id="set-grain" type="range" min="0" max="0.09" step="0.002" value="0.048" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Chromatic Aberration</span><span id="val-ca">0.0012</span></div>
+        <input id="set-ca" type="range" min="0" max="0.0030" step="0.0002" value="0.0012" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>IBL Intensity</span><span id="val-ibl">0.62</span></div>
+        <input id="set-ibl" type="range" min="0" max="1.0" step="0.02" value="0.62" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Auto-FPS Floor</span><span id="val-fps-floor">Off</span></div>
+        <select id="set-fps-floor" tabindex="-1">
+          <option value="0" selected>Off (Default)</option>
+          <option value="60">&gt;= 60 FPS</option>
+          <option value="90">&gt;= 90 FPS</option>
+          <option value="120">&gt;= 120 FPS</option>
+        </select>
+      </div>
+      <div class="set-sec">Audio Mixer</div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Master Volume</span><span id="val-vol-master">80%</span></div>
+        <input id="set-vol-master" type="range" min="0" max="1" step="0.02" value="0.80" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Weapons / SFX</span><span id="val-vol-sfx">85%</span></div>
+        <input id="set-vol-sfx" type="range" min="0" max="1" step="0.02" value="0.85" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Music (BGM)</span><span id="val-vol-bgm">65%</span></div>
+        <input id="set-vol-bgm" type="range" min="0" max="1" step="0.02" value="0.65" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Squadron Comms</span><span id="val-vol-comms">90%</span></div>
+        <input id="set-vol-comms" type="range" min="0" max="1" step="0.02" value="0.90" tabindex="-1" />
       </div>
     </div>
-  </div>
 
-  <script>
-    (async function bootIronBastion() {
-      let base = './vendor/three/';
-      try {
-        const res = await fetch(base + 'build/three.module.js', { method: 'HEAD', cache: 'no-store' });
-        if (!res.ok) throw new Error('local vendor unavailable');
-      } catch (_) {
-        base = 'https://cdn.jsdelivr.net/npm/three@0.170.0/';
-      }
-      window.__THREE_SOURCE__ = base;
-      const im = document.createElement('script');
-      im.type = 'importmap';
-      im.textContent = JSON.stringify({
-        imports: {
-          three: base + 'build/three.module.js',
-          'three/addons/': base + 'examples/jsm/',
-        },
-      });
-      document.head.appendChild(im);
-      const mod = document.createElement('script');
-      mod.type = 'module';
-      mod.src = 'src/main.js';
-      document.body.appendChild(mod);
-    })();
-  </script>
-</body>
+    <div id="end-screen" class="overlay">
+      <div class="card glass-panel">
+        <div class="eyebrow" id="end-eyebrow">MISSION COMPLETE</div>
+        <h1 id="end-title">IRON BASTION SUNK</h1>
+        <p class="subtitle" id="end-summary">Corridor secured. Final score: 000000</p>
+        <div class="btn-row">
+          <button id="btn-replay" class="primary">Fly Again</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (async function bootIronBastion() {
+        let base = './vendor/three/';
+        try {
+          const res = await fetch(base + 'build/three.module.js', { method: 'HEAD', cache: 'no-store' });
+          if (!res.ok) throw new Error('local vendor unavailable');
+        } catch (_) {
+          base = 'https://cdn.jsdelivr.net/npm/three@0.170.0/';
+        }
+        window.__THREE_SOURCE__ = base;
+        const im = document.createElement('script');
+        im.type = 'importmap';
+        im.textContent = JSON.stringify({
+          imports: {
+            three: base + 'build/three.module.js',
+            'three/addons/': base + 'examples/jsm/',
+          },
+        });
+        document.head.appendChild(im);
+        const mod = document.createElement('script');
+        mod.type = 'module';
+        mod.src = 'src/main.js';
+        document.body.appendChild(mod);
+      })();
+    </script>
+  </body>
 </html>

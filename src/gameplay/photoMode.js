@@ -1,5 +1,33 @@
 import * as THREE from 'three';
 
+function findNearestEnemy(enemies, shipPos) {
+  let bestEnemy = null;
+  let bestDist = Infinity;
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    const d = e.mesh.position.distanceTo(shipPos);
+    if (d < bestDist) {
+      bestDist = d;
+      bestEnemy = e;
+    }
+  }
+  return bestEnemy;
+}
+
+function findNearestLandmark(sceneryList, shipZ) {
+  let bestRig = null;
+  let rigDist = Infinity;
+  for (const s of sceneryList) {
+    if (s.kind !== 'oilrig' && s.kind !== 'bastion') continue;
+    const d = Math.abs(s.mesh.position.z - shipZ);
+    if (d < rigDist) {
+      rigDist = d;
+      bestRig = s;
+    }
+  }
+  return bestRig;
+}
+
 /**
  * Interactive Photo & 3D Mesh Inspection Mode (P key):
  * Freezes 60Hz gameplay while keeping uncapped render/shaders alive,
@@ -17,35 +45,17 @@ export function createPhotoController({
   onResumeFlush,
 }) {
   function getPhotoSubjects() {
-    const list = [{ label: '1. ARWING MK-IV', pos: arwing.shipRoot.position.clone(), dist: 8.5 }];
+    const shipPos = arwing.shipRoot.position;
+    const list = [{ label: '1. ARWING MK-IV', pos: shipPos.clone(), dist: 8.5 }];
 
-    let bestEnemy = null;
-    let bestDist = Infinity;
-    for (const e of enemies) {
-      if (!e.alive) continue;
-      const d = e.mesh.position.distanceTo(arwing.shipRoot.position);
-      if (d < bestDist) {
-        bestDist = d;
-        bestEnemy = e;
-      }
-    }
-    if (bestEnemy) {
-      list.push({ label: '2. NEAREST ENEMY CRAFT', pos: bestEnemy.mesh.position.clone(), dist: 9.0 });
-    } else {
-      list.push({ label: '2. NEAREST ENEMY CRAFT (NONE)', pos: arwing.shipRoot.position.clone(), dist: 9.0 });
-    }
+    const bestEnemy = findNearestEnemy(enemies, shipPos);
+    list.push({
+      label: bestEnemy ? '2. NEAREST ENEMY CRAFT' : '2. NEAREST ENEMY CRAFT (NONE)',
+      pos: (bestEnemy ? bestEnemy.mesh.position : shipPos).clone(),
+      dist: 9.0,
+    });
 
-    let bestRig = null;
-    let rigDist = Infinity;
-    for (const s of sceneryList) {
-      if (s.kind === 'oilrig' || s.kind === 'bastion') {
-        const d = Math.abs(s.mesh.position.z - arwing.shipRoot.position.z);
-        if (d < rigDist) {
-          rigDist = d;
-          bestRig = s;
-        }
-      }
-    }
+    const bestRig = findNearestLandmark(sceneryList, shipPos.z);
     if (bestRig) {
       const p = bestRig.mesh.position.clone();
       p.y += 9.5;

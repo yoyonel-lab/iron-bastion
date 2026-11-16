@@ -1,9 +1,122 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 
+const _aimDir = new THREE.Vector3();
+const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+function updateArwingVisuals(arwing, kin, thrustNorm, alpha, liveTime) {
+  arwing.shipRoot.position.lerpVectors(kin.shipPrevPos, kin.shipPos, alpha);
+  arwing.attitudePivot.quaternion.slerpQuaternions(kin.prevAttitudeQuat, kin.currAttitudeQuat, alpha);
+  arwing.attitudePivot.position.y = Math.sin(liveTime * Math.PI * 2 * 0.55) * 0.04;
+  arwing.rollSpinPivot.quaternion.slerpQuaternions(kin.prevRollQuat, kin.currRollQuat, alpha);
+
+  const rollRate = clamp(kin.bankVel * 0.14 + kin.bank * 0.65, -0.52, 0.52);
+  arwing.ailerons[0].rotation.x = rollRate;
+  arwing.ailerons[1].rotation.x = -rollRate;
+  const yawRate = clamp(kin.yaw * 1.8, -0.45, 0.45);
+  for (let i = 0; i < arwing.rudders.length; i++) {
+    arwing.rudders[i].rotation.y = yawRate;
+  }
+
+  const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
+  arwing.plumeGroup.scale.set(
+    0.85 + thrustNorm * 0.35,
+    0.85 + thrustNorm * 0.35,
+    (0.65 + thrustNorm * 0.88) * pulse
+  );
+  arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
+  arwing.rollRibbon.rotation.z = liveTime * 9.0;
+
+  if (arwing.contrailMat) {
+    arwing.contrailMat.opacity = clamp(0.1 + thrustNorm * 0.24, 0.08, 0.44);
+    const trailScaleZ = 0.75 + thrustNorm * 0.75;
+    for (let i = 0; i < arwing.contrails.length; i++) {
+      arwing.contrails[i].scale.z = trailScaleZ;
+    }
+  }
+
+  _aimEuler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
+  _aimDir.set(0, 0, -1).applyEuler(_aimEuler);
+  arwing.reticleNear.position.copy(_aimDir).multiplyScalar(30);
+  arwing.reticleFar.position.copy(_aimDir).multiplyScalar(65);
+}
+
+function updateSpeedLines(speedLines, state, thrustNorm, liveTime) {
+  if (!speedLines || !state.started) return;
+  const scrollPhase = state.phase === 1 ? state.worldScrollZ : liveTime * 68;
+  const streakLenScale = 0.9 + thrustNorm * 1.65;
+  speedLines.mat.opacity = clamp(0.1 + thrustNorm * 0.22, 0.08, 0.42);
+  const pos = speedLines.positions;
+  const seeds = speedLines.seeds;
+  for (let i = 0; i < seeds.length; i++) {
+    const sd = seeds[i];
+    const zHead = ((((sd.z + scrollPhase * 1.45) % 135) + 135) % 135) - 125;
+    const zTail = zHead - sd.len * streakLenScale;
+    const base = i * 6;
+    pos[base] = sd.x;
+    pos[base + 1] = sd.y;
+    pos[base + 2] = zHead;
+    pos[base + 3] = sd.x;
+    pos[base + 4] = sd.y;
+    pos[base + 5] = zTail;
+  }
+  speedLines.lines.geometry.attributes.position.needsUpdate = true;
+}
+
+function updateOilRigVisuals(s, liveTime) {
+  const ud = s.mesh.userData;
+  const flick = 0.82 + Math.sin(liveTime * 27 + s.mesh.position.x) * 0.24 + Math.cos(liveTime * 43) * 0.14;
+  ud.flareFlame.scale.set(0.9 + flick * 0.2, flick * 1.18, 0.9 + flick * 0.2);
+  ud.strobe.visible = Math.sin(liveTime * 4.5 + s.mesh.position.x) > 0.35;
+  for (let pi = 0; pi < ud.puffs.length; pi++) {
+    const pf = ud.puffs[pi];
+    const cyc = (liveTime * 0.45 + pi * 0.25) % 1;
+    pf.position.y = cyc * 9.0;
+    pf.position.x = cyc * 3.8;
+    pf.scale.setScalar(0.8 + cyc * 1.4);
+  }
+}
+
+function updateSceneryVisuals(sceneryList, alpha, liveTime) {
+  for (let i = 0; i < sceneryList.length; i++) {
+    const s = sceneryList[i];
+    if (!s.mesh.visible) continue;
+    s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
+    if (s.kind === 'oilrig') updateOilRigVisuals(s, liveTime);
+    else if (s.kind === 'bastion') s.mesh.userData.radarDish.rotation.y = liveTime * 1.3;
+  }
+}
+
+function interpolateArenas(arenas, alpha) {
+  const enemyPoolList = arenas.enemyPoolList;
+  for (let pi = 0; pi < enemyPoolList.length; pi++) {
+    const pool = enemyPoolList[pi];
+    for (let i = 0; i < pool.activeCount; i++) {
+      const e = pool.slots[pool.activeIndices[i]];
+      e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
+      e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
+    }
+  }
+
+  const pPool = arenas.projectilePool;
+  for (let i = 0; i < pPool.activeCount; i++) {
+    const p = pPool.slots[pPool.activeIndices[i]];
+    p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
+  }
+
+  const rPools = arenas.ringPoolList;
+  for (let pi = 0; pi < rPools.length; pi++) {
+    const pool = rPools[pi];
+    for (let i = 0; i < pool.activeCount; i++) {
+      const r = pool.slots[pool.activeIndices[i]];
+      r.mesh.position.lerpVectors(r.prevPos, r.currPos, alpha);
+    }
+  }
+}
+
 /**
  * Render-frame state interpolation (alpha = accumulator / FIXED_DT) plus live
- * visual shader/animation updates at native monitor refresh rate (120Hz/144Hz/240Hz+).
+ * shader/rig/speed-line updates at native monitor refresh rate with zero allocations.
  */
 export function applyInterpolatedTransforms({
   alpha,
@@ -14,30 +127,11 @@ export function applyInterpolatedTransforms({
   camera,
   orbitControls,
   sceneryList,
-  enemies,
-  projectiles,
-  rings,
+  speedLines,
+  arenas,
 }) {
-  arwing.shipRoot.position.lerpVectors(kin.shipPrevPos, kin.shipPos, alpha);
-  arwing.attitudePivot.quaternion.slerpQuaternions(kin.prevAttitudeQuat, kin.currAttitudeQuat, alpha);
-  arwing.attitudePivot.position.y = Math.sin(liveTime * Math.PI * 2 * 0.55) * 0.04;
-  arwing.rollSpinPivot.quaternion.slerpQuaternions(kin.prevRollQuat, kin.currRollQuat, alpha);
-
-  const rollRate = clamp(kin.bankVel * 0.14 + kin.bank * 0.65, -0.52, 0.52);
-  arwing.ailerons[0].rotation.x = rollRate;
-  arwing.ailerons[1].rotation.x = -rollRate;
-  const yawRate = clamp(kin.yaw * 1.8, -0.45, 0.45);
-  arwing.rudders.forEach((r) => (r.rotation.y = yawRate));
-
-  const thrustNorm = clamp((state.worldSpeed - 24) / 44, 0.15, 1.3);
-  const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
-  arwing.plumeGroup.scale.set(0.85 + thrustNorm * 0.35, 0.85 + thrustNorm * 0.35, (0.65 + thrustNorm * 0.85) * pulse);
-  arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
-  arwing.rollRibbon.rotation.z = liveTime * 9.0;
-
-  const aimDir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(kin.aimPitch, kin.aimYaw, 0, 'YXZ'));
-  arwing.reticleNear.position.copy(aimDir).multiplyScalar(30);
-  arwing.reticleFar.position.copy(aimDir).multiplyScalar(65);
+  const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
+  updateArwingVisuals(arwing, kin, thrustNorm, alpha, liveTime);
 
   if (!state.simPaused) {
     camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
@@ -47,32 +141,7 @@ export function applyInterpolatedTransforms({
     orbitControls.update();
   }
 
-  for (const s of sceneryList) {
-    s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
-    if (s.kind === 'oilrig') {
-      const ud = s.mesh.userData;
-      const flick = 0.82 + Math.sin(liveTime * 27 + s.mesh.position.x) * 0.24 + Math.cos(liveTime * 43) * 0.14;
-      ud.flareFlame.scale.set(0.9 + flick * 0.2, flick * 1.18, 0.9 + flick * 0.2);
-      ud.strobe.visible = Math.sin(liveTime * 4.5 + s.mesh.position.x) > 0.35;
-      ud.puffs.forEach((pf, idx) => {
-        const cyc = (liveTime * 0.45 + idx * 0.25) % 1;
-        pf.position.y = cyc * 9.0;
-        pf.position.x = cyc * 3.8;
-        pf.scale.setScalar(0.8 + cyc * 1.4);
-      });
-    } else if (s.kind === 'bastion') {
-      s.mesh.userData.radarDish.rotation.y = liveTime * 1.3;
-    }
-  }
-
-  for (const e of enemies) {
-    e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
-    e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
-  }
-  for (const p of projectiles) {
-    p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
-  }
-  for (const r of rings) {
-    r.mesh.position.lerpVectors(r.prevPos, r.currPos, alpha);
-  }
+  updateSpeedLines(speedLines, state, thrustNorm, liveTime);
+  updateSceneryVisuals(sceneryList, alpha, liveTime);
+  interpolateArenas(arenas, alpha);
 }

@@ -3,7 +3,7 @@ import { applyInterpolatedTransforms } from '../gameplay/interpolation.js';
 
 /**
  * Decoupled uncapped requestAnimationFrame loop ("Fix Your Timestep" 60Hz accumulator)
- * with CPU pass profiling and GPU timer query polling.
+ * with zero-allocation ring-buffer frame telemetry and GPU timer polling.
  */
 export function createGameLoop({
   state,
@@ -12,9 +12,8 @@ export function createGameLoop({
   camera,
   orbitControls,
   sceneryList,
-  enemies,
-  projectiles,
-  rings,
+  speedLines,
+  arenas,
   skyUniforms,
   oceanUniforms,
   renderer,
@@ -22,11 +21,23 @@ export function createGameLoop({
   sim,
   hud,
 }) {
-  const frameHistoryMs = [];
+  const FRAME_CAP = 120;
+  const frameHistoryMs = new Float64Array(FRAME_CAP);
+  let frameHead = 0;
+  let frameCount = 0;
+
   let lastFrameTime = performance.now();
   let accumulator = 0;
   let frozenAlpha = 1.0;
   let liveShaderTime = 0;
+
+  const loopStats = {
+    frameHistoryMs,
+    frameCount: 0,
+    lastSimCpuMs: 0,
+    lastPrepCpuMs: 0,
+    lastSubCpuMs: 0,
+  };
 
   function flushResumeClock() {
     lastFrameTime = performance.now();
@@ -38,8 +49,9 @@ export function createGameLoop({
     const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
     lastFrameTime = now;
 
-    frameHistoryMs.push(realDt * 1000);
-    if (frameHistoryMs.length > 120) frameHistoryMs.shift();
+    frameHistoryMs[frameHead] = realDt * 1000;
+    frameHead = (frameHead + 1) % FRAME_CAP;
+    if (frameCount < FRAME_CAP) frameCount++;
 
     const simStart = performance.now();
     if (!state.simPaused) {
@@ -51,7 +63,7 @@ export function createGameLoop({
       }
       frozenAlpha = accumulator / FIXED_DT;
     }
-    const lastSimCpuMs = performance.now() - simStart;
+    loopStats.lastSimCpuMs = performance.now() - simStart;
 
     const prepStart = performance.now();
     liveShaderTime += Math.min(realDt, 0.05);
@@ -70,20 +82,20 @@ export function createGameLoop({
       camera,
       orbitControls,
       sceneryList,
-      enemies,
-      projectiles,
-      rings,
+      speedLines,
+      arenas,
     });
-    const lastPrepCpuMs = performance.now() - prepStart;
+    loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
     const subStart = performance.now();
     renderer.info.reset();
     postfx.render();
-    const lastSubCpuMs = performance.now() - subStart;
+    loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
 
     if (state.started) {
-      hud.updateHud(now, { frameHistoryMs, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs });
+      loopStats.frameCount = frameCount;
+      hud.updateHud(now, loopStats);
     }
   }
 

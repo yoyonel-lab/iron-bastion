@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-/** Mutable mission state, kinematics snapshots (prev/curr for high-Hz alpha lerp), and entity pools. */
+/** Mutable mission state and kinematics snapshots (prev/curr for high-Hz alpha lerp). */
 export function createGameState() {
   const state = {
     started: false,
@@ -10,7 +10,7 @@ export function createGameState() {
     phase1Duration: 50,
     simPaused: false,
     simTime: 0,
-    worldSpeed: 48,
+    worldSpeed: 72,
     worldScrollZ: 0,
     score: 0,
     shield: 100,
@@ -26,9 +26,13 @@ export function createGameState() {
     rmbHeld: false,
     rmbHoldTime: 0,
     lockedTarget: null,
+    lockedTargetGen: 0,
     rollTimer: 0,
     rollDir: 1,
     rollCooldown: 0,
+    wasBoosting: false,
+    wasBraking: false,
+    damageFlashTimer: 0,
     trauma: 0,
     traumaTime: 0,
     invulnTimer: 0,
@@ -38,7 +42,7 @@ export function createGameState() {
     photoUiHidden: false,
     savedCamPos: new THREE.Vector3(),
     savedCamQuat: new THREE.Quaternion(),
-    savedFocal: 35,
+    savedFocal: 33,
   };
 
   const kin = {
@@ -47,9 +51,12 @@ export function createGameState() {
     shipVel: new THREE.Vector3(0, 0, 0),
     aimYaw: 0,
     aimPitch: 0,
-    pitch: 0, pitchVel: 0,
-    yaw: 0, yawVel: 0,
-    bank: 0, bankVel: 0,
+    pitch: 0,
+    pitchVel: 0,
+    yaw: 0,
+    yawVel: 0,
+    bank: 0,
+    bankVel: 0,
     rollAngle: 0,
     prevAttitudeQuat: new THREE.Quaternion(),
     currAttitudeQuat: new THREE.Quaternion(),
@@ -63,17 +70,15 @@ export function createGameState() {
     lookVel: new THREE.Vector3(0, 0, 0),
     camQuat: new THREE.Quaternion(),
     camPrevQuat: new THREE.Quaternion(),
-    camRoll: 0, camRollVel: 0,
-    focal: 35, focalVel: 0,
+    camRoll: 0,
+    camRollVel: 0,
+    focal: 33,
+    focalVel: 0,
   };
 
   return {
     state,
     kin,
-    projectiles: [],
-    enemies: [],
-    rings: [],
-    fireballs: [],
     keys: new Set(),
   };
 }

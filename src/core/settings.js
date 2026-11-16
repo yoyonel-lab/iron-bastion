@@ -1,19 +1,67 @@
 export const STORAGE_KEY = 'iron_bastion_v5_settings';
 
 export const PRESETS = {
-  ULTRA:       { resScale: 125, dprCap: '1.75', msaa: 4, pomMode: 1, bloomStr: 0.28, bloomDiv: 2, exposure: 1.00, grain: 0.048, ca: 0.0012, ibl: 0.65, fpsFloor: 0 },
-  HIGH:        { resScale: 100, dprCap: '1.75', msaa: 0, pomMode: 1, bloomStr: 0.26, bloomDiv: 2, exposure: 1.00, grain: 0.048, ca: 0.0012, ibl: 0.62, fpsFloor: 0 },
-  BALANCED:    { resScale: 90,  dprCap: '1.35', msaa: 0, pomMode: 1, bloomStr: 0.22, bloomDiv: 4, exposure: 1.00, grain: 0.040, ca: 0.0010, ibl: 0.56, fpsFloor: 0 },
-  PERFORMANCE: { resScale: 75,  dprCap: '1.0',  msaa: 0, pomMode: 0, bloomStr: 0.16, bloomDiv: 4, exposure: 1.00, grain: 0.025, ca: 0.0006, ibl: 0.45, fpsFloor: 0 },
+  ULTRA: {
+    resScale: 125,
+    dprCap: '1.75',
+    msaa: 4,
+    pomMode: 1,
+    bloomStr: 0.28,
+    bloomDiv: 2,
+    exposure: 1.0,
+    grain: 0.048,
+    ca: 0.0012,
+    ibl: 0.65,
+    fpsFloor: 0,
+  },
+  HIGH: {
+    resScale: 100,
+    dprCap: '1.35',
+    msaa: 0,
+    pomMode: 1,
+    bloomStr: 0.26,
+    bloomDiv: 4,
+    exposure: 1.0,
+    grain: 0.048,
+    ca: 0.0012,
+    ibl: 0.62,
+    fpsFloor: 0,
+  },
+  BALANCED: {
+    resScale: 90,
+    dprCap: '1.25',
+    msaa: 0,
+    pomMode: 1,
+    bloomStr: 0.22,
+    bloomDiv: 4,
+    exposure: 1.0,
+    grain: 0.04,
+    ca: 0.001,
+    ibl: 0.56,
+    fpsFloor: 0,
+  },
+  PERFORMANCE: {
+    resScale: 75,
+    dprCap: '1.0',
+    msaa: 0,
+    pomMode: 0,
+    bloomStr: 0.16,
+    bloomDiv: 4,
+    exposure: 1.0,
+    grain: 0.025,
+    ca: 0.0006,
+    ibl: 0.45,
+    fpsFloor: 0,
+  },
 };
 
 export const defaultSettings = {
   preset: 'HIGH',
   ...PRESETS.HIGH,
-  volMaster: 0.80,
+  volMaster: 0.8,
   volSfx: 0.85,
   volBgm: 0.65,
-  volComms: 0.90,
+  volComms: 0.9,
 };
 
 export function loadSettings() {
@@ -26,7 +74,9 @@ export function loadSettings() {
 }
 
 export function saveSettings(settings) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch (_) {}
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  } catch (_) {}
 }
 
 export function blurActiveControl() {

@@ -37,7 +37,8 @@ export function initSettingsAndProfiler({ settings, renderer, scene, reliefShare
     document.getElementById('set-ibl').value = settings.ibl;
     document.getElementById('val-ibl').textContent = Number(settings.ibl).toFixed(2);
     document.getElementById('set-fps-floor').value = String(settings.fpsFloor);
-    document.getElementById('val-fps-floor').textContent = settings.fpsFloor == 0 ? 'Off' : `>=${settings.fpsFloor}`;
+    document.getElementById('val-fps-floor').textContent =
+      settings.fpsFloor == 0 ? 'Off' : `>=${settings.fpsFloor}`;
 
     document.getElementById('set-vol-master').value = settings.volMaster;
     document.getElementById('val-vol-master').textContent = `${Math.round(settings.volMaster * 100)}%`;
@@ -71,10 +72,22 @@ export function initSettingsAndProfiler({ settings, renderer, scene, reliefShare
     saveSettings(settings);
   }
 
-  document.getElementById('btn-profiler').addEventListener('click', () => { toggleProfiler(); blurActiveControl(); });
-  document.getElementById('btn-close-prof').addEventListener('click', () => { toggleProfiler(false); blurActiveControl(); });
-  document.getElementById('btn-settings').addEventListener('click', () => { toggleSettings(); blurActiveControl(); });
-  document.getElementById('btn-close-set').addEventListener('click', () => { toggleSettings(false); blurActiveControl(); });
+  document.getElementById('btn-profiler').addEventListener('click', () => {
+    toggleProfiler();
+    blurActiveControl();
+  });
+  document.getElementById('btn-close-prof').addEventListener('click', () => {
+    toggleProfiler(false);
+    blurActiveControl();
+  });
+  document.getElementById('btn-settings').addEventListener('click', () => {
+    toggleSettings();
+    blurActiveControl();
+  });
+  document.getElementById('btn-close-set').addEventListener('click', () => {
+    toggleSettings(false);
+    blurActiveControl();
+  });
 
   document.querySelectorAll('.preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {

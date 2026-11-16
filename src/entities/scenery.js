@@ -43,7 +43,7 @@ export function createOffshoreOilRig(mats) {
 
   const deckGeo = buildLoftedHull([
     { z: -9.5, hw: 13.0, topY: deckY + 1.5, chineY: deckY + 0.8, botY: deckY, deckFrac: 0.88, keelFrac: 0.88 },
-    { z: 9.5,  hw: 13.0, topY: deckY + 1.5, chineY: deckY + 0.8, botY: deckY, deckFrac: 0.88, keelFrac: 0.88 },
+    { z: 9.5, hw: 13.0, topY: deckY + 1.5, chineY: deckY + 0.8, botY: deckY, deckFrac: 0.88, keelFrac: 0.88 },
   ]);
   rig.add(new THREE.Mesh(deckGeo, reliefArmorMat));
 
@@ -112,14 +112,14 @@ export function createRadarBastion(mats) {
   const g = new THREE.Group();
   const baseGeo = buildLoftedHull([
     { z: -5.5, hw: 5.5, topY: 8.5, chineY: 4.5, botY: -0.5, deckFrac: 0.75, keelFrac: 0.85 },
-    { z: 5.5,  hw: 5.5, topY: 8.5, chineY: 4.5, botY: -0.5, deckFrac: 0.75, keelFrac: 0.85 },
+    { z: 5.5, hw: 5.5, topY: 8.5, chineY: 4.5, botY: -0.5, deckFrac: 0.75, keelFrac: 0.85 },
   ]);
   g.add(new THREE.Mesh(baseGeo, reliefArmorMat));
 
   const tower = new THREE.Mesh(
     buildLoftedHull([
       { z: -2.8, hw: 2.6, topY: 16.5, chineY: 12.5, botY: 8.2, deckFrac: 0.7 },
-      { z: 2.8,  hw: 2.6, topY: 16.5, chineY: 12.5, botY: 8.2, deckFrac: 0.7 },
+      { z: 2.8, hw: 2.6, topY: 16.5, chineY: 12.5, botY: 8.2, deckFrac: 0.7 },
     ]),
     yellowModuleMat
   );
@@ -169,18 +169,22 @@ export function createSeaStack(mats, tall = true) {
   return g;
 }
 
+let gRingShared = null;
+
 export function createGRing(isUpgrade = false) {
+  if (!gRingShared) {
+    gRingShared = {
+      torusGeo: new THREE.TorusGeometry(3.3, 0.32, 10, 24),
+      innerGeo: new THREE.TorusGeometry(2.85, 0.08, 8, 24),
+      stdMat: new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 }),
+      upgMat: new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 }),
+      stdCoreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4) }),
+      upgCoreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4) }),
+    };
+  }
   const g = new THREE.Group();
-  const ringMat = new THREE.MeshStandardMaterial({
-    color: isUpgrade ? 0x3ec8ff : 0xc79238,
-    roughness: 0.28,
-    metalness: 0.85,
-  });
-  const coreMat = new THREE.MeshBasicMaterial({
-    color: isUpgrade ? new THREE.Color(0.5, 2.4, 3.4) : new THREE.Color(2.6, 1.9, 0.4),
-  });
-  const torus = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.32, 10, 24), ringMat);
-  const inner = new THREE.Mesh(new THREE.TorusGeometry(2.85, 0.08, 8, 24), coreMat);
+  const torus = new THREE.Mesh(gRingShared.torusGeo, isUpgrade ? gRingShared.upgMat : gRingShared.stdMat);
+  const inner = new THREE.Mesh(gRingShared.innerGeo, isUpgrade ? gRingShared.upgCoreMat : gRingShared.stdCoreMat);
   g.add(torus, inner);
   g.userData = { isUpgrade };
   return g;
@@ -203,7 +207,13 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     const rig = createOffshoreOilRig(mats);
     rig.position.set(rp.x, 0, rp.z);
     worldPropsGroup.add(rig);
-    sceneryList.push({ mesh: rig, prevPos: rig.position.clone(), currPos: rig.position.clone(), kind: 'oilrig', flybyDone: false });
+    sceneryList.push({
+      mesh: rig,
+      prevPos: rig.position.clone(),
+      currPos: rig.position.clone(),
+      kind: 'oilrig',
+      flybyDone: false,
+    });
   });
 
   [
@@ -215,16 +225,66 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     const b = createRadarBastion(mats);
     b.position.set(bp.x, 0, bp.z);
     worldPropsGroup.add(b);
-    sceneryList.push({ mesh: b, prevPos: b.position.clone(), currPos: b.position.clone(), kind: 'bastion', flybyDone: false });
+    sceneryList.push({
+      mesh: b,
+      prevPos: b.position.clone(),
+      currPos: b.position.clone(),
+      kind: 'bastion',
+      flybyDone: false,
+    });
   });
 
   for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const st = createSeaStack(mats, i % 3 === 0);
-    st.position.set(side * (26 + (i * 7) % 24), 0, -25 - i * 21);
+    st.position.set(side * (26 + ((i * 7) % 24)), 0, -25 - i * 21);
     st.rotation.y = (i * 0.9) % (Math.PI * 2);
     worldPropsGroup.add(st);
-    sceneryList.push({ mesh: st, prevPos: st.position.clone(), currPos: st.position.clone(), kind: 'seastack', flybyDone: false });
+    sceneryList.push({
+      mesh: st,
+      prevPos: st.position.clone(),
+      currPos: st.position.clone(),
+      kind: 'seastack',
+      flybyDone: false,
+    });
   }
   return sceneryList;
+}
+
+/**
+ * Single-draw-call peripheral slipstream air streaks to convey high flight speed
+ * without camera jitter.
+ */
+export function createSpeedLines(scene, count = 68) {
+  const positions = new Float32Array(count * 6);
+  const seeds = [];
+  for (let i = 0; i < count; i++) {
+    const angle = (i * 2.39996) % (Math.PI * 2);
+    const radX = 11.5 + ((i * 13) % 19);
+    const radY = 5.5 + ((i * 7) % 9);
+    const x = Math.cos(angle) * radX;
+    const y = Math.max(1.4, 8.2 + Math.sin(angle) * radY);
+    const z = -((i * 19.3) % 135);
+    seeds.push({ x, y, z, len: 2.2 + (i % 5) * 0.65 });
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.LineBasicMaterial({
+    color: 0xd8f1ff,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+  });
+  const lines = new THREE.LineSegments(geo, mat);
+  lines.frustumCulled = false;
+  scene.add(lines);
+
+  return {
+    lines,
+    mat,
+    positions,
+    seeds,
+    lastScrollZ: 0,
+  };
 }

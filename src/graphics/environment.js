@@ -2,15 +2,94 @@ import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 
 /**
- * Sets up the procedural Rayleigh/Mie + 5-octave 3D Perlin-Billow sky dome,
+ * Builds a seamless tileable 512x512 RGBA8 cloud FBM DataTexture once at startup
+ * (R = 5-octave Perlin-Billow density, G = fine wisp detail) to avoid running
+ * 20x 3D Perlin evaluations per sky pixel every frame.
+ */
+function buildCloudNoiseTexture(size = 512) {
+  const data = new Uint8Array(size * size * 4);
+
+  const hash2 = (ix, iy, period) => {
+    const px = ((ix % period) + period) % period;
+    const py = ((iy % period) + period) % period;
+    const n = Math.sin(px * 127.1 + py * 311.7) * 43758.5453123;
+    const ang = (n - Math.floor(n)) * Math.PI * 2;
+    return [Math.cos(ang), Math.sin(ang)];
+  };
+
+  const perlin2Periodic = (x, y, period) => {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+
+    const g00 = hash2(ix, iy, period);
+    const g10 = hash2(ix + 1, iy, period);
+    const g01 = hash2(ix, iy + 1, period);
+    const g11 = hash2(ix + 1, iy + 1, period);
+
+    const d00 = g00[0] * fx + g00[1] * fy;
+    const d10 = g10[0] * (fx - 1) + g10[1] * fy;
+    const d01 = g01[0] * fx + g01[1] * (fy - 1);
+    const d11 = g11[0] * (fx - 1) + g11[1] * (fy - 1);
+
+    const nx0 = d00 + (d10 - d00) * ux;
+    const nx1 = d01 + (d11 - d01) * ux;
+    const val = (nx0 + (nx1 - nx0) * uy) * 1.35 + 0.5;
+    return val < 0 ? 0 : val > 1 ? 1 : val;
+  };
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      let sum = 0;
+      let amp = 0.52;
+      let freq = 4;
+      for (let o = 0; o < 5; o++) {
+        const pn = perlin2Periodic(u * freq, v * freq, freq);
+        const billow = 1.0 - Math.abs(pn * 2.0 - 1.0);
+        const mixed = pn * 0.55 + billow * 0.45;
+        sum += amp * mixed;
+        freq *= 2;
+        amp *= 0.49;
+      }
+      const wispA = perlin2Periodic(u * 12, v * 12, 12);
+      const wispB = perlin2Periodic(u * 24 + 0.3, v * 24 + 0.7, 24);
+      const wisp = wispA * 0.65 + (1.0 - Math.abs(wispB * 2.0 - 1.0)) * 0.35;
+
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(sum * 255)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(wisp * 255)));
+      data[idx + 2] = 255;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Sets up the procedural Rayleigh/Mie + pre-baked Perlin-Billow sky dome,
  * pre-baked PMREM IBL environment, directional/hemisphere lights, and
  * GGX sun-glitter cerulean ocean.
  */
 export function createEnvironment(scene, renderer, textures, settings) {
+  const cloudTex = buildCloudNoiseTexture(512);
   const skyUniforms = {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
+    uCloudTex: { value: cloudTex },
   };
 
   const skyMat = new THREE.ShaderMaterial({
@@ -30,70 +109,31 @@ export function createEnvironment(scene, renderer, textures, settings) {
       uniform float uTime;
       uniform float uScrollZ;
       uniform vec3 uSunDir;
+      uniform sampler2D uCloudTex;
       varying vec3 vWorldDir;
 
-      vec3 hash33(vec3 p) {
-        p = vec3(
-          dot(p, vec3(127.1, 311.7, 74.7)),
-          dot(p, vec3(269.5, 183.3, 246.1)),
-          dot(p, vec3(113.5, 271.9, 124.6))
-        );
-        return -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
+      float sampleCloudDensity(vec2 uv, float morphShift) {
+        float base = texture2D(uCloudTex, uv).r;
+        float wisp = texture2D(uCloudTex, uv * 1.75 + vec2(morphShift, -morphShift * 0.65)).g;
+        return mix(base, wisp, 0.22);
       }
 
-      float perlin3D(vec3 p) {
-        vec3 i = floor(p);
-        vec3 f = fract(p);
-        vec3 u = f * f * (3.0 - 2.0 * f);
-
-        float n000 = dot(hash33(i + vec3(0,0,0)), f - vec3(0,0,0));
-        float n100 = dot(hash33(i + vec3(1,0,0)), f - vec3(1,0,0));
-        float n010 = dot(hash33(i + vec3(0,1,0)), f - vec3(0,1,0));
-        float n110 = dot(hash33(i + vec3(1,1,0)), f - vec3(1,1,0));
-        float n001 = dot(hash33(i + vec3(0,0,1)), f - vec3(0,0,1));
-        float n101 = dot(hash33(i + vec3(1,0,1)), f - vec3(1,0,1));
-        float n011 = dot(hash33(i + vec3(0,1,1)), f - vec3(0,1,1));
-        float n111 = dot(hash33(i + vec3(1,1,1)), f - vec3(1,1,1));
-
-        float nx00 = mix(n000, n100, u.x);
-        float nx10 = mix(n010, n110, u.x);
-        float nx01 = mix(n001, n101, u.x);
-        float nx11 = mix(n011, n111, u.x);
-        float nxy0 = mix(nx00, nx10, u.y);
-        float nxy1 = mix(nx01, nx11, u.y);
-        return clamp(mix(nxy0, nxy1, u.z) * 1.45 + 0.5, 0.0, 1.0);
-      }
-
-      float cloudFbm(vec3 p) {
-        float sum = 0.0;
-        float amp = 0.52;
-        float freq = 1.0;
-        for (int i = 0; i < 5; i++) {
-          float pn = perlin3D(p * freq);
-          float billow = 1.0 - abs(pn * 2.0 - 1.0);
-          float mixed = mix(pn, billow, 0.45);
-          sum += amp * mixed;
-          freq *= 2.06;
-          amp *= 0.49;
-        }
-        return sum;
-      }
-
-      vec4 evalCloudLayer(vec3 dir, float altitude, float scale, float scrollFactor, float seedZ) {
+      vec4 evalCloudLayer(vec3 dir, float altitude, float scale, float scrollFactor, float seedOffset) {
         if (dir.y <= 0.015) return vec4(0.0);
         float t = altitude / dir.y;
         vec2 hit = dir.xz * t;
         hit.y -= uScrollZ * scrollFactor;
         hit.x += uTime * (1.2 + scrollFactor * 2.0);
-        vec3 sampleP = vec3(hit * scale, seedZ + uTime * 0.012);
-        float d = cloudFbm(sampleP);
-        float density = smoothstep(0.46, 0.74, d);
+        vec2 uv = hit * scale + vec2(seedOffset, seedOffset * 0.618);
+        float morph = uTime * 0.0045;
+        float d = sampleCloudDensity(uv, morph);
+        float density = smoothstep(0.45, 0.72, d);
         float horizonFade = smoothstep(0.015, 0.16, dir.y) * exp(-t * 0.0012);
         density *= horizonFade;
         if (density < 0.005) return vec4(0.0);
 
-        float dSun = cloudFbm(sampleP + uSunDir * 0.24);
-        float lit = clamp(0.52 + (d - dSun) * 4.2 + dir.y * 0.3, 0.0, 1.0);
+        float dSun = sampleCloudDensity(uv + uSunDir.xz * 0.022, morph);
+        float lit = clamp(0.54 + (d - dSun) * 4.5 + dir.y * 0.3, 0.0, 1.0);
         vec3 baseCol = vec3(0.24, 0.31, 0.45);
         vec3 topCol  = vec3(0.92, 0.87, 0.77);
         vec3 col = mix(baseCol, topCol, lit);
@@ -116,8 +156,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
         sky = min(sky, vec3(0.96));
 
         if (y > 0.01) {
-          vec4 cHigh = evalCloudLayer(dir, 78.0, 0.0055, 0.36, 4.2);
-          vec4 cLow  = evalCloudLayer(dir, 42.0, 0.0085, 0.75, 1.3);
+          vec4 cHigh = evalCloudLayer(dir, 78.0, 0.00135, 0.36, 0.17);
+          vec4 cLow  = evalCloudLayer(dir, 42.0, 0.00210, 0.75, 0.53);
           sky = mix(sky, cHigh.rgb, cHigh.a);
           sky = mix(sky, cLow.rgb, cLow.a);
         } else {
@@ -129,7 +169,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
     `,
   });
 
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(480, 40, 28), skyMat);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(480, 32, 22), skyMat);
+  skyDome.renderOrder = 50;
   scene.add(skyDome);
 
   // Pre-bake IBL Environment once at startup via PMREMGenerator
@@ -195,23 +236,23 @@ export function createEnvironment(scene, renderer, textures, settings) {
         uniform vec3 uSunDir;
         uniform sampler2D uWaveNorm;
         varying vec3 vOceanWorldPos;
+        vec3 wnCachedOcean;
         vec3 getOceanWorldNormal() {
           vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, (vOceanWorldPos.z - uScrollZ) * 0.042 - uTime * 0.055);
           vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, (vOceanWorldPos.z - uScrollZ) * 0.068 + uTime * 0.042);
           vec3 nA = texture2D(uWaveNorm, uvA).xyz * 2.0 - 1.0;
           vec3 nB = texture2D(uWaveNorm, uvB).xyz * 2.0 - 1.0;
-          vec3 nMix = normalize(vec3((nA.x + nB.x) * 0.48, 1.0, (nA.y + nB.y) * 0.48));
-          return nMix;
+          return normalize(vec3((nA.x + nB.x) * 0.48, 1.0, (nA.y + nB.y) * 0.48));
         }`
       )
       .replace(
         '#include <normal_fragment_maps>',
-        `vec3 wnOcean = getOceanWorldNormal();
-        normal = normalize((viewMatrix * vec4(wnOcean, 0.0)).xyz);`
+        `wnCachedOcean = getOceanWorldNormal();
+        normal = normalize((viewMatrix * vec4(wnCachedOcean, 0.0)).xyz);`
       )
       .replace(
         '#include <dithering_fragment>',
-        `vec3 wnGlint = getOceanWorldNormal();
+        `vec3 wnGlint = wnCachedOcean;
         vec3 Vg = normalize(cameraPosition - vOceanWorldPos);
         vec3 Lg = normalize(uSunDir);
         vec3 Hg = normalize(Lg + Vg);
@@ -225,6 +266,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
         #include <dithering_fragment>`
       );
   };
+  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v2';
 
   const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(820, 720, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;

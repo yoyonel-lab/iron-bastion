@@ -17,11 +17,11 @@ export function createIronBastionBoss(mats) {
   root.add(carrierHull);
 
   const hullGeo = buildLoftedHull([
-    { z: -27, hw: 1.2,  topY: 7.0, chineY: 4.2, botY: -0.6, deckFrac: 0.60, keelFrac: 0.35 },
-    { z: -15, hw: 8.6,  topY: 8.4, chineY: 4.8, botY: -0.8, deckFrac: 0.84, keelFrac: 0.62 },
-    { z: 0,   hw: 10.6, topY: 9.0, chineY: 5.0, botY: -0.8, deckFrac: 0.90, keelFrac: 0.70 },
-    { z: 18,  hw: 9.8,  topY: 8.8, chineY: 4.8, botY: -0.8, deckFrac: 0.88, keelFrac: 0.68 },
-    { z: 26,  hw: 6.2,  topY: 8.0, chineY: 4.4, botY: -0.6, deckFrac: 0.80, keelFrac: 0.52 },
+    { z: -27, hw: 1.2, topY: 7.0, chineY: 4.2, botY: -0.6, deckFrac: 0.6, keelFrac: 0.35 },
+    { z: -15, hw: 8.6, topY: 8.4, chineY: 4.8, botY: -0.8, deckFrac: 0.84, keelFrac: 0.62 },
+    { z: 0, hw: 10.6, topY: 9.0, chineY: 5.0, botY: -0.8, deckFrac: 0.9, keelFrac: 0.7 },
+    { z: 18, hw: 9.8, topY: 8.8, chineY: 4.8, botY: -0.8, deckFrac: 0.88, keelFrac: 0.68 },
+    { z: 26, hw: 6.2, topY: 8.0, chineY: 4.4, botY: -0.6, deckFrac: 0.8, keelFrac: 0.52 },
   ]);
   carrierHull.add(new THREE.Mesh(hullGeo, darkDeckMat));
 
@@ -115,7 +115,10 @@ export function createIronBastionBoss(mats) {
     rotor.add(core, ringA, ringB);
     genGroup.add(rotor);
 
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(2.45, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.62), fresnelDomeMat);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(2.45, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      fresnelDomeMat
+    );
     dome.position.y = 0.85;
     genGroup.add(dome);
 

@@ -145,7 +145,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
     composer.setSize(activeInternalW, activeInternalH);
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
-    bloomPass.setSize(Math.max(2, Math.floor(activeInternalW / bDiv)), Math.max(2, Math.floor(activeInternalH / bDiv)));
+    bloomPass.setSize(
+      Math.max(2, Math.floor(activeInternalW / bDiv)),
+      Math.max(2, Math.floor(activeInternalH / bDiv))
+    );
   }
 
   function buildComposer() {
@@ -173,7 +176,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
     bloomPass = wrapTimedPass(
       new UnrealBloomPass(
-        new THREE.Vector2(Math.max(2, Math.floor(activeInternalW / bDiv)), Math.max(2, Math.floor(activeInternalH / bDiv))),
+        new THREE.Vector2(
+          Math.max(2, Math.floor(activeInternalW / bDiv)),
+          Math.max(2, Math.floor(activeInternalH / bDiv))
+        ),
         settings.bloomStr,
         0.32,
         1.08

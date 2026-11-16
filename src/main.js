@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 import { loadSettings } from './core/settings.js';
+import { createWorldArenas } from './core/arena.js';
 import { createGameLoop } from './core/loop.js';
 import { SoundEngine } from './audio/SoundEngine.js';
 import { buildTextures } from './graphics/textures.js';
@@ -9,7 +10,7 @@ import { createMaterialLibrary } from './graphics/materials.js';
 import { createEnvironment } from './graphics/environment.js';
 import { createPostFX } from './graphics/postfx.js';
 import { createArwingRig } from './entities/ArwingRig.js';
-import { spawnCorridorScenery } from './entities/scenery.js';
+import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
 import { createIronBastionBoss } from './entities/IronBastionBoss.js';
 import { createGameState } from './gameplay/state.js';
 import { createPhotoController } from './gameplay/photoMode.js';
@@ -36,7 +37,7 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0x98a6be, 95, 320);
 
 const camera = new THREE.PerspectiveCamera(37.8, window.innerWidth / window.innerHeight, 0.3, 620);
-camera.setFocalLength(35);
+camera.setFocalLength(33);
 camera.position.set(0, 8.2, 10.8);
 
 const orbitControls = new OrbitControls(camera, renderer.domElement);
@@ -71,11 +72,13 @@ scene.add(boss.root);
 const worldPropsGroup = new THREE.Group();
 scene.add(worldPropsGroup);
 const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
+const speedLines = createSpeedLines(scene);
 
 const dynamicGroup = new THREE.Group();
 scene.add(dynamicGroup);
 
-const { state, kin, projectiles, enemies, rings, fireballs, keys } = createGameState();
+const arenas = createWorldArenas(dynamicGroup, textures);
+const { state, kin, keys } = createGameState();
 
 const sim = createSimulation({
   state,
@@ -83,13 +86,8 @@ const sim = createSimulation({
   keys,
   arwing,
   boss,
-  dynamicGroup,
+  arenas,
   sceneryList,
-  enemies,
-  projectiles,
-  rings,
-  fireballs,
-  textures,
   camera,
   orbitControls,
   sound,
@@ -99,6 +97,7 @@ const sim = createSimulation({
 const hud = createHudController({
   state,
   boss,
+  arenas,
   camera,
   renderer,
   postfx,
@@ -113,7 +112,7 @@ const photo = createPhotoController({
   kin,
   arwing,
   boss,
-  enemies,
+  enemies: arenas.allEnemySlots,
   sceneryList,
   camera,
   orbitControls,
@@ -127,9 +126,8 @@ loopRef = createGameLoop({
   camera,
   orbitControls,
   sceneryList,
-  enemies,
-  projectiles,
-  rings,
+  speedLines,
+  arenas,
   skyUniforms,
   oceanUniforms,
   renderer,
@@ -155,7 +153,8 @@ window.__IRON_BASTION__ = {
   kin,
   arwing,
   boss,
-  enemies,
+  arenas,
+  enemies: arenas.allEnemySlots,
   sceneryList,
   camera,
   orbitControls,
@@ -167,6 +166,11 @@ window.__IRON_BASTION__ = {
   enterPhase2Boss: sim.enterPhase2Boss,
   startMission: sim.startMission,
   getDrawCalls: () => renderer.info.render.calls,
+  getMemoryInfo: () => ({
+    geometries: renderer.info.memory.geometries,
+    textures: renderer.info.memory.textures,
+    arena: arenas.getStats(),
+  }),
 };
 
 loopRef.start();
