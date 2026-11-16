@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring, perlin1D } from '../core/math.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
+import { resolveSteerInput } from '../input/steer.js';
+import { NOOP_HAPTICS } from '../input/haptics.js';
 
 // Pre-allocated scratch math objects (zero runtime heap allocation)
 const _vA = new THREE.Vector3();
@@ -53,6 +55,7 @@ export function createSimulation({
   sound,
   comms,
   orbitControls,
+  haptics = NOOP_HAPTICS,
 }) {
   const { projectilePool, enemyPools, fireballPool, boltVariants } = arenas;
   const enemyPoolList = arenas.enemyPoolList;
@@ -95,7 +98,10 @@ export function createSimulation({
 
     const tier = big ? (scale >= 3.2 ? 'boss' : 'medium') : 'small';
     sound.playExplosion(tier, clamp(pos.x / 18, -1, 1));
-    if (big) state.trauma = clamp(state.trauma + 0.72, 0, 1);
+    if (big) {
+      state.trauma = clamp(state.trauma + 0.72, 0, 1);
+      haptics.explosion();
+    }
   }
 
   function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0) {
@@ -298,6 +304,7 @@ export function createSimulation({
     if (state.bombs <= 0 || !state.started || state.ended || state.simPaused) return;
     state.bombs--;
     sound.playNovaBomb();
+    haptics.bomb();
     _vC.copy(kin.shipPos).add(_vA.set(0, 0, -42));
     spawnFireball(_vC, 4.8, true);
 
@@ -323,6 +330,7 @@ export function createSimulation({
     state.damageFlashTimer = 0.14;
     damageVigEl.style.opacity = '1';
     sound.playDamage();
+    haptics.damage();
 
     if (state.shield <= 0) endMission(false);
   }
@@ -502,20 +510,9 @@ export function createSimulation({
   }
 
   function stepShipRig(dt) {
-    let inX = 0;
-    let inY = 0;
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) inX -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) inX += 1;
-    if (keys.has('KeyW') || keys.has('KeyZ') || keys.has('ArrowUp')) inY += 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) inY -= 1;
-
-    if (state.mouseAim && inX === 0 && inY === 0) {
-      inX = clamp(state.mouseX * 1.35, -1, 1);
-      inY = clamp(state.mouseY * 1.35, -1, 1);
-    }
-
-    const desiredVx = applyBorderCushion(inX * 28.0, kin.shipPos.x, -18, 18, 2.5);
-    const desiredVy = applyBorderCushion(inY * 20.0, kin.shipPos.y, 2.6, 14.5, 2.5);
+    const steer = resolveSteerInput(keys, state);
+    const desiredVx = applyBorderCushion(steer.x * 28.0, kin.shipPos.x, -18, 18, 2.5);
+    const desiredVy = applyBorderCushion(steer.y * 20.0, kin.shipPos.y, 2.6, 14.5, 2.5);
     const velAlpha = 1 - Math.exp(-11.5 * dt);
     kin.shipVel.x = lerp(kin.shipVel.x, desiredVx, velAlpha);
     kin.shipVel.y = lerp(kin.shipVel.y, desiredVy, velAlpha);
@@ -628,7 +625,7 @@ export function createSimulation({
 
   function stepWeaponsAndLock(dt) {
     if (state.fireCooldown > 0) state.fireCooldown -= dt;
-    if (state.fireHeld) {
+    if (state.fireHeld || state.autoFire) {
       state.fireHoldTime += dt;
       if (state.fireCooldown <= 0) {
         spawnPlayerLaser();
@@ -643,6 +640,7 @@ export function createSimulation({
           state.lockedTarget = best;
           state.lockedTargetGen = best.genId || 0;
           sound.playLockChirp();
+          haptics.lock();
         }
       }
     }
@@ -1013,12 +1011,13 @@ export function createSimulation({
 
   function stepPhysics(dt) {
     state.simTime += dt;
-    if (!state.started || state.ended) return;
-
+    // Damage flash must fade even when the mission just ended (otherwise the red vignette stays stuck).
     if (state.damageFlashTimer > 0) {
       state.damageFlashTimer -= dt;
       if (state.damageFlashTimer <= 0) damageVigEl.style.opacity = '0';
     }
+    if (!state.started || state.ended) return;
+
     if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
     if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - dt);
     if (state.shield > 0 && state.shield <= 25) sound.playLowShieldAlert();

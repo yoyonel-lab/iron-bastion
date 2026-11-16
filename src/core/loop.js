@@ -20,6 +20,7 @@ export function createGameLoop({
   postfx,
   sim,
   hud,
+  pollInputs = () => {},
 }) {
   const FRAME_CAP = 120;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
@@ -54,6 +55,7 @@ export function createGameLoop({
     if (frameCount < FRAME_CAP) frameCount++;
 
     const simStart = performance.now();
+    pollInputs();
     if (!state.simPaused) {
       accumulator += Math.min(realDt, 0.1);
       while (accumulator >= FIXED_DT) {

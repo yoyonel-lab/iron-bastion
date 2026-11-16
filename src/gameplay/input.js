@@ -1,43 +1,26 @@
 import { blurActiveControl } from '../core/settings.js';
-
-function releaseHomingLock(state, sim) {
-  const tgt = state.lockedTarget;
-  if (tgt && tgt.alive && (tgt.genId || 0) === state.lockedTargetGen) {
-    sim.spawnHomingBolt(tgt);
-  }
-  state.rmbHeld = false;
-  state.rmbHoldTime = 0;
-  state.lockedTarget = null;
-  state.lockedTargetGen = 0;
-}
-
-function triggerBarrelRoll(code, state, kin, sound) {
-  if (state.simPaused || !state.started || state.ended) return;
-  if (state.rollTimer > 0 || state.rollCooldown > 0) return;
-  state.rollDir = code === 'KeyQ' ? 1 : -1;
-  state.rollTimer = 0.42;
-  state.rollCooldown = 0.14;
-  kin.shipVel.x += -state.rollDir * 14.5;
-  sound.playBarrelRoll();
-}
+import { NOOP_HAPTICS } from '../input/haptics.js';
+import {
+  triggerBarrelRoll,
+  releaseHomingLock,
+  photoNextTarget,
+  photoResetView,
+  photoToggleUi,
+} from '../input/actions.js';
 
 function handlePhotoKey(e, state, photo, sound) {
   if (!state.simPaused) return false;
   if (e.code === 'Tab') {
     e.preventDefault();
-    state.photoTargetIndex++;
-    sound.playUiClick(980);
-    photo.focusPhotoSubject(true);
+    photoNextTarget(state, photo, sound);
     return true;
   }
   if (e.code === 'KeyH') {
-    state.photoUiHidden = !state.photoUiHidden;
-    document.getElementById('hud').classList.toggle('chrome-hidden', state.photoUiHidden);
+    photoToggleUi(state);
     return true;
   }
   if (e.code === 'KeyR') {
-    sound.playUiClick(820);
-    photo.focusPhotoSubject(true);
+    photoResetView(photo, sound);
     return true;
   }
   return false;
@@ -72,9 +55,10 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
   return false;
 }
 
-function handleCombatKey(e, state, kin, sound, sim) {
+function handleCombatKey(e, ctx) {
+  const { state, kin, sound, sim, haptics } = ctx;
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
-    triggerBarrelRoll(e.code, state, kin, sound);
+    triggerBarrelRoll(e.code, state, kin, sound, haptics);
   } else if (e.code === 'KeyB' && e.shiftKey && state.started && !state.ended) {
     sim.enterPhase2Boss();
   } else if (e.code === 'KeyB' && !e.shiftKey) {
@@ -117,12 +101,14 @@ function bindButtonControls(state, sound, sim) {
 }
 
 /** Binds keyboard, pointer, Photo Mode, Profiler (F2), Settings (F3), and HUD pill controls. */
-export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, photo, ui, postfx }) {
+export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, photo, ui, haptics = NOOP_HAPTICS }) {
+  const ctx = { state, kin, sound, sim, haptics };
+
   window.addEventListener('keydown', (e) => {
     keys.add(e.code);
     if (handleGlobalShortcut(e, state, sound, photo, ui)) return;
     if (handlePhotoKey(e, state, photo, sound)) return;
-    handleCombatKey(e, state, kin, sound, sim);
+    handleCombatKey(e, ctx);
   });
 
   window.addEventListener('keyup', (e) => {
@@ -172,5 +158,4 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
 
   window.addEventListener('contextmenu', (e) => e.preventDefault());
   bindButtonControls(state, sound, sim);
-  window.addEventListener('resize', postfx.resizeRenderer);
 }

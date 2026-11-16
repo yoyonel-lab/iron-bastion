@@ -1,0 +1,59 @@
+import { NOOP_HAPTICS } from './haptics.js';
+
+/**
+ * Input-source agnostic gameplay actions shared by keyboard, mouse, touch and gamepad.
+ * Each helper only mutates the shared game state or delegates to simulation / photo controllers.
+ */
+
+export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTICS) {
+  if (state.simPaused || !state.started || state.ended) return;
+  if (state.rollTimer > 0 || state.rollCooldown > 0) return;
+  state.rollDir = code === 'KeyQ' ? 1 : -1;
+  state.rollTimer = 0.42;
+  state.rollCooldown = 0.14;
+  kin.shipVel.x += -state.rollDir * 14.5;
+  sound.playBarrelRoll();
+  haptics.roll();
+}
+
+export function beginLock(state) {
+  state.rmbHeld = true;
+  state.rmbHoldTime = 0;
+}
+
+export function releaseHomingLock(state, sim) {
+  const tgt = state.lockedTarget;
+  if (tgt && tgt.alive && (tgt.genId || 0) === state.lockedTargetGen) {
+    sim.spawnHomingBolt(tgt);
+  }
+  state.rmbHeld = false;
+  state.rmbHoldTime = 0;
+  state.lockedTarget = null;
+  state.lockedTargetGen = 0;
+}
+
+export function setFire(state, on) {
+  state.fireHeld = on;
+  if (!on) state.fireHoldTime = 0;
+}
+
+export function setVirtualKey(keys, code, down) {
+  if (down) keys.add(code);
+  else keys.delete(code);
+}
+
+export function photoNextTarget(state, photo, sound) {
+  state.photoTargetIndex++;
+  sound.playUiClick(980);
+  photo.focusPhotoSubject(true);
+}
+
+export function photoResetView(photo, sound) {
+  sound.playUiClick(820);
+  photo.focusPhotoSubject(true);
+}
+
+export function photoToggleUi(state) {
+  state.photoUiHidden = !state.photoUiHidden;
+  document.getElementById('hud').classList.toggle('chrome-hidden', state.photoUiHidden);
+}

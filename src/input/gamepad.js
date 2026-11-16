@@ -1,0 +1,138 @@
+import { computeStick } from './steer.js';
+import {
+  triggerBarrelRoll,
+  beginLock,
+  releaseHomingLock,
+  setFire,
+  setVirtualKey,
+  photoNextTarget,
+} from './actions.js';
+import { NOOP_HAPTICS } from './haptics.js';
+
+/** Standard Gamepad API mapping (Xbox / PlayStation / most Bluetooth pads in "standard" layout). */
+export const PAD = Object.freeze({
+  A: 0,
+  B: 1,
+  X: 2,
+  Y: 3,
+  LB: 4,
+  RB: 5,
+  LT: 6,
+  RT: 7,
+  START: 9,
+  UP: 12,
+  DOWN: 13,
+  LEFT: 14,
+  RIGHT: 15,
+});
+
+const BUTTON_COUNT = 17;
+const STICK_DEADZONE = 0.18;
+const _stick = { knobX: 0, knobY: 0, x: 0, y: 0 };
+
+function firstConnectedPad(pads) {
+  if (!pads) return null;
+  for (let i = 0; i < pads.length; i++) {
+    if (pads[i] && pads[i].connected !== false) return pads[i];
+  }
+  return null;
+}
+
+/**
+ * Polled gamepad controller. Zero per-frame allocation once a pad is connected;
+ * polling is skipped entirely until the browser reports a `gamepadconnected` event.
+ */
+export function createGamepadController({
+  state,
+  kin,
+  keys,
+  sound,
+  sim,
+  photo,
+  haptics = NOOP_HAPTICS,
+  getPads = () => globalThis.navigator?.getGamepads?.() ?? null,
+  win = globalThis.window,
+}) {
+  const cur = new Uint8Array(BUTTON_COUNT);
+  const prev = new Uint8Array(BUTTON_COUNT);
+  let active = false;
+
+  const rising = (i) => cur[i] === 1 && prev[i] === 0;
+  const falling = (i) => cur[i] === 0 && prev[i] === 1;
+
+  function sampleButtons(pad) {
+    for (let i = 0; i < BUTTON_COUNT; i++) {
+      cur[i] = pad.buttons[i] && pad.buttons[i].pressed ? 1 : 0;
+    }
+  }
+
+  function readSteer(pad) {
+    computeStick(pad.axes[0] || 0, pad.axes[1] || 0, 1, STICK_DEADZONE, _stick);
+    let x = _stick.x;
+    let y = _stick.y;
+    if (x === 0 && y === 0) {
+      x = cur[PAD.RIGHT] - cur[PAD.LEFT];
+      y = cur[PAD.UP] - cur[PAD.DOWN];
+    }
+    state.padX = x;
+    state.padY = y;
+  }
+
+  function handleWeapons() {
+    if (rising(PAD.A)) setFire(state, true);
+    else if (falling(PAD.A)) setFire(state, false);
+    if (rising(PAD.X)) beginLock(state);
+    else if (falling(PAD.X)) releaseHomingLock(state, sim);
+    if (rising(PAD.B)) sim.triggerNovaBomb();
+  }
+
+  function handleFlight() {
+    if (cur[PAD.RT] !== prev[PAD.RT]) setVirtualKey(keys, 'Space', cur[PAD.RT] === 1);
+    if (cur[PAD.LT] !== prev[PAD.LT]) setVirtualKey(keys, 'KeyC', cur[PAD.LT] === 1);
+    if (rising(PAD.LB)) triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
+    if (rising(PAD.RB)) triggerBarrelRoll('KeyE', state, kin, sound, haptics);
+  }
+
+  function handleSystem() {
+    if (rising(PAD.START)) {
+      if (!state.started || state.ended) sim.startMission(false);
+      else photo.togglePhotoMode();
+    }
+    if (rising(PAD.Y) && state.simPaused) photoNextTarget(state, photo, sound);
+  }
+
+  function release() {
+    state.padX = 0;
+    state.padY = 0;
+    setVirtualKey(keys, 'Space', false);
+    setVirtualKey(keys, 'KeyC', false);
+    prev.fill(0);
+    cur.fill(0);
+  }
+
+  function poll() {
+    if (!active) return false;
+    const pad = firstConnectedPad(getPads());
+    if (!pad) {
+      release();
+      return false;
+    }
+    sampleButtons(pad);
+    readSteer(pad);
+    handleWeapons();
+    handleFlight();
+    handleSystem();
+    prev.set(cur);
+    return true;
+  }
+
+  win.addEventListener('gamepadconnected', () => {
+    active = true;
+  });
+  win.addEventListener('gamepaddisconnected', () => {
+    active = false;
+    release();
+  });
+
+  return { poll, isActive: () => active };
+}
