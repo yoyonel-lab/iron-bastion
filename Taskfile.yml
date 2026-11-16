@@ -4,6 +4,7 @@ vars:
   PORT: '{{.PORT | default "8080"}}'
   HOST: '{{.HOST | default "127.0.0.1"}}'
   OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-e2e"}}'
+  QR_ARGS: '{{.QR_ARGS | default ""}}'
 
 tasks:
   default:
@@ -15,6 +16,21 @@ tasks:
     desc: Démarrer le serveur HTTP local (PORT={{.PORT}})
     cmds:
       - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}"
+
+  serve:lan:
+    desc: Servir sur le réseau local + QR-Codes des endpoints de test mobile (PORT={{.PORT}}, HTTP non sécurisé)
+    cmds:
+      - ./scripts/serve.sh "0.0.0.0" "{{.PORT}}"
+
+  qr:
+    desc: Afficher les QR-Codes ASCII des endpoints de test LAN (QR_ARGS="--ascii|--invert|--only touch|--host <ip>")
+    cmds:
+      - node --env-file-if-exists=.env ./scripts/qr_urls.mjs --port "{{.PORT}}" {{.QR_ARGS}}
+
+  qr:prod:
+    desc: Afficher les QR-Codes ASCII des endpoints de production HTTPS (O2SWITCH_URL, QR_ARGS optionnel)
+    cmds:
+      - node --env-file-if-exists=.env ./scripts/qr_urls.mjs --prod {{.QR_ARGS}}
 
   play:
     desc: Lancer le serveur HTTP et ouvrir le jeu dans le navigateur
@@ -56,6 +72,11 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/e2e_verify.mjs
 
+  test:e2e:touch:
+    desc: Exécuter le test E2E tactile émulé (multi-touch CDP) + captures paysage / portrait / photo
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/e2e_touch.mjs
+
   check:
     desc: Vérifier syntaxe JS, câblage HTML, absence de TODO et CDN Three.js
     cmds:
@@ -71,11 +92,12 @@ tasks:
       - task: test:unit
 
   verify:
-    desc: Exécuter toutes les vérifications (check + qa + test:e2e)
+    desc: Exécuter toutes les vérifications (check + qa + test:e2e + test:e2e:touch)
     cmds:
       - task: check
       - task: qa
       - task: test:e2e
+      - task: test:e2e:touch
 
   o2switch:dry-run:
     desc: Simuler la synchronisation statique vers o2switch (sans modifier le serveur)
