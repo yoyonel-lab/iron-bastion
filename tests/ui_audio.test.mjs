@@ -1,0 +1,167 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
+import { defaultSettings } from '../src/core/settings.js';
+import { SoundEngine } from '../src/audio/SoundEngine.js';
+import { createComms } from '../src/ui/comms.js';
+import { createHudController } from '../src/ui/hud.js';
+import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
+import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+
+test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => {
+  createDomMock();
+  globalThis.window.AudioContext = createAudioContextMock();
+  const sfx = new SoundEngine({ ...defaultSettings });
+  sfx.init();
+  assert.ok(sfx.ctx !== null);
+
+  sfx.setThrust(1.0, false);
+  sfx.setThrust(0.0, true);
+  sfx.playBoost();
+  sfx.playBrake();
+  sfx.playLaser(1, 0);
+  sfx.playLaser(2, -0.5);
+  sfx.playLaser(3, 0.5);
+  sfx.playHit(true, 0.2);
+  sfx.playEnemyFire(-0.3);
+  sfx.playLockChirp();
+  sfx.playHomingRelease();
+  sfx.playNovaBomb();
+  sfx.playBarrelRoll();
+  sfx.playDeflect();
+  sfx.playDopplerFlyby(0.4, true);
+  sfx.playExplosion('small', 0);
+  sfx.playExplosion('medium', 0.2);
+  sfx.playExplosion('boss', -0.2);
+  sfx.playRingChime(true);
+  sfx.playDamage();
+  sfx.playLowShieldAlert();
+  sfx.playUiClick();
+  sfx.playFanfare(true);
+  sfx.playFanfare(false);
+  sfx.playCommsChirp('FALCO');
+  sfx.playVoiceBleep(380);
+  sfx.ctx.currentTime += 0.25;
+  sfx.updateBGM(true, false);
+  sfx.ctx.currentTime += 0.25;
+  sfx.updateBGM(true, true);
+
+  assert.equal(sfx.toggleBgm(), false);
+  assert.equal(sfx.toggleMute(), false);
+});
+
+test('createComms, createHudController, and initSettingsAndProfiler update DOM', () => {
+  const { presetBtns } = createDomMock();
+  const sound = { playCommsChirp() {}, playVoiceBleep() {}, applyVolumes() {} };
+  const comms = createComms(sound);
+  comms.pushComms('FOX // LEADER', 'Test message', '#57e6ff', 360, 0.2);
+  comms.updateComms(0.05);
+  comms.updateComms(0.25);
+  assert.equal(document.getElementById('comms-box').classList.contains('active'), false);
+
+  const mat = new THREE.MeshBasicMaterial();
+  const boss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const settings = { ...defaultSettings, fpsFloor: 120 };
+  const reliefSharedScale = { value: 0.016 };
+  const renderer = {
+    toneMappingExposure: 1,
+    info: { render: { calls: 10, triangles: 200 }, memory: { geometries: 50, textures: 10 } },
+  };
+  const scene = { environmentIntensity: 0.62 };
+  const postfx = {
+    getInternalSize: () => ({ width: 1280, height: 720 }),
+    getBloomPass: () => ({ strength: 0.26 }),
+    getCinematicPass: () => ({
+      uniforms: { uGrainIntensity: { value: 0.048 }, uChromaticAberration: { value: 0.0012 } },
+    }),
+    gpuTimesMs: { scene: 1.2, bloom: 0.4, grade: 0.3 },
+    buildComposer() {},
+    resizeRenderer() {},
+  };
+
+  const panel = initSettingsAndProfiler({ settings, renderer, scene, reliefSharedScale, sound, postfx });
+  panel.toggleProfiler(true);
+  panel.toggleSettings(true);
+  document.getElementById('btn-profiler').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-close-prof').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-settings').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-close-set').dispatchEvent({ type: 'click' });
+  panel.toggleProfiler(true);
+  presetBtns[3].dispatchEvent({ type: 'click' });
+  assert.equal(settings.preset, 'PERFORMANCE');
+  document.getElementById('set-res-scale').dispatchEvent({ type: 'input', target: { value: '85' } });
+  document.getElementById('set-msaa').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(settings.resScale, 85);
+  assert.equal(settings.msaa, 2);
+
+  const state = {
+    started: true,
+    simPaused: false,
+    phase: 1,
+    phaseTimer: 10,
+    phase1Duration: 50,
+    shield: 25,
+    boost: 80,
+    weaponTier: 1,
+    bombs: 2,
+    score: 1500,
+    lockedTarget: { alive: true, genId: 1, isBossGen: true, gen: boss.shieldGens[0] },
+    lockedTargetGen: 1,
+  };
+  const hud = createHudController({
+    state,
+    boss,
+    arenas: {
+      getStats: () => ({ projActive: 2, projCap: 180, enemyActive: 1, enemyCap: 24, fbActive: 0, fbCap: 40 }),
+    },
+    camera: new THREE.PerspectiveCamera(),
+    renderer,
+    postfx,
+    settings,
+    applySettingsToEngine: panel.applySettingsToEngine,
+    isProfilerOpen: panel.isProfilerOpen,
+  });
+
+  const hist = new Float64Array(120);
+  hist[0] = 25;
+  hud.updateHud(performance.now() + 500, {
+    frameHistoryMs: hist,
+    frameCount: 1,
+    lastSimCpuMs: 0.5,
+    lastPrepCpuMs: 0.2,
+    lastSubCpuMs: 1.5,
+  });
+  assert.equal(document.getElementById('weapon-tier').textContent, 'SINGLE');
+  assert.equal(document.getElementById('prof-res').textContent, '1280\u00d7720');
+
+  state.phase = 2;
+  boss.subPhase = 'A';
+  state.weaponTier = 2;
+  state.lockedTarget = { alive: true, genId: 1, isBossCore: true };
+  hud.updateHud(performance.now() + 800, {
+    frameHistoryMs: hist,
+    frameCount: 1,
+    lastSimCpuMs: 0.5,
+    lastPrepCpuMs: 0.2,
+    lastSubCpuMs: 1.5,
+  });
+  assert.equal(document.getElementById('weapon-tier').textContent, 'TWIN');
+
+  boss.subPhase = 'B';
+  state.weaponTier = 3;
+  state.lockedTarget = null;
+  hud.updateHud(performance.now() + 1100, {
+    frameHistoryMs: hist,
+    frameCount: 1,
+    lastSimCpuMs: 0.5,
+    lastPrepCpuMs: 0.2,
+    lastSubCpuMs: 1.5,
+  });
+  assert.equal(document.getElementById('weapon-tier').textContent, 'HYPER LASER');
+});

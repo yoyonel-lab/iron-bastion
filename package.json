@@ -1,0 +1,15 @@
+{
+  "name": "iron-bastion",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Star Fox inspired 3D rail-shooter (Three.js r170 + procedural Web Audio)",
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^10.15.0",
+    "eslint-plugin-sonarjs": "^4.2.2",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.0",
+    "three": "0.170.0"
+  }
+}

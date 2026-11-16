@@ -1,0 +1,210 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createDomMock } from './helpers/mocks.mjs';
+import { createWorldArenas } from '../src/core/arena.js';
+import { createGameState } from '../src/gameplay/state.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
+import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
+import { createPhotoController } from '../src/gameplay/photoMode.js';
+import { bindInputHandlers } from '../src/gameplay/input.js';
+import { createGameLoop } from '../src/core/loop.js';
+
+function makeRigAndWorld() {
+  createDomMock();
+  const scene = new THREE.Scene();
+  const group = new THREE.Group();
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const mat = new THREE.MeshBasicMaterial();
+  const mats = {
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    reliefRockMat: mat,
+    foamCollarMat: mat,
+    hdrFlareMat: mat,
+    hdrStrobeMat: mat,
+  };
+  const arwing = createArwingRig({ arwingWhiteMap: tex, arwingBlueMap: tex });
+  const boss = createIronBastionBoss(mats);
+  const sceneryList = spawnCorridorScenery(group, mats);
+  const speedLines = createSpeedLines(scene, 16);
+  const arenas = createWorldArenas(group, { venomMap: tex, armorMap: tex });
+  const { state, kin, keys } = createGameState();
+  const camera = new THREE.PerspectiveCamera();
+  const orbitControls = { enabled: false, target: new THREE.Vector3(), update() {} };
+  return { arwing, boss, sceneryList, speedLines, arenas, state, kin, keys, camera, orbitControls };
+}
+
+test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, and arenas', () => {
+  const ctx = makeRigAndWorld();
+  ctx.state.started = true;
+  ctx.arenas.acquireEnemy('xfoil');
+  ctx.arenas.acquireRing(false);
+  const p = ctx.arenas.projectilePool.acquire();
+  p.currPos.set(0, 6, -20);
+
+  applyInterpolatedTransforms({
+    alpha: 0.5,
+    liveTime: 1.25,
+    ...ctx,
+  });
+  assert.ok(ctx.speedLines.lines.geometry.attributes.position.version > 0);
+  ctx.state.simPaused = true;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.3, ...ctx });
+});
+
+test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
+  const ctx = makeRigAndWorld();
+  ctx.state.started = true;
+  ctx.state.phase = 2;
+  ctx.boss.root.visible = true;
+  const enemy = ctx.arenas.acquireEnemy('xfoil');
+  enemy.mesh.position.set(2, 6, -25);
+
+  let flushed = false;
+  const photo = createPhotoController({
+    ...ctx,
+    enemies: ctx.arenas.allEnemySlots,
+    onResumeFlush: () => {
+      flushed = true;
+    },
+  });
+
+  photo.togglePhotoMode();
+  assert.equal(ctx.state.simPaused, true);
+  assert.equal(ctx.orbitControls.enabled, true);
+
+  ctx.state.photoTargetIndex = 1;
+  photo.focusPhotoSubject(true);
+  assert.equal(document.getElementById('photo-subject').textContent, '2. NEAREST ENEMY CRAFT');
+
+  ctx.state.photoTargetIndex = 2;
+  photo.focusPhotoSubject(false);
+  assert.ok(document.getElementById('photo-subject').textContent.includes('OIL RIG'));
+
+  photo.togglePhotoMode();
+  assert.equal(ctx.state.simPaused, false);
+  assert.equal(flushed, true);
+});
+
+test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () => {
+  const ctx = makeRigAndWorld();
+  ctx.state.started = true;
+  let bombs = 0;
+  let homings = 0;
+  let starts = 0;
+  let toggles = 0;
+  const renderer = { domElement: document.createElement('canvas') };
+  const sound = {
+    init() {},
+    toggleBgm: () => false,
+    toggleMute: () => false,
+    playUiClick() {},
+    playBarrelRoll() {},
+  };
+  const sim = {
+    startMission: () => {
+      starts++;
+    },
+    enterPhase2Boss() {},
+    triggerNovaBomb: () => {
+      bombs++;
+    },
+    spawnHomingBolt: () => {
+      homings++;
+    },
+  };
+  const photo = {
+    togglePhotoMode: () => {
+      toggles++;
+    },
+    focusPhotoSubject() {},
+  };
+  const ui = { toggleProfiler() {}, toggleSettings() {} };
+  const postfx = { resizeRenderer() {} };
+
+  bindInputHandlers({ ...ctx, renderer, sound, sim, photo, ui, postfx });
+
+  window.dispatchEvent({ type: 'keydown', code: 'F2', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'F3', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyN' });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyM' });
+  assert.equal(ctx.state.mouseAim, true);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyQ' });
+  assert.ok(ctx.state.rollTimer > 0);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: true });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: false });
+  assert.equal(bombs, 1);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyJ' });
+  window.dispatchEvent({ type: 'keyup', code: 'KeyJ' });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyP' });
+  assert.equal(toggles, 1);
+  ctx.state.simPaused = true;
+  window.dispatchEvent({ type: 'keydown', code: 'Tab', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyR' });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyH' });
+  ctx.state.simPaused = false;
+
+  ctx.state.lockedTarget = { alive: true, genId: 1 };
+  ctx.state.lockedTargetGen = 1;
+  window.dispatchEvent({ type: 'keyup', code: 'KeyK' });
+  assert.equal(homings, 1);
+
+  window.dispatchEvent({ type: 'mousemove', clientX: 640, clientY: 360 });
+  window.dispatchEvent({ type: 'contextmenu', preventDefault() {} });
+  renderer.domElement.dispatchEvent({ type: 'mousedown', button: 0 });
+  window.dispatchEvent({ type: 'mouseup', button: 0 });
+  renderer.domElement.dispatchEvent({ type: 'mousedown', button: 1, preventDefault() {} });
+  renderer.domElement.dispatchEvent({ type: 'mousedown', button: 2 });
+  ctx.state.rmbHoldTime = 0.05;
+  window.dispatchEvent({ type: 'mouseup', button: 2 });
+  assert.equal(bombs, 3);
+
+  document.getElementById('btn-play').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-start-boss').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-replay').dispatchEvent({ type: 'click' });
+  document.getElementById('input-mode-pill').dispatchEvent({ type: 'click' });
+  document.getElementById('bgm-pill').dispatchEvent({ type: 'click' });
+  document.getElementById('sfx-pill').dispatchEvent({ type: 'click' });
+  assert.equal(starts, 3);
+});
+
+test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
+  const ctx = makeRigAndWorld();
+  ctx.state.started = true;
+  let rafCb = null;
+  globalThis.requestAnimationFrame = (cb) => {
+    rafCb = cb;
+    return 1;
+  };
+
+  let stepped = 0;
+  let hudCalls = 0;
+  const loop = createGameLoop({
+    ...ctx,
+    skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    renderer: { info: { reset() {} } },
+    postfx: { getCinematicPass: () => ({ uniforms: { uTime: { value: 0 } } }), render() {}, pollGpuQueries() {} },
+    sim: {
+      savePrevState() {},
+      stepPhysics: () => {
+        stepped++;
+      },
+    },
+    hud: {
+      updateHud: () => {
+        hudCalls++;
+      },
+    },
+  });
+
+  loop.start();
+  rafCb(performance.now() + 34);
+  assert.ok(stepped >= 1);
+  assert.equal(hudCalls, 1);
+  loop.flushResumeClock();
+});

@@ -1,0 +1,172 @@
+export function createDomMock() {
+  const nodes = new Map();
+  const winListeners = new Map();
+
+  const makeEl = (tag = 'div') => {
+    const classes = new Set();
+    const listeners = new Map();
+    return {
+      tagName: tag,
+      textContent: '',
+      value: '0',
+      width: 64,
+      height: 64,
+      dataset: {},
+      style: { opacity: '0', width: '0%', background: '', left: '0px', top: '0px' },
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        toggle: (c, force) =>
+          force === undefined
+            ? classes.has(c)
+              ? classes.delete(c)
+              : classes.add(c)
+            : force
+              ? classes.add(c)
+              : classes.delete(c),
+        contains: (c) => classes.has(c),
+      },
+      addEventListener: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      dispatchEvent: (ev) => {
+        const list = listeners.get(ev.type) || [];
+        for (const fn of list) fn(ev);
+      },
+      getContext: () => ({
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        fillRect() {},
+        strokeRect() {},
+        clearRect() {},
+        beginPath() {},
+        moveTo() {},
+        lineTo() {},
+        closePath() {},
+        fill() {},
+        stroke() {},
+        fillText() {},
+        createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData() {},
+      }),
+      blur() {},
+    };
+  };
+
+  const presetBtns = ['ULTRA', 'HIGH', 'BALANCED', 'PERFORMANCE'].map((p) => {
+    const el = makeEl('button');
+    el.dataset.preset = p;
+    return el;
+  });
+
+  const body = makeEl('body');
+  globalThis.document = {
+    body,
+    activeElement: body,
+    getElementById: (id) => {
+      if (!nodes.has(id)) nodes.set(id, makeEl());
+      return nodes.get(id);
+    },
+    querySelectorAll: (sel) => (sel === '.preset-btn' ? presetBtns : []),
+    createElement: (tag) => makeEl(tag),
+  };
+
+  globalThis.window = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    devicePixelRatio: 1,
+    location: { hash: '' },
+    addEventListener: (ev, fn) => {
+      if (!winListeners.has(ev)) winListeners.set(ev, []);
+      winListeners.get(ev).push(fn);
+    },
+    dispatchEvent: (ev) => {
+      const list = winListeners.get(ev.type) || [];
+      for (const fn of list) fn(ev);
+    },
+  };
+
+  return { nodes, presetBtns, makeEl };
+}
+
+export function createAudioContextMock() {
+  const makeParam = (init = 0) => ({
+    value: init,
+    setValueAtTime(v) {
+      this.value = v;
+    },
+    linearRampToValueAtTime(v) {
+      this.value = v;
+    },
+    exponentialRampToValueAtTime(v) {
+      this.value = v;
+    },
+    setTargetAtTime(v) {
+      this.value = v;
+    },
+  });
+  const makeNode = (extra = {}) => ({
+    connect() {
+      return this;
+    },
+    disconnect() {},
+    start() {},
+    stop() {},
+    ...extra,
+  });
+
+  return class MockAudioContext {
+    constructor() {
+      this.currentTime = 1.0;
+      this.sampleRate = 48000;
+      this.state = 'running';
+      this.destination = makeNode();
+    }
+    resume() {
+      return Promise.resolve();
+    }
+    createGain() {
+      return makeNode({ gain: makeParam(1) });
+    }
+    createDynamicsCompressor() {
+      return makeNode({
+        threshold: makeParam(),
+        knee: makeParam(),
+        ratio: makeParam(),
+        attack: makeParam(),
+        release: makeParam(),
+      });
+    }
+    createWaveShaper() {
+      return makeNode({ curve: null });
+    }
+    createBiquadFilter() {
+      return makeNode({ type: 'lowpass', frequency: makeParam(1000), Q: makeParam(1) });
+    }
+    createOscillator() {
+      return makeNode({ type: 'sine', frequency: makeParam(440) });
+    }
+    createBuffer(channels, len) {
+      const chans = Array.from({ length: channels }, () => new Float32Array(len));
+      return { getChannelData: (c) => chans[c] };
+    }
+    createBufferSource() {
+      return makeNode({ buffer: null, loop: false });
+    }
+    createConvolver() {
+      return makeNode({ buffer: null });
+    }
+    createDelay() {
+      return makeNode({ delayTime: makeParam(0.1) });
+    }
+    createChannelMerger() {
+      return makeNode();
+    }
+    createStereoPanner() {
+      return makeNode({ pan: makeParam(0) });
+    }
+  };
+}
