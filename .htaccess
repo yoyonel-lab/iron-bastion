@@ -1,0 +1,20 @@
+# Apache / LiteSpeed static hosting rules for Iron Bastion on o2switch
+Options -Indexes
+DirectoryIndex index.html
+
+AddType application/javascript .js .mjs
+AddType text/css .css
+
+RewriteEngine On
+RewriteCond %{HTTPS} off
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+  <FilesMatch "\.(html|js|mjs|css)$">
+    Header set Cache-Control "public, max-age=60, must-revalidate"
+  </FilesMatch>
+</IfModule>

@@ -37,20 +37,15 @@ tasks:
         wait $SRV_PID
 
   check:
-    desc: Vérifier la syntaxe JS ES Module, l'absence de TODO et le CDN Three.js v0.170.0
+    desc: Vérifier la syntaxe JS de tous les ES Modules, le câblage HTML, l'absence de TODO et le CDN Three.js v0.170.0
     cmds:
       - |
-        python3 -c '
-        import re
-        html = open("index.html", encoding="utf-8").read()
-        scripts = re.findall(r"<script type=\"module\">(.*?)</script>", html, re.S)
-        assert scripts, "Script module inline introuvable"
-        open(".check_tmp.mjs", "w", encoding="utf-8").write(scripts[-1])
-        '
-        trap 'rm -f .check_tmp.mjs' EXIT
-        node --check .check_tmp.mjs
+        find src -name '*.js' -print0 | xargs -0 -n1 node --check
+        test -f vendor/three/build/three.module.js
+        grep -q 'href="styles/main.css"' index.html
+        grep -q 'src/main.js' index.html
       - |
-        if grep -niE "todo|fixme|placeholder" index.html; then
+        if grep -rniE "todo|fixme|placeholder" index.html styles src scripts; then
           echo "ERREUR: marqueur TODO/FIXME détecté"
           exit 1
         fi
@@ -144,7 +139,7 @@ tasks:
             };
 
             let pre = null;
-            for (let i = 0; i < 45; i++) {
+            for (let i = 0; i < 75; i++) {
               pre = await evalJS(`(() => {
                 const c = document.querySelector("canvas");
                 return {
@@ -236,3 +231,19 @@ tasks:
     cmds:
       - task: check
       - task: test:e2e
+
+  o2switch:dry-run:
+    desc: Simuler la synchronisation statique vers o2switch (sans modifier le serveur)
+    cmds:
+      - ./scripts/deploy_o2switch.sh dry-run
+
+  o2switch:deploy:
+    desc: Déployer le jeu statique ES Modules sur o2switch (public_html/iron-bastion) et vérifier HTTP 200
+    cmds:
+      - task: check
+      - ./scripts/deploy_o2switch.sh deploy
+
+  o2switch:status:
+    desc: Vérifier l'état du déploiement sur o2switch
+    cmds:
+      - ./scripts/deploy_o2switch.sh status

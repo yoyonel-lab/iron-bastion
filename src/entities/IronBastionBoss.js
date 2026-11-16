@@ -1,0 +1,182 @@
+import * as THREE from 'three';
+import { buildLoftedHull } from './loft.js';
+
+/**
+ * Phase 2 Dreadnought Carrier "IRON BASTION" at Z = -58, yawed 22 deg.
+ * Sub-phase A: 3 Shield Generators in Fresnel domes + 4 recoiling AA barbettes.
+ * Sub-phase B: Bridge Core shutters slide open -> chain-reaction sinking.
+ */
+export function createIronBastionBoss(mats) {
+  const { darkDeckMat, reliefArmorMat, yellowModuleMat, foamCollarMat } = mats;
+  const root = new THREE.Group();
+  root.position.set(0, 0, -58);
+  root.rotation.y = THREE.MathUtils.degToRad(22);
+  root.visible = false;
+
+  const carrierHull = new THREE.Group();
+  root.add(carrierHull);
+
+  const hullGeo = buildLoftedHull([
+    { z: -27, hw: 1.2,  topY: 7.0, chineY: 4.2, botY: -0.6, deckFrac: 0.60, keelFrac: 0.35 },
+    { z: -15, hw: 8.6,  topY: 8.4, chineY: 4.8, botY: -0.8, deckFrac: 0.84, keelFrac: 0.62 },
+    { z: 0,   hw: 10.6, topY: 9.0, chineY: 5.0, botY: -0.8, deckFrac: 0.90, keelFrac: 0.70 },
+    { z: 18,  hw: 9.8,  topY: 8.8, chineY: 4.8, botY: -0.8, deckFrac: 0.88, keelFrac: 0.68 },
+    { z: 26,  hw: 6.2,  topY: 8.0, chineY: 4.4, botY: -0.6, deckFrac: 0.80, keelFrac: 0.52 },
+  ]);
+  carrierHull.add(new THREE.Mesh(hullGeo, darkDeckMat));
+
+  const wakeCollar = new THREE.Mesh(new THREE.RingGeometry(10.5, 14.5, 28), foamCollarMat);
+  wakeCollar.rotation.x = -Math.PI / 2;
+  wakeCollar.scale.set(1.0, 2.2, 1.0);
+  wakeCollar.position.y = 0.1;
+  carrierHull.add(wakeCollar);
+
+  const towerBase = new THREE.Mesh(
+    buildLoftedHull([
+      { z: 11, hw: 2.6, topY: 13.8, chineY: 11.2, botY: 8.6, deckFrac: 0.78 },
+      { z: 21, hw: 3.1, topY: 14.2, chineY: 11.4, botY: 8.6, deckFrac: 0.78 },
+      { z: 24, hw: 2.0, topY: 12.6, chineY: 10.6, botY: 8.6, deckFrac: 0.75 },
+    ]),
+    reliefArmorMat
+  );
+  towerBase.position.x = 3.2;
+  carrierHull.add(towerBase);
+
+  const bridgeTop = new THREE.Mesh(
+    buildLoftedHull([
+      { z: 12.5, hw: 1.9, topY: 17.6, chineY: 15.8, botY: 13.6, deckFrac: 0.82 },
+      { z: 19.5, hw: 2.2, topY: 17.8, chineY: 15.9, botY: 13.6, deckFrac: 0.82 },
+    ]),
+    yellowModuleMat
+  );
+  bridgeTop.position.x = 3.2;
+  carrierHull.add(bridgeTop);
+
+  const bridgeVisor = new THREE.Mesh(
+    new THREE.BoxGeometry(3.5, 0.7, 0.4),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.3, 3.2) })
+  );
+  bridgeVisor.position.set(3.2, 16.4, 12.4);
+  carrierHull.add(bridgeVisor);
+
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.42, 6.0, 8), reliefArmorMat);
+  mast.position.set(3.2, 20.6, 17.0);
+  carrierHull.add(mast);
+
+  const fresnelDomeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    uniforms: { uColor: { value: new THREE.Color(0.38, 1.95, 2.95) } },
+    vertexShader: `
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.6);
+        float alpha = clamp(0.10 + fres * 0.82, 0.08, 0.92);
+        gl_FragColor = vec4(uColor * (0.45 + fres * 1.15), alpha);
+      }
+    `,
+  });
+
+  const genPositions = [
+    new THREE.Vector3(-4.4, 9.0, -9.5),
+    new THREE.Vector3(4.4, 9.0, -9.5),
+    new THREE.Vector3(-1.5, 9.2, 2.5),
+  ];
+  const shieldGens = genPositions.map((pos, idx) => {
+    const genGroup = new THREE.Group();
+    genGroup.position.copy(pos);
+
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.6, 1.1, 12), reliefArmorMat);
+    pedestal.position.y = 0.55;
+    genGroup.add(pedestal);
+
+    const rotor = new THREE.Group();
+    rotor.position.y = 2.2;
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.15, 0),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.5, 3.2) })
+    );
+    const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 8, 18), yellowModuleMat);
+    const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 8, 18), reliefArmorMat);
+    ringB.rotation.x = Math.PI / 2;
+    rotor.add(core, ringA, ringB);
+    genGroup.add(rotor);
+
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(2.45, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.62), fresnelDomeMat);
+    dome.position.y = 0.85;
+    genGroup.add(dome);
+
+    carrierHull.add(genGroup);
+    return { id: idx, group: genGroup, rotor, dome, hp: 100, maxHp: 100, alive: true };
+  });
+
+  const barbettePositions = [
+    new THREE.Vector3(-8.2, 9.0, -3.5),
+    new THREE.Vector3(8.2, 9.0, -3.5),
+    new THREE.Vector3(-7.6, 9.1, 12.5),
+    new THREE.Vector3(7.6, 9.1, 12.5),
+  ];
+  const barbettes = barbettePositions.map((pos, idx) => {
+    const bGroup = new THREE.Group();
+    bGroup.position.copy(pos);
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.75, 1.4, 10), reliefArmorMat);
+    turret.position.y = 0.7;
+    bGroup.add(turret);
+
+    const barrelPivot = new THREE.Group();
+    barrelPivot.position.y = 1.1;
+    const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 3.2, 8), darkDeckMat);
+    barrelL.rotation.x = Math.PI / 2;
+    barrelL.position.set(-0.42, 0, -1.5);
+    const barrelR = barrelL.clone();
+    barrelR.position.x = 0.42;
+    barrelPivot.add(barrelL, barrelR);
+    bGroup.add(barrelPivot);
+
+    carrierHull.add(bGroup);
+    return { id: idx, group: bGroup, barrelPivot, recoil: 0, fireCooldown: 1.4 + idx * 0.55, hp: 75, alive: true };
+  });
+
+  const bridgeCoreGroup = new THREE.Group();
+  bridgeCoreGroup.position.set(0, 13.5, 9.2);
+  const coreSphere = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(2.0, 1),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 0.55, 1.65) })
+  );
+  coreSphere.visible = false;
+  const shutterL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 4.6, 0.8), yellowModuleMat);
+  shutterL.position.set(-1.2, 0, -2.2);
+  const shutterR = shutterL.clone();
+  shutterR.position.x = 1.2;
+  bridgeCoreGroup.add(coreSphere, shutterL, shutterR);
+  carrierHull.add(bridgeCoreGroup);
+
+  return {
+    root,
+    carrierHull,
+    shieldGens,
+    barbettes,
+    bridgeCoreGroup,
+    coreSphere,
+    shutterL,
+    shutterR,
+    subPhase: 'A',
+    coreHp: 260,
+    coreMaxHp: 260,
+    coreFireTimer: 1.5,
+    sinkTimer: 0,
+  };
+}
