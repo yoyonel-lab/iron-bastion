@@ -5,13 +5,15 @@ export default withMermaid(
   defineConfig({
     lang: 'fr-FR',
     title: 'IRON BASTION',
-    description: 'Documentation technique du rail-shooter WebGL2 Three.js',
+    description: 'Documentation technique du rail-shooter WebGL2 Three.js & WebAudio procédural',
     cleanUrls: true,
     themeConfig: {
       nav: [
         { text: 'Accueil', link: '/' },
         { text: 'Contrôles', link: '/guides/quickstart-and-controls' },
-        { text: 'Architecture', link: '/architecture/memory-and-pools' },
+        { text: 'Architecture', link: '/architecture/render-and-loop' },
+        { text: 'Audio Engine', link: '/architecture/audio-engine' },
+        { text: 'Perf Mobile', link: '/architecture/mobile-performance' },
         { text: 'Modèles 3D', link: '/entities/3d-models' },
       ],
       sidebar: [
@@ -20,14 +22,16 @@ export default withMermaid(
           items: [{ text: 'Quickstart & Contrôles', link: '/guides/quickstart-and-controls' }],
         },
         {
-          text: 'Architecture',
+          text: 'Architecture & Moteurs',
           items: [
-            { text: 'Mémoire & Pools (Arena)', link: '/architecture/memory-and-pools' },
             { text: 'Boucle & Pipeline WebGL2', link: '/architecture/render-and-loop' },
+            { text: 'Mémoire, Batching & Pools', link: '/architecture/memory-and-pools' },
+            { text: 'Moteur Audio (SoundEngine)', link: '/architecture/audio-engine' },
+            { text: 'Performance Mobile (60-80 FPS)', link: '/architecture/mobile-performance' },
           ],
         },
         {
-          text: 'Entités & Vues 3D',
+          text: 'Entités & Vues 3D Live',
           items: [{ text: 'Inspecteur 3D Interactif', link: '/entities/3d-models' }],
         },
       ],

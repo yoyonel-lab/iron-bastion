@@ -1,28 +1,46 @@
-# Gestion Mémoire, Pools & Cycles de Vie
+# Gestion Mémoire, Batching Statique & Pools (`ArenaPool`)
 
-## Stratégie Zero-GC sur la boucle chaude
+## 1. Stratégie Zero-GC sur la Boucle Chaude
 
-Le moteur pré-alloue les entités de gameplay, leurs géométries, matériaux et vecteurs temporaires au démarrage (`createWorldArenas` dans `src/core/arena.js`) afin d'éviter toute allocation GPU/Three.js ou `Array.splice` pendant la simulation `60Hz` et le rendu.
+Le moteur pré-alloue toutes les entités dynamiques, leurs géométries, matériaux et vecteurs de travail au démarrage (`createWorldArenas` dans [src/core/arena.js](../../src/core/arena.js)) afin d'éliminer toute allocation GPU/Three.js ou `Array.splice` pendant la simulation `60Hz` et le rendu.
 
-### `ArenaPool` (`Int16Array` O(1))
+### Structure `ArenaPool` (`Int16Array` en `O(1)`)
 
 Chaque pool repose sur trois tableaux typés de capacité fixe :
-- `freeStack` (`Int16Array`) : pile des indices libres.
-- `activeIndices` (`Int16Array`) : liste compacte des slots actifs (parcourue sans trou).
-- `slotToActivePos` (`Int16Array`) : table inverse permettant une suppression swap-and-pop en `O(1)`.
+- `freeStack` (`Int16Array`) : pile LIFO des indices libres.
+- `activeIndices` (`Int16Array`) : tableau compact des slots actifs (parcouru sans trou).
+- `slotToActivePos` (`Int16Array`) : table inverse permettant une libération *swap-and-pop* en **`O(1)`**.
 
-Si un pool est saturé, `acquire()` recycle de manière déterministe le slot actif le plus ancien (`activeIndices[0]`) et incrémente `genId` pour invalider toute référence obsolète (ex. cible d'un projectile homing).
+Si un pool atteint sa capacité maximale, `acquire()` recycle de manière déterministe le slot actif le plus ancien (`activeIndices[0]`) et incrémente `genId` pour invalider instantanément toute référence externe obsolète (ex. verrouillage homing sur un ennemi recyclé).
 
-### Capacités pré-allouées
+### Capacités pré-allouées au boot
 
-| Pool | Capacité | Géométries / Matériaux | Source |
-|---|---|---|---|
-| **Projectiles** (`projectilePool`) | `180` | 3 géométries, 4 matériaux partagés | `src/core/arena.js` |
-| **Ennemis** (`enemyPools`) | `52` (`14 xfoil`, `6 skimmer`, `4 frigate`, `8 crawler`, `6 gunship`, `14 interceptor`) | Meshes pré-construits au boot | `src/core/arena.js` |
-| **G-Rings** (`ringPools`) | `10` (`5 standard`, `5 upgrade`) | Meshes pré-construits | `src/core/arena.js` |
-| **Fireballs** (`fireballPool`) | `40` (7 puffs par slot) | 3 géométries partagées | `src/core/arena.js` |
+| Pool | Capacité | Rendu & Batching GPU | Source |
+| :--- | :--- | :--- | :--- |
+| **Projectiles** (`projectilePool`) | `180` | **4 `THREE.InstancedMesh`** (`single`, `hyper`, `homing`, `enemy`) avec upload partiel `addUpdateRange(0, count * 16)` | `src/core/arena.js` |
+| **Ennemis** (`enemyPools`) | `52` (`14 xfoil`, `6 skimmer`, `4 frigate`, `8 crawler`, `6 gunship`, `14 interceptor`) | Géométries pré-fusionnées par matériau (`buildPreMergedEnemyGeos`) + `freezeStaticMatrices` | `src/entities/enemies.js` |
+| **G-Rings** (`ringPools`) | `10` (`5 standard`, `5 upgrade`) | Géométries/matériaux partagés (`gRingShared`) + `freezeStaticMatrices` | `src/entities/scenery.js` |
+| **Fireballs** (`fireballPool`) | `40` (jusqu'à 7 puffs/slot) | 3 géométries partagées (`fbCoreGeo`, `fbShockGeo`, `fbPuffGeo`) + `MeshBasicMaterial` | `src/core/arena.js` |
 
-## Machine à états `LIFE_STATE`
+---
+
+## 2. Fusion Statique par Matériau (`mergeStaticParts`) & `freezeStaticMatrices`
+
+Pour éliminer le goulot CPU de soumission WebGL (`RenderSubmit`) sur mobile, les sous-maillages statiques partageant un même matériau sont fusionnés au chargement via `mergeStaticGeometry` / `mergeStaticParts` ([src/entities/loft.js](../../src/entities/loft.js)), et leurs matrices locales sont figées (`matrixAutoUpdate = false`) :
+
+| Entité / Groupe | Meshes avant fusion | Meshes après fusion | Gain Draw Calls |
+| :--- | :--- | :--- | :--- |
+| **Arwing MK-IV** (`src/entities/ArwingRig.js`) | `36` | **`12`** | **-66 %** (`-24` draw calls/frame) |
+| **Canyon Gunship** (`src/entities/enemies.js`) | `9` | **`4`** | **-55 %** par gunship |
+| **Canyon Interceptor** (`src/entities/enemies.js`) | `6` | **`3`** | **-50 %** par interceptor |
+| **Venom X-Foil** (`src/entities/enemies.js`) | `17` | **`3`** | **-82 %** par x-foil |
+| **Offshore Oil Rig** (`src/entities/scenery.js`) | `26` | **`9`** | **-65 %** par plateforme |
+| **Iron Bastion Boss** (`src/entities/IronBastionBoss.js`) | `31` | **`24`** | **-23 %** + culling décor hors arène |
+| **Canyon Goliath Boss** (`src/entities/CanyonGoliathBoss.js`) | `43` | **`28`** | **-35 %** + culling décor hors arène |
+
+---
+
+## 3. Machine à États `LIFE_STATE`
 
 ```mermaid
 stateDiagram-v2
@@ -36,15 +54,9 @@ stateDiagram-v2
     DYING --> FREE: fin animation
 ```
 
-## Cycles de vie par catégorie
+## 4. Cycles de Vie par Catégorie
 
-- **Vaisseaux ennemis** : activés via `acquireEnemy(kind)`, culled par `z ∈ [-260, 20]`, libérés sur mort (`hp <= 0`), sortie arrière (`z > 16`) ou `releaseAll()`.
-- **Bosses** (`IronBastionBoss`, `CanyonGoliathBoss`) : instance unique créée au boot ; affichée (`root.visible = true`) en Phase 2 et réinitialisée par `reset()`.
-- **Décors & Obstacles** (`sceneryList`, `canyonSceneryList`) : jamais détruits ; recyclage spatial infini (`currPos.z -= CORRIDOR_SPAN` quand `z > CORRIDOR_MAX_Z`) et masquage selon le biome actif.
-- **Munitions** : `projectilePool.acquire()` avec swap de géométrie/matériau par variante (`single`, `hyper`, `homing`, `enemy`) ; libération sur expiration (`life <= 0`), sortie de corridor ou impact.
-
-## Allocations runtime restantes (hors boucle chaude 3D)
-
-1. **Web Audio** (`src/audio/SoundEngine.js`) : nœuds éphémères (`createOscillator`, `createBufferSource`, `createGain`) par SFX avec `.stop()`, bornés par un budget de voix (`audioMaxVoices`, défaut `32`) et suivis via `getStats()`.
-2. **Mode Photo** (`src/gameplay/photoMode.js`) : `getPhotoSubjects()` clône les positions uniquement sur appui `P`/`Tab`/`R`.
-3. **Resize / MSAA** (`src/graphics/postfx.js`) : `buildComposer()` libère explicitement les anciens `WebGLRenderTarget` et `EffectComposer` via `.dispose()`.
+- **Vaisseaux ennemis** : acquis via `acquireEnemy(kind)`, activés dans l'écran pour `z ∈ [-155, -2]`, libérés sur destruction (`hp <= 0`), dépassement caméra (`z > 14`) ou `releaseAll()`.
+- **Bosses** (`IronBastionBoss`, `CanyonGoliathBoss`) : construits une seule fois au boot ; affichés (`root.visible = true`) en Phase 2 avec réinitialisation des générateurs de bouclier, tourelles barbettes, volets blindés et rayon plasma central.
+- **Décors & Obstacles** (`sceneryList`, `canyonSceneryList`) : recyclage spatial infini (`currPos.z -= CORRIDOR_SPAN` dès que `z > CORRIDOR_MAX_Z`) et culling automatique hors de `z ∈ [-255, 16]` en Phase 1 (`z ∈ [-180, 14]` en Phase 2 Boss).
+- **Projectiles** : acquis dans `projectilePool`, orientés selon leur quaternion de tir (`_projMat4.compose`) et copiés dans les 4 `InstancedMesh` globaux en **4 draw calls fixes maximum** quel que soit le nombre de tirs à l'écran.

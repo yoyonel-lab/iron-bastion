@@ -1,20 +1,35 @@
-# Iron Bastion — Documentation
+# Iron Bastion — Documentation Technique
 
-Portail technique du rail-shooter 3D **Iron Bastion** (Three.js `0.170.0` en ES Modules natifs, sans bundler, avec synthèse Web Audio procédurale).
+Portail d'architecture et d'inspection 3D temps réel du rail-shooter **Iron Bastion** (**Three.js `0.170.0`** en ES Modules natifs sans bundler, physique découplée à `60Hz`, rendu haute fréquence débloqué et synthèse **Web Audio API** 100 % procédurale).
 
-## Pôles documentaires (Diátaxis)
+<ThreeModelViewer initial-model="arwing" :height="380" />
 
-| Pôle | Contenu | Fichier |
-|---|---|---|
-| **Guide & Contrôles** | Lancement via `Taskfile`, contrôles clavier / souris / tactile / manette, Mode Photo | [Quickstart & Contrôles](guides/quickstart-and-controls.md) |
-| **Mémoire & Pools** | `ArenaPool` O(1), pré-allocation GPU/CPU, machine à états `LIFE_STATE`, bilan GC | [Mémoire & Pools](architecture/memory-and-pools.md) |
-| **Boucle & Rendu** | Pas fixe `60Hz` + rendu débloqué, interpolation, pipeline `EffectComposer` & biomes | [Boucle & Pipeline de Rendu](architecture/render-and-loop.md) |
-| **Vues 3D Live** | Inspecteur Three.js interactif des vaisseaux et bosses directement dans la doc | [Inspecteur 3D Interactif](entities/3d-models.md) |
+---
 
-## Commandes principales (`Taskfile.yml`)
+## Pôles Documentaires (Architecture Diátaxis)
 
-- `task serve` : démarre le serveur HTTP local.
-- `task play` : démarre le serveur et ouvre le jeu dans le navigateur.
-- `task doc` : démarre le serveur de documentation VitePress (`task doc:build` pour compiler).
-- `task qa` : formatage Prettier, ESLint/SonarJS (complexité cognitive `<= 15`), audit CVE, tests unitaires + couverture.
-- `task verify` : chaîne complète (`check` + `qa` + E2E WebGL headless + E2E multi-touch).
+| Pôle | Contenu technique | Page |
+| :--- | :--- | :--- |
+| **Guide & Contrôles** | Commandes `Taskfile`, pilotage Clavier / Souris / Tactile / Manette, Mode Photo (`P`), Studio BGM | [Quickstart & Contrôles](guides/quickstart-and-controls.md) |
+| **Boucle & Pipeline WebGL2** | Accumulateur `60Hz` + interpolation `alpha`, passe post-FX fusionnée `AgX + CinematicLens`, POM `6+1`, labo 3D des biomes | [Boucle & Pipeline WebGL2](architecture/render-and-loop.md) |
+| **Mémoire, Batching & Pools** | `ArenaPool` `O(1)` (`Int16Array`), fusion statique par matériau (`mergeStaticParts`), `freezeStaticMatrices`, `InstancedMesh` | [Mémoire, Batching & Pools](architecture/memory-and-pools.md) |
+| **Moteur Audio (`SoundEngine`)** | Synthèse WebAudio multipiste (*Asteroids* & *BossBGM01*), bus persistants, `bindEndedDisconnect` zéro fuite, sidechain `bgmDuckGain` | [Moteur Audio Procédural](architecture/audio-engine.md) |
+| **Performance Mobile (`60–80 FPS`)** | Profilage CDP workstation (`task perf:mobile`) et ADB sur **Redmi Note 13 Pro+ 5G** (`task perf:adb`, `Mali-G610 MC4`) | [Performance Mobile](architecture/mobile-performance.md) |
+| **Inspecteur 3D Interactif** | Visionneuse Three.js en direct des 14 modèles loftés (Arwing, escadrilles, Bosses, plateformes, ponts et G-Rings) | [Inspecteur 3D Interactif](entities/3d-models.md) |
+
+---
+
+## Commandes Opérationnelles (`Taskfile.yml`)
+
+Toutes les opérations du projet sont déclarées dans `Taskfile.yml` :
+
+| Commande | Description |
+| :--- | :--- |
+| `task play` | Démarre le serveur HTTP statique et ouvre le jeu dans le navigateur |
+| `task bgm` | Ouvre le studio d'audition et de mixage multipiste `bgm.html` |
+| `task serve:lan` / `task qr` | Sert le jeu sur le LAN avec génération des QR-Codes de test mobile |
+| `task doc` / `task doc:check` | Lance le serveur VitePress local ou vérifie le build statique de la documentation |
+| `task qa` | Exécute Prettier, ESLint/SonarJS (`complexité cognitive <= 15`), audit CVE et tests unitaires (`node --test`) |
+| `task verify` | Exécute `check` + `qa` + tests E2E WebGL (`test:e2e`) + tests E2E multi-touch (`test:e2e:touch`) |
+| `task perf:mobile` | Simule la cible Redmi Note 13 Pro+ 5G sur workstation (`CPU 4x`, `DPR 3`, Vulkan + trace CDP) |
+| `task perf:adb` | Profile en direct un smartphone Android connecté via ADB (`Chrome DevTools` + trace GPU/WebAudio) |

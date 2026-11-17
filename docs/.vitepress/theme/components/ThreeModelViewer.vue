@@ -7,19 +7,27 @@ const props = defineProps({
 });
 
 const models = [
-  { id: 'arwing', label: 'Arwing MK-IV', dist: 9 },
-  { id: 'xfoil', label: 'Venom X-Foil', dist: 7.5 },
-  { id: 'frigate', label: 'Crimson Frigate', dist: 16 },
-  { id: 'interceptor', label: 'Canyon Interceptor', dist: 7.5 },
-  { id: 'crawler', label: 'Canyon Crawler', dist: 8.5 },
-  { id: 'gunship', label: 'Canyon Gunship', dist: 12 },
-  { id: 'bastion', label: 'Iron Bastion Boss', dist: 46 },
-  { id: 'goliath', label: 'Canyon Goliath Boss', dist: 38 },
+  { id: 'arwing', label: 'Arwing MK-IV (Player)', dist: 9 },
+  { id: 'xfoil', label: 'Venom X-Foil (Sector 01)', dist: 7.5 },
+  { id: 'frigate', label: 'Crimson Frigate (Sector 01)', dist: 16 },
+  { id: 'skimmer', label: 'Hydro-Skimmer (Sector 01)', dist: 7.5 },
+  { id: 'interceptor', label: 'Canyon Interceptor (Sector 02)', dist: 7.5 },
+  { id: 'crawler', label: 'River Crawler (Sector 02)', dist: 8.5 },
+  { id: 'gunship', label: 'Canyon Gunship (Sector 02)', dist: 12 },
+  { id: 'bastion', label: 'Iron Bastion Boss (Sector 01)', dist: 46 },
+  { id: 'goliath', label: 'Canyon Goliath Boss (Sector 02)', dist: 38 },
+  { id: 'oilrig', label: 'Offshore Oil Rig (Megascenery)', dist: 42 },
+  { id: 'radar', label: 'Marine Radar Bastion', dist: 34 },
+  { id: 'bridge', label: 'Red Canyon Bridge', dist: 48 },
+  { id: 'butte', label: 'Arizona Canyon Butte', dist: 36 },
+  { id: 'gring', label: 'G-Rings (Standard & Upgrade)', dist: 12 },
 ];
 
 const selected = ref(props.initialModel);
 const autoRotate = ref(true);
 const wireframe = ref(false);
+const pomEnabled = ref(true);
+const animateParts = ref(true);
 const stats = ref({ meshes: 0, tris: 0 });
 const containerRef = ref(null);
 
@@ -28,6 +36,8 @@ let scene = null;
 let camera = null;
 let controls = null;
 let currentRoot = null;
+let currentAnim = null;
+let reliefUniform = { value: 0.016 };
 let rafId = 0;
 let resizeObs = null;
 let builders = null;
@@ -36,7 +46,7 @@ function countGeometry(root) {
   let meshes = 0;
   let tris = 0;
   root.traverse((obj) => {
-    if (!obj.isMesh || !obj.geometry) return;
+    if (!obj.isMesh || !obj.geometry || !obj.visible) return;
     meshes++;
     const geo = obj.geometry;
     tris += geo.index ? geo.index.count / 3 : (geo.attributes.position?.count || 0) / 3;
@@ -58,9 +68,12 @@ function loadModel(id) {
   if (currentRoot) {
     scene.remove(currentRoot);
     currentRoot = null;
+    currentAnim = null;
   }
   const entry = models.find((m) => m.id === id) || models[0];
-  currentRoot = builders.build(entry.id);
+  const built = builders.build(entry.id);
+  currentRoot = built.root;
+  currentAnim = built.step || null;
   scene.add(currentRoot);
   applyWireframe(currentRoot, wireframe.value);
   countGeometry(currentRoot);
@@ -73,6 +86,9 @@ function loadModel(id) {
 
 watch(selected, (id) => loadModel(id));
 watch(wireframe, (v) => applyWireframe(currentRoot, v));
+watch(pomEnabled, (v) => {
+  reliefUniform.value = v ? 0.016 : 0.0;
+});
 watch(autoRotate, (v) => {
   if (controls) controls.autoRotate = v;
 });
@@ -88,6 +104,8 @@ onMounted(async () => {
     { createMaterialLibrary },
     { createArwingRig },
     enemies,
+    scenery,
+    canyonScenery,
     { createIronBastionBoss },
     { createCanyonGoliathBoss },
   ] = await Promise.all([
@@ -97,37 +115,130 @@ onMounted(async () => {
     import('../../../../src/graphics/materials.js'),
     import('../../../../src/entities/ArwingRig.js'),
     import('../../../../src/entities/enemies.js'),
+    import('../../../../src/entities/scenery.js'),
+    import('../../../../src/entities/canyonScenery.js'),
     import('../../../../src/entities/IronBastionBoss.js'),
     import('../../../../src/entities/CanyonGoliathBoss.js'),
   ]);
 
   const textures = buildTextures();
-  const materials = createMaterialLibrary(textures, { value: 0.0 });
+  const materials = createMaterialLibrary(textures, reliefUniform);
 
   builders = {
     build(id) {
-      if (id === 'arwing') return createArwingRig(textures).shipRoot;
-      if (id === 'xfoil') return enemies.createXFoilMesh(textures);
-      if (id === 'frigate') return enemies.createFrigateMesh(textures);
-      if (id === 'interceptor') return enemies.createInterceptorMesh(textures);
-      if (id === 'crawler') return enemies.createCrawlerMesh(textures);
-      if (id === 'gunship') return enemies.createGunshipMesh(textures);
+      if (id === 'arwing') {
+        const rig = createArwingRig(textures);
+        return {
+          root: rig.shipRoot,
+          step(t) {
+            const sway = Math.sin(t * 2.2) * 0.32;
+            rig.ailerons[0].rotation.x = sway;
+            rig.ailerons[1].rotation.x = -sway;
+            rig.rudders[0].rotation.y = sway * 0.7;
+            rig.rudders[1].rotation.y = sway * 0.7;
+            const pulse = 1 + Math.sin(t * 38) * 0.1;
+            rig.plumeGroup.scale.set(1.05, 1.05, 1.2 * pulse);
+          },
+        };
+      }
+      if (id === 'xfoil') return { root: enemies.createXFoilMesh(textures) };
+      if (id === 'frigate') return { root: enemies.createFrigateMesh(textures) };
+      if (id === 'skimmer') return { root: enemies.createHydroSkimmerMesh(textures) };
+      if (id === 'interceptor') return { root: enemies.createInterceptorMesh(textures) };
+      if (id === 'crawler') return { root: enemies.createCrawlerMesh(textures) };
+      if (id === 'gunship') return { root: enemies.createGunshipMesh(textures) };
       if (id === 'bastion') {
         const b = createIronBastionBoss(materials);
         b.root.visible = true;
         b.root.position.set(0, -6, 0);
-        return b.root;
+        b.root.rotation.y = 0;
+        return {
+          root: b.root,
+          step(t) {
+            for (const g of b.shieldGens) {
+              g.rotor.rotation.y = t * 2.4;
+              g.rotor.rotation.x = t * 1.3;
+            }
+          },
+        };
       }
-      const g = createCanyonGoliathBoss(materials);
-      g.root.visible = true;
-      g.root.position.set(0, -5, 0);
-      return g.root;
+      if (id === 'goliath') {
+        const g = createCanyonGoliathBoss(materials);
+        g.root.visible = true;
+        g.root.position.set(0, 0, 0);
+        g.carrierHull.position.set(0, 0, 0);
+        g.coreSphere.visible = true;
+        g.beamChargeOrb.visible = true;
+        return {
+          root: g.root,
+          step(t) {
+            for (let i = 0; i < g.shieldGens.length; i++) {
+              g.shieldGens[i].rotor.rotation.y = t * 2.6;
+              g.shieldGens[i].rotor.rotation.x = t * 1.4;
+            }
+            g.coreSphere.rotation.y = t * 2.2;
+            const s = 0.85 + Math.sin(t * 6) * 0.25;
+            g.beamChargeOrb.scale.setScalar(s);
+          },
+        };
+      }
+      if (id === 'oilrig') {
+        const rig = scenery.createOffshoreOilRig(materials);
+        rig.position.set(0, -10, 0);
+        return {
+          root: rig,
+          step(t) {
+            const ud = rig.userData;
+            const flick = 0.85 + Math.sin(t * 25) * 0.22;
+            ud.flareFlame.scale.set(0.9 + flick * 0.2, flick * 1.18, 0.9 + flick * 0.2);
+            ud.strobe.visible = Math.sin(t * 4.5) > 0;
+            for (let i = 0; i < ud.puffs.length; i++) {
+              const cyc = (t * 0.45 + i * 0.25) % 1;
+              ud.puffs[i].position.set(cyc * 3.8, cyc * 9.0, 0);
+              ud.puffs[i].scale.setScalar(0.8 + cyc * 1.4);
+            }
+          },
+        };
+      }
+      if (id === 'radar') {
+        const rad = scenery.createRadarBastion(materials);
+        rad.position.set(0, -8, 0);
+        return {
+          root: rad,
+          step(t) {
+            rad.userData.radarDish.rotation.y = t * 1.5;
+          },
+        };
+      }
+      if (id === 'bridge') {
+        const br = canyonScenery.createCanyonBridge(materials);
+        br.position.set(0, -8, 0);
+        return { root: br };
+      }
+      if (id === 'butte') {
+        const bt = canyonScenery.createDesertButte(materials, true);
+        bt.position.set(0, -10, 0);
+        return { root: bt };
+      }
+      const grp = new THREE.Group();
+      const rStd = scenery.createGRing(false);
+      rStd.position.x = -4.2;
+      const rUpg = scenery.createGRing(true);
+      rUpg.position.x = 4.2;
+      grp.add(rStd, rUpg);
+      return {
+        root: grp,
+        step(t) {
+          rStd.rotation.z = t * 2.0;
+          rUpg.rotation.z = -t * 2.0;
+        },
+      };
     },
   };
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b1422);
-  scene.add(new THREE.GridHelper(40, 20, 0x264b73, 0x162942));
+  scene.add(new THREE.GridHelper(48, 24, 0x264b73, 0x162942));
 
   const sun = new THREE.DirectionalLight(0xffdfb0, 2.4);
   sun.position.set(-14, 18, 12);
@@ -160,12 +271,14 @@ onMounted(async () => {
   });
   resizeObs.observe(el);
 
-  const tick = () => {
+  const t0 = performance.now();
+  const tick = (now) => {
     rafId = requestAnimationFrame(tick);
+    if (animateParts.value && currentAnim) currentAnim((now - t0) * 0.001);
     controls.update();
     renderer.render(scene, camera);
   };
-  tick();
+  rafId = requestAnimationFrame(tick);
 });
 
 onBeforeUnmount(() => {
@@ -184,8 +297,10 @@ onBeforeUnmount(() => {
         <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
       </select>
       <label class="tv-check"><input v-model="autoRotate" type="checkbox" /> Rotation</label>
+      <label class="tv-check"><input v-model="animateParts" type="checkbox" /> Animation</label>
+      <label class="tv-check"><input v-model="pomEnabled" type="checkbox" /> Relief POM</label>
       <label class="tv-check"><input v-model="wireframe" type="checkbox" /> Wireframe</label>
-      <span class="tv-stats">{{ stats.meshes }} meshes &middot; {{ stats.tris }} tris</span>
+      <span class="tv-stats">{{ stats.meshes }} draw calls &middot; {{ stats.tris }} tris</span>
     </div>
     <div ref="containerRef" class="three-viewer-canvas" :style="{ height: height + 'px' }"></div>
   </div>

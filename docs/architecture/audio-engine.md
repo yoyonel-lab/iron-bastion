@@ -1,0 +1,92 @@
+# Moteur Audio Procédural (`SoundEngine`)
+
+Le module [src/audio/SoundEngine.js](../../src/audio/SoundEngine.js) synthétise en temps réel **100 % de la bande-son et des bruitages** via l'API Web Audio native, sans aucun fichier audio externe.
+
+---
+
+## 1. Topologie du Graphe WebAudio (Desktop vs Mobile)
+
+```mermaid
+flowchart LR
+  subgraph Sources["Voix Éphémères & Bus Pistes"]
+    SFX["SFX Voices (Lasers, Hits, Explosions)"]
+    ENG["G-Diffuser Turbine + Afterburner Noise"]
+    TRK["16 Pistes MIDI BGM (GainNode -> StereoPanner)"]
+    COM["Radio Formant Comms + Squelch"]
+    SUB_IN["Sub-Bass Fundamental (Punch / Timpani / Bass)"]
+  end
+
+  subgraph Buses["Bus de Mixage & Sidechain"]
+    SFXG["sfxGain"]
+    DUCK["bgmDuckGain (Sidechain Ducking)"]
+    BGMG["bgmGain (User Vol)"]
+    EQ["3-Band BGM EQ (120Hz / 1.2kHz / 4.8kHz)"]
+    COMF["commsGain -> Bandpass 1280Hz"]
+    SUBB["subGain -> HPF 34Hz -> WaveShaper -> LPF 190Hz"]
+  end
+
+  subgraph FX["Effets Spatiaux (Desktop)"]
+    SHP["WaveShaper (Tanh Drive)"]
+    REV["reverbSend -> PreDelay -> HPF/LPF -> Convolver"]
+    DLY["delaySend -> Stereo Slapback (115/175ms)"]
+  end
+
+  COMP["DynamicsCompressor (-14dB, 3.4:1)"] --> MST["master -> destination"]
+
+  SFX --> SFXG
+  ENG --> SFXG
+  TRK --> DUCK --> BGMG --> EQ --> COMP
+  COM --> COMF --> COMP
+  SUB_IN --> SUBB --> COMP
+  SFXG --> SHP --> COMP
+  SFXG --> REV --> COMP
+  BGMG --> REV
+  SFXG --> DLY --> COMP
+  TRK -. "trumpet / lead_strings" .-> DLY
+```
+
+### Optimisations spécifiques `MOBILE` (`_initMobileGraph`)
+Sur cible mobile (`preset === 'MOBILE'`, `latencyHint: 'playback'`) :
+- **Court-circuitage DSP lourd** : pas de `ConvolverNode` stéréo (`sfxReverbMix: 0`), pas de `WaveShaper` sur les bus SFX/Sub, oscillateur turbine unique (`triangle` + `lowpass`), et buffer de bruit rose réduit à `1.0 s`.
+- **Bus BGM & EQ préservés** : les 16 bus de pistes (`gainNode -> panNode`), le sidechain `bgmDuckGain` et l'égaliseur 3 bandes (`bgmEqLow` / `bgmEqMid` / `bgmEqHigh`) restent actifs à coût CPU négligeable.
+
+---
+
+## 2. Hygiène du Graphe & Prévention des Fuites WebAudio
+
+Pour éviter l'accumulation de nœuds zombies sur les entrées de `sfxGain`, `bgmDuckGain`, `subGain` et `commsGain` (~350 nœuds/s en combat intense), `SoundEngine` applique 4 invariants stricts :
+
+1. **Déconnexion automatique à l'extinction (`bindEndedDisconnect`)** :
+   Chaque voix éphémère (`OscillatorNode` ou `AudioBufferSourceNode`) attache un handler `onended` qui appelle immédiatement `.disconnect()` sur le nœud feuille connecté au bus persistant (`pan`, `g`, `sg`, `wet`).
+   - Résultat mesuré sur trace Chrome (`1.5 s`, `task perf:mobile`) : **`webaudio:AudioDestination::Render` réduit de `432.96 ms` à `106.87 ms` (-75.3 %)** en jeu actif, et **`0.00 ms`** lorsque coupé (`ctx.suspend()`).
+2. **Bus persistants par piste BGM (`_initTrackBusesForState`)** :
+   Les 9 pistes de `PHASE1_BGM_SCORE` (*Asteroids*, 162 BPM, PPQ 256, 3 398 notes) et les 7 pistes de `BOSS_BGM_SCORE` (*BossBGM01*, 160 BPM, PPQ 192, 2 650 notes) possèdent chacune un couple `GainNode -> StereoPannerNode` permanent. Aucune allocation de `StereoPannerNode` n'a lieu par note.
+3. **Isolation du Sidechain Ducking (`bgmDuckGain`)** :
+   `_duckMix()` pilote uniquement `bgmDuckGain.gain` (avec `cancelScheduledValues(t)` préalable), sans jamais toucher à `bgmGain.gain` qui reste exclusivement contrôlé par `applyVolumes()` et le bouton `BGM: ON/OFF` (`KeyN`).
+4. **Filtrage d'état `setThrust` & `silenceEngine()`** :
+   `setThrust(boostAmt, paused)` ne reprogramme les 8 `AudioParam`s du moteur que lorsque la poussée ou l'état de ducking varie (`_isThrustUnchanged`), après `cancelScheduledValues(t)`. `silenceEngine()` coupe proprement la turbine lors du passage en Mode Photo (`P`), en fin de mission, ou lorsque l'onglet passe en arrière-plan (`visibilitychange`).
+
+---
+
+## 3. Ordonnanceur MIDI Résilient aux Pauses (`_updateMidiScore`)
+
+- **Fenêtre de lookahead** : `120 ms` (`now + 0.12`).
+- **Protection anti-avalanche au retour de pause** : si `now - st.lastTickTime > 0.25 s` (retour de Mode Photo, changement d'onglet, ou transition de phase), `st.loopStart` est décalé de la durée de la pause (`st.loopStart += now - st.lastTickTime`) et toute note antérieure à `now - 0.05 s` est ignorée.
+- **Budget de polyphonie** :
+  - **SFX** : borné par `settings.audioMaxVoices` (`32` par défaut, `16` sur `MOBILE`), avec priorité `critical = true` pour les alertes, Nova Bomb, rayons de boss et fanfares.
+  - **BGM** : borné à `28` voix simultanées sur Desktop (`14` sur `MOBILE`).
+
+---
+
+## 4. Studio d'Audition Standalone (`bgm.html`)
+
+La tâche `Taskfile` dédiée permet d'auditionner et mixer les partitions BGM et l'égaliseur 3 bandes hors jeu :
+
+```sh
+task bgm
+```
+
+Fonctionnalités de `bgm.html` :
+- Bascule temps réel entre **Phase 1: Asteroids (162 BPM)** et **BossBGM01 (160 BPM)**.
+- Réglages Master, BGM, Sub-Bass Punch, Space Reverb, Stereo Delay et **EQ 3 bandes** (`Low 120Hz`, `Mid 1.2kHz`, `High 4.8kHz` en `dB`).
+- Console multipiste par instrument (**Mute**, **Gain `0..200%`**, **Pan `L/R`**).
