@@ -20,7 +20,14 @@ export function initSettingsAndProfiler({
 
   function toggleSettings(force) {
     settingsOpen = force !== undefined ? force : !settingsOpen;
-    document.getElementById('settings-drawer').classList.toggle('open', settingsOpen);
+    const drawer = document.getElementById('settings-drawer');
+    drawer.classList.toggle('open', settingsOpen);
+    if (settingsOpen) {
+      const first = drawer.querySelector?.('.preset-btn, input, select');
+      first?.focus?.();
+    } else {
+      blurActiveControl();
+    }
   }
 
   function syncSettingsUI() {
@@ -172,5 +179,6 @@ export function initSettingsAndProfiler({
     toggleSettings,
     applySettingsToEngine,
     isProfilerOpen: () => profilerOpen,
+    isSettingsOpen: () => settingsOpen,
   };
 }

@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { clamp } from '../core/math.js';
+
+const _orbitOffset = new THREE.Vector3();
+const _orbitSpherical = new THREE.Spherical();
 
 function findNearestEnemy(enemies, shipPos) {
   let bestEnemy = null;
@@ -120,5 +124,29 @@ export function createPhotoController({
     }
   }
 
-  return { togglePhotoMode, focusPhotoSubject };
+  function stepKeyboardOrbit(keys, dt) {
+    if (!state.simPaused || !keys || dt <= 0) return;
+    const yaw =
+      (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+    const pitch =
+      (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0) -
+      (keys.has('ArrowUp') || keys.has('KeyW') || keys.has('KeyZ') ? 1 : 0);
+    const zoom =
+      (keys.has('Minus') || keys.has('NumpadSubtract') || keys.has('KeyQ') || keys.has('PageDown') ? 1 : 0) -
+      (keys.has('Equal') || keys.has('NumpadAdd') || keys.has('KeyE') || keys.has('PageUp') ? 1 : 0);
+    if (yaw === 0 && pitch === 0 && zoom === 0) return;
+
+    _orbitOffset.copy(camera.position).sub(orbitControls.target);
+    _orbitSpherical.setFromVector3(_orbitOffset);
+    _orbitSpherical.theta += yaw * 1.85 * dt;
+    _orbitSpherical.phi = clamp(_orbitSpherical.phi + pitch * 1.45 * dt, 0.08, Math.PI - 0.08);
+    const minD = orbitControls.minDistance ?? 3.5;
+    const maxD = orbitControls.maxDistance ?? 95;
+    _orbitSpherical.radius = clamp(_orbitSpherical.radius * Math.exp(zoom * 1.4 * dt), minD, maxD);
+    _orbitOffset.setFromSpherical(_orbitSpherical);
+    camera.position.copy(orbitControls.target).add(_orbitOffset);
+    camera.lookAt(orbitControls.target);
+  }
+
+  return { togglePhotoMode, focusPhotoSubject, stepKeyboardOrbit };
 }

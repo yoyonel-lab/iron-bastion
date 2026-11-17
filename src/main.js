@@ -11,7 +11,9 @@ import { createEnvironment } from './graphics/environment.js';
 import { createPostFX } from './graphics/postfx.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
+import { spawnCanyonScenery } from './entities/canyonScenery.js';
 import { createIronBastionBoss } from './entities/IronBastionBoss.js';
+import { createCanyonGoliathBoss } from './entities/CanyonGoliathBoss.js';
 import { createGameState } from './gameplay/state.js';
 import { createPhotoController } from './gameplay/photoMode.js';
 import { createSimulation } from './gameplay/physics.js';
@@ -44,9 +46,9 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0x98a6be, 95, 320);
 
-const camera = new THREE.PerspectiveCamera(37.8, window.innerWidth / window.innerHeight, 0.3, 620);
-camera.setFocalLength(33);
-camera.position.set(0, 8.2, 10.8);
+const camera = new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620);
+camera.setFocalLength(20);
+camera.position.set(0, 8.8, 13.5);
 
 const orbitControls = new OrbitControls(camera, renderer.domElement);
 orbitControls.enableDamping = true;
@@ -58,7 +60,7 @@ orbitControls.enabled = false;
 const textures = buildTextures();
 const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
 const materials = createMaterialLibrary(textures, reliefSharedScale);
-const { skyUniforms, oceanUniforms } = createEnvironment(scene, renderer, textures, settings);
+const { skyUniforms, oceanUniforms, updateBiome } = createEnvironment(scene, renderer, textures, settings);
 
 let uiPanelRef = { isProfilerOpen: () => false };
 let touchRef = { applySettings: () => {} };
@@ -81,15 +83,19 @@ uiPanelRef = initSettingsAndProfiler({
 bindViewportEvents({ onResize: postfx.resizeRenderer });
 
 const arwing = createArwingRig(textures);
+arwing.shipRoot.scale.setScalar(0.68);
 scene.add(arwing.shipRoot);
 arwing.shipRoot.position.set(0, 6.5, 0);
 
 const boss = createIronBastionBoss(materials);
 scene.add(boss.root);
+const canyonBoss = createCanyonGoliathBoss(materials);
+scene.add(canyonBoss.root);
 
 const worldPropsGroup = new THREE.Group();
 scene.add(worldPropsGroup);
 const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
+const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
 const speedLines = createSpeedLines(scene);
 
 const dynamicGroup = new THREE.Group();
@@ -104,8 +110,10 @@ const sim = createSimulation({
   keys,
   arwing,
   boss,
+  canyonBoss,
   arenas,
   sceneryList,
+  canyonSceneryList,
   camera,
   orbitControls,
   sound,
@@ -116,6 +124,7 @@ const sim = createSimulation({
 const hud = createHudController({
   state,
   boss,
+  canyonBoss,
   arenas,
   camera,
   renderer,
@@ -133,6 +142,7 @@ const photo = createPhotoController({
   boss,
   enemies: arenas.allEnemySlots,
   sceneryList,
+  canyonSceneryList,
   camera,
   orbitControls,
   onResumeFlush: () => loopRef.flushResumeClock(),
@@ -143,7 +153,7 @@ touchRef = touch;
 const gamepad = createGamepadController({ state, kin, keys, sound, sim, photo, haptics });
 const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
 mobileShell.suppressGestures();
-mobileShell.bindTriggers(['btn-play', 'btn-start-boss', 'btn-replay']);
+mobileShell.bindTriggers(['btn-play', 'btn-start-level2', 'btn-start-boss', 'btn-replay']);
 mobileShell.bindFullscreenButton('btn-fullscreen');
 
 loopRef = createGameLoop({
@@ -153,15 +163,20 @@ loopRef = createGameLoop({
   camera,
   orbitControls,
   sceneryList,
+  canyonSceneryList,
   speedLines,
   arenas,
   skyUniforms,
   oceanUniforms,
+  updateBiome,
   renderer,
   postfx,
   sim,
   hud,
-  pollInputs: gamepad.poll,
+  pollInputs: (dt) => {
+    gamepad.poll();
+    photo.stepKeyboardOrbit(keys, dt);
+  },
 });
 
 bindInputHandlers({
@@ -182,9 +197,11 @@ window.__IRON_BASTION__ = {
   kin,
   arwing,
   boss,
+  canyonBoss,
   arenas,
   enemies: arenas.allEnemySlots,
   sceneryList,
+  canyonSceneryList,
   camera,
   orbitControls,
   settings,
@@ -195,6 +212,7 @@ window.__IRON_BASTION__ = {
   togglePhotoMode: photo.togglePhotoMode,
   toggleProfiler: uiPanelRef.toggleProfiler,
   toggleSettings: uiPanelRef.toggleSettings,
+  enterLevel2: sim.enterLevel2,
   enterPhase2Boss: sim.enterPhase2Boss,
   startMission: sim.startMission,
   getDrawCalls: () => renderer.info.render.calls,

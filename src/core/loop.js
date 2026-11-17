@@ -12,10 +12,12 @@ export function createGameLoop({
   camera,
   orbitControls,
   sceneryList,
+  canyonSceneryList = [],
   speedLines,
   arenas,
   skyUniforms,
   oceanUniforms,
+  updateBiome = () => {},
   renderer,
   postfx,
   sim,
@@ -55,7 +57,7 @@ export function createGameLoop({
     if (frameCount < FRAME_CAP) frameCount++;
 
     const simStart = performance.now();
-    pollInputs();
+    pollInputs(Math.min(realDt, 0.05));
     if (!state.simPaused) {
       accumulator += Math.min(realDt, 0.1);
       while (accumulator >= FIXED_DT) {
@@ -73,6 +75,7 @@ export function createGameLoop({
     skyUniforms.uScrollZ.value = state.worldScrollZ;
     oceanUniforms.uTime.value = liveShaderTime;
     oceanUniforms.uScrollZ.value = state.worldScrollZ;
+    updateBiome(state.biomeMix || 0);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = liveShaderTime;
     applyInterpolatedTransforms({
@@ -84,6 +87,7 @@ export function createGameLoop({
       camera,
       orbitControls,
       sceneryList,
+      canyonSceneryList,
       speedLines,
       arenas,
     });
