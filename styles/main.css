@@ -617,6 +617,16 @@ body.touch-mode .touch-only {
 body.touch-mode .keyboard-only {
   display: none;
 }
+body.touch-mode .glass-panel,
+body.touch-mode .icon-btn,
+body.touch-mode .touch-btn,
+body.touch-mode #touch-stick-base {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body.touch-mode .glass-panel {
+  background: rgba(11, 18, 30, 0.86);
+}
 body.touch-mode .icon-btn {
   width: 40px;
   height: 40px;

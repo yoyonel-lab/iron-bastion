@@ -98,10 +98,18 @@ export function initSettingsAndProfiler({
     reliefSharedScale.value = parseInt(settings.pomMode, 10) === 0 ? 0.0 : 0.016;
     const bloomPass = postfx.getBloomPass();
     const cinematicPass = postfx.getCinematicPass();
-    if (bloomPass) bloomPass.strength = settings.bloomStr;
+    const useFastBloom = (parseInt(settings.bloomDiv, 10) || 2) >= 8;
+    if (bloomPass) {
+      bloomPass.strength = settings.bloomStr;
+      bloomPass.enabled = !useFastBloom && settings.bloomStr > 0.001;
+    }
     if (cinematicPass) {
+      if (cinematicPass.uniforms.uExposure) cinematicPass.uniforms.uExposure.value = settings.exposure;
       cinematicPass.uniforms.uGrainIntensity.value = settings.grain;
       cinematicPass.uniforms.uChromaticAberration.value = settings.ca;
+      if (cinematicPass.uniforms.uFastBloom) {
+        cinematicPass.uniforms.uFastBloom.value = useFastBloom ? settings.bloomStr * 1.8 : 0;
+      }
     }
     sound.applyVolumes();
     if (rebuildTarget) postfx.buildComposer();

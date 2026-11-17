@@ -22,6 +22,21 @@ export function createHudController({
   let lastTelUpdate = performance.now();
   let autoFpsCooldown = 0;
   const sortScratch = new Float64Array(120);
+  const domCache = Object.create(null);
+
+  function setText(el, key, val) {
+    if (domCache[key] !== val) {
+      domCache[key] = val;
+      el.textContent = val;
+    }
+  }
+
+  function setStyle(el, prop, key, val) {
+    if (domCache[key] !== val) {
+      domCache[key] = val;
+      el.style[prop] = val;
+    }
+  }
 
   const elShieldPct = document.getElementById('shield-pct');
   const elShieldBar = document.getElementById('shield-bar');
@@ -56,7 +71,10 @@ export function createHudController({
   function updateLockHud() {
     const tgt = state.lockedTarget;
     if (!tgt || !tgt.alive || (tgt.genId || 0) !== state.lockedTargetGen || state.simPaused) {
-      elLockHud.classList.remove('active');
+      if (domCache.lockActive) {
+        domCache.lockActive = false;
+        elLockHud.classList.remove('active');
+      }
       return;
     }
     const activeBoss = state.level === 2 && canyonBoss ? canyonBoss : boss;
@@ -69,9 +87,22 @@ export function createHudController({
       _lockPos.copy(tgt.mesh.position);
     }
     _lockPos.project(camera);
-    elLockHud.style.left = `${(_lockPos.x * 0.5 + 0.5) * window.innerWidth}px`;
-    elLockHud.style.top = `${(-_lockPos.y * 0.5 + 0.5) * window.innerHeight}px`;
-    elLockHud.classList.add('active');
+    setStyle(elLockHud, 'left', 'lockL', `${Math.round((_lockPos.x * 0.5 + 0.5) * window.innerWidth)}px`);
+    setStyle(elLockHud, 'top', 'lockT', `${Math.round((-_lockPos.y * 0.5 + 0.5) * window.innerHeight)}px`);
+    if (!domCache.lockActive) {
+      domCache.lockActive = true;
+      elLockHud.classList.add('active');
+    }
+  }
+
+  function sumAliveGenHp(shieldGens) {
+    let genHp = 0;
+    let genMax = 0;
+    for (let i = 0; i < shieldGens.length; i++) {
+      genMax += shieldGens[i].maxHp;
+      if (shieldGens[i].alive) genHp += shieldGens[i].hp;
+    }
+    return genMax > 0 ? (genHp / genMax) * 100 : 0;
   }
 
   function updateBossHud() {
@@ -79,31 +110,25 @@ export function createHudController({
     const bossName = isLvl2 ? 'GOLIATH' : 'IRON BASTION';
     if (state.phase === 1) {
       const rem = Math.max(0, Math.ceil(state.phase1Duration - state.phaseTimer));
-      elPhaseTag.textContent = isLvl2 ? 'SECTOR 02 // RED CANYON' : 'SECTOR 01 // CORRIDOR';
-      elBossLabel.textContent = `APPROACHING ${bossName}`;
-      elBossPct.textContent = `00:${String(rem).padStart(2, '0')}`;
-      elBossBar.style.width = `${(state.phaseTimer / state.phase1Duration) * 100}%`;
+      setText(elPhaseTag, 'phaseTag', isLvl2 ? 'SECTOR 02 // RED CANYON' : 'SECTOR 01 // CORRIDOR');
+      setText(elBossLabel, 'bossLbl', `APPROACHING ${bossName}`);
+      setText(elBossPct, 'bossPct', `00:${String(rem).padStart(2, '0')}`);
+      setStyle(elBossBar, 'width', 'bossW', `${((state.phaseTimer / state.phase1Duration) * 100).toFixed(1)}%`);
       return;
     }
-    elPhaseTag.textContent = isLvl2 ? 'SECTOR 02 // GOLIATH' : 'SECTOR 01 // DREADNOUGHT';
+    setText(elPhaseTag, 'phaseTag', isLvl2 ? 'SECTOR 02 // GOLIATH' : 'SECTOR 01 // DREADNOUGHT');
     const activeBoss = isLvl2 && canyonBoss ? canyonBoss : boss;
     if (activeBoss.subPhase === 'A') {
-      let genHp = 0;
-      let genMax = 0;
-      for (let i = 0; i < activeBoss.shieldGens.length; i++) {
-        genMax += activeBoss.shieldGens[i].maxHp;
-        if (activeBoss.shieldGens[i].alive) genHp += activeBoss.shieldGens[i].hp;
-      }
-      const pct = genMax > 0 ? (genHp / genMax) * 100 : 0;
-      elBossLabel.textContent = `${bossName} // SHIELD GENS`;
-      elBossPct.textContent = `${Math.ceil(pct)}%`;
-      elBossBar.style.width = `${pct}%`;
+      const pct = sumAliveGenHp(activeBoss.shieldGens);
+      setText(elBossLabel, 'bossLbl', `${bossName} // SHIELD GENS`);
+      setText(elBossPct, 'bossPct', `${Math.ceil(pct)}%`);
+      setStyle(elBossBar, 'width', 'bossW', `${pct.toFixed(1)}%`);
       return;
     }
     const pct = (activeBoss.coreHp / activeBoss.coreMaxHp) * 100;
-    elBossLabel.textContent = `${bossName} // BRIDGE CORE`;
-    elBossPct.textContent = `${Math.ceil(pct)}%`;
-    elBossBar.style.width = `${pct}%`;
+    setText(elBossLabel, 'bossLbl', `${bossName} // BRIDGE CORE`);
+    setText(elBossPct, 'bossPct', `${Math.ceil(pct)}%`);
+    setStyle(elBossBar, 'width', 'bossW', `${pct.toFixed(1)}%`);
   }
 
   function updateProfilerDom(lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs) {
@@ -167,15 +192,25 @@ export function createHudController({
   }
 
   function updateHud(nowMs, loopStats) {
-    elShieldPct.textContent = `${Math.round(state.shield)}%`;
-    elShieldBar.style.width = `${state.shield}%`;
-    elShieldBar.style.background =
-      state.shield < 30 ? 'linear-gradient(90deg, #ff4c65, #ff9248)' : 'linear-gradient(90deg, #27d7ff, #44f59a)';
-    elBoostPct.textContent = `${Math.round(state.boost)}%`;
-    elBoostBar.style.width = `${state.boost}%`;
-    elWeaponTier.textContent = state.weaponTier === 1 ? 'SINGLE' : state.weaponTier === 2 ? 'TWIN' : 'HYPER LASER';
-    elBombsPill.textContent = `BOMBS: ${state.bombs}`;
-    elScoreVal.textContent = String(state.score).padStart(6, '0');
+    const sh = Math.round(state.shield);
+    setText(elShieldPct, 'shPct', `${sh}%`);
+    setStyle(elShieldBar, 'width', 'shW', `${sh}%`);
+    setStyle(
+      elShieldBar,
+      'background',
+      'shBg',
+      sh < 30 ? 'linear-gradient(90deg, #ff4c65, #ff9248)' : 'linear-gradient(90deg, #27d7ff, #44f59a)'
+    );
+    const bo = Math.round(state.boost);
+    setText(elBoostPct, 'boPct', `${bo}%`);
+    setStyle(elBoostBar, 'width', 'boW', `${bo}%`);
+    setText(
+      elWeaponTier,
+      'wpn',
+      state.weaponTier === 1 ? 'SINGLE' : state.weaponTier === 2 ? 'TWIN' : 'HYPER LASER'
+    );
+    setText(elBombsPill, 'bombs', `BOMBS: ${state.bombs}`);
+    setText(elScoreVal, 'score', String(state.score).padStart(6, '0'));
 
     updateLockHud();
     updateBossHud();

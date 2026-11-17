@@ -1,6 +1,6 @@
 import { isCoarsePointer } from './device.js';
 
-export const STORAGE_KEY = 'iron_bastion_v5_settings';
+export const STORAGE_KEY = 'iron_bastion_v6_settings';
 
 export const PRESETS = {
   ULTRA: {
@@ -15,6 +15,8 @@ export const PRESETS = {
     ca: 0.0012,
     ibl: 0.65,
     fpsFloor: 0,
+    sfxReverbMix: 0.22,
+    audioMaxVoices: 32,
   },
   HIGH: {
     resScale: 100,
@@ -28,6 +30,8 @@ export const PRESETS = {
     ca: 0.0012,
     ibl: 0.62,
     fpsFloor: 0,
+    sfxReverbMix: 0.22,
+    audioMaxVoices: 32,
   },
   BALANCED: {
     resScale: 90,
@@ -41,6 +45,8 @@ export const PRESETS = {
     ca: 0.001,
     ibl: 0.56,
     fpsFloor: 0,
+    sfxReverbMix: 0.22,
+    audioMaxVoices: 32,
   },
   PERFORMANCE: {
     resScale: 75,
@@ -54,19 +60,23 @@ export const PRESETS = {
     ca: 0.0006,
     ibl: 0.45,
     fpsFloor: 0,
+    sfxReverbMix: 0.18,
+    audioMaxVoices: 24,
   },
   MOBILE: {
-    resScale: 85,
+    resScale: 65,
     dprCap: '1.0',
     msaa: 0,
     pomMode: 0,
     bloomStr: 0.16,
-    bloomDiv: 4,
+    bloomDiv: 8,
     exposure: 1.0,
-    grain: 0.02,
-    ca: 0.0006,
+    grain: 0,
+    ca: 0,
     ibl: 0.45,
     fpsFloor: 60,
+    sfxReverbMix: 0,
+    audioMaxVoices: 16,
   },
 };
 

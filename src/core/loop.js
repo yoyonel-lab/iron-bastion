@@ -108,5 +108,6 @@ export function createGameLoop({
   return {
     start: () => requestAnimationFrame(animate),
     flushResumeClock,
+    getStats: () => loopStats,
   };
 }
