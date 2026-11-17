@@ -42,10 +42,26 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   sfx.playFanfare(false);
   sfx.playCommsChirp('FALCO');
   sfx.playVoiceBleep(380);
+  sfx.playBossBeamCharge();
+  sfx.playBossBeamFire();
+  sfx.setBgmEq(-3, 2, 4);
+  sfx.setTrackState(0, { mute: true, gain: 0.5, pan: -0.4 }, false);
+  sfx.setTrackState(0, { mute: false, gain: 1.0, pan: 0.2 }, true);
   sfx.ctx.currentTime += 0.25;
+  sfx.updateBGM(true, false);
+  sfx.ctx.currentTime += 0.6;
   sfx.updateBGM(true, false);
   sfx.ctx.currentTime += 0.25;
   sfx.updateBGM(true, true);
+  sfx.silenceEngine();
+  sfx.resetBgm();
+
+  const mobSfx = new SoundEngine({ ...defaultSettings, preset: 'MOBILE' });
+  assert.equal(mobSfx.getStats().state, 'uninit');
+  mobSfx.init();
+  mobSfx.setThrust(0.5, false);
+  mobSfx.updateBGM(true, false);
+  mobSfx.updateBGM(true, true);
 
   assert.equal(sfx.toggleBgm(), false);
   assert.equal(sfx.toggleMute(), false);

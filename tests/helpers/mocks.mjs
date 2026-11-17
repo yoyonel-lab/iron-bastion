@@ -120,6 +120,7 @@ export function createDomMock({ coarse = false, search = '' } = {}) {
 export function createAudioContextMock() {
   const makeParam = (init = 0) => ({
     value: init,
+    cancelScheduledValues() {},
     setValueAtTime(v) {
       this.value = v;
     },
