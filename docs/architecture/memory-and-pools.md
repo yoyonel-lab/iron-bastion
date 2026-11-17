@@ -45,6 +45,6 @@ stateDiagram-v2
 
 ## Allocations runtime restantes (hors boucle chaude 3D)
 
-1. **Web Audio** (`src/audio/SoundEngine.js`) : nœuds éphémères (`createOscillator`, `createBufferSource`, `createGain`) par SFX avec `.stop()`.
+1. **Web Audio** (`src/audio/SoundEngine.js`) : nœuds éphémères (`createOscillator`, `createBufferSource`, `createGain`) par SFX avec `.stop()`, bornés par un budget de voix (`audioMaxVoices`, défaut `32`) et suivis via `getStats()`.
 2. **Mode Photo** (`src/gameplay/photoMode.js`) : `getPhotoSubjects()` clône les positions uniquement sur appui `P`/`Tab`/`R`.
 3. **Resize / MSAA** (`src/graphics/postfx.js`) : `buildComposer()` libère explicitement les anciens `WebGLRenderTarget` et `EffectComposer` via `.dispose()`.

@@ -26,7 +26,7 @@ task verify
 - **Boost / Aérofrein** : `Espace` / `C`.
 - **Nova Bomb** : `B` ou `L` (ou `Clic Droit` bref / `Clic Molette`).
 - **Toggles** : `M` (Mode Clavier/Souris), `N` (Musique BGM), `V` (Effets SFX).
-- **Panneaux** : `F2` (Profiler matériel), `F3` (Paramètres), `Échap` (fermer panneau ou quitter Mode Photo).
+- **Panneaux** : `F2` (Profiler matériel + Audio Engine WebAudio), `F3` (Paramètres graphiques, Audio Mixer & Tactile), `Échap` (fermer panneau ou quitter Mode Photo).
 
 ### Mode Photo & Inspection 3D (`P`)
 - `P` : gèle la simulation `60Hz` tout en gardant les shaders et l'océan animés.
