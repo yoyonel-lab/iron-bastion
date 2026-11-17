@@ -5,7 +5,13 @@
   "type": "module",
   "description": "Star Fox inspired 3D rail-shooter (Three.js r170 + procedural Web Audio)",
   "overrides": {
-    "csstype": "3.1.3"
+    "csstype": "3.1.3",
+    "minimatch": "11.0.9",
+    "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
+    "vitepress-plugin-mermaid": {
+      "mermaid": "$mermaid",
+      "vitepress": "$vitepress"
+    }
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
