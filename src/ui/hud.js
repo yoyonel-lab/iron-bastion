@@ -15,6 +15,7 @@ export function createHudController({
   renderer,
   postfx,
   settings,
+  sound = null,
   applySettingsToEngine,
   isProfilerOpen,
 }) {
@@ -47,6 +48,10 @@ export function createHudController({
   const elProfGpuScene = document.getElementById('prof-gpu-scene');
   const elProfGpuBloom = document.getElementById('prof-gpu-bloom');
   const elProfGpuGrade = document.getElementById('prof-gpu-grade');
+  const elProfAudState = document.getElementById('prof-aud-state');
+  const elProfAudLat = document.getElementById('prof-aud-lat');
+  const elProfAudVoices = document.getElementById('prof-aud-voices');
+  const elProfAudPeak = document.getElementById('prof-aud-peak');
 
   function updateLockHud() {
     const tgt = state.lockedTarget;
@@ -119,6 +124,14 @@ export function createHudController({
     elProfGpuScene.textContent = fmtGpu(postfx.gpuTimesMs.scene);
     elProfGpuBloom.textContent = fmtGpu(postfx.gpuTimesMs.bloom);
     elProfGpuGrade.textContent = fmtGpu(postfx.gpuTimesMs.grade);
+    if (elProfAudState && sound?.getStats) {
+      const a = sound.getStats();
+      const sr = a.sampleRate ? `${(a.sampleRate / 1000).toFixed(1)}kHz` : '--';
+      elProfAudState.textContent = `${a.state} @ ${sr}`;
+      elProfAudLat.textContent = a.state === 'uninit' ? '--' : `${a.latencyMs} ms${a.duckActive ? ' [DUCK]' : ''}`;
+      elProfAudVoices.textContent = `${a.activeVoices} / ${a.maxVoices}`;
+      elProfAudPeak.textContent = `${a.peakVoices} / ${a.droppedVoices}`;
+    }
   }
 
   function updateTelemetryHud(nowMs, { frameHistoryMs, frameCount, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs }) {

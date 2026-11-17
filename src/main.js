@@ -130,6 +130,7 @@ const hud = createHudController({
   renderer,
   postfx,
   settings,
+  sound,
   applySettingsToEngine: uiPanelRef.applySettingsToEngine,
   isProfilerOpen: uiPanelRef.isProfilerOpen,
 });

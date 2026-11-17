@@ -192,6 +192,11 @@
       <div class="prof-row"><span>GPU Scene</span><b id="prof-gpu-scene">--</b></div>
       <div class="prof-row"><span>GPU Bloom</span><b id="prof-gpu-bloom">--</b></div>
       <div class="prof-row"><span>GPU Grade+Grain</span><b id="prof-gpu-grade">--</b></div>
+      <div class="prof-sub">Audio Engine (WebAudio)</div>
+      <div class="prof-row"><span>State / SampleRate</span><b id="prof-aud-state">--</b></div>
+      <div class="prof-row"><span>Output Latency</span><b id="prof-aud-lat">--</b></div>
+      <div class="prof-row"><span>SFX Voices (Act/Cap)</span><b id="prof-aud-voices">0 / 32</b></div>
+      <div class="prof-row"><span>Peak / Dropped</span><b id="prof-aud-peak">0 / 0</b></div>
     </div>
 
     <!-- F3 Fine-Grained Settings Drawer -->
@@ -289,6 +294,41 @@
       <div class="set-row">
         <div class="set-lbl"><span>Squadron Comms</span><span id="val-vol-comms">90%</span></div>
         <input id="set-vol-comms" type="range" min="0" max="1" step="0.02" value="0.90" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Sub-Bass Punch</span><span id="val-sfx-sub">95%</span></div>
+        <input id="set-sfx-sub" type="range" min="0" max="1.5" step="0.05" value="0.95" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Space Reverb</span><span id="val-sfx-rev">22%</span></div>
+        <input id="set-sfx-rev" type="range" min="0" max="0.5" step="0.02" value="0.22" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Stereo Delay</span><span id="val-sfx-del">14%</span></div>
+        <input id="set-sfx-del" type="range" min="0" max="0.4" step="0.02" value="0.14" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>3D Air Absorption</span><span id="val-aud-spatial">On</span></div>
+        <select id="set-aud-spatial" tabindex="-1">
+          <option value="true" selected>On (Distance LPF + Wet)</option>
+          <option value="false">Off (Flat 2D)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Explosion Ducking</span><span id="val-aud-duck">On</span></div>
+        <select id="set-aud-duck" tabindex="-1">
+          <option value="true" selected>On (Sidechain BGM)</option>
+          <option value="false">Off</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Max SFX Voices</span><span id="val-aud-voices">32</span></div>
+        <select id="set-aud-voices" tabindex="-1">
+          <option value="16">16 (Low CPU)</option>
+          <option value="32" selected>32 (Default)</option>
+          <option value="48">48 (High)</option>
+          <option value="64">64 (Unrestricted)</option>
+        </select>
       </div>
       <div class="set-sec">Touch &amp; Haptics</div>
       <div class="set-row">

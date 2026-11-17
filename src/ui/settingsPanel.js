@@ -63,6 +63,18 @@ export function initSettingsAndProfiler({
     document.getElementById('val-vol-bgm').textContent = `${Math.round(settings.volBgm * 100)}%`;
     document.getElementById('set-vol-comms').value = settings.volComms;
     document.getElementById('val-vol-comms').textContent = `${Math.round(settings.volComms * 100)}%`;
+    document.getElementById('set-sfx-sub').value = settings.sfxSubGain;
+    document.getElementById('val-sfx-sub').textContent = `${Math.round(settings.sfxSubGain * 100)}%`;
+    document.getElementById('set-sfx-rev').value = settings.sfxReverbMix;
+    document.getElementById('val-sfx-rev').textContent = `${Math.round(settings.sfxReverbMix * 100)}%`;
+    document.getElementById('set-sfx-del').value = settings.sfxDelayMix;
+    document.getElementById('val-sfx-del').textContent = `${Math.round(settings.sfxDelayMix * 100)}%`;
+    document.getElementById('set-aud-spatial').value = String(settings.audioSpatial);
+    document.getElementById('val-aud-spatial').textContent = settings.audioSpatial ? 'On' : 'Off';
+    document.getElementById('set-aud-duck').value = String(settings.audioDucking);
+    document.getElementById('val-aud-duck').textContent = settings.audioDucking ? 'On' : 'Off';
+    document.getElementById('set-aud-voices').value = String(settings.audioMaxVoices);
+    document.getElementById('val-aud-voices').textContent = String(settings.audioMaxVoices);
 
     document.getElementById('set-touch-scale').value = settings.touchScale;
     document.getElementById('val-touch-scale').textContent = `${Math.round(settings.touchScale * 100)}%`;
@@ -134,10 +146,10 @@ export function initSettingsAndProfiler({
       applySettingsToEngine(rebuild);
     });
   };
-  const bindSelect = (id, key, isInt = false, rebuild = false) => {
+  const bindSelect = (id, key, isInt = false, rebuild = false, markCustom = true) => {
     document.getElementById(id).addEventListener('change', (e) => {
       settings[key] = isInt ? parseInt(e.target.value, 10) : e.target.value;
-      settings.preset = 'CUSTOM';
+      if (markCustom) settings.preset = 'CUSTOM';
       applySettingsToEngine(rebuild);
       blurActiveControl();
     });
@@ -166,6 +178,12 @@ export function initSettingsAndProfiler({
   bindSlider('set-vol-sfx', 'volSfx', false);
   bindSlider('set-vol-bgm', 'volBgm', false);
   bindSlider('set-vol-comms', 'volComms', false);
+  bindSlider('set-sfx-sub', 'sfxSubGain', false, false);
+  bindSlider('set-sfx-rev', 'sfxReverbMix', false, false);
+  bindSlider('set-sfx-del', 'sfxDelayMix', false, false);
+  bindToggle('set-aud-spatial', 'audioSpatial');
+  bindToggle('set-aud-duck', 'audioDucking');
+  bindSelect('set-aud-voices', 'audioMaxVoices', true, false, false);
   bindSlider('set-touch-scale', 'touchScale', false, false);
   bindSlider('set-touch-opacity', 'touchOpacity', false, false);
   bindToggle('set-touch-hand', 'touchLeftHanded');

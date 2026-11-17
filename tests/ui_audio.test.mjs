@@ -49,11 +49,40 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
 
   assert.equal(sfx.toggleBgm(), false);
   assert.equal(sfx.toggleMute(), false);
+
+  // Voice budget cap & getStats() profiling
+  sfx.toggleMute(); // unmute
+  sfx.settings.audioMaxVoices = 2;
+  sfx.voiceEndTimes.length = 0;
+  sfx.droppedVoices = 0;
+  sfx.playLaser(1, 0);
+  sfx.playLaser(1, 0);
+  sfx.playLaser(1, 0);
+  const aStats = sfx.getStats();
+  assert.equal(aStats.state, 'running');
+  assert.equal(aStats.sampleRate, 48000);
+  assert.equal(aStats.activeVoices, 2);
+  assert.equal(aStats.droppedVoices, 1);
+  assert.ok(aStats.peakVoices >= 2);
 });
 
 test('createComms, createHudController, and initSettingsAndProfiler update DOM', () => {
   const { presetBtns } = createDomMock();
-  const sound = { playCommsChirp() {}, playVoiceBleep() {}, applyVolumes() {} };
+  const sound = {
+    playCommsChirp() {},
+    playVoiceBleep() {},
+    applyVolumes() {},
+    getStats: () => ({
+      state: 'running',
+      sampleRate: 48000,
+      latencyMs: 10,
+      activeVoices: 3,
+      maxVoices: 32,
+      peakVoices: 8,
+      droppedVoices: 0,
+      duckActive: true,
+    }),
+  };
   const comms = createComms(sound);
   comms.pushComms('FOX // LEADER', 'Test message', '#57e6ff', 360, 0.2);
   comms.updateComms(0.05);
@@ -126,6 +155,19 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(document.getElementById('val-touch-hand').textContent, 'Left');
   assert.equal(document.getElementById('val-haptics').textContent, 'Off');
   assert.equal(document.getElementById('val-autofire').textContent, 'Off');
+
+  document.getElementById('set-sfx-sub').dispatchEvent({ type: 'input', target: { value: '1.2' } });
+  document.getElementById('set-sfx-rev').dispatchEvent({ type: 'input', target: { value: '0.3' } });
+  document.getElementById('set-sfx-del').dispatchEvent({ type: 'input', target: { value: '0.2' } });
+  document.getElementById('set-aud-spatial').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  document.getElementById('set-aud-duck').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  document.getElementById('set-aud-voices').dispatchEvent({ type: 'change', target: { value: '48' } });
+  assert.equal(settings.sfxSubGain, 1.2);
+  assert.equal(settings.sfxReverbMix, 0.3);
+  assert.equal(settings.sfxDelayMix, 0.2);
+  assert.equal(settings.audioSpatial, false);
+  assert.equal(settings.audioDucking, false);
+  assert.equal(settings.audioMaxVoices, 48);
   assert.equal(applied > 0, true);
 
   const state = {
@@ -152,6 +194,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     renderer,
     postfx,
     settings,
+    sound,
     applySettingsToEngine: panel.applySettingsToEngine,
     isProfilerOpen: panel.isProfilerOpen,
   });
@@ -167,6 +210,8 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'SINGLE');
   assert.equal(document.getElementById('prof-res').textContent, '1280\u00d7720');
+  assert.equal(document.getElementById('prof-aud-state').textContent, 'running @ 48.0kHz');
+  assert.equal(document.getElementById('prof-aud-voices').textContent, '3 / 32');
 
   state.phase = 2;
   boss.subPhase = 'A';
