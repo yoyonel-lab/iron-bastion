@@ -101,7 +101,7 @@ export function createSimulation({
     }
 
     const tier = big ? (scale >= 3.2 ? 'boss' : 'medium') : 'small';
-    sound.playExplosion(tier, clamp(pos.x / 18, -1, 1));
+    sound.playExplosion(tier, clamp((pos.x - kin.shipPos.x) / 18, -1, 1), pos.distanceTo(kin.shipPos));
     if (big) {
       state.trauma = clamp(state.trauma + 0.72, 0, 1);
       haptics.explosion();
@@ -212,7 +212,9 @@ export function createSimulation({
     p.life = 3.2;
     p.inScreen = true;
     p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN;
-    if (!silent) sound.playEnemyFire(clamp((fromPos.x - kin.shipPos.x) / 18, -0.85, 0.85));
+    if (!silent) {
+      sound.playEnemyFire(clamp((fromPos.x - kin.shipPos.x) / 18, -0.85, 0.85), fromPos.distanceTo(kin.shipPos));
+    }
   }
 
   function destroyShieldGen(gen) {
@@ -1016,7 +1018,11 @@ export function createSimulation({
           pool.releaseSlotIndex(e.poolIdx);
           spawnFireball(_vA, isFrigate ? 2.2 : 1.2, isFrigate);
         } else {
-          sound.playHit(e.kind === 'frigate', clamp(e.currPos.x / 18, -0.85, 0.85));
+          sound.playHit(
+            e.kind === 'frigate',
+            clamp((e.currPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
+            e.currPos.distanceTo(kin.shipPos)
+          );
           spawnFireball(p.currPos, 0.45, false);
         }
         return true;
@@ -1033,7 +1039,7 @@ export function createSimulation({
       if (!b.isAerial) _vA.y += 2.0;
       if (p.currPos.distanceTo(_vA) >= 4.6) continue;
       gen.hp -= p.damage;
-      sound.playHit(true, clamp(_vA.x / 18, -0.85, 0.85));
+      sound.playHit(true, clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85), _vA.distanceTo(kin.shipPos));
       spawnFireball(p.currPos, 0.55, false);
       if (gen.hp <= 0) destroyShieldGen(gen);
       return true;
@@ -1048,7 +1054,7 @@ export function createSimulation({
       bar.group.getWorldPosition(_vA);
       if (p.currPos.distanceTo(_vA) >= 2.6) continue;
       bar.hp -= p.damage;
-      sound.playHit(true, clamp(_vA.x / 18, -0.85, 0.85));
+      sound.playHit(true, clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85), _vA.distanceTo(kin.shipPos));
       spawnFireball(p.currPos, 0.5, false);
       if (bar.hp <= 0) {
         bar.alive = false;
