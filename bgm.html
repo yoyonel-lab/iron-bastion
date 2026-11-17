@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Iron Bastion — SoundEngine BGM &amp; FX Audition</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #08101c;
+        --panel: rgba(14, 24, 42, 0.92);
+        --accent: #39d8ff;
+        --border: rgba(57, 216, 255, 0.25);
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at top, #132542, var(--bg) 65%);
+        color: #e6f2ff;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+      .card {
+        width: min(680px, 94vw);
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 20px 24px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      }
+      .eq-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin: 12px 0;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+      }
+      .tracks {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+        display: grid;
+        gap: 6px;
+      }
+      .tr-row {
+        display: grid;
+        grid-template-columns: 150px 34px 1fr 1fr;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+      }
+      .tr-row button {
+        padding: 4px 6px;
+        font-size: 11px;
+      }
+      .tr-row button.muted {
+        background: #ff4c65;
+        color: #fff;
+        border-color: #ff4c65;
+      }
+      h1 {
+        margin: 0 0 14px;
+        font-size: 16px;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      button {
+        background: #132238;
+        color: #e6f2ff;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 8px 12px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      button.active,
+      button.primary {
+        background: var(--accent);
+        color: #04101a;
+        font-weight: 700;
+      }
+      .slider {
+        margin: 10px 0;
+      }
+      .slider label {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        margin-bottom: 4px;
+      }
+      input[type='range'] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+      .stats {
+        margin-top: 14px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+        font-size: 12px;
+        color: #9dc2e6;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>IRON BASTION // SOUNDENGINE BGM + FX</h1>
+      <div class="row">
+        <button id="btn-play" class="primary">Play BGM</button>
+        <button id="btn-phase" class="active">Phase 1: Asteroids (162 BPM)</button>
+        <button id="btn-boss">BossBGM01 (160 BPM)</button>
+        <button id="btn-restart">Restart</button>
+      </div>
+      <div class="slider">
+        <label><span>Master Volume</span><span id="v-master">80%</span></label>
+        <input id="s-master" type="range" min="0" max="1" step="0.02" value="0.8" />
+      </div>
+      <div class="slider">
+        <label><span>BGM Volume</span><span id="v-bgm">75%</span></label>
+        <input id="s-bgm" type="range" min="0" max="1" step="0.02" value="0.75" />
+      </div>
+      <div class="slider">
+        <label><span>Sub-Bass Punch</span><span id="v-sub">95%</span></label>
+        <input id="s-sub" type="range" min="0" max="1.5" step="0.05" value="0.95" />
+      </div>
+      <div class="slider">
+        <label><span>Space Reverb</span><span id="v-rev">22%</span></label>
+        <input id="s-rev" type="range" min="0" max="0.5" step="0.02" value="0.22" />
+      </div>
+      <div class="slider">
+        <label><span>Stereo Delay</span><span id="v-del">14%</span></label>
+        <input id="s-del" type="range" min="0" max="0.4" step="0.02" value="0.14" />
+      </div>
+      <div class="eq-grid">
+        <div class="slider">
+          <label><span>EQ Low</span><span id="v-eql">0 dB</span></label>
+          <input id="s-eql" type="range" min="-12" max="12" step="1" value="0" />
+        </div>
+        <div class="slider">
+          <label><span>EQ Mid</span><span id="v-eqm">0 dB</span></label>
+          <input id="s-eqm" type="range" min="-12" max="12" step="1" value="0" />
+        </div>
+        <div class="slider">
+          <label><span>EQ High</span><span id="v-eqh">0 dB</span></label>
+          <input id="s-eqh" type="range" min="-12" max="12" step="1" value="0" />
+        </div>
+      </div>
+      <div class="tracks" id="tracks"></div>
+      <div class="stats" id="stats">Ready — clique Play BGM</div>
+    </main>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/build/three.module.js"
+        }
+      }
+    </script>
+    <script type="module">
+      import { defaultSettings } from './src/core/settings.js';
+      import { SoundEngine } from './src/audio/SoundEngine.js';
+
+      const settings = { ...defaultSettings, volBgm: 0.75 };
+      const sound = new SoundEngine(settings);
+      let playing = false;
+      let isBoss = false;
+
+      const btnPlay = document.getElementById('btn-play');
+      const btnPhase = document.getElementById('btn-phase');
+      const btnBoss = document.getElementById('btn-boss');
+      const btnRestart = document.getElementById('btn-restart');
+      const elStats = document.getElementById('stats');
+      const tracksEl = document.getElementById('tracks');
+
+      function renderTracks() {
+        tracksEl.textContent = '';
+        const st = sound.getScoreState(isBoss);
+        st.trackMix.forEach((tr, idx) => {
+          const row = document.createElement('div');
+          row.className = 'tr-row';
+          const lbl = document.createElement('span');
+          lbl.textContent = tr.name;
+          const muteBtn = document.createElement('button');
+          muteBtn.textContent = 'M';
+          muteBtn.classList.toggle('muted', tr.mute);
+          muteBtn.addEventListener('click', () => {
+            const next = !sound.getScoreState(isBoss).trackMix[idx].mute;
+            sound.setTrackState(idx, { mute: next }, isBoss);
+            muteBtn.classList.toggle('muted', next);
+          });
+          const vol = document.createElement('input');
+          vol.type = 'range';
+          vol.min = '0';
+          vol.max = '2';
+          vol.step = '0.05';
+          vol.value = String(tr.gain);
+          vol.title = 'Volume';
+          vol.addEventListener('input', () => sound.setTrackState(idx, { gain: parseFloat(vol.value) }, isBoss));
+          const pan = document.createElement('input');
+          pan.type = 'range';
+          pan.min = '-1';
+          pan.max = '1';
+          pan.step = '0.05';
+          pan.value = String(tr.pan);
+          pan.title = 'Pan L / R';
+          pan.addEventListener('input', () => sound.setTrackState(idx, { pan: parseFloat(pan.value) }, isBoss));
+          row.append(lbl, muteBtn, vol, pan);
+          tracksEl.appendChild(row);
+        });
+      }
+
+      btnPlay.addEventListener('click', async () => {
+        sound.init();
+        if (sound.ctx?.state === 'suspended') await sound.ctx.resume().catch(() => {});
+        playing = !playing;
+        btnPlay.textContent = playing ? 'Pause BGM' : 'Play BGM';
+      });
+      btnPhase.addEventListener('click', () => {
+        isBoss = false;
+        sound.getScoreState(false).loopStart = 0;
+        btnPhase.classList.add('active');
+        btnBoss.classList.remove('active');
+        renderTracks();
+      });
+      btnBoss.addEventListener('click', () => {
+        isBoss = true;
+        sound.getScoreState(true).loopStart = 0;
+        btnBoss.classList.add('active');
+        btnPhase.classList.remove('active');
+        renderTracks();
+      });
+      btnRestart.addEventListener('click', () => {
+        sound.getScoreState(isBoss).loopStart = 0;
+      });
+
+      const bind = (id, vid, key) => {
+        const el = document.getElementById(id);
+        const valEl = document.getElementById(vid);
+        el.addEventListener('input', () => {
+          settings[key] = parseFloat(el.value);
+          valEl.textContent = `${Math.round(settings[key] * 100)}%`;
+          sound.applyVolumes();
+        });
+      };
+      bind('s-master', 'v-master', 'volMaster');
+      bind('s-bgm', 'v-bgm', 'volBgm');
+      bind('s-sub', 'v-sub', 'sfxSubGain');
+      bind('s-rev', 'v-rev', 'sfxReverbMix');
+      bind('s-del', 'v-del', 'sfxDelayMix');
+
+      const eqIds = [
+        ['s-eql', 'v-eql'],
+        ['s-eqm', 'v-eqm'],
+        ['s-eqh', 'v-eqh'],
+      ];
+      const updateEq = () => {
+        const vals = eqIds.map(([sid, vid]) => {
+          const v = parseFloat(document.getElementById(sid).value);
+          document.getElementById(vid).textContent = `${v > 0 ? '+' : ''}${v} dB`;
+          return v;
+        });
+        sound.setBgmEq(vals[0], vals[1], vals[2]);
+      };
+      eqIds.forEach(([sid]) => document.getElementById(sid).addEventListener('input', updateEq));
+      renderTracks();
+
+      function tick() {
+        try {
+          sound.updateBGM(playing, isBoss);
+          const st = sound.getStats();
+          const sr = st.sampleRate ? (st.sampleRate / 1000).toFixed(1) + 'kHz' : '--';
+          const sc = sound.getScoreState(isBoss);
+          const evCount = sc.cursors.reduce((a, b) => a + b, 0);
+          const label = isBoss ? 'BossBGM01 (160 BPM)' : 'Asteroids (162 BPM)';
+          elStats.textContent = `${label} | Note ${evCount}/${sc.score.totalNotes} | ${st.state} @ ${sr}`;
+        } catch (err) {
+          elStats.textContent = `Erreur audio: ${err?.message || err}`;
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    </script>
+  </body>
+</html>

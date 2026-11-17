@@ -37,6 +37,12 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}"
 
+  bgm:
+    aliases: [music, soundtrack]
+    desc: Lancer le lecteur BGM / FX standalone (SoundEngine) dans le navigateur
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "bgm.html"
+
   format:
     desc: Formater le code (Prettier)
     cmds:

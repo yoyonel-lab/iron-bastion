@@ -3,6 +3,7 @@ set -euo pipefail
 
 HOST="${1:-127.0.0.1}"
 PORT="${2:-8080}"
+PAGE="${3:-index.html}"
 
 python3 -m http.server "${PORT}" --bind "${HOST}" >/dev/null 2>&1 &
 SRV_PID=$!
@@ -15,15 +16,15 @@ for _ in $(seq 1 20); do
     echo "ERREUR: impossible de démarrer le serveur sur ${HOST}:${PORT} (port déjà occupé ?)" >&2
     exit 1
   fi
-  if curl -sf "http://${HOST}:${PORT}/index.html" >/dev/null 2>&1; then
+  if curl -sf "http://${HOST}:${PORT}/${PAGE}" >/dev/null 2>&1; then
     break
   fi
   sleep 0.1
 done
 
-echo "Ouverture de http://${HOST}:${PORT}/index.html (Ctrl+C pour quitter)"
+echo "Ouverture de http://${HOST}:${PORT}/${PAGE} (Ctrl+C pour quitter)"
 if command -v xdg-open >/dev/null 2>&1; then
-  xdg-open "http://${HOST}:${PORT}/index.html" >/dev/null 2>&1 || true
+  xdg-open "http://${HOST}:${PORT}/${PAGE}" >/dev/null 2>&1 || true
 fi
 
 wait "$SRV_PID"
