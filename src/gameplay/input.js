@@ -8,7 +8,7 @@ import {
   photoToggleUi,
 } from '../input/actions.js';
 
-const START_BTNS = ['btn-play', 'btn-start-level2', 'btn-start-boss'];
+const START_BTNS = ['btn-play', 'btn-start-level2', 'btn-start-boss', 'btn-start-boss2'];
 
 function cycleStartFocus(dir) {
   const btns = START_BTNS.map((id) => document.getElementById(id)).filter(Boolean);
@@ -25,6 +25,8 @@ const START_SHORTCUTS = {
   Numpad2: { startLevel: 2 },
   Digit3: true,
   Numpad3: true,
+  Digit4: { startLevel: 2, jumpToBoss: true },
+  Numpad4: { startLevel: 2, jumpToBoss: true },
 };
 
 function handleStartScreenKey(e, sim) {
@@ -166,6 +168,13 @@ function bindButtonControls(state, sound, sim) {
     btnLvl2.addEventListener('click', () => {
       blurActiveControl();
       sim.startMission({ startLevel: 2 });
+    });
+  }
+  const btnBoss2 = document.getElementById('btn-start-boss2');
+  if (btnBoss2) {
+    btnBoss2.addEventListener('click', () => {
+      blurActiveControl();
+      sim.startMission({ startLevel: 2, jumpToBoss: true });
     });
   }
   document.getElementById('btn-replay').addEventListener('click', () => {

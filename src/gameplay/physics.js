@@ -274,6 +274,7 @@ export function createSimulation({
     const b = getActiveBoss();
     if (b.subPhase === 'SINKING') return;
     b.subPhase = 'SINKING';
+    resetBossBeam(b);
     b.coreHp = 0;
     state.score += 5000;
     b.bridgeCoreGroup.getWorldPosition(_vA);
@@ -418,6 +419,7 @@ export function createSimulation({
     b.shutterL.position.x = -1.2;
     b.shutterR.position.x = 1.2;
     b.sinkTimer = 0;
+    resetBossBeam(b);
     b.carrierHull.position.set(0, b.isAerial ? 9.8 : 0, 0);
     b.carrierHull.rotation.set(0, 0, 0);
     for (let i = 0; i < b.shieldGens.length; i++) {
@@ -915,6 +917,71 @@ export function createSimulation({
     }
   }
 
+  function resetBossBeam(b) {
+    if (!b.beamGroup) return;
+    b.beamState = 'IDLE';
+    b.beamTimer = b.subPhase === 'B' ? 3.6 : 4.8;
+    b.beamHitCooldown = 0;
+    b.beamChargeOrb.visible = false;
+    b.beamTelegraphPivot.visible = false;
+    b.beamGroup.visible = false;
+    for (let i = 0; i < b.finTips.length; i++) b.finTips[i].visible = false;
+  }
+
+  function stepBossBeamCharge(b, dt) {
+    if (b.beamTimer > 0.6) b.beamTarget.lerp(kin.shipPos, 1 - Math.exp(-3.8 * dt));
+    b.beamTelegraphPivot.position.copy(_vA);
+    b.beamTelegraphPivot.lookAt(b.beamTarget);
+    const s = 0.55 + (1.55 - b.beamTimer) * 0.9;
+    b.beamChargeOrb.scale.setScalar(s);
+    for (let i = 0; i < b.finTips.length; i++) b.finTips[i].scale.setScalar(0.6 + s * 0.55);
+    if (b.beamTimer > 0) return;
+    b.beamState = 'FIRE';
+    b.beamTimer = 1.05;
+    b.beamTelegraphPivot.visible = false;
+    b.beamGroup.visible = true;
+    b.beamGroup.position.copy(_vA);
+    b.beamGroup.lookAt(b.beamTarget);
+    sound.playBossBeamFire?.();
+    state.trauma = clamp(state.trauma + 0.35, 0, 1);
+  }
+
+  function stepBossBeamFire(b, dt) {
+    const pulse = 0.88 + Math.sin(state.phaseTimer * 44) * 0.18;
+    b.beamGroup.scale.set(pulse, pulse, 1);
+    b.beamHitCooldown = Math.max(0, b.beamHitCooldown - dt);
+    _vA.copy(b.beamTarget).sub(b.beamOrigin).normalize();
+    const proj = _vB.copy(kin.shipPos).sub(b.beamOrigin).dot(_vA);
+    if (proj > 0 && b.beamHitCooldown <= 0) {
+      _vC.copy(b.beamOrigin).addScaledVector(_vA, proj);
+      if (_vC.distanceToSquared(kin.shipPos) < 9.0) {
+        damagePlayer(16);
+        b.beamHitCooldown = 0.35;
+      }
+    }
+    if (b.beamTimer <= 0) resetBossBeam(b);
+  }
+
+  function stepBossCentralBeam(b, dt) {
+    if (!b.beamGroup || b.subPhase === 'SINKING') return;
+    b.beamTimer -= dt;
+    if (b.beamState === 'IDLE') {
+      if (b.beamTimer > 0) return;
+      b.beamState = 'CHARGE';
+      b.beamTimer = 1.55;
+      b.beamTarget.copy(kin.shipPos);
+      b.beamChargeOrb.visible = true;
+      b.beamTelegraphPivot.visible = true;
+      for (let i = 0; i < b.finTips.length; i++) b.finTips[i].visible = true;
+      sound.playBossBeamCharge?.();
+      return;
+    }
+    b.bridgeCoreGroup.getWorldPosition(b.beamOrigin);
+    b.root.worldToLocal(_vA.copy(b.beamOrigin));
+    if (b.beamState === 'CHARGE') stepBossBeamCharge(b, dt);
+    else stepBossBeamFire(b, dt);
+  }
+
   function stepPhase2Boss(dt) {
     const b = getActiveBoss();
     state.phaseTimer += dt;
@@ -928,8 +995,14 @@ export function createSimulation({
       if (!g.alive) continue;
       g.rotor.rotation.y += 2.6 * dt;
       g.rotor.rotation.x += 1.4 * dt;
+      if (b.isAerial) {
+        const pulse = 1.0 + 0.14 * Math.sin(state.phaseTimer * 7.5 + i * 1.4);
+        g.dome.scale.setScalar(pulse);
+        g.rotor.scale.setScalar(0.95 + 0.1 * Math.cos(state.phaseTimer * 9.0 + i));
+      }
     }
     stepBossBarbettes(b, dt);
+    stepBossCentralBeam(b, dt);
     if (b.subPhase === 'B') stepBossCorePhaseB(b, dt);
     else if (b.subPhase === 'SINKING') stepBossSink(b, dt);
   }

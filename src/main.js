@@ -154,7 +154,7 @@ touchRef = touch;
 const gamepad = createGamepadController({ state, kin, keys, sound, sim, photo, haptics });
 const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
 mobileShell.suppressGestures();
-mobileShell.bindTriggers(['btn-play', 'btn-start-level2', 'btn-start-boss', 'btn-replay']);
+mobileShell.bindTriggers(['btn-play', 'btn-start-level2', 'btn-start-boss', 'btn-start-boss2', 'btn-replay']);
 mobileShell.bindFullscreenButton('btn-fullscreen');
 
 loopRef = createGameLoop({
