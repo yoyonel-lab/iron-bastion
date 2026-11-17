@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { buildLoftedHull, buildSweptAirfoil } from './loft.js';
+import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 /**
  * 3-tier hierarchical Star Fox Arwing MK-IV rig:
  * shipRoot (world pos + decoupled reticles) -> attitudePivot -> rollSpinPivot (isolated barrel roll).
+ * Static hull/wing/sponson/frame parts are pre-merged by material to minimize draw calls (36 -> 12).
  */
 export function createArwingRig(textures) {
   const shipRoot = new THREE.Group();
@@ -55,7 +56,12 @@ export function createArwingRig(textures) {
     side: THREE.DoubleSide,
   });
 
-  // 1. Chiseled Needle Fuselage
+  const whiteParts = [];
+  const blueParts = [];
+  const frameParts = [];
+  const cyanParts = [];
+
+  // 1. Chiseled Needle Fuselage + Keel
   const fuseGeo = buildLoftedHull([
     { z: -5.0, hw: 0.02, topY: -0.02, chineY: -0.04, botY: -0.06, deckFrac: 0.4, keelFrac: 0.4 },
     { z: -3.4, hw: 0.28, topY: 0.16, chineY: 0.02, botY: -0.14, deckFrac: 0.38, keelFrac: 0.45 },
@@ -64,54 +70,48 @@ export function createArwingRig(textures) {
     { z: 1.0, hw: 0.68, topY: 0.42, chineY: 0.06, botY: -0.32, deckFrac: 0.42, keelFrac: 0.48 },
     { z: 2.3, hw: 0.44, topY: 0.28, chineY: 0.04, botY: -0.22, deckFrac: 0.46, keelFrac: 0.46 },
   ]);
-  rollSpinPivot.add(new THREE.Mesh(fuseGeo, whiteMat));
+  whiteParts.push([fuseGeo]);
 
   const keelGeo = buildLoftedHull([
     { z: -3.2, hw: 0.06, topY: -0.12, chineY: -0.22, botY: -0.3 },
     { z: -0.6, hw: 0.22, topY: -0.26, chineY: -0.38, botY: -0.46 },
     { z: 1.4, hw: 0.14, topY: -0.24, chineY: -0.34, botY: -0.4 },
   ]);
-  rollSpinPivot.add(new THREE.Mesh(keelGeo, frameMat));
+  frameParts.push([keelGeo]);
 
   // 2. Armored Framed Fighter Canopy + Pilot Helmet + HUD
-  const canopyGroup = new THREE.Group();
   const canopyFrameGeo = buildLoftedHull([
     { z: -1.75, hw: 0.24, topY: 0.34, chineY: 0.28, botY: 0.24, deckFrac: 0.45 },
     { z: -0.95, hw: 0.43, topY: 0.72, chineY: 0.48, botY: 0.26, deckFrac: 0.42 },
     { z: 0.05, hw: 0.44, topY: 0.76, chineY: 0.5, botY: 0.28, deckFrac: 0.42 },
     { z: 0.95, hw: 0.3, topY: 0.54, chineY: 0.4, botY: 0.26, deckFrac: 0.45 },
   ]);
-  canopyGroup.add(new THREE.Mesh(canopyFrameGeo, glassMat));
+  const canopyMesh = new THREE.Mesh(canopyFrameGeo, glassMat);
 
-  const spineMullion = new THREE.Mesh(
+  frameParts.push([
     buildLoftedHull([
       { z: -1.78, hw: 0.035, topY: 0.38, chineY: 0.35, botY: 0.31 },
       { z: -0.95, hw: 0.04, topY: 0.76, chineY: 0.73, botY: 0.69 },
       { z: 0.05, hw: 0.04, topY: 0.8, chineY: 0.77, botY: 0.73 },
       { z: 0.98, hw: 0.035, topY: 0.57, chineY: 0.54, botY: 0.5 },
     ]),
-    frameMat
-  );
-  canopyGroup.add(spineMullion);
+  ]);
   [-0.95, 0.05].forEach((cz) => {
-    const rib = new THREE.Mesh(
+    frameParts.push([
       buildLoftedHull([
         { z: cz - 0.04, hw: 0.46, topY: 0.77, chineY: 0.51, botY: 0.27, deckFrac: 0.42 },
         { z: cz + 0.04, hw: 0.46, topY: 0.77, chineY: 0.51, botY: 0.27, deckFrac: 0.42 },
       ]),
-      frameMat
-    );
-    canopyGroup.add(rib);
+    ]);
   });
 
-  const pilotHelmet = new THREE.Mesh(
+  whiteParts.push([
     buildLoftedHull([
       { z: -0.68, hw: 0.13, topY: 0.57, chineY: 0.47, botY: 0.38 },
       { z: -0.45, hw: 0.16, topY: 0.62, chineY: 0.5, botY: 0.36 },
       { z: -0.22, hw: 0.12, topY: 0.56, chineY: 0.46, botY: 0.36 },
     ]),
-    whiteMat
-  );
+  ]);
   const pilotVisor = new THREE.Mesh(
     buildLoftedHull([
       { z: -0.69, hw: 0.11, topY: 0.55, chineY: 0.5, botY: 0.44 },
@@ -119,39 +119,34 @@ export function createArwingRig(textures) {
     ]),
     redTrimMat
   );
-  const cockpitHud = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.11), hdrCyanMat);
-  cockpitHud.position.set(0, 0.49, -0.82);
-  cockpitHud.rotation.x = -0.35;
-  canopyGroup.add(pilotHelmet, pilotVisor, cockpitHud);
-  rollSpinPivot.add(canopyGroup);
+  cyanParts.push([new THREE.PlaneGeometry(0.24, 0.11), [0, 0.49, -0.82], [-0.35, 0, 0]]);
 
   // 3. Cobalt-Blue G-Diffuser Sponsons + Dorsal Stabilizer Fins + Articulated Rudders
+  const sponsonGeo = buildLoftedHull([
+    { z: -2.85, hw: 0.02, topY: 0.05, chineY: 0.0, botY: -0.05 },
+    { z: -2.05, hw: 0.24, topY: 0.24, chineY: 0.02, botY: -0.2, deckFrac: 0.38 },
+    { z: -1.15, hw: 0.38, topY: 0.34, chineY: 0.04, botY: -0.28, deckFrac: 0.42 },
+    { z: 0.45, hw: 0.36, topY: 0.32, chineY: 0.04, botY: -0.26, deckFrac: 0.42 },
+    { z: 1.95, hw: 0.22, topY: 0.24, chineY: 0.02, botY: -0.18, deckFrac: 0.45 },
+  ]);
+  const louverGeo = new THREE.PlaneGeometry(0.16, 0.045);
   const rudders = [];
   [-1, 1].forEach((side) => {
-    const sponsonGroup = new THREE.Group();
-    sponsonGroup.position.set(side * 1.05, 0.04, 0);
-
-    const sponsonGeo = buildLoftedHull([
-      { z: -2.85, hw: 0.02, topY: 0.05, chineY: 0.0, botY: -0.05 },
-      { z: -2.05, hw: 0.24, topY: 0.24, chineY: 0.02, botY: -0.2, deckFrac: 0.38 },
-      { z: -1.15, hw: 0.38, topY: 0.34, chineY: 0.04, botY: -0.28, deckFrac: 0.42 },
-      { z: 0.45, hw: 0.36, topY: 0.32, chineY: 0.04, botY: -0.26, deckFrac: 0.42 },
-      { z: 1.95, hw: 0.22, topY: 0.24, chineY: 0.02, botY: -0.18, deckFrac: 0.45 },
-    ]);
-    sponsonGroup.add(new THREE.Mesh(sponsonGeo, blueMat));
-
+    const sx = side * 1.05;
+    const sy = 0.04;
+    blueParts.push([sponsonGeo, [sx, sy, 0]]);
     for (let l = 0; l < 3; l++) {
-      const louver = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.045), hdrCyanMat);
-      louver.position.set(side * 0.28, -0.03 + l * 0.08, -1.45 + l * 0.14);
-      louver.rotation.y = side * (Math.PI * 0.38);
-      sponsonGroup.add(louver);
+      cyanParts.push([
+        louverGeo,
+        [sx + side * 0.28, sy - 0.03 + l * 0.08, -1.45 + l * 0.14],
+        [0, side * (Math.PI * 0.38), 0],
+      ]);
     }
-
     const finGeo = buildSweptAirfoil([0, 0.26, -0.25], 2.05, 0.14, [side * 0.42, 1.56, 1.35], 0.92, 0.06);
-    sponsonGroup.add(new THREE.Mesh(finGeo, blueMat));
+    blueParts.push([finGeo, [sx, sy, 0]]);
 
     const rudderPivot = new THREE.Group();
-    rudderPivot.position.set(side * 0.22, 0.92, 1.66);
+    rudderPivot.position.set(sx + side * 0.22, sy + 0.92, 1.66);
     const rudderGeo = buildSweptAirfoil(
       [-side * 0.14, -0.45, -0.1],
       0.34,
@@ -160,49 +155,30 @@ export function createArwingRig(textures) {
       0.26,
       0.04
     );
-    rudderPivot.add(new THREE.Mesh(rudderGeo, whiteMat));
-    sponsonGroup.add(rudderPivot);
+    const rudderMesh = new THREE.Mesh(rudderGeo, whiteMat);
+    rudderMesh.matrixAutoUpdate = false;
+    rudderMesh.updateMatrix();
+    rudderPivot.add(rudderMesh);
+    rollSpinPivot.add(rudderPivot);
     rudders.push(rudderPivot);
-
-    rollSpinPivot.add(sponsonGroup);
   });
 
   // 4. Cranked Inverted-Gull "W" Wings + Articulated Ailerons + Cannon Pods
+  const cannonPodGeo = buildLoftedHull([
+    { z: -1.45, hw: 0.03, topY: -0.22, chineY: -0.27, botY: -0.32 },
+    { z: -0.65, hw: 0.1, topY: -0.2, chineY: -0.29, botY: -0.38 },
+    { z: 0.45, hw: 0.08, topY: -0.22, chineY: -0.29, botY: -0.36 },
+  ]);
   const ailerons = [];
   [-1, 1].forEach((side) => {
-    const innerGeo = buildSweptAirfoil(
-      [side * 1.08, 0.04, -0.85],
-      2.15,
-      0.22,
-      [side * 2.05, -0.26, -0.35],
-      1.85,
-      0.16
-    );
-    rollSpinPivot.add(new THREE.Mesh(innerGeo, whiteMat));
-
-    const outerGeo = buildSweptAirfoil(
-      [side * 2.05, -0.26, -0.35],
-      1.85,
-      0.16,
-      [side * 4.45, 0.24, 1.75],
-      0.72,
-      0.05
-    );
-    rollSpinPivot.add(new THREE.Mesh(outerGeo, whiteMat));
-
-    const tipGeo = buildSweptAirfoil([side * 4.2, 0.19, 1.54], 0.8, 0.06, [side * 4.62, 0.31, 1.9], 0.52, 0.04);
-    rollSpinPivot.add(new THREE.Mesh(tipGeo, blueMat));
-
-    const cannonPod = new THREE.Mesh(
-      buildLoftedHull([
-        { z: -1.45, hw: 0.03, topY: -0.22, chineY: -0.27, botY: -0.32 },
-        { z: -0.65, hw: 0.1, topY: -0.2, chineY: -0.29, botY: -0.38 },
-        { z: 0.45, hw: 0.08, topY: -0.22, chineY: -0.29, botY: -0.36 },
-      ]),
-      frameMat
-    );
-    cannonPod.position.x = side * 2.05;
-    rollSpinPivot.add(cannonPod);
+    whiteParts.push([
+      buildSweptAirfoil([side * 1.08, 0.04, -0.85], 2.15, 0.22, [side * 2.05, -0.26, -0.35], 1.85, 0.16),
+    ]);
+    whiteParts.push([
+      buildSweptAirfoil([side * 2.05, -0.26, -0.35], 1.85, 0.16, [side * 4.45, 0.24, 1.75], 0.72, 0.05),
+    ]);
+    blueParts.push([buildSweptAirfoil([side * 4.2, 0.19, 1.54], 0.8, 0.06, [side * 4.62, 0.31, 1.9], 0.52, 0.04)]);
+    frameParts.push([cannonPodGeo, [side * 2.05, 0, 0]]);
 
     const aileronPivot = new THREE.Group();
     aileronPivot.position.set(side * 3.55, 0.0, 1.82);
@@ -214,7 +190,10 @@ export function createArwingRig(textures) {
       0.26,
       0.04
     );
-    aileronPivot.add(new THREE.Mesh(ailGeo, blueMat));
+    const ailMesh = new THREE.Mesh(ailGeo, blueMat);
+    ailMesh.matrixAutoUpdate = false;
+    ailMesh.updateMatrix();
+    aileronPivot.add(ailMesh);
     rollSpinPivot.add(aileronPivot);
     ailerons.push(aileronPivot);
   });
@@ -229,19 +208,22 @@ export function createArwingRig(textures) {
   ];
   const nozzleGeo = new THREE.LatheGeometry(nozzlePts, 16);
   nozzleGeo.rotateX(Math.PI / 2);
-  const mainNozzle = new THREE.Mesh(nozzleGeo, frameMat);
-  mainNozzle.position.set(0, 0.03, 2.08);
-  rollSpinPivot.add(mainNozzle);
+  frameParts.push([nozzleGeo, [0, 0.03, 2.08]]);
+  cyanParts.push([new THREE.CircleGeometry(0.25, 16), [0, 0.03, 2.6]]);
 
-  const coreGlow = new THREE.Mesh(new THREE.CircleGeometry(0.25, 16), hdrCyanMat);
-  coreGlow.position.set(0, 0.03, 2.6);
-  rollSpinPivot.add(coreGlow);
+  rollSpinPivot.add(mergeStaticParts(whiteParts, whiteMat));
+  rollSpinPivot.add(mergeStaticParts(blueParts, blueMat));
+  rollSpinPivot.add(mergeStaticParts(frameParts, frameMat));
+  rollSpinPivot.add(mergeStaticParts(cyanParts, hdrCyanMat));
+  rollSpinPivot.add(pilotVisor, canopyMesh);
 
   const plumeGroup = new THREE.Group();
   plumeGroup.position.set(0, 0.03, 2.62);
   const outerCone = new THREE.Mesh(new THREE.ConeGeometry(0.27, 2.4, 12, 1, true), hdrMachMat);
   outerCone.rotation.x = Math.PI / 2;
   outerCone.position.z = 1.2;
+  outerCone.matrixAutoUpdate = false;
+  outerCone.updateMatrix();
   const shockDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), hdrCyanMat);
   shockDiamond.scale.set(0.75, 0.75, 2.1);
   shockDiamond.position.z = 0.65;
@@ -277,7 +259,10 @@ export function createArwingRig(textures) {
     depthWrite: false,
   });
   const rollRibbon = new THREE.Mesh(hexGeo, hexMat);
+  rollRibbon.visible = false;
   rollSpinPivot.add(rollRibbon);
+
+  freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails, rollRibbon]);
 
   // Decoupled 3D Reticles (anchored to shipRoot, never spin on barrel roll)
   const retNearMat = new THREE.LineBasicMaterial({ color: 0x44f59a, transparent: true, opacity: 0.92 });

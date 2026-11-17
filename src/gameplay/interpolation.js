@@ -103,6 +103,7 @@ function interpolateArenas(arenas, alpha) {
     const p = pPool.slots[pPool.activeIndices[i]];
     p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
   }
+  if (arenas.syncProjectileInstances) arenas.syncProjectileInstances();
 
   const rPools = arenas.ringPoolList;
   for (let pi = 0; pi < rPools.length; pi++) {

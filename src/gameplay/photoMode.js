@@ -3,6 +3,7 @@ import { clamp } from '../core/math.js';
 
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
+const _snapOffset = new THREE.Vector3();
 
 function findNearestEnemy(enemies, shipPos) {
   let bestEnemy = null;
@@ -18,11 +19,13 @@ function findNearestEnemy(enemies, shipPos) {
   return bestEnemy;
 }
 
+const LANDMARK_KINDS = new Set(['oilrig', 'bastion', 'bridge', 'butte']);
+
 function findNearestLandmark(sceneryList, shipZ) {
   let bestRig = null;
   let rigDist = Infinity;
   for (const s of sceneryList) {
-    if (s.kind !== 'oilrig' && s.kind !== 'bastion') continue;
+    if (!LANDMARK_KINDS.has(s.kind)) continue;
     const d = Math.abs(s.mesh.position.z - shipZ);
     if (d < rigDist) {
       rigDist = d;
@@ -35,41 +38,53 @@ function findNearestLandmark(sceneryList, shipZ) {
 /**
  * Interactive Photo & 3D Mesh Inspection Mode (P key):
  * Freezes 60Hz gameplay while keeping uncapped render/shaders alive,
- * enables OrbitControls, and cycles Tab targets across Arwing, Enemies, Oil Rigs, and Boss.
+ * enables OrbitControls, and cycles Tab targets across Arwing, Enemies, Landmarks, and Boss.
  */
 export function createPhotoController({
   state,
   kin,
   arwing,
   boss,
+  canyonBoss = null,
   enemies,
   sceneryList,
+  canyonSceneryList = [],
   camera,
   orbitControls,
+  sound = null,
   onResumeFlush,
 }) {
   function getPhotoSubjects() {
     const shipPos = arwing.shipRoot.position;
-    const list = [{ label: '1. ARWING MK-IV', pos: shipPos.clone(), dist: 8.5 }];
+    const list = [{ label: '1. ARWING MK-IV', pos: shipPos, yOff: 0, dist: 8.5 }];
 
     const bestEnemy = findNearestEnemy(enemies, shipPos);
     list.push({
       label: bestEnemy ? '2. NEAREST ENEMY CRAFT' : '2. NEAREST ENEMY CRAFT (NONE)',
-      pos: (bestEnemy ? bestEnemy.mesh.position : shipPos).clone(),
+      pos: bestEnemy ? bestEnemy.mesh.position : shipPos,
+      yOff: 0,
       dist: 9.0,
     });
 
-    const bestRig = findNearestLandmark(sceneryList, shipPos.z);
+    const activeScenery = state.level === 2 && canyonSceneryList.length > 0 ? canyonSceneryList : sceneryList;
+    const bestRig = findNearestLandmark(activeScenery, shipPos.z);
     if (bestRig) {
-      const p = bestRig.mesh.position.clone();
-      p.y += 9.5;
-      list.push({ label: '3. NEAREST OFFSHORE OIL RIG / LANDMARK', pos: p, dist: 28.0 });
+      list.push({
+        label: state.level === 2 ? '3. NEAREST CANYON LANDMARK' : '3. NEAREST OFFSHORE OIL RIG / LANDMARK',
+        pos: bestRig.mesh.position,
+        yOff: 9.5,
+        dist: 28.0,
+      });
     }
 
-    if (state.phase === 2 && boss.root.visible) {
-      const bp = boss.root.position.clone();
-      bp.y += 9.0;
-      list.push({ label: '4. IRON BASTION BOSS', pos: bp, dist: 42.0 });
+    const activeBoss = state.level === 2 && canyonBoss ? canyonBoss : boss;
+    if (state.phase === 2 && activeBoss?.root.visible) {
+      list.push({
+        label: state.level === 2 ? '4. CANYON GOLIATH BOSS' : '4. IRON BASTION BOSS',
+        pos: activeBoss.root.position,
+        yOff: 9.0,
+        dist: 42.0,
+      });
     }
     return list;
   }
@@ -80,9 +95,11 @@ export function createPhotoController({
     const subj = subjects[state.photoTargetIndex];
     document.getElementById('photo-subject').textContent = subj.label;
     orbitControls.target.copy(subj.pos);
+    orbitControls.target.y += subj.yOff;
     if (snapCamera) {
-      camera.position.copy(subj.pos).add(new THREE.Vector3(subj.dist * 0.72, subj.dist * 0.34, subj.dist * 0.72));
-      camera.lookAt(subj.pos);
+      _snapOffset.set(subj.dist * 0.72, subj.dist * 0.34, subj.dist * 0.72);
+      camera.position.copy(orbitControls.target).add(_snapOffset);
+      camera.lookAt(orbitControls.target);
     }
     orbitControls.update();
   }
@@ -96,6 +113,7 @@ export function createPhotoController({
     const telBadge = document.getElementById('telemetry-badge');
 
     if (state.simPaused) {
+      sound?.silenceEngine?.();
       state.savedCamPos.copy(camera.position);
       state.savedCamQuat.copy(camera.quaternion);
       state.savedFocal = kin.focal;

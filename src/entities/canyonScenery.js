@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildLoftedHull } from './loft.js';
+import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 function perturbRockGeometry(geo, amp = 0.16, freqY = 0.52) {
   const posAttr = geo.attributes.position;
@@ -24,19 +24,22 @@ export function createCanyonCliff(mats, variant = 0) {
   const w = 11 + (variant % 2) * 3;
 
   const baseGeo = perturbRockGeometry(new THREE.CylinderGeometry(w * 0.72, w * 1.18, h * 0.48, 8, 3), 0.14, 0.45);
-  const base = new THREE.Mesh(baseGeo, canyonMesaMat);
-  base.position.y = h * 0.24;
-  g.add(base);
-
   const midGeo = perturbRockGeometry(new THREE.CylinderGeometry(w * 0.56, w * 0.78, h * 0.36, 7, 3), 0.12, 0.58);
   const mid = new THREE.Mesh(midGeo, canyonCliffMat);
   mid.position.set((variant % 2 === 0 ? 1 : -1) * 1.4, h * 0.62, 0);
   g.add(mid);
 
   const capGeo = perturbRockGeometry(new THREE.CylinderGeometry(w * 0.42, w * 0.52, h * 0.22, 6, 2), 0.08, 0.7);
-  const cap = new THREE.Mesh(capGeo, canyonMesaMat);
-  cap.position.set(variant % 2 === 0 ? 1.8 : -1.8, h * 0.88, 0);
-  g.add(cap);
+  const capX = variant % 2 === 0 ? 1.8 : -1.8;
+  g.add(
+    mergeStaticParts(
+      [
+        [baseGeo, [0, h * 0.24, 0]],
+        [capGeo, [capX, h * 0.88, 0]],
+      ],
+      canyonMesaMat
+    )
+  );
 
   const collar = new THREE.Mesh(new THREE.RingGeometry(w * 1.05, w * 1.38, 16), riverFoamMat);
   collar.rotation.x = -Math.PI / 2;
@@ -44,7 +47,7 @@ export function createCanyonCliff(mats, variant = 0) {
   g.add(collar);
 
   g.userData = { type: 'canyoncliff', height: h };
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 /**
@@ -72,7 +75,7 @@ export function createDesertButte(mats, tall = true) {
   g.add(collar);
 
   g.userData = { type: 'butte', radius: w * 0.95, height: h };
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 /**
@@ -91,27 +94,48 @@ export function createCanyonBridge(mats) {
   g.add(new THREE.Mesh(deckGeo, canyonBridgeMat));
 
   const pierGeo = new THREE.CylinderGeometry(1.7, 2.4, deckY + 0.8, 8);
-  [-pierSpanX, pierSpanX].forEach((px) => {
-    const pier = new THREE.Mesh(pierGeo, canyonMesaMat);
-    pier.position.set(px, deckY * 0.5, 0);
-    g.add(pier);
-
-    const pylon = new THREE.Mesh(new THREE.BoxGeometry(1.4, 5.0, 1.4), yellowModuleMat);
-    pylon.position.set(px, deckY + 3.4, 0);
-    g.add(pylon);
-
-    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.46, 0), hdrStrobeMat);
-    beacon.position.set(px, deckY + 6.2, 0);
-    g.add(beacon);
-
-    const collar = new THREE.Mesh(new THREE.RingGeometry(2.5, 3.9, 14), riverFoamMat);
-    collar.rotation.x = -Math.PI / 2;
-    collar.position.set(px, 0.08, 0);
-    g.add(collar);
-  });
+  const pylonGeo = new THREE.BoxGeometry(1.4, 5.0, 1.4);
+  const beaconGeo = new THREE.OctahedronGeometry(0.46, 0);
+  const collarGeo = new THREE.RingGeometry(2.5, 3.9, 14);
+  g.add(
+    mergeStaticParts(
+      [
+        [pierGeo, [-pierSpanX, deckY * 0.5, 0]],
+        [pierGeo, [pierSpanX, deckY * 0.5, 0]],
+      ],
+      canyonMesaMat
+    )
+  );
+  g.add(
+    mergeStaticParts(
+      [
+        [pylonGeo, [-pierSpanX, deckY + 3.4, 0]],
+        [pylonGeo, [pierSpanX, deckY + 3.4, 0]],
+      ],
+      yellowModuleMat
+    )
+  );
+  g.add(
+    mergeStaticParts(
+      [
+        [beaconGeo, [-pierSpanX, deckY + 6.2, 0]],
+        [beaconGeo, [pierSpanX, deckY + 6.2, 0]],
+      ],
+      hdrStrobeMat
+    )
+  );
+  g.add(
+    mergeStaticParts(
+      [
+        [collarGeo, [-pierSpanX, 0.08, 0], [-Math.PI / 2, 0, 0]],
+        [collarGeo, [pierSpanX, 0.08, 0], [-Math.PI / 2, 0, 0]],
+      ],
+      riverFoamMat
+    )
+  );
 
   g.userData = { type: 'bridge', pierSpanX, deckY, deckHalfZ: 3.6 };
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 /**
@@ -132,7 +156,7 @@ export function createRiverBoulder(mats) {
   g.add(collar);
 
   g.userData = { type: 'boulder' };
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 /**

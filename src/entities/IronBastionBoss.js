@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildLoftedHull } from './loft.js';
+import { buildLoftedHull, mergeStaticGeometry, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 /**
  * Phase 2 Dreadnought Carrier "IRON BASTION" at Z = -58, yawed 22 deg.
@@ -31,16 +31,29 @@ export function createIronBastionBoss(mats) {
   wakeCollar.position.y = 0.1;
   carrierHull.add(wakeCollar);
 
-  const towerBase = new THREE.Mesh(
-    buildLoftedHull([
-      { z: 11, hw: 2.6, topY: 13.8, chineY: 11.2, botY: 8.6, deckFrac: 0.78 },
-      { z: 21, hw: 3.1, topY: 14.2, chineY: 11.4, botY: 8.6, deckFrac: 0.78 },
-      { z: 24, hw: 2.0, topY: 12.6, chineY: 10.6, botY: 8.6, deckFrac: 0.75 },
-    ]),
-    reliefArmorMat
+  const genPositions = [
+    new THREE.Vector3(-4.4, 9.0, -9.5),
+    new THREE.Vector3(4.4, 9.0, -9.5),
+    new THREE.Vector3(-1.5, 9.2, 2.5),
+  ];
+
+  const towerGeo = buildLoftedHull([
+    { z: 11, hw: 2.6, topY: 13.8, chineY: 11.2, botY: 8.6, deckFrac: 0.78 },
+    { z: 21, hw: 3.1, topY: 14.2, chineY: 11.4, botY: 8.6, deckFrac: 0.78 },
+    { z: 24, hw: 2.0, topY: 12.6, chineY: 10.6, botY: 8.6, deckFrac: 0.75 },
+  ]);
+  const mastGeo = new THREE.CylinderGeometry(0.16, 0.42, 6.0, 8);
+  const pedestalGeo = new THREE.CylinderGeometry(2.1, 2.6, 1.1, 12);
+  carrierHull.add(
+    mergeStaticParts(
+      [
+        [towerGeo, [3.2, 0, 0]],
+        [mastGeo, [3.2, 20.6, 17.0]],
+        ...genPositions.map((p) => [pedestalGeo, [p.x, p.y + 0.55, p.z]]),
+      ],
+      reliefArmorMat
+    )
   );
-  towerBase.position.x = 3.2;
-  carrierHull.add(towerBase);
 
   const bridgeTop = new THREE.Mesh(
     buildLoftedHull([
@@ -58,10 +71,6 @@ export function createIronBastionBoss(mats) {
   );
   bridgeVisor.position.set(3.2, 16.4, 12.4);
   carrierHull.add(bridgeVisor);
-
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.42, 6.0, 8), reliefArmorMat);
-  mast.position.set(3.2, 20.6, 17.0);
-  carrierHull.add(mast);
 
   const fresnelDomeMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -90,37 +99,29 @@ export function createIronBastionBoss(mats) {
     `,
   });
 
-  const genPositions = [
-    new THREE.Vector3(-4.4, 9.0, -9.5),
-    new THREE.Vector3(4.4, 9.0, -9.5),
-    new THREE.Vector3(-1.5, 9.2, 2.5),
-  ];
+  const coreOctGeo = new THREE.OctahedronGeometry(1.15, 0);
+  const coreOctMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.5, 3.2) });
+  const ringTorusGeo = new THREE.TorusGeometry(1.55, 0.14, 8, 18);
+  const domeSphereGeo = new THREE.SphereGeometry(2.45, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.62);
+
   const shieldGens = genPositions.map((pos, idx) => {
     const genGroup = new THREE.Group();
     genGroup.position.copy(pos);
 
-    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.6, 1.1, 12), reliefArmorMat);
-    pedestal.position.y = 0.55;
-    genGroup.add(pedestal);
-
     const rotor = new THREE.Group();
     rotor.position.y = 2.2;
-    const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(1.15, 0),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.5, 3.2) })
-    );
-    const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 8, 18), yellowModuleMat);
-    const ringB = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.14, 8, 18), reliefArmorMat);
+    const core = new THREE.Mesh(coreOctGeo, coreOctMat);
+    const ringA = new THREE.Mesh(ringTorusGeo, yellowModuleMat);
+    const ringB = new THREE.Mesh(ringTorusGeo, reliefArmorMat);
     ringB.rotation.x = Math.PI / 2;
     rotor.add(core, ringA, ringB);
+    freezeStaticMatrices(rotor);
     genGroup.add(rotor);
 
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(2.45, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      fresnelDomeMat
-    );
+    const dome = new THREE.Mesh(domeSphereGeo, fresnelDomeMat);
     dome.position.y = 0.85;
     genGroup.add(dome);
+    freezeStaticMatrices(genGroup, [rotor]);
 
     carrierHull.add(genGroup);
     return { id: idx, group: genGroup, rotor, dome, hp: 100, maxHp: 100, alive: true };
@@ -132,21 +133,29 @@ export function createIronBastionBoss(mats) {
     new THREE.Vector3(-7.6, 9.1, 12.5),
     new THREE.Vector3(7.6, 9.1, 12.5),
   ];
+  const turretBaseGeo = new THREE.CylinderGeometry(1.3, 1.75, 1.4, 10);
+  const singleBarrelGeo = new THREE.CylinderGeometry(0.16, 0.22, 3.2, 8);
+  const twinBarrelGeo = mergeStaticGeometry([
+    [singleBarrelGeo, [-0.42, 0, -1.5], [Math.PI / 2, 0, 0]],
+    [singleBarrelGeo, [0.42, 0, -1.5], [Math.PI / 2, 0, 0]],
+  ]);
+  singleBarrelGeo.dispose();
+
   const barbettes = barbettePositions.map((pos, idx) => {
     const bGroup = new THREE.Group();
     bGroup.position.copy(pos);
-    const turret = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.75, 1.4, 10), reliefArmorMat);
+    const turret = new THREE.Mesh(turretBaseGeo, reliefArmorMat);
     turret.position.y = 0.7;
+    turret.matrixAutoUpdate = false;
+    turret.updateMatrix();
     bGroup.add(turret);
 
     const barrelPivot = new THREE.Group();
     barrelPivot.position.y = 1.1;
-    const barrelL = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 3.2, 8), darkDeckMat);
-    barrelL.rotation.x = Math.PI / 2;
-    barrelL.position.set(-0.42, 0, -1.5);
-    const barrelR = barrelL.clone();
-    barrelR.position.x = 0.42;
-    barrelPivot.add(barrelL, barrelR);
+    const barrels = new THREE.Mesh(twinBarrelGeo, darkDeckMat);
+    barrels.matrixAutoUpdate = false;
+    barrels.updateMatrix();
+    barrelPivot.add(barrels);
     bGroup.add(barrelPivot);
 
     carrierHull.add(bGroup);
@@ -166,6 +175,12 @@ export function createIronBastionBoss(mats) {
   shutterR.position.x = 1.2;
   bridgeCoreGroup.add(coreSphere, shutterL, shutterR);
   carrierHull.add(bridgeCoreGroup);
+
+  freezeStaticMatrices(carrierHull, [
+    ...shieldGens.map((s) => s.group),
+    ...barbettes.map((b) => b.group),
+    bridgeCoreGroup,
+  ]);
 
   return {
     root,

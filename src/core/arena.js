@@ -105,17 +105,27 @@ export function createWorldArenas(dynamicGroup, textures) {
   const homingBoltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.1, 0.4) });
   const enemyBoltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 0.65, 0.3) });
 
-  const boltVariants = {
-    single: { geo: playerBoltGeo, mat: playerBoltMat },
-    hyper: { geo: playerBoltGeo, mat: hyperBoltMat },
-    homing: { geo: homingBoltGeo, mat: homingBoltMat },
-    enemy: { geo: enemyBoltGeo, mat: enemyBoltMat },
+  const makeBoltInst = (geo, mat) => {
+    const inst = new THREE.InstancedMesh(geo, mat, 180);
+    inst.count = 0;
+    inst.frustumCulled = false;
+    dynamicGroup.add(inst);
+    return inst;
   };
 
+  const boltVariants = {
+    single: { geo: playerBoltGeo, mat: playerBoltMat, inst: makeBoltInst(playerBoltGeo, playerBoltMat) },
+    hyper: { geo: playerBoltGeo, mat: hyperBoltMat, inst: makeBoltInst(playerBoltGeo, hyperBoltMat) },
+    homing: { geo: homingBoltGeo, mat: homingBoltMat, inst: makeBoltInst(homingBoltGeo, homingBoltMat) },
+    enemy: { geo: enemyBoltGeo, mat: enemyBoltMat, inst: makeBoltInst(enemyBoltGeo, enemyBoltMat) },
+  };
+  const _projMat4 = new THREE.Matrix4();
+  const _unitScale = new THREE.Vector3(1, 1, 1);
+
   const projectilePool = new ArenaPool(180, () => {
-    const mesh = new THREE.Mesh(playerBoltGeo, playerBoltMat);
+    const mesh = new THREE.Object3D();
     mesh.visible = false;
-    dynamicGroup.add(mesh);
+    mesh.material = playerBoltMat;
     return {
       mesh,
       prevPos: new THREE.Vector3(),
@@ -214,9 +224,8 @@ export function createWorldArenas(dynamicGroup, textures) {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const puffMat = new THREE.MeshLambertMaterial({
-      color: 0x3b2a24,
-      emissive: new THREE.Color(1.25, 0.32, 0.05),
+    const puffMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.45, 0.42, 0.14),
       transparent: true,
       opacity: 0.85,
       depthWrite: false,
@@ -298,6 +307,33 @@ export function createWorldArenas(dynamicGroup, textures) {
   ];
   const ringPoolList = [ringPools.standard, ringPools.upgrade];
 
+  const boltList = [boltVariants.single, boltVariants.hyper, boltVariants.homing, boltVariants.enemy];
+
+  function resolveBoltVariant(m) {
+    if (m === hyperBoltMat) return boltVariants.hyper;
+    if (m === homingBoltMat) return boltVariants.homing;
+    if (m === enemyBoltMat) return boltVariants.enemy;
+    return boltVariants.single;
+  }
+
+  function syncProjectileInstances() {
+    for (let b = 0; b < boltList.length; b++) boltList[b].inst.count = 0;
+    for (let i = 0; i < projectilePool.activeCount; i++) {
+      const p = projectilePool.slots[projectilePool.activeIndices[i]];
+      if (!p.mesh.visible) continue;
+      const v = resolveBoltVariant(p.mesh.material);
+      _projMat4.compose(p.mesh.position, p.mesh.quaternion, _unitScale);
+      v.inst.setMatrixAt(v.inst.count++, _projMat4);
+    }
+    for (let b = 0; b < boltList.length; b++) {
+      const inst = boltList[b].inst;
+      if (inst.count <= 0) continue;
+      inst.instanceMatrix.clearUpdateRanges?.();
+      inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
+      inst.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   return {
     boltVariants,
     projectilePool,
@@ -312,5 +348,6 @@ export function createWorldArenas(dynamicGroup, textures) {
     acquireRing,
     releaseAll,
     getStats,
+    syncProjectileInstances,
   };
 }

@@ -256,6 +256,7 @@ export function createSimulation({
 
   function endMission(victory) {
     state.ended = true;
+    sound.silenceEngine?.();
     sound.playFanfare(victory);
     document.getElementById('end-eyebrow').textContent = victory ? 'MISSION ACCOMPLISHED' : 'ARWING CRITICAL';
     const winTitle = state.level === 2 ? 'RED CANYON LIBERATED' : 'IRON BASTION SUNK';
@@ -368,7 +369,7 @@ export function createSimulation({
     }
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
-      s.inScreen = s.currPos.z > -295 && s.currPos.z < 24;
+      s.inScreen = s.currPos.z > -255 && s.currPos.z < 16;
       s.mesh.visible = s.inScreen;
       s.flybyDone = false;
     }
@@ -405,7 +406,44 @@ export function createSimulation({
     );
   }
 
-  function enterPhase2Boss() {
+  function resetBossSubparts(b, isLvl2) {
+    const genHp = isLvl2 ? 120 : 100;
+    for (let i = 0; i < b.shieldGens.length; i++) {
+      const g = b.shieldGens[i];
+      g.maxHp = genHp;
+      g.alive = true;
+      g.hp = genHp;
+      g.rotor.visible = true;
+      g.dome.visible = true;
+    }
+    const barbHp = isLvl2 ? 90 : 75;
+    for (let i = 0; i < b.barbettes.length; i++) {
+      const bar = b.barbettes[i];
+      bar.alive = true;
+      bar.hp = barbHp;
+      bar.group.visible = true;
+    }
+  }
+
+  function cullBossArenaScenery(activeScenery) {
+    for (let i = 0; i < activeScenery.length; i++) {
+      const s = activeScenery[i];
+      const inArena = s.currPos.z > -140 && Math.abs(s.currPos.x) < 42;
+      const outOfBounds = s.currPos.z < -180 || s.currPos.z > 14;
+      if (inArena || outOfBounds) {
+        s.mesh.visible = false;
+        s.inScreen = false;
+      }
+    }
+  }
+
+  function enterPhase2Boss(levelOverride) {
+    if (levelOverride === 1 || levelOverride === 2) {
+      state.level = levelOverride;
+      state.targetBiomeMix = levelOverride === 2 ? 1 : 0;
+      state.biomeMix = state.targetBiomeMix;
+      syncSceneryVisibility();
+    }
     const isLvl2 = state.level === 2;
     const b = getActiveBoss();
     hideAllBosses();
@@ -422,30 +460,9 @@ export function createSimulation({
     resetBossBeam(b);
     b.carrierHull.position.set(0, b.isAerial ? 9.8 : 0, 0);
     b.carrierHull.rotation.set(0, 0, 0);
-    for (let i = 0; i < b.shieldGens.length; i++) {
-      const g = b.shieldGens[i];
-      g.maxHp = isLvl2 ? 120 : 100;
-      g.alive = true;
-      g.hp = g.maxHp;
-      g.rotor.visible = true;
-      g.dome.visible = true;
-    }
-    for (let i = 0; i < b.barbettes.length; i++) {
-      const bar = b.barbettes[i];
-      bar.alive = true;
-      bar.hp = isLvl2 ? 90 : 75;
-      bar.group.visible = true;
-    }
+    resetBossSubparts(b, isLvl2);
     releaseAllEnemies();
-
-    const activeScenery = getActiveScenery();
-    for (let i = 0; i < activeScenery.length; i++) {
-      const s = activeScenery[i];
-      if (s.currPos.z > -140 && Math.abs(s.currPos.x) < 42) {
-        s.mesh.visible = false;
-        s.inScreen = false;
-      }
-    }
+    cullBossArenaScenery(getActiveScenery());
     comms.pushComms(
       isLvl2 ? 'CANYON COMMANDER' : 'IRON COMMANDER',
       isLvl2
@@ -464,6 +481,7 @@ export function createSimulation({
     const jumpToBoss = Boolean(opts.jumpToBoss || hash === '#boss' || hash === '#boss2');
 
     sound.init();
+    sound.resetBgm?.();
     sound.playUiClick(880);
     state.started = true;
     state.ended = false;
@@ -630,9 +648,11 @@ export function createSimulation({
       const progress = 1.0 - state.rollTimer / 0.42;
       kin.rollAngle = state.rollDir * easeInOutCubic(progress) * Math.PI * 2;
       arwing.hexMat.opacity = Math.sin(progress * Math.PI) * 0.65;
+      if (arwing.rollRibbon) arwing.rollRibbon.visible = state.rollTimer > 0;
     } else {
       kin.rollAngle = 0;
       arwing.hexMat.opacity = 0;
+      if (arwing.rollRibbon) arwing.rollRibbon.visible = false;
     }
     kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
   }
@@ -688,21 +708,26 @@ export function createSimulation({
     [kin.focal, kin.focalVel] = stepCriticallyDampedSpring(kin.focal, kin.focalVel, targetFocal, 5.5, dt);
   }
 
-  function findLockTarget() {
+  function findClosestScreenEnemy() {
     let best = null;
-    let bestScore = Infinity;
+    let bestScore = 34;
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       const pool = enemyPoolList[pi];
       for (let i = 0; i < pool.activeCount; i++) {
         const e = pool.slots[pool.activeIndices[i]];
         if (e.lifeState !== LIFE_STATE.ACTIVE_IN_SCREEN) continue;
         const dXY = Math.hypot(e.currPos.x - kin.shipPos.x, e.currPos.y - kin.shipPos.y);
-        if (dXY < 34 && dXY < bestScore) {
+        if (dXY < bestScore) {
           bestScore = dXY;
           best = e;
         }
       }
     }
+    return best;
+  }
+
+  function findLockTarget() {
+    const best = findClosestScreenEnemy();
     const activeBoss = getActiveBoss();
     if (best || state.phase !== 2 || !activeBoss.root.visible) return best;
     if (activeBoss.subPhase === 'A') {
@@ -740,6 +765,20 @@ export function createSimulation({
     }
   }
 
+  function handleSceneryInteraction(s) {
+    if (s.kind === 'oilrig') return checkOilRigInteraction(s);
+    if (s.kind === 'bridge') return checkBridgeInteraction(s);
+    if (
+      (s.kind === 'bastion' || s.kind === 'butte') &&
+      !s.flybyDone &&
+      Math.abs(s.currPos.z) < 3.0 &&
+      Math.abs(s.currPos.x - kin.shipPos.x) < 22
+    ) {
+      s.flybyDone = true;
+      sound.playDopplerFlyby(clamp((s.currPos.x - kin.shipPos.x) / 22, -0.9, 0.9), false);
+    }
+  }
+
   function stepScenery(dt) {
     if (state.phase !== 1) return;
     const activeScenery = getActiveScenery();
@@ -751,24 +790,12 @@ export function createSimulation({
         s.prevPos.z = s.currPos.z;
         s.flybyDone = false;
       }
-      const visibleNow = s.currPos.z > -295 && s.currPos.z < 24;
+      const visibleNow = s.currPos.z > -255 && s.currPos.z < 16;
       if (s.inScreen !== visibleNow) {
         s.inScreen = visibleNow;
         s.mesh.visible = visibleNow;
       }
-      if (!visibleNow) continue;
-
-      if (s.kind === 'oilrig') checkOilRigInteraction(s);
-      else if (s.kind === 'bridge') checkBridgeInteraction(s);
-      else if (
-        (s.kind === 'bastion' || s.kind === 'butte') &&
-        !s.flybyDone &&
-        Math.abs(s.currPos.z) < 3.0 &&
-        Math.abs(s.currPos.x - kin.shipPos.x) < 22
-      ) {
-        s.flybyDone = true;
-        sound.playDopplerFlyby(clamp((s.currPos.x - kin.shipPos.x) / 22, -0.9, 0.9), false);
-      }
+      if (visibleNow) handleSceneryInteraction(s);
     }
   }
 

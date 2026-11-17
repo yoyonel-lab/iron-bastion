@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildLoftedHull, buildSweptAirfoil } from './loft.js';
+import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 
 let enemyAssetCache = null;
 
@@ -112,7 +112,8 @@ function getEnemyAssets(textures) {
       { z: 1.8, hw: 1.15, topY: 0.88, chineY: 0.1, botY: -0.58 },
       { z: 3.8, hw: 0.35, topY: 0.42, chineY: 0.05, botY: -0.3 },
     ]),
-    gunshipWingGeo: buildSweptAirfoil([0.8, 0.25, -0.8], 1.8, 0.18, [3.8, 0.45, -0.2], 1.1, 0.14),
+    gunshipWingRGeo: buildSweptAirfoil([0.8, 0.25, -0.8], 1.8, 0.18, [3.8, 0.45, -0.2], 1.1, 0.14),
+    gunshipWingLGeo: buildSweptAirfoil([-0.8, 0.25, -0.8], 1.8, 0.18, [-3.8, 0.45, -0.2], 1.1, 0.14),
     gunshipNacelleGeo: new THREE.CylinderGeometry(0.68, 0.72, 1.5, 10),
     gunshipRotorGeo: new THREE.RingGeometry(0.55, 1.25, 12),
 
@@ -127,146 +128,150 @@ function getEnemyAssets(textures) {
       { z: -0.4, hw: 0.52, topY: 0.34, chineY: 0.04, botY: -0.22 },
       { z: 1.8, hw: 0.36, topY: 0.26, chineY: 0.02, botY: -0.18 },
     ]),
-    interceptorWingGeo: buildSweptAirfoil([0.32, 0.02, 0.9], 1.45, 0.09, [2.4, -0.18, -1.15], 0.38, 0.04),
+    interceptorWingRGeo: buildSweptAirfoil([0.32, 0.02, 0.9], 1.45, 0.09, [2.4, -0.18, -1.15], 0.38, 0.04),
+    interceptorWingLGeo: buildSweptAirfoil([-0.32, 0.02, 0.9], 1.45, 0.09, [-2.4, -0.18, -1.15], 0.38, 0.04),
   };
   return enemyAssetCache;
 }
 
+function buildPreMergedEnemyGeos(a) {
+  const mWing = new THREE.Matrix4();
+  const mSeg = new THREE.Matrix4();
+  const mLoc = new THREE.Matrix4();
+  const bodyParts = [[a.xfoilCoreGeo]];
+  const energyParts = [];
+  for (const ang of [0.62, -0.62, Math.PI - 0.62, Math.PI + 0.62]) {
+    mWing.makeRotationZ(ang);
+    bodyParts.push([a.xfoilSparGeo, mWing.clone()]);
+    for (let s = 0; s < 3; s++) {
+      mLoc.makeRotationX(Math.PI / 2);
+      mLoc.setPosition(0.85 + s * 0.68, 0, 0.48 + s * 0.22);
+      mSeg.multiplyMatrices(mWing, mLoc);
+      energyParts.push([a.xfoilSegGeos[s], mSeg.clone()]);
+    }
+  }
+  a.xfoilMergedBodyGeo = mergeStaticGeometry(bodyParts);
+  a.xfoilMergedEnergyGeo = mergeStaticGeometry(energyParts);
+  a.frigateMergedDarkGeo = mergeStaticGeometry([
+    [a.frigateDorsalGeo],
+    [a.frigateVentralGeo],
+    [a.frigatePodGeo, [-3.8, 0.1, 0]],
+    [a.frigatePodGeo, [3.8, 0.1, 0]],
+  ]);
+  a.frigateMergedNozzleGeo = mergeStaticGeometry([
+    [a.frigateNozzleGeo, [-3.8, 0.1, 2.62]],
+    [a.frigateNozzleGeo, [3.8, 0.1, 2.62]],
+  ]);
+  a.skimmerMergedBodyGeo = mergeStaticGeometry([
+    [a.skimmerPontGeo, [-0.95, 0, 0]],
+    [a.skimmerPontGeo, [0.95, 0, 0]],
+    [a.skimmerBridgeGeo],
+  ]);
+  a.skimmerMergedWakeGeo = mergeStaticGeometry([
+    [a.skimmerWakeGeo, [-1.45, -0.36, 3.2], [-Math.PI / 2, 0, -0.22]],
+    [a.skimmerWakeGeo, [1.45, -0.36, 3.2], [-Math.PI / 2, 0, 0.22]],
+  ]);
+  a.crawlerMergedDarkGeo = mergeStaticGeometry([
+    [a.crawlerTurretGeo],
+    [a.crawlerBarrelGeo, [-0.32, 1.08, -1.75], [Math.PI / 2, 0, 0]],
+    [a.crawlerBarrelGeo, [0.32, 1.08, -1.75], [Math.PI / 2, 0, 0]],
+  ]);
+  a.crawlerMergedWakeGeo = mergeStaticGeometry([
+    [a.skimmerWakeGeo, [-1.45, -0.38, 2.8], [-Math.PI / 2, 0, -0.16]],
+    [a.skimmerWakeGeo, [1.45, -0.38, 2.8], [-Math.PI / 2, 0, 0.16]],
+  ]);
+  a.gunshipMergedBodyGeo = mergeStaticGeometry([[a.gunshipHullGeo], [a.gunshipWingLGeo], [a.gunshipWingRGeo]]);
+  a.gunshipMergedNacelleGeo = mergeStaticGeometry([
+    [a.gunshipNacelleGeo, [-3.8, 0.55, -0.2]],
+    [a.gunshipNacelleGeo, [3.8, 0.55, -0.2]],
+  ]);
+  a.gunshipMergedRotorGeo = mergeStaticGeometry([
+    [a.gunshipRotorGeo, [-3.8, 1.32, -0.2], [-Math.PI / 2, 0, 0]],
+    [a.gunshipRotorGeo, [3.8, 1.32, -0.2], [-Math.PI / 2, 0, 0]],
+  ]);
+  a.interceptorMergedBodyGeo = mergeStaticGeometry([
+    [a.interceptorCoreGeo],
+    [a.interceptorWingLGeo],
+    [a.interceptorWingRGeo],
+  ]);
+  const nozSmall = a.frigateNozzleGeo.clone().scale(0.55, 0.55, 0.55);
+  a.interceptorMergedNozzleGeo = mergeStaticGeometry([
+    [nozSmall, [-0.36, 0.05, 1.85]],
+    [nozSmall, [0.36, 0.05, 1.85]],
+  ]);
+  nozSmall.dispose();
+}
+
 export function createXFoilMesh(textures) {
   const a = getEnemyAssets(textures);
+  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(a.xfoilCoreGeo, a.xfoilBodyMat));
-
+  g.add(new THREE.Mesh(a.xfoilMergedBodyGeo, a.xfoilBodyMat));
+  g.add(new THREE.Mesh(a.xfoilMergedEnergyGeo, a.xfoilEnergyMat));
   const eye = new THREE.Mesh(a.xfoilEyeGeo, a.xfoilEyeMat);
   eye.position.set(0, 0.06, -1.75);
   g.add(eye);
-
-  const angles = [0.62, -0.62, Math.PI - 0.62, Math.PI + 0.62];
-  angles.forEach((ang) => {
-    const wing = new THREE.Group();
-    wing.rotation.z = ang;
-    wing.add(new THREE.Mesh(a.xfoilSparGeo, a.xfoilBodyMat));
-
-    for (let s = 0; s < 3; s++) {
-      const seg = new THREE.Mesh(a.xfoilSegGeos[s], a.xfoilEnergyMat);
-      seg.rotation.x = Math.PI / 2;
-      seg.position.set(0.85 + s * 0.68, 0, 0.48 + s * 0.22);
-      wing.add(seg);
-    }
-    g.add(wing);
-  });
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 export function createFrigateMesh(textures) {
   const a = getEnemyAssets(textures);
+  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
   const g = new THREE.Group();
   g.add(new THREE.Mesh(a.frigateHullGeo, a.frigateCrimsonMat));
-  g.add(new THREE.Mesh(a.frigateDorsalGeo, a.frigateDarkMat));
-  g.add(new THREE.Mesh(a.frigateVentralGeo, a.frigateDarkMat));
-
-  [-1, 1].forEach((s) => {
-    const pod = new THREE.Mesh(a.frigatePodGeo, a.frigateDarkMat);
-    pod.position.set(s * 3.8, 0.1, 0);
-    const nozzle = new THREE.Mesh(a.frigateNozzleGeo, a.frigateThrusterMat);
-    nozzle.position.set(s * 3.8, 0.1, 2.62);
-    g.add(pod, nozzle);
-  });
-  return g;
+  g.add(new THREE.Mesh(a.frigateMergedDarkGeo, a.frigateDarkMat));
+  g.add(new THREE.Mesh(a.frigateMergedNozzleGeo, a.frigateThrusterMat));
+  return freezeStaticMatrices(g);
 }
 
 export function createHydroSkimmerMesh(textures) {
   const a = getEnemyAssets(textures);
+  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
   const g = new THREE.Group();
-  [-1, 1].forEach((s) => {
-    const pont = new THREE.Mesh(a.skimmerPontGeo, a.skimmerMat);
-    pont.position.x = s * 0.95;
-    g.add(pont);
-
-    const wake = new THREE.Mesh(a.skimmerWakeGeo, a.skimmerWakeMat);
-    wake.rotation.x = -Math.PI / 2;
-    wake.rotation.z = s * 0.22;
-    wake.position.set(s * 1.45, -0.36, 3.2);
-    g.add(wake);
-  });
-  g.add(new THREE.Mesh(a.skimmerBridgeGeo, a.skimmerMat));
+  g.add(new THREE.Mesh(a.skimmerMergedBodyGeo, a.skimmerMat));
+  g.add(new THREE.Mesh(a.skimmerMergedWakeGeo, a.skimmerWakeMat));
   const canopy = new THREE.Mesh(a.skimmerCanopyGeo, a.skimmerCanopyMat);
   canopy.position.set(0, 0.42, -0.2);
   g.add(canopy);
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 export function createCrawlerMesh(textures) {
   const a = getEnemyAssets(textures);
+  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
   const g = new THREE.Group();
   g.add(new THREE.Mesh(a.crawlerHullGeo, a.crawlerSandMat));
-  g.add(new THREE.Mesh(a.crawlerTurretGeo, a.crawlerDarkMat));
-
+  g.add(new THREE.Mesh(a.crawlerMergedDarkGeo, a.crawlerDarkMat));
+  g.add(new THREE.Mesh(a.crawlerMergedWakeGeo, a.skimmerWakeMat));
   const visor = new THREE.Mesh(a.crawlerVisorGeo, a.crawlerVisorMat);
   visor.position.set(0, 1.08, -1.04);
   g.add(visor);
-
-  [-0.32, 0.32].forEach((bx) => {
-    const barrel = new THREE.Mesh(a.crawlerBarrelGeo, a.crawlerDarkMat);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(bx, 1.08, -1.75);
-    g.add(barrel);
-  });
-
-  [-1, 1].forEach((s) => {
-    const wake = new THREE.Mesh(a.skimmerWakeGeo, a.skimmerWakeMat);
-    wake.rotation.x = -Math.PI / 2;
-    wake.rotation.z = s * 0.16;
-    wake.position.set(s * 1.45, -0.38, 2.8);
-    g.add(wake);
-  });
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 export function createGunshipMesh(textures) {
   const a = getEnemyAssets(textures);
+  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(a.gunshipHullGeo, a.gunshipMat));
+  g.add(new THREE.Mesh(a.gunshipMergedBodyGeo, a.gunshipMat));
+  g.add(new THREE.Mesh(a.gunshipMergedNacelleGeo, a.crawlerDarkMat));
+  g.add(new THREE.Mesh(a.gunshipMergedRotorGeo, a.xfoilEnergyMat));
 
   const visor = new THREE.Mesh(a.crawlerVisorGeo, a.crawlerVisorMat);
   visor.position.set(0, 0.52, -2.55);
   g.add(visor);
-
-  [-1, 1].forEach((s) => {
-    const wing = new THREE.Mesh(a.gunshipWingGeo, a.gunshipMat);
-    if (s < 0) wing.scale.x = -1;
-    g.add(wing);
-
-    const nac = new THREE.Mesh(a.gunshipNacelleGeo, a.crawlerDarkMat);
-    nac.position.set(s * 3.8, 0.55, -0.2);
-    g.add(nac);
-
-    const rotor = new THREE.Mesh(a.gunshipRotorGeo, a.xfoilEnergyMat);
-    rotor.rotation.x = -Math.PI / 2;
-    rotor.position.set(s * 3.8, 1.32, -0.2);
-    g.add(rotor);
-  });
-  return g;
+  return freezeStaticMatrices(g);
 }
 
 export function createInterceptorMesh(textures) {
   const a = getEnemyAssets(textures);
+  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(a.interceptorCoreGeo, a.interceptorMat));
+  g.add(new THREE.Mesh(a.interceptorMergedBodyGeo, a.interceptorMat));
+  g.add(new THREE.Mesh(a.interceptorMergedNozzleGeo, a.xfoilEnergyMat));
 
   const eye = new THREE.Mesh(a.xfoilEyeGeo, a.crawlerVisorMat);
   eye.position.set(0, 0.12, -1.55);
   g.add(eye);
-
-  [-1, 1].forEach((s) => {
-    const wing = new THREE.Mesh(a.interceptorWingGeo, a.interceptorMat);
-    if (s < 0) wing.scale.x = -1;
-    g.add(wing);
-
-    const nozzle = new THREE.Mesh(a.frigateNozzleGeo, a.xfoilEnergyMat);
-    nozzle.scale.setScalar(0.55);
-    nozzle.position.set(s * 0.36, 0.05, 1.85);
-    g.add(nozzle);
-  });
-  return g;
+  return freezeStaticMatrices(g);
 }

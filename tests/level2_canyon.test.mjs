@@ -59,9 +59,9 @@ test('Level 2 enemy meshes (crawler, gunship, interceptor) build valid Three.js 
   const gunship = createGunshipMesh(tex);
   const interceptor = createInterceptorMesh(tex);
 
-  assert.ok(crawler.children.length >= 5);
-  assert.ok(gunship.children.length >= 7);
-  assert.ok(interceptor.children.length >= 5);
+  assert.ok(crawler.children.length >= 4);
+  assert.ok(gunship.children.length >= 4);
+  assert.ok(interceptor.children.length >= 3);
 });
 
 test('patterns.js steps weave, corkscrew, strafe, ambush, hover_turret and spawns Level 2 waves', () => {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 import { loadSettings } from './core/settings.js';
+import { isCoarsePointer } from './core/device.js';
 import { createWorldArenas } from './core/arena.js';
 import { createGameLoop } from './core/loop.js';
 import { SoundEngine } from './audio/SoundEngine.js';
@@ -32,7 +33,10 @@ const sound = new SoundEngine(settings);
 const comms = createComms(sound);
 const haptics = createHaptics(settings);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({
+  antialias: !isCoarsePointer(window),
+  powerPreference: 'high-performance',
+});
 renderer.info.autoReset = false;
 renderer.setPixelRatio(1);
 // updateStyle = false: three.js must never pin the canvas to a stale pixel size (breaks rotation / resize).
@@ -141,11 +145,13 @@ const photo = createPhotoController({
   kin,
   arwing,
   boss,
+  canyonBoss,
   enemies: arenas.allEnemySlots,
   sceneryList,
   canyonSceneryList,
   camera,
   orbitControls,
+  sound,
   onResumeFlush: () => loopRef.flushResumeClock(),
 });
 
@@ -206,6 +212,10 @@ window.__IRON_BASTION__ = {
   camera,
   orbitControls,
   settings,
+  postfx,
+  renderer,
+  applySettings: uiPanelRef.applySettingsToEngine,
+  getLoopStats: () => loopRef.getStats(),
   sound,
   touch,
   gamepad,
