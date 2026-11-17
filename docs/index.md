@@ -13,7 +13,7 @@ Portail d'architecture et d'inspection 3D temps réel du rail-shooter **Iron Bas
 | **Guide & Contrôles** | Commandes `Taskfile`, pilotage Clavier / Souris / Tactile / Manette, Mode Photo (`P`), Studio BGM | [Quickstart & Contrôles](guides/quickstart-and-controls.md) |
 | **Boucle & Pipeline WebGL2** | Accumulateur `60Hz` + interpolation `alpha`, passe post-FX fusionnée `AgX + CinematicLens`, POM `6+1`, labo 3D des biomes | [Boucle & Pipeline WebGL2](architecture/render-and-loop.md) |
 | **Mémoire, Batching & Pools** | `ArenaPool` `O(1)` (`Int16Array`), fusion statique par matériau (`mergeStaticParts`), `freezeStaticMatrices`, `InstancedMesh` | [Mémoire, Batching & Pools](architecture/memory-and-pools.md) |
-| **Moteur Audio (`SoundEngine`)** | Synthèse WebAudio multipiste (*Asteroids* & *BossBGM01*), bus persistants, `bindEndedDisconnect` zéro fuite, sidechain `bgmDuckGain` | [Moteur Audio Procédural](architecture/audio-engine.md) |
+| **Moteur Audio (`SoundEngine`)** | Synthèse spectrale `PeriodicWave` (Violon, Alto, Trompette, Basse), percussions physiques (Caisse claire 4 couches, Timbales Bessel), spatialisation 3D Pinna + scène 3D Three.js interactive | [Moteur Audio Procédural](architecture/audio-engine.md) |
 | **Performance Mobile (`60–80 FPS`)** | Profilage CDP workstation (`task perf:mobile`) et ADB sur **Redmi Note 13 Pro+ 5G** (`task perf:adb`, `Mali-G610 MC4`) | [Performance Mobile](architecture/mobile-performance.md) |
 | **Inspecteur 3D Interactif** | Visionneuse Three.js en direct des 14 modèles loftés (Arwing, escadrilles, Bosses, plateformes, ponts et G-Rings) | [Inspecteur 3D Interactif](entities/3d-models.md) |
 
