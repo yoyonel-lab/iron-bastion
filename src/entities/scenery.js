@@ -199,12 +199,16 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
   const sceneryList = [];
   const rigPlacements = [
     { x: 0, z: -72 },
-    { x: -12, z: -158 },
-    { x: 11, z: -236 },
+    { x: -16, z: -158 },
+    { x: 15, z: -236 },
     { x: 0, z: -302 },
   ];
   rigPlacements.forEach((rp) => {
     const rig = createOffshoreOilRig(mats);
+    rig.scale.setScalar(1.32);
+    rig.userData.legSpanX *= 1.32;
+    rig.userData.legSpanZ *= 1.32;
+    rig.userData.deckY *= 1.32;
     rig.position.set(rp.x, 0, rp.z);
     worldPropsGroup.add(rig);
     sceneryList.push({
@@ -217,12 +221,13 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
   });
 
   [
-    { x: -29, z: -48 },
-    { x: 30, z: -124 },
-    { x: -32, z: -200 },
-    { x: 28, z: -274 },
+    { x: -34, z: -48 },
+    { x: 35, z: -124 },
+    { x: -37, z: -200 },
+    { x: 33, z: -274 },
   ].forEach((bp) => {
     const b = createRadarBastion(mats);
+    b.scale.setScalar(1.35);
     b.position.set(bp.x, 0, bp.z);
     worldPropsGroup.add(b);
     sceneryList.push({
@@ -237,7 +242,8 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
   for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const st = createSeaStack(mats, i % 3 === 0);
-    st.position.set(side * (26 + ((i * 7) % 24)), 0, -25 - i * 21);
+    st.scale.setScalar(1.38);
+    st.position.set(side * (32 + ((i * 7) % 24)), 0, -25 - i * 21);
     st.rotation.y = (i * 0.9) % (Math.PI * 2);
     worldPropsGroup.add(st);
     sceneryList.push({

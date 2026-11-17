@@ -5,6 +5,10 @@ export function createGameState() {
   const state = {
     started: false,
     ended: false,
+    level: 1,
+    biomeMix: 0,
+    targetBiomeMix: 0,
+    levelTransitionTimer: 0,
     phase: 1,
     phaseTimer: 0,
     phase1Duration: 50,
@@ -47,7 +51,7 @@ export function createGameState() {
     photoUiHidden: false,
     savedCamPos: new THREE.Vector3(),
     savedCamQuat: new THREE.Quaternion(),
-    savedFocal: 33,
+    savedFocal: 20,
   };
 
   const kin = {
@@ -68,16 +72,16 @@ export function createGameState() {
     prevRollQuat: new THREE.Quaternion(),
     currRollQuat: new THREE.Quaternion(),
 
-    camPos: new THREE.Vector3(0, 8.2, 10.8),
-    camPrevPos: new THREE.Vector3(0, 8.2, 10.8),
+    camPos: new THREE.Vector3(0, 8.8, 13.5),
+    camPrevPos: new THREE.Vector3(0, 8.8, 13.5),
     camVel: new THREE.Vector3(0, 0, 0),
-    lookPos: new THREE.Vector3(0, 7.2, -52.0),
+    lookPos: new THREE.Vector3(0, 7.4, -52.0),
     lookVel: new THREE.Vector3(0, 0, 0),
     camQuat: new THREE.Quaternion(),
     camPrevQuat: new THREE.Quaternion(),
     camRoll: 0,
     camRollVel: 0,
-    focal: 33,
+    focal: 20,
     focalVel: 0,
   };
 

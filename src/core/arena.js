@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { createXFoilMesh, createFrigateMesh, createHydroSkimmerMesh } from '../entities/enemies.js';
+import {
+  createXFoilMesh,
+  createFrigateMesh,
+  createHydroSkimmerMesh,
+  createCrawlerMesh,
+  createGunshipMesh,
+  createInterceptorMesh,
+} from '../entities/enemies.js';
 import { createGRing } from '../entities/scenery.js';
 
 /** Explicit entity lifecycle states for Arena slots and scenery. */
@@ -141,6 +148,7 @@ export function createWorldArenas(dynamicGroup, textures) {
       scoreVal,
       age: 0,
       patternOffset: 0,
+      pattern: 'weave',
       fireTimer: 0,
       inScreen: false,
     };
@@ -150,10 +158,20 @@ export function createWorldArenas(dynamicGroup, textures) {
     xfoil: new ArenaPool(14, () => makeEnemySlot('xfoil', createXFoilMesh(textures), 2.4, 250)),
     skimmer: new ArenaPool(6, () => makeEnemySlot('skimmer', createHydroSkimmerMesh(textures), 2.4, 350)),
     frigate: new ArenaPool(4, () => makeEnemySlot('frigate', createFrigateMesh(textures), 4.5, 800)),
+    crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 2.5, 380)),
+    gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 3.4, 620)),
+    interceptor: new ArenaPool(14, () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 2.2, 300)),
   };
 
-  // Fixed flat view of all 24 enemy slots (never grows/shrinks, zero GC)
-  const allEnemySlots = [...enemyPools.xfoil.slots, ...enemyPools.skimmer.slots, ...enemyPools.frigate.slots];
+  // Fixed flat view of all enemy slots (never grows/shrinks, zero GC)
+  const allEnemySlots = [
+    ...enemyPools.xfoil.slots,
+    ...enemyPools.skimmer.slots,
+    ...enemyPools.frigate.slots,
+    ...enemyPools.crawler.slots,
+    ...enemyPools.gunship.slots,
+    ...enemyPools.interceptor.slots,
+  ];
 
   // --- 3. G-Ring Arena (10 slots: 5 standard, 5 upgrade) ---
   const makeRingSlot = (isUpgrade) => {
@@ -247,16 +265,21 @@ export function createWorldArenas(dynamicGroup, textures) {
     enemyPools.xfoil.releaseAll();
     enemyPools.skimmer.releaseAll();
     enemyPools.frigate.releaseAll();
+    enemyPools.crawler.releaseAll();
+    enemyPools.gunship.releaseAll();
+    enemyPools.interceptor.releaseAll();
     ringPools.standard.releaseAll();
     ringPools.upgrade.releaseAll();
     fireballPool.releaseAll();
   }
 
   function getStats() {
+    let enemyActive = 0;
+    for (let i = 0; i < enemyPoolList.length; i++) enemyActive += enemyPoolList[i].activeCount;
     return {
       projActive: projectilePool.activeCount,
       projCap: projectilePool.capacity,
-      enemyActive: enemyPools.xfoil.activeCount + enemyPools.skimmer.activeCount + enemyPools.frigate.activeCount,
+      enemyActive,
       enemyCap: allEnemySlots.length,
       ringActive: ringPools.standard.activeCount + ringPools.upgrade.activeCount,
       ringCap: allRingSlots.length,
@@ -265,7 +288,14 @@ export function createWorldArenas(dynamicGroup, textures) {
     };
   }
 
-  const enemyPoolList = [enemyPools.xfoil, enemyPools.skimmer, enemyPools.frigate];
+  const enemyPoolList = [
+    enemyPools.xfoil,
+    enemyPools.skimmer,
+    enemyPools.frigate,
+    enemyPools.crawler,
+    enemyPools.gunship,
+    enemyPools.interceptor,
+  ];
   const ringPoolList = [ringPools.standard, ringPools.upgrade];
 
   return {

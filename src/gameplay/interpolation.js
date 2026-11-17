@@ -127,6 +127,7 @@ export function applyInterpolatedTransforms({
   camera,
   orbitControls,
   sceneryList,
+  canyonSceneryList = [],
   speedLines,
   arenas,
 }) {
@@ -142,6 +143,7 @@ export function applyInterpolatedTransforms({
   }
 
   updateSpeedLines(speedLines, state, thrustNorm, liveTime);
-  updateSceneryVisuals(sceneryList, alpha, liveTime);
+  const activeScenery = state.level === 2 && canyonSceneryList.length > 0 ? canyonSceneryList : sceneryList;
+  updateSceneryVisuals(activeScenery, alpha, liveTime);
   interpolateArenas(arenas, alpha);
 }

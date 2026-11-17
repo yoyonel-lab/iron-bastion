@@ -9,6 +9,7 @@ const _lockPos = new THREE.Vector3();
 export function createHudController({
   state,
   boss,
+  canyonBoss = null,
   arenas,
   camera,
   renderer,
@@ -53,11 +54,12 @@ export function createHudController({
       elLockHud.classList.remove('active');
       return;
     }
+    const activeBoss = state.level === 2 && canyonBoss ? canyonBoss : boss;
     if (tgt.isBossGen) {
       tgt.gen.group.getWorldPosition(_lockPos);
-      _lockPos.y += 2;
+      if (!activeBoss.isAerial) _lockPos.y += 2;
     } else if (tgt.isBossCore) {
-      boss.bridgeCoreGroup.getWorldPosition(_lockPos);
+      activeBoss.bridgeCoreGroup.getWorldPosition(_lockPos);
     } else {
       _lockPos.copy(tgt.mesh.position);
     }
@@ -68,28 +70,33 @@ export function createHudController({
   }
 
   function updateBossHud() {
+    const isLvl2 = state.level === 2;
+    const bossName = isLvl2 ? 'GOLIATH' : 'IRON BASTION';
     if (state.phase === 1) {
       const rem = Math.max(0, Math.ceil(state.phase1Duration - state.phaseTimer));
-      elPhaseTag.textContent = 'SECTOR 01 // CORRIDOR';
-      elBossLabel.textContent = 'APPROACHING IRON BASTION';
+      elPhaseTag.textContent = isLvl2 ? 'SECTOR 02 // RED CANYON' : 'SECTOR 01 // CORRIDOR';
+      elBossLabel.textContent = `APPROACHING ${bossName}`;
       elBossPct.textContent = `00:${String(rem).padStart(2, '0')}`;
       elBossBar.style.width = `${(state.phaseTimer / state.phase1Duration) * 100}%`;
       return;
     }
-    elPhaseTag.textContent = 'SECTOR 02 // DREADNOUGHT';
-    if (boss.subPhase === 'A') {
+    elPhaseTag.textContent = isLvl2 ? 'SECTOR 02 // GOLIATH' : 'SECTOR 01 // DREADNOUGHT';
+    const activeBoss = isLvl2 && canyonBoss ? canyonBoss : boss;
+    if (activeBoss.subPhase === 'A') {
       let genHp = 0;
-      for (let i = 0; i < boss.shieldGens.length; i++) {
-        if (boss.shieldGens[i].alive) genHp += boss.shieldGens[i].hp;
+      let genMax = 0;
+      for (let i = 0; i < activeBoss.shieldGens.length; i++) {
+        genMax += activeBoss.shieldGens[i].maxHp;
+        if (activeBoss.shieldGens[i].alive) genHp += activeBoss.shieldGens[i].hp;
       }
-      const pct = (genHp / 300) * 100;
-      elBossLabel.textContent = 'IRON BASTION // SHIELD GENS';
+      const pct = genMax > 0 ? (genHp / genMax) * 100 : 0;
+      elBossLabel.textContent = `${bossName} // SHIELD GENS`;
       elBossPct.textContent = `${Math.ceil(pct)}%`;
       elBossBar.style.width = `${pct}%`;
       return;
     }
-    const pct = (boss.coreHp / boss.coreMaxHp) * 100;
-    elBossLabel.textContent = 'IRON BASTION // BRIDGE CORE';
+    const pct = (activeBoss.coreHp / activeBoss.coreMaxHp) * 100;
+    elBossLabel.textContent = `${bossName} // BRIDGE CORE`;
     elBossPct.textContent = `${Math.ceil(pct)}%`;
     elBossBar.style.width = `${pct}%`;
   }

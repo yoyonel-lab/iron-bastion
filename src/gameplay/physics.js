@@ -4,6 +4,7 @@ import { LIFE_STATE } from '../core/arena.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { resolveSteerInput } from '../input/steer.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
+import { fireEnemyAttack, getEnemyMaxHp, getEnemyStartY, spawnLevel2Wave, stepEnemyMotion } from './patterns.js';
 
 // Pre-allocated scratch math objects (zero runtime heap allocation)
 const _vA = new THREE.Vector3();
@@ -49,17 +50,20 @@ export function createSimulation({
   keys,
   arwing,
   boss,
+  canyonBoss = null,
   arenas,
   sceneryList,
+  canyonSceneryList = [],
   camera,
   sound,
   comms,
   orbitControls,
   haptics = NOOP_HAPTICS,
 }) {
-  const { projectilePool, enemyPools, fireballPool, boltVariants } = arenas;
+  const { projectilePool, fireballPool, boltVariants } = arenas;
   const enemyPoolList = arenas.enemyPoolList;
   const ringPoolList = arenas.ringPoolList;
+  const getActiveBoss = () => (state.level === 2 && canyonBoss ? canyonBoss : boss);
 
   const bossGenProxy = { isBossGen: true, gen: null, currPos: new THREE.Vector3(), alive: true, genId: 1 };
   const bossCoreProxy = { isBossCore: true, currPos: new THREE.Vector3(), alive: true, genId: 1 };
@@ -104,9 +108,9 @@ export function createSimulation({
     }
   }
 
-  function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0) {
+  function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0, pattern = 'weave') {
     const e = arenas.acquireEnemy(kind);
-    const y = kind === 'skimmer' ? 0.55 : startY;
+    const y = getEnemyStartY(kind, startY);
     e.currPos.set(startX, y, startZ);
     e.prevPos.copy(e.currPos);
     e.currQuat.identity();
@@ -116,9 +120,10 @@ export function createSimulation({
     e.mesh.visible = true;
     e.baseX = startX;
     e.baseY = y;
-    e.hp = kind === 'frigate' ? 95 : kind === 'skimmer' ? 36 : 24;
+    e.hp = getEnemyMaxHp(kind);
     e.age = 0;
     e.patternOffset = patternOffset;
+    e.pattern = pattern;
     e.fireTimer = 0.85 + Math.random() * 0.9;
     e.inScreen = startZ >= -155 && startZ <= -2;
     e.lifeState = e.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
@@ -212,6 +217,7 @@ export function createSimulation({
 
   function destroyShieldGen(gen) {
     if (!gen.alive) return;
+    const b = getActiveBoss();
     gen.alive = false;
     gen.rotor.visible = false;
     gen.dome.visible = false;
@@ -220,15 +226,17 @@ export function createSimulation({
     state.score += 1200;
 
     let remaining = 0;
-    for (let i = 0; i < boss.shieldGens.length; i++) {
-      if (boss.shieldGens[i].alive) remaining++;
+    for (let i = 0; i < b.shieldGens.length; i++) {
+      if (b.shieldGens[i].alive) remaining++;
     }
     if (remaining === 0) {
-      boss.subPhase = 'B';
-      boss.coreSphere.visible = true;
+      b.subPhase = 'B';
+      b.coreSphere.visible = true;
       comms.pushComms(
         'SLIPPY // TECH',
-        'Shield generators down! The Bridge Core shutters are opening!',
+        b.isAerial
+          ? 'All 4 thruster pods down! Goliath central core jaws are opening!'
+          : 'Shield generators down! The Bridge Core shutters are opening!',
         '#44f59a',
         470,
         4.5
@@ -248,23 +256,31 @@ export function createSimulation({
     state.ended = true;
     sound.playFanfare(victory);
     document.getElementById('end-eyebrow').textContent = victory ? 'MISSION ACCOMPLISHED' : 'ARWING CRITICAL';
-    document.getElementById('end-title').textContent = victory ? 'IRON BASTION SUNK' : 'MISSION FAILED';
+    const winTitle = state.level === 2 ? 'RED CANYON LIBERATED' : 'IRON BASTION SUNK';
+    document.getElementById('end-title').textContent = victory ? winTitle : 'MISSION FAILED';
+    const winSummary =
+      state.level === 2
+        ? `Both sectors cleared! Arizona Canyon secured. Final Score: ${String(state.score).padStart(6, '0')}`
+        : `Carrier destroyed! Sector 01 secured. Final Score: ${String(state.score).padStart(6, '0')}`;
     document.getElementById('end-summary').textContent = victory
-      ? `Carrier destroyed! Sector 01 secured. Final Score: ${String(state.score).padStart(6, '0')}`
-      : `G-Diffuser offline over the Iron Bastion corridor. Score: ${String(state.score).padStart(6, '0')}`;
+      ? winSummary
+      : `G-Diffuser offline in Sector 0${state.level}. Score: ${String(state.score).padStart(6, '0')}`;
     document.getElementById('end-screen').classList.add('active');
   }
 
   function triggerBossVictory() {
-    if (boss.subPhase === 'SINKING') return;
-    boss.subPhase = 'SINKING';
-    boss.coreHp = 0;
+    const b = getActiveBoss();
+    if (b.subPhase === 'SINKING') return;
+    b.subPhase = 'SINKING';
+    b.coreHp = 0;
     state.score += 5000;
-    boss.bridgeCoreGroup.getWorldPosition(_vA);
+    b.bridgeCoreGroup.getWorldPosition(_vA);
     spawnFireball(_vA, 3.8, true);
     comms.pushComms(
-      'IRON COMMANDER',
-      'Impossible! Carrier hull breached... abandoning bridge!',
+      b.isAerial ? 'CANYON COMMANDER' : 'IRON COMMANDER',
+      b.isAerial
+        ? 'No! Goliath core critical... crashing into the canyon!'
+        : 'Impossible! Carrier hull breached... abandoning bridge!',
       '#ff4c65',
       190,
       4.5
@@ -272,18 +288,19 @@ export function createSimulation({
   }
 
   function damageBossArea(dmg) {
-    if (boss.subPhase === 'A') {
-      for (let i = 0; i < boss.shieldGens.length; i++) {
-        const gen = boss.shieldGens[i];
+    const b = getActiveBoss();
+    if (b.subPhase === 'A') {
+      for (let i = 0; i < b.shieldGens.length; i++) {
+        const gen = b.shieldGens[i];
         if (gen.alive) {
           gen.hp -= dmg;
           if (gen.hp <= 0) destroyShieldGen(gen);
           break;
         }
       }
-    } else if (boss.subPhase === 'B') {
-      boss.coreHp -= dmg;
-      if (boss.coreHp <= 0) triggerBossVictory();
+    } else if (b.subPhase === 'B') {
+      b.coreHp -= dmg;
+      if (b.coreHp <= 0) triggerBossVictory();
     }
   }
 
@@ -315,7 +332,7 @@ export function createSimulation({
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       damageEnemyPoolByNova(enemyPoolList[pi]);
     }
-    if (state.phase === 2 && boss.root.visible) damageBossArea(55);
+    if (state.phase === 2 && getActiveBoss().root.visible) damageBossArea(55);
   }
 
   function damagePlayer(amount) {
@@ -335,56 +352,121 @@ export function createSimulation({
     if (state.shield <= 0) endMission(false);
   }
 
+  function getActiveScenery() {
+    return state.level === 2 && canyonSceneryList.length > 0 ? canyonSceneryList : sceneryList;
+  }
+
+  function syncSceneryVisibility() {
+    const active = getActiveScenery();
+    const inactive = active === canyonSceneryList ? sceneryList : canyonSceneryList;
+    for (let i = 0; i < inactive.length; i++) {
+      inactive[i].inScreen = false;
+      inactive[i].mesh.visible = false;
+    }
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i];
+      s.inScreen = s.currPos.z > -295 && s.currPos.z < 24;
+      s.mesh.visible = s.inScreen;
+      s.flybyDone = false;
+    }
+  }
+
+  function releaseAllEnemies() {
+    for (let i = 0; i < enemyPoolList.length; i++) enemyPoolList[i].releaseAll();
+  }
+
+  function hideAllBosses() {
+    boss.root.visible = false;
+    if (canyonBoss) canyonBoss.root.visible = false;
+  }
+
+  function enterLevel2() {
+    state.level = 2;
+    state.phase = 1;
+    state.phaseTimer = 0;
+    state.waveCursor = 0;
+    state.ringCursor = 0;
+    state.targetBiomeMix = 1;
+    state.levelTransitionTimer = 3.0;
+    state.shield = Math.min(100, state.shield + 35);
+    hideAllBosses();
+    releaseAllEnemies();
+    syncSceneryVisibility();
+    spawnRing(0, 6.2, -62, true);
+    comms.pushComms(
+      'FOX // LEADER',
+      'Iron Bastion down! Entering Red Canyon river sector — watch for ground crawlers and rock spires!',
+      '#57e6ff',
+      360,
+      4.8
+    );
+  }
+
   function enterPhase2Boss() {
+    const isLvl2 = state.level === 2;
+    const b = getActiveBoss();
+    hideAllBosses();
     state.phase = 2;
     state.phaseTimer = 0;
-    boss.root.visible = true;
-    boss.subPhase = 'A';
-    boss.coreHp = boss.coreMaxHp;
-    boss.coreSphere.visible = false;
-    boss.shutterL.position.x = -1.2;
-    boss.shutterR.position.x = 1.2;
-    boss.sinkTimer = 0;
-    boss.carrierHull.position.set(0, 0, 0);
-    boss.carrierHull.rotation.set(0, 0, 0);
-    for (let i = 0; i < boss.shieldGens.length; i++) {
-      const g = boss.shieldGens[i];
+    b.root.visible = true;
+    b.subPhase = 'A';
+    b.coreMaxHp = isLvl2 ? 280 : 220;
+    b.coreHp = b.coreMaxHp;
+    b.coreSphere.visible = false;
+    b.shutterL.position.x = -1.2;
+    b.shutterR.position.x = 1.2;
+    b.sinkTimer = 0;
+    b.carrierHull.position.set(0, b.isAerial ? 9.8 : 0, 0);
+    b.carrierHull.rotation.set(0, 0, 0);
+    for (let i = 0; i < b.shieldGens.length; i++) {
+      const g = b.shieldGens[i];
+      g.maxHp = isLvl2 ? 120 : 100;
       g.alive = true;
       g.hp = g.maxHp;
       g.rotor.visible = true;
       g.dome.visible = true;
     }
-    for (let i = 0; i < boss.barbettes.length; i++) {
-      const b = boss.barbettes[i];
-      b.alive = true;
-      b.hp = 75;
-      b.group.visible = true;
+    for (let i = 0; i < b.barbettes.length; i++) {
+      const bar = b.barbettes[i];
+      bar.alive = true;
+      bar.hp = isLvl2 ? 90 : 75;
+      bar.group.visible = true;
     }
-    enemyPools.xfoil.releaseAll();
-    enemyPools.skimmer.releaseAll();
-    enemyPools.frigate.releaseAll();
+    releaseAllEnemies();
 
-    for (let i = 0; i < sceneryList.length; i++) {
-      const s = sceneryList[i];
+    const activeScenery = getActiveScenery();
+    for (let i = 0; i < activeScenery.length; i++) {
+      const s = activeScenery[i];
       if (s.currPos.z > -140 && Math.abs(s.currPos.x) < 42) {
         s.mesh.visible = false;
         s.inScreen = false;
       }
     }
     comms.pushComms(
-      'IRON COMMANDER',
-      'Welcome to Iron Bastion, Cornerian! Witness our dreadnought shields!',
+      isLvl2 ? 'CANYON COMMANDER' : 'IRON COMMANDER',
+      isLvl2
+        ? 'You made it through Red Canyon! Face the Goliath Crusher!'
+        : 'Welcome to Iron Bastion, Cornerian! Witness our dreadnought shields!',
       '#ff4c65',
       200,
       4.8
     );
   }
 
-  function startMission(jumpToBoss = false) {
+  function startMission(options = false) {
+    const opts = typeof options === 'object' && options !== null ? options : { jumpToBoss: Boolean(options) };
+    const hash = window.location.hash;
+    const startLvl = opts.startLevel || (hash === '#level2' || hash === '#canyon' || hash === '#boss2' ? 2 : 1);
+    const jumpToBoss = Boolean(opts.jumpToBoss || hash === '#boss' || hash === '#boss2');
+
     sound.init();
     sound.playUiClick(880);
     state.started = true;
     state.ended = false;
+    state.level = startLvl;
+    state.targetBiomeMix = startLvl === 2 ? 1 : 0;
+    state.biomeMix = state.targetBiomeMix;
+    state.levelTransitionTimer = 0;
     state.phase = 1;
     state.phaseTimer = 0;
     state.score = 0;
@@ -406,30 +488,36 @@ export function createSimulation({
     kin.shipVel.set(0, 0, 0);
     arenas.releaseAll();
 
-    boss.root.visible = false;
-    for (let i = 0; i < sceneryList.length; i++) {
-      const s = sceneryList[i];
-      s.inScreen = s.currPos.z > -295 && s.currPos.z < 24;
-      s.mesh.visible = s.inScreen;
-      s.flybyDone = false;
-    }
+    hideAllBosses();
+    syncSceneryVisibility();
     state.rmbHeld = false;
     state.rmbHoldTime = 0;
     state.lockedTarget = null;
-    kin.camPos.set(0, 8.2, 10.8);
+    kin.camPos.set(0, 8.8, 13.5);
     kin.camPrevPos.copy(kin.camPos);
-    kin.lookPos.set(0, 7.2, -52.0);
+    kin.lookPos.set(0, 7.4, -52.0);
     _mat4.lookAt(kin.camPos, kin.lookPos, _up);
     kin.camQuat.setFromRotationMatrix(_mat4);
     kin.camPrevQuat.copy(kin.camQuat);
-    kin.focal = 33;
+    kin.focal = 20;
 
     document.getElementById('start-screen').classList.remove('active');
     document.getElementById('end-screen').classList.remove('active');
     document.getElementById('hud').classList.add('visible');
 
-    if (jumpToBoss || window.location.hash === '#boss') {
+    if (jumpToBoss) {
       enterPhase2Boss();
+    } else if (startLvl === 2) {
+      spawnLevel2Wave(0, spawnEnemy, comms);
+      state.waveCursor = 1;
+      spawnRing(0, 6.0, -58, true);
+      comms.pushComms(
+        'FOX // LEADER',
+        'Entering Red Canyon river! Dodge the sandstone spires and intercept ground crawlers!',
+        '#57e6ff',
+        360,
+        4.6
+      );
     } else {
       spawnEnemy('xfoil', -7, 8.5, -72, 0);
       spawnEnemy('xfoil', 7, 7.0, -80, 1.5);
@@ -451,8 +539,9 @@ export function createSimulation({
     kin.camPrevPos.copy(kin.camPos);
     kin.camPrevQuat.copy(kin.camQuat);
 
-    for (let i = 0; i < sceneryList.length; i++) {
-      sceneryList[i].prevPos.copy(sceneryList[i].currPos);
+    const activeScenery = getActiveScenery();
+    for (let i = 0; i < activeScenery.length; i++) {
+      activeScenery[i].prevPos.copy(activeScenery[i].currPos);
     }
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       const pool = enemyPoolList[pi];
@@ -485,18 +574,18 @@ export function createSimulation({
 
     let targetSpeed = 72;
     let boostOffsetZ = 0;
-    let targetFocal = 33;
+    let targetFocal = 20;
 
     if (boosting) {
       targetSpeed = 126;
-      boostOffsetZ = 2.1;
-      targetFocal = 24;
+      boostOffsetZ = 2.0;
+      targetFocal = 16;
       state.boost = Math.max(0, state.boost - 26 * dt);
       sound.setThrust(1.0, false);
     } else if (braking) {
       targetSpeed = 34;
       boostOffsetZ = -1.2;
-      targetFocal = 42;
+      targetFocal = 25;
       state.boost = Math.min(100, state.boost + 16 * dt);
       sound.setThrust(-0.4, false);
     } else {
@@ -511,21 +600,21 @@ export function createSimulation({
 
   function stepShipRig(dt) {
     const steer = resolveSteerInput(keys, state);
-    const desiredVx = applyBorderCushion(steer.x * 28.0, kin.shipPos.x, -18, 18, 2.5);
-    const desiredVy = applyBorderCushion(steer.y * 20.0, kin.shipPos.y, 2.6, 14.5, 2.5);
-    const velAlpha = 1 - Math.exp(-11.5 * dt);
+    const desiredVx = applyBorderCushion(steer.x * 26.0, kin.shipPos.x, -26, 26, 2.8);
+    const desiredVy = applyBorderCushion(steer.y * 19.5, kin.shipPos.y, 2.2, 20.5, 2.6);
+    const velAlpha = 1 - Math.exp(-9.5 * dt);
     kin.shipVel.x = lerp(kin.shipVel.x, desiredVx, velAlpha);
     kin.shipVel.y = lerp(kin.shipVel.y, desiredVy, velAlpha);
-    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -18, 18);
-    kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, 2.6, 14.5);
+    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -26, 26);
+    kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, 2.2, 20.5);
 
-    const aimAlpha = 1 - Math.exp(-11 * dt);
-    kin.aimYaw = lerp(kin.aimYaw, clamp(-kin.shipVel.x * 0.01, -0.262, 0.262), aimAlpha);
-    kin.aimPitch = lerp(kin.aimPitch, clamp(kin.shipVel.y * 0.011, -0.209, 0.209), aimAlpha);
+    const aimAlpha = 1 - Math.exp(-12 * dt);
+    kin.aimYaw = lerp(kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004, -0.46, 0.46), aimAlpha);
+    kin.aimPitch = lerp(kin.aimPitch, clamp(steer.y * 0.3 + kin.shipVel.y * 0.004, -0.42, 0.42), aimAlpha);
 
-    const targetPitch = clamp(kin.shipVel.y * 0.015, -0.279, 0.279);
-    const targetYaw = clamp(-kin.shipVel.x * 0.009, -0.244, 0.244);
-    const targetBank = clamp(-kin.shipVel.x * 0.029, -0.68, 0.68);
+    const targetPitch = clamp(steer.y * 0.24 + kin.shipVel.y * 0.006, -0.36, 0.36);
+    const targetYaw = clamp(-steer.x * 0.24 - kin.shipVel.x * 0.004, -0.34, 0.34);
+    const targetBank = clamp(-kin.shipVel.x * 0.024 - steer.x * 0.18, -0.72, 0.72);
     [kin.pitch, kin.pitchVel] = stepCriticallyDampedSpring(kin.pitch, kin.pitchVel, targetPitch, 10.5, dt);
     [kin.yaw, kin.yawVel] = stepCriticallyDampedSpring(kin.yaw, kin.yawVel, targetYaw, 10.5, dt);
     [kin.bank, kin.bankVel] = stepCriticallyDampedSpring(kin.bank, kin.bankVel, targetBank, 10.5, dt);
@@ -545,15 +634,15 @@ export function createSimulation({
   }
 
   function stepCorridorCamera(dt, boostOffsetZ, targetFocal) {
-    const camTargetX = kin.shipPos.x * 0.42;
-    const camTargetY = 8.2 + (kin.shipPos.y - 6.5) * 0.56;
-    const camTargetZ = 10.8 + boostOffsetZ;
+    const camTargetX = kin.shipPos.x * 0.56;
+    const camTargetY = 8.8 + (kin.shipPos.y - 6.5) * 0.68;
+    const camTargetZ = 13.5 + boostOffsetZ;
     [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt);
     [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camTargetY, 7.0, dt);
     [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camTargetZ, 7.0, dt);
 
-    const lookTargetX = kin.shipPos.x * 0.2;
-    const lookTargetY = 7.2 + (kin.shipPos.y - 6.5) * 0.42;
+    const lookTargetX = kin.shipPos.x * 0.42;
+    const lookTargetY = 7.4 + (kin.shipPos.y - 6.5) * 0.55;
     [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
       kin.lookPos.x,
       kin.lookVel.x,
@@ -604,20 +693,21 @@ export function createSimulation({
         const e = pool.slots[pool.activeIndices[i]];
         if (e.lifeState !== LIFE_STATE.ACTIVE_IN_SCREEN) continue;
         const dXY = Math.hypot(e.currPos.x - kin.shipPos.x, e.currPos.y - kin.shipPos.y);
-        if (dXY < 18 && dXY < bestScore) {
+        if (dXY < 34 && dXY < bestScore) {
           bestScore = dXY;
           best = e;
         }
       }
     }
-    if (best || state.phase !== 2 || !boss.root.visible) return best;
-    if (boss.subPhase === 'A') {
-      const aliveGen = boss.shieldGens.find((g) => g.alive);
+    const activeBoss = getActiveBoss();
+    if (best || state.phase !== 2 || !activeBoss.root.visible) return best;
+    if (activeBoss.subPhase === 'A') {
+      const aliveGen = activeBoss.shieldGens.find((g) => g.alive);
       if (aliveGen) {
         bossGenProxy.gen = aliveGen;
         return bossGenProxy;
       }
-    } else if (boss.subPhase === 'B') {
+    } else if (activeBoss.subPhase === 'B') {
       return bossCoreProxy;
     }
     return null;
@@ -648,8 +738,9 @@ export function createSimulation({
 
   function stepScenery(dt) {
     if (state.phase !== 1) return;
-    for (let i = 0; i < sceneryList.length; i++) {
-      const s = sceneryList[i];
+    const activeScenery = getActiveScenery();
+    for (let i = 0; i < activeScenery.length; i++) {
+      const s = activeScenery[i];
       s.currPos.z += state.worldSpeed * dt;
       if (s.currPos.z > CORRIDOR_MAX_Z) {
         s.currPos.z -= CORRIDOR_SPAN;
@@ -664,8 +755,9 @@ export function createSimulation({
       if (!visibleNow) continue;
 
       if (s.kind === 'oilrig') checkOilRigInteraction(s);
+      else if (s.kind === 'bridge') checkBridgeInteraction(s);
       else if (
-        s.kind === 'bastion' &&
+        (s.kind === 'bastion' || s.kind === 'butte') &&
         !s.flybyDone &&
         Math.abs(s.currPos.z) < 3.0 &&
         Math.abs(s.currPos.x - kin.shipPos.x) < 22
@@ -673,6 +765,23 @@ export function createSimulation({
         s.flybyDone = true;
         sound.playDopplerFlyby(clamp((s.currPos.x - kin.shipPos.x) / 22, -0.9, 0.9), false);
       }
+    }
+  }
+
+  function checkBridgeInteraction(s) {
+    const ud = s.mesh.userData;
+    const rz = kin.shipPos.z - s.currPos.z;
+    const rx = kin.shipPos.x - s.currPos.x;
+    if (!s.flybyDone && Math.abs(rz) < 3.0 && kin.shipPos.y < ud.deckY + 2.0) {
+      s.flybyDone = true;
+      sound.playDopplerFlyby(clamp(-rx / 14, -0.9, 0.9), true);
+    }
+    if (Math.abs(rz) >= ud.deckHalfZ + 1.2) return;
+    if (kin.shipPos.y >= ud.deckY - 0.7 && kin.shipPos.y <= ud.deckY + 2.3) {
+      damagePlayer(16);
+    }
+    if (Math.abs(Math.abs(rx) - ud.pierSpanX) < 2.2 && kin.shipPos.y < ud.deckY) {
+      damagePlayer(18);
     }
   }
 
@@ -704,16 +813,16 @@ export function createSimulation({
   function spawnPhase1Wave(w) {
     if (w % 3 === 0) {
       for (let i = -1; i <= 1; i++) {
-        spawnEnemy('xfoil', i * 7.5, 6.5 + Math.abs(i) * 2.2, -135 - Math.abs(i) * 8, i);
+        spawnEnemy('xfoil', i * 12.5, 7.5 + Math.abs(i) * 4.5, -135 - Math.abs(i) * 8, i);
       }
     } else if (w % 3 === 1) {
-      spawnEnemy('skimmer', -8, 0.55, -140, 0);
-      spawnEnemy('skimmer', 8, 0.55, -150, 2);
-      spawnEnemy('xfoil', 0, 10.5, -138, 1);
+      spawnEnemy('skimmer', -15, 0.55, -140, 0);
+      spawnEnemy('skimmer', 15, 0.55, -150, 2);
+      spawnEnemy('xfoil', 0, 15.5, -138, 1);
     } else {
-      spawnEnemy('frigate', w % 2 === 0 ? -6 : 6, 8.5, -150, w);
-      spawnEnemy('xfoil', -11, 5.5, -138, 0);
-      spawnEnemy('xfoil', 11, 5.5, -138, 3);
+      spawnEnemy('frigate', w % 2 === 0 ? -11 : 11, 12.0, -150, w);
+      spawnEnemy('xfoil', -18, 6.5, -138, 0);
+      spawnEnemy('xfoil', 18, 15.5, -138, 3);
     }
     if (w === 2) {
       comms.pushComms(
@@ -735,96 +844,108 @@ export function createSimulation({
   }
 
   function stepPhase1Director(dt) {
+    if (state.biomeMix !== state.targetBiomeMix) {
+      const dir = state.targetBiomeMix > state.biomeMix ? 1 : -1;
+      state.biomeMix = clamp(state.biomeMix + dir * dt * 0.28, 0, 1);
+    }
+    if (state.levelTransitionTimer > 0) {
+      state.levelTransitionTimer = Math.max(0, state.levelTransitionTimer - dt);
+    }
     state.phaseTimer += dt;
     const t = state.phaseTimer;
     if (t > 2.2 + state.waveCursor * 4.0 && state.waveCursor < 11) {
-      spawnPhase1Wave(state.waveCursor++);
+      if (state.level === 2) spawnLevel2Wave(state.waveCursor++, spawnEnemy, comms);
+      else spawnPhase1Wave(state.waveCursor++);
     }
     if (t > 6.5 + state.ringCursor * 8.5 && state.ringCursor < 5) {
       const r = state.ringCursor++;
-      spawnRing(r % 2 === 0 ? -5.5 : 5.5, 5.5 + (r % 2) * 3.2, -155, r % 2 === 0);
+      spawnRing(r % 2 === 0 ? -10.5 : 10.5, 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
     }
     if (state.phaseTimer >= state.phase1Duration) enterPhase2Boss();
   }
 
-  function stepBossBarbettes(dt) {
-    for (let i = 0; i < boss.barbettes.length; i++) {
-      const b = boss.barbettes[i];
-      if (!b.alive) continue;
-      b.group.getWorldPosition(_vA);
+  function stepBossBarbettes(b, dt) {
+    for (let i = 0; i < b.barbettes.length; i++) {
+      const bar = b.barbettes[i];
+      if (!bar.alive) continue;
+      bar.group.getWorldPosition(_vA);
       _vB.copy(kin.shipPos).sub(_vA);
-      b.group.lookAt(kin.shipPos);
-      b.recoil = Math.max(0, b.recoil - 3.5 * dt);
-      b.barrelPivot.position.z = b.recoil * 0.55;
-      b.fireCooldown -= dt;
-      if (b.fireCooldown <= 0 && boss.subPhase !== 'SINKING') {
-        b.fireCooldown = 1.85 + Math.random() * 1.0;
-        b.recoil = 1.0;
+      bar.group.lookAt(kin.shipPos);
+      bar.recoil = Math.max(0, bar.recoil - 3.5 * dt);
+      bar.barrelPivot.position.z = bar.recoil * 0.55;
+      bar.fireCooldown -= dt;
+      if (bar.fireCooldown <= 0 && b.subPhase !== 'SINKING') {
+        const baseCd = state.level === 2 ? 1.35 : 1.85;
+        bar.fireCooldown = baseCd + Math.random() * 0.9;
+        bar.recoil = 1.0;
         _vA.y += 1.1;
-        spawnEnemyBolt(_vA, _vB, 54);
+        spawnEnemyBolt(_vA, _vB, state.level === 2 ? 60 : 54);
       }
+    }
+  }
+
+  function stepBossSink(b, dt) {
+    b.sinkTimer += dt;
+    b.carrierHull.position.y -= (b.isAerial ? 6.2 : 3.2) * dt;
+    b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, b.isAerial ? 1.15 : 0.31, 1 - Math.exp(-1.5 * dt));
+    if (Math.floor(b.sinkTimer * 6) !== Math.floor((b.sinkTimer - dt) * 6)) {
+      _vA.set((Math.random() - 0.5) * 18, 6 + Math.random() * 6, -58 + (Math.random() - 0.5) * 32);
+      spawnFireball(_vA, 1.8, false);
+    }
+    if (b.sinkTimer >= 2.8) {
+      if (state.level === 1 && canyonSceneryList.length > 0) enterLevel2();
+      else endMission(true);
+    }
+  }
+
+  function stepBossCorePhaseB(b, dt) {
+    b.shutterL.position.x = lerp(b.shutterL.position.x, -3.4, 1 - Math.exp(-4 * dt));
+    b.shutterR.position.x = lerp(b.shutterR.position.x, 3.4, 1 - Math.exp(-4 * dt));
+    b.coreSphere.rotation.y += 2.2 * dt;
+    b.coreFireTimer -= dt;
+    if (b.coreFireTimer > 0) return;
+    b.coreFireTimer = b.isAerial ? 1.2 : 1.55;
+    b.bridgeCoreGroup.getWorldPosition(_vA);
+    _vB.copy(kin.shipPos).sub(_vA).normalize();
+    for (let ai = 0; ai < SPREAD_ANGLES.length; ai++) {
+      _vC.copy(_vB).applyAxisAngle(_up, SPREAD_ANGLES[ai]);
+      spawnEnemyBolt(_vA, _vC, b.isAerial ? 64 : 58, ai !== 1);
     }
   }
 
   function stepPhase2Boss(dt) {
-    for (let i = 0; i < boss.shieldGens.length; i++) {
-      const g = boss.shieldGens[i];
+    const b = getActiveBoss();
+    state.phaseTimer += dt;
+    if (b.isAerial && b.subPhase !== 'SINKING') {
+      b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
+      b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
+      b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+    }
+    for (let i = 0; i < b.shieldGens.length; i++) {
+      const g = b.shieldGens[i];
       if (!g.alive) continue;
       g.rotor.rotation.y += 2.6 * dt;
       g.rotor.rotation.x += 1.4 * dt;
     }
-    stepBossBarbettes(dt);
-    if (boss.subPhase === 'B') {
-      boss.shutterL.position.x = lerp(boss.shutterL.position.x, -3.4, 1 - Math.exp(-4 * dt));
-      boss.shutterR.position.x = lerp(boss.shutterR.position.x, 3.4, 1 - Math.exp(-4 * dt));
-      boss.coreSphere.rotation.y += 2.2 * dt;
-      boss.coreFireTimer -= dt;
-      if (boss.coreFireTimer <= 0) {
-        boss.coreFireTimer = 1.55;
-        boss.bridgeCoreGroup.getWorldPosition(_vA);
-        _vB.copy(kin.shipPos).sub(_vA).normalize();
-        for (let ai = 0; ai < SPREAD_ANGLES.length; ai++) {
-          _vC.copy(_vB).applyAxisAngle(_up, SPREAD_ANGLES[ai]);
-          spawnEnemyBolt(_vA, _vC, 58, ai !== 1);
-        }
-      }
-    } else if (boss.subPhase === 'SINKING') {
-      boss.sinkTimer += dt;
-      boss.carrierHull.position.y -= 3.2 * dt;
-      boss.carrierHull.rotation.z = lerp(boss.carrierHull.rotation.z, 0.31, 1 - Math.exp(-1.5 * dt));
-      if (Math.floor(boss.sinkTimer * 6) !== Math.floor((boss.sinkTimer - dt) * 6)) {
-        _vA.set((Math.random() - 0.5) * 18, 6 + Math.random() * 6, -58 + (Math.random() - 0.5) * 32);
-        spawnFireball(_vA, 1.8, false);
-      }
-      if (boss.sinkTimer >= 2.8) endMission(true);
-    }
+    stepBossBarbettes(b, dt);
+    if (b.subPhase === 'B') stepBossCorePhaseB(b, dt);
+    else if (b.subPhase === 'SINKING') stepBossSink(b, dt);
   }
 
   function stepSingleEnemy(pool, e, dt) {
     e.age += dt;
-    const isFrigate = e.kind === 'frigate';
-    e.currPos.z += (isFrigate ? 30 : 42) * dt;
     const prevX = e.currPos.x;
-    e.currPos.x = clamp(
-      e.baseX + Math.sin(e.age * (isFrigate ? 1.1 : 2.2) + e.patternOffset) * (isFrigate ? 4.5 : 6.5),
-      -17,
-      17
-    );
-    if (e.kind !== 'skimmer') {
-      e.currPos.y = clamp(e.baseY + Math.cos(e.age * 1.8 + e.patternOffset) * 2.0, 2.5, 13.5);
-    }
+    stepEnemyMotion(e, dt);
     _euler.set(0, 0, clamp(-((e.currPos.x - prevX) / dt) * 0.045, -0.75, 0.75), 'YXZ');
     e.currQuat.setFromEuler(_euler);
 
-    const inScr = e.currPos.z >= -155 && e.currPos.z <= -2 && Math.abs(e.currPos.x) <= 22;
+    const inScr = e.currPos.z >= -155 && e.currPos.z <= -2 && Math.abs(e.currPos.x) <= 30;
     e.inScreen = inScr;
     e.lifeState = inScr ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
 
     e.fireTimer -= dt;
     if (e.fireTimer <= 0 && inScr && e.currPos.z < -12) {
-      e.fireTimer = isFrigate ? 1.25 : 1.75;
-      _vB.copy(kin.shipPos).sub(e.currPos);
-      spawnEnemyBolt(e.currPos, _vB, 56);
+      fireEnemyAttack(e, kin.shipPos, spawnEnemyBolt);
     }
     if (e.currPos.distanceTo(kin.shipPos) < e.radius + 1.45) {
       damagePlayer(18);
@@ -904,13 +1025,13 @@ export function createSimulation({
     return false;
   }
 
-  function hitBossShieldGens(p) {
-    for (let gi = 0; gi < boss.shieldGens.length; gi++) {
-      const gen = boss.shieldGens[gi];
+  function hitBossShieldGens(b, p) {
+    for (let gi = 0; gi < b.shieldGens.length; gi++) {
+      const gen = b.shieldGens[gi];
       if (!gen.alive) continue;
       gen.group.getWorldPosition(_vA);
-      _vA.y += 2.0;
-      if (p.currPos.distanceTo(_vA) >= 3.4) continue;
+      if (!b.isAerial) _vA.y += 2.0;
+      if (p.currPos.distanceTo(_vA) >= 4.6) continue;
       gen.hp -= p.damage;
       sound.playHit(true, clamp(_vA.x / 18, -0.85, 0.85));
       spawnFireball(p.currPos, 0.55, false);
@@ -920,18 +1041,18 @@ export function createSimulation({
     return false;
   }
 
-  function hitBossBarbettes(p) {
-    for (let bi = 0; bi < boss.barbettes.length; bi++) {
-      const b = boss.barbettes[bi];
-      if (!b.alive) continue;
-      b.group.getWorldPosition(_vA);
+  function hitBossBarbettes(b, p) {
+    for (let bi = 0; bi < b.barbettes.length; bi++) {
+      const bar = b.barbettes[bi];
+      if (!bar.alive) continue;
+      bar.group.getWorldPosition(_vA);
       if (p.currPos.distanceTo(_vA) >= 2.6) continue;
-      b.hp -= p.damage;
+      bar.hp -= p.damage;
       sound.playHit(true, clamp(_vA.x / 18, -0.85, 0.85));
       spawnFireball(p.currPos, 0.5, false);
-      if (b.hp <= 0) {
-        b.alive = false;
-        b.group.visible = false;
+      if (bar.hp <= 0) {
+        bar.alive = false;
+        bar.group.visible = false;
         state.score += 600;
         spawnFireball(_vA, 1.6, false);
       }
@@ -941,28 +1062,30 @@ export function createSimulation({
   }
 
   function resolvePlayerHitBoss(p) {
-    if (state.phase !== 2 || !boss.root.visible || boss.subPhase === 'SINKING') return false;
-    if (boss.subPhase === 'A' && hitBossShieldGens(p)) return true;
-    if (boss.subPhase === 'B') {
-      boss.bridgeCoreGroup.getWorldPosition(_vA);
-      if (p.currPos.distanceTo(_vA) < 4.0) {
-        boss.coreHp -= p.damage;
+    const b = getActiveBoss();
+    if (state.phase !== 2 || !b.root.visible || b.subPhase === 'SINKING') return false;
+    if (b.subPhase === 'A' && hitBossShieldGens(b, p)) return true;
+    if (b.subPhase === 'B') {
+      b.bridgeCoreGroup.getWorldPosition(_vA);
+      if (p.currPos.distanceTo(_vA) < 4.8) {
+        b.coreHp -= p.damage;
         sound.playHit(false, 0);
         spawnFireball(p.currPos, 0.7, false);
-        if (boss.coreHp <= 0) triggerBossVictory();
+        if (b.coreHp <= 0) triggerBossVictory();
         return true;
       }
     }
-    return hitBossBarbettes(p);
+    return hitBossBarbettes(b, p);
   }
 
   function steerHomingProjectile(p, dt) {
     if (!p.homing || !p.target || !p.target.alive || (p.target.genId || 0) !== p.targetGenId) return;
+    const b = getActiveBoss();
     if (p.target.isBossGen) {
       p.target.gen.group.getWorldPosition(_vA);
-      _vA.y += 2.0;
+      if (!b.isAerial) _vA.y += 2.0;
     } else if (p.target.isBossCore) {
-      boss.bridgeCoreGroup.getWorldPosition(_vA);
+      b.bridgeCoreGroup.getWorldPosition(_vA);
     } else {
       _vA.copy(p.target.currPos);
     }
@@ -1042,6 +1165,7 @@ export function createSimulation({
     savePrevState,
     stepPhysics,
     startMission,
+    enterLevel2,
     enterPhase2Boss,
     spawnHomingBolt,
     triggerNovaBomb,

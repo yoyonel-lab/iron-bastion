@@ -186,6 +186,51 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     color: new THREE.Color(3.2, 0.22, 0.18),
   });
 
+  const canyonCliffMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0xc26e42,
+      map: textures.rockMap,
+      normalMap: textures.rockNormalMap,
+      roughness: 0.9,
+      metalness: 0.04,
+    }),
+    textures.rockHeightMap,
+    reliefScaleUniform
+  );
+
+  const canyonMesaMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0x8c472b,
+      map: textures.rockMap,
+      normalMap: textures.rockNormalMap,
+      roughness: 0.92,
+      metalness: 0.03,
+    }),
+    textures.rockHeightMap,
+    reliefScaleUniform
+  );
+
+  const canyonBridgeMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0x6b5c50,
+      map: textures.armorMap,
+      normalMap: textures.armorNormalMap,
+      roughnessMap: textures.armorRoughMap,
+      roughness: 0.68,
+      metalness: 0.36,
+    }),
+    textures.armorHeightMap,
+    reliefScaleUniform
+  );
+
+  const riverFoamMat = new THREE.MeshBasicMaterial({
+    color: 0xdcc7a4,
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
   return {
     reliefRockMat,
     reliefArmorMat,
@@ -194,5 +239,9 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     foamCollarMat,
     hdrFlareMat,
     hdrStrobeMat,
+    canyonCliffMat,
+    canyonMesaMat,
+    canyonBridgeMat,
+    riverFoamMat,
   };
 }

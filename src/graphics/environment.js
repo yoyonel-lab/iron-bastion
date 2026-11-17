@@ -90,6 +90,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     uScrollZ: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
     uCloudTex: { value: cloudTex },
+    uBiomeMix: { value: 0 },
   };
 
   const skyMat = new THREE.ShaderMaterial({
@@ -110,6 +111,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
       uniform float uScrollZ;
       uniform vec3 uSunDir;
       uniform sampler2D uCloudTex;
+      uniform float uBiomeMix;
       varying vec3 vWorldDir;
 
       float sampleCloudDensity(vec2 uv, float morphShift) {
@@ -134,8 +136,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
 
         float dSun = sampleCloudDensity(uv + uSunDir.xz * 0.022, morph);
         float lit = clamp(0.54 + (d - dSun) * 4.5 + dir.y * 0.3, 0.0, 1.0);
-        vec3 baseCol = vec3(0.24, 0.31, 0.45);
-        vec3 topCol  = vec3(0.92, 0.87, 0.77);
+        vec3 baseCol = mix(vec3(0.24, 0.31, 0.45), vec3(0.46, 0.34, 0.30), uBiomeMix);
+        vec3 topCol  = mix(vec3(0.92, 0.87, 0.77), vec3(0.98, 0.83, 0.68), uBiomeMix);
         vec3 col = mix(baseCol, topCol, lit);
         return vec4(col, density * 0.94);
       }
@@ -144,9 +146,9 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec3 dir = normalize(vWorldDir);
         float y = clamp(dir.y, -0.2, 1.0);
 
-        vec3 zenith = vec3(0.09, 0.29, 0.58);
-        vec3 midSky = vec3(0.30, 0.54, 0.78);
-        vec3 horizon = vec3(0.58, 0.66, 0.77);
+        vec3 zenith = mix(vec3(0.09, 0.29, 0.58), vec3(0.06, 0.25, 0.57), uBiomeMix);
+        vec3 midSky = mix(vec3(0.30, 0.54, 0.78), vec3(0.32, 0.53, 0.79), uBiomeMix);
+        vec3 horizon = mix(vec3(0.58, 0.66, 0.77), vec3(0.84, 0.63, 0.46), uBiomeMix);
         vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(y, 0.0)));
         sky = mix(sky, zenith, smoothstep(0.20, 0.85, max(y, 0.0)));
 
@@ -161,7 +163,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
           sky = mix(sky, cHigh.rgb, cHigh.a);
           sky = mix(sky, cLow.rgb, cLow.a);
         } else {
-          sky = mix(horizon, vec3(0.11, 0.24, 0.36), smoothstep(0.0, -0.25, y));
+          vec3 abyss = mix(vec3(0.11, 0.24, 0.36), vec3(0.34, 0.23, 0.14), uBiomeMix);
+          sky = mix(horizon, abyss, smoothstep(0.0, -0.25, y));
         }
 
         gl_FragColor = vec4(sky, 1.0);
@@ -205,6 +208,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     uScrollZ: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
     uWaveNorm: { value: textures.oceanNormalMap },
+    uBiomeMix: { value: 0 },
   };
 
   const oceanMat = new THREE.MeshStandardMaterial({
@@ -218,6 +222,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     shader.uniforms.uScrollZ = oceanUniforms.uScrollZ;
     shader.uniforms.uSunDir = oceanUniforms.uSunDir;
     shader.uniforms.uWaveNorm = oceanUniforms.uWaveNorm;
+    shader.uniforms.uBiomeMix = oceanUniforms.uBiomeMix;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vOceanWorldPos;')
@@ -235,6 +240,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
         uniform float uScrollZ;
         uniform vec3 uSunDir;
         uniform sampler2D uWaveNorm;
+        uniform float uBiomeMix;
         varying vec3 vOceanWorldPos;
         vec3 wnCachedOcean;
         vec3 getOceanWorldNormal() {
@@ -262,16 +268,37 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
         float sparkle = clamp(ggx * 0.028, 0.0, 0.92);
         float fres = pow(1.0 - max(dot(wnGlint, Vg), 0.0), 4.0);
-        gl_FragColor.rgb += vec3(1.0, 0.72, 0.32) * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25);
+        vec3 riverTint = vec3(0.42, 0.29, 0.16);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, riverTint * 0.72 + gl_FragColor.rgb * 0.35, uBiomeMix);
+        vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
+        gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25);
         #include <dithering_fragment>`
       );
   };
-  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v2';
+  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v3';
 
   const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(820, 720, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
   oceanMesh.position.set(0, 0, -220);
   scene.add(oceanMesh);
 
-  return { skyUniforms, oceanUniforms };
+  const fogOcean = new THREE.Color(0x98a6be);
+  const fogCanyon = new THREE.Color(0xc49470);
+  const sunOcean = new THREE.Color(0xffcf94);
+  const sunCanyon = new THREE.Color(0xffbe76);
+  const hemiSkyOcean = new THREE.Color(0x8bb6e0);
+  const hemiSkyCanyon = new THREE.Color(0x9ac2eb);
+  const hemiGndOcean = new THREE.Color(0x223a4e);
+  const hemiGndCanyon = new THREE.Color(0x6b3e24);
+
+  function updateBiome(mix) {
+    skyUniforms.uBiomeMix.value = mix;
+    oceanUniforms.uBiomeMix.value = mix;
+    if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, mix);
+    sunLight.color.copy(sunOcean).lerp(sunCanyon, mix);
+    hemiLight.color.copy(hemiSkyOcean).lerp(hemiSkyCanyon, mix);
+    hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, mix);
+  }
+
+  return { skyUniforms, oceanUniforms, updateBiome };
 }
