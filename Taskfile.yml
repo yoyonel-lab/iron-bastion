@@ -114,3 +114,24 @@ tasks:
     desc: Vérifier l'état du déploiement sur o2switch
     cmds:
       - ./scripts/deploy_o2switch.sh status
+
+  doc:
+    aliases: [docs]
+    desc: Démarrer le serveur de documentation VitePress en local (avec vues Three.js live)
+    cmds:
+      - task: doc:serve
+
+  doc:serve:
+    desc: Démarrer VitePress dev server sur docs/
+    cmds:
+      - ./node_modules/.bin/vitepress dev docs --host "{{.HOST}}"
+
+  doc:build:
+    desc: Compiler le site statique VitePress dans docs/.vitepress/dist
+    cmds:
+      - ./node_modules/.bin/vitepress build docs
+
+  doc:check:
+    desc: Vérifier le build strict VitePress (liens morts, Mermaid, vues 3D)
+    cmds:
+      - task: doc:build
