@@ -43,10 +43,15 @@ export function createSobelTextures(heightField, size, strength = 2.4) {
 
   const normalMap = new THREE.DataTexture(normData, size, size, THREE.RGBAFormat);
   normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.generateMipmaps = true;
   normalMap.needsUpdate = true;
 
   const heightMap = new THREE.DataTexture(heightData, size, size, THREE.RGBAFormat);
   heightMap.wrapS = heightMap.wrapT = THREE.RepeatWrapping;
+  heightMap.magFilter = THREE.LinearFilter;
+  heightMap.minFilter = THREE.LinearFilter;
   heightMap.needsUpdate = true;
 
   return { normalMap, heightMap };

@@ -34,10 +34,9 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
           return mat3(T * invmax, B * invmax, N);
         }
 
-        vec2 traceReliefUv(vec2 baseUv, vec3 N, vec3 V, float distFade, out float reliefAO) {
+        vec2 traceReliefUv(vec2 baseUv, mat3 TBN, vec3 V, float distFade, out float reliefAO) {
           reliefAO = 1.0;
           if (distFade <= 0.001 || uParallaxScale <= 0.0001) return baseUv;
-          mat3 TBN = buildCotangentFrame(N, -V, baseUv);
           vec3 viewNorm = normalize(V);
           vec3 viewTS = vec3(dot(TBN[0], viewNorm), dot(TBN[1], viewNorm), dot(TBN[2], viewNorm));
           vec2 maxOff = -viewTS.xy / max(abs(viewTS.z), 0.25) * (uParallaxScale * distFade);
@@ -48,19 +47,21 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
           vec2 currUv = baseUv;
           float currLayer = 0.0;
           float currH = 1.0 - texture2D(uReliefHeightMap, currUv).r;
+          float prevH = currH;
 
           for (int i = 0; i < 6; i++) {
             if (currLayer >= currH) break;
+            prevH = currH;
             currUv += deltaUv;
             currH = 1.0 - texture2D(uReliefHeightMap, currUv).r;
             currLayer += layerDepth;
           }
           vec2 prevUv = currUv - deltaUv;
           float afterD = currH - currLayer;
-          float beforeD = (1.0 - texture2D(uReliefHeightMap, prevUv).r) - (currLayer - layerDepth);
+          float beforeD = prevH - (currLayer - layerDepth);
           float weight = clamp(afterD / (afterD - beforeD + 1e-5), 0.0, 1.0);
           vec2 finalUv = mix(currUv, prevUv, weight);
-          float finalH = texture2D(uReliefHeightMap, finalUv).r;
+          float finalH = 1.0 - mix(currH, prevH, weight);
           reliefAO = mix(1.0, 0.72 + 0.28 * finalH, distFade);
           return finalUv;
         }`
@@ -74,11 +75,12 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
           vec3 reliefGeoN = normalize(vNormal);
         #endif
         float reliefAO = 1.0;
-        vec2 reliefUv = vReliefUv;
+        vec2 reliefBaseUv = vReliefUv;
         #ifdef USE_MAP
-          reliefUv = vMapUv;
+          reliefBaseUv = vMapUv;
         #endif
-        reliefUv = traceReliefUv(reliefUv, reliefGeoN, vViewPosition, reliefDistFade, reliefAO);
+        mat3 reliefTBN = buildCotangentFrame(reliefGeoN, -vViewPosition, reliefBaseUv);
+        vec2 reliefUv = traceReliefUv(reliefBaseUv, reliefTBN, vViewPosition, reliefDistFade, reliefAO);
         #ifdef USE_MAP
           vec4 sampledDiffuseColor = texture2D(map, reliefUv);
           diffuseColor *= sampledDiffuseColor;
@@ -98,7 +100,6 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
         `#ifdef USE_NORMALMAP_TANGENTSPACE
           vec3 mapN = texture2D(normalMap, reliefUv).xyz * 2.0 - 1.0;
           mapN.xy *= normalScale;
-          mat3 reliefTBN = buildCotangentFrame(normal, -vViewPosition, reliefUv);
           normal = normalize(reliefTBN * mapN);
         #elif defined(USE_NORMALMAP_OBJECTSPACE)
           normal = texture2D(normalMap, reliefUv).xyz * 2.0 - 1.0;

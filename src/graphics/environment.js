@@ -172,27 +172,31 @@ export function createEnvironment(scene, renderer, textures, settings) {
     `,
   });
 
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(480, 32, 22), skyMat);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 24, 16), skyMat);
   skyDome.renderOrder = 50;
+  skyDome.matrixAutoUpdate = false;
+  skyDome.updateMatrix();
   scene.add(skyDome);
 
-  // Pre-bake IBL Environment once at startup via PMREMGenerator
+  // Pre-bake IBL Environment once at startup via PMREMGenerator and dispose temporary bake geometry
   const pmremGen = new THREE.PMREMGenerator(renderer);
-  pmremGen.compileEquirectangularShader();
   {
     const envScene = new THREE.Scene();
-    const envDome = new THREE.Mesh(new THREE.SphereGeometry(80, 16, 12), skyMat);
+    const envDomeGeo = new THREE.SphereGeometry(80, 16, 12);
+    const envDome = new THREE.Mesh(envDomeGeo, skyMat);
     envScene.add(envDome);
-    const envSea = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshBasicMaterial({ color: 0x1c425c })
-    );
+    const envSeaGeo = new THREE.PlaneGeometry(200, 200);
+    const envSeaMat = new THREE.MeshBasicMaterial({ color: 0x1c425c });
+    const envSea = new THREE.Mesh(envSeaGeo, envSeaMat);
     envSea.rotation.x = -Math.PI / 2;
     envSea.position.y = -2;
     envScene.add(envSea);
     const envRT = pmremGen.fromScene(envScene, 0.03);
     scene.environment = envRT.texture;
     scene.environmentIntensity = settings.ibl;
+    envDomeGeo.dispose();
+    envSeaGeo.dispose();
+    envSeaMat.dispose();
     pmremGen.dispose();
   }
 
@@ -280,6 +284,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
   const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(820, 720, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
   oceanMesh.position.set(0, 0, -220);
+  oceanMesh.matrixAutoUpdate = false;
+  oceanMesh.updateMatrix();
   scene.add(oceanMesh);
 
   const fogOcean = new THREE.Color(0x98a6be);

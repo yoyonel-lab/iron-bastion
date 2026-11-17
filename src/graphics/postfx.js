@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 /**
- * Creates HDR HalfFloat EffectComposer (RenderPass -> UnrealBloomPass -> OutputPass -> CinematicLensPass)
- * plus WebGL2 disjoint timer queries for F2 per-pass GPU profiling.
+ * Creates HDR HalfFloat EffectComposer (RenderPass -> UnrealBloomPass -> Fused AgX + CinematicLensPass)
+ * Eliminates the redundant intermediate OutputPass RGBA16F blit by fusing AgX tone-mapping + sRGB OETF
+ * directly into CinematicLensPass, plus WebGL2 disjoint timer queries for F2 per-pass GPU profiling.
  */
 export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen }) {
   const gl = renderer.getContext();
@@ -59,9 +59,12 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     uniforms: {
       tDiffuse: { value: null },
       uTime: { value: 0 },
+      uExposure: { value: settings.exposure },
       uGrainIntensity: { value: settings.grain },
       uChromaticAberration: { value: settings.ca },
       uVignette: { value: 0.18 },
+      uFastBloom: { value: 0 },
+      uTexelSize: { value: new THREE.Vector2(1 / 640, 1 / 360) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -73,9 +76,12 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     fragmentShader: `
       uniform sampler2D tDiffuse;
       uniform float uTime;
+      uniform float uExposure;
       uniform float uGrainIntensity;
       uniform float uChromaticAberration;
       uniform float uVignette;
+      uniform float uFastBloom;
+      uniform vec2 uTexelSize;
       varying vec2 vUv;
 
       float hash12(vec2 p) {
@@ -84,16 +90,67 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         return fract((p3.x + p3.y) * p3.z);
       }
 
+      vec3 agxContrastApprox(vec3 x) {
+        vec3 x2 = x * x;
+        vec3 x4 = x2 * x2;
+        return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+      }
+
+      vec3 applyAgXToneMap(vec3 color, float exposure) {
+        const mat3 srgbToRec2020 = mat3(
+          vec3(0.6274, 0.0691, 0.0164),
+          vec3(0.3293, 0.9195, 0.0880),
+          vec3(0.0433, 0.0113, 0.8956)
+        );
+        const mat3 agxInset = mat3(
+          vec3(0.856627153315983, 0.137318972929847, 0.11189821299995),
+          vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+          vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859)
+        );
+        const mat3 agxOutset = mat3(
+          vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+          vec3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294),
+          vec3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405)
+        );
+        const mat3 rec2020ToSrgb = mat3(
+          vec3(1.6605, -0.1246, -0.0182),
+          vec3(-0.5876, 1.1329, -0.1006),
+          vec3(-0.0728, -0.0083, 1.1187)
+        );
+        color *= exposure;
+        color = agxInset * (srgbToRec2020 * color);
+        color = clamp((log2(max(color, 1e-10)) - (-12.47393)) / (4.026069 - (-12.47393)), 0.0, 1.0);
+        color = agxOutset * agxContrastApprox(color);
+        color = rec2020ToSrgb * pow(max(vec3(0.0), color), vec3(2.2));
+        return clamp(color, 0.0, 1.0);
+      }
+
       void main() {
         vec2 center = vUv - 0.5;
-        float r2 = dot(center, center) * 2.0;
-        vec2 dir = length(center) > 0.0001 ? normalize(center) : vec2(0.0);
-        vec2 caOff = dir * (r2 * uChromaticAberration);
+        vec3 col;
+        if (uChromaticAberration > 0.00001) {
+          float r2 = dot(center, center) * 2.0;
+          vec2 dir = length(center) > 0.0001 ? normalize(center) : vec2(0.0);
+          vec2 caOff = dir * (r2 * uChromaticAberration);
+          float cr = texture2D(tDiffuse, clamp(vUv + caOff, 0.0, 1.0)).r;
+          float cg = texture2D(tDiffuse, vUv).g;
+          float cb = texture2D(tDiffuse, clamp(vUv - caOff, 0.0, 1.0)).b;
+          col = vec3(cr, cg, cb);
+        } else {
+          col = texture2D(tDiffuse, vUv).rgb;
+        }
 
-        float cr = texture2D(tDiffuse, clamp(vUv + caOff, 0.0, 1.0)).r;
-        float cg = texture2D(tDiffuse, vUv).g;
-        float cb = texture2D(tDiffuse, clamp(vUv - caOff, 0.0, 1.0)).b;
-        vec3 col = vec3(cr, cg, cb);
+        if (uFastBloom > 0.001) {
+          vec2 d1 = uTexelSize * 4.0;
+          vec3 glow = max(vec3(0.0), texture2D(tDiffuse, vUv + d1).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, vUv - d1).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, vUv + vec2(d1.x, -d1.y)).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, vUv + vec2(-d1.x, d1.y)).rgb - 1.05);
+          col += glow * (0.38 * uFastBloom);
+        }
+
+        col = applyAgXToneMap(col, uExposure);
+        col = sRGBTransferOETF(vec4(col, 1.0)).rgb;
 
         float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
         vec3 coolShadow = col * vec3(0.95, 0.98, 1.04);
@@ -107,12 +164,14 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         float vig = mix(1.0, cosA * cosA * cosA * cosA, uVignette * 2.2);
         col *= vig;
 
-        float tSeed = fract(uTime * 24.0) * 113.7;
-        float fine = hash12(gl_FragCoord.xy + tSeed) - 0.5;
-        float coarse = hash12(floor(gl_FragCoord.xy * 0.5) + tSeed * 0.7) - 0.5;
-        float grain = fine * 0.65 + coarse * 0.35;
-        float midShadowWeight = mix(1.0, 0.32, smoothstep(0.45, 0.98, lum));
-        col += grain * uGrainIntensity * midShadowWeight;
+        if (uGrainIntensity > 0.001) {
+          float tSeed = fract(uTime * 24.0) * 113.7;
+          float fine = hash12(gl_FragCoord.xy + tSeed) - 0.5;
+          float coarse = hash12(floor(gl_FragCoord.xy * 0.5) + tSeed * 0.7) - 0.5;
+          float grain = fine * 0.65 + coarse * 0.35;
+          float midShadowWeight = mix(1.0, 0.32, smoothstep(0.45, 0.98, lum));
+          col += grain * uGrainIntensity * midShadowWeight;
+        }
 
         gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
@@ -122,6 +181,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   let composer = null;
   let hdrRenderTarget = null;
   let bloomPass = null;
+  let bloomOrigSetSize = null;
   let cinematicPass = null;
   let activeInternalW = window.innerWidth;
   let activeInternalH = window.innerHeight;
@@ -145,10 +205,39 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
     composer.setSize(activeInternalW, activeInternalH);
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
-    bloomPass.setSize(
-      Math.max(2, Math.floor(activeInternalW / bDiv)),
-      Math.max(2, Math.floor(activeInternalH / bDiv))
-    );
+    if (bloomPass && bloomOrigSetSize) {
+      bloomOrigSetSize(
+        Math.max(2, Math.floor(activeInternalW / bDiv)),
+        Math.max(2, Math.floor(activeInternalH / bDiv))
+      );
+    }
+    if (cinematicPass) {
+      cinematicPass.uniforms.uExposure.value = settings.exposure;
+      cinematicPass.uniforms.uTexelSize.value.set(1 / activeInternalW, 1 / activeInternalH);
+    }
+  }
+
+  function disposeComposerPasses() {
+    if (bloomPass) {
+      bloomPass.dispose?.();
+      bloomPass.materialHighPassFilter?.dispose?.();
+      bloomPass = null;
+      bloomOrigSetSize = null;
+    }
+    if (cinematicPass) {
+      cinematicPass.dispose?.();
+      cinematicPass.material?.dispose?.();
+      cinematicPass.fsQuad?.dispose?.();
+      cinematicPass = null;
+    }
+    if (hdrRenderTarget) {
+      hdrRenderTarget.dispose();
+      hdrRenderTarget = null;
+    }
+    if (composer) {
+      composer.dispose();
+      composer = null;
+    }
   }
 
   function buildComposer() {
@@ -156,8 +245,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     activeInternalW = Math.max(320, Math.round(window.innerWidth * effDpr));
     activeInternalH = Math.max(180, Math.round(window.innerHeight * effDpr));
 
-    if (hdrRenderTarget) hdrRenderTarget.dispose();
-    if (composer) composer.dispose();
+    disposeComposerPasses();
 
     hdrRenderTarget = new THREE.WebGLRenderTarget(activeInternalW, activeInternalH, {
       type: THREE.HalfFloatType,
@@ -174,25 +262,29 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     composer.addPass(renderPass);
 
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
-    bloomPass = wrapTimedPass(
-      new UnrealBloomPass(
-        new THREE.Vector2(
-          Math.max(2, Math.floor(activeInternalW / bDiv)),
-          Math.max(2, Math.floor(activeInternalH / bDiv))
-        ),
-        settings.bloomStr,
-        0.32,
-        1.08
+    const rawBloom = new UnrealBloomPass(
+      new THREE.Vector2(
+        Math.max(2, Math.floor(activeInternalW / bDiv)),
+        Math.max(2, Math.floor(activeInternalH / bDiv))
       ),
-      'bloom'
+      settings.bloomStr,
+      0.32,
+      1.08
     );
+    bloomOrigSetSize = rawBloom.setSize.bind(rawBloom);
+    // Prevent composer.setSize(w, h) from reallocating 11 HalfFloat targets at full resolution before bDiv resize
+    rawBloom.setSize = () => {};
+    bloomPass = wrapTimedPass(rawBloom, 'bloom');
+    const useFastBloom = bDiv >= 8;
     composer.addPass(bloomPass);
-
-    composer.addPass(new OutputPass());
+    bloomPass.enabled = !useFastBloom && settings.bloomStr > 0.001;
+    if (!bloomPass.enabled) gpuTimesMs.bloom = null;
 
     cinematicPass = wrapTimedPass(new ShaderPass(CinematicLensShader), 'grade');
+    cinematicPass.uniforms.uExposure.value = settings.exposure;
     cinematicPass.uniforms.uGrainIntensity.value = settings.grain;
     cinematicPass.uniforms.uChromaticAberration.value = settings.ca;
+    cinematicPass.uniforms.uFastBloom.value = useFastBloom ? settings.bloomStr * 1.8 : 0;
     composer.addPass(cinematicPass);
 
     resizeRenderer();
@@ -201,7 +293,11 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   buildComposer();
 
   return {
-    render: () => composer.render(),
+    render: () => {
+      if (bloomPass && !bloomPass.enabled) gpuTimesMs.bloom = null;
+      if (cinematicPass && !cinematicPass.enabled) gpuTimesMs.grade = null;
+      composer.render();
+    },
     buildComposer,
     resizeRenderer,
     pollGpuQueries,
