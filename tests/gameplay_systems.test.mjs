@@ -86,6 +86,11 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
   photo.focusPhotoSubject(false);
   assert.ok(document.getElementById('photo-subject').textContent.includes('OIL RIG'));
 
+  const beforePos = ctx.camera.position.clone();
+  const keys = new Set(['ArrowRight', 'Equal']);
+  photo.stepKeyboardOrbit(keys, 0.25);
+  assert.notEqual(ctx.camera.position.distanceTo(beforePos), 0);
+
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, false);
   assert.equal(flushed, true);
@@ -132,21 +137,33 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'keydown', code: 'F2', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'F3', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyN' });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyV' });
+  assert.equal(document.getElementById('sfx-pill').textContent, 'SFX: OFF');
   window.dispatchEvent({ type: 'keydown', code: 'KeyM' });
   assert.equal(ctx.state.mouseAim, true);
   window.dispatchEvent({ type: 'keydown', code: 'KeyQ' });
   assert.ok(ctx.state.rollTimer > 0);
   window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: true });
   window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: false });
-  assert.equal(bombs, 1);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyL' });
+  assert.equal(bombs, 2);
   window.dispatchEvent({ type: 'keydown', code: 'KeyJ' });
   window.dispatchEvent({ type: 'keyup', code: 'KeyJ' });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyF' });
+  assert.equal(ctx.state.fireHeld, true);
+  window.dispatchEvent({ type: 'keyup', code: 'KeyF' });
+  assert.equal(ctx.state.fireHeld, false);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyG' });
+  assert.equal(ctx.state.rmbHeld, true);
+  window.dispatchEvent({ type: 'keyup', code: 'KeyG' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyP' });
   assert.equal(toggles, 1);
   ctx.state.simPaused = true;
   window.dispatchEvent({ type: 'keydown', code: 'Tab', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyR' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyH' });
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(toggles, 2);
   ctx.state.simPaused = false;
 
   ctx.state.lockedTarget = { alive: true, genId: 1 };
@@ -162,7 +179,7 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   renderer.domElement.dispatchEvent({ type: 'mousedown', button: 2 });
   ctx.state.rmbHoldTime = 0.05;
   window.dispatchEvent({ type: 'mouseup', button: 2 });
-  assert.equal(bombs, 3);
+  assert.equal(bombs, 4);
 
   document.getElementById('btn-play').dispatchEvent({ type: 'click' });
   document.getElementById('btn-start-boss').dispatchEvent({ type: 'click' });
@@ -171,6 +188,16 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   document.getElementById('bgm-pill').dispatchEvent({ type: 'click' });
   document.getElementById('sfx-pill').dispatchEvent({ type: 'click' });
   assert.equal(starts, 3);
+
+  ctx.state.started = false;
+  window.dispatchEvent({ type: 'keydown', code: 'Digit1' });
+  window.dispatchEvent({ type: 'keydown', code: 'Digit2' });
+  window.dispatchEvent({ type: 'keydown', code: 'Digit3' });
+  window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
+  ctx.state.started = true;
+  ctx.state.ended = true;
+  window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
+  assert.equal(starts, 8);
 });
 
 test('createGameLoop steps fixed physics accumulator and updates HUD', () => {

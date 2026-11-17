@@ -10,7 +10,7 @@ test('createGameState initializes expected baseline invariants', () => {
   assert.equal(state.boost, 100);
   assert.equal(state.bombs, 3);
   assert.equal(state.worldSpeed, 72);
-  assert.equal(kin.focal, 33);
+  assert.equal(kin.focal, 20);
   assert.equal(kin.shipPos.y, 6.5);
   assert.ok(keys instanceof Set);
 });

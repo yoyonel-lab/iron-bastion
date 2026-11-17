@@ -168,7 +168,7 @@ test('startMission and stepPhysics advance corridor, boost, brake, ring collect,
     sim.stepPhysics(FIXED_DT);
   }
   assert.ok(state.worldSpeed > 90);
-  assert.ok(kin.shipPos.x > 0 && kin.shipPos.x <= 18);
+  assert.ok(kin.shipPos.x > 0 && kin.shipPos.x <= 26);
   assert.ok(arenas.getStats().projActive > 0);
 
   keys.delete('Space');

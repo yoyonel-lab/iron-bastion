@@ -37,7 +37,7 @@ test('createWorldArenas pre-allocates bounded pools with zero visible objects in
 
   const stats = arenas.getStats();
   assert.equal(stats.projCap, 180);
-  assert.equal(stats.enemyCap, 24);
+  assert.equal(stats.enemyCap, 52);
   assert.equal(stats.ringCap, 10);
   assert.equal(stats.fbCap, 40);
   assert.equal(stats.projActive, 0);

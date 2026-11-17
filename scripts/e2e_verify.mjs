@@ -57,8 +57,14 @@ async function main() {
     const base = `http://127.0.0.1:${httpPort}/index.html`;
     const r1 = await runSession(base, 'PHASE1', phase1Actions, 'phase1.png');
     const r2 = await runSession(`${base}#boss`, 'PHASE2_BOSS', bossActions, 'phase2_boss.png');
-    console.log(JSON.stringify({ r1, r2 }, null, 2));
-    const ok = phaseOk(r1, 1, () => true) && phaseOk(r2, 2, (s) => s.bossVisible);
+    const r3 = await runSession(`${base}#level2`, 'LEVEL2_CANYON', phase1Actions, 'level2_canyon.png');
+    const r4 = await runSession(`${base}#boss2`, 'LEVEL2_BOSS', bossActions, 'level2_boss.png');
+    console.log(JSON.stringify({ r1, r2, r3, r4 }, null, 2));
+    const ok =
+      phaseOk(r1, 1, () => true) &&
+      phaseOk(r2, 2, (s) => s.bossVisible) &&
+      phaseOk(r3, 1, (s) => s.bossLabel.includes('GOLIATH')) &&
+      phaseOk(r4, 2, (s) => s.bossLabel.includes('GOLIATH'));
     if (!ok) process.exitCode = 1;
   } finally {
     srv.kill();
