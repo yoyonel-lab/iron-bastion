@@ -173,7 +173,10 @@ export function createAudioContextMock() {
       return makeNode({ type: 'lowpass', frequency: makeParam(1000), Q: makeParam(1), gain: makeParam(0) });
     }
     createOscillator() {
-      return makeNode({ type: 'sine', frequency: makeParam(440) });
+      return makeNode({ type: 'sine', frequency: makeParam(440), detune: makeParam(0), setPeriodicWave() {} });
+    }
+    createPeriodicWave() {
+      return {};
     }
     createBuffer(channels, len) {
       const chans = Array.from({ length: channels }, () => new Float32Array(len));
