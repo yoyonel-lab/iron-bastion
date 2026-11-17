@@ -169,7 +169,7 @@ export function createAudioContextMock() {
       return makeNode({ curve: null });
     }
     createBiquadFilter() {
-      return makeNode({ type: 'lowpass', frequency: makeParam(1000), Q: makeParam(1) });
+      return makeNode({ type: 'lowpass', frequency: makeParam(1000), Q: makeParam(1), gain: makeParam(0) });
     }
     createOscillator() {
       return makeNode({ type: 'sine', frequency: makeParam(440) });

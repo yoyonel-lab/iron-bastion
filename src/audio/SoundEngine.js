@@ -1,4 +1,20 @@
 import { clamp } from '../core/math.js';
+import { BOSS_BGM_BPM, BOSS_BGM_PPQ, BOSS_BGM_TOTAL_TICKS, BOSS_BGM_TRACKS } from './bossBgmData.js';
+import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
+
+const BOSS_KIND_BY_IDX = ['snare', 'snare_ghost', 'strings', 'strings', 'bass', 'lead_strings', 'lead_strings'];
+const BOSS_PAN_BY_IDX = [0, 0, 0.58, -0.58, 0, 0.36, -0.36];
+const BOSS_BGM_SCORE = {
+  ppq: BOSS_BGM_PPQ,
+  bpm: BOSS_BGM_BPM,
+  totalTicks: BOSS_BGM_TOTAL_TICKS,
+  totalNotes: BOSS_BGM_TRACKS.reduce((s, t) => s + t.events.length, 0),
+  tracks: BOSS_BGM_TRACKS.map((t, i) => ({
+    ...t,
+    kind: BOSS_KIND_BY_IDX[i] || 'strings',
+    pan: BOSS_PAN_BY_IDX[i] ?? 0,
+  })),
+};
 
 /**
  * Procedural Web Audio API synthesizer:
@@ -15,10 +31,14 @@ export class SoundEngine {
     this.master = null;
     this.sfxGain = null;
     this.bgmGain = null;
+    this.bgmEqLow = null;
+    this.bgmEqMid = null;
+    this.bgmEqHigh = null;
     this.commsGain = null;
     this.commsFilter = null;
     this.shaper = null;
     this.subGain = null;
+    this.bgmAmp = null;
     this.reverbSend = null;
     this.delaySend = null;
 
@@ -40,12 +60,16 @@ export class SoundEngine {
     this.burstHeat = 0;
     this.bgmStep = 0;
     this.nextNoteTime = 0;
+    this.phase1State = this._makeScoreState(PHASE1_BGM_SCORE);
+    this.bossState = this._makeScoreState(BOSS_BGM_SCORE);
+    this.bgmTracks = this.phase1State.trackMix;
     this.lastLowShieldAt = 0;
     this.lastEnemyShotAt = 0;
     this.lastHitAt = 0;
     this.voiceEndTimes = [];
     this.peakVoices = 0;
     this.droppedVoices = 0;
+    this.pluckCache = new Map();
   }
 
   init() {
@@ -161,9 +185,44 @@ export class SoundEngine {
       delayFb.connect(delayL);
 
       this.sfxGain.connect(this.shaper);
-      this.bgmGain.connect(comp);
+      this.bgmEqLow = this.ctx.createBiquadFilter();
+      this.bgmEqLow.type = 'lowshelf';
+      this.bgmEqLow.frequency.value = 120;
+      this.bgmEqMid = this.ctx.createBiquadFilter();
+      this.bgmEqMid.type = 'peaking';
+      this.bgmEqMid.frequency.value = 1200;
+      this.bgmEqMid.Q.value = 0.8;
+      this.bgmEqHigh = this.ctx.createBiquadFilter();
+      this.bgmEqHigh.type = 'highshelf';
+      this.bgmEqHigh.frequency.value = 4800;
+      this.bgmGain.connect(this.bgmEqLow);
+      this.bgmEqLow.connect(this.bgmEqMid);
+      this.bgmEqMid.connect(this.bgmEqHigh);
+      this.bgmEqHigh.connect(comp);
       this.commsGain.connect(this.commsFilter);
       this.commsFilter.connect(comp);
+
+      // Virtual guitar amp + cabinet filter for RSE-style BGM rhythm/lead
+      this.bgmAmp = this.ctx.createGain();
+      this.bgmAmp.gain.value = 0.55;
+      const ampDrive = this.ctx.createWaveShaper();
+      const ampCurve = new Float32Array(1024);
+      for (let i = 0; i < 1024; i++) {
+        const x = (i * 2) / 1024 - 1;
+        ampCurve[i] = Math.tanh(x * 2.5 + x * x * 0.32);
+      }
+      ampDrive.curve = ampCurve;
+      const cabHpf = this.ctx.createBiquadFilter();
+      cabHpf.type = 'highpass';
+      cabHpf.frequency.value = 140;
+      const cabLpf = this.ctx.createBiquadFilter();
+      cabLpf.type = 'lowpass';
+      cabLpf.frequency.value = 3100;
+      cabLpf.Q.value = 1.1;
+      this.bgmAmp.connect(ampDrive);
+      ampDrive.connect(cabHpf);
+      cabHpf.connect(cabLpf);
+      cabLpf.connect(this.bgmGain);
 
       this.sfxGain.connect(this.reverbSend);
       this.bgmGain.connect(this.reverbSend);
@@ -227,7 +286,37 @@ export class SoundEngine {
       this.jetNoiseSrc.start();
 
       this.nextNoteTime = this.ctx.currentTime + 0.06;
-    } catch (_) {}
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    } catch (err) {
+      console.warn('[SoundEngine] init failed:', err);
+    }
+  }
+
+  _makeScoreState(score) {
+    return {
+      score,
+      loopStart: 0,
+      cursors: new Array(score.tracks.length).fill(0),
+      trackMix: score.tracks.map((t) => ({ name: t.name, kind: t.kind, mute: false, gain: 1.0, pan: t.pan })),
+    };
+  }
+
+  getScoreState(isBoss) {
+    return isBoss ? this.bossState : this.phase1State;
+  }
+
+  setBgmEq(lowDb, midDb, highDb) {
+    if (this.bgmEqLow?.gain) this.bgmEqLow.gain.value = clamp(lowDb, -12, 12);
+    if (this.bgmEqMid?.gain) this.bgmEqMid.gain.value = clamp(midDb, -12, 12);
+    if (this.bgmEqHigh?.gain) this.bgmEqHigh.gain.value = clamp(highDb, -12, 12);
+  }
+
+  setTrackState(idx, patch, isBoss = false) {
+    const tr = this.getScoreState(isBoss).trackMix[idx];
+    if (!tr) return;
+    if (patch.mute !== undefined) tr.mute = Boolean(patch.mute);
+    if (patch.gain !== undefined) tr.gain = clamp(patch.gain, 0, 2);
+    if (patch.pan !== undefined) tr.pan = clamp(patch.pan, -1, 1);
   }
 
   applyVolumes() {
@@ -587,6 +676,57 @@ export class SoundEngine {
       osc.start(t + off);
       osc.stop(t + off + 0.07);
     });
+  }
+
+  playBossBeamCharge() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this._trackVoice(t + 1.45);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, t);
+    osc.frequency.exponentialRampToValueAtTime(920, t + 1.4);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 3.2;
+    bp.frequency.setValueAtTime(280, t);
+    bp.frequency.exponentialRampToValueAtTime(2400, t + 1.4);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.01, t);
+    g.gain.linearRampToValueAtTime(0.22, t + 1.25);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.42);
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(t);
+    osc.stop(t + 1.44);
+  }
+
+  playBossBeamFire() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this._trackVoice(t + 1.1);
+    this._duckMix(0.55, 0.15, 0.35);
+    this._playTransient(this.sfxGain, t, 2800, 1.2, 0.36, 0.025);
+    this._playSubPunch(t, 130, 44, 0.5, 1.05);
+
+    if (this.noiseBuffer) {
+      const ns = this.ctx.createBufferSource();
+      ns.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(1850, t);
+      bp.frequency.exponentialRampToValueAtTime(420, t + 1.05);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.32, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 1.08);
+      ns.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.sfxGain);
+      ns.start(t);
+      ns.stop(t + 1.1);
+    }
   }
 
   playHomingRelease() {
@@ -1028,43 +1168,111 @@ export class SoundEngine {
     return 440 * Math.pow(2, (m - 69) / 12);
   }
 
-  _scheduleBgmBass(t, s16, bassMidi, stepDur) {
-    const bassMask = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0];
-    if (!bassMask[s16]) return;
-    const oct = s16 === 6 || s16 === 14 ? 12 : 0;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(this._midiToHz(bassMidi + oct), t);
-    const f = this.ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.Q.value = 2.2;
-    f.frequency.setValueAtTime(980, t);
-    f.frequency.exponentialRampToValueAtTime(260, t + stepDur * 0.9);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.15, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 0.95);
-    osc.connect(f);
-    f.connect(g);
-    g.connect(this.bgmGain);
-    osc.start(t);
-    osc.stop(t + stepDur);
+  _getPluckBuffer(midi, palmMute = false) {
+    const key = `${midi}:${palmMute ? 'm' : 'o'}`;
+    const cached = this.pluckCache.get(key);
+    if (cached) return cached;
+
+    const sr = this.ctx.sampleRate || 48000;
+    const dur = palmMute ? 0.18 : 0.65;
+    const len = Math.floor(sr * dur);
+    const buf = this.ctx.createBuffer(1, len, sr);
+    const out = buf.getChannelData(0);
+    const hz = this._midiToHz(midi);
+    const period = Math.max(8, Math.round(sr / hz));
+    const decay = palmMute ? 0.945 : 0.9935;
+    const bright = palmMute ? 0.35 : 0.52;
+
+    // Seed delay line with pick burst (filtered noise + slight sawtooth harmonic)
+    for (let i = 0; i < period; i++) {
+      const pick = (Math.random() * 2 - 1) * 0.72 + ((i / period) * 2 - 1) * 0.28;
+      out[i] = pick;
+    }
+    let prev = out[period - 1];
+    for (let i = period; i < len; i++) {
+      const cur = out[i - period];
+      const filtered = (cur * bright + prev * (1 - bright)) * decay;
+      out[i] = filtered;
+      prev = cur;
+    }
+    this.pluckCache.set(key, buf);
+    return buf;
   }
 
-  _scheduleBgmPad(t, s16, bassMidi, stepDur, isBoss) {
+  _scheduleBgmGuitar(t, midi, dur, palmMute, panX, vel, driven = false) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._getPluckBuffer(midi, palmMute);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.14 * vel, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    const pan = this.ctx.createStereoPanner();
+    pan.pan.value = clamp(panX, -0.85, 0.85);
+    src.connect(g);
+    g.connect(pan);
+    pan.connect(driven && this.bgmAmp ? this.bgmAmp : this.bgmGain);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+  }
+
+  _scheduleBgmBass(t, s16, bassMidi, stepDur, section, isBoss) {
+    const maskVerse = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1];
+    const maskChorus = [1, 1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 1, 1, 0];
+    const maskBridge = [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    const mask = section === 2 && !isBoss ? maskBridge : section === 1 || section === 3 ? maskChorus : maskVerse;
+    if (!mask[s16]) return;
+
+    const noteShift = s16 === 6 || s16 === 14 ? 12 : s16 === 11 ? 7 : s16 === 15 ? 3 : 0;
+    const midi = bassMidi + noteShift;
+    const vel = s16 % 4 === 0 ? 1.05 : 0.78 + Math.random() * 0.14;
+    const dur = section === 2 && !isBoss ? stepDur * 3.6 : stepDur * 1.35;
+
+    // Plucked string attack filtered through warm bass-amp lowpass
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._getPluckBuffer(midi, false);
+    const ampLp = this.ctx.createBiquadFilter();
+    ampLp.type = 'lowpass';
+    ampLp.Q.value = 1.6;
+    ampLp.frequency.setValueAtTime(920, t);
+    ampLp.frequency.exponentialRampToValueAtTime(260, t + dur);
+    const pg = this.ctx.createGain();
+    pg.gain.setValueAtTime(0.22 * vel, t);
+    pg.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(ampLp);
+    ampLp.connect(pg);
+    pg.connect(this.bgmGain);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+
+    // Clean sub fundamental routed to subGain (34Hz HPF + harmonic warmth)
+    const sub = this.ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(this._midiToHz(bassMidi), t);
+    const sg = this.ctx.createGain();
+    const bgmScale = this.settings.volBgm * 0.85;
+    sg.gain.setValueAtTime(0.18 * vel * bgmScale, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + dur * 1.1);
+    sub.connect(sg);
+    sg.connect(this.subGain || this.bgmGain);
+    sub.start(t);
+    sub.stop(t + dur * 1.15);
+  }
+
+  _scheduleBgmPad(t, s16, bassMidi, stepDur, isBoss, section) {
     if (s16 !== 0) return;
-    const chordIntervals = isBoss ? [0, 3, 7] : [0, 7, 12];
-    chordIntervals.forEach((iv, ci) => {
+    const chord = isBoss ? [0, 3, 7] : section === 2 ? [0, 7, 10, 15] : [0, 7, 12];
+    chord.forEach((iv, ci) => {
       const po = this.ctx.createOscillator();
       po.type = 'sawtooth';
       po.frequency.setValueAtTime(this._midiToHz(bassMidi + 12 + iv), t);
       const pf = this.ctx.createBiquadFilter();
       pf.type = 'lowpass';
-      pf.frequency.value = 1100;
+      pf.frequency.setValueAtTime(section === 2 ? 1500 : 950, t);
+      pf.frequency.exponentialRampToValueAtTime(520, t + stepDur * 14);
       const pan = this.ctx.createStereoPanner();
-      pan.pan.value = (ci - 1) * 0.45;
+      pan.pan.value = (ci - 1) * 0.42;
       const pg = this.ctx.createGain();
       pg.gain.setValueAtTime(0.001, t);
-      pg.gain.linearRampToValueAtTime(0.036, t + 0.06);
+      pg.gain.linearRampToValueAtTime(section === 2 ? 0.036 : 0.024, t + 0.08);
       pg.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 14.5);
       po.connect(pf);
       pf.connect(pg);
@@ -1075,141 +1283,374 @@ export class SoundEngine {
     });
   }
 
-  _scheduleBgmDrums(t, bar, s16, isBoss) {
-    if (s16 === 0 || s16 === 8 || (isBoss && (s16 === 10 || s16 === 6))) {
-      const k = this.ctx.createOscillator();
-      k.type = 'sine';
-      k.frequency.setValueAtTime(145, t);
-      k.frequency.exponentialRampToValueAtTime(38, t + 0.095);
-      const kg = this.ctx.createGain();
-      kg.gain.setValueAtTime(0.26, t);
-      kg.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-      k.connect(kg);
-      kg.connect(this.bgmGain);
-      k.start(t);
-      k.stop(t + 0.12);
-    }
-    if (!this.noiseBuffer) return;
-    const isFill = bar % 4 === 3 && s16 >= 12;
-    if (s16 === 4 || s16 === 12 || isFill) {
-      const ns = this.ctx.createBufferSource();
-      ns.buffer = this.noiseBuffer;
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = 'bandpass';
-      hp.frequency.value = isFill ? 1600 : 2100;
-      hp.Q.value = 0.8;
-      const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(isFill ? 0.09 : 0.13, t);
-      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-      ns.connect(hp);
-      hp.connect(ng);
-      ng.connect(this.bgmGain);
-      ns.start(t);
-      ns.stop(t + 0.1);
+  _scheduleBgmKick(t, vel) {
+    const k = this.ctx.createOscillator();
+    k.type = 'sine';
+    k.frequency.setValueAtTime(140, t);
+    k.frequency.exponentialRampToValueAtTime(44, t + 0.095);
+    const kg = this.ctx.createGain();
+    kg.gain.setValueAtTime(0.24 * vel, t);
+    kg.gain.exponentialRampToValueAtTime(0.001, t + 0.115);
+    k.connect(kg);
+    kg.connect(this.bgmGain);
+    k.start(t);
+    k.stop(t + 0.12);
+    this._playTransient(this.bgmGain, t, 2200, 1.4, 0.07 * vel, 0.01);
+  }
 
-      const body = this.ctx.createOscillator();
-      body.type = 'triangle';
-      body.frequency.setValueAtTime(isFill ? 240 - (s16 - 12) * 28 : 185, t);
-      body.frequency.exponentialRampToValueAtTime(85, t + 0.06);
-      const bg = this.ctx.createGain();
-      bg.gain.setValueAtTime(0.11, t);
-      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-      body.connect(bg);
-      bg.connect(this.bgmGain);
-      body.start(t);
-      body.stop(t + 0.07);
+  _scheduleBgmSnare(t, vel, isFill, s16, panX = 0) {
+    if (!this.noiseBuffer) return;
+    const sink = this.ctx.createStereoPanner();
+    sink.pan.value = clamp(panX, -0.95, 0.95);
+    sink.connect(this.bgmGain);
+
+    const ns = this.ctx.createBufferSource();
+    ns.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.value = isFill ? 1550 : 2150;
+    hp.Q.value = 0.85;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime((isFill ? 0.085 : 0.125) * vel, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+    ns.connect(hp);
+    hp.connect(ng);
+    ng.connect(sink);
+    ns.start(t);
+    ns.stop(t + 0.1);
+
+    const body = this.ctx.createOscillator();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(isFill ? 245 - (s16 - 12) * 28 : 185, t);
+    body.frequency.exponentialRampToValueAtTime(88, t + 0.06);
+    const bg = this.ctx.createGain();
+    bg.gain.setValueAtTime(0.1 * vel, t);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+    body.connect(bg);
+    bg.connect(sink);
+    body.start(t);
+    body.stop(t + 0.07);
+  }
+
+  _scheduleBgmHat(t, isOpen, isCrash, vel) {
+    if (!this.noiseBuffer) return;
+    const hh = this.ctx.createBufferSource();
+    hh.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = isCrash ? 4200 : isOpen ? 5600 : 7200;
+    const dur = isCrash ? 0.55 : isOpen ? 0.13 : 0.032;
+    const hg = this.ctx.createGain();
+    hg.gain.setValueAtTime((isCrash ? 0.09 : isOpen ? 0.048 : 0.03) * vel, t);
+    hg.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    hh.connect(hp);
+    hp.connect(hg);
+    hg.connect(this.bgmGain);
+    hh.start(t);
+    hh.stop(t + dur + 0.015);
+  }
+
+  _scheduleBgmDrums(t, bar, s16, isBoss, section) {
+    const tj = t + (Math.random() - 0.5) * 0.006;
+    const halfTime = section === 2 && !isBoss;
+    const kickHit = s16 === 0 || (!halfTime && s16 === 8) || (isBoss && (s16 === 6 || s16 === 10));
+    if (kickHit) this._scheduleBgmKick(t, s16 === 0 ? 1.05 : 0.88);
+
+    const isFill = bar % 4 === 3 && s16 >= 12;
+    const isSnare = halfTime ? s16 === 8 : s16 === 4 || s16 === 12;
+    if (isSnare || isFill) {
+      this._scheduleBgmSnare(tj, 0.92 + Math.random() * 0.16, isFill, s16);
+    } else if (!halfTime && (s16 === 7 || s16 === 15) && Math.random() < 0.65) {
+      this._scheduleBgmSnare(tj, 0.28, false, s16);
+    }
+
+    this._scheduleBgmCymbals(t, tj, bar, s16);
+  }
+
+  _scheduleBgmCymbals(t, tj, bar, s16) {
+    if (s16 === 0 && bar % 8 === 0) {
+      this._scheduleBgmHat(t, false, true, 1.0);
+      return;
     }
     if (s16 % 2 === 1) {
-      const hh = this.ctx.createBufferSource();
-      hh.buffer = this.noiseBuffer;
-      const hp = this.ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.value = 6500;
-      const hg = this.ctx.createGain();
-      hg.gain.setValueAtTime(0.032, t);
-      hg.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
-      hh.connect(hp);
-      hp.connect(hg);
-      hg.connect(this.bgmGain);
-      hh.start(t);
-      hh.stop(t + 0.035);
+      this._scheduleBgmHat(tj, s16 === 15 && bar % 2 === 1, false, 0.8 + Math.random() * 0.35);
     }
   }
 
-  _scheduleBgmLeadAndArp(t, stepIn16Bar, bar, s16, bassMidi, stepDur, isBoss) {
-    const leadPhase1 = [
+  _scheduleBgmLead(t, note, stepDur, vel, isBoss, harmony) {
+    const noteDur = stepDur * 2.9;
+    const hz = this._midiToHz(note);
+    const bf = this.ctx.createBiquadFilter();
+    bf.type = 'lowpass';
+    bf.Q.value = 1.9;
+    bf.frequency.setValueAtTime(820, t);
+    bf.frequency.linearRampToValueAtTime(3400, t + 0.045);
+    bf.frequency.exponentialRampToValueAtTime(1150, t + noteDur);
+
+    const bg = this.ctx.createGain();
+    bg.gain.setValueAtTime(0.001, t);
+    bg.gain.linearRampToValueAtTime(0.088 * vel, t + 0.022);
+    bg.gain.exponentialRampToValueAtTime(0.001, t + noteDur);
+    bf.connect(bg);
+    bg.connect(isBoss && this.bgmAmp ? this.bgmAmp : this.bgmGain);
+
+    // Delayed vibrato LFO for expressive guitar/brass sustain
+    const vib = this.ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.value = 5.6;
+    const vibDepth = this.ctx.createGain();
+    vibDepth.gain.setValueAtTime(0.0, t);
+    vibDepth.gain.linearRampToValueAtTime(hz * 0.011, t + 0.14);
+    vib.connect(vibDepth);
+    vib.start(t);
+    vib.stop(t + noteDur + 0.02);
+
+    const detunes = harmony ? [-0.005, 0.005, 0.498] : [-0.005, 0.005];
+    detunes.forEach((det) => {
+      const b = this.ctx.createOscillator();
+      b.type = 'sawtooth';
+      b.frequency.setValueAtTime(hz * (1 + det) * 0.96, t);
+      b.frequency.exponentialRampToValueAtTime(hz * (1 + det), t + 0.024);
+      vibDepth.connect(b.frequency);
+      b.connect(bf);
+      b.start(t);
+      b.stop(t + noteDur + 0.02);
+    });
+  }
+
+  _scheduleBgmRiff(t, bar, s16, bassMidi, stepDur, isBoss, section) {
+    const riffMask = [1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0];
+    if (section !== 2 && riffMask[s16]) {
+      const palm = s16 % 4 !== 0;
+      const pan = s16 % 4 === 0 ? -0.35 : 0.35;
+      this._scheduleBgmGuitar(t, bassMidi + 12, stepDur * (palm ? 1.1 : 2.1), palm, pan, 0.72, true);
+      return;
+    }
+    if (s16 % 2 === 0 && (isBoss || section === 2 || bar >= 2)) {
+      const arp = [0, 7, 12, 15, 12, 7, 10, 12][(s16 >> 1) % 8];
+      const pan = s16 % 4 === 0 ? -0.48 : 0.48;
+      this._scheduleBgmGuitar(t, bassMidi + 12 + arp, stepDur * 1.9, false, pan, 0.65, false);
+    }
+  }
+
+  _scheduleBgmRiffAndLead(t, bar, s16, bassMidi, stepDur, isBoss, section) {
+    this._scheduleBgmRiff(t, bar, s16, bassMidi, stepDur, isBoss, section);
+
+    const leadA = [
       65, 0, 0, 72, 0, 0, 70, 0, 68, 0, 67, 0, 68, 0, 70, 0, 72, 0, 0, 77, 0, 0, 75, 0, 73, 0, 72, 0, 70, 0, 67, 0,
+    ];
+    const leadB = [
+      77, 0, 75, 0, 72, 0, 70, 0, 73, 0, 72, 0, 68, 0, 67, 0, 65, 0, 68, 0, 72, 0, 75, 0, 77, 0, 0, 75, 72, 0, 70,
+      0,
     ];
     const leadBoss = [
       65, 0, 68, 0, 70, 0, 72, 0, 73, 0, 72, 0, 70, 0, 67, 0, 65, 0, 64, 0, 65, 0, 68, 0, 72, 0, 70, 0, 67, 0, 64,
       0,
     ];
-    const pat = isBoss ? leadBoss : leadPhase1;
-    const note = isBoss || bar >= 2 ? pat[stepIn16Bar % pat.length] : 0;
+    const pat = isBoss ? leadBoss : section === 1 || section === 3 ? leadB : leadA;
+    const note = isBoss || bar >= 2 ? pat[(bar % 2) * 16 + s16] : 0;
     if (note > 0) {
-      const noteDur = stepDur * 2.8;
-      const hz = this._midiToHz(note);
-      const bf = this.ctx.createBiquadFilter();
-      bf.type = 'lowpass';
-      bf.Q.value = 1.8;
-      bf.frequency.setValueAtTime(750, t);
-      bf.frequency.linearRampToValueAtTime(3200, t + 0.05);
-      bf.frequency.exponentialRampToValueAtTime(1100, t + noteDur);
-      const bg = this.ctx.createGain();
-      bg.gain.setValueAtTime(0.001, t);
-      bg.gain.linearRampToValueAtTime(0.095, t + 0.025);
-      bg.gain.exponentialRampToValueAtTime(0.001, t + noteDur);
-      bf.connect(bg);
-      bg.connect(this.bgmGain);
-      [-0.006, 0, 0.006].forEach((det) => {
-        const b = this.ctx.createOscillator();
-        b.type = 'sawtooth';
-        b.frequency.setValueAtTime(hz * (1 + det), t);
-        b.connect(bf);
-        b.start(t);
-        b.stop(t + noteDur + 0.02);
-      });
+      this._scheduleBgmLead(t, note, stepDur, s16 % 4 === 0 ? 1.05 : 0.82, isBoss, section === 3);
     }
-    if (s16 % 2 === 0 && (isBoss || bar >= 1)) {
-      const arpOffset = [0, 7, 12, 15, 12, 7, 10, 12][(s16 >> 1) % 8];
-      const ao = this.ctx.createOscillator();
-      ao.type = 'triangle';
-      ao.frequency.setValueAtTime(this._midiToHz(bassMidi + 12 + arpOffset), t);
-      const apan = this.ctx.createStereoPanner();
-      apan.pan.value = s16 % 4 === 0 ? -0.45 : 0.45;
-      const ag = this.ctx.createGain();
-      ag.gain.setValueAtTime(0.048, t);
-      ag.gain.exponentialRampToValueAtTime(0.001, t + stepDur * 1.4);
-      ao.connect(ag);
-      ag.connect(apan);
-      apan.connect(this.bgmGain);
-      ao.start(t);
-      ao.stop(t + stepDur * 1.5);
+  }
+
+  _scheduleBossStrings(t, midi, durSec, vel, panX, leadLayer) {
+    const hz = this._midiToHz(midi);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = leadLayer ? 1.8 : 1.2;
+    lp.frequency.setValueAtTime(leadLayer ? 5400 : 3200, t);
+    lp.frequency.exponentialRampToValueAtTime(leadLayer ? 2200 : 1400, t + durSec);
+
+    const g = this.ctx.createGain();
+    const peak = (leadLayer ? 0.14 : 0.095) * vel;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.008);
+    g.gain.setValueAtTime(peak * 0.85, t + Math.max(0.01, durSec * 0.72));
+    g.gain.exponentialRampToValueAtTime(0.001, t + durSec);
+
+    const pan = this.ctx.createStereoPanner();
+    pan.pan.value = panX;
+    lp.connect(g);
+    g.connect(pan);
+    pan.connect(this.bgmGain);
+    if (this.delaySend && leadLayer) pan.connect(this.delaySend);
+
+    // Thick 3-detuned-saw + warm triangle ensemble for lush orchestral synth strings
+    [-0.011, 0, 0.011].forEach((det) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(hz * (1 + det), t);
+      osc.connect(lp);
+      osc.start(t);
+      osc.stop(t + durSec + 0.02);
+    });
+    const body = this.ctx.createOscillator();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(hz, t);
+    body.connect(lp);
+    body.start(t);
+    body.stop(t + durSec + 0.02);
+  }
+
+  _scheduleMidiTrumpet(t, midi, durSec, vel, panX) {
+    const hz = this._midiToHz(midi);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 2.4;
+    // Characteristic brass lip-buzz filter swell on attack
+    lp.frequency.setValueAtTime(650, t);
+    lp.frequency.linearRampToValueAtTime(4200, t + Math.min(0.05, durSec * 0.3));
+    lp.frequency.exponentialRampToValueAtTime(1750, t + durSec);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.14 * vel, t + 0.016);
+    g.gain.setValueAtTime(0.12 * vel, t + Math.max(0.02, durSec * 0.8));
+    g.gain.exponentialRampToValueAtTime(0.001, t + durSec);
+
+    const pan = this.ctx.createStereoPanner();
+    pan.pan.value = clamp(panX, -0.95, 0.95);
+    lp.connect(g);
+    g.connect(pan);
+    pan.connect(this.bgmGain);
+    if (this.delaySend) pan.connect(this.delaySend);
+
+    const vib = this.ctx.createOscillator();
+    vib.type = 'sine';
+    vib.frequency.value = 5.5;
+    const vibG = this.ctx.createGain();
+    vibG.gain.setValueAtTime(0, t);
+    vibG.gain.linearRampToValueAtTime(hz * 0.008, t + 0.12);
+    vib.connect(vibG);
+    vib.start(t);
+    vib.stop(t + durSec + 0.02);
+
+    [-0.004, 0.004].forEach((det) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(hz * (1 + det), t);
+      vibG.connect(osc.frequency);
+      osc.connect(lp);
+      osc.start(t);
+      osc.stop(t + durSec + 0.02);
+    });
+  }
+
+  _scheduleMidiTimpani(t, midi, durSec, vel, panX) {
+    const hz = this._midiToHz(midi);
+    const d = Math.max(0.28, Math.min(0.85, durSec));
+    const pan = this.ctx.createStereoPanner();
+    pan.pan.value = clamp(panX, -0.95, 0.95);
+    pan.connect(this.bgmGain);
+
+    this._playTransient(pan, t, 520, 1.2, 0.22 * vel, 0.022);
+
+    const head = this.ctx.createOscillator();
+    head.type = 'triangle';
+    head.frequency.setValueAtTime(hz * 1.18, t);
+    head.frequency.exponentialRampToValueAtTime(hz, t + 0.038);
+    const hg = this.ctx.createGain();
+    hg.gain.setValueAtTime(0.32 * vel, t);
+    hg.gain.exponentialRampToValueAtTime(0.001, t + d);
+    head.connect(hg);
+    hg.connect(pan);
+    head.start(t);
+    head.stop(t + d + 0.02);
+
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(hz, t);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.28 * vel * this.settings.volBgm * 0.85, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + d);
+    sub.connect(sg);
+    sg.connect(this.subGain || pan);
+    sub.start(t);
+    sub.stop(t + d + 0.02);
+  }
+
+  _scheduleBossBass(t, midi, durSec, vel, panX = 0) {
+    const hz = this._midiToHz(midi);
+    const pan = this.ctx.createStereoPanner();
+    pan.pan.value = clamp(panX, -0.95, 0.95);
+    pan.connect(this.bgmGain);
+
+    // Classic resonant GM "Rubber / Nostril Synth Bass" layer (+octave harmonic for low MIDI 26..38)
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 3.2;
+    lp.frequency.setValueAtTime(1900, t);
+    lp.frequency.exponentialRampToValueAtTime(340, t + durSec);
+    const pg = this.ctx.createGain();
+    pg.gain.setValueAtTime(0.24 * vel, t);
+    pg.gain.exponentialRampToValueAtTime(0.001, t + durSec);
+    lp.connect(pg);
+    pg.connect(pan);
+
+    [1, 0.997, 2].forEach((mul, idx) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = idx === 1 ? 'square' : 'sawtooth';
+      osc.frequency.setValueAtTime(hz * mul, t);
+      osc.connect(lp);
+      osc.start(t);
+      osc.stop(t + durSec + 0.02);
+    });
+
+    // Clean sub fundamental routed to subGain
+    const sub = this.ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(hz, t);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.32 * vel * this.settings.volBgm * 0.85, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + durSec);
+    sub.connect(sg);
+    sg.connect(this.subGain || this.bgmGain);
+    sub.start(t);
+    sub.stop(t + durSec + 0.02);
+  }
+
+  _scheduleMidiEvent(tr, t, midi, durSec, vel) {
+    if (tr.mute || tr.gain <= 0) return;
+    const v = vel * tr.gain;
+    const p = tr.pan;
+    if (tr.kind === 'snare') return this._scheduleBgmSnare(t, v * 1.85, false, 0, p);
+    if (tr.kind === 'snare_ghost') return this._scheduleBgmSnare(t, v * 1.4, true, 12, p);
+    if (tr.kind === 'timpani') return this._scheduleMidiTimpani(t, midi, durSec, v, p);
+    if (tr.kind === 'trumpet') return this._scheduleMidiTrumpet(t, midi, durSec, v, p);
+    if (tr.kind === 'bass') return this._scheduleBossBass(t, midi, durSec, v, p);
+    return this._scheduleBossStrings(t, midi, durSec, v, p, tr.kind === 'lead_strings');
+  }
+
+  _updateMidiScore(st) {
+    const now = this.ctx.currentTime;
+    const { score, cursors, trackMix } = st;
+    const secPerTick = 60 / (score.bpm * score.ppq);
+    const loopDur = score.totalTicks * secPerTick;
+    if (st.loopStart === 0 || now - st.loopStart > loopDur + 0.5) {
+      st.loopStart = now + 0.04;
+      cursors.fill(0);
+    }
+    const lookAhead = now + 0.14;
+    if (lookAhead >= st.loopStart + loopDur) {
+      st.loopStart += loopDur;
+      cursors.fill(0);
+    }
+    const winEndTick = (lookAhead - st.loopStart) / secPerTick;
+    for (let ti = 0; ti < score.tracks.length; ti++) {
+      const evs = score.tracks[ti].events;
+      let cur = cursors[ti];
+      while (cur < evs.length && evs[cur][0] <= winEndTick) {
+        const [tk, midi, durTk, velRaw] = evs[cur++];
+        const t = Math.max(now, st.loopStart + tk * secPerTick);
+        this._scheduleMidiEvent(trackMix[ti], t, midi, Math.max(0.06, durTk * secPerTick), velRaw / 127);
+      }
+      cursors[ti] = cur;
     }
   }
 
   updateBGM(isPlaying, isBoss) {
     if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
-    const stepDur = 60 / (isBoss ? 148 : 134) / 4;
-    if (this.nextNoteTime < this.ctx.currentTime - 0.5) {
-      this.nextNoteTime = this.ctx.currentTime + 0.05;
-    }
-    const progPhase1 = [41, 41, 39, 39, 37, 37, 36, 36, 41, 41, 44, 44, 43, 42, 43, 36];
-    const progBoss = [41, 41, 42, 42, 39, 39, 36, 36, 41, 44, 42, 43, 39, 37, 36, 36];
-    while (this.nextNoteTime < this.ctx.currentTime + 0.14) {
-      const t = this.nextNoteTime;
-      const stepIn16Bar = this.bgmStep % 256;
-      const bar = Math.floor(stepIn16Bar / 16);
-      const s16 = stepIn16Bar % 16;
-      const bassMidi = isBoss ? progBoss[bar] : progPhase1[bar];
-
-      this._scheduleBgmBass(t, s16, bassMidi, stepDur);
-      this._scheduleBgmPad(t, s16, bassMidi, stepDur, isBoss);
-      this._scheduleBgmDrums(t, bar, s16, isBoss);
-      this._scheduleBgmLeadAndArp(t, stepIn16Bar, bar, s16, bassMidi, stepDur, isBoss);
-
-      this.nextNoteTime += stepDur;
-      this.bgmStep++;
-    }
+    this._updateMidiScore(isBoss ? this.bossState : this.phase1State);
   }
 }
