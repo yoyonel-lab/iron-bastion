@@ -69,9 +69,20 @@ function buildArwingWhiteMap() {
   const c = document.createElement('canvas');
   c.width = c.height = 512;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#dde3ec';
+  ctx.fillStyle = '#f3f6fb';
   ctx.fillRect(0, 0, 512, 512);
-  ctx.strokeStyle = 'rgba(42, 56, 78, 0.42)';
+
+  // Subtle two-tone ceramic armor plates
+  ctx.fillStyle = '#e5ebf4';
+  for (let y = 0; y < 512; y += 128) {
+    for (let x = 0; x < 512; x += 128) {
+      ctx.fillRect(x + 6, y + 6, 52, 116);
+      ctx.fillRect(x + 66, y + 18, 54, 44);
+    }
+  }
+
+  // Crisp aerospace panel seams
+  ctx.strokeStyle = 'rgba(42, 56, 82, 0.36)';
   ctx.lineWidth = 2;
   for (let i = 0; i <= 512; i += 64) {
     ctx.beginPath();
@@ -83,18 +94,27 @@ function buildArwingWhiteMap() {
     ctx.lineTo(512, i);
     ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(180, 195, 215, 0.32)';
-  for (let y = 0; y < 512; y += 128) {
-    for (let x = 0; x < 512; x += 128) ctx.fillRect(x + 4, y + 4, 56, 56);
+
+  // Angled technical access hatches
+  ctx.strokeStyle = 'rgba(52, 68, 96, 0.28)';
+  ctx.lineWidth = 1.5;
+  for (let y = 16; y < 512; y += 128) {
+    for (let x = 16; x < 512; x += 128) {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 36, y);
+      ctx.lineTo(x + 48, y + 14);
+      ctx.lineTo(x + 48, y + 42);
+      ctx.lineTo(x, y + 42);
+      ctx.closePath();
+      ctx.stroke();
+    }
   }
-  ctx.fillStyle = '#c8343c';
-  ctx.fillRect(0, 224, 512, 18);
-  ctx.fillStyle = '#1d2b44';
-  ctx.font = 'bold 28px monospace';
-  ctx.fillText('STAR FOX', 165, 208);
-  ctx.fillStyle = 'rgba(30, 42, 62, 0.38)';
-  for (let y = 10; y < 512; y += 32) {
-    for (let x = 10; x < 512; x += 32) ctx.fillRect(x, y, 2, 2);
+
+  // Micro fastener rivets
+  ctx.fillStyle = 'rgba(34, 48, 72, 0.34)';
+  for (let y = 8; y < 512; y += 32) {
+    for (let x = 8; x < 512; x += 32) ctx.fillRect(x, y, 2, 2);
   }
   return makeCanvasTexture(c, true);
 }
@@ -103,14 +123,32 @@ function buildArwingBlueMap() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#3154e0';
+  const grad = ctx.createLinearGradient(0, 0, 256, 256);
+  grad.addColorStop(0, '#1044e8');
+  grad.addColorStop(0.5, '#0b34c4');
+  grad.addColorStop(1, '#072499');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
-  ctx.strokeStyle = 'rgba(12, 24, 70, 0.45)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 256; i += 64) ctx.strokeRect(i + 2, 2, 60, 252);
-  ctx.fillStyle = '#dceaff';
-  ctx.font = 'bold 42px monospace';
-  ctx.fillText('04', 94, 140);
+
+  // Anodized cobalt G-Diffuser panel ribs
+  ctx.fillStyle = 'rgba(42, 108, 255, 0.28)';
+  for (let i = 8; i < 256; i += 64) {
+    ctx.fillRect(i, 6, 24, 244);
+  }
+  ctx.strokeStyle = 'rgba(4, 12, 46, 0.65)';
+  ctx.lineWidth = 2.5;
+  for (let i = 0; i <= 256; i += 32) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 256);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= 256; y += 64) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
   return makeCanvasTexture(c, true);
 }
 

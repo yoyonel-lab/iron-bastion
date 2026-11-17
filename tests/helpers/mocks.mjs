@@ -60,6 +60,7 @@ export function createDomMock({ coarse = false, search = '' } = {}) {
         fill() {},
         stroke() {},
         fillText() {},
+        createLinearGradient: () => ({ addColorStop() {} }),
         createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
         putImageData() {},
       }),
