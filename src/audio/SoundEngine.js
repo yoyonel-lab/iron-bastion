@@ -1,6 +1,7 @@
 import { clamp } from '../core/math.js';
 import { BOSS_BGM_BPM, BOSS_BGM_PPQ, BOSS_BGM_TOTAL_TICKS, BOSS_BGM_TRACKS } from './bossBgmData.js';
 import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
+import { LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE } from './level2BgmData.js';
 
 const BOSS_KIND_BY_IDX = ['snare', 'snare_ghost', 'strings', 'strings', 'bass', 'lead_strings', 'lead_strings'];
 const BOSS_PAN_BY_IDX = [0, 0, 0.58, -0.58, 0, 0.36, -0.36];
@@ -99,8 +100,11 @@ export class SoundEngine {
     this.laserRR = 0;
     this.burstHeat = 0;
     this.activeBgmBoss = null;
+    this.activeScoreState = null;
     this.phase1State = this._makeScoreState(PHASE1_BGM_SCORE);
     this.bossState = this._makeScoreState(BOSS_BGM_SCORE);
+    this.level2State = this._makeScoreState(LEVEL2_BGM_SCORE);
+    this.boss2State = this._makeScoreState(BOSS2_BGM_SCORE);
     this.bgmTracks = this.phase1State.trackMix;
     this.lastLowShieldAt = -10;
     this.lastEnemyShotAt = -10;
@@ -305,14 +309,19 @@ export class SoundEngine {
     }
   }
 
+  _initAllTrackBuses() {
+    for (const st of [this.phase1State, this.bossState, this.level2State, this.boss2State]) {
+      this._initTrackBusesForState(st);
+    }
+  }
+
   _initMobileGraph() {
     this._buildCoreBuses(4.0, 0.003, 0.15);
     this._buildPeriodicWaves();
     this._buildNoiseAndPercussionBuffers(1.0);
     this.sfxGain.connect(this.comp);
     this.subGain.connect(this.comp);
-    this._initTrackBusesForState(this.phase1State);
-    this._initTrackBusesForState(this.bossState);
+    this._initAllTrackBuses();
     this.applyVolumes();
 
     this.engineOsc = this.ctx.createOscillator();
@@ -511,8 +520,7 @@ export class SoundEngine {
       this._initDesktopSubAndShaper();
       this._buildNoiseAndPercussionBuffers(2.0);
       this._initDesktopReverbAndDelay();
-      this._initTrackBusesForState(this.phase1State);
-      this._initTrackBusesForState(this.bossState);
+      this._initAllTrackBuses();
       this.applyVolumes();
       this._initDesktopEngine();
       if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
@@ -539,13 +547,19 @@ export class SoundEngine {
     };
   }
 
-  getScoreState(isBoss) {
+  getScoreState(isBoss = false, level = 1) {
+    if (isBoss === 'level2') return this.level2State;
+    if (isBoss === 'boss2') return this.boss2State;
+    if (isBoss === 'boss1') return this.bossState;
+    if (isBoss === 'phase1') return this.phase1State;
+    if (level === 2) return isBoss ? this.boss2State : this.level2State;
     return isBoss ? this.bossState : this.phase1State;
   }
 
   resetBgm() {
     this.activeBgmBoss = null;
-    for (const st of [this.phase1State, this.bossState]) {
+    this.activeScoreState = null;
+    for (const st of [this.phase1State, this.bossState, this.level2State, this.boss2State]) {
       st.loopStart = 0;
       st.lastTickTime = 0;
       st.cursors.fill(0);
@@ -558,8 +572,8 @@ export class SoundEngine {
     if (this.bgmEqHigh?.gain) this.bgmEqHigh.gain.value = clamp(highDb, -12, 12);
   }
 
-  setTrackState(idx, patch, isBoss = false) {
-    const tr = this.getScoreState(isBoss).trackMix[idx];
+  setTrackState(idx, patch, isBoss = false, level = 1) {
+    const tr = this.getScoreState(isBoss, level).trackMix[idx];
     if (!tr) return;
     if (patch.mute !== undefined) tr.mute = Boolean(patch.mute);
     if (patch.gain !== undefined) tr.gain = clamp(patch.gain, 0, 2);
@@ -1869,17 +1883,17 @@ export class SoundEngine {
     this._scheduleScoreWindow(st, now, secPerTick, winEndTick);
   }
 
-  updateBGM(isPlaying, isBoss) {
+  updateBGM(isPlaying, isBoss = false, level = 1) {
     if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
-    const wantBoss = Boolean(isBoss);
-    if (this.activeBgmBoss !== wantBoss) {
-      this.activeBgmBoss = wantBoss;
-      const nextSt = wantBoss ? this.bossState : this.phase1State;
+    const nextSt = this.getScoreState(isBoss, level);
+    if (this.activeScoreState !== nextSt) {
+      this.activeScoreState = nextSt;
+      this.activeBgmBoss = Boolean(isBoss);
       nextSt.loopStart = 0;
       nextSt.lastTickTime = 0;
       nextSt.cursors.fill(0);
     }
-    this._updateMidiScore(wantBoss ? this.bossState : this.phase1State);
+    this._updateMidiScore(nextSt);
   }
 }

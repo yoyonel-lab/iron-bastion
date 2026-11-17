@@ -47,12 +47,18 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   sfx.setBgmEq(-3, 2, 4);
   sfx.setTrackState(0, { mute: true, gain: 0.5, pan: -0.4 }, false);
   sfx.setTrackState(0, { mute: false, gain: 1.0, pan: 0.2 }, true);
+  sfx.setTrackState(0, { mute: false, gain: 0.9, pan: -0.2 }, 'level2');
+  sfx.setTrackState(0, { mute: false, gain: 0.9, pan: 0.2 }, 'boss2');
   sfx.ctx.currentTime += 0.25;
-  sfx.updateBGM(true, false);
+  sfx.updateBGM(true, false, 1);
   sfx.ctx.currentTime += 0.6;
-  sfx.updateBGM(true, false);
+  sfx.updateBGM(true, false, 1);
   sfx.ctx.currentTime += 0.25;
-  sfx.updateBGM(true, true);
+  sfx.updateBGM(true, true, 1);
+  sfx.ctx.currentTime += 0.25;
+  sfx.updateBGM(true, false, 2);
+  sfx.ctx.currentTime += 0.25;
+  sfx.updateBGM(true, true, 2);
   sfx.silenceEngine();
   sfx.resetBgm();
 

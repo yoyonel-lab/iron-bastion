@@ -616,7 +616,7 @@ export function createSimulation({
     }
     state.worldSpeed = lerp(state.worldSpeed, targetSpeed, 1 - Math.exp(-7.5 * dt));
     if (state.phase === 1) state.worldScrollZ += state.worldSpeed * dt;
-    sound.updateBGM(true, state.phase === 2);
+    sound.updateBGM(true, state.phase === 2, state.level);
     return { boostOffsetZ, targetFocal };
   }
 

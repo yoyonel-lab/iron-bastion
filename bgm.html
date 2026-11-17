@@ -116,8 +116,10 @@
       <h1>IRON BASTION // SOUNDENGINE BGM + FX</h1>
       <div class="row">
         <button id="btn-play" class="primary">Play BGM</button>
-        <button id="btn-phase" class="active">Phase 1: Asteroids (162 BPM)</button>
-        <button id="btn-boss">BossBGM01 (160 BPM)</button>
+        <button id="btn-phase" class="active">Sector 01: Asteroids (162 BPM)</button>
+        <button id="btn-boss">Boss 01: Battleship (160 BPM)</button>
+        <button id="btn-level2">Sector 02: Titania Canyon (128 BPM)</button>
+        <button id="btn-boss2">Boss 02: Titania Goliath (176 BPM)</button>
         <button id="btn-restart">Restart</button>
       </div>
       <div class="slider">
@@ -172,18 +174,27 @@
       const settings = { ...defaultSettings, volBgm: 0.75 };
       const sound = new SoundEngine(settings);
       let playing = false;
-      let isBoss = false;
+      let scoreKey = 'phase1';
 
       const btnPlay = document.getElementById('btn-play');
       const btnPhase = document.getElementById('btn-phase');
       const btnBoss = document.getElementById('btn-boss');
+      const btnLevel2 = document.getElementById('btn-level2');
+      const btnBoss2 = document.getElementById('btn-boss2');
       const btnRestart = document.getElementById('btn-restart');
       const elStats = document.getElementById('stats');
       const tracksEl = document.getElementById('tracks');
 
+      const scoreButtons = [
+        [btnPhase, 'phase1', 'Asteroids (162 BPM)'],
+        [btnBoss, 'boss1', 'BossBGM01 (160 BPM)'],
+        [btnLevel2, 'level2', 'Titania Canyon (128 BPM)'],
+        [btnBoss2, 'boss2', 'Titania Goliath (176 BPM)'],
+      ];
+
       function renderTracks() {
         tracksEl.textContent = '';
-        const st = sound.getScoreState(isBoss);
+        const st = sound.getScoreState(scoreKey);
         st.trackMix.forEach((tr, idx) => {
           const row = document.createElement('div');
           row.className = 'tr-row';
@@ -193,8 +204,8 @@
           muteBtn.textContent = 'M';
           muteBtn.classList.toggle('muted', tr.mute);
           muteBtn.addEventListener('click', () => {
-            const next = !sound.getScoreState(isBoss).trackMix[idx].mute;
-            sound.setTrackState(idx, { mute: next }, isBoss);
+            const next = !sound.getScoreState(scoreKey).trackMix[idx].mute;
+            sound.setTrackState(idx, { mute: next }, scoreKey);
             muteBtn.classList.toggle('muted', next);
           });
           const vol = document.createElement('input');
@@ -204,7 +215,7 @@
           vol.step = '0.05';
           vol.value = String(tr.gain);
           vol.title = 'Volume';
-          vol.addEventListener('input', () => sound.setTrackState(idx, { gain: parseFloat(vol.value) }, isBoss));
+          vol.addEventListener('input', () => sound.setTrackState(idx, { gain: parseFloat(vol.value) }, scoreKey));
           const pan = document.createElement('input');
           pan.type = 'range';
           pan.min = '-1';
@@ -212,7 +223,7 @@
           pan.step = '0.05';
           pan.value = String(tr.pan);
           pan.title = 'Pan L / R';
-          pan.addEventListener('input', () => sound.setTrackState(idx, { pan: parseFloat(pan.value) }, isBoss));
+          pan.addEventListener('input', () => sound.setTrackState(idx, { pan: parseFloat(pan.value) }, scoreKey));
           row.append(lbl, muteBtn, vol, pan);
           tracksEl.appendChild(row);
         });
@@ -224,22 +235,16 @@
         playing = !playing;
         btnPlay.textContent = playing ? 'Pause BGM' : 'Play BGM';
       });
-      btnPhase.addEventListener('click', () => {
-        isBoss = false;
-        sound.getScoreState(false).loopStart = 0;
-        btnPhase.classList.add('active');
-        btnBoss.classList.remove('active');
-        renderTracks();
-      });
-      btnBoss.addEventListener('click', () => {
-        isBoss = true;
-        sound.getScoreState(true).loopStart = 0;
-        btnBoss.classList.add('active');
-        btnPhase.classList.remove('active');
-        renderTracks();
+      scoreButtons.forEach(([btn, key]) => {
+        btn.addEventListener('click', () => {
+          scoreKey = key;
+          sound.getScoreState(scoreKey).loopStart = 0;
+          scoreButtons.forEach(([b]) => b.classList.toggle('active', b === btn));
+          renderTracks();
+        });
       });
       btnRestart.addEventListener('click', () => {
-        sound.getScoreState(isBoss).loopStart = 0;
+        sound.getScoreState(scoreKey).loopStart = 0;
       });
 
       const bind = (id, vid, key) => {
@@ -275,12 +280,12 @@
 
       function tick() {
         try {
-          sound.updateBGM(playing, isBoss);
+          sound.updateBGM(playing, scoreKey);
           const st = sound.getStats();
           const sr = st.sampleRate ? (st.sampleRate / 1000).toFixed(1) + 'kHz' : '--';
-          const sc = sound.getScoreState(isBoss);
+          const sc = sound.getScoreState(scoreKey);
           const evCount = sc.cursors.reduce((a, b) => a + b, 0);
-          const label = isBoss ? 'BossBGM01 (160 BPM)' : 'Asteroids (162 BPM)';
+          const label = scoreButtons.find(([, k]) => k === scoreKey)?.[2] || scoreKey;
           elStats.textContent = `${label} | Note ${evCount}/${sc.score.totalNotes} | ${st.state} @ ${sr}`;
         } catch (err) {
           elStats.textContent = `Erreur audio: ${err?.message || err}`;
