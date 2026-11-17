@@ -157,7 +157,7 @@ function triggerSfx(kind) {
 onMounted(async () => {
   const THREE = await import('three');
   const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
-  const { createMaterialLibrary } = await import('../../../../src/graphics/materials.js');
+  const { buildTextures } = await import('../../../../src/graphics/textures.js');
   const { createArwingRig } = await import('../../../../src/entities/ArwingRig.js');
   const { SoundEngine } = await import('../../../../src/audio/SoundEngine.js');
 
@@ -215,10 +215,11 @@ onMounted(async () => {
   });
 
   // Listener Arwing at origin
-  const mats = createMaterialLibrary({ maxAnisotropy: 4 });
-  const arwing = createArwingRig(mats);
-  arwing.root.scale.setScalar(0.55);
-  scene.add(arwing.root);
+  const arwing = createArwingRig(buildTextures());
+  arwing.reticleNear.visible = false;
+  arwing.reticleFar.visible = false;
+  arwing.shipRoot.scale.setScalar(0.55);
+  scene.add(arwing.shipRoot);
 
   //Emitter 3D sphere
   emitterMesh = new THREE.Mesh(

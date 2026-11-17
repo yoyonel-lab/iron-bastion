@@ -4,17 +4,25 @@ Cette page embarque directement les constructeurs procéduraux du moteur (`src/e
 
 ---
 
-## 1. Chasseur Arwing MK-IV & Escadrilles Ennemies
+## 1. Banc CAD & Télémétrie de Vol — Arwing MK-IV (Star Fox Zero / 2026 HD)
+
+Testez en temps réel la **vue éclatée CAD (`0..100%`)** des 7 sous-ensembles matériaux pré-fusionnés, les **surfaces de contrôle articulées** (`ailerons` + `rudders`), la **postcombustion plasma (`shockDiamond`)**, le **Tonneau Défensif (`rollSpinPivot` + bouclier hexagonal `rollRibbon`)** et les **5 angles de caméra** :
+
+<ThreeArwingInspector :height="460" />
+
+---
+
+## 2. Catalogue 3D Interactif — Escadrilles Ennemies & Chasseur
 
 Sélectionnez un appareil dans la liste déroulante pour inspecter son maillage lofté (`buildLoftedHull` / `buildSweptAirfoil`) et ses surfaces de contrôle articulées :
 
-<ThreeModelViewer initial-model="arwing" :height="460" />
+<ThreeModelViewer initial-model="xfoil" :height="460" />
 
 ### Architecture géométrique des vaisseaux
 
 | Modèle | Module source | Draw Calls (`meshes`) | Caractéristiques de modélisation |
 | :--- | :--- | :--- | :--- |
-| **Arwing MK-IV** | `src/entities/ArwingRig.js` | `12` (fusionné depuis `36`) | Nez hexagonal effilé, verrière blindée multi-montants (`MeshPhysicalMaterial` clearcoat), nacelles G-Diffuser bleues avec ouïes plasma, ailes en W inversé, ailerons/gouvernes mobiles, tuyère `LatheGeometry` + cône de Mach |
+| **Arwing MK-IV (Star Fox Zero / 2026 HD)** | `src/entities/ArwingRig.js` | `15` (fusionné par matériau) | Cône de nez titane (`slateMat`), fuselage flèche à épine dorsale haute + insignes rouges d'escadron (`redTrimMat`) et chevrons dorés, verrière saphir sombre multi-montants (`MeshPhysicalMaterial` clearcoat), **monolithes G-Diffuser bleu cobalt 3D (`buildLoftedHull` inclinés à `12.6°`)** avec tranchée d'accélérateur mi-flanc et canons laser avant, ailes en flèche à 3 dents de bord d'attaque, baies d'actionneurs grises et **pointes d'ailes jaune vif (`yellowTipMat`)**, ailerons/gouvernes mobiles, tuyère vectorielle octogonale + cône de Mach |
 | **Venom X-Foil** | `src/entities/enemies.js` | `3` (fusionné depuis `17`) | Cœur bio-mécanique facetté, 4 ailes en X avec membranes énergétiques cyan/violet segmentées |
 | **Crimson Spire Frigate** | `src/entities/enemies.js` | `3` | Frégate lourde à double flèche dorsale/ventrale, nacelles latérales et tuyères ioniques |
 | **Hydro-Skimmer** | `src/entities/enemies.js` | `3` | Catamaran d'assaut rasant la surface de l'eau avec sillages d'écume |
@@ -24,7 +32,7 @@ Sélectionnez un appareil dans la liste déroulante pour inspecter son maillage 
 
 ---
 
-## 2. Bosses de Fin de Secteur (Dreadnought & Forteresse Aérienne)
+## 3. Bosses de Fin de Secteur (Dreadnought & Forteresse Aérienne)
 
 Inspectez les deux bosses multi-phases avec leurs dômes de bouclier Fresnel/additifs, rotors énergétiques, tourelles AA et cœurs blindés :
 
@@ -38,7 +46,7 @@ Inspectez les deux bosses multi-phases avec leurs dômes de bouclier Fresnel/add
 
 ---
 
-## 3. Mégastructures & Décors Procéduraux (Relief Mapping POM `6+1`)
+## 4. Mégastructures & Décors Procéduraux (Relief Mapping POM `6+1`)
 
 Basculez la case **Relief POM** dans la barre d'outils pour observer l'effet du shader de **Steep Cotangent Parallax Mapping (`6+1` pas)** sur les textures Sobel de roche et de blindage :
 
