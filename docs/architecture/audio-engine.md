@@ -94,8 +94,12 @@ Pour éviter l'accumulation de nœuds zombies sur les entrées de `sfxGain`, `bg
 1. **Déconnexion automatique à l'extinction (`bindEndedDisconnect`)** :
    Chaque voix éphémère (`OscillatorNode` ou `AudioBufferSourceNode`) attache un handler `onended` qui appelle immédiatement `.disconnect()` sur le nœud feuille connecté au bus persistant (`pan`, `g`, `sg`, `wet`).
    - Résultat mesuré sur trace Chrome (`1.5 s`, `task perf:mobile`) : **`webaudio:AudioDestination::Render` réduit de `432.96 ms` à `106.87 ms` (-75.3 %)** en jeu actif, et **`0.00 ms`** lorsque coupé (`ctx.suspend()`).
-2. **Bus persistants par piste BGM (`_initTrackBusesForState`)** :
-   Les 9 pistes de `PHASE1_BGM_SCORE` (*Asteroids*, 162 BPM, PPQ 256, 3 398 notes) et les 7 pistes de `BOSS_BGM_SCORE` (*BossBGM01*, 160 BPM, PPQ 192, 2 650 notes) possèdent chacune un couple `GainNode -> StereoPannerNode` permanent. Aucune allocation de `StereoPannerNode` n'a lieu par note.
+2. **Bus persistants par piste BGM (`_initAllTrackBuses` / `_initTrackBusesForState`)** :
+   Chacune des **4 partitions MIDI distinctes** possède ses bus permanents (`GainNode -> Formant Peaking -> StereoPannerNode`), sans aucune allocation de filtre ou de panner par note :
+   - **Sector 01 — Corridor (`PHASE1_BGM_SCORE`)** : *Star Fox — Asteroids* (`162 BPM`, `PPQ 256`, `9 pistes`, `3 398 notes`, [src/audio/phase1BgmData.js](../../src/audio/phase1BgmData.js)).
+   - **Sector 01 — Boss *Iron Bastion* (`BOSS_BGM_SCORE`)** : *Star Fox 2 — Battleship* (`160 BPM`, `PPQ 192`, `7 pistes`, `2 650 notes`, [src/audio/bossBgmData.js](../../src/audio/bossBgmData.js)).
+   - **Sector 02 — Corridor *Red Canyon* (`LEVEL2_BGM_SCORE`)** : *Star Fox — Titania* (`128 BPM`, `PPQ 120`, `8 pistes`, `4 113 notes`, [src/audio/level2BgmData.js](../../src/audio/level2BgmData.js)).
+   - **Sector 02 — Boss *Canyon Goliath* (`BOSS2_BGM_SCORE`)** : *Star Fox — Titania Boss* (`88/176 BPM`, `PPQ 120`, `7 pistes`, `3 634 notes`, [src/audio/level2BgmData.js](../../src/audio/level2BgmData.js)).
 3. **Isolation du Sidechain Ducking (`bgmDuckGain`)** :
    `_duckMix()` pilote uniquement `bgmDuckGain.gain` (avec `cancelScheduledValues(t)` préalable), sans jamais toucher à `bgmGain.gain` qui reste exclusivement contrôlé par `applyVolumes()` et le bouton `BGM: ON/OFF` (`KeyN`).
 4. **Filtrage d'état `setThrust` & `silenceEngine()`** :
@@ -109,7 +113,7 @@ Pour éviter l'accumulation de nœuds zombies sur les entrées de `sfxGain`, `bg
 - **Protection anti-avalanche au retour de pause** : si `now - st.lastTickTime > 0.25 s` (retour de Mode Photo, changement d'onglet, ou transition de phase), `st.loopStart` est décalé de la durée de la pause (`st.loopStart += now - st.lastTickTime`) et toute note antérieure à `now - 0.05 s` est ignorée.
 - **Budget de polyphonie** :
   - **SFX** : borné par `settings.audioMaxVoices` (`32` par défaut, `16` sur `MOBILE`), avec priorité `critical = true` pour les alertes, Nova Bomb, rayons de boss et fanfares.
-  - **BGM** : borné à `28` voix simultanées sur Desktop (`14` sur `MOBILE`).
+  - **BGM** : borné à `30` voix simultanées sur Desktop (`16` sur `MOBILE`).
 
 ---
 
@@ -122,6 +126,6 @@ task bgm
 ```
 
 Fonctionnalités de `bgm.html` :
-- Bascule temps réel entre **Phase 1: Asteroids (162 BPM)** et **BossBGM01 (160 BPM)**.
+- Bascule temps réel entre les **4 partitions BGM** : **Sector 01: Asteroids (162 BPM)**, **Boss 01: Battleship (160 BPM)**, **Sector 02: Titania Canyon (128 BPM)** et **Boss 02: Titania Goliath (176 BPM)**.
 - Réglages Master, BGM, Sub-Bass Punch, Space Reverb, Stereo Delay et **EQ 3 bandes** (`Low 120Hz`, `Mid 1.2kHz`, `High 4.8kHz` en `dB`).
 - Console multipiste par instrument (**Mute**, **Gain `0..200%`**, **Pan `L/R`**).

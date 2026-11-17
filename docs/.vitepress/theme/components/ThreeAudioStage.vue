@@ -2,6 +2,41 @@
   <div class="three-audio-card">
     <div class="viewer-toolbar">
       <div class="toolbar-group">
+        <span class="toolbar-label">Partitions BGM :</span>
+        <button
+          class="ctrl-btn"
+          :class="{ active: bgmPlaying && activeBgmKey === 'phase1' }"
+          @click="playScore('phase1')"
+        >
+          S01 : Asteroids (162 BPM)
+        </button>
+        <button
+          class="ctrl-btn"
+          :class="{ active: bgmPlaying && activeBgmKey === 'boss1' }"
+          @click="playScore('boss1')"
+        >
+          Boss 01 : Battleship (160 BPM)
+        </button>
+        <button
+          class="ctrl-btn"
+          :class="{ active: bgmPlaying && activeBgmKey === 'level2' }"
+          @click="playScore('level2')"
+        >
+          S02 : Titania Canyon (128 BPM)
+        </button>
+        <button
+          class="ctrl-btn"
+          :class="{ active: bgmPlaying && activeBgmKey === 'boss2' }"
+          @click="playScore('boss2')"
+        >
+          Boss 02 : Titania Goliath (176 BPM)
+        </button>
+        <button v-if="bgmPlaying" class="ctrl-btn sfx-btn" @click="bgmPlaying = false">Stop BGM</button>
+      </div>
+    </div>
+
+    <div class="viewer-toolbar">
+      <div class="toolbar-group">
         <span class="toolbar-label">Instruments Orchestre :</span>
         <button class="ctrl-btn inst-btn" @click="triggerInstrument('violin')">Violon 1</button>
         <button class="ctrl-btn inst-btn" @click="triggerInstrument('viola')">Alto (Viola)</button>
@@ -56,6 +91,21 @@ const canvasWrap = ref(null);
 const panX = ref(0.42);
 const dist = ref(28);
 const autoOrbit = ref(true);
+const bgmPlaying = ref(false);
+const activeBgmKey = ref('phase1');
+
+function playScore(key) {
+  const s = ensureAudio();
+  if (!s) return;
+  if (bgmPlaying.value && activeBgmKey.value === key) {
+    bgmPlaying.value = false;
+    return;
+  }
+  activeBgmKey.value = key;
+  s.getScoreState(key).loopStart = 0;
+  bgmPlaying.value = true;
+  spawnWavePulse(0x38bdf8);
+}
 
 const psychoMetrics = computed(() => {
   const d = Math.max(0, dist.value);
@@ -310,6 +360,10 @@ onMounted(async () => {
     rafId = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.getElapsedTime();
+
+    if (bgmPlaying.value && sound) {
+      sound.updateBGM(true, activeBgmKey.value);
+    }
 
     if (autoOrbit.value) {
       panX.value = Number((Math.sin(t * 0.75) * 0.82).toFixed(2));
