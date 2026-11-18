@@ -1,8 +1,10 @@
 import DefaultTheme from 'vitepress/theme';
+import './custom.css';
 import ThreeModelViewer from './components/ThreeModelViewer.vue';
 import ThreeBiomeViewer from './components/ThreeBiomeViewer.vue';
 import ThreeAudioStage from './components/ThreeAudioStage.vue';
 import ThreeArwingInspector from './components/ThreeArwingInspector.vue';
+import PerfBenchmarkDashboard from './components/PerfBenchmarkDashboard.vue';
 
 export default {
   extends: DefaultTheme,
@@ -11,5 +13,6 @@ export default {
     app.component('ThreeBiomeViewer', ThreeBiomeViewer);
     app.component('ThreeAudioStage', ThreeAudioStage);
     app.component('ThreeArwingInspector', ThreeArwingInspector);
+    app.component('PerfBenchmarkDashboard', PerfBenchmarkDashboard);
   },
 };

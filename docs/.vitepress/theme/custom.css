@@ -1,0 +1,22 @@
+/* Full-width layout expansion for wide benchmark dashboards */
+.Layout.wide-benchmarks {
+  --vp-layout-max-width: 100%;
+}
+
+@media (min-width: 60rem) {
+  .Layout.wide-benchmarks .VPContent.has-sidebar {
+    padding-inline-start: var(--vp-sidebar-width) !important;
+    padding-inline-end: 1.5rem !important;
+  }
+}
+
+.Layout.wide-benchmarks .VPDoc {
+  padding: 2rem 1.5rem 4rem !important;
+}
+
+.Layout.wide-benchmarks .VPDoc .container,
+.Layout.wide-benchmarks .VPDoc .content,
+.Layout.wide-benchmarks .VPDoc .content-container {
+  max-width: none !important;
+  width: 100% !important;
+}

@@ -2,6 +2,9 @@
 
 Cette page documente le simulateur de cible mobile (`task perf:mobile`), l'analyse empirique CPU / GPU / DOM / WebAudio réalisée sur workstation, les causes de la chute à ~35 FPS sur smartphone Android, et les réglages optimisés pour viser **60 FPS stables** en conservant le maximum de qualité visuelle.
 
+> [!TIP]
+> Voir aussi le tableau de bord interactif multi-presets (`MOBILE` → `ULTRA`) et les mesures ADB automatisées dans [Benchmarks Mobiles & Historique](./mobile-benchmarks.md).
+
 ## 1. Simulateur de Cible Mobile (`task perf:mobile`)
 
 Le script [scripts/perf_mobile.mjs](../../scripts/perf_mobile.mjs) pilote Google Chrome via CDP (Chrome DevTools Protocol) avec rendu WebGL2 matériel (Vulkan ANGLE) et profilage par passe (`EXT_disjoint_timer_query_webgl2` + `Tracing.start`) :

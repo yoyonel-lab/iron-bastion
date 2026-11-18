@@ -14,6 +14,7 @@ export default withMermaid(
         { text: 'Architecture', link: '/architecture/render-and-loop' },
         { text: 'Audio Engine', link: '/architecture/audio-engine' },
         { text: 'Perf Mobile', link: '/architecture/mobile-performance' },
+        { text: 'Benchmarks', link: '/architecture/mobile-benchmarks' },
         { text: 'Modèles 3D', link: '/entities/3d-models' },
       ],
       sidebar: [
@@ -28,6 +29,7 @@ export default withMermaid(
             { text: 'Mémoire, Batching & Pools', link: '/architecture/memory-and-pools' },
             { text: 'Moteur Audio (SoundEngine)', link: '/architecture/audio-engine' },
             { text: 'Performance Mobile (60-80 FPS)', link: '/architecture/mobile-performance' },
+            { text: 'Benchmarks Mobiles Live', link: '/architecture/mobile-benchmarks' },
           ],
         },
         {
