@@ -91,8 +91,26 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   assert.equal(sfx.toggleBgm(), false);
   assert.equal(sfx.toggleMute(), false);
 
+  // Visibility suspend/resume + convolver disconnect/reconnect + suspended voice guard
+  sfx.settings.sfxReverbMix = 0;
+  sfx.applyVolumes();
+  assert.equal(sfx.convolverConnected, false);
+  sfx.settings.sfxReverbMix = 0.22;
+  sfx.toggleMute();
+  sfx.applyVolumes();
+  assert.equal(sfx.convolverConnected, true);
+
+  document.visibilityState = 'hidden';
+  document.dispatchEvent({ type: 'visibilitychange' });
+  sfx.ctx.state = 'suspended';
+  sfx.playCommsChirp('FOX');
+  document.visibilityState = 'visible';
+  document.dispatchEvent({ type: 'visibilitychange' });
+  sfx.ctx.state = 'running';
+  sfx.init();
+
   // Voice budget cap & getStats() profiling
-  sfx.toggleMute(); // unmute
+  sfx.sfxGain.gain.value = 1;
   sfx.settings.audioMaxVoices = 2;
   sfx.voiceEndTimes.length = 0;
   sfx.droppedVoices = 0;
@@ -125,6 +143,9 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     }),
   };
   const comms = createComms(sound);
+  comms.updateComms(0.05);
+  comms.pushComms('IRON COMMANDER', 'Hi');
+  comms.updateComms(0.5);
   comms.pushComms('FOX // LEADER', 'Test message', '#57e6ff', 360, 0.2);
   comms.updateComms(0.05);
   comms.updateComms(0.25);
@@ -281,4 +302,62 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'HYPER LASER');
+
+  // Exercise level 2/3 boss selection, plateau tag, bossApproach HUD, and fpsFloor auto-scaler
+  const canyonBoss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const boaBoss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const hudFull = createHudController({
+    state,
+    boss,
+    canyonBoss,
+    boaBoss,
+    arenas: null,
+    camera: new THREE.PerspectiveCamera(),
+    renderer,
+    postfx,
+    settings: { ...defaultSettings, fpsFloor: 120, resScale: 80 },
+    sound: null,
+    applySettingsToEngine: panel.applySettingsToEngine,
+    isProfilerOpen: panel.isProfilerOpen,
+  });
+  state.level = 3;
+  state.plateauY = 14;
+  state.phase = 1;
+  state.transition = { active: true, seqId: 'bossApproach' };
+  hist[0] = 35;
+  hudFull.updateHud(performance.now() + 2500, {
+    frameHistoryMs: hist,
+    frameCount: 1,
+    lastSimCpuMs: 0.5,
+    lastPrepCpuMs: 0.2,
+    lastSubCpuMs: 1.5,
+  });
+  assert.ok(document.getElementById('boss-label').textContent.includes('INCOMING'));
+  state.phase = 2;
+  state.transition = { active: false };
+  hudFull.updateHud(performance.now() + 3000, {
+    frameHistoryMs: hist,
+    frameCount: 1,
+    lastSimCpuMs: 0.5,
+    lastPrepCpuMs: 0.2,
+    lastSubCpuMs: 1.5,
+  });
+  state.level = 2;
+  hudFull.updateHud(performance.now() + 3500, {
+    frameHistoryMs: hist,
+    frameCount: 1,
+    lastSimCpuMs: 0.5,
+    lastPrepCpuMs: 0.2,
+    lastSubCpuMs: 1.5,
+  });
 });

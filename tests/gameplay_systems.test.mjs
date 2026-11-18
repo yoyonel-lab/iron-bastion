@@ -91,9 +91,46 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
   photo.stepKeyboardOrbit(keys, 0.25);
   assert.notEqual(ctx.camera.position.distanceTo(beforePos), 0);
 
+  photo.stepKeyboardOrbit(new Set(['ArrowLeft', 'ArrowUp', 'ArrowDown', 'Minus']), 0.25);
+  photo.stepKeyboardOrbit(new Set(), 0.25);
+
+  // Level 2 & Level 3 photo subjects + no-enemy / no-landmark fallback
+  ctx.arenas.releaseAll();
+  const canyonScenery = [{ kind: 'butte', mesh: new THREE.Object3D() }];
+  const jungleScenery = [{ kind: 'waterfall', mesh: new THREE.Object3D() }];
+  canyonScenery[0].mesh.position.set(0, 0, -40);
+  jungleScenery[0].mesh.position.set(0, 0, -50);
+  const photoAll = createPhotoController({
+    ...ctx,
+    canyonBoss: { root: { visible: true, position: new THREE.Vector3(0, 0, -60) } },
+    boaBoss: { root: { visible: true, position: new THREE.Vector3(0, 0, -60) } },
+    canyonSceneryList: canyonScenery,
+    jungleSceneryList: jungleScenery,
+    enemies: ctx.arenas.allEnemySlots,
+    onResumeFlush: () => {
+      flushed = true;
+    },
+  });
+  ctx.state.level = 2;
+  ctx.state.photoTargetIndex = 3;
+  photoAll.focusPhotoSubject(false);
+  assert.ok(document.getElementById('photo-subject').textContent.includes('GOLIATH'));
+  ctx.state.level = 3;
+  ctx.state.photoTargetIndex = 1;
+  photoAll.focusPhotoSubject(false);
+  assert.ok(document.getElementById('photo-subject').textContent.includes('(NONE)'));
+  ctx.state.photoTargetIndex = 3;
+  photoAll.focusPhotoSubject(false);
+  assert.ok(document.getElementById('photo-subject').textContent.includes('MECHA-BOA'));
+
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, false);
   assert.equal(flushed, true);
+  photo.stepKeyboardOrbit(keys, 0.25);
+
+  ctx.state.transition = { active: true };
+  photo.togglePhotoMode();
+  assert.equal(ctx.state.simPaused, false);
 });
 
 test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () => {
@@ -115,6 +152,12 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
     startMission: () => {
       starts++;
     },
+    retrySector: () => {
+      starts++;
+    },
+    skipTransition: () => {
+      toggles++;
+    },
     enterPhase2Boss() {},
     triggerNovaBomb: () => {
       bombs++;
@@ -129,12 +172,25 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
     },
     focusPhotoSubject() {},
   };
-  const ui = { toggleProfiler() {}, toggleSettings() {} };
+  let settingsOpen = false;
+  let profOpen = false;
+  const ui = {
+    isSettingsOpen: () => settingsOpen,
+    isProfilerOpen: () => profOpen,
+    toggleProfiler: () => {
+      profOpen = !profOpen;
+    },
+    toggleSettings: () => {
+      settingsOpen = !settingsOpen;
+    },
+  };
   const postfx = { resizeRenderer() {} };
 
   bindInputHandlers({ ...ctx, renderer, sound, sim, photo, ui, postfx });
 
   window.dispatchEvent({ type: 'keydown', code: 'F2', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'F2', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'F3', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'F3', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyN' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyV' });
@@ -184,12 +240,37 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   document.getElementById('btn-play').dispatchEvent({ type: 'click' });
   document.getElementById('btn-start-boss').dispatchEvent({ type: 'click' });
   document.getElementById('btn-replay').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-retry-sector').dispatchEvent({ type: 'click' });
   document.getElementById('input-mode-pill').dispatchEvent({ type: 'click' });
   document.getElementById('bgm-pill').dispatchEvent({ type: 'click' });
   document.getElementById('sfx-pill').dispatchEvent({ type: 'click' });
-  assert.equal(starts, 3);
+  assert.equal(starts, 4);
+
+  // Escape closes settings/profiler, Space skips transition, long RMB releases homing lock
+  settingsOpen = true;
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(settingsOpen, false);
+  profOpen = true;
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(profOpen, false);
+
+  ctx.state.transition = { active: true };
+  window.dispatchEvent({ type: 'keydown', code: 'Space' });
+  ctx.state.transition = { active: false };
+  ctx.state.simPaused = true;
+  window.dispatchEvent({ type: 'keydown', code: 'Space' });
+  ctx.state.simPaused = false;
+
+  ctx.state.rmbHeld = true;
+  ctx.state.rmbHoldTime = 0.35;
+  ctx.state.lockedTarget = { alive: true, genId: 1 };
+  ctx.state.lockedTargetGen = 1;
+  window.dispatchEvent({ type: 'mouseup', button: 2 });
+  assert.equal(homings, 2);
 
   ctx.state.started = false;
+  window.dispatchEvent({ type: 'keydown', code: 'ArrowRight', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'ArrowLeft', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'Digit1' });
   window.dispatchEvent({ type: 'keydown', code: 'Digit2' });
   window.dispatchEvent({ type: 'keydown', code: 'Digit3' });
@@ -197,7 +278,7 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   ctx.state.started = true;
   ctx.state.ended = true;
   window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
-  assert.equal(starts, 8);
+  assert.equal(starts, 9);
 });
 
 test('createGameLoop steps fixed physics accumulator and updates HUD', () => {

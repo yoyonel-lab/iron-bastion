@@ -73,19 +73,51 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
   const offMat = applyReliefMapping(new THREE.MeshStandardMaterial(), textures.armorHeightMap, offScale);
   assert.equal(offMat.defines.USE_RELIEF, undefined);
   assert.equal(offMat.customProgramCacheKey(), 'relief-mapping-off-v1');
+
+  const minTex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const fallbackMats = createMaterialLibrary(
+    {
+      rockMap: minTex,
+      rockNormalMap: minTex,
+      rockHeightMap: minTex,
+      armorMap: minTex,
+      armorNormalMap: minTex,
+      armorRoughMap: minTex,
+      armorHeightMap: minTex,
+    },
+    offScale
+  );
+  assert.equal(fallbackMats.jungleCanopyDeepMat.defines.USE_RELIEF, undefined);
 });
 
-test('createPostFX sizes WebGL drawing buffer to internal RT resolution', () => {
-  const dom = createDomMock();
-  void dom;
+test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext, and disposes cleanly', () => {
+  createDomMock();
   globalThis.window.innerWidth = 904;
   globalThis.window.innerHeight = 407;
   globalThis.window.devicePixelRatio = 3;
 
   const sizeCalls = [];
+  let deletedQueries = 0;
+  let queryAvail = true;
+  const timerExt = {
+    TIME_ELAPSED_EXT: 0x88bf,
+    GPU_DISJOINT_EXT: 0x8fbb,
+    QUERY_RESULT_AVAILABLE: 0x8867,
+    QUERY_RESULT: 0x8866,
+  };
   const renderer = {
     ...makeMockRenderer(),
-    getContext: () => ({ getExtension: () => null }),
+    getContext: () => ({
+      getExtension: (name) => (name === 'EXT_disjoint_timer_query_webgl2' ? timerExt : null),
+      createQuery: () => ({ id: 1 }),
+      beginQuery() {},
+      endQuery() {},
+      getParameter: () => false,
+      getQueryParameter: (_q, p) => (p === timerExt.QUERY_RESULT_AVAILABLE ? queryAvail : 2_500_000),
+      deleteQuery() {
+        deletedQueries++;
+      },
+    }),
     getSize: (v) => v.set(904, 407),
     getPixelRatio: () => 1,
     setPixelRatio() {},
@@ -93,17 +125,48 @@ test('createPostFX sizes WebGL drawing buffer to internal RT resolution', () => 
       sizeCalls.push({ w, h, updateStyle });
     },
   };
+  const settings = {
+    dprCap: '1.0',
+    resScale: 65,
+    msaa: 0,
+    bloomDiv: 8,
+    bloomStr: 0.2,
+    exposure: 1,
+    grain: 0,
+    ca: 0,
+  };
+  let profOpen = true;
   const postfx = createPostFX({
     renderer,
     scene: new THREE.Scene(),
     camera: new THREE.PerspectiveCamera(),
-    settings: { dprCap: '1.0', resScale: 65, msaa: 0, bloomDiv: 8, bloomStr: 0.2, exposure: 1, grain: 0, ca: 0 },
-    isProfilerOpen: () => false,
+    settings,
+    isProfilerOpen: () => profOpen,
   });
 
-  const internal = postfx.getInternalSize();
-  assert.deepEqual(internal, { width: 588, height: 265 });
+  assert.deepEqual(postfx.getInternalSize(), { width: 588, height: 265 });
   assert.deepEqual(sizeCalls.at(-1), { w: 588, h: 265, updateStyle: false });
+
+  postfx.render();
+  postfx.pollGpuQueries();
+  assert.equal(postfx.gpuTimesMs.scene, 2.5);
+  assert.equal(postfx.gpuTimesMs.grade, 2.5);
+  assert.equal(postfx.gpuTimesMs.bloom, null);
+  assert.ok(deletedQueries >= 2);
+
+  // Disabled cinematic pass + native DPR + rebuild composer (exercises disposeComposerPasses)
+  settings.dprCap = 'native';
+  settings.msaa = 2;
+  settings.bloomDiv = 4;
+  settings.bloomStr = 0;
+  postfx.buildComposer();
+  postfx.getCinematicPass().enabled = false;
+  queryAvail = false;
+  profOpen = false;
+  postfx.render();
+  postfx.pollGpuQueries();
+  assert.equal(postfx.gpuTimesMs.grade, null);
+  assert.ok(postfx.getBloomPass());
 });
 
 test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', () => {

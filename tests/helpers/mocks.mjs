@@ -64,6 +64,9 @@ export function createDomMock({ coarse = false, search = '' } = {}) {
         createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
         putImageData() {},
       }),
+      focus() {
+        globalThis.document.activeElement = this;
+      },
       blur() {},
     };
   };

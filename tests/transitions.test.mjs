@@ -9,6 +9,7 @@ import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createWorldArenas } from '../src/core/arena.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createSimulation } from '../src/gameplay/physics.js';
+import { createTransitionDirector } from '../src/gameplay/transitionDirector.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
@@ -234,4 +235,19 @@ test('SoundEngine crossfadeBgm, playStinger, and duckForComms operate on persist
   sfx.playStinger('victory');
   sfx.duckForComms();
   assert.ok(sfx.duckUntil > sfx.ctx.currentTime);
+});
+
+test('createTransitionDirector runs safely with default callbacks', () => {
+  createDomMock();
+  const { state, kin } = createGameState();
+  const d = createTransitionDirector({ state, kin });
+  d.start('bossApproach');
+  d.skip();
+  d.start('bossVictory');
+  d.skip();
+  d.start('playerDeath');
+  d.skip();
+  d.start('missionIntro');
+  d.cancel();
+  assert.equal(d.isActive(), false);
 });
