@@ -61,6 +61,7 @@ export function createComms(sound) {
     commsText.textContent = '';
     drawPortrait(speaker, color);
     commsBox.classList.add('active');
+    sound.duckForComms?.();
     sound.playCommsChirp(speaker);
   }
 

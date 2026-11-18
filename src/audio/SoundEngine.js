@@ -60,6 +60,9 @@ export class SoundEngine {
     this.sfxGain = null;
     this.bgmGain = null;
     this.bgmDuckGain = null;
+    this.bgmXfadeGain = null;
+    this._bgmSwitchAt = 0;
+    this._bgmXfadeEnd = 0;
     this.bgmEqLow = null;
     this.bgmEqMid = null;
     this.bgmEqHigh = null;
@@ -249,6 +252,7 @@ export class SoundEngine {
     this.sfxGain = this.ctx.createGain();
     this.bgmGain = this.ctx.createGain();
     this.bgmDuckGain = this.ctx.createGain();
+    this.bgmXfadeGain = this.ctx.createGain();
     this.commsGain = this.ctx.createGain();
     this.subGain = this.ctx.createGain();
 
@@ -268,7 +272,8 @@ export class SoundEngine {
     this.bgmEqHigh.type = 'highshelf';
     this.bgmEqHigh.frequency.value = 4800;
 
-    this.bgmDuckGain.connect(this.bgmGain);
+    this.bgmDuckGain.connect(this.bgmXfadeGain);
+    this.bgmXfadeGain.connect(this.bgmGain);
     this.bgmGain.connect(this.bgmEqLow);
     this.bgmEqLow.connect(this.bgmEqMid);
     this.bgmEqMid.connect(this.bgmEqHigh);
@@ -579,6 +584,12 @@ export class SoundEngine {
   resetBgm() {
     this.activeBgmBoss = null;
     this.activeScoreState = null;
+    this._bgmSwitchAt = 0;
+    this._bgmXfadeEnd = 0;
+    if (this.bgmXfadeGain?.gain && this.ctx) {
+      this.bgmXfadeGain.gain.cancelScheduledValues?.(this.ctx.currentTime);
+      this.bgmXfadeGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
+    }
     for (const st of [
       this.phase1State,
       this.bossState,
@@ -2057,10 +2068,67 @@ export class SoundEngine {
     this._scheduleScoreWindow(st, now, secPerTick, winEndTick);
   }
 
+  duckForComms() {
+    this._duckMix(0.62, 0.12, 0.55);
+  }
+
+  crossfadeBgm(durSec = 0.8) {
+    if (!this.ctx || !this.bgmXfadeGain) return;
+    const now = this.ctx.currentTime;
+    const half = Math.max(0.12, durSec * 0.45);
+    const g = this.bgmXfadeGain.gain;
+    g.cancelScheduledValues?.(now);
+    g.setValueAtTime(clamp(g.value, 0.04, 1.0), now);
+    g.linearRampToValueAtTime(0.04, now + half);
+    this._bgmSwitchAt = now + half;
+    this._bgmXfadeEnd = now + Math.max(0.25, durSec);
+  }
+
+  playStinger(kind = 'approach') {
+    if (!this.ctx || this.muted || !this._canSpawnVoice(true)) return;
+    const t = this.ctx.currentTime;
+    const freqs = kind === 'victory' ? [261.63, 329.63, 392.0, 523.25] : [55.0, 82.41, 110.0];
+    const dur = kind === 'victory' ? 0.75 : 0.9;
+    this._trackVoice(t + dur);
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      applyWave(osc, this.waves?.trumpet, 'sawtooth');
+      osc.frequency.setValueAtTime(freqs[i], t);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(kind === 'victory' ? 2400 : 720, t);
+      lp.frequency.linearRampToValueAtTime(kind === 'victory' ? 3600 : 1450, t + dur * 0.45);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.075, t + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.sfxGain);
+      bindEndedDisconnect(osc, g);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+  }
+
   updateBGM(isPlaying, isBoss = false, level = 1) {
     if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
     const nextSt = this.getScoreState(isBoss, level);
+    const now = this.ctx.currentTime;
+    if (this._bgmSwitchAt > 0) {
+      if (now < this._bgmSwitchAt && this.activeScoreState) {
+        this._updateMidiScore(this.activeScoreState);
+        return;
+      }
+      this._bgmSwitchAt = 0;
+      const g = this.bgmXfadeGain?.gain;
+      if (g) {
+        g.cancelScheduledValues?.(now);
+        g.setValueAtTime(0.04, now);
+        g.linearRampToValueAtTime(1.0, Math.max(now + 0.12, this._bgmXfadeEnd));
+      }
+    }
     if (this.activeScoreState !== nextSt) {
       this.activeScoreState = nextSt;
       this.activeBgmBoss = Boolean(isBoss);
