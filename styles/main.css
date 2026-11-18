@@ -331,6 +331,47 @@ canvas {
   z-index: 9;
 }
 
+/* Cinematic Transition Veil & Sector Banner */
+#transition-veil {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: #ffffff;
+  opacity: 0;
+  z-index: 15;
+}
+#sector-banner {
+  position: fixed;
+  top: 22%;
+  left: 50%;
+  transform: translate(-50%, -12px);
+  padding: 12px 26px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 16;
+  transition:
+    opacity 0.35s ease,
+    transform 0.35s ease;
+}
+#sector-banner.active {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+#sector-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: var(--cyan);
+  margin-bottom: 4px;
+}
+#sector-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+}
+
 /* Start & End Overlays */
 .overlay {
   position: fixed;

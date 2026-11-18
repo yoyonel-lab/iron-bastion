@@ -134,6 +134,13 @@ const sim = createSimulation({
   sound,
   comms,
   haptics,
+  onExposurePulse: (delta) => {
+    const pass = postfx.getCinematicPass();
+    if (pass?.uniforms?.uExposure) pass.uniforms.uExposure.value = settings.exposure + delta;
+  },
+  onFogNear: (near) => {
+    if (scene.fog) scene.fog.near = near;
+  },
 });
 
 const hud = createHudController({
@@ -252,6 +259,10 @@ window.__IRON_BASTION__ = {
   enterLevel3: sim.enterLevel3,
   enterPhase2Boss: sim.enterPhase2Boss,
   startMission: sim.startMission,
+  retrySector: sim.retrySector,
+  skipTransition: sim.skipTransition,
+  triggerNovaBomb: sim.triggerNovaBomb,
+  stepPhysics: sim.stepPhysics,
   getBenchmarkStages: () => [
     {
       id: '1_sector1_corridor',

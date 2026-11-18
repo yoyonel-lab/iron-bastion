@@ -15,6 +15,7 @@ import {
   stepEnemyMotion,
 } from './patterns.js';
 import { stepBoaKinematics } from '../entities/AmazonBoaBoss.js';
+import { createTransitionDirector } from './transitionDirector.js';
 
 // Pre-allocated scratch math objects (zero runtime heap allocation)
 const _vA = new THREE.Vector3();
@@ -71,6 +72,8 @@ export function createSimulation({
   comms,
   orbitControls,
   haptics = NOOP_HAPTICS,
+  onExposurePulse = () => {},
+  onFogNear = () => {},
 }) {
   const { projectilePool, fireballPool, boltVariants } = arenas;
   const enemyPoolList = arenas.enemyPoolList;
@@ -147,6 +150,7 @@ export function createSimulation({
     e.age = 0;
     e.patternOffset = patternOffset;
     e.pattern = pattern;
+    e.fleeing = false;
     e.fireTimer = 0.85 + Math.random() * 0.9;
     e.inScreen = startZ >= -155 && startZ <= -2;
     e.lifeState = e.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
@@ -274,7 +278,7 @@ export function createSimulation({
     }
   }
 
-  function endMission(victory) {
+  function endMission(victory, showRetry = false) {
     state.ended = true;
     sound.silenceEngine?.();
     sound.playFanfare(victory);
@@ -293,6 +297,11 @@ export function createSimulation({
     document.getElementById('end-summary').textContent = victory
       ? winSummary
       : `G-Diffuser offline in Sector 0${state.level}. Score: ${scoreStr}`;
+    const retryBtn = document.getElementById('btn-retry-sector');
+    if (retryBtn) {
+      retryBtn.style.display = showRetry ? '' : 'none';
+      if (showRetry) retryBtn.textContent = `Retry Sector 0${state.checkpoint?.level || state.level}`;
+    }
     document.getElementById('end-screen').classList.add('active');
   }
 
@@ -302,6 +311,7 @@ export function createSimulation({
     b.subPhase = 'SINKING';
     resetBossBeam(b);
     b.coreHp = 0;
+    state.invulnTimer = 99;
     state.score += 5000;
     b.bridgeCoreGroup.getWorldPosition(_vA);
     spawnFireball(_vA, 3.8, true);
@@ -312,6 +322,7 @@ export function createSimulation({
         ? 'No! Goliath core critical... crashing into the canyon!'
         : 'Impossible! Carrier hull breached... abandoning bridge!';
     comms.pushComms(spk, msg, '#ff4c65', 190, 4.5);
+    director.start('bossVictory');
   }
 
   function damageBossArea(dmg) {
@@ -376,7 +387,17 @@ export function createSimulation({
     sound.playDamage();
     haptics.damage();
 
-    if (state.shield <= 0) endMission(false);
+    if (state.shield <= 0) {
+      state.checkpoint = {
+        level: state.level,
+        score: Math.round(state.score * 0.85),
+        weaponTier: state.weaponTier,
+        bombs: Math.max(2, state.bombs),
+      };
+      state.ended = true;
+      sound.silenceEngine?.();
+      director.start('playerDeath');
+    }
   }
 
   function getActiveScenery() {
@@ -533,11 +554,39 @@ export function createSimulation({
     }
   }
 
-  function enterPhase2Boss(levelOverride) {
-    if (levelOverride === 1 || levelOverride === 2 || levelOverride === 3) {
-      applyBiomeTargets(levelOverride, true);
+  function fleeActiveEnemies() {
+    for (let pi = 0; pi < enemyPoolList.length; pi++) {
+      const pool = enemyPoolList[pi];
+      for (let i = 0; i < pool.activeCount; i++) {
+        const e = pool.slots[pool.activeIndices[i]];
+        e.fleeing = true;
+        e.fireTimer = 99;
+      }
     }
-    const lvl = state.level;
+  }
+
+  function sanitizeCombatState() {
+    state.invulnTimer = 0;
+    state.trauma = 0;
+    state.damageFlashTimer = 0;
+    damageVigEl.style.opacity = '0';
+    state.rmbHeld = false;
+    state.rmbHoldTime = 0;
+    state.lockedTarget = null;
+    state.lockedTargetGen = 0;
+  }
+
+  function pushBossIntroComms(lvl) {
+    const bossIntro = {
+      1: ['IRON COMMANDER', 'Welcome to Iron Bastion, Cornerian! Witness our dreadnought shields!'],
+      2: ['CANYON COMMANDER', 'You made it through Red Canyon! Face the Goliath Crusher!'],
+      3: ['BOA COMMANDER', 'You survived the Guiana falls... now be crushed by the Mecha-Boa Constrictor!'],
+    };
+    const [spk, msg] = bossIntro[lvl] || bossIntro[1];
+    comms.pushComms(spk, msg, '#ff4c65', 200, 4.8);
+  }
+
+  function spawnBossForPhase2(lvl, releaseEnemies = true) {
     state.plateauY = 0;
     kin.shipPos.y = clamp(kin.shipPos.y, 2.2, 20.5);
     kin.shipPrevPos.y = kin.shipPos.y;
@@ -548,6 +597,7 @@ export function createSimulation({
     state.phase = 2;
     state.phaseTimer = 0;
     b.root.visible = true;
+    b.root.scale.setScalar(1);
     b.subPhase = 'A';
     b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;
     b.coreHp = b.coreMaxHp;
@@ -567,17 +617,83 @@ export function createSimulation({
     b.carrierHull.rotation.set(0, 0, 0);
     if (b.isSerpentine) stepBoaKinematics(b, 0, kin.shipPos, 0);
     resetBossSubparts(b, lvl);
-    releaseAllEnemies();
+    if (releaseEnemies) releaseAllEnemies();
     cullBossArenaScenery(getActiveScenery());
     if (lvl === 3 && jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = true;
+    return b;
+  }
 
-    const bossIntro = {
-      1: ['IRON COMMANDER', 'Welcome to Iron Bastion, Cornerian! Witness our dreadnought shields!'],
-      2: ['CANYON COMMANDER', 'You made it through Red Canyon! Face the Goliath Crusher!'],
-      3: ['BOA COMMANDER', 'You survived the Guiana falls... now be crushed by the Mecha-Boa Constrictor!'],
-    };
-    const [spk, msg] = bossIntro[lvl] || bossIntro[1];
-    comms.pushComms(spk, msg, '#ff4c65', 200, 4.8);
+  function performVictoryAdvance() {
+    if (state.level === 1 && canyonSceneryList.length > 0) {
+      enterLevel2();
+      sound.playFanfare?.(true);
+      sound.crossfadeBgm?.(0.8);
+    } else if (state.level === 2 && jungleSceneryList.length > 0) {
+      enterLevel3();
+      sound.playFanfare?.(true);
+      sound.crossfadeBgm?.(0.8);
+    } else {
+      endMission(true, false);
+    }
+  }
+
+  const director = createTransitionDirector({
+    state,
+    kin,
+    onExposurePulse,
+    onFogNear,
+    onBossApproachStart: () => {
+      fleeActiveEnemies();
+      sound.playStinger?.('approach');
+      comms.pushComms(
+        'PEPPY // VETERAN',
+        'Massive dreadnought signature ahead! Clear the corridor and stand by!',
+        '#ffbe4d',
+        280,
+        3.6
+      );
+    },
+    onBossSpawn: () => {
+      const b = spawnBossForPhase2(state.level, false);
+      b.root.scale.setScalar(0.84);
+      for (let i = 0; i < b.barbettes.length; i++) b.barbettes[i].fireCooldown = 2.6;
+      b.beamTimer = 4.2;
+      spawnFireball(_vA.set(-8, 8, -56), 2.1, false);
+      spawnFireball(_vA.set(8, 10, -56), 2.1, false);
+      sound.crossfadeBgm?.(0.8);
+    },
+    onBossArm: () => {
+      const b = getActiveBoss();
+      b.root.scale.setScalar(1);
+      state.invulnTimer = 1.2;
+      state.trauma = 0;
+      pushBossIntroComms(state.level);
+    },
+    onVictoryCue: () => {
+      sound.playStinger?.('victory');
+    },
+    onVictorySwap: () => {
+      performVictoryAdvance();
+    },
+    onDeathEnd: () => {
+      endMission(false, true);
+    },
+  });
+
+  function enterPhase2Boss(levelOverride) {
+    director.cancel();
+    sanitizeCombatState();
+    state.cinematicCam = 'CHASE';
+    state.timeScale = 1;
+    state.bossRevealT = 1;
+    state.warpLinesBoost = 0;
+    if (levelOverride === 1 || levelOverride === 2 || levelOverride === 3) {
+      applyBiomeTargets(levelOverride, true);
+    }
+    const lvl = state.level;
+    spawnBossForPhase2(lvl, true);
+    pushBossIntroComms(lvl);
+    sound.crossfadeBgm?.(0.6);
   }
 
   function resolveStartOptions(options) {
@@ -639,6 +755,7 @@ export function createSimulation({
 
   function startMission(options = false) {
     const { startLvl, jumpToBoss } = resolveStartOptions(options);
+    director.cancel();
     sound.init();
     sound.resetBgm?.();
     sound.playUiClick(880);
@@ -648,6 +765,11 @@ export function createSimulation({
     state.levelTransitionTimer = 0;
     state.phase = 1;
     state.phaseTimer = 0;
+    state.worldScrollZ = 0;
+    state.cinematicCam = 'CHASE';
+    state.timeScale = 1;
+    state.bossRevealT = 1;
+    state.warpLinesBoost = 0;
     state.score = 0;
     state.shield = 100;
     state.boost = 100;
@@ -658,8 +780,8 @@ export function createSimulation({
     state.simPaused = false;
     state.wasBoosting = false;
     state.wasBraking = false;
-    state.damageFlashTimer = 0;
-    damageVigEl.style.opacity = '0';
+    sanitizeCombatState();
+    state.checkpoint = { level: startLvl, score: 0, weaponTier: 1, bombs: 3 };
     orbitControls.enabled = false;
 
     arenas.releaseAll();
@@ -673,17 +795,28 @@ export function createSimulation({
 
     hideAllBosses();
     syncSceneryVisibility();
-    state.rmbHeld = false;
-    state.rmbHoldTime = 0;
-    state.lockedTarget = null;
     kin.focal = 20;
 
     document.getElementById('start-screen').classList.remove('active');
     document.getElementById('end-screen').classList.remove('active');
+    const retryBtn = document.getElementById('btn-retry-sector');
+    if (retryBtn) retryBtn.style.display = 'none';
     document.getElementById('hud').classList.add('visible');
 
     if (jumpToBoss) enterPhase2Boss();
-    else spawnInitialSectorEncounter(startLvl);
+    else {
+      spawnInitialSectorEncounter(startLvl);
+      director.start('missionIntro');
+    }
+  }
+
+  function retrySector() {
+    const cp = state.checkpoint || { level: state.level, score: 0, weaponTier: 1, bombs: 2 };
+    startMission({ startLevel: cp.level, jumpToBoss: false });
+    state.score = cp.score;
+    state.weaponTier = cp.weaponTier;
+    state.bombs = cp.bombs;
+    state.invulnTimer = 2.0;
   }
 
   function savePrevState() {
@@ -795,15 +928,17 @@ export function createSimulation({
     const baseFloor = state.plateauY || 0;
     const localY = kin.shipPos.y - baseFloor;
     const diveSlope = baseFloor > 0.2 && baseFloor < 13.8 ? Math.sin((baseFloor / 14.0) * Math.PI) : 0;
-    const camTargetX = kin.shipPos.x * 0.56;
-    const camTargetY = baseFloor + 8.8 + (localY - 6.5) * 0.68 + diveSlope * 1.4;
-    const camTargetZ = 13.5 + boostOffsetZ;
+    const isOrbitBoss = state.cinematicCam === 'ORBIT_BOSS';
+    const camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56;
+    const camTargetY = isOrbitBoss ? baseFloor + 11.0 : baseFloor + 8.8 + (localY - 6.5) * 0.68 + diveSlope * 1.4;
+    const camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ;
     [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt);
     [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camTargetY, 7.0, dt);
     [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camTargetZ, 7.0, dt);
 
-    const lookTargetX = kin.shipPos.x * 0.42;
-    const lookTargetY = baseFloor + 7.4 + (localY - 6.5) * 0.55 - diveSlope * 3.2;
+    const lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42;
+    const lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55 - diveSlope * 3.2;
+    const lookTargetZ = isOrbitBoss ? -58.0 : -52.0;
     [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
       kin.lookPos.x,
       kin.lookVel.x,
@@ -818,7 +953,13 @@ export function createSimulation({
       8.5,
       dt
     );
-    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(kin.lookPos.z, kin.lookVel.z, -52.0, 8.5, dt);
+    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(
+      kin.lookPos.z,
+      kin.lookVel.z,
+      lookTargetZ,
+      8.5,
+      dt
+    );
 
     const sympRoll = clamp(kin.bank * 0.06, -0.044, 0.044);
     [kin.camRoll, kin.camRollVel] = stepCriticallyDampedSpring(kin.camRoll, kin.camRollVel, sympRoll, 6.0, dt);
@@ -1072,15 +1213,18 @@ export function createSimulation({
     }
     state.phaseTimer += dt;
     const t = state.phaseTimer;
-    if (t > 2.2 + state.waveCursor * 4.0 && state.waveCursor < 11) {
+    const approaching = director.isActive() && state.transition.seqId === 'bossApproach';
+    if (!approaching && t > 2.2 + state.waveCursor * 4.0 && state.waveCursor < 11) {
       dispatchSectorWave(state.waveCursor++);
     }
-    if (t > 6.5 + state.ringCursor * 8.5 && state.ringCursor < 5) {
+    if (!approaching && t > 6.5 + state.ringCursor * 8.5 && state.ringCursor < 5) {
       const r = state.ringCursor++;
       const ringFloor = getWaterfallFloorY(-155);
       spawnRing(r % 2 === 0 ? -10.5 : 10.5, ringFloor + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
     }
-    if (state.phaseTimer >= state.phase1Duration) enterPhase2Boss();
+    if (!approaching && state.phaseTimer >= state.phase1Duration - 3.0) {
+      director.start('bossApproach');
+    }
   }
 
   function stepBossBarbettes(b, dt) {
@@ -1107,14 +1251,13 @@ export function createSimulation({
     b.sinkTimer += dt;
     b.carrierHull.position.y -= (b.isAerial ? 6.2 : 3.2) * dt;
     b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, b.isAerial ? 1.15 : 0.31, 1 - Math.exp(-1.5 * dt));
-    if (Math.floor(b.sinkTimer * 6) !== Math.floor((b.sinkTimer - dt) * 6)) {
+    const expHz = b.sinkTimer > 1.5 ? 12 : 6;
+    if (Math.floor(b.sinkTimer * expHz) !== Math.floor((b.sinkTimer - dt) * expHz)) {
       _vA.set((Math.random() - 0.5) * 18, 6 + Math.random() * 6, -58 + (Math.random() - 0.5) * 32);
-      spawnFireball(_vA, 1.8, false);
+      spawnFireball(_vA, b.sinkTimer > 1.8 ? 2.2 : 1.8, false);
     }
-    if (b.sinkTimer >= 2.8) {
-      if (state.level === 1 && canyonSceneryList.length > 0) enterLevel2();
-      else if (state.level === 2 && jungleSceneryList.length > 0) enterLevel3();
-      else endMission(true);
+    if (!director.isActive() && b.sinkTimer >= 2.8) {
+      performVictoryAdvance();
     }
   }
 
@@ -1299,37 +1442,55 @@ export function createSimulation({
     }
   }
 
-  function stepPhase2Boss(dt) {
-    const b = getActiveBoss();
-    state.phaseTimer += dt;
-    if (b.isSerpentine && b.subPhase !== 'SINKING') {
-      stepBoaCombatAI(b, dt);
-      stepBoaKinematics(b, state.phaseTimer, kin.shipPos, dt);
-      checkBoaPhysicalHits(b, dt);
-    } else if (b.isAerial && b.subPhase !== 'SINKING') {
-      b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
-      b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
-      b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
-    }
+  function stepBossRotors(b, dt) {
     for (let i = 0; i < b.shieldGens.length; i++) {
       const g = b.shieldGens[i];
       if (!g.alive) continue;
       g.rotor.rotation.y += 2.6 * dt;
       g.rotor.rotation.x += 1.4 * dt;
       if (b.isAerial) {
-        const pulse = 1.0 + 0.14 * Math.sin(state.phaseTimer * 7.5 + i * 1.4);
-        g.dome.scale.setScalar(pulse);
+        g.dome.scale.setScalar(1.0 + 0.14 * Math.sin(state.phaseTimer * 7.5 + i * 1.4));
         g.rotor.scale.setScalar(0.95 + 0.1 * Math.cos(state.phaseTimer * 9.0 + i));
       }
     }
-    stepBossBarbettes(b, dt);
-    stepBossCentralBeam(b, dt);
-    if (b.subPhase === 'B') stepBossCorePhaseB(b, dt);
+  }
+
+  function stepPhase2Boss(dt) {
+    const b = getActiveBoss();
+    state.phaseTimer += dt;
+    const revealReady = (state.bossRevealT ?? 1) >= 0.99;
+    b.root.scale.setScalar(revealReady ? 1 : lerp(0.84, 1.0, easeInOutCubic(state.bossRevealT ?? 1)));
+    if (b.isSerpentine && b.subPhase !== 'SINKING') {
+      stepBoaCombatAI(b, dt);
+      stepBoaKinematics(b, state.phaseTimer, kin.shipPos, dt);
+      if (revealReady) checkBoaPhysicalHits(b, dt);
+    } else if (b.isAerial && b.subPhase !== 'SINKING') {
+      b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
+      b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
+      b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+    }
+    stepBossRotors(b, dt);
+    if (revealReady) {
+      stepBossBarbettes(b, dt);
+      stepBossCentralBeam(b, dt);
+    }
+    if (b.subPhase === 'B' && revealReady) stepBossCorePhaseB(b, dt);
     else if (b.subPhase === 'SINKING') stepBossSink(b, dt);
+  }
+
+  function stepFleeingEnemy(pool, e, dt) {
+    e.currPos.z += Math.max(state.worldSpeed * 1.8, 120) * dt;
+    e.currPos.y += 14 * dt;
+    e.inScreen = e.currPos.z >= -155 && e.currPos.z <= -2;
+    if (e.currPos.z > 14) pool.releaseSlotIndex(e.poolIdx);
   }
 
   function stepSingleEnemy(pool, e, dt) {
     e.age += dt;
+    if (e.fleeing) {
+      stepFleeingEnemy(pool, e, dt);
+      return;
+    }
     if (state.level === 3 && state.phase === 1) {
       const localFloorY = getWaterfallFloorY(e.currPos.z);
       e.floorY = localFloorY;
@@ -1547,25 +1708,27 @@ export function createSimulation({
       state.damageFlashTimer -= dt;
       if (state.damageFlashTimer <= 0) damageVigEl.style.opacity = '0';
     }
+    director.update(dt);
     if (!state.started || state.ended) return;
 
-    if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - dt);
-    if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - dt);
+    const simDt = dt * (state.timeScale ?? 1);
+    if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);
+    if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - simDt);
     if (state.shield > 0 && state.shield <= 25) sound.playLowShieldAlert();
 
-    const { boostOffsetZ, targetFocal } = stepThrustAndSpeed(dt);
-    stepShipRig(dt);
-    stepCorridorCamera(dt, boostOffsetZ, targetFocal);
-    stepWeaponsAndLock(dt);
-    stepScenery(dt);
+    const { boostOffsetZ, targetFocal } = stepThrustAndSpeed(simDt);
+    stepShipRig(simDt);
+    stepCorridorCamera(simDt, boostOffsetZ, targetFocal);
+    stepWeaponsAndLock(simDt);
+    stepScenery(simDt);
 
-    if (state.phase === 1) stepPhase1Director(dt);
-    else stepPhase2Boss(dt);
+    if (state.phase === 1) stepPhase1Director(simDt);
+    else stepPhase2Boss(simDt);
 
-    stepEnemies(dt);
-    stepRings(dt);
-    stepProjectiles(dt);
-    stepFireballs(dt);
+    stepEnemies(simDt);
+    stepRings(simDt);
+    stepProjectiles(simDt);
+    stepFireballs(simDt);
     comms.updateComms(dt);
   }
 
@@ -1573,9 +1736,11 @@ export function createSimulation({
     savePrevState,
     stepPhysics,
     startMission,
+    retrySector,
     enterLevel2,
     enterLevel3,
     enterPhase2Boss,
+    skipTransition: () => director.skip(),
     spawnHomingBolt,
     triggerNovaBomb,
   };

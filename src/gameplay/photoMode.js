@@ -140,6 +140,7 @@ export function createPhotoController({
 
   function togglePhotoMode() {
     if (!state.started || state.ended) return;
+    if (state.transition?.active && !state.simPaused) return;
     state.simPaused = !state.simPaused;
     document.body.classList.toggle('photo-mode', state.simPaused);
     const banner = document.getElementById('photo-banner');

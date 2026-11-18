@@ -152,6 +152,10 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
 function handleCombatKey(e, ctx) {
   const { state, kin, sound, sim, haptics } = ctx;
   if (!state.started || state.ended || state.simPaused) return;
+  if (state.transition?.active && e.code === 'Space') {
+    sim.skipTransition?.();
+    return;
+  }
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
     triggerBarrelRoll(e.code, state, kin, sound, haptics);
   } else if (e.code === 'KeyB' && e.shiftKey) {
@@ -182,6 +186,13 @@ function bindButtonControls(state, sound, sim) {
     el.addEventListener('click', () => {
       blurActiveControl();
       sim.startMission(opts);
+    });
+  }
+  const retryBtn = document.getElementById('btn-retry-sector');
+  if (retryBtn) {
+    retryBtn.addEventListener('click', () => {
+      blurActiveControl();
+      sim.retrySector?.();
     });
   }
   document.getElementById('input-mode-pill').addEventListener('click', () => {

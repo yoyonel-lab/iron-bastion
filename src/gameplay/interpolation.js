@@ -43,10 +43,11 @@ function updateArwingVisuals(arwing, kin, thrustNorm, alpha, liveTime) {
 
 function updateSpeedLines(speedLines, state, thrustNorm, liveTime) {
   if (!speedLines || !state.started) return;
-  const scrollPhase = state.phase === 1 ? state.worldScrollZ : liveTime * 68;
-  const streakLenScale = 0.9 + thrustNorm * 1.65;
+  const warp = state.warpLinesBoost || 0;
+  const scrollPhase = (state.phase === 1 ? state.worldScrollZ : liveTime * 68) + warp * liveTime * 95;
+  const streakLenScale = 0.9 + thrustNorm * 1.65 + warp * 2.4;
   const yOff = state.plateauY || 0;
-  speedLines.mat.opacity = clamp(0.1 + thrustNorm * 0.22, 0.08, 0.42);
+  speedLines.mat.opacity = clamp(0.1 + thrustNorm * 0.22 + warp * 0.35, 0.08, 0.78);
   const pos = speedLines.positions;
   const seeds = speedLines.seeds;
   for (let i = 0; i < seeds.length; i++) {

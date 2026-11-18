@@ -146,10 +146,11 @@ export function createHudController({
     if (state.phase === 1) {
       const rem = Math.max(0, Math.ceil(state.phase1Duration - state.phaseTimer));
       const plateauTag = state.level === 3 && state.plateauY > 1 ? `${meta.p1Tag} // PLATEAU` : meta.p1Tag;
-      setText(elPhaseTag, 'phaseTag', plateauTag);
-      setText(elBossLabel, 'bossLbl', `APPROACHING ${meta.bossName}`);
-      setText(elBossPct, 'bossPct', `00:${String(rem).padStart(2, '0')}`);
-      setBarScale(elBossBar, 'bossW', state.phaseTimer / state.phase1Duration);
+      const approaching = state.transition?.active && state.transition.seqId === 'bossApproach';
+      setText(elPhaseTag, 'phaseTag', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
+      setText(elBossLabel, 'bossLbl', approaching ? `INCOMING ${meta.bossName}` : `APPROACHING ${meta.bossName}`);
+      setText(elBossPct, 'bossPct', approaching ? 'ALERT' : `00:${String(rem).padStart(2, '0')}`);
+      setBarScale(elBossBar, 'bossW', approaching ? 1 : state.phaseTimer / state.phase1Duration);
       return;
     }
     setText(elPhaseTag, 'phaseTag', meta.p2Tag);
