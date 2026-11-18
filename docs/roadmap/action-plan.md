@@ -1,0 +1,125 @@
+# Plan d'action & Suivi Technique — Iron Bastion
+
+> **Base de référence** : audit croisé sur commit `b7bbed9` (branche `main`), intégrant la review statique (`87b0617`) et les mesures empiriques du run `2026-11-18T15-19-54-936Z_23090RA98G_iron-bastion-matrix-auto` (`benchmarks/`).  
+> **Légende de suivi** : `[ ]` À faire · `[~]` En cours · `[x]` Résolu et vérifié (commit / run associé).
+
+---
+
+## 1. Synthèse de calibration (Code `b7bbed9` & Mesures)
+
+### Constats critiques confirmés dans le code
+- **Audio (`src/audio/SoundEngine.js`)** : `latencyHint` forcé à `'playback'` sur `MOBILE` (`469–493 ms` mesurés vs `261–277 ms` en `'interactive'`) ; `_scheduleDkcShaker` lit `this.noiseBuf` (`undefined` au lieu de `this.noiseBuffer`), rendant la piste shaker L3/B3 muette ; `bgmVoiceEndTimes` borne les durées à `0.55 s` (sous-comptage de polyphonie).
+- **Rendu — Double resample (`src/graphics/postfx.js`, `src/main.js`)** : `renderer.setPixelRatio(1)` + `renderer.setSize(innerWidth, innerHeight, false)` tandis que `composer.setSize(activeInternalW, activeInternalH)`. La passe finale `CinematicLensPass` écrit donc à `904×407` sur mobile même quand le RT interne est à `588×264` (`MOBILE`), et bride les écrans PC DPR-2.
+- **Rendu — POM non compilé-out (`src/graphics/materials.js`)** : `applyReliefMapping` exécute `smoothstep` + `buildCotangentFrame` (4× `dFdx/dFdy`) par fragment avant l'early-out `uParallaxScale <= 0.0001`, même quand `pomMode: 0`.
+- **HUD Layouts (`src/ui/hud.js`)** : `elBossBar.style.width` (couloirs) ainsi que `elShieldBar.style.width` et `elBoostBar.style.width` déclenchent des layouts Blink continus (`550–608` layouts / 5 s en couloir vs `24` sur Boss 1).
+- **Transitions (`src/gameplay/physics.js`, `src/core/state.js`)** : `enterPhase2Boss` exécute tout en 1 tick (`plateauY = 0`, cull décor, `releaseAllEnemies()`, pop-in boss, reset BGM sans fondu, `invulnTimer`/`trauma` non assainis). `state.levelTransitionTimer` est du code mort.
+- **Architecture & Inputs** : `physics.js` (`1 582` lignes) mêle simulation, direction de mission, collisions, caméra et DOM ; `loop.js` importe `gameplay/interpolation.js` et n'a ni `visibilitychange` ni `stop()` ; `gameplay/input.js` ne réinitialise pas clavier/souris au `blur`.
+
+### Précisions issues des derniers runs & fichiers hors-bundle
+- **Stage L3 Amazon déjà mesuré** (`5_sector3_amazon` dans `iron-bastion-matrix-auto`) : **`328–342` draw calls** et **`~105 621` triangles** (pire stage du jeu), faisant tomber `BALANCED` à **`73.8 FPS` (`1% Low 24.1 FPS`, max `66.6 ms`)** et `PERFORMANCE` à `97.9 FPS`.
+- **Charge WebAudio mesurée sur trace Chrome (`2500 ms`)** : `webaudioRenderMs = 1475.54 ms` (`webaudioTotalMs = 4376.02 ms`). La synthèse temps réel pèse lourd sur le thread audio et justifie pleinement le pré-rendu `OfflineAudioContext` en Phase C.
+- **Cache HTTP déjà borné dans `.htaccess`** : `Cache-Control "public, max-age=60, must-revalidate"` est actif sur `.html/.js/.mjs/.css`. Le risque restant au déploiement est le `rsync --delete` non atomique.
+- **Fixes déjà en place à `b7bbed9`** : sauvegarde immédiate du preset avant rebuild composer (`src/ui/settingsPanel.js`) et animations bio-mimétiques L3 (`469c82a`).
+
+---
+
+## 2. Roadmap d'exécution par phases
+
+### Phase A — Quick Wins P0 & Re-mesure `task perf:matrix`
+*Objectif : appliquer les correctifs à fort ROI et faible risque, puis mesurer le delta sur Redmi Note 13 Pro+ 5G.*
+
+- [ ] **A1 · `latencyHint: 'interactive'` + fixes BGM 1-ligne** *(P0 — Audio)*
+  - **Cible** : `src/audio/SoundEngine.js` (`init`, `_scheduleDkcShaker`, `updateBGM`)
+  - **Action** : passer `latencyHint` à `'interactive'` sur tous presets ; corriger `this.noiseBuf` → `this.noiseBuffer` ; stocker le vrai `stopTime` dans `bgmVoiceEndTimes`.
+  - **Critère** : latence audio `MOBILE` abaissée de ~`470–493 ms` vers ~`260–277 ms` en BT ; piste shaker L3/B3 audible ; `task qa` vert.
+- [ ] **A2 · Barres HUD en `transform: scaleX()`** *(P0 — Rendu/UI)*
+  - **Cible** : `src/ui/hud.js`, `styles/main.css`
+  - **Action** : remplacer `.style.width` sur `elBossBar`, `elShieldBar` et `elBoostBar` par `transform: scaleX(...)` (`transform-origin: left`) et throttler la mise à jour texte à `10 Hz`.
+  - **Critère** : chute des layouts Blink en couloir (`550–608` → proche de `0` / 5 s) dans `task perf:matrix` ; hausse du `1% Low`.
+- [ ] **A3 · Aligner le bitmap canvas sur le Render Target + désactiver MSAA backbuffer** *(P0 — Rendu)*
+  - **Cible** : `src/graphics/postfx.js` (`resizeRenderer`), `src/main.js`
+  - **Action** : dimensionner le canvas WebGL à `activeInternalW × activeInternalH` (`setSize(..., false)` sans `setPixelRatio(1)` discordant) ; passer `antialias: false` à `WebGLRenderer` (le MSAA reste géré par `settings.msaa` sur le RT HDR).
+  - **Critère** : `CinematicLensPass` s'exécute à la résolution interne du preset (validation visuelle PC DPR-2 et Redmi + gains `Sub`/GPU sur `MOBILE`).
+- [ ] **A4 · Compile-out POM quand `pomMode: 0` + fade vertex** *(P0 — Rendu/Shaders)*
+  - **Cible** : `src/graphics/materials.js` (`applyReliefMapping`), `src/ui/settingsPanel.js`
+  - **Action** : piloter le relief via `material.defines.USE_RELIEF` + `customProgramCacheKey` (recompile proprement à la bascule `pomMode`) ; calculer `reliefDistFade` en vertex (`vReliefFade`).
+  - **Critère** : `MOBILE`/`PERFORMANCE` ne paient plus `buildCotangentFrame` ni `dFdx/dFdy` ; gain mesuré en couloir sur `BALANCED`/`HIGH` lors de la matrice.
+- [ ] **A5 · Reset d'inputs clavier/souris au `blur` / `visibilitychange`** *(P0 — Inputs)*
+  - **Cible** : `src/gameplay/input.js`, `src/ui/mobileShell.js`
+  - **Action** : vider `keys`, `fireHeld`, `mouseAim` sur `blur` et `visibilitychange` (`hidden`), aligné sur `touchControls.releaseAll()` et `gamepad.release()`.
+  - **Critère** : aucun blocage de mouvement/tir/turbo après alt-tab ou perte de focus.
+- [ ] **A6 · Campagne de validation `task perf:matrix`** *(P0 — Vérification)*
+  - **Action** : lancer `task verify` puis `task perf:matrix` (5×6) sur smartphone ADB.
+  - **Critère** : archiver le run comparatif dans `benchmarks/runs/` et vérifier `Layouts`, `Aud Lat`, `Sub` et `1% Low` ; évaluer la remontée de `MOBILE.resScale` (`65 → 75/80`).
+
+---
+
+### Phase B — Transitions Narratives & `TransitionDirector`
+*Objectif : éliminer les cuts secs (F1/F3/F5/F7) sans coût GPU mobile supplémentaire.*
+
+- [ ] **B1 · Quick wins transitions (demi-journée)** *(P0 — Transitions/Audio)*
+  - **Cible** : `src/gameplay/physics.js`, `src/audio/SoundEngine.js`, `styles/main.css`
+  - **Action** : remplacer `releaseAllEnemies()` par un état `flee` (drain naturel vers `z > 14`) ; implémenter crossfade BGM A/B (`0.8 s`) + `playStinger()` + ducking `pushComms` ; assainir `invulnTimer`, `trauma`, `lockedTarget` et `worldScrollZ` aux frontières.
+  - **Critère** : aucun ennemi ou VFX ne pop-out/persiste salement au déclenchement boss ; enchaînement audio continu.
+- [ ] **B2 · `TransitionDirector` v1 + séquence d'approche boss** *(P0 — Transitions)*
+  - **Cible** : `src/gameplay/transitionDirector.js` (nouveau), `src/gameplay/physics.js`, `src/core/state.js`, `src/gameplay/input.js`
+  - **Action** : séquenceur de beats déterministe avancé dans `stepPhysics` (`{ at, dur, onStart, onUpdate, onEnd }`, zéro alloc, `skip()` idempotent) ; scinder `enterPhase2Boss` en approche (`-3 s` alerte) → drain vagues + morph fog → warp-in (`bossRevealT` + caméra `ORBIT_BOSS` springée) → armement avec grâce ; bloquer `P` (Photo Mode) pendant une transition active.
+  - **Critère** : tests unitaires déterministes (y compris invariant `skip()` = état final complet) ; `task test:e2e` vert.
+- [ ] **B3 · Séquence Victoire → Niveau suivant (whiteout + swap couvert)** *(P0 — Transitions)*
+  - **Cible** : `src/gameplay/transitionDirector.js`, `src/gameplay/physics.js`, `src/graphics/environment.js`, `index.html`, `styles/main.css`
+  - **Action** : enrichir `stepBossSink` (`timeScale` slow-mo + chaîne d'explosions) → whiteout DOM + flash `uExposure` → exécuter `enterLevel2/3` sous écran couvert (inclut `plateauY` et swap décor) → bandeau `#sector-banner` + boost `speedLines` en révélation.
+  - **Critère** : aucun swap géométrique ou téléport vertical visible à l'écran ; tests `level2_canyon` et `level3_amazon` adaptés via `director.finish()`.
+- [ ] **B4 · Séquence Mort → Respawn Checkpoint secteur** *(P1 — Transitions)*
+  - **Cible** : `src/gameplay/transitionDirector.js`, `src/gameplay/physics.js`, `index.html`
+  - **Action** : slow-mo `0.3` + tumble vaisseau → fade noir → option « Retry Sector » conservant `weaponTier` et score (`-15 %`), réarmant `invulnTimer = 2.0`.
+- [ ] **B5 · Fade-in `startMission` + reset `worldScrollZ`** *(P1 — Transitions)*
+  - **Cible** : `src/gameplay/physics.js`
+
+---
+
+### Phase C — Goulots L3, Audio CPU & Clean Architecture
+*Objectif : résorber les 340 draws / 105k tris de L3, soulager le thread WebAudio (`1475 ms / 2500 ms`), et dé-monolithiser `physics.js`.*
+
+- [ ] **C1 · Instancing L3 Amazon, Ennemis & Fireballs + precompile shaders** *(P1 — Rendu)*
+  - **Cible** : `src/entities/jungleScenery.js`, `src/core/arena.js`, `src/entities/enemies.js`, `src/main.js`
+  - **Action** : convertir `fireballPool` (3 `InstancedMesh` : core/shock/puff), ennemis pré-mergés et franges/fronds/banks L3 répétés en `InstancedMesh` ; ajouter `renderer.compile(scene, camera)` au boot avec boss/effets visibles une frame puis masqués (fin des hitches `50–66 ms` en phase 2).
+  - **Critère** : baisse drastique des `Calls` sur `5_sector3_amazon` (`328–342` → objectif `< 150`) mesurée par `task perf:matrix`.
+- [ ] **C2 · Pré-rendu BGM via `OfflineAudioContext` (lazy par niveau)** *(P1 — Audio)*
+  - **Cible** : `src/audio/SoundEngine.js`
+  - **Action** : pré-rendre les boucles par bus de piste (mono int16) pour conserver mute/EQ/duck/crossfade actifs tout en remplaçant la synthèse note-à-note runtime ; ajouter `steal-oldest`, `devicechange` et rebuild contexte si bascule `MOBILE` ↔ desktop.
+  - **Critère** : chute de `webaudioRenderMs` (`1475 ms` → objectif `< 150 ms` / 2500 ms) dans la trace Chrome `task perf:matrix`.
+- [ ] **C3 · Découpage `physics.js` & Outbox sim → présentation** *(P1 — Architecture)*
+  - **Cible** : `src/gameplay/physics.js`, `src/core/loop.js`, `src/gameplay/input.js`, `src/core/arena.js`, `eslint.config.mjs`
+  - **Action** : extraire `missionDirector.js`, `combatSystem.js`, `bossSystem.js`, `collisions.js`, `cameraRig.js`, `sector.js` ; introduire un ring-buffer Outbox d'événements (audio/haptics/DOM hors simulation) ; déplacer `loop.js` (`visibilitychange` + `stop()`) et `input.js` (`input/keyboardMouse.js`) ; ajouter `no-restricted-imports` dans `eslint.config.mjs` ; figer contrat `debugApi.js`.
+  - **Critère** : `task qa` vert (complexité cognitive `<= 15`), réduction des stubs de test.
+- [ ] **C4 · Centralisation DA (`palette.js`), fonts & télégraphes** *(P1 — Design)*
+  - **Cible** : `src/graphics/palette.js` (nouveau), `src/graphics/materials.js`, `index.html`, `styles/main.css`
+  - **Action** : unifier les ~80 littéraux hex/HDR + règle de faction énergétique ; self-hoster ou nettoyer les déclarations `Inter`/`JetBrains Mono` ; uniformiser le télégraphe muzzle-ramp + hit-flash + rotation rotors Gunship.
+- [ ] **C5 · Polish P1/P2 Rendu & Inputs** *(P1/P2)*
+  - **Action** : bloom `BALANCED` en 3 mips ou `bloomDiv: 8` ; dynamic res scaler bidirectionnel tous presets ; input buffering du roll (`100–120 ms`) ; rumble manette (`vibrationActuator`) + gâchettes analogiques ; mapping AZERTY clair ; sur PC : `anisotropy = 8`, ombres directionnelles `sunLight` gated `HIGH/ULTRA`, `rt2` non-MSAA.
+
+---
+
+### Phase D — Documentation Diátaxis, Déploiement Atomique & CI
+*Objectif : aligner la documentation avec le code réel, la déployer en ligne, et automatiser la QA.*
+
+- [ ] **D1 · Correctifs documentaires immédiats & Viewers Vue** *(P0 — Docs)*
+  - **Cible** : `docs/.vitepress/theme/components/ThreeAudioStage.vue`, `ThreeModelViewer.vue`, `ThreeBiomeViewer.vue`, `bgm.html`, `docs/architecture/audio-engine.md`, `docs/architecture/mobile-performance.md`, `docs/architecture/mobile-benchmarks.md`, `docs/index.md`
+  - **Action** : corriger `s.playBomb()` → `s.playNovaBomb()` ; aligner BPM Level 3 / Boss 3 (`116` / `152`) et Boss 2 (`88`) ; corriger « 14 modèles » → `23` ; baliser la contradiction `latencyHint` `[état: actuel]` / `[état: cible]` ; corriger le lien scénario `iron-bastion-matrix-auto.json` ; ajouter `dispose()` + `IntersectionObserver` dans les viewers 3D (`task doc:check` vert).
+- [ ] **D2 · Déploiement o2switch atomique + publication `docs/`** *(P0 — Déploiement/Docs)*
+  - **Cible** : `scripts/deploy_o2switch.sh`, `Taskfile.yml`, `scripts/perf_adb.mjs`
+  - **Action** : déployer le build VitePress (`task doc:build`) vers `public_html/iron-bastion/docs/` ; passer `deploy_o2switch.sh` en `releases/<timestamp>` + symlink `current` (rollback instantané, zéro mix ES modules pendant rsync) + `--max-time` sur `curl` ; rendre le package Android configurable dans `perf_adb.mjs` (support Brave par défaut/flag).
+- [ ] **D3 · Refonte arborescence Diátaxis** *(P1 — Docs)*
+  - **Cible** : `docs/` (`tutoriels/`, `how-to/`, `reference/`, `explanation/`, `labo/`), `README.md`
+  - **Action** : appliquer `1 page = 1 quadrant` (scinder `quickstart-and-controls.md` et `mobile-performance.md`, créer tutoriels « Premier vol » et « Campagne benchmark ADB », centraliser la table `Taskfile` en source unique dans `reference/commandes-taskfile.md`, déplacer les viewers lourds dans `labo/`).
+- [ ] **D4 · Pipeline CI GitHub Actions** *(P0 — CI)*
+  - **Cible** : `.github/workflows/ci.yml` (nouveau)
+  - **Action** : exécuter `task check` + `task qa` (avec mode offline OSV si réseau restreint) + `task doc:check` sur PR/push, plus `workflow_dispatch` pour déploiement manuel contrôlé.
+
+---
+
+## 3. Journal d'avancement & Résolutions
+
+| Date | Item(s) | Statut | Détail / Mesure | Commit / Run |
+| :--- | :--- | :--- | :--- | :--- |
+| `2026-11-18` | Calibration initiale | `[x]` | Création du plan d'action consolidé à partir de la review statique (`87b0617`) et du run 5×6 `iron-bastion-matrix-auto` (`b7bbed9`). | `b7bbed9` |

@@ -16,8 +16,13 @@ export default withMermaid(
         { text: 'Perf Mobile', link: '/architecture/mobile-performance' },
         { text: 'Benchmarks', link: '/architecture/mobile-benchmarks' },
         { text: 'Modèles 3D', link: '/entities/3d-models' },
+        { text: 'Plan d’action', link: '/roadmap/action-plan' },
       ],
       sidebar: [
+        {
+          text: 'Suivi & Roadmap',
+          items: [{ text: 'Plan d’action technique', link: '/roadmap/action-plan' }],
+        },
         {
           text: 'Guide & Contrôles',
           items: [{ text: 'Quickstart & Contrôles', link: '/guides/quickstart-and-controls' }],

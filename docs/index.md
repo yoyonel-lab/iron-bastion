@@ -17,6 +17,7 @@ Portail d'architecture et d'inspection 3D temps réel du rail-shooter **Iron Bas
 | **Performance Mobile (`60–80 FPS`)** | Profilage CDP workstation (`task perf:mobile`) et ADB sur **Redmi Note 13 Pro+ 5G** (`task perf:adb`, `Mali-G610 MC4`) | [Performance Mobile](architecture/mobile-performance.md) |
 | **Benchmarks Mobiles & Historique** | Tableau de bord interactif multi-presets (`MOBILE` → `ULTRA`), archivage SQLite & traces `.gz` (`task perf:matrix`) | [Benchmarks Mobiles](architecture/mobile-benchmarks.md) |
 | **Inspecteur 3D Interactif** | Visionneuse Three.js en direct des 14 modèles loftés (Arwing, escadrilles, Bosses, plateformes, ponts et G-Rings) | [Inspecteur 3D Interactif](entities/3d-models.md) |
+| **Plan d’action & Suivi** | Feuille de route P0/P1/P2 calibrée sur le code et les benchmarks (Rendu, Audio, Transitions, Architecture, Docs, CI) | [Plan d’action technique](roadmap/action-plan.md) |
 
 ---
 
