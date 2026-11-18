@@ -31,6 +31,20 @@
         >
           Boss 02 : Titania Goliath (176 BPM)
         </button>
+        <button
+          class="ctrl-btn"
+          :class="{ active: bgmPlaying && activeBgmKey === 'level3' }"
+          @click="playScore('level3')"
+        >
+          S03 : Guiana Amazon (136 BPM)
+        </button>
+        <button
+          class="ctrl-btn"
+          :class="{ active: bgmPlaying && activeBgmKey === 'boss3' }"
+          @click="playScore('boss3')"
+        >
+          Boss 03 : Mecha-Boa (168 BPM)
+        </button>
         <button v-if="bgmPlaying" class="ctrl-btn sfx-btn" @click="bgmPlaying = false">Stop BGM</button>
       </div>
     </div>

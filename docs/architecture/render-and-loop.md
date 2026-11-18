@@ -6,7 +6,7 @@ Cette page documente l'architecture de la boucle de simulation découplée (`src
 
 ## 1. Laboratoire 3D Live : Biomes, Ciel Rayleigh/Mie & Océan GGX
 
-Testez en direct le shader atmosphérique (`skyMat`), l'océan spéculaire GGX à double carte normale contrarotative (`oceanMat`), l'éclairage IBL pré-calculé (`PMREMGenerator`) et le fondu de biome entre **Sector 01 (Océan Céruléen)** et **Sector 02 (Red Canyon)** :
+Testez en direct le shader atmosphérique (`skyMat`), l'océan spéculaire GGX à double carte normale contrarotative (`oceanMat` avec reflets ciel bleu et canopée verte en Amazonie), l'éclairage IBL pré-calculé (`PMREMGenerator`) et le fondu de biome entre **Sector 01 (Océan Céruléen)**, **Sector 02 (Red Canyon)** et **Sector 03 (Guyane Amazonie)** :
 
 <ThreeBiomeViewer :height="400" />
 

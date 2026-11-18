@@ -14,12 +14,21 @@ const models = [
   { id: 'interceptor', label: 'Canyon Interceptor (Sector 02)', dist: 7.5 },
   { id: 'crawler', label: 'River Crawler (Sector 02)', dist: 8.5 },
   { id: 'gunship', label: 'Canyon Gunship (Sector 02)', dist: 12 },
+  { id: 'wasp', label: 'Jungle Canopy Wasp (Sector 03)', dist: 7.5 },
+  { id: 'piranha', label: 'River Piranha Skimmer (Sector 03)', dist: 7.5 },
+  { id: 'cayman', label: 'Cayman Canopy Gunship (Sector 03)', dist: 12 },
   { id: 'bastion', label: 'Iron Bastion Boss (Sector 01)', dist: 46 },
   { id: 'goliath', label: 'Canyon Goliath Boss (Sector 02)', dist: 38 },
+  { id: 'boa', label: 'Mecha-Boa Constrictor Boss (Sector 03)', dist: 52 },
   { id: 'oilrig', label: 'Offshore Oil Rig (Megascenery)', dist: 42 },
   { id: 'radar', label: 'Marine Radar Bastion', dist: 34 },
   { id: 'bridge', label: 'Red Canyon Bridge', dist: 48 },
   { id: 'butte', label: 'Arizona Canyon Butte', dist: 36 },
+  { id: 'junglearch', label: 'Guiana Mossy Arch (Sector 03)', dist: 48 },
+  { id: 'junglebank', label: 'Amazon Rainforest Bank (Sector 03)', dist: 38 },
+  { id: 'snag', label: 'Petit-Saut Flooded Snags (Sector 03)', dist: 22 },
+  { id: 'islet', label: 'Kourou River Islet (Sector 03)', dist: 24 },
+  { id: 'waterfall', label: 'Guiana Plateau Waterfall (Sector 03)', dist: 62 },
   { id: 'gring', label: 'G-Rings (Standard & Upgrade)', dist: 12 },
 ];
 
@@ -106,8 +115,10 @@ onMounted(async () => {
     enemies,
     scenery,
     canyonScenery,
+    jungleScenery,
     { createIronBastionBoss },
     { createCanyonGoliathBoss },
+    { createAmazonBoaBoss, stepBoaKinematics },
   ] = await Promise.all([
     import('three'),
     import('three/addons/controls/OrbitControls.js'),
@@ -117,8 +128,10 @@ onMounted(async () => {
     import('../../../../src/entities/enemies.js'),
     import('../../../../src/entities/scenery.js'),
     import('../../../../src/entities/canyonScenery.js'),
+    import('../../../../src/entities/jungleScenery.js'),
     import('../../../../src/entities/IronBastionBoss.js'),
     import('../../../../src/entities/CanyonGoliathBoss.js'),
+    import('../../../../src/entities/AmazonBoaBoss.js'),
   ]);
 
   const textures = buildTextures();
@@ -147,6 +160,9 @@ onMounted(async () => {
       if (id === 'interceptor') return { root: enemies.createInterceptorMesh(textures) };
       if (id === 'crawler') return { root: enemies.createCrawlerMesh(textures) };
       if (id === 'gunship') return { root: enemies.createGunshipMesh(textures) };
+      if (id === 'wasp') return { root: enemies.createWaspMesh(textures) };
+      if (id === 'piranha') return { root: enemies.createPiranhaMesh(textures) };
+      if (id === 'cayman') return { root: enemies.createCaymanMesh(textures) };
       if (id === 'bastion') {
         const b = createIronBastionBoss(materials);
         b.root.visible = true;
@@ -179,6 +195,24 @@ onMounted(async () => {
             g.coreSphere.rotation.y = t * 2.2;
             const s = 0.85 + Math.sin(t * 6) * 0.25;
             g.beamChargeOrb.scale.setScalar(s);
+          },
+        };
+      }
+      if (id === 'boa') {
+        const boa = createAmazonBoaBoss(materials);
+        boa.root.visible = true;
+        boa.root.position.set(0, -8, 12);
+        boa.coreSphere.visible = true;
+        boa.beamChargeOrb.visible = true;
+        return {
+          root: boa.root,
+          step(t) {
+            stepBoaKinematics(boa, t, null);
+            for (let i = 0; i < boa.shieldGens.length; i++) {
+              boa.shieldGens[i].rotor.rotation.y = t * 2.6;
+              boa.shieldGens[i].rotor.rotation.x = t * 1.4;
+            }
+            boa.coreSphere.rotation.y = t * 2.2;
           },
         };
       }
@@ -219,6 +253,37 @@ onMounted(async () => {
         const bt = canyonScenery.createDesertButte(materials, true);
         bt.position.set(0, -10, 0);
         return { root: bt };
+      }
+      if (id === 'junglearch') {
+        const ar = jungleScenery.createJungleArch(materials);
+        ar.position.set(0, -8, 0);
+        return { root: ar };
+      }
+      if (id === 'junglebank') {
+        const bk = jungleScenery.createJungleBank(materials, 0);
+        bk.position.set(0, -8, 0);
+        return { root: bk };
+      }
+      if (id === 'snag') {
+        const sn = jungleScenery.createFloodedSnags(materials, 1);
+        sn.position.set(0, -6, 0);
+        return { root: sn };
+      }
+      if (id === 'islet') {
+        const isl = jungleScenery.createJungleIslet(materials, 0);
+        isl.position.set(0, -4, 0);
+        return { root: isl };
+      }
+      if (id === 'waterfall') {
+        const wf = jungleScenery.createBossWaterfallBackdrop(materials);
+        wf.visible = true;
+        wf.position.set(0, -14, 0);
+        return {
+          root: wf,
+          step(t) {
+            if (wf.userData.waterfallMat) wf.userData.waterfallMat.uniforms.uTime.value = t;
+          },
+        };
       }
       const grp = new THREE.Group();
       const rStd = scenery.createGRing(false);

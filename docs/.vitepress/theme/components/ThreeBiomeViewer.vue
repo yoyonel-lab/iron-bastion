@@ -6,6 +6,7 @@ const props = defineProps({
 });
 
 const biomeMix = ref(0);
+const jungleMix = ref(0);
 const scrollSpeed = ref(72);
 const containerRef = ref(null);
 
@@ -18,8 +19,8 @@ let arwing = null;
 let rafId = 0;
 let resizeObs = null;
 
-watch(biomeMix, (v) => {
-  if (envRef) envRef.updateBiome(Number(v));
+watch([biomeMix, jungleMix], ([c, j]) => {
+  if (envRef) envRef.updateBiome(Number(c), Number(j));
 });
 
 onMounted(async () => {
@@ -59,7 +60,7 @@ onMounted(async () => {
 
   const textures = buildTextures();
   envRef = createEnvironment(scene, renderer, textures, { ibl: 0.62 });
-  envRef.updateBiome(Number(biomeMix.value));
+  envRef.updateBiome(Number(biomeMix.value), Number(jungleMix.value));
 
   arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
@@ -119,8 +120,12 @@ onBeforeUnmount(() => {
   <div class="three-viewer-card">
     <div class="three-viewer-toolbar">
       <label class="tv-slider">
-        <span>Biome (Sector 01 Océan &rarr; Sector 02 Canyon) : <b>{{ Number(biomeMix).toFixed(2) }}</b></span>
+        <span>Canyon (S02) : <b>{{ Number(biomeMix).toFixed(2) }}</b></span>
         <input v-model="biomeMix" type="range" min="0" max="1" step="0.02" />
+      </label>
+      <label class="tv-slider">
+        <span>Amazonie (S03) : <b>{{ Number(jungleMix).toFixed(2) }}</b></span>
+        <input v-model="jungleMix" type="range" min="0" max="1" step="0.02" />
       </label>
       <label class="tv-slider">
         <span>Vitesse corridor : <b>{{ scrollSpeed }} m/s</b></span>

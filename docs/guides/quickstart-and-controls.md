@@ -29,6 +29,8 @@ task verify
 - `2` : **Sector 02: Red Canyon** (Secteur 02 — Canyon de grès rouge).
 - `3` : **Direct Boss Assault** (Boss 1 — Porte-avions *Iron Bastion*).
 - `4` : **Direct Goliath Boss** (Boss 2 — Forteresse aérienne *Canyon Goliath*).
+- `5` : **Sector 03: Guiana Amazon** (Secteur 03 — Plateau amazonien, cascade & bassin inondé).
+- `6` : **Direct Mecha-Boa Boss** (Boss 3 — Serpent mécanique *Mecha-Boa*).
 - `Flèches` : naviguer entre les boutons ; `Entrée` / `Espace` : valider (`Entrée` / `Espace` / `R` sur l'écran de fin pour rejouer).
 
 ### Vol & Combat
