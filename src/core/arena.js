@@ -174,9 +174,9 @@ export function createWorldArenas(dynamicGroup, textures) {
     crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 2.5, 380)),
     gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 3.4, 620)),
     interceptor: new ArenaPool(14, () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 2.2, 300)),
-    wasp: new ArenaPool(12, () => makeEnemySlot('wasp', createWaspMesh(textures), 2.2, 320)),
-    piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 2.5, 400)),
-    cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 3.5, 680)),
+    wasp: new ArenaPool(12, (i) => makeEnemySlot('wasp', createWaspMesh(textures, i), 2.3, 320)),
+    piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 2.6, 400)),
+    cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 3.6, 680)),
   };
 
   // Fixed flat view of all enemy slots (never grows/shrinks, zero GC)

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
+export { createWaspMesh, createPiranhaMesh, createCaymanMesh } from './amazonEnemies.js';
 
 let enemyAssetCache = null;
 
@@ -130,40 +131,6 @@ function getEnemyAssets(textures) {
     ]),
     interceptorWingRGeo: buildSweptAirfoil([0.32, 0.02, 0.9], 1.45, 0.09, [2.4, -0.18, -1.15], 0.38, 0.04),
     interceptorWingLGeo: buildSweptAirfoil([-0.32, 0.02, 0.9], 1.45, 0.09, [-2.4, -0.18, -1.15], 0.38, 0.04),
-
-    waspBodyMat: new THREE.MeshStandardMaterial({
-      color: 0x2a944a,
-      map: textures.venomMap,
-      roughness: 0.34,
-      metalness: 0.62,
-    }),
-    waspEnergyMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(3.4, 2.2, 0.35),
-      side: THREE.DoubleSide,
-    }),
-    waspWingRGeo: buildSweptAirfoil([0.28, 0.14, -0.4], 1.15, 0.08, [2.6, 0.55, 0.6], 0.35, 0.04),
-    waspWingLGeo: buildSweptAirfoil([-0.28, 0.14, -0.4], 1.15, 0.08, [-2.6, 0.55, 0.6], 0.35, 0.04),
-    waspFinRGeo: buildSweptAirfoil([0.22, -0.05, -0.2], 0.85, 0.06, [1.8, -0.45, 0.8], 0.28, 0.03),
-    waspFinLGeo: buildSweptAirfoil([-0.22, -0.05, -0.2], 0.85, 0.06, [-1.8, -0.45, 0.8], 0.28, 0.03),
-
-    piranhaMat: new THREE.MeshStandardMaterial({
-      color: 0x1a725c,
-      map: textures.armorMap,
-      roughness: 0.36,
-      metalness: 0.58,
-    }),
-    piranhaFinGeo: buildLoftedHull([
-      { z: -1.4, hw: 0.06, topY: 0.35, chineY: 0.28, botY: 0.22 },
-      { z: 0.4, hw: 0.14, topY: 1.35, chineY: 0.72, botY: 0.25 },
-      { z: 1.8, hw: 0.08, topY: 0.8, chineY: 0.5, botY: 0.22 },
-    ]),
-
-    caymanMat: new THREE.MeshStandardMaterial({
-      color: 0x3b6e32,
-      map: textures.armorMap,
-      roughness: 0.44,
-      metalness: 0.5,
-    }),
   };
   return enemyAssetCache;
 }
@@ -234,21 +201,6 @@ function buildPreMergedEnemyGeos(a) {
     [nozSmall, [0.36, 0.05, 1.85]],
   ]);
   nozSmall.dispose();
-
-  a.waspMergedBodyGeo = mergeStaticGeometry([
-    [a.interceptorCoreGeo],
-    [a.waspWingLGeo],
-    [a.waspWingRGeo],
-    [a.waspFinLGeo],
-    [a.waspFinRGeo],
-  ]);
-  a.piranhaMergedBodyGeo = mergeStaticGeometry([[a.skimmerMergedBodyGeo], [a.piranhaFinGeo]]);
-  a.caymanMergedBodyGeo = mergeStaticGeometry([[a.gunshipMergedBodyGeo], [a.piranhaFinGeo, [0, 0.72, 0.3]]]);
-  a.caymanMergedDarkGeo = mergeStaticGeometry([
-    [a.gunshipMergedNacelleGeo],
-    [a.crawlerBarrelGeo, [-1.45, 0.12, -2.2], [Math.PI / 2, 0, 0]],
-    [a.crawlerBarrelGeo, [1.45, 0.12, -2.2], [Math.PI / 2, 0, 0]],
-  ]);
 }
 
 export function createXFoilMesh(textures) {
@@ -322,48 +274,5 @@ export function createInterceptorMesh(textures) {
   const eye = new THREE.Mesh(a.xfoilEyeGeo, a.crawlerVisorMat);
   eye.position.set(0, 0.12, -1.55);
   g.add(eye);
-  return freezeStaticMatrices(g);
-}
-
-export function createWaspMesh(textures) {
-  const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(a.waspMergedBodyGeo, a.waspBodyMat));
-  g.add(new THREE.Mesh(a.interceptorMergedNozzleGeo, a.waspEnergyMat));
-
-  const eye = new THREE.Mesh(a.xfoilEyeGeo, a.xfoilEyeMat);
-  eye.position.set(0, 0.14, -1.65);
-  g.add(eye);
-  g.scale.setScalar(1.38);
-  return freezeStaticMatrices(g);
-}
-
-export function createPiranhaMesh(textures) {
-  const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(a.piranhaMergedBodyGeo, a.piranhaMat));
-  g.add(new THREE.Mesh(a.skimmerMergedWakeGeo, a.skimmerWakeMat));
-
-  const visor = new THREE.Mesh(a.crawlerVisorGeo, a.crawlerVisorMat);
-  visor.position.set(0, 0.56, -1.35);
-  g.add(visor);
-  g.scale.setScalar(1.32);
-  return freezeStaticMatrices(g);
-}
-
-export function createCaymanMesh(textures) {
-  const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(a.caymanMergedBodyGeo, a.caymanMat));
-  g.add(new THREE.Mesh(a.caymanMergedDarkGeo, a.crawlerDarkMat));
-  g.add(new THREE.Mesh(a.gunshipMergedRotorGeo, a.waspEnergyMat));
-
-  const visor = new THREE.Mesh(a.crawlerVisorGeo, a.xfoilEyeMat);
-  visor.position.set(0, 0.58, -2.55);
-  g.add(visor);
-  g.scale.setScalar(1.28);
   return freezeStaticMatrices(g);
 }

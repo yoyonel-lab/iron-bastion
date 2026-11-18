@@ -116,13 +116,15 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
 
 test('Level 3 enemies (wasp, piranha, cayman), patterns, and Mecha-Boa Boss build & animate cleanly', () => {
   const { tex, mats } = makeMats();
-  const wasp = createWaspMesh(tex);
-  const piranha = createPiranhaMesh(tex);
-  const cayman = createCaymanMesh(tex);
+  const toucan = createWaspMesh(tex, 0);
+  const macaw = createWaspMesh(tex, 1);
+  const caiman = createPiranhaMesh(tex);
+  const spider = createCaymanMesh(tex);
 
-  assert.ok(wasp.children.length >= 3);
-  assert.ok(piranha.children.length >= 3);
-  assert.ok(cayman.children.length >= 4);
+  assert.equal(toucan.children.length, 4);
+  assert.equal(macaw.children.length, 6);
+  assert.equal(caiman.children.length, 5);
+  assert.equal(spider.children.length, 4);
 
   assert.equal(getEnemyMaxHp('wasp'), 24);
   assert.equal(getEnemyMaxHp('piranha'), 44);
