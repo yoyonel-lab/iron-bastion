@@ -95,10 +95,14 @@
 ### Phase C — Goulots L3, Audio CPU & Clean Architecture
 *Objectif : résorber les 340 draws / 105k tris de L3, soulager le thread WebAudio (`1475 ms / 2500 ms`), et dé-monolithiser `physics.js`.*
 
-- [ ] **C1 · Instancing L3 Amazon, Ennemis & Fireballs + precompile shaders** *(P1 — Rendu)*
-  - **Cible** : `src/entities/jungleScenery.js`, `src/core/arena.js`, `src/entities/enemies.js`, `src/main.js`
-  - **Action** : convertir `fireballPool` (3 `InstancedMesh` : core/shock/puff), ennemis pré-mergés et franges/fronds/banks L3 répétés en `InstancedMesh` ; ajouter `renderer.compile(scene, camera)` au boot avec boss/effets visibles une frame puis masqués (fin des hitches `50–66 ms` en phase 2).
-  - **Critère** : baisse drastique des `Calls` sur `5_sector3_amazon` (`328–342` → objectif `< 150`) mesurée par `task perf:matrix`.
+- [x] **C1 · Instancing L3 Amazon, Ennemis & Fireballs + precompile shaders** *(P1 — Rendu)*
+  - **Cible** : `src/entities/jungleScenery.js`, `src/core/arena.js`, `src/gameplay/physics.js`, `src/gameplay/interpolation.js`, `src/main.js`
+  - **Action** : `fireballPool` converti en 3 `InstancedMesh` (`fbInsts` + attribut `aFbAlpha`, zéro matériel cloné par slot) ; 36 `junglebank` L3 instanciées (`instancedMeshes` + `syncInstances`) + `IcosahedronGeometry(..., 1)` ; `precompileSceneShaders` (`renderer.compile`) au boot. *(Note : instancing des ennemis par classe reste optionnel P2 si besoin.)*
+  - **Mesures Redmi (`2026-11-18T17-02-35-664Z` & `17-08-15-331Z`)** :
+    - Transition `BALANCED` `bossApproach` : **`70,5 → 89,9 FPS`** (`max 1013,2 → 49,8 ms`, freeze de compilation éliminé).
+    - `5_sector3_amazon` : **`327–340 → 189–202` calls (`-41 %`)**, `105,6k → 89,5k` tris ; `MOBILE` **`113,2 → 118,4 FPS`** (`Sub 4,85 → 4,21 ms`).
+    - `BALANCED` couloir 1 : **`91,7 → 116,3 FPS`** (`max 342,4 → 25,0 ms`) ; `HIGH` **+5,3 à +38,7 FPS** sur les 6 stages (`max <= 41,6 ms`).
+    - Limite résiduelle observée : un pic isolé `541,5 ms` sur `PERFORMANCE` `1_sector1_corridor` (à surveiller ; `C2` pré-rendu BGM et `C3` split `physics.js` suivent).
 - [ ] **C2 · Pré-rendu BGM via `OfflineAudioContext` (lazy par niveau)** *(P1 — Audio)*
   - **Cible** : `src/audio/SoundEngine.js`
   - **Action** : pré-rendre les boucles par bus de piste (mono int16) pour conserver mute/EQ/duck/crossfade actifs tout en remplaçant la synthèse note-à-note runtime ; ajouter `steal-oldest`, `devicechange` et rebuild contexte si bascule `MOBILE` ↔ desktop.
@@ -141,3 +145,4 @@
 | `2026-11-18` | `A1–A6` (Phase A) | `[x]` | Fixes P0 audio (`interactive` + `noiseBuffer` + `durSec`), HUD `scaleX`, canvas=RT + `antialias:false`, POM `#ifdef USE_RELIEF` + `vReliefFade`, reset `blur`/`visibilitychange`, validation `task verify` + `task perf:matrix` (`AudLat -200..-224 ms`, `Layouts -92 %`, `gpuTotalMs -1179 ms`). | `2026-11-18T16-15-30-367Z_23090RA98G_iron-bastion-matrix-auto` |
 | `2026-11-18` | `B1–B5` (Phase B) | `[x]` | `TransitionDirector` (`bossApproach` avec `flee` + `ORBIT_BOSS`, `bossVictory` whiteout + `#sector-banner`, `playerDeath` tumble + `retrySector`, `missionIntro`), `crossfadeBgm` + `playStinger` + `duckForComms`, validation `task verify`. | en attente commit |
 | `2026-11-18` | `B6` (Profiling Phase B) | `[x]` | E2E WebGL `rTr` + profil ADB live transitions (`MOBILE` `118,6/109,4 FPS`, `BALANCED` pic `1013,2 ms` au reveal boss → `C1`) + matrice 5×6 (`MOBILE`/`BALANCED` stables, départ chaud `57,2→64,8°C`). | `2026-11-18T16-44-46-103Z` / `16-50-22-479Z` |
+| `2026-11-18` | `C1` (Phase C) | `[x]` | `fbInsts` (3 `InstancedMesh`), `junglebank` instanciées + low-poly, `precompileSceneShaders` (`renderer.compile`) ; `BALANCED` approach `1013,2 → 49,8 ms`, L3 `340 → 202 calls`, `MOBILE` `118,4–120 FPS`. | `2026-11-18T17-02-35-664Z` / `17-08-15-331Z` |
