@@ -2,6 +2,7 @@ import { clamp } from '../core/math.js';
 import { BOSS_BGM_BPM, BOSS_BGM_PPQ, BOSS_BGM_TOTAL_TICKS, BOSS_BGM_TRACKS } from './bossBgmData.js';
 import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
 import { LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE } from './level2BgmData.js';
+import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from './level3BgmData.js';
 
 const BOSS_KIND_BY_IDX = ['snare', 'snare_ghost', 'strings', 'strings', 'bass', 'lead_strings', 'lead_strings'];
 const BOSS_PAN_BY_IDX = [0, 0, 0.58, -0.58, 0, 0.36, -0.36];
@@ -105,6 +106,8 @@ export class SoundEngine {
     this.bossState = this._makeScoreState(BOSS_BGM_SCORE);
     this.level2State = this._makeScoreState(LEVEL2_BGM_SCORE);
     this.boss2State = this._makeScoreState(BOSS2_BGM_SCORE);
+    this.level3State = this._makeScoreState(LEVEL3_BGM_SCORE);
+    this.boss3State = this._makeScoreState(BOSS3_BGM_SCORE);
     this.bgmTracks = this.phase1State.trackMix;
     this.lastLowShieldAt = -10;
     this.lastEnemyShotAt = -10;
@@ -301,7 +304,10 @@ export class SoundEngine {
       panNode.pan.value = clamp(tr.pan, -0.95, 0.95);
       this._connectTrackFormant(tr, gainNode, panNode);
       panNode.connect(this.bgmDuckGain);
-      if (this.delaySend && (tr.kind === 'trumpet' || tr.kind === 'lead_strings')) {
+      if (
+        this.delaySend &&
+        (tr.kind === 'trumpet' || tr.kind === 'lead_strings' || tr.kind === 'pan_flute' || tr.kind === 'dkc_pad')
+      ) {
         panNode.connect(this.delaySend);
       }
       tr.gainNode = gainNode;
@@ -310,7 +316,14 @@ export class SoundEngine {
   }
 
   _initAllTrackBuses() {
-    for (const st of [this.phase1State, this.bossState, this.level2State, this.boss2State]) {
+    for (const st of [
+      this.phase1State,
+      this.bossState,
+      this.level2State,
+      this.boss2State,
+      this.level3State,
+      this.boss3State,
+    ]) {
       this._initTrackBusesForState(st);
     }
   }
@@ -548,10 +561,18 @@ export class SoundEngine {
   }
 
   getScoreState(isBoss = false, level = 1) {
-    if (isBoss === 'level2') return this.level2State;
-    if (isBoss === 'boss2') return this.boss2State;
-    if (isBoss === 'boss1') return this.bossState;
-    if (isBoss === 'phase1') return this.phase1State;
+    if (typeof isBoss === 'string') {
+      const byKey = {
+        phase1: this.phase1State,
+        boss1: this.bossState,
+        level2: this.level2State,
+        boss2: this.boss2State,
+        level3: this.level3State,
+        boss3: this.boss3State,
+      };
+      if (byKey[isBoss]) return byKey[isBoss];
+    }
+    if (level === 3) return isBoss ? this.boss3State : this.level3State;
     if (level === 2) return isBoss ? this.boss2State : this.level2State;
     return isBoss ? this.bossState : this.phase1State;
   }
@@ -559,7 +580,14 @@ export class SoundEngine {
   resetBgm() {
     this.activeBgmBoss = null;
     this.activeScoreState = null;
-    for (const st of [this.phase1State, this.bossState, this.level2State, this.boss2State]) {
+    for (const st of [
+      this.phase1State,
+      this.bossState,
+      this.level2State,
+      this.boss2State,
+      this.level3State,
+      this.boss3State,
+    ]) {
       st.loopStart = 0;
       st.lastTickTime = 0;
       st.cursors.fill(0);
@@ -1820,6 +1848,152 @@ export class SoundEngine {
     sub.stop(t + totalDur + 0.015);
   }
 
+  _scheduleDkcMarimba(dest, t, midi, durSec, vel) {
+    const hz = this._midiToHz(midi);
+    const d = clamp(durSec * 1.15, 0.16, 0.44);
+    this._playTransient(dest, t, 1450, 2.2, 0.14 * vel, 0.011);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(hz * 1.015, t);
+    osc.frequency.exponentialRampToValueAtTime(hz, t + 0.008);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(Math.max(0.002, 0.24 * vel), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    osc.connect(g);
+    g.connect(dest);
+    bindEndedDisconnect(osc, g);
+    osc.start(t);
+    osc.stop(t + d + 0.015);
+
+    if (this.settings.preset === 'MOBILE') return;
+    const h4 = this.ctx.createOscillator();
+    h4.type = 'sine';
+    h4.frequency.setValueAtTime(hz * 3.98, t);
+    const hg = this.ctx.createGain();
+    hg.gain.setValueAtTime(Math.max(0.002, 0.08 * vel), t);
+    hg.gain.exponentialRampToValueAtTime(0.001, t + 0.068);
+    h4.connect(hg);
+    hg.connect(dest);
+    bindEndedDisconnect(h4, hg);
+    h4.start(t);
+    h4.stop(t + 0.08);
+  }
+
+  _scheduleDkcPad(dest, t, midi, durSec, vel) {
+    const hz = this._midiToHz(midi);
+    const totalDur = durSec + 0.18;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 0.85;
+    lp.frequency.setValueAtTime(1150, t);
+    lp.frequency.linearRampToValueAtTime(1850, t + Math.min(0.18, durSec * 0.4));
+    lp.frequency.exponentialRampToValueAtTime(780, t + totalDur);
+
+    const g = this.ctx.createGain();
+    const peak = Math.max(0.002, 0.088 * vel);
+    const atk = Math.min(0.11, durSec * 0.35);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(peak, t + atk);
+    g.gain.setValueAtTime(peak * 0.85, t + Math.max(atk + 0.01, durSec * 0.85));
+    g.gain.exponentialRampToValueAtTime(0.001, t + totalDur);
+    lp.connect(g);
+    g.connect(dest);
+
+    const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0036, 0.0036];
+    detunes.forEach((det, idx) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hz * (1 + det), t);
+      osc.connect(lp);
+      if (idx === detunes.length - 1) bindEndedDisconnect(osc, g);
+      osc.start(t);
+      osc.stop(t + totalDur + 0.02);
+    });
+  }
+
+  _scheduleDkcPanFlute(dest, t, midi, durSec, vel) {
+    const hz = this._midiToHz(midi);
+    const totalDur = durSec + 0.09;
+    this._playTransient(dest, t, 2300, 1.35, 0.07 * vel, 0.036);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 1.1;
+    lp.frequency.setValueAtTime(2800, t);
+    lp.frequency.exponentialRampToValueAtTime(1800, t + totalDur);
+
+    const g = this.ctx.createGain();
+    const peak = Math.max(0.002, 0.175 * vel);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.026);
+    g.gain.setValueAtTime(peak * 0.88, t + Math.max(0.03, durSec * 0.8));
+    g.gain.exponentialRampToValueAtTime(0.001, t + totalDur);
+    lp.connect(g);
+    g.connect(dest);
+
+    const vibG = this._createSustainedVibrato(t, durSec, totalDur, hz, 0.007);
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(hz * 0.962, t);
+    osc.frequency.exponentialRampToValueAtTime(hz, t + 0.028);
+    if (vibG) vibG.connect(osc.frequency);
+    osc.connect(lp);
+    bindEndedDisconnect(osc, g);
+    osc.start(t);
+    osc.stop(t + totalDur + 0.015);
+  }
+
+  _scheduleDkcBongo(dest, t, midi, vel, isLow) {
+    const hz = clamp(this._midiToHz(midi), isLow ? 115 : 240, isLow ? 250 : 520);
+    const d = isLow ? 0.22 : 0.14;
+    this._playTransient(dest, t, isLow ? 680 : 1550, 1.6, 0.15 * vel, 0.015);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(hz * 1.48, t);
+    osc.frequency.exponentialRampToValueAtTime(hz, t + 0.038);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(Math.max(0.002, (isLow ? 0.28 : 0.23) * vel), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    osc.connect(g);
+    g.connect(dest);
+    bindEndedDisconnect(osc, g);
+    osc.start(t);
+    osc.stop(t + d + 0.015);
+  }
+
+  _scheduleDkcShaker(dest, t, vel) {
+    if (!this.noiseBuf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(5400, t);
+    hp.Q.value = 0.9;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(Math.max(0.002, 0.085 * vel), t + 0.009);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.058);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(dest);
+    bindEndedDisconnect(src, g);
+    src.start(t);
+    src.stop(t + 0.065);
+  }
+
+  _scheduleDkcInstrument(tr, dest, t, midi, durSec, v) {
+    if (tr.kind === 'marimba') this._scheduleDkcMarimba(dest, t, midi, durSec, v);
+    else if (tr.kind === 'dkc_pad') this._scheduleDkcPad(dest, t, midi, durSec, v);
+    else if (tr.kind === 'pan_flute') this._scheduleDkcPanFlute(dest, t, midi, durSec, v);
+    else if (tr.kind === 'bongo_hi') this._scheduleDkcBongo(dest, t, midi, v, false);
+    else if (tr.kind === 'bongo_lo') this._scheduleDkcBongo(dest, t, midi, v, true);
+    else if (tr.kind === 'shaker') this._scheduleDkcShaker(dest, t, v);
+    else return false;
+    return true;
+  }
+
   _scheduleMidiEvent(tr, t, midi, durSec, vel) {
     if (tr.mute || tr.gain <= 0 || vel <= 0.001) return;
     const now = this.ctx.currentTime;
@@ -1830,6 +2004,7 @@ export class SoundEngine {
 
     const v = tr.gainNode ? vel : vel * tr.gain;
     const dest = this._resolveTrackDest(tr);
+    if (this._scheduleDkcInstrument(tr, dest, t, midi, durSec, v)) return;
     if (tr.kind === 'snare') return this._scheduleBgmSnare(dest, t, v * 1.65, false);
     if (tr.kind === 'snare_ghost') return this._scheduleBgmSnare(dest, t, v * 1.25, true);
     if (tr.kind === 'timpani') return this._scheduleMidiTimpani(dest, t, midi, durSec, v);

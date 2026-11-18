@@ -120,6 +120,8 @@
         <button id="btn-boss">Boss 01: Battleship (160 BPM)</button>
         <button id="btn-level2">Sector 02: Titania Canyon (128 BPM)</button>
         <button id="btn-boss2">Boss 02: Titania Goliath (176 BPM)</button>
+        <button id="btn-level3">Sector 03: Guiana Amazon (136 BPM)</button>
+        <button id="btn-boss3">Boss 03: Mecha-Boa (168 BPM)</button>
         <button id="btn-restart">Restart</button>
       </div>
       <div class="slider">
@@ -181,6 +183,8 @@
       const btnBoss = document.getElementById('btn-boss');
       const btnLevel2 = document.getElementById('btn-level2');
       const btnBoss2 = document.getElementById('btn-boss2');
+      const btnLevel3 = document.getElementById('btn-level3');
+      const btnBoss3 = document.getElementById('btn-boss3');
       const btnRestart = document.getElementById('btn-restart');
       const elStats = document.getElementById('stats');
       const tracksEl = document.getElementById('tracks');
@@ -190,6 +194,8 @@
         [btnBoss, 'boss1', 'BossBGM01 (160 BPM)'],
         [btnLevel2, 'level2', 'Titania Canyon (128 BPM)'],
         [btnBoss2, 'boss2', 'Titania Goliath (176 BPM)'],
+        [btnLevel3, 'level3', 'Guiana Amazon (136 BPM)'],
+        [btnBoss3, 'boss3', 'Mecha-Boa (168 BPM)'],
       ];
 
       function renderTracks() {
