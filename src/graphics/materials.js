@@ -232,6 +232,174 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     side: THREE.DoubleSide,
   });
 
+  const foliageMap = textures.foliageMap || textures.rockMap;
+  const foliageNorm = textures.foliageNormalMap || textures.rockNormalMap;
+  const foliageHeight = textures.foliageHeightMap || textures.rockHeightMap;
+  const barkMap = textures.barkMap || textures.rockMap;
+  const boaMap = textures.boaScaleMap || textures.armorMap;
+  const boaNorm = textures.boaScaleNormalMap || textures.armorNormalMap;
+  const boaHeight = textures.boaScaleHeightMap || textures.armorHeightMap;
+
+  const makeFoliageMat = (color, roughness = 0.84, emissive = 0x09220c) =>
+    applyReliefMapping(
+      new THREE.MeshStandardMaterial({
+        color,
+        emissive,
+        map: foliageMap,
+        normalMap: foliageNorm,
+        roughness,
+        metalness: 0.04,
+      }),
+      foliageHeight,
+      reliefScaleUniform
+    );
+
+  const jungleCanopyDeepMat = makeFoliageMat(0x2a883d, 0.86, 0x09260f);
+  const jungleCanopyMidMat = makeFoliageMat(0x4fc849, 0.8, 0x103614);
+  const jungleCanopySunMat = makeFoliageMat(0xa6e84b, 0.74, 0x1c4512);
+
+  const jungleTrunkMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0x7c5a42,
+      map: barkMap,
+      normalMap: textures.rockNormalMap,
+      roughness: 0.9,
+      metalness: 0.03,
+    }),
+    textures.rockHeightMap,
+    reliefScaleUniform
+  );
+
+  const jungleSnagMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0xe6e0cf,
+      map: barkMap,
+      normalMap: textures.rockNormalMap,
+      roughness: 0.84,
+      metalness: 0.02,
+    }),
+    textures.rockHeightMap,
+    reliefScaleUniform
+  );
+
+  const jungleMossRockMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0xd2d4b4,
+      emissive: 0x1c2216,
+      map: textures.rockMap,
+      normalMap: textures.rockNormalMap,
+      roughness: 0.88,
+      metalness: 0.04,
+    }),
+    textures.rockHeightMap,
+    reliefScaleUniform
+  );
+
+  const jungleWaterFoamMat = new THREE.MeshBasicMaterial({
+    color: 0xe6f9ff,
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const jungleMistMat = new THREE.MeshBasicMaterial({
+    color: 0xeaf8ff,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+
+  const tropicalFlowerMat = new THREE.MeshStandardMaterial({
+    color: 0xff4628,
+    emissive: 0x3b0b04,
+    roughness: 0.55,
+    metalness: 0.05,
+  });
+
+  const jungleEarthMat = new THREE.MeshStandardMaterial({
+    color: 0x7c5c38,
+    emissive: 0x16120a,
+    map: foliageMap,
+    normalMap: foliageNorm,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+
+  const jungleGrassMat = new THREE.MeshStandardMaterial({
+    color: 0x569c2c,
+    emissive: 0x0e1d06,
+    map: foliageMap,
+    normalMap: foliageNorm,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+
+  const woodPlankMat = new THREE.MeshStandardMaterial({
+    color: 0xa47c54,
+    emissive: 0x1a1108,
+    map: barkMap,
+    normalMap: textures.rockNormalMap,
+    roughness: 0.86,
+    metalness: 0.03,
+  });
+
+  const thatchRoofMat = new THREE.MeshStandardMaterial({
+    color: 0xd4a259,
+    emissive: 0x221608,
+    map: barkMap,
+    normalMap: textures.rockNormalMap,
+    roughness: 0.92,
+    metalness: 0.01,
+  });
+
+  const cabinDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1e1712,
+    roughness: 0.95,
+    metalness: 0.0,
+  });
+
+  const cabinLanternMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(2.4, 1.55, 0.55),
+  });
+
+  const boaArmorMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0x3ba866,
+      map: boaMap,
+      normalMap: boaNorm,
+      roughness: 0.34,
+      metalness: 0.58,
+    }),
+    boaHeight,
+    reliefScaleUniform
+  );
+
+  const boaSaddleMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0xf4aa2c,
+      map: boaMap,
+      normalMap: boaNorm,
+      roughness: 0.28,
+      metalness: 0.7,
+    }),
+    boaHeight,
+    reliefScaleUniform
+  );
+
+  const boaBellyMat = applyReliefMapping(
+    new THREE.MeshStandardMaterial({
+      color: 0x7a8a98,
+      map: textures.armorMap,
+      normalMap: textures.armorNormalMap,
+      roughnessMap: textures.armorRoughMap,
+      roughness: 0.4,
+      metalness: 0.66,
+    }),
+    textures.armorHeightMap,
+    reliefScaleUniform
+  );
+
   return {
     reliefRockMat,
     reliefArmorMat,
@@ -244,5 +412,23 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     canyonMesaMat,
     canyonBridgeMat,
     riverFoamMat,
+    jungleCanopyDeepMat,
+    jungleCanopyMidMat,
+    jungleCanopySunMat,
+    jungleTrunkMat,
+    jungleSnagMat,
+    jungleMossRockMat,
+    jungleWaterFoamMat,
+    jungleMistMat,
+    tropicalFlowerMat,
+    jungleEarthMat,
+    jungleGrassMat,
+    woodPlankMat,
+    thatchRoofMat,
+    cabinDarkMat,
+    cabinLanternMat,
+    boaArmorMat,
+    boaSaddleMat,
+    boaBellyMat,
   };
 }

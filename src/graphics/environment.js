@@ -91,6 +91,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     uSunDir: { value: SUN_DIR.clone() },
     uCloudTex: { value: cloudTex },
     uBiomeMix: { value: 0 },
+    uJungleMix: { value: 0 },
   };
 
   const skyMat = new THREE.ShaderMaterial({
@@ -112,6 +113,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
       uniform vec3 uSunDir;
       uniform sampler2D uCloudTex;
       uniform float uBiomeMix;
+      uniform float uJungleMix;
       varying vec3 vWorldDir;
 
       float sampleCloudDensity(vec2 uv, float morphShift) {
@@ -129,7 +131,9 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec2 uv = hit * scale + vec2(seedOffset, seedOffset * 0.618);
         float morph = uTime * 0.0045;
         float d = sampleCloudDensity(uv, morph);
-        float density = smoothstep(0.45, 0.72, d);
+        float cLo = mix(0.45, 0.56, uJungleMix);
+        float cHi = mix(0.72, 0.80, uJungleMix);
+        float density = smoothstep(cLo, cHi, d);
         float horizonFade = smoothstep(0.015, 0.16, dir.y) * exp(-t * 0.0012);
         density *= horizonFade;
         if (density < 0.005) return vec4(0.0);
@@ -137,7 +141,9 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float dSun = sampleCloudDensity(uv + uSunDir.xz * 0.022, morph);
         float lit = clamp(0.54 + (d - dSun) * 4.5 + dir.y * 0.3, 0.0, 1.0);
         vec3 baseCol = mix(vec3(0.24, 0.31, 0.45), vec3(0.46, 0.34, 0.30), uBiomeMix);
+        baseCol = mix(baseCol, vec3(0.55, 0.72, 0.90), uJungleMix);
         vec3 topCol  = mix(vec3(0.92, 0.87, 0.77), vec3(0.98, 0.83, 0.68), uBiomeMix);
+        topCol = mix(topCol, vec3(1.0, 1.0, 1.0), uJungleMix);
         vec3 col = mix(baseCol, topCol, lit);
         return vec4(col, density * 0.94);
       }
@@ -147,14 +153,18 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float y = clamp(dir.y, -0.2, 1.0);
 
         vec3 zenith = mix(vec3(0.09, 0.29, 0.58), vec3(0.06, 0.25, 0.57), uBiomeMix);
+        zenith = mix(zenith, vec3(0.03, 0.26, 0.76), uJungleMix);
         vec3 midSky = mix(vec3(0.30, 0.54, 0.78), vec3(0.32, 0.53, 0.79), uBiomeMix);
+        midSky = mix(midSky, vec3(0.11, 0.49, 0.92), uJungleMix);
         vec3 horizon = mix(vec3(0.58, 0.66, 0.77), vec3(0.84, 0.63, 0.46), uBiomeMix);
+        horizon = mix(horizon, vec3(0.44, 0.77, 0.98), uJungleMix);
         vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(y, 0.0)));
         sky = mix(sky, zenith, smoothstep(0.20, 0.85, max(y, 0.0)));
 
         float sunDot = max(dot(dir, uSunDir), 0.0);
         float mieHalo = pow(sunDot, 12.0) * 0.34 + pow(sunDot, 140.0) * 0.38;
-        sky += vec3(1.0, 0.74, 0.42) * mieHalo;
+        vec3 haloTint = mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.92, 0.72), uJungleMix);
+        sky += haloTint * mieHalo;
         sky = min(sky, vec3(0.96));
 
         if (y > 0.01) {
@@ -164,7 +174,17 @@ export function createEnvironment(scene, renderer, textures, settings) {
           sky = mix(sky, cLow.rgb, cLow.a);
         } else {
           vec3 abyss = mix(vec3(0.11, 0.24, 0.36), vec3(0.34, 0.23, 0.14), uBiomeMix);
+          abyss = mix(abyss, vec3(0.07, 0.22, 0.24), uJungleMix);
           sky = mix(horizon, abyss, smoothstep(0.0, -0.25, y));
+        }
+
+        if (uJungleMix > 0.001 && y > -0.02 && y < 0.11) {
+          float az = atan(dir.x, -dir.z);
+          float tepui = 0.036 + 0.024 * smoothstep(-0.3, 0.6, sin(az * 3.0 + 0.7))
+            + 0.012 * cos(az * 8.0 - 0.5) + 0.006 * sin(az * 19.0);
+          float ridgeMask = (1.0 - smoothstep(tepui - 0.006, tepui + 0.006, y)) * smoothstep(-0.02, 0.01, y);
+          vec3 tepuiCol = mix(vec3(0.20, 0.46, 0.58), vec3(0.45, 0.70, 0.82), smoothstep(0.0, 0.07, y));
+          sky = mix(sky, tepuiCol, ridgeMask * 0.68 * uJungleMix);
         }
 
         gl_FragColor = vec4(sky, 1.0);
@@ -213,6 +233,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     uSunDir: { value: SUN_DIR.clone() },
     uWaveNorm: { value: textures.oceanNormalMap },
     uBiomeMix: { value: 0 },
+    uJungleMix: { value: 0 },
   };
 
   const oceanMat = new THREE.MeshStandardMaterial({
@@ -227,6 +248,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     shader.uniforms.uSunDir = oceanUniforms.uSunDir;
     shader.uniforms.uWaveNorm = oceanUniforms.uWaveNorm;
     shader.uniforms.uBiomeMix = oceanUniforms.uBiomeMix;
+    shader.uniforms.uJungleMix = oceanUniforms.uJungleMix;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vOceanWorldPos;')
@@ -245,6 +267,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
         uniform vec3 uSunDir;
         uniform sampler2D uWaveNorm;
         uniform float uBiomeMix;
+        uniform float uJungleMix;
         varying vec3 vOceanWorldPos;
         vec3 wnCachedOcean;
         vec3 getOceanWorldNormal() {
@@ -252,7 +275,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
           vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, (vOceanWorldPos.z - uScrollZ) * 0.068 + uTime * 0.042);
           vec3 nA = texture2D(uWaveNorm, uvA).xyz * 2.0 - 1.0;
           vec3 nB = texture2D(uWaveNorm, uvB).xyz * 2.0 - 1.0;
-          return normalize(vec3((nA.x + nB.x) * 0.48, 1.0, (nA.y + nB.y) * 0.48));
+          float waveAmp = mix(0.48, 0.20, uJungleMix);
+          return normalize(vec3((nA.x + nB.x) * waveAmp, 1.0, (nA.y + nB.y) * waveAmp));
         }`
       )
       .replace(
@@ -273,8 +297,55 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float sparkle = clamp(ggx * 0.028, 0.0, 0.92);
         float fres = pow(1.0 - max(dot(wnGlint, Vg), 0.0), 4.0);
         vec3 riverTint = vec3(0.42, 0.29, 0.16);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, riverTint * 0.72 + gl_FragColor.rgb * 0.35, uBiomeMix);
+        vec3 baseWater = mix(gl_FragColor.rgb, riverTint * 0.72 + gl_FragColor.rgb * 0.35, uBiomeMix);
+        if (uJungleMix > 0.001) {
+          float zWorld = vOceanWorldPos.z - uScrollZ;
+          float riverCenter = sin(zWorld * 0.014) * 7.5 + cos(zWorld * 0.031) * 3.5;
+          float riverHalfW = 15.5 + 2.2 * sin(zWorld * 0.043);
+          float bankDist = abs(vOceanWorldPos.x - riverCenter);
+          float landMask = smoothstep(riverHalfW - 1.1, riverHalfW + 2.2, bankDist);
+          float mudRim = exp(-pow((bankDist - riverHalfW) / 2.2, 2.0));
+
+          vec3 reflDir = normalize(reflect(-Vg, wnGlint));
+          float ry = clamp(reflDir.y, 0.0, 1.0);
+          vec3 reflSky = mix(vec3(0.42, 0.76, 0.98), vec3(0.11, 0.50, 0.92), smoothstep(0.0, 0.28, ry));
+          reflSky = mix(reflSky, vec3(0.04, 0.28, 0.76), smoothstep(0.22, 0.82, ry));
+          float cloudRefl = smoothstep(0.56, 0.88, sin(reflDir.x * 7.5 + uTime * 0.12) * cos(reflDir.z * 5.0 - uScrollZ * 0.008) * 0.5 + 0.5);
+          reflSky += vec3(0.26, 0.28, 0.30) * cloudRefl * smoothstep(0.08, 0.45, ry);
+
+          float bankProx = smoothstep(3.0, 16.0, bankDist) + smoothstep(0.22, 0.88, abs(reflDir.x)) * 0.65;
+          float crownWave = 0.05 * sin(zWorld * 0.12 + vOceanWorldPos.x * 0.16) + 0.025 * cos(zWorld * 0.29 - vOceanWorldPos.x * 0.21);
+          float canopyEdge = clamp(0.07 + bankProx * 0.26 + crownWave, 0.03, 0.48);
+          float treeMask = 1.0 - smoothstep(canopyEdge - 0.025, canopyEdge + 0.025, ry);
+          float leafMottle = 0.5 + 0.5 * sin(zWorld * 0.23 + vOceanWorldPos.x * 0.35 + wnGlint.x * 4.0);
+          vec3 reflTree = mix(vec3(0.06, 0.30, 0.10), vec3(0.32, 0.62, 0.16), leafMottle);
+          vec3 reflEnv = mix(reflSky, reflTree, treeMask * 0.94);
+
+          float jFres = mix(0.26, 0.95, pow(1.0 - max(dot(wnGlint, Vg), 0.0), 2.3));
+          vec3 deepRiver = mix(vec3(0.05, 0.16, 0.16), vec3(0.27, 0.19, 0.11), mudRim * 0.55);
+          vec3 riverCol = mix(deepRiver, reflEnv, jFres);
+
+          float crownA = sin(vOceanWorldPos.x * 0.18 + sin(zWorld * 0.11) * 1.4) * cos(zWorld * 0.15);
+          float crownB = sin(vOceanWorldPos.x * 0.48 - zWorld * 0.41) * 0.5 + 0.5;
+          float grassBlade = sin(vOceanWorldPos.x * 2.1 + zWorld * 1.7) * cos(vOceanWorldPos.x * 1.3 - zWorld * 2.4) * 0.5 + 0.5;
+          float earthPatch = smoothstep(0.36, 0.82, sin(vOceanWorldPos.x * 0.13 + 0.6 - zWorld * 0.09) * cos(zWorld * 0.12 + vOceanWorldPos.x * 0.07) * 0.5 + 0.5);
+          float canopyShade = clamp(0.45 + 0.28 * crownA + 0.18 * crownB + 0.16 * grassBlade, 0.0, 1.0);
+          vec3 deepForest = vec3(0.09, 0.26, 0.09);
+          vec3 sunGrass = vec3(0.30, 0.56, 0.14);
+          vec3 meadowRim = vec3(0.40, 0.66, 0.19);
+          vec3 amazonSoil = vec3(0.45, 0.31, 0.16);
+          vec3 landCol = mix(deepForest, sunGrass, canopyShade);
+          landCol = mix(landCol, meadowRim, smoothstep(riverHalfW + 14.0, riverHalfW + 1.0, bankDist) * 0.62);
+          landCol = mix(landCol, amazonSoil, earthPatch * 0.42 + wnGlint.x * 0.12);
+          landCol = mix(landCol, amazonSoil * 1.04, mudRim * 0.72);
+          vec3 jungleSurface = mix(riverCol, landCol, landMask);
+          baseWater = mix(baseWater, jungleSurface, uJungleMix);
+          sparkle *= (1.0 - landMask * uJungleMix);
+          fres *= (1.0 - landMask * uJungleMix);
+        }
+        gl_FragColor.rgb = baseWater;
         vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
+        glintCol = mix(glintCol, vec3(1.0, 0.94, 0.76), uJungleMix);
         gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25);
         #include <dithering_fragment>`
       );
@@ -290,21 +361,27 @@ export function createEnvironment(scene, renderer, textures, settings) {
 
   const fogOcean = new THREE.Color(0x98a6be);
   const fogCanyon = new THREE.Color(0xc49470);
+  const fogJungle = new THREE.Color(0x7ac3ef);
   const sunOcean = new THREE.Color(0xffcf94);
   const sunCanyon = new THREE.Color(0xffbe76);
+  const sunJungle = new THREE.Color(0xffe8b8);
   const hemiSkyOcean = new THREE.Color(0x8bb6e0);
   const hemiSkyCanyon = new THREE.Color(0x9ac2eb);
+  const hemiSkyJungle = new THREE.Color(0x6ec3ff);
   const hemiGndOcean = new THREE.Color(0x223a4e);
   const hemiGndCanyon = new THREE.Color(0x6b3e24);
+  const hemiGndJungle = new THREE.Color(0x215829);
 
-  function updateBiome(mix) {
-    skyUniforms.uBiomeMix.value = mix;
-    oceanUniforms.uBiomeMix.value = mix;
-    if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, mix);
-    sunLight.color.copy(sunOcean).lerp(sunCanyon, mix);
-    hemiLight.color.copy(hemiSkyOcean).lerp(hemiSkyCanyon, mix);
-    hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, mix);
+  function updateBiome(canyonMix, jungleMix = 0) {
+    skyUniforms.uBiomeMix.value = canyonMix;
+    skyUniforms.uJungleMix.value = jungleMix;
+    oceanUniforms.uBiomeMix.value = canyonMix;
+    oceanUniforms.uJungleMix.value = jungleMix;
+    if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);
+    sunLight.color.copy(sunOcean).lerp(sunCanyon, canyonMix).lerp(sunJungle, jungleMix);
+    hemiLight.color.copy(hemiSkyOcean).lerp(hemiSkyCanyon, canyonMix).lerp(hemiSkyJungle, jungleMix);
+    hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, canyonMix).lerp(hemiGndJungle, jungleMix);
   }
 
-  return { skyUniforms, oceanUniforms, updateBiome };
+  return { skyUniforms, oceanUniforms, oceanMat, updateBiome };
 }

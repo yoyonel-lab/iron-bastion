@@ -264,6 +264,105 @@ function buildVenomMap() {
   return makeCanvasTexture(c, true);
 }
 
+function buildFoliageMaps(sz) {
+  const foliageHeight = new Float32Array(sz * sz);
+  const c = document.createElement('canvas');
+  c.width = c.height = sz;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(sz, sz);
+
+  for (let y = 0; y < sz; y++) {
+    const v = y / sz;
+    for (let x = 0; x < sz; x++) {
+      const u = x / sz;
+      const macro = tileFbm2D(u, v, 6, 3);
+      const leafA = Math.abs(Math.sin(u * Math.PI * 14 + macro * 2.4) * Math.cos(v * Math.PI * 14 - macro * 2.1));
+      const leafB = Math.abs(Math.sin((u + v) * Math.PI * 18) * Math.cos((u - v) * Math.PI * 18));
+      const h = clamp(0.45 * macro + 0.35 * leafA + 0.2 * leafB, 0, 1);
+      foliageHeight[y * sz + x] = h;
+
+      const idx = (y * sz + x) * 4;
+      img.data[idx] = clamp(Math.round(132 + h * 92 + leafB * 28), 0, 255);
+      img.data[idx + 1] = clamp(Math.round(158 + h * 88 + macro * 20), 0, 255);
+      img.data[idx + 2] = clamp(Math.round(118 + h * 76), 0, 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const sobel = createSobelTextures(foliageHeight, sz, 3.0);
+  return {
+    foliageMap: makeCanvasTexture(c, true, 2),
+    foliageNormalMap: sobel.normalMap,
+    foliageHeightMap: sobel.heightMap,
+  };
+}
+
+function buildBarkMap(sz) {
+  const c = document.createElement('canvas');
+  c.width = c.height = sz;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(sz, sz);
+
+  for (let y = 0; y < sz; y++) {
+    const v = y / sz;
+    for (let x = 0; x < sz; x++) {
+      const u = x / sz;
+      const n = tileFbm2D(u, v, 8, 3);
+      const fiber = Math.sin(u * Math.PI * 32 + n * 4.2) * 0.5 + 0.5;
+      const h = clamp(0.55 * fiber + 0.45 * n, 0, 1);
+      const idx = (y * sz + x) * 4;
+      img.data[idx] = clamp(Math.round(126 + h * 78), 0, 255);
+      img.data[idx + 1] = clamp(Math.round(118 + h * 72), 0, 255);
+      img.data[idx + 2] = clamp(Math.round(104 + h * 66), 0, 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return makeCanvasTexture(c, true);
+}
+
+function buildBoaScaleMaps(sz) {
+  const scaleHeight = new Float32Array(sz * sz);
+  const c = document.createElement('canvas');
+  c.width = c.height = sz;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(sz, sz);
+
+  for (let y = 0; y < sz; y++) {
+    const v = y / sz;
+    const row = Math.floor(v * 12);
+    const fv = v * 12 - row;
+    for (let x = 0; x < sz; x++) {
+      const u = x / sz;
+      const shift = (row % 2) * 0.5;
+      const su = u * 12 + shift;
+      const fu = su - Math.floor(su);
+      const dx = Math.abs(fu - 0.5) * 2.0;
+      const dy = Math.abs(fv - 0.5) * 2.0;
+      const edge = clamp(1.0 - (dx * 0.85 + dy * 0.72), 0, 1);
+      const seam = dx > 0.86 || dy > 0.86 ? 0.35 : 1.0;
+      const n = tileFbm2D(u, v, 6, 2);
+      const h = clamp(seam * (0.35 + 0.55 * Math.sqrt(edge) + 0.1 * n), 0, 1);
+      scaleHeight[y * sz + x] = h;
+
+      const idx = (y * sz + x) * 4;
+      img.data[idx] = clamp(Math.round(135 + h * 115), 0, 255);
+      img.data[idx + 1] = clamp(Math.round(148 + h * 105), 0, 255);
+      img.data[idx + 2] = clamp(Math.round(125 + h * 95), 0, 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const sobel = createSobelTextures(scaleHeight, sz, 2.8);
+  sobel.normalMap.repeat.set(2, 2);
+  sobel.heightMap.repeat.set(2, 2);
+  return {
+    boaScaleMap: makeCanvasTexture(c, true, 2),
+    boaScaleNormalMap: sobel.normalMap,
+    boaScaleHeightMap: sobel.heightMap,
+  };
+}
+
 /** Procedural Canvas2D PBR textures + Sobel normal/height/roughness maps. */
 export function buildTextures() {
   const sz = 256;
@@ -274,5 +373,8 @@ export function buildTextures() {
     ...buildRockMaps(sz),
     oceanNormalMap: buildOceanNormalMap(sz),
     venomMap: buildVenomMap(),
+    ...buildFoliageMaps(sz),
+    barkMap: buildBarkMap(sz),
+    ...buildBoaScaleMaps(sz),
   };
 }
