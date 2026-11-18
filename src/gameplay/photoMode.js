@@ -19,7 +19,28 @@ function findNearestEnemy(enemies, shipPos) {
   return bestEnemy;
 }
 
-const LANDMARK_KINDS = new Set(['oilrig', 'bastion', 'bridge', 'butte']);
+const LANDMARK_KINDS = new Set([
+  'oilrig',
+  'bastion',
+  'bridge',
+  'butte',
+  'junglearch',
+  'islet',
+  'snag',
+  'waterfall',
+]);
+
+const LEVEL_LANDMARK_LABELS = {
+  1: '3. NEAREST OFFSHORE OIL RIG / LANDMARK',
+  2: '3. NEAREST CANYON LANDMARK',
+  3: '3. NEAREST AMAZON LANDMARK',
+};
+
+const LEVEL_BOSS_LABELS = {
+  1: '4. IRON BASTION BOSS',
+  2: '4. CANYON GOLIATH BOSS',
+  3: '4. MECHA-BOA BOSS',
+};
 
 function findNearestLandmark(sceneryList, shipZ) {
   let bestRig = null;
@@ -27,7 +48,7 @@ function findNearestLandmark(sceneryList, shipZ) {
   for (const s of sceneryList) {
     if (!LANDMARK_KINDS.has(s.kind)) continue;
     const d = Math.abs(s.mesh.position.z - shipZ);
-    if (d < rigDist) {
+    if (d < 260 && d < rigDist) {
       rigDist = d;
       bestRig = s;
     }
@@ -46,14 +67,28 @@ export function createPhotoController({
   arwing,
   boss,
   canyonBoss = null,
+  boaBoss = null,
   enemies,
   sceneryList,
   canyonSceneryList = [],
+  jungleSceneryList = [],
   camera,
   orbitControls,
   sound = null,
   onResumeFlush,
 }) {
+  function resolveActiveScenery() {
+    if (state.level === 3 && jungleSceneryList.length > 0) return jungleSceneryList;
+    if (state.level === 2 && canyonSceneryList.length > 0) return canyonSceneryList;
+    return sceneryList;
+  }
+
+  function resolveActiveBoss() {
+    if (state.level === 3 && boaBoss) return boaBoss;
+    if (state.level === 2 && canyonBoss) return canyonBoss;
+    return boss;
+  }
+
   function getPhotoSubjects() {
     const shipPos = arwing.shipRoot.position;
     const list = [{ label: '1. ARWING MK-IV', pos: shipPos, yOff: 0, dist: 8.5 }];
@@ -66,21 +101,20 @@ export function createPhotoController({
       dist: 9.0,
     });
 
-    const activeScenery = state.level === 2 && canyonSceneryList.length > 0 ? canyonSceneryList : sceneryList;
-    const bestRig = findNearestLandmark(activeScenery, shipPos.z);
+    const bestRig = findNearestLandmark(resolveActiveScenery(), shipPos.z);
     if (bestRig) {
       list.push({
-        label: state.level === 2 ? '3. NEAREST CANYON LANDMARK' : '3. NEAREST OFFSHORE OIL RIG / LANDMARK',
+        label: LEVEL_LANDMARK_LABELS[state.level] || LEVEL_LANDMARK_LABELS[1],
         pos: bestRig.mesh.position,
         yOff: 9.5,
         dist: 28.0,
       });
     }
 
-    const activeBoss = state.level === 2 && canyonBoss ? canyonBoss : boss;
+    const activeBoss = resolveActiveBoss();
     if (state.phase === 2 && activeBoss?.root.visible) {
       list.push({
-        label: state.level === 2 ? '4. CANYON GOLIATH BOSS' : '4. IRON BASTION BOSS',
+        label: LEVEL_BOSS_LABELS[state.level] || LEVEL_BOSS_LABELS[1],
         pos: activeBoss.root.position,
         yOff: 9.0,
         dist: 42.0,

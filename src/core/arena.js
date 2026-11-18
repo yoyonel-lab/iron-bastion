@@ -6,6 +6,9 @@ import {
   createCrawlerMesh,
   createGunshipMesh,
   createInterceptorMesh,
+  createWaspMesh,
+  createPiranhaMesh,
+  createCaymanMesh,
 } from '../entities/enemies.js';
 import { createGRing } from '../entities/scenery.js';
 
@@ -171,6 +174,9 @@ export function createWorldArenas(dynamicGroup, textures) {
     crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 2.5, 380)),
     gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 3.4, 620)),
     interceptor: new ArenaPool(14, () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 2.2, 300)),
+    wasp: new ArenaPool(12, () => makeEnemySlot('wasp', createWaspMesh(textures), 2.2, 320)),
+    piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 2.5, 400)),
+    cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 3.5, 680)),
   };
 
   // Fixed flat view of all enemy slots (never grows/shrinks, zero GC)
@@ -181,6 +187,9 @@ export function createWorldArenas(dynamicGroup, textures) {
     ...enemyPools.crawler.slots,
     ...enemyPools.gunship.slots,
     ...enemyPools.interceptor.slots,
+    ...enemyPools.wasp.slots,
+    ...enemyPools.piranha.slots,
+    ...enemyPools.cayman.slots,
   ];
 
   // --- 3. G-Ring Arena (10 slots: 5 standard, 5 upgrade) ---
@@ -259,6 +268,9 @@ export function createWorldArenas(dynamicGroup, textures) {
     };
   });
 
+  const enemyPoolList = Object.values(enemyPools);
+  const ringPoolList = [ringPools.standard, ringPools.upgrade];
+
   function acquireEnemy(kind) {
     const pool = enemyPools[kind] || enemyPools.xfoil;
     return pool.acquire();
@@ -271,12 +283,7 @@ export function createWorldArenas(dynamicGroup, textures) {
 
   function releaseAll() {
     projectilePool.releaseAll();
-    enemyPools.xfoil.releaseAll();
-    enemyPools.skimmer.releaseAll();
-    enemyPools.frigate.releaseAll();
-    enemyPools.crawler.releaseAll();
-    enemyPools.gunship.releaseAll();
-    enemyPools.interceptor.releaseAll();
+    for (let i = 0; i < enemyPoolList.length; i++) enemyPoolList[i].releaseAll();
     ringPools.standard.releaseAll();
     ringPools.upgrade.releaseAll();
     fireballPool.releaseAll();
@@ -296,16 +303,6 @@ export function createWorldArenas(dynamicGroup, textures) {
       fbCap: fireballPool.capacity,
     };
   }
-
-  const enemyPoolList = [
-    enemyPools.xfoil,
-    enemyPools.skimmer,
-    enemyPools.frigate,
-    enemyPools.crawler,
-    enemyPools.gunship,
-    enemyPools.interceptor,
-  ];
-  const ringPoolList = [ringPools.standard, ringPools.upgrade];
 
   const boltList = [boltVariants.single, boltVariants.hyper, boltVariants.homing, boltVariants.enemy];
 

@@ -2,6 +2,30 @@ import * as THREE from 'three';
 
 const _lockPos = new THREE.Vector3();
 
+const LEVEL_HUD_META = {
+  1: {
+    bossName: 'IRON BASTION',
+    p1Tag: 'SECTOR 01 // CORRIDOR',
+    p2Tag: 'SECTOR 01 // DREADNOUGHT',
+    genLabel: 'SHIELD GENS',
+    coreLabel: 'BRIDGE CORE',
+  },
+  2: {
+    bossName: 'GOLIATH',
+    p1Tag: 'SECTOR 02 // RED CANYON',
+    p2Tag: 'SECTOR 02 // GOLIATH',
+    genLabel: 'SHIELD GENS',
+    coreLabel: 'BRIDGE CORE',
+  },
+  3: {
+    bossName: 'MECHA-BOA',
+    p1Tag: 'SECTOR 03 // GUIANA AMAZON',
+    p2Tag: 'SECTOR 03 // MECHA-BOA',
+    genLabel: 'SPINE COILS',
+    coreLabel: 'VENOM CORE',
+  },
+};
+
 /**
  * Updates HUD bars, score, lock-on diamond, boss gauge, 200ms telemetry (FPS, ms, 1% low),
  * F2 Hardware & Arena Memory Profiler DOM, and Auto-FPS Floor scaler with zero allocations.
@@ -10,6 +34,7 @@ export function createHudController({
   state,
   boss,
   canyonBoss = null,
+  boaBoss = null,
   arenas,
   camera,
   renderer,
@@ -68,6 +93,12 @@ export function createHudController({
   const elProfAudVoices = document.getElementById('prof-aud-voices');
   const elProfAudPeak = document.getElementById('prof-aud-peak');
 
+  function resolveActiveBoss() {
+    if (state.level === 3 && boaBoss) return boaBoss;
+    if (state.level === 2 && canyonBoss) return canyonBoss;
+    return boss;
+  }
+
   function updateLockHud() {
     const tgt = state.lockedTarget;
     if (!tgt || !tgt.alive || (tgt.genId || 0) !== state.lockedTargetGen || state.simPaused) {
@@ -77,7 +108,7 @@ export function createHudController({
       }
       return;
     }
-    const activeBoss = state.level === 2 && canyonBoss ? canyonBoss : boss;
+    const activeBoss = resolveActiveBoss();
     if (tgt.isBossGen) {
       tgt.gen.group.getWorldPosition(_lockPos);
       if (!activeBoss.isAerial) _lockPos.y += 2;
@@ -106,27 +137,27 @@ export function createHudController({
   }
 
   function updateBossHud() {
-    const isLvl2 = state.level === 2;
-    const bossName = isLvl2 ? 'GOLIATH' : 'IRON BASTION';
+    const meta = LEVEL_HUD_META[state.level] || LEVEL_HUD_META[1];
     if (state.phase === 1) {
       const rem = Math.max(0, Math.ceil(state.phase1Duration - state.phaseTimer));
-      setText(elPhaseTag, 'phaseTag', isLvl2 ? 'SECTOR 02 // RED CANYON' : 'SECTOR 01 // CORRIDOR');
-      setText(elBossLabel, 'bossLbl', `APPROACHING ${bossName}`);
+      const plateauTag = state.level === 3 && state.plateauY > 1 ? `${meta.p1Tag} // PLATEAU` : meta.p1Tag;
+      setText(elPhaseTag, 'phaseTag', plateauTag);
+      setText(elBossLabel, 'bossLbl', `APPROACHING ${meta.bossName}`);
       setText(elBossPct, 'bossPct', `00:${String(rem).padStart(2, '0')}`);
       setStyle(elBossBar, 'width', 'bossW', `${((state.phaseTimer / state.phase1Duration) * 100).toFixed(1)}%`);
       return;
     }
-    setText(elPhaseTag, 'phaseTag', isLvl2 ? 'SECTOR 02 // GOLIATH' : 'SECTOR 01 // DREADNOUGHT');
-    const activeBoss = isLvl2 && canyonBoss ? canyonBoss : boss;
+    setText(elPhaseTag, 'phaseTag', meta.p2Tag);
+    const activeBoss = resolveActiveBoss();
     if (activeBoss.subPhase === 'A') {
       const pct = sumAliveGenHp(activeBoss.shieldGens);
-      setText(elBossLabel, 'bossLbl', `${bossName} // SHIELD GENS`);
+      setText(elBossLabel, 'bossLbl', `${meta.bossName} // ${meta.genLabel}`);
       setText(elBossPct, 'bossPct', `${Math.ceil(pct)}%`);
       setStyle(elBossBar, 'width', 'bossW', `${pct.toFixed(1)}%`);
       return;
     }
     const pct = (activeBoss.coreHp / activeBoss.coreMaxHp) * 100;
-    setText(elBossLabel, 'bossLbl', `${bossName} // BRIDGE CORE`);
+    setText(elBossLabel, 'bossLbl', `${meta.bossName} // ${meta.coreLabel}`);
     setText(elBossPct, 'bossPct', `${Math.ceil(pct)}%`);
     setStyle(elBossBar, 'width', 'bossW', `${pct.toFixed(1)}%`);
   }

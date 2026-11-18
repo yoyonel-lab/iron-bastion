@@ -13,8 +13,10 @@ import { createPostFX } from './graphics/postfx.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
 import { spawnCanyonScenery } from './entities/canyonScenery.js';
+import { spawnJungleScenery } from './entities/jungleScenery.js';
 import { createIronBastionBoss } from './entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from './entities/CanyonGoliathBoss.js';
+import { createAmazonBoaBoss } from './entities/AmazonBoaBoss.js';
 import { createGameState } from './gameplay/state.js';
 import { createPhotoController } from './gameplay/photoMode.js';
 import { createSimulation } from './gameplay/physics.js';
@@ -64,7 +66,12 @@ orbitControls.enabled = false;
 const textures = buildTextures();
 const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
 const materials = createMaterialLibrary(textures, reliefSharedScale);
-const { skyUniforms, oceanUniforms, updateBiome } = createEnvironment(scene, renderer, textures, settings);
+const { skyUniforms, oceanUniforms, oceanMat, updateBiome } = createEnvironment(
+  scene,
+  renderer,
+  textures,
+  settings
+);
 
 let uiPanelRef = { isProfilerOpen: () => false };
 let touchRef = { applySettings: () => {} };
@@ -95,11 +102,14 @@ const boss = createIronBastionBoss(materials);
 scene.add(boss.root);
 const canyonBoss = createCanyonGoliathBoss(materials);
 scene.add(canyonBoss.root);
+const boaBoss = createAmazonBoaBoss(materials);
+scene.add(boaBoss.root);
 
 const worldPropsGroup = new THREE.Group();
 scene.add(worldPropsGroup);
 const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
 const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
+const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat);
 const speedLines = createSpeedLines(scene);
 
 const dynamicGroup = new THREE.Group();
@@ -115,9 +125,11 @@ const sim = createSimulation({
   arwing,
   boss,
   canyonBoss,
+  boaBoss,
   arenas,
   sceneryList,
   canyonSceneryList,
+  jungleSceneryList,
   camera,
   orbitControls,
   sound,
@@ -129,6 +141,7 @@ const hud = createHudController({
   state,
   boss,
   canyonBoss,
+  boaBoss,
   arenas,
   camera,
   renderer,
@@ -146,9 +159,11 @@ const photo = createPhotoController({
   arwing,
   boss,
   canyonBoss,
+  boaBoss,
   enemies: arenas.allEnemySlots,
   sceneryList,
   canyonSceneryList,
+  jungleSceneryList,
   camera,
   orbitControls,
   sound,
@@ -160,7 +175,15 @@ touchRef = touch;
 const gamepad = createGamepadController({ state, kin, keys, sound, sim, photo, haptics });
 const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
 mobileShell.suppressGestures();
-mobileShell.bindTriggers(['btn-play', 'btn-start-level2', 'btn-start-boss', 'btn-start-boss2', 'btn-replay']);
+mobileShell.bindTriggers([
+  'btn-play',
+  'btn-start-level2',
+  'btn-start-level3',
+  'btn-start-boss',
+  'btn-start-boss2',
+  'btn-start-boss3',
+  'btn-replay',
+]);
 mobileShell.bindFullscreenButton('btn-fullscreen');
 
 loopRef = createGameLoop({
@@ -171,6 +194,7 @@ loopRef = createGameLoop({
   orbitControls,
   sceneryList,
   canyonSceneryList,
+  jungleSceneryList,
   speedLines,
   arenas,
   skyUniforms,
@@ -205,10 +229,12 @@ window.__IRON_BASTION__ = {
   arwing,
   boss,
   canyonBoss,
+  boaBoss,
   arenas,
   enemies: arenas.allEnemySlots,
   sceneryList,
   canyonSceneryList,
+  jungleSceneryList,
   camera,
   orbitControls,
   settings,
@@ -224,6 +250,7 @@ window.__IRON_BASTION__ = {
   toggleProfiler: uiPanelRef.toggleProfiler,
   toggleSettings: uiPanelRef.toggleSettings,
   enterLevel2: sim.enterLevel2,
+  enterLevel3: sim.enterLevel3,
   enterPhase2Boss: sim.enterPhase2Boss,
   startMission: sim.startMission,
   getDrawCalls: () => renderer.info.render.calls,

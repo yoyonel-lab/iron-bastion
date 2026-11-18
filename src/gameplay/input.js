@@ -8,7 +8,14 @@ import {
   photoToggleUi,
 } from '../input/actions.js';
 
-const START_BTNS = ['btn-play', 'btn-start-level2', 'btn-start-boss', 'btn-start-boss2'];
+const START_BTNS = [
+  'btn-play',
+  'btn-start-level2',
+  'btn-start-level3',
+  'btn-start-boss',
+  'btn-start-boss2',
+  'btn-start-boss3',
+];
 
 function cycleStartFocus(dir) {
   const btns = START_BTNS.map((id) => document.getElementById(id)).filter(Boolean);
@@ -27,6 +34,10 @@ const START_SHORTCUTS = {
   Numpad3: true,
   Digit4: { startLevel: 2, jumpToBoss: true },
   Numpad4: { startLevel: 2, jumpToBoss: true },
+  Digit5: { startLevel: 3 },
+  Numpad5: { startLevel: 3 },
+  Digit6: { startLevel: 3, jumpToBoss: true },
+  Numpad6: { startLevel: 3, jumpToBoss: true },
 };
 
 function handleStartScreenKey(e, sim) {
@@ -154,33 +165,25 @@ function handleCombatKey(e, ctx) {
   }
 }
 
+const START_BTN_OPTIONS = [
+  ['btn-play', false],
+  ['btn-start-boss', true],
+  ['btn-start-level2', { startLevel: 2 }],
+  ['btn-start-boss2', { startLevel: 2, jumpToBoss: true }],
+  ['btn-start-level3', { startLevel: 3 }],
+  ['btn-start-boss3', { startLevel: 3, jumpToBoss: true }],
+  ['btn-replay', false],
+];
+
 function bindButtonControls(state, sound, sim) {
-  document.getElementById('btn-play').addEventListener('click', () => {
-    blurActiveControl();
-    sim.startMission(false);
-  });
-  document.getElementById('btn-start-boss').addEventListener('click', () => {
-    blurActiveControl();
-    sim.startMission(true);
-  });
-  const btnLvl2 = document.getElementById('btn-start-level2');
-  if (btnLvl2) {
-    btnLvl2.addEventListener('click', () => {
+  for (const [id, opts] of START_BTN_OPTIONS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.addEventListener('click', () => {
       blurActiveControl();
-      sim.startMission({ startLevel: 2 });
+      sim.startMission(opts);
     });
   }
-  const btnBoss2 = document.getElementById('btn-start-boss2');
-  if (btnBoss2) {
-    btnBoss2.addEventListener('click', () => {
-      blurActiveControl();
-      sim.startMission({ startLevel: 2, jumpToBoss: true });
-    });
-  }
-  document.getElementById('btn-replay').addEventListener('click', () => {
-    blurActiveControl();
-    sim.startMission(false);
-  });
   document.getElementById('input-mode-pill').addEventListener('click', () => {
     state.mouseAim = !state.mouseAim;
     document.getElementById('input-mode-pill').textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';

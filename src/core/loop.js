@@ -13,6 +13,7 @@ export function createGameLoop({
   orbitControls,
   sceneryList,
   canyonSceneryList = [],
+  jungleSceneryList = [],
   speedLines,
   arenas,
   skyUniforms,
@@ -75,7 +76,7 @@ export function createGameLoop({
     skyUniforms.uScrollZ.value = state.worldScrollZ;
     oceanUniforms.uTime.value = liveShaderTime;
     oceanUniforms.uScrollZ.value = state.worldScrollZ;
-    updateBiome(state.biomeMix || 0);
+    updateBiome(state.biomeMix || 0, state.jungleMix || 0);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = liveShaderTime;
     applyInterpolatedTransforms({
@@ -88,6 +89,7 @@ export function createGameLoop({
       orbitControls,
       sceneryList,
       canyonSceneryList,
+      jungleSceneryList,
       speedLines,
       arenas,
     });

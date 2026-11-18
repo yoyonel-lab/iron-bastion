@@ -45,6 +45,7 @@ function updateSpeedLines(speedLines, state, thrustNorm, liveTime) {
   if (!speedLines || !state.started) return;
   const scrollPhase = state.phase === 1 ? state.worldScrollZ : liveTime * 68;
   const streakLenScale = 0.9 + thrustNorm * 1.65;
+  const yOff = state.plateauY || 0;
   speedLines.mat.opacity = clamp(0.1 + thrustNorm * 0.22, 0.08, 0.42);
   const pos = speedLines.positions;
   const seeds = speedLines.seeds;
@@ -54,13 +55,24 @@ function updateSpeedLines(speedLines, state, thrustNorm, liveTime) {
     const zTail = zHead - sd.len * streakLenScale;
     const base = i * 6;
     pos[base] = sd.x;
-    pos[base + 1] = sd.y;
+    pos[base + 1] = sd.y + yOff;
     pos[base + 2] = zHead;
     pos[base + 3] = sd.x;
-    pos[base + 4] = sd.y;
+    pos[base + 4] = sd.y + yOff;
     pos[base + 5] = zTail;
   }
   speedLines.lines.geometry.attributes.position.needsUpdate = true;
+}
+
+function updateWaterfallVisuals(ud, liveTime) {
+  if (ud.waterfallMat) ud.waterfallMat.uniforms.uTime.value = liveTime;
+  if (!ud.mistPuffs) return;
+  for (let i = 0; i < ud.mistPuffs.length; i++) {
+    const pf = ud.mistPuffs[i];
+    const s = 0.9 + Math.sin(liveTime * 2.4 + i * 1.1) * 0.24;
+    pf.scale.setScalar(s);
+    pf.position.y = 1.8 + (i % 3) * 0.9 + Math.sin(liveTime * 1.9 + i) * 0.55;
+  }
 }
 
 function updateOilRigVisuals(s, liveTime) {
@@ -84,6 +96,14 @@ function updateSceneryVisuals(sceneryList, alpha, liveTime) {
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
     if (s.kind === 'oilrig') updateOilRigVisuals(s, liveTime);
     else if (s.kind === 'bastion') s.mesh.userData.radarDish.rotation.y = liveTime * 1.3;
+    else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, liveTime);
+    else if (s.kind === 'raft') {
+      s.mesh.position.y += Math.sin(liveTime * 2.5 + s.currPos.x) * 0.14;
+      s.mesh.rotation.z = Math.sin(liveTime * 1.9 + s.currPos.z * 0.05) * 0.055;
+    }
+  }
+  if (sceneryList.bossBackdrop?.visible) {
+    updateWaterfallVisuals(sceneryList.bossBackdrop.userData, liveTime);
   }
 }
 
@@ -129,6 +149,7 @@ export function applyInterpolatedTransforms({
   orbitControls,
   sceneryList,
   canyonSceneryList = [],
+  jungleSceneryList = [],
   speedLines,
   arenas,
 }) {
@@ -144,7 +165,12 @@ export function applyInterpolatedTransforms({
   }
 
   updateSpeedLines(speedLines, state, thrustNorm, liveTime);
-  const activeScenery = state.level === 2 && canyonSceneryList.length > 0 ? canyonSceneryList : sceneryList;
+  const activeScenery =
+    state.level === 3 && jungleSceneryList.length > 0
+      ? jungleSceneryList
+      : state.level === 2 && canyonSceneryList.length > 0
+        ? canyonSceneryList
+        : sceneryList;
   updateSceneryVisuals(activeScenery, alpha, liveTime);
   interpolateArenas(arenas, alpha);
 }
