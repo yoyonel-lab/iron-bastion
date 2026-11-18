@@ -37,15 +37,20 @@ test('createWorldArenas pre-allocates bounded pools with zero visible objects in
 
   const stats = arenas.getStats();
   assert.equal(stats.projCap, 180);
-  assert.equal(stats.enemyCap, 52);
+  assert.equal(stats.enemyCap, 78);
   assert.equal(stats.ringCap, 10);
   assert.equal(stats.fbCap, 40);
   assert.equal(stats.projActive, 0);
   assert.equal(stats.enemyActive, 0);
 
-  const e = arenas.acquireEnemy('xfoil');
-  assert.equal(arenas.getStats().enemyActive, 1);
-  assert.equal(e.kind, 'xfoil');
+  const kinds = Object.keys(arenas.enemyPools);
+  assert.equal(arenas.enemyPoolList.length, kinds.length);
+  for (let i = 0; i < kinds.length; i++) {
+    const acquired = arenas.acquireEnemy(kinds[i]);
+    assert.equal(acquired.kind, kinds[i]);
+  }
+  assert.equal(arenas.getStats().enemyActive, kinds.length);
   arenas.releaseAll();
   assert.equal(arenas.getStats().enemyActive, 0);
+  assert.ok(kinds.every((k) => arenas.enemyPools[k].activeCount === 0));
 });
