@@ -93,6 +93,7 @@ export function initSettingsAndProfiler({
   }
 
   function applySettingsToEngine(rebuildTarget = false) {
+    saveSettings(settings);
     renderer.toneMappingExposure = settings.exposure;
     scene.environmentIntensity = settings.ibl;
     reliefSharedScale.value = parseInt(settings.pomMode, 10) === 0 ? 0.0 : 0.016;
@@ -115,7 +116,6 @@ export function initSettingsAndProfiler({
     if (rebuildTarget) postfx.buildComposer();
     else postfx.resizeRenderer();
     syncSettingsUI();
-    saveSettings(settings);
     onSettingsApplied();
   }
 
