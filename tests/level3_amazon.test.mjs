@@ -34,6 +34,7 @@ import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createSimulation } from '../src/gameplay/physics.js';
+import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
 import { createHudController } from '../src/ui/hud.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
 import { defaultSettings } from '../src/core/settings.js';
@@ -121,10 +122,14 @@ test('Level 3 enemies (wasp, piranha, cayman), patterns, and Mecha-Boa Boss buil
   const caiman = createPiranhaMesh(tex);
   const spider = createCaymanMesh(tex);
 
-  assert.equal(toucan.children.length, 4);
-  assert.equal(macaw.children.length, 6);
-  assert.equal(caiman.children.length, 5);
-  assert.equal(spider.children.length, 4);
+  assert.equal(toucan.children.length, 1);
+  assert.ok(toucan.userData.anim.wingL && toucan.userData.anim.wingR);
+  assert.equal(macaw.children.length, 1);
+  assert.ok(macaw.userData.anim.wingL && macaw.userData.anim.wingR);
+  assert.equal(caiman.children.length, 1);
+  assert.ok(caiman.userData.anim.jawPivot);
+  assert.equal(spider.children.length, 1);
+  assert.ok(spider.userData.anim.coreSpinner && spider.userData.anim.legsPivot);
 
   assert.equal(getEnemyMaxHp('wasp'), 24);
   assert.equal(getEnemyMaxHp('piranha'), 44);
@@ -140,7 +145,7 @@ test('Level 3 enemies (wasp, piranha, cayman), patterns, and Mecha-Boa Boss buil
     new THREE.Vector3(0, 6, 0),
     spawnBolt
   );
-  assert.equal(fired.length, 3);
+  assert.equal(fired.length, 4);
 
   const spawned = [];
   const commsLog = [];
@@ -148,22 +153,82 @@ test('Level 3 enemies (wasp, piranha, cayman), patterns, and Mecha-Boa Boss buil
   for (let w = 0; w <= 6; w++) {
     spawnLevel3Wave(w, (kind, x, y, z, off, pat) => spawned.push({ kind, y, pat }), comms, 14.0);
   }
-  assert.ok(spawned.some((s) => s.kind === 'wasp' && s.y > 14));
-  assert.ok(spawned.some((s) => s.kind === 'piranha' && s.y === 14.65));
-  assert.ok(spawned.some((s) => s.kind === 'cayman' && s.pat === 'strafe'));
+  assert.ok(spawned.some((s) => s.kind === 'wasp' && s.y > 14 && s.pat === 'canopy_dive'));
+  assert.ok(spawned.some((s) => s.kind === 'wasp' && s.pat === 'macaw_flock'));
+  assert.ok(spawned.some((s) => s.kind === 'piranha' && s.y === 14.35 && s.pat === 'caiman_stalk'));
+  assert.ok(spawned.some((s) => s.kind === 'cayman' && s.pat === 'spider_pounce'));
   assert.equal(commsLog.length, 2);
 
-  // Jungle enemy motion advances cleanly toward player cockpit
-  const farWasp = {
+  // Jungle enemy motion patterns match Amazonian fauna kinematics
+  const diveBird = {
     kind: 'wasp',
-    pattern: 'weave',
+    pattern: 'canopy_dive',
     patternOffset: 0,
-    age: 0.1,
+    age: 0.4,
     floorY: 0,
-    currPos: new THREE.Vector3(0, 8, -110),
+    currPos: new THREE.Vector3(6, 17, -95),
   };
-  stepEnemyMotion(farWasp, 0.5);
-  assert.ok(farWasp.currPos.z > -90);
+  stepEnemyMotion(diveBird, 0.25);
+  assert.ok(diveBird.currPos.z > -95);
+  assert.equal(diveBird.isDiving, true);
+  assert.ok(diveBird.animPitch > 0);
+
+  const flockBird = {
+    kind: 'wasp',
+    pattern: 'macaw_flock',
+    patternOffset: 0.5,
+    age: 0.5,
+    floorY: 2,
+    currPos: new THREE.Vector3(0, 13.5, -110),
+  };
+  stepEnemyMotion(flockBird, 0.2);
+  assert.ok(flockBird.currPos.z > -110);
+
+  const stealthCaiman = {
+    kind: 'piranha',
+    pattern: 'caiman_stalk',
+    patternOffset: 0,
+    age: 0.3,
+    floorY: 4,
+    currPos: new THREE.Vector3(-8, 4.35, -100),
+  };
+  stepEnemyMotion(stealthCaiman, 0.2);
+  assert.ok(stealthCaiman.currPos.y < 5);
+
+  const leapCaiman = {
+    kind: 'piranha',
+    pattern: 'caiman_stalk',
+    patternOffset: 0,
+    age: 1.5,
+    floorY: 4,
+    currPos: new THREE.Vector3(-4, 4.35, -38),
+  };
+  stepEnemyMotion(leapCaiman, 0.2);
+  assert.ok(leapCaiman.currPos.y > 7);
+  assert.ok(leapCaiman.caimanJaw > 0);
+  assert.ok(leapCaiman.animPitch < 0);
+
+  const spiderStance = {
+    kind: 'cayman',
+    pattern: 'spider_pounce',
+    patternOffset: 0,
+    age: 0.2,
+    floorY: 0,
+    currPos: new THREE.Vector3(-12, 10, -70),
+  };
+  stepEnemyMotion(spiderStance, 0.05);
+  assert.equal(spiderStance.spiderLift, 0);
+
+  const spiderLeap = {
+    kind: 'cayman',
+    pattern: 'spider_pounce',
+    patternOffset: 0,
+    age: 0.9,
+    floorY: 0,
+    currPos: new THREE.Vector3(-12, 10, -60),
+  };
+  stepEnemyMotion(spiderLeap, 0.1);
+  assert.ok(spiderLeap.spiderLift > 0);
 
   const boa = createAmazonBoaBoss(mats);
   assert.equal(boa.spineSegments.length, 16);
@@ -330,6 +395,54 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
     lastSubCpuMs: 1,
   });
   assert.ok(document.getElementById('phase-tag').textContent.includes('GUIANA AMAZON'));
+
+  // Articulated Level 3 mech rigs animate cleanly in physics + interpolation
+  const slotBird = arenas.acquireEnemy('wasp');
+  slotBird.pattern = 'canopy_dive';
+  slotBird.floorY = 14;
+  slotBird.currPos.set(4, 24, -85);
+  slotBird.prevPos.copy(slotBird.currPos);
+  const slotBirdFlap = arenas.acquireEnemy('wasp');
+  slotBirdFlap.isDiving = false;
+  const slotCaiman = arenas.acquireEnemy('piranha');
+  slotCaiman.pattern = 'caiman_stalk';
+  slotCaiman.floorY = 14;
+  slotCaiman.currPos.set(-4, 14.35, -38);
+  slotCaiman.prevPos.copy(slotCaiman.currPos);
+  const slotSpider = arenas.acquireEnemy('cayman');
+  slotSpider.pattern = 'spider_pounce';
+  slotSpider.floorY = 14;
+  slotSpider.currPos.set(-10, 24, -70);
+  slotSpider.prevPos.copy(slotSpider.currPos);
+  sim.stepPhysics(1 / 60);
+  slotBird.isDiving = true;
+  slotCaiman.caimanJaw = 0.5;
+  slotSpider.spiderLift = 1.4;
+  applyInterpolatedTransforms({
+    alpha: 0.5,
+    liveTime: 1.5,
+    state,
+    kin,
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    arenas,
+    sceneryList,
+    canyonSceneryList,
+    jungleSceneryList,
+    camera,
+    speedLines: null,
+    orbitControls,
+  });
+  assert.ok(slotBird.mesh.userData.anim.wingL.rotation.z !== 0);
+  assert.ok(slotBirdFlap.mesh.userData.anim.wingL.rotation.z !== 0);
+  assert.ok(slotCaiman.mesh.userData.anim.jawPivot.rotation.x < 0);
+  assert.ok(slotSpider.mesh.userData.anim.coreSpinner.rotation.y > 0);
+  arenas.enemyPools.wasp.releaseSlotIndex(slotBird.poolIdx);
+  arenas.enemyPools.wasp.releaseSlotIndex(slotBirdFlap.poolIdx);
+  arenas.enemyPools.piranha.releaseSlotIndex(slotCaiman.poolIdx);
+  arenas.enemyPools.cayman.releaseSlotIndex(slotSpider.poolIdx);
 
   // Direct Level 3 Boss (Mecha-Boa): Twin Eye Beams + Snake Strike/Constrict AI
   sim.enterPhase2Boss(3);

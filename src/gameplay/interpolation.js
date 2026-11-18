@@ -107,7 +107,27 @@ function updateSceneryVisuals(sceneryList, alpha, liveTime) {
   }
 }
 
-function interpolateArenas(arenas, alpha) {
+function animateAmazonEnemy(e, liveTime) {
+  const anim = e.mesh.userData?.anim;
+  if (!anim) return;
+  if (anim.type === 'bird') {
+    const flap = e.isDiving
+      ? -0.24 + Math.sin(liveTime * 4.5) * 0.05
+      : Math.sin(liveTime * 11.5 + e.age * 3.0 + e.patternOffset) * 0.48;
+    anim.wingL.rotation.z = -flap;
+    anim.wingR.rotation.z = flap;
+  } else if (anim.type === 'caiman') {
+    const jaw = e.caimanJaw ?? 0.14 + Math.max(0, Math.sin(liveTime * 5.2 + e.patternOffset)) * 0.34;
+    anim.jawPivot.rotation.x = -jaw;
+  } else if (anim.type === 'spider') {
+    anim.coreSpinner.rotation.y = liveTime * 3.6 + e.patternOffset;
+    const lift = e.spiderLift || 0;
+    anim.legsPivot.position.y = lift * -0.26;
+    anim.legsPivot.rotation.x = lift * 0.24;
+  }
+}
+
+function interpolateArenas(arenas, alpha, liveTime) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
     const pool = enemyPoolList[pi];
@@ -115,6 +135,7 @@ function interpolateArenas(arenas, alpha) {
       const e = pool.slots[pool.activeIndices[i]];
       e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
       e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
+      animateAmazonEnemy(e, liveTime);
     }
   }
 
@@ -172,5 +193,5 @@ export function applyInterpolatedTransforms({
         ? canyonSceneryList
         : sceneryList;
   updateSceneryVisuals(activeScenery, alpha, liveTime);
-  interpolateArenas(arenas, alpha);
+  interpolateArenas(arenas, alpha, liveTime);
 }

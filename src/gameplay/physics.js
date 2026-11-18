@@ -1333,14 +1333,14 @@ export function createSimulation({
     if (state.level === 3 && state.phase === 1) {
       const localFloorY = getWaterfallFloorY(e.currPos.z);
       e.floorY = localFloorY;
-      if (isSurfaceEnemy(e.kind)) {
+      if (isSurfaceEnemy(e.kind) && e.pattern !== 'caiman_stalk') {
         const tgtY = getSurfaceEnemyY(e.kind, localFloorY);
         e.currPos.y = lerp(e.currPos.y, tgtY, 1 - Math.exp(-6.5 * dt));
       }
     }
     const prevX = e.currPos.x;
     stepEnemyMotion(e, dt);
-    _euler.set(0, 0, clamp(-((e.currPos.x - prevX) / dt) * 0.045, -0.75, 0.75), 'YXZ');
+    _euler.set(e.animPitch || 0, 0, clamp(-((e.currPos.x - prevX) / dt) * 0.045, -0.75, 0.75), 'YXZ');
     e.currQuat.setFromEuler(_euler);
 
     const inScr = e.currPos.z >= -155 && e.currPos.z <= -2 && Math.abs(e.currPos.x) <= 30;

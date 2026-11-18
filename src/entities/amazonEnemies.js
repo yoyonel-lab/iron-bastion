@@ -104,39 +104,36 @@ function buildToucanParts(c) {
     { z: 1.8, hw: 0.42, topY: 0.35, chineY: 0.0, botY: -0.3 },
     { z: 3.1, hw: 0.16, topY: 0.16, chineY: 0.0, botY: -0.14 },
   ]);
-  const wingL = buildSweptAirfoil([-0.55, 0.18, 0.1], 1.35, 0.12, [-3.4, 0.52, 0.95], 0.36, 0.05);
-  const wingR = buildSweptAirfoil([0.55, 0.18, 0.1], 1.35, 0.12, [3.4, 0.52, 0.95], 0.36, 0.05);
   const tailL = buildSweptAirfoil([-0.1, 0.05, 2.2], 0.5, 0.06, [-0.85, 0.16, 3.6], 0.22, 0.04);
   const tailR = buildSweptAirfoil([0.1, 0.05, 2.2], 0.5, 0.06, [0.85, 0.16, 3.6], 0.22, 0.04);
   const beakTip = buildLoftedHull([
     { z: -3.75, hw: 0.06, topY: -0.2, chineY: -0.28, botY: -0.38 },
     { z: -3.05, hw: 0.24, topY: 0.25, chineY: 0.02, botY: -0.2 },
   ]);
-  c.toucanBlackGeo = mergeStaticGeometry([[bodyGeo], [wingL], [wingR], [tailL], [tailR], [beakTip]]);
+  c.toucanBlackBodyGeo = mergeStaticGeometry([[bodyGeo], [tailL], [tailR], [beakTip]]);
+  c.toucanWingLGeo = buildSweptAirfoil([0, 0, 0], 1.35, 0.12, [-2.85, 0.34, 0.85], 0.36, 0.05);
+  c.toucanWingRGeo = buildSweptAirfoil([0, 0, 0], 1.35, 0.12, [2.85, 0.34, 0.85], 0.36, 0.05);
 
-  const bibGeo = buildLoftedHull([
+  c.toucanWhiteGeo = buildLoftedHull([
     { z: -1.15, hw: 0.48, topY: 0.42, chineY: 0.05, botY: -0.45 },
     { z: -0.25, hw: 0.62, topY: 0.36, chineY: -0.05, botY: -0.58 },
   ]);
-  c.toucanWhiteGeo = bibGeo;
-
-  const beakGeo = buildLoftedHull([
+  c.toucanBeakGeo = buildLoftedHull([
     { z: -3.12, hw: 0.22, topY: 0.24, chineY: 0.0, botY: -0.18 },
     { z: -2.05, hw: 0.36, topY: 0.52, chineY: 0.12, botY: -0.14 },
     { z: -0.95, hw: 0.42, topY: 0.56, chineY: 0.16, botY: -0.12 },
   ]);
-  c.toucanBeakGeo = beakGeo;
 
   const eyeRingGeo = new THREE.TorusGeometry(0.16, 0.045, 6, 12);
-  const wingStripeGeo = new THREE.BoxGeometry(1.15, 0.08, 0.36);
   const thrusterGeo = new THREE.OctahedronGeometry(0.22, 0);
   c.toucanAccentGeo = mergeStaticGeometry([
     [eyeRingGeo, [-0.36, 0.3, -0.82], [0, -0.45, 0]],
     [eyeRingGeo, [0.36, 0.3, -0.82], [0, 0.45, 0]],
-    [wingStripeGeo, [-2.0, 0.36, 0.6], [0, 0.28, -0.14]],
-    [wingStripeGeo, [2.0, 0.36, 0.6], [0, -0.28, 0.14]],
     [thrusterGeo, [0, 0.04, 3.05]],
   ]);
+  const stripeGeo = new THREE.BoxGeometry(1.15, 0.08, 0.36);
+  c.toucanWingStripeLGeo = mergeStaticGeometry([[stripeGeo, [-1.45, 0.18, 0.5], [0, 0.28, -0.14]]]);
+  c.toucanWingStripeRGeo = mergeStaticGeometry([[stripeGeo, [1.45, 0.18, 0.5], [0, -0.28, 0.14]]]);
 }
 
 function buildMacawParts(c) {
@@ -145,33 +142,27 @@ function buildMacawParts(c) {
     { z: -0.1, hw: 0.66, topY: 0.56, chineY: 0.08, botY: -0.42, deckFrac: 0.64 },
     { z: 1.7, hw: 0.36, topY: 0.32, chineY: 0.02, botY: -0.24 },
   ]);
-  const shL = buildSweptAirfoil([-0.45, 0.18, -0.2], 1.35, 0.11, [-1.95, 0.38, 0.25], 1.15, 0.09);
-  const shR = buildSweptAirfoil([0.45, 0.18, -0.2], 1.35, 0.11, [1.95, 0.38, 0.25], 1.15, 0.09);
   const tailL = buildSweptAirfoil([-0.14, 0.06, 1.5], 0.42, 0.06, [-0.55, 0.15, 3.85], 0.16, 0.04);
   const tailR = buildSweptAirfoil([0.14, 0.06, 1.5], 0.42, 0.06, [0.55, 0.15, 3.85], 0.16, 0.04);
-  c.macawRedGeo = mergeStaticGeometry([[bodyGeo], [shL], [shR], [tailL], [tailR]]);
+  c.macawBodyRedGeo = mergeStaticGeometry([[bodyGeo], [tailL], [tailR]]);
 
-  const grL = buildSweptAirfoil([-1.85, 0.36, 0.2], 1.15, 0.09, [-2.85, 0.22, 0.55], 0.85, 0.07);
-  const grR = buildSweptAirfoil([1.85, 0.36, 0.2], 1.15, 0.09, [2.85, 0.22, 0.55], 0.85, 0.07);
-  c.macawGreenGeo = mergeStaticGeometry([[grL], [grR]]);
+  c.macawShLGeo = buildSweptAirfoil([0, 0, 0], 1.35, 0.11, [-1.5, 0.2, 0.45], 1.15, 0.09);
+  c.macawShRGeo = buildSweptAirfoil([0, 0, 0], 1.35, 0.11, [1.5, 0.2, 0.45], 1.15, 0.09);
+  c.macawGrLGeo = buildSweptAirfoil([-1.4, 0.18, 0.4], 1.15, 0.09, [-2.4, 0.04, 0.75], 0.85, 0.07);
+  c.macawGrRGeo = buildSweptAirfoil([1.4, 0.18, 0.4], 1.15, 0.09, [2.4, 0.04, 0.75], 0.85, 0.07);
+  c.macawBlLGeo = buildSweptAirfoil([-2.3, 0.02, 0.7], 0.88, 0.07, [-3.7, -0.52, 1.55], 0.22, 0.04);
+  c.macawBlRGeo = buildSweptAirfoil([2.3, 0.02, 0.7], 0.88, 0.07, [3.7, -0.52, 1.55], 0.22, 0.04);
 
-  const blL = buildSweptAirfoil([-2.75, 0.2, 0.5], 0.88, 0.07, [-4.15, -0.35, 1.35], 0.22, 0.04);
-  const blR = buildSweptAirfoil([2.75, 0.2, 0.5], 0.88, 0.07, [4.15, -0.35, 1.35], 0.22, 0.04);
-  c.macawBlueGeo = mergeStaticGeometry([[blL], [blR]]);
-
-  const breastGeo = buildLoftedHull([
+  c.macawGoldGeo = buildLoftedHull([
     { z: -1.1, hw: 0.42, topY: 0.18, chineY: -0.05, botY: -0.44 },
     { z: 0.4, hw: 0.52, topY: 0.14, chineY: -0.08, botY: -0.48 },
   ]);
-  c.macawGoldGeo = breastGeo;
-
-  const hookBeakGeo = buildLoftedHull([
+  c.macawBeakGeo = buildLoftedHull([
     { z: -2.35, hw: 0.05, topY: -0.18, chineY: -0.26, botY: -0.36 },
     { z: -1.8, hw: 0.2, topY: 0.32, chineY: 0.1, botY: -0.1 },
     { z: -1.35, hw: 0.26, topY: 0.38, chineY: 0.12, botY: -0.14 },
   ]);
   const araEyeGeo = new THREE.OctahedronGeometry(0.13, 0);
-  c.macawBeakGeo = hookBeakGeo;
   c.macawEyeGeo = mergeStaticGeometry([
     [araEyeGeo, [-0.24, 0.26, -1.42]],
     [araEyeGeo, [0.24, 0.26, -1.42]],
@@ -196,30 +187,31 @@ function buildCaymanParts(c) {
   c.caymanBodyGeo = mergeStaticGeometry(oliveParts);
 
   const lowerJaw = buildLoftedHull([
-    { z: -3.15, hw: 0.36, topY: -0.06, chineY: -0.2, botY: -0.34 },
-    { z: -1.35, hw: 0.88, topY: -0.02, chineY: -0.24, botY: -0.42 },
-    { z: 0.9, hw: 1.02, topY: -0.1, chineY: -0.3, botY: -0.46 },
+    { z: -3.9, hw: 0.36, topY: -0.04, chineY: -0.18, botY: -0.32 },
+    { z: -2.1, hw: 0.88, topY: 0.0, chineY: -0.22, botY: -0.4 },
+    { z: 0.15, hw: 1.02, topY: -0.08, chineY: -0.28, botY: -0.44 },
   ]);
-  c.caymanBellyGeo = lowerJaw;
+  c.caymanJawGeo = lowerJaw;
 
   const toothGeo = new THREE.ConeGeometry(0.08, 0.34, 4);
-  const teeth = [];
+  const upperTeeth = [];
+  const lowerTeeth = [];
   for (let i = 0; i < 4; i++) {
     const tz = -2.95 + i * 0.46;
     const tx = 0.34 + i * 0.12;
-    teeth.push([toothGeo, [-tx, 0.04, tz], [Math.PI, 0, 0]]);
-    teeth.push([toothGeo, [tx, 0.04, tz], [Math.PI, 0, 0]]);
-    teeth.push([toothGeo, [-tx * 0.9, -0.02, tz + 0.18]]);
-    teeth.push([toothGeo, [tx * 0.9, -0.02, tz + 0.18]]);
+    upperTeeth.push([toothGeo, [-tx, 0.04, tz], [Math.PI, 0, 0]]);
+    upperTeeth.push([toothGeo, [tx, 0.04, tz], [Math.PI, 0, 0]]);
+    lowerTeeth.push([toothGeo, [-tx * 0.9, 0.02, tz - 0.57]]);
+    lowerTeeth.push([toothGeo, [tx * 0.9, 0.02, tz - 0.57]]);
   }
-  c.caymanTeethGeo = mergeStaticGeometry(teeth);
+  c.caymanUpperTeethGeo = mergeStaticGeometry(upperTeeth);
+  c.caymanLowerTeethGeo = mergeStaticGeometry(lowerTeeth);
 
   const eyeGeo = new THREE.OctahedronGeometry(0.16, 0);
   c.caymanEyeGeo = mergeStaticGeometry([
     [eyeGeo, [-0.54, 0.82, -1.42]],
     [eyeGeo, [0.54, 0.82, -1.42]],
   ]);
-
   const wakeGeo = new THREE.PlaneGeometry(0.7, 5.8);
   c.caymanWakeGeo = mergeStaticGeometry([
     [wakeGeo, [-1.6, -0.35, 3.1], [-Math.PI / 2, 0, -0.22]],
@@ -233,27 +225,34 @@ function buildSpiderParts(c) {
     { z: -0.2, hw: 1.55, topY: 1.28, chineY: 0.25, botY: -0.62, deckFrac: 0.66 },
     { z: 1.8, hw: 1.15, topY: 0.96, chineY: 0.2, botY: -0.45 },
   ]);
+  const cowlGeo = new THREE.CylinderGeometry(1.15, 1.38, 0.62, 8);
+  const barrelGeo = new THREE.CylinderGeometry(0.12, 0.15, 2.1, 6);
+  const fangGeo = new THREE.ConeGeometry(0.18, 0.95, 5);
   const femurGeo = buildLoftedHull([
     { z: -0.42, hw: 0.38, topY: 0.42, chineY: 0, botY: -0.36 },
     { z: 0.42, hw: 0.34, topY: 0.38, chineY: 0, botY: -0.32 },
   ]);
   const shinGeo = new THREE.CylinderGeometry(0.24, 0.12, 2.75, 6);
-  const legAngs = [0.65, -0.65, Math.PI - 0.65, Math.PI + 0.65];
-  const goldParts = [[hullGeo]];
-  const blueParts = [];
-  const darkParts = [];
   const kneeCapGeo = buildLoftedHull([
     { z: -0.52, hw: 0.26, topY: 0.52, chineY: 0.1, botY: -0.24 },
     { z: 0.0, hw: 0.38, topY: 0.45, chineY: 0.06, botY: -0.32 },
     { z: 0.52, hw: 0.22, topY: 0.24, chineY: 0.0, botY: -0.24 },
   ]);
   const jointGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.65, 8);
-  const fangGeo = new THREE.ConeGeometry(0.18, 0.95, 5);
-  const barrelGeo = new THREE.CylinderGeometry(0.12, 0.15, 2.1, 6);
 
-  const cowlGeo = new THREE.CylinderGeometry(1.15, 1.38, 0.62, 8);
-  blueParts.push([cowlGeo, [0, 1.18, -0.15]]);
+  c.spiderBodyGoldGeo = hullGeo;
+  c.spiderBodyBlueGeo = mergeStaticGeometry([[cowlGeo, [0, 1.18, -0.15]]]);
+  c.spiderBodyDarkGeo = mergeStaticGeometry([
+    [barrelGeo, [-0.72, -0.32, -1.7], [Math.PI / 2, 0, 0]],
+    [barrelGeo, [0.72, -0.32, -1.7], [Math.PI / 2, 0, 0]],
+    [fangGeo, [-0.42, -0.15, -2.15], [Math.PI * 0.56, 0, 0]],
+    [fangGeo, [0.42, -0.15, -2.15], [Math.PI * 0.56, 0, 0]],
+  ]);
 
+  const goldLegs = [];
+  const blueLegs = [];
+  const darkLegs = [];
+  const legAngs = [0.65, -0.65, Math.PI - 0.65, Math.PI + 0.65];
   const m = new THREE.Matrix4();
   const mRot = new THREE.Matrix4();
   const mPos = new THREE.Matrix4();
@@ -261,37 +260,27 @@ function buildSpiderParts(c) {
     const a = legAngs[i];
     const dirX = Math.cos(a);
     const dirZ = Math.sin(a);
-    const rotY = Math.atan2(-dirZ, dirX);
-
-    mRot.makeRotationY(rotY);
+    mRot.makeRotationY(Math.atan2(-dirZ, dirX));
     mPos.makeTranslation(dirX * 1.95, 0.72, dirZ * 1.95);
-    m.multiplyMatrices(mPos, mRot);
-    goldParts.push([femurGeo, m.clone()]);
-
+    goldLegs.push([femurGeo, m.multiplyMatrices(mPos, mRot).clone()]);
     mPos.makeTranslation(dirX * 2.85, 0.95, dirZ * 2.85);
-    m.multiplyMatrices(mPos, mRot);
-    blueParts.push([kneeCapGeo, m.clone()]);
-
+    blueLegs.push([kneeCapGeo, m.multiplyMatrices(mPos, mRot).clone()]);
     mPos.makeTranslation(dirX * 2.45, 0.72, dirZ * 2.45);
-    darkParts.push([jointGeo, mPos.clone()]);
-
-    goldParts.push([shinGeo, [dirX * 3.35, -0.35, dirZ * 3.35], [-dirZ * 0.38, 0, dirX * 0.38]]);
+    darkLegs.push([jointGeo, mPos.clone()]);
+    goldLegs.push([shinGeo, [dirX * 3.35, -0.35, dirZ * 3.35], [-dirZ * 0.38, 0, dirX * 0.38]]);
   }
-  darkParts.push([barrelGeo, [-0.72, -0.32, -1.7], [Math.PI / 2, 0, 0]]);
-  darkParts.push([barrelGeo, [0.72, -0.32, -1.7], [Math.PI / 2, 0, 0]]);
-  darkParts.push([fangGeo, [-0.42, -0.15, -2.15], [Math.PI * 0.56, 0, 0]]);
-  darkParts.push([fangGeo, [0.42, -0.15, -2.15], [Math.PI * 0.56, 0, 0]]);
-
-  c.spiderGoldGeo = mergeStaticGeometry(goldParts);
-  c.spiderBlueGeo = mergeStaticGeometry(blueParts);
-  c.spiderDarkGeo = mergeStaticGeometry(darkParts);
+  c.spiderLegsGoldGeo = mergeStaticGeometry(goldLegs);
+  c.spiderLegsBlueGeo = mergeStaticGeometry(blueLegs);
+  c.spiderLegsDarkGeo = mergeStaticGeometry(darkLegs);
 
   const coreDome = new THREE.SphereGeometry(0.68, 12, 10);
   const coreRing = new THREE.TorusGeometry(0.88, 0.1, 6, 16);
   const eyeGeo = new THREE.OctahedronGeometry(0.14, 0);
-  c.spiderGlowGeo = mergeStaticGeometry([
-    [coreDome, [0, 1.48, -0.15]],
-    [coreRing, [0, 1.42, -0.15], [Math.PI / 2, 0, 0]],
+  c.spiderCoreSpinGeo = mergeStaticGeometry([
+    [coreDome, [0, 0.04, 0]],
+    [coreRing, [0, -0.02, 0], [Math.PI / 2, 0, 0]],
+  ]);
+  c.spiderEyeGlowGeo = mergeStaticGeometry([
     [eyeGeo, [0, 0.45, -2.02]],
     [eyeGeo, [-0.34, 0.48, -1.96]],
     [eyeGeo, [0.34, 0.48, -1.96]],
@@ -308,65 +297,136 @@ function getAmazonCache(textures) {
   return amazonCache;
 }
 
-function orientAndFreeze(g) {
-  for (let i = 0; i < g.children.length; i++) {
-    g.children[i].rotation.y = Math.PI;
-  }
-  return freezeStaticMatrices(g);
+function wrapRig(scale) {
+  const g = new THREE.Group();
+  const rig = new THREE.Group();
+  rig.rotation.y = Math.PI;
+  rig.matrixAutoUpdate = false;
+  rig.updateMatrix();
+  g.add(rig);
+  g.scale.setScalar(scale);
+  return { g, rig };
 }
 
 /**
- * Level 3 aerial squadron mechs alternating between Mecha-Toucan (Toco cannon beak)
- * and Mecha-Ara (tri-color swept-wing Macaw interceptor).
+ * Level 3 aerial squadron mechs alternating between articulated Mecha-Toucan
+ * (flapping jet-black wings + luminous orange cannon beak) and Mecha-Ara (Macaw).
  */
 export function createWaspMesh(textures, variant = 0) {
   const c = getAmazonCache(textures);
-  const g = new THREE.Group();
   if (variant % 2 === 0) {
-    g.add(new THREE.Mesh(c.toucanBlackGeo, c.toucanBlackMat));
-    g.add(new THREE.Mesh(c.toucanWhiteGeo, c.toucanWhiteMat));
-    g.add(new THREE.Mesh(c.toucanBeakGeo, c.toucanBeakMat));
-    g.add(new THREE.Mesh(c.toucanAccentGeo, c.cobaltMat));
-    g.scale.setScalar(1.26);
-  } else {
-    g.add(new THREE.Mesh(c.macawRedGeo, c.macawRedMat));
-    g.add(new THREE.Mesh(c.macawGreenGeo, c.araGreenMat));
-    g.add(new THREE.Mesh(c.macawBlueGeo, c.macawBlueMat));
-    g.add(new THREE.Mesh(c.macawGoldGeo, c.araGoldMat));
-    g.add(new THREE.Mesh(c.macawBeakGeo, c.darkMetalMat));
-    g.add(new THREE.Mesh(c.macawEyeGeo, c.amberGlowMat));
-    g.scale.setScalar(1.24);
+    const { g, rig } = wrapRig(1.26);
+    const wingL = new THREE.Group();
+    wingL.position.set(-0.55, 0.18, 0.1);
+    wingL.add(
+      new THREE.Mesh(c.toucanWingLGeo, c.toucanBlackMat),
+      new THREE.Mesh(c.toucanWingStripeLGeo, c.cobaltMat)
+    );
+    const wingR = new THREE.Group();
+    wingR.position.set(0.55, 0.18, 0.1);
+    wingR.add(
+      new THREE.Mesh(c.toucanWingRGeo, c.toucanBlackMat),
+      new THREE.Mesh(c.toucanWingStripeRGeo, c.cobaltMat)
+    );
+    rig.add(
+      new THREE.Mesh(c.toucanBlackBodyGeo, c.toucanBlackMat),
+      new THREE.Mesh(c.toucanWhiteGeo, c.toucanWhiteMat),
+      new THREE.Mesh(c.toucanBeakGeo, c.toucanBeakMat),
+      new THREE.Mesh(c.toucanAccentGeo, c.cobaltMat),
+      wingL,
+      wingR
+    );
+    freezeStaticMatrices(rig, [wingL, wingR]);
+    freezeStaticMatrices(wingL);
+    freezeStaticMatrices(wingR);
+    g.userData.anim = { type: 'bird', wingL, wingR };
+    return g;
   }
-  return orientAndFreeze(g);
+
+  const { g, rig } = wrapRig(1.24);
+  const wingL = new THREE.Group();
+  wingL.position.set(-0.45, 0.18, -0.2);
+  wingL.add(
+    new THREE.Mesh(c.macawShLGeo, c.macawRedMat),
+    new THREE.Mesh(c.macawGrLGeo, c.araGreenMat),
+    new THREE.Mesh(c.macawBlLGeo, c.macawBlueMat)
+  );
+  const wingR = new THREE.Group();
+  wingR.position.set(0.45, 0.18, -0.2);
+  wingR.add(
+    new THREE.Mesh(c.macawShRGeo, c.macawRedMat),
+    new THREE.Mesh(c.macawGrRGeo, c.araGreenMat),
+    new THREE.Mesh(c.macawBlRGeo, c.macawBlueMat)
+  );
+  rig.add(
+    new THREE.Mesh(c.macawBodyRedGeo, c.macawRedMat),
+    new THREE.Mesh(c.macawGoldGeo, c.araGoldMat),
+    new THREE.Mesh(c.macawBeakGeo, c.darkMetalMat),
+    new THREE.Mesh(c.macawEyeGeo, c.amberGlowMat),
+    wingL,
+    wingR
+  );
+  freezeStaticMatrices(rig, [wingL, wingR]);
+  freezeStaticMatrices(wingL);
+  freezeStaticMatrices(wingR);
+  g.userData.anim = { type: 'bird', wingL, wingR };
+  return g;
 }
 
 /**
- * Level 3 water-skimming Mecha-Caiman / Iguana hunter with serrated dorsal spine,
- * raised golden eye ridges, gaping fanged jaws, and hydrofoil wakes.
+ * Level 3 water-skimming Mecha-Caiman hunter with articulated snapping jaw,
+ * serrated dorsal spine, raised golden eye ridges, and hydrofoil wakes.
  */
 export function createPiranhaMesh(textures) {
   const c = getAmazonCache(textures);
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(c.caymanBodyGeo, c.caymanOliveMat));
-  g.add(new THREE.Mesh(c.caymanBellyGeo, c.caymanBellyMat));
-  g.add(new THREE.Mesh(c.caymanTeethGeo, c.toothMat));
-  g.add(new THREE.Mesh(c.caymanEyeGeo, c.amberGlowMat));
-  g.add(new THREE.Mesh(c.caymanWakeGeo, c.wakeMat));
-  g.scale.setScalar(1.24);
-  return orientAndFreeze(g);
+  const { g, rig } = wrapRig(1.24);
+  const jawPivot = new THREE.Group();
+  jawPivot.position.set(0, -0.02, 0.75);
+  jawPivot.add(
+    new THREE.Mesh(c.caymanJawGeo, c.caymanBellyMat),
+    new THREE.Mesh(c.caymanLowerTeethGeo, c.toothMat)
+  );
+
+  rig.add(
+    new THREE.Mesh(c.caymanBodyGeo, c.caymanOliveMat),
+    new THREE.Mesh(c.caymanUpperTeethGeo, c.toothMat),
+    new THREE.Mesh(c.caymanEyeGeo, c.amberGlowMat),
+    new THREE.Mesh(c.caymanWakeGeo, c.wakeMat),
+    jawPivot
+  );
+  freezeStaticMatrices(rig, [jawPivot]);
+  freezeStaticMatrices(jawPivot);
+  g.userData.anim = { type: 'caiman', jawPivot };
+  return g;
 }
 
 /**
- * Level 3 heavy hovering strafe gunship: 4-legged gold/cobalt Mecha-Mygale (Tarantula)
- * with glowing cyan dorsal plasma core and twin underslung cannons.
+ * Level 3 hovering Mecha-Mygale (Tarantula Gunship) with articulated spider leg frame,
+ * spinning dorsal cyan plasma core dome, and twin underslung barrels.
  */
 export function createCaymanMesh(textures) {
   const c = getAmazonCache(textures);
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(c.spiderGoldGeo, c.spiderGoldMat));
-  g.add(new THREE.Mesh(c.spiderBlueGeo, c.spiderBlueMat));
-  g.add(new THREE.Mesh(c.spiderDarkGeo, c.darkMetalMat));
-  g.add(new THREE.Mesh(c.spiderGlowGeo, c.spiderCoreMat));
-  g.scale.setScalar(1.22);
-  return orientAndFreeze(g);
+  const { g, rig } = wrapRig(1.22);
+  const coreSpinner = new THREE.Group();
+  coreSpinner.position.set(0, 1.44, -0.15);
+  coreSpinner.add(new THREE.Mesh(c.spiderCoreSpinGeo, c.spiderCoreMat));
+
+  const legsPivot = new THREE.Group();
+  legsPivot.add(
+    new THREE.Mesh(c.spiderLegsGoldGeo, c.spiderGoldMat),
+    new THREE.Mesh(c.spiderLegsBlueGeo, c.spiderBlueMat),
+    new THREE.Mesh(c.spiderLegsDarkGeo, c.darkMetalMat)
+  );
+  rig.add(
+    new THREE.Mesh(c.spiderBodyGoldGeo, c.spiderGoldMat),
+    new THREE.Mesh(c.spiderBodyBlueGeo, c.spiderBlueMat),
+    new THREE.Mesh(c.spiderBodyDarkGeo, c.darkMetalMat),
+    new THREE.Mesh(c.spiderEyeGlowGeo, c.spiderCoreMat),
+    coreSpinner,
+    legsPivot
+  );
+  freezeStaticMatrices(rig, [coreSpinner, legsPivot]);
+  freezeStaticMatrices(legsPivot);
+  g.userData.anim = { type: 'spider', coreSpinner, legsPivot };
+  return g;
 }

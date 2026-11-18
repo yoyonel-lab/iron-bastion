@@ -4,7 +4,15 @@ import { clamp } from '../core/math.js';
 const _aimDir = new THREE.Vector3();
 const _spreadDir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+const _sideAxis = new THREE.Vector3(1, 0, 0);
 const GUNSHIP_SPREAD = [-0.16, 0, 0.16];
+const SPIDER_WEB_OFFSETS = [
+  [-0.14, -0.07],
+  [0.14, -0.07],
+  [-0.11, 0.08],
+  [0.11, 0.08],
+];
+const SPIDER_PERCHES = [-17.5, 16.5, -5.5, 17.5];
 
 const MAX_HP = {
   frigate: 95,
@@ -64,6 +72,83 @@ function stepWeaveMotion(e, dt, zSpeed) {
   }
 }
 
+function stepCanopyDive(e, dt, zSpeed, minY, maxY) {
+  e.currPos.z += zSpeed * dt;
+  const u = clamp((e.currPos.z + 142) / 142, 0, 1);
+  const diveArc = Math.sin(u * Math.PI);
+  e.currPos.x = clamp(
+    e.baseX * (1 - u * 0.35) + Math.sin(e.age * 2.8 + e.patternOffset) * (7.5 - u * 2.2),
+    -24.5,
+    24.5
+  );
+  e.currPos.y = clamp(
+    (e.floorY || 0) + 19.2 - diveArc * 13.8 + Math.cos(e.age * 3.4 + e.patternOffset) * 1.2,
+    minY,
+    maxY
+  );
+  e.animPitch = clamp(Math.cos(u * Math.PI) * 0.52, -0.55, 0.55);
+  e.isDiving = u > 0.15 && u < 0.55;
+}
+
+function stepMacawFlock(e, dt, zSpeed, minY, maxY) {
+  e.currPos.z += zSpeed * dt;
+  const phase = e.currPos.z * 0.052 + e.age * 1.35 + e.patternOffset;
+  e.currPos.x = clamp(Math.sin(phase) * 15.5 + Math.cos(phase * 0.5) * 3.5, -24.5, 24.5);
+  e.currPos.y = clamp((e.floorY || 0) + 12.2 + Math.sin(phase * 1.35 + 0.7) * 4.8, minY, maxY);
+  e.animPitch = Math.cos(phase * 1.35 + 0.7) * -0.18;
+  e.isDiving = false;
+}
+
+function stepCaimanStalk(e, dt, zSpeed) {
+  e.currPos.z += zSpeed * dt;
+  e.currPos.x = clamp(e.baseX + Math.sin(e.age * 4.2 + e.patternOffset) * 6.5, -22.5, 22.5);
+  if (e.currPos.z <= -58) {
+    e.currPos.y = (e.floorY || 0) + 0.28;
+    e.animPitch = 0;
+    e.caimanJaw = 0.08 + 0.06 * Math.sin(e.age * 6.0);
+    return;
+  }
+  const u = clamp((e.currPos.z + 58) / 42, 0, 1);
+  const arc = Math.sin(u * Math.PI);
+  e.currPos.y = (e.floorY || 0) + 0.28 + arc * 4.4;
+  e.animPitch = -0.36 * arc;
+  e.caimanJaw = clamp(arc * 0.62, 0.1, 0.62);
+}
+
+function stepSpiderPounce(e, dt, zSpeed, minY, maxY) {
+  const tP = e.age + e.patternOffset * 0.35;
+  const period = 1.35;
+  const stepIdx = Math.floor(tP / period);
+  const cyc = (tP % period) / period;
+  const dirSign = e.baseX < 0 ? -1 : 1;
+  const xFrom = SPIDER_PERCHES[stepIdx % 4] * dirSign;
+  const xTo = SPIDER_PERCHES[(stepIdx + 1) % 4] * dirSign;
+
+  if (cyc < 0.46) {
+    e.currPos.z += zSpeed * 0.58 * dt;
+    e.currPos.x = clamp(xFrom, -22.5, 22.5);
+    e.currPos.y = clamp(e.baseY + Math.sin(e.age * 5.0) * 0.3, minY, maxY);
+    e.animPitch = 0.08;
+    e.spiderLift = 0;
+    return;
+  }
+  e.currPos.z += zSpeed * 0.92 * dt;
+  const u = (cyc - 0.46) / 0.54;
+  const sm = u * u * (3 - 2 * u);
+  const hop = Math.sin(u * Math.PI);
+  e.currPos.x = clamp(xFrom + (xTo - xFrom) * sm, -22.5, 22.5);
+  e.currPos.y = clamp(e.baseY + hop * 5.2, minY, maxY + 2.5);
+  e.animPitch = hop * 0.34;
+  e.spiderLift = hop;
+}
+
+const JUNGLE_PATTERN_STEPS = {
+  canopy_dive: stepCanopyDive,
+  macaw_flock: stepMacawFlock,
+  caiman_stalk: stepCaimanStalk,
+  spider_pounce: stepSpiderPounce,
+};
+
 /**
  * Advances an enemy slot's position according to its assigned movement pattern.
  */
@@ -72,6 +157,13 @@ export function stepEnemyMotion(e, dt) {
   const zSpeed = Z_SPEEDS[e.kind] || 42;
   const minY = (e.floorY || 0) + 2.5;
   const maxY = (e.floorY || 0) + 19.5;
+  e.animPitch = 0;
+
+  const jungleStep = JUNGLE_PATTERN_STEPS[pat];
+  if (jungleStep) {
+    jungleStep(e, dt, zSpeed, minY, maxY);
+    return;
+  }
 
   if (pat === 'corkscrew') {
     e.currPos.z += zSpeed * dt;
@@ -102,14 +194,23 @@ export function stepEnemyMotion(e, dt) {
   stepWeaveMotion(e, dt, zSpeed);
 }
 
-const SINGLE_FIRE_CD = { frigate: 1.25, wasp: 1.45, interceptor: 1.45 };
+const SINGLE_FIRE_CD = { frigate: 1.25, wasp: 1.35, interceptor: 1.45 };
 
 /**
  * Fires enemy projectiles using class-specific attack patterns.
  */
 export function fireEnemyAttack(e, shipPos, spawnEnemyBolt) {
   _aimDir.copy(shipPos).sub(e.currPos).normalize();
-  if (e.kind === 'gunship' || e.kind === 'cayman') {
+  if (e.kind === 'cayman') {
+    e.fireTimer = 1.45;
+    for (let i = 0; i < SPIDER_WEB_OFFSETS.length; i++) {
+      const [yawOff, pitchOff] = SPIDER_WEB_OFFSETS[i];
+      _spreadDir.copy(_aimDir).applyAxisAngle(_up, yawOff).applyAxisAngle(_sideAxis, pitchOff);
+      spawnEnemyBolt(e.currPos, _spreadDir, 58, true);
+    }
+    return;
+  }
+  if (e.kind === 'gunship') {
     e.fireTimer = 1.5;
     for (let i = 0; i < GUNSHIP_SPREAD.length; i++) {
       _spreadDir.copy(_aimDir).applyAxisAngle(_up, GUNSHIP_SPREAD[i]);
@@ -176,35 +277,42 @@ export function spawnLevel2Wave(w, spawnEnemy, comms) {
 }
 
 /**
- * Spawns Level 3 (Guiana Amazon) canopy wasps, river piranha skimmers, and cayman gunships.
+ * Spawns Level 3 (Guiana Amazon) canopy birds (Toucan/Macaw), stalking Caimans, and jumping Hover-Spiders.
  */
 export function spawnLevel3Wave(w, spawnEnemy, comms, floorY = 0) {
   const mode = w % 4;
   if (mode === 0) {
     for (let i = -2; i <= 2; i++) {
-      spawnEnemy('wasp', i * 8.0, floorY + 14.5 - Math.abs(i) * 1.8, -134 - Math.abs(i) * 7, i * 0.7, 'corkscrew');
+      spawnEnemy(
+        'wasp',
+        i * 7.5,
+        floorY + 18.0 - Math.abs(i) * 1.4,
+        -134 - Math.abs(i) * 7,
+        i * 0.55,
+        'canopy_dive'
+      );
     }
   } else if (mode === 1) {
-    spawnEnemy('piranha', -14, floorY + 0.65, -138, 0, 'hover_turret');
-    spawnEnemy('piranha', 0, floorY + 0.65, -148, 1.4, 'hover_turret');
-    spawnEnemy('piranha', 14, floorY + 0.65, -138, 2.8, 'hover_turret');
-    spawnEnemy('wasp', -11, floorY + 16.5, -145, 0.5, 'ambush');
-    spawnEnemy('wasp', 11, floorY + 16.5, -145, 2.0, 'ambush');
+    spawnEnemy('piranha', -12, floorY + 0.35, -138, 0, 'caiman_stalk');
+    spawnEnemy('piranha', 0, floorY + 0.35, -148, 1.4, 'caiman_stalk');
+    spawnEnemy('piranha', 12, floorY + 0.35, -138, 2.8, 'caiman_stalk');
+    spawnEnemy('wasp', -11, floorY + 17.0, -145, 0.5, 'canopy_dive');
+    spawnEnemy('wasp', 11, floorY + 17.0, -145, 2.0, 'canopy_dive');
   } else if (mode === 2) {
-    spawnEnemy('cayman', -12, floorY + 10.5, -146, 0, 'strafe');
-    spawnEnemy('cayman', 12, floorY + 15.0, -154, Math.PI, 'strafe');
-    spawnEnemy('piranha', 0, floorY + 0.65, -136, 0.8, 'hover_turret');
+    spawnEnemy('cayman', -14, floorY + 10.5, -146, 0, 'spider_pounce');
+    spawnEnemy('cayman', 14, floorY + 14.0, -154, Math.PI * 0.5, 'spider_pounce');
+    spawnEnemy('piranha', 0, floorY + 0.35, -136, 0.8, 'caiman_stalk');
   } else {
-    spawnEnemy('cayman', w % 2 === 0 ? -9 : 9, floorY + 12.0, -150, w, 'strafe');
-    spawnEnemy('wasp', -18, floorY + 7.5, -136, 0, 'corkscrew');
-    spawnEnemy('wasp', 18, floorY + 16.5, -136, 1.6, 'corkscrew');
-    spawnEnemy('piranha', -10, floorY + 0.65, -144, 2.2, 'hover_turret');
+    for (let i = 0; i < 4; i++) {
+      spawnEnemy('wasp', 0, floorY + 11.5, -134 - i * 9, i * 0.45, 'macaw_flock');
+    }
+    spawnEnemy('cayman', w % 2 === 0 ? -12 : 12, floorY + 12.0, -150, w, 'spider_pounce');
   }
 
   if (w === 1) {
     comms.pushComms(
       'SLIPPY // TECH',
-      'River Piranha skimmers gliding across the mirror lagoon! Watch the tree snags!',
+      'Mecha-Caimans stalking beneath the water! Pull up before they breach!',
       '#44f59a',
       460,
       4.0
@@ -212,7 +320,7 @@ export function spawnLevel3Wave(w, spawnEnemy, comms, floorY = 0) {
   } else if (w === 6) {
     comms.pushComms(
       'FALCO // WING',
-      'Cayman Gunships hovering over the flooded islets! Clear the mossy arches!',
+      'Hover-Spiders vaulting between banks! Watch their X-web crossfire!',
       '#57e6ff',
       330,
       4.0
