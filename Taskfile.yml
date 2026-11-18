@@ -182,3 +182,14 @@ tasks:
     desc: Vérifier le build strict VitePress (liens morts, Mermaid, vues 3D)
     cmds:
       - task: doc:build
+
+  review:pack:
+    desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
+    cmds:
+      - ./scripts/pack_review.sh {{.CLI_ARGS}}
+
+  repo:pack:
+    desc: Pack entire repository core sources, documentation and scripts into an AI-friendly markdown bundle via repomix
+    aliases: [review:pack-all]
+    cmds:
+      - ./scripts/pack_repo.sh {{.CLI_ARGS}}
