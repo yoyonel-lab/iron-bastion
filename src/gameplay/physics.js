@@ -102,19 +102,20 @@ export function createSimulation({
     f.life = big ? 1.15 : 0.65;
     f.scale = scale;
     f.puffCount = big ? 7 : 4;
-    f.coreMat.opacity = 1;
-    f.shockMat.opacity = 0.9;
-    f.puffMat.opacity = 0.85;
-    f.core.scale.setScalar(1);
-    f.shock.scale.setScalar(1);
-    f.shock.lookAt(camera.position);
+    f.coreOpacity = 1;
+    f.shockOpacity = 0.9;
+    f.puffOpacity = 0.85;
+    f.coreScale = 1;
+    f.shockScale = 1;
+    _mat4.lookAt(camera.position, pos, _up);
+    f.shockQuat.setFromRotationMatrix(_mat4);
 
     for (let i = 0; i < 7; i++) {
       const p = f.puffs[i];
       if (i < f.puffCount) {
         p.visible = true;
         p.position.set(0, 0, 0);
-        p.scale.setScalar(p.userData.baseScale);
+        p.scale = p.userData.baseScale;
         _vDir.set(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5);
         if (_vDir.lengthSq() < 1e-4) _vDir.set(0, 1, 0);
         _vDir.normalize().multiplyScalar(5 + Math.random() * 8);
@@ -414,6 +415,7 @@ export function createSimulation({
         list[i].inScreen = false;
         list[i].mesh.visible = false;
       }
+      list.syncInstances?.();
     }
     if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
     for (let i = 0; i < active.length; i++) {
@@ -1687,15 +1689,15 @@ export function createSimulation({
       const f = fireballPool.slots[fireballPool.activeIndices[i]];
       f.age += dt;
       const u = clamp(f.age / f.life, 0, 1);
-      f.core.scale.setScalar(1 + u * 2.2);
-      f.coreMat.opacity = 1 - u;
-      f.shock.scale.setScalar(1 + u * 4.5);
-      f.shockMat.opacity = (1 - u) * 0.85;
-      f.puffMat.opacity = (1 - u) * 0.85;
+      f.coreScale = 1 + u * 2.2;
+      f.coreOpacity = 1 - u;
+      f.shockScale = 1 + u * 4.5;
+      f.shockOpacity = (1 - u) * 0.85;
+      f.puffOpacity = (1 - u) * 0.85;
       for (let pi = 0; pi < f.puffCount; pi++) {
         const pf = f.puffs[pi];
         pf.position.addScaledVector(pf.userData.vel, dt);
-        pf.scale.setScalar(pf.userData.baseScale * (1 + u * 1.9));
+        pf.scale = pf.userData.baseScale * (1 + u * 1.9);
       }
       if (u >= 1) fireballPool.releaseSlotIndex(f.poolIdx);
     }

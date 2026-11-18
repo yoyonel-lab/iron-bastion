@@ -148,14 +148,14 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
   const palmTrunkGeo = new THREE.CylinderGeometry(0.24, 0.48, 12.5 * hScale, 6);
   const kapokTrunkGeo = new THREE.CylinderGeometry(0.68, 1.45, 17.5 * hScale, 7);
   const rootGeo = new THREE.CylinderGeometry(0.22, 0.4, 5.2, 5);
-  const umbrellaGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(6.8, 2), 0.22, 0.72);
+  const umbrellaGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(6.8, 1), 0.22, 0.72);
   umbrellaGeo.scale(1.55, 0.38, 1.45);
-  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(5.2, 2), 0.25, 0.85);
+  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(5.2, 1), 0.25, 0.85);
   bushGeo.scale(1.3, 0.56, 1.35);
   const flowerGeo = new THREE.ConeGeometry(0.45, 1.35, 5);
 
   if (outerTerrain && jungleEarthMat && jungleGrassMat) {
-    const hillGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(9.5, 2), 0.18, 0.5);
+    const hillGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(9.5, 1), 0.18, 0.5);
     hillGeo.scale(2.4, 0.32, 2.1);
     g.add(mergeStaticParts([[hillGeo, [sideBias * 2.0, -0.4, 0]]], jungleEarthMat));
     g.add(mergeStaticParts([[hillGeo, [sideBias * 1.5, 0.15, -1.2]]], jungleGrassMat));
@@ -273,7 +273,7 @@ export function createJungleIslet(mats, variant = 0) {
   const frondGeo = buildTropicalFrondGeo();
   const earthGeo = perturbCanopyGeometry(new THREE.CylinderGeometry(4.4, 6.0, 1.35, 9, 2), 0.16, 0.8);
   const grassGeo = perturbCanopyGeometry(new THREE.CylinderGeometry(4.0, 4.9, 0.85, 9, 1), 0.18, 0.9);
-  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(2.6, 2), 0.24, 0.95);
+  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(2.6, 1), 0.24, 0.95);
   bushGeo.scale(1.25, 0.62, 1.25);
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.46, 9.6 + (variant % 2) * 2.5, 6);
 
@@ -765,11 +765,80 @@ function spawnSideRow(count, placeFn) {
   }
 }
 
+function buildBankInstancedGroup(worldPropsGroup, templateGroup, capacity) {
+  const parts = [];
+  templateGroup.traverse((child) => {
+    if (!child.isMesh) return;
+    const inst = new THREE.InstancedMesh(child.geometry, child.material, capacity);
+    inst.count = 0;
+    inst.visible = false;
+    inst.frustumCulled = false;
+    worldPropsGroup.add(inst);
+    parts.push({ inst, localMat: child.matrix.clone() });
+  });
+  return { parts, slots: [] };
+}
+
+const _bankMat4 = new THREE.Matrix4();
+const _bankWorldMat4 = new THREE.Matrix4();
+
+function syncBankBatch(batch) {
+  for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
+  for (let i = 0; i < batch.slots.length; i++) {
+    const slot = batch.slots[i];
+    if (!slot.mesh.visible) continue;
+    slot.mesh.updateMatrix();
+    _bankMat4.copy(slot.mesh.matrix);
+    for (let p = 0; p < batch.parts.length; p++) {
+      const part = batch.parts[p];
+      _bankWorldMat4.multiplyMatrices(_bankMat4, part.localMat);
+      part.inst.setMatrixAt(part.inst.count++, _bankWorldMat4);
+    }
+  }
+  for (let p = 0; p < batch.parts.length; p++) {
+    const inst = batch.parts[p].inst;
+    inst.visible = inst.count > 0;
+    if (inst.count <= 0) continue;
+    inst.instanceMatrix.clearUpdateRanges?.();
+    inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
+    inst.instanceMatrix.needsUpdate = true;
+  }
+}
+
 /**
  * Populates the Level 3 Guiana/Amazonia corridor (~70% dense rainforest land, ~30% river).
  */
 export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
   const list = [];
+  const innerBatches = [
+    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 0, false), 12),
+    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 1, false), 12),
+  ];
+  const outerBatches = [
+    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 1, true), 6),
+    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 2, true), 6),
+  ];
+  const bankBatches = [...innerBatches, ...outerBatches];
+
+  const pushInstancedBank = (batch, x, y, z, scale, rotY) => {
+    const proxy = new THREE.Object3D();
+    proxy.position.set(x, y, z);
+    proxy.scale.setScalar(scale);
+    proxy.rotation.y = rotY;
+    proxy.visible = false;
+    proxy.userData = { type: 'junglebank' };
+    const item = {
+      mesh: proxy,
+      prevPos: proxy.position.clone(),
+      currPos: proxy.position.clone(),
+      kind: 'junglebank',
+      flybyDone: false,
+      inScreen: false,
+    };
+    list.push(item);
+    batch.slots.push(item);
+  };
+
   const pushItem = (mesh, x, y, z, kind, scale = 1.0, rotY = 0) => {
     mesh.position.set(x, y, z);
     mesh.scale.setScalar(scale);
@@ -787,23 +856,21 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
   };
 
   spawnSideRow(24, (i, side) =>
-    pushItem(
-      createJungleBank(mats, i, false),
+    pushInstancedBank(
+      innerBatches[i % 2],
       side * (30 + ((i * 5) % 9)),
       14.0,
       -18 - i * 14,
-      'junglebank',
       1.3,
       (i * 0.85) % (Math.PI * 2)
     )
   );
   spawnSideRow(12, (i, side) =>
-    pushItem(
-      createJungleBank(mats, i + 1, true),
+    pushInstancedBank(
+      outerBatches[i % 2],
       side * (56 + ((i * 7) % 14)),
       14.0,
       -25 - i * 28,
-      'junglebank',
       1.68,
       (i * 1.3) % (Math.PI * 2)
     )
@@ -864,6 +931,10 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
   const bossBackdrop = createBossWaterfallBackdrop(mats);
   worldPropsGroup.add(bossBackdrop);
   list.bossBackdrop = bossBackdrop;
+  list.instancedMeshes = bankBatches.flatMap((b) => b.parts.map((p) => p.inst));
+  list.syncInstances = () => {
+    for (let i = 0; i < bankBatches.length; i++) syncBankBatch(bankBatches[i]);
+  };
 
   return list;
 }

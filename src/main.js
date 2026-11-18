@@ -315,4 +315,44 @@ window.__IRON_BASTION__ = {
   }),
 };
 
+function precompileSceneShaders({ renderer, scene, camera, bosses, sceneryLists, arenas, arwing }) {
+  const savedVis = [];
+  const savedCounts = [];
+  const showTemp = (obj) => {
+    if (!obj) return;
+    savedVis.push([obj, obj.visible]);
+    obj.visible = true;
+  };
+  const showInstTemp = (inst) => {
+    if (!inst) return;
+    showTemp(inst);
+    savedCounts.push([inst, inst.count]);
+    if (inst.count === 0) inst.count = 1;
+  };
+  for (const b of bosses) showTemp(b?.root);
+  showTemp(arwing?.rollRibbon);
+  for (const list of sceneryLists) {
+    showTemp(list?.bossBackdrop);
+    list?.forEach?.((s) => showTemp(s?.mesh));
+    list?.instancedMeshes?.forEach(showInstTemp);
+  }
+  arenas.enemyPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
+  arenas.ringPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
+  Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
+  arenas.fbInsts?.forEach(showInstTemp);
+  renderer.compile(scene, camera);
+  for (const [inst, count] of savedCounts) inst.count = count;
+  for (let i = savedVis.length - 1; i >= 0; i--) savedVis[i][0].visible = savedVis[i][1];
+}
+
+precompileSceneShaders({
+  renderer,
+  scene,
+  camera,
+  bosses: [boss, canyonBoss, boaBoss],
+  sceneryLists: [sceneryList, canyonSceneryList, jungleSceneryList],
+  arenas,
+  arwing,
+});
+
 loopRef.start();

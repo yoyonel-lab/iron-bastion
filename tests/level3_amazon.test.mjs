@@ -112,7 +112,13 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.ok(list.some((s) => s.kind === 'raft'));
   assert.ok(list.waterfallRig);
   assert.ok(list.bossBackdrop);
+  assert.ok(list.instancedMeshes.length > 0);
   assert.ok(list.every((s) => s.mesh.visible === false));
+  list[0].mesh.visible = true;
+  list.syncInstances();
+  assert.ok(list.instancedMeshes.some((inst) => inst.visible && inst.count === 1));
+  list[0].mesh.visible = false;
+  list.syncInstances();
 });
 
 test('Level 3 enemies (wasp, piranha, cayman), patterns, and Mecha-Boa Boss build & animate cleanly', () => {

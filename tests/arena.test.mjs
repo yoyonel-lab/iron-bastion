@@ -50,6 +50,15 @@ test('createWorldArenas pre-allocates bounded pools with zero visible objects in
     assert.equal(acquired.kind, kinds[i]);
   }
   assert.equal(arenas.getStats().enemyActive, kinds.length);
+  assert.equal(arenas.fbInsts.length, 3);
+  const fb = arenas.fireballPool.acquire();
+  fb.group.visible = true;
+  fb.puffs[0].visible = true;
+  arenas.syncFireballInstances();
+  assert.equal(arenas.fbInsts[0].count, 1);
+  assert.equal(arenas.fbInsts[1].count, 1);
+  assert.equal(arenas.fbInsts[2].count, 1);
+
   arenas.releaseAll();
   assert.equal(arenas.getStats().enemyActive, 0);
   assert.ok(kinds.every((k) => arenas.enemyPools[k].activeCount === 0));

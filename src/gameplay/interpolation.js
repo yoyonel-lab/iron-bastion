@@ -106,6 +106,7 @@ function updateSceneryVisuals(sceneryList, alpha, liveTime) {
   if (sceneryList.bossBackdrop?.visible) {
     updateWaterfallVisuals(sceneryList.bossBackdrop.userData, liveTime);
   }
+  sceneryList.syncInstances?.();
 }
 
 function animateAmazonEnemy(e, liveTime) {
@@ -146,6 +147,7 @@ function interpolateArenas(arenas, alpha, liveTime) {
     p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
   }
   if (arenas.syncProjectileInstances) arenas.syncProjectileInstances();
+  if (arenas.syncFireballInstances) arenas.syncFireballInstances();
 
   const rPools = arenas.ringPoolList;
   for (let pi = 0; pi < rPools.length; pi++) {
