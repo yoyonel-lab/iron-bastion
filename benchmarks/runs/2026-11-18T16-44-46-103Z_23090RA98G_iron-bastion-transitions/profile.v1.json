@@ -1,0 +1,1054 @@
+{
+  "schemaVersion": "1.0.0",
+  "runId": "2026-11-18T16-44-46-103Z_23090RA98G_iron-bastion-transitions",
+  "timestampUtc": "2026-11-18T16:44:46.103Z",
+  "git": {
+    "isGitRepo": true,
+    "commit": "b17bc73",
+    "branch": "main",
+    "dirtyFiles": 16
+  },
+  "device": {
+    "serial": "192.168.16.54:33203",
+    "transport": "Wi-Fi TCP/IP",
+    "manufacturer": "Xiaomi",
+    "model": "23090RA98G",
+    "marketName": "Redmi Note 13 Pro+ 5G",
+    "product": "zircon_global",
+    "deviceName": "zircon",
+    "androidRelease": "16",
+    "sdkInt": 36,
+    "soc": "MT6886",
+    "abi": "arm64-v8a",
+    "physicalWidthPx": 1220,
+    "physicalHeightPx": 2712,
+    "densityDpi": 480
+  },
+  "browser": {
+    "package": "com.brave.browser",
+    "engineVersion": "Chrome/157.0.8103.79",
+    "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36",
+    "protocolVersion": "1.3"
+  },
+  "scenario": {
+    "schemaVersion": "1.0.0",
+    "scenarioId": "iron-bastion-transitions",
+    "browser": "com.brave.browser",
+    "url": "http://192.168.16.97:8080/index.html",
+    "presets": [
+      "MOBILE",
+      "BALANCED"
+    ],
+    "stageDurationMs": 5800,
+    "warmupMs": 200,
+    "traceMs": 2500,
+    "traceMode": "final",
+    "godMode": true,
+    "playSelector": "#btn-play",
+    "stages": [
+      {
+        "id": "1_transition_boss_approach",
+        "label": "Transition: Boss Approach + Orbit Warp-In",
+        "setupJs": "(() => { const g = window.__IRON_BASTION__; if (!g) return; g.startMission({ startLevel: 1, jumpToBoss: false }); g.state.invulnTimer = 99; g.state.phaseTimer = g.state.phase1Duration - 3.0; g.state.fireHeld = true; })()",
+        "guardJs": "(() => { const g = window.__IRON_BASTION__; if (g) g.state.invulnTimer = 99; })()"
+      },
+      {
+        "id": "2_transition_boss_victory",
+        "label": "Transition: Boss Sink + Whiteout Sector Swap",
+        "setupJs": "(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(1); g.state.invulnTimer = 99; g.boss.subPhase = 'B'; g.boss.coreHp = 10; g.state.bombs = 1; g.triggerNovaBomb(); })()",
+        "guardJs": "(() => { const g = window.__IRON_BASTION__; if (g) g.state.invulnTimer = 99; })()"
+      }
+    ]
+  },
+  "hardwareSummary": {
+    "before": {
+      "batteryPct": 100,
+      "batteryTempC": 37.3,
+      "batteryMv": 0,
+      "sfVsyncHz": 120,
+      "audioDevices": [
+        "bt_a2dp(80)",
+        "speaker(2), bt_a2dp(80)"
+      ],
+      "thermalStatus": 0,
+      "halTempsC": {
+        "cpu": 49.676,
+        "gpu": 49.676,
+        "battery": 37.3,
+        "skin": 43.131
+      },
+      "browserMem": {
+        "pssKB": 202639,
+        "rssKB": 264989,
+        "swapPssKB": 69755
+      }
+    },
+    "after": {
+      "batteryPct": 100,
+      "batteryTempC": 37.3,
+      "batteryMv": 0,
+      "sfVsyncHz": 120,
+      "audioDevices": [
+        "bt_a2dp(80)",
+        "speaker(2), bt_a2dp(80)"
+      ],
+      "thermalStatus": 0,
+      "halTempsC": {
+        "cpu": 64.418,
+        "gpu": 64.418,
+        "battery": 37.3,
+        "skin": 47.868
+      },
+      "browserMem": {
+        "pssKB": 298520,
+        "rssKB": 397986,
+        "swapPssKB": 47497
+      }
+    },
+    "deltas": {
+      "batteryPctDelta": 0,
+      "batteryTempCDelta": 0,
+      "cpuHalTempCDelta": 14.74,
+      "gpuHalTempCDelta": 14.74,
+      "browserPssKBDelta": 95881
+    }
+  },
+  "runs": [
+    {
+      "preset": "MOBILE",
+      "envProbe": {
+        "url": "http://192.168.16.97:8080/index.html",
+        "fullscreen": true,
+        "visibility": "visible",
+        "inner": "904x406",
+        "screen": "904x407",
+        "dpr": 3,
+        "orientation": "landscape-primary",
+        "hasIronBastionHook": true,
+        "preset": "MOBILE",
+        "resScale": 65,
+        "dprCap": "1.0",
+        "msaa": 0,
+        "pomMode": 0,
+        "bloomDiv": 8,
+        "audioState": "running",
+        "audioSampleRate": 48000,
+        "audioBaseLatencyMs": 5.3,
+        "audioOutputLatencyMs": 8,
+        "timerQueryExt": false,
+        "glVendor": "Brave",
+        "glRenderer": "Brave",
+        "glMaxTexSize": 8192,
+        "glMaxSamples": 4
+      },
+      "hardware": {
+        "before": {
+          "batteryPct": 100,
+          "batteryTempC": 37.3,
+          "batteryMv": 0,
+          "sfVsyncHz": 120,
+          "audioDevices": [
+            "bt_a2dp(80)",
+            "speaker(2), bt_a2dp(80)"
+          ],
+          "thermalStatus": 0,
+          "halTempsC": {
+            "cpu": 57.012,
+            "gpu": 57.012,
+            "battery": 37.2,
+            "skin": 43.567
+          },
+          "browserMem": {
+            "pssKB": 269689,
+            "rssKB": 366777,
+            "swapPssKB": 48079
+          }
+        },
+        "after": {
+          "batteryPct": 100,
+          "batteryTempC": 37.3,
+          "batteryMv": 0,
+          "sfVsyncHz": 120,
+          "audioDevices": [
+            "bt_a2dp(80)",
+            "speaker(2), bt_a2dp(80)"
+          ],
+          "thermalStatus": 0,
+          "halTempsC": {
+            "cpu": 61.666,
+            "gpu": 61.789,
+            "battery": 37.2,
+            "skin": 45.955
+          },
+          "browserMem": {
+            "pssKB": 285486,
+            "rssKB": 383114,
+            "swapPssKB": 47535
+          }
+        }
+      },
+      "stages": [
+        {
+          "id": "1_transition_boss_approach",
+          "label": "Transition: Boss Approach + Orbit Warp-In",
+          "frames": 688,
+          "durationMs": 5801.9,
+          "fpsAvg": 118.6,
+          "fps1Low": 60.2,
+          "fps5Low": 119,
+          "frameAvgMs": 8.43,
+          "frameP95Ms": 8.4,
+          "frameP99Ms": 16.6,
+          "frameMaxMs": 25,
+          "jankGt16_7ms": 3,
+          "jankGt33_3ms": 0,
+          "jankGt50ms": 0,
+          "cpu": {
+            "simAvgMs": 0.38,
+            "simMaxMs": 16.6,
+            "prepAvgMs": 0.13,
+            "prepMaxMs": 2.2,
+            "subAvgMs": 2.96,
+            "subMaxMs": 14.8
+          },
+          "gpu": {
+            "sceneAvgMs": null,
+            "bloomAvgMs": null,
+            "gradeAvgMs": null
+          },
+          "graphics": {
+            "internalRes": "588x264",
+            "internalWidthPx": 588,
+            "internalHeightPx": 264,
+            "resScale": 65,
+            "dprCap": "1.0",
+            "msaa": 0,
+            "pomMode": 0,
+            "bloomDiv": 8,
+            "preset": "MOBILE",
+            "callsAvg": 91,
+            "callsMax": 162,
+            "trisAvg": 9812,
+            "trisMax": 14775,
+            "geometries": 124,
+            "textures": 13,
+            "programs": 16
+          },
+          "arenas": {
+            "projAvg": 12.8,
+            "projMax": 18,
+            "enemyAvg": 0.7,
+            "enemyMax": 5,
+            "fbAvg": 2.6,
+            "fbMax": 15
+          },
+          "audio": {
+            "state": "running",
+            "sampleRate": 48000,
+            "baseLatencyMs": 5.3,
+            "outputLatencyMs": 272,
+            "latencyMs": 277,
+            "voicesAvg": 3.9,
+            "voicesMaxSeen": 14,
+            "peakVoicesTotal": 16,
+            "maxVoicesCap": 16,
+            "droppedVoicesTotal": 2,
+            "duckPct": 4.4
+          },
+          "stateSnapshot": {
+            "level": 1,
+            "phase": 2,
+            "shield": 100,
+            "invulnTimer": 99,
+            "ended": false,
+            "score": 2300
+          },
+          "blinkDelta": {
+            "scriptMs": 2526.19,
+            "taskMs": 3196.36,
+            "layoutMs": 32.52,
+            "recalcStyleMs": 26.12,
+            "layoutCount": 122,
+            "recalcStyleCount": 204,
+            "jsHeapUsedMB": 22.84,
+            "jsHeapTotalMB": 37,
+            "domNodes": 2767
+          },
+          "screenshotRelPath": "screenshots/stage_MOBILE_1_transition_boss_approach.png",
+          "trace": null
+        },
+        {
+          "id": "2_transition_boss_victory",
+          "label": "Transition: Boss Sink + Whiteout Sector Swap",
+          "frames": 635,
+          "durationMs": 5806.7,
+          "fpsAvg": 109.4,
+          "fps1Low": 40.2,
+          "fps5Low": 60.2,
+          "frameAvgMs": 9.14,
+          "frameP95Ms": 16.6,
+          "frameP99Ms": 24.9,
+          "frameMaxMs": 33.3,
+          "jankGt16_7ms": 15,
+          "jankGt33_3ms": 1,
+          "jankGt50ms": 0,
+          "cpu": {
+            "simAvgMs": 0.43,
+            "simMaxMs": 10.4,
+            "prepAvgMs": 0.12,
+            "prepMaxMs": 1.4,
+            "subAvgMs": 3.49,
+            "subMaxMs": 15.7
+          },
+          "gpu": {
+            "sceneAvgMs": null,
+            "bloomAvgMs": null,
+            "gradeAvgMs": null
+          },
+          "graphics": {
+            "internalRes": "588x264",
+            "internalWidthPx": 588,
+            "internalHeightPx": 264,
+            "resScale": 65,
+            "dprCap": "1.0",
+            "msaa": 0,
+            "pomMode": 0,
+            "bloomDiv": 8,
+            "preset": "MOBILE",
+            "callsAvg": 133,
+            "callsMax": 191,
+            "trisAvg": 10987,
+            "trisMax": 13983,
+            "geometries": 230,
+            "textures": 13,
+            "programs": 16
+          },
+          "arenas": {
+            "projAvg": 20.5,
+            "projMax": 27,
+            "enemyAvg": 1,
+            "enemyMax": 5,
+            "fbAvg": 3.1,
+            "fbMax": 8
+          },
+          "audio": {
+            "state": "running",
+            "sampleRate": 48000,
+            "baseLatencyMs": 5.3,
+            "outputLatencyMs": 264,
+            "latencyMs": 269,
+            "voicesAvg": 4.1,
+            "voicesMaxSeen": 9,
+            "peakVoicesTotal": 16,
+            "maxVoicesCap": 16,
+            "droppedVoicesTotal": 2,
+            "duckPct": 9.8
+          },
+          "stateSnapshot": {
+            "level": 2,
+            "phase": 1,
+            "shield": 100,
+            "invulnTimer": 99,
+            "ended": false,
+            "score": 7800
+          },
+          "blinkDelta": {
+            "scriptMs": 2697.87,
+            "taskMs": 3426.64,
+            "layoutMs": 22.49,
+            "recalcStyleMs": 86.93,
+            "layoutCount": 88,
+            "recalcStyleCount": 398,
+            "jsHeapUsedMB": 26.82,
+            "jsHeapTotalMB": 39.25,
+            "domNodes": 2972
+          },
+          "screenshotRelPath": "screenshots/stage_MOBILE_2_transition_boss_victory.png",
+          "trace": null
+        }
+      ]
+    },
+    {
+      "preset": "BALANCED",
+      "envProbe": {
+        "url": "http://192.168.16.97:8080/index.html",
+        "fullscreen": true,
+        "visibility": "visible",
+        "inner": "904x406",
+        "screen": "904x407",
+        "dpr": 3,
+        "orientation": "landscape-primary",
+        "hasIronBastionHook": true,
+        "preset": "BALANCED",
+        "resScale": 90,
+        "dprCap": "1.25",
+        "msaa": 0,
+        "pomMode": 1,
+        "bloomDiv": 4,
+        "audioState": "running",
+        "audioSampleRate": 48000,
+        "audioBaseLatencyMs": 5.3,
+        "audioOutputLatencyMs": 272,
+        "timerQueryExt": false,
+        "glVendor": "Brave",
+        "glRenderer": "Brave",
+        "glMaxTexSize": 8192,
+        "glMaxSamples": 4
+      },
+      "hardware": {
+        "before": {
+          "batteryPct": 100,
+          "batteryTempC": 37.3,
+          "batteryMv": 0,
+          "sfVsyncHz": 120,
+          "audioDevices": [
+            "bt_a2dp(80)",
+            "speaker(2), bt_a2dp(80)"
+          ],
+          "thermalStatus": 0,
+          "halTempsC": {
+            "cpu": 53.494,
+            "gpu": 53.494,
+            "battery": 37.2,
+            "skin": 45.539
+          },
+          "browserMem": {
+            "pssKB": 270748,
+            "rssKB": 369766,
+            "swapPssKB": 46479
+          }
+        },
+        "after": {
+          "batteryPct": 100,
+          "batteryTempC": 37.3,
+          "batteryMv": 0,
+          "sfVsyncHz": 120,
+          "audioDevices": [
+            "bt_a2dp(80)",
+            "speaker(2), bt_a2dp(80)"
+          ],
+          "thermalStatus": 0,
+          "halTempsC": {
+            "cpu": 64.561,
+            "gpu": 64.561,
+            "battery": 37.3,
+            "skin": 47.813
+          },
+          "browserMem": {
+            "pssKB": 298600,
+            "rssKB": 398062,
+            "swapPssKB": 47501
+          }
+        }
+      },
+      "stages": [
+        {
+          "id": "1_transition_boss_approach",
+          "label": "Transition: Boss Approach + Orbit Warp-In",
+          "frames": 409,
+          "durationMs": 5801.4,
+          "fpsAvg": 70.5,
+          "fps1Low": 17.2,
+          "fps5Low": 40,
+          "frameAvgMs": 14.18,
+          "frameP95Ms": 25,
+          "frameP99Ms": 58.3,
+          "frameMaxMs": 1013.2,
+          "jankGt16_7ms": 30,
+          "jankGt33_3ms": 11,
+          "jankGt50ms": 5,
+          "cpu": {
+            "simAvgMs": 0.67,
+            "simMaxMs": 39.2,
+            "prepAvgMs": 0.17,
+            "prepMaxMs": 2.7,
+            "subAvgMs": 3.66,
+            "subMaxMs": 23.3
+          },
+          "gpu": {
+            "sceneAvgMs": null,
+            "bloomAvgMs": null,
+            "gradeAvgMs": null
+          },
+          "graphics": {
+            "internalRes": "1017x457",
+            "internalWidthPx": 1017,
+            "internalHeightPx": 457,
+            "resScale": 90,
+            "dprCap": "1.25",
+            "msaa": 0,
+            "pomMode": 1,
+            "bloomDiv": 4,
+            "preset": "BALANCED",
+            "callsAvg": 104,
+            "callsMax": 156,
+            "trisAvg": 9259,
+            "trisMax": 13370,
+            "geometries": 119,
+            "textures": 26,
+            "programs": 24
+          },
+          "arenas": {
+            "projAvg": 12.1,
+            "projMax": 18,
+            "enemyAvg": 0.4,
+            "enemyMax": 5,
+            "fbAvg": 4,
+            "fbMax": 14
+          },
+          "audio": {
+            "state": "running",
+            "sampleRate": 48000,
+            "baseLatencyMs": 5.3,
+            "outputLatencyMs": 264,
+            "latencyMs": 269,
+            "voicesAvg": 4.6,
+            "voicesMaxSeen": 14,
+            "peakVoicesTotal": 14,
+            "maxVoicesCap": 32,
+            "droppedVoicesTotal": 0,
+            "duckPct": 7.6
+          },
+          "stateSnapshot": {
+            "level": 1,
+            "phase": 2,
+            "shield": 100,
+            "invulnTimer": 99,
+            "ended": false,
+            "score": 2300
+          },
+          "blinkDelta": {
+            "scriptMs": 1947.51,
+            "taskMs": 2499.08,
+            "layoutMs": 22.76,
+            "recalcStyleMs": 36.48,
+            "layoutCount": 78,
+            "recalcStyleCount": 155,
+            "jsHeapUsedMB": 15.94,
+            "jsHeapTotalMB": 45,
+            "domNodes": 1411
+          },
+          "screenshotRelPath": "screenshots/stage_BALANCED_1_transition_boss_approach.png",
+          "trace": null
+        },
+        {
+          "id": "2_transition_boss_victory",
+          "label": "Transition: Boss Sink + Whiteout Sector Swap",
+          "frames": 567,
+          "durationMs": 5803.5,
+          "fpsAvg": 97.7,
+          "fps1Low": 40,
+          "fps5Low": 59.9,
+          "frameAvgMs": 10.24,
+          "frameP95Ms": 16.7,
+          "frameP99Ms": 25,
+          "frameMaxMs": 41.6,
+          "jankGt16_7ms": 48,
+          "jankGt33_3ms": 1,
+          "jankGt50ms": 0,
+          "cpu": {
+            "simAvgMs": 0.5,
+            "simMaxMs": 5.4,
+            "prepAvgMs": 0.14,
+            "prepMaxMs": 2.2,
+            "subAvgMs": 3.78,
+            "subMaxMs": 19.6
+          },
+          "gpu": {
+            "sceneAvgMs": null,
+            "bloomAvgMs": null,
+            "gradeAvgMs": null
+          },
+          "graphics": {
+            "internalRes": "1017x457",
+            "internalWidthPx": 1017,
+            "internalHeightPx": 457,
+            "resScale": 90,
+            "dprCap": "1.25",
+            "msaa": 0,
+            "pomMode": 1,
+            "bloomDiv": 4,
+            "preset": "BALANCED",
+            "callsAvg": 138,
+            "callsMax": 204,
+            "trisAvg": 10201,
+            "trisMax": 13122,
+            "geometries": 225,
+            "textures": 26,
+            "programs": 24
+          },
+          "arenas": {
+            "projAvg": 20.4,
+            "projMax": 27,
+            "enemyAvg": 1,
+            "enemyMax": 5,
+            "fbAvg": 3.2,
+            "fbMax": 8
+          },
+          "audio": {
+            "state": "running",
+            "sampleRate": 48000,
+            "baseLatencyMs": 5.3,
+            "outputLatencyMs": 256,
+            "latencyMs": 269,
+            "voicesAvg": 4.2,
+            "voicesMaxSeen": 9,
+            "peakVoicesTotal": 14,
+            "maxVoicesCap": 32,
+            "droppedVoicesTotal": 0,
+            "duckPct": 10.8
+          },
+          "stateSnapshot": {
+            "level": 2,
+            "phase": 1,
+            "shield": 100,
+            "invulnTimer": 99,
+            "ended": false,
+            "score": 8100
+          },
+          "blinkDelta": {
+            "scriptMs": 2648.02,
+            "taskMs": 3399.94,
+            "layoutMs": 23.66,
+            "recalcStyleMs": 78.96,
+            "layoutCount": 89,
+            "recalcStyleCount": 347,
+            "jsHeapUsedMB": 20.55,
+            "jsHeapTotalMB": 45,
+            "domNodes": 1665
+          },
+          "screenshotRelPath": "screenshots/stage_BALANCED_2_transition_boss_victory.png",
+          "trace": {
+            "durationMs": 2500,
+            "totalEvents": 42786,
+            "rawTraceRelPath": "traces/final.trace.json",
+            "bucketsMs": {
+              "gpuTotalMs": 11595.18,
+              "gpuSchedulerRunTaskMs": 3112.06,
+              "gpuCommandBufferMs": 1460.41,
+              "gpuWebGLMs": 1246.6,
+              "gpuRasterMs": 115.25,
+              "mainThreadTimelineMs": 2952.01,
+              "animationFrameMs": 1373.67,
+              "functionCallMs": 1355.58,
+              "v8ExecuteMs": 3.93,
+              "webaudioTotalMs": 4038.7,
+              "webaudioRenderMs": 1362.97,
+              "blinkMs": 71.74
+            },
+            "categoriesMs": {
+              "gpu": 11595.18,
+              "webaudio": 4038.7,
+              "devtools.timeline": 2880.27,
+              "blink": 71.74,
+              "v8.execute": 3.93
+            },
+            "topEvents": [
+              {
+                "name": "gpu,toplevel.flow:Scheduler::RunTask",
+                "totalMs": 3112.06,
+                "count": 2027,
+                "avgMs": 1.535
+              },
+              {
+                "name": "gpu:GpuChannel::ExecuteDeferredRequest",
+                "totalMs": 1754.97,
+                "count": 655,
+                "avgMs": 2.679
+              },
+              {
+                "name": "gpu,toplevel.flow:CommandBuffer::Flush",
+                "totalMs": 1460.41,
+                "count": 565,
+                "avgMs": 2.585
+              },
+              {
+                "name": "gpu:CommandBufferStub::OnAsyncFlush",
+                "totalMs": 1457.53,
+                "count": 565,
+                "avgMs": 2.58
+              },
+              {
+                "name": "gpu:CommandBufferService:PutChanged",
+                "totalMs": 1447.3,
+                "count": 565,
+                "avgMs": 2.562
+              },
+              {
+                "name": "devtools.timeline:FireAnimationFrame",
+                "totalMs": 1373.67,
+                "count": 259,
+                "avgMs": 5.304
+              },
+              {
+                "name": "webaudio:AudioDestination::Render",
+                "totalMs": 1362.97,
+                "count": 476,
+                "avgMs": 2.863
+              },
+              {
+                "name": "devtools.timeline:FunctionCall",
+                "totalMs": 1355.58,
+                "count": 554,
+                "avgMs": 2.447
+              },
+              {
+                "name": "webaudio:AudioDestination::RequestRender",
+                "totalMs": 1335.89,
+                "count": 476,
+                "avgMs": 2.806
+              },
+              {
+                "name": "webaudio:RealtimeAudioDestinationHandler::Render",
+                "totalMs": 1295.03,
+                "count": 953,
+                "avgMs": 1.359
+              },
+              {
+                "name": "gpu:WebGL",
+                "totalMs": 1246.6,
+                "count": 368,
+                "avgMs": 3.388
+              },
+              {
+                "name": "gpu:SharedImageStub::OnCreateSharedImage",
+                "totalMs": 257.44,
+                "count": 43,
+                "avgMs": 5.987
+              },
+              {
+                "name": "gpu:RasterDecoderImpl::DoEndRasterCHROMIUM",
+                "totalMs": 148.73,
+                "count": 200,
+                "avgMs": 0.744
+              },
+              {
+                "name": "gpu:RendererRasterWorker",
+                "totalMs": 115.25,
+                "count": 47,
+                "avgMs": 2.452
+              },
+              {
+                "name": "gpu:RasterDecoderImpl::DoEndRasterCHROMIUM::Flush",
+                "totalMs": 101.57,
+                "count": 200,
+                "avgMs": 0.508
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "flatRows": [
+    {
+      "preset": "MOBILE",
+      "stageId": "1_transition_boss_approach",
+      "stageLabel": "Transition: Boss Approach + Orbit Warp-In",
+      "frames": 688,
+      "durationMs": 5801.9,
+      "fpsAvg": 118.6,
+      "fps1Low": 60.2,
+      "fps5Low": 119,
+      "frameAvgMs": 8.43,
+      "frameP95Ms": 8.4,
+      "frameP99Ms": 16.6,
+      "frameMaxMs": 25,
+      "jankGt16_7ms": 3,
+      "jankGt33_3ms": 0,
+      "jankGt50ms": 0,
+      "internalRes": "588x264",
+      "resScale": 65,
+      "msaa": 0,
+      "cpuSimAvgMs": 0.38,
+      "cpuPrepAvgMs": 0.13,
+      "cpuSubAvgMs": 2.96,
+      "gpuSceneAvgMs": null,
+      "gpuBloomAvgMs": null,
+      "gpuGradeAvgMs": null,
+      "callsAvg": 91,
+      "trisAvg": 9812,
+      "geometries": 124,
+      "textures": 13,
+      "audioState": "running",
+      "audioSampleRate": 48000,
+      "audioBaseLatencyMs": 5.3,
+      "audioOutputLatencyMs": 272,
+      "audioLatencyMs": 277,
+      "audioVoicesMax": 14,
+      "audioPeakTotal": 16,
+      "audioDropped": 2,
+      "blinkScriptMs": 2526.19,
+      "blinkTaskMs": 3196.36,
+      "blinkLayoutCount": 122,
+      "blinkRecalcStyleCount": 204,
+      "jsHeapUsedMB": 22.84,
+      "domNodes": 2767
+    },
+    {
+      "preset": "MOBILE",
+      "stageId": "2_transition_boss_victory",
+      "stageLabel": "Transition: Boss Sink + Whiteout Sector Swap",
+      "frames": 635,
+      "durationMs": 5806.7,
+      "fpsAvg": 109.4,
+      "fps1Low": 40.2,
+      "fps5Low": 60.2,
+      "frameAvgMs": 9.14,
+      "frameP95Ms": 16.6,
+      "frameP99Ms": 24.9,
+      "frameMaxMs": 33.3,
+      "jankGt16_7ms": 15,
+      "jankGt33_3ms": 1,
+      "jankGt50ms": 0,
+      "internalRes": "588x264",
+      "resScale": 65,
+      "msaa": 0,
+      "cpuSimAvgMs": 0.43,
+      "cpuPrepAvgMs": 0.12,
+      "cpuSubAvgMs": 3.49,
+      "gpuSceneAvgMs": null,
+      "gpuBloomAvgMs": null,
+      "gpuGradeAvgMs": null,
+      "callsAvg": 133,
+      "trisAvg": 10987,
+      "geometries": 230,
+      "textures": 13,
+      "audioState": "running",
+      "audioSampleRate": 48000,
+      "audioBaseLatencyMs": 5.3,
+      "audioOutputLatencyMs": 264,
+      "audioLatencyMs": 269,
+      "audioVoicesMax": 9,
+      "audioPeakTotal": 16,
+      "audioDropped": 2,
+      "blinkScriptMs": 2697.87,
+      "blinkTaskMs": 3426.64,
+      "blinkLayoutCount": 88,
+      "blinkRecalcStyleCount": 398,
+      "jsHeapUsedMB": 26.82,
+      "domNodes": 2972
+    },
+    {
+      "preset": "BALANCED",
+      "stageId": "1_transition_boss_approach",
+      "stageLabel": "Transition: Boss Approach + Orbit Warp-In",
+      "frames": 409,
+      "durationMs": 5801.4,
+      "fpsAvg": 70.5,
+      "fps1Low": 17.2,
+      "fps5Low": 40,
+      "frameAvgMs": 14.18,
+      "frameP95Ms": 25,
+      "frameP99Ms": 58.3,
+      "frameMaxMs": 1013.2,
+      "jankGt16_7ms": 30,
+      "jankGt33_3ms": 11,
+      "jankGt50ms": 5,
+      "internalRes": "1017x457",
+      "resScale": 90,
+      "msaa": 0,
+      "cpuSimAvgMs": 0.67,
+      "cpuPrepAvgMs": 0.17,
+      "cpuSubAvgMs": 3.66,
+      "gpuSceneAvgMs": null,
+      "gpuBloomAvgMs": null,
+      "gpuGradeAvgMs": null,
+      "callsAvg": 104,
+      "trisAvg": 9259,
+      "geometries": 119,
+      "textures": 26,
+      "audioState": "running",
+      "audioSampleRate": 48000,
+      "audioBaseLatencyMs": 5.3,
+      "audioOutputLatencyMs": 264,
+      "audioLatencyMs": 269,
+      "audioVoicesMax": 14,
+      "audioPeakTotal": 14,
+      "audioDropped": 0,
+      "blinkScriptMs": 1947.51,
+      "blinkTaskMs": 2499.08,
+      "blinkLayoutCount": 78,
+      "blinkRecalcStyleCount": 155,
+      "jsHeapUsedMB": 15.94,
+      "domNodes": 1411
+    },
+    {
+      "preset": "BALANCED",
+      "stageId": "2_transition_boss_victory",
+      "stageLabel": "Transition: Boss Sink + Whiteout Sector Swap",
+      "frames": 567,
+      "durationMs": 5803.5,
+      "fpsAvg": 97.7,
+      "fps1Low": 40,
+      "fps5Low": 59.9,
+      "frameAvgMs": 10.24,
+      "frameP95Ms": 16.7,
+      "frameP99Ms": 25,
+      "frameMaxMs": 41.6,
+      "jankGt16_7ms": 48,
+      "jankGt33_3ms": 1,
+      "jankGt50ms": 0,
+      "internalRes": "1017x457",
+      "resScale": 90,
+      "msaa": 0,
+      "cpuSimAvgMs": 0.5,
+      "cpuPrepAvgMs": 0.14,
+      "cpuSubAvgMs": 3.78,
+      "gpuSceneAvgMs": null,
+      "gpuBloomAvgMs": null,
+      "gpuGradeAvgMs": null,
+      "callsAvg": 138,
+      "trisAvg": 10201,
+      "geometries": 225,
+      "textures": 26,
+      "audioState": "running",
+      "audioSampleRate": 48000,
+      "audioBaseLatencyMs": 5.3,
+      "audioOutputLatencyMs": 256,
+      "audioLatencyMs": 269,
+      "audioVoicesMax": 9,
+      "audioPeakTotal": 14,
+      "audioDropped": 0,
+      "blinkScriptMs": 2648.02,
+      "blinkTaskMs": 3399.94,
+      "blinkLayoutCount": 89,
+      "blinkRecalcStyleCount": 347,
+      "jsHeapUsedMB": 20.55,
+      "domNodes": 1665
+    }
+  ],
+  "finalTrace": {
+    "durationMs": 2500,
+    "totalEvents": 42786,
+    "rawTraceRelPath": "traces/final.trace.json",
+    "bucketsMs": {
+      "gpuTotalMs": 11595.18,
+      "gpuSchedulerRunTaskMs": 3112.06,
+      "gpuCommandBufferMs": 1460.41,
+      "gpuWebGLMs": 1246.6,
+      "gpuRasterMs": 115.25,
+      "mainThreadTimelineMs": 2952.01,
+      "animationFrameMs": 1373.67,
+      "functionCallMs": 1355.58,
+      "v8ExecuteMs": 3.93,
+      "webaudioTotalMs": 4038.7,
+      "webaudioRenderMs": 1362.97,
+      "blinkMs": 71.74
+    },
+    "categoriesMs": {
+      "gpu": 11595.18,
+      "webaudio": 4038.7,
+      "devtools.timeline": 2880.27,
+      "blink": 71.74,
+      "v8.execute": 3.93
+    },
+    "topEvents": [
+      {
+        "name": "gpu,toplevel.flow:Scheduler::RunTask",
+        "totalMs": 3112.06,
+        "count": 2027,
+        "avgMs": 1.535
+      },
+      {
+        "name": "gpu:GpuChannel::ExecuteDeferredRequest",
+        "totalMs": 1754.97,
+        "count": 655,
+        "avgMs": 2.679
+      },
+      {
+        "name": "gpu,toplevel.flow:CommandBuffer::Flush",
+        "totalMs": 1460.41,
+        "count": 565,
+        "avgMs": 2.585
+      },
+      {
+        "name": "gpu:CommandBufferStub::OnAsyncFlush",
+        "totalMs": 1457.53,
+        "count": 565,
+        "avgMs": 2.58
+      },
+      {
+        "name": "gpu:CommandBufferService:PutChanged",
+        "totalMs": 1447.3,
+        "count": 565,
+        "avgMs": 2.562
+      },
+      {
+        "name": "devtools.timeline:FireAnimationFrame",
+        "totalMs": 1373.67,
+        "count": 259,
+        "avgMs": 5.304
+      },
+      {
+        "name": "webaudio:AudioDestination::Render",
+        "totalMs": 1362.97,
+        "count": 476,
+        "avgMs": 2.863
+      },
+      {
+        "name": "devtools.timeline:FunctionCall",
+        "totalMs": 1355.58,
+        "count": 554,
+        "avgMs": 2.447
+      },
+      {
+        "name": "webaudio:AudioDestination::RequestRender",
+        "totalMs": 1335.89,
+        "count": 476,
+        "avgMs": 2.806
+      },
+      {
+        "name": "webaudio:RealtimeAudioDestinationHandler::Render",
+        "totalMs": 1295.03,
+        "count": 953,
+        "avgMs": 1.359
+      },
+      {
+        "name": "gpu:WebGL",
+        "totalMs": 1246.6,
+        "count": 368,
+        "avgMs": 3.388
+      },
+      {
+        "name": "gpu:SharedImageStub::OnCreateSharedImage",
+        "totalMs": 257.44,
+        "count": 43,
+        "avgMs": 5.987
+      },
+      {
+        "name": "gpu:RasterDecoderImpl::DoEndRasterCHROMIUM",
+        "totalMs": 148.73,
+        "count": 200,
+        "avgMs": 0.744
+      },
+      {
+        "name": "gpu:RendererRasterWorker",
+        "totalMs": 115.25,
+        "count": 47,
+        "avgMs": 2.452
+      },
+      {
+        "name": "gpu:RasterDecoderImpl::DoEndRasterCHROMIUM::Flush",
+        "totalMs": 101.57,
+        "count": 200,
+        "avgMs": 0.508
+      }
+    ]
+  },
+  "artifacts": {
+    "reportJson": "profile.v1.json",
+    "matrixCsv": "matrix_flat.csv",
+    "summaryMd": "summary.md",
+    "scenarioResolvedJson": "scenario.resolved.json",
+    "traceFiles": [
+      "traces/final.trace.json"
+    ],
+    "screenshots": [
+      "screenshots/stage_MOBILE_1_transition_boss_approach.png",
+      "screenshots/stage_MOBILE_2_transition_boss_victory.png",
+      "screenshots/stage_BALANCED_1_transition_boss_approach.png",
+      "screenshots/stage_BALANCED_2_transition_boss_victory.png"
+    ]
+  }
+}

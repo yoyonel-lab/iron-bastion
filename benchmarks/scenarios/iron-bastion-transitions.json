@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "1.0.0",
+  "scenarioId": "iron-bastion-transitions",
+  "description": "Live Redmi Note 13 Pro+ 5G profiling of Phase B TransitionDirector sequences (bossApproach + ORBIT_BOSS + bossVictory whiteout swap).",
+  "presets": ["MOBILE", "BALANCED"],
+  "stageDurationMs": 5800,
+  "warmupMs": 200,
+  "traceMs": 2500,
+  "traceMode": "final",
+  "godMode": true,
+  "playSelector": "#btn-play",
+  "stages": [
+    {
+      "id": "1_transition_boss_approach",
+      "label": "Transition: Boss Approach + Orbit Warp-In",
+      "setupJs": "(() => { const g = window.__IRON_BASTION__; if (!g) return; g.startMission({ startLevel: 1, jumpToBoss: false }); g.state.invulnTimer = 99; g.state.phaseTimer = g.state.phase1Duration - 3.0; g.state.fireHeld = true; })()",
+      "guardJs": "(() => { const g = window.__IRON_BASTION__; if (g) g.state.invulnTimer = 99; })()"
+    },
+    {
+      "id": "2_transition_boss_victory",
+      "label": "Transition: Boss Sink + Whiteout Sector Swap",
+      "setupJs": "(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(1); g.state.invulnTimer = 99; g.boss.subPhase = 'B'; g.boss.coreHp = 10; g.state.bombs = 1; g.triggerNovaBomb(); })()",
+      "guardJs": "(() => { const g = window.__IRON_BASTION__; if (g) g.state.invulnTimer = 99; })()"
+    }
+  ]
+}

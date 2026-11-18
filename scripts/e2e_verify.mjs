@@ -55,6 +55,62 @@ function phaseOk(r, phase, extra) {
   return r.errors.length === 0 && r.pre?.gameLoaded && s?.hudVisible && s?.phase === phase && extra(s);
 }
 
+async function runTransitionCheck(url) {
+  const session = await openSession(url, 'TRANSITIONS', DESKTOP);
+  try {
+    const pre = await waitForGame(session.evalJS);
+    await session.evalJS('document.getElementById("btn-play").click()');
+    await sleep(900);
+    await session.evalJS(
+      '(() => { const g = window.__IRON_BASTION__; g.state.invulnTimer = 99; g.state.phaseTimer = g.state.phase1Duration - 3.0; for (let i = 0; i < 4; i++) g.stepPhysics(1 / 60); })()'
+    );
+    await sleep(300);
+    const approachSnap = await session.evalJS(`(() => ({
+      active: window.__IRON_BASTION__.state.transition.active,
+      seqId: window.__IRON_BASTION__.state.transition.seqId,
+      bossLabel: document.getElementById("boss-label").textContent,
+    }))()`);
+    await session.evalJS(
+      '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 150; i++) g.stepPhysics(1 / 60); })()'
+    );
+    await sleep(300);
+    const orbitSnap = await session.evalJS(`(() => ({
+      phase: window.__IRON_BASTION__.state.phase,
+      cinematicCam: window.__IRON_BASTION__.state.cinematicCam,
+      bossVisible: window.__IRON_BASTION__.boss.root.visible,
+    }))()`);
+    const orbitShot = await captureScreenshot(session.call, outDir, 'transition_orbit.png');
+    await session.evalJS(
+      '(() => { const g = window.__IRON_BASTION__; g.skipTransition(); g.boss.subPhase = "B"; g.boss.coreHp = 10; g.state.bombs = 1; g.triggerNovaBomb(); for (let i = 0; i < 170; i++) g.stepPhysics(1 / 60); })()'
+    );
+    await sleep(300);
+    const victorySnap = await session.evalJS(`(() => ({
+      level: window.__IRON_BASTION__.state.level,
+      phase: window.__IRON_BASTION__.state.phase,
+      bannerActive: document.getElementById("sector-banner").classList.contains("active"),
+      warpBoost: window.__IRON_BASTION__.state.warpLinesBoost,
+    }))()`);
+    const sectorShot = await captureScreenshot(session.call, outDir, 'transition_sector2.png');
+    await session.evalJS('window.__IRON_BASTION__.skipTransition()');
+    const cleanSnap = await session.evalJS(`(() => ({
+      active: window.__IRON_BASTION__.state.transition.active,
+      bannerActive: document.getElementById("sector-banner").classList.contains("active"),
+      warpBoost: window.__IRON_BASTION__.state.warpLinesBoost,
+    }))()`);
+    return {
+      pre,
+      approachSnap,
+      orbitSnap,
+      victorySnap,
+      cleanSnap,
+      shots: [orbitShot, sectorShot],
+      errors: session.errors,
+    };
+  } finally {
+    session.close();
+  }
+}
+
 async function main() {
   const httpPort = await getFreePort();
   const srv = startStaticServer(httpPort);
@@ -78,14 +134,31 @@ async function main() {
       }
     );
     const r6 = await runSession(`${base}#boss3`, 'LEVEL3_BOA', bossActions, 'level3_boa.png');
-    console.log(JSON.stringify({ r1, r2, r3, r4, r5, r6 }, null, 2));
+    const rTr = await runTransitionCheck(base);
+    console.log(JSON.stringify({ r1, r2, r3, r4, r5, r6, rTr }, null, 2));
+    const trOk =
+      rTr.errors.length === 0 &&
+      rTr.approachSnap.active &&
+      rTr.approachSnap.seqId === 'bossApproach' &&
+      rTr.approachSnap.bossLabel.includes('INCOMING') &&
+      rTr.orbitSnap.phase === 2 &&
+      rTr.orbitSnap.cinematicCam === 'ORBIT_BOSS' &&
+      rTr.orbitSnap.bossVisible &&
+      rTr.victorySnap.level === 2 &&
+      rTr.victorySnap.phase === 1 &&
+      rTr.victorySnap.bannerActive &&
+      rTr.victorySnap.warpBoost > 0 &&
+      !rTr.cleanSnap.active &&
+      !rTr.cleanSnap.bannerActive &&
+      rTr.cleanSnap.warpBoost === 0;
     const ok =
       phaseOk(r1, 1, () => true) &&
       phaseOk(r2, 2, (s) => s.bossVisible) &&
       phaseOk(r3, 1, (s) => s.bossLabel.includes('GOLIATH')) &&
       phaseOk(r4, 2, (s) => s.bossLabel.includes('GOLIATH')) &&
       phaseOk(r5, 1, (s) => s.bossLabel.includes('MECHA-BOA')) &&
-      phaseOk(r6, 2, (s) => s.bossLabel.includes('MECHA-BOA'));
+      phaseOk(r6, 2, (s) => s.bossLabel.includes('MECHA-BOA')) &&
+      trOk;
     if (!ok) process.exitCode = 1;
   } finally {
     srv.kill();

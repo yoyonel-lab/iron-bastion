@@ -68,23 +68,27 @@
 ### Phase B — Transitions Narratives & `TransitionDirector`
 *Objectif : éliminer les cuts secs (F1/F3/F5/F7) sans coût GPU mobile supplémentaire.*
 
-- [ ] **B1 · Quick wins transitions (demi-journée)** *(P0 — Transitions/Audio)*
-  - **Cible** : `src/gameplay/physics.js`, `src/audio/SoundEngine.js`, `styles/main.css`
-  - **Action** : remplacer `releaseAllEnemies()` par un état `flee` (drain naturel vers `z > 14`) ; implémenter crossfade BGM A/B (`0.8 s`) + `playStinger()` + ducking `pushComms` ; assainir `invulnTimer`, `trauma`, `lockedTarget` et `worldScrollZ` aux frontières.
-  - **Critère** : aucun ennemi ou VFX ne pop-out/persiste salement au déclenchement boss ; enchaînement audio continu.
-- [ ] **B2 · `TransitionDirector` v1 + séquence d'approche boss** *(P0 — Transitions)*
-  - **Cible** : `src/gameplay/transitionDirector.js` (nouveau), `src/gameplay/physics.js`, `src/core/state.js`, `src/gameplay/input.js`
-  - **Action** : séquenceur de beats déterministe avancé dans `stepPhysics` (`{ at, dur, onStart, onUpdate, onEnd }`, zéro alloc, `skip()` idempotent) ; scinder `enterPhase2Boss` en approche (`-3 s` alerte) → drain vagues + morph fog → warp-in (`bossRevealT` + caméra `ORBIT_BOSS` springée) → armement avec grâce ; bloquer `P` (Photo Mode) pendant une transition active.
-  - **Critère** : tests unitaires déterministes (y compris invariant `skip()` = état final complet) ; `task test:e2e` vert.
-- [ ] **B3 · Séquence Victoire → Niveau suivant (whiteout + swap couvert)** *(P0 — Transitions)*
-  - **Cible** : `src/gameplay/transitionDirector.js`, `src/gameplay/physics.js`, `src/graphics/environment.js`, `index.html`, `styles/main.css`
-  - **Action** : enrichir `stepBossSink` (`timeScale` slow-mo + chaîne d'explosions) → whiteout DOM + flash `uExposure` → exécuter `enterLevel2/3` sous écran couvert (inclut `plateauY` et swap décor) → bandeau `#sector-banner` + boost `speedLines` en révélation.
-  - **Critère** : aucun swap géométrique ou téléport vertical visible à l'écran ; tests `level2_canyon` et `level3_amazon` adaptés via `director.finish()`.
-- [ ] **B4 · Séquence Mort → Respawn Checkpoint secteur** *(P1 — Transitions)*
-  - **Cible** : `src/gameplay/transitionDirector.js`, `src/gameplay/physics.js`, `index.html`
-  - **Action** : slow-mo `0.3` + tumble vaisseau → fade noir → option « Retry Sector » conservant `weaponTier` et score (`-15 %`), réarmant `invulnTimer = 2.0`.
-- [ ] **B5 · Fade-in `startMission` + reset `worldScrollZ`** *(P1 — Transitions)*
-  - **Cible** : `src/gameplay/physics.js`
+- [x] **B1 · Quick wins transitions (demi-journée)** *(P0 — Transitions/Audio)*
+  - **Cible** : `src/gameplay/physics.js`, `src/audio/SoundEngine.js`, `src/ui/comms.js`
+  - **Action** : drain naturel `flee` des ennemis (`stepFleeingEnemy`), `bgmXfadeGain` + `crossfadeBgm(0.8)` + `playStinger()` + `duckForComms()` dans `pushComms`, `sanitizeCombatState()`. *(Fait, couvert par `tests/transitions.test.mjs`.)*
+- [x] **B2 · `TransitionDirector` v1 + séquence d'approche boss** *(P0 — Transitions)*
+  - **Cible** : `src/gameplay/transitionDirector.js`, `src/gameplay/physics.js`, `src/gameplay/state.js`, `src/gameplay/input.js`, `src/gameplay/photoMode.js`, `src/ui/hud.js`
+  - **Action** : séquenceur pause-safe zéro-alloc (`bossApproach` 5,5 s : alerte/drain → morph fog + `ORBIT_BOSS` warp-in → hand-off armé avec grâce), `skip()` idempotent (`Espace`), garde Photo Mode (`P` bloqué en transition). *(Fait, couvert par `tests/transitions.test.mjs`.)*
+- [x] **B3 · Séquence Victoire → Niveau suivant (whiteout + swap couvert)** *(P0 — Transitions)*
+  - **Cible** : `src/gameplay/transitionDirector.js`, `src/gameplay/interpolation.js`, `index.html`, `styles/main.css`
+  - **Action** : `bossVictory` (4,6 s : slow-mo `timeScale`, flash `uExposure`, whiteout `#transition-veil`, swap couvert à `2,8 s`, `#sector-banner` + `warpLinesBoost` sur `speedLines`). *(Fait, couvert par `tests/transitions.test.mjs` et E2E.)*
+- [x] **B4 · Séquence Mort → Respawn Checkpoint secteur** *(P1 — Transitions)*
+  - **Cible** : `src/gameplay/transitionDirector.js`, `src/gameplay/physics.js`, `src/gameplay/input.js`, `index.html`
+  - **Action** : `playerDeath` (slow-mo `0,35` + tumble + voile sombre → `#end-screen` + `#btn-retry-sector` restaurant secteur, `weaponTier`, `bombs >= 2`, score `-15 %`, `invulnTimer = 2,0`). *(Fait, couvert par `tests/transitions.test.mjs`.)*
+- [x] **B5 · Fade-in `startMission` + reset `worldScrollZ`** *(P1 — Transitions)*
+  - **Cible** : `src/gameplay/physics.js`, `src/gameplay/transitionDirector.js`
+  - **Action** : séquence `missionIntro` (`0,55 s`) et reset systématique de `worldScrollZ = 0` à chaque mission. *(Fait.)*
+- [x] **B6 · Vérification E2E & Profiling terrain des transitions (`Redmi Note 13 Pro+ 5G`)** *(Vérification)*
+  - **Action** : session E2E WebGL `rTr` ajoutée à `scripts/e2e_verify.mjs` ; scénario dédié `benchmarks/scenarios/iron-bastion-transitions.json` (`2026-11-18T16-44-46-103Z_23090RA98G_iron-bastion-transitions`) + matrice `task perf:matrix` (`2026-11-18T16-50-22-479Z_23090RA98G_iron-bastion-matrix-auto`).
+  - **Mesures transitions (`MOBILE` / `BALANCED`)** :
+    - `MOBILE` : `1_transition_boss_approach` **`118,6 FPS`** (`1%L 60,2`, `max 25 ms`, `Sim 0,38 ms`, `91 calls`) · `2_transition_boss_victory` **`109,4 FPS`** (`1%L 40,2`, `max 33,3 ms`, `133 calls`).
+    - `BALANCED` : `2_transition_boss_victory` **`97,7 FPS`** (`max 41,6 ms`), mais `1_transition_boss_approach` montre un **pic de `1013,2 ms`** (`70,5 FPS`, `1%L 17,2`) au reveal `boss.root.visible = true` (compilation shader froide sur `pomMode: 1` → valide la priorité de `renderer.compile()` en `C1`).
+  - **Matrice Phase A → Phase B** : zéro régression de boucle (`MOBILE` `113,2–120,2 FPS`, `BALANCED` `89,9–119,2 FPS`, `Sim +0,02 ms`, `gpuTotalMs 7388 → 7218 ms`) ; baisse ponctuelle `PERFORMANCE`/`HIGH` sur ce run expliquée par le départ à chaud (`CPU HAL 57,2°C → 64,8°C` vs `49,7°C → 60,1°C` en Phase A).
 
 ---
 
@@ -135,3 +139,5 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `2026-11-18` | Calibration initiale | `[x]` | Création du plan d'action consolidé à partir de la review statique (`87b0617`) et du run 5×6 `iron-bastion-matrix-auto` (`b7bbed9`). | `b7bbed9` |
 | `2026-11-18` | `A1–A6` (Phase A) | `[x]` | Fixes P0 audio (`interactive` + `noiseBuffer` + `durSec`), HUD `scaleX`, canvas=RT + `antialias:false`, POM `#ifdef USE_RELIEF` + `vReliefFade`, reset `blur`/`visibilitychange`, validation `task verify` + `task perf:matrix` (`AudLat -200..-224 ms`, `Layouts -92 %`, `gpuTotalMs -1179 ms`). | `2026-11-18T16-15-30-367Z_23090RA98G_iron-bastion-matrix-auto` |
+| `2026-11-18` | `B1–B5` (Phase B) | `[x]` | `TransitionDirector` (`bossApproach` avec `flee` + `ORBIT_BOSS`, `bossVictory` whiteout + `#sector-banner`, `playerDeath` tumble + `retrySector`, `missionIntro`), `crossfadeBgm` + `playStinger` + `duckForComms`, validation `task verify`. | en attente commit |
+| `2026-11-18` | `B6` (Profiling Phase B) | `[x]` | E2E WebGL `rTr` + profil ADB live transitions (`MOBILE` `118,6/109,4 FPS`, `BALANCED` pic `1013,2 ms` au reveal boss → `C1`) + matrice 5×6 (`MOBILE`/`BALANCED` stables, départ chaud `57,2→64,8°C`). | `2026-11-18T16-44-46-103Z` / `16-50-22-479Z` |
