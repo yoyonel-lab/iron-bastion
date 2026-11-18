@@ -63,6 +63,11 @@ export function createHudController({
     }
   }
 
+  function setBarScale(el, key, ratio) {
+    const clamped = Math.max(0, Math.min(1, ratio));
+    setStyle(el, 'transform', key, `scaleX(${clamped.toFixed(3)})`);
+  }
+
   const elShieldPct = document.getElementById('shield-pct');
   const elShieldBar = document.getElementById('shield-bar');
   const elBoostPct = document.getElementById('boost-pct');
@@ -144,7 +149,7 @@ export function createHudController({
       setText(elPhaseTag, 'phaseTag', plateauTag);
       setText(elBossLabel, 'bossLbl', `APPROACHING ${meta.bossName}`);
       setText(elBossPct, 'bossPct', `00:${String(rem).padStart(2, '0')}`);
-      setStyle(elBossBar, 'width', 'bossW', `${((state.phaseTimer / state.phase1Duration) * 100).toFixed(1)}%`);
+      setBarScale(elBossBar, 'bossW', state.phaseTimer / state.phase1Duration);
       return;
     }
     setText(elPhaseTag, 'phaseTag', meta.p2Tag);
@@ -153,13 +158,13 @@ export function createHudController({
       const pct = sumAliveGenHp(activeBoss.shieldGens);
       setText(elBossLabel, 'bossLbl', `${meta.bossName} // ${meta.genLabel}`);
       setText(elBossPct, 'bossPct', `${Math.ceil(pct)}%`);
-      setStyle(elBossBar, 'width', 'bossW', `${pct.toFixed(1)}%`);
+      setBarScale(elBossBar, 'bossW', pct / 100);
       return;
     }
     const pct = (activeBoss.coreHp / activeBoss.coreMaxHp) * 100;
     setText(elBossLabel, 'bossLbl', `${meta.bossName} // ${meta.coreLabel}`);
     setText(elBossPct, 'bossPct', `${Math.ceil(pct)}%`);
-    setStyle(elBossBar, 'width', 'bossW', `${pct.toFixed(1)}%`);
+    setBarScale(elBossBar, 'bossW', pct / 100);
   }
 
   function updateProfilerDom(lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs) {
@@ -225,7 +230,7 @@ export function createHudController({
   function updateHud(nowMs, loopStats) {
     const sh = Math.round(state.shield);
     setText(elShieldPct, 'shPct', `${sh}%`);
-    setStyle(elShieldBar, 'width', 'shW', `${sh}%`);
+    setBarScale(elShieldBar, 'shW', sh / 100);
     setStyle(
       elShieldBar,
       'background',
@@ -234,7 +239,7 @@ export function createHudController({
     );
     const bo = Math.round(state.boost);
     setText(elBoostPct, 'boPct', `${bo}%`);
-    setStyle(elBoostBar, 'width', 'boW', `${bo}%`);
+    setBarScale(elBoostBar, 'boW', bo / 100);
     setText(
       elWeaponTier,
       'wpn',

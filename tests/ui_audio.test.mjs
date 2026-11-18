@@ -65,9 +65,28 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   const mobSfx = new SoundEngine({ ...defaultSettings, preset: 'MOBILE' });
   assert.equal(mobSfx.getStats().state, 'uninit');
   mobSfx.init();
+  assert.equal(mobSfx.ctx.options.latencyHint, 'interactive');
   mobSfx.setThrust(0.5, false);
   mobSfx.updateBGM(true, false);
   mobSfx.updateBGM(true, true);
+
+  // Verify L3/B3 shaker uses noiseBuffer (not undefined noiseBuf) and full durSec polyphony tracking
+  let shakerStarted = false;
+  const origCreateBufSrc = sfx.ctx.createBufferSource.bind(sfx.ctx);
+  sfx.ctx.createBufferSource = () => {
+    const node = origCreateBufSrc();
+    const origStart = node.start;
+    node.start = () => {
+      if (node.buffer === sfx.noiseBuffer) shakerStarted = true;
+      origStart();
+    };
+    return node;
+  };
+  sfx._scheduleDkcShaker(sfx.bgmGain, sfx.ctx.currentTime, 0.8);
+  assert.equal(shakerStarted, true);
+  sfx.bgmVoiceEndTimes.length = 0;
+  sfx._scheduleMidiEvent({ kind: 'dkc_pad', mute: false, gain: 1.0, pan: 0 }, sfx.ctx.currentTime, 60, 1.4, 0.7);
+  assert.ok(sfx.bgmVoiceEndTimes[0] >= sfx.ctx.currentTime + 1.39);
 
   assert.equal(sfx.toggleBgm(), false);
   assert.equal(sfx.toggleMute(), false);
@@ -231,6 +250,9 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'SINGLE');
+  assert.equal(document.getElementById('boss-bar').style.transform, 'scaleX(0.200)');
+  assert.equal(document.getElementById('shield-bar').style.transform, 'scaleX(0.250)');
+  assert.equal(document.getElementById('boost-bar').style.transform, 'scaleX(0.800)');
   assert.equal(document.getElementById('prof-res').textContent, '1280\u00d7720');
   assert.equal(document.getElementById('prof-aud-state').textContent, 'running @ 48.0kHz');
   assert.equal(document.getElementById('prof-aud-voices').textContent, '3 / 32');

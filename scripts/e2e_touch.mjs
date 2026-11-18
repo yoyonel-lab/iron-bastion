@@ -33,11 +33,13 @@ const snapCanvas = (evalJS) =>
   evalJS(`(() => {
     const c = document.querySelector('canvas');
     const r = c.getBoundingClientRect();
+    const internal = window.__IRON_BASTION__?.postfx?.getInternalSize?.() || { width: c.width, height: c.height };
     return {
       innerW: window.innerWidth, innerH: window.innerHeight,
       rectW: Math.round(r.width), rectH: Math.round(r.height),
       left: Math.round(r.left), top: Math.round(r.top),
       bufW: c.width, bufH: c.height,
+      internalW: internal.width, internalH: internal.height,
     };
   })()`);
 
@@ -120,8 +122,8 @@ const canvasFits = (s) =>
   s.rectH === s.innerH &&
   s.left === 0 &&
   s.top === 0 &&
-  s.bufW === s.innerW &&
-  s.bufH === s.innerH;
+  s.bufW === s.internalW &&
+  s.bufH === s.internalH;
 
 async function setViewport(call, v) {
   await call('Emulation.setDeviceMetricsOverride', {

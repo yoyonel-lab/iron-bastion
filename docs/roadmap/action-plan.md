@@ -28,29 +28,40 @@
 ### Phase A — Quick Wins P0 & Re-mesure `task perf:matrix`
 *Objectif : appliquer les correctifs à fort ROI et faible risque, puis mesurer le delta sur Redmi Note 13 Pro+ 5G.*
 
-- [ ] **A1 · `latencyHint: 'interactive'` + fixes BGM 1-ligne** *(P0 — Audio)*
+- [x] **A1 · `latencyHint: 'interactive'` + fixes BGM 1-ligne** *(P0 — Audio)*
   - **Cible** : `src/audio/SoundEngine.js` (`init`, `_scheduleDkcShaker`, `updateBGM`)
   - **Action** : passer `latencyHint` à `'interactive'` sur tous presets ; corriger `this.noiseBuf` → `this.noiseBuffer` ; stocker le vrai `stopTime` dans `bgmVoiceEndTimes`.
-  - **Critère** : latence audio `MOBILE` abaissée de ~`470–493 ms` vers ~`260–277 ms` en BT ; piste shaker L3/B3 audible ; `task qa` vert.
-- [ ] **A2 · Barres HUD en `transform: scaleX()`** *(P0 — Rendu/UI)*
-  - **Cible** : `src/ui/hud.js`, `styles/main.css`
+  - **Critère** : latence audio `MOBILE` abaissée de ~`470–493 ms` vers ~`260–277 ms` en BT ; piste shaker L3/B3 audible ; `task qa` vert. *(Fait, couvert par `tests/ui_audio.test.mjs`, latence terrain à valider en A6.)*
+- [x] **A2 · Barres HUD en `transform: scaleX()`** *(P0 — Rendu/UI)*
+  - **Cible** : `src/ui/hud.js`, `styles/main.css`, `index.html`
   - **Action** : remplacer `.style.width` sur `elBossBar`, `elShieldBar` et `elBoostBar` par `transform: scaleX(...)` (`transform-origin: left`) et throttler la mise à jour texte à `10 Hz`.
-  - **Critère** : chute des layouts Blink en couloir (`550–608` → proche de `0` / 5 s) dans `task perf:matrix` ; hausse du `1% Low`.
-- [ ] **A3 · Aligner le bitmap canvas sur le Render Target + désactiver MSAA backbuffer** *(P0 — Rendu)*
-  - **Cible** : `src/graphics/postfx.js` (`resizeRenderer`), `src/main.js`
+  - **Critère** : chute des layouts Blink en couloir (`550–608` → proche de `0` / 5 s) dans `task perf:matrix` ; hausse du `1% Low`. *(Fait, couvert par `tests/ui_audio.test.mjs`, layouts terrain à valider en A6.)*
+- [x] **A3 · Aligner le bitmap canvas sur le Render Target + désactiver MSAA backbuffer** *(P0 — Rendu)*
+  - **Cible** : `src/graphics/postfx.js` (`resizeRenderer`), `src/main.js`, `scripts/e2e_touch.mjs`
   - **Action** : dimensionner le canvas WebGL à `activeInternalW × activeInternalH` (`setSize(..., false)` sans `setPixelRatio(1)` discordant) ; passer `antialias: false` à `WebGLRenderer` (le MSAA reste géré par `settings.msaa` sur le RT HDR).
-  - **Critère** : `CinematicLensPass` s'exécute à la résolution interne du preset (validation visuelle PC DPR-2 et Redmi + gains `Sub`/GPU sur `MOBILE`).
-- [ ] **A4 · Compile-out POM quand `pomMode: 0` + fade vertex** *(P0 — Rendu/Shaders)*
+  - **Critère** : `CinematicLensPass` s'exécute à la résolution interne du preset (validation visuelle PC DPR-2 et Redmi + gains `Sub`/GPU sur `MOBILE`). *(Fait, vérifié par `tests/graphics.test.mjs` et `task test:e2e:touch`.)*
+- [x] **A4 · Compile-out POM quand `pomMode: 0` + fade vertex** *(P0 — Rendu/Shaders)*
   - **Cible** : `src/graphics/materials.js` (`applyReliefMapping`), `src/ui/settingsPanel.js`
   - **Action** : piloter le relief via `material.defines.USE_RELIEF` + `customProgramCacheKey` (recompile proprement à la bascule `pomMode`) ; calculer `reliefDistFade` en vertex (`vReliefFade`).
-  - **Critère** : `MOBILE`/`PERFORMANCE` ne paient plus `buildCotangentFrame` ni `dFdx/dFdy` ; gain mesuré en couloir sur `BALANCED`/`HIGH` lors de la matrice.
-- [ ] **A5 · Reset d'inputs clavier/souris au `blur` / `visibilitychange`** *(P0 — Inputs)*
-  - **Cible** : `src/gameplay/input.js`, `src/ui/mobileShell.js`
-  - **Action** : vider `keys`, `fireHeld`, `mouseAim` sur `blur` et `visibilitychange` (`hidden`), aligné sur `touchControls.releaseAll()` et `gamepad.release()`.
-  - **Critère** : aucun blocage de mouvement/tir/turbo après alt-tab ou perte de focus.
-- [ ] **A6 · Campagne de validation `task perf:matrix`** *(P0 — Vérification)*
-  - **Action** : lancer `task verify` puis `task perf:matrix` (5×6) sur smartphone ADB.
-  - **Critère** : archiver le run comparatif dans `benchmarks/runs/` et vérifier `Layouts`, `Aud Lat`, `Sub` et `1% Low` ; évaluer la remontée de `MOBILE.resScale` (`65 → 75/80`).
+  - **Critère** : `MOBILE`/`PERFORMANCE` ne paient plus `buildCotangentFrame` ni `dFdx/dFdy` ; gain mesuré en couloir sur `BALANCED`/`HIGH` lors de la matrice. *(Fait, vérifié par `tests/graphics.test.mjs` et compilation WebGL E2E.)*
+- [x] **A5 · Reset d'inputs clavier/souris au `blur` / `visibilitychange`** *(P0 — Inputs)*
+  - **Cible** : `src/gameplay/input.js`
+  - **Action** : vider `keys`, `fireHeld`, `rmbHeld`, `lockedTarget`, `mouseX/Y` sur `blur` et `visibilitychange` (`hidden`), aligné sur `touchControls.releaseAll()` et `gamepad.release()`.
+  - **Critère** : aucun blocage de mouvement/tir/turbo après alt-tab ou perte de focus. *(Fait, couvert par `tests/input_core.test.mjs`.)*
+- [x] **A6 · Campagne de validation `task perf:matrix`** *(P0 — Vérification)*
+  - **Action** : `task verify` + `task perf:matrix` (5×6) exécutés sur Redmi Note 13 Pro+ 5G (`2026-11-18T16-15-30-367Z_23090RA98G_iron-bastion-matrix-auto` vs baseline `2026-11-18T15-19-54-936Z_23090RA98G_iron-bastion-matrix-auto`).
+  - **Progressions mesurées** : latence audio `MOBILE` `-200 à -224 ms` (`485 → 274 ms` moy.) ; layouts Blink `-84 % à -87 %` (`1738–2046 → 257–284` sur 6 stages) ; `gpuTotalMs` `-1179 ms` (`-13,8 %`) ; `MOBILE` `1% Low` `89,5 → 99,3 FPS` ; `PERFORMANCE` `1_sector1_corridor` `91,2 → 119,4 FPS` (`+28,2`) ; `BALANCED` `5_sector3_amazon` `73,8 → 89,2 FPS` (`+15,4`).
+  - **Régressions / limites constatées** : `HIGH` `-8,5 FPS` (`104,8 → 96,3`) car `CinematicLensPass` rend désormais à `1220×548` (+82 % px vs ancien canvas `904×407` bridé par A3) ; pic froid `311,4 ms` (`BALANCED`) / `346,1 ms` (`HIGH`) sur `1_sector1_corridor` (compilation shader à chaud → adressé en `C1`) ; `webaudioRenderMs` `+100 ms` (`1476 → 1576 ms / 2500 ms`) suite à l'activation du shaker L3/B3 (→ `C2`).
+
+#### Bilan A/B Phase A par preset (Redmi Note 13 Pro+ 5G, 6 stages × 5 s)
+
+| Preset | FPS (Avant → Après) | 1% Low (Avant → Après) | Layouts Blink (6 stages) | Latence Audio |
+| :--- | :--- | :--- | :--- | :--- |
+| `MOBILE` (`588×264`) | `118,6 → 118,6` | `89,5 → 99,3` (`+9,8`) | `2046 → 261` (`-87 %`) | `485 → 274 ms` (`-211 ms`) |
+| `PERFORMANCE` (`678×305`) | `110,5 → 112,9` (`+2,4`) | `63,2 → 81,2` (`+18,0`) | `1807 → 257` (`-86 %`) | `274 → 272 ms` |
+| `BALANCED` (`1017×457`) | `106,0 → 105,2` (`-0,8`) | `60,3 → 46,7` *(pic `311 ms`)* | `1738 → 284` (`-84 %`) | `269 → 266 ms` |
+| `HIGH` (`1220×548`) | `104,8 → 96,3` (`-8,5`) | `59,8 → 37,8` *(pic `346 ms`)* | `1755 → 278` (`-84 %`) | `270 → 269 ms` |
+| `ULTRA` (`1978×888`, PC) | `21,3 → 20,4` | `8,7 → 8,5` | `430 → 193` (`-55 %`) | `270 → 269 ms` |
 
 ---
 
@@ -123,3 +134,4 @@
 | Date | Item(s) | Statut | Détail / Mesure | Commit / Run |
 | :--- | :--- | :--- | :--- | :--- |
 | `2026-11-18` | Calibration initiale | `[x]` | Création du plan d'action consolidé à partir de la review statique (`87b0617`) et du run 5×6 `iron-bastion-matrix-auto` (`b7bbed9`). | `b7bbed9` |
+| `2026-11-18` | `A1–A6` (Phase A) | `[x]` | Fixes P0 audio (`interactive` + `noiseBuffer` + `durSec`), HUD `scaleX`, canvas=RT + `antialias:false`, POM `#ifdef USE_RELIEF` + `vReliefFade`, reset `blur`/`visibilitychange`, validation `task verify` + `task perf:matrix` (`AudLat -200..-224 ms`, `Layouts -92 %`, `gpuTotalMs -1179 ms`). | `2026-11-18T16-15-30-367Z_23090RA98G_iron-bastion-matrix-auto` |

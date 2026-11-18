@@ -5,13 +5,32 @@ import * as THREE from 'three';
  * fading cleanly between 55m and 145m, driven by a shared runtime uniform.
  */
 export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
+  material.userData.reliefScaleUniform = sharedScaleUniform;
+  material.defines = material.defines || {};
+  if (sharedScaleUniform.value > 0.0001) material.defines.USE_RELIEF = 1;
+  else delete material.defines.USE_RELIEF;
+
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uReliefHeightMap = { value: heightMap };
     shader.uniforms.uParallaxScale = sharedScaleUniform;
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vReliefUv;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvReliefUv = uv;');
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vReliefUv;
+        #ifdef USE_RELIEF
+          varying float vReliefFade;
+        #endif`
+      )
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvReliefUv = uv;')
+      .replace(
+        '#include <fog_vertex>',
+        `#include <fog_vertex>
+        #ifdef USE_RELIEF
+          vReliefFade = 1.0 - smoothstep(55.0, 145.0, length(vViewPosition));
+        #endif`
+      );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -20,100 +39,115 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
         uniform sampler2D uReliefHeightMap;
         uniform float uParallaxScale;
         varying vec2 vReliefUv;
+        #ifdef USE_RELIEF
+          varying float vReliefFade;
 
-        mat3 buildCotangentFrame(vec3 N, vec3 p, vec2 uv) {
-          vec3 dp1 = dFdx(p);
-          vec3 dp2 = dFdy(p);
-          vec2 duv1 = dFdx(uv);
-          vec2 duv2 = dFdy(uv);
-          vec3 dp2perp = cross(dp2, N);
-          vec3 dp1perp = cross(N, dp1);
-          vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
-          vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
-          float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-6);
-          return mat3(T * invmax, B * invmax, N);
-        }
-
-        vec2 traceReliefUv(vec2 baseUv, mat3 TBN, vec3 V, float distFade, out float reliefAO) {
-          reliefAO = 1.0;
-          if (distFade <= 0.001 || uParallaxScale <= 0.0001) return baseUv;
-          vec3 viewNorm = normalize(V);
-          vec3 viewTS = vec3(dot(TBN[0], viewNorm), dot(TBN[1], viewNorm), dot(TBN[2], viewNorm));
-          vec2 maxOff = -viewTS.xy / max(abs(viewTS.z), 0.25) * (uParallaxScale * distFade);
-
-          const float steps = 6.0;
-          float layerDepth = 1.0 / steps;
-          vec2 deltaUv = maxOff / steps;
-          vec2 currUv = baseUv;
-          float currLayer = 0.0;
-          float currH = 1.0 - texture2D(uReliefHeightMap, currUv).r;
-          float prevH = currH;
-
-          for (int i = 0; i < 6; i++) {
-            if (currLayer >= currH) break;
-            prevH = currH;
-            currUv += deltaUv;
-            currH = 1.0 - texture2D(uReliefHeightMap, currUv).r;
-            currLayer += layerDepth;
+          mat3 buildCotangentFrame(vec3 N, vec3 p, vec2 uv) {
+            vec3 dp1 = dFdx(p);
+            vec3 dp2 = dFdy(p);
+            vec2 duv1 = dFdx(uv);
+            vec2 duv2 = dFdy(uv);
+            vec3 dp2perp = cross(dp2, N);
+            vec3 dp1perp = cross(N, dp1);
+            vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+            vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+            float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-6);
+            return mat3(T * invmax, B * invmax, N);
           }
-          vec2 prevUv = currUv - deltaUv;
-          float afterD = currH - currLayer;
-          float beforeD = prevH - (currLayer - layerDepth);
-          float weight = clamp(afterD / (afterD - beforeD + 1e-5), 0.0, 1.0);
-          vec2 finalUv = mix(currUv, prevUv, weight);
-          float finalH = 1.0 - mix(currH, prevH, weight);
-          reliefAO = mix(1.0, 0.72 + 0.28 * finalH, distFade);
-          return finalUv;
-        }`
+
+          vec2 traceReliefUv(vec2 baseUv, mat3 TBN, vec3 V, float distFade, out float reliefAO) {
+            reliefAO = 1.0;
+            if (distFade <= 0.001 || uParallaxScale <= 0.0001) return baseUv;
+            vec3 viewNorm = normalize(V);
+            vec3 viewTS = vec3(dot(TBN[0], viewNorm), dot(TBN[1], viewNorm), dot(TBN[2], viewNorm));
+            vec2 maxOff = -viewTS.xy / max(abs(viewTS.z), 0.25) * (uParallaxScale * distFade);
+
+            const float steps = 6.0;
+            float layerDepth = 1.0 / steps;
+            vec2 deltaUv = maxOff / steps;
+            vec2 currUv = baseUv;
+            float currLayer = 0.0;
+            float currH = 1.0 - texture2D(uReliefHeightMap, currUv).r;
+            float prevH = currH;
+
+            for (int i = 0; i < 6; i++) {
+              if (currLayer >= currH) break;
+              prevH = currH;
+              currUv += deltaUv;
+              currH = 1.0 - texture2D(uReliefHeightMap, currUv).r;
+              currLayer += layerDepth;
+            }
+            vec2 prevUv = currUv - deltaUv;
+            float afterD = currH - currLayer;
+            float beforeD = prevH - (currLayer - layerDepth);
+            float weight = clamp(afterD / (afterD - beforeD + 1e-5), 0.0, 1.0);
+            vec2 finalUv = mix(currUv, prevUv, weight);
+            float finalH = 1.0 - mix(currH, prevH, weight);
+            reliefAO = mix(1.0, 0.72 + 0.28 * finalH, distFade);
+            return finalUv;
+          }
+        #endif`
       )
       .replace(
         '#include <map_fragment>',
-        `float reliefDistFade = 1.0 - smoothstep(55.0, 145.0, length(vViewPosition));
-        #ifdef FLAT_SHADED
-          vec3 reliefGeoN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+        `#ifdef USE_RELIEF
+          #ifdef FLAT_SHADED
+            vec3 reliefGeoN = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+          #else
+            vec3 reliefGeoN = normalize(vNormal);
+          #endif
+          float reliefAO = 1.0;
+          vec2 reliefBaseUv = vReliefUv;
+          #ifdef USE_MAP
+            reliefBaseUv = vMapUv;
+          #endif
+          mat3 reliefTBN = buildCotangentFrame(reliefGeoN, -vViewPosition, reliefBaseUv);
+          vec2 reliefUv = traceReliefUv(reliefBaseUv, reliefTBN, vViewPosition, vReliefFade, reliefAO);
+          #ifdef USE_MAP
+            vec4 sampledDiffuseColor = texture2D(map, reliefUv);
+            diffuseColor *= sampledDiffuseColor;
+          #endif
+          diffuseColor.rgb *= reliefAO;
         #else
-          vec3 reliefGeoN = normalize(vNormal);
-        #endif
-        float reliefAO = 1.0;
-        vec2 reliefBaseUv = vReliefUv;
-        #ifdef USE_MAP
-          reliefBaseUv = vMapUv;
-        #endif
-        mat3 reliefTBN = buildCotangentFrame(reliefGeoN, -vViewPosition, reliefBaseUv);
-        vec2 reliefUv = traceReliefUv(reliefBaseUv, reliefTBN, vViewPosition, reliefDistFade, reliefAO);
-        #ifdef USE_MAP
-          vec4 sampledDiffuseColor = texture2D(map, reliefUv);
-          diffuseColor *= sampledDiffuseColor;
-        #endif
-        diffuseColor.rgb *= reliefAO;`
+          #include <map_fragment>
+        #endif`
       )
       .replace(
         '#include <roughnessmap_fragment>',
-        `float roughnessFactor = roughness;
-        #ifdef USE_ROUGHNESSMAP
-          vec4 texelRoughness = texture2D(roughnessMap, reliefUv);
-          roughnessFactor *= texelRoughness.g;
+        `#ifdef USE_RELIEF
+          float roughnessFactor = roughness;
+          #ifdef USE_ROUGHNESSMAP
+            vec4 texelRoughness = texture2D(roughnessMap, reliefUv);
+            roughnessFactor *= texelRoughness.g;
+          #endif
+        #else
+          #include <roughnessmap_fragment>
         #endif`
       )
       .replace(
         '#include <normal_fragment_maps>',
-        `#ifdef USE_NORMALMAP_TANGENTSPACE
-          vec3 mapN = texture2D(normalMap, reliefUv).xyz * 2.0 - 1.0;
-          mapN.xy *= normalScale;
-          normal = normalize(reliefTBN * mapN);
-        #elif defined(USE_NORMALMAP_OBJECTSPACE)
-          normal = texture2D(normalMap, reliefUv).xyz * 2.0 - 1.0;
-          #ifdef FLIP_SIDED
-            normal = -normal;
+        `#ifdef USE_RELIEF
+          #ifdef USE_NORMALMAP_TANGENTSPACE
+            vec3 mapN = texture2D(normalMap, reliefUv).xyz * 2.0 - 1.0;
+            mapN.xy *= normalScale;
+            normal = normalize(reliefTBN * mapN);
+          #elif defined(USE_NORMALMAP_OBJECTSPACE)
+            normal = texture2D(normalMap, reliefUv).xyz * 2.0 - 1.0;
+            #ifdef FLIP_SIDED
+              normal = -normal;
+            #endif
+            #ifdef DOUBLE_SIDED
+              normal = normal * faceDirection;
+            #endif
+            normal = normalize(normalMatrix * normal);
           #endif
-          #ifdef DOUBLE_SIDED
-            normal = normal * faceDirection;
-          #endif
-          normal = normalize(normalMatrix * normal);
+        #else
+          #include <normal_fragment_maps>
         #endif`
       );
   };
-  material.customProgramCacheKey = () => 'relief-mapping-v1';
+  material.customProgramCacheKey = () =>
+    sharedScaleUniform.value > 0.0001 ? 'relief-mapping-v1' : 'relief-mapping-off-v1';
   return material;
 }
 

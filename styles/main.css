@@ -108,8 +108,10 @@ canvas {
 .bar-fill {
   height: 100%;
   width: 100%;
+  transform-origin: left center;
+  will-change: transform;
   transition:
-    width 0.08s linear,
+    transform 0.08s linear,
     background-color 0.2s ease;
 }
 #shield-bar {

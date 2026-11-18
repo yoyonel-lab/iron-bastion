@@ -6,6 +6,7 @@ import { createDomMock } from './helpers/mocks.mjs';
 import { buildTextures } from '../src/graphics/textures.js';
 import { applyReliefMapping, createMaterialLibrary } from '../src/graphics/materials.js';
 import { createEnvironment } from '../src/graphics/environment.js';
+import { createPostFX } from '../src/graphics/postfx.js';
 
 createDomMock();
 
@@ -51,20 +52,58 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
 
   const mockShader = {
     uniforms: {},
-    vertexShader: '#include <common>\n#include <uv_vertex>',
+    vertexShader: '#include <common>\n#include <uv_vertex>\n#include <fog_vertex>',
     fragmentShader:
       '#include <common>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>',
   };
   mats.reliefRockMat.onBeforeCompile(mockShader);
 
+  assert.equal(mats.reliefRockMat.defines.USE_RELIEF, 1);
   assert.equal(mockShader.uniforms.uParallaxScale, sharedScale);
   assert.equal(mockShader.uniforms.uReliefHeightMap.value, textures.rockHeightMap);
   assert.ok(mockShader.vertexShader.includes('vReliefUv = uv;'));
+  assert.ok(mockShader.vertexShader.includes('vReliefFade'));
   assert.ok(mockShader.fragmentShader.includes('traceReliefUv'));
   assert.ok(mockShader.fragmentShader.includes('reliefTBN'));
 
   const customMat = applyReliefMapping(new THREE.MeshStandardMaterial(), textures.armorHeightMap, sharedScale);
   assert.equal(customMat.customProgramCacheKey(), 'relief-mapping-v1');
+
+  const offScale = { value: 0 };
+  const offMat = applyReliefMapping(new THREE.MeshStandardMaterial(), textures.armorHeightMap, offScale);
+  assert.equal(offMat.defines.USE_RELIEF, undefined);
+  assert.equal(offMat.customProgramCacheKey(), 'relief-mapping-off-v1');
+});
+
+test('createPostFX sizes WebGL drawing buffer to internal RT resolution', () => {
+  const dom = createDomMock();
+  void dom;
+  globalThis.window.innerWidth = 904;
+  globalThis.window.innerHeight = 407;
+  globalThis.window.devicePixelRatio = 3;
+
+  const sizeCalls = [];
+  const renderer = {
+    ...makeMockRenderer(),
+    getContext: () => ({ getExtension: () => null }),
+    getSize: (v) => v.set(904, 407),
+    getPixelRatio: () => 1,
+    setPixelRatio() {},
+    setSize(w, h, updateStyle) {
+      sizeCalls.push({ w, h, updateStyle });
+    },
+  };
+  const postfx = createPostFX({
+    renderer,
+    scene: new THREE.Scene(),
+    camera: new THREE.PerspectiveCamera(),
+    settings: { dprCap: '1.0', resScale: 65, msaa: 0, bloomDiv: 8, bloomStr: 0.2, exposure: 1, grain: 0, ca: 0 },
+    isProfilerOpen: () => false,
+  });
+
+  const internal = postfx.getInternalSize();
+  assert.deepEqual(internal, { width: 588, height: 265 });
+  assert.deepEqual(sizeCalls.at(-1), { w: 588, h: 265, updateStyle: false });
 });
 
 test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', () => {

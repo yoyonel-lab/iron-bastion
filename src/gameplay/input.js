@@ -201,6 +201,19 @@ function bindButtonControls(state, sound, sim) {
   });
 }
 
+/** Clears held keyboard and mouse combat inputs on focus/visibility loss. */
+export function clearTransientInputs(keys, state) {
+  keys.clear();
+  state.fireHeld = false;
+  state.fireHoldTime = 0;
+  state.rmbHeld = false;
+  state.rmbHoldTime = 0;
+  state.lockedTarget = null;
+  state.lockedTargetGen = 0;
+  state.mouseX = 0;
+  state.mouseY = 0;
+}
+
 /** Binds keyboard, pointer, Photo Mode, Profiler (F2), Settings (F3), and HUD pill controls. */
 export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, photo, ui, haptics = NOOP_HAPTICS }) {
   const ctx = { state, kin, sound, sim, haptics };
@@ -259,6 +272,10 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     }
   });
 
+  window.addEventListener('blur', () => clearTransientInputs(keys, state));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') clearTransientInputs(keys, state);
+  });
   window.addEventListener('contextmenu', (e) => e.preventDefault());
   bindButtonControls(state, sound, sim);
 }

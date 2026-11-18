@@ -521,8 +521,7 @@ export class SoundEngine {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
-      const latencyHint = this.settings.preset === 'MOBILE' ? 'playback' : 'interactive';
-      this.ctx = new AC({ latencyHint });
+      this.ctx = new AC({ latencyHint: 'interactive' });
       this._bindVisibilityLifecycle();
       if (this.settings.preset === 'MOBILE') {
         this._initMobileGraph();
@@ -1964,9 +1963,9 @@ export class SoundEngine {
   }
 
   _scheduleDkcShaker(dest, t, vel) {
-    if (!this.noiseBuf) return;
+    if (!this.noiseBuffer) return;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+    src.buffer = this.noiseBuffer;
     const hp = this.ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.setValueAtTime(5400, t);
@@ -2000,7 +1999,7 @@ export class SoundEngine {
     this._pruneList(this.bgmVoiceEndTimes, now);
     const bgmCap = this.settings.preset === 'MOBILE' ? 16 : 30;
     if (this.bgmVoiceEndTimes.length >= bgmCap) return;
-    this.bgmVoiceEndTimes.push(t + Math.min(durSec, 0.55));
+    this.bgmVoiceEndTimes.push(t + durSec);
 
     const v = tr.gainNode ? vel : vel * tr.gain;
     const dest = this._resolveTrackDest(tr);

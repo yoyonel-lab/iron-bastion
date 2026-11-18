@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeStick, resolveSteerInput } from '../src/input/steer.js';
+import { clearTransientInputs, bindInputHandlers } from '../src/gameplay/input.js';
 import {
   triggerBarrelRoll,
   beginLock,
@@ -191,4 +192,46 @@ test('device probes: coarse pointer, ?touch=1 override, portrait', () => {
   assert.equal(isPortrait({ innerWidth: 390, innerHeight: 844 }), true);
   assert.equal(isPortrait({ innerWidth: 844, innerHeight: 390 }), false);
   assert.equal(isPortrait(undefined), false);
+});
+
+test('clearTransientInputs resets held keys and pointer combat state on blur / hidden', () => {
+  createDomMock();
+  const { state, kin, keys } = createGameState();
+  bindInputHandlers({
+    state,
+    kin,
+    keys,
+    renderer: { domElement: document.createElement('canvas') },
+    sound: { init() {}, playUiClick() {}, toggleBgm: () => true, toggleMute: () => true },
+    sim: { startMission() {}, enterPhase2Boss() {}, triggerNovaBomb() {}, spawnHomingBolt() {} },
+    photo: { togglePhotoMode() {} },
+    ui: { toggleProfiler() {}, toggleSettings() {} },
+  });
+
+  keys.add('KeyW');
+  keys.add('Space');
+  state.fireHeld = true;
+  state.fireHoldTime = 0.4;
+  state.rmbHeld = true;
+  state.rmbHoldTime = 0.3;
+  state.lockedTarget = { alive: true };
+  state.lockedTargetGen = 2;
+  state.mouseX = 0.7;
+  state.mouseY = -0.5;
+
+  window.dispatchEvent({ type: 'blur' });
+  assert.equal(keys.size, 0);
+  assert.equal(state.fireHeld, false);
+  assert.equal(state.rmbHeld, false);
+  assert.equal(state.lockedTarget, null);
+  assert.equal(state.mouseX, 0);
+
+  keys.add('KeyD');
+  state.fireHeld = true;
+  document.visibilityState = 'hidden';
+  document.dispatchEvent({ type: 'visibilitychange' });
+  assert.equal(keys.size, 0);
+  assert.equal(state.fireHeld, false);
+
+  clearTransientInputs(keys, state);
 });

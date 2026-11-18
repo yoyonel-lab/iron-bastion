@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 import { loadSettings } from './core/settings.js';
-import { isCoarsePointer } from './core/device.js';
 import { createWorldArenas } from './core/arena.js';
 import { createGameLoop } from './core/loop.js';
 import { SoundEngine } from './audio/SoundEngine.js';
@@ -36,7 +35,7 @@ const comms = createComms(sound);
 const haptics = createHaptics(settings);
 
 const renderer = new THREE.WebGLRenderer({
-  antialias: !isCoarsePointer(window),
+  antialias: false,
   powerPreference: 'high-performance',
 });
 renderer.info.autoReset = false;

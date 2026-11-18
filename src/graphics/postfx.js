@@ -201,7 +201,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     camera.updateProjectionMatrix();
 
     renderer.setPixelRatio(1);
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.setSize(activeInternalW, activeInternalH, false);
 
     composer.setSize(activeInternalW, activeInternalH);
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;

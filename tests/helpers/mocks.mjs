@@ -146,7 +146,8 @@ export function createAudioContextMock() {
   });
 
   return class MockAudioContext {
-    constructor() {
+    constructor(opts = {}) {
+      this.options = opts;
       this.currentTime = 1.0;
       this.sampleRate = 48000;
       this.state = 'running';

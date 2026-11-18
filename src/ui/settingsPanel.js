@@ -92,11 +92,29 @@ export function initSettingsAndProfiler({
     });
   }
 
+  function syncReliefDefines(pomEnabled) {
+    if (typeof scene.traverse !== 'function') return;
+    scene.traverse((obj) => {
+      if (!obj.material) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m?.userData?.reliefScaleUniform) continue;
+        m.defines = m.defines || {};
+        const had = Boolean(m.defines.USE_RELIEF);
+        if (pomEnabled) m.defines.USE_RELIEF = 1;
+        else delete m.defines.USE_RELIEF;
+        if (had !== pomEnabled) m.needsUpdate = true;
+      }
+    });
+  }
+
   function applySettingsToEngine(rebuildTarget = false) {
     saveSettings(settings);
     renderer.toneMappingExposure = settings.exposure;
     scene.environmentIntensity = settings.ibl;
-    reliefSharedScale.value = parseInt(settings.pomMode, 10) === 0 ? 0.0 : 0.016;
+    const pomEnabled = parseInt(settings.pomMode, 10) !== 0;
+    reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
+    syncReliefDefines(pomEnabled);
     const bloomPass = postfx.getBloomPass();
     const cinematicPass = postfx.getCinematicPass();
     const useFastBloom = (parseInt(settings.bloomDiv, 10) || 2) >= 8;
