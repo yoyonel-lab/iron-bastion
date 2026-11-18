@@ -94,12 +94,12 @@ tasks:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/perf_adb.mjs
 
   perf:matrix:
-    desc: Exécuter la matrice standardisée 5 Presets x 4 Stages x 5s sur Android, archiver (SQLite + .gz) et exporter vers docs/
+    desc: Exécuter la matrice complète (presets et stages auto-découverts x 5s) sur Android, archiver (SQLite + .gz) et exporter vers docs/
     vars:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-v1-latest"}}'
     cmds:
-      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-5x4x5s.json --out-dir "{{.MATRIX_OUT}}"
+      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --out-dir "{{.MATRIX_OUT}}"
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
 
   perf:archive:

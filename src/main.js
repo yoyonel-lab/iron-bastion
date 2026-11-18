@@ -253,6 +253,50 @@ window.__IRON_BASTION__ = {
   enterLevel3: sim.enterLevel3,
   enterPhase2Boss: sim.enterPhase2Boss,
   startMission: sim.startMission,
+  getBenchmarkStages: () => [
+    {
+      id: '1_sector1_corridor',
+      label: 'Sector 01: Offshore Corridor',
+      setupJs:
+        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.startMission({ startLevel: 1, jumpToBoss: false }); g.state.fireHeld = true; })()',
+      guardJs: '',
+    },
+    {
+      id: '2_boss1_iron_bastion',
+      label: 'Sector 01 Boss: Iron Bastion',
+      setupJs:
+        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(1); g.state.fireHeld = true; })()',
+      guardJs: '',
+    },
+    {
+      id: '3_sector2_canyon',
+      label: 'Sector 02: Red Canyon',
+      setupJs:
+        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel2(); g.state.fireHeld = true; })()',
+      guardJs: '',
+    },
+    {
+      id: '4_boss2_goliath',
+      label: 'Sector 02 Boss: Canyon Goliath',
+      setupJs:
+        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(2); g.state.fireHeld = true; })()',
+      guardJs: '',
+    },
+    {
+      id: '5_sector3_amazon',
+      label: 'Sector 03: Guiana Amazon',
+      setupJs:
+        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel3(); g.state.fireHeld = true; })()',
+      guardJs: '',
+    },
+    {
+      id: '6_boss3_mecha_boa',
+      label: 'Sector 03 Boss: Mecha-Boa',
+      setupJs:
+        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(3); g.state.fireHeld = true; })()',
+      guardJs: '',
+    },
+  ],
   getDrawCalls: () => renderer.info.render.calls,
   getMemoryInfo: () => ({
     geometries: renderer.info.memory.geometries,
