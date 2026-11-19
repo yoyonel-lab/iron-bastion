@@ -13,7 +13,7 @@ const DOC_CHECKS = [
   { path: 'reference/benchmarks-mobiles', textMatch: 'Benchmarks' },
 ];
 
-async function waitForHttpReady(url, maxTries = 60) {
+async function waitForHttpReady(url, getLogs, maxTries = 120) {
   for (let i = 0; i < maxTries; i++) {
     try {
       const res = await fetch(url);
@@ -21,7 +21,8 @@ async function waitForHttpReady(url, maxTries = 60) {
     } catch (_) {}
     await sleep(250);
   }
-  throw new Error(`VitePress server unreachable at ${url}`);
+  const detail = getLogs ? `\nServer output:\n${getLogs()}` : '';
+  throw new Error(`VitePress server unreachable at ${url}${detail}`);
 }
 
 async function openChromeDocSession(url) {
@@ -146,10 +147,16 @@ async function verifyMermaidInteraction(evalJS) {
 async function runModeSuite(mode, args, basePrefix) {
   const port = await getFreePort();
   const fullArgs = [...args, '--host', '127.0.0.1', '--port', String(port)];
-  const srv = spawn('./node_modules/.bin/vitepress', fullArgs, { stdio: 'ignore' });
+  const srv = spawn('./node_modules/.bin/vitepress', fullArgs, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, DOCS_BASE: basePrefix },
+  });
+  let srvLogs = '';
+  srv.stdout.on('data', (d) => (srvLogs = (srvLogs + d.toString()).slice(-2000)));
+  srv.stderr.on('data', (d) => (srvLogs = (srvLogs + d.toString()).slice(-2000)));
   const baseUrl = `http://127.0.0.1:${port}${basePrefix}`;
   try {
-    await waitForHttpReady(`${baseUrl}${DOC_CHECKS[0].path}`);
+    await waitForHttpReady(`${baseUrl}${DOC_CHECKS[0].path}`, () => srvLogs);
     const session = await openChromeDocSession(`${baseUrl}${DOC_CHECKS[0].path}`);
     try {
       await verifySuiteRoutes(session, baseUrl);
