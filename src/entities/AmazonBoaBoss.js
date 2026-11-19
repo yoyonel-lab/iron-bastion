@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
+import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 const _boaTarget = new THREE.Vector3();
@@ -44,11 +45,20 @@ function createBoaBarbette(mats, shared, side, yOffset) {
   barrel.position.set(0, 0.25, 1.0);
   const muzzle = new THREE.Mesh(shared.muzzleGeo, shared.muzzleMat);
   muzzle.position.set(0, 0.28, 1.7);
+  muzzle.visible = false;
   barrelPivot.add(barrel, muzzle);
-  freezeStaticMatrices(barrelPivot);
+  freezeStaticMatrices(barrelPivot, [muzzle]);
   bGroup.add(barrelPivot);
 
-  return { group: bGroup, barrelPivot, alive: true, hp: 95, fireCooldown: 0.9 + Math.random() * 0.8, recoil: 0 };
+  return {
+    group: bGroup,
+    barrelPivot,
+    muzzle,
+    alive: true,
+    hp: 95,
+    fireCooldown: 0.9 + Math.random() * 0.8,
+    recoil: 0,
+  };
 }
 
 function buildBoaSegment(mats, shared, idx, total) {
@@ -267,7 +277,7 @@ function buildBoaBeamAndShared() {
     barrelGeo: new THREE.CylinderGeometry(0.2, 0.26, 2.4, 6),
     muzzleGeo: new THREE.SphereGeometry(0.55, 8, 8),
     muzzleMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(4.8, 2.2, 0.4),
+      color: hdrColor(FACTION_ENERGY.bossMuzzle),
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,

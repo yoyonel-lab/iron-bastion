@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { buildLoftedHull, mergeStaticGeometry, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 /**
@@ -140,6 +141,14 @@ export function createIronBastionBoss(mats) {
     [singleBarrelGeo, [0.42, 0, -1.5], [Math.PI / 2, 0, 0]],
   ]);
   singleBarrelGeo.dispose();
+  const barbMuzzleGeo = new THREE.SphereGeometry(0.46, 8, 8);
+  const barbMuzzleMat = new THREE.MeshBasicMaterial({
+    color: hdrColor(FACTION_ENERGY.bossMuzzle),
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
 
   const barbettes = barbettePositions.map((pos, idx) => {
     const bGroup = new THREE.Group();
@@ -155,18 +164,30 @@ export function createIronBastionBoss(mats) {
     const barrels = new THREE.Mesh(twinBarrelGeo, darkDeckMat);
     barrels.matrixAutoUpdate = false;
     barrels.updateMatrix();
-    barrelPivot.add(barrels);
+    const muzzle = new THREE.Mesh(barbMuzzleGeo, barbMuzzleMat);
+    muzzle.position.set(0, 0.08, -2.9);
+    muzzle.visible = false;
+    barrelPivot.add(barrels, muzzle);
     bGroup.add(barrelPivot);
 
     carrierHull.add(bGroup);
-    return { id: idx, group: bGroup, barrelPivot, recoil: 0, fireCooldown: 1.4 + idx * 0.55, hp: 75, alive: true };
+    return {
+      id: idx,
+      group: bGroup,
+      barrelPivot,
+      muzzle,
+      recoil: 0,
+      fireCooldown: 1.4 + idx * 0.55,
+      hp: 75,
+      alive: true,
+    };
   });
 
   const bridgeCoreGroup = new THREE.Group();
   bridgeCoreGroup.position.set(0, 13.5, 9.2);
   const coreSphere = new THREE.Mesh(
     new THREE.IcosahedronGeometry(2.0, 1),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 0.55, 1.65) })
+    new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.bossCoreCrimson) })
   );
   coreSphere.visible = false;
   const shutterL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 4.6, 0.8), yellowModuleMat);

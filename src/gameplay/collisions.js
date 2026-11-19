@@ -65,6 +65,7 @@ export function createCollisionSystem({
       spawnFireball(_vA, isFrigate ? 2.2 : 1.2, isFrigate);
       return;
     }
+    e.hitFlash = 0.09;
     outbox.emit(
       SIM_EVENT.AUDIO_HIT,
       e.kind === 'frigate' ? 1 : 0,
@@ -95,6 +96,7 @@ export function createCollisionSystem({
       if (!b.isAerial) _vA.y += 2.0;
       if (p.currPos.distanceTo(_vA) >= 4.6) continue;
       gen.hp -= p.damage;
+      gen.hitFlash = 0.09;
       outbox.emit(
         SIM_EVENT.AUDIO_HIT,
         1,
@@ -115,6 +117,7 @@ export function createCollisionSystem({
       bar.group.getWorldPosition(_vA);
       if (p.currPos.distanceTo(_vA) >= 2.6) continue;
       bar.hp -= p.damage;
+      bar.hitFlash = 0.09;
       outbox.emit(
         SIM_EVENT.AUDIO_HIT,
         1,
@@ -141,6 +144,7 @@ export function createCollisionSystem({
       b.bridgeCoreGroup.getWorldPosition(_vA);
       if (p.currPos.distanceTo(_vA) < 4.8) {
         b.coreHp -= p.damage;
+        b.coreHitFlash = 0.09;
         outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
         spawnFireball(p.currPos, 0.7, false);
         if (b.coreHp <= 0) triggerBossVictory();

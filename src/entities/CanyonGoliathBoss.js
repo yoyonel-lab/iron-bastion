@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 function createArmPod(domeMat, shared, x, y) {
@@ -38,10 +39,19 @@ function createBarbetteTurret(mats, shared, x, y) {
   barrel.position.set(0, 0.3, -1.2);
   const muzzleBeacon = new THREE.Mesh(shared.muzzleGeo, shared.muzzleMat);
   muzzleBeacon.position.set(0, 0.35, -0.4);
+  muzzleBeacon.visible = false;
   barrelPivot.add(barrel, muzzleBeacon);
-  freezeStaticMatrices(barrelPivot);
+  freezeStaticMatrices(barrelPivot, [muzzleBeacon]);
   bGroup.add(barrelPivot);
-  return { group: bGroup, barrelPivot, alive: true, hp: 90, fireCooldown: 1.0 + Math.random() * 0.8, recoil: 0 };
+  return {
+    group: bGroup,
+    barrelPivot,
+    muzzle: muzzleBeacon,
+    alive: true,
+    hp: 90,
+    fireCooldown: 1.0 + Math.random() * 0.8,
+    recoil: 0,
+  };
 }
 
 /**
@@ -140,7 +150,7 @@ export function createCanyonGoliathBoss(mats) {
     barrelGeo: new THREE.CylinderGeometry(0.22, 0.28, 2.6, 6),
     muzzleGeo: new THREE.SphereGeometry(0.62, 10, 10),
     muzzleMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(5.5, 2.6, 0.5),
+      color: hdrColor(FACTION_ENERGY.bossMuzzle),
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,

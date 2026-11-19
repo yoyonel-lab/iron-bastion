@@ -32,12 +32,15 @@ export function createBossSystem({
   performVictoryAdvance,
 }) {
   function resetBossSubparts(b, lvl) {
+    b.coreHitFlash = 0;
+    b.coreSphere?.scale?.setScalar?.(1);
     const genHp = lvl === 3 ? 130 : lvl === 2 ? 120 : 100;
     for (let i = 0; i < b.shieldGens.length; i++) {
       const g = b.shieldGens[i];
       g.maxHp = genHp;
       g.alive = true;
       g.hp = genHp;
+      g.hitFlash = 0;
       g.rotor.visible = true;
       g.dome.visible = true;
     }
@@ -46,6 +49,8 @@ export function createBossSystem({
       const bar = b.barbettes[i];
       bar.alive = true;
       bar.hp = barbHp;
+      bar.hitFlash = 0;
+      if (bar.muzzle) bar.muzzle.visible = false;
       bar.group.visible = true;
     }
   }
@@ -105,23 +110,33 @@ export function createBossSystem({
     }
   }
 
+  function stepSingleBarbette(b, bar, dt) {
+    if (bar.hitFlash > 0) bar.hitFlash = Math.max(0, bar.hitFlash - dt);
+    bar.barrelPivot.scale?.setScalar?.(bar.hitFlash > 0 ? 1 + (bar.hitFlash / 0.09) * 0.2 : 1);
+    bar.group.getWorldPosition(_vA);
+    _vB.copy(kin.shipPos).sub(_vA);
+    bar.group.lookAt(kin.shipPos);
+    bar.recoil = Math.max(0, bar.recoil - 3.5 * dt);
+    bar.barrelPivot.position.z = bar.recoil * 0.55;
+    bar.fireCooldown -= dt;
+    if (bar.muzzle) {
+      const showTele = b.subPhase !== 'SINKING' && bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;
+      bar.muzzle.visible = showTele;
+      if (showTele) bar.muzzle.scale.setScalar(0.35 + (1 - bar.fireCooldown / 0.55) * 1.15);
+    }
+    if (bar.fireCooldown <= 0 && b.subPhase !== 'SINKING') {
+      const baseCd = state.level >= 2 ? 1.35 : 1.85;
+      bar.fireCooldown = baseCd + Math.random() * 0.9;
+      bar.recoil = 1.0;
+      _vA.y += 1.1;
+      spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54);
+    }
+  }
+
   function stepBossBarbettes(b, dt) {
     for (let i = 0; i < b.barbettes.length; i++) {
       const bar = b.barbettes[i];
-      if (!bar.alive) continue;
-      bar.group.getWorldPosition(_vA);
-      _vB.copy(kin.shipPos).sub(_vA);
-      bar.group.lookAt(kin.shipPos);
-      bar.recoil = Math.max(0, bar.recoil - 3.5 * dt);
-      bar.barrelPivot.position.z = bar.recoil * 0.55;
-      bar.fireCooldown -= dt;
-      if (bar.fireCooldown <= 0 && b.subPhase !== 'SINKING') {
-        const baseCd = state.level >= 2 ? 1.35 : 1.85;
-        bar.fireCooldown = baseCd + Math.random() * 0.9;
-        bar.recoil = 1.0;
-        _vA.y += 1.1;
-        spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54);
-      }
+      if (bar.alive) stepSingleBarbette(b, bar, dt);
     }
   }
 
@@ -143,6 +158,8 @@ export function createBossSystem({
     b.shutterL.position.x = lerp(b.shutterL.position.x, -3.4, 1 - Math.exp(-4 * dt));
     b.shutterR.position.x = lerp(b.shutterR.position.x, 3.4, 1 - Math.exp(-4 * dt));
     b.coreSphere.rotation.y += 2.2 * dt;
+    if (b.coreHitFlash > 0) b.coreHitFlash = Math.max(0, b.coreHitFlash - dt);
+    b.coreSphere.scale.setScalar(b.coreHitFlash > 0 ? 1 + (b.coreHitFlash / 0.09) * 0.22 : 1);
     b.coreFireTimer -= dt;
     if (b.coreFireTimer > 0) return;
     b.coreFireTimer = b.isAerial ? 1.2 : 1.55;
@@ -290,11 +307,15 @@ export function createBossSystem({
     for (let i = 0; i < b.shieldGens.length; i++) {
       const g = b.shieldGens[i];
       if (!g.alive) continue;
+      if (g.hitFlash > 0) g.hitFlash = Math.max(0, g.hitFlash - dt);
+      const flashMul = g.hitFlash > 0 ? 1 + (g.hitFlash / 0.09) * 0.22 : 1;
       g.rotor.rotation.y += 2.6 * dt;
       g.rotor.rotation.x += 1.4 * dt;
       if (b.isAerial) {
-        g.dome.scale.setScalar(1.0 + 0.14 * Math.sin(state.phaseTimer * 7.5 + i * 1.4));
-        g.rotor.scale.setScalar(0.95 + 0.1 * Math.cos(state.phaseTimer * 9.0 + i));
+        g.dome.scale.setScalar((1.0 + 0.14 * Math.sin(state.phaseTimer * 7.5 + i * 1.4)) * flashMul);
+        g.rotor.scale.setScalar((0.95 + 0.1 * Math.cos(state.phaseTimer * 9.0 + i)) * flashMul);
+      } else {
+        g.rotor.scale.setScalar(flashMul);
       }
     }
   }

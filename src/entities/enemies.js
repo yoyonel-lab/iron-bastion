@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 export { createWaspMesh, createPiranhaMesh, createCaymanMesh } from './amazonEnemies.js';
 
@@ -14,10 +15,10 @@ function getEnemyAssets(textures) {
       metalness: 0.65,
     }),
     xfoilEnergyMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.45, 2.3, 3.0),
+      color: hdrColor(FACTION_ENERGY.xfoilEnergy),
       side: THREE.DoubleSide,
     }),
-    xfoilEyeMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.8, 0.45, 2.2) }),
+    xfoilEyeMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.xfoilEye) }),
     xfoilCoreGeo: buildLoftedHull([
       { z: -2.2, hw: 0.04, topY: 0.04, chineY: 0.0, botY: -0.04 },
       { z: -0.8, hw: 0.42, topY: 0.32, chineY: 0.02, botY: -0.26 },
@@ -29,13 +30,17 @@ function getEnemyAssets(textures) {
     xfoilSegGeos: [0, 1, 2].map((s) => new THREE.PlaneGeometry(0.62, 0.42 - s * 0.08)),
 
     frigateCrimsonMat: new THREE.MeshStandardMaterial({
-      color: 0x9b2434,
+      color: SURFACE_HEX.frigateCrimson,
       map: textures.armorMap,
       roughness: 0.42,
       metalness: 0.45,
     }),
-    frigateDarkMat: new THREE.MeshStandardMaterial({ color: 0x262c38, roughness: 0.38, metalness: 0.7 }),
-    frigateThrusterMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2.2, 3.2) }),
+    frigateDarkMat: new THREE.MeshStandardMaterial({
+      color: SURFACE_HEX.frigateDark,
+      roughness: 0.38,
+      metalness: 0.7,
+    }),
+    frigateThrusterMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.xfoilEnergy) }),
     frigateHullGeo: buildLoftedHull([
       { z: -4.8, hw: 1.6, topY: 0.35, chineY: 0.0, botY: -0.35, deckFrac: 0.58 },
       { z: -2.2, hw: 4.4, topY: 0.92, chineY: 0.05, botY: -0.78, deckFrac: 0.62 },
@@ -59,19 +64,19 @@ function getEnemyAssets(textures) {
     frigateNozzleGeo: new THREE.CircleGeometry(0.35, 12),
 
     skimmerMat: new THREE.MeshStandardMaterial({
-      color: 0x354354,
+      color: SURFACE_HEX.skimmerSlate,
       map: textures.venomMap,
       roughness: 0.35,
       metalness: 0.65,
     }),
     skimmerWakeMat: new THREE.MeshBasicMaterial({
-      color: 0xdff5ff,
+      color: SURFACE_HEX.skimmerWake,
       transparent: true,
       opacity: 0.65,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
-    skimmerCanopyMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.5, 0.7, 0.3) }),
+    skimmerCanopyMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.skimmerCanopy) }),
     skimmerPontGeo: buildLoftedHull([
       { z: -2.4, hw: 0.04, topY: 0.12, chineY: 0.0, botY: -0.15 },
       { z: -0.5, hw: 0.36, topY: 0.38, chineY: 0.06, botY: -0.18 },
@@ -82,13 +87,17 @@ function getEnemyAssets(textures) {
     skimmerCanopyGeo: new THREE.OctahedronGeometry(0.28, 0),
 
     crawlerSandMat: new THREE.MeshStandardMaterial({
-      color: 0xc28a4b,
+      color: SURFACE_HEX.crawlerSand,
       map: textures.armorMap,
       roughness: 0.56,
       metalness: 0.34,
     }),
-    crawlerDarkMat: new THREE.MeshStandardMaterial({ color: 0x2d2a2e, roughness: 0.44, metalness: 0.65 }),
-    crawlerVisorMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.1, 1.35, 0.25) }),
+    crawlerDarkMat: new THREE.MeshStandardMaterial({
+      color: SURFACE_HEX.crawlerDark,
+      roughness: 0.44,
+      metalness: 0.65,
+    }),
+    crawlerVisorMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.crawlerVisor) }),
     crawlerHullGeo: buildLoftedHull([
       { z: -2.3, hw: 0.9, topY: 0.45, chineY: 0.15, botY: -0.25, deckFrac: 0.72 },
       { z: -0.3, hw: 1.85, topY: 0.85, chineY: 0.3, botY: -0.35, deckFrac: 0.78 },
@@ -102,7 +111,7 @@ function getEnemyAssets(textures) {
     crawlerVisorGeo: new THREE.BoxGeometry(0.85, 0.2, 0.22),
 
     gunshipMat: new THREE.MeshStandardMaterial({
-      color: 0x8f402b,
+      color: SURFACE_HEX.gunshipHull,
       map: textures.armorMap,
       roughness: 0.45,
       metalness: 0.48,
@@ -117,9 +126,11 @@ function getEnemyAssets(textures) {
     gunshipWingLGeo: buildSweptAirfoil([-0.8, 0.25, -0.8], 1.8, 0.18, [-3.8, 0.45, -0.2], 1.1, 0.14),
     gunshipNacelleGeo: new THREE.CylinderGeometry(0.68, 0.72, 1.5, 10),
     gunshipRotorGeo: new THREE.RingGeometry(0.55, 1.25, 12),
+    gunshipBladeGeoA: new THREE.BoxGeometry(2.35, 0.16, 0.04),
+    gunshipBladeGeoB: new THREE.BoxGeometry(0.16, 2.35, 0.04),
 
     interceptorMat: new THREE.MeshStandardMaterial({
-      color: 0xd45b2c,
+      color: SURFACE_HEX.interceptorOrange,
       map: textures.venomMap,
       roughness: 0.32,
       metalness: 0.68,
@@ -186,10 +197,7 @@ function buildPreMergedEnemyGeos(a) {
     [a.gunshipNacelleGeo, [-3.8, 0.55, -0.2]],
     [a.gunshipNacelleGeo, [3.8, 0.55, -0.2]],
   ]);
-  a.gunshipMergedRotorGeo = mergeStaticGeometry([
-    [a.gunshipRotorGeo, [-3.8, 1.32, -0.2], [-Math.PI / 2, 0, 0]],
-    [a.gunshipRotorGeo, [3.8, 1.32, -0.2], [-Math.PI / 2, 0, 0]],
-  ]);
+  a.gunshipRotorSpinGeo = mergeStaticGeometry([[a.gunshipRotorGeo], [a.gunshipBladeGeoA], [a.gunshipBladeGeoB]]);
   a.interceptorMergedBodyGeo = mergeStaticGeometry([
     [a.interceptorCoreGeo],
     [a.interceptorWingLGeo],
@@ -256,12 +264,20 @@ export function createGunshipMesh(textures) {
   const g = new THREE.Group();
   g.add(new THREE.Mesh(a.gunshipMergedBodyGeo, a.gunshipMat));
   g.add(new THREE.Mesh(a.gunshipMergedNacelleGeo, a.crawlerDarkMat));
-  g.add(new THREE.Mesh(a.gunshipMergedRotorGeo, a.xfoilEnergyMat));
+
+  const rotorL = new THREE.Mesh(a.gunshipRotorSpinGeo, a.xfoilEnergyMat);
+  rotorL.position.set(-3.8, 1.32, -0.2);
+  rotorL.rotation.x = -Math.PI / 2;
+  const rotorR = new THREE.Mesh(a.gunshipRotorSpinGeo, a.xfoilEnergyMat);
+  rotorR.position.set(3.8, 1.32, -0.2);
+  rotorR.rotation.x = -Math.PI / 2;
+  g.add(rotorL, rotorR);
 
   const visor = new THREE.Mesh(a.crawlerVisorGeo, a.crawlerVisorMat);
   visor.position.set(0, 0.52, -2.55);
   g.add(visor);
-  return freezeStaticMatrices(g);
+  g.userData.anim = { type: 'gunship', rotorL, rotorR };
+  return freezeStaticMatrices(g, [rotorL, rotorR]);
 }
 
 export function createInterceptorMesh(textures) {

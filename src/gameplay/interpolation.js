@@ -126,6 +126,9 @@ function animateAmazonEnemy(e, liveTime) {
     const lift = e.spiderLift || 0;
     anim.legsPivot.position.y = lift * -0.26;
     anim.legsPivot.rotation.x = lift * 0.24;
+  } else if (anim.type === 'gunship') {
+    anim.rotorL.rotation.z = liveTime * 18.0;
+    anim.rotorR.rotation.z = -liveTime * 18.0;
   }
 }
 
@@ -137,6 +140,7 @@ function interpolateArenas(arenas, alpha, liveTime) {
       const e = pool.slots[pool.activeIndices[i]];
       e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
       e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
+      e.mesh.scale.setScalar(e.hitFlash > 0 ? 1 + (e.hitFlash / 0.09) * 0.14 : 1);
       animateAmazonEnemy(e, liveTime);
     }
   }

@@ -128,6 +128,7 @@ export function createCombatSystem({
     e.patternOffset = patternOffset;
     e.pattern = pattern;
     e.fleeing = false;
+    e.hitFlash = 0;
     e.fireTimer = 0.85 + Math.random() * 0.9;
     e.inScreen = startZ >= -155 && startZ <= -2;
     e.lifeState = e.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
@@ -366,6 +367,7 @@ export function createCombatSystem({
 
   function stepSingleEnemy(pool, e, dt) {
     e.age += dt;
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
     if (e.fleeing) {
       stepFleeingEnemy(pool, e, dt);
       return;
