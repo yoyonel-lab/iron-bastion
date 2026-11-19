@@ -62,13 +62,23 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   sfx.silenceEngine();
   sfx.resetBgm();
 
+  assert.equal(sfx.ctx.options.latencyHint, 'interactive');
+  assert.ok(sfx.sharedVibLfo !== null);
   const mobSfx = new SoundEngine({ ...defaultSettings, preset: 'MOBILE' });
   assert.equal(mobSfx.getStats().state, 'uninit');
   mobSfx.init();
-  assert.equal(mobSfx.ctx.options.latencyHint, 'interactive');
+  assert.equal(mobSfx.ctx.options.latencyHint, 'playback');
   mobSfx.setThrust(0.5, false);
   mobSfx.updateBGM(true, false);
   mobSfx.updateBGM(true, true);
+
+  createDomMock({ coarse: true });
+  globalThis.window.AudioContext = createAudioContextMock();
+  const coarseHigh = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
+  coarseHigh.init();
+  assert.equal(coarseHigh.ctx.options.latencyHint, 'playback');
+  createDomMock({ coarse: false });
+  globalThis.window.AudioContext = createAudioContextMock();
 
   // Verify L3/B3 shaker uses noiseBuffer (not undefined noiseBuf) and full durSec polyphony tracking
   let shakerStarted = false;

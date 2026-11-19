@@ -1,4 +1,5 @@
 import { clamp } from '../core/math.js';
+import { isCoarsePointer } from '../core/device.js';
 import { BOSS_BGM_BPM, BOSS_BGM_PPQ, BOSS_BGM_TOTAL_TICKS, BOSS_BGM_TRACKS } from './bossBgmData.js';
 import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
 import { LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE } from './level2BgmData.js';
@@ -26,9 +27,17 @@ function disconnectSafe(nodeA, nodeB = null, nodeC = null) {
   } catch (_) {}
 }
 
-function bindEndedDisconnect(src, outNode, extraNode = null, extraNode2 = null) {
+function bindEndedDisconnect(src, outNode, extraNode = null, extraNode2 = null, sharedLfo = null, vibGain = null) {
   if (!src || !outNode) return;
-  src.onended = () => disconnectSafe(outNode, extraNode, extraNode2);
+  src.onended = () => {
+    disconnectSafe(outNode, extraNode, extraNode2);
+    if (vibGain) {
+      disconnectSafe(vibGain);
+      try {
+        sharedLfo?.disconnect?.(vibGain);
+      } catch (_) {}
+    }
+  };
 }
 
 function setParamTargetSafe(param, val, t, timeConstant) {
@@ -63,6 +72,7 @@ export class SoundEngine {
     this.bgmXfadeGain = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
+    this._connectedScoreState = null;
     this._graphPreset = null;
     this._voiceMeta = [];
     this._currentVoiceBus = null;
@@ -315,29 +325,45 @@ export class SoundEngine {
       gainNode.gain.value = tr.mute ? 0 : tr.gain;
       panNode.pan.value = clamp(tr.pan, -0.95, 0.95);
       this._connectTrackFormant(tr, gainNode, panNode);
-      panNode.connect(this.bgmDuckGain);
-      if (
-        this.delaySend &&
-        (tr.kind === 'trumpet' || tr.kind === 'lead_strings' || tr.kind === 'pan_flute' || tr.kind === 'dkc_pad')
-      ) {
-        panNode.connect(this.delaySend);
-      }
       tr.gainNode = gainNode;
       tr.panNode = panNode;
     }
   }
 
+  _setScoreBusConnected(st, connected) {
+    if (!st || !this.bgmDuckGain) return;
+    for (let i = 0; i < st.trackMix.length; i++) {
+      const tr = st.trackMix[i];
+      const pan = tr.panNode;
+      if (!pan) continue;
+      if (connected) {
+        pan.connect(this.bgmDuckGain);
+        if (
+          this.delaySend &&
+          (tr.kind === 'trumpet' || tr.kind === 'lead_strings' || tr.kind === 'pan_flute' || tr.kind === 'dkc_pad')
+        ) {
+          pan.connect(this.delaySend);
+        }
+      } else {
+        disconnectSafe(pan);
+      }
+    }
+  }
+
   _initAllTrackBuses() {
-    for (const st of [
-      this.phase1State,
-      this.bossState,
-      this.level2State,
-      this.boss2State,
-      this.level3State,
-      this.boss3State,
-    ]) {
+    for (const st of this._getScoreStates()) {
       this._initTrackBusesForState(st);
     }
+    this._connectedScoreState = null;
+  }
+
+  _initSharedVibratoLfo() {
+    if (!this.ctx || this.sharedVibLfo) return;
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 5.65;
+    lfo.start();
+    this.sharedVibLfo = lfo;
   }
 
   _initMobileGraph() {
@@ -391,7 +417,9 @@ export class SoundEngine {
 
   _initDesktopReverbAndDelay() {
     const sr = this.ctx.sampleRate || 48000;
-    const irLen = Math.floor(sr * 1.25);
+    const isCoarse = isCoarsePointer(globalThis.window);
+    const irSec = isCoarse ? (this.settings.preset === 'PERFORMANCE' ? 0.42 : 0.65) : 1.25;
+    const irLen = Math.floor(sr * irSec);
     const irBuf = this.ctx.createBuffer(2, irLen, sr);
     // Early reflections taps (simulating cockpit / canyon / hull reflections) + diffuse exponential tail
     const erTaps = [
@@ -557,8 +585,13 @@ export class SoundEngine {
       st.cursors.fill(0);
     }
     this.activeScoreState = null;
+    this._connectedScoreState = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
+    try {
+      this.sharedVibLfo?.stop?.();
+    } catch (_) {}
+    this.sharedVibLfo = null;
     try {
       this.ctx?.close?.();
     } catch (_) {}
@@ -596,7 +629,8 @@ export class SoundEngine {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
-      this.ctx = new AC({ latencyHint: 'interactive' });
+      const lowLatencyDesktop = this.settings.preset !== 'MOBILE' && !isCoarsePointer(globalThis.window);
+      this.ctx = new AC({ latencyHint: lowLatencyDesktop ? 'interactive' : 'playback' });
       this._graphPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
       this._bindVisibilityLifecycle();
       this._bindDeviceChange();
@@ -606,6 +640,7 @@ export class SoundEngine {
       }
       this._buildCoreBuses(3.4, 0.004, 0.16);
       this._buildPeriodicWaves();
+      this._initSharedVibratoLfo();
       this._initDesktopSubAndShaper();
       this._buildNoiseAndPercussionBuffers(2.0);
       this._initDesktopReverbAndDelay();
@@ -654,6 +689,10 @@ export class SoundEngine {
   }
 
   resetBgm() {
+    if (this._connectedScoreState) {
+      this._setScoreBusConnected(this._connectedScoreState, false);
+      this._connectedScoreState = null;
+    }
     this.activeBgmBoss = null;
     this.activeScoreState = null;
     this._bgmSwitchAt = 0;
@@ -749,8 +788,17 @@ export class SoundEngine {
       this.voiceEndTimes.splice(evictIdx, 1);
     }
     if (stolen?.gainNode) {
-      stolen.gainNode.gain?.setValueAtTime?.(0, now);
-      disconnectSafe(stolen.gainNode);
+      const g = stolen.gainNode.gain;
+      if (g?.linearRampToValueAtTime) {
+        g.cancelScheduledValues?.(now);
+        g.setValueAtTime?.(g.value, now);
+        g.linearRampToValueAtTime(0, now + 0.012);
+        const timer = setTimeout(() => disconnectSafe(stolen.gainNode), 25);
+        timer?.unref?.();
+      } else {
+        g?.setValueAtTime?.(0, now);
+        disconnectSafe(stolen.gainNode);
+      }
     }
     this.stolenVoices++;
     this.droppedVoices++;
@@ -835,8 +883,12 @@ export class SoundEngine {
     const endAt = t + holdSec + relSec;
     this.duckUntil = Math.max(this.duckUntil, endAt);
     const g = this.bgmDuckGain.gain;
-    g.cancelScheduledValues?.(t);
-    g.setValueAtTime(clamp(g.value, 0.12, 1.0), t);
+    if (g.cancelAndHoldAtTime) {
+      g.cancelAndHoldAtTime(t);
+    } else {
+      g.cancelScheduledValues?.(t);
+      g.setValueAtTime(clamp(g.value, 0.12, 1.0), t);
+    }
     g.linearRampToValueAtTime(clamp(factor, 0.15, 1.0), t + 0.015);
     g.exponentialRampToValueAtTime(1.0, endAt);
     if (this.engineGain) {
@@ -1767,18 +1819,12 @@ export class SoundEngine {
     src.stop(t + dur + 0.01);
   }
 
-  _createSustainedVibrato(t, durSec, totalDur, hz, depthRatio) {
-    if (this.settings.preset === 'MOBILE' || durSec <= 0.28) return null;
-    const vib = this.ctx.createOscillator();
+  _createSustainedVibrato(t, durSec, hz, depthRatio) {
+    if (this.settings.preset === 'MOBILE' || durSec <= 0.28 || !this.sharedVibLfo) return null;
     const vibG = this.ctx.createGain();
-    vib.type = 'sine';
-    vib.frequency.setValueAtTime(5.65, t);
     vibG.gain.setValueAtTime(0, t);
     vibG.gain.linearRampToValueAtTime(hz * depthRatio, t + 0.14);
-    vib.connect(vibG);
-    bindEndedDisconnect(vib, vibG);
-    vib.start(t);
-    vib.stop(t + totalDur + 0.015);
+    this.sharedVibLfo.connect(vibG);
     return vibG;
   }
 
@@ -1813,7 +1859,7 @@ export class SoundEngine {
     lp.connect(g);
     g.connect(dest);
 
-    const vibG = this._createSustainedVibrato(t, durSec, totalDur, hz, 0.0055);
+    const vibG = this._createSustainedVibrato(t, durSec, hz, 0.0055);
     const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0019, 0.0019];
     detunes.forEach((det, idx) => {
       const osc = this.ctx.createOscillator();
@@ -1821,7 +1867,7 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(hz * (1 + det), t);
       if (vibG) vibG.connect(osc.frequency);
       osc.connect(lp);
-      if (idx === detunes.length - 1) bindEndedDisconnect(osc, g);
+      if (idx === detunes.length - 1) bindEndedDisconnect(osc, g, null, null, this.sharedVibLfo, vibG);
       osc.start(t);
       osc.stop(t + totalDur + 0.015);
     });
@@ -1858,7 +1904,7 @@ export class SoundEngine {
     lp.connect(g);
     g.connect(dest);
 
-    const vibG = this._createSustainedVibrato(t, durSec, totalDur, hz, 0.0065);
+    const vibG = this._createSustainedVibrato(t, durSec, hz, 0.0065);
     const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0022, 0.0022];
     detunes.forEach((det, idx) => {
       const osc = this.ctx.createOscillator();
@@ -1867,7 +1913,7 @@ export class SoundEngine {
       osc.frequency.exponentialRampToValueAtTime(hz * (1 + det), t + 0.016);
       if (vibG) vibG.connect(osc.frequency);
       osc.connect(lp);
-      if (idx === detunes.length - 1) bindEndedDisconnect(osc, g);
+      if (idx === detunes.length - 1) bindEndedDisconnect(osc, g, null, null, this.sharedVibLfo, vibG);
       osc.start(t);
       osc.stop(t + totalDur + 0.015);
     });
@@ -1886,10 +1932,7 @@ export class SoundEngine {
     // Bessel membrane modes: [ratio, relativeGain, decayRatio]
     const modes =
       this.settings.preset === 'MOBILE'
-        ? [
-            [1.0, 0.32, 1.0],
-            [1.504, 0.14, 0.55],
-          ]
+        ? [[1.0, 0.34, 1.0]]
         : [
             [1.0, 0.32, 1.0],
             [1.504, 0.15, 0.58],
@@ -2052,14 +2095,14 @@ export class SoundEngine {
     lp.connect(g);
     g.connect(dest);
 
-    const vibG = this._createSustainedVibrato(t, durSec, totalDur, hz, 0.007);
+    const vibG = this._createSustainedVibrato(t, durSec, hz, 0.007);
     const osc = this.ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(hz * 0.962, t);
     osc.frequency.exponentialRampToValueAtTime(hz, t + 0.028);
     if (vibG) vibG.connect(osc.frequency);
     osc.connect(lp);
-    bindEndedDisconnect(osc, g);
+    bindEndedDisconnect(osc, g, null, null, this.sharedVibLfo, vibG);
     osc.start(t);
     osc.stop(t + totalDur + 0.015);
   }
@@ -2240,7 +2283,10 @@ export class SoundEngine {
       }
     }
     if (this.activeScoreState !== nextSt) {
+      if (this._connectedScoreState) this._setScoreBusConnected(this._connectedScoreState, false);
       this.activeScoreState = nextSt;
+      this._setScoreBusConnected(nextSt, true);
+      this._connectedScoreState = nextSt;
       this.activeBgmBoss = Boolean(isBoss);
       nextSt.loopStart = 0;
       nextSt.lastTickTime = 0;
