@@ -109,6 +109,8 @@ export function createOutboxConsumer({
     [SIM_EVENT.SECTOR_BANNER]: (e) => {
       if (doc) updateSectorBannerDom(doc, e);
     },
+    [SIM_EVENT.AUDIO_ROLL]: () => sound?.playBarrelRoll?.(),
+    [SIM_EVENT.HAPTIC_ROLL]: () => haptics?.roll?.(),
   };
 
   function handle(slot) {

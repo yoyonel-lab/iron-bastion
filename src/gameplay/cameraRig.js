@@ -60,8 +60,11 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
   }
 
   function stepThrustAndSpeed(dt) {
-    const boosting = keys.has('Space') && state.boost > 2;
-    const braking = !boosting && keys.has('KeyC');
+    const rawBoost = keys.has('Space') ? 1 : state.padBoost || 0;
+    const boostAmt = state.boost > 2 ? clamp(rawBoost, 0, 1) : 0;
+    const boosting = boostAmt > 0.05;
+    const brakeAmt = boosting ? 0 : clamp(keys.has('KeyC') ? 1 : state.padBrake || 0, 0, 1);
+    const braking = brakeAmt > 0.05;
     if (boosting && !state.wasBoosting) outbox.emit(SIM_EVENT.AUDIO_BOOST);
     if (braking && !state.wasBraking) outbox.emit(SIM_EVENT.AUDIO_BRAKE);
     state.wasBoosting = boosting;
@@ -72,17 +75,17 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     let targetFocal = 20;
 
     if (boosting) {
-      targetSpeed = 126;
-      boostOffsetZ = 2.0;
-      targetFocal = 16;
-      state.boost = Math.max(0, state.boost - 26 * dt);
-      outbox.emit(SIM_EVENT.AUDIO_THRUST, 1.0, 0);
+      targetSpeed = lerp(72, 126, boostAmt);
+      boostOffsetZ = 2.0 * boostAmt;
+      targetFocal = lerp(20, 16, boostAmt);
+      state.boost = Math.max(0, state.boost - 26 * boostAmt * dt);
+      outbox.emit(SIM_EVENT.AUDIO_THRUST, boostAmt, 0);
     } else if (braking) {
-      targetSpeed = 34;
-      boostOffsetZ = -1.2;
-      targetFocal = 25;
+      targetSpeed = lerp(72, 34, brakeAmt);
+      boostOffsetZ = -1.2 * brakeAmt;
+      targetFocal = lerp(20, 25, brakeAmt);
       state.boost = Math.min(100, state.boost + 16 * dt);
-      outbox.emit(SIM_EVENT.AUDIO_THRUST, -0.4, 0);
+      outbox.emit(SIM_EVENT.AUDIO_THRUST, -0.4 * brakeAmt, 0);
     } else {
       state.boost = Math.min(100, state.boost + 18 * dt);
       outbox.emit(SIM_EVENT.AUDIO_THRUST, 0.0, 0);
@@ -128,6 +131,18 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
       kin.rollAngle = 0;
       arwing.hexMat.opacity = 0;
       if (arwing.rollRibbon) arwing.rollRibbon.visible = false;
+    }
+    if (state.rollBufferTimer > 0) {
+      state.rollBufferTimer = Math.max(0, state.rollBufferTimer - dt);
+      if (state.rollTimer <= 0 && state.rollCooldown <= 0) {
+        state.rollBufferTimer = 0;
+        state.rollDir = state.rollBufferDir || 1;
+        state.rollTimer = 0.42;
+        state.rollCooldown = 0.14;
+        kin.shipVel.x += -state.rollDir * 14.5;
+        outbox.emit(SIM_EVENT.AUDIO_ROLL);
+        outbox.emit(SIM_EVENT.HAPTIC_ROLL);
+      }
     }
     kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
   }

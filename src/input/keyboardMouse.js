@@ -212,6 +212,27 @@ function bindButtonControls(state, sound, sim) {
   });
 }
 
+function applyKeyboardLabels(doc, isAzerty) {
+  const steerEl = doc.getElementById('ctrl-steer-kbd');
+  const rollEl = doc.getElementById('ctrl-roll-kbd');
+  if (steerEl) steerEl.textContent = isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS';
+  if (rollEl) rollEl.textContent = isAzerty ? 'A / E (AZERTY)' : 'Q / E (QWERTY) \u00b7 A / E (AZERTY)';
+}
+
+/** Detects AZERTY layout via Keyboard API or French locale fallback and updates start-screen labels. */
+export function syncKeyboardLayoutLabels(doc = globalThis.document, nav = globalThis.navigator) {
+  if (!doc?.getElementById) return;
+  const kbd = nav?.keyboard;
+  if (typeof kbd?.getLayoutMap === 'function') {
+    kbd
+      .getLayoutMap()
+      .then((map) => applyKeyboardLabels(doc, map?.get?.('KeyW') === 'z' || map?.get?.('KeyQ') === 'a'))
+      .catch(() => {});
+    return;
+  }
+  if (nav?.language?.toLowerCase().startsWith('fr')) applyKeyboardLabels(doc, true);
+}
+
 /** Clears held keyboard and mouse combat inputs on focus/visibility loss. */
 export function clearTransientInputs(keys, state) {
   keys.clear();
@@ -219,6 +240,7 @@ export function clearTransientInputs(keys, state) {
   state.fireHoldTime = 0;
   state.rmbHeld = false;
   state.rmbHoldTime = 0;
+  state.rollBufferTimer = 0;
   state.lockedTarget = null;
   state.lockedTargetGen = 0;
   state.mouseX = 0;
@@ -228,6 +250,7 @@ export function clearTransientInputs(keys, state) {
 /** Binds keyboard, pointer, Photo Mode, Profiler (F2), Settings (F3), and HUD pill controls. */
 export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, photo, ui, haptics = NOOP_HAPTICS }) {
   const ctx = { state, kin, sound, sim, haptics };
+  syncKeyboardLayoutLabels();
 
   window.addEventListener('keydown', (e) => {
     keys.add(e.code);

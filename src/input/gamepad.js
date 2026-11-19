@@ -30,6 +30,16 @@ const BUTTON_COUNT = 17;
 const STICK_DEADZONE = 0.18;
 const _stick = { knobX: 0, knobY: 0, x: 0, y: 0 };
 
+const TRIGGER_DEADZONE = 0.08;
+
+function readTriggerValue(btn) {
+  if (!btn) return 0;
+  const raw = typeof btn.value === 'number' ? btn.value : btn.pressed ? 1 : 0;
+  if (raw <= TRIGGER_DEADZONE) return 0;
+  const scaled = (raw - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE);
+  return scaled >= 1 ? 1 : scaled;
+}
+
 function firstConnectedPad(pads) {
   if (!pads) return null;
   for (let i = 0; i < pads.length; i++) {
@@ -86,7 +96,9 @@ export function createGamepadController({
     if (rising(PAD.B)) sim.triggerNovaBomb();
   }
 
-  function handleFlight() {
+  function handleFlight(pad) {
+    state.padBoost = readTriggerValue(pad.buttons[PAD.RT]);
+    state.padBrake = readTriggerValue(pad.buttons[PAD.LT]);
     if (cur[PAD.RT] !== prev[PAD.RT]) setVirtualKey(keys, 'Space', cur[PAD.RT] === 1);
     if (cur[PAD.LT] !== prev[PAD.LT]) setVirtualKey(keys, 'KeyC', cur[PAD.LT] === 1);
     if (rising(PAD.LB)) triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
@@ -104,6 +116,8 @@ export function createGamepadController({
   function release() {
     state.padX = 0;
     state.padY = 0;
+    state.padBoost = 0;
+    state.padBrake = 0;
     setVirtualKey(keys, 'Space', false);
     setVirtualKey(keys, 'KeyC', false);
     prev.fill(0);
@@ -120,7 +134,7 @@ export function createGamepadController({
     sampleButtons(pad);
     readSteer(pad);
     handleWeapons();
-    handleFlight();
+    handleFlight(pad);
     handleSystem();
     prev.set(cur);
     return true;

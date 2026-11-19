@@ -9,17 +9,46 @@ export const NOOP_HAPTICS = Object.freeze({
   lock() {},
 });
 
+const HAPTIC_EFFECTS = {
+  damage: { vibe: [45, 30, 70], duration: 150, weakMagnitude: 0.45, strongMagnitude: 0.85 },
+  explosion: { vibe: 35, duration: 90, weakMagnitude: 0.35, strongMagnitude: 0.65 },
+  bomb: { vibe: [30, 40, 110], duration: 220, weakMagnitude: 0.65, strongMagnitude: 1.0 },
+  roll: { vibe: 18, duration: 55, weakMagnitude: 0.4, strongMagnitude: 0.2 },
+  lock: { vibe: 12, duration: 40, weakMagnitude: 0.28, strongMagnitude: 0.08 },
+};
+
+function rumblePads(nav, fx) {
+  const pads = nav?.getGamepads?.();
+  if (!pads) return;
+  for (let i = 0; i < pads.length; i++) {
+    const act = pads[i]?.connected !== false ? pads[i]?.vibrationActuator : null;
+    if (typeof act?.playEffect !== 'function') continue;
+    try {
+      const p = act.playEffect('dual-rumble', {
+        startDelay: 0,
+        duration: fx.duration,
+        weakMagnitude: fx.weakMagnitude,
+        strongMagnitude: fx.strongMagnitude,
+      });
+      p?.catch?.(() => {});
+    } catch (_) {}
+  }
+}
+
 export function createHaptics(settings, nav = globalThis.navigator) {
   const supported = typeof nav?.vibrate === 'function';
-  const buzz = (pattern) => {
-    if (supported && settings.haptics) nav.vibrate(pattern);
+  const pulse = (key) => {
+    if (!settings.haptics) return;
+    const fx = HAPTIC_EFFECTS[key];
+    if (supported) nav.vibrate(fx.vibe);
+    rumblePads(nav, fx);
   };
   return {
     supported,
-    damage: () => buzz([45, 30, 70]),
-    explosion: () => buzz(35),
-    bomb: () => buzz([30, 40, 110]),
-    roll: () => buzz(18),
-    lock: () => buzz(12),
+    damage: () => pulse('damage'),
+    explosion: () => pulse('explosion'),
+    bomb: () => pulse('bomb'),
+    roll: () => pulse('roll'),
+    lock: () => pulse('lock'),
   };
 }

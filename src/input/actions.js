@@ -5,10 +5,18 @@ import { NOOP_HAPTICS } from './haptics.js';
  * Each helper only mutates the shared game state or delegates to simulation / photo controllers.
  */
 
+export const ROLL_BUFFER_SEC = 0.12;
+
 export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTICS) {
   if (state.simPaused || !state.started || state.ended) return;
-  if (state.rollTimer > 0 || state.rollCooldown > 0) return;
-  state.rollDir = code === 'KeyQ' ? 1 : -1;
+  const dir = code === 'KeyQ' ? 1 : -1;
+  if (state.rollTimer > 0 || state.rollCooldown > 0) {
+    state.rollBufferTimer = ROLL_BUFFER_SEC;
+    state.rollBufferDir = dir;
+    return;
+  }
+  state.rollBufferTimer = 0;
+  state.rollDir = dir;
   state.rollTimer = 0.42;
   state.rollCooldown = 0.14;
   kin.shipVel.x += -state.rollDir * 14.5;
