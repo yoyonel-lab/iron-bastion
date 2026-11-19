@@ -302,3 +302,36 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   }
   assert.ok(state.shield < 100 || state.ended);
 });
+
+test('C4: hit-flash pulse and barbette muzzle-ramp telegraph activate cleanly', () => {
+  const { sim, arenas, boss, canyonBoss } = makeDeps();
+  sim.startMission(false);
+
+  const f = arenas.acquireEnemy('frigate');
+  f.currPos.set(0, 6.5, -25);
+  f.baseX = 0;
+  f.baseY = 6.5;
+  f.hp = 80;
+  const p = arenas.projectilePool.acquire();
+  p.fromPlayer = true;
+  p.damage = 12;
+  p.life = 1;
+  p.currPos.copy(f.currPos);
+  p.vel.set(0, 0, 0);
+  sim.stepPhysics(FIXED_DT);
+  assert.ok(f.hitFlash > 0);
+  sim.stepPhysics(0.1);
+  assert.equal(f.hitFlash, 0);
+
+  // Barbette muzzle telegraph ramps visible before fireCooldown hits 0
+  sim.enterPhase2Boss(1);
+  boss.barbettes[0].fireCooldown = 0.3;
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(boss.barbettes[0].muzzle.visible, true);
+  assert.ok(boss.barbettes[0].muzzle.scale.x > 0.35);
+
+  sim.enterPhase2Boss(2);
+  canyonBoss.barbettes[0].fireCooldown = 0.25;
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(canyonBoss.barbettes[0].muzzle.visible, true);
+});

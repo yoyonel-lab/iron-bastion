@@ -27,6 +27,7 @@ import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createSimulation } from '../src/gameplay/physics.js';
+import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
 
 function makeMaterials() {
   createDomMock();
@@ -184,6 +185,26 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
   // Ramping biomeMix during Level 2
   sim.stepPhysics(0.5);
   assert.ok(state.biomeMix > 0);
+
+  // Verify gunship rotor animation & hitFlash scaling in interpolation
+  const gun = arenas.acquireEnemy('gunship');
+  gun.hitFlash = 0.09;
+  applyInterpolatedTransforms({
+    alpha: 1,
+    liveTime: 1.5,
+    state,
+    kin,
+    arwing,
+    camera,
+    orbitControls,
+    sceneryList,
+    canyonSceneryList,
+    speedLines: null,
+    arenas,
+  });
+  assert.equal(gun.mesh.userData.anim.type, 'gunship');
+  assert.notEqual(gun.mesh.userData.anim.rotorL.rotation.z, 0);
+  assert.ok(gun.mesh.scale.x > 1.0);
 
   // Level 2 Boss (Canyon Goliath) activates and ends mission on defeat
   sim.enterPhase2Boss();
