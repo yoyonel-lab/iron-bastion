@@ -3,6 +3,42 @@ import { ST4D_VIEW, projectPoint } from './st4dModel.js';
 
 const { timeUnitsPerSecond: TS, hw: HW, hh: HH, colors: COL } = ST4D_VIEW;
 
+function applyAbDimming(mat, abUniforms) {
+  if (!abUniforms) return mat;
+  mat.transparent = true;
+  mat.customProgramCacheKey = () => 'st4d-ab-dim-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRangeMinZ = abUniforms.uRangeMinZ;
+    shader.uniforms.uRangeMaxZ = abUniforms.uRangeMaxZ;
+    shader.uniforms.uOutFactor = abUniforms.uOutFactor;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vSt4dWorldZ;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 _st4dPos = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          _st4dPos = instanceMatrix * _st4dPos;
+        #endif
+        vSt4dWorldZ = (modelMatrix * _st4dPos).z;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vSt4dWorldZ;\nuniform float uRangeMinZ;\nuniform float uRangeMaxZ;\nuniform float uOutFactor;'
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>
+        if (vSt4dWorldZ < uRangeMinZ || vSt4dWorldZ > uRangeMaxZ) {
+          gl_FragColor.a *= uOutFactor;
+          gl_FragColor.rgb *= mix(0.28, 1.0, uOutFactor);
+        }`
+      );
+  };
+  return mat;
+}
+
 function makeLabelSprite(text, colorHex) {
   const c = document.createElement('canvas');
   c.width = 256;
@@ -18,7 +54,7 @@ function makeLabelSprite(text, colorHex) {
   return spr;
 }
 
-export function buildEnvelopeGroup(runT, bindings, clipPlanes, p2StartT = null) {
+export function buildEnvelopeGroup(runT, bindings, clipPlanes, p2StartT = null, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'envelope';
   const L = runT * TS;
@@ -63,26 +99,17 @@ export function buildEnvelopeGroup(runT, bindings, clipPlanes, p2StartT = null) 
   }
   if (p2StartT !== null) {
     const pz = p2StartT * TS;
-    const sepPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(HW * 2, HH * 2),
-      new THREE.MeshBasicMaterial({
-        color: 0xfbbf24,
-        transparent: true,
-        opacity: 0.08,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        clippingPlanes: clipPlanes,
-      })
+    const sepGeo = new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([-HW, -HH, pz, HW, -HH, pz], 3)
     );
-    sepPlane.position.z = pz;
-    const sepEdge = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.PlaneGeometry(HW * 2, HH * 2)),
-      new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.6, clippingPlanes: clipPlanes })
+    const sepTick = new THREE.LineSegments(
+      sepGeo,
+      applyAbDimming(new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.75, clippingPlanes: clipPlanes }), abUniforms)
     );
-    sepEdge.position.z = pz;
     const sepLbl = makeLabelSprite(`P1 | P2 (t=${p2StartT.toFixed(1)}s)`, 0xfbbf24);
     sepLbl.position.set(0, HH + 3.5, pz);
-    g.add(sepPlane, sepEdge, sepLbl);
+    g.add(sepTick, sepLbl);
   }
   const lblX = makeLabelSprite(`x ∈ [${bindings.bx.min}, ${bindings.bx.max}] u`, 0x9fc4ff);
   lblX.position.set(0, HH + 3, 0);
@@ -107,14 +134,17 @@ function splitTubeSegments(pts) {
   return segs;
 }
 
-function addStartEndMarkers(group, startTips, endTips, clipPlanes) {
+function addStartEndMarkers(group, startTips, endTips, clipPlanes, abUniforms) {
   if (!startTips.length) return;
   const sGeo = new THREE.SphereGeometry(0.95, 10, 10);
-  const sMat = new THREE.MeshBasicMaterial({ clippingPlanes: clipPlanes });
+  const sMat = applyAbDimming(new THREE.MeshBasicMaterial({ clippingPlanes: clipPlanes }), abUniforms);
   const sInst = new THREE.InstancedMesh(sGeo, sMat, startTips.length);
   const eGeo = new THREE.ConeGeometry(0.85, 2.0, 8);
   eGeo.rotateX(Math.PI / 2);
-  const eMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, clippingPlanes: clipPlanes });
+  const eMat = applyAbDimming(
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, clippingPlanes: clipPlanes }),
+    abUniforms
+  );
   const eInst = new THREE.InstancedMesh(eGeo, eMat, endTips.length);
 
   const m4 = new THREE.Matrix4();
@@ -161,7 +191,7 @@ function applyTubeTemporalGradient(geo, baseHex, tubularSegs, radialSegs, endDar
   return geo;
 }
 
-function buildEnemyTubesLayer(frames, coord, clipPlanes, hiddenKinds = new Set()) {
+function buildEnemyTubesLayer(frames, coord, clipPlanes, hiddenKinds = new Set(), abUniforms = null) {
   const group = new THREE.Group();
   group.name = 'tubes';
   const trajMap = new Map();
@@ -207,24 +237,27 @@ function buildEnemyTubesLayer(frames, coord, clipPlanes, hiddenKinds = new Set()
       );
       const tube = new THREE.Mesh(
         geo,
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          vertexColors: true,
-          emissive: col,
-          emissiveIntensity: isBoss ? 0.22 : 0.14,
-          roughness: 0.42,
-          metalness: 0.12,
-          transparent: true,
-          opacity: isBoss ? 0.88 : 0.82,
-          clippingPlanes: clipPlanes,
-        })
+        applyAbDimming(
+          new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            emissive: col,
+            emissiveIntensity: isBoss ? 0.22 : 0.14,
+            roughness: 0.42,
+            metalness: 0.12,
+            transparent: true,
+            opacity: isBoss ? 0.88 : 0.82,
+            clippingPlanes: clipPlanes,
+          }),
+          abUniforms
+        )
       );
       group.add(tube);
       startTips.push({ pos: cpts[0], color: col });
       endTips.push({ pos: cpts[cpts.length - 1], color: col });
     }
   }
-  addStartEndMarkers(group, startTips, endTips, clipPlanes);
+  addStartEndMarkers(group, startTips, endTips, clipPlanes, abUniforms);
   const kindLegend = [...kindCounts.entries()].map(([kind, count]) => ({
     kind,
     count,
@@ -233,7 +266,7 @@ function buildEnemyTubesLayer(frames, coord, clipPlanes, hiddenKinds = new Set()
   return { group, kindLegend };
 }
 
-function buildNeedlesLayer(frames, coord, clipPlanes) {
+function buildNeedlesLayer(frames, coord, clipPlanes, abUniforms = null) {
   const group = new THREE.Group();
   group.name = 'needles';
   const byId = new Map();
@@ -268,21 +301,24 @@ function buildNeedlesLayer(frames, coord, clipPlanes) {
     group.add(
       new THREE.LineSegments(
         geo,
-        new THREE.LineBasicMaterial({
-          color: COL.bolt,
-          transparent: true,
-          opacity: 0.85,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          clippingPlanes: clipPlanes,
-        })
+        applyAbDimming(
+          new THREE.LineBasicMaterial({
+            color: COL.bolt,
+            transparent: true,
+            opacity: 0.85,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            clippingPlanes: clipPlanes,
+          }),
+          abUniforms
+        )
       )
     );
   }
   return group;
 }
 
-function buildBeamMeshForWindow(winFrames, beamIdx, repere, bindings, isFire, clipPlanes) {
+function buildBeamMeshForWindow(winFrames, beamIdx, repere, bindings, isFire, clipPlanes, abUniforms = null) {
   const pos = [];
   const idx = [];
   let n = 0;
@@ -305,19 +341,22 @@ function buildBeamMeshForWindow(winFrames, beamIdx, repere, bindings, isFire, cl
   geo.setIndex(idx);
   return new THREE.Mesh(
     geo,
-    new THREE.MeshBasicMaterial({
-      color: isFire ? COL.beam : COL.tele,
-      transparent: true,
-      opacity: isFire ? 0.42 : 0.16,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: isFire ? THREE.AdditiveBlending : THREE.NormalBlending,
-      clippingPlanes: clipPlanes,
-    })
+    applyAbDimming(
+      new THREE.MeshBasicMaterial({
+        color: isFire ? COL.beam : COL.tele,
+        transparent: true,
+        opacity: isFire ? 0.42 : 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: isFire ? THREE.AdditiveBlending : THREE.NormalBlending,
+        clippingPlanes: clipPlanes,
+      }),
+      abUniforms
+    )
   );
 }
 
-function buildBeamsLayers(frames, repere, bindings, clipPlanes) {
+function buildBeamsLayers(frames, repere, bindings, clipPlanes, abUniforms = null) {
   const veilsGroup = new THREE.Group();
   veilsGroup.name = 'veils';
   const teleGroup = new THREE.Group();
@@ -343,14 +382,14 @@ function buildBeamsLayers(frames, repere, bindings, clipPlanes) {
     const isFire = win.code === 2;
     const maxBeams = Math.max(...win.frames.map((f) => f.beams.length), 0);
     for (let bi = 0; bi < maxBeams; bi++) {
-      const mesh = buildBeamMeshForWindow(win.frames, bi, repere, bindings, isFire, clipPlanes);
+      const mesh = buildBeamMeshForWindow(win.frames, bi, repere, bindings, isFire, clipPlanes, abUniforms);
       if (mesh) (isFire ? veilsGroup : teleGroup).add(mesh);
     }
   }
   return { veilsGroup, teleGroup };
 }
 
-function buildShipRibbonLayer(frames, coord, clipPlanes) {
+function buildShipRibbonLayer(frames, coord, clipPlanes, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'ship';
   const pts = frames.map((fr) => coord(fr.ship.x, fr.ship.y, fr.ship.z, fr)).filter(Boolean);
@@ -367,13 +406,16 @@ function buildShipRibbonLayer(frames, coord, clipPlanes) {
     g.add(
       new THREE.Mesh(
         geo,
-        new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.9,
-          clippingPlanes: clipPlanes,
-        })
+        applyAbDimming(
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.9,
+            clippingPlanes: clipPlanes,
+          }),
+          abUniforms
+        )
       )
     );
   }
@@ -414,7 +456,7 @@ function collectObstacleCrossings(frames, obsCfg) {
   return crossings;
 }
 
-function buildObstaclesLayer(frames, repere, bindings, clipPlanes) {
+function buildObstaclesLayer(frames, repere, bindings, clipPlanes, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'obstacles';
   const obsCfg = bindings.obstacles || {};
@@ -455,15 +497,18 @@ function buildObstaclesLayer(frames, repere, bindings, clipPlanes) {
   }
   if (!boxes.length) return g;
   const geo = new THREE.BoxGeometry(1, 1, 1);
-  const mat = new THREE.MeshStandardMaterial({
-    color: COL.obstacle,
-    emissive: COL.obstacle,
-    emissiveIntensity: 0.25,
-    roughness: 0.45,
-    transparent: true,
-    opacity: 0.72,
-    clippingPlanes: clipPlanes,
-  });
+  const mat = applyAbDimming(
+    new THREE.MeshStandardMaterial({
+      color: COL.obstacle,
+      emissive: COL.obstacle,
+      emissiveIntensity: 0.25,
+      roughness: 0.45,
+      transparent: true,
+      opacity: 0.72,
+      clippingPlanes: clipPlanes,
+    }),
+    abUniforms
+  );
   const inst = new THREE.InstancedMesh(geo, mat, boxes.length);
   const m4 = new THREE.Matrix4();
   boxes.forEach((b, idx) => {
@@ -480,7 +525,7 @@ function lerpRGB(a, b, t) {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
-function buildVoxelsLayer(grid, threshold, clipPlanes) {
+function buildVoxelsLayer(grid, threshold, clipPlanes, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'voxels';
   const { dens, Rx, Ry, Rt, cellT } = grid;
@@ -497,13 +542,16 @@ function buildVoxelsLayer(grid, threshold, clipPlanes) {
   list.sort((a, b) => b.d - a.d);
   const kept = list.slice(0, ST4D_VIEW.maxVoxelInstances);
   const geo = new THREE.BoxGeometry(((2 * HW) / Rx) * 0.92, ((2 * HH) / Ry) * 0.92, cellT * TS * 0.92);
-  const mat = new THREE.MeshBasicMaterial({
-    transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    clippingPlanes: clipPlanes,
-  });
+  const mat = applyAbDimming(
+    new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      clippingPlanes: clipPlanes,
+    }),
+    abUniforms
+  );
   const inst = new THREE.InstancedMesh(geo, mat, kept.length);
   const m4 = new THREE.Matrix4();
   const col = new THREE.Color();
@@ -528,20 +576,23 @@ function buildVoxelsLayer(grid, threshold, clipPlanes) {
   return g;
 }
 
-function buildSafesLayer(grid, clipPlanes) {
+function buildSafesLayer(grid, clipPlanes, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'safes';
   const top = grid.safes.slice(0, 40);
   if (!top.length) return g;
   const { Rx, Ry, cellT } = grid;
   const geo = new THREE.BoxGeometry(((2 * HW) / Rx) * 0.9, ((2 * HH) / Ry) * 0.9, 1);
-  const mat = new THREE.MeshBasicMaterial({
-    color: COL.safe,
-    transparent: true,
-    opacity: 0.18,
-    depthWrite: false,
-    clippingPlanes: clipPlanes,
-  });
+  const mat = applyAbDimming(
+    new THREE.MeshBasicMaterial({
+      color: COL.safe,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+      clippingPlanes: clipPlanes,
+    }),
+    abUniforms
+  );
   const inst = new THREE.InstancedMesh(geo, mat, top.length);
   const m4 = new THREE.Matrix4();
   top.forEach((s, idx) => {
@@ -559,7 +610,7 @@ function buildSafesLayer(grid, clipPlanes) {
 }
 
 /** Builds all ST4D named layer groups inside a root group with shared GPU clipping planes. */
-export function buildSt4dSceneGroup({ frames, grid, repere, bindings, threshold, clipPlanes, hiddenKinds }) {
+export function buildSt4dSceneGroup({ frames, grid, repere, bindings, threshold, clipPlanes, hiddenKinds, abUniforms = null }) {
   const runT = frames[frames.length - 1]?.t || 1;
   const p2Frame = frames.find((f) => f.phase === 2);
   const root = new THREE.Group();
@@ -570,18 +621,18 @@ export function buildSt4dSceneGroup({ frames, grid, repere, bindings, threshold,
     return new THREE.Vector3(p.nx * HW, p.ny * HH, fr.t * TS);
   };
 
-  const { veilsGroup, teleGroup } = buildBeamsLayers(frames, repere, bindings, clipPlanes);
-  const { group: tubesGroup, kindLegend } = buildEnemyTubesLayer(frames, coord, clipPlanes, hiddenKinds);
+  const { veilsGroup, teleGroup } = buildBeamsLayers(frames, repere, bindings, clipPlanes, abUniforms);
+  const { group: tubesGroup, kindLegend } = buildEnemyTubesLayer(frames, coord, clipPlanes, hiddenKinds, abUniforms);
   const layers = {
-    envelope: buildEnvelopeGroup(runT, bindings, clipPlanes, p2Frame ? p2Frame.t : null),
+    envelope: buildEnvelopeGroup(runT, bindings, clipPlanes, p2Frame ? p2Frame.t : null, abUniforms),
     tubes: tubesGroup,
-    obstacles: buildObstaclesLayer(frames, repere, bindings, clipPlanes),
-    needles: buildNeedlesLayer(frames, coord, clipPlanes),
+    obstacles: buildObstaclesLayer(frames, repere, bindings, clipPlanes, abUniforms),
+    needles: buildNeedlesLayer(frames, coord, clipPlanes, abUniforms),
     veils: veilsGroup,
     tele: teleGroup,
-    voxels: buildVoxelsLayer(grid, threshold, clipPlanes),
-    safes: buildSafesLayer(grid, clipPlanes),
-    ship: buildShipRibbonLayer(frames, coord, clipPlanes),
+    voxels: buildVoxelsLayer(grid, threshold, clipPlanes, abUniforms),
+    safes: buildSafesLayer(grid, clipPlanes, abUniforms),
+    ship: buildShipRibbonLayer(frames, coord, clipPlanes, abUniforms),
   };
   Object.values(layers).forEach((l) => root.add(l));
   return { root, layers, kindLegend };

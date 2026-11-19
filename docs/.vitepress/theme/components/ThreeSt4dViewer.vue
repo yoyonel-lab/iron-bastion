@@ -15,6 +15,9 @@ const camMode = ref('orbit');
 const playing = ref(false);
 const playSpeed = ref(1);
 const playhead = ref(0);
+const selMode = ref('none');
+const sectionA = ref(0);
+const sectionB = ref(1);
 const voxelThresh = ref(2);
 const pastWindow = ref(110);
 const futureWindow = ref(110);
@@ -56,6 +59,9 @@ const diag = reactive({
 
 const glCanvasRef = ref(null);
 const timelineRef = ref(null);
+const timelineHoverX = ref(null);
+const timelineCursor = ref('text');
+let timelineDrag = null;
 
 const activeRun = computed(() => runs.value[selectedRunIdx.value] || null);
 const runDuration = computed(() => {
@@ -77,9 +83,15 @@ let raycaster = null;
 let sceneRoot = null;
 let layerMap = {};
 let cutPlane = null;
+let sliceB = null;
 let cutMarks = null;
 let currentGrid = null;
 let clipPlanes = null;
+const abUniforms = {
+  uRangeMinZ: { value: -1e6 },
+  uRangeMaxZ: { value: 1e6 },
+  uOutFactor: { value: 0.08 },
+};
 let viewerLoop = null;
 let resizeObs = null;
 let cleanupPointerHandlers = null;
@@ -100,6 +112,68 @@ function updateClipPlaneConstants() {
   clipPlanes[1].constant = Math.min(runDuration.value * TS + 0.05, z + future * TS);
 }
 
+function updateAbRange() {
+  if (!ST4D_VIEW) return;
+  const active = selMode.value === 'range';
+  const TS = ST4D_VIEW.timeUnitsPerSecond;
+  const minT = Math.min(sectionB.value, Math.max(sectionA.value, playhead.value));
+  abUniforms.uRangeMinZ.value = active ? minT * TS - 0.05 : -1e6;
+  abUniforms.uRangeMaxZ.value = active ? sectionB.value * TS + 0.05 : 1e6;
+  if (sliceB) {
+    sliceB.visible = active;
+    sliceB.position.z = sectionB.value * TS;
+  }
+}
+
+function snapTime(v) {
+  const T = runDuration.value || 1;
+  const c = Math.min(T, Math.max(0, Number.isFinite(v) ? v : 0));
+  return Math.round(c * 20) / 20;
+}
+
+function setSectionPoint(t) {
+  const s = snapTime(t);
+  selMode.value = 'point';
+  sectionA.value = s;
+  sectionB.value = s;
+  playhead.value = s;
+  updateAbRange();
+  updateClipPlaneConstants();
+  updateCutSlice();
+  drawTimeline();
+}
+
+function setSectionRange(t1, t2) {
+  const a = snapTime(t1);
+  const b = snapTime(t2);
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  if (hi - lo < 0.05) {
+    setSectionPoint(lo);
+    return;
+  }
+  selMode.value = 'range';
+  sectionA.value = lo;
+  sectionB.value = hi;
+  playhead.value = lo;
+  updateAbRange();
+  updateClipPlaneConstants();
+  updateCutSlice();
+  drawTimeline();
+}
+
+function resetSectionAB() {
+  playing.value = false;
+  selMode.value = 'none';
+  sectionA.value = 0;
+  sectionB.value = runDuration.value || 1;
+  playhead.value = 0;
+  updateAbRange();
+  updateClipPlaneConstants();
+  updateCutSlice();
+  drawTimeline();
+}
+
 function rebuildVolume() {
   if (!THREE || !scene || !clipPlanes || !activeRun.value) return;
   if (sceneRoot) {
@@ -118,6 +192,7 @@ function rebuildVolume() {
     threshold: Number(voxelThresh.value),
     clipPlanes,
     hiddenKinds: hiddenKinds.value,
+    abUniforms,
   });
   sceneRoot = built.root;
   layerMap = built.layers;
@@ -125,6 +200,7 @@ function rebuildVolume() {
   scene.add(sceneRoot);
   applyLayerVisibility();
   updateClipPlaneConstants();
+  updateAbRange();
 
   const worst = currentGrid.safes[0];
   diag.worstSafe = worst ? `${worst.dur.toFixed(1)} s` : 'aucune ≥ 8 s';
@@ -142,6 +218,7 @@ function frameAtTime(t) {
 
 function updateCutSlice() {
   if (!THREE || !cutPlane || !ST4D_VIEW) return;
+  cutPlane.visible = selMode.value !== 'none';
   const fr = frameAtTime(playhead.value);
   if (!fr) return;
   const { timeUnitsPerSecond: TS, hw: HW, hh: HH } = ST4D_VIEW;
@@ -271,9 +348,128 @@ function drawTimeline() {
       prevPhase = fr.phase;
     }
   }
-  const px = (playhead.value / T) * Wc;
-  ctx.fillStyle = '#57e6ff';
-  ctx.fillRect(px - 1.5, 0, 3, Hc);
+  const xA = (sectionA.value / T) * Wc;
+  const xB = (sectionB.value / T) * Wc;
+  const drawAbHandle = (x, label, color, alignRight) => {
+    const cx = Math.min(Wc - 1, Math.max(1, x));
+    ctx.fillStyle = color;
+    ctx.fillRect(cx - 1, 0, 2, Hc);
+    const bw = 14;
+    const bx = alignRight ? Math.min(Wc - bw, cx) : Math.max(0, cx - bw);
+    ctx.fillRect(bx, Hc - 14, bw, 14);
+    ctx.fillStyle = '#06101d';
+    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.fillText(label, bx + 3.5, Hc - 3);
+  };
+
+  if (selMode.value === 'range') {
+    const px = Math.min(xB, Math.max(xA, (playhead.value / T) * Wc));
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.fillRect(px, 0, Math.max(1, xB - px), Hc);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.fillRect(px, 0, Math.max(1, xB - px), 2);
+    if (px > 0.5) {
+      ctx.fillStyle = 'rgba(4, 8, 16, 0.72)';
+      ctx.fillRect(0, 0, px, Hc);
+    }
+    if (xB < Wc - 0.5) {
+      ctx.fillStyle = 'rgba(4, 8, 16, 0.72)';
+      ctx.fillRect(xB, 0, Wc - xB, Hc);
+    }
+    drawAbHandle(xA, 'A', '#22f3a8', true);
+    drawAbHandle(xB, 'B', '#fbbf24', false);
+    if (Math.abs(px - xA) > 2) {
+      ctx.fillStyle = '#57e6ff';
+      ctx.fillRect(px - 1, 0, 2, Hc);
+    }
+  } else if (selMode.value === 'point') {
+    drawAbHandle(xA, 'A', '#22f3a8', true);
+  }
+
+  if (timelineHoverX.value !== null) {
+    const hx = timelineHoverX.value * Wc;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+    ctx.fillRect(hx - 0.5, 0, 1, Hc);
+  }
+}
+
+function timelineMetrics(ev) {
+  const c = timelineRef.value;
+  if (!c) return { px: 0, width: 0, ratio: 0, t: 0, edge: null };
+  const rect = c.getBoundingClientRect();
+  if (rect.width <= 0) return { px: 0, width: 0, ratio: 0, t: 0, edge: null };
+  const px = ev.clientX - rect.left;
+  const ratio = Math.min(1, Math.max(0, px / rect.width));
+  const T = runDuration.value || 1;
+  let edge = null;
+  if (selMode.value === 'range') {
+    const xA = (sectionA.value / T) * rect.width;
+    const xB = (sectionB.value / T) * rect.width;
+    const dA = Math.abs(px - xA);
+    const dB = Math.abs(px - xB);
+    const HIT_PX = 8;
+    if (dA <= HIT_PX && dB <= HIT_PX) edge = px <= xA ? 'A' : 'B';
+    else if (dA <= HIT_PX) edge = 'A';
+    else if (dB <= HIT_PX) edge = 'B';
+  }
+  return { px, width: rect.width, ratio, t: ratio * T, edge };
+}
+
+function onTimelinePointerDown(ev) {
+  if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+  const m = timelineMetrics(ev);
+  ev.currentTarget?.setPointerCapture?.(ev.pointerId);
+  timelineHoverX.value = m.ratio;
+  if (m.edge) {
+    const anchorT = m.edge === 'A' ? sectionB.value : sectionA.value;
+    timelineDrag = { mode: 'edge', anchorT, clickT: m.t, downPx: m.px, moved: false };
+    timelineCursor.value = 'ew-resize';
+    return;
+  }
+  timelineDrag = { mode: 'sweep', anchorT: m.t, clickT: m.t, downPx: m.px, moved: false };
+  timelineCursor.value = 'text';
+  setSectionPoint(m.t);
+}
+
+function onTimelinePointerMove(ev) {
+  const m = timelineMetrics(ev);
+  timelineHoverX.value = m.ratio;
+  if (!timelineDrag) {
+    timelineCursor.value = m.edge ? 'ew-resize' : 'text';
+    drawTimeline();
+    return;
+  }
+  if (!timelineDrag.moved && Math.abs(m.px - timelineDrag.downPx) >= 4) {
+    timelineDrag.moved = true;
+  }
+  if (timelineDrag.moved) {
+    timelineCursor.value = 'ew-resize';
+    setSectionRange(timelineDrag.anchorT, m.t);
+  }
+}
+
+function onTimelinePointerUp(ev) {
+  if (!timelineDrag) return;
+  const d = timelineDrag;
+  timelineDrag = null;
+  const m = timelineMetrics(ev);
+  if (d.mode === 'edge' && !d.moved) {
+    setSectionPoint(d.clickT);
+  }
+  timelineCursor.value = m.edge ? 'ew-resize' : 'text';
+  ev.currentTarget?.releasePointerCapture?.(ev.pointerId);
+}
+
+function onTimelinePointerLeave() {
+  timelineHoverX.value = null;
+  if (!timelineDrag) {
+    timelineCursor.value = 'text';
+    drawTimeline();
+  }
+}
+
+function onTimelineDblClick() {
+  resetSectionAB();
 }
 
 function frameOrbitCamera() {
@@ -329,7 +525,10 @@ function focusCursorTarget(clientX, clientY) {
 }
 
 watch(selectedRunIdx, () => {
+  selMode.value = 'none';
   playhead.value = 0;
+  sectionA.value = 0;
+  sectionB.value = runDuration.value || 1;
   hiddenKinds.value = new Set();
   rebuildVolume();
   if (camMode.value === 'orbit') frameOrbitCamera();
@@ -363,13 +562,17 @@ onMounted(async () => {
     ...r,
     frames: modelMod.decodeTelemetryRun(r, tData.kindList, tData.obsKindList),
   }));
+  sectionA.value = 0;
+  sectionB.value = runDuration.value || 1;
 
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.localClippingEnabled = true;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-  const w = canvas.parentElement?.clientWidth || 720;
-  renderer.setSize(w, props.height, false);
+  const wrap = canvas.parentElement;
+  const w = wrap?.clientWidth || 720;
+  const h = Math.max(props.height, wrap?.clientHeight || props.height);
+  renderer.setSize(w, h, false);
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x050a12);
   scene.fog = new THREE.Fog(0x050a12, 520, 1700);
@@ -377,7 +580,7 @@ onMounted(async () => {
   const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
   dirLight.position.set(80, 140, -60);
   scene.add(dirLight);
-  camera = new THREE.PerspectiveCamera(55, w / props.height, 0.1, 2200);
+  camera = new THREE.PerspectiveCamera(55, w / h, 0.1, 2200);
   raycaster = new THREE.Raycaster();
   controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
@@ -407,24 +610,33 @@ onMounted(async () => {
 
   clipPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 9999), new THREE.Plane(new THREE.Vector3(0, 0, -1), 9999)];
 
+  const addSliceQuad = (grp, fillHex, edgeHex, HW2, HH2, edgeOpacity) => {
+    grp.add(
+      new THREE.Mesh(
+        new THREE.PlaneGeometry(HW2 * 2, HH2 * 2),
+        new THREE.MeshBasicMaterial({ color: fillHex, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })
+      ),
+      new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.PlaneGeometry(HW2 * 2, HH2 * 2)),
+        new THREE.LineBasicMaterial({ color: edgeHex, transparent: true, opacity: edgeOpacity })
+      )
+    );
+  };
+
   cutPlane = new THREE.Group();
   const { hw: HW, hh: HH, colors: COL } = ST4D_VIEW;
+  addSliceQuad(cutPlane, 0x38bdf8, 0x57e6ff, HW, HH, 0.7);
   cutPlane.add(
-    new THREE.Mesh(
-      new THREE.PlaneGeometry(HW * 2, HH * 2),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })
-    ),
-    new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.PlaneGeometry(HW * 2, HH * 2)),
-      new THREE.LineBasicMaterial({ color: 0x57e6ff, transparent: true, opacity: 0.7 })
-    ),
     new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff })),
     new THREE.Mesh(
       new THREE.RingGeometry(0.98, 1.0, 48),
       new THREE.MeshBasicMaterial({ color: COL.reach, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
     )
   );
-  scene.add(cutPlane);
+  sliceB = new THREE.Group();
+  addSliceQuad(sliceB, 0xfbbf24, 0xfbbf24, HW, HH, 0.78);
+  sliceB.visible = false;
+  scene.add(cutPlane, sliceB);
 
   rebuildVolume();
   frameOrbitCamera();
@@ -432,9 +644,10 @@ onMounted(async () => {
   resizeObs = new ResizeObserver(() => {
     if (!renderer || !camera || !canvas.parentElement) return;
     const nw = canvas.parentElement.clientWidth || 720;
-    camera.aspect = nw / props.height;
+    const nh = Math.max(props.height, canvas.parentElement.clientHeight || props.height);
+    camera.aspect = nw / nh;
     camera.updateProjectionMatrix();
-    renderer.setSize(nw, props.height, false);
+    renderer.setSize(nw, nh, false);
   });
   resizeObs.observe(canvas.parentElement);
 
@@ -444,11 +657,20 @@ onMounted(async () => {
     last = now;
     const T = runDuration.value;
     if (playing.value) {
+      if (selMode.value === 'none') selMode.value = 'point';
       let next = playhead.value + dt * playSpeed.value;
-      if (next > T) next = 0;
-      if (next < 0) next = T;
+      if (selMode.value === 'range') {
+        if (next > sectionB.value) next = sectionA.value;
+        if (next < sectionA.value) next = sectionB.value;
+      } else {
+        if (next > T) next = 0;
+        if (next < 0) next = T;
+        sectionA.value = next;
+        sectionB.value = next;
+      }
       playhead.value = next;
     }
+    updateAbRange();
     updateClipPlaneConstants();
     updateCutSlice();
     drawTimeline();
@@ -472,6 +694,7 @@ onBeforeUnmount(() => {
   cleanupPointerHandlers?.();
   if (sceneRoot && disposeSubtreeFn) disposeSubtreeFn(sceneRoot);
   if (cutPlane && disposeSubtreeFn) disposeSubtreeFn(cutPlane);
+  if (sliceB && disposeSubtreeFn) disposeSubtreeFn(sliceB);
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, renderer });
 });
 </script>
@@ -503,8 +726,8 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="st4d-body">
-      <div class="st4d-canvas-wrap">
-        <canvas ref="glCanvasRef" :style="{ width: '100%', height: height + 'px', display: 'block' }"></canvas>
+      <div class="st4d-canvas-wrap" :style="{ minHeight: height + 'px' }">
+        <canvas ref="glCanvasRef" class="st4d-gl-canvas"></canvas>
       </div>
 
       <aside class="st4d-side">
@@ -571,10 +794,49 @@ onBeforeUnmount(() => {
         <button type="button" :class="{ active: playSpeed === -1 }" @click="playSpeed = -1; playing = true">&lt;&lt;</button>
         <button type="button" :class="{ active: playSpeed === 0.25 }" @click="playSpeed = 0.25; playing = true">×0,25</button>
         <button type="button" :class="{ active: playSpeed === 1 }" @click="playSpeed = 1; playing = true">×1</button>
-        <input v-model.number="playhead" type="range" min="0" :max="runDuration" step="0.05" class="st4d-scrub" />
+        <input
+          v-model.number="playhead"
+          type="range"
+          min="0"
+          :max="runDuration"
+          step="0.05"
+          class="st4d-scrub"
+          @input="setSectionPoint(playhead)"
+        />
         <span class="st4d-tinfo">t = {{ playhead.toFixed(1) }} / {{ runDuration.toFixed(1) }} s</span>
       </div>
-      <canvas ref="timelineRef" width="1200" height="52" class="st4d-tl-canvas"></canvas>
+      <div class="st4d-ab-row">
+        <template v-if="selMode === 'range'">
+          <span class="st4d-ab-tag a">A</span>
+          <span class="st4d-tinfo st4d-ab-val">{{ sectionA.toFixed(1) }} s</span>
+          <span class="st4d-tinfo">→</span>
+          <span class="st4d-ab-tag b">B</span>
+          <span class="st4d-tinfo st4d-ab-val">{{ sectionB.toFixed(1) }} s</span>
+          <span class="st4d-tinfo">(Δ {{ (sectionB - sectionA).toFixed(1) }} s)</span>
+        </template>
+        <template v-else-if="selMode === 'point'">
+          <span class="st4d-ab-tag a">A</span>
+          <span class="st4d-tinfo st4d-ab-val">{{ sectionA.toFixed(1) }} s</span>
+          <span class="st4d-tinfo">(1 slice)</span>
+        </template>
+        <span v-else class="st4d-tinfo st4d-ab-empty">Aucune sélection (0 slice)</span>
+        <button v-if="selMode !== 'none'" type="button" title="Effacer la sélection (0 slice)" @click="resetSectionAB">Effacer (0)</button>
+        <span class="st4d-tinfo st4d-ab-hint">Clic : A (efface l'ancien) · Cliquer-glisser : [A..B] · Double-clic : effacer</span>
+      </div>
+      <canvas
+        ref="timelineRef"
+        width="1200"
+        height="64"
+        class="st4d-tl-canvas"
+        :style="{ cursor: timelineCursor }"
+        title="Clic: placer t · Cliquer-glisser (gauche/droite): sélectionner [A..B] · Double-clic: Tout [0..T]"
+        @pointerdown="onTimelinePointerDown"
+        @pointermove="onTimelinePointerMove"
+        @pointerup="onTimelinePointerUp"
+        @pointercancel="onTimelinePointerUp"
+        @pointerleave="onTimelinePointerLeave"
+        @dblclick="onTimelineDblClick"
+      ></canvas>
     </div>
   </div>
 </template>

@@ -390,7 +390,13 @@ body.has-mermaid-modal {
 }
 .st4d-canvas-wrap {
   min-width: 0;
+  height: 100%;
   position: relative;
+}
+.st4d-gl-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .st4d-side {
   padding: 0.7rem 0.8rem;
@@ -466,9 +472,53 @@ body.has-mermaid-modal {
 }
 .st4d-tl-canvas {
   width: 100%;
-  height: 52px;
+  height: 64px;
   display: block;
   border-radius: 6px;
+  cursor: text;
+  touch-action: none;
+  user-select: none;
+}
+.st4d-ab-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.45rem;
+}
+.st4d-ab-row button {
+  background: #13203b;
+  color: #dbe7ff;
+  border: 1px solid rgba(120, 170, 255, 0.28);
+  border-radius: 6px;
+  padding: 0.18rem 0.5rem;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.st4d-ab-hint {
+  margin-left: auto;
+  font-size: 0.72rem;
+  opacity: 0.75;
+}
+.st4d-ab-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #06101d;
+}
+.st4d-ab-tag.a {
+  background: #22f3a8;
+}
+.st4d-ab-tag.b {
+  background: #fbbf24;
+}
+.st4d-ab-val {
+  min-width: 48px;
 }
 .st4d-panel {
   margin: 1rem 0 1.5rem;
