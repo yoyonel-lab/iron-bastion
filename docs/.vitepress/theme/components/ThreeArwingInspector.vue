@@ -62,6 +62,7 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 
 defineProps({
   height: { type: Number, default: 440 },
@@ -81,7 +82,8 @@ let scene = null;
 let camera = null;
 let controls = null;
 let rig = null;
-let rafId = 0;
+let textures = null;
+let viewerLoop = null;
 let resizeObs = null;
 let rollTimer = 0;
 let bucketMeshes = [];
@@ -158,7 +160,7 @@ onMounted(async () => {
   grid.position.y = -1.35;
   scene.add(grid);
 
-  const textures = buildTextures();
+  textures = buildTextures();
   rig = createArwingRig(textures);
   rig.reticleNear.position.set(0, 0.1, -6.5);
   rig.reticleFar.position.set(0, 0.1, -11.0);
@@ -187,7 +189,6 @@ onMounted(async () => {
 
   const clock = new THREE.Clock();
   const animate = () => {
-    rafId = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.getElapsedTime();
 
@@ -235,7 +236,7 @@ onMounted(async () => {
     controls.update();
     renderer.render(scene, camera);
   };
-  animate();
+  viewerLoop = startViewportLoop(el, animate);
 
   resizeObs = new ResizeObserver(() => {
     if (!el || !renderer || !camera) return;
@@ -247,10 +248,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(rafId);
-  resizeObs?.disconnect();
-  controls?.dispose();
-  renderer?.dispose();
+  disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
 });
 </script>
 

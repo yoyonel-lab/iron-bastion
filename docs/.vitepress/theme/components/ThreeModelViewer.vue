@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 
 const props = defineProps({
   initialModel: { type: String, default: 'arwing' },
@@ -47,8 +48,9 @@ let controls = null;
 let currentRoot = null;
 let currentAnim = null;
 let reliefUniform = { value: 0.016 };
-let rafId = 0;
+let viewerLoop = null;
 let resizeObs = null;
+let textures = null;
 let builders = null;
 
 function countGeometry(root) {
@@ -134,7 +136,7 @@ onMounted(async () => {
     import('../../../../src/entities/AmazonBoaBoss.js'),
   ]);
 
-  const textures = buildTextures();
+  textures = buildTextures();
   const materials = createMaterialLibrary(textures, reliefUniform);
 
   builders = {
@@ -338,20 +340,15 @@ onMounted(async () => {
 
   const t0 = performance.now();
   const tick = (now) => {
-    rafId = requestAnimationFrame(tick);
     if (animateParts.value && currentAnim) currentAnim((now - t0) * 0.001);
     controls.update();
     renderer.render(scene, camera);
   };
-  rafId = requestAnimationFrame(tick);
+  viewerLoop = startViewportLoop(el, tick);
 });
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(rafId);
-  resizeObs?.disconnect();
-  controls?.dispose();
-  renderer?.dispose();
-  if (renderer?.domElement?.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
+  disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
 });
 </script>
 

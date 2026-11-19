@@ -29,21 +29,21 @@
           :class="{ active: bgmPlaying && activeBgmKey === 'boss2' }"
           @click="playScore('boss2')"
         >
-          Boss 02 : Titania Goliath (176 BPM)
+          Boss 02 : Titania Goliath (88 BPM)
         </button>
         <button
           class="ctrl-btn"
           :class="{ active: bgmPlaying && activeBgmKey === 'level3' }"
           @click="playScore('level3')"
         >
-          S03 : Guiana Amazon (136 BPM)
+          S03 : Guiana Amazon (116 BPM)
         </button>
         <button
           class="ctrl-btn"
           :class="{ active: bgmPlaying && activeBgmKey === 'boss3' }"
           @click="playScore('boss3')"
         >
-          Boss 03 : Mecha-Boa (168 BPM)
+          Boss 03 : Mecha-Boa (152 BPM)
         </button>
         <button v-if="bgmPlaying" class="ctrl-btn sfx-btn" @click="bgmPlaying = false">Stop BGM</button>
       </div>
@@ -96,6 +96,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 
 const props = defineProps({
   height: { type: Number, default: 420 },
@@ -143,8 +144,9 @@ let renderer = null;
 let scene = null;
 let camera = null;
 let controls = null;
-let rafId = 0;
+let viewerLoop = null;
 let resizeObserver = null;
+let textures = null;
 let emitterMesh = null;
 let directLine = null;
 let reflectionLines = [];
@@ -214,7 +216,7 @@ function triggerSfx(kind) {
   else if (kind === 'hit') s.playHit(false, panX.value, dist.value);
   else if (kind === 'explosion') s.playExplosion('medium', panX.value, dist.value);
   else if (kind === 'beam') s.playBossBeamFire(panX.value, dist.value);
-  else if (kind === 'bomb') s.playBomb();
+  else if (kind === 'bomb') s.playNovaBomb();
   spawnWavePulse(0xf97316);
 }
 
@@ -279,7 +281,8 @@ onMounted(async () => {
   });
 
   // Listener Arwing at origin
-  const arwing = createArwingRig(buildTextures());
+  textures = buildTextures();
+  const arwing = createArwingRig(textures);
   arwing.reticleNear.visible = false;
   arwing.reticleFar.visible = false;
   arwing.shipRoot.scale.setScalar(0.55);
@@ -371,7 +374,6 @@ onMounted(async () => {
   };
 
   const animate = () => {
-    rafId = requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.getElapsedTime();
 
@@ -416,7 +418,7 @@ onMounted(async () => {
     controls.update();
     renderer.render(scene, camera);
   };
-  animate();
+  viewerLoop = startViewportLoop(el, animate);
 
   resizeObserver = new ResizeObserver(() => {
     if (!el || !renderer || !camera) return;
@@ -428,10 +430,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(rafId);
-  resizeObserver?.disconnect();
-  controls?.dispose();
-  renderer?.dispose();
+  disposeThreeViewer({ loop: viewerLoop, resizeObserver, controls, scene, textures, renderer });
   if (sound?.ctx) {
     sound.ctx.close().catch(() => {});
   }

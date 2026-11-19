@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 
 const props = defineProps({
   height: { type: Number, default: 380 },
@@ -16,7 +17,8 @@ let camera = null;
 let controls = null;
 let envRef = null;
 let arwing = null;
-let rafId = 0;
+let textures = null;
+let viewerLoop = null;
 let resizeObs = null;
 
 watch([biomeMix, jungleMix], ([c, j]) => {
@@ -58,7 +60,7 @@ onMounted(async () => {
   camera = new THREE.PerspectiveCamera(60, w / h, 0.3, 620);
   camera.position.set(0, 7.8, 11.5);
 
-  const textures = buildTextures();
+  textures = buildTextures();
   envRef = createEnvironment(scene, renderer, textures, { ibl: 0.62 });
   envRef.updateBiome(Number(biomeMix.value), Number(jungleMix.value));
 
@@ -87,7 +89,6 @@ onMounted(async () => {
   let last = performance.now();
   let scrollZ = 0;
   const tick = (now) => {
-    rafId = requestAnimationFrame(tick);
     const dt = Math.min(0.05, (now - last) * 0.001);
     last = now;
     const t = now * 0.001;
@@ -104,15 +105,11 @@ onMounted(async () => {
     controls.update();
     renderer.render(scene, camera);
   };
-  rafId = requestAnimationFrame(tick);
+  viewerLoop = startViewportLoop(el, tick);
 });
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(rafId);
-  resizeObs?.disconnect();
-  controls?.dispose();
-  renderer?.dispose();
-  if (renderer?.domElement?.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
+  disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
 });
 </script>
 
