@@ -7,9 +7,11 @@ const DOC_CHECKS = [
   { path: 'explanation/architecture-perf-mobile', mermaidCards: 3 },
   { path: 'explanation/boucle-et-rendu-webgl2', mermaidCards: 2 },
   { path: 'explanation/memoire-et-pools', mermaidCards: 1 },
+  { path: 'explanation/cartographie-spatiotemporelle', mermaidCards: 2 },
   { path: 'labo/inspecteur-arwing-et-modeles', canvases: 1 },
   { path: 'labo/biomes-et-shaders', canvases: 1 },
   { path: 'labo/scene-acoustique-3d', canvases: 1 },
+  { path: 'labo/cartographie-spatiotemporelle-3d', canvases: 1 },
   { path: 'reference/benchmarks-mobiles', textMatch: 'Benchmarks' },
 ];
 

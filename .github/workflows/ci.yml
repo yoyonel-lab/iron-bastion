@@ -54,6 +54,11 @@ jobs:
       - name: Run QA gate (parallel format, lint, cognitive, CVE, Unit >= 80%)
         run: task qa
 
+      - name: Verify ST4D dynamic constants manifest sync
+        run: |
+          task st4d:extract
+          git diff --exit-code docs/data/st4d.constants.json
+
       - name: Build & audit VitePress documentation bundle
         run: task doc:check
 

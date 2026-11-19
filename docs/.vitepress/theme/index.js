@@ -5,6 +5,8 @@ import ThreeBiomeViewer from './components/ThreeBiomeViewer.vue';
 import ThreeAudioStage from './components/ThreeAudioStage.vue';
 import ThreeArwingInspector from './components/ThreeArwingInspector.vue';
 import PerfBenchmarkDashboard from './components/PerfBenchmarkDashboard.vue';
+import ThreeSt4dViewer from './components/ThreeSt4dViewer.vue';
+import St4dConstantsPanel from './components/St4dConstantsPanel.vue';
 import { setupMermaidInteractive } from './utils/mermaidPanZoom.js';
 
 export default {
@@ -15,6 +17,8 @@ export default {
     app.component('ThreeAudioStage', ThreeAudioStage);
     app.component('ThreeArwingInspector', ThreeArwingInspector);
     app.component('PerfBenchmarkDashboard', PerfBenchmarkDashboard);
+    app.component('ThreeSt4dViewer', ThreeSt4dViewer);
+    app.component('St4dConstantsPanel', St4dConstantsPanel);
 
     if (typeof window !== 'undefined') {
       const rescan = setupMermaidInteractive();

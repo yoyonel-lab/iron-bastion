@@ -1,0 +1,580 @@
+<script setup>
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
+
+const props = defineProps({
+  height: { type: Number, default: 520 },
+});
+
+const runs = ref([]);
+const bindings = ref({ bx: { min: -26, max: 26 }, by: { min: 2.2, max: 20.5 }, stageT: 50 });
+
+const selectedRunIdx = ref(0);
+const repere = ref('plane');
+const camMode = ref('orbit');
+const playing = ref(false);
+const playSpeed = ref(1);
+const playhead = ref(0);
+const voxelThresh = ref(2);
+const pastWindow = ref(110);
+const futureWindow = ref(110);
+const reachDt = ref(0.6);
+
+const layersVis = reactive({
+  tubes: true,
+  obstacles: true,
+  needles: true,
+  veils: true,
+  tele: false,
+  voxels: true,
+  safes: true,
+  ship: true,
+});
+
+const kindLegend = ref([]);
+const hiddenKinds = ref(new Set());
+
+function toggleKind(kind) {
+  const next = new Set(hiddenKinds.value);
+  if (next.has(kind)) next.delete(kind);
+  else next.add(kind);
+  hiddenKinds.value = next;
+  rebuildVolume();
+}
+
+const diag = reactive({
+  phase: '—',
+  floorY: '0 u',
+  speed: '—',
+  threats: '0',
+  density: '—',
+  worstSafe: '—',
+  unfairLabel: '—',
+  unfairTone: 'good',
+  unfairSlicesTotal: 0,
+});
+
+const glCanvasRef = ref(null);
+const timelineRef = ref(null);
+
+const activeRun = computed(() => runs.value[selectedRunIdx.value] || null);
+const runDuration = computed(() => {
+  const f = activeRun.value?.frames;
+  return f?.length ? f[f.length - 1].t : 1;
+});
+
+let THREE = null;
+let ST4D_VIEW = null;
+let projectPointFn = null;
+let computeSt4dGridFn = null;
+let buildSt4dSceneGroupFn = null;
+let disposeSubtreeFn = null;
+let renderer = null;
+let scene = null;
+let camera = null;
+let controls = null;
+let raycaster = null;
+let sceneRoot = null;
+let layerMap = {};
+let cutPlane = null;
+let cutMarks = null;
+let currentGrid = null;
+let clipPlanes = null;
+let viewerLoop = null;
+let resizeObs = null;
+let cleanupPointerHandlers = null;
+
+function applyLayerVisibility() {
+  for (const [k, vis] of Object.entries(layersVis)) {
+    if (layerMap[k]) layerMap[k].visible = vis;
+  }
+}
+
+function updateClipPlaneConstants() {
+  if (!clipPlanes || !ST4D_VIEW) return;
+  const TS = ST4D_VIEW.timeUnitsPerSecond;
+  const z = playhead.value * TS;
+  const past = pastWindow.value >= 110 ? 9999 : pastWindow.value;
+  const future = futureWindow.value >= 110 ? 9999 : futureWindow.value;
+  clipPlanes[0].constant = -Math.max(-0.05, z - past * TS);
+  clipPlanes[1].constant = Math.min(runDuration.value * TS + 0.05, z + future * TS);
+}
+
+function rebuildVolume() {
+  if (!THREE || !scene || !clipPlanes || !activeRun.value) return;
+  if (sceneRoot) {
+    scene.remove(sceneRoot);
+    disposeSubtreeFn(sceneRoot);
+    sceneRoot = null;
+  }
+  const run = activeRun.value;
+  const isSerp = run.level === 3;
+  currentGrid = computeSt4dGridFn(run.frames, repere.value, bindings.value, isSerp, 8);
+  const built = buildSt4dSceneGroupFn({
+    frames: run.frames,
+    grid: currentGrid,
+    repere: repere.value,
+    bindings: bindings.value,
+    threshold: Number(voxelThresh.value),
+    clipPlanes,
+    hiddenKinds: hiddenKinds.value,
+  });
+  sceneRoot = built.root;
+  layerMap = built.layers;
+  kindLegend.value = built.kindLegend;
+  scene.add(sceneRoot);
+  applyLayerVisibility();
+  updateClipPlaneConstants();
+
+  const worst = currentGrid.safes[0];
+  diag.worstSafe = worst ? `${worst.dur.toFixed(1)} s` : 'aucune ≥ 8 s';
+  diag.unfairSlicesTotal = currentGrid.unfair.filter((u) => u.freeFrac < 0.15).length;
+  drawTimeline();
+}
+
+function frameAtTime(t) {
+  const frames = activeRun.value?.frames || [];
+  if (!frames.length) return null;
+  const T = runDuration.value || 1;
+  const idx = Math.min(frames.length - 1, Math.max(0, Math.round((t / T) * (frames.length - 1))));
+  return frames[idx];
+}
+
+function updateCutSlice() {
+  if (!THREE || !cutPlane || !ST4D_VIEW) return;
+  const fr = frameAtTime(playhead.value);
+  if (!fr) return;
+  const { timeUnitsPerSecond: TS, hw: HW, hh: HH } = ST4D_VIEW;
+  const b = bindings.value;
+  cutPlane.position.z = playhead.value * TS;
+
+  const p = projectPointFn(fr.ship.x, fr.ship.y, fr.ship.z, fr, repere.value, b);
+  const shipDot = cutPlane.children[2];
+  const reach = cutPlane.children[3];
+  if (p) {
+    shipDot.visible = true;
+    reach.visible = true;
+    shipDot.position.set(p.nx * HW, p.ny * HH, 0);
+    const rx = Math.min(2, (b.steerVx * reachDt.value) / b.w2);
+    const ry = Math.min(2, (b.steerVy * reachDt.value) / b.h2);
+    reach.position.set(p.nx * HW, p.ny * HH, 0);
+    reach.scale.set(rx * HW, ry * HH, 1);
+  } else {
+    shipDot.visible = false;
+    reach.visible = false;
+  }
+
+  if (cutMarks) {
+    cutPlane.remove(cutMarks);
+    cutMarks.geometry.dispose();
+    cutMarks.material.dispose();
+    cutMarks = null;
+  }
+  const maxMarks = fr.enemies.length + (fr.beamCode === 2 ? fr.beams.length * 13 : 0);
+  if (maxMarks > 0) {
+    cutMarks = new THREE.InstancedMesh(
+      new THREE.RingGeometry(0.82, 1.0, 24),
+      new THREE.MeshBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }),
+      maxMarks
+    );
+    const m4 = new THREE.Matrix4();
+    let n = 0;
+    for (const e of fr.enemies) {
+      if (!(e.flags & 1)) continue;
+      const q = projectPointFn(e.x, e.y, e.z, fr, repere.value, b);
+      if (!q) continue;
+      const r = repere.value === 'plane' ? (e.r / b.w2) * HW : Math.max(0.5, (e.r / Math.max(4, fr.cam.cz - e.z)) * HW);
+      m4.makeScale(r, r, 1);
+      m4.setPosition(q.nx * HW, q.ny * HH, 0.2);
+      cutMarks.setMatrixAt(n++, m4);
+    }
+    if (fr.beamCode === 2) {
+      for (const bm of fr.beams) {
+        const s = projectPointFn(bm.ox, bm.oy, bm.oz, fr, repere.value, b);
+        const e2 = projectPointFn(bm.tx, bm.ty, bm.tz, fr, repere.value, b);
+        if (!s || !e2) continue;
+        for (let i = 0; i <= 12; i++) {
+          const u = i / 12;
+          m4.makeScale(0.7, 0.7, 1);
+          m4.setPosition((s.nx + (e2.nx - s.nx) * u) * HW, (s.ny + (e2.ny - s.ny) * u) * HH, 0.3);
+          cutMarks.setMatrixAt(n++, m4);
+        }
+      }
+    }
+    cutMarks.count = n;
+    cutMarks.instanceMatrix.needsUpdate = true;
+    cutPlane.add(cutMarks);
+  }
+
+  diag.phase = fr.phase === 1 ? 'Couloir (P1)' : fr.phase === 2 ? `Boss (P2${fr.bossSub === 2 ? ' noyau' : ''})` : '—';
+  diag.floorY = `${(fr.floorY || 0).toFixed(1)} u`;
+  diag.speed = `${fr.speed.toFixed(0)} u/s`;
+  diag.threats = String(fr.enemies.filter((e) => e.flags & 1).length + fr.bolts.filter((bl) => !bl.fp).length);
+  if (currentGrid) {
+    const k = Math.min(currentGrid.Rt - 1, Math.max(0, Math.floor(playhead.value / currentGrid.cellT)));
+    const pMax = Math.max(1, ...currentGrid.pacing);
+    diag.density = `${((currentGrid.pacing[k] / pMax) * 100).toFixed(0)} %`;
+    const u = currentGrid.unfair[k];
+    const pct = u ? (u.freeFrac * 100).toFixed(0) : '100';
+    diag.unfairLabel = `${pct} % libre${u && u.freeFrac < 0.15 ? ' (MUR)' : ''}`;
+    diag.unfairTone = u && u.freeFrac < 0.15 ? 'bad' : u && u.freeFrac < 0.3 ? 'warn' : 'good';
+  }
+}
+
+function drawTimeline() {
+  const c = timelineRef.value;
+  if (!c || !activeRun.value) return;
+  const ctx = c.getContext('2d');
+  const Wc = c.width;
+  const Hc = c.height;
+  const T = runDuration.value || 1;
+  ctx.fillStyle = '#0a1120';
+  ctx.fillRect(0, 0, Wc, Hc);
+
+  const pacing = currentGrid?.pacing;
+  if (pacing) {
+    const max = Math.max(1, ...pacing);
+    ctx.beginPath();
+    for (let k = 0; k < pacing.length; k++) {
+      const x = (k / pacing.length) * Wc;
+      const y = Hc - 6 - (pacing[k] / max) * (Hc - 14);
+      k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.lineTo(Wc, Hc);
+    ctx.lineTo(0, Hc);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(56,189,248,0.12)';
+    ctx.fill();
+  }
+  for (const [t, name] of activeRun.value.events) {
+    const col = name === 'AUDIO_BOSS_BEAM_FIRE' ? '#f87171' : name === 'AUDIO_BOSS_BEAM_CHARGE' ? '#fbbf24' : null;
+    if (!col) continue;
+    ctx.fillStyle = col;
+    ctx.fillRect((t / T) * Wc - 1, 0, 2, Hc);
+  }
+  if (currentGrid?.unfair) {
+    ctx.fillStyle = 'rgba(248,113,113,0.9)';
+    for (const u of currentGrid.unfair) {
+      if (u.freeFrac < 0.15) ctx.fillRect(((u.k * currentGrid.cellT) / T) * Wc - 1, Hc - 5, 2, 5);
+    }
+  }
+  let prevPhase = -1;
+  ctx.font = '600 11px system-ui, sans-serif';
+  for (const fr of activeRun.value.frames) {
+    if (fr.phase !== prevPhase) {
+      const px0 = Math.max(4, (fr.t / T) * Wc + 4);
+      ctx.fillStyle = fr.phase === 2 ? '#fbbf24' : '#cbd5e1';
+      ctx.fillText(fr.phase === 1 ? 'P1 Couloir' : 'P2 Boss', px0, 12);
+      prevPhase = fr.phase;
+    }
+  }
+  const px = (playhead.value / T) * Wc;
+  ctx.fillStyle = '#57e6ff';
+  ctx.fillRect(px - 1.5, 0, 3, Hc);
+}
+
+function frameOrbitCamera() {
+  if (!camera || !controls || !ST4D_VIEW) return;
+  const L = runDuration.value * ST4D_VIEW.timeUnitsPerSecond;
+  controls.target.set(0, 0, L / 2);
+  camera.position.set(L * 0.62, L * 0.42, -L * 0.05);
+  camera.lookAt(0, 0, L / 2);
+  controls.maxDistance = Math.max(250, L * 2.4);
+  controls.update();
+}
+
+function pickWorldPointUnderCursor(clientX, clientY) {
+  if (!THREE || !raycaster || !camera || !glCanvasRef.value || !ST4D_VIEW) return null;
+  const rect = glCanvasRef.value.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const ndc = new THREE.Vector2(
+    ((clientX - rect.left) / rect.width) * 2 - 1,
+    -((clientY - rect.top) / rect.height) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  if (layerMap.tubes?.visible) {
+    const hits = raycaster.intersectObject(layerMap.tubes, true);
+    if (hits.length > 0) return hits[0].point;
+  }
+  const { hw: HW, hh: HH, timeUnitsPerSecond: TS } = ST4D_VIEW;
+  const box = new THREE.Box3(new THREE.Vector3(-HW, -HH, 0), new THREE.Vector3(HW, HH, runDuration.value * TS));
+  const pt = new THREE.Vector3();
+  return raycaster.ray.intersectBox(box, pt);
+}
+
+function calibrateCursorDepth(clientX, clientY) {
+  if (!THREE || !camera || !controls || camMode.value !== 'orbit') return;
+  const hit = pickWorldPointUnderCursor(clientX, clientY);
+  if (!hit) return;
+  const forward = new THREE.Vector3().subVectors(controls.target, camera.position).normalize();
+  const depth = new THREE.Vector3().subVectors(hit, camera.position).dot(forward);
+  if (depth >= controls.minDistance && depth <= controls.maxDistance) {
+    controls.target.copy(camera.position).addScaledVector(forward, depth);
+  }
+}
+
+function focusCursorTarget(clientX, clientY) {
+  if (!THREE || !camera || !controls || camMode.value !== 'orbit') return;
+  const hit = pickWorldPointUnderCursor(clientX, clientY);
+  if (!hit) return;
+  const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
+  const nextDist = Math.min(controls.maxDistance, Math.max(controls.minDistance, offset.length() * 0.72));
+  offset.setLength(nextDist);
+  controls.target.copy(hit);
+  camera.position.copy(hit).add(offset);
+  controls.update();
+}
+
+watch(selectedRunIdx, () => {
+  playhead.value = 0;
+  hiddenKinds.value = new Set();
+  rebuildVolume();
+  if (camMode.value === 'orbit') frameOrbitCamera();
+});
+watch([repere, voxelThresh], rebuildVolume);
+watch(layersVis, applyLayerVisibility, { deep: true });
+watch([pastWindow, futureWindow], updateClipPlaneConstants);
+
+onMounted(async () => {
+  const canvas = glCanvasRef.value;
+  if (!canvas) return;
+  const [threeMod, { OrbitControls }, constantsMod, telemetryMod, modelMod, builderMod] = await Promise.all([
+    import('three'),
+    import('three/addons/controls/OrbitControls.js'),
+    import('../../../data/st4d.constants.json'),
+    import('../../../data/st4d.telemetry.json'),
+    import('../utils/st4dModel.js'),
+    import('../utils/st4dSceneBuilder.js'),
+  ]);
+  THREE = threeMod;
+  ST4D_VIEW = modelMod.ST4D_VIEW;
+  projectPointFn = modelMod.projectPoint;
+  computeSt4dGridFn = modelMod.computeSt4dGrid;
+  buildSt4dSceneGroupFn = builderMod.buildSt4dSceneGroup;
+  disposeSubtreeFn = builderMod.disposeSubtree;
+
+  const cData = constantsMod.default || constantsMod;
+  const tData = telemetryMod.default || telemetryMod;
+  bindings.value = modelMod.extractBindings(cData);
+  runs.value = tData.runs.map((r) => ({
+    ...r,
+    frames: modelMod.decodeTelemetryRun(r, tData.kindList, tData.obsKindList),
+  }));
+
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.localClippingEnabled = true;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+  const w = canvas.parentElement?.clientWidth || 720;
+  renderer.setSize(w, props.height, false);
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x050a12);
+  scene.fog = new THREE.Fog(0x050a12, 520, 1700);
+  scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.95));
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
+  dirLight.position.set(80, 140, -60);
+  scene.add(dirLight);
+  camera = new THREE.PerspectiveCamera(55, w / props.height, 0.1, 2200);
+  raycaster = new THREE.Raycaster();
+  controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.14;
+  controls.screenSpacePanning = true;
+  controls.zoomToCursor = true;
+  controls.rotateSpeed = 0.62;
+  controls.panSpeed = 1.0;
+  controls.zoomSpeed = 0.9;
+  controls.minDistance = 8;
+  controls.mouseButtons = {
+    LEFT: THREE.MOUSE.ROTATE,
+    MIDDLE: THREE.MOUSE.PAN,
+    RIGHT: THREE.MOUSE.PAN,
+  };
+
+  const onPointerDown = (ev) => {
+    calibrateCursorDepth(ev.clientX, ev.clientY);
+  };
+  const onDblClick = (ev) => focusCursorTarget(ev.clientX, ev.clientY);
+  canvas.addEventListener('pointerdown', onPointerDown, true);
+  canvas.addEventListener('dblclick', onDblClick);
+  cleanupPointerHandlers = () => {
+    canvas.removeEventListener('pointerdown', onPointerDown, true);
+    canvas.removeEventListener('dblclick', onDblClick);
+  };
+
+  clipPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 9999), new THREE.Plane(new THREE.Vector3(0, 0, -1), 9999)];
+
+  cutPlane = new THREE.Group();
+  const { hw: HW, hh: HH, colors: COL } = ST4D_VIEW;
+  cutPlane.add(
+    new THREE.Mesh(
+      new THREE.PlaneGeometry(HW * 2, HH * 2),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })
+    ),
+    new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.PlaneGeometry(HW * 2, HH * 2)),
+      new THREE.LineBasicMaterial({ color: 0x57e6ff, transparent: true, opacity: 0.7 })
+    ),
+    new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff })),
+    new THREE.Mesh(
+      new THREE.RingGeometry(0.98, 1.0, 48),
+      new THREE.MeshBasicMaterial({ color: COL.reach, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+    )
+  );
+  scene.add(cutPlane);
+
+  rebuildVolume();
+  frameOrbitCamera();
+
+  resizeObs = new ResizeObserver(() => {
+    if (!renderer || !camera || !canvas.parentElement) return;
+    const nw = canvas.parentElement.clientWidth || 720;
+    camera.aspect = nw / props.height;
+    camera.updateProjectionMatrix();
+    renderer.setSize(nw, props.height, false);
+  });
+  resizeObs.observe(canvas.parentElement);
+
+  let last = performance.now();
+  viewerLoop = startViewportLoop(canvas, (now) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    const T = runDuration.value;
+    if (playing.value) {
+      let next = playhead.value + dt * playSpeed.value;
+      if (next > T) next = 0;
+      if (next < 0) next = T;
+      playhead.value = next;
+    }
+    updateClipPlaneConstants();
+    updateCutSlice();
+    drawTimeline();
+    if (camMode.value === 'fly') {
+      const fr = frameAtTime(playhead.value);
+      if (fr) {
+        const p = projectPointFn(fr.ship.x, fr.ship.y, fr.ship.z, fr, repere.value, bindings.value);
+        const nx = p ? p.nx : 0;
+        const ny = p ? p.ny : 0;
+        const tz = playhead.value * ST4D_VIEW.timeUnitsPerSecond;
+        camera.position.set(nx * HW * 0.9, ny * HH * 0.9, tz - 1.5);
+        controls.target.set(0, 0, tz + 30);
+      }
+    }
+    controls.update();
+    renderer.render(scene, camera);
+  });
+});
+
+onBeforeUnmount(() => {
+  cleanupPointerHandlers?.();
+  if (sceneRoot && disposeSubtreeFn) disposeSubtreeFn(sceneRoot);
+  if (cutPlane && disposeSubtreeFn) disposeSubtreeFn(cutPlane);
+  disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, renderer });
+});
+</script>
+
+<template>
+  <div class="st4d-card">
+    <div class="st4d-toolbar">
+      <label class="st4d-ctrl">
+        <span>Secteur</span>
+        <select v-model.number="selectedRunIdx">
+          <option v-for="(r, i) in runs" :key="r.level" :value="i">{{ r.label }}</option>
+        </select>
+      </label>
+      <label class="st4d-ctrl">
+        <span>Repère</span>
+        <select v-model="repere">
+          <option value="plane">Plan de manœuvre (x, y)</option>
+          <option value="ndc">Trame écran (NDC)</option>
+        </select>
+      </label>
+      <div class="st4d-ctrl">
+        <button type="button" :class="{ active: camMode === 'orbit' }" @click="camMode = 'orbit'; frameOrbitCamera()">Orbite</button>
+        <button type="button" :class="{ active: camMode === 'fly' }" @click="camMode = 'fly'">Vol</button>
+        <button type="button" title="Recadrer le volume Ω entier" @click="camMode = 'orbit'; frameOrbitCamera()">Recadrer</button>
+      </div>
+      <div class="st4d-bindings">
+        Ω: x ∈ [{{ bindings.bx.min }}, {{ bindings.bx.max }}] u · y ∈ [{{ bindings.by.min }}, {{ bindings.by.max }}] u (plancher+) · T = {{ bindings.stageT }} s · <span style="opacity:.8">Gauche: orbiter · Droit/Maj: pan 1:1 · Molette: zoom curseur · 2×clic: centrer</span>
+      </div>
+    </div>
+
+    <div class="st4d-body">
+      <div class="st4d-canvas-wrap">
+        <canvas ref="glCanvasRef" :style="{ width: '100%', height: height + 'px', display: 'block' }"></canvas>
+      </div>
+
+      <aside class="st4d-side">
+        <div class="st4d-group">
+          <strong>Couches</strong>
+          <label><input v-model="layersVis.tubes" type="checkbox" /> Trajectoires (tubes)</label>
+          <div v-if="layersVis.tubes && kindLegend.length" class="st4d-kind-legend">
+            <button
+              v-for="item in kindLegend"
+              :key="item.kind"
+              type="button"
+              class="st4d-kind-chip"
+              :class="{ off: hiddenKinds.has(item.kind) }"
+              :title="'Afficher/masquer ' + item.kind"
+              @click="toggleKind(item.kind)"
+            >
+              <span class="sw" :style="{ background: item.color }"></span>
+              <span>{{ item.kind }} ({{ item.count }})</span>
+            </button>
+            <div class="st4d-kind-hint">dégradé clair ● spawn → sombre ▸ fin</div>
+          </div>
+          <label><input v-model="layersVis.obstacles" type="checkbox" /> Obstacles décor (portiques)</label>
+          <label><input v-model="layersVis.needles" type="checkbox" /> Tirs ennemis (aiguilles)</label>
+          <label><input v-model="layersVis.veils" type="checkbox" /> Laser boss (voile)</label>
+          <label><input v-model="layersVis.tele" type="checkbox" /> Télégraphies (charge)</label>
+          <label><input v-model="layersVis.voxels" type="checkbox" /> Densité (voxels)</label>
+          <label><input v-model="layersVis.safes" type="checkbox" /> Zones mortes (≥8 s)</label>
+          <label><input v-model="layersVis.ship" type="checkbox" /> Vaisseau &amp; atteignable</label>
+        </div>
+
+        <div class="st4d-group">
+          <strong>Paramètres</strong>
+          <label>Seuil voxels: <b>{{ voxelThresh }}</b>
+            <input v-model.number="voxelThresh" type="range" min="1" max="8" step="1" />
+          </label>
+          <label>Passé: <b>{{ pastWindow >= 110 ? 'tout' : pastWindow + ' s' }}</b>
+            <input v-model.number="pastWindow" type="range" min="1" max="110" step="1" />
+          </label>
+          <label>Futur: <b>{{ futureWindow >= 110 ? 'tout' : futureWindow + ' s' }}</b>
+            <input v-model.number="futureWindow" type="range" min="1" max="110" step="1" />
+          </label>
+          <label>Réaction Δt: <b>{{ reachDt.toFixed(2) }} s</b>
+            <input v-model.number="reachDt" type="range" min="0" max="2" step="0.05" />
+          </label>
+        </div>
+
+        <div class="st4d-group st4d-diag">
+          <strong>Diagnostics coupe</strong>
+          <div><span>Phase</span><b>{{ diag.phase }}</b></div>
+          <div><span>Plancher</span><b>{{ diag.floorY }}</b></div>
+          <div><span>Vitesse</span><b>{{ diag.speed }}</b></div>
+          <div><span>Menaces</span><b>{{ diag.threats }}</b></div>
+          <div><span>Densité P(t)</span><b>{{ diag.density }}</b></div>
+          <div><span>Pire zone morte</span><b>{{ diag.worstSafe }}</b></div>
+          <div><span>Espace libre</span><b :class="diag.unfairTone">{{ diag.unfairLabel }}</b></div>
+          <div><span>Murs (&lt;15%)</span><b>{{ diag.unfairSlicesTotal }} tranches</b></div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="st4d-timeline">
+      <div class="st4d-tl-row">
+        <button type="button" @click="playing = !playing">{{ playing ? 'Pause' : 'Lecture' }}</button>
+        <button type="button" :class="{ active: playSpeed === -1 }" @click="playSpeed = -1; playing = true">&lt;&lt;</button>
+        <button type="button" :class="{ active: playSpeed === 0.25 }" @click="playSpeed = 0.25; playing = true">×0,25</button>
+        <button type="button" :class="{ active: playSpeed === 1 }" @click="playSpeed = 1; playing = true">×1</button>
+        <input v-model.number="playhead" type="range" min="0" :max="runDuration" step="0.05" class="st4d-scrub" />
+        <span class="st4d-tinfo">t = {{ playhead.toFixed(1) }} / {{ runDuration.toFixed(1) }} s</span>
+      </div>
+      <canvas ref="timelineRef" width="1200" height="52" class="st4d-tl-canvas"></canvas>
+    </div>
+  </div>
+</template>

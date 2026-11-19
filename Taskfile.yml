@@ -210,6 +210,22 @@ tasks:
       - task: doc:build
       - gitleaks dir --config .gitleaks.toml --no-banner --redact ./docs/.vitepress/dist
 
+  st4d:extract:
+    desc: Extraire le manifeste dynamique ST4D (probes + scans src/) vers docs/data/st4d.constants.json
+    cmds:
+      - node ./scripts/st4d/extract_constants.mjs
+
+  st4d:replay:
+    desc: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/data/st4d.telemetry.json
+    cmds:
+      - node ./scripts/st4d/headless_replay.mjs
+
+  st4d:sync:
+    desc: Régénérer manifeste et télémétrie ST4D (extract + replay) depuis src/
+    cmds:
+      - task: st4d:extract
+      - task: st4d:replay
+
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
     cmds:

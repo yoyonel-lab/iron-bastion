@@ -64,6 +64,8 @@ export default withMermaid(
             { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
             { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },
+            { text: 'Cartographie ST4D (Ω)', link: '/explanation/cartographie-spatiotemporelle' },
+            { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
           ],
         },
         {
@@ -72,6 +74,7 @@ export default withMermaid(
             { text: 'Inspecteur 23 Modèles 3D', link: '/labo/inspecteur-arwing-et-modeles' },
             { text: 'Biomes, Ciel & Océan GGX', link: '/labo/biomes-et-shaders' },
             { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
+            { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },
           ],
         },
         {
