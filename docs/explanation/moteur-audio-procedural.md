@@ -12,7 +12,8 @@ flowchart LR
   subgraph Sources["Voix Éphémères & Bus Pistes"]
     SFX["SFX Voices (Lasers, Hits, Explosions)"]
     ENG["G-Diffuser Turbine + Afterburner Noise"]
-    TRK["16 Pistes MIDI BGM (GainNode -> StereoPanner)"]
+    TRK["7–9 Pistes Actives (Score courant -> StereoPanner)"]
+    VIB["sharedVibLfo unique (5.65 Hz) -> GainNote"]
     COM["Radio Formant Comms + Squelch"]
     SUB_IN["Sub-Bass Fundamental (Punch / Timpani / Bass)"]
   end
@@ -46,7 +47,12 @@ flowchart LR
   TRK -. "trumpet / lead_strings" .-> DLY
 ```
 
-- **Optimisation mobile (`_initMobileGraph`)** : désactivation du `ConvolverNode` (`sfxReverbMix: 0`), suppression des `WaveShaper` superflus et simplification turbine. `[état: actuel]` `latencyHint: 'interactive'` appliqué uniformément depuis A1/C2 (`-210 ms` de latence sans surcoût CPU mesuré par rapport au `[état: cible historique]` `'playback'`).
+- **Optimisations mobiles ciblées (`isCoarsePointer` & `MOBILE`)** :
+  - **Tampon adaptatif `latencyHint`** : `'playback'` (`~21.3 ms` / `1024` frames) appliqué dès `preset === 'MOBILE'` ou pointeur tactile (`isCoarsePointer`), tandis que le desktop conserve `'interactive'` (`5.33 ms`). Sur **Redmi Note 13 Pro+ 5G** (`bt_a2dp`, `48 kHz`), `'interactive'` engendrait `149` dépassements de deadline (`> 5.33 ms` sur `22/30` cellules, jusqu'à `17.29 ms`) provoquant des crépitements ; `'playback'` offre `4×` de marge sans impact perceptible face à la latence Bluetooth (`168–189 ms`) et ramène les underruns à **`0 / 30`**.
+  - **Routage par score actif uniquement (`_setScoreBusConnected`)** : seules les `7–9` pistes du score en cours sont reliées à `bgmDuckGain`/`delaySend` (au lieu des `45` pistes / `~110` nœuds persistants des `6` partitions simultanées).
+  - **LFO vibrato unique partagé (`sharedVibLfo`)** : un oscillateur `5.65 Hz` réutilisé par toutes les voix soutenues et déconnecté proprement en fin de note (`bindEndedDisconnect`).
+  - **Graphe allégé sur tactile** : `_initMobileGraph` supprime `ConvolverNode`, `WaveShaper` et réduit le Timpani `MOBILE` à `1` membrane + `1` sub ; sur `PERFORMANCE..ULTRA` tactiles, l'IR du `ConvolverNode` est raccourcie (`0.42 s` Performance, `0.65 s` Balanced/High/Ultra vs `1.25 s` desktop).
+  - **Vol de voix et sidechain sans clic (`_tryStealOldestVoice` / `_duckMix`)** : rampe linéaire `12 ms` avant déconnexion différée de la voix évincée + `cancelAndHoldAtTime` sur `bgmDuckGain` lors des chevauchements d'explosions/tirs boss (`-40.9 %` CPU audio total sur 30 stages, `-60.8 %` sur `PERFORMANCE/sector1`).
 
 ## 2. Synthèse Spectrale (`PeriodicWave`) & Modélisation Physique
 

@@ -22,14 +22,15 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 | `3_new_mobile_b8` (`resScale 80`, `bloomDiv 8`) | **60.6** (`59.5`) | `16.50 ms` | `0.80 / 0.18 / 4.83` | `96 / 9k` | `723×325` (`bloomDiv 8`) |
 | `8_level2_mobile` (*Red Canyon*) | **60.1** (`59.9`) | `16.63 ms` | `0.65 / 0.13 / 4.64` | `131 / 8k` | `723×325` (`bloomDiv 8`) |
 | `9_boss1_mobile` (*Iron Bastion Boss*) | **60.5** (`59.9`) | `16.54 ms` | `1.12 / 0.12 / 4.15` | `79 / 9k` | `723×325` (`bloomDiv 8`) |
+| Post-optimisation audio mobile (`2026-11-19`) | **118.1–120.3** (`60.2–119`) | `8.31–8.47 ms` | `0.24 / 0.08 / 2.62–3.46` | `80–189` / `9k–90k` | `588×264` (`21.3 ms` DSP, `0` underrun) |
 
 ### Observations sur les presets sur smartphone
 
-- **`MOBILE`** (`588×264`, `155k px`) : `114.1–119.9 FPS` (`1% Low 59.9–119 FPS`, `Sim CPU 0.28–0.44 ms`) validé post-refonte 3 moteurs + solveur SAT/MTV — défaut recommandé sur tactile.
-- **`PERFORMANCE`** (`678×305`, `207k px`) : `109.1–120.3 FPS` (`Sim CPU 0.31–0.56 ms`), sensible à la montée thermique (`> 61 °C`).
-- **`BALANCED`** (`1017×457`, `bloomDiv: 8`, scaler `fpsFloor: 60`) : `110.2–120.2 FPS` (`Sim CPU 0.28–0.56 ms`, `Sub 2.40–4.13 ms`).
-- **`HIGH`** (`1220×548`) : `90.7–108.3 FPS` (`Sim CPU 0.37–0.59 ms`).
-- **`ULTRA`** (`1582×711` / `1028×462`, `MSAA 4×`) : saturé par la bande passante TBDR (`23.1–56.2 FPS` selon scène), réservé au desktop.
+- **`MOBILE`** (`588×264`, `155k px`) : `118.1–120.3 FPS` (`1% Low 60.2–119 FPS`, `Sim CPU 0.24–0.42 ms`, `0` underrun audio) validé post-optimisation audio mobile — défaut recommandé sur tactile.
+- **`PERFORMANCE`** (`678×305`, `207k px`) : `116.3–119.9 FPS` (`Sim CPU 0.24–0.41 ms`, CPU audio `-60.8 %` en secteur 01, `0` underrun).
+- **`BALANCED`** (`1017×457`, `bloomDiv: 8`, scaler `fpsFloor: 60`) : `104.1–119.9 FPS` (`Sim CPU 0.26–0.48 ms`, `0` underrun).
+- **`HIGH`** (`1220×548`) : `82.5–115.7 FPS` (`HIGH/sector1`: `67.8 → 111.4 FPS`, `0` underrun).
+- **`ULTRA`** (`1582×711` / `1028×462`, `MSAA 4×`) : saturé par la bande passante TBDR (`24.6–57.8 FPS` selon scène), CPU audio `-35.9 %` en trace finale, réservé au desktop.
 
 ## Stockage résilient & reconstruction
 
