@@ -103,10 +103,14 @@
     - `5_sector3_amazon` : **`327–340 → 189–202` calls (`-41 %`)**, `105,6k → 89,5k` tris ; `MOBILE` **`113,2 → 118,4 FPS`** (`Sub 4,85 → 4,21 ms`).
     - `BALANCED` couloir 1 : **`91,7 → 116,3 FPS`** (`max 342,4 → 25,0 ms`) ; `HIGH` **+5,3 à +38,7 FPS** sur les 6 stages (`max <= 41,6 ms`).
     - Limite résiduelle observée : un pic isolé `541,5 ms` sur `PERFORMANCE` `1_sector1_corridor` (à surveiller ; `C2` pré-rendu BGM et `C3` split `physics.js` suivent).
-- [ ] **C2 · Pré-rendu BGM via `OfflineAudioContext` (lazy par niveau)** *(P1 — Audio)*
-  - **Cible** : `src/audio/SoundEngine.js`
-  - **Action** : pré-rendre les boucles par bus de piste (mono int16) pour conserver mute/EQ/duck/crossfade actifs tout en remplaçant la synthèse note-à-note runtime ; ajouter `steal-oldest`, `devicechange` et rebuild contexte si bascule `MOBILE` ↔ desktop.
-  - **Critère** : chute de `webaudioRenderMs` (`1475 ms` → objectif `< 150 ms` / 2500 ms) dans la trace Chrome `task perf:matrix`.
+- [x] **C2 · Politique `steal-oldest`, `devicechange` & rebuild `MOBILE` ↔ desktop (pré-rendu BGM invalidé empiriquement)** *(P1 — Audio)*
+  - **Cible** : `src/audio/SoundEngine.js`, `src/ui/settingsPanel.js`
+  - **Action retenue** : implémentation de `steal-oldest` (`_tryStealOldestVoice` + isolation par `_sfxOut()` gain node par voix), listener `navigator.mediaDevices` `devicechange`, et rebuild complet du contexte/graphe (`syncPresetGraph()`) sur bascule `MOBILE` ↔ desktop.
+  - **Validation A/B/C Redmi (`ULTRA` Boss 3 vs `MOBILE`, trace Chrome 2500 ms)** :
+    - `ULTRA` `1_midi_live` : `AudioDestination::Render` **`1567,22 ms`** (`CPU S 3,70 ms`, `19,6 FPS`).
+    - `ULTRA` `2_prerender_loop` (`OfflineAudioContext`) : **`1486,40 ms`** (`-5,2 %` seulement) au prix de `CPU S 4,74 ms` (`+28 %` setup, `18,0 FPS`).
+    - `ULTRA` `3_bgm_off` (**BGM coupée**) : **`1533,75 ms`** (`20,5 FPS`) — `MOBILE` nu (`6_boss3_mecha_boa`) : **`847,75 ms`**.
+    - **Verdict** : le seuil `< 150 ms / 2500 ms` est irréaliste sous Chromium/Android (`~848 ms` de plancher fixe HAL/A2DP sur `MOBILE`), et les `+686 ms` desktop viennent du graphe permanent (`ConvolverNode` / `WaveShaperNode` / ~48 `BiquadFilter` des 6 scores), pas du scheduler MIDI → prototype `OfflineAudioContext` retiré (zéro surcoût RAM/setup inutile).
 - [ ] **C3 · Découpage `physics.js` & Outbox sim → présentation** *(P1 — Architecture)*
   - **Cible** : `src/gameplay/physics.js`, `src/core/loop.js`, `src/gameplay/input.js`, `src/core/arena.js`, `eslint.config.mjs`
   - **Action** : extraire `missionDirector.js`, `combatSystem.js`, `bossSystem.js`, `collisions.js`, `cameraRig.js`, `sector.js` ; introduire un ring-buffer Outbox d'événements (audio/haptics/DOM hors simulation) ; déplacer `loop.js` (`visibilitychange` + `stop()`) et `input.js` (`input/keyboardMouse.js`) ; ajouter `no-restricted-imports` dans `eslint.config.mjs` ; figer contrat `debugApi.js`.
@@ -146,3 +150,4 @@
 | `2026-11-18` | `B1–B5` (Phase B) | `[x]` | `TransitionDirector` (`bossApproach` avec `flee` + `ORBIT_BOSS`, `bossVictory` whiteout + `#sector-banner`, `playerDeath` tumble + `retrySector`, `missionIntro`), `crossfadeBgm` + `playStinger` + `duckForComms`, validation `task verify`. | en attente commit |
 | `2026-11-18` | `B6` (Profiling Phase B) | `[x]` | E2E WebGL `rTr` + profil ADB live transitions (`MOBILE` `118,6/109,4 FPS`, `BALANCED` pic `1013,2 ms` au reveal boss → `C1`) + matrice 5×6 (`MOBILE`/`BALANCED` stables, départ chaud `57,2→64,8°C`). | `2026-11-18T16-44-46-103Z` / `16-50-22-479Z` |
 | `2026-11-18` | `C1` (Phase C) | `[x]` | `fbInsts` (3 `InstancedMesh`), `junglebank` instanciées + low-poly, `precompileSceneShaders` (`renderer.compile`) ; `BALANCED` approach `1013,2 → 49,8 ms`, L3 `340 → 202 calls`, `MOBILE` `118,4–120 FPS`. | `2026-11-18T17-02-35-664Z` / `17-08-15-331Z` |
+| `2026-11-18` | `C2` (Phase C) | `[x]` | `steal-oldest`, `devicechange` et `syncPresetGraph()` (`MOBILE` ↔ desktop) conservés ; A/B/C Redmi (`ULTRA` Boss 3 : MIDI `1567 ms` vs Offline `1486 ms` vs BGM OFF `1534 ms`, plancher `MOBILE` `848 ms`) prouve que le goulot vient du graphe permanent (`Convolver`/`WaveShaper`), pas du MIDI → `OfflineAudioContext` retiré. | en attente commit |
