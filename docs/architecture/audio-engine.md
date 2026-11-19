@@ -55,7 +55,7 @@ flowchart LR
 ```
 
 ### Optimisations spécifiques `MOBILE` (`_initMobileGraph`)
-Sur cible mobile (`preset === 'MOBILE'`, `latencyHint: 'playback'`) :
+Sur cible mobile (`preset === 'MOBILE'`) — `[état: actuel]` `latencyHint: 'interactive'` unifié depuis Phase A1 *(remplace `[état: cible]` historique `'playback'` qui ajoutait +185–210 ms de latence sans gain CPU)* :
 - **Court-circuitage DSP lourd** : pas de `ConvolverNode` stéréo (`sfxReverbMix: 0`), pas de `WaveShaper` sur les bus SFX/Sub, oscillateur turbine unique (`PeriodicWave` turbine + `lowpass`), et buffers pré-calculés (`1.0 s`).
 - **Ondes spectrales & percussions physiques à coût nul** : les tables `PeriodicWave` 24 harmoniques, les formants de caisse par piste et les buffers de caisse claire multi-couches (`snareMainBuf` / `snareGhostBuf`) s'exécutent nativement en C++ dans le thread WebAudio sans surcoût CPU sur ARM.
 
@@ -99,9 +99,9 @@ Pour éviter l'accumulation de nœuds zombies sur les entrées de `sfxGain`, `bg
    - **Sector 01 — Corridor (`PHASE1_BGM_SCORE`)** : *Star Fox — Asteroids* (`162 BPM`, `PPQ 256`, `9 pistes`, `3 398 notes`, [src/audio/phase1BgmData.js](../../src/audio/phase1BgmData.js)).
    - **Sector 01 — Boss *Iron Bastion* (`BOSS_BGM_SCORE`)** : *Star Fox 2 — Battleship* (`160 BPM`, `PPQ 192`, `7 pistes`, `2 650 notes`, [src/audio/bossBgmData.js](../../src/audio/bossBgmData.js)).
    - **Sector 02 — Corridor *Red Canyon* (`LEVEL2_BGM_SCORE`)** : *Star Fox — Titania* (`128 BPM`, `PPQ 120`, `8 pistes`, `4 113 notes`, [src/audio/level2BgmData.js](../../src/audio/level2BgmData.js)).
-   - **Sector 02 — Boss *Canyon Goliath* (`BOSS2_BGM_SCORE`)** : *Star Fox — Titania Boss* (`88/176 BPM`, `PPQ 120`, `7 pistes`, `3 634 notes`, [src/audio/level2BgmData.js](../../src/audio/level2BgmData.js)).
-   - **Sector 03 — Corridor *Guiana Amazon* (`LEVEL3_BGM_SCORE`)** : *Guiana Canopy* (`136 BPM`, `PPQ 120`, `7 pistes`, [src/audio/level3BgmData.js](../../src/audio/level3BgmData.js)).
-   - **Sector 03 — Boss *Mecha-Boa* (`BOSS3_BGM_SCORE`)** : *Mecha-Boa Constrictor* (`168 BPM`, `PPQ 120`, `7 pistes`, [src/audio/level3BgmData.js](../../src/audio/level3BgmData.js)).
+   - **Sector 02 — Boss *Canyon Goliath* (`BOSS2_BGM_SCORE`)** : *Star Fox — Titania Boss* (`88 BPM`, `PPQ 120`, `7 pistes`, `3 634 notes`, [src/audio/level2BgmData.js](../../src/audio/level2BgmData.js)).
+   - **Sector 03 — Corridor *Guiana Amazon* (`LEVEL3_BGM_SCORE`)** : *Guiana Canopy* (`116 BPM`, `PPQ 120`, `7 pistes`, [src/audio/level3BgmData.js](../../src/audio/level3BgmData.js)).
+   - **Sector 03 — Boss *Mecha-Boa* (`BOSS3_BGM_SCORE`)** : *Mecha-Boa Constrictor* (`152 BPM`, `PPQ 120`, `7 pistes`, [src/audio/level3BgmData.js](../../src/audio/level3BgmData.js)).
 3. **Isolation du Sidechain Ducking (`bgmDuckGain`)** :
    `_duckMix()` pilote uniquement `bgmDuckGain.gain` (avec `cancelScheduledValues(t)` préalable), sans jamais toucher à `bgmGain.gain` qui reste exclusivement contrôlé par `applyVolumes()` et le bouton `BGM: ON/OFF` (`KeyN`).
 4. **Filtrage d'état `setThrust` & `silenceEngine()`** :
@@ -128,6 +128,6 @@ task bgm
 ```
 
 Fonctionnalités de `bgm.html` :
-- Bascule temps réel entre les **6 partitions BGM** : **Sector 01: Asteroids (162 BPM)**, **Boss 01: Battleship (160 BPM)**, **Sector 02: Titania Canyon (128 BPM)**, **Boss 02: Titania Goliath (176 BPM)**, **Sector 03: Guiana Amazon (136 BPM)** et **Boss 03: Mecha-Boa (168 BPM)**.
+- Bascule temps réel entre les **6 partitions BGM** : **Sector 01: Asteroids (162 BPM)**, **Boss 01: Battleship (160 BPM)**, **Sector 02: Titania Canyon (128 BPM)**, **Boss 02: Titania Goliath (88 BPM)**, **Sector 03: Guiana Amazon (116 BPM)** et **Boss 03: Mecha-Boa (152 BPM)**.
 - Réglages Master, BGM, Sub-Bass Punch, Space Reverb, Stereo Delay et **EQ 3 bandes** (`Low 120Hz`, `Mid 1.2kHz`, `High 4.8kHz` en `dB`).
 - Console multipiste par instrument (**Mute**, **Gain `0..200%`**, **Pan `L/R`**).

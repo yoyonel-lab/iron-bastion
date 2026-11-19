@@ -134,5 +134,5 @@ Implémentés dans [src/core/settings.js](../../src/core/settings.js) (`PRESETS.
 | `bloomDiv` / `bloomStr` | `4` / `0.16` | **`8`** / **`0.16`** | Halo HDR conservé, **-50 % à -60 % coût GPU Bloom** |
 | `grain` / `ca` / `ibl` | `0.02` / `0.0006` / `0.45` | **`0.02` / `0.0005` / `0.45`** | Grain 35mm, split-toning, AgX et reflets IBL conservés |
 | `sfxReverbMix` | `0.22` | **`0`** (`ConvolverNode` déconnecté) | Slapback delay conservé, supprime la convolution stéréo |
-| `audioMaxVoices` | `32` | **`16`** + `latencyHint: 'playback'` | Réduit les réveils audio Android et le pic de voix |
+| `audioMaxVoices` | `32` | **`16`** (`[état: actuel]` `latencyHint: 'interactive'` depuis A1 ; `[état: cible historique]` `'playback'`) | Réduit les réveils audio Android sans pénalité de latence (`-210 ms`) |
 | `muted` | Gain à `0` | **`ctx.suspend()`** | `0 %` CPU audio quand coupé |

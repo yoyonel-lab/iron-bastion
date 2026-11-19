@@ -5,7 +5,7 @@ pageClass: wide-benchmarks
 
 # Benchmarks Mobiles & Historique (`Redmi Note 13 Pro+ 5G`)
 
-Tableau de bord interactif des campagnes de profiling Android exécutées sur smartphone réel via ADB + Brave/Chrome CDP (scénario standardisé [iron-bastion-matrix-5x4x5s.json](../../benchmarks/scenarios/iron-bastion-matrix-5x4x5s.json)).
+Tableau de bord interactif des campagnes de profiling Android exécutées sur smartphone réel via ADB + Brave/Chrome CDP (scénario standardisé [iron-bastion-matrix-auto.json](../../benchmarks/scenarios/iron-bastion-matrix-auto.json)).
 
 <PerfBenchmarkDashboard />
 
@@ -37,16 +37,16 @@ Mesures réalisées sur **Xiaomi Redmi Note 13 Pro+ 5G (`23090RA98G`, Dimensity 
    - La montée thermique CPU/GPU HAL (`33.6→61.7°C` en campagne précédente) déclenche du DVFS qui fait glisser `HIGH` de `63–110 FPS` à `39.5–62.1 FPS`.
    - Sur Android non-rooté, `requestAnimationFrame` est calé sur le VSync SurfaceFlinger (`8.33 ms` à `120 Hz`) : tout dépassement saute aux paliers `16.7 / 25 / 33.3 / 50 ms` (`60 / 40 / 30 / 24 FPS`). De plus, HyperOS `is_smart_fps=1` redescend l'écran à `60 Hz` après quelques secondes sans contact tactile.
 
-### 3. Diagnostic Latence Audio (`493–509 ms` en `MOBILE` vs `261–277 ms` en `PERFORMANCE..ULTRA`)
+### 3. Diagnostic Latence Audio (`493–509 ms` en `MOBILE` vs `261–277 ms` en `PERFORMANCE..ULTRA` — `[état: historique pré-A1]`)
 
 - **Routage Bluetooth A2DP actif (`bt_a2dp`)** : ajoute ~`256–272 ms` d'`outputLatency` sans fil (encodage + buffer casque).
-- **`latencyHint: 'playback'` en preset `MOBILE`** ([src/audio/SoundEngine.js](../../src/audio/SoundEngine.js)) : ajoute **~`185–210 ms`** supplémentaires (`21.3 ms` `baseLatency` + `472–488 ms` `outputLatency`) par rapport à `'interactive'` (`5.3 ms` `baseLatency` + `256–272 ms` `outputLatency` sur tous les autres presets).
+- **`[état: cible historique]` `latencyHint: 'playback'` en preset `MOBILE`** ([src/audio/SoundEngine.js](../../src/audio/SoundEngine.js)) : ajoutait ~`185–210 ms` (`21.3 ms` `baseLatency` + `472–488 ms` `outputLatency`). **`[état: actuel]` (depuis A1/C2)** : `latencyHint: 'interactive'` appliqué sur tous presets (`261–277 ms` sur A2DP BT).
 
-### 4. Pistes d'optimisation (non encore appliquées)
+### 4. Pistes d'optimisation (historique pré-Phase A → appliquées)
 
-- Passer `MOBILE` (ou un preset dédié) à `latencyHint: 'interactive'` tout en gardant `convolver` désactivé et `bloomDiv: 8` / `pomMode: 0`.
-- Remplacer `elBossBar.style.width` par `transform: scaleX(...)` dans [src/ui/hud.js](../../src/ui/hud.js) pour éliminer les ~`120` layouts/s en couloir.
-- Tester un profil intermédiaire mobile (`resScale: 75`, `dprCap: '1.0'`, `pomMode: 0`, `bloomDiv: 8`, `ca: 0`, `grain: 0`).
+- `[x]` Passer `MOBILE` à `latencyHint: 'interactive'` tout en gardant `convolver` désactivé et `bloomDiv: 8` / `pomMode: 0` (Phase A1).
+- `[x]` Remplacer `elBossBar.style.width` par `transform: scaleX(...)` dans [src/ui/hud.js](../../src/ui/hud.js) pour éliminer les ~`120` layouts/s en couloir (Phase A2).
+- `[x]` Tester un profil intermédiaire mobile (`BALANCED` avec `bloomDiv: 8`, `fpsFloor: 60` bidirectionnel — Phase C5).
 
 ---
 
