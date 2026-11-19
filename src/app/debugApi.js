@@ -1,0 +1,142 @@
+const BENCHMARK_STAGES = Object.freeze([
+  {
+    id: '1_sector1_corridor',
+    label: 'Sector 01: Offshore Corridor',
+    setupJs:
+      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.startMission({ startLevel: 1, jumpToBoss: false }); g.state.fireHeld = true; })()',
+    guardJs: '',
+  },
+  {
+    id: '2_boss1_iron_bastion',
+    label: 'Sector 01 Boss: Iron Bastion',
+    setupJs:
+      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(1); g.state.fireHeld = true; })()',
+    guardJs: '',
+  },
+  {
+    id: '3_sector2_canyon',
+    label: 'Sector 02: Red Canyon',
+    setupJs:
+      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel2(); g.state.fireHeld = true; })()',
+    guardJs: '',
+  },
+  {
+    id: '4_boss2_goliath',
+    label: 'Sector 02 Boss: Canyon Goliath',
+    setupJs:
+      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(2); g.state.fireHeld = true; })()',
+    guardJs: '',
+  },
+  {
+    id: '5_sector3_amazon',
+    label: 'Sector 03: Guiana Amazon',
+    setupJs:
+      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel3(); g.state.fireHeld = true; })()',
+    guardJs: '',
+  },
+  {
+    id: '6_boss3_mecha_boa',
+    label: 'Sector 03 Boss: Mecha-Boa',
+    setupJs:
+      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(3); g.state.fireHeld = true; })()',
+    guardJs: '',
+  },
+]);
+
+/**
+ * Frozen contract for window.__IRON_BASTION__ consumed by Playwright E2E checks
+ * and the Android ADB benchmark matrix runner.
+ */
+export function createDebugApi({
+  state,
+  kin,
+  arwing,
+  boss,
+  canyonBoss,
+  boaBoss,
+  arenas,
+  sceneryList,
+  canyonSceneryList,
+  jungleSceneryList,
+  camera,
+  orbitControls,
+  settings,
+  postfx,
+  renderer,
+  sound,
+  touch,
+  gamepad,
+  haptics,
+  sim,
+  photo,
+  uiPanelRef,
+  getLoopRef,
+  flushOutbox = () => {},
+}) {
+  return Object.freeze({
+    state,
+    kin,
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    arenas,
+    enemies: arenas.allEnemySlots,
+    sceneryList,
+    canyonSceneryList,
+    jungleSceneryList,
+    camera,
+    orbitControls,
+    settings,
+    postfx,
+    renderer,
+    applySettings: uiPanelRef.applySettingsToEngine,
+    getLoopStats: () => getLoopRef().getStats(),
+    sound,
+    touch,
+    gamepad,
+    haptics,
+    togglePhotoMode: photo.togglePhotoMode,
+    toggleProfiler: uiPanelRef.toggleProfiler,
+    toggleSettings: uiPanelRef.toggleSettings,
+    enterLevel2: (...args) => {
+      sim.enterLevel2(...args);
+      flushOutbox();
+    },
+    enterLevel3: (...args) => {
+      sim.enterLevel3(...args);
+      flushOutbox();
+    },
+    enterPhase2Boss: (...args) => {
+      sim.enterPhase2Boss(...args);
+      flushOutbox();
+    },
+    startMission: (...args) => {
+      sim.startMission(...args);
+      flushOutbox();
+    },
+    retrySector: (...args) => {
+      sim.retrySector(...args);
+      flushOutbox();
+    },
+    skipTransition: (...args) => {
+      sim.skipTransition(...args);
+      flushOutbox();
+    },
+    triggerNovaBomb: (...args) => {
+      sim.triggerNovaBomb(...args);
+      flushOutbox();
+    },
+    stepPhysics: (dt) => {
+      sim.stepPhysics(dt);
+      flushOutbox();
+    },
+    getBenchmarkStages: () => BENCHMARK_STAGES,
+    getDrawCalls: () => renderer.info.render.calls,
+    getMemoryInfo: () => ({
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      arena: arenas.getStats(),
+    }),
+  });
+}

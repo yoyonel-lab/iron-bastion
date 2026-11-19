@@ -32,6 +32,87 @@ export default [
     },
   },
   {
+    files: ['src/core/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '../entities/*',
+                '../gameplay/*',
+                '../graphics/*',
+                '../audio/*',
+                '../input/*',
+                '../ui/*',
+                '../app/*',
+              ],
+              message: 'src/core must stay foundational and cannot import higher layers.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/entities/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../gameplay/*', '../audio/*', '../ui/*', '../app/*', '../input/*'],
+              message: 'src/entities cannot import simulation, audio, input, ui, or app layers.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/gameplay/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '../audio/*',
+                '../ui/*',
+                '../graphics/*',
+                '../app/*',
+                '../input/haptics*',
+                '../input/gamepad*',
+                '../input/touchControls*',
+                '../input/keyboardMouse*',
+              ],
+              message: 'src/gameplay must stay pure and emit presentation events via outbox.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/input/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../gameplay/*', '../audio/*', '../ui/*', '../graphics/*', '../app/*'],
+              message: 'src/input adapters cannot directly import simulation, audio, graphics, ui, or app.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['scripts/**/*.mjs', 'tests/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2024,

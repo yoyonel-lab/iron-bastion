@@ -3,7 +3,7 @@ import { applyInterpolatedTransforms } from '../gameplay/interpolation.js';
 
 /**
  * Decoupled uncapped requestAnimationFrame loop ("Fix Your Timestep" 60Hz accumulator)
- * with zero-allocation ring-buffer frame telemetry and GPU timer polling.
+ * with outbox flush, visibility pause/resume handling, stop(), and GPU timer polling.
  */
 export function createGameLoop({
   state,
@@ -24,6 +24,7 @@ export function createGameLoop({
   sim,
   hud,
   pollInputs = () => {},
+  onAfterPhysics = () => {},
 }) {
   const FRAME_CAP = 120;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
@@ -34,6 +35,8 @@ export function createGameLoop({
   let accumulator = 0;
   let frozenAlpha = 1.0;
   let liveShaderTime = 0;
+  let rafId = null;
+  let running = false;
 
   const loopStats = {
     frameHistoryMs,
@@ -48,15 +51,11 @@ export function createGameLoop({
     accumulator = 0;
   }
 
-  function animate(now) {
-    requestAnimationFrame(animate);
-    const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
-    lastFrameTime = now;
+  function onVisibilityChange() {
+    if (document.visibilityState === 'visible') flushResumeClock();
+  }
 
-    frameHistoryMs[frameHead] = realDt * 1000;
-    frameHead = (frameHead + 1) % FRAME_CAP;
-    if (frameCount < FRAME_CAP) frameCount++;
-
+  function stepSimulation(realDt) {
     const simStart = performance.now();
     pollInputs(Math.min(realDt, 0.05));
     if (!state.simPaused) {
@@ -68,7 +67,21 @@ export function createGameLoop({
       }
       frozenAlpha = accumulator / FIXED_DT;
     }
+    onAfterPhysics(realDt);
     loopStats.lastSimCpuMs = performance.now() - simStart;
+  }
+
+  function animate(now) {
+    if (!running) return;
+    rafId = requestAnimationFrame(animate);
+    const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
+    lastFrameTime = now;
+
+    frameHistoryMs[frameHead] = realDt * 1000;
+    frameHead = (frameHead + 1) % FRAME_CAP;
+    if (frameCount < FRAME_CAP) frameCount++;
+
+    stepSimulation(realDt);
 
     const prepStart = performance.now();
     liveShaderTime += Math.min(realDt, 0.05);
@@ -107,8 +120,30 @@ export function createGameLoop({
     }
   }
 
+  function start() {
+    if (running) return;
+    running = true;
+    flushResumeClock();
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    rafId = requestAnimationFrame(animate);
+  }
+
+  function stop() {
+    running = false;
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+    }
+    rafId = null;
+    if (typeof document !== 'undefined' && document.removeEventListener) {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  }
+
   return {
-    start: () => requestAnimationFrame(animate),
+    start,
+    stop,
     flushResumeClock,
     getStats: () => loopStats,
   };
