@@ -101,6 +101,7 @@ tasks:
     cmds:
       - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --out-dir "{{.MATRIX_OUT}}"
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
+      - node ./scripts/sanitize_docs.mjs --fix
 
   perf:archive:
     desc: Archiver un dossier de run existant (RUN_DIR=...) dans benchmarks/ (SQLite + traces .gz + sync VitePress)
@@ -109,6 +110,7 @@ tasks:
       RUN_DIR: '{{.RUN_DIR | default "/tmp/iron-bastion-v1-run1"}}'
     cmds:
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.RUN_DIR}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
+      - node ./scripts/sanitize_docs.mjs --fix
 
   perf:db:rebuild:
     desc: Reconstruire benchmarks/benchmarks.sqlite et docs/data/benchmarks-history.json depuis les JSON archivés
@@ -116,6 +118,7 @@ tasks:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
     cmds:
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" rebuild --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
+      - node ./scripts/sanitize_docs.mjs --fix
 
   perf:db:status:
     desc: Afficher le résumé SQLite des campagnes archivées dans benchmarks/benchmarks.sqlite
@@ -152,15 +155,31 @@ tasks:
       - ./scripts/deploy_o2switch.sh dry-run
 
   o2switch:deploy:
-    desc: Déployer le jeu statique ES Modules sur o2switch (public_html/iron-bastion) et vérifier HTTP 200
+    desc: Déployer atomiquement jeu + docs/ vers o2switch (releases/<ts> + symlink) et vérifier HTTP 200
     cmds:
       - task: check
       - ./scripts/deploy_o2switch.sh deploy
+
+  o2switch:rollback:
+    desc: Basculer atomiquement le symlink o2switch vers la release précédente
+    cmds:
+      - ./scripts/deploy_o2switch.sh rollback
 
   o2switch:status:
     desc: Vérifier l'état du déploiement sur o2switch
     cmds:
       - ./scripts/deploy_o2switch.sh status
+
+  hooks:install:
+    desc: Installer le hook Git pre-commit (gitleaks staged, privacy docs, format, lint)
+    cmds:
+      - pre-commit install
+
+  doc:privacy:
+    desc: Vérifier l'absence de secrets, tokens, IP privées, clés SSH ou chemins locaux (gitleaks + sanitize_docs)
+    cmds:
+      - node ./scripts/sanitize_docs.mjs --check
+      - gitleaks dir --config .gitleaks.toml --no-banner --redact .
 
   doc:
     aliases: [docs]
@@ -179,9 +198,11 @@ tasks:
       - ./node_modules/.bin/vitepress build docs
 
   doc:check:
-    desc: Vérifier le build strict VitePress (liens morts, Mermaid, vues 3D)
+    desc: Vérifier confidentialité, build strict VitePress et scan gitleaks sur dist/
     cmds:
+      - task: doc:privacy
       - task: doc:build
+      - gitleaks dir --config .gitleaks.toml --no-banner --redact ./docs/.vitepress/dist
 
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix

@@ -3,6 +3,7 @@ import { withMermaid } from 'vitepress-plugin-mermaid';
 
 export default withMermaid(
   defineConfig({
+    base: process.env.DOCS_BASE || '/',
     lang: 'fr-FR',
     title: 'IRON BASTION',
     description: 'Documentation technique du rail-shooter WebGL2 Three.js & WebAudio procédural',

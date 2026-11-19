@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy static ES-module bundle of Iron Bastion to o2switch (Cloud cPanel)
+# Atomic static deployment of Iron Bastion (game + VitePress docs/) to o2switch (Cloud cPanel)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,59 +14,132 @@ fi
 
 O2SWITCH_HOST="${O2SWITCH_HOST:-o2switch}"
 REMOTE_PUBLIC_HTML="${REMOTE_PUBLIC_HTML:-public_html/iron-bastion}"
+REMOTE_RELEASES_DIR="${REMOTE_RELEASES_DIR:-${REMOTE_PUBLIC_HTML}.releases}"
 O2SWITCH_URL="${O2SWITCH_URL:-https://2026-pydbsrt.fr/iron-bastion/}"
 RSYNC_BWLIMIT_KBPS="${RSYNC_BWLIMIT_KBPS:-20000}"
+KEEP_RELEASES="${KEEP_RELEASES:-5}"
+CURL_MAX_TIME="${CURL_MAX_TIME:-10}"
 ACTION="${1:-deploy}"
 
 check_ssh() {
   if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "${O2SWITCH_HOST}" "true" 2>/dev/null; then
-    echo "ERROR: Cannot connect to '${O2SWITCH_HOST}' via SSH."
+    echo "ERROR: Cannot connect to '${O2SWITCH_HOST}' via SSH." >&2
     exit 1
   fi
+}
+
+curl_http_code() {
+  curl -s --connect-timeout 5 --max-time "${CURL_MAX_TIME}" -o /dev/null -w '%{http_code}' "$1" || echo "000"
+}
+
+prepare_docs_bundle() {
+  command -v gitleaks >/dev/null 2>&1 || {
+    echo "ERROR: gitleaks binary is required before public deploy." >&2
+    exit 1
+  }
+  (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact .)
+  node "${REPO_ROOT}/scripts/sanitize_docs.mjs" --check
+  local sub_path="${REMOTE_PUBLIC_HTML#public_html/}"
+  sub_path="${sub_path#/}"
+  sub_path="${sub_path%/}"
+  local docs_base="${DOCS_BASE:-/${sub_path}/docs/}"
+  DOCS_BASE="${docs_base}" "${REPO_ROOT}/node_modules/.bin/vitepress" build "${REPO_ROOT}/docs"
+  (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact docs/.vitepress/dist)
+}
+
+verify_remote_http() {
+  [[ -n "${O2SWITCH_URL}" ]] || return 0
+  local code_html code_js code_css code_docs
+  code_html="$(curl_http_code "${O2SWITCH_URL}")"
+  code_js="$(curl_http_code "${O2SWITCH_URL}src/main.js")"
+  code_css="$(curl_http_code "${O2SWITCH_URL}styles/main.css")"
+  code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, main.js=${code_js}, main.css=${code_css}, docs=${code_docs})"
+  [[ "${code_html}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_docs}" == "200" ]]
+}
+
+sync_release_bundle() {
+  local dest="$1"
+  shift
+  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "$@" \
+    --include="/index.html" \
+    --include="/.htaccess" \
+    --include="/styles/" \
+    --include="/styles/**" \
+    --include="/src/" \
+    --include="/src/**" \
+    --include="/vendor/" \
+    --include="/vendor/**" \
+    --exclude="*" \
+    "${REPO_ROOT}/" "${dest}/"
+
+  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "$@" \
+    "${REPO_ROOT}/docs/.vitepress/dist/" "${dest}/docs/"
 }
 
 case "${ACTION}" in
   status)
     check_ssh
     # shellcheck disable=SC2029
-    ssh "${O2SWITCH_HOST}" "ls -la $(printf '%q' "${REMOTE_PUBLIC_HTML}") 2>/dev/null || echo 'Not deployed yet'"
+    ssh "${O2SWITCH_HOST}" "
+      ls -ld $(printf '%q' "${REMOTE_PUBLIC_HTML}") 2>/dev/null || echo 'Not deployed yet'
+      ls -1t $(printf '%q' "${REMOTE_RELEASES_DIR}") 2>/dev/null | head -n 5 || true
+    "
     if [[ -n "${O2SWITCH_URL}" ]]; then
-      code="$(curl -s -o /dev/null -w '%{http_code}' "${O2SWITCH_URL}")"
-      echo "HTTP ${O2SWITCH_URL} -> ${code}"
+      echo "HTTP ${O2SWITCH_URL} -> $(curl_http_code "${O2SWITCH_URL}")"
+      echo "HTTP ${O2SWITCH_URL}docs/ -> $(curl_http_code "${O2SWITCH_URL}docs/")"
     fi
     ;;
-  deploy|dry-run)
+  dry-run)
+    prepare_docs_bundle
     check_ssh
-    DRY_FLAG=()
-    if [[ "${ACTION}" == "dry-run" ]]; then
-      DRY_FLAG=(--dry-run)
-    else
-      # shellcheck disable=SC2029
-      ssh "${O2SWITCH_HOST}" "mkdir -p $(printf '%q' "${REMOTE_PUBLIC_HTML}")"
-    fi
-
-    rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${DRY_FLAG[@]}" \
-      --include="/index.html" \
-      --include="/.htaccess" \
-      --include="/styles/" \
-      --include="/styles/**" \
-      --include="/src/" \
-      --include="/src/**" \
-      --include="/vendor/" \
-      --include="/vendor/**" \
-      --exclude="*" \
-      "${REPO_ROOT}/" "${O2SWITCH_HOST}:${REMOTE_PUBLIC_HTML}/"
-
-    if [[ "${ACTION}" == "deploy" && -n "${O2SWITCH_URL}" ]]; then
-      code_html="$(curl -s -o /dev/null -w '%{http_code}' "${O2SWITCH_URL}")"
-      code_js="$(curl -s -o /dev/null -w '%{http_code}' "${O2SWITCH_URL}src/main.js")"
-      code_css="$(curl -s -o /dev/null -w '%{http_code}' "${O2SWITCH_URL}styles/main.css")"
-      echo "Deployed -> ${O2SWITCH_URL} (index=${code_html}, main.js=${code_js}, main.css=${code_css})"
-      [[ "${code_html}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" ]]
-    fi
+    sync_release_bundle "${O2SWITCH_HOST}:${REMOTE_PUBLIC_HTML}" --dry-run
+    ;;
+  deploy)
+    prepare_docs_bundle
+    check_ssh
+    TS="$(date -u +%Y%m%dT%H%M%SZ)"
+    RELEASE_DIR="${REMOTE_RELEASES_DIR}/${TS}"
+    REL_BASE="$(basename "${REMOTE_RELEASES_DIR}")"
+    # shellcheck disable=SC2029
+    ssh "${O2SWITCH_HOST}" "mkdir -p $(printf '%q' "${RELEASE_DIR}/docs")"
+    sync_release_bundle "${O2SWITCH_HOST}:${RELEASE_DIR}"
+    # shellcheck disable=SC2029
+    ssh "${O2SWITCH_HOST}" "
+      set -euo pipefail
+      TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
+      RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
+      if [ -d \"\${TARGET}\" ] && [ ! -L \"\${TARGET}\" ]; then
+        mv \"\${TARGET}\" \"\${TARGET}.pre-atomic-${TS}\"
+      fi
+      ln -sfn $(printf '%q' "${REL_BASE}/${TS}") \"\${TARGET}.next\"
+      mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
+      ls -1dt \"\${RELEASES}\"/* 2>/dev/null | tail -n +$((KEEP_RELEASES + 1)) | xargs -r rm -rf
+    "
+    verify_remote_http
+    ;;
+  rollback)
+    check_ssh
+    REL_BASE="$(basename "${REMOTE_RELEASES_DIR}")"
+    # shellcheck disable=SC2029
+    ssh "${O2SWITCH_HOST}" "
+      set -euo pipefail
+      TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
+      RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
+      CURR=\$(basename \"\$(readlink -f \"\${TARGET}\")\")
+      PREV=\$(ls -1t \"\${RELEASES}\" | grep -vxF \"\${CURR}\" | head -n 1)
+      if [ -z \"\${PREV}\" ]; then
+        echo 'ERROR: No previous release available for rollback.' >&2
+        exit 1
+      fi
+      ln -sfn \"${REL_BASE}/\${PREV}\" \"\${TARGET}.next\"
+      mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
+      echo \"Rolled back \${CURR} -> \${PREV}\"
+    "
+    verify_remote_http
     ;;
   *)
-    echo "Usage: $0 {deploy|dry-run|status}"
+    echo "Usage: $0 {deploy|dry-run|rollback|status}"
     exit 1
     ;;
 esac

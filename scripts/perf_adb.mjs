@@ -6,6 +6,16 @@ import { getFreePort, startStaticServer, waitForGame, sleep } from './lib/cdp.mj
 const SAMPLE_MS = Number(process.env.SAMPLE_MS || 2200);
 const OUT_DIR = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
 
+function readFlag(name, fallback) {
+  const idx = process.argv.indexOf(name);
+  if (idx !== -1 && process.argv[idx + 1]) return process.argv[idx + 1];
+  const eq = process.argv.find((a) => a.startsWith(`${name}=`));
+  return eq ? eq.slice(name.length + 1) : fallback;
+}
+
+const BROWSER_PKG = readFlag('--browser', process.env.ANDROID_BROWSER || 'com.brave.browser');
+const CDP_SOCKET = readFlag('--socket', process.env.ANDROID_CDP_SOCKET || 'chrome_devtools_remote');
+
 function adb(serial, args) {
   const full = serial ? ['-s', serial, ...args] : args;
   return execFileSync('adb', full, { encoding: 'utf8' }).trim();
@@ -32,20 +42,35 @@ async function closeStaleTabs(cdpPort) {
   } catch (_) {}
 }
 
-async function connectAndroidChrome(serial, cdpPort, url) {
-  adb(serial, ['forward', `tcp:${cdpPort}`, 'localabstract:chrome_devtools_remote']);
+function launchAndroidBrowser(serial, browserPkg, url) {
+  let comp = '';
+  try {
+    comp = adb(serial, [
+      'shell',
+      'cmd',
+      'package',
+      'resolve-activity',
+      '--brief',
+      '-a',
+      'android.intent.action.VIEW',
+      '-d',
+      url,
+      browserPkg,
+    ])
+      .split('\n')
+      .pop()
+      .trim();
+  } catch (_) {}
+  const args = ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', url];
+  if (comp.startsWith(`${browserPkg}/`)) args.push('-n', comp);
+  else args.push(browserPkg);
+  adb(serial, args);
+}
+
+async function connectAndroidBrowser(serial, cdpPort, url) {
+  adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${CDP_SOCKET}`]);
   await closeStaleTabs(cdpPort);
-  adb(serial, [
-    'shell',
-    'am',
-    'start',
-    '-n',
-    'com.android.chrome/com.google.android.apps.chrome.Main',
-    '-a',
-    'android.intent.action.VIEW',
-    '-d',
-    url,
-  ]);
+  launchAndroidBrowser(serial, BROWSER_PKG, url);
 
   let target = null;
   for (let i = 0; i < 40; i++) {
@@ -56,7 +81,9 @@ async function connectAndroidChrome(serial, cdpPort, url) {
       if (target) break;
     } catch (_) {}
   }
-  if (!target) throw new Error('Chrome Android CDP tab not found (is Chrome open & unlocked?)');
+  if (!target) {
+    throw new Error(`Android CDP tab not found for '${BROWSER_PKG}' (is browser open & screen unlocked?)`);
+  }
 
   const wsUrl = target.webSocketDebuggerUrl.replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${cdpPort}`);
   const ws = new WebSocket(wsUrl);
@@ -314,7 +341,7 @@ async function main() {
 
   let targetId = null;
   try {
-    const conn = await connectAndroidChrome(serial, cdpPort, url);
+    const conn = await connectAndroidBrowser(serial, cdpPort, url);
     targetId = conn.targetId;
     const { ws, call, evalJS, errors } = conn;
     await waitForGame(evalJS);
