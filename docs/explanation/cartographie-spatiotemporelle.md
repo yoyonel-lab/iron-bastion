@@ -64,6 +64,7 @@ Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/d
 - **Pacing `P(τ)`** : somme de densité par tranche superposée aux événements `outbox` (`AUDIO_BOSS_BEAM_CHARGE`, `AUDIO_BOSS_BEAM_FIRE`).
 - **Zones mortes** : colonnes `(u, v)` à densité nulle continue `>= τ_safe` (`8 s` par défaut, paramétrable).
 - **Murs d'injustice** : occupation binaire par tranche dilatée du rayon de collision vaisseau (`boltVsPlayer`), puis flood-fill 4-connexe de la plus grande région libre (alerte si `< 15 %`).
+- **Isolation GPU d'intervalle `[t..B]` (`applyAbDimming`)** : les matériaux WebGL2 injectent un test de profondeur monde `vSt4dWorldZ` via `onBeforeCompile` (`uRangeMinZ`, `uRangeMaxZ`, `uOutFactor = 0.08`). En sélection `2 slices` (`[A..B]`), le passage de lecture fait glisser `uRangeMinZ` avec `playhead` (`max(A, t)`) et place un quad de borne orange à `B` afin d'isoler dynamiquement la fenêtre active à coût CPU nul.
 
 ## 5. Régénération & CI (Taskfile)
 
