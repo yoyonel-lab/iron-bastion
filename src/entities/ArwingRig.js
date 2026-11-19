@@ -1,46 +1,47 @@
 import * as THREE from 'three';
+import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 function createArwingMaterials(textures = {}) {
   return {
     whiteMat: new THREE.MeshStandardMaterial({
-      color: 0xf8faff,
+      color: SURFACE_HEX.arwingWhite,
       map: textures.arwingWhiteMap || null,
       roughness: 0.3,
       metalness: 0.14,
     }),
     blueMat: new THREE.MeshStandardMaterial({
-      color: 0x1e5cff,
+      color: SURFACE_HEX.arwingCobalt,
       map: textures.arwingBlueMap || null,
-      emissive: 0x082688,
+      emissive: SURFACE_HEX.arwingCobaltEmissive,
       roughness: 0.42,
       metalness: 0.72,
       envMapIntensity: 0.42,
     }),
     slateMat: new THREE.MeshStandardMaterial({
-      color: 0x90a0b8,
+      color: SURFACE_HEX.arwingSlate,
       roughness: 0.36,
       metalness: 0.42,
     }),
     yellowTipMat: new THREE.MeshStandardMaterial({
-      color: 0xffd800,
-      emissive: 0x6e5000,
+      color: SURFACE_HEX.arwingYellow,
+      emissive: SURFACE_HEX.arwingYellowEmissive,
       roughness: 0.25,
       metalness: 0.12,
     }),
     redTrimMat: new THREE.MeshStandardMaterial({
-      color: 0xe61e2a,
-      emissive: 0x380508,
+      color: SURFACE_HEX.arwingRed,
+      emissive: SURFACE_HEX.arwingRedEmissive,
       roughness: 0.3,
       metalness: 0.14,
     }),
     frameMat: new THREE.MeshStandardMaterial({
-      color: 0x1c2434,
+      color: SURFACE_HEX.arwingDark,
       roughness: 0.36,
       metalness: 0.72,
     }),
     glassMat: new THREE.MeshPhysicalMaterial({
-      color: 0x081a38,
+      color: SURFACE_HEX.arwingGlass,
       roughness: 0.06,
       metalness: 0.14,
       clearcoat: 1.0,
@@ -50,9 +51,9 @@ function createArwingMaterials(textures = {}) {
       opacity: 0.72,
       depthWrite: false,
     }),
-    hdrCyanMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.45, 2.3, 3.2) }),
+    hdrCyanMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.arwingEngine) }),
     hdrMachMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0.75, 2.7, 3.8),
+      color: hdrColor(FACTION_ENERGY.arwingMach),
       transparent: true,
       opacity: 0.86,
       blending: THREE.AdditiveBlending,
@@ -397,7 +398,7 @@ export function createArwingRig(textures = {}) {
   rollSpinPivot.add(plumeGroup);
 
   const contrailMat = new THREE.MeshBasicMaterial({
-    color: 0xbfe9ff,
+    color: SURFACE_HEX.arwingVapor,
     transparent: true,
     opacity: 0.24,
     blending: THREE.AdditiveBlending,
@@ -417,7 +418,7 @@ export function createArwingRig(textures = {}) {
   const hexGeo = new THREE.CylinderGeometry(3.5, 3.5, 5.4, 6, 1, true);
   hexGeo.rotateX(Math.PI / 2);
   const hexMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.35, 1.9, 2.8),
+    color: hdrColor(FACTION_ENERGY.arwingHexShield),
     wireframe: true,
     transparent: true,
     opacity: 0.0,
@@ -431,8 +432,16 @@ export function createArwingRig(textures = {}) {
   freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails, rollRibbon]);
 
   // Decoupled 3D Reticles (anchored to shipRoot, never spin on barrel roll)
-  const retNearMat = new THREE.LineBasicMaterial({ color: 0x44f59a, transparent: true, opacity: 0.92 });
-  const retFarMat = new THREE.LineBasicMaterial({ color: 0xffbe4d, transparent: true, opacity: 0.85 });
+  const retNearMat = new THREE.LineBasicMaterial({
+    color: SURFACE_HEX.reticleNear,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const retFarMat = new THREE.LineBasicMaterial({
+    color: SURFACE_HEX.reticleFar,
+    transparent: true,
+    opacity: 0.85,
+  });
   const makeSquareLoop = (s, mat) => {
     const pts = [
       new THREE.Vector3(-s, -s, 0),

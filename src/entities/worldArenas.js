@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ArenaPool } from '../core/arena.js';
+import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import {
   createXFoilMesh,
   createFrigateMesh,
@@ -24,10 +25,10 @@ export function createWorldArenas(dynamicGroup, textures) {
   const homingBoltGeo = new THREE.OctahedronGeometry(0.45, 0);
   const enemyBoltGeo = new THREE.IcosahedronGeometry(0.36, 0);
 
-  const playerBoltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2.8, 1.3) });
-  const hyperBoltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.6) });
-  const homingBoltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.1, 0.4) });
-  const enemyBoltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 0.65, 0.3) });
+  const playerBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.playerBolt) });
+  const hyperBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.hyperBolt) });
+  const homingBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.homingBolt) });
+  const enemyBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.enemyBolt) });
 
   const makeBoltInst = (geo, mat) => {
     const inst = new THREE.InstancedMesh(geo, mat, 180);
@@ -163,13 +164,13 @@ export function createWorldArenas(dynamicGroup, textures) {
     return { inst, alphaArr, alphaAttr };
   };
 
-  const fbCoreMat = makeFbMat(new THREE.Color(3.6, 2.2, 0.65));
-  const fbShockMat = makeFbMat(new THREE.Color(3.2, 1.4, 0.35), {
+  const fbCoreMat = makeFbMat(hdrColor(FACTION_ENERGY.fbCore));
+  const fbShockMat = makeFbMat(hdrColor(FACTION_ENERGY.fbShock), {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const fbPuffMat = makeFbMat(new THREE.Color(1.45, 0.42, 0.14), { depthWrite: false });
+  const fbPuffMat = makeFbMat(hdrColor(FACTION_ENERGY.fbPuff), { depthWrite: false });
 
   const fbCoreBatch = makeFbInst(fbCoreGeo, fbCoreMat, 40);
   const fbShockBatch = makeFbInst(fbShockGeo, fbShockMat, 40);
