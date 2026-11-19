@@ -139,12 +139,12 @@ tasks:
 
   qa:
     desc: Exécuter toute la chaîne qualité (format:check, lint, cognitive, cve, test:unit)
-    cmds:
-      - task: format:check
-      - task: lint
-      - task: cognitive
-      - task: cve
-      - task: test:unit
+    deps:
+      - format:check
+      - lint
+      - cognitive
+      - cve
+      - test:unit
 
   verify:
     desc: Exécuter toutes les vérifications (check + qa + test:e2e + test:e2e:touch + test:e2e:docs)

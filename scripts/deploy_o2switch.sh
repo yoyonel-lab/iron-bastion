@@ -40,11 +40,13 @@ prepare_docs_bundle() {
   }
   (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact .)
   node "${REPO_ROOT}/scripts/sanitize_docs.mjs" --check
-  local sub_path="${REMOTE_PUBLIC_HTML#public_html/}"
-  sub_path="${sub_path#/}"
-  sub_path="${sub_path%/}"
-  local docs_base="${DOCS_BASE:-/${sub_path}/docs/}"
-  DOCS_BASE="${docs_base}" "${REPO_ROOT}/node_modules/.bin/vitepress" build "${REPO_ROOT}/docs"
+  if [[ "${PREBUILT_DOCS:-0}" != "1" || ! -f "${REPO_ROOT}/docs/.vitepress/dist/index.html" ]]; then
+    local sub_path="${REMOTE_PUBLIC_HTML#public_html/}"
+    sub_path="${sub_path#/}"
+    sub_path="${sub_path%/}"
+    local docs_base="${DOCS_BASE:-/${sub_path}/docs/}"
+    DOCS_BASE="${docs_base}" "${REPO_ROOT}/node_modules/.bin/vitepress" build "${REPO_ROOT}/docs"
+  fi
   (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact docs/.vitepress/dist)
 }
 

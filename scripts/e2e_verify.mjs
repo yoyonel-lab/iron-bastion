@@ -111,54 +111,93 @@ async function runTransitionCheck(url) {
   }
 }
 
+async function captureWaterfallShot(call, evalJS) {
+  await evalJS(
+    '(() => { const j = window.__IRON_BASTION__.jungleSceneryList; const wf = j.waterfallRig; wf.currPos.z = -90; wf.prevPos.z = -90; for (const s of j) { if (s.kind !== "waterfall" && s.currPos.z < wf.currPos.z) { s.currPos.y = 0; s.prevPos.y = 0; } } })()'
+  );
+  await sleep(700);
+  await captureScreenshot(call, outDir, 'level3_waterfall.png');
+}
+
+function selectShard(cases, shardSpec) {
+  if (!shardSpec || shardSpec === '1/1') return cases;
+  const [idxStr, totalStr] = shardSpec.split('/');
+  const idx = Number.parseInt(idxStr, 10);
+  const total = Number.parseInt(totalStr, 10);
+  if (!Number.isInteger(idx) || !Number.isInteger(total) || idx < 1 || idx > total) {
+    throw new Error(`Invalid E2E_SHARD '${shardSpec}', expected <1..N>/<N>`);
+  }
+  return cases.filter((_, i) => i % total === idx - 1);
+}
+
+function transitionOk(rTr) {
+  const flags = [
+    rTr.errors.length === 0,
+    rTr.approachSnap.active,
+    rTr.approachSnap.seqId === 'bossApproach',
+    rTr.approachSnap.bossLabel.includes('INCOMING'),
+    rTr.orbitSnap.phase === 2,
+    rTr.orbitSnap.cinematicCam === 'ORBIT_BOSS',
+    rTr.orbitSnap.bossVisible,
+    rTr.victorySnap.level === 2,
+    rTr.victorySnap.phase === 1,
+    rTr.victorySnap.bannerActive,
+    rTr.victorySnap.warpBoost > 0,
+    !rTr.cleanSnap.active,
+    !rTr.cleanSnap.bannerActive,
+    rTr.cleanSnap.warpBoost === 0,
+  ];
+  return flags.every(Boolean);
+}
+
 async function main() {
   const httpPort = await getFreePort();
   const srv = startStaticServer(httpPort);
   try {
     const base = `http://127.0.0.1:${httpPort}/index.html`;
-    const r1 = await runSession(base, 'PHASE1', phase1Actions, 'phase1.png');
-    const r2 = await runSession(`${base}#boss`, 'PHASE2_BOSS', bossActions, 'phase2_boss.png');
-    const r3 = await runSession(`${base}#level2`, 'LEVEL2_CANYON', phase1Actions, 'level2_canyon.png');
-    const r4 = await runSession(`${base}#boss2`, 'LEVEL2_BOSS', bossActions, 'level2_boss.png');
-    const r5 = await runSession(
-      `${base}#level3`,
-      'LEVEL3_AMAZON',
-      amazonActions,
-      'level3_amazon.png',
-      async (call, evalJS) => {
-        await evalJS(
-          '(() => { const j = window.__IRON_BASTION__.jungleSceneryList; const wf = j.waterfallRig; wf.currPos.z = -90; wf.prevPos.z = -90; for (const s of j) { if (s.kind !== "waterfall" && s.currPos.z < wf.currPos.z) { s.currPos.y = 0; s.prevPos.y = 0; } } })()'
-        );
-        await sleep(700);
-        await captureScreenshot(call, outDir, 'level3_waterfall.png');
-      }
-    );
-    const r6 = await runSession(`${base}#boss3`, 'LEVEL3_BOA', bossActions, 'level3_boa.png');
-    const rTr = await runTransitionCheck(base);
-    console.log(JSON.stringify({ r1, r2, r3, r4, r5, r6, rTr }, null, 2));
-    const trOk =
-      rTr.errors.length === 0 &&
-      rTr.approachSnap.active &&
-      rTr.approachSnap.seqId === 'bossApproach' &&
-      rTr.approachSnap.bossLabel.includes('INCOMING') &&
-      rTr.orbitSnap.phase === 2 &&
-      rTr.orbitSnap.cinematicCam === 'ORBIT_BOSS' &&
-      rTr.orbitSnap.bossVisible &&
-      rTr.victorySnap.level === 2 &&
-      rTr.victorySnap.phase === 1 &&
-      rTr.victorySnap.bannerActive &&
-      rTr.victorySnap.warpBoost > 0 &&
-      !rTr.cleanSnap.active &&
-      !rTr.cleanSnap.bannerActive &&
-      rTr.cleanSnap.warpBoost === 0;
-    const ok =
-      phaseOk(r1, 1, () => true) &&
-      phaseOk(r2, 2, (s) => s.bossVisible) &&
-      phaseOk(r3, 1, (s) => s.bossLabel.includes('GOLIATH')) &&
-      phaseOk(r4, 2, (s) => s.bossLabel.includes('GOLIATH')) &&
-      phaseOk(r5, 1, (s) => s.bossLabel.includes('MECHA-BOA')) &&
-      phaseOk(r6, 2, (s) => s.bossLabel.includes('MECHA-BOA')) &&
-      trOk;
+    const allCases = [
+      {
+        key: 'r1',
+        run: () => runSession(base, 'PHASE1', phase1Actions, 'phase1.png'),
+        verify: (r) => phaseOk(r, 1, () => true),
+      },
+      {
+        key: 'r2',
+        run: () => runSession(`${base}#boss`, 'PHASE2_BOSS', bossActions, 'phase2_boss.png'),
+        verify: (r) => phaseOk(r, 2, (s) => s.bossVisible),
+      },
+      {
+        key: 'r3',
+        run: () => runSession(`${base}#level2`, 'LEVEL2_CANYON', phase1Actions, 'level2_canyon.png'),
+        verify: (r) => phaseOk(r, 1, (s) => s.bossLabel.includes('GOLIATH')),
+      },
+      {
+        key: 'r4',
+        run: () => runSession(`${base}#boss2`, 'LEVEL2_BOSS', bossActions, 'level2_boss.png'),
+        verify: (r) => phaseOk(r, 2, (s) => s.bossLabel.includes('GOLIATH')),
+      },
+      {
+        key: 'r5',
+        run: () =>
+          runSession(`${base}#level3`, 'LEVEL3_AMAZON', amazonActions, 'level3_amazon.png', captureWaterfallShot),
+        verify: (r) => phaseOk(r, 1, (s) => s.bossLabel.includes('MECHA-BOA')),
+      },
+      {
+        key: 'r6',
+        run: () => runSession(`${base}#boss3`, 'LEVEL3_BOA', bossActions, 'level3_boa.png'),
+        verify: (r) => phaseOk(r, 2, (s) => s.bossLabel.includes('MECHA-BOA')),
+      },
+      { key: 'rTr', run: () => runTransitionCheck(base), verify: transitionOk },
+    ];
+    const selected = selectShard(allCases, process.env.E2E_SHARD);
+    const out = {};
+    let ok = selected.length > 0;
+    for (const c of selected) {
+      const res = await c.run();
+      out[c.key] = res;
+      if (!c.verify(res)) ok = false;
+    }
+    console.log(JSON.stringify(out, null, 2));
     if (!ok) process.exitCode = 1;
   } finally {
     srv.kill();

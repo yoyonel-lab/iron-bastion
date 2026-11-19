@@ -2,18 +2,20 @@
 
 Ce guide explique comment configurer le dépôt GitHub distant et activer le pipeline [.github/workflows/ci.yml](../../.github/workflows/ci.yml) pour exécuter automatiquement la QA, la sécurité, VitePress et le déploiement atomique sur o2switch.
 
-## 1. Architecture du workflow (`ci-cd.yml`)
+## 1. Architecture du workflow (`.github/workflows/ci.yml`)
 
-1. **`qa-and-security`** (`push` / `pull_request` sur `main`, et `workflow_dispatch`) :
-   - Installe `Task` `3.x`, `gitleaks` `8.30.1` et `Node` `24`.
-   - Exécute `task check` (`gitleaks`, `sanitize_docs`, syntaxe, CDN), `task qa` (Prettier, ESLint/SonarJS, complexité cognitive `<= 15`, `npm audit`/OSV, tests unitaires `>= 80 %`), puis `DOCS_BASE=/iron-bastion/docs/ task doc:check`.
-   - Variable `offline_audit` (`workflow_dispatch`) active `OFFLINE_AUDIT=1` si l'environnement réseau restreint l'accès npm/OSV/CDN.
-2. **`e2e-browser`** (`needs: qa-and-security`) :
-   - Construit `docs/` (`task doc:build`) et exécute `task test:e2e`, `task test:e2e:touch` et `task test:e2e:docs` (`dev` + `preview`) dans Chrome headless.
-3. **`deploy-o2switch`** (`needs: [qa-and-security, e2e-browser]`, branche `main` uniquement) :
-   - S'exécute sur chaque `push` vert sur `main` ou manuellement via `workflow_dispatch` (`deploy_o2switch: true`).
-   - Monte une configuration SSH éphémère (`IdentitiesOnly yes`, `known_hosts` épinglé) et invoque `task o2switch:deploy` (release atomique + symlink + contrôle HTTP `200`).
-   - Tant que les secrets SSH ne sont pas renseignés sur GitHub, l'étape se termine proprement avec un avertissement sans casser la CI.
+Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`), cache `npm` et cache VitePress.
+
+1. **`qa-and-security`** *(t=0)* :
+   - Exécute `task check` (`gitleaks`, `sanitize_docs`, syntaxe `node --check` parallèle, CDN), `task qa` (Prettier, ESLint/SonarJS, complexité cognitive `<= 15`, `npm audit`/OSV, tests unitaires `>= 80 %` en parallèle), puis `DOCS_BASE=/iron-bastion/docs/ task doc:check`.
+   - Publie l'artifact `docs-dist` (`docs/.vitepress/dist`) consommé sans rebuild par `e2e-docs` et `deploy-o2switch`.
+2. **`e2e-desktop` (`matrix.shard: 1/3, 2/3, 3/3`) & `e2e-touch`** *(en parallèle dès t=0)* :
+   - Exécutent `E2E_SHARD=<shard> task test:e2e` (3 shards WebGL sans contention SwiftShader) et `task test:e2e:touch` dans Chrome headless.
+3. **`e2e-docs`** *(`needs: qa-and-security`)* :
+   - Télécharge l'artifact `docs-dist` et exécute `task test:e2e:docs` (`dev` + `preview` en parallèle).
+4. **`deploy-o2switch`** *(`needs: [qa-and-security, e2e-desktop, e2e-touch, e2e-docs]`, branche `main` uniquement)* :
+   - S'exécute sur `push` vert sur `main` ou manuellement via `workflow_dispatch` (`deploy_o2switch: true`) sans réinstaller `npm ci` (`with-npm-ci: false`) et en réutilisant l'artifact `docs-dist` (`PREBUILT_DOCS=1`, avec re-scan `gitleaks` + `sanitize_docs`).
+   - Monte une configuration SSH éphémère (`AddressFamily inet`, `IdentitiesOnly yes`, `known_hosts` épinglé) et invoque `task o2switch:deploy` (release atomique + symlink + contrôle HTTP `200`).
 
 ## 2. Préparation avant le premier `git push`
 

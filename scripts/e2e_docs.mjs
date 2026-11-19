@@ -182,12 +182,10 @@ async function verifySuiteRoutes(session, baseUrl) {
 }
 
 async function main() {
-  const devResult = await runModeSuite('dev', ['dev', 'docs'], '/');
-  const prevResult = await runModeSuite(
-    'preview',
-    ['preview', 'docs', '--base', '/iron-bastion/docs/'],
-    '/iron-bastion/docs/'
-  );
+  const [devResult, prevResult] = await Promise.all([
+    runModeSuite('dev', ['dev', 'docs'], '/'),
+    runModeSuite('preview', ['preview', 'docs', '--base', '/iron-bastion/docs/'], '/iron-bastion/docs/'),
+  ]);
   console.log(JSON.stringify({ ok: true, suites: [devResult, prevResult] }));
 }
 

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 export function getFreePort() {
@@ -18,16 +19,25 @@ export function startStaticServer(port) {
   return spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { stdio: 'ignore' });
 }
 
-async function findCdpTarget(cdpPort, label) {
-  for (let i = 0; i < 35; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    try {
-      const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-      const target = pages.find((p) => p.url.includes('index.html'));
-      if (target) return target;
-    } catch (_) {}
+async function fetchCdpTarget(cdpPort) {
+  try {
+    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
+    return pages.find((p) => p.url.includes('index.html')) || null;
+  } catch {
+    return null;
   }
-  throw new Error(`[${label}] Cible Chrome CDP introuvable`);
+}
+
+async function findCdpTarget(cdpPort, label, getChromeStatus) {
+  for (let i = 0; i < 100; i++) {
+    if (getChromeStatus().exited) break;
+    await new Promise((r) => setTimeout(r, 200));
+    const target = await fetchCdpTarget(cdpPort);
+    if (target) return target;
+  }
+  const { exited, stderr } = getChromeStatus();
+  const detail = stderr ? ` (${stderr})` : '';
+  throw new Error(`[${label}] Cible Chrome CDP introuvable (exited=${exited})${detail}`);
 }
 
 function isRelevantConsoleError(params) {
@@ -70,18 +80,42 @@ function createCdpClient(ws) {
   return { call, evalJS, errors };
 }
 
+function cleanupChrome(chrome, userDataDir, ws) {
+  try {
+    ws?.close();
+  } catch {
+    // ignore close error
+  }
+  try {
+    chrome.kill();
+  } catch {
+    // ignore kill error
+  }
+  try {
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  } catch {
+    // ignore temp dir cleanup error
+  }
+}
+
 /**
  * Opens a headless Chromium (SwiftShader WebGL) session over CDP.
  * `viewport` = { width, height, mobile, touch }.
  */
 export async function openSession(url, label, viewport) {
   const cdpPort = await getFreePort();
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
+  let exited = false;
+  const stderrChunks = [];
   const chrome = spawn(
     'google-chrome',
     [
       '--headless=new',
       '--no-sandbox',
       '--disable-gpu-sandbox',
+      '--no-first-run',
+      '--no-default-browser-check',
+      `--user-data-dir=${userDataDir}`,
       '--use-gl=angle',
       '--use-angle=swiftshader',
       '--enable-webgl',
@@ -89,11 +123,20 @@ export async function openSession(url, label, viewport) {
       `--remote-debugging-port=${cdpPort}`,
       url,
     ],
-    { stdio: 'ignore' }
+    { stdio: ['ignore', 'ignore', 'pipe'] }
   );
+  chrome.stderr?.on('data', (chunk) => {
+    if (stderrChunks.length < 20) stderrChunks.push(chunk.toString('utf8'));
+  });
+  chrome.on('exit', () => {
+    exited = true;
+  });
 
-  const target = await findCdpTarget(cdpPort, label).catch((err) => {
-    chrome.kill();
+  const target = await findCdpTarget(cdpPort, label, () => ({
+    exited,
+    stderr: stderrChunks.join('').trim().slice(-400),
+  })).catch((err) => {
+    cleanupChrome(chrome, userDataDir, null);
     throw err;
   });
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -112,14 +155,7 @@ export async function openSession(url, label, viewport) {
     await client.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   }
 
-  const close = () => {
-    try {
-      ws.close();
-    } catch (_) {}
-    try {
-      chrome.kill();
-    } catch (_) {}
-  };
+  const close = () => cleanupChrome(chrome, userDataDir, ws);
   return { ...client, close };
 }
 

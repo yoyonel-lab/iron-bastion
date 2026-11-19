@@ -26,100 +26,143 @@ concurrency:
 env:
   GITLEAKS_VERSION: 8.30.1
   NODE_VERSION: 24
+  TASK_VERSION: 3.54.0
 
 jobs:
   qa-and-security:
-    name: QA, Sécurité & Documentation
+    name: QA, Sécurité & Build Docs
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       OFFLINE_AUDIT: ${{ inputs.offline_audit && '1' || '0' }}
+      DOCS_BASE: /iron-bastion/docs/
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Task runner
-        uses: arduino/setup-task@v2
+      - name: Setup cached toolchain
+        uses: ./.github/actions/setup-toolchain
         with:
-          version: 3.x
-
-      - name: Install pinned Gitleaks CLI
-        run: |
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
-          gitleaks version
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
+          with-vitepress-cache: 'true'
 
       - name: Run static security, privacy & syntax checks
         run: task check
 
-      - name: Run QA gate (Prettier, ESLint, Cognitive, CVE, Unit >= 80%)
+      - name: Run QA gate (parallel format, lint, cognitive, CVE, Unit >= 80%)
         run: task qa
 
       - name: Build & audit VitePress documentation bundle
-        env:
-          DOCS_BASE: /iron-bastion/docs/
         run: task doc:check
 
-  e2e-browser:
-    name: E2E Navigateur (WebGL, Tactile & Docs)
-    needs: qa-and-security
+      - name: Upload built docs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-dist
+          path: docs/.vitepress/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  e2e-desktop:
+    name: E2E WebGL Desktop (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Task runner
-        uses: arduino/setup-task@v2
+      - name: Setup cached toolchain
+        uses: ./.github/actions/setup-toolchain
         with:
-          version: 3.x
-
-      - name: Install pinned Gitleaks CLI
-        run: |
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Verify Chrome binary
         run: google-chrome --version
 
-      - name: Run full browser E2E suites (Desktop, Multi-touch & VitePress Docs)
+      - name: Run desktop WebGL E2E shard (${{ matrix.shard }})
         env:
-          DOCS_BASE: /iron-bastion/docs/
-        run: |
-          task doc:build
-          task test:e2e
-          task test:e2e:touch
-          task test:e2e:docs
+          E2E_SHARD: ${{ matrix.shard }}
+        run: task test:e2e
 
       - name: Upload E2E screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-screenshots
+          name: e2e-desktop-screenshots-${{ strategy.job-index }}
           path: /tmp/iron-bastion-e2e
           if-no-files-found: ignore
 
+  e2e-touch:
+    name: E2E Tactile Multi-Touch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup cached toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Verify Chrome binary
+        run: google-chrome --version
+
+      - name: Run multi-touch E2E suite
+        run: task test:e2e:touch
+
+      - name: Upload E2E screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-touch-screenshots
+          path: /tmp/iron-bastion-e2e
+          if-no-files-found: ignore
+
+  e2e-docs:
+    name: E2E VitePress Docs & Labo 3D
+    needs: qa-and-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup cached toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+          with-vitepress-cache: 'true'
+
+      - name: Download built docs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-dist
+          path: docs/.vitepress/dist
+
+      - name: Verify Chrome binary
+        run: google-chrome --version
+
+      - name: Run VitePress docs E2E suite (dev + preview parallel)
+        env:
+          DOCS_BASE: /iron-bastion/docs/
+        run: task test:e2e:docs
+
   deploy-o2switch:
     name: Déploiement atomique o2switch
-    needs: [qa-and-security, e2e-browser]
+    needs: [qa-and-security, e2e-desktop, e2e-touch, e2e-docs]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_o2switch))
@@ -129,24 +172,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Task runner
-        uses: arduino/setup-task@v2
+      - name: Setup cached CLI toolchain (no npm ci)
+        uses: ./.github/actions/setup-toolchain
         with:
-          version: 3.x
-
-      - name: Install pinned Gitleaks CLI
-        run: |
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+          with-npm-ci: 'false'
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Download built docs artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: docs-dist
+          path: docs/.vitepress/dist
 
       - name: Configure SSH & Deploy atomically to o2switch
         env:
@@ -157,6 +195,7 @@ jobs:
           O2SWITCH_KNOWN_HOSTS_VALUE: ${{ secrets.O2SWITCH_KNOWN_HOSTS }}
           REMOTE_PUBLIC_HTML: ${{ secrets.O2SWITCH_REMOTE_PUBLIC_HTML }}
           O2SWITCH_URL: ${{ secrets.O2SWITCH_URL }}
+          PREBUILT_DOCS: '1'
         run: |
           if [[ -z "${O2SWITCH_SSH_KEY}" || -z "${O2SWITCH_HOST_VALUE}" || -z "${O2SWITCH_USER_VALUE}" || -z "${O2SWITCH_KNOWN_HOSTS_VALUE}" ]]; then
             echo "::warning::Secrets SSH o2switch incomplets — déploiement CD ignoré."

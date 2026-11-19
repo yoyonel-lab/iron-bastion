@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-find src -name '*.js' -print0 | xargs -0 -n1 node --check
-find scripts tests -name '*.mjs' -print0 | xargs -0 -n1 node --check
+find src -name '*.js' -print0 | xargs -0 -P4 -n1 node --check
+find scripts tests -name '*.mjs' -print0 | xargs -0 -P4 -n1 node --check
 
 test -f vendor/three/build/three.module.js
 grep -q 'href="styles/main.css"' index.html

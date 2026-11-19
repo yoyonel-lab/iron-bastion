@@ -1,0 +1,81 @@
+name: Setup Iron Bastion Toolchain
+description: Install cached Task & Gitleaks binaries and configure Node.js / npm / VitePress caches.
+
+inputs:
+  task-version:
+    description: Pinned go-task version
+    required: false
+    default: '3.54.0'
+  gitleaks-version:
+    description: Pinned Gitleaks version
+    required: false
+    default: '8.30.1'
+  node-version:
+    description: Node.js major version
+    required: false
+    default: '24'
+  with-node:
+    description: Whether to configure Node.js
+    required: false
+    default: 'true'
+  with-npm-ci:
+    description: Whether to install npm dependencies via npm ci
+    required: false
+    default: 'true'
+  with-vitepress-cache:
+    description: Whether to restore/save docs/.vitepress/cache
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Cache Task & Gitleaks binaries
+      id: cache-tools
+      uses: actions/cache@v4
+      with:
+        path: ~/.local/ci-bin
+        key: ${{ runner.os }}-ci-bin-task-${{ inputs.task-version }}-gitleaks-${{ inputs.gitleaks-version }}
+
+    - name: Install pinned Task & Gitleaks binaries
+      shell: bash
+      run: |
+        BIN_DIR="${HOME}/.local/ci-bin"
+        mkdir -p "${BIN_DIR}"
+        if [[ ! -x "${BIN_DIR}/task" || ! -x "${BIN_DIR}/gitleaks" ]]; then
+          curl -fsSL "https://github.com/go-task/task/releases/download/v${{ inputs.task-version }}/task_linux_amd64.tar.gz" \
+            | tar -xz -C "${BIN_DIR}" task &
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${{ inputs.gitleaks-version }}/gitleaks_${{ inputs.gitleaks-version }}_linux_x64.tar.gz" \
+            | tar -xz -C "${BIN_DIR}" gitleaks &
+          wait
+        fi
+        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+        "${BIN_DIR}/task" --version
+        "${BIN_DIR}/gitleaks" version
+
+    - name: Set up Node.js (with npm cache)
+      if: inputs.with-node == 'true' && inputs.with-npm-ci == 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+
+    - name: Set up Node.js (runtime only)
+      if: inputs.with-node == 'true' && inputs.with-npm-ci != 'true'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Install dependencies
+      if: inputs.with-node == 'true' && inputs.with-npm-ci == 'true'
+      shell: bash
+      run: npm ci
+
+    - name: Cache VitePress build cache
+      if: inputs.with-vitepress-cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: docs/.vitepress/cache
+        key: ${{ runner.os }}-vitepress-${{ hashFiles('package-lock.json', 'docs/.vitepress/**') }}
+        restore-keys: |
+          ${{ runner.os }}-vitepress-
