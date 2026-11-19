@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
-import { stepBoaKinematics } from '../entities/AmazonBoaBoss.js';
+import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 
 const _vA = new THREE.Vector3();
@@ -54,6 +54,7 @@ export function createMissionDirector({
 
   function sanitizeCombatState() {
     state.invulnTimer = 0;
+    state.terrainInvulnTimer = 0;
     state.trauma = 0;
     state.damageFlashTimer = 0;
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 0);

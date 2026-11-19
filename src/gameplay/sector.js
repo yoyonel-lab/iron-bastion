@@ -26,6 +26,7 @@ export function createSectorController({
   jungleSceneryList,
   outbox,
   director,
+  physicsEngine,
   spawnEnemy,
   spawnRing,
   damagePlayer,
@@ -117,6 +118,10 @@ export function createSectorController({
     }
   }
 
+  function applyObstacleBoxesDamage(s) {
+    physicsEngine.resolveObstacleCollision(s, (dmg) => damagePlayer(dmg, true));
+  }
+
   function checkBridgeInteraction(s) {
     const ud = s.mesh.userData;
     const rz = kin.shipPos.z - s.currPos.z;
@@ -126,9 +131,8 @@ export function createSectorController({
       s.flybyDone = true;
       outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp(-rx / 14, -0.9, 0.9), 1);
     }
-    if (Math.abs(rz) >= ud.deckHalfZ + 1.2) return;
-    if (shipRelY >= ud.deckY - 0.7 && shipRelY <= ud.deckY + 2.3) damagePlayer(16);
-    if (Math.abs(Math.abs(rx) - ud.pierSpanX) < 2.2 && shipRelY < ud.deckY) damagePlayer(18);
+    if (Math.abs(rz) > ud.deckHalfZ + 8.0) return;
+    applyObstacleBoxesDamage(s);
   }
 
   function checkOilRigInteraction(s) {
@@ -145,11 +149,8 @@ export function createSectorController({
       s.flybyDone = true;
       outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp((s.currPos.x - kin.shipPos.x) / 14, -0.9, 0.9), 1);
     }
-    if (Math.abs(rz) >= ud.legSpanZ + 1.4 || Math.abs(rx) >= ud.legSpanX + 1.4) return;
-    if (kin.shipPos.y >= ud.deckY - 0.8 && kin.shipPos.y <= ud.deckY + 3.0) damagePlayer(16);
-    const legHitX = Math.abs(Math.abs(rx) - ud.legSpanX) < 1.85;
-    const legHitZ = Math.abs(Math.abs(rz) - ud.legSpanZ) < 1.85;
-    if (legHitX && legHitZ && kin.shipPos.y < ud.deckY) damagePlayer(18);
+    if (Math.abs(rz) > ud.legSpanZ + 12.0 || Math.abs(rx) > ud.legSpanX + 12.0) return;
+    applyObstacleBoxesDamage(s);
   }
 
   function handleSceneryInteraction(s) {

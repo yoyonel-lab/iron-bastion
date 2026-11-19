@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
-import { stepBoaKinematics } from '../entities/AmazonBoaBoss.js';
+import { stepBoaKinematics } from '../physics/boaKinematics.js';
 
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
@@ -25,6 +25,7 @@ export function createBossSystem({
   kin,
   outbox,
   director,
+  physicsEngine,
   getActiveBoss,
   spawnEnemyBolt,
   spawnFireball,
@@ -95,14 +96,9 @@ export function createBossSystem({
   }
 
   function checkBeamRayHit(b, count) {
-    const hitR2 = b.isSerpentine ? 7.5 : 9.0;
     for (let i = 0; i < count; i++) {
       const orig = b.beamOrigins ? b.beamOrigins[i] : b.beamOrigin;
-      _vA.copy(b.beamTarget).sub(orig).normalize();
-      const proj = _vB.copy(kin.shipPos).sub(orig).dot(_vA);
-      if (proj <= 0) continue;
-      _vC.copy(orig).addScaledVector(_vA, proj);
-      if (_vC.distanceToSquared(kin.shipPos) < hitR2) {
+      if (physicsEngine.intersectsBossBeamPlayer(orig, b.beamTarget, b.isSerpentine)) {
         damagePlayer(16);
         b.beamHitCooldown = 0.35;
         return;
@@ -285,7 +281,7 @@ export function createBossSystem({
     if (b.bodyHitCooldown > 0) return;
     b.headGroup.getWorldPosition(_vA);
     _vA.z += 4.6;
-    if (_vA.distanceToSquared(kin.shipPos) < 22.0) {
+    if (physicsEngine.intersectsSpherePlayer(_vA, 3.2)) {
       damagePlayer(b.atkState === 'LUNGE' ? 20 : 14);
       b.bodyHitCooldown = 0.75;
       return;
@@ -295,7 +291,7 @@ export function createBossSystem({
       seg.group.getWorldPosition(_vA);
       if (_vA.z < -12) continue;
       const hitR = 2.2 * seg.girth + 1.3;
-      if (_vA.distanceToSquared(kin.shipPos) < hitR * hitR) {
+      if (physicsEngine.intersectsSpherePlayer(_vA, hitR)) {
         damagePlayer(15);
         b.bodyHitCooldown = 0.75;
         return;

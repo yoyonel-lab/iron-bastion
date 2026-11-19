@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SIM_EVENT, createOutbox } from '../core/outbox.js';
+import { createPhysicsEngine } from '../physics/PhysicsEngine.js';
 import { createTransitionDirector } from './transitionDirector.js';
 import { createCameraRig } from './cameraRig.js';
 import { createCombatSystem } from './combatSystem.js';
@@ -48,6 +49,8 @@ export function createSimulation({
   let missionApi = null;
   let bossSysApi = null;
 
+  const physicsEngine = createPhysicsEngine({ state, kin });
+
   const director = createTransitionDirector({
     state,
     kin,
@@ -94,6 +97,7 @@ export function createSimulation({
     camera,
     outbox,
     director,
+    physicsEngine,
     getActiveBoss,
     getWaterfallFloorY,
   });
@@ -106,6 +110,7 @@ export function createSimulation({
     jungleSceneryList,
     outbox,
     director,
+    physicsEngine,
     spawnEnemy: combat.spawnEnemy,
     spawnRing: combat.spawnRing,
     damagePlayer: combat.damagePlayer,
@@ -116,6 +121,7 @@ export function createSimulation({
     kin,
     outbox,
     director,
+    physicsEngine,
     getActiveBoss,
     spawnEnemyBolt: combat.spawnEnemyBolt,
     spawnFireball: combat.spawnFireball,
@@ -146,6 +152,7 @@ export function createSimulation({
     state,
     kin,
     arenas,
+    physicsEngine,
     getActiveBoss,
     outbox,
     spawnFireball: combat.spawnFireball,
@@ -180,6 +187,7 @@ export function createSimulation({
 
     const simDt = dt * (state.timeScale ?? 1);
     if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);
+    if (state.terrainInvulnTimer > 0) state.terrainInvulnTimer = Math.max(0, state.terrainInvulnTimer - simDt);
     if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - simDt);
     if (state.shield > 0 && state.shield <= 25) outbox.emit(SIM_EVENT.AUDIO_LOW_SHIELD);
 
@@ -200,6 +208,7 @@ export function createSimulation({
 
   return {
     outbox,
+    physicsEngine,
     savePrevState: cameraRig.savePrevState,
     stepPhysics,
     startMission: missionApi.startMission,

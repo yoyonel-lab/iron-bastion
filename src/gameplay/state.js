@@ -52,6 +52,7 @@ export function createGameState() {
     trauma: 0,
     traumaTime: 0,
     invulnTimer: 0,
+    terrainInvulnTimer: 0,
     waveCursor: 0,
     ringCursor: 0,
     transition: { active: false, seqId: null, t: 0, dur: 0 },

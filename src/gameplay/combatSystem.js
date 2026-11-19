@@ -38,6 +38,7 @@ export function createCombatSystem({
   camera,
   outbox,
   director,
+  physicsEngine,
   getActiveBoss,
   getWaterfallFloorY,
 }) {
@@ -274,14 +275,20 @@ export function createCombatSystem({
     if (state.phase === 2 && getActiveBoss().root.visible) damageBossArea(55);
   }
 
-  function damagePlayer(amount) {
-    if (state.invulnTimer > 0 || state.ended) return;
-    if (state.rollTimer > 0) {
-      outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
-      return;
+  function damagePlayer(amount, isTerrain = false) {
+    if (state.ended) return;
+    if (isTerrain) {
+      if (state.terrainInvulnTimer > 0 || state.invulnTimer > 5) return;
+      state.terrainInvulnTimer = 0.22;
+    } else {
+      if (state.invulnTimer > 0) return;
+      if (state.rollTimer > 0) {
+        outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
+        return;
+      }
+      state.invulnTimer = 0.65;
     }
     state.shield = Math.max(0, state.shield - amount);
-    state.invulnTimer = 0.65;
     state.trauma = clamp(state.trauma + 0.55, 0, 1);
     state.damageFlashTimer = 0.14;
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
@@ -393,7 +400,7 @@ export function createCombatSystem({
     if (e.fireTimer <= 0 && inScr && e.currPos.z < -12) {
       fireEnemyAttack(e, kin.shipPos, spawnEnemyBolt);
     }
-    if (e.currPos.distanceTo(kin.shipPos) < e.radius + 1.45) {
+    if (physicsEngine.intersectsEnemyPlayer(e)) {
       damagePlayer(18);
       _vA.copy(e.currPos);
       pool.releaseSlotIndex(e.poolIdx);
@@ -445,7 +452,7 @@ export function createCombatSystem({
         r.inScreen = r.currPos.z >= -165 && r.currPos.z <= 14;
         r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
 
-        if (r.currPos.distanceTo(kin.shipPos) < 3.6) collectGRing(pool, r);
+        if (physicsEngine.intersectsRingPlayer(r)) collectGRing(pool, r);
         else if (r.currPos.z > 14) pool.releaseSlotIndex(r.poolIdx);
       }
     }
@@ -478,7 +485,7 @@ export function createCombatSystem({
       p.currPos.addScaledVector(p.vel, dt);
       let consumed = false;
       if (p.fromPlayer) consumed = hitEnemies(p) || hitBoss(p);
-      else if (p.currPos.distanceTo(kin.shipPos) < 1.85) {
+      else if (physicsEngine.intersectsEnemyBoltPlayer(p)) {
         consumed = true;
         damagePlayer(p.damage);
       }

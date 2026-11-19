@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { COMBAT_HITBOX } from '../physics/geometry.js';
 
 const _vA = new THREE.Vector3();
 
@@ -11,6 +12,7 @@ export function createCollisionSystem({
   state,
   kin,
   arenas,
+  physicsEngine,
   getActiveBoss,
   outbox,
   spawnFireball,
@@ -80,7 +82,8 @@ export function createCollisionSystem({
       const pool = enemyPoolList[pi];
       for (let ei = pool.activeCount - 1; ei >= 0; ei--) {
         const e = pool.slots[pool.activeIndices[ei]];
-        if (p.currPos.distanceTo(e.currPos) >= e.radius + 1.15) continue;
+        const hitR = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
+        if (!physicsEngine.intersectsPlayerBoltSphere(p, e.currPos.x, e.currPos.y, e.currPos.z, hitR)) continue;
         hitEnemySlot(pool, e, p);
         return true;
       }
@@ -94,7 +97,9 @@ export function createCollisionSystem({
       if (!gen.alive) continue;
       gen.group.getWorldPosition(_vA);
       if (!b.isAerial) _vA.y += 2.0;
-      if (p.currPos.distanceTo(_vA) >= 4.6) continue;
+      if (!physicsEngine.intersectsPlayerBoltSphere(p, _vA.x, _vA.y, _vA.z, COMBAT_HITBOX.bossShieldGenRadius)) {
+        continue;
+      }
       gen.hp -= p.damage;
       gen.hitFlash = 0.09;
       outbox.emit(
@@ -115,7 +120,9 @@ export function createCollisionSystem({
       const bar = b.barbettes[bi];
       if (!bar.alive) continue;
       bar.group.getWorldPosition(_vA);
-      if (p.currPos.distanceTo(_vA) >= 2.6) continue;
+      if (!physicsEngine.intersectsPlayerBoltSphere(p, _vA.x, _vA.y, _vA.z, COMBAT_HITBOX.bossBarbetteRadius)) {
+        continue;
+      }
       bar.hp -= p.damage;
       bar.hitFlash = 0.09;
       outbox.emit(
@@ -142,7 +149,7 @@ export function createCollisionSystem({
     if (b.subPhase === 'A' && hitBossShieldGens(b, p)) return true;
     if (b.subPhase === 'B') {
       b.bridgeCoreGroup.getWorldPosition(_vA);
-      if (p.currPos.distanceTo(_vA) < 4.8) {
+      if (physicsEngine.intersectsPlayerBoltSphere(p, _vA.x, _vA.y, _vA.z, COMBAT_HITBOX.bossCoreRadius)) {
         b.coreHp -= p.damage;
         b.coreHitFlash = 0.09;
         outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);

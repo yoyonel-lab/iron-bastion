@@ -204,6 +204,8 @@ test('playerDeath delays end-screen for tumble and retrySector restores checkpoi
 
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
+  e.baseX = kin.shipPos.x;
+  e.baseY = kin.shipPos.y;
   stepAndFlush();
   assert.equal(state.ended, true);
   assert.equal(state.transition.seqId, 'playerDeath');
