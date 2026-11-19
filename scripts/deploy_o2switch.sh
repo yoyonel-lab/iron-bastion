@@ -19,10 +19,11 @@ O2SWITCH_URL="${O2SWITCH_URL:-https://2026-pydbsrt.fr/iron-bastion/}"
 RSYNC_BWLIMIT_KBPS="${RSYNC_BWLIMIT_KBPS:-20000}"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
 CURL_MAX_TIME="${CURL_MAX_TIME:-10}"
+SSH_CONNECT_TIMEOUT="${SSH_CONNECT_TIMEOUT:-15}"
 ACTION="${1:-deploy}"
 
 check_ssh() {
-  if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "${O2SWITCH_HOST}" "true" 2>/dev/null; then
+  if ! ssh -o BatchMode=yes -o ConnectTimeout="${SSH_CONNECT_TIMEOUT}" "${O2SWITCH_HOST}" "true"; then
     echo "ERROR: Cannot connect to '${O2SWITCH_HOST}' via SSH." >&2
     exit 1
   fi

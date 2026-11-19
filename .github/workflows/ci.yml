@@ -173,8 +173,10 @@ jobs:
             echo "  HostName ${O2SWITCH_HOST_VALUE}"
             echo "  Port ${O2SWITCH_PORT_VALUE:-22}"
             echo "  User ${O2SWITCH_USER_VALUE}"
+            echo "  AddressFamily inet"
+            echo "  ConnectTimeout 15"
             echo "  IdentityFile ${HOME}/.ssh/id_ed25519_o2switch"
             echo "  IdentitiesOnly yes"
           } > "${HOME}/.ssh/config"
           chmod 600 "${HOME}/.ssh/config"
-          O2SWITCH_HOST="o2switch-ci" task o2switch:deploy
+          O2SWITCH_HOST="o2switch-ci" SSH_CONNECT_TIMEOUT=15 task o2switch:deploy
