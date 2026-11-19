@@ -1,0 +1,51 @@
+# Architecture Performance Mobile (`TBDR`, Goulots & Solutions)
+
+Comprendre pourquoi un rendu Three.js fluide sur desktop s'effondre à ~30 FPS sur un GPU mobile à tuiles (**ARM Mali-G610 MC4**) et comment chaque goulot a été levé.
+
+> [!TIP]
+> Les chiffres bruts par campagne et le dashboard interactif se trouvent dans [Référence : Benchmarks Mobiles](../reference/benchmarks-mobiles.md) ; la procédure de test local dans [Comment profiler en local](../how-to/profiler-en-local.md).
+
+## 1. Décomposition du budget `16.67 ms` (`60 FPS`) avant optimisation
+
+```mermaid
+flowchart LR
+  Frame["Frame 60Hz (Budget 16.67 ms)"] --> CPU["CPU Main Thread (~8.9 ms @ 4x)"]
+  Frame --> GPU["GPU (3.11-3.86 ms Iris Xe -> ~24-30 ms Mali-G610)"]
+  Frame --> AUD["WebAudio Thread (17.4% coeur continu)"]
+
+  CPU --> Sub["Three.js Submit: 5.7-6.6 ms (212-258 draw calls)"]
+  CPU --> DOM["DOM Layout + Paint: ~1.9 ms (172 ms / 1.5s)"]
+  CPU --> Sim["Physics + Interp: ~0.7-1.1 ms"]
+
+  GPU --> Bloom["UnrealBloomPass: 1.89-2.20 ms (13 passes RGBA16F)"]
+  GPU --> Scene["RenderPass 3D: 0.78-1.98 ms"]
+  GPU --> Grade["OutputPass + Cinematic: 0.40-0.50 ms"]
+```
+
+## 2. Répartition GPU & DOM mesurée (Avant vs Après)
+
+```mermaid
+xychart-beta
+  title "Coût GPU par passe sur Iris Xe (ms) — Avant vs Après"
+  x-axis ["Scene (RenderPass)", "Bloom (UnrealBloomPass)", "Grade (Output+Cinematic)", "Total GPU"]
+  y-axis "Temps GPU (ms)" 0 --> 3.8
+  bar [0.78, 2.20, 0.44, 3.42]
+  bar [0.63, 0.89, 0.36, 1.88]
+```
+
+```mermaid
+xychart-beta
+  title "Événements DOM / Blink sur 1,5 s (ms) — Avant vs Après dirty-check HUD"
+  x-axis ["Layout", "Paint", "PrePaint", "Layerize", "UpdateLayoutTree"]
+  y-axis "Durée cumulée (ms)" 0 --> 80
+  bar [75.97, 40.42, 31.33, 14.29, 10.13]
+  bar [3.27, 2.29, 19.17, 0.0, 0.0]
+```
+
+## 3. Les 5 mécanismes de goulot sur Android TBDR (`Mali-G610 MC4`)
+
+1. **Bande passante `HalfFloatType` (`RGBA16F`, `8 octets/px`)** : chaque `RenderTarget` non fusionné impose aux GPUs TBDR un flush/reload LPDDR5 coûteux. Passer `BALANCED`/`HIGH` à `ULTRA` multiplie les pixels `RGBA16F` par `3×` à `11.3×` (+ `MSAA 4×`).
+2. **`UnrealBloomPass` (13 passes mip H/V)** : représentait `55–64 %` du budget GPU ; le passage de `bloomDiv: 4 → 8` (sur `MOBILE` et `BALANCED` depuis C5) divise par 4 la surface traitée, complété sur `MOBILE` par `uFastBloom` linéaire 4-taps fusionné dans `CinematicLensPass`.
+3. **Relief Mapping (`pomMode: 1`)** : exécuter `dFdx/dFdy` + `6+1` pas sur chaque fragment proche (`< 145 m`) sature les ALUs en couloir (`pomMode: 0` garde les normales/roughness PBR tout en épargnant le raymarch).
+4. **Re-layout Blink par `style.width` sur le HUD** : remplacé par `transform: scaleX(...)` et dirty-check (`src/ui/hud.js`), réduisant `Layout` de `75.97 ms → 3.27 ms` (`-92 %` de layouts en Phase A2).
+5. **Quantification VSync (`120 Hz` / `60 Hz`), DVFS & HyperOS Smart FPS** : sans appui tactile prolongé, HyperOS bascule l'écran à `60 Hz`, et tout dépassement du pas `8.33 ms` saute aux paliers `16.7 / 25 / 33.3 ms`. À chaud (`> 58 °C` batterie), le gouverneur DVFS bride le SoC ; les comparaisons A/B doivent donc être réalisées à état thermique et alimentation (`AC true/false`) identiques.

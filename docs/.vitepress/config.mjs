@@ -11,36 +11,56 @@ export default withMermaid(
     themeConfig: {
       nav: [
         { text: 'Accueil', link: '/' },
-        { text: 'Contrôles', link: '/guides/quickstart-and-controls' },
-        { text: 'Architecture', link: '/architecture/render-and-loop' },
-        { text: 'Audio Engine', link: '/architecture/audio-engine' },
-        { text: 'Perf Mobile', link: '/architecture/mobile-performance' },
-        { text: 'Benchmarks', link: '/architecture/mobile-benchmarks' },
-        { text: 'Modèles 3D', link: '/entities/3d-models' },
-        { text: 'Plan d’action', link: '/roadmap/action-plan' },
+        { text: 'Tutoriels', link: '/tutoriels/premier-vol' },
+        { text: 'How-To', link: '/how-to/controles-et-entrees' },
+        { text: 'Référence', link: '/reference/commandes-taskfile' },
+        { text: 'Explications', link: '/explanation/boucle-et-rendu-webgl2' },
+        { text: 'Labo 3D', link: '/labo/inspecteur-arwing-et-modeles' },
+        { text: 'Roadmap', link: '/roadmap/action-plan' },
       ],
       sidebar: [
         {
-          text: 'Suivi & Roadmap',
-          items: [{ text: 'Plan d’action technique', link: '/roadmap/action-plan' }],
-        },
-        {
-          text: 'Guide & Contrôles',
-          items: [{ text: 'Quickstart & Contrôles', link: '/guides/quickstart-and-controls' }],
-        },
-        {
-          text: 'Architecture & Moteurs',
+          text: 'Tutoriels',
           items: [
-            { text: 'Boucle & Pipeline WebGL2', link: '/architecture/render-and-loop' },
-            { text: 'Mémoire, Batching & Pools', link: '/architecture/memory-and-pools' },
-            { text: 'Moteur Audio (SoundEngine)', link: '/architecture/audio-engine' },
-            { text: 'Performance Mobile (60-80 FPS)', link: '/architecture/mobile-performance' },
-            { text: 'Benchmarks Mobiles Live', link: '/architecture/mobile-benchmarks' },
+            { text: 'Premier vol et combat', link: '/tutoriels/premier-vol' },
+            { text: 'Campagne benchmark ADB', link: '/tutoriels/campagne-benchmark-adb' },
           ],
         },
         {
-          text: 'Entités & Vues 3D Live',
-          items: [{ text: 'Inspecteur 3D Interactif', link: '/entities/3d-models' }],
+          text: 'How-To (Guides)',
+          items: [
+            { text: 'Contrôles, Tactile & Manette', link: '/how-to/controles-et-entrees' },
+            { text: 'Profiler, QA & Déploiement', link: '/how-to/profiler-en-local' },
+          ],
+        },
+        {
+          text: 'Référence',
+          items: [
+            { text: 'Commandes Taskfile (source unique)', link: '/reference/commandes-taskfile' },
+            { text: 'Presets, Pools & Modèles', link: '/reference/presets-et-telemetrie' },
+            { text: 'Benchmarks Mobiles Live', link: '/reference/benchmarks-mobiles' },
+          ],
+        },
+        {
+          text: 'Explications (Architecture)',
+          items: [
+            { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
+            { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
+            { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
+            { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },
+          ],
+        },
+        {
+          text: 'Labo 3D & Audio Interactif',
+          items: [
+            { text: 'Inspecteur 23 Modèles 3D', link: '/labo/inspecteur-arwing-et-modeles' },
+            { text: 'Biomes, Ciel & Océan GGX', link: '/labo/biomes-et-shaders' },
+            { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
+          ],
+        },
+        {
+          text: 'Suivi & Roadmap',
+          items: [{ text: 'Plan d’action technique', link: '/roadmap/action-plan' }],
         },
       ],
       search: {

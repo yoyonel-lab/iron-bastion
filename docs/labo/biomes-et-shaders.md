@@ -1,0 +1,7 @@
+# Labo 3D : Biomes, Ciel Rayleigh/Mie & Océan GGX
+
+Testez en direct le shader atmosphérique (`skyMat`), l'océan spéculaire GGX à double carte normale contrarotative (`oceanMat`), le filtrage IBL (`PMREMGenerator`) et la transition de biome entre **Sector 01 (Océan Céruléen)**, **Sector 02 (Red Canyon)** et **Sector 03 (Guyane Amazonie)** :
+
+<ThreeBiomeViewer :height="420" />
+
+> Pour l'architecture complète du pipeline WebGL2 et des ressorts analytiques, consultez [Explication : Boucle & Rendu WebGL2](../explanation/boucle-et-rendu-webgl2.md).

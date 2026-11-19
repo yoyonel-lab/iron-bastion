@@ -1,0 +1,42 @@
+# Tutoriel : Premier vol et combat
+
+Ce tutoriel vous guide étape par étape pour lancer **Iron Bastion**, maîtriser votre premier vol dans le Sector 01 et vaincre le boss *Iron Bastion*.
+
+## 1. Démarrer le jeu en local
+
+Lancez le serveur HTTP local via `Taskfile` :
+
+```sh
+task play
+```
+
+Le navigateur s'ouvre sur la scène 3D en direct.
+
+## 2. Choisir votre point d'entrée
+
+Sur l'écran titre, utilisez les touches numérotées ou les boutons pour démarrer :
+
+1. Appuyez sur `1` pour lancer le **Sector 01 — Corridor maritime** (recommandé pour débuter).
+2. Utilisez `2` (**Red Canyon**) ou `5` (**Guiana Amazon**) une fois les bases acquises.
+3. Les touches `3`, `4` et `6` lancent directement les combats de boss.
+
+## 3. Prendre les commandes en vol
+
+1. Dirigez l'Arwing MK-IV avec `WASD` / `ZQSD` ou les `Flèches`.
+2. Tirez les lasers jumeaux avec `J`, `F` ou `Clic Gauche`.
+3. Passez dans un **G-Ring bleu** pour faire évoluer l'armement (`SINGLE` → `TWIN` → `HYPER LASER`) ou dans un **G-Ring doré** pour réparer le bouclier (`+28 %`).
+
+## 4. Dévier les tirs et verrouiller une escadrille
+
+1. Effectuez un **Barrel Roll** avec `Q` (gauche) ou `E` (droite) pour activer le ruban hexagonal et dévier les tirs ennemis.
+2. Maintenez `K`, `G` ou `Clic Droit` (`>= 220 ms`) pour acquérir un verrouillage **Homing**, puis relâchez pour tirer le missile.
+3. En situation critique, déclenchez une **Nova Bomb** avec `B`, `L` ou un `Clic Droit` bref.
+4. Utilisez `Espace` (Turbo Boost `126 m/s`) et `C` (Aérofrein `34 m/s`) pour ajuster votre timing d'approche.
+
+## 5. Figer l'action en Mode Photo
+
+1. Appuyez sur `P` à tout moment pour figer la simulation `60Hz` tout en gardant les vagues, nuages et post-effets actifs.
+2. Orbitez librement avec `WASD` / souris et changez de sujet avec `Tab`.
+3. Appuyez sur `P` ou `Échap` pour reprendre le vol sans saut temporel.
+
+> Pour le détail complet des raccourcis et du tactile/manette, consultez [Configurer contrôles et entrées](../how-to/controles-et-entrees.md).

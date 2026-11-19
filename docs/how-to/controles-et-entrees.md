@@ -1,0 +1,42 @@
+# Comment configurer contrôles, tactile et manette
+
+Ce guide décrit les méthodes de pilotage supportées par **Iron Bastion** et leurs priorités d'arbitrage temps réel (`Clavier > Tactile > Manette > Souris`).
+
+## Clavier & Souris (Desktop / AZERTY & QWERTY)
+
+### Navigation menus (écran titre et fin de mission)
+
+- `1` à `6` : lancement direct des secteurs (`1` Sector 01, `2` Red Canyon, `5` Guiana Amazon) ou des boss (`3` Iron Bastion, `4` Canyon Goliath, `6` Mecha-Boa).
+- `Flèches` + `Entrée` / `Espace` (`R` en fin de mission) : naviguer, valider et rejouer.
+
+### Pilotage, combat & audio
+
+- **Vol** : `WASD` / `ZQSD` / `Flèches`.
+- **Tir laser** : `J`, `F` ou `Clic Gauche`.
+- **Verrouillage Homing** : maintenir `K`, `G` ou `Clic Droit` (`>= 220 ms`), puis relâcher.
+- **Barrel Roll** : `Q` (gauche) / `E` (droite), avec buffer d'entrée `120 ms` avant fin de cooldown.
+- **Turbo Boost / Aérofrein** : `Espace` (`126 m/s`, `16 mm`) / `C` (`34 m/s`, `25 mm`).
+- **Nova Bomb** : `B`, `L`, `Clic Droit` bref ou `Clic Molette`.
+- **Saut direct au boss en vol** : `Shift + B`.
+- **Raccourcis système** : `M` (mode Clavier / Visée Souris), `N` (BGM ON/OFF), `V` (Mute global), `F2` (Profiler HUD), `F3` (Réglages), `Échap` (fermer panneau ou quitter Mode Photo).
+
+## Contrôles Tactiles (Android / iOS)
+
+- **Détection automatique** via `(pointer: coarse)` ou au premier événement tactile ; forçage possible via `?touch=1`.
+- **Joystick virtuel flottant** : zone morte radiale `14 %`, courbe `x^1.25`, configurable côté gauche ou droit (mode gaucher dans `F3`).
+- **Boutons & gestes** : `FIRE` (tir auto + maintien pour homing), `BOOST`, `BRAKE`, `ROLL`, `BOMB`, `PHOTO`, plus **swipe latéral** sur la zone d'action pour déclencher un Barrel Roll.
+- **Shell immersif** : passage automatique en plein écran, verrouillage paysage (`screen.orientation.lock('landscape')`) et `navigator.wakeLock`.
+
+## Manette Standard (Gamepad API)
+
+- **Stick gauche / D-Pad** : tangage et roulis.
+- **Combat** : `A` Tir, `X` Lock Homing (maintien puis relâcher), `B` Nova Bomb, `LB`/`RB` Barrel Roll (`buffer 120 ms`), `RT`/`LT` Boost/Aérofrein analogiques ou digitaux.
+- **Vibrations** : retour `dual-rumble` via `vibrationActuator` (configurable dans `F3`).
+- **Session & Photo** : `Start` pour lancer/rejouer ou basculer en Mode Photo, `Y` pour changer de cible en Mode Photo.
+
+## Mode Photo (`P`)
+
+- `P` ou bouton `PHOTO` : fige la simulation `60Hz` et coupe le moteur audio tout en gardant les shaders et particules actifs.
+- `WASD` / `Flèches` / glisser : orbiter autour du sujet ; `+`/`-`, `Q`/`E`, `PageUp`/`PageDown` ou pincement : zoom `3.5 m – 95 m`.
+- `Tab` (`TARGET`) : alterner entre `Arwing MK-IV`, ennemi le plus proche, point de repère secteur et boss actif.
+- `R` (`RESET`) recadre, `H` masque le HUD, `P`/`Échap` reprend le vol.
