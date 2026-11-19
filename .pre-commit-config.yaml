@@ -1,0 +1,25 @@
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks-staged
+        name: Gitleaks staged secret & privacy scan
+        entry: gitleaks git --staged --config .gitleaks.toml --no-banner --redact .
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: docs-privacy
+        name: Docs & public bundle privacy audit
+        entry: node ./scripts/sanitize_docs.mjs --check
+        language: system
+        pass_filenames: false
+        files: ^(docs/.*|README\.md|index\.html|bgm\.html|\.htaccess)$
+      - id: prettier-check
+        name: Prettier formatting check
+        entry: ./scripts/format.sh check
+        language: system
+        pass_filenames: false
+      - id: eslint-check
+        name: ESLint layer & quality check
+        entry: ./scripts/lint.sh
+        language: system
+        pass_filenames: false

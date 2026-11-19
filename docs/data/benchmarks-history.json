@@ -13,7 +13,7 @@
         "dirtyFiles": 24
       },
       "device": {
-        "serial": "192.168.16.54:38899",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -1548,7 +1548,7 @@
         "dirtyFiles": 22
       },
       "device": {
-        "serial": "192.168.16.54:38899",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -3083,7 +3083,7 @@
         "dirtyFiles": 28
       },
       "device": {
-        "serial": "192.168.16.54:38899",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -4618,7 +4618,7 @@
         "dirtyFiles": 9
       },
       "device": {
-        "serial": "192.168.16.54:33203",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -6153,7 +6153,7 @@
         "dirtyFiles": 7
       },
       "device": {
-        "serial": "192.168.16.54:33203",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -6541,7 +6541,7 @@
         "dirtyFiles": 18
       },
       "device": {
-        "serial": "192.168.16.54:33203",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -8076,7 +8076,7 @@
         "dirtyFiles": 16
       },
       "device": {
-        "serial": "192.168.16.54:33203",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -8464,7 +8464,7 @@
         "dirtyFiles": 15
       },
       "device": {
-        "serial": "192.168.16.54:33203",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -9999,7 +9999,7 @@
         "dirtyFiles": 7
       },
       "device": {
-        "serial": "192.168.16.54:33203",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -11534,7 +11534,7 @@
         "dirtyFiles": 3
       },
       "device": {
-        "serial": "192.168.16.54:33203",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -13069,7 +13069,7 @@
         "dirtyFiles": 10
       },
       "device": {
-        "serial": "192.168.16.54:43301",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
@@ -14164,7 +14164,7 @@
         "dirtyFiles": 0
       },
       "device": {
-        "serial": "192.168.16.54:43301",
+        "serial": "adb-device",
         "transport": "Wi-Fi TCP/IP",
         "manufacturer": "Xiaomi",
         "model": "23090RA98G",
