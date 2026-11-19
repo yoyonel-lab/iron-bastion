@@ -8,6 +8,21 @@ export default withMermaid(
     title: 'IRON BASTION',
     description: 'Documentation technique du rail-shooter WebGL2 Three.js & WebAudio procédural',
     cleanUrls: true,
+    head: [
+      [
+        'link',
+        {
+          rel: 'icon',
+          type: 'image/svg+xml',
+          href: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,2 30,28 16,22 2,28' fill='%2338bdf8'/></svg>",
+        },
+      ],
+    ],
+    vite: {
+      optimizeDeps: {
+        include: ['mermaid', 'elkjs/lib/elk.bundled.js', 'dayjs', 'three', 'three/addons/controls/OrbitControls.js'],
+      },
+    },
     themeConfig: {
       nav: [
         { text: 'Accueil', link: '/' },

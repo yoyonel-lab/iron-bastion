@@ -27,8 +27,9 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task test:unit` | Tests unitaires `node --test` avec couverture `c8 >= 80 %` par fichier |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
+| `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task qa` | Chaîne `format:check` + `lint` + `cognitive` + `cve` + `test:unit` |
-| `task verify` | Chaîne complète `check` + `qa` + `test:e2e` + `test:e2e:touch` |
+| `task verify` | Chaîne complète `check` + `qa` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
 
 ## Documentation & Benchmarks
 

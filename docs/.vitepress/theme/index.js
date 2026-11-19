@@ -5,14 +5,24 @@ import ThreeBiomeViewer from './components/ThreeBiomeViewer.vue';
 import ThreeAudioStage from './components/ThreeAudioStage.vue';
 import ThreeArwingInspector from './components/ThreeArwingInspector.vue';
 import PerfBenchmarkDashboard from './components/PerfBenchmarkDashboard.vue';
+import { setupMermaidInteractive } from './utils/mermaidPanZoom.js';
 
 export default {
   extends: DefaultTheme,
-  enhanceApp({ app }) {
+  enhanceApp({ app, router }) {
     app.component('ThreeModelViewer', ThreeModelViewer);
     app.component('ThreeBiomeViewer', ThreeBiomeViewer);
     app.component('ThreeAudioStage', ThreeAudioStage);
     app.component('ThreeArwingInspector', ThreeArwingInspector);
     app.component('PerfBenchmarkDashboard', PerfBenchmarkDashboard);
+
+    if (typeof window !== 'undefined') {
+      const rescan = setupMermaidInteractive();
+      const prevAfterRouteChange = router.onAfterRouteChange;
+      router.onAfterRouteChange = (to) => {
+        prevAfterRouteChange?.(to);
+        rescan?.();
+      };
+    }
   },
 };
