@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
-import { buildTextures } from '../src/graphics/textures.js';
+import { buildTextures, applyTextureAnisotropy } from '../src/graphics/textures.js';
 import { applyReliefMapping, createMaterialLibrary } from '../src/graphics/materials.js';
 import { createEnvironment } from '../src/graphics/environment.js';
 import { createPostFX } from '../src/graphics/postfx.js';
@@ -205,4 +205,43 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(skyUniforms.uBiomeMix.value, 0.0);
   assert.equal(oceanUniforms.uBiomeMix.value, 0.0);
   assert.ok(scene.fog.color.r < 0.4);
+});
+
+test('C5: applyTextureAnisotropy sets PC anisotropy=8, sunLight shadows configured, rt2 non-MSAA', () => {
+  const textures = buildTextures();
+  applyTextureAnisotropy(textures, 8);
+  assert.equal(textures.arwingWhiteMap.anisotropy, 8);
+  assert.equal(textures.armorMap.anisotropy, 8);
+
+  const scene = new THREE.Scene();
+  const { sunLight } = createEnvironment(scene, makeMockRenderer(), textures, { ibl: 0.62 });
+  assert.equal(sunLight.castShadow, false);
+  assert.equal(sunLight.shadow.mapSize.x, 1024);
+
+  const postfx = createPostFX({
+    renderer: {
+      getContext: () => ({ getExtension: () => null }),
+      getSize: (v) => v.set(1280, 720),
+      getPixelRatio: () => 1,
+      setPixelRatio() {},
+      setSize() {},
+    },
+    scene,
+    camera: new THREE.PerspectiveCamera(),
+    settings: {
+      dprCap: '1.75',
+      resScale: 100,
+      msaa: 4,
+      bloomDiv: 2,
+      bloomStr: 0.25,
+      exposure: 1,
+      grain: 0,
+      ca: 0,
+    },
+    isProfilerOpen: () => false,
+  });
+  const pass = postfx.getCinematicPass();
+  assert.equal(pass.needsSwap, false);
+  const effDpr = Math.min(window.devicePixelRatio || 1, 1.75);
+  assert.equal(postfx.getInternalSize().width, Math.max(320, Math.round(window.innerWidth * effDpr)));
 });

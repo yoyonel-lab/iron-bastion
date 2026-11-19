@@ -335,3 +335,32 @@ test('C4: hit-flash pulse and barbette muzzle-ramp telegraph activate cleanly', 
   sim.stepPhysics(FIXED_DT);
   assert.equal(canyonBoss.barbettes[0].muzzle.visible, true);
 });
+
+test('C5: roll input buffer executes upon cooldown expiry and analog padBoost modulates speed', () => {
+  const rolls = [];
+  let hRolls = 0;
+  const { sim, flush, state } = makeDeps({
+    roll: () => hRolls++,
+    damage() {},
+    explosion() {},
+    bomb() {},
+    lock() {},
+  });
+  sim.startMission(false);
+
+  state.rollTimer = 0.02;
+  state.rollCooldown = 0.02;
+  state.rollBufferTimer = 0.12;
+  state.rollBufferDir = -1;
+  sim.stepPhysics(0.03);
+  flush();
+  assert.equal(state.rollDir, -1);
+  assert.ok(state.rollTimer > 0.35);
+  assert.equal(state.rollBufferTimer, 0);
+  assert.equal(hRolls, 1);
+
+  state.padBoost = 0.5;
+  sim.stepPhysics(0.25);
+  assert.ok(state.worldSpeed > 78 && state.worldSpeed < 105);
+  void rolls;
+});

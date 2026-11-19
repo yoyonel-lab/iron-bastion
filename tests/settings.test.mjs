@@ -1,11 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PRESETS, defaultSettings, loadSettings, saveSettings, blurActiveControl } from '../src/core/settings.js';
+import {
+  PRESETS,
+  defaultSettings,
+  loadSettings,
+  saveSettings,
+  blurActiveControl,
+  shouldEnableShadows,
+} from '../src/core/settings.js';
 
 test('PRESETS and loadSettings / saveSettings round-trip', () => {
   assert.equal(PRESETS.HIGH.dprCap, '1.35');
   assert.equal(PRESETS.HIGH.bloomDiv, 4);
+  assert.equal(PRESETS.BALANCED.bloomDiv, 8);
   assert.equal(defaultSettings.preset, 'HIGH');
+  assert.equal(defaultSettings.fpsFloor, 60);
+  for (const p of Object.values(PRESETS)) {
+    assert.equal(p.fpsFloor, 60);
+  }
+  assert.equal(shouldEnableShadows({ preset: 'HIGH' }, { matchMedia: () => ({ matches: false }) }), true);
+  assert.equal(shouldEnableShadows({ preset: 'ULTRA' }, { matchMedia: () => ({ matches: false }) }), true);
+  assert.equal(shouldEnableShadows({ preset: 'BALANCED' }, { matchMedia: () => ({ matches: false }) }), false);
+  assert.equal(shouldEnableShadows({ preset: 'HIGH' }, { matchMedia: () => ({ matches: true }) }), false);
 
   const mem = new Map();
   globalThis.localStorage = {

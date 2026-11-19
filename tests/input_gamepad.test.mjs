@@ -140,6 +140,13 @@ test('triggers hold boost/brake keys; bumpers roll left / right', () => {
   t.ctl.poll();
   assert.equal(t.state.rollDir, -1);
   assert.equal(t.calls.rolls, 2);
+
+  // Analog partial trigger values modulate padBoost / padBrake above 0.08 deadzone
+  t.pad().buttons[PAD.RT] = { pressed: false, value: 0.54 };
+  t.pad().buttons[PAD.LT] = { pressed: false, value: 0.04 };
+  t.ctl.poll();
+  assert.ok(t.state.padBoost > 0.45 && t.state.padBoost < 0.55);
+  assert.equal(t.state.padBrake, 0);
 });
 
 test('Start launches / replays when idle and toggles photo mode in flight; Y cycles photo target', () => {

@@ -432,4 +432,47 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastPrepCpuMs: 0.2,
     lastSubCpuMs: 1.5,
   });
+
+  // Bidirectional dynamic res scaler scales down under load and recovers when FPS exceeds floor+2
+  const bidirSettings = { ...defaultSettings, preset: 'HIGH', fpsFloor: 60, resScale: 80, resCeiling: 100 };
+  const sunLight = { castShadow: false };
+  const bidirPanel = initSettingsAndProfiler({
+    settings: bidirSettings,
+    renderer: { ...renderer, shadowMap: { enabled: false } },
+    scene,
+    reliefSharedScale,
+    sound,
+    postfx,
+    sunLight,
+  });
+  presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> sunLight shadows enabled on desktop
+  assert.equal(sunLight.castShadow, true);
+
+  const hudBidir = createHudController({
+    state,
+    boss,
+    canyonBoss,
+    boaBoss,
+    arenas: null,
+    camera: new THREE.PerspectiveCamera(),
+    renderer,
+    postfx,
+    settings: bidirSettings,
+    sound: null,
+    applySettingsToEngine: bidirPanel.applySettingsToEngine,
+    isProfilerOpen: bidirPanel.isProfilerOpen,
+  });
+  bidirSettings.resScale = 80;
+  bidirSettings.resCeiling = 100;
+  bidirSettings.fpsFloor = 60;
+  hist[0] = 8; // 125 FPS >= 62 -> scales UP after cooldown clears
+  const baseT = performance.now() + 5000;
+  hudBidir.updateHud(baseT, {
+    frameHistoryMs: hist,
+    frameCount: 1,
+    lastSimCpuMs: 0.2,
+    lastPrepCpuMs: 0.1,
+    lastSubCpuMs: 0.5,
+  });
+  assert.equal(bidirSettings.resScale, 85);
 });

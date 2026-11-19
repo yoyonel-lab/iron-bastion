@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeStick, resolveSteerInput } from '../src/input/steer.js';
-import { clearTransientInputs, bindInputHandlers } from '../src/input/keyboardMouse.js';
+import { clearTransientInputs, bindInputHandlers, syncKeyboardLayoutLabels } from '../src/input/keyboardMouse.js';
 import {
   triggerBarrelRoll,
   beginLock,
@@ -234,4 +234,57 @@ test('clearTransientInputs resets held keys and pointer combat state on blur / h
   assert.equal(state.fireHeld, false);
 
   clearTransientInputs(keys, state);
+});
+
+test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layout label sync', async () => {
+  const rumbles = [];
+  const pads = [
+    {
+      connected: true,
+      vibrationActuator: {
+        playEffect: (type, params) => {
+          rumbles.push({ type, ...params });
+          return Promise.resolve('complete');
+        },
+      },
+    },
+  ];
+  const h = createHaptics({ haptics: true }, { vibrate: () => {}, getGamepads: () => pads });
+  h.damage();
+  h.bomb();
+  h.roll();
+  assert.equal(rumbles.length, 3);
+  assert.equal(rumbles[0].type, 'dual-rumble');
+  assert.ok(rumbles[1].strongMagnitude > rumbles[2].strongMagnitude);
+
+  const { state, kin } = createGameState();
+  state.started = true;
+  const sound = {
+    playBarrelRoll() {},
+    init() {},
+    playUiClick() {},
+    toggleBgm: () => true,
+    toggleMute: () => true,
+  };
+  triggerBarrelRoll('KeyQ', state, kin, sound);
+  assert.ok(state.rollTimer > 0);
+  triggerBarrelRoll('KeyE', state, kin, sound);
+  assert.ok(state.rollBufferTimer > 0.1);
+  assert.equal(state.rollBufferDir, -1);
+
+  createDomMock();
+  syncKeyboardLayoutLabels(document, { language: 'fr-FR' });
+  assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY)');
+
+  syncKeyboardLayoutLabels(document, {
+    keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'w']])) },
+  });
+  await Promise.resolve();
+  assert.ok(document.getElementById('ctrl-roll-kbd').textContent.includes('QWERTY'));
+
+  syncKeyboardLayoutLabels(document, {
+    keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'z']])) },
+  });
+  await Promise.resolve();
+  assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY)');
 });
