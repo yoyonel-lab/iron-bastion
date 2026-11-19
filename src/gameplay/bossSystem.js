@@ -1,0 +1,331 @@
+import * as THREE from 'three';
+import { clamp, lerp, easeInOutCubic } from '../core/math.js';
+import { SIM_EVENT } from '../core/outbox.js';
+import { stepBoaKinematics } from '../entities/AmazonBoaBoss.js';
+
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const SPREAD_ANGLES = [-0.14, 0, 0.14];
+
+const BOA_ATK_FLOW = {
+  STALK: { next: 'WINDUP', dur: 1.05, enrageDur: 0.88 },
+  WINDUP: { next: 'LUNGE', dur: 0.72, enrageDur: 0.62 },
+  LUNGE: { next: 'CONSTRICT', dur: 3.4, enrageDur: 3.8 },
+  CONSTRICT: { next: 'STALK', dur: 3.4, enrageDur: 2.85 },
+};
+
+/**
+ * Phase 2 Boss AI: barbette turrets, central plasma beam, core Phase B spread,
+ * Mecha-Boa serpent attack state machine, and sinking collapse sequence.
+ */
+export function createBossSystem({
+  state,
+  kin,
+  outbox,
+  director,
+  getActiveBoss,
+  spawnEnemyBolt,
+  spawnFireball,
+  damagePlayer,
+  performVictoryAdvance,
+}) {
+  function resetBossSubparts(b, lvl) {
+    const genHp = lvl === 3 ? 130 : lvl === 2 ? 120 : 100;
+    for (let i = 0; i < b.shieldGens.length; i++) {
+      const g = b.shieldGens[i];
+      g.maxHp = genHp;
+      g.alive = true;
+      g.hp = genHp;
+      g.rotor.visible = true;
+      g.dome.visible = true;
+    }
+    const barbHp = lvl >= 2 ? 95 : 75;
+    for (let i = 0; i < b.barbettes.length; i++) {
+      const bar = b.barbettes[i];
+      bar.alive = true;
+      bar.hp = barbHp;
+      bar.group.visible = true;
+    }
+  }
+
+  function pushBossIntroComms(lvl) {
+    const bossIntro = {
+      1: ['IRON COMMANDER', 'Welcome to Iron Bastion, Cornerian! Witness our dreadnought shields!'],
+      2: ['CANYON COMMANDER', 'You made it through Red Canyon! Face the Goliath Crusher!'],
+      3: ['BOA COMMANDER', 'You survived the Guiana falls... now be crushed by the Mecha-Boa Constrictor!'],
+    };
+    const [spk, msg] = bossIntro[lvl] || bossIntro[1];
+    outbox.emit(SIM_EVENT.COMMS_PUSH, 200, 4.8, 0, 0, spk, msg, '#ff4c65');
+  }
+
+  function setBeamVis(b, orbVis, teleVis, fireVis) {
+    const orbs = b.eyeChargeOrbs || (b.beamChargeOrb ? [b.beamChargeOrb] : []);
+    const teles = b.eyeTelegraphs || (b.beamTelegraphPivot ? [b.beamTelegraphPivot] : []);
+    const beams = b.eyeBeams || (b.beamGroup ? [b.beamGroup] : []);
+    for (let i = 0; i < orbs.length; i++) orbs[i].visible = orbVis;
+    for (let i = 0; i < teles.length; i++) teles[i].visible = teleVis;
+    for (let i = 0; i < beams.length; i++) beams[i].visible = fireVis;
+    for (let i = 0; i < b.finTips.length; i++) b.finTips[i].visible = orbVis;
+  }
+
+  function resetBossBeam(b) {
+    if (!b.beamGroup) return;
+    b.beamState = 'IDLE';
+    if (b.isSerpentine) b.beamTimer = b.subPhase === 'B' ? 0.55 : 0.85;
+    else b.beamTimer = b.subPhase === 'B' ? 3.6 : 4.8;
+    b.beamHitCooldown = 0;
+    setBeamVis(b, false, false, false);
+  }
+
+  function alignBeamsToTarget(b) {
+    const beams = b.eyeBeams || [b.beamGroup];
+    for (let i = 0; i < beams.length; i++) {
+      const orig = b.beamOrigins ? b.beamOrigins[i] : b.beamOrigin;
+      b.root.worldToLocal(_vA.copy(orig));
+      beams[i].position.copy(_vA);
+      beams[i].lookAt(b.beamTarget);
+    }
+  }
+
+  function checkBeamRayHit(b, count) {
+    const hitR2 = b.isSerpentine ? 7.5 : 9.0;
+    for (let i = 0; i < count; i++) {
+      const orig = b.beamOrigins ? b.beamOrigins[i] : b.beamOrigin;
+      _vA.copy(b.beamTarget).sub(orig).normalize();
+      const proj = _vB.copy(kin.shipPos).sub(orig).dot(_vA);
+      if (proj <= 0) continue;
+      _vC.copy(orig).addScaledVector(_vA, proj);
+      if (_vC.distanceToSquared(kin.shipPos) < hitR2) {
+        damagePlayer(16);
+        b.beamHitCooldown = 0.35;
+        return;
+      }
+    }
+  }
+
+  function stepBossBarbettes(b, dt) {
+    for (let i = 0; i < b.barbettes.length; i++) {
+      const bar = b.barbettes[i];
+      if (!bar.alive) continue;
+      bar.group.getWorldPosition(_vA);
+      _vB.copy(kin.shipPos).sub(_vA);
+      bar.group.lookAt(kin.shipPos);
+      bar.recoil = Math.max(0, bar.recoil - 3.5 * dt);
+      bar.barrelPivot.position.z = bar.recoil * 0.55;
+      bar.fireCooldown -= dt;
+      if (bar.fireCooldown <= 0 && b.subPhase !== 'SINKING') {
+        const baseCd = state.level >= 2 ? 1.35 : 1.85;
+        bar.fireCooldown = baseCd + Math.random() * 0.9;
+        bar.recoil = 1.0;
+        _vA.y += 1.1;
+        spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54);
+      }
+    }
+  }
+
+  function stepBossSink(b, dt) {
+    b.sinkTimer += dt;
+    b.carrierHull.position.y -= (b.isAerial ? 6.2 : 3.2) * dt;
+    b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, b.isAerial ? 1.15 : 0.31, 1 - Math.exp(-1.5 * dt));
+    const expHz = b.sinkTimer > 1.5 ? 12 : 6;
+    if (Math.floor(b.sinkTimer * expHz) !== Math.floor((b.sinkTimer - dt) * expHz)) {
+      _vA.set((Math.random() - 0.5) * 18, 6 + Math.random() * 6, -58 + (Math.random() - 0.5) * 32);
+      spawnFireball(_vA, b.sinkTimer > 1.8 ? 2.2 : 1.8, false);
+    }
+    if (!director.isActive() && b.sinkTimer >= 2.8) {
+      performVictoryAdvance();
+    }
+  }
+
+  function stepBossCorePhaseB(b, dt) {
+    b.shutterL.position.x = lerp(b.shutterL.position.x, -3.4, 1 - Math.exp(-4 * dt));
+    b.shutterR.position.x = lerp(b.shutterR.position.x, 3.4, 1 - Math.exp(-4 * dt));
+    b.coreSphere.rotation.y += 2.2 * dt;
+    b.coreFireTimer -= dt;
+    if (b.coreFireTimer > 0) return;
+    b.coreFireTimer = b.isAerial ? 1.2 : 1.55;
+    const emitters = b.isSerpentine && b.eyeSockets ? b.eyeSockets : [b.bridgeCoreGroup];
+    for (let ei = 0; ei < emitters.length; ei++) {
+      emitters[ei].getWorldPosition(_vA);
+      _vB.copy(kin.shipPos).sub(_vA).normalize();
+      for (let ai = 0; ai < SPREAD_ANGLES.length; ai++) {
+        _vC.copy(_vB).applyAxisAngle(_up, SPREAD_ANGLES[ai]);
+        spawnEnemyBolt(_vA, _vC, b.isAerial ? 64 : 58, ai !== 1);
+      }
+    }
+  }
+
+  function stepBossBeamCharge(b, dt) {
+    if (b.beamTimer > 0.5) b.beamTarget.lerp(kin.shipPos, 1 - Math.exp(-4.2 * dt));
+    const teles = b.eyeTelegraphs || [b.beamTelegraphPivot];
+    const orbs = b.eyeChargeOrbs || [b.beamChargeOrb];
+    for (let i = 0; i < teles.length; i++) {
+      const orig = b.beamOrigins ? b.beamOrigins[i] : b.beamOrigin;
+      b.root.worldToLocal(_vA.copy(orig));
+      teles[i].position.copy(_vA);
+      teles[i].lookAt(b.beamTarget);
+    }
+    const s = 0.55 + (1.55 - b.beamTimer) * 0.9;
+    for (let i = 0; i < orbs.length; i++) orbs[i].scale.setScalar(s);
+    for (let i = 0; i < b.finTips.length; i++) b.finTips[i].scale.setScalar(0.6 + s * 0.55);
+    if (b.beamTimer > 0) return;
+    b.beamState = 'FIRE';
+    b.beamTimer = b.isSerpentine ? 1.0 : 1.05;
+    setBeamVis(b, Boolean(b.isSerpentine), false, true);
+    alignBeamsToTarget(b);
+    outbox.emit(SIM_EVENT.AUDIO_BOSS_BEAM_FIRE);
+    state.trauma = clamp(state.trauma + 0.35, 0, 1);
+  }
+
+  function stepBossBeamFire(b, dt) {
+    if (b.isSerpentine) alignBeamsToTarget(b);
+    const pulse = 0.88 + Math.sin(state.phaseTimer * 44) * 0.18;
+    const beams = b.eyeBeams || [b.beamGroup];
+    for (let i = 0; i < beams.length; i++) beams[i].scale.set(pulse, pulse, 1);
+    b.beamHitCooldown = Math.max(0, b.beamHitCooldown - dt);
+    if (b.beamHitCooldown <= 0) checkBeamRayHit(b, beams.length);
+    if (b.beamTimer <= 0) resetBossBeam(b);
+  }
+
+  function startBossBeamCharge(b) {
+    b.beamState = 'CHARGE';
+    const boaDur = b.subPhase === 'B' ? 1.15 : 1.25;
+    b.beamTimer = b.isSerpentine ? boaDur : 1.55;
+    b.beamTarget.copy(kin.shipPos);
+    setBeamVis(b, true, true, false);
+    outbox.emit(SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE);
+  }
+
+  function refreshBeamOrigins(b) {
+    const sources = b.isSerpentine && b.eyeSockets ? b.eyeSockets : [b.bridgeCoreGroup];
+    for (let i = 0; i < sources.length; i++) {
+      const orig = b.beamOrigins ? b.beamOrigins[i] : b.beamOrigin;
+      sources[i].getWorldPosition(orig);
+      if (i === 0) b.beamOrigin.copy(orig);
+    }
+  }
+
+  function stepBossCentralBeam(b, dt) {
+    if (!b.beamGroup || b.subPhase === 'SINKING') return;
+    if (b.isSerpentine && b.atkState !== 'STALK') {
+      if (b.beamState !== 'IDLE') resetBossBeam(b);
+      return;
+    }
+    b.beamTimer -= dt;
+    if (b.beamState === 'IDLE') {
+      if (b.beamTimer <= 0) startBossBeamCharge(b);
+      return;
+    }
+    refreshBeamOrigins(b);
+    if (b.beamState === 'CHARGE') stepBossBeamCharge(b, dt);
+    else stepBossBeamFire(b, dt);
+  }
+
+  function stepBoaCombatAI(b, dt) {
+    if (!b.isSerpentine || b.subPhase === 'SINKING') return;
+    b.atkTimer = (b.atkTimer || 0) - dt;
+    if (b.atkTimer > 0) return;
+    const spec = BOA_ATK_FLOW[b.atkState] || BOA_ATK_FLOW.CONSTRICT;
+    b.atkState = spec.next;
+    b.atkDur = b.subPhase === 'B' ? spec.enrageDur : spec.dur;
+    b.atkTimer = b.atkDur;
+    b.atkCycle = (b.atkCycle || 0) + 1;
+    if (b.atkState === 'WINDUP') {
+      b.strikeAimX = clamp(kin.shipPos.x, -21, 21);
+      b.strikeAimY = clamp(kin.shipPos.y, 4.0, 18.0);
+      outbox.emit(SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE);
+      if (b.atkCycle === 1) {
+        outbox.emit(
+          SIM_EVENT.COMMS_PUSH,
+          150,
+          2.8,
+          0,
+          0,
+          'PEPPY // ALERT',
+          'Mecha-Boa coiling for a fang lunge! Bank hard!',
+          '#ffbe4d'
+        );
+      }
+    } else if (b.atkState === 'CONSTRICT' && b.atkCycle === 2) {
+      outbox.emit(
+        SIM_EVENT.COMMS_PUSH,
+        150,
+        2.8,
+        0,
+        0,
+        'SLIPPY // TECH',
+        'Dodge those constrictor coils sweeping the river!',
+        '#44f59a'
+      );
+    }
+  }
+
+  function checkBoaPhysicalHits(b, dt) {
+    if (!b.isSerpentine || b.subPhase === 'SINKING') return;
+    b.bodyHitCooldown = Math.max(0, (b.bodyHitCooldown || 0) - dt);
+    if (b.bodyHitCooldown > 0) return;
+    b.headGroup.getWorldPosition(_vA);
+    _vA.z += 4.6;
+    if (_vA.distanceToSquared(kin.shipPos) < 22.0) {
+      damagePlayer(b.atkState === 'LUNGE' ? 20 : 14);
+      b.bodyHitCooldown = 0.75;
+      return;
+    }
+    for (let i = 0; i < Math.min(10, b.spineSegments.length); i++) {
+      const seg = b.spineSegments[i];
+      seg.group.getWorldPosition(_vA);
+      if (_vA.z < -12) continue;
+      const hitR = 2.2 * seg.girth + 1.3;
+      if (_vA.distanceToSquared(kin.shipPos) < hitR * hitR) {
+        damagePlayer(15);
+        b.bodyHitCooldown = 0.75;
+        return;
+      }
+    }
+  }
+
+  function stepBossRotors(b, dt) {
+    for (let i = 0; i < b.shieldGens.length; i++) {
+      const g = b.shieldGens[i];
+      if (!g.alive) continue;
+      g.rotor.rotation.y += 2.6 * dt;
+      g.rotor.rotation.x += 1.4 * dt;
+      if (b.isAerial) {
+        g.dome.scale.setScalar(1.0 + 0.14 * Math.sin(state.phaseTimer * 7.5 + i * 1.4));
+        g.rotor.scale.setScalar(0.95 + 0.1 * Math.cos(state.phaseTimer * 9.0 + i));
+      }
+    }
+  }
+
+  function stepPhase2Boss(dt) {
+    const b = getActiveBoss();
+    state.phaseTimer += dt;
+    const revealReady = (state.bossRevealT ?? 1) >= 0.99;
+    b.root.scale.setScalar(revealReady ? 1 : lerp(0.84, 1.0, easeInOutCubic(state.bossRevealT ?? 1)));
+    if (b.isSerpentine && b.subPhase !== 'SINKING') {
+      stepBoaCombatAI(b, dt);
+      stepBoaKinematics(b, state.phaseTimer, kin.shipPos, dt);
+      if (revealReady) checkBoaPhysicalHits(b, dt);
+    } else if (b.isAerial && b.subPhase !== 'SINKING') {
+      b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
+      b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
+      b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+    }
+    stepBossRotors(b, dt);
+    if (revealReady) {
+      stepBossBarbettes(b, dt);
+      stepBossCentralBeam(b, dt);
+    }
+    if (b.subPhase === 'B' && revealReady) stepBossCorePhaseB(b, dt);
+    else if (b.subPhase === 'SINKING') stepBossSink(b, dt);
+  }
+
+  return {
+    resetBossSubparts,
+    pushBossIntroComms,
+    resetBossBeam,
+    stepPhase2Boss,
+  };
+}

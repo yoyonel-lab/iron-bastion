@@ -2,14 +2,17 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 import { loadSettings } from './core/settings.js';
-import { createWorldArenas } from './core/arena.js';
-import { createGameLoop } from './core/loop.js';
+import { createOutbox } from './core/outbox.js';
+import { createGameLoop } from './app/loop.js';
+import { createOutboxConsumer } from './app/outboxConsumer.js';
+import { createDebugApi } from './app/debugApi.js';
 import { SoundEngine } from './audio/SoundEngine.js';
 import { buildTextures } from './graphics/textures.js';
 import { createMaterialLibrary } from './graphics/materials.js';
 import { createEnvironment } from './graphics/environment.js';
 import { createPostFX } from './graphics/postfx.js';
 import { createArwingRig } from './entities/ArwingRig.js';
+import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
 import { spawnCanyonScenery } from './entities/canyonScenery.js';
 import { spawnJungleScenery } from './entities/jungleScenery.js';
@@ -19,7 +22,7 @@ import { createAmazonBoaBoss } from './entities/AmazonBoaBoss.js';
 import { createGameState } from './gameplay/state.js';
 import { createPhotoController } from './gameplay/photoMode.js';
 import { createSimulation } from './gameplay/physics.js';
-import { bindInputHandlers } from './gameplay/input.js';
+import { bindInputHandlers } from './input/keyboardMouse.js';
 import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
@@ -116,6 +119,7 @@ scene.add(dynamicGroup);
 
 const arenas = createWorldArenas(dynamicGroup, textures);
 const { state, kin, keys } = createGameState();
+const outbox = createOutbox(256);
 
 const sim = createSimulation({
   state,
@@ -131,6 +135,10 @@ const sim = createSimulation({
   jungleSceneryList,
   camera,
   orbitControls,
+  outbox,
+});
+
+const outboxConsumer = createOutboxConsumer({
   sound,
   comms,
   haptics,
@@ -214,6 +222,10 @@ loopRef = createGameLoop({
     gamepad.poll();
     photo.stepKeyboardOrbit(keys, dt);
   },
+  onAfterPhysics: (dt) => {
+    outboxConsumer.flush(sim.outbox);
+    comms.updateComms(dt);
+  },
 });
 
 bindInputHandlers({
@@ -229,7 +241,7 @@ bindInputHandlers({
   haptics,
 });
 
-window.__IRON_BASTION__ = {
+window.__IRON_BASTION__ = createDebugApi({
   state,
   kin,
   arwing,
@@ -237,7 +249,6 @@ window.__IRON_BASTION__ = {
   canyonBoss,
   boaBoss,
   arenas,
-  enemies: arenas.allEnemySlots,
   sceneryList,
   canyonSceneryList,
   jungleSceneryList,
@@ -246,74 +257,16 @@ window.__IRON_BASTION__ = {
   settings,
   postfx,
   renderer,
-  applySettings: uiPanelRef.applySettingsToEngine,
-  getLoopStats: () => loopRef.getStats(),
   sound,
   touch,
   gamepad,
   haptics,
-  togglePhotoMode: photo.togglePhotoMode,
-  toggleProfiler: uiPanelRef.toggleProfiler,
-  toggleSettings: uiPanelRef.toggleSettings,
-  enterLevel2: sim.enterLevel2,
-  enterLevel3: sim.enterLevel3,
-  enterPhase2Boss: sim.enterPhase2Boss,
-  startMission: sim.startMission,
-  retrySector: sim.retrySector,
-  skipTransition: sim.skipTransition,
-  triggerNovaBomb: sim.triggerNovaBomb,
-  stepPhysics: sim.stepPhysics,
-  getBenchmarkStages: () => [
-    {
-      id: '1_sector1_corridor',
-      label: 'Sector 01: Offshore Corridor',
-      setupJs:
-        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.startMission({ startLevel: 1, jumpToBoss: false }); g.state.fireHeld = true; })()',
-      guardJs: '',
-    },
-    {
-      id: '2_boss1_iron_bastion',
-      label: 'Sector 01 Boss: Iron Bastion',
-      setupJs:
-        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(1); g.state.fireHeld = true; })()',
-      guardJs: '',
-    },
-    {
-      id: '3_sector2_canyon',
-      label: 'Sector 02: Red Canyon',
-      setupJs:
-        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel2(); g.state.fireHeld = true; })()',
-      guardJs: '',
-    },
-    {
-      id: '4_boss2_goliath',
-      label: 'Sector 02 Boss: Canyon Goliath',
-      setupJs:
-        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(2); g.state.fireHeld = true; })()',
-      guardJs: '',
-    },
-    {
-      id: '5_sector3_amazon',
-      label: 'Sector 03: Guiana Amazon',
-      setupJs:
-        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel3(); g.state.fireHeld = true; })()',
-      guardJs: '',
-    },
-    {
-      id: '6_boss3_mecha_boa',
-      label: 'Sector 03 Boss: Mecha-Boa',
-      setupJs:
-        '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(3); g.state.fireHeld = true; })()',
-      guardJs: '',
-    },
-  ],
-  getDrawCalls: () => renderer.info.render.calls,
-  getMemoryInfo: () => ({
-    geometries: renderer.info.memory.geometries,
-    textures: renderer.info.memory.textures,
-    arena: arenas.getStats(),
-  }),
-};
+  sim,
+  photo,
+  uiPanelRef,
+  getLoopRef: () => loopRef,
+  flushOutbox: () => outboxConsumer.flush(sim.outbox),
+});
 
 function precompileSceneShaders({ renderer, scene, camera, bosses, sceneryLists, arenas, arwing }) {
   const savedVis = [];

@@ -1,0 +1,203 @@
+import * as THREE from 'three';
+import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring, perlin1D } from '../core/math.js';
+import { SIM_EVENT } from '../core/outbox.js';
+import { resolveSteerInput } from '../input/steer.js';
+
+const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _quat = new THREE.Quaternion();
+const _mat4 = new THREE.Matrix4();
+const _up = new THREE.Vector3(0, 1, 0);
+const _zAxis = new THREE.Vector3(0, 0, 1);
+
+function applyBorderCushion(val, pos, minBound, maxBound, cushion) {
+  if (pos > maxBound - cushion && val > 0) {
+    const t = clamp((maxBound - pos) / cushion, 0, 1);
+    return val * t * t * (3 - 2 * t);
+  }
+  if (pos < minBound + cushion && val < 0) {
+    const t = clamp((pos - minBound) / cushion, 0, 1);
+    return val * t * t * (3 - 2 * t);
+  }
+  return val;
+}
+
+/**
+ * Arwing thrust, steering kinematics, barrel roll animation, and critically-damped corridor camera rig.
+ */
+export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getActiveScenery }) {
+  const { projectilePool, enemyPoolList, ringPoolList } = arenas;
+
+  function savePrevState() {
+    kin.shipPrevPos.copy(kin.shipPos);
+    kin.prevAttitudeQuat.copy(kin.currAttitudeQuat);
+    kin.prevRollQuat.copy(kin.currRollQuat);
+    kin.camPrevPos.copy(kin.camPos);
+    kin.camPrevQuat.copy(kin.camQuat);
+
+    const activeScenery = getActiveScenery();
+    for (let i = 0; i < activeScenery.length; i++) {
+      activeScenery[i].prevPos.copy(activeScenery[i].currPos);
+    }
+    for (let pi = 0; pi < enemyPoolList.length; pi++) {
+      const pool = enemyPoolList[pi];
+      for (let i = 0; i < pool.activeCount; i++) {
+        const e = pool.slots[pool.activeIndices[i]];
+        e.prevPos.copy(e.currPos);
+        e.prevQuat.copy(e.currQuat);
+      }
+    }
+    for (let i = 0; i < projectilePool.activeCount; i++) {
+      const p = projectilePool.slots[projectilePool.activeIndices[i]];
+      p.prevPos.copy(p.currPos);
+    }
+    for (let pi = 0; pi < ringPoolList.length; pi++) {
+      const pool = ringPoolList[pi];
+      for (let i = 0; i < pool.activeCount; i++) {
+        const r = pool.slots[pool.activeIndices[i]];
+        r.prevPos.copy(r.currPos);
+      }
+    }
+  }
+
+  function stepThrustAndSpeed(dt) {
+    const boosting = keys.has('Space') && state.boost > 2;
+    const braking = !boosting && keys.has('KeyC');
+    if (boosting && !state.wasBoosting) outbox.emit(SIM_EVENT.AUDIO_BOOST);
+    if (braking && !state.wasBraking) outbox.emit(SIM_EVENT.AUDIO_BRAKE);
+    state.wasBoosting = boosting;
+    state.wasBraking = braking;
+
+    let targetSpeed = 72;
+    let boostOffsetZ = 0;
+    let targetFocal = 20;
+
+    if (boosting) {
+      targetSpeed = 126;
+      boostOffsetZ = 2.0;
+      targetFocal = 16;
+      state.boost = Math.max(0, state.boost - 26 * dt);
+      outbox.emit(SIM_EVENT.AUDIO_THRUST, 1.0, 0);
+    } else if (braking) {
+      targetSpeed = 34;
+      boostOffsetZ = -1.2;
+      targetFocal = 25;
+      state.boost = Math.min(100, state.boost + 16 * dt);
+      outbox.emit(SIM_EVENT.AUDIO_THRUST, -0.4, 0);
+    } else {
+      state.boost = Math.min(100, state.boost + 18 * dt);
+      outbox.emit(SIM_EVENT.AUDIO_THRUST, 0.0, 0);
+    }
+    state.worldSpeed = lerp(state.worldSpeed, targetSpeed, 1 - Math.exp(-7.5 * dt));
+    if (state.phase === 1) state.worldScrollZ += state.worldSpeed * dt;
+    outbox.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, state.phase === 2 ? 1 : 0, state.level);
+    return { boostOffsetZ, targetFocal };
+  }
+
+  function stepShipRig(dt) {
+    const steer = resolveSteerInput(keys, state);
+    const baseFloor = state.plateauY || 0;
+    const localY = kin.shipPos.y - baseFloor;
+    const desiredVx = applyBorderCushion(steer.x * 26.0, kin.shipPos.x, -26, 26, 2.8);
+    const desiredVy = applyBorderCushion(steer.y * 19.5, localY, 2.2, 20.5, 2.6);
+    const velAlpha = 1 - Math.exp(-9.5 * dt);
+    kin.shipVel.x = lerp(kin.shipVel.x, desiredVx, velAlpha);
+    kin.shipVel.y = lerp(kin.shipVel.y, desiredVy, velAlpha);
+    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -26, 26);
+    kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, baseFloor + 2.2, baseFloor + 20.5);
+
+    const aimAlpha = 1 - Math.exp(-12 * dt);
+    kin.aimYaw = lerp(kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004, -0.46, 0.46), aimAlpha);
+    kin.aimPitch = lerp(kin.aimPitch, clamp(steer.y * 0.3 + kin.shipVel.y * 0.004, -0.42, 0.42), aimAlpha);
+
+    const targetPitch = clamp(steer.y * 0.24 + kin.shipVel.y * 0.006, -0.36, 0.36);
+    const targetYaw = clamp(-steer.x * 0.24 - kin.shipVel.x * 0.004, -0.34, 0.34);
+    const targetBank = clamp(-kin.shipVel.x * 0.024 - steer.x * 0.18, -0.72, 0.72);
+    [kin.pitch, kin.pitchVel] = stepCriticallyDampedSpring(kin.pitch, kin.pitchVel, targetPitch, 10.5, dt);
+    [kin.yaw, kin.yawVel] = stepCriticallyDampedSpring(kin.yaw, kin.yawVel, targetYaw, 10.5, dt);
+    [kin.bank, kin.bankVel] = stepCriticallyDampedSpring(kin.bank, kin.bankVel, targetBank, 10.5, dt);
+    _euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ');
+    kin.currAttitudeQuat.setFromEuler(_euler);
+
+    if (state.rollTimer > 0) {
+      state.rollTimer = Math.max(0, state.rollTimer - dt);
+      const progress = 1.0 - state.rollTimer / 0.42;
+      kin.rollAngle = state.rollDir * easeInOutCubic(progress) * Math.PI * 2;
+      arwing.hexMat.opacity = Math.sin(progress * Math.PI) * 0.65;
+      if (arwing.rollRibbon) arwing.rollRibbon.visible = state.rollTimer > 0;
+    } else {
+      kin.rollAngle = 0;
+      arwing.hexMat.opacity = 0;
+      if (arwing.rollRibbon) arwing.rollRibbon.visible = false;
+    }
+    kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
+  }
+
+  function stepCorridorCamera(dt, boostOffsetZ, targetFocal) {
+    const baseFloor = state.plateauY || 0;
+    const localY = kin.shipPos.y - baseFloor;
+    const diveSlope = baseFloor > 0.2 && baseFloor < 13.8 ? Math.sin((baseFloor / 14.0) * Math.PI) : 0;
+    const isOrbitBoss = state.cinematicCam === 'ORBIT_BOSS';
+    const camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56;
+    const camTargetY = isOrbitBoss ? baseFloor + 11.0 : baseFloor + 8.8 + (localY - 6.5) * 0.68 + diveSlope * 1.4;
+    const camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ;
+    [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt);
+    [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camTargetY, 7.0, dt);
+    [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camTargetZ, 7.0, dt);
+
+    const lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42;
+    const lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55 - diveSlope * 3.2;
+    const lookTargetZ = isOrbitBoss ? -58.0 : -52.0;
+    [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
+      kin.lookPos.x,
+      kin.lookVel.x,
+      lookTargetX,
+      8.5,
+      dt
+    );
+    [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
+      kin.lookPos.y,
+      kin.lookVel.y,
+      lookTargetY,
+      8.5,
+      dt
+    );
+    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(
+      kin.lookPos.z,
+      kin.lookVel.z,
+      lookTargetZ,
+      8.5,
+      dt
+    );
+
+    const sympRoll = clamp(kin.bank * 0.06, -0.044, 0.044);
+    [kin.camRoll, kin.camRollVel] = stepCriticallyDampedSpring(kin.camRoll, kin.camRollVel, sympRoll, 6.0, dt);
+
+    let traumaPitch = 0;
+    let traumaYaw = 0;
+    let traumaRoll = 0;
+    if (state.trauma > 0.001) {
+      state.traumaTime += dt * 7.5;
+      const tSq = state.trauma * state.trauma;
+      const maxRad = 0.031416;
+      traumaPitch = perlin1D(state.traumaTime) * maxRad * tSq;
+      traumaYaw = perlin1D(state.traumaTime + 19.3) * maxRad * tSq;
+      traumaRoll = perlin1D(state.traumaTime + 47.1) * maxRad * tSq;
+      state.trauma = Math.max(0, state.trauma - 1.45 * dt);
+    }
+
+    _mat4.lookAt(kin.camPos, kin.lookPos, _up);
+    kin.camQuat.setFromRotationMatrix(_mat4);
+    _euler.set(traumaPitch, traumaYaw, kin.camRoll + traumaRoll, 'YXZ');
+    _quat.setFromEuler(_euler);
+    kin.camQuat.multiply(_quat);
+
+    [kin.focal, kin.focalVel] = stepCriticallyDampedSpring(kin.focal, kin.focalVel, targetFocal, 5.5, dt);
+  }
+
+  return {
+    savePrevState,
+    stepThrustAndSpeed,
+    stepShipRig,
+    stepCorridorCamera,
+  };
+}

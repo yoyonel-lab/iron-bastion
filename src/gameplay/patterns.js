@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { SIM_EVENT } from '../core/outbox.js';
+
+function pushWaveComms(sink, speaker, msg, color, freq, dur) {
+  if (sink?.emit) sink.emit(SIM_EVENT.COMMS_PUSH, freq, dur, 0, 0, speaker, msg, color);
+  else sink?.pushComms?.(speaker, msg, color, freq, dur);
+}
 
 const _aimDir = new THREE.Vector3();
 const _spreadDir = new THREE.Vector3();
@@ -258,7 +264,8 @@ export function spawnLevel2Wave(w, spawnEnemy, comms) {
   }
 
   if (w === 1) {
-    comms.pushComms(
+    pushWaveComms(
+      comms,
       'SLIPPY // TECH',
       'Armored River Crawlers on the water! Watch their twin plasma turrets!',
       '#44f59a',
@@ -266,7 +273,8 @@ export function spawnLevel2Wave(w, spawnEnemy, comms) {
       4.0
     );
   } else if (w === 4) {
-    comms.pushComms(
+    pushWaveComms(
+      comms,
       'FALCO // WING',
       'Canyon Gunships strafing in formation! Thread the bridges and lock on!',
       '#57e6ff',
@@ -310,7 +318,8 @@ export function spawnLevel3Wave(w, spawnEnemy, comms, floorY = 0) {
   }
 
   if (w === 1) {
-    comms.pushComms(
+    pushWaveComms(
+      comms,
       'SLIPPY // TECH',
       'Mecha-Caimans stalking beneath the water! Pull up before they breach!',
       '#44f59a',
@@ -318,7 +327,8 @@ export function spawnLevel3Wave(w, spawnEnemy, comms, floorY = 0) {
       4.0
     );
   } else if (w === 6) {
-    comms.pushComms(
+    pushWaveComms(
+      comms,
       'FALCO // WING',
       'Hover-Spiders vaulting between banks! Watch their X-web crossfire!',
       '#57e6ff',
