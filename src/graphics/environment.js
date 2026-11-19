@@ -222,6 +222,15 @@ export function createEnvironment(scene, renderer, textures, settings) {
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
   sunLight.position.copy(SUN_DIR).multiplyScalar(140);
+  sunLight.castShadow = false;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.near = 20;
+  sunLight.shadow.camera.far = 260;
+  sunLight.shadow.camera.left = -45;
+  sunLight.shadow.camera.right = 45;
+  sunLight.shadow.camera.top = 35;
+  sunLight.shadow.camera.bottom = -35;
+  sunLight.shadow.bias = -0.0008;
   scene.add(sunLight);
 
   const hemiLight = new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.55);
@@ -355,6 +364,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
   const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(820, 720, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
   oceanMesh.position.set(0, 0, -220);
+  oceanMesh.receiveShadow = true;
   oceanMesh.matrixAutoUpdate = false;
   oceanMesh.updateMatrix();
   scene.add(oceanMesh);
@@ -383,5 +393,5 @@ export function createEnvironment(scene, renderer, textures, settings) {
     hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, canyonMix).lerp(hemiGndJungle, jungleMix);
   }
 
-  return { skyUniforms, oceanUniforms, oceanMat, updateBiome };
+  return { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome };
 }

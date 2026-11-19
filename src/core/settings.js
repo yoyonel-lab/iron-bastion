@@ -14,7 +14,7 @@ export const PRESETS = {
     grain: 0.048,
     ca: 0.0012,
     ibl: 0.65,
-    fpsFloor: 0,
+    fpsFloor: 60,
     sfxReverbMix: 0.22,
     audioMaxVoices: 32,
   },
@@ -29,7 +29,7 @@ export const PRESETS = {
     grain: 0.048,
     ca: 0.0012,
     ibl: 0.62,
-    fpsFloor: 0,
+    fpsFloor: 60,
     sfxReverbMix: 0.22,
     audioMaxVoices: 32,
   },
@@ -39,12 +39,12 @@ export const PRESETS = {
     msaa: 0,
     pomMode: 1,
     bloomStr: 0.22,
-    bloomDiv: 4,
+    bloomDiv: 8,
     exposure: 1.0,
     grain: 0.04,
     ca: 0.001,
     ibl: 0.56,
-    fpsFloor: 0,
+    fpsFloor: 60,
     sfxReverbMix: 0.22,
     audioMaxVoices: 32,
   },
@@ -59,7 +59,7 @@ export const PRESETS = {
     grain: 0.025,
     ca: 0.0006,
     ibl: 0.45,
-    fpsFloor: 0,
+    fpsFloor: 60,
     sfxReverbMix: 0.18,
     audioMaxVoices: 24,
   },
@@ -108,6 +108,10 @@ export function loadSettings(win = globalThis.window) {
     else if (isCoarsePointer(win)) settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
   } catch (_) {}
   return settings;
+}
+
+export function shouldEnableShadows(settings, win = globalThis.window) {
+  return !isCoarsePointer(win) && (settings.preset === 'HIGH' || settings.preset === 'ULTRA');
 }
 
 export function saveSettings(settings) {

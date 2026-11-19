@@ -255,6 +255,17 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     });
 
     composer = new EffectComposer(renderer, hdrRenderTarget);
+    if (hdrRenderTarget.samples > 0 && composer.renderTarget2) {
+      composer.renderTarget2.dispose();
+      composer.renderTarget2 = new THREE.WebGLRenderTarget(activeInternalW, activeInternalH, {
+        type: THREE.HalfFloatType,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        samples: 0,
+      });
+      composer.readBuffer = composer.renderTarget1;
+      composer.writeBuffer = composer.renderTarget2;
+    }
     composer.setPixelRatio(1);
     composer.setSize(activeInternalW, activeInternalH);
 
@@ -281,6 +292,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     if (!bloomPass.enabled) gpuTimesMs.bloom = null;
 
     cinematicPass = wrapTimedPass(new ShaderPass(CinematicLensShader), 'grade');
+    cinematicPass.needsSwap = false;
     cinematicPass.uniforms.uExposure.value = settings.exposure;
     cinematicPass.uniforms.uGrainIntensity.value = settings.grain;
     cinematicPass.uniforms.uChromaticAberration.value = settings.ca;

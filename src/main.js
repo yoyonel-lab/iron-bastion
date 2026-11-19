@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-import { loadSettings } from './core/settings.js';
+import { loadSettings, shouldEnableShadows } from './core/settings.js';
+import { isCoarsePointer } from './core/device.js';
 import { createOutbox } from './core/outbox.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createDebugApi } from './app/debugApi.js';
 import { SoundEngine } from './audio/SoundEngine.js';
-import { buildTextures } from './graphics/textures.js';
+import { buildTextures, applyTextureAnisotropy } from './graphics/textures.js';
 import { createMaterialLibrary } from './graphics/materials.js';
 import { createEnvironment } from './graphics/environment.js';
 import { createPostFX } from './graphics/postfx.js';
@@ -66,14 +67,20 @@ orbitControls.maxDistance = 95;
 orbitControls.enabled = false;
 
 const textures = buildTextures();
+const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
+applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
 const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
 const materials = createMaterialLibrary(textures, reliefSharedScale);
-const { skyUniforms, oceanUniforms, oceanMat, updateBiome } = createEnvironment(
+const { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome } = createEnvironment(
   scene,
   renderer,
   textures,
   settings
 );
+const shadowsOn = shouldEnableShadows(settings);
+renderer.shadowMap.enabled = shadowsOn;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+sunLight.castShadow = shadowsOn;
 
 let uiPanelRef = { isProfilerOpen: () => false };
 let touchRef = { applySettings: () => {} };
@@ -91,20 +98,34 @@ uiPanelRef = initSettingsAndProfiler({
   reliefSharedScale,
   sound,
   postfx,
+  sunLight,
   onSettingsApplied: () => touchRef.applySettings(),
 });
 bindViewportEvents({ onResize: postfx.resizeRenderer });
 
+const enableMeshShadows = (root) => {
+  root?.traverse?.((obj) => {
+    if (obj.isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+};
+
 const arwing = createArwingRig(textures);
 arwing.shipRoot.scale.setScalar(0.68);
+enableMeshShadows(arwing.shipRoot);
 scene.add(arwing.shipRoot);
 arwing.shipRoot.position.set(0, 6.5, 0);
 
 const boss = createIronBastionBoss(materials);
+enableMeshShadows(boss.root);
 scene.add(boss.root);
 const canyonBoss = createCanyonGoliathBoss(materials);
+enableMeshShadows(canyonBoss.root);
 scene.add(canyonBoss.root);
 const boaBoss = createAmazonBoaBoss(materials);
+enableMeshShadows(boaBoss.root);
 scene.add(boaBoss.root);
 
 const worldPropsGroup = new THREE.Group();

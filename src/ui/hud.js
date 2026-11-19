@@ -1,6 +1,27 @@
 import * as THREE from 'three';
+import { PRESETS } from '../core/settings.js';
 
 const _lockPos = new THREE.Vector3();
+
+function stepDynamicResScale(fps, settings, applySettingsToEngine, cooldown) {
+  const nextCd = Math.max(0, cooldown - 0.2);
+  if (settings.fpsFloor <= 0 || nextCd > 0) return nextCd;
+  const ceiling = settings.resCeiling ?? PRESETS[settings.preset]?.resScale ?? settings.resScale;
+  let nextScale = settings.resScale;
+  let wait = nextCd;
+  if (fps < settings.fpsFloor - 4 && settings.resScale > 65) {
+    nextScale = Math.max(65, settings.resScale - 5);
+    wait = 1.5;
+  } else if (fps >= settings.fpsFloor + 2 && settings.resScale < ceiling) {
+    nextScale = Math.min(ceiling, settings.resScale + 5);
+    wait = 2.5;
+  }
+  if (nextScale !== settings.resScale) {
+    settings.resScale = nextScale;
+    applySettingsToEngine(false);
+  }
+  return wait;
+}
 
 const LEVEL_HUD_META = {
   1: {
@@ -217,13 +238,8 @@ export function createHudController({
 
     if (isProfilerOpen()) updateProfilerDom(lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs);
 
-    if (settings.fpsFloor > 0 && state.started && !state.simPaused) {
-      autoFpsCooldown = Math.max(0, autoFpsCooldown - 0.2);
-      if (fps < settings.fpsFloor - 4 && autoFpsCooldown <= 0 && settings.resScale > 65) {
-        settings.resScale = Math.max(65, settings.resScale - 5);
-        autoFpsCooldown = 1.5;
-        applySettingsToEngine(false);
-      }
+    if (state.started && !state.simPaused) {
+      autoFpsCooldown = stepDynamicResScale(fps, settings, applySettingsToEngine, autoFpsCooldown);
     }
     lastTelUpdate = nowMs;
   }

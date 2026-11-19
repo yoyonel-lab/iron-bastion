@@ -1,4 +1,27 @@
-import { PRESETS, saveSettings, blurActiveControl } from '../core/settings.js';
+import { PRESETS, saveSettings, blurActiveControl, shouldEnableShadows } from '../core/settings.js';
+
+function syncPostfxUniforms(postfx, settings) {
+  const bloomPass = postfx.getBloomPass();
+  const cinematicPass = postfx.getCinematicPass();
+  const useFastBloom = (parseInt(settings.bloomDiv, 10) || 2) >= 8;
+  if (bloomPass) {
+    bloomPass.strength = settings.bloomStr;
+    bloomPass.enabled = !useFastBloom && settings.bloomStr > 0.001;
+  }
+  if (!cinematicPass) return;
+  if (cinematicPass.uniforms.uExposure) cinematicPass.uniforms.uExposure.value = settings.exposure;
+  cinematicPass.uniforms.uGrainIntensity.value = settings.grain;
+  cinematicPass.uniforms.uChromaticAberration.value = settings.ca;
+  if (cinematicPass.uniforms.uFastBloom) {
+    cinematicPass.uniforms.uFastBloom.value = useFastBloom ? settings.bloomStr * 1.8 : 0;
+  }
+}
+
+function syncEngineShadows(settings, renderer, sunLight) {
+  const shadowsOn = shouldEnableShadows(settings);
+  if (sunLight) sunLight.castShadow = shadowsOn;
+  if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
+}
 
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
 export function initSettingsAndProfiler({
@@ -8,6 +31,7 @@ export function initSettingsAndProfiler({
   reliefSharedScale,
   sound,
   postfx,
+  sunLight = null,
   onSettingsApplied = () => {},
 }) {
   let profilerOpen = false;
@@ -115,23 +139,10 @@ export function initSettingsAndProfiler({
     const pomEnabled = parseInt(settings.pomMode, 10) !== 0;
     reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
     syncReliefDefines(pomEnabled);
-    const bloomPass = postfx.getBloomPass();
-    const cinematicPass = postfx.getCinematicPass();
-    const useFastBloom = (parseInt(settings.bloomDiv, 10) || 2) >= 8;
-    if (bloomPass) {
-      bloomPass.strength = settings.bloomStr;
-      bloomPass.enabled = !useFastBloom && settings.bloomStr > 0.001;
-    }
-    if (cinematicPass) {
-      if (cinematicPass.uniforms.uExposure) cinematicPass.uniforms.uExposure.value = settings.exposure;
-      cinematicPass.uniforms.uGrainIntensity.value = settings.grain;
-      cinematicPass.uniforms.uChromaticAberration.value = settings.ca;
-      if (cinematicPass.uniforms.uFastBloom) {
-        cinematicPass.uniforms.uFastBloom.value = useFastBloom ? settings.bloomStr * 1.8 : 0;
-      }
-    }
+    syncPostfxUniforms(postfx, settings);
     sound.syncPresetGraph?.();
     sound.applyVolumes();
+    syncEngineShadows(settings, renderer, sunLight);
     if (rebuildTarget) postfx.buildComposer();
     else postfx.resizeRenderer();
     syncSettingsUI();
@@ -160,7 +171,7 @@ export function initSettingsAndProfiler({
       const p = PRESETS[btn.dataset.preset];
       if (!p) return;
       const prevMsaa = settings.msaa;
-      Object.assign(settings, p, { preset: btn.dataset.preset });
+      Object.assign(settings, p, { preset: btn.dataset.preset, resCeiling: p.resScale });
       applySettingsToEngine(settings.msaa !== prevMsaa);
       blurActiveControl();
     });
@@ -169,6 +180,7 @@ export function initSettingsAndProfiler({
   const bindSlider = (id, key, rebuild = false, markCustom = true) => {
     document.getElementById(id).addEventListener('input', (e) => {
       settings[key] = parseFloat(e.target.value);
+      if (key === 'resScale') settings.resCeiling = settings.resScale;
       if (markCustom) settings.preset = 'CUSTOM';
       applySettingsToEngine(rebuild);
     });

@@ -363,6 +363,17 @@ function buildBoaScaleMaps(sz) {
   };
 }
 
+/** Applies hardware anisotropic filtering uniformly across all procedural PBR textures. */
+export function applyTextureAnisotropy(textures, anisotropy = 1) {
+  if (!textures) return;
+  const level = Math.max(1, Math.round(anisotropy));
+  for (const tex of Object.values(textures)) {
+    if (!tex || !tex.isTexture) continue;
+    tex.anisotropy = level;
+    tex.needsUpdate = true;
+  }
+}
+
 /** Procedural Canvas2D PBR textures + Sobel normal/height/roughness maps. */
 export function buildTextures() {
   const sz = 256;
