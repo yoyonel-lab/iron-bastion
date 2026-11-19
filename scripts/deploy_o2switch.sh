@@ -20,10 +20,18 @@ RSYNC_BWLIMIT_KBPS="${RSYNC_BWLIMIT_KBPS:-20000}"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
 CURL_MAX_TIME="${CURL_MAX_TIME:-10}"
 SSH_CONNECT_TIMEOUT="${SSH_CONNECT_TIMEOUT:-15}"
+O2SWITCH_SSH_CONFIG="${O2SWITCH_SSH_CONFIG:-}"
 ACTION="${1:-deploy}"
 
+SSH_CMD=(ssh)
+RSYNC_RSH_OPT=()
+if [[ -n "${O2SWITCH_SSH_CONFIG}" ]]; then
+  SSH_CMD=(ssh -F "${O2SWITCH_SSH_CONFIG}")
+  RSYNC_RSH_OPT=(-e "ssh -F ${O2SWITCH_SSH_CONFIG}")
+fi
+
 check_ssh() {
-  if ! ssh -o BatchMode=yes -o ConnectTimeout="${SSH_CONNECT_TIMEOUT}" "${O2SWITCH_HOST}" "true"; then
+  if ! "${SSH_CMD[@]}" -o BatchMode=yes -o ConnectTimeout="${SSH_CONNECT_TIMEOUT}" "${O2SWITCH_HOST}" "true"; then
     echo "ERROR: Cannot connect to '${O2SWITCH_HOST}' via SSH." >&2
     exit 1
   fi
@@ -64,7 +72,7 @@ verify_remote_http() {
 sync_release_bundle() {
   local dest="$1"
   shift
-  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "$@" \
+  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
     --include="/index.html" \
     --include="/.htaccess" \
     --include="/styles/" \
@@ -76,7 +84,7 @@ sync_release_bundle() {
     --exclude="*" \
     "${REPO_ROOT}/" "${dest}/"
 
-  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "$@" \
+  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
     "${REPO_ROOT}/docs/.vitepress/dist/" "${dest}/docs/"
 }
 
@@ -84,7 +92,7 @@ case "${ACTION}" in
   status)
     check_ssh
     # shellcheck disable=SC2029
-    ssh "${O2SWITCH_HOST}" "
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       ls -ld $(printf '%q' "${REMOTE_PUBLIC_HTML}") 2>/dev/null || echo 'Not deployed yet'
       ls -1t $(printf '%q' "${REMOTE_RELEASES_DIR}") 2>/dev/null | head -n 5 || true
     "
@@ -105,10 +113,10 @@ case "${ACTION}" in
     RELEASE_DIR="${REMOTE_RELEASES_DIR}/${TS}"
     REL_BASE="$(basename "${REMOTE_RELEASES_DIR}")"
     # shellcheck disable=SC2029
-    ssh "${O2SWITCH_HOST}" "mkdir -p $(printf '%q' "${RELEASE_DIR}/docs")"
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "mkdir -p $(printf '%q' "${RELEASE_DIR}/docs")"
     sync_release_bundle "${O2SWITCH_HOST}:${RELEASE_DIR}"
     # shellcheck disable=SC2029
-    ssh "${O2SWITCH_HOST}" "
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
       TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
       RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
@@ -125,7 +133,7 @@ case "${ACTION}" in
     check_ssh
     REL_BASE="$(basename "${REMOTE_RELEASES_DIR}")"
     # shellcheck disable=SC2029
-    ssh "${O2SWITCH_HOST}" "
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
       TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
       RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")

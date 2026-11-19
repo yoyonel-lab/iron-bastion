@@ -166,8 +166,8 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_o2switch))
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: [self-hosted, o2switch-deploy]
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -186,7 +186,7 @@ jobs:
           name: docs-dist
           path: docs/.vitepress/dist
 
-      - name: Configure SSH & Deploy atomically to o2switch
+      - name: Configure isolated SSH & Deploy atomically to o2switch
         env:
           O2SWITCH_SSH_KEY: ${{ secrets.O2SWITCH_SSH_KEY }}
           O2SWITCH_HOST_VALUE: ${{ secrets.O2SWITCH_HOST }}
@@ -201,12 +201,13 @@ jobs:
             echo "::warning::Secrets SSH o2switch incomplets — déploiement CD ignoré."
             exit 0
           fi
-          mkdir -p "${HOME}/.ssh"
-          chmod 700 "${HOME}/.ssh"
-          printf '%s\n' "${O2SWITCH_SSH_KEY}" > "${HOME}/.ssh/id_ed25519_o2switch"
-          chmod 600 "${HOME}/.ssh/id_ed25519_o2switch"
-          printf '%s\n' "${O2SWITCH_KNOWN_HOSTS_VALUE}" > "${HOME}/.ssh/known_hosts"
-          chmod 644 "${HOME}/.ssh/known_hosts"
+          SSH_TMP_DIR="${RUNNER_TEMP}/o2switch-ssh"
+          mkdir -p "${SSH_TMP_DIR}"
+          chmod 700 "${SSH_TMP_DIR}"
+          printf '%s\n' "${O2SWITCH_SSH_KEY}" > "${SSH_TMP_DIR}/id_ed25519_o2switch"
+          chmod 600 "${SSH_TMP_DIR}/id_ed25519_o2switch"
+          printf '%s\n' "${O2SWITCH_KNOWN_HOSTS_VALUE}" > "${SSH_TMP_DIR}/known_hosts"
+          chmod 644 "${SSH_TMP_DIR}/known_hosts"
           {
             echo "Host o2switch-ci"
             echo "  HostName ${O2SWITCH_HOST_VALUE}"
@@ -214,8 +215,13 @@ jobs:
             echo "  User ${O2SWITCH_USER_VALUE}"
             echo "  AddressFamily inet"
             echo "  ConnectTimeout 15"
-            echo "  IdentityFile ${HOME}/.ssh/id_ed25519_o2switch"
+            echo "  IdentityFile ${SSH_TMP_DIR}/id_ed25519_o2switch"
+            echo "  UserKnownHostsFile ${SSH_TMP_DIR}/known_hosts"
             echo "  IdentitiesOnly yes"
-          } > "${HOME}/.ssh/config"
-          chmod 600 "${HOME}/.ssh/config"
-          O2SWITCH_HOST="o2switch-ci" SSH_CONNECT_TIMEOUT=15 task o2switch:deploy
+          } > "${SSH_TMP_DIR}/config"
+          chmod 600 "${SSH_TMP_DIR}/config"
+          O2SWITCH_HOST="o2switch-ci" O2SWITCH_SSH_CONFIG="${SSH_TMP_DIR}/config" SSH_CONNECT_TIMEOUT=15 task o2switch:deploy
+
+      - name: Cleanup isolated SSH credentials
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/o2switch-ssh"

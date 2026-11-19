@@ -13,9 +13,9 @@ Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés
    - Exécutent `E2E_SHARD=<shard> task test:e2e` (3 shards WebGL sans contention SwiftShader) et `task test:e2e:touch` dans Chrome headless.
 3. **`e2e-docs`** *(`needs: qa-and-security`)* :
    - Télécharge l'artifact `docs-dist` et exécute `task test:e2e:docs` (`dev` + `preview` en parallèle).
-4. **`deploy-o2switch`** *(`needs: [qa-and-security, e2e-desktop, e2e-touch, e2e-docs]`, branche `main` uniquement)* :
-   - S'exécute sur `push` vert sur `main` ou manuellement via `workflow_dispatch` (`deploy_o2switch: true`) sans réinstaller `npm ci` (`with-npm-ci: false`) et en réutilisant l'artifact `docs-dist` (`PREBUILT_DOCS=1`, avec re-scan `gitleaks` + `sanitize_docs`).
-   - Monte une configuration SSH éphémère (`AddressFamily inet`, `IdentitiesOnly yes`, `known_hosts` épinglé) et invoque `task o2switch:deploy` (release atomique + symlink + contrôle HTTP `200`).
+4. **`deploy-o2switch`** *(`needs: [qa-and-security, e2e-desktop, e2e-touch, e2e-docs]`, `runs-on: [self-hosted, o2switch-deploy]`, branche `main` uniquement)* :
+   - Exécuté sur un hôte dont l'IP est autorisée dans cPanel (`o2switch-ssh-whitelist`), sur `push` vert sur `main` ou manuellement via `workflow_dispatch` (`deploy_o2switch: true`), sans réinstaller `npm ci` (`with-npm-ci: false`) et en réutilisant l'artifact `docs-dist` (`PREBUILT_DOCS=1`, avec re-scan `gitleaks` + `sanitize_docs`).
+   - Monte une configuration SSH isolée dans `${RUNNER_TEMP}/o2switch-ssh` (`O2SWITCH_SSH_CONFIG`, nettoyée en `always()`, sans toucher à `~/.ssh`) et invoque `task o2switch:deploy` (release atomique + symlink + contrôle HTTP `200`).
 
 ## 2. Préparation avant le premier `git push`
 
@@ -40,3 +40,16 @@ Dans **Settings → Secrets and variables → Actions → Repository secrets** :
 | `O2SWITCH_KNOWN_HOSTS` | Empreinte publique du serveur (`ssh-keyscan <host>`) |
 | `O2SWITCH_REMOTE_PUBLIC_HTML` | *(Optionnel)* Chemin cible (défaut `public_html/iron-bastion`) |
 | `O2SWITCH_URL` | *(Optionnel)* URL publique pour le smoke check HTTP `200` |
+
+## 4. Runner `self-hosted` pour `deploy-o2switch` (contournement whitelist SSH o2switch)
+
+Chez o2switch, le port `22` est bloqué par défaut (`o2switch-ssh-whitelist`, max 5 IP fixes/DynDNS). Exécuter uniquement `deploy-o2switch` sur un runner `self-hosted` (poste de travail ou Raspberry Pi Always-On whitelisté) conserve la clé dédiée, les 6 jobs cloud et le déploiement atomique :
+
+```sh
+mkdir -p "$HOME/actions-runner/iron-bastion" && cd "$HOME/actions-runner/iron-bastion"
+# Télécharger actions/runner (linux-x64 sur PC ou linux-arm64 sur Raspberry Pi) puis :
+TOKEN="$(gh api -X POST repos/<org>/<repo>/actions/runners/registration-token --jq '.token')"
+./config.sh --url "https://github.com/<org>/<repo>" --token "$TOKEN" \
+  --name "$(hostname)-o2switch-deploy" --labels "o2switch-deploy" --work "_work" --unattended
+sudo ./svc.sh install && sudo ./svc.sh start   # Sur Raspberry Pi / serveur Always-On (ou ./run.sh en test)
+```

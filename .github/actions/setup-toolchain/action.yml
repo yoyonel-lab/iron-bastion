@@ -35,23 +35,31 @@ runs:
       uses: actions/cache@v4
       with:
         path: ~/.local/ci-bin
-        key: ${{ runner.os }}-ci-bin-task-${{ inputs.task-version }}-gitleaks-${{ inputs.gitleaks-version }}
+        key: ${{ runner.os }}-${{ runner.arch }}-ci-bin-task-${{ inputs.task-version }}-gitleaks-${{ inputs.gitleaks-version }}
 
     - name: Install pinned Task & Gitleaks binaries
       shell: bash
       run: |
         BIN_DIR="${HOME}/.local/ci-bin"
         mkdir -p "${BIN_DIR}"
-        if [[ ! -x "${BIN_DIR}/task" || ! -x "${BIN_DIR}/gitleaks" ]]; then
-          curl -fsSL "https://github.com/go-task/task/releases/download/v${{ inputs.task-version }}/task_linux_amd64.tar.gz" \
+        case "$(uname -m)" in
+          x86_64) TASK_ARCH=amd64; GL_ARCH=x64 ;;
+          aarch64|arm64) TASK_ARCH=arm64; GL_ARCH=arm64 ;;
+          *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
+        esac
+        if [[ ! -x "${BIN_DIR}/task" ]] && ! command -v task >/dev/null 2>&1; then
+          curl -fsSL "https://github.com/go-task/task/releases/download/v${{ inputs.task-version }}/task_linux_${TASK_ARCH}.tar.gz" \
             | tar -xz -C "${BIN_DIR}" task &
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${{ inputs.gitleaks-version }}/gitleaks_${{ inputs.gitleaks-version }}_linux_x64.tar.gz" \
-            | tar -xz -C "${BIN_DIR}" gitleaks &
-          wait
         fi
+        if [[ ! -x "${BIN_DIR}/gitleaks" ]] && ! command -v gitleaks >/dev/null 2>&1; then
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${{ inputs.gitleaks-version }}/gitleaks_${{ inputs.gitleaks-version }}_linux_${GL_ARCH}.tar.gz" \
+            | tar -xz -C "${BIN_DIR}" gitleaks &
+        fi
+        wait
         echo "${BIN_DIR}" >> "${GITHUB_PATH}"
-        "${BIN_DIR}/task" --version
-        "${BIN_DIR}/gitleaks" version
+        export PATH="${BIN_DIR}:${PATH}"
+        task --version
+        gitleaks version
 
     - name: Set up Node.js (with npm cache)
       if: inputs.with-node == 'true' && inputs.with-npm-ci == 'true'
