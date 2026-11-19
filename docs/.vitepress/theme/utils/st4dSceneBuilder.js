@@ -1,18 +1,17 @@
 import * as THREE from 'three';
-import { ST4D_VIEW, projectPoint } from './st4dModel.js';
+import { ST4D_VIEW, projectPoint, getObstacleBoxes } from './st4dModel.js';
+import { buildPaddedSmoothedField, extractSurfaceNetsGeometry } from './st4dIsosurface.js';
 
 const { timeUnitsPerSecond: TS, hw: HW, hh: HH, colors: COL } = ST4D_VIEW;
 
-function applyAbDimming(mat, abUniforms) {
-  if (!abUniforms) return mat;
+function applyAbDimming(mat, abUniforms, fresnelCfg = null) {
+  if (!abUniforms && !fresnelCfg) return mat;
   mat.transparent = true;
-  mat.customProgramCacheKey = () => 'st4d-ab-dim-v1';
+  const cacheKey = `${abUniforms ? 'ab1' : 'ab0'}-${fresnelCfg ? 'fr1' : 'fr0'}-v3`;
+  mat.customProgramCacheKey = () => cacheKey;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRangeMinZ = abUniforms.uRangeMinZ;
-    shader.uniforms.uRangeMaxZ = abUniforms.uRangeMaxZ;
-    shader.uniforms.uOutFactor = abUniforms.uOutFactor;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vSt4dWorldZ;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSt4dWorldPos;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -20,21 +19,54 @@ function applyAbDimming(mat, abUniforms) {
         #ifdef USE_INSTANCING
           _st4dPos = instanceMatrix * _st4dPos;
         #endif
-        vSt4dWorldZ = (modelMatrix * _st4dPos).z;`
+        vSt4dWorldPos = (modelMatrix * _st4dPos).xyz;`
       );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying float vSt4dWorldZ;\nuniform float uRangeMinZ;\nuniform float uRangeMaxZ;\nuniform float uOutFactor;'
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `#include <opaque_fragment>
-        if (vSt4dWorldZ < uRangeMinZ || vSt4dWorldZ > uRangeMaxZ) {
+    if (abUniforms) {
+      shader.uniforms.uRangeMinZ = abUniforms.uRangeMinZ;
+      shader.uniforms.uRangeMaxZ = abUniforms.uRangeMaxZ;
+      shader.uniforms.uOutFactor = abUniforms.uOutFactor;
+    }
+    if (fresnelCfg) {
+      shader.uniforms.uFresnelCore = { value: fresnelCfg.coreAlpha };
+      shader.uniforms.uFresnelRim = { value: fresnelCfg.rimAlpha };
+      shader.uniforms.uFresnelPow = { value: fresnelCfg.power };
+      shader.uniforms.uContours = abUniforms?.uContours ?? { value: 1 };
+      shader.uniforms.uContourStepZ = { value: fresnelCfg.stepZ ?? TS * 2.0 };
+      shader.uniforms.uContourStepY = { value: fresnelCfg.stepY ?? 3.0 };
+      shader.uniforms.uContourAlpha = { value: fresnelCfg.contourAlpha ?? 0.42 };
+      shader.uniforms.uContourColor = { value: new THREE.Color(fresnelCfg.contourColor ?? 0xffffff) };
+    }
+    const abDecl = abUniforms ? 'uniform float uRangeMinZ;\nuniform float uRangeMaxZ;\nuniform float uOutFactor;\n' : '';
+    const frDecl = fresnelCfg
+      ? `uniform float uFresnelCore;\nuniform float uFresnelRim;\nuniform float uFresnelPow;
+        uniform float uContours;\nuniform float uContourStepZ;\nuniform float uContourStepY;
+        uniform float uContourAlpha;\nuniform vec3 uContourColor;\n`
+      : '';
+    const frFrag = fresnelCfg
+      ? `float _st4dNdotV = clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
+        gl_FragColor.a *= mix(uFresnelCore, uFresnelRim, pow(1.0 - _st4dNdotV, uFresnelPow));
+        if (uContours > 0.5) {
+          float _pz = vSt4dWorldPos.z / uContourStepZ;
+          float _py = vSt4dWorldPos.y / uContourStepY;
+          float _dz = abs(fract(_pz - 0.5) - 0.5) / max(fwidth(_pz), 1e-4);
+          float _dy = abs(fract(_py - 0.5) - 0.5) / max(fwidth(_py), 1e-4);
+          float _ribZ = 1.0 - smoothstep(0.0, 1.35, _dz);
+          float _ribY = 1.0 - smoothstep(0.0, 1.15, _dy);
+          float _sil = 1.0 - smoothstep(0.05, 0.24, _st4dNdotV);
+          float _c = max(_sil * 0.92, max(_ribZ * 0.78, _ribY * 0.45));
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uContourColor, _c * 0.78);
+          gl_FragColor.a = clamp(gl_FragColor.a + _c * uContourAlpha, 0.0, 0.92);
+        }\n`
+      : '';
+    const abFrag = abUniforms
+      ? `if (vSt4dWorldPos.z < uRangeMinZ || vSt4dWorldPos.z > uRangeMaxZ) {
           gl_FragColor.a *= uOutFactor;
           gl_FragColor.rgb *= mix(0.28, 1.0, uOutFactor);
-        }`
-      );
+        }\n`
+      : '';
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSt4dWorldPos;\n${abDecl}${frDecl}`)
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>\n${frFrag}${abFrag}`);
   };
   return mat;
 }
@@ -422,27 +454,29 @@ function buildShipRibbonLayer(frames, coord, clipPlanes, abUniforms = null) {
   return g;
 }
 
-function collectObstacleCrossings(frames, obsCfg) {
+function collectObstacleCrossings(frames, bindings) {
+  const shipCz = bindings.shipObb?.cz ?? -0.97;
+  const shipHz = bindings.shipObb?.hz ?? 2.77;
   const active = new Map();
   const crossings = [];
   for (const fr of frames) {
     const seenKeys = new Set();
     for (const o of fr.obstacles || []) {
-      const isRig = o.kind === 'oilrig';
-      const zTol = isRig ? obsCfg.oilrigSpanMargin?.marginZ ?? 1.4 : obsCfg.bridgeHalfZMargin?.value ?? 1.2;
-      if (Math.abs(o.z) > o.halfZ + zTol) continue;
-      const key = `${o.kind}:${o.x.toFixed(1)}`;
-      seenKeys.add(key);
-      const cur = active.get(key);
-      if (cur && fr.t - cur.tEnd <= 0.25) {
-        cur.tEnd = fr.t;
-        if (Math.abs(o.z) < Math.abs(cur.bestObs.z)) {
-          cur.bestFr = fr;
-          cur.bestObs = o;
+      for (const box of getObstacleBoxes(o, bindings)) {
+        if (Math.abs(box.cz - shipCz) > box.hz + shipHz) continue;
+        const key = `${o.kind}:${o.x.toFixed(1)}:${box.part}:${(box.cx - o.x).toFixed(1)}:${(box.cz - o.z).toFixed(1)}`;
+        seenKeys.add(key);
+        const cur = active.get(key);
+        if (cur && fr.t - cur.tEnd <= 0.25) {
+          cur.tEnd = fr.t;
+          if (Math.abs(box.cz - shipCz) < Math.abs(cur.bestBox.cz - shipCz)) {
+            cur.bestFr = fr;
+            cur.bestBox = box;
+          }
+        } else {
+          if (cur) crossings.push(cur);
+          active.set(key, { tStart: fr.t, tEnd: fr.t, bestFr: fr, bestBox: box });
         }
-      } else {
-        if (cur) crossings.push(cur);
-        active.set(key, { tStart: fr.t, tEnd: fr.t, bestFr: fr, bestObs: o });
       }
     }
     for (const [key, rec] of active) {
@@ -459,41 +493,24 @@ function collectObstacleCrossings(frames, obsCfg) {
 function buildObstaclesLayer(frames, repere, bindings, clipPlanes, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'obstacles';
-  const obsCfg = bindings.obstacles || {};
-  const crossings = collectObstacleCrossings(frames, obsCfg);
+  const crossings = collectObstacleCrossings(frames, bindings);
   const boxes = [];
 
   for (const c of crossings) {
     const fr = c.bestFr;
-    const o = c.bestObs;
-    const isRig = o.kind === 'oilrig';
-    const zProj = repere === 'ndc' ? Math.min(-0.8, o.z) : o.z;
+    const b = c.bestBox;
+    const zProj = repere === 'ndc' ? Math.min(-0.8, b.cz) : b.cz;
     const sz = Math.max(0.55, (c.tEnd - c.tStart + 0.05) * TS);
     const zc = ((c.tStart + c.tEnd) / 2) * TS;
 
-    const deckSpan = isRig ? o.spanX + (obsCfg.oilrigSpanMargin?.marginX ?? 1.4) : bindings.w2;
-    const pL = projectPoint(o.x - deckSpan, o.y + o.deckY, zProj, fr, repere, bindings);
-    const pR = projectPoint(o.x + deckSpan, o.y + o.deckY, zProj, fr, repere, bindings);
-    const deckH = 1.4;
-    let deckBot = null;
-    if (pL && pR) {
-      const w = Math.max(1, Math.abs(pR.nx - pL.nx) * HW);
-      const cx = ((pL.nx + pR.nx) / 2) * HW;
-      const cy = pL.ny * HH;
-      deckBot = cy - deckH * 0.5;
-      boxes.push({ x: cx, y: cy, z: zc, sx: w, sy: deckH, sz });
-    }
-    for (const side of [-1, 1]) {
-      const px = o.x + side * o.spanX;
-      const pBot = projectPoint(px, o.y + bindings.by.min, zProj, fr, repere, bindings);
-      const pTop = projectPoint(px, o.y + o.deckY, zProj, fr, repere, bindings);
-      if (!pBot || !pTop) continue;
-      const yBot = pBot.ny * HH;
-      const yTop = deckBot !== null ? deckBot - 0.02 : pTop.ny * HH;
-      const h = Math.max(0.6, yTop - yBot);
-      const colW = isRig ? 1.8 : 2.1;
-      boxes.push({ x: pTop.nx * HW, y: yBot + h * 0.5, z: zc, sx: colW, sy: h, sz });
-    }
+    const pMin = projectPoint(b.cx - b.hx, b.cy - b.hy, zProj, fr, repere, bindings);
+    const pMax = projectPoint(b.cx + b.hx, b.cy + b.hy, zProj, fr, repere, bindings);
+    if (!pMin || !pMax) continue;
+    const sx = Math.max(0.8, Math.abs(pMax.nx - pMin.nx) * HW);
+    const sy = Math.max(0.6, Math.abs(pMax.ny - pMin.ny) * HH);
+    const cx = ((pMin.nx + pMax.nx) / 2) * HW;
+    const cy = ((pMin.ny + pMax.ny) / 2) * HH;
+    boxes.push({ x: cx, y: cy, z: zc, sx, sy, sz });
   }
   if (!boxes.length) return g;
   const geo = new THREE.BoxGeometry(1, 1, 1);
@@ -521,91 +538,90 @@ function buildObstaclesLayer(frames, repere, bindings, clipPlanes, abUniforms = 
   return g;
 }
 
-function lerpRGB(a, b, t) {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+function makeIsoMaterial(colorHex, emissiveHex, emissiveIntensity, clipPlanes, abUniforms, fresnelCfg) {
+  return applyAbDimming(
+    new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: emissiveHex,
+      emissiveIntensity,
+      roughness: 0.36,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      clippingPlanes: clipPlanes,
+    }),
+    abUniforms,
+    fresnelCfg
+  );
 }
 
 function buildVoxelsLayer(grid, threshold, clipPlanes, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'voxels';
   const { dens, Rx, Ry, Rt, cellT } = grid;
-  const list = [];
-  for (let k = 0; k < Rt; k++) {
-    for (let j = 0; j < Ry; j++) {
-      for (let i = 0; i < Rx; i++) {
-        const d = dens[(k * Ry + j) * Rx + i];
-        if (d >= threshold) list.push({ i, j, k, d });
-      }
-    }
+  const padded = buildPaddedSmoothedField(dens, Rx, Ry, Rt, 1, 2, 'max');
+  const bounds = { rx: Rx, ry: Ry, rt: Rt, hw: HW, hh: HH, cellT, ts: TS };
+  const isoOuter = Math.max(0.45, threshold * 0.55);
+  const isoInner = Math.max(isoOuter + 0.85, isoOuter * 2.1);
+
+  const outerGeo = extractSurfaceNetsGeometry(padded, isoOuter, bounds, 1);
+  if (outerGeo) {
+    const outerMat = makeIsoMaterial(0xf59e0b, 0xd97706, 0.34, clipPlanes, abUniforms, {
+      coreAlpha: 0.14,
+      rimAlpha: 0.58,
+      power: 1.5,
+      stepZ: TS * 1.5,
+      stepY: 2.5,
+      contourAlpha: 0.42,
+      contourColor: 0xfde68a,
+    });
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    outerMesh.renderOrder = 2;
+    g.add(outerMesh);
   }
-  if (!list.length) return g;
-  list.sort((a, b) => b.d - a.d);
-  const kept = list.slice(0, ST4D_VIEW.maxVoxelInstances);
-  const geo = new THREE.BoxGeometry(((2 * HW) / Rx) * 0.92, ((2 * HH) / Ry) * 0.92, cellT * TS * 0.92);
-  const mat = applyAbDimming(
-    new THREE.MeshBasicMaterial({
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      clippingPlanes: clipPlanes,
-    }),
-    abUniforms
-  );
-  const inst = new THREE.InstancedMesh(geo, mat, kept.length);
-  const m4 = new THREE.Matrix4();
-  const col = new THREE.Color();
-  const ramp = [
-    [0.16, 0.78, 0.35],
-    [0.95, 0.75, 0.16],
-    [0.92, 0.3, 0.18],
-  ];
-  const maxD = kept[0].d || 1;
-  kept.forEach((v, idx) => {
-    const nx = -1 + ((v.i + 0.5) / Rx) * 2;
-    const ny = -1 + ((v.j + 0.5) / Ry) * 2;
-    m4.makeTranslation(nx * HW, ny * HH, (v.k + 0.5) * cellT * TS);
-    inst.setMatrixAt(idx, m4);
-    const u = Math.min(1, (v.d - threshold) / Math.max(1, maxD - threshold));
-    const c = u < 0.5 ? lerpRGB(ramp[0], ramp[1], u * 2) : lerpRGB(ramp[1], ramp[2], (u - 0.5) * 2);
-    inst.setColorAt(idx, col.setRGB(c[0], c[1], c[2]));
-  });
-  inst.instanceMatrix.needsUpdate = true;
-  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-  g.add(inst);
+
+  const innerGeo = extractSurfaceNetsGeometry(padded, isoInner, bounds, 1);
+  if (innerGeo) {
+    const innerMat = makeIsoMaterial(0xef4444, 0xdc2626, 0.48, clipPlanes, abUniforms, {
+      coreAlpha: 0.4,
+      rimAlpha: 0.86,
+      power: 1.3,
+      stepZ: TS * 1.5,
+      stepY: 2.5,
+      contourAlpha: 0.36,
+      contourColor: 0xfca5a5,
+    });
+    const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+    innerMesh.renderOrder = 3;
+    g.add(innerMesh);
+  }
   return g;
 }
 
 function buildSafesLayer(grid, clipPlanes, abUniforms = null) {
   const g = new THREE.Group();
   g.name = 'safes';
-  const top = grid.safes.slice(0, 40);
-  if (!top.length) return g;
-  const { Rx, Ry, cellT } = grid;
-  const geo = new THREE.BoxGeometry(((2 * HW) / Rx) * 0.9, ((2 * HH) / Ry) * 0.9, 1);
-  const mat = applyAbDimming(
-    new THREE.MeshBasicMaterial({
-      color: COL.safe,
-      transparent: true,
-      opacity: 0.18,
-      depthWrite: false,
-      clippingPlanes: clipPlanes,
-    }),
-    abUniforms
-  );
-  const inst = new THREE.InstancedMesh(geo, mat, top.length);
-  const m4 = new THREE.Matrix4();
-  top.forEach((s, idx) => {
-    const nx = -1 + ((s.i + 0.5) / Rx) * 2;
-    const ny = -1 + ((s.j + 0.5) / Ry) * 2;
-    const zc = ((s.k0 + s.k1) / 2) * cellT * TS;
-    const len = Math.max(1, (s.k1 - s.k0) * cellT * TS);
-    m4.makeScale(1, 1, len);
-    m4.setPosition(nx * HW, ny * HH, zc);
-    inst.setMatrixAt(idx, m4);
+  if (!grid.safeField) return g;
+  const { safeField, Rx, Ry, Rt, cellT } = grid;
+  const padded = buildPaddedSmoothedField(safeField, Rx, Ry, Rt, 1, 2, 'min');
+  const bounds = { rx: Rx, ry: Ry, rt: Rt, hw: HW, hh: HH, cellT, ts: TS };
+  const geo = extractSurfaceNetsGeometry(padded, 0.5, bounds, 1);
+  if (!geo) return g;
+
+  const mat = makeIsoMaterial(COL.safe, 0x15803d, 0.28, clipPlanes, abUniforms, {
+    coreAlpha: 0.03,
+    rimAlpha: 0.46,
+    power: 2.2,
+    stepZ: TS * 2.0,
+    stepY: 3.0,
+    contourAlpha: 0.44,
+    contourColor: 0x86efac,
   });
-  inst.instanceMatrix.needsUpdate = true;
-  g.add(inst);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 1;
+  g.add(mesh);
   return g;
 }
 

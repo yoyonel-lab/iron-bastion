@@ -759,6 +759,8 @@ function scanObstacles() {
       /cx: ([\d.-]+),\n\s+cy: ([\d.-]+),\n\s+cz: ([\d.-]+),\n\s+hx: ([\d.]+),\n\s+hy: ([\d.]+),\n\s+hz: ([\d.]+)/,
       ['cx', 'cy', 'cz', 'hx', 'hy', 'hz']
     ),
+    oilrigScale: scanLit('src/entities/scenery.js', /rig\.scale\.setScalar\(([\d.]+)\)/),
+    beamRayLength: scanLit('src/physics/PhysicsEngine.js', /const BEAM_RAY_LENGTH = (\d+);/),
     oilrigHitbox: scanLitM(
       'src/physics/geometry.js',
       /oilrig: Object\.freeze\(\{\n\s+deckHalfX: ([\d.]+),\n\s+deckHalfZ: ([\d.]+),\n\s+deckHeight: ([\d.]+),\n\s+deckDamage: (\d+),\n\s+legHalfXZ: ([\d.]+),\n\s+legDamage: (\d+)/,

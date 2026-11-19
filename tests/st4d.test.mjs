@@ -8,7 +8,12 @@ import {
   decodeTelemetryRun,
   projectPoint,
   computeSt4dGrid,
+  getObstacleBoxes,
 } from '../docs/.vitepress/theme/utils/st4dModel.js';
+import {
+  buildPaddedSmoothedField,
+  extractSurfaceNetsGeometry,
+} from '../docs/.vitepress/theme/utils/st4dIsosurface.js';
 
 function assertNoNullOrNaN(obj, path = '') {
   if (obj === null || Number.isNaN(obj)) {
@@ -88,4 +93,33 @@ test('ST4D headlessReplay deterministically captures Sectors 1, 2, 3 and feeds s
   const grid = computeSt4dGrid(decodedL2, 'plane', bindings, false, 8);
   assert.equal(grid.unfair.length, grid.Rt);
   assert.equal(grid.pacing.length, grid.Rt);
+  assert.equal(grid.safeField.length, grid.Rx * grid.Ry * grid.Rt);
+  assert.ok(grid.safeField.some((v) => v === 1));
+
+  const bounds = { rx: grid.Rx, ry: grid.Ry, rt: grid.Rt, hw: 26, hh: 12, cellT: grid.cellT, ts: 5.5 };
+  const paddedSafe = buildPaddedSmoothedField(grid.safeField, grid.Rx, grid.Ry, grid.Rt, 1, 2, 'min');
+  const safeGeo = extractSurfaceNetsGeometry(paddedSafe, 0.5, bounds, 1);
+  assert.ok(safeGeo && safeGeo.index.count > 0);
+  const posArr = safeGeo.attributes.position.array;
+  const nrmArr = safeGeo.attributes.normal.array;
+  assert.ok(posArr.every((n) => Number.isFinite(n)));
+  assert.ok(nrmArr.every((n) => Number.isFinite(n)));
+  safeGeo.dispose();
+
+  // Regression guard: oilrig AABB (deck top 20.06u) blocks Sector 1 center ceiling in Phase 1
+  const rigBoxes = getObstacleBoxes(
+    { kind: 'oilrig', x: 0, y: 0, z: 0, spanX: 13.86, deckY: 16.1, halfZ: 9.9 },
+    bindings
+  );
+  const rigDeck = rigBoxes.find((b) => b.part === 'deck');
+  assert.ok(rigDeck && Math.abs(rigDeck.cy + rigDeck.hy - 20.06) < 0.05);
+  assert.equal(rigBoxes.filter((b) => b.part === 'leg').length, 4);
+  const gridL1 = computeSt4dGrid(decodedL1, 'plane', bindings, false, 8);
+  const kP1 = Math.floor(45 / gridL1.cellT);
+  const iCenter = Math.floor(gridL1.Rx / 2);
+  let ceilingBlockedCount = 0;
+  for (let k = 0; k < kP1; k++) {
+    if (gridL1.safeField[(k * gridL1.Ry + (gridL1.Ry - 1)) * gridL1.Rx + iCenter] === 0) ceilingBlockedCount++;
+  }
+  assert.equal(ceilingBlockedCount, kP1);
 });

@@ -2206,6 +2206,24 @@
       "hy": 0.8,
       "hz": 2.77
     },
+    "oilrigScale": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/entities/scenery.js",
+        "line": 195,
+        "expr": "rig.scale.setScalar(1.32)"
+      },
+      "value": 1.32
+    },
+    "beamRayLength": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/PhysicsEngine.js",
+        "line": 20,
+        "expr": "const BEAM_RAY_LENGTH = 160;"
+      },
+      "value": 160
+    },
     "oilrigHitbox": {
       "provenance": "scan",
       "src": {

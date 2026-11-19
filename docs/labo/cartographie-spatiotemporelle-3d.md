@@ -26,6 +26,13 @@ La timeline inférieure (courbe de densité `P(t)`) pilote la tranche active et 
 
 - **Caméra `Orbite`** : clic gauche pour orbiter autour du curseur de profondeur, clic droit / `Maj`+glisser pour pan 1:1, molette pour zoomer vers le curseur, double-clic 3D pour recentrer sur une trajectoire ou un portique, bouton **Recadrer** pour réinitialiser la vue globale.
 - **Caméra `Vol`** : suit le vaisseau projeté le long de `Ω` au rythme de `t`.
-- **Couches & légende interactive** : active/désactive trajectoires (avec filtrage par type `xfoil`, `skimmer`, `frigate`, `boss` ; dégradé clair spawn → sombre fin), obstacles décor, tirs ennemis, voiles et télégraphies de laser boss, voxels de densité, zones mortes (`≥ 8 s`) et ruban vaisseau + ellipse d'atteignabilité `Δt`.
+- **Couches & légende interactive** : active/désactive trajectoires (avec filtrage par type `xfoil`, `skimmer`, `frigate`, `boss` ; dégradé clair spawn → sombre fin), obstacles décor (AABox réelles tabliers + pieds), tirs ennemis, voiles et télégraphies de laser boss, **Densité (isosurface)** (2 coques Surface Nets ambre/rouge sans saturation additive), **Zones mortes (≥ 8 s)**, **Contours volumes (isolignes)** (coupes temporelles `Z`, nervures d'altitude `Y` et silhouettes Fresnel), et ruban vaisseau + ellipse d'atteignabilité `Δt`.
+
+### Lecture correcte des zones mortes et de la projection 4D → 3D
+
+- **Pourquoi une trajectoire peut traverser visuellement une zone morte** : en repère `Plan de manœuvre (x, y)`, l'axe longitudinal de `Ω` est le **temps `t`** et non la profondeur spatiale `z`. Les **tubes** tracent `(e.x(t), e.y(t), t)` sur toute la vie de l'ennemi (`z ∈ [-155, +14] u`), y compris lorsqu'il est encore loin *devant* le vaisseau (`z < -10 u`). À l'inverse, **Zones mortes (≥ 8 s)** et **Murs (< 15 %)** n'évaluent que la **tranche physique balayée autour du vaisseau** (`z ∈ [cz - hz, cz + hz] = [-3.74, +1.80] u`), dilatée par la OOBBox `SHIP_HITBOX` (`hx = 3.59 u`, `hy = 0.80 u`, `cy = +0.41 u`) contre les AABox réelles des décors (`oilrig`, `bridge`, `junglearch`).
+- **Portée et limites du replay headless** :
+  - La sonde simule un vaisseau immobile à plat (roulis/tangage nuls, sans tir ni nova) : un tonneau ou tangage prononcé augmente l'encombrement vertical effectif de la OOBBox.
+  - En Phase 2 du Secteur 03 (`Mecha-Boa`), seule la tête (`fr.boss`) est enregistrée dans `docs/data/st4d.telemetry.json` ; les 10 anneaux du corps ne sont pas inclus dans la tranche de collision.
 
 > Pour la formalisation mathématique, le contrat de provenance (`probe` / `scan` / `derived`) et les tables de valeurs extraites, consultez [Explication : Cartographie spatio-temporelle (ST4D v2)](../explanation/cartographie-spatiotemporelle.md).

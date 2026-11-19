@@ -45,6 +45,7 @@ export function extractBindings(constants) {
     cx: (bx.max + bx.min) / 2,
     cy: (by.max + by.min) / 2,
     boltVsPlayer: constants.hitboxes?.boltVsPlayer?.value ?? 1.85,
+    shipCoreRadius: constants.hitboxes?.shipVsEnemy?.value ?? 1.45,
     shipRamDamage: constants.hitboxes?.shipRamDamage?.value ?? 18,
     beamR2: constants.bossScans?.beamHitRadiusSquared?.standard ?? 9,
     beamR2Serp: constants.bossScans?.beamHitRadiusSquared?.serpentine ?? 7.5,
@@ -54,6 +55,9 @@ export function extractBindings(constants) {
     sliceDt: constants.derived?.gridSliceDt?.value ?? 8 * fixedDt,
     steerVx: constants.envelope?.steerSpeedX?.value ?? 20,
     steerVy: constants.envelope?.steerSpeedY?.value ?? 15,
+    shipObb: constants.obstacles?.shipAirframeObb ?? { cx: 0, cy: 0.41, cz: -0.97, hx: 3.59, hy: 0.8, hz: 2.77 },
+    oilrigScale: constants.obstacles?.oilrigScale?.value ?? 1.32,
+    beamRayLength: constants.obstacles?.beamRayLength?.value ?? 160,
     obstacles: constants.obstacles || {},
   };
 }
@@ -175,7 +179,7 @@ export function projectPoint(px, py, pz, frame, repere, bindings, aspect = 16 / 
   return { nx: _projVec.x / z / tanH, ny: _projVec.y / z / tanV };
 }
 
-function stampDensityCell(dens, Rx, Ry, Rt, cellT, nx, ny, t, radiusN, weight) {
+function stampCellCircle(dens, collOcc, Rx, Ry, Rt, cellT, nx, ny, t, radiusN, weight, markColl) {
   const k = Math.floor(t / cellT);
   if (k < 0 || k >= Rt || nx < -1 || nx > 1 || ny < -1 || ny > 1) return;
   const cellX = 2 / Rx;
@@ -193,61 +197,175 @@ function stampDensityCell(dens, Rx, Ry, Rt, cellT, nx, ny, t, radiusN, weight) {
       const v = dy / Math.max(0.5, ry);
       if (u * u + v * v > 1.2) continue;
       const idx = (k * Ry + gy) * Rx + gx;
-      dens[idx] = Math.min(250, dens[idx] + weight);
+      if (weight > 0) dens[idx] = Math.min(250, dens[idx] + weight);
+      if (markColl && collOcc) collOcc[idx] = 1;
     }
   }
 }
 
-function stampFrameBeams(dens, Rx, Ry, Rt, cellT, fr, repere, bindings, isSerp) {
+/** Emits exact world-space AABBs matching src/physics/geometry.js:forEachObstacleHitbox. */
+export function getObstacleBoxes(o, bindings) {
+  const obs = bindings.obstacles || {};
+  if (o.kind === 'oilrig') {
+    const cfg = obs.oilrigHitbox || { deckHalfX: 13, deckHalfZ: 9.5, deckHeight: 3, deckDamage: 16, legHalfXZ: 1.15, legDamage: 18 };
+    const sc = bindings.oilrigScale ?? 1.32;
+    const deckH = cfg.deckHeight * sc;
+    const legH = cfg.legHalfXZ * sc;
+    const boxes = [
+      {
+        part: 'deck',
+        cx: o.x,
+        cy: o.y + o.deckY + deckH * 0.5,
+        cz: o.z,
+        hx: cfg.deckHalfX * sc,
+        hy: deckH * 0.5,
+        hz: cfg.deckHalfZ * sc,
+        dmg: cfg.deckDamage,
+      },
+    ];
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        boxes.push({
+          part: 'leg',
+          cx: o.x + sx * o.spanX,
+          cy: o.y + o.deckY * 0.5,
+          cz: o.z + sz * o.halfZ,
+          hx: legH,
+          hy: o.deckY * 0.5,
+          hz: legH,
+          dmg: cfg.legDamage,
+        });
+      }
+    }
+    return boxes;
+  }
+  const cfg =
+    o.kind === 'junglearch'
+      ? obs.junglearchHitbox || { deckHalfX: 38, deckHeight: 2.1, deckDamage: 16, pierHalfXZ: 2.55, pierDamage: 18 }
+      : obs.bridgeHitbox || { deckHalfX: 36, deckHeight: 1.5, deckDamage: 16, pierHalfXZ: 2.05, pierDamage: 18 };
+  const boxes = [
+    {
+      part: 'deck',
+      cx: o.x,
+      cy: o.y + o.deckY + cfg.deckHeight * 0.5,
+      cz: o.z,
+      hx: cfg.deckHalfX,
+      hy: cfg.deckHeight * 0.5,
+      hz: o.halfZ,
+      dmg: cfg.deckDamage,
+    },
+  ];
+  for (const side of [-1, 1]) {
+    boxes.push({
+      part: 'pier',
+      cx: o.x + side * o.spanX,
+      cy: o.y + o.deckY * 0.5,
+      cz: o.z,
+      hx: cfg.pierHalfXZ,
+      hy: o.deckY * 0.5,
+      hz: cfg.pierHalfXZ,
+      dmg: cfg.pierDamage,
+    });
+  }
+  return boxes;
+}
+
+function stampAabbBox(dens, collOcc, Rx, Ry, Rt, cellT, fr, box, repere, bindings, weight, markColl) {
+  const k = Math.floor(fr.t / cellT);
+  if (k < 0 || k >= Rt) return;
+  let nx0, nx1, ny0, ny1;
+  if (repere === 'plane') {
+    const floorY = fr.floorY || 0;
+    nx0 = (box.cx - box.hx - bindings.cx) / bindings.w2;
+    nx1 = (box.cx + box.hx - bindings.cx) / bindings.w2;
+    ny0 = (box.cy - box.hy - floorY - bindings.cy) / bindings.h2;
+    ny1 = (box.cy + box.hy - floorY - bindings.cy) / bindings.h2;
+  } else {
+    const zProj = Math.min(-0.8, box.cz);
+    const pMin = projectPoint(box.cx - box.hx, box.cy - box.hy, zProj, fr, repere, bindings);
+    const pMax = projectPoint(box.cx + box.hx, box.cy + box.hy, zProj, fr, repere, bindings);
+    if (!pMin || !pMax) return;
+    nx0 = Math.min(pMin.nx, pMax.nx);
+    nx1 = Math.max(pMin.nx, pMax.nx);
+    ny0 = Math.min(pMin.ny, pMax.ny);
+    ny1 = Math.max(pMin.ny, pMax.ny);
+  }
+  if (nx1 < -1 || nx0 > 1 || ny1 < -1 || ny0 > 1) return;
+  const gx0 = Math.max(0, Math.floor(((Math.max(-1, nx0) + 1) / 2) * Rx));
+  const gx1 = Math.min(Rx - 1, Math.floor(((Math.min(1, nx1) + 1) / 2) * Rx));
+  const gy0 = Math.max(0, Math.floor(((Math.max(-1, ny0) + 1) / 2) * Ry));
+  const gy1 = Math.min(Ry - 1, Math.floor(((Math.min(1, ny1) + 1) / 2) * Ry));
+  const sliceOff = k * Rx * Ry;
+  for (let gy = gy0; gy <= gy1; gy++) {
+    for (let gx = gx0; gx <= gx1; gx++) {
+      const idx = sliceOff + gy * Rx + gx;
+      if (weight > 0) dens[idx] = Math.min(250, dens[idx] + weight);
+      if (markColl && collOcc) collOcc[idx] = 1;
+    }
+  }
+}
+
+function stampFrameBeams(dens, collOcc, Rx, Ry, Rt, cellT, fr, repere, bindings, isSerp) {
   if (fr.beamCode !== 2 || !fr.beams.length) return;
   const wBeam = Math.max(1, Math.ceil(bindings.beamDamage / bindings.dangerUnit));
   const hitR = Math.sqrt(isSerp ? bindings.beamR2Serp : bindings.beamR2);
+  const shipCz = bindings.shipObb?.cz ?? -0.97;
+  const shipHz = bindings.shipObb?.hz ?? 2.77;
+  const rayLen = bindings.beamRayLength ?? 160;
+
   for (const bm of fr.beams) {
+    const dx = bm.tx - bm.ox;
+    const dy = bm.ty - bm.oy;
+    const dz = bm.tz - bm.oz;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const ex = bm.ox + (dx / len) * rayLen;
+    const ey = bm.oy + (dy / len) * rayLen;
+    const ez = bm.oz + (dz / len) * rayLen;
+
     const s = projectPoint(bm.ox, bm.oy, bm.oz, fr, repere, bindings);
     const e = projectPoint(bm.tx, bm.ty, bm.tz, fr, repere, bindings);
-    if (!s || !e) continue;
-    const rN = repere === 'plane' ? hitR / bindings.w2 : Math.max(0.05, hitR / Math.max(4, fr.cam.cz - bm.tz));
-    for (let i = 0; i <= 14; i++) {
-      const u = i / 14;
-      stampDensityCell(dens, Rx, Ry, Rt, cellT, s.nx + (e.nx - s.nx) * u, s.ny + (e.ny - s.ny) * u, fr.t, rN, wBeam);
+    if (s && e) {
+      const rN = repere === 'plane' ? hitR / bindings.w2 : Math.max(0.05, hitR / Math.max(4, fr.cam.cz - bm.tz));
+      for (let i = 0; i <= 14; i++) {
+        const u = i / 14;
+        stampCellCircle(dens, null, Rx, Ry, Rt, cellT, s.nx + (e.nx - s.nx) * u, s.ny + (e.ny - s.ny) * u, fr.t, rN, wBeam, false);
+      }
     }
+
+    if (repere === 'ndc') {
+      if (s && e) {
+        const rN = Math.max(0.05, hitR / Math.max(4, fr.cam.cz - bm.tz));
+        for (let i = 0; i <= 14; i++) {
+          const u = i / 14;
+          stampCellCircle(dens, collOcc, Rx, Ry, Rt, cellT, s.nx + (e.nx - s.nx) * u, s.ny + (e.ny - s.ny) * u, fr.t, rN, 0, true);
+        }
+      }
+      continue;
+    }
+
+    const zMin = Math.min(bm.oz, ez);
+    const zMax = Math.max(bm.oz, ez);
+    if (zMax < shipCz - shipHz || zMin > shipCz + shipHz) continue;
+    const tPlane = Math.abs(ez - bm.oz) > 1e-4 ? Math.min(1, Math.max(0, (shipCz - bm.oz) / (ez - bm.oz))) : 0;
+    const hx = bm.ox + (ex - bm.ox) * tPlane;
+    const hy = bm.oy + (ey - bm.oy) * tPlane;
+    const p = projectPoint(hx, hy, shipCz, fr, repere, bindings);
+    if (p) stampCellCircle(dens, collOcc, Rx, Ry, Rt, cellT, p.nx, p.ny, fr.t, hitR / bindings.w2, 0, true);
   }
 }
 
-function stampObstaclePortal(dens, Rx, Ry, Rt, cellT, fr, o, repere, bindings) {
-  const obsCfg = bindings.obstacles || {};
-  const isRig = o.kind === 'oilrig';
-  const zTol = isRig ? obsCfg.oilrigSpanMargin?.marginZ ?? 1.4 : obsCfg.bridgeHalfZMargin?.value ?? 1.2;
-  if (Math.abs(o.z) > o.halfZ + zTol) return;
-
-  const deckDmg = isRig ? obsCfg.oilrigDeck?.damage ?? 16 : obsCfg.bridgeDeck?.damage ?? 16;
-  const pierDmg = isRig ? obsCfg.oilrigLeg?.damage ?? 18 : obsCfg.bridgePier?.damage ?? 18;
-  const wDeck = Math.max(1, Math.ceil(deckDmg / bindings.dangerUnit));
-  const wPier = Math.max(1, Math.ceil(pierDmg / bindings.dangerUnit));
-  const deckSpan = isRig ? o.spanX + (obsCfg.oilrigSpanMargin?.marginX ?? 1.4) : bindings.w2;
-  const deckWorldY = o.y + o.deckY;
-
-  for (let i = 0; i <= 10; i++) {
-    const wx = o.x - deckSpan + (2 * deckSpan * i) / 10;
-    const p = projectPoint(wx, deckWorldY, o.z, fr, repere, bindings);
-    if (!p) continue;
-    const rN = repere === 'plane' ? 1.8 / bindings.w2 : Math.max(0.05, 1.8 / Math.max(4, fr.cam.cz - o.z));
-    stampDensityCell(dens, Rx, Ry, Rt, cellT, p.nx, p.ny, fr.t, rN, wDeck);
-  }
-  const pierMargin = isRig ? obsCfg.oilrigLeg?.marginX ?? 1.85 : obsCfg.bridgePier?.marginX ?? 2.2;
-  for (const side of [-1, 1]) {
-    const px = o.x + side * o.spanX;
-    for (let i = 0; i <= 6; i++) {
-      const wy = o.y + (o.deckY * i) / 6;
-      const p = projectPoint(px, wy, o.z, fr, repere, bindings);
-      if (!p) continue;
-      const rN = repere === 'plane' ? pierMargin / bindings.w2 : Math.max(0.04, pierMargin / Math.max(4, fr.cam.cz - o.z));
-      stampDensityCell(dens, Rx, Ry, Rt, cellT, p.nx, p.ny, fr.t, rN, wPier);
-    }
+function stampObstaclePortal(dens, collOcc, Rx, Ry, Rt, cellT, fr, o, repere, bindings, sweepPad) {
+  const shipCz = bindings.shipObb?.cz ?? -0.97;
+  const shipHz = bindings.shipObb?.hz ?? 2.77;
+  const boxes = getObstacleBoxes(o, bindings);
+  for (const box of boxes) {
+    if (Math.abs(box.cz - shipCz) > box.hz + shipHz + sweepPad) continue;
+    const w = Math.max(1, Math.ceil(box.dmg / bindings.dangerUnit));
+    stampAabbBox(dens, collOcc, Rx, Ry, Rt, cellT, fr, box, repere, bindings, w, true);
   }
 }
 
-/** Computes voxel danger grid, pacing curve, persistent safe-spots, and dilated flood-fill wall metrics. */
+/** Computes voxel danger grid, player-plane collision occupancy, pacing, eroded safe-spots, and flood-fill wall metrics. */
 export function computeSt4dGrid(frames, repere, bindings, isSerp = false, tauSafe = 8) {
   const Rx = ST4D_VIEW.gridRx;
   const Ry = ST4D_VIEW.gridRy;
@@ -255,15 +373,21 @@ export function computeSt4dGrid(frames, repere, bindings, isSerp = false, tauSaf
   const Rt = Math.max(8, Math.ceil(runT / bindings.sliceDt));
   const cellT = runT / Rt;
   const dens = new Float32Array(Rx * Ry * Rt);
+  const collOcc = new Uint8Array(Rx * Ry * Rt);
   const ramW = Math.max(1, Math.ceil(bindings.shipRamDamage / bindings.dangerUnit));
+  const shipCz = bindings.shipObb?.cz ?? -0.97;
+  const shipHz = bindings.shipObb?.hz ?? 2.77;
+  const sampleDt = frames.length > 1 ? runT / (frames.length - 1) : 0.05;
 
   for (const fr of frames) {
+    const sweepPad = fr.speed * sampleDt * 0.55;
     for (const e of fr.enemies) {
-      if (!(e.flags & 1)) continue;
+      const inPlaneZ = repere === 'ndc' || Math.abs(e.z - shipCz) <= shipHz + e.r + sweepPad;
+      if (!(e.flags & 1) && !inPlaneZ) continue;
       const p = projectPoint(e.x, e.y, e.z, fr, repere, bindings);
       if (!p) continue;
       const rN = repere === 'plane' ? e.r / bindings.w2 : Math.max(0.04, e.r / Math.max(4, fr.cam.cz - e.z));
-      stampDensityCell(dens, Rx, Ry, Rt, cellT, p.nx, p.ny, fr.t, rN, ramW);
+      stampCellCircle(dens, collOcc, Rx, Ry, Rt, cellT, p.nx, p.ny, fr.t, rN, ramW, inPlaneZ);
     }
     for (const b of fr.bolts) {
       if (b.fp) continue;
@@ -273,18 +397,37 @@ export function computeSt4dGrid(frames, repere, bindings, isSerp = false, tauSaf
         repere === 'plane'
           ? bindings.boltVsPlayer / bindings.w2
           : Math.max(0.03, bindings.boltVsPlayer / Math.max(4, fr.cam.cz - b.z));
-      stampDensityCell(dens, Rx, Ry, Rt, cellT, p.nx, p.ny, fr.t, rN, Math.max(1, Math.ceil(b.dmg / bindings.dangerUnit)));
+      const dz = Math.abs(b.vz) * sampleDt * 0.55 + bindings.boltVsPlayer;
+      const inPlaneZ = repere === 'ndc' || Math.abs(b.z - shipCz) <= shipHz + dz;
+      stampCellCircle(
+        dens,
+        collOcc,
+        Rx,
+        Ry,
+        Rt,
+        cellT,
+        p.nx,
+        p.ny,
+        fr.t,
+        rN,
+        Math.max(1, Math.ceil(b.dmg / bindings.dangerUnit)),
+        inPlaneZ
+      );
+    }
+    if (fr.boss && Math.abs(fr.boss.z - shipCz) <= shipHz + 3.2) {
+      const bp = projectPoint(fr.boss.x, fr.boss.y, fr.boss.z, fr, repere, bindings);
+      if (bp) stampCellCircle(dens, collOcc, Rx, Ry, Rt, cellT, bp.nx, bp.ny, fr.t, 3.2 / bindings.w2, 0, true);
     }
     for (const o of fr.obstacles || []) {
-      stampObstaclePortal(dens, Rx, Ry, Rt, cellT, fr, o, repere, bindings);
+      stampObstaclePortal(dens, collOcc, Rx, Ry, Rt, cellT, fr, o, repere, bindings, sweepPad);
     }
-    stampFrameBeams(dens, Rx, Ry, Rt, cellT, fr, repere, bindings, isSerp);
+    stampFrameBeams(dens, collOcc, Rx, Ry, Rt, cellT, fr, repere, bindings, isSerp);
   }
 
   const pacing = computePacing(dens, Rx, Ry, Rt);
-  const safes = computeSafeColumns(dens, Rx, Ry, Rt, cellT, tauSafe);
-  const unfair = computeUnfairSlices(dens, Rx, Ry, Rt, bindings);
-  return { dens, Rx, Ry, Rt, runT, cellT, pacing, safes, unfair };
+  const { safes, safeField } = computeErodedSafeData(collOcc, Rx, Ry, Rt, cellT, tauSafe, bindings);
+  const unfair = computeUnfairSlices(collOcc, Rx, Ry, Rt, bindings);
+  return { dens, safeField, Rx, Ry, Rt, runT, cellT, pacing, safes, unfair };
 }
 
 function computePacing(dens, Rx, Ry, Rt) {
@@ -298,51 +441,80 @@ function computePacing(dens, Rx, Ry, Rt) {
   return pacing;
 }
 
-function computeSafeColumns(dens, Rx, Ry, Rt, cellT, tauSafe) {
+function computeObbCellOffsets(Rx, Ry, bindings) {
+  const obb = bindings.shipObb || { cx: 0, cy: 0.41, hx: 3.59, hy: 0.8 };
+  const cellX = (2 * bindings.w2) / Rx;
+  const cellY = (2 * bindings.h2) / Ry;
+  const dxMax = Math.max(1, Math.round(obb.hx / cellX));
+  // OBB spans [shipPos.y + cy - hy, shipPos.y + cy + hy], so hazard at j blocks shipPos.y in [j - (cy + hy), j + (hy - cy)]
+  const dyMin = -Math.max(0, Math.round((obb.cy + obb.hy) / cellY));
+  const dyMax = Math.max(0, Math.round((obb.hy - obb.cy) / cellY));
+  return { dxMin: -dxMax, dxMax, dyMin, dyMax };
+}
+
+function dilateObbSlice(occ, srcOffset, Rx, Ry, offs, out, dstOffset = 0) {
+  const sliceSize = Rx * Ry;
+  out.fill(0, dstOffset, dstOffset + sliceSize);
+  let any = false;
+  for (let j = 0; j < Ry; j++) {
+    for (let i = 0; i < Rx; i++) {
+      if (!occ[srcOffset + j * Rx + i]) continue;
+      any = true;
+      for (let dy = offs.dyMin; dy <= offs.dyMax; dy++) {
+        const gj = j + dy;
+        if (gj < 0 || gj >= Ry) continue;
+        for (let dx = offs.dxMin; dx <= offs.dxMax; dx++) {
+          const gi = i + dx;
+          if (gi >= 0 && gi < Rx) out[dstOffset + gj * Rx + gi] = 1;
+        }
+      }
+    }
+  }
+  return any;
+}
+
+function computeErodedSafeData(collOcc, Rx, Ry, Rt, cellT, tauSafe, bindings) {
+  const offs = computeObbCellOffsets(Rx, Ry, bindings);
+  const sliceSize = Rx * Ry;
+  const dilVol = new Uint8Array(sliceSize * Rt);
+  for (let k = 0; k < Rt; k++) {
+    dilateObbSlice(collOcc, k * sliceSize, Rx, Ry, offs, dilVol, k * sliceSize);
+  }
+
+  const minSteps = Math.max(1, Math.ceil(tauSafe / cellT));
+  const safeField = new Float32Array(sliceSize * Rt);
   const safes = [];
+
   for (let j = 0; j < Ry; j++) {
     for (let i = 0; i < Rx; i++) {
       let best = 0;
+      let bestStart = 0;
       let cur = 0;
       let start = 0;
-      let bestStart = 0;
-      for (let k = 0; k < Rt; k++) {
-        if (dens[(k * Ry + j) * Rx + i] === 0) {
+      for (let k = 0; k <= Rt; k++) {
+        const free = k < Rt && dilVol[k * sliceSize + j * Rx + i] === 0;
+        if (free) {
           if (cur === 0) start = k;
           cur++;
-          if (cur > best) {
-            best = cur;
-            bestStart = start;
-          }
-        } else {
-          cur = 0;
+          continue;
         }
+        if (cur >= minSteps) {
+          for (let kk = start; kk < k; kk++) {
+            safeField[kk * sliceSize + j * Rx + i] = 1;
+          }
+        }
+        if (cur > best) {
+          best = cur;
+          bestStart = start;
+        }
+        cur = 0;
       }
       const dur = best * cellT;
       if (dur >= tauSafe) safes.push({ i, j, k0: bestStart, k1: bestStart + best, dur });
     }
   }
   safes.sort((a, b) => b.dur - a.dur);
-  return safes;
-}
-
-function dilateOccupied(occ, Rx, Ry, rc) {
-  const dil = new Uint8Array(Rx * Ry);
-  for (let j = 0; j < Ry; j++) {
-    for (let i = 0; i < Rx; i++) {
-      if (!occ[j * Rx + i]) continue;
-      for (let dy = -rc; dy <= rc; dy++) {
-        for (let dx = -rc; dx <= rc; dx++) {
-          const gi = i + dx;
-          const gj = j + dy;
-          if (gi >= 0 && gi < Rx && gj >= 0 && gj < Ry && dx * dx + dy * dy <= rc * rc) {
-            dil[gj * Rx + gi] = 1;
-          }
-        }
-      }
-    }
-  }
-  return dil;
+  return { safes, safeField };
 }
 
 function largestFreeComponent(dil, Rx, Ry) {
@@ -370,25 +542,14 @@ function largestFreeComponent(dil, Rx, Ry) {
   return bestArea;
 }
 
-function computeUnfairSlices(dens, Rx, Ry, Rt, bindings) {
-  const shipR = bindings.boltVsPlayer / bindings.w2;
-  const rc = Math.max(1, Math.round(shipR / (2 / Rx)));
+function computeUnfairSlices(collOcc, Rx, Ry, Rt, bindings) {
+  const offs = computeObbCellOffsets(Rx, Ry, bindings);
   const unfair = [];
-  const occ = new Uint8Array(Rx * Ry);
   const sliceSize = Rx * Ry;
+  const dil = new Uint8Array(sliceSize);
   for (let k = 0; k < Rt; k++) {
-    let any = 0;
-    for (let p = 0; p < sliceSize; p++) {
-      const occBit = dens[k * sliceSize + p] > 0 ? 1 : 0;
-      occ[p] = occBit;
-      any += occBit;
-    }
-    if (!any) {
-      unfair.push({ k, freeFrac: 1 });
-      continue;
-    }
-    const dil = dilateOccupied(occ, Rx, Ry, rc);
-    unfair.push({ k, freeFrac: largestFreeComponent(dil, Rx, Ry) / sliceSize });
+    const any = dilateObbSlice(collOcc, k * sliceSize, Rx, Ry, offs, dil, 0);
+    unfair.push({ k, freeFrac: any ? largestFreeComponent(dil, Rx, Ry) / sliceSize : 1 });
   }
   return unfair;
 }

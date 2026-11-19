@@ -22,6 +22,7 @@ const voxelThresh = ref(2);
 const pastWindow = ref(110);
 const futureWindow = ref(110);
 const reachDt = ref(0.6);
+const showContours = ref(true);
 
 const layersVis = reactive({
   tubes: true,
@@ -91,6 +92,7 @@ const abUniforms = {
   uRangeMinZ: { value: -1e6 },
   uRangeMaxZ: { value: 1e6 },
   uOutFactor: { value: 0.08 },
+  uContours: { value: 1 },
 };
 let viewerLoop = null;
 let resizeObs = null;
@@ -536,6 +538,9 @@ watch(selectedRunIdx, () => {
 watch([repere, voxelThresh], rebuildVolume);
 watch(layersVis, applyLayerVisibility, { deep: true });
 watch([pastWindow, futureWindow], updateClipPlaneConstants);
+watch(showContours, (val) => {
+  abUniforms.uContours.value = val ? 1 : 0;
+});
 
 onMounted(async () => {
   const canvas = glCanvasRef.value;
@@ -753,14 +758,15 @@ onBeforeUnmount(() => {
           <label><input v-model="layersVis.needles" type="checkbox" /> Tirs ennemis (aiguilles)</label>
           <label><input v-model="layersVis.veils" type="checkbox" /> Laser boss (voile)</label>
           <label><input v-model="layersVis.tele" type="checkbox" /> Télégraphies (charge)</label>
-          <label><input v-model="layersVis.voxels" type="checkbox" /> Densité (voxels)</label>
+          <label><input v-model="layersVis.voxels" type="checkbox" /> Densité (isosurface)</label>
           <label><input v-model="layersVis.safes" type="checkbox" /> Zones mortes (≥8 s)</label>
+          <label><input v-model="showContours" type="checkbox" /> Contours volumes (isolignes)</label>
           <label><input v-model="layersVis.ship" type="checkbox" /> Vaisseau &amp; atteignable</label>
         </div>
 
         <div class="st4d-group">
           <strong>Paramètres</strong>
-          <label>Seuil voxels: <b>{{ voxelThresh }}</b>
+          <label>Seuil densité: <b>{{ voxelThresh }}</b>
             <input v-model.number="voxelThresh" type="range" min="1" max="8" step="1" />
           </label>
           <label>Passé: <b>{{ pastWindow >= 110 ? 'tout' : pastWindow + ' s' }}</b>
