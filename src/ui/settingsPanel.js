@@ -130,6 +130,7 @@ export function initSettingsAndProfiler({
         cinematicPass.uniforms.uFastBloom.value = useFastBloom ? settings.bloomStr * 1.8 : 0;
       }
     }
+    sound.syncPresetGraph?.();
     sound.applyVolumes();
     if (rebuildTarget) postfx.buildComposer();
     else postfx.resizeRenderer();

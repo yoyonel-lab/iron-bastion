@@ -63,6 +63,13 @@ export class SoundEngine {
     this.bgmXfadeGain = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
+    this._graphPreset = null;
+    this._voiceMeta = [];
+    this._currentVoiceBus = null;
+    this._pendingVoiceCritical = false;
+    this.stolenVoices = 0;
+    this.audioDeviceChanges = 0;
+    this._deviceChangeBound = false;
     this.bgmEqLow = null;
     this.bgmEqMid = null;
     this.bgmEqHigh = null;
@@ -518,6 +525,69 @@ export class SoundEngine {
     });
   }
 
+  _getScoreStates() {
+    return [
+      this.phase1State,
+      this.bossState,
+      this.level2State,
+      this.boss2State,
+      this.level3State,
+      this.boss3State,
+    ];
+  }
+
+  _bindDeviceChange() {
+    if (this._deviceChangeBound) return;
+    const md = globalThis.navigator?.mediaDevices;
+    if (!md?.addEventListener) return;
+    this._deviceChangeBound = true;
+    this._onDeviceChange = () => {
+      this.audioDeviceChanges++;
+      if (this.ctx && !this.muted && this.ctx.state === 'suspended') {
+        this.ctx.resume?.().catch(() => {});
+      }
+    };
+    md.addEventListener('devicechange', this._onDeviceChange);
+  }
+
+  _teardownContext() {
+    for (const st of this._getScoreStates()) {
+      st.loopStart = 0;
+      st.lastTickTime = 0;
+      st.cursors.fill(0);
+    }
+    this.activeScoreState = null;
+    this._bgmSwitchAt = 0;
+    this._bgmXfadeEnd = 0;
+    try {
+      this.ctx?.close?.();
+    } catch (_) {}
+    this.ctx = null;
+    this.engineOsc = null;
+    this.engineOsc2 = null;
+    this.engineSub = null;
+    this.engineLfo = null;
+    this.engineFilter = null;
+    this.engineGain = null;
+    this.jetFilter = null;
+    this.jetGain = null;
+    this.subGain = null;
+    this.delaySend = null;
+    this.reverbSend = null;
+    this.convolverConnected = false;
+    this.voiceEndTimes.length = 0;
+    this._voiceMeta.length = 0;
+    this._currentVoiceBus = null;
+  }
+
+  syncPresetGraph() {
+    const nextPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
+    if (!this.ctx || this._graphPreset === nextPreset) return false;
+    this._teardownContext();
+    this.init();
+    return true;
+  }
+
   init() {
     if (this.ctx) {
       if (!this.muted && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
@@ -527,7 +597,9 @@ export class SoundEngine {
     if (!AC) return;
     try {
       this.ctx = new AC({ latencyHint: 'interactive' });
+      this._graphPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
       this._bindVisibilityLifecycle();
+      this._bindDeviceChange();
       if (this.settings.preset === 'MOBILE') {
         this._initMobileGraph();
         return;
@@ -590,14 +662,7 @@ export class SoundEngine {
       this.bgmXfadeGain.gain.cancelScheduledValues?.(this.ctx.currentTime);
       this.bgmXfadeGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
     }
-    for (const st of [
-      this.phase1State,
-      this.bossState,
-      this.level2State,
-      this.boss2State,
-      this.level3State,
-      this.boss3State,
-    ]) {
+    for (const st of this._getScoreStates()) {
       st.loopStart = 0;
       st.lastTickTime = 0;
       st.cursors.fill(0);
@@ -664,9 +729,41 @@ export class SoundEngine {
   _pruneVoices(now) {
     this._pruneList(this.voiceEndTimes, now);
     this._pruneList(this.bgmVoiceEndTimes, now);
+    if (this.voiceEndTimes.length === 0) {
+      this._voiceMeta.length = 0;
+      return;
+    }
+    let write = 0;
+    for (let i = 0; i < this._voiceMeta.length; i++) {
+      if (this._voiceMeta[i].endAt > now) this._voiceMeta[write++] = this._voiceMeta[i];
+    }
+    this._voiceMeta.length = write;
+  }
+
+  _tryStealOldestVoice(now, critical) {
+    let evictIdx = this._voiceMeta.findIndex((m) => !m.critical);
+    if (evictIdx < 0 && critical && this._voiceMeta.length > 0) evictIdx = 0;
+    if (evictIdx < 0) return false;
+    const [stolen] = this._voiceMeta.splice(evictIdx, 1);
+    if (evictIdx < this.voiceEndTimes.length) {
+      this.voiceEndTimes.splice(evictIdx, 1);
+    }
+    if (stolen?.gainNode) {
+      stolen.gainNode.gain?.setValueAtTime?.(0, now);
+      disconnectSafe(stolen.gainNode);
+    }
+    this.stolenVoices++;
+    this.droppedVoices++;
+    return true;
+  }
+
+  _sfxOut() {
+    return this._currentVoiceBus || this.sfxGain;
   }
 
   _canSpawnVoice(critical = false) {
+    this._currentVoiceBus = null;
+    this._pendingVoiceCritical = Boolean(critical);
     if (!this.ctx) return false;
     if (this.ctx.state && this.ctx.state !== 'running') {
       if (!this.muted) this.ctx.resume?.().catch(() => {});
@@ -675,7 +772,8 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     this._pruneVoices(now);
     const cap = this.settings.audioMaxVoices ?? 32;
-    if (!critical && this.voiceEndTimes.length >= cap) {
+    if (this.voiceEndTimes.length >= cap) {
+      if (this._tryStealOldestVoice(now, Boolean(critical))) return true;
       this.droppedVoices++;
       return false;
     }
@@ -685,7 +783,15 @@ export class SoundEngine {
   _trackVoice(stopTime) {
     if (!this.ctx) return;
     this._pruneVoices(this.ctx.currentTime);
+    const bus = this.ctx.createGain ? this.ctx.createGain() : null;
+    if (bus && this.sfxGain) bus.connect?.(this.sfxGain);
+    this._currentVoiceBus = bus;
     this.voiceEndTimes.push(stopTime);
+    this._voiceMeta.push({
+      endAt: stopTime,
+      critical: this._pendingVoiceCritical,
+      gainNode: bus,
+    });
     if (this.voiceEndTimes.length > this.peakVoices) {
       this.peakVoices = this.voiceEndTimes.length;
     }
@@ -701,6 +807,8 @@ export class SoundEngine {
         maxVoices: this.settings.audioMaxVoices ?? 32,
         peakVoices: this.peakVoices,
         droppedVoices: this.droppedVoices,
+        stolenVoices: this.stolenVoices,
+        audioDeviceChanges: this.audioDeviceChanges,
         duckActive: false,
       };
     }
@@ -715,6 +823,8 @@ export class SoundEngine {
       maxVoices: this.settings.audioMaxVoices ?? 32,
       peakVoices: this.peakVoices,
       droppedVoices: this.droppedVoices,
+      stolenVoices: this.stolenVoices,
+      audioDeviceChanges: this.audioDeviceChanges,
       duckActive: now < this.duckUntil,
     };
   }
@@ -749,7 +859,7 @@ export class SoundEngine {
 
     const pan = this.ctx.createStereoPanner();
     pan.pan.value = clampedPan;
-    pan.connect(this.sfxGain);
+    pan.connect(this._sfxOut());
 
     if (!spatialOn || (d <= 0.5 && Math.abs(clampedPan) < 0.15)) {
       return { sink: pan, rootOut: pan, wetOut: null, atten };
@@ -921,7 +1031,7 @@ export class SoundEngine {
     const t = this.ctx.currentTime;
     this._trackVoice(t + 0.36);
     this._playSubPunch(t, 145, 46, 0.36, 0.28);
-    this._playTransient(this.sfxGain, t, 2200, 1.6, 0.2, 0.016);
+    this._playTransient(this._sfxOut(), t, 2200, 1.6, 0.2, 0.016);
 
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
@@ -936,7 +1046,7 @@ export class SoundEngine {
     ng.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
     ns.connect(bp);
     bp.connect(ng);
-    ng.connect(this.sfxGain);
+    ng.connect(this._sfxOut());
     bindEndedDisconnect(ns, ng);
     ns.start(t);
     ns.stop(t + 0.36);
@@ -946,7 +1056,7 @@ export class SoundEngine {
     if (!this.ctx || this.muted || !this.noiseBuffer || !this._canSpawnVoice(false)) return;
     const t = this.ctx.currentTime;
     this._trackVoice(t + 0.26);
-    this._playTransient(this.sfxGain, t, 1400, 2.2, 0.12, 0.014);
+    this._playTransient(this._sfxOut(), t, 1400, 2.2, 0.12, 0.014);
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
     const hp = this.ctx.createBiquadFilter();
@@ -959,7 +1069,7 @@ export class SoundEngine {
     ng.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
     ns.connect(hp);
     hp.connect(ng);
-    ng.connect(this.sfxGain);
+    ng.connect(this._sfxOut());
     bindEndedDisconnect(ns, ng);
     ns.start(t);
     ns.stop(t + 0.26);
@@ -978,7 +1088,7 @@ export class SoundEngine {
       const st = t + delay;
       const panner = this.ctx.createStereoPanner();
       panner.pan.value = clamp(panX * 0.55 + panOffset, -0.88, 0.88);
-      panner.connect(this.sfxGain);
+      panner.connect(this._sfxOut());
 
       const osc = this.ctx.createOscillator();
       if (usePlasmaWave) applyWave(osc, this.waves?.plasma, 'sawtooth');
@@ -1008,7 +1118,7 @@ export class SoundEngine {
     };
 
     this._playSubPunch(t, 210 * pitchJit, 54, 0.22, 0.07);
-    this._playTransient(this.sfxGain, t, 4200 * pitchJit, 2.4, 0.15, 0.01);
+    this._playTransient(this._sfxOut(), t, 4200 * pitchJit, 2.4, 0.15, 0.01);
 
     if (tier <= 1) {
       fireBolt(0, 0, 1280, true, 1.0);
@@ -1085,7 +1195,7 @@ export class SoundEngine {
       g.gain.setValueAtTime(0.17, t + off);
       g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.065);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(this._sfxOut());
       bindEndedDisconnect(osc, g);
       osc.start(t + off);
       osc.stop(t + off + 0.07);
@@ -1111,7 +1221,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + 1.42);
     osc.connect(bp);
     bp.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this._sfxOut());
     bindEndedDisconnect(osc, g);
     osc.start(t);
     osc.stop(t + 1.44);
@@ -1122,9 +1232,9 @@ export class SoundEngine {
     const t = this.ctx.currentTime;
     this._trackVoice(t + 1.1);
     this._duckMix(0.55, 0.15, 0.35);
-    this._playTransient(this.sfxGain, t, 3100, 1.2, 0.38, 0.025);
+    this._playTransient(this._sfxOut(), t, 3100, 1.2, 0.38, 0.025);
     this._playSubPunch(t, 138, 42, 0.52, 1.05);
-    this._playCrackleLayer(this.sfxGain, t, 0.04, 0.22, 0.85, 1.15);
+    this._playCrackleLayer(this._sfxOut(), t, 0.04, 0.22, 0.85, 1.15);
 
     if (this.noiseBuffer) {
       const ns = this.ctx.createBufferSource();
@@ -1139,7 +1249,7 @@ export class SoundEngine {
       ng.gain.exponentialRampToValueAtTime(0.001, t + 1.08);
       ns.connect(bp);
       bp.connect(ng);
-      ng.connect(this.sfxGain);
+      ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
       ns.start(t);
       ns.stop(t + 1.1);
@@ -1163,7 +1273,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
     osc.connect(bp);
     bp.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this._sfxOut());
     bindEndedDisconnect(osc, g);
     osc.start(t);
     osc.stop(t + 0.23);
@@ -1181,7 +1291,7 @@ export class SoundEngine {
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
       ns.connect(hp);
       hp.connect(ng);
-      ng.connect(this.sfxGain);
+      ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
       ns.start(t);
       ns.stop(t + 0.25);
@@ -1202,14 +1312,14 @@ export class SoundEngine {
     cg.gain.setValueAtTime(0.19, t);
     cg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
     charge.connect(cg);
-    cg.connect(this.sfxGain);
+    cg.connect(this._sfxOut());
     bindEndedDisconnect(charge, cg);
     charge.start(t);
     charge.stop(t + 0.18);
 
-    this._playTransient(this.sfxGain, t + 0.12, 2800, 1.1, 0.44, 0.026);
+    this._playTransient(this._sfxOut(), t + 0.12, 2800, 1.1, 0.44, 0.026);
     this._playSubPunch(t + 0.12, 148, 40, 0.65, 1.28);
-    this._playCrackleLayer(this.sfxGain, t, 0.16, 0.28, 1.1, 0.92);
+    this._playCrackleLayer(this._sfxOut(), t, 0.16, 0.28, 1.1, 0.92);
 
     if (this.noiseBuffer) {
       const ns = this.ctx.createBufferSource();
@@ -1224,7 +1334,7 @@ export class SoundEngine {
       ng.gain.exponentialRampToValueAtTime(0.001, t + 1.38);
       ns.connect(lp);
       lp.connect(ng);
-      ng.connect(this.sfxGain);
+      ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
       ns.start(t + 0.12);
       ns.stop(t + 1.4);
@@ -1252,7 +1362,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.41);
     osc.connect(f);
     f.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this._sfxOut());
     bindEndedDisconnect(osc, g);
     osc.start(t);
     osc.stop(t + 0.42);
@@ -1271,7 +1381,7 @@ export class SoundEngine {
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
       ns.connect(bp);
       bp.connect(ng);
-      ng.connect(this.sfxGain);
+      ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
       ns.start(t);
       ns.stop(t + 0.41);
@@ -1282,8 +1392,8 @@ export class SoundEngine {
     if (!this.ctx || this.muted || !this._canSpawnVoice(false)) return;
     const t = this.ctx.currentTime;
     this._trackVoice(t + 0.16);
-    this._playTransient(this.sfxGain, t, 4200, 2.8, 0.16, 0.014);
-    this._playModalHit(this.sfxGain, t, [2150, 3240, 4680, 6120], 0.21, 0.15);
+    this._playTransient(this._sfxOut(), t, 4200, 2.8, 0.16, 0.014);
+    this._playModalHit(this._sfxOut(), t, [2150, 3240, 4680, 6120], 0.21, 0.15);
   }
 
   playDopplerFlyby(panX = 0, metallic = true) {
@@ -1311,7 +1421,7 @@ export class SoundEngine {
     src.connect(filt);
     filt.connect(g);
     g.connect(pan);
-    pan.connect(this.sfxGain);
+    pan.connect(this._sfxOut());
     bindEndedDisconnect(src, pan);
     src.start(t);
     src.stop(t + 0.46);
@@ -1418,7 +1528,7 @@ export class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.001, st + 0.24);
       osc.connect(g);
       osc2.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(this._sfxOut());
       bindEndedDisconnect(osc, g);
       osc.start(st);
       osc2.start(st);
@@ -1444,7 +1554,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
     osc.connect(lp);
     lp.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this._sfxOut());
     bindEndedDisconnect(osc, g);
     osc.start(t);
     osc.stop(t + 0.27);
@@ -1461,7 +1571,7 @@ export class SoundEngine {
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       ns.connect(bp);
       bp.connect(ng);
-      ng.connect(this.sfxGain);
+      ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
       ns.start(t);
       ns.stop(t + 0.17);
@@ -1484,7 +1594,7 @@ export class SoundEngine {
       g.gain.setValueAtTime(0.075, t + off);
       g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.08);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(this._sfxOut());
       bindEndedDisconnect(osc, g);
       osc.start(t + off);
       osc.stop(t + off + 0.085);
@@ -1503,7 +1613,7 @@ export class SoundEngine {
     g.gain.setValueAtTime(0.11, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
     osc.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this._sfxOut());
     bindEndedDisconnect(osc, g);
     osc.start(t);
     osc.stop(t + 0.06);
@@ -1535,7 +1645,7 @@ export class SoundEngine {
         g.gain.exponentialRampToValueAtTime(0.001, st + d);
         osc.connect(lp);
         lp.connect(g);
-        g.connect(this.sfxGain);
+        g.connect(this._sfxOut());
         bindEndedDisconnect(osc, g);
         osc.start(st);
         osc.stop(st + d + 0.02);
@@ -2104,7 +2214,7 @@ export class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.001, t + dur);
       osc.connect(lp);
       lp.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(this._sfxOut());
       bindEndedDisconnect(osc, g);
       osc.start(t);
       osc.stop(t + dur + 0.02);

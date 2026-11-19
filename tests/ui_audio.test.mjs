@@ -125,6 +125,78 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   assert.ok(aStats.peakVoices >= 2);
 });
 
+test('SoundEngine C2: steal-oldest voice policy, devicechange listener, and MOBILE <-> DESKTOP graph rebuild', () => {
+  createDomMock();
+  globalThis.window.AudioContext = createAudioContextMock();
+  const listeners = new Map();
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaDevices: {
+          addEventListener: (ev, fn) => listeners.set(ev, fn),
+        },
+      },
+    });
+
+    const sfx = new SoundEngine({
+      preset: 'HIGH',
+      volMaster: 0.9,
+      volBgm: 0.7,
+      volSfx: 0.9,
+      audioDucking: true,
+      audioSpatial: true,
+      audioReverb: true,
+      audioMaxVoices: 2,
+    });
+    sfx.init();
+    assert.equal(sfx.syncPresetGraph(), false);
+    assert.equal(listeners.has('devicechange'), true);
+
+    sfx.ctx.state = 'suspended';
+    listeners.get('devicechange')();
+    assert.equal(sfx.audioDeviceChanges, 1);
+    sfx.ctx.state = 'running';
+
+    // Steal-oldest: non-critical steals oldest non-critical; critical steals oldest critical; non-critical drops when all critical
+    sfx.voiceEndTimes.length = 0;
+    sfx._voiceMeta.length = 0;
+    sfx.droppedVoices = 0;
+    sfx.stolenVoices = 0;
+    sfx.playLaser(1, 0);
+    const firstBus = sfx._voiceMeta[0].gainNode;
+    sfx.playLaser(1, 0);
+    sfx.playLaser(1, 0);
+    assert.equal(sfx.stolenVoices, 1);
+    assert.equal(firstBus.gain.value, 0);
+
+    sfx.voiceEndTimes.length = 0;
+    sfx._voiceMeta.length = 0;
+    sfx.droppedVoices = 0;
+    sfx.stolenVoices = 0;
+    sfx.playBossBeamCharge();
+    sfx.playBossBeamCharge();
+    sfx.playLaser(1, 0);
+    assert.equal(sfx.droppedVoices, 1);
+    assert.equal(sfx.stolenVoices, 0);
+    sfx.playBossBeamCharge();
+    assert.equal(sfx.stolenVoices, 1);
+
+    // syncPresetGraph() rebuilds graph only when crossing MOBILE <-> DESKTOP boundary
+    sfx.settings.preset = 'MOBILE';
+    assert.equal(sfx.syncPresetGraph(), true);
+    assert.equal(sfx._graphPreset, 'MOBILE');
+    assert.equal(sfx.syncPresetGraph(), false);
+    sfx.settings.preset = 'BALANCED';
+    assert.equal(sfx.syncPresetGraph(), true);
+    assert.equal(sfx._graphPreset, 'DESKTOP');
+  } finally {
+    if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+    else delete globalThis.navigator;
+  }
+});
+
 test('createComms, createHudController, and initSettingsAndProfiler update DOM', () => {
   const { presetBtns } = createDomMock();
   const sound = {
