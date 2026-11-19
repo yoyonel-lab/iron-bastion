@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDomMock } from './helpers/mocks.mjs';
+import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
+import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
+import { createDebugApi } from '../src/app/debugApi.js';
+
+test('createOutbox maintains ring buffer FIFO semantics, overflow drops, and clear()', () => {
+  const ob = createOutbox(3);
+  ob.emit(SIM_EVENT.AUDIO_INIT);
+  ob.emit(SIM_EVENT.AUDIO_UI_CLICK, 880);
+  ob.emit(SIM_EVENT.EXPOSURE_PULSE, 0.25);
+  ob.emit(SIM_EVENT.FOG_NEAR, 64); // overflows oldest AUDIO_INIT
+  assert.equal(ob.size, 3);
+  assert.equal(ob.dropped, 1);
+
+  const drained = [];
+  ob.drain((e) => drained.push([e.type, e.a]));
+  assert.deepEqual(drained, [
+    [SIM_EVENT.AUDIO_UI_CLICK, 880],
+    [SIM_EVENT.EXPOSURE_PULSE, 0.25],
+    [SIM_EVENT.FOG_NEAR, 64],
+  ]);
+  assert.equal(ob.size, 0);
+
+  ob.emit(SIM_EVENT.AUDIO_BOOST);
+  assert.equal(ob.size, 1);
+  ob.clear();
+  assert.equal(ob.size, 0);
+});
+
+test('createOutboxConsumer dispatches all simulation events to audio, haptics, comms, postfx, and DOM', () => {
+  createDomMock();
+  const log = [];
+  const pulses = [];
+  const fogs = [];
+  const sound = new Proxy(
+    {},
+    {
+      get:
+        (_, prop) =>
+        (...args) =>
+          log.push(['sound.' + String(prop), ...args]),
+    }
+  );
+  const haptics = new Proxy(
+    {},
+    {
+      get:
+        (_, prop) =>
+        (...args) =>
+          log.push(['haptics.' + String(prop), ...args]),
+    }
+  );
+  const comms = { pushComms: (...args) => log.push(['comms.pushComms', ...args]) };
+  const consumer = createOutboxConsumer({
+    sound,
+    comms,
+    haptics,
+    onExposurePulse: (d) => pulses.push(d),
+    onFogNear: (n) => fogs.push(n),
+  });
+
+  const ob = createOutbox(64);
+  ob.emit(SIM_EVENT.AUDIO_INIT);
+  ob.emit(SIM_EVENT.AUDIO_RESET_BGM);
+  ob.emit(SIM_EVENT.AUDIO_UI_CLICK, 760);
+  ob.emit(SIM_EVENT.AUDIO_THRUST, 1, 0);
+  ob.emit(SIM_EVENT.AUDIO_BOOST);
+  ob.emit(SIM_EVENT.AUDIO_BRAKE);
+  ob.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, 1, 3);
+  ob.emit(SIM_EVENT.AUDIO_LASER, 3, -0.5);
+  ob.emit(SIM_EVENT.AUDIO_HOMING);
+  ob.emit(SIM_EVENT.AUDIO_ENEMY_FIRE, 0.2, 25);
+  ob.emit(SIM_EVENT.AUDIO_EXPLOSION, 0.1, 12, 0, 0, 'boss');
+  ob.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
+  ob.emit(SIM_EVENT.AUDIO_DEFLECT);
+  ob.emit(SIM_EVENT.AUDIO_DAMAGE);
+  ob.emit(SIM_EVENT.AUDIO_HIT, 1, 0.2, 15);
+  ob.emit(SIM_EVENT.AUDIO_LOW_SHIELD);
+  ob.emit(SIM_EVENT.AUDIO_LOCK_CHIRP);
+  ob.emit(SIM_EVENT.AUDIO_RING_CHIME, 1);
+  ob.emit(SIM_EVENT.AUDIO_FLYBY, -0.4, 1);
+  ob.emit(SIM_EVENT.AUDIO_FANFARE, 1);
+  ob.emit(SIM_EVENT.AUDIO_CROSSFADE_BGM, 0.8);
+  ob.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'approach');
+  ob.emit(SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE);
+  ob.emit(SIM_EVENT.AUDIO_BOSS_BEAM_FIRE);
+  ob.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
+  ob.emit(SIM_EVENT.HAPTIC_EXPLOSION);
+  ob.emit(SIM_EVENT.HAPTIC_BOMB);
+  ob.emit(SIM_EVENT.HAPTIC_DAMAGE);
+  ob.emit(SIM_EVENT.HAPTIC_LOCK);
+  ob.emit(SIM_EVENT.COMMS_PUSH, 360, 4.0, 0, 0, 'FOX', 'Copy', '#fff');
+  ob.emit(SIM_EVENT.EXPOSURE_PULSE, 0.45);
+  ob.emit(SIM_EVENT.FOG_NEAR, 64);
+  ob.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
+  ob.emit(SIM_EVENT.MISSION_UI_START);
+  ob.emit(SIM_EVENT.MISSION_UI_END, 1, 0, 1200, 3);
+  ob.emit(SIM_EVENT.MISSION_UI_END, 0, 2, 500, 2);
+  ob.emit(SIM_EVENT.TRANSITION_VEIL, 0.6, 0, 0, 0, '#050a12');
+  ob.emit(SIM_EVENT.TRANSITION_VEIL, 0.0, 0, 0, 0, '');
+  ob.emit(SIM_EVENT.SECTOR_BANNER, 1, 0, 0, 0, 'SECTOR', 'AMAZON');
+  ob.emit(SIM_EVENT.SECTOR_BANNER, 0);
+  consumer.flush(ob);
+
+  assert.equal(log.length, 30);
+  assert.deepEqual(pulses, [0.45]);
+  assert.deepEqual(fogs, [64]);
+  assert.equal(document.getElementById('hud').classList.contains('visible'), true);
+  assert.equal(document.getElementById('end-screen').classList.contains('active'), true);
+  assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);
+  // Unknown event & null doc branches fail cleanly
+  const noopConsumer = createOutboxConsumer({ doc: null });
+  noopConsumer.handle({ type: 9999 });
+  noopConsumer.handle({ type: SIM_EVENT.MISSION_UI_END, a: 1, b: 0, c: 0, d: 1 });
+  noopConsumer.handle({ type: SIM_EVENT.SECTOR_BANNER, a: 1 });
+  noopConsumer.handle({ type: SIM_EVENT.TRANSITION_VEIL, a: 0 });
+  noopConsumer.flush(null);
+});
+
+test('createDebugApi freezes contract, wraps simulation commands with outbox flush, and exposes stages', () => {
+  const simCalls = [];
+  let flushes = 0;
+  const sim = {
+    enterLevel2: () => simCalls.push('enterLevel2'),
+    enterLevel3: () => simCalls.push('enterLevel3'),
+    enterPhase2Boss: (lvl) => simCalls.push(['enterPhase2Boss', lvl]),
+    startMission: (opt) => simCalls.push(['startMission', opt]),
+    retrySector: () => simCalls.push('retrySector'),
+    skipTransition: () => simCalls.push('skipTransition'),
+    triggerNovaBomb: () => simCalls.push('triggerNovaBomb'),
+    stepPhysics: (dt) => simCalls.push(['stepPhysics', dt]),
+  };
+  const api = createDebugApi({
+    state: {},
+    kin: {},
+    arwing: {},
+    boss: {},
+    canyonBoss: {},
+    boaBoss: {},
+    arenas: { allEnemySlots: [], getStats: () => ({ enemyCap: 10 }) },
+    sceneryList: [],
+    canyonSceneryList: [],
+    jungleSceneryList: [],
+    camera: {},
+    orbitControls: {},
+    settings: {},
+    postfx: {},
+    renderer: { info: { render: { calls: 42 }, memory: { geometries: 12, textures: 4 } } },
+    sound: {},
+    touch: {},
+    gamepad: {},
+    haptics: {},
+    sim,
+    photo: { togglePhotoMode() {} },
+    uiPanelRef: { applySettingsToEngine() {}, toggleProfiler() {}, toggleSettings() {} },
+    getLoopRef: () => ({ getStats: () => ({ frameCount: 7 }) }),
+    flushOutbox: () => flushes++,
+  });
+
+  assert.equal(Object.isFrozen(api), true);
+  assert.equal(api.getBenchmarkStages().length, 6);
+  assert.equal(api.getDrawCalls(), 42);
+  assert.deepEqual(api.getLoopStats(), { frameCount: 7 });
+  assert.equal(api.getMemoryInfo().geometries, 12);
+
+  api.startMission(false);
+  api.enterLevel2();
+  api.enterLevel3();
+  api.enterPhase2Boss(2);
+  api.retrySector();
+  api.skipTransition();
+  api.triggerNovaBomb();
+  api.stepPhysics(1 / 60);
+  assert.equal(simCalls.length, 8);
+  assert.equal(flushes, 8);
+});

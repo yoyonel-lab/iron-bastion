@@ -6,10 +6,11 @@ import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { FIXED_DT } from '../src/core/math.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
-import { createWorldArenas } from '../src/core/arena.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createSimulation } from '../src/gameplay/physics.js';
 import { createTransitionDirector } from '../src/gameplay/transitionDirector.js';
+import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
@@ -46,32 +47,6 @@ function makeTransitionSim() {
   const orbitControls = { enabled: false, target: new THREE.Vector3(), update() {} };
 
   const audioCalls = [];
-  const sound = {
-    init() {},
-    resetBgm() {},
-    silenceEngine() {},
-    playUiClick() {},
-    playBoost() {},
-    playBrake() {},
-    setThrust() {},
-    updateBGM() {},
-    playLaser() {},
-    playHomingRelease() {},
-    playEnemyFire() {},
-    playExplosion() {},
-    playLockChirp() {},
-    playHit() {},
-    playNovaBomb() {},
-    playDeflect() {},
-    playDamage() {},
-    playLowShieldAlert() {},
-    playRingChime() {},
-    playDopplerFlyby() {},
-    playFanfare: (v) => audioCalls.push(['fanfare', v]),
-    crossfadeBgm: (d) => audioCalls.push(['crossfade', d]),
-    playStinger: (k) => audioCalls.push(['stinger', k]),
-  };
-  const comms = { pushComms() {}, updateComms() {} };
   const pulses = [];
   const fogNears = [];
   const sim = createSimulation({
@@ -85,14 +60,26 @@ function makeTransitionSim() {
     sceneryList,
     canyonSceneryList,
     camera,
-    sound,
-    comms,
     orbitControls,
+  });
+  const consumer = createOutboxConsumer({
+    sound: {
+      playFanfare: (v) => audioCalls.push(['fanfare', v]),
+      crossfadeBgm: (d) => audioCalls.push(['crossfade', d]),
+      playStinger: (k) => audioCalls.push(['stinger', k]),
+    },
     onExposurePulse: (d) => pulses.push(d),
     onFogNear: (n) => fogNears.push(n),
   });
+  const stepAndFlush = (dt = FIXED_DT) => {
+    sim.stepPhysics(dt);
+    consumer.flush(sim.outbox);
+  };
+  const flush = () => consumer.flush(sim.outbox);
   return {
     sim,
+    flush,
+    stepAndFlush,
     state,
     kin,
     arenas,
@@ -109,8 +96,20 @@ function makeTransitionSim() {
 }
 
 test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() reaches identical armed state', () => {
-  const { sim, state, arenas, boss, camera, orbitControls, arwing, sceneryList, audioCalls, fogNears } =
-    makeTransitionSim();
+  const {
+    sim,
+    stepAndFlush,
+    flush,
+    state,
+    arenas,
+    boss,
+    camera,
+    orbitControls,
+    arwing,
+    sceneryList,
+    audioCalls,
+    fogNears,
+  } = makeTransitionSim();
   const photo = createPhotoController({
     state,
     kin: { focal: 20 },
@@ -124,13 +123,14 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
 
   sim.startMission(false);
   sim.skipTransition();
+  flush();
   assert.equal(state.transition.active, false);
 
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.set(0, 8, -50);
   state.phaseTimer = state.phase1Duration - 3.0;
-  sim.stepPhysics(FIXED_DT);
-  sim.stepPhysics(FIXED_DT);
+  stepAndFlush();
+  stepAndFlush();
 
   assert.equal(state.transition.active, true);
   assert.equal(state.transition.seqId, 'bossApproach');
@@ -143,7 +143,7 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   assert.equal(state.simPaused, false);
 
   // Advance into warp-in orbit window (t > 2.2s)
-  for (let i = 0; i < 150; i++) sim.stepPhysics(FIXED_DT);
+  for (let i = 0; i < 150; i++) stepAndFlush();
   assert.equal(state.phase, 2);
   assert.equal(boss.root.visible, true);
   assert.equal(state.cinematicCam, 'ORBIT_BOSS');
@@ -151,6 +151,7 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
 
   // Skip to completion and verify clean armed state
   sim.skipTransition();
+  flush();
   assert.equal(state.transition.active, false);
   assert.equal(state.cinematicCam, 'CHASE');
   assert.equal(state.bossRevealT, 1);
@@ -159,39 +160,42 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
 });
 
 test('bossVictory performs covered whiteout swap at 2.8s and sector banner reveal', () => {
-  const { sim, state, boss, audioCalls } = makeTransitionSim();
+  const { sim, stepAndFlush, flush, state, boss, audioCalls } = makeTransitionSim();
   sim.startMission(true);
   boss.subPhase = 'B';
   boss.coreHp = 10;
   state.bombs = 1;
   sim.triggerNovaBomb();
+  flush();
 
   assert.equal(state.transition.active, true);
   assert.equal(state.transition.seqId, 'bossVictory');
   assert.ok(state.invulnTimer >= 50);
 
   // Advance 2.5s -> slow-mo & whiteout rising before swap
-  for (let i = 0; i < 150; i++) sim.stepPhysics(FIXED_DT);
+  for (let i = 0; i < 150; i++) stepAndFlush();
   assert.equal(state.level, 1);
   assert.ok(audioCalls.some(([k, v]) => k === 'stinger' && v === 'victory'));
   assert.ok(parseFloat(document.getElementById('transition-veil').style.opacity) > 0);
 
   // Cross 2.8s -> covered swap to Level 2 + sector banner + warpLinesBoost
-  for (let i = 0; i < 24; i++) sim.stepPhysics(FIXED_DT);
+  for (let i = 0; i < 24; i++) stepAndFlush();
   assert.equal(state.level, 2);
   assert.equal(state.phase, 1);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), true);
   assert.ok(state.warpLinesBoost > 0);
 
   sim.skipTransition();
+  flush();
   assert.equal(state.warpLinesBoost, 0);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);
 });
 
 test('playerDeath delays end-screen for tumble and retrySector restores checkpoint state', () => {
-  const { sim, state, arenas, kin } = makeTransitionSim();
+  const { sim, stepAndFlush, flush, state, arenas, kin } = makeTransitionSim();
   sim.startMission({ startLevel: 2 });
   sim.skipTransition();
+  flush();
   state.score = 1000;
   state.weaponTier = 3;
   state.bombs = 1;
@@ -200,16 +204,17 @@ test('playerDeath delays end-screen for tumble and retrySector restores checkpoi
 
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
-  sim.stepPhysics(FIXED_DT);
+  stepAndFlush();
   assert.equal(state.ended, true);
   assert.equal(state.transition.seqId, 'playerDeath');
   assert.equal(document.getElementById('end-screen').classList.contains('active'), false);
 
-  for (let i = 0; i < 95; i++) sim.stepPhysics(FIXED_DT);
+  for (let i = 0; i < 95; i++) stepAndFlush();
   assert.equal(document.getElementById('end-screen').classList.contains('active'), true);
   assert.equal(document.getElementById('btn-retry-sector').style.display, '');
 
   sim.retrySector();
+  flush();
   assert.equal(state.ended, false);
   assert.equal(state.level, 2);
   assert.equal(state.score, 850);

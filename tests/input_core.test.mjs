@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeStick, resolveSteerInput } from '../src/input/steer.js';
-import { clearTransientInputs, bindInputHandlers } from '../src/gameplay/input.js';
+import { clearTransientInputs, bindInputHandlers } from '../src/input/keyboardMouse.js';
 import {
   triggerBarrelRoll,
   beginLock,

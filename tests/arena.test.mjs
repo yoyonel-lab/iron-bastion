@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ArenaPool, LIFE_STATE, createWorldArenas } from '../src/core/arena.js';
+import { ArenaPool, LIFE_STATE } from '../src/core/arena.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
 
 test('ArenaPool acquire, release, generation increment, and saturation recycle', () => {
   const pool = new ArenaPool(3, (i) => ({ id: i, mesh: { visible: false } }));

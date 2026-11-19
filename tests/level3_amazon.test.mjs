@@ -28,7 +28,7 @@ import {
   stepEnemyMotion,
 } from '../src/gameplay/patterns.js';
 import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from '../src/audio/level3BgmData.js';
-import { createWorldArenas } from '../src/core/arena.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
@@ -44,34 +44,6 @@ function makeMats() {
   createDomMock();
   const tex = buildTextures();
   return { tex, mats: createMaterialLibrary(tex, { value: 0.016 }) };
-}
-
-function makeStubSound() {
-  return {
-    init() {},
-    resetBgm() {},
-    silenceEngine() {},
-    playUiClick() {},
-    playLaser() {},
-    playHomingRelease() {},
-    playEnemyFire() {},
-    playExplosion() {},
-    playDeflect() {},
-    playDamage() {},
-    playBoost() {},
-    playBrake() {},
-    setThrust() {},
-    updateBGM() {},
-    playLowShieldAlert() {},
-    playLockChirp() {},
-    playRingChime() {},
-    playHit() {},
-    playNovaBomb() {},
-    playDopplerFlyby() {},
-    playFanfare() {},
-    playBossBeamCharge() {},
-    playBossBeamFire() {},
-  };
 }
 
 test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mossy arches, and waterfall plateau', () => {
@@ -314,7 +286,6 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
   const canyonSceneryList = [];
   const jungleSceneryList = spawnJungleScenery(worldGroup, mats);
   const camera = new THREE.PerspectiveCamera(38, 1.77, 0.3, 620);
-  const comms = { pushComms() {}, updateComms() {} };
   const orbitControls = { enabled: false, target: new THREE.Vector3(), update() {} };
 
   const sim = createSimulation({
@@ -330,8 +301,6 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
     canyonSceneryList,
     jungleSceneryList,
     camera,
-    sound: makeStubSound(),
-    comms,
     orbitControls,
   });
 

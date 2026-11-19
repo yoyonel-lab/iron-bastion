@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { FIXED_DT } from '../src/core/math.js';
-import { createWorldArenas } from '../src/core/arena.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createSimulation } from '../src/gameplay/physics.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 
 function makeDeps(haptics) {
@@ -28,45 +30,24 @@ function makeDeps(haptics) {
   const { state, kin, keys } = createGameState();
   const arwing = { hexMat: { opacity: 0 } };
   const boss = createIronBastionBoss(mats);
+  const canyonBoss = createCanyonGoliathBoss(mats);
   const camera = new THREE.PerspectiveCamera();
   const orbitControls = { enabled: false };
-  const sound = {
-    init() {},
-    playUiClick() {},
-    playBoost() {},
-    playBrake() {},
-    setThrust() {},
-    updateBGM() {},
-    playLaser() {},
-    playHomingRelease() {},
-    playEnemyFire() {},
-    playExplosion() {},
-    playLockChirp() {},
-    playHit() {},
-    playNovaBomb() {},
-    playDeflect() {},
-    playDamage() {},
-    playLowShieldAlert() {},
-    playRingChime() {},
-    playDopplerFlyby() {},
-    playFanfare() {},
-  };
-  const comms = { pushComms() {}, updateComms() {} };
   const sim = createSimulation({
     state,
     kin,
     keys,
     arwing,
     boss,
+    canyonBoss,
     arenas,
     sceneryList,
     camera,
-    sound,
-    comms,
     orbitControls,
-    ...(haptics ? { haptics } : {}),
   });
-  return { sim, state, kin, keys, arenas, boss, sceneryList };
+  const consumer = createOutboxConsumer({ ...(haptics ? { haptics } : {}) });
+  const flush = () => consumer.flush(sim.outbox);
+  return { sim, flush, state, kin, keys, arenas, boss, canyonBoss, sceneryList };
 }
 
 function makeHaptics() {
@@ -108,8 +89,9 @@ test('gamepad axes steer when no keyboard or touch input is present', () => {
 
 test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
   const haptics = makeHaptics();
-  const { sim, state, kin, arenas } = makeDeps(haptics);
+  const { sim, flush, state, kin, arenas } = makeDeps(haptics);
   sim.startMission(false);
+  flush();
 
   state.invulnTimer = 0;
   state.rollTimer = 0;
@@ -118,9 +100,11 @@ test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
   e.baseX = kin.shipPos.x;
   e.baseY = kin.shipPos.y;
   sim.stepPhysics(FIXED_DT);
+  flush();
   assert.ok(haptics.counts.damage >= 1);
 
   sim.triggerNovaBomb();
+  flush();
   assert.equal(haptics.counts.bomb, 1);
   assert.ok(haptics.counts.explosion >= 1);
 
@@ -132,22 +116,26 @@ test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
   state.rmbHoldTime = 0.3;
   sim.stepPhysics(FIXED_DT);
   sim.stepPhysics(FIXED_DT);
+  flush();
   assert.equal(haptics.counts.lock, 1);
 });
 
 test('damage vignette fades even when the hit ends the mission', () => {
-  const { sim, state, kin, arenas } = makeDeps();
+  const { sim, flush, state, kin, arenas } = makeDeps();
   sim.startMission(false);
+  flush();
   state.shield = 5;
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
   e.baseX = kin.shipPos.x;
   e.baseY = kin.shipPos.y;
   sim.stepPhysics(FIXED_DT);
+  flush();
   assert.equal(state.ended, true);
   assert.equal(document.getElementById('damage-vignette').style.opacity, '1');
 
   for (let i = 0; i < 12; i++) sim.stepPhysics(FIXED_DT);
+  flush();
   assert.equal(document.getElementById('damage-vignette').style.opacity, '0');
 });
 
@@ -233,4 +221,84 @@ test('enterPhase2Boss, Nova Bomb, Sub-phase A -> B -> Victory', () => {
   for (let i = 0; i < 180; i++) sim.stepPhysics(FIXED_DT);
   assert.equal(state.ended, true);
   assert.ok(state.score >= 5000);
+});
+
+test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes, core, and boss beam', () => {
+  const { sim, state, kin, arenas, boss, canyonBoss } = makeDeps();
+  sim.startMission(false);
+
+  // Partial laser hit on frigate (hp > 0) + kill
+  const f = arenas.acquireEnemy('frigate');
+  f.currPos.set(0, 6.5, -25);
+  f.baseX = 0;
+  f.baseY = 6.5;
+  f.hp = 50;
+  const p = arenas.projectilePool.acquire();
+  p.fromPlayer = true;
+  p.damage = 12;
+  p.life = 1;
+  p.currPos.copy(f.currPos);
+  p.vel.set(0, 0, 0);
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(f.hp, 38);
+
+  // Phase 2 boss projectile hits on shield gen, barbette, core, and miss fallback
+  sim.enterPhase2Boss(1);
+  boss.root.updateMatrixWorld(true);
+  const pMiss = arenas.projectilePool.acquire();
+  pMiss.fromPlayer = true;
+  pMiss.damage = 12;
+  pMiss.life = 1;
+  pMiss.currPos.set(50, 50, -50);
+  pMiss.vel.set(0, 0, 0);
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(pMiss.alive, true);
+
+  const gPos = new THREE.Vector3();
+  boss.shieldGens[0].group.getWorldPosition(gPos);
+  gPos.y += 2.0;
+  const pGen = arenas.projectilePool.acquire();
+  pGen.fromPlayer = true;
+  pGen.damage = 12;
+  pGen.life = 1;
+  pGen.currPos.copy(gPos);
+  pGen.vel.set(0, 0, 0);
+  sim.stepPhysics(FIXED_DT);
+  assert.ok(boss.shieldGens[0].hp < boss.shieldGens[0].maxHp);
+
+  const bPos = new THREE.Vector3();
+  boss.barbettes[0].group.getWorldPosition(bPos);
+  boss.barbettes[0].hp = 10;
+  const pBar = arenas.projectilePool.acquire();
+  pBar.fromPlayer = true;
+  pBar.damage = 15;
+  pBar.life = 1;
+  pBar.currPos.copy(bPos);
+  pBar.vel.set(0, 0, 0);
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(boss.barbettes[0].alive, false);
+
+  boss.subPhase = 'B';
+  boss.coreSphere.visible = true;
+  boss.coreHp = 10;
+  const cPos = new THREE.Vector3();
+  boss.bridgeCoreGroup.getWorldPosition(cPos);
+  const pCore = arenas.projectilePool.acquire();
+  pCore.fromPlayer = true;
+  pCore.damage = 15;
+  pCore.life = 1;
+  pCore.currPos.copy(cPos);
+  pCore.vel.set(0, 0, 0);
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(boss.subPhase, 'SINKING');
+
+  // Aerial Canyon Goliath central beam CHARGE -> FIRE -> ray hit on player -> IDLE reset
+  sim.enterPhase2Boss(2);
+  canyonBoss.beamTimer = 0.01;
+  canyonBoss.beamHitCooldown = 0;
+  for (let i = 0; i < 180; i++) {
+    canyonBoss.beamTarget.copy(kin.shipPos);
+    sim.stepPhysics(FIXED_DT);
+  }
+  assert.ok(state.shield < 100 || state.ended);
 });

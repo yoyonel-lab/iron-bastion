@@ -21,7 +21,7 @@ import {
   spawnLevel2Wave,
   stepEnemyMotion,
 } from '../src/gameplay/patterns.js';
-import { createWorldArenas } from '../src/core/arena.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
@@ -138,28 +138,6 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
   const sceneryList = [];
   const canyonSceneryList = spawnCanyonScenery(worldGroup, mats);
   const camera = new THREE.PerspectiveCamera(38, 1.77, 0.3, 620);
-  const sound = {
-    init() {},
-    playUiClick() {},
-    playLaser() {},
-    playHomingRelease() {},
-    playEnemyFire() {},
-    playExplosion() {},
-    playDeflect() {},
-    playDamage() {},
-    playBoost() {},
-    playBrake() {},
-    setThrust() {},
-    updateBGM() {},
-    playLowShieldAlert() {},
-    playLockChirp() {},
-    playRingChime() {},
-    playHit() {},
-    playNovaBomb() {},
-    playDopplerFlyby() {},
-    playFanfare() {},
-  };
-  const comms = { pushComms() {}, updateComms() {} };
   const orbitControls = { enabled: false, update() {} };
 
   const sim = createSimulation({
@@ -173,8 +151,6 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
     sceneryList,
     canyonSceneryList,
     camera,
-    sound,
-    comms,
     orbitControls,
   });
 

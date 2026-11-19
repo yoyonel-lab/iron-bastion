@@ -2,15 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
-import { createWorldArenas } from '../src/core/arena.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
-import { bindInputHandlers } from '../src/gameplay/input.js';
-import { createGameLoop } from '../src/core/loop.js';
+import { bindInputHandlers } from '../src/input/keyboardMouse.js';
+import { createGameLoop } from '../src/app/loop.js';
 
 function makeRigAndWorld() {
   createDomMock();
@@ -316,11 +316,26 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
   });
 
   loop.start();
+  loop.start(); // idempotent start while already running
   rafCb(performance.now() + 34);
   assert.ok(stepped >= 1);
   assert.equal(hudCalls, 1);
   assert.equal(polls, 1);
   loop.flushResumeClock();
+
+  document.visibilityState = 'visible';
+  document.dispatchEvent({ type: 'visibilitychange' });
+  document.visibilityState = 'hidden';
+  document.dispatchEvent({ type: 'visibilitychange' });
+
+  let cancelled = false;
+  globalThis.cancelAnimationFrame = () => {
+    cancelled = true;
+  };
+  const staleRaf = rafCb;
+  loop.stop();
+  assert.equal(cancelled, true);
+  staleRaf(performance.now() + 16);
 });
 
 test('createGameLoop works without a pollInputs hook', () => {
