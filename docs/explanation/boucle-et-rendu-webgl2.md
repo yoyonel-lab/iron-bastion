@@ -1,30 +1,49 @@
-# Boucle de jeu & Pipeline WebGL2
+# Boucle de jeu & Architecture des 3 Moteurs
 
-Comprendre les choix d'architecture qui permettent à **Iron Bastion** de maintenir un déterminisme physique à `60 Hz` tout en rendant sans plafond à `60–240 Hz+` sous un budget GPU mobile strict.
+Comprendre le découplage entre les trois moteurs centralisés (**Physic**, **Graphic**, **Audio**) qui permet à **Iron Bastion** de maintenir un déterminisme physique à `60 Hz` tout en rendant à `60–240 Hz+` sous un budget mobile strict.
 
 > [!TIP]
 > Pour manipuler le shader atmosphérique, l'océan GGX et les transitions de biomes en temps réel, ouvrez [Labo : Biomes, Ciel & Océan GGX](../labo/biomes-et-shaders.md).
 
-## 1. Pourquoi découpler simulation `60Hz` et rendu débloqué
+## 1. Séparation des 3 moteurs & frontières ESLint
+
+Les responsabilités sont isolées et garanties par `no-restricted-imports` dans [eslint.config.mjs](../../eslint.config.mjs) :
+
+```mermaid
+flowchart LR
+  LOOP["src/app/loop.js<br/>Boucle 60Hz + rAF uncapped"] --> PHYS["Physic Engine<br/>src/physics/ (geometry · PhysicsEngine · boaKinematics)<br/>+ src/gameplay/ (state · simulation)"]
+  PHYS -- "SIM_EVENT Ring Buffer<br/>src/core/outbox.js" --> OUT["src/app/outboxConsumer.js"]
+  OUT --> AUD["Audio Engine<br/>src/audio/AudioEngine.js<br/>-> SoundEngine.js"]
+  LOOP --> GFX["Graphic Engine<br/>src/graphics/GraphicEngine.js<br/>(renderer · postfx · interpolation · st4dDebug)"]
+  PHYS -. "SSOT hitbox / poses" .-> GFX
+```
+
+| Moteur | Périmètre | Modules principaux | Invariant d'isolation (`eslint.config.mjs`) |
+| :--- | :--- | :--- | :--- |
+| **Physic** | Primitives `OOBBox` / `AABox` / `Sphere` / `Segment`, SAT 15 axes + MTV, cinétique (`stepBoaKinematics`, `cameraRig`), collisions | [geometry.js](../../src/physics/geometry.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [boaKinematics.js](../../src/physics/boaKinematics.js), [physics.js](../../src/gameplay/physics.js) | Aucun import vers `graphics`, `audio`, `ui`, `app`, `input` |
+| **Graphic** | `WebGLRenderer`, scène, caméra, matériaux/textures, PostFX, interpolation visuelle `alpha` et overlay ST4D | [GraphicEngine.js](../../src/graphics/GraphicEngine.js), [postfx.js](../../src/graphics/postfx.js), [materials.js](../../src/graphics/materials.js), [st4dDebugOverlay.js](../../src/graphics/st4dDebugOverlay.js) | Aucun import vers `audio`, `input`, `gameplay`, `app` |
+| **Audio** | Synthèse WebAudio procédurale et routage centralisé des événements outbox / UI / comms | [AudioEngine.js](../../src/audio/AudioEngine.js), [SoundEngine.js](../../src/audio/SoundEngine.js) | Aucun import vers `graphics`, `physics`, `gameplay`, `ui`, `app`, `entities` |
+
+## 2. Boucle découplée simulation `60Hz` / rendu débloqué
 
 ```mermaid
 flowchart LR
   RAF["requestAnimationFrame(animate)<br/>Uncapped (60 / 120 / 144 / 240Hz+)"] --> DT["realDt = (now - last) / 1000<br/>Ring-Buffer Float64Array(120)"]
   DT --> INP["pollInputs(dt)<br/>Gamepad + Photo Orbit"]
   INP --> ACC{"!simPaused &<br/>accumulator >= 1/60"}
-  ACC -- "Oui (boucle while)" --> STEP["savePrevState()<br/>stepPhysics(1/60)<br/>accumulator -= 1/60"]
+  ACC -- "Oui (boucle while)" --> STEP["sim.savePrevState()<br/>sim.stepPhysics(1/60)<br/>accumulator -= 1/60"]
   STEP --> ACC
   ACC -- "Non" --> ALPHA["alpha = accumulator / FIXED_DT"]
-  ALPHA --> PREP["applyInterpolatedTransforms(alpha)<br/>lerpVectors + slerpQuaternions + InstancedMesh"]
+  ALPHA --> PREP["applyInterpolatedTransforms(alpha)<br/>GraphicEngine (lerp/slerp + InstancedMesh)"]
   PREP --> REND["postfx.render()<br/>pollGpuQueries()"]
   REND --> HUD["hud.updateHud(now)<br/>Dirty-check DOM (200ms telemetry)"]
 ```
 
 - **Déterminisme gameplay (`src/app/loop.js` + `src/gameplay/physics.js`)** : les collisions, trajectoires homing, ressorts et vagues avancent par pas exacts `FIXED_DT = 1/60 s`, quel que soit le taux de rafraîchissement réel de l'écran.
-- **Fluidité visuelle (`src/gameplay/interpolation.js`)** : entre deux ticks `60 Hz`, chaque entité interpole sa pose visuelle entre `prevPos`/`currPos` (`lerpVectors`) et `prevQuat`/`currQuat` (`slerpQuaternions`) via `alpha = accumulator / FIXED_DT` sans aucune allocation mémoire.
-- **Séparation logique / rendu (`src/core/outbox.js`)** : la simulation pousse des événements dans un ring buffer `SIM_EVENT` consommé par `src/app/outboxConsumer.js`, isolant la physique des effets HUD/Audio/Haptics.
+- **Fluidité visuelle ([GraphicEngine.js](../../src/graphics/GraphicEngine.js))** : `applyInterpolatedTransforms` interpole chaque entité entre `prevPos`/`currPos` (`lerpVectors`) et `prevQuat`/`currQuat` (`slerpQuaternions`) via `alpha = accumulator / FIXED_DT` sans allocation mémoire.
+- **Séparation logique / effets ([outbox.js](../../src/core/outbox.js))** : la simulation pousse des événements dans un ring buffer `SIM_EVENT` consommé par [outboxConsumer.js](../../src/app/outboxConsumer.js), puis routé vers `AudioEngine.processOutboxEvent`, haptics et DOM.
 
-## 2. Cinématique de vol et ressorts critiquement amortis (`zeta = 1.0`)
+## 3. Cinématique de vol et ressorts critiquement amortis (`zeta = 1.0`)
 
 `stepCriticallyDampedSpring(val, vel, target, omega, dt)` ([src/core/math.js](../../src/core/math.js)) utilise une résolution analytique exacte (`expTerm = Math.exp(-omega * dt)`) offrant une convergence rapide sans dépassement ni rebond :
 
@@ -32,7 +51,7 @@ flowchart LR
 - **Focale dynamique** : `20 mm` croisière, `16 mm` en Turbo Boost, `25 mm` en Aérofrein (`omega = 5.5`).
 - **Hiérarchie Arwing à 3 étages** ([src/entities/ArwingRig.js](../../src/entities/ArwingRig.js)) : `shipRoot` (translation + réticules `Z = -30` / `-65` indépendants du tonneau), `attitudePivot` (tangage, lacet, respiration `0.55 Hz`), `rollSpinPivot` (tonneau `360°` en `0.42 s` + ruban cyan).
 
-## 3. Pourquoi fusionner `AgX + CinematicLensPass`
+## 4. Pourquoi fusionner `AgX + CinematicLensPass`
 
 ```mermaid
 flowchart LR

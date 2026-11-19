@@ -25,10 +25,11 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 
 ### Observations sur les presets sur smartphone
 
-- **`MOBILE`** (`588×264`, `155k px`) : `118.6–120.2 FPS` (`1% Low 60.2–119 FPS`) sur 4 stages — défaut recommandé sur tactile.
-- **`PERFORMANCE`** (`678×305`, `207k px`) : `115.3–120.1 FPS` à température modérée, sensible à la montée thermique (`> 61 °C`).
-- **`BALANCED` (`bloomDiv: 8`, scaler `fpsFloor: 60` depuis C5)** : amélioration nette jusqu'à `99.9–116.7 FPS` sur secteur 3/Boss 3 sur batterie secteur (`AC: true`).
-- **`ULTRA`** (`1978×888`, `MSAA 4×`) : saturé par la bande passante TBDR (`20–52 FPS` selon scène), réservé au desktop.
+- **`MOBILE`** (`588×264`, `155k px`) : `114.1–119.9 FPS` (`1% Low 59.9–119 FPS`, `Sim CPU 0.28–0.44 ms`) validé post-refonte 3 moteurs + solveur SAT/MTV — défaut recommandé sur tactile.
+- **`PERFORMANCE`** (`678×305`, `207k px`) : `109.1–120.3 FPS` (`Sim CPU 0.31–0.56 ms`), sensible à la montée thermique (`> 61 °C`).
+- **`BALANCED`** (`1017×457`, `bloomDiv: 8`, scaler `fpsFloor: 60`) : `110.2–120.2 FPS` (`Sim CPU 0.28–0.56 ms`, `Sub 2.40–4.13 ms`).
+- **`HIGH`** (`1220×548`) : `90.7–108.3 FPS` (`Sim CPU 0.37–0.59 ms`).
+- **`ULTRA`** (`1582×711` / `1028×462`, `MSAA 4×`) : saturé par la bande passante TBDR (`23.1–56.2 FPS` selon scène), réservé au desktop.
 
 ## Stockage résilient & reconstruction
 
