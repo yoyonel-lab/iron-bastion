@@ -1,0 +1,262 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { SHIP_HITBOX, createShipObb, obbIntersectsAabb, updateShipObbFromQuats } from '../src/core/hitboxes.js';
+import { createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
+import { stepEnemyMotion } from '../src/gameplay/patterns.js';
+import { createHeadlessGame, installProbeShip } from '../scripts/st4d/bootstrap.mjs';
+import { FIXED_DT } from '../src/core/math.js';
+import { bindInputHandlers } from '../src/input/keyboardMouse.js';
+import { createDomMock } from './helpers/mocks.mjs';
+
+function distPointToPolyline(pos, pts) {
+  let minSq = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const abx = b[0] - a[0];
+    const aby = b[1] - a[1];
+    const abz = b[2] - a[2];
+    const lenSq = abx * abx + aby * aby + abz * abz;
+    const apx = pos.x - a[0];
+    const apy = pos.y - a[1];
+    const apz = pos.z - a[2];
+    const t = lenSq > 1e-9 ? Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / lenSq)) : 0;
+    const dx = pos.x - (a[0] + abx * t);
+    const dy = pos.y - (a[1] + aby * t);
+    const dz = pos.z - (a[2] + abz * t);
+    const dSq = dx * dx + dy * dy + dz * dz;
+    if (dSq < minSq) minSq = dSq;
+  }
+  return Math.sqrt(minSq);
+}
+
+test('createSt4dDebugOverlay toggles, builds obstacle portals and volumetric tubes across all 3 levels', () => {
+  const g = createHeadlessGame({ seed: 0x42 });
+  const overlay = createSt4dDebugOverlay({
+    scene: g.scene,
+    state: g.state,
+    kin: g.kin,
+    arenas: g.arenas,
+    sceneryList: g.sceneryList,
+    canyonSceneryList: g.canyonSceneryList,
+    jungleSceneryList: g.jungleSceneryList,
+    boss: g.boss,
+    canyonBoss: g.canyonBoss,
+    boaBoss: g.boaBoss,
+    stepEnemyMotion,
+  });
+
+  assert.equal(overlay.isEnabled(), false);
+  assert.equal(overlay.root.visible, false);
+  assert.equal(overlay.shipBoxMesh.visible, false);
+  overlay.update();
+
+  assert.equal(overlay.toggle(), true);
+  assert.equal(overlay.root.visible, true);
+
+  for (const lvl of [1, 2, 3]) {
+    g.sim.startMission({ startLevel: lvl });
+    for (let i = 0; i < 60; i++) {
+      g.sim.stepPhysics(FIXED_DT);
+      g.scene.updateMatrixWorld(true);
+      overlay.update();
+    }
+    assert.equal(overlay.shipBoxMesh.visible, true, `expected player ship OBB on level ${lvl}`);
+    assert.ok(Math.abs(overlay.shipBoxMesh.scale.x - SHIP_HITBOX.hx * 2) < 1e-4);
+    g.state.damageFlashTimer = 0.2;
+    overlay.update();
+    assert.equal(overlay.shipBoxMesh.material.color.getHex(), 0xff2e4c);
+    g.state.damageFlashTimer = 0;
+    g.state.invulnTimer = 0;
+    const obsInst = overlay.root.children[0];
+    const tubeInst = overlay.root.children[1];
+    const startInst = overlay.root.children[2];
+    const endInst = overlay.root.children[3];
+    const lineSegs = overlay.root.children[4];
+    assert.ok(obsInst.count > 0, `expected obstacle boxes on level ${lvl}`);
+    assert.ok(tubeInst.count > 0, `expected volumetric tube segments on level ${lvl}`);
+    assert.ok(
+      startInst.count > 0 && endInst.count === startInst.count,
+      `expected start/end markers on level ${lvl}`
+    );
+    assert.ok(lineSegs.geometry.drawRange.count > 0, `expected hitbox wireframes on level ${lvl}`);
+
+    g.sim.enterPhase2Boss(lvl);
+    g.sim.stepPhysics(FIXED_DT);
+    g.scene.updateMatrixWorld(true);
+    overlay.update();
+    assert.ok(lineSegs.geometry.drawRange.count > 0, `expected boss hitbox on level ${lvl}`);
+  }
+
+  assert.equal(overlay.toggle(), false);
+  assert.equal(overlay.root.visible, false);
+});
+
+function checkActiveEnemiesOnTick(g, overlay, firstFrozen, state) {
+  for (const pool of g.arenas.enemyPoolList) {
+    for (let i = 0; i < pool.activeCount; i++) {
+      const e = pool.slots[pool.activeIndices[i]];
+      const id = `${e.kind}:${e.poolIdx}:${e.genId}:${e.floorY || 0}`;
+      const pts = overlay.getStaticTrajectory(e);
+      if (!firstFrozen.has(id)) firstFrozen.set(id, pts);
+      else assert.strictEqual(pts, firstFrozen.get(id), `trajectory ${id} must stay static/frozen`);
+      if (pts.length >= 2) {
+        state.maxChordErr = Math.max(state.maxChordErr, distPointToPolyline(e.currPos, pts));
+        state.checkedSamples++;
+      }
+    }
+  }
+}
+
+function verifyLevelTrajectoryInvariance(lvl) {
+  const g = createHeadlessGame({ seed: 0x100 + lvl });
+  const keepAlive = installProbeShip(g.state);
+  const overlay = createSt4dDebugOverlay({
+    scene: g.scene,
+    state: g.state,
+    arenas: g.arenas,
+    sceneryList: g.sceneryList,
+    canyonSceneryList: g.canyonSceneryList,
+    jungleSceneryList: g.jungleSceneryList,
+    stepEnemyMotion,
+  });
+  overlay.setEnabled(true);
+  g.sim.startMission({ startLevel: lvl });
+  const firstFrozen = new Map();
+  const state = { maxChordErr: 0, checkedSamples: 0 };
+
+  for (let tick = 0; tick < 60 * 18; tick++) {
+    g.sim.stepPhysics(FIXED_DT);
+    keepAlive();
+    overlay.update();
+    checkActiveEnemiesOnTick(g, overlay, firstFrozen, state);
+  }
+  assert.ok(state.checkedSamples > 500);
+  assert.ok(state.maxChordErr < 1e-4, `Level ${lvl} max deviation ${state.maxChordErr.toFixed(6)} >= 1e-4`);
+}
+
+test('Frozen static enemy tubes match real sim.stepPhysics trajectories exactly (< 1e-4 u)', () => {
+  for (const lvl of [1, 2, 3]) verifyLevelTrajectoryInvariance(lvl);
+});
+
+test('F4 shortcut and #btn-st4d-debug button trigger toggleSt4dDebug', () => {
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  createDomMock();
+  const btn = globalThis.document.getElementById('btn-st4d-debug');
+  const badge = globalThis.document.getElementById('st4d-debug-pill');
+
+  let toggled = 0;
+  try {
+    const g = createHeadlessGame({ seed: 0x99 });
+    const overlay = createSt4dDebugOverlay({
+      scene: g.scene,
+      state: g.state,
+      arenas: g.arenas,
+      sceneryList: g.sceneryList,
+    });
+    const ui = {
+      toggleProfiler() {},
+      toggleSettings() {},
+      toggleSt4dDebug: () => {
+        toggled++;
+        return overlay.toggle();
+      },
+    };
+    bindInputHandlers({
+      state: g.state,
+      kin: g.kin,
+      keys: g.keys,
+      renderer: { domElement: globalThis.document.createElement('canvas') },
+      sound: { init() {}, toggleBgm: () => true, toggleMute: () => false, playUiClick() {} },
+      sim: g.sim,
+      photo: { togglePhotoMode() {}, stepKeyboardOrbit() {} },
+      ui,
+    });
+
+    globalThis.window.dispatchEvent({ type: 'keydown', code: 'F4', preventDefault() {} });
+    assert.equal(toggled, 1);
+    assert.equal(badge.style.display, '');
+
+    btn.dispatchEvent({ type: 'click' });
+    assert.equal(toggled, 2);
+    assert.equal(badge.style.display, 'none');
+  } finally {
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90deg knife-edge roll', () => {
+  const g = createHeadlessGame({ seed: 0x77 });
+  g.sim.startMission({ startLevel: 1 });
+  const rig = g.sceneryList.find((s) => s.kind === 'oilrig');
+  assert.ok(rig);
+  rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ);
+  rig.mesh.visible = true;
+
+  // Center at x=9.0 sits outside old point check (13.86 - 1.85 = 12.01),
+  // but right wingtip (9.0 + 3.59 = 12.59) overlaps scaled leg [12.34, 15.38]
+  g.kin.shipPos.set(9.0, 6.0, 0);
+  g.kin.currAttitudeQuat.identity();
+  g.kin.currRollQuat.identity();
+  g.state.invulnTimer = 0;
+  const shieldBefore = g.state.shield;
+  g.sim.stepPhysics(FIXED_DT);
+  assert.ok(g.state.shield < shieldBefore, 'expected wingtip clip on oilrig leg to deal damage');
+
+  // Rolled 90deg knife-edge shrinks horizontal half-extent to 0.80u (max x = 9.80 < 12.34) -> clean pass
+  g.state.shield = 100;
+  g.state.invulnTimer = 0;
+  g.state.rollTimer = 0.25;
+  g.kin.shipPos.set(9.0, 6.0, 0);
+  g.kin.currRollQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+  const obb = createShipObb();
+  updateShipObbFromQuats(obb, g.kin.shipPos, g.kin.currAttitudeQuat, g.kin.currRollQuat);
+  assert.equal(obbIntersectsAabb(obb, rig.mesh.userData.legSpanX, 6.1, 0, 1.52, 6.1, 1.52), false);
+
+  // Swept sub-step collision + live overlay overlap detection (red even with invulnTimer=0)
+  g.state.shield = 100;
+  g.state.invulnTimer = 0;
+  g.state.terrainInvulnTimer = 0;
+  g.state.rollTimer = 0;
+  g.kin.currRollQuat.identity();
+  rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ - 1.52 - 3.74 - 0.1);
+  g.kin.shipPos.set(9.0, 6.0, 0);
+  g.sim.savePrevState();
+  g.kin.shipVel.set(-55, 0, 0);
+  g.sim.stepPhysics(FIXED_DT);
+  assert.ok(g.state.shield < 100, 'expected swept sub-step to catch diagonal leg graze');
+
+  const overlay = createSt4dDebugOverlay({
+    scene: g.scene,
+    state: g.state,
+    kin: g.kin,
+    arenas: g.arenas,
+    sceneryList: g.sceneryList,
+  });
+  overlay.setEnabled(true);
+  g.state.damageFlashTimer = 0;
+  g.state.invulnTimer = 0;
+  rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ);
+  rig.mesh.position.copy(rig.currPos);
+  rig.mesh.visible = true;
+  g.kin.shipPos.set(9.0, 6.0, 0);
+  overlay.update();
+  assert.equal(overlay.shipBoxMesh.material.color.getHex(), 0xff2e4c);
+
+  // Terrain crash is NOT bypassed by barrel roll (rollTimer > 0) or laser invulnTimer (0.5s), and pushes ship outward
+  g.state.shield = 100;
+  g.state.invulnTimer = 0.5;
+  g.state.terrainInvulnTimer = 0;
+  g.state.rollTimer = 0.25;
+  g.kin.currRollQuat.identity();
+  g.kin.shipVel.set(0, 0, 0);
+  g.kin.shipPos.set(11.2, 6.0, 0);
+  rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ);
+  g.sim.savePrevState();
+  g.sim.stepPhysics(FIXED_DT);
+  assert.ok(g.state.shield < 100, 'solid obstacle impact must deal damage even while rolling or laser-invuln');
+  assert.ok(g.kin.shipVel.x < -10, 'solid pillar impact must rebound ship velocity outward');
+});

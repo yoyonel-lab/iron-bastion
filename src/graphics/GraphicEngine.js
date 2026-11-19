@@ -1,5 +1,12 @@
 import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { isCoarsePointer } from '../core/device.js';
 import { clamp } from '../core/math.js';
+import { shouldEnableShadows } from '../core/settings.js';
+import { buildTextures, applyTextureAnisotropy } from './textures.js';
+import { createMaterialLibrary } from './materials.js';
+import { createEnvironment } from './environment.js';
+import { createPostFX } from './postfx.js';
 
 const _aimDir = new THREE.Vector3();
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -201,4 +208,140 @@ export function applyInterpolatedTransforms({
         : sceneryList;
   updateSceneryVisuals(activeScenery, alpha, liveTime);
   interpolateArenas(arenas, alpha, liveTime);
+}
+
+/** Enables shadow casting/receiving across an entity Three.js hierarchy. */
+export function enableMeshShadows(root) {
+  root?.traverse?.((obj) => {
+    if (obj.isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+}
+
+/**
+ * Centralized Graphic Engine:
+ * - Owns WebGLRenderer, Scene, PerspectiveCamera, OrbitControls, Textures, Materials, Environment, and PostFX
+ * - Centralizes shader uniform syncing, interpolated transform updates, and GPU rendering
+ */
+export function createGraphicEngine({
+  settings,
+  fitCanvas = () => {},
+  isProfilerOpen = () => false,
+  createRenderer = (opts) => new THREE.WebGLRenderer(opts),
+  createControls = (cam, dom) => new OrbitControls(cam, dom),
+}) {
+  const renderer = createRenderer({
+    antialias: false,
+    powerPreference: 'high-performance',
+  });
+  renderer.info.autoReset = false;
+  renderer.setPixelRatio(1);
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  fitCanvas(renderer.domElement);
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = settings.exposure;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  document.body?.prepend?.(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x98a6be, 95, 320);
+
+  const camera = new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620);
+  camera.setFocalLength(20);
+  camera.position.set(0, 8.8, 13.5);
+
+  const orbitControls = createControls(camera, renderer.domElement);
+  orbitControls.enableDamping = true;
+  orbitControls.dampingFactor = 0.07;
+  orbitControls.minDistance = 3.5;
+  orbitControls.maxDistance = 95;
+  orbitControls.enabled = false;
+
+  const textures = buildTextures();
+  const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
+  applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
+
+  const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
+  const materials = createMaterialLibrary(textures, reliefSharedScale);
+  const { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome } = createEnvironment(
+    scene,
+    renderer,
+    textures,
+    settings
+  );
+
+  const shadowsOn = shouldEnableShadows(settings);
+  renderer.shadowMap.enabled = shadowsOn;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  sunLight.castShadow = shadowsOn;
+
+  const postfx = createPostFX({
+    renderer,
+    scene,
+    camera,
+    settings,
+    isProfilerOpen,
+  });
+
+  function setExposurePulse(delta) {
+    const pass = postfx.getCinematicPass();
+    if (pass?.uniforms?.uExposure) pass.uniforms.uExposure.value = settings.exposure + delta;
+  }
+
+  function setFogNear(near) {
+    if (scene.fog) scene.fog.near = near;
+  }
+
+  function precompileSceneShaders({ bosses = [], sceneryLists = [], arenas, arwing }) {
+    const savedVis = [];
+    const savedCounts = [];
+    const showTemp = (obj) => {
+      if (!obj) return;
+      savedVis.push([obj, obj.visible]);
+      obj.visible = true;
+    };
+    const showInstTemp = (inst) => {
+      if (!inst) return;
+      showTemp(inst);
+      savedCounts.push([inst, inst.count]);
+      if (inst.count === 0) inst.count = 1;
+    };
+    for (const b of bosses) showTemp(b?.root);
+    showTemp(arwing?.rollRibbon);
+    for (const list of sceneryLists) {
+      showTemp(list?.bossBackdrop);
+      list?.forEach?.((s) => showTemp(s?.mesh));
+      list?.instancedMeshes?.forEach(showInstTemp);
+    }
+    arenas.enemyPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
+    arenas.ringPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
+    Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
+    arenas.fbInsts?.forEach(showInstTemp);
+    renderer.compile(scene, camera);
+    for (const [inst, count] of savedCounts) inst.count = count;
+    for (let i = savedVis.length - 1; i >= 0; i--) savedVis[i][0].visible = savedVis[i][1];
+  }
+
+  return {
+    renderer,
+    scene,
+    camera,
+    orbitControls,
+    textures,
+    materials,
+    reliefSharedScale,
+    skyUniforms,
+    oceanUniforms,
+    oceanMat,
+    sunLight,
+    updateBiome,
+    postfx,
+    enableMeshShadows,
+    applyInterpolatedTransforms,
+    setExposurePulse,
+    setFogNear,
+    precompileSceneShaders,
+  };
 }

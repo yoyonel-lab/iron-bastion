@@ -1,0 +1,67 @@
+import { SIM_EVENT } from '../core/outbox.js';
+import { SoundEngine } from './SoundEngine.js';
+
+/**
+ * Centralized Audio Engine facade:
+ * - Owns the underlying SoundEngine WebAudio synthesizer
+ * - Centralizes all outbox audio event routing & normalization
+ * - Provides a single uniform API for UI, input, comms, photo mode, and settings
+ */
+export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
+  const outboxHandlers = {
+    [SIM_EVENT.AUDIO_INIT]: () => sound?.init?.(),
+    [SIM_EVENT.AUDIO_RESET_BGM]: () => sound?.resetBgm?.(),
+    [SIM_EVENT.AUDIO_UI_CLICK]: (e) => sound?.playUiClick?.(e.a),
+    [SIM_EVENT.AUDIO_THRUST]: (e) => sound?.setThrust?.(e.a, Boolean(e.b)),
+    [SIM_EVENT.AUDIO_BOOST]: () => sound?.playBoost?.(),
+    [SIM_EVENT.AUDIO_BRAKE]: () => sound?.playBrake?.(),
+    [SIM_EVENT.AUDIO_UPDATE_BGM]: (e) => sound?.updateBGM?.(Boolean(e.a), Boolean(e.b), e.c),
+    [SIM_EVENT.AUDIO_LASER]: (e) => sound?.playLaser?.(e.a, e.b),
+    [SIM_EVENT.AUDIO_HOMING]: () => sound?.playHomingRelease?.(),
+    [SIM_EVENT.AUDIO_ENEMY_FIRE]: (e) => sound?.playEnemyFire?.(e.a, e.b),
+    [SIM_EVENT.AUDIO_EXPLOSION]: (e) => sound?.playExplosion?.(e.s1, e.a, e.b),
+    [SIM_EVENT.AUDIO_NOVA_BOMB]: () => sound?.playNovaBomb?.(),
+    [SIM_EVENT.AUDIO_DEFLECT]: () => sound?.playDeflect?.(),
+    [SIM_EVENT.AUDIO_DAMAGE]: () => sound?.playDamage?.(),
+    [SIM_EVENT.AUDIO_HIT]: (e) => sound?.playHit?.(Boolean(e.a), e.b, e.c),
+    [SIM_EVENT.AUDIO_LOW_SHIELD]: () => sound?.playLowShieldAlert?.(),
+    [SIM_EVENT.AUDIO_LOCK_CHIRP]: () => sound?.playLockChirp?.(),
+    [SIM_EVENT.AUDIO_RING_CHIME]: (e) => sound?.playRingChime?.(Boolean(e.a)),
+    [SIM_EVENT.AUDIO_FLYBY]: (e) => sound?.playDopplerFlyby?.(e.a, Boolean(e.b)),
+    [SIM_EVENT.AUDIO_FANFARE]: (e) => sound?.playFanfare?.(Boolean(e.a)),
+    [SIM_EVENT.AUDIO_CROSSFADE_BGM]: (e) => sound?.crossfadeBgm?.(e.a),
+    [SIM_EVENT.AUDIO_STINGER]: (e) => sound?.playStinger?.(e.s1),
+    [SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE]: () => sound?.playBossBeamCharge?.(),
+    [SIM_EVENT.AUDIO_BOSS_BEAM_FIRE]: () => sound?.playBossBeamFire?.(),
+    [SIM_EVENT.AUDIO_SILENCE_ENGINE]: () => sound?.silenceEngine?.(),
+    [SIM_EVENT.AUDIO_ROLL]: () => sound?.playBarrelRoll?.(),
+  };
+
+  function processOutboxEvent(slot) {
+    const handler = outboxHandlers[slot.type];
+    if (!handler) return false;
+    handler(slot);
+    return true;
+  }
+
+  return {
+    sound,
+    init: () => sound?.init?.(),
+    processOutboxEvent,
+    syncSettings: () => {
+      sound?.syncPresetGraph?.();
+      sound?.applyVolumes?.();
+    },
+    syncPresetGraph: () => sound?.syncPresetGraph?.(),
+    applyVolumes: () => sound?.applyVolumes?.(),
+    toggleBgm: () => sound?.toggleBgm?.(),
+    toggleMute: () => sound?.toggleMute?.(),
+    silenceEngine: () => sound?.silenceEngine?.(),
+    playUiClick: (freq) => sound?.playUiClick?.(freq),
+    playBarrelRoll: () => sound?.playBarrelRoll?.(),
+    duckForComms: () => sound?.duckForComms?.(),
+    playCommsChirp: (speaker) => sound?.playCommsChirp?.(speaker),
+    playVoiceBleep: (pitch) => sound?.playVoiceBleep?.(pitch),
+    getStats: () => sound?.getStats?.() ?? null,
+  };
+}

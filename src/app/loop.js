@@ -1,5 +1,5 @@
 import { FIXED_DT } from '../core/math.js';
-import { applyInterpolatedTransforms } from '../gameplay/interpolation.js';
+import { applyInterpolatedTransforms } from '../graphics/GraphicEngine.js';
 
 /**
  * Decoupled uncapped requestAnimationFrame loop ("Fix Your Timestep" 60Hz accumulator)
@@ -25,6 +25,7 @@ export function createGameLoop({
   hud,
   pollInputs = () => {},
   onAfterPhysics = () => {},
+  onAfterInterpolate = () => {},
 }) {
   const FRAME_CAP = 120;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
@@ -106,6 +107,7 @@ export function createGameLoop({
       speedLines,
       arenas,
     });
+    onAfterInterpolate();
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
     const subStart = performance.now();

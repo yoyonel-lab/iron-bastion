@@ -1,17 +1,13 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-import { loadSettings, shouldEnableShadows } from './core/settings.js';
-import { isCoarsePointer } from './core/device.js';
+import { loadSettings } from './core/settings.js';
 import { createOutbox } from './core/outbox.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createDebugApi } from './app/debugApi.js';
-import { SoundEngine } from './audio/SoundEngine.js';
-import { buildTextures, applyTextureAnisotropy } from './graphics/textures.js';
-import { createMaterialLibrary } from './graphics/materials.js';
-import { createEnvironment } from './graphics/environment.js';
-import { createPostFX } from './graphics/postfx.js';
+import { createAudioEngine } from './audio/AudioEngine.js';
+import { createGraphicEngine } from './graphics/GraphicEngine.js';
+import { createSt4dDebugOverlay } from './graphics/st4dDebugOverlay.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
@@ -21,6 +17,7 @@ import { createIronBastionBoss } from './entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from './entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from './entities/AmazonBoaBoss.js';
 import { createGameState } from './gameplay/state.js';
+import { stepEnemyMotion } from './gameplay/patterns.js';
 import { createPhotoController } from './gameplay/photoMode.js';
 import { createSimulation } from './gameplay/physics.js';
 import { bindInputHandlers } from './input/keyboardMouse.js';
@@ -34,83 +31,46 @@ import { createTouchControls } from './input/touchControls.js';
 import { createGamepadController } from './input/gamepad.js';
 
 const settings = loadSettings();
-const sound = new SoundEngine(settings);
-const comms = createComms(sound);
+const audio = createAudioEngine(settings);
+const comms = createComms(audio);
 const haptics = createHaptics(settings);
-
-const renderer = new THREE.WebGLRenderer({
-  antialias: false,
-  powerPreference: 'high-performance',
-});
-renderer.info.autoReset = false;
-renderer.setPixelRatio(1);
-// updateStyle = false: three.js must never pin the canvas to a stale pixel size (breaks rotation / resize).
-renderer.setSize(window.innerWidth, window.innerHeight, false);
-fitCanvasToViewport(renderer.domElement);
-renderer.toneMapping = THREE.AgXToneMapping;
-renderer.toneMappingExposure = settings.exposure;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-document.body.prepend(renderer.domElement);
-
-const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x98a6be, 95, 320);
-
-const camera = new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620);
-camera.setFocalLength(20);
-camera.position.set(0, 8.8, 13.5);
-
-const orbitControls = new OrbitControls(camera, renderer.domElement);
-orbitControls.enableDamping = true;
-orbitControls.dampingFactor = 0.07;
-orbitControls.minDistance = 3.5;
-orbitControls.maxDistance = 95;
-orbitControls.enabled = false;
-
-const textures = buildTextures();
-const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
-applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
-const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
-const materials = createMaterialLibrary(textures, reliefSharedScale);
-const { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome } = createEnvironment(
-  scene,
-  renderer,
-  textures,
-  settings
-);
-const shadowsOn = shouldEnableShadows(settings);
-renderer.shadowMap.enabled = shadowsOn;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-sunLight.castShadow = shadowsOn;
 
 let uiPanelRef = { isProfilerOpen: () => false };
 let touchRef = { applySettings: () => {} };
-const postfx = createPostFX({
+
+const gfx = createGraphicEngine({
+  settings,
+  fitCanvas: fitCanvasToViewport,
+  isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
+});
+const {
   renderer,
   scene,
   camera,
-  settings,
-  isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
-});
+  orbitControls,
+  textures,
+  materials,
+  reliefSharedScale,
+  skyUniforms,
+  oceanUniforms,
+  oceanMat,
+  sunLight,
+  updateBiome,
+  postfx,
+  enableMeshShadows,
+} = gfx;
+
 uiPanelRef = initSettingsAndProfiler({
   settings,
   renderer,
   scene,
   reliefSharedScale,
-  sound,
+  sound: audio,
   postfx,
   sunLight,
   onSettingsApplied: () => touchRef.applySettings(),
 });
 bindViewportEvents({ onResize: postfx.resizeRenderer });
-
-const enableMeshShadows = (root) => {
-  root?.traverse?.((obj) => {
-    if (obj.isMesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-  });
-};
 
 const arwing = createArwingRig(textures);
 arwing.shipRoot.scale.setScalar(0.68);
@@ -160,16 +120,11 @@ const sim = createSimulation({
 });
 
 const outboxConsumer = createOutboxConsumer({
-  sound,
+  audioEngine: audio,
   comms,
   haptics,
-  onExposurePulse: (delta) => {
-    const pass = postfx.getCinematicPass();
-    if (pass?.uniforms?.uExposure) pass.uniforms.uExposure.value = settings.exposure + delta;
-  },
-  onFogNear: (near) => {
-    if (scene.fog) scene.fog.near = near;
-  },
+  onExposurePulse: gfx.setExposurePulse,
+  onFogNear: gfx.setFogNear,
 });
 
 const hud = createHudController({
@@ -182,7 +137,7 @@ const hud = createHudController({
   renderer,
   postfx,
   settings,
-  sound,
+  sound: audio,
   applySettingsToEngine: uiPanelRef.applySettingsToEngine,
   isProfilerOpen: uiPanelRef.isProfilerOpen,
 });
@@ -201,13 +156,13 @@ const photo = createPhotoController({
   jungleSceneryList,
   camera,
   orbitControls,
-  sound,
+  sound: audio,
   onResumeFlush: () => loopRef.flushResumeClock(),
 });
 
-const touch = createTouchControls({ state, kin, keys, sound, sim, photo, settings, haptics });
+const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });
 touchRef = touch;
-const gamepad = createGamepadController({ state, kin, keys, sound, sim, photo, haptics });
+const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, haptics });
 const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
 mobileShell.suppressGestures();
 mobileShell.bindTriggers([
@@ -220,6 +175,23 @@ mobileShell.bindTriggers([
   'btn-replay',
 ]);
 mobileShell.bindFullscreenButton('btn-fullscreen');
+
+const st4dDebug = createSt4dDebugOverlay({
+  scene,
+  state,
+  kin,
+  arwing,
+  arenas,
+  sceneryList,
+  canyonSceneryList,
+  jungleSceneryList,
+  boss,
+  canyonBoss,
+  boaBoss,
+  stepEnemyMotion,
+});
+if (window.location.search.includes('st4d=1')) st4dDebug.setEnabled(true);
+uiPanelRef.toggleSt4dDebug = st4dDebug.toggle;
 
 loopRef = createGameLoop({
   state,
@@ -247,6 +219,7 @@ loopRef = createGameLoop({
     outboxConsumer.flush(sim.outbox);
     comms.updateComms(dt);
   },
+  onAfterInterpolate: () => st4dDebug.update(),
 });
 
 bindInputHandlers({
@@ -254,7 +227,7 @@ bindInputHandlers({
   kin,
   keys,
   renderer,
-  sound,
+  sound: audio,
   sim,
   photo,
   ui: uiPanelRef,
@@ -278,7 +251,7 @@ window.__IRON_BASTION__ = createDebugApi({
   settings,
   postfx,
   renderer,
-  sound,
+  sound: audio.sound,
   touch,
   gamepad,
   haptics,
@@ -289,40 +262,7 @@ window.__IRON_BASTION__ = createDebugApi({
   flushOutbox: () => outboxConsumer.flush(sim.outbox),
 });
 
-function precompileSceneShaders({ renderer, scene, camera, bosses, sceneryLists, arenas, arwing }) {
-  const savedVis = [];
-  const savedCounts = [];
-  const showTemp = (obj) => {
-    if (!obj) return;
-    savedVis.push([obj, obj.visible]);
-    obj.visible = true;
-  };
-  const showInstTemp = (inst) => {
-    if (!inst) return;
-    showTemp(inst);
-    savedCounts.push([inst, inst.count]);
-    if (inst.count === 0) inst.count = 1;
-  };
-  for (const b of bosses) showTemp(b?.root);
-  showTemp(arwing?.rollRibbon);
-  for (const list of sceneryLists) {
-    showTemp(list?.bossBackdrop);
-    list?.forEach?.((s) => showTemp(s?.mesh));
-    list?.instancedMeshes?.forEach(showInstTemp);
-  }
-  arenas.enemyPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
-  arenas.ringPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
-  Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
-  arenas.fbInsts?.forEach(showInstTemp);
-  renderer.compile(scene, camera);
-  for (const [inst, count] of savedCounts) inst.count = count;
-  for (let i = savedVis.length - 1; i >= 0; i--) savedVis[i][0].visible = savedVis[i][1];
-}
-
-precompileSceneShaders({
-  renderer,
-  scene,
-  camera,
+gfx.precompileSceneShaders({
   bosses: [boss, canyonBoss, boaBoss],
   sceneryLists: [sceneryList, canyonSceneryList, jungleSceneryList],
   arenas,

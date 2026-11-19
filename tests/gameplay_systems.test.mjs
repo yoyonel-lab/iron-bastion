@@ -7,7 +7,7 @@ import { createGameState } from '../src/gameplay/state.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
-import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { createGameLoop } from '../src/app/loop.js';

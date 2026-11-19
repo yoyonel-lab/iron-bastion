@@ -99,6 +99,7 @@ export function createDebugApi({
     togglePhotoMode: photo.togglePhotoMode,
     toggleProfiler: uiPanelRef.toggleProfiler,
     toggleSettings: uiPanelRef.toggleSettings,
+    toggleSt4dDebug: uiPanelRef.toggleSt4dDebug,
     enterLevel2: (...args) => {
       sim.enterLevel2(...args);
       flushOutbox();

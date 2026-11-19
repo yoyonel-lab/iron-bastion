@@ -112,18 +112,20 @@ function handlePhotoKey(e, state, photo, sound) {
   return false;
 }
 
+const UI_FKEY_METHOD = {
+  F2: 'toggleProfiler',
+  F3: 'toggleSettings',
+  F4: 'toggleSt4dDebug',
+};
+
 function handleGlobalShortcut(e, state, sound, photo, ui) {
   if (e.code === 'Escape') {
     return handleEscapeKey(state, photo, ui);
   }
-  if (e.code === 'F2') {
+  const fnKeyMethod = UI_FKEY_METHOD[e.code];
+  if (fnKeyMethod) {
     e.preventDefault();
-    ui.toggleProfiler();
-    return true;
-  }
-  if (e.code === 'F3') {
-    e.preventDefault();
-    ui.toggleSettings();
+    ui[fnKeyMethod]?.();
     return true;
   }
   if (e.code === 'KeyM') {
@@ -179,13 +181,20 @@ const START_BTN_OPTIONS = [
   ['btn-replay', false],
 ];
 
-function bindButtonControls(state, sound, sim) {
+function bindButtonControls(state, sound, sim, ui) {
   for (const [id, opts] of START_BTN_OPTIONS) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.addEventListener('click', () => {
       blurActiveControl();
       sim.startMission(opts);
+    });
+  }
+  const st4dBtn = document.getElementById('btn-st4d-debug');
+  if (st4dBtn) {
+    st4dBtn.addEventListener('click', () => {
+      blurActiveControl();
+      ui?.toggleSt4dDebug?.();
     });
   }
   const retryBtn = document.getElementById('btn-retry-sector');
@@ -311,5 +320,5 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     if (document.visibilityState === 'hidden') clearTransientInputs(keys, state);
   });
   window.addEventListener('contextmenu', (e) => e.preventDefault());
-  bindButtonControls(state, sound, sim);
+  bindButtonControls(state, sound, sim, ui);
 }

@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
+import { SIM_EVENT } from '../src/core/outbox.js';
+import { defaultSettings } from '../src/core/settings.js';
+import { createAudioEngine } from '../src/audio/AudioEngine.js';
+import { createGraphicEngine, enableMeshShadows } from '../src/graphics/GraphicEngine.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+
+test('AudioEngine centralizes SoundEngine calls and routes all SIM_EVENT.AUDIO_* slots', () => {
+  createDomMock();
+  globalThis.document.body.prepend = () => {};
+  globalThis.window.AudioContext = createAudioContextMock();
+  const audio = createAudioEngine({ ...defaultSettings });
+  assert.ok(audio.sound);
+  audio.init();
+  audio.syncSettings();
+  audio.syncPresetGraph();
+  audio.applyVolumes();
+  audio.playUiClick(880);
+  audio.playBarrelRoll();
+  audio.duckForComms();
+  audio.playCommsChirp('FOX');
+  audio.playVoiceBleep(360);
+  audio.silenceEngine();
+  assert.equal(typeof audio.toggleBgm(), 'boolean');
+  assert.equal(typeof audio.toggleMute(), 'boolean');
+  assert.ok(audio.getStats());
+
+  const audioEvents = [
+    SIM_EVENT.AUDIO_INIT,
+    SIM_EVENT.AUDIO_RESET_BGM,
+    SIM_EVENT.AUDIO_UI_CLICK,
+    SIM_EVENT.AUDIO_THRUST,
+    SIM_EVENT.AUDIO_BOOST,
+    SIM_EVENT.AUDIO_BRAKE,
+    SIM_EVENT.AUDIO_UPDATE_BGM,
+    SIM_EVENT.AUDIO_LASER,
+    SIM_EVENT.AUDIO_HOMING,
+    SIM_EVENT.AUDIO_ENEMY_FIRE,
+    SIM_EVENT.AUDIO_EXPLOSION,
+    SIM_EVENT.AUDIO_NOVA_BOMB,
+    SIM_EVENT.AUDIO_DEFLECT,
+    SIM_EVENT.AUDIO_DAMAGE,
+    SIM_EVENT.AUDIO_HIT,
+    SIM_EVENT.AUDIO_LOW_SHIELD,
+    SIM_EVENT.AUDIO_LOCK_CHIRP,
+    SIM_EVENT.AUDIO_RING_CHIME,
+    SIM_EVENT.AUDIO_FLYBY,
+    SIM_EVENT.AUDIO_FANFARE,
+    SIM_EVENT.AUDIO_CROSSFADE_BGM,
+    SIM_EVENT.AUDIO_STINGER,
+    SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE,
+    SIM_EVENT.AUDIO_BOSS_BEAM_FIRE,
+    SIM_EVENT.AUDIO_SILENCE_ENGINE,
+    SIM_EVENT.AUDIO_ROLL,
+  ];
+  for (const type of audioEvents) {
+    assert.equal(audio.processOutboxEvent({ type, a: 0.5, b: 1, c: 1, s1: 'small' }), true);
+  }
+  assert.equal(audio.processOutboxEvent({ type: SIM_EVENT.HAPTIC_DAMAGE }), false);
+});
+
+test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly with mock WebGLRenderer', () => {
+  createDomMock();
+  globalThis.document.body.prepend = () => {};
+  const g = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  g.add(mesh);
+  enableMeshShadows(g);
+  assert.equal(mesh.castShadow, true);
+  assert.equal(mesh.receiveShadow, true);
+
+  // Verify precompileSceneShaders & GraphicEngine helpers against injected mock renderer
+  const compiled = [];
+  const mockCanvas = globalThis.document.createElement('canvas');
+  const vec4 = new THREE.Vector4();
+  class MockRenderer {
+    constructor() {
+      this.domElement = mockCanvas;
+      this.info = { autoReset: true, render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } };
+      this.capabilities = { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 8 };
+      this.extensions = { has: () => true, get: () => ({}) };
+      this.state = { buffers: { depth: { setMask() {} }, color: { setMask() {} } } };
+      this.shadowMap = { enabled: false, type: 0, autoUpdate: true };
+      this.xr = { enabled: false };
+    }
+    setPixelRatio() {}
+    getPixelRatio() {
+      return 1;
+    }
+    setSize() {}
+    getSize(v) {
+      return v.set(1280, 720);
+    }
+    getRenderTarget() {
+      return null;
+    }
+    setRenderTarget() {}
+    getActiveCubeFace() {
+      return 0;
+    }
+    getActiveMipmapLevel() {
+      return 0;
+    }
+    getClearColor(c) {
+      return c.set(0, 0, 0);
+    }
+    getClearAlpha() {
+      return 1;
+    }
+    setClearColor() {}
+    clear() {}
+    compile(s, c) {
+      compiled.push([s, c]);
+    }
+    render() {}
+    getViewport(v) {
+      return v.copy(vec4);
+    }
+    setViewport() {}
+    getScissor(v) {
+      return v.copy(vec4);
+    }
+    setScissor() {}
+    getScissorTest() {
+      return false;
+    }
+    setScissorTest() {}
+    getContext() {
+      return {
+        getExtension: () => null,
+        createFramebuffer: () => ({}),
+        bindFramebuffer() {},
+        framebufferTexture2D() {},
+        checkFramebufferStatus: () => 36053,
+        deleteFramebuffer() {},
+        createTexture: () => ({}),
+        bindTexture() {},
+        texImage2D() {},
+        texParameteri() {},
+        deleteTexture() {},
+      };
+    }
+  }
+  const gfx = createGraphicEngine({
+    settings: { ...defaultSettings, pomMode: 0 },
+    createRenderer: () => new MockRenderer(),
+    createControls: () => ({
+      enableDamping: false,
+      dampingFactor: 0,
+      minDistance: 0,
+      maxDistance: 0,
+      enabled: false,
+    }),
+  });
+  assert.ok(gfx.renderer && gfx.scene && gfx.camera && gfx.postfx);
+  gfx.setExposurePulse(0.2);
+  gfx.setFogNear(50);
+  const dyn = new THREE.Group();
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const arenas = createWorldArenas(dyn, { venomMap: tex, armorMap: tex });
+  const dummyBoss = { root: new THREE.Group() };
+  dummyBoss.root.visible = false;
+  const dummyScenery = [{ mesh: new THREE.Group() }];
+  dummyScenery[0].mesh.visible = false;
+  const beforeCompileCount = compiled.length;
+  gfx.precompileSceneShaders({
+    bosses: [dummyBoss],
+    sceneryLists: [dummyScenery],
+    arenas,
+    arwing: { rollRibbon: new THREE.Group() },
+  });
+  assert.equal(compiled.length, beforeCompileCount + 1);
+  assert.equal(dummyBoss.root.visible, false);
+  assert.equal(dummyScenery[0].mesh.visible, false);
+});

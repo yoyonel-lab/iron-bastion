@@ -27,7 +27,7 @@ import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createSimulation } from '../src/gameplay/physics.js';
-import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 
 function makeMaterials() {
   createDomMock();
