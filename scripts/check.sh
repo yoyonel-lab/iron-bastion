@@ -20,5 +20,7 @@ command -v gitleaks >/dev/null 2>&1 || {
 gitleaks dir --config .gitleaks.toml --no-banner --redact .
 node ./scripts/sanitize_docs.mjs --check
 
-curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js | head -n 1
-curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/UnrealBloomPass.js | head -n 1
+if [[ "${OFFLINE_AUDIT:-0}" != "1" ]]; then
+  curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js | head -n 1
+  curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/UnrealBloomPass.js | head -n 1
+fi

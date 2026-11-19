@@ -9,7 +9,7 @@ Portail d'architecture et d'inspection 3D du rail-shooter **Iron Bastion** (**Th
 | Quadrant | Objectif | Pages |
 | :--- | :--- | :--- |
 | **Tutoriels** *(Apprendre en pratiquant)* | Démarrer et prendre le projet en main étape par étape | [Premier vol & combat](tutoriels/premier-vol.md) · [Campagne benchmark ADB](tutoriels/campagne-benchmark-adb.md) |
-| **How-To** *(Résoudre une tâche précise)* | Guides opérationnels orientés action | [Contrôles & entrées](how-to/controles-et-entrees.md) · [Profiler, QA & déploiement](how-to/profiler-en-local.md) |
+| **How-To** *(Résoudre une tâche précise)* | Guides opérationnels orientés action | [Contrôles & entrées](how-to/controles-et-entrees.md) · [Profiler, QA & déploiement](how-to/profiler-en-local.md) · [CI/CD GitHub Actions](how-to/ci-cd-et-github.md) |
 | **Référence** *(Spécifications exactes)* | Source unique des commandes, presets et relevés | [Commandes Taskfile](reference/commandes-taskfile.md) · [Presets & télémétrie](reference/presets-et-telemetrie.md) · [Benchmarks mobiles](reference/benchmarks-mobiles.md) |
 | **Explications** *(Comprendre l'architecture)* | Choix techniques, invariants et goulots TBDR | [Boucle & rendu WebGL2](explanation/boucle-et-rendu-webgl2.md) · [Mémoire & pools](explanation/memoire-et-pools.md) · [Moteur audio](explanation/moteur-audio-procedural.md) · [Architecture perf mobile](explanation/architecture-perf-mobile.md) |
 | **Labo 3D** *(Canevas WebGL2 / WebAudio)* | Démos interactives isolées | [Inspecteur 3D (23 modèles)](labo/inspecteur-arwing-et-modeles.md) · [Biomes & Océan GGX](labo/biomes-et-shaders.md) · [Scène acoustique 3D](labo/scene-acoustique-3d.md) |

@@ -1,0 +1,180 @@
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      offline_audit:
+        description: Ignorer les appels réseau npm audit / OSV.dev / CDN (OFFLINE_AUDIT=1)
+        type: boolean
+        default: false
+      deploy_o2switch:
+        description: Déployer manuellement vers o2switch après passage complet des checks
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GITLEAKS_VERSION: 8.30.1
+  NODE_VERSION: 24
+
+jobs:
+  qa-and-security:
+    name: QA, Sécurité & Documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OFFLINE_AUDIT: ${{ inputs.offline_audit && '1' || '0' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Task runner
+        uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+
+      - name: Install pinned Gitleaks CLI
+        run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run static security, privacy & syntax checks
+        run: task check
+
+      - name: Run QA gate (Prettier, ESLint, Cognitive, CVE, Unit >= 80%)
+        run: task qa
+
+      - name: Build & audit VitePress documentation bundle
+        env:
+          DOCS_BASE: /iron-bastion/docs/
+        run: task doc:check
+
+  e2e-browser:
+    name: E2E Navigateur (WebGL, Tactile & Docs)
+    needs: qa-and-security
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Task runner
+        uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+
+      - name: Install pinned Gitleaks CLI
+        run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify Chrome binary
+        run: google-chrome --version
+
+      - name: Run full browser E2E suites (Desktop, Multi-touch & VitePress Docs)
+        env:
+          DOCS_BASE: /iron-bastion/docs/
+        run: |
+          task doc:build
+          task test:e2e
+          task test:e2e:touch
+          task test:e2e:docs
+
+      - name: Upload E2E screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: /tmp/iron-bastion-e2e
+          if-no-files-found: ignore
+
+  deploy-o2switch:
+    name: Déploiement atomique o2switch
+    needs: [qa-and-security, e2e-browser]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_o2switch))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Task runner
+        uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+
+      - name: Install pinned Gitleaks CLI
+        run: |
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure SSH & Deploy atomically to o2switch
+        env:
+          O2SWITCH_SSH_KEY: ${{ secrets.O2SWITCH_SSH_KEY }}
+          O2SWITCH_HOST_VALUE: ${{ secrets.O2SWITCH_HOST }}
+          O2SWITCH_PORT_VALUE: ${{ secrets.O2SWITCH_PORT }}
+          O2SWITCH_USER_VALUE: ${{ secrets.O2SWITCH_USER }}
+          O2SWITCH_KNOWN_HOSTS_VALUE: ${{ secrets.O2SWITCH_KNOWN_HOSTS }}
+          REMOTE_PUBLIC_HTML: ${{ secrets.O2SWITCH_REMOTE_PUBLIC_HTML }}
+          O2SWITCH_URL: ${{ secrets.O2SWITCH_URL }}
+        run: |
+          if [[ -z "${O2SWITCH_SSH_KEY}" || -z "${O2SWITCH_HOST_VALUE}" || -z "${O2SWITCH_USER_VALUE}" || -z "${O2SWITCH_KNOWN_HOSTS_VALUE}" ]]; then
+            echo "::warning::Secrets SSH o2switch incomplets — déploiement CD ignoré."
+            exit 0
+          fi
+          mkdir -p "${HOME}/.ssh"
+          chmod 700 "${HOME}/.ssh"
+          printf '%s\n' "${O2SWITCH_SSH_KEY}" > "${HOME}/.ssh/id_ed25519_o2switch"
+          chmod 600 "${HOME}/.ssh/id_ed25519_o2switch"
+          printf '%s\n' "${O2SWITCH_KNOWN_HOSTS_VALUE}" > "${HOME}/.ssh/known_hosts"
+          chmod 644 "${HOME}/.ssh/known_hosts"
+          {
+            echo "Host o2switch-ci"
+            echo "  HostName ${O2SWITCH_HOST_VALUE}"
+            echo "  Port ${O2SWITCH_PORT_VALUE:-22}"
+            echo "  User ${O2SWITCH_USER_VALUE}"
+            echo "  IdentityFile ${HOME}/.ssh/id_ed25519_o2switch"
+            echo "  IdentitiesOnly yes"
+          } > "${HOME}/.ssh/config"
+          chmod 600 "${HOME}/.ssh/config"
+          O2SWITCH_HOST="o2switch-ci" task o2switch:deploy

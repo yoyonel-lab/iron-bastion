@@ -50,7 +50,11 @@ function checkStaticSecurity() {
   return hits;
 }
 
-async function main() {
+async function checkRemoteRegistries(offline) {
+  if (offline) {
+    console.log('OFFLINE_AUDIT=1: skipping live npm audit & OSV.dev network queries');
+    return true;
+  }
   const prodAudit = runAudit(['--omit=dev']);
   const prodVulns = prodAudit?.metadata?.vulnerabilities || {};
   console.log('Production npm audit:', JSON.stringify(prodVulns));
@@ -60,6 +64,7 @@ async function main() {
   console.log('Full npm audit (incl. devDeps):', JSON.stringify(devMeta));
 
   let threeVulns = [];
+  let osvOk = true;
   try {
     threeVulns = await queryOsv('three', '0.170.0');
     console.log(`OSV.dev three@0.170.0 CVEs: ${threeVulns.length}`);
@@ -67,18 +72,24 @@ async function main() {
       console.log(`  - ${v.id}: ${v.summary || '(no summary)'}`);
     }
   } catch (err) {
+    osvOk = false;
     console.error(`ERROR: OSV.dev check failed: ${err.message}`);
-    process.exitCode = 1;
   }
-
-  const staticHits = checkStaticSecurity();
-  console.log(`Static security patterns / .htaccess hits: ${staticHits.length}`);
-  for (const h of staticHits) console.error(`  - ${h}`);
 
   const prodBad =
     (prodVulns.low || 0) + (prodVulns.moderate || 0) + (prodVulns.high || 0) + (prodVulns.critical || 0);
   const devHighBad = (devMeta.high || 0) + (devMeta.critical || 0);
-  if (prodBad > 0 || devHighBad > 0 || threeVulns.length > 0 || staticHits.length > 0) {
+  return osvOk && prodBad === 0 && devHighBad === 0 && threeVulns.length === 0;
+}
+
+async function main() {
+  const offline = process.env.OFFLINE_AUDIT === '1';
+  const registriesOk = await checkRemoteRegistries(offline);
+  const staticHits = checkStaticSecurity();
+  console.log(`Static security patterns / .htaccess hits: ${staticHits.length}`);
+  for (const h of staticHits) console.error(`  - ${h}`);
+
+  if (!registriesOk || staticHits.length > 0) {
     process.exitCode = 1;
   }
 }

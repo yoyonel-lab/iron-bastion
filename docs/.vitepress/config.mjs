@@ -46,6 +46,7 @@ export default withMermaid(
           items: [
             { text: 'Contrôles, Tactile & Manette', link: '/how-to/controles-et-entrees' },
             { text: 'Profiler, QA & Déploiement', link: '/how-to/profiler-en-local' },
+            { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
           ],
         },
         {
