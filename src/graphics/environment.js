@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
+import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 
 /**
  * Builds a seamless tileable 512x512 RGBA8 cloud FBM DataTexture once at startup
@@ -85,11 +86,13 @@ function buildCloudNoiseTexture(size = 512) {
  */
 export function createEnvironment(scene, renderer, textures, settings) {
   const cloudTex = buildCloudNoiseTexture(512);
+  const horizonTex = buildHorizonPanoramaTexture(1024, 128);
   const skyUniforms = {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
     uCloudTex: { value: cloudTex },
+    uHorizonTex: { value: horizonTex },
     uBiomeMix: { value: 0 },
     uJungleMix: { value: 0 },
   };
@@ -112,9 +115,15 @@ export function createEnvironment(scene, renderer, textures, settings) {
       uniform float uScrollZ;
       uniform vec3 uSunDir;
       uniform sampler2D uCloudTex;
+      uniform sampler2D uHorizonTex;
       uniform float uBiomeMix;
       uniform float uJungleMix;
       varying vec3 vWorldDir;
+
+      vec4 sampleHorizonStrip(float u, float lv, float stripIdx) {
+        float v = (stripIdx + clamp(lv, 0.012, 0.988)) / 3.0;
+        return texture2D(uHorizonTex, vec2(u, v));
+      }
 
       float sampleCloudDensity(vec2 uv, float morphShift) {
         float base = texture2D(uCloudTex, uv).r;
@@ -178,13 +187,23 @@ export function createEnvironment(scene, renderer, textures, settings) {
           sky = mix(horizon, abyss, smoothstep(0.0, -0.25, y));
         }
 
-        if (uJungleMix > 0.001 && y > -0.02 && y < 0.11) {
-          float az = atan(dir.x, -dir.z);
-          float tepui = 0.036 + 0.024 * smoothstep(-0.3, 0.6, sin(az * 3.0 + 0.7))
-            + 0.012 * cos(az * 8.0 - 0.5) + 0.006 * sin(az * 19.0);
-          float ridgeMask = (1.0 - smoothstep(tepui - 0.006, tepui + 0.006, y)) * smoothstep(-0.02, 0.01, y);
-          vec3 tepuiCol = mix(vec3(0.20, 0.46, 0.58), vec3(0.45, 0.70, 0.82), smoothstep(0.0, 0.07, y));
-          sky = mix(sky, tepuiCol, ridgeMask * 0.68 * uJungleMix);
+        if (y > -0.04 && y < 0.29) {
+          float uPano = fract(atan(dir.x, -dir.z) / 6.2831853 + 0.5);
+          float lv = clamp((y + 0.03) / 0.31, 0.0, 1.0);
+          vec4 pano = vec4(0.0);
+          if (uJungleMix >= 0.999) {
+            pano = sampleHorizonStrip(uPano, lv, 2.0);
+          } else if (uBiomeMix >= 0.999 && uJungleMix <= 0.001) {
+            pano = sampleHorizonStrip(uPano, lv, 1.0);
+          } else if (uBiomeMix <= 0.001 && uJungleMix <= 0.001) {
+            pano = sampleHorizonStrip(uPano, lv, 0.0);
+          } else {
+            vec4 pOcean = sampleHorizonStrip(uPano, lv, 0.0);
+            vec4 pCanyon = sampleHorizonStrip(uPano, lv, 1.0);
+            vec4 pBase = mix(pOcean, pCanyon, uBiomeMix);
+            pano = uJungleMix > 0.001 ? mix(pBase, sampleHorizonStrip(uPano, lv, 2.0), uJungleMix) : pBase;
+          }
+          sky = mix(sky, pano.rgb, pano.a);
         }
 
         gl_FragColor = vec4(sky, 1.0);
@@ -361,13 +380,15 @@ export function createEnvironment(scene, renderer, textures, settings) {
   };
   oceanMat.customProgramCacheKey = () => 'ocean-ggx-v3';
 
-  const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(820, 720, 1, 1), oceanMat);
+  const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(920, 920, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
-  oceanMesh.position.set(0, 0, -220);
+  oceanMesh.position.set(0, 0, -60);
   oceanMesh.receiveShadow = true;
   oceanMesh.matrixAutoUpdate = false;
   oceanMesh.updateMatrix();
   scene.add(oceanMesh);
+
+  const vistaBackdrop = createBiomeVistaRings(scene);
 
   const fogOcean = new THREE.Color(0x98a6be);
   const fogCanyon = new THREE.Color(0xc49470);
@@ -382,16 +403,17 @@ export function createEnvironment(scene, renderer, textures, settings) {
   const hemiGndCanyon = new THREE.Color(0x6b3e24);
   const hemiGndJungle = new THREE.Color(0x215829);
 
-  function updateBiome(canyonMix, jungleMix = 0) {
+  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
     skyUniforms.uBiomeMix.value = canyonMix;
     skyUniforms.uJungleMix.value = jungleMix;
     oceanUniforms.uBiomeMix.value = canyonMix;
     oceanUniforms.uJungleMix.value = jungleMix;
+    vistaBackdrop.update(canyonMix, jungleMix, plateauY);
     if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);
     sunLight.color.copy(sunOcean).lerp(sunCanyon, canyonMix).lerp(sunJungle, jungleMix);
     hemiLight.color.copy(hemiSkyOcean).lerp(hemiSkyCanyon, canyonMix).lerp(hemiSkyJungle, jungleMix);
     hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, canyonMix).lerp(hemiGndJungle, jungleMix);
   }
 
-  return { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome };
+  return { skyUniforms, oceanUniforms, oceanMat, sunLight, vistaRings: vistaBackdrop.rings, updateBiome };
 }
