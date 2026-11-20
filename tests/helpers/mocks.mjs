@@ -204,3 +204,21 @@ export function createAudioContextMock() {
     }
   };
 }
+
+/** Runs `fn` with a deterministic mulberry32 PRNG on `Math.random`, restoring the original afterwards. */
+export function withSeededRandom(seed, fn) {
+  const origRandom = Math.random;
+  let s = seed >>> 0;
+  Math.random = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let z = s;
+    z = Math.imul(z ^ (z >>> 15), z | 1);
+    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
+    return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
+  };
+  try {
+    return fn();
+  } finally {
+    Math.random = origRandom;
+  }
+}

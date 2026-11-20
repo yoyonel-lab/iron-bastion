@@ -19,25 +19,59 @@ export function startStaticServer(port) {
   return spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { stdio: 'ignore' });
 }
 
-async function fetchCdpTarget(cdpPort) {
+async function fetchCdpTarget(cdpPort, urlMatch) {
   try {
     const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    return pages.find((p) => p.url.includes('index.html')) || null;
+    return pages.find((p) => p.type === 'page' && p.url.includes(urlMatch)) || null;
   } catch {
     return null;
   }
 }
 
-async function findCdpTarget(cdpPort, label, getChromeStatus) {
-  for (let i = 0; i < 200; i++) {
-    if (getChromeStatus().exited) break;
-    await new Promise((r) => setTimeout(r, 200));
-    const target = await fetchCdpTarget(cdpPort);
+/**
+ * Event-driven Chrome DevTools readiness: listens for `DevTools listening on ws://...`
+ * on stderr and fails fast if the browser exits prematurely (zero blind boot sleep).
+ */
+function waitDevToolsPort(chrome, label, stderrChunks, watchdogMs = 60000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
+    const timer = setTimeout(() => {
+      const tail = stderrChunks.join('').trim().slice(-400);
+      done(
+        reject,
+        new Error(`[${label}] Chrome DevTools watchdog (${watchdogMs}ms) exceeded${tail ? ` (${tail})` : ''}`)
+      );
+    }, watchdogMs);
+    chrome.stderr?.on('data', (chunk) => {
+      const text = chunk.toString('utf8');
+      if (stderrChunks.length < 30) stderrChunks.push(text);
+      const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(text);
+      if (match) done(resolve, Number(match[1]));
+    });
+    chrome.once('exit', (code) => {
+      const tail = stderrChunks.join('').trim().slice(-400);
+      done(
+        reject,
+        new Error(`[${label}] Chrome exited before DevTools ready (code=${code})${tail ? ` (${tail})` : ''}`)
+      );
+    });
+  });
+}
+
+async function waitForPageTarget(cdpPort, label, urlMatch, watchdogMs = 15000) {
+  const deadline = Date.now() + watchdogMs;
+  while (Date.now() < deadline) {
+    const target = await fetchCdpTarget(cdpPort, urlMatch);
     if (target) return target;
+    await sleep(50);
   }
-  const { exited, stderr } = getChromeStatus();
-  const detail = stderr ? ` (${stderr})` : '';
-  throw new Error(`[${label}] Cible Chrome CDP introuvable (exited=${exited})${detail}`);
+  throw new Error(`[${label}] CDP page target matching '${urlMatch}' not found on port ${cdpPort}`);
 }
 
 function isRelevantConsoleError(params) {
@@ -46,15 +80,18 @@ function isRelevantConsoleError(params) {
   return params.type === 'error' || txt.includes('WebGL') || txt.includes('THREE');
 }
 
-function createCdpClient(ws) {
+function createCdpClient(ws, onConsole = null) {
   let id = 1;
   const errors = [];
   ws.addEventListener('message', (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.method === 'Runtime.exceptionThrown') {
       errors.push('EXCEPTION: ' + JSON.stringify(msg.params.exceptionDetails));
-    } else if (msg.method === 'Runtime.consoleAPICalled' && isRelevantConsoleError(msg.params)) {
-      errors.push(`${msg.params.type.toUpperCase()}: ${JSON.stringify(msg.params.args)}`);
+    } else if (msg.method === 'Runtime.consoleAPICalled') {
+      if (onConsole) onConsole(msg.params, errors);
+      else if (isRelevantConsoleError(msg.params)) {
+        errors.push(`${msg.params.type.toUpperCase()}: ${JSON.stringify(msg.params.args)}`);
+      }
     }
   });
 
@@ -102,10 +139,8 @@ function cleanupChrome(chrome, userDataDir, ws) {
  * Opens a headless Chromium (SwiftShader WebGL) session over CDP.
  * `viewport` = { width, height, mobile, touch }.
  */
-export async function openSession(url, label, viewport) {
-  const cdpPort = await getFreePort();
+export async function openSession(url, label, viewport, { urlMatch = 'index.html', onConsole = null } = {}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
-  let exited = false;
   const stderrChunks = [];
   const chrome = spawn(
     'google-chrome',
@@ -120,28 +155,23 @@ export async function openSession(url, label, viewport) {
       '--use-angle=swiftshader',
       '--enable-webgl',
       `--window-size=${viewport.width},${viewport.height}`,
-      `--remote-debugging-port=${cdpPort}`,
+      '--remote-debugging-port=0',
       url,
     ],
     { stdio: ['ignore', 'ignore', 'pipe'] }
   );
-  chrome.stderr?.on('data', (chunk) => {
-    if (stderrChunks.length < 20) stderrChunks.push(chunk.toString('utf8'));
-  });
-  chrome.on('exit', () => {
-    exited = true;
-  });
 
-  const target = await findCdpTarget(cdpPort, label, () => ({
-    exited,
-    stderr: stderrChunks.join('').trim().slice(-400),
-  })).catch((err) => {
+  let target;
+  try {
+    const cdpPort = await waitDevToolsPort(chrome, label, stderrChunks);
+    target = await waitForPageTarget(cdpPort, label, urlMatch);
+  } catch (err) {
     cleanupChrome(chrome, userDataDir, null);
     throw err;
-  });
+  }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener('open', r));
-  const client = createCdpClient(ws);
+  const client = createCdpClient(ws, onConsole);
 
   await client.call('Runtime.enable');
   await client.call('Page.enable');
