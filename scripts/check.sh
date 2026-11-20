@@ -13,14 +13,16 @@ if grep -rniE --exclude=check.sh "todo|fixme|placeholder" index.html styles src 
   exit 1
 fi
 
-command -v gitleaks >/dev/null 2>&1 || {
-  echo "ERREUR: gitleaks requis pour l'audit secrets & privacy" >&2
-  exit 1
-}
-gitleaks dir --config .gitleaks.toml --no-banner --redact .
+if [[ "${FAST_CHECK:-0}" != "1" ]]; then
+  command -v gitleaks >/dev/null 2>&1 || {
+    echo "ERREUR: gitleaks requis pour l'audit secrets & privacy" >&2
+    exit 1
+  }
+  gitleaks dir --config .gitleaks.toml --no-banner --redact .
+fi
 node ./scripts/sanitize_docs.mjs --check
 
-if [[ "${OFFLINE_AUDIT:-0}" != "1" ]]; then
+if [[ "${FAST_CHECK:-0}" != "1" && "${OFFLINE_AUDIT:-0}" != "1" ]]; then
   curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js | head -n 1
   curl -sfI https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/UnrealBloomPass.js | head -n 1
 fi

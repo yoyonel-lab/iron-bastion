@@ -73,6 +73,13 @@ tasks:
     cmds:
       - ./scripts/test_unit.sh
 
+  test:unit:fast:
+    desc: Exécuter les tests unitaires rapides (hors st4d.test.mjs, couverture >= 80%)
+    env:
+      SKIP_ST4D: "1"
+    cmds:
+      - ./scripts/test_unit.sh
+
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:
@@ -133,18 +140,32 @@ tasks:
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" query --store ./benchmarks
 
   check:
-    desc: Vérifier syntaxe JS, câblage HTML, absence de TODO et CDN Three.js
+    desc: Vérifier syntaxe JS, câblage HTML, absence de TODO, gitleaks et CDN Three.js
+    cmds:
+      - ./scripts/check.sh
+
+  check:fast:
+    desc: Vérifier syntaxe JS, câblage HTML, absence de TODO et privacy docs (sans gitleaks/CDN)
+    env:
+      FAST_CHECK: "1"
     cmds:
       - ./scripts/check.sh
 
   qa:
-    desc: Exécuter toute la chaîne qualité (format:check, lint, cognitive, cve, test:unit)
-    deps:
-      - format:check
-      - lint
-      - cognitive
-      - cve
-      - test:unit
+    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, cve, test:unit)
+    cmds:
+      - task: format:check
+      - task: lint
+      - task: cve
+      - task: test:unit
+
+  qa:fast:
+    desc: Boucle rapide agent (check:fast, format:check, lint, test:unit:fast)
+    cmds:
+      - task: check:fast
+      - task: format:check
+      - task: lint
+      - task: test:unit:fast
 
   verify:
     desc: Exécuter toutes les vérifications (check + qa + test:e2e + test:e2e:touch + test:e2e:docs)

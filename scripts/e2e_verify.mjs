@@ -150,6 +150,25 @@ function transitionOk(rTr) {
   return flags.every(Boolean);
 }
 
+function resolveConcurrency(total) {
+  const raw = Number.parseInt(process.env.E2E_CONCURRENCY || '2', 10);
+  const limit = Number.isInteger(raw) && raw > 0 ? raw : 2;
+  return Math.min(limit, Math.max(1, total));
+}
+
+async function runCasesConcurrent(selected, concurrency) {
+  const results = new Array(selected.length);
+  let nextIdx = 0;
+  async function worker() {
+    while (nextIdx < selected.length) {
+      const idx = nextIdx++;
+      results[idx] = await selected[idx].run();
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return results;
+}
+
 async function main() {
   const httpPort = await getFreePort();
   const srv = startStaticServer(httpPort);
@@ -190,12 +209,12 @@ async function main() {
       { key: 'rTr', run: () => runTransitionCheck(base), verify: transitionOk },
     ];
     const selected = selectShard(allCases, process.env.E2E_SHARD);
+    const results = await runCasesConcurrent(selected, resolveConcurrency(selected.length));
     const out = {};
     let ok = selected.length > 0;
-    for (const c of selected) {
-      const res = await c.run();
-      out[c.key] = res;
-      if (!c.verify(res)) ok = false;
+    for (let i = 0; i < selected.length; i++) {
+      out[selected[i].key] = results[i];
+      if (!selected[i].verify(results[i])) ok = false;
     }
     console.log(JSON.stringify(out, null, 2));
     if (!ok) process.exitCode = 1;
