@@ -276,9 +276,6 @@ export function createSectorController({
   function stepPhase1Director(dt) {
     state.biomeMix = rampMixValue(state.biomeMix, state.targetBiomeMix, dt);
     state.jungleMix = rampMixValue(state.jungleMix || 0, state.targetJungleMix || 0, dt);
-    if (state.levelTransitionTimer > 0) {
-      state.levelTransitionTimer = Math.max(0, state.levelTransitionTimer - dt);
-    }
     state.phaseTimer += dt;
     const t = state.phaseTimer;
     const approaching = director.isActive() && state.transition.seqId === 'bossApproach';

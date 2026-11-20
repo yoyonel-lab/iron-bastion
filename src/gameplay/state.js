@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { createFsmState, syncStateFromFsm } from '../core/gameFsm.js';
 
 /** Mutable mission state and kinematics snapshots (prev/curr for high-Hz alpha lerp). */
 export function createGameState() {
   const state = {
+    fsm: createFsmState(),
     started: false,
     ended: false,
     dying: false,
@@ -15,7 +17,6 @@ export function createGameState() {
     jungleMix: 0,
     targetJungleMix: 0,
     plateauY: 0,
-    levelTransitionTimer: 0,
     phase: 1,
     phaseTimer: 0,
     phase1Duration: 50,
@@ -73,6 +74,7 @@ export function createGameState() {
     savedCamQuat: new THREE.Quaternion(),
     savedFocal: 20,
   };
+  syncStateFromFsm(state);
 
   const kin = {
     shipPos: new THREE.Vector3(0, 6.5, 0),

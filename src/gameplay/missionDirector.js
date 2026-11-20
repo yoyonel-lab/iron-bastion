@@ -126,7 +126,6 @@ export function createMissionDirector({
     state.waveCursor = 0;
     state.ringCursor = 0;
     state.plateauY = 0;
-    state.levelTransitionTimer = 3.0;
     state.invulnTimer = 0;
     state.terrainInvulnTimer = 0;
     state.phaseInvulnTimer = 3.0;
@@ -153,7 +152,6 @@ export function createMissionDirector({
     state.phaseTimer = 0;
     state.waveCursor = 0;
     state.ringCursor = 0;
-    state.levelTransitionTimer = 3.0;
     state.invulnTimer = 0;
     state.terrainInvulnTimer = 0;
     state.phaseInvulnTimer = 3.0;
@@ -319,7 +317,6 @@ export function createMissionDirector({
     state.started = true;
     state.ended = false;
     sector.applyBiomeTargets(startLvl, true);
-    state.levelTransitionTimer = 0;
     state.phase = 1;
     state.phaseTimer = 0;
     state.worldSpeed = 72;
