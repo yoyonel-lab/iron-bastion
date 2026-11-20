@@ -4,7 +4,7 @@ pageClass: wide-benchmarks
 
 # Labo 3D : Cartographie Spatio-Temporelle (Ω)
 
-Explorez le parallélépipède extrudé Ω reconstruit par ré-simulation headless déterministe des **3 secteurs** (`Sector 01 Iron Bastion`, `Sector 02 Canyon Goliath`, `Sector 03 Guiana Amazon Mecha-Boa`), alimenté en direct par `docs/data/st4d.constants.json` et `docs/data/st4d.telemetry.json` :
+Explorez le parallélépipède extrudé Ω reconstruit par ré-simulation headless déterministe des **3 secteurs** (`Sector 01 Iron Bastion`, `Sector 02 Canyon Goliath`, `Sector 03 Guiana Amazon Mecha-Boa`), alimenté en direct par `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.json` :
 
 <ThreeSt4dViewer :height="540" />
 
@@ -33,6 +33,6 @@ La timeline inférieure (courbe de densité `P(t)`) pilote la tranche active et 
 - **Pourquoi une trajectoire peut traverser visuellement une zone morte** : en repère `Plan de manœuvre (x, y)`, l'axe longitudinal de `Ω` est le **temps `t`** et non la profondeur spatiale `z`. Les **tubes** tracent `(e.x(t), e.y(t), t)` sur toute la vie de l'ennemi (`z ∈ [-155, +14] u`), y compris lorsqu'il est encore loin *devant* le vaisseau (`z < -10 u`). À l'inverse, **Zones mortes (≥ 8 s)** et **Murs (< 15 %)** n'évaluent que la **tranche physique balayée autour du vaisseau** (`z ∈ [cz - hz, cz + hz] = [-3.74, +1.80] u`), dilatée par la OOBBox `SHIP_HITBOX` (`hx = 3.59 u`, `hy = 0.80 u`, `cy = +0.41 u`) contre les AABox réelles des décors (`oilrig`, `bridge`, `junglearch`).
 - **Portée et limites du replay headless** :
   - La sonde simule un vaisseau immobile à plat (roulis/tangage nuls, sans tir ni nova) : un tonneau ou tangage prononcé augmente l'encombrement vertical effectif de la OOBBox.
-  - En Phase 2 du Secteur 03 (`Mecha-Boa`), seule la tête (`fr.boss`) est enregistrée dans `docs/data/st4d.telemetry.json` ; les 10 anneaux du corps ne sont pas inclus dans la tranche de collision.
+  - En Phase 2 du Secteur 03 (`Mecha-Boa`), seule la tête (`fr.boss`) est enregistrée dans `docs/public/data/st4d.telemetry.json` ; les 10 anneaux du corps ne sont pas inclus dans la tranche de collision.
 
 > Pour la formalisation mathématique, le contrat de provenance (`probe` / `scan` / `derived`) et les tables de valeurs extraites, consultez [Explication : Cartographie spatio-temporelle (ST4D v2)](../explanation/cartographie-spatiotemporelle.md).

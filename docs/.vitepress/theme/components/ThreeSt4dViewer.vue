@@ -1,6 +1,7 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
+import { loadSt4dTelemetry } from '../utils/st4dTelemetry.js';
 
 const props = defineProps({
   height: { type: Number, default: 520 },
@@ -545,11 +546,11 @@ watch(showContours, (val) => {
 onMounted(async () => {
   const canvas = glCanvasRef.value;
   if (!canvas) return;
-  const [threeMod, { OrbitControls }, constantsMod, telemetryMod, modelMod, builderMod] = await Promise.all([
+  const [threeMod, { OrbitControls }, constantsMod, tData, modelMod, builderMod] = await Promise.all([
     import('three'),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../data/st4d.constants.json'),
-    import('../../../data/st4d.telemetry.json'),
+    loadSt4dTelemetry(),
     import('../utils/st4dModel.js'),
     import('../utils/st4dSceneBuilder.js'),
   ]);
@@ -561,7 +562,6 @@ onMounted(async () => {
   disposeSubtreeFn = builderMod.disposeSubtree;
 
   const cData = constantsMod.default || constantsMod;
-  const tData = telemetryMod.default || telemetryMod;
   bindings.value = modelMod.extractBindings(cData);
   runs.value = tData.runs.map((r) => ({
     ...r,

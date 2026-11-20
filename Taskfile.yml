@@ -249,7 +249,7 @@ tasks:
       - node ./scripts/st4d/extract_constants.mjs
 
   st4d:replay:
-    desc: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/data/st4d.telemetry.json
+    desc: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/public/data/st4d.telemetry.json
     cmds:
       - node ./scripts/st4d/headless_replay.mjs
 

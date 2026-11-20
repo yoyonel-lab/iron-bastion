@@ -54,11 +54,11 @@ Mesures relevées en direct dans Chrome headless WebGL2 (départ `shipY = 10.5` 
 
 #### Captures attestant de la séquence
 
-![Piqué de l'Arwing vers l'océan (shipY=2.07, pitch=-48°, réacteur éteint)](/images/gameplay/lot1-plunge-to-ocean.png)
+![Piqué de l'Arwing vers l'océan (shipY=2.07, pitch=-48°, réacteur éteint)](/images/gameplay/lot1-plunge-to-ocean.webp)
 
-![Détonation à l'impact sur la surface de l'océan (shipY=0.50, vaisseau détruit)](/images/gameplay/lot1-ocean-explosion.png)
+![Détonation à l'impact sur la surface de l'océan (shipY=0.50, vaisseau détruit)](/images/gameplay/lot1-ocean-explosion.webp)
 
-![Écran Game Over sans blur plein écran avec scène 3D vivante derrière](/images/gameplay/lot1-gameover-screen.png)
+![Écran Game Over sans blur plein écran avec scène 3D vivante derrière](/images/gameplay/lot1-gameover-screen.webp)
 
 - **Simulation & reprise (`src/gameplay/missionDirector.js`)** :
   - `startMission()` réinitialise explicitement `state.worldSpeed = 72` afin d'éviter qu'un `Retry Sector` après la phase ambiante post-mort (`worldSpeed = 18`) ne redémarre au ralenti.
@@ -129,7 +129,7 @@ Relevés en direct dans Chrome WebGL2 servi par `./scripts/serve.sh` (ISO `task 
 | Après expiration (`+2.6s`) + tir `15 dmg` | `0.00s` | `0.65` | `85` | `> 0` | `haloVis=false`, `85%` |
 | Victoire Boss 1 → entrée Stage 2 (`enterLevel2`) | `2.88s` | **`0`** | `100` | `0` | Fuite godmode `99s` éliminée |
 
-![Immortalité début de stage : traversée d'un pilier oilrig sous bouclier hex cyan (100% SAFE, 0 dégât)](/images/gameplay/lot2-stage-grace.png)
+![Immortalité début de stage : traversée d'un pilier oilrig sous bouclier hex cyan (100% SAFE, 0 dégât)](/images/gameplay/lot2-stage-grace.webp)
 
 ---
 
@@ -161,7 +161,7 @@ Relevés en direct pendant `bossApproach` avec `fireHeld = true`, `autoFire = tr
 | `bossApproach` (`ORBIT_BOSS`) | `2.92` | `0.36` | **`true`** | `WEAPONS HOLD` | **`false`** | **`0`** | **`3`** | **`100 / 100`** |
 | Après `onBossArm` (`CHASE`) | — | `1.00` | **`false`** | `TWIN` | **`true`** | **`4`** | `3` | Armé & vulnérable |
 
-![Transition bossApproach (ORBIT_BOSS) : WEAPONS HOLD actif, réticules masqués, 0 tir, boss à 100%](/images/gameplay/lot3-boss-weapons-hold.png)
+![Transition bossApproach (ORBIT_BOSS) : WEAPONS HOLD actif, réticules masqués, 0 tir, boss à 100%](/images/gameplay/lot3-boss-weapons-hold.webp)
 
-![Après armement du boss (onBossArm) : armes déverrouillées (TWIN), réticules actifs, 1.5s de grâce SAFE](/images/gameplay/lot3-boss-armed-fire.png)
+![Après armement du boss (onBossArm) : armes déverrouillées (TWIN), réticules actifs, 1.5s de grâce SAFE](/images/gameplay/lot3-boss-armed-fire.webp)
 

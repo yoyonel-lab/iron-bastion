@@ -19,6 +19,9 @@ export default withMermaid(
       ],
     ],
     vite: {
+      build: {
+        chunkSizeWarningLimit: 1600,
+      },
       optimizeDeps: {
         include: ['mermaid', 'elkjs/lib/elk.bundled.js', 'dayjs', 'three', 'three/addons/controls/OrbitControls.js'],
       },

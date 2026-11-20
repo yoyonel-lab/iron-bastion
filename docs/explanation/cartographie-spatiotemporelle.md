@@ -7,7 +7,7 @@ Modélisation volumique de la frame de manœuvre extrudée le long du temps pour
 
 ## 1. Principe directeur : zéro constante statique
 
-Toute grandeur quantitative est produite par l'exécution du code réel du jeu (`src/`) et consommée dynamiquement depuis `docs/data/st4d.constants.json` et `docs/data/st4d.telemetry.json` :
+Toute grandeur quantitative est produite par l'exécution du code réel du jeu (`src/`) et consommée dynamiquement depuis `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.json` :
 
 | Provenance | Définition | Garantie |
 | :--- | :--- | :--- |
@@ -19,7 +19,7 @@ Toute grandeur quantitative est produite par l'exécution du code réel du jeu (
 ```mermaid
 flowchart LR
   SRC["src/ (moteur réel)"] -->|"probes + scans"| C["docs/data/st4d.constants.json"]
-  BOOT["scripts/st4d/bootstrap.mjs<br/>simulation headless 3 secteurs"] -->|"stepPhysics(FIXED_DT)"| T["docs/data/st4d.telemetry.json"]
+  BOOT["scripts/st4d/bootstrap.mjs<br/>simulation headless 3 secteurs"] -->|"stepPhysics(FIXED_DT)"| T["docs/public/data/st4d.telemetry.json"]
   C --> V["ThreeSt4dViewer.vue &amp; St4dConstantsPanel.vue"]
   T --> V
   V --> M["Diagnostics : Pacing, Zones mortes, Murs"]
@@ -53,7 +53,7 @@ flowchart TD
 
 ## 3. Valeurs extraites en direct du moteur
 
-Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/data/st4d.telemetry.json` :
+Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.json` :
 
 <St4dConstantsPanel />
 
@@ -73,7 +73,7 @@ Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/d
 
 ```bash
 task st4d:extract   # Probes + scans -> docs/data/st4d.constants.json
-task st4d:replay    # Ré-simulation 3 secteurs -> docs/data/st4d.telemetry.json
+task st4d:replay    # Ré-simulation 3 secteurs -> docs/public/data/st4d.telemetry.json
 task st4d:sync      # Chaîne complète extract + replay
 ```
 

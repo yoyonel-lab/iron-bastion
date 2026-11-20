@@ -8,10 +8,12 @@ const DOC_CHECKS = [
   { path: 'explanation/boucle-et-rendu-webgl2', mermaidCards: 2 },
   { path: 'explanation/memoire-et-pools', mermaidCards: 1 },
   { path: 'explanation/cartographie-spatiotemporelle', mermaidCards: 2 },
+  { path: 'explanation/machine-a-etats-fsm', images: 4 },
+  { path: 'explanation/mort-transitions-et-combat', images: 6 },
   { path: 'labo/inspecteur-arwing-et-modeles', canvases: 1 },
   { path: 'labo/biomes-et-shaders', canvases: 1 },
   { path: 'labo/scene-acoustique-3d', canvases: 1 },
-  { path: 'labo/cartographie-spatiotemporelle-3d', canvases: 1 },
+  { path: 'labo/cartographie-spatiotemporelle-3d', canvases: 1, st4dRuns: 3 },
   { path: 'reference/benchmarks-mobiles', textMatch: 'Benchmarks' },
 ];
 
@@ -121,6 +123,12 @@ async function waitForRouteExpectation(evalJS, spec) {
 function buildExpectationExpr(spec) {
   if (spec.mermaidCards) {
     return `document.querySelectorAll('.mermaid-card .mermaid-viewport svg').length >= ${spec.mermaidCards}`;
+  }
+  if (spec.images) {
+    return `[...document.querySelectorAll('.vp-doc img')].filter((i) => i.complete && i.naturalWidth > 0).length >= ${spec.images}`;
+  }
+  if (spec.canvases && spec.st4dRuns) {
+    return `[...document.querySelectorAll('canvas')].filter((c) => c.width > 0 && c.height > 0).length >= ${spec.canvases} && (document.querySelector('.st4d-ctrl select')?.options?.length || 0) >= ${spec.st4dRuns}`;
   }
   if (spec.canvases) {
     return `[...document.querySelectorAll('canvas')].filter((c) => c.width > 0 && c.height > 0).length >= ${spec.canvases}`;

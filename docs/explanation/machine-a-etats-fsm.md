@@ -107,13 +107,13 @@ Mesures relevées en direct dans Chrome headless WebGL2 servi par `./scripts/ser
 
 ### Captures WebGL2 inspectées
 
-![État CORRIDOR_PLAY avec panneau Profiler F2 affichant FSM State: CORRIDOR_PLAY](/images/gameplay/fsm-corridor-profiler.png)
+![État CORRIDOR_PLAY avec panneau Profiler F2 affichant FSM State: CORRIDOR_PLAY](/images/gameplay/fsm-corridor-profiler.webp)
 
-![État PAUSED_PHOTO depuis CORRIDOR_PLAY : simulation gelée, projectiles figés en vol, OrbitControls actif](/images/gameplay/fsm-paused-photo.png)
+![État PAUSED_PHOTO depuis CORRIDOR_PLAY : simulation gelée, projectiles figés en vol, OrbitControls actif](/images/gameplay/fsm-paused-photo.webp)
 
-![État STAGE_WARP : transition couverte Secteur 01 vers Secteur 02 Red Canyon avec bannière secteur](/images/gameplay/fsm-stage-warp.png)
+![État STAGE_WARP : transition couverte Secteur 01 vers Secteur 02 Red Canyon avec bannière secteur](/images/gameplay/fsm-stage-warp.webp)
 
-![État VICTORY : fin de campagne Secteur 03 Guiana Amazon sur scène 3D ambiante](/images/gameplay/fsm-victory.png)
+![État VICTORY : fin de campagne Secteur 03 Guiana Amazon sur scène 3D ambiante](/images/gameplay/fsm-victory.webp)
 
 ---
 

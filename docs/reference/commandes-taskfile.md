@@ -46,7 +46,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task perf:db:rebuild` | Reconstruire `benchmarks/benchmarks.sqlite` et `benchmarks-history.json` |
 | `task perf:db:status` | Afficher le résumé SQLite des campagnes archivées |
 | `task st4d:extract` | Extraire le manifeste dynamique ST4D (`docs/data/st4d.constants.json`) depuis `src/` |
-| `task st4d:replay` | Exécuter la ré-simulation headless 3 secteurs (`docs/data/st4d.telemetry.json`) |
+| `task st4d:replay` | Exécuter la ré-simulation headless 3 secteurs (`docs/public/data/st4d.telemetry.json`) |
 | `task st4d:sync` | Régénérer manifeste et télémétrie ST4D (`st4d:extract` + `st4d:replay`) |
 
 ## Déploiement & Bundles IA

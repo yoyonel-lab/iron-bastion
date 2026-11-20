@@ -1,17 +1,18 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
+import { loadSt4dTelemetry } from '../utils/st4dTelemetry.js';
 
 const tab = ref('envelope');
 const c = ref(null);
 const t = ref(null);
 
 onMounted(async () => {
-  const [cMod, tMod] = await Promise.all([
+  const [cMod, tData] = await Promise.all([
     import('../../../data/st4d.constants.json'),
-    import('../../../data/st4d.telemetry.json'),
+    loadSt4dTelemetry(),
   ]);
   c.value = cMod.default || cMod;
-  t.value = tMod.default || tMod;
+  t.value = tData;
 });
 
 const enemyRows = computed(() => {
