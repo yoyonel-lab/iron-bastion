@@ -139,5 +139,16 @@ Mesures relevées en direct dans Chrome headless WebGL2 servi par `./scripts/ser
 | Trace 1.5 s Audio ON `MinorGC` / `Layout` | `3.63 ms` / `3.49 ms` | **`3.31 ms`** / **`2.79 ms`** | **`-8.8%`** / **`-20.1%`** |
 | ST4D Headless Replay (`16 413` steps S1–S3) | `156.91 µs/step` | **`157.68 µs/step`** (`0` erreur, `probe=44`) | Parité (`+0.5%`) |
 
-> [!WARNING]
-> **Matériel cible Redmi Note 13 Pro+ 5G (ADB)** : périphérique non joignable en Wi-Fi (`No route to host`) lors de la campagne Lot 1–4. La baseline archivée de référence reste `2026-11-20T12-51-53-092Z_23090RA98G_iron-bastion-matrix-auto` (`benchmarks/benchmarks.sqlite`) ; une re-mesure `task perf:matrix` sera à exécuter dès reconnexion ADB.
+### Smartphone cible : Redmi Note 13 Pro+ 5G (`23090RA98G`, Android 16, Brave, `task perf:matrix` 5×6)
+
+Run archivé `2026-11-20T14-22-08-139Z_23090RA98G_iron-bastion-matrix-auto` (`ebd1133`) comparé à la dernière archive baseline `2026-11-20T12-51-53-092Z_23090RA98G_iron-bastion-matrix-auto` (`775fc1d`) :
+
+| Preset | S1 Corridor | B1 Bastion | S2 Canyon | B2 Goliath | S3 Amazon | B3 Mecha-Boa |
+|---|---:|---:|---:|---:|---:|---:|
+| **`MOBILE`** | `118.2 → 116.5` | `119.3 → 119.5` | `118.4 → 119.7` | `117.5 → 119.3` | `119.6 → 119.5` | `120.1 → 118.9` |
+| **`PERFORMANCE`** | `118.1 → 117.3` | `102.2 → 119.5` | `119.1 → 118.3` | `118.6 → 118.9` | `116.0 → 104.8` | `111.9 → 118.6` |
+| **`BALANCED`** | `108.5 → 118.6` | `111.1 → 119.8` | `118.3 → 118.1` | `119.3 → 118.1` | `116.2 → 115.9` | `117.4 → 118.8` |
+| **`HIGH`** | `106.1 → 95.0` | `118.2 → 118.9` | `112.6 → 112.9` | `117.6 → 116.9` | `97.1 → 100.1` | `106.5 → 104.5` |
+| **`ULTRA`** | `24.6 → 23.6` | `39.8 → 39.9` | `56.0 → 53.2` | `59.5 → 59.1` | `52.9 → 51.5` | `54.8 → 51.2` |
+
+Trace Chrome normalisée par seconde (`2.5 s` vs `2.5 s`, même fenêtre) : `mainThreadTimelineMs/s` **`-7.9%`** (`764.1 → 703.4 ms/s`), `animationFrameMs/s` **`-7.5%`** (`365.4 → 338.2 ms/s`), `gpuTotalMs/s` **`-1.1%`** (`5115.6 → 5061.4 ms/s`), heap `BALANCED` `-5.7 à -23.8 MB` sur les 6 stages.
