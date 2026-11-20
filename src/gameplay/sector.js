@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 
@@ -21,11 +22,11 @@ function rampMixValue(curr, target, dt) {
 export function createSectorController({
   state,
   kin,
+  fsm,
   sceneryList,
   canyonSceneryList,
   jungleSceneryList,
   outbox,
-  director,
   physicsEngine,
   spawnEnemy,
   spawnRing,
@@ -38,7 +39,7 @@ export function createSectorController({
   }
 
   function getWaterfallFloorY(z) {
-    if (state.level !== 3 || state.phase !== 1) return 0;
+    if (state.level !== 3 || state.fsm.activePhase !== 1) return 0;
     const wf = jungleSceneryList.waterfallRig;
     return wf && z >= wf.currPos.z ? 14.0 : 0.0;
   }
@@ -209,7 +210,7 @@ export function createSectorController({
   }
 
   function stepScenery(dt) {
-    if (state.phase !== 1) return;
+    if (state.fsm.activePhase !== 1) return;
     const activeScenery = getActiveScenery();
     for (let i = 0; i < activeScenery.length; i++) {
       const s = activeScenery[i];
@@ -278,7 +279,7 @@ export function createSectorController({
     state.jungleMix = rampMixValue(state.jungleMix || 0, state.targetJungleMix || 0, dt);
     state.phaseTimer += dt;
     const t = state.phaseTimer;
-    const approaching = director.isActive() && state.transition.seqId === 'bossApproach';
+    const approaching = state.fsm.current === GAME_STATE.BOSS_APPROACH;
     if (!approaching && t > 2.2 + state.waveCursor * 4.0 && state.waveCursor < 11) {
       dispatchSectorWave(state.waveCursor++);
     }
@@ -288,7 +289,7 @@ export function createSectorController({
       spawnRing(r % 2 === 0 ? -10.5 : 10.5, ringFloor + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
     }
     if (!approaching && state.phaseTimer >= state.phase1Duration - 3.0) {
-      director.start('bossApproach');
+      fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
     }
   }
 

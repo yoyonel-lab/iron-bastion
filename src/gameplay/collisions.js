@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { getStateCaps } from '../core/gameFsm.js';
 import { COMBAT_HITBOX } from '../physics/geometry.js';
 
 const _vA = new THREE.Vector3();
@@ -145,7 +146,7 @@ export function createCollisionSystem({
 
   function resolvePlayerHitBoss(p) {
     const b = getActiveBoss();
-    if (state.phase !== 2 || !b.root.visible || b.subPhase === 'SINKING' || (state.bossRevealT ?? 1) < 0.99) {
+    if (!getStateCaps(state.fsm.current).bossVulnerable || !b.root.visible || b.subPhase === 'SINKING') {
       return false;
     }
     if (b.subPhase === 'A' && hitBossShieldGens(b, p)) return true;

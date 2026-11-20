@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { getStateCaps } from '../core/gameFsm.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 
 const _vA = new THREE.Vector3();
@@ -24,13 +25,11 @@ export function createBossSystem({
   state,
   kin,
   outbox,
-  director,
   physicsEngine,
   getActiveBoss,
   spawnEnemyBolt,
   spawnFireball,
   damagePlayer,
-  performVictoryAdvance,
 }) {
   function resetBossSubparts(b, lvl) {
     b.coreHitFlash = 0;
@@ -145,9 +144,6 @@ export function createBossSystem({
     if (Math.floor(b.sinkTimer * expHz) !== Math.floor((b.sinkTimer - dt) * expHz)) {
       _vA.set((Math.random() - 0.5) * 18, 6 + Math.random() * 6, -58 + (Math.random() - 0.5) * 32);
       spawnFireball(_vA, b.sinkTimer > 1.8 ? 2.2 : 1.8, false);
-    }
-    if (!director.isActive() && b.sinkTimer >= 2.8) {
-      performVictoryAdvance();
     }
   }
 
@@ -327,7 +323,7 @@ export function createBossSystem({
   function stepPhase2Boss(dt) {
     const b = getActiveBoss();
     state.phaseTimer += dt;
-    const revealReady = (state.bossRevealT ?? 1) >= 0.99;
+    const revealReady = getStateCaps(state.fsm.current).bossAiActive;
     b.root.scale.setScalar(revealReady ? 1 : lerp(0.84, 1.0, easeInOutCubic(state.bossRevealT ?? 1)));
     if (b.isSerpentine && b.subPhase !== 'SINKING') {
       stepBoaCombatAI(b, dt);

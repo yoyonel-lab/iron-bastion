@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
@@ -61,8 +62,7 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
 
 test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
-  ctx.state.phase = 2;
+  forceGameState(ctx.state, GAME_STATE.BOSS_COMBAT);
   ctx.boss.root.visible = true;
   const enemy = ctx.arenas.acquireEnemy('xfoil');
   enemy.mesh.position.set(2, 6, -25);
@@ -128,12 +128,14 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
 
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, false);
+  assert.equal(ctx.state.fsm.current, GAME_STATE.BOSS_COMBAT);
   assert.equal(flushed, true);
   photo.stepKeyboardOrbit(keys, 0.25);
 
-  ctx.state.transition = { active: true };
+  forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, false);
+  assert.equal(ctx.state.fsm.current, GAME_STATE.BOSS_APPROACH);
 });
 
 test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () => {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SIM_EVENT, createOutbox } from '../core/outbox.js';
+import { createGameFsm, getStateCaps } from '../core/gameFsm.js';
 import { createPhysicsEngine } from '../physics/PhysicsEngine.js';
 import { createTransitionDirector } from './transitionDirector.js';
 import { createCameraRig } from './cameraRig.js';
@@ -12,7 +13,7 @@ import { createMissionDirector } from './missionDirector.js';
 const _vA = new THREE.Vector3();
 
 /**
- * Deterministic 60Hz gameplay simulation orchestrating camera rig, sector progression,
+ * Deterministic 60Hz gameplay simulation orchestrating FSM lifecycle, camera rig, sector progression,
  * combat, collisions, boss AI, and mission transitions. Emits side-effects to an
  * allocation-free outbox ring buffer without touching audio, haptics, or DOM directly.
  */
@@ -40,21 +41,36 @@ export function createSimulation({
   }
 
   function getWaterfallFloorY(z) {
-    if (state.level !== 3 || state.phase !== 1) return 0;
+    if (state.level !== 3 || getStateCaps(state.fsm.current).phase !== 1) return 0;
     const wf = jungleSceneryList.waterfallRig;
     return wf && z >= wf.currPos.z ? 14.0 : 0.0;
   }
 
-  // Forward handles broken across circular subsystem boundaries (director <-> combat <-> mission)
+  function hasNextStage() {
+    return (
+      (state.level === 1 && canyonSceneryList.length > 0) || (state.level === 2 && jungleSceneryList.length > 0)
+    );
+  }
+
+  // Forward handles broken across circular subsystem boundaries (fsm <-> director <-> combat <-> mission)
   let missionApi = null;
   let bossSysApi = null;
+  let directorApi = null;
+
+  const fsm = createGameFsm({
+    state,
+    onExit: (from, to, ev, payload) => directorApi?.onExitState(from, to, ev, payload),
+    onEnter: (to, from, ev, payload) => directorApi?.onEnterState(to, from, ev, payload),
+  });
 
   const physicsEngine = createPhysicsEngine({ state, kin });
 
-  const director = createTransitionDirector({
+  directorApi = createTransitionDirector({
     state,
     kin,
+    fsm,
     outbox,
+    hasNextStage,
     onBossApproachStart: () => {
       missionApi.fleeActiveEnemies();
       outbox.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'approach');
@@ -83,12 +99,11 @@ export function createSimulation({
       b.root.scale.setScalar(1);
       state.invulnTimer = 0;
       state.phaseInvulnTimer = 1.5;
-      state.weaponsHold = false;
       state.trauma = 0;
       bossSysApi.pushBossIntroComms(state.level);
     },
     onVictoryCue: () => outbox.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'victory'),
-    onVictorySwap: () => missionApi.performVictoryAdvance(),
+    onVictorySwap: (nextState) => missionApi.performVictoryAdvance(nextState),
     onDeathSpark: (step) => {
       const side = step % 2 === 0 ? -1.4 : 1.4;
       _vA.set(kin.shipPos.x + side, kin.shipPos.y + 0.35, kin.shipPos.z + 2.2);
@@ -98,16 +113,16 @@ export function createSimulation({
       combat.spawnFireball(kin.shipPos, 2.6, true);
       state.trauma = 0.95;
     },
-    onDeathEnd: () => missionApi.endMission(false, true),
+    onDeathEnd: () => missionApi.finalizeEndMission(false, true),
   });
 
   const combat = createCombatSystem({
     state,
     kin,
+    fsm,
     arenas,
     camera,
     outbox,
-    director,
     physicsEngine,
     getActiveBoss,
     getWaterfallFloorY,
@@ -116,11 +131,11 @@ export function createSimulation({
   const sector = createSectorController({
     state,
     kin,
+    fsm,
     sceneryList,
     canyonSceneryList,
     jungleSceneryList,
     outbox,
-    director,
     physicsEngine,
     spawnEnemy: combat.spawnEnemy,
     spawnRing: combat.spawnRing,
@@ -131,18 +146,17 @@ export function createSimulation({
     state,
     kin,
     outbox,
-    director,
     physicsEngine,
     getActiveBoss,
     spawnEnemyBolt: combat.spawnEnemyBolt,
     spawnFireball: combat.spawnFireball,
     damagePlayer: combat.damagePlayer,
-    performVictoryAdvance: () => missionApi.performVictoryAdvance(),
   });
 
   missionApi = createMissionDirector({
     state,
     kin,
+    fsm,
     boss,
     canyonBoss,
     boaBoss,
@@ -151,7 +165,7 @@ export function createSimulation({
     jungleSceneryList,
     orbitControls,
     outbox,
-    director,
+    director: directorApi,
     sector,
     bossSys: bossSysApi,
     combat,
@@ -189,7 +203,7 @@ export function createSimulation({
 
   function stepDyingWorld(dt) {
     const simDt = dt * (state.timeScale ?? 1);
-    if (state.phase === 1) state.worldScrollZ += state.worldSpeed * simDt;
+    if (state.fsm.activePhase === 1) state.worldScrollZ += state.worldSpeed * simDt;
     sector.stepScenery(simDt);
     combat.stepEnemies(simDt);
     combat.stepProjectiles(simDt);
@@ -202,15 +216,14 @@ export function createSimulation({
       state.endScreenGuardTimer = Math.max(0, state.endScreenGuardTimer - dt);
     }
     state.worldSpeed = Math.max(18, state.worldSpeed * Math.exp(-1.5 * dt));
-    if (state.phase === 1) state.worldScrollZ += state.worldSpeed * dt * 0.55;
+    if (state.fsm.activePhase === 1) state.worldScrollZ += state.worldSpeed * dt * 0.55;
     sector.stepScenery(dt * 0.55);
     combat.stepFireballs(dt * 0.65);
     cameraRig.stepEndedCamera(dt);
   }
 
-  function stepPlayerTimers(simDt) {
-    const introActive = state.transition?.active && state.transition.seqId === 'missionIntro';
-    if (!introActive && state.phaseInvulnTimer > 0) {
+  function stepPlayerTimers(simDt, caps) {
+    if (!caps.freezePhaseInvuln && state.phaseInvulnTimer > 0) {
       state.phaseInvulnTimer = Math.max(0, state.phaseInvulnTimer - simDt);
     }
     if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);
@@ -225,26 +238,29 @@ export function createSimulation({
       state.damageFlashTimer -= dt;
       if (state.damageFlashTimer <= 0) outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 0);
     }
-    director.update(dt);
-    if (!state.started) return;
-    if (state.dying) {
+    fsm.step(dt);
+    directorApi.update(dt);
+
+    const caps = getStateCaps(state.fsm.current);
+    if (caps.worldTick === 'IDLE' || caps.worldTick === 'FROZEN') return;
+    if (caps.worldTick === 'DYING') {
       stepDyingWorld(dt);
       return;
     }
-    if (state.ended) {
+    if (caps.worldTick === 'ENDED_AMBIENT') {
       stepEndedAmbient(dt);
       return;
     }
 
     const simDt = dt * (state.timeScale ?? 1);
-    stepPlayerTimers(simDt);
+    stepPlayerTimers(simDt, caps);
 
     const { boostOffsetZ, targetFocal } = cameraRig.stepThrustAndSpeed(simDt);
     cameraRig.stepShipRig(simDt);
     combat.stepWeaponsAndLock(simDt);
     sector.stepScenery(simDt);
 
-    if (state.phase === 1) sector.stepPhase1Director(simDt);
+    if (caps.phase === 1) sector.stepPhase1Director(simDt);
     else bossSysApi.stepPhase2Boss(simDt);
 
     combat.stepEnemies(simDt);
@@ -256,6 +272,7 @@ export function createSimulation({
 
   return {
     outbox,
+    fsm,
     physicsEngine,
     savePrevState: cameraRig.savePrevState,
     stepPhysics,
@@ -264,7 +281,7 @@ export function createSimulation({
     enterLevel2: missionApi.enterLevel2,
     enterLevel3: missionApi.enterLevel3,
     enterPhase2Boss: missionApi.enterPhase2Boss,
-    skipTransition: () => director.skip(),
+    skipTransition: () => directorApi.skip(),
     spawnHomingBolt: combat.spawnHomingBolt,
     triggerNovaBomb: combat.triggerNovaBomb,
   };

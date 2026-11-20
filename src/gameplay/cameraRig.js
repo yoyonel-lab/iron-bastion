@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring, perlin1D } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { getStateCaps } from '../core/gameFsm.js';
 import { resolveSteerInput } from '../input/steer.js';
 
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -93,8 +94,9 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
       outbox.emit(SIM_EVENT.AUDIO_THRUST, 0.0, 0);
     }
     state.worldSpeed = lerp(state.worldSpeed, targetSpeed, 1 - Math.exp(-7.5 * dt));
-    if (state.phase === 1) state.worldScrollZ += state.worldSpeed * dt;
-    outbox.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, state.phase === 2 ? 1 : 0, state.level);
+    const phase = state.fsm.activePhase;
+    if (phase === 1) state.worldScrollZ += state.worldSpeed * dt;
+    outbox.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, phase === 2 ? 1 : 0, state.level);
     return { boostOffsetZ, targetFocal };
   }
 
@@ -195,7 +197,7 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     const baseFloor = state.plateauY || 0;
     const localY = kin.shipPos.y - baseFloor;
     const diveSlope = baseFloor > 0.2 && baseFloor < 13.8 ? Math.sin((baseFloor / 14.0) * Math.PI) : 0;
-    const isOrbitBoss = state.cinematicCam === 'ORBIT_BOSS';
+    const isOrbitBoss = getStateCaps(state.fsm.current).cameraMode === 'ORBIT_BOSS';
     const camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56;
     const camTargetY = isOrbitBoss ? baseFloor + 11.0 : baseFloor + 8.8 + (localY - 6.5) * 0.68 + diveSlope * 1.4;
     const camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ;

@@ -147,6 +147,7 @@ let loopRef = { flushResumeClock: () => {} };
 const photo = createPhotoController({
   state,
   kin,
+  fsm: sim.fsm,
   arwing,
   boss,
   canyonBoss,

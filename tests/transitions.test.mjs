@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { FIXED_DT } from '../src/core/math.js';
+import { GAME_STATE, GAME_EVENT, createGameFsm } from '../src/core/gameFsm.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -131,6 +132,7 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   const photo = createPhotoController({
     state,
     kin: { focal: 20 },
+    fsm: sim.fsm,
     arwing,
     boss,
     enemies: arenas.allEnemySlots,
@@ -140,8 +142,10 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   });
 
   sim.startMission(false);
+  assert.equal(state.fsm.current, GAME_STATE.STAGE_INTRO);
   sim.skipTransition();
   flush();
+  assert.equal(state.fsm.current, GAME_STATE.CORRIDOR_PLAY);
   state.phaseInvulnTimer = 0;
   assert.equal(state.transition.active, false);
 
@@ -151,6 +155,7 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   stepAndFlush();
   stepAndFlush();
 
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_APPROACH);
   assert.equal(state.transition.active, true);
   assert.equal(state.transition.seqId, 'bossApproach');
   assert.equal(e.fleeing, true);
@@ -160,9 +165,11 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   // Photo mode is blocked while cinematic transition runs
   photo.togglePhotoMode();
   assert.equal(state.simPaused, false);
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_APPROACH);
 
   // Advance into warp-in orbit window (t > 2.2s)
   for (let i = 0; i < 150; i++) stepAndFlush();
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_REVEAL);
   assert.equal(state.phase, 2);
   assert.equal(boss.root.visible, true);
   assert.equal(state.cinematicCam, 'ORBIT_BOSS');
@@ -171,6 +178,7 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   // Skip to completion and verify clean armed state
   sim.skipTransition();
   flush();
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_COMBAT);
   assert.equal(state.transition.active, false);
   assert.equal(state.cinematicCam, 'CHASE');
   assert.equal(state.bossRevealT, 1);
@@ -189,6 +197,7 @@ test('bossVictory performs covered whiteout swap at 2.8s, resets godmode to 3.0s
   sim.triggerNovaBomb();
   flush();
 
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_DEFEATED);
   assert.equal(state.transition.active, true);
   assert.equal(state.transition.seqId, 'bossVictory');
   assert.equal(state.weaponsHold, true);
@@ -201,6 +210,7 @@ test('bossVictory performs covered whiteout swap at 2.8s, resets godmode to 3.0s
 
   // Cross 2.8s -> covered swap to Level 2 + sector banner + warpLinesBoost + 3.0s phase grace (no 99s godmode leak!)
   for (let i = 0; i < 24; i++) stepAndFlush();
+  assert.equal(state.fsm.current, GAME_STATE.STAGE_WARP);
   assert.equal(state.level, 2);
   assert.equal(state.phase, 1);
   assert.equal(state.invulnTimer, 0);
@@ -210,6 +220,7 @@ test('bossVictory performs covered whiteout swap at 2.8s, resets godmode to 3.0s
 
   sim.skipTransition();
   flush();
+  assert.equal(state.fsm.current, GAME_STATE.CORRIDOR_PLAY);
   assert.equal(state.warpLinesBoost, 0);
   assert.equal(state.weaponsHold, false);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);
@@ -300,19 +311,32 @@ test('SoundEngine crossfadeBgm, playStinger, and duckForComms operate on persist
   assert.ok(sfx.duckUntil > sfx.ctx.currentTime);
 });
 
-test('createTransitionDirector runs safely with default callbacks', () => {
+test('createTransitionDirector runs safely with default callbacks driven by gameFsm', () => {
   createDomMock();
   const { state, kin } = createGameState();
-  const d = createTransitionDirector({ state, kin });
-  d.start('bossApproach');
-  d.skip();
-  d.start('bossVictory');
-  d.skip();
-  d.start('playerDeath');
-  d.skip();
-  d.start('missionIntro');
-  d.cancel();
-  assert.equal(d.isActive(), false);
+  let director = null;
+  const fsm = createGameFsm({
+    state,
+    onExit: (from, to) => director?.onExitState(from, to),
+    onEnter: (to) => director?.onEnterState(to),
+  });
+  director = createTransitionDirector({ state, kin, fsm });
+  fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: false });
+  assert.equal(director.isActive(), true);
+  director.skip();
+  assert.equal(fsm.getState(), GAME_STATE.CORRIDOR_PLAY);
+  fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
+  director.skip();
+  assert.equal(fsm.getState(), GAME_STATE.BOSS_COMBAT);
+  fsm.dispatch(GAME_EVENT.BOSS_CORE_DESTROYED);
+  director.skip();
+  assert.equal(fsm.getState(), GAME_STATE.VICTORY);
+  fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: true });
+  fsm.dispatch(GAME_EVENT.SHIELD_DEPLETED);
+  director.skip();
+  assert.equal(fsm.getState(), GAME_STATE.GAME_OVER);
+  director.cancel();
+  assert.equal(director.isActive(), false);
 });
 
 test('all impact sources trigger screen shake and haptics (scenery, enemy, projectile, boss & boa)', () => {

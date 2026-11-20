@@ -339,9 +339,11 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
 
   // Level 2 Boss defeat transitions into Level 3
   sim.enterPhase2Boss(2);
-  canyonBoss.subPhase = 'SINKING';
-  canyonBoss.sinkTimer = 2.85;
-  sim.stepPhysics(1 / 60);
+  canyonBoss.subPhase = 'B';
+  canyonBoss.coreHp = 10;
+  state.bombs = 1;
+  sim.triggerNovaBomb();
+  sim.skipTransition();
   assert.equal(state.level, 3);
   assert.equal(state.phase, 1);
   assert.equal(state.plateauY, 14.0);
@@ -431,6 +433,7 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
   const photo = createPhotoController({
     state,
     kin,
+    fsm: sim.fsm,
     arwing,
     boss,
     canyonBoss,
@@ -447,10 +450,13 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
   state.photoTargetIndex = 3;
   photo.focusPhotoSubject(false);
   assert.ok(document.getElementById('photo-subject').textContent.includes('MECHA-BOA'));
+  photo.togglePhotoMode();
 
   // Defeating Mecha-Boa ends mission victoriously
-  boaBoss.subPhase = 'SINKING';
-  boaBoss.sinkTimer = 2.85;
-  sim.stepPhysics(1 / 60);
+  boaBoss.subPhase = 'B';
+  boaBoss.coreHp = 10;
+  state.bombs = 1;
+  sim.triggerNovaBomb();
+  sim.skipTransition();
   assert.equal(state.ended, true);
 });

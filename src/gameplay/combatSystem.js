@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
 import {
   fireEnemyAttack,
   getEnemyMaxHp,
@@ -27,18 +28,8 @@ const LASER_OFFSETS_T3 = [
   new THREE.Vector3(2.05, -0.28, -1.6),
 ];
 
-const WEAPONS_LOCKED_SEQS = new Set(['missionIntro', 'bossApproach', 'bossVictory', 'playerDeath']);
-
-function isCinematicTransition(s) {
-  return Boolean(s.transition?.active && WEAPONS_LOCKED_SEQS.has(s.transition.seqId));
-}
-
-function canPlayerFire(s) {
-  return Boolean(s.started && !s.ended && !s.dying && !s.simPaused && !isCinematicTransition(s));
-}
-
 function isPhaseInvulnerable(s) {
-  return Boolean(s.dying || s.ended || s.phaseInvulnTimer > 0 || isCinematicTransition(s));
+  return Boolean(getStateCaps(s.fsm.current).invulnerable || s.phaseInvulnTimer > 0);
 }
 
 const IMPACT_SPEC = {
@@ -57,10 +48,10 @@ const IMPACT_SPEC = {
 export function createCombatSystem({
   state,
   kin,
+  fsm,
   arenas,
   camera,
   outbox,
-  director,
   physicsEngine,
   getActiveBoss,
   getWaterfallFloorY,
@@ -201,7 +192,7 @@ export function createCombatSystem({
   }
 
   function spawnHomingBolt(targetObj) {
-    if (!canPlayerFire(state)) return;
+    if (!getStateCaps(state.fsm.current).canLock) return;
     const p = projectilePool.acquire();
     const variant = boltVariants.homing;
     p.mesh.geometry = variant.geo;
@@ -235,7 +226,7 @@ export function createCombatSystem({
     p.mesh.visible = true;
     p.vel.copy(dirVec).normalize().multiplyScalar(speed);
     p.fromPlayer = false;
-    p.fromBoss = state.phase === 2;
+    p.fromBoss = getStateCaps(state.fsm.current).phase === 2;
     p.homing = false;
     p.target = null;
     p.targetGenId = 0;
@@ -253,7 +244,7 @@ export function createCombatSystem({
   }
 
   function damageBossArea(dmg) {
-    if ((state.bossRevealT ?? 1) < 0.99) return;
+    if (!getStateCaps(state.fsm.current).bossVulnerable) return;
     const b = getActiveBoss();
     if (b.subPhase === 'A') {
       for (let i = 0; i < b.shieldGens.length; i++) {
@@ -284,7 +275,8 @@ export function createCombatSystem({
   }
 
   function triggerNovaBomb() {
-    if (state.bombs <= 0 || !canPlayerFire(state)) return;
+    const caps = getStateCaps(state.fsm.current);
+    if (state.bombs <= 0 || !caps.canBomb) return;
     state.bombs--;
     outbox.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
     outbox.emit(SIM_EVENT.HAPTIC_BOMB);
@@ -298,7 +290,7 @@ export function createCombatSystem({
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       damageEnemyPoolByNova(enemyPoolList[pi]);
     }
-    if (state.phase === 2 && getActiveBoss().root.visible) damageBossArea(55);
+    if (caps.bossVulnerable && getActiveBoss().root.visible) damageBossArea(55);
   }
 
   function resolveJoltDir(shipCoord, hitCoord, phase) {
@@ -358,10 +350,6 @@ export function createCombatSystem({
       weaponTier: state.weaponTier,
       bombs: Math.max(2, state.bombs),
     };
-    state.ended = true;
-    state.dying = true;
-    state.shipDestroyed = false;
-    state.weaponsHold = true;
     state.fireHeld = false;
     state.fireHoldTime = 0;
     state.rmbHeld = false;
@@ -385,11 +373,11 @@ export function createCombatSystem({
       'G-Diffuser destroyed! Losing altitude — ejecting!',
       '#ff4c65'
     );
-    director.start('playerDeath');
+    fsm.dispatch(GAME_EVENT.SHIELD_DEPLETED);
   }
 
   function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null) {
-    if (state.ended) return false;
+    if (getStateCaps(state.fsm.current).ended) return false;
     const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
     const pos = hitPos || (hasNextImpactPos ? nextImpactPos : null);
     nextImpactKind = null;
@@ -430,10 +418,11 @@ export function createCombatSystem({
   }
 
   function findLockTarget() {
-    if (!canPlayerFire(state)) return null;
+    const caps = getStateCaps(state.fsm.current);
+    if (!caps.canLock) return null;
     const best = findClosestScreenEnemy();
     const activeBoss = getActiveBoss();
-    if (best || state.phase !== 2 || !activeBoss.root.visible || (state.bossRevealT ?? 1) < 0.99) return best;
+    if (best || !caps.bossVulnerable || !activeBoss.root.visible) return best;
     if (activeBoss.subPhase === 'A') {
       const aliveGen = activeBoss.shieldGens.find((g) => g.alive);
       if (aliveGen) {
@@ -448,9 +437,7 @@ export function createCombatSystem({
 
   function stepWeaponsAndLock(dt) {
     if (state.fireCooldown > 0) state.fireCooldown -= dt;
-    const fireAllowed = canPlayerFire(state);
-    state.weaponsHold = !fireAllowed;
-    if (!fireAllowed) {
+    if (!getStateCaps(state.fsm.current).canFire) {
       state.lockedTarget = null;
       state.lockedTargetGen = 0;
       state.rmbHoldTime = 0;
@@ -491,7 +478,7 @@ export function createCombatSystem({
       stepFleeingEnemy(pool, e, dt);
       return;
     }
-    if (state.level === 3 && state.phase === 1) {
+    if (state.level === 3 && state.fsm.activePhase === 1) {
       const localFloorY = getWaterfallFloorY(e.currPos.z);
       e.floorY = localFloorY;
       if (isSurfaceEnemy(e.kind) && e.pattern !== 'caiman_stalk') {
