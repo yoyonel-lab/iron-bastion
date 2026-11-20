@@ -57,11 +57,108 @@ Mesures relevées en direct dans Chrome headless WebGL2 (départ `shipY = 10.5` 
 
 ![Écran Game Over sans blur plein écran avec scène 3D vivante derrière](/images/gameplay/lot1-gameover-screen.png)
 
-### Benchmarks A/B locaux (Lot 1)
+- **Simulation & reprise (`src/gameplay/missionDirector.js`)** :
+  - `startMission()` réinitialise explicitement `state.worldSpeed = 72` afin d'éviter qu'un `Retry Sector` après la phase ambiante post-mort (`worldSpeed = 18`) ne redémarre au ralenti.
 
-| Scénario (Node local, 60 Hz) | Avant | Après Lot 1 | Delta |
+### Benchmarks A/B (Laptop Vulkan + Redmi Note 13 Pro+ 5G 120 Hz)
+
+#### Laptop (`1280×720`, Vulkan Intel Iris Xe, `4fa8c87` → Lot 1+2+3)
+
+| Suite | Avant (`4fa8c87`) | Après (Lot 1+2+3) | Delta |
 |---|---:|---:|---:|
-| Simulation active (`stepPhysics`, 3000 ticks, avg / p99) | `0.0044 ms` / `0.0489 ms` | `0.0065 ms` / `0.0399 ms` | `+2.1 µs` / `-9.0 µs` |
-| Séquence mort 3 actes + ambient (300 ticks, avg / p99) | *N/A (monde figé)* | `0.0016 ms` / `0.0055 ms` | `1.6 µs`/tick |
+| Desktop `HIGH` + `ULTRA` (12 scénarios, S1→Boss3) | `60.6–60.9 FPS` (`1%L 59.5`) | **`60.4–60.8 FPS`** (`1%L 59.5–59.9`) | Stable (`60 Hz` verrouillé) |
+| `task perf:mobile` (9 scénarios, CPU 4x) | `56.2–60.5 FPS` (`4.31 ms` GPU) | **`60.1–60.5 FPS`** (`3.43 ms` GPU) | **`-20.4%` GPU** |
+| Trace CDP 1.5s `FireAnimationFrame` / `MinorGC` | `473.96 ms` / `3.32 ms` | **`454.90 ms`** / **`2.16 ms`** | **`-4.0%`** / **`-34.9%`** |
+| ST4D Headless Replay (16 593 steps S1–S3) | `162.22 µs/step` | **`156.91 µs/step`** | **`-3.3%`** |
 
-> **Note hardware** : aucun smartphone ADB connecté lors de cette passe (`adb devices` vide) ; le profilage sur cible Redmi Note 13 Pro+ 5G (`task perf:matrix`) reste à exécuter dès connexion de l'appareil.
+#### Smartphone cible : Redmi Note 13 Pro+ 5G (`23090RA98G`, Android 16, Brave, `task perf:matrix` 5×6)
+
+Run archivé `2026-11-20T12-51-53-092Z_23090RA98G_iron-bastion-matrix-auto` comparé à la baseline `85649e4` (19/11) :
+
+| Preset | S1 Corridor | B1 Bastion | S2 Canyon | B2 Goliath | S3 Amazon | B3 Mecha-Boa |
+|---|---:|---:|---:|---:|---:|---:|
+| **`MOBILE`** | `119.7 → 118.2` | `120.3 → 119.3` | `118.1 → 118.4` | `119.9 → 117.5` | `119.3 → 119.6` | `119.5 → 120.1` |
+| **`PERFORMANCE`** | `119.3 → 118.1` | `119.9 → 102.2` | `119.4 → 119.1` | `118.4 → 118.6` | `116.3 → 116.0` | `119.1 → 111.9` |
+| **`BALANCED`** | `117.8 → 108.5` | `119.9 → 111.1` | `117.5 → 118.3` | `118.4 → 119.3` | `110.3 → 116.2` | `104.1 → 117.4` |
+| **`HIGH`** | `111.4 → 106.1` | `115.7 → 118.2` | `97.1 → 112.6` | `110.8 → 117.6` | `94.5 → 97.1` | `82.5 → 106.5` |
+| **`ULTRA`** | `24.6 → 24.6` | `45.4 → 39.8` | `53.7 → 56.0` | `57.8 → 59.5` | `49.0 → 52.9` | `41.6 → 54.8` |
+
+Trace Chrome normalisée par seconde (`ULTRA Boss 3`, `1.5s` vs `2.5s`) : `gpuTotalMs/s` `-4.7%` (`5367.9 → 5115.6 ms/s`), `gpuWebGLMs/s` `-2.2%`, `v8ExecuteMs/s` `-67%`, coût CPU par frame `-21%`.
+
+---
+
+## Lot 2 — Transitions d'immortalité de phase & fix godmode Stage 2/3
+
+### Problèmes initiaux corrigés
+
+1. **Aucune protection en début de stage (`startMission`)** : `sanitizeCombatState()` posait `invulnTimer = 0` dès le départ, y compris pendant le fondu `missionIntro` (`0.55s`).
+2. **Fuite godmode `96s` en Stage 2 et Stage 3** : `triggerBossVictory()` posait `state.invulnTimer = 99` qui n'était jamais réinitialisé dans `enterLevel2()` ni `enterLevel3()`, rendant le joueur silencieusement invincible sur presque tout le stage suivant.
+3. **Terrain non couvert en grâce (`retrySector`)** : `invulnTimer = 2.0` (`<= 5`) laissait passer les collisions terrain (`isTerrain`) et déclenchait quand même secousses/haptiques.
+4. **Absence de retour visuel** : le joueur ne savait ni qu'il était protégé ni quand la protection expirait.
+
+### Architecture mise en place
+
+- **Champ dédié `state.phaseInvulnTimer`** (`src/gameplay/state.js`, `src/gameplay/combatSystem.js`, `src/gameplay/physics.js`) :
+  - Sépare nettement les i-frames post-hit (`invulnTimer = 0.65s`, `terrainInvulnTimer = 0.22s`) de l'**immortalité de phase** (`phaseInvulnTimer` + `isCinematicTransition()`).
+  - Tant que `phaseInvulnTimer > 0` ou qu'une transition cinématique (`missionIntro`, `bossApproach`, `bossVictory`, `playerDeath`) est active, `handleInvulnOrDeflect()` ignore **tous** les impacts (projectiles, ennemis, boss **et** terrain) sans perte de bouclier ni trauma/haptique.
+  - Le compte à rebours `phaseInvulnTimer` est figé pendant `missionIntro` puis décrémenté normalement dès la prise en main.
+- **Matrice des fenêtres d'immortalité (`src/gameplay/missionDirector.js`, `src/gameplay/physics.js`)** :
+
+| Transition / Événement | `phaseInvulnTimer` | `invulnTimer` | Couverture |
+|---|---:|---:|---|
+| `startMission` (Stage 1 / 2 / 3) | `2.5s` (+ `missionIntro`) | `0` | Projectiles, ennemis, terrain |
+| `retrySector` | `2.5s` (+ `missionIntro`) | `0` | Projectiles, ennemis, terrain |
+| `enterLevel2` / `enterLevel3` (après boss) | `3.0s` | `0` *(fix fuite `99s`)* | Projectiles, ennemis, terrain |
+| `bossApproach` (`0 → 4.5s`) + `onBossArm` | Cinématique + `1.5s` | `0` | Projectiles, ennemis, boss, terrain |
+| `enterPhase2Boss` (accès direct) | `1.5s` | `0` | Projectiles, boss, terrain |
+
+- **Retour visuel & HUD (`src/graphics/GraphicEngine.js`, `src/ui/hud.js`)** :
+  - Halo hexagonal cyan doux (`arwing.rollRibbon` / `arwing.hexMat`, réutilisation zéro-allocation) pulsé sur le vaisseau, avec clignotement accéléré dans les `0.6s` finales.
+  - HUD bouclier : `100% · SAFE` + barre cyan lumineuse tant que `phaseInvulnTimer > 0`.
+
+### Vérification formelle WebGL2 (Lot 2)
+
+Relevés en direct dans Chrome WebGL2 servi par `./scripts/serve.sh` (ISO `task play`) :
+
+| Test vérifié | `phaseInvulnTimer` | `invulnTimer` | `shield` | `trauma` | Halo / HUD |
+|---|---:|---:|---:|---:|---|
+| Impact pilier oilrig + tir `30 dmg` en début Stage 1 | `2.48s` | `0` | `100` | `0` | `haloVis=true` (`0.258`), `100% · SAFE` |
+| Après expiration (`+2.6s`) + tir `15 dmg` | `0.00s` | `0.65` | `85` | `> 0` | `haloVis=false`, `85%` |
+| Victoire Boss 1 → entrée Stage 2 (`enterLevel2`) | `2.88s` | **`0`** | `100` | `0` | Fuite godmode `99s` éliminée |
+
+![Immortalité début de stage : traversée d'un pilier oilrig sous bouclier hex cyan (100% SAFE, 0 dégât)](/images/gameplay/lot2-stage-grace.png)
+
+---
+
+## Lot 3 — Désactivation des tirs & protection Boss pendant les transitions
+
+### Problèmes initiaux corrigés
+
+1. **Tirs actifs pendant `bossApproach` (`t = 0 → 4.5s`)** : `stepWeaponsAndLock()`, `triggerNovaBomb()` et le lock-on homing continuaient d'opérer (y compris `state.autoFire` sur mobile) alors que les ennemis fuient et que le boss warp-in sans riposter.
+2. **Boss vulnérable avant armement** : `resolvePlayerHitBoss()` et `damageBossArea()` ne vérifiaient pas `bossRevealT >= 0.99` (contrairement à `bossSystem.js`), permettant de bourriner les générateurs/barbettes pendant `ORBIT_BOSS`.
+
+### Architecture mise en place
+
+- **Source de vérité unique `canPlayerFire(state)` (`src/gameplay/combatSystem.js`)** :
+  - Verrouille **dès `t = 0`** sur `missionIntro`, `bossApproach`, `bossVictory` et `playerDeath`.
+  - Écrit `state.weaponsHold = !canPlayerFire(state)` (lu sans import inter-couches par `GraphicEngine.js`, `hud.js` et `actions.js`).
+  - Coupe en un point unique : lasers clavier/souris/manette, `state.autoFire` mobile, `triggerNovaBomb()` (zéro bombe consommée), `findLockTarget()` et `spawnHomingBolt()` / `releaseHomingLock()`, tout en préservant l'état physique de `fireHeld` pour reprise instantanée dès `onBossArm`.
+- **Défense en profondeur côté Boss (`src/gameplay/collisions.js`, `src/gameplay/combatSystem.js`)** :
+  - `resolvePlayerHitBoss()`, `damageBossArea()` et `findLockTarget()` exigent `(state.bossRevealT ?? 1) >= 0.99`, bloquant même les projectiles tirés juste avant le début de la transition.
+- **Retour visuel (`src/graphics/GraphicEngine.js`, `src/ui/hud.js`)** :
+  - Réticules 3D (`reticleNear` / `reticleFar`) masqués tant que `state.weaponsHold === true`.
+  - Pill arme HUD basculée sur **`WEAPONS HOLD`** (opacité atténuée `0.55`).
+
+### Vérification formelle WebGL2 (Lot 3)
+
+Relevés en direct pendant `bossApproach` avec `fireHeld = true`, `autoFire = true` et appel `triggerNovaBomb()` :
+
+| Phase | `t` (s) | `bossRevealT` | `weaponsHold` | Pill HUD | `reticleVis` | `projActive` | `bombsLeft` | Boss Gen0 HP |
+|---|---:|---:|---|---|---|---:|---:|---:|
+| `bossApproach` (`ORBIT_BOSS`) | `2.92` | `0.36` | **`true`** | `WEAPONS HOLD` | **`false`** | **`0`** | **`3`** | **`100 / 100`** |
+| Après `onBossArm` (`CHASE`) | — | `1.00` | **`false`** | `TWIN` | **`true`** | **`4`** | `3` | Armé & vulnérable |
+
+![Transition bossApproach (ORBIT_BOSS) : WEAPONS HOLD actif, réticules masqués, 0 tir, boss à 100%](/images/gameplay/lot3-boss-weapons-hold.png)
+
+![Après armement du boss (onBossArm) : armes déverrouillées (TWIN), réticules actifs, 1.5s de grâce SAFE](/images/gameplay/lot3-boss-armed-fire.png)
+
