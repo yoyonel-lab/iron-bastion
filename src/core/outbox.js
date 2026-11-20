@@ -39,6 +39,7 @@ export const SIM_EVENT = Object.freeze({
   SECTOR_BANNER: 37,
   AUDIO_ROLL: 38,
   HAPTIC_ROLL: 39,
+  HAPTIC_IMPACT: 40,
 });
 
 /**

@@ -90,6 +90,7 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   ob.emit(SIM_EVENT.HAPTIC_EXPLOSION);
   ob.emit(SIM_EVENT.HAPTIC_BOMB);
   ob.emit(SIM_EVENT.HAPTIC_DAMAGE);
+  ob.emit(SIM_EVENT.HAPTIC_IMPACT);
   ob.emit(SIM_EVENT.HAPTIC_LOCK);
   ob.emit(SIM_EVENT.COMMS_PUSH, 360, 4.0, 0, 0, 'FOX', 'Copy', '#fff');
   ob.emit(SIM_EVENT.EXPOSURE_PULSE, 0.45);
@@ -104,7 +105,7 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   ob.emit(SIM_EVENT.SECTOR_BANNER, 0);
   consumer.flush(ob);
 
-  assert.equal(log.length, 30);
+  assert.equal(log.length, 31);
   assert.deepEqual(pulses, [0.45]);
   assert.deepEqual(fogs, [64]);
   assert.equal(document.getElementById('hud').classList.contains('visible'), true);

@@ -153,21 +153,23 @@ test('createHaptics honours support flag and user setting; NOOP is inert', () =>
   const h = createHaptics(settings, nav);
   assert.equal(h.supported, true);
   h.damage();
+  h.impact();
   h.explosion();
   h.bomb();
   h.roll();
   h.lock();
-  assert.equal(patterns.length, 5);
+  assert.equal(patterns.length, 6);
 
   settings.haptics = false;
   h.damage();
-  assert.equal(patterns.length, 5);
+  assert.equal(patterns.length, 6);
 
   const none = createHaptics({ haptics: true }, {});
   assert.equal(none.supported, false);
   none.damage();
 
   NOOP_HAPTICS.damage();
+  NOOP_HAPTICS.impact();
   NOOP_HAPTICS.explosion();
   NOOP_HAPTICS.bomb();
   NOOP_HAPTICS.roll();
