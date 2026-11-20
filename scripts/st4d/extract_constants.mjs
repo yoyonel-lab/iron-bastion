@@ -815,9 +815,10 @@ export function extractConstants({ write = true, outPath = DEFAULT_OUT } = {}) {
   weapons.playerLaserScan = scanWeaponsFallback();
 
   const stageHit = scanStageAndHitboxes();
+  const pkgName = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).name;
   const constants = {
     schema: 'st4d.constants.v2',
-    sourceRoot: path.basename(ROOT),
+    sourceRoot: pkgName || 'iron-bastion',
     provenanceContract:
       'Every entry carries an exclusive provenance: "probe" (measured by executing real src/ modules) or "scan" (structural AST/regex read with file + line) or "derived" (formula over probe/scan values).',
     pipeline: {

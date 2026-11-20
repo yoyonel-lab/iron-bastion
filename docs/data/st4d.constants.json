@@ -1,6 +1,6 @@
 {
   "schema": "st4d.constants.v2",
-  "sourceRoot": "2026-11-16_15h02-prompt-one-shot-v5-smooth-corridor-kinematics-photo-orbit-mode-uncapped-hz-lofted-craft",
+  "sourceRoot": "iron-bastion",
   "provenanceContract": "Every entry carries an exclusive provenance: \"probe\" (measured by executing real src/ modules) or \"scan\" (structural AST/regex read with file + line) or \"derived\" (formula over probe/scan values).",
   "pipeline": {
     "fixedDt": {
