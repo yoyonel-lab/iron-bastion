@@ -103,7 +103,6 @@ async function flightPhase(session, touch, report) {
     }
   })()`);
   await touch.down(4, 600, 110);
-  await waitFrames(call, 1);
   await touch.move(4, 690, 112);
   await waitUntil(evalJS, 'window.__IRON_BASTION__.state.rollDir === -1', { label: 'touch swipe roll' });
   report.swipe = await snapState(evalJS);
