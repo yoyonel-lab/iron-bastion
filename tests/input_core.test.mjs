@@ -16,6 +16,7 @@ import { NOOP_HAPTICS, createHaptics } from '../src/input/haptics.js';
 import { isCoarsePointer, hasTouchOverride, isTouchPreferred, isPortrait } from '../src/core/device.js';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 
 test('computeStick applies dead-zone, curve, clamp and flips y (up = +1)', () => {
   const out = { knobX: 0, knobY: 0, x: 0, y: 0 };
@@ -80,7 +81,7 @@ test('triggerBarrelRoll respects pause / cooldown and fires haptics + sound once
   triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
   assert.equal(rolls, 0);
 
-  state.started = true;
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
   assert.equal(state.rollDir, 1);
   assert.equal(kin.shipVel.x, -14.5);
@@ -99,6 +100,7 @@ test('triggerBarrelRoll respects pause / cooldown and fires haptics + sound once
 
 test('lock, fire and virtual key helpers mutate shared state', () => {
   const { state, keys } = createGameState();
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   let homings = 0;
   const sim = { spawnHomingBolt: () => homings++ };
 
@@ -260,7 +262,7 @@ test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layou
   assert.ok(rumbles[1].strongMagnitude > rumbles[2].strongMagnitude);
 
   const { state, kin } = createGameState();
-  state.started = true;
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   const sound = {
     playBarrelRoll() {},
     init() {},

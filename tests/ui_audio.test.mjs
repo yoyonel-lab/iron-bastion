@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createComms } from '../src/ui/comms.js';
 import { createHudController } from '../src/ui/hud.js';
@@ -315,9 +316,6 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(applied > 0, true);
 
   const state = {
-    started: true,
-    simPaused: false,
-    phase: 1,
     phaseTimer: 10,
     phase1Duration: 50,
     shield: 25,
@@ -328,6 +326,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lockedTarget: { alive: true, genId: 1, isBossGen: true, gen: boss.shieldGens[0] },
     lockedTargetGen: 1,
   };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   const hud = createHudController({
     state,
     boss,
@@ -357,10 +356,11 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(document.getElementById('shield-bar').style.transform, 'scaleX(0.250)');
   assert.equal(document.getElementById('boost-bar').style.transform, 'scaleX(0.800)');
   assert.equal(document.getElementById('prof-res').textContent, '1280\u00d7720');
+  assert.equal(document.getElementById('prof-fsm').textContent, 'CORRIDOR_PLAY');
   assert.equal(document.getElementById('prof-aud-state').textContent, 'running @ 48.0kHz');
   assert.equal(document.getElementById('prof-aud-voices').textContent, '3 / 32');
 
-  state.phase = 2;
+  forceGameState(state, GAME_STATE.BOSS_COMBAT);
   boss.subPhase = 'A';
   state.weaponTier = 2;
   state.lockedTarget = { alive: true, genId: 1, isBossCore: true };
@@ -414,8 +414,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   });
   state.level = 3;
   state.plateauY = 14;
-  state.phase = 1;
-  state.transition = { active: true, seqId: 'bossApproach' };
+  forceGameState(state, GAME_STATE.BOSS_APPROACH);
   hist[0] = 35;
   hudFull.updateHud(performance.now() + 2500, {
     frameHistoryMs: hist,
@@ -425,8 +424,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.ok(document.getElementById('boss-label').textContent.includes('INCOMING'));
-  state.phase = 2;
-  state.transition = { active: false };
+  forceGameState(state, GAME_STATE.BOSS_COMBAT);
   hudFull.updateHud(performance.now() + 3000, {
     frameHistoryMs: hist,
     frameCount: 1,

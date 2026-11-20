@@ -13,6 +13,7 @@ import {
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 
 test('AudioEngine centralizes SoundEngine calls and routes all SIM_EVENT.AUDIO_* slots', () => {
   createDomMock();
@@ -209,7 +210,7 @@ test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles,
     });
 
   // 1. Phase invulnerability steady + fast-blink end window -> cyan hex ribbon visible
-  state.started = true;
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   state.phaseInvulnTimer = 2.0;
   run(0.5);
   assert.equal(arwing.rollRibbon.visible, true);
@@ -225,24 +226,24 @@ test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles,
   state.rollTimer = 0;
   state.phaseInvulnTimer = 0;
 
-  // 3. weaponsHold hides 3D aim reticles and clears hex ribbon
-  state.weaponsHold = true;
+  // 3. weaponsHold (BOSS_APPROACH) hides 3D aim reticles and clears hex ribbon
+  forceGameState(state, GAME_STATE.BOSS_APPROACH);
   run(1.3);
   assert.equal(arwing.rollRibbon.visible, false);
   assert.equal(arwing.reticleNear.visible, false);
   assert.equal(arwing.reticleFar.visible, false);
-  state.weaponsHold = false;
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   run(1.4);
   assert.equal(arwing.reticleNear.visible, true);
 
-  // 4. dying disables engine plume, contrails, reticles and hex ribbon; shipDestroyed hides shipRoot
-  state.dying = true;
+  // 4. DYING_DIVE disables engine plume, contrails, reticles and hex ribbon; DYING_DETONATE hides shipRoot
+  forceGameState(state, GAME_STATE.DYING_DIVE);
   run(1.5);
   assert.equal(arwing.plumeGroup.visible, false);
   assert.equal(arwing.contrailMat.opacity, 0);
   assert.equal(arwing.reticleNear.visible, false);
   assert.equal(arwing.rollRibbon.visible, false);
-  state.shipDestroyed = true;
+  forceGameState(state, GAME_STATE.DYING_DETONATE);
   run(1.6);
   assert.equal(arwing.shipRoot.visible, false);
 });

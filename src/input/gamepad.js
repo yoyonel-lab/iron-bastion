@@ -1,4 +1,5 @@
 import { computeStick } from './steer.js';
+import { GAME_STATE } from '../core/gameFsm.js';
 import {
   triggerBarrelRoll,
   beginLock,
@@ -106,22 +107,24 @@ export function createGamepadController({
   }
 
   function handleStartPress() {
-    if (!state.started) {
+    const cur = state.fsm.current;
+    if (cur === GAME_STATE.TITLE) {
       sim.startMission(false);
       return;
     }
-    if (!state.ended) {
-      photo.togglePhotoMode();
+    if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return;
+    if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
+      if (state.endScreenGuardTimer > 0) return;
+      if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
+      else sim.startMission(false);
       return;
     }
-    if (state.dying || state.endScreenGuardTimer > 0) return;
-    if (state.canRetrySector) sim.retrySector?.();
-    else sim.startMission(false);
+    photo.togglePhotoMode();
   }
 
   function handleSystem() {
     if (rising(PAD.START)) handleStartPress();
-    if (rising(PAD.Y) && state.simPaused) photoNextTarget(state, photo, sound);
+    if (rising(PAD.Y) && state.fsm.current === GAME_STATE.PAUSED_PHOTO) photoNextTarget(state, photo, sound);
   }
 
   function release() {

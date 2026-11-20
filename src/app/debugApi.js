@@ -133,6 +133,9 @@ export function createDebugApi({
       flushOutbox();
     },
     getBenchmarkStages: () => BENCHMARK_STAGES,
+    fsm: sim.fsm || null,
+    getFsmState: () => state.fsm?.current || null,
+    getFsmHistory: () => sim.fsm?.getHistory?.() || [],
     getDrawCalls: () => renderer.info.render.calls,
     getMemoryInfo: () => ({
       geometries: renderer.info.memory.geometries,

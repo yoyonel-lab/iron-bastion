@@ -139,9 +139,10 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     skipTransition: () => simCalls.push('skipTransition'),
     triggerNovaBomb: () => simCalls.push('triggerNovaBomb'),
     stepPhysics: (dt) => simCalls.push(['stepPhysics', dt]),
+    fsm: { getHistory: () => [{ from: 'TITLE', to: 'STAGE_INTRO' }] },
   };
   const api = createDebugApi({
-    state: {},
+    state: { fsm: { current: 'STAGE_INTRO' } },
     kin: {},
     arwing: {},
     boss: {},
@@ -168,6 +169,8 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   });
 
   assert.equal(Object.isFrozen(api), true);
+  assert.equal(api.getFsmState(), 'STAGE_INTRO');
+  assert.equal(api.getFsmHistory().length, 1);
   assert.equal(api.getBenchmarkStages().length, 6);
   assert.equal(api.getDrawCalls(), 42);
   assert.deepEqual(api.getLoopStats(), { frameCount: 7 });

@@ -41,7 +41,7 @@ function makeRigAndWorld() {
 
 test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, and arenas', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
   ctx.arenas.acquireEnemy('xfoil');
   ctx.arenas.acquireRing(false);
   const p = ctx.arenas.projectilePool.acquire();
@@ -56,7 +56,7 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
   ctx.kin.camShake.set(0.3, 0.2, 0.1);
   ctx.kin.shipJolt.set(0.1, -0.1, 0);
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.28, ...ctx });
-  ctx.state.simPaused = true;
+  forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.3, ...ctx });
 });
 
@@ -140,7 +140,7 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
 
 test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
   let bombs = 0;
   let homings = 0;
   let starts = 0;
@@ -221,13 +221,13 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'keyup', code: 'KeyG' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyP' });
   assert.equal(toggles, 1);
-  ctx.state.simPaused = true;
+  forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   window.dispatchEvent({ type: 'keydown', code: 'Tab', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyR' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyH' });
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   assert.equal(toggles, 2);
-  ctx.state.simPaused = false;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
 
   ctx.state.lockedTarget = { alive: true, genId: 1 };
   ctx.state.lockedTargetGen = 1;
@@ -261,12 +261,12 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   assert.equal(profOpen, false);
 
-  ctx.state.transition = { active: true };
+  forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);
   window.dispatchEvent({ type: 'keydown', code: 'Space' });
-  ctx.state.transition = { active: false };
-  ctx.state.simPaused = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
+  forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   window.dispatchEvent({ type: 'keydown', code: 'Space' });
-  ctx.state.simPaused = false;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
 
   ctx.state.rmbHeld = true;
   ctx.state.rmbHoldTime = 0.35;
@@ -275,34 +275,31 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'mouseup', button: 2 });
   assert.equal(homings, 2);
 
-  ctx.state.started = false;
+  forceGameState(ctx.state, GAME_STATE.TITLE);
   window.dispatchEvent({ type: 'keydown', code: 'ArrowRight', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'ArrowLeft', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'Digit1' });
   window.dispatchEvent({ type: 'keydown', code: 'Digit2' });
   window.dispatchEvent({ type: 'keydown', code: 'Digit3' });
   window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
-  ctx.state.started = true;
-  ctx.state.ended = true;
-  ctx.state.dying = true;
+  forceGameState(ctx.state, GAME_STATE.DYING_DIVE);
   window.dispatchEvent({ type: 'keydown', code: 'Space', preventDefault() {} });
   assert.equal(starts, 8);
-  ctx.state.dying = false;
+  forceGameState(ctx.state, GAME_STATE.GAME_OVER);
   ctx.state.endScreenGuardTimer = 0.3;
   window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
   assert.equal(starts, 8);
   ctx.state.endScreenGuardTimer = 0;
-  ctx.state.canRetrySector = true;
   window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
   assert.equal(retries, 2);
-  ctx.state.canRetrySector = false;
+  forceGameState(ctx.state, GAME_STATE.VICTORY);
   window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
   assert.equal(starts, 10);
 });
 
 test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
   let rafCb = null;
   globalThis.requestAnimationFrame = (cb) => {
     rafCb = cb;

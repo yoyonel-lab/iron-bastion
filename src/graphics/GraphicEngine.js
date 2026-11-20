@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { isCoarsePointer } from '../core/device.js';
 import { clamp, lerp } from '../core/math.js';
+import { getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { createMaterialLibrary } from './materials.js';
@@ -34,10 +35,10 @@ function updatePhaseShieldVisual(arwing, state, dying, liveTime) {
 }
 
 function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
-  const destroyed = Boolean(state.shipDestroyed);
-  const dying = Boolean(state.dying);
-  arwing.shipRoot.visible = !destroyed;
-  if (destroyed) return;
+  const caps = getStateCaps(state.fsm.current);
+  const dying = caps.dying;
+  arwing.shipRoot.visible = caps.shipVisible;
+  if (!caps.shipVisible) return;
 
   arwing.shipRoot.position.lerpVectors(kin.shipPrevPos, kin.shipPos, alpha);
   if (kin.shipPrevJolt && kin.shipJolt) {
@@ -57,8 +58,8 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     arwing.rudders[i].rotation.y = yawRate;
   }
 
-  arwing.plumeGroup.visible = !dying;
-  if (!dying) {
+  arwing.plumeGroup.visible = caps.plumeVisible;
+  if (caps.plumeVisible) {
     const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
     arwing.plumeGroup.scale.set(
       0.85 + thrustNorm * 0.35,
@@ -77,7 +78,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     }
   }
 
-  const showReticles = !dying && !state.ended && !state.weaponsHold;
+  const showReticles = caps.canFire;
   arwing.reticleNear.visible = showReticles;
   arwing.reticleFar.visible = showReticles;
   if (showReticles) {
@@ -89,9 +90,9 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
 }
 
 function updateSpeedLines(speedLines, state, thrustNorm, liveTime) {
-  if (!speedLines || !state.started) return;
+  if (!speedLines || !getStateCaps(state.fsm.current).started) return;
   const warp = state.warpLinesBoost || 0;
-  const scrollPhase = (state.phase === 1 ? state.worldScrollZ : liveTime * 68) + warp * liveTime * 95;
+  const scrollPhase = (state.fsm.activePhase === 1 ? state.worldScrollZ : liveTime * 68) + warp * liveTime * 95;
   const streakLenScale = 0.9 + thrustNorm * 1.65 + warp * 2.4;
   const yOff = state.plateauY || 0;
   speedLines.mat.opacity = clamp(0.1 + thrustNorm * 0.22 + warp * 0.35, 0.08, 0.78);
@@ -231,7 +232,7 @@ export function applyInterpolatedTransforms({
   const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
   updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime);
 
-  if (!state.simPaused) {
+  if (!getStateCaps(state.fsm.current).simFrozen) {
     camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
     if (kin.camPrevShake && kin.camShake) {
       camera.position.x += lerp(kin.camPrevShake.x, kin.camShake.x, alpha);

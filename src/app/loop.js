@@ -1,4 +1,5 @@
 import { FIXED_DT } from '../core/math.js';
+import { getStateCaps } from '../core/gameFsm.js';
 import { applyInterpolatedTransforms } from '../graphics/GraphicEngine.js';
 
 /**
@@ -59,7 +60,7 @@ export function createGameLoop({
   function stepSimulation(realDt) {
     const simStart = performance.now();
     pollInputs(Math.min(realDt, 0.05));
-    if (!state.simPaused) {
+    if (!getStateCaps(state.fsm.current).simFrozen) {
       accumulator += Math.min(realDt, 0.1);
       while (accumulator >= FIXED_DT) {
         sim.savePrevState();
@@ -116,7 +117,7 @@ export function createGameLoop({
     loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
 
-    if (state.started) {
+    if (getStateCaps(state.fsm.current).started) {
       loopStats.frameCount = frameCount;
       hud.updateHud(now, loopStats);
     }

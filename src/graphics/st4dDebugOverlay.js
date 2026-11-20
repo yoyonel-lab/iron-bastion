@@ -224,7 +224,7 @@ function activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryL
 }
 
 function activeBossForLevel(state, boss, canyonBoss, boaBoss) {
-  if (state.phase !== 2) return null;
+  if ((state.fsm?.activePhase ?? state.phase) !== 2) return null;
   if (state.level === 3) return boaBoss;
   if (state.level === 2) return canyonBoss;
   return boss;
@@ -478,7 +478,7 @@ export function createSt4dDebugOverlay({
   }
 
   function updateObstacles(verts, cols, boxCount, hasShip) {
-    if (state.phase !== 1) return false;
+    if ((state.fsm?.activePhase ?? state.phase) !== 1) return false;
     const list = activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryList);
     const color = _cA.setHex(KIND_HEX.obstacle);
     let anyOverlap = false;

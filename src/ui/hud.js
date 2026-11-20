@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PRESETS } from '../core/settings.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 
 const _lockPos = new THREE.Vector3();
 
@@ -108,6 +109,7 @@ export function createHudController({
   const elProfDraw = document.getElementById('prof-draw');
   const elProfMem = document.getElementById('prof-mem');
   const elProfArena = document.getElementById('prof-arena');
+  const elProfFsm = document.getElementById('prof-fsm');
   const elProfCpuSim = document.getElementById('prof-cpu-sim');
   const elProfCpuPrep = document.getElementById('prof-cpu-prep');
   const elProfCpuSub = document.getElementById('prof-cpu-sub');
@@ -127,7 +129,12 @@ export function createHudController({
 
   function updateLockHud() {
     const tgt = state.lockedTarget;
-    if (!tgt || !tgt.alive || (tgt.genId || 0) !== state.lockedTargetGen || state.simPaused) {
+    if (
+      !tgt ||
+      !tgt.alive ||
+      (tgt.genId || 0) !== state.lockedTargetGen ||
+      !getStateCaps(state.fsm.current).canLock
+    ) {
       if (domCache.lockActive) {
         domCache.lockActive = false;
         elLockHud.classList.remove('active');
@@ -164,10 +171,10 @@ export function createHudController({
 
   function updateBossHud() {
     const meta = LEVEL_HUD_META[state.level] || LEVEL_HUD_META[1];
-    if (state.phase === 1) {
+    if (state.fsm.activePhase === 1) {
       const rem = Math.max(0, Math.ceil(state.phase1Duration - state.phaseTimer));
       const plateauTag = state.level === 3 && state.plateauY > 1 ? `${meta.p1Tag} // PLATEAU` : meta.p1Tag;
-      const approaching = state.transition?.active && state.transition.seqId === 'bossApproach';
+      const approaching = state.fsm.current === GAME_STATE.BOSS_APPROACH;
       setText(elPhaseTag, 'phaseTag', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
       setText(elBossLabel, 'bossLbl', approaching ? `INCOMING ${meta.bossName}` : `APPROACHING ${meta.bossName}`);
       setText(elBossPct, 'bossPct', approaching ? 'ALERT' : `00:${String(rem).padStart(2, '0')}`);
@@ -200,6 +207,7 @@ export function createHudController({
       const st = arenas.getStats();
       elProfArena.textContent = `P:${st.projActive}/${st.projCap} E:${st.enemyActive}/${st.enemyCap} F:${st.fbActive}/${st.fbCap}`;
     }
+    if (elProfFsm) elProfFsm.textContent = state.fsm.current;
     elProfCpuSim.textContent = `${lastSimCpuMs.toFixed(2)} ms`;
     elProfCpuPrep.textContent = `${lastPrepCpuMs.toFixed(2)} ms`;
     elProfCpuSub.textContent = `${lastSubCpuMs.toFixed(2)} ms`;
@@ -238,7 +246,8 @@ export function createHudController({
 
     if (isProfilerOpen()) updateProfilerDom(lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs);
 
-    if (state.started && !state.simPaused) {
+    const caps = getStateCaps(state.fsm.current);
+    if (caps.started && !caps.simFrozen) {
       autoFpsCooldown = stepDynamicResScale(fps, settings, applySettingsToEngine, autoFpsCooldown);
     }
     lastTelUpdate = nowMs;
@@ -258,9 +267,10 @@ export function createHudController({
     const bo = Math.round(state.boost);
     setText(elBoostPct, 'boPct', `${bo}%`);
     setBarScale(elBoostBar, 'boW', bo / 100);
+    const weaponsHeld = !getStateCaps(state.fsm.current).canFire;
     const baseWpn = state.weaponTier === 1 ? 'SINGLE' : state.weaponTier === 2 ? 'TWIN' : 'HYPER LASER';
-    setText(elWeaponTier, 'wpn', state.weaponsHold ? 'WEAPONS HOLD' : baseWpn);
-    setStyle(elWeaponTier, 'opacity', 'wpnOp', state.weaponsHold ? '0.55' : '1');
+    setText(elWeaponTier, 'wpn', weaponsHeld ? 'WEAPONS HOLD' : baseWpn);
+    setStyle(elWeaponTier, 'opacity', 'wpnOp', weaponsHeld ? '0.55' : '1');
     setText(elBombsPill, 'bombs', `BOMBS: ${state.bombs}`);
     setText(elScoreVal, 'score', String(state.score).padStart(6, '0'));
 

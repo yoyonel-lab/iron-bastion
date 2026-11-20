@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { createGamepadController, PAD } from '../src/input/gamepad.js';
 
 function makePad() {
@@ -15,7 +16,7 @@ function makePad() {
 function setup() {
   createDomMock();
   const { state, kin, keys } = createGameState();
-  state.started = true;
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   const calls = { bombs: 0, homings: 0, starts: 0, retries: 0, toggles: 0, focus: 0, rolls: 0 };
   const sim = {
     triggerNovaBomb: () => calls.bombs++,
@@ -154,38 +155,43 @@ test('Start launches / replays when idle and toggles photo mode in flight; Y cyc
   const t = setup();
   t.connect();
 
-  t.state.started = false;
+  forceGameState(t.state, GAME_STATE.TITLE);
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.starts, 1);
   t.press(PAD.START, false);
   t.ctl.poll();
 
-  t.state.started = true;
-  t.state.ended = true;
-  t.state.dying = true;
+  forceGameState(t.state, GAME_STATE.DYING_DIVE);
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.starts, 1);
   t.press(PAD.START, false);
   t.ctl.poll();
 
-  t.state.dying = false;
-  t.state.canRetrySector = true;
+  forceGameState(t.state, GAME_STATE.GAME_OVER);
+  t.state.endScreenGuardTimer = 0.2;
+  t.press(PAD.START, true);
+  t.ctl.poll();
+  assert.equal(t.calls.retries, 0);
+  t.press(PAD.START, false);
+  t.ctl.poll();
+
+  t.state.endScreenGuardTimer = 0;
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.retries, 1);
   t.press(PAD.START, false);
   t.ctl.poll();
 
-  t.state.canRetrySector = false;
+  forceGameState(t.state, GAME_STATE.VICTORY);
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.starts, 2);
   t.press(PAD.START, false);
   t.ctl.poll();
 
-  t.state.ended = false;
+  forceGameState(t.state, GAME_STATE.CORRIDOR_PLAY);
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.toggles, 1);
@@ -197,7 +203,7 @@ test('Start launches / replays when idle and toggles photo mode in flight; Y cyc
   assert.equal(t.calls.focus, 0);
   t.press(PAD.Y, false);
   t.ctl.poll();
-  t.state.simPaused = true;
+  forceGameState(t.state, GAME_STATE.PAUSED_PHOTO);
   t.press(PAD.Y, true);
   t.ctl.poll();
   assert.equal(t.calls.focus, 1);

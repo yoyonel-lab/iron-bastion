@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   GAME_STATE,
   GAME_EVENT,
@@ -214,4 +216,29 @@ test('createFsmState, forceGameState, and createGameFsm tolerate bare state obje
   syncStateFromFsm(s3);
   assert.equal(s3.phase, 2);
   assert.equal(s3.weaponsHold, false);
+});
+
+function walkJsFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkJsFiles(full, out);
+    else if (entry.name.endsWith('.js')) out.push(full);
+  }
+  return out;
+}
+
+test('SSOT invariant: zero direct writes to derived FSM state flags outside src/core/gameFsm.js', () => {
+  const forbiddenWrite =
+    /\bstate\.(started|ended|dying|shipDestroyed|canRetrySector|phase|simPaused|weaponsHold|cinematicCam)\s*=(?!=)|\bstate\.transition\.(active|seqId|t|dur)\s*=(?!=)/g;
+  const violations = [];
+  for (const file of walkJsFiles('src')) {
+    const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+    if (rel === 'src/core/gameFsm.js') continue;
+    const src = fs.readFileSync(file, 'utf8');
+    for (const m of src.matchAll(forbiddenWrite)) {
+      const line = src.slice(0, m.index).split('\n').length;
+      violations.push(`${rel}:${line} -> ${m[0].trim()}`);
+    }
+  }
+  assert.deepEqual(violations, []);
 });

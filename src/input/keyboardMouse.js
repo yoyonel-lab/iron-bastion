@@ -1,4 +1,5 @@
 import { blurActiveControl } from '../core/settings.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
 import {
   triggerBarrelRoll,
@@ -68,13 +69,15 @@ function handleStartScreenKey(e, sim) {
 }
 
 function handleMenuKey(e, state, sim) {
-  if (!state.started) return handleStartScreenKey(e, sim);
-  if (state.ended) {
-    if (state.dying || state.endScreenGuardTimer > 0) return true;
+  const cur = state.fsm.current;
+  if (cur === GAME_STATE.TITLE) return handleStartScreenKey(e, sim);
+  if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return true;
+  if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
+    if (state.endScreenGuardTimer > 0) return true;
     if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
       e.preventDefault();
       blurActiveControl();
-      if (state.canRetrySector) sim.retrySector?.();
+      if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
       else sim.startMission(false);
       return true;
     }
@@ -91,7 +94,7 @@ function handleEscapeKey(state, photo, ui) {
     ui.toggleProfiler(false);
     return true;
   }
-  if (state.simPaused) {
+  if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
     photo.togglePhotoMode();
     return true;
   }
@@ -99,7 +102,7 @@ function handleEscapeKey(state, photo, ui) {
 }
 
 function handlePhotoKey(e, state, photo, sound) {
-  if (!state.simPaused) return false;
+  if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO) return false;
   if (e.code === 'Tab') {
     e.preventDefault();
     photoNextTarget(state, photo, sound);
@@ -157,8 +160,9 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
 
 function handleCombatKey(e, ctx) {
   const { state, kin, sound, sim, haptics } = ctx;
-  if (!state.started || state.ended || state.simPaused) return;
-  if (state.transition?.active && e.code === 'Space') {
+  const caps = getStateCaps(state.fsm.current);
+  if (!caps.started || caps.ended || caps.simFrozen) return;
+  if (caps.canSkipTransition && e.code === 'Space') {
     sim.skipTransition?.();
     return;
   }
@@ -290,7 +294,8 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
   });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
-    if (state.simPaused || !state.started || state.ended) return;
+    const caps = getStateCaps(state.fsm.current);
+    if (!caps.started || caps.ended || caps.simFrozen) return;
     sound.init();
     blurActiveControl();
     if (e.button === 0) state.fireHeld = true;

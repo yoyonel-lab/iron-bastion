@@ -1,4 +1,5 @@
 import { NOOP_HAPTICS } from './haptics.js';
+import { getStateCaps } from '../core/gameFsm.js';
 
 /**
  * Input-source agnostic gameplay actions shared by keyboard, mouse, touch and gamepad.
@@ -8,7 +9,7 @@ import { NOOP_HAPTICS } from './haptics.js';
 export const ROLL_BUFFER_SEC = 0.12;
 
 export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTICS) {
-  if (state.simPaused || !state.started || state.ended) return;
+  if (!getStateCaps(state.fsm.current).canRoll) return;
   const dir = code === 'KeyQ' ? 1 : -1;
   if (state.rollTimer > 0 || state.rollCooldown > 0) {
     state.rollBufferTimer = ROLL_BUFFER_SEC;
@@ -31,14 +32,7 @@ export function beginLock(state) {
 
 export function releaseHomingLock(state, sim) {
   const tgt = state.lockedTarget;
-  if (
-    !state.weaponsHold &&
-    !state.dying &&
-    !state.ended &&
-    tgt &&
-    tgt.alive &&
-    (tgt.genId || 0) === state.lockedTargetGen
-  ) {
+  if (getStateCaps(state.fsm.current).canLock && tgt && tgt.alive && (tgt.genId || 0) === state.lockedTargetGen) {
     sim.spawnHomingBolt(tgt);
   }
   state.rmbHeld = false;
