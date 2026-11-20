@@ -31,7 +31,7 @@ Ce guide décrit les méthodes de pilotage supportées par **Iron Bastion** et l
 
 - **Stick gauche / D-Pad** : tangage et roulis.
 - **Combat** : `A` Tir, `X` Lock Homing (maintien puis relâcher), `B` Nova Bomb, `LB`/`RB` Barrel Roll (`buffer 120 ms`), `RT`/`LT` Boost/Aérofrein analogiques ou digitaux.
-- **Vibrations** : retour `dual-rumble` via `vibrationActuator` (configurable dans `F3`).
+- **Vibrations** : retour `dual-rumble` manette (`vibrationActuator`) et vibrations mobiles (`navigator.vibrate`) différenciant chocs physiques (`impact` : décor, abordage ennemi, rayon/corps boss), impacts projectiles (`damage`) et actions (`roll`, `lock`, `bomb`), activables/désactivables dans `F3`.
 - **Session & Photo** : `Start` pour lancer/rejouer ou basculer en Mode Photo, `Y` pour changer de cible en Mode Photo.
 
 ## Mode Photo (`P`)

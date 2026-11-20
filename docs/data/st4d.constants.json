@@ -1303,7 +1303,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 167,
+          "line": 176,
           "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
         },
         "value": 198
@@ -1312,7 +1312,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 351,
+          "line": 411,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1321,7 +1321,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 202,
+          "line": 211,
           "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
         },
         "value": 58
@@ -1330,7 +1330,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 217,
+          "line": 227,
           "expr": "p.damage = 11; p.life = 3.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; if (!silent)"
         },
         "damage": 11,
@@ -1341,7 +1341,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 472,
+            "line": 533,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -1350,7 +1350,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 195,
+            "line": 204,
             "expr": "p.damage = 48; p.life = 2.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; outbox.emit(SIM_EVENT.AUDIO_HOMING)"
           },
           "damage": 48,
@@ -1375,9 +1375,9 @@
         }
       },
       "barbette": {
-        "fireCooldownMin": 0.0101,
-        "fireCooldownMax": 2.709,
-        "telegraphMaxCdVisible": 0.5497,
+        "fireCooldownMin": 0.0106,
+        "fireCooldownMax": 2.7496,
+        "telegraphMaxCdVisible": 0.5498,
         "provenance": "probe",
         "src": {
           "file": "src/gameplay/bossSystem.js:stepSingleBarbette"
@@ -1808,7 +1808,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 251,
+        "line": 261,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -1819,7 +1819,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 252,
+        "line": 262,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -1847,7 +1847,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 155,
+          "line": 199,
           "expr": "camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56"
         },
         "value": 0.56
@@ -1856,7 +1856,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 156,
+          "line": 200,
           "expr": "baseFloor + 8.8 + (localY - 6.5) * 0.68"
         },
         "neutralAltitude": 6.5,
@@ -1866,7 +1866,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 162,
+          "line": 206,
           "expr": "lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42"
         },
         "value": 0.42
@@ -1875,7 +1875,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 163,
+          "line": 207,
           "expr": "lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55"
         },
         "orbitAlt": 6.5,
@@ -1887,7 +1887,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 157,
+          "line": 201,
           "expr": "camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ"
         },
         "orbit": -12,
@@ -1897,7 +1897,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 164,
+          "line": 208,
           "expr": "lookTargetZ = isOrbitBoss ? -58.0 : -52.0"
         },
         "orbit": -58,
@@ -1907,7 +1907,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 158,
+          "line": 202,
           "expr": "stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt)"
         },
         "value": 7
@@ -1916,7 +1916,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 165,
+          "line": 209,
           "expr": "[kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring( kin.lookPos.x, kin.lookVel.x, lookTargetX, 8.5,"
         },
         "omega": 8.5
@@ -1925,7 +1925,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 103,
+          "line": 105,
           "expr": "applyBorderCushion(steer.x * 26.0, kin.shipPos.x, -26, 26, 2.8)"
         },
         "vMax": 26,
@@ -1937,7 +1937,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 104,
+          "line": 106,
           "expr": "applyBorderCushion(steer.y * 19.5, localY, 2.2, 20.5, 2.6)"
         },
         "vMax": 19.5,
@@ -1949,7 +1949,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 105,
+          "line": 107,
           "expr": "velAlpha = 1 - Math.exp(-9.5 * dt)"
         },
         "value": 9.5
@@ -1958,7 +1958,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 112,
+          "line": 114,
           "expr": "kin.aimYaw = lerp(kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -1970,7 +1970,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 196,
+          "line": 157,
           "expr": "maxRad = 0.031416;"
         },
         "value": 0.031416
@@ -2064,7 +2064,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 395,
+        "line": 455,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2074,7 +2074,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 395,
+        "line": 455,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2103,7 +2103,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 404,
+        "line": 465,
         "expr": "damagePlayer(18); _vA.copy(e.currPos);"
       },
       "value": 18
@@ -2121,7 +2121,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 289,
+        "line": 347,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2157,7 +2157,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 251,
+        "line": 261,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2166,7 +2166,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 275,
+        "line": 285,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2175,7 +2175,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 265,
+        "line": 275,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
@@ -2184,7 +2184,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 72,
+        "line": 81,
         "expr": "f.life = big ? 1.15 : 0.65"
       },
       "big": 1.15,
@@ -2293,7 +2293,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 103,
+        "line": 104,
         "expr": "b.beamHitCooldown = 0.35;"
       },
       "value": 0.35
@@ -2302,7 +2302,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 102,
+        "line": 103,
         "expr": "damagePlayer(16); b.beamHitCooldown"
       },
       "value": 16
@@ -2311,7 +2311,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 208,
+        "line": 209,
         "expr": "b.beamTimer = b.isSerpentine ? boaDur : 1.55; b.beamTarget.copy"
       },
       "standard": 1.55
@@ -2320,7 +2320,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 207,
+        "line": 208,
         "expr": "const boaDur = b.subPhase === 'B' ? 1.15 : 1.25;"
       },
       "phaseB": 1.15,
@@ -2330,7 +2330,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 188,
+        "line": 189,
         "expr": "b.beamTimer = b.isSerpentine ? 1.0 : 1.05; setBeamVis(b, Boolean(b.isSerpentine), false, true);"
       },
       "serpentine": 1,
@@ -2360,7 +2360,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 124,
+        "line": 125,
         "expr": "const baseCd = state.level >= 2 ? 1.35 : 1.85;"
       },
       "lvl2": 1.35,
@@ -2370,7 +2370,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 125,
+        "line": 126,
         "expr": "bar.fireCooldown = baseCd + Math.random() * 0.9;"
       },
       "value": 0.9
@@ -2379,7 +2379,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 119,
+        "line": 120,
         "expr": "bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;"
       },
       "value": 0.55
@@ -2388,7 +2388,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 128,
+        "line": 129,
         "expr": "spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54)"
       },
       "lvl2": 60,
@@ -2398,7 +2398,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 161,
+        "line": 162,
         "expr": "b.coreFireTimer = b.isAerial ? 1.2 : 1.55;"
       },
       "aerial": 1.2,
@@ -2408,7 +2408,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 168,
+        "line": 169,
         "expr": "spawnEnemyBolt(_vA, _vC, b.isAerial ? 64 : 58"
       },
       "aerial": 64,
@@ -2429,7 +2429,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/missionDirector.js",
-        "line": 159,
+        "line": 163,
         "expr": "b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
       },
       "lvl3": 320,
@@ -2593,7 +2593,8 @@
     "TRANSITION_VEIL": 36,
     "SECTOR_BANNER": 37,
     "AUDIO_ROLL": 38,
-    "HAPTIC_ROLL": 39
+    "HAPTIC_ROLL": 39,
+    "HAPTIC_IMPACT": 40
   },
   "derived": {
     "maneuverWidthU": 52,

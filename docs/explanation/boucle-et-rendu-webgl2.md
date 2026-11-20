@@ -39,9 +39,9 @@ flowchart LR
   REND --> HUD["hud.updateHud(now)<br/>Dirty-check DOM (200ms telemetry)"]
 ```
 
-- **Déterminisme gameplay (`src/app/loop.js` + `src/gameplay/physics.js`)** : les collisions, trajectoires homing, ressorts et vagues avancent par pas exacts `FIXED_DT = 1/60 s`, quel que soit le taux de rafraîchissement réel de l'écran.
-- **Fluidité visuelle ([GraphicEngine.js](../../src/graphics/GraphicEngine.js))** : `applyInterpolatedTransforms` interpole chaque entité entre `prevPos`/`currPos` (`lerpVectors`) et `prevQuat`/`currQuat` (`slerpQuaternions`) via `alpha = accumulator / FIXED_DT` sans allocation mémoire.
-- **Séparation logique / effets ([outbox.js](../../src/core/outbox.js))** : la simulation pousse des événements dans un ring buffer `SIM_EVENT` consommé par [outboxConsumer.js](../../src/app/outboxConsumer.js), puis routé vers `AudioEngine.processOutboxEvent`, haptics et DOM.
+- **Déterminisme gameplay (`src/app/loop.js` + `src/gameplay/physics.js`)** : les collisions, trajectoires homing, ressorts et vagues avancent par pas exacts `FIXED_DT = 1/60 s`, quel que soit le taux de rafraîchissement réel de l'écran. La caméra ([cameraRig.js](../../src/gameplay/cameraRig.js)) est évaluée *après* les systèmes de décor, boss et combat pour appliquer le `trauma` d'impact dès le tick courant.
+- **Fluidité visuelle ([GraphicEngine.js](../../src/graphics/GraphicEngine.js))** : `applyInterpolatedTransforms` interpole chaque entité entre `prevPos`/`currPos` (`lerpVectors`), `prevQuat`/`currQuat` (`slerpQuaternions`), ainsi que `camShake` (position caméra) et `shipJolt` (`arwing.shipRoot.position`), via `alpha = accumulator / FIXED_DT` sans allocation mémoire.
+- **Séparation logique / effets ([outbox.js](../../src/core/outbox.js))** : la simulation pousse des événements dans un ring buffer `SIM_EVENT` consommé par [outboxConsumer.js](../../src/app/outboxConsumer.js), puis routé vers `AudioEngine.processOutboxEvent`, haptics (`HAPTIC_DAMAGE`, `HAPTIC_IMPACT`, `HAPTIC_LOCK`, `HAPTIC_BOMB`) et DOM.
 
 ## 3. Cinématique de vol et ressorts critiquement amortis (`zeta = 1.0`)
 
