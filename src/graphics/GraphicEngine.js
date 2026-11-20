@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { isCoarsePointer } from '../core/device.js';
-import { clamp } from '../core/math.js';
+import { clamp, lerp } from '../core/math.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { createMaterialLibrary } from './materials.js';
@@ -13,6 +13,11 @@ const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 function updateArwingVisuals(arwing, kin, thrustNorm, alpha, liveTime) {
   arwing.shipRoot.position.lerpVectors(kin.shipPrevPos, kin.shipPos, alpha);
+  if (kin.shipPrevJolt && kin.shipJolt) {
+    arwing.shipRoot.position.x += lerp(kin.shipPrevJolt.x, kin.shipJolt.x, alpha);
+    arwing.shipRoot.position.y += lerp(kin.shipPrevJolt.y, kin.shipJolt.y, alpha);
+    arwing.shipRoot.position.z += lerp(kin.shipPrevJolt.z, kin.shipJolt.z, alpha);
+  }
   arwing.attitudePivot.quaternion.slerpQuaternions(kin.prevAttitudeQuat, kin.currAttitudeQuat, alpha);
   arwing.attitudePivot.position.y = Math.sin(liveTime * Math.PI * 2 * 0.55) * 0.04;
   arwing.rollSpinPivot.quaternion.slerpQuaternions(kin.prevRollQuat, kin.currRollQuat, alpha);
@@ -193,6 +198,11 @@ export function applyInterpolatedTransforms({
 
   if (!state.simPaused) {
     camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
+    if (kin.camPrevShake && kin.camShake) {
+      camera.position.x += lerp(kin.camPrevShake.x, kin.camShake.x, alpha);
+      camera.position.y += lerp(kin.camPrevShake.y, kin.camShake.y, alpha);
+      camera.position.z += lerp(kin.camPrevShake.z, kin.camShake.z, alpha);
+    }
     camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
     camera.setFocalLength(kin.focal);
   } else {

@@ -95,6 +95,10 @@ export function createGameState() {
     camPrevQuat: new THREE.Quaternion(),
     camRoll: 0,
     camRollVel: 0,
+    camShake: new THREE.Vector3(),
+    camPrevShake: new THREE.Vector3(),
+    shipJolt: new THREE.Vector3(),
+    shipPrevJolt: new THREE.Vector3(),
     focal: 20,
     focalVel: 0,
   };

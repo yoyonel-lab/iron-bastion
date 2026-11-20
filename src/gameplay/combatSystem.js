@@ -27,6 +27,15 @@ const LASER_OFFSETS_T3 = [
   new THREE.Vector3(2.05, -0.28, -1.6),
 ];
 
+const IMPACT_SPEC = {
+  terrain: { trauma: 0.82, jolt: 0.28, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  enemy: { trauma: 0.76, jolt: 0.25, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  boss_physical: { trauma: 0.88, jolt: 0.34, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  boss_beam: { trauma: 0.8, jolt: 0.26, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  boss_bolt: { trauma: 0.68, jolt: 0.22, haptic: SIM_EVENT.HAPTIC_DAMAGE },
+  projectile: { trauma: 0.58, jolt: 0.18, haptic: SIM_EVENT.HAPTIC_DAMAGE },
+};
+
 /**
  * Combat pools and stepping: player/enemy/homing weapons, nova bombs,
  * damage/deflects, G-rings, fireballs, and active enemy stepping.
@@ -46,10 +55,10 @@ export function createCombatSystem({
   const bossGenProxy = { isBossGen: true, gen: null, currPos: new THREE.Vector3(), alive: true, genId: 1 };
   const bossCoreProxy = { isBossCore: true, currPos: new THREE.Vector3(), alive: true, genId: 1 };
 
-  let hitEnemies = () => false;
-  let hitBoss = () => false;
-  let onDestroyGen = () => {};
-  let onBossVictory = () => {};
+  let hitEnemies = null;
+  let hitBoss = null;
+  let onDestroyGen = null;
+  let onBossVictory = null;
 
   function bindCollisionHooks({
     resolvePlayerHitEnemies,
@@ -211,6 +220,7 @@ export function createCombatSystem({
     p.mesh.visible = true;
     p.vel.copy(dirVec).normalize().multiplyScalar(speed);
     p.fromPlayer = false;
+    p.fromBoss = state.phase === 2;
     p.homing = false;
     p.target = null;
     p.targetGenId = 0;
@@ -234,13 +244,13 @@ export function createCombatSystem({
         const gen = b.shieldGens[i];
         if (gen.alive) {
           gen.hp -= dmg;
-          if (gen.hp <= 0) onDestroyGen(gen);
+          if (gen.hp <= 0) onDestroyGen?.(gen);
           break;
         }
       }
     } else if (b.subPhase === 'B') {
       b.coreHp -= dmg;
-      if (b.coreHp <= 0) onBossVictory();
+      if (b.coreHp <= 0) onBossVictory?.();
     }
   }
 
@@ -275,25 +285,73 @@ export function createCombatSystem({
     if (state.phase === 2 && getActiveBoss().root.visible) damageBossArea(55);
   }
 
-  function damagePlayer(amount, isTerrain = false) {
-    if (state.ended) return;
-    if (isTerrain) {
-      if (state.terrainInvulnTimer > 0 || state.invulnTimer > 5) return;
-      state.terrainInvulnTimer = 0.22;
-    } else {
-      if (state.invulnTimer > 0) return;
-      if (state.rollTimer > 0) {
-        outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
-        return;
-      }
-      state.invulnTimer = 0.65;
+  function resolveJoltDir(shipCoord, hitCoord, phase) {
+    if (hitCoord !== null) return shipCoord >= hitCoord ? 1 : -1;
+    return Math.sin(phase) >= 0 ? 1 : -1;
+  }
+
+  function applyImpactFeedback(impactType, scale = 1.0, hitPos = null) {
+    const spec = IMPACT_SPEC[impactType] || IMPACT_SPEC.projectile;
+    state.trauma = clamp(state.trauma + spec.trauma * scale, 0, 1);
+    if (kin.shipJolt) {
+      const mag = spec.jolt * scale;
+      const sx = resolveJoltDir(kin.shipPos.x, hitPos ? hitPos.x : null, state.simTime * 37);
+      const sy = resolveJoltDir(kin.shipPos.y, hitPos ? hitPos.y : null, state.simTime * 29);
+      kin.shipJolt.x = clamp(kin.shipJolt.x + sx * mag, -0.5, 0.5);
+      kin.shipJolt.y = clamp(kin.shipJolt.y + sy * mag * 0.85, -0.5, 0.5);
     }
+    outbox.emit(spec.haptic);
+  }
+
+  function handleInvulnOrDeflect(isTerrain, kind, hitPos) {
+    if (!isTerrain && state.rollTimer > 0) {
+      outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
+      if (kind === 'enemy' || kind === 'boss_physical') applyImpactFeedback(kind, 0.5, hitPos);
+      else {
+        state.trauma = clamp(state.trauma + 0.18, 0, 1);
+        outbox.emit(SIM_EVENT.HAPTIC_LOCK);
+      }
+      return true;
+    }
+    if (state.invulnTimer > 5) return true;
+    if (isTerrain && state.terrainInvulnTimer > 0) {
+      applyImpactFeedback('terrain', 0.35, hitPos);
+      return true;
+    }
+    if (!isTerrain && state.invulnTimer > 0) {
+      applyImpactFeedback(kind, 0.5, hitPos);
+      return true;
+    }
+    return false;
+  }
+
+  let nextImpactKind = null;
+  const nextImpactPos = new THREE.Vector3();
+  let hasNextImpactPos = false;
+
+  function setNextImpact(kind, pos = null) {
+    nextImpactKind = kind;
+    hasNextImpactPos = Boolean(pos);
+    if (pos) nextImpactPos.copy(pos);
+  }
+
+  function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null) {
+    if (state.ended) return false;
+    const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
+    const pos = hitPos || (hasNextImpactPos ? nextImpactPos : null);
+    nextImpactKind = null;
+    hasNextImpactPos = false;
+    if (handleInvulnOrDeflect(isTerrain, kind, pos)) return false;
+
+    if (isTerrain) state.terrainInvulnTimer = 0.22;
+    else state.invulnTimer = 0.65;
+
     state.shield = Math.max(0, state.shield - amount);
-    state.trauma = clamp(state.trauma + 0.55, 0, 1);
+    applyImpactFeedback(kind, 1.0, pos);
+    if (kind === 'terrain') spawnFireball(kin.shipPos, 0.72, false);
     state.damageFlashTimer = 0.14;
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
     outbox.emit(SIM_EVENT.AUDIO_DAMAGE);
-    outbox.emit(SIM_EVENT.HAPTIC_DAMAGE);
 
     if (state.shield <= 0) {
       state.checkpoint = {
@@ -306,7 +364,9 @@ export function createCombatSystem({
       outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
       director.start('playerDeath');
     }
+    return true;
   }
+  damagePlayer.setNext = setNextImpact;
 
   function findClosestScreenEnemy() {
     let best = null;
@@ -401,6 +461,7 @@ export function createCombatSystem({
       fireEnemyAttack(e, kin.shipPos, spawnEnemyBolt);
     }
     if (physicsEngine.intersectsEnemyPlayer(e)) {
+      setNextImpact('enemy', e.currPos);
       damagePlayer(18);
       _vA.copy(e.currPos);
       pool.releaseSlotIndex(e.poolIdx);
@@ -484,10 +545,10 @@ export function createCombatSystem({
       steerHomingProjectile(p, dt);
       p.currPos.addScaledVector(p.vel, dt);
       let consumed = false;
-      if (p.fromPlayer) consumed = hitEnemies(p) || hitBoss(p);
+      if (p.fromPlayer) consumed = hitEnemies?.(p) || hitBoss?.(p);
       else if (physicsEngine.intersectsEnemyBoltPlayer(p)) {
         consumed = true;
-        damagePlayer(p.damage);
+        damagePlayer(p.damage, false, p.fromBoss ? 'boss_bolt' : 'projectile', p.currPos);
       }
       if (consumed) projectilePool.releaseSlotIndex(p.poolIdx);
     }

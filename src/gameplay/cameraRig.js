@@ -33,6 +33,8 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     kin.prevRollQuat.copy(kin.currRollQuat);
     kin.camPrevPos.copy(kin.camPos);
     kin.camPrevQuat.copy(kin.camQuat);
+    kin.camPrevShake?.copy(kin.camShake);
+    kin.shipPrevJolt?.copy(kin.shipJolt);
 
     const activeScenery = getActiveScenery();
     for (let i = 0; i < activeScenery.length; i++) {
@@ -147,6 +149,48 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
   }
 
+  function stepCameraShake(dt) {
+    if (state.trauma > 0.001) {
+      state.traumaTime += dt * 26.0;
+      const tAmp = Math.min(1, state.trauma * 1.45);
+      const tSq = tAmp * tAmp;
+      const maxRad = 0.031416;
+      const pitch = perlin1D(state.traumaTime) * maxRad * tSq;
+      const yaw = perlin1D(state.traumaTime + 19.3) * maxRad * tSq;
+      const roll = perlin1D(state.traumaTime + 47.1) * maxRad * tSq;
+      kin.camShake?.set(
+        perlin1D(state.traumaTime + 7.1) * 0.85 * tSq,
+        perlin1D(state.traumaTime + 31.7) * 0.7 * tSq,
+        perlin1D(state.traumaTime + 63.9) * 0.45 * tSq
+      );
+      if (kin.shipJolt) {
+        kin.shipJolt.multiplyScalar(Math.exp(-16 * dt));
+        kin.shipJolt.x += perlin1D(state.traumaTime + 81.3) * 0.18 * tSq;
+        kin.shipJolt.y += perlin1D(state.traumaTime + 93.7) * 0.15 * tSq;
+      }
+      state.trauma = Math.max(0, state.trauma - 1.35 * dt);
+      return { pitch, yaw, roll };
+    }
+    kin.camShake?.set(0, 0, 0);
+    kin.shipJolt?.multiplyScalar(Math.exp(-18 * dt));
+    return { pitch: 0, yaw: 0, roll: 0 };
+  }
+
+  function applyCameraPoseAndTrauma(dt, targetFocal) {
+    const sympRoll = clamp(kin.bank * 0.06, -0.044, 0.044);
+    [kin.camRoll, kin.camRollVel] = stepCriticallyDampedSpring(kin.camRoll, kin.camRollVel, sympRoll, 6.0, dt);
+
+    const trauma = stepCameraShake(dt);
+
+    _mat4.lookAt(kin.camPos, kin.lookPos, _up);
+    kin.camQuat.setFromRotationMatrix(_mat4);
+    _euler.set(trauma.pitch, trauma.yaw, kin.camRoll + trauma.roll, 'YXZ');
+    _quat.setFromEuler(_euler);
+    kin.camQuat.multiply(_quat);
+
+    [kin.focal, kin.focalVel] = stepCriticallyDampedSpring(kin.focal, kin.focalVel, targetFocal, 5.5, dt);
+  }
+
   function stepCorridorCamera(dt, boostOffsetZ, targetFocal) {
     const baseFloor = state.plateauY || 0;
     const localY = kin.shipPos.y - baseFloor;
@@ -183,30 +227,7 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
       8.5,
       dt
     );
-
-    const sympRoll = clamp(kin.bank * 0.06, -0.044, 0.044);
-    [kin.camRoll, kin.camRollVel] = stepCriticallyDampedSpring(kin.camRoll, kin.camRollVel, sympRoll, 6.0, dt);
-
-    let traumaPitch = 0;
-    let traumaYaw = 0;
-    let traumaRoll = 0;
-    if (state.trauma > 0.001) {
-      state.traumaTime += dt * 7.5;
-      const tSq = state.trauma * state.trauma;
-      const maxRad = 0.031416;
-      traumaPitch = perlin1D(state.traumaTime) * maxRad * tSq;
-      traumaYaw = perlin1D(state.traumaTime + 19.3) * maxRad * tSq;
-      traumaRoll = perlin1D(state.traumaTime + 47.1) * maxRad * tSq;
-      state.trauma = Math.max(0, state.trauma - 1.45 * dt);
-    }
-
-    _mat4.lookAt(kin.camPos, kin.lookPos, _up);
-    kin.camQuat.setFromRotationMatrix(_mat4);
-    _euler.set(traumaPitch, traumaYaw, kin.camRoll + traumaRoll, 'YXZ');
-    _quat.setFromEuler(_euler);
-    kin.camQuat.multiply(_quat);
-
-    [kin.focal, kin.focalVel] = stepCriticallyDampedSpring(kin.focal, kin.focalVel, targetFocal, 5.5, dt);
+    applyCameraPoseAndTrauma(dt, targetFocal);
   }
 
   return {

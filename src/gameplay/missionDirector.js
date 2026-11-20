@@ -57,6 +57,10 @@ export function createMissionDirector({
     state.terrainInvulnTimer = 0;
     state.trauma = 0;
     state.damageFlashTimer = 0;
+    kin.camShake?.set(0, 0, 0);
+    kin.camPrevShake?.set(0, 0, 0);
+    kin.shipJolt?.set(0, 0, 0);
+    kin.shipPrevJolt?.set(0, 0, 0);
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 0);
     state.rmbHeld = false;
     state.rmbHoldTime = 0;

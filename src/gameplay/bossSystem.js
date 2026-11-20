@@ -99,6 +99,7 @@ export function createBossSystem({
     for (let i = 0; i < count; i++) {
       const orig = b.beamOrigins ? b.beamOrigins[i] : b.beamOrigin;
       if (physicsEngine.intersectsBossBeamPlayer(orig, b.beamTarget, b.isSerpentine)) {
+        damagePlayer.setNext?.('boss_beam', orig);
         damagePlayer(16);
         b.beamHitCooldown = 0.35;
         return;
@@ -275,6 +276,15 @@ export function createBossSystem({
     }
   }
 
+  function applyBoaBodyImpact(b, hitPos, dmg) {
+    damagePlayer(dmg, false, 'boss_physical', hitPos);
+    const dx = kin.shipPos.x - hitPos.x;
+    const dy = kin.shipPos.y - hitPos.y;
+    kin.shipVel.x += clamp((dx >= 0 ? 1 : -1) * Math.max(14, Math.abs(dx) * 4.5), -24, 24);
+    kin.shipVel.y += clamp((dy >= 0 ? 1 : -1) * Math.max(8, Math.abs(dy) * 3.5), -16, 16);
+    b.bodyHitCooldown = 0.55;
+  }
+
   function checkBoaPhysicalHits(b, dt) {
     if (!b.isSerpentine || b.subPhase === 'SINKING') return;
     b.bodyHitCooldown = Math.max(0, (b.bodyHitCooldown || 0) - dt);
@@ -282,8 +292,7 @@ export function createBossSystem({
     b.headGroup.getWorldPosition(_vA);
     _vA.z += 4.6;
     if (physicsEngine.intersectsSpherePlayer(_vA, 3.2)) {
-      damagePlayer(b.atkState === 'LUNGE' ? 20 : 14);
-      b.bodyHitCooldown = 0.75;
+      applyBoaBodyImpact(b, _vA, b.atkState === 'LUNGE' ? 20 : 14);
       return;
     }
     for (let i = 0; i < Math.min(10, b.spineSegments.length); i++) {
@@ -292,8 +301,7 @@ export function createBossSystem({
       if (_vA.z < -12) continue;
       const hitR = 2.2 * seg.girth + 1.3;
       if (physicsEngine.intersectsSpherePlayer(_vA, hitR)) {
-        damagePlayer(15);
-        b.bodyHitCooldown = 0.75;
+        applyBoaBodyImpact(b, _vA, 15);
         return;
       }
     }

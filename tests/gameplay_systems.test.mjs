@@ -52,6 +52,9 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
     ...ctx,
   });
   assert.ok(ctx.speedLines.lines.geometry.attributes.position.version > 0);
+  ctx.kin.camShake.set(0.3, 0.2, 0.1);
+  ctx.kin.shipJolt.set(0.1, -0.1, 0);
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.28, ...ctx });
   ctx.state.simPaused = true;
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.3, ...ctx });
 });

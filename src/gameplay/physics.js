@@ -193,7 +193,6 @@ export function createSimulation({
 
     const { boostOffsetZ, targetFocal } = cameraRig.stepThrustAndSpeed(simDt);
     cameraRig.stepShipRig(simDt);
-    cameraRig.stepCorridorCamera(simDt, boostOffsetZ, targetFocal);
     combat.stepWeaponsAndLock(simDt);
     sector.stepScenery(simDt);
 
@@ -204,6 +203,7 @@ export function createSimulation({
     combat.stepRings(simDt);
     combat.stepProjectiles(simDt);
     combat.stepFireballs(simDt);
+    cameraRig.stepCorridorCamera(simDt, boostOffsetZ, targetFocal);
   }
 
   return {

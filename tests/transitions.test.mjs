@@ -14,6 +14,7 @@ import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
+import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 
@@ -42,11 +43,13 @@ function makeTransitionSim() {
   const arwing = { hexMat: { opacity: 0 }, shipRoot: new THREE.Group() };
   const boss = createIronBastionBoss(mats);
   const canyonBoss = createCanyonGoliathBoss(mats);
+  const boaBoss = createAmazonBoaBoss(mats);
   const camera = new THREE.PerspectiveCamera();
   camera.setFocalLength(20);
   const orbitControls = { enabled: false, target: new THREE.Vector3(), update() {} };
 
   const audioCalls = [];
+  const hapticCalls = [];
   const pulses = [];
   const fogNears = [];
   const sim = createSimulation({
@@ -56,6 +59,7 @@ function makeTransitionSim() {
     arwing,
     boss,
     canyonBoss,
+    boaBoss,
     arenas,
     sceneryList,
     canyonSceneryList,
@@ -68,10 +72,19 @@ function makeTransitionSim() {
       crossfadeBgm: (d) => audioCalls.push(['crossfade', d]),
       playStinger: (k) => audioCalls.push(['stinger', k]),
     },
+    haptics: {
+      damage: () => hapticCalls.push('damage'),
+      impact: () => hapticCalls.push('impact'),
+      explosion: () => hapticCalls.push('explosion'),
+      bomb: () => hapticCalls.push('bomb'),
+      roll: () => hapticCalls.push('roll'),
+      lock: () => hapticCalls.push('lock'),
+    },
     onExposurePulse: (d) => pulses.push(d),
     onFogNear: (n) => fogNears.push(n),
   });
   const stepAndFlush = (dt = FIXED_DT) => {
+    sim.savePrevState();
     sim.stepPhysics(dt);
     consumer.flush(sim.outbox);
   };
@@ -85,11 +98,13 @@ function makeTransitionSim() {
     arenas,
     boss,
     canyonBoss,
+    boaBoss,
     camera,
     orbitControls,
     arwing,
     sceneryList,
     audioCalls,
+    hapticCalls,
     pulses,
     fogNears,
   };
@@ -257,4 +272,111 @@ test('createTransitionDirector runs safely with default callbacks', () => {
   d.start('missionIntro');
   d.cancel();
   assert.equal(d.isActive(), false);
+});
+
+test('all impact sources trigger screen shake and haptics (scenery, enemy, projectile, boss & boa)', () => {
+  const { sim, stepAndFlush, flush, state, kin, arenas, sceneryList, canyonBoss, boaBoss, hapticCalls } =
+    makeTransitionSim();
+  sim.startMission(false);
+  sim.skipTransition();
+  flush();
+
+  // 1. Enemy projectile hit -> damage haptic + camera shake + ship jolt
+  const bolt = arenas.projectilePool.acquire();
+  bolt.fromPlayer = false;
+  bolt.damage = 10;
+  bolt.life = 2;
+  bolt.vel.set(0, 0, 50);
+  bolt.prevPos.copy(kin.shipPos);
+  bolt.currPos.copy(kin.shipPos);
+  stepAndFlush();
+  assert.ok(hapticCalls.includes('damage'));
+  assert.ok(state.trauma > 0);
+  assert.ok(kin.camShake.lengthSq() > 0);
+  assert.ok(kin.shipJolt.lengthSq() > 0);
+
+  // 2. Enemy ram during i-frames still triggers impact haptic + trauma without double HP loss
+  hapticCalls.length = 0;
+  const shieldAfterBolt = state.shield;
+  state.trauma = 0;
+  const enemy = arenas.acquireEnemy('xfoil');
+  enemy.currPos.copy(kin.shipPos);
+  enemy.prevPos.copy(kin.shipPos);
+  enemy.baseX = kin.shipPos.x;
+  enemy.baseY = kin.shipPos.y;
+  stepAndFlush();
+  assert.equal(state.shield, shieldAfterBolt);
+  assert.ok(hapticCalls.includes('impact'));
+  assert.ok(state.trauma > 0);
+
+  // 3. Scenery collision (oilrig leg) -> terrain impact haptic + shake
+  hapticCalls.length = 0;
+  state.invulnTimer = 0;
+  state.terrainInvulnTimer = 0;
+  state.trauma = 0;
+  const rig = sceneryList.find((s) => s.kind === 'oilrig');
+  rig.currPos.set(kin.shipPos.x - rig.mesh.userData.legSpanX, 0, -rig.mesh.userData.legSpanZ);
+  rig.prevPos.copy(rig.currPos);
+  stepAndFlush();
+  assert.ok(hapticCalls.includes('impact'));
+  assert.ok(state.trauma > 0);
+
+  // Secondary terrain rebound while terrainInvulnTimer > 0 still gives impact shake + haptic
+  hapticCalls.length = 0;
+  state.trauma = 0;
+  rig.currPos.set(kin.shipPos.x - rig.mesh.userData.legSpanX, 0, -rig.mesh.userData.legSpanZ);
+  rig.prevPos.copy(rig.currPos);
+  stepAndFlush();
+  assert.ok(hapticCalls.includes('impact'));
+  assert.ok(state.trauma > 0);
+
+  // 4. Barrel roll deflect of projectile -> lock haptic + deflect micro-shake
+  hapticCalls.length = 0;
+  state.rollTimer = 0.25;
+  state.invulnTimer = 0;
+  state.trauma = 0;
+  const bolt2 = arenas.projectilePool.acquire();
+  bolt2.fromPlayer = false;
+  bolt2.damage = 10;
+  bolt2.life = 2;
+  bolt2.vel.set(0, 0, 50);
+  bolt2.prevPos.copy(kin.shipPos);
+  bolt2.currPos.copy(kin.shipPos);
+  stepAndFlush();
+  assert.ok(hapticCalls.includes('lock'));
+  assert.ok(state.trauma > 0);
+  state.rollTimer = 0;
+
+  // 5. Boss beam hit (Level 2 Goliath) -> boss_beam impact haptic + shake
+  sim.enterPhase2Boss(2);
+  canyonBoss.beamState = 'FIRE';
+  canyonBoss.beamTimer = 0.5;
+  canyonBoss.beamHitCooldown = 0;
+  canyonBoss.beamOrigin.set(0, 8, -58);
+  canyonBoss.beamTarget.copy(kin.shipPos);
+  hapticCalls.length = 0;
+  state.invulnTimer = 0;
+  state.trauma = 0;
+  stepAndFlush();
+  assert.ok(hapticCalls.includes('impact'));
+  assert.ok(state.trauma > 0);
+
+  // 6. Mecha-Boa head lunge physical hit -> boss_physical impact haptic + knockback + shake
+  sim.enterPhase2Boss(3);
+  boaBoss.atkState = 'LUNGE';
+  boaBoss.atkDur = 3.4;
+  boaBoss.atkTimer = 3.4 * 0.55;
+  boaBoss.strikeAimX = kin.shipPos.x;
+  boaBoss.strikeAimY = kin.shipPos.y;
+  boaBoss.bodyHitCooldown = 0;
+  boaBoss.headGroup.position.set(kin.shipPos.x, kin.shipPos.y, 56.8);
+  boaBoss.headGroup.updateMatrixWorld(true);
+  hapticCalls.length = 0;
+  state.invulnTimer = 0.3; // even during post-hit i-frames, physical lunge impact registers!
+  state.trauma = 0;
+  const velBefore = kin.shipVel.length();
+  stepAndFlush();
+  assert.ok(hapticCalls.includes('impact'));
+  assert.ok(state.trauma > 0);
+  assert.notEqual(kin.shipVel.length(), velBefore);
 });

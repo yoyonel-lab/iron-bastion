@@ -119,7 +119,7 @@ export function createSectorController({
   }
 
   function applyObstacleBoxesDamage(s) {
-    physicsEngine.resolveObstacleCollision(s, (dmg) => damagePlayer(dmg, true));
+    physicsEngine.resolveObstacleCollision(s, (dmg) => damagePlayer(dmg, true, 'terrain', s.currPos));
   }
 
   function checkBridgeInteraction(s) {
