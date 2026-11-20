@@ -557,3 +557,52 @@ test('Lot 3: bossApproach disables all player weapons from t=0 and shields boss 
   stepAndFlush();
   assert.ok(arenas.getStats().projActive > 0);
 });
+
+test('boss transitions and sector switches release stale G-rings (zero stray rings in boss arena)', () => {
+  const { sim, stepAndFlush, flush, state, arenas } = makeTransitionSim();
+
+  // 1. Natural BOSS_APPROACH clears active corridor G-ring at t=0 and stays clear through BOSS_REVEAL/COMBAT
+  sim.startMission(false);
+  sim.skipTransition();
+  flush();
+  assert.equal(arenas.getStats().ringActive, 1);
+
+  state.phaseTimer = state.phase1Duration - 3.0;
+  stepAndFlush();
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_APPROACH);
+  assert.equal(arenas.getStats().ringActive, 0);
+  assert.equal(
+    arenas.allRingSlots.some((r) => r.mesh.visible),
+    false
+  );
+
+  for (let i = 0; i < 150; i++) stepAndFlush();
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_REVEAL);
+  assert.equal(arenas.getStats().ringActive, 0);
+
+  // 2. Direct enterPhase2Boss releases any active corridor G-ring immediately
+  sim.startMission(false);
+  sim.skipTransition();
+  flush();
+  assert.equal(arenas.getStats().ringActive, 1);
+  sim.enterPhase2Boss(1);
+  flush();
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_COMBAT);
+  assert.equal(arenas.getStats().ringActive, 0);
+  assert.equal(
+    arenas.allRingSlots.some((r) => r.mesh.visible),
+    false
+  );
+
+  // 3. Direct enterLevel2 releases stale rings before spawning the single sector welcome ring
+  const stale = arenas.acquireRing(false);
+  stale.currPos.set(5, 8, -80);
+  stale.prevPos.copy(stale.currPos);
+  stale.mesh.visible = true;
+  assert.equal(arenas.getStats().ringActive, 1);
+  sim.enterLevel2();
+  flush();
+  assert.equal(arenas.getStats().ringActive, 1);
+  assert.equal(stale.alive, false);
+  assert.equal(stale.mesh.visible, false);
+});

@@ -30,10 +30,14 @@ export function createMissionDirector({
   getActiveBoss,
   resolveLocationHash,
 }) {
-  const { enemyPoolList } = arenas;
+  const { enemyPoolList, ringPoolList } = arenas;
 
   function releaseAllEnemies() {
     for (let i = 0; i < enemyPoolList.length; i++) enemyPoolList[i].releaseAll();
+  }
+
+  function releaseAllRings() {
+    for (let i = 0; i < ringPoolList.length; i++) ringPoolList[i].releaseAll();
   }
 
   function hideAllBosses() {
@@ -125,6 +129,7 @@ export function createMissionDirector({
     state.shield = Math.min(100, state.shield + 35);
     hideAllBosses();
     releaseAllEnemies();
+    releaseAllRings();
     sector.syncSceneryVisibility();
     combat.spawnRing(0, 6.2, -62, true);
     outbox.emit(
@@ -152,6 +157,7 @@ export function createMissionDirector({
     sector.setFlightAltitude(14.0);
     hideAllBosses();
     releaseAllEnemies();
+    releaseAllRings();
     sector.syncSceneryVisibility();
     combat.spawnRing(0, 20.2, -62, true);
     outbox.emit(
@@ -207,6 +213,7 @@ export function createMissionDirector({
     if (b.isSerpentine) stepBoaKinematics(b, 0, kin.shipPos, 0);
     bossSys.resetBossSubparts(b, lvl);
     if (releaseEnemies) releaseAllEnemies();
+    releaseAllRings();
     sector.cullBossArenaScenery();
     if (lvl === 3 && jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = true;
     return b;
@@ -375,6 +382,7 @@ export function createMissionDirector({
 
   return {
     fleeActiveEnemies,
+    releaseAllRings,
     spawnBossForPhase2,
     performVictoryAdvance,
     triggerBossVictory,

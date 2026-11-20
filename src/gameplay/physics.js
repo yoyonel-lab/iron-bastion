@@ -73,6 +73,7 @@ export function createSimulation({
     hasNextStage,
     onBossApproachStart: () => {
       missionApi.fleeActiveEnemies();
+      missionApi.releaseAllRings();
       outbox.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'approach');
       outbox.emit(
         SIM_EVENT.COMMS_PUSH,
