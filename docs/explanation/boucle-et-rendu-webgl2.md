@@ -23,6 +23,7 @@ flowchart LR
 | **Physic** | Primitives `OOBBox` / `AABox` / `Sphere` / `Segment`, SAT 15 axes + MTV, cinétique (`stepBoaKinematics`, `cameraRig`), collisions | [geometry.js](../../src/physics/geometry.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [boaKinematics.js](../../src/physics/boaKinematics.js), [physics.js](../../src/gameplay/physics.js) | Aucun import vers `graphics`, `audio`, `ui`, `app`, `input` |
 | **Graphic** | `WebGLRenderer`, scène, caméra, matériaux/textures, PostFX, interpolation visuelle `alpha` et overlay ST4D | [GraphicEngine.js](../../src/graphics/GraphicEngine.js), [postfx.js](../../src/graphics/postfx.js), [materials.js](../../src/graphics/materials.js), [st4dDebugOverlay.js](../../src/graphics/st4dDebugOverlay.js) | Aucun import vers `audio`, `input`, `gameplay`, `app` |
 | **Audio** | Synthèse WebAudio procédurale et routage centralisé des événements outbox / UI / comms | [AudioEngine.js](../../src/audio/AudioEngine.js), [SoundEngine.js](../../src/audio/SoundEngine.js) | Aucun import vers `graphics`, `physics`, `gameplay`, `ui`, `app`, `entities` |
+| **FSM SSOT** | Automate fini 13 états (`GAME_STATE` / `GAME_EVENT` / `STATE_SPEC` / `TRANSITIONS`), source unique des capacités (`canFire`, `canRoll`, `invulnerable`, `bossVulnerable`, `cameraMode`) | [gameFsm.js](../../src/core/gameFsm.js) *(voir [Machine à États (FSM SSOT)](./machine-a-etats-fsm.md))* | Aucun import vers les couches supérieures (JS pur, zéro Three.js/DOM) |
 
 ## 2. Boucle découplée simulation `60Hz` / rendu débloqué
 

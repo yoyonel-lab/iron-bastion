@@ -2,6 +2,9 @@
 
 Cette page documente le cycle de vie critique du vaisseau joueur (séquence de crash, écran de Game Over diégétique, transitions d'immortalité et verrouillage d'armement) ainsi que les preuves empiriques (positions 3D mesurées en WebGL2, captures d'écran et benchmarks).
 
+> [!TIP]
+> L'ensemble de ces phases, gardes d'armement, fenêtres d'immortalité et transitions est désormais unifié dans une **Finite State Machine (FSM) SSOT** à 13 états ([`src/core/gameFsm.js`](../../src/core/gameFsm.js)) : voir [Machine à États (FSM SSOT)](./machine-a-etats-fsm.md).
+
 ---
 
 ## Lot 1 — Séquence de mort (`playerDeath`) & Game Over diégétique

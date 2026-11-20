@@ -15,6 +15,8 @@ import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
 import { PRESETS } from '../../src/core/settings.js';
 import { SIM_EVENT } from '../../src/core/outbox.js';
+import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, TRANSITIONS } from '../../src/core/gameFsm.js';
+import { SEQ_DURATIONS } from '../../src/gameplay/transitionDirector.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z } from '../../src/entities/scenery.js';
 import { createGameState } from '../../src/gameplay/state.js';
 import { createCameraRig } from '../../src/gameplay/cameraRig.js';
@@ -58,21 +60,36 @@ function scanLitM(file, re, fields) {
   return buildScanResult(file, line, m[0].replace(/\s+/g, ' ').trim().slice(0, 140), m, fields);
 }
 
-function scanSeqDurations() {
-  const lines = readFileSync(path.join(ROOT, 'src/gameplay/transitionDirector.js'), 'utf8').split('\n');
+function probeSeqDurations() {
   const seq = {};
-  lines.forEach((l, i) => {
-    const m = l.match(/^\s{2}(\w+): ([\d.]+),$/);
-    if (m) {
-      seq[m[1]] = {
-        value: Number(m[2]),
-        unit: 's',
-        provenance: 'scan',
-        src: { file: 'src/gameplay/transitionDirector.js', line: i + 1, expr: m[0].trim() },
-      };
-    }
-  });
+  for (const [key, val] of Object.entries(SEQ_DURATIONS)) {
+    seq[key] = {
+      value: r4(val),
+      unit: 's',
+      provenance: 'probe',
+      src: { file: 'src/gameplay/transitionDirector.js', symbol: `SEQ_DURATIONS.${key}` },
+    };
+  }
   return seq;
+}
+
+function probeFsmManifest() {
+  const states = Object.values(GAME_STATE);
+  const events = Object.values(GAME_EVENT);
+  const durations = {};
+  for (const [k, v] of Object.entries(FSM_DURATIONS)) durations[k] = r4(v);
+  let transitionEdges = 0;
+  for (const row of Object.values(TRANSITIONS)) transitionEdges += Object.keys(row).length;
+  return {
+    stateCount: states.length,
+    eventCount: events.length,
+    transitionEdges,
+    states,
+    events,
+    durations,
+    provenance: 'probe',
+    src: { file: 'src/core/gameFsm.js', symbol: 'GAME_STATE' },
+  };
 }
 
 function buildRigProbe() {
@@ -848,7 +865,8 @@ export function extractConstants({ write = true, outPath = DEFAULT_OUT } = {}) {
         provenance: 'probe',
         src: { file: 'src/gameplay/state.js', symbol: 'kin.shipPos.y' },
       },
-      seqDurations: scanSeqDurations(),
+      seqDurations: probeSeqDurations(),
+      fsm: probeFsmManifest(),
     },
     envelope,
     ship,
