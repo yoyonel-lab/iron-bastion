@@ -94,7 +94,7 @@ case "${ACTION}" in
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       ls -ld $(printf '%q' "${REMOTE_PUBLIC_HTML}") 2>/dev/null || echo 'Not deployed yet'
-      ls -1t $(printf '%q' "${REMOTE_RELEASES_DIR}") 2>/dev/null | head -n 5 || true
+      ls -1r $(printf '%q' "${REMOTE_RELEASES_DIR}") 2>/dev/null | head -n 5 || true
     "
     if [[ -n "${O2SWITCH_URL}" ]]; then
       echo "HTTP ${O2SWITCH_URL} -> $(curl_http_code "${O2SWITCH_URL}")"
@@ -123,9 +123,10 @@ case "${ACTION}" in
       if [ -d \"\${TARGET}\" ] && [ ! -L \"\${TARGET}\" ]; then
         mv \"\${TARGET}\" \"\${TARGET}.pre-atomic-${TS}\"
       fi
+      touch \"\${RELEASES}/${TS}\"
       ln -sfn $(printf '%q' "${REL_BASE}/${TS}") \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
-      ls -1dt \"\${RELEASES}\"/* 2>/dev/null | tail -n +$((KEEP_RELEASES + 1)) | xargs -r rm -rf
+      (ls -1dr \"\${RELEASES}\"/* 2>/dev/null | grep -vxF \"\${RELEASES}/${TS}\" || true) | tail -n +${KEEP_RELEASES} | xargs -r rm -rf
     "
     verify_remote_http
     ;;
@@ -138,7 +139,7 @@ case "${ACTION}" in
       TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
       RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
       CURR=\$(basename \"\$(readlink -f \"\${TARGET}\")\")
-      PREV=\$(ls -1t \"\${RELEASES}\" | grep -vxF \"\${CURR}\" | head -n 1)
+      PREV=\$(ls -1r \"\${RELEASES}\" | grep -vxF \"\${CURR}\" | head -n 1 || true)
       if [ -z \"\${PREV}\" ]; then
         echo 'ERROR: No previous release available for rollback.' >&2
         exit 1
