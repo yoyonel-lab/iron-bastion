@@ -82,6 +82,7 @@ export function createTransitionDirector({
   function stepBossApproach(t, dt) {
     if (!flags.started) {
       flags.started = true;
+      state.weaponsHold = true;
       onBossApproachStart();
     }
     if (t < 2.2) {
@@ -231,6 +232,7 @@ export function createTransitionDirector({
     state.transition.t = 0;
     state.transition.dur = 0;
     state.cinematicCam = seqId === 'playerDeath' ? 'DEATH_CAM' : 'CHASE';
+    state.weaponsHold = seqId === 'playerDeath';
     state.timeScale = 1;
     state.bossRevealT = 1;
     state.warpLinesBoost = 0;
@@ -277,6 +279,7 @@ export function createTransitionDirector({
     state.transition.t = 0;
     state.transition.dur = 0;
     state.cinematicCam = 'CHASE';
+    state.weaponsHold = false;
     state.timeScale = 1;
     state.bossRevealT = 1;
     state.warpLinesBoost = 0;

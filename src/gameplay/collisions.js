@@ -145,7 +145,9 @@ export function createCollisionSystem({
 
   function resolvePlayerHitBoss(p) {
     const b = getActiveBoss();
-    if (state.phase !== 2 || !b.root.visible || b.subPhase === 'SINKING') return false;
+    if (state.phase !== 2 || !b.root.visible || b.subPhase === 'SINKING' || (state.bossRevealT ?? 1) < 0.99) {
+      return false;
+    }
     if (b.subPhase === 'A' && hitBossShieldGens(b, p)) return true;
     if (b.subPhase === 'B') {
       b.bridgeCoreGroup.getWorldPosition(_vA);

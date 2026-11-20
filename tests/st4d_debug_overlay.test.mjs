@@ -191,6 +191,8 @@ test('F4 shortcut and #btn-st4d-debug button trigger toggleSt4dDebug', () => {
 test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90deg knife-edge roll', () => {
   const g = createHeadlessGame({ seed: 0x77 });
   g.sim.startMission({ startLevel: 1 });
+  g.sim.skipTransition();
+  g.state.phaseInvulnTimer = 0;
   const rig = g.sceneryList.find((s) => s.kind === 'oilrig');
   assert.ok(rig);
   rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ);

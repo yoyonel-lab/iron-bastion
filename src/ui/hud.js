@@ -246,22 +246,21 @@ export function createHudController({
 
   function updateHud(nowMs, loopStats) {
     const sh = Math.round(state.shield);
-    setText(elShieldPct, 'shPct', `${sh}%`);
+    const phaseSafe = (state.phaseInvulnTimer || 0) > 0;
+    setText(elShieldPct, 'shPct', phaseSafe ? `${sh}% · SAFE` : `${sh}%`);
     setBarScale(elShieldBar, 'shW', sh / 100);
-    setStyle(
-      elShieldBar,
-      'background',
-      'shBg',
-      sh < 30 ? 'linear-gradient(90deg, #ff4c65, #ff9248)' : 'linear-gradient(90deg, #27d7ff, #44f59a)'
-    );
+    const shBg = phaseSafe
+      ? 'linear-gradient(90deg, #57e6ff, #d4fcff)'
+      : sh < 30
+        ? 'linear-gradient(90deg, #ff4c65, #ff9248)'
+        : 'linear-gradient(90deg, #27d7ff, #44f59a)';
+    setStyle(elShieldBar, 'background', 'shBg', shBg);
     const bo = Math.round(state.boost);
     setText(elBoostPct, 'boPct', `${bo}%`);
     setBarScale(elBoostBar, 'boW', bo / 100);
-    setText(
-      elWeaponTier,
-      'wpn',
-      state.weaponTier === 1 ? 'SINGLE' : state.weaponTier === 2 ? 'TWIN' : 'HYPER LASER'
-    );
+    const baseWpn = state.weaponTier === 1 ? 'SINGLE' : state.weaponTier === 2 ? 'TWIN' : 'HYPER LASER';
+    setText(elWeaponTier, 'wpn', state.weaponsHold ? 'WEAPONS HOLD' : baseWpn);
+    setStyle(elWeaponTier, 'opacity', 'wpnOp', state.weaponsHold ? '0.55' : '1');
     setText(elBombsPill, 'bombs', `BOMBS: ${state.bombs}`);
     setText(elScoreVal, 'score', String(state.score).padStart(6, '0'));
 

@@ -156,6 +156,8 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
   });
 
   sim.startMission({ startLevel: 2 });
+  sim.skipTransition();
+  state.phaseInvulnTimer = 0;
   assert.equal(state.level, 2);
   assert.equal(state.biomeMix, 1);
   assert.ok(canyonSceneryList.some((s) => s.mesh.visible));

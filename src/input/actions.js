@@ -31,7 +31,14 @@ export function beginLock(state) {
 
 export function releaseHomingLock(state, sim) {
   const tgt = state.lockedTarget;
-  if (tgt && tgt.alive && (tgt.genId || 0) === state.lockedTargetGen) {
+  if (
+    !state.weaponsHold &&
+    !state.dying &&
+    !state.ended &&
+    tgt &&
+    tgt.alive &&
+    (tgt.genId || 0) === state.lockedTargetGen
+  ) {
     sim.spawnHomingBolt(tgt);
   }
   state.rmbHeld = false;

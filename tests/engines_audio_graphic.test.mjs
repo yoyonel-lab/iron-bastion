@@ -5,8 +5,14 @@ import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { SIM_EVENT } from '../src/core/outbox.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { createAudioEngine } from '../src/audio/AudioEngine.js';
-import { createGraphicEngine, enableMeshShadows } from '../src/graphics/GraphicEngine.js';
+import {
+  createGraphicEngine,
+  enableMeshShadows,
+  applyInterpolatedTransforms,
+} from '../src/graphics/GraphicEngine.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { createGameState } from '../src/gameplay/state.js';
 
 test('AudioEngine centralizes SoundEngine calls and routes all SIM_EVENT.AUDIO_* slots', () => {
   createDomMock();
@@ -176,4 +182,67 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   assert.equal(compiled.length, beforeCompileCount + 1);
   assert.equal(dummyBoss.root.visible, false);
   assert.equal(dummyScenery[0].mesh.visible, false);
+});
+
+test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles, dying & shipDestroyed states', () => {
+  createDomMock();
+  const group = new THREE.Group();
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const arenas = createWorldArenas(group, { venomMap: tex, armorMap: tex });
+  const arwing = createArwingRig();
+  const { state, kin } = createGameState();
+  const camera = new THREE.PerspectiveCamera();
+  camera.setFocalLength(20);
+  const orbitControls = { enabled: false, update() {} };
+  const run = (liveTime = 1.0) =>
+    applyInterpolatedTransforms({
+      alpha: 0.5,
+      liveTime,
+      state,
+      kin,
+      arwing,
+      camera,
+      orbitControls,
+      sceneryList: [],
+      speedLines: null,
+      arenas,
+    });
+
+  // 1. Phase invulnerability steady + fast-blink end window -> cyan hex ribbon visible
+  state.started = true;
+  state.phaseInvulnTimer = 2.0;
+  run(0.5);
+  assert.equal(arwing.rollRibbon.visible, true);
+  assert.ok(arwing.hexMat.opacity > 0);
+  state.phaseInvulnTimer = 0.3;
+  run(1.1);
+  assert.equal(arwing.rollRibbon.visible, true);
+
+  // 2. Barrel roll takes priority over phase shield rotation
+  state.rollTimer = 0.25;
+  run(1.2);
+  assert.ok(arwing.rollRibbon.rotation.z > 5);
+  state.rollTimer = 0;
+  state.phaseInvulnTimer = 0;
+
+  // 3. weaponsHold hides 3D aim reticles and clears hex ribbon
+  state.weaponsHold = true;
+  run(1.3);
+  assert.equal(arwing.rollRibbon.visible, false);
+  assert.equal(arwing.reticleNear.visible, false);
+  assert.equal(arwing.reticleFar.visible, false);
+  state.weaponsHold = false;
+  run(1.4);
+  assert.equal(arwing.reticleNear.visible, true);
+
+  // 4. dying disables engine plume, contrails, reticles and hex ribbon; shipDestroyed hides shipRoot
+  state.dying = true;
+  run(1.5);
+  assert.equal(arwing.plumeGroup.visible, false);
+  assert.equal(arwing.contrailMat.opacity, 0);
+  assert.equal(arwing.reticleNear.visible, false);
+  assert.equal(arwing.rollRibbon.visible, false);
+  state.shipDestroyed = true;
+  run(1.6);
+  assert.equal(arwing.shipRoot.visible, false);
 });

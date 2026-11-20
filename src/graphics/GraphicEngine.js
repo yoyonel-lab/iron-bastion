@@ -11,6 +11,28 @@ import { createPostFX } from './postfx.js';
 const _aimDir = new THREE.Vector3();
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
+function updatePhaseShieldVisual(arwing, state, dying, liveTime) {
+  if (!arwing.rollRibbon || !arwing.hexMat) return;
+  if (dying) {
+    arwing.hexMat.opacity = 0;
+    arwing.rollRibbon.visible = false;
+    return;
+  }
+  if (state.rollTimer > 0) {
+    arwing.rollRibbon.rotation.z = liveTime * 9.0;
+    return;
+  }
+  if (state.phaseInvulnTimer > 0) {
+    const endPulse = state.phaseInvulnTimer < 0.6 ? 0.5 + 0.5 * Math.sin(liveTime * 28) : 1;
+    arwing.hexMat.opacity = (0.18 + 0.08 * Math.sin(liveTime * 8)) * endPulse;
+    arwing.rollRibbon.visible = true;
+    arwing.rollRibbon.rotation.z = liveTime * 1.8;
+    return;
+  }
+  arwing.hexMat.opacity = 0;
+  arwing.rollRibbon.visible = false;
+}
+
 function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
   const destroyed = Boolean(state.shipDestroyed);
   const dying = Boolean(state.dying);
@@ -45,7 +67,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     );
     arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
   }
-  arwing.rollRibbon.rotation.z = liveTime * 9.0;
+  updatePhaseShieldVisual(arwing, state, dying, liveTime);
 
   if (arwing.contrailMat) {
     arwing.contrailMat.opacity = dying ? 0 : clamp(0.1 + thrustNorm * 0.24, 0.08, 0.44);
@@ -55,7 +77,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     }
   }
 
-  const showReticles = !dying && !state.ended;
+  const showReticles = !dying && !state.ended && !state.weaponsHold;
   arwing.reticleNear.visible = showReticles;
   arwing.reticleFar.visible = showReticles;
   if (showReticles) {

@@ -81,7 +81,9 @@ export function createSimulation({
     onBossArm: () => {
       const b = getActiveBoss();
       b.root.scale.setScalar(1);
-      state.invulnTimer = 1.2;
+      state.invulnTimer = 0;
+      state.phaseInvulnTimer = 1.5;
+      state.weaponsHold = false;
       state.trauma = 0;
       bossSysApi.pushBossIntroComms(state.level);
     },
@@ -206,6 +208,17 @@ export function createSimulation({
     cameraRig.stepEndedCamera(dt);
   }
 
+  function stepPlayerTimers(simDt) {
+    const introActive = state.transition?.active && state.transition.seqId === 'missionIntro';
+    if (!introActive && state.phaseInvulnTimer > 0) {
+      state.phaseInvulnTimer = Math.max(0, state.phaseInvulnTimer - simDt);
+    }
+    if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);
+    if (state.terrainInvulnTimer > 0) state.terrainInvulnTimer = Math.max(0, state.terrainInvulnTimer - simDt);
+    if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - simDt);
+    if (state.shield > 0 && state.shield <= 25) outbox.emit(SIM_EVENT.AUDIO_LOW_SHIELD);
+  }
+
   function stepPhysics(dt) {
     state.simTime += dt;
     if (state.damageFlashTimer > 0) {
@@ -224,10 +237,7 @@ export function createSimulation({
     }
 
     const simDt = dt * (state.timeScale ?? 1);
-    if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);
-    if (state.terrainInvulnTimer > 0) state.terrainInvulnTimer = Math.max(0, state.terrainInvulnTimer - simDt);
-    if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - simDt);
-    if (state.shield > 0 && state.shield <= 25) outbox.emit(SIM_EVENT.AUDIO_LOW_SHIELD);
+    stepPlayerTimers(simDt);
 
     const { boostOffsetZ, targetFocal } = cameraRig.stepThrustAndSpeed(simDt);
     cameraRig.stepShipRig(simDt);

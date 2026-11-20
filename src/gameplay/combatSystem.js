@@ -27,6 +27,20 @@ const LASER_OFFSETS_T3 = [
   new THREE.Vector3(2.05, -0.28, -1.6),
 ];
 
+const WEAPONS_LOCKED_SEQS = new Set(['missionIntro', 'bossApproach', 'bossVictory', 'playerDeath']);
+
+function isCinematicTransition(s) {
+  return Boolean(s.transition?.active && WEAPONS_LOCKED_SEQS.has(s.transition.seqId));
+}
+
+function canPlayerFire(s) {
+  return Boolean(s.started && !s.ended && !s.dying && !s.simPaused && !isCinematicTransition(s));
+}
+
+function isPhaseInvulnerable(s) {
+  return Boolean(s.dying || s.ended || s.phaseInvulnTimer > 0 || isCinematicTransition(s));
+}
+
 const IMPACT_SPEC = {
   terrain: { trauma: 0.82, jolt: 0.28, haptic: SIM_EVENT.HAPTIC_IMPACT },
   enemy: { trauma: 0.76, jolt: 0.25, haptic: SIM_EVENT.HAPTIC_IMPACT },
@@ -187,6 +201,7 @@ export function createCombatSystem({
   }
 
   function spawnHomingBolt(targetObj) {
+    if (!canPlayerFire(state)) return;
     const p = projectilePool.acquire();
     const variant = boltVariants.homing;
     p.mesh.geometry = variant.geo;
@@ -238,6 +253,7 @@ export function createCombatSystem({
   }
 
   function damageBossArea(dmg) {
+    if ((state.bossRevealT ?? 1) < 0.99) return;
     const b = getActiveBoss();
     if (b.subPhase === 'A') {
       for (let i = 0; i < b.shieldGens.length; i++) {
@@ -268,7 +284,7 @@ export function createCombatSystem({
   }
 
   function triggerNovaBomb() {
-    if (state.bombs <= 0 || !state.started || state.ended || state.simPaused) return;
+    if (state.bombs <= 0 || !canPlayerFire(state)) return;
     state.bombs--;
     outbox.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
     outbox.emit(SIM_EVENT.HAPTIC_BOMB);
@@ -304,6 +320,7 @@ export function createCombatSystem({
   }
 
   function handleInvulnOrDeflect(isTerrain, kind, hitPos) {
+    if (isPhaseInvulnerable(state) || state.invulnTimer > 5) return true;
     if (!isTerrain && state.rollTimer > 0) {
       outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
       if (kind === 'enemy' || kind === 'boss_physical') applyImpactFeedback(kind, 0.5, hitPos);
@@ -313,7 +330,6 @@ export function createCombatSystem({
       }
       return true;
     }
-    if (state.invulnTimer > 5) return true;
     if (isTerrain && state.terrainInvulnTimer > 0) {
       applyImpactFeedback('terrain', 0.35, hitPos);
       return true;
@@ -345,6 +361,7 @@ export function createCombatSystem({
     state.ended = true;
     state.dying = true;
     state.shipDestroyed = false;
+    state.weaponsHold = true;
     state.fireHeld = false;
     state.fireHoldTime = 0;
     state.rmbHeld = false;
@@ -413,9 +430,10 @@ export function createCombatSystem({
   }
 
   function findLockTarget() {
+    if (!canPlayerFire(state)) return null;
     const best = findClosestScreenEnemy();
     const activeBoss = getActiveBoss();
-    if (best || state.phase !== 2 || !activeBoss.root.visible) return best;
+    if (best || state.phase !== 2 || !activeBoss.root.visible || (state.bossRevealT ?? 1) < 0.99) return best;
     if (activeBoss.subPhase === 'A') {
       const aliveGen = activeBoss.shieldGens.find((g) => g.alive);
       if (aliveGen) {
@@ -430,6 +448,14 @@ export function createCombatSystem({
 
   function stepWeaponsAndLock(dt) {
     if (state.fireCooldown > 0) state.fireCooldown -= dt;
+    const fireAllowed = canPlayerFire(state);
+    state.weaponsHold = !fireAllowed;
+    if (!fireAllowed) {
+      state.lockedTarget = null;
+      state.lockedTargetGen = 0;
+      state.rmbHoldTime = 0;
+      return;
+    }
     if (state.fireHeld || state.autoFire) {
       state.fireHoldTime += dt;
       if (state.fireCooldown <= 0) {

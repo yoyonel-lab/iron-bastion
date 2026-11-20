@@ -58,7 +58,9 @@ export function createMissionDirector({
     state.canRetrySector = false;
     state.endScreenGuardTimer = 0;
     state.invulnTimer = 0;
+    state.phaseInvulnTimer = 0;
     state.terrainInvulnTimer = 0;
+    state.weaponsHold = false;
     state.trauma = 0;
     state.damageFlashTimer = 0;
     kin.shipPos.z = 0;
@@ -103,7 +105,7 @@ export function createMissionDirector({
     b.subPhase = 'SINKING';
     bossSys.resetBossBeam(b);
     b.coreHp = 0;
-    state.invulnTimer = 99;
+    state.weaponsHold = true;
     state.score += 5000;
     b.bridgeCoreGroup.getWorldPosition(_vA);
     combat.spawnFireball(_vA, 3.8, true);
@@ -125,6 +127,9 @@ export function createMissionDirector({
     state.ringCursor = 0;
     state.plateauY = 0;
     state.levelTransitionTimer = 3.0;
+    state.invulnTimer = 0;
+    state.terrainInvulnTimer = 0;
+    state.phaseInvulnTimer = 3.0;
     state.shield = Math.min(100, state.shield + 35);
     hideAllBosses();
     releaseAllEnemies();
@@ -149,6 +154,9 @@ export function createMissionDirector({
     state.waveCursor = 0;
     state.ringCursor = 0;
     state.levelTransitionTimer = 3.0;
+    state.invulnTimer = 0;
+    state.terrainInvulnTimer = 0;
+    state.phaseInvulnTimer = 3.0;
     state.shield = Math.min(100, state.shield + 35);
     sector.resetJungleCorridor(14.0);
     sector.setFlightAltitude(14.0);
@@ -231,6 +239,7 @@ export function createMissionDirector({
     }
     const lvl = state.level;
     spawnBossForPhase2(lvl, true);
+    state.phaseInvulnTimer = 1.5;
     bossSys.pushBossIntroComms(lvl);
     outbox.emit(SIM_EVENT.AUDIO_CROSSFADE_BGM, 0.6);
   }
@@ -313,6 +322,7 @@ export function createMissionDirector({
     state.levelTransitionTimer = 0;
     state.phase = 1;
     state.phaseTimer = 0;
+    state.worldSpeed = 72;
     state.worldScrollZ = 0;
     state.cinematicCam = 'CHASE';
     state.timeScale = 1;
@@ -349,6 +359,8 @@ export function createMissionDirector({
     if (jumpToBoss) enterPhase2Boss();
     else {
       spawnInitialSectorEncounter(startLvl);
+      state.phaseInvulnTimer = 2.5;
+      state.weaponsHold = true;
       director.start('missionIntro');
     }
   }
@@ -359,7 +371,8 @@ export function createMissionDirector({
     state.score = cp.score;
     state.weaponTier = cp.weaponTier;
     state.bombs = cp.bombs;
-    state.invulnTimer = 2.0;
+    state.invulnTimer = 0;
+    state.phaseInvulnTimer = 2.5;
   }
 
   return {

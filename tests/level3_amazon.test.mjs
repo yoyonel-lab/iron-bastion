@@ -323,6 +323,7 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
   arch.currPos.z = 0;
   kin.shipPos.set(0, arch.currPos.y + arch.mesh.userData.deckY, 0);
   state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
   const prevShield = state.shield;
   sim.stepPhysics(1 / 60);
   assert.ok(state.shield < prevShield);
@@ -421,6 +422,7 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
 
   // Direct Level 3 Boss (Mecha-Boa): Twin Eye Beams + Snake Strike/Constrict AI
   sim.enterPhase2Boss(3);
+  state.phaseInvulnTimer = 0;
   assert.equal(state.phase, 2);
   assert.equal(boaBoss.root.visible, true);
   assert.equal(jungleSceneryList.bossBackdrop.visible, true);

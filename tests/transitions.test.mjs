@@ -142,6 +142,7 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   sim.startMission(false);
   sim.skipTransition();
   flush();
+  state.phaseInvulnTimer = 0;
   assert.equal(state.transition.active, false);
 
   const e = arenas.acquireEnemy('xfoil');
@@ -174,12 +175,14 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   assert.equal(state.cinematicCam, 'CHASE');
   assert.equal(state.bossRevealT, 1);
   assert.equal(boss.root.scale.x, 1);
-  assert.equal(state.invulnTimer, 1.2);
+  assert.equal(state.phaseInvulnTimer, 1.5);
+  assert.equal(state.weaponsHold, false);
 });
 
-test('bossVictory performs covered whiteout swap at 2.8s and sector banner reveal', () => {
+test('bossVictory performs covered whiteout swap at 2.8s, resets godmode to 3.0s phase grace, and shows sector banner', () => {
   const { sim, stepAndFlush, flush, state, boss, audioCalls } = makeTransitionSim();
   sim.startMission(true);
+  state.phaseInvulnTimer = 0;
   boss.subPhase = 'B';
   boss.coreHp = 10;
   state.bombs = 1;
@@ -188,7 +191,7 @@ test('bossVictory performs covered whiteout swap at 2.8s and sector banner revea
 
   assert.equal(state.transition.active, true);
   assert.equal(state.transition.seqId, 'bossVictory');
-  assert.ok(state.invulnTimer >= 50);
+  assert.equal(state.weaponsHold, true);
 
   // Advance 2.5s -> slow-mo & whiteout rising before swap
   for (let i = 0; i < 150; i++) stepAndFlush();
@@ -196,16 +199,19 @@ test('bossVictory performs covered whiteout swap at 2.8s and sector banner revea
   assert.ok(audioCalls.some(([k, v]) => k === 'stinger' && v === 'victory'));
   assert.ok(parseFloat(document.getElementById('transition-veil').style.opacity) > 0);
 
-  // Cross 2.8s -> covered swap to Level 2 + sector banner + warpLinesBoost
+  // Cross 2.8s -> covered swap to Level 2 + sector banner + warpLinesBoost + 3.0s phase grace (no 99s godmode leak!)
   for (let i = 0; i < 24; i++) stepAndFlush();
   assert.equal(state.level, 2);
   assert.equal(state.phase, 1);
+  assert.equal(state.invulnTimer, 0);
+  assert.ok(state.phaseInvulnTimer > 2.5 && state.phaseInvulnTimer <= 3.0);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), true);
   assert.ok(state.warpLinesBoost > 0);
 
   sim.skipTransition();
   flush();
   assert.equal(state.warpLinesBoost, 0);
+  assert.equal(state.weaponsHold, false);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);
 });
 
@@ -219,6 +225,7 @@ test('playerDeath runs ballistic dive, detonation, diegetic end-screen, and retr
   state.bombs = 1;
   state.shield = 5;
   state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
   const startY = kin.shipPos.y;
   const startScroll = state.worldScrollZ;
 
@@ -268,7 +275,9 @@ test('playerDeath runs ballistic dive, detonation, diegetic end-screen, and retr
   assert.equal(state.score, 850);
   assert.equal(state.weaponTier, 3);
   assert.equal(state.bombs, 2);
-  assert.equal(state.invulnTimer, 2.0);
+  assert.equal(state.invulnTimer, 0);
+  assert.equal(state.phaseInvulnTimer, 2.5);
+  assert.equal(state.worldSpeed, 72);
   assert.equal(desats[desats.length - 1], 0);
 });
 
@@ -312,6 +321,7 @@ test('all impact sources trigger screen shake and haptics (scenery, enemy, proje
   sim.startMission(false);
   sim.skipTransition();
   flush();
+  state.phaseInvulnTimer = 0;
 
   // 1. Enemy projectile hit -> damage haptic + camera shake + ship jolt
   const bolt = arenas.projectilePool.acquire();
@@ -381,6 +391,7 @@ test('all impact sources trigger screen shake and haptics (scenery, enemy, proje
 
   // 5. Boss beam hit (Level 2 Goliath) -> boss_beam impact haptic + shake
   sim.enterPhase2Boss(2);
+  state.phaseInvulnTimer = 0;
   canyonBoss.beamState = 'FIRE';
   canyonBoss.beamTimer = 0.5;
   canyonBoss.beamHitCooldown = 0;
@@ -395,6 +406,7 @@ test('all impact sources trigger screen shake and haptics (scenery, enemy, proje
 
   // 6. Mecha-Boa head lunge physical hit -> boss_physical impact haptic + knockback + shake
   sim.enterPhase2Boss(3);
+  state.phaseInvulnTimer = 0;
   boaBoss.atkState = 'LUNGE';
   boaBoss.atkDur = 3.4;
   boaBoss.atkTimer = 3.4 * 0.55;
@@ -411,4 +423,113 @@ test('all impact sources trigger screen shake and haptics (scenery, enemy, proje
   assert.ok(hapticCalls.includes('impact'));
   assert.ok(state.trauma > 0);
   assert.notEqual(kin.shipVel.length(), velBefore);
+});
+
+test('Lot 2: stage-start phaseInvulnTimer blocks terrain & projectile damage cleanly, and expires after 2.5s', () => {
+  const { sim, stepAndFlush, flush, state, kin, arenas, sceneryList, hapticCalls } = makeTransitionSim();
+  sim.startMission({ startLevel: 1 });
+  flush();
+  assert.equal(state.phaseInvulnTimer, 2.5);
+  assert.equal(state.weaponsHold, true);
+
+  // During missionIntro, timer holds at 2.5s and damage is blocked silently
+  stepAndFlush();
+  assert.equal(state.phaseInvulnTimer, 2.5);
+  sim.skipTransition();
+  flush();
+
+  // Terrain oilrig hit + enemy bolt hit during phaseInvulnTimer -> ZERO shield loss, ZERO trauma/haptics
+  hapticCalls.length = 0;
+  state.trauma = 0;
+  const rig = sceneryList.find((s) => s.kind === 'oilrig');
+  rig.currPos.set(kin.shipPos.x - rig.mesh.userData.legSpanX, 0, -rig.mesh.userData.legSpanZ);
+  rig.prevPos.copy(rig.currPos);
+  const bolt = arenas.projectilePool.acquire();
+  bolt.fromPlayer = false;
+  bolt.damage = 25;
+  bolt.life = 2;
+  bolt.vel.set(0, 0, 50);
+  bolt.prevPos.copy(kin.shipPos);
+  bolt.currPos.copy(kin.shipPos);
+  stepAndFlush();
+  assert.equal(state.shield, 100);
+  assert.equal(state.trauma, 0);
+  assert.equal(hapticCalls.length, 0);
+
+  // Advance 2.6s -> phaseInvulnTimer expires cleanly to 0, damage now registers
+  for (let i = 0; i < 160; i++) stepAndFlush();
+  assert.equal(state.phaseInvulnTimer, 0);
+  const bolt2 = arenas.projectilePool.acquire();
+  bolt2.fromPlayer = false;
+  bolt2.damage = 15;
+  bolt2.life = 2;
+  bolt2.vel.set(0, 0, 50);
+  bolt2.prevPos.copy(kin.shipPos);
+  bolt2.currPos.copy(kin.shipPos);
+  stepAndFlush();
+  assert.equal(state.shield, 85);
+});
+
+test('Lot 3: bossApproach disables all player weapons from t=0 and shields boss until bossRevealT >= 0.99', () => {
+  const { sim, stepAndFlush, flush, state, arenas, boss } = makeTransitionSim();
+  sim.startMission(false);
+  sim.skipTransition();
+  flush();
+  state.phaseInvulnTimer = 0;
+
+  // Trigger bossApproach at t=0
+  state.phaseTimer = state.phase1Duration - 3.0;
+  stepAndFlush();
+  assert.equal(state.transition.seqId, 'bossApproach');
+  assert.equal(state.weaponsHold, true);
+
+  // Holding fireHeld + autoFire + Nova Bomb + Homing Lock at t=0..2.2s spawns ZERO projectiles and consumes ZERO bombs
+  const bombsBefore = state.bombs;
+  state.fireHeld = true;
+  state.autoFire = true;
+  state.rmbHeld = true;
+  state.rmbHoldTime = 0.5;
+  for (let i = 0; i < 30; i++) stepAndFlush();
+  sim.triggerNovaBomb();
+  sim.spawnHomingBolt({ alive: true, genId: 1 });
+  assert.equal(state.bombs, bombsBefore);
+  assert.equal(state.lockedTarget, null);
+  assert.equal(arenas.getStats().projActive, 0);
+
+  // Advance into ORBIT_BOSS warp-in (t ~ 2.6s, boss visible but bossRevealT < 0.99)
+  for (let i = 0; i < 130; i++) stepAndFlush();
+  assert.equal(state.phase, 2);
+  assert.equal(boss.root.visible, true);
+  assert.ok(state.bossRevealT < 0.99);
+  assert.equal(state.weaponsHold, true);
+
+  // Inject an already-in-flight player laser right onto an active boss shield generator -> ZERO damage!
+  const gen = boss.shieldGens[0];
+  const genHpBefore = gen.hp;
+  const gPos = new THREE.Vector3();
+  gen.group.getWorldPosition(gPos);
+  gPos.y += 2.0;
+  const stray = arenas.projectilePool.acquire();
+  stray.fromPlayer = true;
+  stray.damage = 50;
+  stray.life = 2;
+  stray.vel.set(0, 0, -100);
+  stray.prevPos.copy(gPos);
+  stray.currPos.copy(gPos);
+  stepAndFlush();
+  assert.equal(gen.hp, genHpBefore);
+
+  // Nova Bomb during ORBIT_BOSS does ZERO damage and consumes ZERO bombs
+  sim.triggerNovaBomb();
+  assert.equal(state.bombs, bombsBefore);
+  assert.equal(gen.hp, genHpBefore);
+
+  // Once boss arms (skipTransition / t >= 4.5s), weapons unlock immediately and held fire resumes!
+  sim.skipTransition();
+  flush();
+  assert.equal(state.weaponsHold, false);
+  assert.equal(state.bossRevealT, 1);
+  assert.equal(state.phaseInvulnTimer, 1.5);
+  stepAndFlush();
+  assert.ok(arenas.getStats().projActive > 0);
 });

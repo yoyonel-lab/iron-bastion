@@ -95,6 +95,7 @@ canvas {
 .stat-row strong {
   color: var(--text-main);
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .bar-track {

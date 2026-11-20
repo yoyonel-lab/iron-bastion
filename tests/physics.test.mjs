@@ -66,6 +66,7 @@ function makeHaptics() {
 test('touch stick steers the ship and autoFire shoots without fireHeld', () => {
   const { sim, state, kin, arenas } = makeDeps();
   sim.startMission(false);
+  sim.skipTransition();
   state.touchX = 1;
   state.touchY = 1;
   state.autoFire = true;
@@ -91,9 +92,11 @@ test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
   const haptics = makeHaptics();
   const { sim, flush, state, kin, arenas } = makeDeps(haptics);
   sim.startMission(false);
+  sim.skipTransition();
   flush();
 
   state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
   state.rollTimer = 0;
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
@@ -123,7 +126,9 @@ test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
 test('damage vignette fades even when the hit ends the mission', () => {
   const { sim, flush, state, kin, arenas } = makeDeps();
   sim.startMission(false);
+  sim.skipTransition();
   flush();
+  state.phaseInvulnTimer = 0;
   state.shield = 5;
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
@@ -190,6 +195,7 @@ test('Phase 1 wave director, homing missile, barrel roll deflect, and rig collis
   kin.shipPos.set(0, rig.mesh.userData.deckY + 0.2, 0);
   state.shield = 10;
   state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
   sim.stepPhysics(FIXED_DT);
   assert.equal(state.ended, true);
 });
