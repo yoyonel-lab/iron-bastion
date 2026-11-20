@@ -80,6 +80,18 @@ tasks:
     cmds:
       - ./scripts/test_unit.sh
 
+  test:world:invariants:
+    desc: Vérifier formellement tous les invariants du monde 3D (perf:matrix 6 stages > 6.5s, S1/S2/S3, mort/retry, photo)
+    cmds:
+      - node ./scripts/verify_world.mjs invariants
+
+  test:world:diff:
+    desc: Comparer bit-à-bit toutes les positions du monde 3D contre une ref Git ground truth (BASE_REF=6e67755)
+    vars:
+      BASE_REF: '{{.BASE_REF | default "HEAD~1"}}'
+    cmds:
+      - node ./scripts/verify_world.mjs diff "{{.BASE_REF}}"
+
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:

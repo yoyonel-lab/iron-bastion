@@ -152,3 +152,10 @@ Run archivé `2026-11-20T14-22-08-139Z_23090RA98G_iron-bastion-matrix-auto` (`eb
 | **`ULTRA`** | `24.6 → 23.6` | `39.8 → 39.9` | `56.0 → 53.2` | `59.5 → 59.1` | `52.9 → 51.5` | `54.8 → 51.2` |
 
 Trace Chrome normalisée par seconde (`2.5 s` vs `2.5 s`, même fenêtre) : `mainThreadTimelineMs/s` **`-7.9%`** (`764.1 → 703.4 ms/s`), `animationFrameMs/s` **`-7.5%`** (`365.4 → 338.2 ms/s`), `gpuTotalMs/s` **`-1.1%`** (`5115.6 → 5061.4 ms/s`), heap `BALANCED` `-5.7 à -23.8 MB` sur les 6 stages.
+
+## Vérification formelle anti-régression (Monde 3D & Ground Truth)
+
+Pour prouver formellement l'absence de régression positionnelle ou d'état après toute refonte, deux commandes Taskfile s'appuient sur `scripts/verify_world.mjs` (ré-simulation déterministe 60 Hz capturant vaisseau, caméra, 3 boss, 9 pools ennemis, G-Rings, projectiles et décors des 3 biomes) :
+
+- **`task test:world:invariants`** (également exécuté dans `tests/world_invariants.test.mjs`) : vérifie les invariants structurels par état FSM sur le runflow complet `perf:matrix` (6 stages × `6.75 s`, franchissant la frontière de spawn G-Ring `6.5 s`), les campagnes naturelles S1/S2/S3 (`0 → 55 s`), la séquence mort/retry et le gel en `PAUSED_PHOTO` (dont `ringActive === 0` sur tout état boss, isolation stricte des biomes inactifs et visibilité unique du boss actif).
+- **`BASE_REF=6e67755 task test:world:diff`** : compare bit-à-bit toutes les positions et états du monde 3D contre une référence Git ground truth dans un `git worktree` isolé. Contre `6e67755` (pré-FSM), le diff confirme **`0` régression** sur les 6 stages `perf:matrix` (et met en évidence le correctif intentionnel sur la suppression des G-Rings résiduels en entrée de boss ainsi que la fin du limbo `weaponsHold` à `4.5 s`).
