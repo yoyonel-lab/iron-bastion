@@ -95,6 +95,7 @@ jobs:
       - name: Run desktop WebGL E2E shard (${{ matrix.shard }})
         env:
           E2E_SHARD: ${{ matrix.shard }}
+          E2E_CONCURRENCY: '1'
         run: task test:e2e
 
       - name: Upload E2E screenshots on failure

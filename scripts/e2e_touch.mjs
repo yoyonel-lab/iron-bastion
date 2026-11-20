@@ -5,7 +5,8 @@ import {
   waitForGame,
   captureScreenshot,
   createTouchDevice,
-  sleep,
+  waitFrames,
+  waitUntil,
 } from './lib/cdp.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
@@ -55,10 +56,10 @@ const snapDom = (evalJS) =>
     };
   })()`);
 
-async function tap(touch, evalJS, id) {
+async function tap(touch, call, evalJS, id) {
   const p = await centerOf(evalJS, id);
   await touch.down(0, p.x, p.y);
-  await sleep(80);
+  await waitFrames(call, 1);
   await touch.up(0);
 }
 
@@ -68,22 +69,33 @@ async function hold(touch, evalJS, touchId, id) {
 }
 
 async function flightPhase(session, touch, report) {
-  const { evalJS } = session;
-  await tap(touch, evalJS, 'btn-play');
-  await sleep(1500);
+  const { call, evalJS } = session;
+  await tap(touch, call, evalJS, 'btn-play');
+  await waitUntil(
+    evalJS,
+    'window.__IRON_BASTION__.state.started && getComputedStyle(document.getElementById("touch-controls")).display === "block"',
+    { label: 'touch flight start' }
+  );
+  await waitFrames(call, 2);
   report.domFlight = await snapDom(evalJS);
   report.before = await snapState(evalJS);
 
   await touch.down(1, 150, 260);
-  await sleep(60);
+  await waitFrames(call, 1);
   await touch.move(1, 220, 260);
   await hold(touch, evalJS, 2, 'touch-btn-fire');
   await hold(touch, evalJS, 3, 'touch-btn-boost');
-  await sleep(2500);
+  const minShipX = report.before.shipX + 1.2;
+  await waitUntil(
+    evalJS,
+    `(() => { const g = window.__IRON_BASTION__; return g.state.touchX > 0.5 && g.kin.shipPos.x > ${minShipX} && g.state.worldSpeed > 82 && g.arenas.getStats().projActive > 0; })()`,
+    { label: 'touch stick + fire + boost' }
+  );
+  await waitFrames(call, 1);
   report.flight = await snapState(evalJS);
-  report.shots.push(await captureScreenshot(session.call, outDir, 'touch_flight.png'));
+  report.shots.push(await captureScreenshot(call, outDir, 'touch_flight.png'));
 
-  await session.evalJS(`(() => {
+  await evalJS(`(() => {
     window.__swipeLog = [];
     const z = document.getElementById('touch-action-zone');
     for (const t of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
@@ -91,9 +103,9 @@ async function flightPhase(session, touch, report) {
     }
   })()`);
   await touch.down(4, 600, 110);
+  await waitFrames(call, 1);
   await touch.move(4, 690, 112);
-  // Chrome aligns pointermove to animation frames; SwiftShader runs ~2 FPS, so wait for delivery.
-  await sleep(1200);
+  await waitUntil(evalJS, 'window.__IRON_BASTION__.state.rollDir === -1', { label: 'touch swipe roll' });
   report.swipe = await snapState(evalJS);
   report.swipeLog = await evalJS('window.__swipeLog');
   await touch.up(4);
@@ -101,19 +113,36 @@ async function flightPhase(session, touch, report) {
   await touch.up(1);
   await touch.up(2);
   await touch.up(3);
-  await sleep(200);
+  await waitUntil(
+    evalJS,
+    'window.__IRON_BASTION__.state.touchX === 0 && window.__IRON_BASTION__.state.fireHeld === false',
+    {
+      label: 'touch release inputs',
+    }
+  );
   report.released = await snapState(evalJS);
 }
 
 async function photoPhase(session, touch, report) {
-  const { evalJS } = session;
-  await tap(touch, evalJS, 'touch-btn-photo');
-  await sleep(400);
+  const { call, evalJS } = session;
+  await tap(touch, call, evalJS, 'touch-btn-photo');
+  await waitUntil(
+    evalJS,
+    'document.body.classList.contains("photo-mode") && window.__IRON_BASTION__.state.simPaused',
+    {
+      label: 'touch photo enter',
+    }
+  );
+  await waitFrames(call, 2);
   report.domPhoto = await snapDom(evalJS);
   report.photo = await snapState(evalJS);
-  report.shots.push(await captureScreenshot(session.call, outDir, 'touch_photo.png'));
-  await tap(touch, evalJS, 'touch-photo-resume');
-  await sleep(300);
+  report.shots.push(await captureScreenshot(call, outDir, 'touch_photo.png'));
+  await tap(touch, call, evalJS, 'touch-photo-resume');
+  await waitUntil(
+    evalJS,
+    '!document.body.classList.contains("photo-mode") && !window.__IRON_BASTION__.state.simPaused',
+    { label: 'touch photo resume' }
+  );
   report.resumed = await snapState(evalJS);
 }
 
@@ -125,25 +154,30 @@ const canvasFits = (s) =>
   s.bufW === s.internalW &&
   s.bufH === s.internalH;
 
-async function setViewport(call, v) {
+async function setViewport(call, evalJS, v) {
   await call('Emulation.setDeviceMetricsOverride', {
     width: v.width,
     height: v.height,
     deviceScaleFactor: 1,
     mobile: true,
   });
-  await sleep(1500);
+  await waitUntil(
+    evalJS,
+    `(() => { const c = document.querySelector('canvas'); const r = c.getBoundingClientRect(); return window.innerWidth === ${v.width} && window.innerHeight === ${v.height} && Math.round(r.width) === ${v.width} && Math.round(r.height) === ${v.height}; })()`,
+    { label: `viewport ${v.width}x${v.height}` }
+  );
+  await waitFrames(call, 2);
 }
 
 /** Regression: the WebGL canvas must always fill the viewport (rotation / resize / fullscreen). */
 async function canvasPhase(session, report) {
   const { evalJS, call } = session;
   report.canvasInitial = await snapCanvas(evalJS);
-  await setViewport(call, { width: 700, height: 320 });
+  await setViewport(call, evalJS, { width: 700, height: 320 });
   report.canvasSmaller = await snapCanvas(evalJS);
-  await setViewport(call, PORTRAIT);
+  await setViewport(call, evalJS, PORTRAIT);
   report.canvasPortrait = await snapCanvas(evalJS);
-  await setViewport(call, LANDSCAPE);
+  await setViewport(call, evalJS, LANDSCAPE);
   report.canvasRestored = await snapCanvas(evalJS);
 }
 

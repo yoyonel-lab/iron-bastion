@@ -1,4 +1,13 @@
-import { getFreePort, startStaticServer, openSession, waitForGame, captureScreenshot, sleep } from './lib/cdp.mjs';
+import {
+  getFreePort,
+  startStaticServer,
+  openSession,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  waitUntil,
+  waitSimDelta,
+} from './lib/cdp.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
 const DESKTOP = { width: 1280, height: 720, mobile: false, touch: false };
@@ -26,9 +35,14 @@ async function runSession(url, label, actionsFn, shotName, extraFn = null) {
   try {
     const pre = await waitForGame(session.evalJS);
     await session.evalJS('document.getElementById("btn-play").click()');
-    await sleep(1200);
+    await waitUntil(
+      session.evalJS,
+      'document.getElementById("hud").classList.contains("visible") && window.__IRON_BASTION__.state.started',
+      { label: `${label} start` }
+    );
+    await waitFrames(session.call, 2);
     await actionsFn(session.evalJS);
-    await sleep(700);
+    await waitFrames(session.call, 2);
     const shotPath = await captureScreenshot(session.call, outDir, shotName);
     if (extraFn) await extraFn(session.call, session.evalJS);
     const stateSummary = await session.evalJS(STATE_SUMMARY);
@@ -40,13 +54,13 @@ async function runSession(url, label, actionsFn, shotName, extraFn = null) {
 
 async function phase1Actions(evalJS) {
   await evalJS(`${key('keydown', 'KeyJ', 'j')}; ${key('keydown', 'Space', ' ')}`);
-  await sleep(1600);
+  await waitSimDelta(evalJS, 0.25);
   await evalJS(key('keyup', 'Space', ' '));
 }
 
 async function bossActions(evalJS) {
   await evalJS(`${key('keydown', 'KeyJ', 'j')}; ${key('keydown', 'KeyA', 'a')}`);
-  await sleep(500);
+  await waitSimDelta(evalJS, 0.15);
   await evalJS(key('keyup', 'KeyA', 'a'));
 }
 
@@ -60,11 +74,11 @@ async function runTransitionCheck(url) {
   try {
     const pre = await waitForGame(session.evalJS);
     await session.evalJS('document.getElementById("btn-play").click()');
-    await sleep(900);
+    await waitFrames(session.call, 2);
     await session.evalJS(
       '(() => { const g = window.__IRON_BASTION__; g.state.invulnTimer = 99; g.state.phaseTimer = g.state.phase1Duration - 3.0; for (let i = 0; i < 4; i++) g.stepPhysics(1 / 60); })()'
     );
-    await sleep(300);
+    await waitFrames(session.call, 2);
     const approachSnap = await session.evalJS(`(() => ({
       active: window.__IRON_BASTION__.state.transition.active,
       seqId: window.__IRON_BASTION__.state.transition.seqId,
@@ -73,7 +87,7 @@ async function runTransitionCheck(url) {
     await session.evalJS(
       '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 150; i++) g.stepPhysics(1 / 60); })()'
     );
-    await sleep(300);
+    await waitFrames(session.call, 2);
     const orbitSnap = await session.evalJS(`(() => ({
       phase: window.__IRON_BASTION__.state.phase,
       cinematicCam: window.__IRON_BASTION__.state.cinematicCam,
@@ -83,7 +97,7 @@ async function runTransitionCheck(url) {
     await session.evalJS(
       '(() => { const g = window.__IRON_BASTION__; g.skipTransition(); g.boss.subPhase = "B"; g.boss.coreHp = 10; g.state.bombs = 1; g.triggerNovaBomb(); for (let i = 0; i < 170; i++) g.stepPhysics(1 / 60); })()'
     );
-    await sleep(300);
+    await waitFrames(session.call, 2);
     const victorySnap = await session.evalJS(`(() => ({
       level: window.__IRON_BASTION__.state.level,
       phase: window.__IRON_BASTION__.state.phase,
@@ -115,7 +129,7 @@ async function captureWaterfallShot(call, evalJS) {
   await evalJS(
     '(() => { const j = window.__IRON_BASTION__.jungleSceneryList; const wf = j.waterfallRig; wf.currPos.z = -90; wf.prevPos.z = -90; for (const s of j) { if (s.kind !== "waterfall" && s.currPos.z < wf.currPos.z) { s.currPos.y = 0; s.prevPos.y = 0; } } })()'
   );
-  await sleep(700);
+  await waitFrames(call, 2);
   await captureScreenshot(call, outDir, 'level3_waterfall.png');
 }
 

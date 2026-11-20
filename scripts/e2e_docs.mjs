@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { getFreePort, sleep } from './lib/cdp.mjs';
+import { getFreePort, sleep, waitUntil } from './lib/cdp.mjs';
 
 const DOC_CHECKS = [
   { path: 'explanation/moteur-audio-procedural', mermaidCards: 1, interactive: true },
@@ -138,16 +138,22 @@ function buildExpectationExpr(spec) {
 
 async function verifyMermaidInteraction(evalJS) {
   await evalJS(`document.querySelector('.mermaid-card .btn-fullscreen').click()`);
-  await sleep(100);
+  await waitUntil(evalJS, `!!document.querySelector('.mermaid-card.is-fullscreen')`, {
+    label: 'mermaid fullscreen',
+  });
   await evalJS(`document.querySelector('.mermaid-card.is-fullscreen .btn-zoom-in').click()`);
-  await sleep(100);
+  await waitUntil(
+    evalJS,
+    `document.querySelector('.mermaid-card.is-fullscreen .mermaid-zoom-pct')?.textContent === '130%'`,
+    { label: 'mermaid zoom 130%' }
+  );
   const state = await evalJS(`(() => ({
     open: !!document.querySelector('.mermaid-card.is-fullscreen'),
     pct: document.querySelector('.mermaid-card.is-fullscreen .mermaid-zoom-pct')?.textContent,
     tr: document.querySelector('.mermaid-card.is-fullscreen .mermaid-zoom-layer')?.getAttribute('transform') || ''
   }))()`);
   await evalJS(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
-  await sleep(80);
+  await waitUntil(evalJS, `!document.querySelector('.mermaid-card.is-fullscreen')`, { label: 'mermaid close' });
   const closed = await evalJS(`!document.querySelector('.mermaid-card.is-fullscreen')`);
   if (!state?.open || state.pct !== '130%' || !state.tr.includes('scale(1.3)') || !closed) {
     throw new Error(`Interactive Mermaid modal/zoom check failed: ${JSON.stringify({ state, closed })}`);

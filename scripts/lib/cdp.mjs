@@ -29,7 +29,7 @@ async function fetchCdpTarget(cdpPort) {
 }
 
 async function findCdpTarget(cdpPort, label, getChromeStatus) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 200; i++) {
     if (getChromeStatus().exited) break;
     await new Promise((r) => setTimeout(r, 200));
     const target = await fetchCdpTarget(cdpPort);
@@ -187,6 +187,35 @@ export async function captureScreenshot(call, outDir, name) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Awaits `count` real browser requestAnimationFrame callbacks (deterministic under SwiftShader). */
+export async function waitFrames(call, count = 2) {
+  await call('Runtime.evaluate', {
+    expression: `new Promise((r) => { let c = ${count}; const f = () => (--c <= 0 ? r(true) : requestAnimationFrame(f)); requestAnimationFrame(f); })`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+}
+
+/** Polls a JS expression in the page until truthy or throws on timeout. */
+export async function waitUntil(evalJS, expression, { timeoutMs = 30000, pollMs = 50, label = 'condition' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await evalJS(expression)) return true;
+    await sleep(pollMs);
+  }
+  throw new Error(`Timeout (${timeoutMs}ms) waiting for ${label}`);
+}
+
+/** Waits until simulation clock (`state.simTime`) advances by at least `deltaSec` seconds. */
+export async function waitSimDelta(evalJS, deltaSec, opts = {}) {
+  const t0 = Number((await evalJS('window.__IRON_BASTION__.state.simTime')) || 0);
+  const target = t0 + deltaSec;
+  return waitUntil(evalJS, `window.__IRON_BASTION__.state.simTime >= ${target}`, {
+    label: `simTime +${deltaSec}s`,
+    ...opts,
+  });
+}
 
 /** Multi-touch emulation helper over Input.dispatchTouchEvent (keeps the active touch list). */
 export function createTouchDevice(call) {
