@@ -17,7 +17,7 @@ import http.server, sys
 class NoCacheHandler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def end_headers(self):
-        self.send_header("Cache-Control", "no-cache, must-revalidate")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
         super().end_headers()
 
 port, host = int(sys.argv[1]), sys.argv[2]

@@ -53,11 +53,13 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
     }
   );
   const comms = { pushComms: (...args) => log.push(['comms.pushComms', ...args]) };
+  const desats = [];
   const consumer = createOutboxConsumer({
     sound,
     comms,
     haptics,
     onExposurePulse: (d) => pulses.push(d),
+    onDesaturate: (d) => desats.push(d),
     onFogNear: (n) => fogs.push(n),
   });
 
@@ -94,9 +96,12 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   ob.emit(SIM_EVENT.HAPTIC_LOCK);
   ob.emit(SIM_EVENT.COMMS_PUSH, 360, 4.0, 0, 0, 'FOX', 'Copy', '#fff');
   ob.emit(SIM_EVENT.EXPOSURE_PULSE, 0.45);
+  ob.emit(SIM_EVENT.DESATURATE, 0.56);
   ob.emit(SIM_EVENT.FOG_NEAR, 64);
   ob.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
   ob.emit(SIM_EVENT.MISSION_UI_START);
+  consumer.flush(ob);
+  assert.equal(document.getElementById('hud').classList.contains('visible'), true);
   ob.emit(SIM_EVENT.MISSION_UI_END, 1, 0, 1200, 3);
   ob.emit(SIM_EVENT.MISSION_UI_END, 0, 2, 500, 2);
   ob.emit(SIM_EVENT.TRANSITION_VEIL, 0.6, 0, 0, 0, '#050a12');
@@ -107,9 +112,11 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
 
   assert.equal(log.length, 31);
   assert.deepEqual(pulses, [0.45]);
+  assert.deepEqual(desats, [0.56]);
   assert.deepEqual(fogs, [64]);
-  assert.equal(document.getElementById('hud').classList.contains('visible'), true);
+  assert.equal(document.getElementById('hud').classList.contains('visible'), false);
   assert.equal(document.getElementById('end-screen').classList.contains('active'), true);
+  assert.equal(document.getElementById('end-screen').classList.contains('defeat'), true);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);
   // Unknown event & null doc branches fail cleanly
   const noopConsumer = createOutboxConsumer({ doc: null });

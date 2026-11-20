@@ -142,6 +142,7 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   let bombs = 0;
   let homings = 0;
   let starts = 0;
+  let retries = 0;
   let toggles = 0;
   const renderer = { domElement: document.createElement('canvas') };
   const sound = {
@@ -157,6 +158,7 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
     },
     retrySector: () => {
       starts++;
+      retries++;
     },
     skipTransition: () => {
       toggles++;
@@ -280,8 +282,20 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
   ctx.state.started = true;
   ctx.state.ended = true;
+  ctx.state.dying = true;
+  window.dispatchEvent({ type: 'keydown', code: 'Space', preventDefault() {} });
+  assert.equal(starts, 8);
+  ctx.state.dying = false;
+  ctx.state.endScreenGuardTimer = 0.3;
+  window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
+  assert.equal(starts, 8);
+  ctx.state.endScreenGuardTimer = 0;
+  ctx.state.canRetrySector = true;
+  window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
+  assert.equal(retries, 2);
+  ctx.state.canRetrySector = false;
   window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
-  assert.equal(starts, 9);
+  assert.equal(starts, 10);
 });
 
 test('createGameLoop steps fixed physics accumulator and updates HUD', () => {

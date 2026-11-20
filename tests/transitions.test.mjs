@@ -51,6 +51,7 @@ function makeTransitionSim() {
   const audioCalls = [];
   const hapticCalls = [];
   const pulses = [];
+  const desats = [];
   const fogNears = [];
   const sim = createSimulation({
     state,
@@ -81,6 +82,7 @@ function makeTransitionSim() {
       lock: () => hapticCalls.push('lock'),
     },
     onExposurePulse: (d) => pulses.push(d),
+    onDesaturate: (d) => desats.push(d),
     onFogNear: (n) => fogNears.push(n),
   });
   const stepAndFlush = (dt = FIXED_DT) => {
@@ -106,6 +108,7 @@ function makeTransitionSim() {
     audioCalls,
     hapticCalls,
     pulses,
+    desats,
     fogNears,
   };
 }
@@ -206,8 +209,8 @@ test('bossVictory performs covered whiteout swap at 2.8s and sector banner revea
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);
 });
 
-test('playerDeath delays end-screen for tumble and retrySector restores checkpoint state', () => {
-  const { sim, stepAndFlush, flush, state, arenas, kin } = makeTransitionSim();
+test('playerDeath runs ballistic dive, detonation, diegetic end-screen, and retrySector restores checkpoint state', () => {
+  const { sim, stepAndFlush, flush, state, arenas, kin, desats } = makeTransitionSim();
   sim.startMission({ startLevel: 2 });
   sim.skipTransition();
   flush();
@@ -216,6 +219,8 @@ test('playerDeath delays end-screen for tumble and retrySector restores checkpoi
   state.bombs = 1;
   state.shield = 5;
   state.invulnTimer = 0;
+  const startY = kin.shipPos.y;
+  const startScroll = state.worldScrollZ;
 
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
@@ -223,21 +228,48 @@ test('playerDeath delays end-screen for tumble and retrySector restores checkpoi
   e.baseY = kin.shipPos.y;
   stepAndFlush();
   assert.equal(state.ended, true);
+  assert.equal(state.dying, true);
+  assert.equal(state.shipDestroyed, false);
   assert.equal(state.transition.seqId, 'playerDeath');
   assert.equal(document.getElementById('end-screen').classList.contains('active'), false);
+  assert.ok(arenas.fireballPool.activeCount >= 1);
 
-  for (let i = 0; i < 95; i++) stepAndFlush();
+  // Mid-dive: world keeps moving in slow-mo, ship dives downward with nose-down pitch
+  for (let i = 0; i < 45; i++) stepAndFlush();
+  assert.equal(state.dying, true);
+  assert.ok(kin.shipPos.y < startY);
+  assert.ok(kin.pitch < 0);
+  assert.ok(state.worldScrollZ > startScroll);
+
+  // Finish death sequence -> detonation hides ship, HUD hides, end-screen activates with retry guard
+  for (let i = 0; i < 110; i++) stepAndFlush();
+  assert.equal(state.dying, false);
+  assert.equal(state.shipDestroyed, true);
+  assert.equal(state.canRetrySector, true);
+  assert.ok(desats.some((v) => v >= 0.5));
+  assert.equal(document.getElementById('hud').classList.contains('visible'), false);
   assert.equal(document.getElementById('end-screen').classList.contains('active'), true);
+  assert.equal(document.getElementById('end-screen').classList.contains('defeat'), true);
   assert.equal(document.getElementById('btn-retry-sector').style.display, '');
+
+  // Ambient post-death steps decay anti-spam guard timer down to 0
+  const scrollBeforeAmbient = state.worldScrollZ;
+  for (let i = 0; i < 35; i++) stepAndFlush();
+  assert.equal(state.endScreenGuardTimer, 0);
+  assert.ok(state.worldScrollZ > scrollBeforeAmbient);
 
   sim.retrySector();
   flush();
   assert.equal(state.ended, false);
+  assert.equal(state.dying, false);
+  assert.equal(state.shipDestroyed, false);
+  assert.equal(state.canRetrySector, false);
   assert.equal(state.level, 2);
   assert.equal(state.score, 850);
   assert.equal(state.weaponTier, 3);
   assert.equal(state.bombs, 2);
   assert.equal(state.invulnTimer, 2.0);
+  assert.equal(desats[desats.length - 1], 0);
 });
 
 test('SoundEngine crossfadeBgm, playStinger, and duckForComms operate on persistent buses', () => {

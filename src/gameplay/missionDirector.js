@@ -53,15 +53,33 @@ export function createMissionDirector({
   }
 
   function sanitizeCombatState() {
+    state.dying = false;
+    state.shipDestroyed = false;
+    state.canRetrySector = false;
+    state.endScreenGuardTimer = 0;
     state.invulnTimer = 0;
     state.terrainInvulnTimer = 0;
     state.trauma = 0;
     state.damageFlashTimer = 0;
+    kin.shipPos.z = 0;
+    kin.shipPrevPos.z = 0;
+    kin.rollAngle = 0;
+    kin.pitch = 0;
+    kin.pitchVel = 0;
+    kin.yaw = 0;
+    kin.yawVel = 0;
+    kin.bank = 0;
+    kin.bankVel = 0;
+    kin.currAttitudeQuat?.identity?.();
+    kin.prevAttitudeQuat?.identity?.();
+    kin.currRollQuat?.identity?.();
+    kin.prevRollQuat?.identity?.();
     kin.camShake?.set(0, 0, 0);
     kin.camPrevShake?.set(0, 0, 0);
     kin.shipJolt?.set(0, 0, 0);
     kin.shipPrevJolt?.set(0, 0, 0);
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 0);
+    outbox.emit(SIM_EVENT.DESATURATE, 0);
     state.rmbHeld = false;
     state.rmbHoldTime = 0;
     state.lockedTarget = null;
@@ -70,6 +88,9 @@ export function createMissionDirector({
 
   function endMission(victory, showRetry = false) {
     state.ended = true;
+    state.dying = false;
+    state.canRetrySector = Boolean(!victory && showRetry);
+    state.endScreenGuardTimer = 0.45;
     outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
     outbox.emit(SIM_EVENT.AUDIO_FANFARE, victory ? 1 : 0);
     const retryLvl = showRetry ? state.checkpoint?.level || state.level : 0;

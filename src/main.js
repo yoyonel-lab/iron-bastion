@@ -124,6 +124,7 @@ const outboxConsumer = createOutboxConsumer({
   comms,
   haptics,
   onExposurePulse: gfx.setExposurePulse,
+  onDesaturate: gfx.setDesaturate,
   onFogNear: gfx.setFogNear,
 });
 
@@ -172,6 +173,7 @@ mobileShell.bindTriggers([
   'btn-start-boss',
   'btn-start-boss2',
   'btn-start-boss3',
+  'btn-retry-sector',
   'btn-replay',
 ]);
 mobileShell.bindFullscreenButton('btn-fullscreen');

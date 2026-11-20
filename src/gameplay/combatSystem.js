@@ -335,6 +335,42 @@ export function createCombatSystem({
     if (pos) nextImpactPos.copy(pos);
   }
 
+  function triggerPlayerDeath() {
+    state.checkpoint = {
+      level: state.level,
+      score: Math.round(state.score * 0.85),
+      weaponTier: state.weaponTier,
+      bombs: Math.max(2, state.bombs),
+    };
+    state.ended = true;
+    state.dying = true;
+    state.shipDestroyed = false;
+    state.fireHeld = false;
+    state.fireHoldTime = 0;
+    state.rmbHeld = false;
+    state.rmbHoldTime = 0;
+    state.lockedTarget = null;
+    state.lockedTargetGen = 0;
+    state.rollTimer = 0;
+    state.rollBufferTimer = 0;
+    state.trauma = 1.0;
+    outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
+    outbox.emit(SIM_EVENT.HAPTIC_EXPLOSION);
+    _vA.copy(kin.shipPos).add(_vC.set(1.1, 0.2, 1.6));
+    spawnFireball(_vA, 0.28, false);
+    outbox.emit(
+      SIM_EVENT.COMMS_PUSH,
+      180,
+      2.4,
+      0,
+      0,
+      'FOX // CRITICAL',
+      'G-Diffuser destroyed! Losing altitude — ejecting!',
+      '#ff4c65'
+    );
+    director.start('playerDeath');
+  }
+
   function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null) {
     if (state.ended) return false;
     const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
@@ -353,17 +389,7 @@ export function createCombatSystem({
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
     outbox.emit(SIM_EVENT.AUDIO_DAMAGE);
 
-    if (state.shield <= 0) {
-      state.checkpoint = {
-        level: state.level,
-        score: Math.round(state.score * 0.85),
-        weaponTier: state.weaponTier,
-        bombs: Math.max(2, state.bombs),
-      };
-      state.ended = true;
-      outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
-      director.start('playerDeath');
-    }
+    if (state.shield <= 0) triggerPlayerDeath();
     return true;
   }
   damagePlayer.setNext = setNextImpact;

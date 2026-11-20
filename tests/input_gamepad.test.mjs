@@ -16,11 +16,12 @@ function setup() {
   createDomMock();
   const { state, kin, keys } = createGameState();
   state.started = true;
-  const calls = { bombs: 0, homings: 0, starts: 0, toggles: 0, focus: 0, rolls: 0 };
+  const calls = { bombs: 0, homings: 0, starts: 0, retries: 0, toggles: 0, focus: 0, rolls: 0 };
   const sim = {
     triggerNovaBomb: () => calls.bombs++,
     spawnHomingBolt: () => calls.homings++,
     startMission: () => calls.starts++,
+    retrySector: () => calls.retries++,
   };
   const photo = { togglePhotoMode: () => calls.toggles++, focusPhotoSubject: () => calls.focus++ };
   const sound = { playBarrelRoll: () => calls.rolls++, playUiClick() {} };
@@ -162,6 +163,22 @@ test('Start launches / replays when idle and toggles photo mode in flight; Y cyc
 
   t.state.started = true;
   t.state.ended = true;
+  t.state.dying = true;
+  t.press(PAD.START, true);
+  t.ctl.poll();
+  assert.equal(t.calls.starts, 1);
+  t.press(PAD.START, false);
+  t.ctl.poll();
+
+  t.state.dying = false;
+  t.state.canRetrySector = true;
+  t.press(PAD.START, true);
+  t.ctl.poll();
+  assert.equal(t.calls.retries, 1);
+  t.press(PAD.START, false);
+  t.ctl.poll();
+
+  t.state.canRetrySector = false;
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.starts, 2);

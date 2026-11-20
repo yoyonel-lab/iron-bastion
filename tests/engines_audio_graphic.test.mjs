@@ -157,6 +157,7 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   });
   assert.ok(gfx.renderer && gfx.scene && gfx.camera && gfx.postfx);
   gfx.setExposurePulse(0.2);
+  gfx.setDesaturate(0.5);
   gfx.setFogNear(50);
   const dyn = new THREE.Group();
   const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);

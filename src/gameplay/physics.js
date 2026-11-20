@@ -87,6 +87,15 @@ export function createSimulation({
     },
     onVictoryCue: () => outbox.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'victory'),
     onVictorySwap: () => missionApi.performVictoryAdvance(),
+    onDeathSpark: (step) => {
+      const side = step % 2 === 0 ? -1.4 : 1.4;
+      _vA.set(kin.shipPos.x + side, kin.shipPos.y + 0.35, kin.shipPos.z + 2.2);
+      combat.spawnFireball(_vA, 0.22, false);
+    },
+    onDeathDetonate: () => {
+      combat.spawnFireball(kin.shipPos, 2.6, true);
+      state.trauma = 0.95;
+    },
     onDeathEnd: () => missionApi.endMission(false, true),
   });
 
@@ -176,6 +185,27 @@ export function createSimulation({
     getActiveScenery: sector.getActiveScenery,
   });
 
+  function stepDyingWorld(dt) {
+    const simDt = dt * (state.timeScale ?? 1);
+    if (state.phase === 1) state.worldScrollZ += state.worldSpeed * simDt;
+    sector.stepScenery(simDt);
+    combat.stepEnemies(simDt);
+    combat.stepProjectiles(simDt);
+    combat.stepFireballs(simDt);
+    cameraRig.stepDeathCamera(simDt);
+  }
+
+  function stepEndedAmbient(dt) {
+    if (state.endScreenGuardTimer > 0) {
+      state.endScreenGuardTimer = Math.max(0, state.endScreenGuardTimer - dt);
+    }
+    state.worldSpeed = Math.max(18, state.worldSpeed * Math.exp(-1.5 * dt));
+    if (state.phase === 1) state.worldScrollZ += state.worldSpeed * dt * 0.55;
+    sector.stepScenery(dt * 0.55);
+    combat.stepFireballs(dt * 0.65);
+    cameraRig.stepEndedCamera(dt);
+  }
+
   function stepPhysics(dt) {
     state.simTime += dt;
     if (state.damageFlashTimer > 0) {
@@ -183,7 +213,15 @@ export function createSimulation({
       if (state.damageFlashTimer <= 0) outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 0);
     }
     director.update(dt);
-    if (!state.started || state.ended) return;
+    if (!state.started) return;
+    if (state.dying) {
+      stepDyingWorld(dt);
+      return;
+    }
+    if (state.ended) {
+      stepEndedAmbient(dt);
+      return;
+    }
 
     const simDt = dt * (state.timeScale ?? 1);
     if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);

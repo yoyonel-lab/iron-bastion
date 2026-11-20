@@ -66,6 +66,7 @@ export default withMermaid(
             { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },
             { text: 'Cartographie ST4D (Ω)', link: '/explanation/cartographie-spatiotemporelle' },
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
+            { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
           ],
         },
         {

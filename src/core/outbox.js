@@ -40,6 +40,7 @@ export const SIM_EVENT = Object.freeze({
   AUDIO_ROLL: 38,
   HAPTIC_ROLL: 39,
   HAPTIC_IMPACT: 40,
+  DESATURATE: 41,
 });
 
 /**

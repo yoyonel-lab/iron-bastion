@@ -69,11 +69,15 @@ function handleStartScreenKey(e, sim) {
 
 function handleMenuKey(e, state, sim) {
   if (!state.started) return handleStartScreenKey(e, sim);
-  if (state.ended && (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR')) {
-    e.preventDefault();
-    blurActiveControl();
-    sim.startMission(false);
-    return true;
+  if (state.ended) {
+    if (state.dying || state.endScreenGuardTimer > 0) return true;
+    if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
+      e.preventDefault();
+      blurActiveControl();
+      if (state.canRetrySector) sim.retrySector?.();
+      else sim.startMission(false);
+      return true;
+    }
   }
   return false;
 }

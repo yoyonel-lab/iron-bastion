@@ -58,7 +58,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/transitionDirector.js",
-          "line": 8,
+          "line": 9,
           "expr": "bossApproach: 5.5,"
         }
       },
@@ -68,18 +68,18 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/transitionDirector.js",
-          "line": 9,
+          "line": 10,
           "expr": "bossVictory: 4.6,"
         }
       },
       "playerDeath": {
-        "value": 1.8,
+        "value": 2.4,
         "unit": "s",
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/transitionDirector.js",
-          "line": 10,
-          "expr": "playerDeath: 1.8,"
+          "line": 11,
+          "expr": "playerDeath: 2.4,"
         }
       },
       "missionIntro": {
@@ -88,7 +88,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/transitionDirector.js",
-          "line": 11,
+          "line": 12,
           "expr": "missionIntro: 0.55,"
         }
       }
@@ -1312,7 +1312,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 411,
+          "line": 437,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1341,7 +1341,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 533,
+            "line": 559,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -1808,7 +1808,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 261,
+        "line": 274,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -1819,7 +1819,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 262,
+        "line": 275,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2064,7 +2064,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 455,
+        "line": 481,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2074,7 +2074,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 455,
+        "line": 481,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2103,7 +2103,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 465,
+        "line": 491,
         "expr": "damagePlayer(18); _vA.copy(e.currPos);"
       },
       "value": 18
@@ -2121,7 +2121,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 347,
+        "line": 383,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2429,7 +2429,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/missionDirector.js",
-        "line": 163,
+        "line": 184,
         "expr": "b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
       },
       "lvl3": 320,
@@ -2594,7 +2594,8 @@
     "SECTOR_BANNER": 37,
     "AUDIO_ROLL": 38,
     "HAPTIC_ROLL": 39,
-    "HAPTIC_IMPACT": 40
+    "HAPTIC_IMPACT": 40,
+    "DESATURATE": 41
   },
   "derived": {
     "maneuverWidthU": 52,

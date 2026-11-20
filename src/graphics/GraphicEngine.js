@@ -11,7 +11,12 @@ import { createPostFX } from './postfx.js';
 const _aimDir = new THREE.Vector3();
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
-function updateArwingVisuals(arwing, kin, thrustNorm, alpha, liveTime) {
+function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
+  const destroyed = Boolean(state.shipDestroyed);
+  const dying = Boolean(state.dying);
+  arwing.shipRoot.visible = !destroyed;
+  if (destroyed) return;
+
   arwing.shipRoot.position.lerpVectors(kin.shipPrevPos, kin.shipPos, alpha);
   if (kin.shipPrevJolt && kin.shipJolt) {
     arwing.shipRoot.position.x += lerp(kin.shipPrevJolt.x, kin.shipJolt.x, alpha);
@@ -19,38 +24,46 @@ function updateArwingVisuals(arwing, kin, thrustNorm, alpha, liveTime) {
     arwing.shipRoot.position.z += lerp(kin.shipPrevJolt.z, kin.shipJolt.z, alpha);
   }
   arwing.attitudePivot.quaternion.slerpQuaternions(kin.prevAttitudeQuat, kin.currAttitudeQuat, alpha);
-  arwing.attitudePivot.position.y = Math.sin(liveTime * Math.PI * 2 * 0.55) * 0.04;
+  arwing.attitudePivot.position.y = dying ? 0 : Math.sin(liveTime * Math.PI * 2 * 0.55) * 0.04;
   arwing.rollSpinPivot.quaternion.slerpQuaternions(kin.prevRollQuat, kin.currRollQuat, alpha);
 
-  const rollRate = clamp(kin.bankVel * 0.14 + kin.bank * 0.65, -0.52, 0.52);
+  const rollRate = dying ? 0 : clamp(kin.bankVel * 0.14 + kin.bank * 0.65, -0.52, 0.52);
   arwing.ailerons[0].rotation.x = rollRate;
   arwing.ailerons[1].rotation.x = -rollRate;
-  const yawRate = clamp(kin.yaw * 1.8, -0.45, 0.45);
+  const yawRate = dying ? 0 : clamp(kin.yaw * 1.8, -0.45, 0.45);
   for (let i = 0; i < arwing.rudders.length; i++) {
     arwing.rudders[i].rotation.y = yawRate;
   }
 
-  const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
-  arwing.plumeGroup.scale.set(
-    0.85 + thrustNorm * 0.35,
-    0.85 + thrustNorm * 0.35,
-    (0.65 + thrustNorm * 0.88) * pulse
-  );
-  arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
+  arwing.plumeGroup.visible = !dying;
+  if (!dying) {
+    const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
+    arwing.plumeGroup.scale.set(
+      0.85 + thrustNorm * 0.35,
+      0.85 + thrustNorm * 0.35,
+      (0.65 + thrustNorm * 0.88) * pulse
+    );
+    arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
+  }
   arwing.rollRibbon.rotation.z = liveTime * 9.0;
 
   if (arwing.contrailMat) {
-    arwing.contrailMat.opacity = clamp(0.1 + thrustNorm * 0.24, 0.08, 0.44);
+    arwing.contrailMat.opacity = dying ? 0 : clamp(0.1 + thrustNorm * 0.24, 0.08, 0.44);
     const trailScaleZ = 0.75 + thrustNorm * 0.75;
     for (let i = 0; i < arwing.contrails.length; i++) {
       arwing.contrails[i].scale.z = trailScaleZ;
     }
   }
 
-  _aimEuler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
-  _aimDir.set(0, 0, -1).applyEuler(_aimEuler);
-  arwing.reticleNear.position.copy(_aimDir).multiplyScalar(30);
-  arwing.reticleFar.position.copy(_aimDir).multiplyScalar(65);
+  const showReticles = !dying && !state.ended;
+  arwing.reticleNear.visible = showReticles;
+  arwing.reticleFar.visible = showReticles;
+  if (showReticles) {
+    _aimEuler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
+    _aimDir.set(0, 0, -1).applyEuler(_aimEuler);
+    arwing.reticleNear.position.copy(_aimDir).multiplyScalar(30);
+    arwing.reticleFar.position.copy(_aimDir).multiplyScalar(65);
+  }
 }
 
 function updateSpeedLines(speedLines, state, thrustNorm, liveTime) {
@@ -194,7 +207,7 @@ export function applyInterpolatedTransforms({
   arenas,
 }) {
   const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
-  updateArwingVisuals(arwing, kin, thrustNorm, alpha, liveTime);
+  updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime);
 
   if (!state.simPaused) {
     camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
@@ -300,6 +313,11 @@ export function createGraphicEngine({
     if (pass?.uniforms?.uExposure) pass.uniforms.uExposure.value = settings.exposure + delta;
   }
 
+  function setDesaturate(amount) {
+    const pass = postfx.getCinematicPass();
+    if (pass?.uniforms?.uDesaturate) pass.uniforms.uDesaturate.value = clamp(amount, 0, 1);
+  }
+
   function setFogNear(near) {
     if (scene.fog) scene.fog.near = near;
   }
@@ -351,6 +369,7 @@ export function createGraphicEngine({
     enableMeshShadows,
     applyInterpolatedTransforms,
     setExposurePulse,
+    setDesaturate,
     setFogNear,
     precompileSceneShaders,
   };

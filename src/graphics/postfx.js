@@ -63,6 +63,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uGrainIntensity: { value: settings.grain },
       uChromaticAberration: { value: settings.ca },
       uVignette: { value: 0.18 },
+      uDesaturate: { value: 0 },
       uFastBloom: { value: 0 },
       uTexelSize: { value: new THREE.Vector2(1 / 640, 1 / 360) },
     },
@@ -80,6 +81,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform float uGrainIntensity;
       uniform float uChromaticAberration;
       uniform float uVignette;
+      uniform float uDesaturate;
       uniform float uFastBloom;
       uniform vec2 uTexelSize;
       varying vec2 vUv;
@@ -158,10 +160,14 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         col = mix(coolShadow, warmHigh, smoothstep(0.18, 0.78, lum));
         vec3 sCurve = col * col * (3.0 - 2.0 * col);
         col = mix(col, sCurve, 0.14);
+        if (uDesaturate > 0.001) {
+          float desatLum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(col, vec3(desatLum) * vec3(0.92, 0.95, 1.04), clamp(uDesaturate, 0.0, 1.0));
+        }
 
         float angle = min(length(center) * 0.95, 1.25);
         float cosA = cos(angle);
-        float vig = mix(1.0, cosA * cosA * cosA * cosA, uVignette * 2.2);
+        float vig = mix(1.0, cosA * cosA * cosA * cosA, (uVignette + uDesaturate * 0.24) * 2.2);
         col *= vig;
 
         if (uGrainIntensity > 0.001) {

@@ -230,10 +230,70 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     applyCameraPoseAndTrauma(dt, targetFocal);
   }
 
+  function stepDeathCamera(dt) {
+    const baseFloor = state.plateauY || 0;
+    const camTargetX = kin.shipPos.x * 0.35;
+    const camTargetY = Math.max(baseFloor + 7.5, kin.shipPos.y + 3.2);
+    const camTargetZ = 18.5;
+    [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 3.6, dt);
+    [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camTargetY, 3.6, dt);
+    [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camTargetZ, 3.2, dt);
+
+    [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
+      kin.lookPos.x,
+      kin.lookVel.x,
+      kin.shipPos.x,
+      6.5,
+      dt
+    );
+    [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
+      kin.lookPos.y,
+      kin.lookVel.y,
+      kin.shipPos.y,
+      6.5,
+      dt
+    );
+    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(
+      kin.lookPos.z,
+      kin.lookVel.z,
+      kin.shipPos.z,
+      6.5,
+      dt
+    );
+    applyCameraPoseAndTrauma(dt, 24);
+  }
+
+  function stepEndedCamera(dt) {
+    const baseFloor = state.plateauY || 0;
+    const sway = Math.sin(state.simTime * 0.25) * 3.5;
+    [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, sway, 1.8, dt);
+    [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(
+      kin.camPos.y,
+      kin.camVel.y,
+      baseFloor + 11.2,
+      1.8,
+      dt
+    );
+    [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, 19.0, 1.8, dt);
+
+    [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(kin.lookPos.x, kin.lookVel.x, sway * 0.3, 2.2, dt);
+    [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
+      kin.lookPos.y,
+      kin.lookVel.y,
+      baseFloor + 6.0,
+      2.2,
+      dt
+    );
+    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(kin.lookPos.z, kin.lookVel.z, -52.0, 2.2, dt);
+    applyCameraPoseAndTrauma(dt, 22);
+  }
+
   return {
     savePrevState,
     stepThrustAndSpeed,
     stepShipRig,
     stepCorridorCamera,
+    stepDeathCamera,
+    stepEndedCamera,
   };
 }

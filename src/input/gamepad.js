@@ -105,11 +105,22 @@ export function createGamepadController({
     if (rising(PAD.RB)) triggerBarrelRoll('KeyE', state, kin, sound, haptics);
   }
 
-  function handleSystem() {
-    if (rising(PAD.START)) {
-      if (!state.started || state.ended) sim.startMission(false);
-      else photo.togglePhotoMode();
+  function handleStartPress() {
+    if (!state.started) {
+      sim.startMission(false);
+      return;
     }
+    if (!state.ended) {
+      photo.togglePhotoMode();
+      return;
+    }
+    if (state.dying || state.endScreenGuardTimer > 0) return;
+    if (state.canRetrySector) sim.retrySector?.();
+    else sim.startMission(false);
+  }
+
+  function handleSystem() {
+    if (rising(PAD.START)) handleStartPress();
     if (rising(PAD.Y) && state.simPaused) photoNextTarget(state, photo, sound);
   }
 

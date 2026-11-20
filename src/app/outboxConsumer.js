@@ -7,6 +7,20 @@ const END_WIN_META = {
   3: ['AMAZONIAN CANOPY LIBERATED', 'All 3 sectors cleared! Guiana Amazon & Mecha-Boa defeated.'],
 };
 
+function updateEndScreenButtons(doc, showRetry) {
+  const retryBtn = doc.getElementById('btn-retry-sector');
+  const replayBtn = doc.getElementById('btn-replay');
+  if (retryBtn) {
+    retryBtn.style.display = showRetry ? '' : 'none';
+    if (showRetry) retryBtn.textContent = `Retry Sector 0${showRetry} [Enter]`;
+  }
+  if (replayBtn) {
+    replayBtn.classList.toggle('primary', !showRetry);
+    replayBtn.classList.toggle('secondary', Boolean(showRetry));
+    replayBtn.textContent = showRetry ? 'New Run (Sector 01)' : 'Fly Again [Enter / R]';
+  }
+}
+
 function updateEndScreenDom(doc, { a: victory, b: showRetry, c: score, d: level }) {
   const scoreStr = String(score).padStart(6, '0');
   const [winTitle, winDesc] = END_WIN_META[level] || END_WIN_META[1];
@@ -20,12 +34,14 @@ function updateEndScreenDom(doc, { a: victory, b: showRetry, c: score, d: level 
       ? `${winDesc} Final Score: ${scoreStr}`
       : `G-Diffuser offline in Sector 0${level}. Score: ${scoreStr}`;
   }
-  const retryBtn = doc.getElementById('btn-retry-sector');
-  if (retryBtn) {
-    retryBtn.style.display = showRetry ? '' : 'none';
-    if (showRetry) retryBtn.textContent = `Retry Sector 0${showRetry}`;
+  updateEndScreenButtons(doc, showRetry);
+  doc.getElementById('hud')?.classList.remove('visible');
+  const endEl = doc.getElementById('end-screen');
+  if (endEl) {
+    endEl.classList.toggle('defeat', !victory);
+    endEl.classList.toggle('victory', Boolean(victory));
+    endEl.classList.add('active');
   }
-  doc.getElementById('end-screen')?.classList.add('active');
 }
 
 function updateSectorBannerDom(doc, e) {
@@ -53,6 +69,7 @@ export function createOutboxConsumer({
   haptics = null,
   doc = typeof document !== 'undefined' ? document : null,
   onExposurePulse = () => {},
+  onDesaturate = () => {},
   onFogNear = () => {},
 } = {}) {
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
@@ -65,6 +82,7 @@ export function createOutboxConsumer({
     [SIM_EVENT.HAPTIC_LOCK]: () => haptics?.lock?.(),
     [SIM_EVENT.COMMS_PUSH]: (e) => comms?.pushComms?.(e.s1, e.s2, e.s3, e.a, e.b),
     [SIM_EVENT.EXPOSURE_PULSE]: (e) => onExposurePulse(e.a),
+    [SIM_EVENT.DESATURATE]: (e) => onDesaturate(e.a),
     [SIM_EVENT.FOG_NEAR]: (e) => onFogNear(e.a),
     [SIM_EVENT.DAMAGE_VIGNETTE]: (e) => {
       const el = doc?.getElementById('damage-vignette');

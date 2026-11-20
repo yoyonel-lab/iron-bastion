@@ -3,11 +3,12 @@ import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 
 const _zAxis = new THREE.Vector3(0, 0, 1);
+const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 const SEQ_DURATIONS = {
   bossApproach: 5.5,
   bossVictory: 4.6,
-  playerDeath: 1.8,
+  playerDeath: 2.4,
   missionIntro: 0.55,
 };
 
@@ -24,8 +25,11 @@ export function createTransitionDirector({
   onBossArm = () => {},
   onVictoryCue = () => {},
   onVictorySwap = () => {},
+  onDeathSpark = () => {},
+  onDeathDetonate = () => {},
   onDeathEnd = () => {},
   onExposurePulse = () => {},
+  onDesaturate = () => {},
   onFogNear = () => {},
 }) {
   const flags = {
@@ -34,12 +38,20 @@ export function createTransitionDirector({
     armed: false,
     cued: false,
     swapped: false,
+    deathInit: false,
+    deathSparkStep: 0,
+    deathDetonated: false,
     deathDone: false,
   };
 
   function emitExposure(delta) {
     if (outbox) outbox.emit(SIM_EVENT.EXPOSURE_PULSE, delta);
     else onExposurePulse(delta);
+  }
+
+  function emitDesaturate(amount) {
+    if (outbox) outbox.emit(SIM_EVENT.DESATURATE, amount);
+    else onDesaturate(amount);
   }
 
   function emitFogNear(near) {
@@ -61,6 +73,9 @@ export function createTransitionDirector({
     flags.armed = false;
     flags.cued = false;
     flags.swapped = false;
+    flags.deathInit = false;
+    flags.deathSparkStep = 0;
+    flags.deathDetonated = false;
     flags.deathDone = false;
   }
 
@@ -128,21 +143,72 @@ export function createTransitionDirector({
     state.warpLinesBoost = state.ended ? 0 : 1 - u;
   }
 
-  function stepPlayerDeath(t, dt) {
-    if (t < 1.4) {
-      state.timeScale = 0.35;
-      kin.rollAngle += dt * 7.5;
-      kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
-      emitVeil('#050a12', clamp(t / 1.4, 0, 1) * 0.72);
+  function initDeathDive() {
+    flags.deathInit = true;
+    state.cinematicCam = 'DEATH_CAM';
+    const dir = kin.bank >= 0 ? 1 : -1;
+    kin.shipVel.x = clamp(kin.shipVel.x * 0.4 + dir * 3.8, -9, 9);
+    kin.shipVel.y = Math.min(kin.shipVel.y * 0.2, -2.4);
+    kin.deathRollVel = dir * 1.85;
+    kin.deathYawVel = -dir * 0.45;
+    kin.deathPitchVel = -1.05;
+    emitExposure(0.2);
+  }
+
+  function stepDeathDiveKinematics(t, dt) {
+    state.timeScale = t < 0.35 ? 0.45 : lerp(0.45, 0.82, clamp((t - 0.35) / 1.3, 0, 1));
+    const simDt = dt * state.timeScale;
+    state.worldSpeed = lerp(state.worldSpeed, 26, 1 - Math.exp(-2.2 * dt));
+    kin.shipVel.y -= 20.0 * simDt;
+    kin.shipVel.x *= Math.exp(-0.9 * simDt);
+    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * simDt, -24, 24);
+    kin.shipPos.z -= 14.0 * simDt;
+    const floorY = (state.plateauY || 0) + 0.5;
+    kin.shipPos.y = Math.max(floorY, kin.shipPos.y + kin.shipVel.y * simDt);
+
+    kin.pitch = clamp(kin.pitch + kin.deathPitchVel * simDt, -1.05, 0.35);
+    kin.yaw = clamp(kin.yaw + kin.deathYawVel * simDt, -0.6, 0.6);
+    kin.bank = clamp(kin.bank + kin.deathRollVel * 0.4 * simDt, -1.05, 1.05);
+    kin.rollAngle += kin.deathRollVel * simDt;
+    _euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ');
+    kin.currAttitudeQuat.setFromEuler(_euler);
+    kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
+
+    if (t >= 0.25) {
+      const sparkStep = Math.floor((t - 0.25) / 0.28) + 1;
+      if (sparkStep > flags.deathSparkStep) {
+        flags.deathSparkStep = sparkStep;
+        onDeathSpark(sparkStep);
+      }
     }
-    if (t >= 1.4 && !flags.deathDone) {
+    emitExposure(0.2 * (1 - clamp(t / 0.35, 0, 1)));
+    emitDesaturate(clamp(t / 1.65, 0, 1) * 0.28);
+    return kin.shipPos.y <= floorY + 0.05;
+  }
+
+  function stepPlayerDeath(t, dt) {
+    if (!flags.deathInit) initDeathDive();
+    if (!flags.deathDetonated) {
+      const hitFloor = stepDeathDiveKinematics(t, dt);
+      if (t >= 1.65 || hitFloor) {
+        flags.deathDetonated = true;
+        state.shipDestroyed = true;
+        state.timeScale = 0.65;
+        onDeathDetonate();
+        emitExposure(0.38);
+      }
+      return;
+    }
+    const postU = clamp((t - 1.65) / 0.65, 0, 1);
+    state.worldSpeed = lerp(state.worldSpeed, 18, 1 - Math.exp(-2.5 * dt));
+    state.timeScale = lerp(0.65, 0.9, postU);
+    emitExposure(0.38 * (1 - easeInOutCubic(postU)));
+    emitDesaturate(lerp(0.28, 0.56, easeInOutCubic(postU)));
+    if (t >= 2.25 && !flags.deathDone) {
       flags.deathDone = true;
+      state.dying = false;
       state.timeScale = 1;
       onDeathEnd();
-    }
-    if (t >= 1.4) {
-      const u = clamp((t - 1.4) / 0.4, 0, 1);
-      emitVeil('#050a12', 0.72 * (1 - u));
     }
   }
 
@@ -155,19 +221,23 @@ export function createTransitionDirector({
     const seqId = state.transition.seqId;
     if (seqId === 'bossApproach') stepBossApproach(SEQ_DURATIONS.bossApproach, 0.016);
     else if (seqId === 'bossVictory') stepBossVictory(SEQ_DURATIONS.bossVictory, 0.016);
-    else if (seqId === 'playerDeath') stepPlayerDeath(SEQ_DURATIONS.playerDeath, 0.016);
+    else if (seqId === 'playerDeath') {
+      if (!flags.deathDetonated) stepPlayerDeath(1.7, 0.016);
+      stepPlayerDeath(SEQ_DURATIONS.playerDeath, 0.016);
+    }
 
     state.transition.active = false;
     state.transition.seqId = null;
     state.transition.t = 0;
     state.transition.dur = 0;
-    state.cinematicCam = 'CHASE';
+    state.cinematicCam = seqId === 'playerDeath' ? 'DEATH_CAM' : 'CHASE';
     state.timeScale = 1;
     state.bossRevealT = 1;
     state.warpLinesBoost = 0;
     emitVeil('#ffffff', 0);
     emitBanner(false);
     emitExposure(0);
+    if (seqId === 'playerDeath') emitDesaturate(0.56);
     emitFogNear(95);
     resetFlags();
   }
@@ -213,6 +283,7 @@ export function createTransitionDirector({
     emitVeil('#ffffff', 0);
     emitBanner(false);
     emitExposure(0);
+    emitDesaturate(0);
     emitFogNear(95);
     resetFlags();
   }
