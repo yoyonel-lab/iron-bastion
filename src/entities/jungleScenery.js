@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
+import { createSceneryLodSystem } from './sceneryLod.js';
 
 function perturbCanopyGeometry(geo, amp = 0.22, freq = 0.85) {
   const pos = geo.attributes.position;
@@ -514,6 +515,7 @@ export function createJungleArch(mats) {
     hdrFlareMat,
   } = mats;
   const g = new THREE.Group();
+  const lod0Root = new THREE.Group();
   const pierSpanX = 17.5;
   const deckY = 14.5;
 
@@ -529,7 +531,7 @@ export function createJungleArch(mats) {
   const beaconGeo = new THREE.OctahedronGeometry(0.48, 0);
   const collarGeo = new THREE.RingGeometry(3.1, 4.6, 14);
 
-  g.add(
+  lod0Root.add(
     mergeStaticParts(
       [[deckGeo], [pierGeo, [-pierSpanX, deckY * 0.5, 0]], [pierGeo, [pierSpanX, deckY * 0.5, 0]]],
       jungleMossRockMat
@@ -545,9 +547,9 @@ export function createJungleArch(mats) {
   ];
   appendPalmCrownParts(deepParts, [-15, deckY + 2.6, 0], frondGeo, 6, 0.65);
   appendPalmCrownParts(deepParts, [15, deckY + 2.6, 0], frondGeo, 6, 0.65);
-  g.add(mergeStaticParts(deepParts, jungleCanopyDeepMat));
+  lod0Root.add(mergeStaticParts(deepParts, jungleCanopyDeepMat));
 
-  g.add(
+  lod0Root.add(
     mergeStaticParts(
       [
         [bushGeo, [-4.5, deckY + 2.6, -0.5]],
@@ -556,8 +558,8 @@ export function createJungleArch(mats) {
       jungleCanopyMidMat
     )
   );
-  g.add(mergeStaticParts([[bushGeo, [0, deckY + 3.1, 0]]], jungleCanopySunMat));
-  g.add(
+  lod0Root.add(mergeStaticParts([[bushGeo, [0, deckY + 3.1, 0]]], jungleCanopySunMat));
+  lod0Root.add(
     mergeStaticParts(
       [
         [beaconGeo, [-pierSpanX, deckY + 3.2, 2.2]],
@@ -566,7 +568,7 @@ export function createJungleArch(mats) {
       hdrFlareMat
     )
   );
-  g.add(
+  lod0Root.add(
     mergeStaticParts(
       [
         [collarGeo, [-pierSpanX, 0.08, 0], [-Math.PI / 2, 0, 0]],
@@ -576,8 +578,13 @@ export function createJungleArch(mats) {
     )
   );
 
-  g.userData = { type: 'junglearch', pierSpanX, deckY, deckHalfZ: 3.6 };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(lod0Root);
+  lod0Root.matrixAutoUpdate = false;
+  lod0Root.updateMatrix();
+  g.add(lod0Root);
+
+  g.userData = { type: 'junglearch', lod0Root, pierSpanX, deckY, deckHalfZ: 3.6 };
+  return g;
 }
 
 /**
@@ -765,73 +772,39 @@ function spawnSideRow(count, placeFn) {
   }
 }
 
-function buildBankInstancedGroup(worldPropsGroup, templateGroup, capacity) {
-  const parts = [];
-  templateGroup.traverse((child) => {
-    if (!child.isMesh) return;
-    const inst = new THREE.InstancedMesh(child.geometry, child.material, capacity);
-    inst.count = 0;
-    inst.visible = false;
-    inst.frustumCulled = false;
-    worldPropsGroup.add(inst);
-    parts.push({ inst, localMat: child.matrix.clone() });
-  });
-  return { parts, slots: [] };
-}
-
-const _bankMat4 = new THREE.Matrix4();
-const _bankWorldMat4 = new THREE.Matrix4();
-
-function syncBankBatch(batch) {
-  for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
-  for (let i = 0; i < batch.slots.length; i++) {
-    const slot = batch.slots[i];
-    if (!slot.mesh.visible) continue;
-    slot.mesh.updateMatrix();
-    _bankMat4.copy(slot.mesh.matrix);
-    for (let p = 0; p < batch.parts.length; p++) {
-      const part = batch.parts[p];
-      _bankWorldMat4.multiplyMatrices(_bankMat4, part.localMat);
-      part.inst.setMatrixAt(part.inst.count++, _bankWorldMat4);
-    }
-  }
-  for (let p = 0; p < batch.parts.length; p++) {
-    const inst = batch.parts[p].inst;
-    inst.visible = inst.count > 0;
-    if (inst.count <= 0) continue;
-    inst.instanceMatrix.clearUpdateRanges?.();
-    inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
-    inst.instanceMatrix.needsUpdate = true;
-  }
+function registerJungleLodBatches(lodSys, mats) {
+  return {
+    innerBatches: [0, 1].map((v) => lodSys.registerInstancedGroup(createJungleBank(mats, v, false), 12)),
+    outerBatches: [1, 2].map((v) => lodSys.registerInstancedGroup(createJungleBank(mats, v, true), 6)),
+    carbetBatch: lodSys.registerInstancedGroup(createRiversideCarbet(mats, 0), 6),
+    raftBatches: [0, 1].map((v) => lodSys.registerInstancedGroup(createRiverRaft(mats, v), 3)),
+    isletBatch: lodSys.registerInstancedGroup(createJungleIslet(mats, 0), 5),
+    snagBatch: lodSys.registerInstancedGroup(createFloodedSnags(mats, 0), 5),
+    archBatch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), 2),
+  };
 }
 
 /**
- * Populates the Level 3 Guiana/Amazonia corridor (~70% dense rainforest land, ~30% river).
+ * Populates the Level 3 Guiana/Amazonia corridor (~70% dense rainforest land, ~30% river)
+ * using instanced LOD0/LOD1 batches across banks, carbets, rafts, islets, snags, and mossy arches.
  */
 export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
   const list = [];
-  const innerBatches = [
-    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 0, false), 12),
-    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 1, false), 12),
-  ];
-  const outerBatches = [
-    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 1, true), 6),
-    buildBankInstancedGroup(worldPropsGroup, createJungleBank(mats, 2, true), 6),
-  ];
-  const bankBatches = [...innerBatches, ...outerBatches];
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
+  const batches = registerJungleLodBatches(lodSys, mats);
 
-  const pushInstancedBank = (batch, x, y, z, scale, rotY) => {
+  const pushInstanced = (batch, x, y, z, kind, scale, rotY, userData) => {
     const proxy = new THREE.Object3D();
     proxy.position.set(x, y, z);
     proxy.scale.setScalar(scale);
     proxy.rotation.y = rotY;
     proxy.visible = false;
-    proxy.userData = { type: 'junglebank' };
+    proxy.userData = userData;
     const item = {
       mesh: proxy,
       prevPos: proxy.position.clone(),
       currPos: proxy.position.clone(),
-      kind: 'junglebank',
+      kind,
       flybyDone: false,
       inScreen: false,
     };
@@ -839,102 +812,109 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
     batch.slots.push(item);
   };
 
-  const pushItem = (mesh, x, y, z, kind, scale = 1.0, rotY = 0) => {
+  const pushHero = (mesh, x, y, z, kind, batch = null) => {
     mesh.position.set(x, y, z);
-    mesh.scale.setScalar(scale);
-    mesh.rotation.y = rotY;
     mesh.visible = false;
     worldPropsGroup.add(mesh);
-    list.push({
+    const item = {
       mesh,
       prevPos: mesh.position.clone(),
       currPos: mesh.position.clone(),
       kind,
       flybyDone: false,
       inScreen: false,
-    });
+    };
+    list.push(item);
+    if (batch) batch.slots.push(item);
   };
 
   spawnSideRow(24, (i, side) =>
-    pushInstancedBank(
-      innerBatches[i % 2],
+    pushInstanced(
+      batches.innerBatches[i % 2],
       side * (30 + ((i * 5) % 9)),
       14.0,
       -18 - i * 14,
+      'junglebank',
       1.3,
-      (i * 0.85) % (Math.PI * 2)
+      (i * 0.85) % (Math.PI * 2),
+      { type: 'junglebank' }
     )
   );
   spawnSideRow(12, (i, side) =>
-    pushInstancedBank(
-      outerBatches[i % 2],
+    pushInstanced(
+      batches.outerBatches[i % 2],
       side * (56 + ((i * 7) % 14)),
       14.0,
       -25 - i * 28,
+      'junglebank',
       1.68,
-      (i * 1.3) % (Math.PI * 2)
+      (i * 1.3) % (Math.PI * 2),
+      { type: 'junglebank' }
     )
   );
   spawnSideRow(6, (i, side) =>
-    pushItem(
-      createRiversideCarbet(mats, i),
+    pushInstanced(
+      batches.carbetBatch,
       side * (21.0 + (i % 2) * 1.8),
       14.0,
       -40 - i * 54,
       'carbet',
       1.2,
-      side < 0 ? 0.22 : Math.PI - 0.22
+      side < 0 ? 0.22 : Math.PI - 0.22,
+      { type: 'carbet', height: 6.0 }
     )
   );
   spawnSideRow(6, (i, side) =>
-    pushItem(
-      createRiverRaft(mats, i),
+    pushInstanced(
+      batches.raftBatches[i % 2],
       side * (7.2 + ((i * 3) % 5)),
       14.0,
       -28 - i * 54,
       'raft',
       1.32,
-      side * 0.22 + ((i % 3) - 1) * 0.2
+      side * 0.22 + ((i % 3) - 1) * 0.2,
+      { type: 'raft', isPirogue: i % 2 === 1, height: i % 2 === 1 ? 2.8 : 2.7 }
     )
   );
   spawnSideRow(5, (i, side) =>
-    pushItem(
-      createJungleIslet(mats, i),
+    pushInstanced(
+      batches.isletBatch,
       side * (16 + ((i * 4) % 7)),
       14.0,
       -58 - i * 62,
       'islet',
       1.18,
-      (i * 1.2) % (Math.PI * 2)
+      (i * 1.2) % (Math.PI * 2),
+      { type: 'islet', height: 11.2 }
     )
   );
   spawnSideRow(5, (i, side) =>
-    pushItem(
-      createFloodedSnags(mats, i),
+    pushInstanced(
+      batches.snagBatch,
       side * (13 + ((i * 3) % 6)),
       14.0,
       -74 - i * 58,
       'snag',
       1.16,
-      (i * 0.95) % (Math.PI * 2)
+      (i * 0.95) % (Math.PI * 2),
+      { type: 'snag', height: 11 + (i % 3) * 3.5 }
     )
   );
 
   [-115, -265].forEach((az) => {
-    pushItem(createJungleArch(mats), 0, 14.0, az, 'junglearch');
+    pushHero(createJungleArch(mats), 0, 14.0, az, 'junglearch', batches.archBatch);
   });
 
   const waterfallRig = createWaterfallPlateau(mats, oceanMat);
-  pushItem(waterfallRig, 0, 0, -1480, 'waterfall');
+  pushHero(waterfallRig, 0, 0, -1480, 'waterfall');
   list.waterfallRig = list[list.length - 1];
 
   const bossBackdrop = createBossWaterfallBackdrop(mats);
   worldPropsGroup.add(bossBackdrop);
   list.bossBackdrop = bossBackdrop;
-  list.instancedMeshes = bankBatches.flatMap((b) => b.parts.map((p) => p.inst));
-  list.syncInstances = () => {
-    for (let i = 0; i < bankBatches.length; i++) syncBankBatch(bankBatches[i]);
-  };
+  list.instancedMeshes = lodSys.instancedMeshes;
+  list.syncInstances = lodSys.sync;
+  list.getLodStats = lodSys.getLodStats;
 
   return list;
 }

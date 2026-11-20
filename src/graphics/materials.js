@@ -152,6 +152,45 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
   return material;
 }
 
+/**
+ * Screen-door Interleaved Gradient Noise distance dissolve (240m -> 306m) so corridor props
+ * wrapping at z = -310m materialize smoothly out of the mist with zero Z-buffer silhouette pop
+ * against the sky, clouds, or 360° backdrop. Zero extra draw calls; early-outs for d <= 240m.
+ */
+export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
+  const hasCustomCompile = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
+  const prevCompile = hasCustomCompile ? material.onBeforeCompile : null;
+  const startLit = fadeStart.toFixed(1);
+  const endLit = fadeEnd.toFixed(1);
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile.call(material, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vHorizonDist;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvHorizonDist = length(mvPosition.xyz);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying float vHorizonDist;
+        float horizonIgn(vec2 p) {
+          return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+        }`
+      )
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if (vHorizonDist > ${startLit}) {
+          float hFade = 1.0 - smoothstep(${startLit}, ${endLit}, vHorizonDist);
+          if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
+        }`
+      );
+  };
+  if (!hasCustomCompile) {
+    material.customProgramCacheKey = () => `horizon-dissolve-${startLit}-${endLit}`;
+  }
+  return material;
+}
+
 /** Shared architectural & industrial material palette. */
 export function createMaterialLibrary(textures, reliefScaleUniform) {
   const reliefRockMat = applyReliefMapping(
@@ -442,6 +481,36 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     textures.armorHeightMap,
     reliefScaleUniform
   );
+
+  const sceneryMats = [
+    reliefRockMat,
+    reliefArmorMat,
+    yellowModuleMat,
+    darkDeckMat,
+    foamCollarMat,
+    hdrFlareMat,
+    hdrStrobeMat,
+    canyonCliffMat,
+    canyonMesaMat,
+    canyonBridgeMat,
+    riverFoamMat,
+    jungleCanopyDeepMat,
+    jungleCanopyMidMat,
+    jungleCanopySunMat,
+    jungleTrunkMat,
+    jungleSnagMat,
+    jungleMossRockMat,
+    jungleWaterFoamMat,
+    jungleMistMat,
+    tropicalFlowerMat,
+    jungleEarthMat,
+    jungleGrassMat,
+    woodPlankMat,
+    thatchRoofMat,
+    cabinDarkMat,
+    cabinLanternMat,
+  ];
+  for (let i = 0; i < sceneryMats.length; i++) applyHorizonDissolve(sceneryMats[i]);
 
   return {
     reliefRockMat,

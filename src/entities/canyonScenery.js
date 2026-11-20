@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
+import { createSceneryLodSystem } from './sceneryLod.js';
 
 function perturbRockGeometry(geo, amp = 0.16, freqY = 0.52) {
   const posAttr = geo.attributes.position;
@@ -84,6 +85,7 @@ export function createDesertButte(mats, tall = true) {
 export function createCanyonBridge(mats) {
   const { canyonBridgeMat, yellowModuleMat, canyonMesaMat, riverFoamMat, hdrStrobeMat } = mats;
   const g = new THREE.Group();
+  const lod0Root = new THREE.Group();
   const pierSpanX = 17.5;
   const deckY = 14.5;
 
@@ -91,13 +93,13 @@ export function createCanyonBridge(mats) {
     { z: -3.6, hw: 36.0, topY: deckY + 1.5, chineY: deckY + 0.75, botY: deckY, deckFrac: 0.94, keelFrac: 0.94 },
     { z: 3.6, hw: 36.0, topY: deckY + 1.5, chineY: deckY + 0.75, botY: deckY, deckFrac: 0.94, keelFrac: 0.94 },
   ]);
-  g.add(new THREE.Mesh(deckGeo, canyonBridgeMat));
+  lod0Root.add(new THREE.Mesh(deckGeo, canyonBridgeMat));
 
   const pierGeo = new THREE.CylinderGeometry(1.7, 2.4, deckY + 0.8, 8);
   const pylonGeo = new THREE.BoxGeometry(1.4, 5.0, 1.4);
   const beaconGeo = new THREE.OctahedronGeometry(0.46, 0);
   const collarGeo = new THREE.RingGeometry(2.5, 3.9, 14);
-  g.add(
+  lod0Root.add(
     mergeStaticParts(
       [
         [pierGeo, [-pierSpanX, deckY * 0.5, 0]],
@@ -106,7 +108,7 @@ export function createCanyonBridge(mats) {
       canyonMesaMat
     )
   );
-  g.add(
+  lod0Root.add(
     mergeStaticParts(
       [
         [pylonGeo, [-pierSpanX, deckY + 3.4, 0]],
@@ -115,7 +117,7 @@ export function createCanyonBridge(mats) {
       yellowModuleMat
     )
   );
-  g.add(
+  lod0Root.add(
     mergeStaticParts(
       [
         [beaconGeo, [-pierSpanX, deckY + 6.2, 0]],
@@ -124,7 +126,7 @@ export function createCanyonBridge(mats) {
       hdrStrobeMat
     )
   );
-  g.add(
+  lod0Root.add(
     mergeStaticParts(
       [
         [collarGeo, [-pierSpanX, 0.08, 0], [-Math.PI / 2, 0, 0]],
@@ -134,8 +136,13 @@ export function createCanyonBridge(mats) {
     )
   );
 
-  g.userData = { type: 'bridge', pierSpanX, deckY, deckHalfZ: 3.6 };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(lod0Root);
+  lod0Root.matrixAutoUpdate = false;
+  lod0Root.updateMatrix();
+  g.add(lod0Root);
+
+  g.userData = { type: 'bridge', lod0Root, pierSpanX, deckY, deckHalfZ: 3.6 };
+  return g;
 }
 
 /**
@@ -160,50 +167,93 @@ export function createRiverBoulder(mats) {
 }
 
 /**
- * Populates the Level 2 Arizona Red Canyon corridor (hidden initially during Level 1).
+ * Populates the Level 2 Arizona Red Canyon corridor with instanced textured cliffs,
+ * buttes, boulders, and hero bridges (hidden initially during Level 1).
  */
 export function spawnCanyonScenery(worldPropsGroup, mats) {
   const list = [];
-  const pushItem = (mesh, x, z, kind) => {
-    mesh.position.set(x, 0, z);
-    mesh.visible = false;
-    worldPropsGroup.add(mesh);
-    list.push({
-      mesh,
-      prevPos: mesh.position.clone(),
-      currPos: mesh.position.clone(),
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
+
+  const cliffBatches = [0, 1, 2].map((v) => lodSys.registerInstancedGroup(createCanyonCliff(mats, v), 6));
+  const butteTallBatch = lodSys.registerInstancedGroup(createDesertButte(mats, true), 4);
+  const butteShortBatch = lodSys.registerInstancedGroup(createDesertButte(mats, false), 7);
+  const boulderBatch = lodSys.registerInstancedGroup(createRiverBoulder(mats), 8);
+  const bridgeLodBatch = lodSys.registerHeroHorizonGroup(createCanyonBridge(mats), 2);
+
+  const pushInstanced = (batch, x, z, kind, scale, rotY, userData) => {
+    const proxy = new THREE.Object3D();
+    proxy.position.set(x, 0, z);
+    proxy.scale.setScalar(scale);
+    proxy.rotation.y = rotY;
+    proxy.visible = false;
+    proxy.userData = userData;
+    const item = {
+      mesh: proxy,
+      prevPos: proxy.position.clone(),
+      currPos: proxy.position.clone(),
       kind,
       flybyDone: false,
       inScreen: false,
-    });
+    };
+    list.push(item);
+    batch.slots.push(item);
   };
 
   for (let i = 0; i < 16; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const cliff = createCanyonCliff(mats, i);
-    cliff.scale.setScalar(1.45);
-    cliff.rotation.y = (i * 0.7) % (Math.PI * 2);
-    pushItem(cliff, side * (42 + ((i * 5) % 12)), -20 - i * 21, 'canyoncliff');
+    const v = i % 3;
+    pushInstanced(
+      cliffBatches[v],
+      side * (42 + ((i * 5) % 12)),
+      -20 - i * 21,
+      'canyoncliff',
+      1.45,
+      (i * 0.7) % (Math.PI * 2),
+      { type: 'canyoncliff', height: 24 + v * 6 }
+    );
   }
 
   for (let i = 0; i < 10; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const butte = createDesertButte(mats, i % 3 === 0);
-    butte.scale.setScalar(1.38);
-    butte.rotation.y = (i * 1.1) % (Math.PI * 2);
-    pushItem(butte, side * (22 + ((i * 6) % 11)), -34 - i * 33, 'butte');
+    const tall = i % 3 === 0;
+    const w = tall ? 4.2 : 5.4;
+    pushInstanced(
+      tall ? butteTallBatch : butteShortBatch,
+      side * (22 + ((i * 6) % 11)),
+      -34 - i * 33,
+      'butte',
+      1.38,
+      (i * 1.1) % (Math.PI * 2),
+      { type: 'butte', radius: w * 0.95, height: tall ? 23 : 13 }
+    );
   }
 
   [-110, -255].forEach((bz) => {
-    pushItem(createCanyonBridge(mats), 0, bz, 'bridge');
+    const mesh = createCanyonBridge(mats);
+    mesh.position.set(0, 0, bz);
+    mesh.visible = false;
+    worldPropsGroup.add(mesh);
+    const item = {
+      mesh,
+      prevPos: mesh.position.clone(),
+      currPos: mesh.position.clone(),
+      kind: 'bridge',
+      flybyDone: false,
+      inScreen: false,
+    };
+    list.push(item);
+    bridgeLodBatch.slots.push(item);
   });
 
   for (let i = 0; i < 8; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const boulder = createRiverBoulder(mats);
-    boulder.scale.setScalar(1.45);
-    pushItem(boulder, side * (12 + ((i * 5) % 12)), -46 - i * 40, 'boulder');
+    pushInstanced(boulderBatch, side * (12 + ((i * 5) % 12)), -46 - i * 40, 'boulder', 1.45, 0, {
+      type: 'boulder',
+    });
   }
 
+  list.instancedMeshes = lodSys.instancedMeshes;
+  list.syncInstances = lodSys.sync;
+  list.getLodStats = lodSys.getLodStats;
   return list;
 }

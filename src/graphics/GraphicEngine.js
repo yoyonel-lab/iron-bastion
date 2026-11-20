@@ -4,6 +4,7 @@ import { isCoarsePointer } from '../core/device.js';
 import { clamp, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
+import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/sceneryLod.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { createMaterialLibrary } from './materials.js';
 import { createEnvironment } from './environment.js';
@@ -138,23 +139,34 @@ function updateOilRigVisuals(s, liveTime) {
   }
 }
 
-function updateSceneryVisuals(sceneryList, alpha, liveTime) {
+function animateSceneryProp(s, liveTime) {
+  const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
+  if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, liveTime);
+  else if (s.kind === 'bastion' && lod0Vis) s.mesh.userData.radarDish.rotation.y = liveTime * 1.3;
+  else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, liveTime);
+  else if (s.kind === 'raft') {
+    s.mesh.position.y += Math.sin(liveTime * 2.5 + s.currPos.x) * 0.14;
+    s.mesh.rotation.z = Math.sin(liveTime * 1.9 + s.currPos.z * 0.05) * 0.055;
+  }
+}
+
+function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
+  const phase = state?.fsm?.activePhase ?? 1;
   for (let i = 0; i < sceneryList.length; i++) {
     const s = sceneryList[i];
-    if (!s.mesh.visible) continue;
+    const inExtendedPhase1 =
+      phase === 1 &&
+      s.kind !== 'waterfall' &&
+      s.currPos.z > EXTENDED_SCENERY_MIN_Z &&
+      s.currPos.z < EXTENDED_SCENERY_MAX_Z;
+    if (!s.mesh.visible && !inExtendedPhase1) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
-    if (s.kind === 'oilrig') updateOilRigVisuals(s, liveTime);
-    else if (s.kind === 'bastion') s.mesh.userData.radarDish.rotation.y = liveTime * 1.3;
-    else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, liveTime);
-    else if (s.kind === 'raft') {
-      s.mesh.position.y += Math.sin(liveTime * 2.5 + s.currPos.x) * 0.14;
-      s.mesh.rotation.z = Math.sin(liveTime * 1.9 + s.currPos.z * 0.05) * 0.055;
-    }
+    animateSceneryProp(s, liveTime);
   }
   if (sceneryList.bossBackdrop?.visible) {
     updateWaterfallVisuals(sceneryList.bossBackdrop.userData, liveTime);
   }
-  sceneryList.syncInstances?.();
+  sceneryList.syncInstances?.({ camera, phase });
 }
 
 function animateAmazonEnemy(e, liveTime) {
@@ -252,7 +264,7 @@ export function applyInterpolatedTransforms({
       : state.level === 2 && canyonSceneryList.length > 0
         ? canyonSceneryList
         : sceneryList;
-  updateSceneryVisuals(activeScenery, alpha, liveTime);
+  updateSceneryVisuals(activeScenery, alpha, liveTime, camera, state);
   interpolateArenas(arenas, alpha, liveTime);
 }
 
@@ -292,7 +304,7 @@ export function createGraphicEngine({
   document.body?.prepend?.(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x98a6be, 95, 320);
+  scene.fog = new THREE.Fog(0x98a6be, 95, 315);
 
   const camera = new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620);
   camera.setFocalLength(20);
@@ -311,7 +323,7 @@ export function createGraphicEngine({
 
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
   const materials = createMaterialLibrary(textures, reliefSharedScale);
-  const { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome } = createEnvironment(
+  const { skyUniforms, oceanUniforms, oceanMat, sunLight, vistaRings, updateBiome } = createEnvironment(
     scene,
     renderer,
     textures,
@@ -360,10 +372,14 @@ export function createGraphicEngine({
       if (inst.count === 0) inst.count = 1;
     };
     for (const b of bosses) showTemp(b?.root);
+    for (const r of vistaRings || []) showTemp(r);
     showTemp(arwing?.rollRibbon);
     for (const list of sceneryLists) {
       showTemp(list?.bossBackdrop);
-      list?.forEach?.((s) => showTemp(s?.mesh));
+      list?.forEach?.((s) => {
+        showTemp(s?.mesh);
+        showTemp(s?.mesh?.userData?.lod0Root);
+      });
       list?.instancedMeshes?.forEach(showInstTemp);
     }
     arenas.enemyPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
