@@ -123,7 +123,7 @@ tasks:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-v1-latest"}}'
     cmds:
-      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --out-dir "{{.MATRIX_OUT}}"
+      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --port "{{.PORT}}" --out-dir "{{.MATRIX_OUT}}"
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
       - node ./scripts/sanitize_docs.mjs --fix
 
