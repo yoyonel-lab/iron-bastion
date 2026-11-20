@@ -552,7 +552,7 @@ export function createCombatSystem({
         r.inScreen = r.currPos.z >= -165 && r.currPos.z <= 14;
         r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
 
-        if (physicsEngine.intersectsRingPlayer(r)) collectGRing(pool, r);
+        if (!state.dying && !state.ended && physicsEngine.intersectsRingPlayer(r)) collectGRing(pool, r);
         else if (r.currPos.z > 14) pool.releaseSlotIndex(r.poolIdx);
       }
     }

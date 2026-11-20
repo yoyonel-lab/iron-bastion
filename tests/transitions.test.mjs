@@ -270,11 +270,12 @@ test('playerDeath runs ballistic dive, detonation, diegetic end-screen, and retr
   assert.equal(document.getElementById('end-screen').classList.contains('defeat'), true);
   assert.equal(document.getElementById('btn-retry-sector').style.display, '');
 
-  // Ambient post-death steps decay anti-spam guard timer down to 0
+  // Post-death GAME_OVER steps decay anti-spam guard timer down to 0 while keeping scenery halted at crash site
   const scrollBeforeAmbient = state.worldScrollZ;
   for (let i = 0; i < 35; i++) stepAndFlush();
   assert.equal(state.endScreenGuardTimer, 0);
-  assert.ok(state.worldScrollZ > scrollBeforeAmbient);
+  assert.equal(state.worldSpeed, 0);
+  assert.equal(state.worldScrollZ, scrollBeforeAmbient);
 
   sim.retrySector();
   flush();
@@ -605,4 +606,55 @@ test('boss transitions and sector switches release stale G-rings (zero stray rin
   assert.equal(arenas.getStats().ringActive, 1);
   assert.equal(stale.alive, false);
   assert.equal(stale.mesh.visible, false);
+});
+
+test('GAME_OVER halts scenery scroll (worldSpeed=0), drains fleeing enemies/rings/bolts, and anchors camera on crash site', () => {
+  const { sim, stepAndFlush, flush, state, kin, arenas, sceneryList } = makeTransitionSim();
+  sim.startMission(false);
+  sim.skipTransition();
+  flush();
+  state.phaseInvulnTimer = 0;
+  state.invulnTimer = 0;
+  state.shield = 5;
+
+  const enemy = arenas.acquireEnemy('skimmer');
+  enemy.currPos.set(4, 1.4, -45);
+  enemy.prevPos.copy(enemy.currPos);
+  enemy.mesh.visible = true;
+  assert.ok(arenas.getStats().enemyActive >= 1);
+  assert.equal(arenas.getStats().ringActive, 1);
+
+  const lethal = arenas.projectilePool.acquire();
+  lethal.fromPlayer = false;
+  lethal.damage = 25;
+  lethal.life = 2;
+  lethal.vel.set(0, 0, 1);
+  lethal.prevPos.copy(kin.shipPos);
+  lethal.currPos.copy(kin.shipPos);
+  stepAndFlush();
+
+  assert.equal(state.fsm.current, GAME_STATE.DYING_DIVE);
+  assert.equal(enemy.fleeing, true);
+
+  // Advance through DYING_DIVE + DYING_DETONATE into GAME_OVER
+  for (let i = 0; i < 160; i++) stepAndFlush();
+  assert.equal(state.fsm.current, GAME_STATE.GAME_OVER);
+  assert.equal(state.worldSpeed, 0);
+  assert.equal(arenas.getStats().ringActive, 0);
+
+  // Advance 120 more ticks in GAME_OVER: scenery & worldScrollZ must NOT move, and all enemies/bolts drain to 0
+  const scrollBefore = state.worldScrollZ;
+  const rigZBefore = sceneryList.map((s) => s.currPos.z);
+  for (let i = 0; i < 120; i++) stepAndFlush();
+  assert.equal(state.worldSpeed, 0);
+  assert.equal(state.worldScrollZ, scrollBefore);
+  assert.deepEqual(
+    sceneryList.map((s) => s.currPos.z),
+    rigZBefore
+  );
+  assert.equal(arenas.getStats().enemyActive, 0);
+  assert.equal(arenas.getStats().projActive, 0);
+  assert.equal(arenas.getStats().ringActive, 0);
+  // Camera stays anchored near crash point (no +/-3.5 corridor sway)
+  assert.ok(Math.abs(kin.camPos.x - kin.shipPos.x * 0.35) < 1.2);
 });

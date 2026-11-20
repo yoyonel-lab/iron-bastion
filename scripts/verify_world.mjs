@@ -266,6 +266,15 @@ export function checkFrameInvariants(snap, label) {
   if (DEAD_SHIP_STATES.has(snap.fsm) && snap.ship.vis) {
     violations.push({ label, tick: snap.tick, rule: 'ship_hidden_when_destroyed', fsm: snap.fsm });
   }
+  if (snap.fsm === 'GAME_OVER' && (snap.state.worldSpeed !== 0 || snap.rings.length > 0)) {
+    violations.push({
+      label,
+      tick: snap.tick,
+      rule: 'gameover_world_halted',
+      worldSpeed: snap.state.worldSpeed,
+      rings: snap.rings.length,
+    });
+  }
   return violations;
 }
 
@@ -338,19 +347,19 @@ function recordDeathAndRetry(createHeadlessGame, seedMathRandom, FIXED_DT) {
   bolt.currPos.copy(g.kin.shipPos);
 
   const frames = [];
-  for (let t = 0; t < 180; t++) {
+  for (let t = 0; t < 240; t++) {
     g.sim.savePrevState();
     g.sim.stepPhysics(FIXED_DT);
     if (g.state.shipDestroyed) g.arwing.shipRoot.visible = false;
     g.scene.updateMatrixWorld(true);
-    if (t === 0 || t === 60 || t === 115 || t === 179) frames.push(snapshotWorld(g, t));
+    if (t === 0 || t === 60 || t === 115 || t === 179 || t === 239) frames.push(snapshotWorld(g, t));
   }
   g.sim.retrySector();
   g.arwing.shipRoot.visible = true;
   g.sim.savePrevState();
   g.sim.stepPhysics(FIXED_DT);
   g.scene.updateMatrixWorld(true);
-  frames.push(snapshotWorld(g, 180));
+  frames.push(snapshotWorld(g, 240));
   return frames;
 }
 

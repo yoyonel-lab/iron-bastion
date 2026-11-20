@@ -2479,7 +2479,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/missionDirector.js",
-        "line": 197,
+        "line": 206,
         "expr": "b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
       },
       "lvl3": 320,

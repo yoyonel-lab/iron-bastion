@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring, perlin1D } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
-import { getStateCaps } from '../core/gameFsm.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { resolveSteerInput } from '../input/steer.js';
 
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -267,6 +267,37 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
 
   function stepEndedCamera(dt) {
     const baseFloor = state.plateauY || 0;
+    if (state.fsm.current === GAME_STATE.GAME_OVER) {
+      const camX = kin.shipPos.x * 0.35 + Math.sin(state.simTime * 0.22) * 0.45;
+      const camY = Math.max(baseFloor + 8.5, kin.shipPos.y + 4.5);
+      const camZ = 19.0;
+      [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camX, 2.0, dt);
+      [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camY, 2.0, dt);
+      [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camZ, 2.0, dt);
+      [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
+        kin.lookPos.x,
+        kin.lookVel.x,
+        kin.shipPos.x * 0.6,
+        2.4,
+        dt
+      );
+      [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
+        kin.lookPos.y,
+        kin.lookVel.y,
+        baseFloor + 2.8,
+        2.4,
+        dt
+      );
+      [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(
+        kin.lookPos.z,
+        kin.lookVel.z,
+        kin.shipPos.z - 8.0,
+        2.4,
+        dt
+      );
+      applyCameraPoseAndTrauma(dt, 23);
+      return;
+    }
     const sway = Math.sin(state.simTime * 0.25) * 3.5;
     [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, sway, 1.8, dt);
     [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(

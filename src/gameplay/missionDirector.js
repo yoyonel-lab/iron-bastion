@@ -92,6 +92,15 @@ export function createMissionDirector({
 
   function finalizeEndMission(victory, showRetry = false) {
     state.endScreenGuardTimer = 0.45;
+    if (victory) {
+      releaseAllEnemies();
+      releaseAllRings();
+      arenas.projectilePool.releaseAll();
+    } else {
+      state.worldSpeed = 0;
+      fleeActiveEnemies();
+      releaseAllRings();
+    }
     outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
     outbox.emit(SIM_EVENT.AUDIO_FANFARE, victory ? 1 : 0);
     const retryLvl = showRetry ? state.checkpoint?.level || state.level : 0;

@@ -28,6 +28,7 @@ export function createTransitionDirector({
   onBossArm = () => {},
   onVictoryCue = () => {},
   onVictorySwap = () => {},
+  onDeathDiveStart = () => {},
   onDeathSpark = () => {},
   onDeathDetonate = () => {},
   onDeathEnd = () => {},
@@ -88,7 +89,7 @@ export function createTransitionDirector({
   function stepDeathDiveKinematics(t, dt) {
     state.timeScale = t < 0.35 ? 0.45 : lerp(0.45, 0.82, clamp((t - 0.35) / 1.3, 0, 1));
     const simDt = dt * state.timeScale;
-    state.worldSpeed = lerp(state.worldSpeed, 26, 1 - Math.exp(-2.2 * dt));
+    state.worldSpeed = lerp(state.worldSpeed, 14, 1 - Math.exp(-3.0 * dt));
     kin.shipVel.y -= 20.0 * simDt;
     kin.shipVel.x *= Math.exp(-0.9 * simDt);
     kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * simDt, -24, 24);
@@ -139,6 +140,7 @@ export function createTransitionDirector({
     },
     [GAME_STATE.DYING_DIVE]: () => {
       initDeathDive();
+      onDeathDiveStart();
     },
     [GAME_STATE.DYING_DETONATE]: () => {
       state.timeScale = 0.65;

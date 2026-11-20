@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SIM_EVENT, createOutbox } from '../core/outbox.js';
-import { createGameFsm, getStateCaps } from '../core/gameFsm.js';
+import { GAME_STATE, createGameFsm, getStateCaps } from '../core/gameFsm.js';
 import { createPhysicsEngine } from '../physics/PhysicsEngine.js';
 import { createTransitionDirector } from './transitionDirector.js';
 import { createCameraRig } from './cameraRig.js';
@@ -105,12 +105,17 @@ export function createSimulation({
     },
     onVictoryCue: () => outbox.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'victory'),
     onVictorySwap: (nextState) => missionApi.performVictoryAdvance(nextState),
+    onDeathDiveStart: () => {
+      missionApi.fleeActiveEnemies();
+    },
     onDeathSpark: (step) => {
       const side = step % 2 === 0 ? -1.4 : 1.4;
       _vA.set(kin.shipPos.x + side, kin.shipPos.y + 0.35, kin.shipPos.z + 2.2);
       combat.spawnFireball(_vA, 0.22, false);
     },
     onDeathDetonate: () => {
+      missionApi.fleeActiveEnemies();
+      missionApi.releaseAllRings();
       combat.spawnFireball(kin.shipPos, 2.6, true);
       state.trauma = 0.95;
     },
@@ -204,9 +209,16 @@ export function createSimulation({
 
   function stepDyingWorld(dt) {
     const simDt = dt * (state.timeScale ?? 1);
-    if (state.fsm.activePhase === 1) state.worldScrollZ += state.worldSpeed * simDt;
-    sector.stepScenery(simDt);
+    if (state.fsm.current === GAME_STATE.DYING_DETONATE) {
+      state.worldSpeed *= Math.exp(-7.5 * dt);
+      if (state.worldSpeed < 0.25) state.worldSpeed = 0;
+    }
+    if (state.fsm.activePhase === 1 && state.worldSpeed > 0) {
+      state.worldScrollZ += state.worldSpeed * simDt;
+    }
+    if (state.worldSpeed > 0) sector.stepScenery(simDt);
     combat.stepEnemies(simDt);
+    combat.stepRings(simDt);
     combat.stepProjectiles(simDt);
     combat.stepFireballs(simDt);
     cameraRig.stepDeathCamera(simDt);
@@ -215,6 +227,14 @@ export function createSimulation({
   function stepEndedAmbient(dt) {
     if (state.endScreenGuardTimer > 0) {
       state.endScreenGuardTimer = Math.max(0, state.endScreenGuardTimer - dt);
+    }
+    if (state.fsm.current === GAME_STATE.GAME_OVER) {
+      state.worldSpeed = 0;
+      combat.stepEnemies(dt);
+      combat.stepProjectiles(dt);
+      combat.stepFireballs(dt * 0.65);
+      cameraRig.stepEndedCamera(dt);
+      return;
     }
     state.worldSpeed = Math.max(18, state.worldSpeed * Math.exp(-1.5 * dt));
     if (state.fsm.activePhase === 1) state.worldScrollZ += state.worldSpeed * dt * 0.55;
