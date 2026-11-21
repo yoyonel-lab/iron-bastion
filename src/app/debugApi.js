@@ -134,6 +134,7 @@ export function createDebugApi({
     },
     getBenchmarkStages: () => BENCHMARK_STAGES,
     fsm: sim.fsm || null,
+    physicsEngine: sim.physicsEngine || null,
     getFsmState: () => state.fsm?.current || null,
     getFsmHistory: () => sim.fsm?.getHistory?.() || [],
     getDrawCalls: () => renderer.info.render.calls,

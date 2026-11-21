@@ -427,3 +427,54 @@ test('Lot 1b: Dynamic obstacle reaction damps cleanly across simulation ticks & 
   });
   assert.equal(carbet.mesh.rotation.z, 0);
 });
+
+test('Lot 2: 8-OBB Arwing compound airframe eliminates front empty corners, reports hit part, and supports wing deactivation', () => {
+  const { state, kin } = createGameState();
+  const phys = createPhysicsEngine({ state, kin });
+  kin.shipPos.set(0, 6.0, 0);
+  kin.shipPrevPos.copy(kin.shipPos);
+  kin.currAttitudeQuat.identity();
+  kin.currRollQuat.identity();
+
+  assert.equal(phys.shipParts.length, 8);
+  assert.ok(phys.shipParts.every((p) => p.active));
+
+  // Bolt flying straight through empty air in front of right wing (x=+2.6, y=6.1, z=-2.6) MUST MISS
+  const airBolt = {
+    prevPos: new THREE.Vector3(2.6, 6.1, -3.5),
+    currPos: new THREE.Vector3(2.6, 6.1, -2.0),
+  };
+  assert.equal(phys.intersectsEnemyBoltPlayer(airBolt), false, 'empty corner ahead of swept wing must miss');
+
+  // Bolt hitting nose prow (x=0, y=6.05, z=-2.8) MUST HIT and identify 'nose'
+  const noseBolt = {
+    prevPos: new THREE.Vector3(0, 6.05, -3.5),
+    currPos: new THREE.Vector3(0, 6.05, -2.2),
+  };
+  assert.equal(phys.intersectsEnemyBoltPlayer(noseBolt), true);
+  assert.equal(phys.getLastHitPart().id, 'nose');
+  assert.equal(phys.getLastHitPart().critical, true);
+
+  // Bolt hitting right yellow wingtip (x=+3.1, y=6.14, z=+1.25) MUST HIT and identify 'wing_tip_r'
+  const tipBolt = {
+    prevPos: new THREE.Vector3(3.1, 6.14, 0.8),
+    currPos: new THREE.Vector3(3.1, 6.14, 1.6),
+  };
+  assert.equal(phys.intersectsEnemyBoltPlayer(tipBolt), true);
+  assert.equal(phys.getLastHitPart().id, 'wing_tip_r');
+  assert.equal(phys.getLastHitPart().group, 'right_wing_tip');
+
+  // Disabling right wingtip removes collision there & shrinks broadphase X extent
+  const broadHxBefore = phys.shipObb.half[0];
+  assert.equal(phys.setShipPartActive('right_wing_tip', false), true);
+  assert.equal(phys.setShipPartActive('right_wing_tip', false), false);
+  assert.ok(phys.shipObb.half[0] < broadHxBefore, 'disabling right wingtip must shrink broadphase width');
+  assert.equal(phys.intersectsEnemyBoltPlayer(tipBolt), false, 'detached wingtip must no longer register hits');
+
+  // Disabling all parts cleanly falls back without NaN; reset restores all 8 parts
+  for (const p of phys.shipParts) phys.setShipPartActive(p.id, false);
+  assert.ok(phys.shipObb.half[0] > 0 && Number.isFinite(phys.shipObb.half[0]));
+  phys.resetShipParts();
+  assert.ok(phys.shipParts.every((p) => p.active));
+  assert.equal(phys.intersectsEnemyBoltPlayer(tipBolt), true);
+});

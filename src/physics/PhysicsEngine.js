@@ -3,14 +3,16 @@ import { clamp } from '../core/math.js';
 import {
   COMBAT_HITBOX,
   OBSTACLE_CLASS,
-  createShipObb,
+  createShipCompoundObb,
   forEachObstacleHitbox,
   getObstacleClassSpec,
   obbIntersectsSegment,
   obbIntersectsSphere,
   obbIntersectsYawBox,
+  resetShipCompoundParts,
   segmentIntersectsSphere,
-  updateShipObbFromQuats,
+  setShipCompoundPartActive,
+  updateShipCompoundFromQuats,
 } from './geometry.js';
 
 const SWEEP_STEPS = [0.25, 0.5, 0.75, 1.0];
@@ -28,44 +30,91 @@ const BEAM_RAY_LENGTH = 160;
  * - Unifies combat, beam, ramming, and pickup intersection queries across the simulation
  */
 export function createPhysicsEngine({ state, kin }) {
-  const shipObb = createShipObb();
+  const shipCompound = createShipCompoundObb();
+  const shipObb = shipCompound.broad;
   const _sweepShipPos = new THREE.Vector3();
   const _sweepObsPos = new THREE.Vector3();
   const _sweepAttQuat = new THREE.Quaternion();
   const _sweepRollQuat = new THREE.Quaternion();
   const _mtv = { bestScore: Infinity, minPen: 0, pen: 0, nx: 0, ny: 0, nz: 0, isEdge: false };
   const _rayDir = new THREE.Vector3();
+  const lastHitPart = { id: null, group: null, critical: false, damageScale: 1.0 };
+
+  function recordHitPart(part) {
+    lastHitPart.id = part.id;
+    lastHitPart.group = part.group;
+    lastHitPart.critical = part.critical;
+    lastHitPart.damageScale = part.damageScale;
+  }
 
   function syncShipObb(
     pos = kin.shipPos,
     attQuat = kin.currAttitudeQuat,
     rollQuat = kin.currRollQuat,
-    out = shipObb
+    out = shipCompound
   ) {
-    return updateShipObbFromQuats(out, pos, attQuat, rollQuat);
+    return updateShipCompoundFromQuats(out, pos, attQuat, rollQuat);
   }
 
-  function findDeepestObstacleHit(s, obsPos, obb, outHit) {
+  function testCompoundSegment(p0x, p0y, p0z, p1x, p1y, p1z, radius) {
+    if (!obbIntersectsSegment(shipCompound.broad, p0x, p0y, p0z, p1x, p1y, p1z, radius)) return false;
+    const parts = shipCompound.parts;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsSegment(part.obb, p0x, p0y, p0z, p1x, p1y, p1z, radius)) {
+        recordHitPart(part);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function testCompoundSphere(sx, sy, sz, radius) {
+    if (!obbIntersectsSphere(shipCompound.broad, sx, sy, sz, radius)) return false;
+    const parts = shipCompound.parts;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsSphere(part.obb, sx, sy, sz, radius)) {
+        recordHitPart(part);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findDeepestObstacleHit(s, obsPos, compound, outHit) {
     let hit = false;
+    const parts = compound.parts;
     forEachObstacleHitbox(
       s,
       (cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = OBSTACLE_CLASS.HEAVY_STRUCTURE) => {
-        if (!obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY, _mtv)) return;
-        if (!hit || dmg > outHit.dmg || (dmg === outHit.dmg && _mtv.pen > outHit.pen)) {
-          hit = true;
-          outHit.dmg = dmg;
-          outHit.obsClass = obsClass;
-          outHit.spec = getObstacleClassSpec(obsClass);
-          outHit.cx = cx;
-          outHit.cy = cy;
-          outHit.cz = cz;
-          outHit.hx = hx;
-          outHit.hy = hy;
-          outHit.hz = hz;
-          outHit.nx = _mtv.nx;
-          outHit.ny = _mtv.ny;
-          outHit.nz = _mtv.nz;
-          outHit.pen = _mtv.pen;
+        if (!obbIntersectsYawBox(compound.broad, cx, cy, cz, hx, hy, hz, rotY)) return;
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i];
+          if (!part.active) continue;
+          if (!obbIntersectsYawBox(part.obb, cx, cy, cz, hx, hy, hz, rotY, _mtv)) continue;
+          if (!hit || dmg > outHit.dmg || (dmg === outHit.dmg && _mtv.pen > outHit.pen)) {
+            hit = true;
+            outHit.dmg = dmg;
+            outHit.obsClass = obsClass;
+            outHit.spec = getObstacleClassSpec(obsClass);
+            outHit.shipPartId = part.id;
+            outHit.shipPartGroup = part.group;
+            outHit.shipPartDamageScale = part.damageScale;
+            outHit.cx = cx;
+            outHit.cy = cy;
+            outHit.cz = cz;
+            outHit.hx = hx;
+            outHit.hy = hy;
+            outHit.hz = hz;
+            outHit.nx = _mtv.nx;
+            outHit.ny = _mtv.ny;
+            outHit.nz = _mtv.nz;
+            outHit.pen = _mtv.pen;
+            recordHitPart(part);
+          }
         }
       },
       obsPos
@@ -135,7 +184,7 @@ export function createPhysicsEngine({ state, kin }) {
       s.prevPos.distanceToSquared(s.currPos) < 25 && kin.shipPrevPos.distanceToSquared(kin.shipPos) < 25;
     if (!continuous) {
       syncShipObb();
-      return findDeepestObstacleHit(s, s.currPos, shipObb, sweptHit);
+      return findDeepestObstacleHit(s, s.currPos, shipCompound, sweptHit);
     }
     for (let i = 0; i < SWEEP_STEPS.length; i++) {
       const t = SWEEP_STEPS[i];
@@ -143,8 +192,8 @@ export function createPhysicsEngine({ state, kin }) {
       _sweepObsPos.lerpVectors(s.prevPos, s.currPos, t);
       _sweepAttQuat.slerpQuaternions(kin.prevAttitudeQuat, kin.currAttitudeQuat, t);
       _sweepRollQuat.slerpQuaternions(kin.prevRollQuat, kin.currRollQuat, t);
-      syncShipObb(_sweepShipPos, _sweepAttQuat, _sweepRollQuat, shipObb);
-      if (findDeepestObstacleHit(s, _sweepObsPos, shipObb, sweptHit)) return true;
+      syncShipObb(_sweepShipPos, _sweepAttQuat, _sweepRollQuat, shipCompound);
+      if (findDeepestObstacleHit(s, _sweepObsPos, shipCompound, sweptHit)) return true;
     }
     return false;
   }
@@ -153,6 +202,9 @@ export function createPhysicsEngine({ state, kin }) {
     dmg: 0,
     obsClass: OBSTACLE_CLASS.HEAVY_STRUCTURE,
     spec: getObstacleClassSpec(OBSTACLE_CLASS.HEAVY_STRUCTURE),
+    shipPartId: null,
+    shipPartGroup: null,
+    shipPartDamageScale: 1.0,
     cx: 0,
     cy: 0,
     cz: 0,
@@ -178,7 +230,7 @@ export function createPhysicsEngine({ state, kin }) {
     let resolvedAtEnd = false;
     for (let pass = 0; pass < MAX_MTV_PASSES; pass++) {
       syncShipObb();
-      if (!findDeepestObstacleHit(s, s.currPos, shipObb, _liveHit)) break;
+      if (!findDeepestObstacleHit(s, s.currPos, shipCompound, _liveHit)) break;
       resolvedAtEnd = true;
       const { sepX, sepY } = computeRailSeparation(_liveHit, shipObb);
       applySeparationAndRebound(sepX, sepY, _liveHit.spec.reboundScale);
@@ -191,11 +243,10 @@ export function createPhysicsEngine({ state, kin }) {
     return true;
   }
 
-  /** Swept segment vs OOBBox test for enemy bolts hitting the player airframe. */
+  /** Swept segment vs compound Arwing OBBs test for enemy bolts hitting the player airframe. */
   function intersectsEnemyBoltPlayer(p) {
     syncShipObb();
-    return obbIntersectsSegment(
-      shipObb,
+    return testCompoundSegment(
       p.prevPos.x,
       p.prevPos.y,
       p.prevPos.z,
@@ -206,12 +257,11 @@ export function createPhysicsEngine({ state, kin }) {
     );
   }
 
-  /** Swept OOBBox vs Sphere test for enemy craft ramming the player airframe. */
+  /** Swept compound Arwing OBBs vs Sphere test for enemy craft ramming the player airframe. */
   function intersectsEnemyPlayer(e) {
     syncShipObb();
     if (e.prevPos && e.prevPos.distanceToSquared(e.currPos) < 100) {
-      return obbIntersectsSegment(
-        shipObb,
+      return testCompoundSegment(
         e.prevPos.x,
         e.prevPos.y,
         e.prevPos.z,
@@ -221,10 +271,10 @@ export function createPhysicsEngine({ state, kin }) {
         e.radius
       );
     }
-    return obbIntersectsSphere(shipObb, e.currPos.x, e.currPos.y, e.currPos.z, e.radius);
+    return testCompoundSphere(e.currPos.x, e.currPos.y, e.currPos.z, e.radius);
   }
 
-  /** G-Ring collection test against player airframe OOBBox. */
+  /** G-Ring collection test against player airframe broadphase OOBBox (generous pickup). */
   function intersectsRingPlayer(r) {
     syncShipObb();
     return obbIntersectsSphere(shipObb, r.currPos.x, r.currPos.y, r.currPos.z, 2.0);
@@ -246,15 +296,14 @@ export function createPhysicsEngine({ state, kin }) {
     );
   }
 
-  /** Boss beam ray/segment vs player airframe OOBBox. */
+  /** Boss beam ray/segment vs compound Arwing OBBs. */
   function intersectsBossBeamPlayer(orig, target, isSerpentine) {
     syncShipObb();
     _rayDir.copy(target).sub(orig);
     if (_rayDir.lengthSq() < 1e-8) return false;
     _rayDir.normalize();
     const hitR = isSerpentine ? COMBAT_HITBOX.beamRadiusSerpentine : COMBAT_HITBOX.beamRadiusStandard;
-    return obbIntersectsSegment(
-      shipObb,
+    return testCompoundSegment(
       orig.x,
       orig.y,
       orig.z,
@@ -265,15 +314,28 @@ export function createPhysicsEngine({ state, kin }) {
     );
   }
 
-  /** Sphere vs player airframe OOBBox test (e.g. Mecha-Boa head/coils). */
+  /** Sphere vs compound Arwing OBBs test (e.g. Mecha-Boa head/coils). */
   function intersectsSpherePlayer(pos, radius) {
     syncShipObb();
-    return obbIntersectsSphere(shipObb, pos.x, pos.y, pos.z, radius);
+    return testCompoundSphere(pos.x, pos.y, pos.z, radius);
+  }
+
+  function setShipPartActive(idOrGroup, active) {
+    return setShipCompoundPartActive(shipCompound, idOrGroup, active);
+  }
+
+  function resetShipParts() {
+    return resetShipCompoundParts(shipCompound);
   }
 
   return {
     shipObb,
+    shipCompound,
+    shipParts: shipCompound.parts,
     syncShipObb,
+    setShipPartActive,
+    resetShipParts,
+    getLastHitPart: () => lastHitPart,
     resolveObstacleCollision,
     intersectsEnemyBoltPlayer,
     intersectsEnemyPlayer,

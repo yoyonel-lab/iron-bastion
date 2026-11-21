@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import {
+  SHIP_HITBOX_PARTS,
   createOOBBox,
-  createShipObb,
+  createShipCompoundObb,
   forEachObstacleHitbox,
   getObstacleClassSpec,
   obbIntersectsYawBox,
-  updateShipObbFromQuats,
+  updateShipCompoundFromQuats,
 } from '../physics/geometry.js';
 import { FIXED_DT, clamp } from '../core/math.js';
 
@@ -27,7 +28,10 @@ const KIND_HEX = {
 
 const MAX_OBS_BOXES = 256;
 const MAX_LINE_VERTS = 16000;
-const MAX_TUBE_SEGS = 8192;
+const TUBE_RAD_SEGS = 8;
+const MAX_TUBE_RINGS = 8191;
+const MAX_TUBE_VERTS = MAX_TUBE_RINGS * TUBE_RAD_SEGS;
+const MAX_TUBE_INDICES = MAX_TUBE_RINGS * TUBE_RAD_SEGS * 6;
 const MAX_TIPS = 192;
 const BOSS_TRAIL_CAP = 72;
 const TUBE_SAMPLE_STRIDE = 1;
@@ -37,6 +41,14 @@ const TUBE_ALPHA_PRESENT = 0.88;
 const TUBE_ALPHA_FAR_FUTURE = 0.14;
 const TUBE_PAST_FADE_SEC = 0.18;
 const TUBE_FUTURE_HORIZON_SEC = 2.8;
+
+const RING_COS = new Float32Array(TUBE_RAD_SEGS);
+const RING_SIN = new Float32Array(TUBE_RAD_SEGS);
+for (let i = 0; i < TUBE_RAD_SEGS; i++) {
+  const ang = (i / TUBE_RAD_SEGS) * Math.PI * 2;
+  RING_COS[i] = Math.cos(ang);
+  RING_SIN[i] = Math.sin(ang);
+}
 
 /**
  * Temporal opacity curve for F4 trajectory tubes centered on the present (`dtFromNow = 0`):
@@ -60,6 +72,12 @@ const _vDir = new THREE.Vector3();
 const _vScale = new THREE.Vector3();
 const _qSeg = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
+const _refX = new THREE.Vector3(1, 0, 0);
+const _tCurr = new THREE.Vector3();
+const _tPrev = new THREE.Vector3();
+const _tNext = new THREE.Vector3();
+const _nVec = new THREE.Vector3();
+const _bVec = new THREE.Vector3();
 const _cA = new THREE.Color();
 const _cB = new THREE.Color();
 const _cWhite = new THREE.Color(0xffffff);
@@ -305,20 +323,84 @@ function computeStaticEnemyPoints(e, stepEnemyMotion) {
   return pts;
 }
 
-function pushTubeSegment(tubeInst, tubeAlphaArr, segCounter, a, b, radius, color, alpha) {
-  if (segCounter.n >= MAX_TUBE_SEGS) return;
-  _vDir.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-  const len = _vDir.length();
-  if (len < 1e-4) return;
-  _vMid.set((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5);
-  _vDir.divideScalar(len);
-  _qSeg.setFromUnitVectors(_up, _vDir);
-  _vScale.set(radius, len, radius);
-  _m4.compose(_vMid, _qSeg, _vScale);
-  tubeInst.setMatrixAt(segCounter.n, _m4);
-  tubeInst.setColorAt(segCounter.n, color);
-  tubeAlphaArr[segCounter.n] = alpha;
-  segCounter.n++;
+function computePointTangent(pts, k, out) {
+  if (k === 0) {
+    out.set(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]);
+  } else if (k === pts.length - 1) {
+    out.set(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1], pts[k][2] - pts[k - 1][2]);
+  } else {
+    _tPrev.set(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1], pts[k][2] - pts[k - 1][2]);
+    _tNext.set(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1], pts[k + 1][2] - pts[k][2]);
+    if (_tPrev.lengthSq() > 1e-10) _tPrev.normalize();
+    if (_tNext.lengthSq() > 1e-10) _tNext.normalize();
+    out.addVectors(_tPrev, _tNext);
+    if (out.lengthSq() < 1e-6) out.copy(_tPrev);
+  }
+  const lenSq = out.lengthSq();
+  if (lenSq < 1e-10) return false;
+  out.multiplyScalar(1 / Math.sqrt(lenSq));
+  return true;
+}
+
+function stepBishopFrame(tVec, nVec, bVec, isFirst) {
+  if (isFirst) {
+    nVec.crossVectors(Math.abs(tVec.y) < 0.9 ? _up : _refX, tVec).normalize();
+  } else {
+    nVec.addScaledVector(tVec, -nVec.dot(tVec));
+    if (nVec.lengthSq() < 1e-4) {
+      nVec.crossVectors(Math.abs(tVec.y) < 0.9 ? _up : _refX, tVec);
+    }
+    nVec.normalize();
+  }
+  bVec.crossVectors(tVec, nVec);
+}
+
+function appendTubeRing(tubeBuf, pt, radius, nVec, bVec, col, alpha) {
+  const vBase = tubeBuf.ringCount * TUBE_RAD_SEGS;
+  const pos = tubeBuf.pos;
+  const norm = tubeBuf.norm;
+  const cols = tubeBuf.col;
+  const alphas = tubeBuf.alpha;
+  for (let j = 0; j < TUBE_RAD_SEGS; j++) {
+    const c = RING_COS[j];
+    const s = RING_SIN[j];
+    const nx = nVec.x * c + bVec.x * s;
+    const ny = nVec.y * c + bVec.y * s;
+    const nz = nVec.z * c + bVec.z * s;
+    const vIdx = vBase + j;
+    const o = vIdx * 3;
+    pos[o] = pt[0] + nx * radius;
+    pos[o + 1] = pt[1] + ny * radius;
+    pos[o + 2] = pt[2] + nz * radius;
+    norm[o] = nx;
+    norm[o + 1] = ny;
+    norm[o + 2] = nz;
+    cols[o] = col.r;
+    cols[o + 1] = col.g;
+    cols[o + 2] = col.b;
+    alphas[vIdx] = alpha;
+  }
+  tubeBuf.ringCount++;
+  return vBase;
+}
+
+function appendTubeQuadStrip(tubeBuf, prevBase, currBase) {
+  const idx = tubeBuf.idx;
+  let k = tubeBuf.idxCount;
+  for (let j = 0; j < TUBE_RAD_SEGS; j++) {
+    const jNext = (j + 1) & (TUBE_RAD_SEGS - 1);
+    const p0 = prevBase + j;
+    const p1 = prevBase + jNext;
+    const c0 = currBase + j;
+    const c1 = currBase + jNext;
+    idx[k++] = p0;
+    idx[k++] = p1;
+    idx[k++] = c0;
+    idx[k++] = p1;
+    idx[k++] = c1;
+    idx[k++] = c0;
+  }
+  tubeBuf.idxCount = k;
 }
 
 function pushTipMarkers(startInst, endInst, tipCounter, pts, radius, baseColor) {
@@ -347,29 +429,25 @@ function pushTipMarkers(startInst, endInst, tipCounter, pts, radius, baseColor) 
   tipCounter.n++;
 }
 
-function emitTubeWithGradient(
-  pts,
-  baseHex,
-  radius,
-  tubeInst,
-  tubeAlphaArr,
-  startInst,
-  endInst,
-  segCounter,
-  tipCounter,
-  alphaAtSegment
-) {
+function emitTubeWithGradient(pts, baseHex, radius, tubeBuf, startInst, endInst, tipCounter, alphaAtRing) {
   if (pts.length < 2) return;
   _cB.setHex(baseHex);
   const startCol = _cB.clone().lerp(_cWhite, 0.45);
   const endCol = _cB.clone().multiplyScalar(0.32);
+  const denom = Math.max(1, pts.length - 1);
+  let prevBase = -1;
 
-  for (let i = 1; i < pts.length; i++) {
-    const u = (i - 0.5) / Math.max(1, pts.length - 1);
+  for (let i = 0; i < pts.length; i++) {
+    if (tubeBuf.ringCount >= MAX_TUBE_RINGS) break;
+    if (!computePointTangent(pts, i, _tCurr)) continue;
+    stepBishopFrame(_tCurr, _nVec, _bVec, prevBase < 0);
+    const u = i / denom;
     if (u < 0.45) _cA.copy(startCol).lerp(_cB, u / 0.45);
     else _cA.copy(_cB).lerp(endCol, (u - 0.45) / 0.55);
-    const alpha = alphaAtSegment(i, pts.length - 1);
-    pushTubeSegment(tubeInst, tubeAlphaArr, segCounter, pts[i - 1], pts[i], radius, _cA, alpha);
+    const alpha = alphaAtRing(i, denom);
+    const currBase = appendTubeRing(tubeBuf, pts[i], radius, _nVec, _bVec, _cA, alpha);
+    if (prevBase >= 0) appendTubeQuadStrip(tubeBuf, prevBase, currBase);
+    prevBase = currBase;
   }
   pushTipMarkers(startInst, endInst, tipCounter, pts, radius, _cB);
 }
@@ -397,6 +475,7 @@ export function createSt4dDebugOverlay({
   state,
   kin = null,
   arwing = null,
+  physicsEngine = null,
   arenas,
   sceneryList,
   canyonSceneryList = [],
@@ -414,13 +493,30 @@ export function createSt4dDebugOverlay({
   const shipBoxMat = new THREE.MeshBasicMaterial({
     color: KIND_HEX.player,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.0,
     depthWrite: false,
   });
   const shipBoxMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), shipBoxMat);
   shipBoxMesh.visible = false;
   shipBoxMesh.frustumCulled = false;
-  const shipObb = createShipObb();
+
+  const shipPartsMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+  });
+  const shipPartsInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    shipPartsMat,
+    SHIP_HITBOX_PARTS.length
+  );
+  shipPartsInst.count = 0;
+  shipPartsInst.frustumCulled = false;
+
+  const shipCompound = createShipCompoundObb();
+  const shipObb = shipCompound.broad;
+  const partOverlapFlags = new Uint8Array(SHIP_HITBOX_PARTS.length);
 
   const obsInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
@@ -432,6 +528,7 @@ export function createSt4dDebugOverlay({
 
   const tubeMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
+    vertexColors: true,
     roughness: 0.42,
     metalness: 0.12,
     transparent: true,
@@ -446,17 +543,44 @@ export function createSt4dDebugOverlay({
       .replace('#include <common>', '#include <common>\nvarying float vTubeAlpha;')
       .replace('#include <opaque_fragment>', 'diffuseColor.a *= vTubeAlpha;\n#include <opaque_fragment>');
   };
-  tubeMat.customProgramCacheKey = () => 'st4d-tube-temporal-alpha-v1';
+  tubeMat.customProgramCacheKey = () => 'st4d-tube-temporal-alpha-v2';
 
-  const tubeGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
-  const tubeAlphaArr = new Float32Array(MAX_TUBE_SEGS);
-  const tubeAlphaAttr = new THREE.InstancedBufferAttribute(tubeAlphaArr, 1);
+  const tubePosArr = new Float32Array(MAX_TUBE_VERTS * 3);
+  const tubeNormArr = new Float32Array(MAX_TUBE_VERTS * 3);
+  const tubeColArr = new Float32Array(MAX_TUBE_VERTS * 3);
+  const tubeAlphaArr = new Float32Array(MAX_TUBE_VERTS);
+  const tubeIdxArr = new Uint16Array(MAX_TUBE_INDICES);
+  const tubeGeo = new THREE.BufferGeometry();
+  const tubePosAttr = new THREE.BufferAttribute(tubePosArr, 3);
+  const tubeNormAttr = new THREE.BufferAttribute(tubeNormArr, 3);
+  const tubeColAttr = new THREE.BufferAttribute(tubeColArr, 3);
+  const tubeAlphaAttr = new THREE.BufferAttribute(tubeAlphaArr, 1);
+  const tubeIdxAttr = new THREE.BufferAttribute(tubeIdxArr, 1);
+  tubePosAttr.setUsage(THREE.DynamicDrawUsage);
+  tubeNormAttr.setUsage(THREE.DynamicDrawUsage);
+  tubeColAttr.setUsage(THREE.DynamicDrawUsage);
   tubeAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+  tubeIdxAttr.setUsage(THREE.DynamicDrawUsage);
+  tubeGeo.setAttribute('position', tubePosAttr);
+  tubeGeo.setAttribute('normal', tubeNormAttr);
+  tubeGeo.setAttribute('color', tubeColAttr);
   tubeGeo.setAttribute('aTubeAlpha', tubeAlphaAttr);
+  tubeGeo.setIndex(tubeIdxAttr);
+  tubeGeo.setDrawRange(0, 0);
 
-  const tubeInst = new THREE.InstancedMesh(tubeGeo, tubeMat, MAX_TUBE_SEGS);
-  tubeInst.count = 0;
-  tubeInst.frustumCulled = false;
+  const tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
+  tubeMesh.frustumCulled = false;
+  tubeMesh.userData.openEnded = true;
+  tubeMesh.userData.continuousTube = true;
+  const tubeBuf = {
+    pos: tubePosArr,
+    norm: tubeNormArr,
+    col: tubeColArr,
+    alpha: tubeAlphaArr,
+    idx: tubeIdxArr,
+    ringCount: 0,
+    idxCount: 0,
+  };
 
   const startInst = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, 10, 10),
@@ -490,7 +614,7 @@ export function createSt4dDebugOverlay({
     new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 })
   );
   lines.frustumCulled = false;
-  root.add(obsInst, tubeInst, startInst, endInst, lines, shipBoxMesh);
+  root.add(obsInst, tubeMesh, startInst, endInst, lines, shipBoxMesh, shipPartsInst);
 
   const staticTrails = new Map();
   const bossTrail = { level: -1, pts: [] };
@@ -535,29 +659,71 @@ export function createSt4dDebugOverlay({
     return getStaticTrajectoryEntry(e).pts;
   }
 
+  function syncActiveFlagsFromPhysics() {
+    const srcParts = physicsEngine?.shipParts;
+    if (!srcParts) return;
+    for (let i = 0; i < shipCompound.parts.length; i++) {
+      shipCompound.parts[i].active = Boolean(srcParts[i]?.active);
+    }
+  }
+
   function computePlayerObb() {
     const pos = arwing?.shipRoot?.position || kin?.shipPos;
     if (!pos) return false;
+    syncActiveFlagsFromPhysics();
     const attQuat = arwing?.attitudePivot?.quaternion || kin?.currAttitudeQuat || null;
     const rollQuat = arwing?.rollSpinPivot?.quaternion || kin?.currRollQuat || null;
-    updateShipObbFromQuats(shipObb, pos, attQuat, rollQuat);
+    updateShipCompoundFromQuats(shipCompound, pos, attQuat, rollQuat);
+    partOverlapFlags.fill(0);
     return true;
   }
 
   function renderPlayerBox(verts, cols, hasShip, isOverlap) {
     if (!hasShip) {
       shipBoxMesh.visible = false;
+      shipPartsInst.count = 0;
       return;
     }
     const isHit = isOverlap || state.damageFlashTimer > 0;
-    const hex = isHit ? KIND_HEX.playerHit : KIND_HEX.player;
+    const broadHex = isHit ? KIND_HEX.playerHit : KIND_HEX.player;
     shipBoxMesh.visible = true;
     shipBoxMesh.position.copy(shipObb.center);
     shipBoxMesh.quaternion.copy(shipObb.quat);
     shipBoxMesh.scale.set(shipObb.half[0] * 2, shipObb.half[1] * 2, shipObb.half[2] * 2);
-    shipBoxMat.color.setHex(hex);
-    shipBoxMat.opacity = isHit ? 0.36 : 0.16;
-    pushObbWireEdges(verts, cols, shipObb, _cA.setHex(hex));
+    shipBoxMat.color.setHex(broadHex);
+
+    const flashAll = state.damageFlashTimer > 0 && !isOverlap;
+    let instIdx = 0;
+    for (let i = 0; i < shipCompound.parts.length; i++) {
+      const part = shipCompound.parts[i];
+      if (!part.active) continue;
+      const partHit = Boolean(partOverlapFlags[i] || flashAll);
+      const hex = partHit ? KIND_HEX.playerHit : part.critical ? 0x38f8c4 : KIND_HEX.player;
+      const obb = part.obb;
+      _vScale.set(obb.half[0] * 2, obb.half[1] * 2, obb.half[2] * 2);
+      _m4.compose(obb.center, obb.quat, _vScale);
+      shipPartsInst.setMatrixAt(instIdx, _m4);
+      shipPartsInst.setColorAt(instIdx, _cA.setHex(hex));
+      instIdx++;
+      pushObbWireEdges(verts, cols, obb, _cA.setHex(hex));
+    }
+    shipPartsInst.count = instIdx;
+    shipPartsInst.instanceMatrix.needsUpdate = true;
+    if (shipPartsInst.instanceColor) shipPartsInst.instanceColor.needsUpdate = true;
+  }
+
+  function testShipCompoundObstacleOverlap(cx, cy, cz, hx, hy, hz, rotY) {
+    if (!obbIntersectsYawBox(shipObb, cx, cy, cz, hx, hy, hz, rotY)) return false;
+    let any = false;
+    for (let i = 0; i < shipCompound.parts.length; i++) {
+      const part = shipCompound.parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsYawBox(part.obb, cx, cy, cz, hx, hy, hz, rotY)) {
+        partOverlapFlags[i] = 1;
+        any = true;
+      }
+    }
+    return any;
   }
 
   function updateObstacles(verts, cols, boxCount, hasShip) {
@@ -586,7 +752,7 @@ export function createSt4dDebugOverlay({
             _cA.setHex(hex),
             rotY
           );
-          if (hasShip && obbIntersectsYawBox(shipObb, cx, cy, cz, hx, hy, hz, rotY)) {
+          if (hasShip && testShipCompoundObstacleOverlap(cx, cy, cz, hx, hy, hz, rotY)) {
             anyOverlap = true;
           }
         },
@@ -596,7 +762,7 @@ export function createSt4dDebugOverlay({
     return anyOverlap;
   }
 
-  function updateEnemiesAndBoss(verts, cols, segCounter, tipCounter) {
+  function updateEnemiesAndBoss(verts, cols, tipCounter) {
     const activeKeys = new Set();
     const segStepSec = FIXED_DT * TUBE_SAMPLE_STRIDE;
     for (const pool of arenas.enemyPoolList) {
@@ -609,17 +775,8 @@ export function createSt4dDebugOverlay({
         const rad = e.kind === 'frigate' ? 0.65 : 0.36;
         const nowAge = e.age || 0;
         const startAge = entry.startAge;
-        emitTubeWithGradient(
-          entry.pts,
-          hex,
-          rad,
-          tubeInst,
-          tubeAlphaArr,
-          startInst,
-          endInst,
-          segCounter,
-          tipCounter,
-          (segIdx) => computeTemporalTubeAlpha(startAge + (segIdx - 0.5) * segStepSec - nowAge)
+        emitTubeWithGradient(entry.pts, hex, rad, tubeBuf, startInst, endInst, tipCounter, (ringIdx) =>
+          computeTemporalTubeAlpha(startAge + ringIdx * segStepSec - nowAge)
         );
         pushBoxWireEdges(
           verts,
@@ -647,28 +804,44 @@ export function createSt4dDebugOverlay({
         pts,
         KIND_HEX.boss,
         0.75,
-        tubeInst,
-        tubeAlphaArr,
+        tubeBuf,
         startInst,
         endInst,
-        segCounter,
         tipCounter,
-        (segIdx, totalSegs) => computeTemporalTubeAlpha(-((totalSegs - segIdx) / Math.max(1, totalSegs)) * 0.4)
+        (ringIdx, totalRings) =>
+          computeTemporalTubeAlpha(-((totalRings - ringIdx) / Math.max(1, totalRings)) * 0.4)
       );
       pushBoxWireEdges(verts, cols, _vBoss.x, _vBoss.y, _vBoss.z, 9.6, 9.6, 9.6, _cA.setHex(KIND_HEX.boss));
     }
   }
 
-  function flushInstances(segCounter, tipCounter, boxCount, verts) {
+  function flushTubeGeometry() {
+    const vCount = tubeBuf.ringCount * TUBE_RAD_SEGS;
+    tubeGeo.setDrawRange(0, tubeBuf.idxCount);
+    tubePosAttr.clearUpdateRanges?.();
+    tubeNormAttr.clearUpdateRanges?.();
+    tubeColAttr.clearUpdateRanges?.();
+    tubeAlphaAttr.clearUpdateRanges?.();
+    tubeIdxAttr.clearUpdateRanges?.();
+    if (vCount > 0) {
+      tubePosAttr.addUpdateRange?.(0, vCount * 3);
+      tubeNormAttr.addUpdateRange?.(0, vCount * 3);
+      tubeColAttr.addUpdateRange?.(0, vCount * 3);
+      tubeAlphaAttr.addUpdateRange?.(0, vCount);
+    }
+    if (tubeBuf.idxCount > 0) tubeIdxAttr.addUpdateRange?.(0, tubeBuf.idxCount);
+    tubePosAttr.needsUpdate = true;
+    tubeNormAttr.needsUpdate = true;
+    tubeColAttr.needsUpdate = true;
+    tubeAlphaAttr.needsUpdate = true;
+    tubeIdxAttr.needsUpdate = true;
+  }
+
+  function flushInstances(tipCounter, boxCount, verts) {
     obsInst.count = boxCount.n;
     obsInst.instanceMatrix.needsUpdate = true;
     if (obsInst.instanceColor) obsInst.instanceColor.needsUpdate = true;
-    tubeInst.count = segCounter.n;
-    tubeInst.instanceMatrix.needsUpdate = true;
-    if (tubeInst.instanceColor) tubeInst.instanceColor.needsUpdate = true;
-    tubeAlphaAttr.clearUpdateRanges?.();
-    if (segCounter.n > 0) tubeAlphaAttr.addUpdateRange?.(0, segCounter.n);
-    tubeAlphaAttr.needsUpdate = true;
+    flushTubeGeometry();
     startInst.count = tipCounter.n;
     startInst.instanceMatrix.needsUpdate = true;
     if (startInst.instanceColor) startInst.instanceColor.needsUpdate = true;
@@ -685,19 +858,23 @@ export function createSt4dDebugOverlay({
     const verts = { arr: posArr, count: 0 };
     const cols = { arr: colArr };
     const boxCount = { n: 0 };
-    const segCounter = { n: 0 };
     const tipCounter = { n: 0 };
+    tubeBuf.ringCount = 0;
+    tubeBuf.idxCount = 0;
     const hasShip = computePlayerObb();
     const anyOverlap = updateObstacles(verts, cols, boxCount, hasShip);
     renderPlayerBox(verts, cols, hasShip, anyOverlap);
-    updateEnemiesAndBoss(verts, cols, segCounter, tipCounter);
-    flushInstances(segCounter, tipCounter, boxCount, verts);
+    updateEnemiesAndBoss(verts, cols, tipCounter);
+    flushInstances(tipCounter, boxCount, verts);
   }
 
   return {
     root,
+    tubeMesh,
     shipBoxMesh,
+    shipPartsInst,
     shipObb,
+    shipCompound,
     isEnabled: () => enabled,
     setEnabled,
     toggle,

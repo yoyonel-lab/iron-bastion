@@ -184,6 +184,7 @@ const st4dDebug = createSt4dDebugOverlay({
   state,
   kin,
   arwing,
+  physicsEngine: sim.physicsEngine,
   arenas,
   sceneryList,
   canyonSceneryList,

@@ -1344,7 +1344,7 @@
     },
     "homing": {
       "speedInitial": 135,
-      "speedSteerMax": 130.8301,
+      "speedSteerMax": 130.9241,
       "damage": 48,
       "life": 1.8167
     },
@@ -1545,9 +1545,9 @@
         }
       },
       "barbette": {
-        "fireCooldownMin": 0.0102,
+        "fireCooldownMin": 0.0101,
         "fireCooldownMax": 2.6,
-        "telegraphMaxCdVisible": 0.5496,
+        "telegraphMaxCdVisible": 0.5498,
         "provenance": "probe",
         "src": {
           "file": "src/gameplay/bossSystem.js:stepSingleBarbette"
@@ -2135,7 +2135,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 148,
+        "line": 149,
         "expr": "enemyBoltRadius: 0.45,"
       },
       "value": 0.45
@@ -2144,7 +2144,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 147,
+        "line": 148,
         "expr": "shipCoreRadius: 1.45,"
       },
       "value": 1.45
@@ -2162,7 +2162,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 150,
+        "line": 151,
         "expr": "ringCollectRadius: 3.6,"
       },
       "value": 3.6
@@ -2180,7 +2180,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 149,
+        "line": 150,
         "expr": "playerBoltEnemyMargin: 1.15,"
       },
       "value": 1.15
@@ -2189,7 +2189,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 151,
+        "line": 152,
         "expr": "bossShieldGenRadius: 4.6,"
       },
       "value": 4.6
@@ -2198,7 +2198,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 152,
+        "line": 153,
         "expr": "bossCoreRadius: 4.8,"
       },
       "value": 4.8
@@ -2246,7 +2246,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 18,
+        "line": 19,
         "expr": "cx: 0, cy: 0.41, cz: -0.97, hx: 3.59, hy: 0.8, hz: 2.77"
       },
       "cx": 0,
@@ -2269,7 +2269,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/PhysicsEngine.js",
-        "line": 22,
+        "line": 24,
         "expr": "const BEAM_RAY_LENGTH = 160;"
       },
       "value": 160
@@ -2278,7 +2278,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 28,
+        "line": 29,
         "expr": "oilrig: Object.freeze({ deckHalfX: 13.0, deckHalfZ: 9.5, deckHeight: 3.0, deckDamage: 16, legHalfXZ: 1.15, legDamage: 18"
       },
       "deckHalfX": 13,
@@ -2292,7 +2292,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 36,
+        "line": 37,
         "expr": "bridge: Object.freeze({ deckHalfX: 36.0, deckHeight: 1.5, deckDamage: 16, pierHalfXZ: 2.05, pierDamage: 18"
       },
       "deckHalfX": 36,
@@ -2305,7 +2305,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 46,
+        "line": 47,
         "expr": "junglearch: Object.freeze({ deckHalfX: 38.0, deckHeight: 2.1, deckDamage: 16, pierHalfXZ: 2.55, pierDamage: 18"
       },
       "deckHalfX": 38,
@@ -2333,7 +2333,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 156,
+        "line": 157,
         "expr": "beamHitRadiusSqStandard: 9.0, beamHitRadiusSqSerpentine: 7.5,"
       },
       "standard": 9,

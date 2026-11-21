@@ -63,19 +63,20 @@ test('createSt4dDebugOverlay toggles, builds obstacle portals and volumetric tub
       overlay.update();
     }
     assert.equal(overlay.shipBoxMesh.visible, true, `expected player ship OBB on level ${lvl}`);
-    assert.ok(Math.abs(overlay.shipBoxMesh.scale.x - SHIP_HITBOX.hx * 2) < 1e-4);
+    assert.equal(overlay.shipPartsInst.count, 8, `expected 8 compound ship OBBs on level ${lvl}`);
+    assert.ok(Math.abs(overlay.shipBoxMesh.scale.x - SHIP_HITBOX.hx * 2) < 0.08);
     g.state.damageFlashTimer = 0.2;
     overlay.update();
     assert.equal(overlay.shipBoxMesh.material.color.getHex(), 0xff2e4c);
     g.state.damageFlashTimer = 0;
     g.state.invulnTimer = 0;
     const obsInst = overlay.root.children[0];
-    const tubeInst = overlay.root.children[1];
+    const tubeMesh = overlay.root.children[1];
     const startInst = overlay.root.children[2];
     const endInst = overlay.root.children[3];
     const lineSegs = overlay.root.children[4];
     assert.ok(obsInst.count > 0, `expected obstacle boxes on level ${lvl}`);
-    assert.ok(tubeInst.count > 0, `expected volumetric tube segments on level ${lvl}`);
+    assert.ok(tubeMesh.geometry.drawRange.count > 0, `expected continuous stitched tube indices on level ${lvl}`);
     assert.ok(
       startInst.count > 0 && endInst.count === startInst.count,
       `expected start/end markers on level ${lvl}`
@@ -93,7 +94,7 @@ test('createSt4dDebugOverlay toggles, builds obstacle portals and volumetric tub
   assert.equal(overlay.root.visible, false);
 });
 
-test('F4 trajectory tubes are open-ended (zero internal discs) and apply past/present/future temporal opacity', () => {
+test('F4 trajectory tubes are continuous open-ended stitched meshes (zero discs/seams) with temporal opacity', () => {
   const g = createHeadlessGame({ seed: 0x55 });
   const overlay = createSt4dDebugOverlay({
     scene: g.scene,
@@ -103,24 +104,23 @@ test('F4 trajectory tubes are open-ended (zero internal discs) and apply past/pr
     sceneryList: g.sceneryList,
     stepEnemyMotion,
   });
-  const tubeInst = overlay.root.children[1];
-  assert.equal(
-    tubeInst.geometry.parameters.openEnded,
-    true,
-    'tube cylinders must be open-ended (no internal discs)'
-  );
-  assert.equal(tubeInst.material.depthWrite, false);
-  assert.ok(tubeInst.geometry.getAttribute('aTubeAlpha'), 'per-segment alpha attribute required');
+  const tubeMesh = overlay.tubeMesh;
+  assert.equal(tubeMesh, overlay.root.children[1]);
+  assert.equal(tubeMesh.userData.openEnded, true, 'tube must be open-ended (no internal discs)');
+  assert.equal(tubeMesh.userData.continuousTube, true, 'tube must be continuous stitched mesh (no curve seams)');
+  assert.equal(tubeMesh.material.depthWrite, false);
+  assert.equal(tubeMesh.material.vertexColors, true);
+  assert.ok(tubeMesh.geometry.getAttribute('aTubeAlpha'), 'per-vertex alpha attribute required');
 
   // Verify shader hook compiles cleanly
   const mockShader = {
     vertexShader: '#include <common>\n#include <begin_vertex>',
     fragmentShader: '#include <common>\n#include <opaque_fragment>',
   };
-  tubeInst.material.onBeforeCompile(mockShader);
+  tubeMesh.material.onBeforeCompile(mockShader);
   assert.ok(mockShader.vertexShader.includes('aTubeAlpha'));
   assert.ok(mockShader.fragmentShader.includes('vTubeAlpha'));
-  assert.equal(tubeInst.material.customProgramCacheKey(), 'st4d-tube-temporal-alpha-v1');
+  assert.equal(tubeMesh.material.customProgramCacheKey(), 'st4d-tube-temporal-alpha-v2');
 
   // Verify temporal opacity curve: past transparent < far future < near future < present peak
   const aPast = computeTemporalTubeAlpha(-1.0);
@@ -261,23 +261,35 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   updateShipObbFromQuats(obb, g.kin.shipPos, g.kin.currAttitudeQuat, g.kin.currRollQuat);
   assert.equal(obbIntersectsAabb(obb, rig.mesh.userData.legSpanX, 6.1, 0, 1.52, 6.1, 1.52), false);
 
-  // Swept sub-step collision + live overlay overlap detection (red even with invulnTimer=0)
+  // Swept sub-step collision on actual swept right wingtip (z ≈ +1.27) + live overlay overlap detection
   g.state.shield = 100;
   g.state.invulnTimer = 0;
   g.state.terrainInvulnTimer = 0;
   g.state.rollTimer = 0;
   g.kin.currRollQuat.identity();
-  rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ - 1.52 - 3.74 - 0.1);
-  g.kin.shipPos.set(9.0, 6.0, 0);
+  rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ - 0.35);
+  g.kin.shipPos.set(9.2, 6.0, 0);
   g.sim.savePrevState();
   g.kin.shipVel.set(-55, 0, 0);
   g.sim.stepPhysics(FIXED_DT);
-  assert.ok(g.state.shield < 100, 'expected swept sub-step to catch diagonal leg graze');
+  assert.ok(g.state.shield < 100, 'expected swept sub-step to catch diagonal leg graze on right wingtip');
+
+  // Empty air in front of right wing (x=+3.0, z=-3.2 relative to ship) must NOT trigger phantom hit
+  g.state.shield = 100;
+  g.state.invulnTimer = 0;
+  g.state.terrainInvulnTimer = 0;
+  g.kin.shipPos.set(9.0, 6.0, 0);
+  g.kin.shipVel.set(0, 0, 0);
+  rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ - 4.7);
+  g.sim.savePrevState();
+  g.sim.stepPhysics(FIXED_DT);
+  assert.equal(g.state.shield, 100, 'empty air in front of swept delta wing must not collide');
 
   const overlay = createSt4dDebugOverlay({
     scene: g.scene,
     state: g.state,
     kin: g.kin,
+    physicsEngine: g.sim.physicsEngine,
     arenas: g.arenas,
     sceneryList: g.sceneryList,
   });

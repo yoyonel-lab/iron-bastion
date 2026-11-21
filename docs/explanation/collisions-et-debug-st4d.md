@@ -44,11 +44,27 @@ flowchart TD
 | **`floating_vessel`** | `raft`, `pirogue` (OBB pivotée) | `0.45×` | `0.50×` | `0.25` | `buoyant_push` (dérive X + tangage/roulis sur eau) | `#38bdf8` bleu ciel |
 | **`foliage_canopy`** | `islet` (couronne palmier) | `0.22×` | `0.30×` | `0.05` | `sway` (frémissement léger) | `#4ade80` vert |
 
+### Décomposition Multi-OBB de l'Arwing joueur (8 OBBs + Broadphase `O(1)`)
+
+L'ancienne OBB monolithique (`63.6 u³`) est remplacée par une hiérarchie à 2 niveaux dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) (`SHIP_HITBOX_PARTS`) et [geometry.js](../../src/physics/geometry.js) (`createShipCompoundObb`) :
+
+```mermaid
+flowchart TD
+  BROAD["Enveloppe Broadphase O(1)<br/>shipCompound.broad (recalculée si aile perdue)"] -->|"Rejet rapide si séparé"| SKIP["0 test SAT supplémentaire"]
+  BROAD -->|"Chevauchement"| CORE["Noyau critique (×1.0)<br/>nose · fuselage"]
+  BROAD -->|"Chevauchement"| GDIFF["Lames G-Diffuser (×0.90)<br/>gdiff_l · gdiff_r (±12.6°)"]
+  BROAD -->|"Chevauchement"| WINGS["Ailes delta balayées (×0.75 / ×0.60)<br/>wing_inner_l/r · wing_tip_l/r (désactivables via setShipPartActive)"]
+```
+
+- **-83 % de volume fantôme** (`63.6 u³ → ~10.1 u³`) : l'air vide devant les ailes en flèche ne déclenche plus de collision.
+- **Prêt pour la perte progressive d'ailes** : chaque sous-OBB porte `id`, `group`, `critical`, `damageScale`, `active` ; `setShipPartActive('right_wing_tip', false)` retire instantanément sa collision, rétrécit la broadphase et la masque en `F4`.
+- **Surlignage localisé en `F4`** : seule la ou les sous-OBB réellement en contact passent en rouge `#ff2e4c`.
+
 ### Descripteurs et primitives unifiés
 
 | Cible | Forme & Primitive | Règles / Réponse | Source |
 | :--- | :--- | :--- | :--- |
-| **Vaisseau joueur** (`SHIP_HITBOX`) | `OOBBox` `7.18 × 1.60 × 5.54 u` (centre local `(0, 0.41, -0.97)`) | Orientée par `currAttitudeQuat × currRollQuat` (tonneau tranche `0.80 u` horizontalement) | [geometry.js](../../src/physics/geometry.js) |
+| **Vaisseau joueur** (`SHIP_HITBOX_PARTS`) | **8 `OOBBox` orientées** (`nose`, `fuselage`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`, `~10.1 u³`) + broadphase `O(1)` (`SHIP_HITBOX`) | Orientées par `currAttitudeQuat × currRollQuat × localQuat`, remontée `getLastHitPart()`, hooks `setShipPartActive` | [entityHitboxes.js](../../src/physics/entityHitboxes.js), [geometry.js](../../src/physics/geometry.js) |
 | **Décors solides S1/S2/S3** (13 types classés) | `OOBBox` vaisseau vs `AABox` / `YawBox` (OBB pivotée `rotY`), balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]` | `damagePlayer(dmg, true, 'terrain', pos, traumaScale)` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), **MTV** (`MAX_MTV_PASSES = 3`) modulé par `reboundScale` + réaction `buoyant_push`/`sway` | [entityHitboxes.js](../../src/physics/entityHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
 | **Tirs ennemis → Joueur** | `obbIntersectsSegment(shipObb, prevPos, currPos, 0.45)` | `damagePlayer(11)` (`projectile` ou `boss_bolt` si phase boss ; `invulnTimer = 0.65 s`, dévié avec `AUDIO_DEFLECT` + micro-shake `0.18` si `rollTimer > 0`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
 | **Ennemis → Joueur** (abordage) | `obbIntersectsSphere` / `obbIntersectsSegment` (`e.prevPos → e.currPos`, rayon `e.radius`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` (même si roulis ou i-frames à `×0.5`) | [combatSystem.js](../../src/gameplay/combatSystem.js) |
@@ -106,10 +122,10 @@ src/app/loop.js : animate()                              ▼
                                                                      └─▶ st4dDebug.update()
 ```
 
-- **Trajectoires ennemies statiques (Couche 1)** : `computeStaticEnemyPoints` déroule `stepEnemyMotion` au pas exact `FIXED_DT = 1/60 s` (`max 600` ticks jusqu'à `z > 14`) et fige les tubes `InstancedMesh` (`< 1e-4 u` d'écart vérifié dans [tests/st4d_debug_overlay.test.mjs](../../tests/st4d_debug_overlay.test.mjs)). Les cylindres sont ouverts (`openEnded = true`, `depthWrite = false`) pour supprimer tout disque interne entre segments.
+- **Trajectoires ennemies statiques (Couche 1)** : `computeStaticEnemyPoints` déroule `stepEnemyMotion` au pas exact `FIXED_DT = 1/60 s` (`max 600` ticks jusqu'à `z > 14`) et fige les tubes (`< 1e-4 u` d'écart vérifié dans [tests/st4d_debug_overlay.test.mjs](../../tests/st4d_debug_overlay.test.mjs)). Les tubes sont assemblés en **maillage tubulaire continu par transport parallèle (repère de Bishop)** dans un unique `BufferGeometry` pré-alloué (`0-GC`, `1` draw call, `depthWrite = false`) : **zéro disque interne**, **zéro jour/fente sur les courbes** et **zéro bande sombre de double-blend**, avec interpolation linéaire GPU de la couleur et de l'opacité le long de la courbe.
 - **Dégradé couleur + Profil de transparence temporelle (`aTubeAlpha`)** :
   - **Couleur** : gradient début (éclairci `+45 %` blanc au spawn) → milieu (teinte de classe) → fin (assombri `×0.32` au despawn) identique au Labo 3D.
-  - **Opacité $\alpha(\Delta t)$** (attribut GPU instancié `aTubeAlpha`, 1 draw call, 0-GC) centrée sur le **présent** ($\Delta t = t_{\text{segment}} - t_{\text{now}} = 0$) :
+  - **Opacité $\alpha(\Delta t)$** (attribut vertex GPU `aTubeAlpha`, interpolé linéairement entre anneaux) centrée sur le **présent** ($\Delta t = t_{\text{anneau}} - t_{\text{now}} = 0$) :
     - **Passé ($\Delta t < 0$)** : très transparent (`α = 0.10`, rampe rapide sur `0.18 s` juste derrière le présent).
     - **Présent ($\Delta t = 0$)** : pic d'opacité maximale (`α = 0.88`, transparence minimale).
     - **Futur ($\Delta t > 0$)** : transparence croissante proportionnellement à la distance au présent (`α` décroît linéairement de `0.88` à `0.14` sur `2.8 s`).

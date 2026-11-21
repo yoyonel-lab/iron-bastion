@@ -3,11 +3,12 @@ import { clamp } from '../core/math.js';
 import {
   OBSTACLE_CLASS,
   OBSTACLE_CLASS_SPEC,
+  SHIP_HITBOX_PARTS,
   emitSceneryHitboxes,
   getObstacleClassSpec,
 } from './entityHitboxes.js';
 
-export { OBSTACLE_CLASS, OBSTACLE_CLASS_SPEC, getObstacleClassSpec };
+export { OBSTACLE_CLASS, OBSTACLE_CLASS_SPEC, SHIP_HITBOX_PARTS, getObstacleClassSpec };
 
 /**
  * Arwing MK-IV solid airframe bounding box in world coordinates (matching
@@ -162,7 +163,10 @@ const CROSS_LEN_SQ_MIN = 1e-8;
 const EDGE_BIAS = 1e-4;
 
 const _qCombined = new THREE.Quaternion();
+const _qPartWorld = new THREE.Quaternion();
 const _vLocalCenter = new THREE.Vector3();
+const _eulerPart = new THREE.Euler(0, 0, 0, 'YXZ');
+const _tmpExt = [0, 0, 0];
 
 /** Allocates a reusable Oriented Bounding Box (OOBBox) struct. */
 export function createOOBBox(hx = SHIP_HITBOX.hx, hy = SHIP_HITBOX.hy, hz = SHIP_HITBOX.hz) {
@@ -177,6 +181,98 @@ export function createOOBBox(hx = SHIP_HITBOX.hx, hy = SHIP_HITBOX.hy, hz = SHIP
 /** Allocates a reusable OOBBox sized for the player Arwing airframe. */
 export function createShipObb() {
   return createOOBBox(SHIP_HITBOX.hx, SHIP_HITBOX.hy, SHIP_HITBOX.hz);
+}
+
+/** Recomputes the local broadphase AABB of a compound ship airframe from its currently active sub-OBBs. */
+export function recomputeShipBroadBounds(compound) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  let anyActive = false;
+
+  for (let i = 0; i < compound.parts.length; i++) {
+    const p = compound.parts[i];
+    if (!p.active) continue;
+    anyActive = true;
+    const s = p.spec;
+    computeOobAabbExtents(p.localObb, _tmpExt);
+    minX = Math.min(minX, s.cx - _tmpExt[0]);
+    maxX = Math.max(maxX, s.cx + _tmpExt[0]);
+    minY = Math.min(minY, s.cy - _tmpExt[1]);
+    maxY = Math.max(maxY, s.cy + _tmpExt[1]);
+    minZ = Math.min(minZ, s.cz - _tmpExt[2]);
+    maxZ = Math.max(maxZ, s.cz + _tmpExt[2]);
+  }
+
+  const b = compound.broadLocal;
+  b.cx = anyActive ? (minX + maxX) * 0.5 : SHIP_HITBOX.cx;
+  b.cy = anyActive ? (minY + maxY) * 0.5 : SHIP_HITBOX.cy;
+  b.cz = anyActive ? (minZ + maxZ) * 0.5 : SHIP_HITBOX.cz;
+  b.hx = anyActive ? (maxX - minX) * 0.5 : 0.01;
+  b.hy = anyActive ? (maxY - minY) * 0.5 : 0.01;
+  b.hz = anyActive ? (maxZ - minZ) * 0.5 : 0.01;
+  compound.broad.half[0] = b.hx;
+  compound.broad.half[1] = b.hy;
+  compound.broad.half[2] = b.hz;
+  return compound;
+}
+
+/** Allocates a reusable 8-OBB compound Arwing airframe with dynamic broadphase envelope (0 runtime alloc). */
+export function createShipCompoundObb() {
+  const parts = SHIP_HITBOX_PARTS.map((spec) => {
+    _eulerPart.set(spec.rx, spec.ry, spec.rz, 'YXZ');
+    const localQuat = new THREE.Quaternion().setFromEuler(_eulerPart);
+    const localObb = createOOBBox(spec.hx, spec.hy, spec.hz);
+    updateOOBBoxFromQuat(localObb, new THREE.Vector3(spec.cx, spec.cy, spec.cz), localQuat);
+    return {
+      id: spec.id,
+      group: spec.group,
+      critical: spec.critical,
+      damageScale: spec.damageScale,
+      active: true,
+      spec,
+      localQuat,
+      localObb,
+      obb: createOOBBox(spec.hx, spec.hy, spec.hz),
+    };
+  });
+  const compound = {
+    broad: createShipObb(),
+    broadLocal: {
+      cx: SHIP_HITBOX.cx,
+      cy: SHIP_HITBOX.cy,
+      cz: SHIP_HITBOX.cz,
+      hx: SHIP_HITBOX.hx,
+      hy: SHIP_HITBOX.hy,
+      hz: SHIP_HITBOX.hz,
+    },
+    parts,
+  };
+  return recomputeShipBroadBounds(compound);
+}
+
+/** Enables or disables one or more compound Arwing parts by `id` or `group`, shrinking broadphase immediately. */
+export function setShipCompoundPartActive(compound, idOrGroup, active) {
+  const next = Boolean(active);
+  let changed = false;
+  for (let i = 0; i < compound.parts.length; i++) {
+    const p = compound.parts[i];
+    if ((p.id === idOrGroup || p.group === idOrGroup) && p.active !== next) {
+      p.active = next;
+      changed = true;
+    }
+  }
+  if (changed) recomputeShipBroadBounds(compound);
+  return changed;
+}
+
+/** Restores all compound Arwing sub-OBBs to active state. */
+export function resetShipCompoundParts(compound) {
+  for (let i = 0; i < compound.parts.length; i++) compound.parts[i].active = true;
+  return recomputeShipBroadBounds(compound);
 }
 
 /** Allocates a reusable Axis-Aligned Bounding Box (AABox) struct. */
@@ -201,14 +297,39 @@ export function updateOOBBoxFromQuat(out, pos, quat, cx = 0, cy = 0, cz = 0) {
   return out;
 }
 
-/** Updates a reusable ship OBB from world position and attitude/roll quaternions. */
-export function updateShipObbFromQuats(out, pos, attQuat, rollQuat) {
+function combineShipQuats(attQuat, rollQuat) {
   if (attQuat && rollQuat) _qCombined.copy(attQuat).multiply(rollQuat).normalize();
   else if (attQuat) _qCombined.copy(attQuat).normalize();
   else if (rollQuat) _qCombined.copy(rollQuat).normalize();
   else _qCombined.identity();
+  return _qCombined;
+}
 
-  return updateOOBBoxFromQuat(out, pos, _qCombined, SHIP_HITBOX.cx, SHIP_HITBOX.cy, SHIP_HITBOX.cz);
+/** Updates a reusable ship OBB from world position and attitude/roll quaternions. */
+export function updateShipObbFromQuats(out, pos, attQuat, rollQuat) {
+  const q = combineShipQuats(attQuat, rollQuat);
+  return updateOOBBoxFromQuat(out, pos, q, SHIP_HITBOX.cx, SHIP_HITBOX.cy, SHIP_HITBOX.cz);
+}
+
+/** Updates the compound Arwing broadphase OBB and all active sub-OBBs in zero allocations. */
+export function updateShipCompoundFromQuats(compound, pos, attQuat, rollQuat) {
+  const qShip = combineShipQuats(attQuat, rollQuat);
+  const bl = compound.broadLocal;
+  updateOOBBoxFromQuat(compound.broad, pos, qShip, bl.cx, bl.cy, bl.cz);
+
+  for (let i = 0; i < compound.parts.length; i++) {
+    const p = compound.parts[i];
+    if (!p.active) continue;
+    const s = p.spec;
+    _vLocalCenter.set(s.cx, s.cy, s.cz).applyQuaternion(qShip);
+    p.obb.center.copy(pos).add(_vLocalCenter);
+    _qPartWorld.copy(qShip).multiply(p.localQuat).normalize();
+    p.obb.quat.copy(_qPartWorld);
+    p.obb.axes[0].set(1, 0, 0).applyQuaternion(_qPartWorld);
+    p.obb.axes[1].set(0, 1, 0).applyQuaternion(_qPartWorld);
+    p.obb.axes[2].set(0, 0, 1).applyQuaternion(_qPartWorld);
+  }
+  return compound;
 }
 
 /** Computes world-space half-extents [ex, ey, ez] of the tight enclosing AABB of an OOBBox. */
