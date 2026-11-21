@@ -671,10 +671,11 @@ function scanStageAndHitboxes() {
         'src/gameplay/combatSystem.js',
         /_vC\.copy\(kin\.shipPos\)\.add\(_vA\.set\(0, 0, (-?[\d.]+)\)\)/
       ),
-      fireballLife: scanLit('src/gameplay/combatSystem.js', /f\.life = big \? ([\d.]+) : ([\d.]+)/, [
-        'big',
-        'small',
-      ]),
+      fireballLife: scanLit(
+        'src/gameplay/combatSystem.js',
+        /f\.life = big \? ([\d.]+) : silent \? [\d.]+ : ([\d.]+)/,
+        ['big', 'small']
+      ),
     },
     bossScans: {
       coreSpread: scanLit('src/gameplay/bossSystem.js', /const SPREAD_ANGLES = \[([-.\d, ]+)\]/, 'array'),

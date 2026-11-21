@@ -66,6 +66,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
   const dying = caps.dying;
   arwing.shipRoot.visible = caps.shipVisible;
   if (!caps.shipVisible) return;
+  arwing.syncDamageVisuals?.(state.shipDamage);
 
   arwing.shipRoot.position.lerpVectors(kin.shipPrevPos, kin.shipPos, alpha);
   if (kin.shipPrevJolt && kin.shipJolt) {
@@ -268,6 +269,15 @@ function interpolateArenas(arenas, alpha, liveTime) {
       r.mesh.position.lerpVectors(r.prevPos, r.currPos, alpha);
     }
   }
+
+  const dPool = arenas.debrisPool;
+  if (dPool) {
+    for (let i = 0; i < dPool.activeCount; i++) {
+      const d = dPool.slots[dPool.activeIndices[i]];
+      d.mesh.position.lerpVectors(d.prevPos, d.currPos, alpha);
+      d.mesh.quaternion.slerpQuaternions(d.prevQuat, d.currQuat, alpha);
+    }
+  }
 }
 
 /**
@@ -421,6 +431,7 @@ export function createGraphicEngine({
     for (const b of bosses) showTemp(b?.root);
     for (const r of vistaRings || []) showTemp(r);
     showTemp(arwing?.rollRibbon);
+    if (arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
     for (const list of sceneryLists) {
       showTemp(list?.bossBackdrop);
       list?.forEach?.((s) => {
@@ -431,6 +442,7 @@ export function createGraphicEngine({
     }
     arenas.enemyPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
     arenas.ringPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
+    showTemp(arenas.debrisPool?.slots[0]?.mesh);
     Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
     arenas.fbInsts?.forEach(showInstTemp);
     renderer.compile(scene, camera);

@@ -41,7 +41,7 @@ function resolveThrustParams(perf) {
  * Arwing thrust, steering kinematics, barrel roll animation, and critically-damped corridor camera rig.
  */
 export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getActiveScenery }) {
-  const { projectilePool, enemyPoolList, ringPoolList } = arenas;
+  const { projectilePool, enemyPoolList, ringPoolList, debrisPool = null } = arenas;
 
   function savePrevState() {
     kin.shipPrevPos.copy(kin.shipPos);
@@ -73,6 +73,13 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
       for (let i = 0; i < pool.activeCount; i++) {
         const r = pool.slots[pool.activeIndices[i]];
         r.prevPos.copy(r.currPos);
+      }
+    }
+    if (debrisPool) {
+      for (let i = 0; i < debrisPool.activeCount; i++) {
+        const d = debrisPool.slots[debrisPool.activeIndices[i]];
+        d.prevPos.copy(d.currPos);
+        d.prevQuat.copy(d.currQuat);
       }
     }
   }

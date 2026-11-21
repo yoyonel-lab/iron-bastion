@@ -163,35 +163,44 @@ export function buildSweptAirfoil(rootPos, rootChord, rootThick, tipPos, tipChor
   return geo;
 }
 
-/**
- * Merges static [geometry, posOrMatrix4, rot] parts into one BufferGeometry.
- */
-export function mergeStaticGeometry(parts) {
-  const geos = parts.map(([src, posOrMat, rot]) => {
-    const g = src.index ? src.toNonIndexed() : src.clone();
-    if (posOrMat && posOrMat.isMatrix4) {
-      g.applyMatrix4(posOrMat);
-      return g;
-    }
-    if (rot) {
-      if (rot[0]) g.rotateX(rot[0]);
-      if (rot[1]) g.rotateY(rot[1]);
-      if (rot[2]) g.rotateZ(rot[2]);
-    }
-    if (posOrMat) g.translate(posOrMat[0] || 0, posOrMat[1] || 0, posOrMat[2] || 0);
+function cloneAndTransformGeo(src, posOrMat, rot) {
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  if (posOrMat && posOrMat.isMatrix4) {
+    g.applyMatrix4(posOrMat);
     return g;
-  });
+  }
+  if (rot) {
+    if (rot[0]) g.rotateX(rot[0]);
+    if (rot[1]) g.rotateY(rot[1]);
+    if (rot[2]) g.rotateZ(rot[2]);
+  }
+  if (posOrMat) g.translate(posOrMat[0] || 0, posOrMat[1] || 0, posOrMat[2] || 0);
+  return g;
+}
+
+/**
+ * Merges static [geometry, posOrMatrix4, rot, partId?] parts into one BufferGeometry.
+ * When `withPartId` is true (or any entry carries a numeric `partId`), emits vertex attribute `aPartId`.
+ */
+export function mergeStaticGeometry(parts, options = {}) {
+  const emitPartId = Boolean(options.withPartId || parts.some((p) => p[3] !== undefined));
+  const geos = parts.map(([src, posOrMat, rot, partId = 0]) => ({
+    g: cloneAndTransformGeo(src, posOrMat, rot),
+    partId,
+  }));
   let totalVerts = 0;
-  for (const g of geos) totalVerts += g.attributes.position.count;
+  for (const { g } of geos) totalVerts += g.attributes.position.count;
   const posArr = new Float32Array(totalVerts * 3);
   const normArr = new Float32Array(totalVerts * 3);
   const uvArr = new Float32Array(totalVerts * 2);
+  const partIdArr = emitPartId ? new Float32Array(totalVerts) : null;
   let off = 0;
-  for (const g of geos) {
+  for (const { g, partId } of geos) {
     const cnt = g.attributes.position.count;
     posArr.set(g.attributes.position.array, off * 3);
     normArr.set(g.attributes.normal.array, off * 3);
     if (g.attributes.uv) uvArr.set(g.attributes.uv.array, off * 2);
+    if (partIdArr) partIdArr.fill(partId, off, off + cnt);
     off += cnt;
     g.dispose();
   }
@@ -199,14 +208,57 @@ export function mergeStaticGeometry(parts) {
   merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  if (partIdArr) merged.setAttribute('aPartId', new THREE.BufferAttribute(partIdArr, 1));
   return merged;
 }
 
 /**
- * Merges static [geometry, posOrMatrix4, rot] parts sharing a material into one draw call.
+ * Merges static [geometry, hexColor, pos?, rot?] parts into a single vertex-colored BufferGeometry.
  */
-export function mergeStaticParts(parts, material) {
-  return new THREE.Mesh(mergeStaticGeometry(parts), material);
+export function mergeColoredGeometry(parts) {
+  const color = new THREE.Color();
+  const geos = parts.map(([src, hex, pos, rot]) => {
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (rot) {
+      if (rot[0]) g.rotateX(rot[0]);
+      if (rot[1]) g.rotateY(rot[1]);
+      if (rot[2]) g.rotateZ(rot[2]);
+    }
+    if (pos) g.translate(pos[0] || 0, pos[1] || 0, pos[2] || 0);
+    return { g, hex };
+  });
+  let totalVerts = 0;
+  for (const { g } of geos) totalVerts += g.attributes.position.count;
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  const colArr = new Float32Array(totalVerts * 3);
+  let off = 0;
+  for (const { g, hex } of geos) {
+    const cnt = g.attributes.position.count;
+    posArr.set(g.attributes.position.array, off * 3);
+    normArr.set(g.attributes.normal.array, off * 3);
+    color.setHex(hex);
+    for (let i = 0; i < cnt; i++) {
+      const k = (off + i) * 3;
+      colArr[k] = color.r;
+      colArr[k + 1] = color.g;
+      colArr[k + 2] = color.b;
+    }
+    off += cnt;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  return merged;
+}
+
+/**
+ * Merges static [geometry, posOrMatrix4, rot, partId?] parts sharing a material into one draw call.
+ */
+export function mergeStaticParts(parts, material, options) {
+  return new THREE.Mesh(mergeStaticGeometry(parts, options), material);
 }
 
 /**

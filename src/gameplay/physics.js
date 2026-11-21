@@ -116,6 +116,7 @@ export function createSimulation({
     onDeathDetonate: () => {
       missionApi.fleeActiveEnemies();
       missionApi.releaseAllRings();
+      combat.explodeRemainingShipParts();
       combat.spawnFireball(kin.shipPos, 2.6, true);
       state.trauma = 0.95;
     },
@@ -223,6 +224,7 @@ export function createSimulation({
     combat.stepRings(simDt);
     combat.stepProjectiles(simDt);
     combat.stepFireballs(simDt);
+    combat.stepDebris(simDt);
     cameraRig.stepDeathCamera(simDt);
   }
 
@@ -235,6 +237,7 @@ export function createSimulation({
       combat.stepEnemies(dt);
       combat.stepProjectiles(dt);
       combat.stepFireballs(dt * 0.65);
+      combat.stepDebris(dt * 0.65);
       cameraRig.stepEndedCamera(dt);
       return;
     }
@@ -242,6 +245,7 @@ export function createSimulation({
     if (state.fsm.activePhase === 1) state.worldScrollZ += state.worldSpeed * dt * 0.55;
     sector.stepScenery(dt * 0.55);
     combat.stepFireballs(dt * 0.65);
+    combat.stepDebris(dt * 0.65);
     cameraRig.stepEndedCamera(dt);
   }
 
@@ -290,6 +294,8 @@ export function createSimulation({
     combat.stepRings(simDt);
     combat.stepProjectiles(simDt);
     combat.stepFireballs(simDt);
+    combat.stepDebris(simDt);
+    combat.stepAirframeDamageVfx(simDt);
     cameraRig.stepCorridorCamera(simDt, boostOffsetZ, targetFocal);
   }
 

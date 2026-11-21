@@ -17,6 +17,7 @@ import {
 import { triggerBarrelRoll } from '../src/input/actions.js';
 import { createDebugApi } from '../src/app/debugApi.js';
 import { createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 
 test('resolveStructuralPartId maps all 8 hitbox ids to 7 structural assemblies', () => {
@@ -286,8 +287,39 @@ test('headless simulation integrates OBB shrink, asymmetric drift, cannon loss, 
     getLoopRef: () => ({ getStats: () => ({}) }),
   });
   assert.equal(dbg.getShipDamageState(), g.state.shipDamage);
+  g.arenas.ringPools.standard.releaseAll();
+  g.arenas.ringPools.upgrade.releaseAll();
   assert.deepEqual(dbg.damageShipPart('wing_tip_l', 18, 'terrain', OBSTACLE_CLASS.HEAVY_STRUCTURE), [
     'wing_tip_l',
   ]);
+  assert.ok(g.arenas.debrisPool.activeCount >= 1, 'detaching a part spawns tumbling 3D debris');
+
+  // Step simulation & interpolate debris transforms + ambient seam damage sparks
+  for (let i = 0; i < 30; i++) {
+    g.sim.savePrevState();
+    g.sim.stepPhysics(FIXED_DT);
+    applyInterpolatedTransforms({
+      alpha: 0.5,
+      liveTime: i * FIXED_DT,
+      state: g.state,
+      kin: g.kin,
+      arwing: g.arwing,
+      camera: g.camera,
+      orbitControls: { update() {} },
+      sceneryList: g.sceneryList,
+      canyonSceneryList: g.canyonSceneryList,
+      jungleSceneryList: g.jungleSceneryList,
+      speedLines: g.speedLines,
+      arenas: g.arenas,
+    });
+  }
+  assert.equal(g.arwing.contrails[0].visible, false);
+  assert.equal(g.arwing.fractureStubs.wing_tip_l.visible, true);
+
+  for (let i = 0; i < 160; i++) {
+    g.sim.savePrevState();
+    g.sim.stepPhysics(FIXED_DT);
+  }
+  assert.equal(g.arenas.debrisPool.activeCount, 0, 'expired debris returns cleanly to pool');
   assert.deepEqual(dbg.repairShipParts(1, 40), ['wing_tip_l']);
 });

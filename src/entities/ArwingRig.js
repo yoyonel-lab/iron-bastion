@@ -1,16 +1,143 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
-import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
+import {
+  buildLoftedHull,
+  buildSweptAirfoil,
+  mergeColoredGeometry,
+  mergeStaticParts,
+  freezeStaticMatrices,
+} from './loft.js';
 
-function createArwingMaterials(textures = {}) {
+/** Matches `SHIP_PART_SPECS[id].shaderIdx` for zero-draw-call GPU part masking & scorch shading. */
+export const ARWING_PART_INDEX = Object.freeze({
+  core: 0,
+  gdiff_l: 1,
+  gdiff_r: 2,
+  wing_inner_l: 3,
+  wing_inner_r: 4,
+  wing_tip_l: 5,
+  wing_tip_r: 6,
+});
+
+const STUB_PARENTS = Object.freeze({
+  gdiff_l: 'core',
+  gdiff_r: 'core',
+  wing_inner_l: 'gdiff_l',
+  wing_inner_r: 'gdiff_r',
+  wing_tip_l: 'wing_inner_l',
+  wing_tip_r: 'wing_inner_r',
+});
+
+function applyArwingDamageShader(mat, uPartHealth, keySuffix) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPartHealth = uPartHealth;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute float aPartId;\nuniform float uPartHealth[7];\nvarying float vPartHealth;'
+      )
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nint _pid = int(aPartId + 0.5);\nvPartHealth = uPartHealth[_pid];'
+      )
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nif (vPartHealth < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vPartHealth;')
+      .replace(
+        '#include <opaque_fragment>',
+        'if (vPartHealth < 0.0) discard;\nfloat _dmg = clamp(1.0 - vPartHealth, 0.0, 1.0);\nif (_dmg > 0.01) {\n  outgoingLight *= mix(1.0, 0.30, _dmg * 0.85);\n  float _ember = smoothstep(0.50, 0.95, _dmg);\n  outgoingLight += vec3(1.15, 0.34, 0.06) * _ember * 0.45;\n}\n#include <opaque_fragment>'
+      );
+  };
+  mat.customProgramCacheKey = () => `arwing-part-dmg-v1-${keySuffix}`;
+  return mat;
+}
+
+function createArwingDepthMaterial(uPartHealth) {
+  const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  depthMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPartHealth = uPartHealth;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aPartId;\nuniform float uPartHealth[7];')
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nif (uPartHealth[int(aPartId + 0.5)] < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }'
+      );
+  };
+  depthMat.customProgramCacheKey = () => 'arwing-part-depth-v1';
+  return depthMat;
+}
+
+function createArwingMaterials(textures = {}, uPartHealth) {
   return {
-    whiteMat: new THREE.MeshStandardMaterial({
-      color: SURFACE_HEX.arwingWhite,
-      map: textures.arwingWhiteMap || null,
-      roughness: 0.3,
-      metalness: 0.14,
+    whiteMat: applyArwingDamageShader(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingWhite,
+        map: textures.arwingWhiteMap || null,
+        roughness: 0.3,
+        metalness: 0.14,
+      }),
+      uPartHealth,
+      'white'
+    ),
+    blueMat: applyArwingDamageShader(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingCobalt,
+        map: textures.arwingBlueMap || null,
+        emissive: SURFACE_HEX.arwingCobaltEmissive,
+        roughness: 0.42,
+        metalness: 0.72,
+        envMapIntensity: 0.42,
+      }),
+      uPartHealth,
+      'blue'
+    ),
+    slateMat: applyArwingDamageShader(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingSlate,
+        roughness: 0.36,
+        metalness: 0.42,
+      }),
+      uPartHealth,
+      'slate'
+    ),
+    yellowTipMat: applyArwingDamageShader(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingYellow,
+        emissive: SURFACE_HEX.arwingYellowEmissive,
+        roughness: 0.25,
+        metalness: 0.12,
+      }),
+      uPartHealth,
+      'yellow'
+    ),
+    redTrimMat: applyArwingDamageShader(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingRed,
+        emissive: SURFACE_HEX.arwingRedEmissive,
+        roughness: 0.3,
+        metalness: 0.14,
+      }),
+      uPartHealth,
+      'red'
+    ),
+    frameMat: applyArwingDamageShader(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingDark,
+        roughness: 0.36,
+        metalness: 0.72,
+      }),
+      uPartHealth,
+      'frame'
+    ),
+    plainSlateMat: new THREE.MeshStandardMaterial({
+      color: SURFACE_HEX.arwingSlate,
+      roughness: 0.36,
+      metalness: 0.42,
     }),
-    blueMat: new THREE.MeshStandardMaterial({
+    plainBlueMat: new THREE.MeshStandardMaterial({
       color: SURFACE_HEX.arwingCobalt,
       map: textures.arwingBlueMap || null,
       emissive: SURFACE_HEX.arwingCobaltEmissive,
@@ -18,28 +145,19 @@ function createArwingMaterials(textures = {}) {
       metalness: 0.72,
       envMapIntensity: 0.42,
     }),
-    slateMat: new THREE.MeshStandardMaterial({
-      color: SURFACE_HEX.arwingSlate,
-      roughness: 0.36,
-      metalness: 0.42,
-    }),
-    yellowTipMat: new THREE.MeshStandardMaterial({
-      color: SURFACE_HEX.arwingYellow,
-      emissive: SURFACE_HEX.arwingYellowEmissive,
-      roughness: 0.25,
-      metalness: 0.12,
-    }),
-    redTrimMat: new THREE.MeshStandardMaterial({
+    plainRedMat: new THREE.MeshStandardMaterial({
       color: SURFACE_HEX.arwingRed,
       emissive: SURFACE_HEX.arwingRedEmissive,
       roughness: 0.3,
       metalness: 0.14,
     }),
-    frameMat: new THREE.MeshStandardMaterial({
-      color: SURFACE_HEX.arwingDark,
-      roughness: 0.36,
-      metalness: 0.72,
+    charredStubMat: new THREE.MeshStandardMaterial({
+      color: 0x161b24,
+      emissive: 0x3b1204,
+      roughness: 0.85,
+      metalness: 0.55,
     }),
+    stubEmberMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.fbCore) }),
     glassMat: new THREE.MeshPhysicalMaterial({
       color: SURFACE_HEX.arwingGlass,
       roughness: 0.06,
@@ -51,7 +169,12 @@ function createArwingMaterials(textures = {}) {
       opacity: 0.72,
       depthWrite: false,
     }),
-    hdrCyanMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.arwingEngine) }),
+    hdrCyanMat: applyArwingDamageShader(
+      new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.arwingEngine) }),
+      uPartHealth,
+      'cyan'
+    ),
+    plainCyanMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.arwingEngine) }),
     hdrMachMat: new THREE.MeshBasicMaterial({
       color: hdrColor(FACTION_ENERGY.arwingMach),
       transparent: true,
@@ -181,7 +304,7 @@ function buildFuselageAndCanopy(buckets, mats) {
       { z: -0.7, hw: 0.11, topY: 0.6, chineY: 0.55, botY: 0.49 },
       { z: -0.55, hw: 0.14, topY: 0.61, chineY: 0.55, botY: 0.49 },
     ]),
-    mats.redTrimMat
+    mats.plainRedMat
   );
   cyanParts.push([new THREE.PlaneGeometry(0.25, 0.12), [0, 0.54, -0.88], [-0.36, 0, 0]]);
 
@@ -218,24 +341,32 @@ function buildGDiffuserBlades(rollSpinPivot, buckets, mats) {
     const sx = side * 1.12;
     const sy = 0.05;
     const cantRoll = -side * 0.22; // ~12.6 deg outward Star Fox cant
+    const partId = side < 0 ? ARWING_PART_INDEX.gdiff_l : ARWING_PART_INDEX.gdiff_r;
 
-    // Heavy gunmetal wing-root truss connecting fuselage to G-Diffuser inner wall
-    frameParts.push([buildSweptAirfoil([side * 0.58, 0.02, -0.35], 1.85, 0.2, [sx, sy, -0.15], 2.05, 0.24)]);
+    // Heavy gunmetal wing-root truss connecting fuselage to G-Diffuser inner wall (stays on core)
+    frameParts.push([
+      buildSweptAirfoil([side * 0.58, 0.02, -0.35], 1.85, 0.2, [sx, sy, -0.15], 2.05, 0.24),
+      null,
+      null,
+      ARWING_PART_INDEX.core,
+    ]);
 
     // Royal-Blue G-Diffuser Monolith Blade
-    blueParts.push([gBladeMonoGeo, [sx, sy, 0], [0, 0, cantRoll]]);
+    blueParts.push([gBladeMonoGeo, [sx, sy, 0], [0, 0, cantRoll], partId]);
 
     // Mid-flank dark gunmetal accelerator channel on outer face
-    frameParts.push([gTrenchGeo, [sx + side * 0.18, sy, 0], [0, 0, cantRoll]]);
+    frameParts.push([gTrenchGeo, [sx + side * 0.18, sy, 0], [0, 0, cantRoll], partId]);
 
     // Forward Laser Cannon Barrel + Slate Muzzle Shroud
-    frameParts.push([barrelGeo, [sx + side * 0.24, sy + 0.14, -1.75]]);
+    frameParts.push([barrelGeo, [sx + side * 0.24, sy + 0.14, -1.75], null, partId]);
     slateParts.push([
       buildLoftedHull([
         { z: -3.1, hw: 0.048, topY: 0.048, chineY: 0.0, botY: -0.048 },
         { z: -2.55, hw: 0.07, topY: 0.07, chineY: 0.0, botY: -0.07 },
       ]),
       [sx + side * 0.24, sy + 0.14, 0],
+      null,
+      partId,
     ]);
 
     // Glowing cyan G-Diffuser linear energy strip inside mid-flank channel
@@ -246,6 +377,7 @@ function buildGDiffuserBlades(rollSpinPivot, buckets, mats) {
       ]),
       [sx + side * 0.2, sy, 0],
       [0, 0, cantRoll],
+      partId,
     ]);
 
     // Rear G-Diffuser auxiliary thruster collar + cyan plasma core
@@ -255,8 +387,10 @@ function buildGDiffuserBlades(rollSpinPivot, buckets, mats) {
         { z: 2.38, hw: 0.11, topY: 0.13, chineY: 0.02, botY: -0.09 },
       ]),
       [sx, sy, 0],
+      null,
+      partId,
     ]);
-    cyanParts.push([new THREE.CircleGeometry(0.095, 12), [sx, sy + 0.02, 2.39]]);
+    cyanParts.push([new THREE.CircleGeometry(0.095, 12), [sx, sy + 0.02, 2.39], null, partId]);
 
     // Articulated trailing-edge rudder integrated cleanly into lower-rear G-Diffuser blade
     const rudderPivot = new THREE.Group();
@@ -265,7 +399,7 @@ function buildGDiffuserBlades(rollSpinPivot, buckets, mats) {
       { z: -0.16, hw: 0.035, topY: 0.38, chineY: 0.0, botY: -0.32 },
       { z: 0.16, hw: 0.012, topY: 0.26, chineY: 0.0, botY: -0.22 },
     ]);
-    const rudderMesh = new THREE.Mesh(rudderGeo, mats.blueMat);
+    const rudderMesh = new THREE.Mesh(rudderGeo, mats.plainBlueMat);
     rudderMesh.rotation.z = cantRoll;
     rudderMesh.matrixAutoUpdate = false;
     rudderMesh.updateMatrix();
@@ -282,35 +416,79 @@ function buildCrankedMainWings(rollSpinPivot, buckets, mats) {
   const ailerons = [];
 
   [-1, 1].forEach((side) => {
+    const innerId = side < 0 ? ARWING_PART_INDEX.wing_inner_l : ARWING_PART_INDEX.wing_inner_r;
+    const tipId = side < 0 ? ARWING_PART_INDEX.wing_tip_l : ARWING_PART_INDEX.wing_tip_r;
+
     // 3A. Broad Swept Inner & Mid White Delta-Gull Wing (|x| = 1.22 -> 3.65)
     whiteParts.push([
       buildSweptAirfoil([side * 1.22, 0.04, -0.15], 2.55, 0.22, [side * 2.55, -0.06, 0.28], 1.82, 0.15),
+      null,
+      null,
+      innerId,
     ]);
     whiteParts.push([
       buildSweptAirfoil([side * 2.55, -0.06, 0.28], 1.82, 0.15, [side * 3.75, 0.08, 0.95], 1.05, 0.085),
+      null,
+      null,
+      innerId,
     ]);
 
-    // 3B. 3 Leading-Edge Vortex Sawtooth Strakes (Star Fox Zero / 2026 wing detail)
-    for (let t = 0; t < 3; t++) {
-      const tx = side * (1.55 + t * 0.62);
-      const ty = 0.01 - t * 0.02;
-      const tz = -0.92 + t * 0.28;
+    // 3B. 3 Leading-Edge Vortex Sawtooth Strakes welded flush onto the swept wing leading edge
+    const strakeSamples = [
+      [1.56, 0.014, -0.06, 1.78, -0.002, 0.01, 0.34, 0.055],
+      [2.05, -0.022, 0.1, 2.26, -0.038, 0.17, 0.3, 0.048],
+      [2.76, -0.036, 0.38, 2.98, -0.01, 0.5, 0.24, 0.038],
+    ];
+    for (let t = 0; t < strakeSamples.length; t++) {
+      const [x0, y0, z0, x1, y1, z1, chord, thick] = strakeSamples[t];
       slateParts.push([
-        buildSweptAirfoil([tx, ty, tz], 0.28, 0.045, [tx + side * 0.2, ty + 0.01, tz - 0.18], 0.08, 0.018),
+        buildSweptAirfoil(
+          [side * x0, y0, z0 - 0.07],
+          chord,
+          thick,
+          [side * x1, y1, z1 - 0.04],
+          chord * 0.72,
+          thick * 0.75
+        ),
+        null,
+        null,
+        innerId,
       ]);
     }
 
-    // 3C. Recessed Upper-Deck Slate Mechanical Flap Bays
+    // 3C. Gull-Conforming Upper-Deck Slate Flap Trim (follows inner + mid gull dihedral cleanly without Z-clipping)
     slateParts.push([
-      buildSweptAirfoil([side * 1.62, 0.08, 0.12], 1.22, 0.065, [side * 3.05, 0.01, 0.62], 0.82, 0.05),
+      buildSweptAirfoil([side * 1.5, 0.078, 0.62], 0.96, 0.032, [side * 2.52, -0.012, 0.88], 0.78, 0.026),
+      null,
+      null,
+      innerId,
+    ]);
+    slateParts.push([
+      buildSweptAirfoil([side * 2.52, -0.012, 0.88], 0.78, 0.026, [side * 3.25, 0.056, 1.18], 0.52, 0.02),
+      null,
+      null,
+      innerId,
+    ]);
+    // Slim gunmetal aileron actuator hinge fairing tucked cleanly along trailing-edge hinge line
+    frameParts.push([
+      buildSweptAirfoil([side * 1.62, 0.045, 1.48], 0.22, 0.038, [side * 2.52, -0.028, 1.62], 0.18, 0.03),
+      null,
+      null,
+      innerId,
     ]);
     frameParts.push([
-      buildSweptAirfoil([side * 1.92, 0.09, 0.36], 0.68, 0.045, [side * 2.65, 0.04, 0.58], 0.5, 0.035),
+      buildSweptAirfoil([side * 2.52, -0.028, 1.62], 0.18, 0.03, [side * 3.32, 0.042, 1.68], 0.14, 0.024),
+      null,
+      null,
+      innerId,
     ]);
 
     // 3D. Bold, Razor-Sharp BRIGHT YELLOW Wingtip Spike (|x| = 3.75 -> 5.28)
     yellowParts.push([
       buildSweptAirfoil([side * 3.72, 0.08, 0.94], 1.06, 0.088, [side * 5.28, 0.38, 2.15], 0.14, 0.024),
+      null,
+      null,
+      tipId,
     ]);
 
     // 3E. Articulated Trailing-Edge Aileron
@@ -324,7 +502,7 @@ function buildCrankedMainWings(rollSpinPivot, buckets, mats) {
       0.26,
       0.042
     );
-    const ailMesh = new THREE.Mesh(ailGeo, mats.slateMat);
+    const ailMesh = new THREE.Mesh(ailGeo, mats.plainSlateMat);
     ailMesh.matrixAutoUpdate = false;
     ailMesh.updateMatrix();
     aileronPivot.add(ailMesh);
@@ -335,10 +513,112 @@ function buildCrankedMainWings(rollSpinPivot, buckets, mats) {
   return ailerons;
 }
 
+function buildFractureStubs(rollSpinPivot, mats) {
+  const stubs = {};
+  const stubGeo = new THREE.DodecahedronGeometry(0.18, 0);
+  const emberGeo = new THREE.OctahedronGeometry(0.095, 0);
+  const specs = [
+    ['gdiff_l', [-1.02, 0.04, 0.35], [1.1, 0.95, 2.4]],
+    ['gdiff_r', [1.02, 0.04, 0.35], [1.1, 0.95, 2.4]],
+    ['wing_inner_l', [-1.34, 0.04, 0.55], [0.85, 0.65, 2.2]],
+    ['wing_inner_r', [1.34, 0.04, 0.55], [0.85, 0.65, 2.2]],
+    ['wing_tip_l', [-3.74, 0.09, 1.38], [0.65, 0.42, 1.45]],
+    ['wing_tip_r', [3.74, 0.09, 1.38], [0.65, 0.42, 1.45]],
+  ];
+  for (let i = 0; i < specs.length; i++) {
+    const [id, pos, scale] = specs[i];
+    const grp = new THREE.Group();
+    grp.position.set(pos[0], pos[1], pos[2]);
+    const collar = new THREE.Mesh(stubGeo, mats.charredStubMat);
+    collar.scale.set(scale[0], scale[1], scale[2]);
+    collar.matrixAutoUpdate = false;
+    collar.updateMatrix();
+    const core = new THREE.Mesh(emberGeo, mats.stubEmberMat);
+    core.scale.set(scale[0] * 0.72, scale[1] * 0.72, scale[2] * 0.65);
+    core.matrixAutoUpdate = false;
+    core.updateMatrix();
+    grp.add(collar, core);
+    grp.visible = false;
+    grp.matrixAutoUpdate = false;
+    grp.updateMatrix();
+    rollSpinPivot.add(grp);
+    stubs[id] = grp;
+  }
+  return stubs;
+}
+
+/**
+ * Builds pre-centered, world-scaled (0.68x) vertex-colored BufferGeometries for the 6 detachable
+ * Arwing assemblies so detached physical debris matches the exact lofted craft silhouette (1 draw call/chunk).
+ */
+export function createArwingDebrisGeometries(worldScale = 0.68) {
+  const gBladeMonoGeo = buildLoftedHull([
+    { z: -3.65, hw: 0.015, topY: -0.02, chineY: -0.05, botY: -0.08, deckFrac: 0.25, keelFrac: 0.25 },
+    { z: -2.45, hw: 0.16, topY: 0.34, chineY: 0.02, botY: -0.26, deckFrac: 0.22, keelFrac: 0.28 },
+    { z: -0.95, hw: 0.25, topY: 0.82, chineY: 0.06, botY: -0.5, deckFrac: 0.2, keelFrac: 0.24 },
+    { z: 0.55, hw: 0.24, topY: 1.34, chineY: 0.1, botY: -0.64, deckFrac: 0.18, keelFrac: 0.22 },
+    { z: 1.88, hw: 0.16, topY: 1.78, chineY: 0.16, botY: -0.34, deckFrac: 0.16, keelFrac: 0.24 },
+    { z: 2.38, hw: 0.05, topY: 0.34, chineY: 0.02, botY: -0.1, deckFrac: 0.25, keelFrac: 0.35 },
+  ]);
+  const barrelGeo = new THREE.CylinderGeometry(0.042, 0.058, 2.45, 8);
+  barrelGeo.rotateX(Math.PI / 2);
+
+  const geos = {};
+  for (const side of [-1, 1]) {
+    const suf = side < 0 ? 'l' : 'r';
+    const cantRoll = -side * 0.22;
+
+    const gdiffGeo = mergeColoredGeometry([
+      [gBladeMonoGeo, SURFACE_HEX.arwingCobalt, [0, 0, 0], [0, 0, cantRoll]],
+      [barrelGeo, SURFACE_HEX.arwingDark, [side * 0.24, 0.14, -1.75]],
+    ]);
+    gdiffGeo.scale(worldScale, worldScale, worldScale);
+    geos[`gdiff_${suf}`] = gdiffGeo;
+
+    const innerGeo = mergeColoredGeometry([
+      [
+        buildSweptAirfoil([side * 1.22, 0.04, -0.15], 2.55, 0.22, [side * 2.55, -0.06, 0.28], 1.82, 0.15),
+        SURFACE_HEX.arwingWhite,
+        [-side * 2.4, 0, -0.35],
+      ],
+      [
+        buildSweptAirfoil([side * 2.55, -0.06, 0.28], 1.82, 0.15, [side * 3.75, 0.08, 0.95], 1.05, 0.085),
+        SURFACE_HEX.arwingWhite,
+        [-side * 2.4, 0, -0.35],
+      ],
+      [
+        buildSweptAirfoil([side * 1.5, 0.078, 0.62], 0.96, 0.032, [side * 2.52, -0.012, 0.88], 0.78, 0.026),
+        SURFACE_HEX.arwingSlate,
+        [-side * 2.4, 0, -0.35],
+      ],
+      [
+        buildSweptAirfoil([side * 2.52, -0.012, 0.88], 0.78, 0.026, [side * 3.25, 0.056, 1.18], 0.52, 0.02),
+        SURFACE_HEX.arwingSlate,
+        [-side * 2.4, 0, -0.35],
+      ],
+    ]);
+    innerGeo.scale(worldScale, worldScale, worldScale);
+    geos[`wing_inner_${suf}`] = innerGeo;
+
+    const tipGeo = mergeColoredGeometry([
+      [
+        buildSweptAirfoil([side * 3.72, 0.08, 0.94], 1.06, 0.088, [side * 5.28, 0.38, 2.15], 0.14, 0.024),
+        SURFACE_HEX.arwingYellow,
+        [-side * 4.4, -0.22, -1.45],
+      ],
+    ]);
+    tipGeo.scale(worldScale, worldScale, worldScale);
+    geos[`wing_tip_${suf}`] = tipGeo;
+  }
+  gBladeMonoGeo.dispose();
+  barrelGeo.dispose();
+  return geos;
+}
+
 /**
  * 3-tier hierarchical Star Fox Arwing MK-IV rig (Star Fox Zero / 2026 HD Edition):
  * shipRoot (world pos + decoupled reticles) -> attitudePivot -> rollSpinPivot (isolated barrel roll).
- * Static hull/wing/sponson/frame parts are pre-merged by material to minimize draw calls.
+ * Static hull/wing/sponson/frame parts are pre-merged by material with GPU `aPartId` masking (+0 draw calls).
  */
 export function createArwingRig(textures = {}) {
   const shipRoot = new THREE.Group();
@@ -347,7 +627,11 @@ export function createArwingRig(textures = {}) {
   shipRoot.add(attitudePivot);
   attitudePivot.add(rollSpinPivot);
 
-  const mats = createArwingMaterials(textures);
+  const partHealthArr = new Float32Array([1, 1, 1, 1, 1, 1, 1]);
+  const partHealthUniform = { value: partHealthArr };
+  const partDepthMat = createArwingDepthMaterial(partHealthUniform);
+
+  const mats = createArwingMaterials(textures, partHealthUniform);
   const buckets = {
     whiteParts: [],
     blueParts: [],
@@ -372,17 +656,32 @@ export function createArwingRig(textures = {}) {
   ];
   const nozzleGeo = new THREE.LatheGeometry(nozzlePts, 8);
   nozzleGeo.rotateX(Math.PI / 2);
-  buckets.frameParts.push([nozzleGeo, [0, 0.03, 2.08]]);
-  buckets.cyanParts.push([new THREE.CircleGeometry(0.27, 16), [0, 0.03, 2.62]]);
+  buckets.frameParts.push([nozzleGeo, [0, 0.03, 2.08], null, ARWING_PART_INDEX.core]);
+  buckets.cyanParts.push([new THREE.CircleGeometry(0.27, 16), [0, 0.03, 2.62], null, ARWING_PART_INDEX.core]);
 
-  rollSpinPivot.add(mergeStaticParts(buckets.whiteParts, mats.whiteMat));
-  rollSpinPivot.add(mergeStaticParts(buckets.blueParts, mats.blueMat));
-  rollSpinPivot.add(mergeStaticParts(buckets.slateParts, mats.slateMat));
-  rollSpinPivot.add(mergeStaticParts(buckets.yellowParts, mats.yellowTipMat));
-  rollSpinPivot.add(mergeStaticParts(buckets.redParts, mats.redTrimMat));
-  rollSpinPivot.add(mergeStaticParts(buckets.frameParts, mats.frameMat));
-  rollSpinPivot.add(mergeStaticParts(buckets.cyanParts, mats.hdrCyanMat));
+  // Preserve exact first-9 child order [white..cyan, pilotVisor, canopyMesh] for ThreeArwingInspector CAD explode
+  const mergedSpecs = [
+    [buckets.whiteParts, mats.whiteMat],
+    [buckets.blueParts, mats.blueMat],
+    [buckets.slateParts, mats.slateMat],
+    [buckets.yellowParts, mats.yellowTipMat],
+    [buckets.redParts, mats.redTrimMat],
+    [buckets.frameParts, mats.frameMat],
+    [buckets.cyanParts, mats.hdrCyanMat],
+  ];
+  // Temporarily remove articulated children so merged buckets occupy indices 0..6
+  for (let i = 0; i < rudders.length; i++) rollSpinPivot.remove(rudders[i]);
+  for (let i = 0; i < ailerons.length; i++) rollSpinPivot.remove(ailerons[i]);
+  for (let i = 0; i < mergedSpecs.length; i++) {
+    const mesh = mergeStaticParts(mergedSpecs[i][0], mergedSpecs[i][1], { withPartId: true });
+    mesh.customDepthMaterial = partDepthMat;
+    rollSpinPivot.add(mesh);
+  }
   rollSpinPivot.add(pilotVisor, canopyMesh);
+  for (let i = 0; i < rudders.length; i++) rollSpinPivot.add(rudders[i]);
+  for (let i = 0; i < ailerons.length; i++) rollSpinPivot.add(ailerons[i]);
+
+  const fractureStubs = buildFractureStubs(rollSpinPivot, mats);
 
   const plumeGroup = new THREE.Group();
   plumeGroup.position.set(0, 0.03, 2.64);
@@ -391,7 +690,7 @@ export function createArwingRig(textures = {}) {
   outerCone.position.z = 1.25;
   outerCone.matrixAutoUpdate = false;
   outerCone.updateMatrix();
-  const shockDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.19, 0), mats.hdrCyanMat);
+  const shockDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.19, 0), mats.plainCyanMat);
   shockDiamond.scale.set(0.78, 0.78, 2.2);
   shockDiamond.position.z = 0.68;
   plumeGroup.add(outerCone, shockDiamond);
@@ -431,6 +730,34 @@ export function createArwingRig(textures = {}) {
 
   freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails, rollRibbon]);
 
+  function syncDamageVisuals(shipDamage) {
+    const parts = shipDamage?.parts;
+    if (!parts) {
+      partHealthArr.fill(1);
+      for (let i = 0; i < 2; i++) {
+        ailerons[i].visible = true;
+        rudders[i].visible = true;
+        contrails[i].visible = true;
+      }
+      for (const id of Object.keys(fractureStubs)) fractureStubs[id].visible = false;
+      return;
+    }
+    for (const [id, idx] of Object.entries(ARWING_PART_INDEX)) {
+      const rec = parts[id];
+      partHealthArr[idx] = !rec ? 1 : rec.detached ? -1 : Math.max(0, Math.min(1, rec.hp / rec.maxHp));
+    }
+    ailerons[0].visible = !parts.wing_inner_l?.detached;
+    ailerons[1].visible = !parts.wing_inner_r?.detached;
+    rudders[0].visible = !parts.gdiff_l?.detached;
+    rudders[1].visible = !parts.gdiff_r?.detached;
+    contrails[0].visible = !parts.wing_tip_l?.detached;
+    contrails[1].visible = !parts.wing_tip_r?.detached;
+    for (const [id, stub] of Object.entries(fractureStubs)) {
+      const parentId = STUB_PARENTS[id];
+      stub.visible = Boolean(parts[id]?.detached && (!parentId || !parts[parentId]?.detached));
+    }
+  }
+
   // Decoupled 3D Reticles (anchored to shipRoot, never spin on barrel roll)
   const retNearMat = new THREE.LineBasicMaterial({
     color: SURFACE_HEX.reticleNear,
@@ -469,5 +796,8 @@ export function createArwingRig(textures = {}) {
     hexMat,
     reticleNear,
     reticleFar,
+    partHealthArr,
+    fractureStubs,
+    syncDamageVisuals,
   };
 }

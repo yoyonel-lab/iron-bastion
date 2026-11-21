@@ -165,3 +165,16 @@ Relevés en direct pendant `bossApproach` avec `fireHeld = true`, `autoFire = tr
 
 ![Après armement du boss (onBossArm) : armes déverrouillées (TWIN), réticules actifs, 1.5s de grâce SAFE](/images/gameplay/lot3-boss-armed-fire.webp)
 
+---
+
+## Décomposition Visuelle 3D, Carbonisation & Débris Physiques (`ArwingRig` + `debrisPool`)
+
+L'état structural calculé par [shipDamage.js](../../src/gameplay/shipDamage.js) pilote directement le rendu WebGL2 de l'Arwing MK-IV **sans aucun surcoût de draw call à l'état intact (`+0` call)** :
+
+- **Masquage GPU & carbonisation (`src/entities/ArwingRig.js`, `src/entities/loft.js`)** : les 7 buckets statiques fusionnés portent l'attribut vertex `aPartId` (`0..6`) lu par l'uniforme partagé `uPartHealth[7]` (également injecté dans `customDepthMaterial` pour garantir des ombres PC exactes) :
+  - `uPartHealth[id] < 0` : collapse vertex hors frustum en vertex shader (disparition instantanée, `+0` draw call).
+  - `0 <= uPartHealth[id] < 1` : noircissement de carbonisation progressif et lueur thermique ambre sous `50 %` d'intégrité.
+- **Surfaces articulées & soudures fracturées** : `ailerons[0/1]`, `rudders[0/1]` et `contrails[0/1]` se masquent sur arrachement de leur parent ; 6 embouts de fracture carbonisés (`fractureStubs`, masqués par défaut) n'apparaissent qu'au point de rupture racine (jamais flottants dans le vide).
+- **Débris physiques 3D & éclatement final (`src/entities/worldArenas.js`, `src/gameplay/combatSystem.js`)** : `debrisPool` (`12` slots pré-alloués, 1 matériau vertex-colored partagé, `0` call au repos) éjecte les géométries loftées exactes des pièces arrachées en vol (gravité `-22 u/s²`, vrille 3 axes, micro-étincelles silencieuses) ainsi que toutes les pièces encore attachées lors de `DYING_DETONATE`.
+
+

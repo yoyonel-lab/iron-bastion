@@ -13,6 +13,7 @@ import {
   createCaymanMesh,
 } from './enemies.js';
 import { createGRing } from './scenery.js';
+import { createArwingDebrisGeometries } from './ArwingRig.js';
 
 /**
  * Pre-allocates ALL gameplay entities (projectiles, enemies, G-rings, fireballs)
@@ -220,6 +221,32 @@ export function createWorldArenas(dynamicGroup, textures) {
     };
   });
 
+  // --- 5. Detached Ship Debris Arena (12 slots, 1 shared vertex-colored material, 0 draw calls when inactive) ---
+  const debrisGeos = createArwingDebrisGeometries(0.68);
+  const debrisMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.42,
+    metalness: 0.34,
+  });
+  const debrisPool = new ArenaPool(12, () => {
+    const mesh = new THREE.Mesh(debrisGeos.wing_tip_r, debrisMat);
+    mesh.visible = false;
+    dynamicGroup.add(mesh);
+    return {
+      mesh,
+      prevPos: new THREE.Vector3(),
+      currPos: new THREE.Vector3(),
+      prevQuat: new THREE.Quaternion(),
+      currQuat: new THREE.Quaternion(),
+      vel: new THREE.Vector3(),
+      angVel: new THREE.Vector3(),
+      partId: null,
+      age: 0,
+      life: 2.2,
+      sparkTimer: 0,
+    };
+  });
+
   const enemyPoolList = Object.values(enemyPools);
   const ringPoolList = [ringPools.standard, ringPools.upgrade];
 
@@ -239,6 +266,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     ringPools.standard.releaseAll();
     ringPools.upgrade.releaseAll();
     fireballPool.releaseAll();
+    debrisPool.releaseAll();
   }
 
   function getStats() {
@@ -253,6 +281,8 @@ export function createWorldArenas(dynamicGroup, textures) {
       ringCap: allRingSlots.length,
       fbActive: fireballPool.activeCount,
       fbCap: fireballPool.capacity,
+      debrisActive: debrisPool.activeCount,
+      debrisCap: debrisPool.capacity,
     };
   }
 
@@ -366,6 +396,8 @@ export function createWorldArenas(dynamicGroup, textures) {
     ringPoolList,
     allRingSlots,
     fireballPool,
+    debrisPool,
+    debrisGeos,
     acquireEnemy,
     acquireRing,
     releaseAll,
