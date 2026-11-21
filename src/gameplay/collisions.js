@@ -15,6 +15,17 @@ const _enemyHit = {
   hitY: 0,
   hitZ: 0,
 };
+const _bossHit = {
+  hit: false,
+  t: 1,
+  id: null,
+  kind: null,
+  role: HIT_ZONE_ROLE.ARMOR,
+  targetRef: null,
+  hitX: 0,
+  hitY: 0,
+  hitZ: 0,
+};
 
 /**
  * Projectile impact resolution against enemy pools and active Phase 2 boss subparts.
@@ -111,56 +122,44 @@ export function createCollisionSystem({
     return false;
   }
 
-  function hitBossShieldGens(b, p) {
-    for (let gi = 0; gi < b.shieldGens.length; gi++) {
-      const gen = b.shieldGens[gi];
-      if (!gen.alive) continue;
-      gen.group.getWorldPosition(_vA);
-      if (!b.isAerial) _vA.y += 2.0;
-      if (!physicsEngine.intersectsPlayerBoltSphere(p, _vA.x, _vA.y, _vA.z, COMBAT_HITBOX.bossShieldGenRadius)) {
-        continue;
-      }
-      gen.hp -= p.damage;
-      gen.hitFlash = 0.09;
-      outbox.emit(
-        SIM_EVENT.AUDIO_HIT,
-        1,
-        clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85),
-        _vA.distanceTo(kin.shipPos)
-      );
-      spawnFireball(p.currPos, 0.55, false);
-      if (gen.hp <= 0) destroyShieldGen(gen);
-      return true;
-    }
-    return false;
+  function applyBossGenHit(gen, p, hitPos) {
+    gen.hp -= p.damage;
+    gen.hitFlash = 0.09;
+    outbox.emit(
+      SIM_EVENT.AUDIO_HIT,
+      1,
+      clamp((hitPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
+      hitPos.distanceTo(kin.shipPos)
+    );
+    spawnFireball(hitPos, 0.55, false);
+    if (gen.hp <= 0) destroyShieldGen(gen);
   }
 
-  function hitBossBarbettes(b, p) {
-    for (let bi = 0; bi < b.barbettes.length; bi++) {
-      const bar = b.barbettes[bi];
-      if (!bar.alive) continue;
+  function applyBossBarbetteHit(bar, p, hitPos) {
+    bar.hp -= p.damage;
+    bar.hitFlash = 0.09;
+    outbox.emit(
+      SIM_EVENT.AUDIO_HIT,
+      1,
+      clamp((hitPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
+      hitPos.distanceTo(kin.shipPos)
+    );
+    spawnFireball(hitPos, 0.5, false);
+    if (bar.hp <= 0) {
+      bar.alive = false;
+      bar.group.visible = false;
+      state.score += 600;
       bar.group.getWorldPosition(_vA);
-      if (!physicsEngine.intersectsPlayerBoltSphere(p, _vA.x, _vA.y, _vA.z, COMBAT_HITBOX.bossBarbetteRadius)) {
-        continue;
-      }
-      bar.hp -= p.damage;
-      bar.hitFlash = 0.09;
-      outbox.emit(
-        SIM_EVENT.AUDIO_HIT,
-        1,
-        clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85),
-        _vA.distanceTo(kin.shipPos)
-      );
-      spawnFireball(p.currPos, 0.5, false);
-      if (bar.hp <= 0) {
-        bar.alive = false;
-        bar.group.visible = false;
-        state.score += 600;
-        spawnFireball(_vA, 1.6, false);
-      }
-      return true;
+      spawnFireball(_vA, 1.6, false);
     }
-    return false;
+  }
+
+  function applyBossCoreHit(b, p, hitPos) {
+    b.coreHp -= p.damage;
+    b.coreHitFlash = 0.09;
+    outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
+    spawnFireball(hitPos, 0.7, false);
+    if (b.coreHp <= 0) triggerBossVictory();
   }
 
   function resolvePlayerHitBoss(p) {
@@ -168,19 +167,24 @@ export function createCollisionSystem({
     if (!getStateCaps(state.fsm.current).bossVulnerable || !b.root.visible || b.subPhase === 'SINKING') {
       return false;
     }
-    if (b.subPhase === 'A' && hitBossShieldGens(b, p)) return true;
-    if (b.subPhase === 'B') {
-      b.bridgeCoreGroup.getWorldPosition(_vA);
-      if (physicsEngine.intersectsPlayerBoltSphere(p, _vA.x, _vA.y, _vA.z, COMBAT_HITBOX.bossCoreRadius)) {
-        b.coreHp -= p.damage;
-        b.coreHitFlash = 0.09;
-        outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
-        spawnFireball(p.currPos, 0.7, false);
-        if (b.coreHp <= 0) triggerBossVictory();
-        return true;
-      }
+    if (!physicsEngine.raycastPlayerBoltBoss(p, b, _bossHit)) return false;
+    _vA.set(_bossHit.hitX, _bossHit.hitY, _bossHit.hitZ);
+    if (_bossHit.kind === 'shield_gen') {
+      applyBossGenHit(_bossHit.targetRef, p, _vA);
+      return true;
     }
-    return hitBossBarbettes(b, p);
+    if (_bossHit.kind === 'barbette') {
+      applyBossBarbetteHit(_bossHit.targetRef, p, _vA);
+      return true;
+    }
+    if (_bossHit.kind === 'core') {
+      applyBossCoreHit(b, p, _vA);
+      return true;
+    }
+    // Solid boss armor / closed shutters / Boa coils: metallic ricochet (0 damage)
+    outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
+    spawnFireball(_vA, 0.32, false);
+    return true;
   }
 
   return {

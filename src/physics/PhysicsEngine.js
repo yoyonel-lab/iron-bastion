@@ -5,6 +5,7 @@ import {
   HIT_ZONE_ROLE,
   OBSTACLE_CLASS,
   createShipCompoundObb,
+  forEachBossHitbox,
   forEachEnemyHitbox,
   forEachObstacleHitbox,
   getEnemyBroadphaseRadius,
@@ -29,6 +30,8 @@ const REBOUND_SPEED_X = 26.0;
 const REBOUND_SPEED_Y = 18.0;
 const BEAM_RAY_LENGTH = 160;
 const PLAYER_BOLT_ENEMY_PAD = 0.28;
+const BOSS_BOLT_VULN_PAD = 0.42;
+const BOSS_BOLT_ARMOR_PAD = 0.14;
 
 /**
  * Centralized Physics Engine:
@@ -424,6 +427,84 @@ export function createPhysicsEngine({ state, kin }) {
     );
   }
 
+  /**
+   * Swept player bolt raycast against unified SSOT boss hitboxes (`forEachBossHitbox`).
+   * Picks closest parametric `t` across weakpoints, barbettes, and solid armor (vulnerable wins ties <= 0.05).
+   */
+  function raycastPlayerBoltBoss(p, b, outHit = null) {
+    if (outHit) outHit.hit = false;
+    if (!b?.root) return false;
+    const p0x = p.prevPos.x;
+    const p0y = p.prevPos.y;
+    const p0z = p.prevPos.z;
+    const p1x = p.currPos.x;
+    const p1y = p.currPos.y;
+    const p1z = p.currPos.z;
+
+    let bestT = Infinity;
+    let bestId = null;
+    let bestKind = null;
+    let bestRole = HIT_ZONE_ROLE.ARMOR;
+    let bestRef = null;
+    let bestVuln = false;
+
+    forEachBossHitbox(b, (bObb, meta) => {
+      const isVuln = meta.role !== HIT_ZONE_ROLE.ARMOR;
+      const pad = isVuln ? BOSS_BOLT_VULN_PAD : BOSS_BOLT_ARMOR_PAD;
+      const t = obbIntersectsSegmentT(bObb, p0x, p0y, p0z, p1x, p1y, p1z, pad);
+      if (t < 0) return false;
+      const isCloser = t < bestT - 0.008;
+      const isVulnTie = Math.abs(t - bestT) <= 0.008 && isVuln && !bestVuln;
+      if (isCloser || isVulnTie) {
+        bestT = t;
+        bestId = meta.id;
+        bestKind = meta.kind;
+        bestRole = meta.role;
+        bestRef = meta.targetRef;
+        bestVuln = isVuln;
+      }
+      return false;
+    });
+
+    if (!bestKind) return false;
+    if (outHit) {
+      outHit.hit = true;
+      outHit.t = bestT;
+      outHit.id = bestId;
+      outHit.kind = bestKind;
+      outHit.role = bestRole;
+      outHit.targetRef = bestRef;
+      outHit.hitX = p0x + (p1x - p0x) * bestT;
+      outHit.hitY = p0y + (p1y - p0y) * bestT;
+      outHit.hitZ = p0z + (p1z - p0z) * bestT;
+    }
+    return true;
+  }
+
+  /**
+   * Compound Arwing 8-OBB vs Mecha-Boa oriented head & 16 spine OBBs (`meta.physical`).
+   */
+  function intersectsBoaPhysicalPlayer(b, outHit = null) {
+    if (outHit) outHit.hit = false;
+    if (!b?.isSerpentine) return false;
+    syncShipObb();
+    let matched = false;
+    forEachBossHitbox(b, (bObb, meta) => {
+      if (matched || !meta.physical || bObb.center.z < -16) return;
+      if (!testCompoundObb(bObb)) return;
+      matched = true;
+      if (outHit) {
+        outHit.hit = true;
+        outHit.id = meta.id;
+        outHit.kind = meta.kind;
+        outHit.cx = bObb.center.x;
+        outHit.cy = bObb.center.y;
+        outHit.cz = bObb.center.z;
+      }
+    });
+    return matched;
+  }
+
   /** Sphere vs compound Arwing OBBs test (e.g. Mecha-Boa head/coils). */
   function intersectsSpherePlayer(pos, radius) {
     syncShipObb();
@@ -452,6 +533,8 @@ export function createPhysicsEngine({ state, kin }) {
     raycastPlayerBoltEnemy,
     intersectsRingPlayer,
     intersectsPlayerBoltSphere,
+    raycastPlayerBoltBoss,
+    intersectsBoaPhysicalPlayer,
     intersectsBossBeamPlayer,
     intersectsSpherePlayer,
   };

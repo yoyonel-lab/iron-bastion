@@ -1,7 +1,7 @@
 import {
-  COMBAT_HITBOX,
   HIT_ZONE_SPEC,
   createShipCompoundObb,
+  forEachBossHitbox,
   forEachEnemyHitbox,
   forEachObstacleHitbox,
   getObstacleClassSpec,
@@ -250,41 +250,42 @@ export function createPhysicsHitboxOverlay(THREE) {
 
   function syncBoss(boss) {
     beginFrame();
-    boss.root.updateMatrixWorld(true);
+    const seen = new Map();
     let count = 0;
-    if (boss.shieldGens) {
-      for (let i = 0; i < boss.shieldGens.length; i++) {
-        const gen = boss.shieldGens[i];
-        if (!gen.alive) continue;
-        gen.group.getWorldPosition(_vPos);
-        if (!boss.isAerial && !boss.isSerpentine) _vPos.y += 2.0;
-        pushSphere(_vPos.x, _vPos.y, _vPos.z, COMBAT_HITBOX.bossShieldGenRadius, 0xfde047, 0.16);
-        count++;
+    forEachBossHitbox(boss, (obb, meta) => {
+      let hex = HIT_ZONE_SPEC[meta.role]?.debugHex ?? 0x64748b;
+      let label = 'Blindage ricochet (×0)';
+      if (meta.kind === 'shield_gen') {
+        hex = 0xfde047;
+        label = 'Générateurs (Phase A)';
+      } else if (meta.kind === 'barbette') {
+        hex = 0xf97316;
+        label = 'Barbettes AA';
+      } else if (meta.kind === 'core') {
+        hex = 0xff2e4c;
+        label = 'Noyau Central (Phase B)';
+      } else if (meta.physical) {
+        hex = 0x38bdf8;
+        label = 'Corps physique Boa (collision + ricochet)';
       }
-    }
-    if (boss.barbettes) {
-      for (let i = 0; i < boss.barbettes.length; i++) {
-        const bar = boss.barbettes[i];
-        if (!bar.alive) continue;
-        bar.group.getWorldPosition(_vPos);
-        pushSphere(_vPos.x, _vPos.y, _vPos.z, COMBAT_HITBOX.bossBarbetteRadius, 0xf97316, 0.16);
-        count++;
-      }
-    }
-    if (boss.bridgeCoreGroup) {
-      boss.bridgeCoreGroup.getWorldPosition(_vPos);
-      pushSphere(_vPos.x, _vPos.y, _vPos.z, COMBAT_HITBOX.bossCoreRadius, 0xff2e4c, 0.18);
+      pushBox(
+        obb.center.x,
+        obb.center.y,
+        obb.center.z,
+        obb.half[0] * 2,
+        obb.half[1] * 2,
+        obb.half[2] * 2,
+        obb.quat,
+        hex,
+        meta.role === 'armor' ? 0.14 : 0.24,
+        0.92
+      );
+      if (!seen.has(label)) seen.set(label, { label, color: hexCss(hex) });
       count++;
-    }
+      return false;
+    });
     endFrame();
-    lastSummary = {
-      count,
-      badges: [
-        { label: 'Générateurs (Phase A)', color: '#fde047' },
-        { label: 'Barbettes', color: '#f97316' },
-        { label: 'Noyau Central (Phase B)', color: '#ff2e4c' },
-      ],
-    };
+    lastSummary = { count, badges: [...seen.values()] };
     return lastSummary;
   }
 

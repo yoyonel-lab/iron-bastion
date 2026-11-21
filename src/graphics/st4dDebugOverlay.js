@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import {
+  COMBAT_HITBOX,
   HIT_ZONE_SPEC,
   SHIP_HITBOX_PARTS,
   createOOBBox,
   createShipCompoundObb,
+  forEachBossHitbox,
   forEachEnemyHitbox,
   forEachObstacleHitbox,
   getObstacleClassSpec,
@@ -824,10 +826,45 @@ export function createSt4dDebugOverlay({
     return anyOverlap;
   }
 
+  function renderBossBeams(b, tipCounter) {
+    if (b.beamState !== 'FIRE' && b.beamState !== 'CHARGE') return;
+    const origins = b.beamOrigins || (b.beamOrigin ? [b.beamOrigin] : []);
+    const isFire = b.beamState === 'FIRE';
+    const fireRad = b.isSerpentine ? COMBAT_HITBOX.beamRadiusSerpentine : COMBAT_HITBOX.beamRadiusStandard;
+    const rad = isFire ? fireRad : 0.45;
+    const beamHex = isFire ? 0xff2e4c : 0xfbbf24;
+    const alpha = isFire ? 0.55 : 0.35;
+    for (let i = 0; i < origins.length; i++) {
+      const orig = origins[i];
+      _vDir.copy(b.beamTarget).sub(orig);
+      if (_vDir.lengthSq() < 1e-6) continue;
+      _vDir.normalize();
+      const beamPts = [
+        [orig.x, orig.y, orig.z],
+        [orig.x + _vDir.x * 160, orig.y + _vDir.y * 160, orig.z + _vDir.z * 160],
+      ];
+      emitTubeWithGradient(beamPts, beamHex, rad, tubeBuf, startInst, endInst, tipCounter, () => alpha);
+    }
+  }
+
+  function renderBossHitboxesAndBeams(b, verts, cols, boxCount, tipCounter, hasShip) {
+    let anyOverlap = false;
+    forEachBossHitbox(b, (bObb, meta) => {
+      let partHex = HIT_ZONE_SPEC[meta.role]?.debugHex ?? KIND_HEX.boss;
+      if (meta.kind === 'core') partHex = 0xff2e4c;
+      else if (meta.kind === 'barbette') partHex = 0xf97316;
+      addObbInstance(obsInst, boxCount, verts, cols, bObb, _cA.setHex(partHex));
+      if (hasShip && meta.physical && testShipCompoundObbOverlap(bObb)) anyOverlap = true;
+      return false;
+    });
+    renderBossBeams(b, tipCounter);
+    return anyOverlap;
+  }
+
   function updateEnemiesAndBoss(verts, cols, boxCount, tipCounter, hasShip) {
     const activeKeys = new Set();
     const segStepSec = FIXED_DT * TUBE_SAMPLE_STRIDE;
-    let anyEnemyOverlap = false;
+    let anyOverlap = false;
     for (const pool of arenas.enemyPoolList) {
       for (let i = 0; i < pool.activeCount; i++) {
         const e = pool.slots[pool.activeIndices[i]];
@@ -841,7 +878,7 @@ export function createSt4dDebugOverlay({
         emitTubeWithGradient(entry.pts, hex, rad, tubeBuf, startInst, endInst, tipCounter, (ringIdx) =>
           computeTemporalTubeAlpha(startAge + ringIdx * segStepSec - nowAge)
         );
-        if (renderEnemyHitboxes(e, hex, verts, cols, boxCount, hasShip)) anyEnemyOverlap = true;
+        if (renderEnemyHitboxes(e, hex, verts, cols, boxCount, hasShip)) anyOverlap = true;
       }
     }
     for (const key of staticTrails.keys()) {
@@ -864,9 +901,9 @@ export function createSt4dDebugOverlay({
         (ringIdx, totalRings) =>
           computeTemporalTubeAlpha(-((totalRings - ringIdx) / Math.max(1, totalRings)) * 0.4)
       );
-      pushBoxWireEdges(verts, cols, _vBoss.x, _vBoss.y, _vBoss.z, 9.6, 9.6, 9.6, _cA.setHex(KIND_HEX.boss));
+      if (renderBossHitboxesAndBeams(b, verts, cols, boxCount, tipCounter, hasShip)) anyOverlap = true;
     }
-    return anyEnemyOverlap;
+    return anyOverlap;
   }
 
   function flushTubeGeometry() {

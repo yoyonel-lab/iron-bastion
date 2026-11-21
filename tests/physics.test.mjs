@@ -269,6 +269,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   pGen.fromPlayer = true;
   pGen.damage = 12;
   pGen.life = 1;
+  pGen.prevPos.copy(gPos);
   pGen.currPos.copy(gPos);
   pGen.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -281,6 +282,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   pBar.fromPlayer = true;
   pBar.damage = 15;
   pBar.life = 1;
+  pBar.prevPos.copy(bPos);
   pBar.currPos.copy(bPos);
   pBar.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -295,6 +297,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   pCore.fromPlayer = true;
   pCore.damage = 15;
   pCore.life = 1;
+  pCore.prevPos.copy(cPos);
   pCore.currPos.copy(cPos);
   pCore.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);

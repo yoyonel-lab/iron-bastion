@@ -568,8 +568,8 @@ export function createCombatSystem({
     if (!p.homing || !p.target || !p.target.alive || (p.target.genId || 0) !== p.targetGenId) return;
     const b = getActiveBoss();
     if (p.target.isBossGen) {
-      p.target.gen.group.getWorldPosition(_vA);
-      if (!b.isAerial) _vA.y += 2.0;
+      const anchor = p.target.gen.dome || p.target.gen.group;
+      anchor.getWorldPosition(_vA);
     } else if (p.target.isBossCore) {
       b.bridgeCoreGroup.getWorldPosition(_vA);
     } else {

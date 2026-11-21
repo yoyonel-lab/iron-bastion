@@ -23,7 +23,7 @@ function createBoaSpineCoilPod(domeMat, shared, yOffset) {
   g.add(dome);
   freezeStaticMatrices(g, [rotor, dome]);
 
-  return { group: g, rotor, dome, alive: true, hp: 130, maxHp: 130 };
+  return { group: g, rotor, dome, alive: true, hp: 105, maxHp: 105 };
 }
 
 function createBoaBarbette(mats, shared, side, yOffset) {
@@ -386,7 +386,7 @@ export function createAmazonBoaBoss(mats) {
   const podSegIndices = [2, 5, 8, 11];
   const shieldGens = podSegIndices.map((si) => {
     const seg = spineSegments[si];
-    const pod = createBoaSpineCoilPod(domeMat, shared, 2.55 * seg.girth + 1.1);
+    const pod = createBoaSpineCoilPod(domeMat, shared, Math.max(3.75, 2.55 * seg.girth + 1.45));
     seg.group.add(pod.group);
     return pod;
   });

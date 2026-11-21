@@ -861,3 +861,317 @@ export function forEachEnemyHitbox(e, emit, posOverride = null, quatOverride = n
   }
   return false;
 }
+
+const _bossObb = {
+  center: new THREE.Vector3(),
+  axes: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)],
+  half: [1, 1, 1],
+  quat: new THREE.Quaternion(),
+};
+const _bossMeta = {
+  id: '',
+  kind: 'armor',
+  role: HIT_ZONE_ROLE.ARMOR,
+  targetRef: null,
+  physical: false,
+  damageMul: 0,
+};
+const _bPos = new THREE.Vector3();
+const _bQuat = new THREE.Quaternion();
+const _bScale = new THREE.Vector3();
+const _bOff = new THREE.Vector3();
+const _bRotQ = new THREE.Quaternion();
+
+function emitNodeObb(node, lx, ly, lz, hx, hy, hz, id, kind, role, targetRef, physical, emit, rotZ = 0) {
+  if (!node) return false;
+  node.matrixWorld.decompose(_bPos, _bQuat, _bScale);
+  const sx = Math.abs(_bScale.x) || 1;
+  const sy = Math.abs(_bScale.y) || 1;
+  const sz = Math.abs(_bScale.z) || 1;
+  _bOff.set(lx * sx, ly * sy, lz * sz).applyQuaternion(_bQuat);
+  _bossObb.center.set(_bPos.x + _bOff.x, _bPos.y + _bOff.y, _bPos.z + _bOff.z);
+  if (rotZ) {
+    _bRotQ.setFromAxisAngle(_axisZ, rotZ);
+    _bossObb.quat.multiplyQuaternions(_bQuat, _bRotQ);
+  } else {
+    _bossObb.quat.copy(_bQuat);
+  }
+  setObbAxesFromQuat(_bossObb, _bossObb.quat);
+  _bossObb.half[0] = hx * sx;
+  _bossObb.half[1] = hy * sy;
+  _bossObb.half[2] = hz * sz;
+  _bossMeta.id = id;
+  _bossMeta.kind = kind;
+  _bossMeta.role = role;
+  _bossMeta.targetRef = targetRef;
+  _bossMeta.physical = physical;
+  _bossMeta.damageMul = role === HIT_ZONE_ROLE.ARMOR ? 0 : 1;
+  emit(_bossObb, _bossMeta);
+}
+
+function emitBossShutters(b, zLocal, hx, hy, hz, emit) {
+  if (!b.bridgeCoreGroup) return;
+  const lx = b.shutterL?.position?.x ?? -1.2;
+  const rx = b.shutterR?.position?.x ?? 1.2;
+  emitNodeObb(
+    b.bridgeCoreGroup,
+    lx,
+    0,
+    zLocal,
+    hx,
+    hy,
+    hz,
+    'shutter_l',
+    'armor',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    false,
+    emit
+  );
+  emitNodeObb(
+    b.bridgeCoreGroup,
+    rx,
+    0,
+    zLocal,
+    hx,
+    hy,
+    hz,
+    'shutter_r',
+    'armor',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    false,
+    emit
+  );
+}
+
+function emitBossShieldGens(b, offY, offZ, hx, hy, hz, emit) {
+  if (b.subPhase !== 'A') return;
+  for (let i = 0; i < b.shieldGens.length; i++) {
+    const gen = b.shieldGens[i];
+    if (!gen.alive) continue;
+    emitNodeObb(
+      gen.group,
+      0,
+      offY,
+      offZ,
+      hx,
+      hy,
+      hz,
+      `shield_gen_${i}`,
+      'shield_gen',
+      HIT_ZONE_ROLE.WEAKPOINT,
+      gen,
+      false,
+      emit
+    );
+  }
+}
+
+function emitBossCoreAndBarbettes(b, coreR, barOffY, barOffZ, bhx, bhy, bhz, emit) {
+  if (b.subPhase === 'B' && b.bridgeCoreGroup) {
+    emitNodeObb(
+      b.bridgeCoreGroup,
+      0,
+      0,
+      0,
+      coreR,
+      coreR,
+      coreR,
+      'bridge_core',
+      'core',
+      HIT_ZONE_ROLE.WEAKPOINT,
+      b,
+      false,
+      emit
+    );
+  }
+  for (let i = 0; i < b.barbettes.length; i++) {
+    const bar = b.barbettes[i];
+    if (!bar.alive) continue;
+    emitNodeObb(
+      bar.group,
+      0,
+      barOffY,
+      barOffZ,
+      bhx,
+      bhy,
+      bhz,
+      `barbette_${i}`,
+      'barbette',
+      HIT_ZONE_ROLE.BODY,
+      bar,
+      false,
+      emit
+    );
+  }
+}
+
+function emitIronBastionHitboxes(b, emit) {
+  emitBossShieldGens(b, 1.85, 0, 2.45, 1.85, 2.45, emit);
+  emitBossCoreAndBarbettes(b, 1.85, 0.9, 0, 1.75, 1.25, 1.75, emit);
+  emitBossShutters(b, -2.2, 1.2, 2.3, 0.45, emit);
+  emitNodeObb(
+    b.carrierHull,
+    0,
+    4.1,
+    2.0,
+    9.6,
+    4.7,
+    22.0,
+    'hull_main',
+    'armor',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    false,
+    emit
+  );
+  emitNodeObb(
+    b.carrierHull,
+    0,
+    3.8,
+    -22.5,
+    4.8,
+    3.6,
+    4.5,
+    'hull_bow',
+    'armor',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    false,
+    emit
+  );
+  emitNodeObb(
+    b.carrierHull,
+    3.2,
+    13.2,
+    17.0,
+    2.9,
+    4.6,
+    6.2,
+    'bridge_tower',
+    'armor',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    false,
+    emit
+  );
+}
+
+const GOLIATH_BLADE_ANGLES = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75];
+
+function emitCanyonGoliathHitboxes(b, emit) {
+  const rig = b.hullRig || b.carrierHull;
+  emitBossShieldGens(b, 0, -2.0, 2.75, 2.75, 2.8, emit);
+  emitBossCoreAndBarbettes(b, 1.85, 0.15, -0.4, 1.5, 1.4, 2.0, emit);
+  emitBossShutters(b, -1.75, 1.15, 1.8, 0.7, emit);
+  emitNodeObb(rig, 0, 0, 1.8, 4.8, 4.2, 6.0, 'core_hull', 'armor', HIT_ZONE_ROLE.ARMOR, null, false, emit);
+  emitNodeObb(rig, -5.8, 0, 0, 1.4, 1.15, 1.75, 'arm_l', 'armor', HIT_ZONE_ROLE.ARMOR, null, false, emit);
+  emitNodeObb(rig, 5.8, 0, 0, 1.4, 1.15, 1.75, 'arm_r', 'armor', HIT_ZONE_ROLE.ARMOR, null, false, emit);
+  emitNodeObb(rig, 0, 3.9, 0, 1.15, 1.1, 1.75, 'arm_top', 'armor', HIT_ZONE_ROLE.ARMOR, null, false, emit);
+  emitNodeObb(rig, 0, -2.8, 0, 1.15, 0.8, 1.75, 'arm_bot', 'armor', HIT_ZONE_ROLE.ARMOR, null, false, emit);
+  for (let i = 0; i < GOLIATH_BLADE_ANGLES.length; i++) {
+    const ang = GOLIATH_BLADE_ANGLES[i];
+    emitNodeObb(
+      rig,
+      Math.cos(ang) * 8.1,
+      Math.sin(ang) * 8.1,
+      0.1,
+      5.3,
+      0.95,
+      1.45,
+      `blade_${i}`,
+      'armor',
+      HIT_ZONE_ROLE.ARMOR,
+      null,
+      false,
+      emit,
+      ang
+    );
+  }
+}
+
+function emitAmazonBoaHitboxes(b, emit) {
+  emitBossShieldGens(b, 0.35, 0, 3.05, 3.15, 3.05, emit);
+  emitBossCoreAndBarbettes(b, 2.0, 0.15, 0.35, 1.35, 1.25, 1.55, emit);
+  if (b.subPhase === 'B') emitBossShutters(b, 0, 0.9, 1.2, 0.6, emit);
+  emitNodeObb(
+    b.headGroup,
+    0,
+    0.15,
+    -0.5,
+    2.45,
+    1.75,
+    1.85,
+    'boa_skull',
+    'boa_head',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    true,
+    emit
+  );
+  emitNodeObb(
+    b.upperJaw,
+    0,
+    0.85,
+    3.2,
+    2.05,
+    0.78,
+    2.9,
+    'boa_upper_jaw',
+    'boa_head',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    true,
+    emit
+  );
+  emitNodeObb(
+    b.lowerJaw,
+    0,
+    -0.45,
+    2.9,
+    1.9,
+    0.58,
+    2.8,
+    'boa_lower_jaw',
+    'boa_head',
+    HIT_ZONE_ROLE.ARMOR,
+    null,
+    true,
+    emit
+  );
+  const segs = b.spineSegments || [];
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    const g = seg.girth || 1;
+    emitNodeObb(
+      seg.group,
+      0,
+      0.1 * g,
+      0,
+      2.05 * g,
+      1.78 * g,
+      1.95,
+      `boa_spine_${i}`,
+      'boa_spine',
+      HIT_ZONE_ROLE.ARMOR,
+      null,
+      true,
+      emit
+    );
+  }
+}
+
+/**
+ * Unified declarative SSOT boss hitbox emitter (zero allocations) covering
+ * Iron Bastion (S1), Canyon Goliath (S2), and Amazon Mecha-Boa (S3):
+ * emits vulnerable targets (`shield_gen`, `barbette`, `core`) AND solid armor /
+ * shutters / oriented Boa head & 16 spine OBBs.
+ */
+export function forEachBossHitbox(b, emit) {
+  if (!b?.root) return;
+  b.root.updateMatrixWorld(true);
+  if (b.isSerpentine) emitAmazonBoaHitboxes(b, emit);
+  else if (b.isAerial) emitCanyonGoliathHitboxes(b, emit);
+  else emitIronBastionHitboxes(b, emit);
+}

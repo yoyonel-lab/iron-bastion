@@ -34,7 +34,7 @@ export function createBossSystem({
   function resetBossSubparts(b, lvl) {
     b.coreHitFlash = 0;
     b.coreSphere?.scale?.setScalar?.(1);
-    const genHp = lvl === 3 ? 130 : lvl === 2 ? 120 : 100;
+    const genHp = lvl === 3 ? 105 : lvl === 2 ? 120 : 100;
     for (let i = 0; i < b.shieldGens.length; i++) {
       const g = b.shieldGens[i];
       g.maxHp = genHp;
@@ -281,26 +281,16 @@ export function createBossSystem({
     b.bodyHitCooldown = 0.55;
   }
 
+  const _boaPhysHit = { hit: false, id: null, kind: null, cx: 0, cy: 0, cz: 0 };
+
   function checkBoaPhysicalHits(b, dt) {
     if (!b.isSerpentine || b.subPhase === 'SINKING') return;
     b.bodyHitCooldown = Math.max(0, (b.bodyHitCooldown || 0) - dt);
     if (b.bodyHitCooldown > 0) return;
-    b.headGroup.getWorldPosition(_vA);
-    _vA.z += 4.6;
-    if (physicsEngine.intersectsSpherePlayer(_vA, 3.2)) {
-      applyBoaBodyImpact(b, _vA, b.atkState === 'LUNGE' ? 20 : 14);
-      return;
-    }
-    for (let i = 0; i < Math.min(10, b.spineSegments.length); i++) {
-      const seg = b.spineSegments[i];
-      seg.group.getWorldPosition(_vA);
-      if (_vA.z < -12) continue;
-      const hitR = 2.2 * seg.girth + 1.3;
-      if (physicsEngine.intersectsSpherePlayer(_vA, hitR)) {
-        applyBoaBodyImpact(b, _vA, 15);
-        return;
-      }
-    }
+    if (!physicsEngine.intersectsBoaPhysicalPlayer(b, _boaPhysHit)) return;
+    _vA.set(_boaPhysHit.cx, _boaPhysHit.cy, _boaPhysHit.cz);
+    const dmg = _boaPhysHit.kind === 'boa_head' ? (b.atkState === 'LUNGE' ? 20 : 14) : 15;
+    applyBoaBodyImpact(b, _vA, dmg);
   }
 
   function stepBossRotors(b, dt) {

@@ -12,6 +12,7 @@ export {
   getEnemyHitboxProfile,
   getEnemyBroadphaseRadius,
   forEachEnemyHitbox,
+  forEachBossHitbox,
   COMBAT_HITBOX,
   createOOBBox,
   createShipObb,

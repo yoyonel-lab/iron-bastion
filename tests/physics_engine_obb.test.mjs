@@ -676,3 +676,181 @@ test('Lot 3: Multi-zone enemy hitboxes (spider-robot cayman weakpoint/body/legs/
   g.sim.stepPhysics(1 / 60);
   assert.equal(caymanSlot.hp, 70, 'weakpoint hit must apply 1.5x damage multiplier (30 dmg)');
 });
+
+test('Lot 4: Unified SSOT Boss Hitboxes (Iron Bastion shutters/armor, Goliath -2.0 Z pods, Boa oriented jaws/spine + F4 parity)', async () => {
+  const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
+  const { forEachBossHitbox } = await import('../src/core/hitboxes.js');
+  const { createSt4dDebugOverlay } = await import('../src/graphics/st4dDebugOverlay.js');
+  const { SIM_EVENT } = await import('../src/core/outbox.js');
+
+  const g = createHeadlessGame({ seed: 0x77 });
+  const phys = g.sim.physicsEngine;
+  const hit = {};
+
+  // 1. Iron Bastion (S1): closed shutters block core from front (ricochet), open shutters expose core, hull armor ricochets
+  g.sim.startMission({ startLevel: 1 });
+  g.sim.enterPhase2Boss(1);
+  g.boss.root.updateMatrixWorld(true);
+  let bastionCount = 0;
+  forEachBossHitbox(g.boss, () => {
+    bastionCount++;
+    return false;
+  });
+  assert.ok(
+    bastionCount >= 12,
+    `Iron Bastion must declare gens+barbettes+shutters+hull+tower, got ${bastionCount}`
+  );
+
+  // Solid dreadnought hull shot -> armor hit (0 dmg + AUDIO_DEFLECT)
+  const hullPos = new THREE.Vector3(0, 4.0, 0).applyMatrix4(g.boss.carrierHull.matrixWorld);
+  const hullBolt = {
+    prevPos: new THREE.Vector3(hullPos.x, hullPos.y, hullPos.z + 25),
+    currPos: new THREE.Vector3(hullPos.x, hullPos.y, hullPos.z - 5),
+  };
+  assert.equal(phys.raycastPlayerBoltBoss(hullBolt, g.boss, hit), true);
+  assert.equal(hit.role, 'armor');
+
+  // Phase B core behind CLOSED shutters (shutterL/R at x=±1.2, z=-2.2) -> shutter occludes frontal bolt
+  g.boss.subPhase = 'B';
+  g.boss.shutterL.position.x = -1.2;
+  g.boss.shutterR.position.x = 1.2;
+  g.boss.root.updateMatrixWorld(true);
+  const coreWorld = new THREE.Vector3();
+  g.boss.bridgeCoreGroup.getWorldPosition(coreWorld);
+  const frontDir = new THREE.Vector3(0, 0, -1).applyQuaternion(g.boss.root.quaternion);
+  const blockedBolt = {
+    prevPos: coreWorld.clone().addScaledVector(frontDir, 10),
+    currPos: coreWorld.clone().addScaledVector(frontDir, -5),
+  };
+  assert.equal(phys.raycastPlayerBoltBoss(blockedBolt, g.boss, hit), true);
+  assert.equal(hit.role, 'armor', 'closed bridge shutters must occlude frontal shot to core');
+
+  // Opening shutters exposes core to the exact same frontal bolt!
+  g.boss.shutterL.position.x = -3.4;
+  g.boss.shutterR.position.x = 3.4;
+  assert.equal(phys.raycastPlayerBoltBoss(blockedBolt, g.boss, hit), true);
+  assert.equal(hit.kind, 'core', 'open shutters must allow frontal shot to strike bridge core');
+
+  // End-to-end armor ricochet emits AUDIO_DEFLECT and deals 0 coreHp damage
+  const coreBefore = g.boss.coreHp;
+  g.boss.shutterL.position.x = -1.2;
+  g.boss.shutterR.position.x = 1.2;
+  const pDefl = g.arenas.projectilePool.acquire();
+  pDefl.fromPlayer = true;
+  pDefl.damage = 25;
+  pDefl.life = 1.0;
+  pDefl.prevPos.copy(hullPos).add(new THREE.Vector3(0, 0, 12));
+  pDefl.currPos.copy(hullPos).add(new THREE.Vector3(0, 0, 12));
+  pDefl.vel.set(0, 0, -900);
+  g.sim.outbox.clear();
+  g.sim.stepPhysics(1 / 60);
+  assert.equal(g.boss.coreHp, coreBefore);
+  let sawDeflect = false;
+  g.sim.outbox.drain((ev) => {
+    if (ev.type === SIM_EVENT.AUDIO_DEFLECT) sawDeflect = true;
+  });
+  assert.equal(sawDeflect, true, 'solid boss armor impact must emit AUDIO_DEFLECT ricochet');
+
+  // 2. Canyon Goliath (S2): rig faces player (+Z); pod dome at local z = -2.0 faces player; Phase B core exposed when shutters open
+  g.sim.enterPhase2Boss(2);
+  g.canyonBoss.root.updateMatrixWorld(true);
+  const goliathCorePos = new THREE.Vector3();
+  const goliathHullPos = new THREE.Vector3();
+  g.canyonBoss.bridgeCoreGroup.getWorldPosition(goliathCorePos);
+  g.canyonBoss.carrierHull.getWorldPosition(goliathHullPos);
+  assert.ok(goliathCorePos.z > goliathHullPos.z + 4, 'Canyon Goliath front bridge core must face player (+Z)');
+
+  const domePos = new THREE.Vector3();
+  g.canyonBoss.shieldGens[0].dome.getWorldPosition(domePos);
+  const podBolt = {
+    prevPos: new THREE.Vector3(domePos.x, domePos.y, domePos.z + 8),
+    currPos: new THREE.Vector3(domePos.x, domePos.y, domePos.z - 3),
+  };
+  assert.equal(phys.raycastPlayerBoltBoss(podBolt, g.canyonBoss, hit), true);
+  assert.equal(hit.kind, 'shield_gen');
+  assert.strictEqual(hit.targetRef, g.canyonBoss.shieldGens[0]);
+
+  g.canyonBoss.subPhase = 'B';
+  g.canyonBoss.shutterL.position.x = -1.2;
+  g.canyonBoss.shutterR.position.x = 1.2;
+  g.canyonBoss.root.updateMatrixWorld(true);
+  const goliathCoreBolt = {
+    prevPos: new THREE.Vector3(goliathCorePos.x, goliathCorePos.y, goliathCorePos.z + 10),
+    currPos: new THREE.Vector3(goliathCorePos.x, goliathCorePos.y, goliathCorePos.z - 6),
+  };
+  assert.equal(phys.raycastPlayerBoltBoss(goliathCoreBolt, g.canyonBoss, hit), true);
+  assert.equal(hit.role, 'armor', 'Canyon Goliath closed shutters must occlude frontal core shot');
+  g.canyonBoss.shutterL.position.x = -3.4;
+  g.canyonBoss.shutterR.position.x = 3.4;
+  assert.equal(phys.raycastPlayerBoltBoss(goliathCoreBolt, g.canyonBoss, hit), true);
+  assert.equal(hit.kind, 'core', 'Canyon Goliath open shutters must expose frontal core directly to player');
+
+  const armPos = new THREE.Vector3(5.5, 0, 0).applyMatrix4(g.canyonBoss.hullRig.matrixWorld);
+  const armBolt = {
+    prevPos: new THREE.Vector3(armPos.x, armPos.y, armPos.z + 10),
+    currPos: new THREE.Vector3(armPos.x, armPos.y, armPos.z - 5),
+  };
+  assert.equal(phys.raycastPlayerBoltBoss(armBolt, g.canyonBoss, hit), true);
+  assert.equal(hit.role, 'armor', 'Canyon Goliath cross-arm must register as solid armor');
+
+  // 3. Amazon Mecha-Boa (S3): oriented head/jaws + 16 spine OBBs drive BOTH laser ricochet AND physical player collision
+  g.sim.enterPhase2Boss(3);
+  g.boaBoss.root.updateMatrixWorld(true);
+  let boaPhysCount = 0;
+  forEachBossHitbox(g.boaBoss, (_obb, meta) => {
+    if (meta.physical) boaPhysCount++;
+    return false;
+  });
+  assert.equal(boaPhysCount, 19, 'Mecha-Boa must emit 3 head/jaw + 16 spine physical OBBs');
+
+  // Rotate head 90deg sideways near player (root.z = -60, local z = +58 -> world z = -2): SSOT catches exact rotated jaw!
+  g.boaBoss.headGroup.position.set(0, 8, 58);
+  g.boaBoss.headGroup.rotation.set(0, Math.PI / 2, 0);
+  g.boaBoss.root.updateMatrixWorld(true);
+  const snoutWorld = new THREE.Vector3(0, 0.5, 3.2).applyMatrix4(g.boaBoss.upperJaw.matrixWorld);
+  g.kin.shipPos.copy(snoutWorld);
+  g.kin.shipPrevPos.copy(snoutWorld);
+  g.kin.currAttitudeQuat.identity();
+  g.kin.currRollQuat.identity();
+  const physHit = {};
+  assert.equal(phys.intersectsBoaPhysicalPlayer(g.boaBoss, physHit), true);
+  assert.equal(physHit.kind, 'boa_head');
+
+  // 4. F4 Debug Overlay renders boss hitboxes + active beams cleanly without errors across all 3 bosses
+  const overlay = createSt4dDebugOverlay({
+    scene: g.scene,
+    state: g.state,
+    kin: g.kin,
+    physicsEngine: phys,
+    arenas: g.arenas,
+    sceneryList: g.sceneryList,
+    canyonSceneryList: g.canyonSceneryList,
+    jungleSceneryList: g.jungleSceneryList,
+    boss: g.boss,
+    canyonBoss: g.canyonBoss,
+    boaBoss: g.boaBoss,
+  });
+  overlay.setEnabled(true);
+  g.sim.enterPhase2Boss(2);
+  g.canyonBoss.beamState = 'FIRE';
+  g.canyonBoss.beamOrigin.set(0, 10, -60);
+  g.canyonBoss.beamTarget.set(0, 6, 0);
+  overlay.update();
+  assert.ok(overlay.root.children[0].count >= 16, 'F4 overlay must render all Canyon Goliath SSOT OBBs');
+  assert.ok(overlay.tubeMesh.geometry.drawRange.count > 0, 'F4 overlay must render active boss beam tube');
+
+  g.canyonBoss.subPhase = 'B';
+  g.canyonBoss.beamState = 'CHARGE';
+  overlay.update();
+  g.sim.enterPhase2Boss(3);
+  g.boaBoss.headGroup.position.set(0, 8, 58);
+  g.boaBoss.headGroup.rotation.set(0, 0, 0);
+  g.boaBoss.root.updateMatrixWorld(true);
+  g.boaBoss.beamState = 'FIRE';
+  g.boaBoss.beamOrigins[0].set(-2, 8, -2);
+  g.boaBoss.beamOrigins[1].set(2, 8, -2);
+  g.boaBoss.beamTarget.set(0, 6, 10);
+  g.kin.shipPos.set(0, 8, 1);
+  overlay.update();
+  assert.ok(overlay.root.children[0].count >= 25, 'F4 overlay must render all Mecha-Boa spine/jaw/gen OBBs');
+});
