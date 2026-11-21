@@ -478,3 +478,201 @@ test('Lot 2: 8-OBB Arwing compound airframe eliminates front empty corners, repo
   assert.ok(phys.shipParts.every((p) => p.active));
   assert.equal(phys.intersectsEnemyBoltPlayer(tipBolt), true);
 });
+
+test('Lot 3: Multi-zone enemy hitboxes (spider-robot cayman weakpoint/body/legs/gaps, wake exclusion, baseScale)', async () => {
+  const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
+  const { applyInterpolatedTransforms } = await import('../src/graphics/GraphicEngine.js');
+  const { ENEMY_HITBOXES, forEachEnemyHitbox, getEnemyHitboxProfile } = await import('../src/core/hitboxes.js');
+  const { state, kin } = createGameState();
+  const phys = createPhysicsEngine({ state, kin });
+
+  // 1. All 9 classes (+ Toucan/Macaw variants) declare valid non-empty multi-zone OBB profiles
+  for (const key of Object.keys(ENEMY_HITBOXES)) {
+    assert.ok(ENEMY_HITBOXES[key].parts.length >= 3, `${key} must declare >= 3 hit zones`);
+    assert.ok(
+      ENEMY_HITBOXES[key].parts.some((p) => p.role === 'weakpoint' && p.damageMul === 1.5),
+      `${key} must declare a 1.5x weakpoint`
+    );
+  }
+
+  // 2. Mecha-Mygale spider-robot (cayman, baseScale 1.22): core 1.5x, chassis 1.0x, leg 0.65x, empty arch under belly misses
+  const spider = {
+    kind: 'cayman',
+    baseScale: 1.22,
+    radius: 3.6,
+    spiderLift: 0,
+    currPos: new THREE.Vector3(0, 10, -40),
+    prevPos: new THREE.Vector3(0, 10, -40),
+    currQuat: new THREE.Quaternion(),
+  };
+  let partCount = 0;
+  forEachEnemyHitbox(spider, () => {
+    partCount++;
+    return false;
+  });
+  assert.equal(partCount, 11, 'cayman spider must emit core + chassis + mandibles + 8 leg OBBs');
+
+  const hit = {};
+  // Shot directly at dorsal cyan plasma core (y = 10 + 1.46*1.22 = 11.78)
+  const coreBolt = { prevPos: new THREE.Vector3(0, 11.8, -32), currPos: new THREE.Vector3(0, 11.8, -45) };
+  assert.equal(phys.raycastPlayerBoltEnemy(coreBolt, spider, hit), true);
+  assert.equal(hit.partId, 'core');
+  assert.equal(hit.role, 'weakpoint');
+  assert.equal(hit.damageMul, 1.5);
+
+  // Shot directly at central armored chassis (y = 10.3, x = 0)
+  const bodyBolt = { prevPos: new THREE.Vector3(0, 10.3, -32), currPos: new THREE.Vector3(0, 10.3, -45) };
+  assert.equal(phys.raycastPlayerBoltEnemy(bodyBolt, spider, hit), true);
+  assert.equal(hit.role, 'body');
+  assert.equal(hit.damageMul, 1.0);
+
+  // Shot hitting outer diagonal shin leg (cos(0.65)*3.35*1.22 ≈ 3.25, y ≈ 10 - 0.35*1.22 = 9.57, z ≈ -40 + sin(0.65)*3.35*1.22)
+  const legX = Math.cos(0.65) * 3.35 * 1.22;
+  const legZ = -40 + Math.sin(0.65) * 3.35 * 1.22;
+  const legBolt = {
+    prevPos: new THREE.Vector3(legX, 9.55, legZ + 5),
+    currPos: new THREE.Vector3(legX, 9.55, legZ - 5),
+  };
+  assert.equal(phys.raycastPlayerBoltEnemy(legBolt, spider, hit), true);
+  assert.equal(hit.role, 'limb');
+  assert.equal(hit.damageMul, 0.65);
+
+  // Shot passing straight through empty arch underneath spider belly (x = 0, y = 8.4 -> well below chassis bottom 9.24) MUST MISS
+  const underBellyBolt = { prevPos: new THREE.Vector3(0, 8.4, -32), currPos: new THREE.Vector3(0, 8.4, -48) };
+  assert.equal(
+    phys.raycastPlayerBoltEnemy(underBellyBolt, spider, hit),
+    false,
+    'empty air under spider belly between legs must be shoot-through'
+  );
+
+  // Player nose flying straight through empty gap under spider belly MUST NOT ram
+  spider.currPos.set(0, 8.0, 0);
+  spider.prevPos.copy(spider.currPos);
+  kin.shipPos.set(0, 5.6, 0);
+  kin.shipPrevPos.copy(kin.shipPos);
+  kin.currAttitudeQuat.identity();
+  kin.currRollQuat.identity();
+  assert.equal(phys.intersectsEnemyPlayer(spider), false, 'Arwing passing beneath spider belly must not collide');
+
+  // Player clipping spider chassis MUST collide
+  kin.shipPos.set(0, 7.8, 0);
+  assert.equal(phys.intersectsEnemyPlayer(spider), true);
+
+  // 3. Skimmer water wake (z > 2.2) MUST NOT register bolt hits
+  const skimmer = {
+    kind: 'skimmer',
+    baseScale: 1,
+    radius: 2.4,
+    currPos: new THREE.Vector3(0, 1, -30),
+    prevPos: new THREE.Vector3(0, 1, -30),
+    currQuat: new THREE.Quaternion(),
+  };
+  const wakeBolt = { prevPos: new THREE.Vector3(1.4, 0.8, -26.8), currPos: new THREE.Vector3(1.4, 0.8, -27.2) };
+  assert.equal(phys.raycastPlayerBoltEnemy(wakeBolt, skimmer, hit), false, 'skimmer water wake must not be solid');
+
+  // 4. Amazon baseScale (1.22..1.26) preserved by GraphicEngine interpolation + Toucan/Macaw variant profiles
+  const g = createHeadlessGame({ seed: 0x44 });
+  g.sim.startMission({ startLevel: 3 });
+  g.sim.skipTransition();
+  const caymanSlot = g.arenas.enemyPools.cayman.acquire();
+  caymanSlot.currPos.set(0, 18, -40);
+  caymanSlot.prevPos.copy(caymanSlot.currPos);
+  caymanSlot.hitFlash = 0;
+  assert.ok(Math.abs(caymanSlot.baseScale - 1.22) < 1e-4);
+  applyInterpolatedTransforms({
+    alpha: 0.5,
+    liveTime: 1.0,
+    state: g.state,
+    kin: g.kin,
+    arwing: g.arwing,
+    camera: g.camera,
+    orbitControls: g.orbitControls,
+    sceneryList: g.sceneryList,
+    canyonSceneryList: g.canyonSceneryList,
+    jungleSceneryList: g.jungleSceneryList,
+    speedLines: null,
+    arenas: g.arenas,
+  });
+  assert.ok(Math.abs(caymanSlot.mesh.scale.x - 1.22) < 1e-4, 'GraphicEngine must preserve Amazon baseScale');
+
+  const wasp0 = g.arenas.enemyPools.wasp.slots[0];
+  const wasp1 = g.arenas.enemyPools.wasp.slots[1];
+  assert.equal(wasp0.variant, 0);
+  assert.equal(wasp1.variant, 1);
+  assert.notStrictEqual(getEnemyHitboxProfile(wasp0), getEnemyHitboxProfile(wasp1));
+
+  // Bird animated wing-flap shifts wing OBB center vertically in sync with wingFlap
+  const readWingY = (w, flap) => {
+    let wingY = 0;
+    forEachEnemyHitbox(
+      { ...w, currPos: new THREE.Vector3(0, 10, -20), currQuat: new THREE.Quaternion(), wingFlap: flap },
+      (obb, p) => {
+        if (p.id === 'wing_r') wingY = obb.center.y;
+        return false;
+      }
+    );
+    return wingY;
+  };
+  const wingUpY = readWingY(wasp1, 0.48);
+  const wingDownY = readWingY(wasp1, -0.48);
+  assert.ok(
+    wingUpY - wingDownY > 1.8,
+    `flapping macaw wing OBB must move vertically (got ${(wingUpY - wingDownY).toFixed(2)}u)`
+  );
+
+  // 5. Edge/fallback coverage (spiderLift leg shift, null/unknown enemy profile, swept enemy ramming)
+  const { getEnemyBroadphaseRadius } = await import('../src/core/hitboxes.js');
+  spider.spiderLift = 1.0;
+  let liftedLegCount = 0;
+  forEachEnemyHitbox(spider, (_obb, part) => {
+    if (part.spiderLeg) liftedLegCount++;
+    return false;
+  });
+  assert.equal(liftedLegCount, 8);
+  assert.equal(getEnemyHitboxProfile(null), null);
+  assert.equal(getEnemyBroadphaseRadius({ kind: 'unknown_mock', radius: 3.1 }), 3.1);
+  assert.equal(
+    forEachEnemyHitbox({ kind: 'unknown_mock', currPos: new THREE.Vector3() }, () => true),
+    false
+  );
+  assert.equal(
+    forEachEnemyHitbox({ kind: 'xfoil', currPos: null }, () => true),
+    false
+  );
+  const mockEnemy = {
+    kind: 'unknown_mock',
+    radius: 2.0,
+    prevPos: new THREE.Vector3(0, 6.0, -2.0),
+    currPos: new THREE.Vector3(0, 6.0, 0),
+  };
+  kin.shipPos.set(0, 6.0, 0);
+  assert.equal(phys.intersectsEnemyPlayer(mockEnemy), true);
+  assert.equal(
+    phys.raycastPlayerBoltEnemy(
+      { prevPos: new THREE.Vector3(0, 6.0, 5), currPos: new THREE.Vector3(0, 6.0, -5) },
+      mockEnemy,
+      hit
+    ),
+    true
+  );
+  assert.equal(hit.role, 'body');
+
+  // 6. End-to-end collision damage multiplier check via collisionSystem (core deals 1.5x = 30 dmg)
+  caymanSlot.pattern = 'hover_turret';
+  caymanSlot.age = 0;
+  caymanSlot.patternOffset = Math.PI / 2;
+  caymanSlot.baseX = -9.5;
+  caymanSlot.hp = 100;
+  caymanSlot.currPos.set(0, 18, -40);
+  caymanSlot.prevPos.copy(caymanSlot.currPos);
+  caymanSlot.currQuat.identity();
+  const pCore = g.arenas.projectilePool.acquire();
+  pCore.fromPlayer = true;
+  pCore.damage = 20;
+  pCore.life = 1.0;
+  pCore.prevPos.set(0, 18 + 1.52 * 1.22, -35);
+  pCore.currPos.set(0, 18 + 1.52 * 1.22, -35);
+  pCore.vel.set(0, 0, -450);
+  g.sim.stepPhysics(1 / 60);
+  assert.equal(caymanSlot.hp, 70, 'weakpoint hit must apply 1.5x damage multiplier (30 dmg)');
+});

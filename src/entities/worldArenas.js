@@ -66,11 +66,13 @@ export function createWorldArenas(dynamicGroup, textures) {
   });
 
   // --- 2. Enemy Arenas (fixed slots per craft class, zero runtime Mesh/Material alloc) ---
-  const makeEnemySlot = (kind, mesh, radius, scoreVal) => {
+  const makeEnemySlot = (kind, mesh, radius, scoreVal, variant = 0) => {
     mesh.visible = false;
     dynamicGroup.add(mesh);
     return {
       kind,
+      variant,
+      baseScale: mesh.scale.x || 1,
       mesh,
       prevPos: new THREE.Vector3(),
       currPos: new THREE.Vector3(),
@@ -96,7 +98,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 2.5, 380)),
     gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 3.4, 620)),
     interceptor: new ArenaPool(14, () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 2.2, 300)),
-    wasp: new ArenaPool(12, (i) => makeEnemySlot('wasp', createWaspMesh(textures, i), 2.3, 320)),
+    wasp: new ArenaPool(12, (i) => makeEnemySlot('wasp', createWaspMesh(textures, i), 2.3, 320, i % 2)),
     piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 2.6, 400)),
     cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 3.6, 680)),
   };

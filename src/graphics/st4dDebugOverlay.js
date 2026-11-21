@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import {
+  HIT_ZONE_SPEC,
   SHIP_HITBOX_PARTS,
   createOOBBox,
   createShipCompoundObb,
+  forEachEnemyHitbox,
   forEachObstacleHitbox,
   getObstacleClassSpec,
+  obbIntersectsObb,
   obbIntersectsYawBox,
   updateShipCompoundFromQuats,
 } from '../physics/geometry.js';
@@ -26,8 +29,8 @@ const KIND_HEX = {
   playerHit: 0xff2e4c,
 };
 
-const MAX_OBS_BOXES = 256;
-const MAX_LINE_VERTS = 16000;
+const MAX_OBS_BOXES = 512;
+const MAX_LINE_VERTS = 24000;
 const TUBE_RAD_SEGS = 8;
 const MAX_TUBE_RINGS = 8191;
 const MAX_TUBE_VERTS = MAX_TUBE_RINGS * TUBE_RAD_SEGS;
@@ -280,6 +283,17 @@ function addBoxInstance(inst, boxCount, verts, cols, cx, cy, cz, sx, sy, sz, col
   } else {
     pushBoxWireEdges(verts, cols, cx, cy, cz, sx, sy, sz, color);
   }
+}
+
+function addObbInstance(inst, boxCount, verts, cols, obb, color) {
+  if (boxCount.n < MAX_OBS_BOXES) {
+    _vScale.set(obb.half[0] * 2, obb.half[1] * 2, obb.half[2] * 2);
+    _m4.compose(obb.center, obb.quat, _vScale);
+    inst.setMatrixAt(boxCount.n, _m4);
+    inst.setColorAt(boxCount.n, color);
+    boxCount.n++;
+  }
+  pushObbWireEdges(verts, cols, obb, color);
 }
 
 function activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryList) {
@@ -726,6 +740,20 @@ export function createSt4dDebugOverlay({
     return any;
   }
 
+  function testShipCompoundObbOverlap(targetObb) {
+    if (!obbIntersectsObb(shipObb, targetObb)) return false;
+    let any = false;
+    for (let i = 0; i < shipCompound.parts.length; i++) {
+      const part = shipCompound.parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsObb(part.obb, targetObb)) {
+        partOverlapFlags[i] = 1;
+        any = true;
+      }
+    }
+    return any;
+  }
+
   function updateObstacles(verts, cols, boxCount, hasShip) {
     if ((state.fsm?.activePhase ?? state.phase) !== 1) return false;
     const list = activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryList);
@@ -762,9 +790,44 @@ export function createSt4dDebugOverlay({
     return anyOverlap;
   }
 
-  function updateEnemiesAndBoss(verts, cols, tipCounter) {
+  function renderEnemyHitboxes(e, hex, verts, cols, boxCount, hasShip) {
+    let anyOverlap = false;
+    let emitted = false;
+    const ePos = e.mesh?.position || e.currPos;
+    const eQuat = e.mesh?.quaternion || e.currQuat;
+    forEachEnemyHitbox(
+      e,
+      (eObb, part) => {
+        emitted = true;
+        const partHex = HIT_ZONE_SPEC[part.role]?.debugHex ?? hex;
+        addObbInstance(obsInst, boxCount, verts, cols, eObb, _cA.setHex(partHex));
+        if (hasShip && testShipCompoundObbOverlap(eObb)) anyOverlap = true;
+        return false;
+      },
+      ePos,
+      eQuat,
+      true
+    );
+    if (!emitted) {
+      pushBoxWireEdges(
+        verts,
+        cols,
+        ePos.x,
+        ePos.y,
+        ePos.z,
+        e.radius * 2,
+        e.radius * 2,
+        e.radius * 2,
+        _cA.setHex(hex)
+      );
+    }
+    return anyOverlap;
+  }
+
+  function updateEnemiesAndBoss(verts, cols, boxCount, tipCounter, hasShip) {
     const activeKeys = new Set();
     const segStepSec = FIXED_DT * TUBE_SAMPLE_STRIDE;
+    let anyEnemyOverlap = false;
     for (const pool of arenas.enemyPoolList) {
       for (let i = 0; i < pool.activeCount; i++) {
         const e = pool.slots[pool.activeIndices[i]];
@@ -778,17 +841,7 @@ export function createSt4dDebugOverlay({
         emitTubeWithGradient(entry.pts, hex, rad, tubeBuf, startInst, endInst, tipCounter, (ringIdx) =>
           computeTemporalTubeAlpha(startAge + ringIdx * segStepSec - nowAge)
         );
-        pushBoxWireEdges(
-          verts,
-          cols,
-          e.currPos.x,
-          e.currPos.y,
-          e.currPos.z,
-          e.radius * 2,
-          e.radius * 2,
-          e.radius * 2,
-          _cA.setHex(hex)
-        );
+        if (renderEnemyHitboxes(e, hex, verts, cols, boxCount, hasShip)) anyEnemyOverlap = true;
       }
     }
     for (const key of staticTrails.keys()) {
@@ -813,6 +866,7 @@ export function createSt4dDebugOverlay({
       );
       pushBoxWireEdges(verts, cols, _vBoss.x, _vBoss.y, _vBoss.z, 9.6, 9.6, 9.6, _cA.setHex(KIND_HEX.boss));
     }
+    return anyEnemyOverlap;
   }
 
   function flushTubeGeometry() {
@@ -862,9 +916,9 @@ export function createSt4dDebugOverlay({
     tubeBuf.ringCount = 0;
     tubeBuf.idxCount = 0;
     const hasShip = computePlayerObb();
-    const anyOverlap = updateObstacles(verts, cols, boxCount, hasShip);
-    renderPlayerBox(verts, cols, hasShip, anyOverlap);
-    updateEnemiesAndBoss(verts, cols, tipCounter);
+    const obsOverlap = updateObstacles(verts, cols, boxCount, hasShip);
+    const enemyOverlap = updateEnemiesAndBoss(verts, cols, boxCount, tipCounter, hasShip);
+    renderPlayerBox(verts, cols, hasShip, obsOverlap || enemyOverlap);
     flushInstances(tipCounter, boxCount, verts);
   }
 

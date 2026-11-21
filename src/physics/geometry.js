@@ -1,14 +1,33 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import {
+  ENEMY_HITBOXES,
+  HIT_ZONE_ROLE,
+  HIT_ZONE_SPEC,
   OBSTACLE_CLASS,
   OBSTACLE_CLASS_SPEC,
   SHIP_HITBOX_PARTS,
+  computeEnemyWingFlap,
   emitSceneryHitboxes,
+  forEachEnemyHitbox,
+  getEnemyBroadphaseRadius,
+  getEnemyHitboxProfile,
   getObstacleClassSpec,
 } from './entityHitboxes.js';
 
-export { OBSTACLE_CLASS, OBSTACLE_CLASS_SPEC, SHIP_HITBOX_PARTS, getObstacleClassSpec };
+export {
+  ENEMY_HITBOXES,
+  HIT_ZONE_ROLE,
+  HIT_ZONE_SPEC,
+  OBSTACLE_CLASS,
+  OBSTACLE_CLASS_SPEC,
+  SHIP_HITBOX_PARTS,
+  computeEnemyWingFlap,
+  forEachEnemyHitbox,
+  getEnemyBroadphaseRadius,
+  getEnemyHitboxProfile,
+  getObstacleClassSpec,
+};
 
 /**
  * Arwing MK-IV solid airframe bounding box in world coordinates (matching
@@ -553,8 +572,11 @@ export function obbIntersectsSphere(obb, sx, sy, sz, radius) {
   return rx * rx + ry * ry + rz * rz <= radius * radius + SAT_EPS;
 }
 
-/** Exact segment [p0, p1] vs expanded OOBBox slab intersection test (anti-tunneling). */
-export function obbIntersectsSegment(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius = 0) {
+/**
+ * Exact segment [p0, p1] vs expanded OOBBox slab intersection test (anti-tunneling).
+ * Returns parametric entry `t` in `[0, 1]` on hit, or `-1` if separated.
+ */
+export function obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius = 0) {
   const s0x = p0x - obb.center.x;
   const s0y = p0y - obb.center.y;
   const s0z = p0z - obb.center.z;
@@ -570,22 +592,23 @@ export function obbIntersectsSegment(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius =
     const orig = s0x * u.x + s0y * u.y + s0z * u.z;
     const dir = abx * u.x + aby * u.y + abz * u.z;
     if (Math.abs(dir) < 1e-8) {
-      if (orig < -halfE - SAT_EPS || orig > halfE + SAT_EPS) return false;
+      if (orig < -halfE - SAT_EPS || orig > halfE + SAT_EPS) return -1;
       continue;
     }
     const invD = 1 / dir;
-    let t1 = (-halfE - orig) * invD;
-    let t2 = (halfE - orig) * invD;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax + SAT_EPS) return false;
+    const raw1 = (-halfE - orig) * invD;
+    const raw2 = (halfE - orig) * invD;
+    tMin = Math.max(tMin, Math.min(raw1, raw2));
+    tMax = Math.min(tMax, Math.max(raw1, raw2));
+    if (tMin > tMax + SAT_EPS) return -1;
   }
-  return tMin <= 1 + SAT_EPS && tMax >= -SAT_EPS;
+  if (tMin <= 1 + SAT_EPS && tMax >= -SAT_EPS) return clamp(tMin, 0, 1);
+  return -1;
+}
+
+/** Exact segment [p0, p1] vs expanded OOBBox slab intersection test (anti-tunneling). */
+export function obbIntersectsSegment(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius = 0) {
+  return obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius) >= 0;
 }
 
 /** Exact segment [p0, p1] vs Sphere intersection test (zero tunneling for fast projectiles). */

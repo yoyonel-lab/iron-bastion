@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { isCoarsePointer } from '../core/device.js';
 import { clamp, lerp } from '../core/math.js';
+import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/sceneryLod.js';
@@ -176,13 +177,15 @@ function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
   sceneryList.syncInstances?.({ camera, phase });
 }
 
-function animateAmazonEnemy(e, liveTime) {
+function animateAmazonEnemy(e, liveTime, alpha = 1) {
   const anim = e.mesh.userData?.anim;
   if (!anim) return;
   if (anim.type === 'bird') {
-    const flap = e.isDiving
-      ? -0.24 + Math.sin(liveTime * 4.5) * 0.05
-      : Math.sin(liveTime * 11.5 + e.age * 3.0 + e.patternOffset) * 0.48;
+    const flap =
+      e.wingFlap !== undefined
+        ? lerp(e.prevWingFlap ?? e.wingFlap, e.wingFlap, alpha)
+        : computeEnemyWingFlap(e, liveTime);
+    e.renderWingFlap = flap;
     anim.wingL.rotation.z = -flap;
     anim.wingR.rotation.z = flap;
   } else if (anim.type === 'caiman') {
@@ -190,7 +193,8 @@ function animateAmazonEnemy(e, liveTime) {
     anim.jawPivot.rotation.x = -jaw;
   } else if (anim.type === 'spider') {
     anim.coreSpinner.rotation.y = liveTime * 3.6 + e.patternOffset;
-    const lift = e.spiderLift || 0;
+    const lift = e.spiderLift !== undefined ? lerp(e.prevSpiderLift ?? e.spiderLift, e.spiderLift, alpha) : 0;
+    e.renderSpiderLift = lift;
     anim.legsPivot.position.y = lift * -0.26;
     anim.legsPivot.rotation.x = lift * 0.24;
   } else if (anim.type === 'gunship') {
@@ -207,8 +211,9 @@ function interpolateArenas(arenas, alpha, liveTime) {
       const e = pool.slots[pool.activeIndices[i]];
       e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
       e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
-      e.mesh.scale.setScalar(e.hitFlash > 0 ? 1 + (e.hitFlash / 0.09) * 0.14 : 1);
-      animateAmazonEnemy(e, liveTime);
+      const baseScale = e.baseScale || 1;
+      e.mesh.scale.setScalar(baseScale * (e.hitFlash > 0 ? 1 + (e.hitFlash / 0.09) * 0.14 : 1));
+      animateAmazonEnemy(e, liveTime, alpha);
     }
   }
 

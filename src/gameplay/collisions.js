@@ -2,9 +2,19 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { COMBAT_HITBOX } from '../physics/geometry.js';
+import { COMBAT_HITBOX, HIT_ZONE_ROLE } from '../physics/geometry.js';
 
 const _vA = new THREE.Vector3();
+const _enemyHit = {
+  hit: false,
+  t: 1,
+  partId: null,
+  role: HIT_ZONE_ROLE.BODY,
+  damageMul: 1.0,
+  hitX: 0,
+  hitY: 0,
+  hitZ: 0,
+};
 
 /**
  * Projectile impact resolution against enemy pools and active Phase 2 boss subparts.
@@ -58,8 +68,9 @@ export function createCollisionSystem({
     }
   }
 
-  function hitEnemySlot(pool, e, p) {
-    e.hp -= p.damage;
+  function hitEnemySlot(pool, e, p, hit) {
+    const dmg = Math.max(1, Math.round(p.damage * (hit?.damageMul ?? 1.0)));
+    e.hp -= dmg;
     if (e.hp <= 0) {
       state.score += e.scoreVal;
       _vA.copy(e.currPos);
@@ -68,14 +79,17 @@ export function createCollisionSystem({
       spawnFireball(_vA, isFrigate ? 2.2 : 1.2, isFrigate);
       return;
     }
-    e.hitFlash = 0.09;
+    const isWeak = hit?.role === HIT_ZONE_ROLE.WEAKPOINT;
+    const isLimb = hit?.role === HIT_ZONE_ROLE.LIMB;
+    e.hitFlash = isWeak ? 0.12 : 0.09;
     outbox.emit(
       SIM_EVENT.AUDIO_HIT,
-      e.kind === 'frigate' ? 1 : 0,
+      isWeak || e.kind === 'frigate' ? 1 : 0,
       clamp((e.currPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
       e.currPos.distanceTo(kin.shipPos)
     );
-    spawnFireball(p.currPos, 0.45, false);
+    _vA.set(hit ? hit.hitX : p.currPos.x, hit ? hit.hitY : p.currPos.y, hit ? hit.hitZ : p.currPos.z);
+    spawnFireball(_vA, isWeak ? 0.65 : isLimb ? 0.34 : 0.45, false);
   }
 
   function resolvePlayerHitEnemies(p) {
@@ -83,9 +97,14 @@ export function createCollisionSystem({
       const pool = enemyPoolList[pi];
       for (let ei = pool.activeCount - 1; ei >= 0; ei--) {
         const e = pool.slots[pool.activeIndices[ei]];
+        if (physicsEngine.raycastPlayerBoltEnemy) {
+          if (!physicsEngine.raycastPlayerBoltEnemy(p, e, _enemyHit)) continue;
+          hitEnemySlot(pool, e, p, _enemyHit);
+          return true;
+        }
         const hitR = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
         if (!physicsEngine.intersectsPlayerBoltSphere(p, e.currPos.x, e.currPos.y, e.currPos.z, hitR)) continue;
-        hitEnemySlot(pool, e, p);
+        hitEnemySlot(pool, e, p, null);
         return true;
       }
     }

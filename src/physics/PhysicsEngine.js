@@ -2,11 +2,17 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import {
   COMBAT_HITBOX,
+  HIT_ZONE_ROLE,
   OBSTACLE_CLASS,
   createShipCompoundObb,
+  forEachEnemyHitbox,
   forEachObstacleHitbox,
+  getEnemyBroadphaseRadius,
+  getEnemyHitboxProfile,
   getObstacleClassSpec,
+  obbIntersectsObb,
   obbIntersectsSegment,
+  obbIntersectsSegmentT,
   obbIntersectsSphere,
   obbIntersectsYawBox,
   resetShipCompoundParts,
@@ -22,6 +28,7 @@ const MAX_HEADON_STEP = 2.6;
 const REBOUND_SPEED_X = 26.0;
 const REBOUND_SPEED_Y = 18.0;
 const BEAM_RAY_LENGTH = 160;
+const PLAYER_BOLT_ENEMY_PAD = 0.28;
 
 /**
  * Centralized Physics Engine:
@@ -257,21 +264,124 @@ export function createPhysicsEngine({ state, kin }) {
     );
   }
 
-  /** Swept compound Arwing OBBs vs Sphere test for enemy craft ramming the player airframe. */
+  function testCompoundObb(targetObb) {
+    if (!obbIntersectsObb(shipObb, targetObb)) return false;
+    for (let i = 0; i < shipCompound.parts.length; i++) {
+      const part = shipCompound.parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsObb(part.obb, targetObb)) {
+        recordHitPart(part);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function testCompoundEnemyAt(e, pos, quat) {
+    return forEachEnemyHitbox(e, (eObb) => testCompoundObb(eObb), pos, quat);
+  }
+
+  /**
+   * Multi-zone compound Arwing OBBs vs multi-zone Enemy OBBs ramming test.
+   * Broadphase sphere rejects in O(1); narrowphase tests exact oriented sub-OBBs (including spider legs/gaps).
+   */
   function intersectsEnemyPlayer(e) {
     syncShipObb();
-    if (e.prevPos && e.prevPos.distanceToSquared(e.currPos) < 100) {
-      return testCompoundSegment(
-        e.prevPos.x,
-        e.prevPos.y,
-        e.prevPos.z,
-        e.currPos.x,
-        e.currPos.y,
-        e.currPos.z,
-        e.radius
-      );
+    const hasPrev = Boolean(e.prevPos);
+    const moveSq = hasPrev ? e.prevPos.distanceToSquared(e.currPos) : 0;
+    const isContinuous = hasPrev && moveSq < 100;
+    if (!getEnemyHitboxProfile(e)) {
+      if (isContinuous) {
+        return testCompoundSegment(
+          e.prevPos.x,
+          e.prevPos.y,
+          e.prevPos.z,
+          e.currPos.x,
+          e.currPos.y,
+          e.currPos.z,
+          e.radius
+        );
+      }
+      return testCompoundSphere(e.currPos.x, e.currPos.y, e.currPos.z, e.radius);
     }
-    return testCompoundSphere(e.currPos.x, e.currPos.y, e.currPos.z, e.radius);
+
+    const broadR = getEnemyBroadphaseRadius(e);
+    const broadHit = isContinuous
+      ? obbIntersectsSegment(
+          shipObb,
+          e.prevPos.x,
+          e.prevPos.y,
+          e.prevPos.z,
+          e.currPos.x,
+          e.currPos.y,
+          e.currPos.z,
+          broadR
+        )
+      : obbIntersectsSphere(shipObb, e.currPos.x, e.currPos.y, e.currPos.z, broadR);
+    if (!broadHit) return false;
+
+    if (testCompoundEnemyAt(e, e.currPos, e.currQuat)) return true;
+    if (isContinuous && moveSq > 0.25) {
+      _sweepObsPos.addVectors(e.prevPos, e.currPos).multiplyScalar(0.5);
+      return testCompoundEnemyAt(e, _sweepObsPos, e.currQuat);
+    }
+    return false;
+  }
+
+  function populateBoltHit(outHit, p, t, partId, role, damageMul) {
+    if (!outHit) return;
+    outHit.hit = true;
+    outHit.t = t;
+    outHit.partId = partId;
+    outHit.role = role;
+    outHit.damageMul = damageMul;
+    outHit.hitX = p.prevPos.x + (p.currPos.x - p.prevPos.x) * t;
+    outHit.hitY = p.prevPos.y + (p.currPos.y - p.prevPos.y) * t;
+    outHit.hitZ = p.prevPos.z + (p.currPos.z - p.prevPos.z) * t;
+  }
+
+  /**
+   * Swept player bolt raycast against multi-zone enemy OBBs.
+   * Picks the closest parametric hit `t` (with weakpoint priority on near-ties <= 0.04) and writes `outHit`.
+   */
+  function raycastPlayerBoltEnemy(p, e, outHit = null) {
+    if (outHit) outHit.hit = false;
+    const p0x = p.prevPos.x;
+    const p0y = p.prevPos.y;
+    const p0z = p.prevPos.z;
+    const p1x = p.currPos.x;
+    const p1y = p.currPos.y;
+    const p1z = p.currPos.z;
+    const broadR = getEnemyBroadphaseRadius(e) + COMBAT_HITBOX.playerBoltEnemyMargin;
+    if (!segmentIntersectsSphere(p0x, p0y, p0z, p1x, p1y, p1z, e.currPos.x, e.currPos.y, e.currPos.z, broadR)) {
+      return false;
+    }
+    if (!getEnemyHitboxProfile(e)) {
+      const hitR = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
+      if (!segmentIntersectsSphere(p0x, p0y, p0z, p1x, p1y, p1z, e.currPos.x, e.currPos.y, e.currPos.z, hitR)) {
+        return false;
+      }
+      populateBoltHit(outHit, p, 1, 'body', HIT_ZONE_ROLE.BODY, 1.0);
+      return true;
+    }
+
+    let bestT = Infinity;
+    let bestPart = null;
+    forEachEnemyHitbox(e, (eObb, part) => {
+      const t = obbIntersectsSegmentT(eObb, p0x, p0y, p0z, p1x, p1y, p1z, PLAYER_BOLT_ENEMY_PAD);
+      if (t < 0) return false;
+      const isCloser = t < bestT - 0.04;
+      const isBetterTie = Math.abs(t - bestT) <= 0.04 && (!bestPart || part.damageMul > bestPart.damageMul);
+      if (isCloser || isBetterTie) {
+        bestT = t;
+        bestPart = part;
+      }
+      return false;
+    });
+
+    if (!bestPart) return false;
+    populateBoltHit(outHit, p, bestT, bestPart.id, bestPart.role, bestPart.damageMul);
+    return true;
   }
 
   /** G-Ring collection test against player airframe broadphase OOBBox (generous pickup). */
@@ -339,6 +449,7 @@ export function createPhysicsEngine({ state, kin }) {
     resolveObstacleCollision,
     intersectsEnemyBoltPlayer,
     intersectsEnemyPlayer,
+    raycastPlayerBoltEnemy,
     intersectsRingPlayer,
     intersectsPlayerBoltSphere,
     intersectsBossBeamPlayer,

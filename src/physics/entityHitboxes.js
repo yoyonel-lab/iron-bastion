@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+
 /**
  * 8-OBB compound airframe decomposition of the Arwing MK-IV (matching `createArwingRig()` scaled `0.68`).
  * Replaces the monolithic 63.6 u^3 brick with ~11 u^3 of tight oriented sub-volumes,
@@ -530,4 +532,332 @@ export function emitSceneryHitboxes(s, emit, pos, obsCfg) {
   const sc = s.mesh.scale?.x || 1;
   const rotY = s.mesh.rotation?.y || 0;
   fn(pos.x, pos.y, pos.z, ud, sc, rotY, obsCfg, emit);
+}
+
+/** Semantic hit-zone roles shared by enemies and bosses (SSOT for damage multipliers & F4 debug colors). */
+export const HIT_ZONE_ROLE = Object.freeze({
+  WEAKPOINT: 'weakpoint',
+  BODY: 'body',
+  LIMB: 'limb',
+  ARMOR: 'armor',
+});
+
+export const HIT_ZONE_SPEC = Object.freeze({
+  [HIT_ZONE_ROLE.WEAKPOINT]: Object.freeze({ damageMul: 1.5, debugHex: 0xfde047 }),
+  [HIT_ZONE_ROLE.BODY]: Object.freeze({ damageMul: 1.0, debugHex: null }),
+  [HIT_ZONE_ROLE.LIMB]: Object.freeze({ damageMul: 0.65, debugHex: 0x94a3b8 }),
+  [HIT_ZONE_ROLE.ARMOR]: Object.freeze({ damageMul: 0.0, debugHex: 0x64748b }),
+});
+
+const _partEuler = new THREE.Euler();
+
+function defEnemyPart(id, role, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0, animMeta = null) {
+  const hasRot = Boolean(rx || ry || rz);
+  const localQuat = hasRot
+    ? new THREE.Quaternion().setFromEuler(_partEuler.set(rx, ry, rz, 'YXZ'))
+    : new THREE.Quaternion();
+  const spec = HIT_ZONE_SPEC[role] || HIT_ZONE_SPEC[HIT_ZONE_ROLE.BODY];
+  return Object.freeze({
+    id,
+    role,
+    damageMul: spec.damageMul,
+    cx,
+    cy,
+    cz,
+    hx,
+    hy,
+    hz,
+    rx,
+    ry,
+    rz,
+    hasRot,
+    localQuat,
+    spiderLeg: Boolean(animMeta?.spiderLeg),
+    wingSide: animMeta?.wingSide || 0,
+    pivotX: animMeta?.pivotX || 0,
+    pivotY: animMeta?.pivotY || 0,
+    pivotZ: animMeta?.pivotZ || 0,
+  });
+}
+
+/** Deterministic wing-flap angle (rad) shared by 60Hz physics hitboxes and 120Hz bird animation. */
+export function computeEnemyWingFlap(e, timeSec) {
+  if (e?.isDiving) return -0.24 + Math.sin(timeSec * 4.5) * 0.05;
+  return Math.sin(timeSec * 11.5 + (e?.age || 0) * 3.0 + (e?.patternOffset || 0)) * 0.48;
+}
+
+function buildSpiderLegParts() {
+  const legAngs = [0.65, -0.65, Math.PI - 0.65, Math.PI + 0.65];
+  const parts = [];
+  const legMeta = { spiderLeg: true };
+  for (let i = 0; i < legAngs.length; i++) {
+    const a = legAngs[i];
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    const ry = Math.atan2(-dz, dx);
+    parts.push(
+      defEnemyPart(
+        `leg_upper_${i}`,
+        HIT_ZONE_ROLE.LIMB,
+        dx * 2.38,
+        0.8,
+        dz * 2.38,
+        0.95,
+        0.36,
+        0.42,
+        0,
+        ry,
+        0,
+        legMeta
+      ),
+      defEnemyPart(
+        `leg_lower_${i}`,
+        HIT_ZONE_ROLE.LIMB,
+        dx * 3.35,
+        -0.35,
+        dz * 3.35,
+        0.34,
+        1.35,
+        0.34,
+        -dz * 0.38,
+        0,
+        dx * 0.38,
+        legMeta
+      )
+    );
+  }
+  return parts;
+}
+
+/**
+ * Multi-zone OBB collision & hurtbox profiles for all 9 enemy craft classes (plus Toucan/Macaw variants).
+ * All coordinates are in unscaled `e.mesh` local space (already accounting for `rig.rotation.y = Math.PI`
+ * on Sector 3 Amazon units) and multiplied by `e.baseScale` at runtime.
+ */
+export const ENEMY_HITBOXES = Object.freeze({
+  xfoil: Object.freeze({
+    broadRadius: 3.3,
+    parts: Object.freeze([
+      defEnemyPart('eye', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.06, -1.65, 0.45, 0.35, 0.55),
+      defEnemyPart('core', HIT_ZONE_ROLE.BODY, 0, 0.03, 0.1, 0.48, 0.34, 1.85),
+      defEnemyPart('foil_diag_a', HIT_ZONE_ROLE.LIMB, 0, 0, 0.25, 2.65, 0.16, 0.72, 0, 0, 0.62),
+      defEnemyPart('foil_diag_b', HIT_ZONE_ROLE.LIMB, 0, 0, 0.25, 2.65, 0.16, 0.72, 0, 0, -0.62),
+    ]),
+  }),
+  skimmer: Object.freeze({
+    broadRadius: 2.85,
+    parts: Object.freeze([
+      defEnemyPart('canopy', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.44, -0.25, 0.55, 0.36, 0.55),
+      defEnemyPart('bridge', HIT_ZONE_ROLE.BODY, 0, 0.2, -0.55, 0.95, 0.22, 0.88),
+      defEnemyPart('pontoon_l', HIT_ZONE_ROLE.BODY, -0.95, 0.08, -0.25, 0.38, 0.28, 2.15),
+      defEnemyPart('pontoon_r', HIT_ZONE_ROLE.BODY, 0.95, 0.08, -0.25, 0.38, 0.28, 2.15),
+    ]),
+  }),
+  frigate: Object.freeze({
+    broadRadius: 6.4,
+    parts: Object.freeze([
+      defEnemyPart('dorsal_fin', HIT_ZONE_ROLE.WEAKPOINT, 0, 2.0, 0.4, 0.68, 1.2, 1.65),
+      defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.08, -0.1, 4.2, 0.85, 4.65),
+      defEnemyPart('ventral_fin', HIT_ZONE_ROLE.LIMB, 0, -1.65, 0.45, 0.56, 0.95, 1.35),
+      defEnemyPart('pod_l', HIT_ZONE_ROLE.LIMB, -3.8, 0.1, 1.0, 0.55, 0.46, 1.65),
+      defEnemyPart('pod_r', HIT_ZONE_ROLE.LIMB, 3.8, 0.1, 1.0, 0.55, 0.46, 1.65),
+    ]),
+  }),
+  crawler: Object.freeze({
+    broadRadius: 3.3,
+    parts: Object.freeze([
+      defEnemyPart('visor', HIT_ZONE_ROLE.WEAKPOINT, 0, 1.08, -1.05, 0.65, 0.34, 0.52),
+      defEnemyPart('turret', HIT_ZONE_ROLE.BODY, 0, 1.08, 0.12, 0.82, 0.3, 1.02),
+      defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.25, -0.1, 1.82, 0.6, 2.18),
+    ]),
+  }),
+  gunship: Object.freeze({
+    broadRadius: 5.5,
+    parts: Object.freeze([
+      defEnemyPart('cockpit', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.52, -2.55, 0.72, 0.45, 0.72),
+      defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.18, 0.1, 1.4, 0.9, 3.65),
+      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -2.35, 0.36, -0.45, 1.55, 0.24, 0.88),
+      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 2.35, 0.36, -0.45, 1.55, 0.24, 0.88),
+      defEnemyPart('rotor_l', HIT_ZONE_ROLE.LIMB, -3.8, 0.92, -0.2, 1.22, 0.55, 1.22),
+      defEnemyPart('rotor_r', HIT_ZONE_ROLE.LIMB, 3.8, 0.92, -0.2, 1.22, 0.55, 1.22),
+    ]),
+  }),
+  interceptor: Object.freeze({
+    broadRadius: 3.3,
+    parts: Object.freeze([
+      defEnemyPart('eye', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.12, -1.55, 0.45, 0.3, 0.58),
+      defEnemyPart('core', HIT_ZONE_ROLE.BODY, 0, 0.06, -0.2, 0.52, 0.28, 2.05),
+      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.35, -0.05, 0.0, 1.15, 0.16, 0.78, 0, -0.74, 0),
+      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.35, -0.05, 0.0, 1.15, 0.16, 0.78, 0, 0.74, 0),
+    ]),
+  }),
+  wasp_toucan: Object.freeze({
+    broadRadius: 4.3,
+    parts: Object.freeze([
+      defEnemyPart('beak_head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.16, 2.25, 0.45, 0.42, 1.35),
+      defEnemyPart('body', HIT_ZONE_ROLE.BODY, 0, 0.05, -0.75, 0.72, 0.58, 2.15),
+      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.97, 0.35, -0.52, 1.44, 0.2, 0.54, 0, -0.29, -0.11, {
+        wingSide: -1,
+        pivotX: -0.55,
+        pivotY: 0.18,
+        pivotZ: -0.1,
+      }),
+      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.97, 0.35, -0.52, 1.44, 0.2, 0.54, 0, 0.29, 0.11, {
+        wingSide: 1,
+        pivotX: 0.55,
+        pivotY: 0.18,
+        pivotZ: -0.1,
+      }),
+    ]),
+  }),
+  wasp_macaw: Object.freeze({
+    broadRadius: 4.6,
+    parts: Object.freeze([
+      defEnemyPart('head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.12, 1.65, 0.45, 0.4, 0.72),
+      defEnemyPart('body', HIT_ZONE_ROLE.BODY, 0, 0.05, -0.95, 0.68, 0.52, 2.35),
+      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -2.3, 0.05, -0.55, 1.88, 0.24, 0.58, 0, -0.4, 0.11, {
+        wingSide: -1,
+        pivotX: -0.45,
+        pivotY: 0.18,
+        pivotZ: 0.2,
+      }),
+      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 2.3, 0.05, -0.55, 1.88, 0.24, 0.58, 0, 0.4, -0.11, {
+        wingSide: 1,
+        pivotX: 0.45,
+        pivotY: 0.18,
+        pivotZ: 0.2,
+      }),
+    ]),
+  }),
+  piranha: Object.freeze({
+    broadRadius: 4.3,
+    parts: Object.freeze([
+      defEnemyPart('jaw_head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.25, 2.25, 0.88, 0.56, 1.48),
+      defEnemyPart('torso', HIT_ZONE_ROLE.BODY, 0, 0.34, -0.75, 1.18, 0.64, 1.98),
+      defEnemyPart('fin_l', HIT_ZONE_ROLE.LIMB, -1.72, 0.04, -0.45, 0.88, 0.2, 0.62, 0, -0.45, 0),
+      defEnemyPart('fin_r', HIT_ZONE_ROLE.LIMB, 1.72, 0.04, -0.45, 0.88, 0.2, 0.62, 0, 0.45, 0),
+    ]),
+  }),
+  cayman: Object.freeze({
+    broadRadius: 4.8,
+    parts: Object.freeze([
+      defEnemyPart('core', HIT_ZONE_ROLE.WEAKPOINT, 0, 1.52, 0.15, 0.96, 0.66, 0.96),
+      defEnemyPart('chassis', HIT_ZONE_ROLE.BODY, 0, 0.22, 0.12, 1.52, 0.78, 1.92),
+      defEnemyPart('mandibles', HIT_ZONE_ROLE.BODY, 0, -0.18, 2.15, 0.88, 0.42, 0.68),
+      ...buildSpiderLegParts(),
+    ]),
+  }),
+});
+
+export function getEnemyHitboxProfile(e) {
+  if (!e) return null;
+  if (e.kind === 'wasp') return e.variant % 2 === 1 ? ENEMY_HITBOXES.wasp_macaw : ENEMY_HITBOXES.wasp_toucan;
+  return ENEMY_HITBOXES[e.kind] || null;
+}
+
+export function getEnemyBroadphaseRadius(e) {
+  const profile = getEnemyHitboxProfile(e);
+  if (!profile) return e?.radius || 2.4;
+  return profile.broadRadius * (e.baseScale || 1);
+}
+
+const _enemyObb = {
+  center: new THREE.Vector3(),
+  axes: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)],
+  half: [1, 1, 1],
+  quat: new THREE.Quaternion(),
+};
+const _eLocalOff = new THREE.Vector3();
+const _idQuat = new THREE.Quaternion();
+const _animQuat = new THREE.Quaternion();
+const _axisX = new THREE.Vector3(1, 0, 0);
+const _axisZ = new THREE.Vector3(0, 0, 1);
+
+function applyPartAnimation(p, wingFlap, spiderLift, baseQuat) {
+  let lx = p.cx;
+  let ly = p.cy;
+  let lz = p.cz;
+  let hasAnimQuat = false;
+  if (p.wingSide && wingFlap) {
+    const ang = p.wingSide * wingFlap;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const dx = lx - p.pivotX;
+    const dy = ly - p.pivotY;
+    lx = p.pivotX + dx * c - dy * s;
+    ly = p.pivotY + dx * s + dy * c;
+    _animQuat.setFromAxisAngle(_axisZ, ang);
+    hasAnimQuat = true;
+  } else if (p.spiderLeg && spiderLift) {
+    const ang = -spiderLift * 0.24;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const ry = ly * c - lz * s;
+    const rz = ly * s + lz * c;
+    ly = ry - spiderLift * 0.26;
+    lz = rz;
+    _animQuat.setFromAxisAngle(_axisX, ang);
+    hasAnimQuat = true;
+  }
+  _eLocalOff.set(lx, ly, lz);
+  if (hasAnimQuat) {
+    _enemyObb.quat.multiplyQuaternions(baseQuat, _animQuat);
+    if (p.hasRot) _enemyObb.quat.multiply(p.localQuat);
+  } else if (p.hasRot) {
+    _enemyObb.quat.multiplyQuaternions(baseQuat, p.localQuat);
+  } else {
+    _enemyObb.quat.copy(baseQuat);
+  }
+}
+
+function setObbAxesFromQuat(obb, q) {
+  const x = q.x;
+  const y = q.y;
+  const z = q.z;
+  const w = q.w;
+  const x2 = x + x;
+  const y2 = y + y;
+  const z2 = z + z;
+  const xx = x * x2;
+  const xy = x * y2;
+  const xz = x * z2;
+  const yy = y * y2;
+  const yz = y * z2;
+  const zz = z * z2;
+  const wx = w * x2;
+  const wy = w * y2;
+  const wz = w * z2;
+  obb.axes[0].set(1 - (yy + zz), xy + wz, xz - wy);
+  obb.axes[1].set(xy - wz, 1 - (xx + zz), yz + wx);
+  obb.axes[2].set(xz + wy, yz - wx, 1 - (xx + yy));
+}
+
+/**
+ * Iterates every oriented hit-zone OBB of an enemy craft (zero allocations),
+ * tracking articulated sub-part animations (bird wing flap, spider leg hop).
+ * `emit(obb, part)` may return `true` to short-circuit iteration.
+ */
+export function forEachEnemyHitbox(e, emit, posOverride = null, quatOverride = null, useRenderAnim = false) {
+  const profile = getEnemyHitboxProfile(e);
+  if (!profile) return false;
+  const pos = posOverride || e.currPos;
+  if (!pos) return false;
+  const q = quatOverride || e.currQuat || _idQuat;
+  const sc = e.baseScale || 1;
+  const wingFlap = useRenderAnim ? (e.renderWingFlap ?? e.wingFlap ?? 0) : e.wingFlap || 0;
+  const spiderLift = useRenderAnim ? (e.renderSpiderLift ?? e.spiderLift ?? 0) : e.spiderLift || 0;
+  const parts = profile.parts;
+
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    applyPartAnimation(p, wingFlap, spiderLift, q);
+    _eLocalOff.multiplyScalar(sc).applyQuaternion(q);
+    _enemyObb.center.set(pos.x + _eLocalOff.x, pos.y + _eLocalOff.y, pos.z + _eLocalOff.z);
+    setObbAxesFromQuat(_enemyObb, _enemyObb.quat);
+    _enemyObb.half[0] = p.hx * sc;
+    _enemyObb.half[1] = p.hy * sc;
+    _enemyObb.half[2] = p.hz * sc;
+    if (emit(_enemyObb, p)) return true;
+  }
+  return false;
 }

@@ -60,6 +60,33 @@ flowchart TD
 - **Prêt pour la perte progressive d'ailes** : chaque sous-OBB porte `id`, `group`, `critical`, `damageScale`, `active` ; `setShipPartActive('right_wing_tip', false)` retire instantanément sa collision, rétrécit la broadphase et la masque en `F4`.
 - **Surlignage localisé en `F4`** : seule la ou les sous-OBB réellement en contact passent en rouge `#ff2e4c`.
 
+### Hitboxes & Hurtboxes Multi-Zones des 9 Classes Ennemies (`ENEMY_HITBOXES`)
+
+Chaque classe ennemie remplace l'ancienne sphère unique (`e.radius`) par des sous-OBB orientées déclarées dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) (`forEachEnemyHitbox`), mises à l'échelle par `e.baseScale` (bug d'écrasement d'échelle S3 corrigé dans [GraphicEngine.js](../../src/graphics/GraphicEngine.js)) et filtrées par sphère broadphase `O(1)` :
+
+```mermaid
+flowchart TD
+  BOLT["Tir joueur (segment prevPos -> currPos)<br/>ou Arwing 8-OBB"] --> BP{"Broadphase sphère O(1)<br/>getEnemyBroadphaseRadius(e)"}
+  BP -->|"Hors rayon"| MISS["Rejet immédiat"]
+  BP -->|"Dans rayon"| NP["Itération forEachEnemyHitbox(e)<br/>obbIntersectsSegmentT (plus proche t)"]
+  NP -->|"weakpoint (#fde047 or)"| WP["Dégâts ×1.5 · Étincelle critique<br/>ex: cœur cyan Mygale, œil XFoil, cockpit Gunship"]
+  NP -->|"body (couleur classe)"| BD["Dégâts ×1.0 · Impact standard<br/>ex: châssis Mygale, coque Frigate"]
+  NP -->|"limb (#94a3b8 gris)"| LB["Dégâts ×0.65 · Impact réduit<br/>ex: 4 pattes articulées Mygale, ailes/rotors"]
+  NP -->|"Air vide entre pattes / sillages"| PASS["Passe à travers (0 dégât fantôme)"]
+```
+
+| Classe ennemie | Échelle `baseScale` | Point faible (`×1.5` or) | Corps (`×1.0`) | Membres / Ailes (`×0.65` gris) | Exclusions / Spécificités |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`cayman` (Mecha-Mygale)** | `1.22×` | `core` (dôme plasma dorsal) | `chassis`, `mandibles` | `leg_upper_0..3` + `leg_lower_0..3` (8 OBBs coudées) | **Arche sous le ventre & espaces entre pattes traversables**, `spiderLift` synchronisé |
+| **`xfoil`** | `1.00×` | `eye` | `core` | `foil_diag_a/b` (±35.5°) | Encoches V vides non-solides |
+| **`skimmer`** | `1.00×` | `canopy` | `bridge`, `pontoon_l/r` | — | **Sillage d'eau (`z > 2`) exclu** |
+| **`frigate`** | `1.00×` | `dorsal_fin` | `hull` | `ventral_fin`, `pod_l/r` | Silhouette plate + ailerons dédiés |
+| **`crawler`** | `1.00×` | `visor` | `turret`, `hull` | — | **Sillage exclu** |
+| **`gunship`** | `1.00×` | `cockpit` | `hull` | `wing_l/r`, `rotor_l/r` | Rotors larges latéraux (`×0.65`) |
+| **`interceptor`** | `1.00×` | `eye` | `core` | `wing_l/r` (flèche inversée ±42°) | Ailes en flèche avant orientées |
+| **`wasp` (Toucan / Ara)** | `1.26×` / `1.24×` | `beak_head` / `head` | `body` | `wing_l/r` (profil dédié par `variant`) | Correction `rig.rotation.y = π` |
+| **`piranha` (Mecha-Caïman)** | `1.24×` | `jaw_head` (mâchoire) | `torso` | `fin_l/r` | **Sillage d'eau exclu** |
+
 ### Descripteurs et primitives unifiés
 
 | Cible | Forme & Primitive | Règles / Réponse | Source |
@@ -67,9 +94,9 @@ flowchart TD
 | **Vaisseau joueur** (`SHIP_HITBOX_PARTS`) | **8 `OOBBox` orientées** (`nose`, `fuselage`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`, `~10.1 u³`) + broadphase `O(1)` (`SHIP_HITBOX`) | Orientées par `currAttitudeQuat × currRollQuat × localQuat`, remontée `getLastHitPart()`, hooks `setShipPartActive` | [entityHitboxes.js](../../src/physics/entityHitboxes.js), [geometry.js](../../src/physics/geometry.js) |
 | **Décors solides S1/S2/S3** (13 types classés) | `OOBBox` vaisseau vs `AABox` / `YawBox` (OBB pivotée `rotY`), balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]` | `damagePlayer(dmg, true, 'terrain', pos, traumaScale)` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), **MTV** (`MAX_MTV_PASSES = 3`) modulé par `reboundScale` + réaction `buoyant_push`/`sway` | [entityHitboxes.js](../../src/physics/entityHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
 | **Tirs ennemis → Joueur** | `obbIntersectsSegment(shipObb, prevPos, currPos, 0.45)` | `damagePlayer(11)` (`projectile` ou `boss_bolt` si phase boss ; `invulnTimer = 0.65 s`, dévié avec `AUDIO_DEFLECT` + micro-shake `0.18` si `rollTimer > 0`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
-| **Ennemis → Joueur** (abordage) | `obbIntersectsSphere` / `obbIntersectsSegment` (`e.prevPos → e.currPos`, rayon `e.radius`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` (même si roulis ou i-frames à `×0.5`) | [combatSystem.js](../../src/gameplay/combatSystem.js) |
+| **Ennemis → Joueur** (abordage) | Broadphase sphère `O(1)` → 8 OBBs Arwing vs multi-OBB ennemi (`forEachEnemyHitbox`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` ; arche sous les pattes Mygale traversable | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [combatSystem.js](../../src/gameplay/combatSystem.js) |
 | **G-Rings → Joueur** | `obbIntersectsSphere(shipObb, r.currPos, 2.0)` | `+500` score, `+28` shield, upgrade laser optionnel | [combatSystem.js](../../src/gameplay/combatSystem.js) |
-| **Tirs joueur → Ennemis / Boss** | `segmentIntersectsSphere(p.prevPos, p.currPos, target, hitRadius)` | `e.radius + 1.15`, `shieldGens 4.6`, `bridgeCore 4.8`, `barbettes 2.6` — zéro tunneling à `198 u/s` | [collisions.js](../../src/gameplay/collisions.js) |
+| **Tirs joueur → Ennemis / Boss** | Ennemis : `raycastPlayerBoltEnemy` (`obbIntersectsSegmentT`, plus proche `t`) ; Boss : `segmentIntersectsSphere` | Multiplicateurs ennemis : `weakpoint ×1.5`, `body ×1.0`, `limb ×0.65` ; Boss `shieldGens 4.6`, `bridgeCore 4.8`, `barbettes 2.6` — zéro tunneling à `198 u/s` | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [collisions.js](../../src/gameplay/collisions.js) |
 | **Rayon / Corps Boss → Joueur** | `obbIntersectsSegment` (rayon `9.0` ou `7.5` Boa) ; `obbIntersectsSphere` tête/anneaux Boa | `damagePlayer(16)` (`boss_beam`, cooldown `0.35 s`) ; `applyBoaBodyImpact` `damagePlayer(14..20)` (`boss_physical`, cooldown `0.55 s`, knockback `±24 X / ±16 Y u/s`) | [bossSystem.js](../../src/gameplay/bossSystem.js) |
 
 ### Réponse multi-axes aux impacts (`IMPACT_SPEC` & trauma zéro-latence)

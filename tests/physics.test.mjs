@@ -233,8 +233,9 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   const { sim, state, kin, arenas, boss, canyonBoss } = makeDeps();
   sim.startMission(false);
 
-  // Partial laser hit on frigate (hp > 0) + kill
+  // Partial laser hit on frigate hull (hp > 0) + kill
   const f = arenas.acquireEnemy('frigate');
+  f.pattern = 'hover_turret';
   f.currPos.set(0, 6.5, -25);
   f.baseX = 0;
   f.baseY = 6.5;
@@ -243,6 +244,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   p.fromPlayer = true;
   p.damage = 12;
   p.life = 1;
+  p.prevPos.copy(f.currPos);
   p.currPos.copy(f.currPos);
   p.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -314,6 +316,7 @@ test('C4: hit-flash pulse and barbette muzzle-ramp telegraph activate cleanly', 
   sim.startMission(false);
 
   const f = arenas.acquireEnemy('frigate');
+  f.pattern = 'hover_turret';
   f.currPos.set(0, 6.5, -25);
   f.baseX = 0;
   f.baseY = 6.5;
@@ -322,6 +325,7 @@ test('C4: hit-flash pulse and barbette muzzle-ramp telegraph activate cleanly', 
   p.fromPlayer = true;
   p.damage = 12;
   p.life = 1;
+  p.prevPos.copy(f.currPos);
   p.currPos.copy(f.currPos);
   p.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);

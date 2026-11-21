@@ -3,6 +3,7 @@ import { clamp, lerp } from '../core/math.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
+import { computeEnemyWingFlap } from '../physics/geometry.js';
 import {
   fireEnemyAttack,
   getEnemyMaxHp,
@@ -487,7 +488,12 @@ export function createCombatSystem({
       }
     }
     const prevX = e.currPos.x;
+    e.prevSpiderLift = e.spiderLift || 0;
     stepEnemyMotion(e, dt);
+    if (e.kind === 'wasp') {
+      e.prevWingFlap = e.wingFlap ?? 0;
+      e.wingFlap = computeEnemyWingFlap(e, state.simTime);
+    }
     _euler.set(e.animPitch || 0, 0, clamp(-((e.currPos.x - prevX) / dt) * 0.045, -0.75, 0.75), 'YXZ');
     e.currQuat.setFromEuler(_euler);
 
