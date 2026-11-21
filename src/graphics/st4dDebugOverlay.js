@@ -9,6 +9,7 @@ import {
   forEachEnemyHitbox,
   forEachObstacleHitbox,
   getObstacleClassSpec,
+  isObstacleReachable,
   obbIntersectsObb,
   obbIntersectsYawBox,
   updateShipCompoundFromQuats,
@@ -762,7 +763,7 @@ export function createSt4dDebugOverlay({
     let anyOverlap = false;
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
-      if (!s.mesh?.visible) continue;
+      if (!s.mesh?.visible || !isObstacleReachable(s)) continue;
       const obsPos = s.mesh.position || s.currPos;
       forEachObstacleHitbox(
         s,

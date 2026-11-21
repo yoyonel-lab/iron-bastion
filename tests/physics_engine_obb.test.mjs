@@ -14,6 +14,9 @@ import {
   obbIntersectsSphere,
   obbIntersectsSegment,
   segmentIntersectsSphere,
+  forEachObstacleHitbox,
+  isObstacleReachable,
+  isObstacleBoxReachable,
 } from '../src/physics/geometry.js';
 import { createPhysicsEngine } from '../src/physics/PhysicsEngine.js';
 import { createGameState } from '../src/gameplay/state.js';
@@ -205,13 +208,6 @@ test('Lot 1: Sectors 1, 2, and 3 corridor scenery props emit solid collidable hi
   });
 
   const cases = [
-    ['bastion', makeProp('bastion', 30, 0, 0, 1.35, 0, { type: 'bastion' }), [23.5, 4.5, 0], [0, 6.5, 0]],
-    [
-      'seastack',
-      makeProp('seastack', 28, 0, 0, 1.38, 0, { type: 'seastack', radius: 5.2, height: 14 }),
-      [22.0, 4.0, 0],
-      [0, 6.5, 0],
-    ],
     [
       'butte',
       makeProp('butte', 22, 0, 0, 1.38, 0, { type: 'butte', radius: 4.0, height: 23 }),
@@ -219,12 +215,6 @@ test('Lot 1: Sectors 1, 2, and 3 corridor scenery props emit solid collidable hi
       [0, 6.5, 0],
     ],
     ['boulder', makeProp('boulder', 12, 0, 0, 1.45, 0, { type: 'boulder' }), [10.0, 2.5, 0], [10.0, 9.0, 0]],
-    [
-      'canyoncliff',
-      makeProp('canyoncliff', 42, 0, 0, 1.45, 0, { type: 'canyoncliff', height: 24 }),
-      [25.5, 6.0, 0],
-      [0, 6.5, 0],
-    ],
     [
       'raft',
       makeProp('raft', 8, 14, 0, 1.32, 0.35, { type: 'raft', isPirogue: false }),
@@ -853,4 +843,41 @@ test('Lot 4: Unified SSOT Boss Hitboxes (Iron Bastion shutters/armor, Goliath -2
   g.kin.shipPos.set(0, 8, 1);
   overlay.update();
   assert.ok(overlay.root.children[0].count >= 25, 'F4 overlay must render all Mecha-Boa spine/jaw/gen OBBs');
+});
+
+test('CI Lock: bank scenery and out-of-corridor props are culled O(1) and emit zero wasted boxes', () => {
+  const makeProp = (kind, x, scale, userData) => ({
+    kind,
+    prevPos: new THREE.Vector3(x, 0, 0),
+    currPos: new THREE.Vector3(x, 0, 0),
+    mesh: { scale: new THREE.Vector3(scale, scale, scale), rotation: new THREE.Euler(), userData },
+  });
+
+  const canyonCliff = makeProp('canyoncliff', 42, 1.45, { type: 'canyoncliff', height: 24 });
+  const bankStack = makeProp('seastack', -18, 1.38, { type: 'seastack', radius: 4.8, height: 22 });
+  const bankBastion = makeProp('bastion', 18, 1.35, { type: 'bastion' });
+  const bankButte = makeProp('butte', 31, 1.38, { type: 'butte', radius: 5.0, height: 23 });
+  const corridorButte = makeProp('butte', 22, 1.38, { type: 'butte', radius: 4.0, height: 23 });
+
+  for (const prop of [canyonCliff, bankStack, bankBastion, bankButte]) {
+    assert.equal(isObstacleReachable(prop), false, `${prop.kind}@${prop.currPos.x} must be pure visual framing`);
+    assert.equal(isObstacleReachable(prop), false, 'cached O(1) repeat check must stay false');
+    let count = 0;
+    forEachObstacleHitbox(prop, () => count++);
+    assert.equal(count, 0, `${prop.kind}@${prop.currPos.x} must emit 0 hitboxes`);
+  }
+
+  // Corridor butte emits reachable boxes capped to the playable ceiling (<= 21.3u)
+  assert.equal(isObstacleReachable(corridorButte), true);
+  let slalomCount = 0;
+  forEachObstacleHitbox(corridorButte, (cx, cy, _cz, hx, hy, hz, _dmg, rotY = 0) => {
+    slalomCount++;
+    assert.equal(isObstacleBoxReachable(cx, cy, hx, hy, hz, rotY, 0), true);
+    assert.ok(cy + hy <= 21.35, `corridor butte box top ${cy + hy} must not exceed corridor ceiling`);
+  });
+  assert.ok(slalomCount >= 2);
+
+  // Moving an outer bank butte into the corridor invalidates the O(1) cache automatically
+  bankButte.currPos.x = 22;
+  assert.equal(isObstacleReachable(bankButte), true, 'cache must invalidate when prop enters corridor');
 });

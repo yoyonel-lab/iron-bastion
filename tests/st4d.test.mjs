@@ -10,6 +10,7 @@ import {
   computeSt4dGrid,
   getObstacleBoxes,
 } from '../docs/.vitepress/theme/utils/st4dModel.js';
+import { CORRIDOR_BOUND_X, CORRIDOR_MAX_REACH_Y, isObstacleBoxReachable } from '../src/core/hitboxes.js';
 import {
   buildPaddedSmoothedField,
   extractSurfaceNetsGeometry,
@@ -81,8 +82,8 @@ test('ST4D headlessReplay deterministically captures Sectors 1, 2, 3 and feeds s
   assert.deepEqual([...kindsOf(decodedL1)].sort(), ['frigate', 'skimmer', 'xfoil']);
   assert.deepEqual([...kindsOf(decodedL2)].sort(), ['crawler', 'gunship', 'interceptor']);
   assert.deepEqual([...kindsOf(decodedL3)].sort(), ['cayman', 'piranha', 'wasp']);
-  assert.deepEqual([...obsOf(decodedL1)].sort(), ['bastion', 'oilrig', 'seastack']);
-  assert.deepEqual([...obsOf(decodedL2)].sort(), ['boulder', 'bridge', 'butte', 'canyoncliff']);
+  assert.deepEqual([...obsOf(decodedL1)].sort(), ['oilrig']);
+  assert.deepEqual([...obsOf(decodedL2)].sort(), ['boulder', 'bridge', 'butte']);
   assert.deepEqual([...obsOf(decodedL3)].sort(), ['carbet', 'islet', 'junglearch', 'raft', 'snag', 'waterfall']);
   assert.ok(decodedL2.some((f) => f.phase === 2 && f.boss && Number.isFinite(f.boss.x)));
   const pPlane = projectPoint(0, 11.35, -40, decodedL2[0], 'plane', bindings);
@@ -122,4 +123,46 @@ test('ST4D headlessReplay deterministically captures Sectors 1, 2, 3 and feeds s
     if (gridL1.safeField[(k * gridL1.Ry + (gridL1.Ry - 1)) * gridL1.Rx + iCenter] === 0) ceilingBlockedCount++;
   }
   assert.equal(ceilingBlockedCount, kP1);
+});
+
+function isBoxWithinCorridorBudget(box, baseY) {
+  const relTop = box.cy - baseY + box.hy;
+  return (
+    isObstacleBoxReachable(box.cx, box.cy, box.hx, box.hy, box.hz, 0, baseY) &&
+    Math.abs(box.cx) + box.hx <= CORRIDOR_BOUND_X + 8.5 &&
+    relTop <= CORRIDOR_MAX_REACH_Y + 0.3
+  );
+}
+
+function auditObstacleRecord(o, bindings, stats) {
+  stats.totalObs++;
+  if (Math.abs(o.x) > CORRIDOR_BOUND_X) stats.bankProps++;
+  const boxes = getObstacleBoxes(o, bindings);
+  if (boxes.length === 0) stats.emptyObs++;
+  for (const box of boxes) {
+    if (!isBoxWithinCorridorBudget(box, o.y)) stats.badBoxes++;
+  }
+}
+
+function auditTelemetryRunObstacles(frames, bindings) {
+  const stats = { totalObs: 0, emptyObs: 0, bankProps: 0, badBoxes: 0 };
+  for (const fr of frames) {
+    for (const o of fr.obstacles) auditObstacleRecord(o, bindings, stats);
+  }
+  return stats;
+}
+
+test('CI Lock: ST4D telemetry contains zero bank scenery or out-of-corridor obstacle boxes', () => {
+  const constants = JSON.parse(fs.readFileSync('docs/data/st4d.constants.json', 'utf8'));
+  const telemetry = JSON.parse(fs.readFileSync('docs/public/data/st4d.telemetry.json', 'utf8'));
+  const bindings = extractBindings(constants);
+
+  for (const run of telemetry.runs) {
+    const frames = decodeTelemetryRun(run, telemetry.kindList, telemetry.obsKindList);
+    const { totalObs, emptyObs, bankProps, badBoxes } = auditTelemetryRunObstacles(frames, bindings);
+    assert.ok(totalObs > 0, `${run.label}: expected reachable corridor obstacles`);
+    assert.equal(bankProps, 0, `${run.label}: bank prop (|x| > 26) leaked into st4d.telemetry.json`);
+    assert.equal(emptyObs, 0, `${run.label}: unreachable obstacle leaked into st4d.telemetry.json`);
+    assert.equal(badBoxes, 0, `${run.label}: out-of-corridor or above-ceiling obstacle box leaked into ST4D`);
+  }
 });

@@ -193,40 +193,44 @@ export function getObstacleClassSpec(obsClass) {
   return OBSTACLE_CLASS_SPEC[obsClass] || OBSTACLE_CLASS_SPEC[OBSTACLE_CLASS.HEAVY_STRUCTURE];
 }
 
-/** All corridor scenery kinds that carry solid player collision volumes. */
+/**
+ * All corridor scenery kinds that carry solid player collision volumes.
+ * Bank/framing scenery (`bastion`, `seastack`, `canyoncliff`, `junglebank`) is pure visual (0 hitbox).
+ */
 export const COLLIDABLE_SCENERY_KINDS = Object.freeze(
-  new Set([
-    'oilrig',
-    'bastion',
-    'seastack',
-    'bridge',
-    'butte',
-    'boulder',
-    'canyoncliff',
-    'junglearch',
-    'raft',
-    'snag',
-    'islet',
-    'carbet',
-    'waterfall',
-  ])
+  new Set(['oilrig', 'bridge', 'butte', 'boulder', 'junglearch', 'raft', 'snag', 'islet', 'carbet', 'waterfall'])
 );
+
+/** Playable rail corridor lateral half-width (`x ∈ [-26, +26]`). Props centered outside are pure visual framing. */
+export const CORRIDOR_BOUND_X = 26.0;
+/** Max lateral reach of the Arwing wingtip (`CORRIDOR_BOUND_X + 3.6`). */
+export const CORRIDOR_REACH_X = 29.6;
+/** Min altitude above floor reachable by the Arwing lower hull (`minY 2.2 - 0.7`). */
+export const CORRIDOR_MIN_REACH_Y = 1.5;
+/** Max altitude above floor reachable by the Arwing upper canopy (`maxY 20.5 + 0.8`). */
+export const CORRIDOR_MAX_REACH_Y = 21.3;
+
+/** Returns true iff a world obstacle box intersects the playable flight corridor Ω (X, floor, and ceiling). */
+export function isObstacleBoxReachable(cx, cy, hx, hy, hz = 0, rotY = 0, baseY = 0) {
+  const ex = rotY ? hx * Math.abs(Math.cos(rotY)) + hz * Math.abs(Math.sin(rotY)) : hx;
+  const relY = cy - baseY;
+  return (
+    Math.abs(cx) - ex <= CORRIDOR_BOUND_X && relY + hy >= CORRIDOR_MIN_REACH_Y && relY - hy <= CORRIDOR_MAX_REACH_Y
+  );
+}
 
 /** Approximate horizontal & Z broadphase reject padding per scenery kind. */
 export const SCENERY_BROADPHASE = Object.freeze({
   oilrig: Object.freeze({ rx: 28, rz: 24 }),
-  bastion: Object.freeze({ rx: 20, rz: 18 }),
-  seastack: Object.freeze({ rx: 20, rz: 18 }),
   bridge: Object.freeze({ rx: 46, rz: 14 }),
   butte: Object.freeze({ rx: 18, rz: 18 }),
   boulder: Object.freeze({ rx: 14, rz: 14 }),
-  canyoncliff: Object.freeze({ rx: 32, rz: 30 }),
   junglearch: Object.freeze({ rx: 48, rz: 14 }),
   raft: Object.freeze({ rx: 12, rz: 14 }),
   snag: Object.freeze({ rx: 12, rz: 12 }),
   islet: Object.freeze({ rx: 16, rz: 16 }),
   carbet: Object.freeze({ rx: 18, rz: 16 }),
-  waterfall: Object.freeze({ rx: 56, rz: 26 }),
+  waterfall: Object.freeze({ rx: 32, rz: 26 }),
 });
 
 function rotXZ(lx, lz, rotY) {
@@ -310,44 +314,6 @@ function emitPortalBoxes(kind, px, py, pz, ud, obsCfg, emit) {
   }
 }
 
-function emitBastionBoxes(px, py, pz, sc, obsCfg, emit) {
-  const cfg = obsCfg.bastion;
-  const cls = OBSTACLE_CLASS.HEAVY_STRUCTURE;
-  emit(
-    px,
-    py + cfg.baseHalfY * sc,
-    pz,
-    cfg.baseHalfXZ * sc,
-    cfg.baseHalfY * sc,
-    cfg.baseHalfXZ * sc,
-    cfg.damage,
-    0,
-    cls
-  );
-  emit(
-    px,
-    py + cfg.towerCenterY * sc,
-    pz,
-    cfg.towerHalfX * sc,
-    cfg.towerHalfY * sc,
-    cfg.towerHalfZ * sc,
-    cfg.damage,
-    0,
-    cls
-  );
-}
-
-function emitSeaStackBoxes(px, py, pz, ud, sc, obsCfg, emit) {
-  const cfg = obsCfg.seastack;
-  const cls = OBSTACLE_CLASS.ROCK_TERRAIN;
-  const h = (ud.height || 14) * sc;
-  const r = (ud.radius || 4.8) * sc;
-  const baseHY = h * 0.225;
-  emit(px, py + baseHY, pz, r * cfg.baseRadiusMul, baseHY, r * cfg.baseRadiusMul, cfg.damage, 0, cls);
-  const topHY = h * 0.235;
-  emit(px, py + h * 0.685, pz, r * cfg.topRadiusMul, topHY, r * cfg.topRadiusMul, cfg.damage, 0, cls);
-}
-
 function emitButteBoxes(px, py, pz, ud, sc, obsCfg, emit) {
   const cfg = obsCfg.butte;
   const cls = OBSTACLE_CLASS.ROCK_TERRAIN;
@@ -356,13 +322,13 @@ function emitButteBoxes(px, py, pz, ud, sc, obsCfg, emit) {
   const ledgeHY = cfg.ledgeHalfY * sc;
   emit(px, py + ledgeHY, pz, r * cfg.ledgeRadiusMul, ledgeHY, r * cfg.ledgeRadiusMul, cfg.damage, 0, cls);
   const midY0 = ledgeHY * 2;
-  const midY1 = h * 0.55;
+  const midY1 = Math.min(h * 0.55, CORRIDOR_MAX_REACH_Y);
   if (midY1 > midY0) {
     const midHY = (midY1 - midY0) * 0.5;
     emit(px, py + midY0 + midHY, pz, r * cfg.midRadiusMul, midHY, r * cfg.midRadiusMul, cfg.damage, 0, cls);
   }
   const topY0 = Math.max(midY0, midY1);
-  const topY1 = h * 0.92;
+  const topY1 = Math.min(h * 0.92, CORRIDOR_MAX_REACH_Y);
   if (topY1 > topY0) {
     const topHY = (topY1 - topY0) * 0.5;
     emit(px, py + topY0 + topHY, pz, r * cfg.topRadiusMul, topHY, r * cfg.topRadiusMul, cfg.damage, 0, cls);
@@ -382,16 +348,6 @@ function emitBoulderBoxes(px, py, pz, sc, obsCfg, emit) {
     0,
     OBSTACLE_CLASS.ROCK_TERRAIN
   );
-}
-
-function emitCanyonCliffBoxes(px, py, pz, ud, sc, obsCfg, emit) {
-  const cfg = obsCfg.canyoncliff;
-  const cls = OBSTACLE_CLASS.ROCK_TERRAIN;
-  const h = (ud.height || 24) * sc;
-  const baseHY = h * 0.24;
-  emit(px, py + baseHY, pz, cfg.baseHalfXZ * sc, baseHY, cfg.baseHalfXZ * sc, cfg.damage, 0, cls);
-  const upperHY = h * 0.2;
-  emit(px, py + h * 0.68, pz, cfg.upperHalfXZ * sc, upperHY, cfg.upperHalfXZ * sc, cfg.damage, 0, cls);
 }
 
 function emitRaftBoxes(px, py, pz, ud, sc, rotY, obsCfg, emit) {
@@ -508,11 +464,8 @@ const OBSTACLE_EMITTERS = {
   bridge: (px, py, pz, ud, _sc, _rotY, obsCfg, emit) => emitPortalBoxes('bridge', px, py, pz, ud, obsCfg, emit),
   junglearch: (px, py, pz, ud, _sc, _rotY, obsCfg, emit) =>
     emitPortalBoxes('junglearch', px, py, pz, ud, obsCfg, emit),
-  bastion: (px, py, pz, _ud, sc, _rotY, obsCfg, emit) => emitBastionBoxes(px, py, pz, sc, obsCfg, emit),
-  seastack: (px, py, pz, ud, sc, _rotY, obsCfg, emit) => emitSeaStackBoxes(px, py, pz, ud, sc, obsCfg, emit),
   butte: (px, py, pz, ud, sc, _rotY, obsCfg, emit) => emitButteBoxes(px, py, pz, ud, sc, obsCfg, emit),
   boulder: (px, py, pz, _ud, sc, _rotY, obsCfg, emit) => emitBoulderBoxes(px, py, pz, sc, obsCfg, emit),
-  canyoncliff: (px, py, pz, ud, sc, _rotY, obsCfg, emit) => emitCanyonCliffBoxes(px, py, pz, ud, sc, obsCfg, emit),
   raft: (px, py, pz, ud, sc, rotY, obsCfg, emit) => emitRaftBoxes(px, py, pz, ud, sc, rotY, obsCfg, emit),
   snag: (px, py, pz, ud, sc, rotY, obsCfg, emit) => emitSnagBoxes(px, py, pz, ud, sc, rotY, obsCfg, emit),
   islet: (px, py, pz, _ud, sc, _rotY, obsCfg, emit) => emitIsletBoxes(px, py, pz, sc, obsCfg, emit),
@@ -520,18 +473,57 @@ const OBSTACLE_EMITTERS = {
   waterfall: (px, py, pz, _ud, _sc, _rotY, obsCfg, emit) => emitWaterfallCliffBoxes(px, py, pz, obsCfg, emit),
 };
 
+let _emitTarget = null;
+let _emitBaseY = 0;
+
+function emitIfReachable(cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = null) {
+  if (isObstacleBoxReachable(cx, cy, hx, hy, hz, rotY, _emitBaseY)) {
+    _emitTarget(cx, cy, cz, hx, hy, hz, dmg, rotY, obsClass);
+  }
+}
+
 /**
- * Emits every solid world-space collision box of a corridor scenery obstacle:
+ * Emits every corridor-reachable solid world-space collision box of a scenery obstacle:
  * `emit(cx, cy, cz, hx, hy, hz, dmg, rotY, obsClass)`.
+ * Bank props centered outside `CORRIDOR_BOUND_X` (`|x| > 26`) are pure visual framing (0 boxes).
  */
 export function emitSceneryHitboxes(s, emit, pos, obsCfg) {
   const ud = s?.mesh?.userData;
-  if (!ud || !pos) return;
+  if (!ud || !pos || Math.abs(pos.x) > CORRIDOR_BOUND_X) return;
   const fn = OBSTACLE_EMITTERS[s.kind];
   if (!fn) return;
   const sc = s.mesh.scale?.x || 1;
   const rotY = s.mesh.rotation?.y || 0;
-  fn(pos.x, pos.y, pos.z, ud, sc, rotY, obsCfg, emit);
+  const prevTarget = _emitTarget;
+  const prevBaseY = _emitBaseY;
+  _emitTarget = emit;
+  _emitBaseY = pos.y;
+  fn(pos.x, pos.y, pos.z, ud, sc, rotY, obsCfg, emitIfReachable);
+  _emitTarget = prevTarget;
+  _emitBaseY = prevBaseY;
+}
+
+let _reachProbeFound = false;
+function markReachProbe() {
+  _reachProbeFound = true;
+}
+
+/**
+ * O(1) cached SSOT check: returns true iff scenery prop `s` is centered in the playable corridor
+ * (`|x| <= 26`) and emits at least one collision box intersecting Ω.
+ */
+export function hasReachableObstacleHitbox(s, obsCfg) {
+  if (!s || !COLLIDABLE_SCENERY_KINDS.has(s.kind)) return false;
+  const pos = s.currPos || s.mesh?.position;
+  if (!pos) return false;
+  if (!s.physActive && s._reachCached !== undefined && s._reachCacheX === pos.x) {
+    return s._reachCached;
+  }
+  _reachProbeFound = false;
+  if (Math.abs(pos.x) <= CORRIDOR_BOUND_X) emitSceneryHitboxes(s, markReachProbe, pos, obsCfg);
+  s._reachCacheX = pos.x;
+  s._reachCached = _reachProbeFound;
+  return _reachProbeFound;
 }
 
 /** Semantic hit-zone roles shared by enemies and bosses (SSOT for damage multipliers & F4 debug colors). */

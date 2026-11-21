@@ -386,6 +386,55 @@ async function recordPhotoPause(createHeadlessGame, seedMathRandom, FIXED_DT, re
   return [before, after];
 }
 
+function checkSinglePropEfficiency(s, sector, hitboxes, violations) {
+  const reachable = hitboxes.isObstacleReachable(s);
+  const boundX = hitboxes.CORRIDOR_BOUND_X ?? 26.0;
+  const maxOuterX = boundX + 8.5;
+  const maxY = (hitboxes.CORRIDOR_MAX_REACH_Y ?? 21.3) + 0.3;
+  let emitted = 0;
+  let badBox = 0;
+  hitboxes.forEachObstacleHitbox(s, (cx, cy, _cz, hx, hy, hz, _dmg, rotY = 0) => {
+    emitted++;
+    const ex = rotY ? hx * Math.abs(Math.cos(rotY)) + hz * Math.abs(Math.sin(rotY)) : hx;
+    const relTop = cy - s.currPos.y + hy;
+    const okBox =
+      hitboxes.isObstacleBoxReachable(cx, cy, hx, hy, hz, rotY, s.currPos.y) &&
+      Math.abs(cx) + ex <= maxOuterX &&
+      relTop <= maxY;
+    if (!okBox) badBox++;
+  });
+  const badCenter = reachable && Math.abs(s.currPos.x) > boundX;
+  if (badBox > 0 || badCenter || (reachable && emitted === 0) || (!reachable && emitted > 0)) {
+    violations.push({
+      label: `corridor_efficiency/${sector}`,
+      tick: 0,
+      rule: 'zero_unreachable_obstacle_waste',
+      kind: s.kind,
+      x: r3(s.currPos.x),
+      reachable,
+      emitted,
+      badBox,
+      badCenter,
+    });
+  }
+}
+
+async function auditCorridorObstacleEfficiency(createHeadlessGame, repoRoot, violations) {
+  const hitboxes = await import(pathToFileURL(path.join(repoRoot, 'src/core/hitboxes.js')).href);
+  if (typeof hitboxes.isObstacleReachable !== 'function') return;
+  const g = createHeadlessGame({ aspect: 16 / 9, seed: 0x5eed4001 });
+  const lists = [
+    ['S1', g.sceneryList],
+    ['S2', g.canyonSceneryList],
+    ['S3', g.jungleSceneryList],
+  ];
+  for (const [sector, list] of lists) {
+    for (let i = 0; i < list.length; i++) {
+      checkSinglePropEfficiency(list[i], sector, hitboxes, violations);
+    }
+  }
+}
+
 /** Runs all deterministic world-recording suites and validates all invariants. */
 export async function runWorldAudit({ repoRoot = REPO_ROOT, matrixTicks = 405, checkPhoto = true } = {}) {
   const { createHeadlessGame, seedMathRandom } = await import(
@@ -434,6 +483,7 @@ export async function runWorldAudit({ repoRoot = REPO_ROOT, matrixTicks = 405, c
       violations.push({ label: 'lifecycle_photo_pause', tick: a.tick, rule: 'photo_mode_freezes_world' });
     }
   }
+  await auditCorridorObstacleEfficiency(createHeadlessGame, repoRoot, violations);
 
   return { repoRoot, matrixTicks, frameCount, violations, scenarios };
 }

@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import {
+  CORRIDOR_BOUND_X,
+  CORRIDOR_MAX_REACH_Y,
+  CORRIDOR_MIN_REACH_Y,
+  CORRIDOR_REACH_X,
   ENEMY_HITBOXES,
   HIT_ZONE_ROLE,
   HIT_ZONE_SPEC,
@@ -14,9 +18,15 @@ import {
   getEnemyBroadphaseRadius,
   getEnemyHitboxProfile,
   getObstacleClassSpec,
+  hasReachableObstacleHitbox,
+  isObstacleBoxReachable,
 } from './entityHitboxes.js';
 
 export {
+  CORRIDOR_BOUND_X,
+  CORRIDOR_MAX_REACH_Y,
+  CORRIDOR_MIN_REACH_Y,
+  CORRIDOR_REACH_X,
   ENEMY_HITBOXES,
   HIT_ZONE_ROLE,
   HIT_ZONE_SPEC,
@@ -29,6 +39,7 @@ export {
   getEnemyBroadphaseRadius,
   getEnemyHitboxProfile,
   getObstacleClassSpec,
+  isObstacleBoxReachable,
 };
 
 /**
@@ -56,7 +67,7 @@ export const OBSTACLE_HITBOX = Object.freeze({
     legDamage: 18,
   }),
   bridge: Object.freeze({
-    deckHalfX: 36.0,
+    deckHalfX: 26.0,
     deckHeight: 1.5,
     deckDamage: 16,
     pierHalfXZ: 2.05,
@@ -66,25 +77,11 @@ export const OBSTACLE_HITBOX = Object.freeze({
     pylonOffsetY: 3.4,
   }),
   junglearch: Object.freeze({
-    deckHalfX: 38.0,
+    deckHalfX: 26.0,
     deckHeight: 2.1,
     deckDamage: 16,
     pierHalfXZ: 2.55,
     pierDamage: 18,
-  }),
-  bastion: Object.freeze({
-    baseHalfXZ: 5.2,
-    baseHalfY: 4.25,
-    towerHalfX: 2.5,
-    towerHalfY: 4.15,
-    towerHalfZ: 2.7,
-    towerCenterY: 12.35,
-    damage: 18,
-  }),
-  seastack: Object.freeze({
-    baseRadiusMul: 0.92,
-    topRadiusMul: 0.52,
-    damage: 18,
   }),
   butte: Object.freeze({
     ledgeHalfY: 1.5,
@@ -99,11 +96,6 @@ export const OBSTACLE_HITBOX = Object.freeze({
     halfY: 1.35,
     halfZ: 2.75,
     damage: 14,
-  }),
-  canyoncliff: Object.freeze({
-    baseHalfXZ: 10.5,
-    upperHalfXZ: 7.5,
-    damage: 20,
   }),
   raft: Object.freeze({
     centerY: 1.25,
@@ -154,10 +146,10 @@ export const OBSTACLE_HITBOX = Object.freeze({
     jettyDamage: 10,
   }),
   waterfall: Object.freeze({
-    wallCenterX: 32.0,
+    wallCenterX: 22.0,
     wallCenterY: 7.0,
     wallOffsetZ: -8.5,
-    wallHalfX: 14.0,
+    wallHalfX: 4.0,
     wallHalfY: 7.2,
     wallHalfZ: 11.0,
     damage: 18,
@@ -651,7 +643,12 @@ export function obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY = 0, outMt
   return obbIntersectsObb(obb, _yawObb, outMtv);
 }
 
-/** Emits each solid world-space box (center, half-extents, impact damage, optional yaw) of a scenery obstacle. */
+/** Emits each corridor-reachable solid world-space box of a scenery obstacle. */
 export function forEachObstacleHitbox(s, emit, pos = s?.currPos) {
   emitSceneryHitboxes(s, emit, pos, OBSTACLE_HITBOX);
+}
+
+/** O(1) cached SSOT check: true iff scenery prop `s` intersects the reachable corridor Ω. */
+export function isObstacleReachable(s) {
+  return hasReachableObstacleHitbox(s, OBSTACLE_HITBOX);
 }

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
+import { isObstacleReachable } from '../../src/core/hitboxes.js';
 import { SIM_EVENT } from '../../src/core/outbox.js';
 import { createHeadlessGame, installProbeShip, seedMathRandom } from './bootstrap.mjs';
 
@@ -111,11 +112,8 @@ const OBS_KINDS = [
   'oilrig',
   'bridge',
   'junglearch',
-  'bastion',
-  'seastack',
   'butte',
   'boulder',
-  'canyoncliff',
   'raft',
   'snag',
   'islet',
@@ -153,6 +151,7 @@ function encodeObstacles(g) {
   for (const s of list) {
     const kIdx = OBS_INDEX[s.kind];
     if (kIdx === undefined) continue;
+    if (!isObstacleReachable(s)) continue;
     if (s.currPos.z < -160 || s.currPos.z > 20) continue;
     const [p1, p2, p3] = encodeObstacleParams(s, s.mesh.userData || {});
     out.push(kIdx, r2(s.currPos.x), r2(s.currPos.y), r2(s.currPos.z), p1, p2, p3);

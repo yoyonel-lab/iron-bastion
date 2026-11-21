@@ -4,6 +4,7 @@ import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { SCENERY_BROADPHASE } from '../physics/entityHitboxes.js';
+import { isObstacleReachable } from '../core/hitboxes.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 
 const _mat4 = new THREE.Matrix4();
@@ -170,6 +171,7 @@ export function createSectorController({
       s.flybyDone = true;
       outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp((s.currPos.x - kin.shipPos.x) / 22, -0.9, 0.9), 0);
     }
+    if (!isObstacleReachable(s)) return;
     const bp = SCENERY_BROADPHASE[s.kind];
     if (!bp) return;
     if (Math.abs(kin.shipPos.z - s.currPos.z) > bp.rz || Math.abs(kin.shipPos.x - s.currPos.x) > bp.rx) return;
