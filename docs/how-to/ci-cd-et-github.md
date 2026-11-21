@@ -7,7 +7,7 @@ Ce guide explique comment configurer le dépôt GitHub distant et activer le pip
 Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`), cache `npm` et cache VitePress.
 
 1. **`qa-and-security`** *(t=0)* :
-   - Exécute `task check` (`gitleaks`, `sanitize_docs`, syntaxe `node --check` parallèle, CDN), `task qa` (Prettier, ESLint/SonarJS, complexité cognitive `<= 15`, `npm audit`/OSV, tests unitaires `>= 80 %` en parallèle), puis `DOCS_BASE=/iron-bastion/docs/ task doc:check`.
+   - Exécute `task check` (`gitleaks`, `sanitize_docs`, syntaxe `node --check` parallèle, CDN), `task qa` (Prettier, ESLint/SonarJS, complexité cognitive `<= 15`, `npm audit`/OSV, tests unitaires `>= 80 %` en parallèle), **`task test:world:invariants`** + **`task test:gameplay:feasibility`** (preuve de battabilité joueur humain `220 ms` sur 3 boss × 3 tiers + 3 corridors), `task st4d:extract`, puis `DOCS_BASE=/iron-bastion/docs/ task doc:check`.
    - Publie l'artifact `docs-dist` (`docs/.vitepress/dist`) consommé sans rebuild par `e2e-docs` et `deploy-o2switch`.
 2. **`e2e-desktop` (`matrix.shard: 1/3, 2/3, 3/3`) & `e2e-touch`** *(en parallèle dès t=0)* :
    - Exécutent `E2E_SHARD=<shard> task test:e2e` (3 shards WebGL sans contention SwiftShader) et `task test:e2e:touch` dans Chrome headless.

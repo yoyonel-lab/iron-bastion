@@ -54,6 +54,11 @@ jobs:
       - name: Run QA gate (parallel format, lint, cognitive, CVE, Unit >= 80%)
         run: task qa
 
+      - name: Verify 3D world invariants & predictive human gameplay feasibility
+        run: |
+          task test:world:invariants
+          task test:gameplay:feasibility
+
       - name: Verify ST4D dynamic constants manifest sync
         run: |
           task st4d:extract

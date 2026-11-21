@@ -25,11 +25,14 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task cognitive` | Vérifier la complexité cognitive par fonction (`<= 15`) |
 | `task cve` | Auditer `npm audit` (prod + dev), `OSV.dev three@0.170.0` et règles `.htaccess` |
 | `task test:unit` | Tests unitaires `node --test` avec couverture `c8 >= 80 %` par fichier |
+| `task test:world:invariants` | Vérifier formellement tous les invariants physiques 3D (S1/S2/S3, boss, mort/retry, photo) |
+| `task test:world:diff` | Comparer les trajectoires/états 3D contre une ref Git (`BASE_REF=...`) |
+| `task test:gameplay:feasibility` | Simuler un joueur humain (`220 ms` latence, vitesses réelles) sur les 3 boss (Tiers 1–3) & couloirs S1–S3 (preuve de faisabilité & TTK) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task qa` | Chaîne `format:check` + `lint` + `cognitive` + `cve` + `test:unit` |
-| `task verify` | Chaîne complète `check` + `qa` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
+| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
 
 ## Documentation & Benchmarks
 

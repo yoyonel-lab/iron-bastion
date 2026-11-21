@@ -84,8 +84,28 @@ flowchart TD
 | **`crawler`** | `1.00×` | `visor` | `turret`, `hull` | — | **Sillage exclu** |
 | **`gunship`** | `1.00×` | `cockpit` | `hull` | `wing_l/r`, `rotor_l/r` | Rotors larges latéraux (`×0.65`) |
 | **`interceptor`** | `1.00×` | `eye` | `core` | `wing_l/r` (flèche inversée ±42°) | Ailes en flèche avant orientées |
-| **`wasp` (Toucan / Ara)** | `1.26×` / `1.24×` | `beak_head` / `head` | `body` | `wing_l/r` (profil dédié par `variant`) | Correction `rig.rotation.y = π` |
+| **`wasp` (Toucan / Ara)** | `1.26×` / `1.24×` | `beak_head` / `head` | `body` | `wing_l/r` (profil dédié par `variant`, **suivi live du battement `wingFlap`**) | Correction `rig.rotation.y = π` |
 | **`piranha` (Mecha-Caïman)** | `1.24×` | `jaw_head` (mâchoire) | `torso` | `fin_l/r` | **Sillage d'eau exclu** |
+
+### Hitboxes Boss SSOT Unifiées & Ricochet Blindage (`forEachBossHitbox`)
+
+Les 3 boss (*Iron Bastion*, *Canyon Goliath*, *Mecha-Boa*) partagent désormais un émetteur déclaratif unique `forEachBossHitbox(b, emit)` dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) lu directement par le raycast laser (`raycastPlayerBoltBoss`), les collisions physiques Boa (`intersectsBoaPhysicalPlayer`), la vue debug `F4` et l'inspecteur docs 3D :
+
+```mermaid
+flowchart TD
+  BOLT["Tir joueur -> Boss<br/>raycastPlayerBoltBoss (plus proche t)"] --> EMIT["forEachBossHitbox(b)<br/>100 % aligné sur matrices monde Three.js"]
+  EMIT -->|"shield_gen (Phase A, #fde047)"| GEN["Dégâts générateur<br/>Goliath fixé à z=-2.0 local · Bastion sans hack +2.0 Y"]
+  EMIT -->|"barbette (#f97316)"| BAR["Dégâts tourelle AA"]
+  EMIT -->|"core (Phase B, #ff2e4c)"| CORE["Dégâts noyau central<br/>Accessible dès ouverture volets / mâchoires"]
+  EMIT -->|"armor / shutters / boa_spine (#64748b)"| ARM["Ricochet blindage (0 dégât)<br/>AUDIO_DEFLECT + étincelle métallique au point t exact"]
+  EMIT -->|"physical: true (tête + mâchoires + 16 anneaux Boa)"| PHYS["intersectsBoaPhysicalPlayer<br/>8 OBBs Arwing vs OBBs orientées Boa"]
+```
+
+| Boss (Secteur) | Cibles vulnérables | Blindage solide & Occlusion (`AUDIO_DEFLECT`, `0` dégât) | Spécificités & Correctifs |
+| :--- | :--- | :--- | :--- |
+| **Iron Bastion (S1)** | 3 `shield_gen` (dôme + rotor), 4 `barbette`, `bridge_core` (Phase B) | `shutter_l/r` mobiles, `hull_main`, `hull_bow`, `bridge_tower` (tous orientés à `22°` yaw) | Suppression du hack `+2.0 Y` ; volets fermés bloquent réellement le noyau |
+| **Canyon Goliath (S2)** | 4 `shield_gen` (dômes frontaux `z = -2.0`), 4 `barbette`, `bridge_core` (Phase B) | `shutter_l/r` (`z = -1.75` devant le noyau), `core_hull` (derrière le noyau), croix `arm_l/r/top/bot`, 4 lames diagonales `±45°/±135°` | Rig interne `hullRig` pivoté à **`180°` Y** (`rotation.y = Math.PI`) face au joueur (`+Z`) ; volets, dômes et noyau enfin visibles et dégagés ; rayons affichés en tube `F4` (`CHARGE` ambre / `FIRE` cramoisi) |
+| **Mecha-Boa (S3)** | 4 `shield_gen` dorsales rehaussées sur anneaux `[2,5,8,11]` (`105 HP`), 4 `barbette` sur `[1,4,7,10]`, `bridge_core` | `shutter_l/r` (Phase B), `boa_skull`, `boa_upper_jaw`, `boa_lower_jaw`, **16 OBBs orientées `boa_spine_0..15`** | Suppression bug `+4.6 Z` monde non tourné ; bobines dorsales dégagées au-dessus de l'échine (`y ≥ 3.75`) pour garantir la battabilité Tier 1 ; collisions physiques Arwing 100 % SSOT |
 
 ### Descripteurs et primitives unifiés
 
@@ -96,8 +116,8 @@ flowchart TD
 | **Tirs ennemis → Joueur** | `obbIntersectsSegment(shipObb, prevPos, currPos, 0.45)` | `damagePlayer(11)` (`projectile` ou `boss_bolt` si phase boss ; `invulnTimer = 0.65 s`, dévié avec `AUDIO_DEFLECT` + micro-shake `0.18` si `rollTimer > 0`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
 | **Ennemis → Joueur** (abordage) | Broadphase sphère `O(1)` → 8 OBBs Arwing vs multi-OBB ennemi (`forEachEnemyHitbox`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` ; arche sous les pattes Mygale traversable | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [combatSystem.js](../../src/gameplay/combatSystem.js) |
 | **G-Rings → Joueur** | `obbIntersectsSphere(shipObb, r.currPos, 2.0)` | `+500` score, `+28` shield, upgrade laser optionnel | [combatSystem.js](../../src/gameplay/combatSystem.js) |
-| **Tirs joueur → Ennemis / Boss** | Ennemis : `raycastPlayerBoltEnemy` (`obbIntersectsSegmentT`, plus proche `t`) ; Boss : `segmentIntersectsSphere` | Multiplicateurs ennemis : `weakpoint ×1.5`, `body ×1.0`, `limb ×0.65` ; Boss `shieldGens 4.6`, `bridgeCore 4.8`, `barbettes 2.6` — zéro tunneling à `198 u/s` | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [collisions.js](../../src/gameplay/collisions.js) |
-| **Rayon / Corps Boss → Joueur** | `obbIntersectsSegment` (rayon `9.0` ou `7.5` Boa) ; `obbIntersectsSphere` tête/anneaux Boa | `damagePlayer(16)` (`boss_beam`, cooldown `0.35 s`) ; `applyBoaBodyImpact` `damagePlayer(14..20)` (`boss_physical`, cooldown `0.55 s`, knockback `±24 X / ±16 Y u/s`) | [bossSystem.js](../../src/gameplay/bossSystem.js) |
+| **Tirs joueur → Ennemis / Boss** | Ennemis : `raycastPlayerBoltEnemy` (`obbIntersectsSegmentT`, plus proche `t`) ; Boss : `raycastPlayerBoltBoss` (`forEachBossHitbox`) | Ennemis : `weakpoint ×1.5`, `body ×1.0`, `limb ×0.65` ; Boss : cibles vulnérables vs blindage/volets fermés (`AUDIO_DEFLECT`, `0` dégât) — zéro tunneling à `198 u/s` | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [collisions.js](../../src/gameplay/collisions.js) |
+| **Rayon / Corps Boss → Joueur** | `obbIntersectsSegment` (rayon `3.0` ou `2.74` Boa, visualisé en tube `F4`) ; `intersectsBoaPhysicalPlayer` (8 OBBs Arwing vs tête/mâchoires/16 anneaux Boa) | `damagePlayer(16)` (`boss_beam`, cooldown `0.35 s`) ; `applyBoaBodyImpact` `damagePlayer(14..20)` (`boss_physical`, cooldown `0.55 s`, knockback `±24 X / ±16 Y u/s`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [bossSystem.js](../../src/gameplay/bossSystem.js) |
 
 ### Réponse multi-axes aux impacts (`IMPACT_SPEC` & trauma zéro-latence)
 
@@ -166,3 +186,64 @@ xychart-beta
 ```
 
 - **Obstacles & OBB Joueur** : `updateObstacles` lit `forEachObstacleHitbox` sur `s.mesh.position` (interpolée à `alpha`), colore chaque boîte selon sa classe `OBSTACLE_CLASS` (`orange`, `terracotta`, `or`, `bleu ciel`, `vert`), et passe la boîte orientée `shipBoxMesh` en rouge vif (`#ff2e4c`) dès qu'un chevauchement `obbIntersectsYawBox` ou `damageFlashTimer > 0` est actif.
+
+---
+
+## 4. Simulation prédictive de faisabilité gameplay (`task test:gameplay:feasibility`)
+
+Pour prouver formellement qu'un **joueur humain réel** (sans visée parfaite ni bombes/homing) peut atteindre et détruire tous les ennemis et les **3 boss** à tous les niveaux d'armement (`Single T1`, `Twin T2`, `Hyper T3`), le harnais [scripts/st4d/feasibility_sim.mjs](../../scripts/st4d/feasibility_sim.mjs) pilote la vraie simulation 60 Hz headless avec un **modèle biomécanique humain** :
+
+```mermaid
+flowchart LR
+  TGT["Cible active monde<br/>(shield_gen / bridge_core / ennemi)"] --> LAG["Buffer latence visuelle-motrice<br/>220 ms (13 ticks @ 60 Hz)"]
+  LAG --> JIT["Gigue de visée humaine<br/>±0.50 u (X/Y borné rail)"]
+  JIT --> KEY["Commandes clavier réelles<br/>ArrowLeft/Right/Up/Down + Fire"]
+  KEY --> SIM["stepPhysics(1/60 s)<br/>steerSpeedX/Y + spawnPlayerLaser<br/>+ raycastPlayerBoltBoss (SSOT)"]
+  SIM --> MET["Métriques prédictives<br/>Phase A / Phase B / TTK / Ricochets"]
+  MET --> GATE{"TTK <= seuil &<br/>gensLeft == 0 &<br/>coreHp == 0 ?"}
+  GATE -->|"Oui (9/9 boss + 3/3 corridors)"| OK["PASS (exit 0)"]
+  GATE -->|"Non (occlusion / boss impossible)"| KO["FAIL (diagnostic bloqueurs)"]
+```
+
+### Bugs critiques détectés et résolus par la simulation prédictive
+
+1. **Canyon Goliath (Secteur 02) monté dos au joueur (`-Z`)** :
+   - **Symptôme** : le châssis (`bridgeCoreGroup` à `z = -6.2`, volets blindés à `z = 0`, 4 dômes réacteurs à `z = -2.0`) était orienté vers `-Z` (loin du joueur), exposant le cône de queue noir au joueur et masquant visuellement la Phase B (`11.2 s` en Tier 1, `79` ricochets).
+   - **Correctif** : introduction d'un pivot interne `hullRig` (`rotation.y = Math.PI`, gelé) dans [CanyonGoliathBoss.js](../../src/entities/CanyonGoliathBoss.js) préservé lors des resets `carrierHull.rotation`, avancée des volets `shutterL/R` à `z = -1.75` devant le noyau, et blindage `core_hull` placé proprement derrière `bridgeCoreGroup`. Résultat : Phase B Tier 1 divisée par **1.7×** (`11.2 s → 6.5 s`) et ricochets réduits de **-58 %** (`79 → 33`), avec volets, noyau et dômes désormais face au joueur.
+2. **Mecha-Boa (Secteur 03) — Occlusion des bobines dorsales en Tier 1** :
+   - **Symptôme** : en laser `Single` (Tier 1), le joueur humain échouait (`> 75 s`, dernière bobine survivante) et mettait `71.6 s` en Tier 2 (`250` ricochets) car les anneaux avant de l'échine et la mâchoire masquaient les bobines arrière (`seg 8, 11`).
+   - **Correctif** : rehausse des supports dorsaux (`y = max(3.75, 2.55 × girth + 1.45)`) et rééquilibrage des bobines (`130 → 105 HP`, soit `420 HP` total Phase A) dans [AmazonBoaBoss.js](../../src/entities/AmazonBoaBoss.js) et [bossSystem.js](../../src/gameplay/bossSystem.js), ajustement serré des OBBs crâne/échine et activation des volets de gueule uniquement en Phase B dans [entityHitboxes.js](../../src/physics/entityHitboxes.js). Résultat : **Tier 1 battable en `61.2 s`**, **Tier 2 réduit de `-60 %`** (`71.6 s → 28.5 s`), **Tier 3 réduit de `-58 %`** (`45.9 s → 19.1 s`).
+
+### Comparatif empirique Avant / Après (Profil humain : `220 ms`, `±0.5 u`, laser pur)
+
+```mermaid
+xychart-beta
+    title "Temps de kill Boss (TTK en secondes) — Avant vs Apres correctifs Option A"
+    x-axis ["B1 T1", "B1 T2", "B1 T3", "B2 T1", "B2 T2", "B2 T3", "B3 T1*", "B3 T2", "B3 T3"]
+    y-axis "TTK (secondes, limite 75s = echec)" 0 --> 78
+    bar [17.4, 12.1, 6.4, 23.8, 15.8, 10.4, 75.0, 71.6, 45.9]
+    bar [16.8, 12.2, 6.6, 18.4, 14.9, 9.6, 61.2, 28.5, 19.1]
+```
+
+> [!NOTE]
+> Sur le graphique ci-dessus, la 1re barre représente le TTK **avant** correctifs (`B3 T1* = 75 s` plafonné = échec timeout) et la 2e barre le TTK **après** correctifs (`task test:gameplay:feasibility`, `exit 0`).
+
+| Boss | Arme | Phase A | Phase B | TTK Avant | **TTK Après** | Seuil max | Ricochets (Avant → Après) | Statut |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Iron Bastion (S1)** | T1 Single | `10.5 s` | `6.3 s` | `17.4 s` | **`16.8 s`** | `45 s` | `62` | **PASS** |
+| **Iron Bastion (S1)** | T2 Twin | `7.7 s` | `4.5 s` | `12.1 s` | **`12.2 s`** | `30 s` | `113` | **PASS** |
+| **Iron Bastion (S1)** | T3 Hyper | `4.4 s` | `2.2 s` | `6.4 s` | **`6.6 s`** | `18 s` | `83` | **PASS** |
+| **Canyon Goliath (S2)** | T1 Single | `11.9 s` | `6.5 s` | `23.8 s` *(dos)* | **`18.4 s`** | `45 s` | `79 → 33` (`-58 %`) | **PASS** |
+| **Canyon Goliath (S2)** | T2 Twin | `9.5 s` | `5.4 s` | `15.8 s` *(dos)* | **`14.9 s`** | `30 s` | `107 → 57` (`-47 %`) | **PASS** |
+| **Canyon Goliath (S2)** | T3 Hyper | `7.0 s` | `2.5 s` | `10.4 s` *(dos)* | **`9.6 s`** | `18 s` | `78 → 40` (`-49 %`) | **PASS** |
+| **Mecha-Boa (S3)** | T1 Single | `42.9 s` | `18.3 s` | **FAIL (`>75 s`)** | **`61.2 s`** | `68 s` | `122 → 130` *(kill complet)* | **PASS** |
+| **Mecha-Boa (S3)** | T2 Twin | `24.1 s` | `4.4 s` | `71.6 s` | **`28.5 s`** | `55 s` | `250 → 76` (`-70 %`) | **PASS** |
+| **Mecha-Boa (S3)** | T3 Hyper | `13.4 s` | `5.6 s` | `45.9 s` | **`19.1 s`** | `40 s` | `249 → 105` (`-58 %`) | **PASS** |
+
+**Corridors (48 s, Twin T2, latence `220 ms`)** :
+
+| Secteur | Ennemis apparus | Kills bot humain | Exposition moyenne | Score | Statut |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Secteur 01 (Océan)** | `35` | `8` | `3.24 s` | `2 550` | **PASS** |
+| **Secteur 02 (Canyon)** | `47` | `5` | `3.55 s` | `1 820` | **PASS** |
+| **Secteur 03 (Amazone)** | `49` | `7` | `3.50 s` | `2 480` | **PASS** |

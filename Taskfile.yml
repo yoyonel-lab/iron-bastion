@@ -92,6 +92,11 @@ tasks:
     cmds:
       - node ./scripts/verify_world.mjs diff "{{.BASE_REF}}"
 
+  test:gameplay:feasibility:
+    desc: Simuler un joueur humain (latence 220ms, vitesses réelles) sur les 3 boss (Tiers 1-3) et couloirs S1-S3 pour prouver la faisabilité/TTK
+    cmds:
+      - node ./scripts/st4d/feasibility_sim.mjs
+
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:
@@ -180,10 +185,11 @@ tasks:
       - task: test:unit:fast
 
   verify:
-    desc: Exécuter toutes les vérifications (check + qa + test:e2e + test:e2e:touch + test:e2e:docs)
+    desc: Exécuter toutes les vérifications (check + qa + test:gameplay:feasibility + test:e2e + test:e2e:touch + test:e2e:docs)
     cmds:
       - task: check
       - task: qa
+      - task: test:gameplay:feasibility
       - task: test:e2e
       - task: test:e2e:touch
       - task: test:e2e:docs
