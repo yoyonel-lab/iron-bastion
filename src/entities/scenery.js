@@ -307,6 +307,7 @@ export function createSpeedLines(scene, count = 68) {
   });
   const lines = new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false;
+  lines.visible = false;
   scene.add(lines);
 
   return {

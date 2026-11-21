@@ -52,12 +52,36 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
     liveTime: 1.25,
     ...ctx,
   });
+  assert.equal(ctx.speedLines.lines.visible, true);
+  assert.ok(ctx.speedLines.mat.opacity > 0.15);
   assert.ok(ctx.speedLines.lines.geometry.attributes.position.version > 0);
   ctx.kin.camShake.set(0.3, 0.2, 0.1);
   ctx.kin.shipJolt.set(0.1, -0.1, 0);
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.28, ...ctx });
   forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.3, ...ctx });
+
+  // Boss combat has zero forward Z-scroll -> speedLines hidden unless warpLinesBoost > 0
+  const verBeforeBoss = ctx.speedLines.lines.geometry.attributes.position.version;
+  forceGameState(ctx.state, GAME_STATE.BOSS_COMBAT);
+  ctx.state.warpLinesBoost = 0;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 2.0, ...ctx });
+  assert.equal(ctx.speedLines.lines.visible, false);
+  assert.equal(ctx.speedLines.lines.geometry.attributes.position.version, verBeforeBoss);
+
+  // Stage warp re-enables speedLines even from activePhase === 2
+  forceGameState(ctx.state, GAME_STATE.STAGE_WARP);
+  ctx.state.warpLinesBoost = 1;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 2.5, ...ctx });
+  assert.equal(ctx.speedLines.lines.visible, true);
+  assert.ok(ctx.speedLines.mat.opacity > 0.35);
+
+  // Corridor deceleration to approach speed (<= 14) fades speedLines out
+  forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);
+  ctx.state.warpLinesBoost = 0;
+  ctx.state.worldSpeed = 14;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 3.0, ...ctx });
+  assert.equal(ctx.speedLines.lines.visible, false);
 });
 
 test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {

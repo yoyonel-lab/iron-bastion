@@ -117,13 +117,22 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
   }
 }
 
-function updateSpeedLines(speedLines, state, thrustNorm, liveTime) {
-  if (!speedLines || !getStateCaps(state.fsm.current).started) return;
+function updateSpeedLines(speedLines, state, liveTime) {
+  if (!speedLines) return;
+  const started = getStateCaps(state.fsm.current).started;
   const warp = state.warpLinesBoost || 0;
-  const scrollPhase = (state.fsm.activePhase === 1 ? state.worldScrollZ : liveTime * 68) + warp * liveTime * 95;
-  const streakLenScale = 0.9 + thrustNorm * 1.65 + warp * 2.4;
+  const scrollSpeed = state.fsm.activePhase === 1 ? Math.max(0, state.worldSpeed || 0) : 0;
+  const speedFactor = clamp((scrollSpeed - 14) / 58, 0, 1.5);
+  const opacity = clamp(speedFactor * 0.23 + warp * 0.45, 0, 0.78);
+  if (!started || opacity <= 0.005) {
+    speedLines.lines.visible = false;
+    return;
+  }
+  speedLines.lines.visible = true;
+  const scrollPhase = state.worldScrollZ + warp * liveTime * 95;
+  const streakLenScale = 0.75 + speedFactor * 1.11 + warp * 2.4;
   const yOff = state.plateauY || 0;
-  speedLines.mat.opacity = clamp(0.1 + thrustNorm * 0.22 + warp * 0.35, 0.08, 0.78);
+  speedLines.mat.opacity = opacity;
   const pos = speedLines.positions;
   const seeds = speedLines.seeds;
   for (let i = 0; i < seeds.length; i++) {
@@ -295,7 +304,7 @@ export function applyInterpolatedTransforms({
     orbitControls.update();
   }
 
-  updateSpeedLines(speedLines, state, thrustNorm, liveTime);
+  updateSpeedLines(speedLines, state, liveTime);
   const activeScenery =
     state.level === 3 && jungleSceneryList.length > 0
       ? jungleSceneryList
