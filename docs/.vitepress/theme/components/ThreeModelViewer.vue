@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
+import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
 
 const props = defineProps({
   initialModel: { type: String, default: 'arwing' },
@@ -8,37 +9,45 @@ const props = defineProps({
 });
 
 const models = [
-  { id: 'arwing', label: 'Arwing MK-IV (Player)', dist: 9 },
+  { id: 'arwing', label: 'Arwing MK-IV (Player — 8 OBBs)', dist: 9 },
   { id: 'xfoil', label: 'Venom X-Foil (Sector 01)', dist: 7.5 },
   { id: 'frigate', label: 'Crimson Frigate (Sector 01)', dist: 16 },
   { id: 'skimmer', label: 'Hydro-Skimmer (Sector 01)', dist: 7.5 },
   { id: 'interceptor', label: 'Canyon Interceptor (Sector 02)', dist: 7.5 },
   { id: 'crawler', label: 'River Crawler (Sector 02)', dist: 8.5 },
   { id: 'gunship', label: 'Canyon Gunship (Sector 02)', dist: 12 },
-  { id: 'wasp', label: 'Jungle Canopy Wasp (Sector 03)', dist: 7.5 },
-  { id: 'piranha', label: 'River Piranha Skimmer (Sector 03)', dist: 7.5 },
-  { id: 'cayman', label: 'Cayman Canopy Gunship (Sector 03)', dist: 12 },
+  { id: 'wasp', label: 'Mecha-Toucan (Sector 03 — v0)', dist: 9 },
+  { id: 'wasp_macaw', label: 'Mecha-Ara Macaw (Sector 03 — v1)', dist: 10 },
+  { id: 'piranha', label: 'Mecha-Caiman Skimmer (Sector 03)', dist: 9.5 },
+  { id: 'cayman', label: 'Mecha-Mygale Spider-Robot (Sector 03 — 11 OBBs)', dist: 12 },
   { id: 'bastion', label: 'Iron Bastion Boss (Sector 01)', dist: 46 },
   { id: 'goliath', label: 'Canyon Goliath Boss (Sector 02)', dist: 38 },
   { id: 'boa', label: 'Mecha-Boa Constrictor Boss (Sector 03)', dist: 52 },
-  { id: 'oilrig', label: 'Offshore Oil Rig (Megascenery)', dist: 42 },
-  { id: 'radar', label: 'Marine Radar Bastion', dist: 34 },
-  { id: 'bridge', label: 'Red Canyon Bridge', dist: 48 },
-  { id: 'butte', label: 'Arizona Canyon Butte', dist: 36 },
-  { id: 'junglearch', label: 'Guiana Mossy Arch (Sector 03)', dist: 48 },
-  { id: 'junglebank', label: 'Amazon Rainforest Bank (Sector 03)', dist: 38 },
-  { id: 'snag', label: 'Petit-Saut Flooded Snags (Sector 03)', dist: 22 },
-  { id: 'islet', label: 'Kourou River Islet (Sector 03)', dist: 24 },
-  { id: 'waterfall', label: 'Guiana Plateau Waterfall (Sector 03)', dist: 62 },
+  { id: 'oilrig', label: 'Offshore Oil Rig (heavy_structure)', dist: 42 },
+  { id: 'radar', label: 'Marine Radar Bastion (heavy_structure)', dist: 34 },
+  { id: 'seastack', label: 'Offshore Sea Stack (rock_terrain)', dist: 28 },
+  { id: 'bridge', label: 'Red Canyon Bridge (heavy_structure)', dist: 48 },
+  { id: 'butte', label: 'Arizona Canyon Butte (rock_terrain)', dist: 36 },
+  { id: 'boulder', label: 'River Canyon Boulder (rock_terrain)', dist: 14 },
+  { id: 'junglearch', label: 'Guiana Mossy Arch (rock_terrain)', dist: 48 },
+  { id: 'junglebank', label: 'Amazon Rainforest Bank (décor)', dist: 38 },
+  { id: 'snag', label: 'Petit-Saut Flooded Snags (timber_structure)', dist: 22 },
+  { id: 'islet', label: 'Kourou River Islet (rock + timber + foliage)', dist: 24 },
+  { id: 'carbet', label: 'Riverside Carbet Hut (timber_structure)', dist: 18 },
+  { id: 'raft', label: 'Amazon River Raft (floating_vessel)', dist: 14 },
+  { id: 'pirogue', label: 'Amazon River Pirogue (floating_vessel)', dist: 14 },
+  { id: 'waterfall', label: 'Guiana Plateau Waterfall (rock_terrain)', dist: 62 },
   { id: 'gring', label: 'G-Rings (Standard & Upgrade)', dist: 12 },
 ];
 
 const selected = ref(props.initialModel);
 const autoRotate = ref(true);
 const wireframe = ref(false);
+const showHitboxes = ref(true);
 const pomEnabled = ref(true);
 const animateParts = ref(true);
 const stats = ref({ meshes: 0, tris: 0 });
+const hitboxSummary = ref({ count: 0, badges: [] });
 const containerRef = ref(null);
 
 let renderer = null;
@@ -47,6 +56,9 @@ let camera = null;
 let controls = null;
 let currentRoot = null;
 let currentAnim = null;
+let currentSyncHitbox = null;
+let hitboxOverlay = null;
+let shipCompound = null;
 let reliefUniform = { value: 0.016 };
 let viewerLoop = null;
 let resizeObs = null;
@@ -80,14 +92,20 @@ function loadModel(id) {
     scene.remove(currentRoot);
     currentRoot = null;
     currentAnim = null;
+    currentSyncHitbox = null;
   }
   const entry = models.find((m) => m.id === id) || models[0];
   const built = builders.build(entry.id);
   currentRoot = built.root;
   currentAnim = built.step || null;
+  currentSyncHitbox = built.syncHitbox || null;
   scene.add(currentRoot);
   applyWireframe(currentRoot, wireframe.value);
   countGeometry(currentRoot);
+  if (hitboxOverlay) {
+    hitboxOverlay.group.visible = showHitboxes.value;
+    hitboxSummary.value = currentSyncHitbox ? currentSyncHitbox() : hitboxOverlay.clear();
+  }
 
   const d = entry.dist;
   camera.position.set(d * 0.72, d * 0.38, d * 0.72);
@@ -97,6 +115,9 @@ function loadModel(id) {
 
 watch(selected, (id) => loadModel(id));
 watch(wireframe, (v) => applyWireframe(currentRoot, v));
+watch(showHitboxes, (v) => {
+  if (hitboxOverlay) hitboxOverlay.group.visible = v;
+});
 watch(pomEnabled, (v) => {
   reliefUniform.value = v ? 0.016 : 0.0;
 });
@@ -138,6 +159,52 @@ onMounted(async () => {
 
   textures = buildTextures();
   const materials = createMaterialLibrary(textures, reliefUniform);
+  hitboxOverlay = createPhysicsHitboxOverlay(THREE);
+  shipCompound = hitboxOverlay.createShipCompoundObb();
+
+  const makeEnemyEntry = (kind, root, variant = 0) => {
+    const proxy = {
+      kind,
+      variant,
+      baseScale: root.scale.x || 1,
+      currPos: root.position,
+      currQuat: root.quaternion,
+      wingFlap: 0,
+      spiderLift: 0,
+    };
+    const anim = root.userData?.anim;
+    const step = anim
+      ? (t) => {
+          if (anim.type === 'bird') {
+            const flap = Math.sin(t * 5.2) * 0.48;
+            anim.wingL.rotation.z = -flap;
+            anim.wingR.rotation.z = flap;
+            proxy.wingFlap = flap;
+          } else if (anim.type === 'caiman') {
+            anim.jawPivot.rotation.x = -(0.14 + Math.max(0, Math.sin(t * 4.0)) * 0.38);
+          } else if (anim.type === 'spider') {
+            anim.coreSpinner.rotation.y = t * 3.2;
+            const lift = Math.max(0, Math.sin(t * 2.4));
+            anim.legsPivot.position.y = lift * -0.26;
+            anim.legsPivot.rotation.x = lift * 0.24;
+            proxy.spiderLift = lift;
+          } else if (anim.type === 'gunship') {
+            anim.rotorL.rotation.z = t * 14.0;
+            anim.rotorR.rotation.z = -t * 14.0;
+          }
+        }
+      : null;
+    return {
+      root,
+      step,
+      syncHitbox: () => hitboxOverlay.syncEnemy(proxy),
+    };
+  };
+  const makeObstacleEntry = (kind, root, step = null) => ({
+    root,
+    step,
+    syncHitbox: () => hitboxOverlay.syncObstacle({ kind, mesh: root }),
+  });
 
   builders = {
     build(id) {
@@ -154,17 +221,27 @@ onMounted(async () => {
             const pulse = 1 + Math.sin(t * 38) * 0.1;
             rig.plumeGroup.scale.set(1.05, 1.05, 1.2 * pulse);
           },
+          syncHitbox: () =>
+            hitboxOverlay.syncShip(
+              shipCompound,
+              rig.shipRoot.position,
+              rig.attitudePivot.quaternion,
+              rig.rollSpinPivot.quaternion,
+              false,
+              rig.shipRoot.scale.x
+            ),
         };
       }
-      if (id === 'xfoil') return { root: enemies.createXFoilMesh(textures) };
-      if (id === 'frigate') return { root: enemies.createFrigateMesh(textures) };
-      if (id === 'skimmer') return { root: enemies.createHydroSkimmerMesh(textures) };
-      if (id === 'interceptor') return { root: enemies.createInterceptorMesh(textures) };
-      if (id === 'crawler') return { root: enemies.createCrawlerMesh(textures) };
-      if (id === 'gunship') return { root: enemies.createGunshipMesh(textures) };
-      if (id === 'wasp') return { root: enemies.createWaspMesh(textures) };
-      if (id === 'piranha') return { root: enemies.createPiranhaMesh(textures) };
-      if (id === 'cayman') return { root: enemies.createCaymanMesh(textures) };
+      if (id === 'xfoil') return makeEnemyEntry('xfoil', enemies.createXFoilMesh(textures));
+      if (id === 'frigate') return makeEnemyEntry('frigate', enemies.createFrigateMesh(textures));
+      if (id === 'skimmer') return makeEnemyEntry('skimmer', enemies.createHydroSkimmerMesh(textures));
+      if (id === 'interceptor') return makeEnemyEntry('interceptor', enemies.createInterceptorMesh(textures));
+      if (id === 'crawler') return makeEnemyEntry('crawler', enemies.createCrawlerMesh(textures));
+      if (id === 'gunship') return makeEnemyEntry('gunship', enemies.createGunshipMesh(textures));
+      if (id === 'wasp') return makeEnemyEntry('wasp', enemies.createWaspMesh(textures, 0), 0);
+      if (id === 'wasp_macaw') return makeEnemyEntry('wasp', enemies.createWaspMesh(textures, 1), 1);
+      if (id === 'piranha') return makeEnemyEntry('piranha', enemies.createPiranhaMesh(textures));
+      if (id === 'cayman') return makeEnemyEntry('cayman', enemies.createCaymanMesh(textures));
       if (id === 'bastion') {
         const b = createIronBastionBoss(materials);
         b.root.visible = true;
@@ -178,6 +255,7 @@ onMounted(async () => {
               g.rotor.rotation.x = t * 1.3;
             }
           },
+          syncHitbox: () => hitboxOverlay.syncBoss(b),
         };
       }
       if (id === 'goliath') {
@@ -198,6 +276,7 @@ onMounted(async () => {
             const s = 0.85 + Math.sin(t * 6) * 0.25;
             g.beamChargeOrb.scale.setScalar(s);
           },
+          syncHitbox: () => hitboxOverlay.syncBoss(g),
         };
       }
       if (id === 'boa') {
@@ -216,50 +295,55 @@ onMounted(async () => {
             }
             boa.coreSphere.rotation.y = t * 2.2;
           },
+          syncHitbox: () => hitboxOverlay.syncBoss(boa),
         };
       }
       if (id === 'oilrig') {
         const rig = scenery.createOffshoreOilRig(materials);
         rig.position.set(0, -10, 0);
-        return {
-          root: rig,
-          step(t) {
-            const ud = rig.userData;
-            const flick = 0.85 + Math.sin(t * 25) * 0.22;
-            ud.flareFlame.scale.set(0.9 + flick * 0.2, flick * 1.18, 0.9 + flick * 0.2);
-            ud.strobe.visible = Math.sin(t * 4.5) > 0;
-            for (let i = 0; i < ud.puffs.length; i++) {
-              const cyc = (t * 0.45 + i * 0.25) % 1;
-              ud.puffs[i].position.set(cyc * 3.8, cyc * 9.0, 0);
-              ud.puffs[i].scale.setScalar(0.8 + cyc * 1.4);
-            }
-          },
-        };
+        return makeObstacleEntry('oilrig', rig, (t) => {
+          const ud = rig.userData;
+          const flick = 0.85 + Math.sin(t * 25) * 0.22;
+          ud.flareFlame.scale.set(0.9 + flick * 0.2, flick * 1.18, 0.9 + flick * 0.2);
+          ud.strobe.visible = Math.sin(t * 4.5) > 0;
+          for (let i = 0; i < ud.puffs.length; i++) {
+            const cyc = (t * 0.45 + i * 0.25) % 1;
+            ud.puffs[i].position.set(cyc * 3.8, cyc * 9.0, 0);
+            ud.puffs[i].scale.setScalar(0.8 + cyc * 1.4);
+          }
+        });
       }
       if (id === 'radar') {
         const rad = scenery.createRadarBastion(materials);
         rad.position.set(0, -8, 0);
-        return {
-          root: rad,
-          step(t) {
-            rad.userData.radarDish.rotation.y = t * 1.5;
-          },
-        };
+        return makeObstacleEntry('bastion', rad, (t) => {
+          rad.userData.radarDish.rotation.y = t * 1.5;
+        });
+      }
+      if (id === 'seastack') {
+        const st = scenery.createSeaStack(materials, true);
+        st.position.set(0, -8, 0);
+        return makeObstacleEntry('seastack', st);
       }
       if (id === 'bridge') {
         const br = canyonScenery.createCanyonBridge(materials);
         br.position.set(0, -8, 0);
-        return { root: br };
+        return makeObstacleEntry('bridge', br);
       }
       if (id === 'butte') {
         const bt = canyonScenery.createDesertButte(materials, true);
         bt.position.set(0, -10, 0);
-        return { root: bt };
+        return makeObstacleEntry('butte', bt);
+      }
+      if (id === 'boulder') {
+        const bd = canyonScenery.createRiverBoulder(materials);
+        bd.position.set(0, -1, 0);
+        return makeObstacleEntry('boulder', bd);
       }
       if (id === 'junglearch') {
         const ar = jungleScenery.createJungleArch(materials);
         ar.position.set(0, -8, 0);
-        return { root: ar };
+        return makeObstacleEntry('junglearch', ar);
       }
       if (id === 'junglebank') {
         const bk = jungleScenery.createJungleBank(materials, 0);
@@ -269,23 +353,35 @@ onMounted(async () => {
       if (id === 'snag') {
         const sn = jungleScenery.createFloodedSnags(materials, 1);
         sn.position.set(0, -6, 0);
-        return { root: sn };
+        return makeObstacleEntry('snag', sn);
       }
       if (id === 'islet') {
         const isl = jungleScenery.createJungleIslet(materials, 0);
         isl.position.set(0, -4, 0);
-        return { root: isl };
+        return makeObstacleEntry('islet', isl);
+      }
+      if (id === 'carbet') {
+        const cb = jungleScenery.createRiversideCarbet(materials, 0);
+        cb.position.set(0, -2, 0);
+        return makeObstacleEntry('carbet', cb);
+      }
+      if (id === 'raft') {
+        const rf = jungleScenery.createRiverRaft(materials, 0);
+        rf.position.set(0, -1, 0);
+        return makeObstacleEntry('raft', rf);
+      }
+      if (id === 'pirogue') {
+        const pr = jungleScenery.createRiverRaft(materials, 1);
+        pr.position.set(0, -1, 0);
+        return makeObstacleEntry('raft', pr);
       }
       if (id === 'waterfall') {
         const wf = jungleScenery.createBossWaterfallBackdrop(materials);
         wf.visible = true;
         wf.position.set(0, -14, 0);
-        return {
-          root: wf,
-          step(t) {
-            if (wf.userData.waterfallMat) wf.userData.waterfallMat.uniforms.uTime.value = t;
-          },
-        };
+        return makeObstacleEntry('waterfall', wf, (t) => {
+          if (wf.userData.waterfallMat) wf.userData.waterfallMat.uniforms.uTime.value = t;
+        });
       }
       const grp = new THREE.Group();
       const rStd = scenery.createGRing(false);
@@ -299,6 +395,7 @@ onMounted(async () => {
           rStd.rotation.z = t * 2.0;
           rUpg.rotation.z = -t * 2.0;
         },
+        syncHitbox: () => hitboxOverlay.syncGRings([[-4.2, 0, 0], [4.2, 0, 0]]),
       };
     },
   };
@@ -306,6 +403,7 @@ onMounted(async () => {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b1422);
   scene.add(new THREE.GridHelper(48, 24, 0x264b73, 0x162942));
+  scene.add(hitboxOverlay.group);
 
   const sun = new THREE.DirectionalLight(0xffdfb0, 2.4);
   sun.position.set(-14, 18, 12);
@@ -340,7 +438,10 @@ onMounted(async () => {
 
   const t0 = performance.now();
   const tick = (now) => {
-    if (animateParts.value && currentAnim) currentAnim((now - t0) * 0.001);
+    if (animateParts.value && currentAnim) {
+      currentAnim((now - t0) * 0.001);
+      if (showHitboxes.value && currentSyncHitbox) currentSyncHitbox();
+    }
     controls.update();
     renderer.render(scene, camera);
   };
@@ -348,6 +449,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  hitboxOverlay?.dispose();
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
 });
 </script>
@@ -358,11 +460,18 @@ onBeforeUnmount(() => {
       <select v-model="selected" class="tv-select" aria-label="Modèle 3D">
         <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
       </select>
+      <label class="tv-check"><input v-model="showHitboxes" type="checkbox" /> Hitboxes Physique</label>
       <label class="tv-check"><input v-model="autoRotate" type="checkbox" /> Rotation</label>
       <label class="tv-check"><input v-model="animateParts" type="checkbox" /> Animation</label>
       <label class="tv-check"><input v-model="pomEnabled" type="checkbox" /> Relief POM</label>
       <label class="tv-check"><input v-model="wireframe" type="checkbox" /> Wireframe</label>
       <span class="tv-stats">{{ stats.meshes }} draw calls &middot; {{ stats.tris }} tris</span>
+    </div>
+    <div v-if="showHitboxes && hitboxSummary.count > 0" class="tv-hitbox-legend">
+      <span class="tv-hb-count">SSOT Physique : {{ hitboxSummary.count }} volumes</span>
+      <span v-for="b in hitboxSummary.badges" :key="b.label" class="tv-hb-badge">
+        <i class="tv-hb-dot" :style="{ background: b.color }"></i>{{ b.label }}
+      </span>
     </div>
     <div ref="containerRef" class="three-viewer-canvas" :style="{ height: height + 'px' }"></div>
   </div>
@@ -404,6 +513,37 @@ onBeforeUnmount(() => {
   font-family: var(--vp-font-family-mono);
   font-size: 12px;
   color: var(--vp-c-text-2);
+}
+.tv-hitbox-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: rgba(9, 17, 30, 0.94);
+  border-bottom: 1px solid rgba(120, 170, 255, 0.16);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.tv-hb-count {
+  font-family: var(--vp-font-family-mono);
+  font-weight: 600;
+  color: #38f8c4;
+}
+.tv-hb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.tv-hb-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
 }
 .three-viewer-canvas {
   width: 100%;

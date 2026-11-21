@@ -21,6 +21,12 @@
       </div>
       <div class="toolbar-group">
         <button class="ctrl-btn roll-btn" @click="triggerBarrelRoll">Tonneau Défensif (G-Diffuser)</button>
+        <button class="ctrl-btn" :class="{ active: showHitboxes }" @click="toggleHitboxes">
+          Hitboxes 8-OBB : {{ showHitboxes ? 'ON' : 'OFF' }}
+        </button>
+        <button v-if="showHitboxes" class="ctrl-btn" :class="{ active: showBroadphase }" @click="showBroadphase = !showBroadphase">
+          Broadphase : {{ showBroadphase ? 'ON' : 'OFF' }}
+        </button>
         <button class="ctrl-btn" :class="{ active: showReticles }" @click="toggleReticles">
           Réticules 3D : {{ showReticles ? 'ON' : 'OFF' }}
         </button>
@@ -53,8 +59,8 @@
       <div class="hud-overlay">
         <span class="hud-chip">7 Buckets Matériaux Fusionnés</span>
         <span class="hud-chip">G-Diffuser Cant : ±12.6°</span>
+        <span class="hud-chip">Hitboxes SSOT : 8 OBBs (~10.1 u³)</span>
         <span class="hud-chip">Envergure : 10.56 m</span>
-        <span class="hud-chip">Longueur : 10.90 m</span>
       </div>
     </div>
   </div>
@@ -63,6 +69,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
+import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
 
 defineProps({
   height: { type: Number, default: 440 },
@@ -76,6 +83,8 @@ const bank = ref(0);
 const yaw = ref(0);
 const autoFly = ref(true);
 const showReticles = ref(true);
+const showHitboxes = ref(true);
+const showBroadphase = ref(false);
 
 let renderer = null;
 let scene = null;
@@ -87,6 +96,8 @@ let viewerLoop = null;
 let resizeObs = null;
 let rollTimer = 0;
 let bucketMeshes = [];
+let hitboxOverlay = null;
+let shipCompound = null;
 
 function setCamera(preset) {
   camPreset.value = preset;
@@ -120,6 +131,11 @@ function toggleReticles() {
     rig.reticleNear.visible = showReticles.value;
     rig.reticleFar.visible = showReticles.value;
   }
+}
+
+function toggleHitboxes() {
+  showHitboxes.value = !showHitboxes.value;
+  if (hitboxOverlay) hitboxOverlay.group.visible = showHitboxes.value;
 }
 
 onMounted(async () => {
@@ -165,6 +181,11 @@ onMounted(async () => {
   rig.reticleNear.position.set(0, 0.1, -6.5);
   rig.reticleFar.position.set(0, 0.1, -11.0);
   scene.add(rig.shipRoot);
+
+  hitboxOverlay = createPhysicsHitboxOverlay(THREE);
+  hitboxOverlay.group.visible = showHitboxes.value;
+  shipCompound = hitboxOverlay.createShipCompoundObb();
+  scene.add(hitboxOverlay.group);
 
   // Capture static merged bucket meshes for CAD exploded view offsets
   const children = rig.rollSpinPivot.children;
@@ -233,6 +254,18 @@ onMounted(async () => {
     rig.plumeGroup.scale.set(0.85 + thrust.value * 0.3, 0.85 + thrust.value * 0.3, th * pulse);
     rig.shockDiamond.scale.set(0.78, 0.78, (1.4 + thrust.value * 1.2) * pulse);
 
+    // Sync live 8-OBB physics hitboxes with current bank/yaw/barrel-roll attitude and CAD scale
+    if (showHitboxes.value && hitboxOverlay && shipCompound) {
+      hitboxOverlay.syncShip(
+        shipCompound,
+        rig.shipRoot.position,
+        rig.attitudePivot.quaternion,
+        rig.rollSpinPivot.quaternion,
+        showBroadphase.value,
+        rig.shipRoot.scale.x
+      );
+    }
+
     controls.update();
     renderer.render(scene, camera);
   };
@@ -248,6 +281,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  hitboxOverlay?.dispose();
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
 });
 </script>
