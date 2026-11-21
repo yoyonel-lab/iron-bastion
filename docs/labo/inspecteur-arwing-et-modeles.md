@@ -4,9 +4,9 @@ Laboratoire WebGL2 interactif exécutant directement les constructeurs géométr
 
 > Pour les tableaux complets de draw calls et triangles, consultez [Référence : Presets & Spécifications](../reference/presets-et-telemetrie.md) et [Collisions, Physique SAT/MTV & Debug ST4D](../explanation/collisions-et-debug-st4d.md).
 
-## 1. Banc CAD & Télémétrie — Arwing MK-IV (8 OBBs SSOT)
+## 1. Banc CAD, Décomposition Structurale & Télémétrie — Arwing MK-IV (8 OBBs SSOT)
 
-Inspectez la vue éclatée (`0..100 %`), les **8 OBBs physiques synchronisées en temps réel** (incluant roulis/lacet/tonneau + enveloppe broadphase `O(1)`), les ailerons/gouvernes, la postcombustion plasma, le Barrel Roll (`rollRibbon`) et les 5 caméras :
+Inspectez la vue éclatée (`0..100 %`), les **8 OBBs physiques synchronisées en temps réel** (incluant roulis/lacet/tonneau + enveloppe broadphase `O(1)`), les ailerons/gouvernes, la postcombustion plasma, le Barrel Roll (`rollRibbon`), ainsi que les **animations live de détérioration structurale** (carbonisation shader `uPartHealth[7]`, arrachement en cascade avec débris 3D en vrille, stubs de fracture, biais de roulis asymétrique, réparation G-Ring et **explosion radiale en débris**) :
 
 <ThreeArwingInspector :height="460" />
 

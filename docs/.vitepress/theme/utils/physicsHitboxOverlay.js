@@ -5,6 +5,8 @@ import {
   forEachEnemyHitbox,
   forEachObstacleHitbox,
   getObstacleClassSpec,
+  resetShipCompoundParts,
+  setShipCompoundPartActive,
   updateShipCompoundFromQuats,
 } from '../../../../src/physics/geometry.js';
 
@@ -155,7 +157,29 @@ export function createPhysicsHitboxOverlay(THREE) {
 
   const ARWING_WORLD_SCALE = 0.68;
 
-  function syncShip(shipCompound, pos, attQuat, rollQuat, showBroad = false, visualScale = ARWING_WORLD_SCALE) {
+  function resolveShipPartHex(part, shipDamage) {
+    const dmgParts = shipDamage?.parts;
+    if (dmgParts) {
+      const key = part.id === 'nose' || part.id === 'fuselage' ? 'core' : part.id;
+      const rec = dmgParts[key];
+      if (rec && rec.maxHp > 0) {
+        const ratio = rec.hp / rec.maxHp;
+        if (ratio < 0.3) return 0xf97316;
+        if (ratio < 0.65) return 0xfacc15;
+      }
+    }
+    return part.critical ? 0x38f8c4 : 0x22f3a8;
+  }
+
+  function syncShip(
+    shipCompound,
+    pos,
+    attQuat,
+    rollQuat,
+    showBroad = false,
+    visualScale = ARWING_WORLD_SCALE,
+    shipDamage = null
+  ) {
     beginFrame();
     updateShipCompoundFromQuats(shipCompound, pos, attQuat, rollQuat);
     const sf = visualScale / ARWING_WORLD_SCALE;
@@ -165,7 +189,7 @@ export function createPhysicsHitboxOverlay(THREE) {
       if (!part.active) continue;
       activeCount++;
       const obb = part.obb;
-      const hex = part.critical ? 0x38f8c4 : 0x22f3a8;
+      const hex = resolveShipPartHex(part, shipDamage);
       pushBox(
         pos.x + (obb.center.x - pos.x) * sf,
         pos.y + (obb.center.y - pos.y) * sf,
@@ -328,6 +352,8 @@ export function createPhysicsHitboxOverlay(THREE) {
   return {
     group,
     createShipCompoundObb,
+    setShipCompoundPartActive,
+    resetShipCompoundParts,
     syncShip,
     syncEnemy,
     syncObstacle,
