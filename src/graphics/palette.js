@@ -27,6 +27,10 @@ export const FACTION_ENERGY = Object.freeze({
   fbCore: [3.6, 2.2, 0.65],
   fbShock: [3.2, 1.4, 0.35],
   fbPuff: [1.45, 0.42, 0.14],
+  ricochetBolt: [1.5, 2.2, 3.2],
+  ricochetCore: [2.6, 3.1, 3.8],
+  ricochetShock: [1.1, 1.9, 3.0],
+  ricochetSpark: [0.75, 1.15, 1.65],
 });
 
 export const SURFACE_HEX = Object.freeze({
@@ -43,6 +47,8 @@ export const SURFACE_HEX = Object.freeze({
   arwingVapor: 0xbfe9ff,
   reticleNear: 0x44f59a,
   reticleFar: 0xffbe4d,
+  reticleHit: 0xffe46b,
+  reticleArmor: 0x94b8d8,
 
   rock: 0x9aa4af,
   armor: 0xc2ccd8,

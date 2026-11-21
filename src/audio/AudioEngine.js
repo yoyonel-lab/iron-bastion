@@ -22,6 +22,7 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     [SIM_EVENT.AUDIO_EXPLOSION]: (e) => sound?.playExplosion?.(e.s1, e.a, e.b),
     [SIM_EVENT.AUDIO_NOVA_BOMB]: () => sound?.playNovaBomb?.(),
     [SIM_EVENT.AUDIO_DEFLECT]: () => sound?.playDeflect?.(),
+    [SIM_EVENT.AUDIO_ARMOR_RICOCHET]: (e) => sound?.playArmorRicochet?.(e.a, e.b),
     [SIM_EVENT.AUDIO_DAMAGE]: () => sound?.playDamage?.(),
     [SIM_EVENT.AUDIO_HIT]: (e) => sound?.playHit?.(Boolean(e.a), e.b, e.c),
     [SIM_EVENT.AUDIO_LOW_SHIELD]: () => sound?.playLowShieldAlert?.(),

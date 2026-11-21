@@ -1448,6 +1448,18 @@ export class SoundEngine {
     this._playModalHit(this._sfxOut(), t, [2150, 3240, 4680, 6120], 0.21, 0.15);
   }
 
+  playArmorRicochet(panX = 0, dist = 35) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    if (t - (this.lastArmorRicochetAt || -1) < 0.085 || !this._canSpawnVoice(false)) return;
+    this.lastArmorRicochetAt = t;
+    this._trackVoice(t + 0.075);
+    const jitter = 0.92 + (Math.sin(t * 73.1) + 1) * 0.08;
+    const { sink, rootOut, wetOut } = this._createSpatialSink(panX, dist);
+    this._playTransient(sink, t, 3100 * jitter, 2.6, 0.048, 0.01);
+    this._playModalHit(sink, t, [1680 * jitter, 2760 * jitter, 4120 * jitter], 0.055, 0.068, rootOut, wetOut);
+  }
+
   playDopplerFlyby(panX = 0, metallic = true) {
     if (!this.ctx || this.muted || !this.noiseBuffer || !this._canSpawnVoice(false)) return;
     const t = this.ctx.currentTime;

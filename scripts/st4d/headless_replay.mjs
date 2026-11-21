@@ -61,6 +61,7 @@ function encodeProjectiles(projectilePool) {
   const out = [];
   for (let i = 0; i < projectilePool.activeCount; i++) {
     const p = projectilePool.slots[projectilePool.activeIndices[i]];
+    if (p.isRicochet) continue;
     out.push(
       p.genId * 1000 + p.poolIdx,
       p.fromPlayer ? 1 : 0,

@@ -7,12 +7,37 @@ import { getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/sceneryLod.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
+import { SURFACE_HEX } from './palette.js';
 import { createMaterialLibrary } from './materials.js';
 import { createEnvironment } from './environment.js';
 import { createPostFX } from './postfx.js';
 
 const _aimDir = new THREE.Vector3();
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _retBaseCol = new THREE.Color(SURFACE_HEX.reticleNear);
+const _retHitCol = new THREE.Color(SURFACE_HEX.reticleHit);
+const _retArmorCol = new THREE.Color(SURFACE_HEX.reticleArmor);
+
+function updateReticleFeedback(retNear, state) {
+  const mat = retNear?.material;
+  const t = state.reticleHitTimer || 0;
+  if (t <= 0) {
+    if (mat?.color) mat.color.copy(_retBaseCol);
+    retNear.scale.setScalar(1);
+    retNear.rotation.z = 0;
+    return;
+  }
+  const u = clamp(t / 0.12, 0, 1);
+  if (state.reticleHitKind === 'armor') {
+    if (mat?.color) mat.color.copy(_retBaseCol).lerp(_retArmorCol, u);
+    retNear.scale.setScalar(1 - 0.16 * u);
+    retNear.rotation.z = 0.32 * u;
+  } else {
+    if (mat?.color) mat.color.copy(_retBaseCol).lerp(_retHitCol, u);
+    retNear.scale.setScalar(1 + 0.14 * u);
+    retNear.rotation.z = 0;
+  }
+}
 
 function updatePhaseShieldVisual(arwing, state, dying, liveTime) {
   if (!arwing.rollRibbon || !arwing.hexMat) return;
@@ -88,6 +113,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     _aimDir.set(0, 0, -1).applyEuler(_aimEuler);
     arwing.reticleNear.position.copy(_aimDir).multiplyScalar(30);
     arwing.reticleFar.position.copy(_aimDir).multiplyScalar(65);
+    updateReticleFeedback(arwing.reticleNear, state);
   }
 }
 

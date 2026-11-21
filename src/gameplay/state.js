@@ -54,6 +54,8 @@ export function createGameState() {
     wasBoosting: false,
     wasBraking: false,
     damageFlashTimer: 0,
+    reticleHitTimer: 0,
+    reticleHitKind: '',
     trauma: 0,
     traumaTime: 0,
     invulnTimer: 0,

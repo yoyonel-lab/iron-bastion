@@ -19,9 +19,11 @@ import { createGRing } from './scenery.js';
  * and their Three.js geometries/materials once at boot.
  */
 export function createWorldArenas(dynamicGroup, textures) {
-  // --- 1. Projectile Arena (180 slots, 3 shared geometries, 4 shared materials) ---
+  // --- 1. Projectile Arena (180 slots, 4 shared geometries, 5 shared materials) ---
   const playerBoltGeo = new THREE.CylinderGeometry(0.11, 0.11, 3.2, 6);
   playerBoltGeo.rotateX(Math.PI / 2);
+  const ricochetBoltGeo = new THREE.CylinderGeometry(0.065, 0.065, 2.1, 5);
+  ricochetBoltGeo.rotateX(Math.PI / 2);
   const homingBoltGeo = new THREE.OctahedronGeometry(0.45, 0);
   const enemyBoltGeo = new THREE.IcosahedronGeometry(0.36, 0);
 
@@ -29,6 +31,7 @@ export function createWorldArenas(dynamicGroup, textures) {
   const hyperBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.hyperBolt) });
   const homingBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.homingBolt) });
   const enemyBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.enemyBolt) });
+  const ricochetBoltMat = new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.ricochetBolt) });
 
   const makeBoltInst = (geo, mat) => {
     const inst = new THREE.InstancedMesh(geo, mat, 180);
@@ -43,6 +46,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     hyper: { geo: playerBoltGeo, mat: hyperBoltMat, inst: makeBoltInst(playerBoltGeo, hyperBoltMat) },
     homing: { geo: homingBoltGeo, mat: homingBoltMat, inst: makeBoltInst(homingBoltGeo, homingBoltMat) },
     enemy: { geo: enemyBoltGeo, mat: enemyBoltMat, inst: makeBoltInst(enemyBoltGeo, enemyBoltMat) },
+    ricochet: { geo: ricochetBoltGeo, mat: ricochetBoltMat, inst: makeBoltInst(ricochetBoltGeo, ricochetBoltMat) },
   };
   const _projMat4 = new THREE.Matrix4();
   const _unitScale = new THREE.Vector3(1, 1, 1);
@@ -57,6 +61,7 @@ export function createWorldArenas(dynamicGroup, textures) {
       currPos: new THREE.Vector3(),
       vel: new THREE.Vector3(),
       fromPlayer: true,
+      isRicochet: false,
       homing: false,
       target: null,
       damage: 12,
@@ -166,13 +171,19 @@ export function createWorldArenas(dynamicGroup, textures) {
     return { inst, alphaArr, alphaAttr };
   };
 
-  const fbCoreMat = makeFbMat(hdrColor(FACTION_ENERGY.fbCore));
-  const fbShockMat = makeFbMat(hdrColor(FACTION_ENERGY.fbShock), {
+  const fbCoreMat = makeFbMat(0xffffff);
+  const fbShockMat = makeFbMat(0xffffff, {
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const fbPuffMat = makeFbMat(hdrColor(FACTION_ENERGY.fbPuff), { depthWrite: false });
+  const fbPuffMat = makeFbMat(0xffffff, { depthWrite: false });
+  const _colFbCore = hdrColor(FACTION_ENERGY.fbCore);
+  const _colFbShock = hdrColor(FACTION_ENERGY.fbShock);
+  const _colFbPuff = hdrColor(FACTION_ENERGY.fbPuff);
+  const _colRicCore = hdrColor(FACTION_ENERGY.ricochetCore);
+  const _colRicShock = hdrColor(FACTION_ENERGY.ricochetShock);
+  const _colRicSpark = hdrColor(FACTION_ENERGY.ricochetSpark);
 
   const fbCoreBatch = makeFbInst(fbCoreGeo, fbCoreMat, 40);
   const fbShockBatch = makeFbInst(fbShockGeo, fbShockMat, 40);
@@ -195,6 +206,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     return {
       group,
       puffs,
+      isRicochet: false,
       coreScale: 1,
       shockScale: 1,
       coreOpacity: 1,
@@ -244,12 +256,19 @@ export function createWorldArenas(dynamicGroup, textures) {
     };
   }
 
-  const boltList = [boltVariants.single, boltVariants.hyper, boltVariants.homing, boltVariants.enemy];
+  const boltList = [
+    boltVariants.single,
+    boltVariants.hyper,
+    boltVariants.homing,
+    boltVariants.enemy,
+    boltVariants.ricochet,
+  ];
 
   function resolveBoltVariant(m) {
     if (m === hyperBoltMat) return boltVariants.hyper;
     if (m === homingBoltMat) return boltVariants.homing;
     if (m === enemyBoltMat) return boltVariants.enemy;
+    if (m === ricochetBoltMat) return boltVariants.ricochet;
     return boltVariants.single;
   }
 
@@ -280,43 +299,56 @@ export function createWorldArenas(dynamicGroup, textures) {
     inst.instanceMatrix.clearUpdateRanges?.();
     inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
     inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) {
+      inst.instanceColor.clearUpdateRanges?.();
+      inst.instanceColor.addUpdateRange?.(0, inst.count * 3);
+      inst.instanceColor.needsUpdate = true;
+    }
     alphaAttr.clearUpdateRanges?.();
     alphaAttr.addUpdateRange?.(0, inst.count);
     alphaAttr.needsUpdate = true;
+  }
+
+  function syncSingleFireball(f) {
+    const gx = f.group.position.x;
+    const gy = f.group.position.y;
+    const gz = f.group.position.z;
+    const gs = f.group.scale.x;
+    const ric = Boolean(f.isRicochet);
+
+    const cIdx = fbCoreBatch.inst.count++;
+    _fbScale.setScalar(gs * f.coreScale);
+    _projMat4.compose(f.group.position, _fbIdentQuat, _fbScale);
+    fbCoreBatch.inst.setMatrixAt(cIdx, _projMat4);
+    fbCoreBatch.inst.setColorAt(cIdx, ric ? _colRicCore : _colFbCore);
+    fbCoreBatch.alphaArr[cIdx] = f.coreOpacity;
+
+    const sIdx = fbShockBatch.inst.count++;
+    _fbScale.setScalar(gs * f.shockScale);
+    _projMat4.compose(f.group.position, f.shockQuat, _fbScale);
+    fbShockBatch.inst.setMatrixAt(sIdx, _projMat4);
+    fbShockBatch.inst.setColorAt(sIdx, ric ? _colRicShock : _colFbShock);
+    fbShockBatch.alphaArr[sIdx] = f.shockOpacity;
+
+    const puffCol = ric ? _colRicSpark : _colFbPuff;
+    for (let pi = 0; pi < f.puffCount; pi++) {
+      const pf = f.puffs[pi];
+      if (!pf.visible) continue;
+      const pIdx = fbPuffBatch.inst.count++;
+      _fbPos.set(gx + pf.position.x * gs, gy + pf.position.y * gs, gz + pf.position.z * gs);
+      _fbScale.setScalar(gs * pf.scale);
+      _projMat4.compose(_fbPos, _fbIdentQuat, _fbScale);
+      fbPuffBatch.inst.setMatrixAt(pIdx, _projMat4);
+      fbPuffBatch.inst.setColorAt(pIdx, puffCol);
+      fbPuffBatch.alphaArr[pIdx] = f.puffOpacity;
+    }
   }
 
   function syncFireballInstances() {
     for (let b = 0; b < fbBatches.length; b++) fbBatches[b].inst.count = 0;
     for (let i = 0; i < fireballPool.activeCount; i++) {
       const f = fireballPool.slots[fireballPool.activeIndices[i]];
-      if (!f.group.visible) continue;
-      const gx = f.group.position.x;
-      const gy = f.group.position.y;
-      const gz = f.group.position.z;
-      const gs = f.group.scale.x;
-
-      const cIdx = fbCoreBatch.inst.count++;
-      _fbScale.setScalar(gs * f.coreScale);
-      _projMat4.compose(f.group.position, _fbIdentQuat, _fbScale);
-      fbCoreBatch.inst.setMatrixAt(cIdx, _projMat4);
-      fbCoreBatch.alphaArr[cIdx] = f.coreOpacity;
-
-      const sIdx = fbShockBatch.inst.count++;
-      _fbScale.setScalar(gs * f.shockScale);
-      _projMat4.compose(f.group.position, f.shockQuat, _fbScale);
-      fbShockBatch.inst.setMatrixAt(sIdx, _projMat4);
-      fbShockBatch.alphaArr[sIdx] = f.shockOpacity;
-
-      for (let pi = 0; pi < f.puffCount; pi++) {
-        const pf = f.puffs[pi];
-        if (!pf.visible) continue;
-        const pIdx = fbPuffBatch.inst.count++;
-        _fbPos.set(gx + pf.position.x * gs, gy + pf.position.y * gs, gz + pf.position.z * gs);
-        _fbScale.setScalar(gs * pf.scale);
-        _projMat4.compose(_fbPos, _fbIdentQuat, _fbScale);
-        fbPuffBatch.inst.setMatrixAt(pIdx, _projMat4);
-        fbPuffBatch.alphaArr[pIdx] = f.puffOpacity;
-      }
+      if (f.group.visible) syncSingleFireball(f);
     }
     for (let b = 0; b < fbBatches.length; b++) {
       uploadBatchRanges(fbBatches[b].inst, fbBatches[b].alphaAttr);

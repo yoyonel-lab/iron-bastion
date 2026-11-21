@@ -187,6 +187,7 @@ export function createSimulation({
     getActiveBoss,
     outbox,
     spawnFireball: combat.spawnFireball,
+    spawnRicochet: combat.spawnRicochet,
     triggerBossVictory: missionApi.triggerBossVictory,
   });
 

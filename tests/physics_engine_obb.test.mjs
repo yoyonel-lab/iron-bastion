@@ -721,12 +721,13 @@ test('Lot 4: Unified SSOT Boss Hitboxes (Iron Bastion shutters/armor, Goliath -2
   assert.equal(phys.raycastPlayerBoltBoss(blockedBolt, g.boss, hit), true);
   assert.equal(hit.kind, 'core', 'open shutters must allow frontal shot to strike bridge core');
 
-  // End-to-end armor ricochet emits AUDIO_DEFLECT and deals 0 coreHp damage
+  // End-to-end armor ricochet emits soft AUDIO_ARMOR_RICOCHET (ZERO AUDIO_EXPLOSION), spawns cold spark + bouncing tracer, and pulses reticle
   const coreBefore = g.boss.coreHp;
   g.boss.shutterL.position.x = -1.2;
   g.boss.shutterR.position.x = 1.2;
   const pDefl = g.arenas.projectilePool.acquire();
   pDefl.fromPlayer = true;
+  pDefl.isRicochet = false;
   pDefl.damage = 25;
   pDefl.life = 1.0;
   pDefl.prevPos.copy(hullPos).add(new THREE.Vector3(0, 0, 12));
@@ -735,11 +736,31 @@ test('Lot 4: Unified SSOT Boss Hitboxes (Iron Bastion shutters/armor, Goliath -2
   g.sim.outbox.clear();
   g.sim.stepPhysics(1 / 60);
   assert.equal(g.boss.coreHp, coreBefore);
-  let sawDeflect = false;
+  let sawArmorRicochet = false;
+  let sawExplosion = false;
   g.sim.outbox.drain((ev) => {
-    if (ev.type === SIM_EVENT.AUDIO_DEFLECT) sawDeflect = true;
+    if (ev.type === SIM_EVENT.AUDIO_ARMOR_RICOCHET) sawArmorRicochet = true;
+    if (ev.type === SIM_EVENT.AUDIO_EXPLOSION) sawExplosion = true;
   });
-  assert.equal(sawDeflect, true, 'solid boss armor impact must emit AUDIO_DEFLECT ricochet');
+  assert.equal(sawArmorRicochet, true, 'solid boss armor impact must emit AUDIO_ARMOR_RICOCHET');
+  assert.equal(sawExplosion, false, 'armor ricochet must NOT trigger loud AUDIO_EXPLOSION');
+  assert.equal(g.state.reticleHitKind, 'armor', 'armor ricochet must flag reticle armor feedback');
+  assert.ok(g.state.reticleHitTimer > 0, 'armor ricochet must arm reticle feedback timer');
+  let ricochetSparks = 0;
+  for (let i = 0; i < g.arenas.fireballPool.activeCount; i++) {
+    if (g.arenas.fireballPool.slots[g.arenas.fireballPool.activeIndices[i]].isRicochet) ricochetSparks++;
+  }
+  assert.ok(ricochetSparks >= 1, 'armor ricochet must spawn cold steel-blue spark instance');
+  let ricochetTracers = 0;
+  for (let i = 0; i < g.arenas.projectilePool.activeCount; i++) {
+    const bp = g.arenas.projectilePool.slots[g.arenas.projectilePool.activeIndices[i]];
+    if (bp.isRicochet && bp.damage === 0 && bp.vel.z > 0) ricochetTracers++;
+  }
+  assert.ok(ricochetTracers >= 1, 'armor ricochet must spawn oblique bouncing tracer bolt');
+  g.arenas.syncProjectileInstances();
+  g.arenas.syncFireballInstances();
+  assert.ok(g.arenas.boltVariants.ricochet.inst.count >= 1, 'ricochet bolt instanced batch must upload');
+  g.sim.stepPhysics(1 / 60);
 
   // 2. Canyon Goliath (S2): rig faces player (+Z); pod dome at local z = -2.0 faces player; Phase B core exposed when shutters open
   g.sim.enterPhase2Boss(2);
@@ -880,4 +901,64 @@ test('CI Lock: bank scenery and out-of-corridor props are culled O(1) and emit z
   // Moving an outer bank butte into the corridor invalidates the O(1) cache automatically
   bankButte.currPos.x = 22;
   assert.equal(isObstacleReachable(bankButte), true, 'cache must invalidate when prop enters corridor');
+});
+
+test('Armor ricochet audio throttling + GraphicEngine reticle feedback (hit vs armor)', async () => {
+  const { SIM_EVENT } = await import('../src/core/outbox.js');
+  const { SoundEngine } = await import('../src/audio/SoundEngine.js');
+  const { createAudioEngine } = await import('../src/audio/AudioEngine.js');
+  const { applyInterpolatedTransforms } = await import('../src/graphics/GraphicEngine.js');
+  const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
+
+  let modalCalls = 0;
+  const sound = new SoundEngine();
+  sound.ctx = { currentTime: 1.0 };
+  sound.muted = false;
+  sound._canSpawnVoice = () => true;
+  sound._trackVoice = () => {};
+  sound._createSpatialSink = () => ({ sink: {}, rootOut: null, wetOut: null });
+  sound._playTransient = () => {};
+  sound._playModalHit = (_s, _t, _f, gain) => {
+    modalCalls++;
+    assert.ok(gain < 0.08, 'armor ricochet gain must stay much softer than barrel-roll deflect');
+  };
+
+  const audio = createAudioEngine({}, sound);
+  audio.processOutboxEvent({ type: SIM_EVENT.AUDIO_ARMOR_RICOCHET, a: 0.2, b: 40 });
+  audio.processOutboxEvent({ type: SIM_EVENT.AUDIO_ARMOR_RICOCHET, a: 0.2, b: 40 }); // throttled (<85ms)
+  assert.equal(modalCalls, 1, 'rapid armor ricochets within 85ms must throttle to 1 voice');
+  sound.ctx.currentTime = 1.1;
+  audio.processOutboxEvent({ type: SIM_EVENT.AUDIO_ARMOR_RICOCHET, a: -0.3, b: 50 });
+  assert.equal(modalCalls, 2, 'armor ricochet plays again once 85ms cooldown expires');
+
+  const g = createHeadlessGame({ seed: 99 });
+  g.sim.startMission({ startLevel: 1 });
+  g.sim.skipTransition();
+  const baseArgs = {
+    alpha: 1,
+    liveTime: 1,
+    state: g.state,
+    kin: g.kin,
+    arwing: g.arwing,
+    camera: g.camera,
+    orbitControls: g.orbitControls,
+    sceneryList: g.sceneryList,
+    arenas: g.arenas,
+  };
+
+  g.state.reticleHitKind = 'armor';
+  g.state.reticleHitTimer = 0.12;
+  applyInterpolatedTransforms(baseArgs);
+  assert.ok(g.arwing.reticleNear.scale.x < 0.9, 'armor feedback must contract reticleNear');
+  assert.ok(g.arwing.reticleNear.rotation.z > 0.2, 'armor feedback must twist reticleNear');
+
+  g.state.reticleHitKind = 'hit';
+  g.state.reticleHitTimer = 0.11;
+  applyInterpolatedTransforms(baseArgs);
+  assert.ok(g.arwing.reticleNear.scale.x > 1.05, 'damaging hit feedback must pop reticleNear');
+  assert.equal(g.arwing.reticleNear.rotation.z, 0);
+
+  g.state.reticleHitTimer = 0;
+  applyInterpolatedTransforms(baseArgs);
+  assert.equal(g.arwing.reticleNear.scale.x, 1);
 });

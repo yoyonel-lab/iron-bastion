@@ -97,7 +97,7 @@ flowchart TD
   EMIT -->|"shield_gen (Phase A, #fde047)"| GEN["Dégâts générateur<br/>Goliath fixé à z=-2.0 local · Bastion sans hack +2.0 Y"]
   EMIT -->|"barbette (#f97316)"| BAR["Dégâts tourelle AA"]
   EMIT -->|"core (Phase B, #ff2e4c)"| CORE["Dégâts noyau central<br/>Accessible dès ouverture volets / mâchoires"]
-  EMIT -->|"armor / shutters / boa_spine (#64748b)"| ARM["Ricochet blindage (0 dégât)<br/>AUDIO_DEFLECT + étincelle métallique au point t exact"]
+  EMIT -->|"armor / shutters / boa_spine (#64748b)"| ARM["Ricochet cuirasse (0 dégât)<br/>Étincelle bleu-acier + laser ricochet oblique<br/>+ AUDIO_ARMOR_RICOCHET doux/throttlé + réticule contracté"]
   EMIT -->|"physical: true (tête + mâchoires + 16 anneaux Boa)"| PHYS["intersectsBoaPhysicalPlayer<br/>8 OBBs Arwing vs OBBs orientées Boa"]
 ```
 

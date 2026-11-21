@@ -38,6 +38,7 @@ export function createCollisionSystem({
   getActiveBoss,
   outbox,
   spawnFireball,
+  spawnRicochet = null,
   triggerBossVictory,
 }) {
   const { enemyPoolList } = arenas;
@@ -82,6 +83,8 @@ export function createCollisionSystem({
   function hitEnemySlot(pool, e, p, hit) {
     const dmg = Math.max(1, Math.round(p.damage * (hit?.damageMul ?? 1.0)));
     e.hp -= dmg;
+    state.reticleHitTimer = 0.11;
+    state.reticleHitKind = 'hit';
     if (e.hp <= 0) {
       state.score += e.scoreVal;
       _vA.copy(e.currPos);
@@ -125,6 +128,8 @@ export function createCollisionSystem({
   function applyBossGenHit(gen, p, hitPos) {
     gen.hp -= p.damage;
     gen.hitFlash = 0.09;
+    state.reticleHitTimer = 0.11;
+    state.reticleHitKind = 'hit';
     outbox.emit(
       SIM_EVENT.AUDIO_HIT,
       1,
@@ -138,6 +143,8 @@ export function createCollisionSystem({
   function applyBossBarbetteHit(bar, p, hitPos) {
     bar.hp -= p.damage;
     bar.hitFlash = 0.09;
+    state.reticleHitTimer = 0.11;
+    state.reticleHitKind = 'hit';
     outbox.emit(
       SIM_EVENT.AUDIO_HIT,
       1,
@@ -157,6 +164,8 @@ export function createCollisionSystem({
   function applyBossCoreHit(b, p, hitPos) {
     b.coreHp -= p.damage;
     b.coreHitFlash = 0.09;
+    state.reticleHitTimer = 0.11;
+    state.reticleHitKind = 'hit';
     outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
     spawnFireball(hitPos, 0.7, false);
     if (b.coreHp <= 0) triggerBossVictory();
@@ -181,9 +190,15 @@ export function createCollisionSystem({
       applyBossCoreHit(b, p, _vA);
       return true;
     }
-    // Solid boss armor / closed shutters / Boa coils: metallic ricochet (0 damage)
-    outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
-    spawnFireball(_vA, 0.32, false);
+    // Solid boss armor / closed shutters / Boa coils: cold steel ricochet (0 dmg, soft throttled SFX, oblique bounce)
+    state.reticleHitTimer = 0.12;
+    state.reticleHitKind = 'armor';
+    outbox.emit(
+      SIM_EVENT.AUDIO_ARMOR_RICOCHET,
+      clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85),
+      _vA.distanceTo(kin.shipPos)
+    );
+    if (spawnRicochet) spawnRicochet(_vA);
     return true;
   }
 

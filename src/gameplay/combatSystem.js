@@ -83,6 +83,7 @@ export function createCombatSystem({
     f.group.position.copy(pos);
     f.group.scale.setScalar(scale);
     f.group.visible = true;
+    f.isRicochet = false;
     f.age = 0;
     f.life = big ? 1.15 : 0.65;
     f.scale = scale;
@@ -123,6 +124,61 @@ export function createCombatSystem({
       state.trauma = clamp(state.trauma + 0.72, 0, 1);
       outbox.emit(SIM_EVENT.HAPTIC_EXPLOSION);
     }
+  }
+
+  /** Spawns a cold steel-blue armor ricochet flash + oblique bouncing laser tracer (0 damage, 0 explosion audio). */
+  function spawnRicochet(pos) {
+    const f = fireballPool.acquire();
+    f.group.position.copy(pos);
+    f.group.scale.setScalar(0.32);
+    f.group.visible = true;
+    f.isRicochet = true;
+    f.age = 0;
+    f.life = 0.24;
+    f.scale = 0.32;
+    f.puffCount = 3;
+    f.coreOpacity = 0.95;
+    f.shockOpacity = 0.85;
+    f.puffOpacity = 0.9;
+    f.coreScale = 0.85;
+    f.shockScale = 0.9;
+    _mat4.lookAt(camera.position, pos, _up);
+    f.shockQuat.setFromRotationMatrix(_mat4);
+    for (let i = 0; i < 7; i++) {
+      const pf = f.puffs[i];
+      if (i < f.puffCount) {
+        pf.visible = true;
+        pf.position.set(0, 0, 0);
+        pf.scale = pf.userData.baseScale * 0.55;
+        _vDir.set(Math.random() - 0.5, Math.random() * 0.8 + 0.1, Math.random() * 0.9 + 0.2).normalize();
+        pf.userData.vel.copy(_vDir).multiplyScalar(9 + Math.random() * 9);
+      } else {
+        pf.visible = false;
+      }
+    }
+
+    const variant = boltVariants.ricochet;
+    if (!variant) return;
+    const p = projectilePool.acquire();
+    p.mesh.geometry = variant.geo;
+    p.mesh.material = variant.mat;
+    p.currPos.copy(pos);
+    p.prevPos.copy(pos);
+    p.mesh.position.copy(pos);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    p.vel.set(side * (55 + Math.random() * 65), 24 + Math.random() * 72, 96 + Math.random() * 54);
+    _vDir.copy(p.vel).normalize();
+    p.mesh.quaternion.setFromUnitVectors(_negZ, _vDir);
+    p.mesh.visible = true;
+    p.fromPlayer = false;
+    p.isRicochet = true;
+    p.homing = false;
+    p.target = null;
+    p.targetGenId = 0;
+    p.damage = 0;
+    p.life = 0.17;
+    p.inScreen = true;
+    p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN;
   }
 
   function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0, pattern = 'weave') {
@@ -181,6 +237,7 @@ export function createCombatSystem({
       p.mesh.visible = true;
       p.vel.copy(_vDir).multiplyScalar(198);
       p.fromPlayer = true;
+      p.isRicochet = false;
       p.homing = false;
       p.target = null;
       p.targetGenId = 0;
@@ -205,6 +262,7 @@ export function createCombatSystem({
     p.mesh.visible = true;
     p.vel.set(0, 0, -135);
     p.fromPlayer = true;
+    p.isRicochet = false;
     p.homing = true;
     p.target = targetObj;
     p.targetGenId = targetObj ? targetObj.genId || 0 : 0;
@@ -227,6 +285,7 @@ export function createCombatSystem({
     p.mesh.visible = true;
     p.vel.copy(dirVec).normalize().multiplyScalar(speed);
     p.fromPlayer = false;
+    p.isRicochet = false;
     p.fromBoss = getStateCaps(state.fsm.current).phase === 2;
     p.homing = false;
     p.target = null;
@@ -438,6 +497,7 @@ export function createCombatSystem({
 
   function stepWeaponsAndLock(dt) {
     if (state.fireCooldown > 0) state.fireCooldown -= dt;
+    if (state.reticleHitTimer > 0) state.reticleHitTimer = Math.max(0, state.reticleHitTimer - dt);
     if (!getStateCaps(state.fsm.current).canFire) {
       state.lockedTarget = null;
       state.lockedTargetGen = 0;
@@ -589,6 +649,7 @@ export function createCombatSystem({
       }
       steerHomingProjectile(p, dt);
       p.currPos.addScaledVector(p.vel, dt);
+      if (p.isRicochet) continue;
       let consumed = false;
       if (p.fromPlayer) consumed = hitEnemies?.(p) || hitBoss?.(p);
       else if (physicsEngine.intersectsEnemyBoltPlayer(p)) {
@@ -621,6 +682,7 @@ export function createCombatSystem({
   return {
     bindCollisionHooks,
     spawnFireball,
+    spawnRicochet,
     spawnEnemy,
     spawnRing,
     spawnPlayerLaser,

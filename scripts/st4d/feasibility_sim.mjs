@@ -51,7 +51,9 @@ function drainCombatEvents(outbox, counters) {
   outbox.drain((ev) => {
     if (ev.type === SIM_EVENT.AUDIO_LASER) counters.shots++;
     else if (ev.type === SIM_EVENT.AUDIO_HIT) counters.vulnHits++;
-    else if (ev.type === SIM_EVENT.AUDIO_DEFLECT) counters.armorRicochets++;
+    else if (ev.type === SIM_EVENT.AUDIO_ARMOR_RICOCHET || ev.type === SIM_EVENT.AUDIO_DEFLECT) {
+      counters.armorRicochets++;
+    }
   });
 }
 
