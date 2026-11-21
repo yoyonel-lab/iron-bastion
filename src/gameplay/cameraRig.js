@@ -22,6 +22,21 @@ function applyBorderCushion(val, pos, minBound, maxBound, cushion) {
   return val;
 }
 
+const _thrustParams = {
+  baseCruise: 72,
+  maxBoost: 126,
+  drainRate: 26,
+  regenMul: 1,
+};
+
+function resolveThrustParams(perf) {
+  _thrustParams.baseCruise = perf ? 72 * perf.cruiseSpeedMul : 72;
+  _thrustParams.maxBoost = perf ? 126 * perf.boostSpeedMul : 126;
+  _thrustParams.drainRate = perf ? 26 * perf.boostDrainMul : 26;
+  _thrustParams.regenMul = perf ? perf.boostRegenMul : 1;
+  return _thrustParams;
+}
+
 /**
  * Arwing thrust, steering kinematics, barrel roll animation, and critically-damped corridor camera rig.
  */
@@ -63,6 +78,8 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
   }
 
   function stepThrustAndSpeed(dt) {
+    const { baseCruise, maxBoost, drainRate, regenMul } = resolveThrustParams(state.shipDamage?.perf);
+
     const rawBoost = keys.has('Space') ? 1 : state.padBoost || 0;
     const boostAmt = state.boost > 2 ? clamp(rawBoost, 0, 1) : 0;
     const boosting = boostAmt > 0.05;
@@ -73,24 +90,24 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     state.wasBoosting = boosting;
     state.wasBraking = braking;
 
-    let targetSpeed = 72;
+    let targetSpeed = baseCruise;
     let boostOffsetZ = 0;
     let targetFocal = 20;
 
     if (boosting) {
-      targetSpeed = lerp(72, 126, boostAmt);
+      targetSpeed = lerp(baseCruise, maxBoost, boostAmt);
       boostOffsetZ = 2.0 * boostAmt;
       targetFocal = lerp(20, 16, boostAmt);
-      state.boost = Math.max(0, state.boost - 26 * boostAmt * dt);
+      state.boost = Math.max(0, state.boost - drainRate * boostAmt * dt);
       outbox.emit(SIM_EVENT.AUDIO_THRUST, boostAmt, 0);
     } else if (braking) {
-      targetSpeed = lerp(72, 34, brakeAmt);
+      targetSpeed = lerp(baseCruise, 34, brakeAmt);
       boostOffsetZ = -1.2 * brakeAmt;
       targetFocal = lerp(20, 25, brakeAmt);
-      state.boost = Math.min(100, state.boost + 16 * dt);
+      state.boost = Math.min(100, state.boost + 16 * regenMul * dt);
       outbox.emit(SIM_EVENT.AUDIO_THRUST, -0.4 * brakeAmt, 0);
     } else {
-      state.boost = Math.min(100, state.boost + 18 * dt);
+      state.boost = Math.min(100, state.boost + 18 * regenMul * dt);
       outbox.emit(SIM_EVENT.AUDIO_THRUST, 0.0, 0);
     }
     state.worldSpeed = lerp(state.worldSpeed, targetSpeed, 1 - Math.exp(-7.5 * dt));
@@ -100,36 +117,14 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     return { boostOffsetZ, targetFocal };
   }
 
-  function stepShipRig(dt) {
-    const steer = resolveSteerInput(keys, state);
-    const baseFloor = state.plateauY || 0;
-    const localY = kin.shipPos.y - baseFloor;
-    const desiredVx = applyBorderCushion(steer.x * 26.0, kin.shipPos.x, -26, 26, 2.8);
-    const desiredVy = applyBorderCushion(steer.y * 19.5, localY, 2.2, 20.5, 2.6);
-    const velAlpha = 1 - Math.exp(-9.5 * dt);
-    kin.shipVel.x = lerp(kin.shipVel.x, desiredVx, velAlpha);
-    kin.shipVel.y = lerp(kin.shipVel.y, desiredVy, velAlpha);
-    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -26, 26);
-    kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, baseFloor + 2.2, baseFloor + 20.5);
-
-    const aimAlpha = 1 - Math.exp(-12 * dt);
-    kin.aimYaw = lerp(kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004, -0.46, 0.46), aimAlpha);
-    kin.aimPitch = lerp(kin.aimPitch, clamp(steer.y * 0.3 + kin.shipVel.y * 0.004, -0.42, 0.42), aimAlpha);
-
-    const targetPitch = clamp(steer.y * 0.24 + kin.shipVel.y * 0.006, -0.36, 0.36);
-    const targetYaw = clamp(-steer.x * 0.24 - kin.shipVel.x * 0.004, -0.34, 0.34);
-    const targetBank = clamp(-kin.shipVel.x * 0.024 - steer.x * 0.18, -0.72, 0.72);
-    [kin.pitch, kin.pitchVel] = stepCriticallyDampedSpring(kin.pitch, kin.pitchVel, targetPitch, 10.5, dt);
-    [kin.yaw, kin.yawVel] = stepCriticallyDampedSpring(kin.yaw, kin.yawVel, targetYaw, 10.5, dt);
-    [kin.bank, kin.bankVel] = stepCriticallyDampedSpring(kin.bank, kin.bankVel, targetBank, 10.5, dt);
-    _euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ');
-    kin.currAttitudeQuat.setFromEuler(_euler);
-
+  function stepShipRoll(dt, perf) {
     if (state.rollTimer > 0) {
       state.rollTimer = Math.max(0, state.rollTimer - dt);
-      const progress = 1.0 - state.rollTimer / 0.42;
+      const rollDur = state.rollDuration || perf?.rollDuration || 0.42;
+      const progress = 1.0 - state.rollTimer / rollDur;
       kin.rollAngle = state.rollDir * easeInOutCubic(progress) * Math.PI * 2;
-      arwing.hexMat.opacity = Math.sin(progress * Math.PI) * 0.65;
+      const flicker = perf && perf.lostGdiffs >= 2 ? 0.55 + 0.45 * Math.sin(state.simTime * 55) : 1;
+      arwing.hexMat.opacity = Math.sin(progress * Math.PI) * 0.65 * flicker;
       if (arwing.rollRibbon) arwing.rollRibbon.visible = state.rollTimer > 0;
     } else {
       kin.rollAngle = 0;
@@ -139,16 +134,68 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     if (state.rollBufferTimer > 0) {
       state.rollBufferTimer = Math.max(0, state.rollBufferTimer - dt);
       if (state.rollTimer <= 0 && state.rollCooldown <= 0) {
+        const rollDur = perf?.rollDuration ?? 0.42;
+        const rollCd = perf?.rollCooldown ?? 0.14;
+        const rollImp = perf?.rollImpulse ?? 14.5;
         state.rollBufferTimer = 0;
         state.rollDir = state.rollBufferDir || 1;
-        state.rollTimer = 0.42;
-        state.rollCooldown = 0.14;
-        kin.shipVel.x += -state.rollDir * 14.5;
+        state.rollDuration = rollDur;
+        state.rollTimer = rollDur;
+        state.rollCooldown = rollCd;
+        kin.shipVel.x += -state.rollDir * rollImp;
         outbox.emit(SIM_EVENT.AUDIO_ROLL);
         outbox.emit(SIM_EVENT.HAPTIC_ROLL);
       }
     }
     kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
+  }
+
+  function stepShipRig(dt) {
+    const steer = resolveSteerInput(keys, state);
+    const perf = state.shipDamage?.perf;
+    const baseFloor = state.plateauY || 0;
+    const localY = kin.shipPos.y - baseFloor;
+    const driftX = perf ? perf.driftX : 0;
+    const steerXMul = perf ? perf.steerXMul : 1;
+    const steerYMul = perf ? perf.steerYMul : 1;
+    const dampingMul = perf ? perf.dampingMul : 1;
+    const desiredVx = applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8);
+    const desiredVy = applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6);
+    const velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt);
+    kin.shipVel.x = lerp(kin.shipVel.x, desiredVx, velAlpha);
+    kin.shipVel.y = lerp(kin.shipVel.y, desiredVy, velAlpha);
+    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -26, 26);
+    kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, baseFloor + 2.2, baseFloor + 20.5);
+
+    const aimJitter = perf ? perf.aimJitter : 0;
+    const jitterYaw = aimJitter > 0 ? perlin1D(state.simTime * 9.7 + 17.5) * aimJitter : 0;
+    const jitterPitch = aimJitter > 0 ? perlin1D(state.simTime * 10.9 + 53.1) * aimJitter : 0;
+    const aimAlpha = 1 - Math.exp(-12 * dt);
+    kin.aimYaw = lerp(
+      kin.aimYaw,
+      clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jitterYaw, -0.46, 0.46),
+      aimAlpha
+    );
+    kin.aimPitch = lerp(
+      kin.aimPitch,
+      clamp(steer.y * 0.3 + kin.shipVel.y * 0.004 + jitterPitch, -0.42, 0.42),
+      aimAlpha
+    );
+
+    const turb = perf ? perf.turbulence : 0;
+    const turbPitch = turb > 0 ? perlin1D(state.simTime * 11.3) * turb : 0;
+    const turbBank = turb > 0 ? perlin1D(state.simTime * 13.7 + 41.2) * turb * 2.2 : 0;
+    const bankBias = perf ? perf.bankBias : 0;
+    const targetPitch = clamp(steer.y * 0.24 + kin.shipVel.y * 0.006 + turbPitch, -0.36, 0.36);
+    const targetYaw = clamp(-steer.x * 0.24 - kin.shipVel.x * 0.004, -0.34, 0.34);
+    const targetBank = clamp(-kin.shipVel.x * 0.024 - steer.x * 0.18 + bankBias + turbBank, -0.78, 0.78);
+    [kin.pitch, kin.pitchVel] = stepCriticallyDampedSpring(kin.pitch, kin.pitchVel, targetPitch, 10.5, dt);
+    [kin.yaw, kin.yawVel] = stepCriticallyDampedSpring(kin.yaw, kin.yawVel, targetYaw, 10.5, dt);
+    [kin.bank, kin.bankVel] = stepCriticallyDampedSpring(kin.bank, kin.bankVel, targetBank, 10.5, dt);
+    _euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ');
+    kin.currAttitudeQuat.setFromEuler(_euler);
+
+    stepShipRoll(dt, perf);
   }
 
   function stepCameraShake(dt) {

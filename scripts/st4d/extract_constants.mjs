@@ -586,18 +586,21 @@ function probeCameraFovs() {
       ),
       cushionX: scanLit(
         'src/gameplay/cameraRig.js',
-        /applyBorderCushion\(steer\.x \* ([\d.]+), kin\.shipPos\.x, (-?[\d.]+), ([\d.]+), ([\d.]+)\)/,
+        /applyBorderCushion\(steer\.x \* ([\d.]+) \* steerXMul \+ driftX, kin\.shipPos\.x, (-?[\d.]+), ([\d.]+), ([\d.]+)\)/,
         ['vMax', 'lo', 'hi', 'cushion']
       ),
       cushionY: scanLit(
         'src/gameplay/cameraRig.js',
-        /applyBorderCushion\(steer\.y \* ([\d.]+), localY, (-?[\d.]+), ([\d.]+), ([\d.]+)\)/,
+        /applyBorderCushion\(steer\.y \* ([\d.]+) \* steerYMul, localY, (-?[\d.]+), ([\d.]+), ([\d.]+)\)/,
         ['vMax', 'lo', 'hi', 'cushion']
       ),
-      steerLerpOmega: scanLit('src/gameplay/cameraRig.js', /velAlpha = 1 - Math\.exp\(-([\d.]+) \* dt\)/),
-      aimClampYaw: scanLit(
+      steerLerpOmega: scanLit(
         'src/gameplay/cameraRig.js',
-        /kin\.aimYaw = lerp\(kin\.aimYaw, clamp\(-steer\.x \* ([\d.]+) - kin\.shipVel\.x \* ([\d.]+), (-?[\d.]+), ([\d.]+)\)/,
+        /velAlpha = 1 - Math\.exp\(-([\d.]+) \* dampingMul \* dt\)/
+      ),
+      aimClampYaw: scanLitM(
+        'src/gameplay/cameraRig.js',
+        /kin\.aimYaw = lerp\(\s*kin\.aimYaw,\s*clamp\(-steer\.x \* ([\d.]+) - kin\.shipVel\.x \* ([\d.]+) \+ jitterYaw, (-?[\d.]+), ([\d.]+)\)/,
         ['steerGain', 'velGain', 'lo', 'hi']
       ),
       traumaMaxRad: scanLit('src/gameplay/cameraRig.js', /maxRad = ([\d.]+);/),

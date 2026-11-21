@@ -128,6 +128,17 @@ export function createDebugApi({
       sim.triggerNovaBomb(...args);
       flushOutbox();
     },
+    damageShipPart: (...args) => {
+      const res = sim.damageShipPart(...args);
+      flushOutbox();
+      return [...res];
+    },
+    repairShipParts: (...args) => {
+      const res = sim.repairShipParts(...args);
+      flushOutbox();
+      return [...res];
+    },
+    getShipDamageState: () => state.shipDamage,
     stepPhysics: (dt) => {
       sim.stepPhysics(dt);
       flushOutbox();

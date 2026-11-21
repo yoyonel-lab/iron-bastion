@@ -171,6 +171,7 @@ export function createSimulation({
     jungleSceneryList,
     orbitControls,
     outbox,
+    physicsEngine,
     director: directorApi,
     sector,
     bossSys: bossSysApi,
@@ -306,5 +307,7 @@ export function createSimulation({
     skipTransition: () => directorApi.skip(),
     spawnHomingBolt: combat.spawnHomingBolt,
     triggerNovaBomb: combat.triggerNovaBomb,
+    damageShipPart: combat.damageShipPart,
+    repairShipParts: combat.repairShipPartsAction,
   };
 }

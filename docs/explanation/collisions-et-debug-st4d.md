@@ -57,8 +57,8 @@ flowchart TD
 ```
 
 - **-83 % de volume fantôme** (`63.6 u³ → ~10.1 u³`) : l'air vide devant les ailes en flèche ne déclenche plus de collision.
-- **Prêt pour la perte progressive d'ailes** : chaque sous-OBB porte `id`, `group`, `critical`, `damageScale`, `active` ; `setShipPartActive('right_wing_tip', false)` retire instantanément sa collision, rétrécit la broadphase et la masque en `F4`.
-- **Surlignage localisé en `F4`** : seule la ou les sous-OBB réellement en contact passent en rouge `#ff2e4c`.
+- **Décomposition structurale active (`shipDamage.js`, Lot 1)** : chaque sous-OBB mappe sur l'arbre structural 7 pièces (`core` → `gdiff_l/r` `54 HP` → `wing_inner_l/r` `38 HP` → `wing_tip_l/r` `22 HP`). Les dégâts sont pondérés par le type de choc (`terrain × partDamageSeverity × speedMul`, `boss_physical ×1.65`, `enemy ×1.25`, `boss_beam ×0.95`, `boss_bolt ×0.55`, `projectile ×0.35`, renforcés sous `40 %` de bouclier). La perte d'un parent déclenche la cascade enfant, désactive les sous-OBB via `setShipPartActive` (rétrécissement réel de la broadphase), et applique dérive asymétrique (`±2.2 / ±5.0 / ±6.8 u/s`), `bankBias`, perte d'autorité X/Y, dégradation du G-Diffuser (Barrel Roll, Boost, Lock-On) et perte de canon latéral. Les **G-Rings** réparent de l'intérieur vers l'extérieur (`+1` pièce standard, `+2` upgrade) et les warps de secteur remettent la cellule à neuf.
+- **Surlignage localisé & état structural en `F4`** : les sous-OBB intactes restent émeraude/cyan, passent ambre (`< 65 %`) puis orange (`< 30 %`) selon leur intégrité, rouge `#ff2e4c` en contact actif, et disparaissent instantanément une fois détachées.
 
 ### Hitboxes & Hurtboxes Multi-Zones des 9 Classes Ennemies (`ENEMY_HITBOXES`)
 

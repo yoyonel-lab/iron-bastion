@@ -250,8 +250,10 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   const shieldBefore = g.state.shield;
   g.sim.stepPhysics(FIXED_DT);
   assert.ok(g.state.shield < shieldBefore, 'expected wingtip clip on oilrig leg to deal damage');
+  assert.equal(g.state.shipDamage.parts.wing_tip_r.detached, true, 'steel oilrig leg shears right wingtip');
 
   // Rolled 90deg knife-edge shrinks horizontal half-extent to 0.80u (max x = 9.80 < 12.34) -> clean pass
+  g.sim.repairShipParts(2, 100);
   g.state.shield = 100;
   g.state.invulnTimer = 0;
   g.state.rollTimer = 0.25;
@@ -273,6 +275,9 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   g.kin.shipVel.set(-55, 0, 0);
   g.sim.stepPhysics(FIXED_DT);
   assert.ok(g.state.shield < 100, 'expected swept sub-step to catch diagonal leg graze on right wingtip');
+
+  // Re-attach sheared wingtip before checking empty air & live overlay overlap on intact airframe
+  g.sim.repairShipParts(2, 100);
 
   // Empty air in front of right wing (x=+3.0, z=-3.2 relative to ship) must NOT trigger phantom hit
   g.state.shield = 100;

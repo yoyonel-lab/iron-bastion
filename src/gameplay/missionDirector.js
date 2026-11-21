@@ -4,6 +4,7 @@ import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
+import { resetShipDamageState } from './shipDamage.js';
 
 const _vA = new THREE.Vector3();
 
@@ -23,6 +24,7 @@ export function createMissionDirector({
   jungleSceneryList,
   orbitControls,
   outbox,
+  physicsEngine = null,
   director,
   sector,
   bossSys,
@@ -126,7 +128,13 @@ export function createMissionDirector({
     fsm.dispatch(GAME_EVENT.BOSS_CORE_DESTROYED);
   }
 
+  function resetAirframe() {
+    if (state.shipDamage) resetShipDamageState(state.shipDamage);
+    physicsEngine?.resetShipParts?.();
+  }
+
   function setupLevel2Scene() {
+    resetAirframe();
     sector.applyBiomeTargets(2, false);
     state.phaseTimer = 0;
     state.waveCursor = 0;
@@ -154,6 +162,7 @@ export function createMissionDirector({
   }
 
   function setupLevel3Scene() {
+    resetAirframe();
     sector.applyBiomeTargets(3, false);
     state.phaseTimer = 0;
     state.waveCursor = 0;
@@ -346,6 +355,7 @@ export function createMissionDirector({
     state.ringCursor = 0;
     state.wasBoosting = false;
     state.wasBraking = false;
+    resetAirframe();
     sanitizeCombatState();
     state.checkpoint = { level: startLvl, score: 0, weaponTier: 1, bombs: 3 };
     orbitControls.enabled = false;

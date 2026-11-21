@@ -695,6 +695,21 @@ export function createSt4dDebugOverlay({
     return true;
   }
 
+  function resolveShipPartHex(part, partHit) {
+    if (partHit) return KIND_HEX.playerHit;
+    const dmgParts = state.shipDamage?.parts;
+    if (dmgParts) {
+      const key = part.id === 'nose' || part.id === 'fuselage' ? 'core' : part.id;
+      const rec = dmgParts[key];
+      if (rec && rec.maxHp > 0) {
+        const ratio = rec.hp / rec.maxHp;
+        if (ratio < 0.3) return 0xf97316;
+        if (ratio < 0.65) return 0xfacc15;
+      }
+    }
+    return part.critical ? 0x38f8c4 : KIND_HEX.player;
+  }
+
   function renderPlayerBox(verts, cols, hasShip, isOverlap) {
     if (!hasShip) {
       shipBoxMesh.visible = false;
@@ -715,7 +730,7 @@ export function createSt4dDebugOverlay({
       const part = shipCompound.parts[i];
       if (!part.active) continue;
       const partHit = Boolean(partOverlapFlags[i] || flashAll);
-      const hex = partHit ? KIND_HEX.playerHit : part.critical ? 0x38f8c4 : KIND_HEX.player;
+      const hex = resolveShipPartHex(part, partHit);
       const obb = part.obb;
       _vScale.set(obb.half[0] * 2, obb.half[1] * 2, obb.half[2] * 2);
       _m4.compose(obb.center, obb.quat, _vScale);

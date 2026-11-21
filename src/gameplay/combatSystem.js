@@ -12,6 +12,7 @@ import {
   isSurfaceEnemy,
   stepEnemyMotion,
 } from './patterns.js';
+import { SHIP_PART_SPECS, applyShipPartDamage, repairShipParts } from './shipDamage.js';
 
 const _vA = new THREE.Vector3();
 const _vC = new THREE.Vector3();
@@ -23,11 +24,32 @@ const _negZ = new THREE.Vector3(0, 0, -1);
 
 const LASER_OFFSETS_T1 = [new THREE.Vector3(0, -0.1, -2.5)];
 const LASER_OFFSETS_T2 = [new THREE.Vector3(-1.85, -0.28, -1.6), new THREE.Vector3(1.85, -0.28, -1.6)];
+const LASER_OFFSETS_T2_L = [LASER_OFFSETS_T2[0]];
+const LASER_OFFSETS_T2_R = [LASER_OFFSETS_T2[1]];
 const LASER_OFFSETS_T3 = [
   new THREE.Vector3(0, -0.1, -2.6),
   new THREE.Vector3(-2.05, -0.28, -1.6),
   new THREE.Vector3(2.05, -0.28, -1.6),
 ];
+const LASER_OFFSETS_T3_CL = [LASER_OFFSETS_T3[0], LASER_OFFSETS_T3[1]];
+const LASER_OFFSETS_T3_CR = [LASER_OFFSETS_T3[0], LASER_OFFSETS_T3[2]];
+const LASER_OFFSETS_T3_C = [LASER_OFFSETS_T3[0]];
+
+function resolveActiveLaserOffsets(weaponTier, perf) {
+  const leftOk = perf ? perf.leftCannonOnline : true;
+  const rightOk = perf ? perf.rightCannonOnline : true;
+  if (weaponTier === 1) return LASER_OFFSETS_T1;
+  if (weaponTier === 2) {
+    if (leftOk && rightOk) return LASER_OFFSETS_T2;
+    if (leftOk) return LASER_OFFSETS_T2_L;
+    if (rightOk) return LASER_OFFSETS_T2_R;
+    return LASER_OFFSETS_T1;
+  }
+  if (leftOk && rightOk) return LASER_OFFSETS_T3;
+  if (leftOk) return LASER_OFFSETS_T3_CL;
+  if (rightOk) return LASER_OFFSETS_T3_CR;
+  return LASER_OFFSETS_T3_C;
+}
 
 function isPhaseInvulnerable(s) {
   return Boolean(getStateCaps(s.fsm.current).invulnerable || s.phaseInvulnTimer > 0);
@@ -221,8 +243,7 @@ export function createCombatSystem({
     _euler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
     _vDir.copy(_negZ).applyEuler(_euler).normalize();
 
-    const offsets =
-      state.weaponTier === 1 ? LASER_OFFSETS_T1 : state.weaponTier === 2 ? LASER_OFFSETS_T2 : LASER_OFFSETS_T3;
+    const offsets = resolveActiveLaserOffsets(state.weaponTier, state.shipDamage?.perf);
     const variant = state.weaponTier >= 3 ? boltVariants.hyper : boltVariants.single;
     const dmg = state.weaponTier >= 3 ? 16 : 12;
 
@@ -394,6 +415,8 @@ export function createCombatSystem({
   }
 
   let nextImpactKind = null;
+  let nextImpactPartId = null;
+  let nextImpactObsClass = null;
   const nextImpactPos = new THREE.Vector3();
   let hasNextImpactPos = false;
 
@@ -401,6 +424,50 @@ export function createCombatSystem({
     nextImpactKind = kind;
     hasNextImpactPos = Boolean(pos);
     if (pos) nextImpactPos.copy(pos);
+  }
+
+  function setNextMeta(partId = null, obsClass = null) {
+    nextImpactPartId = partId;
+    nextImpactObsClass = obsClass;
+  }
+
+  function syncDetachedParts(detachedIds) {
+    for (let i = 0; i < detachedIds.length; i++) {
+      const id = detachedIds[i];
+      physicsEngine?.setShipPartActive?.(id, false);
+      const spec = SHIP_PART_SPECS[id];
+      if (spec) {
+        _vA.set(spec.anchor[0] * 0.68, spec.anchor[1] * 0.68, spec.anchor[2] * 0.68);
+        _vA.applyQuaternion(kin.currAttitudeQuat).add(kin.shipPos);
+        spawnFireball(_vA, i === 0 ? 0.36 : 0.22, false);
+      }
+    }
+  }
+
+  function damageShipPart(partId, amount, impactType = 'terrain', obsClass = null, hitPos = null) {
+    if (!state.shipDamage) return [];
+    const hitSide = hitPos ? Math.sign(hitPos.x - kin.shipPos.x) : 0;
+    const detached = applyShipPartDamage(state.shipDamage, {
+      partId,
+      amount,
+      impactType,
+      obsClass,
+      worldSpeed: state.worldSpeed,
+      shieldPct: state.shield,
+      simTime: state.simTime,
+      hitSide,
+    });
+    if (detached.length > 0) syncDetachedParts(detached);
+    return detached;
+  }
+
+  function repairShipPartsAction(reattachCount = 1, hpRestore = 40) {
+    if (!state.shipDamage) return [];
+    const repaired = repairShipParts(state.shipDamage, reattachCount, hpRestore);
+    for (let i = 0; i < repaired.length; i++) {
+      physicsEngine?.setShipPartActive?.(repaired[i], true);
+    }
+    return repaired;
   }
 
   function triggerPlayerDeath() {
@@ -440,7 +507,11 @@ export function createCombatSystem({
     if (getStateCaps(state.fsm.current).ended) return false;
     const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
     const pos = hitPos || (hasNextImpactPos ? nextImpactPos : null);
+    const partId = nextImpactPartId || physicsEngine?.getLastHitPart?.()?.id || 'core';
+    const obsClass = nextImpactObsClass;
     nextImpactKind = null;
+    nextImpactPartId = null;
+    nextImpactObsClass = null;
     hasNextImpactPos = false;
     if (handleInvulnOrDeflect(isTerrain, kind, pos)) return false;
 
@@ -448,6 +519,7 @@ export function createCombatSystem({
     else state.invulnTimer = 0.65;
 
     state.shield = Math.max(0, state.shield - amount);
+    damageShipPart(partId, amount, kind, obsClass, pos);
     applyImpactFeedback(kind, impactScale, pos);
     if (kind === 'terrain' && impactScale >= 0.4) spawnFireball(kin.shipPos, 0.72 * impactScale, false);
     state.damageFlashTimer = 0.14;
@@ -458,6 +530,7 @@ export function createCombatSystem({
     return true;
   }
   damagePlayer.setNext = setNextImpact;
+  damagePlayer.setNextMeta = setNextMeta;
 
   function findClosestScreenEnemy() {
     let best = null;
@@ -513,7 +586,8 @@ export function createCombatSystem({
     }
     if (state.rmbHeld) {
       state.rmbHoldTime += dt;
-      if (state.rmbHoldTime >= 0.22 && !state.lockedTarget) {
+      const lockChargeSec = state.shipDamage?.perf?.lockChargeSec ?? 0.22;
+      if (state.rmbHoldTime >= lockChargeSec && !state.lockedTarget) {
         const best = findLockTarget();
         if (best) {
           state.lockedTarget = best;
@@ -590,8 +664,21 @@ export function createCombatSystem({
     pool.releaseSlotIndex(r.poolIdx);
     state.score += 500;
     state.shield = Math.min(100, state.shield + 28);
+    const repaired = repairShipPartsAction(isUpg ? 2 : 1, isUpg ? 60 : 40);
     if (!isUpg || state.weaponTier >= 3) {
-      outbox.emit(SIM_EVENT.AUDIO_RING_CHIME, 0);
+      outbox.emit(SIM_EVENT.AUDIO_RING_CHIME, repaired.length > 0 ? 1 : 0);
+      if (repaired.length > 0) {
+        outbox.emit(
+          SIM_EVENT.COMMS_PUSH,
+          460,
+          2.6,
+          0,
+          0,
+          'SLIPPY // TECH',
+          `Field repair complete! ${repaired.length > 1 ? 'Airframe assemblies' : 'Wing assembly'} back online!`,
+          '#44f59a'
+        );
+      }
       return;
     }
     state.weaponTier++;
@@ -690,6 +777,8 @@ export function createCombatSystem({
     spawnEnemyBolt,
     triggerNovaBomb,
     damagePlayer,
+    damageShipPart,
+    repairShipPartsAction,
     stepWeaponsAndLock,
     stepEnemies,
     stepRings,

@@ -124,6 +124,7 @@ export function createSectorController({
   function applyObstacleBoxesDamage(s) {
     physicsEngine.resolveObstacleCollision(s, (dmg, hit) => {
       const impactScale = hit?.spec?.traumaScale ?? 1.0;
+      damagePlayer.setNextMeta?.(hit?.shipPartId || null, hit?.obsClass || null);
       damagePlayer(dmg, true, 'terrain', s.currPos, impactScale);
     });
   }

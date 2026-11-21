@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createFsmState, syncStateFromFsm } from '../core/gameFsm.js';
+import { createShipDamageState } from './shipDamage.js';
 
 /** Mutable mission state and kinematics snapshots (prev/curr for high-Hz alpha lerp). */
 export function createGameState() {
@@ -47,10 +48,12 @@ export function createGameState() {
     lockedTarget: null,
     lockedTargetGen: 0,
     rollTimer: 0,
+    rollDuration: 0.42,
     rollDir: 1,
     rollCooldown: 0,
     rollBufferTimer: 0,
     rollBufferDir: 1,
+    shipDamage: createShipDamageState(),
     wasBoosting: false,
     wasBraking: false,
     damageFlashTimer: 0,

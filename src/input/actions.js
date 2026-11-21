@@ -16,11 +16,16 @@ export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTIC
     state.rollBufferDir = dir;
     return;
   }
+  const perf = state.shipDamage?.perf;
+  const rollDuration = perf?.rollDuration ?? 0.42;
+  const rollCooldown = perf?.rollCooldown ?? 0.14;
+  const rollImpulse = perf?.rollImpulse ?? 14.5;
   state.rollBufferTimer = 0;
   state.rollDir = dir;
-  state.rollTimer = 0.42;
-  state.rollCooldown = 0.14;
-  kin.shipVel.x += -state.rollDir * 14.5;
+  state.rollDuration = rollDuration;
+  state.rollTimer = rollDuration;
+  state.rollCooldown = rollCooldown;
+  kin.shipVel.x += -state.rollDir * rollImpulse;
   sound.playBarrelRoll();
   haptics.roll();
 }
