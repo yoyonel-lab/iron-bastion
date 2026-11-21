@@ -107,7 +107,21 @@ function resolveActiveBoss(g) {
   return g.boss;
 }
 
-const OBS_KINDS = ['oilrig', 'bridge', 'junglearch'];
+const OBS_KINDS = [
+  'oilrig',
+  'bridge',
+  'junglearch',
+  'bastion',
+  'seastack',
+  'butte',
+  'boulder',
+  'canyoncliff',
+  'raft',
+  'snag',
+  'islet',
+  'carbet',
+  'waterfall',
+];
 const OBS_INDEX = Object.fromEntries(OBS_KINDS.map((k, i) => [k, i]));
 
 function encodeBossPose(bossObj) {
@@ -123,6 +137,15 @@ function activeSceneryForLevel(g) {
   return g.sceneryList;
 }
 
+function encodeObstacleParams(s, ud) {
+  if (s.kind === 'oilrig') return [r2(ud.legSpanX), r2(ud.deckY), r2(ud.legSpanZ)];
+  if (s.kind === 'bridge' || s.kind === 'junglearch') return [r2(ud.pierSpanX), r2(ud.deckY), r2(ud.deckHalfZ)];
+  const sc = r2(s.mesh.scale?.x || 1);
+  if (s.kind === 'seastack' || s.kind === 'butte') return [sc, r2(ud.height || 0), r2(ud.radius || 0)];
+  if (s.kind === 'raft') return [sc, ud.isPirogue ? 1 : 0, r2(s.mesh.rotation?.y || 0)];
+  return [sc, r2(ud.height || 0), r2(s.mesh.rotation?.y || 0)];
+}
+
 function encodeObstacles(g) {
   if (g.state.phase !== 1) return [0];
   const list = activeSceneryForLevel(g);
@@ -131,10 +154,8 @@ function encodeObstacles(g) {
     const kIdx = OBS_INDEX[s.kind];
     if (kIdx === undefined) continue;
     if (s.currPos.z < -160 || s.currPos.z > 20) continue;
-    const ud = s.mesh.userData;
-    const spanX = s.kind === 'oilrig' ? ud.legSpanX : ud.pierSpanX;
-    const halfZ = s.kind === 'oilrig' ? ud.legSpanZ : ud.deckHalfZ;
-    out.push(kIdx, r2(s.currPos.x), r2(s.currPos.y), r2(s.currPos.z), r2(spanX), r2(ud.deckY), r2(halfZ));
+    const [p1, p2, p3] = encodeObstacleParams(s, s.mesh.userData || {});
+    out.push(kIdx, r2(s.currPos.x), r2(s.currPos.y), r2(s.currPos.z), p1, p2, p3);
   }
   return [out.length / 7, ...out];
 }

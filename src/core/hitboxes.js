@@ -1,6 +1,9 @@
 export {
   SHIP_HITBOX,
   OBSTACLE_HITBOX,
+  OBSTACLE_CLASS,
+  OBSTACLE_CLASS_SPEC,
+  getObstacleClassSpec,
   COMBAT_HITBOX,
   createOOBBox,
   createShipObb,
@@ -10,6 +13,7 @@ export {
   computeOobAabbExtents,
   obbIntersectsAabb,
   obbIntersectsObb,
+  obbIntersectsYawBox,
   aabbIntersectsAabb,
   obbIntersectsSphere,
   obbIntersectsSegment,

@@ -188,3 +188,242 @@ test('PhysicsEngine resolves obstacle collisions via MTV without multi-tick stic
     false
   );
 });
+
+test('Lot 1: Sectors 1, 2, and 3 corridor scenery props emit solid collidable hitboxes (including yawed OBBs)', () => {
+  const { state, kin } = createGameState();
+  const phys = createPhysicsEngine({ state, kin });
+
+  const makeProp = (kind, x, y, z, scale, rotY, userData) => ({
+    kind,
+    prevPos: new THREE.Vector3(x, y, z),
+    currPos: new THREE.Vector3(x, y, z),
+    mesh: {
+      scale: new THREE.Vector3(scale, scale, scale),
+      rotation: new THREE.Euler(0, rotY, 0),
+      userData,
+    },
+  });
+
+  const cases = [
+    ['bastion', makeProp('bastion', 30, 0, 0, 1.35, 0, { type: 'bastion' }), [23.5, 4.5, 0], [0, 6.5, 0]],
+    [
+      'seastack',
+      makeProp('seastack', 28, 0, 0, 1.38, 0, { type: 'seastack', radius: 5.2, height: 14 }),
+      [22.0, 4.0, 0],
+      [0, 6.5, 0],
+    ],
+    [
+      'butte',
+      makeProp('butte', 22, 0, 0, 1.38, 0, { type: 'butte', radius: 4.0, height: 23 }),
+      [16.5, 6.0, 0],
+      [0, 6.5, 0],
+    ],
+    ['boulder', makeProp('boulder', 12, 0, 0, 1.45, 0, { type: 'boulder' }), [10.0, 2.5, 0], [10.0, 9.0, 0]],
+    [
+      'canyoncliff',
+      makeProp('canyoncliff', 42, 0, 0, 1.45, 0, { type: 'canyoncliff', height: 24 }),
+      [25.5, 6.0, 0],
+      [0, 6.5, 0],
+    ],
+    [
+      'raft',
+      makeProp('raft', 8, 14, 0, 1.32, 0.35, { type: 'raft', isPirogue: false }),
+      [8.0, 16.2, 0],
+      [8.0, 22.0, 0],
+    ],
+    [
+      'pirogue',
+      makeProp('raft', -8, 14, 0, 1.32, -0.3, { type: 'raft', isPirogue: true }),
+      [-8.0, 16.2, 0],
+      [-8.0, 22.0, 0],
+    ],
+    ['snag', makeProp('snag', 14, 14, 0, 1.16, 0.7, { type: 'snag', height: 14 }), [14.0, 20.0, 0], [0, 20.0, 0]],
+    [
+      'islet',
+      makeProp('islet', 16, 14, 0, 1.18, 0, { type: 'islet', height: 11.2 }),
+      [16.0, 16.5, 0],
+      [0, 20.0, 0],
+    ],
+    [
+      'carbet',
+      makeProp('carbet', -21, 14, 0, 1.2, 0.22, { type: 'carbet', height: 6.0 }),
+      [-17.5, 16.5, 0],
+      [0, 20.0, 0],
+    ],
+    [
+      'waterfall',
+      makeProp('waterfall', 0, 0, 8.5, 1, 0, { type: 'waterfall', plateauHeight: 14 }),
+      [20.0, 6.5, 0],
+      [0, 6.5, 0],
+    ],
+  ];
+
+  for (const [label, prop, hitXYZ, clearXYZ] of cases) {
+    state.plateauY = prop.currPos.y;
+    kin.currAttitudeQuat.identity();
+    kin.currRollQuat.identity();
+    kin.shipVel.set(0, 0, 0);
+
+    // Clear position must NOT hit
+    kin.shipPos.set(...clearXYZ);
+    kin.shipPrevPos.copy(kin.shipPos);
+    let dmgSum = 0;
+    assert.equal(
+      phys.resolveObstacleCollision(prop, (d) => {
+        dmgSum += d;
+      }),
+      false,
+      `${label} should be clear at ${clearXYZ}`
+    );
+
+    // Overlapping position MUST hit & deal positive damage
+    kin.shipPos.set(...hitXYZ);
+    kin.shipPrevPos.copy(kin.shipPos);
+    assert.equal(
+      phys.resolveObstacleCollision(prop, (d) => {
+        dmgSum += d;
+      }),
+      true,
+      `${label} should collide at ${hitXYZ}`
+    );
+    assert.ok(dmgSum > 0, `${label} should deal damage`);
+  }
+});
+
+test('Lot 1b: Obstacle classes differentiate damage, rebound, severity, and dynamic prop recoil (raft vs carbet vs oilrig)', () => {
+  const { state, kin } = createGameState();
+  const phys = createPhysicsEngine({ state, kin });
+
+  const makeProp = (kind, x, y, z, scale, rotY, userData) => ({
+    kind,
+    prevPos: new THREE.Vector3(x, y, z),
+    currPos: new THREE.Vector3(x, y, z),
+    mesh: {
+      scale: new THREE.Vector3(scale, scale, scale),
+      rotation: new THREE.Euler(0, rotY, 0),
+      userData,
+    },
+  });
+
+  // 1. Heavy steel structure (oilrig): full rebound, high severity, static reaction
+  const rig = makeProp('oilrig', 0, 0, -9.9, 1.32, 0, { deckY: 16.104, legSpanX: 13.86, legSpanZ: 9.9 });
+  kin.shipPos.set(11.0, 6.0, 0);
+  kin.shipPrevPos.copy(kin.shipPos);
+  kin.shipVel.set(0, 0, 0);
+  let rigHit = null;
+  phys.resolveObstacleCollision(rig, (_d, hit) => {
+    rigHit = { ...hit };
+  });
+  const rigRebound = Math.abs(kin.shipVel.x);
+  assert.equal(rigHit.obsClass, 'heavy_structure');
+  assert.equal(rigHit.spec.dynamicReaction, 'static');
+  assert.equal(rigHit.spec.partDamageSeverity, 1.0);
+  assert.equal(rig.physActive, undefined);
+
+  // 2. Floating vessel (raft): gentler damage & rebound, low severity, buoyant push impulse on raft
+  const raft = makeProp('raft', 8.0, 14.0, 0, 1.32, 0.25, { type: 'raft', isPirogue: false });
+  state.plateauY = 14.0;
+  kin.shipPos.set(6.5, 16.0, 0);
+  kin.shipPrevPos.copy(kin.shipPos);
+  kin.shipVel.set(0, 0, 0);
+  let raftHit = null;
+  phys.resolveObstacleCollision(raft, (_d, hit) => {
+    raftHit = { ...hit };
+  });
+  const raftRebound = Math.hypot(kin.shipVel.x, kin.shipVel.y);
+  assert.equal(raftHit.obsClass, 'floating_vessel');
+  assert.equal(raftHit.spec.dynamicReaction, 'buoyant_push');
+  assert.ok(raftHit.dmg < rigHit.dmg, 'floating raft must deal less damage than steel oilrig');
+  assert.ok(raftRebound < rigRebound * 0.7, 'floating raft rebound must be noticeably softer than steel oilrig');
+  assert.ok(raftHit.spec.partDamageSeverity < 0.4, 'floating raft must carry low wing-shear severity');
+  assert.equal(raft.physActive, true);
+  assert.ok(raft.physVelX > 0 && Math.abs(raft.physTiltZ) > 0, 'raft must receive buoyant push & wobble');
+
+  // 3. Timber structure (carbet): moderate severity, recoil sway without translating hut
+  const carbet = makeProp('carbet', -21.0, 14.0, 0, 1.2, 0.22, { type: 'carbet', height: 6.0 });
+  kin.shipPos.set(-17.5, 16.5, 0);
+  kin.shipPrevPos.copy(kin.shipPos);
+  kin.shipVel.set(0, 0, 0);
+  let carbetHit = null;
+  phys.resolveObstacleCollision(carbet, (_d, hit) => {
+    carbetHit = { ...hit };
+  });
+  assert.equal(carbetHit.obsClass, 'timber_structure');
+  assert.equal(carbetHit.spec.dynamicReaction, 'sway');
+  assert.equal(carbet.physActive, true);
+  assert.equal(carbet.physVelX || 0, 0, 'rooted carbet sways without sliding');
+  assert.ok(Math.abs(carbet.physTiltZ) > 0);
+
+  // 4. Foliage canopy (islet palm crown): minimal brush damage & minimal severity
+  const islet = makeProp('islet', 16.0, 14.0, 0, 1.18, 0, { type: 'islet', height: 11.2 });
+  kin.shipPos.set(16.0, 14.0 + 11.5, 0);
+  kin.shipPrevPos.copy(kin.shipPos);
+  kin.shipVel.set(0, 0, 0);
+  let crownHit = null;
+  phys.resolveObstacleCollision(islet, (_d, hit) => {
+    crownHit = { ...hit };
+  });
+  assert.equal(crownHit.obsClass, 'foliage_canopy');
+  assert.ok(crownHit.dmg <= 5 && crownHit.spec.partDamageSeverity <= 0.1);
+});
+
+test('Lot 1b: Dynamic obstacle reaction damps cleanly across simulation ticks & resets on wrap', async () => {
+  const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
+  const { applyInterpolatedTransforms } = await import('../src/graphics/GraphicEngine.js');
+  const g = createHeadlessGame({ seed: 0x33 });
+  g.sim.startMission({ startLevel: 3 });
+  g.sim.skipTransition();
+  g.state.phaseInvulnTimer = 0;
+
+  const raft = g.jungleSceneryList.find((s) => s.kind === 'raft');
+  const carbet = g.jungleSceneryList.find((s) => s.kind === 'carbet');
+  assert.ok(raft && carbet);
+
+  // Trigger live raft impact inside simulation
+  raft.currPos.set(6.5, 14.0, 0);
+  raft.prevPos.copy(raft.currPos);
+  raft.mesh.visible = true;
+  g.kin.shipPos.set(6.5, 16.2, 0);
+  g.kin.shipPrevPos.copy(g.kin.shipPos);
+  g.sim.stepPhysics(1 / 60);
+  assert.equal(raft.physActive, true);
+
+  // Trigger sway on carbet & run interpolation + damping until settled
+  carbet.physActive = true;
+  carbet.physTiltX = 0.12;
+  carbet.physTiltZ = -0.15;
+  carbet.mesh.visible = true;
+  applyInterpolatedTransforms({
+    alpha: 0.5,
+    liveTime: 1.0,
+    state: g.state,
+    kin: g.kin,
+    arwing: g.arwing,
+    camera: g.camera,
+    orbitControls: g.orbitControls,
+    sceneryList: g.sceneryList,
+    canyonSceneryList: g.canyonSceneryList,
+    jungleSceneryList: g.jungleSceneryList,
+    speedLines: null,
+    arenas: g.arenas,
+  });
+  assert.notEqual(carbet.mesh.rotation.z, 0);
+
+  for (let i = 0; i < 180; i++) g.sim.stepPhysics(1 / 60);
+  assert.equal(carbet.physActive, false);
+  applyInterpolatedTransforms({
+    alpha: 0.5,
+    liveTime: 2.0,
+    state: g.state,
+    kin: g.kin,
+    arwing: g.arwing,
+    camera: g.camera,
+    orbitControls: g.orbitControls,
+    sceneryList: g.sceneryList,
+    canyonSceneryList: g.canyonSceneryList,
+    jungleSceneryList: g.jungleSceneryList,
+    speedLines: null,
+    arenas: g.arenas,
+  });
+  assert.equal(carbet.mesh.rotation.z, 0);
+});

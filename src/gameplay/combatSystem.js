@@ -376,7 +376,7 @@ export function createCombatSystem({
     fsm.dispatch(GAME_EVENT.SHIELD_DEPLETED);
   }
 
-  function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null) {
+  function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null, impactScale = 1.0) {
     if (getStateCaps(state.fsm.current).ended) return false;
     const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
     const pos = hitPos || (hasNextImpactPos ? nextImpactPos : null);
@@ -388,8 +388,8 @@ export function createCombatSystem({
     else state.invulnTimer = 0.65;
 
     state.shield = Math.max(0, state.shield - amount);
-    applyImpactFeedback(kind, 1.0, pos);
-    if (kind === 'terrain') spawnFireball(kin.shipPos, 0.72, false);
+    applyImpactFeedback(kind, impactScale, pos);
+    if (kind === 'terrain' && impactScale >= 0.4) spawnFireball(kin.shipPos, 0.72 * impactScale, false);
     state.damageFlashTimer = 0.14;
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
     outbox.emit(SIM_EVENT.AUDIO_DAMAGE);

@@ -81,9 +81,9 @@ test('ST4D headlessReplay deterministically captures Sectors 1, 2, 3 and feeds s
   assert.deepEqual([...kindsOf(decodedL1)].sort(), ['frigate', 'skimmer', 'xfoil']);
   assert.deepEqual([...kindsOf(decodedL2)].sort(), ['crawler', 'gunship', 'interceptor']);
   assert.deepEqual([...kindsOf(decodedL3)].sort(), ['cayman', 'piranha', 'wasp']);
-  assert.deepEqual([...obsOf(decodedL1)], ['oilrig']);
-  assert.deepEqual([...obsOf(decodedL2)], ['bridge']);
-  assert.deepEqual([...obsOf(decodedL3)], ['junglearch']);
+  assert.deepEqual([...obsOf(decodedL1)].sort(), ['bastion', 'oilrig', 'seastack']);
+  assert.deepEqual([...obsOf(decodedL2)].sort(), ['boulder', 'bridge', 'butte', 'canyoncliff']);
+  assert.deepEqual([...obsOf(decodedL3)].sort(), ['carbet', 'islet', 'junglearch', 'raft', 'snag', 'waterfall']);
   assert.ok(decodedL2.some((f) => f.phase === 2 && f.boss && Number.isFinite(f.boss.x)));
   const pPlane = projectPoint(0, 11.35, -40, decodedL2[0], 'plane', bindings);
   const pNdc = projectPoint(0, 11.35, -40, decodedL2[0], 'ndc', bindings);

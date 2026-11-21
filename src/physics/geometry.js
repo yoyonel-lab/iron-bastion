@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import {
+  OBSTACLE_CLASS,
+  OBSTACLE_CLASS_SPEC,
+  emitSceneryHitboxes,
+  getObstacleClassSpec,
+} from './entityHitboxes.js';
+
+export { OBSTACLE_CLASS, OBSTACLE_CLASS_SPEC, getObstacleClassSpec };
 
 /**
  * Arwing MK-IV solid airframe bounding box in world coordinates (matching
@@ -31,6 +39,9 @@ export const OBSTACLE_HITBOX = Object.freeze({
     deckDamage: 16,
     pierHalfXZ: 2.05,
     pierDamage: 18,
+    pylonHalfXZ: 0.72,
+    pylonHalfY: 2.5,
+    pylonOffsetY: 3.4,
   }),
   junglearch: Object.freeze({
     deckHalfX: 38.0,
@@ -38,6 +49,96 @@ export const OBSTACLE_HITBOX = Object.freeze({
     deckDamage: 16,
     pierHalfXZ: 2.55,
     pierDamage: 18,
+  }),
+  bastion: Object.freeze({
+    baseHalfXZ: 5.2,
+    baseHalfY: 4.25,
+    towerHalfX: 2.5,
+    towerHalfY: 4.15,
+    towerHalfZ: 2.7,
+    towerCenterY: 12.35,
+    damage: 18,
+  }),
+  seastack: Object.freeze({
+    baseRadiusMul: 0.92,
+    topRadiusMul: 0.52,
+    damage: 18,
+  }),
+  butte: Object.freeze({
+    ledgeHalfY: 1.5,
+    ledgeRadiusMul: 1.12,
+    midRadiusMul: 0.78,
+    topRadiusMul: 0.44,
+    damage: 18,
+  }),
+  boulder: Object.freeze({
+    centerY: 1.15,
+    halfX: 3.1,
+    halfY: 1.35,
+    halfZ: 2.75,
+    damage: 14,
+  }),
+  canyoncliff: Object.freeze({
+    baseHalfXZ: 10.5,
+    upperHalfXZ: 7.5,
+    damage: 20,
+  }),
+  raft: Object.freeze({
+    centerY: 1.25,
+    halfX: 1.8,
+    halfY: 1.22,
+    halfZ: 3.55,
+    damage: 8,
+  }),
+  pirogue: Object.freeze({
+    centerY: 0.9,
+    halfX: 0.88,
+    halfY: 0.85,
+    halfZ: 3.95,
+    damage: 7,
+  }),
+  snag: Object.freeze({
+    mainHalfXZ: 0.65,
+    sideHalfXZ: 0.45,
+    sideOffsetX: 2.1,
+    sideOffsetZ: -1.4,
+    damage: 12,
+  }),
+  islet: Object.freeze({
+    moundHalfXZ: 4.6,
+    moundHalfY: 1.6,
+    trunkHalfXZ: 0.55,
+    trunkHalfY: 2.7,
+    trunkCenterY: 5.9,
+    crownHalfXZ: 3.2,
+    crownHalfY: 1.1,
+    crownCenterY: 9.7,
+    damage: 16,
+    trunkDamage: 12,
+    crownDamage: 4,
+  }),
+  carbet: Object.freeze({
+    hutOffsetX: -0.65,
+    hutCenterY: 3.0,
+    hutHalfX: 2.55,
+    hutHalfY: 2.95,
+    hutHalfZ: 3.25,
+    jettyOffsetX: 3.3,
+    jettyCenterY: 2.0,
+    jettyHalfX: 1.85,
+    jettyHalfY: 1.85,
+    jettyHalfZ: 2.05,
+    damage: 13,
+    jettyDamage: 10,
+  }),
+  waterfall: Object.freeze({
+    wallCenterX: 32.0,
+    wallCenterY: 7.0,
+    wallOffsetZ: -8.5,
+    wallHalfX: 14.0,
+    wallHalfY: 7.2,
+    wallHalfZ: 11.0,
+    damage: 18,
   }),
 });
 
@@ -382,57 +483,29 @@ export function segmentIntersectsSphere(p0x, p0y, p0z, p1x, p1y, p1z, cx, cy, cz
   return dx * dx + dy * dy + dz * dz <= radius * radius + SAT_EPS;
 }
 
-/** Emits each solid world-space AABB (center + half-extents + impact damage) of a scenery obstacle. */
+const _yawObb = createOOBBox(1, 1, 1);
+
+/**
+ * Exact OOBBox vs yaw-rotated box intersection check (zero allocation).
+ * Fast-paths to `obbIntersectsAabb` when `|rotY| < 1e-4`, otherwise uses 15-axis OBB-OBB SAT.
+ */
+export function obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY = 0, outMtv = null) {
+  if (!rotY || Math.abs(rotY) < 1e-4) {
+    return obbIntersectsAabb(obb, cx, cy, cz, hx, hy, hz, outMtv);
+  }
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  _yawObb.center.set(cx, cy, cz);
+  _yawObb.axes[0].set(c, 0, -s);
+  _yawObb.axes[1].set(0, 1, 0);
+  _yawObb.axes[2].set(s, 0, c);
+  _yawObb.half[0] = hx;
+  _yawObb.half[1] = hy;
+  _yawObb.half[2] = hz;
+  return obbIntersectsObb(obb, _yawObb, outMtv);
+}
+
+/** Emits each solid world-space box (center, half-extents, impact damage, optional yaw) of a scenery obstacle. */
 export function forEachObstacleHitbox(s, emit, pos = s?.currPos) {
-  const ud = s?.mesh?.userData;
-  if (!ud || !pos) return;
-  const px = pos.x;
-  const py = pos.y;
-  const pz = pos.z;
-
-  if (s.kind === 'oilrig') {
-    const cfg = OBSTACLE_HITBOX.oilrig;
-    const sc = s.mesh.scale?.x || 1;
-    const deckH = cfg.deckHeight * sc;
-    const legH = cfg.legHalfXZ * sc;
-    emit(px, py + ud.deckY + deckH * 0.5, pz, cfg.deckHalfX * sc, deckH * 0.5, cfg.deckHalfZ * sc, cfg.deckDamage);
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        emit(
-          px + sx * ud.legSpanX,
-          py + ud.deckY * 0.5,
-          pz + sz * ud.legSpanZ,
-          legH,
-          ud.deckY * 0.5,
-          legH,
-          cfg.legDamage
-        );
-      }
-    }
-    return;
-  }
-
-  if (s.kind === 'bridge' || s.kind === 'junglearch') {
-    const cfg = OBSTACLE_HITBOX[s.kind];
-    emit(
-      px,
-      py + ud.deckY + cfg.deckHeight * 0.5,
-      pz,
-      cfg.deckHalfX,
-      cfg.deckHeight * 0.5,
-      ud.deckHalfZ,
-      cfg.deckDamage
-    );
-    for (const side of [-1, 1]) {
-      emit(
-        px + side * ud.pierSpanX,
-        py + ud.deckY * 0.5,
-        pz,
-        cfg.pierHalfXZ,
-        ud.deckY * 0.5,
-        cfg.pierHalfXZ,
-        cfg.pierDamage
-      );
-    }
-  }
+  emitSceneryHitboxes(s, emit, pos, OBSTACLE_HITBOX);
 }

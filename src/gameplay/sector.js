@@ -3,6 +3,7 @@ import { clamp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
+import { SCENERY_BROADPHASE } from '../physics/entityHitboxes.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 
 const _mat4 = new THREE.Matrix4();
@@ -120,7 +121,10 @@ export function createSectorController({
   }
 
   function applyObstacleBoxesDamage(s) {
-    physicsEngine.resolveObstacleCollision(s, (dmg) => damagePlayer(dmg, true, 'terrain', s.currPos));
+    physicsEngine.resolveObstacleCollision(s, (dmg, hit) => {
+      const impactScale = hit?.spec?.traumaScale ?? 1.0;
+      damagePlayer(dmg, true, 'terrain', s.currPos, impactScale);
+    });
   }
 
   function checkBridgeInteraction(s) {
@@ -166,6 +170,10 @@ export function createSectorController({
       s.flybyDone = true;
       outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp((s.currPos.x - kin.shipPos.x) / 22, -0.9, 0.9), 0);
     }
+    const bp = SCENERY_BROADPHASE[s.kind];
+    if (!bp) return;
+    if (Math.abs(kin.shipPos.z - s.currPos.z) > bp.rz || Math.abs(kin.shipPos.x - s.currPos.x) > bp.rx) return;
+    applyObstacleBoxesDamage(s);
   }
 
   function stepWaterfallDrop(wf, dt) {
@@ -194,10 +202,35 @@ export function createSectorController({
     state.plateauY = nextPlateauY;
     kin.shipPos.y += deltaY;
     kin.shipPrevPos.y += deltaY;
+    if (visibleNow && wf.currPos.z > -10 && wf.currPos.z < 28) {
+      applyObstacleBoxesDamage(wf);
+    }
+  }
+
+  function stepSceneryReaction(s, dt) {
+    if (!s.physActive) return;
+    if (s.physVelX) {
+      s.currPos.x = clamp(s.currPos.x + s.physVelX * dt, -24, 24);
+      s.physVelX *= Math.exp(-3.6 * dt);
+      if (Math.abs(s.physVelX) < 0.05) s.physVelX = 0;
+    }
+    const tiltDecay = Math.exp(-4.8 * dt);
+    s.physTiltX = (s.physTiltX || 0) * tiltDecay;
+    s.physTiltZ = (s.physTiltZ || 0) * tiltDecay;
+    if (Math.abs(s.physTiltX) < 0.002) s.physTiltX = 0;
+    if (Math.abs(s.physTiltZ) < 0.002) s.physTiltZ = 0;
+    if (!s.physVelX && !s.physTiltX && !s.physTiltZ) s.physActive = false;
   }
 
   function wrapSceneryItem(s) {
     s.currPos.z -= CORRIDOR_SPAN;
+    if (s.baseX !== undefined) s.currPos.x = s.baseX;
+    if (s.physActive) {
+      s.physActive = false;
+      s.physVelX = 0;
+      s.physTiltX = 0;
+      s.physTiltZ = 0;
+    }
     if (state.level === 3) {
       const wf = jungleSceneryList.waterfallRig;
       if (wf && Math.abs(s.currPos.z - wf.currPos.z) < 28 && s.kind !== 'junglebank') {
@@ -218,6 +251,7 @@ export function createSectorController({
         stepWaterfallDrop(s, dt);
         continue;
       }
+      stepSceneryReaction(s, dt);
       s.currPos.z += state.worldSpeed * dt;
       if (s.currPos.z > CORRIDOR_MAX_Z) wrapSceneryItem(s);
       const visibleNow = s.currPos.z > -255 && s.currPos.z < 16;

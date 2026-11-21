@@ -146,7 +146,14 @@ function animateSceneryProp(s, liveTime) {
   else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, liveTime);
   else if (s.kind === 'raft') {
     s.mesh.position.y += Math.sin(liveTime * 2.5 + s.currPos.x) * 0.14;
-    s.mesh.rotation.z = Math.sin(liveTime * 1.9 + s.currPos.z * 0.05) * 0.055;
+    s.mesh.rotation.x = s.physTiltX || 0;
+    s.mesh.rotation.z = Math.sin(liveTime * 1.9 + s.currPos.z * 0.05) * 0.055 + (s.physTiltZ || 0);
+  } else if (s.physActive) {
+    s.mesh.rotation.x = s.physTiltX || 0;
+    s.mesh.rotation.z = s.physTiltZ || 0;
+  } else if (s.mesh.rotation.x !== 0 || s.mesh.rotation.z !== 0) {
+    s.mesh.rotation.x = 0;
+    s.mesh.rotation.z = 0;
   }
 }
 

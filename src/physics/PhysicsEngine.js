@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import {
   COMBAT_HITBOX,
+  OBSTACLE_CLASS,
   createShipObb,
   forEachObstacleHitbox,
-  obbIntersectsAabb,
+  getObstacleClassSpec,
   obbIntersectsSegment,
   obbIntersectsSphere,
+  obbIntersectsYawBox,
   segmentIntersectsSphere,
   updateShipObbFromQuats,
 } from './geometry.js';
@@ -47,11 +49,13 @@ export function createPhysicsEngine({ state, kin }) {
     let hit = false;
     forEachObstacleHitbox(
       s,
-      (cx, cy, cz, hx, hy, hz, dmg) => {
-        if (!obbIntersectsAabb(obb, cx, cy, cz, hx, hy, hz, _mtv)) return;
+      (cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = OBSTACLE_CLASS.HEAVY_STRUCTURE) => {
+        if (!obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY, _mtv)) return;
         if (!hit || dmg > outHit.dmg || (dmg === outHit.dmg && _mtv.pen > outHit.pen)) {
           hit = true;
           outHit.dmg = dmg;
+          outHit.obsClass = obsClass;
+          outHit.spec = getObstacleClassSpec(obsClass);
           outHit.cx = cx;
           outHit.cy = cy;
           outHit.cz = cz;
@@ -92,18 +96,38 @@ export function createPhysicsEngine({ state, kin }) {
     return { sepX: dirX * Math.min(penX, MAX_HEADON_STEP), sepY: 0 };
   }
 
-  function applySeparationAndRebound(sepX, sepY) {
+  function applySeparationAndRebound(sepX, sepY, reboundScale = 1.0) {
     const baseFloor = state.plateauY || 0;
     kin.shipPos.x = clamp(kin.shipPos.x + sepX, -26, 26);
     kin.shipPos.y = clamp(kin.shipPos.y + sepY, baseFloor + 2.2, baseFloor + 20.5);
 
     if (Math.abs(sepX) >= Math.abs(sepY)) {
       const dirX = sepX >= 0 ? 1 : -1;
-      kin.shipVel.x = dirX * Math.max(Math.abs(kin.shipVel.x) * 0.65, REBOUND_SPEED_X);
+      const minReb = REBOUND_SPEED_X * reboundScale;
+      kin.shipVel.x = dirX * Math.max(Math.abs(kin.shipVel.x) * (0.45 + 0.2 * reboundScale), minReb);
     } else {
       const dirY = sepY >= 0 ? 1 : -1;
-      kin.shipVel.y = dirY * Math.max(Math.abs(kin.shipVel.y) * 0.65, REBOUND_SPEED_Y);
+      const minReb = REBOUND_SPEED_Y * reboundScale;
+      kin.shipVel.y = dirY * Math.max(Math.abs(kin.shipVel.y) * (0.45 + 0.2 * reboundScale), minReb);
     }
+  }
+
+  function applyObstacleDynamicReaction(s, hit) {
+    const mode = hit.spec?.dynamicReaction;
+    if (!mode || mode === 'static') return;
+    const pushSignX = s.currPos.x >= kin.shipPos.x ? 1 : -1;
+    if (s.baseX === undefined) s.baseX = s.currPos.x;
+    s.physActive = true;
+    if (mode === 'buoyant_push') {
+      s.physVelX = clamp((s.physVelX || 0) + pushSignX * 11.5, -16, 16);
+      s.physTiltZ = clamp((s.physTiltZ || 0) - pushSignX * 0.26, -0.42, 0.42);
+      s.physTiltX = clamp((s.physTiltX || 0) - 0.14, -0.3, 0.3);
+      return;
+    }
+    // Timber / foliage recoil sway without translating rooted structures
+    const amp = hit.obsClass === OBSTACLE_CLASS.FOLIAGE_CANOPY ? 0.14 : 0.1;
+    s.physTiltZ = clamp((s.physTiltZ || 0) - pushSignX * amp, -0.24, 0.24);
+    s.physTiltX = clamp((s.physTiltX || 0) - amp * 0.75, -0.2, 0.2);
   }
 
   function detectSweptObstacleHit(s, sweptHit) {
@@ -125,27 +149,43 @@ export function createPhysicsEngine({ state, kin }) {
     return false;
   }
 
+  const _sweptHit = {
+    dmg: 0,
+    obsClass: OBSTACLE_CLASS.HEAVY_STRUCTURE,
+    spec: getObstacleClassSpec(OBSTACLE_CLASS.HEAVY_STRUCTURE),
+    cx: 0,
+    cy: 0,
+    cz: 0,
+    hx: 0,
+    hy: 0,
+    hz: 0,
+    nx: 0,
+    ny: 0,
+    nz: 0,
+    pen: 0,
+  };
+  const _liveHit = { ..._sweptHit };
+
   /**
    * Swept + iterative MTV collision detection & response for solid scenery obstacles.
    * Returns true if a collision occurred this tick.
    */
   function resolveObstacleCollision(s, onImpact) {
-    const sweptHit = { dmg: 0, cx: 0, cy: 0, cz: 0, hx: 0, hy: 0, hz: 0, nx: 0, ny: 0, nz: 0, pen: 0 };
-    if (!detectSweptObstacleHit(s, sweptHit)) return false;
+    if (!detectSweptObstacleHit(s, _sweptHit)) return false;
 
-    onImpact(sweptHit.dmg);
-    const liveHit = { dmg: 0, cx: 0, cy: 0, cz: 0, hx: 0, hy: 0, hz: 0, nx: 0, ny: 0, nz: 0, pen: 0 };
+    onImpact(_sweptHit.dmg, _sweptHit);
+    applyObstacleDynamicReaction(s, _sweptHit);
     let resolvedAtEnd = false;
     for (let pass = 0; pass < MAX_MTV_PASSES; pass++) {
       syncShipObb();
-      if (!findDeepestObstacleHit(s, s.currPos, shipObb, liveHit)) break;
+      if (!findDeepestObstacleHit(s, s.currPos, shipObb, _liveHit)) break;
       resolvedAtEnd = true;
-      const { sepX, sepY } = computeRailSeparation(liveHit, shipObb);
-      applySeparationAndRebound(sepX, sepY);
+      const { sepX, sepY } = computeRailSeparation(_liveHit, shipObb);
+      applySeparationAndRebound(sepX, sepY, _liveHit.spec.reboundScale);
     }
     if (!resolvedAtEnd) {
-      const { sepX, sepY } = computeRailSeparation(sweptHit, shipObb);
-      applySeparationAndRebound(sepX, sepY);
+      const { sepX, sepY } = computeRailSeparation(_sweptHit, shipObb);
+      applySeparationAndRebound(sepX, sepY, _sweptHit.spec.reboundScale);
     }
     syncShipObb();
     return true;

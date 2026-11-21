@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { forEachObstacleHitbox } from '../../../../src/physics/geometry.js';
 
 export const ST4D_VIEW = {
   timeUnitsPerSecond: 5.5,
@@ -203,70 +204,48 @@ function stampCellCircle(dens, collOcc, Rx, Ry, Rt, cellT, nx, ny, t, radiusN, w
   }
 }
 
-/** Emits exact world-space AABBs matching src/physics/geometry.js:forEachObstacleHitbox. */
+/** Emits exact world-space AABBs matching src/physics/geometry.js:forEachObstacleHitbox (SSOT). */
 export function getObstacleBoxes(o, bindings) {
-  const obs = bindings.obstacles || {};
-  if (o.kind === 'oilrig') {
-    const cfg = obs.oilrigHitbox || { deckHalfX: 13, deckHalfZ: 9.5, deckHeight: 3, deckDamage: 16, legHalfXZ: 1.15, legDamage: 18 };
-    const sc = bindings.oilrigScale ?? 1.32;
-    const deckH = cfg.deckHeight * sc;
-    const legH = cfg.legHalfXZ * sc;
-    const boxes = [
-      {
-        part: 'deck',
-        cx: o.x,
-        cy: o.y + o.deckY + deckH * 0.5,
-        cz: o.z,
-        hx: cfg.deckHalfX * sc,
-        hy: deckH * 0.5,
-        hz: cfg.deckHalfZ * sc,
-        dmg: cfg.deckDamage,
-      },
-    ];
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        boxes.push({
-          part: 'leg',
-          cx: o.x + sx * o.spanX,
-          cy: o.y + o.deckY * 0.5,
-          cz: o.z + sz * o.halfZ,
-          hx: legH,
-          hy: o.deckY * 0.5,
-          hz: legH,
-          dmg: cfg.legDamage,
-        });
-      }
-    }
-    return boxes;
-  }
-  const cfg =
-    o.kind === 'junglearch'
-      ? obs.junglearchHitbox || { deckHalfX: 38, deckHeight: 2.1, deckDamage: 16, pierHalfXZ: 2.55, pierDamage: 18 }
-      : obs.bridgeHitbox || { deckHalfX: 36, deckHeight: 1.5, deckDamage: 16, pierHalfXZ: 2.05, pierDamage: 18 };
-  const boxes = [
-    {
-      part: 'deck',
-      cx: o.x,
-      cy: o.y + o.deckY + cfg.deckHeight * 0.5,
-      cz: o.z,
-      hx: cfg.deckHalfX,
-      hy: cfg.deckHeight * 0.5,
-      hz: o.halfZ,
-      dmg: cfg.deckDamage,
-    },
-  ];
-  for (const side of [-1, 1]) {
-    boxes.push({
-      part: 'pier',
-      cx: o.x + side * o.spanX,
-      cy: o.y + o.deckY * 0.5,
-      cz: o.z,
-      hx: cfg.pierHalfXZ,
-      hy: o.deckY * 0.5,
-      hz: cfg.pierHalfXZ,
-      dmg: cfg.pierDamage,
-    });
-  }
+  const isPortal = o.kind === 'oilrig' || o.kind === 'bridge' || o.kind === 'junglearch';
+  const sc = isPortal ? (o.kind === 'oilrig' ? (bindings.oilrigScale ?? 1.32) : 1) : o.spanX || 1;
+  const ud =
+    o.kind === 'oilrig'
+      ? { legSpanX: o.spanX, deckY: o.deckY, legSpanZ: o.halfZ }
+      : isPortal
+        ? { pierSpanX: o.spanX, deckY: o.deckY, deckHalfZ: o.halfZ }
+        : o.kind === 'seastack' || o.kind === 'butte'
+          ? { height: o.deckY, radius: o.halfZ }
+          : o.kind === 'raft'
+            ? { isPirogue: Boolean(o.deckY) }
+            : { height: o.deckY };
+  const rotY = isPortal || o.kind === 'seastack' || o.kind === 'butte' ? 0 : o.halfZ || 0;
+  const proxy = {
+    kind: o.kind,
+    currPos: { x: o.x, y: o.y, z: o.z },
+    mesh: { scale: { x: sc }, rotation: { y: rotY }, userData: ud },
+  };
+  const boxes = [];
+  let idx = 0;
+  forEachObstacleHitbox(proxy, (cx, cy, cz, hx, hy, hz, dmg, boxRotY = 0) => {
+    const absC = Math.abs(Math.cos(boxRotY));
+    const absS = Math.abs(Math.sin(boxRotY));
+    const ex = boxRotY ? hx * absC + hz * absS : hx;
+    const ez = boxRotY ? hx * absS + hz * absC : hz;
+    const part =
+      o.kind === 'oilrig'
+        ? idx === 0
+          ? 'deck'
+          : 'leg'
+        : isPortal
+          ? idx === 0
+            ? 'deck'
+            : idx <= 2
+              ? 'pier'
+              : 'pylon'
+          : `${o.kind}_${idx}`;
+    boxes.push({ part, cx, cy, cz, hx: ex, hy, hz: ez, dmg });
+    idx++;
+  });
   return boxes;
 }
 
