@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import {
+  createOOBBox,
   createShipObb,
   forEachObstacleHitbox,
-  obbIntersectsAabb,
+  getObstacleClassSpec,
+  obbIntersectsYawBox,
   updateShipObbFromQuats,
 } from '../physics/geometry.js';
-import { FIXED_DT } from '../core/math.js';
+import { FIXED_DT, clamp } from '../core/math.js';
 
 const KIND_HEX = {
   xfoil: 0xf59e0b,
@@ -23,13 +25,33 @@ const KIND_HEX = {
   playerHit: 0xff2e4c,
 };
 
-const MAX_OBS_BOXES = 96;
-const MAX_LINE_VERTS = 6000;
+const MAX_OBS_BOXES = 256;
+const MAX_LINE_VERTS = 16000;
 const MAX_TUBE_SEGS = 8192;
 const MAX_TIPS = 192;
 const BOSS_TRAIL_CAP = 72;
 const TUBE_SAMPLE_STRIDE = 1;
 const MAX_PREDICT_TICKS = 600;
+const TUBE_ALPHA_PAST = 0.1;
+const TUBE_ALPHA_PRESENT = 0.88;
+const TUBE_ALPHA_FAR_FUTURE = 0.14;
+const TUBE_PAST_FADE_SEC = 0.18;
+const TUBE_FUTURE_HORIZON_SEC = 2.8;
+
+/**
+ * Temporal opacity curve for F4 trajectory tubes centered on the present (`dtFromNow = 0`):
+ * - Past (`dtFromNow < 0`): heavily transparent ghost trail (`0.10`), with a short ramp behind present.
+ * - Present (`dtFromNow = 0`): peak opacity (`0.88`).
+ * - Future (`dtFromNow > 0`): transparency grows proportionally to distance from present down to `0.14`.
+ */
+export function computeTemporalTubeAlpha(dtFromNow) {
+  if (dtFromNow < 0) {
+    const pastT = clamp(-dtFromNow / TUBE_PAST_FADE_SEC, 0, 1);
+    return TUBE_ALPHA_PRESENT + (TUBE_ALPHA_PAST - TUBE_ALPHA_PRESENT) * pastT;
+  }
+  const futT = clamp(dtFromNow / TUBE_FUTURE_HORIZON_SEC, 0, 1);
+  return TUBE_ALPHA_PRESENT + (TUBE_ALPHA_FAR_FUTURE - TUBE_ALPHA_PRESENT) * futT;
+}
 
 const _m4 = new THREE.Matrix4();
 const _vBoss = new THREE.Vector3();
@@ -208,13 +230,38 @@ function pushObbWireEdges(verts, cols, obb, color) {
   }
 }
 
-function addBoxInstance(inst, boxCount, verts, cols, cx, cy, cz, sx, sy, sz, color) {
+const _yawBoxObb = createOOBBox(1, 1, 1);
+
+function addBoxInstance(inst, boxCount, verts, cols, cx, cy, cz, sx, sy, sz, color, rotY = 0) {
+  const hasYaw = Boolean(rotY && Math.abs(rotY) > 1e-4);
   if (boxCount.n < MAX_OBS_BOXES) {
-    _m4.makeScale(sx, sy, sz);
-    _m4.setPosition(cx, cy, cz);
-    inst.setMatrixAt(boxCount.n++, _m4);
+    if (hasYaw) {
+      _vMid.set(cx, cy, cz);
+      _qSeg.setFromAxisAngle(_up, rotY);
+      _vScale.set(sx, sy, sz);
+      _m4.compose(_vMid, _qSeg, _vScale);
+    } else {
+      _m4.makeScale(sx, sy, sz);
+      _m4.setPosition(cx, cy, cz);
+    }
+    inst.setMatrixAt(boxCount.n, _m4);
+    inst.setColorAt(boxCount.n, color);
+    boxCount.n++;
   }
-  pushBoxWireEdges(verts, cols, cx, cy, cz, sx, sy, sz, color);
+  if (hasYaw) {
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    _yawBoxObb.center.set(cx, cy, cz);
+    _yawBoxObb.axes[0].set(c, 0, -s);
+    _yawBoxObb.axes[1].set(0, 1, 0);
+    _yawBoxObb.axes[2].set(s, 0, c);
+    _yawBoxObb.half[0] = sx * 0.5;
+    _yawBoxObb.half[1] = sy * 0.5;
+    _yawBoxObb.half[2] = sz * 0.5;
+    pushObbWireEdges(verts, cols, _yawBoxObb, color);
+  } else {
+    pushBoxWireEdges(verts, cols, cx, cy, cz, sx, sy, sz, color);
+  }
 }
 
 function activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryList) {
@@ -258,7 +305,7 @@ function computeStaticEnemyPoints(e, stepEnemyMotion) {
   return pts;
 }
 
-function pushTubeSegment(tubeInst, segCounter, a, b, radius, color) {
+function pushTubeSegment(tubeInst, tubeAlphaArr, segCounter, a, b, radius, color, alpha) {
   if (segCounter.n >= MAX_TUBE_SEGS) return;
   _vDir.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const len = _vDir.length();
@@ -270,6 +317,7 @@ function pushTubeSegment(tubeInst, segCounter, a, b, radius, color) {
   _m4.compose(_vMid, _qSeg, _vScale);
   tubeInst.setMatrixAt(segCounter.n, _m4);
   tubeInst.setColorAt(segCounter.n, color);
+  tubeAlphaArr[segCounter.n] = alpha;
   segCounter.n++;
 }
 
@@ -299,7 +347,18 @@ function pushTipMarkers(startInst, endInst, tipCounter, pts, radius, baseColor) 
   tipCounter.n++;
 }
 
-function emitTubeWithGradient(pts, baseHex, radius, tubeInst, startInst, endInst, segCounter, tipCounter) {
+function emitTubeWithGradient(
+  pts,
+  baseHex,
+  radius,
+  tubeInst,
+  tubeAlphaArr,
+  startInst,
+  endInst,
+  segCounter,
+  tipCounter,
+  alphaAtSegment
+) {
   if (pts.length < 2) return;
   _cB.setHex(baseHex);
   const startCol = _cB.clone().lerp(_cWhite, 0.45);
@@ -309,7 +368,8 @@ function emitTubeWithGradient(pts, baseHex, radius, tubeInst, startInst, endInst
     const u = (i - 0.5) / Math.max(1, pts.length - 1);
     if (u < 0.45) _cA.copy(startCol).lerp(_cB, u / 0.45);
     else _cA.copy(_cB).lerp(endCol, (u - 0.45) / 0.55);
-    pushTubeSegment(tubeInst, segCounter, pts[i - 1], pts[i], radius, _cA);
+    const alpha = alphaAtSegment(i, pts.length - 1);
+    pushTubeSegment(tubeInst, tubeAlphaArr, segCounter, pts[i - 1], pts[i], radius, _cA, alpha);
   }
   pushTipMarkers(startInst, endInst, tipCounter, pts, radius, _cB);
 }
@@ -364,7 +424,7 @@ export function createSt4dDebugOverlay({
 
   const obsInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
-    new THREE.MeshBasicMaterial({ color: KIND_HEX.obstacle, transparent: true, opacity: 0.2, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, depthWrite: false }),
     MAX_OBS_BOXES
   );
   obsInst.count = 0;
@@ -375,13 +435,26 @@ export function createSt4dDebugOverlay({
     roughness: 0.42,
     metalness: 0.12,
     transparent: true,
-    opacity: 0.82,
+    opacity: 1.0,
+    depthWrite: false,
   });
-  const tubeInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(1, 1, 1, 8, 1, false),
-    tubeMat,
-    MAX_TUBE_SEGS
-  );
+  tubeMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aTubeAlpha;\nvarying float vTubeAlpha;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTubeAlpha = aTubeAlpha;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vTubeAlpha;')
+      .replace('#include <opaque_fragment>', 'diffuseColor.a *= vTubeAlpha;\n#include <opaque_fragment>');
+  };
+  tubeMat.customProgramCacheKey = () => 'st4d-tube-temporal-alpha-v1';
+
+  const tubeGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+  const tubeAlphaArr = new Float32Array(MAX_TUBE_SEGS);
+  const tubeAlphaAttr = new THREE.InstancedBufferAttribute(tubeAlphaArr, 1);
+  tubeAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+  tubeGeo.setAttribute('aTubeAlpha', tubeAlphaAttr);
+
+  const tubeInst = new THREE.InstancedMesh(tubeGeo, tubeMat, MAX_TUBE_SEGS);
   tubeInst.count = 0;
   tubeInst.frustumCulled = false;
 
@@ -439,17 +512,27 @@ export function createSt4dDebugOverlay({
     return setEnabled(!enabled);
   }
 
-  function getStaticTrajectory(e) {
+  function getStaticTrajectoryEntry(e) {
     const key = `${e.kind}:${e.poolIdx}`;
     const cached = staticTrails.get(key);
     const floorY = e.floorY || 0;
     const fleeing = Boolean(e.fleeing);
     if (cached && cached.genId === e.genId && cached.floorY === floorY && cached.fleeing === fleeing) {
-      return cached.pts;
+      return cached;
     }
-    const pts = computeStaticEnemyPoints(e, stepEnemyMotion);
-    staticTrails.set(key, { genId: e.genId, floorY, fleeing, pts });
-    return pts;
+    const entry = {
+      genId: e.genId,
+      floorY,
+      fleeing,
+      startAge: e.age || 0,
+      pts: computeStaticEnemyPoints(e, stepEnemyMotion),
+    };
+    staticTrails.set(key, entry);
+    return entry;
+  }
+
+  function getStaticTrajectory(e) {
+    return getStaticTrajectoryEntry(e).pts;
   }
 
   function computePlayerObb() {
@@ -480,7 +563,6 @@ export function createSt4dDebugOverlay({
   function updateObstacles(verts, cols, boxCount, hasShip) {
     if ((state.fsm?.activePhase ?? state.phase) !== 1) return false;
     const list = activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryList);
-    const color = _cA.setHex(KIND_HEX.obstacle);
     let anyOverlap = false;
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
@@ -488,9 +570,23 @@ export function createSt4dDebugOverlay({
       const obsPos = s.mesh.position || s.currPos;
       forEachObstacleHitbox(
         s,
-        (cx, cy, cz, hx, hy, hz) => {
-          addBoxInstance(obsInst, boxCount, verts, cols, cx, cy, cz, hx * 2, hy * 2, hz * 2, color);
-          if (hasShip && obbIntersectsAabb(shipObb, cx, cy, cz, hx, hy, hz)) {
+        (cx, cy, cz, hx, hy, hz, _dmg, rotY = 0, obsClass = null) => {
+          const hex = getObstacleClassSpec(obsClass).debugHex;
+          addBoxInstance(
+            obsInst,
+            boxCount,
+            verts,
+            cols,
+            cx,
+            cy,
+            cz,
+            hx * 2,
+            hy * 2,
+            hz * 2,
+            _cA.setHex(hex),
+            rotY
+          );
+          if (hasShip && obbIntersectsYawBox(shipObb, cx, cy, cz, hx, hy, hz, rotY)) {
             anyOverlap = true;
           }
         },
@@ -502,15 +598,29 @@ export function createSt4dDebugOverlay({
 
   function updateEnemiesAndBoss(verts, cols, segCounter, tipCounter) {
     const activeKeys = new Set();
+    const segStepSec = FIXED_DT * TUBE_SAMPLE_STRIDE;
     for (const pool of arenas.enemyPoolList) {
       for (let i = 0; i < pool.activeCount; i++) {
         const e = pool.slots[pool.activeIndices[i]];
         const key = `${e.kind}:${e.poolIdx}`;
         activeKeys.add(key);
         const hex = KIND_HEX[e.kind] ?? 0xf59e0b;
-        const pts = getStaticTrajectory(e);
+        const entry = getStaticTrajectoryEntry(e);
         const rad = e.kind === 'frigate' ? 0.65 : 0.36;
-        emitTubeWithGradient(pts, hex, rad, tubeInst, startInst, endInst, segCounter, tipCounter);
+        const nowAge = e.age || 0;
+        const startAge = entry.startAge;
+        emitTubeWithGradient(
+          entry.pts,
+          hex,
+          rad,
+          tubeInst,
+          tubeAlphaArr,
+          startInst,
+          endInst,
+          segCounter,
+          tipCounter,
+          (segIdx) => computeTemporalTubeAlpha(startAge + (segIdx - 0.5) * segStepSec - nowAge)
+        );
         pushBoxWireEdges(
           verts,
           cols,
@@ -533,7 +643,18 @@ export function createSt4dDebugOverlay({
       const anchor = b.headGroup || b.bridgeCoreGroup || b.root;
       anchor.getWorldPosition(_vBoss);
       const pts = updateBossTrail(bossTrail, state.level, _vBoss);
-      emitTubeWithGradient(pts, KIND_HEX.boss, 0.75, tubeInst, startInst, endInst, segCounter, tipCounter);
+      emitTubeWithGradient(
+        pts,
+        KIND_HEX.boss,
+        0.75,
+        tubeInst,
+        tubeAlphaArr,
+        startInst,
+        endInst,
+        segCounter,
+        tipCounter,
+        (segIdx, totalSegs) => computeTemporalTubeAlpha(-((totalSegs - segIdx) / Math.max(1, totalSegs)) * 0.4)
+      );
       pushBoxWireEdges(verts, cols, _vBoss.x, _vBoss.y, _vBoss.z, 9.6, 9.6, 9.6, _cA.setHex(KIND_HEX.boss));
     }
   }
@@ -541,9 +662,13 @@ export function createSt4dDebugOverlay({
   function flushInstances(segCounter, tipCounter, boxCount, verts) {
     obsInst.count = boxCount.n;
     obsInst.instanceMatrix.needsUpdate = true;
+    if (obsInst.instanceColor) obsInst.instanceColor.needsUpdate = true;
     tubeInst.count = segCounter.n;
     tubeInst.instanceMatrix.needsUpdate = true;
     if (tubeInst.instanceColor) tubeInst.instanceColor.needsUpdate = true;
+    tubeAlphaAttr.clearUpdateRanges?.();
+    if (segCounter.n > 0) tubeAlphaAttr.addUpdateRange?.(0, segCounter.n);
+    tubeAlphaAttr.needsUpdate = true;
     startInst.count = tipCounter.n;
     startInst.instanceMatrix.needsUpdate = true;
     if (startInst.instanceColor) startInst.instanceColor.needsUpdate = true;

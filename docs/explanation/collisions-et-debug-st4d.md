@@ -7,26 +7,49 @@ Comprendre la séparation stricte entre le **Moteur Physique** (SSOT mathématiq
 
 ## 1. Architecture SSOT des collisions (`src/physics/`)
 
-Toute détection et résolution de collision est centralisée dans deux modules purs découplés du rendu Three.js :
+Toute détection et résolution de collision est centralisée dans trois modules purs découplés du rendu Three.js :
 
 ```mermaid
 flowchart LR
-  GEO["src/physics/geometry.js<br/>OOBBox · AABox · Sphere · Segment<br/>SAT 15 axes + MTV"] --> PHYS["src/physics/PhysicsEngine.js<br/>Balayage sous-ticks + Solveur MTV<br/>Requêtes combat unifiées"]
-  GEO --> DBG["src/graphics/st4dDebugOverlay.js<br/>Overlay 3D F4 (boîtes + tubes)"]
+  DATA["src/physics/entityHitboxes.js<br/>OBSTACLE_CLASS (5 classes)<br/>13 types décors S1/S2/S3<br/>SCENERY_BROADPHASE"] --> GEO["src/physics/geometry.js<br/>OOBBox · AABox · YawBox · Sphere · Segment<br/>SAT 15 axes + MTV"]
+  GEO --> PHYS["src/physics/PhysicsEngine.js<br/>Balayage sous-ticks + Solveur MTV<br/>Réactions dynamiques décors (0-GC)"]
+  DATA --> DBG["src/graphics/st4dDebugOverlay.js<br/>Overlay 3D F4 (boîtes colorées par classe<br/>+ tubes ouverts alpha temporel)"]
+  GEO --> DBG
   PHYS --> SIM["src/gameplay/physics.js<br/>sector · combat · collisions · boss"]
   BOA["src/physics/boaKinematics.js<br/>Cinématique serpent Mecha-Boa"] --> SIM
 ```
 
-- **Rétro-compatibilité** : [src/core/hitboxes.js](../../src/core/hitboxes.js) ré-exporte les primitives et descripteurs canoniques de [src/physics/geometry.js](../../src/physics/geometry.js).
-- **Identité stricte `Debug == Physique == Gameplay`** : `st4dDebugOverlay.js` et `PhysicsEngine.js` consomment tous deux `forEachObstacleHitbox`, `updateShipObbFromQuats` et `obbIntersectsAabb` depuis `src/physics/geometry.js`.
+- **Rétro-compatibilité** : [src/core/hitboxes.js](../../src/core/hitboxes.js) ré-exporte les primitives, `OBSTACLE_CLASS`, `OBSTACLE_CLASS_SPEC` et descripteurs canoniques de [src/physics/geometry.js](../../src/physics/geometry.js).
+- **Identité stricte `Debug == Physique == Gameplay == ST4D`** : `PhysicsEngine.js`, `st4dDebugOverlay.js` et `st4dModel.js` consomment tous `forEachObstacleHitbox`, `getObstacleClassSpec` et `obbIntersectsYawBox`.
+
+### Classes physiques d'obstacles (`OBSTACLE_CLASS`)
+
+Les décors du couloir ne sont pas équivalents : une infrastructure acier (`oilrig`, `bridge`) cisaille et repousse durement, alors qu'un radeau fluvial (`raft`/`pirogue`) glisse sous le choc et qu'une cime de palmier (`islet` couronne) freine à peine.
+
+```mermaid
+flowchart TD
+  OBS["Impact décor (forEachObstacleHitbox)"] --> CLS{"OBSTACLE_CLASS"}
+  CLS -->|"heavy_structure"| HS["Acier / Béton (oilrig, bridge, bastion)<br/>Rebond 1.0× · Sévérité aile 1.0 · Statique"]
+  CLS -->|"rock_terrain"| RT["Roche / Falaise (butte, boulder, seastack, cliff, arch, waterfall)<br/>Rebond 0.95× · Sévérité aile 0.90 · Statique"]
+  CLS -->|"timber_structure"| TS["Bois / Pilotis (carbet, snag, tronc islet)<br/>Rebond 0.68× · Sévérité aile 0.55 · Sway amorti"]
+  CLS -->|"floating_vessel"| FV["Embarcation flottante (raft, pirogue)<br/>Rebond 0.45× · Sévérité aile 0.25 · Buoyant Push + roulis"]
+  CLS -->|"foliage_canopy"| FC["Feuillage (couronne palmier islet)<br/>Rebond 0.22× · Sévérité aile 0.05 · Sway léger"]
+```
+
+| Classe (`OBSTACLE_CLASS`) | Décors couverts (S1 / S2 / S3) | Rebond MTV | Trauma / Jolt | Sévérité aile (`partDamageSeverity`) | Réaction dynamique décor | Couleur F4 |
+| :--- | :--- | :---: | :---: | :---: | :--- | :--- |
+| **`heavy_structure`** | `oilrig`, `bridge` (+pylônes), `bastion` | `1.00×` | `1.00×` | `1.00` | `static` | `#fb923c` orange |
+| **`rock_terrain`** | `seastack`, `butte` (3 niveaux), `boulder`, `canyoncliff`, `junglearch`, `islet` (butte), `waterfall` (parois) | `0.95×` | `0.95×` | `0.90` | `static` | `#ea580c` terracotta |
+| **`timber_structure`** | `carbet` (hutte + ponton OBB pivotés), `snag` (2 troncs pivotés), `islet` (tronc) | `0.68×` | `0.72×` | `0.55` | `sway` (inclinaison amortie) | `#facc15` or |
+| **`floating_vessel`** | `raft`, `pirogue` (OBB pivotée) | `0.45×` | `0.50×` | `0.25` | `buoyant_push` (dérive X + tangage/roulis sur eau) | `#38bdf8` bleu ciel |
+| **`foliage_canopy`** | `islet` (couronne palmier) | `0.22×` | `0.30×` | `0.05` | `sway` (frémissement léger) | `#4ade80` vert |
 
 ### Descripteurs et primitives unifiés
 
 | Cible | Forme & Primitive | Règles / Réponse | Source |
 | :--- | :--- | :--- | :--- |
 | **Vaisseau joueur** (`SHIP_HITBOX`) | `OOBBox` `7.18 × 1.60 × 5.54 u` (centre local `(0, 0.41, -0.97)`) | Orientée par `currAttitudeQuat × currRollQuat` (tonneau tranche `0.80 u` horizontalement) | [geometry.js](../../src/physics/geometry.js) |
-| **Décors portiques** (`oilrig` ×1.32, `bridge`, `junglearch`) | `OOBBox` vaisseau vs `AABox` tablier + piliers, balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]` | `damagePlayer(16..18, true, 'terrain')` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), étincelles (`spawnFireball`), **MTV** (`MAX_MTV_PASSES = 3`) + rebond + shake/haptique `terrain` | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
-| **Autres décors** (`seastack`, `bastion`, `butte`, `boulder`, `carbet`, `raft`, `islet`, `snag`) | Seuil de proximité couloir | Audio flyby uniquement (`FLYBY_KINDS`) | [sector.js](../../src/gameplay/sector.js) |
+| **Décors solides S1/S2/S3** (13 types classés) | `OOBBox` vaisseau vs `AABox` / `YawBox` (OBB pivotée `rotY`), balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]` | `damagePlayer(dmg, true, 'terrain', pos, traumaScale)` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), **MTV** (`MAX_MTV_PASSES = 3`) modulé par `reboundScale` + réaction `buoyant_push`/`sway` | [entityHitboxes.js](../../src/physics/entityHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
 | **Tirs ennemis → Joueur** | `obbIntersectsSegment(shipObb, prevPos, currPos, 0.45)` | `damagePlayer(11)` (`projectile` ou `boss_bolt` si phase boss ; `invulnTimer = 0.65 s`, dévié avec `AUDIO_DEFLECT` + micro-shake `0.18` si `rollTimer > 0`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
 | **Ennemis → Joueur** (abordage) | `obbIntersectsSphere` / `obbIntersectsSegment` (`e.prevPos → e.currPos`, rayon `e.radius`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` (même si roulis ou i-frames à `×0.5`) | [combatSystem.js](../../src/gameplay/combatSystem.js) |
 | **G-Rings → Joueur** | `obbIntersectsSphere(shipObb, r.currPos, 2.0)` | `+500` score, `+28` shield, upgrade laser optionnel | [combatSystem.js](../../src/gameplay/combatSystem.js) |
@@ -83,5 +106,20 @@ src/app/loop.js : animate()                              ▼
                                                                      └─▶ st4dDebug.update()
 ```
 
-- **Trajectoires ennemies statiques (Couche 1)** : `computeStaticEnemyPoints` déroule `stepEnemyMotion` au pas exact `FIXED_DT = 1/60 s` (`max 600` ticks jusqu'à `z > 14`) et fige les tubes `InstancedMesh` (`< 1e-4 u` d'écart vérifié dans [tests/st4d_debug_overlay.test.mjs](../../tests/st4d_debug_overlay.test.mjs)).
-- **Obstacles & OBB Joueur** : `updateObstacles` lit `forEachObstacleHitbox` sur `s.mesh.position` (interpolée à `alpha`) et colore la boîte orientée `shipBoxMesh` en cyan-vert (`#22f3a8`) ou rouge vif (`#ff2e4c`) dès qu'un chevauchement `obbIntersectsAabb` ou `damageFlashTimer > 0` est actif.
+- **Trajectoires ennemies statiques (Couche 1)** : `computeStaticEnemyPoints` déroule `stepEnemyMotion` au pas exact `FIXED_DT = 1/60 s` (`max 600` ticks jusqu'à `z > 14`) et fige les tubes `InstancedMesh` (`< 1e-4 u` d'écart vérifié dans [tests/st4d_debug_overlay.test.mjs](../../tests/st4d_debug_overlay.test.mjs)). Les cylindres sont ouverts (`openEnded = true`, `depthWrite = false`) pour supprimer tout disque interne entre segments.
+- **Dégradé couleur + Profil de transparence temporelle (`aTubeAlpha`)** :
+  - **Couleur** : gradient début (éclairci `+45 %` blanc au spawn) → milieu (teinte de classe) → fin (assombri `×0.32` au despawn) identique au Labo 3D.
+  - **Opacité $\alpha(\Delta t)$** (attribut GPU instancié `aTubeAlpha`, 1 draw call, 0-GC) centrée sur le **présent** ($\Delta t = t_{\text{segment}} - t_{\text{now}} = 0$) :
+    - **Passé ($\Delta t < 0$)** : très transparent (`α = 0.10`, rampe rapide sur `0.18 s` juste derrière le présent).
+    - **Présent ($\Delta t = 0$)** : pic d'opacité maximale (`α = 0.88`, transparence minimale).
+    - **Futur ($\Delta t > 0$)** : transparence croissante proportionnellement à la distance au présent (`α` décroît linéairement de `0.88` à `0.14` sur `2.8 s`).
+
+```mermaid
+xychart-beta
+    title "Opacite alpha(dt) des tubes ST4D F4 (Passe / Present / Futur)"
+    x-axis "Ecart temporel dt = t_seg - t_now (s)" ["-1.0", "-0.5", "-0.18", "-0.09", "0 (NOW)", "+0.7", "+1.4", "+2.1", "+2.8", "+3.5"]
+    y-axis "Opacite alpha (1 - transparence)" 0 --> 1
+    line [0.10, 0.10, 0.10, 0.49, 0.88, 0.70, 0.51, 0.33, 0.14, 0.14]
+```
+
+- **Obstacles & OBB Joueur** : `updateObstacles` lit `forEachObstacleHitbox` sur `s.mesh.position` (interpolée à `alpha`), colore chaque boîte selon sa classe `OBSTACLE_CLASS` (`orange`, `terracotta`, `or`, `bleu ciel`, `vert`), et passe la boîte orientée `shipBoxMesh` en rouge vif (`#ff2e4c`) dès qu'un chevauchement `obbIntersectsYawBox` ou `damageFlashTimer > 0` est actif.

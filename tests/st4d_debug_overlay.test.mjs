@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SHIP_HITBOX, createShipObb, obbIntersectsAabb, updateShipObbFromQuats } from '../src/core/hitboxes.js';
-import { createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
+import { computeTemporalTubeAlpha, createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { createHeadlessGame, installProbeShip } from '../scripts/st4d/bootstrap.mjs';
 import { FIXED_DT } from '../src/core/math.js';
@@ -91,6 +91,49 @@ test('createSt4dDebugOverlay toggles, builds obstacle portals and volumetric tub
 
   assert.equal(overlay.toggle(), false);
   assert.equal(overlay.root.visible, false);
+});
+
+test('F4 trajectory tubes are open-ended (zero internal discs) and apply past/present/future temporal opacity', () => {
+  const g = createHeadlessGame({ seed: 0x55 });
+  const overlay = createSt4dDebugOverlay({
+    scene: g.scene,
+    state: g.state,
+    kin: g.kin,
+    arenas: g.arenas,
+    sceneryList: g.sceneryList,
+    stepEnemyMotion,
+  });
+  const tubeInst = overlay.root.children[1];
+  assert.equal(
+    tubeInst.geometry.parameters.openEnded,
+    true,
+    'tube cylinders must be open-ended (no internal discs)'
+  );
+  assert.equal(tubeInst.material.depthWrite, false);
+  assert.ok(tubeInst.geometry.getAttribute('aTubeAlpha'), 'per-segment alpha attribute required');
+
+  // Verify shader hook compiles cleanly
+  const mockShader = {
+    vertexShader: '#include <common>\n#include <begin_vertex>',
+    fragmentShader: '#include <common>\n#include <opaque_fragment>',
+  };
+  tubeInst.material.onBeforeCompile(mockShader);
+  assert.ok(mockShader.vertexShader.includes('aTubeAlpha'));
+  assert.ok(mockShader.fragmentShader.includes('vTubeAlpha'));
+  assert.equal(tubeInst.material.customProgramCacheKey(), 'st4d-tube-temporal-alpha-v1');
+
+  // Verify temporal opacity curve: past transparent < far future < near future < present peak
+  const aPast = computeTemporalTubeAlpha(-1.0);
+  const aJustPast = computeTemporalTubeAlpha(-0.09);
+  const aPresent = computeTemporalTubeAlpha(0);
+  const aNearFut = computeTemporalTubeAlpha(0.7);
+  const aMidFut = computeTemporalTubeAlpha(1.8);
+  const aFarFut = computeTemporalTubeAlpha(5.0);
+  assert.ok(aPast < 0.15, `past must be heavily transparent, got ${aPast}`);
+  assert.ok(aPresent > 0.8, `present must be peak opacity, got ${aPresent}`);
+  assert.ok(aPast < aJustPast && aJustPast < aPresent);
+  assert.ok(aPresent > aNearFut && aNearFut > aMidFut && aMidFut > aFarFut);
+  assert.ok(aFarFut < 0.2, `far future must be very transparent, got ${aFarFut}`);
 });
 
 function checkActiveEnemiesOnTick(g, overlay, firstFrozen, state) {
