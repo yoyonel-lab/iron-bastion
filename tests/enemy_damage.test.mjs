@@ -21,6 +21,17 @@ import {
 import { HIT_ZONE_ROLE, forEachEnemyHitbox } from '../src/physics/geometry.js';
 import { createPhysicsEngine } from '../src/physics/PhysicsEngine.js';
 import { createGameState } from '../src/gameplay/state.js';
+import {
+  applyEnemyDamageShader,
+  attachEnemyDamageRig,
+  createEnemyDebrisGeometries,
+  syncEnemyDamageVisuals,
+} from '../src/entities/enemyDebris.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { createCombatSystem } from '../src/gameplay/combatSystem.js';
+import { createCollisionSystem } from '../src/gameplay/collisions.js';
+import { createOutbox, SIM_EVENT } from '../src/core/outbox.js';
+import { GAME_STATE, createGameFsm, forceGameState } from '../src/core/gameFsm.js';
 
 function makeEnemy(kind, variant = 0, hp = 70, z = -45) {
   const e = {
@@ -241,4 +252,154 @@ test('PhysicsEngine ignores LIFE_STATE.DYING enemies for laser raycasts and ship
   beginEnemyAgony(e, 1);
   assert.equal(pe.intersectsEnemyPlayer(e), false);
   assert.equal(pe.raycastPlayerBoltEnemy(bolt, e), false);
+});
+
+test('createEnemyDebrisGeometries builds every referenced chunk + boss subparts and shader rig lazy-swaps', () => {
+  const geos = createEnemyDebrisGeometries();
+  for (const [key, spec] of Object.entries(ENEMY_DAMAGE_SPECS)) {
+    for (const part of Object.values(spec.partMap)) {
+      assert.ok(geos[part.geoKey], `missing limb debris geo ${part.geoKey} for ${key}`);
+      assert.ok(geos[part.geoKey].attributes.color, `${part.geoKey} must carry vertex colors`);
+    }
+    for (const ch of spec.deathChunks) {
+      assert.ok(geos[ch.geoKey], `missing death chunk geo ${ch.geoKey} for ${key}`);
+    }
+  }
+  assert.ok(geos.boss_gen_ring && geos.boss_gen_shard && geos.boss_barbette);
+
+  const baseMat = applyEnemyDamageShader(new THREE.MeshStandardMaterial(), null, null, 'unit-test');
+  const fakeShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>',
+    fragmentShader: '#include <common>\n#include <opaque_fragment>',
+  };
+  baseMat.onBeforeCompile(fakeShader);
+  assert.ok(fakeShader.uniforms.uPartMask && fakeShader.uniforms.uScorch);
+  assert.ok(fakeShader.vertexShader.includes('aPartId'));
+  assert.ok(fakeShader.fragmentShader.includes('uScorch'));
+  assert.equal(baseMat.customProgramCacheKey(), 'enemy-part-dmg-v1-unit-test');
+
+  const root = new THREE.Group();
+  const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), baseMat);
+  const wingNode = new THREE.Group();
+  root.add(bodyMesh, wingNode);
+  attachEnemyDamageRig(root, [[bodyMesh, baseMat, 'unit-test']], { 1: wingNode });
+
+  const slot = { mesh: root, detachedMask: 0, scorch: 0, dmgVisualDirty: true };
+  syncEnemyDamageVisuals(slot);
+  assert.equal(bodyMesh.material, baseMat, 'intact enemy keeps shared base material');
+  assert.equal(wingNode.visible, true);
+
+  slot.detachedMask = 1 << 1;
+  slot.scorch = 0.6;
+  slot.dmgVisualDirty = true;
+  syncEnemyDamageVisuals(slot);
+  assert.notEqual(bodyMesh.material, baseMat, 'damaged enemy swaps to pre-allocated clone');
+  assert.equal(bodyMesh.material.customProgramCacheKey(), baseMat.customProgramCacheKey());
+  assert.equal(wingNode.visible, false);
+
+  slot.detachedMask = 0;
+  slot.scorch = 0;
+  slot.dmgVisualDirty = true;
+  syncEnemyDamageVisuals(slot);
+  assert.equal(bodyMesh.material, baseMat, 'reset enemy restores shared base material');
+  assert.equal(wingNode.visible, true);
+
+  syncEnemyDamageVisuals({ mesh: new THREE.Group(), dmgVisualDirty: true });
+});
+
+test('combatSystem + collisionSystem drive limb shear, agony->shatter, mobile cap, Arwing protection, and boss debris', () => {
+  const group = new THREE.Group();
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const arenas = createWorldArenas(group, { venomMap: tex, armorMap: tex });
+  const { state, kin } = createGameState();
+  const fsm = createGameFsm({ state });
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const physicsEngine = createPhysicsEngine({ state, kin });
+  const outbox = createOutbox(128);
+  const camera = new THREE.PerspectiveCamera();
+  const settings = { preset: 'MOBILE' };
+
+  const fakeBoss = {
+    root: new THREE.Group(),
+    subPhase: 'A',
+    coreHp: 200,
+    coreSphere: { visible: false },
+    bridgeCoreGroup: new THREE.Group(),
+    shieldGens: [
+      { alive: true, hp: 10, rotor: { visible: true }, dome: { visible: true }, group: new THREE.Group() },
+    ],
+    barbettes: [{ alive: true, hp: 10, group: new THREE.Group() }],
+  };
+  fakeBoss.root.visible = true;
+
+  const combat = createCombatSystem({
+    state,
+    kin,
+    fsm,
+    arenas,
+    camera,
+    outbox,
+    physicsEngine,
+    getActiveBoss: () => fakeBoss,
+    getWaterfallFloorY: () => 0,
+    settings,
+  });
+  const collisions = createCollisionSystem({
+    state,
+    kin,
+    arenas,
+    physicsEngine,
+    getActiveBoss: () => fakeBoss,
+    outbox,
+    spawnFireball: combat.spawnFireball,
+    spawnRicochet: combat.spawnRicochet,
+    spawnShearedEnemyParts: combat.spawnShearedEnemyParts,
+    spawnBossSubpartDebris: combat.spawnBossSubpartDebris,
+    startEnemyAgony: combat.startEnemyAgony,
+    detonateEnemy: combat.detonateEnemy,
+    triggerBossVictory: () => {},
+  });
+
+  // Protect Arwing debris against enemy debris eviction under MOBILE cap (16)
+  combat.damageShipPart('wing_tip_l', 80, 'terrain');
+  assert.equal(arenas.debrisPool.activeCount, 1);
+  const shipDebrisSlot = arenas.debrisPool.slots[arenas.debrisPool.activeIndices[0]];
+  assert.equal(shipDebrisSlot.isPlayerDebris, true);
+
+  // Spawn and shatter multiple enemies to exceed MOBILE cap (16)
+  for (let i = 0; i < 8; i++) {
+    combat.spawnEnemy('frigate', i * 2 - 7, 10, -40);
+    const e = arenas.enemyPools.frigate.slots[arenas.enemyPools.frigate.activeIndices[0]];
+    assert.equal(combat.shatterEnemy(e, 'instant'), true);
+  }
+  let playerSlots = 0;
+  let enemySlots = 0;
+  for (let i = 0; i < arenas.debrisPool.activeCount; i++) {
+    const d = arenas.debrisPool.slots[arenas.debrisPool.activeIndices[i]];
+    if (d.isPlayerDebris) playerSlots++;
+    else enemySlots++;
+  }
+  assert.equal(playerSlots, 1, 'Arwing debris must never be evicted by enemy debris');
+  assert.ok(enemySlots <= 16, `MOBILE preset must cap active enemy debris <= 16 (got ${enemySlots})`);
+
+  // Pre-death limb shear + agony -> mid-shed -> detonation
+  combat.spawnEnemy('gunship', 0, 10, -48);
+  const gs = arenas.enemyPools.gunship.slots[arenas.enemyPools.gunship.activeIndices[0]];
+  const sheared = combat.damageEnemyPart(gs, 'wing_l', 25);
+  assert.deepEqual(sheared, ['wing_l', 'rotor_l']);
+  assert.equal(combat.shatterEnemy(gs, 'agony'), true);
+  assert.equal(gs.dying, true);
+  for (let t = 0; t < 45 && gs.alive; t++) combat.stepEnemies(1 / 60);
+  assert.equal(gs.alive, false);
+
+  // Boss subpart debris (1A) on shieldGen & barbette destruction
+  settings.preset = 'HIGH';
+  const beforeBossDebris = arenas.debrisPool.activeCount;
+  collisions.destroyShieldGen(fakeBoss.shieldGens[0]);
+  assert.ok(arenas.debrisPool.activeCount > beforeBossDebris);
+
+  const events = [];
+  outbox.drain((ev) => events.push(ev.type));
+  assert.ok(events.includes(SIM_EVENT.AUDIO_PART_SHEAR));
 });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isCoarsePointer } from '../core/device.js';
 import { clamp, lerp } from '../core/math.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
@@ -13,6 +14,15 @@ import {
   stepEnemyMotion,
 } from './patterns.js';
 import { REPAIR_PRIORITY_ORDER, SHIP_PART_SPECS, applyShipPartDamage, repairShipParts } from './shipDamage.js';
+import {
+  applyEnemyPartHit,
+  beginEnemyAgony,
+  collectEnemyDeathChunks,
+  resetEnemyDamageState,
+  resolveEnemyDebrisBudget,
+  shedOneAgonyPart,
+  stepEnemyAgony,
+} from './enemyDamage.js';
 
 const _vA = new THREE.Vector3();
 const _vC = new THREE.Vector3();
@@ -80,6 +90,7 @@ export function createCombatSystem({
   physicsEngine,
   getActiveBoss,
   getWaterfallFloorY,
+  settings = null,
 }) {
   const {
     projectilePool,
@@ -234,6 +245,7 @@ export function createCombatSystem({
     e.baseY = y;
     e.floorY = floorY;
     e.hp = getEnemyMaxHp(kind);
+    resetEnemyDamageState(e, e.hp);
     e.age = 0;
     e.patternOffset = patternOffset;
     e.pattern = pattern;
@@ -358,16 +370,190 @@ export function createCombatSystem({
     }
   }
 
+  function getDebrisBudget() {
+    return resolveEnemyDebrisBudget(settings?.preset, isCoarsePointer());
+  }
+
+  function acquireEnemyDebrisSlot(budget) {
+    if (!debrisPool) return null;
+    let enemyActive = 0;
+    let oldestEnemySlot = null;
+    for (let i = 0; i < debrisPool.activeCount; i++) {
+      const slot = debrisPool.slots[debrisPool.activeIndices[i]];
+      if (slot.isPlayerDebris) continue;
+      enemyActive++;
+      if (!oldestEnemySlot || slot.age > oldestEnemySlot.age) oldestEnemySlot = slot;
+    }
+    if (enemyActive >= budget.maxEnemyActive && oldestEnemySlot) {
+      debrisPool.releaseSlotIndex(oldestEnemySlot.poolIdx);
+    }
+    return debrisPool.acquire();
+  }
+
+  function spawnEnemyDebrisChunk(
+    geoKey,
+    worldPos,
+    worldQuat,
+    scale,
+    dirX,
+    dirY,
+    dirZ,
+    speed,
+    spin,
+    rotY,
+    rotZ,
+    budget
+  ) {
+    if (!debrisPool || !debrisGeos?.[geoKey]) return;
+    const d = acquireEnemyDebrisSlot(budget);
+    if (!d) return;
+    d.mesh.geometry = debrisGeos[geoKey];
+    d.currPos.copy(worldPos);
+    d.prevPos.copy(worldPos);
+    d.currQuat.copy(worldQuat);
+    if (rotY || rotZ) {
+      _euler.set(0, rotY || 0, rotZ || 0, 'YXZ');
+      _qStep.setFromEuler(_euler);
+      d.currQuat.multiply(_qStep);
+    }
+    d.prevQuat.copy(d.currQuat);
+    d.mesh.position.copy(d.currPos);
+    d.mesh.quaternion.copy(d.currQuat);
+    d.scale = scale;
+    d.mesh.scale.setScalar(scale);
+    d.mesh.visible = true;
+    d.isPlayerDebris = false;
+    d.vel.set(
+      dirX * speed + (Math.random() - 0.5) * 4.0,
+      dirY * speed + 2.5 + Math.random() * 3.5,
+      dirZ * speed + 10.0 + Math.random() * 6.0
+    );
+    d.angVel.set(
+      (Math.random() - 0.5) * spin * 1.4,
+      (Math.random() - 0.5) * spin * 1.4,
+      (Math.random() - 0.5) * spin
+    );
+    d.partId = geoKey;
+    d.age = 0;
+    d.life = budget.debrisLifeSec;
+    d.sparkInterval = budget.sparkIntervalSec;
+    d.sparkTimer = 0.09;
+  }
+
+  function spawnShearedEnemyParts(e, parts) {
+    if (!parts || parts.length === 0) return;
+    const budget = getDebrisBudget();
+    const sc = e.baseScale || 1;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      _vA
+        .set(p.anchor[0] * sc, p.anchor[1] * sc, p.anchor[2] * sc)
+        .applyQuaternion(e.currQuat)
+        .add(e.currPos);
+      const sx = p.side || (i % 2 === 0 ? -1 : 1);
+      spawnEnemyDebrisChunk(p.geoKey, _vA, e.currQuat, sc, sx * 0.9, 0.55, 0.3, 13, 8.5, p.rotY, p.rotZ, budget);
+    }
+    const panX = clamp((e.currPos.x - kin.shipPos.x) / 18, -0.85, 0.85);
+    outbox.emit(SIM_EVENT.AUDIO_PART_SHEAR, panX, parts.length >= 2 ? 1 : 0);
+  }
+
+  function spawnBossSubpartDebris(worldPos, kind = 'gen') {
+    if (!debrisPool || !debrisGeos) return;
+    const budget = getDebrisBudget();
+    const qId = _qStep.identity();
+    if (kind === 'barbette') {
+      spawnEnemyDebrisChunk('boss_barbette', worldPos, qId, 1.0, 0.2, 1.0, 0.35, 16, 8.5, 0, 0, budget);
+      spawnEnemyDebrisChunk('boss_gen_shard', worldPos, qId, 0.9, -0.8, 0.7, 0.3, 15, 9.5, 0, 0, budget);
+      return;
+    }
+    spawnEnemyDebrisChunk('boss_gen_ring', worldPos, qId, 1.05, 0.1, 1.05, 0.3, 17, 7.5, 0, 0, budget);
+    spawnEnemyDebrisChunk('boss_gen_shard', worldPos, qId, 1.0, -0.9, 0.75, 0.25, 16, 9.0, 0, 0, budget);
+    if (budget.maxChunksPerKill >= 4) {
+      spawnEnemyDebrisChunk('boss_gen_shard', worldPos, qId, 0.85, 0.9, 0.65, 0.35, 15, 9.5, 0, 0, budget);
+    }
+  }
+
+  function startEnemyAgony(e, hitSide = 0) {
+    beginEnemyAgony(e, hitSide);
+    spawnFireball(e.currPos, 0.62, false);
+    outbox.emit(
+      SIM_EVENT.AUDIO_HIT,
+      1,
+      clamp((e.currPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
+      e.currPos.distanceTo(kin.shipPos)
+    );
+  }
+
+  function detonateEnemy(pool, e, cause = 'instant') {
+    const budget = getDebrisBudget();
+    const maxChunks = cause === 'nova' ? budget.maxChunksPerNova : budget.maxChunksPerKill;
+    const chunks = collectEnemyDeathChunks(e, maxChunks);
+    const sc = e.baseScale || 1;
+    for (let i = 0; i < chunks.length; i++) {
+      const ch = chunks[i];
+      _vA
+        .set(ch.anchor[0] * sc, ch.anchor[1] * sc, ch.anchor[2] * sc)
+        .applyQuaternion(e.currQuat)
+        .add(e.currPos);
+      spawnEnemyDebrisChunk(
+        ch.geoKey,
+        _vA,
+        e.currQuat,
+        sc,
+        ch.dir[0],
+        ch.dir[1],
+        ch.dir[2],
+        ch.speed,
+        ch.spin,
+        ch.rotY,
+        ch.rotZ,
+        budget
+      );
+    }
+    _vA.copy(e.currPos);
+    const isHeavy = e.kind === 'frigate' || e.kind === 'gunship' || e.kind === 'cayman';
+    const fbScale = e.kind === 'frigate' ? 2.2 : isHeavy ? 1.55 : cause === 'nova' ? 1.45 : 1.15;
+    resetEnemyDamageState(e, e.maxHp);
+    pool.releaseSlotIndex(e.poolIdx);
+    spawnFireball(_vA, fbScale, e.kind === 'frigate');
+  }
+
+  function findEnemyPool(e) {
+    if (!e) return null;
+    for (let pi = 0; pi < enemyPoolList.length; pi++) {
+      if (enemyPoolList[pi].slots[e.poolIdx] === e) return enemyPoolList[pi];
+    }
+    return null;
+  }
+
+  function damageEnemyPart(e, partId, dmg = 25) {
+    if (!e || !e.alive || e.dying) return [];
+    e.hp = Math.max(1, e.hp - dmg);
+    const sheared = applyEnemyPartHit(e, partId, dmg);
+    if (sheared.length > 0) spawnShearedEnemyParts(e, sheared);
+    return sheared.map((p) => p.id);
+  }
+
+  function shatterEnemy(e, mode = 'instant') {
+    if (!e || !e.alive) return false;
+    const pool = findEnemyPool(e);
+    if (!pool) return false;
+    if (mode === 'agony') {
+      startEnemyAgony(e, 1);
+      return true;
+    }
+    detonateEnemy(pool, e, mode);
+    return true;
+  }
+
   function damageEnemyPoolByNova(pool) {
     for (let i = pool.activeCount - 1; i >= 0; i--) {
       const e = pool.slots[pool.activeIndices[i]];
-      if (e.currPos.z <= -160) continue;
+      if (e.dying || e.currPos.z <= -160) continue;
       e.hp -= 120;
       if (e.hp > 0) continue;
       state.score += e.scoreVal;
-      _vA.copy(e.currPos);
-      pool.releaseSlotIndex(e.poolIdx);
-      spawnFireball(_vA, 1.5, false);
+      detonateEnemy(pool, e, 'nova');
     }
   }
 
@@ -468,7 +654,10 @@ export function createCombatSystem({
     d.prevQuat.copy(d.currQuat);
     d.mesh.position.copy(d.currPos);
     d.mesh.quaternion.copy(d.currQuat);
+    d.scale = 1;
+    d.mesh.scale.setScalar(1);
     d.mesh.visible = true;
+    d.isPlayerDebris = true;
     const side = spec?.side || (Math.random() < 0.5 ? -1 : 1);
     d.vel.set(
       kin.shipVel.x * 0.35 + side * (7.5 + Math.random() * 5.5) * burstScale,
@@ -483,6 +672,7 @@ export function createCombatSystem({
     d.partId = partId;
     d.age = 0;
     d.life = 2.2;
+    d.sparkInterval = 0.14;
     d.sparkTimer = 0.08;
   }
 
@@ -576,7 +766,7 @@ export function createCombatSystem({
       d.currQuat.multiply(_qStep).normalize();
       d.sparkTimer -= dt;
       if (d.sparkTimer <= 0 && d.age < 1.1) {
-        d.sparkTimer = 0.14;
+        d.sparkTimer = d.sparkInterval || 0.14;
         spawnFireball(d.currPos, 0.14, false, true);
       }
       if (d.age >= d.life || d.currPos.y < floorY || d.currPos.z > 28) {
@@ -702,7 +892,7 @@ export function createCombatSystem({
       const pool = enemyPoolList[pi];
       for (let i = 0; i < pool.activeCount; i++) {
         const e = pool.slots[pool.activeIndices[i]];
-        if (e.lifeState !== LIFE_STATE.ACTIVE_IN_SCREEN) continue;
+        if (e.dying || e.lifeState !== LIFE_STATE.ACTIVE_IN_SCREEN) continue;
         const dXY = Math.hypot(e.currPos.x - kin.shipPos.x, e.currPos.y - kin.shipPos.y);
         if (dXY < bestScore) {
           bestScore = dXY;
@@ -769,13 +959,16 @@ export function createCombatSystem({
     if (e.currPos.z > 14) pool.releaseSlotIndex(e.poolIdx);
   }
 
-  function stepSingleEnemy(pool, e, dt) {
-    e.age += dt;
-    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
-    if (e.fleeing) {
-      stepFleeingEnemy(pool, e, dt);
-      return;
-    }
+  function stepDyingEnemy(pool, e, dt) {
+    const res = stepEnemyAgony(e, dt, e.floorY || 0);
+    _euler.set(e.agonyPitch, 0, e.agonyRoll, 'YXZ');
+    e.currQuat.setFromEuler(_euler);
+    if (res.spark) spawnFireball(e.currPos, 0.24, false, true);
+    if (res.midShed) spawnShearedEnemyParts(e, shedOneAgonyPart(e));
+    if (res.detonate) detonateEnemy(pool, e, 'agony_end');
+  }
+
+  function stepAliveEnemyKinematics(e, dt) {
     if (state.level === 3 && state.fsm.activePhase === 1) {
       const localFloorY = getWaterfallFloorY(e.currPos.z);
       e.floorY = localFloorY;
@@ -791,8 +984,23 @@ export function createCombatSystem({
       e.prevWingFlap = e.wingFlap ?? 0;
       e.wingFlap = computeEnemyWingFlap(e, state.simTime);
     }
-    _euler.set(e.animPitch || 0, 0, clamp(-((e.currPos.x - prevX) / dt) * 0.045, -0.75, 0.75), 'YXZ');
+    const bankZ = clamp(-((e.currPos.x - prevX) / dt) * 0.045 + (e.rollBias || 0), -0.95, 0.95);
+    _euler.set(e.animPitch || 0, 0, bankZ, 'YXZ');
     e.currQuat.setFromEuler(_euler);
+  }
+
+  function stepSingleEnemy(pool, e, dt) {
+    e.age += dt;
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+    if (e.dying) {
+      stepDyingEnemy(pool, e, dt);
+      return;
+    }
+    if (e.fleeing) {
+      stepFleeingEnemy(pool, e, dt);
+      return;
+    }
+    stepAliveEnemyKinematics(e, dt);
 
     const inScr = e.currPos.z >= -155 && e.currPos.z <= -2 && Math.abs(e.currPos.x) <= 30;
     e.inScreen = inScr;
@@ -801,13 +1009,12 @@ export function createCombatSystem({
     e.fireTimer -= dt;
     if (e.fireTimer <= 0 && inScr && e.currPos.z < -12) {
       fireEnemyAttack(e, kin.shipPos, spawnEnemyBolt);
+      if (e.fireRateMul && e.fireRateMul !== 1) e.fireTimer *= e.fireRateMul;
     }
     if (physicsEngine.intersectsEnemyPlayer(e)) {
       setNextImpact('enemy', e.currPos);
       damagePlayer(18);
-      _vA.copy(e.currPos);
-      pool.releaseSlotIndex(e.poolIdx);
-      spawnFireball(_vA, 1.3, false);
+      detonateEnemy(pool, e, 'ram');
     } else if (e.currPos.z > 14) {
       pool.releaseSlotIndex(e.poolIdx);
     }
@@ -943,6 +1150,12 @@ export function createCombatSystem({
     damageShipPart,
     repairShipPartsAction,
     explodeRemainingShipParts,
+    spawnShearedEnemyParts,
+    spawnBossSubpartDebris,
+    startEnemyAgony,
+    detonateEnemy,
+    damageEnemyPart,
+    shatterEnemy,
     stepWeaponsAndLock,
     stepEnemies,
     stepRings,

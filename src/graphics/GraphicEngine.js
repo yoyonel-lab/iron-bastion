@@ -6,6 +6,7 @@ import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/sceneryLod.js';
+import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { SURFACE_HEX } from './palette.js';
 import { createMaterialLibrary } from './materials.js';
@@ -239,12 +240,23 @@ function animateAmazonEnemy(e, liveTime, alpha = 1) {
   }
 }
 
+function interpolateDebrisPool(dPool, alpha) {
+  if (!dPool) return;
+  for (let i = 0; i < dPool.activeCount; i++) {
+    const d = dPool.slots[dPool.activeIndices[i]];
+    d.mesh.position.lerpVectors(d.prevPos, d.currPos, alpha);
+    d.mesh.quaternion.slerpQuaternions(d.prevQuat, d.currQuat, alpha);
+    d.mesh.scale.setScalar(d.scale || 1);
+  }
+}
+
 function interpolateArenas(arenas, alpha, liveTime) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
     const pool = enemyPoolList[pi];
     for (let i = 0; i < pool.activeCount; i++) {
       const e = pool.slots[pool.activeIndices[i]];
+      if (e.dmgVisualDirty) syncEnemyDamageVisuals(e);
       e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
       e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
       const baseScale = e.baseScale || 1;
@@ -270,14 +282,7 @@ function interpolateArenas(arenas, alpha, liveTime) {
     }
   }
 
-  const dPool = arenas.debrisPool;
-  if (dPool) {
-    for (let i = 0; i < dPool.activeCount; i++) {
-      const d = dPool.slots[dPool.activeIndices[i]];
-      d.mesh.position.lerpVectors(d.prevPos, d.currPos, alpha);
-      d.mesh.quaternion.slerpQuaternions(d.prevQuat, d.currQuat, alpha);
-    }
-  }
+  interpolateDebrisPool(arenas.debrisPool, alpha);
 }
 
 /**

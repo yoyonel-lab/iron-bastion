@@ -32,6 +32,7 @@ export function createSimulation({
   camera,
   orbitControls,
   outbox = createOutbox(256),
+  settings = null,
   resolveLocationHash = () => (typeof window !== 'undefined' ? window.location.hash : ''),
 }) {
   function getActiveBoss() {
@@ -133,6 +134,7 @@ export function createSimulation({
     physicsEngine,
     getActiveBoss,
     getWaterfallFloorY,
+    settings,
   });
 
   const sector = createSectorController({
@@ -190,6 +192,10 @@ export function createSimulation({
     outbox,
     spawnFireball: combat.spawnFireball,
     spawnRicochet: combat.spawnRicochet,
+    spawnShearedEnemyParts: combat.spawnShearedEnemyParts,
+    spawnBossSubpartDebris: combat.spawnBossSubpartDebris,
+    startEnemyAgony: combat.startEnemyAgony,
+    detonateEnemy: combat.detonateEnemy,
     triggerBossVictory: missionApi.triggerBossVictory,
   });
 
@@ -318,5 +324,7 @@ export function createSimulation({
     triggerNovaBomb: combat.triggerNovaBomb,
     damageShipPart: combat.damageShipPart,
     repairShipParts: combat.repairShipPartsAction,
+    damageEnemyPart: combat.damageEnemyPart,
+    shatterEnemy: combat.shatterEnemy,
   };
 }

@@ -117,6 +117,7 @@ const sim = createSimulation({
   camera,
   orbitControls,
   outbox,
+  settings,
 });
 
 const outboxConsumer = createOutboxConsumer({

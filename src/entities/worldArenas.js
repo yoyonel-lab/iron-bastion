@@ -14,6 +14,7 @@ import {
 } from './enemies.js';
 import { createGRing } from './scenery.js';
 import { createArwingDebrisGeometries } from './ArwingRig.js';
+import { createEnemyDebrisGeometries } from './enemyDebris.js';
 
 /**
  * Pre-allocates ALL gameplay entities (projectiles, enemies, G-rings, fireballs)
@@ -87,6 +88,25 @@ export function createWorldArenas(dynamicGroup, textures) {
       baseX: 0,
       baseY: 0,
       hp: 0,
+      maxHp: 24,
+      detachedMask: 0,
+      scorch: 0,
+      dmgVisualDirty: false,
+      dying: false,
+      agonyTimer: 0,
+      agonyDur: 0,
+      agonySparkTimer: 0,
+      agonyMidShedDone: false,
+      agonySpinDir: 1,
+      agonyVelX: 0,
+      agonyVelY: 0,
+      agonyVelZ: 0,
+      agonyRoll: 0,
+      agonyPitch: 0,
+      rollBias: 0,
+      fireRateMul: 1,
+      jumpHeightMul: 1,
+      partDmg: new Float32Array(8),
       radius,
       scoreVal,
       age: 0,
@@ -221,14 +241,17 @@ export function createWorldArenas(dynamicGroup, textures) {
     };
   });
 
-  // --- 5. Detached Ship Debris Arena (12 slots, 1 shared vertex-colored material, 0 draw calls when inactive) ---
-  const debrisGeos = createArwingDebrisGeometries(0.68);
+  // --- 5. Unified Ship + Enemy + Boss Debris Arena (36 slots, 1 shared vertex-colored material, 0 draw calls at rest) ---
+  const debrisGeos = {
+    ...createArwingDebrisGeometries(0.68),
+    ...createEnemyDebrisGeometries(),
+  };
   const debrisMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.42,
     metalness: 0.34,
   });
-  const debrisPool = new ArenaPool(12, () => {
+  const debrisPool = new ArenaPool(36, () => {
     const mesh = new THREE.Mesh(debrisGeos.wing_tip_r, debrisMat);
     mesh.visible = false;
     dynamicGroup.add(mesh);
@@ -241,9 +264,12 @@ export function createWorldArenas(dynamicGroup, textures) {
       vel: new THREE.Vector3(),
       angVel: new THREE.Vector3(),
       partId: null,
+      scale: 1,
+      isPlayerDebris: false,
       age: 0,
       life: 2.2,
       sparkTimer: 0,
+      sparkInterval: 0.14,
     };
   });
 

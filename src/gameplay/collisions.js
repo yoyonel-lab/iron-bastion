@@ -3,6 +3,7 @@ import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { COMBAT_HITBOX, HIT_ZONE_ROLE } from '../physics/geometry.js';
+import { ENEMY_DEATH_MODE, applyEnemyPartHit, resolveEnemyDeathMode } from './enemyDamage.js';
 
 const _vA = new THREE.Vector3();
 const _enemyHit = {
@@ -39,6 +40,10 @@ export function createCollisionSystem({
   outbox,
   spawnFireball,
   spawnRicochet = null,
+  spawnShearedEnemyParts = null,
+  spawnBossSubpartDebris = null,
+  startEnemyAgony = null,
+  detonateEnemy = null,
   triggerBossVictory,
 }) {
   const { enemyPoolList } = arenas;
@@ -51,6 +56,7 @@ export function createCollisionSystem({
     gen.dome.visible = false;
     gen.group.getWorldPosition(_vA);
     spawnFireball(_vA, 2.2, true);
+    spawnBossSubpartDebris?.(_vA, 'gen');
     state.score += 1200;
 
     let remaining = 0;
@@ -80,19 +86,42 @@ export function createCollisionSystem({
     }
   }
 
+  function killEnemySlot(pool, e, p, hit) {
+    state.score += e.scoreVal;
+    const overkillDmg = Math.max(0, -e.hp);
+    const mode = resolveEnemyDeathMode(e, {
+      cause: 'laser',
+      hitRole: hit?.role,
+      homing: Boolean(p.homing),
+      overkillDmg,
+    });
+    if (mode === ENEMY_DEATH_MODE.AGONY && startEnemyAgony) {
+      const hitSide = hit ? Math.sign(hit.hitX - e.currPos.x) : 0;
+      startEnemyAgony(e, hitSide);
+      return;
+    }
+    if (detonateEnemy) {
+      detonateEnemy(pool, e, hit?.role === HIT_ZONE_ROLE.WEAKPOINT ? 'weakpoint' : 'instant');
+      return;
+    }
+    _vA.copy(e.currPos);
+    const isFrigate = e.kind === 'frigate';
+    pool.releaseSlotIndex(e.poolIdx);
+    spawnFireball(_vA, isFrigate ? 2.2 : 1.2, isFrigate);
+  }
+
   function hitEnemySlot(pool, e, p, hit) {
     const dmg = Math.max(1, Math.round(p.damage * (hit?.damageMul ?? 1.0)));
     e.hp -= dmg;
     state.reticleHitTimer = 0.11;
     state.reticleHitKind = 'hit';
     if (e.hp <= 0) {
-      state.score += e.scoreVal;
-      _vA.copy(e.currPos);
-      const isFrigate = e.kind === 'frigate';
-      pool.releaseSlotIndex(e.poolIdx);
-      spawnFireball(_vA, isFrigate ? 2.2 : 1.2, isFrigate);
+      killEnemySlot(pool, e, p, hit);
       return;
     }
+    const sheared = applyEnemyPartHit(e, hit?.partId, dmg);
+    if (sheared.length > 0 && spawnShearedEnemyParts) spawnShearedEnemyParts(e, sheared);
+
     const isWeak = hit?.role === HIT_ZONE_ROLE.WEAKPOINT;
     const isLimb = hit?.role === HIT_ZONE_ROLE.LIMB;
     e.hitFlash = isWeak ? 0.12 : 0.09;
@@ -106,20 +135,24 @@ export function createCollisionSystem({
     spawnFireball(_vA, isWeak ? 0.65 : isLimb ? 0.34 : 0.45, false);
   }
 
+  function tryHitEnemy(pool, e, p) {
+    if (e.dying) return false;
+    if (physicsEngine.raycastPlayerBoltEnemy) {
+      if (!physicsEngine.raycastPlayerBoltEnemy(p, e, _enemyHit)) return false;
+      hitEnemySlot(pool, e, p, _enemyHit);
+      return true;
+    }
+    const hitR = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
+    if (!physicsEngine.intersectsPlayerBoltSphere(p, e.currPos.x, e.currPos.y, e.currPos.z, hitR)) return false;
+    hitEnemySlot(pool, e, p, null);
+    return true;
+  }
+
   function resolvePlayerHitEnemies(p) {
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       const pool = enemyPoolList[pi];
       for (let ei = pool.activeCount - 1; ei >= 0; ei--) {
-        const e = pool.slots[pool.activeIndices[ei]];
-        if (physicsEngine.raycastPlayerBoltEnemy) {
-          if (!physicsEngine.raycastPlayerBoltEnemy(p, e, _enemyHit)) continue;
-          hitEnemySlot(pool, e, p, _enemyHit);
-          return true;
-        }
-        const hitR = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
-        if (!physicsEngine.intersectsPlayerBoltSphere(p, e.currPos.x, e.currPos.y, e.currPos.z, hitR)) continue;
-        hitEnemySlot(pool, e, p, null);
-        return true;
+        if (tryHitEnemy(pool, pool.slots[pool.activeIndices[ei]], p)) return true;
       }
     }
     return false;
@@ -158,6 +191,7 @@ export function createCollisionSystem({
       state.score += 600;
       bar.group.getWorldPosition(_vA);
       spawnFireball(_vA, 1.6, false);
+      spawnBossSubpartDebris?.(_vA, 'barbette');
     }
   }
 

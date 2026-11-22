@@ -139,6 +139,16 @@ export function createDebugApi({
       return [...res];
     },
     getShipDamageState: () => state.shipDamage,
+    damageEnemyPart: (...args) => {
+      const res = sim.damageEnemyPart?.(...args) || [];
+      flushOutbox();
+      return [...res];
+    },
+    shatterEnemy: (...args) => {
+      const res = Boolean(sim.shatterEnemy?.(...args));
+      flushOutbox();
+      return res;
+    },
     stepPhysics: (dt) => {
       sim.stepPhysics(dt);
       flushOutbox();
