@@ -51,34 +51,61 @@ const OCEAN_MID_TERMS = [
   [13, 0.9, 0.02],
 ];
 
-function evalOceanStrip(az, lv, outRgb) {
+const OCEAN_FAR_A = [0.36, 0.46, 0.6];
+const OCEAN_FAR_B = [0.56, 0.63, 0.74];
+const OCEAN_MID_A = [0.22, 0.31, 0.43];
+const OCEAN_MID_B = [0.44, 0.5, 0.58];
+const OCEAN_BEACON = [0.98, 0.66, 0.26];
+const OCEAN_TOWER = [0.16, 0.23, 0.33];
+const OCEAN_MIST = [0.58, 0.66, 0.77];
+
+const CANYON_FAR_A = [0.64, 0.42, 0.31];
+const CANYON_FAR_B = [0.86, 0.62, 0.44];
+const CANYON_MID_A = [0.48, 0.25, 0.16];
+const CANYON_MID_B = [0.78, 0.48, 0.29];
+const CANYON_NEAR_A = [0.36, 0.18, 0.11];
+const CANYON_NEAR_B = [0.62, 0.34, 0.2];
+const CANYON_HAZE = [0.8, 0.6, 0.45];
+
+const AMAZON_TEPUI_A = [0.22, 0.45, 0.56];
+const AMAZON_TEPUI_B = [0.46, 0.7, 0.8];
+const AMAZON_WF = [0.86, 0.95, 0.99];
+const AMAZON_HILL_A = [0.11, 0.36, 0.23];
+const AMAZON_HILL_B = [0.28, 0.58, 0.32];
+const AMAZON_CANOPY_A = [0.07, 0.27, 0.13];
+const AMAZON_CANOPY_B = [0.24, 0.52, 0.19];
+const AMAZON_MIST = [0.46, 0.76, 0.95];
+
+const _tmpRgb = [0, 0, 0];
+
+function prepOceanCol(az) {
   const farH = clamp(0.24 + periodicHarmonic(az, OCEAN_FAR_TERMS), 0.1, 0.54);
   const midH = clamp(0.14 + periodicHarmonic(az, OCEAN_MID_TERMS), 0.06, 0.34);
   const navPhase = ((az + Math.PI) / TAU) * 6;
   const navFrac = navPhase - Math.floor(navPhase);
   const hasTower = navFrac > 0.44 && navFrac < 0.56;
   const towerH = hasTower ? 0.22 + (Math.floor(navPhase) % 2) * 0.07 : 0;
-
   const lit = sunLightFactor(az, Math.cos(az * 5 + 1.7));
-  const tmp = [0, 0, 0];
+  return { farH, midH, navFrac, hasTower, towerH, lit };
+}
+
+function evalOceanPixel(col, lv, outRgb) {
   let alpha = 0;
+  const farMask = 1 - smoothstep(col.farH - 0.018, col.farH + 0.018, lv);
+  blendRgb(_tmpRgb, OCEAN_FAR_A, OCEAN_FAR_B, col.lit * 0.65 + (1 - lv) * 0.35);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, farMask * 0.92);
 
-  const farMask = 1 - smoothstep(farH - 0.018, farH + 0.018, lv);
-  blendRgb(tmp, [0.36, 0.46, 0.6], [0.56, 0.63, 0.74], lit * 0.65 + (1 - lv) * 0.35);
-  alpha = compositeLayer(outRgb, alpha, tmp, farMask * 0.92);
+  const midMask = 1 - smoothstep(col.midH - 0.014, col.midH + 0.014, lv);
+  blendRgb(_tmpRgb, OCEAN_MID_A, OCEAN_MID_B, col.lit * 0.72);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, midMask * 0.96);
 
-  const midMask = 1 - smoothstep(midH - 0.014, midH + 0.014, lv);
-  blendRgb(tmp, [0.22, 0.31, 0.43], [0.44, 0.5, 0.58], lit * 0.72);
-  alpha = compositeLayer(outRgb, alpha, tmp, midMask * 0.96);
-
-  if (hasTower && lv < towerH) {
-    const isBeacon = Math.abs(navFrac - 0.5) < 0.012 && Math.abs(lv - (towerH - 0.02)) < 0.016;
-    const col = isBeacon ? [0.98, 0.66, 0.26] : [0.16, 0.23, 0.33];
-    alpha = compositeLayer(outRgb, alpha, col, 0.94);
+  if (col.hasTower && lv < col.towerH) {
+    const isBeacon = Math.abs(col.navFrac - 0.5) < 0.012 && Math.abs(lv - (col.towerH - 0.02)) < 0.016;
+    alpha = compositeLayer(outRgb, alpha, isBeacon ? OCEAN_BEACON : OCEAN_TOWER, 0.94);
   }
 
   const mist = 1 - smoothstep(0.02, 0.2, lv);
-  blendRgb(outRgb, outRgb, [0.58, 0.66, 0.77], mist * 0.78);
+  blendRgb(outRgb, outRgb, OCEAN_MIST, mist * 0.78);
   return clamp(Math.max(alpha, mist * 0.92), 0, 1);
 }
 
@@ -99,7 +126,7 @@ function quantizeMesa(h, step = 0.085) {
   return q + smoothstep(0.32, 0.68, frac) * step;
 }
 
-function evalCanyonStrip(az, lv, outRgb) {
+function prepCanyonCol(az) {
   const flankBoost = 0.09 * Math.abs(Math.sin(az));
   const farH = clamp(quantizeMesa(0.32 + flankBoost + periodicHarmonic(az, CANYON_FAR_TERMS), 0.09), 0.16, 0.68);
   const midH = clamp(
@@ -108,26 +135,29 @@ function evalCanyonStrip(az, lv, outRgb) {
     0.52
   );
   const nearH = clamp(0.11 + flankBoost * 0.5 + Math.sin(az * 7 - 0.4) * 0.035, 0.06, 0.3);
-
   const lit = sunLightFactor(az, Math.cos(az * 6 + 1.4));
-  const strata = Math.sin(lv * 44 + Math.sin(az * 5) * 1.4) * 0.5 + 0.5;
-  const tmp = [0, 0, 0];
+  const strataPhase = Math.sin(az * 5) * 1.4;
+  return { farH, midH, nearH, lit, strataPhase };
+}
+
+function evalCanyonPixel(col, lv, outRgb) {
+  const strata = Math.sin(lv * 44 + col.strataPhase) * 0.5 + 0.5;
   let alpha = 0;
 
-  const farMask = 1 - smoothstep(farH - 0.016, farH + 0.016, lv);
-  blendRgb(tmp, [0.64, 0.42, 0.31], [0.86, 0.62, 0.44], lit * 0.65 + strata * 0.16);
-  alpha = compositeLayer(outRgb, alpha, tmp, farMask * 0.94);
+  const farMask = 1 - smoothstep(col.farH - 0.016, col.farH + 0.016, lv);
+  blendRgb(_tmpRgb, CANYON_FAR_A, CANYON_FAR_B, col.lit * 0.65 + strata * 0.16);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, farMask * 0.94);
 
-  const midMask = 1 - smoothstep(midH - 0.014, midH + 0.014, lv);
-  blendRgb(tmp, [0.48, 0.25, 0.16], [0.78, 0.48, 0.29], lit * 0.72 + strata * 0.2);
-  alpha = compositeLayer(outRgb, alpha, tmp, midMask * 0.98);
+  const midMask = 1 - smoothstep(col.midH - 0.014, col.midH + 0.014, lv);
+  blendRgb(_tmpRgb, CANYON_MID_A, CANYON_MID_B, col.lit * 0.72 + strata * 0.2);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, midMask * 0.98);
 
-  const nearMask = 1 - smoothstep(nearH - 0.012, nearH + 0.012, lv);
-  blendRgb(tmp, [0.36, 0.18, 0.11], [0.62, 0.34, 0.2], lit * 0.6 + strata * 0.18);
-  alpha = compositeLayer(outRgb, alpha, tmp, nearMask);
+  const nearMask = 1 - smoothstep(col.nearH - 0.012, col.nearH + 0.012, lv);
+  blendRgb(_tmpRgb, CANYON_NEAR_A, CANYON_NEAR_B, col.lit * 0.6 + strata * 0.18);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, nearMask);
 
   const haze = 1 - smoothstep(0.02, 0.18, lv);
-  blendRgb(outRgb, outRgb, [0.8, 0.6, 0.45], haze * 0.72);
+  blendRgb(outRgb, outRgb, CANYON_HAZE, haze * 0.72);
   return clamp(Math.max(alpha, haze * 0.92), 0, 1);
 }
 
@@ -142,39 +172,45 @@ const AMAZON_HILL_TERMS = [
   [19, 0.2, 0.018],
 ];
 
-function evalAmazonStrip(az, lv, outRgb) {
+function prepAmazonCol(az) {
   const tepuiRaw = 0.3 + periodicHarmonic(az, AMAZON_TEPUI_TERMS);
   const tepuiH = clamp(quantizeMesa(tepuiRaw, 0.12), 0.14, 0.64);
   const hillH = clamp(0.2 + periodicHarmonic(az, AMAZON_HILL_TERMS), 0.1, 0.42);
   const canopyH = clamp(0.11 + Math.sin(az * 23) * 0.018 + Math.cos(az * 41) * 0.012, 0.06, 0.22);
-
   const lit = sunLightFactor(az, Math.cos(az * 5 - 1.1));
-  const tmp = [0, 0, 0];
+  const wfPhase = ((az + Math.PI) / TAU) * 4;
+  const isWfCol = Math.abs(wfPhase - Math.floor(wfPhase) - 0.5) < 0.009;
+  return { tepuiH, hillH, canopyH, lit, isWfCol };
+}
+
+function evalAmazonPixel(col, lv, outRgb) {
   let alpha = 0;
 
-  const tepuiMask = 1 - smoothstep(tepuiH - 0.015, tepuiH + 0.015, lv);
-  blendRgb(tmp, [0.22, 0.45, 0.56], [0.46, 0.7, 0.8], lit * 0.65 + (1 - lv) * 0.25);
-  const wfPhase = ((az + Math.PI) / TAU) * 4;
-  const wfFrac = wfPhase - Math.floor(wfPhase);
-  if (Math.abs(wfFrac - 0.5) < 0.009 && lv < tepuiH - 0.02 && lv > hillH) {
-    blendRgb(tmp, tmp, [0.86, 0.95, 0.99], 0.72);
+  const tepuiMask = 1 - smoothstep(col.tepuiH - 0.015, col.tepuiH + 0.015, lv);
+  blendRgb(_tmpRgb, AMAZON_TEPUI_A, AMAZON_TEPUI_B, col.lit * 0.65 + (1 - lv) * 0.25);
+  if (col.isWfCol && lv < col.tepuiH - 0.02 && lv > col.hillH) {
+    blendRgb(_tmpRgb, _tmpRgb, AMAZON_WF, 0.72);
   }
-  alpha = compositeLayer(outRgb, alpha, tmp, tepuiMask * 0.92);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, tepuiMask * 0.92);
 
-  const hillMask = 1 - smoothstep(hillH - 0.015, hillH + 0.015, lv);
-  blendRgb(tmp, [0.11, 0.36, 0.23], [0.28, 0.58, 0.32], lit * 0.72);
-  alpha = compositeLayer(outRgb, alpha, tmp, hillMask * 0.96);
+  const hillMask = 1 - smoothstep(col.hillH - 0.015, col.hillH + 0.015, lv);
+  blendRgb(_tmpRgb, AMAZON_HILL_A, AMAZON_HILL_B, col.lit * 0.72);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, hillMask * 0.96);
 
-  const canopyMask = 1 - smoothstep(canopyH - 0.012, canopyH + 0.012, lv);
-  blendRgb(tmp, [0.07, 0.27, 0.13], [0.24, 0.52, 0.19], lit * 0.75);
-  alpha = compositeLayer(outRgb, alpha, tmp, canopyMask);
+  const canopyMask = 1 - smoothstep(col.canopyH - 0.012, col.canopyH + 0.012, lv);
+  blendRgb(_tmpRgb, AMAZON_CANOPY_A, AMAZON_CANOPY_B, col.lit * 0.75);
+  alpha = compositeLayer(outRgb, alpha, _tmpRgb, canopyMask);
 
   const mist = 1 - smoothstep(0.01, 0.16, lv);
-  blendRgb(outRgb, outRgb, [0.46, 0.76, 0.95], mist * 0.74);
+  blendRgb(outRgb, outRgb, AMAZON_MIST, mist * 0.74);
   return clamp(Math.max(alpha, mist * 0.92), 0, 1);
 }
 
-const STRIP_EVALUATORS = [evalOceanStrip, evalCanyonStrip, evalAmazonStrip];
+const STRIP_PIPELINES = [
+  [prepOceanCol, evalOceanPixel],
+  [prepCanyonCol, evalCanyonPixel],
+  [prepAmazonCol, evalAmazonPixel],
+];
 
 /**
  * Builds a seamless 360° 3-biome panoramic horizon atlas (RGBA8 DataTexture, 3 stacked strips):
@@ -184,20 +220,20 @@ export function buildHorizonPanoramaTexture(width = 1024, stripHeight = 128) {
   const totalH = stripHeight * 3;
   const data = new Uint8Array(width * totalH * 4);
   const rgb = [0, 0, 0];
+  const invH = 1 / Math.max(1, stripHeight - 1);
 
   for (let strip = 0; strip < 3; strip++) {
-    const evalFn = STRIP_EVALUATORS[strip];
+    const [prepCol, evalPx] = STRIP_PIPELINES[strip];
     const yBase = strip * stripHeight;
-    for (let yl = 0; yl < stripHeight; yl++) {
-      const lv = yl / Math.max(1, stripHeight - 1);
-      const rowOff = (yBase + yl) * width * 4;
-      for (let x = 0; x < width; x++) {
-        const az = (x / width - 0.5) * TAU;
+    for (let x = 0; x < width; x++) {
+      const az = (x / width - 0.5) * TAU;
+      const col = prepCol(az);
+      for (let yl = 0; yl < stripHeight; yl++) {
         rgb[0] = 0;
         rgb[1] = 0;
         rgb[2] = 0;
-        const a = evalFn(az, lv, rgb);
-        const idx = rowOff + x * 4;
+        const a = evalPx(col, yl * invH, rgb);
+        const idx = ((yBase + yl) * width + x) * 4;
         data[idx] = clamp(Math.round(rgb[0] * 255), 0, 255);
         data[idx + 1] = clamp(Math.round(rgb[1] * 255), 0, 255);
         data[idx + 2] = clamp(Math.round(rgb[2] * 255), 0, 255);

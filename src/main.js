@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 import { loadSettings } from './core/settings.js';
 import { createOutbox } from './core/outbox.js';
+import { createBootSplash } from './app/bootSplash.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
@@ -31,273 +32,360 @@ import { createHaptics } from './input/haptics.js';
 import { createTouchControls } from './input/touchControls.js';
 import { createGamepadController } from './input/gamepad.js';
 
-const settings = loadSettings();
-const audio = createAudioEngine(settings);
-const comms = createComms(audio);
-const haptics = createHaptics(settings);
+const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
 
-let uiPanelRef = { isProfilerOpen: () => false };
-let touchRef = { applySettings: () => {} };
+function buildWorldEntities(gfx) {
+  const { scene, textures, materials, oceanMat, enableMeshShadows } = gfx;
+  const arwing = createArwingRig(textures);
+  arwing.shipRoot.scale.setScalar(0.68);
+  enableMeshShadows(arwing.shipRoot);
+  scene.add(arwing.shipRoot);
+  arwing.shipRoot.position.set(0, 6.5, 0);
 
-const gfx = createGraphicEngine({
-  settings,
-  fitCanvas: fitCanvasToViewport,
-  isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
-});
-const {
-  renderer,
-  scene,
-  camera,
-  orbitControls,
-  textures,
-  materials,
-  reliefSharedScale,
-  skyUniforms,
-  oceanUniforms,
-  oceanMat,
-  sunLight,
-  updateBiome,
-  postfx,
-  enableMeshShadows,
-} = gfx;
+  const boss = createIronBastionBoss(materials);
+  boss.root.visible = false;
+  enableMeshShadows(boss.root);
+  scene.add(boss.root);
+  const canyonBoss = createCanyonGoliathBoss(materials);
+  canyonBoss.root.visible = false;
+  enableMeshShadows(canyonBoss.root);
+  scene.add(canyonBoss.root);
+  const boaBoss = createAmazonBoaBoss(materials);
+  boaBoss.root.visible = false;
+  enableMeshShadows(boaBoss.root);
+  scene.add(boaBoss.root);
 
-uiPanelRef = initSettingsAndProfiler({
-  settings,
-  renderer,
-  scene,
-  reliefSharedScale,
-  sound: audio,
-  postfx,
-  sunLight,
-  onSettingsApplied: () => touchRef.applySettings(),
-});
-bindViewportEvents({ onResize: postfx.resizeRenderer });
-
-const arwing = createArwingRig(textures);
-arwing.shipRoot.scale.setScalar(0.68);
-enableMeshShadows(arwing.shipRoot);
-scene.add(arwing.shipRoot);
-arwing.shipRoot.position.set(0, 6.5, 0);
-
-const boss = createIronBastionBoss(materials);
-enableMeshShadows(boss.root);
-scene.add(boss.root);
-const canyonBoss = createCanyonGoliathBoss(materials);
-enableMeshShadows(canyonBoss.root);
-scene.add(canyonBoss.root);
-const boaBoss = createAmazonBoaBoss(materials);
-enableMeshShadows(boaBoss.root);
-scene.add(boaBoss.root);
-
-const worldPropsGroup = new THREE.Group();
-scene.add(worldPropsGroup);
-const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
-const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
-const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat);
-const speedLines = createSpeedLines(scene);
-
-const dynamicGroup = new THREE.Group();
-scene.add(dynamicGroup);
-
-const arenas = createWorldArenas(dynamicGroup, textures);
-const { state, kin, keys } = createGameState();
-const outbox = createOutbox(256);
-
-const sim = createSimulation({
-  state,
-  kin,
-  keys,
-  arwing,
-  boss,
-  canyonBoss,
-  boaBoss,
-  arenas,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  camera,
-  orbitControls,
-  outbox,
-  settings,
-});
-
-const outboxConsumer = createOutboxConsumer({
-  audioEngine: audio,
-  comms,
-  haptics,
-  onExposurePulse: gfx.setExposurePulse,
-  onDesaturate: gfx.setDesaturate,
-  onFogNear: gfx.setFogNear,
-});
-
-const hud = createHudController({
-  state,
-  boss,
-  canyonBoss,
-  boaBoss,
-  arenas,
-  camera,
-  renderer,
-  postfx,
-  settings,
-  sound: audio,
-  applySettingsToEngine: uiPanelRef.applySettingsToEngine,
-  isProfilerOpen: uiPanelRef.isProfilerOpen,
-});
-
-let loopRef = { flushResumeClock: () => {} };
-const photo = createPhotoController({
-  state,
-  kin,
-  fsm: sim.fsm,
-  arwing,
-  boss,
-  canyonBoss,
-  boaBoss,
-  enemies: arenas.allEnemySlots,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  camera,
-  orbitControls,
-  sound: audio,
-  onResumeFlush: () => loopRef.flushResumeClock(),
-});
-
-const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });
-touchRef = touch;
-const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, haptics });
-const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
-mobileShell.suppressGestures();
-mobileShell.bindTriggers([
-  'btn-play',
-  'btn-start-level2',
-  'btn-start-level3',
-  'btn-start-boss',
-  'btn-start-boss2',
-  'btn-start-boss3',
-  'btn-retry-sector',
-  'btn-replay',
-]);
-mobileShell.bindFullscreenButton('btn-fullscreen');
-
-const st4dDebug = createSt4dDebugOverlay({
-  scene,
-  state,
-  kin,
-  arwing,
-  physicsEngine: sim.physicsEngine,
-  arenas,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  boss,
-  canyonBoss,
-  boaBoss,
-  stepEnemyMotion,
-});
-if (window.location.search.includes('st4d=1')) st4dDebug.setEnabled(true);
-uiPanelRef.toggleSt4dDebug = st4dDebug.toggle;
-
-loopRef = createGameLoop({
-  state,
-  kin,
-  arwing,
-  camera,
-  orbitControls,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  speedLines,
-  arenas,
-  skyUniforms,
-  oceanUniforms,
-  updateBiome,
-  renderer,
-  postfx,
-  sim,
-  hud,
-  pollInputs: (dt) => {
-    gamepad.poll();
-    photo.stepKeyboardOrbit(keys, dt);
-  },
-  onAfterPhysics: (dt) => {
-    outboxConsumer.flush(sim.outbox);
-    comms.updateComms(dt);
-  },
-  onAfterInterpolate: () => st4dDebug.update(),
-});
-
-bindInputHandlers({
-  state,
-  kin,
-  keys,
-  renderer,
-  sound: audio,
-  sim,
-  photo,
-  ui: uiPanelRef,
-  postfx,
-  haptics,
-});
-
-const replay = createReplayController({
-  state,
-  keys,
-  sim,
-  scene,
-  flushOutbox: () => outboxConsumer.flush(sim.outbox),
-  setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
-});
-
-window.__IRON_BASTION__ = createDebugApi({
-  state,
-  kin,
-  arwing,
-  boss,
-  canyonBoss,
-  boaBoss,
-  arenas,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  camera,
-  orbitControls,
-  settings,
-  postfx,
-  renderer,
-  sound: audio.sound,
-  touch,
-  gamepad,
-  haptics,
-  sim,
-  photo,
-  uiPanelRef,
-  getLoopRef: () => loopRef,
-  replay,
-  flushOutbox: () => outboxConsumer.flush(sim.outbox),
-});
-
-gfx.precompileSceneShaders({
-  bosses: [boss, canyonBoss, boaBoss],
-  sceneryLists: [sceneryList, canyonSceneryList, jungleSceneryList],
-  arenas,
-  arwing,
-});
-
-const urlParams = new URLSearchParams(window.location.search);
-const captureMode = urlParams.get('capture') === '1';
-const replayUrl = urlParams.get('replay');
-if (replayUrl) {
-  replay
-    .loadReplayFromUrl(replayUrl)
-    .then(() => {
-      if (!captureMode) loopRef.start();
-    })
-    .catch((err) => {
-      console.error('Replay bootstrap failed:', err);
-      if (!captureMode) loopRef.start();
+  const worldPropsGroup = new THREE.Group();
+  scene.add(worldPropsGroup);
+  const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
+  const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
+  const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat);
+  for (const list of [canyonSceneryList, jungleSceneryList]) {
+    if (list.bossBackdrop) list.bossBackdrop.visible = false;
+    for (const s of list) if (s?.mesh) s.mesh.visible = false;
+    list.instancedMeshes?.forEach((m) => {
+      m.visible = false;
     });
-} else if (!captureMode) {
-  loopRef.start();
+  }
+  const speedLines = createSpeedLines(scene);
+
+  const dynamicGroup = new THREE.Group();
+  scene.add(dynamicGroup);
+  const arenas = createWorldArenas(dynamicGroup, textures);
+
+  return {
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    sceneryList,
+    canyonSceneryList,
+    jungleSceneryList,
+    speedLines,
+    arenas,
+  };
 }
+
+async function resolveAttractReplayData() {
+  try {
+    if (window.__CAMPAIGN_REPLAY_PROMISE__) {
+      const preloaded = await window.__CAMPAIGN_REPLAY_PROMISE__;
+      if (preloaded) return preloaded;
+    }
+    const res = await fetch(ATTRACT_REPLAY_URL);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function scheduleSecondaryShaderPrecompile(gfx, world, splash) {
+  setTimeout(() => {
+    gfx
+      .precompileSceneShadersAsync(
+        {
+          bosses: [world.boss, world.canyonBoss, world.boaBoss],
+          sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
+          arenas: world.arenas,
+          arwing: world.arwing,
+          includeEnv: true,
+          includeVistaRings: true,
+        },
+        { batchSize: 16, yieldMs: 16 }
+      )
+      .then(() => splash.mark('wave2CompileEndMs'))
+      .catch(() => {});
+  }, 250);
+}
+
+async function launchInitialMode({ replay, loopRef, splash, urlParams, gfx, world, exposeDebugApi }) {
+  const captureMode = urlParams.get('capture') === '1';
+  const replayUrl = urlParams.get('replay');
+  const noAttract = urlParams.get('noattract') === '1';
+
+  if (replayUrl) {
+    splash.dismissImmediate();
+    exposeDebugApi();
+    try {
+      await replay.loadReplayFromUrl(replayUrl);
+    } catch (err) {
+      console.error('Replay bootstrap failed:', err);
+    }
+    if (!captureMode) loopRef.start();
+    return;
+  }
+
+  if (captureMode) {
+    splash.dismissImmediate();
+    exposeDebugApi();
+    return;
+  }
+
+  if (!noAttract) {
+    splash.setStage(92, 'Starting live campaign demo…', 'attractLoadStartMs');
+    const attractData = await resolveAttractReplayData();
+    if (attractData) {
+      try {
+        replay.loadReplay(attractData, { attractMode: true, loop: true });
+        splash.mark('attractLoadedMs');
+      } catch (err) {
+        console.warn('Attract replay unavailable:', err);
+      }
+    }
+  }
+
+  loopRef.start();
+  await splash.yieldToPaint();
+  splash.setStage(100, 'Ready for launch', 'firstFrameReadyMs');
+  splash.revealStartMenu();
+  exposeDebugApi();
+  scheduleSecondaryShaderPrecompile(gfx, world, splash);
+}
+
+async function boot() {
+  const splash = createBootSplash();
+  const urlParams = new URLSearchParams(window.location.search);
+  const instantMode = Boolean(urlParams.get('replay')) || urlParams.get('capture') === '1';
+  if (instantMode) splash.dismissImmediate();
+
+  const settings = loadSettings();
+  const audio = createAudioEngine(settings);
+  const comms = createComms(audio);
+  const haptics = createHaptics(settings);
+
+  let uiPanelRef = { isProfilerOpen: () => false };
+  let touchRef = { applySettings: () => {} };
+
+  if (!instantMode) {
+    splash.setStage(20, 'Initializing WebGL2 & atmosphere…', 'gfxStartMs');
+    await splash.yieldToPaint();
+  }
+
+  const gfx = createGraphicEngine({
+    settings,
+    fitCanvas: fitCanvasToViewport,
+    isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
+  });
+  splash.mark('gfxEndMs');
+
+  const { renderer, scene, camera, orbitControls, reliefSharedScale, skyUniforms, oceanUniforms, sunLight } = gfx;
+  const { updateBiome, postfx } = gfx;
+
+  uiPanelRef = initSettingsAndProfiler({
+    settings,
+    renderer,
+    scene,
+    reliefSharedScale,
+    sound: audio,
+    postfx,
+    sunLight,
+    onSettingsApplied: () => touchRef.applySettings(),
+  });
+  bindViewportEvents({ onResize: postfx.resizeRenderer });
+
+  if (!instantMode) {
+    splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
+    await splash.yieldToPaint();
+  }
+
+  const world = buildWorldEntities(gfx);
+  splash.mark('worldEndMs');
+
+  const { state, kin, keys } = createGameState();
+  const outbox = createOutbox(256);
+
+  const sim = createSimulation({
+    state,
+    kin,
+    keys,
+    ...world,
+    camera,
+    orbitControls,
+    outbox,
+    settings,
+  });
+
+  let replayRef = { isAttractMode: () => false, stopReplay: () => {} };
+  const rawStartMission = sim.startMission;
+  sim.startMission = (opts) => {
+    if (replayRef.isAttractMode()) replayRef.stopReplay();
+    return rawStartMission(opts);
+  };
+
+  const outboxConsumer = createOutboxConsumer({
+    audioEngine: audio,
+    comms,
+    haptics,
+    isAttractMode: () => Boolean(state.attractMode),
+    onExposurePulse: gfx.setExposurePulse,
+    onDesaturate: gfx.setDesaturate,
+    onFogNear: gfx.setFogNear,
+  });
+
+  const hud = createHudController({
+    state,
+    boss: world.boss,
+    canyonBoss: world.canyonBoss,
+    boaBoss: world.boaBoss,
+    arenas: world.arenas,
+    camera,
+    renderer,
+    postfx,
+    settings,
+    sound: audio,
+    applySettingsToEngine: uiPanelRef.applySettingsToEngine,
+    isProfilerOpen: uiPanelRef.isProfilerOpen,
+  });
+
+  let loopRef = { flushResumeClock: () => {} };
+  const photo = createPhotoController({
+    state,
+    kin,
+    fsm: sim.fsm,
+    arwing: world.arwing,
+    boss: world.boss,
+    canyonBoss: world.canyonBoss,
+    boaBoss: world.boaBoss,
+    enemies: world.arenas.allEnemySlots,
+    sceneryList: world.sceneryList,
+    canyonSceneryList: world.canyonSceneryList,
+    jungleSceneryList: world.jungleSceneryList,
+    camera,
+    orbitControls,
+    sound: audio,
+    onResumeFlush: () => loopRef.flushResumeClock(),
+  });
+
+  const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });
+  touchRef = touch;
+  const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, haptics });
+  const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
+  mobileShell.suppressGestures();
+  mobileShell.bindTriggers([
+    'btn-play',
+    'btn-start-level2',
+    'btn-start-level3',
+    'btn-start-boss',
+    'btn-start-boss2',
+    'btn-start-boss3',
+    'btn-retry-sector',
+    'btn-replay',
+  ]);
+  mobileShell.bindFullscreenButton('btn-fullscreen');
+
+  const st4dDebug = createSt4dDebugOverlay({
+    scene,
+    state,
+    kin,
+    ...world,
+    physicsEngine: sim.physicsEngine,
+    stepEnemyMotion,
+  });
+  if (window.location.search.includes('st4d=1')) st4dDebug.setEnabled(true);
+  uiPanelRef.toggleSt4dDebug = st4dDebug.toggle;
+
+  loopRef = createGameLoop({
+    state,
+    kin,
+    ...world,
+    camera,
+    orbitControls,
+    skyUniforms,
+    oceanUniforms,
+    updateBiome,
+    renderer,
+    postfx,
+    sim,
+    hud,
+    pollInputs: (dt) => {
+      gamepad.poll();
+      photo.stepKeyboardOrbit(keys, dt);
+    },
+    onAfterPhysics: (dt) => {
+      outboxConsumer.flush(sim.outbox);
+      if (!state.attractMode) comms.updateComms(dt);
+    },
+    onAfterInterpolate: () => st4dDebug.update(),
+  });
+
+  bindInputHandlers({
+    state,
+    kin,
+    keys,
+    renderer,
+    sound: audio,
+    sim,
+    photo,
+    ui: uiPanelRef,
+    postfx,
+    haptics,
+  });
+
+  const replay = createReplayController({
+    state,
+    keys,
+    sim,
+    startMissionImpl: rawStartMission,
+    scene,
+    flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
+  });
+  replayRef = replay;
+
+  if (instantMode) {
+    gfx.precompileSceneShaders({
+      bosses: [world.boss, world.canyonBoss, world.boaBoss],
+      sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
+      arenas: world.arenas,
+      arwing: world.arwing,
+    });
+  }
+
+  const exposeDebugApi = () => {
+    window.__IRON_BASTION__ = createDebugApi({
+      state,
+      kin,
+      ...world,
+      camera,
+      orbitControls,
+      settings,
+      postfx,
+      renderer,
+      sound: audio.sound,
+      touch,
+      gamepad,
+      haptics,
+      sim,
+      photo,
+      uiPanelRef,
+      getLoopRef: () => loopRef,
+      replay,
+      flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    });
+    splash.mark('apiReadyMs');
+  };
+
+  await launchInitialMode({ replay, loopRef, splash, urlParams, gfx, world, exposeDebugApi });
+}
+
+boot().catch((err) => console.error('Iron Bastion boot failed:', err));

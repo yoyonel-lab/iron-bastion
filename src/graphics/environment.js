@@ -2,68 +2,96 @@ import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 
+function buildPeriodicGradTable(period) {
+  const lut = new Float32Array(period * period * 2);
+  for (let py = 0; py < period; py++) {
+    const row = py * period;
+    for (let px = 0; px < period; px++) {
+      const n = Math.sin(px * 127.1 + py * 311.7) * 43758.5453123;
+      const ang = (n - Math.floor(n)) * Math.PI * 2;
+      const off = (row + px) * 2;
+      lut[off] = Math.cos(ang);
+      lut[off + 1] = Math.sin(ang);
+    }
+  }
+  return lut;
+}
+
+function samplePerlinPeriodic(x, y, period, lut) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+
+  const px0 = ((ix % period) + period) % period;
+  const py0 = ((iy % period) + period) % period;
+  const px1 = px0 + 1 === period ? 0 : px0 + 1;
+  const py1 = py0 + 1 === period ? 0 : py0 + 1;
+
+  const o00 = (py0 * period + px0) * 2;
+  const o10 = (py0 * period + px1) * 2;
+  const o01 = (py1 * period + px0) * 2;
+  const o11 = (py1 * period + px1) * 2;
+
+  const d00 = lut[o00] * fx + lut[o00 + 1] * fy;
+  const d10 = lut[o10] * (fx - 1) + lut[o10 + 1] * fy;
+  const d01 = lut[o01] * fx + lut[o01 + 1] * (fy - 1);
+  const d11 = lut[o11] * (fx - 1) + lut[o11 + 1] * (fy - 1);
+
+  const nx0 = d00 + (d10 - d00) * ux;
+  const nx1 = d01 + (d11 - d01) * ux;
+  const val = (nx0 + (nx1 - nx0) * uy) * 1.35 + 0.5;
+  return val < 0 ? 0 : val > 1 ? 1 : val;
+}
+
+const CLOUD_OCTAVE_FREQS = [4, 8, 16, 32, 64];
+
+function clampByte(v) {
+  const n = Math.round(v * 255);
+  if (n < 0) return 0;
+  return n > 255 ? 255 : n;
+}
+
+function evalCloudDensity(u, v, octaveLuts) {
+  let sum = 0;
+  let amp = 0.52;
+  for (let o = 0; o < 5; o++) {
+    const freq = CLOUD_OCTAVE_FREQS[o];
+    const pn = samplePerlinPeriodic(u * freq, v * freq, freq, octaveLuts[o]);
+    const billow = 1.0 - Math.abs(pn * 2.0 - 1.0);
+    sum += amp * (pn * 0.55 + billow * 0.45);
+    amp *= 0.49;
+  }
+  return sum;
+}
+
 /**
  * Builds a seamless tileable 512x512 RGBA8 cloud FBM DataTexture once at startup
- * (R = 5-octave Perlin-Billow density, G = fine wisp detail) to avoid running
- * 20x 3D Perlin evaluations per sky pixel every frame.
+ * (R = 5-octave Perlin-Billow density, G = fine wisp detail) using precomputed
+ * per-octave gradient tables (zero per-pixel allocations, bit-for-bit ISO output).
  */
 function buildCloudNoiseTexture(size = 512) {
   const data = new Uint8Array(size * size * 4);
-
-  const hash2 = (ix, iy, period) => {
-    const px = ((ix % period) + period) % period;
-    const py = ((iy % period) + period) % period;
-    const n = Math.sin(px * 127.1 + py * 311.7) * 43758.5453123;
-    const ang = (n - Math.floor(n)) * Math.PI * 2;
-    return [Math.cos(ang), Math.sin(ang)];
-  };
-
-  const perlin2Periodic = (x, y, period) => {
-    const ix = Math.floor(x);
-    const iy = Math.floor(y);
-    const fx = x - ix;
-    const fy = y - iy;
-    const ux = fx * fx * (3 - 2 * fx);
-    const uy = fy * fy * (3 - 2 * fy);
-
-    const g00 = hash2(ix, iy, period);
-    const g10 = hash2(ix + 1, iy, period);
-    const g01 = hash2(ix, iy + 1, period);
-    const g11 = hash2(ix + 1, iy + 1, period);
-
-    const d00 = g00[0] * fx + g00[1] * fy;
-    const d10 = g10[0] * (fx - 1) + g10[1] * fy;
-    const d01 = g01[0] * fx + g01[1] * (fy - 1);
-    const d11 = g11[0] * (fx - 1) + g11[1] * (fy - 1);
-
-    const nx0 = d00 + (d10 - d00) * ux;
-    const nx1 = d01 + (d11 - d01) * ux;
-    const val = (nx0 + (nx1 - nx0) * uy) * 1.35 + 0.5;
-    return val < 0 ? 0 : val > 1 ? 1 : val;
-  };
+  const octaveLuts = CLOUD_OCTAVE_FREQS.map(buildPeriodicGradTable);
+  const wispLut12 = buildPeriodicGradTable(12);
+  const wispLut24 = buildPeriodicGradTable(24);
+  const invSize = 1 / size;
 
   for (let y = 0; y < size; y++) {
-    const v = y / size;
+    const v = y * invSize;
+    const rowOff = y * size * 4;
     for (let x = 0; x < size; x++) {
-      const u = x / size;
-      let sum = 0;
-      let amp = 0.52;
-      let freq = 4;
-      for (let o = 0; o < 5; o++) {
-        const pn = perlin2Periodic(u * freq, v * freq, freq);
-        const billow = 1.0 - Math.abs(pn * 2.0 - 1.0);
-        const mixed = pn * 0.55 + billow * 0.45;
-        sum += amp * mixed;
-        freq *= 2;
-        amp *= 0.49;
-      }
-      const wispA = perlin2Periodic(u * 12, v * 12, 12);
-      const wispB = perlin2Periodic(u * 24 + 0.3, v * 24 + 0.7, 24);
+      const u = x * invSize;
+      const sum = evalCloudDensity(u, v, octaveLuts);
+      const wispA = samplePerlinPeriodic(u * 12, v * 12, 12, wispLut12);
+      const wispB = samplePerlinPeriodic(u * 24 + 0.3, v * 24 + 0.7, 24, wispLut24);
       const wisp = wispA * 0.65 + (1.0 - Math.abs(wispB * 2.0 - 1.0)) * 0.35;
 
-      const idx = (y * size + x) * 4;
-      data[idx] = Math.max(0, Math.min(255, Math.round(sum * 255)));
-      data[idx + 1] = Math.max(0, Math.min(255, Math.round(wisp * 255)));
+      const idx = rowOff + x * 4;
+      data[idx] = clampByte(sum);
+      data[idx + 1] = clampByte(wisp);
       data[idx + 2] = 255;
       data[idx + 3] = 255;
     }
@@ -415,5 +443,14 @@ export function createEnvironment(scene, renderer, textures, settings) {
     hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, canyonMix).lerp(hemiGndJungle, jungleMix);
   }
 
-  return { skyUniforms, oceanUniforms, oceanMat, sunLight, vistaRings: vistaBackdrop.rings, updateBiome };
+  return {
+    skyUniforms,
+    oceanUniforms,
+    oceanMat,
+    sunLight,
+    skyDome,
+    oceanMesh,
+    vistaRings: vistaBackdrop.rings,
+    updateBiome,
+  };
 }

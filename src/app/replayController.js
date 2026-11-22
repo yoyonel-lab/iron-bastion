@@ -18,6 +18,7 @@ export function createReplayController({
   state,
   keys,
   sim,
+  startMissionImpl = null,
   scene = null,
   flushOutbox = () => {},
   setBeforePhysicsStep = () => {},
@@ -26,6 +27,8 @@ export function createReplayController({
   let player = null;
   let replayData = null;
   let active = false;
+  let attract = false;
+  let loopReplay = false;
   let pendingSnapshot = false;
   let finalActual = null;
   let syncedTicks = 0;
@@ -62,13 +65,17 @@ export function createReplayController({
     const keepGoing = player.applyTick(keys, state, sim);
     syncedTicks++;
     if (!keepGoing) {
+      if (loopReplay && replayData) {
+        loadReplay(replayData, { attractMode: attract, loop: true });
+        return;
+      }
       active = false;
       pendingSnapshot = true;
       restoreAutoFire();
     }
   }
 
-  function loadReplay(data) {
+  function loadReplay(data, { attractMode = false, loop = false } = {}) {
     if (!data || data.schema !== REPLAY_SCHEMA || !Array.isArray(data.events) || data.events.length === 0) {
       throw new Error('Invalid iron-bastion replay payload');
     }
@@ -76,10 +83,14 @@ export function createReplayController({
     replayData = data;
     player = createReplayPlayer(data);
     syncedTicks = 0;
+    attract = Boolean(attractMode);
+    loopReplay = Boolean(loop);
+    state.attractMode = attract;
     pendingSnapshot = false;
     finalActual = null;
     installDeterministicRng(state, data.seed ?? 0xc0ffee);
-    sim.startMission({ startLevel: data.startLevel || 1 });
+    const launch = startMissionImpl || sim.startMission;
+    launch({ startLevel: data.startLevel || 1 });
     state.autoFire = false;
     state.touchX = 0;
     state.touchY = 0;
@@ -93,11 +104,24 @@ export function createReplayController({
       mode: data.mode || 'custom',
       seed: data.seed ?? 0xc0ffee,
       totalTicks: data.totalTicks,
+      attractMode: attract,
     };
   }
 
   function stopReplay() {
     active = false;
+    attract = false;
+    loopReplay = false;
+    state.attractMode = false;
+    state.padX = 0;
+    state.padY = 0;
+    state.padBoost = 0;
+    state.padBrake = 0;
+    state.fireHeld = false;
+    state.fireHoldTime = 0;
+    state.rmbHeld = false;
+    state.rmbHoldTime = 0;
+    if (keys?.clear) keys.clear();
     pendingSnapshot = false;
     finalActual = null;
     player = null;
@@ -107,19 +131,20 @@ export function createReplayController({
     restoreAutoFire();
   }
 
-  async function loadReplayFromUrl(urlPath) {
+  async function loadReplayFromUrl(urlPath, opts = {}) {
     if (!isSafeReplayPath(urlPath)) throw new Error(`Unsafe replay path: ${urlPath}`);
     if (!fetchImpl) throw new Error('Fetch unavailable in current environment');
     const res = await fetchImpl(urlPath, { cache: 'no-store' });
     if (!res.ok) throw new Error(`Failed to fetch replay ${urlPath} (HTTP ${res.status})`);
     const data = await res.json();
-    return loadReplay(data);
+    return loadReplay(data, opts);
   }
 
   function getStatus() {
     const pStatus = player ? player.getStatus() : { tick: 0, totalTicks: 0, done: true, progress: 0 };
     return {
       active,
+      attractMode: attract,
       loaded: Boolean(replayData),
       mode: replayData?.mode || null,
       seed: replayData?.seed ?? null,
@@ -136,5 +161,6 @@ export function createReplayController({
     onBeforePhysicsStep,
     getStatus,
     isActive: () => active,
+    isAttractMode: () => attract,
   };
 }

@@ -385,12 +385,8 @@ export function createGraphicEngine({
 
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
   const materials = createMaterialLibrary(textures, reliefSharedScale);
-  const { skyUniforms, oceanUniforms, oceanMat, sunLight, vistaRings, updateBiome } = createEnvironment(
-    scene,
-    renderer,
-    textures,
-    settings
-  );
+  const { skyUniforms, oceanUniforms, oceanMat, sunLight, skyDome, oceanMesh, vistaRings, updateBiome } =
+    createEnvironment(scene, renderer, textures, settings);
 
   const shadowsOn = shouldEnableShadows(settings);
   renderer.shadowMap.enabled = shadowsOn;
@@ -419,7 +415,15 @@ export function createGraphicEngine({
     if (scene.fog) scene.fog.near = near;
   }
 
-  function precompileSceneShaders({ bosses = [], sceneryLists = [], arenas, arwing }) {
+  function revealObjectsForCompile({
+    bosses = [],
+    sceneryLists = [],
+    arenas,
+    enemyPoolSlice = null,
+    arwing,
+    includeFractureStubs = true,
+    includeVistaRings = true,
+  }) {
     const savedVis = [];
     const savedCounts = [];
     const showTemp = (obj) => {
@@ -434,9 +438,13 @@ export function createGraphicEngine({
       if (inst.count === 0) inst.count = 1;
     };
     for (const b of bosses) showTemp(b?.root);
-    for (const r of vistaRings || []) showTemp(r);
+    if (includeVistaRings === true) {
+      for (const r of vistaRings || []) showTemp(r);
+    } else if (typeof includeVistaRings === 'number') {
+      showTemp(vistaRings?.[includeVistaRings]);
+    }
     showTemp(arwing?.rollRibbon);
-    if (arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
+    if (includeFractureStubs && arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
     for (const list of sceneryLists) {
       showTemp(list?.bossBackdrop);
       list?.forEach?.((s) => {
@@ -445,14 +453,90 @@ export function createGraphicEngine({
       });
       list?.instancedMeshes?.forEach(showInstTemp);
     }
-    arenas.enemyPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
-    arenas.ringPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
-    showTemp(arenas.debrisPool?.slots[0]?.mesh);
-    Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
-    arenas.fbInsts?.forEach(showInstTemp);
-    renderer.compile(scene, camera);
-    for (const [inst, count] of savedCounts) inst.count = count;
-    for (let i = savedVis.length - 1; i >= 0; i--) savedVis[i][0].visible = savedVis[i][1];
+    if (arenas) {
+      const pools = enemyPoolSlice
+        ? arenas.enemyPoolList.slice(enemyPoolSlice[0], enemyPoolSlice[1])
+        : arenas.enemyPoolList;
+      pools.forEach((p) => showTemp(p.slots[0]?.mesh));
+      arenas.ringPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
+      showTemp(arenas.debrisPool?.slots[0]?.mesh);
+      Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
+      arenas.fbInsts?.forEach(showInstTemp);
+    }
+    return () => {
+      for (const [inst, count] of savedCounts) inst.count = count;
+      for (let i = savedVis.length - 1; i >= 0; i--) savedVis[i][0].visible = savedVis[i][1];
+    };
+  }
+
+  function collectCompileTargets({
+    bosses = [],
+    sceneryLists = [],
+    arenas = null,
+    enemyPoolSlice = null,
+    arwing = null,
+    includeEnv = false,
+    includeVistaRings = false,
+  }) {
+    const targets = [];
+    const add = (obj) => {
+      if (obj) targets.push(obj);
+    };
+    if (includeEnv) {
+      add(skyDome);
+      add(oceanMesh);
+    }
+    if (includeVistaRings === true) {
+      for (const r of vistaRings || []) add(r);
+    } else if (typeof includeVistaRings === 'number') {
+      add(vistaRings?.[includeVistaRings]);
+    }
+    if (arwing) add(arwing.shipRoot);
+    for (const b of bosses) add(b?.root);
+    for (const list of sceneryLists) {
+      add(list?.bossBackdrop);
+      list?.forEach?.((s) => add(s?.mesh));
+      list?.instancedMeshes?.forEach(add);
+    }
+    if (arenas) {
+      const pools = enemyPoolSlice
+        ? arenas.enemyPoolList.slice(enemyPoolSlice[0], enemyPoolSlice[1])
+        : arenas.enemyPoolList;
+      pools.forEach((p) => add(p.slots[0]?.mesh));
+      arenas.ringPoolList.forEach((p) => add(p.slots[0]?.mesh));
+      add(arenas.debrisPool?.slots[0]?.mesh);
+      Object.values(arenas.boltVariants).forEach((b) => add(b.inst));
+      arenas.fbInsts?.forEach(add);
+    }
+    return targets;
+  }
+
+  function precompileSceneShaders(spec) {
+    const restore = revealObjectsForCompile(spec);
+    try {
+      renderer.compile(scene, camera);
+    } finally {
+      restore();
+    }
+  }
+
+  async function precompileSceneShadersAsync(spec, { batchSize = 12, yieldMs = 16 } = {}) {
+    const targets = collectCompileTargets(spec);
+    const hasParallel = Boolean(
+      typeof renderer.compileAsync === 'function' &&
+      renderer.getContext?.()?.getExtension?.('KHR_parallel_shader_compile')
+    );
+    for (let i = 0; i < targets.length; i += batchSize) {
+      const slice = targets.slice(i, i + batchSize);
+      if (hasParallel) {
+        await Promise.all(slice.map((obj) => renderer.compileAsync(obj, camera, scene)));
+      } else {
+        for (let j = 0; j < slice.length; j++) renderer.compile?.(slice[j], camera, scene);
+      }
+      if (yieldMs > 0 && i + batchSize < targets.length) {
+        await new Promise((r) => setTimeout(r, yieldMs));
+      }
+    }
   }
 
   return {
@@ -475,5 +559,6 @@ export function createGraphicEngine({
     setDesaturate,
     setFogNear,
     precompileSceneShaders,
+    precompileSceneShadersAsync,
   };
 }

@@ -49,6 +49,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task doc:build` | Compiler le site statique VitePress dans `docs/.vitepress/dist` |
 | `task doc:check` | `doc:privacy` + `doc:build` + scan `gitleaks` sur `docs/.vitepress/dist` |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
+| `task perf:boot` | Profiler le démarrage complet (FP/FCP splash, réseau, CPU, 1ère frame WebGL2, attract replay, TTI ; `--adb` pour Redmi) |
 | `task perf:adb` | Profiler en direct sur Android connecté via ADB (`--browser`, `--socket` optionnels) |
 | `task perf:matrix` | Matrice complète Android + archivage SQLite + export docs anonymisé |
 | `task perf:archive` | Archiver un `RUN_DIR` existant dans `benchmarks/` et exporter vers `docs/` |

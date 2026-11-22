@@ -18,6 +18,9 @@ import {
   formatReplaySummary,
 } from '../src/core/replay.js';
 import { createReplayController, isSafeReplayPath } from '../src/app/replayController.js';
+import { createBootSplash } from '../src/app/bootSplash.js';
+import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
+import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
 import { createGameLoop } from '../src/app/loop.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 
@@ -342,4 +345,166 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
     fetchImpl: async () => ({ ok: false, status: 404 }),
   });
   await assert.rejects(() => badFetchCtrl.loadReplayFromUrl('replays/missing.replay.json'));
+});
+
+test('createBootSplash drives progress stages, reveals menu, and yields cleanly', async () => {
+  const classes = new Map();
+  const makeEl = (id) => {
+    const cls = new Set();
+    classes.set(id, cls);
+    return {
+      style: {},
+      textContent: '',
+      attrs: {},
+      classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) },
+      setAttribute(k, v) {
+        this.attrs[k] = v;
+      },
+    };
+  };
+  const els = {
+    'splash-screen': makeEl('splash-screen'),
+    'splash-bar-fill': makeEl('splash-bar-fill'),
+    'splash-status': makeEl('splash-status'),
+    'splash-pct': makeEl('splash-pct'),
+    'start-screen': makeEl('start-screen'),
+  };
+  const win = {};
+  const perfMarks = [];
+  const splash = createBootSplash({
+    doc: { getElementById: (id) => els[id] || null },
+    perf: { now: () => 42.34, mark: (k) => perfMarks.push(k) },
+    win,
+  });
+
+  splash.setStage(50, 'Loading sectors', 'worldStartMs');
+  assert.equal(els['splash-bar-fill'].style.transform, 'scaleX(0.500)');
+  assert.equal(els['splash-status'].textContent, 'Loading sectors');
+  assert.equal(els['splash-pct'].textContent, '50%');
+  assert.equal(win.__BOOT_METRICS__.worldStartMs, 42.3);
+  assert.ok(perfMarks.includes('ib:worldStartMs'));
+  await splash.yieldToPaint();
+
+  assert.equal(splash.isDismissed(), false);
+  splash.revealStartMenu();
+  assert.equal(splash.isDismissed(), true);
+  assert.equal(classes.get('start-screen').has('active'), true);
+  assert.equal(classes.get('splash-screen').has('hidden'), true);
+  splash.dismissImmediate();
+
+  const instantSplash = createBootSplash({
+    doc: { getElementById: (id) => els[id] || null },
+    perf: null,
+    win: null,
+  });
+  instantSplash.setStage(120, '', null);
+  instantSplash.dismissImmediate();
+  assert.equal(classes.get('splash-screen').has('instant'), true);
+
+  // Null DOM / default arg branches + requestAnimationFrame yield branch
+  const origRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  try {
+    const bare = createBootSplash();
+    bare.setStage(-5, 'Boot');
+    await bare.yieldToPaint();
+    bare.revealStartMenu();
+    bare.dismissImmediate();
+    assert.equal(bare.isDismissed(), true);
+  } finally {
+    globalThis.requestAnimationFrame = origRaf;
+  }
+});
+
+test('Attract-mode replay loops silently, filters UI/audio outbox events, and stops cleanly on player start', () => {
+  const g = createHeadlessGame({ seed: 999 });
+  let audioCalls = 0;
+  let commsCalls = 0;
+  let exposureCalls = 0;
+  let uiStartHidden = false;
+  const outbox = createOutbox(32);
+  const consumer = createOutboxConsumer({
+    audioEngine: {
+      processOutboxEvent: () => {
+        audioCalls++;
+        return true;
+      },
+    },
+    comms: { pushComms: () => commsCalls++ },
+    doc: {
+      getElementById: (id) =>
+        id === 'start-screen' ? { classList: { remove: () => (uiStartHidden = true) } } : null,
+    },
+    isAttractMode: () => Boolean(g.state.attractMode),
+    onExposurePulse: () => exposureCalls++,
+  });
+
+  let beforeStep = null;
+  let missionStarts = 0;
+  const rawStart = (opts) => {
+    missionStarts++;
+    g.sim.startMission(opts);
+  };
+  const ctrl = createReplayController({
+    state: g.state,
+    keys: g.keys,
+    sim: g.sim,
+    startMissionImpl: rawStart,
+    scene: g.scene,
+    flushOutbox: () => consumer.flush(g.sim.outbox),
+    setBeforePhysicsStep: (fn) => (beforeStep = fn),
+  });
+
+  const mini = {
+    schema: REPLAY_SCHEMA,
+    mode: 'attract_mini',
+    startLevel: 1,
+    seed: 123,
+    totalTicks: 2,
+    events: [
+      [0, 85, -65, REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.LOCK],
+      [1, 85, -65, REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.LOCK],
+    ],
+  };
+  const loaded = ctrl.loadReplay(mini, { attractMode: true, loop: true });
+  assert.equal(loaded.attractMode, true);
+  assert.equal(ctrl.isAttractMode(), true);
+  assert.equal(g.state.attractMode, true);
+  assert.equal(missionStarts, 1);
+
+  exposureCalls = 0;
+  outbox.emit(SIM_EVENT.MISSION_UI_START);
+  outbox.emit(SIM_EVENT.COMMS_PUSH, 1, 1, 0, 0, 'FOX', 'hi', '#fff');
+  outbox.emit(SIM_EVENT.EXPOSURE_PULSE, 0.2);
+  consumer.flush(outbox);
+  assert.equal(audioCalls, 0);
+  assert.equal(commsCalls, 0);
+  assert.equal(uiStartHidden, false);
+  assert.equal(exposureCalls, 1);
+
+  // Step 1 tick mid-maneuver -> verify non-zero stick/boost/fire/lock injected
+  beforeStep();
+  assert.equal(g.state.padX, 0.85);
+  assert.equal(g.state.padY, -0.65);
+  assert.equal(g.state.padBoost, 1);
+  assert.equal(g.state.fireHeld, true);
+  assert.equal(g.state.rmbHeld, true);
+
+  // Step 2nd tick -> loops back to tick 0 seamlessly
+  beforeStep();
+  assert.equal(missionStarts, 2);
+  assert.equal(ctrl.isAttractMode(), true);
+
+  // Step 1 tick into new loop so stick is non-zero again, then stopReplay must zero ALL inputs
+  beforeStep();
+  assert.equal(g.state.padX, 0.85);
+  ctrl.stopReplay();
+  assert.equal(ctrl.isAttractMode(), false);
+  assert.equal(g.state.attractMode, false);
+  assert.equal(g.state.padX, 0);
+  assert.equal(g.state.padY, 0);
+  assert.equal(g.state.padBoost, 0);
+  assert.equal(g.state.padBrake, 0);
+  assert.equal(g.state.fireHeld, false);
+  assert.equal(g.state.rmbHeld, false);
 });

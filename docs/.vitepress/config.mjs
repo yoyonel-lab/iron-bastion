@@ -71,6 +71,7 @@ export default withMermaid(
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
             { text: 'Machine à États (FSM SSOT)', link: '/explanation/machine-a-etats-fsm' },
             { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
+            { text: 'Replays 100 % & Démarrage', link: '/explanation/replays-et-demarrage-progressif' },
           ],
         },
         {

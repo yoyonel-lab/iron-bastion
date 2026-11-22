@@ -152,6 +152,11 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/perf_mobile.mjs
 
+  perf:boot:
+    desc: Profiler le démarrage complet (FP/FCP splash, waterfall ES modules, CPU, 1ère frame WebGL2, attract replay, TTI; CLI_ARGS="--adb --warm")
+    cmds:
+      - node ./scripts/profile_boot.mjs {{.CLI_ARGS}}
+
   perf:adb:
     desc: Profiler en direct sur smartphone Android connecté via ADB (Chrome DevTools + Trace GPU/CPU/Audio)
     cmds:

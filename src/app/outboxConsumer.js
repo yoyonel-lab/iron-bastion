@@ -58,6 +58,8 @@ function updateSectorBannerDom(doc, e) {
   }
 }
 
+const ATTRACT_VISUAL_EVENTS = new Set([SIM_EVENT.EXPOSURE_PULSE, SIM_EVENT.DESATURATE, SIM_EVENT.FOG_NEAR]);
+
 /**
  * Presentation-layer consumer draining the simulation outbox into WebAudio,
  * haptics, comms queue, PostFX uniforms, and HUD/mission DOM overlays.
@@ -68,6 +70,7 @@ export function createOutboxConsumer({
   comms = null,
   haptics = null,
   doc = typeof document !== 'undefined' ? document : null,
+  isAttractMode = () => false,
   onExposurePulse = () => {},
   onDesaturate = () => {},
   onFogNear = () => {},
@@ -112,6 +115,10 @@ export function createOutboxConsumer({
   };
 
   function handle(slot) {
+    if (isAttractMode()) {
+      if (ATTRACT_VISUAL_EVENTS.has(slot.type)) handlers[slot.type]?.(slot);
+      return;
+    }
     if (audio?.processOutboxEvent(slot)) return;
     handlers[slot.type]?.(slot);
   }

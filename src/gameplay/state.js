@@ -39,6 +39,7 @@ export function createGameState() {
     fsm: createFsmState(),
     rng: null,
     vfxRng: null,
+    attractMode: false,
     runStats: createRunStats(),
     started: false,
     ended: false,

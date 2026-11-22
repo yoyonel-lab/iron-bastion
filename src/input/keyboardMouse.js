@@ -70,7 +70,7 @@ function handleStartScreenKey(e, sim) {
 
 function handleMenuKey(e, state, sim) {
   const cur = state.fsm.current;
-  if (cur === GAME_STATE.TITLE) return handleStartScreenKey(e, sim);
+  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim);
   if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return true;
   if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
     if (state.endScreenGuardTimer > 0) return true;
@@ -161,7 +161,7 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
 function handleCombatKey(e, ctx) {
   const { state, kin, sound, sim, haptics } = ctx;
   const caps = getStateCaps(state.fsm.current);
-  if (!caps.started || caps.ended || caps.simFrozen) return;
+  if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
   if (caps.canSkipTransition && e.code === 'Space') {
     sim.skipTransition?.();
     return;
@@ -295,7 +295,7 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
 
   renderer.domElement.addEventListener('mousedown', (e) => {
     const caps = getStateCaps(state.fsm.current);
-    if (!caps.started || caps.ended || caps.simFrozen) return;
+    if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
     sound.init();
     blurActiveControl();
     if (e.button === 0) state.fireHeld = true;

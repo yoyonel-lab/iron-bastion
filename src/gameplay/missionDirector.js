@@ -364,6 +364,7 @@ export function createMissionDirector({
     orbitControls.enabled = false;
 
     arenas.releaseAll();
+    sector.resetAllCorridorScenery?.();
     if (startLvl === 3 && !jumpToBoss) {
       sector.resetJungleCorridor(14.0);
       sector.setFlightAltitude(14.0);

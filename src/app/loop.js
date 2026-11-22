@@ -111,7 +111,7 @@ export function createGameLoop({
     loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
 
-    if (getStateCaps(state.fsm.current).started) {
+    if (getStateCaps(state.fsm.current).started && !state.attractMode) {
       loopStats.frameCount = frameCount;
       hud.updateHud(nowMs, loopStats);
     }

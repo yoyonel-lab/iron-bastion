@@ -108,7 +108,7 @@ export function createGamepadController({
 
   function handleStartPress() {
     const cur = state.fsm.current;
-    if (cur === GAME_STATE.TITLE) {
+    if (cur === GAME_STATE.TITLE || state.attractMode) {
       sim.startMission(false);
       return;
     }
@@ -146,6 +146,11 @@ export function createGamepadController({
       return false;
     }
     sampleButtons(pad);
+    if (state.attractMode) {
+      if (rising(PAD.START) || rising(PAD.A)) sim.startMission(false);
+      prev.set(cur);
+      return true;
+    }
     readSteer(pad);
     handleWeapons();
     handleFlight(pad);

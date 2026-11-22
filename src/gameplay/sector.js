@@ -34,6 +34,31 @@ export function createSectorController({
   spawnRing,
   damagePlayer,
 }) {
+  const sceneryInitPos = [sceneryList, canyonSceneryList, jungleSceneryList].map((list) =>
+    list.map((s) => (s?.currPos ? s.currPos.clone() : null))
+  );
+
+  function resetAllCorridorScenery() {
+    const lists = [sceneryList, canyonSceneryList, jungleSceneryList];
+    for (let li = 0; li < lists.length; li++) {
+      const list = lists[li];
+      const inits = sceneryInitPos[li];
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        const p0 = inits[i];
+        if (!s || !p0) continue;
+        s.currPos.copy(p0);
+        s.prevPos.copy(p0);
+        s.mesh.position.copy(p0);
+        s.physActive = false;
+        s.physTiltX = 0;
+        s.physTiltZ = 0;
+        s.flybyDone = false;
+      }
+      list.syncInstances?.();
+    }
+  }
+
   function getActiveScenery() {
     if (state.level === 3 && jungleSceneryList.length > 0) return jungleSceneryList;
     if (state.level === 2 && canyonSceneryList.length > 0) return canyonSceneryList;
@@ -335,6 +360,7 @@ export function createSectorController({
     getWaterfallFloorY,
     syncSceneryVisibility,
     applyBiomeTargets,
+    resetAllCorridorScenery,
     resetJungleCorridor,
     setFlightAltitude,
     cullBossArenaScenery,

@@ -12,9 +12,175 @@
     <meta name="theme-color" content="#09121e" />
     <link rel="icon" href="data:," />
     <title>IRON BASTION // Star Fox Rail-Shooter</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/build/three.module.js",
+          "three/addons/": "./vendor/three/examples/jsm/"
+        }
+      }
+    </script>
+    <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
+    <link rel="modulepreload" href="./src/main.js" />
+    <link rel="modulepreload" href="./src/graphics/GraphicEngine.js" />
+    <link rel="modulepreload" href="./src/graphics/environment.js" />
+    <link rel="modulepreload" href="./src/graphics/textures.js" />
+    <link rel="modulepreload" href="./src/graphics/postfx.js" />
+    <link rel="modulepreload" href="./src/entities/worldArenas.js" />
+    <link rel="modulepreload" href="./src/entities/ArwingRig.js" />
+    <link rel="modulepreload" href="./src/gameplay/physics.js" />
+    <link rel="modulepreload" href="./src/audio/SoundEngine.js" />
+    <script>
+      window.__THREE_SOURCE__ = './vendor/three/';
+      (function prefetchAttractReplay() {
+        const params = new URLSearchParams(window.location.search);
+        if (!params.get('replay') && params.get('capture') !== '1' && params.get('noattract') !== '1') {
+          window.__CAMPAIGN_REPLAY_PROMISE__ = fetch('replays/campaign.replay.json')
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+        }
+      })();
+    </script>
+    <style>
+      #splash-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background:
+          radial-gradient(circle at 50% 38%, rgba(28, 62, 108, 0.42), rgba(7, 13, 24, 0.96) 72%), #070d18;
+        color: #eaf3ff;
+        font-family:
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        opacity: 1;
+        transition: opacity 0.28s ease;
+      }
+      #splash-screen.instant {
+        transition: none;
+      }
+      #splash-screen.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .splash-card {
+        width: min(360px, calc(100vw - 40px));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        text-align: center;
+      }
+      .splash-emblem {
+        width: 78px;
+        height: 46px;
+        filter: drop-shadow(0 0 14px rgba(87, 230, 255, 0.45));
+      }
+      .splash-eyebrow {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.22em;
+        color: #57e6ff;
+        text-transform: uppercase;
+      }
+      .splash-title {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: #ffffff;
+      }
+      .splash-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(130, 185, 255, 0.14);
+        border: 1px solid rgba(130, 185, 255, 0.24);
+        overflow: hidden;
+      }
+      #splash-bar-fill {
+        width: 100%;
+        height: 100%;
+        transform-origin: left center;
+        transform: scaleX(0.08);
+        background: linear-gradient(90deg, #3c7cff, #57e6ff, #44f59a);
+        transition: transform 0.12s ease-out;
+        will-change: transform;
+      }
+      .splash-meta {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        color: #92abc9;
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
     <link rel="stylesheet" href="styles/main.css" />
   </head>
   <body>
+    <div id="splash-screen" role="status" aria-live="polite">
+      <div class="splash-card">
+        <svg class="splash-emblem" viewBox="0 0 120 68" aria-hidden="true">
+          <polygon
+            points="4,40 24,25 32,37 17,48"
+            fill="rgba(87,230,255,0.22)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="25,24 44,21 44,44 33,38"
+            fill="rgba(87,230,255,0.26)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="45,14 53,16 52,55 45,51"
+            fill="rgba(60,124,255,0.38)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="60,4 66,22 65,58 60,64 55,58 54,22"
+            fill="rgba(234,243,255,0.3)"
+            stroke="#eaf3ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="75,14 67,16 68,55 75,51"
+            fill="rgba(60,124,255,0.38)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="95,24 76,21 76,44 87,38"
+            fill="rgba(87,230,255,0.26)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="116,40 96,25 88,37 103,48"
+            fill="rgba(87,230,255,0.22)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+        </svg>
+        <div class="splash-eyebrow">CORNERIA DEFENSE FORCE</div>
+        <h2 class="splash-title">IRON BASTION</h2>
+        <div class="splash-track"><div id="splash-bar-fill"></div></div>
+        <div class="splash-meta">
+          <span id="splash-status">Loading flight modules…</span>
+          <span id="splash-pct">8%</span>
+        </div>
+      </div>
+    </div>
     <div id="damage-vignette"></div>
     <div id="transition-veil"></div>
     <div id="sector-banner" class="glass-panel">
@@ -157,7 +323,7 @@
       </div>
     </div>
 
-    <div id="start-screen" class="overlay active">
+    <div id="start-screen" class="overlay">
       <div class="card glass-panel">
         <div class="eyebrow">CORNERIA DEFENSE FORCE // OPERATION IRON BASTION</div>
         <h1>ARWING MK-IV<br />IRON BASTION</h1>
@@ -413,30 +579,6 @@
       </div>
     </div>
 
-    <script>
-      (async function bootIronBastion() {
-        let base = './vendor/three/';
-        try {
-          const res = await fetch(base + 'build/three.module.js', { method: 'HEAD', cache: 'no-store' });
-          if (!res.ok) throw new Error('local vendor unavailable');
-        } catch (_) {
-          base = 'https://cdn.jsdelivr.net/npm/three@0.170.0/';
-        }
-        window.__THREE_SOURCE__ = base;
-        const im = document.createElement('script');
-        im.type = 'importmap';
-        im.textContent = JSON.stringify({
-          imports: {
-            three: base + 'build/three.module.js',
-            'three/addons/': base + 'examples/jsm/',
-          },
-        });
-        document.head.appendChild(im);
-        const mod = document.createElement('script');
-        mod.type = 'module';
-        mod.src = 'src/main.js';
-        document.body.appendChild(mod);
-      })();
-    </script>
+    <script type="module" src="src/main.js"></script>
   </body>
 </html>

@@ -2287,7 +2287,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 320,
+          "line": 345,
           "expr": "t > 2.2 + state.waveCursor * 4.0"
         },
         "t0": 2.2,
@@ -2297,7 +2297,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 320,
+          "line": 345,
           "expr": "state.waveCursor < 11"
         },
         "value": 11
@@ -2306,7 +2306,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 323,
+          "line": 348,
           "expr": "t > 6.5 + state.ringCursor * 8.5"
         },
         "t0": 6.5,
@@ -2316,7 +2316,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 323,
+          "line": 348,
           "expr": "state.ringCursor < 5"
         },
         "value": 5
@@ -2325,7 +2325,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 328,
+          "line": 353,
           "expr": "state.phaseTimer >= state.phase1Duration - 3.0"
         },
         "value": 3
@@ -2334,7 +2334,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 78,
+          "line": 103,
           "expr": "resetJungleCorridor(plateauHeight = 14.0)"
         },
         "value": 14
