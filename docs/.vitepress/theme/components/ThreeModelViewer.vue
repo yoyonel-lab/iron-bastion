@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
 
@@ -7,6 +7,37 @@ const props = defineProps({
   initialModel: { type: String, default: 'arwing' },
   height: { type: Number, default: 420 },
 });
+
+const ENEMY_MODEL_IDS = new Set([
+  'xfoil',
+  'frigate',
+  'skimmer',
+  'interceptor',
+  'crawler',
+  'gunship',
+  'wasp',
+  'wasp_macaw',
+  'piranha',
+  'cayman',
+]);
+
+const PART_LABELS = {
+  foil_diag_a: 'Ailes Diag. A',
+  foil_diag_b: 'Ailes Diag. B',
+  pod_l: 'Nacelle G',
+  pod_r: 'Nacelle D',
+  ventral_fin: 'Quille Ventr.',
+  rotor_l: 'Rotor G',
+  rotor_r: 'Rotor D',
+  wing_l: 'Aile G',
+  wing_r: 'Aile D',
+  fin_l: 'Nageoire G',
+  fin_r: 'Nageoire D',
+  leg_0: 'Patte 0',
+  leg_1: 'Patte 1',
+  leg_2: 'Patte 2',
+  leg_3: 'Patte 3',
+};
 
 const models = [
   { id: 'arwing', label: 'Arwing MK-IV (Player — 8 OBBs)', dist: 9 },
@@ -48,7 +79,21 @@ const pomEnabled = ref(true);
 const animateParts = ref(true);
 const stats = ref({ meshes: 0, tris: 0 });
 const hitboxSummary = ref({ count: 0, badges: [] });
+const enemyPartButtons = ref([]);
+const enemyCanAgony = ref(false);
+const enemyStatus = ref('INTACT');
+const activeDebrisCount = ref(0);
 const containerRef = ref(null);
+
+const isEnemySelected = computed(() => ENEMY_MODEL_IDS.has(selected.value));
+
+let THREE_REF = null;
+let enemyDmgMod = null;
+let enemyDebrisMod = null;
+let enemyDebrisGeos = null;
+let debrisMat = null;
+let blastCoreGeo = null;
+let blastRingGeo = null;
 
 let renderer = null;
 let scene = null;
@@ -57,6 +102,7 @@ let controls = null;
 let currentRoot = null;
 let currentAnim = null;
 let currentSyncHitbox = null;
+let currentEnemyProxy = null;
 let hitboxOverlay = null;
 let shipCompound = null;
 let reliefUniform = { value: 0.016 };
@@ -64,6 +110,10 @@ let viewerLoop = null;
 let resizeObs = null;
 let textures = null;
 let builders = null;
+
+const activeDebris = [];
+const activeBlasts = [];
+let autoRestoreTimer = 0;
 
 function countGeometry(root) {
   let meshes = 0;
@@ -86,19 +136,200 @@ function applyWireframe(root, enabled) {
   });
 }
 
+function clearFx() {
+  for (let i = activeDebris.length - 1; i >= 0; i--) {
+    scene?.remove(activeDebris[i].mesh);
+  }
+  activeDebris.length = 0;
+  for (let i = activeBlasts.length - 1; i >= 0; i--) {
+    const b = activeBlasts[i];
+    scene?.remove(b.group);
+    b.coreMat.dispose();
+    b.ringMat?.dispose();
+  }
+  activeBlasts.length = 0;
+  activeDebrisCount.value = 0;
+  autoRestoreTimer = 0;
+}
+
+function spawnBlast(pos, scale = 0.65, withRing = true) {
+  if (!THREE_REF || !scene || !blastCoreGeo) return;
+  const group = new THREE_REF.Group();
+  group.position.copy(pos);
+  const coreMat = new THREE_REF.MeshBasicMaterial({
+    color: 0xffae33,
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
+  const core = new THREE_REF.Mesh(blastCoreGeo, coreMat);
+  core.scale.setScalar(scale);
+  group.add(core);
+  let ring = null;
+  let ringMat = null;
+  if (withRing && blastRingGeo) {
+    ringMat = new THREE_REF.MeshBasicMaterial({
+      color: 0xff6b2b,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE_REF.DoubleSide,
+      blending: THREE_REF.AdditiveBlending,
+      depthWrite: false,
+    });
+    ring = new THREE_REF.Mesh(blastRingGeo, ringMat);
+    ring.scale.setScalar(scale);
+    group.add(ring);
+  }
+  scene.add(group);
+  activeBlasts.push({ group, core, coreMat, ring, ringMat, age: 0, life: withRing ? 0.45 : 0.24, scale, withRing });
+}
+
+function spawnChunk(geoKey, localAnchor, dir, speed, spin, rotY = 0, rotZ = 0) {
+  if (!THREE_REF || !scene || !enemyDebrisGeos?.[geoKey] || !currentEnemyProxy) return;
+  const sc = currentEnemyProxy.baseScale || 1;
+  const mesh = new THREE_REF.Mesh(enemyDebrisGeos[geoKey], debrisMat);
+  mesh.scale.setScalar(sc);
+  const pos = new THREE_REF.Vector3(localAnchor[0] * sc, localAnchor[1] * sc, localAnchor[2] * sc)
+    .applyQuaternion(currentEnemyProxy.currQuat)
+    .add(currentEnemyProxy.currPos);
+  mesh.position.copy(pos);
+  mesh.quaternion.copy(currentEnemyProxy.currQuat);
+  if (rotY || rotZ) {
+    const qOff = new THREE_REF.Quaternion().setFromEuler(new THREE_REF.Euler(0, rotY, rotZ, 'YXZ'));
+    mesh.quaternion.multiply(qOff);
+  }
+  scene.add(mesh);
+  activeDebris.push({
+    mesh,
+    vel: new THREE_REF.Vector3(
+      dir[0] * speed * 0.45 + (Math.random() - 0.5) * 2.2,
+      dir[1] * speed * 0.45 + 1.8 + Math.random() * 2.0,
+      dir[2] * speed * 0.45 + (Math.random() - 0.5) * 2.2
+    ),
+    angVel: new THREE_REF.Vector3(
+      (Math.random() - 0.5) * spin,
+      (Math.random() - 0.5) * spin,
+      (Math.random() - 0.5) * spin
+    ),
+    age: 0,
+    life: 2.4,
+    sparkTimer: 0.1,
+  });
+  activeDebrisCount.value = activeDebris.length;
+}
+
+function syncEnemyPartButtons() {
+  const proxy = currentEnemyProxy;
+  if (!proxy || !enemyDmgMod) {
+    enemyPartButtons.value = [];
+    enemyCanAgony.value = false;
+    enemyStatus.value = 'INTACT';
+    return;
+  }
+  const spec = enemyDmgMod.getEnemyDamageSpec(proxy);
+  const mask = proxy.detachedMask || 0;
+  enemyPartButtons.value = spec
+    ? Object.values(spec.partMap).map((p) => ({
+        id: p.id,
+        label: PART_LABELS[p.id] || p.id,
+        detached: (mask & p.mask) !== 0,
+      }))
+    : [];
+  enemyCanAgony.value = Boolean(spec && !spec.surface && spec.agonySec > 0);
+  if (!proxy.mesh.visible) enemyStatus.value = 'DÉFRAGMENTÉ';
+  else if (proxy.dying) enemyStatus.value = 'AGONIE EN VRILLE';
+  else if (mask !== 0) enemyStatus.value = 'MUTILÉ';
+  else enemyStatus.value = 'INTACT';
+}
+
+function shearEnemyPart(partId) {
+  const proxy = currentEnemyProxy;
+  if (!proxy || !enemyDmgMod || !enemyDebrisMod || !proxy.mesh.visible || proxy.dying) return;
+  const spec = enemyDmgMod.getEnemyDamageSpec(proxy);
+  const part = spec?.partMap?.[partId];
+  if (!part || (proxy.detachedMask & part.mask) !== 0) return;
+  proxy.hp = Math.max(1, proxy.hp - part.threshold);
+  const sheared = enemyDmgMod.applyEnemyPartHit(proxy, partId, part.threshold + 1);
+  enemyDebrisMod.syncEnemyDamageVisuals(proxy);
+  for (let i = 0; i < sheared.length; i++) {
+    const p = sheared[i];
+    const sx = p.side || (i % 2 === 0 ? -1 : 1);
+    spawnChunk(p.geoKey, p.anchor, [sx * 0.9, 0.55, 0.25], 13, 8.0, p.rotY, p.rotZ);
+    spawnBlast(
+      new THREE_REF.Vector3(p.anchor[0], p.anchor[1], p.anchor[2])
+        .multiplyScalar(proxy.baseScale || 1)
+        .add(proxy.currPos),
+      0.42,
+      i === 0
+    );
+  }
+  if (hitboxOverlay && currentSyncHitbox) hitboxSummary.value = currentSyncHitbox();
+  syncEnemyPartButtons();
+}
+
+function triggerEnemyShatter() {
+  const proxy = currentEnemyProxy;
+  if (!proxy || !enemyDmgMod || !proxy.mesh.visible) return;
+  const chunks = enemyDmgMod.collectEnemyDeathChunks(proxy, 8);
+  for (let i = 0; i < chunks.length; i++) {
+    const ch = chunks[i];
+    spawnChunk(ch.geoKey, ch.anchor, ch.dir, ch.speed, ch.spin, ch.rotY, ch.rotZ);
+  }
+  spawnBlast(proxy.currPos, proxy.kind === 'frigate' ? 1.8 : 1.05, true);
+  proxy.dying = false;
+  proxy.mesh.visible = false;
+  autoRestoreTimer = 2.6;
+  if (hitboxOverlay) hitboxSummary.value = hitboxOverlay.clear();
+  syncEnemyPartButtons();
+}
+
+function triggerEnemyAgony() {
+  const proxy = currentEnemyProxy;
+  if (!proxy || !enemyDmgMod || !enemyDebrisMod || !proxy.mesh.visible || proxy.dying) return;
+  if (!enemyCanAgony.value) {
+    triggerEnemyShatter();
+    return;
+  }
+  enemyDmgMod.beginEnemyAgony(proxy, 1);
+  proxy.agonyDur = Math.max(0.75, proxy.agonyDur * 1.45);
+  proxy.agonyTimer = proxy.agonyDur;
+  enemyDebrisMod.syncEnemyDamageVisuals(proxy);
+  spawnBlast(proxy.currPos, 0.6, true);
+  syncEnemyPartButtons();
+}
+
+function resetEnemyModel() {
+  const proxy = currentEnemyProxy;
+  if (!proxy || !enemyDmgMod || !enemyDebrisMod) return;
+  clearFx();
+  enemyDmgMod.resetEnemyDamageState(proxy, proxy.maxHp || 60);
+  proxy.hp = proxy.maxHp || 60;
+  proxy.currPos.set(0, 0, 0);
+  proxy.currQuat.identity();
+  proxy.mesh.position.set(0, 0, 0);
+  proxy.mesh.quaternion.identity();
+  proxy.mesh.visible = true;
+  enemyDebrisMod.syncEnemyDamageVisuals(proxy);
+  if (hitboxOverlay && currentSyncHitbox) hitboxSummary.value = currentSyncHitbox();
+  syncEnemyPartButtons();
+}
+
 function loadModel(id) {
   if (!scene || !builders) return;
+  clearFx();
   if (currentRoot) {
     scene.remove(currentRoot);
     currentRoot = null;
     currentAnim = null;
     currentSyncHitbox = null;
+    currentEnemyProxy = null;
   }
   const entry = models.find((m) => m.id === id) || models[0];
   const built = builders.build(entry.id);
   currentRoot = built.root;
   currentAnim = built.step || null;
   currentSyncHitbox = built.syncHitbox || null;
+  currentEnemyProxy = built.enemyProxy || null;
   scene.add(currentRoot);
   applyWireframe(currentRoot, wireframe.value);
   countGeometry(currentRoot);
@@ -106,6 +337,7 @@ function loadModel(id) {
     hitboxOverlay.group.visible = showHitboxes.value;
     hitboxSummary.value = currentSyncHitbox ? currentSyncHitbox() : hitboxOverlay.clear();
   }
+  syncEnemyPartButtons();
 
   const d = entry.dist;
   camera.position.set(d * 0.72, d * 0.38, d * 0.72);
@@ -136,6 +368,8 @@ onMounted(async () => {
     { createMaterialLibrary },
     { createArwingRig },
     enemies,
+    enemyDebris,
+    enemyDmg,
     scenery,
     canyonScenery,
     jungleScenery,
@@ -149,6 +383,8 @@ onMounted(async () => {
     import('../../../../src/graphics/materials.js'),
     import('../../../../src/entities/ArwingRig.js'),
     import('../../../../src/entities/enemies.js'),
+    import('../../../../src/entities/enemyDebris.js'),
+    import('../../../../src/gameplay/enemyDamage.js'),
     import('../../../../src/entities/scenery.js'),
     import('../../../../src/entities/canyonScenery.js'),
     import('../../../../src/entities/jungleScenery.js'),
@@ -156,6 +392,14 @@ onMounted(async () => {
     import('../../../../src/entities/CanyonGoliathBoss.js'),
     import('../../../../src/entities/AmazonBoaBoss.js'),
   ]);
+
+  THREE_REF = THREE;
+  enemyDmgMod = enemyDmg;
+  enemyDebrisMod = enemyDebris;
+  enemyDebrisGeos = enemyDebris.createEnemyDebrisGeometries();
+  debrisMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.34 });
+  blastCoreGeo = new THREE.IcosahedronGeometry(0.65, 1);
+  blastRingGeo = new THREE.RingGeometry(0.6, 1.05, 20);
 
   textures = buildTextures();
   const materials = createMaterialLibrary(textures, reliefUniform);
@@ -166,15 +410,21 @@ onMounted(async () => {
     const proxy = {
       kind,
       variant,
+      poolIdx: 0,
       baseScale: root.scale.x || 1,
+      mesh: root,
+      hp: 80,
+      maxHp: 80,
       currPos: root.position,
       currQuat: root.quaternion,
       wingFlap: 0,
       spiderLift: 0,
     };
+    enemyDmg.resetEnemyDamageState(proxy, 80);
     const anim = root.userData?.anim;
     const step = anim
       ? (t) => {
+          if (!root.visible) return;
           if (anim.type === 'bird') {
             const flap = Math.sin(t * 5.2) * 0.48;
             anim.wingL.rotation.z = -flap;
@@ -184,7 +434,7 @@ onMounted(async () => {
             anim.jawPivot.rotation.x = -(0.14 + Math.max(0, Math.sin(t * 4.0)) * 0.38);
           } else if (anim.type === 'spider') {
             anim.coreSpinner.rotation.y = t * 3.2;
-            const lift = Math.max(0, Math.sin(t * 2.4));
+            const lift = Math.max(0, Math.sin(t * 2.4)) * (proxy.jumpHeightMul ?? 1);
             anim.legsPivot.position.y = lift * -0.26;
             anim.legsPivot.rotation.x = lift * 0.24;
             proxy.spiderLift = lift;
@@ -197,7 +447,8 @@ onMounted(async () => {
     return {
       root,
       step,
-      syncHitbox: () => hitboxOverlay.syncEnemy(proxy),
+      enemyProxy: proxy,
+      syncHitbox: () => (root.visible ? hitboxOverlay.syncEnemy(proxy) : hitboxOverlay.clear()),
     };
   };
   const makeObstacleEntry = (kind, root, step = null) => ({
@@ -402,7 +653,9 @@ onMounted(async () => {
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b1422);
-  scene.add(new THREE.GridHelper(48, 24, 0x264b73, 0x162942));
+  const grid = new THREE.GridHelper(48, 24, 0x264b73, 0x162942);
+  grid.position.y = -2.2;
+  scene.add(grid);
   scene.add(hitboxOverlay.group);
 
   const sun = new THREE.DirectionalLight(0xffdfb0, 2.4);
@@ -436,12 +689,87 @@ onMounted(async () => {
   });
   resizeObs.observe(el);
 
-  const t0 = performance.now();
+  const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _qStep = new THREE.Quaternion();
+  let lastNow = performance.now();
+  const t0 = lastNow;
   const tick = (now) => {
-    if (animateParts.value && currentAnim) {
+    const dt = Math.min(Math.max(0.001, (now - lastNow) * 0.001), 0.05);
+    lastNow = now;
+
+    if (autoRestoreTimer > 0) {
+      autoRestoreTimer = Math.max(0, autoRestoreTimer - dt);
+      if (autoRestoreTimer <= 0 && currentEnemyProxy) resetEnemyModel();
+    }
+
+    if (currentEnemyProxy?.dying) {
+      const p = currentEnemyProxy;
+      const res = enemyDmg.stepEnemyAgony(p, dt, -2.2);
+      // Keep agony spin centered in viewer frame while pitching & rolling dramatically
+      p.currPos.set(Math.sin(p.agonyRoll * 0.7) * 0.45, Math.max(-0.8, p.currPos.y * 0.25), 0);
+      _euler.set(p.agonyPitch, 0, p.agonyRoll, 'YXZ');
+      p.currQuat.setFromEuler(_euler);
+      if (res.spark) spawnBlast(p.currPos, 0.32, false);
+      if (res.midShed) {
+        const shed = enemyDmg.shedOneAgonyPart(p);
+        enemyDebris.syncEnemyDamageVisuals(p);
+        for (let i = 0; i < shed.length; i++) {
+          const sp = shed[i];
+          spawnChunk(sp.geoKey, sp.anchor, [sp.side || 1, 0.6, 0.2], 12, 8.0, sp.rotY, sp.rotZ);
+        }
+        syncEnemyPartButtons();
+      }
+      if (res.detonate) triggerEnemyShatter();
+    } else if (animateParts.value && currentAnim) {
       currentAnim((now - t0) * 0.001);
       if (showHitboxes.value && currentSyncHitbox) currentSyncHitbox();
     }
+
+    for (let i = activeDebris.length - 1; i >= 0; i--) {
+      const d = activeDebris[i];
+      d.age += dt;
+      d.vel.y -= 9.5 * dt;
+      d.mesh.position.addScaledVector(d.vel, dt);
+      if (d.mesh.position.y < -2.0) {
+        d.mesh.position.y = -2.0;
+        d.vel.y = Math.abs(d.vel.y) * 0.35;
+        d.vel.x *= 0.78;
+        d.vel.z *= 0.78;
+      }
+      _euler.set(d.angVel.x * dt, d.angVel.y * dt, d.angVel.z * dt, 'YXZ');
+      _qStep.setFromEuler(_euler);
+      d.mesh.quaternion.multiply(_qStep).normalize();
+      d.sparkTimer -= dt;
+      if (d.sparkTimer <= 0 && d.age < 1.1) {
+        d.sparkTimer = 0.18;
+        spawnBlast(d.mesh.position, 0.18, false);
+      }
+      if (d.age >= d.life) {
+        scene.remove(d.mesh);
+        activeDebris.splice(i, 1);
+        activeDebrisCount.value = activeDebris.length;
+      }
+    }
+
+    for (let i = activeBlasts.length - 1; i >= 0; i--) {
+      const b = activeBlasts[i];
+      b.age += dt;
+      const u = Math.min(1, b.age / b.life);
+      b.core.scale.setScalar(b.scale * (0.6 + u * 1.4));
+      b.coreMat.opacity = (1 - u) * 0.95;
+      if (b.withRing && b.ring) {
+        b.ring.lookAt(camera.position);
+        b.ring.scale.setScalar(b.scale * (0.8 + u * 3.0));
+        b.ringMat.opacity = (1 - u) * 0.8;
+      }
+      if (u >= 1) {
+        scene.remove(b.group);
+        b.coreMat.dispose();
+        b.ringMat?.dispose();
+        activeBlasts.splice(i, 1);
+      }
+    }
+
     controls.update();
     renderer.render(scene, camera);
   };
@@ -449,6 +777,11 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  clearFx();
+  if (enemyDebrisGeos) Object.values(enemyDebrisGeos).forEach((g) => g.dispose());
+  debrisMat?.dispose();
+  blastCoreGeo?.dispose();
+  blastRingGeo?.dispose();
   hitboxOverlay?.dispose();
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
 });
@@ -466,6 +799,25 @@ onBeforeUnmount(() => {
       <label class="tv-check"><input v-model="pomEnabled" type="checkbox" /> Relief POM</label>
       <label class="tv-check"><input v-model="wireframe" type="checkbox" /> Wireframe</label>
       <span class="tv-stats">{{ stats.meshes }} draw calls &middot; {{ stats.tris }} tris</span>
+    </div>
+    <div v-if="isEnemySelected" class="tv-destruct-bar">
+      <span class="tv-destruct-status" :class="{ isCrit: enemyStatus !== 'INTACT' }">{{ enemyStatus }}</span>
+      <button
+        v-for="p in enemyPartButtons"
+        :key="p.id"
+        class="tv-btn"
+        :class="{ isLost: p.detached }"
+        :disabled="p.detached"
+        @click="shearEnemyPart(p.id)"
+      >
+        {{ p.label }} {{ p.detached ? '✗' : '✂' }}
+      </button>
+      <button v-if="enemyCanAgony" class="tv-btn tv-btn-agony" @click="triggerEnemyAgony">
+        Agonie en vrille → Éclatement
+      </button>
+      <button class="tv-btn tv-btn-shatter" @click="triggerEnemyShatter">Défragmentation 3D</button>
+      <button class="tv-btn" @click="resetEnemyModel">Reset 100%</button>
+      <span class="tv-debris-chip">Fragments actifs : {{ activeDebrisCount }}</span>
     </div>
     <div v-if="showHitboxes && hitboxSummary.count > 0" class="tv-hitbox-legend">
       <span class="tv-hb-count">SSOT Physique : {{ hitboxSummary.count }} volumes</span>
@@ -494,6 +846,59 @@ onBeforeUnmount(() => {
   background: var(--vp-c-bg-soft);
   border-bottom: 1px solid var(--vp-c-divider);
   font-size: 13px;
+}
+.tv-destruct-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: rgba(14, 24, 42, 0.96);
+  border-bottom: 1px solid rgba(120, 170, 255, 0.16);
+  font-size: 12px;
+}
+.tv-destruct-status {
+  font-family: var(--vp-font-family-mono);
+  font-weight: 700;
+  color: #38f8c4;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(56, 248, 196, 0.12);
+}
+.tv-destruct-status.isCrit {
+  color: #ffbe4d;
+  background: rgba(255, 190, 77, 0.16);
+}
+.tv-btn {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.8);
+  color: #e2e8f0;
+  cursor: pointer;
+  font-size: 12px;
+}
+.tv-btn:hover:not(:disabled) {
+  border-color: #38bdf8;
+  color: #fff;
+}
+.tv-btn.isLost {
+  opacity: 0.45;
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+.tv-btn-agony {
+  border-color: rgba(251, 146, 60, 0.65);
+  color: #fed7aa;
+}
+.tv-btn-shatter {
+  border-color: rgba(244, 63, 94, 0.7);
+  color: #fecdd3;
+}
+.tv-debris-chip {
+  margin-left: auto;
+  font-family: var(--vp-font-family-mono);
+  color: #93c5fd;
 }
 .tv-select {
   padding: 4px 8px;

@@ -23,11 +23,11 @@ Valeurs normatives extraites des modules sources (`src/core/settings.js`, `src/c
 
 | Pool / Ressource | Capacité | Batching GPU / Source |
 | :--- | :--- | :--- |
-| Projectiles (`projectilePool`) | `180` | 4 `THREE.InstancedMesh` (`single`, `hyper`, `homing`, `enemy`), upload `addUpdateRange` |
-| Ennemis (`enemyPools`) | `52` (`14 xfoil`, `6 skimmer`, `4 frigate`, `8 crawler`, `6 gunship`, `14 interceptor`) | Géométries pré-fusionnées par matériau + `freezeStaticMatrices` |
+| Projectiles (`projectilePool`) | `180` | 5 `THREE.InstancedMesh` (`single`, `hyper`, `homing`, `enemy`, `ricochet`), upload `addUpdateRange` |
+| Ennemis (`enemyPools`) | `78` (`14 xfoil`, `6 skimmer`, `4 frigate`, `8 crawler`, `6 gunship`, `14 interceptor`, `12 wasp`, `8 piranha`, `6 cayman`) | Géométries pré-fusionnées `aPartId` + swap matériau paresseux (`+0` draw call intact) + `freezeStaticMatrices` |
 | G-Rings (`ringPools`) | `10` (`5 standard`, `5 upgrade`) | Géométries/matériaux partagés + `freezeStaticMatrices` |
 | Fireballs (`fireballPool`) | `40` (jusqu'à `7` puffs/slot) | 3 `THREE.InstancedMesh` (`fbCore`, `fbShock`, `fbPuff`) |
-| Débris Cellule (`debrisPool`) | `12` (6 pièces détachables Arwing) | 1 matériau `vertexColors` partagé (`0` draw call au repos) |
+| Débris Unifiés (`debrisPool`) | `36` (6 Arwing + 30 fragments ennemis / 3 sous-éléments boss) | 1 matériau `vertexColors` partagé (`0` draw call au repos) · cap actif adaptatif `16` (`MOBILE`/`PERF`) / `30` (desktop) · pièces Arwing sanctuarisées |
 
 ### Silhouette HUD Intégrité Cellule (0-Reflow)
 

@@ -111,6 +111,26 @@ flowchart TD
 | **`wasp` (Toucan / Ara)** | `1.26×` / `1.24×` | `beak_head` / `head` | `body` | `wing_l/r` (profil dédié par `variant`, **suivi live du battement `wingFlap`**) | Correction `rig.rotation.y = π` |
 | **`piranha` (Mecha-Caïman)** | `1.24×` | `jaw_head` (mâchoire) | `torso` | `fin_l/r` | **Sillage d'eau exclu** |
 
+#### Décomposition Structurale, Agonie & Défragmentation 3D des Ennemis (`enemyDamage.js` + `enemyDebris.js`)
+
+Les 9 classes ennemies (10 variantes incluant Toucan/Ara) et les sous-éléments destructibles de boss (`shieldGens`, `barbettes`) exploitent un pipeline de destruction à **`+0` draw call sur cible intacte** et **zéro allocation GC 60 Hz** :
+
+```mermaid
+flowchart TD
+  HIT["Impact joueur (collisions.js / Nova / Abordage)"] --> DMG["enemyDamage.js (SSOT 10 variantes)"]
+  DMG -->|"hp > 0 · LIMB >= seuil"| SHEAR["Démembrement pré-mort (7 classes)<br/>e.detachedMask |= bit · OBB sautée en O(1)"]
+  SHEAR --> GPU["Masquage +0 draw call<br/>visible=false (nœuds) ou dmgMat paresseux (aPartId/uPartMask)"]
+  SHEAR --> POOL["debrisPool 36 slots (1 mat vertexColors)<br/>Cap 16 MOBILE/PERF · 30 desktop · Arwing sanctuarisé"]
+  DMG -->|"hp <= 0 · Aérien standard z < -18"| DYING["LIFE_STATE.DYING (0.38-0.58 s)<br/>Vrille enflammée 100 % non-bloquante (0 tir/lock/collision)"]
+  DYING -->|"fin timer / sol"| SHATTER["Défragmentation 3D fidèle au modèle"]
+  DMG -->|"hp <= 0 · Weakpoint / Overkill / Homing / Nova / Surface"| SHATTER
+  SHATTER --> POOL
+```
+
+- **Masquage GPU paresseux** : un ennemi intact conserve le matériau partagé global (`0` switch matériau, `0` upload d'uniformes, `+0` draw call). Dès le premier dégât (`detachedMask !== 0` ou `scorch > 0.01`), `syncEnemyDamageVisuals` commute vers un clone pré-alloué au boot partageant le même `customProgramCacheKey` (`0` recompile WebGL) et pilote `uPartMask` / `uScorch`.
+- **Effets comportementaux pré-mort** : cascade `gunship wing_l/r → rotor_l/r`, biais de roulis sur perte d'aile/nageoire, cadence `-20 %`/nacelle sur `frigate`, hauteur de saut `-20 %`/patte sur Mecha-Mygale (`cayman`).
+- **Alignement repère S3 (`rig.rotation.y = π`)** : le tagging `aPartId`, les nœuds articulés (`wingR`/`wingL`) et les géométries de débris S3 compensent la rotation `π` sur Y pour une continuité 1:1 entre OBB, mesh masqué et fragment éjecté.
+
 ### Hitboxes Boss SSOT Unifiées & Ricochet Blindage (`forEachBossHitbox`)
 
 Les 3 boss (*Iron Bastion*, *Canyon Goliath*, *Mecha-Boa*) partagent désormais un émetteur déclaratif unique `forEachBossHitbox(b, emit)` dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) lu directement par le raycast laser (`raycastPlayerBoltBoss`), les collisions physiques Boa (`intersectsBoaPhysicalPlayer`), la vue debug `F4` et l'inspecteur docs 3D :

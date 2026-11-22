@@ -10,7 +10,9 @@ Inspectez la vue éclatée (`0..100 %`), les **8 OBBs physiques synchronisées e
 
 <ThreeArwingInspector :height="460" />
 
-## 2. Escadrilles Ennemies & Hurtboxes Multi-Zones (Focus Mecha-Mygale `cayman`)
+## 2. Escadrilles Ennemies, Démembrement & Défragmentation 3D (Focus Mecha-Mygale `cayman`)
+
+Testez en direct le **démembrement pré-mort** (`✂` par membre `LIMB` avec masquage GPU `aPartId`/`uPartMask` à `+0` draw call intact et suppression instantanée de la sous-OBB physique), la phase d'**agonie en vrille enflammée** (`LIFE_STATE.DYING`) et la **défragmentation radiale en fragments 3D loftés** (`enemyDebris.js`) sur les 10 variantes ennemies :
 
 <ThreeModelViewer initial-model="cayman" :height="460" />
 

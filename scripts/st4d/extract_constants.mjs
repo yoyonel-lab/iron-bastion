@@ -725,7 +725,7 @@ function scanStageAndHitboxes() {
       shipVsEnemy: scanLit('src/physics/geometry.js', /shipCoreRadius: ([\d.]+),/),
       shipRamDamage: scanLitM(
         'src/gameplay/combatSystem.js',
-        /damagePlayer\((\d+)\);\n\s+_vA\.copy\(e\.currPos\);/
+        /damagePlayer\((\d+)\);\n\s+detonateEnemy\(pool, e, 'ram'\);/
       ),
       ringCollect: scanLit('src/physics/geometry.js', /ringCollectRadius: ([\d.]+),/),
       invulnAfterHit: scanLit('src/gameplay/combatSystem.js', /state\.invulnTimer = ([\d.]+);/),
