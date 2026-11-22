@@ -486,6 +486,49 @@ export function createCombatSystem({
     d.sparkTimer = 0.08;
   }
 
+  function resolveShearComms(detachedIds, parts) {
+    const first = detachedIds[0];
+    const sideLabel = SHIP_PART_SPECS[first]?.side < 0 ? 'Port' : 'Starboard';
+    if (parts.gdiff_l.detached && parts.gdiff_r.detached) {
+      return {
+        speaker: 'PEPPY // VETERAN',
+        text: 'Both G-Diffusers offline! Counter-steer and hit a G-Ring!',
+        color: '#ff4c65',
+        pitch: 280,
+      };
+    }
+    if (first === 'gdiff_l' || first === 'gdiff_r') {
+      return {
+        speaker: 'SLIPPY // TECH',
+        text: `${sideLabel} G-Diffuser sheared! Boost and side cannon degraded!`,
+        color: '#ffbe4d',
+        pitch: 460,
+      };
+    }
+    if (parts.wing_inner_l.detached && parts.wing_inner_r.detached) {
+      return {
+        speaker: 'FALCO // ACE',
+        text: 'Both wings gone, Fox! Grab a G-Ring for field repair!',
+        color: '#ffbe4d',
+        pitch: 380,
+      };
+    }
+    if (first === 'wing_inner_l' || first === 'wing_inner_r') {
+      return {
+        speaker: 'SLIPPY // TECH',
+        text: `${sideLabel} wing sheared off! Watch the lateral drift!`,
+        color: '#ffbe4d',
+        pitch: 460,
+      };
+    }
+    return {
+      speaker: 'FALCO // ACE',
+      text: `${sideLabel} wingtip ripped off! Keep her steady!`,
+      color: '#57e6ff',
+      pitch: 380,
+    };
+  }
+
   function syncDetachedParts(detachedIds) {
     for (let i = 0; i < detachedIds.length; i++) {
       const id = detachedIds[i];
@@ -493,6 +536,17 @@ export function createCombatSystem({
       spawnShipDebris(id, 1.0);
       computePartWorldPos(id, _vA);
       spawnFireball(_vA, i === 0 ? 0.36 : 0.22, false, i > 0);
+    }
+    const primary = detachedIds[0];
+    const panX = (SHIP_PART_SPECS[primary]?.side || 0) * 0.72;
+    const heavy = detachedIds.length >= 2 || primary === 'gdiff_l' || primary === 'gdiff_r' ? 1 : 0;
+    outbox.emit(SIM_EVENT.AUDIO_PART_SHEAR, panX, heavy);
+    outbox.emit(SIM_EVENT.HAPTIC_SHEAR);
+    const ds = state.shipDamage;
+    if (ds && ds.commsCooldown <= 0 && !getStateCaps(state.fsm.current).ended) {
+      ds.commsCooldown = 5.5;
+      const msg = resolveShearComms(detachedIds, ds.parts);
+      outbox.emit(SIM_EVENT.COMMS_PUSH, msg.pitch, 3.2, 0, 0, msg.speaker, msg.text, msg.color);
     }
   }
 
@@ -575,6 +629,7 @@ export function createCombatSystem({
     for (let i = 0; i < repaired.length; i++) {
       physicsEngine?.setShipPartActive?.(repaired[i], true);
     }
+    if (repaired.length > 0) outbox.emit(SIM_EVENT.AUDIO_PART_REPAIR);
     return repaired;
   }
 

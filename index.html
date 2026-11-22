@@ -36,6 +36,25 @@
         </div>
         <div class="bar-track"><div id="boost-bar" class="bar-fill"></div></div>
 
+        <div id="airframe-hud" class="airframe-row" aria-label="Arwing Airframe Integrity">
+          <svg id="airframe-svg" viewBox="0 0 120 68" aria-hidden="true">
+            <polygon id="af-wing_tip_l" class="af-part af-intact" points="4,40 24,25 32,37 17,48" />
+            <polygon id="af-wing_inner_l" class="af-part af-intact" points="25,24 44,21 44,44 33,38" />
+            <polygon id="af-gdiff_l" class="af-part af-intact" points="45,14 53,16 52,55 45,51" />
+            <polygon id="af-core" class="af-part af-intact" points="60,4 66,22 65,58 60,64 55,58 54,22" />
+            <polygon id="af-gdiff_r" class="af-part af-intact" points="75,14 67,16 68,55 75,51" />
+            <polygon id="af-wing_inner_r" class="af-part af-intact" points="95,24 76,21 76,44 87,38" />
+            <polygon id="af-wing_tip_r" class="af-part af-intact" points="116,40 96,25 88,37 103,48" />
+          </svg>
+          <div class="airframe-meta">
+            <div class="stat-row">
+              <span>AIRFRAME</span>
+              <strong id="airframe-pct">100%</strong>
+            </div>
+            <span class="pill af-ok" id="airframe-status">NOMINAL</span>
+          </div>
+        </div>
+
         <div class="hud-pills">
           <span class="pill" id="weapon-tier">SINGLE</span>
           <span class="pill amber" id="bombs-pill">BOMBS: 3</span>

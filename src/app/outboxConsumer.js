@@ -79,6 +79,7 @@ export function createOutboxConsumer({
     [SIM_EVENT.HAPTIC_BOMB]: () => haptics?.bomb?.(),
     [SIM_EVENT.HAPTIC_DAMAGE]: () => haptics?.damage?.(),
     [SIM_EVENT.HAPTIC_IMPACT]: () => (haptics?.impact ? haptics.impact() : haptics?.damage?.()),
+    [SIM_EVENT.HAPTIC_SHEAR]: () => (haptics?.shear ? haptics.shear() : haptics?.impact?.()),
     [SIM_EVENT.HAPTIC_LOCK]: () => haptics?.lock?.(),
     [SIM_EVENT.COMMS_PUSH]: (e) => comms?.pushComms?.(e.s1, e.s2, e.s3, e.a, e.b),
     [SIM_EVENT.EXPOSURE_PULSE]: (e) => onExposurePulse(e.a),

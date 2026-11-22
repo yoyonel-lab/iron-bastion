@@ -256,6 +256,9 @@ export function createSimulation({
     if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);
     if (state.terrainInvulnTimer > 0) state.terrainInvulnTimer = Math.max(0, state.terrainInvulnTimer - simDt);
     if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - simDt);
+    if (state.shipDamage?.commsCooldown > 0) {
+      state.shipDamage.commsCooldown = Math.max(0, state.shipDamage.commsCooldown - simDt);
+    }
     if (state.shield > 0 && state.shield <= 25) outbox.emit(SIM_EVENT.AUDIO_LOW_SHIELD);
   }
 

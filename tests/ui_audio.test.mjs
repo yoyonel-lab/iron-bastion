@@ -37,6 +37,9 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   sfx.playExplosion('boss', -0.2);
   sfx.playRingChime(true);
   sfx.playDamage();
+  sfx.playPartShear(-0.72, false);
+  sfx.playPartShear(0.72, true);
+  sfx.playPartRepair();
   sfx.playLowShieldAlert();
   sfx.playUiClick();
   sfx.playFanfare(true);
@@ -483,4 +486,97 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 0.5,
   });
   assert.equal(bidirSettings.resScale, 85);
+});
+
+test('HUD airframe silhouette tracks part states and degradation badges with zero reflow', async () => {
+  createDomMock();
+  const { createShipDamageState, applyShipPartDamage, repairShipParts } =
+    await import('../src/gameplay/shipDamage.js');
+  const mat = new THREE.MeshBasicMaterial();
+  const boss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const state = {
+    phaseTimer: 5,
+    phase1Duration: 50,
+    shield: 100,
+    boost: 100,
+    weaponTier: 2,
+    bombs: 3,
+    score: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const hud = createHudController({
+    state,
+    boss,
+    arenas: null,
+    camera: new THREE.PerspectiveCamera(),
+    renderer: { info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } } },
+    postfx: {
+      getInternalSize: () => ({ width: 1280, height: 720 }),
+      gpuTimesMs: { scene: null, bloom: null, grade: null },
+    },
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    sound: null,
+    applySettingsToEngine() {},
+    isProfilerOpen: () => false,
+  });
+  const hist = new Float64Array(120);
+  hist[0] = 16.6;
+  const tick = (t) =>
+    hud.updateHud(t, {
+      frameHistoryMs: hist,
+      frameCount: 1,
+      lastSimCpuMs: 0.2,
+      lastPrepCpuMs: 0.1,
+      lastSubCpuMs: 0.5,
+    });
+
+  // Intact -> NOMINAL
+  tick(performance.now() + 10);
+  assert.equal(document.getElementById('airframe-pct').textContent, '100%');
+  assert.equal(document.getElementById('airframe-status').textContent, 'NOMINAL');
+  assert.equal(document.getElementById('af-wing_tip_r').classList.contains('af-intact'), true);
+
+  // Core worn (<65% then <30%) -> HULL WORN then CORE CRIT
+  state.shipDamage.parts.core.hp = 50;
+  state.shipDamage.perf.integrityPct = 80;
+  tick(performance.now() + 20);
+  assert.equal(document.getElementById('af-core').classList.contains('af-worn'), true);
+  assert.equal(document.getElementById('airframe-status').textContent, 'HULL WORN');
+
+  state.shipDamage.parts.core.hp = 20;
+  tick(performance.now() + 30);
+  assert.equal(document.getElementById('af-core').classList.contains('af-crit'), true);
+  assert.equal(document.getElementById('airframe-status').textContent, 'CORE CRIT');
+
+  // Shear right wingtip -> DRIFT R + af-lost
+  applyShipPartDamage(state.shipDamage, { partId: 'wing_tip_r', amount: 30, impactType: 'terrain' });
+  tick(performance.now() + 40);
+  assert.equal(document.getElementById('af-wing_tip_r').classList.contains('af-lost'), true);
+  assert.ok(document.getElementById('airframe-status').textContent.includes('DRIFT R'));
+
+  // Shear left G-Diffuser -> DRIFT L + G-DIFF -1
+  applyShipPartDamage(state.shipDamage, { partId: 'gdiff_l', amount: 60, impactType: 'boss_physical' });
+  tick(performance.now() + 50);
+  assert.equal(document.getElementById('af-gdiff_l').classList.contains('af-lost'), true);
+  assert.ok(document.getElementById('airframe-status').textContent.includes('DRIFT L'));
+  assert.ok(document.getElementById('airframe-status').textContent.includes('G-DIFF -1'));
+
+  // Shear right G-Diffuser too -> G-DIFF -2 + af-crit severity
+  applyShipPartDamage(state.shipDamage, { partId: 'gdiff_r', amount: 60, impactType: 'boss_physical' });
+  tick(performance.now() + 60);
+  assert.equal(document.getElementById('airframe-status').classList.contains('af-crit'), true);
+  assert.ok(document.getElementById('airframe-status').textContent.includes('G-DIFF -2'));
+
+  // Repair restores parts
+  repairShipParts(state.shipDamage, 6, 100);
+  tick(performance.now() + 70);
+  assert.equal(document.getElementById('af-gdiff_l').classList.contains('af-intact'), true);
 });

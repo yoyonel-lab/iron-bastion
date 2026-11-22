@@ -1642,6 +1642,113 @@ export class SoundEngine {
     }
   }
 
+  _playShearNoise(sink, t, dur, heavy) {
+    if (!this.noiseBuffer) return;
+    const ns = this.ctx.createBufferSource();
+    ns.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 2.1;
+    bp.frequency.setValueAtTime(heavy ? 2400 : 3100, t);
+    bp.frequency.exponentialRampToValueAtTime(380, t + dur * 0.85);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(heavy ? 0.26 : 0.18, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.9);
+    ns.connect(bp);
+    bp.connect(ng);
+    ng.connect(sink);
+    bindEndedDisconnect(ns, ng);
+    ns.start(t);
+    ns.stop(t + dur);
+  }
+
+  playPartShear(panX = 0, heavy = false) {
+    if (!this.ctx || this.muted || !this._canSpawnVoice(true)) return;
+    const t = this.ctx.currentTime;
+    const cfg = heavy
+      ? {
+          dur: 0.54,
+          trFreq: 2900,
+          trGain: 0.32,
+          subF: 132,
+          subG: 0.44,
+          subD: 0.34,
+          modes: [520, 890, 1480, 2320],
+          mG: 0.22,
+          mD: 0.32,
+          crG: 0.2,
+          crD: 0.42,
+        }
+      : {
+          dur: 0.36,
+          trFreq: 3600,
+          trGain: 0.24,
+          subF: 162,
+          subG: 0.28,
+          subD: 0.22,
+          modes: [780, 1340, 2180],
+          mG: 0.16,
+          mD: 0.22,
+          crG: 0.13,
+          crD: 0.26,
+        };
+    this._trackVoice(t + cfg.dur);
+    if (heavy) this._duckMix(0.72, 0.06, 0.18);
+
+    const { sink, rootOut, wetOut } = this._createSpatialSink(panX, 6);
+    this._playTransient(sink, t, cfg.trFreq, 1.8, cfg.trGain, 0.022);
+    this._playSubPunch(t, cfg.subF, 40, cfg.subG, cfg.subD);
+    this._playModalHit(sink, t, cfg.modes, cfg.mG, cfg.mD, rootOut, wetOut);
+    this._playCrackleLayer(sink, t, 0.02, cfg.crG, cfg.crD, 1.25);
+    this._playShearNoise(sink, t, cfg.dur, heavy);
+  }
+
+  playPartRepair() {
+    if (!this.ctx || this.muted || !this._canSpawnVoice(true)) return;
+    const t = this.ctx.currentTime;
+    this._trackVoice(t + 0.36);
+
+    [0, 0.07].forEach((off, i) => {
+      const st = t + off;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      const f0 = i === 0 ? 340 : 510;
+      osc.frequency.setValueAtTime(f0, st);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.95, st + 0.065);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1450;
+      bp.Q.value = 2.0;
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime(0.14, st + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.075);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this._sfxOut());
+      bindEndedDisconnect(osc, g);
+      osc.start(st);
+      osc.stop(st + 0.08);
+    });
+
+    this._playTransient(this._sfxOut(), t + 0.14, 3200, 2.5, 0.14, 0.015);
+    [659.25, 987.77, 1318.5].forEach((freq, i) => {
+      const st = t + 0.14 + i * 0.042;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, st);
+      g.gain.setValueAtTime(0.001, st);
+      g.gain.linearRampToValueAtTime(0.13, st + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.14);
+      osc.connect(g);
+      g.connect(this._sfxOut());
+      bindEndedDisconnect(osc, g);
+      osc.start(st);
+      osc.stop(st + 0.15);
+    });
+  }
+
   playLowShieldAlert() {
     if (!this.ctx || this.muted) return;
     const t = this.ctx.currentTime;

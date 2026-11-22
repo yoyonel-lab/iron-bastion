@@ -1353,7 +1353,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 274,
+          "line": 275,
           "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
         },
         "value": 198
@@ -1362,7 +1362,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 691,
+          "line": 747,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1371,7 +1371,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 312,
+          "line": 313,
           "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
         },
         "value": 58
@@ -1380,7 +1380,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 329,
+          "line": 330,
           "expr": "p.damage = 11; p.life = 3.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; if (!silent)"
         },
         "damage": 11,
@@ -1391,7 +1391,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 832,
+            "line": 888,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -1400,7 +1400,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 305,
+            "line": 306,
             "expr": "p.damage = 48; p.life = 2.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; outbox.emit(SIM_EVENT.AUDIO_HOMING)"
           },
           "damage": 48,
@@ -1425,9 +1425,9 @@
         }
       },
       "barbette": {
-        "fireCooldownMin": 0.0104,
-        "fireCooldownMax": 2.7389,
-        "telegraphMaxCdVisible": 0.5495,
+        "fireCooldownMin": 0.0103,
+        "fireCooldownMax": 2.7496,
+        "telegraphMaxCdVisible": 0.5499,
         "provenance": "probe",
         "src": {
           "file": "src/gameplay/bossSystem.js:stepSingleBarbette"
@@ -1545,9 +1545,9 @@
         }
       },
       "barbette": {
-        "fireCooldownMin": 0.0102,
+        "fireCooldownMin": 0.0101,
         "fireCooldownMax": 2.6,
-        "telegraphMaxCdVisible": 0.55,
+        "telegraphMaxCdVisible": 0.5499,
         "provenance": "probe",
         "src": {
           "file": "src/gameplay/bossSystem.js:stepSingleBarbette"
@@ -1665,7 +1665,7 @@
         }
       },
       "barbette": {
-        "fireCooldownMin": 0.0103,
+        "fireCooldownMin": 0.0101,
         "fireCooldownMax": 2.6,
         "telegraphMaxCdVisible": 0.55,
         "provenance": "probe",
@@ -2114,7 +2114,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 741,
+        "line": 797,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2124,7 +2124,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 741,
+        "line": 797,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2153,7 +2153,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 751,
+        "line": 807,
         "expr": "damagePlayer(18); _vA.copy(e.currPos);"
       },
       "value": 18
@@ -2171,7 +2171,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 626,
+        "line": 682,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2207,7 +2207,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 364,
+        "line": 365,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2216,7 +2216,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 389,
+        "line": 390,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2225,7 +2225,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 379,
+        "line": 380,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
@@ -2234,8 +2234,8 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 138,
-        "expr": "f.life = big ? 1.15 : silent ? 0.34 : 0.65"
+        "line": 139,
+        "expr": "f.life = big ? 1.15 : silent ? 0.28 : 0.65"
       },
       "big": 1.15,
       "small": 0.65
@@ -2646,7 +2646,10 @@
     "HAPTIC_ROLL": 39,
     "HAPTIC_IMPACT": 40,
     "DESATURATE": 41,
-    "AUDIO_ARMOR_RICOCHET": 42
+    "AUDIO_ARMOR_RICOCHET": 42,
+    "AUDIO_PART_SHEAR": 43,
+    "AUDIO_PART_REPAIR": 44,
+    "HAPTIC_SHEAR": 45
   },
   "derived": {
     "maneuverWidthU": 52,

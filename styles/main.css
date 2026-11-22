@@ -122,6 +122,79 @@ canvas {
   background: linear-gradient(90deg, #3c7cff, #57e6ff);
 }
 
+.airframe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(7, 13, 24, 0.56);
+  border: 1px solid rgba(130, 185, 255, 0.16);
+}
+#airframe-svg {
+  width: 64px;
+  height: 36px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+.af-part {
+  stroke-linejoin: round;
+  transition:
+    fill 0.14s ease,
+    stroke 0.14s ease;
+}
+.af-part.af-intact {
+  fill: rgba(87, 230, 255, 0.24);
+  stroke: #57e6ff;
+  stroke-width: 1.4;
+}
+.af-part.af-worn {
+  fill: rgba(255, 190, 77, 0.36);
+  stroke: #ffbe4d;
+  stroke-width: 1.5;
+}
+.af-part.af-crit {
+  fill: rgba(255, 92, 68, 0.52);
+  stroke: #ff4c65;
+  stroke-width: 1.7;
+}
+.af-part.af-lost {
+  fill: rgba(255, 76, 101, 0.08);
+  stroke: rgba(255, 76, 101, 0.68);
+  stroke-width: 1.25;
+  stroke-dasharray: 2.5 2;
+}
+.airframe-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#airframe-status {
+  display: block;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9px;
+  padding: 2px 6px;
+}
+#airframe-status.af-ok {
+  color: var(--emerald);
+  border-color: rgba(68, 245, 154, 0.3);
+}
+#airframe-status.af-warn {
+  color: var(--amber);
+  border-color: rgba(255, 190, 77, 0.44);
+  background: rgba(255, 190, 77, 0.12);
+}
+#airframe-status.af-crit {
+  color: var(--crimson);
+  border-color: rgba(255, 76, 101, 0.55);
+  background: rgba(255, 76, 101, 0.16);
+}
+
 .hud-pills {
   display: flex;
   gap: 6px;
@@ -1057,6 +1130,18 @@ body.touch-mode .touch-inline {
   }
   body.touch-mode .hud-pills {
     gap: 4px;
+  }
+  body.touch-mode .airframe-row {
+    padding: 3px 6px;
+    gap: 6px;
+  }
+  body.touch-mode #airframe-svg {
+    width: 46px;
+    height: 26px;
+  }
+  body.touch-mode #airframe-status {
+    font-size: 8px;
+    padding: 1px 4px;
   }
   body.touch-mode #telemetry-badge {
     padding: 4px 8px;

@@ -36,6 +36,8 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     [SIM_EVENT.AUDIO_BOSS_BEAM_FIRE]: () => sound?.playBossBeamFire?.(),
     [SIM_EVENT.AUDIO_SILENCE_ENGINE]: () => sound?.silenceEngine?.(),
     [SIM_EVENT.AUDIO_ROLL]: () => sound?.playBarrelRoll?.(),
+    [SIM_EVENT.AUDIO_PART_SHEAR]: (e) => sound?.playPartShear?.(e.a, Boolean(e.b)),
+    [SIM_EVENT.AUDIO_PART_REPAIR]: () => sound?.playPartRepair?.(),
   };
 
   function processOutboxEvent(slot) {

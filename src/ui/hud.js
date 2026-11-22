@@ -3,6 +3,40 @@ import { PRESETS } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 
 const _lockPos = new THREE.Vector3();
+const AIRFRAME_PART_IDS = [
+  'core',
+  'gdiff_l',
+  'gdiff_r',
+  'wing_inner_l',
+  'wing_inner_r',
+  'wing_tip_l',
+  'wing_tip_r',
+];
+const AF_CLASSES = ['af-intact', 'af-worn', 'af-crit', 'af-lost'];
+const AF_STATUS_CLASSES = ['af-ok', 'af-warn', 'af-crit'];
+
+function classifyPartState(part) {
+  if (part.detached) return 'af-lost';
+  const ratio = part.maxHp > 0 ? part.hp / part.maxHp : 1;
+  if (ratio < 0.3) return 'af-crit';
+  if (ratio < 0.65) return 'af-worn';
+  return 'af-intact';
+}
+
+function formatAirframeStatus(perf, parts) {
+  if (perf.detachedCount === 0 && perf.integrityPct >= 85) {
+    return { text: 'NOMINAL', sev: 'af-ok' };
+  }
+  const tags = [];
+  if (Math.abs(perf.driftX) >= 0.5) tags.push(perf.driftX > 0 ? 'DRIFT R' : 'DRIFT L');
+  if (perf.lostGdiffs > 0) tags.push(`G-DIFF -${perf.lostGdiffs}`);
+  const lostGuns = Number(!perf.leftCannonOnline) + Number(!perf.rightCannonOnline);
+  if (lostGuns > 0) tags.push(`GUN -${lostGuns}`);
+  const fallback = parts.core && parts.core.hp / parts.core.maxHp < 0.4 ? 'CORE CRIT' : 'HULL WORN';
+  const text = tags.length > 0 ? tags.slice(0, 2).join(' · ') : fallback;
+  const sev = perf.lostGdiffs >= 2 || perf.integrityPct < 45 ? 'af-crit' : 'af-warn';
+  return { text, sev };
+}
 
 function stepDynamicResScale(fps, settings, applySettingsToEngine, cooldown) {
   const nextCd = Math.max(0, cooldown - 0.2);
@@ -120,6 +154,39 @@ export function createHudController({
   const elProfAudLat = document.getElementById('prof-aud-lat');
   const elProfAudVoices = document.getElementById('prof-aud-voices');
   const elProfAudPeak = document.getElementById('prof-aud-peak');
+  const elAirframePct = document.getElementById('airframe-pct');
+  const elAirframeStatus = document.getElementById('airframe-status');
+  const elAirframeParts = Object.create(null);
+  for (let i = 0; i < AIRFRAME_PART_IDS.length; i++) {
+    const id = AIRFRAME_PART_IDS[i];
+    elAirframeParts[id] = document.getElementById(`af-${id}`);
+  }
+
+  function swapClass(el, cacheKey, nextCls, group) {
+    if (!el || domCache[cacheKey] === nextCls) return;
+    domCache[cacheKey] = nextCls;
+    for (let i = 0; i < group.length; i++) {
+      el.classList.toggle(group[i], group[i] === nextCls);
+    }
+  }
+
+  function updateAirframeHud() {
+    const ds = state.shipDamage;
+    if (!ds) return;
+    const { parts, perf } = ds;
+    for (let i = 0; i < AIRFRAME_PART_IDS.length; i++) {
+      const id = AIRFRAME_PART_IDS[i];
+      const part = parts[id];
+      if (!part) continue;
+      swapClass(elAirframeParts[id], `af_${id}`, classifyPartState(part), AF_CLASSES);
+    }
+    if (elAirframePct) setText(elAirframePct, 'afPct', `${perf.integrityPct}%`);
+    if (elAirframeStatus) {
+      const st = formatAirframeStatus(perf, parts);
+      setText(elAirframeStatus, 'afSt', st.text);
+      swapClass(elAirframeStatus, 'afSev', st.sev, AF_STATUS_CLASSES);
+    }
+  }
 
   function resolveActiveBoss() {
     if (state.level === 3 && boaBoss) return boaBoss;
@@ -274,6 +341,7 @@ export function createHudController({
     setText(elBombsPill, 'bombs', `BOMBS: ${state.bombs}`);
     setText(elScoreVal, 'score', String(state.score).padStart(6, '0'));
 
+    updateAirframeHud();
     updateLockHud();
     updateBossHud();
     updateTelemetryHud(nowMs, loopStats);

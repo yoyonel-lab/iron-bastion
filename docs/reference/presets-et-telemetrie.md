@@ -27,6 +27,18 @@ Valeurs normatives extraites des modules sources (`src/core/settings.js`, `src/c
 | Ennemis (`enemyPools`) | `52` (`14 xfoil`, `6 skimmer`, `4 frigate`, `8 crawler`, `6 gunship`, `14 interceptor`) | Géométries pré-fusionnées par matériau + `freezeStaticMatrices` |
 | G-Rings (`ringPools`) | `10` (`5 standard`, `5 upgrade`) | Géométries/matériaux partagés + `freezeStaticMatrices` |
 | Fireballs (`fireballPool`) | `40` (jusqu'à `7` puffs/slot) | 3 `THREE.InstancedMesh` (`fbCore`, `fbShock`, `fbPuff`) |
+| Débris Cellule (`debrisPool`) | `12` (6 pièces détachables Arwing) | 1 matériau `vertexColors` partagé (`0` draw call au repos) |
+
+### Silhouette HUD Intégrité Cellule (0-Reflow)
+
+Le panneau supérieur gauche intègre une silhouette vectorielle SVG 7 zones (`#airframe-svg` : `core`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`) et un badge `#airframe-status` mis à jour exclusivement par commutation de classes CSS via `domCache` (`src/ui/hud.js`) afin de garantir **0 reflow Blink** en vol :
+
+| Classe CSS | Seuil | Visuel |
+| :--- | :--- | :--- |
+| `.af-intact` | `HP >= 65%` | Cyan translucide (`#57e6ff`) |
+| `.af-worn` | `30% <= HP < 65%` | Ambre (`#ffbe4d`) |
+| `.af-crit` | `HP < 30%` | Rouge critique (`#ff4c65`) |
+| `.af-lost` | Pièce arrachée | Contour fantôme pointillé rouge (`stroke-dasharray: 2.5 2`) |
 
 ## 3. Partitions MIDI (`SoundEngine`)
 

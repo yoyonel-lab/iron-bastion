@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { FIXED_DT } from '../src/core/math.js';
+import { SIM_EVENT } from '../src/core/outbox.js';
 import { OBSTACLE_CLASS } from '../src/physics/geometry.js';
 import {
   SHIP_PART_IDS,
@@ -322,4 +323,52 @@ test('headless simulation integrates OBB shrink, asymmetric drift, cannon loss, 
   }
   assert.equal(g.arenas.debrisPool.activeCount, 0, 'expired debris returns cleanly to pool');
   assert.deepEqual(dbg.repairShipParts(1, 40), ['wing_tip_l']);
+
+  // Verify Lot 3 outbox shear/repair audio, haptics, and contextual comms with cooldown
+  const drainEvents = () => {
+    const out = [];
+    g.sim.outbox.drain((slot) => out.push({ ...slot }));
+    return out;
+  };
+  g.sim.enterLevel2();
+  drainEvents();
+
+  g.sim.damageShipPart('wing_inner_l', 35, 'boss_physical');
+  let evs = drainEvents();
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.AUDIO_PART_SHEAR && e.a < 0 && e.b === 1));
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.HAPTIC_SHEAR));
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.COMMS_PUSH && e.s2.includes('wing sheared')));
+  assert.ok(g.state.shipDamage.commsCooldown > 5.0);
+
+  // Cooldown blocks spam on immediate second shear
+  g.sim.damageShipPart('wing_inner_r', 35, 'boss_physical');
+  evs = drainEvents();
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.AUDIO_PART_SHEAR && e.a > 0));
+  assert.equal(
+    evs.some((e) => e.type === SIM_EVENT.COMMS_PUSH),
+    false,
+    'rate-limit prevents rapid comms spam'
+  );
+
+  // Reset cooldown -> both wings lost / gdiff_l / both gdiffs contextual comms + repair audio
+  g.state.shipDamage.commsCooldown = 0;
+  g.sim.repairShipParts(4, 100);
+  evs = drainEvents();
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.AUDIO_PART_REPAIR));
+
+  g.sim.damageShipPart('wing_inner_l', 35, 'boss_physical');
+  g.state.shipDamage.commsCooldown = 0;
+  g.sim.damageShipPart('wing_inner_r', 35, 'boss_physical');
+  evs = drainEvents();
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.COMMS_PUSH && e.s2.includes('Both wings gone')));
+
+  g.state.shipDamage.commsCooldown = 0;
+  g.sim.damageShipPart('gdiff_l', 45, 'boss_physical');
+  evs = drainEvents();
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.COMMS_PUSH && e.s2.includes('G-Diffuser sheared')));
+
+  g.state.shipDamage.commsCooldown = 0;
+  g.sim.damageShipPart('gdiff_r', 45, 'boss_physical');
+  evs = drainEvents();
+  assert.ok(evs.some((e) => e.type === SIM_EVENT.COMMS_PUSH && e.s2.includes('Both G-Diffusers offline')));
 });
