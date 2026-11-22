@@ -185,6 +185,147 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   assert.equal(dummyScenery[0].mesh.visible, false);
 });
 
+test('precompileSceneShadersAsync uses time-budgeted sync slicing without KHR_parallel_shader_compile and batched compileAsync when available', async () => {
+  createDomMock();
+  const makeGfx = ({ hasParallel, onCompile, onCompileAsync }) => {
+    class MockRenderer {
+      constructor() {
+        this.domElement = document.createElement('canvas');
+        this.info = { autoReset: true, reset() {}, render: { calls: 0, triangles: 0 } };
+        this.shadowMap = { enabled: false, type: 0 };
+        this.xr = { enabled: false };
+        this.capabilities = { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 8 };
+        this.extensions = { has: () => true, get: () => ({}) };
+        this.state = { buffers: { depth: { setMask() {} }, color: { setMask() {} } } };
+      }
+      setPixelRatio() {}
+      setSize() {}
+      getSize(v) {
+        return v.set(640, 360);
+      }
+      getPixelRatio() {
+        return 1;
+      }
+      getRenderTarget() {
+        return null;
+      }
+      setRenderTarget() {}
+      getActiveCubeFace() {
+        return 0;
+      }
+      getActiveMipmapLevel() {
+        return 0;
+      }
+      getClearColor(c) {
+        return c.set(0, 0, 0);
+      }
+      getClearAlpha() {
+        return 1;
+      }
+      setClearColor() {}
+      clear() {}
+      render() {}
+      compile(obj) {
+        onCompile?.(obj);
+      }
+      async compileAsync(obj) {
+        onCompileAsync?.(obj);
+      }
+      getViewport(v) {
+        return v.set(0, 0, 640, 360);
+      }
+      setViewport() {}
+      getScissor(v) {
+        return v.set(0, 0, 640, 360);
+      }
+      setScissor() {}
+      getScissorTest() {
+        return false;
+      }
+      setScissorTest() {}
+      getContext() {
+        return {
+          getExtension: (name) => (hasParallel && name === 'KHR_parallel_shader_compile' ? {} : null),
+          createFramebuffer: () => ({}),
+          bindFramebuffer() {},
+          framebufferTexture2D() {},
+          checkFramebufferStatus: () => 36053,
+          deleteFramebuffer() {},
+          createTexture: () => ({}),
+          bindTexture() {},
+          texImage2D() {},
+          texParameteri() {},
+          deleteTexture() {},
+        };
+      }
+    }
+    return createGraphicEngine({
+      settings: { ...defaultSettings, pomMode: 0 },
+      createRenderer: () => new MockRenderer(),
+      createControls: () => ({
+        enableDamping: false,
+        dampingFactor: 0,
+        minDistance: 0,
+        maxDistance: 0,
+        enabled: false,
+      }),
+    });
+  };
+
+  const scenery = Array.from({ length: 6 }, () => ({ mesh: new THREE.Group() }));
+
+  // 1) No KHR_parallel_shader_compile -> time-budgeted sync slices (heavy objects compile 1 per slice, light pack together)
+  let fakeClockMs = 0;
+  const sliceLog = [];
+  let compiledSync = 0;
+  const costs = [10, 2, 2, 2, 12, 1];
+  const gfxSync = makeGfx({
+    hasParallel: false,
+    onCompile: () => {
+      const cost = costs[compiledSync] ?? 1;
+      sliceLog.push({ idx: compiledSync, startMs: fakeClockMs, cost });
+      fakeClockMs += cost;
+      compiledSync++;
+    },
+  });
+  // Reset counters after createGraphicEngine PMREM setup
+  compiledSync = 0;
+  fakeClockMs = 0;
+  sliceLog.length = 0;
+  // Capture real yield count via macrotask ticks between sync slices
+  const origSetTimeout = globalThis.setTimeout;
+  let yields = 0;
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    if (ms === 1) yields++;
+    return origSetTimeout(fn, 0, ...rest);
+  };
+  try {
+    await gfxSync.precompileSceneShadersAsync(
+      { sceneryLists: [scenery] },
+      { batchSize: 16, yieldMs: 1, syncBudgetMs: 6, nowFn: () => fakeClockMs }
+    );
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+  }
+  assert.equal(compiledSync, 6);
+  // Costs [10] -> yield, [2,2,2] (total 6 >= 6) -> yield, [12] -> yield, [1] -> done => 3 yields
+  assert.equal(yields, 3);
+
+  // 2) With KHR_parallel_shader_compile -> uses compileAsync in batches of batchSize
+  let asyncCalls = 0;
+  const gfxParallel = makeGfx({
+    hasParallel: true,
+    onCompileAsync: () => {
+      asyncCalls++;
+    },
+  });
+  await gfxParallel.precompileSceneShadersAsync(
+    { sceneryLists: [scenery], includeEnv: true, includeVistaRings: 0 },
+    { batchSize: 4, yieldMs: 0 }
+  );
+  assert.equal(asyncCalls, 6 + 2 + 1);
+});
+
 test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles, dying & shipDestroyed states', () => {
   createDomMock();
   const group = new THREE.Group();

@@ -520,22 +520,36 @@ export function createGraphicEngine({
     }
   }
 
-  async function precompileSceneShadersAsync(spec, { batchSize = 12, yieldMs = 16 } = {}) {
+  const yieldStep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn) {
+    let i = 0;
+    while (i < targets.length) {
+      const sliceStart = nowFn();
+      do {
+        renderer.compile?.(targets[i++], camera, scene);
+      } while (i < targets.length && nowFn() - sliceStart < syncBudgetMs);
+      if (yieldMs > 0 && i < targets.length) await yieldStep(yieldMs);
+    }
+  }
+
+  async function precompileSceneShadersAsync(
+    spec,
+    { batchSize = 12, yieldMs = 16, syncBudgetMs = 6, nowFn = () => performance.now() } = {}
+  ) {
     const targets = collectCompileTargets(spec);
     const hasParallel = Boolean(
       typeof renderer.compileAsync === 'function' &&
       renderer.getContext?.()?.getExtension?.('KHR_parallel_shader_compile')
     );
+    if (!hasParallel) {
+      await precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn);
+      return;
+    }
     for (let i = 0; i < targets.length; i += batchSize) {
       const slice = targets.slice(i, i + batchSize);
-      if (hasParallel) {
-        await Promise.all(slice.map((obj) => renderer.compileAsync(obj, camera, scene)));
-      } else {
-        for (let j = 0; j < slice.length; j++) renderer.compile?.(slice[j], camera, scene);
-      }
-      if (yieldMs > 0 && i + batchSize < targets.length) {
-        await new Promise((r) => setTimeout(r, yieldMs));
-      }
+      await Promise.all(slice.map((obj) => renderer.compileAsync(obj, camera, scene)));
+      if (yieldMs > 0 && i + batchSize < targets.length) await yieldStep(yieldMs);
     }
   }
 

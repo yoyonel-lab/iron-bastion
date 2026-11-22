@@ -144,6 +144,33 @@
 
 ---
 
+### Phase E — Compatibilité Firefox & Hygiène WebAudio *(Backlog à analyser / implémenter)*
+*Objectif : adresser les écarts mesurés sur Firefox 153.7.0esr (`Mesa Intel Iris Xe` + `PipeWire 48 kHz`) sans aucun risque de régression latence/qualité sur Brave/Chrome Desktop ni sur Android mobile.*
+
+> **Points déjà innocentés empiriquement sur Firefox** : CSS `backdrop-filter` (`59.8` vs `59.5 FPS` avec/sans blur sur F2+F3 ouverts) et `setParamTargetSafe` (`clicks: 0` mesurés en `OfflineAudioContext`, même sans `AudioParam.cancelAndHoldAtTime` dans Gecko).
+
+- [x] **E1 · Précompilation Wave-2 bornée par budget temps sans `KHR_parallel_shader_compile`** *(P1 — Rendu/Boot)*
+  - **Cible** : `src/graphics/GraphicEngine.js` (`precompileSceneShadersAsync`), `tests/engines_audio_graphic.test.mjs`
+  - **Constat empirique** : sans `KHR_parallel_shader_compile` (`false` sur Firefox, certains drivers Vulkan/Android), la Vague 2 compilait `12–16` objets en synchrone par frame (`top5FrameMs: [216.8, 132.7, 67.4, 49.3, 34.2] ms`), déclenchant la baisse `Auto-FPS Floor` vers `resScale = 75 %` et des trous > `120 ms` sur le scheduler BGM.
+  - **Action** : en fallback synchrone (`!hasParallel`), borner chaque tranche à `syncBudgetMs = 6 ms` (au moins 1 objet compilé par tranche puis `yieldMs = 16 ms`). Le chemin `hasParallel === true` (Brave/Chrome Desktop) reste inchangé.
+- [ ] **E2 · Déconnexion propre des `GainNode` SFX expirés dans `_pruneVoices`** *(P2 — Hygiène WebAudio, à analyser puis faire)*
+  - **Cible** : `src/audio/SoundEngine.js` (`_trackVoice`, `_pruneVoices`)
+  - **Constat** : chaque tir/SFX crée un `GainNode` connecté à `sfxGain` (`203` créés sur un court combat) qui n'est déconnecté qu'en cas de voice-steal, jamais à expiration naturelle. Collecté vite par Blink/V8 Oilpan, mais accumulé jusqu'aux passages du Cycle Collector sous Gecko.
+  - **Précaution à vérifier** : déconnecter uniquement après une marge de garde (`now > endAt + 0.10 s`) pour ne jamais tronquer les dernières millisecondes d'une queue SFX/reverb sur Brave/Chrome/Mobile.
+- [ ] **E3 · Enveloppes BGM sans marche d'amplitude** *(P2 — Hygiène WebAudio, à analyser puis faire)*
+  - **Cible** : `src/audio/SoundEngine.js` (`_scheduleBossStrings`, `_scheduleMidiTrumpet`, `_scheduleDkcPad`, `_scheduleDkcPanFlute`)
+  - **Constat** : `setValueAtTime(peak * 0.86, ...)` après `linearRampToValueAtTime(peak, t + atk)` crée une discontinuité instantanée de `-14 %` au milieu de chaque note + coupure à `0.001` sans rampe vers `0` (mesuré en `OfflineAudioContext` : saut `0.00906` vs `0.00407`, arrêt `0.00036` vs `0`). Subtil/masqué dans le mix sur Brave/Chrome, à remplacer par `linearRampToValueAtTime(peak * 0.86, ...)` + rampe finale vers `0` en vérifiant la monotonicité des timestamps sur les notes très courtes.
+- [ ] **E4 · Marge du lookahead BGM vs `bgmCap`** *(P2 — Audio/Résilience, à étudier)*
+  - **Cible** : `src/audio/SoundEngine.js` (`_updateMidiScore`, `_scheduleMidiEvent`)
+  - **Constat** : le lookahead actuel de `120 ms` est dépassé en cas de hitch ponctuel (`maxBgmGapMs = 146 ms` mesuré sur Firefox → `4` notes BGM en retard).
+  - **Analyse requise avant implémentation** : augmenter le lookahead (ex. `200 ms`) accroît le nombre de notes pré-planifiées dans `bgmVoiceEndTimes` — vérifier l'impact sur `bgmCap` (`16` sur `MOBILE`, `30` desktop) et le comportement à la pause / `GAME_OVER` pour garantir zéro note droppée ni queue parasite sur Brave/Chrome/Mobile.
+- [ ] **E5 · Isolation empirique des xruns Firefox Linux (`cubeb` / PipeWire)** *(P2 — Investigation Firefox dédiée, à mener plus tard)*
+  - **Cible** : `src/audio/SoundEngine.js` (`init`, `_initDesktopReverbAndDelay`, `_createSpatialSink`)
+  - **Constat empirique** : dérive d'horloge `ctx.currentTime` de **`-45.3 ms / 3.5 s`** et **`-41.0 ms / 3.0 s`** en combat actif sur Firefox 153.7.0esr (`outputLatency = 44.4 ms`, `latencyHint: 'interactive'`), retombant à `-2..-5 ms` dès l'arrêt du combat (`GAME_OVER`).
+  - **Protocole d'étude ultérieur** : isoler unitairement sur Firefox l'effet de `latencyHint` (`interactive` vs `playback`), du `ConvolverNode` (`1.25 s` stéréo), du spatial `BiquadFilter` et du graphe desktop. **Contrainte stricte** : ne jamais dégrader la latence `'interactive'` ni le mix Reverb/Spatial sur Brave/Chrome Desktop et Android.
+
+---
+
 ## 3. Journal d'avancement & Résolutions
 
 | Date | Item(s) | Statut | Détail / Mesure | Commit / Run |
@@ -164,3 +191,4 @@
 | `2026-11-20` | `FSM SSOT` (Lots 1–4) | `[x]` | Centralisation du cycle de vie joueur/mission en FSM 13 états ([`src/core/gameFsm.js`](../../src/core/gameFsm.js), `STATE_SPEC` O(1), `TRANSITIONS`, ring-buffer historique, suppression `levelTransitionTimer`), migration complète `gameplay`/`app`/`graphics`/`ui`/`input`, invariant statique zéro-écriture legacy, `pipeline.fsm` dans ST4D et doc [Machine à États (FSM SSOT)](../explanation/machine-a-etats-fsm.md). Microbench Node `-4%..-35.5%` ; `perf:mobile` Vulkan `60.4 FPS`, `MinorGC -8.8%` ; Redmi 5×6 `BALANCED` `115.9–119.8 FPS`, `mainThreadTimelineMs/s -7.9%`, `animationFrameMs/s -7.5%`. | `ebd1133` / `2026-11-20T14-22-08-139Z` |
 | `2026-11-21` | `Backdrop 360° & Anti-Popping` (Lots 1–3) | `[x]` | Background 360° double couche ([`src/graphics/backdrop.js`](../../src/graphics/backdrop.js) : atlas panoramique `1024×384` dans `skyMat` `+0` draw + anneaux vista 3D organiques `r=374 m` `+1` draw + `oceanMesh` recentré `920×920 @ z=-60`), instancing complet S1/S2/S3 en modèles texturés complets ([`src/entities/sceneryLod.js`](../../src/entities/sceneryLod.js), fenêtre `-314..+30 m`) et fondu dither distance IGN `240–306 m` (`applyHorizonDissolve`, zéro pop silhouette). Redmi 5×6 vs `ebd1133` : calls `S1 99→83`, `S2 138→71 (-48.6%)`, `S3 189→118 (-37.6%)`, CPU `Sub -14..-27%`, `HIGH S1 +16.3 FPS`, `PERF S3 +9.8 FPS`, `MOBILE 115.9–120.1 FPS`, `BALANCED 113.2–118.8 FPS`, `gpuWebGLMs/s -3.4%`, `gpuRasterMs/s -23.6%`, `CPU HAL -1.8°C`. | `2026-11-20T23-05-23-294Z` |
 | `2026-11-22` | `Décomposition Arwing` (Lots 1–4) | `[x]` | Décomposition structurale 7 pièces ([`src/gameplay/shipDamage.js`](../../src/gameplay/shipDamage.js) : matrice 10 sources chocs/dégâts, cascade parent→enfant, shrink 8-OBB/broadphase, dérive asymétrique, perte canons/roll/boost, réparation G-Ring), rendu GPU `+0` draw call (`aPartId`/`uPartHealth[7]` + scorch + ombres + 6 `fractureStubs` + `debrisPool` 12 slots + nettoyage voilure `3B`/`3C` + animations Labo 3D `ThreeArwingInspector.vue`), silhouette HUD SVG 0-reflow + SFX `playPartShear`/`playPartRepair` + `HAPTIC_SHEAR` + comms escadrille + bloc `shipDecomposition` ST4D. A/B vs `d50bff1` : Laptop Vulkan `60.3–60.4 FPS` (`+0` calls `77/90/70/77/80`, `Layout 3.54 ms`), Redmi 5×6 `MOBILE 117.6 FPS` (`1%L 79.6`, `+3.2`), `PERF 117.3 FPS` (`+1.8`), `HIGH 103.8 FPS` (`+0.8`), `gpuWebGLMs/s -1.7%` (`636.3→625.7`). | `04d7ea0` / `2026-11-21T23-05-14-371Z` |
+| `2026-11-22` | `E1` (Phase E) + Backlog `E2–E5` | `[x]` | Fallback synchrone de `precompileSceneShadersAsync` borné à `syncBudgetMs = 6 ms` par tranche quand `KHR_parallel_shader_compile` est absent ([`src/graphics/GraphicEngine.js`](../../src/graphics/GraphicEngine.js), zéro changement sur le chemin parallèle Brave/Chrome), couverture unitaire ajoutée, et backlog `E2–E5` (hygiène `GainNode`/enveloppes/lookahead BGM + investigation xruns Firefox `cubeb`/PipeWire) documenté pour étude ultérieure. | en attente commit |
