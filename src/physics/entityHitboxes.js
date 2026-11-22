@@ -564,6 +564,7 @@ function defEnemyPart(id, role, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0, 
     rz,
     hasRot,
     localQuat,
+    detachBit: animMeta?.detachBit || 0,
     spiderLeg: Boolean(animMeta?.spiderLeg),
     wingSide: animMeta?.wingSide || 0,
     pivotX: animMeta?.pivotX || 0,
@@ -581,12 +582,12 @@ export function computeEnemyWingFlap(e, timeSec) {
 function buildSpiderLegParts() {
   const legAngs = [0.65, -0.65, Math.PI - 0.65, Math.PI + 0.65];
   const parts = [];
-  const legMeta = { spiderLeg: true };
   for (let i = 0; i < legAngs.length; i++) {
     const a = legAngs[i];
     const dx = Math.cos(a);
     const dz = Math.sin(a);
     const ry = Math.atan2(-dz, dx);
+    const legMeta = { spiderLeg: true, detachBit: i + 1 };
     parts.push(
       defEnemyPart(
         `leg_upper_${i}`,
@@ -632,8 +633,8 @@ export const ENEMY_HITBOXES = Object.freeze({
     parts: Object.freeze([
       defEnemyPart('eye', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.06, -1.65, 0.45, 0.35, 0.55),
       defEnemyPart('core', HIT_ZONE_ROLE.BODY, 0, 0.03, 0.1, 0.48, 0.34, 1.85),
-      defEnemyPart('foil_diag_a', HIT_ZONE_ROLE.LIMB, 0, 0, 0.25, 2.65, 0.16, 0.72, 0, 0, 0.62),
-      defEnemyPart('foil_diag_b', HIT_ZONE_ROLE.LIMB, 0, 0, 0.25, 2.65, 0.16, 0.72, 0, 0, -0.62),
+      defEnemyPart('foil_diag_a', HIT_ZONE_ROLE.LIMB, 0, 0, 0.25, 2.65, 0.16, 0.72, 0, 0, 0.62, { detachBit: 1 }),
+      defEnemyPart('foil_diag_b', HIT_ZONE_ROLE.LIMB, 0, 0, 0.25, 2.65, 0.16, 0.72, 0, 0, -0.62, { detachBit: 2 }),
     ]),
   }),
   skimmer: Object.freeze({
@@ -650,9 +651,9 @@ export const ENEMY_HITBOXES = Object.freeze({
     parts: Object.freeze([
       defEnemyPart('dorsal_fin', HIT_ZONE_ROLE.WEAKPOINT, 0, 2.0, 0.4, 0.68, 1.2, 1.65),
       defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.08, -0.1, 4.2, 0.85, 4.65),
-      defEnemyPart('ventral_fin', HIT_ZONE_ROLE.LIMB, 0, -1.65, 0.45, 0.56, 0.95, 1.35),
-      defEnemyPart('pod_l', HIT_ZONE_ROLE.LIMB, -3.8, 0.1, 1.0, 0.55, 0.46, 1.65),
-      defEnemyPart('pod_r', HIT_ZONE_ROLE.LIMB, 3.8, 0.1, 1.0, 0.55, 0.46, 1.65),
+      defEnemyPart('ventral_fin', HIT_ZONE_ROLE.LIMB, 0, -1.65, 0.45, 0.56, 0.95, 1.35, 0, 0, 0, { detachBit: 3 }),
+      defEnemyPart('pod_l', HIT_ZONE_ROLE.LIMB, -3.8, 0.1, 1.0, 0.55, 0.46, 1.65, 0, 0, 0, { detachBit: 1 }),
+      defEnemyPart('pod_r', HIT_ZONE_ROLE.LIMB, 3.8, 0.1, 1.0, 0.55, 0.46, 1.65, 0, 0, 0, { detachBit: 2 }),
     ]),
   }),
   crawler: Object.freeze({
@@ -668,10 +669,10 @@ export const ENEMY_HITBOXES = Object.freeze({
     parts: Object.freeze([
       defEnemyPart('cockpit', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.52, -2.55, 0.72, 0.45, 0.72),
       defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.18, 0.1, 1.4, 0.9, 3.65),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -2.35, 0.36, -0.45, 1.55, 0.24, 0.88),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 2.35, 0.36, -0.45, 1.55, 0.24, 0.88),
-      defEnemyPart('rotor_l', HIT_ZONE_ROLE.LIMB, -3.8, 0.92, -0.2, 1.22, 0.55, 1.22),
-      defEnemyPart('rotor_r', HIT_ZONE_ROLE.LIMB, 3.8, 0.92, -0.2, 1.22, 0.55, 1.22),
+      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -2.35, 0.36, -0.45, 1.55, 0.24, 0.88, 0, 0, 0, { detachBit: 3 }),
+      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 2.35, 0.36, -0.45, 1.55, 0.24, 0.88, 0, 0, 0, { detachBit: 4 }),
+      defEnemyPart('rotor_l', HIT_ZONE_ROLE.LIMB, -3.8, 0.92, -0.2, 1.22, 0.55, 1.22, 0, 0, 0, { detachBit: 1 }),
+      defEnemyPart('rotor_r', HIT_ZONE_ROLE.LIMB, 3.8, 0.92, -0.2, 1.22, 0.55, 1.22, 0, 0, 0, { detachBit: 2 }),
     ]),
   }),
   interceptor: Object.freeze({
@@ -679,8 +680,10 @@ export const ENEMY_HITBOXES = Object.freeze({
     parts: Object.freeze([
       defEnemyPart('eye', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.12, -1.55, 0.45, 0.3, 0.58),
       defEnemyPart('core', HIT_ZONE_ROLE.BODY, 0, 0.06, -0.2, 0.52, 0.28, 2.05),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.35, -0.05, 0.0, 1.15, 0.16, 0.78, 0, -0.74, 0),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.35, -0.05, 0.0, 1.15, 0.16, 0.78, 0, 0.74, 0),
+      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.35, -0.05, 0.0, 1.15, 0.16, 0.78, 0, -0.74, 0, {
+        detachBit: 1,
+      }),
+      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.35, -0.05, 0.0, 1.15, 0.16, 0.78, 0, 0.74, 0, { detachBit: 2 }),
     ]),
   }),
   wasp_toucan: Object.freeze({
@@ -689,12 +692,14 @@ export const ENEMY_HITBOXES = Object.freeze({
       defEnemyPart('beak_head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.16, 2.25, 0.45, 0.42, 1.35),
       defEnemyPart('body', HIT_ZONE_ROLE.BODY, 0, 0.05, -0.75, 0.72, 0.58, 2.15),
       defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.97, 0.35, -0.52, 1.44, 0.2, 0.54, 0, -0.29, -0.11, {
+        detachBit: 1,
         wingSide: -1,
         pivotX: -0.55,
         pivotY: 0.18,
         pivotZ: -0.1,
       }),
       defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.97, 0.35, -0.52, 1.44, 0.2, 0.54, 0, 0.29, 0.11, {
+        detachBit: 2,
         wingSide: 1,
         pivotX: 0.55,
         pivotY: 0.18,
@@ -708,12 +713,14 @@ export const ENEMY_HITBOXES = Object.freeze({
       defEnemyPart('head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.12, 1.65, 0.45, 0.4, 0.72),
       defEnemyPart('body', HIT_ZONE_ROLE.BODY, 0, 0.05, -0.95, 0.68, 0.52, 2.35),
       defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -2.3, 0.05, -0.55, 1.88, 0.24, 0.58, 0, -0.4, 0.11, {
+        detachBit: 1,
         wingSide: -1,
         pivotX: -0.45,
         pivotY: 0.18,
         pivotZ: 0.2,
       }),
       defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 2.3, 0.05, -0.55, 1.88, 0.24, 0.58, 0, 0.4, -0.11, {
+        detachBit: 2,
         wingSide: 1,
         pivotX: 0.45,
         pivotY: 0.18,
@@ -726,8 +733,10 @@ export const ENEMY_HITBOXES = Object.freeze({
     parts: Object.freeze([
       defEnemyPart('jaw_head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.25, 2.25, 0.88, 0.56, 1.48),
       defEnemyPart('torso', HIT_ZONE_ROLE.BODY, 0, 0.34, -0.75, 1.18, 0.64, 1.98),
-      defEnemyPart('fin_l', HIT_ZONE_ROLE.LIMB, -1.72, 0.04, -0.45, 0.88, 0.2, 0.62, 0, -0.45, 0),
-      defEnemyPart('fin_r', HIT_ZONE_ROLE.LIMB, 1.72, 0.04, -0.45, 0.88, 0.2, 0.62, 0, 0.45, 0),
+      defEnemyPart('fin_l', HIT_ZONE_ROLE.LIMB, -1.72, 0.04, -0.45, 0.88, 0.2, 0.62, 0, -0.45, 0, {
+        detachBit: 1,
+      }),
+      defEnemyPart('fin_r', HIT_ZONE_ROLE.LIMB, 1.72, 0.04, -0.45, 0.88, 0.2, 0.62, 0, 0.45, 0, { detachBit: 2 }),
     ]),
   }),
   cayman: Object.freeze({
@@ -839,9 +848,11 @@ export function forEachEnemyHitbox(e, emit, posOverride = null, quatOverride = n
   const wingFlap = useRenderAnim ? (e.renderWingFlap ?? e.wingFlap ?? 0) : e.wingFlap || 0;
   const spiderLift = useRenderAnim ? (e.renderSpiderLift ?? e.spiderLift ?? 0) : e.spiderLift || 0;
   const parts = profile.parts;
+  const detachedMask = e.detachedMask || 0;
 
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
+    if (p.detachBit && (detachedMask & (1 << p.detachBit)) !== 0) continue;
     applyPartAnimation(p, wingFlap, spiderLift, q);
     _eLocalOff.multiplyScalar(sc).applyQuaternion(q);
     _enemyObb.center.set(pos.x + _eLocalOff.x, pos.y + _eLocalOff.y, pos.z + _eLocalOff.z);

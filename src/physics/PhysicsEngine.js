@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIFE_STATE } from '../core/arena.js';
 import { clamp } from '../core/math.js';
 import {
   COMBAT_HITBOX,
@@ -289,6 +290,7 @@ export function createPhysicsEngine({ state, kin }) {
    * Broadphase sphere rejects in O(1); narrowphase tests exact oriented sub-OBBs (including spider legs/gaps).
    */
   function intersectsEnemyPlayer(e) {
+    if (e?.dying || e?.lifeState === LIFE_STATE.DYING) return false;
     syncShipObb();
     const hasPrev = Boolean(e.prevPos);
     const moveSq = hasPrev ? e.prevPos.distanceToSquared(e.currPos) : 0;
@@ -349,6 +351,7 @@ export function createPhysicsEngine({ state, kin }) {
    */
   function raycastPlayerBoltEnemy(p, e, outHit = null) {
     if (outHit) outHit.hit = false;
+    if (e?.dying || e?.lifeState === LIFE_STATE.DYING) return false;
     const p0x = p.prevPos.x;
     const p0y = p.prevPos.y;
     const p0z = p.prevPos.z;
