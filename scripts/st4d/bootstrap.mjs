@@ -5,6 +5,7 @@
  * without WebGLRenderer or Web Audio. Zero gameplay constants are duplicated here.
  */
 import * as THREE from 'three';
+import { installDeterministicRng } from '../../src/core/rng.js';
 import { createWorldArenas } from '../../src/entities/worldArenas.js';
 import { createGameState } from '../../src/gameplay/state.js';
 import { createArwingRig } from '../../src/entities/ArwingRig.js';
@@ -54,10 +55,11 @@ export function seedMathRandom(seed = 0xc0ffee) {
  * @param {number} [opts.aspect=16/9] Camera aspect ratio.
  * @param {number} [opts.seed=0xc0ffee] Deterministic PRNG seed.
  */
-export function createHeadlessGame({ aspect = 16 / 9, seed = 0xc0ffee } = {}) {
+export function createHeadlessGame({ aspect = 16 / 9, seed = 0xc0ffee, settings = null } = {}) {
   seedMathRandom(seed);
 
   const { state, kin, keys } = createGameState();
+  installDeterministicRng(state, seed);
   const scene = new THREE.Scene();
   const dynamicGroup = new THREE.Group();
   scene.add(dynamicGroup);
@@ -100,6 +102,7 @@ export function createHeadlessGame({ aspect = 16 / 9, seed = 0xc0ffee } = {}) {
     jungleSceneryList,
     camera,
     orbitControls,
+    settings,
   });
 
   return {

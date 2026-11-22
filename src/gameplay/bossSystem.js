@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic } from '../core/math.js';
+import { nextGameplayRandom, nextVfxRandom } from '../core/rng.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
@@ -50,6 +51,8 @@ export function createBossSystem({
       bar.alive = true;
       bar.hp = barbHp;
       bar.hitFlash = 0;
+      bar.recoil = 0;
+      bar.fireCooldown = 1.4 + i * 0.55;
       if (bar.muzzle) bar.muzzle.visible = false;
       bar.group.visible = true;
     }
@@ -122,7 +125,7 @@ export function createBossSystem({
     }
     if (bar.fireCooldown <= 0 && b.subPhase !== 'SINKING') {
       const baseCd = state.level >= 2 ? 1.35 : 1.85;
-      bar.fireCooldown = baseCd + Math.random() * 0.9;
+      bar.fireCooldown = baseCd + nextGameplayRandom(state) * 0.9;
       bar.recoil = 1.0;
       _vA.y += 1.1;
       spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54);
@@ -142,7 +145,11 @@ export function createBossSystem({
     b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, b.isAerial ? 1.15 : 0.31, 1 - Math.exp(-1.5 * dt));
     const expHz = b.sinkTimer > 1.5 ? 12 : 6;
     if (Math.floor(b.sinkTimer * expHz) !== Math.floor((b.sinkTimer - dt) * expHz)) {
-      _vA.set((Math.random() - 0.5) * 18, 6 + Math.random() * 6, -58 + (Math.random() - 0.5) * 32);
+      _vA.set(
+        (nextVfxRandom(state) - 0.5) * 18,
+        6 + nextVfxRandom(state) * 6,
+        -58 + (nextVfxRandom(state) - 0.5) * 32
+      );
       spawnFireball(_vA, b.sinkTimer > 1.8 ? 2.2 : 1.8, false);
     }
   }

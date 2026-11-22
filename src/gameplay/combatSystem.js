@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { isCoarsePointer } from '../core/device.js';
 import { clamp, lerp } from '../core/math.js';
+import { nextGameplayRandom, nextVfxRandom } from '../core/rng.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
@@ -129,9 +130,9 @@ export function createCombatSystem({
         p.visible = true;
         p.position.set(0, 0, 0);
         p.scale = p.userData.baseScale;
-        _vDir.set(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5);
+        _vDir.set(nextVfxRandom(state) - 0.5, nextVfxRandom(state) - 0.3, nextVfxRandom(state) - 0.5);
         if (_vDir.lengthSq() < 1e-4) _vDir.set(0, 1, 0);
-        _vDir.normalize().multiplyScalar(5 + Math.random() * 8);
+        _vDir.normalize().multiplyScalar(5 + nextVfxRandom(state) * 8);
         p.userData.vel.copy(_vDir);
       } else {
         p.visible = false;
@@ -199,8 +200,10 @@ export function createCombatSystem({
         pf.visible = true;
         pf.position.set(0, 0, 0);
         pf.scale = pf.userData.baseScale * 0.55;
-        _vDir.set(Math.random() - 0.5, Math.random() * 0.8 + 0.1, Math.random() * 0.9 + 0.2).normalize();
-        pf.userData.vel.copy(_vDir).multiplyScalar(9 + Math.random() * 9);
+        _vDir
+          .set(nextVfxRandom(state) - 0.5, nextVfxRandom(state) * 0.8 + 0.1, nextVfxRandom(state) * 0.9 + 0.2)
+          .normalize();
+        pf.userData.vel.copy(_vDir).multiplyScalar(9 + nextVfxRandom(state) * 9);
       } else {
         pf.visible = false;
       }
@@ -214,8 +217,12 @@ export function createCombatSystem({
     p.currPos.copy(pos);
     p.prevPos.copy(pos);
     p.mesh.position.copy(pos);
-    const side = Math.random() < 0.5 ? -1 : 1;
-    p.vel.set(side * (55 + Math.random() * 65), 24 + Math.random() * 72, 96 + Math.random() * 54);
+    const side = nextVfxRandom(state) < 0.5 ? -1 : 1;
+    p.vel.set(
+      side * (55 + nextVfxRandom(state) * 65),
+      24 + nextVfxRandom(state) * 72,
+      96 + nextVfxRandom(state) * 54
+    );
     _vDir.copy(p.vel).normalize();
     p.mesh.quaternion.setFromUnitVectors(_negZ, _vDir);
     p.mesh.visible = true;
@@ -251,9 +258,10 @@ export function createCombatSystem({
     e.pattern = pattern;
     e.fleeing = false;
     e.hitFlash = 0;
-    e.fireTimer = 0.85 + Math.random() * 0.9;
+    e.fireTimer = 0.85 + nextGameplayRandom(state) * 0.9;
     e.inScreen = startZ >= -155 && startZ <= -2;
     e.lifeState = e.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
+    if (state.runStats) state.runStats.enemiesSpawned++;
   }
 
   function spawnRing(x, y, z, isUpgrade = false) {
@@ -265,6 +273,7 @@ export function createCombatSystem({
     r.mesh.visible = true;
     r.inScreen = z >= -170 && z <= 14;
     r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
+    if (state.runStats) state.runStats.ringsSpawned++;
   }
 
   function spawnPlayerLaser() {
@@ -320,6 +329,22 @@ export function createCombatSystem({
     p.inScreen = true;
     p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN;
     outbox.emit(SIM_EVENT.AUDIO_HOMING);
+  }
+
+  function releaseHomingLock() {
+    const tgt = state.lockedTarget;
+    if (
+      getStateCaps(state.fsm.current).canLock &&
+      tgt &&
+      tgt.alive &&
+      (tgt.genId || 0) === state.lockedTargetGen
+    ) {
+      spawnHomingBolt(tgt);
+    }
+    state.rmbHeld = false;
+    state.rmbHoldTime = 0;
+    state.lockedTarget = null;
+    state.lockedTargetGen = 0;
   }
 
   function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false) {
@@ -424,14 +449,14 @@ export function createCombatSystem({
     d.mesh.visible = true;
     d.isPlayerDebris = false;
     d.vel.set(
-      dirX * speed + (Math.random() - 0.5) * 4.0,
-      dirY * speed + 2.5 + Math.random() * 3.5,
-      dirZ * speed + 10.0 + Math.random() * 6.0
+      dirX * speed + (nextVfxRandom(state) - 0.5) * 4.0,
+      dirY * speed + 2.5 + nextVfxRandom(state) * 3.5,
+      dirZ * speed + 10.0 + nextVfxRandom(state) * 6.0
     );
     d.angVel.set(
-      (Math.random() - 0.5) * spin * 1.4,
-      (Math.random() - 0.5) * spin * 1.4,
-      (Math.random() - 0.5) * spin
+      (nextVfxRandom(state) - 0.5) * spin * 1.4,
+      (nextVfxRandom(state) - 0.5) * spin * 1.4,
+      (nextVfxRandom(state) - 0.5) * spin
     );
     d.partId = geoKey;
     d.age = 0;
@@ -554,6 +579,7 @@ export function createCombatSystem({
       e.hp -= 120;
       if (e.hp > 0) continue;
       state.score += e.scoreVal;
+      if (state.runStats) state.runStats.enemiesKilled++;
       detonateEnemy(pool, e, 'nova');
     }
   }
@@ -562,6 +588,7 @@ export function createCombatSystem({
     const caps = getStateCaps(state.fsm.current);
     if (state.bombs <= 0 || !caps.canBomb) return;
     state.bombs--;
+    if (state.runStats) state.runStats.bombsUsed++;
     outbox.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
     outbox.emit(SIM_EVENT.HAPTIC_BOMB);
     _vC.copy(kin.shipPos).add(_vA.set(0, 0, -42));
@@ -659,16 +686,16 @@ export function createCombatSystem({
     d.mesh.scale.setScalar(1);
     d.mesh.visible = true;
     d.isPlayerDebris = true;
-    const side = spec?.side || (Math.random() < 0.5 ? -1 : 1);
+    const side = spec?.side || (nextVfxRandom(state) < 0.5 ? -1 : 1);
     d.vel.set(
-      kin.shipVel.x * 0.35 + side * (7.5 + Math.random() * 5.5) * burstScale,
-      kin.shipVel.y * 0.25 + (3.2 + Math.random() * 4.5) * burstScale,
-      (12.0 + Math.random() * 9.0) * burstScale
+      kin.shipVel.x * 0.35 + side * (7.5 + nextVfxRandom(state) * 5.5) * burstScale,
+      kin.shipVel.y * 0.25 + (3.2 + nextVfxRandom(state) * 4.5) * burstScale,
+      (12.0 + nextVfxRandom(state) * 9.0) * burstScale
     );
     d.angVel.set(
-      (Math.random() - 0.5) * 9.0,
-      side * (4.5 + Math.random() * 5.5),
-      -side * (6.0 + Math.random() * 6.5)
+      (nextVfxRandom(state) - 0.5) * 9.0,
+      side * (4.5 + nextVfxRandom(state) * 5.5),
+      -side * (6.0 + nextVfxRandom(state) * 6.5)
     );
     d.partId = partId;
     d.age = 0;
@@ -825,6 +852,7 @@ export function createCombatSystem({
   }
 
   function triggerPlayerDeath() {
+    if (state.runStats) state.runStats.deaths++;
     state.checkpoint = {
       level: state.level,
       score: Math.round(state.score * 0.85),
@@ -873,6 +901,9 @@ export function createCombatSystem({
     else state.invulnTimer = 0.65;
 
     state.shield = Math.max(0, state.shield - amount);
+    if (state.runStats && state.shield < state.runStats.minShield) {
+      state.runStats.minShield = state.shield;
+    }
     damageShipPart(partId, amount, kind, obsClass, pos);
     applyImpactFeedback(kind, impactScale, pos);
     if (kind === 'terrain' && impactScale >= 0.4) spawnFireball(kin.shipPos, 0.72 * impactScale, false);
@@ -1034,6 +1065,7 @@ export function createCombatSystem({
     const isUpg = r.isUpgrade;
     pool.releaseSlotIndex(r.poolIdx);
     state.score += 500;
+    if (state.runStats) state.runStats.ringsCollected++;
     state.shield = Math.min(100, state.shield + 28);
     const repaired = repairShipPartsAction(isUpg ? 2 : 1, isUpg ? 60 : 40);
     if (!isUpg || state.weaponTier >= 3) {
@@ -1145,6 +1177,7 @@ export function createCombatSystem({
     spawnRing,
     spawnPlayerLaser,
     spawnHomingBolt,
+    releaseHomingLock,
     spawnEnemyBolt,
     triggerNovaBomb,
     damagePlayer,

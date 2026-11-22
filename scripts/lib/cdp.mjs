@@ -136,12 +136,21 @@ function cleanupChrome(chrome, userDataDir, ws) {
 }
 
 /**
- * Opens a headless Chromium (SwiftShader WebGL) session over CDP.
+ * Opens a headless Chromium (SwiftShader or Vulkan WebGL) session over CDP.
  * `viewport` = { width, height, mobile, touch }.
  */
-export async function openSession(url, label, viewport, { urlMatch = 'index.html', onConsole = null } = {}) {
+export async function openSession(
+  url,
+  label,
+  viewport,
+  { urlMatch = 'index.html', onConsole = null, gpu = 'swiftshader' } = {}
+) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
   const stderrChunks = [];
+  const gpuFlags =
+    gpu === 'vulkan'
+      ? ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan']
+      : ['--use-gl=angle', '--use-angle=swiftshader'];
   const chrome = spawn(
     'google-chrome',
     [
@@ -151,8 +160,7 @@ export async function openSession(url, label, viewport, { urlMatch = 'index.html
       '--no-first-run',
       '--no-default-browser-check',
       `--user-data-dir=${userDataDir}`,
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
+      ...gpuFlags,
       '--enable-webgl',
       `--window-size=${viewport.width},${viewport.height}`,
       '--remote-debugging-port=0',

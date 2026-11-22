@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+/**
+ * Fast headless verification of committed `replays/*.replay.json` files:
+ *  - Validates human motor compliance (`validateHumanReplay`)
+ *  - Replays each file from scratch on the real 60Hz engine (`createReplayPlayer`)
+ *  - Asserts exact 0-diff parity against `expected` stats and 100% All-Kill + All-Bonus + 0 deaths
+ *
+ * Usage: node scripts/st4d/check_replays.mjs
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { verifyReplayHeadless } from './solve_100pct.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '../..');
+const REPLAY_DIR = path.join(ROOT, 'replays');
+
+export function checkAllReplays() {
+  if (!existsSync(REPLAY_DIR)) return { ok: false, results: [], error: 'replays_dir_missing' };
+  const files = readdirSync(REPLAY_DIR)
+    .filter((f) => f.endsWith('.replay.json'))
+    .sort();
+  if (files.length === 0) return { ok: false, results: [], error: 'no_replay_files' };
+
+  const results = [];
+  for (const f of files) {
+    const data = JSON.parse(readFileSync(path.join(REPLAY_DIR, f), 'utf8'));
+    const { actual, audit } = verifyReplayHeadless(data);
+    const exp = data.expected || {};
+    const parityOk =
+      actual.score === exp.score &&
+      actual.enemiesKilled === exp.enemiesKilled &&
+      actual.enemiesSpawned === exp.enemiesSpawned &&
+      actual.ringsCollected === exp.ringsCollected &&
+      actual.ringsSpawned === exp.ringsSpawned &&
+      actual.barbettesDestroyed === exp.barbettesDestroyed &&
+      actual.gensDestroyed === exp.gensDestroyed &&
+      actual.bossesDefeated === exp.bossesDefeated &&
+      actual.deaths === 0;
+    const pct100 =
+      actual.enemiesKilled === actual.enemiesSpawned &&
+      actual.ringsCollected === actual.ringsSpawned &&
+      actual.deaths === 0;
+    results.push({ file: f, ok: audit.ok && parityOk && pct100, auditOk: audit.ok, parityOk, pct100, actual });
+  }
+  return { ok: results.every((r) => r.ok), results };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const report = checkAllReplays();
+  for (const r of report.results) {
+    const a = r.actual;
+    console.log(
+      `${r.ok ? 'PASS' : 'FAIL'} ${r.file}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} bombs=${a.bombsUsed} deaths=${a.deaths}`
+    );
+  }
+  if (!report.ok) process.exit(1);
+}

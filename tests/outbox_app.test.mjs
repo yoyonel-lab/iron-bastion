@@ -167,7 +167,18 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     sim,
     photo: { togglePhotoMode() {} },
     uiPanelRef: { applySettingsToEngine() {}, toggleProfiler() {}, toggleSettings() {} },
-    getLoopRef: () => ({ getStats: () => ({ frameCount: 7 }) }),
+    getLoopRef: () => ({
+      getStats: () => ({ frameCount: 7 }),
+      stepDeterministicFrame: (n) => simCalls.push(['stepDet', n]),
+      stop: () => simCalls.push('stopLoop'),
+      start: () => simCalls.push('startLoop'),
+    }),
+    replay: {
+      loadReplay: () => ({ ok: true }),
+      loadReplayFromUrl: () => Promise.resolve({ ok: true }),
+      stopReplay: () => simCalls.push('stopReplay'),
+      getStatus: () => ({ active: false }),
+    },
     flushOutbox: () => flushes++,
   });
 
@@ -187,6 +198,13 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.skipTransition();
   api.triggerNovaBomb();
   api.stepPhysics(1 / 60);
-  assert.equal(simCalls.length, 8);
+  assert.deepEqual(api.loadReplay({}), { ok: true });
+  assert.ok(api.loadReplayFromUrl('replays/sector1.replay.json'));
+  api.stopReplay();
+  assert.deepEqual(api.getReplayStatus(), { active: false });
+  api.stepDeterministicFrame(2, false);
+  api.stopLoop();
+  api.startLoop();
+  assert.equal(simCalls.length, 12);
   assert.equal(flushes, 8);
 });

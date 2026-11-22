@@ -64,6 +64,7 @@ export function createCollisionSystem({
     spawnFireball(_vA, 2.2, true);
     spawnBossSubpartDebris?.(_vA, 'gen', resolveBossKey(b));
     state.score += 1200;
+    if (state.runStats) state.runStats.gensDestroyed++;
 
     let remaining = 0;
     for (let i = 0; i < b.shieldGens.length; i++) {
@@ -94,6 +95,7 @@ export function createCollisionSystem({
 
   function killEnemySlot(pool, e, p, hit) {
     state.score += e.scoreVal;
+    if (state.runStats) state.runStats.enemiesKilled++;
     const overkillDmg = Math.max(0, -e.hp);
     const mode = resolveEnemyDeathMode(e, {
       cause: 'laser',
@@ -195,6 +197,7 @@ export function createCollisionSystem({
       bar.alive = false;
       bar.group.visible = false;
       state.score += 600;
+      if (state.runStats) state.runStats.barbettesDestroyed++;
       bar.group.getWorldPosition(_vA);
       spawnFireball(_vA, 1.6, false);
       spawnBossSubpartDebris?.(_vA, 'barbette', resolveBossKey(getActiveBoss()));

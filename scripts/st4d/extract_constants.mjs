@@ -785,7 +785,7 @@ function scanStageAndHitboxes() {
       ),
       barbetteJitter: scanLit(
         'src/gameplay/bossSystem.js',
-        /bar\.fireCooldown = baseCd \+ Math\.random\(\) \* ([\d.]+);/
+        /bar\.fireCooldown = baseCd \+ (?:Math\.random\(\)|nextGameplayRandom\(state\)) \* ([\d.]+);/
       ),
       barbetteTelegraph: scanLit(
         'src/gameplay/bossSystem.js',

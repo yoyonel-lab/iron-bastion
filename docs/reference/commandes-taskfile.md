@@ -28,11 +28,17 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task test:world:invariants` | Vérifier formellement tous les invariants physiques 3D (S1/S2/S3, boss, mort/retry, photo) |
 | `task test:world:diff` | Comparer les trajectoires/états 3D contre une ref Git (`BASE_REF=...`) |
 | `task test:gameplay:feasibility` | Simuler un joueur humain (`220 ms` latence, vitesses réelles) sur les 3 boss (Tiers 1–3) & couloirs S1–S3 (preuve de faisabilité & TTK) |
+| `task replay:audit` | Auditer formellement l'atteignabilité 100 % humaine (ennemis, G-Rings, barbettes/générateurs boss) sur S1–S3 |
+| `task replay:solve` | Résoudre et générer les replays humains 100 % (`replays/*.replay.json` + `replays/SUMMARY.md`) |
+| `task replay:check` | Vérifier en headless la conformité humaine et la parité 100 % des replays versionnés |
+| `task replay:verify` | Vérifier la parité bit-à-bit Headless ↔ WebGL2 live dans Chromium (`0` diff, `0` erreur) |
+| `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
+| `task replay:video` | Enregistrer une vidéo déterministe MP4/WebM d'un replay ingame (`TARGET`, `FPS=60\|30`, `FORMAT=mp4\|webm`, `VIDEO_OUT`) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
-| `task qa` | Chaîne `format:check` + `lint` + `cognitive` + `cve` + `test:unit` |
-| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
+| `task qa` | Chaîne `format:check` + `lint` + `cve` + `test:unit` |
+| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `replay:check` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
 
 ## Documentation & Benchmarks
 

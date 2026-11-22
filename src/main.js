@@ -4,6 +4,7 @@ import { loadSettings } from './core/settings.js';
 import { createOutbox } from './core/outbox.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
+import { createReplayController } from './app/replayController.js';
 import { createDebugApi } from './app/debugApi.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
@@ -240,6 +241,15 @@ bindInputHandlers({
   haptics,
 });
 
+const replay = createReplayController({
+  state,
+  keys,
+  sim,
+  scene,
+  flushOutbox: () => outboxConsumer.flush(sim.outbox),
+  setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
+});
+
 window.__IRON_BASTION__ = createDebugApi({
   state,
   kin,
@@ -264,6 +274,7 @@ window.__IRON_BASTION__ = createDebugApi({
   photo,
   uiPanelRef,
   getLoopRef: () => loopRef,
+  replay,
   flushOutbox: () => outboxConsumer.flush(sim.outbox),
 });
 
@@ -274,4 +285,19 @@ gfx.precompileSceneShaders({
   arwing,
 });
 
-loopRef.start();
+const urlParams = new URLSearchParams(window.location.search);
+const captureMode = urlParams.get('capture') === '1';
+const replayUrl = urlParams.get('replay');
+if (replayUrl) {
+  replay
+    .loadReplayFromUrl(replayUrl)
+    .then(() => {
+      if (!captureMode) loopRef.start();
+    })
+    .catch((err) => {
+      console.error('Replay bootstrap failed:', err);
+      if (!captureMode) loopRef.start();
+    });
+} else if (!captureMode) {
+  loopRef.start();
+}

@@ -97,6 +97,41 @@ tasks:
     cmds:
       - node ./scripts/st4d/feasibility_sim.mjs
 
+  replay:audit:
+    desc: Auditer formellement l'atteignabilité 100% humaine (ennemis, G-Rings, barbettes/générateurs boss) sur S1, S2, S3
+    cmds:
+      - node ./scripts/st4d/audit_100pct.mjs
+
+  replay:solve:
+    desc: Résoudre et générer les séquences d'inputs humains 100% (replays/*.replay.json + replays/SUMMARY.md)
+    cmds:
+      - node ./scripts/st4d/solve_100pct.mjs {{.CLI_ARGS}}
+
+  replay:check:
+    desc: Vérifier en headless la conformité humaine et la parité 100% des replays versionnés
+    cmds:
+      - node ./scripts/st4d/check_replays.mjs
+
+  replay:verify:
+    desc: Vérifier la parité bit-à-bit Headless <-> WebGL2 live dans Chromium (score/kills/rings/boss/0 erreur)
+    cmds:
+      - node ./scripts/verify_replay_webgl.mjs {{.CLI_ARGS}}
+
+  replay:adb:
+    desc: Jouer et vérifier les replays 100% en direct sur smartphone Android connecté via ADB (CLI_ARGS="--only sector1 --live")
+    cmds:
+      - node ./scripts/verify_replay_adb.mjs {{.CLI_ARGS}}
+
+  replay:video:
+    desc: Enregistrer une vidéo déterministe MP4/WebM d'un replay 100% ingame (TARGET=sector1|sector2|sector3|campaign|all, FPS=60|30, FORMAT=mp4|webm)
+    vars:
+      TARGET: '{{.TARGET | default "sector1"}}'
+      FPS: '{{.FPS | default "60"}}'
+      FORMAT: '{{.FORMAT | default "mp4"}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/record_replay_video.mjs --target "{{.TARGET}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:
@@ -185,11 +220,12 @@ tasks:
       - task: test:unit:fast
 
   verify:
-    desc: Exécuter toutes les vérifications (check + qa + test:gameplay:feasibility + test:e2e + test:e2e:touch + test:e2e:docs)
+    desc: Exécuter toutes les vérifications (check + qa + test:gameplay:feasibility + replay:check + test:e2e + test:e2e:touch + test:e2e:docs)
     cmds:
       - task: check
       - task: qa
       - task: test:gameplay:feasibility
+      - task: replay:check
       - task: test:e2e
       - task: test:e2e:touch
       - task: test:e2e:docs

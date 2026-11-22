@@ -71,6 +71,7 @@ export function createDebugApi({
   photo,
   uiPanelRef,
   getLoopRef,
+  replay = null,
   flushOutbox = () => {},
 }) {
   return Object.freeze({
@@ -153,6 +154,14 @@ export function createDebugApi({
       sim.stepPhysics(dt);
       flushOutbox();
     },
+    loadReplay: (data) => replay?.loadReplay?.(data) ?? null,
+    loadReplayFromUrl: (url) => replay?.loadReplayFromUrl?.(url) ?? null,
+    stopReplay: () => replay?.stopReplay?.(),
+    getReplayStatus: () => replay?.getStatus?.() ?? null,
+    stepDeterministicFrame: (ticks = 1, shouldRender = true) =>
+      getLoopRef().stepDeterministicFrame?.(ticks, shouldRender),
+    stopLoop: () => getLoopRef().stop?.(),
+    startLoop: () => getLoopRef().start?.(),
     getBenchmarkStages: () => BENCHMARK_STAGES,
     fsm: sim.fsm || null,
     physicsEngine: sim.physicsEngine || null,

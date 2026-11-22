@@ -375,6 +375,29 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     applyCameraPoseAndTrauma(dt, 22);
   }
 
+  function triggerBarrelRoll(dir = 1) {
+    if (!getStateCaps(state.fsm.current).canRoll) return false;
+    const rollDir = dir >= 0 ? 1 : -1;
+    if (state.rollTimer > 0 || state.rollCooldown > 0) {
+      state.rollBufferTimer = 0.12;
+      state.rollBufferDir = rollDir;
+      return false;
+    }
+    const perf = state.shipDamage?.perf;
+    const rollDur = perf?.rollDuration ?? 0.42;
+    const rollCd = perf?.rollCooldown ?? 0.14;
+    const rollImp = perf?.rollImpulse ?? 14.5;
+    state.rollBufferTimer = 0;
+    state.rollDir = rollDir;
+    state.rollDuration = rollDur;
+    state.rollTimer = rollDur;
+    state.rollCooldown = rollCd;
+    kin.shipVel.x += -rollDir * rollImp;
+    outbox.emit(SIM_EVENT.AUDIO_ROLL);
+    outbox.emit(SIM_EVENT.HAPTIC_ROLL);
+    return true;
+  }
+
   return {
     savePrevState,
     stepThrustAndSpeed,
@@ -382,5 +405,6 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     stepCorridorCamera,
     stepDeathCamera,
     stepEndedCamera,
+    triggerBarrelRoll,
   };
 }

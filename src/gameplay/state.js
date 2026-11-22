@@ -2,10 +2,44 @@ import * as THREE from 'three';
 import { createFsmState, syncStateFromFsm } from '../core/gameFsm.js';
 import { createShipDamageState } from './shipDamage.js';
 
+/** Pre-allocated flat mission telemetry counters (zero per-tick allocations). */
+export function createRunStats() {
+  return {
+    enemiesSpawned: 0,
+    enemiesKilled: 0,
+    ringsSpawned: 0,
+    ringsCollected: 0,
+    barbettesDestroyed: 0,
+    gensDestroyed: 0,
+    bossesDefeated: 0,
+    bombsUsed: 0,
+    deaths: 0,
+    minShield: 100,
+  };
+}
+
+/** Resets `runStats` in place without allocating a new object. */
+export function resetRunStats(stats) {
+  if (!stats) return;
+  stats.enemiesSpawned = 0;
+  stats.enemiesKilled = 0;
+  stats.ringsSpawned = 0;
+  stats.ringsCollected = 0;
+  stats.barbettesDestroyed = 0;
+  stats.gensDestroyed = 0;
+  stats.bossesDefeated = 0;
+  stats.bombsUsed = 0;
+  stats.deaths = 0;
+  stats.minShield = 100;
+}
+
 /** Mutable mission state and kinematics snapshots (prev/curr for high-Hz alpha lerp). */
 export function createGameState() {
   const state = {
     fsm: createFsmState(),
+    rng: null,
+    vfxRng: null,
+    runStats: createRunStats(),
     started: false,
     ended: false,
     dying: false,

@@ -321,6 +321,8 @@ export function createSimulation({
     enterPhase2Boss: missionApi.enterPhase2Boss,
     skipTransition: () => directorApi.skip(),
     spawnHomingBolt: combat.spawnHomingBolt,
+    releaseHomingLock: combat.releaseHomingLock,
+    triggerBarrelRoll: cameraRig.triggerBarrelRoll,
     triggerNovaBomb: combat.triggerNovaBomb,
     damageShipPart: combat.damageShipPart,
     repairShipParts: combat.repairShipPartsAction,

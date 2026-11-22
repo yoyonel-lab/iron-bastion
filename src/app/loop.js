@@ -39,6 +39,7 @@ export function createGameLoop({
   let liveShaderTime = 0;
   let rafId = null;
   let running = false;
+  let beforePhysicsStep = null;
 
   const loopStats = {
     frameHistoryMs,
@@ -53,6 +54,10 @@ export function createGameLoop({
     accumulator = 0;
   }
 
+  function setBeforePhysicsStep(fn) {
+    beforePhysicsStep = typeof fn === 'function' ? fn : null;
+  }
+
   function onVisibilityChange() {
     if (document.visibilityState === 'visible') flushResumeClock();
   }
@@ -63,6 +68,7 @@ export function createGameLoop({
     if (!getStateCaps(state.fsm.current).simFrozen) {
       accumulator += Math.min(realDt, 0.1);
       while (accumulator >= FIXED_DT) {
+        if (beforePhysicsStep) beforePhysicsStep();
         sim.savePrevState();
         sim.stepPhysics(FIXED_DT);
         accumulator -= FIXED_DT;
@@ -73,30 +79,18 @@ export function createGameLoop({
     loopStats.lastSimCpuMs = performance.now() - simStart;
   }
 
-  function animate(now) {
-    if (!running) return;
-    rafId = requestAnimationFrame(animate);
-    const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
-    lastFrameTime = now;
-
-    frameHistoryMs[frameHead] = realDt * 1000;
-    frameHead = (frameHead + 1) % FRAME_CAP;
-    if (frameCount < FRAME_CAP) frameCount++;
-
-    stepSimulation(realDt);
-
+  function renderFrame(alpha, shaderTime, nowMs) {
     const prepStart = performance.now();
-    liveShaderTime += Math.min(realDt, 0.05);
-    skyUniforms.uTime.value = liveShaderTime;
+    skyUniforms.uTime.value = shaderTime;
     skyUniforms.uScrollZ.value = state.worldScrollZ;
-    oceanUniforms.uTime.value = liveShaderTime;
+    oceanUniforms.uTime.value = shaderTime;
     oceanUniforms.uScrollZ.value = state.worldScrollZ;
     updateBiome(state.biomeMix || 0, state.jungleMix || 0, state.plateauY || 0);
     const cinematicPass = postfx.getCinematicPass();
-    if (cinematicPass) cinematicPass.uniforms.uTime.value = liveShaderTime;
+    if (cinematicPass) cinematicPass.uniforms.uTime.value = shaderTime;
     applyInterpolatedTransforms({
-      alpha: frozenAlpha,
-      liveTime: liveShaderTime,
+      alpha,
+      liveTime: shaderTime,
       state,
       kin,
       arwing,
@@ -119,8 +113,41 @@ export function createGameLoop({
 
     if (getStateCaps(state.fsm.current).started) {
       loopStats.frameCount = frameCount;
-      hud.updateHud(now, loopStats);
+      hud.updateHud(nowMs, loopStats);
     }
+  }
+
+  function stepDeterministicFrame(ticks = 1, shouldRender = true) {
+    const n = Math.max(1, ticks | 0);
+    const simStart = performance.now();
+    for (let i = 0; i < n; i++) {
+      if (getStateCaps(state.fsm.current).simFrozen) break;
+      if (beforePhysicsStep) beforePhysicsStep();
+      sim.savePrevState();
+      sim.stepPhysics(FIXED_DT);
+      onAfterPhysics(FIXED_DT);
+    }
+    loopStats.lastSimCpuMs = performance.now() - simStart;
+    liveShaderTime = state.simTime;
+    frameHistoryMs[frameHead] = FIXED_DT * n * 1000;
+    frameHead = (frameHead + 1) % FRAME_CAP;
+    if (frameCount < FRAME_CAP) frameCount++;
+    if (shouldRender) renderFrame(1.0, liveShaderTime, state.simTime * 1000);
+  }
+
+  function animate(now) {
+    if (!running) return;
+    rafId = requestAnimationFrame(animate);
+    const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
+    lastFrameTime = now;
+
+    frameHistoryMs[frameHead] = realDt * 1000;
+    frameHead = (frameHead + 1) % FRAME_CAP;
+    if (frameCount < FRAME_CAP) frameCount++;
+
+    stepSimulation(realDt);
+    liveShaderTime += Math.min(realDt, 0.05);
+    renderFrame(frozenAlpha, liveShaderTime, now);
   }
 
   function start() {
@@ -148,6 +175,8 @@ export function createGameLoop({
     start,
     stop,
     flushResumeClock,
+    setBeforePhysicsStep,
+    stepDeterministicFrame,
     getStats: () => loopStats,
   };
 }

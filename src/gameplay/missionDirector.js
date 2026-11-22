@@ -5,6 +5,7 @@ import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 import { resetShipDamageState } from './shipDamage.js';
+import { resetRunStats } from './state.js';
 
 const _vA = new THREE.Vector3();
 
@@ -116,6 +117,7 @@ export function createMissionDirector({
     bossSys.resetBossBeam(b);
     b.coreHp = 0;
     state.score += 5000;
+    if (state.runStats) state.runStats.bossesDefeated++;
     b.bridgeCoreGroup.getWorldPosition(_vA);
     combat.spawnFireball(_vA, 3.8, true);
     const spk = b.isSerpentine ? 'BOA COMMANDER' : b.isAerial ? 'CANYON COMMANDER' : 'IRON COMMANDER';
@@ -348,6 +350,7 @@ export function createMissionDirector({
     state.warpLinesBoost = 0;
     state.score = 0;
     state.shield = 100;
+    resetRunStats(state.runStats);
     state.boost = 100;
     state.bombs = 3;
     state.weaponTier = 1;
