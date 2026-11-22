@@ -46,6 +46,10 @@ test('ST4D extractConstants produces zero errors/nulls and matches committed man
   assert.equal(live.boss.level3.hasCentralBeam, true);
   assert.equal(live.boss.level3.beamCount, 2);
   assert.ok(live.patterns['gunship/fire'].spreadAnglesDeg.every((a) => Number.isFinite(a)));
+  assert.equal(live.shipDecomposition.partCount, 7);
+  assert.equal(live.shipDecomposition.handlingBounds.oneGdiffLost.driftX, 6.8);
+  assert.equal(live.shipDecomposition.handlingBounds.bothGdiffsLost.driftX, 0);
+  assert.equal(live.shipDecomposition.handlingBounds.bothGdiffsLost.rollCooldown, 0.55);
 
   const committed = JSON.parse(fs.readFileSync('docs/data/st4d.constants.json', 'utf8'));
   assert.deepEqual(live, committed);

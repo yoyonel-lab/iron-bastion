@@ -176,5 +176,18 @@ L'état structural calculé par [shipDamage.js](../../src/gameplay/shipDamage.js
   - `0 <= uPartHealth[id] < 1` : noircissement de carbonisation progressif et lueur thermique ambre sous `50 %` d'intégrité.
 - **Surfaces articulées & soudures fracturées** : `ailerons[0/1]`, `rudders[0/1]` et `contrails[0/1]` se masquent sur arrachement de leur parent ; 6 embouts de fracture carbonisés (`fractureStubs`, masqués par défaut) n'apparaissent qu'au point de rupture racine (jamais flottants dans le vide).
 - **Débris physiques 3D & éclatement final (`src/entities/worldArenas.js`, `src/gameplay/combatSystem.js`)** : `debrisPool` (`12` slots pré-alloués, 1 matériau vertex-colored partagé, `0` call au repos) éjecte les géométries loftées exactes des pièces arrachées en vol (gravité `-22 u/s²`, vrille 3 axes, micro-étincelles silencieuses) ainsi que toutes les pièces encore attachées lors de `DYING_DETONATE`.
+- **Feedback diégétique (HUD, Audio, Haptique & Comms)** : silhouette SVG 7 zones `#airframe-svg` dans `.hud-top-left` mise à jour à **0 reflow** via `domCache`, synthèse spatialisée `playPartShear` / `playPartRepair`, impulsion `HAPTIC_SHEAR`, et callouts Falco/Slippy/Peppy plafonnés par cooldown `5.5 s`.
+
+### Impact maniabilité, armement & boucle de réparation
+
+| État structural | Dérive X / Bank | Autorité X / Y | G-Diffuser (Roll / Boost / Lock) | Armement |
+| :--- | :--- | :--- | :--- | :--- |
+| **Intact (`8/8` OBB)** | `0.0 u/s` · `0.00 rad` | `1.00×` / `1.00×` | Roll `0.42 s` / CD `0.14 s` · Boost `1.00×` · Lock `0.22 s` | Complet (T1/T2/T3) |
+| **1 Pointe perdue** | `±2.2 u/s` · `∓0.08 rad` | `0.96×` / `0.95×` | Inchangé | Inchangé |
+| **1 Aile perdue** (`inner + tip`) | `±5.0 u/s` · `∓0.18 rad` | `0.86×` / `0.81×` | Inchangé · gigue visée `±0.018 rad` | Inchangé |
+| **1 G-Diffuser perdu** (+ aile) | `±6.8 u/s` · `∓0.24 rad` | `0.78×` / `0.75×` | Roll `0.52 s` / CD `0.23 s` · Regen `-25 %` · Lock `0.30 s` | **Canon latéral HS** (T2 → 1 tir, T3 → 2 tirs) |
+| **2 G-Diffusers perdus** | **`0.0 u/s` (symétrique)** | `0.58×` / `0.52×` | Roll `0.58 s` / CD `0.55 s` · Regen `-45 %` · Lock `0.38 s` | Canon central nez actif seul (`2/8` OBB) |
+
+- **Réparation en vol (G-Rings)** : chaque G-Ring standard répare les pièces attachées (`+40 HP`) et ré-attache **`+1` pièce** dans l'ordre strict intérieur → extérieur (`gdiff` → `wing_inner` → `wing_tip`) ; un G-Ring upgrade ré-attache **`+2` pièces** (`+60 HP`). Les transitions inter-secteurs (`Stage Warp`) et `Retry Sector` remettent la cellule à `100 %`.
 
 

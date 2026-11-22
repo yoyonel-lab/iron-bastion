@@ -21,6 +21,14 @@ import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z } from '../../src/entities/scenery.js';
 import { createGameState } from '../../src/gameplay/state.js';
 import { createCameraRig } from '../../src/gameplay/cameraRig.js';
 import { getEnemyMaxHp, stepEnemyMotion, fireEnemyAttack } from '../../src/gameplay/patterns.js';
+import {
+  SHIP_PART_SPECS,
+  SHIP_PART_IDS,
+  REPAIR_PRIORITY_ORDER,
+  DAMAGE_TYPE_PROFILES,
+  createShipDamageState,
+  applyShipPartDamage,
+} from '../../src/gameplay/shipDamage.js';
 import { createHeadlessGame, installProbeShip } from './bootstrap.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -71,6 +79,65 @@ function probeSeqDurations() {
     };
   }
   return seq;
+}
+
+function probeShipDecomposition() {
+  const parts = {};
+  for (const id of SHIP_PART_IDS) {
+    const s = SHIP_PART_SPECS[id];
+    parts[id] = {
+      shaderIdx: s.shaderIdx,
+      maxHp: s.maxHp,
+      parent: s.parent || 'none',
+      side: s.side,
+      detachable: s.detachable,
+      hitboxIds: [...s.hitboxIds],
+    };
+  }
+  const snap = (ds) => ({
+    driftX: r4(ds.perf.driftX),
+    bankBias: r4(ds.perf.bankBias),
+    steerXMul: r4(ds.perf.steerXMul),
+    steerYMul: r4(ds.perf.steerYMul),
+    dampingMul: r4(ds.perf.dampingMul),
+    rollDuration: r4(ds.perf.rollDuration),
+    rollCooldown: r4(ds.perf.rollCooldown),
+    rollImpulse: r4(ds.perf.rollImpulse),
+    boostRegenMul: r4(ds.perf.boostRegenMul),
+    boostDrainMul: r4(ds.perf.boostDrainMul),
+    cruiseSpeedMul: r4(ds.perf.cruiseSpeedMul),
+    boostSpeedMul: r4(ds.perf.boostSpeedMul),
+    lockChargeSec: r4(ds.perf.lockChargeSec),
+    leftCannonOnline: ds.perf.leftCannonOnline,
+    rightCannonOnline: ds.perf.rightCannonOnline,
+    detachedCount: ds.perf.detachedCount,
+    integrityPct: ds.perf.integrityPct,
+  });
+  const dsTip = createShipDamageState();
+  applyShipPartDamage(dsTip, { partId: 'wing_tip_r', amount: 30, impactType: 'terrain' });
+  const dsInner = createShipDamageState();
+  applyShipPartDamage(dsInner, { partId: 'wing_inner_r', amount: 50, impactType: 'boss_physical' });
+  const dsOneG = createShipDamageState();
+  applyShipPartDamage(dsOneG, { partId: 'gdiff_r', amount: 60, impactType: 'boss_physical' });
+  const dsBothG = createShipDamageState();
+  applyShipPartDamage(dsBothG, { partId: 'gdiff_l', amount: 60, impactType: 'boss_physical' });
+  applyShipPartDamage(dsBothG, { partId: 'gdiff_r', amount: 60, impactType: 'boss_physical' });
+
+  return {
+    partCount: SHIP_PART_IDS.length,
+    repairOrder: [...REPAIR_PRIORITY_ORDER],
+    parts,
+    impactProfiles: DAMAGE_TYPE_PROFILES,
+    handlingBounds: {
+      intact: snap(createShipDamageState()),
+      oneWingTipLost: snap(dsTip),
+      oneWingInnerLost: snap(dsInner),
+      oneGdiffLost: snap(dsOneG),
+      bothGdiffsLost: snap(dsBothG),
+    },
+    provenance: 'probe',
+    src: { file: 'src/gameplay/shipDamage.js', symbol: 'SHIP_PART_SPECS' },
+  };
 }
 
 function probeFsmManifest() {
@@ -874,6 +941,7 @@ export function extractConstants({ write = true, outPath = DEFAULT_OUT } = {}) {
     },
     envelope,
     ship,
+    shipDecomposition: probeShipDecomposition(),
     patterns: probePatterns(kinds),
     weapons,
     boss: {

@@ -60,6 +60,30 @@ flowchart TD
 - **Décomposition structurale active (`shipDamage.js`, Lot 1)** : chaque sous-OBB mappe sur l'arbre structural 7 pièces (`core` → `gdiff_l/r` `54 HP` → `wing_inner_l/r` `38 HP` → `wing_tip_l/r` `22 HP`). Les dégâts sont pondérés par le type de choc (`terrain × partDamageSeverity × speedMul`, `boss_physical ×1.65`, `enemy ×1.25`, `boss_beam ×0.95`, `boss_bolt ×0.55`, `projectile ×0.35`, renforcés sous `40 %` de bouclier). La perte d'un parent déclenche la cascade enfant, désactive les sous-OBB via `setShipPartActive` (rétrécissement réel de la broadphase), et applique dérive asymétrique (`±2.2 / ±5.0 / ±6.8 u/s`), `bankBias`, perte d'autorité X/Y, dégradation du G-Diffuser (Barrel Roll, Boost, Lock-On) et perte de canon latéral. Les **G-Rings** réparent de l'intérieur vers l'extérieur (`+1` pièce standard, `+2` upgrade) et les warps de secteur remettent la cellule à neuf.
 - **Surlignage localisé & état structural en `F4`** : les sous-OBB intactes restent émeraude/cyan, passent ambre (`< 65 %`) puis orange (`< 30 %`) selon leur intégrité, rouge `#ff2e4c` en contact actif, et disparaissent instantanément une fois détachées.
 
+```mermaid
+flowchart LR
+  CORE["core (nose + fuselage · 100 HP)<br/>Non détachable en vol"]
+  CORE --> GL["gdiff_l (54 HP)<br/>G-Diffuser + Canon G + Gouverne G"]
+  CORE --> GR["gdiff_r (54 HP)<br/>G-Diffuser + Canon D + Gouverne D"]
+  GL --> WL["wing_inner_l (38 HP)<br/>Aile delta G + Aileron G"]
+  GR --> WR["wing_inner_r (38 HP)<br/>Aile delta D + Aileron D"]
+  WL --> TL["wing_tip_l (22 HP)<br/>Pointe jaune G + Contrail G"]
+  WR --> TR["wing_tip_r (22 HP)<br/>Pointe jaune D + Contrail D"]
+```
+
+| Source (`impactType` / `obsClass`) | Multiplicateur structurel | Boost bouclier `< 40%` | Splash `core → gdiff` |
+| :--- | :---: | :---: | :---: |
+| `terrain` · `heavy_structure` (`oilrig`, `bridge`) | `1.80 × 1.00 × speedMul` | `×1.00` | `35 %` |
+| `terrain` · `rock_terrain` (`butte`, `boulder`, `waterfall`) | `1.80 × 0.90 × speedMul` | `×1.00` | `35 %` |
+| `terrain` · `timber_structure` (`carbet`, `snag`, tronc) | `1.80 × 0.55 × speedMul` | `×1.00` | `35 %` |
+| `terrain` · `floating_vessel` (`raft`, `pirogue`) | `1.80 × 0.25 × speedMul` | `×1.00` | `35 %` |
+| `terrain` · `foliage_canopy` (palmier) | `1.80 × 0.05 × speedMul` | `×1.00` | `35 %` |
+| `boss_physical` (Mecha-Boa tête/anneaux) | `1.65` | `×1.00` | `40 %` |
+| `enemy` (abordage vaisseau) | `1.25` | `×1.00` | `25 %` |
+| `boss_beam` (rayon plasma) | `0.95` | `×1.15` | `20 %` |
+| `boss_bolt` (tourelles boss) | `0.55` | `×1.35` | `0 %` |
+| `projectile` (tirs couloir) | `0.35` | `×1.40` | `0 %` |
+
 ### Hitboxes & Hurtboxes Multi-Zones des 9 Classes Ennemies (`ENEMY_HITBOXES`)
 
 Chaque classe ennemie remplace l'ancienne sphère unique (`e.radius`) par des sous-OBB orientées déclarées dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) (`forEachEnemyHitbox`), mises à l'échelle par `e.baseScale` (bug d'écrasement d'échelle S3 corrigé dans [GraphicEngine.js](../../src/graphics/GraphicEngine.js)) et filtrées par sphère broadphase `O(1)` :

@@ -249,6 +249,236 @@
       }
     }
   },
+  "shipDecomposition": {
+    "partCount": 7,
+    "repairOrder": [
+      "gdiff_l",
+      "gdiff_r",
+      "wing_inner_l",
+      "wing_inner_r",
+      "wing_tip_l",
+      "wing_tip_r"
+    ],
+    "parts": {
+      "core": {
+        "shaderIdx": 0,
+        "maxHp": 100,
+        "parent": "none",
+        "side": 0,
+        "detachable": false,
+        "hitboxIds": [
+          "nose",
+          "fuselage"
+        ]
+      },
+      "gdiff_l": {
+        "shaderIdx": 1,
+        "maxHp": 54,
+        "parent": "core",
+        "side": -1,
+        "detachable": true,
+        "hitboxIds": [
+          "gdiff_l"
+        ]
+      },
+      "gdiff_r": {
+        "shaderIdx": 2,
+        "maxHp": 54,
+        "parent": "core",
+        "side": 1,
+        "detachable": true,
+        "hitboxIds": [
+          "gdiff_r"
+        ]
+      },
+      "wing_inner_l": {
+        "shaderIdx": 3,
+        "maxHp": 38,
+        "parent": "gdiff_l",
+        "side": -1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_inner_l"
+        ]
+      },
+      "wing_inner_r": {
+        "shaderIdx": 4,
+        "maxHp": 38,
+        "parent": "gdiff_r",
+        "side": 1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_inner_r"
+        ]
+      },
+      "wing_tip_l": {
+        "shaderIdx": 5,
+        "maxHp": 22,
+        "parent": "wing_inner_l",
+        "side": -1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_tip_l"
+        ]
+      },
+      "wing_tip_r": {
+        "shaderIdx": 6,
+        "maxHp": 22,
+        "parent": "wing_inner_r",
+        "side": 1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_tip_r"
+        ]
+      }
+    },
+    "impactProfiles": {
+      "terrain": {
+        "structMul": 1.8,
+        "usesObstacleSeverity": true,
+        "usesSpeedScale": true,
+        "lowShieldBoost": 1,
+        "coreSplash": 0.35
+      },
+      "boss_physical": {
+        "structMul": 1.65,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1,
+        "coreSplash": 0.4
+      },
+      "enemy": {
+        "structMul": 1.25,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1,
+        "coreSplash": 0.25
+      },
+      "boss_beam": {
+        "structMul": 0.95,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1.15,
+        "coreSplash": 0.2
+      },
+      "boss_bolt": {
+        "structMul": 0.55,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1.35,
+        "coreSplash": 0
+      },
+      "projectile": {
+        "structMul": 0.35,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1.4,
+        "coreSplash": 0
+      }
+    },
+    "handlingBounds": {
+      "intact": {
+        "driftX": 0,
+        "bankBias": 0,
+        "steerXMul": 1,
+        "steerYMul": 1,
+        "dampingMul": 1,
+        "rollDuration": 0.42,
+        "rollCooldown": 0.14,
+        "rollImpulse": 14.5,
+        "boostRegenMul": 1,
+        "boostDrainMul": 1,
+        "cruiseSpeedMul": 1,
+        "boostSpeedMul": 1,
+        "lockChargeSec": 0.22,
+        "leftCannonOnline": true,
+        "rightCannonOnline": true,
+        "detachedCount": 0,
+        "integrityPct": 100
+      },
+      "oneWingTipLost": {
+        "driftX": 2.2,
+        "bankBias": -0.0776,
+        "steerXMul": 0.96,
+        "steerYMul": 0.95,
+        "dampingMul": 1,
+        "rollDuration": 0.42,
+        "rollCooldown": 0.14,
+        "rollImpulse": 14.5,
+        "boostRegenMul": 1,
+        "boostDrainMul": 1,
+        "cruiseSpeedMul": 1,
+        "boostSpeedMul": 1,
+        "lockChargeSec": 0.22,
+        "leftCannonOnline": true,
+        "rightCannonOnline": true,
+        "detachedCount": 1,
+        "integrityPct": 93
+      },
+      "oneWingInnerLost": {
+        "driftX": 5,
+        "bankBias": -0.1765,
+        "steerXMul": 0.86,
+        "steerYMul": 0.81,
+        "dampingMul": 0.85,
+        "rollDuration": 0.42,
+        "rollCooldown": 0.14,
+        "rollImpulse": 14.5,
+        "boostRegenMul": 1,
+        "boostDrainMul": 1,
+        "cruiseSpeedMul": 1,
+        "boostSpeedMul": 1,
+        "lockChargeSec": 0.22,
+        "leftCannonOnline": true,
+        "rightCannonOnline": true,
+        "detachedCount": 2,
+        "integrityPct": 82
+      },
+      "oneGdiffLost": {
+        "driftX": 6.8,
+        "bankBias": -0.24,
+        "steerXMul": 0.78,
+        "steerYMul": 0.75,
+        "dampingMul": 0.79,
+        "rollDuration": 0.52,
+        "rollCooldown": 0.23,
+        "rollImpulse": 10.5,
+        "boostRegenMul": 0.75,
+        "boostDrainMul": 1.15,
+        "cruiseSpeedMul": 0.92,
+        "boostSpeedMul": 0.88,
+        "lockChargeSec": 0.3,
+        "leftCannonOnline": true,
+        "rightCannonOnline": false,
+        "detachedCount": 3,
+        "integrityPct": 65
+      },
+      "bothGdiffsLost": {
+        "driftX": 0,
+        "bankBias": 0,
+        "steerXMul": 0.58,
+        "steerYMul": 0.52,
+        "dampingMul": 0.62,
+        "rollDuration": 0.58,
+        "rollCooldown": 0.55,
+        "rollImpulse": 6.5,
+        "boostRegenMul": 0.55,
+        "boostDrainMul": 1.35,
+        "cruiseSpeedMul": 0.86,
+        "boostSpeedMul": 0.78,
+        "lockChargeSec": 0.38,
+        "leftCannonOnline": false,
+        "rightCannonOnline": false,
+        "detachedCount": 6,
+        "integrityPct": 30
+      }
+    },
+    "provenance": "probe",
+    "src": {
+      "file": "src/gameplay/shipDamage.js",
+      "symbol": "SHIP_PART_SPECS"
+    }
+  },
   "patterns": {
     "xfoil/weave": {
       "zSpeed": 41.9883,

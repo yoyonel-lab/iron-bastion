@@ -31,8 +31,14 @@ Ce guide décrit les méthodes de pilotage supportées par **Iron Bastion** et l
 
 - **Stick gauche / D-Pad** : tangage et roulis.
 - **Combat** : `A` Tir, `X` Lock Homing (maintien puis relâcher), `B` Nova Bomb, `LB`/`RB` Barrel Roll (`buffer 120 ms`), `RT`/`LT` Boost/Aérofrein analogiques ou digitaux.
-- **Vibrations** : retour `dual-rumble` manette (`vibrationActuator`) et vibrations mobiles (`navigator.vibrate`) différenciant chocs physiques (`impact` : décor, abordage ennemi, rayon/corps boss), impacts projectiles (`damage`) et actions (`roll`, `lock`, `bomb`), activables/désactivables dans `F3`.
+- **Vibrations** : retour `dual-rumble` manette (`vibrationActuator`) et vibrations mobiles (`navigator.vibrate`) différenciant arrachements structuraux (`shear`), chocs physiques (`impact` : décor, abordage ennemi, rayon/corps boss), impacts projectiles (`damage`) et actions (`roll`, `lock`, `bomb`), activables/désactivables dans `F3`.
 - **Session & Photo** : `Start` pour lancer/rejouer ou basculer en Mode Photo, `Y` pour changer de cible en Mode Photo.
+
+## Pilotage en cellule endommagée & Réparation G-Ring
+
+- **Contre-braquer une dérive asymétrique (`DRIFT L` / `DRIFT R`)** : perdre une pointe ou une aile d'un seul côté tire l'Arwing vers le côté cassé (`±2.2` à `±6.8 u/s`). Maintenez un léger contre-braquage opposé ; perdre la pièce symétrique annule la dérive (`0 u/s`) au prix d'une autorité réduite.
+- **Gérer un G-Diffuser hors service (`G-DIFF -1` / `-2`)** : le Turbo Boost se vide plus vite (`+15 %` / `+35 %`), se recharge moins vite (`-25 %` / `-45 %`), le Barrel Roll devient plus lent (`CD 0.23 s` / `0.55 s`) et le canon latéral du côté arraché ne tire plus (le canon central nez reste toujours opérationnel).
+- **Réparer en vol** : traversez les **G-Rings** (or : `+1` pièce ré-assemblée, hyper : `+2` pièces) pour reconstruire progressivement la cellule de l'intérieur vers l'extérieur (`G-Diffuser → Aile → Pointe`) et retrouver la pleine maniabilité. Surveillez la silhouette SVG dans le coin supérieur gauche (`cyan` intact, `ambre` usé, `rouge` critique, `pointillé` arraché).
 
 ## Mode Photo (`P`)
 
