@@ -48,6 +48,12 @@ export function createCollisionSystem({
 }) {
   const { enemyPoolList } = arenas;
 
+  function resolveBossKey(b) {
+    if (b?.isSerpentine) return 'boa';
+    if (b?.isAerial) return 'goliath';
+    return 'bastion';
+  }
+
   function destroyShieldGen(gen) {
     if (!gen.alive) return;
     const b = getActiveBoss();
@@ -56,7 +62,7 @@ export function createCollisionSystem({
     gen.dome.visible = false;
     gen.group.getWorldPosition(_vA);
     spawnFireball(_vA, 2.2, true);
-    spawnBossSubpartDebris?.(_vA, 'gen');
+    spawnBossSubpartDebris?.(_vA, 'gen', resolveBossKey(b));
     state.score += 1200;
 
     let remaining = 0;
@@ -191,7 +197,7 @@ export function createCollisionSystem({
       state.score += 600;
       bar.group.getWorldPosition(_vA);
       spawnFireball(_vA, 1.6, false);
-      spawnBossSubpartDebris?.(_vA, 'barbette');
+      spawnBossSubpartDebris?.(_vA, 'barbette', resolveBossKey(getActiveBoss()));
     }
   }
 

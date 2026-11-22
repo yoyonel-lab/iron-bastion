@@ -256,7 +256,7 @@ function interpolateArenas(arenas, alpha, liveTime) {
     const pool = enemyPoolList[pi];
     for (let i = 0; i < pool.activeCount; i++) {
       const e = pool.slots[pool.activeIndices[i]];
-      if (e.dmgVisualDirty) syncEnemyDamageVisuals(e);
+      if (e.dmgVisualDirty || e.hitFlash > 0 || e._hadHitFlash) syncEnemyDamageVisuals(e);
       e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
       e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
       const baseScale = e.baseScale || 1;

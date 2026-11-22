@@ -127,7 +127,8 @@ flowchart TD
   SHATTER --> POOL
 ```
 
-- **Masquage GPU paresseux** : un ennemi intact conserve le matériau partagé global (`0` switch matériau, `0` upload d'uniformes, `+0` draw call). Dès le premier dégât (`detachedMask !== 0` ou `scorch > 0.01`), `syncEnemyDamageVisuals` commute vers un clone pré-alloué au boot partageant le même `customProgramCacheKey` (`0` recompile WebGL) et pilote `uPartMask` / `uScorch`.
+- **Masquage GPU paresseux & shader d'impact v2** : un ennemi intact ou mid-HP (`scorch ≤ 0.62`, hors flash) conserve le matériau partagé global (`0` switch matériau, `0` upload d'uniformes, `+0` draw call). Sur impact, `syncEnemyDamageVisuals` commute brièvement (`~0.09 s`) sur le clone pré-alloué (`customProgramCacheKey = enemy-part-dmg-v2-*`, `0` recompile) pour un flash blanc-chaud arcade (`uHitFlash`), puis restaure `baseMat` si l'ennemi reste sain. Sous `38 %` PV (`uScorch > 0.62`) ou en agonie, des fissures incandescentes localisées (`vLocalPos`) remplacent tout voile uniforme.
+- **Débris exacts par boss (S1/S2/S3)** : chaque générateur et barbette détruit éjecte les fragments exacts de son modèle (`bastion_*` acier/cyan, `goliath_*` anneaux gyro violets/magenta/terracotta, `boa_*` bobines émeraude/or et tourelles jungle) via le même `debrisPool` zéro-GC.
 - **Effets comportementaux pré-mort** : cascade `gunship wing_l/r → rotor_l/r`, biais de roulis sur perte d'aile/nageoire, cadence `-20 %`/nacelle sur `frigate`, hauteur de saut `-20 %`/patte sur Mecha-Mygale (`cayman`).
 - **Alignement repère S3 (`rig.rotation.y = π`)** : le tagging `aPartId`, les nœuds articulés (`wingR`/`wingL`) et les géométries de débris S3 compensent la rotation `π` sur Y pour une continuité 1:1 entre OBB, mesh masqué et fragment éjecté.
 

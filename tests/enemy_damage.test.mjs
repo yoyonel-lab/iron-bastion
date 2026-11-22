@@ -265,7 +265,11 @@ test('createEnemyDebrisGeometries builds every referenced chunk + boss subparts 
       assert.ok(geos[ch.geoKey], `missing death chunk geo ${ch.geoKey} for ${key}`);
     }
   }
-  assert.ok(geos.boss_gen_ring && geos.boss_gen_shard && geos.boss_barbette);
+  for (const boss of ['bastion', 'goliath', 'boa']) {
+    assert.ok(geos[`${boss}_gen_ring`], `missing ${boss}_gen_ring`);
+    assert.ok(geos[`${boss}_gen_core`], `missing ${boss}_gen_core`);
+    assert.ok(geos[`${boss}_barbette`], `missing ${boss}_barbette`);
+  }
 
   const baseMat = applyEnemyDamageShader(new THREE.MeshStandardMaterial(), null, null, 'unit-test');
   const fakeShader = {
@@ -274,10 +278,10 @@ test('createEnemyDebrisGeometries builds every referenced chunk + boss subparts 
     fragmentShader: '#include <common>\n#include <opaque_fragment>',
   };
   baseMat.onBeforeCompile(fakeShader);
-  assert.ok(fakeShader.uniforms.uPartMask && fakeShader.uniforms.uScorch);
+  assert.ok(fakeShader.uniforms.uPartMask && fakeShader.uniforms.uScorch && fakeShader.uniforms.uHitFlash);
   assert.ok(fakeShader.vertexShader.includes('aPartId'));
-  assert.ok(fakeShader.fragmentShader.includes('uScorch'));
-  assert.equal(baseMat.customProgramCacheKey(), 'enemy-part-dmg-v1-unit-test');
+  assert.ok(fakeShader.fragmentShader.includes('uHitFlash'));
+  assert.equal(baseMat.customProgramCacheKey(), 'enemy-part-dmg-v2-unit-test');
 
   const root = new THREE.Group();
   const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), baseMat);
@@ -285,13 +289,23 @@ test('createEnemyDebrisGeometries builds every referenced chunk + boss subparts 
   root.add(bodyMesh, wingNode);
   attachEnemyDamageRig(root, [[bodyMesh, baseMat, 'unit-test']], { 1: wingNode });
 
-  const slot = { mesh: root, detachedMask: 0, scorch: 0, dmgVisualDirty: true };
+  const slot = { mesh: root, detachedMask: 0, scorch: 0, hitFlash: 0, dmgVisualDirty: true };
   syncEnemyDamageVisuals(slot);
   assert.equal(bodyMesh.material, baseMat, 'intact enemy keeps shared base material');
   assert.equal(wingNode.visible, true);
 
+  // Mid-HP hit without limb loss flashes briefly then returns cleanly to shared baseMat (no muddy brown wash)
+  slot.scorch = 0.4;
+  slot.hitFlash = 0.09;
+  syncEnemyDamageVisuals(slot);
+  assert.notEqual(bodyMesh.material, baseMat, 'flashing enemy swaps in clone');
+  slot.hitFlash = 0;
+  syncEnemyDamageVisuals(slot);
+  assert.equal(bodyMesh.material, baseMat, 'healthy non-flashing enemy restores shared baseMat');
+
+  // Limb loss or critical scorch (> 0.62) keeps damaged clone active
   slot.detachedMask = 1 << 1;
-  slot.scorch = 0.6;
+  slot.scorch = 0.75;
   slot.dmgVisualDirty = true;
   syncEnemyDamageVisuals(slot);
   assert.notEqual(bodyMesh.material, baseMat, 'damaged enemy swaps to pre-allocated clone');
@@ -393,11 +407,51 @@ test('combatSystem + collisionSystem drive limb shear, agony->shatter, mobile ca
   for (let t = 0; t < 45 && gs.alive; t++) combat.stepEnemies(1 / 60);
   assert.equal(gs.alive, false);
 
-  // Boss subpart debris (1A) on shieldGen & barbette destruction
+  // Boss subpart debris (1A) on shieldGen & barbette destruction for all 3 bosses (bastion, goliath, boa)
   settings.preset = 'HIGH';
   const beforeBossDebris = arenas.debrisPool.activeCount;
   collisions.destroyShieldGen(fakeBoss.shieldGens[0]);
   assert.ok(arenas.debrisPool.activeCount > beforeBossDebris);
+  const lastBastionSlot =
+    arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 1]];
+  assert.equal(lastBastionSlot.mesh.geometry, arenas.debrisGeos.bastion_gen_core);
+
+  // Goliath (isAerial) + Boa (isSerpentine) per-boss exact subpart geometry selection
+  fakeBoss.isAerial = true;
+  const goliathGen = {
+    alive: true,
+    hp: 10,
+    rotor: { visible: true },
+    dome: { visible: true },
+    group: new THREE.Group(),
+  };
+  fakeBoss.shieldGens.push(goliathGen);
+  collisions.destroyShieldGen(goliathGen);
+  const lastGoliathSlot =
+    arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 1]];
+  assert.equal(lastGoliathSlot.mesh.geometry, arenas.debrisGeos.goliath_gen_core);
+
+  fakeBoss.isAerial = false;
+  fakeBoss.isSerpentine = true;
+  const boaGen = {
+    alive: true,
+    hp: 10,
+    rotor: { visible: true },
+    dome: { visible: true },
+    group: new THREE.Group(),
+  };
+  fakeBoss.shieldGens.push(boaGen);
+  collisions.destroyShieldGen(boaGen);
+  const lastBoaSlot = arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 1]];
+  assert.equal(lastBoaSlot.mesh.geometry, arenas.debrisGeos.boa_gen_core);
+
+  const barbettePos = new THREE.Vector3(0, 8, -30);
+  combat.spawnBossSubpartDebris(barbettePos, 'barbette', 'goliath');
+  const barbTurretSlot =
+    arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 2]];
+  const barbCoreSlot = arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 1]];
+  assert.equal(barbTurretSlot.mesh.geometry, arenas.debrisGeos.goliath_barbette);
+  assert.equal(barbCoreSlot.mesh.geometry, arenas.debrisGeos.goliath_gen_core);
 
   const events = [];
   outbox.drain((ev) => events.push(ev.type));

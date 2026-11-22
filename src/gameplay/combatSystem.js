@@ -457,19 +457,20 @@ export function createCombatSystem({
     outbox.emit(SIM_EVENT.AUDIO_PART_SHEAR, panX, parts.length >= 2 ? 1 : 0);
   }
 
-  function spawnBossSubpartDebris(worldPos, kind = 'gen') {
+  function spawnBossSubpartDebris(worldPos, kind = 'gen', bossKey = 'bastion') {
     if (!debrisPool || !debrisGeos) return;
     const budget = getDebrisBudget();
     const qId = _qStep.identity();
+    const prefix = bossKey === 'boa' || bossKey === 'goliath' ? bossKey : 'bastion';
     if (kind === 'barbette') {
-      spawnEnemyDebrisChunk('boss_barbette', worldPos, qId, 1.0, 0.2, 1.0, 0.35, 16, 8.5, 0, 0, budget);
-      spawnEnemyDebrisChunk('boss_gen_shard', worldPos, qId, 0.9, -0.8, 0.7, 0.3, 15, 9.5, 0, 0, budget);
+      spawnEnemyDebrisChunk(`${prefix}_barbette`, worldPos, qId, 1.0, 0.2, 1.0, 0.35, 16, 8.5, 0, 0, budget);
+      spawnEnemyDebrisChunk(`${prefix}_gen_core`, worldPos, qId, 0.55, -0.8, 0.7, 0.3, 15, 9.5, 0, 0, budget);
       return;
     }
-    spawnEnemyDebrisChunk('boss_gen_ring', worldPos, qId, 1.05, 0.1, 1.05, 0.3, 17, 7.5, 0, 0, budget);
-    spawnEnemyDebrisChunk('boss_gen_shard', worldPos, qId, 1.0, -0.9, 0.75, 0.25, 16, 9.0, 0, 0, budget);
+    spawnEnemyDebrisChunk(`${prefix}_gen_ring`, worldPos, qId, 1.0, 0.15, 1.05, 0.3, 17, 7.5, 0, 0, budget);
+    spawnEnemyDebrisChunk(`${prefix}_gen_core`, worldPos, qId, 1.0, -0.85, 0.75, 0.25, 16, 9.0, 0, 0, budget);
     if (budget.maxChunksPerKill >= 4) {
-      spawnEnemyDebrisChunk('boss_gen_shard', worldPos, qId, 0.85, 0.9, 0.65, 0.35, 15, 9.5, 0, 0, budget);
+      spawnEnemyDebrisChunk(`${prefix}_gen_core`, worldPos, qId, 0.72, 0.85, 0.65, 0.35, 15, 9.5, 0, 0, budget);
     }
   }
 

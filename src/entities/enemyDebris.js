@@ -4,60 +4,67 @@ import { buildLoftedHull, buildSweptAirfoil, mergeColoredGeometry } from './loft
 
 const SHARED_ZERO_MASK = Object.freeze({ value: 0 });
 const SHARED_ZERO_SCORCH = Object.freeze({ value: 0 });
+const SHARED_ZERO_FLASH = Object.freeze({ value: 0 });
 
 /**
- * Injects zero-draw-call GPU bitmask part hiding (`aPartId` vs `uPartMask`) and progressive
- * armor scorch/ember shading (`uScorch`) into an enemy material.
- * Base (intact) and damaged material clones share the exact same `customProgramCacheKey`
- * so swapping on damage triggers zero WebGL program recompilations.
+ * Injects zero-draw-call GPU bitmask part hiding (`aPartId` vs `uPartMask`), crisp arcade impact
+ * flash (`uHitFlash`), and critical-only localized ember fissures (`uScorch > 0.62`) into an enemy
+ * material. Base (intact) and damaged clones share the exact same `customProgramCacheKey` (0 recompile).
  */
-export function applyEnemyDamageShader(mat, uPartMask, uScorch, keySuffix) {
+export function applyEnemyDamageShader(mat, uPartMask, uScorch, keySuffix, uHitFlash = null) {
   const maskUniform = uPartMask || SHARED_ZERO_MASK;
   const scorchUniform = uScorch || SHARED_ZERO_SCORCH;
+  const flashUniform = uHitFlash || SHARED_ZERO_FLASH;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPartMask = maskUniform;
     shader.uniforms.uScorch = scorchUniform;
+    shader.uniforms.uHitFlash = flashUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nattribute float aPartId;\nuniform float uPartMask;\nvarying float vPartHidden;'
+        '#include <common>\nattribute float aPartId;\nuniform float uPartMask;\nvarying float vPartHidden;\nvarying vec3 vLocalPos;'
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nfloat _pbit = floor(aPartId + 0.5);\nvPartHidden = _pbit > 0.5 ? floor(mod(uPartMask / exp2(_pbit), 2.0)) : 0.0;'
+        '#include <begin_vertex>\nvLocalPos = position;\nfloat _pbit = floor(aPartId + 0.5);\nvPartHidden = _pbit > 0.5 ? floor(mod(uPartMask / exp2(_pbit), 2.0)) : 0.0;'
       )
       .replace(
         '#include <project_vertex>',
         '#include <project_vertex>\nif (vPartHidden > 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }'
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uScorch;\nvarying float vPartHidden;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uScorch;\nuniform float uHitFlash;\nvarying float vPartHidden;\nvarying vec3 vLocalPos;'
+      )
       .replace(
         '#include <opaque_fragment>',
-        'if (vPartHidden > 0.5) discard;\nif (uScorch > 0.01) {\n  outgoingLight *= mix(1.0, 0.34, uScorch * 0.85);\n  float _ember = smoothstep(0.45, 0.98, uScorch);\n  outgoingLight += vec3(1.15, 0.32, 0.05) * _ember * 0.42;\n}\n#include <opaque_fragment>'
+        'if (vPartHidden > 0.5) discard;\nfloat _crit = smoothstep(0.62, 1.0, uScorch);\nif (_crit > 0.01) {\n  outgoingLight *= mix(1.0, 0.44, _crit * 0.72);\n  float _w = sin(vLocalPos.x * 3.1 + sin(vLocalPos.z * 2.4) * 1.6) + 0.65 * cos(vLocalPos.y * 4.2 - vLocalPos.z * 2.7);\n  float _crack = 1.0 - smoothstep(0.0, 0.16, abs(_w));\n  outgoingLight += vec3(1.8, 0.42, 0.07) * _crit * _crack * 0.9;\n}\nif (uHitFlash > 0.01) {\n  outgoingLight = mix(outgoingLight, vec3(1.85, 1.72, 1.48), uHitFlash * 0.58);\n}\n#include <opaque_fragment>'
       );
   };
-  mat.customProgramCacheKey = () => `enemy-part-dmg-v1-${keySuffix}`;
+  mat.customProgramCacheKey = () => `enemy-part-dmg-v2-${keySuffix}`;
   return mat;
 }
 
 /**
  * Attaches a lazy-swap damage rig to an enemy root group.
  * Intact enemies keep their shared global materials (+0 draw calls, +0 material switches);
- * damaged/mutilated enemies swap in pre-allocated clones sharing the same compiled WebGLProgram.
+ * damaged/mutilated/flashing enemies swap in pre-allocated clones sharing the same compiled WebGLProgram.
  */
 export function attachEnemyDamageRig(root, entries, nodeMap = null) {
   const uPartMask = { value: 0 };
   const uScorch = { value: 0 };
+  const uHitFlash = { value: 0 };
   const bindings = [];
   for (let i = 0; i < entries.length; i++) {
     const [mesh, baseMat, keySuffix] = entries[i];
-    const dmgMat = applyEnemyDamageShader(baseMat.clone(), uPartMask, uScorch, keySuffix);
+    const dmgMat = applyEnemyDamageShader(baseMat.clone(), uPartMask, uScorch, keySuffix, uHitFlash);
     bindings.push({ mesh, baseMat, dmgMat });
   }
   root.userData.damageRig = {
     uPartMask,
     uScorch,
+    uHitFlash,
     bindings,
     nodeMap: nodeMap || null,
     usingDamagedMats: false,
@@ -65,9 +72,16 @@ export function attachEnemyDamageRig(root, entries, nodeMap = null) {
   return root;
 }
 
+function syncRigNodes(nodeMap, mask) {
+  if (!nodeMap) return;
+  for (const [bitStr, node] of Object.entries(nodeMap)) {
+    if (node) node.visible = (mask & (1 << Number(bitStr))) === 0;
+  }
+}
+
 /**
- * Synchronizes GPU bitmask, scorch uniform, material swap, and articulated limb visibility
- * for an enemy slot (`O(1)` dirty-flag short-circuit when intact).
+ * Synchronizes GPU bitmask, hit flash, critical scorch uniform, material swap, and articulated
+ * limb visibility for an enemy slot (`O(1)` short-circuit when intact and not flashing).
  */
 export function syncEnemyDamageVisuals(e) {
   const rig = e?.mesh?.userData?.damageRig;
@@ -77,9 +91,12 @@ export function syncEnemyDamageVisuals(e) {
   }
   const mask = e.detachedMask || 0;
   const scorch = e.scorch || 0;
-  const needDmg = mask !== 0 || scorch > 0.01;
+  const flash = e.hitFlash > 0 ? Math.min(1, e.hitFlash / 0.1) : 0;
+  const needDmg = mask !== 0 || scorch > 0.62 || flash > 0.01;
   rig.uPartMask.value = mask;
   rig.uScorch.value = scorch;
+  rig.uHitFlash.value = flash;
+  e._hadHitFlash = flash > 0.01;
 
   if (needDmg !== rig.usingDamagedMats) {
     rig.usingDamagedMats = needDmg;
@@ -88,11 +105,7 @@ export function syncEnemyDamageVisuals(e) {
       b.mesh.material = needDmg ? b.dmgMat : b.baseMat;
     }
   }
-  if (rig.nodeMap) {
-    for (const [bitStr, node] of Object.entries(rig.nodeMap)) {
-      if (node) node.visible = (mask & (1 << Number(bitStr))) === 0;
-    }
-  }
+  syncRigNodes(rig.nodeMap, mask);
   e.dmgVisualDirty = false;
 }
 
@@ -384,22 +397,67 @@ function buildSector3GroundAndBossDebris(geos) {
   knee.dispose();
   shin.dispose();
 
-  // Boss subpart debris (Arbitrage 1A: shield generators + AA barbettes)
-  const bRing = new THREE.TorusGeometry(1.45, 0.16, 6, 14);
-  const bShard = new THREE.DodecahedronGeometry(0.95, 0);
-  const bTurret = new THREE.BoxGeometry(1.5, 0.9, 1.8);
-  const bBarrel = new THREE.CylinderGeometry(0.14, 0.18, 2.2, 6);
-  geos.boss_gen_ring = mergeColoredGeometry([[bRing, 0xf2b73b]]);
-  geos.boss_gen_shard = mergeColoredGeometry([[bShard, 0x45e8ff]]);
-  geos.boss_barbette = mergeColoredGeometry([
-    [bTurret, 0x3b4456],
-    [bBarrel, 0x262c36, [-0.35, 0.15, -1.4], [Math.PI / 2, 0, 0]],
-    [bBarrel, 0x262c36, [0.35, 0.15, -1.4], [Math.PI / 2, 0, 0]],
+  // Per-boss exact-silhouette subpart debris (matching IronBastionBoss, CanyonGoliathBoss, AmazonBoaBoss meshes)
+  const ibRing = new THREE.TorusGeometry(1.55, 0.14, 8, 16);
+  const ibCore = new THREE.OctahedronGeometry(1.15, 0);
+  const ibTurret = new THREE.CylinderGeometry(1.3, 1.75, 1.4, 10);
+  const ibBarrel = new THREE.CylinderGeometry(0.16, 0.22, 3.2, 8);
+  geos.bastion_gen_ring = mergeColoredGeometry([
+    [ibRing, 0xf2b73b],
+    [ibRing, 0x5c6b7e, null, [Math.PI / 2, 0, 0]],
   ]);
-  bRing.dispose();
-  bShard.dispose();
-  bTurret.dispose();
-  bBarrel.dispose();
+  geos.bastion_gen_core = mergeColoredGeometry([[ibCore, 0x45e8ff]]);
+  geos.bastion_barbette = mergeColoredGeometry([
+    [ibTurret, 0x5c6b7e, [0, -0.2, 0]],
+    [ibBarrel, 0x262c36, [-0.42, 0.2, -1.5], [Math.PI / 2, 0, 0]],
+    [ibBarrel, 0x262c36, [0.42, 0.2, -1.5], [Math.PI / 2, 0, 0]],
+  ]);
+  ibRing.dispose();
+  ibCore.dispose();
+  ibTurret.dispose();
+  ibBarrel.dispose();
+
+  const cgRing = new THREE.TorusGeometry(2.35, 0.26, 8, 18);
+  const cgOuter = new THREE.TorusGeometry(3.15, 0.14, 8, 18);
+  const cgCore = new THREE.OctahedronGeometry(1.5, 1);
+  const cgTurret = new THREE.CylinderGeometry(0.9, 1.15, 1.1, 8);
+  const cgBarrel = new THREE.CylinderGeometry(0.22, 0.28, 2.6, 6);
+  geos.goliath_gen_ring = mergeColoredGeometry([
+    [cgRing, 0xe038c4],
+    [cgOuter, 0xb8299e, null, [0.45, 0.3, 0]],
+  ]);
+  geos.goliath_gen_core = mergeColoredGeometry([[cgCore, 0xff6ee2]]);
+  geos.goliath_barbette = mergeColoredGeometry([
+    [cgTurret, 0xa84c28],
+    [cgBarrel, 0x2b303a, [-0.36, 0.15, -1.2], [Math.PI / 2, 0, 0]],
+    [cgBarrel, 0x2b303a, [0.36, 0.15, -1.2], [Math.PI / 2, 0, 0]],
+  ]);
+  cgRing.dispose();
+  cgOuter.dispose();
+  cgCore.dispose();
+  cgTurret.dispose();
+  cgBarrel.dispose();
+
+  const boaRing = new THREE.TorusGeometry(2.05, 0.22, 8, 16);
+  const boaOuter = new THREE.TorusGeometry(2.75, 0.13, 8, 18);
+  const boaCore = new THREE.OctahedronGeometry(1.3, 1);
+  const boaTurret = new THREE.CylinderGeometry(0.85, 1.05, 1.0, 8);
+  const boaBarrel = new THREE.CylinderGeometry(0.2, 0.26, 2.4, 6);
+  geos.boa_gen_ring = mergeColoredGeometry([
+    [boaRing, 0x22d964],
+    [boaOuter, 0xe8a825, null, [0.4, 0.35, 0]],
+  ]);
+  geos.boa_gen_core = mergeColoredGeometry([[boaCore, 0x4ef786]]);
+  geos.boa_barbette = mergeColoredGeometry([
+    [boaTurret, 0x3f6a34],
+    [boaBarrel, 0xc49830, [-0.34, 0.14, -1.1], [Math.PI / 2, 0, 0]],
+    [boaBarrel, 0xc49830, [0.34, 0.14, -1.1], [Math.PI / 2, 0, 0]],
+  ]);
+  boaRing.dispose();
+  boaOuter.dispose();
+  boaCore.dispose();
+  boaTurret.dispose();
+  boaBarrel.dispose();
 }
 
 /**
