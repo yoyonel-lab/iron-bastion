@@ -192,7 +192,7 @@ async function main() {
       {
         key: 'r1',
         run: () => runSession(base, 'PHASE1', phase1Actions, 'phase1.png'),
-        verify: (r) => phaseOk(r, 1, () => true),
+        verify: (r) => phaseOk(r, 1, () => Boolean(r.pre?.startVisible && r.pre?.attractMode)),
       },
       {
         key: 'r2',

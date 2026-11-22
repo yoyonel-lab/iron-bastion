@@ -12,6 +12,7 @@ paths = [
   '''^docs/\.vitepress/cache/''',
   '''^benchmarks/runs/.*/traces/''',
   '''^benchmarks/runs/.*/screenshots/''',
+  '''^artifacts/''',
   '''^repomix-.*\.md$''',
 ]
 

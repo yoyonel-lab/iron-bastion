@@ -89,8 +89,7 @@ function buildWorldEntities(gfx) {
 async function resolveAttractReplayData() {
   try {
     if (window.__CAMPAIGN_REPLAY_PROMISE__) {
-      const preloaded = await window.__CAMPAIGN_REPLAY_PROMISE__;
-      if (preloaded) return preloaded;
+      return await window.__CAMPAIGN_REPLAY_PROMISE__;
     }
     const res = await fetch(ATTRACT_REPLAY_URL);
     return res.ok ? await res.json() : null;

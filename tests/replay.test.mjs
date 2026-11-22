@@ -508,3 +508,22 @@ test('Attract-mode replay loops silently, filters UI/audio outbox events, and st
   assert.equal(g.state.fireHeld, false);
   assert.equal(g.state.rmbHeld, false);
 });
+
+test('Deploy script ships all runtime assets (incl. replays/*.replay.json) and gitleaks ignores artifacts/', async () => {
+  const { readFileSync } = await import('node:fs');
+  const deploySh = readFileSync(new URL('../scripts/deploy_o2switch.sh', import.meta.url), 'utf8');
+  for (const required of [
+    '--include="/index.html"',
+    '--include="/.htaccess"',
+    '--include="/replays/"',
+    '--include="/replays/*.replay.json"',
+    '--include="/styles/**"',
+    '--include="/src/**"',
+    '--include="/vendor/**"',
+    'replays/campaign.replay.json',
+  ]) {
+    assert.ok(deploySh.includes(required), `deploy_o2switch.sh missing required runtime asset rule: ${required}`);
+  }
+  const gitleaks = readFileSync(new URL('../.gitleaks.toml', import.meta.url), 'utf8');
+  assert.ok(gitleaks.includes('^artifacts/'), '.gitleaks.toml must exclude gitignored local artifacts/');
+});

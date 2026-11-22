@@ -44,7 +44,7 @@ export function createHaptics(settings, nav = globalThis.navigator) {
   const pulse = (key) => {
     if (!settings.haptics) return;
     const fx = HAPTIC_EFFECTS[key];
-    if (supported) nav.vibrate(fx.vibe);
+    if (supported && nav.userActivation?.hasBeenActive !== false) nav.vibrate(fx.vibe);
     rumblePads(nav, fx);
   };
   return {

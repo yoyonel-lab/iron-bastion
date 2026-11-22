@@ -80,19 +80,42 @@ function isRelevantConsoleError(params) {
   return params.type === 'error' || txt.includes('WebGL') || txt.includes('THREE');
 }
 
+function isIgnoredAssetUrl(url) {
+  return Boolean(url?.endsWith('/favicon.ico'));
+}
+
+function recordCdpError(msg, onConsole, errors) {
+  const { method, params } = msg;
+  if (method === 'Runtime.exceptionThrown') {
+    errors.push('EXCEPTION: ' + JSON.stringify(params.exceptionDetails));
+    return;
+  }
+  if (method === 'Runtime.consoleAPICalled') {
+    if (onConsole) onConsole(params, errors);
+    else if (isRelevantConsoleError(params))
+      errors.push(`${params.type.toUpperCase()}: ${JSON.stringify(params.args)}`);
+    return;
+  }
+  if (method === 'Network.responseReceived') {
+    const resp = params?.response;
+    if (resp && resp.status >= 400 && !isIgnoredAssetUrl(resp.url))
+      errors.push(`HTTP ${resp.status}: ${resp.url}`);
+    return;
+  }
+  if (method === 'Network.loadingFailed' && !params?.canceled) {
+    errors.push(`NET_FAIL: ${params?.errorText || 'unknown'} (${params?.type || ''})`);
+    return;
+  }
+  if (method === 'Log.entryAdded' && params?.entry?.level === 'error' && !isIgnoredAssetUrl(params.entry.url)) {
+    errors.push(`LOG_ERROR: ${params.entry.text} (${params.entry.url || ''})`);
+  }
+}
+
 function createCdpClient(ws, onConsole = null) {
   let id = 1;
   const errors = [];
   ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push('EXCEPTION: ' + JSON.stringify(msg.params.exceptionDetails));
-    } else if (msg.method === 'Runtime.consoleAPICalled') {
-      if (onConsole) onConsole(msg.params, errors);
-      else if (isRelevantConsoleError(msg.params)) {
-        errors.push(`${msg.params.type.toUpperCase()}: ${JSON.stringify(msg.params.args)}`);
-      }
-    }
+    recordCdpError(JSON.parse(ev.data), onConsole, errors);
   });
 
   const call = (method, params = {}) =>
@@ -183,6 +206,8 @@ export async function openSession(
 
   await client.call('Runtime.enable');
   await client.call('Page.enable');
+  await client.call('Network.enable');
+  await client.call('Log.enable');
   await client.call('Emulation.setDeviceMetricsOverride', {
     width: viewport.width,
     height: viewport.height,
@@ -207,7 +232,8 @@ export async function waitForGame(evalJS) {
         gameLoaded: typeof window.__IRON_BASTION__ !== "undefined",
         canvasW: c ? c.width : 0,
         canvasH: c ? c.height : 0,
-        startVisible: document.getElementById("start-screen").classList.contains("active")
+        startVisible: document.getElementById("start-screen").classList.contains("active"),
+        attractMode: Boolean(window.__IRON_BASTION__?.state?.attractMode)
       };
     })()`);
     if (pre && pre.ready === 'complete' && pre.gameLoaded && pre.canvasW > 0) break;
