@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
-import { createWakeRibbonMaterial } from '../graphics/waterShaders.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 export { createWaspMesh, createPiranhaMesh, createCaymanMesh } from './amazonEnemies.js';
@@ -102,12 +101,6 @@ function getEnemyAssets(textures) {
       null,
       'skimmer-body'
     ),
-    skimmerWakeMat: createWakeRibbonMaterial({
-      foamTex: textures.oceanFoamMap || textures.oceanNormalMap,
-      foamColor: 0xd0eef6,
-      shallowColor: 0x167884,
-      opacity: 0.9,
-    }),
     skimmerCanopyMat: applyHorizonDissolve(
       new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.skimmerCanopy) })
     ),
@@ -116,7 +109,6 @@ function getEnemyAssets(textures) {
       { z: -0.5, hw: 0.36, topY: 0.38, chineY: 0.06, botY: -0.18 },
       { z: 1.9, hw: 0.3, topY: 0.3, chineY: 0.04, botY: -0.16 },
     ]),
-    skimmerWakeGeo: new THREE.PlaneGeometry(0.65, 5.5),
     skimmerBridgeGeo: buildSweptAirfoil([-0.9, 0.22, -0.6], 1.7, 0.22, [0.9, 0.22, -0.6], 1.7, 0.22),
     skimmerCanopyGeo: new THREE.OctahedronGeometry(0.28, 0),
 
@@ -252,10 +244,6 @@ function buildPreMergedEnemyGeos(a) {
     ],
     { withPartId: true }
   );
-  a.skimmerMergedWakeGeo = mergeStaticGeometry([
-    [a.skimmerWakeGeo, [-1.45, -0.36, 3.2], [-Math.PI / 2, 0, -0.22]],
-    [a.skimmerWakeGeo, [1.45, -0.36, 3.2], [-Math.PI / 2, 0, 0.22]],
-  ]);
   a.crawlerMergedHullGeo = mergeStaticGeometry([[a.crawlerHullGeo, null, null, 0]], { withPartId: true });
   a.crawlerMergedDarkGeo = mergeStaticGeometry(
     [
@@ -265,10 +253,6 @@ function buildPreMergedEnemyGeos(a) {
     ],
     { withPartId: true }
   );
-  a.crawlerMergedWakeGeo = mergeStaticGeometry([
-    [a.skimmerWakeGeo, [-1.45, -0.38, 2.8], [-Math.PI / 2, 0, -0.16]],
-    [a.skimmerWakeGeo, [1.45, -0.38, 2.8], [-Math.PI / 2, 0, 0.16]],
-  ]);
   a.gunshipMergedBodyGeo = mergeStaticGeometry(
     [
       [a.gunshipHullGeo, null, null, 0],
@@ -343,10 +327,9 @@ export function createHydroSkimmerMesh(textures) {
   if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
   const g = new THREE.Group();
   const body = new THREE.Mesh(a.skimmerMergedBodyGeo, a.skimmerMat);
-  const wake = new THREE.Mesh(a.skimmerMergedWakeGeo, a.skimmerWakeMat);
   const canopy = new THREE.Mesh(a.skimmerCanopyGeo, a.skimmerCanopyMat);
   canopy.position.set(0, 0.42, -0.2);
-  g.add(body, wake, canopy);
+  g.add(body, canopy);
   attachEnemyDamageRig(g, [[body, a.skimmerMat, 'skimmer-body']]);
   return freezeStaticMatrices(g);
 }
@@ -357,10 +340,9 @@ export function createCrawlerMesh(textures) {
   const g = new THREE.Group();
   const hull = new THREE.Mesh(a.crawlerMergedHullGeo, a.crawlerSandMat);
   const dark = new THREE.Mesh(a.crawlerMergedDarkGeo, a.crawlerDarkMat);
-  const wake = new THREE.Mesh(a.crawlerMergedWakeGeo, a.skimmerWakeMat);
   const visor = new THREE.Mesh(a.crawlerVisorGeo, a.crawlerVisorMat);
   visor.position.set(0, 1.08, -1.04);
-  g.add(hull, dark, wake, visor);
+  g.add(hull, dark, visor);
   attachEnemyDamageRig(g, [
     [hull, a.crawlerSandMat, 'crawler-sand'],
     [dark, a.crawlerDarkMat, 'crawler-dark'],

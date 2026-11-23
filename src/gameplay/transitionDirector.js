@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, getStateCaps } from '../core/gameFsm.js';
+import { SHIP_HITBOX } from '../core/hitboxes.js';
 import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
+import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
 
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -148,6 +150,39 @@ export function createTransitionDirector({
       state.timeScale = 0.65;
       onDeathDetonate();
       emitExposure(0.38);
+      const waterY = state.plateauY || 0;
+      if (
+        outbox &&
+        kin.shipPos.y <= waterY + 2.5 &&
+        isOverWater(
+          kin.shipPos.x,
+          kin.shipPos.z - (state.worldScrollZ || 0),
+          state.level || 1,
+          state.jungleMix || 0
+        )
+      ) {
+        const shipRad = Math.sqrt(SHIP_HITBOX.hx * SHIP_HITBOX.hz);
+        const prof = computeSplashProfile(shipRad, Math.max(Math.abs(kin.shipVel.y), 22), 1.3);
+        outbox.emit(
+          SIM_EVENT.VFX_WATER_SPLASH,
+          kin.shipPos.x,
+          waterY,
+          kin.shipPos.z,
+          prof.width,
+          'arwing',
+          '',
+          '',
+          prof.height,
+          SHIP_HITBOX.hx,
+          SHIP_HITBOX.hz
+        );
+        outbox.emit(
+          SIM_EVENT.AUDIO_WATER_SPLASH,
+          clamp(kin.shipPos.x / 18, -1, 1),
+          6,
+          clamp(prof.width / 2.2, 1.0, 3.0)
+        );
+      }
     },
   };
 

@@ -5,7 +5,8 @@ import { nextGameplayRandom, nextVfxRandom } from '../core/rng.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
-import { computeEnemyWingFlap } from '../physics/geometry.js';
+import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
+import { computeEnemyWingFlap, computeOobAabbExtents, forEachEnemyHitbox } from '../physics/geometry.js';
 import {
   fireEnemyAttack,
   getEnemyMaxHp,
@@ -103,8 +104,84 @@ export function createCombatSystem({
     ringPoolList,
   } = arenas;
   let damageVfxTimer = 0;
+  let lastSplashAudioAt = -10;
   const bossGenProxy = { isBossGen: true, gen: null, currPos: new THREE.Vector3(), alive: true, genId: 1 };
   const bossCoreProxy = { isBossCore: true, currPos: new THREE.Vector3(), alive: true, genId: 1 };
+
+  const _fpScratch = { hx: 0.5, hz: 0.5 };
+  const _fpHalf = [0, 0, 0];
+  const _mFpRot = new THREE.Matrix4();
+
+  function measureDebrisFootprint(d, out) {
+    const geo = d?.mesh?.geometry;
+    const sc = d?.scale || 1;
+    if (!geo) {
+      out.hx = 0.5 * sc;
+      out.hz = 0.5 * sc;
+      return out;
+    }
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const lx = ((bb.max.x - bb.min.x) * 0.5 || 0.35) * sc;
+    const ly = ((bb.max.y - bb.min.y) * 0.5 || 0.35) * sc;
+    const lz = ((bb.max.z - bb.min.z) * 0.5 || 0.35) * sc;
+    _mFpRot.makeRotationFromQuaternion(d.currQuat);
+    const el = _mFpRot.elements;
+    out.hx = Math.abs(el[0]) * lx + Math.abs(el[4]) * ly + Math.abs(el[8]) * lz;
+    out.hz = Math.abs(el[2]) * lx + Math.abs(el[6]) * ly + Math.abs(el[10]) * lz;
+    return out;
+  }
+
+  function measureEnemyFootprint(e, pos, out) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let any = false;
+    forEachEnemyHitbox(
+      e,
+      (obb) => {
+        any = true;
+        computeOobAabbExtents(obb, _fpHalf);
+        const ex = _fpHalf[0];
+        const ez = _fpHalf[2];
+        if (obb.center.x - ex < minX) minX = obb.center.x - ex;
+        if (obb.center.x + ex > maxX) maxX = obb.center.x + ex;
+        if (obb.center.z - ez < minZ) minZ = obb.center.z - ez;
+        if (obb.center.z + ez > maxZ) maxZ = obb.center.z + ez;
+        return false;
+      },
+      pos,
+      e.currQuat,
+      true
+    );
+    if (any) {
+      out.hx = Math.max(0.4, (maxX - minX) * 0.5);
+      out.hz = Math.max(0.4, (maxZ - minZ) * 0.5);
+    } else {
+      const r = Math.max(0.6, e.radius || 2.0);
+      out.hx = r;
+      out.hz = r;
+    }
+    return out;
+  }
+
+  function emitWaterSplash(x, waterY, z, densityMul = 1.0, impactVy = 16.0, objHx = 0.8, objHz = 0.8, tag = '') {
+    if (z < -170 || z > 24) return;
+    const worldZ = z - (state.worldScrollZ || 0);
+    if (!isOverWater(x, worldZ, state.level || 1, state.jungleMix || 0)) return;
+    const objRadius = Math.sqrt(Math.max(0.04, objHx * objHz));
+    const prof = computeSplashProfile(objRadius, impactVy, densityMul);
+    outbox.emit(SIM_EVENT.VFX_WATER_SPLASH, x, waterY, z, prof.width, tag, '', '', prof.height, objHx, objHz);
+    const now = state.simTime || 0;
+    if (now - lastSplashAudioAt >= 0.07) {
+      lastSplashAudioAt = now;
+      const panX = clamp((x - kin.shipPos.x) / 18, -1, 1);
+      const dist = Math.hypot(x - kin.shipPos.x, waterY - kin.shipPos.y, z - kin.shipPos.z);
+      const audioScale = clamp(prof.width / 2.2, 0.35, 3.6);
+      outbox.emit(SIM_EVENT.AUDIO_WATER_SPLASH, panX, dist, audioScale);
+    }
+  }
 
   let hitEnemies = null;
   let hitBoss = null;
@@ -466,6 +543,7 @@ export function createCombatSystem({
     d.life = budget.debrisLifeSec;
     d.sparkInterval = budget.sparkIntervalSec;
     d.sparkTimer = 0.09;
+    d.splashed = false;
   }
 
   function spawnShearedEnemyParts(e, parts) {
@@ -513,6 +591,16 @@ export function createCombatSystem({
     );
   }
 
+  function emitEnemyDetonationSplash(e, pos, isHeavy) {
+    const surfaceCraft = isSurfaceEnemy(e.kind);
+    const waterY = e.floorY ?? (state.plateauY || 0);
+    if (!surfaceCraft && pos.y > waterY + 3.4) return;
+    const impactVy = Math.abs(e.agonyVelY || 0) > 1 ? Math.abs(e.agonyVelY) : surfaceCraft ? 14 : 18;
+    const density = e.kind === 'frigate' ? 1.12 : isHeavy ? 1.08 : surfaceCraft ? 1.02 : 0.96;
+    const fp = measureEnemyFootprint(e, pos, _fpScratch);
+    emitWaterSplash(pos.x, waterY, pos.z, density, impactVy, fp.hx, fp.hz, e.kind || 'enemy');
+  }
+
   function detonateEnemy(pool, e, cause = 'instant') {
     const budget = getDebrisBudget();
     const maxChunks = cause === 'nova' ? budget.maxChunksPerNova : budget.maxChunksPerKill;
@@ -542,6 +630,7 @@ export function createCombatSystem({
     _vA.copy(e.currPos);
     const isHeavy = e.kind === 'frigate' || e.kind === 'gunship' || e.kind === 'cayman';
     const fbScale = e.kind === 'frigate' ? 2.2 : isHeavy ? 1.55 : cause === 'nova' ? 1.45 : 1.15;
+    emitEnemyDetonationSplash(e, _vA, isHeavy);
     resetEnemyDamageState(e, e.maxHp);
     pool.releaseSlotIndex(e.poolIdx);
     spawnFireball(_vA, fbScale, e.kind === 'frigate');
@@ -705,6 +794,7 @@ export function createCombatSystem({
     d.life = 2.2;
     d.sparkInterval = 0.14;
     d.sparkTimer = 0.08;
+    d.splashed = false;
   }
 
   function resolveShearComms(detachedIds, parts) {
@@ -784,9 +874,18 @@ export function createCombatSystem({
     }
   }
 
+  function emitDebrisWaterSplash(d, waterY) {
+    d.splashed = true;
+    const density = d.isPlayerDebris ? 0.96 : 0.85;
+    const fp = measureDebrisFootprint(d, _fpScratch);
+    const tag = d.isPlayerDebris ? 'arwing_debris' : d.partId || 'debris';
+    emitWaterSplash(d.currPos.x, waterY, d.currPos.z, density, Math.abs(d.vel.y), fp.hx, fp.hz, tag);
+  }
+
   function stepDebris(dt) {
     if (!debrisPool) return;
-    const floorY = (state.plateauY || 0) - 2.0;
+    const waterY = state.plateauY || 0;
+    const floorY = waterY - 2.0;
     for (let i = debrisPool.activeCount - 1; i >= 0; i--) {
       const d = debrisPool.slots[debrisPool.activeIndices[i]];
       d.age += dt;
@@ -795,6 +894,9 @@ export function createCombatSystem({
       _euler.set(d.angVel.x * dt, d.angVel.y * dt, d.angVel.z * dt, 'YXZ');
       _qStep.setFromEuler(_euler);
       d.currQuat.multiply(_qStep).normalize();
+      if (!d.splashed && d.currPos.y <= waterY) {
+        emitDebrisWaterSplash(d, waterY);
+      }
       d.sparkTimer -= dt;
       if (d.sparkTimer <= 0 && d.age < 1.1) {
         d.sparkTimer = d.sparkInterval || 0.14;

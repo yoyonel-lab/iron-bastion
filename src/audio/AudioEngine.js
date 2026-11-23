@@ -38,6 +38,7 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     [SIM_EVENT.AUDIO_ROLL]: () => sound?.playBarrelRoll?.(),
     [SIM_EVENT.AUDIO_PART_SHEAR]: (e) => sound?.playPartShear?.(e.a, Boolean(e.b)),
     [SIM_EVENT.AUDIO_PART_REPAIR]: () => sound?.playPartRepair?.(),
+    [SIM_EVENT.AUDIO_WATER_SPLASH]: (e) => sound?.playWaterSplash?.(e.a, e.b, e.c),
   };
 
   function processOutboxEvent(slot) {

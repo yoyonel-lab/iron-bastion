@@ -284,6 +284,121 @@ async function captureLot1(session) {
   await waitFrames(call, 2);
   snapshots.lot3_s3_bank_isolation.shot = await captureScreenshot(call, outDir, 'lot3_s3_raft_noclip.png');
 
+  // 11. Lot 4: S1 Offshore surface craft destruction + debris water impact splash (clear sightline)
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission({ startLevel: 1, jumpToBoss: false });
+    g.state.invulnTimer = 9999;
+    for (let i = 0; i < 65; i++) g.stepDeterministicFrame(1, false);
+    g.kin.shipPos.set(0, 8.2, 0);
+    g.kin.shipPrevPos.set(0, 8.2, 0);
+    g.waterVfx?.reset?.();
+    g.stepDeterministicFrame(1, true);
+    // Spawn & shatter a hydro-skimmer + secondary debris splash in open water ahead
+    const sk = g.arenas.acquireEnemy('skimmer');
+    sk.currPos.set(-6.0, 0.8, -36);
+    sk.prevPos.copy(sk.currPos);
+    sk.floorY = 0;
+    sk.hp = 10;
+    sk.maxHp = 24;
+    sk.mesh.visible = true;
+    g.shatterEnemy(sk, 'instant');
+    g.waterVfx?.spawnSplash?.(5.8, 0, -28, 1.9, 2.0, 0);
+    for (let i = 0; i < 11; i++) {
+      g.kin.shipPos.set(0, 8.2, 0);
+      g.kin.shipPrevPos.set(0, 8.2, 0);
+      g.stepDeterministicFrame(1, true);
+    }
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot4_s1_splash_impact = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      waterVfx: g.waterVfx?.getStats?.() ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+  snapshots.lot4_s1_splash_impact.shot = await captureScreenshot(call, outDir, 'lot4_s1_splash_impact.png');
+
+  // 12. Lot 4: S2 Red Canyon emerald rapids + crashing enemy splash (Star Fox Screenshot 5 parity)
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.enterLevel2();
+    g.state.invulnTimer = 9999;
+    g.state.biomeMix = 1.0;
+    g.state.jungleMix = 0.0;
+    for (let i = 0; i < 55; i++) g.stepDeterministicFrame(1, false);
+    g.kin.shipPos.set(-4.0, 7.6, 0);
+    g.kin.shipPrevPos.set(-4.0, 7.6, 0);
+    g.waterVfx?.reset?.();
+    g.stepDeterministicFrame(1, true);
+    g.waterVfx?.spawnSplash?.(4.5, 0, -32, 2.1, 2.2, 1.0);
+    g.waterVfx?.spawnSplash?.(-5.8, 0, -48, 1.4, 1.5, 1.0);
+    for (let i = 0; i < 11; i++) {
+      g.kin.shipPos.set(-4.0, 7.6, 0);
+      g.kin.shipPrevPos.set(-4.0, 7.6, 0);
+      g.stepDeterministicFrame(1, true);
+    }
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot4_s2_canyon_splash = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      waterVfx: g.waterVfx?.getStats?.() ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+  snapshots.lot4_s2_canyon_splash.shot = await captureScreenshot(call, outDir, 'lot4_s2_canyon_splash.png');
+
+  // 13. Lot 4: S1 Iron Bastion Boss SINKING hull water geysers + drain to 0 dc check
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.enterPhase2Boss(1);
+    g.state.invulnTimer = 9999;
+    g.state.biomeMix = 0.0;
+    g.state.jungleMix = 0.0;
+    g.waterVfx?.reset?.();
+    g.boss.subPhase = 'SINKING';
+    g.boss.sinkTimer = 0.01;
+    for (let i = 0; i < 48; i++) g.stepDeterministicFrame(1, true);
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot4_s1_boss_sinking = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      bossSubPhase: g.boss.subPhase,
+      waterVfx: g.waterVfx?.getStats?.() ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+  snapshots.lot4_s1_boss_sinking.shot = await captureScreenshot(call, outDir, 'lot4_s1_boss_sinking.png');
+
+  // 14. Lot 4: Calm high-altitude drain check -> 0 splash draw calls after 1.4s
+  snapshots.lot4_splash_drain = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission({ startLevel: 1, jumpToBoss: false });
+    g.state.invulnTimer = 9999;
+    g.waterVfx?.reset?.();
+    g.kin.shipPos.set(0, 14.5, 0);
+    g.kin.shipPrevPos.set(0, 14.5, 0);
+    g.stepDeterministicFrame(1, true);
+    g.waterVfx?.spawnSplash?.(0, 0, -40, 1.5, 1.5, 0);
+    g.stepDeterministicFrame(1, true);
+    const activeBefore = g.waterVfx?.getStats?.()?.splashActive ?? -1;
+    for (let i = 0; i < 90; i++) {
+      g.kin.shipPos.set(0, 14.5, 0);
+      g.kin.shipPrevPos.set(0, 14.5, 0);
+      g.stepDeterministicFrame(1, true);
+    }
+    return {
+      activeBefore,
+      after: g.waterVfx?.getStats?.() ?? null,
+      splashColVisible: g.waterVfx?.splashColInst?.visible ?? null,
+      splashRingVisible: g.waterVfx?.splashRingInst?.visible ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+
   return snapshots;
 }
 

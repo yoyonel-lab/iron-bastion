@@ -113,8 +113,8 @@ export function createGameLoop({
       speedLines,
       arenas,
     });
-    waterVfx?.update?.({ dt: renderDt, state, arwing, renderScrollZ });
-    onAfterInterpolate();
+    waterVfx?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ });
+    onAfterInterpolate(renderScrollZ);
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
     const subStart = performance.now();

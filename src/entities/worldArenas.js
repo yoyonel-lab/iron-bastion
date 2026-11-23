@@ -273,6 +273,7 @@ export function createWorldArenas(dynamicGroup, textures) {
       life: 2.2,
       sparkTimer: 0,
       sparkInterval: 0.14,
+      splashed: false,
     };
   });
 

@@ -58,7 +58,12 @@ function updateSectorBannerDom(doc, e) {
   }
 }
 
-const ATTRACT_VISUAL_EVENTS = new Set([SIM_EVENT.EXPOSURE_PULSE, SIM_EVENT.DESATURATE, SIM_EVENT.FOG_NEAR]);
+const ATTRACT_VISUAL_EVENTS = new Set([
+  SIM_EVENT.EXPOSURE_PULSE,
+  SIM_EVENT.DESATURATE,
+  SIM_EVENT.FOG_NEAR,
+  SIM_EVENT.VFX_WATER_SPLASH,
+]);
 
 /**
  * Presentation-layer consumer draining the simulation outbox into WebAudio,
@@ -74,6 +79,7 @@ export function createOutboxConsumer({
   onExposurePulse = () => {},
   onDesaturate = () => {},
   onFogNear = () => {},
+  onWaterSplash = () => {},
 } = {}) {
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
 
@@ -88,6 +94,8 @@ export function createOutboxConsumer({
     [SIM_EVENT.EXPOSURE_PULSE]: (e) => onExposurePulse(e.a),
     [SIM_EVENT.DESATURATE]: (e) => onDesaturate(e.a),
     [SIM_EVENT.FOG_NEAR]: (e) => onFogNear(e.a),
+    [SIM_EVENT.VFX_WATER_SPLASH]: (e) =>
+      onWaterSplash(e.a, e.b, e.c, e.d, e.e || e.d, e.f || 0, e.g || 0, e.s1 || ''),
     [SIM_EVENT.DAMAGE_VIGNETTE]: (e) => {
       const el = doc?.getElementById('damage-vignette');
       if (el) el.style.opacity = String(e.a);

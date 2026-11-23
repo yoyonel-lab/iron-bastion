@@ -323,7 +323,7 @@ test('precompileSceneShadersAsync uses time-budgeted sync slicing without KHR_pa
     { sceneryLists: [scenery], includeEnv: true, includeVistaRings: 0 },
     { batchSize: 4, yieldMs: 0 }
   );
-  assert.equal(asyncCalls, 6 + 4 + 1);
+  assert.equal(asyncCalls, 6 + 7 + 1);
 });
 
 test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles, dying & shipDestroyed states', () => {

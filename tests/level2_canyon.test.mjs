@@ -60,7 +60,7 @@ test('Level 2 enemy meshes (crawler, gunship, interceptor) build valid Three.js 
   const gunship = createGunshipMesh(tex);
   const interceptor = createInterceptorMesh(tex);
 
-  assert.ok(crawler.children.length >= 4);
+  assert.ok(crawler.children.length >= 3);
   assert.ok(gunship.children.length >= 4);
   assert.ok(interceptor.children.length >= 3);
 });

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { applyHorizonDissolve } from '../graphics/materials.js';
-import { createWakeRibbonMaterial } from '../graphics/waterShaders.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 
@@ -109,12 +108,6 @@ function createMatSet(textures) {
       })
     ),
     amberGlowMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 1.65, 0.22) })),
-    wakeMat: createWakeRibbonMaterial({
-      foamTex: textures.oceanFoamMap || textures.oceanNormalMap,
-      foamColor: 0xccece8,
-      shallowColor: 0x105c54,
-      opacity: 0.88,
-    }),
     spiderGoldMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({
         color: 0xffde96,
@@ -284,11 +277,6 @@ function buildCaymanParts(c) {
   c.caymanEyeGeo = mergeStaticGeometry([
     [eyeGeo, [-0.54, 0.82, -1.42]],
     [eyeGeo, [0.54, 0.82, -1.42]],
-  ]);
-  const wakeGeo = new THREE.PlaneGeometry(0.7, 5.8);
-  c.caymanWakeGeo = mergeStaticGeometry([
-    [wakeGeo, [-1.6, -0.35, 3.1], [-Math.PI / 2, 0, -0.22]],
-    [wakeGeo, [1.6, -0.35, 3.1], [-Math.PI / 2, 0, 0.22]],
   ]);
 }
 
@@ -475,7 +463,6 @@ export function createPiranhaMesh(textures) {
     bodyMesh,
     new THREE.Mesh(c.caymanUpperTeethGeo, c.toothMat),
     new THREE.Mesh(c.caymanEyeGeo, c.amberGlowMat),
-    new THREE.Mesh(c.caymanWakeGeo, c.wakeMat),
     jawPivot
   );
   freezeStaticMatrices(rig, [jawPivot]);

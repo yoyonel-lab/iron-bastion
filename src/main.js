@@ -263,6 +263,7 @@ async function boot() {
     return rawStartMission(opts);
   };
 
+  let st4dDebugRef = null;
   const outboxConsumer = createOutboxConsumer({
     audioEngine: audio,
     comms,
@@ -271,6 +272,11 @@ async function boot() {
     onExposurePulse: gfx.setExposurePulse,
     onDesaturate: gfx.setDesaturate,
     onFogNear: gfx.setFogNear,
+    onWaterSplash: (x, y, z, widthScale, heightScale, objHx, objHz, tag) => {
+      const scrollZ = state.worldScrollZ || 0;
+      waterVfx?.spawnSplash?.(x, y, z, widthScale, heightScale, state.biomeMix || 0, scrollZ);
+      st4dDebugRef?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
+    },
   });
 
   const hud = createHudController({
@@ -332,6 +338,7 @@ async function boot() {
     physicsEngine: sim.physicsEngine,
     stepEnemyMotion,
   });
+  st4dDebugRef = st4dDebug;
   if (window.location.search.includes('st4d=1')) st4dDebug.setEnabled(true);
   uiPanelRef.toggleSt4dDebug = st4dDebug.toggle;
 
@@ -368,8 +375,8 @@ async function boot() {
       if (!state.attractMode) comms.updateComms(dt);
       revealInspector?.tick(dt);
     },
-    onAfterInterpolate: () => {
-      st4dDebug.update();
+    onAfterInterpolate: (renderScrollZ) => {
+      st4dDebug.update(renderScrollZ);
       analysisOverlay.render();
       revealInspector?.render();
     },
@@ -427,6 +434,7 @@ async function boot() {
       renderer,
       oceanUniforms,
       waterVfx,
+      st4dDebug,
       sound: audio.sound,
       touch,
       gamepad,

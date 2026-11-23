@@ -132,6 +132,7 @@ export class SoundEngine {
     this.lastLowShieldAt = -10;
     this.lastEnemyShotAt = -10;
     this.lastHitAt = -10;
+    this.lastSplashAt = -10;
     this.voiceEndTimes = [];
     this.bgmVoiceEndTimes = [];
     this.peakVoices = 0;
@@ -1571,6 +1572,40 @@ export class SoundEngine {
       this._playExplosionBurst(sink, t, 0.32, 1950, 0.24, 0.46);
       this._playExplosionBurst(sink, t, 0.55, 1400, 0.22, 0.56);
     }
+  }
+
+  playWaterSplash(panX = 0, dist = 0, scale = 1.0) {
+    if (!this.ctx || this.muted || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    if (t - (this.lastSplashAt || -10) < 0.08 || !this._canSpawnVoice(false)) return;
+    this.lastSplashAt = t;
+    const sc = clamp(scale || 1.0, 0.5, 3.0);
+    const dur = clamp(0.42 + sc * 0.16, 0.44, 0.88);
+    this._trackVoice(t + dur);
+
+    const { sink, rootOut, wetOut, atten } = this._createSpatialSink(panX, dist);
+    this._playSubPunch(t, 96, 42, clamp(0.22 * sc, 0.12, 0.4) * Math.max(0.35, atten), 0.22);
+    this._playTransient(sink, t, 1850, 1.35, clamp(0.2 * sc, 0.11, 0.34), 0.022);
+
+    const ns = this.ctx.createBufferSource();
+    ns.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.25;
+    bp.frequency.setValueAtTime(1450, t);
+    bp.frequency.exponentialRampToValueAtTime(260, t + dur * 0.92);
+
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, t);
+    ng.gain.linearRampToValueAtTime(clamp(0.24 * sc, 0.12, 0.38), t + 0.028);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+    ns.connect(bp);
+    bp.connect(ng);
+    ng.connect(sink);
+    bindEndedDisconnect(ns, rootOut, wetOut);
+    ns.start(t);
+    ns.stop(t + dur + 0.02);
   }
 
   playRingChime(isUpgrade = false) {

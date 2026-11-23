@@ -45,6 +45,8 @@ export const SIM_EVENT = Object.freeze({
   AUDIO_PART_SHEAR: 43,
   AUDIO_PART_REPAIR: 44,
   HAPTIC_SHEAR: 45,
+  VFX_WATER_SPLASH: 46,
+  AUDIO_WATER_SPLASH: 47,
 });
 
 /**
@@ -54,20 +56,23 @@ export const SIM_EVENT = Object.freeze({
 export function createOutbox(capacity = 256) {
   const slots = new Array(capacity);
   for (let i = 0; i < capacity; i++) {
-    slots[i] = { type: 0, a: 0, b: 0, c: 0, d: 0, s1: '', s2: '', s3: '' };
+    slots[i] = { type: 0, a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, s1: '', s2: '', s3: '' };
   }
   let head = 0;
   let tail = 0;
   let size = 0;
   let dropped = 0;
 
-  function emit(type, a = 0, b = 0, c = 0, d = 0, s1 = '', s2 = '', s3 = '') {
+  function emit(type, a = 0, b = 0, c = 0, d = 0, s1 = '', s2 = '', s3 = '', e = 0, f = 0, g = 0) {
     const slot = slots[head];
     slot.type = type;
     slot.a = a;
     slot.b = b;
     slot.c = c;
     slot.d = d;
+    slot.e = e;
+    slot.f = f;
+    slot.g = g;
     slot.s1 = s1;
     slot.s2 = s2;
     slot.s3 = s3;
