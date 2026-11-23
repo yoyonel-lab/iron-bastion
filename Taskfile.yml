@@ -163,6 +163,11 @@ tasks:
     cmds:
       - node ./scripts/e2e_docs.mjs
 
+  probe:water:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur rendu d'eau S1/S2/S3 + captures PNG inspectables
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_vfx.mjs {{.CLI_ARGS}}
+
   perf:mobile:
     desc: Simuler la cible mobile Redmi Note 13 Pro+ 5G (CPU 4x, DPR 3x, Vulkan GPU + CDP Trace) et profiler CPU/GPU/Audio
     cmds:

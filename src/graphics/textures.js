@@ -235,19 +235,119 @@ function buildRockMaps(sz) {
   };
 }
 
+function evalOceanWaveHeight(u, v) {
+  const tau = Math.PI * 2;
+  const w1 = Math.sin((u * 3 + v * 2) * tau);
+  const w2 = Math.sin((u * -2 + v * 5 + 0.17) * tau);
+  const w3 = Math.sin((u * 6 + v * -3 + 0.41) * tau);
+  const w4 = Math.sin((u * 4 + v * 7 + 0.63) * tau);
+  const crest1 = Math.pow(0.5 + 0.5 * w1, 1.45) - 0.42;
+  const crest2 = Math.pow(0.5 + 0.5 * w2, 1.35) - 0.44;
+  const swell = crest1 * 0.34 + crest2 * 0.28 + w3 * 0.14 + w4 * 0.09;
+  const chop = tileFbm2D(u, v, 12, 4) - 0.5;
+  const fine = tileFbm2D(u + 0.37, v + 0.61, 24, 2) - 0.5;
+  return clamp(0.5 + swell * 0.44 + chop * 0.72 + fine * 0.24, 0, 1);
+}
+
 function buildOceanNormalMap(sz) {
   const waveHeight = new Float32Array(sz * sz);
   for (let y = 0; y < sz; y++) {
+    const v = y / sz;
     for (let x = 0; x < sz; x++) {
-      const u = x / sz;
-      const v = y / sz;
-      const swell =
-        Math.sin((u * 4 + v * 2) * Math.PI * 2) * 0.25 + Math.sin((u * 2 - v * 6) * Math.PI * 2) * 0.22;
-      const chop = tileFbm2D(u, v, 12, 4);
-      waveHeight[y * sz + x] = clamp(0.5 + swell * 0.35 + (chop - 0.5) * 0.85, 0, 1);
+      waveHeight[y * sz + x] = evalOceanWaveHeight(x / sz, v);
     }
   }
-  return createSobelTextures(waveHeight, sz, 2.2).normalMap;
+  return createSobelTextures(waveHeight, sz, 2.75).normalMap;
+}
+
+function buildPeriodicCellPoints(cells, seed) {
+  const pts = new Float32Array(cells * cells * 2);
+  for (let cy = 0; cy < cells; cy++) {
+    for (let cx = 0; cx < cells; cx++) {
+      const h1 = Math.sin(cx * 127.1 + cy * 311.7 + seed * 74.7) * 43758.5453123;
+      const h2 = Math.sin(cx * 269.5 + cy * 183.3 + seed * 19.1) * 43758.5453123;
+      const off = (cy * cells + cx) * 2;
+      pts[off] = h1 - Math.floor(h1);
+      pts[off + 1] = h2 - Math.floor(h2);
+    }
+  }
+  return pts;
+}
+
+function sampleTileableWorleyEdge(u, v, cells, pts) {
+  const gx = u * cells;
+  const gy = v * cells;
+  const ix = Math.floor(gx);
+  const iy = Math.floor(gy);
+  const fx = gx - ix;
+  const fy = gy - iy;
+  let f1 = 9.0;
+  let f2 = 9.0;
+  for (let oy = -1; oy <= 1; oy++) {
+    const cy = (((iy + oy) % cells) + cells) % cells;
+    for (let ox = -1; ox <= 1; ox++) {
+      const cx = (((ix + ox) % cells) + cells) % cells;
+      const off = (cy * cells + cx) * 2;
+      const dx = ox + pts[off] - fx;
+      const dy = oy + pts[off + 1] - fy;
+      const d = Math.hypot(dx, dy);
+      if (d < f1) {
+        f2 = f1;
+        f1 = d;
+      } else if (d < f2) {
+        f2 = d;
+      }
+    }
+  }
+  return clamp(1.0 - (f2 - f1) * 3.1, 0, 1);
+}
+
+/**
+ * Builds a seamless 256x256 RGBA8 water-foam & spray atlas once at boot:
+ * R = multi-scale Worley cellular sea-foam lace
+ * G = fine aerated froth / bubble grain
+ * B = broad swell crest mask for open-sea whitecaps
+ * A = soft radial FBM mist/spray puff alpha (reused by wake & splash billboards)
+ */
+function buildOceanFoamMap(sz) {
+  const data = new Uint8Array(sz * sz * 4);
+  const ptsCoarse = buildPeriodicCellPoints(10, 1.3);
+  const ptsFine = buildPeriodicCellPoints(20, 4.7);
+  for (let y = 0; y < sz; y++) {
+    const v = y / sz;
+    const dy = (v - 0.5) * 2;
+    for (let x = 0; x < sz; x++) {
+      const u = x / sz;
+      const dx = (u - 0.5) * 2;
+      const warp = (tileFbm2D(u, v, 6, 2) - 0.5) * 0.055;
+      const cellA = sampleTileableWorleyEdge((u + warp + 1) % 1, (v - warp + 1) % 1, 10, ptsCoarse);
+      const cellB = sampleTileableWorleyEdge((u - warp * 0.8 + 1) % 1, (v + warp * 0.8 + 1) % 1, 20, ptsFine);
+      const lace = clamp(Math.pow(cellA * 0.68 + cellB * 0.42, 1.35), 0, 1);
+      const froth = clamp(tileFbm2D(u, v, 16, 4) * 0.72 + cellB * 0.38, 0, 1);
+      const swell = clamp(
+        tileFbm2D(u, v, 6, 3) * 0.68 + (Math.sin((u * 2 + v * 3) * Math.PI * 2) * 0.5 + 0.5) * 0.32,
+        0,
+        1
+      );
+      const r = Math.hypot(dx, dy);
+      const radial = clamp(1.0 - r * r, 0, 1);
+      const puffNoise = 0.58 + 0.42 * tileFbm2D(u + 0.19, v + 0.31, 6, 3);
+      const mist = clamp(radial * radial * puffNoise * 1.25, 0, 1);
+
+      const idx = (y * sz + x) * 4;
+      data[idx] = Math.round(lace * 255);
+      data[idx + 1] = Math.round(froth * 255);
+      data[idx + 2] = Math.round(swell * 255);
+      data[idx + 3] = Math.round(mist * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, sz, sz, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function buildVenomMap() {
@@ -383,6 +483,7 @@ export function buildTextures() {
     ...buildArmorMaps(sz),
     ...buildRockMaps(sz),
     oceanNormalMap: buildOceanNormalMap(sz),
+    oceanFoamMap: buildOceanFoamMap(sz),
     venomMap: buildVenomMap(),
     ...buildFoliageMaps(sz),
     barkMap: buildBarkMap(sz),

@@ -29,6 +29,7 @@ export function initSettingsAndProfiler({
   renderer,
   scene,
   reliefSharedScale,
+  oceanUniforms = null,
   sound,
   postfx,
   sunLight = null,
@@ -139,6 +140,10 @@ export function initSettingsAndProfiler({
     const pomEnabled = parseInt(settings.pomMode, 10) !== 0;
     reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
     syncReliefDefines(pomEnabled);
+    if (oceanUniforms?.uWaterQuality) {
+      oceanUniforms.uWaterQuality.value =
+        settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
+    }
     syncPostfxUniforms(postfx, settings);
     sound.syncPresetGraph?.();
     sound.applyVolumes();
