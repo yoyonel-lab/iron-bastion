@@ -15,6 +15,7 @@ import {
   updateShipCompoundFromQuats,
 } from '../physics/geometry.js';
 import { FIXED_DT, clamp } from '../core/math.js';
+import { createWaterFootprintDebug } from './waterFootprintDebug.js';
 
 const KIND_HEX = {
   xfoil: 0xf59e0b,
@@ -635,7 +636,23 @@ export function createSt4dDebugOverlay({
 
   const staticTrails = new Map();
   const bossTrail = { level: -1, pts: [] };
+  const waterFootprints = createWaterFootprintDebug();
   let enabled = false;
+
+  function recordWaterEntry(x, waterY, z, widthScale, heightScale, objHx, objHz, tag) {
+    waterFootprints.record(
+      x,
+      waterY,
+      z,
+      widthScale,
+      heightScale,
+      objHx,
+      objHz,
+      tag,
+      state?.worldScrollZ || 0,
+      state?.simTime || 0
+    );
+  }
 
   function setEnabled(next) {
     enabled = Boolean(next);
@@ -645,7 +662,10 @@ export function createSt4dDebugOverlay({
       bossTrail.pts.length = 0;
     }
     const badge = typeof document !== 'undefined' ? document.getElementById('st4d-debug-pill') : null;
-    if (badge) badge.style.display = enabled ? '' : 'none';
+    if (badge) {
+      badge.style.display = enabled ? '' : 'none';
+      if (enabled) badge.textContent = 'ST4D DEBUG: ON (F4)';
+    }
     return enabled;
   }
 
@@ -960,9 +980,9 @@ export function createSt4dDebugOverlay({
     colAttr.needsUpdate = true;
   }
 
-  function update() {
+  function update(renderScrollZ) {
     if (!enabled) return;
-    const verts = { arr: posArr, count: 0 };
+    const verts = { arr: posArr, count: 0, max: MAX_LINE_VERTS };
     const cols = { arr: colArr };
     const boxCount = { n: 0 };
     const tipCounter = { n: 0 };
@@ -972,6 +992,7 @@ export function createSt4dDebugOverlay({
     const obsOverlap = updateObstacles(verts, cols, boxCount, hasShip);
     const enemyOverlap = updateEnemiesAndBoss(verts, cols, boxCount, tipCounter, hasShip);
     renderPlayerBox(verts, cols, hasShip, obsOverlap || enemyOverlap);
+    waterFootprints.render(verts, cols, arenas, state, pushBoxWireEdges, renderScrollZ);
     flushInstances(tipCounter, boxCount, verts);
   }
 
@@ -987,5 +1008,7 @@ export function createSt4dDebugOverlay({
     toggle,
     update,
     getStaticTrajectory,
+    recordWaterEntry,
+    getWaterFootprints: () => waterFootprints.getSnapshot(state),
   };
 }

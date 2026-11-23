@@ -2,8 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
-import { createDomMock } from './helpers/mocks.mjs';
-import { getAmazonRiverBounds, getWaterSurfaceFactor, isOverWater } from '../src/core/waterSurface.js';
+import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
+import {
+  computeSplashProfile,
+  computeWakeSpeedProfile,
+  evalSplashLiveEnvelope,
+  getAmazonRiverBounds,
+  getWaterSurfaceFactor,
+  isOverWater,
+} from '../src/core/waterSurface.js';
+import { createOutbox, SIM_EVENT } from '../src/core/outbox.js';
+import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
+import { createAudioEngine } from '../src/audio/AudioEngine.js';
+import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createEnvironment } from '../src/graphics/environment.js';
 import {
@@ -14,7 +25,10 @@ import {
   createWakeRibbonMaterial,
 } from '../src/graphics/waterShaders.js';
 import { createWaterVfx } from '../src/graphics/waterVfx.js';
+import { createWaterFootprintDebug, computeDebrisFootprintXZ } from '../src/graphics/waterFootprintDebug.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';
+import { createBossSystem } from '../src/gameplay/bossSystem.js';
+import { resetBoaDeathState, stepBoaDeathCollapse } from '../src/physics/boaKinematics.js';
 
 createDomMock();
 
@@ -109,20 +123,21 @@ test('buildTextures builds seamless RGBA8 oceanFoamMap (Worley lace + froth + sw
   assert.ok(centerAlpha > 150);
 });
 
-test('createEnvironment scales uWaterQuality by preset (MOBILE/PERFORMANCE = 0, HIGH/default = 1)', () => {
+test('createEnvironment binds legacy ocean-ggx-v3 surface shader and oceanNormalMap across presets', () => {
   const textures = buildTextures();
   const envMobile = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {
     ibl: 0.45,
     preset: 'MOBILE',
   });
-  assert.equal(envMobile.oceanUniforms.uWaterQuality.value, 0);
-  assert.equal(envMobile.oceanUniforms.uFoamTex.value, textures.oceanFoamMap);
+  assert.equal(envMobile.oceanMat.customProgramCacheKey(), 'ocean-ggx-v3');
+  assert.equal(envMobile.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
 
   const envHigh = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {
     ibl: 0.62,
     preset: 'HIGH',
   });
-  assert.equal(envHigh.oceanUniforms.uWaterQuality.value, 1);
+  assert.equal(envHigh.oceanMat.customProgramCacheKey(), 'ocean-ggx-v3');
+  assert.equal(envHigh.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
 });
 
 test('waterShaders builds polar collar geometry, instanced surf shader, wake ribbon shader, and syncs shared uniforms', () => {
@@ -164,9 +179,12 @@ test('createWaterVfx drives symmetric V-wake, banked asymmetry, wing-loss anchor
   const scene = new THREE.Scene();
   const textures = { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) };
   const vfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
-  assert.equal(vfx.compileTargets.length, 2);
+  assert.equal(vfx.compileTargets.length, 5);
   assert.equal(vfx.wakeMesh.visible, false);
+  assert.equal(vfx.enemyWakeInst.visible, false);
   assert.equal(vfx.mistInst.visible, false);
+  assert.equal(vfx.splashColInst.visible, false);
+  assert.equal(vfx.splashRingInst.visible, false);
 
   const arwing = {
     shipRoot: new THREE.Object3D(),
@@ -260,4 +278,608 @@ test('createWaterVfx drives symmetric V-wake, banked asymmetry, wing-loss anchor
   assert.ok(mobileVfx.getStats().mistActive >= 1);
   mobileVfx.reset();
   assert.equal(mobileVfx.getStats().mistActive, 0);
+});
+
+test('createWaterVfx Lot 4 splashes: column + ring + ballistic mist reuse, scrolling, photo freeze, and 0 draw calls after expiry', () => {
+  const scene = new THREE.Scene();
+  const textures = { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) };
+  const vfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
+  const arwing = {
+    shipRoot: new THREE.Object3D(),
+    attitudePivot: new THREE.Object3D(),
+    rollSpinPivot: new THREE.Object3D(),
+  };
+  arwing.shipRoot.position.set(0, 14, 0);
+  const state = {
+    level: 1,
+    biomeMix: 0,
+    jungleMix: 0,
+    worldSpeed: 72,
+    plateauY: 0,
+    fsm: { current: GAME_STATE.CORRIDOR },
+    shipDamage: null,
+  };
+
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 10 });
+  vfx.spawnSplash(-4.0, 0, -28.0, 1.8, 0);
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 11.2 });
+
+  const sMid = vfx.getStats();
+  assert.equal(sMid.splashActive, 1);
+  assert.equal(sMid.splashTotal, 1);
+  assert.equal(vfx.splashColInst.visible, true);
+  assert.equal(vfx.splashRingInst.visible, true);
+  assert.ok(sMid.mistActive >= 5, `Expected ballistic droplets in mist pool, got ${sMid.mistActive}`);
+
+  // Photo mode freezes splash & ring counts
+  state.fsm.current = GAME_STATE.PAUSED_PHOTO;
+  for (let i = 0; i < 40; i++) vfx.update({ dt: 0.05, state, arwing, renderScrollZ: 11.2 });
+  assert.equal(vfx.getStats().splashActive, 1);
+
+  // Resume until column expires (> 0.85s) while ring persists (< 1.25s)
+  state.fsm.current = GAME_STATE.CORRIDOR;
+  for (let i = 0; i < 55; i++) vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 11.2 + i * 0.2 });
+  assert.equal(vfx.splashColInst.visible, false);
+  assert.equal(vfx.splashRingInst.visible, true);
+
+  // Advance past ring lifetime (1.25s) -> returns cleanly to 0 draw calls
+  for (let i = 0; i < 35; i++) vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 22.2 + i * 0.2 });
+  const sDone = vfx.getStats();
+  assert.equal(sDone.splashActive, 0);
+  assert.equal(sDone.mistActive, 0);
+  assert.equal(vfx.splashColInst.visible, false);
+  assert.equal(vfx.splashRingInst.visible, false);
+  assert.equal(vfx.mistInst.visible, false);
+
+  // Mobile preset caps ballistic droplets to 3 and reset clears immediately
+  const mobileVfx = createWaterVfx(scene, textures, { preset: 'MOBILE' });
+  mobileVfx.spawnSplash(2, 0, -18, 1.2, 1.4, 1.0, 0);
+  mobileVfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 0 });
+  assert.equal(mobileVfx.getStats().mistActive, 3);
+  mobileVfx.reset();
+  assert.equal(mobileVfx.getStats().splashActive, 0);
+});
+
+test('computeSplashProfile scales footprint & height by real object radius and fall speed; wake scales strictly with forward speed (0 in Boss Phase 2)', () => {
+  const debrisSlow = { ...computeSplashProfile(0.6, 8, 0.85) };
+  const debrisFast = { ...computeSplashProfile(0.6, 32, 0.85) };
+  const fighter = { ...computeSplashProfile(2.2, 18, 0.96) };
+  const player = { ...computeSplashProfile(3.15, 22, 1.3) };
+  const boss = { ...computeSplashProfile(14.5, 22, 1.18) };
+
+  assert.ok(debrisFast.height > debrisSlow.height, 'Faster fall must erupt taller splash');
+  assert.ok(debrisFast.width < fighter.width && fighter.width < player.width && player.width < boss.width);
+  assert.ok(fighter.height < player.height && player.height < boss.height);
+  assert.ok(debrisSlow.width < 1.0 && boss.width > 12.0, 'True wide dynamic range from debris to boss');
+
+  // Shared live envelope SSOT (rise -> peak -> gravity slump -> expiry)
+  const envPeak = { ...evalSplashLiveEnvelope(0.22, 0.85, 1.3, 2.5, 5.0) };
+  const envLate = { ...evalSplashLiveEnvelope(0.7, 0.85, 1.3, 2.5, 5.0) };
+  const envDead = { ...evalSplashLiveEnvelope(1.5, 0.85, 1.3, 2.5, 5.0) };
+  assert.equal(envPeak.colAlive, true);
+  assert.ok(envPeak.colHeight > envLate.colHeight && envLate.colRadius > envPeak.colRadius);
+  assert.ok(envLate.ringRadius > envPeak.ringRadius);
+  assert.equal(envDead.colAlive, false);
+  assert.equal(envDead.ringAlive, false);
+  assert.equal(envDead.colHeight, 0);
+  assert.equal(envDead.ringRadius, 0);
+
+  const stop = { ...computeWakeSpeedProfile(0) };
+  const brake = { ...computeWakeSpeedProfile(34) };
+  const cruise = { ...computeWakeSpeedProfile(72) };
+  const boost = { ...computeWakeSpeedProfile(126) };
+  assert.equal(stop.intensity, 0);
+  assert.equal(stop.widthMul, 0);
+  assert.equal(stop.heightMul, 0);
+  assert.ok(brake.widthMul < cruise.widthMul && cruise.widthMul < boost.widthMul);
+  assert.ok(brake.heightMul < cruise.heightMul && cruise.heightMul < boost.heightMul);
+  assert.ok(brake.lengthMul < cruise.lengthMul && cruise.lengthMul < boost.lengthMul);
+
+  const scene = new THREE.Scene();
+  const textures = { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) };
+  const vfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
+  const arwing = {
+    shipRoot: new THREE.Object3D(),
+    attitudePivot: new THREE.Object3D(),
+    rollSpinPivot: new THREE.Object3D(),
+  };
+  arwing.shipRoot.position.set(0, 2.3, 0);
+  const state = {
+    level: 1,
+    biomeMix: 0,
+    jungleMix: 0,
+    worldSpeed: 0,
+    plateauY: 0,
+    fsm: { current: GAME_STATE.CORRIDOR },
+    shipDamage: null,
+  };
+
+  // Stationary in corridor -> 0 wake
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 0 });
+  assert.equal(vfx.getStats().wakeVisible, false);
+  assert.equal(vfx.getStats().speedRatio, 0);
+
+  // Brake -> Cruise -> Boost monotonic wake scaling
+  state.worldSpeed = 34;
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 0.5 });
+  const sBrake = vfx.getStats();
+  state.worldSpeed = 72;
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 1.7 });
+  const sCruise = vfx.getStats();
+  state.worldSpeed = 126;
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 3.8 });
+  const sBoost = vfx.getStats();
+  assert.equal(sBrake.wakeVisible, true);
+  assert.ok(sBrake.wakeWidthMul < sCruise.wakeWidthMul && sCruise.wakeWidthMul < sBoost.wakeWidthMul);
+  assert.ok(sBrake.wakeHeightMul < sCruise.wakeHeightMul && sCruise.wakeHeightMul < sBoost.wakeHeightMul);
+
+  // Boss Phase 2 hover -> 0 forward water speed -> wake extinguished immediately
+  state.fsm.current = GAME_STATE.BOSS_COMBAT;
+  state.worldSpeed = 72;
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 3.8 });
+  assert.equal(vfx.getStats().wakeVisible, false);
+  assert.equal(vfx.getStats().speedRatio, 0);
+});
+
+test('Lot 4 outbox routes VFX_WATER_SPLASH (including attract mode) and AUDIO_WATER_SPLASH -> SoundEngine.playWaterSplash', () => {
+  const origAC = globalThis.window.AudioContext;
+  const MockAC = createAudioContextMock();
+  globalThis.window.AudioContext = MockAC;
+  try {
+    const sound = new SoundEngine({
+      preset: 'HIGH',
+      volMaster: 1,
+      volSfx: 1,
+      volBgm: 0,
+      volComms: 0,
+      audioMaxVoices: 16,
+      audioSpatial: true,
+    });
+    sound.init();
+    const mockCtx = sound.ctx;
+    const audioEngine = createAudioEngine(sound.settings, sound);
+    const splashes = [];
+    let attract = false;
+    const consumer = createOutboxConsumer({
+      audioEngine,
+      isAttractMode: () => attract,
+      onWaterSplash: (x, y, z, widthScale, heightScale, objHx, objHz, tag) =>
+        splashes.push({ x, y, z, widthScale, heightScale, objHx, objHz, tag }),
+    });
+
+    const outbox = createOutbox(32);
+    outbox.emit(SIM_EVENT.VFX_WATER_SPLASH, 5, 0, -30, 1.75, 'xfoil', '', '', 2.1, 2.6, 1.8);
+    outbox.emit(SIM_EVENT.AUDIO_WATER_SPLASH, 0.25, 30, 1.75);
+    // Second rapid audio splash within 0.08s should be throttled cleanly
+    outbox.emit(SIM_EVENT.AUDIO_WATER_SPLASH, -0.25, 22, 1.2);
+    consumer.flush(outbox);
+
+    assert.equal(splashes.length, 1);
+    assert.deepEqual(splashes[0], {
+      x: 5,
+      y: 0,
+      z: -30,
+      widthScale: 1.75,
+      heightScale: 2.1,
+      objHx: 2.6,
+      objHz: 1.8,
+      tag: 'xfoil',
+    });
+    assert.equal(sound.getStats().activeVoices, 1);
+
+    // Attract mode delivers visual splash but suppresses audio
+    attract = true;
+    mockCtx.currentTime += 0.2;
+    outbox.emit(SIM_EVENT.VFX_WATER_SPLASH, -3, 0, -24, 1.4);
+    outbox.emit(SIM_EVENT.AUDIO_WATER_SPLASH, -0.1, 24, 1.4);
+    consumer.flush(outbox);
+    assert.equal(splashes.length, 2);
+    assert.equal(sound.getStats().activeVoices, 1);
+
+    // After throttle window, another audio splash spawns a new voice
+    attract = false;
+    mockCtx.currentTime += 0.2;
+    sound.playWaterSplash(-0.4, 18, 2.2);
+    assert.ok(sound.getStats().activeVoices >= 2);
+  } finally {
+    globalThis.window.AudioContext = origAC;
+  }
+});
+
+test('createWaterFootprintDebug records physical entry footprints, draws F4 geometry, tracks scrollZ, and expires cleanly', () => {
+  const dbg = createWaterFootprintDebug();
+  const fp = { hx: 0, hz: 0 };
+
+  // Debris geometry footprint (rotated vs unrotated + fallback)
+  computeDebrisFootprintXZ(null, fp);
+  assert.equal(fp.hx, 0.5);
+  assert.equal(fp.hz, 0.5);
+
+  const boxGeo = new THREE.BoxGeometry(2.0, 0.5, 4.0);
+  const mesh = new THREE.Mesh(boxGeo);
+  mesh.visible = true;
+  mesh.position.set(2, 4, -18);
+  const q90 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI * 0.5);
+  computeDebrisFootprintXZ({ mesh, scale: 1.0, currQuat: null }, fp);
+  assert.ok(Math.abs(fp.hx - 1.0) < 1e-4 && Math.abs(fp.hz - 2.0) < 1e-4);
+  computeDebrisFootprintXZ({ mesh, scale: 1.0, currQuat: q90 }, fp);
+  assert.ok(Math.abs(fp.hx - 2.0) < 1e-4 && Math.abs(fp.hz - 1.0) < 1e-4);
+
+  const state = { simTime: 10.1, worldScrollZ: 100.0 };
+  dbg.record(3.0, 0.0, -22.0, 0.55, 0.57, 0.55, 0.8, 'debris', 100.0, 10.0);
+  dbg.record(-4.0, 0.0, -30.0, 2.25, 2.41, 3.59, 2.77, 'arwing', 100.0, 10.1);
+  // Out-of-range Z + default fallback args branch coverage
+  dbg.record(0.0, 0.0, -260.0, 0, 0, 0, 0, '', 0, 10.1);
+  dbg.record(6.0, 0.0, -40.0, 1.0, 1.0, 2.0, 2.0, '', 100.0, 10.1);
+
+  const snap = dbg.getSnapshot(state);
+  assert.equal(snap.length, 4);
+  assert.equal(snap[0].tag, 'debris');
+  assert.equal(snap[0].objWidth, 1.1);
+  assert.equal(snap[1].tag, 'arwing');
+  assert.equal(snap[1].objWidth, 7.18);
+
+  const posArr = new Float32Array(24000 * 3);
+  const colArr = new Float32Array(24000 * 3);
+  const verts = { arr: posArr, count: 0, max: 24000 };
+  const cols = { arr: colArr };
+  let debrisBoxCalls = 0;
+  const hiddenMesh = new THREE.Mesh(boxGeo);
+  hiddenMesh.visible = false;
+  const arenas = {
+    debrisPool: {
+      activeCount: 2,
+      activeIndices: [0, 1],
+      slots: [
+        { mesh, scale: 1.0, currQuat: q90, currPos: mesh.position },
+        { mesh: hiddenMesh, scale: 1.0, currQuat: null, currPos: hiddenMesh.position },
+      ],
+    },
+  };
+  state.simTime = 10.4;
+  state.worldScrollZ = 108.0;
+  dbg.render(verts, cols, arenas, state, () => {
+    debrisBoxCalls++;
+  });
+  assert.equal(debrisBoxCalls, 1);
+  assert.ok(verts.count > 100, `Expected footprint wire vertices, got ${verts.count}`);
+  const pill = document.getElementById('st4d-debug-pill');
+  assert.ok(pill.textContent.includes('SPLASH D'));
+
+  // Scrolls forward with worldScrollZ
+  const snapScrolled = dbg.getSnapshot(state);
+  assert.equal(snapScrolled[0].z, -14.0);
+
+  // Buffer overflow guard (max=4 vertices) doesn't throw or overrun
+  const tinyVerts = { arr: new Float32Array(12), count: 0, max: 4 };
+  dbg.render(tinyVerts, { arr: new Float32Array(12) }, null, state, null);
+  assert.ok(tinyVerts.count <= 4);
+
+  // Expiry past TTL + pill reset + null state fallback
+  state.simTime = 14.0;
+  dbg.render(verts, cols, null, state, null);
+  assert.equal(dbg.getSnapshot(state).length, 0);
+  assert.equal(pill.textContent, 'ST4D DEBUG: ON (F4)');
+  assert.deepEqual(dbg.getSnapshot(null), []);
+
+  dbg.record(0, 0, -20, 1.0, 1.0, 1.0, 1.0, 'test', 0, 14.0);
+  dbg.clear();
+  assert.equal(dbg.getSnapshot(state).length, 0);
+});
+
+function makeMockBoaBoss() {
+  const root = new THREE.Group();
+  root.position.set(0, 0, -60);
+  const carrierHull = new THREE.Group();
+  root.add(carrierHull);
+  const headGroup = new THREE.Group();
+  headGroup.position.set(2, 10, 12);
+  const upperJaw = new THREE.Group();
+  const lowerJaw = new THREE.Group();
+  headGroup.add(upperJaw, lowerJaw);
+  carrierHull.add(headGroup);
+  const spineSegments = [];
+  for (let i = 0; i < 16; i++) {
+    const g = new THREE.Group();
+    g.position.set(Math.sin(i * 0.4) * 5, Math.max(2.0, 9.5 - i * 0.35), 9 - i * 2.75);
+    carrierHull.add(g);
+    spineSegments.push({ group: g, girth: Math.max(0.3, 1.0 - i * 0.04) });
+  }
+  const coreSphere = new THREE.Object3D();
+  const shutterL = new THREE.Object3D();
+  const shutterR = new THREE.Object3D();
+  return {
+    root,
+    carrierHull,
+    headGroup,
+    upperJaw,
+    lowerJaw,
+    spineSegments,
+    shieldGens: [],
+    barbettes: [],
+    finTips: [],
+    coreSphere,
+    shutterL,
+    shutterR,
+    subPhase: 'A',
+    sinkTimer: 0,
+    atkState: 'CONSTRICT',
+    atkTimer: 3.0,
+    atkDur: 3.4,
+    isAerial: true,
+    isSerpentine: true,
+  };
+}
+
+function makeMockGoliathBoss() {
+  const root = new THREE.Group();
+  root.position.set(0, 0, -60);
+  const carrierHull = new THREE.Group();
+  carrierHull.position.set(0, 9.8, 0);
+  root.add(carrierHull);
+  const coords = [
+    [-9.5, 0],
+    [9.5, 0],
+    [0, 7.2],
+    [0, -5.8],
+  ];
+  const shieldGens = coords.map(([x, y]) => {
+    const group = new THREE.Group();
+    group.position.set(x, y, 0);
+    carrierHull.add(group);
+    return { group, rotor: new THREE.Object3D(), dome: new THREE.Object3D(), alive: false, hp: 0, maxHp: 120 };
+  });
+  const finAngles = [Math.PI * 0.25, Math.PI * 0.75, -Math.PI * 0.25, -Math.PI * 0.75];
+  const finTips = finAngles.map((ang) => {
+    const tip = new THREE.Object3D();
+    tip.position.set(Math.cos(ang) * 13.2, Math.sin(ang) * 13.2, -0.4);
+    carrierHull.add(tip);
+    return tip;
+  });
+  return {
+    root,
+    carrierHull,
+    shieldGens,
+    barbettes: [],
+    finTips,
+    coreSphere: new THREE.Object3D(),
+    shutterL: new THREE.Object3D(),
+    shutterR: new THREE.Object3D(),
+    subPhase: 'SINKING',
+    sinkTimer: 0,
+    isAerial: true,
+    isSerpentine: false,
+  };
+}
+
+test('S2 Goliath death & S3 Boa reveal/combat/articulated death collapse emit physical water splashes', () => {
+  const boa = makeMockBoaBoss();
+  const goliath = makeMockGoliathBoss();
+  let activeBoss = goliath;
+  const state = {
+    level: 2,
+    phaseTimer: 0,
+    bossRevealT: 0,
+    bossApproachActive: false,
+    fsm: { current: GAME_STATE.BOSS_DEFEATED },
+    vfxRngState: 12345,
+    rngState: 67890,
+  };
+  const kin = { shipPos: new THREE.Vector3(0, 8, 0), shipVel: new THREE.Vector3() };
+  const outbox = createOutbox(256);
+  const fireballs = [];
+  const sys = createBossSystem({
+    state,
+    kin,
+    outbox,
+    physicsEngine: { intersectsBoaPhysicalPlayer: () => false, intersectsBossBeamPlayer: () => false },
+    getActiveBoss: () => activeBoss,
+    spawnEnemyBolt: () => {},
+    spawnFireball: (pos) => fireballs.push(pos.clone()),
+    damagePlayer: () => {},
+  });
+
+  // 1. S2 Goliath plunge into Red Canyon river emits pod + main hull splashes
+  const goliathTags = [];
+  for (let i = 0; i < 120; i++) {
+    sys.stepPhase2Boss(1 / 60);
+    outbox.drain((e) => {
+      if (e.type === SIM_EVENT.VFX_WATER_SPLASH) goliathTags.push(e.s1);
+    });
+  }
+  assert.ok(goliathTags.includes('goliath_pod'), `Expected goliath_pod splashes, got ${goliathTags}`);
+  assert.ok(goliathTags.includes('boss_goliath'), `Expected boss_goliath hull splash, got ${goliathTags}`);
+  assert.ok(fireballs.length > 0);
+
+  // 2. S3 Boa reveal emergence from y=-24 produces multi-point head + coil cascading splashes
+  activeBoss = boa;
+  state.level = 3;
+  state.fsm.current = GAME_STATE.BOSS_REVEAL;
+  sys.resetBossSubparts(boa, 3);
+  const revealTags = [];
+  for (let i = 0; i <= 120; i++) {
+    state.bossRevealT = i / 120;
+    sys.stepPhase2Boss(1 / 60);
+    outbox.drain((e) => {
+      if (e.type === SIM_EVENT.VFX_WATER_SPLASH) revealTags.push(e.s1);
+    });
+  }
+  assert.ok(revealTags.includes('boa_reveal_head'), `Expected boa_reveal_head splash, got ${revealTags}`);
+  assert.ok(
+    revealTags.filter((t) => t === 'boa_reveal_coil').length >= 3,
+    `Expected >=3 cascading boa_reveal_coil splashes, got ${revealTags}`
+  );
+
+  // 3. S3 Boa articulated death collapse: zero rigid sideways hull tilt, jaw drops open, head & coils crash & splash
+  state.fsm.current = GAME_STATE.BOSS_DEFEATED;
+  boa.subPhase = 'SINKING';
+  boa.sinkTimer = 0;
+  const deathTags = [];
+  for (let i = 0; i < 150; i++) {
+    sys.stepPhase2Boss(1 / 60);
+    outbox.drain((e) => {
+      if (e.type === SIM_EVENT.VFX_WATER_SPLASH) deathTags.push(e.s1);
+    });
+  }
+  assert.equal(boa.carrierHull.rotation.z, 0, 'Boa death must collapse articulated spine, not roll hull rigidly');
+  assert.ok(boa.lowerJaw.rotation.x > 0.7, 'Dead Boa jaw should drop open');
+  assert.ok(boa.headGroup.position.y < 0, 'Dead Boa head should plunge into lagoon');
+  assert.ok(deathTags.includes('boa_death_head'), `Expected boa_death_head splash, got ${deathTags}`);
+  assert.ok(
+    deathTags.filter((t) => t === 'boa_death_coil').length >= 4,
+    `Expected >=4 cascading boa_death_coil splashes, got ${deathTags}`
+  );
+
+  // Edge guards
+  resetBoaDeathState(null);
+  stepBoaDeathCollapse(null, 1 / 60);
+  stepBoaDeathCollapse(boa, 0);
+});
+
+test('createWaterVfx drives unified horizontal enemy V-wakes & stern spray for surface and low aerial craft with S3 bank masking', () => {
+  const scene = new THREE.Scene();
+  const textures = { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) };
+  const vfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
+  const arwing = {
+    shipRoot: new THREE.Object3D(),
+    attitudePivot: new THREE.Object3D(),
+    rollSpinPivot: new THREE.Object3D(),
+  };
+  // Keep Arwing high so all mist puffs come strictly from enemy wakes
+  arwing.shipRoot.position.set(0, 18, 0);
+
+  const makeEnemy = (kind, x, y, z, { dying = false, visible = true, vx = 0, scale = 1 } = {}) => {
+    const mesh = new THREE.Object3D();
+    mesh.position.set(x, y, z);
+    mesh.visible = visible;
+    return {
+      kind,
+      dying,
+      baseScale: scale,
+      mesh,
+      prevPos: new THREE.Vector3(x - vx / 60, y, z),
+      currPos: new THREE.Vector3(x, y, z),
+    };
+  };
+
+  const slots = [
+    makeEnemy('crawler', -6, 0.85, -40, { vx: 8 }), // surface active -> wake + spray
+    makeEnemy('xfoil', 5, 2.8, -50), // low aerial -> wake + spray
+    makeEnemy('xfoil', 10, 14.0, -50), // high aerial -> ignored
+    makeEnemy('skimmer', 0, 0.55, -60, { dying: true }), // dying -> ignored
+    makeEnemy('crawler', 0, 0.85, -220), // beyond range -> ignored
+    makeEnemy('unknown_kind', 0, 0.5, -30), // unknown -> ignored
+  ];
+  const arenas = {
+    enemyPoolList: [
+      {
+        activeCount: slots.length,
+        activeIndices: slots.map((_, i) => i),
+        slots,
+      },
+    ],
+  };
+  const state = {
+    level: 2,
+    biomeMix: 1,
+    jungleMix: 0,
+    worldSpeed: 72,
+    plateauY: 0,
+    fsm: { current: GAME_STATE.CORRIDOR },
+  };
+
+  for (let i = 0; i < 12; i++) {
+    vfx.update({ dt: 1 / 60, state, arwing, arenas, renderScrollZ: i * 1.2 });
+  }
+  const sActive = vfx.getStats();
+  assert.equal(sActive.enemyWakeActive, 2, 'Expected exactly crawler + low xfoil active wakes');
+  assert.equal(vfx.enemyWakeInst.visible, true);
+  assert.equal(vfx.enemyWakeInst.count, 2);
+  assert.ok(sActive.mistActive > 0, 'Expected enemy stern spray puffs in mistInst');
+
+  // S3 Guiana Amazon dry-bank masking: crawler/piranha at x=28 (on muddy jungle bank) produces 0 wake
+  const bankSlot = makeEnemy('piranha', 28, 0.5, -45, { scale: 1.24 });
+  const riverSlot = makeEnemy('piranha', 0, 0.5, -45, { scale: 1.24 });
+  const s3Arenas = {
+    enemyPoolList: [{ activeCount: 2, activeIndices: [0, 1], slots: [bankSlot, riverSlot] }],
+  };
+  state.level = 3;
+  state.jungleMix = 1;
+  vfx.update({ dt: 1 / 60, state, arwing, arenas: s3Arenas, renderScrollZ: 0 });
+  assert.equal(vfx.getStats().enemyWakeActive, 1, 'Only river piranha should wake; bank piranha masked to 0');
+
+  // Empty arena -> 0 draw calls
+  vfx.update({
+    dt: 1 / 60,
+    state,
+    arwing,
+    arenas: { enemyPoolList: [{ activeCount: 0, activeIndices: [], slots: [] }] },
+  });
+  assert.equal(vfx.enemyWakeInst.visible, false);
+  assert.equal(vfx.enemyWakeInst.count, 0);
+
+  // MOBILE preset spray cap path
+  const vfxMob = createWaterVfx(scene, textures, { preset: 'MOBILE' });
+  state.level = 2;
+  state.jungleMix = 0;
+  for (let i = 0; i < 10; i++) {
+    vfxMob.update({ dt: 1 / 60, state, arwing, arenas, renderScrollZ: i });
+  }
+  assert.equal(vfxMob.enemyWakeInst.count, 2);
+});
+
+test('S2 Canyon Goliath combat blade tips and bottom pod emit river splashes during approach and combat', () => {
+  const goliath = makeMockGoliathBoss();
+  goliath.subPhase = 'A';
+  goliath.root.visible = true;
+  goliath.baseRootZ = -60;
+  goliath.root.position.set(0, 0, -60);
+  const state = {
+    level: 2,
+    phaseTimer: 0,
+    bossRevealT: 1,
+    bossApproachActive: true,
+    bossApproachTargetScrollZ: 1000,
+    worldScrollZ: 1000,
+    fsm: { current: GAME_STATE.BOSS_COMBAT },
+    vfxRngState: 123,
+    rngState: 456,
+  };
+  const kin = { shipPos: new THREE.Vector3(0, 8, 0), shipVel: new THREE.Vector3() };
+  const outbox = createOutbox(256);
+  const sys = createBossSystem({
+    state,
+    kin,
+    outbox,
+    physicsEngine: { intersectsBoaPhysicalPlayer: () => false, intersectsBossBeamPlayer: () => false },
+    getActiveBoss: () => goliath,
+    spawnEnemyBolt: () => {},
+    spawnFireball: () => {},
+    damagePlayer: () => {},
+  });
+
+  // Off-horizon approach guard (z < -240 -> 0 splashes)
+  state.worldScrollZ = 600;
+  sys.stepAnchoredBossApproach(1 / 60);
+  let offHorizonCount = 0;
+  outbox.drain((e) => {
+    if (e.type === SIM_EVENT.VFX_WATER_SPLASH) offHorizonCount++;
+  });
+  assert.equal(offHorizonCount, 0);
+
+  // Active combat oscillation: lower diagonal blades slice into Red Canyon river (y <= 1.0)
+  state.bossApproachActive = false;
+  state.worldScrollZ = 1000;
+  goliath.root.position.z = -60;
+  const combatTags = [];
+  for (let i = 0; i < 240; i++) {
+    sys.stepPhase2Boss(1 / 60);
+    outbox.drain((e) => {
+      if (e.type === SIM_EVENT.VFX_WATER_SPLASH) combatTags.push(e.s1);
+    });
+  }
+  assert.ok(
+    combatTags.filter((t) => t === 'goliath_blade').length >= 4,
+    `Expected >=4 goliath_blade combat river splashes, got ${combatTags}`
+  );
 });
