@@ -235,29 +235,19 @@ function buildRockMaps(sz) {
   };
 }
 
-function evalOceanWaveHeight(u, v) {
-  const tau = Math.PI * 2;
-  const w1 = Math.sin((u * 3 + v * 2) * tau);
-  const w2 = Math.sin((u * -2 + v * 5 + 0.17) * tau);
-  const w3 = Math.sin((u * 6 + v * -3 + 0.41) * tau);
-  const w4 = Math.sin((u * 4 + v * 7 + 0.63) * tau);
-  const crest1 = Math.pow(0.5 + 0.5 * w1, 1.45) - 0.42;
-  const crest2 = Math.pow(0.5 + 0.5 * w2, 1.35) - 0.44;
-  const swell = crest1 * 0.34 + crest2 * 0.28 + w3 * 0.14 + w4 * 0.09;
-  const chop = tileFbm2D(u, v, 12, 4) - 0.5;
-  const fine = tileFbm2D(u + 0.37, v + 0.61, 24, 2) - 0.5;
-  return clamp(0.5 + swell * 0.44 + chop * 0.72 + fine * 0.24, 0, 1);
-}
-
 function buildOceanNormalMap(sz) {
   const waveHeight = new Float32Array(sz * sz);
   for (let y = 0; y < sz; y++) {
-    const v = y / sz;
     for (let x = 0; x < sz; x++) {
-      waveHeight[y * sz + x] = evalOceanWaveHeight(x / sz, v);
+      const u = x / sz;
+      const v = y / sz;
+      const swell =
+        Math.sin((u * 4 + v * 2) * Math.PI * 2) * 0.25 + Math.sin((u * 2 - v * 6) * Math.PI * 2) * 0.22;
+      const chop = tileFbm2D(u, v, 12, 4);
+      waveHeight[y * sz + x] = clamp(0.5 + swell * 0.35 + (chop - 0.5) * 0.85, 0, 1);
     }
   }
-  return createSobelTextures(waveHeight, sz, 2.75).normalMap;
+  return createSobelTextures(waveHeight, sz, 2.2).normalMap;
 }
 
 function buildPeriodicCellPoints(cells, seed) {

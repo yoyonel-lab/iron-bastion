@@ -279,24 +279,21 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.ok(scene.environment);
 
   const oceanMesh = scene.children.find(
-    (c) => c.isMesh && c.material?.customProgramCacheKey?.() === 'ocean-starfox-v4'
+    (c) => c.isMesh && c.material?.customProgramCacheKey?.() === 'ocean-ggx-v3'
   );
   assert.ok(oceanMesh);
 
   const oceanShader = {
     uniforms: {},
     vertexShader: '#include <common>\n#include <worldpos_vertex>',
-    fragmentShader: '#include <common>\n#include <normal_fragment_maps>\n#include <opaque_fragment>',
+    fragmentShader: '#include <common>\n#include <normal_fragment_maps>\n#include <dithering_fragment>',
   };
   oceanMesh.material.onBeforeCompile(oceanShader);
   assert.equal(oceanShader.uniforms.uBiomeMix, oceanUniforms.uBiomeMix);
-  assert.equal(oceanShader.uniforms.uFoamTex, oceanUniforms.uFoamTex);
-  assert.equal(oceanShader.uniforms.uWaterQuality, oceanUniforms.uWaterQuality);
+  assert.equal(oceanShader.uniforms.uWaveNorm, oceanUniforms.uWaveNorm);
   assert.ok(oceanShader.vertexShader.includes('vOceanWorldPos'));
-  assert.ok(oceanShader.vertexShader.includes('vOceanDist'));
   assert.ok(oceanShader.fragmentShader.includes('getOceanWorldNormal'));
-  assert.ok(oceanShader.fragmentShader.includes('ggxTight'));
-  assert.ok(oceanShader.fragmentShader.includes('uFoamTex'));
+  assert.ok(oceanShader.fragmentShader.includes('ggx'));
 
   updateBiome(1.0, 0.0, 0);
   assert.equal(skyUniforms.uBiomeMix.value, 1.0);
