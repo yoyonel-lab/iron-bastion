@@ -53,7 +53,7 @@
     },
     "seqDurations": {
       "bossApproach": {
-        "value": 4.5,
+        "value": 5.3,
         "unit": "s",
         "provenance": "probe",
         "src": {
@@ -130,7 +130,7 @@
       ],
       "durations": {
         "STAGE_INTRO": 0.55,
-        "BOSS_APPROACH": 2.2,
+        "BOSS_APPROACH": 3,
         "BOSS_REVEAL": 2.3,
         "BOSS_DEFEATED": 2.8,
         "STAGE_WARP": 1.8,
@@ -1583,7 +1583,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 296,
+          "line": 299,
           "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
         },
         "value": 198
@@ -1592,7 +1592,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 969,
+          "line": 972,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1601,7 +1601,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 350,
+          "line": 353,
           "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
         },
         "value": 58
@@ -1610,7 +1610,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 367,
+          "line": 370,
           "expr": "p.damage = 11; p.life = 3.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; if (!silent)"
         },
         "damage": 11,
@@ -1621,7 +1621,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1128,
+            "line": 1132,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -1630,7 +1630,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 327,
+            "line": 330,
             "expr": "p.damage = 48; p.life = 2.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; outbox.emit(SIM_EVENT.AUDIO_HOMING)"
           },
           "damage": 48,
@@ -1674,73 +1674,73 @@
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 55.75,
+            "t": 56.55,
             "subPhase": "A"
           },
           {
             "from": "CHARGE",
             "to": "FIRE",
-            "t": 57.3167,
+            "t": 58.1167,
             "subPhase": "A"
           },
           {
             "from": "FIRE",
             "to": "IDLE",
-            "t": 58.3667,
+            "t": 59.1667,
             "subPhase": "A"
           },
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 63.1833,
+            "t": 63.9833,
             "subPhase": "A"
           },
           {
             "from": "CHARGE",
             "to": "FIRE",
-            "t": 64.75,
+            "t": 65.55,
             "subPhase": "A"
           },
           {
             "from": "FIRE",
             "to": "IDLE",
-            "t": 65.8,
+            "t": 66.6,
             "subPhase": "A"
           },
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 70.6167,
+            "t": 71.4167,
             "subPhase": "A"
           },
           {
             "from": "CHARGE",
             "to": "FIRE",
-            "t": 72.1833,
+            "t": 72.9833,
             "subPhase": "A"
           },
           {
             "from": "FIRE",
             "to": "IDLE",
-            "t": 73.2333,
+            "t": 74.0333,
             "subPhase": "A"
           },
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 78.05,
+            "t": 78.85,
             "subPhase": "A"
           },
           {
             "from": "CHARGE",
             "to": "FIRE",
-            "t": 79.6167,
+            "t": 80.4167,
             "subPhase": "A"
           },
           {
             "from": "FIRE",
             "to": "IDLE",
-            "t": 80.6667,
+            "t": 81.4667,
             "subPhase": "A"
           }
         ],
@@ -1750,8 +1750,7 @@
             1.5667,
             1.5666,
             1.5667,
-            1.5667,
-            1.5666
+            1.5667
           ],
           "FIRE->IDLE": [
             1.05,
@@ -1794,73 +1793,73 @@
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 60.95,
+            "t": 61.75,
             "subPhase": "A"
           },
           {
             "from": "CHARGE",
             "to": "IDLE",
-            "t": 61.25,
+            "t": 62.05,
             "subPhase": "A"
           },
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 67.2833,
-            "subPhase": "A"
-          },
-          {
-            "from": "CHARGE",
-            "to": "FIRE",
-            "t": 68.5333,
-            "subPhase": "A"
-          },
-          {
-            "from": "FIRE",
-            "to": "IDLE",
-            "t": 69.5333,
-            "subPhase": "A"
-          },
-          {
-            "from": "IDLE",
-            "to": "CHARGE",
-            "t": 75.5833,
+            "t": 68.0833,
             "subPhase": "A"
           },
           {
             "from": "CHARGE",
             "to": "FIRE",
-            "t": 76.8333,
+            "t": 69.3333,
             "subPhase": "A"
           },
           {
             "from": "FIRE",
             "to": "IDLE",
-            "t": 77.8333,
+            "t": 70.3333,
             "subPhase": "A"
           },
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 83.8833,
+            "t": 76.3833,
             "subPhase": "A"
           },
           {
             "from": "CHARGE",
             "to": "FIRE",
-            "t": 85.1333,
+            "t": 77.6333,
             "subPhase": "A"
           },
           {
             "from": "FIRE",
             "to": "IDLE",
-            "t": 86.1333,
+            "t": 78.6333,
             "subPhase": "A"
           },
           {
             "from": "IDLE",
             "to": "CHARGE",
-            "t": 86.9833,
+            "t": 84.6833,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 85.9333,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 86.9333,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 87.7833,
             "subPhase": "A"
           }
         ],
@@ -1877,7 +1876,6 @@
             6.0333
           ],
           "CHARGE->FIRE": [
-            1.25,
             1.25,
             1.25,
             1.25
@@ -1908,73 +1906,73 @@
           {
             "from": "STALK",
             "to": "WINDUP",
-            "t": 52.6333,
+            "t": 53.4333,
             "subPhase": "A"
           },
           {
             "from": "WINDUP",
             "to": "LUNGE",
-            "t": 53.6833,
+            "t": 54.4833,
             "subPhase": "A"
           },
           {
             "from": "LUNGE",
             "to": "CONSTRICT",
-            "t": 54.4167,
+            "t": 55.2167,
             "subPhase": "A"
           },
           {
             "from": "CONSTRICT",
             "to": "STALK",
-            "t": 57.8333,
+            "t": 58.6333,
             "subPhase": "A"
           },
           {
             "from": "STALK",
             "to": "WINDUP",
-            "t": 61.25,
+            "t": 62.05,
             "subPhase": "A"
           },
           {
             "from": "WINDUP",
             "to": "LUNGE",
-            "t": 62.3,
+            "t": 63.1,
             "subPhase": "A"
           },
           {
             "from": "LUNGE",
             "to": "CONSTRICT",
-            "t": 63.0333,
+            "t": 63.8333,
             "subPhase": "A"
           },
           {
             "from": "CONSTRICT",
             "to": "STALK",
-            "t": 66.45,
+            "t": 67.25,
             "subPhase": "A"
           },
           {
             "from": "STALK",
             "to": "WINDUP",
-            "t": 69.8667,
+            "t": 70.6667,
             "subPhase": "A"
           },
           {
             "from": "WINDUP",
             "to": "LUNGE",
-            "t": 70.9167,
+            "t": 71.7167,
             "subPhase": "A"
           },
           {
             "from": "LUNGE",
             "to": "CONSTRICT",
-            "t": 71.65,
+            "t": 72.45,
             "subPhase": "A"
           },
           {
             "from": "CONSTRICT",
             "to": "STALK",
-            "t": 75.0667,
+            "t": 75.8667,
             "subPhase": "A"
           }
         ],
@@ -2307,9 +2305,9 @@
       "sector": "S1",
       "sourceFile": "src/entities/IronBastionBoss.js",
       "batching": "Fusionné",
-      "visibleMeshes": 27,
-      "totalMeshes": 32,
-      "triangles": 4642,
+      "visibleMeshes": 26,
+      "totalMeshes": 31,
+      "triangles": 4586,
       "notes": "3 dômes Fresnel + 4 barbettes + volets blindés",
       "provenance": "probe"
     },
@@ -2540,7 +2538,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 371,
+        "line": 444,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2551,7 +2549,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 372,
+        "line": 445,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2579,7 +2577,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 255,
+          "line": 314,
           "expr": "camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56"
         },
         "value": 0.56
@@ -2588,7 +2586,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 256,
+          "line": 315,
           "expr": "baseFloor + 8.8 + (localY - 6.5) * 0.68"
         },
         "neutralAltitude": 6.5,
@@ -2598,7 +2596,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 262,
+          "line": 321,
           "expr": "lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42"
         },
         "value": 0.42
@@ -2607,7 +2605,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 263,
+          "line": 322,
           "expr": "lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55"
         },
         "orbitAlt": 6.5,
@@ -2619,7 +2617,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 257,
+          "line": 316,
           "expr": "camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ"
         },
         "orbit": -12,
@@ -2629,8 +2627,8 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 264,
-          "expr": "lookTargetZ = isOrbitBoss ? -58.0 : -52.0"
+          "line": 324,
+          "expr": "bossLookZ = activeBoss ? clamp(activeBoss.currRootZ ?? activeBoss.root.position.z, -135, -58) : -58.0; const lookTargetZ = isOrbitBoss ? bos"
         },
         "orbit": -58,
         "chase": -52
@@ -2639,7 +2637,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 258,
+          "line": 317,
           "expr": "stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt)"
         },
         "value": 7
@@ -2648,7 +2646,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 265,
+          "line": 326,
           "expr": "[kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring( kin.lookPos.x, kin.lookVel.x, lookTargetX, 8.5,"
         },
         "omega": 8.5
@@ -2657,7 +2655,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 169,
+          "line": 228,
           "expr": "applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8)"
         },
         "vMax": 26,
@@ -2669,7 +2667,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 170,
+          "line": 229,
           "expr": "applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6)"
         },
         "vMax": 19.5,
@@ -2681,7 +2679,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 171,
+          "line": 230,
           "expr": "velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt)"
         },
         "value": 9.5
@@ -2690,7 +2688,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 181,
+          "line": 240,
           "expr": "kin.aimYaw = lerp( kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jitterYaw, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -2702,7 +2700,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 213,
+          "line": 272,
           "expr": "maxRad = 0.031416;"
         },
         "value": 0.031416
@@ -2739,7 +2737,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 345,
+          "line": 394,
           "expr": "t > 2.2 + state.waveCursor * 4.0"
         },
         "t0": 2.2,
@@ -2749,7 +2747,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 345,
+          "line": 394,
           "expr": "state.waveCursor < 11"
         },
         "value": 11
@@ -2758,7 +2756,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 348,
+          "line": 397,
           "expr": "t > 6.5 + state.ringCursor * 8.5"
         },
         "t0": 6.5,
@@ -2768,7 +2766,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 348,
+          "line": 397,
           "expr": "state.ringCursor < 5"
         },
         "value": 5
@@ -2777,7 +2775,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 353,
+          "line": 402,
           "expr": "state.phaseTimer >= state.phase1Duration - 3.0"
         },
         "value": 3
@@ -2786,7 +2784,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 103,
+          "line": 106,
           "expr": "resetJungleCorridor(plateauHeight = 14.0)"
         },
         "value": 14
@@ -2796,7 +2794,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1037,
+        "line": 1040,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2806,7 +2804,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1037,
+        "line": 1040,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2835,7 +2833,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1048,
+        "line": 1051,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
@@ -2853,7 +2851,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 901,
+        "line": 904,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2889,7 +2887,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 579,
+        "line": 582,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2898,7 +2896,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 604,
+        "line": 607,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2907,7 +2905,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 594,
+        "line": 597,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
@@ -2942,7 +2940,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 218,
+        "line": 223,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32
@@ -3025,7 +3023,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 106,
+        "line": 107,
         "expr": "b.beamHitCooldown = 0.35;"
       },
       "value": 0.35
@@ -3034,7 +3032,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 105,
+        "line": 106,
         "expr": "damagePlayer(16); b.beamHitCooldown"
       },
       "value": 16
@@ -3043,7 +3041,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 212,
+        "line": 213,
         "expr": "b.beamTimer = b.isSerpentine ? boaDur : 1.55; b.beamTarget.copy"
       },
       "standard": 1.55
@@ -3052,7 +3050,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 211,
+        "line": 212,
         "expr": "const boaDur = b.subPhase === 'B' ? 1.15 : 1.25;"
       },
       "phaseB": 1.15,
@@ -3062,7 +3060,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 192,
+        "line": 193,
         "expr": "b.beamTimer = b.isSerpentine ? 1.0 : 1.05; setBeamVis(b, Boolean(b.isSerpentine), false, true);"
       },
       "serpentine": 1,
@@ -3072,7 +3070,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 85,
+        "line": 86,
         "expr": "else b.beamTimer = b.subPhase === 'B' ? 3.6 : 4.8;"
       },
       "phaseB": 3.6,
@@ -3082,7 +3080,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 84,
+        "line": 85,
         "expr": "if (b.isSerpentine) b.beamTimer = b.subPhase === 'B' ? 0.55 : 0.85;"
       },
       "phaseB": 0.55,
@@ -3092,7 +3090,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 127,
+        "line": 128,
         "expr": "const baseCd = state.level >= 2 ? 1.35 : 1.85;"
       },
       "lvl2": 1.35,
@@ -3102,7 +3100,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 128,
+        "line": 129,
         "expr": "bar.fireCooldown = baseCd + nextGameplayRandom(state) * 0.9;"
       },
       "value": 0.9
@@ -3111,7 +3109,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 122,
+        "line": 123,
         "expr": "bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;"
       },
       "value": 0.55
@@ -3120,7 +3118,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 131,
+        "line": 132,
         "expr": "spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54)"
       },
       "lvl2": 60,
@@ -3130,7 +3128,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 165,
+        "line": 166,
         "expr": "b.coreFireTimer = b.isAerial ? 1.2 : 1.55;"
       },
       "aerial": 1.2,
@@ -3140,7 +3138,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 172,
+        "line": 173,
         "expr": "spawnEnemyBolt(_vA, _vC, b.isAerial ? 64 : 58"
       },
       "aerial": 64,
@@ -3150,7 +3148,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 38,
+        "line": 39,
         "expr": "const genHp = lvl === 3 ? 105 : lvl === 2 ? 120 : 100;"
       },
       "lvl3": 105,
@@ -3161,7 +3159,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/missionDirector.js",
-        "line": 217,
+        "line": 212,
         "expr": "b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
       },
       "lvl3": 320,

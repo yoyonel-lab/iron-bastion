@@ -76,7 +76,8 @@ const STRATEGY_GRID = [
     leadMul: 0.95,
     useLock: true,
     perLevel: {
-      3: { fireCone: 16.0, boaKp: 0.065, boaPull: 0.06 },
+      2: { kpX: 0.25, kpY: 0.27, aimComp: 0.42, leadMul: 1.08, fireCone: 16.0 },
+      3: { boaKp: 0.07, boaPull: 0.055 },
     },
   },
   {

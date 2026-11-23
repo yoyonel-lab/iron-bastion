@@ -643,10 +643,11 @@ function probeCameraFovs() {
         /camTargetZ = isOrbitBoss \? (-?[\d.]+) : (-?[\d.]+) \+ boostOffsetZ/,
         ['orbit', 'chase']
       ),
-      lookZ: scanLitM('src/gameplay/cameraRig.js', /lookTargetZ = isOrbitBoss \? (-?[\d.]+) : (-?[\d.]+)/, [
-        'orbit',
-        'chase',
-      ]),
+      lookZ: scanLitM(
+        'src/gameplay/cameraRig.js',
+        /bossLookZ = .* : (-?[\d.]+);\n\s+const lookTargetZ = isOrbitBoss \? bossLookZ : (-?[\d.]+);/,
+        ['orbit', 'chase']
+      ),
       omegaCam: scanLit(
         'src/gameplay/cameraRig.js',
         /stepCriticallyDampedSpring\(kin\.camPos\.x, kin\.camVel\.x, camTargetX, ([\d.]+), dt\)/

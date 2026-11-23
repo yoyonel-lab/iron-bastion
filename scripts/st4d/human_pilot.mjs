@@ -262,23 +262,29 @@ function findBestCorridorEnemy(g, tick, seenAt, reactTicks, cfg) {
   return { best, dangerEscape };
 }
 
+function evalBoltThreat(p, sx, sy, tick, seenAt, reactTicks, minZ, maxTHit) {
+  if (p.fromPlayer || p.isRicochet || p.currPos.z > -1.5 || p.currPos.z < minZ) return null;
+  const key = `p:${p.poolIdx}:${p.genId}`;
+  if (!seenAt.has(key)) seenAt.set(key, tick);
+  if (tick - seenAt.get(key) < reactTicks) return null;
+  const tHit = -p.currPos.z / Math.max(10, p.vel.z);
+  if (tHit <= 0 || tHit > maxTHit) return null;
+  const px = p.currPos.x + p.vel.x * tHit;
+  const py = p.currPos.y + p.vel.y * tHit;
+  if (Math.hypot(px - sx, py - sy) >= 4.0) return null;
+  return { threat: true, rollDir: sx >= px ? -1 : 1, px, py };
+}
+
 function detectIncomingBolt(g, tick, seenAt, reactTicks) {
   const pool = g.arenas.projectilePool;
   const sx = g.kin.shipPos.x;
   const sy = g.kin.shipPos.y;
+  const inBoa = g.state.phase === 2 && g.state.level === 3;
+  const minZ = inBoa ? -68 : -42;
+  const maxTHit = inBoa ? 0.36 : 0.58;
   for (let i = 0; i < pool.activeCount; i++) {
-    const p = pool.slots[pool.activeIndices[i]];
-    if (p.fromPlayer || p.isRicochet || p.currPos.z > -1.5 || p.currPos.z < -42) continue;
-    const key = `p:${p.poolIdx}:${p.genId}`;
-    if (!seenAt.has(key)) seenAt.set(key, tick);
-    if (tick - seenAt.get(key) < reactTicks) continue;
-    const tHit = -p.currPos.z / Math.max(10, p.vel.z);
-    if (tHit <= 0 || tHit > 0.58) continue;
-    const px = p.currPos.x + p.vel.x * tHit;
-    const py = p.currPos.y + p.vel.y * tHit;
-    if (Math.hypot(px - sx, py - sy) < 4.0) {
-      return { threat: true, rollDir: sx >= px ? -1 : 1, px, py };
-    }
+    const hit = evalBoltThreat(pool.slots[pool.activeIndices[i]], sx, sy, tick, seenAt, reactTicks, minZ, maxTHit);
+    if (hit) return hit;
   }
   return { threat: false, rollDir: 0, px: 0, py: 0 };
 }
@@ -295,21 +301,26 @@ function countAliveBarbettes(b) {
   return n;
 }
 
-function trackBossTarget(b, tgt, prevBossPos) {
+function leadBoaTarget(tgt, prevBossPos) {
   if (!tgt) return null;
-  if (!b.isSerpentine) return tgt;
-  const key = tgt.id;
-  const prev = prevBossPos.get(key);
+  const prev = prevBossPos.get(tgt.id);
   if (!prev) {
-    prevBossPos.set(key, { x: tgt.x, y: tgt.y, z: tgt.z });
+    prevBossPos.set(tgt.id, { x: tgt.x, y: tgt.y, vx: 0, vy: 0 });
     return tgt;
   }
-  // Smooth low-pass tracking on undulating Mecha-Boa (intercepts sweeps without oscillating stick)
-  const alpha = tgt.kind === 'core' ? 0.18 : 0.14;
-  const sx = prev.x + (tgt.x - prev.x) * alpha;
-  const sy = prev.y + (tgt.y - prev.y) * alpha;
-  prevBossPos.set(key, { x: sx, y: sy, z: tgt.z });
-  return { ...tgt, x: clamp(sx, -22.5, 22.5), y: clamp(sy, 2.5, 19.5), rawX: tgt.x, rawY: tgt.y };
+  const instVx = clamp((tgt.x - prev.x) / FIXED_DT, -32, 32);
+  const instVy = clamp((tgt.y - prev.y) / FIXED_DT, -24, 24);
+  const vx = prev.vx * 0.72 + instVx * 0.28;
+  const vy = prev.vy * 0.72 + instVy * 0.28;
+  prevBossPos.set(tgt.id, { x: tgt.x, y: tgt.y, vx, vy });
+  const tof = clamp(Math.abs(tgt.z || 58) / 198, 0.05, 0.34);
+  return {
+    ...tgt,
+    x: clamp(tgt.x + vx * tof, -23.0, 23.0),
+    y: clamp(tgt.y + vy * tof, 2.5, 20.0),
+    rawX: tgt.x,
+    rawY: tgt.y,
+  };
 }
 
 const BARB_Y_OFF = { 1: 1.05, 2: 0.25, 3: 0.15 };
@@ -352,6 +363,7 @@ function pickLowestHpBarbette(g, b, lvl) {
         x: clamp(_vPos.x, -23.0, 23.0),
         y: clamp(ty, 2.5, 20.0),
         z: _vPos.z,
+        hp: bar.hp,
         kind: 'barbette',
       };
     }
@@ -450,20 +462,30 @@ function dodgeBossBeam(b, shipPos, x) {
   return clamp(b.beamTarget.x + side * 12.0, -23, 23);
 }
 
-function dodgeBoaHead(b, x, y) {
-  if (!b.headGroup) return null;
-  b.headGroup.getWorldPosition(_vPos);
-  if (_vPos.z <= -24 || Math.hypot(_vPos.x - x, _vPos.y - y) >= 8.5) return null;
-  return { x: clamp(_vPos.x + (x >= _vPos.x ? 11 : -11), -23, 23), y: _vPos.y < 11 ? 17.0 : 4.0 };
+function escapeSide(hazardX, shipX) {
+  if (hazardX > 9) return -1;
+  if (hazardX < -9) return 1;
+  return shipX >= hazardX ? 1 : -1;
 }
 
-function dodgeBoaConstrict(b, x, y) {
-  const headEscape = dodgeBoaHead(b, x, y);
+function dodgeBoaHead(b, shipPos, x, y) {
+  if (!b.headGroup) return null;
+  b.headGroup.getWorldPosition(_vPos);
+  if (_vPos.z <= -34) return null;
+  const nearShip = Math.hypot(_vPos.x - shipPos.x, _vPos.y - shipPos.y) < 12.0;
+  const nearGoal = Math.hypot(_vPos.x - x, _vPos.y - y) < 10.0;
+  if (!nearShip && !nearGoal) return null;
+  return { x, y: 19.5 };
+}
+
+function dodgeBoaConstrict(b, shipPos, x, y) {
+  const headEscape = dodgeBoaHead(b, shipPos, x, y);
   if (headEscape) return headEscape;
   for (let i = 0; i < b.spineSegments.length; i++) {
     b.spineSegments[i].group.getWorldPosition(_vPos);
-    if (_vPos.z > -20 && Math.hypot(_vPos.x - x, _vPos.y - y) < 7.8) {
-      return { x, y: _vPos.y < 11 ? 16.5 : 4.2 };
+    if (_vPos.z <= -22) continue;
+    if (Math.hypot(_vPos.x - shipPos.x, _vPos.y - shipPos.y) < 8.5 || Math.hypot(_vPos.x - x, _vPos.y - y) < 7.8) {
+      return { x, y: 19.5 };
     }
   }
   return { x, y };
@@ -471,10 +493,10 @@ function dodgeBoaConstrict(b, x, y) {
 
 function dodgeBoaBody(b, shipPos, x, y) {
   if (!b.isSerpentine) return { x, y };
-  if (b.atkState === 'CONSTRICT') return dodgeBoaConstrict(b, x, y);
+  if (b.atkState === 'CONSTRICT') return dodgeBoaConstrict(b, shipPos, x, y);
   if (b.atkState !== 'WINDUP' && b.atkState !== 'LUNGE') return { x, y };
   if (Math.abs(x - b.strikeAimX) >= 10.5 || Math.abs(y - b.strikeAimY) >= 6.5) return { x, y };
-  const side = shipPos.x >= b.strikeAimX ? 1 : -1;
+  const side = escapeSide(b.strikeAimX, shipPos.x);
   return {
     x: clamp(b.strikeAimX + side * 13.0, -23, 23),
     y: clamp(b.strikeAimY > 11 ? 4.5 : 17.5, 3.0, 19.5),
@@ -484,7 +506,7 @@ function dodgeBoaBody(b, shipPos, x, y) {
 function applyBossDodging(b, tgt, shipPos, bolt, tick) {
   let x = dodgeBossBeam(b, shipPos, tgt ? tgt.x : 0);
   if (!b.isSerpentine) {
-    x += Math.sin(tick * 0.045) * 1.4;
+    x += tgt?.vantageOff ? Math.sin(tick * 0.085) * 4.5 : Math.sin(tick * 0.045) * 1.4;
     if (bolt.threat) x = clamp(x + (shipPos.x >= bolt.px ? 5.5 : -5.5), -23, 23);
   }
   const pos = dodgeBoaBody(b, shipPos, x, tgt ? tgt.y : 10);
@@ -523,7 +545,7 @@ function selectCorridorGoal(g, ring, best, floorY, cfg) {
       aimComp: cfg.aimComp,
       wantFire: true,
       wantBrake: false,
-      wantLock: Boolean(cfg.useLock && (best.e.hp >= 40 || best.pred.isSurface || dist > 8.5)),
+      wantLock: Boolean(cfg.useLock && (best.e.hp >= 40 || best.pred.isSurface || dist > 8.5 || best.escape)),
     };
   }
   return { x: 0, y: floorY + 7.5, z: -65, aimComp: 0, wantFire: false, wantBrake: false, wantLock: false };
@@ -628,7 +650,7 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
   const b = getActiveBoss(g);
   b.root.updateMatrixWorld(true);
   const rawTgt = pickBossTarget(g, b);
-  const tgt = b.isSerpentine ? rawTgt : trackBossTarget(b, rawTgt, prevBossPos);
+  const tgt = b.isSerpentine ? leadBoaTarget(rawTgt, prevBossPos) : rawTgt;
   const bolt = detectIncomingBolt(g, tick, seenAt, reactTicks);
   const safe = applyBossDodging(b, tgt, g.kin.shipPos, bolt, tick);
   const zRef = tgt ? tgt.z : -58;
@@ -641,7 +663,8 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
 
   const volley = probeBossVolley(g, b);
   const barbettesLeft = countAliveBarbettes(b);
-  const coreRisk = barbettesLeft > 0 && b.subPhase === 'B' && (volley.hitsCore || b.coreHp < 110);
+  const coreRisk =
+    barbettesLeft > 0 && b.subPhase === 'B' && (volley.hitsCore || (b.coreHp < 110 && !volley.hitsBarbette));
   const wantFire = b.isSerpentine
     ? Boolean(tgt && !coreRisk)
     : shouldFireBoss(b, tgt, g.kin.shipPos, volley, aimErr, barbettesLeft);
