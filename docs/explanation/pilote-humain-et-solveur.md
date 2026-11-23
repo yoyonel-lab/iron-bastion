@@ -45,12 +45,13 @@ flowchart LR
 
 ### Détail des briques de décision
 
-1. **Latence de perception (`seenAt`)** : chaque ennemi (`kind:poolIdx:genId`) et projectile entrant (`p:poolIdx:genId`) est ignoré pendant `reactTicks = round(0.200 / FIXED_DT) = 12 ticks` (`200 ms`) après son entrée dans la fenêtre visible.
-2. **Interception balistique linéaire (`predictEnemyIntercept`)** : estime le temps de vol du laser joueur `tof = clamp(distZ / (198 + vz), 0, 0.72)` et vise la position extrapolée `(currPos + vel * tof)`.
-3. **Évitement d'obstacles en couloir (`avoidCorridorHazards`)** : extrait les boîtes de collision (`forEachObstacleHitbox`) dans la fenêtre avant `lookZ`, les dilate d'une marge de sécurité (`+3.4 u` en X, `+2.3 u` en Y). Si la ligne droite vers la cible est coupée, balaye une grille 2D `(x ∈ [-22, 22], pas 3.5 u)` × `(y ∈ [floorY+2.4, floorY+19.6], pas 2.4 u)` et retient le point sûr minimisant `dist(cible) + 0.35 * dist(vaisseau)`.
+1. **Latence de perception (`seenAt`)** : chaque ennemi (`kind:poolIdx:genId`) et projectile entrant (`p:poolIdx:genId`) est ignoré pendant `reactTicks = round(0.200 / FIXED_DT) = 12 ticks` (`200 ms`) après son entrée dans la fenêtre visible (`z >= -42 m`, `tHit <= 0.58 s` en couloir / S1–S2 ; fenêtre élargie à la bouche des canons `z >= -68 m` et déclenchement du tonneau calé sur la durée réelle du roll `tHit <= 0.36 s < 0.42 s` face au Mecha-Boa).
+2. **Interception balistique linéaire (`predictEnemyIntercept` & `leadBoaTarget`)** : estime le temps de vol du laser joueur `tof = clamp(distZ / (198 + vz), 0, 0.72)` en couloir et `tof = clamp(|z| / 198, 0.05, 0.34)` sur les barbettes ondulantes du Mecha-Boa (vitesse lissée via `prevBossPos`), et vise la position extrapolée `(currPos + vel * tof)`.
+3. **Évitement d'obstacles & esquives Boss (`avoidCorridorHazards`, `dodgeBoaBody`)** : extrait les boîtes de collision (`forEachObstacleHitbox`) dans la fenêtre avant `lookZ`, les dilate d'une marge de sécurité (`+3.4 u` en X, `+2.3 u` en Y). Si la ligne droite vers la cible est coupée, balaye une grille 2D `(x ∈ [-22, 22], pas 3.5 u)` × `(y ∈ [floorY+2.4, floorY+19.6], pas 2.4 u)` et retient le point sûr minimisant `dist(cible) + 0.35 * dist(vaisseau)`. Face au Mecha-Boa en `CONSTRICT` (anneaux et tête balayant `y ∈ [3.0, 13.4]`), le pilote passe au-dessus des anneaux (`y = 19.5`) et choisit un côté de fuite anti-blocage mur (`escapeSide`) sur `WINDUP`/`LUNGE`.
 4. **Contrôleur PD avec compensation de visée (`computeDesiredStick`)** :
    - Compense l'inclinaison dynamique du nez du vaisseau (`aimYaw`, `aimPitch`) projetée à la distance `targetZ`.
    - Calcule la consigne stick `clamp(effDx * kpX - shipVel.x * kdX, -1, 1)` (et une variante centrée sur le réticule `computeBoaReticleStick` pour l'ondulation du Mecha-Boa).
+   - Garde noyau (`coreRisk`) : bloque le tir si une salve risque de tuer le Core alors qu'il reste des barbettes, tout en autorisant le tir confirmé par raycast exclusivement sur une barbette (`volley.hitsBarbette && !volley.hitsCore`).
 5. **Filtre moteur humain (`createHumanMotor`)** : garantit par construction le passage de l'auditeur indépendant :
    - Norme du pas stick par tick bornée à `maxStickRate * 0.84 * dt` (marge contre la quantification `0.01`).
    - Fenêtre glissante de `60 ticks` (`1 s`) par axe bloquant tout changement de signe au-delà de `floor(maxReversalHz) - 1`.
@@ -65,7 +66,7 @@ En observant le replay `replays/sector1.replay.json` en dernière phase du Boss 
 | Instant | État Boss | Position Arwing | Cause déterministe exacte |
 | :--- | :--- | :---: | :--- |
 | **`t = 56.0 s`** | `gens=[]`, `subPhase='B'` (Core ouvert à `x = +3.4`), **`b3` encore vivante (`75 HP` à `x = +11.7`)** | `x = -4.7` | Pour viser le `100 %` (`4/4` barbettes), `pickBossTarget` donne toujours priorité à `pickLowestHpBarbette` avant le Core. |
-| **`t = 57.0 s → 64.5 s`** | `b3` masquée de face par la coque pivotée (`bossRotY = 0.38 rad`) | **`x = +21..+25`** | `findClearBossVantage` teste `VANTAGE_DX_STATIC = [0, ±5, ±10, ±16]` : seul l'angle oblique droit passe le raycast vers `b3`, ce qui place la cible à `clamp(11.7 + 16, -23, 23) = +23.0`. Comme les lasers partent dans l'axe du vaisseau (`aimYaw` modulé par le louvoiement `sin(tick * 0.045) * 1.4` et l'esquive de bolts), seuls certains tirs accrochent `b3` : ses HP descendent progressivement **`75 → 59 (59.5 s) → 43 (60.0 s) → 27 (60.5 s) → 11 (63.0 s)`**. Pendant ce temps, `probeBossVolley` empêche aussi de tuer le Core trop tôt. |
+| **`t = 57.0 s → 64.5 s`** | `b3` masquée de face par la coque pivotée (`bossRotY = 0.38 rad`) | **`x = +19..+23`** | `findClearBossVantage` teste `VANTAGE_DX_STATIC = [0, ±5, ±10, ±16]` : seul l'angle oblique droit passe le raycast vers `b3` (`vantageOff = true`). Le pilote exécute un balayage latéral oblique (`sin(tick * 0.085) * 4.5`) afin d'incliner `aimYaw` vers `b3` sans rester bloqué à `aimYaw ≈ 0`, détruisant `b3` rapidement tout en gardant `probeBossVolley` actif pour ne pas tuer le Core avant la dernière barbette. |
 | **`t = 65.0 s`** | **`b3` explose (`bars=[]`)** | `x = +18.8`, `stick = (-0.21, +0.22)` | Dès le tick exact où `b3.alive` passe à `false`, `pickLowestHpBarbette` retourne `null` : la cascade bascule immédiatement sur `core (x = +3.4)` et active `LOCK`. |
 | **`t = 65.5 s → 68.0 s`** | `coreHp : 220 → 0` | `x = +14.8 → +0.8` | Le vaisseau fonce au centre (`stick.x = -1.0`) et détruit le Core en `2.5 s` (`BOSS_DEFEATED`). |
 
@@ -78,7 +79,7 @@ Pour chacune des 4 cibles (`sector1`, `sector2`, `sector3`, `campaign`), le solv
 1. **Grille de 4 stratégies (`STRATEGY_GRID`)** évaluées dans l'ordre sur une seed fixe (`1337 + startLevel * 100`) :
    - `nobomb_base` (`maxBombs: 0`, gains PD nominaux)
    - `nobomb_lead` (`maxBombs: 0`, gains PD et anticipation balistique renforcés)
-   - `nobomb_campaign` (`maxBombs: 0`, surcharge `perLevel[3]` adaptée à la canopée/Mecha-Boa)
+   - `nobomb_campaign` (`maxBombs: 0`, surcharges `perLevel[2]` et `perLevel[3]` adaptées au canyon Tier 3 et au Mecha-Boa)
    - `bomb1_fallback` (`maxBombs: 1`, filet de sécurité uniquement si aucune stratégie No-Bomb n'atteint `PERFECT`)
 2. **Critère d'arrêt strict (`evaluateRunStats`)** : un run est `PERFECT` si et seulement si `deaths === 0`, `bossesDefeated`, `enemiesKilled === enemiesSpawned`, `ringsCollected === ringsSpawned`, `barbettesDestroyed` et `gensDestroyed` sont tous à `100 %`. Dès qu'une stratégie atteint `PERFECT`, la recherche s'arrête. *(Les 4 replays versionnés passent tous en `0` Nova Bomb.)*
 3. **Compression & Double Vérification** :

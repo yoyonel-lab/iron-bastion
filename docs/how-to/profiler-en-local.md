@@ -62,9 +62,25 @@ task replay:video TARGET=sector1 FPS=60 FORMAT=mp4
 ```
 
 Paramètres URL disponibles en direct après `task play` :
-- `?replay=replays/sector1.replay.json` : lance le replay en lecture visible temps réel.
+- `?replay=replays/sector1.replay.json` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
 - `?replay=replays/sector1.replay.json&capture=1` : charge en mode stepping déterministe (`stepDeterministicFrame`).
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
+- `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
+
+### Inspecter en boucle les approches Boss (`task play:reveal`)
+
+```sh
+# S1 Iron Bastion (défaut), S2 Canyon Goliath ou S3 Mecha-Boa
+task play:reveal LEVEL=1
+task play:reveal LEVEL=2
+task play:reveal LEVEL=3
+```
+
+Raccourcis actifs dans l'inspecteur :
+- **`1` / `2` / `3`** : basculer instantanément vers l'approche Boss S1, S2 ou S3.
+- **`R`** : relancer la séquence (`BOSS_APPROACH 3.0 s` → freinage Hermite C¹ `BOSS_REVEAL 2.0 s` → `BOSS_COMBAT`).
+- **`T`** : basculer en direct **A/B `INGRESS` vs `LEGACY`** (`state.debugBossIngressOff`).
+- **`0.25x` / `0.5x` / `1x`** : ralenti de contrôle visuel (`state.debugSpeedMul`), **Loop ON/OFF**, et **`P`** pour figer en Mode Photo.
 
 ## 4. Auditionner le studio audio standalone (`bgm.html`)
 
