@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic } from '../core/math.js';
 import { nextGameplayRandom, nextVfxRandom } from '../core/rng.js';
 import { SIM_EVENT } from '../core/outbox.js';
-import { getStateCaps } from '../core/gameFsm.js';
-import { stepBoaKinematics } from '../physics/boaKinematics.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { BOA_REVEAL_OFFSET } from '../core/bossApproach.js';
+import { computeSplashProfile } from '../core/waterSurface.js';
+import { resetBoaDeathState, stepBoaDeathCollapse, stepBoaKinematics } from '../physics/boaKinematics.js';
 
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
@@ -36,6 +38,12 @@ export function createBossSystem({
   function resetBossSubparts(b, lvl) {
     b.coreHitFlash = 0;
     b.coreSphere?.scale?.setScalar?.(1);
+    b._waterTrack = null;
+    b._goliathWaterTrack = null;
+    b._goliathSink = null;
+    b._boaDeathSplashed = null;
+    if (b.carrierHull) b.carrierHull.rotation.x = 0;
+    resetBoaDeathState(b);
     const genHp = lvl === 3 ? 105 : lvl === 2 ? 120 : 100;
     for (let i = 0; i < b.shieldGens.length; i++) {
       const g = b.shieldGens[i];
@@ -140,12 +148,25 @@ export function createBossSystem({
     }
   }
 
-  function stepBossSink(b, dt) {
-    b.sinkTimer += dt;
-    b.carrierHull.position.y -= (b.isAerial ? 6.2 : 3.2) * dt;
-    b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, b.isAerial ? 1.15 : 0.31, 1 - Math.exp(-1.5 * dt));
+  const BOA_BREACH_SEG_INDICES = [2, 5, 8, 11, 14];
+  const BOA_DEATH_SEG_INDICES = [0, 2, 4, 6, 8, 10, 12, 14];
+
+  function emitBossWaterSplash(x, z, hx, hz, vy, density, tag) {
+    const prof = computeSplashProfile(Math.sqrt(Math.max(0.1, hx * hz)), vy, density);
+    outbox.emit(SIM_EVENT.VFX_WATER_SPLASH, x, 0, z, prof.width, tag, '', '', prof.height, hx, hz);
+    outbox.emit(
+      SIM_EVENT.AUDIO_WATER_SPLASH,
+      clamp((x - kin.shipPos.x) / 18, -1, 1),
+      Math.hypot(x - kin.shipPos.x, kin.shipPos.y, z - kin.shipPos.z),
+      clamp(prof.width / 2.2, 0.7, 3.6)
+    );
+  }
+
+  function stepBastionSink(b, dt, prevT) {
+    b.carrierHull.position.y -= 3.2 * dt;
+    b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, 0.31, 1 - Math.exp(-1.5 * dt));
     const expHz = b.sinkTimer > 1.5 ? 12 : 6;
-    if (Math.floor(b.sinkTimer * expHz) !== Math.floor((b.sinkTimer - dt) * expHz)) {
+    if (Math.floor(b.sinkTimer * expHz) !== Math.floor(prevT * expHz)) {
       _vA.set(
         (nextVfxRandom(state) - 0.5) * 18,
         6 + nextVfxRandom(state) * 6,
@@ -153,6 +174,114 @@ export function createBossSystem({
       );
       spawnFireball(_vA, b.sinkTimer > 1.8 ? 2.2 : 1.8, false);
     }
+    if (Math.floor(b.sinkTimer * 5) !== Math.floor(prevT * 5)) {
+      const sx = Math.sin(b.sinkTimer * 17.3) * 14;
+      const sz = -58 + Math.cos(b.sinkTimer * 11.7) * 18;
+      const vy = b.sinkTimer > 1.5 ? 24 : 18;
+      emitBossWaterSplash(sx, sz, 9.6, 22.0, vy, 1.18, 'boss_s1');
+    }
+  }
+
+  function stepGoliathSink(b, dt, prevT) {
+    const gs = b._goliathSink || (b._goliathSink = { podHit: [false, false, false, false], hullHit: false });
+    const sinkVy = 5.5 + b.sinkTimer * 12.5;
+    b.carrierHull.position.y -= sinkVy * dt;
+    b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, 0.95, 1 - Math.exp(-1.6 * dt));
+    b.carrierHull.rotation.x = lerp(b.carrierHull.rotation.x, 0.42, 1 - Math.exp(-1.4 * dt));
+    b.root.updateMatrixWorld(true);
+
+    b.carrierHull.getWorldPosition(_vB);
+    const expHz = b.sinkTimer > 1.3 ? 11 : 6;
+    if (Math.floor(b.sinkTimer * expHz) !== Math.floor(prevT * expHz)) {
+      _vA.set(
+        _vB.x + (nextVfxRandom(state) - 0.5) * 16,
+        Math.max(1.2, _vB.y + (nextVfxRandom(state) - 0.5) * 10),
+        _vB.z + (nextVfxRandom(state) - 0.5) * 12
+      );
+      spawnFireball(_vA, b.sinkTimer > 1.4 ? 2.3 : 1.8, false);
+    }
+
+    for (let i = 0; i < b.shieldGens.length; i++) {
+      if (gs.podHit[i]) continue;
+      b.shieldGens[i].group.getWorldPosition(_vA);
+      if (_vA.y <= 2.2) {
+        gs.podHit[i] = true;
+        emitBossWaterSplash(_vA.x, _vA.z, 2.8, 2.8, sinkVy, 1.15, 'goliath_pod');
+      }
+    }
+
+    if (!gs.hullHit && _vB.y <= 4.2) {
+      gs.hullHit = true;
+      emitBossWaterSplash(_vB.x, _vB.z, 10.5, 8.5, Math.max(sinkVy, 20), 1.28, 'boss_goliath');
+    } else if (gs.hullHit && _vB.y > -12 && Math.floor(b.sinkTimer * 4.5) !== Math.floor(prevT * 4.5)) {
+      const ang = b.sinkTimer * 9.3;
+      emitBossWaterSplash(
+        _vB.x + Math.cos(ang) * 7.5,
+        _vB.z + Math.sin(ang) * 5.5,
+        5.2,
+        4.8,
+        sinkVy,
+        1.12,
+        'boss_goliath'
+      );
+    }
+  }
+
+  function emitBoaDeathFireball(b) {
+    const segs = b.spineSegments || [];
+    const pick = Math.floor(nextVfxRandom(state) * (segs.length + 1));
+    const node = pick === 0 ? b.headGroup : segs[pick - 1]?.group;
+    if (!node) return;
+    node.getWorldPosition(_vA);
+    if (_vA.y < -1.5) return;
+    _vA.y = Math.max(0.8, _vA.y);
+    spawnFireball(_vA, b.sinkTimer > 1.4 ? 2.1 : 1.65, false);
+  }
+
+  function stepBoaSink(b, dt, prevT) {
+    stepBoaDeathCollapse(b, dt);
+    b.root.updateMatrixWorld(true);
+    const st = b._deathCollapse;
+    const hitFlags =
+      b._boaDeathSplashed ||
+      (b._boaDeathSplashed = { head: false, segs: new Uint8Array(BOA_DEATH_SEG_INDICES.length) });
+
+    const expHz = b.sinkTimer > 1.3 ? 10 : 6;
+    if (Math.floor(b.sinkTimer * expHz) !== Math.floor(prevT * expHz)) {
+      emitBoaDeathFireball(b);
+    }
+
+    if (!hitFlags.head && b.headGroup) {
+      b.headGroup.getWorldPosition(_vA);
+      if (_vA.y <= 1.4) {
+        hitFlags.head = true;
+        const vy = Math.max(Math.abs(st?.headVy || 18), 16);
+        emitBossWaterSplash(_vA.x, _vA.z, 2.8, 3.4, vy, 1.22, 'boa_death_head');
+      }
+    }
+
+    const segs = b.spineSegments || [];
+    for (let k = 0; k < BOA_DEATH_SEG_INDICES.length; k++) {
+      if (hitFlags.segs[k]) continue;
+      const si = BOA_DEATH_SEG_INDICES[k];
+      const seg = segs[si];
+      if (!seg?.group) continue;
+      seg.group.getWorldPosition(_vA);
+      if (_vA.y <= 1.2) {
+        hitFlags.segs[k] = 1;
+        const g = seg.girth || 1;
+        const vy = Math.max(Math.abs(st?.segVy?.[si] || 15), 13);
+        emitBossWaterSplash(_vA.x, _vA.z, 2.15 * g, 2.2, vy, 1.15, 'boa_death_coil');
+      }
+    }
+  }
+
+  function stepBossSink(b, dt) {
+    const prevT = b.sinkTimer;
+    b.sinkTimer += dt;
+    if (b.isSerpentine) stepBoaSink(b, dt, prevT);
+    else if (b.isAerial) stepGoliathSink(b, dt, prevT);
+    else stepBastionSink(b, dt, prevT);
   }
 
   function stepBossCorePhaseB(b, dt) {
@@ -353,6 +482,7 @@ export function createBossSystem({
       b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
       b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
       b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+      stepGoliathWaterInteraction(b, dt);
     } else {
       applyBastionSwell(b, 1);
     }
@@ -375,6 +505,152 @@ export function createBossSystem({
     b.root.scale.setScalar(sc);
   }
 
+  function getBoaRevealOffset(out) {
+    if (state.fsm?.current === GAME_STATE.BOSS_REVEAL && !state.debugBossIngressOff) {
+      const rem = 1 - clamp(state.bossRevealT ?? 1, 0, 1);
+      const easeRem = rem * rem * rem;
+      out.y = BOA_REVEAL_OFFSET.y * easeRem;
+      out.z = BOA_REVEAL_OFFSET.z * easeRem;
+      return true;
+    }
+    out.y = 0;
+    out.z = 0;
+    return false;
+  }
+
+  function resolveBoaSplashSpeed(breached, vy, hSpd, isReveal) {
+    if (breached) return Math.max(vy, isReveal ? 24 : 18);
+    return clamp(hSpd * 0.72, 11, 22);
+  }
+
+  function evalBoaWaterCheckpoint(slot, wx, wy, wz, hx, hz, tag, dt, isReveal) {
+    slot.cd = Math.max(0, slot.cd - dt);
+    if (!slot.init) {
+      slot.init = true;
+      slot.px = wx;
+      slot.py = wy;
+      slot.pz = wz;
+      return;
+    }
+    const invDt = dt > 1e-4 ? 1 / dt : 60;
+    const vy = Math.abs(wy - slot.py) * invDt;
+    const hSpd = Math.hypot(wx - slot.px, wz - slot.pz) * invDt;
+    const breached = slot.py <= 2.0 !== wy <= 2.0;
+    const lowChurn = !isReveal && wy <= 3.8 && hSpd >= 7.0;
+    if (slot.cd <= 0 && (breached || lowChurn)) {
+      slot.cd = isReveal ? 0.24 : 0.44;
+      const spd = resolveBoaSplashSpeed(breached, vy, hSpd, isReveal);
+      emitBossWaterSplash(wx, wz, hx, hz, spd, isReveal ? 1.42 : 1.15, tag);
+    }
+    slot.px = wx;
+    slot.py = wy;
+    slot.pz = wz;
+  }
+
+  const _boaRevOff = { y: 0, z: 0 };
+
+  function stepBoaWaterBreach(b, dt) {
+    if (!b.headGroup || dt <= 0) return;
+    b.root.updateMatrixWorld(true);
+    const track =
+      b._waterTrack ||
+      (b._waterTrack = Array.from({ length: 1 + BOA_BREACH_SEG_INDICES.length }, () => ({
+        init: false,
+        px: 0,
+        py: 0,
+        pz: 0,
+        cd: 0,
+      })));
+    const isReveal = getBoaRevealOffset(_boaRevOff);
+
+    b.headGroup.getWorldPosition(_vA);
+    evalBoaWaterCheckpoint(
+      track[0],
+      _vA.x,
+      _vA.y + _boaRevOff.y,
+      _vA.z + _boaRevOff.z,
+      2.6,
+      3.2,
+      isReveal ? 'boa_reveal_head' : 'boa_head',
+      dt,
+      isReveal
+    );
+
+    const segs = b.spineSegments || [];
+    for (let k = 0; k < BOA_BREACH_SEG_INDICES.length; k++) {
+      const seg = segs[BOA_BREACH_SEG_INDICES[k]];
+      if (!seg?.group) continue;
+      seg.group.getWorldPosition(_vA);
+      const g = seg.girth || 1;
+      evalBoaWaterCheckpoint(
+        track[k + 1],
+        _vA.x,
+        _vA.y + _boaRevOff.y,
+        _vA.z + _boaRevOff.z,
+        2.15 * g,
+        2.2,
+        isReveal ? 'boa_reveal_coil' : 'boa_coil',
+        dt,
+        isReveal
+      );
+    }
+  }
+
+  function evalGoliathWaterTip(slot, wx, wy, wz, dt) {
+    slot.cd = Math.max(0, slot.cd - dt);
+    if (!slot.init) {
+      slot.init = true;
+      slot.py = wy;
+      return;
+    }
+    const breached = slot.py <= 1.0 !== wy <= 1.0;
+    const submerged = wy <= 0.85;
+    if (slot.cd <= 0 && (breached || submerged)) {
+      const invDt = dt > 1e-4 ? 1 / dt : 60;
+      const vy = Math.abs(wy - slot.py) * invDt;
+      slot.cd = breached ? 0.34 : 0.42;
+      const spd = breached ? clamp(Math.max(vy, 16), 14, 22) : 13.5;
+      emitBossWaterSplash(
+        wx,
+        wz,
+        breached ? 1.5 : 1.35,
+        breached ? 1.9 : 1.75,
+        spd,
+        breached ? 1.15 : 1.05,
+        'goliath_blade'
+      );
+    }
+    slot.py = wy;
+  }
+
+  function stepGoliathLowPodSkim(b, slot, dt) {
+    const lowPod = b.shieldGens?.[3];
+    if (!lowPod?.alive || !slot) return;
+    slot.cd = Math.max(0, slot.cd - dt);
+    lowPod.group.getWorldPosition(_vA);
+    if (_vA.y <= 3.0 && slot.cd <= 0) {
+      slot.cd = 0.52;
+      emitBossWaterSplash(_vA.x, _vA.z, 2.0, 2.0, 12.0, 0.95, 'goliath_pod_skim');
+    }
+  }
+
+  function stepGoliathWaterInteraction(b, dt) {
+    if (!b?.isAerial || b.isSerpentine || b.subPhase === 'SINKING' || dt <= 0) return;
+    if (b.root.position.z < -240) return;
+    b.root.updateMatrixWorld(true);
+    b.carrierHull.getWorldPosition(_vB);
+    const tips = b.finTips || [];
+    const track =
+      b._goliathWaterTrack ||
+      (b._goliathWaterTrack = Array.from({ length: tips.length + 1 }, () => ({ init: false, py: 20, cd: 0 })));
+    for (let i = 0; i < tips.length; i++) {
+      tips[i].getWorldPosition(_vA);
+      const tHit = _vA.y < 0 && _vB.y > _vA.y + 0.1 ? clamp(_vB.y / (_vB.y - _vA.y), 0.25, 1) : 1;
+      evalGoliathWaterTip(track[i], lerp(_vB.x, _vA.x, tHit), _vA.y, lerp(_vB.z, _vA.z - 0.5, tHit), dt);
+    }
+    stepGoliathLowPodSkim(b, track[tips.length], dt);
+  }
+
   function stepPhase2Boss(dt) {
     const b = getActiveBoss();
     state.phaseTimer += dt;
@@ -383,11 +659,13 @@ export function createBossSystem({
     if (b.isSerpentine && b.subPhase !== 'SINKING') {
       stepBoaCombatAI(b, dt);
       stepBoaKinematics(b, state.phaseTimer, kin.shipPos, dt);
+      stepBoaWaterBreach(b, dt);
       if (revealReady) checkBoaPhysicalHits(b, dt);
     } else if (b.isAerial && b.subPhase !== 'SINKING') {
       b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
       b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
       b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+      stepGoliathWaterInteraction(b, dt);
     }
     stepBossRotors(b, dt);
     if (revealReady) {

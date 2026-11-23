@@ -3,6 +3,7 @@ import { clamp, lerp } from '../core/math.js';
 
 const _boaTarget = new THREE.Vector3();
 const _boaPrev = new THREE.Vector3();
+const _boaDelta = new THREE.Vector3();
 const _boaMat4 = new THREE.Matrix4();
 const _boaUp = new THREE.Vector3(0, 1, 0);
 
@@ -93,4 +94,99 @@ export function stepBoaKinematics(b, t, shipPos = null, dt = 1 / 60) {
   b.headGroup.position.set(hx, hy, hz);
   updateBoaHeadAndJaws(b, t, pose.jaw, shipPos, dt);
   updateBoaSpine(b, t, hx, hy, hz, pose.waveAmp, pose.pitchSpd);
+}
+
+/** Resets cached articulated death-collapse state when restarting or spawning S3 Mecha-Boa. */
+export function resetBoaDeathState(b) {
+  if (!b) return;
+  b._deathCollapse = null;
+}
+
+function initBoaDeathState(b) {
+  const n = b.spineSegments ? b.spineSegments.length : 0;
+  const segVy = new Float32Array(n);
+  const segSprawlX = new Float32Array(n);
+  const segDelay = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    segVy[i] = i < 4 ? 3.2 - i * 0.7 : 0;
+    const sign = i % 2 === 0 ? 1 : -1;
+    segSprawlX[i] = sign * (2.4 + (i % 3) * 1.1);
+    segDelay[i] = 0.14 + i * 0.068;
+  }
+  b._deathCollapse = {
+    headVy: 5.2,
+    headVx: b.headGroup.position.x >= 0 ? 2.4 : -2.4,
+    headVz: 3.4,
+    segVy,
+    segSprawlX,
+    segDelay,
+  };
+  return b._deathCollapse;
+}
+
+function stepBoaDeathHead(b, st, dt) {
+  const hp = b.headGroup.position;
+  const inWater = hp.y <= 0.5;
+  if (inWater) {
+    st.headVy = lerp(st.headVy, -1.45, 1 - Math.exp(-5.0 * dt));
+    st.headVx *= Math.exp(-3.0 * dt);
+    st.headVz *= Math.exp(-3.0 * dt);
+  } else {
+    st.headVy -= 18.5 * dt;
+  }
+  hp.x += st.headVx * dt;
+  hp.y = Math.max(-8.0, hp.y + st.headVy * dt);
+  hp.z += st.headVz * dt;
+
+  // Lifeless nose-down plunge + jaws dropping slackly open
+  const pitchTarget = inWater ? 0.42 : clamp(-st.headVy * 0.048, -0.35, 1.0);
+  const rollTarget = st.headVx >= 0 ? 0.36 : -0.36;
+  const rotBlend = 1 - Math.exp(-5.0 * dt);
+  b.headGroup.rotation.x = lerp(b.headGroup.rotation.x, pitchTarget, rotBlend);
+  b.headGroup.rotation.z = lerp(b.headGroup.rotation.z, rollTarget, rotBlend);
+  b.lowerJaw.rotation.x = lerp(b.lowerJaw.rotation.x, 0.96, 1 - Math.exp(-5.0 * dt));
+  b.upperJaw.rotation.x = lerp(b.upperJaw.rotation.x, -0.22, 1 - Math.exp(-5.0 * dt));
+}
+
+function stepBoaDeathSegment(seg, idx, st, sinkTimer, dt) {
+  const p = seg.position;
+  if (sinkTimer >= st.segDelay[idx]) {
+    const inWater = p.y <= 0.45;
+    if (inWater) {
+      st.segVy[idx] = lerp(st.segVy[idx], -1.25, 1 - Math.exp(-4.5 * dt));
+      p.x += st.segSprawlX[idx] * 0.25 * dt;
+    } else {
+      st.segVy[idx] -= 15.5 * dt;
+      p.x += st.segSprawlX[idx] * dt;
+    }
+    p.y = Math.max(-6.5, p.y + st.segVy[idx] * dt);
+  }
+  // Soft chain constraint keeps the 16 armored coils seamlessly linked while collapsing limp
+  _boaDelta.subVectors(p, _boaPrev);
+  const dist = _boaDelta.length();
+  if (dist > 3.15 && dist > 1e-4) {
+    _boaDelta.multiplyScalar(3.15 / dist);
+    p.copy(_boaPrev).add(_boaDelta);
+  }
+  _boaMat4.lookAt(_boaPrev, p, _boaUp);
+  seg.quaternion.setFromRotationMatrix(_boaMat4);
+  _boaPrev.copy(p);
+}
+
+/**
+ * Articulated ragdoll death collapse for S3 Mecha-Boa: loses power, jaw drops open,
+ * head crashes nose-first into the lagoon, and all 16 spine coils cascade limp into the river
+ * instead of tilting rigidly sideways like a ship hull.
+ */
+export function stepBoaDeathCollapse(b, dt) {
+  if (!b?.isSerpentine || dt <= 0) return;
+  const st = b._deathCollapse || initBoaDeathState(b);
+  b.carrierHull.position.y = 0;
+  b.carrierHull.rotation.set(0, 0, 0);
+  stepBoaDeathHead(b, st, dt);
+  _boaPrev.copy(b.headGroup.position);
+  const segs = b.spineSegments || [];
+  for (let i = 0; i < segs.length; i++) {
+    stepBoaDeathSegment(segs[i].group, i, st, b.sinkTimer || 0, dt);
+  }
 }

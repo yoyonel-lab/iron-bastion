@@ -12,6 +12,8 @@ import { clamp } from './math.js';
 export const ANCHORED_BOSS_APPROACH_DIST = 288;
 export const BOSS_REVEAL_BRAKE_DUR = 2.0;
 export const ARENA_CLEAR_HALF_X = 42;
+/** SSOT emergence offset for S3 Mecha-Boa bursting from beneath the Guiana lagoon during `BOSS_REVEAL`. */
+export const BOA_REVEAL_OFFSET = Object.freeze({ y: -24, z: -110 });
 
 /** Returns true for sectors where the boss hull waits anchored in its arena (S1 & S2). */
 export function isAnchoredBossLevel(level) {

@@ -1,4 +1,5 @@
 import { clamp } from '../core/math.js';
+import { BOA_REVEAL_OFFSET } from '../core/bossApproach.js';
 
 /**
  * Single Source of Truth (SSOT) visual emergence profiles for corridor enemies and G-Rings.
@@ -74,7 +75,7 @@ export const RING_INGRESS_PROFILE = Object.freeze({
  * continuously (`src/core/bossApproach.js`), so they intentionally have no artificial slide ingress.
  */
 export const BOSS_INGRESS_PROFILES = Object.freeze({
-  boa: Object.freeze({ offsetY: -24, offsetZ: -110 }),
+  boa: Object.freeze({ offsetY: BOA_REVEAL_OFFSET.y, offsetZ: BOA_REVEAL_OFFSET.z }),
 });
 
 function clearIngress(out) {
