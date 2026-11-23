@@ -66,6 +66,20 @@ Paramètres URL disponibles en direct après `task play` :
 - `?replay=replays/sector1.replay.json&capture=1` : charge en mode stepping déterministe (`stepDeterministicFrame`).
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
+- `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).
+
+### Sondes visuelles & formelles WebGL2 (`probe:ao` & `probe:water`)
+
+```sh
+# Sonde Ambient Occlusion (Off / Full / Debug sur S1–S3 + 3 Boss, stats bake & Contact AO)
+task probe:ao
+
+# Sonde Hydrodynamique Eau (surface GGX, V-wake Arwing, colliers, splashes 1:1)
+task probe:water
+
+# Lancer le jeu directement en vue Debug AO niveaux de gris
+task play:ao
+```
 
 ### Inspecter en boucle les approches Boss (`task play:reveal`)
 
