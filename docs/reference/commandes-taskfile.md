@@ -8,6 +8,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | :--- | :--- |
 | `task` | Lister toutes les tâches disponibles (`task --list`) |
 | `task play` | Démarrer le serveur HTTP local et ouvrir le jeu |
+| `task play:ao` | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs) |
 | `task play:reveal` | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`) |
 | `task bgm` | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`) |
 | `task serve` | Démarrer le serveur HTTP local sans ouvrir le navigateur (`HOST`, `PORT`) |
@@ -40,6 +41,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task probe:water` | Sonde formelle WebGL2 (`serve.sh` ISO) : coordonnées, uniforms eau, draw calls et captures PNG S1/S2/S3 |
+| `task probe:ao` | Sonde formelle WebGL2 (`serve.sh` ISO) : stats bake AO, Contact AO et captures triples `Off / Full / Debug` S1–S3 |
 | `task qa` | Chaîne `format:check` + `lint` + `cve` + `test:unit` |
 | `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `replay:check` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
 

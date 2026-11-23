@@ -2,7 +2,9 @@
 
 Laboratoire WebGL2 interactif exécutant directement les constructeurs géométriques (`src/entities/*.js`, `src/graphics/textures.js`, `src/graphics/materials.js`) **et les primitives exactes du moteur physique** (`src/physics/geometry.js` : 8 OBBs Arwing, multi-zones ennemis `weakpoint ×1.5 / body ×1.0 / limb ×0.65`, 5 classes d'obstacles décors) avec pause automatique hors écran (`IntersectionObserver`) et libération GPU (`dispose()`).
 
-> Pour les tableaux complets de draw calls et triangles, consultez [Référence : Presets & Spécifications](../reference/presets-et-telemetrie.md) et [Collisions, Physique SAT/MTV & Debug ST4D](../explanation/collisions-et-debug-st4d.md).
+> Pour les tableaux complets de draw calls et triangles, consultez [Référence : Presets & Spécifications](../reference/presets-et-telemetrie.md), [Collisions, Physique SAT/MTV & Debug ST4D](../explanation/collisions-et-debug-st4d.md) et [Ambient Occlusion Hybride PBR (3 Couches)](../explanation/ambient-occlusion-pbr.md).
+>
+> Chaque banc ci-dessous inclut un **sélecteur Ambient Occlusion live (`Full (PBR) / Off / Carte AO (Debug)`)**, un slider `Intensité` (`0..1.5`) et la télémétrie en temps réel de l'attribut baké `aAoOcc` (`min / moy / max`, sommets, Ko VRAM et `aoMap` actives).
 
 ## 1. Banc CAD, Décomposition Structurale & Télémétrie — Arwing MK-IV (8 OBBs SSOT)
 

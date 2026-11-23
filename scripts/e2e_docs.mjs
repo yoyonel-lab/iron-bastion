@@ -7,6 +7,8 @@ const DOC_CHECKS = [
   { path: 'explanation/moteur-audio-procedural', mermaidCards: 1, interactive: true },
   { path: 'explanation/architecture-perf-mobile', mermaidCards: 3 },
   { path: 'explanation/boucle-et-rendu-webgl2', mermaidCards: 2 },
+  { path: 'explanation/ambient-occlusion-pbr', mermaidCards: 1, images: 10, canvases: 9, lightbox: true },
+  { path: 'explanation/hydrodynamique-eau-sillages-splashes', mermaidCards: 1, images: 10, canvases: 6 },
   { path: 'explanation/memoire-et-pools', mermaidCards: 1 },
   { path: 'explanation/cartographie-spatiotemporelle', mermaidCards: 2 },
   { path: 'explanation/machine-a-etats-fsm', images: 4 },
@@ -56,21 +58,27 @@ async function startVitepressServer(args, basePrefix) {
 }
 
 function buildExpectationExpr(spec) {
+  const checks = [];
   if (spec.mermaidCards) {
-    return `document.querySelectorAll('.mermaid-card .mermaid-viewport svg').length >= ${spec.mermaidCards}`;
+    checks.push(`document.querySelectorAll('.mermaid-card .mermaid-viewport svg').length >= ${spec.mermaidCards}`);
   }
   if (spec.images) {
-    return `[...document.querySelectorAll('.vp-doc img')].filter((i) => i.complete && i.naturalWidth > 0).length >= ${spec.images}`;
-  }
-  if (spec.canvases && spec.st4dRuns) {
-    return `[...document.querySelectorAll('canvas')].filter((c) => c.width > 0 && c.height > 0).length >= ${spec.canvases} && (document.querySelector('.st4d-ctrl select')?.options?.length || 0) >= ${spec.st4dRuns}`;
+    checks.push(
+      `[...document.querySelectorAll('.vp-doc img')].filter((i) => i.complete && i.naturalWidth > 0).length >= ${spec.images}`
+    );
   }
   if (spec.canvases) {
-    return `[...document.querySelectorAll('canvas')].filter((c) => c.width > 0 && c.height > 0).length >= ${spec.canvases}`;
+    checks.push(
+      `[...document.querySelectorAll('canvas')].filter((c) => c.width > 0 && c.height > 0).length >= ${spec.canvases}`
+    );
+  }
+  if (spec.st4dRuns) {
+    checks.push(`(document.querySelector('.st4d-ctrl select')?.options?.length || 0) >= ${spec.st4dRuns}`);
   }
   if (spec.minRefRows) {
-    return `document.querySelectorAll('.ref-specs-table tbody tr').length >= ${spec.minRefRows}`;
+    checks.push(`document.querySelectorAll('.ref-specs-table tbody tr').length >= ${spec.minRefRows}`);
   }
+  if (checks.length > 0) return checks.join(' && ');
   return `document.body.innerText.includes(${JSON.stringify(spec.textMatch || 'IRON BASTION')})`;
 }
 
@@ -98,6 +106,15 @@ async function verifyMermaidInteraction(evalJS) {
   }
 }
 
+async function verifyLightboxInteraction(evalJS) {
+  await evalJS(`document.querySelector('.vp-doc img.doc-zoomable-img')?.click()`);
+  await waitUntil(evalJS, `!!document.querySelector('.doc-lightbox.is-open')`, { label: 'lightbox open' });
+  await evalJS(`document.querySelector('.doc-lb-zoom')?.click()`);
+  await waitUntil(evalJS, `!!document.querySelector('.doc-lightbox.is-zoomed')`, { label: 'lightbox zoom' });
+  await evalJS(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  await waitUntil(evalJS, `!document.querySelector('.doc-lightbox.is-open')`, { label: 'lightbox close' });
+}
+
 async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate) {
   for (let i = 0; i < DOC_CHECKS.length; i++) {
     const spec = DOC_CHECKS[i];
@@ -108,6 +125,7 @@ async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate) {
       label: spec.path,
     });
     if (spec.interactive) await verifyMermaidInteraction(session.evalJS);
+    if (spec.lightbox) await verifyLightboxInteraction(session.evalJS);
     if (session.errors.length > 0) {
       throw new Error(`Console/Vue errors on ${spec.path}:\n${session.errors.join('\n')}`);
     }

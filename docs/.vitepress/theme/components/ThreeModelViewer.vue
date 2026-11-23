@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
+import { computeGeometryAoStats } from '../utils/aoInspectUtils.js';
 
 const props = defineProps({
   initialModel: { type: String, default: 'arwing' },
@@ -77,6 +78,9 @@ const wireframe = ref(false);
 const showHitboxes = ref(true);
 const pomEnabled = ref(true);
 const animateParts = ref(true);
+const aoView = ref('full');
+const aoIntensity = ref(1.0);
+const aoStats = ref({ verts: 0, bakedVerts: 0, bytes: 0, minAo: 1, meanAo: 1, maxAo: 1, aoMapCount: 0 });
 const stats = ref({ meshes: 0, tris: 0 });
 const hitboxSummary = ref({ count: 0, badges: [] });
 const enemyPartButtons = ref([]);
@@ -110,6 +114,7 @@ let viewerLoop = null;
 let resizeObs = null;
 let textures = null;
 let builders = null;
+let syncAoUniformsFn = null;
 
 const activeDebris = [];
 const activeBlasts = [];
@@ -333,6 +338,7 @@ function loadModel(id) {
   scene.add(currentRoot);
   applyWireframe(currentRoot, wireframe.value);
   countGeometry(currentRoot);
+  aoStats.value = computeGeometryAoStats(currentRoot);
   if (hitboxOverlay) {
     hitboxOverlay.group.visible = showHitboxes.value;
     hitboxSummary.value = currentSyncHitbox ? currentSyncHitbox() : hitboxOverlay.clear();
@@ -365,7 +371,7 @@ onMounted(async () => {
     THREE,
     { OrbitControls },
     { buildTextures },
-    { createMaterialLibrary },
+    { createMaterialLibrary, syncAoUniforms },
     { createArwingRig },
     enemies,
     enemyDebris,
@@ -394,6 +400,7 @@ onMounted(async () => {
   ]);
 
   THREE_REF = THREE;
+  syncAoUniformsFn = syncAoUniforms;
   enemyDmgMod = enemyDmg;
   enemyDebrisMod = enemyDebris;
   enemyDebrisGeos = enemyDebris.createEnemyDebrisGeometries();
@@ -771,12 +778,14 @@ onMounted(async () => {
     }
 
     controls.update();
+    syncAoUniformsFn?.({ aoMode: aoView.value === 'off' ? 0 : 2, aoIntensity: aoIntensity.value }, aoView.value === 'debug');
     renderer.render(scene, camera);
   };
   viewerLoop = startViewportLoop(el, tick);
 });
 
 onBeforeUnmount(() => {
+  syncAoUniformsFn?.({ aoMode: 2, aoIntensity: 1.0 }, false);
   clearFx();
   if (enemyDebrisGeos) Object.values(enemyDebrisGeos).forEach((g) => g.dispose());
   debrisMat?.dispose();
@@ -799,6 +808,26 @@ onBeforeUnmount(() => {
       <label class="tv-check"><input v-model="pomEnabled" type="checkbox" /> Relief POM</label>
       <label class="tv-check"><input v-model="wireframe" type="checkbox" /> Wireframe</label>
       <span class="tv-stats">{{ stats.meshes }} draw calls &middot; {{ stats.tris }} tris</span>
+    </div>
+    <div class="tv-ao-bar">
+      <span class="tv-ao-lbl">Ambient Occlusion :</span>
+      <button class="tv-btn" :class="{ isActive: aoView === 'full' }" @click="aoView = 'full'">Full (PBR)</button>
+      <button class="tv-btn" :class="{ isActive: aoView === 'off' }" @click="aoView = 'off'">Off</button>
+      <button class="tv-btn tv-btn-ao-dbg" :class="{ isActive: aoView === 'debug' }" @click="aoView = 'debug'">
+        Carte AO (Debug)
+      </button>
+      <label class="tv-ao-slider">
+        <span>Intensité <strong>{{ aoIntensity.toFixed(2) }}</strong></span>
+        <input v-model.number="aoIntensity" type="range" min="0" max="1.5" step="0.05" />
+      </label>
+      <span v-if="aoStats.bakedVerts > 0" class="tv-ao-chip">
+        aAoOcc : min {{ aoStats.minAo.toFixed(2) }} · moy {{ aoStats.meanAo.toFixed(2) }} · max
+        {{ aoStats.maxAo.toFixed(2) }} ({{ aoStats.bakedVerts }} v · {{ (aoStats.bytes / 1024).toFixed(1) }} Ko ·
+        {{ aoStats.aoMapCount }} aoMaps)
+      </span>
+      <span v-else class="tv-ao-chip">
+        {{ aoStats.aoMapCount }} aoMap · sans attribut aAoOcc (fallback 1.0)
+      </span>
     </div>
     <div v-if="isEnemySelected" class="tv-destruct-bar">
       <span class="tv-destruct-status" :class="{ isCrit: enemyStatus !== 'INTACT' }">{{ enemyStatus }}</span>
@@ -856,6 +885,52 @@ onBeforeUnmount(() => {
   background: rgba(14, 24, 42, 0.96);
   border-bottom: 1px solid rgba(120, 170, 255, 0.16);
   font-size: 12px;
+}
+.tv-ao-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  background: rgba(10, 19, 34, 0.96);
+  border-bottom: 1px solid rgba(120, 170, 255, 0.16);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+.tv-ao-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #93c5fd;
+}
+.tv-ao-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tv-ao-slider input[type='range'] {
+  width: 84px;
+  accent-color: #38bdf8;
+}
+.tv-btn.isActive {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #fff;
+}
+.tv-btn-ao-dbg {
+  border-color: rgba(168, 85, 247, 0.6);
+  color: #e9d5ff;
+}
+.tv-btn-ao-dbg.isActive {
+  background: #7e22ce;
+  border-color: #c084fc;
+}
+.tv-ao-chip {
+  margin-left: auto;
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  color: #7dd3fc;
 }
 .tv-destruct-status {
   font-family: var(--vp-font-family-mono);

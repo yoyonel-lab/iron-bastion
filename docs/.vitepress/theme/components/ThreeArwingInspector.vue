@@ -83,6 +83,28 @@
       </div>
     </div>
 
+    <div class="ao-bar">
+      <div class="toolbar-group">
+        <span class="toolbar-label">Ambient Occlusion (L1 ORMH + L2 Vertex) :</span>
+        <button class="ctrl-btn" :class="{ active: aoView === 'full' }" @click="aoView = 'full'">Full (PBR)</button>
+        <button class="ctrl-btn" :class="{ active: aoView === 'off' }" @click="aoView = 'off'">AO Off</button>
+        <button class="ctrl-btn ao-debug-btn" :class="{ active: aoView === 'debug' }" @click="aoView = 'debug'">
+          Carte AO (Debug)
+        </button>
+      </div>
+      <div class="toolbar-group">
+        <label class="slider-ctrl">
+          <span>Intensité AO : <strong>{{ aoIntensity.toFixed(2) }}</strong></span>
+          <input v-model.number="aoIntensity" type="range" min="0" max="1.5" step="0.05" />
+        </label>
+        <span class="ao-stat-pill">
+          aAoOcc : min {{ aoStats.minAo.toFixed(2) }} · moy {{ aoStats.meanAo.toFixed(2) }} · max
+          {{ aoStats.maxAo.toFixed(2) }} ({{ aoStats.bakedVerts }} v · {{ (aoStats.bytes / 1024).toFixed(1) }} Ko ·
+          {{ aoStats.aoMapCount }} aoMaps)
+        </span>
+      </div>
+    </div>
+
     <div ref="canvasWrap" class="canvas-wrap" :style="{ height: height + 'px' }">
       <div class="hud-overlay">
         <span class="hud-chip">7 Buckets (+0 draw call)</span>
@@ -103,6 +125,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
+import { computeGeometryAoStats } from '../utils/aoInspectUtils.js';
 
 defineProps({
   height: { type: Number, default: 440 },
@@ -128,6 +151,9 @@ const showReticles = ref(true);
 const showHitboxes = ref(true);
 const showBroadphase = ref(false);
 const demoSeqActive = ref(false);
+const aoView = ref('full');
+const aoIntensity = ref(1.0);
+const aoStats = ref({ verts: 0, bakedVerts: 0, bytes: 0, minAo: 1, meanAo: 1, maxAo: 1, aoMapCount: 0 });
 
 const partUi = reactive({
   wing_tip_l: { pct: 100, detached: false },
@@ -179,6 +205,7 @@ let hitboxOverlay = null;
 let shipCompound = null;
 let shipDamage = null;
 let damageMod = null;
+let syncAoUniformsFn = null;
 
 // Live debris + blast animation pools (disposed cleanly on unmount)
 let debrisGeos = null;
@@ -439,14 +466,16 @@ onMounted(async () => {
   const el = canvasWrap.value;
   if (!el) return;
 
-  const [THREE, { OrbitControls }, { buildTextures }, arwingMod, shipDmgMod] = await Promise.all([
+  const [THREE, { OrbitControls }, { buildTextures }, { syncAoUniforms }, arwingMod, shipDmgMod] = await Promise.all([
     import('three'),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../../src/graphics/textures.js'),
+    import('../../../../src/graphics/materials.js'),
     import('../../../../src/entities/ArwingRig.js'),
     import('../../../../src/gameplay/shipDamage.js'),
   ]);
   THREE_REF = THREE;
+  syncAoUniformsFn = syncAoUniforms;
   damageMod = shipDmgMod;
   shipDamage = shipDmgMod.createShipDamageState();
 
@@ -479,6 +508,7 @@ onMounted(async () => {
 
   textures = buildTextures();
   rig = arwingMod.createArwingRig(textures);
+  aoStats.value = computeGeometryAoStats(rig.shipRoot);
   rig.reticleNear.position.set(0, 0.1, -6.5);
   rig.reticleFar.position.set(0, 0.1, -11.0);
   scene.add(rig.shipRoot);
@@ -638,6 +668,7 @@ onMounted(async () => {
     }
 
     controls.update();
+    syncAoUniformsFn?.({ aoMode: aoView.value === 'off' ? 0 : 2, aoIntensity: aoIntensity.value }, aoView.value === 'debug');
     renderer.render(scene, camera);
   };
   viewerLoop = startViewportLoop(el, animate);
@@ -652,6 +683,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  syncAoUniformsFn?.({ aoMode: 2, aoIntensity: 1.0 }, false);
   clearDebrisAndBlasts();
   if (debrisGeos) Object.values(debrisGeos).forEach((g) => g.dispose());
   debrisMat?.dispose();
@@ -695,7 +727,8 @@ onBeforeUnmount(() => {
   margin-right: 4px;
 }
 .sliders-bar,
-.damage-bar {
+.damage-bar,
+.ao-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -707,6 +740,26 @@ onBeforeUnmount(() => {
 }
 .damage-bar {
   background: rgba(15, 22, 38, 0.94);
+}
+.ao-bar {
+  background: rgba(10, 19, 34, 0.96);
+}
+.ao-debug-btn {
+  border-color: rgba(168, 85, 247, 0.55);
+  color: #e9d5ff;
+}
+.ao-debug-btn.active {
+  background: #7e22ce;
+  border-color: #c084fc;
+}
+.ao-stat-pill {
+  font-family: var(--vp-font-family-mono);
+  font-size: 11px;
+  color: #7dd3fc;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(14, 30, 56, 0.8);
+  border: 1px solid rgba(120, 170, 255, 0.22);
 }
 .slider-ctrl {
   display: flex;
