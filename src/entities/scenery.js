@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { applyHorizonDissolve } from '../graphics/materials.js';
+import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
@@ -96,6 +97,15 @@ export function createOffshoreOilRig(mats) {
   lod0Root.matrixAutoUpdate = false;
   lod0Root.updateMatrix();
   rig.add(lod0Root);
+  bakeGroupVertexAO(lod0Root, {
+    radius: 5.5,
+    strength: 1.5,
+    hemiWeight: 0.42,
+    groundY: 0,
+    groundHeight: 3.0,
+    groundStrength: 0.44,
+    skipMaterials: [sharedSmokeMat],
+  });
 
   rig.userData = { type: 'oilrig', lod0Root, flareFlame, strobe, puffs, legSpanX, legSpanZ, deckY };
   return rig;
@@ -138,6 +148,14 @@ export function createRadarBastion(mats) {
   lod0Root.matrixAutoUpdate = false;
   lod0Root.updateMatrix();
   g.add(lod0Root);
+  bakeGroupVertexAO(lod0Root, {
+    radius: 4.8,
+    strength: 1.45,
+    hemiWeight: 0.4,
+    groundY: 0,
+    groundHeight: 3.0,
+    groundStrength: 0.44,
+  });
 
   g.userData = { type: 'bastion', lod0Root, radarDish };
   return g;
@@ -168,21 +186,36 @@ export function createSeaStack(mats, tall = true) {
   g.add(collar);
 
   g.userData = { type: 'seastack', radius: w * 0.85, height: h };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 4.5,
+    strength: 1.35,
+    hemiWeight: 0.42,
+    groundY: 0,
+    groundHeight: 3.6,
+    groundStrength: 0.48,
+  });
+  return g;
 }
 
 let gRingShared = null;
 
 export function createGRing(isUpgrade = false) {
   if (!gRingShared) {
+    const torusGeo = new THREE.TorusGeometry(3.3, 0.32, 10, 24);
+    bakeAssemblyVertexAO([torusGeo], { radius: 1.6, strength: 1.15, hemiWeight: 0.32 });
     gRingShared = {
-      torusGeo: new THREE.TorusGeometry(3.3, 0.32, 10, 24),
+      torusGeo,
       innerGeo: new THREE.TorusGeometry(2.85, 0.08, 8, 24),
       stdMat: applyHorizonDissolve(
-        new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 })
+        applyAmbientOcclusion(
+          new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 })
+        )
       ),
       upgMat: applyHorizonDissolve(
-        new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 })
+        applyAmbientOcclusion(
+          new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 })
+        )
       ),
       stdCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4) })),
       upgCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4) })),

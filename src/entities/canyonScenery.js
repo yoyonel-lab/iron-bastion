@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
@@ -49,7 +50,16 @@ export function createCanyonCliff(mats, variant = 0) {
   g.add(collar);
 
   g.userData = { type: 'canyoncliff', height: h };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 6.0,
+    strength: 1.45,
+    hemiWeight: 0.44,
+    groundY: 0,
+    groundHeight: 4.2,
+    groundStrength: 0.46,
+  });
+  return g;
 }
 
 /**
@@ -77,7 +87,16 @@ export function createDesertButte(mats, tall = true) {
   g.add(collar);
 
   g.userData = { type: 'butte', radius: w * 0.95, height: h };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 5.0,
+    strength: 1.4,
+    hemiWeight: 0.42,
+    groundY: 0,
+    groundHeight: 3.6,
+    groundStrength: 0.46,
+  });
+  return g;
 }
 
 /**
@@ -141,6 +160,14 @@ export function createCanyonBridge(mats) {
   lod0Root.matrixAutoUpdate = false;
   lod0Root.updateMatrix();
   g.add(lod0Root);
+  bakeGroupVertexAO(lod0Root, {
+    radius: 6.5,
+    strength: 1.5,
+    hemiWeight: 0.44,
+    groundY: 0,
+    groundHeight: 3.5,
+    groundStrength: 0.46,
+  });
 
   g.userData = { type: 'bridge', lod0Root, pierSpanX, deckY, deckHalfZ: 3.6 };
   return g;
@@ -164,7 +191,16 @@ export function createRiverBoulder(mats) {
   g.add(collar);
 
   g.userData = { type: 'boulder' };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 3.5,
+    strength: 1.35,
+    hemiWeight: 0.4,
+    groundY: 0,
+    groundHeight: 2.2,
+    groundStrength: 0.45,
+  });
+  return g;
 }
 
 /**

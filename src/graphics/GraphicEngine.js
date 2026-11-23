@@ -9,7 +9,9 @@ import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/scen
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { SURFACE_HEX } from './palette.js';
-import { createMaterialLibrary } from './materials.js';
+import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './materials.js';
+import { getAoBakeStats } from './aoBaker.js';
+import { createContactAoSystem } from './contactAo.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
 import { createPostFX } from './postfx.js';
@@ -458,10 +460,12 @@ export function createGraphicEngine({
   applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
 
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
+  syncAoUniforms(settings, false);
   const materials = createMaterialLibrary(textures, reliefSharedScale);
   const { skyUniforms, oceanUniforms, oceanMat, sunLight, skyDome, oceanMesh, vistaRings, updateBiome } =
     createEnvironment(scene, renderer, textures, settings);
   const waterVfx = createWaterVfx(scene, textures, settings);
+  const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
 
   const shadowsOn = shouldEnableShadows(settings);
   renderer.shadowMap.enabled = shadowsOn;
@@ -512,6 +516,12 @@ export function createGraphicEngine({
       savedCounts.push([inst, inst.count]);
       if (inst.count === 0) inst.count = 1;
     };
+    const showTargets = (list) => {
+      for (const obj of list || []) {
+        if (obj?.isInstancedMesh) showInstTemp(obj);
+        else showTemp(obj);
+      }
+    };
     for (const b of bosses) showTemp(b?.root);
     if (includeVistaRings === true) {
       for (const r of vistaRings || []) showTemp(r);
@@ -520,10 +530,8 @@ export function createGraphicEngine({
     }
     showTemp(arwing?.rollRibbon);
     if (includeFractureStubs && arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
-    for (const obj of waterVfx.compileTargets || []) {
-      if (obj?.isInstancedMesh) showInstTemp(obj);
-      else showTemp(obj);
-    }
+    showTargets(waterVfx.compileTargets);
+    showTargets(contactAo.compileTargets);
     for (const list of sceneryLists) {
       showTemp(list?.bossBackdrop);
       list?.forEach?.((s) => {
@@ -565,6 +573,7 @@ export function createGraphicEngine({
       add(skyDome);
       add(oceanMesh);
       for (const obj of waterVfx.compileTargets || []) add(obj);
+      for (const obj of contactAo.compileTargets || []) add(obj);
     }
     if (includeVistaRings === true) {
       for (const r of vistaRings || []) add(r);
@@ -645,6 +654,7 @@ export function createGraphicEngine({
     oceanUniforms,
     oceanMat,
     waterVfx,
+    contactAo,
     sunLight,
     updateBiome,
     postfx,
@@ -653,6 +663,17 @@ export function createGraphicEngine({
     setExposurePulse,
     setDesaturate,
     setFogNear,
+    syncAoUniforms: (cfg) => syncAoUniforms(cfg),
+    setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
+    getAoStats: () => ({
+      bake: getAoBakeStats(),
+      contact: contactAo.getStats(),
+      uniforms: {
+        vert: SHARED_AO_UNIFORMS.uVertAoIntensity.value,
+        map: SHARED_AO_UNIFORMS.uAoMapStrength.value,
+        debug: SHARED_AO_UNIFORMS.uAoDebug.value,
+      },
+    }),
     precompileSceneShaders,
     precompileSceneShadersAsync,
   };

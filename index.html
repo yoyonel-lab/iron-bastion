@@ -550,6 +550,25 @@
           <option value="1" selected>6+1 Steep Relief (Default)</option>
         </select>
       </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Ambient Occlusion</span><span id="val-ao-mode">Full</span></div>
+        <select id="set-ao-mode" tabindex="-1">
+          <option value="0">Off</option>
+          <option value="1">Baked (Material + Vertex)</option>
+          <option value="2" selected>Full (Baked + Contact)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>AO Intensity</span><span id="val-ao-int">1.00</span></div>
+        <input id="set-ao-int" type="range" min="0" max="1.50" step="0.05" value="1.00" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>AO Debug View</span><span id="val-ao-debug">Off</span></div>
+        <select id="set-ao-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">AO Buffer (Grayscale)</option>
+        </select>
+      </div>
       <div class="set-sec">Post-Processing &amp; Color</div>
       <div class="set-row">
         <div class="set-lbl"><span>Bloom Strength</span><span id="val-bloom-str">0.26</span></div>

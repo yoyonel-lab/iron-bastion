@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
+import { applyAmbientOcclusion } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import {
   buildLoftedHull,
   buildSweptAirfoil,
@@ -71,92 +73,103 @@ function createArwingDepthMaterial(uPartHealth) {
 }
 
 function createArwingMaterials(textures = {}, uPartHealth) {
+  const whiteOrmh = textures.arwingWhiteOrmhMap || null;
+  const blueOrmh = textures.arwingBlueOrmhMap || null;
+  const wrapDmg = (mat, suffix) => applyAmbientOcclusion(applyArwingDamageShader(mat, uPartHealth, suffix));
   return {
-    whiteMat: applyArwingDamageShader(
+    whiteMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingWhite,
         map: textures.arwingWhiteMap || null,
+        aoMap: whiteOrmh,
+        aoMapIntensity: 0.88,
         roughness: 0.3,
         metalness: 0.14,
       }),
-      uPartHealth,
       'white'
     ),
-    blueMat: applyArwingDamageShader(
+    blueMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingCobalt,
         map: textures.arwingBlueMap || null,
+        aoMap: blueOrmh,
+        aoMapIntensity: 0.9,
         emissive: SURFACE_HEX.arwingCobaltEmissive,
         roughness: 0.42,
         metalness: 0.72,
         envMapIntensity: 0.42,
       }),
-      uPartHealth,
       'blue'
     ),
-    slateMat: applyArwingDamageShader(
+    slateMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingSlate,
         roughness: 0.36,
         metalness: 0.42,
       }),
-      uPartHealth,
       'slate'
     ),
-    yellowTipMat: applyArwingDamageShader(
+    yellowTipMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingYellow,
         emissive: SURFACE_HEX.arwingYellowEmissive,
         roughness: 0.25,
         metalness: 0.12,
       }),
-      uPartHealth,
       'yellow'
     ),
-    redTrimMat: applyArwingDamageShader(
+    redTrimMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingRed,
         emissive: SURFACE_HEX.arwingRedEmissive,
         roughness: 0.3,
         metalness: 0.14,
       }),
-      uPartHealth,
       'red'
     ),
-    frameMat: applyArwingDamageShader(
+    frameMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingDark,
         roughness: 0.36,
         metalness: 0.72,
       }),
-      uPartHealth,
       'frame'
     ),
-    plainSlateMat: new THREE.MeshStandardMaterial({
-      color: SURFACE_HEX.arwingSlate,
-      roughness: 0.36,
-      metalness: 0.42,
-    }),
-    plainBlueMat: new THREE.MeshStandardMaterial({
-      color: SURFACE_HEX.arwingCobalt,
-      map: textures.arwingBlueMap || null,
-      emissive: SURFACE_HEX.arwingCobaltEmissive,
-      roughness: 0.42,
-      metalness: 0.72,
-      envMapIntensity: 0.42,
-    }),
-    plainRedMat: new THREE.MeshStandardMaterial({
-      color: SURFACE_HEX.arwingRed,
-      emissive: SURFACE_HEX.arwingRedEmissive,
-      roughness: 0.3,
-      metalness: 0.14,
-    }),
-    charredStubMat: new THREE.MeshStandardMaterial({
-      color: 0x161b24,
-      emissive: 0x3b1204,
-      roughness: 0.85,
-      metalness: 0.55,
-    }),
+    plainSlateMat: applyAmbientOcclusion(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingSlate,
+        roughness: 0.36,
+        metalness: 0.42,
+      })
+    ),
+    plainBlueMat: applyAmbientOcclusion(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingCobalt,
+        map: textures.arwingBlueMap || null,
+        aoMap: blueOrmh,
+        aoMapIntensity: 0.9,
+        emissive: SURFACE_HEX.arwingCobaltEmissive,
+        roughness: 0.42,
+        metalness: 0.72,
+        envMapIntensity: 0.42,
+      })
+    ),
+    plainRedMat: applyAmbientOcclusion(
+      new THREE.MeshStandardMaterial({
+        color: SURFACE_HEX.arwingRed,
+        emissive: SURFACE_HEX.arwingRedEmissive,
+        roughness: 0.3,
+        metalness: 0.14,
+      })
+    ),
+    charredStubMat: applyAmbientOcclusion(
+      new THREE.MeshStandardMaterial({
+        color: 0x161b24,
+        emissive: 0x3b1204,
+        roughness: 0.85,
+        metalness: 0.55,
+      })
+    ),
     stubEmberMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.fbCore) }),
     glassMat: new THREE.MeshPhysicalMaterial({
       color: SURFACE_HEX.arwingGlass,
@@ -612,6 +625,8 @@ export function createArwingDebrisGeometries(worldScale = 0.68) {
   }
   gBladeMonoGeo.dispose();
   barrelGeo.dispose();
+  for (const geo of Object.values(geos))
+    bakeAssemblyVertexAO([geo], { radius: 1.6, strength: 1.35, hemiWeight: 0.25 });
   return geos;
 }
 
@@ -680,6 +695,7 @@ export function createArwingRig(textures = {}) {
   rollSpinPivot.add(pilotVisor, canopyMesh);
   for (let i = 0; i < rudders.length; i++) rollSpinPivot.add(rudders[i]);
   for (let i = 0; i < ailerons.length; i++) rollSpinPivot.add(ailerons[i]);
+  bakeGroupVertexAO(rollSpinPivot, { radius: 2.2, strength: 1.6, minAo: 0.3, hemiWeight: 0.35 });
 
   const fractureStubs = buildFractureStubs(rollSpinPivot, mats);
 

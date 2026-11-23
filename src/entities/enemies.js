@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 export { createWaspMesh, createPiranhaMesh, createCaymanMesh } from './amazonEnemies.js';
@@ -9,11 +10,15 @@ let enemyAssetCache = null;
 
 function getEnemyAssets(textures) {
   if (enemyAssetCache) return enemyAssetCache;
+  const armorOrmh = textures.armorOrmhMap || textures.armorHeightMap || null;
+  const venomOrmh = textures.venomOrmhMap || null;
   enemyAssetCache = {
     xfoilBodyMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: textures.venomMap,
+        aoMap: venomOrmh,
+        aoMapIntensity: 0.88,
         roughness: 0.34,
         metalness: 0.65,
       }),
@@ -45,6 +50,8 @@ function getEnemyAssets(textures) {
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.frigateCrimson,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.92,
         roughness: 0.42,
         metalness: 0.45,
       }),
@@ -94,6 +101,8 @@ function getEnemyAssets(textures) {
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.skimmerSlate,
         map: textures.venomMap,
+        aoMap: venomOrmh,
+        aoMapIntensity: 0.88,
         roughness: 0.35,
         metalness: 0.65,
       }),
@@ -116,6 +125,8 @@ function getEnemyAssets(textures) {
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.crawlerSand,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.92,
         roughness: 0.56,
         metalness: 0.34,
       }),
@@ -152,6 +163,8 @@ function getEnemyAssets(textures) {
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.gunshipHull,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.92,
         roughness: 0.45,
         metalness: 0.48,
       }),
@@ -176,6 +189,8 @@ function getEnemyAssets(textures) {
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.interceptorOrange,
         map: textures.venomMap,
+        aoMap: venomOrmh,
+        aoMapIntensity: 0.88,
         roughness: 0.32,
         metalness: 0.68,
       }),
@@ -288,6 +303,13 @@ function buildPreMergedEnemyGeos(a) {
     { withPartId: true }
   );
   nozSmall.dispose();
+
+  bakeAssemblyVertexAO([a.xfoilMergedBodyGeo], { radius: 2.2, strength: 1.6 });
+  bakeAssemblyVertexAO([a.frigateMergedHullGeo, a.frigateMergedDarkGeo], { radius: 3.4, strength: 1.55 });
+  bakeAssemblyVertexAO([a.skimmerMergedBodyGeo], { radius: 2.4, strength: 1.55 });
+  bakeAssemblyVertexAO([a.crawlerMergedHullGeo, a.crawlerMergedDarkGeo], { radius: 2.6, strength: 1.6 });
+  bakeAssemblyVertexAO([a.gunshipMergedBodyGeo, a.gunshipMergedNacelleGeo], { radius: 3.0, strength: 1.55 });
+  bakeAssemblyVertexAO([a.interceptorMergedBodyGeo], { radius: 2.2, strength: 1.55 });
 }
 
 export function createXFoilMesh(textures) {

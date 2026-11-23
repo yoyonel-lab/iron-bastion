@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ArenaPool } from '../core/arena.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
+import { applyAmbientOcclusion } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import {
   createXFoilMesh,
   createFrigateMesh,
@@ -249,11 +251,16 @@ export function createWorldArenas(dynamicGroup, textures) {
     ...createArwingDebrisGeometries(0.68),
     ...createEnemyDebrisGeometries(),
   };
-  const debrisMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.42,
-    metalness: 0.34,
-  });
+  for (const geo of Object.values(debrisGeos)) {
+    if (!geo.attributes?.aAoOcc) bakeAssemblyVertexAO([geo], { radius: 1.8, strength: 1.35, hemiWeight: 0.25 });
+  }
+  const debrisMat = applyAmbientOcclusion(
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.42,
+      metalness: 0.34,
+    })
+  );
   const debrisPool = new ArenaPool(36, () => {
     const mesh = new THREE.Mesh(debrisGeos.wing_tip_r, debrisMat);
     mesh.visible = false;

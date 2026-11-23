@@ -158,6 +158,9 @@ const COLLAR_FRAG = `
     float foamMask = clamp(shoreRim * 1.05 + surgeWave * 0.95, 0.0, 1.0);
 
     vec3 col = mix(uShallowColor, uFoamColor, smoothstep(0.12, 0.65, foamMask));
+    // Subtle inner waterline ambient occlusion grounding obstacles into the water surface
+    float waterlineAo = mix(0.68, 1.0, smoothstep(0.0, 0.24, vUv.y));
+    col *= mix(waterlineAo, 1.0, foamMask * 0.55);
     float alpha = clamp((shallowMask * 0.52 + foamMask * 0.92) * uBaseOpacity * (0.45 + 0.55 * innerSoft), 0.0, 0.94);
     if (alpha <= 0.008) discard;
 

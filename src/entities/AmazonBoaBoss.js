@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
@@ -174,6 +175,7 @@ function buildBoaHead(mats, shared) {
   );
   freezeStaticMatrices(lowerJaw);
   headGroup.add(lowerJaw);
+  bakeGroupVertexAO(headGroup, { radius: 3.6, strength: 1.5, minAo: 0.28, hemiWeight: 0.38 });
 
   return {
     headGroup,
@@ -241,6 +243,11 @@ function buildBoaBeamAndShared() {
     { z: -1.5, hw: 1.55, topY: -1.25, chineY: -1.55, botY: -1.98, keelFrac: 0.74 },
     { z: 1.5, hw: 1.55, topY: -1.25, chineY: -1.55, botY: -1.98, keelFrac: 0.74 },
   ]);
+  const turretBaseGeo = new THREE.CylinderGeometry(0.85, 1.05, 1.0, 8);
+  const barrelGeo = new THREE.CylinderGeometry(0.2, 0.26, 2.4, 6);
+  // Bake shared segment geometry once with neighbor occlusion + underside darkening
+  bakeAssemblyVertexAO([segBodyGeo, segSaddleGeo, segBellyGeo], { radius: 3.2, strength: 1.5, hemiWeight: 0.44 });
+  bakeAssemblyVertexAO([turretBaseGeo, barrelGeo], { radius: 2.0, strength: 1.35, hemiWeight: 0.35 });
 
   return {
     segBodyGeo,
@@ -273,8 +280,8 @@ function buildBoaBeamAndShared() {
       })
     ),
     domeGeo: new THREE.SphereGeometry(2.55, 16, 12),
-    turretBaseGeo: new THREE.CylinderGeometry(0.85, 1.05, 1.0, 8),
-    barrelGeo: new THREE.CylinderGeometry(0.2, 0.26, 2.4, 6),
+    turretBaseGeo,
+    barrelGeo,
     muzzleGeo: new THREE.SphereGeometry(0.55, 8, 8),
     muzzleMat: new THREE.MeshBasicMaterial({
       color: hdrColor(FACTION_ENERGY.bossMuzzle),

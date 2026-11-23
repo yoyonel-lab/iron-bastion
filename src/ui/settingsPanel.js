@@ -30,6 +30,9 @@ export function initSettingsAndProfiler({
   scene,
   reliefSharedScale,
   oceanUniforms = null,
+  syncAo = null,
+  setAoDebug = null,
+  getAoDebug = () => false,
   sound,
   postfx,
   sunLight = null,
@@ -64,6 +67,14 @@ export function initSettingsAndProfiler({
     document.getElementById('val-msaa').textContent = settings.msaa == 0 ? 'Off' : `${settings.msaa}x`;
     document.getElementById('set-pom').value = String(settings.pomMode);
     document.getElementById('val-pom').textContent = settings.pomMode == 0 ? 'Off' : 'On';
+    const aoLabels = ['Off', 'Baked', 'Full'];
+    document.getElementById('set-ao-mode').value = String(settings.aoMode);
+    document.getElementById('val-ao-mode').textContent = aoLabels[settings.aoMode] || 'Full';
+    document.getElementById('set-ao-int').value = settings.aoIntensity;
+    document.getElementById('val-ao-int').textContent = Number(settings.aoIntensity).toFixed(2);
+    const aoDebugOn = Boolean(getAoDebug());
+    document.getElementById('set-ao-debug').value = aoDebugOn ? '1' : '0';
+    document.getElementById('val-ao-debug').textContent = aoDebugOn ? 'Debug' : 'Off';
     document.getElementById('set-bloom-str').value = settings.bloomStr;
     document.getElementById('val-bloom-str').textContent = Number(settings.bloomStr).toFixed(2);
     document.getElementById('set-bloom-res').value = String(settings.bloomDiv);
@@ -140,6 +151,7 @@ export function initSettingsAndProfiler({
     const pomEnabled = parseInt(settings.pomMode, 10) !== 0;
     reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
     syncReliefDefines(pomEnabled);
+    syncAo?.(settings);
     if (oceanUniforms?.uWaterQuality) {
       oceanUniforms.uWaterQuality.value =
         settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
@@ -211,6 +223,13 @@ export function initSettingsAndProfiler({
   bindSelect('set-dpr-cap', 'dprCap', false, false);
   bindSelect('set-msaa', 'msaa', true, true);
   bindSelect('set-pom', 'pomMode', true, false);
+  bindSelect('set-ao-mode', 'aoMode', true, false);
+  bindSlider('set-ao-int', 'aoIntensity', false);
+  document.getElementById('set-ao-debug').addEventListener('change', (e) => {
+    setAoDebug?.(e.target.value === '1');
+    syncSettingsUI();
+    blurActiveControl();
+  });
   bindSlider('set-bloom-str', 'bloomStr', false);
   bindSelect('set-bloom-res', 'bloomDiv', true, false);
   bindSlider('set-exposure', 'exposure', false);

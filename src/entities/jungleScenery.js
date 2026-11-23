@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
@@ -222,7 +223,16 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
   }
 
   g.userData = { type: 'junglebank', height: 19 * hScale };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 6.5,
+    strength: 1.5,
+    hemiWeight: 0.48,
+    groundY: 0,
+    groundHeight: 3.4,
+    groundStrength: 0.45,
+  });
+  return g;
 }
 
 /**
@@ -260,7 +270,16 @@ export function createFloodedSnags(mats, variant = 0) {
   );
 
   g.userData = { type: 'snag', height: h };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 3.5,
+    strength: 1.35,
+    hemiWeight: 0.4,
+    groundY: 0,
+    groundHeight: 2.8,
+    groundStrength: 0.45,
+  });
+  return g;
 }
 
 /**
@@ -314,7 +333,16 @@ export function createJungleIslet(mats, variant = 0) {
   g.add(collar);
 
   g.userData = { type: 'islet', height: 11.2 };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 4.8,
+    strength: 1.45,
+    hemiWeight: 0.45,
+    groundY: 0,
+    groundHeight: 2.4,
+    groundStrength: 0.44,
+  });
+  return g;
 }
 
 function addCarbetRoofAndLantern(g, mats, variant) {
@@ -432,7 +460,16 @@ export function createRiversideCarbet(mats, variant = 0) {
   );
 
   g.userData = { type: 'carbet', height: 6.0 };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 4.0,
+    strength: 1.5,
+    hemiWeight: 0.42,
+    groundY: 0,
+    groundHeight: 2.2,
+    groundStrength: 0.44,
+  });
+  return g;
 }
 
 /**
@@ -506,7 +543,16 @@ export function createRiverRaft(mats, variant = 0) {
   g.add(wake);
 
   g.userData = { type: 'raft', isPirogue, height: isPirogue ? 2.8 : 2.7 };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 3.0,
+    strength: 1.45,
+    hemiWeight: 0.38,
+    groundY: 0,
+    groundHeight: 1.2,
+    groundStrength: 0.4,
+  });
+  return g;
 }
 
 /**
@@ -589,6 +635,14 @@ export function createJungleArch(mats) {
   lod0Root.matrixAutoUpdate = false;
   lod0Root.updateMatrix();
   g.add(lod0Root);
+  bakeGroupVertexAO(lod0Root, {
+    radius: 6.5,
+    strength: 1.5,
+    hemiWeight: 0.44,
+    groundY: 0,
+    groundHeight: 3.5,
+    groundStrength: 0.46,
+  });
 
   g.userData = { type: 'junglearch', lod0Root, pierSpanX, deckY, deckHalfZ: 3.6 };
   return g;
@@ -700,7 +754,17 @@ export function createWaterfallPlateau(mats, oceanMat = null) {
   }
 
   g.userData = { type: 'waterfall', plateauHeight, waterfallMat, mistPuffs, upperRiverMesh };
-  return freezeStaticMatrices(g, mistPuffs);
+  freezeStaticMatrices(g, mistPuffs);
+  bakeGroupVertexAO(g, {
+    radius: 7.5,
+    strength: 1.4,
+    hemiWeight: 0.44,
+    groundY: 0,
+    groundHeight: 3.8,
+    groundStrength: 0.44,
+    skipMaterials: oceanMat ? [oceanMat] : [],
+  });
+  return g;
 }
 
 /**
@@ -770,7 +834,16 @@ export function createBossWaterfallBackdrop(mats) {
   }
 
   g.userData = { type: 'bossbackdrop', waterfallMat, mistPuffs };
-  return freezeStaticMatrices(g, mistPuffs);
+  freezeStaticMatrices(g, mistPuffs);
+  bakeGroupVertexAO(g, {
+    radius: 8.5,
+    strength: 1.35,
+    hemiWeight: 0.42,
+    groundY: 0,
+    groundHeight: 4.0,
+    groundStrength: 0.42,
+  });
+  return g;
 }
 
 function spawnSideRow(count, placeFn) {

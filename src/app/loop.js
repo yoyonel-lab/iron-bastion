@@ -23,6 +23,7 @@ export function createGameLoop({
   skyUniforms,
   oceanUniforms,
   waterVfx = null,
+  contactAo = null,
   updateBiome = () => {},
   renderer,
   postfx,
@@ -114,6 +115,15 @@ export function createGameLoop({
       arenas,
     });
     waterVfx?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ });
+    contactAo?.update?.({
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      state,
+      shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
+    });
     onAfterInterpolate(renderScrollZ);
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 

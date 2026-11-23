@@ -217,9 +217,11 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    contactAo,
     sunLight,
   } = gfx;
   const { updateBiome, postfx } = gfx;
+  if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
 
   uiPanelRef = initSettingsAndProfiler({
     settings,
@@ -227,6 +229,9 @@ async function boot() {
     scene,
     reliefSharedScale,
     oceanUniforms,
+    syncAo: gfx.syncAoUniforms,
+    setAoDebug: gfx.setAoDebug,
+    getAoDebug: () => gfx.getAoStats().uniforms.debug > 0.5,
     sound: audio,
     postfx,
     sunLight,
@@ -360,6 +365,7 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    contactAo,
     updateBiome,
     renderer,
     postfx,
@@ -434,6 +440,9 @@ async function boot() {
       renderer,
       oceanUniforms,
       waterVfx,
+      contactAo,
+      setAoDebug: gfx.setAoDebug,
+      getAoStats: gfx.getAoStats,
       st4dDebug,
       sound: audio.sound,
       touch,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 function createArmPod(domeMat, shared, x, y) {
@@ -289,6 +290,7 @@ export function createCanyonGoliathBoss(mats) {
     ...barbettes.map((b) => b.group),
     bridgeCoreGroup,
   ]);
+  bakeGroupVertexAO(hullRig, { radius: 4.8, strength: 1.5, minAo: 0.28, hemiWeight: 0.36 });
 
   return {
     isAerial: true,

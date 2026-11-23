@@ -37,6 +37,11 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}"
 
+  play:ao:
+    desc: Lancer le jeu avec le buffer Ambient Occlusion en niveaux de gris (?aoDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?aoDebug=1"
+
   play:reveal:
     desc: Inspecter les intros Boss ingame en boucle avec slow-mo et comparateur Legacy/Ingress (LEVEL=1|2|3)
     vars:
@@ -167,6 +172,11 @@ tasks:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur rendu d'eau S1/S2/S3 + captures PNG inspectables
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_vfx.mjs {{.CLI_ARGS}}
+
+  probe:ao:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur Ambient Occlusion 3 couches (Off/Full/Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ao.mjs {{.CLI_ARGS}}
 
   perf:mobile:
     desc: Simuler la cible mobile Redmi Note 13 Pro+ 5G (CPU 4x, DPR 3x, Vulkan GPU + CDP Trace) et profiler CPU/GPU/Audio

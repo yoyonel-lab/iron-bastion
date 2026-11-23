@@ -1,11 +1,15 @@
 import * as THREE from 'three';
-import { applyHorizonDissolve } from '../graphics/materials.js';
+import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 
 let amazonCache = null;
 
 function createMatSet(textures) {
+  const armorOrmh = textures.armorOrmhMap || textures.armorHeightMap || null;
+  const venomOrmh = textures.venomOrmhMap || null;
+  const wrapStd = (mat) => applyHorizonDissolve(applyAmbientOcclusion(mat));
   return {
     darkMetalMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.42, metalness: 0.62 }),
@@ -18,6 +22,8 @@ function createMatSet(textures) {
         color: 0x2a3140,
         emissive: 0x090b10,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.9,
         roughness: 0.36,
         metalness: 0.46,
       }),
@@ -25,7 +31,7 @@ function createMatSet(textures) {
       null,
       'az-toucan-black'
     ),
-    toucanWhiteMat: applyHorizonDissolve(
+    toucanWhiteMat: wrapStd(
       new THREE.MeshStandardMaterial({
         color: 0xf4f8ff,
         emissive: 0x222630,
@@ -33,7 +39,7 @@ function createMatSet(textures) {
         metalness: 0.16,
       })
     ),
-    toucanBeakMat: applyHorizonDissolve(
+    toucanBeakMat: wrapStd(
       new THREE.MeshStandardMaterial({
         color: 0xff7c18,
         emissive: 0x6a2000,
@@ -47,6 +53,8 @@ function createMatSet(textures) {
         color: 0xff4234,
         emissive: 0x3b0804,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.88,
         roughness: 0.36,
         metalness: 0.32,
       }),
@@ -54,16 +62,18 @@ function createMatSet(textures) {
       null,
       'az-macaw-red'
     ),
-    macawBlueMat: applyHorizonDissolve(
+    macawBlueMat: wrapStd(
       new THREE.MeshStandardMaterial({
         color: 0x2c86ff,
         emissive: 0x0a2258,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.88,
         roughness: 0.34,
         metalness: 0.36,
       })
     ),
-    araGreenMat: applyHorizonDissolve(
+    araGreenMat: wrapStd(
       new THREE.MeshStandardMaterial({
         color: 0x4ee048,
         emissive: 0x10380c,
@@ -71,7 +81,7 @@ function createMatSet(textures) {
         metalness: 0.28,
       })
     ),
-    araGoldMat: applyHorizonDissolve(
+    araGoldMat: wrapStd(
       new THREE.MeshStandardMaterial({
         color: 0xffbc28,
         emissive: 0x462200,
@@ -84,6 +94,8 @@ function createMatSet(textures) {
         color: 0x68ad42,
         emissive: 0x162b0b,
         map: textures.venomMap,
+        aoMap: venomOrmh,
+        aoMapIntensity: 0.9,
         roughness: 0.44,
         metalness: 0.32,
       }),
@@ -91,7 +103,7 @@ function createMatSet(textures) {
       null,
       'az-cayman-olive'
     ),
-    caymanBellyMat: applyHorizonDissolve(
+    caymanBellyMat: wrapStd(
       new THREE.MeshStandardMaterial({
         color: 0xbcc470,
         emissive: 0x242810,
@@ -99,7 +111,7 @@ function createMatSet(textures) {
         metalness: 0.24,
       })
     ),
-    toothMat: applyHorizonDissolve(
+    toothMat: wrapStd(
       new THREE.MeshStandardMaterial({
         color: 0xfaf4e4,
         emissive: 0x383226,
@@ -113,6 +125,8 @@ function createMatSet(textures) {
         color: 0xffde96,
         emissive: 0x423010,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.9,
         roughness: 0.34,
         metalness: 0.36,
       }),
@@ -125,6 +139,8 @@ function createMatSet(textures) {
         color: 0x2c74ff,
         emissive: 0x0a2468,
         map: textures.armorMap,
+        aoMap: armorOrmh,
+        aoMapIntensity: 0.9,
         roughness: 0.34,
         metalness: 0.4,
       }),
@@ -179,6 +195,17 @@ function buildToucanParts(c) {
   const stripeGeo = new THREE.BoxGeometry(1.15, 0.08, 0.36);
   c.toucanWingStripeLGeo = mergeStaticGeometry([[stripeGeo, [-1.45, 0.18, 0.5], [0, 0.28, -0.14]]]);
   c.toucanWingStripeRGeo = mergeStaticGeometry([[stripeGeo, [1.45, 0.18, 0.5], [0, -0.28, 0.14]]]);
+
+  bakeAssemblyVertexAO(
+    [
+      { geometry: c.toucanBlackBodyGeo },
+      { geometry: c.toucanWhiteGeo },
+      { geometry: c.toucanBeakGeo },
+      { geometry: c.toucanWingLGeo, matrix: new THREE.Matrix4().makeTranslation(-0.55, 0.18, 0.1) },
+      { geometry: c.toucanWingRGeo, matrix: new THREE.Matrix4().makeTranslation(0.55, 0.18, 0.1) },
+    ],
+    { radius: 2.2, strength: 1.55 }
+  );
 }
 
 function buildMacawParts(c) {
@@ -226,6 +253,23 @@ function buildMacawParts(c) {
     [araEyeGeo, [-0.24, 0.26, -1.42]],
     [araEyeGeo, [0.24, 0.26, -1.42]],
   ]);
+
+  const mWL = new THREE.Matrix4().makeTranslation(-0.45, 0.18, -0.2);
+  const mWR = new THREE.Matrix4().makeTranslation(0.45, 0.18, -0.2);
+  bakeAssemblyVertexAO(
+    [
+      { geometry: c.macawBodyRedGeo },
+      { geometry: c.macawGoldGeo },
+      { geometry: c.macawBeakGeo },
+      { geometry: c.macawShLGeo, matrix: mWL },
+      { geometry: c.macawGrLGeo, matrix: mWL },
+      { geometry: c.macawBlLGeo, matrix: mWL },
+      { geometry: c.macawShRGeo, matrix: mWR },
+      { geometry: c.macawGrRGeo, matrix: mWR },
+      { geometry: c.macawBlRGeo, matrix: mWR },
+    ],
+    { radius: 2.2, strength: 1.55 }
+  );
 }
 
 function buildCaymanParts(c) {
@@ -278,6 +322,17 @@ function buildCaymanParts(c) {
     [eyeGeo, [-0.54, 0.82, -1.42]],
     [eyeGeo, [0.54, 0.82, -1.42]],
   ]);
+
+  const mJaw = new THREE.Matrix4().makeTranslation(0, -0.02, 0.75);
+  bakeAssemblyVertexAO(
+    [
+      { geometry: c.caymanBodyGeo },
+      { geometry: c.caymanUpperTeethGeo },
+      { geometry: c.caymanJawGeo, matrix: mJaw },
+      { geometry: c.caymanLowerTeethGeo, matrix: mJaw },
+    ],
+    { radius: 2.4, strength: 1.6 }
+  );
 }
 
 function buildSpiderParts(c) {
@@ -351,6 +406,18 @@ function buildSpiderParts(c) {
     [eyeGeo, [-0.34, 0.48, -1.96]],
     [eyeGeo, [0.34, 0.48, -1.96]],
   ]);
+
+  bakeAssemblyVertexAO(
+    [
+      c.spiderBodyGoldGeo,
+      c.spiderBodyBlueGeo,
+      c.spiderBodyDarkGeo,
+      c.spiderLegsGoldGeo,
+      c.spiderLegsBlueGeo,
+      c.spiderLegsDarkGeo,
+    ],
+    { radius: 2.8, strength: 1.6 }
+  );
 }
 
 function getAmazonCache(textures) {

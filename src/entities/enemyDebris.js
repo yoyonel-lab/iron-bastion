@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SURFACE_HEX } from '../graphics/palette.js';
-import { applyHorizonDissolve } from '../graphics/materials.js';
+import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeColoredGeometry } from './loft.js';
 
 const SHARED_ZERO_MASK = Object.freeze({ value: 0 });
@@ -44,7 +44,7 @@ export function applyEnemyDamageShader(mat, uPartMask, uScorch, keySuffix, uHitF
       );
   };
   mat.customProgramCacheKey = () => `enemy-part-dmg-v3-${keySuffix}`;
-  return applyHorizonDissolve(mat);
+  return applyHorizonDissolve(applyAmbientOcclusion(mat));
 }
 
 /**

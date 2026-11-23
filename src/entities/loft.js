@@ -189,11 +189,16 @@ export function mergeStaticGeometry(parts, options = {}) {
     partId,
   }));
   let totalVerts = 0;
-  for (const { g } of geos) totalVerts += g.attributes.position.count;
+  let hasAo = false;
+  for (const { g } of geos) {
+    totalVerts += g.attributes.position.count;
+    if (g.attributes.aAoOcc) hasAo = true;
+  }
   const posArr = new Float32Array(totalVerts * 3);
   const normArr = new Float32Array(totalVerts * 3);
   const uvArr = new Float32Array(totalVerts * 2);
   const partIdArr = emitPartId ? new Float32Array(totalVerts) : null;
+  const aoOccArr = hasAo ? new Uint8Array(totalVerts) : null;
   let off = 0;
   for (const { g, partId } of geos) {
     const cnt = g.attributes.position.count;
@@ -201,6 +206,7 @@ export function mergeStaticGeometry(parts, options = {}) {
     normArr.set(g.attributes.normal.array, off * 3);
     if (g.attributes.uv) uvArr.set(g.attributes.uv.array, off * 2);
     if (partIdArr) partIdArr.fill(partId, off, off + cnt);
+    if (aoOccArr && g.attributes.aAoOcc) aoOccArr.set(g.attributes.aAoOcc.array, off);
     off += cnt;
     g.dispose();
   }
@@ -209,6 +215,7 @@ export function mergeStaticGeometry(parts, options = {}) {
   merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
   if (partIdArr) merged.setAttribute('aPartId', new THREE.BufferAttribute(partIdArr, 1));
+  if (aoOccArr) merged.setAttribute('aAoOcc', new THREE.Uint8BufferAttribute(aoOccArr, 1, true));
   return merged;
 }
 
