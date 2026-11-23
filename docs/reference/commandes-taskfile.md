@@ -8,6 +8,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | :--- | :--- |
 | `task` | Lister toutes les tâches disponibles (`task --list`) |
 | `task play` | Démarrer le serveur HTTP local et ouvrir le jeu |
+| `task play:reveal` | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`) |
 | `task bgm` | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`) |
 | `task serve` | Démarrer le serveur HTTP local sans ouvrir le navigateur (`HOST`, `PORT`) |
 | `task serve:lan` | Servir sur le réseau local (`0.0.0.0:PORT`) avec QR-Codes LAN |

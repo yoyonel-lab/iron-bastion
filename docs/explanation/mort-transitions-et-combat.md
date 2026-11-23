@@ -112,7 +112,7 @@ Trace Chrome normalisée par seconde (`ULTRA Boss 3`, `1.5s` vs `2.5s`) : `gpuTo
 | `startMission` (Stage 1 / 2 / 3) | `2.5s` (+ `missionIntro`) | `0` | Projectiles, ennemis, terrain |
 | `retrySector` | `2.5s` (+ `missionIntro`) | `0` | Projectiles, ennemis, terrain |
 | `enterLevel2` / `enterLevel3` (après boss) | `3.0s` | `0` *(fix fuite `99s`)* | Projectiles, ennemis, terrain |
-| `bossApproach` (`0 → 4.5s`) + `onBossArm` | Cinématique + `1.5s` | `0` | Projectiles, ennemis, boss, terrain |
+| `bossApproach` (`0 → 5.3s`) + `onBossArm` | Cinématique + `1.5s` | `0` | Projectiles, ennemis, boss, terrain |
 | `enterPhase2Boss` (accès direct) | `1.5s` | `0` | Projectiles, boss, terrain |
 
 - **Retour visuel & HUD (`src/graphics/GraphicEngine.js`, `src/ui/hud.js`)** :
@@ -189,5 +189,38 @@ L'état structural calculé par [shipDamage.js](../../src/gameplay/shipDamage.js
 | **2 G-Diffusers perdus** | **`0.0 u/s` (symétrique)** | `0.58×` / `0.52×` | Roll `0.58 s` / CD `0.55 s` · Regen `-45 %` · Lock `0.38 s` | Canon central nez actif seul (`2/8` OBB) |
 
 - **Réparation en vol (G-Rings)** : chaque G-Ring standard répare les pièces attachées (`+40 HP`) et ré-attache **`+1` pièce** dans l'ordre strict intérieur → extérieur (`gdiff` → `wing_inner` → `wing_tip`) ; un G-Ring upgrade ré-attache **`+2` pièces** (`+60 HP`). Les transitions inter-secteurs (`Stage Warp`) et `Retry Sector` remettent la cellule à `100 %`.
+
+---
+
+## Approche Boss Continue S1–S3 & Spawn Ingress Horizon (Lots 1–3)
+
+- **Couverture complète sans popping** : dissolution IGN (`240–306 m`) sur 100 % des matériaux ennemis, G-Rings, 3 boss et cascade S3 ([src/graphics/materials.js](../../src/graphics/materials.js), [src/entities/jungleScenery.js](../../src/entities/jungleScenery.js)), spawn ingress horizon zéro-allocation ([src/graphics/spawnIngress.js](../../src/graphics/spawnIngress.js)), et approche continue ancrée `288 m` (`BOSS_APPROACH 3.0 s` + freinage Hermite C¹ `2.0 s` `72 → 0 u/s`, [src/core/bossApproach.js](../../src/core/bossApproach.js)) pour S1, S2 et S3 (`bossBackdrop` ancré à `-436 m`, Mecha-Boa surgissant du lagon pendant le freinage).
+- **Preuve gameplay & solveur 100 %** : `task test:gameplay:feasibility` PASS (T1–T3), `task replay:audit` PASS (`allReachable=true`), `task replay:solve` + `task replay:check` **4/4 100 % 0-bombe 0-mort** (`sector1`, `sector2`, `sector3`, `campaign 131/131, 18/18, 12/12, 11/11, 3/3`), et `task replay:verify` PASS bit-à-bit en WebGL2.
+
+### Benchmarks A/B (`bba84d6` → `bc4b83c`)
+
+| Suite / Scénario | Avant (`bba84d6`) | Après Lots 1–3 (`bc4b83c`) | Delta |
+|---|---:|---:|---:|
+| Node Microbench `L1_corridor` (`3×1200` ticks) | `13.16 µs/tick` | `13.69 µs/tick` | `+0.53 µs` (parité) |
+| Node Microbench `L1_boss_approach` (ancré C¹) | `8.90 µs/tick` | `9.83 µs/tick` | `+0.93 µs` (scroll continu actif) |
+| Node Microbench `L2_canyon` / `L3_amazon` | `9.94` / `16.11 µs/tick` | `10.52` / `16.42 µs/tick` | `+0.58` / `+0.31 µs` |
+| Node Microbench `Boss3_boa` | `29.45 µs/tick` | **`27.33 µs/tick`** | **`-7.2%`** |
+| Vulkan CPU 4× `2_high_preset` (`1220×549` iso-res) | `60.2 FPS` (`1%L 59.5`), Sim `0.92 ms`, GPU `5.15 ms`, `90` calls | **`60.4 FPS`** (`1%L 59.5`), Sim **`0.77 ms`**, GPU **`3.65 ms`**, **`88`** calls | Sim **`-16.3%`**, GPU **`-29.1%`**, **`-2`** calls (`96 → 90` progs) |
+| Trace 1.5 s `MinorGC` (Audio ON / OFF) | `1.68 ms` / `3.87 ms` | `1.96 ms` / **`1.43 ms`** | Parité / **`-63.0%`** |
+| Smartphone cible (`Redmi Note 13 Pro+ 5G` ADB, `MOBILE` 6 stages) | `117.1–119.7 FPS` (`96e85f4`) | **`116.1–120.3 FPS`** (`bc4b83c`), **`-8.7 à -14.9 MB`** heap | Parité 120 Hz (`Sim ±0.05 ms`), `HIGH` **`+6.8 à +12.4 FPS`** sur S1/B2/S3 |
+
+#### Matrice Redmi Note 13 Pro+ 5G (`23090RA98G`, Brave, `task perf:matrix` 5×6)
+
+Run archivé `2026-11-23T14-57-04-686Z_23090RA98G_iron-bastion-matrix-auto` (`bc4b83c`) comparé à `2026-11-23T09-31-26-884Z_23090RA98G_iron-bastion-matrix-auto` (`96e85f4` / `bba84d6`) :
+
+| Preset | S1 Corridor | B1 Bastion | S2 Canyon | B2 Goliath | S3 Amazon | B3 Mecha-Boa |
+|---|---:|---:|---:|---:|---:|---:|
+| **`MOBILE`** | `117.1 → 118.5` | `119.7 → 120.3` | `117.8 → 116.9` | `119.4 → 118.9` | `117.7 → 116.1` | `119.4 → 118.5` |
+| **`PERFORMANCE`** | `99.1 → 60.1`* | `119.9 → 113.3` | `118.0 → 117.1` | `118.9 → 117.6` | `114.9 → 115.3` | `106.3 → 118.4` |
+| **`BALANCED`** | `116.9 → 109.1` | `119.4 → 116.4` | `117.6 → 53.0`* | `118.7 → 116.4` | `113.1 → 107.5` | `106.9 → 116.3` |
+| **`HIGH`** | `109.1 → 115.9` | `117.9 → 119.1` | `110.7 → 107.1` | `101.5 → 113.9` | `81.9 → 91.4` | `98.1 → 97.9` |
+| **`ULTRA`** | `25.8 → 24.8` | `46.1 → 41.3` | `55.4 → 54.2` | `57.8 → 57.4` | `50.6 → 49.8` | `54.2 → 53.4` |
+
+*\*Creux ponctuels Smart-FPS/DVFS sur ces 2 cellules (`HIGH` plus lourd sur les mêmes stages tient `115.9` et `107.1 FPS`). Trace Chrome normalisée (`2.5 s` vs `2.5 s`) : `gpuTotalMs/s` `+3.4 %` (`4763.5 → 4925.4 ms/s`), `gpuRasterMs/s` `-76.7 %`, `webaudioTotalMs/s` `-8.9 %`, `v8ExecuteMs/s` `-37.5 %`, `blinkMs/s` `-70.8 %`.*
 
 

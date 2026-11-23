@@ -35,7 +35,7 @@ stateDiagram-v2
     CORRIDOR_PLAY --> DYING_DIVE : "SHIELD_DEPLETED (shield <= 0)"
     CORRIDOR_PLAY --> PAUSED_PHOTO : "PAUSE_PHOTO (P / touch / START)"
 
-    BOSS_APPROACH --> BOSS_REVEAL : "APPROACH_COMPLETE (2.20s) / SKIP"
+    BOSS_APPROACH --> BOSS_REVEAL : "APPROACH_COMPLETE (3.00s) / SKIP"
     BOSS_REVEAL --> BOSS_COMBAT : "BOSS_ARMED (2.30s) / SKIP"
 
     BOSS_COMBAT --> BOSS_DEFEATED : "BOSS_CORE_DESTROYED"
@@ -70,7 +70,7 @@ stateDiagram-v2
 | `TITLE` | `1` | `IDLE` | `CHASE` | `false` | `false` | `true` | `false` | `false` | `true` / `true` | `0` |
 | `STAGE_INTRO` | `1` | `PLAY` | `CHASE` | `false` | `false` | `true` *(fige grace)* | `false` | `false` | `true` / `true` | `0.55` |
 | `CORRIDOR_PLAY` | `1` | `PLAY` | `CHASE` | **`true`** | **`true`** | `false` *(timer)* | `false` | **`true`** | `true` / `true` | `0` |
-| `BOSS_APPROACH` | `1` | `PLAY` | `CHASE` | `false` | `true` | `true` | `false` | `false` | `true` / `true` | `2.20` |
+| `BOSS_APPROACH` | `1` | `PLAY` | `CHASE` | `false` | `true` | `true` | `false` | `false` | `true` / `true` | `3.00` |
 | `BOSS_REVEAL` | `2` | `PLAY` | `ORBIT_BOSS` | `false` | `true` | `true` | `false` | `false` | `true` / `true` | `2.30` |
 | `BOSS_COMBAT` | `2` | `PLAY` | `CHASE` | **`true`** | **`true`** | `false` *(timer)* | **`true`** | **`true`** | `true` / `true` | `0` |
 | `BOSS_DEFEATED` | `2` | `PLAY` | `CHASE` | `false` | `false` | `true` | `false` | `false` | `true` / `true` | `2.80` |
@@ -82,7 +82,7 @@ stateDiagram-v2
 | `PAUSED_PHOTO` | *returnState* | `FROZEN` | `PHOTO_ORBIT` | `false` | `false` | `true` | `false` | **`true`** *(resume)* | `true` / `true` | `0` |
 
 > [!IMPORTANT]
-> La refonte corrige également l'ancien limbo de `1.0 s` en fin de `bossApproach` (`4.5 s → 5.5 s`) où `onBossArm()` réactivait le boss pendant que `transition.active` maintenait `weaponsHold = true`. Avec `BOSS_APPROACH (2.20 s) + BOSS_REVEAL (2.30 s) = 4.50 s`, l'armement du joueur et celui du boss coïncident exactement à l'entrée en `BOSS_COMBAT` (synchronisé dans `docs/data/st4d.constants.json` via `task st4d:sync`).
+> La refonte corrige également l'ancien limbo de `1.0 s` en fin de `bossApproach` où `onBossArm()` réactivait le boss pendant que `transition.active` maintenait `weaponsHold = true`. Avec `BOSS_APPROACH (3.00 s, 216 m) + BOSS_REVEAL (2.30 s, dont 2.00 s de freinage Hermite C¹ sur 72 m = 288 m total) = 5.30 s`, l'armement du joueur et celui du boss coïncident exactement à l'entrée en `BOSS_COMBAT` (synchronisé dans `docs/data/st4d.constants.json` via `task st4d:sync`).
 
 ---
 

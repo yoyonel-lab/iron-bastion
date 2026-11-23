@@ -85,7 +85,7 @@ async function runTransitionCheck(url) {
       bossLabel: document.getElementById("boss-label").textContent,
     }))()`);
     await session.evalJS(
-      '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 150; i++) g.stepPhysics(1 / 60); })()'
+      '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 200; i++) g.stepPhysics(1 / 60); })()'
     );
     await waitFrames(session.call, 2);
     const orbitSnap = await session.evalJS(`(() => ({
