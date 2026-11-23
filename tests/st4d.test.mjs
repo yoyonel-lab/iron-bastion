@@ -50,6 +50,12 @@ test('ST4D extractConstants produces zero errors/nulls and matches committed man
   assert.equal(live.shipDecomposition.handlingBounds.oneGdiffLost.driftX, 6.8);
   assert.equal(live.shipDecomposition.handlingBounds.bothGdiffsLost.driftX, 0);
   assert.equal(live.shipDecomposition.handlingBounds.bothGdiffsLost.rollCooldown, 0.55);
+  assert.equal(live.bgmScores.length, 6);
+  assert.equal(live.modelCatalog.length, 29);
+  assert.equal(live.pools.debris.capacity, 36);
+  assert.ok(
+    live.modelCatalog.every((m) => m.visibleMeshes > 0 && m.totalMeshes >= m.visibleMeshes && m.triangles > 0)
+  );
 
   const committed = JSON.parse(fs.readFileSync('docs/data/st4d.constants.json', 'utf8'));
   assert.deepEqual(live, committed);

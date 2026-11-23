@@ -30,6 +30,7 @@ import {
   applyShipPartDamage,
 } from '../../src/gameplay/shipDamage.js';
 import { createHeadlessGame, installProbeShip } from './bootstrap.mjs';
+import { probeBgmScores, probeDebrisPool, probeModelCatalog } from './probe_catalog.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -576,8 +577,10 @@ function probeBossLevel(level) {
 function probePools(g) {
   const { arenas } = g;
   const enemies = {};
+  let enemyTotalCapacity = 0;
   for (const [kind, pool] of Object.entries(arenas.enemyPools)) {
     const s = pool.slots[0];
+    enemyTotalCapacity += pool.capacity;
     enemies[kind] = {
       capacity: pool.capacity,
       radius: r4(s.radius),
@@ -587,9 +590,11 @@ function probePools(g) {
   }
   return {
     projectile: { capacity: arenas.projectilePool.capacity },
+    enemyTotalCapacity,
     enemies,
     rings: { standard: arenas.ringPools.standard.capacity, upgrade: arenas.ringPools.upgrade.capacity },
     fireball: { capacity: arenas.fireballPool.capacity },
+    debris: probeDebrisPool(arenas),
   };
 }
 
@@ -950,6 +955,8 @@ export function extractConstants({ write = true, outPath = DEFAULT_OUT } = {}) {
       level3: probeBossLevel(3),
     },
     pools,
+    bgmScores: probeBgmScores(),
+    modelCatalog: probeModelCatalog(gPool),
     camera: probeCameraFovs(),
     stage: stageHit.stage,
     hitboxes: stageHit.hitboxes,

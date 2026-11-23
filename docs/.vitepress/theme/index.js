@@ -8,6 +8,7 @@ import ThreeArwingInspector from './components/ThreeArwingInspector.vue';
 import PerfBenchmarkDashboard from './components/PerfBenchmarkDashboard.vue';
 import ThreeSt4dViewer from './components/ThreeSt4dViewer.vue';
 import St4dConstantsPanel from './components/St4dConstantsPanel.vue';
+import ReferenceSpecsTables from './components/ReferenceSpecsTables.vue';
 import DocReaderControls from './components/DocReaderControls.vue';
 import { setupMermaidInteractive } from './utils/mermaidPanZoom.js';
 
@@ -27,6 +28,7 @@ export default {
     app.component('PerfBenchmarkDashboard', PerfBenchmarkDashboard);
     app.component('ThreeSt4dViewer', ThreeSt4dViewer);
     app.component('St4dConstantsPanel', St4dConstantsPanel);
+    app.component('ReferenceSpecsTables', ReferenceSpecsTables);
 
     if (typeof window !== 'undefined') {
       const rescan = setupMermaidInteractive();

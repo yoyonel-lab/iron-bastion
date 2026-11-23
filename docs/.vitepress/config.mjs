@@ -77,7 +77,7 @@ export default withMermaid(
         {
           text: 'Labo 3D & Audio Interactif',
           items: [
-            { text: 'Inspecteur 23 Modèles 3D', link: '/labo/inspecteur-arwing-et-modeles' },
+            { text: 'Inspecteur 29 Modèles 3D', link: '/labo/inspecteur-arwing-et-modeles' },
             { text: 'Biomes, Ciel & Océan GGX', link: '/labo/biomes-et-shaders' },
             { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
             { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },

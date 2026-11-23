@@ -17,6 +17,7 @@ const DOC_CHECKS = [
   { path: 'labo/scene-acoustique-3d', canvases: 1 },
   { path: 'labo/cartographie-spatiotemporelle-3d', canvases: 1, st4dRuns: 3 },
   { path: 'reference/benchmarks-mobiles', textMatch: 'Benchmarks' },
+  { path: 'reference/presets-et-telemetrie', minRefRows: 45 },
 ];
 
 function collectDocConsole(params, errors) {
@@ -65,6 +66,9 @@ function buildExpectationExpr(spec) {
   }
   if (spec.canvases) {
     return `[...document.querySelectorAll('canvas')].filter((c) => c.width > 0 && c.height > 0).length >= ${spec.canvases}`;
+  }
+  if (spec.minRefRows) {
+    return `document.querySelectorAll('.ref-specs-table tbody tr').length >= ${spec.minRefRows}`;
   }
   return `document.body.innerText.includes(${JSON.stringify(spec.textMatch || 'IRON BASTION')})`;
 }
