@@ -6,7 +6,7 @@ Valeurs normatives **générées automatiquement** depuis les modules sources (`
 
 <ReferenceSpecsTables section="presets" />
 
-*(Sur PC non tactile en `HIGH`/`ULTRA`, les ombres directionnelles `sunLight` et `anisotropy = 8` sont activées via `shouldEnableShadows()`.)*
+*(Sur PC non tactile en `HIGH`/`ULTRA`, les ombres directionnelles `sunLight` et `anisotropy = 8` sont activées via `shouldEnableShadows()`. L'Ambient Occlusion hybride 3 couches — `aoMode = 2` Full, `aoIntensity = 1.0` — est active par défaut sur les 5 presets et inspectable en buffer brut via `?aoDebug=1`.)*
 
 ## 2. Pools & Batching (`src/entities/worldArenas.js` + `src/core/arena.js`)
 
