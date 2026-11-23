@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { isCoarsePointer } from '../core/device.js';
-import { clamp, lerp } from '../core/math.js';
+import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
@@ -12,12 +12,16 @@ import { SURFACE_HEX } from './palette.js';
 import { createMaterialLibrary } from './materials.js';
 import { createEnvironment } from './environment.js';
 import { createPostFX } from './postfx.js';
+import { computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
 
 const _aimDir = new THREE.Vector3();
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _retBaseCol = new THREE.Color(SURFACE_HEX.reticleNear);
 const _retHitCol = new THREE.Color(SURFACE_HEX.reticleHit);
 const _retArmorCol = new THREE.Color(SURFACE_HEX.reticleArmor);
+const _ingress = { active: false, dx: 0, dy: 0, dz: 0, pitch: 0, scaleMul: 1 };
+const _ingressQuat = new THREE.Quaternion();
+const _xAxis = new THREE.Vector3(1, 0, 0);
 
 function updateReticleFeedback(retNear, state) {
   const mat = retNear?.material;
@@ -250,18 +254,41 @@ function interpolateDebrisPool(dPool, alpha) {
   }
 }
 
+function applyEnemyRenderPose(e, alpha, liveTime) {
+  if (e.dmgVisualDirty || e.hitFlash > 0 || e._hadHitFlash) syncEnemyDamageVisuals(e);
+  e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
+  e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
+  const renderAge = e.age !== undefined ? Math.max(0, e.age - (1 - alpha) * FIXED_DT) : 0;
+  computeEnemyIngress(e, renderAge, e.mesh.position.z, _ingress);
+  if (_ingress.active) {
+    e.mesh.position.x += _ingress.dx;
+    e.mesh.position.y += _ingress.dy;
+    e.mesh.position.z += _ingress.dz;
+    if (_ingress.pitch !== 0) {
+      _ingressQuat.setFromAxisAngle(_xAxis, _ingress.pitch);
+      e.mesh.quaternion.multiply(_ingressQuat);
+    }
+  }
+  const baseScale = e.baseScale || 1;
+  const flashScale = e.hitFlash > 0 ? 1 + (e.hitFlash / 0.09) * 0.14 : 1;
+  e.mesh.scale.setScalar(baseScale * _ingress.scaleMul * flashScale);
+  animateAmazonEnemy(e, liveTime, alpha);
+}
+
+function applyRingRenderPose(r, alpha) {
+  r.mesh.position.lerpVectors(r.prevPos, r.currPos, alpha);
+  const renderAge = r.age !== undefined ? Math.max(0, r.age - (1 - alpha) * FIXED_DT) : 0;
+  computeRingIngress(r, renderAge, r.mesh.position.z, _ingress);
+  if (_ingress.active) r.mesh.position.z += _ingress.dz;
+  r.mesh.scale?.setScalar?.(_ingress.scaleMul);
+}
+
 function interpolateArenas(arenas, alpha, liveTime) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
     const pool = enemyPoolList[pi];
     for (let i = 0; i < pool.activeCount; i++) {
-      const e = pool.slots[pool.activeIndices[i]];
-      if (e.dmgVisualDirty || e.hitFlash > 0 || e._hadHitFlash) syncEnemyDamageVisuals(e);
-      e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
-      e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
-      const baseScale = e.baseScale || 1;
-      e.mesh.scale.setScalar(baseScale * (e.hitFlash > 0 ? 1 + (e.hitFlash / 0.09) * 0.14 : 1));
-      animateAmazonEnemy(e, liveTime, alpha);
+      applyEnemyRenderPose(pool.slots[pool.activeIndices[i]], alpha, liveTime);
     }
   }
 
@@ -277,8 +304,7 @@ function interpolateArenas(arenas, alpha, liveTime) {
   for (let pi = 0; pi < rPools.length; pi++) {
     const pool = rPools[pi];
     for (let i = 0; i < pool.activeCount; i++) {
-      const r = pool.slots[pool.activeIndices[i]];
-      r.mesh.position.lerpVectors(r.prevPos, r.currPos, alpha);
+      applyRingRenderPose(pool.slots[pool.activeIndices[i]], alpha);
     }
   }
 

@@ -110,6 +110,7 @@ export function createWorldArenas(dynamicGroup, textures) {
       radius,
       scoreVal,
       age: 0,
+      spawnIngress: false,
       patternOffset: 0,
       pattern: 'weave',
       fireTimer: 0,
@@ -151,6 +152,8 @@ export function createWorldArenas(dynamicGroup, textures) {
       prevPos: new THREE.Vector3(),
       currPos: new THREE.Vector3(),
       isUpgrade,
+      age: 0,
+      spawnIngress: false,
       inScreen: false,
     };
   };

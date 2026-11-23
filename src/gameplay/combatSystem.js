@@ -254,6 +254,7 @@ export function createCombatSystem({
     e.hp = getEnemyMaxHp(kind);
     resetEnemyDamageState(e, e.hp);
     e.age = 0;
+    e.spawnIngress = true;
     e.patternOffset = patternOffset;
     e.pattern = pattern;
     e.fleeing = false;
@@ -271,6 +272,8 @@ export function createCombatSystem({
     r.mesh.position.copy(r.currPos);
     r.mesh.rotation.z = 0;
     r.mesh.visible = true;
+    r.age = 0;
+    r.spawnIngress = true;
     r.inScreen = z >= -170 && z <= 14;
     r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
     if (state.runStats) state.runStats.ringsSpawned++;
@@ -1103,6 +1106,7 @@ export function createCombatSystem({
       const pool = ringPoolList[pi];
       for (let i = pool.activeCount - 1; i >= 0; i--) {
         const r = pool.slots[pool.activeIndices[i]];
+        r.age = (r.age || 0) + dt;
         r.currPos.z += state.worldSpeed * dt;
         r.mesh.rotation.z += 2.2 * dt;
         r.inScreen = r.currPos.z >= -165 && r.currPos.z <= 14;
