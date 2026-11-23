@@ -89,6 +89,10 @@ const COLLAR_VERT = `
       vec4 worldPos = modelMatrix * localPos;
       vec3 centerPos = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     #endif
+    // Pin every collar vertex horizontally onto its water plane (0m or 14m plateau) so bobbing/rolling
+    // rafts, pirogues, physics-tilted obstacles, and sinking bosses never Z-clip linearly under water.
+    float waterLevelY = centerPos.y > 7.0 ? 14.0 : 0.0;
+    worldPos.y = waterLevelY + 0.09;
     vWorldPos = worldPos.xyz;
     vec2 relXZ = worldPos.xz - centerPos.xz;
     float rLen = length(relXZ) + 1e-4;

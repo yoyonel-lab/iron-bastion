@@ -208,7 +208,17 @@ async function boot() {
   });
   splash.mark('gfxEndMs');
 
-  const { renderer, scene, camera, orbitControls, reliefSharedScale, skyUniforms, oceanUniforms, sunLight } = gfx;
+  const {
+    renderer,
+    scene,
+    camera,
+    orbitControls,
+    reliefSharedScale,
+    skyUniforms,
+    oceanUniforms,
+    waterVfx,
+    sunLight,
+  } = gfx;
   const { updateBiome, postfx } = gfx;
 
   uiPanelRef = initSettingsAndProfiler({
@@ -342,6 +352,7 @@ async function boot() {
     orbitControls,
     skyUniforms,
     oceanUniforms,
+    waterVfx,
     updateBiome,
     renderer,
     postfx,
@@ -415,6 +426,7 @@ async function boot() {
       postfx,
       renderer,
       oceanUniforms,
+      waterVfx,
       sound: audio.sound,
       touch,
       gamepad,

@@ -11,6 +11,7 @@ import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { SURFACE_HEX } from './palette.js';
 import { createMaterialLibrary } from './materials.js';
 import { createEnvironment } from './environment.js';
+import { createWaterVfx } from './waterVfx.js';
 import { createPostFX } from './postfx.js';
 import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
 
@@ -460,6 +461,7 @@ export function createGraphicEngine({
   const materials = createMaterialLibrary(textures, reliefSharedScale);
   const { skyUniforms, oceanUniforms, oceanMat, sunLight, skyDome, oceanMesh, vistaRings, updateBiome } =
     createEnvironment(scene, renderer, textures, settings);
+  const waterVfx = createWaterVfx(scene, textures, settings);
 
   const shadowsOn = shouldEnableShadows(settings);
   renderer.shadowMap.enabled = shadowsOn;
@@ -518,6 +520,10 @@ export function createGraphicEngine({
     }
     showTemp(arwing?.rollRibbon);
     if (includeFractureStubs && arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
+    for (const obj of waterVfx.compileTargets || []) {
+      if (obj?.isInstancedMesh) showInstTemp(obj);
+      else showTemp(obj);
+    }
     for (const list of sceneryLists) {
       showTemp(list?.bossBackdrop);
       list?.forEach?.((s) => {
@@ -558,6 +564,7 @@ export function createGraphicEngine({
     if (includeEnv) {
       add(skyDome);
       add(oceanMesh);
+      for (const obj of waterVfx.compileTargets || []) add(obj);
     }
     if (includeVistaRings === true) {
       for (const r of vistaRings || []) add(r);
@@ -637,6 +644,7 @@ export function createGraphicEngine({
     skyUniforms,
     oceanUniforms,
     oceanMat,
+    waterVfx,
     sunLight,
     updateBiome,
     postfx,

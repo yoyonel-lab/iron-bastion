@@ -13,6 +13,8 @@ import {
   createWaterCollarMaterial,
   createWakeRibbonMaterial,
 } from '../src/graphics/waterShaders.js';
+import { createWaterVfx } from '../src/graphics/waterVfx.js';
+import { GAME_STATE } from '../src/core/gameFsm.js';
 
 createDomMock();
 
@@ -156,4 +158,106 @@ test('waterShaders builds polar collar geometry, instanced surf shader, wake rib
   syncWaterShaderUniforms(1.0, 2.0, null);
   assert.equal(createWaterCollarMaterial().uniforms.uFoamTex.value, null);
   assert.equal(createWakeRibbonMaterial().uniforms.uFoamTex.value, null);
+});
+
+test('createWaterVfx drives symmetric V-wake, banked asymmetry, wing-loss anchors, S3 bank masking, photo freeze, and 0 draw calls at altitude', () => {
+  const scene = new THREE.Scene();
+  const textures = { oceanFoamMap: new THREE.DataTexture(new Uint8Array(16), 2, 2) };
+  const vfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
+  assert.equal(vfx.compileTargets.length, 2);
+  assert.equal(vfx.wakeMesh.visible, false);
+  assert.equal(vfx.mistInst.visible, false);
+
+  const arwing = {
+    shipRoot: new THREE.Object3D(),
+    attitudePivot: new THREE.Object3D(),
+    rollSpinPivot: new THREE.Object3D(),
+  };
+  arwing.shipRoot.position.set(0, 2.3, 0);
+
+  const state = {
+    level: 1,
+    biomeMix: 0,
+    jungleMix: 0,
+    worldSpeed: 72,
+    plateauY: 0,
+    fsm: { current: GAME_STATE.CORRIDOR },
+    shipDamage: null,
+  };
+
+  // 1. Low-altitude level flight -> strong symmetric V-wake + spray puffs emitted
+  for (let i = 0; i < 12; i++) {
+    vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: i * 1.2 });
+  }
+  const sLow = vfx.getStats();
+  assert.equal(sLow.wakeVisible, true);
+  assert.ok(sLow.intensityL > 0.85 && sLow.intensityR > 0.85);
+  assert.ok(Math.abs(sLow.intensityL - sLow.intensityR) < 0.05);
+  assert.ok(sLow.mistActive > 0);
+  assert.equal(vfx.mistInst.visible, true);
+
+  // 2. Banked left -> left wingtip dips lower than right wingtip -> intensityL > intensityR
+  arwing.shipRoot.position.set(0, 4.2, 0);
+  arwing.attitudePivot.quaternion.setFromEuler(new THREE.Euler(0, 0, 0.55));
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 15 });
+  const sBank = vfx.getStats();
+  assert.ok(sBank.altL < sBank.altR, `Expected altL (${sBank.altL}) < altR (${sBank.altR})`);
+  assert.ok(sBank.intensityL > sBank.intensityR);
+
+  // 3. Detached wingtip & inner wing shift anchor inward cleanly
+  arwing.attitudePivot.quaternion.identity();
+  arwing.shipRoot.position.set(0, 2.4, 0);
+  state.shipDamage = {
+    parts: {
+      wing_tip_l: { detached: true },
+      wing_inner_l: { detached: false },
+      wing_tip_r: { detached: true },
+      wing_inner_r: { detached: true },
+    },
+  };
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 16 });
+  const sDmg = vfx.getStats();
+  assert.ok(Math.abs(sDmg.tipL[0]) < 2.6 && Math.abs(sDmg.tipL[0]) > 2.0);
+  assert.ok(Math.abs(sDmg.tipR[0]) < 1.2);
+
+  // 4. Photo mode freezes mist count and does not advance particle ages
+  state.fsm.current = GAME_STATE.PAUSED_PHOTO;
+  const beforeFreeze = vfx.getStats().mistActive;
+  vfx.update({ dt: 0.05, state, arwing, renderScrollZ: 16 });
+  assert.equal(vfx.getStats().mistActive, beforeFreeze);
+
+  // 5. High altitude (> 7.8u) extinguishes wake and drains mist back to 0 draw calls
+  state.fsm.current = GAME_STATE.CORRIDOR;
+  arwing.shipRoot.position.set(0, 14.0, 0);
+  for (let i = 0; i < 65; i++) {
+    vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 18 + i * 1.2 });
+  }
+  const sHigh = vfx.getStats();
+  assert.equal(sHigh.wakeVisible, false);
+  assert.equal(sHigh.intensityL, 0);
+  assert.equal(sHigh.intensityR, 0);
+  assert.equal(sHigh.mistActive, 0);
+  assert.equal(vfx.mistInst.visible, false);
+
+  // 6. Sector 03 Amazon: level switch resets pool; dry bank suppresses wake, river enables wake
+  state.level = 3;
+  state.jungleMix = 1;
+  state.shipDamage = null;
+  arwing.shipRoot.position.set(24.0, 2.3, 0);
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 0 });
+  assert.equal(vfx.getStats().wakeVisible, false);
+
+  const riverCenter = getAmazonRiverBounds(0).center;
+  arwing.shipRoot.position.set(riverCenter, 2.3, 0);
+  vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 1.2 });
+  assert.equal(vfx.getStats().wakeVisible, true);
+
+  // 7. Mobile preset + null guard + explicit reset
+  const mobileVfx = createWaterVfx(scene, null, { preset: 'MOBILE' });
+  mobileVfx.update({ dt: 1 / 60, state: null, arwing: null });
+  mobileVfx.spawnMistPuff({ x: 0, y: 1, z: 0, vx: 1, vy: 2, vz: 3 });
+  mobileVfx.update({ dt: 0, state, arwing, renderScrollZ: 1.2 });
+  assert.ok(mobileVfx.getStats().mistActive >= 1);
+  mobileVfx.reset();
+  assert.equal(mobileVfx.getStats().mistActive, 0);
 });

@@ -19,7 +19,7 @@ Toutes les entités dynamiques et vecteurs temporaires sont pré-alloués au dé
 Sur GPU mobile comme sur WebGL2 desktop, soumettre des dizaines de petits maillages coûte bien plus cher en CPU (`RenderSubmit`) que le tracé des triangles eux-mêmes :
 
 - **`mergeStaticParts` & `freezeStaticMatrices`** ([src/entities/loft.js](../../src/entities/loft.js)) : fusionne au chargement les sous-maillages partageant un même matériau et fige `matrixAutoUpdate = false` (Arwing `36 → 15/12` meshes, Venom X-Foil `17 → 3`, Offshore Oil Rig `26 → 9`).
-- **Projectiles & Fireballs instanciés** : jusqu'à `180` projectiles rendus en **4 `InstancedMesh` max** avec upload partiel (`addUpdateRange(0, count * 16)`), et explosions via `fbInsts` (`3` `InstancedMesh`).
+- **Projectiles, Fireballs & VFX Eau instanciés** : jusqu'à `180` projectiles rendus en **4 `InstancedMesh` max** avec upload partiel (`addUpdateRange(0, count * 16)`), explosions via `fbInsts` (`3` `InstancedMesh`), et embruns/sillages hydrodynamiques pré-alloués dans [src/graphics/waterVfx.js](../../src/graphics/waterVfx.js) (`80` slots embruns billboards + ruban V-wake, `0` draw call au repos et zéro allocation/frame).
 - **Pré-compilation shaders** : `precompileSceneShaders` (`renderer.compile`) compile les programmes des boss dès le chargement pour supprimer le gel `1000 ms` à l'approche du secteur boss.
 
 ## 3. Machine à États `LIFE_STATE` & Culling

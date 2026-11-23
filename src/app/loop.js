@@ -22,6 +22,7 @@ export function createGameLoop({
   arenas,
   skyUniforms,
   oceanUniforms,
+  waterVfx = null,
   updateBiome = () => {},
   renderer,
   postfx,
@@ -85,7 +86,7 @@ export function createGameLoop({
     loopStats.lastSimCpuMs = performance.now() - simStart;
   }
 
-  function renderFrame(alpha, shaderTime, nowMs) {
+  function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT) {
     const prepStart = performance.now();
     const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, alpha);
     skyUniforms.uTime.value = shaderTime;
@@ -112,6 +113,7 @@ export function createGameLoop({
       speedLines,
       arenas,
     });
+    waterVfx?.update?.({ dt: renderDt, state, arwing, renderScrollZ });
     onAfterInterpolate();
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
@@ -143,7 +145,7 @@ export function createGameLoop({
     frameHistoryMs[frameHead] = FIXED_DT * n * 1000;
     frameHead = (frameHead + 1) % FRAME_CAP;
     if (frameCount < FRAME_CAP) frameCount++;
-    if (shouldRender) renderFrame(1.0, liveShaderTime, state.simTime * 1000);
+    if (shouldRender) renderFrame(1.0, liveShaderTime, state.simTime * 1000, FIXED_DT * n);
   }
 
   function animate(now) {
@@ -157,8 +159,9 @@ export function createGameLoop({
     if (frameCount < FRAME_CAP) frameCount++;
 
     stepSimulation(realDt);
-    liveShaderTime += Math.min(realDt, 0.05);
-    renderFrame(frozenAlpha, liveShaderTime, now);
+    const stepDt = Math.min(realDt, 0.05);
+    liveShaderTime += stepDt;
+    renderFrame(frozenAlpha, liveShaderTime, now, stepDt);
   }
 
   function start() {

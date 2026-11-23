@@ -9,6 +9,7 @@ const props = defineProps({
 const biomeMix = ref(0);
 const jungleMix = ref(0);
 const scrollSpeed = ref(72);
+const shipAlt = ref(3.0);
 const containerRef = ref(null);
 
 let renderer = null;
@@ -16,6 +17,7 @@ let scene = null;
 let camera = null;
 let controls = null;
 let envRef = null;
+let waterVfx = null;
 let arwing = null;
 let textures = null;
 let viewerLoop = null;
@@ -34,12 +36,14 @@ onMounted(async () => {
     { OrbitControls },
     { buildTextures },
     { createEnvironment },
+    { createWaterVfx },
     { createArwingRig },
   ] = await Promise.all([
     import('three'),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../../src/graphics/textures.js'),
     import('../../../../src/graphics/environment.js'),
+    import('../../../../src/graphics/waterVfx.js'),
     import('../../../../src/entities/ArwingRig.js'),
   ]);
 
@@ -63,10 +67,11 @@ onMounted(async () => {
   textures = buildTextures();
   envRef = createEnvironment(scene, renderer, textures, { ibl: 0.62 });
   envRef.updateBiome(Number(biomeMix.value), Number(jungleMix.value));
+  waterVfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
 
   arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
-  arwing.shipRoot.position.set(0, 5.8, 0);
+  arwing.shipRoot.position.set(0, Number(shipAlt.value), 0);
   scene.add(arwing.shipRoot);
 
   controls = new OrbitControls(camera, renderer.domElement);
@@ -97,10 +102,26 @@ onMounted(async () => {
     envRef.skyUniforms.uScrollZ.value = scrollZ;
     envRef.oceanUniforms.uTime.value = t;
     envRef.oceanUniforms.uScrollZ.value = scrollZ;
+    envRef.updateBiome(Number(biomeMix.value), Number(jungleMix.value));
     if (arwing) {
+      arwing.shipRoot.position.y = Number(shipAlt.value);
       arwing.attitudePivot.position.y = Math.sin(t * 3.4) * 0.12;
       arwing.attitudePivot.rotation.z = Math.sin(t * 1.4) * 0.18;
       arwing.plumeGroup.scale.set(1, 1, 1.1 + Math.sin(t * 42) * 0.12);
+    }
+    if (waterVfx && arwing) {
+      waterVfx.update({
+        dt,
+        state: {
+          level: Number(jungleMix.value) > 0.5 ? 3 : Number(biomeMix.value) > 0.5 ? 2 : 1,
+          biomeMix: Number(biomeMix.value),
+          jungleMix: Number(jungleMix.value),
+          worldSpeed: Number(scrollSpeed.value),
+          plateauY: 0,
+        },
+        arwing,
+        renderScrollZ: scrollZ,
+      });
     }
     controls.update();
     renderer.render(scene, camera);
@@ -127,6 +148,10 @@ onBeforeUnmount(() => {
       <label class="tv-slider">
         <span>Vitesse corridor : <b>{{ scrollSpeed }} m/s</b></span>
         <input v-model="scrollSpeed" type="range" min="0" max="140" step="4" />
+      </label>
+      <label class="tv-slider">
+        <span>Altitude Arwing : <b>{{ Number(shipAlt).toFixed(1) }} m</b></span>
+        <input v-model="shipAlt" type="range" min="2.2" max="12" step="0.2" />
       </label>
     </div>
     <div ref="containerRef" class="three-viewer-canvas" :style="{ height: height + 'px' }"></div>

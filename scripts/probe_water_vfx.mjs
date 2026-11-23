@@ -159,6 +159,131 @@ async function captureLot1(session) {
   })()`);
   snapshots.s1_boss_collar.shot = await captureScreenshot(call, outDir, 'lot2_s1_boss_collar.png');
 
+  // 6. Lot 3: S1 Arwing low-altitude skim (y=2.35) -> symmetric twin V-wake & spray mist plumes
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission({ startLevel: 1, jumpToBoss: false });
+    g.state.invulnTimer = 9999;
+    for (let i = 0; i < 55; i++) g.stepDeterministicFrame(1, false);
+    for (let i = 0; i < 28; i++) {
+      g.kin.shipPos.set(0, 2.35, 0);
+      g.kin.shipPrevPos.set(0, 2.35, 0);
+      g.stepDeterministicFrame(1, true);
+    }
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot3_s1_skim_low = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      shipY: Number(g.kin.shipPos.y.toFixed(2)),
+      waterVfx: g.waterVfx?.getStats?.() ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+  snapshots.lot3_s1_skim_low.shot = await captureScreenshot(call, outDir, 'lot3_s1_skim_low.png');
+
+  // 7. Lot 3: S1 Arwing banked skim -> asymmetric wingtip proximity (left deeper than right)
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    for (let i = 0; i < 20; i++) {
+      g.kin.shipPos.set(-3.0, 3.3, 0);
+      g.kin.shipPrevPos.set(-3.0, 3.3, 0);
+      g.kin.bank = 0.52;
+      g.kin.currAttitudeQuat.setFromEuler(g.arwing.attitudePivot.rotation.set(0, 0, 0.52));
+      g.kin.prevAttitudeQuat.copy(g.kin.currAttitudeQuat);
+      g.stepDeterministicFrame(1, true);
+    }
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot3_s1_skim_bank = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      shipY: Number(g.kin.shipPos.y.toFixed(2)),
+      waterVfx: g.waterVfx?.getStats?.() ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+  snapshots.lot3_s1_skim_bank.shot = await captureScreenshot(call, outDir, 'lot3_s1_skim_bank.png');
+
+  // 8. Lot 3: S1 High altitude (y=14.0) -> 0 intensity, wake hidden, mist drained to 0
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    for (let i = 0; i < 65; i++) {
+      g.kin.shipPos.set(0, 14.0, 0);
+      g.kin.shipPrevPos.set(0, 14.0, 0);
+      g.stepDeterministicFrame(1, true);
+    }
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot3_s1_high_alt = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      shipY: Number(g.kin.shipPos.y.toFixed(2)),
+      waterVfx: g.waterVfx?.getStats?.() ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+
+  // 9. Lot 3: S2 Red Canyon low skim (y=2.35) -> turquoise river V-wake + plumes
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.enterLevel2();
+    g.state.invulnTimer = 9999;
+    g.state.biomeMix = 1.0;
+    g.state.jungleMix = 0.0;
+    for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
+    for (let i = 0; i < 28; i++) {
+      g.kin.shipPos.set(0, 2.35, 0);
+      g.kin.shipPrevPos.set(0, 2.35, 0);
+      g.stepDeterministicFrame(1, true);
+    }
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot3_s2_canyon_skim = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      shipY: Number(g.kin.shipPos.y.toFixed(2)),
+      waterVfx: g.waterVfx?.getStats?.() ?? null,
+      drawCalls: g.getDrawCalls(),
+    };
+  })()`);
+  snapshots.lot3_s2_canyon_skim.shot = await captureScreenshot(call, outDir, 'lot3_s2_canyon_skim.png');
+
+  // 10. Lot 3: S3 Guiana Amazon river vs dry bank isolation check
+  snapshots.lot3_s3_bank_isolation = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.enterLevel3();
+    g.state.invulnTimer = 9999;
+    g.state.biomeMix = 0.0;
+    g.state.jungleMix = 1.0;
+    const base = g.state.plateauY || 0;
+    g.kin.shipPos.set(25.0, base + 2.3, 0);
+    g.kin.shipPrevPos.set(25.0, base + 2.3, 0);
+    g.stepDeterministicFrame(1, true);
+    const onBank = g.waterVfx?.getStats?.() ?? null;
+    const zW = -g.state.worldScrollZ;
+    const riverX = Math.sin(zW * 0.014) * 7.5 + Math.cos(zW * 0.031) * 3.5;
+    for (let i = 0; i < 16; i++) {
+      g.kin.shipPos.set(riverX, base + 2.3, 0);
+      g.kin.shipPrevPos.set(riverX, base + 2.3, 0);
+      g.stepDeterministicFrame(1, true);
+    }
+    const onRiver = g.waterVfx?.getStats?.() ?? null;
+    // Tilt a visible river raft strongly to prove zero linear Z-clipping on its collar
+    const raft = g.jungleSceneryList.find((s) => s.kind === 'raft');
+    if (raft) {
+      raft.currPos.set(riverX + 5.5, base, -16);
+      raft.prevPos.copy(raft.currPos);
+      raft.physActive = true;
+      raft.physTiltZ = 0.14;
+      raft.physTiltX = 0.08;
+      g.stepDeterministicFrame(1, true);
+    }
+    return { onBank, onRiver, raftFound: Boolean(raft) };
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.lot3_s3_bank_isolation.shot = await captureScreenshot(call, outDir, 'lot3_s3_raft_noclip.png');
+
   return snapshots;
 }
 
