@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
 
@@ -235,7 +236,7 @@ export function createFloodedSnags(mats, variant = 0) {
   const mainTrunk = new THREE.CylinderGeometry(0.18, 0.56, h, 6);
   const sideTrunk = new THREE.CylinderGeometry(0.12, 0.36, h * 0.74, 6);
   const branchGeo = new THREE.CylinderGeometry(0.08, 0.16, 4.2, 5);
-  const collarGeo = new THREE.RingGeometry(0.75, 1.45, 12);
+  const collarGeo = createRadialCollarGeometry(0.55, 1.95, 14, 2);
 
   g.add(
     mergeStaticParts(
@@ -307,7 +308,7 @@ export function createJungleIslet(mats, variant = 0) {
   appendPalmCrownParts(sunParts, [0.8, 10.2, -0.2], frondGeo, 5, 0.62);
   g.add(mergeStaticParts(sunParts, jungleCanopySunMat));
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(5.5, 7.0, 16), jungleWaterFoamMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(4.8, 8.8, 18, 2), jungleWaterFoamMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
   g.add(collar);
@@ -419,7 +420,7 @@ export function createRiversideCarbet(mats, variant = 0) {
 
   addCarbetRoofAndLantern(g, mats, variant);
 
-  const ringGeo = new THREE.RingGeometry(0.32, 0.68, 10);
+  const ringGeo = createRadialCollarGeometry(0.24, 0.95, 12, 2);
   g.add(
     mergeStaticParts(
       [
@@ -497,7 +498,7 @@ export function createRiverRaft(mats, variant = 0) {
     );
   }
 
-  const wakeGeo = new THREE.RingGeometry(1.5, 2.4, 14);
+  const wakeGeo = createRadialCollarGeometry(1.3, 3.1, 16, 2);
   const wake = new THREE.Mesh(wakeGeo, jungleWaterFoamMat);
   wake.rotation.x = -Math.PI / 2;
   wake.scale.set(1.0, 2.2, 1);
@@ -535,7 +536,7 @@ export function createJungleArch(mats) {
   const frondGeo = buildTropicalFrondGeo();
   const vineGeo = new THREE.CylinderGeometry(0.24, 0.12, 7.2, 5);
   const beaconGeo = new THREE.OctahedronGeometry(0.48, 0);
-  const collarGeo = new THREE.RingGeometry(3.1, 4.6, 14);
+  const collarGeo = createRadialCollarGeometry(2.65, 5.9, 16, 2);
 
   lod0Root.add(
     mergeStaticParts(
@@ -677,7 +678,7 @@ export function createWaterfallPlateau(mats, oceanMat = null) {
   chuteRight.position.set(10, 0, -0.5);
   g.add(chuteMain, chuteLeft, chuteRight);
 
-  const plungeFoam = new THREE.Mesh(new THREE.RingGeometry(6, 26, 24), jungleWaterFoamMat);
+  const plungeFoam = new THREE.Mesh(createRadialCollarGeometry(5, 29, 26, 2), jungleWaterFoamMat);
   plungeFoam.rotation.x = -Math.PI / 2;
   plungeFoam.scale.set(1.25, 0.65, 1);
   plungeFoam.position.set(0, 0.16, -22.0);
@@ -753,7 +754,7 @@ export function createBossWaterfallBackdrop(mats) {
   chute.position.set(0, 0, 2.0);
   g.add(chute);
 
-  const foam = new THREE.Mesh(new THREE.RingGeometry(8, 28, 20), jungleWaterFoamMat);
+  const foam = new THREE.Mesh(createRadialCollarGeometry(7, 30, 22, 2), jungleWaterFoamMat);
   foam.rotation.x = -Math.PI / 2;
   foam.scale.set(1.2, 0.5, 1);
   foam.position.set(0, 0.16, 11.5);

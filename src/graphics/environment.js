@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
+import { syncWaterShaderUniforms } from './waterShaders.js';
 
 function buildPeriodicGradTable(period) {
   const lut = new Float32Array(period * period * 2);
@@ -524,6 +525,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     oceanUniforms.uJungleMix.value = jungleMix;
     vistaBackdrop.update(canyonMix, jungleMix, plateauY);
     if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);
+    syncWaterShaderUniforms(oceanUniforms.uTime.value, oceanUniforms.uScrollZ.value, scene.fog);
     sunLight.color.copy(sunOcean).lerp(sunCanyon, canyonMix).lerp(sunJungle, jungleMix);
     hemiLight.color.copy(hemiSkyOcean).lerp(hemiSkyCanyon, canyonMix).lerp(hemiSkyJungle, jungleMix);
     hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, canyonMix).lerp(hemiGndJungle, jungleMix);

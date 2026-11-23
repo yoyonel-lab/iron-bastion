@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
+import { createWakeRibbonMaterial } from '../graphics/waterShaders.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 export { createWaspMesh, createPiranhaMesh, createCaymanMesh } from './amazonEnemies.js';
@@ -101,15 +102,12 @@ function getEnemyAssets(textures) {
       null,
       'skimmer-body'
     ),
-    skimmerWakeMat: applyHorizonDissolve(
-      new THREE.MeshBasicMaterial({
-        color: SURFACE_HEX.skimmerWake,
-        transparent: true,
-        opacity: 0.65,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    ),
+    skimmerWakeMat: createWakeRibbonMaterial({
+      foamTex: textures.oceanFoamMap || textures.oceanNormalMap,
+      foamColor: 0xd0eef6,
+      shallowColor: 0x167884,
+      opacity: 0.9,
+    }),
     skimmerCanopyMat: applyHorizonDissolve(
       new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.skimmerCanopy) })
     ),

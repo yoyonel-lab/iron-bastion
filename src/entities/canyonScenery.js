@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
 
@@ -42,7 +43,7 @@ export function createCanyonCliff(mats, variant = 0) {
     )
   );
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(w * 1.05, w * 1.38, 16), riverFoamMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(w * 0.94, w * 1.76, 18, 2), riverFoamMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
   g.add(collar);
@@ -70,7 +71,7 @@ export function createDesertButte(mats, tall = true) {
   ledge.position.y = 1.4;
   g.add(ledge);
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(w * 1.25, w * 1.72, 16), riverFoamMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(w * 1.08, w * 2.18, 18, 2), riverFoamMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
   g.add(collar);
@@ -98,7 +99,7 @@ export function createCanyonBridge(mats) {
   const pierGeo = new THREE.CylinderGeometry(1.7, 2.4, deckY + 0.8, 8);
   const pylonGeo = new THREE.BoxGeometry(1.4, 5.0, 1.4);
   const beaconGeo = new THREE.OctahedronGeometry(0.46, 0);
-  const collarGeo = new THREE.RingGeometry(2.5, 3.9, 14);
+  const collarGeo = createRadialCollarGeometry(2.1, 5.2, 16, 2);
   lod0Root.add(
     mergeStaticParts(
       [
@@ -157,7 +158,7 @@ export function createRiverBoulder(mats) {
   rock.position.y = 0.8;
   g.add(rock);
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(3.1, 4.3, 14), riverFoamMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(2.6, 5.8, 18, 2), riverFoamMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
   g.add(collar);

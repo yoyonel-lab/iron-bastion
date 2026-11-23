@@ -74,14 +74,11 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
   assert.ok(mockShader.fragmentShader.includes('reliefTBN'));
   assert.ok(mockShader.fragmentShader.includes('horizonIgn'));
 
-  const basicShader = {
-    uniforms: {},
-    vertexShader: '#include <common>\n#include <fog_vertex>',
-    fragmentShader: '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>',
-  };
-  mats.foamCollarMat.onBeforeCompile(basicShader);
-  assert.equal(mats.foamCollarMat.customProgramCacheKey(), 'horizon-dissolve-240.0-306.0');
-  assert.ok(basicShader.fragmentShader.includes('discard;'));
+  assert.equal(mats.foamCollarMat.isShaderMaterial, true);
+  assert.equal(mats.foamCollarMat.customProgramCacheKey(), 'water-collar-surf-v1');
+  assert.ok(mats.foamCollarMat.vertexShader.includes('vHorizonDist'));
+  assert.ok(mats.foamCollarMat.fragmentShader.includes('horizonIgn'));
+  assert.ok(mats.foamCollarMat.fragmentShader.includes('discard;'));
 
   const customMat = applyReliefMapping(new THREE.MeshStandardMaterial(), textures.armorHeightMap, sharedScale);
   assert.equal(customMat.customProgramCacheKey(), 'relief-mapping-v1');

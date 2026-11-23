@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
+import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, mergeStaticGeometry, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 /**
@@ -9,7 +10,7 @@ import { buildLoftedHull, mergeStaticGeometry, mergeStaticParts, freezeStaticMat
  * Sub-phase B: Bridge Core shutters slide open -> chain-reaction sinking.
  */
 export function createIronBastionBoss(mats) {
-  const { darkDeckMat, reliefArmorMat, yellowModuleMat } = mats;
+  const { darkDeckMat, reliefArmorMat, yellowModuleMat, foamCollarMat } = mats;
   const root = new THREE.Group();
   root.position.set(0, 0, -58);
   root.rotation.y = THREE.MathUtils.degToRad(22);
@@ -26,6 +27,14 @@ export function createIronBastionBoss(mats) {
     { z: 26, hw: 6.2, topY: 8.0, chineY: 4.4, botY: -0.6, deckFrac: 0.8, keelFrac: 0.52 },
   ]);
   carrierHull.add(new THREE.Mesh(hullGeo, darkDeckMat));
+
+  if (foamCollarMat) {
+    const hullCollar = new THREE.Mesh(createRadialCollarGeometry(8.5, 16.5, 28, 2), foamCollarMat);
+    hullCollar.rotation.x = -Math.PI / 2;
+    hullCollar.scale.set(1.06, 2.28, 1);
+    hullCollar.position.set(0, 0.12, 1.5);
+    carrierHull.add(hullCollar);
+  }
 
   const genPositions = [
     new THREE.Vector3(-4.4, 9.0, -9.5),

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { applyHorizonDissolve } from '../graphics/materials.js';
+import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
 
@@ -21,7 +22,7 @@ export function createOffshoreOilRig(mats) {
 
   const legGeo = new THREE.CylinderGeometry(0.95, 1.15, deckY + 1.0, 10);
   const caissonGeo = new THREE.CylinderGeometry(1.55, 1.85, 2.2, 10);
-  const collarGeo = new THREE.RingGeometry(1.9, 3.0, 16);
+  const collarGeo = createRadialCollarGeometry(1.6, 4.1, 18, 2);
   const armorParts = [];
   const yellowParts = [];
   const collarParts = [];
@@ -128,7 +129,7 @@ export function createRadarBastion(mats) {
   radarDish.add(dish);
   lod0Root.add(radarDish);
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(5.8, 8.2, 20), foamCollarMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(5.1, 10.6, 22, 2), foamCollarMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
   lod0Root.add(collar);
@@ -161,7 +162,7 @@ export function createSeaStack(mats, tall = true) {
   mesh.position.y = h * 0.48;
   g.add(mesh);
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(w * 1.12, w * 1.55, 16), foamCollarMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(w * 0.92, w * 2.45, 20, 2), foamCollarMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
   g.add(collar);

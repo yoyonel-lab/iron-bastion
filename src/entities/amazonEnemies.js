@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { applyHorizonDissolve } from '../graphics/materials.js';
+import { createWakeRibbonMaterial } from '../graphics/waterShaders.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 
@@ -108,15 +109,12 @@ function createMatSet(textures) {
       })
     ),
     amberGlowMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 1.65, 0.22) })),
-    wakeMat: applyHorizonDissolve(
-      new THREE.MeshBasicMaterial({
-        color: 0xdff5ff,
-        transparent: true,
-        opacity: 0.65,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    ),
+    wakeMat: createWakeRibbonMaterial({
+      foamTex: textures.oceanFoamMap || textures.oceanNormalMap,
+      foamColor: 0xccece8,
+      shallowColor: 0x105c54,
+      opacity: 0.88,
+    }),
     spiderGoldMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({
         color: 0xffde96,

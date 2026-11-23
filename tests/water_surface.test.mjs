@@ -6,6 +6,13 @@ import { createDomMock } from './helpers/mocks.mjs';
 import { getAmazonRiverBounds, getWaterSurfaceFactor, isOverWater } from '../src/core/waterSurface.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createEnvironment } from '../src/graphics/environment.js';
+import {
+  SHARED_WATER_UNIFORMS,
+  syncWaterShaderUniforms,
+  createRadialCollarGeometry,
+  createWaterCollarMaterial,
+  createWakeRibbonMaterial,
+} from '../src/graphics/waterShaders.js';
 
 createDomMock();
 
@@ -114,4 +121,39 @@ test('createEnvironment scales uWaterQuality by preset (MOBILE/PERFORMANCE = 0, 
     preset: 'HIGH',
   });
   assert.equal(envHigh.oceanUniforms.uWaterQuality.value, 1);
+});
+
+test('waterShaders builds polar collar geometry, instanced surf shader, wake ribbon shader, and syncs shared uniforms', () => {
+  const geo = createRadialCollarGeometry(4, 9, 16, 2);
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  assert.equal(pos.count, 17 * 3);
+  assert.equal(uv.getY(0), 0);
+  assert.equal(uv.getY(pos.count - 1), 1);
+  assert.ok(Math.abs(Math.hypot(pos.getX(0), pos.getY(0)) - 4) < 1e-4);
+  assert.ok(Math.abs(Math.hypot(pos.getX(pos.count - 1), pos.getY(pos.count - 1)) - 9) < 1e-4);
+
+  const fog = new THREE.Fog(0xc49470, 80, 300);
+  syncWaterShaderUniforms(12.5, 420.0, fog);
+  assert.equal(SHARED_WATER_UNIFORMS.uTime.value, 12.5);
+  assert.equal(SHARED_WATER_UNIFORMS.uScrollZ.value, 420.0);
+  assert.equal(SHARED_WATER_UNIFORMS.uFogNear.value, 80);
+  assert.equal(SHARED_WATER_UNIFORMS.uFogFar.value, 300);
+  assert.ok(SHARED_WATER_UNIFORMS.uFogColor.value.r > 0.5);
+
+  const collarMat = createWaterCollarMaterial({ foamTex: new THREE.DataTexture(new Uint8Array(16), 2, 2) });
+  assert.equal(collarMat.isShaderMaterial, true);
+  assert.equal(collarMat.uniforms.uTime, SHARED_WATER_UNIFORMS.uTime);
+  assert.ok(collarMat.vertexShader.includes('USE_INSTANCING'));
+  assert.ok(collarMat.fragmentShader.includes('horizonIgn'));
+
+  const wakeMat = createWakeRibbonMaterial({ foamTex: new THREE.DataTexture(new Uint8Array(16), 2, 2) });
+  assert.equal(wakeMat.isShaderMaterial, true);
+  assert.equal(wakeMat.customProgramCacheKey(), 'water-wake-ribbon-v1');
+  assert.ok(wakeMat.fragmentShader.includes('horizonIgn'));
+
+  // Default fallback branches
+  syncWaterShaderUniforms(1.0, 2.0, null);
+  assert.equal(createWaterCollarMaterial().uniforms.uFoamTex.value, null);
+  assert.equal(createWakeRibbonMaterial().uniforms.uFoamTex.value, null);
 });

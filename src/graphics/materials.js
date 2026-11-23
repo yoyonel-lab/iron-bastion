@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
+import { createWaterCollarMaterial } from './waterShaders.js';
 
 /**
  * Steep Cotangent Parallax / Relief Mapping (6 linear + 1 refinement steps)
@@ -243,12 +244,15 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     reliefScaleUniform
   );
 
-  const foamCollarMat = new THREE.MeshBasicMaterial({
-    color: SURFACE_HEX.foamCollar,
-    transparent: true,
-    opacity: 0.46,
-    depthWrite: false,
-    side: THREE.DoubleSide,
+  const foamTex = textures.oceanFoamMap || textures.oceanNormalMap || textures.rockMap;
+  const foamCollarMat = createWaterCollarMaterial({
+    foamTex,
+    foamColor: 0xcceaf4,
+    shallowColor: 0x127a84,
+    surgeSpeed: 2.4,
+    currentStretch: 0.24,
+    shallowStrength: 1.0,
+    opacity: 0.94,
   });
 
   const hdrFlareMat = new THREE.MeshBasicMaterial({
@@ -298,12 +302,14 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     reliefScaleUniform
   );
 
-  const riverFoamMat = new THREE.MeshBasicMaterial({
-    color: SURFACE_HEX.riverFoam,
-    transparent: true,
-    opacity: 0.48,
-    depthWrite: false,
-    side: THREE.DoubleSide,
+  const riverFoamMat = createWaterCollarMaterial({
+    foamTex,
+    foamColor: 0xd0ecee,
+    shallowColor: 0x106c64,
+    surgeSpeed: 3.1,
+    currentStretch: 0.65,
+    shallowStrength: 0.96,
+    opacity: 0.94,
   });
 
   const foliageMap = textures.foliageMap || textures.rockMap;
@@ -377,12 +383,14 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     reliefScaleUniform
   );
 
-  const jungleWaterFoamMat = new THREE.MeshBasicMaterial({
-    color: SURFACE_HEX.jungleWaterFoam,
-    transparent: true,
-    opacity: 0.56,
-    depthWrite: false,
-    side: THREE.DoubleSide,
+  const jungleWaterFoamMat = createWaterCollarMaterial({
+    foamTex,
+    foamColor: 0xc6e4e2,
+    shallowColor: 0x0c443c,
+    surgeSpeed: 2.1,
+    currentStretch: 0.45,
+    shallowStrength: 0.78,
+    opacity: 0.88,
   });
 
   const jungleMistMat = new THREE.MeshBasicMaterial({
@@ -487,20 +495,17 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     reliefArmorMat,
     yellowModuleMat,
     darkDeckMat,
-    foamCollarMat,
     hdrFlareMat,
     hdrStrobeMat,
     canyonCliffMat,
     canyonMesaMat,
     canyonBridgeMat,
-    riverFoamMat,
     jungleCanopyDeepMat,
     jungleCanopyMidMat,
     jungleCanopySunMat,
     jungleTrunkMat,
     jungleSnagMat,
     jungleMossRockMat,
-    jungleWaterFoamMat,
     jungleMistMat,
     tropicalFlowerMat,
     jungleEarthMat,

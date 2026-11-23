@@ -2305,9 +2305,9 @@
       "sector": "S1",
       "sourceFile": "src/entities/IronBastionBoss.js",
       "batching": "Fusionné",
-      "visibleMeshes": 26,
-      "totalMeshes": 31,
-      "triangles": 4586,
+      "visibleMeshes": 27,
+      "totalMeshes": 32,
+      "triangles": 4698,
       "notes": "3 dômes Fresnel + 4 barbettes + volets blindés",
       "provenance": "probe"
     },
@@ -2346,7 +2346,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 9,
       "totalMeshes": 9,
-      "triangles": 1376,
+      "triangles": 1536,
       "notes": "Plateforme pétrolière (heavy_structure) + torchère",
       "provenance": "probe"
     },
@@ -2359,7 +2359,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 4,
       "totalMeshes": 4,
-      "triangles": 152,
+      "triangles": 200,
       "notes": "Bastion radar offshore (heavy_structure)",
       "provenance": "probe"
     },
@@ -2372,7 +2372,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 102,
+      "triangles": 150,
       "notes": "Pitons rocheux océaniques (rock_terrain)",
       "provenance": "probe"
     },
@@ -2385,7 +2385,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 5,
       "totalMeshes": 5,
-      "triangles": 192,
+      "triangles": 264,
       "notes": "Pont métallique de canyon (heavy_structure)",
       "provenance": "probe"
     },
@@ -2398,7 +2398,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 3,
       "totalMeshes": 3,
-      "triangles": 144,
+      "triangles": 184,
       "notes": "Butte grès rouge (rock_terrain)",
       "provenance": "probe"
     },
@@ -2411,7 +2411,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 108,
+      "triangles": 152,
       "notes": "Rocher rivière canyon (rock_terrain)",
       "provenance": "probe"
     },
@@ -2424,7 +2424,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 6,
       "totalMeshes": 6,
-      "triangles": 1724,
+      "triangles": 1796,
       "notes": "Arche rocheuse moussue Guyane (rock_terrain)",
       "provenance": "probe"
     },
@@ -2450,7 +2450,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 136,
+      "triangles": 200,
       "notes": "Troncs noyés Petit-Saut (timber_structure)",
       "provenance": "probe"
     },
@@ -2463,7 +2463,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 7,
       "totalMeshes": 7,
-      "triangles": 1538,
+      "triangles": 1578,
       "notes": "Îlot rivière Kourou (roche + bois + feuillage)",
       "provenance": "probe"
     },
@@ -2476,7 +2476,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 9,
       "totalMeshes": 9,
-      "triangles": 824,
+      "triangles": 880,
       "notes": "Carbet bois sur pilotis (timber_structure)",
       "provenance": "probe"
     },
@@ -2489,7 +2489,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 4,
       "totalMeshes": 4,
-      "triangles": 336,
+      "triangles": 372,
       "notes": "Radeau fluvial (floating_vessel)",
       "provenance": "probe"
     },
@@ -2502,7 +2502,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 5,
       "totalMeshes": 5,
-      "triangles": 136,
+      "triangles": 172,
       "notes": "Pirogue fluviale (floating_vessel)",
       "provenance": "probe"
     },
@@ -2515,7 +2515,7 @@
       "batching": "Décor boss unique",
       "visibleMeshes": 11,
       "totalMeshes": 11,
-      "triangles": 1876,
+      "triangles": 1924,
       "notes": "Cascade plateau Guyane + shader eau",
       "provenance": "probe"
     },
@@ -2940,7 +2940,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 223,
+        "line": 224,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32

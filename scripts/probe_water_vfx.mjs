@@ -136,6 +136,29 @@ async function captureLot1(session) {
   })()`);
   snapshots.s3_amazon.shot = await captureScreenshot(call, outDir, 'lot1_s3_amazon.png');
 
+  // 5. Lot 2: S1 Iron Bastion Boss waterline foam collar
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.enterPhase2Boss(1);
+    g.state.invulnTimer = 9999;
+    g.state.biomeMix = 0.0;
+    g.state.jungleMix = 0.0;
+    for (let i = 0; i < 30; i++) g.stepDeterministicFrame(1, false);
+    g.stepDeterministicFrame(1, true);
+  })()`);
+  await waitFrames(call, 2);
+  snapshots.s1_boss_collar = await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      level: g.state.level,
+      phase: g.state.phase,
+      bossVisible: g.boss.root.visible,
+      drawCalls: g.getDrawCalls(),
+      tris: g.renderer.info.render.triangles,
+    };
+  })()`);
+  snapshots.s1_boss_collar.shot = await captureScreenshot(call, outDir, 'lot2_s1_boss_collar.png');
+
   return snapshots;
 }
 
