@@ -23,6 +23,7 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 | `8_level2_mobile` (*Red Canyon*) | **60.1** (`59.9`) | `16.63 ms` | `0.65 / 0.13 / 4.64` | `131 / 8k` | `723×325` (`bloomDiv 8`) |
 | `9_boss1_mobile` (*Iron Bastion Boss*) | **60.5** (`59.9`) | `16.54 ms` | `1.12 / 0.12 / 4.15` | `79 / 9k` | `723×325` (`bloomDiv 8`) |
 | Post-optimisation audio mobile (`2026-11-19`) | **118.1–120.3** (`60.2–119`) | `8.31–8.47 ms` | `0.24 / 0.08 / 2.62–3.46` | `80–189` / `9k–90k` | `588×264` (`21.3 ms` DSP, `0` underrun) |
+| Post-Lot Eau / Sillages Ennemis / Boss S2–S3 (`2026-11-23`) | **113.1–119.4** (`40.2–117.6`) | `8.38–8.84 ms` | `0.36–0.80 / 0.21–0.41 / 2.30–3.02` | `68–181` / `10k–115k` | `588×264` (`ocean-ggx-v3`, `enemyWakeInst`, splashes 1:1, `mainThread -3.8 %`) |
 
 ### Observations sur les presets sur smartphone
 

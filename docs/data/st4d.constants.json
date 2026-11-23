@@ -1583,7 +1583,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 299,
+          "line": 376,
           "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
         },
         "value": 198
@@ -1592,7 +1592,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 972,
+          "line": 1074,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1601,7 +1601,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 353,
+          "line": 430,
           "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
         },
         "value": 58
@@ -1610,7 +1610,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 370,
+          "line": 447,
           "expr": "p.damage = 11; p.life = 3.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; if (!silent)"
         },
         "damage": 11,
@@ -1621,7 +1621,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1132,
+            "line": 1234,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -1630,7 +1630,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 330,
+            "line": 407,
             "expr": "p.damage = 48; p.life = 2.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; outbox.emit(SIM_EVENT.AUDIO_HOMING)"
           },
           "damage": 48,
@@ -2201,9 +2201,9 @@
       "sector": "S1",
       "sourceFile": "src/entities/enemies.js",
       "batching": "Fusionné (aPartId)",
-      "visibleMeshes": 3,
-      "totalMeshes": 3,
-      "triangles": 132,
+      "visibleMeshes": 2,
+      "totalMeshes": 2,
+      "triangles": 128,
       "notes": "Catamaran rasant la surface océanique",
       "provenance": "probe"
     },
@@ -2227,9 +2227,9 @@
       "sector": "S2",
       "sourceFile": "src/entities/enemies.js",
       "batching": "Fusionné (aPartId)",
-      "visibleMeshes": 4,
-      "totalMeshes": 4,
-      "triangles": 144,
+      "visibleMeshes": 3,
+      "totalMeshes": 3,
+      "triangles": 140,
       "notes": "Barge amphibie + tourelle double canon",
       "provenance": "probe"
     },
@@ -2279,9 +2279,9 @@
       "sector": "S3",
       "sourceFile": "src/entities/amazonEnemies.js",
       "batching": "Fusionné (aPartId)",
-      "visibleMeshes": 6,
-      "totalMeshes": 6,
-      "triangles": 392,
+      "visibleMeshes": 5,
+      "totalMeshes": 5,
+      "triangles": 388,
       "notes": "Hydroglisseur caïman blindé à mâchoires animées",
       "provenance": "probe"
     },
@@ -2794,7 +2794,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1040,
+        "line": 1142,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2804,7 +2804,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1040,
+        "line": 1142,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2833,7 +2833,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1051,
+        "line": 1153,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
@@ -2851,7 +2851,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 904,
+        "line": 1006,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2887,7 +2887,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 582,
+        "line": 671,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2896,7 +2896,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 607,
+        "line": 696,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2905,7 +2905,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 597,
+        "line": 686,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
@@ -2914,7 +2914,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 151,
+        "line": 228,
         "expr": "f.life = big ? 1.15 : silent ? 0.28 : 0.65"
       },
       "big": 1.15,
@@ -3000,7 +3000,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 12,
+        "line": 14,
         "expr": "const SPREAD_ANGLES = [-0.14, 0, 0.14]"
       },
       "values": [
@@ -3023,7 +3023,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 107,
+        "line": 115,
         "expr": "b.beamHitCooldown = 0.35;"
       },
       "value": 0.35
@@ -3032,7 +3032,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 106,
+        "line": 114,
         "expr": "damagePlayer(16); b.beamHitCooldown"
       },
       "value": 16
@@ -3041,7 +3041,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 213,
+        "line": 342,
         "expr": "b.beamTimer = b.isSerpentine ? boaDur : 1.55; b.beamTarget.copy"
       },
       "standard": 1.55
@@ -3050,7 +3050,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 212,
+        "line": 341,
         "expr": "const boaDur = b.subPhase === 'B' ? 1.15 : 1.25;"
       },
       "phaseB": 1.15,
@@ -3060,7 +3060,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 193,
+        "line": 322,
         "expr": "b.beamTimer = b.isSerpentine ? 1.0 : 1.05; setBeamVis(b, Boolean(b.isSerpentine), false, true);"
       },
       "serpentine": 1,
@@ -3070,7 +3070,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 86,
+        "line": 94,
         "expr": "else b.beamTimer = b.subPhase === 'B' ? 3.6 : 4.8;"
       },
       "phaseB": 3.6,
@@ -3080,7 +3080,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 85,
+        "line": 93,
         "expr": "if (b.isSerpentine) b.beamTimer = b.subPhase === 'B' ? 0.55 : 0.85;"
       },
       "phaseB": 0.55,
@@ -3090,7 +3090,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 128,
+        "line": 136,
         "expr": "const baseCd = state.level >= 2 ? 1.35 : 1.85;"
       },
       "lvl2": 1.35,
@@ -3100,7 +3100,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 129,
+        "line": 137,
         "expr": "bar.fireCooldown = baseCd + nextGameplayRandom(state) * 0.9;"
       },
       "value": 0.9
@@ -3109,7 +3109,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 123,
+        "line": 131,
         "expr": "bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;"
       },
       "value": 0.55
@@ -3118,7 +3118,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 132,
+        "line": 140,
         "expr": "spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54)"
       },
       "lvl2": 60,
@@ -3128,7 +3128,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 166,
+        "line": 295,
         "expr": "b.coreFireTimer = b.isAerial ? 1.2 : 1.55;"
       },
       "aerial": 1.2,
@@ -3138,7 +3138,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 173,
+        "line": 302,
         "expr": "spawnEnemyBolt(_vA, _vC, b.isAerial ? 64 : 58"
       },
       "aerial": 64,
@@ -3148,7 +3148,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 39,
+        "line": 47,
         "expr": "const genHp = lvl === 3 ? 105 : lvl === 2 ? 120 : 100;"
       },
       "lvl3": 105,
@@ -3170,7 +3170,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 15,
+        "line": 17,
         "expr": "STALK: { next: 'WINDUP', dur: 1.05, enrageDur: 0.88 }"
       },
       "dur": 1.05,
@@ -3180,7 +3180,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 16,
+        "line": 18,
         "expr": "WINDUP: { next: 'LUNGE', dur: 0.72, enrageDur: 0.62 }"
       },
       "dur": 0.72,
@@ -3190,7 +3190,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 17,
+        "line": 19,
         "expr": "LUNGE: { next: 'CONSTRICT', dur: 3.4, enrageDur: 3.8 }"
       },
       "dur": 3.4,
@@ -3200,7 +3200,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/bossSystem.js",
-        "line": 18,
+        "line": 20,
         "expr": "CONSTRICT: { next: 'STALK', dur: 3.4, enrageDur: 2.85 }"
       },
       "dur": 3.4,
@@ -3329,7 +3329,9 @@
     "AUDIO_ARMOR_RICOCHET": 42,
     "AUDIO_PART_SHEAR": 43,
     "AUDIO_PART_REPAIR": 44,
-    "HAPTIC_SHEAR": 45
+    "HAPTIC_SHEAR": 45,
+    "VFX_WATER_SPLASH": 46,
+    "AUDIO_WATER_SPLASH": 47
   },
   "derived": {
     "maneuverWidthU": 52,
