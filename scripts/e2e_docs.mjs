@@ -11,6 +11,7 @@ const DOC_CHECKS = [
   { path: 'explanation/cartographie-spatiotemporelle', mermaidCards: 2 },
   { path: 'explanation/machine-a-etats-fsm', images: 4 },
   { path: 'explanation/mort-transitions-et-combat', images: 6 },
+  { path: 'explanation/pilote-humain-et-solveur', mermaidCards: 1 },
   { path: 'explanation/replays-et-demarrage-progressif', mermaidCards: 2 },
   { path: 'labo/inspecteur-arwing-et-modeles', canvases: 1 },
   { path: 'labo/biomes-et-shaders', canvases: 1 },

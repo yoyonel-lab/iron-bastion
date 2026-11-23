@@ -2,7 +2,7 @@
 
 Cette page explique l'architecture du pipeline **déterministe 60 Hz** (replays 100 % humains, parité multi-plateformes, capture vidéo) ainsi que le **démarrage progressif** (splash screen instantané, optimisations boot et replay de campagne en arrière-plan du menu).
 
-> Pour les commandes opérationnelles prêtes à exécuter, consulter le guide [Profiler, Replays & QA](../how-to/profiler-en-local.md) et la [Référence Taskfile](../reference/commandes-taskfile.md).
+> Pour le fonctionnement interne du bot/solveur (arbre de décision 60 Hz, perception vs actuation, étude de cas Boss S1 et grille de recherche), consulter la page dédiée [Pilote Humain & Solveur 100 %](pilote-humain-et-solveur.md). Pour les commandes opérationnelles, consulter [Profiler, Replays & QA](../how-to/profiler-en-local.md) et la [Référence Taskfile](../reference/commandes-taskfile.md).
 
 ---
 

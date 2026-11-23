@@ -1,0 +1,97 @@
+# Pilote Humain & Solveur 100 % (`human_pilot.mjs` & `solve_100pct.mjs`)
+
+Cette page détaille **sans boîte noire** comment est conçu le bot qui génère les replays 100 % (`replays/*.replay.json`) : son arbre de décision à chaque tick `60 Hz`, son contrat moteur, ses limites réelles (**perception vs actuation**), l'analyse d'un cas concret observé en jeu (Boss Secteur 1) et la méthode d'exploration des solutions.
+
+> Pour la parité bit-à-bit, le PRNG isolé et le démarrage progressif / Attract-Mode, consulter [Replays 100 % & Démarrage Progressif](replays-et-demarrage-progressif.md).
+
+---
+
+## 1. Nature exacte du système : ce que c'est (et ce que ce n'est pas)
+
+Le solveur **n'utilise ni apprentissage par renforcement (RL), ni Monte-Carlo (MCTS), ni tirage stochastique**. Il est **100 % déterministe** et repose sur deux briques :
+
+1. **Un pilote heuristique réactif 60 Hz** (`scripts/st4d/human_pilot.mjs`) : arbre de priorités + évitement d'obstacles par grille locale + régulateur proportionnel-dérivé (**PD**) + filtre moteur humain.
+2. **Un explorateur par grille d'hyperparamètres** (`scripts/st4d/solve_100pct.mjs`) : teste séquentiellement **4 profils de pilotage** (`STRATEGY_GRID`) sur une seed déterministe fixe et conserve le premier run atteignant `100 %` (`PERFECT`) validé par l'auditeur indépendant `validateHumanReplay` (`src/core/replay.js`).
+
+### Honnêteté d'architecture : Perception vs Actuation
+
+| Dimension | Mécanisme réel dans le code | Ce que ça implique |
+| :--- | :--- | :--- |
+| **Actuation (sortie vers le jeu)** | N'émet **pas** d'événements DOM (`KeyboardEvent`, `MouseEvent`, `TouchEvent`). Écrit dans le **bus d'inputs manette normalisé** (`state.padX`, `state.padY`, `state.padBoost`, `state.padBrake`, `state.fireHeld`, `state.rmbHeld` + `sim.releaseHomingLock()`, `sim.triggerBarrelRoll()`, `sim.triggerNovaBomb()`), **exactement le même canal** que `src/input/gamepad.js`. | **Aucune triche physique ou moteur** : zéro écriture sur `kin.shipPos`, `kin.shipVel`, `hp`, `shield` ou god-mode. Une manette physique envoyant la même courbe `(padX, padY, boutons)` post-deadzone produit bit-à-bit la même partie. *(La couche DOM/tactile est testée séparément par `task test:e2e:touch`.)* |
+| **Perception (entrée de décision du bot)** | Ne lit pas l'image WebGL2. Interroge **directement l'état mémoire 3D du moteur** (`currPos`, `prevPos`, `hp`, `forEachObstacleHitbox`, `b.beamTarget`, `b.strikeAimX`, ainsi que `physicsEngine.raycastPlayerBoltBoss` pour vérifier si un angle de tir est dégagé). | **Omniscience 3D assumée**, bridée uniquement par une latence d'apparition (`reactionMs = 200 ms`) et par le filtre moteur humain (`createHumanMotor`). |
+
+**Portée exacte de la preuve :** un replay validé est un **TAS contraint physiquement humain** (*Tool-Assisted Speedrun* sous contraintes motrices réalistes). Il prouve formellement qu'**il existe une trajectoire manette légale faisant 100 % sans bombe et sans mort** (équivalent d'un joueur expert qui connaît le niveau par cœur), mais ne modélise pas un joueur humain découvrant le niveau à l'aveugle au 1er essai.
+
+---
+
+## 2. Architecture de décision à `60 Hz` (`scripts/st4d/human_pilot.mjs`)
+
+Le pilote **n'a pas de FSM propre** : il s'appuie directement sur les capacités de la FSM du jeu (`getStateCaps(g.state.fsm.current)` dans `src/core/gameFsm.js`) et exécute une **cascade déterministe de règles** à chaque tick (`stepFrame(g, tick)`).
+
+```mermaid
+flowchart LR
+  T["Tick 60 Hz\nstepFrame()"] --> FSM{"Boss vulnérable ?"}
+
+  FSM -- Non (Couloir) --> C1["1. Priorité cible\nRing urgent > Ennemi >=200ms > Centre"]
+  C1 --> C2["2. Grille sûre 2D\n(3.5u × 2.4u) + Roll bolt <0.58s"]
+
+  FSM -- Oui (Boss) --> B1["1. Cible 100 %\ng2(S1) > Barbettes > Gens > Core"]
+  B1 --> B2["2. Angle dégagé (7 offsets)\n+ Esquive Beam/Boa + Guard Core"]
+
+  C2 & B2 --> PD["3. Régulateur PD\nkp/kd + aimYaw/Pitch"]
+  PD --> MOT["4. Filtre moteur humain\nslew<=5.04/s · rev<3.5Hz · lock>=0.25s"]
+  MOT --> OUT["Sortie 0.01\n{ sx, sy, flags }"]
+```
+
+### Détail des briques de décision
+
+1. **Latence de perception (`seenAt`)** : chaque ennemi (`kind:poolIdx:genId`) et projectile entrant (`p:poolIdx:genId`) est ignoré pendant `reactTicks = round(0.200 / FIXED_DT) = 12 ticks` (`200 ms`) après son entrée dans la fenêtre visible.
+2. **Interception balistique linéaire (`predictEnemyIntercept`)** : estime le temps de vol du laser joueur `tof = clamp(distZ / (198 + vz), 0, 0.72)` et vise la position extrapolée `(currPos + vel * tof)`.
+3. **Évitement d'obstacles en couloir (`avoidCorridorHazards`)** : extrait les boîtes de collision (`forEachObstacleHitbox`) dans la fenêtre avant `lookZ`, les dilate d'une marge de sécurité (`+3.4 u` en X, `+2.3 u` en Y). Si la ligne droite vers la cible est coupée, balaye une grille 2D `(x ∈ [-22, 22], pas 3.5 u)` × `(y ∈ [floorY+2.4, floorY+19.6], pas 2.4 u)` et retient le point sûr minimisant `dist(cible) + 0.35 * dist(vaisseau)`.
+4. **Contrôleur PD avec compensation de visée (`computeDesiredStick`)** :
+   - Compense l'inclinaison dynamique du nez du vaisseau (`aimYaw`, `aimPitch`) projetée à la distance `targetZ`.
+   - Calcule la consigne stick `clamp(effDx * kpX - shipVel.x * kdX, -1, 1)` (et une variante centrée sur le réticule `computeBoaReticleStick` pour l'ondulation du Mecha-Boa).
+5. **Filtre moteur humain (`createHumanMotor`)** : garantit par construction le passage de l'auditeur indépendant :
+   - Norme du pas stick par tick bornée à `maxStickRate * 0.84 * dt` (marge contre la quantification `0.01`).
+   - Fenêtre glissante de `60 ticks` (`1 s`) par axe bloquant tout changement de signe au-delà de `floor(maxReversalHz) - 1`.
+   - Verrouillage temporel sur `LOCK` (`>= minLockTicks`) et sur `ROLL` (`>= minRollGapTicks`).
+
+---
+
+## 3. Étude de cas : pourquoi l'Arwing reste à droite sur le Boss Secteur 1 (`t = 57 s → 65 s`)
+
+En observant le replay `replays/sector1.replay.json` en dernière phase du Boss *Iron Bastion*, le vaisseau se cale à fond à droite (`x ≈ 21..25`) pendant ~8 secondes alors que le Core central est déjà ouvert, avant de piquer brusquement vers le centre et de détruire le Boss en `2.5 s`. **Il n'y a aucun aléatoire ni timeout derrière ce changement** — voici la trace exacte mesurée tick par tick :
+
+| Instant | État Boss | Position Arwing | Cause déterministe exacte |
+| :--- | :--- | :---: | :--- |
+| **`t = 56.0 s`** | `gens=[]`, `subPhase='B'` (Core ouvert à `x = +3.4`), **`b3` encore vivante (`75 HP` à `x = +11.7`)** | `x = -4.7` | Pour viser le `100 %` (`4/4` barbettes), `pickBossTarget` donne toujours priorité à `pickLowestHpBarbette` avant le Core. |
+| **`t = 57.0 s → 64.5 s`** | `b3` masquée de face par la coque pivotée (`bossRotY = 0.38 rad`) | **`x = +21..+25`** | `findClearBossVantage` teste `VANTAGE_DX_STATIC = [0, ±5, ±10, ±16]` : seul l'angle oblique droit passe le raycast vers `b3`, ce qui place la cible à `clamp(11.7 + 16, -23, 23) = +23.0`. Comme les lasers partent dans l'axe du vaisseau (`aimYaw` modulé par le louvoiement `sin(tick * 0.045) * 1.4` et l'esquive de bolts), seuls certains tirs accrochent `b3` : ses HP descendent progressivement **`75 → 59 (59.5 s) → 43 (60.0 s) → 27 (60.5 s) → 11 (63.0 s)`**. Pendant ce temps, `probeBossVolley` empêche aussi de tuer le Core trop tôt. |
+| **`t = 65.0 s`** | **`b3` explose (`bars=[]`)** | `x = +18.8`, `stick = (-0.21, +0.22)` | Dès le tick exact où `b3.alive` passe à `false`, `pickLowestHpBarbette` retourne `null` : la cascade bascule immédiatement sur `core (x = +3.4)` et active `LOCK`. |
+| **`t = 65.5 s → 68.0 s`** | `coreHp : 220 → 0` | `x = +14.8 → +0.8` | Le vaisseau fonce au centre (`stick.x = -1.0`) et détruit le Core en `2.5 s` (`BOSS_DEFEATED`). |
+
+---
+
+## 4. Exploration & Recherche de Solutions (`scripts/st4d/solve_100pct.mjs`)
+
+Pour chacune des 4 cibles (`sector1`, `sector2`, `sector3`, `campaign`), le solveur exécute une boucle déterministe :
+
+1. **Grille de 4 stratégies (`STRATEGY_GRID`)** évaluées dans l'ordre sur une seed fixe (`1337 + startLevel * 100`) :
+   - `nobomb_base` (`maxBombs: 0`, gains PD nominaux)
+   - `nobomb_lead` (`maxBombs: 0`, gains PD et anticipation balistique renforcés)
+   - `nobomb_campaign` (`maxBombs: 0`, surcharge `perLevel[3]` adaptée à la canopée/Mecha-Boa)
+   - `bomb1_fallback` (`maxBombs: 1`, filet de sécurité uniquement si aucune stratégie No-Bomb n'atteint `PERFECT`)
+2. **Critère d'arrêt strict (`evaluateRunStats`)** : un run est `PERFECT` si et seulement si `deaths === 0`, `bossesDefeated`, `enemiesKilled === enemiesSpawned`, `ringsCollected === ringsSpawned`, `barbettesDestroyed` et `gensDestroyed` sont tous à `100 %`. Dès qu'une stratégie atteint `PERFECT`, la recherche s'arrête. *(Les 4 replays versionnés passent tous en `0` Nova Bomb.)*
+3. **Compression & Double Vérification** :
+   - La timeline 60 Hz brute (`[{ sx, sy, flags }]`) est quantifiée à `0.01` puis compressée par **Ramer-Douglas-Peucker** (`compressStickTimeline` dans `src/core/replay.js`, préservant verbatim chaque front montant/descendant de bouton et impulsion `ROLL`/`BOMB`).
+   - Le payload compressé est rejoué **de zéro** dans un moteur headless vierge (`verifyReplayHeadless`) ; si la tolérance `tolQ = 1` décale un seul tir, le solveur bascule automatiquement en compression sans perte `tolQ = 0`.
+   - L'auditeur indépendant `validateHumanReplay` contrôle a posteriori toute la timeline échantillonnée tick par tick (`peakStickRate`, `peakReversalHz`, `minLockHoldSec`, `minRollGapSec`) avant d'écrire `replays/<mode>.replay.json`.
+
+---
+
+## 5. Que représente un fichier `replays/*.replay.json` ?
+
+Un replay (`iron-bastion.replay.v1`) ne stocke **aucune position ni état du monde** — uniquement la graine PRNG, le profil moteur, les métriques de parité attendues et les keyframes d'inputs `[tick, sxQ, syQ, flags]` :
+
+- `sxQ`, `syQ` : axes stick analogique entiers dans `[-100, +100]` (interpolés linéairement entre deux keyframes).
+- `flags` : masque binaire des boutons légaux (`FIRE=1`, `BOOST=2`, `BRAKE=4`, `LOCK=8`, `ROLL_L=16`, `ROLL_R=32`, `BOMB=64`).
+- `expected` : empreinte de contrôle (score, kills, rings, barbettes, générateurs, boss, bouclier, état FSM final) vérifiée en CI par `task replay:check` et en navigateur WebGL2 par `task replay:verify` / `task replay:adb`.
