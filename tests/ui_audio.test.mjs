@@ -263,11 +263,20 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   };
 
   let applied = 0;
+  let aoSynced = 0;
+  let aoDebugFlag = false;
   const panel = initSettingsAndProfiler({
     settings,
     renderer,
     scene,
     reliefSharedScale,
+    syncAo: () => {
+      aoSynced++;
+    },
+    setAoDebug: (v) => {
+      aoDebugFlag = Boolean(v);
+    },
+    getAoDebug: () => aoDebugFlag,
     sound,
     postfx,
     onSettingsApplied: () => {
@@ -285,8 +294,25 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(settings.preset, 'PERFORMANCE');
   document.getElementById('set-res-scale').dispatchEvent({ type: 'input', target: { value: '85' } });
   document.getElementById('set-msaa').dispatchEvent({ type: 'change', target: { value: '2' } });
+  document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(document.getElementById('val-ao-mode').textContent, 'Off');
+  document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '9' } });
+  assert.equal(document.getElementById('val-ao-mode').textContent, 'Full');
+  document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '1' } });
+  document.getElementById('set-ao-int').dispatchEvent({ type: 'input', target: { value: '1.25' } });
+  document.getElementById('set-ao-debug').dispatchEvent({ type: 'change', target: { value: '1' } });
+  assert.equal(aoDebugFlag, true);
+  assert.equal(document.getElementById('val-ao-debug').textContent, 'Debug');
+  document.getElementById('set-ao-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(aoDebugFlag, false);
+  assert.equal(document.getElementById('val-ao-debug').textContent, 'Off');
   assert.equal(settings.resScale, 85);
   assert.equal(settings.msaa, 2);
+  assert.equal(settings.aoMode, 1);
+  assert.equal(settings.aoIntensity, 1.25);
+  assert.equal(document.getElementById('val-ao-mode').textContent, 'Baked');
+  assert.equal(document.getElementById('val-ao-int').textContent, '1.25');
+  assert.ok(aoSynced > 0);
 
   const presetBefore = settings.preset;
   document.getElementById('set-touch-scale').dispatchEvent({ type: 'input', target: { value: '1.2' } });
