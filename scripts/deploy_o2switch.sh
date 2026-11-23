@@ -78,6 +78,7 @@ sync_release_bundle() {
     --include="/.htaccess" \
     --include="/replays/" \
     --include="/replays/*.replay.json" \
+    --include="/replays/*.trace.json" \
     --include="/styles/" \
     --include="/styles/**" \
     --include="/src/" \

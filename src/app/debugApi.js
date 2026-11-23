@@ -101,6 +101,8 @@ export function createDebugApi({
     toggleProfiler: uiPanelRef.toggleProfiler,
     toggleSettings: uiPanelRef.toggleSettings,
     toggleSt4dDebug: uiPanelRef.toggleSt4dDebug,
+    toggleAnalysisOverlay: uiPanelRef.toggleAnalysis,
+    getAnalysisSnapshot: () => uiPanelRef.getAnalysisSnapshot?.() ?? null,
     enterLevel2: (...args) => {
       sim.enterLevel2(...args);
       flushOutbox();

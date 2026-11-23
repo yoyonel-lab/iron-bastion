@@ -21,6 +21,7 @@ import {
   compressStickTimeline,
   formatReplaySummary,
 } from '../../src/core/replay.js';
+import { TRACE_SCHEMA, compressDecisionTrace } from '../../src/core/analysisTrace.js';
 import { createHeadlessGame } from './bootstrap.mjs';
 import { createHumanPilot } from './human_pilot.mjs';
 
@@ -153,6 +154,7 @@ function runPilotAttempt(spec, seed, cfg) {
   g.sim.startMission({ startLevel: spec.startLevel });
   const pilot = createHumanPilot(cfg, DEFAULT_HUMAN_PROFILE);
   const frames = [];
+  const decisions = [];
   const maxTicks = Math.round(spec.maxSec / FIXED_DT);
   let prevLock = false;
 
@@ -165,6 +167,7 @@ function runPilotAttempt(spec, seed, cfg) {
       flags: raw.flags,
     };
     frames.push(frame);
+    decisions.push(raw.decision);
     prevLock = applyRawFrame(g, frame, prevLock);
     g.sim.savePrevState();
     g.sim.stepPhysics(FIXED_DT);
@@ -177,6 +180,7 @@ function runPilotAttempt(spec, seed, cfg) {
     perfect,
     fitness,
     frames,
+    decisions,
     stats: { ...g.state.runStats },
     score: g.state.score,
     fsm: g.state.fsm.current,
@@ -237,6 +241,15 @@ function solveTarget(spec, baseSeed = 1337) {
     if (res.perfect) break;
   }
 
+  const buildTrace = () => ({
+    schema: TRACE_SCHEMA,
+    mode: spec.mode,
+    seed: best.seed,
+    strategy: best.strategy,
+    totalTicks: best.frames.length,
+    entries: compressDecisionTrace(best.decisions),
+  });
+
   // Build compressed payload and re-verify from scratch (tighten tolQ=0 if compression shifts any hit)
   for (const tolQ of [1, 0]) {
     const events = compressStickTimeline(best.frames, tolQ);
@@ -257,7 +270,7 @@ function solveTarget(spec, baseSeed = 1337) {
     payload.expected = verified.actual;
     const check = evaluateRunStats(verified.actual, spec, verified.actual.score);
     if ((check.perfect || tolQ === 0) && verified.audit.ok) {
-      return { payload, verified, perfect: check.perfect };
+      return { payload, trace: buildTrace(), verified, perfect: check.perfect };
     }
   }
   const fallback = buildReplayPayload(spec, best.seed, best.strategy, best.frames, {
@@ -267,6 +280,7 @@ function solveTarget(spec, baseSeed = 1337) {
   fallback.expected = verified.actual;
   return {
     payload: fallback,
+    trace: buildTrace(),
     verified,
     perfect: evaluateRunStats(verified.actual, spec, verified.actual.score).perfect,
   };
@@ -284,13 +298,15 @@ function runCli() {
 
   for (const spec of targets) {
     console.log(`\n=== Solving ${spec.mode} ===`);
-    const { payload, verified, perfect } = solveTarget(spec);
+    const { payload, trace, verified, perfect } = solveTarget(spec);
     const outFile = path.join(REPLAY_DIR, `${spec.mode}.replay.json`);
+    const traceFile = path.join(REPLAY_DIR, `${spec.mode}.trace.json`);
     writeFileSync(outFile, JSON.stringify(payload));
+    writeFileSync(traceFile, JSON.stringify(trace));
     summaries.push(formatReplaySummary(payload, verified.audit));
     if (!perfect || !verified.audit.ok) allPerfect = false;
     console.log(
-      `-> Saved ${path.relative(ROOT, outFile)} (${payload.events.length} keyframes, audit=${verified.audit.ok ? 'PASS' : 'FAIL'}, perfect=${perfect})`
+      `-> Saved ${path.relative(ROOT, outFile)} (${payload.events.length} keyframes, ${trace.entries.length} trace spans, audit=${verified.audit.ok ? 'PASS' : 'FAIL'}, perfect=${perfect})`
     );
   }
 

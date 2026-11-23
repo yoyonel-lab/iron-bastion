@@ -18,7 +18,7 @@ Ce guide décrit les méthodes de pilotage supportées par **Iron Bastion** et l
 - **Turbo Boost / Aérofrein** : `Espace` (`126 m/s`, `16 mm`) / `C` (`34 m/s`, `25 mm`).
 - **Nova Bomb** : `B`, `L`, `Clic Droit` bref ou `Clic Molette`.
 - **Saut direct au boss en vol** : `Shift + B`.
-- **Raccourcis système** : `M` (mode Clavier / Visée Souris), `N` (BGM ON/OFF), `V` (Mute global), `F2` (Profiler HUD), `F3` (Réglages), `Échap` (fermer panneau ou quitter Mode Photo).
+- **Raccourcis système** : `M` (mode Clavier / Visée Souris), `N` (BGM ON/OFF), `V` (Mute global), `F2` (Profiler HUD), `F3` (Réglages), `F4` (Overlay 3D ST4D), `F5` (Overlay d'Analyse SF6 — Input History, Stick, Frame Meter & Graphe Décision Bot/FSM, ou via `?analysis=1`), `Échap` (fermer panneau ou quitter Mode Photo).
 
 ## Contrôles Tactiles (Android / iOS)
 

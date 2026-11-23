@@ -34,6 +34,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:verify` | Vérifier la parité bit-à-bit Headless ↔ WebGL2 live dans Chromium (`0` diff, `0` erreur) |
 | `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
 | `task replay:video` | Enregistrer une vidéo déterministe MP4/WebM d'un replay ingame (`TARGET`, `FPS=60\|30`, `FORMAT=mp4\|webm`, `VIDEO_OUT`) |
+| `task replay:watch` | Lancer le jeu en local avec un replay 100 % et l'overlay SF6 `F5` (alias `play:replay` ; `TARGET=sector1\|sector2\|sector3\|campaign`, `ANALYSIS=1\|0`) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |

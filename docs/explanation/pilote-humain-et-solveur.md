@@ -95,3 +95,14 @@ Un replay (`iron-bastion.replay.v1`) ne stocke **aucune position ni état du mon
 - `sxQ`, `syQ` : axes stick analogique entiers dans `[-100, +100]` (interpolés linéairement entre deux keyframes).
 - `flags` : masque binaire des boutons légaux (`FIRE=1`, `BOOST=2`, `BRAKE=4`, `LOCK=8`, `ROLL_L=16`, `ROLL_R=32`, `BOMB=64`).
 - `expected` : empreinte de contrôle (score, kills, rings, barbettes, générateurs, boss, bouclier, état FSM final) vérifiée en CI par `task replay:check` et en navigateur WebGL2 par `task replay:verify` / `task replay:adb`.
+
+---
+
+## 6. Overlay d'Analyse Live style Street Fighter VI (`F5` / `?analysis=1`)
+
+Pour observer en direct pendant un replay (ou en vol humain) **les commandes exactes exécutées** et **la branche de décision active du bot**, lancez `task replay:watch` (ou `TARGET=campaign task replay:watch`), appuyez sur **`F5`**, ou cliquez sur l'icône `◉` du HUD :
+
+- **Bande *Input History* (gauche, Canvas 2D)** : historique vertical 60 Hz (`frames | flèche 8-way / N | boutons FIRE / LOCK / BST / BRK / RL / RR / NOVA`) fonctionnant aussi bien sur les replays que sur les entrées joueur en direct.
+- **Contrôleur virtuel + *Frame Meter* `90 F` (`1.5 s`, bas-centre, Canvas 2D)** : gate analogique `(padX, padY)`, pastilles boutons lumineuses et ruban couleur frame par frame (`CORR`, `BOSS-A`, `BOSS-B`, `LOCK`, `ROLL`, `AVOID`, `GUARD`).
+- **Graphe Décision Bot & FSM (droite, SVG statique 0-reflow)** : illumine par commutation de classe CSS le nœud actif (`HUMAN`, `TRANS`, `RING`, `ENEMY`, `CRUISE`, `BARB`, `GEN`, `CORE`) et affiche la cible, ses HP, le point visé et les modificateurs actifs (`VANTAGE`, `GUARD CORE`, `AVOID OBS`, `DODGE BEAM/BOA/BOLT`, `MOTOR CAP`).
+- **Architecture Option A (zéro impact boot/mobile)** : `scripts/st4d/solve_100pct.mjs` génère les fichiers sidecar RLE `replays/*.trace.json` (`iron-bastion.trace.v1`, `17–87 Ko`), chargés **en lazy-fetch uniquement lorsque `F5` est ouvert** (`src/core/analysisTrace.js` + `src/ui/analysisOverlay.js`). Quand l'overlay est fermé : `0` fetch, `0` dessin Canvas, `0` reflow DOM.

@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { FIXED_DT, clamp } from '../../src/core/math.js';
 import { getStateCaps } from '../../src/core/gameFsm.js';
 import { REPLAY_FLAG, DEFAULT_HUMAN_PROFILE } from '../../src/core/replay.js';
+import { DECISION_BRANCH, DECISION_FLAG } from '../../src/core/analysisTrace.js';
 import { isObstacleReachable } from '../../src/core/hitboxes.js';
 import { forEachObstacleHitbox } from '../../src/physics/geometry.js';
 
@@ -358,7 +359,16 @@ function pickLowestHpBarbette(g, b, lvl) {
     const key = (v.clear ? 0 : 50000) + bar.hp * 100 + i;
     if (key < bestKey) {
       bestKey = key;
-      bestBar = { id: `b${i}`, x: v.x, y: v.y, z: _vPos.z, kind: 'barbette', clear: v.clear };
+      bestBar = {
+        id: `b${i}`,
+        x: v.x,
+        y: v.y,
+        z: _vPos.z,
+        hp: bar.hp,
+        vantageOff: Math.abs(v.x - _vPos.x) > 2.0,
+        kind: 'barbette',
+        clear: v.clear,
+      };
     }
   }
   return bestBar;
@@ -377,7 +387,16 @@ function pickFirstAliveGen(g, b, lvl) {
     const key = (v.clear ? 0 : 50000) + gen.hp * 100 + i;
     if (key < bestKey) {
       bestKey = key;
-      bestGen = { id: `g${i}`, x: v.x, y: v.y, z: _vPos.z, kind: 'gen', clear: v.clear };
+      bestGen = {
+        id: `g${i}`,
+        x: v.x,
+        y: v.y,
+        z: _vPos.z,
+        hp: gen.hp,
+        vantageOff: Math.abs(v.x - _vPos.x) > 2.0,
+        kind: 'gen',
+        clear: v.clear,
+      };
     }
   }
   return bestGen;
@@ -386,14 +405,14 @@ function pickFirstAliveGen(g, b, lvl) {
 function pickBossTarget(g, b) {
   if (g.state.level === 1 && b.shieldGens[2]?.alive) {
     (b.shieldGens[2].dome || b.shieldGens[2].group).getWorldPosition(_vPos);
-    return { id: 'g2', x: _vPos.x, y: _vPos.y + 1.05, z: _vPos.z, kind: 'gen' };
+    return { id: 'g2', x: _vPos.x, y: _vPos.y + 1.05, z: _vPos.z, hp: b.shieldGens[2].hp, kind: 'gen' };
   }
   const bestBar = pickLowestHpBarbette(g, b, g.state.level);
   if (bestBar) return bestBar;
   if (b.subPhase === 'A') return pickFirstAliveGen(g, b, g.state.level);
   if (b.subPhase === 'B') {
     b.bridgeCoreGroup.getWorldPosition(_vPos);
-    return { id: 'core', x: _vPos.x, y: _vPos.y, z: _vPos.z, kind: 'core' };
+    return { id: 'core', x: _vPos.x, y: _vPos.y, z: _vPos.z, hp: b.coreHp, kind: 'core' };
   }
   return null;
 }
@@ -528,6 +547,14 @@ function decideCorridorAction(g, tick, seenAt, reactTicks, cfg, bombBudgetLeft) 
       : avoidCorridorHazards(goal.x, goal.y, shipPos, floorY, boxes);
   const { rawSx, rawSy, aimErr } = computeDesiredStick(g.kin, safe.x, safe.y, goal.z, goal.aimComp, cfg);
   const canFireNow = goal.wantFire && (aimErr < cfg.fireCone || Boolean(best && best.pred.z > -45));
+  let reasons = 0;
+  if (Math.hypot(safe.x - clamp(goal.x, -23.5, 23.5), safe.y - clamp(goal.y, floorY + 2.4, floorY + 19.6)) > 0.6) {
+    reasons |= DECISION_FLAG.AVOID_OBS;
+  }
+  if (bolt.threat) reasons |= DECISION_FLAG.DODGE_BOLT;
+  const branch = ring ? DECISION_BRANCH.RING : best ? DECISION_BRANCH.ENEMY : DECISION_BRANCH.CRUISE;
+  const target = ring ? 'G-Ring' : best ? best.e.kind : 'center';
+  const hp = best ? best.e.hp : -1;
   return {
     rawSx,
     rawSy,
@@ -536,6 +563,7 @@ function decideCorridorAction(g, tick, seenAt, reactTicks, cfg, bombBudgetLeft) 
     wantLock: goal.wantLock,
     wantBomb,
     rollDir: bolt.threat ? bolt.rollDir : 0,
+    decision: { branch, target, hp, aimX: safe.x, aimY: safe.y, reasons },
   };
 }
 
@@ -572,6 +600,30 @@ function computeBoaReticleStick(kin, tx, ty, tz, dodging, cfg) {
   };
 }
 
+const BOSS_KIND_BRANCH = {
+  barbette: DECISION_BRANCH.BOSS_BARB,
+  gen: DECISION_BRANCH.BOSS_GEN,
+  core: DECISION_BRANCH.BOSS_CORE,
+};
+
+function buildBossDecision(b, tgt, safe, bolt, dodging, guardCore) {
+  let reasons = 0;
+  if (bolt.threat) reasons |= DECISION_FLAG.DODGE_BOLT;
+  const beamActive = b.beamState === 'FIRE' || (b.beamState === 'CHARGE' && b.beamTimer < 0.78);
+  if (b.beamGroup && beamActive) reasons |= DECISION_FLAG.DODGE_BEAM;
+  if (dodging) reasons |= DECISION_FLAG.DODGE_BOA;
+  if (guardCore) reasons |= DECISION_FLAG.GUARD_CORE;
+  if (tgt?.vantageOff) reasons |= DECISION_FLAG.VANTAGE_OFFSET;
+  return {
+    branch: BOSS_KIND_BRANCH[tgt?.kind] ?? DECISION_BRANCH.TRANSITION,
+    target: tgt?.id || 'boss',
+    hp: tgt?.hp ?? -1,
+    aimX: safe.x,
+    aimY: safe.y,
+    reasons,
+  };
+}
+
 function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
   const b = getActiveBoss(g);
   b.root.updateMatrixWorld(true);
@@ -594,6 +646,7 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
     ? Boolean(tgt && !coreRisk)
     : shouldFireBoss(b, tgt, g.kin.shipPos, volley, aimErr, barbettesLeft);
   const wantLock = Boolean(cfg.useLock && barbettesLeft === 0 && tgt && aimErr > 4.5);
+  const guardCore = barbettesLeft > 0 && b.subPhase === 'B' && (volley.hitsCore || coreRisk);
   return {
     rawSx,
     rawSy,
@@ -602,6 +655,7 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
     wantLock,
     wantBomb: false,
     rollDir: bolt.threat ? bolt.rollDir : 0,
+    decision: buildBossDecision(b, tgt, safe, bolt, dodging, guardCore),
   };
 }
 
@@ -620,6 +674,20 @@ export const DEFAULT_PILOT_CFG = Object.freeze({
   bombZ: -16,
   bombErr: 7.0,
 });
+
+function finalizeFrameDecision(act, caps, sx, sy) {
+  const decision = act.decision || {
+    branch: DECISION_BRANCH.TRANSITION,
+    target: '',
+    hp: -1,
+    aimX: 0,
+    aimY: 0,
+    reasons: 0,
+  };
+  if (!caps.canFire && caps.phase !== 2) decision.branch = DECISION_BRANCH.TRANSITION;
+  if (Math.hypot(act.rawSx - sx, act.rawSy - sy) > 0.12) decision.reasons |= DECISION_FLAG.MOTOR_CLAMP;
+  return decision;
+}
 
 /**
  * Stateful human-constrained pilot producing legal `{ sx, sy, flags }` frames at 60Hz.
@@ -654,7 +722,7 @@ export function createHumanPilot(cfgOverride = {}, profile = DEFAULT_HUMAN_PROFI
       flags |= REPLAY_FLAG.BOMB;
       bombsRemaining--;
     }
-    return { sx, sy, flags };
+    return { sx, sy, flags, decision: finalizeFrameDecision(act, caps, sx, sy) };
   }
 
   return { stepFrame };

@@ -25,6 +25,7 @@ export function createGameLoop({
   sim,
   hud,
   pollInputs = () => {},
+  onPhysicsTick = () => {},
   onAfterPhysics = () => {},
   onAfterInterpolate = () => {},
 }) {
@@ -71,6 +72,7 @@ export function createGameLoop({
         if (beforePhysicsStep) beforePhysicsStep();
         sim.savePrevState();
         sim.stepPhysics(FIXED_DT);
+        onPhysicsTick();
         accumulator -= FIXED_DT;
       }
       frozenAlpha = accumulator / FIXED_DT;
@@ -125,6 +127,7 @@ export function createGameLoop({
       if (beforePhysicsStep) beforePhysicsStep();
       sim.savePrevState();
       sim.stepPhysics(FIXED_DT);
+      onPhysicsTick();
       onAfterPhysics(FIXED_DT);
     }
     loopStats.lastSimCpuMs = performance.now() - simStart;

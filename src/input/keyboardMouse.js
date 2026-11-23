@@ -123,6 +123,7 @@ const UI_FKEY_METHOD = {
   F2: 'toggleProfiler',
   F3: 'toggleSettings',
   F4: 'toggleSt4dDebug',
+  F5: 'toggleAnalysis',
 };
 
 function handleGlobalShortcut(e, state, sound, photo, ui) {
@@ -203,6 +204,13 @@ function bindButtonControls(state, sound, sim, ui) {
     st4dBtn.addEventListener('click', () => {
       blurActiveControl();
       ui?.toggleSt4dDebug?.();
+    });
+  }
+  const analysisBtn = document.getElementById('btn-analysis');
+  if (analysisBtn) {
+    analysisBtn.addEventListener('click', () => {
+      blurActiveControl();
+      ui?.toggleAnalysis?.();
     });
   }
   const retryBtn = document.getElementById('btn-retry-sector');

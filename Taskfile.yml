@@ -132,6 +132,15 @@ tasks:
     cmds:
       - node ./scripts/record_replay_video.mjs --target "{{.TARGET}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
 
+  replay:watch:
+    aliases: [play:replay]
+    desc: Lancer le jeu en local avec un replay 100% + overlay d'analyse SF6 (TARGET=sector1|sector2|sector3|campaign, ANALYSIS=1|0)
+    vars:
+      TARGET: '{{.TARGET | default "sector1"}}'
+      ANALYSIS: '{{.ANALYSIS | default "1"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.replay.json&analysis={{.ANALYSIS}}"
+
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:

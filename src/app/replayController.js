@@ -22,10 +22,12 @@ export function createReplayController({
   scene = null,
   flushOutbox = () => {},
   setBeforePhysicsStep = () => {},
+  onReplayChange = () => {},
   fetchImpl = typeof fetch === 'function' ? (...a) => fetch(...a) : null,
 }) {
   let player = null;
   let replayData = null;
+  let currentReplayUrl = null;
   let active = false;
   let attract = false;
   let loopReplay = false;
@@ -75,12 +77,13 @@ export function createReplayController({
     }
   }
 
-  function loadReplay(data, { attractMode = false, loop = false } = {}) {
+  function loadReplay(data, { attractMode = false, loop = false, replayUrl = null } = {}) {
     if (!data || data.schema !== REPLAY_SCHEMA || !Array.isArray(data.events) || data.events.length === 0) {
       throw new Error('Invalid iron-bastion replay payload');
     }
     if (savedAutoFire === null) savedAutoFire = Boolean(state.autoFire);
     replayData = data;
+    currentReplayUrl = replayUrl ?? (data.mode ? `replays/${data.mode}.replay.json` : null);
     player = createReplayPlayer(data);
     syncedTicks = 0;
     attract = Boolean(attractMode);
@@ -99,6 +102,7 @@ export function createReplayController({
     if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
     active = true;
     setBeforePhysicsStep(onBeforePhysicsStep);
+    onReplayChange({ active: true, replayUrl: currentReplayUrl, attractMode: attract });
     return {
       ok: true,
       mode: data.mode || 'custom',
@@ -125,10 +129,12 @@ export function createReplayController({
     pendingSnapshot = false;
     finalActual = null;
     player = null;
+    currentReplayUrl = null;
     syncedTicks = 0;
     setBeforePhysicsStep(null);
     clearDeterministicRng(state);
     restoreAutoFire();
+    onReplayChange({ active: false, replayUrl: null, attractMode: false });
   }
 
   async function loadReplayFromUrl(urlPath, opts = {}) {
@@ -137,7 +143,7 @@ export function createReplayController({
     const res = await fetchImpl(urlPath, { cache: 'no-store' });
     if (!res.ok) throw new Error(`Failed to fetch replay ${urlPath} (HTTP ${res.status})`);
     const data = await res.json();
-    return loadReplay(data, opts);
+    return loadReplay(data, { ...opts, replayUrl: urlPath });
   }
 
   function getStatus() {
@@ -146,6 +152,7 @@ export function createReplayController({
       active,
       attractMode: attract,
       loaded: Boolean(replayData),
+      replayUrl: currentReplayUrl,
       mode: replayData?.mode || null,
       seed: replayData?.seed ?? null,
       ...pStatus,

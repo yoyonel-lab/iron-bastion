@@ -26,6 +26,7 @@ import { bindInputHandlers } from './input/keyboardMouse.js';
 import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
+import { createAnalysisOverlay } from './ui/analysisOverlay.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -303,6 +304,14 @@ async function boot() {
   if (window.location.search.includes('st4d=1')) st4dDebug.setEnabled(true);
   uiPanelRef.toggleSt4dDebug = st4dDebug.toggle;
 
+  const analysisOverlay = createAnalysisOverlay({
+    state,
+    keys,
+    getReplayStatus: () => replayRef.getStatus?.() ?? null,
+  });
+  uiPanelRef.toggleAnalysis = analysisOverlay.toggle;
+  uiPanelRef.getAnalysisSnapshot = analysisOverlay.getSnapshot;
+
   loopRef = createGameLoop({
     state,
     kin,
@@ -320,11 +329,15 @@ async function boot() {
       gamepad.poll();
       photo.stepKeyboardOrbit(keys, dt);
     },
+    onPhysicsTick: () => analysisOverlay.recordTick(),
     onAfterPhysics: (dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
     },
-    onAfterInterpolate: () => st4dDebug.update(),
+    onAfterInterpolate: () => {
+      st4dDebug.update();
+      analysisOverlay.render();
+    },
   });
 
   bindInputHandlers({
@@ -348,8 +361,15 @@ async function boot() {
     scene,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
     setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
+    onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
+      analysisOverlay.reset();
+      if (analysisOverlay.isEnabled() && repActive && repUrl) {
+        analysisOverlay.loadTraceForReplayUrl(repUrl);
+      }
+    },
   });
   replayRef = replay;
+  if (urlParams.get('analysis') === '1') analysisOverlay.setEnabled(true);
 
   if (instantMode) {
     gfx.precompileSceneShaders({
