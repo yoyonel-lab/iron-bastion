@@ -274,14 +274,16 @@ test('createEnemyDebrisGeometries builds every referenced chunk + boss subparts 
   const baseMat = applyEnemyDamageShader(new THREE.MeshStandardMaterial(), null, null, 'unit-test');
   const fakeShader = {
     uniforms: {},
-    vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>',
-    fragmentShader: '#include <common>\n#include <opaque_fragment>',
+    vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <fog_vertex>',
+    fragmentShader: '#include <common>\n#include <clipping_planes_fragment>\n#include <opaque_fragment>',
   };
   baseMat.onBeforeCompile(fakeShader);
   assert.ok(fakeShader.uniforms.uPartMask && fakeShader.uniforms.uScorch && fakeShader.uniforms.uHitFlash);
   assert.ok(fakeShader.vertexShader.includes('aPartId'));
+  assert.ok(fakeShader.vertexShader.includes('vHorizonDist'));
   assert.ok(fakeShader.fragmentShader.includes('uHitFlash'));
-  assert.equal(baseMat.customProgramCacheKey(), 'enemy-part-dmg-v2-unit-test');
+  assert.ok(fakeShader.fragmentShader.includes('horizonIgn'));
+  assert.equal(baseMat.customProgramCacheKey(), 'enemy-part-dmg-v3-unit-test');
 
   const root = new THREE.Group();
   const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), baseMat);

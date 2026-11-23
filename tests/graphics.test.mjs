@@ -5,6 +5,11 @@ import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { buildTextures, applyTextureAnisotropy } from '../src/graphics/textures.js';
 import { applyReliefMapping, createMaterialLibrary } from '../src/graphics/materials.js';
+import { createGRing } from '../src/entities/scenery.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
+import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { createEnvironment } from '../src/graphics/environment.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from '../src/graphics/backdrop.js';
 import { createPostFX } from '../src/graphics/postfx.js';
@@ -100,6 +105,83 @@ test('applyReliefMapping and createMaterialLibrary inject parallax relief shader
     offScale
   );
   assert.equal(fallbackMats.jungleCanopyDeepMat.defines.USE_RELIEF, undefined);
+});
+
+test('Lot 1: 100% of enemy, G-Ring, and boss reveal materials inject IGN horizon dissolve (240-306m)', () => {
+  const textures = buildTextures();
+  const sharedScale = { value: 0.016 };
+  const mats = createMaterialLibrary(textures, sharedScale);
+
+  const compileCheck = (mat, label) => {
+    if (mat.isShaderMaterial) {
+      assert.ok(mat.vertexShader.includes('vHorizonDist'), `${label}: ShaderMaterial missing vHorizonDist`);
+      assert.ok(mat.fragmentShader.includes('horizonIgn'), `${label}: ShaderMaterial missing horizonIgn`);
+      assert.ok(mat.fragmentShader.includes('discard;'), `${label}: ShaderMaterial missing discard`);
+      return;
+    }
+    const shader = {
+      uniforms: {},
+      vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <fog_vertex>',
+      fragmentShader:
+        '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <normal_fragment_maps>\n#include <opaque_fragment>',
+    };
+    mat.onBeforeCompile(shader);
+    assert.ok(shader.vertexShader.includes('vHorizonDist'), `${label}: missing vHorizonDist`);
+    assert.ok(shader.fragmentShader.includes('horizonIgn'), `${label}: missing horizonIgn`);
+    assert.ok(shader.fragmentShader.includes('discard;'), `${label}: missing discard`);
+  };
+
+  // Boa armor/saddle/belly materials in material library
+  for (const key of ['boaArmorMat', 'boaSaddleMat', 'boaBellyMat']) {
+    compileCheck(mats[key], `materials.${key}`);
+  }
+
+  // All 9 enemy classes (+ Toucan/Macaw variants) and both G-Ring variants
+  const arenas = createWorldArenas(new THREE.Group(), textures);
+  const seen = new Set();
+  for (const [kind, pool] of Object.entries(arenas.enemyPools)) {
+    const checkCount = kind === 'wasp' ? 2 : 1;
+    for (let i = 0; i < checkCount; i++) {
+      pool.slots[i].mesh.traverse((child) => {
+        if (!child.isMesh || !child.material || seen.has(child.material)) return;
+        seen.add(child.material);
+        compileCheck(child.material, `enemy.${kind}[${i}]`);
+      });
+      const rig = pool.slots[i].mesh.userData?.damageRig;
+      if (rig) {
+        for (const b of rig.bindings) {
+          assert.equal(b.dmgMat.customProgramCacheKey(), b.baseMat.customProgramCacheKey());
+          compileCheck(b.dmgMat, `enemy.${kind}.dmgClone`);
+        }
+      }
+    }
+  }
+
+  for (const isUpg of [false, true]) {
+    createGRing(isUpg).traverse((child) => {
+      if (!child.isMesh || !child.material || seen.has(child.material)) return;
+      seen.add(child.material);
+      compileCheck(child.material, `gRing(${isUpg})`);
+    });
+  }
+
+  // All 3 bosses: every mesh visible during BOSS_REVEAL (exclude hidden combat-only beams/muzzles/orbs)
+  const bosses = [
+    ['bastion', createIronBastionBoss(mats)],
+    ['goliath', createCanyonGoliathBoss(mats)],
+    ['boa', createAmazonBoaBoss(mats)],
+  ];
+  for (const [name, b] of bosses) {
+    const walkVisible = (obj) => {
+      if (!obj.visible && obj !== b.root) return;
+      if (obj.isMesh && obj.material && !seen.has(obj.material)) {
+        seen.add(obj.material);
+        compileCheck(obj.material, `boss.${name}`);
+      }
+      for (const ch of obj.children) walkVisible(ch);
+    };
+    walkVisible(b.root);
+  }
 });
 
 test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext, and disposes cleanly', () => {

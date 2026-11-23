@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
+import { applyHorizonDissolve } from '../graphics/materials.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
@@ -246,8 +247,8 @@ function buildBoaBeamAndShared() {
     segSaddleGeo,
     segBellyGeo,
     segConduitGeo: new THREE.TorusGeometry(1.95, 0.14, 6, 14),
-    conduitMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.85, 0.35) }),
-    eyeMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(5.2, 0.45, 0.25) }),
+    conduitMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.85, 0.35) })),
+    eyeMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(5.2, 0.45, 0.25) })),
     eyeChargeGeo: new THREE.SphereGeometry(0.95, 12, 10),
     eyeChargeMat: new THREE.MeshBasicMaterial({
       color: new THREE.Color(5.8, 1.1, 0.35),
@@ -256,19 +257,21 @@ function buildBoaBeamAndShared() {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
-    fangMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 4.2, 1.2) }),
+    fangMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 4.2, 1.2) })),
     coreGeo: new THREE.OctahedronGeometry(1.3, 1),
-    coreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 5.4, 2.2) }),
+    coreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 5.4, 2.2) })),
     ringGeo: new THREE.TorusGeometry(2.05, 0.22, 8, 20),
-    ringMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 4.2, 1.6) }),
+    ringMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 4.2, 1.6) })),
     outerRingGeo: new THREE.TorusGeometry(2.75, 0.13, 8, 22),
-    outerRingMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(3.6, 2.4, 0.4),
-      transparent: true,
-      opacity: 0.8,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
+    outerRingMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(3.6, 2.4, 0.4),
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    ),
     domeGeo: new THREE.SphereGeometry(2.55, 16, 12),
     turretBaseGeo: new THREE.CylinderGeometry(0.85, 1.05, 1.0, 8),
     barrelGeo: new THREE.CylinderGeometry(0.2, 0.26, 2.4, 6),
@@ -367,13 +370,15 @@ export function createAmazonBoaBoss(mats) {
 
   const mawCore = buildBoaMawCore(mats, headGroup);
 
-  const domeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.5, 3.8, 1.4),
-    transparent: true,
-    opacity: 0.42,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
+  const domeMat = applyHorizonDissolve(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.5, 3.8, 1.4),
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
 
   const SEG_COUNT = 16;
   const spineSegments = [];

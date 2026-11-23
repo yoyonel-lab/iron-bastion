@@ -509,6 +509,9 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     thatchRoofMat,
     cabinDarkMat,
     cabinLanternMat,
+    boaArmorMat,
+    boaSaddleMat,
+    boaBellyMat,
   ];
   for (let i = 0; i < sceneryMats.length; i++) applyHorizonDissolve(sceneryMats[i]);
 

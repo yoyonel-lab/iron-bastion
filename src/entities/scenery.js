@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyHorizonDissolve } from '../graphics/materials.js';
 import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
 
@@ -176,10 +177,14 @@ export function createGRing(isUpgrade = false) {
     gRingShared = {
       torusGeo: new THREE.TorusGeometry(3.3, 0.32, 10, 24),
       innerGeo: new THREE.TorusGeometry(2.85, 0.08, 8, 24),
-      stdMat: new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 }),
-      upgMat: new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 }),
-      stdCoreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4) }),
-      upgCoreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4) }),
+      stdMat: applyHorizonDissolve(
+        new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 })
+      ),
+      upgMat: applyHorizonDissolve(
+        new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 })
+      ),
+      stdCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4) })),
+      upgCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4) })),
     };
   }
   const g = new THREE.Group();

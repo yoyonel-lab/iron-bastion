@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SURFACE_HEX } from '../graphics/palette.js';
+import { applyHorizonDissolve } from '../graphics/materials.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeColoredGeometry } from './loft.js';
 
 const SHARED_ZERO_MASK = Object.freeze({ value: 0 });
@@ -42,8 +43,8 @@ export function applyEnemyDamageShader(mat, uPartMask, uScorch, keySuffix, uHitF
         'if (vPartHidden > 0.5) discard;\nfloat _crit = smoothstep(0.62, 1.0, uScorch);\nif (_crit > 0.01) {\n  outgoingLight *= mix(1.0, 0.44, _crit * 0.72);\n  float _w = sin(vLocalPos.x * 3.1 + sin(vLocalPos.z * 2.4) * 1.6) + 0.65 * cos(vLocalPos.y * 4.2 - vLocalPos.z * 2.7);\n  float _crack = 1.0 - smoothstep(0.0, 0.16, abs(_w));\n  outgoingLight += vec3(1.8, 0.42, 0.07) * _crit * _crack * 0.9;\n}\nif (uHitFlash > 0.01) {\n  outgoingLight = mix(outgoingLight, vec3(1.85, 1.72, 1.48), uHitFlash * 0.58);\n}\n#include <opaque_fragment>'
       );
   };
-  mat.customProgramCacheKey = () => `enemy-part-dmg-v2-${keySuffix}`;
-  return mat;
+  mat.customProgramCacheKey = () => `enemy-part-dmg-v3-${keySuffix}`;
+  return applyHorizonDissolve(mat);
 }
 
 /**

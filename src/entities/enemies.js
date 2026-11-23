@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
+import { applyHorizonDissolve } from '../graphics/materials.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 export { createWaspMesh, createPiranhaMesh, createCaymanMesh } from './amazonEnemies.js';
@@ -29,7 +30,7 @@ function getEnemyAssets(textures) {
       null,
       'xfoil-energy'
     ),
-    xfoilEyeMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.xfoilEye) }),
+    xfoilEyeMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.xfoilEye) })),
     xfoilCoreGeo: buildLoftedHull([
       { z: -2.2, hw: 0.04, topY: 0.04, chineY: 0.0, botY: -0.04 },
       { z: -0.8, hw: 0.42, topY: 0.32, chineY: 0.02, botY: -0.26 },
@@ -100,14 +101,18 @@ function getEnemyAssets(textures) {
       null,
       'skimmer-body'
     ),
-    skimmerWakeMat: new THREE.MeshBasicMaterial({
-      color: SURFACE_HEX.skimmerWake,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-    skimmerCanopyMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.skimmerCanopy) }),
+    skimmerWakeMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({
+        color: SURFACE_HEX.skimmerWake,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    ),
+    skimmerCanopyMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.skimmerCanopy) })
+    ),
     skimmerPontGeo: buildLoftedHull([
       { z: -2.4, hw: 0.04, topY: 0.12, chineY: 0.0, botY: -0.15 },
       { z: -0.5, hw: 0.36, topY: 0.38, chineY: 0.06, botY: -0.18 },
@@ -138,7 +143,9 @@ function getEnemyAssets(textures) {
       null,
       'crawler-dark'
     ),
-    crawlerVisorMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.crawlerVisor) }),
+    crawlerVisorMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.crawlerVisor) })
+    ),
     crawlerHullGeo: buildLoftedHull([
       { z: -2.3, hw: 0.9, topY: 0.45, chineY: 0.15, botY: -0.25, deckFrac: 0.72 },
       { z: -0.3, hw: 1.85, topY: 0.85, chineY: 0.3, botY: -0.35, deckFrac: 0.78 },

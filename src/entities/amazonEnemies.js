@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyHorizonDissolve } from '../graphics/materials.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticGeometry, freezeStaticMatrices } from './loft.js';
 import { applyEnemyDamageShader, attachEnemyDamageRig } from './enemyDebris.js';
 
@@ -24,19 +25,23 @@ function createMatSet(textures) {
       null,
       'az-toucan-black'
     ),
-    toucanWhiteMat: new THREE.MeshStandardMaterial({
-      color: 0xf4f8ff,
-      emissive: 0x222630,
-      roughness: 0.42,
-      metalness: 0.16,
-    }),
-    toucanBeakMat: new THREE.MeshStandardMaterial({
-      color: 0xff7c18,
-      emissive: 0x6a2000,
-      roughness: 0.28,
-      metalness: 0.24,
-    }),
-    cobaltMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 1.8, 3.4) }),
+    toucanWhiteMat: applyHorizonDissolve(
+      new THREE.MeshStandardMaterial({
+        color: 0xf4f8ff,
+        emissive: 0x222630,
+        roughness: 0.42,
+        metalness: 0.16,
+      })
+    ),
+    toucanBeakMat: applyHorizonDissolve(
+      new THREE.MeshStandardMaterial({
+        color: 0xff7c18,
+        emissive: 0x6a2000,
+        roughness: 0.28,
+        metalness: 0.24,
+      })
+    ),
+    cobaltMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 1.8, 3.4) })),
     macawRedMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({
         color: 0xff4234,
@@ -49,25 +54,31 @@ function createMatSet(textures) {
       null,
       'az-macaw-red'
     ),
-    macawBlueMat: new THREE.MeshStandardMaterial({
-      color: 0x2c86ff,
-      emissive: 0x0a2258,
-      map: textures.armorMap,
-      roughness: 0.34,
-      metalness: 0.36,
-    }),
-    araGreenMat: new THREE.MeshStandardMaterial({
-      color: 0x4ee048,
-      emissive: 0x10380c,
-      roughness: 0.4,
-      metalness: 0.28,
-    }),
-    araGoldMat: new THREE.MeshStandardMaterial({
-      color: 0xffbc28,
-      emissive: 0x462200,
-      roughness: 0.34,
-      metalness: 0.36,
-    }),
+    macawBlueMat: applyHorizonDissolve(
+      new THREE.MeshStandardMaterial({
+        color: 0x2c86ff,
+        emissive: 0x0a2258,
+        map: textures.armorMap,
+        roughness: 0.34,
+        metalness: 0.36,
+      })
+    ),
+    araGreenMat: applyHorizonDissolve(
+      new THREE.MeshStandardMaterial({
+        color: 0x4ee048,
+        emissive: 0x10380c,
+        roughness: 0.4,
+        metalness: 0.28,
+      })
+    ),
+    araGoldMat: applyHorizonDissolve(
+      new THREE.MeshStandardMaterial({
+        color: 0xffbc28,
+        emissive: 0x462200,
+        roughness: 0.34,
+        metalness: 0.36,
+      })
+    ),
     caymanOliveMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({
         color: 0x68ad42,
@@ -80,26 +91,32 @@ function createMatSet(textures) {
       null,
       'az-cayman-olive'
     ),
-    caymanBellyMat: new THREE.MeshStandardMaterial({
-      color: 0xbcc470,
-      emissive: 0x242810,
-      roughness: 0.48,
-      metalness: 0.24,
-    }),
-    toothMat: new THREE.MeshStandardMaterial({
-      color: 0xfaf4e4,
-      emissive: 0x383226,
-      roughness: 0.3,
-      metalness: 0.15,
-    }),
-    amberGlowMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 1.65, 0.22) }),
-    wakeMat: new THREE.MeshBasicMaterial({
-      color: 0xdff5ff,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
+    caymanBellyMat: applyHorizonDissolve(
+      new THREE.MeshStandardMaterial({
+        color: 0xbcc470,
+        emissive: 0x242810,
+        roughness: 0.48,
+        metalness: 0.24,
+      })
+    ),
+    toothMat: applyHorizonDissolve(
+      new THREE.MeshStandardMaterial({
+        color: 0xfaf4e4,
+        emissive: 0x383226,
+        roughness: 0.3,
+        metalness: 0.15,
+      })
+    ),
+    amberGlowMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(3.6, 1.65, 0.22) })),
+    wakeMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({
+        color: 0xdff5ff,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    ),
     spiderGoldMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({
         color: 0xffde96,
@@ -124,7 +141,7 @@ function createMatSet(textures) {
       null,
       'az-spider-blue'
     ),
-    spiderCoreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.45, 2.9, 3.8) }),
+    spiderCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.45, 2.9, 3.8) })),
   };
 }
 

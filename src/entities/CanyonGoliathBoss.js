@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
+import { applyHorizonDissolve } from '../graphics/materials.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 function createArmPod(domeMat, shared, x, y) {
@@ -131,27 +132,31 @@ export function createCanyonGoliathBoss(mats) {
   hullRig.add(mergeStaticParts(cliffParts, canyonCliffMat));
   hullRig.add(mergeStaticParts(mesaParts, canyonMesaMat));
 
-  const domeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(3.8, 0.45, 3.2),
-    transparent: true,
-    opacity: 0.44,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
+  const domeMat = applyHorizonDissolve(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(3.8, 0.45, 3.2),
+      transparent: true,
+      opacity: 0.44,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
 
   const podShared = {
     coreGeo: new THREE.OctahedronGeometry(1.5, 1),
-    coreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(6.2, 2.2, 5.4) }),
+    coreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(6.2, 2.2, 5.4) })),
     ringGeo: new THREE.TorusGeometry(2.35, 0.26, 8, 22),
-    ringMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(5.0, 0.6, 4.2) }),
+    ringMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(5.0, 0.6, 4.2) })),
     outerRingGeo: new THREE.TorusGeometry(3.15, 0.14, 8, 24),
-    outerRingMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(4.2, 0.4, 3.6),
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
+    outerRingMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(4.2, 0.4, 3.6),
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    ),
     domeGeo: new THREE.SphereGeometry(2.85, 18, 14),
     turretBaseGeo: new THREE.CylinderGeometry(0.9, 1.15, 1.1, 8),
     barrelGeo: new THREE.CylinderGeometry(0.22, 0.28, 2.6, 6),
