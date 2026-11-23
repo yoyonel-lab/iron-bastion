@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring, perlin1D } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bossApproach.js';
 import { resolveSteerInput } from '../input/steer.js';
 
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -37,13 +38,34 @@ function resolveThrustParams(perf) {
   return _thrustParams;
 }
 
+const _brakeOut = { dist: 0, speed: 0 };
+
 /**
  * Arwing thrust, steering kinematics, barrel roll animation, and critically-damped corridor camera rig.
  */
-export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getActiveScenery }) {
+export function createCameraRig({
+  state,
+  kin,
+  keys,
+  arwing,
+  arenas,
+  outbox,
+  getActiveScenery,
+  getActiveBoss = () => null,
+  getBossBackdrop = () => null,
+}) {
   const { projectilePool, enemyPoolList, ringPoolList, debrisPool = null } = arenas;
 
   function savePrevState() {
+    state.prevWorldScrollZ = state.worldScrollZ;
+    const activeBoss = getActiveBoss();
+    if (activeBoss?.root) {
+      activeBoss.prevRootZ = activeBoss.currRootZ ?? activeBoss.root.position.z;
+    }
+    const bd = getBossBackdrop();
+    if (bd?.userData && bd.userData.currZ !== undefined) {
+      bd.userData.prevZ = bd.userData.currZ;
+    }
     kin.shipPrevPos.copy(kin.shipPos);
     kin.prevAttitudeQuat.copy(kin.currAttitudeQuat);
     kin.prevRollQuat.copy(kin.currRollQuat);
@@ -84,8 +106,45 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
     }
   }
 
+  function stepAnchoredApproachThrust(dt, baseCruise) {
+    if (state.fsm.current === GAME_STATE.BOSS_APPROACH) {
+      state.worldSpeed = lerp(state.worldSpeed, baseCruise, 1 - Math.exp(-7.5 * dt));
+      const scrollDelta = state.worldSpeed * dt;
+      state.worldScrollZ += scrollDelta;
+      outbox.emit(SIM_EVENT.AUDIO_THRUST, 0.0, 0);
+      outbox.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, 0, state.level);
+      return { boostOffsetZ: 0, targetFocal: 20, scrollDelta };
+    }
+    computeAnchoredBrakeProgress(
+      state.bossRevealT ?? 1,
+      state.bossRevealScrollRem,
+      state.bossRevealEntrySpeed,
+      BOSS_REVEAL_BRAKE_DUR,
+      _brakeOut
+    );
+    const nextScroll = state.bossRevealStartScrollZ + _brakeOut.dist;
+    const scrollDelta = Math.max(0, nextScroll - state.worldScrollZ);
+    state.worldScrollZ = nextScroll;
+    state.worldSpeed = _brakeOut.speed;
+    const brakeCue = -0.35 * (1 - clamp(state.bossRevealT ?? 1, 0, 1));
+    outbox.emit(SIM_EVENT.AUDIO_THRUST, brakeCue, 0);
+    outbox.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, 1, state.level);
+    return { boostOffsetZ: 0, targetFocal: 21, scrollDelta };
+  }
+
+  function isAnchoredApproachPhase() {
+    if (!state.bossApproachActive) return false;
+    const cur = state.fsm.current;
+    return cur === GAME_STATE.BOSS_APPROACH || cur === GAME_STATE.BOSS_REVEAL;
+  }
+
   function stepThrustAndSpeed(dt) {
     const { baseCruise, maxBoost, drainRate, regenMul } = resolveThrustParams(state.shipDamage?.perf);
+    if (isAnchoredApproachPhase()) {
+      state.wasBoosting = false;
+      state.wasBraking = false;
+      return stepAnchoredApproachThrust(dt, baseCruise);
+    }
 
     const rawBoost = keys.has('Space') ? 1 : state.padBoost || 0;
     const boostAmt = state.boost > 2 ? clamp(rawBoost, 0, 1) : 0;
@@ -261,7 +320,9 @@ export function createCameraRig({ state, kin, keys, arwing, arenas, outbox, getA
 
     const lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42;
     const lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55 - diveSlope * 3.2;
-    const lookTargetZ = isOrbitBoss ? -58.0 : -52.0;
+    const activeBoss = isOrbitBoss && state.bossApproachActive ? getActiveBoss() : null;
+    const bossLookZ = activeBoss ? clamp(activeBoss.currRootZ ?? activeBoss.root.position.z, -135, -58) : -58.0;
+    const lookTargetZ = isOrbitBoss ? bossLookZ : -52.0;
     [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
       kin.lookPos.x,
       kin.lookVel.x,

@@ -1,4 +1,4 @@
-import { FIXED_DT } from '../core/math.js';
+import { FIXED_DT, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { applyInterpolatedTransforms } from '../graphics/GraphicEngine.js';
 
@@ -10,6 +10,9 @@ export function createGameLoop({
   state,
   kin,
   arwing,
+  boss = null,
+  canyonBoss = null,
+  boaBoss = null,
   camera,
   orbitControls,
   sceneryList,
@@ -67,7 +70,8 @@ export function createGameLoop({
     const simStart = performance.now();
     pollInputs(Math.min(realDt, 0.05));
     if (!getStateCaps(state.fsm.current).simFrozen) {
-      accumulator += Math.min(realDt, 0.1);
+      const speedMul = state.debugSpeedMul ?? 1;
+      accumulator += Math.min(realDt, 0.1) * speedMul;
       while (accumulator >= FIXED_DT) {
         if (beforePhysicsStep) beforePhysicsStep();
         sim.savePrevState();
@@ -83,10 +87,11 @@ export function createGameLoop({
 
   function renderFrame(alpha, shaderTime, nowMs) {
     const prepStart = performance.now();
+    const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, alpha);
     skyUniforms.uTime.value = shaderTime;
-    skyUniforms.uScrollZ.value = state.worldScrollZ;
+    skyUniforms.uScrollZ.value = renderScrollZ;
     oceanUniforms.uTime.value = shaderTime;
-    oceanUniforms.uScrollZ.value = state.worldScrollZ;
+    oceanUniforms.uScrollZ.value = renderScrollZ;
     updateBiome(state.biomeMix || 0, state.jungleMix || 0, state.plateauY || 0);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = shaderTime;
@@ -96,6 +101,9 @@ export function createGameLoop({
       state,
       kin,
       arwing,
+      boss,
+      canyonBoss,
+      boaBoss,
       camera,
       orbitControls,
       sceneryList,

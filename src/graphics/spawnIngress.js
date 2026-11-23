@@ -67,6 +67,16 @@ export const RING_INGRESS_PROFILE = Object.freeze({
   startScale: 0.55,
 });
 
+/**
+ * Boss reveal emergence curves consumed during `GAME_STATE.BOSS_REVEAL` (`bossRevealT: 0 -> 1`).
+ * - `boa`: bursts through the Guiana waterfall (`z = -148m`) from beneath the lagoon (`y = -24m`)
+ * S1 Iron Bastion and S2 Canyon Goliath wait anchored in world space while the Arwing flies in
+ * continuously (`src/core/bossApproach.js`), so they intentionally have no artificial slide ingress.
+ */
+export const BOSS_INGRESS_PROFILES = Object.freeze({
+  boa: Object.freeze({ offsetY: -24, offsetZ: -110 }),
+});
+
 function clearIngress(out) {
   out.active = false;
   out.dx = 0;
@@ -121,5 +131,26 @@ export function computeRingIngress(r, renderAge, currZ, out) {
   out.dz = dzFull * easeRem;
   out.pitch = 0;
   out.scaleMul = RING_INGRESS_PROFILE.startScale + (1 - RING_INGRESS_PROFILE.startScale) * (1 - easeRem);
+  return out;
+}
+
+/**
+ * Evaluates zero-allocation positional offsets for a Phase 2 boss during `BOSS_REVEAL`.
+ */
+export function computeBossIngress(bossKey, revealT, out) {
+  const p = bossKey ? BOSS_INGRESS_PROFILES[bossKey] : null;
+  if (!p || revealT === undefined || revealT >= 1) {
+    return clearIngress(out);
+  }
+  const u = clamp(revealT, 0, 1);
+  const rem = 1 - u;
+  const easeRem = rem * rem * rem;
+
+  out.active = true;
+  out.dx = 0;
+  out.dy = p.offsetY * easeRem;
+  out.dz = p.offsetZ * easeRem;
+  out.pitch = 0;
+  out.scaleMul = 1;
   return out;
 }

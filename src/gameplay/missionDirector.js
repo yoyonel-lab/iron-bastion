@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
+import { ANCHORED_BOSS_APPROACH_DIST } from '../core/bossApproach.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 import { resetShipDamageState } from './shipDamage.js';
@@ -202,15 +203,9 @@ export function createMissionDirector({
     setupLevel3Scene();
   }
 
-  function spawnBossForPhase2(lvl, releaseEnemies = true) {
-    state.plateauY = 0;
-    kin.shipPos.y = clamp(kin.shipPos.y, 2.2, 20.5);
-    kin.shipPrevPos.y = kin.shipPos.y;
-    sector.syncSceneryVisibility();
-
-    const b = getActiveBoss();
+  function initBossCombatState(b, lvl) {
+    if (b.baseRootZ === undefined) b.baseRootZ = b.root.position.z;
     hideAllBosses();
-    state.phaseTimer = 0;
     b.root.visible = true;
     b.root.scale.setScalar(1);
     b.subPhase = 'A';
@@ -232,10 +227,75 @@ export function createMissionDirector({
     b.carrierHull.rotation.set(0, 0, 0);
     if (b.isSerpentine) stepBoaKinematics(b, 0, kin.shipPos, 0);
     bossSys.resetBossSubparts(b, lvl);
+  }
+
+  function prepareAnchoredBossApproach(lvl) {
+    if (lvl === 3) {
+      hideAllBosses();
+      const bd = jungleSceneryList.bossBackdrop;
+      if (bd) {
+        if (bd.userData.baseZ === undefined) bd.userData.baseZ = bd.position.z;
+        bd.userData.currZ = bd.userData.baseZ - ANCHORED_BOSS_APPROACH_DIST;
+        bd.userData.prevZ = bd.userData.currZ;
+        bd.position.z = bd.userData.currZ;
+        bd.visible = true;
+      }
+      state.bossApproachActive = true;
+      state.bossApproachTargetScrollZ = state.worldScrollZ + ANCHORED_BOSS_APPROACH_DIST;
+      sector.beginBossApproachClear();
+      return null;
+    }
+    const b = getActiveBoss();
+    initBossCombatState(b, lvl);
+    b.currRootZ = b.baseRootZ - ANCHORED_BOSS_APPROACH_DIST;
+    b.prevRootZ = b.currRootZ;
+    b.root.position.z = b.currRootZ;
+    state.bossApproachActive = true;
+    state.bossApproachTargetScrollZ = state.worldScrollZ + ANCHORED_BOSS_APPROACH_DIST;
+    sector.beginBossApproachClear();
+    return b;
+  }
+
+  function revealAnchoredBoa() {
+    state.plateauY = 0;
+    kin.shipPos.y = clamp(kin.shipPos.y, 2.2, 20.5);
+    kin.shipPrevPos.y = kin.shipPos.y;
+    const b = getActiveBoss();
+    const bd = jungleSceneryList.bossBackdrop;
+    initBossCombatState(b, 3);
+    if (bd) bd.visible = true;
+    b.currRootZ = b.baseRootZ;
+    b.prevRootZ = b.baseRootZ;
+    b.root.position.z = b.baseRootZ;
+    releaseAllRings();
+    return b;
+  }
+
+  function spawnBossForPhase2(lvl, releaseEnemies = true) {
+    state.plateauY = 0;
+    state.bossApproachActive = false;
+    kin.shipPos.y = clamp(kin.shipPos.y, 2.2, 20.5);
+    kin.shipPrevPos.y = kin.shipPos.y;
+    sector.syncSceneryVisibility();
+
+    const b = getActiveBoss();
+    state.phaseTimer = 0;
+    initBossCombatState(b, lvl);
+    b.currRootZ = b.baseRootZ;
+    b.prevRootZ = b.baseRootZ;
+    b.root.position.z = b.baseRootZ;
     if (releaseEnemies) releaseAllEnemies();
     releaseAllRings();
     sector.cullBossArenaScenery();
-    if (lvl === 3 && jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = true;
+    if (lvl === 3 && jungleSceneryList.bossBackdrop) {
+      const bd = jungleSceneryList.bossBackdrop;
+      if (bd.userData.baseZ !== undefined) {
+        bd.userData.currZ = bd.userData.baseZ;
+        bd.userData.prevZ = bd.userData.baseZ;
+        bd.position.z = bd.userData.baseZ;
+      }
+      bd.visible = true;
+    }
     return b;
   }
 
@@ -345,8 +405,14 @@ export function createMissionDirector({
     state.phaseTimer = 0;
     state.worldSpeed = 72;
     state.worldScrollZ = 0;
+    state.prevWorldScrollZ = 0;
     state.timeScale = 1;
     state.bossRevealT = 1;
+    state.bossApproachActive = false;
+    state.bossApproachTargetScrollZ = 0;
+    state.bossRevealStartScrollZ = 0;
+    state.bossRevealEntrySpeed = 72;
+    state.bossRevealScrollRem = 0;
     state.warpLinesBoost = 0;
     state.score = 0;
     state.shield = 100;
@@ -403,9 +469,26 @@ export function createMissionDirector({
     fsm.dispatch(GAME_EVENT.RETRY_SECTOR);
   }
 
+  function startBossReveal(levelOverride) {
+    const lvl =
+      levelOverride === 1 || levelOverride === 2 || levelOverride === 3 ? levelOverride : state.level || 1;
+    prepareFreshRunState(lvl, false);
+    if (lvl === 3) {
+      sector.resetJungleCorridor(0);
+      sector.setFlightAltitude(0);
+    }
+    state.phaseInvulnTimer = 2.5;
+    fsm.dispatch(GAME_EVENT.START_MISSION, { jumpToBoss: false });
+    director.skip();
+    state.phaseTimer = state.phase1Duration - 3.0;
+    fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
+  }
+
   return {
     fleeActiveEnemies,
     releaseAllRings,
+    prepareAnchoredBossApproach,
+    revealAnchoredBoa,
     spawnBossForPhase2,
     performVictoryAdvance,
     triggerBossVictory,
@@ -413,6 +496,7 @@ export function createMissionDirector({
     enterLevel2,
     enterLevel3,
     enterPhase2Boss,
+    startBossReveal,
     startMission,
     retrySector,
   };

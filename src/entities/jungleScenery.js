@@ -63,15 +63,21 @@ function createWaterfallMaterial() {
     },
     vertexShader: `
       varying vec2 vUv;
+      varying float vHorizonDist;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vHorizonDist = length(mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
       }
     `,
     fragmentShader: `
       uniform float uTime;
       varying vec2 vUv;
+      varying float vHorizonDist;
       void main() {
+        float horizonFade = 1.0 - smoothstep(240.0, 306.0, vHorizonDist);
+        if (horizonFade <= 0.002) discard;
         float flow = vUv.y + uTime * 1.35;
         float streakA = sin(vUv.x * 58.0 + sin(flow * 4.5) * 1.4) * 0.5 + 0.5;
         float streakB = sin(vUv.x * 116.0 - flow * 8.0) * 0.5 + 0.5;
@@ -85,7 +91,7 @@ function createWaterfallMaterial() {
         vec3 brightFoam = vec3(0.96, 0.99, 1.0);
         vec3 baseCol = mix(deepAqua, siltGold, 0.38);
         vec3 col = mix(baseCol, brightFoam, clamp(foam * 0.76 + lipFoam + plungeMist, 0.0, 1.0));
-        float alpha = clamp((0.68 + foam * 0.28 + lipFoam + plungeMist) * edgeFade, 0.0, 0.96);
+        float alpha = clamp((0.68 + foam * 0.28 + lipFoam + plungeMist) * edgeFade, 0.0, 0.96) * horizonFade;
         gl_FragColor = vec4(col, alpha);
       }
     `,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SIM_EVENT, createOutbox } from '../core/outbox.js';
 import { GAME_STATE, createGameFsm, getStateCaps } from '../core/gameFsm.js';
+import { hasAnchoredApproach } from '../core/bossApproach.js';
 import { createPhysicsEngine } from '../physics/PhysicsEngine.js';
 import { createTransitionDirector } from './transitionDirector.js';
 import { createCameraRig } from './cameraRig.js';
@@ -75,6 +76,11 @@ export function createSimulation({
     onBossApproachStart: () => {
       missionApi.fleeActiveEnemies();
       missionApi.releaseAllRings();
+      if (hasAnchoredApproach(state.level) && !state.debugBossIngressOff) {
+        missionApi.prepareAnchoredBossApproach(state.level);
+      } else {
+        state.bossApproachActive = false;
+      }
       outbox.emit(SIM_EVENT.AUDIO_STINGER, 0, 0, 0, 0, 'approach');
       outbox.emit(
         SIM_EVENT.COMMS_PUSH,
@@ -88,17 +94,43 @@ export function createSimulation({
       );
     },
     onBossSpawn: () => {
-      const b = missionApi.spawnBossForPhase2(state.level, false);
-      b.root.scale.setScalar(0.84);
+      let b;
+      if (state.bossApproachActive) {
+        state.phaseTimer = 0;
+        b = state.level === 3 ? missionApi.revealAnchoredBoa() : getActiveBoss();
+        state.bossRevealStartScrollZ = state.worldScrollZ;
+        state.bossRevealEntrySpeed = state.worldSpeed;
+        state.bossRevealScrollRem = Math.max(0, state.bossApproachTargetScrollZ - state.worldScrollZ);
+        b.root.scale.setScalar(b.isSerpentine ? 0.84 : 1);
+      } else {
+        b = missionApi.spawnBossForPhase2(state.level, false);
+        b.root.scale.setScalar(b.isSerpentine ? 0.84 : 1);
+      }
       for (let i = 0; i < b.barbettes.length; i++) b.barbettes[i].fireCooldown = 2.6;
       b.beamTimer = 4.2;
-      combat.spawnFireball(_vA.set(-8, 8, -56), 2.1, false);
-      combat.spawnFireball(_vA.set(8, 10, -56), 2.1, false);
       outbox.emit(SIM_EVENT.AUDIO_CROSSFADE_BGM, 0.8);
     },
     onBossArm: () => {
       const b = getActiveBoss();
+      const wasAnchored = state.bossApproachActive;
+      state.bossApproachActive = false;
+      if (b.baseRootZ !== undefined) {
+        b.currRootZ = b.baseRootZ;
+        b.prevRootZ = b.baseRootZ;
+        b.root.position.z = b.baseRootZ;
+      }
+      const bd = state.level === 3 ? jungleSceneryList.bossBackdrop : null;
+      if (bd && bd.userData.baseZ !== undefined) {
+        bd.userData.currZ = bd.userData.baseZ;
+        bd.userData.prevZ = bd.userData.baseZ;
+        bd.position.z = bd.userData.baseZ;
+      }
       b.root.scale.setScalar(1);
+      if (!b.isAerial && !b.isSerpentine && b.subPhase !== 'SINKING') {
+        b.carrierHull.position.y = 0;
+        b.carrierHull.rotation.z = 0;
+      }
+      if (wasAnchored) sector.cullBossArenaObstaclesOnly();
       state.invulnTimer = 0;
       state.phaseInvulnTimer = 1.5;
       state.trauma = 0;
@@ -151,12 +183,15 @@ export function createSimulation({
     damagePlayer: combat.damagePlayer,
   });
 
+  const getBossBackdrop = () => (state.level === 3 ? jungleSceneryList.bossBackdrop || null : null);
+
   bossSysApi = createBossSystem({
     state,
     kin,
     outbox,
     physicsEngine,
     getActiveBoss,
+    getBossBackdrop,
     spawnEnemyBolt: combat.spawnEnemyBolt,
     spawnFireball: combat.spawnFireball,
     damagePlayer: combat.damagePlayer,
@@ -214,6 +249,8 @@ export function createSimulation({
     arenas,
     outbox,
     getActiveScenery: sector.getActiveScenery,
+    getActiveBoss,
+    getBossBackdrop,
   });
 
   function stepDyingWorld(dt) {
@@ -291,13 +328,17 @@ export function createSimulation({
     const simDt = dt * (state.timeScale ?? 1);
     stepPlayerTimers(simDt, caps);
 
-    const { boostOffsetZ, targetFocal } = cameraRig.stepThrustAndSpeed(simDt);
+    const { boostOffsetZ, targetFocal, scrollDelta = null } = cameraRig.stepThrustAndSpeed(simDt);
     cameraRig.stepShipRig(simDt);
     combat.stepWeaponsAndLock(simDt);
-    sector.stepScenery(simDt);
+    sector.stepScenery(simDt, scrollDelta);
 
-    if (caps.phase === 1) sector.stepPhase1Director(simDt);
-    else bossSysApi.stepPhase2Boss(simDt);
+    if (caps.phase === 1) {
+      sector.stepPhase1Director(simDt);
+      if (state.bossApproachActive) bossSysApi.stepAnchoredBossApproach(simDt);
+    } else {
+      bossSysApi.stepPhase2Boss(simDt);
+    }
 
     combat.stepEnemies(simDt);
     combat.stepRings(simDt);
@@ -319,6 +360,7 @@ export function createSimulation({
     enterLevel2: missionApi.enterLevel2,
     enterLevel3: missionApi.enterLevel3,
     enterPhase2Boss: missionApi.enterPhase2Boss,
+    startBossReveal: missionApi.startBossReveal,
     skipTransition: () => directorApi.skip(),
     spawnHomingBolt: combat.spawnHomingBolt,
     releaseHomingLock: combat.releaseHomingLock,

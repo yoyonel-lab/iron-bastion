@@ -26,7 +26,7 @@ test('STATE_SPEC and TRANSITIONS cover all 13 GAME_STATE entries with frozen spe
     assert.ok(Object.isFrozen(TRANSITIONS[s]), `TRANSITIONS[${s}] must be frozen`);
   }
   assert.equal(getStateCaps('NON_EXISTENT'), STATE_SPEC[GAME_STATE.TITLE]);
-  assert.equal(FSM_DURATIONS[GAME_STATE.BOSS_APPROACH] + FSM_DURATIONS[GAME_STATE.BOSS_REVEAL], 4.5);
+  assert.equal(FSM_DURATIONS[GAME_STATE.BOSS_APPROACH] + FSM_DURATIONS[GAME_STATE.BOSS_REVEAL], 5.3);
 });
 
 test('FSM runs full campaign happy path TITLE -> STAGE_INTRO -> CORRIDOR -> BOSS -> WARP -> VICTORY', () => {

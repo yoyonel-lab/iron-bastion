@@ -37,6 +37,13 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}"
 
+  play:reveal:
+    desc: Inspecter les intros Boss ingame en boucle avec slow-mo et comparateur Legacy/Ingress (LEVEL=1|2|3)
+    vars:
+      LEVEL: '{{.LEVEL | default "1"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?reveal={{.LEVEL}}"
+
   bgm:
     aliases: [music, soundtrack]
     desc: Lancer le lecteur BGM / FX standalone (SoundEngine) dans le navigateur

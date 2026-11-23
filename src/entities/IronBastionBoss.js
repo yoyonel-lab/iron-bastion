@@ -9,7 +9,7 @@ import { buildLoftedHull, mergeStaticGeometry, mergeStaticParts, freezeStaticMat
  * Sub-phase B: Bridge Core shutters slide open -> chain-reaction sinking.
  */
 export function createIronBastionBoss(mats) {
-  const { darkDeckMat, reliefArmorMat, yellowModuleMat, foamCollarMat } = mats;
+  const { darkDeckMat, reliefArmorMat, yellowModuleMat } = mats;
   const root = new THREE.Group();
   root.position.set(0, 0, -58);
   root.rotation.y = THREE.MathUtils.degToRad(22);
@@ -26,12 +26,6 @@ export function createIronBastionBoss(mats) {
     { z: 26, hw: 6.2, topY: 8.0, chineY: 4.4, botY: -0.6, deckFrac: 0.8, keelFrac: 0.52 },
   ]);
   carrierHull.add(new THREE.Mesh(hullGeo, darkDeckMat));
-
-  const wakeCollar = new THREE.Mesh(new THREE.RingGeometry(10.5, 14.5, 28), foamCollarMat);
-  wakeCollar.rotation.x = -Math.PI / 2;
-  wakeCollar.scale.set(1.0, 2.2, 1.0);
-  wakeCollar.position.y = 0.1;
-  carrierHull.add(wakeCollar);
 
   const genPositions = [
     new THREE.Vector3(-4.4, 9.0, -9.5),

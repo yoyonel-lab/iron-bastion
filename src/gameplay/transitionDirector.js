@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, getStateCaps } from '../core/gameFsm.js';
+import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
 
 const _zAxis = new THREE.Vector3(0, 0, 1);
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -65,6 +66,7 @@ export function createTransitionDirector({
   function resetVisuals(clearDesat = true) {
     state.timeScale = 1;
     state.bossRevealT = 1;
+    state.bossApproachActive = false;
     state.warpLinesBoost = 0;
     emitVeil('#ffffff', 0);
     emitBanner(false);
@@ -218,17 +220,19 @@ export function createTransitionDirector({
   function stepBossApproach(t, dt) {
     const dur = FSM_DURATIONS[GAME_STATE.BOSS_APPROACH];
     const u = clamp(t / dur, 0, 1);
-    state.worldSpeed = lerp(state.worldSpeed, 58, 1 - Math.exp(-3.5 * dt));
-    emitFogNear(lerp(95, 64, easeInOutCubic(u)));
+    if (!state.bossApproachActive) {
+      state.worldSpeed = lerp(state.worldSpeed, 58, 1 - Math.exp(-3.5 * dt));
+    }
+    emitFogNear(lerp(95, state.bossApproachActive ? 76 : 64, easeInOutCubic(u)));
     emitExposure(0.12 * u);
     if (t >= dur) fsm.dispatch(GAME_EVENT.APPROACH_COMPLETE);
   }
 
   function stepBossReveal(t) {
     const dur = FSM_DURATIONS[GAME_STATE.BOSS_REVEAL];
-    state.bossRevealT = clamp(t / 2.0, 0, 1);
+    state.bossRevealT = clamp(t / BOSS_REVEAL_BRAKE_DUR, 0, 1);
     const fogU = clamp(t / dur, 0, 1);
-    emitFogNear(lerp(64, 95, easeInOutCubic(fogU)));
+    emitFogNear(lerp(state.bossApproachActive ? 76 : 64, 95, easeInOutCubic(fogU)));
     emitExposure(0.12 * (1 - fogU));
     if (t >= dur) fsm.dispatch(GAME_EVENT.BOSS_ARMED);
   }

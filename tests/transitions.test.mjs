@@ -167,8 +167,8 @@ test('bossApproach drains waves via flee, runs ORBIT_BOSS warp-in, and skip() re
   assert.equal(state.simPaused, false);
   assert.equal(state.fsm.current, GAME_STATE.BOSS_APPROACH);
 
-  // Advance into warp-in orbit window (t > 2.2s)
-  for (let i = 0; i < 150; i++) stepAndFlush();
+  // Advance into warp-in orbit window (t > 3.0s)
+  for (let i = 0; i < 195; i++) stepAndFlush();
   assert.equal(state.fsm.current, GAME_STATE.BOSS_REVEAL);
   assert.equal(state.phase, 2);
   assert.equal(boss.root.visible, true);
@@ -521,8 +521,8 @@ test('Lot 3: bossApproach disables all player weapons from t=0 and shields boss 
   assert.equal(state.lockedTarget, null);
   assert.equal(arenas.getStats().projActive, 0);
 
-  // Advance into ORBIT_BOSS warp-in (t ~ 2.6s, boss visible but bossRevealT < 0.99)
-  for (let i = 0; i < 130; i++) stepAndFlush();
+  // Advance into ORBIT_BOSS reveal window (t ~ 3.3s, boss visible and bossRevealT < 0.99)
+  for (let i = 0; i < 170; i++) stepAndFlush();
   assert.equal(state.phase, 2);
   assert.equal(boss.root.visible, true);
   assert.ok(state.bossRevealT < 0.99);
@@ -577,7 +577,7 @@ test('boss transitions and sector switches release stale G-rings (zero stray rin
     false
   );
 
-  for (let i = 0; i < 150; i++) stepAndFlush();
+  for (let i = 0; i < 195; i++) stepAndFlush();
   assert.equal(state.fsm.current, GAME_STATE.BOSS_REVEAL);
   assert.equal(arenas.getStats().ringActive, 0);
 

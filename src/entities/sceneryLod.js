@@ -15,20 +15,21 @@ function flushInstancedMesh(inst) {
   return 1;
 }
 
-function isInstancedSlotActive(slot, phase) {
-  if (phase === 1) {
+function isInstancedSlotActive(slot, phase, scrolling = false) {
+  if (slot.approachCleared) return false;
+  if (phase === 1 || scrolling) {
     const z = slot.currPos.z;
     return z > EXTENDED_SCENERY_MIN_Z && z < EXTENDED_SCENERY_MAX_Z;
   }
   return Boolean(slot.mesh.visible);
 }
 
-function syncInstancedBatch(batch, phase, stats) {
+function syncInstancedBatch(batch, phase, scrolling, stats) {
   for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
 
   for (let i = 0; i < batch.slots.length; i++) {
     const slot = batch.slots[i];
-    if (!isInstancedSlotActive(slot, phase)) {
+    if (!isInstancedSlotActive(slot, phase, scrolling)) {
       stats.hidden++;
       continue;
     }
@@ -47,16 +48,21 @@ function syncInstancedBatch(batch, phase, stats) {
   }
 }
 
-function syncHeroHorizonBatch(batch, phase, stats) {
+function syncHeroHorizonBatch(batch, phase, scrolling, stats) {
   for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
 
   for (let i = 0; i < batch.slots.length; i++) {
     const slot = batch.slots[i];
+    if (slot.approachCleared) {
+      stats.hidden++;
+      continue;
+    }
     if (slot.mesh.visible) {
       stats.active++;
       continue;
     }
-    const inHorizonLead = phase === 1 && slot.currPos.z > EXTENDED_SCENERY_MIN_Z && slot.currPos.z <= -250;
+    const inHorizonLead =
+      (phase === 1 || scrolling) && slot.currPos.z > EXTENDED_SCENERY_MIN_Z && slot.currPos.z <= -250;
     if (!inHorizonLead) {
       stats.hidden++;
       continue;
@@ -118,6 +124,7 @@ export function createSceneryLodSystem(worldPropsGroup) {
 
   function sync(ctx = null) {
     const phase = ctx?.phase || 0;
+    const scrolling = Boolean(ctx?.scrolling);
     stats.active = 0;
     stats.horizonLead = 0;
     stats.hidden = 0;
@@ -125,8 +132,8 @@ export function createSceneryLodSystem(worldPropsGroup) {
 
     for (let i = 0; i < batches.length; i++) {
       const b = batches[i];
-      if (b.mode === 'heroHorizon') syncHeroHorizonBatch(b, phase, stats);
-      else syncInstancedBatch(b, phase, stats);
+      if (b.mode === 'heroHorizon') syncHeroHorizonBatch(b, phase, scrolling, stats);
+      else syncInstancedBatch(b, phase, scrolling, stats);
     }
   }
 

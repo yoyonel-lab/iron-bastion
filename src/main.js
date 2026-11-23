@@ -27,6 +27,7 @@ import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
 import { createAnalysisOverlay } from './ui/analysisOverlay.js';
+import { createRevealInspector } from './ui/revealInspector.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -118,10 +119,28 @@ function scheduleSecondaryShaderPrecompile(gfx, world, splash) {
   }, 250);
 }
 
-async function launchInitialMode({ replay, loopRef, splash, urlParams, gfx, world, exposeDebugApi }) {
+async function launchInitialMode({
+  replay,
+  loopRef,
+  splash,
+  urlParams,
+  gfx,
+  world,
+  exposeDebugApi,
+  startRevealMode,
+}) {
   const captureMode = urlParams.get('capture') === '1';
   const replayUrl = urlParams.get('replay');
+  const revealParam = urlParams.get('reveal');
   const noAttract = urlParams.get('noattract') === '1';
+
+  if (revealParam) {
+    splash.dismissImmediate();
+    exposeDebugApi();
+    startRevealMode(Number.parseInt(revealParam, 10) || 1);
+    if (!captureMode) loopRef.start();
+    return;
+  }
 
   if (replayUrl) {
     splash.dismissImmediate();
@@ -165,7 +184,8 @@ async function launchInitialMode({ replay, loopRef, splash, urlParams, gfx, worl
 async function boot() {
   const splash = createBootSplash();
   const urlParams = new URLSearchParams(window.location.search);
-  const instantMode = Boolean(urlParams.get('replay')) || urlParams.get('capture') === '1';
+  const instantMode =
+    Boolean(urlParams.get('replay')) || Boolean(urlParams.get('reveal')) || urlParams.get('capture') === '1';
   if (instantMode) splash.dismissImmediate();
 
   const settings = loadSettings();
@@ -312,6 +332,7 @@ async function boot() {
   uiPanelRef.toggleAnalysis = analysisOverlay.toggle;
   uiPanelRef.getAnalysisSnapshot = analysisOverlay.getSnapshot;
 
+  let revealInspector = null;
   loopRef = createGameLoop({
     state,
     kin,
@@ -333,10 +354,12 @@ async function boot() {
     onAfterPhysics: (dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
+      revealInspector?.tick(dt);
     },
     onAfterInterpolate: () => {
       st4dDebug.update();
       analysisOverlay.render();
+      revealInspector?.render();
     },
   });
 
@@ -404,7 +427,19 @@ async function boot() {
     splash.mark('apiReadyMs');
   };
 
-  await launchInitialMode({ replay, loopRef, splash, urlParams, gfx, world, exposeDebugApi });
+  const startRevealMode = (lvl) => {
+    revealInspector = createRevealInspector({
+      state,
+      sim,
+      boss: world.boss,
+      canyonBoss: world.canyonBoss,
+      boaBoss: world.boaBoss,
+      initialLevel: lvl,
+    });
+    outboxConsumer.flush(sim.outbox);
+  };
+
+  await launchInitialMode({ replay, loopRef, splash, urlParams, gfx, world, exposeDebugApi, startRevealMode });
 }
 
 boot().catch((err) => console.error('Iron Bastion boot failed:', err));

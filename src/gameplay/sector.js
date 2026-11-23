@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
+import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { SCENERY_BROADPHASE } from '../physics/entityHitboxes.js';
 import { isObstacleReachable } from '../core/hitboxes.js';
@@ -54,6 +55,7 @@ export function createSectorController({
         s.physTiltX = 0;
         s.physTiltZ = 0;
         s.flybyDone = false;
+        s.approachCleared = false;
       }
       list.syncInstances?.();
     }
@@ -84,6 +86,7 @@ export function createSectorController({
     if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
+      s.approachCleared = false;
       s.inScreen = s.kind === 'waterfall' ? s.currPos.z <= 46 : s.currPos.z > -255 && s.currPos.z < 16;
       s.mesh.visible = s.inScreen;
       s.flybyDone = false;
@@ -102,12 +105,15 @@ export function createSectorController({
 
   function resetJungleCorridor(plateauHeight = 14.0) {
     state.plateauY = plateauHeight;
+    const postDrop = plateauHeight <= 0;
     for (let i = 0; i < jungleSceneryList.length; i++) {
       const s = jungleSceneryList[i];
       if (s.kind === 'waterfall') {
-        s.currPos.set(0, 0, -1480);
+        s.currPos.set(0, 0, postDrop ? 80 : -1480);
         s.prevPos.copy(s.currPos);
-        s.diveCommsSent = false;
+        s.inScreen = !postDrop;
+        s.mesh.visible = !postDrop;
+        s.diveCommsSent = postDrop;
       } else {
         s.currPos.y = plateauHeight;
         s.prevPos.y = plateauHeight;
@@ -126,6 +132,32 @@ export function createSectorController({
     _mat4.lookAt(kin.camPos, kin.lookPos, _up);
     kin.camQuat.setFromRotationMatrix(_mat4);
     kin.camPrevQuat.copy(kin.camQuat);
+  }
+
+  function beginBossApproachClear() {
+    const activeScenery = getActiveScenery();
+    for (let i = 0; i < activeScenery.length; i++) {
+      const s = activeScenery[i];
+      const laneX = s.baseX ?? s.currPos.x;
+      if (s.kind !== 'waterfall' && Math.abs(laneX) < ARENA_CLEAR_HALF_X && s.currPos.z <= -255) {
+        s.approachCleared = true;
+        s.inScreen = false;
+        s.mesh.visible = false;
+      }
+    }
+  }
+
+  function cullBossArenaObstaclesOnly() {
+    const activeScenery = getActiveScenery();
+    for (let i = 0; i < activeScenery.length; i++) {
+      const s = activeScenery[i];
+      const laneX = s.baseX ?? s.currPos.x;
+      if (s.kind !== 'waterfall' && Math.abs(laneX) < ARENA_CLEAR_HALF_X && s.currPos.z > -160) {
+        s.approachCleared = true;
+        s.inScreen = false;
+        s.mesh.visible = false;
+      }
+    }
   }
 
   function cullBossArenaScenery() {
@@ -251,6 +283,13 @@ export function createSectorController({
   }
 
   function wrapSceneryItem(s) {
+    const laneX = s.baseX ?? s.currPos.x;
+    if (state.bossApproachActive && Math.abs(laneX) < ARENA_CLEAR_HALF_X) {
+      s.approachCleared = true;
+      s.inScreen = false;
+      s.mesh.visible = false;
+      return;
+    }
     s.currPos.z -= CORRIDOR_SPAN;
     if (s.baseX !== undefined) s.currPos.x = s.baseX;
     if (s.physActive) {
@@ -270,24 +309,34 @@ export function createSectorController({
     s.flybyDone = false;
   }
 
-  function stepScenery(dt) {
-    if (state.fsm.activePhase !== 1) return;
+  function stepSingleSceneryItem(s, dt, dz, inPhase1) {
+    if (s.approachCleared) return;
+    if (s.kind === 'waterfall') {
+      if (inPhase1) stepWaterfallDrop(s, dt);
+      return;
+    }
+    stepSceneryReaction(s, dt);
+    s.currPos.z += dz;
+    if (s.currPos.z > CORRIDOR_MAX_Z) {
+      wrapSceneryItem(s);
+      if (s.approachCleared) return;
+    }
+    const visibleNow = s.currPos.z > -255 && s.currPos.z < 16;
+    if (s.inScreen !== visibleNow) {
+      s.inScreen = visibleNow;
+      s.mesh.visible = visibleNow;
+    }
+    if (inPhase1 && visibleNow) handleSceneryInteraction(s);
+  }
+
+  function stepScenery(dt, scrollDeltaOverride = null) {
+    const inPhase1 = state.fsm.activePhase === 1;
+    const inRevealBrake = state.fsm.current === GAME_STATE.BOSS_REVEAL && state.bossApproachActive;
+    if (!inPhase1 && !inRevealBrake) return;
+    const dz = scrollDeltaOverride !== null ? scrollDeltaOverride : state.worldSpeed * dt;
     const activeScenery = getActiveScenery();
     for (let i = 0; i < activeScenery.length; i++) {
-      const s = activeScenery[i];
-      if (s.kind === 'waterfall') {
-        stepWaterfallDrop(s, dt);
-        continue;
-      }
-      stepSceneryReaction(s, dt);
-      s.currPos.z += state.worldSpeed * dt;
-      if (s.currPos.z > CORRIDOR_MAX_Z) wrapSceneryItem(s);
-      const visibleNow = s.currPos.z > -255 && s.currPos.z < 16;
-      if (s.inScreen !== visibleNow) {
-        s.inScreen = visibleNow;
-        s.mesh.visible = visibleNow;
-      }
-      if (visibleNow) handleSceneryInteraction(s);
+      stepSingleSceneryItem(activeScenery[i], dt, dz, inPhase1);
     }
   }
 
@@ -363,6 +412,8 @@ export function createSectorController({
     resetAllCorridorScenery,
     resetJungleCorridor,
     setFlightAltitude,
+    beginBossApproachClear,
+    cullBossArenaObstaclesOnly,
     cullBossArenaScenery,
     stepScenery,
     stepPhase1Director,

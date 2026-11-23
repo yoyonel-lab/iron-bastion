@@ -115,6 +115,10 @@ export function createDebugApi({
       sim.enterPhase2Boss(...args);
       flushOutbox();
     },
+    startBossReveal: (...args) => {
+      sim.startBossReveal?.(...args);
+      flushOutbox();
+    },
     startMission: (...args) => {
       sim.startMission(...args);
       flushOutbox();

@@ -28,6 +28,7 @@ export function createBossSystem({
   outbox,
   physicsEngine,
   getActiveBoss,
+  getBossBackdrop = () => null,
   spawnEnemyBolt,
   spawnFireball,
   damagePlayer,
@@ -317,11 +318,68 @@ export function createBossSystem({
     }
   }
 
+  function syncAnchoredBossPosition(b) {
+    const baseZ = b.baseRootZ ?? b.root.position.z;
+    const rem = Math.max(0, state.bossApproachTargetScrollZ - state.worldScrollZ);
+    b.currRootZ = baseZ - rem;
+    b.root.position.z = b.currRootZ;
+  }
+
+  function applyBastionSwell(b, fade) {
+    if (b.isAerial || b.isSerpentine || b.subPhase === 'SINKING') return;
+    b.carrierHull.position.y = Math.sin(state.simTime * 1.15) * 0.16 * fade;
+    b.carrierHull.rotation.z = Math.sin(state.simTime * 0.85 + 0.7) * 0.014 * fade;
+  }
+
+  function syncAnchoredBackdrop() {
+    const bd = getBossBackdrop();
+    if (!bd || !bd.visible || bd.userData.baseZ === undefined) return;
+    const rem = Math.max(0, state.bossApproachTargetScrollZ - state.worldScrollZ);
+    bd.userData.currZ = bd.userData.baseZ - rem;
+    bd.position.z = bd.userData.currZ;
+  }
+
+  function stepAnchoredBossApproach(dt) {
+    if (!state.bossApproachActive) return;
+    if (state.level === 3) {
+      syncAnchoredBackdrop();
+      return;
+    }
+    const b = getActiveBoss();
+    if (!b?.root?.visible) return;
+    syncAnchoredBossPosition(b);
+    b.root.scale.setScalar(1);
+    if (b.isAerial && !b.isSerpentine) {
+      b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
+      b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
+      b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+    } else {
+      applyBastionSwell(b, 1);
+    }
+    stepBossRotors(b, dt);
+  }
+
+  function syncPhase2BossPose(b, revealReady) {
+    if (state.bossApproachActive && !revealReady) {
+      if (b.isSerpentine) {
+        syncAnchoredBackdrop();
+        b.root.scale.setScalar(lerp(0.84, 1.0, easeInOutCubic(state.bossRevealT ?? 1)));
+        return;
+      }
+      syncAnchoredBossPosition(b);
+      b.root.scale.setScalar(1);
+      applyBastionSwell(b, 1 - clamp(state.bossRevealT ?? 1, 0, 1));
+      return;
+    }
+    const sc = b.isSerpentine && !revealReady ? lerp(0.84, 1.0, easeInOutCubic(state.bossRevealT ?? 1)) : 1;
+    b.root.scale.setScalar(sc);
+  }
+
   function stepPhase2Boss(dt) {
     const b = getActiveBoss();
     state.phaseTimer += dt;
     const revealReady = getStateCaps(state.fsm.current).bossAiActive;
-    b.root.scale.setScalar(revealReady ? 1 : lerp(0.84, 1.0, easeInOutCubic(state.bossRevealT ?? 1)));
+    syncPhase2BossPose(b, revealReady);
     if (b.isSerpentine && b.subPhase !== 'SINKING') {
       stepBoaCombatAI(b, dt);
       stepBoaKinematics(b, state.phaseTimer, kin.shipPos, dt);
@@ -344,6 +402,7 @@ export function createBossSystem({
     resetBossSubparts,
     pushBossIntroComms,
     resetBossBeam,
+    stepAnchoredBossApproach,
     stepPhase2Boss,
   };
 }

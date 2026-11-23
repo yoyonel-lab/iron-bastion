@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { isCoarsePointer } from '../core/device.js';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
-import { getStateCaps } from '../core/gameFsm.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
@@ -12,7 +12,7 @@ import { SURFACE_HEX } from './palette.js';
 import { createMaterialLibrary } from './materials.js';
 import { createEnvironment } from './environment.js';
 import { createPostFX } from './postfx.js';
-import { computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
+import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
 
 const _aimDir = new THREE.Vector3();
 const _aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -123,11 +123,12 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
   }
 }
 
-function updateSpeedLines(speedLines, state, liveTime) {
+function updateSpeedLines(speedLines, state, liveTime, alpha = 1) {
   if (!speedLines) return;
   const started = getStateCaps(state.fsm.current).started;
   const warp = state.warpLinesBoost || 0;
-  const scrollSpeed = state.fsm.activePhase === 1 ? Math.max(0, state.worldSpeed || 0) : 0;
+  const scrolling = state.fsm.activePhase === 1 || Boolean(state.bossApproachActive);
+  const scrollSpeed = scrolling ? Math.max(0, state.worldSpeed || 0) : 0;
   const speedFactor = clamp((scrollSpeed - 14) / 58, 0, 1.5);
   const opacity = clamp(speedFactor * 0.23 + warp * 0.45, 0, 0.78);
   if (!started || opacity <= 0.005) {
@@ -135,7 +136,8 @@ function updateSpeedLines(speedLines, state, liveTime) {
     return;
   }
   speedLines.lines.visible = true;
-  const scrollPhase = state.worldScrollZ + warp * liveTime * 95;
+  const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, alpha);
+  const scrollPhase = renderScrollZ + warp * liveTime * 95;
   const streakLenScale = 0.75 + speedFactor * 1.11 + warp * 2.4;
   const yOff = state.plateauY || 0;
   speedLines.mat.opacity = opacity;
@@ -201,21 +203,27 @@ function animateSceneryProp(s, liveTime) {
 
 function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
   const phase = state?.fsm?.activePhase ?? 1;
+  const scrolling = Boolean(state?.bossApproachActive);
   for (let i = 0; i < sceneryList.length; i++) {
     const s = sceneryList[i];
-    const inExtendedPhase1 =
-      phase === 1 &&
+    if (s.approachCleared) continue;
+    const inExtendedHorizon =
+      (phase === 1 || scrolling) &&
       s.kind !== 'waterfall' &&
       s.currPos.z > EXTENDED_SCENERY_MIN_Z &&
       s.currPos.z < EXTENDED_SCENERY_MAX_Z;
-    if (!s.mesh.visible && !inExtendedPhase1) continue;
+    if (!s.mesh.visible && !inExtendedHorizon) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
     animateSceneryProp(s, liveTime);
   }
   if (sceneryList.bossBackdrop?.visible) {
-    updateWaterfallVisuals(sceneryList.bossBackdrop.userData, liveTime);
+    const bd = sceneryList.bossBackdrop;
+    if (scrolling && bd.userData.currZ !== undefined) {
+      bd.position.z = lerp(bd.userData.prevZ ?? bd.userData.currZ, bd.userData.currZ, alpha);
+    }
+    updateWaterfallVisuals(bd.userData, liveTime);
   }
-  sceneryList.syncInstances?.({ camera, phase });
+  sceneryList.syncInstances?.({ camera, phase, scrolling });
 }
 
 function animateAmazonEnemy(e, liveTime, alpha = 1) {
@@ -311,6 +319,41 @@ function interpolateArenas(arenas, alpha, liveTime) {
   interpolateDebrisPool(arenas.debrisPool, alpha);
 }
 
+function syncSingleBossIngress(b, bossKey, isRevealing, revealT) {
+  if (!b?.root) return;
+  const ud = b.root.userData;
+  if (!ud.baseRootPos) {
+    ud.baseRootPos = { x: b.root.position.x, y: b.root.position.y, z: b.root.position.z };
+  }
+  const base = ud.baseRootPos;
+  if (isRevealing && b.root.visible) {
+    computeBossIngress(bossKey, revealT, _ingress);
+    if (_ingress.active) {
+      b.root.position.set(base.x + _ingress.dx, base.y + _ingress.dy, base.z + _ingress.dz);
+      ud._ingressApplied = true;
+      return;
+    }
+  }
+  if (ud._ingressApplied) {
+    b.root.position.set(base.x, base.y, base.z);
+    ud._ingressApplied = false;
+  }
+}
+
+function syncAnchoredBossInterp(b, isAnchored, alpha) {
+  if (!b?.root || !isAnchored || !b.root.visible || b.currRootZ === undefined) return;
+  b.root.position.z = lerp(b.prevRootZ ?? b.currRootZ, b.currRootZ, alpha);
+}
+
+function updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss) {
+  const anchored = Boolean(state.bossApproachActive);
+  syncAnchoredBossInterp(boss, anchored && state.level === 1, alpha);
+  syncAnchoredBossInterp(canyonBoss, anchored && state.level === 2, alpha);
+  const inBoaReveal =
+    !state.debugBossIngressOff && state.fsm?.current === GAME_STATE.BOSS_REVEAL && state.level === 3;
+  syncSingleBossIngress(boaBoss, 'boa', inBoaReveal, state.bossRevealT ?? 1);
+}
+
 /**
  * Render-frame state interpolation (alpha = accumulator / FIXED_DT) plus live
  * shader/rig/speed-line updates at native monitor refresh rate with zero allocations.
@@ -321,6 +364,9 @@ export function applyInterpolatedTransforms({
   state,
   kin,
   arwing,
+  boss = null,
+  canyonBoss = null,
+  boaBoss = null,
   camera,
   orbitControls,
   sceneryList,
@@ -345,7 +391,7 @@ export function applyInterpolatedTransforms({
     orbitControls.update();
   }
 
-  updateSpeedLines(speedLines, state, liveTime);
+  updateSpeedLines(speedLines, state, liveTime, alpha);
   const activeScenery =
     state.level === 3 && jungleSceneryList.length > 0
       ? jungleSceneryList
@@ -353,6 +399,7 @@ export function applyInterpolatedTransforms({
         ? canyonSceneryList
         : sceneryList;
   updateSceneryVisuals(activeScenery, alpha, liveTime, camera, state);
+  updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
   interpolateArenas(arenas, alpha, liveTime);
 }
 

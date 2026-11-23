@@ -25,7 +25,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..');
 const BOSS_STATES = new Set(['BOSS_APPROACH', 'BOSS_REVEAL', 'BOSS_COMBAT', 'BOSS_DEFEATED']);
 const HOLD_STATES = new Set(['BOSS_APPROACH', 'BOSS_REVEAL', 'BOSS_DEFEATED', 'STAGE_WARP']);
-const PHASE1_STATES = new Set(['STAGE_INTRO', 'CORRIDOR_PLAY', 'BOSS_APPROACH', 'STAGE_WARP']);
+const PHASE1_NO_BOSS_STATES = new Set(['STAGE_INTRO', 'CORRIDOR_PLAY', 'STAGE_WARP']);
 const DEAD_SHIP_STATES = new Set(['DYING_DETONATE', 'GAME_OVER']);
 
 const r3 = (v) => (Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null);
@@ -177,30 +177,40 @@ function checkFiniteCoords(snap, label, violations) {
   }
 }
 
+function hasAnyBossVisible(bosses) {
+  return bosses.b1.vis || bosses.b2.vis || bosses.b3.vis;
+}
+
 function checkBossVisibility(snap, label, violations) {
   const { fsm, state, bosses, scenery } = snap;
-  const activeKey = `b${state.level}`;
-  if (PHASE1_STATES.has(fsm)) {
-    const anyBossVis = bosses.b1.vis || bosses.b2.vis || bosses.b3.vis || scenery.s3Backdrop;
-    if (anyBossVis) {
+  if (PHASE1_NO_BOSS_STATES.has(fsm)) {
+    if (hasAnyBossVisible(bosses) || scenery.s3Backdrop) {
       violations.push({ label, tick: snap.tick, rule: 'no_boss_in_phase1', fsm, level: state.level });
     }
     return;
   }
-  if (fsm === 'BOSS_REVEAL' || fsm === 'BOSS_COMBAT') {
-    for (const k of ['b1', 'b2', 'b3']) {
-      const expected = k === activeKey;
-      if (bosses[k].vis !== expected) {
-        violations.push({
-          label,
-          tick: snap.tick,
-          rule: 'active_boss_visibility',
-          fsm,
-          boss: k,
-          vis: bosses[k].vis,
-        });
-      }
+  if (fsm === 'BOSS_APPROACH' && state.level === 3) {
+    if (hasAnyBossVisible(bosses)) {
+      violations.push({ label, tick: snap.tick, rule: 'no_boss_in_phase1', fsm, level: state.level });
     }
+    return;
+  }
+  if (fsm !== 'BOSS_APPROACH' && fsm !== 'BOSS_REVEAL' && fsm !== 'BOSS_COMBAT') return;
+  const activeKey = `b${state.level}`;
+  for (const k of ['b1', 'b2', 'b3']) {
+    if (bosses[k].vis !== (k === activeKey)) {
+      violations.push({
+        label,
+        tick: snap.tick,
+        rule: 'active_boss_visibility',
+        fsm,
+        boss: k,
+        vis: bosses[k].vis,
+      });
+    }
+  }
+  if (fsm === 'BOSS_APPROACH' && scenery.s3Backdrop) {
+    violations.push({ label, tick: snap.tick, rule: 'no_boss_in_phase1', fsm, level: state.level });
   }
 }
 
