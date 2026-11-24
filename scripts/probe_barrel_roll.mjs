@@ -45,7 +45,9 @@ const SNAP_SHIP = `(() => {
     maxX = Math.max(maxX, o.center.x + ex);
   }
   const rv = g.arwing.rollVortex;
-  const uw = g.postfx?.getCinematicPass?.()?.uniforms?.uRollWarp?.value;
+  const rcs = g.arwing.rcsThrusters;
+  const cp = g.postfx?.getCinematicPass?.()?.uniforms;
+  const uw = cp?.uRollWarp?.value;
   return {
     x: Number(g.kin.shipPos.x.toFixed(3)),
     y: Number(g.kin.shipPos.y.toFixed(3)),
@@ -64,6 +66,10 @@ const SNAP_SHIP = `(() => {
     vortexOpacity: Number((rv?.uniforms?.uOpacity?.value || 0).toFixed(3)),
     warpRadius: Number((uw?.z || 0).toFixed(3)),
     warpStrength: Number((uw?.w || 0).toFixed(3)),
+    rcsVisible: Boolean(rcs?.mesh?.visible),
+    rcsPowers: rcs ? Array.from(rcs.uniforms.uJetPower.value).map((v) => Number(v.toFixed(3))) : [],
+    rcsWarp0: Number((cp?.uRcsJet0?.value?.w || 0).toFixed(3)),
+    rcsWarp1: Number((cp?.uRcsJet1?.value?.w || 0).toFixed(3)),
     drawCalls: g.getDrawCalls(),
   };
 })()`;
@@ -248,6 +254,42 @@ async function probeDoubleTapRollAndDeflect(session, report) {
   report.shots.rollDeflect = await captureScreenshot(call, outDir, '05_barrel_roll_deflect.png');
 }
 
+async function probeRcs6Dof(session, report) {
+  const { evalJS, call } = session;
+  await resetFlight(evalJS, 7.5);
+  await evalJS(
+    `(() => { ${keyEv('keydown', 'KeyQ', false)}; window.__IRON_BASTION__.stepDeterministicFrame(2, true); })()`
+  );
+  report.rcsBankOnset = await evalJS(SNAP_SHIP);
+  report.shots.rcsBankOnset = await captureScreenshot(call, outDir, '06_rcs_bank_onset.png');
+  await evalJS(keyEv('keyup', 'KeyQ'));
+
+  await resetFlight(evalJS, 7.5);
+  await evalJS(`(() => {
+    ${keyEv('keydown', 'KeyD', false)};
+    ${keyEv('keydown', 'KeyW', false)};
+    window.__IRON_BASTION__.stepDeterministicFrame(2, true);
+  })()`);
+  report.rcsStrafeClimb = await evalJS(SNAP_SHIP);
+  await evalJS(`${keyEv('keyup', 'KeyD')}; ${keyEv('keyup', 'KeyW')};`);
+
+  await resetFlight(evalJS, 7.5);
+  await evalJS(
+    `(() => { ${keyEv('keydown', 'KeyC', false)}; window.__IRON_BASTION__.stepDeterministicFrame(3, true); })()`
+  );
+  report.rcsBrake = await evalJS(SNAP_SHIP);
+  report.shots.rcsBrake = await captureScreenshot(call, outDir, '07_rcs_brake.png');
+  await evalJS(keyEv('keyup', 'KeyC'));
+
+  await resetFlight(evalJS, 7.5);
+  await evalJS(
+    `(() => { ${keyEv('keydown', 'Space', false)}; window.__IRON_BASTION__.stepDeterministicFrame(3, true); })()`
+  );
+  report.rcsBoost = await evalJS(SNAP_SHIP);
+  report.shots.rcsBoost = await captureScreenshot(call, outDir, '08_rcs_boost.png');
+  await evalJS(keyEv('keyup', 'Space'));
+}
+
 function evaluateReport(r, errors) {
   return {
     noConsoleErrors: errors.length === 0,
@@ -265,6 +307,22 @@ function evaluateReport(r, errors) {
       r.neutral.warpStrength === 0 && r.rollMid.warpStrength > 0.5 && r.rollMid.warpRadius > 0.08,
     deflectsBoltWithFlashAndRicochet:
       r.deflect.shield === 100 && r.deflect.rollDeflectFlash > 0 && r.deflect.ricochets >= 1,
+    rcsIdleOff: !r.neutral.rcsVisible && r.neutral.rcsWarp0 === 0 && r.neutral.rcsWarp1 === 0,
+    rcsBankCoupleAndWarp:
+      r.rcsBankOnset.rcsVisible &&
+      r.rcsBankOnset.rcsPowers[0] > 0.5 &&
+      r.rcsBankOnset.rcsPowers[3] > 0.5 &&
+      r.rcsBankOnset.rcsWarp0 > 0.5 &&
+      r.rcsBankOnset.rcsWarp1 > 0.5,
+    rcsStrafeClimbActive:
+      r.rcsStrafeClimb.rcsPowers[4] > 0.5 &&
+      r.rcsStrafeClimb.rcsPowers[1] > 0.5 &&
+      r.rcsStrafeClimb.rcsPowers[3] > 0.5,
+    rcsBrakeAndBoostActive:
+      r.rcsBrake.rcsPowers[6] > 0.5 &&
+      r.rcsBrake.rcsPowers[7] > 0.5 &&
+      r.rcsBoost.rcsPowers[8] > 0.5 &&
+      r.rcsBoost.rcsPowers[9] > 0.5,
   };
 }
 
@@ -282,6 +340,7 @@ async function main() {
       await probeTapRejections(session.evalJS, report);
       await probeTurnBoost(session.evalJS, report);
       await probeDoubleTapRollAndDeflect(session, report);
+      await probeRcs6Dof(session, report);
       report.checks = evaluateReport(report, session.errors);
       report.errors = session.errors;
       fs.writeFileSync(path.join(outDir, 'probe_report.json'), JSON.stringify(report, null, 2));

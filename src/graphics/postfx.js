@@ -69,6 +69,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       // Screen-space barrel-roll spacetime refraction & prism diffraction (0 extra draws / 0 extra FBOs)
       uRollWarp: { value: new THREE.Vector4(0.5, 0.5, 0.0, 0.0) },
       uRollWarpMeta: { value: new THREE.Vector4(1.0, 0.0, 16 / 9, 0.0) },
+      // Screen-space wing RCS air-jet refraction & light chromatic diffraction (0 extra draws / 0 extra FBOs)
+      uRcsJet0: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
+      uRcsJet1: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
+      uRcsDir: { value: new THREE.Vector4(0.0, 1.0, 0.0, -1.0) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -89,7 +93,42 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform vec2 uTexelSize;
       uniform vec4 uRollWarp;
       uniform vec4 uRollWarpMeta;
+      uniform vec4 uRcsJet0;
+      uniform vec4 uRcsJet1;
+      uniform vec4 uRcsDir;
       varying vec2 vUv;
+
+      void evalRcsAirWarp(
+        vec2 uv,
+        vec4 jet,
+        vec2 dir,
+        float aspect,
+        float t,
+        inout vec2 dispAsp,
+        inout vec2 diffAsp,
+        inout float glow
+      ) {
+        if (jet.w <= 0.001) return;
+        vec2 dAsp = vec2((uv.x - jet.x) * aspect, uv.y - jet.y);
+        float R = max(jet.z, 0.015);
+        vec2 perpAxis = vec2(-dir.y, dir.x);
+        float along = dot(dAsp, dir) / R;
+        if (along < -0.18 || along > 1.65) return;
+        float perp = dot(dAsp, perpAxis) / R;
+        float coneW = 0.22 + max(along, 0.0) * 0.54;
+        float lat = abs(perp) / coneW;
+        if (lat > 1.25) return;
+        float env = smoothstep(-0.14, 0.16, along)
+          * smoothstep(1.62, 0.24, along)
+          * smoothstep(1.22, 0.12, lat)
+          * jet.w;
+        float wave = sin(along * 26.0 - t * 56.0 + abs(perp) * 14.0);
+        float wave2 = cos(along * 16.0 - t * 40.0 - perp * 18.0);
+        float pSign = perp >= 0.0 ? 1.0 : -1.0;
+        dispAsp += (dir * (0.0055 + 0.0028 * wave) + perpAxis * (pSign * 0.0042 * (0.58 + 0.42 * wave2))) * env;
+        diffAsp += (dir * 0.0036 + perpAxis * (pSign * 0.0018)) * env;
+        glow += env * (0.52 + 0.48 * wave) * 0.22;
+      }
 
       float hash12(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -166,6 +205,16 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
             prismOff = vec2(diffAsp.x / aspect, diffAsp.y);
             warpEdgeGlow = ringShell * (0.55 + 0.45 * ripple) * amp;
           }
+        }
+
+        if (uRcsJet0.w > 0.001 || uRcsJet1.w > 0.001) {
+          float rcsAspect = max(uRollWarpMeta.z, 0.5);
+          vec2 rcsDisp = vec2(0.0);
+          vec2 rcsDiff = vec2(0.0);
+          evalRcsAirWarp(vUv, uRcsJet0, uRcsDir.xy, rcsAspect, uTime, rcsDisp, rcsDiff, warpEdgeGlow);
+          evalRcsAirWarp(vUv, uRcsJet1, uRcsDir.zw, rcsAspect, uTime, rcsDisp, rcsDiff, warpEdgeGlow);
+          sampleUv = clamp(sampleUv + vec2(rcsDisp.x / rcsAspect, rcsDisp.y), 0.0, 1.0);
+          prismOff += vec2(rcsDiff.x / rcsAspect, rcsDiff.y);
         }
 
         vec2 caOff = vec2(0.0);

@@ -179,7 +179,9 @@ export function createCameraRig({
       state.boost = Math.min(100, state.boost + 18 * regenMul * dt);
       outbox.emit(SIM_EVENT.AUDIO_THRUST, 0.0, 0);
     }
+    const prevSpeed = state.worldSpeed;
     state.worldSpeed = lerp(state.worldSpeed, targetSpeed, 1 - Math.exp(-7.5 * dt));
+    kin.speedAcc = (state.worldSpeed - prevSpeed) / Math.max(dt, 1e-4);
     const phase = state.fsm.activePhase;
     if (phase === 1) state.worldScrollZ += state.worldSpeed * dt;
     outbox.emit(SIM_EVENT.AUDIO_UPDATE_BGM, 1, phase === 2 ? 1 : 0, state.level);
@@ -234,6 +236,7 @@ export function createCameraRig({
       ? clamp(bankInput * BANK_TILT_ANGLE + bankBias + turbBank, -1.52, 1.52)
       : clamp(-kin.shipVel.x * 0.024 - steer.x * 0.18 + bankBias + turbBank, -0.78, 0.78);
     const bankOmega = banking ? 13.5 : 10.5;
+    kin.bankAcc = bankOmega * bankOmega * (targetBank - kin.bank) - 2 * bankOmega * kin.bankVel;
     [kin.pitch, kin.pitchVel] = stepCriticallyDampedSpring(kin.pitch, kin.pitchVel, targetPitch, 10.5, dt);
     [kin.yaw, kin.yawVel] = stepCriticallyDampedSpring(kin.yaw, kin.yawVel, targetYaw, 10.5, dt);
     [kin.bank, kin.bankVel] = stepCriticallyDampedSpring(kin.bank, kin.bankVel, targetBank, bankOmega, dt);
@@ -256,8 +259,13 @@ export function createCameraRig({
     const desiredVx = sameDirBank ? baseVx * BANK_TURN_BOOST : baseVx;
     const desiredVy = applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6);
     const velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt);
+    const prevVx = kin.shipVel.x;
+    const prevVy = kin.shipVel.y;
     kin.shipVel.x = lerp(kin.shipVel.x, desiredVx, velAlpha);
     kin.shipVel.y = lerp(kin.shipVel.y, desiredVy, velAlpha);
+    const invDt = 1 / Math.max(dt, 1e-4);
+    kin.shipAccX = (kin.shipVel.x - prevVx) * invDt;
+    kin.shipAccY = (kin.shipVel.y - prevVy) * invDt;
     kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -26, 26);
     kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, baseFloor + 2.2, baseFloor + 20.5);
 

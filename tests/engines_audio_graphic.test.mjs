@@ -393,11 +393,14 @@ test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles,
   run(1.6);
   assert.equal(arwing.shipRoot.visible, false);
 
-  // 5. Screen-space barrel-roll refraction uniform projection (active in roll, zeroed idle/behind camera)
+  // 5. Screen-space barrel-roll & wing RCS air-jet refraction uniform projection
   const cinematicPass = {
     uniforms: {
       uRollWarp: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
       uRollWarpMeta: { value: new THREE.Vector4(1, 0, 16 / 9, 0) },
+      uRcsJet0: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0) },
+      uRcsJet1: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0) },
+      uRcsDir: { value: new THREE.Vector4(0, 1, 0, -1) },
     },
   };
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
@@ -407,17 +410,92 @@ test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles,
   camera.aspect = 16 / 9;
   camera.updateProjectionMatrix();
   state.rollTimer = 0;
+  kin.bankAcc = 0;
+  run(1.7);
+  assert.equal(arwing.rcsThrusters.mesh.visible, false);
   updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
   assert.equal(cinematicPass.uniforms.uRollWarp.value.w, 0);
+  assert.equal(cinematicPass.uniforms.uRcsJet0.value.w, 0);
+  assert.equal(cinematicPass.uniforms.uRcsJet1.value.w, 0);
 
-  state.rollTimer = 0.21;
+  // Wing bank +Z impulse fires L_UP (0) + R_DN (3) and projects both screen-space air-blast cones
+  kin.bankAcc = 180;
+  run(1.8);
+  const jp = arwing.rcsThrusters.uniforms.uJetPower.value;
+  assert.equal(arwing.rcsThrusters.mesh.visible, true);
+  assert.ok(jp[0] > 0.8);
+  assert.ok(jp[3] > 0.8);
+  assert.equal(jp[1], 0);
+  updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+  assert.ok(cinematicPass.uniforms.uRcsJet0.value.w > 0.8);
+  assert.ok(cinematicPass.uniforms.uRcsJet1.value.w > 0.8);
+
+  // Detached left wing cuts left RCS jet while right wing stays active; -Z bank flips to R_UP (2)
+  state.shipDamage.parts.wing_inner_l.detached = true;
+  kin.bankAcc = -180;
+  run(1.85);
+  assert.equal(jp[1], 0);
+  assert.ok(jp[2] > 0.8);
+  updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+  assert.ok(cinematicPass.uniforms.uRcsJet0.value.w > 0.8);
+  assert.equal(cinematicPass.uniforms.uRcsJet1.value.w, 0);
+  state.shipDamage.parts.wing_inner_l.detached = false;
+  kin.bankAcc = 0;
+
+  // Rapid strafe (+X -> SIDE_L[4]), climb (+Y -> L_DN[1] + R_DN[3]), brake (BRAKE[6,7]), boost (BOOST[8,9])
+  kin.shipAccX = 220;
+  kin.shipAccY = 180;
+  state.wasBraking = true;
+  kin.speedAcc = -180;
+  run(1.87);
+  assert.ok(jp[4] > 0.8);
+  assert.equal(jp[5], 0);
+  assert.ok(jp[1] > 0.8 && jp[3] > 0.8);
+  assert.ok(jp[6] > 0.8 && jp[7] > 0.8);
+  state.wasBraking = false;
+  state.wasBoosting = true;
+  kin.speedAcc = 220;
+  kin.shipAccX = -220;
+  kin.shipAccY = -180;
+  run(1.88);
+  assert.ok(jp[5] > 0.8);
+  assert.ok(jp[0] > 0.8 && jp[2] > 0.8);
+  assert.ok(jp[8] > 0.8 && jp[9] > 0.8);
+  state.wasBoosting = false;
+  kin.shipAccX = 0;
+  kin.shipAccY = 0;
+  kin.speedAcc = 0;
+
+  // Barrel roll ignition (p ~ 0.22) fires +rollDir couple, counter-brake (p ~ 0.76) fires opposite couple
   state.rollDuration = 0.42;
+  state.rollDir = 1;
+  state.rollTimer = 0.33;
+  run(1.9);
+  assert.ok(jp[0] > 0.5 && jp[3] > 0.5);
+  state.rollTimer = 0.1;
+  run(2.0);
+  assert.ok(jp[1] > 0.5 && jp[2] > 0.5);
+
+  // Mid-roll refraction projection + deflect flash
+  state.rollTimer = 0.21;
   state.rollDir = -1;
   state.rollDeflectFlash = 0.09;
+  run(2.05);
   updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
   assert.ok(cinematicPass.uniforms.uRollWarp.value.w > 0.8);
   assert.ok(cinematicPass.uniforms.uRollWarp.value.z > 0.08);
   assert.equal(cinematicPass.uniforms.uRollWarpMeta.value.x, -1);
+
+  // Behind camera -> zeroes screen-space projections cleanly
+  kin.bankAcc = 180;
+  state.rollTimer = 0;
+  run(2.1);
+  camera.position.set(0, 8.8, -40);
+  camera.lookAt(0, 6.5, -80);
+  camera.updateMatrixWorld(true);
+  updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+  assert.equal(cinematicPass.uniforms.uRcsJet0.value.w, 0);
+  assert.equal(cinematicPass.uniforms.uRcsJet1.value.w, 0);
 
   camera.position.set(0, 8.8, -40);
   camera.lookAt(0, 6.5, -100);

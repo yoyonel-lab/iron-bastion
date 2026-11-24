@@ -405,6 +405,10 @@ function buildGDiffuserBlades(rollSpinPivot, buckets, mats) {
     ]);
     cyanParts.push([new THREE.CircleGeometry(0.095, 12), [sx, sy + 0.02, 2.39], null, partId]);
 
+    // Lateral strafe RCS port collar embedded flush on G-Diffuser outer flank (+0 draw call)
+    const sideCollarGeo = new THREE.CylinderGeometry(0.056, 0.072, 0.05, 8);
+    frameParts.push([sideCollarGeo, [sx + side * 0.22, sy + 0.05, 0.45], [0, 0, -side * (Math.PI / 2)], partId]);
+
     // Articulated trailing-edge rudder integrated cleanly into lower-rear G-Diffuser blade
     const rudderPivot = new THREE.Group();
     rudderPivot.position.set(sx + side * 0.12, sy + 0.55, 2.12);
@@ -503,6 +507,14 @@ function buildCrankedMainWings(rollSpinPivot, buckets, mats) {
       null,
       tipId,
     ]);
+
+    // 3D-bis. Recessed Dorsal/Ventral Wing RCS Collars + Leading-Edge Retro-Brake Port (+0 draw call, merged into frameParts)
+    const rcsCollarGeo = new THREE.CylinderGeometry(0.062, 0.078, 0.042, 8);
+    frameParts.push([rcsCollarGeo, [side * 3.72, 0.125, 1.28], null, innerId]);
+    frameParts.push([rcsCollarGeo, [side * 3.72, 0.035, 1.28], [Math.PI, 0, 0], innerId]);
+    // Welded flush into swept inner-wing leading edge (LE at |x|=1.92 is y=-0.013, z=+0.076)
+    const brakeCollarGeo = new THREE.CylinderGeometry(0.056, 0.078, 0.11, 8);
+    frameParts.push([brakeCollarGeo, [side * 1.92, -0.013, 0.12], [-Math.PI / 2, -side * 0.46, 0], innerId]);
 
     // 3E. Articulated Trailing-Edge Aileron
     const aileronPivot = new THREE.Group();
@@ -783,6 +795,256 @@ function buildBarrelRollVortex(attitudePivot) {
 }
 
 /**
+ * SSOT 6-DOF RCS propulsion ports in `rollSpinPivot` local space:
+ * 0-3 wing roll/vertical jets, 4-5 lateral strafe jets, 6-7 forward retro-brake jets, 8-9 G-Diffuser boost jets.
+ */
+export const RCS_JET_SPECS = Object.freeze([
+  Object.freeze({
+    id: 'L_UP',
+    origin: [-3.72, 0.145, 1.28],
+    dir: [0, 1, 0],
+    wingPart: 'wing_inner_l',
+    lenMul: 1.0,
+    radMul: 1.0,
+  }),
+  Object.freeze({
+    id: 'L_DN',
+    origin: [-3.72, 0.015, 1.28],
+    dir: [0, -1, 0],
+    wingPart: 'wing_inner_l',
+    lenMul: 1.0,
+    radMul: 1.0,
+  }),
+  Object.freeze({
+    id: 'R_UP',
+    origin: [3.72, 0.145, 1.28],
+    dir: [0, 1, 0],
+    wingPart: 'wing_inner_r',
+    lenMul: 1.0,
+    radMul: 1.0,
+  }),
+  Object.freeze({
+    id: 'R_DN',
+    origin: [3.72, 0.015, 1.28],
+    dir: [0, -1, 0],
+    wingPart: 'wing_inner_r',
+    lenMul: 1.0,
+    radMul: 1.0,
+  }),
+  Object.freeze({
+    id: 'SIDE_L',
+    origin: [-1.36, 0.09, 0.45],
+    dir: [-1, 0, 0],
+    wingPart: 'gdiff_l',
+    lenMul: 0.92,
+    radMul: 0.92,
+  }),
+  Object.freeze({
+    id: 'SIDE_R',
+    origin: [1.36, 0.09, 0.45],
+    dir: [1, 0, 0],
+    wingPart: 'gdiff_r',
+    lenMul: 0.92,
+    radMul: 0.92,
+  }),
+  Object.freeze({
+    id: 'BRAKE_L',
+    origin: [-1.92, -0.013, 0.06],
+    dir: [-0.46, 0.08, -0.884],
+    wingPart: 'wing_inner_l',
+    lenMul: 1.65,
+    radMul: 1.22,
+  }),
+  Object.freeze({
+    id: 'BRAKE_R',
+    origin: [1.92, -0.013, 0.06],
+    dir: [0.46, 0.08, -0.884],
+    wingPart: 'wing_inner_r',
+    lenMul: 1.65,
+    radMul: 1.22,
+  }),
+  Object.freeze({
+    id: 'BOOST_L',
+    origin: [-1.12, 0.07, 2.4],
+    dir: [-0.14, 0.0, 0.99],
+    wingPart: 'gdiff_l',
+    lenMul: 2.05,
+    radMul: 1.38,
+  }),
+  Object.freeze({
+    id: 'BOOST_R',
+    origin: [1.12, 0.07, 2.4],
+    dir: [0.14, 0.0, 0.99],
+    wingPart: 'gdiff_r',
+    lenMul: 2.05,
+    radMul: 1.38,
+  }),
+]);
+
+const RCS_JET_VERT = /* glsl */ `
+  attribute float aJetIdx;
+  attribute vec3 aJetOrigin;
+  attribute vec3 aJetAxis;
+  attribute float aJetLayer;
+  uniform float uJetPower[10];
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vPower;
+  varying float vLayer;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+
+  float pickJetPower(float idx) {
+    if (idx < 0.5) return uJetPower[0];
+    if (idx < 1.5) return uJetPower[1];
+    if (idx < 2.5) return uJetPower[2];
+    if (idx < 3.5) return uJetPower[3];
+    if (idx < 4.5) return uJetPower[4];
+    if (idx < 5.5) return uJetPower[5];
+    if (idx < 6.5) return uJetPower[6];
+    if (idx < 7.5) return uJetPower[7];
+    if (idx < 8.5) return uJetPower[8];
+    return uJetPower[9];
+  }
+
+  void main() {
+    vUv = uv;
+    vLayer = aJetLayer;
+    float pwr = pickJetPower(aJetIdx);
+    vPower = pwr;
+    vec3 localOff = position - aJetOrigin;
+    vec3 pos = aJetOrigin;
+    if (pwr > 0.005) {
+      float flutter = 1.0 + 0.09 * sin(uTime * 86.0 + aJetIdx * 2.3 + uv.y * 5.0);
+      float lenScale = (0.58 + pwr * 1.95) * flutter;
+      float radScale = (0.72 + pwr * 0.48) * (1.0 + 0.04 * (flutter - 1.0));
+      float axial = dot(localOff, aJetAxis);
+      vec3 radial = localOff - aJetAxis * axial;
+      pos += aJetAxis * (axial * lenScale) + radial * radScale;
+    }
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    vViewPos = -mvPos.xyz;
+    vNormalView = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const RCS_JET_FRAG = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vPower;
+  varying float vLayer;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+
+  void main() {
+    if (vPower <= 0.005) discard;
+    vec3 n = normalize(vNormalView);
+    vec3 v = normalize(vViewPos);
+    float facing = pow(clamp(abs(dot(n, v)), 0.0, 1.0), 0.72);
+    float angleMask = mix(facing, mix(0.48, 1.0, facing), vLayer);
+    float y = vUv.y;
+
+    float nozzleFade = smoothstep(0.0, 0.09, y);
+    float tipFade = 1.0 - smoothstep(0.32, 1.0, y);
+    float stream = 0.62 + 0.38 * sin(vUv.x * 18.849556 + sin(y * 10.0) * 0.9 - uTime * 34.0);
+    float mach = 0.68 + 0.32 * cos(y * 25.1327 - uTime * 62.0);
+
+    // Cold ionized plasma/air jet (cyan-white, never orange/fire so damage embers remain unambiguous)
+    vec3 coreCol = vec3(0.92, 0.98, 1.0);
+    vec3 plumeCol = mix(vec3(0.58, 0.90, 1.0), vec3(0.18, 0.68, 0.98), smoothstep(0.08, 0.78, y));
+    vec3 col = mix(plumeCol, coreCol, clamp(vLayer * 0.85 + (1.0 - smoothstep(0.0, 0.28, y)) * 0.65, 0.0, 1.0));
+
+    float density = mix(stream * 0.56, mach * 0.95, vLayer) * nozzleFade * tipFade * angleMask;
+    float alpha = clamp(density * (0.42 + vPower * 0.58) * vPower, 0.0, 1.0);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col * alpha * (0.95 + vLayer * 0.38), alpha);
+  }
+`;
+
+const _rcsUp = new THREE.Vector3(0, 1, 0);
+const _rcsFlipAxis = new THREE.Vector3(1, 0, 0);
+const _rcsDirVec = new THREE.Vector3();
+const _rcsQuat = new THREE.Quaternion();
+const _rcsMat = new THREE.Matrix4();
+
+function appendRcsCone(target, coneGeo, spec, jetIdx, layerVal) {
+  const g = coneGeo.clone();
+  g.scale(spec.radMul || 1, spec.lenMul || 1, spec.radMul || 1);
+  _rcsDirVec.set(spec.dir[0], spec.dir[1], spec.dir[2]).normalize();
+  if (_rcsDirVec.y < -0.999) _rcsQuat.setFromAxisAngle(_rcsFlipAxis, Math.PI);
+  else _rcsQuat.setFromUnitVectors(_rcsUp, _rcsDirVec);
+  _rcsMat.makeRotationFromQuaternion(_rcsQuat);
+  g.applyMatrix4(_rcsMat);
+  g.translate(spec.origin[0], spec.origin[1], spec.origin[2]);
+  const nonIdx = g.index ? g.toNonIndexed() : g;
+  const pos = nonIdx.attributes.position.array;
+  const uv = nonIdx.attributes.uv.array;
+  const norm = nonIdx.attributes.normal.array;
+  const vCount = pos.length / 3;
+  for (let i = 0; i < vCount; i++) {
+    target.pos.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    target.norm.push(norm[i * 3], norm[i * 3 + 1], norm[i * 3 + 2]);
+    target.uv.push(uv[i * 2], uv[i * 2 + 1]);
+    target.jetIdx.push(jetIdx);
+    target.jetOrigin.push(spec.origin[0], spec.origin[1], spec.origin[2]);
+    target.jetAxis.push(_rcsDirVec.x, _rcsDirVec.y, _rcsDirVec.z);
+    target.jetLayer.push(layerVal);
+  }
+  g.dispose();
+  if (nonIdx !== g) nonIdx.dispose();
+}
+
+function buildWingRcsThrusters(rollSpinPivot) {
+  // CylinderGeometry(topR, bottomR, h): bottom (y=0 after translate) = tight nozzle throat, top (y=1) = flared blast
+  const outerCone = new THREE.CylinderGeometry(0.26, 0.042, 1.0, 10, 1, true);
+  outerCone.translate(0, 0.5, 0);
+  const innerCore = new THREE.CylinderGeometry(0.088, 0.028, 0.54, 8, 1, true);
+  innerCore.translate(0, 0.27, 0);
+
+  const acc = { pos: [], norm: [], uv: [], jetIdx: [], jetOrigin: [], jetAxis: [], jetLayer: [] };
+  for (let i = 0; i < RCS_JET_SPECS.length; i++) {
+    const spec = RCS_JET_SPECS[i];
+    appendRcsCone(acc, outerCone, spec, i, 0);
+    appendRcsCone(acc, innerCore, spec, i, 1);
+  }
+  outerCone.dispose();
+  innerCore.dispose();
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(acc.pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(acc.norm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv, 2));
+  geo.setAttribute('aJetIdx', new THREE.Float32BufferAttribute(acc.jetIdx, 1));
+  geo.setAttribute('aJetOrigin', new THREE.Float32BufferAttribute(acc.jetOrigin, 3));
+  geo.setAttribute('aJetAxis', new THREE.Float32BufferAttribute(acc.jetAxis, 3));
+  geo.setAttribute('aJetLayer', new THREE.Float32BufferAttribute(acc.jetLayer, 1));
+  geo.computeBoundingSphere();
+
+  const powerArr = new Float32Array(RCS_JET_SPECS.length);
+  const uniforms = {
+    uJetPower: { value: powerArr },
+    uTime: { value: 0 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: RCS_JET_VERT,
+    fragmentShader: RCS_JET_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  mat.customProgramCacheKey = () => 'arwing-wing-rcs-jets-v2';
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  rollSpinPivot.add(mesh);
+  return { mesh, mat, uniforms, powerArr, specs: RCS_JET_SPECS };
+}
+
+/**
  * 3-tier hierarchical Star Fox Arwing MK-IV rig (Star Fox Zero / 2026 HD Edition):
  * shipRoot (world pos + decoupled reticles) -> attitudePivot -> rollSpinPivot (isolated barrel roll).
  * Static hull/wing/sponson/frame parts are pre-merged by material with GPU `aPartId` masking (+0 draw calls).
@@ -882,11 +1144,12 @@ export function createArwingRig(textures = {}) {
     return trail;
   });
 
+  const rcsThrusters = buildWingRcsThrusters(rollSpinPivot);
   const rollVortex = buildBarrelRollVortex(attitudePivot);
   const rollRibbon = rollVortex.group;
   const hexMat = rollVortex.shroudMat;
 
-  freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails]);
+  freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails, rcsThrusters.mesh]);
 
   function syncDamageVisuals(shipDamage) {
     const parts = shipDamage?.parts;
@@ -952,6 +1215,7 @@ export function createArwingRig(textures = {}) {
     contrailMat,
     rollRibbon,
     rollVortex,
+    rcsThrusters,
     hexMat,
     reticleNear,
     reticleFar,

@@ -7,6 +7,7 @@ import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
+import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { SURFACE_HEX } from './palette.js';
 import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './materials.js';
@@ -26,15 +27,138 @@ const _ingress = { active: false, dx: 0, dy: 0, dz: 0, pitch: 0, scaleMul: 1 };
 const _ingressQuat = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const _warpProj = new THREE.Vector3();
+const _rcsWorldOrig = new THREE.Vector3();
+const _rcsWorldTip = new THREE.Vector3();
+
+function projectRcsJetToScreen(
+  spec,
+  power,
+  rollSpinPivot,
+  camera,
+  aspect,
+  halfFovTan,
+  shipScale,
+  outJet,
+  outDirArr,
+  dirOff
+) {
+  if (!spec || power <= 0.01) {
+    outJet.w = 0;
+    return;
+  }
+  _rcsWorldOrig.set(spec.origin[0], spec.origin[1], spec.origin[2]).applyMatrix4(rollSpinPivot.matrixWorld);
+  const jetLen = (0.72 + power * 1.9) * (spec.lenMul || 1);
+  _rcsWorldTip
+    .set(
+      spec.origin[0] + spec.dir[0] * jetLen,
+      spec.origin[1] + spec.dir[1] * jetLen,
+      spec.origin[2] + spec.dir[2] * jetLen
+    )
+    .applyMatrix4(rollSpinPivot.matrixWorld);
+  const camDist = camera.position.distanceTo(_rcsWorldOrig);
+  _rcsWorldOrig.project(camera);
+  _rcsWorldTip.project(camera);
+  if (_rcsWorldOrig.z > 1 || _rcsWorldOrig.z < -1) {
+    outJet.w = 0;
+    return;
+  }
+  const ux = (_rcsWorldOrig.x + 1) * 0.5;
+  const uy = (_rcsWorldOrig.y + 1) * 0.5;
+  const dx = ((_rcsWorldTip.x + 1) * 0.5 - ux) * aspect;
+  const dy = (_rcsWorldTip.y + 1) * 0.5 - uy;
+  const dLen = Math.hypot(dx, dy);
+  if (dLen > 1e-4) {
+    outDirArr[dirOff] = dx / dLen;
+    outDirArr[dirOff + 1] = dy / dLen;
+  }
+  const worldR = (0.75 + power * 1.55) * (spec.lenMul || 1) * shipScale;
+  const screenR = clamp(worldR / (2 * Math.max(2.0, camDist) * Math.max(0.1, halfFovTan)), 0.025, 0.26);
+  outJet.set(ux, uy, screenR, clamp(power, 0, 1));
+}
+
+const _rcsDirScratch = [0, 1, 0, -1];
+
+function pickTopTwoRcsJets(powerArr) {
+  let i0 = -1;
+  let p0 = 0.01;
+  let i1 = -1;
+  let p1 = 0.01;
+  for (let i = 0; i < powerArr.length; i++) {
+    const p = powerArr[i];
+    if (p > p0) {
+      i1 = i0;
+      p1 = p0;
+      i0 = i;
+      p0 = p;
+    } else if (p > p1) {
+      i1 = i;
+      p1 = p;
+    }
+  }
+  return { i0, p0, i1, p1 };
+}
+
+function updateRcsRefractionUniforms(cinematicPass, arwing, camera, state) {
+  const uJ0 = cinematicPass?.uniforms?.uRcsJet0?.value;
+  const uJ1 = cinematicPass?.uniforms?.uRcsJet1?.value;
+  const uDir = cinematicPass?.uniforms?.uRcsDir?.value;
+  if (!uJ0 || !uJ1 || !uDir) return;
+  const rcs = arwing?.rcsThrusters;
+  const caps = getStateCaps(state.fsm.current);
+  if (caps.dying || !caps.shipVisible || !rcs?.mesh?.visible || !arwing?.rollSpinPivot || !camera) {
+    uJ0.w = 0;
+    uJ1.w = 0;
+    return;
+  }
+  const pArr = rcs.uniforms.uJetPower.value;
+  const { i0, p0, i1, p1 } = pickTopTwoRcsJets(pArr);
+  arwing.shipRoot.updateMatrixWorld(true);
+  camera.updateMatrixWorld?.();
+  const aspect = camera.aspect || 16 / 9;
+  const halfFovTan = Math.tan((((camera.fov || 60) * Math.PI) / 180) * 0.5);
+  const shipScale = arwing.shipRoot.scale?.x || 0.68;
+
+  _rcsDirScratch[0] = 0;
+  _rcsDirScratch[1] = 1;
+  _rcsDirScratch[2] = 0;
+  _rcsDirScratch[3] = -1;
+  projectRcsJetToScreen(
+    i0 >= 0 ? RCS_JET_SPECS[i0] : null,
+    i0 >= 0 ? p0 : 0,
+    arwing.rollSpinPivot,
+    camera,
+    aspect,
+    halfFovTan,
+    shipScale,
+    uJ0,
+    _rcsDirScratch,
+    0
+  );
+  projectRcsJetToScreen(
+    i1 >= 0 ? RCS_JET_SPECS[i1] : null,
+    i1 >= 0 ? p1 : 0,
+    arwing.rollSpinPivot,
+    camera,
+    aspect,
+    halfFovTan,
+    shipScale,
+    uJ1,
+    _rcsDirScratch,
+    2
+  );
+  uDir.set(_rcsDirScratch[0], _rcsDirScratch[1], _rcsDirScratch[2], _rcsDirScratch[3]);
+}
 
 /**
- * Projects the Arwing's barrel-roll energy field into normalized screen space and drives
- * `CinematicLensPass`'s zero-extra-draw-call refraction & chromatic diffraction uniforms.
+ * Projects the Arwing's barrel-roll energy field and wing RCS air-jets into normalized screen space
+ * to drive `CinematicLensPass`'s zero-extra-draw-call refraction & chromatic diffraction uniforms.
  */
 export function updateRollRefractionUniforms(cinematicPass, arwing, camera, state) {
   const uWarp = cinematicPass?.uniforms?.uRollWarp?.value;
   const uMeta = cinematicPass?.uniforms?.uRollWarpMeta?.value;
   if (!uWarp || !uMeta) return;
+  uMeta.z = camera?.aspect || 16 / 9;
+  updateRcsRefractionUniforms(cinematicPass, arwing, camera, state);
   const caps = getStateCaps(state.fsm.current);
   if (caps.dying || !caps.shipVisible || state.rollTimer <= 0 || !arwing?.shipRoot || !camera) {
     uWarp.w = 0;
@@ -151,6 +275,63 @@ function updatePhaseShieldVisual(arwing, state, dying, liveTime) {
   arwing.rollRibbon.visible = false;
 }
 
+function computeAccSignal(val, deadzone, span) {
+  const v = val || 0;
+  const mag = Math.abs(v);
+  if (mag <= deadzone) return 0;
+  return Math.sign(v) * clamp((mag - deadzone) / span, 0, 1);
+}
+
+function computeRcsRollTorque(kin, state) {
+  if (state.rollTimer > 0) {
+    const rollDur = state.rollDuration || state.shipDamage?.perf?.rollDuration || 0.42;
+    const p = clamp(1 - state.rollTimer / rollDur, 0, 1);
+    const dir = state.rollDir >= 0 ? 1 : -1;
+    if (p < 0.44) return dir * Math.pow(Math.sin((p / 0.44) * Math.PI), 0.62);
+    if (p > 0.56 && p < 0.98) return -dir * Math.pow(Math.sin(((p - 0.56) / 0.42) * Math.PI), 0.68) * 0.82;
+    return 0;
+  }
+  return computeAccSignal(kin.bankAcc, 22, 135);
+}
+
+function updateWingRcsVisuals(arwing, kin, state, dying, liveTime) {
+  const rcs = arwing.rcsThrusters;
+  if (!rcs?.uniforms) return;
+  const pArr = rcs.uniforms.uJetPower.value;
+  if (dying) {
+    pArr.fill(0);
+    rcs.mesh.visible = false;
+    return;
+  }
+  const roll = computeRcsRollTorque(kin, state);
+  const lat = computeAccSignal(kin.shipAccX, 42, 175);
+  const vert = computeAccSignal(kin.shipAccY, 36, 135);
+  const speedAcc = kin.speedAcc || 0;
+  const brakePwr = state.wasBraking ? clamp(0.48 + clamp(-speedAcc / 210, 0, 1) * 0.52, 0, 1) : 0;
+  const boostPwr = state.wasBoosting ? clamp(0.55 + clamp(speedAcc / 260, 0, 1) * 0.45, 0, 1) : 0;
+
+  // Newton's 3rd law 6-DOF superposition across the 10 thruster ports
+  pArr[0] = clamp(Math.max(0, roll) + Math.max(0, -vert), 0, 1); // L_UP: roll left (+Z) or dive (-Y)
+  pArr[1] = clamp(Math.max(0, -roll) + Math.max(0, vert), 0, 1); // L_DN: roll right (-Z) or climb (+Y)
+  pArr[2] = clamp(Math.max(0, -roll) + Math.max(0, -vert), 0, 1); // R_UP: roll right (-Z) or dive (-Y)
+  pArr[3] = clamp(Math.max(0, roll) + Math.max(0, vert), 0, 1); // R_DN: roll left (+Z) or climb (+Y)
+  pArr[4] = Math.max(0, lat); // SIDE_L: rapid strafe right (+X)
+  pArr[5] = Math.max(0, -lat); // SIDE_R: rapid strafe left (-X)
+  pArr[6] = brakePwr; // BRAKE_L
+  pArr[7] = brakePwr; // BRAKE_R
+  pArr[8] = boostPwr; // BOOST_L
+  pArr[9] = boostPwr; // BOOST_R
+
+  const parts = state.shipDamage?.parts;
+  let active = false;
+  for (let i = 0; i < RCS_JET_SPECS.length; i++) {
+    if (parts?.[RCS_JET_SPECS[i].wingPart]?.detached) pArr[i] = 0;
+    if (pArr[i] > 0.01) active = true;
+  }
+  rcs.mesh.visible = active;
+  if (active) rcs.uniforms.uTime.value = liveTime;
+}
+
 function updateArwingContrails(arwing, thrustNorm, dying, state) {
   if (!arwing.contrailMat) return;
   const rolling = !dying && state.rollTimer > 0;
@@ -210,6 +391,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
   }
   updatePhaseShieldVisual(arwing, state, dying, liveTime);
+  updateWingRcsVisuals(arwing, kin, state, dying, liveTime);
   updateArwingContrails(arwing, thrustNorm, dying, state);
   updateArwingReticles(arwing, kin, state, caps.canFire);
 }
@@ -619,6 +801,7 @@ export function createGraphicEngine({
     showTemp(arwing?.rollRibbon);
     showTemp(arwing?.rollVortex?.disc);
     showTemp(arwing?.rollVortex?.shroud);
+    showTemp(arwing?.rcsThrusters?.mesh);
     if (includeFractureStubs && arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
     showTargets(waterVfx.compileTargets);
     showTargets(contactAo.compileTargets);
