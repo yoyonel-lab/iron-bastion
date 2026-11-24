@@ -134,15 +134,50 @@ tasks:
     cmds:
       - node ./scripts/verify_replay_adb.mjs {{.CLI_ARGS}}
 
+  obs:check:
+    desc: Vérifier les prérequis d'enregistrement OBS Studio (obs, obs-websocket, VA-API, X11, PipeWire, ffmpeg)
+    cmds:
+      - node ./scripts/record_obs.mjs --mode check
+
   replay:video:
-    desc: Enregistrer une vidéo déterministe MP4/WebM d'un replay 100% ingame (TARGET=sector1|sector2|sector3|campaign|all, FPS=60|30, FORMAT=mp4|webm)
+    desc: Enregistrer une vidéo 1080p60 + audio isolé via OBS Studio d'un replay 100% (TARGET=sector1|sector2|sector3|campaign|all, WIDTH=1920, HEIGHT=1080, FPS=60, FORMAT=mp4|mkv, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=vbr|cqp, BITRATE=12000, MAXRATE=16000, AUDIO=isolated|desktop|off, ANALYSIS=0|1, BACKGROUND=1|0)
     vars:
       TARGET: '{{.TARGET | default "sector1"}}'
+      WIDTH: '{{.WIDTH | default "1920"}}'
+      HEIGHT: '{{.HEIGHT | default "1080"}}'
       FPS: '{{.FPS | default "60"}}'
       FORMAT: '{{.FORMAT | default "mp4"}}'
+      ENCODER: '{{.ENCODER | default "vaapi"}}'
+      RATE_CONTROL: '{{.RATE_CONTROL | default "vbr"}}'
+      BITRATE: '{{.BITRATE | default "12000"}}'
+      MAXRATE: '{{.MAXRATE | default "16000"}}'
+      AUDIO: '{{.AUDIO | default "isolated"}}'
+      MONITOR_AUDIO: '{{.MONITOR_AUDIO | default "0"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+      BACKGROUND: '{{.BACKGROUND | default "1"}}'
       VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
     cmds:
-      - node ./scripts/record_replay_video.mjs --target "{{.TARGET}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+      - node ./scripts/record_obs.mjs --mode replay --target "{{.TARGET}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --rate-control "{{.RATE_CONTROL}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --analysis "{{.ANALYSIS}}" --background "{{.BACKGROUND}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+
+  record:run:
+    aliases: [play:record]
+    desc: Enregistrer un run live/manuel en 1080p60 + audio isolé via OBS Studio (NAME="", QUERY="", WIDTH=1920, HEIGHT=1080, FPS=60, FORMAT=mp4|mkv, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=vbr|cqp, BITRATE=12000, MAXRATE=16000, MONITOR_AUDIO=1|0)
+    vars:
+      NAME: '{{.NAME | default ""}}'
+      QUERY: '{{.QUERY | default ""}}'
+      WIDTH: '{{.WIDTH | default "1920"}}'
+      HEIGHT: '{{.HEIGHT | default "1080"}}'
+      FPS: '{{.FPS | default "60"}}'
+      FORMAT: '{{.FORMAT | default "mp4"}}'
+      ENCODER: '{{.ENCODER | default "vaapi"}}'
+      RATE_CONTROL: '{{.RATE_CONTROL | default "vbr"}}'
+      BITRATE: '{{.BITRATE | default "12000"}}'
+      MAXRATE: '{{.MAXRATE | default "16000"}}'
+      AUDIO: '{{.AUDIO | default "isolated"}}'
+      MONITOR_AUDIO: '{{.MONITOR_AUDIO | default "1"}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/record_obs.mjs --mode live --name "{{.NAME}}" --query "{{.QUERY}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --rate-control "{{.RATE_CONTROL}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
 
   replay:watch:
     aliases: [play:replay]

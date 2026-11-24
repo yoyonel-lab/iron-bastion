@@ -158,39 +158,70 @@ function cleanupChrome(chrome, userDataDir, ws) {
   }
 }
 
+function buildChromeArgs(
+  url,
+  viewport,
+  userDataDir,
+  { gpu, headless, fullscreen, appMode, windowClass, extraFlags }
+) {
+  const gpuFlags =
+    gpu === 'vulkan'
+      ? ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan']
+      : ['--use-gl=angle', '--use-angle=swiftshader'];
+  const sandboxFlags = headless ? ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox'] : [];
+  const args = [
+    ...sandboxFlags,
+    '--no-first-run',
+    '--no-default-browser-check',
+    `--user-data-dir=${userDataDir}`,
+    ...gpuFlags,
+    '--enable-webgl',
+    `--window-size=${viewport.width},${viewport.height}`,
+    '--remote-debugging-port=0',
+    ...(fullscreen ? ['--start-fullscreen'] : []),
+    ...(windowClass ? [`--class=${windowClass}`] : []),
+    ...extraFlags,
+    appMode ? `--app=${url}` : url,
+  ];
+  return args;
+}
+
 /**
- * Opens a headless Chromium (SwiftShader or Vulkan WebGL) session over CDP.
+ * Opens a Chromium (SwiftShader or Vulkan WebGL) session over CDP.
+ * Supports both headless CI mode (default) and visible `--app` window mode for OBS capture.
  * `viewport` = { width, height, mobile, touch }.
  */
 export async function openSession(
   url,
   label,
   viewport,
-  { urlMatch = 'index.html', onConsole = null, gpu = 'swiftshader' } = {}
+  {
+    urlMatch = 'index.html',
+    onConsole = null,
+    gpu = 'swiftshader',
+    headless = true,
+    fullscreen = false,
+    appMode = false,
+    windowClass = null,
+    extraFlags = [],
+    env = null,
+    emulateMetrics = true,
+  } = {}
 ) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
   const stderrChunks = [];
-  const gpuFlags =
-    gpu === 'vulkan'
-      ? ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan']
-      : ['--use-gl=angle', '--use-angle=swiftshader'];
-  const chrome = spawn(
-    'google-chrome',
-    [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu-sandbox',
-      '--no-first-run',
-      '--no-default-browser-check',
-      `--user-data-dir=${userDataDir}`,
-      ...gpuFlags,
-      '--enable-webgl',
-      `--window-size=${viewport.width},${viewport.height}`,
-      '--remote-debugging-port=0',
-      url,
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'] }
-  );
+  const chromeArgs = buildChromeArgs(url, viewport, userDataDir, {
+    gpu,
+    headless,
+    fullscreen,
+    appMode,
+    windowClass,
+    extraFlags,
+  });
+  const chrome = spawn('google-chrome', chromeArgs, {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: env ? { ...process.env, ...env } : process.env,
+  });
 
   let target;
   try {
@@ -208,18 +239,20 @@ export async function openSession(
   await client.call('Page.enable');
   await client.call('Network.enable');
   await client.call('Log.enable');
-  await client.call('Emulation.setDeviceMetricsOverride', {
-    width: viewport.width,
-    height: viewport.height,
-    deviceScaleFactor: 1,
-    mobile: Boolean(viewport.mobile),
-  });
+  if (emulateMetrics) {
+    await client.call('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: 1,
+      mobile: Boolean(viewport.mobile),
+    });
+  }
   if (viewport.touch) {
     await client.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   }
 
   const close = () => cleanupChrome(chrome, userDataDir, ws);
-  return { ...client, close };
+  return { ...client, close, chrome };
 }
 
 export async function waitForGame(evalJS) {
