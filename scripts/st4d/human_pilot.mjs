@@ -456,10 +456,10 @@ function probeBossVolley(g, b) {
 
 function dodgeBossBeam(b, shipPos, x) {
   if (!b.beamGroup) return x;
-  const active = b.beamState === 'FIRE' || (b.beamState === 'CHARGE' && b.beamTimer < 0.78);
-  if (!active || Math.abs(x - b.beamTarget.x) >= 9.5) return x;
-  const side = shipPos.x >= b.beamTarget.x ? 1 : -1;
-  return clamp(b.beamTarget.x + side * 12.0, -23, 23);
+  const active = b.beamState === 'FIRE' || (b.beamState === 'CHARGE' && b.beamTimer < 0.85);
+  if (!active || (Math.abs(x - b.beamTarget.x) >= 10.5 && Math.abs(shipPos.x - b.beamTarget.x) >= 10.5)) return x;
+  const side = escapeSide(b.beamTarget.x, shipPos.x);
+  return clamp(b.beamTarget.x + side * 13.5, -23, 23);
 }
 
 function escapeSide(hazardX, shipX) {
@@ -472,10 +472,11 @@ function dodgeBoaHead(b, shipPos, x, y) {
   if (!b.headGroup) return null;
   b.headGroup.getWorldPosition(_vPos);
   if (_vPos.z <= -34) return null;
-  const nearShip = Math.hypot(_vPos.x - shipPos.x, _vPos.y - shipPos.y) < 12.0;
-  const nearGoal = Math.hypot(_vPos.x - x, _vPos.y - y) < 10.0;
+  const nearShip = Math.hypot(_vPos.x - shipPos.x, _vPos.y - shipPos.y) < 13.5;
+  const nearGoal = Math.hypot(_vPos.x - x, _vPos.y - y) < 11.0;
   if (!nearShip && !nearGoal) return null;
-  return { x, y: 19.5 };
+  const side = escapeSide(_vPos.x, shipPos.x);
+  return { x: clamp(_vPos.x + side * 14.0, -23, 23), y: 19.8 };
 }
 
 function dodgeBoaConstrict(b, shipPos, x, y) {
@@ -484,8 +485,9 @@ function dodgeBoaConstrict(b, shipPos, x, y) {
   for (let i = 0; i < b.spineSegments.length; i++) {
     b.spineSegments[i].group.getWorldPosition(_vPos);
     if (_vPos.z <= -22) continue;
-    if (Math.hypot(_vPos.x - shipPos.x, _vPos.y - shipPos.y) < 8.5 || Math.hypot(_vPos.x - x, _vPos.y - y) < 7.8) {
-      return { x, y: 19.5 };
+    if (Math.hypot(_vPos.x - shipPos.x, _vPos.y - shipPos.y) < 9.2 || Math.hypot(_vPos.x - x, _vPos.y - y) < 8.4) {
+      const side = escapeSide(_vPos.x, shipPos.x);
+      return { x: clamp(_vPos.x + side * 10.5, -23, 23), y: 19.5 };
     }
   }
   return { x, y };
@@ -495,10 +497,12 @@ function dodgeBoaBody(b, shipPos, x, y) {
   if (!b.isSerpentine) return { x, y };
   if (b.atkState === 'CONSTRICT') return dodgeBoaConstrict(b, shipPos, x, y);
   if (b.atkState !== 'WINDUP' && b.atkState !== 'LUNGE') return { x, y };
-  if (Math.abs(x - b.strikeAimX) >= 10.5 || Math.abs(y - b.strikeAimY) >= 6.5) return { x, y };
+  const goalInZone = Math.abs(x - b.strikeAimX) < 10.5 && Math.abs(y - b.strikeAimY) < 6.5;
+  const shipInZone = Math.abs(shipPos.x - b.strikeAimX) < 11.5 && Math.abs(shipPos.y - b.strikeAimY) < 7.5;
+  if (!goalInZone && !shipInZone) return { x, y };
   const side = escapeSide(b.strikeAimX, shipPos.x);
   return {
-    x: clamp(b.strikeAimX + side * 13.0, -23, 23),
+    x: clamp(b.strikeAimX + side * 13.5, -23, 23),
     y: clamp(b.strikeAimY > 11 ? 4.5 : 17.5, 3.0, 19.5),
   };
 }
@@ -670,6 +674,10 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
     : shouldFireBoss(b, tgt, g.kin.shipPos, volley, aimErr, barbettesLeft);
   const wantLock = Boolean(cfg.useLock && barbettesLeft === 0 && tgt && aimErr > 4.5);
   const guardCore = barbettesLeft > 0 && b.subPhase === 'B' && (volley.hitsCore || coreRisk);
+  const beamActive = Boolean(
+    b.beamGroup && (b.beamState === 'FIRE' || (b.beamState === 'CHARGE' && b.beamTimer < 0.78))
+  );
+  const safeRollDir = !bolt.threat ? 0 : beamActive ? -escapeSide(b.beamTarget.x, g.kin.shipPos.x) : bolt.rollDir;
   return {
     rawSx,
     rawSy,
@@ -677,7 +685,7 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
     wantBrake: false,
     wantLock,
     wantBomb: false,
-    rollDir: bolt.threat ? bolt.rollDir : 0,
+    rollDir: safeRollDir,
     decision: buildBossDecision(b, tgt, safe, bolt, dodging, guardCore),
   };
 }
