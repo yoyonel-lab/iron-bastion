@@ -836,6 +836,39 @@ export function createStaticShadowSystem(renderer, settings) {
     return boxes;
   }
 
+  function collectPeriodicTightBounds(rec, plateauY) {
+    // Light Frustum Optimization for periodic 355m corridor: tighten X & Y from active sector casters
+    // unioned with playable corridor receivers, keeping Z locked to 355m periodic span for seamless wrap.
+    let minX = -36;
+    let maxX = 36;
+    let minY = plateauY - 1;
+    let maxY = plateauY + 12;
+    for (let i = 0; i < rec.batches.length; i++) {
+      const b = rec.batches[i];
+      if (!b.inst.visible || b.inst.count <= 0) continue;
+      for (let k = 0; k < b.inst.count; k++) {
+        b.inst.getMatrixAt(k, _tmpMat4);
+        const wb = b.localBox.clone().applyMatrix4(_tmpMat4);
+        minX = Math.min(minX, wb.min.x);
+        maxX = Math.max(maxX, wb.max.x);
+        minY = Math.min(minY, wb.min.y);
+        maxY = Math.max(maxY, wb.max.y);
+      }
+    }
+    return {
+      minX: Math.max(-56, minX),
+      maxX: Math.min(46, maxX),
+      minY: Math.max(plateauY - 2, minY),
+      maxY: Math.min(plateauY + 38, maxY),
+      minZ: CORRIDOR_SHADOW_MIN_Z,
+      maxZ: CORRIDOR_SHADOW_MAX_Z,
+      casterPadSun: 4,
+      receiverPadFar: 4,
+      mapWidth: renderTarget.width,
+      mapHeight: renderTarget.height,
+    };
+  }
+
   function executeBake(rec, { periodic, plateauY, arenaSettled, isScrolling, alpha }) {
     if (!renderTarget) return;
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -870,18 +903,7 @@ export function createStaticShadowSystem(renderer, settings) {
     }
 
     const fit = periodic
-      ? fitCorridorOrthoCamera(shadowCamera, basis, {
-          minX: -54,
-          maxX: 44,
-          minY: plateauY - 1,
-          maxY: plateauY + 34,
-          minZ: CORRIDOR_SHADOW_MIN_Z,
-          maxZ: CORRIDOR_SHADOW_MAX_Z,
-          casterPadSun: 6,
-          receiverPadFar: 6,
-          mapWidth: renderTarget.width,
-          mapHeight: renderTarget.height,
-        })
+      ? fitCorridorOrthoCamera(shadowCamera, basis, collectPeriodicTightBounds(rec, plateauY))
       : fitOrientedArenaOrthoCamera(shadowCamera, basis, collectArenaTightWorldBoxes(rec, plateauY), {
           mapWidth: renderTarget.width,
           mapHeight: renderTarget.height,

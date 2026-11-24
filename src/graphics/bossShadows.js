@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { projectBoxCornersLight } from '../core/shadowFrustumObb.js';
 
 const _tmpMat4 = new THREE.Matrix4();
 const _localMat4 = new THREE.Matrix4();
@@ -78,6 +79,7 @@ export function buildIronBastionShadowProxyGeometry() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
   geo.setIndex(new THREE.BufferAttribute(new Uint16Array(indices), 1));
+  geo.computeBoundingBox();
   geo.computeBoundingSphere();
   return geo;
 }
@@ -134,6 +136,7 @@ export function buildGoliathShadowProxyGeometry() {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
   geo.setIndex(new THREE.BufferAttribute(new Uint16Array(indices), 1));
+  geo.computeBoundingBox();
   geo.computeBoundingSphere();
   return geo;
 }
@@ -280,6 +283,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
   ironMesh.frustumCulled = false;
   ironMesh.matrixAutoUpdate = false;
   const ironTris = Math.round((ironGeo.index ? ironGeo.index.count : ironGeo.attributes.position.count) / 3);
+  const ironSpan = Math.ceil(ironGeo.boundingSphere.radius * 2 + 2.0);
 
   const goliathGeo = buildGoliathShadowProxyGeometry();
   const goliathMesh = new THREE.Mesh(goliathGeo, depthMat);
@@ -289,6 +293,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
   const goliathTris = Math.round(
     (goliathGeo.index ? goliathGeo.index.count : goliathGeo.attributes.position.count) / 3
   );
+  const goliathSpan = Math.ceil(goliathGeo.boundingSphere.radius * 2 + 2.0);
 
   const boaGeo = buildBoaShadowProxyGeometry();
   const boaInst = new THREE.InstancedMesh(boaGeo, depthMat, 20);
@@ -361,16 +366,16 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       ironMesh.matrix.copy(boss.carrierHull.matrixWorld);
       ironMesh.matrixWorld.copy(boss.carrierHull.matrixWorld);
       ironMesh.visible = true;
-      const p = projectPointLight(_posVec, basis);
+      const proj = projectBoxCornersLight(ironGeo.boundingBox, boss.carrierHull.matrixWorld, basis);
       const fit = fitBossOrthoCamera(bossCamera, basis, {
-        uMid: p.u,
-        vMid: p.v,
-        zMin: p.z - 26,
-        zMax: p.z + 26,
-        maxCasterY: _posVec.y + 24,
+        uMid: (proj.uMin + proj.uMax) * 0.5,
+        vMid: (proj.vMin + proj.vMax) * 0.5,
+        zMin: proj.zMin,
+        zMax: proj.zMax,
+        maxCasterY: proj.maxY,
         plateauY,
-        spanU: 64,
-        spanV: 64,
+        spanU: ironSpan,
+        spanV: ironSpan,
         mapSize: targetSize,
       });
       return { fit, triangles: ironTris, objects: 1, fade };
@@ -384,16 +389,16 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       goliathMesh.matrix.copy(canyonBoss.hullRig.matrixWorld);
       goliathMesh.matrixWorld.copy(canyonBoss.hullRig.matrixWorld);
       goliathMesh.visible = true;
-      const p = projectPointLight(_posVec, basis);
+      const proj = projectBoxCornersLight(goliathGeo.boundingBox, canyonBoss.hullRig.matrixWorld, basis);
       const fit = fitBossOrthoCamera(bossCamera, basis, {
-        uMid: p.u,
-        vMid: p.v,
-        zMin: p.z - 14,
-        zMax: p.z + 14,
-        maxCasterY: _posVec.y + 12,
+        uMid: (proj.uMin + proj.uMax) * 0.5,
+        vMid: (proj.vMin + proj.vMax) * 0.5,
+        zMin: proj.zMin,
+        zMax: proj.zMax,
+        maxCasterY: proj.maxY,
         plateauY,
-        spanU: 40,
-        spanV: 40,
+        spanU: goliathSpan,
+        spanV: goliathSpan,
         mapSize: targetSize,
       });
       return { fit, triangles: goliathTris, objects: 1, fade };
@@ -404,8 +409,8 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       if (boa.count === 0) return null;
       const fade = computeBossHorizonFade(boa.minWorldZ);
       if (fade <= 0.005) return null;
-      const spanU = Math.max(58, Math.ceil((boa.uMax - boa.uMin + 10) / 8) * 8);
-      const spanV = Math.max(66, Math.ceil((boa.vMax - boa.vMin + 10) / 8) * 8);
+      const spanU = Math.max(40, Math.ceil((boa.uMax - boa.uMin + 4) / 4) * 4);
+      const spanV = Math.max(44, Math.ceil((boa.vMax - boa.vMin + 4) / 4) * 4);
       const fit = fitBossOrthoCamera(bossCamera, basis, {
         uMid: (boa.uMin + boa.uMax) * 0.5,
         vMid: (boa.vMin + boa.vMax) * 0.5,

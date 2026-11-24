@@ -4,7 +4,12 @@ import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
 import { SUN_DIR } from '../src/core/math.js';
-import { computeConvexHull2D, computeMinAreaObb2D, rotateLightBasis } from '../src/core/shadowFrustumObb.js';
+import {
+  computeConvexHull2D,
+  computeMinAreaObb2D,
+  rotateLightBasis,
+  projectBoxCornersLight,
+} from '../src/core/shadowFrustumObb.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
@@ -137,6 +142,14 @@ test('wrapCorridorZ and fitCorridorOrthoCamera snap cleanly to texel lattice', (
   );
   assert.ok(arenaFit.texelU > 0.04 && arenaFit.texelU < 0.25);
   assert.ok(arenaFit.obbEfficiency <= 1.01);
+
+  const proj = projectBoxCornersLight(
+    new THREE.Box3(new THREE.Vector3(-4, -2, -6), new THREE.Vector3(4, 2, 6)),
+    new THREE.Matrix4().makeTranslation(10, 5, -20),
+    basis
+  );
+  assert.ok(proj.uMax > proj.uMin && proj.vMax > proj.vMin && proj.zMax > proj.zMin);
+  assert.ok(Math.abs(proj.maxY - 7) < 1e-5);
 });
 
 test('resolveStaticShadowSpec maps presets to exact VRAM/PCF budgets', () => {

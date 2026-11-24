@@ -115,6 +115,8 @@ export function computeMinAreaObb2D(points, targetAspect = 1.0) {
   };
 }
 
+const _cornerVec = new THREE.Vector3();
+
 /** Rotates an orthonormal light basis `(uRight, vUp, zBack)` in-plane around `zBack` by `angleRad`. */
 export function rotateLightBasis(basis, angleRad) {
   if (!angleRad || Math.abs(angleRad) < 1e-6) {
@@ -125,4 +127,30 @@ export function rotateLightBasis(basis, angleRad) {
   const uRight = new THREE.Vector3().addScaledVector(basis.uRight, c).addScaledVector(basis.vUp, s).normalize();
   const vUp = new THREE.Vector3().addScaledVector(basis.uRight, -s).addScaledVector(basis.vUp, c).normalize();
   return { uRight, vUp, zBack: basis.zBack.clone() };
+}
+
+/** Projects all 8 corners of a local-space Box3 transformed by `matWorld` into orthonormal light-space bounds. */
+export function projectBoxCornersLight(box3, matWorld, basis) {
+  const { min, max } = box3;
+  let uMin = Infinity;
+  let uMax = -Infinity;
+  let vMin = Infinity;
+  let vMax = -Infinity;
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    _cornerVec.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).applyMatrix4(matWorld);
+    maxY = Math.max(maxY, _cornerVec.y);
+    const u = _cornerVec.x * basis.uRight.x + _cornerVec.y * basis.uRight.y + _cornerVec.z * basis.uRight.z;
+    const v = _cornerVec.x * basis.vUp.x + _cornerVec.y * basis.vUp.y + _cornerVec.z * basis.vUp.z;
+    const z = _cornerVec.x * basis.zBack.x + _cornerVec.y * basis.zBack.y + _cornerVec.z * basis.zBack.z;
+    uMin = Math.min(uMin, u);
+    uMax = Math.max(uMax, u);
+    vMin = Math.min(vMin, v);
+    vMax = Math.max(vMax, v);
+    zMin = Math.min(zMin, z);
+    zMax = Math.max(zMax, z);
+  }
+  return { uMin, uMax, vMin, vMax, zMin, zMax, maxY };
 }
