@@ -29,6 +29,19 @@ const axisX = (k) =>
   (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
 const axisY = (k) =>
   (k.has('KeyW') || k.has('KeyZ') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+const bankAxis = (k) => (k.has('KeyQ') ? 1 : 0) - (k.has('KeyE') ? 1 : 0);
+
+/**
+ * Arbitrates wing-bank tilt sources (`+1` = bank left / `KeyQ` / `LB`, `-1` = bank right / `KeyE` / `RB`)
+ * with strict priority: keyboard > touch > gamepad. Returns `-1 | 0 | 1`.
+ */
+export function resolveBankInput(keys, state) {
+  const k = bankAxis(keys);
+  if (k !== 0) return k;
+  if (state.touchBank) return state.touchBank > 0 ? 1 : -1;
+  if (state.padBank) return state.padBank > 0 ? 1 : -1;
+  return 0;
+}
 
 /**
  * Arbitrates steering sources with a strict priority: keyboard > touch stick > gamepad > mouse aim.

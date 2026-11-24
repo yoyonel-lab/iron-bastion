@@ -299,6 +299,11 @@ export function createSimulation({
     if (state.invulnTimer > 0) state.invulnTimer = Math.max(0, state.invulnTimer - simDt);
     if (state.terrainInvulnTimer > 0) state.terrainInvulnTimer = Math.max(0, state.terrainInvulnTimer - simDt);
     if (state.rollCooldown > 0) state.rollCooldown = Math.max(0, state.rollCooldown - simDt);
+    if (state.bankTapTimer > 0) {
+      state.bankTapTimer = Math.max(0, state.bankTapTimer - simDt);
+      if (state.bankTapTimer === 0) state.bankTapDir = 0;
+    }
+    if (state.rollDeflectFlash > 0) state.rollDeflectFlash = Math.max(0, state.rollDeflectFlash - simDt);
     if (state.shipDamage?.commsCooldown > 0) {
       state.shipDamage.commsCooldown = Math.max(0, state.shipDamage.commsCooldown - simDt);
     }

@@ -2,7 +2,7 @@ import { blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
 import {
-  triggerBarrelRoll,
+  pressBankButton,
   releaseHomingLock,
   photoNextTarget,
   photoResetView,
@@ -159,7 +159,7 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
   return false;
 }
 
-function handleCombatKey(e, ctx) {
+function handleCombatKey(e, ctx, isFreshPress = true) {
   const { state, kin, sound, sim, haptics } = ctx;
   const caps = getStateCaps(state.fsm.current);
   if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
@@ -168,7 +168,7 @@ function handleCombatKey(e, ctx) {
     return;
   }
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
-    triggerBarrelRoll(e.code, state, kin, sound, haptics);
+    if (isFreshPress) pressBankButton(e.code, state, kin, sound, haptics);
   } else if (e.code === 'KeyB' && e.shiftKey) {
     sim.enterPhase2Boss();
   } else if ((e.code === 'KeyB' && !e.shiftKey) || e.code === 'KeyL') {
@@ -241,7 +241,11 @@ function applyKeyboardLabels(doc, isAzerty) {
   const steerEl = doc.getElementById('ctrl-steer-kbd');
   const rollEl = doc.getElementById('ctrl-roll-kbd');
   if (steerEl) steerEl.textContent = isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS';
-  if (rollEl) rollEl.textContent = isAzerty ? 'A / E (AZERTY)' : 'Q / E (QWERTY) \u00b7 A / E (AZERTY)';
+  if (rollEl) {
+    rollEl.textContent = isAzerty
+      ? 'A / E (AZERTY) [Hold / 2\u00d7]'
+      : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]';
+  }
 }
 
 /** Detects AZERTY layout via Keyboard API or French locale fallback and updates start-screen labels. */
@@ -266,6 +270,8 @@ export function clearTransientInputs(keys, state) {
   state.rmbHeld = false;
   state.rmbHoldTime = 0;
   state.rollBufferTimer = 0;
+  state.bankTapTimer = 0;
+  state.bankTapDir = 0;
   state.lockedTarget = null;
   state.lockedTargetGen = 0;
   state.mouseX = 0;
@@ -278,12 +284,13 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
   syncKeyboardLayoutLabels();
 
   window.addEventListener('keydown', (e) => {
+    const wasDown = keys.has(e.code);
     keys.add(e.code);
     if (handleGlobalShortcut(e, state, sound, photo, ui)) return;
     if (ui.isSettingsOpen?.()) return;
     if (handleMenuKey(e, state, sim)) return;
     if (handlePhotoKey(e, state, photo, sound)) return;
-    handleCombatKey(e, ctx);
+    handleCombatKey(e, ctx, !e.repeat && !wasDown);
   });
 
   window.addEventListener('keyup', (e) => {

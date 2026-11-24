@@ -716,13 +716,13 @@ export function createCombatSystem({
 
   function handleInvulnOrDeflect(isTerrain, kind, hitPos) {
     if (isPhaseInvulnerable(state) || state.invulnTimer > 5) return true;
-    if (!isTerrain && state.rollTimer > 0) {
+    const canDeflect = kind === 'projectile' || kind === 'boss_bolt';
+    if (!isTerrain && canDeflect && state.rollTimer > 0) {
+      state.rollDeflectFlash = 0.18;
       outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
-      if (kind === 'enemy' || kind === 'boss_physical') applyImpactFeedback(kind, 0.5, hitPos);
-      else {
-        state.trauma = clamp(state.trauma + 0.18, 0, 1);
-        outbox.emit(SIM_EVENT.HAPTIC_LOCK);
-      }
+      spawnRicochet(hitPos || kin.shipPos);
+      state.trauma = clamp(state.trauma + 0.18, 0, 1);
+      outbox.emit(SIM_EVENT.HAPTIC_LOCK);
       return true;
     }
     if (isTerrain && state.terrainInvulnTimer > 0) {
@@ -972,6 +972,9 @@ export function createCombatSystem({
     state.lockedTargetGen = 0;
     state.rollTimer = 0;
     state.rollBufferTimer = 0;
+    state.bankTapTimer = 0;
+    state.bankTapDir = 0;
+    state.rollDeflectFlash = 0;
     state.trauma = 1.0;
     outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
     outbox.emit(SIM_EVENT.HAPTIC_EXPLOSION);

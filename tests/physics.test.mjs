@@ -377,3 +377,59 @@ test('C5: roll input buffer executes upon cooldown expiry and analog padBoost mo
   assert.ok(state.worldSpeed > 78 && state.worldSpeed < 105);
   void rolls;
 });
+
+test('wing banking tilts ship to ~81 deg, boosts same-dir turn, and Barrel Roll deflects bolts but not boss_beam', () => {
+  const { sim, state, kin, keys, arenas, canyonBoss } = makeDeps();
+  sim.startMission(false);
+  state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
+
+  // Hold KeyQ -> banks left (~+1.42 rad) without rolling
+  keys.add('KeyQ');
+  for (let i = 0; i < 30; i++) sim.stepPhysics(FIXED_DT);
+  assert.equal(state.rollTimer, 0);
+  assert.ok(kin.bank > 1.25, `expected left bank > 1.25 rad, got ${kin.bank}`);
+
+  // Same-direction KeyA + KeyQ turns faster than KeyA alone
+  keys.add('KeyA');
+  for (let i = 0; i < 15; i++) sim.stepPhysics(FIXED_DT);
+  const bankedVx = Math.abs(kin.shipVel.x);
+  keys.clear();
+  for (let i = 0; i < 60; i++) sim.stepPhysics(FIXED_DT);
+  keys.add('KeyA');
+  for (let i = 0; i < 15; i++) sim.stepPhysics(FIXED_DT);
+  const normalVx = Math.abs(kin.shipVel.x);
+  keys.clear();
+  assert.ok(bankedVx > normalVx * 1.15, `expected bankedVx (${bankedVx}) > normalVx (${normalVx}) * 1.15`);
+
+  // Barrel roll deflects incoming enemy projectile with deflectFlash + ricochet
+  state.shield = 100;
+  state.rollTimer = 0.3;
+  state.rollDir = 1;
+  const p = arenas.projectilePool.acquire();
+  p.currPos.set(kin.shipPos.x, kin.shipPos.y, kin.shipPos.z - 0.5);
+  p.prevPos.set(kin.shipPos.x, kin.shipPos.y, kin.shipPos.z - 3.0);
+  p.vel.set(0, 0, 120);
+  p.fromPlayer = false;
+  p.isRicochet = false;
+  p.fromBoss = false;
+  p.damage = 11;
+  p.life = 2.0;
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(state.shield, 100);
+  assert.ok(state.rollDeflectFlash > 0);
+
+  // Heavy boss_beam (Canyon Goliath) is NOT deflected by Barrel Roll (Star Fox faithful)
+  sim.enterPhase2Boss(2);
+  state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
+  state.shield = 100;
+  state.rollTimer = 0.3;
+  canyonBoss.beamState = 'FIRE';
+  canyonBoss.beamTimer = 0.9;
+  canyonBoss.beamHitCooldown = 0;
+  canyonBoss.beamTarget.copy(kin.shipPos);
+  canyonBoss.root.updateMatrixWorld(true);
+  sim.stepPhysics(FIXED_DT);
+  assert.ok(state.shield < 100, `expected boss_beam to damage player during barrel roll, shield=${state.shield}`);
+});

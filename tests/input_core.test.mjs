@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeStick, resolveSteerInput } from '../src/input/steer.js';
+import { computeStick, resolveSteerInput, resolveBankInput } from '../src/input/steer.js';
 import { clearTransientInputs, bindInputHandlers, syncKeyboardLayoutLabels } from '../src/input/keyboardMouse.js';
 import {
   triggerBarrelRoll,
+  pressBankButton,
+  ROLL_DOUBLE_TAP_WINDOW_SEC,
   beginLock,
   releaseHomingLock,
   setFire,
@@ -96,6 +98,56 @@ test('triggerBarrelRoll respects pause / cooldown and fires haptics + sound once
   triggerBarrelRoll('KeyE', state, kin, sound);
   assert.equal(state.rollDir, -1);
   assert.equal(rolls, 2);
+});
+
+test('resolveBankInput priority and pressBankButton double-tap timing & direction rules', () => {
+  const { state, kin, keys } = createGameState();
+  let rolls = 0;
+  const sound = { playBarrelRoll: () => rolls++ };
+
+  // resolveBankInput priority: keyboard > touch > gamepad
+  assert.equal(resolveBankInput(keys, state), 0);
+  state.padBank = -1;
+  assert.equal(resolveBankInput(keys, state), -1);
+  state.touchBank = 1;
+  assert.equal(resolveBankInput(keys, state), 1);
+  keys.add('KeyE');
+  assert.equal(resolveBankInput(keys, state), -1);
+  keys.add('KeyQ');
+  assert.equal(resolveBankInput(keys, state), 1); // KeyQ + KeyE cancel to 0 -> falls through to touchBank=1
+  state.touchBank = 0;
+  state.padBank = 0;
+  assert.equal(resolveBankInput(keys, state), 0);
+
+  // Blocked outside active flight
+  assert.equal(pressBankButton('KeyQ', state, kin, sound), false);
+  assert.equal(rolls, 0);
+
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  // Single press arms window without rolling
+  assert.equal(pressBankButton('KeyQ', state, kin, sound), false);
+  assert.equal(state.bankTapDir, 1);
+  assert.equal(state.bankTapTimer, ROLL_DOUBLE_TAP_WINDOW_SEC);
+  assert.equal(rolls, 0);
+
+  // Opposite direction press re-arms in new direction without rolling
+  assert.equal(pressBankButton('KeyE', state, kin, sound), false);
+  assert.equal(state.bankTapDir, -1);
+  assert.equal(rolls, 0);
+
+  // Second press in same direction within window triggers barrel roll
+  assert.equal(pressBankButton('KeyE', state, kin, sound), true);
+  assert.equal(rolls, 1);
+  assert.equal(state.rollDir, -1);
+  assert.equal(state.bankTapTimer, 0);
+
+  // Expired window does not roll
+  state.rollTimer = 0;
+  state.rollCooldown = 0;
+  assert.equal(pressBankButton(1, state, kin, sound), false);
+  state.bankTapTimer = 0;
+  assert.equal(pressBankButton(1, state, kin, sound), false);
+  assert.equal(rolls, 1);
 });
 
 test('lock, fire and virtual key helpers mutate shared state', () => {
@@ -280,7 +332,7 @@ test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layou
 
   createDomMock();
   syncKeyboardLayoutLabels(document, { language: 'fr-FR' });
-  assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY)');
+  assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY) [Hold / 2\u00d7]');
 
   syncKeyboardLayoutLabels(document, {
     keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'w']])) },
@@ -292,5 +344,5 @@ test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layou
     keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'z']])) },
   });
   await Promise.resolve();
-  assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY)');
+  assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY) [Hold / 2\u00d7]');
 });

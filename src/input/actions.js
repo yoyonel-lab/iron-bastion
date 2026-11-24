@@ -7,10 +7,16 @@ import { getStateCaps } from '../core/gameFsm.js';
  */
 
 export const ROLL_BUFFER_SEC = 0.12;
+export const ROLL_DOUBLE_TAP_WINDOW_SEC = 0.28;
+
+function resolveRollDir(codeOrDir) {
+  if (typeof codeOrDir === 'number') return codeOrDir >= 0 ? 1 : -1;
+  return codeOrDir === 'KeyQ' ? 1 : -1;
+}
 
 export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTICS) {
   if (!getStateCaps(state.fsm.current).canRoll) return;
-  const dir = code === 'KeyQ' ? 1 : -1;
+  const dir = resolveRollDir(code);
   if (state.rollTimer > 0 || state.rollCooldown > 0) {
     state.rollBufferTimer = ROLL_BUFFER_SEC;
     state.rollBufferDir = dir;
@@ -28,6 +34,25 @@ export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTIC
   kin.shipVel.x += -state.rollDir * rollImpulse;
   sound.playBarrelRoll();
   haptics.roll();
+}
+
+/**
+ * Handles a fresh (non-repeat) wing-bank press (`KeyQ`/`LB` = left `+1`, `KeyE`/`RB` = right `-1`).
+ * Single tap arms the double-tap window while the held key tilts the wings; a second tap in the
+ * same direction within `ROLL_DOUBLE_TAP_WINDOW_SEC` fires a Barrel Roll.
+ */
+export function pressBankButton(codeOrDir, state, kin, sound, haptics = NOOP_HAPTICS) {
+  if (!getStateCaps(state.fsm.current).canRoll) return false;
+  const dir = resolveRollDir(codeOrDir);
+  if (state.bankTapTimer > 0 && state.bankTapDir === dir) {
+    state.bankTapTimer = 0;
+    state.bankTapDir = 0;
+    triggerBarrelRoll(dir, state, kin, sound, haptics);
+    return true;
+  }
+  state.bankTapDir = dir;
+  state.bankTapTimer = ROLL_DOUBLE_TAP_WINDOW_SEC;
+  return false;
 }
 
 export function beginLock(state) {

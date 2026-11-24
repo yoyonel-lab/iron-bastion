@@ -3,7 +3,10 @@ import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring, perlin1D } fro
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bossApproach.js';
-import { resolveSteerInput } from '../input/steer.js';
+import { resolveSteerInput, resolveBankInput } from '../input/steer.js';
+
+export const BANK_TILT_ANGLE = 1.42;
+export const BANK_TURN_BOOST = 1.32;
 
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _quat = new THREE.Quaternion();
@@ -183,6 +186,21 @@ export function createCameraRig({
     return { boostOffsetZ, targetFocal };
   }
 
+  function consumeRollBuffer(perf) {
+    if (state.rollTimer > 0 || state.rollCooldown > 0) return;
+    const rollDur = perf?.rollDuration ?? 0.42;
+    const rollCd = perf?.rollCooldown ?? 0.14;
+    const rollImp = perf?.rollImpulse ?? 14.5;
+    state.rollBufferTimer = 0;
+    state.rollDir = state.rollBufferDir || 1;
+    state.rollDuration = rollDur;
+    state.rollTimer = rollDur;
+    state.rollCooldown = rollCd;
+    kin.shipVel.x += -state.rollDir * rollImp;
+    outbox.emit(SIM_EVENT.AUDIO_ROLL);
+    outbox.emit(SIM_EVENT.HAPTIC_ROLL);
+  }
+
   function stepShipRoll(dt, perf) {
     if (state.rollTimer > 0) {
       state.rollTimer = Math.max(0, state.rollTimer - dt);
@@ -190,34 +208,42 @@ export function createCameraRig({
       const progress = 1.0 - state.rollTimer / rollDur;
       kin.rollAngle = state.rollDir * easeInOutCubic(progress) * Math.PI * 2;
       const flicker = perf && perf.lostGdiffs >= 2 ? 0.55 + 0.45 * Math.sin(state.simTime * 55) : 1;
-      arwing.hexMat.opacity = Math.sin(progress * Math.PI) * 0.65 * flicker;
-      if (arwing.rollRibbon) arwing.rollRibbon.visible = state.rollTimer > 0;
+      if (arwing?.hexMat) arwing.hexMat.opacity = Math.sin(progress * Math.PI) * 0.65 * flicker;
+      if (arwing?.rollRibbon) arwing.rollRibbon.visible = state.rollTimer > 0;
     } else {
       kin.rollAngle = 0;
-      arwing.hexMat.opacity = 0;
-      if (arwing.rollRibbon) arwing.rollRibbon.visible = false;
+      if (arwing?.hexMat) arwing.hexMat.opacity = 0;
+      if (arwing?.rollRibbon) arwing.rollRibbon.visible = false;
     }
     if (state.rollBufferTimer > 0) {
       state.rollBufferTimer = Math.max(0, state.rollBufferTimer - dt);
-      if (state.rollTimer <= 0 && state.rollCooldown <= 0) {
-        const rollDur = perf?.rollDuration ?? 0.42;
-        const rollCd = perf?.rollCooldown ?? 0.14;
-        const rollImp = perf?.rollImpulse ?? 14.5;
-        state.rollBufferTimer = 0;
-        state.rollDir = state.rollBufferDir || 1;
-        state.rollDuration = rollDur;
-        state.rollTimer = rollDur;
-        state.rollCooldown = rollCd;
-        kin.shipVel.x += -state.rollDir * rollImp;
-        outbox.emit(SIM_EVENT.AUDIO_ROLL);
-        outbox.emit(SIM_EVENT.HAPTIC_ROLL);
-      }
+      consumeRollBuffer(perf);
     }
     kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
   }
 
+  function stepShipAttitude(dt, steer, bankInput, perf) {
+    const turb = perf ? perf.turbulence : 0;
+    const turbPitch = turb > 0 ? perlin1D(state.simTime * 11.3) * turb : 0;
+    const turbBank = turb > 0 ? perlin1D(state.simTime * 13.7 + 41.2) * turb * 2.2 : 0;
+    const bankBias = perf ? perf.bankBias : 0;
+    const targetPitch = clamp(steer.y * 0.24 + kin.shipVel.y * 0.006 + turbPitch, -0.36, 0.36);
+    const targetYaw = clamp(-steer.x * 0.24 - kin.shipVel.x * 0.004, -0.34, 0.34);
+    const banking = bankInput !== 0 && state.rollTimer <= 0;
+    const targetBank = banking
+      ? clamp(bankInput * BANK_TILT_ANGLE + bankBias + turbBank, -1.52, 1.52)
+      : clamp(-kin.shipVel.x * 0.024 - steer.x * 0.18 + bankBias + turbBank, -0.78, 0.78);
+    const bankOmega = banking ? 13.5 : 10.5;
+    [kin.pitch, kin.pitchVel] = stepCriticallyDampedSpring(kin.pitch, kin.pitchVel, targetPitch, 10.5, dt);
+    [kin.yaw, kin.yawVel] = stepCriticallyDampedSpring(kin.yaw, kin.yawVel, targetYaw, 10.5, dt);
+    [kin.bank, kin.bankVel] = stepCriticallyDampedSpring(kin.bank, kin.bankVel, targetBank, bankOmega, dt);
+    _euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ');
+    kin.currAttitudeQuat.setFromEuler(_euler);
+  }
+
   function stepShipRig(dt) {
     const steer = resolveSteerInput(keys, state);
+    const bankInput = resolveBankInput(keys, state);
     const perf = state.shipDamage?.perf;
     const baseFloor = state.plateauY || 0;
     const localY = kin.shipPos.y - baseFloor;
@@ -225,7 +251,9 @@ export function createCameraRig({
     const steerXMul = perf ? perf.steerXMul : 1;
     const steerYMul = perf ? perf.steerYMul : 1;
     const dampingMul = perf ? perf.dampingMul : 1;
-    const desiredVx = applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8);
+    const sameDirBank = bankInput !== 0 && steer.x * -bankInput > 0;
+    const baseVx = applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8);
+    const desiredVx = sameDirBank ? baseVx * BANK_TURN_BOOST : baseVx;
     const desiredVy = applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6);
     const velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt);
     kin.shipVel.x = lerp(kin.shipVel.x, desiredVx, velAlpha);
@@ -248,19 +276,7 @@ export function createCameraRig({
       aimAlpha
     );
 
-    const turb = perf ? perf.turbulence : 0;
-    const turbPitch = turb > 0 ? perlin1D(state.simTime * 11.3) * turb : 0;
-    const turbBank = turb > 0 ? perlin1D(state.simTime * 13.7 + 41.2) * turb * 2.2 : 0;
-    const bankBias = perf ? perf.bankBias : 0;
-    const targetPitch = clamp(steer.y * 0.24 + kin.shipVel.y * 0.006 + turbPitch, -0.36, 0.36);
-    const targetYaw = clamp(-steer.x * 0.24 - kin.shipVel.x * 0.004, -0.34, 0.34);
-    const targetBank = clamp(-kin.shipVel.x * 0.024 - steer.x * 0.18 + bankBias + turbBank, -0.78, 0.78);
-    [kin.pitch, kin.pitchVel] = stepCriticallyDampedSpring(kin.pitch, kin.pitchVel, targetPitch, 10.5, dt);
-    [kin.yaw, kin.yawVel] = stepCriticallyDampedSpring(kin.yaw, kin.yawVel, targetYaw, 10.5, dt);
-    [kin.bank, kin.bankVel] = stepCriticallyDampedSpring(kin.bank, kin.bankVel, targetBank, 10.5, dt);
-    _euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ');
-    kin.currAttitudeQuat.setFromEuler(_euler);
-
+    stepShipAttitude(dt, steer, bankInput, perf);
     stepShipRoll(dt, perf);
   }
 
@@ -292,7 +308,7 @@ export function createCameraRig({
   }
 
   function applyCameraPoseAndTrauma(dt, targetFocal) {
-    const sympRoll = clamp(kin.bank * 0.06, -0.044, 0.044);
+    const sympRoll = clamp(kin.bank * 0.055, -0.078, 0.078);
     [kin.camRoll, kin.camRollVel] = stepCriticallyDampedSpring(kin.camRoll, kin.camRollVel, sympRoll, 6.0, dt);
 
     const trauma = stepCameraShake(dt);

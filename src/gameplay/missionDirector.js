@@ -69,6 +69,13 @@ export function createMissionDirector({
     state.terrainInvulnTimer = 0;
     state.trauma = 0;
     state.damageFlashTimer = 0;
+    state.rollTimer = 0;
+    state.rollBufferTimer = 0;
+    state.bankTapTimer = 0;
+    state.bankTapDir = 0;
+    state.rollDeflectFlash = 0;
+    state.padBank = 0;
+    state.touchBank = 0;
     kin.shipPos.z = 0;
     kin.shipPrevPos.z = 0;
     kin.rollAngle = 0;

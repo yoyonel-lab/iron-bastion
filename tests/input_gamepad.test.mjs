@@ -132,16 +132,37 @@ test('triggers hold boost/brake keys; bumpers roll left / right', () => {
   assert.ok(!t.keys.has('Space'));
   assert.ok(!t.keys.has('KeyC'));
 
+  // Single press LB banks left without rolling; double-tap LB rolls left
+  t.press(PAD.LB, true);
+  t.ctl.poll();
+  assert.equal(t.state.padBank, 1);
+  assert.equal(t.calls.rolls, 0);
+  t.press(PAD.LB, false);
+  t.ctl.poll();
+  assert.equal(t.state.padBank, 0);
   t.press(PAD.LB, true);
   t.ctl.poll();
   assert.equal(t.state.rollDir, 1);
+  assert.equal(t.calls.rolls, 1);
+
   t.state.rollTimer = 0;
   t.state.rollCooldown = 0;
   t.press(PAD.LB, false);
+  t.ctl.poll();
+
+  // Single press RB banks right without rolling; double-tap RB rolls right
+  t.press(PAD.RB, true);
+  t.ctl.poll();
+  assert.equal(t.state.padBank, -1);
+  assert.equal(t.calls.rolls, 1);
+  t.press(PAD.RB, false);
+  t.ctl.poll();
   t.press(PAD.RB, true);
   t.ctl.poll();
   assert.equal(t.state.rollDir, -1);
   assert.equal(t.calls.rolls, 2);
+  t.press(PAD.RB, false);
+  t.ctl.poll();
 
   // Analog partial trigger values modulate padBoost / padBrake above 0.08 deadzone
   t.pad().buttons[PAD.RT] = { pressed: false, value: 0.54 };

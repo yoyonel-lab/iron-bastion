@@ -1,7 +1,7 @@
 import { computeStick } from './steer.js';
 import { GAME_STATE } from '../core/gameFsm.js';
 import {
-  triggerBarrelRoll,
+  pressBankButton,
   beginLock,
   releaseHomingLock,
   setFire,
@@ -102,8 +102,9 @@ export function createGamepadController({
     state.padBrake = readTriggerValue(pad.buttons[PAD.LT]);
     if (cur[PAD.RT] !== prev[PAD.RT]) setVirtualKey(keys, 'Space', cur[PAD.RT] === 1);
     if (cur[PAD.LT] !== prev[PAD.LT]) setVirtualKey(keys, 'KeyC', cur[PAD.LT] === 1);
-    if (rising(PAD.LB)) triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
-    if (rising(PAD.RB)) triggerBarrelRoll('KeyE', state, kin, sound, haptics);
+    state.padBank = cur[PAD.LB] - cur[PAD.RB];
+    if (rising(PAD.LB)) pressBankButton('KeyQ', state, kin, sound, haptics);
+    if (rising(PAD.RB)) pressBankButton('KeyE', state, kin, sound, haptics);
   }
 
   function handleStartPress() {
@@ -130,8 +131,11 @@ export function createGamepadController({
   function release() {
     state.padX = 0;
     state.padY = 0;
+    state.padBank = 0;
     state.padBoost = 0;
     state.padBrake = 0;
+    state.bankTapTimer = 0;
+    state.bankTapDir = 0;
     setVirtualKey(keys, 'Space', false);
     setVirtualKey(keys, 'KeyC', false);
     prev.fill(0);
