@@ -25,6 +25,43 @@ const _retArmorCol = new THREE.Color(SURFACE_HEX.reticleArmor);
 const _ingress = { active: false, dx: 0, dy: 0, dz: 0, pitch: 0, scaleMul: 1 };
 const _ingressQuat = new THREE.Quaternion();
 const _xAxis = new THREE.Vector3(1, 0, 0);
+const _warpProj = new THREE.Vector3();
+
+/**
+ * Projects the Arwing's barrel-roll energy field into normalized screen space and drives
+ * `CinematicLensPass`'s zero-extra-draw-call refraction & chromatic diffraction uniforms.
+ */
+export function updateRollRefractionUniforms(cinematicPass, arwing, camera, state) {
+  const uWarp = cinematicPass?.uniforms?.uRollWarp?.value;
+  const uMeta = cinematicPass?.uniforms?.uRollWarpMeta?.value;
+  if (!uWarp || !uMeta) return;
+  const caps = getStateCaps(state.fsm.current);
+  if (caps.dying || !caps.shipVisible || state.rollTimer <= 0 || !arwing?.shipRoot || !camera) {
+    uWarp.w = 0;
+    return;
+  }
+  const rollDur = state.rollDuration || state.shipDamage?.perf?.rollDuration || 0.42;
+  const progress = clamp(1 - state.rollTimer / rollDur, 0, 1);
+  const env = Math.pow(Math.sin(progress * Math.PI), 0.55);
+  camera.updateMatrixWorld?.();
+  _warpProj.copy(arwing.shipRoot.position);
+  const camDist = camera.position.distanceTo(_warpProj);
+  _warpProj.project(camera);
+  if (_warpProj.z > 1 || _warpProj.z < -1) {
+    uWarp.w = 0;
+    return;
+  }
+  const halfFovTan = Math.tan((((camera.fov || 60) * Math.PI) / 180) * 0.5);
+  const worldR = 5.2 * (arwing.shipRoot.scale?.x || 0.68);
+  const screenRadY = clamp(worldR / (2 * Math.max(2.0, camDist) * Math.max(0.1, halfFovTan)), 0.05, 0.58);
+  uWarp.set((_warpProj.x + 1) * 0.5, (_warpProj.y + 1) * 0.5, screenRadY, env);
+  uMeta.set(
+    state.rollDir >= 0 ? 1 : -1,
+    clamp((state.rollDeflectFlash || 0) / 0.18, 0, 1),
+    camera.aspect || 16 / 9,
+    progress
+  );
+}
 
 function updateReticleFeedback(retNear, state) {
   const mat = retNear?.material;
@@ -47,7 +84,52 @@ function updateReticleFeedback(retNear, state) {
   }
 }
 
+function updateRollVortexUniforms(rv, state, dying, liveTime) {
+  const u = rv.uniforms;
+  if (dying) {
+    u.uOpacity.value = 0;
+    rv.group.visible = false;
+    return;
+  }
+  if (state.rollTimer > 0) {
+    const rollDur = state.rollDuration || state.shipDamage?.perf?.rollDuration || 0.42;
+    const progress = clamp(1 - state.rollTimer / rollDur, 0, 1);
+    const flicker = (state.shipDamage?.perf?.lostGdiffs || 0) >= 2 ? 0.55 + 0.45 * Math.sin(liveTime * 55) : 1;
+    const env = Math.pow(Math.sin(progress * Math.PI), 0.52) * flicker;
+    const flash = clamp((state.rollDeflectFlash || 0) / 0.18, 0, 1);
+    u.uTime.value = liveTime;
+    u.uProgress.value = progress;
+    u.uOpacity.value = env;
+    u.uRollDir.value = state.rollDir >= 0 ? 1 : -1;
+    u.uDeflectFlash.value = flash;
+    u.uPhaseMode.value = 0;
+    rv.group.visible = true;
+    rv.disc.visible = true;
+    rv.shroud.visible = true;
+    rv.disc.scale.setScalar(0.92 + 0.12 * Math.sin(progress * Math.PI) + flash * 0.14);
+    return;
+  }
+  if (state.phaseInvulnTimer > 0) {
+    const endPulse = state.phaseInvulnTimer < 0.6 ? 0.5 + 0.5 * Math.sin(liveTime * 28) : 1;
+    u.uTime.value = liveTime;
+    u.uProgress.value = 0;
+    u.uOpacity.value = (0.24 + 0.08 * Math.sin(liveTime * 8)) * endPulse;
+    u.uDeflectFlash.value = 0;
+    u.uPhaseMode.value = 1;
+    rv.group.visible = true;
+    rv.disc.visible = false;
+    rv.shroud.visible = true;
+    return;
+  }
+  u.uOpacity.value = 0;
+  rv.group.visible = false;
+}
+
 function updatePhaseShieldVisual(arwing, state, dying, liveTime) {
+  if (arwing.rollVortex?.uniforms) {
+    updateRollVortexUniforms(arwing.rollVortex, state, dying, liveTime);
+    return;
+  }
   if (!arwing.rollRibbon || !arwing.hexMat) return;
   if (dying) {
     arwing.hexMat.opacity = 0;
@@ -67,6 +149,29 @@ function updatePhaseShieldVisual(arwing, state, dying, liveTime) {
   }
   arwing.hexMat.opacity = 0;
   arwing.rollRibbon.visible = false;
+}
+
+function updateArwingContrails(arwing, thrustNorm, dying, state) {
+  if (!arwing.contrailMat) return;
+  const rolling = !dying && state.rollTimer > 0;
+  arwing.contrailMat.opacity = dying ? 0 : rolling ? 0.48 : clamp(0.1 + thrustNorm * 0.24, 0.08, 0.44);
+  const trailScaleX = rolling ? 1.65 : 1.0;
+  const trailScaleZ = rolling ? 1.25 : 0.75 + thrustNorm * 0.75;
+  for (let i = 0; i < arwing.contrails.length; i++) {
+    arwing.contrails[i].scale.x = trailScaleX;
+    arwing.contrails[i].scale.z = trailScaleZ;
+  }
+}
+
+function updateArwingReticles(arwing, kin, state, showReticles) {
+  arwing.reticleNear.visible = showReticles;
+  arwing.reticleFar.visible = showReticles;
+  if (!showReticles) return;
+  _aimEuler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
+  _aimDir.set(0, 0, -1).applyEuler(_aimEuler);
+  arwing.reticleNear.position.copy(_aimDir).multiplyScalar(30);
+  arwing.reticleFar.position.copy(_aimDir).multiplyScalar(65);
+  updateReticleFeedback(arwing.reticleNear, state);
 }
 
 function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
@@ -105,25 +210,8 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
   }
   updatePhaseShieldVisual(arwing, state, dying, liveTime);
-
-  if (arwing.contrailMat) {
-    arwing.contrailMat.opacity = dying ? 0 : clamp(0.1 + thrustNorm * 0.24, 0.08, 0.44);
-    const trailScaleZ = 0.75 + thrustNorm * 0.75;
-    for (let i = 0; i < arwing.contrails.length; i++) {
-      arwing.contrails[i].scale.z = trailScaleZ;
-    }
-  }
-
-  const showReticles = caps.canFire;
-  arwing.reticleNear.visible = showReticles;
-  arwing.reticleFar.visible = showReticles;
-  if (showReticles) {
-    _aimEuler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
-    _aimDir.set(0, 0, -1).applyEuler(_aimEuler);
-    arwing.reticleNear.position.copy(_aimDir).multiplyScalar(30);
-    arwing.reticleFar.position.copy(_aimDir).multiplyScalar(65);
-    updateReticleFeedback(arwing.reticleNear, state);
-  }
+  updateArwingContrails(arwing, thrustNorm, dying, state);
+  updateArwingReticles(arwing, kin, state, caps.canFire);
 }
 
 function updateSpeedLines(speedLines, state, liveTime, alpha = 1) {
@@ -529,6 +617,8 @@ export function createGraphicEngine({
       showTemp(vistaRings?.[includeVistaRings]);
     }
     showTemp(arwing?.rollRibbon);
+    showTemp(arwing?.rollVortex?.disc);
+    showTemp(arwing?.rollVortex?.shroud);
     if (includeFractureStubs && arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
     showTargets(waterVfx.compileTargets);
     showTargets(contactAo.compileTargets);

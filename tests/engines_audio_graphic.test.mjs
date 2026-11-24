@@ -9,6 +9,7 @@ import {
   createGraphicEngine,
   enableMeshShadows,
   applyInterpolatedTransforms,
+  updateRollRefractionUniforms,
 } from '../src/graphics/GraphicEngine.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
@@ -350,20 +351,24 @@ test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles,
       arenas,
     });
 
-  // 1. Phase invulnerability steady + fast-blink end window -> cyan hex ribbon visible
+  // 1. Phase invulnerability steady + fast-blink end window -> calm shroud halo visible (disc hidden)
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   state.phaseInvulnTimer = 2.0;
   run(0.5);
   assert.equal(arwing.rollRibbon.visible, true);
-  assert.ok(arwing.hexMat.opacity > 0);
+  assert.equal(arwing.rollVortex.disc.visible, false);
+  assert.ok(arwing.rollVortex.uniforms.uOpacity.value > 0);
+  assert.equal(arwing.rollVortex.uniforms.uPhaseMode.value, 1);
   state.phaseInvulnTimer = 0.3;
   run(1.1);
   assert.equal(arwing.rollRibbon.visible, true);
 
-  // 2. Barrel roll takes priority over phase shield rotation
+  // 2. Barrel roll takes priority over phase shield and enables motion-blur vortex disc
   state.rollTimer = 0.25;
   run(1.2);
-  assert.ok(arwing.rollRibbon.rotation.z > 5);
+  assert.equal(arwing.rollVortex.disc.visible, true);
+  assert.equal(arwing.rollVortex.uniforms.uPhaseMode.value, 0);
+  assert.ok(arwing.rollVortex.uniforms.uOpacity.value > 0.5);
   state.rollTimer = 0;
   state.phaseInvulnTimer = 0;
 
@@ -387,4 +392,35 @@ test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles,
   forceGameState(state, GAME_STATE.DYING_DETONATE);
   run(1.6);
   assert.equal(arwing.shipRoot.visible, false);
+
+  // 5. Screen-space barrel-roll refraction uniform projection (active in roll, zeroed idle/behind camera)
+  const cinematicPass = {
+    uniforms: {
+      uRollWarp: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },
+      uRollWarpMeta: { value: new THREE.Vector4(1, 0, 16 / 9, 0) },
+    },
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  arwing.shipRoot.position.set(0, 6.5, 0);
+  camera.position.set(0, 8.8, 13.5);
+  camera.lookAt(0, 6.5, 0);
+  camera.aspect = 16 / 9;
+  camera.updateProjectionMatrix();
+  state.rollTimer = 0;
+  updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+  assert.equal(cinematicPass.uniforms.uRollWarp.value.w, 0);
+
+  state.rollTimer = 0.21;
+  state.rollDuration = 0.42;
+  state.rollDir = -1;
+  state.rollDeflectFlash = 0.09;
+  updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+  assert.ok(cinematicPass.uniforms.uRollWarp.value.w > 0.8);
+  assert.ok(cinematicPass.uniforms.uRollWarp.value.z > 0.08);
+  assert.equal(cinematicPass.uniforms.uRollWarpMeta.value.x, -1);
+
+  camera.position.set(0, 8.8, -40);
+  camera.lookAt(0, 6.5, -100);
+  updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+  assert.equal(cinematicPass.uniforms.uRollWarp.value.w, 0);
 });

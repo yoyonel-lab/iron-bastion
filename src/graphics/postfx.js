@@ -66,6 +66,9 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uDesaturate: { value: 0 },
       uFastBloom: { value: 0 },
       uTexelSize: { value: new THREE.Vector2(1 / 640, 1 / 360) },
+      // Screen-space barrel-roll spacetime refraction & prism diffraction (0 extra draws / 0 extra FBOs)
+      uRollWarp: { value: new THREE.Vector4(0.5, 0.5, 0.0, 0.0) },
+      uRollWarpMeta: { value: new THREE.Vector4(1.0, 0.0, 16 / 9, 0.0) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -84,6 +87,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform float uDesaturate;
       uniform float uFastBloom;
       uniform vec2 uTexelSize;
+      uniform vec4 uRollWarp;
+      uniform vec4 uRollWarpMeta;
       varying vec2 vUv;
 
       float hash12(vec2 p) {
@@ -129,25 +134,66 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
       void main() {
         vec2 center = vUv - 0.5;
-        vec3 col;
+        vec2 sampleUv = vUv;
+        vec2 prismOff = vec2(0.0);
+        float warpEdgeGlow = 0.0;
+
+        if (uRollWarp.w > 0.001) {
+          float aspect = max(uRollWarpMeta.z, 0.5);
+          vec2 delta = vUv - uRollWarp.xy;
+          vec2 dAsp = vec2(delta.x * aspect, delta.y);
+          float dist = length(dAsp);
+          float R = max(uRollWarp.z, 0.02);
+          float rn = dist / R;
+          if (rn < 1.32) {
+            float rollDir = uRollWarpMeta.x;
+            float flash = uRollWarpMeta.y;
+            float ang = atan(dAsp.y, dAsp.x);
+            // Smooth concentric energy-field lens + subtle swirling ripple along the vortex rim
+            float ringShell = exp(-pow((rn - 0.80) / 0.24, 2.0));
+            float innerLens = smoothstep(1.12, 0.0, rn) * smoothstep(0.12, 0.48, rn);
+            float ripple = sin(rn * 20.0 - uTime * 20.0 + ang * 2.0 * rollDir);
+            vec2 radDir = dist > 0.0001 ? (dAsp / dist) : vec2(0.0);
+            vec2 tanDir = vec2(-radDir.y, radDir.x) * rollDir;
+            float amp = uRollWarp.w * (1.0 + flash * 0.85);
+
+            vec2 dispAsp = (radDir * (0.014 * ringShell * (0.62 + 0.38 * ripple) - 0.007 * innerLens)
+                          + tanDir * (0.011 * ringShell)) * amp;
+            sampleUv = clamp(vUv + vec2(dispAsp.x / aspect, dispAsp.y), 0.0, 1.0);
+
+            // Chromatic prism diffraction (spectral R/G/B separation on the warped shell)
+            vec2 diffAsp = (radDir * 0.0068 + tanDir * 0.0036) * (ringShell + 0.30 * innerLens) * amp * (1.0 + flash * 1.15);
+            prismOff = vec2(diffAsp.x / aspect, diffAsp.y);
+            warpEdgeGlow = ringShell * (0.55 + 0.45 * ripple) * amp;
+          }
+        }
+
+        vec2 caOff = vec2(0.0);
         if (uChromaticAberration > 0.00001) {
           float r2 = dot(center, center) * 2.0;
           vec2 dir = length(center) > 0.0001 ? normalize(center) : vec2(0.0);
-          vec2 caOff = dir * (r2 * uChromaticAberration);
-          float cr = texture2D(tDiffuse, clamp(vUv + caOff, 0.0, 1.0)).r;
-          float cg = texture2D(tDiffuse, vUv).g;
-          float cb = texture2D(tDiffuse, clamp(vUv - caOff, 0.0, 1.0)).b;
+          caOff = dir * (r2 * uChromaticAberration);
+        }
+        vec2 totalSplit = caOff + prismOff;
+        vec3 col;
+        if (dot(totalSplit, totalSplit) > 1e-10) {
+          float cr = texture2D(tDiffuse, clamp(sampleUv + totalSplit, 0.0, 1.0)).r;
+          float cg = texture2D(tDiffuse, sampleUv).g;
+          float cb = texture2D(tDiffuse, clamp(sampleUv - totalSplit, 0.0, 1.0)).b;
           col = vec3(cr, cg, cb);
         } else {
-          col = texture2D(tDiffuse, vUv).rgb;
+          col = texture2D(tDiffuse, sampleUv).rgb;
+        }
+        if (warpEdgeGlow > 0.001) {
+          col += vec3(0.04, 0.11, 0.16) * warpEdgeGlow;
         }
 
         if (uFastBloom > 0.001) {
           vec2 d1 = uTexelSize * 4.0;
-          vec3 glow = max(vec3(0.0), texture2D(tDiffuse, vUv + d1).rgb - 1.05)
-            + max(vec3(0.0), texture2D(tDiffuse, vUv - d1).rgb - 1.05)
-            + max(vec3(0.0), texture2D(tDiffuse, vUv + vec2(d1.x, -d1.y)).rgb - 1.05)
-            + max(vec3(0.0), texture2D(tDiffuse, vUv + vec2(-d1.x, d1.y)).rgb - 1.05);
+          vec3 glow = max(vec3(0.0), texture2D(tDiffuse, sampleUv + d1).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, sampleUv - d1).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, sampleUv + vec2(d1.x, -d1.y)).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, sampleUv + vec2(-d1.x, d1.y)).rgb - 1.05);
           col += glow * (0.38 * uFastBloom);
         }
 

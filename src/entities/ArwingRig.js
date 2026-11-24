@@ -630,6 +630,158 @@ export function createArwingDebrisGeometries(worldScale = 0.68) {
   return geos;
 }
 
+const ROLL_VORTEX_DISC_VERT = /* glsl */ `
+  varying vec2 vLocalPos;
+  void main() {
+    vLocalPos = position.xy;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ROLL_VORTEX_DISC_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uProgress;
+  uniform float uOpacity;
+  uniform float uRollDir;
+  uniform float uDeflectFlash;
+  uniform vec3 uColorInner;
+  uniform vec3 uColorOuter;
+  varying vec2 vLocalPos;
+
+  void main() {
+    float r = length(vLocalPos);
+    float rn = clamp((r - 0.95) / 4.35, 0.0, 1.0);
+    if (rn <= 0.001 || rn >= 0.999) discard;
+
+    float ang = atan(vLocalPos.y, vLocalPos.x);
+    float spin = uTime * 19.0 * uRollDir + uProgress * 12.56637 * uRollDir;
+    float a2 = ang - spin;
+    float a3 = ang - spin * 1.45 + rn * 2.6 * uRollDir;
+
+    // Twin wing-sweep motion-blur arcs + fine aerodynamic slipstream harmonics
+    float wingBlur = 0.52 + 0.48 * cos(a2 * 2.0);
+    float streakFine = 0.55 + 0.45 * sin(a3 * 3.0 + sin(rn * 12.0));
+    float arcMask = mix(wingBlur, wingBlur * streakFine, 0.55);
+
+    // Delicate translucent concentric motion-blur arcs (sub-bloom unless deflecting)
+    float ring1 = exp(-pow((rn - 0.30) / 0.065, 2.0)) * 0.42;
+    float ring2 = exp(-pow((rn - 0.62) / 0.075, 2.0)) * 0.68;
+    float ring3 = exp(-pow((rn - 0.86) / 0.055, 2.0)) * 0.92;
+    float outerHair = exp(-pow((rn - 0.93) / 0.028, 2.0)) * 0.65;
+
+    float edgeFade = smoothstep(0.0, 0.14, rn) * (1.0 - smoothstep(0.88, 1.0, rn));
+    float density = ((ring1 + ring2 + ring3) * (0.28 + 0.72 * arcMask) + outerHair * (0.35 + 0.65 * wingBlur)) * edgeFade;
+
+    vec3 col = mix(uColorInner, uColorOuter, smoothstep(0.18, 0.86, rn));
+    col += vec3(0.75, 0.95, 1.0) * (uDeflectFlash * 1.65);
+    float alpha = clamp(density * (0.26 + uDeflectFlash * 0.58) * uOpacity, 0.0, 1.0);
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
+const ROLL_VORTEX_SHROUD_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  void main() {
+    vUv = uv;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewPos = -mvPos.xyz;
+    vNormalView = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const ROLL_VORTEX_SHROUD_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uProgress;
+  uniform float uOpacity;
+  uniform float uRollDir;
+  uniform float uDeflectFlash;
+  uniform float uPhaseMode;
+  uniform vec3 uColorInner;
+  uniform vec3 uColorOuter;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+
+  void main() {
+    vec3 n = normalize(vNormalView);
+    vec3 v = normalize(vViewPos);
+    float fresnel = pow(1.0 - abs(dot(n, v)), 1.55);
+    float axialFade = smoothstep(0.0, 0.22, vUv.y) * (1.0 - smoothstep(0.76, 1.0, vUv.y));
+
+    // Mode 0: wispy aerodynamic slipstream + subtle grazing Fresnel rim
+    float spiral = vUv.x * 6.2831853 * 2.0 - vUv.y * 5.2 * uRollDir - uTime * 18.0 * uRollDir - uProgress * 9.0 * uRollDir;
+    float bands = smoothstep(0.32, 0.94, 0.5 + 0.5 * sin(spiral));
+    float fineStreaks = 0.45 + 0.55 * sin(vUv.x * 6.2831853 * 6.0 + vUv.y * 8.0 * uRollDir - uTime * 24.0 * uRollDir);
+    float rollMask = (0.06 + 0.42 * bands * fineStreaks + 0.52 * fresnel) * axialFade;
+
+    // Mode 1: calm protective energy pulse during phaseInvulnTimer
+    float grid = 0.5 + 0.5 * sin(vUv.x * 6.2831853 * 6.0 + uTime * 2.2) * sin(vUv.y * 18.85);
+    float phaseMask = (0.14 + 0.28 * grid + 0.55 * fresnel) * axialFade;
+
+    float mask = mix(rollMask, phaseMask, uPhaseMode);
+    vec3 col = mix(uColorOuter, uColorInner, clamp(fresnel + uDeflectFlash * 0.6, 0.0, 1.0));
+    col += vec3(0.65, 0.92, 1.0) * (uDeflectFlash * 1.45);
+    float alpha = clamp(mask * (0.24 + uDeflectFlash * 0.52) * uOpacity, 0.0, 1.0);
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
+function buildBarrelRollVortex(attitudePivot) {
+  const uniforms = {
+    uTime: { value: 0 },
+    uProgress: { value: 0 },
+    uOpacity: { value: 0 },
+    uRollDir: { value: 1 },
+    uDeflectFlash: { value: 0 },
+    uPhaseMode: { value: 0 },
+    uColorInner: { value: new THREE.Color(0.55, 0.88, 1.0) },
+    uColorOuter: { value: new THREE.Color(0.24, 0.74, 0.98) },
+  };
+
+  const discMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: ROLL_VORTEX_DISC_VERT,
+    fragmentShader: ROLL_VORTEX_DISC_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  discMat.customProgramCacheKey = () => 'arwing-roll-vortex-disc-v1';
+
+  const shroudMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: ROLL_VORTEX_SHROUD_VERT,
+    fragmentShader: ROLL_VORTEX_SHROUD_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  shroudMat.customProgramCacheKey = () => 'arwing-roll-vortex-shroud-v1';
+
+  const discGeo = new THREE.RingGeometry(0.95, 5.3, 36, 1);
+  const disc = new THREE.Mesh(discGeo, discMat);
+  disc.position.set(0, 0.05, 0.72);
+
+  const shroudGeo = new THREE.CylinderGeometry(3.45, 4.35, 6.2, 28, 1, true);
+  shroudGeo.rotateX(Math.PI / 2);
+  const shroud = new THREE.Mesh(shroudGeo, shroudMat);
+  shroud.position.set(0, 0.04, 0.6);
+
+  const group = new THREE.Group();
+  group.visible = false;
+  group.add(disc, shroud);
+  attitudePivot.add(group);
+
+  return { group, disc, shroud, discMat, shroudMat, uniforms };
+}
+
 /**
  * 3-tier hierarchical Star Fox Arwing MK-IV rig (Star Fox Zero / 2026 HD Edition):
  * shipRoot (world pos + decoupled reticles) -> attitudePivot -> rollSpinPivot (isolated barrel roll).
@@ -730,21 +882,11 @@ export function createArwingRig(textures = {}) {
     return trail;
   });
 
-  const hexGeo = new THREE.CylinderGeometry(3.5, 3.5, 5.4, 6, 1, true);
-  hexGeo.rotateX(Math.PI / 2);
-  const hexMat = new THREE.MeshBasicMaterial({
-    color: hdrColor(FACTION_ENERGY.arwingHexShield),
-    wireframe: true,
-    transparent: true,
-    opacity: 0.0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const rollRibbon = new THREE.Mesh(hexGeo, hexMat);
-  rollRibbon.visible = false;
-  rollSpinPivot.add(rollRibbon);
+  const rollVortex = buildBarrelRollVortex(attitudePivot);
+  const rollRibbon = rollVortex.group;
+  const hexMat = rollVortex.shroudMat;
 
-  freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails, rollRibbon]);
+  freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails]);
 
   function syncDamageVisuals(shipDamage) {
     const parts = shipDamage?.parts;
@@ -809,6 +951,7 @@ export function createArwingRig(textures = {}) {
     contrails,
     contrailMat,
     rollRibbon,
+    rollVortex,
     hexMat,
     reticleNear,
     reticleFar,

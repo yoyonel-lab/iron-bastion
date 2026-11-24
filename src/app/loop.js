@@ -1,6 +1,6 @@
 import { FIXED_DT, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { applyInterpolatedTransforms } from '../graphics/GraphicEngine.js';
+import { applyInterpolatedTransforms, updateRollRefractionUniforms } from '../graphics/GraphicEngine.js';
 
 /**
  * Decoupled uncapped requestAnimationFrame loop ("Fix Your Timestep" 60Hz accumulator)
@@ -125,6 +125,7 @@ export function createGameLoop({
       shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
     });
     onAfterInterpolate(renderScrollZ);
+    updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
     const subStart = performance.now();

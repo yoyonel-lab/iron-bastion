@@ -13,6 +13,9 @@ test('createArwingRig builds 3-tier hierarchy, GPU part masking, fracture stubs,
   assert.equal(rig.ailerons.length, 2);
   assert.equal(rig.rudders.length, 2);
   assert.equal(rig.contrails.length, 2);
+  assert.ok(rig.rollVortex && rig.rollVortex.disc && rig.rollVortex.shroud);
+  assert.equal(rig.rollVortex.discMat.customProgramCacheKey(), 'arwing-roll-vortex-disc-v1');
+  assert.equal(rig.rollVortex.shroudMat.customProgramCacheKey(), 'arwing-roll-vortex-shroud-v1');
   assert.ok(rig.reticleNear.parent === rig.shipRoot);
   assert.ok(rig.reticleFar.parent === rig.shipRoot);
 

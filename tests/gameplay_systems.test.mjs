@@ -61,6 +61,29 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
   forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.3, ...ctx });
 
+  // Active barrel roll and phase invuln drive the procedural rollVortex uniforms + contrail surge
+  ctx.state.rollTimer = 0.21;
+  ctx.state.rollDuration = 0.42;
+  ctx.state.rollDir = -1;
+  ctx.state.rollDeflectFlash = 0.12;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.5, ...ctx });
+  assert.equal(ctx.arwing.rollVortex.group.visible, true);
+  assert.equal(ctx.arwing.rollVortex.disc.visible, true);
+  assert.ok(ctx.arwing.rollVortex.uniforms.uOpacity.value > 0.5);
+  assert.equal(ctx.arwing.rollVortex.uniforms.uRollDir.value, -1);
+  assert.ok(ctx.arwing.contrailMat.opacity > 0.44);
+
+  ctx.state.rollTimer = 0;
+  ctx.state.phaseInvulnTimer = 0.4;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.7, ...ctx });
+  assert.equal(ctx.arwing.rollVortex.group.visible, true);
+  assert.equal(ctx.arwing.rollVortex.disc.visible, false);
+  assert.equal(ctx.arwing.rollVortex.uniforms.uPhaseMode.value, 1);
+
+  ctx.state.phaseInvulnTimer = 0;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.9, ...ctx });
+  assert.equal(ctx.arwing.rollVortex.group.visible, false);
+
   // Boss combat has zero forward Z-scroll -> speedLines hidden unless warpLinesBoost > 0
   const verBeforeBoss = ctx.speedLines.lines.geometry.attributes.position.version;
   forceGameState(ctx.state, GAME_STATE.BOSS_COMBAT);
@@ -228,8 +251,16 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   assert.equal(document.getElementById('sfx-pill').textContent, 'SFX: OFF');
   window.dispatchEvent({ type: 'keydown', code: 'KeyM' });
   assert.equal(ctx.state.mouseAim, true);
-  window.dispatchEvent({ type: 'keydown', code: 'KeyQ' });
+  // Single KeyQ arms bank (no roll), repeat ignored, release + 2nd KeyQ double-tap triggers roll
+  window.dispatchEvent({ type: 'keydown', code: 'KeyQ', repeat: false });
+  assert.equal(ctx.state.rollTimer, 0);
+  assert.equal(ctx.state.bankTapDir, 1);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyQ', repeat: true });
+  assert.equal(ctx.state.rollTimer, 0);
+  window.dispatchEvent({ type: 'keyup', code: 'KeyQ' });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyQ', repeat: false });
   assert.ok(ctx.state.rollTimer > 0);
+  window.dispatchEvent({ type: 'keyup', code: 'KeyQ' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: true });
   window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: false });
   window.dispatchEvent({ type: 'keydown', code: 'KeyL' });
