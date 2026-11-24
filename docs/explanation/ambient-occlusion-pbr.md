@@ -1,6 +1,6 @@
 # Ambient Occlusion Hybride PBR (3 Couches)
 
-Architecture de l'**Ambient Occlusion (AO)** d'**Iron Bastion** : une approche hybride **3 couches (L1 ORMH + L2 Vertex AO + L3 Contact AO)** conçue pour renforcer le volume, les cavités de blindage et l'ancrage au sol/eau de toutes les entités 3D **sans passe post-process SSAO/GTAO**, afin de préserver `110–120 FPS` sur GPU mobile TBDR (`Mali-G610 MC4`).
+Architecture de l'**Ambient Occlusion (AO)** d'**Iron Bastion** : une approche hybride **3 couches (L1 ORMH + L2 Vertex AO + L3 Contact AO)** conçue pour renforcer le volume, les cavités de blindage et l'ancrage au sol/eau de toutes les entités 3D **sans passe post-process SSAO/GTAO**, afin de préserver `110–120 FPS` sur GPU mobile TBDR (`Mali-G610 MC4`). Elle se combine directement avec les [Ombres Statiques Périodiques (0 DC/frame)](./static-shadows.md) qui modulent l'éclairage direct du soleil.
 
 > [!TIP]
 > **Inspecter en direct dans le Labo 3D** : ouvrez [Inspecteur 3D (29 modèles)](../labo/inspecteur-arwing-et-modeles.md) et cliquez sur **`Carte AO (Debug)`** ou basculez **`Full (PBR) / AO Off`** sur l'Arwing, les 9 classes ennemies, les 3 boss et tous les décors.

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 
 /**
  * Shared runtime uniforms for all animated water collars and surface-craft wake ribbons.
@@ -120,6 +121,7 @@ const COLLAR_FRAG = `
   varying vec3 vWorldPos;
   varying float vHorizonDist;
   varying float vDownstreamBias;
+  ${STATIC_SHADOW_FRAG_PARS}
 
   float horizonIgn(vec2 p) {
     return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -161,11 +163,16 @@ const COLLAR_FRAG = `
     // Subtle inner waterline ambient occlusion grounding obstacles into the water surface
     float waterlineAo = mix(0.68, 1.0, smoothstep(0.0, 0.24, vUv.y));
     col *= mix(waterlineAo, 1.0, foamMask * 0.55);
+    float collarShadow = evalStaticShadowFactor(vWorldPos, vec3(0.0, 1.0, 0.0), vHorizonDist);
+    col *= mix(0.55, 1.0, collarShadow);
     float alpha = clamp((shallowMask * 0.52 + foamMask * 0.92) * uBaseOpacity * (0.45 + 0.55 * innerSoft), 0.0, 0.94);
     if (alpha <= 0.008) discard;
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     col = mix(col, uFogColor, fogF);
+    if (uStaticShadowParams.w > 0.5) {
+      col = vec3(collarShadow);
+    }
     alpha *= (1.0 - fogF * 0.85);
     gl_FragColor = vec4(col, alpha);
   }
@@ -184,6 +191,21 @@ export function createWaterCollarMaterial({
   shallowStrength = 0.85,
   opacity = 0.92,
 } = {}) {
+  const uniforms = {
+    uTime: SHARED_WATER_UNIFORMS.uTime,
+    uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uFoamTex: { value: foamTex || null },
+    uFoamColor: { value: new THREE.Color(foamColor) },
+    uShallowColor: { value: new THREE.Color(shallowColor) },
+    uSurgeSpeed: { value: surgeSpeed },
+    uCurrentStretch: { value: currentStretch },
+    uShallowStrength: { value: shallowStrength },
+    uBaseOpacity: { value: opacity },
+    uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
+    uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
+    uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+  };
+  bindStaticShadowUniforms(uniforms);
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -191,20 +213,7 @@ export function createWaterCollarMaterial({
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
-    uniforms: {
-      uTime: SHARED_WATER_UNIFORMS.uTime,
-      uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
-      uFoamTex: { value: foamTex || null },
-      uFoamColor: { value: new THREE.Color(foamColor) },
-      uShallowColor: { value: new THREE.Color(shallowColor) },
-      uSurgeSpeed: { value: surgeSpeed },
-      uCurrentStretch: { value: currentStretch },
-      uShallowStrength: { value: shallowStrength },
-      uBaseOpacity: { value: opacity },
-      uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
-      uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
-      uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
-    },
+    uniforms,
     vertexShader: COLLAR_VERT,
     fragmentShader: COLLAR_FRAG,
   });

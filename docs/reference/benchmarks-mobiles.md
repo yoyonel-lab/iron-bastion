@@ -27,6 +27,7 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 | Post-AO Hybride 3 Couches (`ORMH` + Vertex AO + Contact AO) (`2026-11-23`) | **110.1–120.1** (`59.9–119.0`) | `8.33–9.09 ms` | `0.39–0.92 / 0.20–0.40 / 2.46–3.06` | `71–190` / `13k–115k` | `588×264` (`gpuTotal +0.48 %`, `PSS 259.5 MB` vs `299.2 MB`) |
 | Post-Wing Bank + Barrel Roll Motion-Vortex & Réfraction Screen-Space (`2026-11-24`) | **98.0–119.5** (`30.0–117.6`) | `8.37–10.20 ms` | `0.46–0.80 / 0.22–0.48 / 2.39–3.28` | `70–183` / `13k–115k` | `588×264` (`gpuTotal -6.6 %/s`, `gpuWebGL -10.7 %/s`, `+0` FBO / `+0` draw call hors roll ; `PERFORMANCE 103.7–118.3 FPS`) |
 | Post-RCS 6-DOF (10 Tuyères + Souffle d'Air Réfracté Screen-Space) (`2026-11-24`) | **116.1–119.7** (`59.9–119.0`) | `8.36–8.61 ms` | `0.37–0.84 / 0.23–0.40 / 2.34–3.01` | `71–173` / `13k–115k` | `588×264` (`120 Hz` tenu sur les 6 stages, `0` draw call au repos / `+1` actif, `+0` FBO, `mainThread -5.1 %/s` vs `0fe519c`) |
+| Post-Ombres Portées Statiques `355 m` + Boss Low-Poly `1` DC + Poisson IGN (`2026-11-24`) | **108.8–119.9** (`59.5–119.0`) | `8.34–9.19 ms` | `0.41–1.25 / 0.22–0.66 / 2.63–4.28` | `66–191` / `11k–115k` | `588×264` (`+0.06 ms` MOBILE 1-tap, `+0.72 ms` BALANCED 4-taps IGN, `ULTRA gpuTotal +2.83 %`) |
 
 ### Observations sur les presets sur smartphone
 

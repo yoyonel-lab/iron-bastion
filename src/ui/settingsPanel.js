@@ -33,6 +33,9 @@ export function initSettingsAndProfiler({
   syncAo = null,
   setAoDebug = null,
   getAoDebug = () => false,
+  syncStaticShadows = null,
+  setShadowDebug = null,
+  getShadowDebug = () => false,
   sound,
   postfx,
   sunLight = null,
@@ -75,6 +78,14 @@ export function initSettingsAndProfiler({
     const aoDebugOn = Boolean(getAoDebug());
     document.getElementById('set-ao-debug').value = aoDebugOn ? '1' : '0';
     document.getElementById('val-ao-debug').textContent = aoDebugOn ? 'Debug' : 'Off';
+    const shLabels = ['Off', 'Fast', 'High'];
+    document.getElementById('set-shadow-mode').value = String(settings.staticShadowMode);
+    document.getElementById('val-shadow-mode').textContent = shLabels[settings.staticShadowMode] || 'High';
+    document.getElementById('set-shadow-str').value = settings.staticShadowStrength;
+    document.getElementById('val-shadow-str').textContent = Number(settings.staticShadowStrength).toFixed(2);
+    const shDebugOn = Boolean(getShadowDebug());
+    document.getElementById('set-shadow-debug').value = shDebugOn ? '1' : '0';
+    document.getElementById('val-shadow-debug').textContent = shDebugOn ? 'Debug' : 'Off';
     document.getElementById('set-bloom-str').value = settings.bloomStr;
     document.getElementById('val-bloom-str').textContent = Number(settings.bloomStr).toFixed(2);
     document.getElementById('set-bloom-res').value = String(settings.bloomDiv);
@@ -152,6 +163,7 @@ export function initSettingsAndProfiler({
     reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
     syncReliefDefines(pomEnabled);
     syncAo?.(settings);
+    syncStaticShadows?.(settings);
     if (oceanUniforms?.uWaterQuality) {
       oceanUniforms.uWaterQuality.value =
         settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
@@ -227,6 +239,13 @@ export function initSettingsAndProfiler({
   bindSlider('set-ao-int', 'aoIntensity', false);
   document.getElementById('set-ao-debug').addEventListener('change', (e) => {
     setAoDebug?.(e.target.value === '1');
+    syncSettingsUI();
+    blurActiveControl();
+  });
+  bindSelect('set-shadow-mode', 'staticShadowMode', true, false);
+  bindSlider('set-shadow-str', 'staticShadowStrength', false);
+  document.getElementById('set-shadow-debug').addEventListener('change', (e) => {
+    setShadowDebug?.(e.target.value === '1');
     syncSettingsUI();
     blurActiveControl();
   });

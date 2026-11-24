@@ -13,6 +13,7 @@ import { SURFACE_HEX } from './palette.js';
 import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './materials.js';
 import { getAoBakeStats } from './aoBaker.js';
 import { createContactAoSystem } from './contactAo.js';
+import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
 import { createPostFX } from './postfx.js';
@@ -736,6 +737,7 @@ export function createGraphicEngine({
     createEnvironment(scene, renderer, textures, settings);
   const waterVfx = createWaterVfx(scene, textures, settings);
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
+  const staticShadows = createStaticShadowSystem(renderer, settings);
 
   const shadowsOn = shouldEnableShadows(settings);
   renderer.shadowMap.enabled = shadowsOn;
@@ -928,6 +930,7 @@ export function createGraphicEngine({
     oceanMat,
     waterVfx,
     contactAo,
+    staticShadows,
     sunLight,
     updateBiome,
     postfx,
@@ -938,6 +941,12 @@ export function createGraphicEngine({
     setFogNear,
     syncAoUniforms: (cfg) => syncAoUniforms(cfg),
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
+    syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
+    setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
+    getStaticShadowStats: () => ({
+      ...staticShadows.getStats(),
+      debug: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5,
+    }),
     getAoStats: () => ({
       bake: getAoBakeStats(),
       contact: contactAo.getStats(),

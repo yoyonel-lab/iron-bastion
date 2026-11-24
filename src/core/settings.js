@@ -10,6 +10,8 @@ export const PRESETS = {
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
+    staticShadowMode: 2,
+    staticShadowStrength: 0.74,
     bloomStr: 0.28,
     bloomDiv: 2,
     exposure: 1.0,
@@ -27,6 +29,8 @@ export const PRESETS = {
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
+    staticShadowMode: 2,
+    staticShadowStrength: 0.72,
     bloomStr: 0.26,
     bloomDiv: 4,
     exposure: 1.0,
@@ -44,6 +48,8 @@ export const PRESETS = {
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
+    staticShadowMode: 2,
+    staticShadowStrength: 0.72,
     bloomStr: 0.22,
     bloomDiv: 8,
     exposure: 1.0,
@@ -61,6 +67,8 @@ export const PRESETS = {
     pomMode: 0,
     aoMode: 2,
     aoIntensity: 1.0,
+    staticShadowMode: 1,
+    staticShadowStrength: 0.68,
     bloomStr: 0.16,
     bloomDiv: 4,
     exposure: 1.0,
@@ -78,6 +86,8 @@ export const PRESETS = {
     pomMode: 0,
     aoMode: 2,
     aoIntensity: 1.0,
+    staticShadowMode: 1,
+    staticShadowStrength: 0.68,
     bloomStr: 0.16,
     bloomDiv: 8,
     exposure: 1.0,
@@ -120,8 +130,13 @@ export function loadSettings(win = globalThis.window) {
   return settings;
 }
 
-export function shouldEnableShadows(settings, win = globalThis.window) {
-  return !isCoarsePointer(win) && (settings.preset === 'HIGH' || settings.preset === 'ULTRA');
+/**
+ * Native Three.js per-frame `renderer.shadowMap` is intentionally disabled everywhere:
+ * corridor & arena cast shadows are handled by the 0-DC/frame periodic static shadow map
+ * paired with 3-layer Contact AO, reclaiming 17–116 wasted draw calls/frame on desktop.
+ */
+export function shouldEnableShadows(_settings, _win = globalThis.window) {
+  return false;
 }
 
 export function saveSettings(settings) {

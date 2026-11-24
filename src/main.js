@@ -37,24 +37,20 @@ import { createGamepadController } from './input/gamepad.js';
 const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
 
 function buildWorldEntities(gfx) {
-  const { scene, textures, materials, oceanMat, enableMeshShadows } = gfx;
+  const { scene, textures, materials, oceanMat, staticShadows } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
-  enableMeshShadows(arwing.shipRoot);
   scene.add(arwing.shipRoot);
   arwing.shipRoot.position.set(0, 6.5, 0);
 
   const boss = createIronBastionBoss(materials);
   boss.root.visible = false;
-  enableMeshShadows(boss.root);
   scene.add(boss.root);
   const canyonBoss = createCanyonGoliathBoss(materials);
   canyonBoss.root.visible = false;
-  enableMeshShadows(canyonBoss.root);
   scene.add(canyonBoss.root);
   const boaBoss = createAmazonBoaBoss(materials);
   boaBoss.root.visible = false;
-  enableMeshShadows(boaBoss.root);
   scene.add(boaBoss.root);
 
   const worldPropsGroup = new THREE.Group();
@@ -69,6 +65,23 @@ function buildWorldEntities(gfx) {
       m.visible = false;
     });
   }
+  staticShadows?.registerSectorCasters?.({
+    level: 1,
+    sceneryList,
+    extraStaticMeshes: [{ root: boss.carrierHull, sourceVisibility: boss.root, phase2Only: true }],
+  });
+  staticShadows?.registerSectorCasters?.({
+    level: 2,
+    sceneryList: canyonSceneryList,
+  });
+  staticShadows?.registerSectorCasters?.({
+    level: 3,
+    sceneryList: jungleSceneryList,
+    extraStaticMeshes: [
+      { root: jungleSceneryList.bossBackdrop, sourceVisibility: jungleSceneryList.bossBackdrop, phase2Only: true },
+    ],
+    skipMaterials: oceanMat ? new Set([oceanMat]) : null,
+  });
   const speedLines = createSpeedLines(scene);
 
   const dynamicGroup = new THREE.Group();
@@ -218,10 +231,12 @@ async function boot() {
     oceanUniforms,
     waterVfx,
     contactAo,
+    staticShadows,
     sunLight,
   } = gfx;
   const { updateBiome, postfx } = gfx;
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
+  if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
 
   uiPanelRef = initSettingsAndProfiler({
     settings,
@@ -232,6 +247,9 @@ async function boot() {
     syncAo: gfx.syncAoUniforms,
     setAoDebug: gfx.setAoDebug,
     getAoDebug: () => gfx.getAoStats().uniforms.debug > 0.5,
+    syncStaticShadows: gfx.syncStaticShadows,
+    setShadowDebug: gfx.setShadowDebug,
+    getShadowDebug: () => Boolean(gfx.getStaticShadowStats().debug),
     sound: audio,
     postfx,
     sunLight,
@@ -366,6 +384,7 @@ async function boot() {
     oceanUniforms,
     waterVfx,
     contactAo,
+    staticShadows,
     updateBiome,
     renderer,
     postfx,
@@ -441,8 +460,11 @@ async function boot() {
       oceanUniforms,
       waterVfx,
       contactAo,
+      staticShadows,
       setAoDebug: gfx.setAoDebug,
       getAoStats: gfx.getAoStats,
+      setShadowDebug: gfx.setShadowDebug,
+      getStaticShadowStats: gfx.getStaticShadowStats,
       st4dDebug,
       sound: audio.sound,
       touch,

@@ -111,13 +111,25 @@ export function createSceneryLodSystem(worldPropsGroup) {
   }
 
   function registerInstancedGroup(templateGroup, capacity) {
-    const batch = { mode: 'instanced', parts: buildParts(templateGroup, capacity), slots: [] };
+    const batch = {
+      mode: 'instanced',
+      templateGroup,
+      capacity,
+      parts: buildParts(templateGroup, capacity),
+      slots: [],
+    };
     batches.push(batch);
     return batch;
   }
 
   function registerHeroHorizonGroup(templateGroup, capacity) {
-    const batch = { mode: 'heroHorizon', parts: buildParts(templateGroup, capacity), slots: [] };
+    const batch = {
+      mode: 'heroHorizon',
+      templateGroup,
+      capacity,
+      parts: buildParts(templateGroup, capacity),
+      slots: [],
+    };
     batches.push(batch);
     return batch;
   }
@@ -145,6 +157,7 @@ export function createSceneryLodSystem(worldPropsGroup) {
     registerInstancedGroup,
     registerHeroHorizonGroup,
     instancedMeshes,
+    batches,
     sync,
     getLodStats,
   };

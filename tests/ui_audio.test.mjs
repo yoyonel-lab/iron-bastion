@@ -472,18 +472,29 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
 
   // Bidirectional dynamic res scaler scales down under load and recovers when FPS exceeds floor+2
   const bidirSettings = { ...defaultSettings, preset: 'HIGH', fpsFloor: 60, resScale: 80, resCeiling: 100 };
-  const sunLight = { castShadow: false };
+  const sunLight = { castShadow: true };
+  let shadowSynced = 0;
+  let shadowDbg = false;
   const bidirPanel = initSettingsAndProfiler({
     settings: bidirSettings,
-    renderer: { ...renderer, shadowMap: { enabled: false } },
+    renderer: { ...renderer, shadowMap: { enabled: true } },
     scene,
     reliefSharedScale,
+    syncStaticShadows: () => shadowSynced++,
+    setShadowDebug: (on) => {
+      shadowDbg = on;
+    },
+    getShadowDebug: () => shadowDbg,
     sound,
     postfx,
     sunLight,
   });
-  presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> sunLight shadows enabled on desktop
-  assert.equal(sunLight.castShadow, true);
+  presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> native shadowMap stays off, static shadow synced
+  assert.equal(sunLight.castShadow, false);
+  assert.ok(shadowSynced >= 1);
+  document.getElementById('set-shadow-debug').value = '1';
+  document.getElementById('set-shadow-debug').dispatchEvent({ type: 'change', target: { value: '1' } });
+  assert.equal(shadowDbg, true);
 
   const hudBidir = createHudController({
     state,

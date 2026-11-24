@@ -160,6 +160,10 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     settings: {},
     postfx: {},
     renderer: { info: { render: { calls: 42 }, memory: { geometries: 12, textures: 4 } } },
+    setAoDebug: () => simCalls.push('setAoDebug'),
+    getAoStats: () => ({ bake: { vertsBaked: 10 } }),
+    setShadowDebug: () => simCalls.push('setShadowDebug'),
+    getStaticShadowStats: () => ({ bakesTotal: 1 }),
     sound: {},
     touch: {},
     gamepad: {},
@@ -189,6 +193,10 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   assert.equal(api.getDrawCalls(), 42);
   assert.deepEqual(api.getLoopStats(), { frameCount: 7 });
   assert.equal(api.getMemoryInfo().geometries, 12);
+  assert.deepEqual(api.getAoStats(), { bake: { vertsBaked: 10 } });
+  api.setAoDebug(true);
+  assert.deepEqual(api.getStaticShadowStats(), { bakesTotal: 1 });
+  api.setShadowDebug(true);
 
   api.startMission(false);
   api.enterLevel2();
@@ -205,6 +213,19 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.stepDeterministicFrame(2, false);
   api.stopLoop();
   api.startLoop();
-  assert.equal(simCalls.length, 12);
+  assert.equal(simCalls.length, 14);
   assert.equal(flushes, 8);
+
+  const bareApi = createDebugApi({
+    state: {},
+    arenas: { allEnemySlots: [] },
+    renderer: { info: {} },
+    photo: {},
+    uiPanelRef: {},
+    getLoopRef: () => ({}),
+    sim,
+  });
+  assert.equal(bareApi.getAoStats(), null);
+  assert.equal(bareApi.getStaticShadowStats(), null);
+  bareApi.setShadowDebug(false);
 });

@@ -993,6 +993,7 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
   worldPropsGroup.add(bossBackdrop);
   list.bossBackdrop = bossBackdrop;
   list.instancedMeshes = lodSys.instancedMeshes;
+  list.shadowBatches = lodSys.batches;
   list.syncInstances = lodSys.sync;
   list.getLodStats = lodSys.getLodStats;
 

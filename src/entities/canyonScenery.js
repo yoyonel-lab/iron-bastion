@@ -290,6 +290,7 @@ export function spawnCanyonScenery(worldPropsGroup, mats) {
   }
 
   list.instancedMeshes = lodSys.instancedMeshes;
+  list.shadowBatches = lodSys.batches;
   list.syncInstances = lodSys.sync;
   list.getLodStats = lodSys.getLodStats;
   return list;

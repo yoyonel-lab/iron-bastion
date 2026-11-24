@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 import { syncWaterShaderUniforms } from './waterShaders.js';
+import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 
 function buildPeriodicGradTable(period) {
   const lut = new Float32Array(period * period * 2);
@@ -306,6 +307,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     shader.uniforms.uWaveNorm = oceanUniforms.uWaveNorm;
     shader.uniforms.uBiomeMix = oceanUniforms.uBiomeMix;
     shader.uniforms.uJungleMix = oceanUniforms.uJungleMix;
+    bindStaticShadowUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vOceanWorldPos;')
@@ -327,6 +329,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
         uniform float uJungleMix;
         varying vec3 vOceanWorldPos;
         vec3 wnCachedOcean;
+        float oceanStaticShadowCached;
+        ${STATIC_SHADOW_FRAG_PARS}
         vec3 getOceanWorldNormal() {
           vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, (vOceanWorldPos.z - uScrollZ) * 0.042 - uTime * 0.055);
           vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, (vOceanWorldPos.z - uScrollZ) * 0.068 + uTime * 0.042);
@@ -342,6 +346,14 @@ export function createEnvironment(scene, renderer, textures, settings) {
         normal = normalize((viewMatrix * vec4(wnCachedOcean, 0.0)).xyz);`
       )
       .replace(
+        '#include <aomap_fragment>',
+        `float _oceanFragDist = length(cameraPosition - vOceanWorldPos);
+        oceanStaticShadowCached = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
+        reflectedLight.directDiffuse *= oceanStaticShadowCached;
+        reflectedLight.directSpecular *= oceanStaticShadowCached;
+        #include <aomap_fragment>`
+      )
+      .replace(
         '#include <dithering_fragment>',
         `vec3 wnGlint = wnCachedOcean;
         vec3 Vg = normalize(cameraPosition - vOceanWorldPos);
@@ -351,10 +363,11 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float a2 = 0.055 * 0.055;
         float denom = (NdotHg * NdotHg * (a2 - 1.0) + 1.0);
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
-        float sparkle = clamp(ggx * 0.028, 0.0, 0.92);
+        float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanStaticShadowCached;
         float fres = pow(1.0 - max(dot(wnGlint, Vg), 0.0), 4.0);
-        vec3 riverTint = vec3(0.42, 0.29, 0.16);
-        vec3 baseWater = mix(gl_FragColor.rgb, riverTint * 0.72 + gl_FragColor.rgb * 0.35, uBiomeMix);
+        vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
+        vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.64, 1.0, oceanStaticShadowCached);
+        vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
         if (uJungleMix > 0.001) {
           float zWorld = vOceanWorldPos.z - uScrollZ;
           float riverCenter = sin(zWorld * 0.014) * 7.5 + cos(zWorld * 0.031) * 3.5;
@@ -395,7 +408,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
           landCol = mix(landCol, meadowRim, smoothstep(riverHalfW + 14.0, riverHalfW + 1.0, bankDist) * 0.62);
           landCol = mix(landCol, amazonSoil, earthPatch * 0.42 + wnGlint.x * 0.12);
           landCol = mix(landCol, amazonSoil * 1.04, mudRim * 0.72);
-          vec3 jungleSurface = mix(riverCol, landCol, landMask);
+          vec3 jungleSurface = mix(riverCol, landCol, landMask) * mix(0.46, 1.0, oceanStaticShadowCached);
           baseWater = mix(baseWater, jungleSurface, uJungleMix);
           sparkle *= (1.0 - landMask * uJungleMix);
           fres *= (1.0 - landMask * uJungleMix);
@@ -403,7 +416,10 @@ export function createEnvironment(scene, renderer, textures, settings) {
         gl_FragColor.rgb = baseWater;
         vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
         glintCol = mix(glintCol, vec3(1.0, 0.94, 0.76), uJungleMix);
-        gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25);
+        gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanStaticShadowCached);
+        if (uStaticShadowParams.w > 0.5) {
+          gl_FragColor.rgb = vec3(oceanStaticShadowCached);
+        }
         #include <dithering_fragment>`
       );
   };

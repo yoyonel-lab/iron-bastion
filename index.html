@@ -569,6 +569,25 @@
           <option value="1">AO Buffer (Grayscale)</option>
         </select>
       </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Static Shadows</span><span id="val-shadow-mode">High</span></div>
+        <select id="set-shadow-mode" tabindex="-1">
+          <option value="0">Off</option>
+          <option value="1">Fast (512x1024 1-tap)</option>
+          <option value="2" selected>High (PCF 4-taps)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Shadow Strength</span><span id="val-shadow-str">0.72</span></div>
+        <input id="set-shadow-str" type="range" min="0" max="1.00" step="0.05" value="0.72" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Shadow Debug View</span><span id="val-shadow-debug">Off</span></div>
+        <select id="set-shadow-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">Shadow Mask (Grayscale)</option>
+        </select>
+      </div>
       <div class="set-sec">Post-Processing &amp; Color</div>
       <div class="set-row">
         <div class="set-lbl"><span>Bloom Strength</span><span id="val-bloom-str">0.26</span></div>

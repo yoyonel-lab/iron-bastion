@@ -314,6 +314,7 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
   }
 
   sceneryList.instancedMeshes = lodSys.instancedMeshes;
+  sceneryList.shadowBatches = lodSys.batches;
   sceneryList.syncInstances = lodSys.sync;
   sceneryList.getLodStats = lodSys.getLodStats;
   return sceneryList;

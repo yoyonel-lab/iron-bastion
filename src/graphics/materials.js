@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { createWaterCollarMaterial } from './waterShaders.js';
+import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 
 /**
  * Shared runtime uniforms for 3-layer PBR Ambient Occlusion across all MeshStandardMaterials
@@ -185,10 +186,33 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0 } = {}) {
     shader.uniforms.uVertAoIntensity = SHARED_AO_UNIFORMS.uVertAoIntensity;
     shader.uniforms.uAoMapStrength = SHARED_AO_UNIFORMS.uAoMapStrength;
     shader.uniforms.uAoDebug = SHARED_AO_UNIFORMS.uAoDebug;
+    bindStaticShadowUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aAoOcc;\nvarying float vVertAo;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvVertAo = 1.0 - aAoOcc;');
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute float aAoOcc;
+        varying float vVertAo;
+        varying vec3 vStaticShadowPos;
+        varying vec3 vStaticShadowNorm;
+        varying float vStaticShadowDist;`
+      )
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvVertAo = 1.0 - aAoOcc;')
+      .replace(
+        '#include <fog_vertex>',
+        `#include <fog_vertex>
+        vec4 _ssWp = vec4(transformed, 1.0);
+        vec3 _ssWn = objectNormal;
+        #ifdef USE_INSTANCING
+          _ssWp = instanceMatrix * _ssWp;
+          _ssWn = mat3(instanceMatrix) * _ssWn;
+        #endif
+        _ssWp = modelMatrix * _ssWp;
+        vStaticShadowPos = _ssWp.xyz;
+        vStaticShadowNorm = normalize(mat3(modelMatrix) * _ssWn);
+        vStaticShadowDist = length(mvPosition.xyz);`
+      );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -197,11 +221,18 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0 } = {}) {
         uniform float uVertAoIntensity;
         uniform float uAoMapStrength;
         uniform float uAoDebug;
-        varying float vVertAo;`
+        varying float vVertAo;
+        varying vec3 vStaticShadowPos;
+        varying vec3 vStaticShadowNorm;
+        varying float vStaticShadowDist;
+        ${STATIC_SHADOW_FRAG_PARS}`
       )
       .replace(
         '#include <aomap_fragment>',
-        `float ambientOcclusion = 1.0;
+        `float _staticShadow = evalStaticShadowFactor( vStaticShadowPos, vStaticShadowNorm, vStaticShadowDist );
+        reflectedLight.directDiffuse *= _staticShadow;
+        reflectedLight.directSpecular *= _staticShadow;
+        float ambientOcclusion = 1.0;
         #ifdef USE_AOMAP
           #ifdef USE_RELIEF
             float _aoMapVal = texture2D( aoMap, reliefUv ).r;
@@ -230,6 +261,8 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0 } = {}) {
         '#include <opaque_fragment>',
         `if ( uAoDebug > 0.5 ) {
           outgoingLight = vec3( ambientOcclusion );
+        } else if ( uStaticShadowParams.w > 0.5 ) {
+          outgoingLight = vec3( _staticShadow );
         }
         #include <opaque_fragment>`
       );

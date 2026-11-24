@@ -24,6 +24,7 @@ export function createGameLoop({
   oceanUniforms,
   waterVfx = null,
   contactAo = null,
+  staticShadows = null,
   updateBiome = () => {},
   renderer,
   postfx,
@@ -124,6 +125,7 @@ export function createGameLoop({
       state,
       shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
     });
+    staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha });
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
     loopStats.lastPrepCpuMs = performance.now() - prepStart;

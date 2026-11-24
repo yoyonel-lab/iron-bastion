@@ -163,7 +163,12 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
       enabled: false,
     }),
   });
-  assert.ok(gfx.renderer && gfx.scene && gfx.camera && gfx.postfx);
+  assert.ok(gfx.renderer && gfx.scene && gfx.camera && gfx.postfx && gfx.staticShadows);
+  assert.equal(gfx.renderer.shadowMap.enabled, false);
+  gfx.syncStaticShadows({ ...defaultSettings, preset: 'MOBILE', staticShadowMode: 1 });
+  gfx.setShadowDebug(true);
+  assert.equal(gfx.getStaticShadowStats().debug, true);
+  gfx.setShadowDebug(false);
   gfx.setExposurePulse(0.2);
   gfx.setDesaturate(0.5);
   gfx.setFogNear(50);

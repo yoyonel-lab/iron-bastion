@@ -36,6 +36,7 @@ const presetRows = computed(() => {
     row('dprCap', (x) => `'${x.dprCap}'`),
     row('msaa', (x) => String(x.msaa)),
     row('pomMode (Relief 6+1)', (x) => String(x.pomMode)),
+    row('staticShadowMode / str', (x) => `${x.staticShadowMode ?? '—'} / ${x.staticShadowStrength ?? '—'}`),
     row('bloomStr / bloomDiv', (x) => `${x.bloomStr} / ${x.bloomDiv}`),
     row('grain / ca', (x) => `${x.grain} / ${x.ca}`),
     row('ibl', (x) => String(x.ibl)),

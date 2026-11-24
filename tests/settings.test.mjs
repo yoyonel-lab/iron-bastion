@@ -17,9 +17,14 @@ test('PRESETS and loadSettings / saveSettings round-trip', () => {
   assert.equal(defaultSettings.fpsFloor, 60);
   for (const p of Object.values(PRESETS)) {
     assert.equal(p.fpsFloor, 60);
+    assert.ok(p.staticShadowMode >= 1);
+    assert.ok(p.staticShadowStrength > 0.5 && p.staticShadowStrength <= 1);
   }
-  assert.equal(shouldEnableShadows({ preset: 'HIGH' }, { matchMedia: () => ({ matches: false }) }), true);
-  assert.equal(shouldEnableShadows({ preset: 'ULTRA' }, { matchMedia: () => ({ matches: false }) }), true);
+  assert.equal(PRESETS.MOBILE.staticShadowMode, 1);
+  assert.equal(PRESETS.HIGH.staticShadowMode, 2);
+  // Native Three.js per-frame shadowMap is disabled everywhere in favor of 0-DC periodic static shadows
+  assert.equal(shouldEnableShadows({ preset: 'HIGH' }, { matchMedia: () => ({ matches: false }) }), false);
+  assert.equal(shouldEnableShadows({ preset: 'ULTRA' }, { matchMedia: () => ({ matches: false }) }), false);
   assert.equal(shouldEnableShadows({ preset: 'BALANCED' }, { matchMedia: () => ({ matches: false }) }), false);
   assert.equal(shouldEnableShadows({ preset: 'HIGH' }, { matchMedia: () => ({ matches: true }) }), false);
 
