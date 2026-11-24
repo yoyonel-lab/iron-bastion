@@ -86,6 +86,10 @@ function handleMenuKey(e, state, sim) {
 }
 
 function handleEscapeKey(state, photo, ui) {
+  if (ui.isShadowInspectorOpen?.()) {
+    ui.toggleShadowInspector?.(false);
+    return true;
+  }
   if (ui.isSettingsOpen?.()) {
     ui.toggleSettings(false);
     return true;
@@ -124,7 +128,10 @@ const UI_FKEY_METHOD = {
   F3: 'toggleSettings',
   F4: 'toggleSt4dDebug',
   F5: 'toggleAnalysis',
+  F6: 'toggleShadowInspector',
 };
+
+const SHADOW_INSPECTOR_KEYS = new Set(['Space', 'BracketLeft', 'BracketRight', 'Comma', 'Period']);
 
 function handleGlobalShortcut(e, state, sound, photo, ui) {
   if (e.code === 'Escape') {
@@ -288,6 +295,7 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     keys.add(e.code);
     if (handleGlobalShortcut(e, state, sound, photo, ui)) return;
     if (ui.isSettingsOpen?.()) return;
+    if (ui.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
     if (handleMenuKey(e, state, sim)) return;
     if (handlePhotoKey(e, state, photo, sound)) return;
     handleCombatKey(e, ctx, !e.repeat && !wasDown);

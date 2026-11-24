@@ -34,6 +34,7 @@ export function createGameLoop({
   onPhysicsTick = () => {},
   onAfterPhysics = () => {},
   onAfterInterpolate = () => {},
+  onPostRender = () => {},
 }) {
   const FRAME_CAP = 120;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
@@ -72,7 +73,7 @@ export function createGameLoop({
   function stepSimulation(realDt) {
     const simStart = performance.now();
     pollInputs(Math.min(realDt, 0.05));
-    if (!getStateCaps(state.fsm.current).simFrozen) {
+    if (!getStateCaps(state.fsm.current).simFrozen && !state.debugClockPaused) {
       const speedMul = state.debugSpeedMul ?? 1;
       accumulator += Math.min(realDt, 0.1) * speedMul;
       while (accumulator >= FIXED_DT) {
@@ -84,7 +85,7 @@ export function createGameLoop({
       }
       frozenAlpha = accumulator / FIXED_DT;
     }
-    onAfterPhysics(realDt);
+    if (!state.debugClockPaused) onAfterPhysics(realDt);
     loopStats.lastSimCpuMs = performance.now() - simStart;
   }
 
@@ -133,6 +134,7 @@ export function createGameLoop({
     const subStart = performance.now();
     renderer.info.reset();
     postfx.render();
+    onPostRender(renderer);
     loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
 
@@ -142,11 +144,11 @@ export function createGameLoop({
     }
   }
 
-  function stepDeterministicFrame(ticks = 1, shouldRender = true) {
+  function stepDeterministicFrame(ticks = 1, shouldRender = true, forceStep = false) {
     const n = Math.max(1, ticks | 0);
     const simStart = performance.now();
     for (let i = 0; i < n; i++) {
-      if (getStateCaps(state.fsm.current).simFrozen) break;
+      if (!forceStep && getStateCaps(state.fsm.current).simFrozen) break;
       if (beforePhysicsStep) beforePhysicsStep();
       sim.savePrevState();
       sim.stepPhysics(FIXED_DT);
@@ -159,6 +161,11 @@ export function createGameLoop({
     frameHead = (frameHead + 1) % FRAME_CAP;
     if (frameCount < FRAME_CAP) frameCount++;
     if (shouldRender) renderFrame(1.0, liveShaderTime, state.simTime * 1000, FIXED_DT * n);
+  }
+
+  function renderCurrentFrame() {
+    liveShaderTime = state.simTime || liveShaderTime;
+    renderFrame(1.0, liveShaderTime, performance.now(), 0);
   }
 
   function animate(now) {
@@ -204,6 +211,7 @@ export function createGameLoop({
     flushResumeClock,
     setBeforePhysicsStep,
     stepDeterministicFrame,
+    renderCurrentFrame,
     getStats: () => loopStats,
   };
 }
