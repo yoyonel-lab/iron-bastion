@@ -8,7 +8,7 @@ Laboratoire WebGL2 interactif exécutant directement les constructeurs géométr
 
 ## 1. Banc CAD, Décomposition Structurale & Télémétrie — Arwing MK-IV (8 OBBs SSOT)
 
-Inspectez la vue éclatée (`0..100 %`), les **8 OBBs physiques synchronisées en temps réel** (incluant inclinaison sur la tranche/roulis/lacet/tonneau + enveloppe broadphase `O(1)`), les ailerons/gouvernes, la postcombustion plasma, le Barrel Roll (`rollVortex` motion-blur procédural), ainsi que les **animations live de détérioration structurale** (carbonisation shader `uPartHealth[7]`, arrachement en cascade avec débris 3D en vrille, stubs de fracture, biais de roulis asymétrique, réparation G-Ring et **explosion radiale en débris**) :
+Inspectez la vue éclatée (`0..100 %`), les **8 OBBs physiques synchronisées en temps réel** (incluant inclinaison sur la tranche/roulis/lacet/tonneau + enveloppe broadphase `O(1)`), les ailerons/gouvernes, la postcombustion plasma, le **tableau RCS 6-DOF à 10 tuyères** (`rcsThrusters`, réactif au roulis, Barrel Roll, Boost/Frein et coupé par pièce détachée), le Barrel Roll (`rollVortex` motion-blur procédural), ainsi que les **animations live de détérioration structurale** (carbonisation shader `uPartHealth[7]`, arrachement en cascade avec débris 3D en vrille, stubs de fracture, biais de roulis asymétrique, réparation G-Ring et **explosion radiale en débris**) :
 
 <ThreeArwingInspector :height="460" />
 

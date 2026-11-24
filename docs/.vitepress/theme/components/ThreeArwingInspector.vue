@@ -547,6 +547,7 @@ onMounted(async () => {
   const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const _qStep = new THREE.Quaternion();
   const clock = new THREE.Clock();
+  let prevBankVal = bank.value;
 
   const animate = () => {
     const dt = Math.min(clock.getDelta(), 0.05);
@@ -621,11 +622,44 @@ onMounted(async () => {
       }
     }
 
-    // Plasma afterburner thrust scaling
+    // Plasma afterburner thrust scaling + 10-port 6-DOF RCS thruster preview
     const pulse = 1 + Math.sin(t * 42) * 0.08;
     const th = 0.35 + thrust.value * 1.15;
     rig.plumeGroup.scale.set(0.85 + thrust.value * 0.3, 0.85 + thrust.value * 0.3, th * pulse);
     rig.shockDiamond.scale.set(0.78, 0.78, (1.4 + thrust.value * 1.2) * pulse);
+    if (rig.rcsThrusters?.uniforms) {
+      const pArr = rig.rcsThrusters.uniforms.uJetPower.value;
+      pArr.fill(0);
+      const bankRate = dt > 1e-4 ? (bank.value - prevBankVal) / dt : 0;
+      prevBankVal = bank.value;
+      let rollTorque = 0;
+      if (rollTimer > 0) {
+        const rollDur = shipDamage?.perf?.rollDuration || 0.55;
+        const prog = 1 - rollTimer / rollDur;
+        if (prog < 0.44) rollTorque = Math.pow(Math.sin((prog / 0.44) * Math.PI), 0.62);
+        else if (prog > 0.56 && prog < 0.98) rollTorque = -Math.pow(Math.sin(((prog - 0.56) / 0.42) * Math.PI), 0.68) * 0.82;
+      } else if (Math.abs(bankRate) > 0.35) {
+        rollTorque = Math.max(-1, Math.min(1, -bankRate * 0.55));
+      }
+      pArr[0] = Math.max(0, rollTorque);
+      pArr[1] = Math.max(0, -rollTorque);
+      pArr[2] = Math.max(0, -rollTorque);
+      pArr[3] = Math.max(0, rollTorque);
+      const brakePwr = thrust.value < 0.28 ? Math.min(1, (0.28 - thrust.value) / 0.28) : 0;
+      const boostPwr = thrust.value > 0.72 ? Math.min(1, (thrust.value - 0.72) / 0.28) : 0;
+      pArr[6] = brakePwr;
+      pArr[7] = brakePwr;
+      pArr[8] = boostPwr;
+      pArr[9] = boostPwr;
+      const parts = shipDamage?.parts;
+      let anyRcs = false;
+      for (let i = 0; i < rig.rcsThrusters.specs.length; i++) {
+        if (parts?.[rig.rcsThrusters.specs[i].wingPart]?.detached || shipDestroyedTimer > 0) pArr[i] = 0;
+        if (pArr[i] > 0.01) anyRcs = true;
+      }
+      rig.rcsThrusters.mesh.visible = anyRcs;
+      if (anyRcs) rig.rcsThrusters.uniforms.uTime.value = t;
+    }
 
     // Step 3D tumbling detached debris chunks
     for (let i = activeDebris.length - 1; i >= 0; i--) {

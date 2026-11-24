@@ -11,12 +11,12 @@ Ce guide décrit les méthodes de pilotage supportées par **Iron Bastion** et l
 
 ### Pilotage, combat & audio
 
-- **Vol** : `WASD` / `ZQSD` / `Flèches`.
+- **Vol** : `WASD` / `ZQSD` / `Flèches`. Les accélérations et changements de direction brusques déclenchent automatiquement les **propulseurs d'air RCS latéraux et verticaux** (flancs G-Diffusers et épaules d'ailes, avec léger souffle réfracté screen-space).
 - **Tir laser** : `J`, `F` ou `Clic Gauche`.
 - **Verrouillage Homing** : maintenir `K`, `G` ou `Clic Droit` (`>= 220 ms`), puis relâcher.
-- **Inclinaison des ailes (Wing Bank)** : maintenir `A` (gauche) / `E` (droite) en AZERTY (`Q` / `E` en QWERTY). Penche l'Arwing à `~81°` (`1.42 rad`, `0` dérive seule) pour rétrécir sa largeur physique 8-OBB (`7.13 u → 1.82 u`, `-74.5 %`) entre les piliers, et confère un boost de virage latéral **`×1.32`** lorsqu'il est combiné à la direction dans le même sens.
-- **Barrel Roll défensif** : **double appui rapide** (`<= 280 ms`, même sens, répétitions clavier OS ignorées) sur `A` / `E` (AZERTY) ou `Q` / `E` (QWERTY), avec buffer d'entrée `120 ms` avant fin de cooldown. Active le vortex motion-blur + distorsion/diffraction prismatique screen-space et dévie les projectiles standards (`projectile`, `boss_bolt`) avec ricochet visuel (les rayons lourds `boss_beam` et les décors `terrain` doivent être esquivés physiquement).
-- **Turbo Boost / Aérofrein** : `Espace` (`126 m/s`, `16 mm`) / `C` (`34 m/s`, `25 mm`).
+- **Inclinaison des ailes (Wing Bank)** : maintenir `A` (gauche) / `E` (droite) en AZERTY (`Q` / `E` en QWERTY). Penche l'Arwing à `~81°` (`1.42 rad`, `0` dérive seule) avec impulsion RCS en couple opposé (amorce + contre-jet d'arrêt) pour rétrécir sa largeur physique 8-OBB (`7.13 u → 1.82 u`, `-74.5 %`) entre les piliers, et confère un boost de virage latéral **`×1.32`** lorsqu'il est combiné à la direction dans le même sens.
+- **Barrel Roll défensif** : **double appui rapide** (`<= 280 ms`, même sens, répétitions clavier OS ignorées) sur `A` / `E` (AZERTY) ou `Q` / `E` (QWERTY), avec buffer d'entrée `120 ms` avant fin de cooldown. Active le couple RCS amorce/contre-freinage, le vortex motion-blur + distorsion/diffraction prismatique screen-space et dévie les projectiles standards (`projectile`, `boss_bolt`) avec ricochet visuel (les rayons lourds `boss_beam` et les décors `terrain` doivent être esquivés physiquement).
+- **Turbo Boost / Aérofrein** : `Espace` (`126 m/s`, `16 mm`, post-combustion auxiliaire arrière G-Diffusers `BOOST_L/R`) / `C` (`34 m/s`, `25 mm`, rétro-propulseurs d'air avant sur bords d'attaque `BRAKE_L/R`).
 - **Nova Bomb** : `B`, `L`, `Clic Droit` bref ou `Clic Molette`.
 - **Saut direct au boss en vol** : `Shift + B`.
 - **Raccourcis système** : `M` (mode Clavier / Visée Souris), `N` (BGM ON/OFF), `V` (Mute global), `F2` (Profiler HUD), `F3` (Réglages), `F4` (Overlay 3D ST4D), `F5` (Overlay d'Analyse SF6 — Input History, Stick, Frame Meter & Graphe Décision Bot/FSM, ou via `?analysis=1`), `Échap` (fermer panneau ou quitter Mode Photo).
