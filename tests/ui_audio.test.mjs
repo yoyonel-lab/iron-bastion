@@ -356,6 +356,26 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lockedTargetGen: 1,
   };
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  let mockShadowStats = {
+    enabled: true,
+    width: 1024,
+    height: 2048,
+    depth24: false,
+    pcf: 1,
+    bakesTotal: 1,
+    lastBakeMode: 'periodic-355m',
+    lastBakeDrawCalls: 4,
+    lastBakeTriangles: 6500,
+    lastBakeInstances: 22,
+    lastBakeMs: 0.4,
+    frameDrawCalls: 0,
+    frameTriangles: 0,
+    frameObjects: 0,
+    vramKB: 6144,
+    bossShadowActive: false,
+    bossShadowMapSize: 256,
+    bossShadowMs: 0,
+  };
   const hud = createHudController({
     state,
     boss,
@@ -367,6 +387,14 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     postfx,
     settings,
     sound,
+    staticShadows: { getStats: () => mockShadowStats },
+    auditVram: () => ({
+      totalMB: 24.5,
+      rtMB: 14.0,
+      texMB: 8.5,
+      geoMB: 2.0,
+      warnings: [],
+    }),
     applySettingsToEngine: panel.applySettingsToEngine,
     isProfilerOpen: panel.isProfilerOpen,
   });
@@ -388,11 +416,27 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(document.getElementById('prof-fsm').textContent, 'CORRIDOR_PLAY');
   assert.equal(document.getElementById('prof-aud-state').textContent, 'running @ 48.0kHz');
   assert.equal(document.getElementById('prof-aud-voices').textContent, '3 / 32');
+  assert.equal(document.getElementById('prof-sh-frame').textContent, '0 DC / 0t / 0 obj');
+  assert.ok(document.getElementById('prof-sh-bake').textContent.includes('355m #1'));
+  assert.ok(document.getElementById('prof-sh-cfg').textContent.includes('1024x2048 D16 4-tap'));
 
   forceGameState(state, GAME_STATE.BOSS_COMBAT);
   boss.subPhase = 'A';
   state.weaponTier = 2;
   state.lockedTarget = { alive: true, genId: 1, isBossCore: true };
+  mockShadowStats = {
+    ...mockShadowStats,
+    lastBakeMode: 'arena-oneshot',
+    lastBakeTriangles: 540,
+    depth24: true,
+    pcf: 2,
+    frameDrawCalls: 1,
+    frameTriangles: 180,
+    frameObjects: 1,
+    bossShadowActive: true,
+    bossShadowMapSize: 512,
+    bossShadowMs: 0.15,
+  };
   hud.updateHud(performance.now() + 800, {
     frameHistoryMs: hist,
     frameCount: 1,
@@ -401,10 +445,12 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'TWIN');
+  assert.equal(document.getElementById('prof-sh-frame').textContent, '1 DC / 180t / 1 obj');
 
   boss.subPhase = 'B';
   state.weaponTier = 3;
   state.lockedTarget = null;
+  mockShadowStats = { ...mockShadowStats, enabled: false };
   hud.updateHud(performance.now() + 1100, {
     frameHistoryMs: hist,
     frameCount: 1,
@@ -413,6 +459,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'HYPER LASER');
+  assert.equal(document.getElementById('prof-sh-frame').textContent, 'OFF');
 
   // Exercise level 2/3 boss selection, plateau tag, bossApproach HUD, and fpsFloor auto-scaler
   const canyonBoss = createIronBastionBoss({

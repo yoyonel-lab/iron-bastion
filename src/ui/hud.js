@@ -58,6 +58,26 @@ function stepDynamicResScale(fps, settings, applySettingsToEngine, cooldown) {
   return wait;
 }
 
+function formatShadowBakeSummary(s) {
+  const modeShort =
+    s.lastBakeMode === 'periodic-355m' ? '355m' : s.lastBakeMode === 'arena-oneshot' ? 'arena' : 'none';
+  const trisK =
+    s.lastBakeTriangles >= 1000 ? `${(s.lastBakeTriangles / 1000).toFixed(1)}kt` : `${s.lastBakeTriangles || 0}t`;
+  return `${modeShort} #${s.bakesTotal} (${s.lastBakeDrawCalls}DC ${trisK} ${s.lastBakeInstances}o)`;
+}
+
+function formatShadowCfgSummary(s) {
+  const taps = s.pcf === 2 ? '8-tap' : s.pcf === 1 ? '4-tap' : '1-tap';
+  const bossTag = s.bossShadowActive ? `+B${s.bossShadowMapSize}` : '';
+  return `${s.width}x${s.height} ${s.depth24 ? 'D24' : 'D16'} ${taps}${bossTag}`;
+}
+
+function formatShadowVramSummary(s) {
+  const vramMb = ((s.vramKB || 0) / 1024).toFixed(1);
+  const bossMs = s.bossShadowActive ? ` · B:${(s.bossShadowMs || 0).toFixed(2)}ms` : '';
+  return `${vramMb} MB · bake:${(s.lastBakeMs || 0).toFixed(1)}ms${bossMs}`;
+}
+
 const LEVEL_HUD_META = {
   1: {
     bossName: 'IRON BASTION',
@@ -97,10 +117,13 @@ export function createHudController({
   postfx,
   settings,
   sound = null,
+  staticShadows = null,
+  auditVram = null,
   applySettingsToEngine,
   isProfilerOpen,
 }) {
   let lastTelUpdate = performance.now();
+  let lastVramUpdate = 0;
   let autoFpsCooldown = 0;
   const sortScratch = new Float64Array(120);
   const domCache = Object.create(null);
@@ -142,6 +165,7 @@ export function createHudController({
   const elProfRes = document.getElementById('prof-res');
   const elProfDraw = document.getElementById('prof-draw');
   const elProfMem = document.getElementById('prof-mem');
+  const elProfVram = document.getElementById('prof-vram');
   const elProfArena = document.getElementById('prof-arena');
   const elProfFsm = document.getElementById('prof-fsm');
   const elProfCpuSim = document.getElementById('prof-cpu-sim');
@@ -150,6 +174,10 @@ export function createHudController({
   const elProfGpuScene = document.getElementById('prof-gpu-scene');
   const elProfGpuBloom = document.getElementById('prof-gpu-bloom');
   const elProfGpuGrade = document.getElementById('prof-gpu-grade');
+  const elProfShFrame = document.getElementById('prof-sh-frame');
+  const elProfShBake = document.getElementById('prof-sh-bake');
+  const elProfShCfg = document.getElementById('prof-sh-cfg');
+  const elProfShVram = document.getElementById('prof-sh-vram');
   const elProfAudState = document.getElementById('prof-aud-state');
   const elProfAudLat = document.getElementById('prof-aud-lat');
   const elProfAudVoices = document.getElementById('prof-aud-voices');
@@ -263,13 +291,39 @@ export function createHudController({
     setBarScale(elBossBar, 'bossW', pct / 100);
   }
 
-  function updateProfilerDom(lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs) {
+  function updateShadowProfilerDom() {
+    if (!elProfShFrame || !staticShadows?.getStats) return;
+    const s = staticShadows.getStats();
+    if (!s.enabled) {
+      elProfShFrame.textContent = 'OFF';
+      if (elProfShBake) elProfShBake.textContent = '--';
+      if (elProfShCfg) elProfShCfg.textContent = 'OFF';
+      if (elProfShVram) elProfShVram.textContent = '0.0 MB';
+      return;
+    }
+    elProfShFrame.textContent = `${s.frameDrawCalls || 0} DC / ${s.frameTriangles || 0}t / ${s.frameObjects || 0} obj`;
+    if (elProfShBake) elProfShBake.textContent = formatShadowBakeSummary(s);
+    if (elProfShCfg) elProfShCfg.textContent = formatShadowCfgSummary(s);
+    if (elProfShVram) elProfShVram.textContent = formatShadowVramSummary(s);
+  }
+
+  function updateVramProfilerDom(nowMs) {
+    if (!elProfVram || !auditVram || nowMs - lastVramUpdate < 1000) return;
+    lastVramUpdate = nowMs;
+    const v = auditVram();
+    if (!v) return;
+    const warnTag = v.warnings.length > 0 ? ` · !${v.warnings.length}w` : ' · OK';
+    elProfVram.textContent = `${v.totalMB.toFixed(1)} MB (RT:${v.rtMB.toFixed(1)} T:${v.texMB.toFixed(1)} G:${v.geoMB.toFixed(1)})${warnTag}`;
+  }
+
+  function updateProfilerDom(nowMs, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs) {
     const { width, height } = postfx.getInternalSize();
     elProfRes.textContent = `${width}\u00d7${height}`;
     elProfDraw.textContent = `${renderer.info.render.calls} / ${renderer.info.render.triangles}`;
     if (elProfMem) {
       elProfMem.textContent = `${renderer.info.memory.geometries} geo / ${renderer.info.memory.textures} tex`;
     }
+    updateVramProfilerDom(nowMs);
     if (elProfArena && arenas) {
       const st = arenas.getStats();
       elProfArena.textContent = `P:${st.projActive}/${st.projCap} E:${st.enemyActive}/${st.enemyCap} F:${st.fbActive}/${st.fbCap}`;
@@ -282,6 +336,7 @@ export function createHudController({
     elProfGpuScene.textContent = fmtGpu(postfx.gpuTimesMs.scene);
     elProfGpuBloom.textContent = fmtGpu(postfx.gpuTimesMs.bloom);
     elProfGpuGrade.textContent = fmtGpu(postfx.gpuTimesMs.grade);
+    updateShadowProfilerDom();
     if (elProfAudState && sound?.getStats) {
       const a = sound.getStats();
       const sr = a.sampleRate ? `${(a.sampleRate / 1000).toFixed(1)}kHz` : '--';
@@ -311,7 +366,7 @@ export function createHudController({
     elTelMs.textContent = `${avgDt.toFixed(1)} ms`;
     elTelLow.textContent = `1% ${low1}`;
 
-    if (isProfilerOpen()) updateProfilerDom(lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs);
+    if (isProfilerOpen()) updateProfilerDom(nowMs, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs);
 
     const caps = getStateCaps(state.fsm.current);
     if (caps.started && !caps.simFrozen) {

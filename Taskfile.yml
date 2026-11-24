@@ -47,6 +47,11 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shadowDebug=1"
 
+  play:shadow-debug:
+    desc: Lancer le jeu avec le Shadow Inspector F6 (3e caméra, frustums, Depth PiP, Lixels, timeline)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shadowInspector=1&noattract=1"
+
   play:reveal:
     desc: Inspecter les intros Boss ingame en boucle avec slow-mo et comparateur Legacy/Ingress (LEVEL=1|2|3)
     vars:
@@ -227,6 +232,16 @@ tasks:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur ombres statiques périodiques 355m, boss low-poly & Poisson stratifié IGN (Off/On/Debug) + captures PNG
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_static_shadows.mjs {{.CLI_ARGS}}
+
+  probe:shadow-inspector:
+    desc: Sonde formelle WebGL2 sur le Shadow Inspector F6 (3e cam, frustums, Depth PiP, Lixels, timeline S2 Boss Entry) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_inspector.mjs {{.CLI_ARGS}}
+
+  audit:vram:
+    desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, 0 gaspillage, 0 leak F6) par preset
+    cmds:
+      - node ./scripts/audit_vram.mjs
 
   perf:mobile:
     desc: Simuler la cible mobile Redmi Note 13 Pro+ 5G (CPU 4x, DPR 3x, Vulkan GPU + CDP Trace) et profiler CPU/GPU/Audio

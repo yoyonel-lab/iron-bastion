@@ -7,9 +7,12 @@ import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
 import { createDebugApi } from './app/debugApi.js';
+import { createDebugClock } from './app/debugClock.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { createSt4dDebugOverlay } from './graphics/st4dDebugOverlay.js';
+import { createShadowDebugger } from './graphics/shadowDebugger.js';
+import { auditGpuResources } from './graphics/vramAudit.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
@@ -28,6 +31,7 @@ import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
 import { createAnalysisOverlay } from './ui/analysisOverlay.js';
 import { createRevealInspector } from './ui/revealInspector.js';
+import { createShadowInspectorPanel } from './ui/shadowInspectorPanel.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -78,7 +82,13 @@ function buildWorldEntities(gfx) {
     level: 3,
     sceneryList: jungleSceneryList,
     extraStaticMeshes: [
-      { root: jungleSceneryList.bossBackdrop, sourceVisibility: jungleSceneryList.bossBackdrop, phase2Only: true },
+      {
+        root: jungleSceneryList.bossBackdrop,
+        sourceVisibility: jungleSceneryList.bossBackdrop,
+        phase2Only: true,
+        includeWhenScrolling: true,
+        scrollMinZ: -265,
+      },
     ],
     skipMaterials: oceanMat ? new Set([oceanMat]) : null,
   });
@@ -283,6 +293,7 @@ async function boot() {
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
     if (replayRef.isAttractMode()) replayRef.stopReplay();
+    staticShadows?.resetState?.();
     return rawStartMission(opts);
   };
 
@@ -302,6 +313,16 @@ async function boot() {
     },
   });
 
+  let shadowDebuggerRef = null;
+  const auditVram = () =>
+    auditGpuResources({
+      scene,
+      renderer,
+      postfx,
+      staticShadows,
+      shadowDebugger: shadowDebuggerRef,
+    });
+
   const hud = createHudController({
     state,
     boss: world.boss,
@@ -313,6 +334,8 @@ async function boot() {
     postfx,
     settings,
     sound: audio,
+    staticShadows,
+    auditVram,
     applySettingsToEngine: uiPanelRef.applySettingsToEngine,
     isProfilerOpen: uiPanelRef.isProfilerOpen,
   });
@@ -373,6 +396,45 @@ async function boot() {
   uiPanelRef.toggleAnalysis = analysisOverlay.toggle;
   uiPanelRef.getAnalysisSnapshot = analysisOverlay.getSnapshot;
 
+  const debugClock = createDebugClock({
+    state,
+    kin,
+    sim,
+    sceneryList: world.sceneryList,
+    canyonSceneryList: world.canyonSceneryList,
+    jungleSceneryList: world.jungleSceneryList,
+    boss: world.boss,
+    canyonBoss: world.canyonBoss,
+    boaBoss: world.boaBoss,
+    getLoopRef: () => loopRef,
+    staticShadows,
+    flushOutbox: () => outboxConsumer.flush(sim.outbox),
+  });
+  const shadowDebugger = createShadowDebugger({
+    scene,
+    renderer,
+    playerCamera: camera,
+    postfx,
+    staticShadows,
+    boss: world.boss,
+    canyonBoss: world.canyonBoss,
+    boaBoss: world.boaBoss,
+    sceneryList: world.sceneryList,
+    canyonSceneryList: world.canyonSceneryList,
+    jungleSceneryList: world.jungleSceneryList,
+    state,
+  });
+  shadowDebuggerRef = shadowDebugger;
+  const shadowInspector = createShadowInspectorPanel({
+    debugClock,
+    shadowDebugger,
+    staticShadows,
+    renderer,
+  });
+  uiPanelRef.toggleShadowInspector = (force) =>
+    typeof force === 'boolean' ? shadowInspector.setOpen(force) : shadowInspector.toggle();
+  uiPanelRef.isShadowInspectorOpen = shadowInspector.isOpen;
+
   let revealInspector = null;
   loopRef = createGameLoop({
     state,
@@ -394,7 +456,10 @@ async function boot() {
       gamepad.poll();
       photo.stepKeyboardOrbit(keys, dt);
     },
-    onPhysicsTick: () => analysisOverlay.recordTick(),
+    onPhysicsTick: () => {
+      analysisOverlay.recordTick();
+      debugClock.recordFrame();
+    },
     onAfterPhysics: (dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
@@ -402,8 +467,13 @@ async function boot() {
     },
     onAfterInterpolate: (renderScrollZ) => {
       st4dDebug.update(renderScrollZ);
+      shadowDebugger.update();
+      shadowInspector.renderTelemetry();
       analysisOverlay.render();
       revealInspector?.render();
+    },
+    onPostRender: (rend) => {
+      shadowDebugger.renderOverlay(rend);
     },
   });
 
@@ -437,6 +507,7 @@ async function boot() {
   });
   replayRef = replay;
   if (urlParams.get('analysis') === '1') analysisOverlay.setEnabled(true);
+  if (urlParams.get('shadowInspector') === '1') shadowInspector.setOpen(true);
 
   if (instantMode) {
     gfx.precompileSceneShaders({
@@ -465,6 +536,10 @@ async function boot() {
       getAoStats: gfx.getAoStats,
       setShadowDebug: gfx.setShadowDebug,
       getStaticShadowStats: gfx.getStaticShadowStats,
+      debugClock,
+      shadowDebugger,
+      shadowInspector,
+      auditVram,
       st4dDebug,
       sound: audio.sound,
       touch,

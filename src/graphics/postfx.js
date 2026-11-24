@@ -281,6 +281,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
   let composer = null;
   let hdrRenderTarget = null;
+  let renderPass = null;
+  let activeCamera = camera;
   let bloomPass = null;
   let bloomOrigSetSize = null;
   let cinematicPass = null;
@@ -352,16 +354,21 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
       samples: parseInt(settings.msaa, 10) || 0,
     });
 
     composer = new EffectComposer(renderer, hdrRenderTarget);
-    if (hdrRenderTarget.samples > 0 && composer.renderTarget2) {
+    if (composer.renderTarget2) {
       composer.renderTarget2.dispose();
+      // 2D post-FX ping-pong target needs neither MSAA nor a 24-bit depth/stencil attachment
       composer.renderTarget2 = new THREE.WebGLRenderTarget(activeInternalW, activeInternalH, {
         type: THREE.HalfFloatType,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
         samples: 0,
       });
       composer.readBuffer = composer.renderTarget1;
@@ -370,7 +377,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     composer.setPixelRatio(1);
     composer.setSize(activeInternalW, activeInternalH);
 
-    const renderPass = wrapTimedPass(new RenderPass(scene, camera), 'scene');
+    renderPass = wrapTimedPass(new RenderPass(scene, activeCamera), 'scene');
     composer.addPass(renderPass);
 
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
@@ -383,6 +390,16 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       0.32,
       1.08
     );
+    // Strip unused 24-bit depth/stencil renderbuffers from all 11 2D bloom targets before first GPU bind
+    const bloomRts = [
+      rawBloom.renderTargetBright,
+      ...rawBloom.renderTargetsHorizontal,
+      ...rawBloom.renderTargetsVertical,
+    ];
+    for (let i = 0; i < bloomRts.length; i++) {
+      bloomRts[i].depthBuffer = false;
+      bloomRts[i].stencilBuffer = false;
+    }
     bloomOrigSetSize = rawBloom.setSize.bind(rawBloom);
     // Prevent composer.setSize(w, h) from reallocating 11 HalfFloat targets at full resolution before bDiv resize
     rawBloom.setSize = () => {};
@@ -411,6 +428,11 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       if (cinematicPass && !cinematicPass.enabled) gpuTimesMs.grade = null;
       composer.render();
     },
+    setCamera: (nextCam) => {
+      activeCamera = nextCam || camera;
+      if (renderPass) renderPass.camera = activeCamera;
+    },
+    getCamera: () => activeCamera,
     buildComposer,
     resizeRenderer,
     pollGpuQueries,
@@ -418,5 +440,19 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     getBloomPass: () => bloomPass,
     getCinematicPass: () => cinematicPass,
     getInternalSize: () => ({ width: activeInternalW, height: activeInternalH }),
+    getRenderTargets: () => {
+      const list = [
+        { name: 'hdr_main', rt: hdrRenderTarget, role: 'scene_3d' },
+        { name: 'hdr_pingpong', rt: composer.renderTarget2, role: 'postfx_2d' },
+      ];
+      if (bloomPass.enabled) {
+        list.push({ name: 'bloom_bright', rt: bloomPass.renderTargetBright, role: 'postfx_2d' });
+        for (let i = 0; i < bloomPass.renderTargetsHorizontal.length; i++) {
+          list.push({ name: `bloom_h${i}`, rt: bloomPass.renderTargetsHorizontal[i], role: 'postfx_2d' });
+          list.push({ name: `bloom_v${i}`, rt: bloomPass.renderTargetsVertical[i], role: 'postfx_2d' });
+        }
+      }
+      return list;
+    },
   };
 }
