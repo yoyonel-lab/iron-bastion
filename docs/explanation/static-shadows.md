@@ -8,7 +8,7 @@ Architecture complète des **ombres portées** d'**Iron Bastion** :
 > [!TIP]
 > **Inspecter en direct dans le Labo 3D** : ouvrez [Labo : Biomes, Ciel & Océan GGX](../labo/biomes-et-shaders.md) et basculez **`Off / On (PCF) / Masque (Debug)`** pour voir les ombres des plateformes, ponts et arches balayer l'eau et l'Arwing en temps réel.
 >
-> **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (*Static Shadows*, *Shadow Strength*, *Shadow Debug View*), ou lancez directement **`task play:shadows`** (`index.html?shadowDebug=1`).
+> **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (*Static Shadows*, *Shadow Strength*, *Shadow Debug View*), **`task play:shadows`** (`?shadowDebug=1`), ou ouvrez le **Shadow Inspector complet (`F6`)** via **`task play:shadow-debug`** (`?shadowInspector=1&noattract=1`).
 
 ---
 
@@ -91,20 +91,24 @@ Toutes les captures ci-dessous proviennent de la sonde formelle WebGL2 `task pro
 ## 3. Choix Techniques Clés & Invariants
 
 1. **Base lumière alignée couloir & élévation `26°`** : `computeShadowSunDirection()` conserve l'azimut exact de `SUN_DIR` (`src/core/math.js`) mais relève l'élévation de `10.97°` (ratio `5.16×` qui plongeait 100 % des rivières S2/S3 dans l'ombre des falaises gauches) à **`26°`** (ratio `~2×`). La base `(uRight, vUp, zBack)` aligne la grande dimension de la texture (`1024`/`2048`) sur l'axe `Z` du couloir (`uRight.z === 0`).
-2. **Raccord périodique sans couture (`355 m`)** : tous les obstacles de `[+45 - 100, +45]` sont dupliqués en **instances fantômes** décalées de `-355 m` dans la passe de bake. En vol, le shader replie `sPos.z = mod(worldPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0` où `uStaticShadowScrollZ` suit une paire d'ancres latérales opposées en phase via `lerp(prevPos.z, currPos.z, alpha)` (`0.000 m` de dérive au wrap `30 → 45 m`, en slow-mo, Photo Orbit ou Boss Reveal).
+2. **Serrage géométrique, Depth Clamping (Pancaking) & 2D OBB Rotating Calipers ([src/core/shadowFrustumObb.js](../../src/core/shadowFrustumObb.js))** :
+   - **Vertex-Shader Depth Clamping portable WebGL2** (`gl_Position.z = max(gl_Position.z, -gl_Position.w)`) : les occluders amont sont plaqués sur le plan `near` sans clipping, permettant de resserrer `casterPadSun / receiverPadFar` de `115/28 m` à `6/6 m` (`~2×` plus de précision `DEPTH16`, zéro *Peter-Panning*).
+   - **Frustum statique orienté (2D OBB / Rotating Calipers)** en `arena-oneshot` (`BOSS_COMBAT`) : calcule l'enveloppe convexe 2D en espace lumière des récepteurs + casters actifs filtrés (`z ∈ [-185, +40]`, `-31 %` d'instances en arène S2), puis oriente la caméra-lumière sur l'angle d'aire minimale (`fitOrientedArenaOrthoCamera`).
+   - **Raccord périodique sans couture (`355 m`)** en Phase 1 : tous les obstacles de `[+45 - 100, +45]` sont dupliqués en **instances fantômes** décalées de `-355 m` dans la passe de bake. En vol, le shader replie `sPos.z = mod(worldPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0` où `uStaticShadowScrollZ` suit une paire d'ancres latérales opposées en phase via `lerp(prevPos.z, currPos.z, alpha)` (`0.000 m` de dérive au wrap `30 → 45 m`, en slow-mo, Photo Orbit ou Boss Reveal).
 3. **Transitions non-périodiques & Ombres Dynamiques Boss Low-Poly** :
    - **Cascade S3 (`plateauY: 14 → 0`)** : fondu doux de `uStaticShadowParams.x` vers `0` dans la brume (`0` bake pendant la chute), puis **1 seul re-bake** une fois le bassin bas stabilisé.
-   - **Boss Approach** : re-bake événementiel uniquement lorsqu'un obstacle central est retiré (`approachCleared`, max `2–3×`).
-   - **Phase 2 Boss Arena** : bascule `uStaticShadowParams.y = 0` + **1 bake one-shot** (`décors latéraux + bossBackdrop S3 + coque statique Iron Bastion S1`), complété sur **S2 *Canyon Goliath*** (`1` DC, `180` tris) et **S3 *Mecha-Boa*** (`1` DC instancié ×17, `544` tris) par une **mini *DepthTexture* dédiée** (`256²` / `512² DEPTH16`) en *inner-hull proxy* (`~0.86×` pour éviter toute auto-acné).
-4. **Portabilité Desktop + Mali-G610 & Stratified Vogel/Poisson IGN** : `DepthTexture` (`NearestFilter`, `sampler2D` sans `compareFunction`), `polygonOffset (1.8 / 2.5)` + *Normal Offset* et *Slope-Scaled Bias*. En mode PCF (`BALANCED` `4`-taps, `HIGH`/`ULTRA` `8`-taps), un disque stratifié de Vogel (angle d'or `2.39996 rad`, couronnes radiales `sqrt((i + 0.5) / N)`) est tourné par pixel par **Interleaved Gradient Noise (IGN)** (`gl_FragCoord.xy`) sur un rayon de `2.35–2.55` texels, supprimant tout crénelage/banding tout en préservant l'IBL, le bloom HDR et l'[Ambient Occlusion PBR 3 Couches](./ambient-occlusion-pbr.md).
+   - **Boss Approach** : re-bake événementiel uniquement lorsqu'un obstacle central est retiré (`approachCleared`, max `<= 4×`, `O(1)` en croisière).
+   - **Phase 2 Boss Arena** : bascule `uStaticShadowParams.y = 0` + **1 bake one-shot 2D OBB** (`décors latéraux visibles z ∈ [-185, +40] + bossBackdrop S3 + coque statique Iron Bastion S1`), complété sur **S2 *Canyon Goliath*** (`1` DC, `180` tris) et **S3 *Mecha-Boa*** (`1` DC instancié `<= 17` segments / `544` tris, culling sous-marin + `updateWorldMatrix(true, false)` sans parcours enfants) par une **mini *DepthTexture* dédiée** (`256²` / `512² DEPTH16`) en *inner-hull proxy* (`~0.86×` pour éviter toute auto-acné).
+4. **Portabilité Desktop + Mali-G610, VRAM `RedFormat` & PCF adaptatif distance** : `DepthTexture` + attachement couleur minimal `RedFormat` (`1 o/px` au lieu de `RGBA8` `4 o/px` → **`-6.75 à -10.75 Mo` VRAM**), `polygonOffset (1.8 / 2.5)` + *Normal Offset* et *Slope-Scaled Bias*. Le filtrage Stratified Vogel/Poisson + rotation **IGN** bascule automatiquement en `1`-tap au-delà de **`125 m`** (texel sous-pixel → **-50 à -70 %** bande passante canopée S3 & océan lointain), partage la matrice de rotation avec la passe Boss (early-out si déjà ombré statiquement, plafonnée à `4`-taps), et calibre `HIGH` mobile sur `1024×2048 DEPTH16 + 4-taps` (`4×` moins de bande passante Mali-G610, `8`-taps + `DEPTH24` conservés sur Desktop `HIGH` et `ULTRA`). Les compteurs temps réel (**`Frame DC / Tris / Obj`**, **`Last Static Bake`**, **`Shadow Map / PCF`**, **`VRAM / CPU`**) sont exposés en direct dans le **Hardware Profiler `[F2]`** ([src/ui/hud.js](../../src/ui/hud.js)).
 
 ### Budgets VRAM & Filtrage par Preset
 
-| Preset | Map Statique (VRAM) | Map Boss S2/S3 (VRAM lazy) | Filtrage PCF | Draw calls (Phase 1 / Boss S2-S3) |
+| Preset | Map Statique (VRAM `R8` + Depth) | Map Boss S2/S3 (VRAM lazy) | Filtrage PCF (`<= 125 m` / `> 125 m`) | Draw calls (Phase 1 / Boss S2-S3) |
 | :--- | :---: | :---: | :---: | :---: |
-| **`MOBILE` / `PERFORMANCE`** | `512 × 1024 DEPTH16` (**`1 Mo`**) | `256 × 256 DEPTH16` (**`128 Ko`**) | 1-tap | **`0` / `+1`** |
-| **`BALANCED`** | `512 × 2048 DEPTH16` (**`2 Mo`**) | `256 × 256 DEPTH16` (**`128 Ko`**) | **4-taps Stratified Vogel + IGN** | **`0` / `+1`** |
-| **`HIGH` / `ULTRA`** | `1024 × 2048 DEPTH24` (**`8 Mo`**) | `512 × 512 DEPTH16` (**`512 Ko`**) | **8-taps Stratified Vogel + IGN** | **`0` / `+1`** |
+| **`MOBILE` / `PERFORMANCE`** | `512 × 1024 DEPTH16` (**`1.5 Mo`**) | `256 × 256 DEPTH16` (**`192 Ko`**) | `1`-tap / `1`-tap | **`0` / `+1`** |
+| **`BALANCED`** | `512 × 2048 DEPTH16` (**`3.0 Mo`**) | `256 × 256 DEPTH16` (**`192 Ko`**) | **4-taps Vogel + IGN** / `1`-tap | **`0` / `+1`** |
+| **`HIGH` (Mobile / Desktop)** | `1024 × 2048` `D16` (**`6.0 Mo`**) / `D24` (**`10.0 Mo`**) | `256²` (`192 Ko`) / `512²` (`768 Ko`) | **4-taps** (Mob) / **8-taps** (PC) / `1`-tap | **`0` / `+1`** |
+| **`ULTRA`** | `1024 × 2048` `D16` (Mob) / `D24` (PC) | `512 × 512 DEPTH16` (**`768 Ko`**) | **8-taps Vogel + IGN** / `1`-tap | **`0` / `+1`** |
 
 ---
 
@@ -142,11 +146,75 @@ Comparaison moyenne sur les **6 stages** entre la baseline AO 3 couches (`2026-1
 
 ---
 
-## 5. Commandes d'Inspection & Débogage
+## 5. Shadow Inspector In-Game (`F6`), Passe Fullscreen Micro-Patchs (*Atty et al. 2006*) & Prédicats Occluder / Ombre
+
+Pour diagnostiquer visuellement et formellement la répartition des texels de profondeur (*lixels*), les frustums et les transitions d'entrée Boss (S1/S2/S3) **à coût zéro hors debug**, un **Shadow Inspector dédié (`F6`)** a été intégré :
+
+- **Horloge déterministe & Timeline (`src/app/debugClock.js`)** : `Play/Pause` (`Space`, protégé contre `skipTransition` via capture + `SHADOW_INSPECTOR_KEYS` dans [src/input/keyboardMouse.js](../../src/input/keyboardMouse.js)), pas-à-pas `±1 / ±5 / ±30` frames (`[` / `]`), vitesse `0.1×..2×`, scrubber déterministe sur 8 presets (`S1/S2/S3 Boss Entry`, `S3 Waterfall`, `Boss Combat`) + ring buffer `180` frames en jeu libre.
+- **3e Caméra libre & Frustums 3D (`src/graphics/shadowDebugger.js`)** : allocation 100 % paresseuse, `debugCamera` + `OrbitControls` indépendants (la `Player Cam` reste figée sur sa pose gameplay, observable en incrustation **`Player PiP`**), wireframes 3D **Cyan** (Camera-View joueur), **Ambre** (Camera-Light Statique + zone ghost `-355 m`), **Magenta** (Camera-Light Boss), marqueurs d'ancres périodiques + **Depth PiP** (Static `1:2` + Boss `1:1` + empreinte projetée du frustum joueur).
+- **Passe Fullscreen Micro-Patchs GPU — Zéro Géométrie 3D (`src/graphics/shadowLixelViz.js`)** : inspirée directement de **L. Atty, N. Holzschuch, M. Lapierre, J.-M. Hasenfratz, C. Hansen & F. X. Sillion, *« Soft Shadow Maps: Efficient Sampling of Light Source Visibility »*, Computer Graphics Forum, 2006, 25(4), pp. 725–741 (`inria-00281374`)** :
+  - **Zéro cube 3D / `InstancedMesh`** : 1 seul quad plein écran lisant un `sceneDepthRT` 24-bit non-MSAA + une **pyramide d'accélération Min/Max 2 niveaux** (`4×4` puis `4×4` → grille grossière `16×16` en `RGBA16F`, mise en cache par `bakesTotal`, `0` reconstruction par frame en statique, libérée dès `Patch: Off` ou fermeture `F6`).
+  - **`Projeté`** (`1` lecture/px) : passe de shadow-mapping plein écran affichant les cellules 1:1 alignées avec la caméra-lumière directement sur les **occluders** (`|z - d| <= tol`, or/ambre) et les **receivers ombrés** (`z > d`, cyan modulé par l'écart bloqueur→récepteur `z_R - z_O`).
+  - **`Micro-Patchs`** (Section 3.2, Fig. 1 droite, Fig. 3b & Fig. 10c d'*Atty et al.*) : **traversée hiérarchique de grille 2 niveaux** (saut des blocs `16×16` vides ou hors intervalle `[minD, maxD]` en `1` lecture, descente fine locale `<= 36` pas uniquement dans les blocs traversés, segmentée analytiquement sur le plan de wrap `355 m` en mode périodique), intersectant chaque micro-patch **plan 2D strictement parallèle au plan near/far de la caméra-lumière** (`z_light = d_{i,j}`) avec **compositing front-to-back** (jusqu'à 5 couches semi-transparentes, **zéro clipping sur les `355 m` même en grille native `1×`**), depth-testé contre `sceneDepthRT` (+ grille `16×/8×/4×/2×/1×`, **`Masquer Occl`** actif par défaut pour remplacer les occluders réels par leurs micro-patchs flottants tout en conservant la scène réelle dans `Player PiP` — comparaison côte à côte Fig. 1 gauche/droite — et toggle **`X-Ray`**).
+  - **`Patchs + Sol`** : combine les micro-patchs flottants des occluders et l'empreinte projetée des receivers ombrés au sol/eau dans la même passe.
+
+### 5.1 Captures WebGL2 du Shadow Inspector (`task probe:shadow-inspector`)
+
+| S1 `Light Eye` (`3rd Cam`, 0 clipping / 0 ombre orpheline) | S2 Approche `Micro-Patchs` (`1×` natif, `periodic-355m`, 0 clipping) |
+| :---: | :---: |
+| ![S1 Light Eye 3rd Cam](/images/shadows/inspector-s1-light-eye.webp) | ![S2 Periodic 1x Micro-Patchs](/images/shadows/inspector-s1-boss-proxy.webp) |
+
+| S2 Falaises `Micro-Patchs` (`16×`, `Masquer Occl`, 0.0 m dérive) | S2 *Goliath* `Micro-Patchs` (`8×`, `Masquer Occl`, ISO Fig. 1 droite) | S3 *Mecha-Boa* `Micro-Patchs` (`8×`, `Masquer Occl`, queue continue) |
+| :---: | :---: | :---: |
+| ![S2 Micro-Patchs](/images/shadows/inspector-s2-micropatch-dda.webp) | ![S2 Goliath Micro-Patchs](/images/shadows/inspector-s2-micropatch-surface.webp) | ![S3 Boa Micro-Patchs](/images/shadows/inspector-s3-boa-micropatch.webp) |
+
+### 5.2 Matrice des 4 Prédicats (Visibilité Occluder vs Shadow Map vs Receiver) & Règle `3rd Cam`
+
+L'observation en `3rd Cam: Light Eye` à `> 306 m` a mis en évidence une désynchronisation conceptuelle critique entre les 4 prédicats qui décident de l'affichage d'un occluder et de son ombre :
+
+| # | Prédicat | Fichier | En `Player Cam` (Jeu & `Player PiP`) | En `3rd Cam` (Inspecteur `F6`) |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | **Visibilité CPU Occluder** | [src/gameplay/sector.js](../../src/gameplay/sector.js) + [src/entities/sceneryLod.js](../../src/entities/sceneryLod.js) | Hero `z ∈ (-255, +16)` (+ horizon `(-314, -250]`), Instanciés `z ∈ (-314, +30)` (`+16..+45` est derrière le dos du joueur à `z = +13.5`) | Étendu via `state.debugThirdCamActive` à **`z ∈ (-314, +46)`** (`DEBUG_THIRD_CAM_MAX_Z`) → **100 % des occluders de la shadow map sont visibles** |
+| **2** | **Dissolve GPU Horizon Occluder** | [src/graphics/materials.js](../../src/graphics/materials.js) (`applyHorizonDissolve`) + [src/graphics/waterShaders.js](../../src/graphics/waterShaders.js) | Tramage IGN `240 → 306 m` sur `length(mvPosition.xyz)` | **Bypassé** via `SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable = 1.0` + `scene.fog.far = 1600` (restaurés dans `Player PiP` et au retour `Player Cam`) |
+| **3** | **Rendu dans la Shadow Map** | [src/graphics/staticShadows.js](../../src/graphics/staticShadows.js) + [src/graphics/bossShadows.js](../../src/graphics/bossShadows.js) | Static `periodic`: `!approachCleared && kind !== 'waterfall'` sur `[-310, +45)` ; `arena-oneshot`: ajoute `&& mesh.visible` ; Boss: `root.visible && computeBossHorizonFade(worldZ) > 0` | Identique (référentiel Monde indépendant de la caméra) |
+| **4** | **Application Ombre Receiver** | [src/graphics/staticShadows.js](../../src/graphics/staticShadows.js) (`evalStaticShadowFactor`) | `distFade = 1 - smoothstep(225, 295, horizonDist)` (s'efface *avant* le dissolve `240–306 m` → 0 ombre orpheline) | Bypassé via `uStaticShadowDebugOpt.z = 1.0` (restauré dans `Player PiP`) |
+
+> [!IMPORTANT]
+> **Invariant architectural garanti** : en `Player Cam`, les ombres s'atténuent (`225–295 m`) **avant** que les occluders ne se dissolvent (`240–306 m`) et la tranche arrière `+16..+45 m` est hors-champ derrière la caméra (`z = +13.5`). En `3rd Cam`, les prédicats #1, #2 et #4 sont tous désolidarisés de la distance à la `debugCamera` (`fog.far = 1600`, `uHorizonDissolveDisable = 1`, span CPU `[-314, +46]`) afin d'observer la scène complète `355 m` sans aucune ombre orpheline ni occluder clippé.
+
+### 5.3 Post-Mortem des Bugs Corrigés via l'Inspecteur `F6` (Lot 4)
+
+| # | Bug diagnostiqué & prouvé | Cause racine | Correction |
+| :---: | :--- | :--- | :--- |
+| **B1a/b** | **Ombres S2 & S3 figées `72 m` en retard en `BOSS_COMBAT`** | `periodic = (phase === 1)` basculait en `arena-oneshot` dès `t = 0` de `BOSS_REVEAL` (avant les `72 m` de freinage Hermite) et `bossSettled` ne testait que `boss?.root?.visible` (Boss S1). | `isScrolling = phase === 1 \|\| bossApproachActive` maintient `periodic` et `uStaticShadowScrollZ` jusqu'à l'arrêt complet ; `bossSettled` résolu sur le boss actif S1/S2/S3 → 1 bake `arena-oneshot` exact (`0.0 m` dérive). |
+| **B1c** | **Cascade de fond S3 (`bossBackdrop`) désynchronisée en `BOSS_REVEAL`** | Marquée `phase2Only: true`, absente puis figée `72 m` trop loin. | Incluse dans le bake `periodic` dès `z >= -265 m` (`includeWhenScrolling: true`) → suit `uStaticShadowScrollZ` en lockstep `0.0 m` jusqu'au bake final `BOSS_COMBAT`. |
+| **B1d** | **Tempête `bakes=12` durant `BOSS_APPROACH`** | `countClearedSlots` re-bakait à chaque obstacle central masqué au loin (`z <= -255 m`). | Bucketing par palier de 4 (`resolveClearedBucket`) → `12` bakes réduits à `<= 4`. |
+| **B2a/b/c** | **Pop S2, absence S1 en approche, queue pointillée & frustum immergé S3** | `bossPass` verrouillé sur `phase === 2`, pas de proxy S1, segments immergés inclus dans le fit S3 et capsules de queue trop courtes. | Proxy S1 temporaire (`72` tris, `1` DC en approche → `0` DC en combat), fondu horizon `240–306 m` sur S1/S2/S3, clamp `y + r >= plateauY - 0.5` et capsules S3 `zLen = 5.1`, `gRad >= 0.46`. |
+| **B3/B4** | **Ancres `< 42 m` & audit leaks GPU** | `collectAnchorCandidates` filtrait `>= 28 m` (< `ARENA_CLEAR_HALF_X = 42 m`). | Ancres strictement `>= 42 m` et `!approachCleared`, `resetState()` sur transitions + test automatisé **20 cycles `F6`/presets/élévation : `texDelta = 0`, `geoDelta = 0`**. |
+
+### 5.4 Vérification Performance Post-Inspecteur (`F6` fermé = `0` coût · `F6` ouvert `1842×1092` = `60 FPS`)
+
+- **Microbench CPU local (`5 000` frames)** : **`0.97 µs / frame`** en croisière (`dbgAllocatedWhileClosed: false` → `0` allocation), `8.41 ms` boot fusion, `9.8 µs` proxy S1 approche, `14.6 µs` S3 Mecha-Boa.
+- **Accélération hiérarchique Min/Max (`F6` ouvert à `1842×1092`, S2 `periodic-355m`, Intel Iris Xe Vulkan)** :
+  - Avant (parcours linéaire `240` pas sans hiérarchie, `Grid: 1x`) : `27 FPS` (`36.4 ms`) + clipping après `~24 m`.
+  - Après (pyramide Min/Max `16×16` 2 niveaux, `Grid: 1x`) : **`60.0 FPS`** (`gpuSync = 3.73 ms`, `uncapped = 267.9 FPS`, soit seulement **`+0.48 ms`** vs `Projeté` `3.25 ms` et **`9.8×` plus rapide**) avec **0 clipping sur `355 m`** (`Micro-Patchs 8×` : `3.49 ms`, `Patchs + Sol 1×` : `4.65 ms`).
+- **Workstation Vulkan (`task perf:mobile`, Intel Iris Xe, CPU `4×`)** : `2_high_preset` **`52.9 FPS`** (`18.91 ms`, `87` DC), `3_mobile_clean` **`51.9 FPS`** (`19.28 ms`, `74` DC), `8_mobile_boss1` **`48.3 FPS`** (`74` DC), `9_mobile_boss2` **`40.8 FPS`** (`80` DC), `MinorGC` Audio OFF **`7.38 ms / 1.5 s`**.
+- **Redmi Note 13 Pro+ 5G (`ADB` réel, `MT6886` + Mali-G610 MC4, `120 Hz`)** :
+  - **PSS mémoire navigateur** : `325.3 Mo` (pré-ombres `dccfb3b`) → `335.2 Mo` (avant opti `RGBA8`) → **`304.6–317.5 Mo`** (**`-17.7 à -30.6 Mo` PSS**, sous la baseline pré-ombres !).
+  - **`BALANCED` (`1017×457`, 4-taps IGN + PCF adaptatif `> 125 m`)** : S3 Amazon `82.9 → 99.1 FPS` (**`+16.2 FPS`**, pic max `124.7 → 58.2 ms`), Boss 3 Mecha-Boa `86.5 → 99.7 FPS` (**`+13.2 FPS`**), moyenne 6 stages **`108.1 FPS`** (`+0.25 ms` vs `111.2 FPS` pré-ombres).
+  - **`HIGH` (`1220×548`, `DEPTH16` + 4-taps IGN mobile)** : S1 Corridor `87.1 → 98.5 FPS` (`+11.4 FPS` en pleine résolution `1220×548`, pic `116.4 → 49.9 ms`), S2 Canyon `92.9 → 96.7 FPS`, Boss 2 `100.8 → 103.0 FPS`, pic S3 Amazon `199.5 → 99.8 ms` (**`-99.7 ms`**).
+  - **Trace Chrome GPU (`2500 ms` matrice 5×6)** : `gpuTotalMs` `13 451 → 12 318 ms` (**`-8.4 %`**), `gpuWebGLMs` `1 649 → 1 419 ms` (**`-13.9 %`**).
+
+---
+
+## 6. Commandes d'Inspection & Débogage
 
 | Action | Commande / Raccourci | Résultat |
 | :--- | :--- | :--- |
 | **Prévisualiser en Labo 3D** | [Labo : Biomes, Ciel & Océan GGX](../labo/biomes-et-shaders.md) | Boutons **`Off / On (PCF) / Masque (Debug)`** + slider contraste sur S1, S2 et S3 |
+| **Shadow Inspector complet (`F6`)** | `task play:shadow-debug` (ou touche **`F6`** en jeu) | Horloge `Play/Step/Scrub`, 3e caméra + Frustums + `Player PiP`, Depth PiP, **Micro-Patchs Fullscreen (`Projeté / Micro-Patchs / Patchs + Sol`)** et sliders biais/soleil live |
 | **Régler à la volée en jeu** | `task play` puis touche **`F3`** | Contrôles *Static Shadows* (`Off / Fast / High`), *Shadow Strength* (`0..1.00`) et *Shadow Debug View* |
 | **Vue Debug directe** | `task play:shadows` | Ouvre le jeu avec `?shadowDebug=1` (masque d'ombres pur sur toute la scène) |
+| **Sonde Shadow Inspector + Anti-Leak** | `task probe:shadow-inspector` | Vérifie S1/S2/S3 Boss Entry, Micro-Patchs (`Projeté / Micro-Patchs / Patchs + Sol` + `Grid: 1x` 0-clip), `Light Eye`, bench GPU & **20 cycles anti-leak (`0` tex/`0` geo)** |
+| **Verrou & Audit GPU/VRAM** | `task audit:vram` (et `[F2]` `GPU VRAM Est.`) | Inventorie RenderTargets / Textures / Géométries par preset (`MOBILE 34.2 Mo` → `ULTRA 126.3 Mo`), bloque tout gaspillage (`RGBA` depth-only, depth 2D inutile, attributs shadow superflus, leak `F6`) |
 | **Sonde formelle + 18 captures** | `task probe:shadows` | Vérifie `bakesInCruise === 0`, `bakesInBossCombat === 0`, `nativeShadowMap === false` et capture `Off / On / Debug` |

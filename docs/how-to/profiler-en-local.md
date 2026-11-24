@@ -84,8 +84,10 @@ Paramètres URL disponibles en direct après `task play` :
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).
+- `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
+- `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*).
 
-### Sondes visuelles & formelles WebGL2 (`probe:ao` & `probe:water`)
+### Sondes visuelles & formelles WebGL2 (`probe:ao`, `probe:water`, `probe:shadows`, `probe:shadow-inspector`)
 
 ```sh
 # Sonde Ambient Occlusion (Off / Full / Debug sur S1–S3 + 3 Boss, stats bake & Contact AO)
@@ -94,7 +96,14 @@ task probe:ao
 # Sonde Hydrodynamique Eau (surface GGX, V-wake Arwing, colliers, splashes 1:1)
 task probe:water
 
-# Lancer le jeu directement en vue Debug AO niveaux de gris
+# Sonde Ombres Statiques + Boss Low-Poly (Off / On / Debug sur S1–S3 + 3 Boss)
+task probe:shadows
+
+# Sonde Shadow Inspector F6 (S1/S2/S3 Boss Entry, Micro-Patchs 1x 0-clip, Light Eye, bench GPU, anti-leak 20 cycles)
+task probe:shadow-inspector
+
+# Lancer le jeu directement en Shadow Inspector F6 ou vue Debug AO
+task play:shadow-debug
 task play:ao
 ```
 
