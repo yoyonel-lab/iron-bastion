@@ -46,7 +46,7 @@ prepare_docs_bundle() {
     echo "ERROR: gitleaks binary is required before public deploy." >&2
     exit 1
   }
-  (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact .)
+  "${REPO_ROOT}/scripts/gitleaks_scan.sh" full
   node "${REPO_ROOT}/scripts/sanitize_docs.mjs" --check
   if [[ "${PREBUILT_DOCS:-0}" != "1" || ! -f "${REPO_ROOT}/docs/.vitepress/dist/index.html" ]]; then
     local sub_path="${REMOTE_PUBLIC_HTML#public_html/}"
@@ -55,7 +55,7 @@ prepare_docs_bundle() {
     local docs_base="${DOCS_BASE:-/${sub_path}/docs/}"
     DOCS_BASE="${docs_base}" "${REPO_ROOT}/node_modules/.bin/vitepress" build "${REPO_ROOT}/docs"
   fi
-  (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact docs/.vitepress/dist)
+  "${REPO_ROOT}/scripts/gitleaks_scan.sh" dist
 }
 
 verify_remote_http() {

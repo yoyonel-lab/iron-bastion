@@ -293,10 +293,17 @@ tasks:
       - pre-commit install
 
   doc:privacy:
-    desc: Vérifier l'absence de secrets, tokens, IP privées, clés SSH ou chemins locaux (gitleaks + sanitize_docs)
+    desc: Vérifier l'absence de secrets/IP/chemins (incrémental en local <0.5s, complet en CI ou GITLEAKS_FULL=1)
     cmds:
       - node ./scripts/sanitize_docs.mjs --check
-      - gitleaks dir --config .gitleaks.toml --no-banner --redact .
+      - ./scripts/gitleaks_scan.sh auto
+
+  doc:privacy:full:
+    desc: Audit complet gitleaks sur tout le dépôt et docs/.vitepress/dist (si présent)
+    cmds:
+      - node ./scripts/sanitize_docs.mjs --check
+      - ./scripts/gitleaks_scan.sh full
+      - test -d ./docs/.vitepress/dist && ./scripts/gitleaks_scan.sh dist || true
 
   doc:
     aliases: [docs]
@@ -319,7 +326,7 @@ tasks:
     cmds:
       - task: doc:privacy
       - task: doc:build
-      - gitleaks dir --config .gitleaks.toml --no-banner --redact ./docs/.vitepress/dist
+      - ./scripts/gitleaks_scan.sh dist
 
   st4d:extract:
     desc: Extraire le manifeste dynamique ST4D (probes + scans src/) vers docs/data/st4d.constants.json

@@ -14,11 +14,7 @@ if grep -rniE --exclude=check.sh "todo|fixme|placeholder" index.html styles src 
 fi
 
 if [[ "${FAST_CHECK:-0}" != "1" ]]; then
-  command -v gitleaks >/dev/null 2>&1 || {
-    echo "ERREUR: gitleaks requis pour l'audit secrets & privacy" >&2
-    exit 1
-  }
-  gitleaks dir --config .gitleaks.toml --no-banner --redact .
+  ./scripts/gitleaks_scan.sh auto
 fi
 node ./scripts/sanitize_docs.mjs --check
 

@@ -50,7 +50,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | Commande | Description |
 | :--- | :--- |
 | `task doc` | Alias `task doc:serve` (ou `task docs`) : serveur VitePress interactif |
-| `task doc:privacy` | Vérifier l'absence de secrets/IP/chemins (`sanitize_docs` + `gitleaks dir .`) |
+| `task doc:privacy` | Vérifier l'absence de secrets/IP/chemins (`sanitize_docs` + `gitleaks` incrémental `< 0.5 s` en local, complet en CI / `GITLEAKS_FULL=1`) |
+| `task doc:privacy:full` | Exécuter l'audit `gitleaks` complet sur tout le dépôt + `docs/.vitepress/dist` |
 | `task doc:build` | Compiler le site statique VitePress dans `docs/.vitepress/dist` |
 | `task doc:check` | `doc:privacy` + `doc:build` + scan `gitleaks` sur `docs/.vitepress/dist` |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
