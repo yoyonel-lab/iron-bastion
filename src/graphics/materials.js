@@ -13,6 +13,11 @@ export const SHARED_AO_UNIFORMS = {
   uAoDebug: { value: 0.0 },
 };
 
+/** Shared uniform disabling camera-relative horizon dissolve when observing from 3rd debug camera. */
+export const SHARED_HORIZON_UNIFORMS = {
+  uHorizonDissolveDisable: { value: 0.0 },
+};
+
 /** Synchronizes global PBR Ambient Occlusion uniforms from runtime settings & debug flags. */
 export function syncAoUniforms(settings, aoDebug = null) {
   const mode = Number.parseInt(settings?.aoMode ?? 2, 10);
@@ -261,8 +266,8 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0 } = {}) {
         '#include <opaque_fragment>',
         `if ( uAoDebug > 0.5 ) {
           outgoingLight = vec3( ambientOcclusion );
-        } else if ( uStaticShadowParams.w > 0.5 ) {
-          outgoingLight = vec3( _staticShadow );
+        } else if ( uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5 ) {
+          outgoingLight = evalStaticShadowDebugColor( vStaticShadowPos, _staticShadow );
         }
         #include <opaque_fragment>`
       );
@@ -286,6 +291,7 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
   const endLit = fadeEnd.toFixed(1);
   material.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile.call(material, shader, renderer);
+    shader.uniforms.uHorizonDissolveDisable = SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vHorizonDist;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvHorizonDist = length(mvPosition.xyz);');
@@ -293,6 +299,7 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uHorizonDissolveDisable;
         varying float vHorizonDist;
         float horizonIgn(vec2 p) {
           return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
@@ -301,7 +308,7 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
-        if (vHorizonDist > ${startLit}) {
+        if (uHorizonDissolveDisable < 0.5 && vHorizonDist > ${startLit}) {
           float hFade = 1.0 - smoothstep(${startLit}, ${endLit}, vHorizonDist);
           if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
         }`

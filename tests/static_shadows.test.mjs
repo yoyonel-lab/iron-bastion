@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
 import { SUN_DIR } from '../src/core/math.js';
+import { computeConvexHull2D, computeMinAreaObb2D, rotateLightBasis } from '../src/core/shadowFrustumObb.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
@@ -12,7 +13,12 @@ import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { buildGoliathShadowProxyGeometry, buildBoaShadowProxyGeometry } from '../src/graphics/bossShadows.js';
+import {
+  buildIronBastionShadowProxyGeometry,
+  buildGoliathShadowProxyGeometry,
+  buildBoaShadowProxyGeometry,
+  computeBossHorizonFade,
+} from '../src/graphics/bossShadows.js';
 import {
   CORRIDOR_SHADOW_MIN_Z,
   CORRIDOR_SHADOW_MAX_Z,
@@ -22,6 +28,7 @@ import {
   buildCorridorLightBasis,
   wrapCorridorZ,
   fitCorridorOrthoCamera,
+  fitOrientedArenaOrthoCamera,
   buildMergedShadowGeometry,
   syncStaticShadowUniforms,
   createStaticShadowSystem,
@@ -97,6 +104,39 @@ test('wrapCorridorZ and fitCorridorOrthoCamera snap cleanly to texel lattice', (
   const camV = cam.position.dot(basis.vUp);
   assert.ok(Math.abs(camU / fit.texelU - Math.round(camU / fit.texelU)) < 1e-4, 'camU must snap to texelU');
   assert.ok(Math.abs(camV / fit.texelV - Math.round(camV / fit.texelV)) < 1e-4, 'camV must snap to texelV');
+
+  // 2D OBB Rotating Calipers must strictly reduce area on a 45-degree rotated corridor footprint
+  const ang = Math.PI / 4;
+  const c = Math.cos(ang);
+  const s = Math.sin(ang);
+  const rectPts = [
+    [-20, -4],
+    [20, -4],
+    [20, 4],
+    [-20, 4],
+    [0, 0],
+  ].map(([x, y]) => ({ u: x * c - y * s, v: x * s + y * c }));
+  assert.equal(computeConvexHull2D(rectPts).length, 4);
+  assert.equal(computeConvexHull2D([{ u: 1, v: 2 }]).length, 1);
+  const obb = computeMinAreaObb2D(rectPts, 0.5);
+  assert.ok(
+    obb.obbArea < obb.axisAlignedArea * 0.65,
+    `expected tight OBB area (${obb.obbArea} vs ${obb.axisAlignedArea})`
+  );
+  const rotB = rotateLightBasis(basis, obb.angle);
+  assert.ok(Math.abs(rotB.uRight.dot(rotB.vUp)) < 1e-6);
+  const identB = rotateLightBasis(basis, 0);
+  assert.ok(identB.uRight.distanceTo(basis.uRight) < 1e-6);
+
+  const arenaCam = new THREE.OrthographicCamera();
+  const arenaFit = fitOrientedArenaOrthoCamera(
+    arenaCam,
+    basis,
+    [new THREE.Box3(new THREE.Vector3(-40, -1, -130), new THREE.Vector3(40, 22, 20))],
+    { mapWidth: 1024, mapHeight: 2048 }
+  );
+  assert.ok(arenaFit.texelU > 0.04 && arenaFit.texelU < 0.25);
+  assert.ok(arenaFit.obbEfficiency <= 1.01);
 });
 
 test('resolveStaticShadowSpec maps presets to exact VRAM/PCF budgets', () => {
@@ -117,6 +157,23 @@ test('resolveStaticShadowSpec maps presets to exact VRAM/PCF budgets', () => {
   assert.deepEqual(
     { w: hi.width, h: hi.height, d24: hi.depth24, pcf: hi.pcf, boss: hi.bossMapSize },
     { w: 1024, h: 2048, d24: true, pcf: 2, boss: 512 }
+  );
+  const mobileWin = { matchMedia: () => ({ matches: true }) };
+  const hiMob = resolveStaticShadowSpec({ preset: 'HIGH', staticShadowMode: 2 }, mobileWin);
+  assert.deepEqual(
+    { w: hiMob.width, h: hiMob.height, d24: hiMob.depth24, pcf: hiMob.pcf, boss: hiMob.bossMapSize },
+    { w: 1024, h: 2048, d24: false, pcf: 1, boss: 256 }
+  );
+  const ultraMob = resolveStaticShadowSpec({ preset: 'ULTRA', staticShadowMode: 2 }, mobileWin);
+  assert.deepEqual(
+    {
+      w: ultraMob.width,
+      h: ultraMob.height,
+      d24: ultraMob.depth24,
+      pcf: ultraMob.pcf,
+      boss: ultraMob.bossMapSize,
+    },
+    { w: 1024, h: 2048, d24: false, pcf: 2, boss: 512 }
   );
 });
 
@@ -228,10 +285,16 @@ test('createStaticShadowSystem bakes S1/S2/S3 once per state, 0 bakes in cruise,
   }
 
   // Boss Approach clears a center obstacle -> triggers 1 event-driven re-bake
+  state.bossApproachActive = true;
+  state.fsm.current = 'BOSS_APPROACH';
   s1[0].approachCleared = true;
   assert.equal(sys.update({ state, boss: boss1 }), true);
   assert.equal(renderer.getMetrics().renderCalls, 2);
+  assert.ok(sys.getStats().lastBakeTriangles > 0);
+  assert.ok(sys.getStats().vramKB > 0);
   assert.equal(sys.update({ state, boss: boss1 }), false);
+  assert.equal(sys.getStats().frameDrawCalls, 0);
+  state.bossApproachActive = false;
 
   // Phase 2 Boss Arena -> 1 one-shot non-periodic bake including Iron Bastion hull
   state.fsm.activePhase = 2;
@@ -325,15 +388,24 @@ test('S2 shaders: PBR materials, oceanMat, and water collars bind shared static 
   assert.ok(mats.foamCollarMat.fragmentShader.includes('_tapBossShadowDepth'));
 });
 
-test('Dynamic 1-DC low-poly boss shadows: inactive in Phase 1 & Boss 1, active on S2 Goliath & S3 Mecha-Boa', () => {
+test('Dynamic 1-DC low-poly boss shadows: S1 approach proxy, S2 Goliath horizon fade, S3 Boa underwater clamp & tail continuity', () => {
+  const iGeo = buildIronBastionShadowProxyGeometry();
   const gGeo = buildGoliathShadowProxyGeometry();
   const bGeo = buildBoaShadowProxyGeometry();
+  const iTris = iGeo.index.count / 3;
   const gTris = gGeo.index.count / 3;
   const bTris = bGeo.index.count / 3;
+  assert.ok(iTris > 40 && iTris < 200, `expected low-poly Iron Bastion proxy, got ${iTris} tris`);
   assert.ok(gTris > 80 && gTris < 350, `expected low-poly Goliath proxy, got ${gTris} tris`);
   assert.ok(bTris >= 24 && bTris <= 64, `expected low-poly Boa segment proxy, got ${bTris} tris`);
+  iGeo.dispose();
   gGeo.dispose();
   bGeo.dispose();
+
+  assert.equal(computeBossHorizonFade(-100), 1.0);
+  assert.equal(computeBossHorizonFade(-320), 0.0);
+  const midFade = computeBossHorizonFade(-273);
+  assert.ok(midFade > 0.3 && midFade < 0.7);
 
   const textures = buildTextures();
   const mats = createMaterialLibrary(textures, { value: 0 });
@@ -348,44 +420,109 @@ test('Dynamic 1-DC low-poly boss shadows: inactive in Phase 1 & Boss 1, active o
   const renderer = makeMockRenderer();
   const settings = { preset: 'HIGH', staticShadowMode: 2, staticShadowStrength: 0.72 };
   const sys = createStaticShadowSystem(renderer, settings);
-  sys.registerSectorCasters({ level: 1, sceneryList: s1 });
+  sys.registerSectorCasters({
+    level: 1,
+    sceneryList: s1,
+    extraStaticMeshes: [{ root: boss1.carrierHull, sourceVisibility: boss1.root, phase2Only: true }],
+  });
   sys.registerSectorCasters({ level: 2, sceneryList: s2 });
-  sys.registerSectorCasters({ level: 3, sceneryList: s3 });
+  sys.registerSectorCasters({
+    level: 3,
+    sceneryList: s3,
+    extraStaticMeshes: [
+      {
+        root: s3.bossBackdrop,
+        sourceVisibility: s3.bossBackdrop,
+        phase2Only: true,
+        includeWhenScrolling: true,
+        scrollMinZ: -265,
+      },
+    ],
+  });
 
-  // Phase 1 S3: boss shadow must stay completely inactive (0 DC, no boss RT allocated)
-  const state = { level: 3, plateauY: 14, fsm: { activePhase: 1, current: 'CORRIDOR' } };
-  s3.waterfallRig.currPos.z = -900;
+  // Anchors must respect ARENA_CLEAR_HALF_X (42m) when outer scenery exists
+  const state = {
+    level: 2,
+    plateauY: 0,
+    bossApproachActive: false,
+    fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' },
+  };
   sys.update({ state, boss: boss1, canyonBoss, boaBoss });
-  assert.equal(sys.getStats().bossShadowActive, false);
-  assert.equal(sys.getStats().bossShadowDrawCalls, 0);
-  assert.equal(sys.getDebugState().boss.renderTarget, null);
-  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 0.0);
+  const rec2 = sys.getDebugState().activeRecord;
+  assert.ok(Math.abs(rec2.anchorSlot.baseX ?? rec2.anchorSlot.currPos.x) >= 42);
 
-  // Phase 2 Boss 1 (Iron Bastion is already static-baked) -> boss dynamic pass stays inactive
+  // S1 BOSS_APPROACH / BOSS_REVEAL (isScrolling=true): temporary 1-DC Iron Bastion proxy active + periodic stays ON!
   state.level = 1;
-  state.plateauY = 0;
+  state.bossApproachActive = true;
   state.fsm.activePhase = 2;
-  state.fsm.current = 'BOSS_COMBAT';
+  state.fsm.current = 'BOSS_REVEAL';
   boss1.root.visible = true;
+  boss1.root.position.z = -120;
   sys.update({ state, boss: boss1, canyonBoss, boaBoss });
+  assert.equal(sys.getStats().lastBakeMode, 'periodic-355m');
+  assert.equal(sys.getStats().bossShadowActive, true);
+  assert.equal(sys.getStats().bossShadowTriangles, iTris);
+
+  // S1 BOSS_COMBAT (isScrolling=false): hands off to 0-DC static arena-oneshot
+  state.bossApproachActive = false;
+  state.fsm.current = 'BOSS_COMBAT';
+  boss1.root.position.z = -58;
+  sys.update({ state, boss: boss1, canyonBoss, boaBoss });
+  assert.equal(sys.getStats().lastBakeMode, 'arena-oneshot');
   assert.equal(sys.getStats().bossShadowActive, false);
 
-  // Phase 2 Boss 2 (Canyon Goliath) -> 1 DC low-poly proxy rendered into 512x512 DEPTH16 RT
+  // S2 BOSS_APPROACH & BOSS_REVEAL -> periodic stays ON during 72m braking, then re-bakes arena-oneshot in BOSS_COMBAT!
   state.level = 2;
+  state.bossApproachActive = true;
+  state.fsm.activePhase = 1;
+  state.fsm.current = 'BOSS_APPROACH';
   canyonBoss.root.visible = true;
+  canyonBoss.root.position.z = -180;
   sys.update({ state, boss: boss1, canyonBoss, boaBoss });
+  assert.equal(sys.getStats().lastBakeMode, 'periodic-355m');
+  assert.equal(sys.getStats().bossShadowActive, true);
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 1.0);
+
+  state.fsm.activePhase = 2;
+  state.fsm.current = 'BOSS_REVEAL';
+  sys.update({ state, boss: boss1, canyonBoss, boaBoss });
+  assert.equal(sys.getStats().lastBakeMode, 'periodic-355m', 'must stay periodic during 72m BOSS_REVEAL braking');
+
+  state.bossApproachActive = false;
+  state.fsm.current = 'BOSS_COMBAT';
+  canyonBoss.root.position.z = -60;
+  const bakedOnCombat = sys.update({ state, boss: boss1, canyonBoss, boaBoss });
+  assert.equal(bakedOnCombat, true, 'must trigger fresh arena-oneshot bake once S2 arena settles');
+  assert.equal(sys.getStats().lastBakeMode, 'arena-oneshot');
   let st = sys.getStats();
   assert.equal(st.bossShadowActive, true);
   assert.equal(st.bossShadowDrawCalls, 1);
   assert.equal(st.bossShadowMapSize, 512);
   assert.ok(st.bossShadowTriangles > 80 && st.bossShadowTriangles < 350);
-  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 1.0);
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap.value.isDepthTexture, true);
 
-  // Phase 2 Boss 3 (Amazon Mecha-Boa) -> 1 DC instanced 17-segment proxy (~544 tris)
+  // S3 BOSS_REVEAL with backdrop scrolling + submerged Boa clamp -> then S3 BOSS_COMBAT arena-oneshot
   state.level = 3;
+  state.plateauY = 0;
+  s3.waterfallRig.currPos.z = 80;
+  state.bossApproachActive = true;
+  state.fsm.activePhase = 2;
+  state.fsm.current = 'BOSS_REVEAL';
+  s3.bossBackdrop.visible = true;
+  s3.bossBackdrop.position.z = -200;
   boaBoss.root.visible = true;
+  boaBoss.root.position.set(0, -40, -160); // fully submerged -> 0 shadow
   sys.update({ state, boss: boss1, canyonBoss, boaBoss });
+  assert.equal(sys.getStats().lastBakeMode, 'periodic-355m');
+  assert.equal(sys.getStats().bossShadowActive, false);
+
+  state.bossApproachActive = false;
+  state.fsm.current = 'BOSS_COMBAT';
+  s3.bossBackdrop.position.z = -148;
+  boaBoss.root.position.set(0, 6, -60);
+  const s3Baked = sys.update({ state, boss: boss1, canyonBoss, boaBoss });
+  assert.equal(s3Baked, true);
+  assert.equal(sys.getStats().lastBakeMode, 'arena-oneshot');
   st = sys.getStats();
   assert.equal(st.bossShadowActive, true);
   assert.equal(st.bossShadowDrawCalls, 1);
@@ -397,6 +534,11 @@ test('Dynamic 1-DC low-poly boss shadows: inactive in Phase 1 & Boss 1, active o
   sys.syncSettings(settings);
   sys.update({ state, boss: boss1, canyonBoss, boaBoss });
   assert.equal(sys.getStats().bossShadowMapSize, 256);
+
+  // resetState cleanly clears scroll & boss pass
+  sys.resetState();
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowScrollZ.value, 0.0);
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 0.0);
 
   // Disabling static shadows deactivates boss pass & frees boss RT
   settings.staticShadowMode = 0;

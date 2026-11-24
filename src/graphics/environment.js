@@ -417,8 +417,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
         glintCol = mix(glintCol, vec3(1.0, 0.94, 0.76), uJungleMix);
         gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanStaticShadowCached);
-        if (uStaticShadowParams.w > 0.5) {
-          gl_FragColor.rgb = vec3(oceanStaticShadowCached);
+        if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+          gl_FragColor.rgb = evalStaticShadowDebugColor(vOceanWorldPos, oceanStaticShadowCached);
         }
         #include <dithering_fragment>`
       );

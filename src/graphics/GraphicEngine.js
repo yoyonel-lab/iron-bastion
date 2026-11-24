@@ -5,7 +5,7 @@ import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
-import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z } from '../entities/sceneryLod.js';
+import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
@@ -478,6 +478,8 @@ function animateSceneryProp(s, liveTime) {
 function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
   const phase = state?.fsm?.activePhase ?? 1;
   const scrolling = Boolean(state?.bossApproachActive);
+  const thirdCam = Boolean(state?.debugThirdCamActive);
+  const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
   for (let i = 0; i < sceneryList.length; i++) {
     const s = sceneryList[i];
     if (s.approachCleared) continue;
@@ -485,7 +487,7 @@ function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
       (phase === 1 || scrolling) &&
       s.kind !== 'waterfall' &&
       s.currPos.z > EXTENDED_SCENERY_MIN_Z &&
-      s.currPos.z < EXTENDED_SCENERY_MAX_Z;
+      s.currPos.z < maxZ;
     if (!s.mesh.visible && !inExtendedHorizon) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
     animateSceneryProp(s, liveTime);
@@ -497,7 +499,7 @@ function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
     }
     updateWaterfallVisuals(bd.userData, liveTime);
   }
-  sceneryList.syncInstances?.({ camera, phase, scrolling });
+  sceneryList.syncInstances?.({ camera, phase, scrolling, thirdCam });
 }
 
 function animateAmazonEnemy(e, liveTime, alpha = 1) {

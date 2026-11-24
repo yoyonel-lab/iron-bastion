@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import {
+  STATIC_SHADOW_FRAG_PARS,
+  SHARED_STATIC_SHADOW_UNIFORMS,
+  bindStaticShadowUniforms,
+} from './staticShadows.js';
 
 /**
  * Shared runtime uniforms for all animated water collars and surface-craft wake ribbons.
@@ -128,7 +132,7 @@ const COLLAR_FRAG = `
   }
 
   void main() {
-    if (vHorizonDist > 240.0) {
+    if (uStaticShadowDebugOpt.z < 0.5 && vHorizonDist > 240.0) {
       float hFade = 1.0 - smoothstep(240.0, 306.0, vHorizonDist);
       if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
     }
@@ -170,8 +174,8 @@ const COLLAR_FRAG = `
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     col = mix(col, uFogColor, fogF);
-    if (uStaticShadowParams.w > 0.5) {
-      col = vec3(collarShadow);
+    if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+      col = evalStaticShadowDebugColor(vWorldPos, collarShadow);
     }
     alpha *= (1.0 - fogF * 0.85);
     gl_FragColor = vec4(col, alpha);
@@ -241,6 +245,7 @@ const WAKE_FRAG = `
   uniform vec3 uFogColor;
   uniform float uFogNear;
   uniform float uFogFar;
+  uniform vec4 uStaticShadowDebugOpt;
   varying vec2 vUv;
   varying float vHorizonDist;
 
@@ -249,7 +254,7 @@ const WAKE_FRAG = `
   }
 
   void main() {
-    if (vHorizonDist > 240.0) {
+    if (uStaticShadowDebugOpt.z < 0.5 && vHorizonDist > 240.0) {
       float hFade = 1.0 - smoothstep(240.0, 306.0, vHorizonDist);
       if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
     }
@@ -293,6 +298,7 @@ export function createWakeRibbonMaterial({
       uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
       uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
       uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+      uStaticShadowDebugOpt: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt,
     },
     vertexShader: WAKE_VERT,
     fragmentShader: WAKE_FRAG,
