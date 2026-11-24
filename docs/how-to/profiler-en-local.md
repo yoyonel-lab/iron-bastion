@@ -87,9 +87,12 @@ Paramètres URL disponibles en direct après `task play` :
 - `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
 - `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*).
 
-### Sondes visuelles & formelles WebGL2 (`probe:ao`, `probe:water`, `probe:shadows`, `probe:shadow-inspector`)
+### Sondes visuelles, audit VRAM & contrôles formels WebGL2 (`probe:*`, `audit:vram`)
 
 ```sh
+# Audit & Verrou GPU/VRAM par preset (MOBILE..ULTRA : RenderTargets, Textures, Géométries, 0 gaspillage, 0 leak F6)
+task audit:vram
+
 # Sonde Ambient Occlusion (Off / Full / Debug sur S1–S3 + 3 Boss, stats bake & Contact AO)
 task probe:ao
 
@@ -106,6 +109,9 @@ task probe:shadow-inspector
 task play:shadow-debug
 task play:ao
 ```
+
+> [!TIP]
+> En vol, appuyez sur **`F2`** (*Hardware Profiler*) pour inspecter en direct la section **Shadow Passes** (`Frame DC / Tris / Obj`, `Last Static Bake`, `Shadow Map / PCF`, `Shadow VRAM / CPU`) et la ligne **`GPU VRAM Est.`** issue de [src/graphics/vramAudit.js](../../src/graphics/vramAudit.js) (`OK` vs alertes de gaspillage).
 
 ### Inspecter en boucle les approches Boss (`task play:reveal`)
 

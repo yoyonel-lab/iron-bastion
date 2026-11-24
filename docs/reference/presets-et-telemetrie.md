@@ -6,7 +6,7 @@ Valeurs normatives **générées automatiquement** depuis les modules sources (`
 
 <ReferenceSpecsTables section="presets" />
 
-*(Sur PC non tactile en `HIGH`/`ULTRA`, `anisotropy = 8` est activée ; le `renderer.shadowMap` natif est désactivé sur tous les presets (`shouldEnableShadows() === false`) au profit des [Ombres Portées Statiques & Boss Low-Poly](../explanation/static-shadows.md) — `staticShadowMode = 1` Fast 1-tap `1 Mo` en `MOBILE`/`PERFORMANCE`, `2` Stratified Vogel/Poisson IGN `2–8 Mo` en `BALANCED`/`HIGH`/`ULTRA`, inspectables via `?shadowDebug=1`. L'Ambient Occlusion hybride 3 couches — `aoMode = 2` Full, `aoIntensity = 1.0` — reste active par défaut sur les 5 presets via `?aoDebug=1`.)*
+*(Sur PC non tactile en `HIGH`/`ULTRA`, `anisotropy = 8` est activée ; le `renderer.shadowMap` natif est désactivé sur tous les presets (`shouldEnableShadows() === false`) au profit des [Ombres Portées Statiques, Boss Low-Poly & Light Frustum Optimization](../explanation/static-shadows.md) en `RedFormat` + Depth Clamping + 2D OBB — `staticShadowMode = 1` Fast 1-tap `1.5 Mo` en `MOBILE`/`PERFORMANCE`, `2` Stratified Vogel/Poisson IGN + PCF adaptatif `> 125 m` `3.0–10.0 Mo` en `BALANCED`/`HIGH`/`ULTRA`, inspectables via `?shadowDebug=1` et `F6` `?shadowInspector=1`. L'Arwing MK-IV utilise l'ombre de proximité **L3 Contact AO** à `0` DC shadow map. L'Ambient Occlusion hybride 3 couches — `aoMode = 2` Full, `aoIntensity = 1.0` — reste active par défaut sur les 5 presets via `?aoDebug=1`, et la gouvernance VRAM est verrouillée en CI par `task audit:vram` (`MOBILE 34.23 Mo` → `ULTRA 126.28 Mo`, `0` warning de gaspillage).)*
 
 ## 2. Pools & Batching (`src/entities/worldArenas.js` + `src/core/arena.js`)
 
