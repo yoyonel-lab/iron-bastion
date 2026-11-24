@@ -26,7 +26,7 @@ flowchart LR
   C --> D["Auditeur Humain + Headless\n(task replay:check)"]
   C --> E["Lecteur Ingame WebGL2\n(replayController.js)"]
   E --> F["Parité Desktop / Redmi ADB\n(replay:verify / replay:adb)"]
-  E --> G["Capture Vidéo 720p60\n(task replay:video)"]
+  E --> G["Capture OBS Studio 1080p60\n(task replay:video / record:run)"]
 ```
 
 ### Contrat de Contraintes Humaines (`src/core/replay.js`)
@@ -46,8 +46,23 @@ Un auditeur indépendant (`validateHumanReplay`) vérifie chaque fichier `replay
 - **Isolation mobile tactile** : sur smartphone (`touchControls` actif), `state.autoFire` est sauvegardé puis neutralisé pendant la lecture du replay, puis restauré à la fin.
 - **Snapshot atomique de fin (`finalActual`)** : en mode temps réel (`--live`), l'état final exact est figé à la frontière `tick === totalTicks` avant que la boucle `requestAnimationFrame` ne poursuive la transition suivante.
 - **Résultats prouvés (`0` diff sur 12 métriques, `0` erreur console)** :
-  - `sector1` : `25200` (`35/35` ennemis, `6/6` G-Rings, `4/4` barbettes, `3/3` gens, `1/1` boss, `0` bomb, `0` mort) — validé Headless, Desktop WebGL2, Redmi ADB Capture et **Redmi ADB `--live` (`70.4 s`, `59.1 FPS`)**.
+  - `sector1` : `25200` (`35/35` ennemis, `6/6` G-Rings, `4/4` barbettes, `3/3` gens, `1/1` boss, `0` bomb, `0` mort) — validé Headless, Desktop WebGL2, Redmi ADB Capture, **Redmi ADB `--live` (`70.4 s`, `59.1 FPS`)** et **OBS Studio `1080p60` (`BACKGROUND=1`, `0` frame skippée)**.
   - `sector2` (`32980`, `47/47`), `sector3` (`34720`, `49/49`) et `campaign` (`92900`, `131/131`, `18/18`, `12/12`, `11/11`, `3/3`) — validés Headless, Desktop WebGL2 et Redmi ADB Capture.
+
+### Instrumentation OBS Studio (`scripts/record_obs.mjs`, `scripts/lib/obs_ws.mjs`, `scripts/lib/obs_env.mjs`)
+L'ancien enregistreur custom CDP (`Page.captureScreenshot` → `ffmpeg image2pipe`, ~5× plus lent que temps réel et sans audio) a été remplacé par une orchestration complète d'**OBS Studio** (`obs-websocket v5` sans dépendance npm) :
+- **Isolation totale de la configuration** : OBS démarre dans un `XDG_CONFIG_HOME` éphémère (port WebSocket libre + authentification SHA-256) sans jamais toucher la configuration personnelle de l'utilisateur.
+- **Capture GPU zero-copy & arrière-plan** : Chrome visible `--app` (Vulkan GPU, `--disable-backgrounding-occluded-windows`) est capturé via `xcomposite_input` en `1920×1080@60 CFR` (`ffmpeg_vaapi_tex` `VBR 12 000 / maxrate 16 000 kbps`, standard YouTube `1080p60 SDR`), puis abaissé derrière la fenêtre active (`BACKGROUND=1` par défaut en mode replay) sans perte de FPS ni fuite des fenêtres de premier plan.
+- **Audio 100 % isolé** : un sink virtuel PipeWire (`pactl load-module module-null-sink`) dédié à `PULSE_PROP=application.name=IronBastionRec` capture exclusivement le synthétiseur WebAudio du jeu en `AAC 48 kHz stéréo` (volume forcé à `100 %`, zéro micro ni notification système).
+- **Synchro Frame 0 & remux sans perte** : la lecture du replay est déclenchée via `loadReplayFromUrl` après précompilation Wave-2 et confirmation `OBS_WEBSOCKET_OUTPUT_STARTED` ; le conteneur `.mkv` crash-safe est remuxé sans ré-encodage vers `.mp4 +faststart`, puis vérifié par `ffprobe`, `volumedetect -vn` (`~0.3 s`) et `SaveSourceScreenshot`.
+
+| Pipeline (workstation Intel Iris Xe) | Résolution & Cadence | Audio | Débit / Poids | Drops / CPU OBS | Parité 12 métriques |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Ancien custom CDP (`captureScreenshot` → `image2pipe`) | `1280×720 @ 60 fps` | Aucun | `~336 s` (`~5×` temps réel sur `sector1`) | n/a (CPU saturé) | `0` diff |
+| Ancien custom realtime (`startScreencast` 1080p) | `1920×1080 @ 20.6 fps` *(saccadé)* | Hack WebAudio | `22.3 Mb/s` (`685 Mo` campagne) | Effondrement iGPU | `0` diff |
+| **OBS Studio (`sector1` `CQP 24`, `BACKGROUND=1`)** | **`1920×1080 @ 60.0 fps CFR`** | **`AAC 48 kHz 2ch` (`-23.4 / -4.6 dB`)** | `32.0 Mb/s` (`275.4 Mo` / `68.9 s`) | **`rSkip=0, oSkip=0`, CPU `1.5–2.9 %`** | **`0` diff (`25200`, `35/35`)** |
+| **OBS Studio (`campaign` 3 secteurs `CQP 24`, `BACKGROUND=1`)** | **`1920×1080 @ 60.0 fps CFR`** | **`AAC 48 kHz 2ch` (`-22.6 / -4.6 dB`)** | `31.4 Mb/s` (`962.5 Mo` / `4m17s`) | **`rSkip=0, oSkip=0`, CPU `1.3–3.0 %`** | **`0` diff (`92900`, `131/131`, `3/3`)** |
+| **OBS Studio défaut (`VBR 12000 / 16000`, `BACKGROUND=1`)** | **`1920×1080 @ 60.0 fps CFR`** | **`AAC 48 kHz 2ch`** | **`~12.1 Mb/s` (`-64 %`, ~`385 Mo` / `4m17s`)** | **`rSkip=0, oSkip=0`, CPU `1.5–3.0 %`** | **`0` diff** |
 
 ---
 

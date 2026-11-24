@@ -35,7 +35,9 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:check` | Vérifier en headless la conformité humaine et la parité 100 % des replays versionnés |
 | `task replay:verify` | Vérifier la parité bit-à-bit Headless ↔ WebGL2 live dans Chromium (`0` diff, `0` erreur) |
 | `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
-| `task replay:video` | Enregistrer une vidéo déterministe MP4/WebM d'un replay ingame (`TARGET`, `FPS=60\|30`, `FORMAT=mp4\|webm`, `VIDEO_OUT`) |
+| `task obs:check` | Vérifier les prérequis d'enregistrement OBS Studio (`obs`, `obs-websocket`, VA-API, X11, PipeWire, `ffmpeg`/`ffprobe`) |
+| `task replay:video` | Enregistrer une vidéo `1080p60` + audio stéréo isolé via OBS Studio d'un replay 100 % (`TARGET`, `WIDTH=1920`, `HEIGHT=1080`, `FPS=60`, `FORMAT=mp4\|mkv`, `ENCODER=vaapi\|hevc_vaapi\|x264`, `RATE_CONTROL=vbr\|cqp`, `BITRATE=12000`, `MAXRATE=16000`, `AUDIO=isolated\|desktop\|off`, `ANALYSIS=0\|1`, `BACKGROUND=1\|0`, `VIDEO_OUT`) |
+| `task record:run` | Enregistrer un run live/manuel en `1080p60` + audio isolé via OBS Studio (alias `play:record` ; `NAME`, `QUERY`, `RATE_CONTROL=vbr\|cqp`, `BITRATE=12000`, `MAXRATE=16000`, `MONITOR_AUDIO=1\|0`, `FORMAT=mp4\|mkv`, `ENCODER=vaapi\|hevc_vaapi\|x264`) |
 | `task replay:watch` | Lancer le jeu en local avec un replay 100 % et l'overlay SF6 `F5` (alias `play:replay` ; `TARGET=sector1\|sector2\|sector3\|campaign`, `ANALYSIS=1\|0`) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |

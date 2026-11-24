@@ -57,9 +57,24 @@ task replay:verify
 task replay:adb
 task replay:adb -- --only sector1 --live
 
-# 6. Exporter une vidéo déterministe 1280x720@60 (MP4 H.264 ou WebM VP9 dans artifacts/replays/)
-task replay:video TARGET=sector1 FPS=60 FORMAT=mp4
+# 6. Vérifier l'environnement OBS Studio (obs-websocket, VA-API, X11, PipeWire)
+task obs:check
+
+# 7. Enregistrer un replay 100 % en 1920x1080@60 + audio isolé via OBS Studio (arrière-plan par défaut)
+task replay:video TARGET=sector1
+task replay:video TARGET=campaign FORMAT=mp4 ANALYSIS=0 BACKGROUND=1
+
+# 8. Enregistrer un run live/manuel (écoute casque active par défaut, arrêt à la fermeture ou Ctrl+C)
+task record:run NAME=demo-live
+task record:run NAME=boss-reveal QUERY="reveal=1"
 ```
+
+Options utiles de `task replay:video` et `task record:run` :
+- `WIDTH=1920 HEIGHT=1080 FPS=60` : résolution et cadence CFR OBS (plein écran sans bordure en `1080p`).
+- `ENCODER=vaapi|hevc_vaapi|x264` + `RATE_CONTROL=vbr|cqp` + `BITRATE=12000 MAXRATE=16000` : encodage matériel Intel VA-API H.264 calibré YouTube `1080p60 SDR` (`12 Mb/s`, ~`380 Mo` pour `4m17s` ; `CQP` ou `hevc_vaapi` / `x264` surchargeables).
+- `AUDIO=isolated|desktop|off` + `MONITOR_AUDIO=0|1` : sink virtuel PipeWire dédié (`PULSE_SINK` + `PULSE_PROP=application.name=IronBastionRec`, zéro micro/notification) ; `MONITOR_AUDIO=1` renvoie aussi l'audio dans le casque sans polluer la piste capturée.
+- `BACKGROUND=1|0` : en mode `replay`, place automatiquement la fenêtre Chrome sous la fenêtre active (`Xcomposite` continue de capturer en `60 fps` sans voler le focus).
+- `FORMAT=mp4|mkv` : OBS enregistre en `.mkv` anti-corruption puis remuxe sans perte (`-c copy -movflags +faststart`) vers `.mp4` YouTube.
 
 Paramètres URL disponibles en direct après `task play` :
 - `?replay=replays/sector1.replay.json` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
