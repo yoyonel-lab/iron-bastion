@@ -102,8 +102,8 @@ async function flightPhase(session, touch, report) {
       z.addEventListener(t, (e) => window.__swipeLog.push([t, Math.round(e.timeStamp), Math.round(e.clientX), Math.round(e.clientY)]));
     }
   })()`);
-  await touch.down(4, 600, 110);
-  await touch.move(4, 690, 112);
+  // Pipeline touchStart + touchMove without a SwiftShader frame round-trip stall between them
+  await Promise.all([touch.down(4, 600, 110), touch.move(4, 690, 112)]);
   await waitUntil(evalJS, 'window.__IRON_BASTION__.state.rollDir === -1', { label: 'touch swipe roll' });
   report.swipe = await snapState(evalJS);
   report.swipeLog = await evalJS('window.__swipeLog');

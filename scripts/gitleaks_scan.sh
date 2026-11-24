@@ -58,7 +58,7 @@ case "${MODE}" in
 
     if [[ "${COUNT}" -gt 0 ]]; then
       echo "gitleaks (incremental): scanning ${COUNT} modified/untracked file(s)..."
-      gitleaks dir --config "${REPO_ROOT}/.gitleaks.toml" --no-banner --redact "${TMP_DIR}"
+      (cd "${TMP_DIR}" && gitleaks dir --config "${REPO_ROOT}/.gitleaks.toml" --no-banner --redact .)
     else
       echo "gitleaks (incremental): working tree clean, scanning HEAD commit..."
       gitleaks git --log-opts="-1" --config "${REPO_ROOT}/.gitleaks.toml" --no-banner --redact .
