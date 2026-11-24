@@ -25,6 +25,7 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 | Post-optimisation audio mobile (`2026-11-19`) | **118.1–120.3** (`60.2–119`) | `8.31–8.47 ms` | `0.24 / 0.08 / 2.62–3.46` | `80–189` / `9k–90k` | `588×264` (`21.3 ms` DSP, `0` underrun) |
 | Post-Lot Eau / Sillages Ennemis / Boss S2–S3 (`2026-11-23`) | **113.1–119.4** (`40.2–117.6`) | `8.38–8.84 ms` | `0.36–0.80 / 0.21–0.41 / 2.30–3.02` | `68–181` / `10k–115k` | `588×264` (`ocean-ggx-v3`, `enemyWakeInst`, splashes 1:1, `mainThread -3.8 %`) |
 | Post-AO Hybride 3 Couches (`ORMH` + Vertex AO + Contact AO) (`2026-11-23`) | **110.1–120.1** (`59.9–119.0`) | `8.33–9.09 ms` | `0.39–0.92 / 0.20–0.40 / 2.46–3.06` | `71–190` / `13k–115k` | `588×264` (`gpuTotal +0.48 %`, `PSS 259.5 MB` vs `299.2 MB`) |
+| Post-Wing Bank + Barrel Roll Motion-Vortex & Réfraction Screen-Space (`2026-11-24`) | **98.0–119.5** (`30.0–117.6`) | `8.37–10.20 ms` | `0.46–0.80 / 0.22–0.48 / 2.39–3.28` | `70–183` / `13k–115k` | `588×264` (`gpuTotal -6.6 %/s`, `gpuWebGL -10.7 %/s`, `+0` FBO / `+0` draw call hors roll ; `PERFORMANCE 103.7–118.3 FPS`) |
 
 ### Observations sur les presets sur smartphone
 
