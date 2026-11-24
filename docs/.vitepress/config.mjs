@@ -49,6 +49,7 @@ export default withMermaid(
           items: [
             { text: 'Contrôles, Tactile & Manette', link: '/how-to/controles-et-entrees' },
             { text: 'Profiler, QA & Déploiement', link: '/how-to/profiler-en-local' },
+            { text: 'Capture OBS & Upload YouTube', link: '/how-to/capture-obs-et-upload-youtube' },
             { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
           ],
         },
@@ -75,6 +76,7 @@ export default withMermaid(
             { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
             { text: 'Pilote Humain & Solveur IA', link: '/explanation/pilote-humain-et-solveur' },
             { text: 'Replays 100 % & Démarrage', link: '/explanation/replays-et-demarrage-progressif' },
+            { text: 'OBS, Encodage & YouTube', link: '/explanation/encodage-video-obs-et-youtube' },
           ],
         },
         {

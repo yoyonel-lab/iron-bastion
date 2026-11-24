@@ -76,6 +76,8 @@ Options utiles de `task replay:video` et `task record:run` :
 - `BACKGROUND=1|0` : en mode `replay`, place automatiquement la fenêtre Chrome sous la fenêtre active (`Xcomposite` continue de capturer en `60 fps` sans voler le focus).
 - `FORMAT=mp4|mkv` : OBS enregistre en `.mkv` anti-corruption puis remuxe sans perte (`-c copy -movflags +faststart`) vers `.mp4` YouTube.
 
+> Pour le guide complet **OBS Studio + préparation master YouTube (`hqdn3d`/`libx264`) + configuration Google OAuth2 & `yutu`**, voir [Capture OBS & Upload YouTube](capture-obs-et-upload-youtube.md).
+
 Paramètres URL disponibles en direct après `task play` :
 - `?replay=replays/sector1.replay.json` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
 - `?replay=replays/sector1.replay.json&capture=1` : charge en mode stepping déterministe (`stepDeterministicFrame`).

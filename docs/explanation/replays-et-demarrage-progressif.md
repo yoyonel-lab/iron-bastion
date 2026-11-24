@@ -50,6 +50,8 @@ Un auditeur indépendant (`validateHumanReplay`) vérifie chaque fichier `replay
   - `sector2` (`32980`, `47/47`), `sector3` (`34720`, `49/49`) et `campaign` (`92900`, `131/131`, `18/18`, `12/12`, `11/11`, `3/3`) — validés Headless, Desktop WebGL2 et Redmi ADB Capture.
 
 ### Instrumentation OBS Studio (`scripts/record_obs.mjs`, `scripts/lib/obs_ws.mjs`, `scripts/lib/obs_env.mjs`)
+> Pour le post-mortem détaillé des pipelines abandonnés, les profils d'encodage testés (`VA-API`, `obs_x264`, `libx264 -tune film`, `hqdn3d`, `1440p60 vp09`) et les pièges YouTube, consulter [OBS, Encodage & YouTube](encodage-video-obs-et-youtube.md) et le guide [Capture OBS & Upload YouTube](../how-to/capture-obs-et-upload-youtube.md).
+
 L'ancien enregistreur custom CDP (`Page.captureScreenshot` → `ffmpeg image2pipe`, ~5× plus lent que temps réel et sans audio) a été remplacé par une orchestration complète d'**OBS Studio** (`obs-websocket v5` sans dépendance npm) :
 - **Isolation totale de la configuration** : OBS démarre dans un `XDG_CONFIG_HOME` éphémère (port WebSocket libre + authentification SHA-256) sans jamais toucher la configuration personnelle de l'utilisateur.
 - **Capture GPU zero-copy & arrière-plan** : Chrome visible `--app` (Vulkan GPU, `--disable-backgrounding-occluded-windows`) est capturé via `xcomposite_input` en `1920×1080@60 CFR` (`ffmpeg_vaapi_tex` `VBR 12 000 / maxrate 16 000 kbps`, standard YouTube `1080p60 SDR`), puis abaissé derrière la fenêtre active (`BACKGROUND=1` par défaut en mode replay) sans perte de FPS ni fuite des fenêtres de premier plan.
