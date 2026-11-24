@@ -19,7 +19,8 @@ import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, TRANSITIONS } from '../../src/co
 import { SEQ_DURATIONS } from '../../src/gameplay/transitionDirector.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z } from '../../src/entities/scenery.js';
 import { createGameState } from '../../src/gameplay/state.js';
-import { createCameraRig } from '../../src/gameplay/cameraRig.js';
+import { createCameraRig, BANK_TILT_ANGLE, BANK_TURN_BOOST } from '../../src/gameplay/cameraRig.js';
+import { ROLL_DOUBLE_TAP_WINDOW_SEC } from '../../src/input/actions.js';
 import { getEnemyMaxHp, stepEnemyMotion, fireEnemyAttack } from '../../src/gameplay/patterns.js';
 import {
   SHIP_PART_SPECS,
@@ -311,6 +312,24 @@ function probeSpeedsAndRoll() {
         unit: 'u/s',
         provenance: 'probe',
         src: { file: 'src/gameplay/cameraRig.js:stepShipRig' },
+      },
+      doubleTapWindow: {
+        value: r4(ROLL_DOUBLE_TAP_WINDOW_SEC),
+        unit: 's',
+        provenance: 'probe',
+        src: { file: 'src/input/actions.js', symbol: 'ROLL_DOUBLE_TAP_WINDOW_SEC' },
+      },
+      bankTiltAngle: {
+        value: r4(BANK_TILT_ANGLE),
+        unit: 'rad',
+        provenance: 'probe',
+        src: { file: 'src/gameplay/cameraRig.js', symbol: 'BANK_TILT_ANGLE' },
+      },
+      bankTurnBoost: {
+        value: r4(BANK_TURN_BOOST),
+        unit: 'mul',
+        provenance: 'probe',
+        src: { file: 'src/gameplay/cameraRig.js', symbol: 'BANK_TURN_BOOST' },
       },
     },
   };

@@ -14,7 +14,8 @@ Ce guide décrit les méthodes de pilotage supportées par **Iron Bastion** et l
 - **Vol** : `WASD` / `ZQSD` / `Flèches`.
 - **Tir laser** : `J`, `F` ou `Clic Gauche`.
 - **Verrouillage Homing** : maintenir `K`, `G` ou `Clic Droit` (`>= 220 ms`), puis relâcher.
-- **Barrel Roll** : `Q` (gauche) / `E` (droite), avec buffer d'entrée `120 ms` avant fin de cooldown.
+- **Inclinaison des ailes (Wing Bank)** : maintenir `A` (gauche) / `E` (droite) en AZERTY (`Q` / `E` en QWERTY). Penche l'Arwing à `~81°` (`1.42 rad`, `0` dérive seule) pour rétrécir sa largeur physique 8-OBB (`7.13 u → 1.82 u`, `-74.5 %`) entre les piliers, et confère un boost de virage latéral **`×1.32`** lorsqu'il est combiné à la direction dans le même sens.
+- **Barrel Roll défensif** : **double appui rapide** (`<= 280 ms`, même sens, répétitions clavier OS ignorées) sur `A` / `E` (AZERTY) ou `Q` / `E` (QWERTY), avec buffer d'entrée `120 ms` avant fin de cooldown. Active le vortex motion-blur + distorsion/diffraction prismatique screen-space et dévie les projectiles standards (`projectile`, `boss_bolt`) avec ricochet visuel (les rayons lourds `boss_beam` et les décors `terrain` doivent être esquivés physiquement).
 - **Turbo Boost / Aérofrein** : `Espace` (`126 m/s`, `16 mm`) / `C` (`34 m/s`, `25 mm`).
 - **Nova Bomb** : `B`, `L`, `Clic Droit` bref ou `Clic Molette`.
 - **Saut direct au boss en vol** : `Shift + B`.
@@ -30,7 +31,7 @@ Ce guide décrit les méthodes de pilotage supportées par **Iron Bastion** et l
 ## Manette Standard (Gamepad API)
 
 - **Stick gauche / D-Pad** : tangage et roulis.
-- **Combat** : `A` Tir, `X` Lock Homing (maintien puis relâcher), `B` Nova Bomb, `LB`/`RB` Barrel Roll (`buffer 120 ms`), `RT`/`LT` Boost/Aérofrein analogiques ou digitaux.
+- **Combat** : `A` Tir, `X` Lock Homing (maintien puis relâcher), `B` Nova Bomb, `LB`/`RB` Inclinaison des ailes (`Hold`) & Barrel Roll (`2× <= 280 ms`, buffer `120 ms`), `RT`/`LT` Boost/Aérofrein analogiques ou digitaux.
 - **Vibrations** : retour `dual-rumble` manette (`vibrationActuator`) et vibrations mobiles (`navigator.vibrate`) différenciant arrachements structuraux (`shear`), chocs physiques (`impact` : décor, abordage ennemi, rayon/corps boss), impacts projectiles (`damage`) et actions (`roll`, `lock`, `bomb`), activables/désactivables dans `F3`.
 - **Session & Photo** : `Start` pour lancer/rejouer ou basculer en Mode Photo, `Y` pour changer de cible en Mode Photo.
 

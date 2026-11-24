@@ -587,19 +587,38 @@ onMounted(async () => {
     rig.rudders[0].rotation.y = yaw.value * 0.45;
     rig.rudders[1].rotation.y = yaw.value * 0.45;
 
-    // Barrel roll spin + G-Diffuser hex shield
+    // Barrel roll spin + procedural G-Diffuser motion-vortex shield
     if (rollTimer > 0) {
       const rollDur = shipDamage?.perf?.rollDuration || 0.55;
       rollTimer = Math.max(0, rollTimer - dt);
       const prog = 1 - rollTimer / rollDur;
       rig.rollSpinPivot.rotation.z = prog * Math.PI * 2;
-      rig.rollRibbon.visible = true;
-      rig.rollRibbon.rotation.z = t * 8;
       const flicker = (shipDamage?.perf?.lostGdiffs || 0) >= 2 ? 0.5 + 0.5 * Math.sin(t * 50) : 1;
-      rig.hexMat.opacity = Math.sin(prog * Math.PI) * 0.55 * flicker;
+      const env = Math.pow(Math.sin(prog * Math.PI), 0.52) * flicker;
+      if (rig.rollVortex?.uniforms) {
+        const u = rig.rollVortex.uniforms;
+        u.uTime.value = t;
+        u.uProgress.value = prog;
+        u.uOpacity.value = env;
+        u.uRollDir.value = 1;
+        u.uDeflectFlash.value = 0;
+        u.uPhaseMode.value = 0;
+        rig.rollVortex.group.visible = true;
+        rig.rollVortex.disc.visible = true;
+        rig.rollVortex.shroud.visible = true;
+      } else if (rig.rollRibbon) {
+        rig.rollRibbon.visible = true;
+        rig.rollRibbon.rotation.z = t * 8;
+        rig.hexMat.opacity = env * 0.55;
+      }
     } else {
       rig.rollSpinPivot.rotation.z = 0;
-      rig.rollRibbon.visible = false;
+      if (rig.rollVortex?.uniforms) {
+        rig.rollVortex.uniforms.uOpacity.value = 0;
+        rig.rollVortex.group.visible = false;
+      } else if (rig.rollRibbon) {
+        rig.rollRibbon.visible = false;
+      }
     }
 
     // Plasma afterburner thrust scaling

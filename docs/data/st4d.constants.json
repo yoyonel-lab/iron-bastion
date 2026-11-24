@@ -246,6 +246,33 @@
         "src": {
           "file": "src/gameplay/cameraRig.js:stepShipRig"
         }
+      },
+      "doubleTapWindow": {
+        "value": 0.28,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/input/actions.js",
+          "symbol": "ROLL_DOUBLE_TAP_WINDOW_SEC"
+        }
+      },
+      "bankTiltAngle": {
+        "value": 1.42,
+        "unit": "rad",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "symbol": "BANK_TILT_ANGLE"
+        }
+      },
+      "bankTurnBoost": {
+        "value": 1.32,
+        "unit": "mul",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "symbol": "BANK_TURN_BOOST"
+        }
       }
     }
   },
@@ -1592,7 +1619,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 1074,
+          "line": 1077,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1621,7 +1648,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1234,
+            "line": 1237,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -2163,7 +2190,7 @@
       "sourceFile": "src/entities/ArwingRig.js",
       "batching": "Fusionné (aPartId)",
       "visibleMeshes": 17,
-      "totalMeshes": 30,
+      "totalMeshes": 31,
       "triangles": 2146,
       "notes": "G-Diffuser lofté (12.6°), 7 pièces dégradables GPU, 8 OBBs SSOT, tuyère octogonale",
       "provenance": "probe"
@@ -2538,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 447,
+        "line": 535,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2549,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 448,
+        "line": 536,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2577,7 +2604,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 314,
+          "line": 330,
           "expr": "camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56"
         },
         "value": 0.56
@@ -2586,7 +2613,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 315,
+          "line": 331,
           "expr": "baseFloor + 8.8 + (localY - 6.5) * 0.68"
         },
         "neutralAltitude": 6.5,
@@ -2596,7 +2623,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 321,
+          "line": 337,
           "expr": "lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42"
         },
         "value": 0.42
@@ -2605,7 +2632,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 322,
+          "line": 338,
           "expr": "lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55"
         },
         "orbitAlt": 6.5,
@@ -2617,7 +2644,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 316,
+          "line": 332,
           "expr": "camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ"
         },
         "orbit": -12,
@@ -2627,7 +2654,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 324,
+          "line": 340,
           "expr": "bossLookZ = activeBoss ? clamp(activeBoss.currRootZ ?? activeBoss.root.position.z, -135, -58) : -58.0; const lookTargetZ = isOrbitBoss ? bos"
         },
         "orbit": -58,
@@ -2637,7 +2664,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 317,
+          "line": 333,
           "expr": "stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt)"
         },
         "value": 7
@@ -2646,7 +2673,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 326,
+          "line": 342,
           "expr": "[kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring( kin.lookPos.x, kin.lookVel.x, lookTargetX, 8.5,"
         },
         "omega": 8.5
@@ -2655,7 +2682,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 228,
+          "line": 255,
           "expr": "applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8)"
         },
         "vMax": 26,
@@ -2667,7 +2694,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 229,
+          "line": 257,
           "expr": "applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6)"
         },
         "vMax": 19.5,
@@ -2679,7 +2706,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 230,
+          "line": 258,
           "expr": "velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt)"
         },
         "value": 9.5
@@ -2688,7 +2715,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 240,
+          "line": 268,
           "expr": "kin.aimYaw = lerp( kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jitterYaw, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -2700,7 +2727,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 272,
+          "line": 288,
           "expr": "maxRad = 0.031416;"
         },
         "value": 0.031416
@@ -2794,7 +2821,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1142,
+        "line": 1145,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2804,7 +2831,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1142,
+        "line": 1145,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2833,7 +2860,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1153,
+        "line": 1156,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
@@ -2851,7 +2878,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1006,
+        "line": 1009,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -3159,7 +3186,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/missionDirector.js",
-        "line": 212,
+        "line": 219,
         "expr": "b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
       },
       "lvl3": 320,

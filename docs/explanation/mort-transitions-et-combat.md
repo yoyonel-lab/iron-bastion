@@ -115,8 +115,8 @@ Trace Chrome normalisée par seconde (`ULTRA Boss 3`, `1.5s` vs `2.5s`) : `gpuTo
 | `bossApproach` (`0 → 5.3s`) + `onBossArm` | Cinématique + `1.5s` | `0` | Projectiles, ennemis, boss, terrain |
 | `enterPhase2Boss` (accès direct) | `1.5s` | `0` | Projectiles, boss, terrain |
 
-- **Retour visuel & HUD (`src/graphics/GraphicEngine.js`, `src/ui/hud.js`)** :
-  - Halo hexagonal cyan doux (`arwing.rollRibbon` / `arwing.hexMat`, réutilisation zéro-allocation) pulsé sur le vaisseau, avec clignotement accéléré dans les `0.6s` finales.
+- **Retour visuel & HUD (`src/graphics/GraphicEngine.js`, `src/graphics/postfx.js`, `src/ui/hud.js`)** :
+  - Shroud procédural dual-mode (`arwing.rollVortex`, réutilisation zéro-allocation) : en `phaseInvulnTimer > 0`, halo énergétique cyan calme (`uPhaseMode = 1`) avec clignotement accéléré dans les `0.6s` finales ; en **Barrel Roll** (`rollTimer > 0`), anneaux concentriques motion-blur subtils + enveloppe hélicoïdale (`uPhaseMode = 0`) couplés à une **réfraction & diffraction prismatique screen-space** dans `CinematicLensPass` (`uRollWarp` / `uRollWarpMeta`, `+0` draw call, `+0` FBO, `+0` texture fetch).
   - HUD bouclier : `100% · SAFE` + barre cyan lumineuse tant que `phaseInvulnTimer > 0`.
 
 ### Vérification formelle WebGL2 (Lot 2)
