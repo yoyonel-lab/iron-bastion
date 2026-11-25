@@ -97,6 +97,7 @@ export function createDebugApi({
   getStaticShadowStats = null,
   setWaterReflDebug = null,
   getWaterReflectionStats = null,
+  setWaterPenDebug = null,
   debugClock = null,
   shadowDebugger = null,
   shadowInspector = null,
@@ -148,6 +149,7 @@ export function createDebugApi({
     getStaticShadowStats: () => getStaticShadowStats?.() ?? null,
     setWaterReflDebug: (on) => setWaterReflDebug?.(on),
     getWaterReflectionStats: () => getWaterReflectionStats?.() ?? null,
+    setWaterPenDebug: (on) => setWaterPenDebug?.(on),
     getWaterPenetrationStats: () => waterPenetration?.getStats?.() ?? null,
     get debugClock() {
       return getDebugClock ? getDebugClock() : debugClock;

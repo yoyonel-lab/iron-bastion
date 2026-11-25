@@ -433,6 +433,17 @@ async function boot() {
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
   if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
+  if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+
+  const setWaterDebugMode = (mode) => {
+    gfx.setWaterReflDebug(mode === 1);
+    gfx.setWaterPenDebug(mode === 2);
+  };
+  const getWaterDebugMode = () => {
+    if (gfx.getWaterReflectionStats().debug) return 1;
+    if (gfx.getWaterPenetrationStats().debug) return 2;
+    return 0;
+  };
 
   uiPanelRef = initSettingsAndProfiler({
     settings,
@@ -447,6 +458,8 @@ async function boot() {
     setShadowDebug: gfx.setShadowDebug,
     getShadowDebug: () => Boolean(gfx.getStaticShadowStats().debug),
     syncWaterReflections: gfx.syncWaterReflections,
+    setWaterDebug: setWaterDebugMode,
+    getWaterDebug: getWaterDebugMode,
     sound: audio,
     postfx,
     sunLight,
@@ -551,6 +564,8 @@ async function boot() {
     settings,
     sound: audio,
     staticShadows,
+    waterReflections,
+    waterPenetration,
     auditVram: () => dbg.auditVram(),
     applySettingsToEngine: uiPanelRef.applySettingsToEngine,
     isProfilerOpen: uiPanelRef.isProfilerOpen,
@@ -726,6 +741,7 @@ async function boot() {
       getStaticShadowStats: gfx.getStaticShadowStats,
       setWaterReflDebug: gfx.setWaterReflDebug,
       getWaterReflectionStats: gfx.getWaterReflectionStats,
+      setWaterPenDebug: gfx.setWaterPenDebug,
       getDebugClock: () => dbg.refs.debugClock,
       getShadowDebugger: () => dbg.refs.shadowDebugger,
       getShadowInspector: () => dbg.refs.shadowInspector,

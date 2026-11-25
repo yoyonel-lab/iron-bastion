@@ -61,6 +61,8 @@ test('waterPenetration: idle state keeps zero active draw calls, stencilWrite=fa
   assert.equal(uniforms.uWaterRipples, SHARED_WATER_PENETRATION_UNIFORMS.uWaterRipples);
   assert.equal(uniforms.uWaterRipples.value.length, WATER_RIPPLE_SLOTS);
   assert.match(WATER_RIPPLE_FRAG_PARS, /evalWaterRipplesSlope/);
+  assert.match(WATER_RIPPLE_FRAG_PARS, /evalPristineGrid/);
+  assert.match(WATER_RIPPLE_FRAG_PARS, /evalGridDeriv/);
 
   const arwing = makeMockArwing();
   arwing.shipRoot.position.set(0, 6.0, -6);
@@ -74,12 +76,19 @@ test('waterPenetration: idle state keeps zero active draw calls, stencilWrite=fa
   assert.equal(st.roosterActive, 0);
   assert.equal(st.debrisSubmergedActive, 0);
   assert.equal(st.ripplesActive, 0);
+  assert.equal(st.debug, false);
   assert.equal(oceanMat.stencilWrite, false);
   assert.equal(SHARED_WATER_PENETRATION_UNIFORMS.uWaterRippleEnabled.value, 0);
+  assert.equal(SHARED_WATER_PENETRATION_UNIFORMS.uWaterPenDebug.value, 0);
+
+  sys.setDebug(true);
+  assert.equal(sys.getStats().debug, true);
+  assert.equal(SHARED_WATER_PENETRATION_UNIFORMS.uWaterPenDebug.value, 1);
 
   // Null-guard early return
   sys.update({ dt: 0.016, state: null, arwing });
   sys.dispose();
+  assert.equal(SHARED_WATER_PENETRATION_UNIFORMS.uWaterPenDebug.value, 0);
 });
 
 test('waterPenetration: 82 deg banked wingtip activates submerged stencil pass, rooster-tail, spray, and ripples', () => {

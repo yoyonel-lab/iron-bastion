@@ -169,6 +169,12 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   gfx.setShadowDebug(true);
   assert.equal(gfx.getStaticShadowStats().debug, true);
   gfx.setShadowDebug(false);
+  gfx.setWaterReflDebug(true);
+  assert.equal(gfx.getWaterReflectionStats().debug, true);
+  gfx.setWaterReflDebug(false);
+  gfx.setWaterPenDebug(true);
+  assert.equal(gfx.getWaterPenetrationStats().debug, true);
+  gfx.setWaterPenDebug(false);
   gfx.setExposurePulse(0.2);
   gfx.setDesaturate(0.5);
   gfx.setFogNear(50);

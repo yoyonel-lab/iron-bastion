@@ -454,6 +454,17 @@ export function createEnvironment(scene, renderer, textures, settings) {
         gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanStaticShadowCached);
         if (uWaterReflMeta.y > 0.5) {
           gl_FragColor.rgb = mix(planarRefl.rgb, gl_FragColor.rgb, jungleLandMask);
+        } else if (uWaterPenDebug > 0.5) {
+          vec3 _penDbgCol = evalWaterPenDebugColor(vOceanWorldPos.x, vOceanWorldPos.z - uScrollZ);
+          #if defined(USE_FOG) && !defined(FOG_EXP2)
+            float _penFogF = smoothstep(fogNear, fogFar, vFogDepth);
+            _penDbgCol = mix(_penDbgCol, fogColor, _penFogF * 0.90);
+          #endif
+          gl_FragColor.rgb = mix(
+            _penDbgCol,
+            gl_FragColor.rgb,
+            jungleLandMask
+          );
         }
         if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
           gl_FragColor.rgb = evalStaticShadowDebugColor(vOceanWorldPos, oceanStaticShadowCached);

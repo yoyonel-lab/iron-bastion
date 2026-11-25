@@ -118,6 +118,8 @@ export function createHudController({
   settings,
   sound = null,
   staticShadows = null,
+  waterReflections = null,
+  waterPenetration = null,
   auditVram = null,
   applySettingsToEngine,
   isProfilerOpen,
@@ -178,6 +180,8 @@ export function createHudController({
   const elProfShBake = document.getElementById('prof-sh-bake');
   const elProfShCfg = document.getElementById('prof-sh-cfg');
   const elProfShVram = document.getElementById('prof-sh-vram');
+  const elProfWRefl = document.getElementById('prof-w-refl');
+  const elProfWPen = document.getElementById('prof-w-pen');
   const elProfAudState = document.getElementById('prof-aud-state');
   const elProfAudLat = document.getElementById('prof-aud-lat');
   const elProfAudVoices = document.getElementById('prof-aud-voices');
@@ -307,6 +311,21 @@ export function createHudController({
     if (elProfShVram) elProfShVram.textContent = formatShadowVramSummary(s);
   }
 
+  function updateWaterProfilerDom() {
+    if (elProfWRefl && waterReflections?.getStats) {
+      const r = waterReflections.getStats();
+      elProfWRefl.textContent = r.planarActive
+        ? `${r.lastDrawCalls || 0} DC / ${(r.lastPassMs || 0).toFixed(2)} ms · ${r.width}x${r.height}${r.interval > 1 ? ' 1/2' : ''}`
+        : 'OFF';
+    }
+    if (elProfWPen && waterPenetration?.getStats) {
+      const p = waterPenetration.getStats();
+      const subCount = (p.debrisSubmergedActive || 0) + (p.arwingSubmergedVisible ? 1 : 0);
+      const wingMax = Math.max(p.wingPenetrationL || 0, p.wingPenetrationR || 0).toFixed(2);
+      elProfWPen.textContent = `sub:${subCount} · rip:${p.ripplesActive || 0} · wing:${wingMax}m`;
+    }
+  }
+
   function updateVramProfilerDom(nowMs) {
     if (!elProfVram || !auditVram || nowMs - lastVramUpdate < 1000) return;
     lastVramUpdate = nowMs;
@@ -337,6 +356,7 @@ export function createHudController({
     elProfGpuBloom.textContent = fmtGpu(postfx.gpuTimesMs.bloom);
     elProfGpuGrade.textContent = fmtGpu(postfx.gpuTimesMs.grade);
     updateShadowProfilerDom();
+    updateWaterProfilerDom();
     if (elProfAudState && sound?.getStats) {
       const a = sound.getStats();
       const sr = a.sampleRate ? `${(a.sampleRate / 1000).toFixed(1)}kHz` : '--';

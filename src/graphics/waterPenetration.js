@@ -4,6 +4,7 @@ import { getStateCaps } from '../core/gameFsm.js';
 import { getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
 export const WATER_RIPPLE_SLOTS = 4;
 const MAX_SUBMERGED_DEBRIS = 12;
@@ -23,11 +24,14 @@ export const SHARED_WATER_PENETRATION_UNIFORMS = {
     value: Array.from({ length: WATER_RIPPLE_SLOTS }, () => new THREE.Vector4(0, 0, 99, 0)),
   },
   uWaterRippleEnabled: { value: 1.0 },
+  uWaterPenDebug: { value: 0.0 },
 };
 
 export const WATER_RIPPLE_FRAG_PARS = `
+${ANALYTICAL_GRID_FRAG_PARS}
 uniform vec4 uWaterRipples[${WATER_RIPPLE_SLOTS}];
 uniform float uWaterRippleEnabled;
+uniform float uWaterPenDebug;
 
 vec2 evalWaterRipplesSlope(float wx, float wzWorld) {
   if (uWaterRippleEnabled < 0.5) return vec2(0.0);
@@ -51,11 +55,23 @@ vec2 evalWaterRipplesSlope(float wx, float wzWorld) {
   }
   return clamp(slope, vec2(-0.65), vec2(0.65));
 }
+
+vec3 evalWaterPenDebugColor(float wx, float wzWorld) {
+  vec2 gridUv = vec2(wx, wzWorld) * 0.25;
+  vec2 gridDeriv = evalGridDeriv(gridUv);
+  float gridLine = evalPristineGrid(gridUv, gridDeriv, 0.06);
+  vec3 base = mix(vec3(0.11, 0.17, 0.24), vec3(0.05, 0.09, 0.14), gridLine);
+  vec2 sl = evalWaterRipplesSlope(wx, wzWorld);
+  float mag = clamp(length(sl) * 2.2, 0.0, 1.0);
+  vec3 heat = mix(vec3(0.0, 0.85, 1.0), vec3(1.0, 0.42, 0.12), mag);
+  return mix(base, heat, smoothstep(0.04, 0.65, mag));
+}
 `;
 
 export function bindWaterRippleUniforms(uniforms) {
   uniforms.uWaterRipples = SHARED_WATER_PENETRATION_UNIFORMS.uWaterRipples;
   uniforms.uWaterRippleEnabled = SHARED_WATER_PENETRATION_UNIFORMS.uWaterRippleEnabled;
+  uniforms.uWaterPenDebug = SHARED_WATER_PENETRATION_UNIFORMS.uWaterPenDebug;
 }
 
 const SUBMERGED_VERT = `
@@ -98,6 +114,7 @@ const SUBMERGED_FRAG = `
   uniform vec3 uFogColor;
   uniform float uFogNear;
   uniform float uFogFar;
+  uniform float uWaterPenDebug;
   varying vec3 vColor;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
@@ -151,6 +168,14 @@ const SUBMERGED_FRAG = `
     if (alpha <= 0.015) discard;
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
+    if (uWaterPenDebug > 0.5) {
+      float dn = clamp(depth / maxDepth, 0.0, 1.0);
+      vec3 dbgCol = mix(vec3(0.0, 0.95, 1.0), vec3(0.95, 0.15, 0.85), smoothstep(0.0, 0.55, dn));
+      dbgCol = mix(dbgCol, vec3(0.18, 0.08, 0.52), smoothstep(0.55, 1.0, dn));
+      if (depth < 0.14) dbgCol = vec3(1.0, 1.0, 1.0);
+      gl_FragColor = vec4(dbgCol, 0.96 * distFade);
+      return;
+    }
     gl_FragColor = vec4(mix(submergedCol, uFogColor, fogF), alpha);
   }
 `;
@@ -234,6 +259,7 @@ const ROOSTER_FRAG = `
   uniform vec3 uFogColor;
   uniform float uFogNear;
   uniform float uFogFar;
+  uniform float uWaterPenDebug;
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying float vHorizonDist;
@@ -378,6 +404,7 @@ function createRoosterMesh(geo, foamTex, side) {
     uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
     uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
     uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+    uWaterPenDebug: SHARED_WATER_PENETRATION_UNIFORMS.uWaterPenDebug,
   };
   bindStaticShadowUniforms(uniforms);
   const mat = new THREE.ShaderMaterial({
@@ -416,6 +443,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
     uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
     uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+    uWaterPenDebug: SHARED_WATER_PENETRATION_UNIFORMS.uWaterPenDebug,
   };
   bindStaticShadowUniforms(submergedUniforms);
 
@@ -479,7 +507,14 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     roosterActive: 0,
     debrisSubmergedActive: 0,
     ripplesActive: 0,
+    debug: false,
   };
+
+  function setDebug(enabled) {
+    const on = Boolean(enabled);
+    stats.debug = on;
+    SHARED_WATER_PENETRATION_UNIFORMS.uWaterPenDebug.value = on ? 1.0 : 0.0;
+  }
 
   function ensureArwingSubGeo(arwing) {
     if (arwingSubGeoBuilt || !arwing?.rollSpinPivot) return;
@@ -748,6 +783,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
 
   function dispose() {
     reset();
+    setDebug(false);
     scene.remove(arwingSubMesh, roosterL.mesh, roosterR.mesh);
     for (let i = 0; i < MAX_SUBMERGED_DEBRIS; i++) scene.remove(debrisOverlays[i]);
     if (arwingSubGeo) arwingSubGeo.dispose();
@@ -765,6 +801,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     roosterR: roosterR.mesh,
     compileTargets: [arwingSubMesh, roosterL.mesh],
     registerSplashRipple,
+    setDebug,
     update,
     reset,
     dispose,

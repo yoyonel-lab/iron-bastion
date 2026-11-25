@@ -45,6 +45,8 @@ export function initSettingsAndProfiler({
   setShadowDebug = null,
   getShadowDebug = () => false,
   syncWaterReflections = null,
+  setWaterDebug = null,
+  getWaterDebug = () => 0,
   sound,
   postfx,
   sunLight = null,
@@ -102,6 +104,13 @@ export function initSettingsAndProfiler({
     document.getElementById('set-water-refl').value = String(settings.waterReflectionMode);
     document.getElementById('val-water-refl').textContent =
       wrLabels[settings.waterReflectionMode] || 'Planar Full';
+    const wdLabels = ['Off', 'Planar', 'Penetration'];
+    const wdVal = Number(getWaterDebug()) || 0;
+    const wdSel = document.getElementById('set-water-debug');
+    if (wdSel) {
+      wdSel.value = String(wdVal);
+      document.getElementById('val-water-debug').textContent = wdLabels[wdVal] || 'Off';
+    }
     document.getElementById('set-bloom-str').value = settings.bloomStr;
     document.getElementById('val-bloom-str').textContent = Number(settings.bloomStr).toFixed(2);
     document.getElementById('set-bloom-res').value = String(settings.bloomDiv);
@@ -268,6 +277,14 @@ export function initSettingsAndProfiler({
     blurActiveControl();
   });
   bindSelect('set-water-refl', 'waterReflectionMode', true, false);
+  const elWaterDebug = document.getElementById('set-water-debug');
+  if (elWaterDebug) {
+    elWaterDebug.addEventListener('change', (e) => {
+      setWaterDebug?.(parseInt(e.target.value, 10) || 0);
+      syncSettingsUI();
+      blurActiveControl();
+    });
+  }
   bindSlider('set-bloom-str', 'bloomStr', false);
   bindSelect('set-bloom-res', 'bloomDiv', true, false);
   bindSlider('set-exposure', 'exposure', false);

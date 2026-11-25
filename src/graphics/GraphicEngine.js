@@ -1036,6 +1036,8 @@ export function createGraphicEngine({
     syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),
     setWaterReflDebug: (enabled) => waterReflections.setDebug(enabled),
     getWaterReflectionStats: () => waterReflections.getStats(),
+    setWaterPenDebug: (enabled) => waterPenetration.setDebug(enabled),
+    getWaterPenetrationStats: () => waterPenetration.getStats(),
     getStaticShadowStats: () => ({
       ...staticShadows.getStats(),
       debug: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5,

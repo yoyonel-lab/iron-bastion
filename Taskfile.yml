@@ -47,6 +47,16 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shadowDebug=1"
 
+  play:water-reflections:
+    desc: Lancer le jeu avec le buffer brut des réflexions eau planaires (?waterReflDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?waterReflDebug=1"
+
+  play:water-penetration:
+    desc: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?waterPenDebug=1"
+
   play:shadow-debug:
     desc: Lancer le jeu avec le Shadow Inspector F6 (3e caméra, frustums, Depth PiP, Lixels, timeline)
     cmds:
@@ -222,6 +232,11 @@ tasks:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur réflexions eau planaires (Off/Half/Full, S1/S2/S3, Photo Orbit, Debug) + captures PNG
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_reflections.mjs {{.CLI_ARGS}}
+
+  probe:water-penetration:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur pénétration eau (aile 82°, débris réfractés Stencil 1-bit, Rooster-Tail, rides & ?waterPenDebug=1) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_penetration.mjs {{.CLI_ARGS}}
 
   perf:water-reflections:
     desc: Benchmark Vulkan Desktop A/B des réflexions eau sur coupes replay 100% (MOBILE/BALANCED/HIGH/ULTRA)

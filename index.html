@@ -534,6 +534,9 @@
       <div class="prof-row"><span>Last Static Bake</span><b id="prof-sh-bake">--</b></div>
       <div class="prof-row"><span>Shadow Map / PCF</span><b id="prof-sh-cfg">--</b></div>
       <div class="prof-row"><span>Shadow VRAM / CPU</span><b id="prof-sh-vram">--</b></div>
+      <div class="prof-sub">Water Passes (Planar + Penetration)</div>
+      <div class="prof-row"><span>Planar Refl (DC/CPU/RT)</span><b id="prof-w-refl">--</b></div>
+      <div class="prof-row"><span>Penetration (Sub/Rip/Wing)</span><b id="prof-w-pen">--</b></div>
       <div class="prof-sub">Audio Engine (WebAudio)</div>
       <div class="prof-row"><span>State / SampleRate</span><b id="prof-aud-state">--</b></div>
       <div class="prof-row"><span>Output Latency</span><b id="prof-aud-lat">--</b></div>
@@ -627,6 +630,14 @@
           <option value="0">Off (IBL + SSS)</option>
           <option value="1">Planar 1/2-Rate (Balanced)</option>
           <option value="2" selected>Planar Full (High / Ultra)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Water Debug View</span><span id="val-water-debug">Off</span></div>
+        <select id="set-water-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">Planar Reflection Buffer</option>
+          <option value="2">Penetration &amp; Ripples</option>
         </select>
       </div>
       <div class="set-sec">Post-Processing &amp; Color</div>
