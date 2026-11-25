@@ -211,7 +211,10 @@ export function createCollisionSystem({
     state.reticleHitKind = 'hit';
     outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
     spawnFireball(hitPos, 0.7, false);
-    if (b.coreHp <= 0) triggerBossVictory();
+    if (b.coreHp <= 0) {
+      spawnBossSubpartDebris?.(hitPos, 'core', resolveBossKey(b));
+      triggerBossVictory();
+    }
   }
 
   function resolvePlayerHitBoss(p) {

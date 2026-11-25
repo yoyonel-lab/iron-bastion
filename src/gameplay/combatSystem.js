@@ -483,14 +483,17 @@ export function createCombatSystem({
     if (!debrisPool) return null;
     let enemyActive = 0;
     let oldestEnemySlot = null;
+    let oldestAnySlot = null;
     for (let i = 0; i < debrisPool.activeCount; i++) {
       const slot = debrisPool.slots[debrisPool.activeIndices[i]];
       if (slot.isPlayerDebris) continue;
       enemyActive++;
-      if (!oldestEnemySlot || slot.age > oldestEnemySlot.age) oldestEnemySlot = slot;
+      if (!oldestAnySlot || slot.age > oldestAnySlot.age) oldestAnySlot = slot;
+      if (!slot.isBossDebris && (!oldestEnemySlot || slot.age > oldestEnemySlot.age)) oldestEnemySlot = slot;
     }
-    if (enemyActive >= budget.maxEnemyActive && oldestEnemySlot) {
-      debrisPool.releaseSlotIndex(oldestEnemySlot.poolIdx);
+    const victim = oldestEnemySlot || oldestAnySlot;
+    if (enemyActive >= budget.maxEnemyActive && victim) {
+      debrisPool.releaseSlotIndex(victim.poolIdx);
     }
     return debrisPool.acquire();
   }
@@ -507,11 +510,13 @@ export function createCombatSystem({
     spin,
     rotY,
     rotZ,
-    budget
+    budget,
+    opts = null
   ) {
     if (!debrisPool || !debrisGeos?.[geoKey]) return;
     const d = acquireEnemyDebrisSlot(budget);
     if (!d) return;
+    const isBoss = Boolean(opts?.isBoss);
     d.mesh.geometry = debrisGeos[geoKey];
     d.currPos.copy(worldPos);
     d.prevPos.copy(worldPos);
@@ -525,14 +530,26 @@ export function createCombatSystem({
     d.mesh.position.copy(d.currPos);
     d.mesh.quaternion.copy(d.currQuat);
     d.scale = scale;
+    d.baseScale = scale;
     d.mesh.scale.setScalar(scale);
     d.mesh.visible = true;
     d.isPlayerDebris = false;
-    d.vel.set(
-      dirX * speed + (nextVfxRandom(state) - 0.5) * 4.0,
-      dirY * speed + 2.5 + nextVfxRandom(state) * 3.5,
-      dirZ * speed + 10.0 + nextVfxRandom(state) * 6.0
-    );
+    d.isBossDebris = isBoss;
+    d.mass = opts?.mass ?? (isBoss ? 2.6 : 1.0);
+    d.gravity = opts?.gravity ?? (isBoss ? 34.0 : 22.0);
+    if (isBoss) {
+      d.vel.set(
+        dirX * speed + (nextVfxRandom(state) - 0.5) * 3.0,
+        dirY * speed + 1.2 + nextVfxRandom(state) * 2.0,
+        dirZ * speed + 4.5 + nextVfxRandom(state) * 3.5
+      );
+    } else {
+      d.vel.set(
+        dirX * speed + (nextVfxRandom(state) - 0.5) * 4.0,
+        dirY * speed + 2.5 + nextVfxRandom(state) * 3.5,
+        dirZ * speed + 10.0 + nextVfxRandom(state) * 6.0
+      );
+    }
     d.angVel.set(
       (nextVfxRandom(state) - 0.5) * spin * 1.4,
       (nextVfxRandom(state) - 0.5) * spin * 1.4,
@@ -540,7 +557,7 @@ export function createCombatSystem({
     );
     d.partId = geoKey;
     d.age = 0;
-    d.life = budget.debrisLifeSec;
+    d.life = opts?.life ?? (isBoss ? budget.bossDebrisLifeSec : budget.debrisLifeSec);
     d.sparkInterval = budget.sparkIntervalSec;
     d.sparkTimer = 0.09;
     d.splashed = false;
@@ -568,15 +585,167 @@ export function createCombatSystem({
     const budget = getDebrisBudget();
     const qId = _qStep.identity();
     const prefix = bossKey === 'boa' || bossKey === 'goliath' ? bossKey : 'bastion';
+    const heavyTurret = { isBoss: true, mass: 2.8, gravity: 34.0, life: budget.bossDebrisLifeSec };
+    const heavyPart = { isBoss: true, mass: 2.4, gravity: 34.0, life: budget.bossDebrisLifeSec };
     if (kind === 'barbette') {
-      spawnEnemyDebrisChunk(`${prefix}_barbette`, worldPos, qId, 1.0, 0.2, 1.0, 0.35, 16, 8.5, 0, 0, budget);
-      spawnEnemyDebrisChunk(`${prefix}_gen_core`, worldPos, qId, 0.55, -0.8, 0.7, 0.3, 15, 9.5, 0, 0, budget);
+      spawnEnemyDebrisChunk(
+        `${prefix}_barbette`,
+        worldPos,
+        qId,
+        1.0,
+        0.25,
+        0.42,
+        0.35,
+        9.5,
+        2.6,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_core`,
+        worldPos,
+        qId,
+        0.55,
+        -0.65,
+        0.36,
+        0.3,
+        10.5,
+        3.4,
+        0,
+        0,
+        budget,
+        heavyPart
+      );
       return;
     }
-    spawnEnemyDebrisChunk(`${prefix}_gen_ring`, worldPos, qId, 1.0, 0.15, 1.05, 0.3, 17, 7.5, 0, 0, budget);
-    spawnEnemyDebrisChunk(`${prefix}_gen_core`, worldPos, qId, 1.0, -0.85, 0.75, 0.25, 16, 9.0, 0, 0, budget);
+    if (kind === 'core') {
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_ring`,
+        worldPos,
+        qId,
+        1.25,
+        -0.75,
+        0.46,
+        0.35,
+        12.0,
+        2.8,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_ring`,
+        worldPos,
+        qId,
+        1.15,
+        0.78,
+        0.42,
+        0.32,
+        12.0,
+        3.0,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_barbette`,
+        worldPos,
+        qId,
+        1.1,
+        -0.28,
+        0.38,
+        0.42,
+        10.5,
+        2.4,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_core`,
+        worldPos,
+        qId,
+        1.05,
+        0.32,
+        0.5,
+        0.4,
+        11.5,
+        3.6,
+        0,
+        0,
+        budget,
+        heavyPart
+      );
+      if (budget.maxChunksPerKill >= 4) {
+        spawnEnemyDebrisChunk(
+          `${prefix}_barbette`,
+          worldPos,
+          qId,
+          0.95,
+          0.55,
+          0.34,
+          0.28,
+          11.0,
+          2.7,
+          0,
+          0,
+          budget,
+          heavyTurret
+        );
+      }
+      return;
+    }
+    spawnEnemyDebrisChunk(
+      `${prefix}_gen_ring`,
+      worldPos,
+      qId,
+      1.0,
+      0.18,
+      0.48,
+      0.3,
+      10.5,
+      3.0,
+      0,
+      0,
+      budget,
+      heavyTurret
+    );
+    spawnEnemyDebrisChunk(
+      `${prefix}_gen_core`,
+      worldPos,
+      qId,
+      1.0,
+      -0.75,
+      0.38,
+      0.25,
+      11.0,
+      3.6,
+      0,
+      0,
+      budget,
+      heavyPart
+    );
     if (budget.maxChunksPerKill >= 4) {
-      spawnEnemyDebrisChunk(`${prefix}_gen_core`, worldPos, qId, 0.72, 0.85, 0.65, 0.35, 15, 9.5, 0, 0, budget);
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_core`,
+        worldPos,
+        qId,
+        0.72,
+        0.72,
+        0.34,
+        0.35,
+        10.5,
+        3.8,
+        0,
+        0,
+        budget,
+        heavyPart
+      );
     }
   }
 
@@ -775,9 +944,13 @@ export function createCombatSystem({
     d.mesh.position.copy(d.currPos);
     d.mesh.quaternion.copy(d.currQuat);
     d.scale = 1;
+    d.baseScale = 1;
+    d.mass = 1.0;
+    d.gravity = 22.0;
     d.mesh.scale.setScalar(1);
     d.mesh.visible = true;
     d.isPlayerDebris = true;
+    d.isBossDebris = false;
     const side = spec?.side || (nextVfxRandom(state) < 0.5 ? -1 : 1);
     d.vel.set(
       kin.shipVel.x * 0.35 + side * (7.5 + nextVfxRandom(state) * 5.5) * burstScale,
@@ -876,45 +1049,69 @@ export function createCombatSystem({
 
   function emitDebrisWaterSplash(d, waterY) {
     d.splashed = true;
-    const density = d.isPlayerDebris ? 0.96 : 0.85;
+    const density = d.isBossDebris ? 1.28 : d.isPlayerDebris ? 0.96 : 0.85;
     const fp = measureDebrisFootprint(d, _fpScratch);
     const tag = d.isPlayerDebris ? 'arwing_debris' : d.partId || 'debris';
     emitWaterSplash(d.currPos.x, waterY, d.currPos.z, density, Math.abs(d.vel.y), fp.hx, fp.hz, tag);
+  }
+
+  function applyDebrisWaterEntry(d, waterY) {
+    emitDebrisWaterSplash(d, waterY);
+    const heavy = d.isBossDebris;
+    d.vel.y *= heavy ? 0.4 : 0.24;
+    d.vel.x *= heavy ? 0.62 : 0.48;
+    d.vel.z *= heavy ? 0.68 : 0.55;
+    d.angVel.multiplyScalar(heavy ? 0.48 : 0.36);
+  }
+
+  function stepSingleDebris(d, dt, waterY, floorY, scrollZ, level, jMix) {
+    d.age += dt;
+    const overWater = isOverWater(d.currPos.x, d.currPos.z - scrollZ, level, jMix);
+    const inWater = overWater && d.currPos.y < waterY;
+    const airGravity = d.gravity || 22.0;
+    const subGravity = d.isBossDebris ? 9.5 : 4.8;
+    d.vel.y -= (inWater ? subGravity : airGravity) * dt;
+    if (inWater) {
+      const drag = Math.max(0, 1 - (d.isBossDebris ? 1.25 : 1.85) * dt);
+      d.vel.x *= drag;
+      d.vel.z *= drag;
+    }
+    d.currPos.addScaledVector(d.vel, dt);
+    if (!overWater && d.currPos.y <= waterY) {
+      d.currPos.y = waterY;
+      d.vel.multiplyScalar(0.2);
+      d.angVel.multiplyScalar(0.3);
+      d.age = Math.max(d.age, d.life - 0.28);
+    }
+    _euler.set(d.angVel.x * dt, d.angVel.y * dt, d.angVel.z * dt, 'YXZ');
+    _qStep.setFromEuler(_euler);
+    d.currQuat.multiply(_qStep).normalize();
+    if (!d.splashed && overWater && d.currPos.y <= waterY) {
+      applyDebrisWaterEntry(d, waterY);
+    }
+    d.sparkTimer -= dt;
+    if (!inWater && d.sparkTimer <= 0 && d.age < 1.1) {
+      d.sparkTimer = d.sparkInterval || 0.14;
+      spawnFireball(d.currPos, 0.14, false, true);
+    }
+    const rem = d.life - d.age;
+    if (!inWater && rem > 0 && rem < 0.25) {
+      d.scale = (d.baseScale || 1) * clamp(rem / 0.25, 0.02, 1);
+    }
+    if (d.age >= d.life || d.currPos.y < floorY || d.currPos.z > 28) {
+      debrisPool.releaseSlotIndex(d.poolIdx);
+    }
   }
 
   function stepDebris(dt) {
     if (!debrisPool) return;
     const waterY = state.plateauY || 0;
     const floorY = waterY - 4.3;
+    const scrollZ = state.worldScrollZ || 0;
+    const level = state.level || 1;
+    const jMix = state.jungleMix || 0;
     for (let i = debrisPool.activeCount - 1; i >= 0; i--) {
-      const d = debrisPool.slots[debrisPool.activeIndices[i]];
-      d.age += dt;
-      const submerged = d.currPos.y < waterY;
-      d.vel.y -= (submerged ? 4.8 : 22.0) * dt;
-      if (submerged) {
-        const drag = Math.max(0, 1 - 1.85 * dt);
-        d.vel.x *= drag;
-        d.vel.z *= drag;
-      }
-      d.currPos.addScaledVector(d.vel, dt);
-      _euler.set(d.angVel.x * dt, d.angVel.y * dt, d.angVel.z * dt, 'YXZ');
-      _qStep.setFromEuler(_euler);
-      d.currQuat.multiply(_qStep).normalize();
-      if (!d.splashed && d.currPos.y <= waterY) {
-        emitDebrisWaterSplash(d, waterY);
-        d.vel.y *= 0.24;
-        d.vel.x *= 0.48;
-        d.vel.z *= 0.55;
-        d.angVel.multiplyScalar(0.36);
-      }
-      d.sparkTimer -= dt;
-      if (!submerged && d.sparkTimer <= 0 && d.age < 1.1) {
-        d.sparkTimer = d.sparkInterval || 0.14;
-        spawnFireball(d.currPos, 0.14, false, true);
-      }
-      if (d.age >= d.life || d.currPos.y < floorY || d.currPos.z > 28) {
-        debrisPool.releaseSlotIndex(d.poolIdx);
-      }
+      stepSingleDebris(debrisPool.slots[debrisPool.activeIndices[i]], dt, waterY, floorY, scrollZ, level, jMix);
     }
   }
 

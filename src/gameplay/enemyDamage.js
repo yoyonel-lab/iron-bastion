@@ -8,27 +8,31 @@ export const ENEMY_DEATH_MODE = Object.freeze({
   INSTANT_SHATTER: 'instant_shatter',
 });
 
-/** Preset-scaled debris budgets (4A: 36-slot pool, 16 active cap on MOBILE/PERF, Arwing chunks protected). */
+/** Preset-scaled debris budgets (4A: 36-slot pool, 16 active cap on MOBILE/PERFORMANCE, Arwing chunks protected). */
 export const ENEMY_DEBRIS_BUDGET = Object.freeze({
   mobile: Object.freeze({
     maxEnemyActive: 16,
     maxChunksPerKill: 3,
     maxChunksPerNova: 2,
-    debrisLifeSec: 1.35,
+    debrisLifeSec: 1.85,
+    bossDebrisLifeSec: 3.4,
     sparkIntervalSec: 0.22,
   }),
   desktop: Object.freeze({
     maxEnemyActive: 30,
     maxChunksPerKill: 6,
     maxChunksPerNova: 3,
-    debrisLifeSec: 1.85,
+    debrisLifeSec: 2.35,
+    bossDebrisLifeSec: 4.4,
     sparkIntervalSec: 0.14,
   }),
 });
 
 /** Resolves mobile vs desktop debris budget from quality preset name or coarse-pointer flag. */
 export function resolveEnemyDebrisBudget(preset = 'HIGH', isMobile = false) {
-  if (isMobile || preset === 'MOBILE' || preset === 'PERF') return ENEMY_DEBRIS_BUDGET.mobile;
+  if (isMobile || preset === 'MOBILE' || preset === 'PERF' || preset === 'PERFORMANCE') {
+    return ENEMY_DEBRIS_BUDGET.mobile;
+  }
   return ENEMY_DEBRIS_BUDGET.desktop;
 }
 

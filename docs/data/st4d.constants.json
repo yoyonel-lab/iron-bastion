@@ -1619,7 +1619,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 1087,
+          "line": 1284,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1648,7 +1648,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1247,
+            "line": 1444,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -2821,7 +2821,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1155,
+        "line": 1352,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2831,7 +2831,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1155,
+        "line": 1352,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2860,7 +2860,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1166,
+        "line": 1363,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
@@ -2878,7 +2878,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1019,
+        "line": 1216,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2914,7 +2914,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 671,
+        "line": 840,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2923,7 +2923,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 696,
+        "line": 865,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2932,7 +2932,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 686,
+        "line": 855,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42

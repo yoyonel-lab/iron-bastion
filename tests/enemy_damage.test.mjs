@@ -74,6 +74,7 @@ test('ENEMY_DAMAGE_SPECS covers all 9 enemy classes + Toucan/Macaw variants and 
 
   assert.equal(resolveEnemyDebrisBudget('MOBILE', false), ENEMY_DEBRIS_BUDGET.mobile);
   assert.equal(resolveEnemyDebrisBudget('PERF', false), ENEMY_DEBRIS_BUDGET.mobile);
+  assert.equal(resolveEnemyDebrisBudget('PERFORMANCE', false), ENEMY_DEBRIS_BUDGET.mobile);
   assert.equal(resolveEnemyDebrisBudget('HIGH', true), ENEMY_DEBRIS_BUDGET.mobile);
   assert.equal(resolveEnemyDebrisBudget('BALANCED', false), ENEMY_DEBRIS_BUDGET.desktop);
   assert.equal(resolveEnemyDebrisBudget('HIGH', false), ENEMY_DEBRIS_BUDGET.desktop);
@@ -447,15 +448,33 @@ test('combatSystem + collisionSystem drive limb shear, agony->shatter, mobile ca
   const lastBoaSlot = arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 1]];
   assert.equal(lastBoaSlot.mesh.geometry, arenas.debrisGeos.boa_gen_core);
 
-  const barbettePos = new THREE.Vector3(0, 8, -30);
+  const barbettePos = new THREE.Vector3(0, 14, -30);
   combat.spawnBossSubpartDebris(barbettePos, 'barbette', 'goliath');
   const barbTurretSlot =
     arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 2]];
   const barbCoreSlot = arenas.debrisPool.slots[arenas.debrisPool.activeIndices[arenas.debrisPool.activeCount - 1]];
   assert.equal(barbTurretSlot.mesh.geometry, arenas.debrisGeos.goliath_barbette);
   assert.equal(barbCoreSlot.mesh.geometry, arenas.debrisGeos.goliath_gen_core);
+  assert.equal(barbTurretSlot.isBossDebris, true);
+  assert.equal(barbTurretSlot.gravity, 34);
+  assert.ok(barbTurretSlot.vel.y < 12, `expected heavy low arc vy0 < 12, got ${barbTurretSlot.vel.y}`);
+  assert.ok(barbTurretSlot.life >= 3.2, `expected boss debris TTL >= 3.2s, got ${barbTurretSlot.life}`);
+
+  // Heavy boss barbette dropped from y=14 must splash into water and plunge naturally before TTL expires
+  let sawSplash = false;
+  for (let i = 0; i < 140; i++) {
+    combat.stepDebris(1 / 60);
+    if (barbTurretSlot.splashed) sawSplash = true;
+  }
+  assert.equal(sawSplash, true, 'boss debris from y=14 must hit water before expiring');
+
+  // Boss core destruction spawns a burst of heavy debris
+  const beforeCore = arenas.debrisPool.activeCount;
+  combat.spawnBossSubpartDebris(new THREE.Vector3(0, 10, -40), 'core', 'bastion');
+  assert.ok(arenas.debrisPool.activeCount >= beforeCore + 4);
 
   const events = [];
   outbox.drain((ev) => events.push(ev.type));
   assert.ok(events.includes(SIM_EVENT.AUDIO_PART_SHEAR));
+  assert.ok(events.includes(SIM_EVENT.VFX_WATER_SPLASH));
 });
