@@ -148,19 +148,93 @@ Comparaison moyenne sur les **6 stages** entre la baseline AO 3 couches (`2026-1
 
 ---
 
-## 5. Shadow Inspector In-Game (`F6`), Passe Fullscreen Micro-Patchs (*Atty et al. 2006*) & Prédicats Occluder / Ombre
+## 5. Shadow Inspector In-Game (`F6`), Vue « Rôles Ombres », Micro-Patchs (*Atty et al. 2006*) & Lecture Hardware Profiler (`F2`)
 
-Pour diagnostiquer visuellement et formellement la répartition des texels de profondeur (*lixels*), les frustums et les transitions d'entrée Boss (S1/S2/S3) **à coût zéro hors debug**, un **Shadow Inspector dédié (`F6`)** a été intégré :
+Pour diagnostiquer visuellement et formellement la répartition des texels de profondeur (*lixels*), les frustums, les rôles Occluder/Receiver et le coût réel par frame **à coût zéro hors debug**, le jeu combine deux outils complémentaires : le **Shadow Inspector (`F6`)** et le **Hardware Profiler (`F2`)**.
 
-- **Horloge déterministe & Timeline (`src/app/debugClock.js`)** : `Play/Pause` (`Space`, protégé contre `skipTransition` via capture + `SHADOW_INSPECTOR_KEYS` dans [src/input/keyboardMouse.js](../../src/input/keyboardMouse.js)), pas-à-pas `±1 / ±5 / ±30` frames (`[` / `]`), vitesse `0.1×..2×`, scrubber déterministe sur 8 presets (`S1/S2/S3 Boss Entry`, `S3 Waterfall`, `Boss Combat`) + ring buffer `180` frames en jeu libre.
-- **3e Caméra libre & Frustums 3D (`src/graphics/shadowDebugger.js`)** : allocation 100 % paresseuse, `debugCamera` + `OrbitControls` indépendants (la `Player Cam` reste figée sur sa pose gameplay, observable en incrustation **`Player PiP`**), wireframes 3D **Cyan** (Camera-View joueur), **Ambre** (Camera-Light Statique + zone ghost `-355 m`), **Magenta** (Camera-Light Boss), marqueurs d'ancres périodiques + **Depth PiP** (Static `1:2` + Boss `1:1` + empreinte projetée du frustum joueur).
-- **Passe Fullscreen Micro-Patchs GPU — Zéro Géométrie 3D (`src/graphics/shadowLixelViz.js`)** : inspirée directement de **L. Atty, N. Holzschuch, M. Lapierre, J.-M. Hasenfratz, C. Hansen & F. X. Sillion, *« Soft Shadow Maps: Efficient Sampling of Light Source Visibility »*, Computer Graphics Forum, 2006, 25(4), pp. 725–741 (`inria-00281374`)** :
-  - **Zéro cube 3D / `InstancedMesh`** : 1 seul quad plein écran lisant un `sceneDepthRT` 24-bit non-MSAA + une **pyramide d'accélération Min/Max 2 niveaux** (`4×4` puis `4×4` → grille grossière `16×16` en `RGBA16F`, mise en cache par `bakesTotal`, `0` reconstruction par frame en statique, libérée dès `Patch: Off` ou fermeture `F6`).
-  - **`Projeté`** (`1` lecture/px) : passe de shadow-mapping plein écran affichant les cellules 1:1 alignées avec la caméra-lumière directement sur les **occluders** (`|z - d| <= tol`, or/ambre) et les **receivers ombrés** (`z > d`, cyan modulé par l'écart bloqueur→récepteur `z_R - z_O`).
-  - **`Micro-Patchs`** (Section 3.2, Fig. 1 droite, Fig. 3b & Fig. 10c d'*Atty et al.*) : **traversée hiérarchique de grille 2 niveaux** (saut des blocs `16×16` vides ou hors intervalle `[minD, maxD]` en `1` lecture, descente fine locale `<= 36` pas uniquement dans les blocs traversés, segmentée analytiquement sur le plan de wrap `355 m` en mode périodique), intersectant chaque micro-patch **plan 2D strictement parallèle au plan near/far de la caméra-lumière** (`z_light = d_{i,j}`) avec **compositing front-to-back** (jusqu'à 5 couches semi-transparentes, **zéro clipping sur les `355 m` même en grille native `1×`**), depth-testé contre `sceneDepthRT` (+ grille `16×/8×/4×/2×/1×`, **`Masquer Occl`** actif par défaut pour remplacer les occluders réels par leurs micro-patchs flottants tout en conservant la scène réelle dans `Player PiP` — comparaison côte à côte Fig. 1 gauche/droite — et toggle **`X-Ray`**).
-  - **`Patchs + Sol`** : combine les micro-patchs flottants des occluders et l'empreinte projetée des receivers ombrés au sol/eau dans la même passe.
+```mermaid
+flowchart LR
+  subgraph F2["Hardware Profiler (F2) — Mesure Coût Réel"]
+    F2DC["Draw Calls / Tris<br/>Total Frame (Scène + PostFX + Debug)"]
+    F2SH["Shadow Passes (Static + Boss)<br/>Frame DC · Last Static Bake · PCF · VRAM/CPU"]
+    F2VR["GPU VRAM Est.<br/>RT + Textures + Géométries (vramAudit.js)"]
+  end
 
-### 5.1 Captures WebGL2 du Shadow Inspector (`task probe:shadow-inspector`)
+  subgraph F6["Shadow Inspector (F6) — Diagnostic Géométrique & Visuel"]
+    CLK["Horloge 60 Hz & Timeline<br/>Play/Pause · ±1..30f · 8 presets"]
+    CAM["3e Caméra + Frustums + Player PiP<br/>Vue libre · scène réelle en incrustation"]
+    ROLE["Vue Rôles Ombres + Recensement<br/>Off / Tous / Occluders / Receivers"]
+    MP["Depth PiP & Micro-Patchs GPU<br/>Projeté · Micro-Patchs · Patchs + Sol"]
+    TUNE["Réglages Live (0 reload)<br/>Normal/Depth Bias · Poisson · Sun Elev"]
+  end
+
+  F2SH -- "0 DC croisière / +1 DC Boss ?" --> ROLE
+  F2SH -- "Acné, Peter-Panning, texel dense ?" --> MP
+  F2VR -- "Leak ou sur-allocation RT ?" --> CAM
+  CLK --> CAM
+  CAM --> ROLE
+  CAM --> MP
+  MP --> TUNE
+  ROLE --> F2DC
+```
+
+### 5.1 Guide Complet des Réglages du Shadow Inspector (`F6`)
+
+| Section du dock `F6` | Contrôles | Rôle & usage diagnostique |
+| :--- | :--- | :--- |
+| **En-tête Télémétrie** | `FSM`, `revT`, `Static`, `bakes`, `dZ`, `tex`, `Boss`, `Mem: tex / geo` | État instantané : phase FSM, progression `BOSS_REVEAL`, mode de bake (`periodic-355m` / `arena-oneshot`), compteur de bakes, décalage périodique `dZ`, taille d'un texel au sol (`tex=0.10×0.16m`), état Boss SM et compteurs mémoire Three.js (`tex`/`geo`, audit anti-leak). |
+| **Horloge & Timeline (60 Hz)** | `Play/Pause (Space)`, `-30f / -5f / -1f / +1f / +5f / +30f`, `0.1x..2x`, scrubber, **8 presets** (`S1 Corridor`..`S3 Boss Combat`) | Fige la simulation déterministe (`src/app/debugClock.js`) et rejoue n'importe quel instant critique image par image (sans déclencher `skipTransition` grâce à `SHADOW_INSPECTOR_KEYS` dans [src/input/keyboardMouse.js](../../src/input/keyboardMouse.js)). Ring buffer `180` frames en jeu libre. |
+| **3e Caméra & Frustums** | `Player Cam / 3rd Cam`, `Player PiP`, `Frustums`, `Overview 355m`, `Side Z/Y`, `Light Eye`, `Boss Focus` | Découple la caméra libre (`OrbitControls`, allocation paresseuse) de la `Player Cam` figée dans **`Player PiP`** (scène normale intacte). Affiche les frustums 3D **Cyan** (caméra joueur), **Ambre** (lumière statique + zone fantôme `-355 m`) et **Magenta** (lumière Boss). |
+| **Depth Map & Micro-Patchs (Fullscreen GPU)** | `Depth PiP`, `Shadow Mask`, `Mat: Off / Static 1:1 / Boss 1:1`, `Patch: Off / Projeté / Micro-Patchs / Patchs + Sol`, `Src`, `Grid: 16x..1x`, `Masquer Occl`, `X-Ray` | **`Depth PiP`** incruste les depth maps brutes (Static `1:2` + Boss `1:1` + empreinte caméra joueur). **`Shadow Mask`** affiche le facteur d'ombre pur `[0..1]`. **`Mat`** plaquait la grille texel `1:1` sur les matériaux. **`Patch`** active la passe fullscreen GPU *Atty et al. 2006* ([src/graphics/shadowLixelViz.js](../../src/graphics/shadowLixelViz.js)) : **`Projeté`** (cellules sur occluders/receivers), **`Micro-Patchs`** (traversée hiérarchique Min/Max `16×16` sans géométrie 3D, plans parallèles au frustum lumière, zéro clipping `355 m` même en `Grid: 1x`), **`Patchs + Sol`**, **`Masquer Occl`** (remplace les meshes occluders par leurs micro-patchs tout en les gardant dans `Player PiP`) et **`X-Ray`**. |
+| **Rôles Ombres & Recensement Passes** | `Rôles: Off / Tous / Occluders / Receivers`, légende couleur, bilan live multi-passes | Colore chaque mesh visible selon son rôle exact dans le pipeline d'ombres ([src/graphics/shadowRoleViz.js](../../src/graphics/shadowRoleViz.js)) et énumère en direct (`220 ms`) les participants exacts par passe (**Static SM**, **Boss SM**, **Contact AO L3**, **Scène Visible**). |
+| **Réglages Live (sans rechargement)** | `Normal Bias`, `Depth Bias`, `Poisson Rad`, `Sun Elev`, `Reset Tuning` | Modifie à chaud les uniforms GLSL et l'angle du soleil (re-bake immédiat) pour régler acné, *Peter-Panning* et pénombre sans recharger la page. |
+
+### 5.2 Vue « Rôles Ombres » (`Tous` / `Occluders` / `Receivers`) & Synthèse Sans Bruit Visuel
+
+Pour garder la vue in-game aussi limpide qu'une maquette CAO et n'afficher **que l'essentiel**, [src/graphics/shadowRoleViz.js](../../src/graphics/shadowRoleViz.js) applique un code couleurs strict et filtre automatiquement le bruit des effets transparents :
+
+| Couleur | Rôle | Entités typiques | Visibilité en `Tous` / `Occluders` / `Receivers` |
+| :--- | :--- | :--- | :--- |
+| **Ambre (`#f97316`)** | **`Static SM + Recv`** | Décors opaques S1–S3 (`oilrig`, `canyoncliff`, `butte`, `bridge`, `junglearch`…), coque Boss S1 en combat, falaises `bossBackdrop` S3 | Ambre (`Tous` & `Occluders`) · Émeraude (`Receivers`) |
+| **Magenta (`#ec4899`)** | **`Boss SM + Recv`** | Boss mobile actif dans la passe `1` DC : S1 approche (`72t`), **S2 *Canyon Goliath*** (`180t`), **S3 *Mecha-Boa*** (`544t`) | Magenta (`Tous` & `Occluders`) · Émeraude (`Receivers`) |
+| **Violet (`#a855f7`)** | **`Contact AO L3 + Recv`** | **Arwing MK-IV** (coque/ailes), **9 classes ennemies** (projette une ombre de proximité L3, `0` DC shadow map, reçoit les ombres des décors) | Violet (`Tous` & `Occluders`) · Émeraude (`Receivers`) |
+| **Cyan (`#06b6d4`)** | **`Receiver Seul`** | **Océan / Rivière GGX**, colliers d'écume, **5 VFX Eau dynamiques**, G-Rings métal, débris, falaises `waterfallRig` S3 | Cyan (`Tous` & `Receivers`) · Estompé (`Occluders`) |
+| **Émeraude (`#22c55e`)** | **`Cast + Recv` (`Receivers` uniquement)** | Tout objet qui est **à la fois** occluder (Static, Boss ou AO L3) et receiver, distingué d'un coup d'œil des receivers purs Cyan | Actif en mode **`Receivers`** uniquement |
+| **Gris ardoise (`#64748b`)** | **`Hors Ombres`** | Munitions, explosions, faisceaux, `rollVortex`, `rcsThrusters`, verrière, `hexMat`, ciel, vista, chutes d'eau animées, brumes, réticules | **Masqué** en `Occluders` & `Receivers` ; en `Tous`, seuls les solides opaques subsistent (les FX transparents/shader sont masqués) |
+
+> [!TIP]
+> **Pourquoi les FX transparents (`rollVortex`, `rcsThrusters`, `hexMat`, `fireballs`, fumées, dômes Fresnel, `contactAo`) sont masqués visuellement en vue Rôles** : remplacer un shader à alpha/discard (normalement invisible hors impulsion) par un matériau plat révélait des disques et cônes parasites autour du vaisseau. `shouldHideClutterInRoleView()` masque ces FX transparents dans la vue principale tout en :
+> 1. préservant **100 %** de la scène réelle dans **`Player PiP`** (matériaux et visibilités restaurés avant le rendu PiP),
+> 2. préservant l'animation et les ombres temps réel de l'eau (`uStaticShadowDebugOpt.w` + `evalWaterRoleDebugColor`),
+> 3. conservant un **recensement numérique 100 % exact** (`computeParticipationReport()` met temporairement en pause les masquages pour dénombrer la totalité des participants réels de chaque passe).
+
+| `Rôles: Tous` (Ambre Static · Magenta Boss · Cyan Eau + `Player PiP` réel) | `Rôles: Occluders` (Seuls les casters ressortent, eau estompée) | `Rôles: Receivers` (Émeraude `Cast+Recv` vs Cyan `Recv Seul`) |
+| :---: | :---: | :---: |
+| ![Rôles Tous S2 Goliath](/images/shadows/role-view-all.webp) | ![Rôles Occluders S2 Goliath](/images/shadows/role-view-occluders.webp) | ![Rôles Receivers S2 Goliath](/images/shadows/role-view-receivers.webp) |
+
+### 5.3 Lecture du Hardware Profiler (`F2`) — Coût Réel des Ombres & Rapprochement `F2` ↔ `F6`
+
+Le panneau **`HARDWARE PROFILER [F2]`** ([src/ui/hud.js](../../src/ui/hud.js)) affiche les compteurs matériels réels de la frame courante. Voici comment lire exactement chaque métrique liée aux ombres :
+
+| Champ `F2` | Exemple mesuré (S2 Canyon, `HIGH` PC) | Signification exacte |
+| :--- | :--- | :--- |
+| **`SHADOW PASSES → Frame DC / Tris / Obj`** | `0 DC / 0t / 0 obj` | **Preuve du coût par frame** : en Phase 1 (croisière) et sur Boss S1 combat, **zéro** shadow map n'est rendue à la frame (`0` DC). Passe à `1 DC / 180t / 1 obj` sur Boss S2 *Goliath* ou `1 DC / 544t / 17 obj` sur Boss S3 *Mecha-Boa*. |
+| **`Last Static Bake`** | `355m #1 (7DC 5.0kt 40o)` | Résumé du **dernier bake statique événementiel** : mode (`355m` périodique ou `arena` one-shot), numéro cumulé `#1` (1 seul bake à l'entrée du secteur), `7` draw calls instanciés, `5 000` triangles, `40` instances (dont `4` fantômes `-355 m`). |
+| **`Shadow Map / PCF`** | `1024×2048 D24 8-tap` | Résolution, format profondeur (`D24` PC `HIGH`/`ULTRA` vs `D16` mobile/`BALANCED`/`MOBILE`) et noyau PCF actif (`8`-taps PC, `4`-taps mobile/`BALANCED`, `1`-tap `> 125 m` ou `MOBILE`). |
+| **`Shadow VRAM / CPU`** | `10.0 MB · bake:893.3ms` | **VRAM dédiée** (`8.0 Mo Depth24 + 2.0 Mo RedFormat R8` en `HIGH` PC ; `1.5 Mo` en `MOBILE`). Le temps `bake:...ms` est celui du dernier bake : le **tout premier bake froid** inclut la compilation GPU unique du shader depth-only WebGL2 (d'où `150–890 ms` une seule fois au boot/secteur), alors que les **re-bakes à chaud** coûtent **`0.1–0.5 ms`**. |
+| **`GPU VRAM Est.`** | `72.4 MB (RT:47.3 T:16.9 G:8.3) · OK` | Estimation live [src/graphics/vramAudit.js](../../src/graphics/vramAudit.js) (`RenderTargets + Textures + Géométries`). Affiche `OK` si `0` gaspillage (aucun RT depth en `RGBA8`, aucun depth 2D inutile, `0` leak `F6`). |
+| **`Draw Calls / Tris`** vs `F6` **`Scène Visible`** | `F2: 110 DC` vs `F6: 72 DC` | L'écart (`+38 DC` dans cet exemple) **ne vient pas des shadow maps** (`0 DC`), mais des passes hors scène principale : chaîne **PostFX / UnrealBloom** (`~13` passes), incrustations **`Depth PiP` / `Player PiP`**, wireframes **`Frustums F6`** et compositing final. |
+
+```mermaid
+flowchart TD
+  TOT["F2 · Draw Calls Total Frame (ex: 110 DC)"]
+  TOT --> MAIN["F6 · Scène Visible Principale (ex: 72 DC)<br/>Occluders Static/AO/Boss + Receivers + FX"]
+  TOT --> SHP["F2 · Shadow Passes Frame (0 DC croisière · +1 DC Boss S2/S3)<br/>Bake Statique = 0 DC/frame hors événement"]
+  TOT --> POST["Chaîne PostFX + UnrealBloom (~13–18 DC)<br/>Downsample · Blur · Composite · Grade/Grain"]
+  TOT --> DBG["Overlays Debug F6 (0 DC quand F6 fermé)<br/>Frustums · Depth PiP · Player PiP · Micro-Patch"]
+```
+
+### 5.4 Captures WebGL2 Micro-Patchs & `3rd Cam` (`task probe:shadow-inspector`)
 
 | S1 `Light Eye` (`3rd Cam`, 0 clipping / 0 ombre orpheline) | S2 Approche `Micro-Patchs` (`1×` natif, `periodic-355m`, 0 clipping) |
 | :---: | :---: |
@@ -170,7 +244,7 @@ Pour diagnostiquer visuellement et formellement la répartition des texels de pr
 | :---: | :---: | :---: |
 | ![S2 Micro-Patchs](/images/shadows/inspector-s2-micropatch-dda.webp) | ![S2 Goliath Micro-Patchs](/images/shadows/inspector-s2-micropatch-surface.webp) | ![S3 Boa Micro-Patchs](/images/shadows/inspector-s3-boa-micropatch.webp) |
 
-### 5.2 Matrice des 4 Prédicats (Visibilité Occluder vs Shadow Map vs Receiver) & Règle `3rd Cam`
+### 5.5 Matrice des 4 Prédicats (Visibilité Occluder vs Shadow Map vs Receiver) & Règle `3rd Cam`
 
 L'observation en `3rd Cam: Light Eye` à `> 306 m` a mis en évidence une désynchronisation conceptuelle critique entre les 4 prédicats qui décident de l'affichage d'un occluder et de son ombre :
 
@@ -184,7 +258,7 @@ L'observation en `3rd Cam: Light Eye` à `> 306 m` a mis en évidence une désyn
 > [!IMPORTANT]
 > **Invariant architectural garanti** : en `Player Cam`, les ombres s'atténuent (`225–295 m`) **avant** que les occluders ne se dissolvent (`240–306 m`) et la tranche arrière `+16..+45 m` est hors-champ derrière la caméra (`z = +13.5`). En `3rd Cam`, les prédicats #1, #2 et #4 sont tous désolidarisés de la distance à la `debugCamera` (`fog.far = 1600`, `uHorizonDissolveDisable = 1`, span CPU `[-314, +46]`) afin d'observer la scène complète `355 m` sans aucune ombre orpheline ni occluder clippé.
 
-### 5.3 Post-Mortem des Bugs Corrigés via l'Inspecteur `F6` (Lot 4)
+### 5.6 Post-Mortem des Bugs Corrigés via l'Inspecteur `F6` (Lot 4)
 
 | # | Bug diagnostiqué & prouvé | Cause racine | Correction |
 | :---: | :--- | :--- | :--- |
@@ -194,7 +268,7 @@ L'observation en `3rd Cam: Light Eye` à `> 306 m` a mis en évidence une désyn
 | **B2a/b/c** | **Pop S2, absence S1 en approche, queue pointillée & frustum immergé S3** | `bossPass` verrouillé sur `phase === 2`, pas de proxy S1, segments immergés inclus dans le fit S3 et capsules de queue trop courtes. | Proxy S1 temporaire (`72` tris, `1` DC en approche → `0` DC en combat), fondu horizon `240–306 m` sur S1/S2/S3, clamp `y + r >= plateauY - 0.5` et capsules S3 `zLen = 5.1`, `gRad >= 0.46`. |
 | **B3/B4** | **Ancres `< 42 m` & audit leaks GPU** | `collectAnchorCandidates` filtrait `>= 28 m` (< `ARENA_CLEAR_HALF_X = 42 m`). | Ancres strictement `>= 42 m` et `!approachCleared`, `resetState()` sur transitions + test automatisé **20 cycles `F6`/presets/élévation : `texDelta = 0`, `geoDelta = 0`**. |
 
-### 5.4 Vérification Performance Post-Inspecteur (`F6` fermé = `0` coût · `F6` ouvert `1842×1092` = `60 FPS`)
+### 5.7 Vérification Performance Post-Inspecteur (`F6` fermé = `0` coût · `F6` ouvert `1842×1092` = `60 FPS`)
 
 - **Microbench CPU local (`5 000` frames)** : **`0.97 µs / frame`** en croisière (`dbgAllocatedWhileClosed: false` → `0` allocation), `8.41 ms` boot fusion, `9.8 µs` proxy S1 approche, `14.6 µs` S3 Mecha-Boa.
 - **Accélération hiérarchique Min/Max (`F6` ouvert à `1842×1092`, S2 `periodic-355m`, Intel Iris Xe Vulkan)** :

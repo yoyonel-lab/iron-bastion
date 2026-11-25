@@ -85,7 +85,7 @@ Paramètres URL disponibles en direct après `task play` :
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).
 - `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
-- `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*).
+- `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, **vue color-codée Rôles Ombres (`Tous / Occluders / Receivers`) + recensement live des passes**, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*).
 
 ### Sondes visuelles, audit VRAM & contrôles formels WebGL2 (`probe:*`, `audit:vram`)
 
@@ -102,7 +102,7 @@ task probe:water
 # Sonde Ombres Statiques + Boss Low-Poly (Off / On / Debug sur S1–S3 + 3 Boss)
 task probe:shadows
 
-# Sonde Shadow Inspector F6 (S1/S2/S3 Boss Entry, Micro-Patchs 1x 0-clip, Light Eye, bench GPU, anti-leak 20 cycles)
+# Sonde Shadow Inspector F6 (S1/S2/S3 Boss Entry, Rôles Ombres + Recensement, Micro-Patchs 1x 0-clip, Light Eye, bench GPU, anti-leak 20 cycles)
 task probe:shadow-inspector
 
 # Lancer le jeu directement en Shadow Inspector F6 ou vue Debug AO
@@ -111,7 +111,7 @@ task play:ao
 ```
 
 > [!TIP]
-> En vol, appuyez sur **`F2`** (*Hardware Profiler*) pour inspecter en direct la section **Shadow Passes** (`Frame DC / Tris / Obj`, `Last Static Bake`, `Shadow Map / PCF`, `Shadow VRAM / CPU`) et la ligne **`GPU VRAM Est.`** issue de [src/graphics/vramAudit.js](../../src/graphics/vramAudit.js) (`OK` vs alertes de gaspillage).
+> En vol, combinez **`F2`** (*Hardware Profiler* : `Frame DC / Tris / Obj`, `Last Static Bake`, `Shadow Map / PCF`, `Shadow VRAM / CPU`, `GPU VRAM Est.`) et **`F6`** (*Shadow Inspector* : vue `Rôles Ombres`, recensement par passe, `Depth PiP`, `Micro-Patchs`). Pour le guide illustré complet des codes couleurs, des réglages `F6` et du rapprochement `F2` ↔ `F6`, consultez [Ombres Portées & Shadow Inspector](../explanation/static-shadows.md).
 
 ### Inspecter en boucle les approches Boss (`task play:reveal`)
 
