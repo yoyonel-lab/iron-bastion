@@ -5,6 +5,7 @@ import { isCoarsePointer } from '../core/device.js';
 import { computeMinAreaObb2D, rotateLightBasis } from '../core/shadowFrustumObb.js';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { createBossShadowPass } from './bossShadows.js';
+import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
 export const CORRIDOR_SHADOW_MIN_Z = -310;
 export const CORRIDOR_SHADOW_MAX_Z = 45;
@@ -56,6 +57,7 @@ export function bindStaticShadowUniforms(uniforms) {
 
 /** Portable WebGL2 (Desktop + Mali-G610) fragment shader helper for static periodic/arena + boss shadows. */
 export const STATIC_SHADOW_FRAG_PARS = `
+${ANALYTICAL_GRID_FRAG_PARS}
 uniform sampler2D uStaticShadowMap;
 uniform mat4 uStaticShadowMatrix;
 uniform vec2 uStaticShadowTexelSize;
@@ -179,6 +181,10 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
 vec3 evalStaticShadowDebugColor(vec3 worldPos, float shadowFactor) {
   if (uStaticShadowDebugOpt.x < 0.5) return vec3(shadowFactor);
   bool useBoss = uStaticShadowDebugOpt.x > 1.5;
+  vec2 ts = useBoss ? uBossShadowTexelSize : uStaticShadowTexelSize;
+  vec4 clipCont = (useBoss ? uBossShadowMatrix : uStaticShadowMatrix) * vec4(worldPos, 1.0);
+  vec2 projCont = clipCont.xy / max(abs(clipCont.w), 1e-5) * 0.5 + 0.5;
+  vec2 tcDeriv = evalGridDeriv(projCont / max(ts, vec2(1e-5)));
   vec3 sPos = worldPos;
   bool nearWrap = false;
   if (!useBoss && uStaticShadowParams.y > 0.5) {
@@ -194,12 +200,9 @@ vec3 evalStaticShadowDebugColor(vec3 worldPos, float shadowFactor) {
   if (proj.x <= 0.0 || proj.x >= 1.0 || proj.y <= 0.0 || proj.y >= 1.0 || proj.z <= 0.0 || proj.z >= 1.0) {
     return vec3(0.72, 0.14, 0.18) * (0.55 + 0.45 * shadowFactor);
   }
-  vec2 ts = useBoss ? uBossShadowTexelSize : uStaticShadowTexelSize;
   vec2 tc = proj.xy / max(ts, vec2(1e-5));
-  vec2 cell = floor(tc);
-  vec2 fr = fract(tc);
-  float checker = mod(cell.x + cell.y, 2.0);
-  float border = (fr.x < 0.09 || fr.x > 0.91 || fr.y < 0.09 || fr.y > 0.91) ? 1.0 : 0.0;
+  float checker = evalAnalyticalChecker(tc, tcDeriv);
+  float border = evalPristineGrid(tc, tcDeriv, 0.16);
   vec3 litCol = mix(vec3(0.18, 0.78, 0.46), vec3(0.32, 0.92, 0.62), checker);
   vec3 shCol = mix(vec3(0.14, 0.22, 0.62), vec3(0.24, 0.34, 0.82), checker);
   vec3 col = mix(shCol, litCol, smoothstep(0.35, 0.92, shadowFactor));

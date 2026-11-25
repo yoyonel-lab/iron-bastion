@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
 const _invCamViewProj = new THREE.Matrix4();
 const _projMat = new THREE.Matrix4();
@@ -98,6 +99,7 @@ const MINMAX_REDUCE_FRAG = `
  * - Mode 3 (3D Micro-Patches + Receivers): combines flat 3D occluder micro-patches + ground footprints.
  */
 const MICRO_PATCH_FRAG = `
+  ${ANALYTICAL_GRID_FRAG_PARS}
   uniform sampler2D uSceneDepthMap;
   uniform sampler2D uShadowDepthMap;
   uniform sampler2D uCoarseMinMax;
@@ -115,6 +117,10 @@ const MICRO_PATCH_FRAG = `
   varying vec2 vUv;
 
   vec4 evalSurfaceMicroPatch(vec3 pScene, bool hasScene) {
+    vec2 res = max(vec2(1.0), uMapSize / max(1.0, uGridDiv));
+    vec4 clipCont = uShadowMatrix * vec4(pScene, 1.0);
+    vec2 projCont = clipCont.xy / max(abs(clipCont.w), 1e-5) * 0.5 + 0.5;
+    vec2 cellDeriv = evalGridDeriv(projCont * res);
     if (!hasScene) return vec4(0.0);
     vec3 sPos = pScene;
     bool nearWrap = false;
@@ -132,12 +138,9 @@ const MICRO_PATCH_FRAG = `
       return uIsBoss > 0.5 ? vec4(0.0) : vec4(0.76, 0.14, 0.18, 0.20);
     }
 
-    vec2 res = max(vec2(1.0), uMapSize / max(1.0, uGridDiv));
     vec2 cellCoord = proj.xy * res;
-    vec2 f = fract(cellCoord);
-    float edgeDist = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
-    float border = 1.0 - smoothstep(0.05, 0.13, edgeDist);
-    float checker = mod(floor(cellCoord.x) + floor(cellCoord.y), 2.0);
+    float border = evalPristineGrid(cellCoord, cellDeriv, 0.16);
+    float checker = evalAnalyticalChecker(cellCoord, cellDeriv);
 
     float dMap = texture2D(uShadowDepthMap, (floor(cellCoord) + 0.5) / res).r;
     float dz = proj.z - dMap;
@@ -406,6 +409,7 @@ const DEPTH_PIP_VERT = `
 `;
 
 const DEPTH_PIP_FRAG = `
+  ${ANALYTICAL_GRID_FRAG_PARS}
   uniform sampler2D uDepthMap;
   uniform float uTurbo;
   uniform vec2 uGridDivs;
@@ -423,6 +427,8 @@ const DEPTH_PIP_FRAG = `
   }
 
   void main() {
+    vec2 uvGrid = vUv * uGridDivs;
+    vec2 uvGridDeriv = evalGridDeriv(uvGrid);
     if (vUv.x < 0.015 || vUv.x > 0.985 || vUv.y < 0.01 || vUv.y > 0.99) {
       gl_FragColor = vec4(uBorderCol, 0.95);
       return;
@@ -430,8 +436,7 @@ const DEPTH_PIP_FRAG = `
     float raw = texture2D(uDepthMap, vUv).r;
     float vis = raw >= 0.999 ? 0.0 : clamp(1.0 - raw, 0.0, 1.0);
     vec3 col = raw >= 0.999 ? vec3(0.04, 0.06, 0.10) : (uTurbo > 0.5 ? turboDepth(pow(vis, 0.75)) : vec3(pow(vis, 0.7)));
-    vec2 gf = fract(vUv * uGridDivs);
-    float grid = (gf.x < 0.04 || gf.y < 0.04) ? 0.18 : 0.0;
+    float grid = evalPristineGrid(uvGrid, uvGridDeriv, 0.04) * 0.22;
     col = mix(col, vec3(0.6, 0.85, 1.0), grid);
     gl_FragColor = vec4(col, 0.94);
   }
