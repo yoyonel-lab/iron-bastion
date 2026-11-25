@@ -65,7 +65,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task perf:shadow-cache` | Benchmark microarchitectural localité cache texture L1/L2/DRAM GPU (`Poisson Rad`, `IGN`, `D16/D24`) sur Workstation Vulkan |
 | `task perf:shadow-cache:adb` | Même benchmark localité cache texture GPU sur smartphone Android connecté via ADB (`--serial`, `--browser`, `--presets`) |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
-| `task perf:boot` | Profiler le démarrage complet (FP/FCP splash, réseau, CPU, 1ère frame WebGL2, attract replay, TTI ; `--adb` pour Redmi) |
+| `task perf:boot` | Profiler le démarrage complet, les ~75 premières frames (Wave 2), le clic `#btn-play`, CPU V8, IO & VRAM (`--warm`, `--adb`, `--browser`) |
+| `task perf:boot:adb` | Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB |
 | `task perf:adb` | Profiler en direct sur Android connecté via ADB (`--browser`, `--socket` optionnels) |
 | `task perf:matrix` | Matrice complète Android + archivage SQLite + export docs anonymisé |
 | `task perf:archive` | Archiver un `RUN_DIR` existant dans `benchmarks/` et exporter vers `docs/` |

@@ -103,3 +103,61 @@ Le profiling initial (`task perf:boot`) a mis en évidence 4 goulots synchrones 
 | **Redmi Note 13 Pro+ 5G — `createGraphicEngine`** | `1790.7 ms` | **`922.0 ms`** (`-48.5 %`) | **`787.8 ms`** |
 | **Redmi Note 13 Pro+ 5G — Shaders Frame 1** | `85` | **`58`** (`-31.8 %`) | **`33`** (`-61.2 %`) |
 | **Redmi Note 13 Pro+ 5G — 1ère Frame + TTI** | `3708.4 ms` | **`3556.0 ms`** | **`2836.1 ms`** (`-23.5 %`) |
+
+---
+
+## 4. Audit Approfondi Boot, Premières Frames & Clic `#btn-play` (2026-11-25)
+
+Avec l'ajout des systèmes PBR avancés (AO 3 couches, ombres statiques périodiques 355 m + PCF Poisson, Water VFX, Shadow Inspector `F6` et 3 secteurs complets), une régression ressentie sur le **temps de chargement** et les **premières dizaines de frames** a été mesurée empiriquement (`task perf:boot:adb`) sur **Desktop Vulkan (Intel Iris Xe RPL-U)** et **Redmi Note 13 Pro+ 5G (ARM Mali-G610 MC4, Chrome Android)** au commit `8449812`.
+
+```mermaid
+flowchart LR
+  IO["1. IO / ES Modules\n104 req · 3 108 KB\n1015 ms PC / 1365 ms Redmi"] --> CPU["2. CPU Boot Synchrone\nTextures + Env + 3 Secteurs\n629 ms PC / 1542 ms Redmi"]
+  CPU --> F0["3. Frame 0 WebGL2\n36-44 progs · onFirstUse\n277 ms PC / 2784 ms Redmi"]
+  F0 --> W2["4. Wave 2 Shaders\nKHR_parallel=false · Groups boss\n+62 progs · gels 74 ms PC / 793 ms Redmi"]
+  W2 --> PLAY["5. Clic #btn-play\nSoundEngine.init + 2 progs tardifs\n80 ms PC / 107 ms Redmi"]
+```
+
+### Cartographie Complète des Ressources (Baseline `8449812`, Cold No-Cache)
+
+| Dimension / Phase | Desktop Vulkan (`HIGH`, Cold) | Desktop Vulkan (`HIGH`, Warm) | Redmi Note 13 Pro+ 5G (`MOBILE`, Cold) |
+| :--- | :---: | :---: | :---: |
+| **FCP (Splash visible)** | `332 ms` | `108 ms` | `408 ms` |
+| **IO / Réseau (`lastResourceEnd`)** | `1 015.4 ms` (`104` req, `3 107.8 KB`) | `771.1 ms` | `1 364.5 ms` (`104` req, `3 107.8 KB`) |
+| ↳ Répartition IO | `three.js 1 341 KB`, `bgmData 400 KB`, `replay 147 KB`, `9 debug 159 KB`, `10/102 preloaded` | idem | idem |
+| **CPU `createGraphicEngine`** | `484.9 ms` (`tex 241.5`, `env 188.3`) | `414.6 ms` | `1 218.6 ms` (`env 477.8`, `tex 377.2`, `ctx 162.1`) |
+| **CPU `buildWorldEntities`** | `143.7 ms` (3 secteurs + 3 boss) | `114.6 ms` | `323.2 ms` (3 secteurs + 3 boss) |
+| **Frame 0 (`f=0`)** | **`276.6 ms`** (`44` progs, bake `3.6 ms`) | **`121.8 ms`** (`44` progs) | **`2 783.7 ms`** (`36` progs, bake `125.7 ms`) |
+| **TTI (`firstFrameReadyMs`)** | **`1 953.8 ms`** | **`1 459.1 ms`** | **`5 780.4 ms`** |
+| **Wave 2 (`f=1..48`, `dt ≥ 22 ms`)** | `10` spikes (max **`74.5 ms`**) | `7` spikes (max **`82.6 ms`**) | **`20` spikes** (**`429 + 396 + 272 + 792.8 ms`**) |
+| **Clic `#btn-play`** | **`79.9 ms`** (`SoundEngine.init 64.7 ms`) | **`85.9 ms`** | **`106.5 + 70.7 + 40.3 ms`** (`SoundEngine 59 ms` + `+2` progs) |
+| **RAM (JS Heap)** | `39.9 → 48.1 MB` | `62.5 → 77.7 MB` | `45.2 MB` (`181.7 ms` GC pause) |
+| **`KHR_parallel_shader_compile`** | **`false`** | **`false`** | **`false`** |
+
+### Les 5 Causes Racines Identifiées
+
+1. **`WebGLProgram.onFirstUse` + `checkShaderErrors = true` (`3.53 s` cumulés sur Redmi, `422 ms` sur Desktop)** : par défaut, `THREE.WebGLRenderer.debug.checkShaderErrors` vaut `true`. Lors du premier `draw` de chaque programme, Three.js exécute `gl.getProgramInfoLog()`, `gl.getShaderInfoLog()` ×2 et `gl.getProgramParameter(LINK_STATUS)` de manière synchrone, forçant un stall CPU↔GPU sur chacun des `106–111` programmes.
+2. **Granularité trop grossière de la Wave 2 quand `KHR_parallel_shader_compile = false`** : sur Mesa Vulkan comme sur Mali-G610, `KHR_parallel_shader_compile` est indisponible. Le fallback `precompileTargetsSyncBudget` appelait `renderer.compile(target)` sur des **Groups entiers** (`boss.root`, `canyonBoss.root`, `boaBoss.root`), compilant **`+17` à `+24` programmes d'un seul coup** dans une unique frame (d'où les gels de `48–74 ms` PC et la saturation du compilateur Mali sur `f=17..20` : `429 + 396 + 272 + 792.8 ms`).
+3. **Matériaux cachés ignorés par la Wave 2** : `collectCompileTargets()` ne révélait pas temporairement les sous-meshes `visible = false` ou `InstancedMesh.count === 0`. Résultat : `2–3` shaders du Secteur 1 restaient non compilés et déclenchaient un stutter tardif en jeu (`f=47` PC `74.5 ms`, clic `#btn-play` `f=61` Redmi `106.5 ms`).
+4. **Initialisation WebAudio synchrone sur le clic `#btn-play` (`64.7 ms` PC / `59.0 ms` Redmi)** : `SoundEngine.init()` exécutait sur la frame du clic `new AudioContext()` + génération JS de `150k` samples bruit/snare + `120k` samples d'IR réverb stéréo (`Math.pow` ×120k + partitionnement FFT `ConvolverNode`) + création des bus pour les 6 musiques.
+5. **IO & CPU synchrone sur les 3 secteurs (`1 015–1 365 ms` IO + `629–1 542 ms` CPU)** : seulement `10/102` modules dans `<link rel="modulepreload">`, `9` modules debug/inspecteur (`158.8 KB`) et `4` fichiers `bgmData` (`400.1 KB`) chargés statiquement, ainsi que toutes les textures et décors S1/S2/S3 construits avant `f=0`.
+
+### Feuille de Route & Résultats Empiriques `B0 + B1 + B2` (`perf/boot-first-frames`)
+
+- **`B0` (Observabilité)** : enrichissement de `scripts/profile_boot.mjs` et ajout de `task perf:boot:adb` (chronologie ~75 frames, spikes Wave 2, clic Play + CPU V8 dédié, ventilation IO, RAM & VRAM `auditVram()`).
+- **`B1` (Shaders & Premières Frames)** : `renderer.debug.checkShaderErrors = false` hors `?shaderDebug=1` / `?shadowDebug=1`, éclatement des cibles Wave 2 en **meshes feuilles dédupliqués par signature matériau** (`expandUniqueMaterialTargets`), prise en compte de `speedLines` et des variantes de débris, et pacing verrouillé sur `requestAnimationFrame` (`1` shader/2 frames sur `MOBILE`, `2` shaders/frame sur Desktop, cache-hits déjà compilés en `f=0` empaquetés sans sleep inutile).
+- **`B2` (Clic `#btn-play`)** : pré-calcul pur-JS `SoundEngine.prewarmBuffers()` (bruit, crackle, snares, IR réverb stéréo en `Float32Array` sans `AudioContext` sur écran titre), initialisation paresseuse des bus BGM S2/S3 (`_ensureScoreTrackBuses`), attachement différé du `ConvolverNode.buffer` (FFT hors frame de clic) et pré-init `AudioContext` sur `pointerdown` du menu.
+- **`B3–B4` (IO & CPU Boot, lots suivants)** : lazy-import des `9` modules debug (`F4/F5/F6/Reveal`, `158.8 KB`) et des `bgmData` S2/S3 (`~250 KB`), rafraîchissement des `modulepreload`, puis optimisation/différé des textures et décors S2/S3.
+
+| Cible & Métrique (`task perf:boot:adb`, Cold No-Cache) | Avant (`8449812` Baseline A) | Après `B0+B1+B2` | Gain |
+| :--- | :---: | :---: | :---: |
+| **Desktop Vulkan (`HIGH`) — TTI (`firstFrameReadyMs`)** | `1 885.7 ms` *(diag: `1 953.8 ms`)* | **`1 791.2 ms`** | **`-5.0 %`** |
+| **Desktop Vulkan (`HIGH`) — Frame 0 (`f=0`)** | `333.6 ms` | **`276.8 ms`** *(Warm: `112.2 ms`)* | **`-17.0 %`** |
+| **Desktop Vulkan (`HIGH`) — Wave 2 max spike (`f=1..play`)** | `84.6 ms` (`f=14`, `9` spikes `≥ 22 ms`) | **`25.3 ms`** en Wave 2 (`5` spikes total, `f=52: 51.3 ms` = CDP stop) | **`-70.1 %` sur Wave 2** |
+| **Desktop Vulkan (`HIGH`) — CPU `animate` boot / clic Play** | `709.7 ms` / `192.9 ms` | **`515.5 ms` / `142.8 ms`** | **`-27.4 %` / `-26.0 %`** |
+| **Desktop Vulkan (`HIGH`) — Steady gameplay (`avg / max`)** | `16.8 ms / 29.9 ms` | **`16.7 ms / 18.7 ms`** | **60 FPS verrouillé** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — TTI** | `5 780.4 ms` *(cold launcher: `7 661 ms`)* | **`2 987.9 – 3 811.5 ms`** | **`-34.1 %` à `-48.3 %`** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Shadow bake `f=0`** | `114.9 – 125.7 ms` | **`16.1 – 22.9 ms`** | **`-80.1 %`** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Wave 2 max spike** | **`667.3 – 792.8 ms`** (`12` spikes `≥ 50 ms`) | **`77.7 – 85.7 ms`** (`4–6` spikes `≥ 50 ms`, zéro gel `> 90 ms`) | **`-87.2 %` à `-90.2 %`** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Clic `#btn-play` max** | `150.0 ms` *(CPU `676.1 ms`)* | **`38.9 – 50.8 ms`** *(CPU `159.4 ms`)* | **`-66.1 %` à `-74.1 %`** |
+| **VRAM GPU (`auditVram`, Desktop / Redmi)** | `48.16 MB` / `28.69 MB` | **`48.14 MB` / `28.69 MB`** | **100 % ISO** |

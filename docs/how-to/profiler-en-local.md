@@ -23,17 +23,18 @@ CPU_RATE=4 SAMPLE_MS=2200 SWIFTSHADER=1 task perf:mobile
 > [!NOTE]
 > `task perf:mobile` mesure le CPU throttlé, le DOM Blink, les draw calls et la GPU workstation (beaucoup plus rapide qu'un Mali-G610). Pour mesurer les vrais FPS et le comportement thermique SoC, exécutez [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
 
-## 2. Profiler le démarrage de l'application (`task perf:boot`)
+## 2. Profiler le démarrage & les premières frames (`task perf:boot` / `task perf:boot:adb`)
 
-Mesure en cold no-cache ou warm-cache le temps jusqu'au splash (`FP/FCP`), le waterfall ES modules, les jalons `window.__BOOT_METRICS__`, la 1ère frame WebGL2, le démarrage de l'attract-mode et les hotspots CPU V8 :
+Mesure en cold no-cache ou warm-cache le temps jusqu'au splash (`FP/FCP`), le waterfall ES modules (`three.js` / `bgmData` / modules debug), les jalons `window.__BOOT_METRICS__`, la 1ère frame WebGL2 (`f=0`), les spikes Wave 2 sur les ~75 premières frames, le clic `#btn-play` (avec profil CPU V8 dédié), la RAM et la VRAM GPU (`auditVram()`) :
 
 ```sh
-# Desktop Vulkan (cold no-cache)
+# Desktop Vulkan (cold no-cache puis warm)
 task perf:boot
+task perf:boot -- --warm
 
-# Desktop Vulkan + Redmi Note 13 Pro+ 5G via ADB (cold puis warm)
-task perf:boot -- --adb
-task perf:boot -- --warm --adb
+# Desktop Vulkan + Redmi Note 13 Pro+ 5G via ADB (Chrome par défaut, ou --browser com.brave.browser)
+task perf:boot:adb
+task perf:boot:adb -- --warm
 ```
 
 ## 3. Replays 100 % humains, validation mobile & capture vidéo
