@@ -35,7 +35,7 @@ import { createGamepadController } from './input/gamepad.js';
 const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
 
 function buildWorldEntities(gfx) {
-  const { scene, textures, materials, oceanMat, staticShadows } = gfx;
+  const { scene, textures, materials, oceanMat, staticShadows, waterReflections } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
   scene.add(arwing.shipRoot);
@@ -83,6 +83,17 @@ function buildWorldEntities(gfx) {
         includeWhenScrolling: true,
         scrollMinZ: -265,
       },
+    ],
+    skipMaterials: oceanMat ? new Set([oceanMat]) : null,
+  });
+  waterReflections?.registerArwingProxy?.(arwing);
+  waterReflections?.registerSectorProxies?.({ level: 1, sceneryList });
+  waterReflections?.registerSectorProxies?.({ level: 2, sceneryList: canyonSceneryList });
+  waterReflections?.registerSectorProxies?.({
+    level: 3,
+    sceneryList: jungleSceneryList,
+    extraStaticMeshes: [
+      { root: jungleSceneryList.bossBackdrop, sourceVisibility: jungleSceneryList.bossBackdrop },
     ],
     skipMaterials: oceanMat ? new Set([oceanMat]) : null,
   });
@@ -147,7 +158,7 @@ function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) 
 }
 
 function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsumer, getLoopRef, getReplayRef }) {
-  const { scene, renderer, camera, postfx, staticShadows, contactAo } = gfx;
+  const { scene, renderer, camera, postfx, staticShadows, contactAo, waterReflections } = gfx;
   const refs = {
     st4d: null,
     analysis: null,
@@ -253,6 +264,7 @@ function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsume
           postfx,
           staticShadows,
           shadowDebugger: refs.shadowDebugger,
+          waterReflections,
         })
       : null;
 
@@ -410,13 +422,16 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    waterReflections,
     contactAo,
     staticShadows,
     sunLight,
+    hemiLight,
   } = gfx;
   const { updateBiome, postfx } = gfx;
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
   if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
+  if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
 
   uiPanelRef = initSettingsAndProfiler({
     settings,
@@ -430,6 +445,7 @@ async function boot() {
     syncStaticShadows: gfx.syncStaticShadows,
     setShadowDebug: gfx.setShadowDebug,
     getShadowDebug: () => Boolean(gfx.getStaticShadowStats().debug),
+    syncWaterReflections: gfx.syncWaterReflections,
     sound: audio,
     postfx,
     sunLight,
@@ -605,8 +621,11 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    waterReflections,
     contactAo,
     staticShadows,
+    sunLight,
+    hemiLight,
     updateBiome,
     renderer,
     postfx,
@@ -694,12 +713,15 @@ async function boot() {
       renderer,
       oceanUniforms,
       waterVfx,
+      waterReflections,
       contactAo,
       staticShadows,
       setAoDebug: gfx.setAoDebug,
       getAoStats: gfx.getAoStats,
       setShadowDebug: gfx.setShadowDebug,
       getStaticShadowStats: gfx.getStaticShadowStats,
+      setWaterReflDebug: gfx.setWaterReflDebug,
+      getWaterReflectionStats: gfx.getWaterReflectionStats,
       getDebugClock: () => dbg.refs.debugClock,
       getShadowDebugger: () => dbg.refs.shadowDebugger,
       getShadowInspector: () => dbg.refs.shadowInspector,

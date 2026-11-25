@@ -188,11 +188,15 @@ function collectShadowSceneAudit(staticShadows, seenGeo, geos, warnings) {
   checkScene(dbg.boss?.bossScene, 'shadowBoss');
 }
 
-function gatherTrackedRenderTargets(postfx, staticShadows, shadowDebugger) {
+function gatherTrackedRenderTargets(postfx, staticShadows, shadowDebugger, waterReflections) {
   const list = [];
   if (postfx?.getRenderTargets) {
     const pRts = postfx.getRenderTargets();
     for (let i = 0; i < pRts.length; i++) list.push(pRts[i]);
+  }
+  if (waterReflections?.getRenderTargets) {
+    const wRts = waterReflections.getRenderTargets();
+    for (let i = 0; i < wRts.length; i++) list.push(wRts[i]);
   }
   const sDbg = staticShadows?.getDebugState?.();
   if (sDbg?.renderTarget) list.push({ name: 'shadow_static', rt: sDbg.renderTarget, role: 'depth_only' });
@@ -214,6 +218,7 @@ export function auditGpuResources({
   postfx = null,
   staticShadows = null,
   shadowDebugger = null,
+  waterReflections = null,
 } = {}) {
   const warnings = [];
   const seenRt = new Set();
@@ -233,7 +238,7 @@ export function auditGpuResources({
     });
   }
 
-  const trackedRts = gatherTrackedRenderTargets(postfx, staticShadows, shadowDebugger);
+  const trackedRts = gatherTrackedRenderTargets(postfx, staticShadows, shadowDebugger, waterReflections);
   let rtBytes = 0;
   for (let i = 0; i < trackedRts.length; i++) {
     const entry = trackedRts[i];

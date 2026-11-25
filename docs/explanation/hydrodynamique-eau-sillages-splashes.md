@@ -26,9 +26,11 @@ flowchart LR
   end
 
   subgraph SURF["Rendu Surface & Sillages Continus (0 GC/frame)"]
-    ENV["src/graphics/environment.js<br/>ocean-ggx-v3 (S1/S2/S3)"]
+    ENV["src/graphics/environment.js<br/>ocean-ggx-v4-refl (S1/S2/S3)"]
+    REFL["src/graphics/waterReflections.js<br/>Planar 1/4-res lazy proxies<br/>Off / Half-Rate / Full-Rate"]
     COL["src/graphics/waterShaders.js<br/>Colliers obstacles + Waterline AO"]
     WAKE["src/graphics/waterVfx.js<br/>V-Wake Arwing (1 call)<br/>enemyWakeInst 24 slots (1 call)<br/>Embruns billboards 96 slots (1 call)"]
+    REFL --> ENV
   end
 ```
 
@@ -45,15 +47,27 @@ Tous les effets hydrodynamiques (océan, colliers d'obstacles, sillages Arwing/e
 
 ---
 
-## 3. Surface Eau Multi-Biomes (`ocean-ggx-v3`) & Géométrie SSOT
+## 3. Surface Eau Multi-Biomes (`ocean-ggx-v4-refl`), Réflexions Planaires & Géométrie SSOT
 
-La surface d'eau ([src/graphics/environment.js](../../src/graphics/environment.js)) combine normales bi-couches, spéculaire **GGX**, fresnel et transitions fluides entre les 3 secteurs (`uBiomeMix`, `uJungleMix`) :
+La surface d'eau ([src/graphics/environment.js](../../src/graphics/environment.js)) combine normales bi-couches, spéculaire **GGX**, optique de Fresnel diélectrique (`IOR 1.333–1.34`, `F0 = 0.0204`), diffusion sous-surfacique de crête (*wave-crest SSS*), réflexions planaires 1/4-res ([src/graphics/waterReflections.js](../../src/graphics/waterReflections.js)) et transitions fluides entre les 3 secteurs (`uBiomeMix`, `uJungleMix`) :
 
-| Secteur | Plan d'eau (`y`) | Rendu & spécificités | Détection eau SSOT ([src/core/waterSurface.js](../../src/core/waterSurface.js)) |
+| Secteur | Plan d'eau (`y`) | Rendu & optique eau | Détection eau SSOT ([src/core/waterSurface.js](../../src/core/waterSurface.js)) |
 | :--- | :---: | :--- | :--- |
-| **S1 — Archipel Offshore** | `y = 0 m` | Océan bleu profond, route de reflets solaires (*glitter road*) | `getWaterSurfaceFactor = 1.0` sur tout le couloir |
-| **S2 — Red Canyon** | `y = 0 m` | Rivière turquoise-émeraude encaissée + rapides | `getWaterSurfaceFactor = 1.0` sur tout le chenal |
-| **S3 — Amazonie Guyane** | `y = 14 m` (`plateauY`) | Fleuve miroir + reflets canopée + berges boueuses | `getAmazonRiverBounds(z)` : `center = 7.5 sin(0.014z) + 3.5 cos(0.031z)`, `halfWidth = 15.5 + 2.2 sin(0.043z)` — coupe automatiquement sillages/splashes au-dessus des berges (`isOverWater`) |
+| **S1 — Archipel Offshore** | `y = 0 m` | Océan agité (`roughness 0.42`, `coherence 0.72`, `distort 0.068`, `blur 2.4 tx`), route solaire GGX | `getWaterSurfaceFactor = 1.0` sur tout le couloir |
+| **S2 — Red Canyon** | `y = 0 m` | Fleuve limoneux turbide (`roughness 0.64`, `coherence 0.62`, `distort 0.058`, `blur 2.0 tx`) | `getWaterSurfaceFactor = 1.0` sur tout le chenal |
+| **S3 — Amazonie Guyane** | `y = 14 m` (`plateauY`) | Fleuve tanique sombre (`roughness 0.54`, `coherence 0.68`, `distort 0.032`, `blur 1.3 tx`), reflets canopée atténués (`F0 = 0.0204`) | `getAmazonRiverBounds(z)` : `center = 7.5 sin(0.014z) + 3.5 cos(0.031z)`, `halfWidth = 15.5 + 2.2 sin(0.043z)` — coupe automatiquement sillages/splashes au-dessus des berges (`isOverWater`) |
+
+### 3.1 Réflexions Planaires 1/4-res sur Proxies Fusionnés (`waterReflections.js`)
+
+Plutôt qu'un SSR ray-marché coûteux et troué sous les ponts/arches, [src/graphics/waterReflections.js](../../src/graphics/waterReflections.js) rend une **caméra miroir directe à base droite (`det = +1`)** — 100 % compatible roulis `6-DOF` et `PHOTO ORBIT 360°` sans inversion de winding — vers un `WebGLRenderTarget` basse résolution :
+
+- **Proxies compacts paresseux (`1` draw call / type de décor)** : géométries fusionnées par secteur construites uniquement à la demande (`position` Float32, `normal` Int8 normalisé, `aReflColor` Uint8 normalisé), excluant les particules transparentes et les rives externes S3 (`|x| > 42`). Inclut ciel live, décors/obstacles, ennemis proches, Arwing et Boss S1–S3 ; exclut délibérément les tirs/explosions émissifs.
+- **Reprojection matricielle & 3-tap blur anisotrope** : `oceanMat` projette chaque pixel via `uWaterReflMatrix * vWorldPos` (zéro glissement sur les frames sautées en Half-Rate) et applique un flou 3 taps orienté par la normale des vagues capillaires.
+- **Paliers par preset (`waterReflectionMode`, réglable via `F3` `#set-water-refl` et inspectable via `?waterReflDebug=1`)** :
+  - `0` — **Off (IBL + SSS)** : `MOBILE`, `PERFORMANCE` (`0 Ko` RT, `0` DC, `0 ms` boot).
+  - `1` — **Planar Half-Rate (`256×144`, 1 frame/2, full-rate en Photo Mode)** : `BALANCED`.
+  - `2` — **Planar Full-Rate** : `HIGH` (`320×180`), `ULTRA` (`384×216`).
+- **Validation dédiée** : `task probe:water-reflections` (sonde formelle WebGL2) et `task perf:water-reflections` (benchmark Vulkan A/B).
 
 | S1 — Océan Offshore GGX | S2 — Rivière Red Canyon | S3 — Fleuve Miroir Amazonie |
 | :---: | :---: | :---: |
@@ -147,6 +161,7 @@ Routée par `SIM_EVENT.AUDIO_WATER_SPLASH` → [AudioEngine.js](../../src/audio/
 | Système | Pool / Géométrie | Draw Calls (Actif / Repos) | Fichier |
 | :--- | :---: | :---: | :--- |
 | Surface Eau GGX | 1 mesh `920×920` | `1` / `1` | [environment.js](../../src/graphics/environment.js) |
+| Réflexions Planaires | RT `256×144..384×216` + proxies lazy | `3–11` (`BALANCED` 1f/2, `HIGH`/`ULTRA`) / `0` (`MOBILE`/`PERF`) | [waterReflections.js](../../src/graphics/waterReflections.js) |
 | Colliers d'écume | Instanciés par décor + boss | `+0` sur batches instanciés | [waterShaders.js](../../src/graphics/waterShaders.js) |
 | V-Wake Arwing | Double ruban paramétrique | `1` / `0` | [waterVfx.js](../../src/graphics/waterVfx.js) |
 | Embruns Arwing | `96` billboards instanciés | `1` / `0` | [waterVfx.js](../../src/graphics/waterVfx.js) |

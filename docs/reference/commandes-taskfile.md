@@ -45,6 +45,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task probe:water` | Sonde formelle WebGL2 (`serve.sh` ISO) : coordonnées, uniforms eau, draw calls et captures PNG S1/S2/S3 |
+| `task probe:water-reflections` | Sonde formelle WebGL2 (`serve.sh` ISO) : réflexions eau planaires (`Off / Half / Full`), optique S1/S2/S3, Photo Orbit `360°`, `?waterReflDebug=1` et captures PNG |
 | `task probe:ao` | Sonde formelle WebGL2 (`serve.sh` ISO) : stats bake AO, Contact AO et captures triples `Off / Full / Debug` S1–S3 |
 | `task probe:roll` | Sonde formelle WebGL2 (`serve.sh` ISO) : inclinaison ailes (`A`/`E`), rétrécissement OBB, double-tap Barrel Roll, motion-vortex + réfraction screen-space & déviation tir |
 | `task probe:shadows` | Sonde formelle WebGL2 (`serve.sh` ISO) : ombres statiques périodiques `355 m`, boss low-poly `1` DC & Poisson stratifié IGN (captures `Off / On / Debug`) |
@@ -64,6 +65,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task doc:check` | `doc:privacy` + `doc:build` + scan `gitleaks` sur `docs/.vitepress/dist` |
 | `task perf:shadow-cache` | Benchmark microarchitectural localité cache texture L1/L2/DRAM GPU (`Poisson Rad`, `IGN`, `D16/D24`) sur Workstation Vulkan |
 | `task perf:shadow-cache:adb` | Même benchmark localité cache texture GPU sur smartphone Android connecté via ADB (`--serial`, `--browser`, `--presets`) |
+| `task perf:water-reflections` | Benchmark Vulkan Desktop A/B des réflexions eau (`Off` vs `On`) sur coupes replay 100 % (`MOBILE/BALANCED/HIGH/ULTRA`) |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
 | `task perf:boot` | Profiler le démarrage complet, les ~75 premières frames (Wave 2), le clic `#btn-play`, CPU V8, IO & VRAM (`--warm`, `--adb`, `--browser`) |
 | `task perf:boot:adb` | Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB |

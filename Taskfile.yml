@@ -218,6 +218,16 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_vfx.mjs {{.CLI_ARGS}}
 
+  probe:water-reflections:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur réflexions eau planaires (Off/Half/Full, S1/S2/S3, Photo Orbit, Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_reflections.mjs {{.CLI_ARGS}}
+
+  perf:water-reflections:
+    desc: Benchmark Vulkan Desktop A/B des réflexions eau sur coupes replay 100% (MOBILE/BALANCED/HIGH/ULTRA)
+    cmds:
+      - node ./scripts/bench_water_reflections.mjs {{.CLI_ARGS}}
+
   probe:ao:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur Ambient Occlusion 3 couches (Off/Full/Debug) + captures PNG
     cmds:

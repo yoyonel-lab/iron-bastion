@@ -23,8 +23,11 @@ export function createGameLoop({
   skyUniforms,
   oceanUniforms,
   waterVfx = null,
+  waterReflections = null,
   contactAo = null,
   staticShadows = null,
+  sunLight = null,
+  hemiLight = null,
   updateBiome = () => {},
   renderer,
   postfx,
@@ -128,6 +131,17 @@ export function createGameLoop({
       shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
     });
     staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha });
+    waterReflections?.update?.({
+      camera: postfx.getCamera?.() || camera,
+      state,
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      sunLight,
+      hemiLight,
+    });
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
     loopStats.lastPrepCpuMs = performance.now() - prepStart;

@@ -373,6 +373,7 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
     onFrameTelemetry: (dtMs) => telFrames.push(dtMs),
     skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    waterReflections: { update() {} },
     renderer: { info: { reset() {} } },
     postfx: { getCinematicPass: () => ({ uniforms: { uTime: { value: 0 } } }), render() {}, pollGpuQueries() {} },
     sim: {
@@ -422,8 +423,9 @@ test('createGameLoop works without a pollInputs hook', () => {
     ...ctx,
     skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    waterReflections: { update() {} },
     renderer: { info: { reset() {} } },
-    postfx: { getCinematicPass: () => null, render() {}, pollGpuQueries() {} },
+    postfx: { getCamera: () => ctx.camera, getCinematicPass: () => null, render() {}, pollGpuQueries() {} },
     sim: { savePrevState() {}, stepPhysics() {} },
     hud: { updateHud() {} },
   });

@@ -279,7 +279,7 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.ok(scene.environment);
 
   const oceanMesh = scene.children.find(
-    (c) => c.isMesh && c.material?.customProgramCacheKey?.() === 'ocean-ggx-v3'
+    (c) => c.isMesh && c.material?.customProgramCacheKey?.() === 'ocean-ggx-v4-refl'
   );
   assert.ok(oceanMesh);
 
@@ -292,7 +292,9 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(oceanShader.uniforms.uBiomeMix, oceanUniforms.uBiomeMix);
   assert.equal(oceanShader.uniforms.uWaveNorm, oceanUniforms.uWaveNorm);
   assert.ok(oceanShader.vertexShader.includes('vOceanWorldPos'));
+  assert.ok(oceanShader.vertexShader.includes('vOceanReflClip'));
   assert.ok(oceanShader.fragmentShader.includes('getOceanWorldNormal'));
+  assert.ok(oceanShader.fragmentShader.includes('evalWaterPlanarReflection'));
   assert.ok(oceanShader.fragmentShader.includes('ggx'));
 
   updateBiome(1.0, 0.0, 0);

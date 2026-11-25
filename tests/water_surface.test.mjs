@@ -123,20 +123,20 @@ test('buildTextures builds seamless RGBA8 oceanFoamMap (Worley lace + froth + sw
   assert.ok(centerAlpha > 150);
 });
 
-test('createEnvironment binds legacy ocean-ggx-v3 surface shader and oceanNormalMap across presets', () => {
+test('createEnvironment binds ocean-ggx-v4-refl surface shader and oceanNormalMap across presets', () => {
   const textures = buildTextures();
   const envMobile = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {
     ibl: 0.45,
     preset: 'MOBILE',
   });
-  assert.equal(envMobile.oceanMat.customProgramCacheKey(), 'ocean-ggx-v3');
+  assert.equal(envMobile.oceanMat.customProgramCacheKey(), 'ocean-ggx-v4-refl');
   assert.equal(envMobile.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
 
   const envHigh = createEnvironment(new THREE.Scene(), makeMockRenderer(), textures, {
     ibl: 0.62,
     preset: 'HIGH',
   });
-  assert.equal(envHigh.oceanMat.customProgramCacheKey(), 'ocean-ggx-v3');
+  assert.equal(envHigh.oceanMat.customProgramCacheKey(), 'ocean-ggx-v4-refl');
   assert.equal(envHigh.oceanUniforms.uWaveNorm.value, textures.oceanNormalMap);
 });
 

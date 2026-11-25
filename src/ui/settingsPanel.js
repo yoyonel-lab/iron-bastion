@@ -44,6 +44,7 @@ export function initSettingsAndProfiler({
   syncStaticShadows = null,
   setShadowDebug = null,
   getShadowDebug = () => false,
+  syncWaterReflections = null,
   sound,
   postfx,
   sunLight = null,
@@ -97,6 +98,10 @@ export function initSettingsAndProfiler({
     const shDebugOn = Boolean(getShadowDebug());
     document.getElementById('set-shadow-debug').value = shDebugOn ? '1' : '0';
     document.getElementById('val-shadow-debug').textContent = shDebugOn ? 'Debug' : 'Off';
+    const wrLabels = ['Off', 'Planar 1/2', 'Planar Full'];
+    document.getElementById('set-water-refl').value = String(settings.waterReflectionMode);
+    document.getElementById('val-water-refl').textContent =
+      wrLabels[settings.waterReflectionMode] || 'Planar Full';
     document.getElementById('set-bloom-str').value = settings.bloomStr;
     document.getElementById('val-bloom-str').textContent = Number(settings.bloomStr).toFixed(2);
     document.getElementById('set-bloom-res').value = String(settings.bloomDiv);
@@ -176,6 +181,7 @@ export function initSettingsAndProfiler({
     syncReliefDefines(pomEnabled);
     syncAo?.(settings);
     syncStaticShadows?.(settings);
+    syncWaterReflections?.(settings);
     if (oceanUniforms?.uWaterQuality) {
       oceanUniforms.uWaterQuality.value =
         settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
@@ -261,6 +267,7 @@ export function initSettingsAndProfiler({
     syncSettingsUI();
     blurActiveControl();
   });
+  bindSelect('set-water-refl', 'waterReflectionMode', true, false);
   bindSlider('set-bloom-str', 'bloomStr', false);
   bindSelect('set-bloom-res', 'bloomDiv', true, false);
   bindSlider('set-exposure', 'exposure', false);

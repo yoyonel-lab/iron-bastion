@@ -3,6 +3,7 @@ import { SUN_DIR } from '../core/math.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 import { syncWaterShaderUniforms } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
 
 function buildPeriodicGradTable(period) {
   const lut = new Float32Array(period * period * 2);
@@ -310,13 +311,15 @@ export function createEnvironment(scene, renderer, textures, settings) {
     shader.uniforms.uBiomeMix = oceanUniforms.uBiomeMix;
     shader.uniforms.uJungleMix = oceanUniforms.uJungleMix;
     bindStaticShadowUniforms(shader.uniforms);
+    bindWaterReflectionUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vOceanWorldPos;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vOceanWorldPos;\n${WATER_REFL_VERT_PARS}`)
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-        vOceanWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        vOceanWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vOceanReflClip = uWaterReflMatrix * vec4(vOceanWorldPos, 1.0);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -333,6 +336,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec3 wnCachedOcean;
         float oceanStaticShadowCached;
         ${STATIC_SHADOW_FRAG_PARS}
+        ${WATER_REFL_FRAG_PARS}
         vec3 getOceanWorldNormal() {
           vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, (vOceanWorldPos.z - uScrollZ) * 0.042 - uTime * 0.055);
           vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, (vOceanWorldPos.z - uScrollZ) * 0.068 + uTime * 0.042);
@@ -366,16 +370,32 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float denom = (NdotHg * NdotHg * (a2 - 1.0) + 1.0);
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
         float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanStaticShadowCached;
-        float fres = pow(1.0 - max(dot(wnGlint, Vg), 0.0), 4.0);
+        float ndotv = max(dot(wnGlint, Vg), 0.0);
+        float fres = pow(1.0 - ndotv, 4.0);
+        // Scientifically grounded terrestrial water optics (IOR 1.333 -> F0 = 0.0204):
+        // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> max ~0.42 at horizon, broken by swells
+        // S2 Red Canyon River (Fe-oxide silt rapids): roughness=0.64, coherence=0.62 -> subtle murky ~0.22 max
+        float waterRough = mix(0.42, 0.64, uBiomeMix);
+        float waterCoherence = mix(0.72, 0.62, uBiomeMix);
+        float physFresnel = evalWaterFresnel(ndotv, waterRough);
+        vec4 planarRefl = evalWaterPlanarReflection(wnGlint, uBiomeMix, uJungleMix);
+        vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
         vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
         vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.64, 1.0, oceanStaticShadowCached);
         vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
+        if (planarRefl.a > 0.001) {
+          float oceanReflW = clamp(physFresnel * waterCoherence * uWaterReflParams.x * planarRefl.a, 0.0, mix(0.46, 0.26, uBiomeMix));
+          vec3 reflTinted = planarRefl.rgb * mix(vec3(0.82, 0.92, 1.00), vec3(0.84, 0.74, 0.62), uBiomeMix);
+          baseWater = mix(baseWater, reflTinted, oceanReflW);
+        }
+        float jungleLandMask = 0.0;
         if (uJungleMix > 0.001) {
           float zWorld = vOceanWorldPos.z - uScrollZ;
           float riverCenter = sin(zWorld * 0.014) * 7.5 + cos(zWorld * 0.031) * 3.5;
           float riverHalfW = 15.5 + 2.2 * sin(zWorld * 0.043);
           float bankDist = abs(vOceanWorldPos.x - riverCenter);
           float landMask = smoothstep(riverHalfW - 1.1, riverHalfW + 2.2, bankDist);
+          jungleLandMask = landMask * uJungleMix;
           float mudRim = exp(-pow((bankDist - riverHalfW) / 2.2, 2.0));
 
           vec3 reflDir = normalize(reflect(-Vg, wnGlint));
@@ -392,9 +412,13 @@ export function createEnvironment(scene, renderer, textures, settings) {
           float leafMottle = 0.5 + 0.5 * sin(zWorld * 0.23 + vOceanWorldPos.x * 0.35 + wnGlint.x * 4.0);
           vec3 reflTree = mix(vec3(0.06, 0.30, 0.10), vec3(0.32, 0.62, 0.16), leafMottle);
           vec3 reflEnv = mix(reflSky, reflTree, treeMask * 0.94);
+          if (planarRefl.a > 0.001) {
+            reflEnv = mix(reflEnv, planarRefl.rgb * vec3(0.86, 0.92, 0.84), planarRefl.a * 0.88);
+          }
 
-          float jFres = mix(0.26, 0.95, pow(1.0 - max(dot(wnGlint, Vg), 0.0), 2.3));
-          vec3 deepRiver = mix(vec3(0.05, 0.16, 0.16), vec3(0.27, 0.19, 0.11), mudRim * 0.55);
+          // S3 Guiana Amazon (CDOM tannins + clay silt): dark tea-emerald river body + realistic Fresnel (0.02..0.38)
+          float jFres = clamp(evalWaterFresnel(ndotv, 0.50) * 0.82 + 0.04, 0.04, 0.38);
+          vec3 deepRiver = mix(vec3(0.05, 0.14, 0.12), vec3(0.26, 0.19, 0.10), mudRim * 0.68);
           vec3 riverCol = mix(deepRiver, reflEnv, jFres);
 
           float crownA = sin(vOceanWorldPos.x * 0.18 + sin(zWorld * 0.11) * 1.4) * cos(zWorld * 0.15);
@@ -412,13 +436,16 @@ export function createEnvironment(scene, renderer, textures, settings) {
           landCol = mix(landCol, amazonSoil * 1.04, mudRim * 0.72);
           vec3 jungleSurface = mix(riverCol, landCol, landMask) * mix(0.46, 1.0, oceanStaticShadowCached);
           baseWater = mix(baseWater, jungleSurface, uJungleMix);
-          sparkle *= (1.0 - landMask * uJungleMix);
-          fres *= (1.0 - landMask * uJungleMix);
+          sparkle *= (1.0 - jungleLandMask);
+          fres *= (1.0 - jungleLandMask);
         }
-        gl_FragColor.rgb = baseWater;
+        gl_FragColor.rgb = baseWater + waveSss * (1.0 - jungleLandMask);
         vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
         glintCol = mix(glintCol, vec3(1.0, 0.94, 0.76), uJungleMix);
         gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanStaticShadowCached);
+        if (uWaterReflMeta.y > 0.5) {
+          gl_FragColor.rgb = mix(planarRefl.rgb, gl_FragColor.rgb, jungleLandMask);
+        }
         if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
           gl_FragColor.rgb = evalStaticShadowDebugColor(vOceanWorldPos, oceanStaticShadowCached);
         } else if (uStaticShadowDebugOpt.w > 0.5) {
@@ -427,7 +454,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
         #include <dithering_fragment>`
       );
   };
-  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v3';
+  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v4-refl';
 
   const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(920, 920, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
@@ -469,7 +496,9 @@ export function createEnvironment(scene, renderer, textures, settings) {
     skyUniforms,
     oceanUniforms,
     oceanMat,
+    skyMat,
     sunLight,
+    hemiLight,
     skyDome,
     oceanMesh,
     vistaRings: vistaBackdrop.rings,

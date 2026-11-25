@@ -1,0 +1,297 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+
+import { createDomMock } from './helpers/mocks.mjs';
+import { PRESETS } from '../src/core/settings.js';
+import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
+import {
+  WATER_OPTICS_SPECS,
+  SHARED_WATER_REFL_UNIFORMS,
+  bindWaterReflectionUniforms,
+  resolveWaterReflectionSpec,
+  computePlanarReflectionCamera,
+  buildMergedReflectionGeometry,
+  createWaterReflectionSystem,
+} from '../src/graphics/waterReflections.js';
+import { auditGpuResources } from '../src/graphics/vramAudit.js';
+import { buildTextures } from '../src/graphics/textures.js';
+import { createMaterialLibrary } from '../src/graphics/materials.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { spawnCorridorScenery } from '../src/entities/scenery.js';
+import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
+import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
+import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
+import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
+
+createDomMock();
+
+function makeMockRenderer() {
+  let rt = null;
+  let renderCalls = 0;
+  return {
+    autoClear: true,
+    capabilities: { isWebGL2: true, maxSamples: 4 },
+    info: { memory: { geometries: 40, textures: 12 }, render: { calls: 0, triangles: 0 } },
+    getRenderTarget: () => rt,
+    setRenderTarget(next) {
+      rt = next;
+    },
+    clear() {},
+    render() {
+      renderCalls++;
+    },
+    getRenderCount: () => renderCalls,
+  };
+}
+
+test('WATER_OPTICS_SPECS and resolveWaterReflectionSpec encode physical water optics and 3-tier modes', () => {
+  assert.ok(WATER_OPTICS_SPECS.ocean.f0 > 0.019 && WATER_OPTICS_SPECS.ocean.f0 < 0.022);
+  assert.ok(WATER_OPTICS_SPECS.canyon.roughness > WATER_OPTICS_SPECS.ocean.roughness);
+  assert.ok(WATER_OPTICS_SPECS.amazon.roughness > WATER_OPTICS_SPECS.ocean.roughness);
+
+  assert.deepEqual(resolveWaterReflectionSpec({ waterReflectionMode: 0 }), {
+    mode: 0,
+    planar: false,
+    width: 0,
+    height: 0,
+    interval: 0,
+  });
+  assert.deepEqual(resolveWaterReflectionSpec(PRESETS.MOBILE), {
+    mode: 0,
+    planar: false,
+    width: 0,
+    height: 0,
+    interval: 0,
+  });
+  assert.deepEqual(resolveWaterReflectionSpec(PRESETS.BALANCED), {
+    mode: 1,
+    planar: true,
+    width: 256,
+    height: 144,
+    interval: 2,
+  });
+  assert.deepEqual(resolveWaterReflectionSpec({ ...PRESETS.HIGH, preset: 'HIGH' }), {
+    mode: 2,
+    planar: true,
+    width: 320,
+    height: 180,
+    interval: 1,
+  });
+  assert.deepEqual(resolveWaterReflectionSpec({ ...PRESETS.ULTRA, preset: 'ULTRA' }), {
+    mode: 2,
+    planar: true,
+    width: 384,
+    height: 216,
+    interval: 1,
+  });
+});
+
+test('computePlanarReflectionCamera preserves right-handed basis and mirrors NDC Y identically across 6-DOF poses', () => {
+  const mainCam = new THREE.PerspectiveCamera(62, 16 / 9, 0.3, 620);
+  const reflCam = new THREE.PerspectiveCamera();
+
+  mainCam.position.set(0, 0.1, 10);
+  mainCam.updateMatrixWorld(true);
+  assert.equal(computePlanarReflectionCamera(mainCam, reflCam, 0), false);
+  assert.equal(computePlanarReflectionCamera(null, reflCam, 0), false);
+
+  mainCam.position.set(-12, 23.5, 18);
+  mainCam.lookAt(8, 15.2, -35);
+  mainCam.rotateZ(0.42);
+  mainCam.updateMatrixWorld(true);
+  mainCam.updateProjectionMatrix();
+
+  assert.equal(computePlanarReflectionCamera(mainCam, reflCam, 14.0), true);
+  assert.ok(Math.abs(reflCam.position.x - -12) < 1e-5);
+  assert.ok(Math.abs(reflCam.position.y - (28 - 23.5)) < 1e-5);
+  assert.ok(Math.abs(reflCam.position.z - 18) < 1e-5);
+
+  const rotM = new THREE.Matrix4().makeRotationFromQuaternion(reflCam.quaternion);
+  assert.ok(Math.abs(rotM.determinant() - 1.0) < 1e-4);
+
+  const testPts = [new THREE.Vector3(0, 14, -20), new THREE.Vector3(14, 14, -48), new THREE.Vector3(-9, 14, -12)];
+  for (const pt of testPts) {
+    const pMain = pt.clone().project(mainCam);
+    const pRefl = pt.clone().project(reflCam);
+    assert.ok(Math.abs(pMain.x - pRefl.x) < 1e-4, `NDC X mismatch: ${pMain.x} vs ${pRefl.x}`);
+    assert.ok(Math.abs(pMain.y + pRefl.y) < 1e-4, `NDC Y mirror mismatch: ${pMain.y} vs ${pRefl.y}`);
+  }
+});
+
+test('buildMergedReflectionGeometry packs compact Int8 normals, Uint8 colors, emissive lift, and skips transparents', () => {
+  assert.equal(buildMergedReflectionGeometry(null), null);
+
+  const root = new THREE.Group();
+  const opaqueBox = new THREE.Mesh(
+    new THREE.BoxGeometry(2, 4, 2),
+    new THREE.MeshStandardMaterial({ color: 0x406080, emissive: 0x802000, emissiveIntensity: 0.5 })
+  );
+  opaqueBox.position.set(1, 2, -3);
+  const vcolGeo = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+  const vc = new Float32Array(vcolGeo.attributes.position.count * 3).fill(0.5);
+  vcolGeo.setAttribute('color', new THREE.BufferAttribute(vc, 3));
+  vcolGeo.deleteAttribute('normal');
+  const opaqueNoNorm = new THREE.Mesh(vcolGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  const transp = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 4),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 })
+  );
+  root.add(opaqueBox, opaqueNoNorm, transp);
+
+  const merged = buildMergedReflectionGeometry(root);
+  assert.ok(merged);
+  assert.ok(merged.attributes.position.array instanceof Float32Array);
+  assert.ok(merged.attributes.normal.array instanceof Int8Array);
+  assert.equal(merged.attributes.normal.normalized, true);
+  assert.ok(merged.attributes.aReflColor.array instanceof Uint8Array);
+  assert.equal(merged.attributes.aReflColor.normalized, true);
+  assert.equal(merged.attributes.uv, undefined);
+
+  merged.dispose();
+  opaqueBox.geometry.dispose();
+  vcolGeo.dispose();
+  transp.geometry.dispose();
+});
+
+test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-rate cadence, VRAM audit, and dispose', () => {
+  const renderer = makeMockRenderer();
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 620);
+  camera.position.set(0, 8.8, 13.5);
+  camera.lookAt(0, 3, -40);
+  camera.updateMatrixWorld(true);
+
+  const textures = buildTextures();
+  const mats = createMaterialLibrary(textures, { value: 0 });
+  const s1 = spawnCorridorScenery(scene, mats);
+  const s2 = spawnCanyonScenery(scene, mats);
+  const s3 = spawnJungleScenery(scene, mats);
+  const arwing = createArwingRig(textures);
+  arwing.shipRoot.position.set(0, 4.2, 0);
+  scene.add(arwing.shipRoot);
+  const arenas = createWorldArenas(scene, textures);
+  const boss = createIronBastionBoss(mats);
+  const canyonBoss = createCanyonGoliathBoss(mats);
+  const boaBoss = createAmazonBoaBoss(mats);
+  scene.add(boss.root, canyonBoss.root, boaBoss.root);
+
+  const skyMat = new THREE.MeshBasicMaterial({ color: 0x3366aa, side: THREE.BackSide });
+  const refl = createWaterReflectionSystem({
+    renderer,
+    skyMat,
+    settings: { ...PRESETS.HIGH, preset: 'HIGH' },
+  });
+
+  const uniforms = {};
+  bindWaterReflectionUniforms(uniforms);
+  assert.equal(uniforms.uWaterReflMap, SHARED_WATER_REFL_UNIFORMS.uWaterReflMap);
+  assert.equal(uniforms.uWaterReflTexel, SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel);
+
+  assert.equal(refl.registerArwingProxy(null), false);
+  assert.equal(refl.registerArwingProxy(arwing), true);
+  assert.equal(refl.registerArwingProxy(arwing), true);
+  const r1 = refl.registerSectorProxies({ level: 1, sceneryList: s1 });
+  const r2 = refl.registerSectorProxies({ level: 2, sceneryList: s2 });
+  const r3 = refl.registerSectorProxies({
+    level: 3,
+    sceneryList: s3,
+    extraStaticMeshes: [{ root: s3.bossBackdrop, sourceVisibility: s3.bossBackdrop }],
+  });
+  assert.ok(r1.batches > 0 && r2.batches > 0 && r3.batches > 0 && r3.extras > 0);
+
+  const en = arenas.acquireEnemy('xfoil');
+  en.mesh.visible = true;
+  en.mesh.position.set(4, 5.5, -42);
+
+  const fsm = createFsmState();
+  forceGameState(fsm, GAME_STATE.CORRIDOR_PLAY);
+  const state = { level: 1, plateauY: 0, jungleMix: 0, fsm };
+  const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
+  const hemiLight = new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.55);
+
+  s1.forEach((s) => {
+    s.mesh.visible = true;
+  });
+  boss.root.visible = true;
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  const st1 = refl.getStats();
+  assert.equal(st1.planarActive, true);
+  assert.ok(st1.lastDrawCalls >= 4);
+  assert.equal(st1.vramKB > 0, true);
+
+  const vram = auditGpuResources({ scene, renderer, waterReflections: refl });
+  assert.equal(vram.ok, true);
+  assert.equal(vram.wastedKB, 0);
+
+  // S2 Canyon + Goliath + BALANCED half-rate cadence
+  refl.syncSettings({ ...PRESETS.BALANCED, preset: 'BALANCED' });
+  state.level = 2;
+  boss.root.visible = false;
+  canyonBoss.root.visible = true;
+  const beforeCalls = renderer.getRenderCount();
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(renderer.getRenderCount(), beforeCalls + 1);
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(refl.getStats().lastDrawCalls, 0);
+
+  // Photo Mode overrides half-rate skip for razor-sharp orbit
+  forceGameState(fsm, GAME_STATE.PAUSED_PHOTO);
+  const photoCalls = renderer.getRenderCount();
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(renderer.getRenderCount(), photoCalls + 1);
+
+  // S3 Amazon plateau y=14 + Mecha-Boa
+  forceGameState(fsm, GAME_STATE.CORRIDOR_PLAY);
+  refl.syncSettings({ ...PRESETS.HIGH, preset: 'HIGH' });
+  state.level = 3;
+  state.plateauY = 14;
+  state.jungleMix = 1;
+  camera.position.set(0, 22.5, 13.5);
+  canyonBoss.root.visible = false;
+  boaBoss.root.visible = true;
+  s3.bossBackdrop.visible = true;
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.x, 14.0);
+  assert.equal(refl.getStats().planarActive, true);
+
+  refl.setDebug(true);
+  assert.equal(SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.y, 1.0);
+  refl.setDebug(false);
+  assert.equal(SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.y, 0.0);
+
+  refl.syncSettings({ ...PRESETS.ULTRA, preset: 'ULTRA' });
+  // Re-syncing identical size hits fast-path without reallocating RT
+  refl.syncSettings({ ...PRESETS.ULTRA, preset: 'ULTRA' });
+  assert.equal(refl.getStats().width, 384);
+  assert.ok(refl.getDebugState().renderTarget);
+
+  camera.position.set(0, 10.0, 13.5);
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(refl.getStats().planarActive, false);
+
+  forceGameState(fsm, GAME_STATE.BOSS_COMBAT);
+  camera.position.set(0, 22.5, 13.5);
+  state.debugThirdCamActive = true;
+  boaBoss.root.visible = false;
+  refl.update({ camera, state, arwing, arenas: null, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(refl.getStats().planarActive, true);
+  // Empty sector registration & unregistered level guard
+  assert.deepEqual(refl.registerSectorProxies({ level: 99, sceneryList: {} }), { batches: 0, extras: 0 });
+  state.level = 99;
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(refl.getStats().planarActive, true);
+  state.level = 3;
+
+  // MOBILE preset frees planar RT (0 KB RT VRAM, 0 DC)
+  refl.syncSettings({ ...PRESETS.MOBILE, preset: 'MOBILE' });
+  assert.equal(refl.getRenderTargets().length, 0);
+  assert.equal(refl.getStats().vramKB, 0);
+  refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
+  assert.equal(refl.getStats().planarActive, false);
+
+  refl.dispose();
+  skyMat.dispose();
+});

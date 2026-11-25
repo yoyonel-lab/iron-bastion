@@ -16,6 +16,7 @@ import { createContactAoSystem } from './contactAo.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
+import { createWaterReflectionSystem } from './waterReflections.js';
 import { createPostFX } from './postfx.js';
 import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
 
@@ -677,6 +678,7 @@ export function applyInterpolatedTransforms({
   updateSceneryVisuals(activeScenery, alpha, liveTime, camera, state);
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
   interpolateArenas(arenas, alpha, liveTime);
+  return activeScenery;
 }
 
 /** Enables shadow casting/receiving across an entity Three.js hierarchy. */
@@ -737,9 +739,24 @@ export function createGraphicEngine({
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
   syncAoUniforms(settings, false);
   const materials = createMaterialLibrary(textures, reliefSharedScale);
-  const { skyUniforms, oceanUniforms, oceanMat, sunLight, skyDome, oceanMesh, vistaRings, updateBiome } =
-    createEnvironment(scene, renderer, textures, settings);
+  const {
+    skyUniforms,
+    oceanUniforms,
+    oceanMat,
+    skyMat,
+    sunLight,
+    hemiLight,
+    skyDome,
+    oceanMesh,
+    vistaRings,
+    updateBiome,
+  } = createEnvironment(scene, renderer, textures, settings);
   const waterVfx = createWaterVfx(scene, textures, settings);
+  const waterReflections = createWaterReflectionSystem({
+    renderer,
+    skyMat,
+    settings,
+  });
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
   const staticShadows = createStaticShadowSystem(renderer, settings);
 
@@ -810,6 +827,7 @@ export function createGraphicEngine({
     showTemp(arwing?.rcsThrusters?.mesh);
     if (includeFractureStubs && arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
     showTargets(waterVfx.compileTargets);
+    showTargets(waterReflections.compileTargets);
     showTargets(contactAo.compileTargets);
     for (const list of sceneryLists) {
       showTemp(list?.bossBackdrop);
@@ -861,11 +879,15 @@ export function createGraphicEngine({
     const add = (obj) => {
       if (obj) targets.push(obj);
     };
+    const addAll = (list) => {
+      for (const obj of list || []) add(obj);
+    };
     if (includeEnv) {
       add(skyDome);
       add(oceanMesh);
-      for (const obj of waterVfx.compileTargets || []) add(obj);
-      for (const obj of contactAo.compileTargets || []) add(obj);
+      addAll(waterVfx.compileTargets);
+      addAll(waterReflections.compileTargets);
+      addAll(contactAo.compileTargets);
     }
     if (arwing) add(arwing.shipRoot);
     if (speedLines?.lines) add(speedLines.lines);
@@ -991,9 +1013,11 @@ export function createGraphicEngine({
     oceanUniforms,
     oceanMat,
     waterVfx,
+    waterReflections,
     contactAo,
     staticShadows,
     sunLight,
+    hemiLight,
     updateBiome,
     postfx,
     enableMeshShadows,
@@ -1005,6 +1029,9 @@ export function createGraphicEngine({
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
     setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
+    syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),
+    setWaterReflDebug: (enabled) => waterReflections.setDebug(enabled),
+    getWaterReflectionStats: () => waterReflections.getStats(),
     getStaticShadowStats: () => ({
       ...staticShadows.getStats(),
       debug: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5,

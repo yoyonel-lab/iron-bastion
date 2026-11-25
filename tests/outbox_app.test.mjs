@@ -164,6 +164,8 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     getAoStats: () => ({ bake: { vertsBaked: 10 } }),
     setShadowDebug: () => simCalls.push('setShadowDebug'),
     getStaticShadowStats: () => ({ bakesTotal: 1 }),
+    setWaterReflDebug: () => simCalls.push('setWaterReflDebug'),
+    getWaterReflectionStats: () => ({ mode: 3, planarActive: true }),
     sound: {},
     touch: {},
     gamepad: {},
@@ -197,6 +199,8 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.setAoDebug(true);
   assert.deepEqual(api.getStaticShadowStats(), { bakesTotal: 1 });
   api.setShadowDebug(true);
+  assert.deepEqual(api.getWaterReflectionStats(), { mode: 3, planarActive: true });
+  api.setWaterReflDebug(true);
 
   api.startMission(false);
   api.enterLevel2();
@@ -213,7 +217,7 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.stepDeterministicFrame(2, false);
   api.stopLoop();
   api.startLoop();
-  assert.equal(simCalls.length, 14);
+  assert.equal(simCalls.length, 15);
   assert.equal(flushes, 8);
 
   const bareApi = createDebugApi({
@@ -235,6 +239,8 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   assert.equal(await bareApi.ensureVramAudit(), null);
   assert.equal(await bareApi.ensureShadowTools(), true);
   bareApi.setShadowDebug(false);
+  assert.equal(bareApi.getWaterReflectionStats(), null);
+  bareApi.setWaterReflDebug(false);
 
   const lazyApi = createDebugApi({
     state: {},
