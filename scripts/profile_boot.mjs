@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 /**
- * Cold/Warm Boot Profiler for Iron Bastion (Desktop Vulkan & optional Android ADB).
+ * Cold/Warm Boot & First-Frames Profiler for Iron Bastion (Desktop Vulkan & Android ADB).
  *
- * Measures exact end-to-end startup milestones:
+ * Measures end-to-end startup and early-frame performance across IO, CPU, GPU, RAM & VRAM:
  *   - HTML responseEnd, First Paint (FP), First Contentful Paint (FCP / Splash)
- *   - ES Module network waterfall (request count, total KB, last resource arrival)
- *   - Stage-by-stage `window.__BOOT_METRICS__` marks
- *   - Time to First WebGL2 Rendered Frame (`firstRenderMs`)
- *   - Time to Attract-Mode Campaign Replay Running (`attractRunningMs`)
- *   - Time to Interactive Playable Menu (`ttiPlayableMs`)
- *   - Top V8 CPU sampling hotspots during boot
+ *   - ES Module network waterfall (request count, total KB, modulepreload coverage, static debug & BGM weight)
+ *   - Stage-by-stage `window.__BOOT_METRICS__` marks (`gfx`, `world`, `attract`, `firstFrameReadyMs`, `wave2CompileEndMs`)
+ *   - First ~75 frames timeline (`f=0`, Wave 2 shader compile spikes `dt >= 22ms`, program jumps)
+ *   - `#btn-play` click stall + first 20 live gameplay frames + dedicated V8 CPU profile
+ *   - RAM (`usedJSHeapSize`) & GPU VRAM (`auditVram()`) snapshots
  *
  * Usage:
- *   node scripts/profile_boot.mjs [--adb] [--warm] [--json /tmp/boot.json]
+ *   node scripts/profile_boot.mjs [--adb] [--adb-only] [--warm] [--browser com.android.chrome] [--json /tmp/boot.json]
  */
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -46,8 +45,16 @@ const BOOT_PROBE_SCRIPT = `
     firstRenderMs: null,
     attractRunningMs: null,
     ttiPlayableMs: null,
+    frames: [],
+    lastRaf: null,
+    playClickedAtFrame: null,
+    playClickedAtMs: null,
+    vramAtTti: null,
+    vramAfterWave2: null,
+    wave2Captured: false,
   };
-  const _watchBoot = () => {
+  const _origRaf = window.requestAnimationFrame.bind(window);
+  const _sampleBootFrame = () => {
     const p = window.__BOOT_PROBE__;
     const now = performance.now();
     const splash = document.getElementById('splash-screen');
@@ -64,12 +71,34 @@ const BOOT_PROBE_SCRIPT = `
       const startEl = document.getElementById('start-screen');
       if (p.ttiPlayableMs === null && startEl?.classList.contains('active') && p.firstRenderMs !== null) {
         p.ttiPlayableMs = now;
+        try { p.vramAtTti = g.auditVram?.() || null; } catch {}
+      }
+      if (p.frames.length < 130) {
+        const dt = p.lastRaf !== null ? now - p.lastRaf : 0;
+        const sh = g.getStaticShadowStats?.() || {};
+        const memMB = performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null;
+        p.frames.push({
+          f: p.frames.length,
+          t: +now.toFixed(1),
+          dt: +dt.toFixed(1),
+          dc: g.renderer?.info?.render?.calls ?? 0,
+          progs: g.renderer?.info?.programs?.length ?? 0,
+          geos: g.renderer?.info?.memory?.geometries ?? 0,
+          tex: g.renderer?.info?.memory?.textures ?? 0,
+          bakeMs: +(sh.lastBakeMs ?? 0).toFixed(1),
+          heapMB: memMB,
+          fsm: g.state?.fsm?.current || null,
+        });
+        if (!p.wave2Captured && window.__BOOT_METRICS__?.wave2CompileEndMs) {
+          p.wave2Captured = true;
+          try { p.vramAfterWave2 = g.auditVram?.() || null; } catch {}
+        }
       }
     }
-    if (p.ttiPlayableMs !== null && (p.attractRunningMs !== null || performance.now() - p.ttiPlayableMs > 400)) return;
-    requestAnimationFrame(_watchBoot);
+    p.lastRaf = now;
+    if (p.frames.length < 130) _origRaf(_sampleBootFrame);
   };
-  requestAnimationFrame(_watchBoot);
+  _origRaf(_sampleBootFrame);
 `;
 
 const COLLECT_METRICS_EXPR = `(() => {
@@ -77,14 +106,38 @@ const COLLECT_METRICS_EXPR = `(() => {
   const paints = Object.fromEntries(
     performance.getEntriesByType('paint').map((p) => [p.name, Number(p.startTime.toFixed(1))])
   );
-  const res = performance.getEntriesByType('resource').map((r) => ({
-    name: r.name.replace(/^http:\\/\\/[^/]+\\//, ''),
-    end: Number(r.responseEnd.toFixed(1)),
-    bytes: r.decodedBodySize || r.transferSize || 0,
-  }));
+  const preloads = new Set(
+    [...document.querySelectorAll('link[rel="modulepreload"]')].map((l) => l.getAttribute('href').replace(/^\\.\\//, ''))
+  );
+  const debugRe = /(shadowDebugger|shadowLixelViz|shadowRoleViz|shadowInspectorPanel|st4dDebugOverlay|analysisOverlay|revealInspector|debugClock|vramAudit)/;
+  const res = performance.getEntriesByType('resource').map((r) => {
+    const name = r.name.replace(/^http:\\/\\/[^/]+\\//, '').split('?')[0];
+    return {
+      name,
+      start: +r.startTime.toFixed(1),
+      end: +r.responseEnd.toFixed(1),
+      bytes: r.decodedBodySize || r.transferSize || 0,
+      preloaded: preloads.has(name),
+      isDebug: debugRe.test(name),
+    };
+  });
   const p = window.__BOOT_PROBE__ || {};
+  const g = window.__IRON_BASTION__;
+  const gl = g?.renderer?.getContext?.();
+  const dbg = gl?.getExtension?.('WEBGL_debug_renderer_info');
+  const gpuRenderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl?.getParameter?.(gl.RENDERER);
   const round = (v) => (typeof v === 'number' ? Number(v.toFixed(1)) : null);
+  const pickVram = (v) => (v ? { totalMB: v.totalMB, rtMB: v.rtMB, texMB: v.texMB, geoMB: v.geoMB, wastedKB: v.wastedKB } : null);
+  let vramAfterPlay = null;
+  try { vramAfterPlay = g?.auditVram?.() || null; } catch {}
   return {
+    gpu: {
+      renderer: gpuRenderer || 'unknown',
+      kParallel: Boolean(gl?.getExtension?.('KHR_parallel_shader_compile')),
+      preset: g?.settings?.preset || null,
+      dpr: window.devicePixelRatio,
+      canvas: g?.renderer?.domElement ? [g.renderer.domElement.width, g.renderer.domElement.height] : null,
+    },
     nav: {
       responseEnd: round(nav?.responseEnd),
       dcl: round(nav?.domContentLoadedEventEnd),
@@ -97,27 +150,39 @@ const COLLECT_METRICS_EXPR = `(() => {
       firstRenderMs: round(p.firstRenderMs),
       attractRunningMs: round(p.attractRunningMs),
       ttiPlayableMs: round(p.ttiPlayableMs),
+      playClickedAtFrame: p.playClickedAtFrame,
+      playClickedAtMs: round(p.playClickedAtMs),
     },
     bootMarks: window.__BOOT_METRICS__ || null,
     network: {
       totalRequests: res.length,
+      jsRequests: res.filter((r) => r.name.endsWith('.js')).length,
+      preloadedCount: preloads.size,
       totalKB: Number((res.reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
+      threeKB: Number((res.filter((r) => r.name.includes('vendor/three')).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
+      bgmDataKB: Number((res.filter((r) => r.name.includes('BgmData')).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
+      debugRequests: res.filter((r) => r.isDebug).length,
+      debugKB: Number((res.filter((r) => r.isDebug).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
       lastResourceEndMs: round(Math.max(0, ...res.map((r) => r.end))),
     },
     engine: {
-      drawCalls: window.__IRON_BASTION__?.renderer?.info?.render?.calls ?? null,
-      programs: window.__IRON_BASTION__?.renderer?.info?.programs?.length ?? null,
-      geometries: window.__IRON_BASTION__?.renderer?.info?.memory?.geometries ?? null,
-      textures: window.__IRON_BASTION__?.renderer?.info?.memory?.textures ?? null,
-      attractMode: Boolean(window.__IRON_BASTION__?.state?.attractMode),
-      replayTick: window.__IRON_BASTION__?.getReplayStatus?.()?.tick ?? 0,
+      drawCalls: g?.renderer?.info?.render?.calls ?? null,
+      programs: g?.renderer?.info?.programs?.length ?? null,
+      geometries: g?.renderer?.info?.memory?.geometries ?? null,
+      textures: g?.renderer?.info?.memory?.textures ?? null,
+      attractMode: Boolean(g?.state?.attractMode),
+      replayTick: g?.getReplayStatus?.()?.tick ?? 0,
     },
+    vram: {
+      tti: pickVram(p.vramAtTti),
+      afterWave2: pickVram(p.vramAfterWave2),
+      afterPlay: pickVram(vramAfterPlay),
+    },
+    frames: p.frames || [],
   };
 })()`;
 
-function summarizeProfile(profile) {
-  if (!profile?.nodes || !profile?.samples || !profile?.timeDeltas) return [];
-  const nodeMap = new Map(profile.nodes.map((n) => [n.id, n]));
+function buildProfileTotals(profile) {
   const parentMap = new Map();
   for (const n of profile.nodes) {
     for (const c of n.children || []) parentMap.set(c, n.id);
@@ -136,11 +201,21 @@ function summarizeProfile(profile) {
       cur = parentMap.get(cur);
     }
   }
+  return { totalUs, selfUs };
+}
+
+function summarizeProfile(profile, includeThree = false, topN = 12) {
+  if (!profile?.nodes || !profile?.samples || !profile?.timeDeltas) return [];
+  const nodeMap = new Map(profile.nodes.map((n) => [n.id, n]));
+  const { totalUs, selfUs } = buildProfileTotals(profile);
+  const skipNames = new Set(['(idle)', '(program)', '(root)']);
   const agg = new Map();
   for (const [id, us] of totalUs.entries()) {
     const cf = nodeMap.get(id)?.callFrame;
-    if (!cf?.url || cf.url.includes('vendor/three') || cf.functionName === '(idle)') continue;
-    const key = `${cf.functionName || '(module)'} @ ${cf.url.replace(/^http:\/\/[^/]+\//, '')}:${cf.lineNumber + 1}`;
+    const fnName = cf?.functionName || '(module)';
+    const url = cf?.url || '(native)';
+    if (!cf || skipNames.has(fnName) || (!includeThree && url.includes('vendor/three'))) continue;
+    const key = `${fnName} @ ${url.replace(/^http:\/\/[^/]+\//, '')}:${cf.lineNumber + 1}`;
     const prev = agg.get(key) || { totalMs: 0, selfMs: 0 };
     prev.totalMs = Math.max(prev.totalMs, us / 1000);
     prev.selfMs += (selfUs.get(id) || 0) / 1000;
@@ -149,12 +224,42 @@ function summarizeProfile(profile) {
   return [...agg.entries()]
     .map(([fn, v]) => ({ fn, totalMs: Number(v.totalMs.toFixed(1)), selfMs: Number(v.selfMs.toFixed(1)) }))
     .sort((a, b) => b.totalMs - a.totalMs)
-    .slice(0, 12);
+    .slice(0, topN);
+}
+
+function summarizeFrames(frames, playClickedAtFrame) {
+  const playF = typeof playClickedAtFrame === 'number' ? playClickedAtFrame : frames.length;
+  const f0 = frames[0] || null;
+  const prePlay = frames.filter((x) => x.f > 0 && x.f < playF);
+  const preSpikes = prePlay.filter((x) => x.dt >= 22);
+  const playWindow = frames.filter((x) => x.f >= playF && x.f < playF + 4);
+  const steady = frames.filter((x) => x.f >= playF + 4);
+  const maxOf = (arr) => (arr.length ? Number(Math.max(...arr.map((x) => x.dt)).toFixed(1)) : 0);
+  const avgOf = (arr) => (arr.length ? Number((arr.reduce((a, x) => a + x.dt, 0) / arr.length).toFixed(1)) : 0);
+  return {
+    f0DtMs: f0?.dt ?? null,
+    f0Progs: f0?.progs ?? null,
+    f0BakeMs: f0?.bakeMs ?? null,
+    prePlayCount: prePlay.length,
+    prePlaySpikes22: preSpikes.length,
+    prePlaySpikes50: prePlay.filter((x) => x.dt >= 50).length,
+    prePlayMaxDtMs: maxOf(prePlay),
+    playClickMaxDtMs: maxOf(playWindow),
+    playClickProgsDelta:
+      playWindow.length && playF > 0 ? playWindow[playWindow.length - 1].progs - frames[playF - 1].progs : 0,
+    steadyCount: steady.length,
+    steadyAvgDtMs: avgOf(steady),
+    steadyMaxDtMs: maxOf(steady),
+    topPreSpikes: [...preSpikes].sort((a, b) => b.dt - a.dt).slice(0, 6),
+  };
 }
 
 async function openCdpWs(wsUrl) {
   const ws = new WebSocket(wsUrl);
-  await new Promise((r) => ws.addEventListener('open', r));
+  await new Promise((r, j) => {
+    ws.addEventListener('open', r);
+    ws.addEventListener('error', j);
+  });
   let seq = 1;
   const pending = new Map();
   ws.addEventListener('message', (ev) => {
@@ -178,14 +283,60 @@ async function openCdpWs(wsUrl) {
   return { ws, call, evalJS };
 }
 
-async function waitBootComplete(evalJS) {
-  for (let i = 0; i < 240; i++) {
-    const ready = await evalJS(
-      'window.__BOOT_PROBE__?.ttiPlayableMs !== null && (window.__BOOT_PROBE__?.attractRunningMs !== null || (performance.now() - window.__BOOT_PROBE__.ttiPlayableMs) > 600)'
-    );
-    if (ready) break;
+async function waitBootAndWave2(evalJS) {
+  for (let i = 0; i < 320; i++) {
+    const st = await evalJS(`(() => ({
+      tti: window.__BOOT_PROBE__?.ttiPlayableMs !== null,
+      w2: Boolean(window.__BOOT_METRICS__?.wave2CompileEndMs),
+      frames: window.__BOOT_PROBE__?.frames?.length || 0,
+    }))()`);
+    if (st?.tti && ((st.w2 && st.frames >= 48) || st.frames >= 95)) break;
     await sleep(50);
   }
+}
+
+async function capturePlayClick(call, evalJS) {
+  await call('Profiler.start');
+  await evalJS(`(() => {
+    const p = window.__BOOT_PROBE__;
+    p.playClickedAtFrame = p.frames.length;
+    p.playClickedAtMs = performance.now();
+    document.getElementById('btn-play')?.click();
+  })()`);
+  for (let i = 0; i < 120; i++) {
+    const done = await evalJS(
+      '(window.__BOOT_PROBE__?.frames?.length || 0) >= Math.min(128, (window.__BOOT_PROBE__?.playClickedAtFrame || 0) + 24)'
+    );
+    if (done) break;
+    await sleep(40);
+  }
+  const playProf = await call('Profiler.stop');
+  return summarizeProfile(playProf.profile, true, 12);
+}
+
+async function runProfileFlow({ call, evalJS, target, warm, url, isReload, sampleIntervalUs }) {
+  await call('Page.enable');
+  await call('Runtime.enable');
+  await call('Network.enable');
+  await call('Network.setCacheDisabled', { cacheDisabled: !warm });
+  await call('Profiler.enable');
+  await call('Profiler.setSamplingInterval', { interval: sampleIntervalUs });
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: BOOT_PROBE_SCRIPT });
+  await call('Profiler.start');
+  if (isReload) await call('Page.reload', { ignoreCache: !warm });
+  else await call('Page.navigate', { url });
+  await waitBootAndWave2(evalJS);
+  const profRes = await call('Profiler.stop');
+  const playHotspots = await capturePlayClick(call, evalJS);
+  const metrics = await evalJS(COLLECT_METRICS_EXPR);
+  return {
+    target,
+    warm,
+    metrics,
+    frameSummary: summarizeFrames(metrics.frames, metrics.probe.playClickedAtFrame),
+    hotspots: summarizeProfile(profRes.profile, false, 12),
+    playHotspots,
+  };
 }
 
 async function runDesktopProfile(port, warm) {
@@ -226,25 +377,27 @@ async function runDesktopProfile(port, warm) {
   try {
     const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
     const { ws, call, evalJS } = await openCdpWs(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
-    await call('Page.enable');
-    await call('Runtime.enable');
-    await call('Network.enable');
-    await call('Network.setCacheDisabled', { cacheDisabled: !warm });
-    await call('Profiler.enable');
-    await call('Profiler.setSamplingInterval', { interval: 250 });
-    await call('Page.addScriptToEvaluateOnNewDocument', { source: BOOT_PROBE_SCRIPT });
-    await call('Profiler.start');
-    await call('Page.navigate', { url: `http://127.0.0.1:${port}/index.html` });
-    await waitBootComplete(evalJS);
-    const profRes = await call('Profiler.stop');
-    const metrics = await evalJS(COLLECT_METRICS_EXPR);
-    ws.close();
-    return {
+    if (warm) {
+      await call('Page.enable');
+      await call('Page.navigate', { url: `http://127.0.0.1:${port}/index.html` });
+      for (let i = 0; i < 120; i++) {
+        if (await evalJS('Boolean(window.__BOOT_METRICS__?.firstFrameReadyMs)')) break;
+        await sleep(50);
+      }
+      await call('Page.navigate', { url: 'about:blank' });
+      await sleep(150);
+    }
+    const rep = await runProfileFlow({
+      call,
+      evalJS,
       target: `desktop-${useSwift ? 'swiftshader' : 'vulkan'}`,
       warm,
-      metrics,
-      hotspots: summarizeProfile(profRes.profile),
-    };
+      url: `http://127.0.0.1:${port}/index.html`,
+      isReload: false,
+      sampleIntervalUs: 250,
+    });
+    ws.close();
+    return rep;
   } finally {
     try {
       chrome.kill();
@@ -265,10 +418,10 @@ function detectAdbSerial() {
   throw new Error('No ADB device connected');
 }
 
-async function runAndroidProfile(port, warm) {
+async function runAndroidProfile(port, warm, browserPkg) {
   const serial = detectAdbSerial();
   const cdpPort = await getFreePort();
-  const pkg = process.env.ANDROID_BROWSER || 'com.brave.browser';
+  const pkg = browserPkg || process.env.ANDROID_BROWSER || 'com.android.chrome';
   const url = `http://127.0.0.1:${port}/index.html?bootprof=1`;
   try {
     execFileSync('adb', ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
@@ -296,25 +449,22 @@ async function runAndroidProfile(port, warm) {
         if (target) break;
       } catch {}
     }
-    if (!target) throw new Error('Android Brave tab not found (unlock screen)');
+    if (!target) throw new Error(`Android tab not found for ${pkg} (unlock screen or check DevTools)`);
 
     const wsUrl = target.webSocketDebuggerUrl.replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${cdpPort}`);
     const { ws, call, evalJS } = await openCdpWs(wsUrl);
-    await call('Page.enable');
-    await call('Runtime.enable');
-    await call('Network.enable');
-    await call('Network.setCacheDisabled', { cacheDisabled: !warm });
-    await call('Profiler.enable');
-    await call('Profiler.setSamplingInterval', { interval: 500 });
-    await call('Page.addScriptToEvaluateOnNewDocument', { source: BOOT_PROBE_SCRIPT });
-    await call('Profiler.start');
-    await call('Page.reload', { ignoreCache: !warm });
-    await waitBootComplete(evalJS);
-    const profRes = await call('Profiler.stop');
-    const metrics = await evalJS(COLLECT_METRICS_EXPR);
+    const rep = await runProfileFlow({
+      call,
+      evalJS,
+      target: `android-adb (${pkg})`,
+      warm,
+      url,
+      isReload: true,
+      sampleIntervalUs: 500,
+    });
     ws.close();
     await fetch(`http://127.0.0.1:${cdpPort}/json/close/${target.id}`).catch(() => {});
-    return { target: 'android-adb', warm, metrics, hotspots: summarizeProfile(profRes.profile) };
+    return rep;
   } finally {
     try {
       execFileSync('adb', ['-s', serial, 'reverse', '--remove', `tcp:${port}`]);
@@ -326,40 +476,65 @@ async function runAndroidProfile(port, warm) {
 }
 
 function printSummary(rep) {
-  const { metrics: m, hotspots } = rep;
+  const { metrics: m, frameSummary: fsSum, hotspots, playHotspots } = rep;
+  const bm = m.bootMarks || {};
   console.log(`\n=== BOOT PROFILE [${rep.target}] (${rep.warm ? 'WARM' : 'COLD NO-CACHE'}) ===`);
   console.log(
-    `FCP=${m.paints['first-contentful-paint'] ?? '?'}ms | Splash=${m.probe.splashVisibleMs ?? '?'}ms | NetEnd=${m.network.lastResourceEndMs}ms (${m.network.totalRequests} req, ${m.network.totalKB} KB)`
+    `GPU: ${m.gpu.renderer} | KHR_parallel=${m.gpu.kParallel} | preset=${m.gpu.preset} | canvas=${m.gpu.canvas?.join('x')} (dpr=${m.gpu.dpr})`
   );
   console.log(
-    `GameLoaded=${m.probe.gameLoadedMs}ms | 1stWebGL=${m.probe.firstRenderMs}ms | TTI=${m.probe.ttiPlayableMs}ms | AttractRunning=${m.probe.attractRunningMs ?? 'n/a'}ms (tick=${m.engine.replayTick})`
+    `FCP=${m.paints['first-contentful-paint'] ?? '?'}ms | Splash=${m.probe.splashVisibleMs ?? '?'}ms | NetEnd=${m.network.lastResourceEndMs}ms (${m.network.totalRequests} req / ${m.network.preloadedCount} pre, ${m.network.totalKB} KB | three=${m.network.threeKB} bgm=${m.network.bgmDataKB} dbg=${m.network.debugKB}KB/${m.network.debugRequests}f)`
   );
   console.log(
-    `GPU: calls=${m.engine.drawCalls} programs=${m.engine.programs} geos=${m.engine.geometries} tex=${m.engine.textures}`
+    `Phases: gfx=${((bm.gfxEndMs ?? 0) - (bm.gfxStartMs ?? 0)).toFixed(1)}ms | world=${((bm.worldEndMs ?? 0) - (bm.worldStartMs ?? 0)).toFixed(1)}ms | TTI=${m.probe.ttiPlayableMs}ms | Wave2End=${bm.wave2CompileEndMs ?? '?'}ms`
   );
-  if (m.bootMarks) console.log('Boot Marks (ms):', JSON.stringify(m.bootMarks));
-  console.log('Top CPU Hotspots:');
+  console.log(
+    `Frames: f0=${fsSum.f0DtMs}ms (${fsSum.f0Progs}p, bake=${fsSum.f0BakeMs}ms) | PrePlay spikes>=22ms: ${fsSum.prePlaySpikes22} (>=50ms: ${fsSum.prePlaySpikes50}, max=${fsSum.prePlayMaxDtMs}ms) | PlayClick max=${fsSum.playClickMaxDtMs}ms (+${fsSum.playClickProgsDelta}p) | Steady avg=${fsSum.steadyAvgDtMs}ms max=${fsSum.steadyMaxDtMs}ms`
+  );
+  console.log(
+    `GPU/VRAM: calls=${m.engine.drawCalls} progs=${m.engine.programs} geos=${m.engine.geometries} tex=${m.engine.textures} | VRAM(afterPlay)=${m.vram.afterPlay ? `${m.vram.afterPlay.totalMB}MB (RT ${m.vram.afterPlay.rtMB} + Tex ${m.vram.afterPlay.texMB} + Geo ${m.vram.afterPlay.geoMB})` : 'n/a'}`
+  );
+  if (fsSum.topPreSpikes.length) {
+    console.log(
+      'Top Pre-Play Spikes:',
+      fsSum.topPreSpikes.map((s) => `f${s.f}:${s.dt}ms(${s.progs}p)`).join(', ')
+    );
+  }
+  console.log('Top Boot CPU Hotspots:');
   for (const h of hotspots.slice(0, 8)) {
+    console.log(`  ${String(h.totalMs).padStart(6)} ms (self ${String(h.selfMs).padStart(5)} ms)  ${h.fn}`);
+  }
+  console.log('Top #btn-play Click CPU Hotspots:');
+  for (const h of playHotspots.slice(0, 6)) {
     console.log(`  ${String(h.totalMs).padStart(6)} ms (self ${String(h.selfMs).padStart(5)} ms)  ${h.fn}`);
   }
 }
 
-async function main() {
-  const argv = process.argv.slice(2);
-  const useAdb = argv.includes('--adb');
-  const warm = argv.includes('--warm');
-  const jsonIdx = argv.indexOf('--json');
-  const jsonOut = jsonIdx >= 0 ? argv[jsonIdx + 1] : null;
+function parseCliArgs(argv) {
+  const getVal = (flag) => {
+    const idx = argv.indexOf(flag);
+    return idx >= 0 ? argv[idx + 1] : null;
+  };
+  return {
+    useAdb: argv.includes('--adb') || argv.includes('--adb-only'),
+    adbOnly: argv.includes('--adb-only'),
+    warm: argv.includes('--warm'),
+    browser: getVal('--browser'),
+    jsonOut: getVal('--json'),
+  };
+}
 
+async function main() {
+  const opts = parseCliArgs(process.argv.slice(2));
   const port = await getFreePort();
   const srv = startNoCacheServer(port);
   try {
     await waitServerReady(port);
     const reports = [];
-    reports.push(await runDesktopProfile(port, warm));
-    if (useAdb) reports.push(await runAndroidProfile(port, warm));
+    if (!opts.adbOnly) reports.push(await runDesktopProfile(port, opts.warm));
+    if (opts.useAdb) reports.push(await runAndroidProfile(port, opts.warm, opts.browser));
     for (const r of reports) printSummary(r);
-    if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify(reports, null, 2));
+    if (opts.jsonOut) fs.writeFileSync(opts.jsonOut, JSON.stringify(reports, null, 2));
   } finally {
     srv.kill();
   }
