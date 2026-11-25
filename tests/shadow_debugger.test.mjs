@@ -693,6 +693,16 @@ test('shadowInspectorPanel creates DOM lazily, wires controls/keys, renders tele
     }
     for (const ch of node.children || []) walk(ch);
   };
+  const allText = [];
+  const collectText = (node) => {
+    if (node.textContent) allText.push(node.textContent);
+    for (const ch of node.children || []) collectText(ch);
+  };
+  collectText(rootEl);
+  assert.ok(
+    allText.some((t) => t.includes('1.00x (~2.4tx)')),
+    'Poisson Rad readout must include texel spread (~2.4tx at 1.00x)'
+  );
   walk(rootEl);
   panel.renderTelemetry();
 

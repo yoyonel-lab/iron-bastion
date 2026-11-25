@@ -75,7 +75,7 @@ function mkRow(doc) {
 
 function mkSlider(doc, label, min, max, step, value, fmt, onChange) {
   const wrap = el(doc, 'div', 'display:flex;align-items:center;gap:6px;margin:2px 0;font:10px/1.2 monospace;');
-  const lbl = el(doc, 'span', 'width:86px;color:#b4d6ee;', label);
+  const lbl = el(doc, 'span', 'width:76px;color:#b4d6ee;white-space:nowrap;', label);
   const inp = doc.createElement('input');
   inp.type = 'range';
   inp.min = String(min);
@@ -83,7 +83,7 @@ function mkSlider(doc, label, min, max, step, value, fmt, onChange) {
   inp.step = String(step);
   inp.value = String(value);
   inp.style.cssText = 'flex:1;accent-color:#57e6ff;cursor:pointer;';
-  const valEl = el(doc, 'span', 'width:46px;text-align:right;color:#e6f6ff;', fmt(value));
+  const valEl = el(doc, 'span', 'min-width:86px;text-align:right;color:#e6f6ff;white-space:nowrap;', fmt(value));
   inp.addEventListener('input', () => {
     const v = Number(inp.value);
     valEl.textContent = fmt(v);
@@ -391,7 +391,7 @@ export function createShadowInspectorPanel({
       3.5,
       0.05,
       cur.pcfRadiusMul,
-      (v) => `${v.toFixed(2)}x`,
+      (v) => `${v.toFixed(2)}x (~${(v * 2.35).toFixed(1)}tx)`,
       (v) => staticShadows?.setTuning?.({ pcfRadiusMul: v })
     );
     const sSun = mkSlider(
