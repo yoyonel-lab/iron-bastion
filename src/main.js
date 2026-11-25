@@ -502,6 +502,8 @@ async function boot() {
     startMissionImpl: rawStartMission,
     scene,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    clearOutbox: () => sim.outbox?.clear?.(),
+    onCutSeeked: () => loopRef.renderCurrentFrame?.(),
     setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
     onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
       analysisOverlay.reset();

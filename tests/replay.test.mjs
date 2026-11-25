@@ -345,6 +345,47 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
     fetchImpl: async () => ({ ok: false, status: 404 }),
   });
   await assert.rejects(() => badFetchCtrl.loadReplayFromUrl('replays/missing.replay.json'));
+
+  // playReplayCut: caches fetched replay JSON, silently fast-forwards startTick with clearOutbox, and loops on endTick
+  let fetchCount = 0;
+  let clearCount = 0;
+  let seekedCount = 0;
+  const cutCtrl = createReplayController({
+    state: g.state,
+    keys: g.keys,
+    sim: g.sim,
+    scene: g.scene,
+    clearOutbox: () => {
+      clearCount++;
+      g.sim.outbox?.clear?.();
+    },
+    onCutSeeked: () => {
+      seekedCount++;
+    },
+    setBeforePhysicsStep: (fn) => loop.setBeforePhysicsStep(fn),
+    fetchImpl: async () => {
+      fetchCount++;
+      return { ok: true, status: 200, json: async () => payload };
+    },
+  });
+  const cut1 = await cutCtrl.playReplayCut('replays/cut.replay.json', { startTick: 3, endTick: 6, loop: true });
+  assert.equal(cut1.startTick, 3);
+  assert.equal(cut1.endTick, 6);
+  assert.equal(fetchCount, 1);
+  assert.ok(clearCount >= 3);
+  assert.equal(seekedCount, 1);
+  assert.equal(cutCtrl.getStatus().tick, 3);
+  // Step across endTick=6 -> loops cleanly back to startTick=3
+  loop.stepDeterministicFrame(4, false);
+  assert.equal(cutCtrl.isActive(), true);
+  assert.equal(cutCtrl.getStatus().tick, 3);
+  assert.equal(seekedCount, 2);
+  // Second cut on same URL reuses cache (fetchCount stays 1) and stops cleanly when loop=false
+  await cutCtrl.playReplayCut('replays/cut.replay.json', { startTick: 2, endTick: 4, loop: false });
+  assert.equal(fetchCount, 1);
+  loop.stepDeterministicFrame(3, false);
+  assert.equal(cutCtrl.isActive(), false);
+  cutCtrl.stopReplay();
 });
 
 test('createBootSplash drives progress stages, reveals menu, and yields cleanly', async () => {

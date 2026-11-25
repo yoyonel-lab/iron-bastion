@@ -2,6 +2,7 @@ import { REPLAY_SCHEMA, createReplayPlayer } from '../core/replay.js';
 import { clearDeterministicRng, installDeterministicRng } from '../core/rng.js';
 
 const SAFE_REPLAY_PATH = /^[a-zA-Z0-9_./-]+\.json$/;
+const FIXED_DT = 1 / 60;
 
 export function isSafeReplayPath(urlPath) {
   if (typeof urlPath !== 'string' || urlPath.length === 0) return false;
@@ -11,7 +12,8 @@ export function isSafeReplayPath(urlPath) {
 
 /**
  * Ingame programmatic replay controller coordinating deterministic PRNG seeding,
- * 60Hz tick-locked input injection, scene world-matrix sync, and live parity reporting.
+ * 60Hz tick-locked input injection, scene world-matrix sync, silent cut seeking
+ * for realistic benchmark/profiling slices, and live parity reporting.
  * Zero overhead when inactive (`loop.setBeforePhysicsStep(null)`).
  */
 export function createReplayController({
@@ -21,16 +23,21 @@ export function createReplayController({
   startMissionImpl = null,
   scene = null,
   flushOutbox = () => {},
+  clearOutbox = () => sim?.outbox?.clear?.(),
+  onCutSeeked = () => {},
   setBeforePhysicsStep = () => {},
   onReplayChange = () => {},
   fetchImpl = typeof fetch === 'function' ? (...a) => fetch(...a) : null,
 }) {
+  const replayCache = new Map();
   let player = null;
   let replayData = null;
   let currentReplayUrl = null;
   let active = false;
   let attract = false;
   let loopReplay = false;
+  let cutStartTick = 0;
+  let cutEndTick = 0;
   let pendingSnapshot = false;
   let finalActual = null;
   let syncedTicks = 0;
@@ -53,6 +60,33 @@ export function createReplayController({
     }
   }
 
+  function fastForwardSilent(targetTick) {
+    if (!player || targetTick <= 0) return;
+    const limit = Math.min(targetTick | 0, replayData?.totalTicks || targetTick);
+    for (let i = 0; i < limit; i++) {
+      if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+      const ok = player.applyTick(keys, state, sim);
+      syncedTicks++;
+      sim.savePrevState?.();
+      sim.stepPhysics(FIXED_DT);
+      clearOutbox();
+      if (!ok) break;
+    }
+    sim.savePrevState?.();
+    if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    onCutSeeked();
+  }
+
+  function reloadCurrentCut() {
+    loadReplay(replayData, {
+      attractMode: attract,
+      loop: true,
+      replayUrl: currentReplayUrl,
+      startTick: cutStartTick,
+      endTick: cutEndTick,
+    });
+  }
+
   function onBeforePhysicsStep() {
     if (pendingSnapshot) {
       finalActual = snapshotActual();
@@ -63,12 +97,22 @@ export function createReplayController({
       return;
     }
     if (!active || !player) return;
+    if (cutEndTick > 0 && player.getStatus().tick >= cutEndTick) {
+      if (loopReplay && replayData) {
+        reloadCurrentCut();
+        return;
+      }
+      active = false;
+      pendingSnapshot = true;
+      restoreAutoFire();
+      return;
+    }
     if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
     const keepGoing = player.applyTick(keys, state, sim);
     syncedTicks++;
     if (!keepGoing) {
       if (loopReplay && replayData) {
-        loadReplay(replayData, { attractMode: attract, loop: true });
+        reloadCurrentCut();
         return;
       }
       active = false;
@@ -77,7 +121,10 @@ export function createReplayController({
     }
   }
 
-  function loadReplay(data, { attractMode = false, loop = false, replayUrl = null } = {}) {
+  function loadReplay(
+    data,
+    { attractMode = false, loop = false, replayUrl = null, startTick = 0, endTick = 0 } = {}
+  ) {
     if (!data || data.schema !== REPLAY_SCHEMA || !Array.isArray(data.events) || data.events.length === 0) {
       throw new Error('Invalid iron-bastion replay payload');
     }
@@ -88,6 +135,8 @@ export function createReplayController({
     syncedTicks = 0;
     attract = Boolean(attractMode);
     loopReplay = Boolean(loop);
+    cutStartTick = Math.max(0, startTick | 0);
+    cutEndTick = endTick > cutStartTick ? endTick | 0 : 0;
     state.attractMode = attract;
     pendingSnapshot = false;
     finalActual = null;
@@ -98,8 +147,14 @@ export function createReplayController({
     state.touchX = 0;
     state.touchY = 0;
     state.mouseAim = false;
-    flushOutbox();
-    if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    if (cutStartTick > 0) {
+      clearOutbox();
+      if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+      fastForwardSilent(cutStartTick);
+    } else {
+      flushOutbox();
+      if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    }
     active = true;
     setBeforePhysicsStep(onBeforePhysicsStep);
     onReplayChange({ active: true, replayUrl: currentReplayUrl, attractMode: attract });
@@ -108,6 +163,8 @@ export function createReplayController({
       mode: data.mode || 'custom',
       seed: data.seed ?? 0xc0ffee,
       totalTicks: data.totalTicks,
+      startTick: cutStartTick,
+      endTick: cutEndTick,
       attractMode: attract,
     };
   }
@@ -116,6 +173,8 @@ export function createReplayController({
     active = false;
     attract = false;
     loopReplay = false;
+    cutStartTick = 0;
+    cutEndTick = 0;
     state.attractMode = false;
     state.padX = 0;
     state.padY = 0;
@@ -137,13 +196,25 @@ export function createReplayController({
     onReplayChange({ active: false, replayUrl: null, attractMode: false });
   }
 
-  async function loadReplayFromUrl(urlPath, opts = {}) {
+  async function fetchReplayCached(urlPath, useCache = false) {
     if (!isSafeReplayPath(urlPath)) throw new Error(`Unsafe replay path: ${urlPath}`);
+    if (useCache && replayCache.has(urlPath)) return replayCache.get(urlPath);
     if (!fetchImpl) throw new Error('Fetch unavailable in current environment');
     const res = await fetchImpl(urlPath, { cache: 'no-store' });
     if (!res.ok) throw new Error(`Failed to fetch replay ${urlPath} (HTTP ${res.status})`);
     const data = await res.json();
+    if (useCache) replayCache.set(urlPath, data);
+    return data;
+  }
+
+  async function loadReplayFromUrl(urlPath, opts = {}) {
+    const data = await fetchReplayCached(urlPath, false);
     return loadReplay(data, { ...opts, replayUrl: urlPath });
+  }
+
+  async function playReplayCut(urlPath, { startTick = 0, endTick = 0, loop = true, attractMode = false } = {}) {
+    const data = await fetchReplayCached(urlPath, true);
+    return loadReplay(data, { replayUrl: urlPath, startTick, endTick, loop, attractMode });
   }
 
   function getStatus() {
@@ -155,6 +226,8 @@ export function createReplayController({
       replayUrl: currentReplayUrl,
       mode: replayData?.mode || null,
       seed: replayData?.seed ?? null,
+      cutStartTick,
+      cutEndTick,
       ...pStatus,
       expected: replayData?.expected || null,
       actual: finalActual || snapshotActual(),
@@ -164,6 +237,7 @@ export function createReplayController({
   return {
     loadReplay,
     loadReplayFromUrl,
+    playReplayCut,
     stopReplay,
     onBeforePhysicsStep,
     getStatus,

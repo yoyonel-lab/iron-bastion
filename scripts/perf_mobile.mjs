@@ -107,11 +107,19 @@ async function installPassProbe(evalJS) {
   })()`);
 }
 
+async function playBenchmarkCut(evalJS, stageId) {
+  await evalJS(`(async () => {
+    const g = window.__IRON_BASTION__;
+    const cut = g.getBenchmarkReplayCuts().find((c) => c.id === ${JSON.stringify(stageId)});
+    if (!cut) throw new Error('Unknown benchmark replay cut: ' + ${JSON.stringify(stageId)});
+    await g.playReplayCut(cut.replayUrl, { startTick: cut.startTick, endTick: cut.endTick, loop: true });
+  })()`);
+}
+
 async function sampleScenario(evalJS, label, durationMs) {
   return evalJS(`new Promise((resolve) => {
     const g = window.__IRON_BASTION__;
-    g.state.invulnTimer = 9999;
-    g.state.shield = 100;
+    const kills0 = g.state.runStats?.enemiesKilled || 0;
     const samples = [];
     let last = performance.now();
     const endAt = last + ${durationMs};
@@ -121,6 +129,7 @@ async function sampleScenario(evalJS, label, durationMs) {
       last = now;
       const ls = g.getLoopStats();
       const gpu = g.postfx.gpuTimesMs;
+      const ar = g.arenas?.getStats ? g.arenas.getStats() : null;
       samples.push({
         dt,
         sim: ls.lastSimCpuMs,
@@ -131,6 +140,8 @@ async function sampleScenario(evalJS, label, durationMs) {
         gGrade: gpu.grade,
         calls: g.renderer.info.render.calls,
         tris: g.renderer.info.render.triangles,
+        fb: ar ? ar.fbActive : 0,
+        deb: ar ? ar.debrisActive || 0 : 0,
       });
       if (now < endAt) requestAnimationFrame(tick);
       else finish();
@@ -151,6 +162,7 @@ async function sampleScenario(evalJS, label, durationMs) {
       const gGrade = samples.map((s) => s.gGrade).filter((v) => v !== null);
       const size = g.postfx.getInternalSize();
       const aud = g.sound.getStats ? g.sound.getStats() : {};
+      const killsDelta = Math.max(0, (g.state.runStats?.enemiesKilled || 0) - kills0);
       resolve({
         label: ${JSON.stringify(label)},
         frames: samples.length,
@@ -166,6 +178,9 @@ async function sampleScenario(evalJS, label, durationMs) {
         gpuGradeMs: gGrade.length ? Number(avg(gGrade).toFixed(2)) : null,
         calls: Math.round(avg(samples.map((s) => s.calls))),
         tris: Math.round(avg(samples.map((s) => s.tris))),
+        fbAvg: Number(avg(samples.map((s) => s.fb)).toFixed(1)),
+        debAvg: Number(avg(samples.map((s) => s.deb)).toFixed(1)),
+        killsDelta,
         programs: g.renderer.info.programs ? g.renderer.info.programs.length : 0,
         internalRes: size.width + 'x' + size.height,
         resScale: g.settings.resScale,
@@ -228,7 +243,7 @@ async function captureTrace(ws, call, durationMs = 1500) {
 
 function formatTable(rows) {
   const hdr =
-    'Scenario               | FPS(1%) | Frame  | Sim/Prep/Sub (ms) | GPU Sc/Bl/Gr (ms) | Calls/Tris   | Res';
+    'Scenario               | FPS(1%) | Frame  | Sim/Prep/Sub (ms) | GPU Sc/Bl/Gr (ms) | Calls/Tris   | Fb/Deb/K  | Res';
   const sep = '-'.repeat(hdr.length);
   const lines = [hdr, sep];
   for (const r of rows) {
@@ -237,7 +252,8 @@ function formatTable(rows) {
     const cpu = `${r.cpuSimMs}/${r.cpuPrepMs}/${r.cpuSubMs}`.padEnd(17);
     const gpu = `${r.gpuSceneMs ?? '-'}/${r.gpuBloomMs ?? '-'}/${r.gpuGradeMs ?? '-'}`.padEnd(17);
     const draw = `${r.calls}/${Math.round(r.tris / 1000)}k`.padEnd(12);
-    lines.push(`${r.label.padEnd(22)} | ${fps} | ${fr} | ${cpu} | ${gpu} | ${draw} | ${r.internalRes}`);
+    const fx = `${r.fbAvg ?? 0}/${r.debAvg ?? 0}/${r.killsDelta ?? 0}`.padEnd(9);
+    lines.push(`${r.label.padEnd(22)} | ${fps} | ${fr} | ${cpu} | ${gpu} | ${draw} | ${fx} | ${r.internalRes}`);
   }
   return lines.join('\n');
 }
@@ -284,16 +300,16 @@ async function runSuite(ws, call, evalJS) {
   results.push(await sampleScenario(evalJS, '6_direct_no_postfx', SAMPLE_MS));
 
   await evalJS(`window.__DIRECT_RENDER__ = false`);
-  await evalJS(`window.__IRON_BASTION__.enterLevel2()`);
-  await sleep(900);
+  await playBenchmarkCut(evalJS, '3_sector2_canyon');
+  await sleep(600);
   results.push(await sampleScenario(evalJS, '7_mobile_level2', SAMPLE_MS));
 
-  await evalJS(`window.__IRON_BASTION__.enterPhase2Boss(1)`);
-  await sleep(900);
+  await playBenchmarkCut(evalJS, '2_boss1_iron_bastion');
+  await sleep(600);
   results.push(await sampleScenario(evalJS, '8_mobile_boss1', SAMPLE_MS));
 
-  await evalJS(`window.__IRON_BASTION__.enterPhase2Boss(2)`);
-  await sleep(900);
+  await playBenchmarkCut(evalJS, '4_boss2_goliath');
+  await sleep(600);
   results.push(await sampleScenario(evalJS, '9_mobile_boss2', SAMPLE_MS));
 
   // Trace with F2 profiler CLOSED (normal gameplay) + audio ON vs OFF
@@ -327,11 +343,9 @@ async function main() {
       const g = window.__IRON_BASTION__;
       g.toggleProfiler(true);
       g.sound.init();
-      g.startMission(1);
-      g.state.fireHeld = true;
-      g.state.invulnTimer = 9999;
     })()`);
-    await sleep(1200);
+    await playBenchmarkCut(evalJS, '1_sector1_corridor');
+    await sleep(600);
 
     const envProbe = await evalJS(`(() => {
       const g = window.__IRON_BASTION__;

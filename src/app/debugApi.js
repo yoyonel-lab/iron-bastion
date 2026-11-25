@@ -1,47 +1,69 @@
-const BENCHMARK_STAGES = Object.freeze([
-  {
+/**
+ * SSOT high-action 12-15s human replay cuts used by all profiling/benchmark suites
+ * (`task perf:matrix`, `task perf:adb`, `task perf:mobile`).
+ * Every cut plays authentic player inputs (steering, barrel rolls, G-Rings, kills,
+ * limb-shearing explosions, debris, water wakes, real Boss Tier 1-3 combat) with 0 deaths.
+ */
+export const BENCHMARK_REPLAY_CUTS = Object.freeze([
+  Object.freeze({
     id: '1_sector1_corridor',
-    label: 'Sector 01: Offshore Corridor',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.startMission({ startLevel: 1, jumpToBoss: false }); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 01: Offshore Corridor (Replay 6s-21s)',
+    replayUrl: 'replays/sector1.replay.json',
+    startTick: 360,
+    endTick: 1260,
+  }),
+  Object.freeze({
     id: '2_boss1_iron_bastion',
-    label: 'Sector 01 Boss: Iron Bastion',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(1); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 01 Boss: Iron Bastion (Replay 52s-64s)',
+    replayUrl: 'replays/sector1.replay.json',
+    startTick: 3120,
+    endTick: 3840,
+  }),
+  Object.freeze({
     id: '3_sector2_canyon',
-    label: 'Sector 02: Red Canyon',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel2(); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 02: Red Canyon (Replay 6s-21s)',
+    replayUrl: 'replays/sector2.replay.json',
+    startTick: 360,
+    endTick: 1260,
+  }),
+  Object.freeze({
     id: '4_boss2_goliath',
-    label: 'Sector 02 Boss: Canyon Goliath',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(2); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 02 Boss: Canyon Goliath (Replay 52s-67s)',
+    replayUrl: 'replays/sector2.replay.json',
+    startTick: 3120,
+    endTick: 4020,
+  }),
+  Object.freeze({
     id: '5_sector3_amazon',
-    label: 'Sector 03: Guiana Amazon',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel3(); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 03: Guiana Amazon (Replay 6s-21s)',
+    replayUrl: 'replays/sector3.replay.json',
+    startTick: 360,
+    endTick: 1260,
+  }),
+  Object.freeze({
     id: '6_boss3_mecha_boa',
-    label: 'Sector 03 Boss: Mecha-Boa',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(3); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
+    label: 'Sector 03 Boss: Mecha-Boa (Replay 52s-67s)',
+    replayUrl: 'replays/sector3.replay.json',
+    startTick: 3120,
+    endTick: 4020,
+  }),
 ]);
+
+function buildReplayCutSetupJs(cut) {
+  return `(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(${JSON.stringify(cut.replayUrl)}, { startTick: ${cut.startTick}, endTick: ${cut.endTick}, loop: true }); })()`;
+}
+
+const BENCHMARK_STAGES = Object.freeze(
+  BENCHMARK_REPLAY_CUTS.map((cut) =>
+    Object.freeze({
+      id: cut.id,
+      label: cut.label,
+      replayCut: cut,
+      setupJs: buildReplayCutSetupJs(cut),
+      guardJs: '',
+    })
+  )
+);
 
 /**
  * Frozen contract for window.__IRON_BASTION__ consumed by Playwright E2E checks
@@ -186,10 +208,12 @@ export function createDebugApi({
       sim.stepPhysics(dt);
       flushOutbox();
     },
-    loadReplay: (data) => replay?.loadReplay?.(data) ?? null,
-    loadReplayFromUrl: (url) => replay?.loadReplayFromUrl?.(url) ?? null,
+    loadReplay: (data, opts) => replay?.loadReplay?.(data, opts) ?? null,
+    loadReplayFromUrl: (url, opts) => replay?.loadReplayFromUrl?.(url, opts) ?? null,
+    playReplayCut: (url, opts) => replay?.playReplayCut?.(url, opts) ?? null,
     stopReplay: () => replay?.stopReplay?.(),
     getReplayStatus: () => replay?.getStatus?.() ?? null,
+    getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS,
     stepDeterministicFrame: (ticks = 1, shouldRender = true, forceStep = false) =>
       getLoopRef().stepDeterministicFrame?.(ticks, shouldRender, forceStep),
     renderCurrentFrame: () => getLoopRef().renderCurrentFrame?.(),

@@ -1,13 +1,13 @@
 {
   "schemaVersion": "1.0.0",
   "scenarioId": "iron-bastion-matrix-auto",
-  "description": "Dynamic auto-discovered presets x stages x 5s God-Mode benchmark covering all sectors and bosses.",
+  "description": "Dynamic auto-discovered presets x 6 high-action 100%-human replay cuts (kills, explosions, debris, barrel rolls, Boss Tier 1-3 combat, godMode=false).",
   "presets": "all",
   "stages": "auto",
-  "stageDurationMs": 5000,
+  "stageDurationMs": 10000,
   "warmupMs": 1200,
   "traceMs": 2500,
   "traceMode": "final",
-  "godMode": true,
+  "godMode": false,
   "playSelector": "#btn-play"
 }
