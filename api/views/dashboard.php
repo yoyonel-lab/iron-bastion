@@ -145,6 +145,8 @@
             $outcomeVar = $outcome === 'VICTORY' ? 'success' : ($outcome === 'GAME_OVER' ? 'warning' : 'neutral');
             $preId = 'sess-json-' . (int) $idx;
             $detailRowId = 'sess-detail-' . (int) $idx;
+            $histRowId = 'sess-hist-' . (int) $idx;
+            $histBtnId = 'hist-btn-' . (int) $idx;
           ?>
           <tr>
             <td><?= ib_h(substr((string) $s['last_seen_at'], 0, 16)) ?><br><span class="mut"><?= (int) $s['beacons'] ?>b &middot; <?= ib_h($s['last_reason']) ?></span></td>
@@ -163,11 +165,21 @@
               <div class="perf-row">
                 <wa-badge variant="<?= $fps > 0 ? ib_fps_variant($fps) : 'neutral' ?>" appearance="filled" pill><?= number_format($fps, 1) ?></wa-badge>
                 <wa-badge variant="<?= $low1 > 0 ? ib_fps_variant($low1) : 'neutral' ?>" appearance="filled" pill>1% <?= number_format($low1, 1) ?></wa-badge>
-                <span class="hist" title="Frame-time histogram (12 buckets, red >=50ms)">
-                  <?php for ($i = 0; $i < 12; $i++): $h = max(1, min(17, (int) round(((int) ($buckets[$i] ?? 0) / $bMax) * 16) + 1)); ?>
-                    <span class="bar <?= $i >= 8 ? 'slow ' : '' ?>h-<?= $h ?>"></span>
-                  <?php endfor; ?>
-                </span>
+                <button
+                  type="button"
+                  id="<?= ib_h($histBtnId) ?>"
+                  class="hist-btn"
+                  data-toggle-hist="<?= ib_h($histRowId) ?>"
+                  aria-expanded="false"
+                  aria-controls="<?= ib_h($histRowId) ?>"
+                >
+                  <span class="hist">
+                    <?php for ($i = 0; $i < 12; $i++): $h = max(1, min(17, (int) round(((int) ($buckets[$i] ?? 0) / $bMax) * 16) + 1)); ?>
+                      <span class="bar <?= $i >= 8 ? 'slow ' : '' ?>h-<?= $h ?>"></span>
+                    <?php endfor; ?>
+                  </span>
+                </button>
+                <wa-tooltip for="<?= ib_h($histBtnId) ?>">Frame-time histogram (12 buckets) &mdash; click to expand</wa-tooltip>
               </div>
               <br><span class="mut"><?= ib_h($s['perf_scope']) ?> &middot; <?= (int) $s['frames'] ?>f &middot; spk50:<?= (int) $s['spikes_50ms'] ?> &middot; sim:<?= number_format((float) $s['cpu_sim_avg_ms'], 2) ?>ms</span>
             </td>
@@ -187,6 +199,35 @@
                 aria-expanded="false"
                 aria-controls="<?= ib_h($detailRowId) ?>"
               >JSON</wa-button>
+            </td>
+          </tr>
+          <tr id="<?= ib_h($histRowId) ?>" class="detail-row" hidden>
+            <td colspan="10" class="detail-cell">
+              <div class="detail-panel">
+                <div class="json-actions">
+                  <div class="detail-meta">
+                    <strong>Frame-Time Histogram</strong>
+                    <span>12 buckets &middot; <?= (int) $s['frames'] ?> frames (<?= ib_h($s['perf_scope']) ?>)</span>
+                  </div>
+                  <div class="hist-controls">
+                    <wa-button size="small" variant="brand" appearance="outlined" data-hist-scale="linear" data-hist-target="<?= ib_h($histRowId) ?>">Linear</wa-button>
+                    <wa-button size="small" variant="neutral" appearance="outlined" data-hist-scale="log" data-hist-target="<?= ib_h($histRowId) ?>">Log</wa-button>
+                  </div>
+                </div>
+                <div class="hist-stats">
+                  <span><strong>FPS</strong> <?= number_format($fps, 1) ?> avg / <?= number_format((float) ($s['fps_median'] ?? 0), 1) ?> med / <?= number_format($low1, 1) ?> 1% / <?= number_format((float) ($s['fps_low01'] ?? 0), 1) ?> 0.1%</span>
+                  <span><strong>dt</strong> <?= number_format((float) ($s['avg_dt_ms'] ?? 0), 2) ?>ms avg / <?= number_format((float) ($s['max_dt_ms'] ?? 0), 1) ?>ms max</span>
+                  <span><strong>Spikes</strong> &ge;50ms: <?= (int) $s['spikes_50ms'] ?> / &ge;100ms: <?= (int) ($s['spikes_100ms'] ?? 0) ?></span>
+                  <span><strong>CPU</strong> sim <?= number_format((float) $s['cpu_sim_avg_ms'], 2) ?>ms (max <?= number_format((float) ($s['cpu_sim_max_ms'] ?? 0), 1) ?>) &middot; prep <?= number_format((float) ($s['cpu_prep_avg_ms'] ?? 0), 2) ?>ms &middot; sub <?= number_format((float) ($s['cpu_sub_avg_ms'] ?? 0), 2) ?>ms</span>
+                  <span><strong>Render</strong> <?= number_format((float) ($s['draw_calls_avg'] ?? 0), 1) ?> DC &middot; <?= number_format((int) ($s['triangles_avg'] ?? 0)) ?> tris</span>
+                  <span><strong>Boot</strong> gfx <?= $s['boot_gfx_ms'] !== null ? number_format((float) $s['boot_gfx_ms'], 0) . 'ms' : '--' ?> &middot; world <?= $s['boot_world_ms'] !== null ? number_format((float) $s['boot_world_ms'], 0) . 'ms' : '--' ?> &middot; TTI <?= $s['boot_menu_ms'] !== null ? number_format((float) $s['boot_menu_ms'], 0) . 'ms' : '--' ?> &middot; w2 <?= $s['boot_wave2_ms'] !== null ? number_format((float) $s['boot_wave2_ms'], 0) . 'ms' : '--' ?></span>
+                </div>
+                <div
+                  class="hist-chart"
+                  data-hist-buckets="<?= ib_h(json_encode(array_slice(array_pad(array_map('intval', $buckets), 12, 0), 0, 12))) ?>"
+                  data-hist-frames="<?= (int) $s['frames'] ?>"
+                ></div>
+              </div>
             </td>
           </tr>
           <tr id="<?= ib_h($detailRowId) ?>" class="detail-row" hidden>

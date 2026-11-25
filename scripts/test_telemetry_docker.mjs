@@ -431,7 +431,7 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   const dash = await openSession(
     `${baseUrl}/api/dashboard.php`,
     'docker-e2e-dash',
-    { width: 1280, height: 720, mobile: false, touch: false },
+    { width: 1440, height: 1080, mobile: false, touch: false },
     { urlMatch: 'dashboard.php' }
   );
   await waitUntil(
@@ -474,9 +474,31 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   })()`);
   assert.equal(jsonCheck.opened, true, 'Full-width JSON detail row should open on click');
   assert.ok(jsonCheck.keys >= 20 && jsonCheck.nums >= 10 && jsonCheck.strs >= 5, 'JSON syntax tokens missing');
+  // Click mini histogram button and verify Web Awesome tooltip + full-width SVG chart + Log scale toggle
+  const histCheck = await dash.evalJS(`(() => {
+    const btn = document.querySelector('button[data-toggle-hist]');
+    const hasNativeTitle = btn ? btn.hasAttribute('title') : true;
+    const hasWaTooltip = Boolean(customElements.get('wa-tooltip') && btn && document.querySelector('wa-tooltip[for="' + btn.id + '"]'));
+    btn?.click();
+    const row = document.getElementById(btn?.getAttribute('data-toggle-hist') || '');
+    const logBtn = row?.querySelector('wa-button[data-hist-scale="log"]');
+    logBtn?.click();
+    return {
+      hasNativeTitle,
+      hasWaTooltip,
+      opened: Boolean(row && !row.hidden),
+      bars: row ? row.querySelectorAll('.hist-svg rect').length : 0,
+      mode: row?.querySelector('.hist-chart')?.dataset.histScaleMode || '',
+    };
+  })()`);
+  assert.equal(histCheck.hasNativeTitle, false, 'Histogram trigger must not use ugly native title tooltip');
+  assert.equal(histCheck.hasWaTooltip, true, 'Histogram trigger must attach a registered wa-tooltip');
+  assert.equal(histCheck.opened, true, 'Histogram detail row should open on click');
+  assert.ok(histCheck.bars >= 1, 'Histogram SVG bars missing');
+  assert.equal(histCheck.mode, 'log', 'Histogram Log scale toggle failed');
   assert.equal(dash.errors.length, 0, `Dashboard had console/CSP errors: ${dash.errors.join('; ')}`);
   if (SCREENSHOT_DIR) {
-    await captureScreenshot(dash.call, SCREENSHOT_DIR, 'dashboard_wa_json_open.png');
+    await captureScreenshot(dash.call, SCREENSHOT_DIR, 'dashboard_wa_hist_open.png');
   }
   await dash.close();
   console.log(

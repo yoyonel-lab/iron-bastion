@@ -187,11 +187,99 @@ tr:hover td {
   gap: 5px;
 }
 
+.hist-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
+  border: 1px solid #1d3552;
+  border-radius: 5px;
+  background: #081322;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.hist-btn:hover,
+.hist-btn[aria-expanded='true'] {
+  border-color: #27d7ff;
+  background: rgba(39, 215, 255, 0.1);
+}
+
 .hist {
   display: inline-flex;
   align-items: flex-end;
   gap: 1px;
   height: 18px;
+}
+
+.hist-controls {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.hist-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #040a12;
+  border: 1px solid #172b44;
+  font-size: 11px;
+  color: #b7d3f2;
+}
+
+.hist-stats strong {
+  color: #5ce1ff;
+  margin-right: 4px;
+}
+
+.hist-chart {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.hist-svg {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  height: 225px;
+}
+
+.hist-grid {
+  stroke: #152840;
+  stroke-width: 1;
+}
+
+.hist-axis {
+  fill: #87a2c2;
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.hist-axis-sub {
+  fill: #5f7a9c;
+  font: 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.hist-val {
+  fill: #e5f0ff;
+  font: 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.hist-bar-fast {
+  fill: #27d7ff;
+}
+
+.hist-bar-ok {
+  fill: #34d399;
+}
+
+.hist-bar-warn {
+  fill: #ffb84d;
+}
+
+.hist-bar-slow {
+  fill: #ff5b72;
 }
 
 .hist .bar {
@@ -239,6 +327,10 @@ tr:hover td {
 }
 
 .detail-panel {
+  position: sticky;
+  left: 12px;
+  width: min(100%, calc(100vw - 72px));
+  box-sizing: border-box;
   border: 1px solid #1d3552;
   border-radius: 8px;
   background: #060e19;
