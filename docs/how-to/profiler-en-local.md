@@ -86,7 +86,9 @@ Paramètres URL disponibles en direct après `task play` :
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).
 - `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
-- `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, **vue color-codée Rôles Ombres (`Tous / Occluders / Receivers`) + recensement live des passes**, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*).
+- `?waterReflDebug=1` : affiche le buffer brut des réflexions eau planaires (**`task play:water-reflections`**, commutable via **`F3`** *Water Debug*).
+- `?waterPenDebug=1` : affiche la vue debug pénétration eau & rides analytiques sur grille `4 m` anti-aliasée analytiquement (**`task play:water-penetration`**, commutable via **`F3`** *Water Debug*).
+- `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, **vue color-codée Rôles Ombres (`Tous / Occluders / Receivers`) + recensement live des passes**, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*, grilles lixels anti-aliasées analytiquement).
 
 ### Sondes visuelles, audit VRAM & contrôles formels WebGL2 (`probe:*`, `audit:vram`)
 
@@ -97,8 +99,11 @@ task audit:vram
 # Sonde Ambient Occlusion (Off / Full / Debug sur S1–S3 + 3 Boss, stats bake & Contact AO)
 task probe:ao
 
-# Sonde Hydrodynamique Eau (surface GGX, V-wake Arwing, colliers, splashes 1:1)
+# Sondes Hydrodynamique Eau (surface GGX, réflexions planaires, pénétration/rides & ?waterPenDebug=1)
 task probe:water
+task probe:water-reflections
+task probe:water-penetration
+task perf:water-reflections
 
 # Sonde Ombres Statiques + Boss Low-Poly (Off / On / Debug sur S1–S3 + 3 Boss)
 task probe:shadows
@@ -110,9 +115,11 @@ task probe:shadow-inspector
 task perf:shadow-cache
 task perf:shadow-cache:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
 
-# Lancer le jeu directement en Shadow Inspector F6 ou vue Debug AO
+# Lancer le jeu directement en vues debug (Shadow Inspector F6, AO, Réflexions / Pénétration Eau)
 task play:shadow-debug
 task play:ao
+task play:water-reflections
+task play:water-penetration
 ```
 
 > [!TIP]

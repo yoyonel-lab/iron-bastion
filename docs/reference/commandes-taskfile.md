@@ -10,6 +10,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task play` | Démarrer le serveur HTTP local et ouvrir le jeu |
 | `task play:ao` | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs) |
 | `task play:shadows` | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur) |
+| `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`) |
+| `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`) |
 | `task play:shadow-debug` | Ouvrir le Shadow Inspector in-game `F6` (`?shadowInspector=1&noattract=1`, horloge, 3e caméra, frustums, Depth PiP & Micro-Patchs fullscreen) |
 | `task play:reveal` | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`) |
 | `task bgm` | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`) |
@@ -46,6 +48,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task probe:water` | Sonde formelle WebGL2 (`serve.sh` ISO) : coordonnées, uniforms eau, draw calls et captures PNG S1/S2/S3 |
 | `task probe:water-reflections` | Sonde formelle WebGL2 (`serve.sh` ISO) : réflexions eau planaires (`Off / Half / Full`), optique S1/S2/S3, Photo Orbit `360°`, `?waterReflDebug=1` et captures PNG |
+| `task probe:water-penetration` | Sonde formelle WebGL2 (`serve.sh` ISO) : pénétration eau (`82°`, débris Stencil 1-bit, *Rooster-Tail*, rides, `?waterPenDebug=1`, F3/F2) et captures PNG |
 | `task probe:ao` | Sonde formelle WebGL2 (`serve.sh` ISO) : stats bake AO, Contact AO et captures triples `Off / Full / Debug` S1–S3 |
 | `task probe:roll` | Sonde formelle WebGL2 (`serve.sh` ISO) : inclinaison ailes (`A`/`E`), rétrécissement OBB, double-tap Barrel Roll, motion-vortex + réfraction screen-space & déviation tir |
 | `task probe:shadows` | Sonde formelle WebGL2 (`serve.sh` ISO) : ombres statiques périodiques `355 m`, boss low-poly `1` DC & Poisson stratifié IGN (captures `Off / On / Debug`) |
