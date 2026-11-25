@@ -142,6 +142,8 @@ case "${ACTION}" in
       touch \"\${RELEASES}/${TS}\"
       ln -sfn $(printf '%q' "${REL_BASE}/${TS}") \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
+      # Reload LiteSpeed lsphp workers so PHP OPcache picks up the new symlink target immediately
+      pkill -TERM -u \"\${USER}\" -x lsphp >/dev/null 2>&1 || true
       (ls -1dr \"\${RELEASES}\"/* 2>/dev/null | grep -vxF \"\${RELEASES}/${TS}\" || true) | tail -n +${KEEP_RELEASES} | xargs -r rm -rf
     "
     verify_remote_http
@@ -162,6 +164,7 @@ case "${ACTION}" in
       fi
       ln -sfn \"${REL_BASE}/\${PREV}\" \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
+      pkill -TERM -u \"\${USER}\" -x lsphp >/dev/null 2>&1 || true
       echo \"Rolled back \${CURR} -> \${PREV}\"
     "
     verify_remote_http

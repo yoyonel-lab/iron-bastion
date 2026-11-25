@@ -144,6 +144,7 @@
             $outcome = (string) ($s['last_outcome'] ?? 'ATTRACT_ONLY');
             $outcomeVar = $outcome === 'VICTORY' ? 'success' : ($outcome === 'GAME_OVER' ? 'warning' : 'neutral');
             $preId = 'sess-json-' . (int) $idx;
+            $detailRowId = 'sess-detail-' . (int) $idx;
           ?>
           <tr>
             <td><?= ib_h(substr((string) $s['last_seen_at'], 0, 16)) ?><br><span class="mut"><?= (int) $s['beacons'] ?>b &middot; <?= ib_h($s['last_reason']) ?></span></td>
@@ -178,9 +179,25 @@
             </td>
             <td><?= $errCount > 0 ? '<wa-badge variant="danger" appearance="filled" pill>' . $errCount . '</wa-badge>' : '<span class="mut">0</span>' ?></td>
             <td>
-              <wa-details class="json-details" summary="JSON" appearance="outlined">
+              <wa-button
+                size="small"
+                variant="neutral"
+                appearance="outlined"
+                data-toggle-detail="<?= ib_h($detailRowId) ?>"
+                aria-expanded="false"
+                aria-controls="<?= ib_h($detailRowId) ?>"
+              >JSON</wa-button>
+            </td>
+          </tr>
+          <tr id="<?= ib_h($detailRowId) ?>" class="detail-row" hidden>
+            <td colspan="10" class="detail-cell">
+              <div class="detail-panel">
                 <div class="json-actions">
-                  <wa-copy-button from="<?= ib_h($preId) ?>"></wa-copy-button>
+                  <div class="detail-meta">
+                    <strong>Session</strong>
+                    <code><?= ib_h($s['session_id']) ?></code>
+                    <wa-copy-button from="<?= ib_h($preId) ?>"></wa-copy-button>
+                  </div>
                   <form method="post" class="del-form" data-confirm="Delete this telemetry session?">
                     <input type="hidden" name="action" value="delete">
                     <input type="hidden" name="csrf" value="<?= ib_h($csrfToken) ?>">
@@ -188,8 +205,8 @@
                     <wa-button type="submit" size="small" variant="danger" appearance="outlined">Delete session</wa-button>
                   </form>
                 </div>
-                <pre id="<?= ib_h($preId) ?>" class="json-pre"><?= ib_h((string) json_encode($s, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?></pre>
-              </wa-details>
+                <pre id="<?= ib_h($preId) ?>" class="json-pre" data-json-highlight="1"><?= ib_h((string) json_encode($s, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?></pre>
+              </div>
             </td>
           </tr>
           <?php endforeach; ?>

@@ -224,30 +224,85 @@ tr:hover td {
 .h-16 { height: 16px; }
 .h-17 { height: 17px; }
 
-.json-details {
-  min-width: 110px;
+.detail-row[hidden] {
+  display: none;
+}
+
+.detail-row:hover td {
+  background: transparent;
+}
+
+.detail-cell {
+  padding: 0 12px 14px;
+  white-space: normal;
+  background: #081220;
+}
+
+.detail-panel {
+  border: 1px solid #1d3552;
+  border-radius: 8px;
+  background: #060e19;
+  padding: 12px 14px;
 }
 
 .json-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.detail-meta {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--wa-color-text-quiet);
+}
+
+.detail-meta code {
+  color: #bfe8ff;
+  background: #0d1a2b;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #1d3552;
 }
 
 .json-pre {
   margin: 0;
-  padding: 10px;
-  background: #060e19;
-  border: 1px solid #1d3552;
+  padding: 12px 14px;
+  background: #040a12;
+  border: 1px solid #172b44;
   border-radius: 6px;
-  max-width: 680px;
-  max-height: 360px;
+  width: 100%;
+  max-height: 420px;
   overflow: auto;
   white-space: pre;
-  font-size: 11px;
-  color: #b7d3f2;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #c8ddf5;
+}
+
+.jk {
+  color: #5ce1ff;
+}
+
+.js {
+  color: #7ef5a6;
+}
+
+.jn {
+  color: #ffb84d;
+}
+
+.jb {
+  color: #d49bff;
+  font-weight: 600;
+}
+
+.jp {
+  color: #6f8cad;
 }
 
 .del-form {

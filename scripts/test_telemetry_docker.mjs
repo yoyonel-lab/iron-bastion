@@ -460,9 +460,23 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   await new Promise((r) => setTimeout(r, 300));
   const heading = await dash.evalJS('document.querySelector("h1")?.textContent || ""');
   assert.match(heading, /TELEMETRY DASHBOARD/);
+  // Click JSON toggle button and verify full-width detail row + syntax highlighting spans
+  const jsonCheck = await dash.evalJS(`(() => {
+    const btn = document.querySelector('wa-button[data-toggle-detail]');
+    btn?.click();
+    const row = document.getElementById(btn?.getAttribute('data-toggle-detail') || '');
+    return {
+      opened: Boolean(row && !row.hidden),
+      keys: row ? row.querySelectorAll('.jk').length : 0,
+      nums: row ? row.querySelectorAll('.jn').length : 0,
+      strs: row ? row.querySelectorAll('.js').length : 0,
+    };
+  })()`);
+  assert.equal(jsonCheck.opened, true, 'Full-width JSON detail row should open on click');
+  assert.ok(jsonCheck.keys >= 20 && jsonCheck.nums >= 10 && jsonCheck.strs >= 5, 'JSON syntax tokens missing');
   assert.equal(dash.errors.length, 0, `Dashboard had console/CSP errors: ${dash.errors.join('; ')}`);
   if (SCREENSHOT_DIR) {
-    await captureScreenshot(dash.call, SCREENSHOT_DIR, 'dashboard_wa_live.png');
+    await captureScreenshot(dash.call, SCREENSHOT_DIR, 'dashboard_wa_json_open.png');
   }
   await dash.close();
   console.log(

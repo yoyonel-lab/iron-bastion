@@ -398,6 +398,11 @@ tasks:
     cmds:
       - ./scripts/telemetry_o2switch.sh migrate
 
+  telemetry:serve:
+    desc: Lancer le dashboard télémétrie + jeu en local via Docker php:8.1-apache (live reload sur http://127.0.0.1:8088)
+    cmds:
+      - node ./scripts/serve_telemetry_local.mjs {{.CLI_ARGS}}
+
   test:e2e:telemetry:
     desc: Tester E2E la chaîne télémétrie complète (Chrome WebGL2 + Docker Apache/PHP 8.1 + SQLite + Dashboard CSP + CLI)
     cmds:

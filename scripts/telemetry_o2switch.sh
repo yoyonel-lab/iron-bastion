@@ -40,7 +40,10 @@ case "${ACTION}" in
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "sqlite3 \"\$HOME/iron-bastion-data/telemetry.sqlite\" \".backup '${REMOTE_SNAP}'\""
     trap '"${SSH_CMD[@]}" "${O2SWITCH_HOST}" "rm -f ${REMOTE_SNAP}" >/dev/null 2>&1 || true' EXIT
     REMOTE_ABS="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "echo ${REMOTE_SNAP}")"
-    "${SCP_CMD[@]}" -q "${O2SWITCH_HOST}:${REMOTE_ABS}" "${LOCAL_DB_PATH}"
+    TMP_LOCAL="${LOCAL_DB_PATH}.pull.$$"
+    "${SCP_CMD[@]}" -q "${O2SWITCH_HOST}:${REMOTE_ABS}" "${TMP_LOCAL}"
+    rm -f "${LOCAL_DB_PATH}-wal" "${LOCAL_DB_PATH}-shm"
+    mv -f "${TMP_LOCAL}" "${LOCAL_DB_PATH}"
     chmod 600 "${LOCAL_DB_PATH}"
     echo "Pulled telemetry snapshot -> .telemetry/telemetry.sqlite ($(wc -c < "${LOCAL_DB_PATH}") bytes)"
     ;;
