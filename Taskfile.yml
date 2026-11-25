@@ -243,6 +243,16 @@ tasks:
     cmds:
       - node ./scripts/audit_vram.mjs
 
+  perf:shadow-cache:
+    desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU (Poisson Rad, IGN, DEPTH16 vs DEPTH24) sur Workstation Vulkan
+    cmds:
+      - node ./scripts/bench_shadow_cache.mjs --desktop {{.CLI_ARGS}}
+
+  perf:shadow-cache:adb:
+    desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU sur Android connecté via ADB (Chrome/Brave, Mali-G610)
+    cmds:
+      - node ./scripts/bench_shadow_cache.mjs --adb {{.CLI_ARGS}}
+
   perf:mobile:
     desc: Simuler la cible mobile Redmi Note 13 Pro+ 5G (CPU 4x, DPR 3x, Vulkan GPU + CDP Trace) et profiler CPU/GPU/Audio
     cmds:
