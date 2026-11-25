@@ -3,6 +3,7 @@ import { SUN_DIR, clamp, lerp } from '../core/math.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { isCoarsePointer } from '../core/device.js';
 import { computeMinAreaObb2D, rotateLightBasis } from '../core/shadowFrustumObb.js';
+import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { createBossShadowPass } from './bossShadows.js';
 
 export const CORRIDOR_SHADOW_MIN_Z = -310;
@@ -387,15 +388,6 @@ export function fitCorridorOrthoCamera(
   return { spanU, spanV, texelU, texelV, far: camera.far };
 }
 
-function isOpaqueShadowCasterMesh(obj, skipMaterials) {
-  if (!obj?.isMesh || !obj.geometry?.attributes?.position) return false;
-  const mat = obj.material;
-  if (!mat) return false;
-  if (mat.isShaderMaterial || mat.isMeshBasicMaterial || mat.transparent) return false;
-  if (skipMaterials && skipMaterials.has(mat)) return false;
-  return true;
-}
-
 /**
  * Merges all opaque sub-meshes of a Three.js template hierarchy into a single
  * position-only `BufferGeometry` for 1-draw-call depth-only shadow baking.
@@ -409,7 +401,7 @@ export function buildMergedShadowGeometry(root, { skipMaterials = null } = {}) {
   let totalIndices = 0;
 
   root.traverse((obj) => {
-    if (!isOpaqueShadowCasterMesh(obj, skipMaterials)) return;
+    if (!isOpaqueCasterMaterial(obj, skipMaterials)) return;
     const pos = obj.geometry.attributes.position;
     const idx = obj.geometry.index;
     const relMat = new THREE.Matrix4().multiplyMatrices(invRoot, obj.matrixWorld);

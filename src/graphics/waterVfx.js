@@ -3,6 +3,7 @@ import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { computeWakeSpeedProfile, getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { SHARED_WATER_UNIFORMS, createRadialCollarGeometry } from './waterShaders.js';
+import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 
 const ARWING_SCALE = 0.68;
 const MAX_MIST_SLOTS = 96;
@@ -88,7 +89,7 @@ const VWAKE_VERT = `
   uniform float uSpeedLength;
   varying vec2 vUv;
   varying float vIntensity;
-  varying float vWorldZ;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
 
   void main() {
@@ -108,7 +109,7 @@ const VWAKE_VERT = `
     float ridgeLift = sin(u * 3.1415926) * (1.0 - v * 0.55) * 0.65 * inten * uSpeedHeight;
 
     vec3 worldPos = vec3(origin.x + xOff, origin.y + 0.14 + ridgeLift, origin.z + zOff);
-    vWorldZ = worldPos.z;
+    vWorldPos = worldPos;
     vec4 mvPos = viewMatrix * vec4(worldPos, 1.0);
     vHorizonDist = length(mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
@@ -124,8 +125,9 @@ const VWAKE_FRAG = `
   uniform float uFogFar;
   varying vec2 vUv;
   varying float vIntensity;
-  varying float vWorldZ;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${STATIC_SHADOW_FRAG_PARS}
 
   void main() {
     if (vIntensity <= 0.01) discard;
@@ -133,7 +135,7 @@ const VWAKE_FRAG = `
     float v = vUv.y;
 
     // Leading V-blade white ridge + dark inner trough + lacy trailing outer wake
-    float zFlow = (vWorldZ - uScrollZ) * 0.085 - uTime * 0.55;
+    float zFlow = (vWorldPos.z - uScrollZ) * 0.085 - uTime * 0.55;
     vec2 fUvA = vec2(u * 1.8, v * 3.2 - uTime * 3.8);
     vec2 fUvB = vec2(u * 2.9 + 0.27, zFlow * 0.72);
     vec4 fA = texture2D(uFoamTex, fUvA);
@@ -161,9 +163,14 @@ const VWAKE_FRAG = `
     vec3 brightFoam = vec3(1.08, 1.18, 1.24);
     vec3 col = mix(darkTrough, aquaSheen, smoothstep(0.04, 0.38, foamMask));
     col = mix(col, brightFoam, smoothstep(0.24, 0.72, foamMask + bladeCore * 0.42));
+    float vfxShadow = evalStaticShadowFactor(vWorldPos, vec3(0.0, 1.0, 0.0), vHorizonDist);
+    col *= mix(0.55, 1.0, vfxShadow);
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     col = mix(col, uFogColor, fogF);
+    if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+      col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
 `;
@@ -174,7 +181,7 @@ const ENEMY_WAKE_VERT = `
   varying vec2 vUv;
   varying float vIntensity;
   varying float vBiome;
-  varying float vWorldZ;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
 
   void main() {
@@ -196,7 +203,7 @@ const ENEMY_WAKE_VERT = `
 
     vec3 localPos = vec3(xOff, 0.14 + ridgeLift, zOff);
     vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
-    vWorldZ = worldPos.z;
+    vWorldPos = worldPos.xyz;
     vec4 mvPos = viewMatrix * worldPos;
     vHorizonDist = length(mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
@@ -213,15 +220,16 @@ const ENEMY_WAKE_FRAG = `
   varying vec2 vUv;
   varying float vIntensity;
   varying float vBiome;
-  varying float vWorldZ;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${STATIC_SHADOW_FRAG_PARS}
 
   void main() {
     if (vIntensity <= 0.01) discard;
     float u = vUv.x;
     float v = vUv.y;
 
-    float zFlow = (vWorldZ - uScrollZ) * 0.095 - uTime * 0.6;
+    float zFlow = (vWorldPos.z - uScrollZ) * 0.095 - uTime * 0.6;
     vec2 fUvA = vec2(u * 1.9, v * 3.0 - uTime * 3.6);
     vec2 fUvB = vec2(u * 3.1 + 0.31, zFlow * 0.78);
     vec4 fA = texture2D(uFoamTex, fUvA);
@@ -248,9 +256,14 @@ const ENEMY_WAKE_FRAG = `
     vec3 brightFoam = vec3(1.10, 1.19, 1.25);
     vec3 col = mix(darkTrough, aquaSheen, smoothstep(0.04, 0.38, foamMask));
     col = mix(col, brightFoam, smoothstep(0.22, 0.70, foamMask + bladeCore * 0.44));
+    float vfxShadow = evalStaticShadowFactor(vWorldPos, vec3(0.0, 1.0, 0.0), vHorizonDist);
+    col *= mix(0.55, 1.0, vfxShadow);
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     col = mix(col, uFogColor, fogF);
+    if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+      col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
 `;
@@ -261,6 +274,7 @@ const MIST_VERT = `
   varying float vAlpha;
   varying float vSeed;
   varying float vTint;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
 
   void main() {
@@ -280,6 +294,7 @@ const MIST_VERT = `
       position.x * s + position.y * c
     ) * vec2(scaleX, scaleY);
 
+    vWorldPos = centerWorld.xyz + vec3(0.0, max(0.0, localQuad.y), 0.0);
     vec4 mvCenter = viewMatrix * centerWorld;
     mvCenter.xy += localQuad;
     vHorizonDist = length(mvCenter.xyz);
@@ -296,7 +311,9 @@ const MIST_FRAG = `
   varying float vAlpha;
   varying float vSeed;
   varying float vTint;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${STATIC_SHADOW_FRAG_PARS}
 
   void main() {
     if (vAlpha <= 0.008) discard;
@@ -314,9 +331,14 @@ const MIST_FRAG = `
     vec3 shadowCol = mix(vec3(0.42, 0.74, 0.88), vec3(0.46, 0.78, 0.76), vTint);
     vec3 litCol = vec3(1.16, 1.24, 1.30);
     vec3 col = mix(shadowCol, litCol, smoothstep(0.10, 0.76, vUv.y * 0.58 + detail.r * 0.45 + fine.r * 0.25));
+    float vfxShadow = evalStaticShadowFactor(vWorldPos, vec3(0.0, 1.0, 0.0), vHorizonDist);
+    col *= mix(0.55, 1.0, vfxShadow);
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     col = mix(col, uFogColor, fogF);
+    if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+      col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
 `;
@@ -395,6 +417,7 @@ const SPLASH_COL_VERT = `
   varying vec2 vUv;
   varying float vLife;
   varying float vSeed;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
 
   void main() {
@@ -426,6 +449,7 @@ const SPLASH_COL_VERT = `
     vec3 p = vec3(rotXZ.x * spreadMul, max(0.0, position.y * heightMul - tipSag), rotXZ.y * spreadMul);
 
     vec4 worldPos = modelMatrix * instanceMatrix * vec4(p, 1.0);
+    vWorldPos = worldPos.xyz;
     vec4 mvPos = viewMatrix * worldPos;
     vHorizonDist = length(mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
@@ -442,7 +466,9 @@ const SPLASH_COL_FRAG = `
   varying vec2 vUv;
   varying float vLife;
   varying float vSeed;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${STATIC_SHADOW_FRAG_PARS}
 
   void main() {
     if (vLife <= 0.004 || vLife >= 0.995) discard;
@@ -485,9 +511,14 @@ const SPLASH_COL_FRAG = `
     float foamLevel = clamp(v * 0.58 + fineStreaks * 0.52 + sA.r * 0.35 + tipDroplets * 0.5, 0.0, 1.0);
     vec3 col = mix(waterCore, midFoam, smoothstep(0.08, 0.42, foamLevel));
     col = mix(col, sunlitCrest, smoothstep(0.34, 0.78, foamLevel));
+    float vfxShadow = evalStaticShadowFactor(vWorldPos, vec3(0.0, 1.0, 0.0), vHorizonDist);
+    col *= mix(0.55, 1.0, vfxShadow);
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     col = mix(col, uFogColor, fogF);
+    if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+      col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
 `;
@@ -498,6 +529,7 @@ const SPLASH_RING_VERT = `
   varying float vLife;
   varying float vSeed;
   varying float vBiome;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
 
   void main() {
@@ -513,6 +545,7 @@ const SPLASH_RING_VERT = `
     vec3 p = vec3(position.x * expand, 0.0, -position.y * expand);
     vec4 worldPos = modelMatrix * instanceMatrix * vec4(p, 1.0);
     worldPos.y += 0.14;
+    vWorldPos = worldPos.xyz;
     vec4 mvPos = viewMatrix * worldPos;
     vHorizonDist = length(mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
@@ -529,7 +562,9 @@ const SPLASH_RING_FRAG = `
   varying float vLife;
   varying float vSeed;
   varying float vBiome;
+  varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${STATIC_SHADOW_FRAG_PARS}
 
   void main() {
     if (vLife >= 0.995) discard;
@@ -556,9 +591,14 @@ const SPLASH_RING_FRAG = `
     vec3 haloCol = mix(vec3(0.08, 0.58, 0.68), vec3(0.12, 0.66, 0.56), vBiome);
     vec3 whiteFoam = vec3(1.16, 1.24, 1.30);
     vec3 col = mix(haloCol, whiteFoam, smoothstep(0.12, 0.58, foam + outerCrest * 0.45));
+    float vfxShadow = evalStaticShadowFactor(vWorldPos, vec3(0.0, 1.0, 0.0), vHorizonDist);
+    col *= mix(0.55, 1.0, vfxShadow);
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     col = mix(col, uFogColor, fogF);
+    if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+      col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
 `;
@@ -625,6 +665,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
     uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
   };
+  bindStaticShadowUniforms(wakeUniforms);
   const wakeMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -636,7 +677,7 @@ export function createWaterVfx(scene, textures, settings = null) {
     vertexShader: VWAKE_VERT,
     fragmentShader: VWAKE_FRAG,
   });
-  wakeMat.customProgramCacheKey = () => 'arwing-vwake-v1';
+  wakeMat.customProgramCacheKey = () => 'arwing-vwake-v2';
   const wakeMesh = new THREE.Mesh(wakeGeo, wakeMat);
   wakeMesh.frustumCulled = false;
   wakeMesh.visible = false;
@@ -650,6 +691,15 @@ export function createWaterVfx(scene, textures, settings = null) {
   enemyWakeMetaAttr.setUsage(THREE.DynamicDrawUsage);
   enemyWakeGeo.setAttribute('aEnemyWakeMeta', enemyWakeMetaAttr);
 
+  const enemyWakeUniforms = {
+    uTime: SHARED_WATER_UNIFORMS.uTime,
+    uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uFoamTex: { value: foamTex },
+    uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
+    uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
+    uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+  };
+  bindStaticShadowUniforms(enemyWakeUniforms);
   const enemyWakeMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -657,18 +707,11 @@ export function createWaterVfx(scene, textures, settings = null) {
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-    uniforms: {
-      uTime: SHARED_WATER_UNIFORMS.uTime,
-      uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
-      uFoamTex: { value: foamTex },
-      uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
-      uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
-      uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
-    },
+    uniforms: enemyWakeUniforms,
     vertexShader: ENEMY_WAKE_VERT,
     fragmentShader: ENEMY_WAKE_FRAG,
   });
-  enemyWakeMat.customProgramCacheKey = () => 'enemy-vwake-inst-v1';
+  enemyWakeMat.customProgramCacheKey = () => 'enemy-vwake-inst-v2';
   const enemyWakeInst = new THREE.InstancedMesh(enemyWakeGeo, enemyWakeMat, MAX_ENEMY_WAKES);
   enemyWakeInst.count = 0;
   enemyWakeInst.visible = false;
@@ -683,19 +726,21 @@ export function createWaterVfx(scene, textures, settings = null) {
   mistMetaAttr.setUsage(THREE.DynamicDrawUsage);
   mistGeo.setAttribute('aMistMeta', mistMetaAttr);
 
+  const mistUniforms = {
+    uFoamTex: { value: foamTex },
+    uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
+    uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
+    uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+  };
+  bindStaticShadowUniforms(mistUniforms);
   const mistMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: {
-      uFoamTex: { value: foamTex },
-      uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
-      uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
-      uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
-    },
+    uniforms: mistUniforms,
     vertexShader: MIST_VERT,
     fragmentShader: MIST_FRAG,
   });
-  mistMat.customProgramCacheKey = () => 'water-mist-puff-v1';
+  mistMat.customProgramCacheKey = () => 'water-mist-puff-v2';
   const mistInst = new THREE.InstancedMesh(mistGeo, mistMat, MAX_MIST_SLOTS);
   mistInst.count = 0;
   mistInst.visible = false;
@@ -711,22 +756,24 @@ export function createWaterVfx(scene, textures, settings = null) {
   splashColGeo.setAttribute('aSplashMeta', splashColMetaAttr);
 
   const splashBiomeUniform = { value: 0 };
+  const splashColUniforms = {
+    uTime: SHARED_WATER_UNIFORMS.uTime,
+    uBiomeMix: splashBiomeUniform,
+    uFoamTex: { value: foamTex },
+    uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
+    uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
+    uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+  };
+  bindStaticShadowUniforms(splashColUniforms);
   const splashColMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    uniforms: {
-      uTime: SHARED_WATER_UNIFORMS.uTime,
-      uBiomeMix: splashBiomeUniform,
-      uFoamTex: { value: foamTex },
-      uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
-      uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
-      uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
-    },
+    uniforms: splashColUniforms,
     vertexShader: SPLASH_COL_VERT,
     fragmentShader: SPLASH_COL_FRAG,
   });
-  splashColMat.customProgramCacheKey = () => 'water-splash-col-v1';
+  splashColMat.customProgramCacheKey = () => 'water-splash-col-v2';
   const splashColInst = new THREE.InstancedMesh(splashColGeo, splashColMat, MAX_SPLASH_SLOTS);
   splashColInst.count = 0;
   splashColInst.visible = false;
@@ -740,6 +787,14 @@ export function createWaterVfx(scene, textures, settings = null) {
   splashRingMetaAttr.setUsage(THREE.DynamicDrawUsage);
   splashRingGeo.setAttribute('aRingMeta', splashRingMetaAttr);
 
+  const splashRingUniforms = {
+    uTime: SHARED_WATER_UNIFORMS.uTime,
+    uFoamTex: { value: foamTex },
+    uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
+    uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
+    uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
+  };
+  bindStaticShadowUniforms(splashRingUniforms);
   const splashRingMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -747,17 +802,11 @@ export function createWaterVfx(scene, textures, settings = null) {
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
-    uniforms: {
-      uTime: SHARED_WATER_UNIFORMS.uTime,
-      uFoamTex: { value: foamTex },
-      uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
-      uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
-      uFogFar: SHARED_WATER_UNIFORMS.uFogFar,
-    },
+    uniforms: splashRingUniforms,
     vertexShader: SPLASH_RING_VERT,
     fragmentShader: SPLASH_RING_FRAG,
   });
-  splashRingMat.customProgramCacheKey = () => 'water-splash-ring-v1';
+  splashRingMat.customProgramCacheKey = () => 'water-splash-ring-v2';
   const splashRingInst = new THREE.InstancedMesh(splashRingGeo, splashRingMat, MAX_SPLASH_SLOTS);
   splashRingInst.count = 0;
   splashRingInst.visible = false;
