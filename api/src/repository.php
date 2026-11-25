@@ -126,8 +126,7 @@ function ib_upsert_session(PDO $pdo, array $row): void {
         audio_dropped_voices = MAX(sessions.audio_dropped_voices, excluded.audio_dropped_voices),
         js_errors = MAX(sessions.js_errors, excluded.js_errors),
         webgl_context_lost = MAX(sessions.webgl_context_lost, excluded.webgl_context_lost),
-        last_error = CASE WHEN excluded.last_error != "" THEN excluded.last_error ELSE sessions.last_error END,
-        raw_json = excluded.raw_json';
+        last_error = CASE WHEN excluded.last_error != "" THEN excluded.last_error ELSE sessions.last_error END';
 
     $params = [':first_seen_at' => $nowIso, ':last_seen_at' => $nowIso];
     foreach ($row as $k => $v) {

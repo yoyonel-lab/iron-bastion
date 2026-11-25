@@ -1,7 +1,6 @@
--- Iron Bastion anonymous telemetry SQLite schema (WAL mode).
--- Loaded once when initializing a new database (not executed on every request).
+-- Migration 003: Drop redundant raw_json column via atomic table rebuild (SQLite 3.26+ compatible).
 
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE sessions_v3 (
     session_id TEXT PRIMARY KEY,
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
@@ -104,17 +103,54 @@ CREATE TABLE IF NOT EXISTS sessions (
 
     js_errors INTEGER NOT NULL DEFAULT 0,
     webgl_context_lost INTEGER NOT NULL DEFAULT 0,
-    last_error TEXT NOT NULL DEFAULT '',
-    raw_json TEXT NOT NULL DEFAULT '{}'
+    last_error TEXT NOT NULL DEFAULT ''
 );
+
+INSERT INTO sessions_v3 (
+    session_id, first_seen_at, last_seen_at, beacons, last_reason, ref,
+    device_type, platform, platform_version, device_model, browser, browser_version, cpu_arch,
+    gpu_vendor, gpu_renderer, has_gpu_timer, has_parallel_compile, max_texture_size,
+    gl_max_samples, gl_aniso_max, gl_float_rt,
+    screen_w, screen_h, viewport_w, viewport_h, dpr, fbo_w, fbo_h, orientation,
+    cpu_cores, device_memory_gb, coarse_pointer,
+    net_type, net_rtt_ms, battery_pct, battery_charging, js_heap_mb,
+    preset_init, preset_current, res_scale_init, res_scale_current, res_scale_min, res_scale_drops,
+    dpr_cap, msaa, static_shadow_mode, fps_floor, auto_fire,
+    boot_gfx_ms, boot_world_ms, boot_menu_ms, boot_wave2_ms, boot_first_play_ms,
+    perf_scope, frames, fps_avg, fps_median, fps_low1, fps_low01, avg_dt_ms, max_dt_ms,
+    spikes_50ms, spikes_100ms, cpu_sim_avg_ms, cpu_sim_max_ms, cpu_prep_avg_ms, cpu_sub_avg_ms,
+    gpu_avg_ms, gpu_max_ms, draw_calls_avg, triangles_avg, buckets_json,
+    page_sec, playing_sec, runs_started, retries, max_level, max_phase, max_fsm_state,
+    best_score, last_score, last_outcome, inputs_csv, photo_opened, settings_opened,
+    enemies_killed, bosses_defeated, deaths,
+    audio_state, audio_sample_rate, audio_latency_ms, audio_peak_voices, audio_dropped_voices,
+    js_errors, webgl_context_lost, last_error
+)
+SELECT
+    session_id, first_seen_at, last_seen_at, beacons, last_reason, ref,
+    device_type, platform, platform_version, device_model, browser, browser_version, cpu_arch,
+    gpu_vendor, gpu_renderer, has_gpu_timer, has_parallel_compile, max_texture_size,
+    gl_max_samples, gl_aniso_max, gl_float_rt,
+    screen_w, screen_h, viewport_w, viewport_h, dpr, fbo_w, fbo_h, orientation,
+    cpu_cores, device_memory_gb, coarse_pointer,
+    net_type, net_rtt_ms, battery_pct, battery_charging, js_heap_mb,
+    preset_init, preset_current, res_scale_init, res_scale_current, res_scale_min, res_scale_drops,
+    dpr_cap, msaa, static_shadow_mode, fps_floor, auto_fire,
+    boot_gfx_ms, boot_world_ms, boot_menu_ms, boot_wave2_ms, boot_first_play_ms,
+    perf_scope, frames, fps_avg, fps_median, fps_low1, fps_low01, avg_dt_ms, max_dt_ms,
+    spikes_50ms, spikes_100ms, cpu_sim_avg_ms, cpu_sim_max_ms, cpu_prep_avg_ms, cpu_sub_avg_ms,
+    gpu_avg_ms, gpu_max_ms, draw_calls_avg, triangles_avg, buckets_json,
+    page_sec, playing_sec, runs_started, retries, max_level, max_phase, max_fsm_state,
+    best_score, last_score, last_outcome, inputs_csv, photo_opened, settings_opened,
+    enemies_killed, bosses_defeated, deaths,
+    audio_state, audio_sample_rate, audio_latency_ms, audio_peak_voices, audio_dropped_voices,
+    js_errors, webgl_context_lost, last_error
+FROM sessions;
+
+DROP TABLE sessions;
+ALTER TABLE sessions_v3 RENAME TO sessions;
 
 CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_device ON sessions(device_type, last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_ref ON sessions(ref);
 CREATE INDEX IF NOT EXISTS idx_sessions_gpu ON sessions(gpu_renderer);
-
-CREATE TABLE IF NOT EXISTS rate_limit (
-    ip_hash TEXT PRIMARY KEY,
-    window_start INTEGER NOT NULL,
-    hits INTEGER NOT NULL DEFAULT 1
-);

@@ -217,7 +217,6 @@ function ib_validate_and_normalize_payload(array $data): ?array {
         }
     }
     $row['inputs_csv'] = implode(',', $inputs);
-    $row['raw_json'] = json_encode($row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
 
     return $row;
 }

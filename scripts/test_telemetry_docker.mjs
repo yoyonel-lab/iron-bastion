@@ -154,7 +154,9 @@ function assertPhpLintInContainer(containerName) {
   const files = [
     'api/telemetry.php',
     'api/dashboard.php',
+    'api/migrate.php',
     'api/src/db.php',
+    'api/src/migrator.php',
     'api/src/validator.php',
     'api/src/repository.php',
     'api/src/analytics.php',
@@ -170,7 +172,12 @@ function assertPhpLintInContainer(containerName) {
 }
 
 async function assertHtaccessSecurity(baseUrl) {
-  for (const blocked of ['/api/src/db.php', '/api/views/dashboard.php', '/api/schema.sql']) {
+  for (const blocked of [
+    '/api/src/db.php',
+    '/api/views/dashboard.php',
+    '/api/migrations/001_initial_schema.sql',
+    '/api/migrate.php',
+  ]) {
     const res = await fetch(`${baseUrl}${blocked}`, { redirect: 'manual' });
     assert.equal(res.status, 403, `Expected 403 for ${blocked}, got ${res.status}`);
   }
@@ -178,7 +185,7 @@ async function assertHtaccessSecurity(baseUrl) {
     const res = await fetch(`${baseUrl}${pub}`);
     assert.equal(res.status, 200, `Expected 200 for ${pub}, got ${res.status}`);
   }
-  console.log('✔ Apache .htaccess isolation PASS (src/views/schema=403, assets=200)');
+  console.log('✔ Apache .htaccess isolation PASS (src/views/migrations/migrate.php=403, assets=200)');
 }
 
 async function assertTelemetryEndpointValidation(baseUrl) {
@@ -280,6 +287,7 @@ async function assertDashboardAuthCspExportsDelete(baseUrl, token) {
   assert.equal(parsed.sessions[0].beacons, 2);
   assert.equal(parsed.sessions[0].best_score, 42100);
   assert.equal(parsed.sessions[0].res_scale_min, 60);
+  assert.equal('raw_json' in parsed.sessions[0], false, 'raw_json must be dropped by migration 003');
 
   // CSV export with formula injection neutralization
   const csvRes = await fetch(`${baseUrl}/api/dashboard.php?format=csv`, {
@@ -318,15 +326,39 @@ async function assertDashboardAuthCspExportsDelete(baseUrl, token) {
 }
 
 async function assertHardeningControls(baseUrl, containerName) {
-  // Verify v1 -> v2 schema migration preserves pre-existing sessions
+  // Verify legacy v1 (with raw_json, no schema_migrations) migrates cleanly through 001 -> 002 -> 003 with backup & idempotency
   const migrated = execDocker([
     'exec',
     containerName,
-    'php',
-    '-r',
-    'require "/var/www/html/api/src/db.php"; $d="/tmp/mig_test"; @mkdir($d,0700,true); $raw=new PDO("sqlite:$d/telemetry.sqlite"); $raw->exec("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, first_seen_at TEXT, last_seen_at TEXT, gpu_renderer TEXT); INSERT INTO sessions VALUES (\'legacy_1\',\'2026-11-25T10:00:00Z\',\'2026-11-25T10:00:00Z\',\'LegacyGPU\');"); unset($raw); $p=ib_open_db($d); $v=(int)$p->query("PRAGMA user_version")->fetchColumn(); $r=$p->query("SELECT session_id, browser_version, cpu_arch, battery_pct FROM sessions WHERE session_id=\'legacy_1\'")->fetch(); echo "$v:" . $r["session_id"] . ":" . (int)array_key_exists("js_heap_mb", $p->query("SELECT * FROM sessions LIMIT 1")->fetch());',
+    'bash',
+    '-lc',
+    `
+      set -euo pipefail
+      D="/tmp/mig_test"
+      rm -rf "$D" && mkdir -p "$D"
+      php <<'PHP'
+<?php
+$p = new PDO("sqlite:/tmp/mig_test/telemetry.sqlite");
+$p->exec(file_get_contents("/var/www/html/api/migrations/001_initial_schema.sql"));
+$p->prepare("INSERT INTO sessions (session_id,first_seen_at,last_seen_at,gpu_renderer,raw_json) VALUES (?,?,?,?,?)")
+  ->execute(["legacy_1", "2026-11-25T10:00:00Z", "2026-11-25T10:00:00Z", "LegacyGPU", "{}"]);
+PHP
+      IB_TELEMETRY_DATA_DIR="$D" php /var/www/html/api/migrate.php up >/dev/null
+      IB_TELEMETRY_DATA_DIR="$D" php /var/www/html/api/migrate.php up | grep -q "Up to date"
+      IB_TELEMETRY_DATA_DIR="$D" php /var/www/html/api/migrate.php status | grep -q "003_drop_raw_json.sql"
+      ls "$D"/telemetry.pre-migrate-*.sqlite.bak >/dev/null
+      php <<'PHP'
+<?php
+$p = new PDO("sqlite:/tmp/mig_test/telemetry.sqlite");
+$v = (int) $p->query("PRAGMA user_version")->fetchColumn();
+$row = $p->query("SELECT * FROM sessions WHERE session_id='legacy_1'")->fetch(PDO::FETCH_ASSOC);
+$hasV2 = array_key_exists("js_heap_mb", $row) ? 1 : 0;
+$hasRaw = array_key_exists("raw_json", $row) ? 1 : 0;
+echo $v . ":" . $row["gpu_renderer"] . ":" . $hasV2 . ":" . $hasRaw;
+PHP
+    `,
   ]);
-  assert.equal(migrated, '2:legacy_1:1', `Expected v1->v2 migration 2:legacy_1:1, got ${migrated}`);
+  assert.equal(migrated, '3:LegacyGPU:1:0', `Expected v1->v3 migration 3:LegacyGPU:1:0, got ${migrated}`);
 
   // Verify FIFO session pruning cap (maxRows=10 with 12 synthetic rows -> 10 kept)
   const pruned = execDocker([

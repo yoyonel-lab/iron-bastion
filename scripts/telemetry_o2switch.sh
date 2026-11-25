@@ -61,8 +61,14 @@ case "${ACTION}" in
     echo "Access Token  : ${TOKEN}"
     echo "(Stored remotely in \$HOME/iron-bastion-data/dashboard.token, chmod 600)"
     ;;
+  migrate-status)
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" 'php public_html/iron-bastion/api/migrate.php status'
+    ;;
+  migrate)
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" 'php public_html/iron-bastion/api/migrate.php up'
+    ;;
   *)
-    echo "Usage: $0 {pull|init-token [--rotate]}" >&2
+    echo "Usage: $0 {pull|init-token [--rotate]|migrate|migrate-status}" >&2
     exit 1
     ;;
 esac

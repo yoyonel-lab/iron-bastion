@@ -1,15 +1,15 @@
 Options -Indexes
 
-# Block direct HTTP access to internal PHP modules, templates, SQL schema, and DB/token files
+# Block direct HTTP access to internal PHP modules, templates, SQL migrations, CLI runner, and DB/token files
 <IfModule mod_rewrite.c>
   RewriteEngine On
-  RewriteRule ^(src|views)(/|$) - [F,L]
-  RewriteRule ^schema\.sql$ - [F,L]
+  RewriteRule ^(src|views|migrations)(/|$) - [F,L]
+  RewriteRule ^migrate\.php$ - [F,L]
   RewriteCond %{HTTP:Authorization} .
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 </IfModule>
 
-<FilesMatch "\.(sql|sqlite|sqlite3|db|token|log)$">
+<FilesMatch "\.(sql|sqlite|sqlite3|db|token|log|bak)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

@@ -161,7 +161,7 @@
           <td>
             <details>
               <summary>JSON</summary>
-              <pre><?= ib_h($s['raw_json']) ?></pre>
+              <pre><?= ib_h((string) json_encode($s, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?></pre>
               <form method="post" class="del-form" data-confirm="Delete this telemetry session?">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="csrf" value="<?= ib_h($csrfToken) ?>">

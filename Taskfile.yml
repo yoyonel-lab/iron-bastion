@@ -388,6 +388,16 @@ tasks:
     cmds:
       - node ./scripts/telemetry_report.mjs {{.CLI_ARGS}}
 
+  telemetry:migrate:status:
+    desc: Afficher l'état des migrations SQLite télémétrie sur o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh migrate-status
+
+  telemetry:migrate:
+    desc: Appliquer les migrations SQLite télémétrie en attente sur o2switch (avec backup automatique)
+    cmds:
+      - ./scripts/telemetry_o2switch.sh migrate
+
   test:e2e:telemetry:
     desc: Tester E2E la chaîne télémétrie complète (Chrome WebGL2 + Docker Apache/PHP 8.1 + SQLite + Dashboard CSP + CLI)
     cmds:
