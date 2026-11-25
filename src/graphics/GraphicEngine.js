@@ -730,7 +730,7 @@ export function createGraphicEngine({
   orbitControls.maxDistance = 95;
   orbitControls.enabled = false;
 
-  const textures = buildTextures();
+  const textures = buildTextures({ size: settings?.preset === 'MOBILE' ? 128 : 256 });
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
 

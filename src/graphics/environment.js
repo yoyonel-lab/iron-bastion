@@ -27,8 +27,9 @@ function samplePerlinPeriodic(x, y, period, lut) {
   const ux = fx * fx * (3 - 2 * fx);
   const uy = fy * fy * (3 - 2 * fy);
 
-  const px0 = ((ix % period) + period) % period;
-  const py0 = ((iy % period) + period) % period;
+  const isPow2 = (period & (period - 1)) === 0;
+  const px0 = isPow2 ? ix & (period - 1) : ((ix % period) + period) % period;
+  const py0 = isPow2 ? iy & (period - 1) : ((iy % period) + period) % period;
   const px1 = px0 + 1 === period ? 0 : px0 + 1;
   const py1 = py0 + 1 === period ? 0 : py0 + 1;
 
@@ -115,8 +116,9 @@ function buildCloudNoiseTexture(size = 512) {
  * GGX sun-glitter cerulean ocean.
  */
 export function createEnvironment(scene, renderer, textures, settings) {
-  const cloudTex = buildCloudNoiseTexture(512);
-  const horizonTex = buildHorizonPanoramaTexture(1024, 128);
+  const isMobile = settings?.preset === 'MOBILE';
+  const cloudTex = buildCloudNoiseTexture(isMobile ? 256 : 512);
+  const horizonTex = buildHorizonPanoramaTexture(isMobile ? 512 : 1024, isMobile ? 64 : 128);
   const skyUniforms = {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },

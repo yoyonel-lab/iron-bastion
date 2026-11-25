@@ -40,9 +40,10 @@ export function perlin1D(x) {
 }
 
 const _tileHashCache = new Map();
+const _tileHashFast = [];
 
 function getTileHashLut(period) {
-  let lut = _tileHashCache.get(period);
+  let lut = period < 256 ? _tileHashFast[period] : _tileHashCache.get(period);
   if (lut) return lut;
   lut = new Float32Array(period * period);
   for (let b = 0; b < period; b++) {
@@ -52,7 +53,8 @@ function getTileHashLut(period) {
       lut[row + a] = s - Math.floor(s);
     }
   }
-  _tileHashCache.set(period, lut);
+  if (period < 256) _tileHashFast[period] = lut;
+  else _tileHashCache.set(period, lut);
   return lut;
 }
 
@@ -60,8 +62,9 @@ function getTileHashLut(period) {
 export function tileNoise2D(x, y, period) {
   const flX = Math.floor(x);
   const flY = Math.floor(y);
-  const xi = ((flX % period) + period) % period;
-  const yi = ((flY % period) + period) % period;
+  const isPow2 = (period & (period - 1)) === 0;
+  const xi = isPow2 ? flX & (period - 1) : ((flX % period) + period) % period;
+  const yi = isPow2 ? flY & (period - 1) : ((flY % period) + period) % period;
   const x1 = xi + 1 === period ? 0 : xi + 1;
   const y1 = yi + 1 === period ? 0 : yi + 1;
   const fx = x - flX;
@@ -71,8 +74,10 @@ export function tileNoise2D(x, y, period) {
   const lut = getTileHashLut(period);
   const row0 = yi * period;
   const row1 = y1 * period;
-  const n0 = lut[row0 + xi] + (lut[row0 + x1] - lut[row0 + xi]) * ux;
-  const n1 = lut[row1 + xi] + (lut[row1 + x1] - lut[row1 + xi]) * ux;
+  const n00 = lut[row0 + xi];
+  const n10 = lut[row1 + xi];
+  const n0 = n00 + (lut[row0 + x1] - n00) * ux;
+  const n1 = n10 + (lut[row1 + x1] - n10) * ux;
   return n0 + (n1 - n0) * uy;
 }
 

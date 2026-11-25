@@ -26,7 +26,7 @@ export function createSobelTextures(heightField, size, strength = 2.4, { include
       const dy = bl + 2 * b + br - (tl + 2 * t + tr);
       const nx = -dx * strength;
       const ny = -dy * strength;
-      const invLen = 1.0 / Math.hypot(nx, ny, 1.0);
+      const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + 1.0);
 
       const idx = (y * size + x) * 4;
       normData[idx] = Math.round((nx * invLen * 0.5 + 0.5) * 255);
@@ -358,25 +358,30 @@ function sampleTileableWorleyEdge(u, v, cells, pts) {
   const iy = Math.floor(gy);
   const fx = gx - ix;
   const fy = gy - iy;
-  let f1 = 9.0;
-  let f2 = 9.0;
+  let f1Sq = 81.0;
+  let f2Sq = 81.0;
   for (let oy = -1; oy <= 1; oy++) {
-    const cy = (((iy + oy) % cells) + cells) % cells;
+    let cy = iy + oy;
+    if (cy < 0) cy += cells;
+    else if (cy >= cells) cy -= cells;
+    const rowOff = cy * cells;
     for (let ox = -1; ox <= 1; ox++) {
-      const cx = (((ix + ox) % cells) + cells) % cells;
-      const off = (cy * cells + cx) * 2;
+      let cx = ix + ox;
+      if (cx < 0) cx += cells;
+      else if (cx >= cells) cx -= cells;
+      const off = (rowOff + cx) * 2;
       const dx = ox + pts[off] - fx;
       const dy = oy + pts[off + 1] - fy;
-      const d = Math.hypot(dx, dy);
-      if (d < f1) {
-        f2 = f1;
-        f1 = d;
-      } else if (d < f2) {
-        f2 = d;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < f1Sq) {
+        f2Sq = f1Sq;
+        f1Sq = d2;
+      } else if (d2 < f2Sq) {
+        f2Sq = d2;
       }
     }
   }
-  return clamp(1.0 - (f2 - f1) * 3.1, 0, 1);
+  return clamp(1.0 - (Math.sqrt(f2Sq) - Math.sqrt(f1Sq)) * 3.1, 0, 1);
 }
 
 /**
@@ -406,8 +411,8 @@ function buildOceanFoamMap(sz) {
         0,
         1
       );
-      const r = Math.hypot(dx, dy);
-      const radial = clamp(1.0 - r * r, 0, 1);
+      const r2 = dx * dx + dy * dy;
+      const radial = clamp(1.0 - r2, 0, 1);
       const puffNoise = 0.58 + 0.42 * tileFbm2D(u + 0.19, v + 0.31, 6, 3);
       const mist = clamp(radial * radial * puffNoise * 1.25, 0, 1);
 
@@ -612,8 +617,8 @@ export function applyTextureAnisotropy(textures, anisotropy = 1) {
 }
 
 /** Procedural Canvas2D PBR textures + Sobel normal maps + channel-packed ORMH (AO/Rough/Mask/Height) maps. */
-export function buildTextures() {
-  const sz = 256;
+export function buildTextures({ size = 256 } = {}) {
+  const sz = size;
   return {
     ...buildArwingWhiteMaps(),
     ...buildArwingBlueMaps(),

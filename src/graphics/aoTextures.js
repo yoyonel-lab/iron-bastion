@@ -12,21 +12,40 @@ const RING_DIRS = [
   [-1, -1],
 ];
 
-function buildTapOffsets(radius) {
+function buildFlatTapOffsets(radius) {
   const r = Math.max(1, Math.round(radius));
   const rd = Math.max(1, Math.round(radius * 0.7071));
-  return RING_DIRS.map(([dx, dy]) => [dx * (dx && dy ? rd : r), dy * (dx && dy ? rd : r)]);
+  const dx = new Int32Array(8);
+  const dy = new Int32Array(8);
+  for (let i = 0; i < 8; i++) {
+    const [rx, ry] = RING_DIRS[i];
+    const step = rx && ry ? rd : r;
+    dx[i] = rx * step;
+    dy[i] = ry * step;
+  }
+  return { dx, dy };
 }
 
-function sampleRingOcclusion(heightField, size, x, y, centerH, offsets) {
+function sampleRingPow2(heightField, size, mask, x, y, centerH, dx, dy) {
   let sum = 0;
-  for (let i = 0; i < offsets.length; i++) {
-    const sx = (x + offsets[i][0] + size) % size;
-    const sy = (y + offsets[i][1] + size) % size;
+  for (let i = 0; i < 8; i++) {
+    const sx = (x + dx[i]) & mask;
+    const sy = (y + dy[i]) & mask;
     const dh = heightField[sy * size + sx] - centerH;
     if (dh > 0) sum += dh;
   }
-  return sum / offsets.length;
+  return sum * 0.125;
+}
+
+function sampleRingMod(heightField, size, x, y, centerH, dx, dy) {
+  let sum = 0;
+  for (let i = 0; i < 8; i++) {
+    const sx = (x + dx[i] + size) % size;
+    const sy = (y + dy[i] + size) % size;
+    const dh = heightField[sy * size + sx] - centerH;
+    if (dh > 0) sum += dh;
+  }
+  return sum * 0.125;
 }
 
 /**
@@ -39,18 +58,24 @@ export function computeHeightFieldAO(
   { innerRadius = 2, outerRadius = 5, strength = 2.6, minAo = 0.28, bias = 0.02 } = {}
 ) {
   const ao = new Float32Array(size * size);
-  const innerOff = buildTapOffsets(innerRadius);
-  const outerOff = buildTapOffsets(outerRadius);
+  const { dx: inDx, dy: inDy } = buildFlatTapOffsets(innerRadius);
+  const { dx: outDx, dy: outDy } = buildFlatTapOffsets(outerRadius);
+  const isPow2 = (size & (size - 1)) === 0;
+  const mask = size - 1;
 
   for (let y = 0; y < size; y++) {
     const row = y * size;
     for (let x = 0; x < size; x++) {
       const idx = row + x;
       const h = heightField[idx];
-      const occInner = sampleRingOcclusion(heightField, size, x, y, h, innerOff);
-      const occOuter = sampleRingOcclusion(heightField, size, x, y, h, outerOff);
-      const rawOcc = Math.max(0, occInner * 0.62 + occOuter * 0.38 - bias);
-      ao[idx] = clamp(1.0 - rawOcc * strength, minAo, 1.0);
+      const occInner = isPow2
+        ? sampleRingPow2(heightField, size, mask, x, y, h, inDx, inDy)
+        : sampleRingMod(heightField, size, x, y, h, inDx, inDy);
+      const occOuter = isPow2
+        ? sampleRingPow2(heightField, size, mask, x, y, h, outDx, outDy)
+        : sampleRingMod(heightField, size, x, y, h, outDx, outDy);
+      const rawOcc = occInner * 0.62 + occOuter * 0.38 - bias;
+      ao[idx] = rawOcc > 0 ? clamp(1.0 - rawOcc * strength, minAo, 1.0) : 1.0;
     }
   }
   return ao;
