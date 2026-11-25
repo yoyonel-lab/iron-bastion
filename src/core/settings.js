@@ -118,6 +118,7 @@ export const defaultSettings = {
   touchLeftHanded: false,
   haptics: true,
   autoFire: true,
+  telemetry: true,
 };
 
 export function loadSettings(win = globalThis.window) {

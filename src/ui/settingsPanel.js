@@ -23,6 +23,14 @@ function syncEngineShadows(settings, renderer, sunLight) {
   if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
 }
 
+function syncPrivacyUi(settings) {
+  const elTel = document.getElementById('set-telemetry');
+  const elTelVal = document.getElementById('val-telemetry');
+  const telOn = settings.telemetry !== false;
+  if (elTel) elTel.value = String(telOn);
+  if (elTelVal) elTelVal.textContent = telOn ? 'On' : 'Off';
+}
+
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
 export function initSettingsAndProfiler({
   settings,
@@ -40,6 +48,7 @@ export function initSettingsAndProfiler({
   postfx,
   sunLight = null,
   onSettingsApplied = () => {},
+  onSettingsOpen = null,
 }) {
   let profilerOpen = false;
   let settingsOpen = false;
@@ -50,10 +59,12 @@ export function initSettingsAndProfiler({
   }
 
   function toggleSettings(force) {
+    const prev = settingsOpen;
     settingsOpen = force !== undefined ? force : !settingsOpen;
     const drawer = document.getElementById('settings-drawer');
     drawer.classList.toggle('open', settingsOpen);
     if (settingsOpen) {
+      if (!prev) onSettingsOpen?.();
       const first = drawer.querySelector?.('.preset-btn, input, select');
       first?.focus?.();
     } else {
@@ -133,6 +144,7 @@ export function initSettingsAndProfiler({
     document.getElementById('val-haptics').textContent = settings.haptics ? 'On' : 'Off';
     document.getElementById('set-autofire').value = String(settings.autoFire);
     document.getElementById('val-autofire').textContent = settings.autoFire ? 'On' : 'Off';
+    syncPrivacyUi(settings);
 
     document.querySelectorAll('.preset-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.preset === settings.preset);
@@ -271,6 +283,7 @@ export function initSettingsAndProfiler({
   bindToggle('set-touch-hand', 'touchLeftHanded');
   bindToggle('set-haptics', 'haptics');
   bindToggle('set-autofire', 'autoFire');
+  if (document.getElementById('set-telemetry')) bindToggle('set-telemetry', 'telemetry');
 
   syncSettingsUI();
 

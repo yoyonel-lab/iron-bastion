@@ -35,6 +35,7 @@ export function createGameLoop({
   onAfterPhysics = () => {},
   onAfterInterpolate = () => {},
   onPostRender = () => {},
+  onFrameTelemetry = null,
 }) {
   const FRAME_CAP = 120;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
@@ -89,7 +90,7 @@ export function createGameLoop({
     loopStats.lastSimCpuMs = performance.now() - simStart;
   }
 
-  function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT) {
+  function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT, rawDtMs = renderDt * 1000) {
     const prepStart = performance.now();
     const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, alpha);
     skyUniforms.uTime.value = shaderTime;
@@ -137,6 +138,7 @@ export function createGameLoop({
     onPostRender(renderer);
     loopStats.lastSubCpuMs = performance.now() - subStart;
     postfx.pollGpuQueries();
+    if (onFrameTelemetry) onFrameTelemetry(rawDtMs, loopStats);
 
     if (getStateCaps(state.fsm.current).started && !state.attractMode) {
       loopStats.frameCount = frameCount;
@@ -181,7 +183,7 @@ export function createGameLoop({
     stepSimulation(realDt);
     const stepDt = Math.min(realDt, 0.05);
     liveShaderTime += stepDt;
-    renderFrame(frozenAlpha, liveShaderTime, now, stepDt);
+    renderFrame(frozenAlpha, liveShaderTime, now, stepDt, realDt * 1000);
   }
 
   function start() {

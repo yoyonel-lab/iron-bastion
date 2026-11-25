@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Pulls Iron Bastion telemetry SQLite snapshot from o2switch or initializes the dashboard token.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+if [[ -f "${REPO_ROOT}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${REPO_ROOT}/.env"
+  set +a
+fi
+
+O2SWITCH_HOST="${O2SWITCH_HOST:-o2switch}"
+O2SWITCH_URL="${O2SWITCH_URL:-https://2026-pydbsrt.fr/iron-bastion/}"
+O2SWITCH_SSH_CONFIG="${O2SWITCH_SSH_CONFIG:-}"
+SSH_CONNECT_TIMEOUT="${SSH_CONNECT_TIMEOUT:-15}"
+LOCAL_DB_DIR="${REPO_ROOT}/.telemetry"
+LOCAL_DB_PATH="${LOCAL_DB_DIR}/telemetry.sqlite"
+ACTION="${1:-pull}"
+
+SSH_CMD=(ssh -o BatchMode=yes -o ConnectTimeout="${SSH_CONNECT_TIMEOUT}")
+SCP_CMD=(scp -o BatchMode=yes -o ConnectTimeout="${SSH_CONNECT_TIMEOUT}")
+if [[ -n "${O2SWITCH_SSH_CONFIG}" ]]; then
+  SSH_CMD+=(-F "${O2SWITCH_SSH_CONFIG}")
+  SCP_CMD+=(-F "${O2SWITCH_SSH_CONFIG}")
+fi
+
+case "${ACTION}" in
+  pull)
+    mkdir -p "${LOCAL_DB_DIR}"
+    REMOTE_SNAP="\$HOME/iron-bastion-data/.pull-snap-$$.sqlite"
+    EXISTS="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" 'if [ -f "$HOME/iron-bastion-data/telemetry.sqlite" ]; then echo 1; else echo 0; fi')"
+    if [[ "${EXISTS}" != "1" ]]; then
+      echo "No remote telemetry database yet at \$HOME/iron-bastion-data/telemetry.sqlite" >&2
+      exit 1
+    fi
+    # Safe online WAL snapshot via sqlite3 .backup
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "sqlite3 \"\$HOME/iron-bastion-data/telemetry.sqlite\" \".backup '${REMOTE_SNAP}'\""
+    trap '"${SSH_CMD[@]}" "${O2SWITCH_HOST}" "rm -f ${REMOTE_SNAP}" >/dev/null 2>&1 || true' EXIT
+    REMOTE_ABS="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "echo ${REMOTE_SNAP}")"
+    "${SCP_CMD[@]}" -q "${O2SWITCH_HOST}:${REMOTE_ABS}" "${LOCAL_DB_PATH}"
+    chmod 600 "${LOCAL_DB_PATH}"
+    echo "Pulled telemetry snapshot -> .telemetry/telemetry.sqlite ($(wc -c < "${LOCAL_DB_PATH}") bytes)"
+    ;;
+  init-token)
+    ROTATE="${2:-}"
+    TOKEN="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
+      set -euo pipefail
+      mkdir -p \"\$HOME/iron-bastion-data\"
+      chmod 700 \"\$HOME/iron-bastion-data\"
+      TOK_FILE=\"\$HOME/iron-bastion-data/dashboard.token\"
+      if [ ! -f \"\${TOK_FILE}\" ] || [ \"${ROTATE}\" = \"--rotate\" ]; then
+        php -r 'echo bin2hex(random_bytes(24));' > \"\${TOK_FILE}\"
+        chmod 600 \"\${TOK_FILE}\"
+      fi
+      cat \"\${TOK_FILE}\"
+    ")"
+    echo "Dashboard URL : ${O2SWITCH_URL}api/dashboard.php"
+    echo "Access Token  : ${TOKEN}"
+    echo "(Stored remotely in \$HOME/iron-bastion-data/dashboard.token, chmod 600)"
+    ;;
+  *)
+    echo "Usage: $0 {pull|init-token [--rotate]}" >&2
+    exit 1
+    ;;
+esac

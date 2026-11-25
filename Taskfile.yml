@@ -367,6 +367,37 @@ tasks:
     cmds:
       - ./scripts/deploy_o2switch.sh status
 
+  telemetry:init-token:
+    desc: Générer (ou afficher) le token privé du dashboard télémétrie sur o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh init-token {{.CLI_ARGS}}
+
+  telemetry:pull:
+    desc: Télécharger un snapshot cohérent (WAL backup) de la base SQLite télémétrie depuis o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh pull
+
+  telemetry:report:
+    desc: Télécharger la base télémétrie o2switch et afficher le rapport CLI par GPU/mobile et sessions
+    cmds:
+      - task: telemetry:pull
+      - node ./scripts/telemetry_report.mjs {{.CLI_ARGS}}
+
+  telemetry:report:local:
+    desc: Afficher le rapport télémétrie CLI à partir du snapshot local (.telemetry/telemetry.sqlite)
+    cmds:
+      - node ./scripts/telemetry_report.mjs {{.CLI_ARGS}}
+
+  test:e2e:telemetry:
+    desc: Tester E2E la chaîne télémétrie complète (Chrome WebGL2 + Docker Apache/PHP 8.1 + SQLite + Dashboard CSP + CLI)
+    cmds:
+      - node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
+
+  security:audit:php:
+    desc: Auditer le backend api/ en SAST via Semgrep Docker (p/php + p/security-audit + p/owasp-top-ten)
+    cmds:
+      - docker run --rm -v "{{.ROOT_DIR}}/api:/src:ro" semgrep/semgrep semgrep scan --config p/php --config p/security-audit --config p/owasp-top-ten --error /src
+
   hooks:install:
     desc: Installer le hook Git pre-commit (gitleaks staged, privacy docs, format, lint)
     cmds:

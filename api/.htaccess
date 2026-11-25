@@ -1,0 +1,28 @@
+Options -Indexes
+
+# Block direct HTTP access to internal PHP modules, templates, SQL schema, and DB/token files
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(src|views)(/|$) - [F,L]
+  RewriteRule ^schema\.sql$ - [F,L]
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+
+<FilesMatch "\.(sql|sqlite|sqlite3|db|token|log)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  Header always set X-Robots-Tag "noindex, nofollow"
+  Header always set X-Content-Type-Options "nosniff"
+  <FilesMatch "\.php$">
+    Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+  </FilesMatch>
+</IfModule>

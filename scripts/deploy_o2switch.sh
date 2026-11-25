@@ -60,14 +60,20 @@ prepare_docs_bundle() {
 
 verify_remote_http() {
   [[ -n "${O2SWITCH_URL}" ]] || return 0
-  local code_html code_js code_css code_replay code_docs
+  local code_html code_js code_css code_replay code_docs code_api code_src code_schema
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
   code_js="$(curl_http_code "${O2SWITCH_URL}src/main.js")"
   code_css="$(curl_http_code "${O2SWITCH_URL}styles/main.css")"
   code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.replay.json")"
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, docs=${code_docs})"
-  [[ "${code_html}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_docs}" == "200" ]]
+  code_api="$(curl_http_code "${O2SWITCH_URL}api/telemetry.php")"
+  code_src="$(curl_http_code "${O2SWITCH_URL}api/src/db.php")"
+  code_schema="$(curl_http_code "${O2SWITCH_URL}api/schema.sql")"
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, docs=${code_docs}, api=${code_api}, src=${code_src}, schema=${code_schema})"
+  [[ "${code_html}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_docs}" == "200" ]] || return 1
+  if [[ "${ACTION}" != "rollback" && -f "${REPO_ROOT}/api/telemetry.php" ]]; then
+    [[ "${code_api}" == "405" && "${code_src}" == "403" && "${code_schema}" == "403" ]] || return 1
+  fi
 }
 
 sync_release_bundle() {
@@ -76,6 +82,8 @@ sync_release_bundle() {
   rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
     --include="/index.html" \
     --include="/.htaccess" \
+    --include="/api/" \
+    --include="/api/**" \
     --include="/replays/" \
     --include="/replays/*.replay.json" \
     --include="/replays/*.trace.json" \

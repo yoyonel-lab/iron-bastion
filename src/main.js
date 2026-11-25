@@ -7,6 +7,7 @@ import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
 import { createDebugApi } from './app/debugApi.js';
+import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { createArwingRig } from './entities/ArwingRig.js';
@@ -383,7 +384,8 @@ async function boot() {
   const haptics = createHaptics(settings);
 
   let uiPanelRef = { isProfilerOpen: () => false };
-  let touchRef = { applySettings: () => {} };
+  let touchRef = { applySettings: () => {}, isEnabled: () => false };
+  let telemetryRef = null;
 
   if (!instantMode) {
     splash.setStage(20, 'Initializing WebGL2 & atmosphere…', 'gfxStartMs');
@@ -432,6 +434,7 @@ async function boot() {
     postfx,
     sunLight,
     onSettingsApplied: () => touchRef.applySettings(),
+    onSettingsOpen: () => telemetryRef?.noteUiOpen?.('settings'),
   });
   bindViewportEvents({ onResize: postfx.resizeRenderer });
 
@@ -462,8 +465,26 @@ async function boot() {
   sim.startMission = (opts) => {
     if (replayRef.isAttractMode()) replayRef.stopReplay();
     staticShadows?.resetState?.();
+    telemetryRef?.noteRunStart?.({ retry: false, isTouch: Boolean(touchRef.isEnabled?.()) });
     return rawStartMission(opts);
   };
+  const rawRetrySector = sim.retrySector;
+  if (typeof rawRetrySector === 'function') {
+    sim.retrySector = () => {
+      telemetryRef?.noteRunStart?.({ retry: true, isTouch: Boolean(touchRef.isEnabled?.()) });
+      return rawRetrySector();
+    };
+  }
+
+  telemetryRef = createSessionTelemetry({
+    state,
+    settings,
+    renderer,
+    postfx,
+    sound: audio.sound,
+    splash,
+    urlParams,
+  });
 
   let dbg = null;
   const outboxConsumer = createOutboxConsumer({
@@ -614,6 +635,9 @@ async function boot() {
     onPostRender: (rend) => {
       dbg.refs.shadowDebugger?.renderOverlay(rend);
     },
+    onFrameTelemetry: (rawDtMs, stats) => {
+      telemetryRef?.recordFrame(rawDtMs, stats);
+    },
   });
 
   bindInputHandlers({
@@ -709,6 +733,7 @@ async function boot() {
     exposeDebugApi,
     startRevealMode: dbg.startRevealMode,
   });
+  telemetryRef?.noteBootReady?.();
 }
 
 boot().catch((err) => console.error('Iron Bastion boot failed:', err));

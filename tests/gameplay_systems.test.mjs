@@ -364,11 +364,13 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
   let stepped = 0;
   let hudCalls = 0;
   let polls = 0;
+  const telFrames = [];
   const loop = createGameLoop({
     ...ctx,
     pollInputs: () => {
       polls++;
     },
+    onFrameTelemetry: (dtMs) => telFrames.push(dtMs),
     skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     renderer: { info: { reset() {} } },
