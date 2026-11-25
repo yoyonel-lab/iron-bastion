@@ -8,6 +8,8 @@ const DOC_CHECKS = [
   { path: 'explanation/architecture-perf-mobile', mermaidCards: 3 },
   { path: 'explanation/boucle-et-rendu-webgl2', mermaidCards: 2 },
   { path: 'explanation/ambient-occlusion-pbr', mermaidCards: 1, images: 10, canvases: 9, lightbox: true },
+  { path: 'explanation/static-shadows', mermaidCards: 3, images: 24 },
+  { path: 'explanation/gpu-cache-texture-et-methodologie-bench', mermaidCards: 1, images: 3 },
   { path: 'explanation/hydrodynamique-eau-sillages-splashes', mermaidCards: 1, images: 10, canvases: 6 },
   { path: 'explanation/memoire-et-pools', mermaidCards: 1 },
   { path: 'explanation/cartographie-spatiotemporelle', mermaidCards: 2 },

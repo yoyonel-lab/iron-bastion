@@ -105,6 +105,10 @@ task probe:shadows
 # Sonde Shadow Inspector F6 (S1/S2/S3 Boss Entry, Rôles Ombres + Recensement, Micro-Patchs 1x 0-clip, Light Eye, bench GPU, anti-leak 20 cycles)
 task probe:shadow-inspector
 
+# Benchmark empirique localité cache texture L1/L2/DRAM GPU (Workstation Vulkan + Redmi ADB Chrome)
+task perf:shadow-cache
+task perf:shadow-cache:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
+
 # Lancer le jeu directement en Shadow Inspector F6 ou vue Debug AO
 task play:shadow-debug
 task play:ao
