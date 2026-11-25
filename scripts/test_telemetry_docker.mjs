@@ -318,6 +318,16 @@ async function assertDashboardAuthCspExportsDelete(baseUrl, token) {
 }
 
 async function assertHardeningControls(baseUrl, containerName) {
+  // Verify v1 -> v2 schema migration preserves pre-existing sessions
+  const migrated = execDocker([
+    'exec',
+    containerName,
+    'php',
+    '-r',
+    'require "/var/www/html/api/src/db.php"; $d="/tmp/mig_test"; @mkdir($d,0700,true); $raw=new PDO("sqlite:$d/telemetry.sqlite"); $raw->exec("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, first_seen_at TEXT, last_seen_at TEXT, gpu_renderer TEXT); INSERT INTO sessions VALUES (\'legacy_1\',\'2026-11-25T10:00:00Z\',\'2026-11-25T10:00:00Z\',\'LegacyGPU\');"); unset($raw); $p=ib_open_db($d); $v=(int)$p->query("PRAGMA user_version")->fetchColumn(); $r=$p->query("SELECT session_id, browser_version, cpu_arch, battery_pct FROM sessions WHERE session_id=\'legacy_1\'")->fetch(); echo "$v:" . $r["session_id"] . ":" . (int)array_key_exists("js_heap_mb", $p->query("SELECT * FROM sessions LIMIT 1")->fetch());',
+  ]);
+  assert.equal(migrated, '2:legacy_1:1', `Expected v1->v2 migration 2:legacy_1:1, got ${migrated}`);
+
   // Verify FIFO session pruning cap (maxRows=10 with 12 synthetic rows -> 10 kept)
   const pruned = execDocker([
     'exec',

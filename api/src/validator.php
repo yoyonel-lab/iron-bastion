@@ -50,11 +50,16 @@ function ib_payload_field_specs(): array {
         'platform_version'     => ['hardware', 'platformVersion', 'str', 24],
         'device_model'         => ['hardware', 'deviceModel', 'str', 64],
         'browser'              => ['hardware', 'browser', 'str', 24],
+        'browser_version'      => ['hardware', 'browserVersion', 'str', 20],
+        'cpu_arch'             => ['hardware', 'cpuArch', 'str', 20],
         'gpu_vendor'           => ['hardware', 'gpuVendor', 'str', 80],
         'gpu_renderer'         => ['hardware', 'gpuRenderer', 'str', 120],
         'has_gpu_timer'        => ['hardware', 'hasGpuTimer', 'bool'],
         'has_parallel_compile' => ['hardware', 'hasParallelCompile', 'bool'],
         'max_texture_size'     => ['hardware', 'maxTextureSize', 'int', 0, 65536, 0],
+        'gl_max_samples'       => ['hardware', 'glMaxSamples', 'int', 0, 64, 0],
+        'gl_aniso_max'         => ['hardware', 'glAnisoMax', 'int', 0, 64, 0],
+        'gl_float_rt'          => ['hardware', 'glFloatRt', 'bool'],
         'screen_w'             => ['hardware', 'screenW', 'int', 0, 16384, 0],
         'screen_h'             => ['hardware', 'screenH', 'int', 0, 16384, 0],
         'viewport_w'           => ['hardware', 'viewportW', 'int', 0, 16384, 0],
@@ -66,6 +71,11 @@ function ib_payload_field_specs(): array {
         'cpu_cores'            => ['hardware', 'cpuCores', 'int', 0, 256, 0],
         'device_memory_gb'     => ['hardware', 'deviceMemoryGb', 'float', 0.25, 512.0, null],
         'coarse_pointer'       => ['hardware', 'coarsePointer', 'bool'],
+        'net_type'             => ['hardware', 'netType', 'str', 12],
+        'net_rtt_ms'           => ['hardware', 'netRttMs', 'opt_int', 0, 60000, null],
+        'battery_pct'          => ['hardware', 'batteryPct', 'opt_int', 0, 100, null],
+        'battery_charging'     => ['hardware', 'batteryCharging', 'opt_bool'],
+        'js_heap_mb'           => ['hardware', 'jsHeapMb', 'float', 0.0, 32768.0, null],
 
         // Engine config
         'preset_init'          => ['config', 'presetInit', 'str', 24],
@@ -145,8 +155,16 @@ function ib_apply_field_spec($rawVal, array $spec) {
     if ($type === 'int') {
         return ib_clamp_int($rawVal ?? null, (int) $spec[3], (int) $spec[4], (int) $spec[5]);
     }
+    if ($type === 'opt_int') {
+        return ($rawVal === null || !is_numeric($rawVal))
+            ? null
+            : ib_clamp_int($rawVal, (int) $spec[3], (int) $spec[4], 0);
+    }
     if ($type === 'float') {
         return ib_clamp_float($rawVal ?? null, (float) $spec[3], (float) $spec[4], $spec[5]);
+    }
+    if ($type === 'opt_bool') {
+        return $rawVal === null ? null : (!empty($rawVal) ? 1 : 0);
     }
     return !empty($rawVal) ? 1 : 0;
 }

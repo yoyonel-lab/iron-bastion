@@ -1,6 +1,12 @@
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { isCoarsePointer } from '../core/device.js';
 import { createPerfAccumulator, summarizeBootMetrics } from '../core/telemetryHistogram.js';
+import {
+  parseBrowserInfo,
+  parsePlatformInfo,
+  inferAppleDeviceModel,
+  formatCpuArch,
+} from '../core/hardwareHints.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
 const REF_PATTERN = /^[a-zA-Z0-9_-]{1,24}$/;
@@ -50,27 +56,6 @@ export function shouldEnableTelemetry({
   return true;
 }
 
-function parseBrowserName(ua) {
-  if (!ua) return 'unknown';
-  if (/EdgA?|EdgiOS/i.test(ua)) return 'Edge';
-  if (/OPR|Opera/i.test(ua)) return 'Opera';
-  if (/Firefox|FxiOS/i.test(ua)) return 'Firefox';
-  if (/SamsungBrowser/i.test(ua)) return 'Samsung';
-  if (/CriOS|Chrome/i.test(ua)) return 'Chrome';
-  if (/Safari/i.test(ua)) return 'Safari';
-  return 'Other';
-}
-
-function parsePlatformFallback(ua) {
-  if (!ua) return 'unknown';
-  if (/Android/i.test(ua)) return 'Android';
-  if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS';
-  if (/Windows/i.test(ua)) return 'Windows';
-  if (/Mac OS X|Macintosh/i.test(ua)) return 'macOS';
-  if (/Linux/i.test(ua)) return 'Linux';
-  return 'Other';
-}
-
 function resolveDeviceType(win, nav) {
   const coarse = isCoarsePointer(win);
   const uaMobile = Boolean(nav?.userAgentData?.mobile) || /Mobile|Android|iPhone/i.test(nav?.userAgent || '');
@@ -87,6 +72,9 @@ function readWebGlProfile(renderer) {
     hasGpuTimer: false,
     hasParallelCompile: false,
     maxTextureSize: 0,
+    glMaxSamples: 0,
+    glAnisoMax: 0,
+    glFloatRt: false,
   };
   if (!gl) return profile;
   try {
@@ -100,11 +88,15 @@ function readWebGlProfile(renderer) {
     profile.hasGpuTimer = Boolean(gl.getExtension?.('EXT_disjoint_timer_query_webgl2'));
     profile.hasParallelCompile = Boolean(gl.getExtension?.('KHR_parallel_shader_compile'));
     profile.maxTextureSize = Number(gl.getParameter?.(gl.MAX_TEXTURE_SIZE)) || 0;
+    profile.glMaxSamples = Number(gl.getParameter?.(gl.MAX_SAMPLES)) || 0;
+    const aniso = gl.getExtension?.('EXT_texture_filter_anisotropic');
+    if (aniso) profile.glAnisoMax = Number(gl.getParameter?.(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 0;
+    profile.glFloatRt = Boolean(gl.getExtension?.('EXT_color_buffer_float'));
   } catch {}
   return profile;
 }
 
-/** Captures synchronous hardware, viewport, WebGL2, and browser capability metadata. */
+/** Captures synchronous hardware, viewport, WebGL2, network, and browser capability metadata. */
 export function detectHardwareProfile({
   renderer,
   postfx,
@@ -116,37 +108,72 @@ export function detectHardwareProfile({
   const fbo = postfx?.getInternalSize?.() || { width: 0, height: 0 };
   const vw = Math.round(win?.innerWidth || 0);
   const vh = Math.round(win?.innerHeight || 0);
+  const sw = Math.round(win?.screen?.width || 0);
+  const sh = Math.round(win?.screen?.height || 0);
+  const dpr = Math.round((win?.devicePixelRatio || 1) * 100) / 100;
+  const platFallback = parsePlatformInfo(ua);
+  const platform = truncate(nav?.userAgentData?.platform || platFallback.platform, 40);
+  const { browser, browserVersion } = parseBrowserInfo(ua, nav, glInfo.gpuRenderer);
+  const conn = nav?.connection;
   return {
     ...glInfo,
     deviceType: resolveDeviceType(win, nav),
-    platform: truncate(nav?.userAgentData?.platform || parsePlatformFallback(ua), 40),
-    platformVersion: '',
-    deviceModel: '',
-    browser: parseBrowserName(ua),
-    screenW: Math.round(win?.screen?.width || 0),
-    screenH: Math.round(win?.screen?.height || 0),
+    platform,
+    platformVersion: truncate(platFallback.platformVersion, 24),
+    deviceModel: inferAppleDeviceModel(sw, sh, dpr, platform),
+    browser,
+    browserVersion: truncate(browserVersion, 20),
+    cpuArch: '',
+    screenW: sw,
+    screenH: sh,
     viewportW: vw,
     viewportH: vh,
-    dpr: Math.round((win?.devicePixelRatio || 1) * 100) / 100,
+    dpr,
     fboW: Math.round(fbo.width || 0),
     fboH: Math.round(fbo.height || 0),
     orientation: vh > vw ? 'portrait' : 'landscape',
     cpuCores: Number(nav?.hardwareConcurrency) || 0,
     deviceMemoryGb: Number(nav?.deviceMemory) || null,
     coarsePointer: isCoarsePointer(win),
+    netType: truncate(String(conn?.effectiveType || ''), 12),
+    netRttMs: typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? Math.round(conn.rtt) : null,
+    batteryPct: null,
+    batteryCharging: null,
+    jsHeapMb: null,
   };
 }
 
-/** Asynchronously enriches model/OS version via Client Hints when supported (Chromium Android/Desktop). */
+async function applyBatteryHints(profile, nav) {
+  if (typeof nav?.getBattery !== 'function') return;
+  try {
+    const bat = await nav.getBattery();
+    if (typeof bat?.level === 'number' && Number.isFinite(bat.level)) {
+      profile.batteryPct = Math.round(bat.level * 100);
+      profile.batteryCharging = Boolean(bat.charging);
+    }
+  } catch {}
+}
+
+/** Asynchronously enriches model/OS/CPU arch/battery via browser APIs when supported. */
 export async function enrichHighEntropyHints(profile, nav = globalThis.navigator) {
   const fn = nav?.userAgentData?.getHighEntropyValues;
-  if (typeof fn !== 'function') return profile;
-  try {
-    const hints = await fn.call(nav.userAgentData, ['model', 'platform', 'platformVersion']);
-    if (hints?.model) profile.deviceModel = truncate(String(hints.model), 64);
-    if (hints?.platform) profile.platform = truncate(String(hints.platform), 40);
-    if (hints?.platformVersion) profile.platformVersion = truncate(String(hints.platformVersion), 24);
-  } catch {}
+  if (typeof fn === 'function') {
+    try {
+      const hints = await fn.call(nav.userAgentData, [
+        'model',
+        'platform',
+        'platformVersion',
+        'architecture',
+        'bitness',
+      ]);
+      if (hints?.model) profile.deviceModel = truncate(String(hints.model), 64);
+      if (hints?.platform) profile.platform = truncate(String(hints.platform), 40);
+      if (hints?.platformVersion) profile.platformVersion = truncate(String(hints.platformVersion), 24);
+      const arch = formatCpuArch(hints?.architecture, hints?.bitness);
+      if (arch) profile.cpuArch = truncate(arch, 20);
+    } catch {}
+  }
+  await applyBatteryHints(profile, nav);
   return profile;
 }
 
@@ -366,6 +393,10 @@ export function createSessionTelemetry({
     if (fbo && fbo.width > 0) {
       hardware.fboW = Math.round(fbo.width);
       hardware.fboH = Math.round(fbo.height);
+    }
+    const heapBytes = perf?.memory?.usedJSHeapSize;
+    if (typeof heapBytes === 'number' && heapBytes > 0) {
+      hardware.jsHeapMb = Math.round((heapBytes / (1024 * 1024)) * 10) / 10;
     }
     const usePlay = playAcc.getFrames() > 0;
     const perfSummary = usePlay ? playAcc.summarize() : menuAcc.summarize();

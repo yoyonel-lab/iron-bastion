@@ -40,8 +40,39 @@ function ib_schema_initialized(PDO $pdo): bool {
     return $stmt !== false && $stmt->fetchColumn() !== false;
 }
 
+const IB_SCHEMA_VERSION = 2;
+
+function ib_migrate_schema(PDO $pdo): void {
+    $ver = (int) $pdo->query('PRAGMA user_version')->fetchColumn();
+    if ($ver >= IB_SCHEMA_VERSION) {
+        return;
+    }
+    $existing = [];
+    foreach ($pdo->query('PRAGMA table_info(sessions)')->fetchAll() as $col) {
+        $existing[(string) $col['name']] = true;
+    }
+    $additions = [
+        'browser_version'  => "TEXT NOT NULL DEFAULT ''",
+        'cpu_arch'         => "TEXT NOT NULL DEFAULT ''",
+        'gl_max_samples'   => 'INTEGER NOT NULL DEFAULT 0',
+        'gl_aniso_max'     => 'INTEGER NOT NULL DEFAULT 0',
+        'gl_float_rt'      => 'INTEGER NOT NULL DEFAULT 0',
+        'net_type'         => "TEXT NOT NULL DEFAULT ''",
+        'net_rtt_ms'       => 'INTEGER',
+        'battery_pct'      => 'INTEGER',
+        'battery_charging' => 'INTEGER',
+        'js_heap_mb'       => 'REAL',
+    ];
+    foreach ($additions as $name => $ddlType) {
+        if (!isset($existing[$name])) {
+            $pdo->exec('ALTER TABLE sessions ADD COLUMN ' . $name . ' ' . $ddlType);
+        }
+    }
+    $pdo->exec('PRAGMA user_version = ' . IB_SCHEMA_VERSION);
+}
+
 /**
- * Opens SQLite PDO connection in WAL mode and bootstraps `api/schema.sql` once if needed.
+ * Opens SQLite PDO connection in WAL mode, bootstraps `api/schema.sql`, and applies idempotent migrations.
  */
 function ib_open_db(?string $dataDir = null): PDO {
     $dir = $dataDir ?? ib_resolve_data_dir();
@@ -66,6 +97,9 @@ function ib_open_db(?string $dataDir = null): PDO {
             throw new RuntimeException('Missing telemetry schema.sql');
         }
         $pdo->exec($ddl);
+        $pdo->exec('PRAGMA user_version = ' . IB_SCHEMA_VERSION);
+    } else {
+        ib_migrate_schema($pdo);
     }
 
     return $pdo;

@@ -203,7 +203,10 @@ export function formatTelemetryReport(sessions, summary, { recentLimit = 20 } = 
           .map((s) => [
             String(s.last_seen_at || '').slice(5, 16),
             s.ref || '-',
-            `${s.device_model || s.platform || '?'} | ${s.gpu_renderer || 'N/A'}`,
+            `${s.device_model || `${s.platform || '?'} ${s.cpu_arch || ''}`.trim()} (${s.browser || '?'} ${s.browser_version || ''}) | ${s.gpu_renderer || 'N/A'}`.replace(
+              /\s+/g,
+              ' '
+            ),
             `${s.preset_current || '?'} ${s.res_scale_min ?? 100}%`,
             `${Number(s.fps_avg || 0).toFixed(0)}/${Number(s.fps_low1 || 0).toFixed(0)}`,
             s.boot_menu_ms !== null ? `${Math.round(Number(s.boot_menu_ms))}ms` : '--',

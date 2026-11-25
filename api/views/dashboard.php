@@ -124,13 +124,25 @@
           $buckets = json_decode((string) ($s['buckets_json'] ?? '[]'), true);
           if (!is_array($buckets)) $buckets = [];
           $bMax = max(1, ...(array_map('intval', $buckets) ?: [1]));
-          $deviceLabel = ($s['device_model'] !== '' ? $s['device_model'] : ($s['platform'] . ' ' . $s['browser'])) . ' (' . $s['device_type'] . ')';
+          $browserTag = trim(((string) $s['browser']) . ' ' . ((string) ($s['browser_version'] ?? '')));
+          $osTag = trim(((string) $s['platform']) . ' ' . ((string) ($s['platform_version'] ?? '')) . ' ' . ((string) ($s['cpu_arch'] ?? '')));
+          $deviceLabel = ($s['device_model'] !== '' ? ($s['device_model'] . ' · ' . $browserTag) : trim($osTag . ' · ' . $browserTag)) . ' (' . $s['device_type'] . ')';
+          $envBits = [];
+          if (!empty($s['net_type'])) $envBits[] = (string) $s['net_type'] . ($s['net_rtt_ms'] !== null ? (' ' . (int) $s['net_rtt_ms'] . 'ms') : '');
+          if (isset($s['battery_pct']) && $s['battery_pct'] !== null) $envBits[] = 'bat ' . (int) $s['battery_pct'] . '%' . (!empty($s['battery_charging']) ? '+' : '');
+          if (isset($s['js_heap_mb']) && $s['js_heap_mb'] !== null) $envBits[] = 'heap ' . number_format((float) $s['js_heap_mb'], 0) . 'MB';
+          if (!empty($s['gl_aniso_max'])) $envBits[] = 'AF' . (int) $s['gl_aniso_max'] . 'x';
+          $envLine = implode(' · ', $envBits);
           $errCount = (int) $s['js_errors'] + (int) $s['webgl_context_lost'];
         ?>
         <tr>
           <td><?= ib_h(substr((string) $s['last_seen_at'], 0, 16)) ?><br><span class="mut"><?= (int) $s['beacons'] ?>b &middot; <?= ib_h($s['last_reason']) ?></span></td>
           <td><?= $s['ref'] !== '' ? '<span class="pill ref">' . ib_h($s['ref']) . '</span>' : '<span class="mut">&mdash;</span>' ?></td>
-          <td><?= ib_h($deviceLabel) ?><br><span class="gpu mut" title="<?= ib_h($s['gpu_renderer']) ?>"><?= ib_h($s['gpu_renderer'] ?: 'N/A') ?></span></td>
+          <td>
+            <?= ib_h($deviceLabel) ?><br>
+            <span class="gpu mut" title="<?= ib_h($s['gpu_renderer']) ?>"><?= ib_h($s['gpu_renderer'] ?: 'N/A') ?></span>
+            <?php if ($envLine !== ''): ?><br><span class="mut"><?= ib_h($envLine) ?></span><?php endif; ?>
+          </td>
           <td><span class="pill"><?= ib_h($s['preset_current']) ?></span> <?= (int) $s['res_scale_min'] ?>%<br><span class="mut"><?= (int) $s['fbo_w'] ?>&times;<?= (int) $s['fbo_h'] ?> @<?= ib_h($s['dpr']) ?>x</span></td>
           <td>
             <span class="pill <?= $fps > 0 ? ib_fps_cls($fps) : '' ?>"><?= number_format($fps, 1) ?></span>

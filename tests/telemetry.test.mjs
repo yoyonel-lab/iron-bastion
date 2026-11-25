@@ -19,6 +19,12 @@ import {
   enrichHighEntropyHints,
   createSessionTelemetry,
 } from '../src/app/sessionTelemetry.js';
+import {
+  parseBrowserInfo,
+  parsePlatformInfo,
+  inferAppleDeviceModel,
+  formatCpuArch,
+} from '../src/core/hardwareHints.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
 import { defaultSettings } from '../src/core/settings.js';
 import {
@@ -33,11 +39,14 @@ function makeMockRenderer({ withDebugExt = true, withTimer = true } = {}) {
     RENDERER: 0x1f01,
     VENDOR: 0x1f00,
     MAX_TEXTURE_SIZE: 0x0d33,
+    MAX_SAMPLES: 0x8d57,
     getExtension: (name) => {
       if (name === 'WEBGL_debug_renderer_info' && withDebugExt) {
         return { UNMASKED_VENDOR_WEBGL: 0x9245, UNMASKED_RENDERER_WEBGL: 0x9246 };
       }
       if (name === 'EXT_disjoint_timer_query_webgl2') return withTimer ? {} : null;
+      if (name === 'EXT_texture_filter_anisotropic') return { MAX_TEXTURE_MAX_ANISOTROPY_EXT: 0x84ff };
+      if (name === 'EXT_color_buffer_float') return {};
       if (name === 'KHR_parallel_shader_compile') return null;
       return null;
     },
@@ -47,6 +56,8 @@ function makeMockRenderer({ withDebugExt = true, withTimer = true } = {}) {
       if (p === 0x1f00) return 'WebKit';
       if (p === 0x1f01) return 'WebKit WebGL';
       if (p === 0x0d33) return 16384;
+      if (p === 0x8d57) return 4;
+      if (p === 0x84ff) return 16;
       return '';
     },
   };
@@ -102,14 +113,18 @@ function makeEnv({
         model: '23090RA98G',
         platform: 'Android',
         platformVersion: '15.0',
+        architecture: 'arm',
+        bitness: '64',
       }),
     },
+    connection: { effectiveType: '4g', rtt: 45 },
+    getBattery: async () => ({ level: 0.82, charging: true }),
     sendBeacon: (url, blob) => {
       sent.push({ url, blob });
       return true;
     },
   };
-  const perf = { now: () => now };
+  const perf = { now: () => now, memory: { usedJSHeapSize: 64 * 1024 * 1024 } };
   const fetchFn = (url, init) => {
     fetched.push({ url, init });
     return Promise.resolve({ ok: true });
@@ -253,6 +268,51 @@ test('detectHardwareProfile and enrichHighEntropyHints gather GPU, device, and U
   await enrichHighEntropyHints(hw, env.nav);
   assert.equal(hw.deviceModel, '23090RA98G');
   assert.equal(hw.platformVersion, '15.0');
+  assert.equal(hw.cpuArch, 'arm64');
+  assert.equal(hw.glMaxSamples, 4);
+  assert.equal(hw.glAnisoMax, 16);
+  assert.equal(hw.glFloatRt, true);
+  assert.equal(hw.netType, '4g');
+  assert.equal(hw.netRttMs, 45);
+  assert.equal(hw.batteryPct, 82);
+  assert.equal(hw.batteryCharging, true);
+
+  // Pure hardwareHints coverage: Brave detection, iOS model inference, platform versions, CPU arch
+  assert.deepEqual(parseBrowserInfo('Mozilla/5.0 Chrome/131.0', { brave: {} }, ''), {
+    browser: 'Brave',
+    browserVersion: '131.0',
+  });
+  assert.deepEqual(parseBrowserInfo('Mozilla/5.0 Chrome/131.0', {}, 'Brave'), {
+    browser: 'Brave',
+    browserVersion: '131.0',
+  });
+  assert.deepEqual(parseBrowserInfo('Mozilla/5.0 Version/18.1 Safari/605', null, ''), {
+    browser: 'Safari',
+    browserVersion: '18.1',
+  });
+  assert.deepEqual(parseBrowserInfo('', { brave: {} }, ''), { browser: 'Brave', browserVersion: '' });
+  assert.deepEqual(parsePlatformInfo('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1)'), {
+    platform: 'iOS',
+    platformVersion: '18.1',
+  });
+  assert.deepEqual(parsePlatformInfo('Mozilla/5.0 (Linux; Android)'), {
+    platform: 'Android',
+    platformVersion: '',
+  });
+  assert.deepEqual(parsePlatformInfo('Mozilla/5.0 (iPad)'), { platform: 'iOS', platformVersion: '' });
+  assert.deepEqual(parsePlatformInfo('Mozilla/5.0 (Macintosh; Mac OS X 15_1)'), {
+    platform: 'macOS',
+    platformVersion: '15.1',
+  });
+  assert.equal(inferAppleDeviceModel(393, 852, 3, 'iOS'), 'iPhone 14 Pro/15/16');
+  assert.equal(inferAppleDeviceModel(820, 1180, 2, 'iOS'), 'iPad (820x1180@2x)');
+  assert.equal(inferAppleDeviceModel(360, 780, 3, 'iOS'), 'iPhone (360x780@3x)');
+  assert.equal(inferAppleDeviceModel(0, 0, 1, 'iOS'), '');
+  assert.equal(inferAppleDeviceModel(393, 852, 3, 'Android'), '');
+  assert.equal(formatCpuArch('x86', '64'), 'x86_64');
+  assert.equal(formatCpuArch('riscv', '64'), 'riscv_64');
+  assert.equal(formatCpuArch('arm', ''), 'arm');
+  assert.equal(formatCpuArch('', '64'), '');
 
   // Fallback without debug ext & browser/platform/tablet parsing branches
   const uaCases = [
