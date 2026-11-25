@@ -556,6 +556,8 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   const sunLight = { castShadow: true };
   let shadowSynced = 0;
   let shadowDbg = false;
+  let waterDbg = 0;
+  let waterReflSynced = 0;
   const bidirPanel = initSettingsAndProfiler({
     settings: bidirSettings,
     renderer: { ...renderer, shadowMap: { enabled: true } },
@@ -566,6 +568,11 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
       shadowDbg = on;
     },
     getShadowDebug: () => shadowDbg,
+    syncWaterReflections: () => waterReflSynced++,
+    setWaterDebug: (mode) => {
+      waterDbg = mode;
+    },
+    getWaterDebug: () => waterDbg,
     sound,
     postfx,
     sunLight,
@@ -573,9 +580,20 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> native shadowMap stays off, static shadow synced
   assert.equal(sunLight.castShadow, false);
   assert.ok(shadowSynced >= 1);
+  assert.ok(waterReflSynced >= 1);
   document.getElementById('set-shadow-debug').value = '1';
   document.getElementById('set-shadow-debug').dispatchEvent({ type: 'change', target: { value: '1' } });
   assert.equal(shadowDbg, true);
+  document.getElementById('set-water-debug').value = '2';
+  document.getElementById('set-water-debug').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(waterDbg, 2);
+  assert.equal(document.getElementById('val-water-debug').textContent, 'Penetration');
+  document.getElementById('set-water-debug').dispatchEvent({ type: 'change', target: { value: 'invalid' } });
+  assert.equal(waterDbg, 0);
+  assert.equal(document.getElementById('val-water-debug').textContent, 'Off');
+  document.getElementById('set-telemetry').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  assert.equal(bidirSettings.telemetry, false);
+  assert.equal(document.getElementById('val-telemetry').textContent, 'Off');
 
   const hudBidir = createHudController({
     state,
