@@ -427,32 +427,47 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   const report = formatTelemetryReport(rows, summarizeTelemetrySessions(rows));
   assert.match(report, /docker_e2e/);
 
-  // Open dashboard in real Chrome, log in via form, verify 0 CSP violations & render cleanly
+  // Open Web Awesome dashboard in real Chrome, log in via wa-input/wa-button, verify custom elements & 0 CSP errors
   const dash = await openSession(
     `${baseUrl}/api/dashboard.php`,
     'docker-e2e-dash',
     { width: 1280, height: 720, mobile: false, touch: false },
     { urlMatch: 'dashboard.php' }
   );
-  await waitUntil(dash.evalJS, 'Boolean(document.querySelector(\'input[name="token"]\'))', {
-    label: 'dash login form',
-  });
+  await waitUntil(
+    dash.evalJS,
+    'Boolean(customElements.get("wa-input") && customElements.get("wa-button") && document.querySelector(\'wa-input[name="token"]\'))',
+    { label: 'wa dash login form', timeoutMs: 10000 }
+  );
   dash.errors.length = 0; // ignore initial expected HTTP 401 on unauthenticated login screen
   await dash.evalJS(
-    `document.querySelector('input[name="token"]').value = ${JSON.stringify(token)}; document.querySelector('button[type="submit"]').click();`
+    `(async () => {
+      const inp = document.querySelector('wa-input[name="token"]');
+      await inp.updateComplete;
+      inp.value = ${JSON.stringify(token)};
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      await inp.updateComplete;
+      const btn = document.querySelector('wa-button[type="submit"]');
+      await btn.updateComplete;
+      (btn.shadowRoot?.querySelector('button') || btn).click();
+    })()`
   );
-  await waitUntil(dash.evalJS, '(document.querySelector("h1")?.textContent || "").includes("DASHBOARD")', {
-    label: 'dash unlocked',
-    timeoutMs: 8000,
-  });
+  await waitUntil(
+    dash.evalJS,
+    'Boolean(customElements.get("wa-card") && customElements.get("wa-badge") && customElements.get("wa-select") && (document.querySelector("h1")?.textContent || "").includes("DASHBOARD"))',
+    { label: 'wa dash unlocked', timeoutMs: 10000 }
+  );
+  await new Promise((r) => setTimeout(r, 300));
   const heading = await dash.evalJS('document.querySelector("h1")?.textContent || ""');
   assert.match(heading, /TELEMETRY DASHBOARD/);
   assert.equal(dash.errors.length, 0, `Dashboard had console/CSP errors: ${dash.errors.join('; ')}`);
   if (SCREENSHOT_DIR) {
-    await captureScreenshot(dash.call, SCREENSHOT_DIR, 'dashboard_live.png');
+    await captureScreenshot(dash.call, SCREENSHOT_DIR, 'dashboard_wa_live.png');
   }
   await dash.close();
-  console.log('✔ Full E2E Chrome WebGL2 -> Apache/PHP 8.1 -> SQLite -> Dashboard (0 CSP errors) -> CLI PASS');
+  console.log(
+    '✔ Full E2E Chrome WebGL2 -> Apache/PHP 8.1 -> SQLite -> Web Awesome Dashboard (0 CSP errors) -> CLI PASS'
+  );
 }
 
 async function main() {

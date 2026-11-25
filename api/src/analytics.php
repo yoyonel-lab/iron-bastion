@@ -27,14 +27,14 @@ function ib_median(array $arr): float {
     return ($n % 2 === 1) ? $arr[$mid] : (($arr[$mid - 1] + $arr[$mid]) / 2.0);
 }
 
-function ib_fps_cls(float $fps): string {
+function ib_fps_variant(float $fps): string {
     if ($fps >= 55.0) {
-        return 'ok';
+        return 'success';
     }
     if ($fps >= 38.0) {
-        return 'warn';
+        return 'warning';
     }
-    return 'bad';
+    return 'danger';
 }
 
 function ib_aggregate_dashboard(array $sessions): array {
