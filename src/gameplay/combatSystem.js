@@ -885,20 +885,30 @@ export function createCombatSystem({
   function stepDebris(dt) {
     if (!debrisPool) return;
     const waterY = state.plateauY || 0;
-    const floorY = waterY - 2.0;
+    const floorY = waterY - 4.3;
     for (let i = debrisPool.activeCount - 1; i >= 0; i--) {
       const d = debrisPool.slots[debrisPool.activeIndices[i]];
       d.age += dt;
-      d.vel.y -= 22.0 * dt;
+      const submerged = d.currPos.y < waterY;
+      d.vel.y -= (submerged ? 4.8 : 22.0) * dt;
+      if (submerged) {
+        const drag = Math.max(0, 1 - 1.85 * dt);
+        d.vel.x *= drag;
+        d.vel.z *= drag;
+      }
       d.currPos.addScaledVector(d.vel, dt);
       _euler.set(d.angVel.x * dt, d.angVel.y * dt, d.angVel.z * dt, 'YXZ');
       _qStep.setFromEuler(_euler);
       d.currQuat.multiply(_qStep).normalize();
       if (!d.splashed && d.currPos.y <= waterY) {
         emitDebrisWaterSplash(d, waterY);
+        d.vel.y *= 0.24;
+        d.vel.x *= 0.48;
+        d.vel.z *= 0.55;
+        d.angVel.multiplyScalar(0.36);
       }
       d.sparkTimer -= dt;
-      if (d.sparkTimer <= 0 && d.age < 1.1) {
+      if (!submerged && d.sparkTimer <= 0 && d.age < 1.1) {
         d.sparkTimer = d.sparkInterval || 0.14;
         spawnFireball(d.currPos, 0.14, false, true);
       }

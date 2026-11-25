@@ -17,6 +17,7 @@ import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './stati
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
+import { createWaterPenetrationSystem } from './waterPenetration.js';
 import { createPostFX } from './postfx.js';
 import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
 
@@ -752,6 +753,7 @@ export function createGraphicEngine({
     updateBiome,
   } = createEnvironment(scene, renderer, textures, settings);
   const waterVfx = createWaterVfx(scene, textures, settings);
+  const waterPenetration = createWaterPenetrationSystem(scene, textures, settings, oceanMat);
   const waterReflections = createWaterReflectionSystem({
     renderer,
     skyMat,
@@ -886,6 +888,7 @@ export function createGraphicEngine({
       add(skyDome);
       add(oceanMesh);
       addAll(waterVfx.compileTargets);
+      addAll(waterPenetration.compileTargets);
       addAll(waterReflections.compileTargets);
       addAll(contactAo.compileTargets);
     }
@@ -1013,6 +1016,7 @@ export function createGraphicEngine({
     oceanUniforms,
     oceanMat,
     waterVfx,
+    waterPenetration,
     waterReflections,
     contactAo,
     staticShadows,

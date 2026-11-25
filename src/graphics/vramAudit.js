@@ -143,7 +143,7 @@ function checkRenderTargetWaste(entry, bytes, warnings) {
       message: `${name}: 2-channel Min/Max RT uses ${channelCount(rt.texture.format)} channels instead of RGFormat`,
     });
   }
-  if (rt.stencilBuffer) {
+  if (rt.stencilBuffer && !entry.usesStencil) {
     warnings.push({
       code: 'UNUSED_RT_STENCIL_BUFFER',
       severity: 'error',

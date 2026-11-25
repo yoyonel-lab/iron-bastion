@@ -87,6 +87,7 @@ export function createDebugApi({
   renderer,
   oceanUniforms = null,
   waterVfx = null,
+  waterPenetration = null,
   waterReflections = null,
   contactAo = null,
   staticShadows = null,
@@ -137,6 +138,7 @@ export function createDebugApi({
     renderer,
     oceanUniforms,
     waterVfx,
+    waterPenetration,
     waterReflections,
     contactAo,
     staticShadows,
@@ -146,6 +148,7 @@ export function createDebugApi({
     getStaticShadowStats: () => getStaticShadowStats?.() ?? null,
     setWaterReflDebug: (on) => setWaterReflDebug?.(on),
     getWaterReflectionStats: () => getWaterReflectionStats?.() ?? null,
+    getWaterPenetrationStats: () => waterPenetration?.getStats?.() ?? null,
     get debugClock() {
       return getDebugClock ? getDebugClock() : debugClock;
     },

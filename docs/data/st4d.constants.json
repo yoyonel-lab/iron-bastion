@@ -1619,7 +1619,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 1077,
+          "line": 1087,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1648,7 +1648,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1237,
+            "line": 1247,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 724,
+        "line": 725,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 725,
+        "line": 726,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2821,7 +2821,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1145,
+        "line": 1155,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2831,7 +2831,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1145,
+        "line": 1155,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2860,7 +2860,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1156,
+        "line": 1166,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
@@ -2878,7 +2878,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1009,
+        "line": 1019,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65

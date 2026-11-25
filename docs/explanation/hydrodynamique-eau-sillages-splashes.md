@@ -28,9 +28,11 @@ flowchart LR
   subgraph SURF["Rendu Surface & Sillages Continus (0 GC/frame)"]
     ENV["src/graphics/environment.js<br/>ocean-ggx-v4-refl (S1/S2/S3)"]
     REFL["src/graphics/waterReflections.js<br/>Planar 1/4-res lazy proxies<br/>Off / Half-Rate / Full-Rate"]
+    PEN["src/graphics/waterPenetration.js<br/>Stencil 1-bit + GreaterDepth<br/>Rooster-Tail 82° + Rides oceanMat"]
     COL["src/graphics/waterShaders.js<br/>Colliers obstacles + Waterline AO"]
     WAKE["src/graphics/waterVfx.js<br/>V-Wake Arwing (1 call)<br/>enemyWakeInst 24 slots (1 call)<br/>Embruns billboards 96 slots (1 call)"]
     REFL --> ENV
+    PEN --> ENV
   end
 ```
 
@@ -68,6 +70,15 @@ Plutôt qu'un SSR ray-marché coûteux et troué sous les ponts/arches, [src/gra
   - `1` — **Planar Half-Rate (`256×144`, 1 frame/2, full-rate en Photo Mode)** : `BALANCED`.
   - `2` — **Planar Full-Rate** : `HIGH` (`320×180`), `ULTRA` (`384×216`).
 - **Validation dédiée** : `task probe:water-reflections` (sonde formelle WebGL2) et `task perf:water-reflections` (benchmark Vulkan A/B).
+
+### 3.2 Pénétration d'Objets & Pseudo-Réfraction Sous-Marine (`waterPenetration.js`, `0` FBO)
+
+Lorsqu'un **débris ennemi/vaisseau** coule ou que l'Arwing plonge une pointe d'aile sous `waterY` en inclinaison `~82°` ([src/graphics/waterPenetration.js](../../src/graphics/waterPenetration.js)), 4 micro-couches sans copie FBO prennent le relais (`0` DC au repos) :
+
+1. **Masque Stencil 1-bit + Passe `GreaterDepth`** : `oceanMesh` (`renderOrder = 10`, bonus Early-Z) n'active `stencilWrite = true` (`DEPTH24_STENCIL8` sur `hdr_main`, `+0 Ko` VRAM) que lorsqu'au moins un objet est immergé ; `submergedMat` (`stencil == 1` + `GreaterDepth`, zéro X-ray derrière les opaques) rend la silhouette immergée avec ondulation Snell progressive (`0` décalage à `depth = 0`), absorption **Beer-Lambert** par biome (S1 turquoise `4.2 m`, S2 limon ocre `2.1 m`, S3 tanin sombre `2.4 m`), caustiques bi-couches et ménisque d'écume.
+2. **Lame *Rooster-Tail* (aile 82°)** : ruban courbe vertical au point de coupe `(cutX, waterY, cutZ)` (`1` DC actif, `0` au repos) + spray injecté dans `mistInst` (`+0` DC).
+3. **Drag hydrodynamique & Boil débris** ([src/gameplay/combatSystem.js](../../src/gameplay/combatSystem.js)) : freinage brutal à l'entrée dans l'eau (`vel.y *= 0.24`), coulée ralentie jusqu'à `-4.3 m` et bulles de cavitation en surface (`+0` DC, `0` drift replay).
+4. **Rides analytiques `uWaterRipples[4]` dans `oceanMat`** : déforment localement `wnCachedOcean` (reflets planaires + spéculaire GGX), court-circuitées à `0` ALU au repos et sur `MOBILE`.
 
 | S1 — Océan Offshore GGX | S2 — Rivière Red Canyon | S3 — Fleuve Miroir Amazonie |
 | :---: | :---: | :---: |
@@ -162,6 +173,7 @@ Routée par `SIM_EVENT.AUDIO_WATER_SPLASH` → [AudioEngine.js](../../src/audio/
 | :--- | :---: | :---: | :--- |
 | Surface Eau GGX | 1 mesh `920×920` | `1` / `1` | [environment.js](../../src/graphics/environment.js) |
 | Réflexions Planaires | RT `256×144..384×216` + proxies lazy | `3–11` (`BALANCED` 1f/2, `HIGH`/`ULTRA`) / `0` (`MOBILE`/`PERF`) | [waterReflections.js](../../src/graphics/waterReflections.js) |
+| Pénétration & Réfraction | Stencil 1-bit + `12` slots débris + Rooster-Tail | `1–4` en immersion / `0` au repos | [waterPenetration.js](../../src/graphics/waterPenetration.js) |
 | Colliers d'écume | Instanciés par décor + boss | `+0` sur batches instanciés | [waterShaders.js](../../src/graphics/waterShaders.js) |
 | V-Wake Arwing | Double ruban paramétrique | `1` / `0` | [waterVfx.js](../../src/graphics/waterVfx.js) |
 | Embruns Arwing | `96` billboards instanciés | `1` / `0` | [waterVfx.js](../../src/graphics/waterVfx.js) |

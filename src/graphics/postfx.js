@@ -355,7 +355,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
-      stencilBuffer: false,
+      stencilBuffer: true,
       samples: parseInt(settings.msaa, 10) || 0,
     });
 
@@ -442,7 +442,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     getInternalSize: () => ({ width: activeInternalW, height: activeInternalH }),
     getRenderTargets: () => {
       const list = [
-        { name: 'hdr_main', rt: hdrRenderTarget, role: 'scene_3d' },
+        { name: 'hdr_main', rt: hdrRenderTarget, role: 'scene_3d', usesStencil: true },
         { name: 'hdr_pingpong', rt: composer.renderTarget2, role: 'postfx_2d' },
       ];
       if (bloomPass.enabled) {

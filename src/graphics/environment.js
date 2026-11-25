@@ -4,6 +4,7 @@ import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.j
 import { syncWaterShaderUniforms } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
+import { WATER_RIPPLE_FRAG_PARS, bindWaterRippleUniforms } from './waterPenetration.js';
 
 function buildPeriodicGradTable(period) {
   const lut = new Float32Array(period * period * 2);
@@ -302,6 +303,10 @@ export function createEnvironment(scene, renderer, textures, settings) {
     roughness: 0.23,
     metalness: 0.14,
     envMapIntensity: 0.85,
+    stencilWrite: false,
+    stencilRef: 1,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    stencilZPass: THREE.ReplaceStencilOp,
   });
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
@@ -312,6 +317,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     shader.uniforms.uJungleMix = oceanUniforms.uJungleMix;
     bindStaticShadowUniforms(shader.uniforms);
     bindWaterReflectionUniforms(shader.uniforms);
+    bindWaterRippleUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vOceanWorldPos;\n${WATER_REFL_VERT_PARS}`)
@@ -337,13 +343,16 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float oceanStaticShadowCached;
         ${STATIC_SHADOW_FRAG_PARS}
         ${WATER_REFL_FRAG_PARS}
+        ${WATER_RIPPLE_FRAG_PARS}
         vec3 getOceanWorldNormal() {
-          vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, (vOceanWorldPos.z - uScrollZ) * 0.042 - uTime * 0.055);
-          vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, (vOceanWorldPos.z - uScrollZ) * 0.068 + uTime * 0.042);
+          float zWorld = vOceanWorldPos.z - uScrollZ;
+          vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, zWorld * 0.042 - uTime * 0.055);
+          vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, zWorld * 0.068 + uTime * 0.042);
           vec3 nA = texture2D(uWaveNorm, uvA).xyz * 2.0 - 1.0;
           vec3 nB = texture2D(uWaveNorm, uvB).xyz * 2.0 - 1.0;
           float waveAmp = mix(0.48, 0.20, uJungleMix);
-          return normalize(vec3((nA.x + nB.x) * waveAmp, 1.0, (nA.y + nB.y) * waveAmp));
+          vec2 rpSlope = evalWaterRipplesSlope(vOceanWorldPos.x, zWorld);
+          return normalize(vec3((nA.x + nB.x) * waveAmp + rpSlope.x, 1.0, (nA.y + nB.y) * waveAmp + rpSlope.y));
         }`
       )
       .replace(
@@ -460,6 +469,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
   oceanMesh.rotation.x = -Math.PI / 2;
   oceanMesh.position.set(0, 0, -60);
   oceanMesh.receiveShadow = true;
+  oceanMesh.renderOrder = 10;
   oceanMesh.matrixAutoUpdate = false;
   oceanMesh.updateMatrix();
   scene.add(oceanMesh);

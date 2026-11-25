@@ -23,6 +23,7 @@ export function createGameLoop({
   skyUniforms,
   oceanUniforms,
   waterVfx = null,
+  waterPenetration = null,
   waterReflections = null,
   contactAo = null,
   staticShadows = null,
@@ -121,6 +122,7 @@ export function createGameLoop({
       arenas,
     });
     waterVfx?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ });
+    waterPenetration?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ, waterVfx });
     contactAo?.update?.({
       arwing,
       arenas,

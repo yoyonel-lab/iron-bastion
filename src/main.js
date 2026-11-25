@@ -422,6 +422,7 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    waterPenetration,
     waterReflections,
     contactAo,
     staticShadows,
@@ -514,6 +515,7 @@ async function boot() {
     onWaterSplash: (x, y, z, widthScale, heightScale, objHx, objHz, tag) => {
       const scrollZ = state.worldScrollZ || 0;
       waterVfx?.spawnSplash?.(x, y, z, widthScale, heightScale, state.biomeMix || 0, scrollZ);
+      waterPenetration?.registerSplashRipple?.(x, z - scrollZ, widthScale);
       dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
     },
   });
@@ -621,6 +623,7 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    waterPenetration,
     waterReflections,
     contactAo,
     staticShadows,
@@ -713,6 +716,7 @@ async function boot() {
       renderer,
       oceanUniforms,
       waterVfx,
+      waterPenetration,
       waterReflections,
       contactAo,
       staticShadows,
