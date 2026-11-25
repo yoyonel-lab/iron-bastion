@@ -209,7 +209,44 @@ L'observation en `3rd Cam: Light Eye` à `> 306 m` a mis en évidence une désyn
 
 ---
 
-## 6. Commandes d'Inspection & Débogage
+## 6. Matrice Exhaustive des Entités (Shadow Caster / L3 Contact AO / Shadow Receiver)
+
+Les rôles d'ombres et d'AO de **100 % des objets instanciés du jeu** sont déclarés explicitement dans la source unique [src/core/shadowPolicy.js](../../src/core/shadowPolicy.js) (`SHADOW_POLICY_MATRIX`) et **verrouillés automatiquement en CI** par [tests/shadow_policy.test.mjs](../../tests/shadow_policy.test.mjs) (introspection directe de la scène réelle + support de l'override explicite `userData.shadowCaster = false` dans `isOpaqueCasterMaterial`).
+
+> [!NOTE]
+> `renderer.shadowMap.enabled` est **`false`** sur tous les presets : aucun `castShadow`/`receiveShadow` natif Three.js n'est utilisé. Les trois mécanismes actifs sont **Cast SM** (Shadow Map Statique ou Boss `1` DC), **Cast AO (L3)** (ombre de proximité au sol/eau dans [src/graphics/contactAo.js](../../src/graphics/contactAo.js)) et **Recv SM** (`evalStaticShadowFactor()` dans le fragment shader).
+
+| Catégorie | Objet / Élément | Cast SM | Cast AO (L3) | Recv SM | Détail / Matériau |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Joueur** | **Arwing MK-IV** — coque, ailes, G-Diffusers, gouvernes, `fractureStubs` (`17` meshes) | **NON** | **OUI** (`alt <= 18.5 m`) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
+| Joueur FX | Verrière cockpit, tuyères/Mach diamonds, `contrails`, `rollRibbon`, **`rollVortex` (motion-blur Barrel Roll)**, **`rcsThrusters`**, `hexMat`, réticules | **NON** | **NON** | **NON** | `MeshPhysicalMaterial` transparent / `MeshBasicMaterial` / `ShaderMaterial` / `LineBasicMaterial` |
+| **Boss S1** | ***Iron Bastion*** — coque, pont, tourelles, volets (`19` meshes) | **OUI** (`Boss 72t` approche → `Static 2 504t` combat) | **OUI** | **OUI** | Relais `1` DC approche → `0` DC `arena-oneshot` |
+| Boss S1 | Collier d'écume coque (`hullCollar`) | **NON** | **NON** | **OUI** | `foamCollarMat` (`ShaderMaterial` transparent) |
+| **Boss S2** | ***Canyon Goliath*** — blindage, châssis, barbettes, volets (`15` meshes) | **OUI** (`Boss 180t`, `1` DC) | **OUI** | **OUI** | Proxy inner-hull `~0.86×` + fondu horizon `240–306 m` |
+| **Boss S3** | ***Mecha-Boa*** — tête, mâchoires, `16` segments, barbettes, volets (`63` meshes) | **OUI** (`Boss 17×32t = 544t`, `1` DC) | **OUI** (tête + 1 seg/2) | **OUI** | `InstancedMesh` proxy + culling sous-marin `y + r < plateauY - 0.5` |
+| Boss FX | Dômes Fresnel, cœurs énergie, yeux, crocs, télégraphes, **`beamGroup`**, **`eyeBeams`** (S1/S2/S3) | **NON** | **NON** | **NON** | `MeshBasicMaterial` / `ShaderMaterial` |
+| **Ennemis** | **9 classes ennemies** (`xfoil`, `skimmer`, `frigate`, `crawler`, `gunship`, `interceptor`, `wasp`, `piranha`, `cayman`) — blindages/corps | **NON** | **OUI** (`alt <= 10..15.5 m`) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
+| Ennemis FX | Yeux, visières, réacteurs, cœurs énergie (`MeshBasicMaterial`) | **NON** | **NON** | **NON** | Émissifs non ombrés |
+| **Collectibles** | **G-Rings** (`standard` / `upgrade`) — anneau métallique | **NON** | **NON** | **OUI** | `MeshStandardMaterial` (`stdMat` / `upgMat`) |
+| Collectibles | G-Rings — cœur lumineux interne | **NON** | **NON** | **NON** | `MeshBasicMaterial` |
+| **Débris** | **Débris arrachés** Arwing / Ennemis / Boss (`debrisPool`, `36` slots) | **NON** | **NON** | **OUI** | `MeshStandardMaterial` (`debrisMat`, vertexColors) |
+| **Combat VFX** | **Munitions / Tirs** (`180` slots : `single`, `hyper`, `homing`, `enemy`, `ricochet`) | **NON** | **NON** | **NON** | `MeshBasicMaterial` (`InstancedMesh`) |
+| **Combat VFX** | **Explosions / Fireballs & Ricochets** (`40` slots : `fbCore`, `fbShock`, `fbPuff`) | **NON** | **NON** | **NON** | `MeshBasicMaterial` transparent (`InstancedMesh`) |
+| **Eau VFX** | **VFX Eau dynamiques** ([src/graphics/waterVfx.js](../../src/graphics/waterVfx.js) : `wakeMesh` V-wake Arwing, `enemyWakeInst`, `mistInst`, `splashColInst`, `splashRingInst`) | **NON** | **NON** | **OUI** *(ISO colliers)* | `ShaderMaterial` transparent + `evalStaticShadowFactor` (`mix(0.55, 1.0, s)`) |
+| **VFX Divers** | **Speed Lines** (`speedLines`) & **L3 Contact AO Blobs** (`contactAo.mesh`) | **NON** | *(est L3)* | **NON** | `LineBasicMaterial` / `ShaderMaterial` |
+| **Environnement** | **Océan / Rivière GGX** (`oceanMesh`, `oceanMat`) | **NON** (`skipMaterials`) | **NON** | **OUI** | `evalStaticShadowFactor` sur direct + GGX glint + river/jungle tint |
+| **Environnement** | **Dôme Ciel 360°** (`skyDome`) & **Anneaux Vista Horizon** (`vistaRings[0..2]`) | **NON** | **NON** | **NON** | `ShaderMaterial` / `MeshBasicMaterial` |
+| **Décors S1–S3** | Structures opaques **S1** (`oilrig`, `bastion`, `seastack`), **S2** (`canyoncliff`, `butte`, `boulder`, `bridge`), **S3** (`junglebank`, `carbet`, `raft`, `islet`, `snag`, `junglearch`) | **OUI** (`Static`, `4 / 7 / 10` batches) | **NON** | **OUI** | `MeshStandardMaterial` opaques |
+| **Décors Eau** | Colliers d'écume statiques S1/S2/S3 (`foamCollarMat`, `riverFoamMat`, `jungleWaterFoamMat`) | **NON** | **NON** | **OUI** | `ShaderMaterial` transparent (`mix(0.55, 1.0, s)`) |
+| **Décors FX** | Fumées S1 (`sharedSmokeMat`), flares/strobes (`hdrFlareMat`/`hdrStrobeMat`), lanternes S3 (`cabinLanternMat`), brumes (`jungleMistMat`) | **NON** | **NON** | **NON** | Filtrés auto par `isOpaqueCasterMaterial` |
+| **S3 Cascade** | Cascade transition (`waterfallRig`, `kind: 'waterfall'`) — falaises/canopée/écume | **NON** *(exclu bake)* | **NON** | **OUI** *(fondu `waterfallFade → 0`)* | `0` bake pendant la chute |
+| **S3 Cascade** | **Chutes d'eau animées** (`waterfallMat` sur `waterfallRig` & `bossBackdrop`) | **NON** | **NON** | **NON** | `ShaderMaterial` animé |
+| **S3 Boss Bg** | Cascade de fond Boss (`bossBackdrop`, `z = -148 m`) — **falaises + canopée opaques (`1 116` tris)** | **OUI** (`Static extra`, dès `z >= -265 m`) | **NON** | **OUI** | Chute d'eau & brumes filtrées auto ; écume pied `Recv = OUI` |
+| **Debug UI** | Overlays **`F4`** (`st4dDebugOverlay`, `waterFootprintDebug`) & **`F6`** (`shadowDebugger`, `shadowLixelViz`) | **NON** | **NON** | **NON** | Allocation paresseuse, `0` coût fermés |
+
+---
+
+## 7. Commandes d'Inspection & Débogage
 
 | Action | Commande / Raccourci | Résultat |
 | :--- | :--- | :--- |

@@ -69,6 +69,7 @@ En vol rasant (**`alt ≤ 7.8 u`**, pic d'intensité à `1.6 u`), [src/graphics/
 
 1. **Double ruban V-Wake (`1` draw call)** : géométrie paramétrique (`buildTwinWakeGeometry`) traçant deux lames d'écume blanche (`bladeCore` à `u = 0.20`), un sillon interne sombre (`troughShadow`) et une traînée en dentelle (`oceanFoamMap.r/g`) qui dérive avec `uScrollZ`.
 2. **Pool d'embruns volumétriques (`96` billboards caméra, `1` draw call, `0` au repos)** : particules d'écume projetées vers l'extérieur selon l'inclinaison de l'aile basse, silencieuses en stationnaire Boss Phase 2 ou au-dessus des berges S3.
+3. **Réception d'ombres portées ISO colliers** : les 5 passes dynamiques (`wakeMesh`, `enemyWakeInst`, `mistInst`, `splashColInst`, `splashRingInst`) échantillonnent `evalStaticShadowFactor()` (`mix(0.55, 1.0, s)`) de façon strictement ISO avec les colliers d'écume statiques ([static-shadows.md](./static-shadows.md), verrouillé par [src/core/shadowPolicy.js](../../src/core/shadowPolicy.js)).
 
 Les dimensions et l'opacité suivent `computeWakeSpeedProfile(forwardSpeed)` ([src/core/waterSurface.js](../../src/core/waterSurface.js)) :
 
