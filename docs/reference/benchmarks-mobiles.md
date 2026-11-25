@@ -5,7 +5,18 @@ pageClass: wide-benchmarks
 
 # Référence : Benchmarks Mobiles & Historique (`Redmi Note 13 Pro+ 5G`)
 
-Tableau de bord interactif des campagnes de profiling Android exécutées sur smartphone réel via ADB + Brave/Chrome CDP (scénario standardisé [iron-bastion-matrix-auto.json](../../benchmarks/scenarios/iron-bastion-matrix-auto.json)).
+Tableau de bord interactif des campagnes de profiling Android exécutées sur smartphone réel via ADB + Brave/Chrome CDP (scénario standardisé [iron-bastion-matrix-auto.json](../../benchmarks/scenarios/iron-bastion-matrix-auto.json) piloté par **6 cuts replay 100 % humains** de `12–15 s` — vraies interactions joueur, explosions, débris, barrel rolls et combats Boss, `godMode: false`).
+
+### Cuts Replay de Référence (`BENCHMARK_REPLAY_CUTS` — [src/app/debugApi.js](../../src/app/debugApi.js))
+
+| Stage | Source Replay | Fenêtre (`ticks @ 60 Hz`) | Contenu gameplay mesuré |
+| :--- | :--- | :---: | :--- |
+| **`1_sector1_corridor`** | `replays/sector1.replay.json` | `6 s → 21 s` (`360–1260`) | `12` kills, `2` G-Rings, `~7.2` explosions, `~4.5` débris actifs |
+| **`2_boss1_iron_bastion`** | `replays/sector1.replay.json` | `52 s → 64 s` (`3120–3840`) | `7` barbettes/générateurs détruits, `~6.6` explosions, `~15.4` tirs |
+| **`3_sector2_canyon`** | `replays/sector2.replay.json` | `6 s → 21 s` (`360–1260`) | `17` kills, `2` G-Rings, `~9.5` explosions, `~6.2` débris actifs |
+| **`4_boss2_goliath`** | `replays/sector2.replay.json` | `52 s → 67 s` (`3120–4020`) | `8` barbettes/générateurs détruits, `~6.4` explosions, ombre dynamique Goliath |
+| **`5_sector3_amazon`** | `replays/sector3.replay.json` | `6 s → 21 s` (`360–1260`) | `18` kills, `2` G-Rings, `~10.4` explosions, `~7.3` débris actifs |
+| **`6_boss3_mecha_boa`** | `replays/sector3.replay.json` | `52 s → 67 s` (`3120–4020`) | `4` sous-systèmes détruits, `~22.8` tirs, Mecha-Boa `17` segments + éclaboussures |
 
 <PerfBenchmarkDashboard />
 

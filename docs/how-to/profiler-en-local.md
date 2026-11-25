@@ -4,7 +4,7 @@ Ce guide regroupe les procédures opérationnelles courantes via `Taskfile.yml`.
 
 ## 1. Simuler la cible mobile sur workstation (`task perf:mobile`)
 
-[scripts/perf_mobile.mjs](../../scripts/perf_mobile.mjs) pilote Chrome via CDP avec rendu WebGL2 Vulkan ANGLE et `EXT_disjoint_timer_query_webgl2` :
+[scripts/perf_mobile.mjs](../../scripts/perf_mobile.mjs) pilote Chrome via CDP avec rendu WebGL2 Vulkan ANGLE, `EXT_disjoint_timer_query_webgl2` et les **cuts de replay 100 % humains** (`BENCHMARK_REPLAY_CUTS` via `playReplayCut`, sans God Mode : vraies interactions, barrel rolls, explosions, débris et combats Boss) :
 
 ```sh
 task perf:mobile
