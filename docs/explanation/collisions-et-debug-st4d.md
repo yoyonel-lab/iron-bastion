@@ -120,7 +120,7 @@ flowchart TD
   HIT["Impact joueur (collisions.js / Nova / Abordage)"] --> DMG["enemyDamage.js (SSOT 10 variantes)"]
   DMG -->|"hp > 0 · LIMB >= seuil"| SHEAR["Démembrement pré-mort (7 classes)<br/>e.detachedMask |= bit · OBB sautée en O(1)"]
   SHEAR --> GPU["Masquage +0 draw call<br/>visible=false (nœuds) ou dmgMat paresseux (aPartId/uPartMask)"]
-  SHEAR --> POOL["debrisPool 36 slots (1 mat vertexColors)<br/>Cap 16 MOBILE/PERF · 30 desktop · Arwing sanctuarisé"]
+  SHEAR --> POOL["debrisPool 36 slots (1 mat vertexColors)<br/>Cap 16 MOBILE/PERFORMANCE · 30 desktop · Arwing & Boss protégés"]
   DMG -->|"hp <= 0 · Aérien standard z < -18"| DYING["LIFE_STATE.DYING (0.38-0.58 s)<br/>Vrille enflammée 100 % non-bloquante (0 tir/lock/collision)"]
   DYING -->|"fin timer / sol"| SHATTER["Défragmentation 3D fidèle au modèle"]
   DMG -->|"hp <= 0 · Weakpoint / Overkill / Homing / Nova / Surface"| SHATTER
@@ -128,7 +128,7 @@ flowchart TD
 ```
 
 - **Masquage GPU paresseux & shader d'impact v2** : un ennemi intact ou mid-HP (`scorch ≤ 0.62`, hors flash) conserve le matériau partagé global (`0` switch matériau, `0` upload d'uniformes, `+0` draw call). Sur impact, `syncEnemyDamageVisuals` commute brièvement (`~0.09 s`) sur le clone pré-alloué (`customProgramCacheKey = enemy-part-dmg-v2-*`, `0` recompile) pour un flash blanc-chaud arcade (`uHitFlash`), puis restaure `baseMat` si l'ennemi reste sain. Sous `38 %` PV (`uScorch > 0.62`) ou en agonie, des fissures incandescentes localisées (`vLocalPos`) remplacent tout voile uniforme.
-- **Débris exacts par boss (S1/S2/S3)** : chaque générateur et barbette détruit éjecte les fragments exacts de son modèle (`bastion_*` acier/cyan, `goliath_*` anneaux gyro violets/magenta/terracotta, `boa_*` bobines émeraude/or et tourelles jungle) via le même `debrisPool` zéro-GC.
+- **Débris exacts par boss & physique poids lourd (S1/S2/S3)** : chaque générateur, barbette et destruction finale du noyau (`kind = 'core'`, `4–5` fragments) éjecte les géométries exactes du boss (`bastion_*` acier/cyan, `goliath_*` anneaux gyro violets/magenta/terracotta, `boa_*` bobines émeraude/or et tourelles jungle) via `debrisPool` zéro-GC avec **balistique acier lourd** : gravité `34.0 u/s²` en vol (vs `22.0` sur chasseurs), arc initial bas (`vy0 ≈ +5.4..10 u/s`), rotation pondérée (`2.4–3.8 rad/s`), TTL étendu (`3.4 s` mobile / `4.4 s` desktop vs `1.85 / 2.35 s` ennemis) et priorité anti-éviction pour garantir l'impact eau (`~0.9–1.3 s`), un splash dense (`density = 1.28`), une plongée lourde (`9.5 u/s²` sous l'eau) et une disparition naturelle sous `-4.3 m` (avec arrêt au sol `isOverWater()` sur les berges S3 et shrink doux `0.25 s` en fin de vie aérienne).
 - **Effets comportementaux pré-mort** : cascade `gunship wing_l/r → rotor_l/r`, biais de roulis sur perte d'aile/nageoire, cadence `-20 %`/nacelle sur `frigate`, hauteur de saut `-20 %`/patte sur Mecha-Mygale (`cayman`).
 - **Alignement repère S3 (`rig.rotation.y = π`)** : le tagging `aPartId`, les nœuds articulés (`wingR`/`wingL`) et les géométries de débris S3 compensent la rotation `π` sur Y pour une continuité 1:1 entre OBB, mesh masqué et fragment éjecté.
 
