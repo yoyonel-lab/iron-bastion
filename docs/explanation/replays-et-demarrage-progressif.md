@@ -142,22 +142,24 @@ flowchart LR
 4. **Initialisation WebAudio synchrone sur le clic `#btn-play` (`64.7 ms` PC / `59.0 ms` Redmi)** : `SoundEngine.init()` exécutait sur la frame du clic `new AudioContext()` + génération JS de `150k` samples bruit/snare + `120k` samples d'IR réverb stéréo (`Math.pow` ×120k + partitionnement FFT `ConvolverNode`) + création des bus pour les 6 musiques.
 5. **IO & CPU synchrone sur les 3 secteurs (`1 015–1 365 ms` IO + `629–1 542 ms` CPU)** : seulement `10/102` modules dans `<link rel="modulepreload">`, `9` modules debug/inspecteur (`158.8 KB`) et `4` fichiers `bgmData` (`400.1 KB`) chargés statiquement, ainsi que toutes les textures et décors S1/S2/S3 construits avant `f=0`.
 
-### Feuille de Route & Résultats Empiriques `B0 + B1 + B2` (`perf/boot-first-frames`)
+### Feuille de Route & Résultats Empiriques `B0 → B4` (`perf/boot-first-frames`)
 
 - **`B0` (Observabilité)** : enrichissement de `scripts/profile_boot.mjs` et ajout de `task perf:boot:adb` (chronologie ~75 frames, spikes Wave 2, clic Play + CPU V8 dédié, ventilation IO, RAM & VRAM `auditVram()`).
 - **`B1` (Shaders & Premières Frames)** : `renderer.debug.checkShaderErrors = false` hors `?shaderDebug=1` / `?shadowDebug=1`, éclatement des cibles Wave 2 en **meshes feuilles dédupliqués par signature matériau** (`expandUniqueMaterialTargets`), prise en compte de `speedLines` et des variantes de débris, et pacing verrouillé sur `requestAnimationFrame` (`1` shader/2 frames sur `MOBILE`, `2` shaders/frame sur Desktop, cache-hits déjà compilés en `f=0` empaquetés sans sleep inutile).
 - **`B2` (Clic `#btn-play`)** : pré-calcul pur-JS `SoundEngine.prewarmBuffers()` (bruit, crackle, snares, IR réverb stéréo en `Float32Array` sans `AudioContext` sur écran titre), initialisation paresseuse des bus BGM S2/S3 (`_ensureScoreTrackBuses`), attachement différé du `ConvolverNode.buffer` (FFT hors frame de clic) et pré-init `AudioContext` sur `pointerdown` du menu.
-- **`B3–B4` (IO & CPU Boot, lots suivants)** : lazy-import des `9` modules debug (`F4/F5/F6/Reveal`, `158.8 KB`) et des `bgmData` S2/S3 (`~250 KB`), rafraîchissement des `modulepreload`, puis optimisation/différé des textures et décors S2/S3.
+- **`B3` (IO / Réseau & Lazy Debug/BGM)** : suppression des imports statiques des **9 modules debug/inspecteur** (`158.8 KB`, chargés dynamiquement sur `F2/F4/F5/F6` ou `?capture=1`/`?shadowInspector=1`/`?st4d=1`/`?analysis=1`/`?reveal=`, ce qui libère aussi **`3.81 MB` de géométries VRAM** inutilisées de `st4dDebugOverlay` au boot), chargement dynamique de `src/audio/level2BgmData.js` (**`224.0 KB`**) à l'entrée Secteur 2 (`ensureLevel2Scores()`), et passage de `10` à **`37` `<link rel="modulepreload">`** sur les feuilles profondes PostFX/gameplay/graphics dans `index.html`.
+- **`B4` (CPU Boot & VRAM Mobile)** : `tileNoise2D` (tableau LUT direct sans `Map.get` + bitmask pow2, ISO bit-à-bit), `computeHeightFieldAO` (offsets `Int32Array` aplatis + bitmask pow2, ISO bit-à-bit), `sampleTileableWorleyEdge` & `createSobelTextures` (distance carrée `d2` + `Math.sqrt` sans `Math.hypot`), et résolution procédurale adaptée sur preset `MOBILE` (`128×128` textures PBR, `256×256` nuages, `512×64` horizon 360° — **`-9.68 MB` VRAM** et **`-60 %` CPU `createGraphicEngine`** sur Redmi).
 
-| Cible & Métrique (`task perf:boot:adb`, Cold No-Cache) | Avant (`8449812` Baseline A) | Après `B0+B1+B2` | Gain |
-| :--- | :---: | :---: | :---: |
-| **Desktop Vulkan (`HIGH`) — TTI (`firstFrameReadyMs`)** | `1 885.7 ms` *(diag: `1 953.8 ms`)* | **`1 791.2 ms`** | **`-5.0 %`** |
-| **Desktop Vulkan (`HIGH`) — Frame 0 (`f=0`)** | `333.6 ms` | **`276.8 ms`** *(Warm: `112.2 ms`)* | **`-17.0 %`** |
-| **Desktop Vulkan (`HIGH`) — Wave 2 max spike (`f=1..play`)** | `84.6 ms` (`f=14`, `9` spikes `≥ 22 ms`) | **`25.3 ms`** en Wave 2 (`5` spikes total, `f=52: 51.3 ms` = CDP stop) | **`-70.1 %` sur Wave 2** |
-| **Desktop Vulkan (`HIGH`) — CPU `animate` boot / clic Play** | `709.7 ms` / `192.9 ms` | **`515.5 ms` / `142.8 ms`** | **`-27.4 %` / `-26.0 %`** |
-| **Desktop Vulkan (`HIGH`) — Steady gameplay (`avg / max`)** | `16.8 ms / 29.9 ms` | **`16.7 ms / 18.7 ms`** | **60 FPS verrouillé** |
-| **Redmi Note 13 Pro+ 5G (`MOBILE`) — TTI** | `5 780.4 ms` *(cold launcher: `7 661 ms`)* | **`2 987.9 – 3 811.5 ms`** | **`-34.1 %` à `-48.3 %`** |
-| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Shadow bake `f=0`** | `114.9 – 125.7 ms` | **`16.1 – 22.9 ms`** | **`-80.1 %`** |
-| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Wave 2 max spike** | **`667.3 – 792.8 ms`** (`12` spikes `≥ 50 ms`) | **`77.7 – 85.7 ms`** (`4–6` spikes `≥ 50 ms`, zéro gel `> 90 ms`) | **`-87.2 %` à `-90.2 %`** |
-| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Clic `#btn-play` max** | `150.0 ms` *(CPU `676.1 ms`)* | **`38.9 – 50.8 ms`** *(CPU `159.4 ms`)* | **`-66.1 %` à `-74.1 %`** |
-| **VRAM GPU (`auditVram`, Desktop / Redmi)** | `48.16 MB` / `28.69 MB` | **`48.14 MB` / `28.69 MB`** | **100 % ISO** |
+| Cible & Métrique (`task perf:boot:adb`, Cold No-Cache) | Avant (`8449812` Baseline A) | Après `B0+B1+B2` | Après `B0→B4` (Final) | Gain Total (`A → B4`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **IO / Réseau (PC & Redmi)** | `104 req · 3 107.8 KB` (`dbg 159 KB / 9f`, `bgm 400 KB`, `10 pre`) | idem | **`92 req · 2 719.7 KB`** (`dbg 0 KB / 0f`, `bgm 176 KB`, `37 pre`) | **`-12 req` · `-388.1 KB` (`-12.5 %`)** |
+| **Desktop Vulkan (`HIGH`) — `NetEnd` Cold / Warm** | `960.3 – 1 015.4 ms` / `771.1 ms` | `933.3 ms` / `834.6 ms` | **`826.5 ms` / `723.4 ms`** | **`-13.9 %` à `-18.6 %`** |
+| **Desktop Vulkan (`HIGH`) — Wave 2 max spike** | `84.6 ms` (`f=14`, `9` spikes `≥ 22 ms`) | `25.3 ms` en Wave 2 | **`23.7 ms`** en Wave 2 (`0` spike Wave 2 `≥ 25 ms`, `f=53: 56.4 ms` = CDP stop) | **`-72.0 %` Wave 2** |
+| **Desktop Vulkan (`HIGH`) — Clic `#btn-play` / Steady** | `71.8–85.9 ms` / `16.8 avg · 29.9 max` | `69.5 ms` / `16.7 · 18.7` | **`67.0 ms` / `16.7 avg · 19.2 max`** | **`-22 %` / 60 FPS lock** |
+| **Desktop Vulkan (`HIGH`) — GPU VRAM (`auditVram`)** | `48.16 MB` (`Geo 8.30 MB`) | `48.14 MB` | **`44.34 MB`** (`Geo 4.48 MB`) | **`-3.82 MB` (`-7.9 %`)** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — `createGraphicEngine`** | `1 218.6 – 1 661.1 ms` | `1 153.7 ms` | **`489.4 ms`** (`env 177.9 ms`, `tex < 130 ms`) | **`-59.8 %` à `-70.5 %`** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — CPU `boot()` total** | `1 401.2 – 1 896.9 ms` | `1 325.7 ms` | **`699.5 ms`** | **`-50.1 %` à `-63.1 %`** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Frame 0 (`f=0` / bake)** | `2 783.7 ms` (`bake 125.7 ms`) | `938.9 ms` (`bake 22.9 ms`) | **`576.0 ms`** (`bake 18.4 ms`) | **`-79.3 %` (`bake -85.4 %`)** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — TTI (`firstFrameReadyMs`)** | `5 780.4 ms` *(cold launcher: `7 661 ms`)* | `2 987.9 – 3 811.5 ms` | **`3 057.0 ms`** | **`-47.1 %` à `-60.1 %`** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — Wave 2 max spike** | **`667.3 – 792.8 ms`** (`12` spikes `≥ 50 ms`) | `77.7 – 85.7 ms` (`4–6` `≥ 50 ms`) | **`38.7 ms`** en Wave 2 (**`0` spike Wave 2 `≥ 50 ms`** ! `f106: 90 ms` = CDP stop) | **`-94.2 %` à `-95.1 %`!!** |
+| **Redmi Note 13 Pro+ 5G (`MOBILE`) — GPU VRAM (`auditVram`)** | `28.69 MB` (`Tex 16.85 / Geo 8.30`) | `28.69 MB` | **`19.01 MB`** (`Tex 10.98 / Geo 4.49`) | **`-9.68 MB` (`-33.7 %`)** |
