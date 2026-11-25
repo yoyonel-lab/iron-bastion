@@ -7,12 +7,8 @@ import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
 import { createDebugApi } from './app/debugApi.js';
-import { createDebugClock } from './app/debugClock.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
-import { createSt4dDebugOverlay } from './graphics/st4dDebugOverlay.js';
-import { createShadowDebugger } from './graphics/shadowDebugger.js';
-import { auditGpuResources } from './graphics/vramAudit.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
@@ -29,9 +25,6 @@ import { bindInputHandlers } from './input/keyboardMouse.js';
 import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
-import { createAnalysisOverlay } from './ui/analysisOverlay.js';
-import { createRevealInspector } from './ui/revealInspector.js';
-import { createShadowInspectorPanel } from './ui/shadowInspectorPanel.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -152,6 +145,164 @@ function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) 
   }, 250);
 }
 
+function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsumer, getLoopRef, getReplayRef }) {
+  const { scene, renderer, camera, postfx, staticShadows, contactAo } = gfx;
+  const refs = {
+    st4d: null,
+    analysis: null,
+    debugClock: null,
+    shadowDebugger: null,
+    shadowInspector: null,
+    reveal: null,
+    auditGpuResources: null,
+  };
+  const pending = { st4d: null, analysis: null, shadow: null, vram: null };
+
+  const ensureSt4dDebug = () => {
+    if (refs.st4d) return Promise.resolve(refs.st4d);
+    if (!pending.st4d) {
+      pending.st4d = import('./graphics/st4dDebugOverlay.js').then(({ createSt4dDebugOverlay }) => {
+        refs.st4d = createSt4dDebugOverlay({
+          scene,
+          state,
+          kin,
+          ...world,
+          physicsEngine: sim.physicsEngine,
+          stepEnemyMotion,
+        });
+        return refs.st4d;
+      });
+    }
+    return pending.st4d;
+  };
+
+  const ensureAnalysisOverlay = () => {
+    if (refs.analysis) return Promise.resolve(refs.analysis);
+    if (!pending.analysis) {
+      pending.analysis = import('./ui/analysisOverlay.js').then(({ createAnalysisOverlay }) => {
+        refs.analysis = createAnalysisOverlay({
+          state,
+          keys,
+          getReplayStatus: () => getReplayRef().getStatus?.() ?? null,
+        });
+        return refs.analysis;
+      });
+    }
+    return pending.analysis;
+  };
+
+  const ensureShadowTools = () => {
+    if (refs.shadowInspector) return Promise.resolve(refs);
+    if (!pending.shadow) {
+      pending.shadow = Promise.all([
+        import('./app/debugClock.js'),
+        import('./graphics/shadowDebugger.js'),
+        import('./ui/shadowInspectorPanel.js'),
+      ]).then(([{ createDebugClock }, { createShadowDebugger }, { createShadowInspectorPanel }]) => {
+        refs.debugClock = createDebugClock({
+          state,
+          kin,
+          sim,
+          sceneryList: world.sceneryList,
+          canyonSceneryList: world.canyonSceneryList,
+          jungleSceneryList: world.jungleSceneryList,
+          boss: world.boss,
+          canyonBoss: world.canyonBoss,
+          boaBoss: world.boaBoss,
+          getLoopRef,
+          staticShadows,
+          flushOutbox: () => outboxConsumer.flush(sim.outbox),
+        });
+        refs.shadowDebugger = createShadowDebugger({
+          scene,
+          renderer,
+          playerCamera: camera,
+          postfx,
+          staticShadows,
+          contactAo,
+          oceanMat: gfx.oceanMat,
+          waterVfx: gfx.waterVfx,
+          arwing: world.arwing,
+          arenas: world.arenas,
+          boss: world.boss,
+          canyonBoss: world.canyonBoss,
+          boaBoss: world.boaBoss,
+          sceneryList: world.sceneryList,
+          canyonSceneryList: world.canyonSceneryList,
+          jungleSceneryList: world.jungleSceneryList,
+          state,
+        });
+        refs.shadowInspector = createShadowInspectorPanel({
+          debugClock: refs.debugClock,
+          shadowDebugger: refs.shadowDebugger,
+          staticShadows,
+          renderer,
+        });
+        return refs;
+      });
+    }
+    return pending.shadow;
+  };
+
+  const auditVram = () =>
+    refs.auditGpuResources
+      ? refs.auditGpuResources({
+          scene,
+          renderer,
+          postfx,
+          staticShadows,
+          shadowDebugger: refs.shadowDebugger,
+        })
+      : null;
+
+  const ensureVramAudit = () => {
+    if (refs.auditGpuResources) return Promise.resolve(auditVram());
+    if (!pending.vram) {
+      pending.vram = import('./graphics/vramAudit.js').then(({ auditGpuResources }) => {
+        refs.auditGpuResources = auditGpuResources;
+        return auditVram();
+      });
+    }
+    return pending.vram;
+  };
+
+  const startRevealMode = async (lvl) => {
+    const { createRevealInspector } = await import('./ui/revealInspector.js');
+    refs.reveal = createRevealInspector({
+      state,
+      sim,
+      boss: world.boss,
+      canyonBoss: world.canyonBoss,
+      boaBoss: world.boaBoss,
+      initialLevel: lvl,
+    });
+    outboxConsumer.flush(sim.outbox);
+  };
+
+  return {
+    refs,
+    auditVram,
+    ensureSt4dDebug,
+    ensureAnalysisOverlay,
+    ensureShadowTools,
+    ensureVramAudit,
+    startRevealMode,
+  };
+}
+
+async function preloadRequestedDebugTools(urlParams, dbg) {
+  const tasks = [];
+  const captureMode = urlParams.get('capture') === '1';
+  if (captureMode || urlParams.get('shadowInspector') === '1') tasks.push(dbg.ensureShadowTools());
+  if (captureMode || urlParams.get('vramAudit') === '1') tasks.push(dbg.ensureVramAudit());
+  if (urlParams.get('st4d') === '1') tasks.push(dbg.ensureSt4dDebug());
+  if (urlParams.get('analysis') === '1') tasks.push(dbg.ensureAnalysisOverlay());
+  if (tasks.length) await Promise.all(tasks);
+  if (urlParams.get('st4d') === '1') dbg.refs.st4d?.setEnabled(true);
+  if (urlParams.get('analysis') === '1') dbg.refs.analysis?.setEnabled(true);
+  if (urlParams.get('shadowInspector') === '1') dbg.refs.shadowInspector?.setOpen(true);
+}
+
 async function launchInitialMode({
   replay,
   loopRef,
@@ -172,7 +323,7 @@ async function launchInitialMode({
   if (revealParam) {
     splash.dismissImmediate();
     exposeDebugApi();
-    startRevealMode(Number.parseInt(revealParam, 10) || 1);
+    await startRevealMode(Number.parseInt(revealParam, 10) || 1);
     if (!captureMode) loopRef.start();
     return;
   }
@@ -314,7 +465,7 @@ async function boot() {
     return rawStartMission(opts);
   };
 
-  let st4dDebugRef = null;
+  let dbg = null;
   const outboxConsumer = createOutboxConsumer({
     audioEngine: audio,
     comms,
@@ -326,19 +477,28 @@ async function boot() {
     onWaterSplash: (x, y, z, widthScale, heightScale, objHx, objHz, tag) => {
       const scrollZ = state.worldScrollZ || 0;
       waterVfx?.spawnSplash?.(x, y, z, widthScale, heightScale, state.biomeMix || 0, scrollZ);
-      st4dDebugRef?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
+      dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
     },
   });
 
-  let shadowDebuggerRef = null;
-  const auditVram = () =>
-    auditGpuResources({
-      scene,
-      renderer,
-      postfx,
-      staticShadows,
-      shadowDebugger: shadowDebuggerRef,
-    });
+  let loopRef = { flushResumeClock: () => {} };
+  dbg = createLazyDebugTools({
+    gfx,
+    world,
+    state,
+    kin,
+    keys,
+    sim,
+    outboxConsumer,
+    getLoopRef: () => loopRef,
+    getReplayRef: () => replayRef,
+  });
+
+  const rawToggleProfiler = uiPanelRef.toggleProfiler;
+  uiPanelRef.toggleProfiler = (force) => {
+    dbg.ensureVramAudit();
+    return rawToggleProfiler?.(force);
+  };
 
   const hud = createHudController({
     state,
@@ -352,12 +512,11 @@ async function boot() {
     settings,
     sound: audio,
     staticShadows,
-    auditVram,
+    auditVram: () => dbg.auditVram(),
     applySettingsToEngine: uiPanelRef.applySettingsToEngine,
     isProfilerOpen: uiPanelRef.isProfilerOpen,
   });
 
-  let loopRef = { flushResumeClock: () => {} };
   const photo = createPhotoController({
     state,
     kin,
@@ -393,71 +552,29 @@ async function boot() {
   ]);
   mobileShell.bindFullscreenButton('btn-fullscreen');
 
-  const st4dDebug = createSt4dDebugOverlay({
-    scene,
-    state,
-    kin,
-    ...world,
-    physicsEngine: sim.physicsEngine,
-    stepEnemyMotion,
-  });
-  st4dDebugRef = st4dDebug;
-  if (window.location.search.includes('st4d=1')) st4dDebug.setEnabled(true);
-  uiPanelRef.toggleSt4dDebug = st4dDebug.toggle;
+  uiPanelRef.toggleSt4dDebug = () => {
+    if (dbg.refs.st4d) return dbg.refs.st4d.toggle();
+    dbg.ensureSt4dDebug().then((o) => o.setEnabled(true));
+    return true;
+  };
+  uiPanelRef.toggleAnalysis = () => {
+    if (dbg.refs.analysis) return dbg.refs.analysis.toggle();
+    dbg.ensureAnalysisOverlay().then((o) => o.setEnabled(true));
+    return true;
+  };
+  uiPanelRef.getAnalysisSnapshot = () => dbg.refs.analysis?.getSnapshot?.() ?? null;
+  uiPanelRef.toggleShadowInspector = (force) => {
+    if (dbg.refs.shadowInspector) {
+      return typeof force === 'boolean'
+        ? dbg.refs.shadowInspector.setOpen(force)
+        : dbg.refs.shadowInspector.toggle();
+    }
+    if (force === false) return false;
+    dbg.ensureShadowTools().then(({ shadowInspector }) => shadowInspector.setOpen(true));
+    return true;
+  };
+  uiPanelRef.isShadowInspectorOpen = () => dbg.refs.shadowInspector?.isOpen?.() ?? false;
 
-  const analysisOverlay = createAnalysisOverlay({
-    state,
-    keys,
-    getReplayStatus: () => replayRef.getStatus?.() ?? null,
-  });
-  uiPanelRef.toggleAnalysis = analysisOverlay.toggle;
-  uiPanelRef.getAnalysisSnapshot = analysisOverlay.getSnapshot;
-
-  const debugClock = createDebugClock({
-    state,
-    kin,
-    sim,
-    sceneryList: world.sceneryList,
-    canyonSceneryList: world.canyonSceneryList,
-    jungleSceneryList: world.jungleSceneryList,
-    boss: world.boss,
-    canyonBoss: world.canyonBoss,
-    boaBoss: world.boaBoss,
-    getLoopRef: () => loopRef,
-    staticShadows,
-    flushOutbox: () => outboxConsumer.flush(sim.outbox),
-  });
-  const shadowDebugger = createShadowDebugger({
-    scene,
-    renderer,
-    playerCamera: camera,
-    postfx,
-    staticShadows,
-    contactAo,
-    oceanMat: gfx.oceanMat,
-    waterVfx,
-    arwing: world.arwing,
-    arenas: world.arenas,
-    boss: world.boss,
-    canyonBoss: world.canyonBoss,
-    boaBoss: world.boaBoss,
-    sceneryList: world.sceneryList,
-    canyonSceneryList: world.canyonSceneryList,
-    jungleSceneryList: world.jungleSceneryList,
-    state,
-  });
-  shadowDebuggerRef = shadowDebugger;
-  const shadowInspector = createShadowInspectorPanel({
-    debugClock,
-    shadowDebugger,
-    staticShadows,
-    renderer,
-  });
-  uiPanelRef.toggleShadowInspector = (force) =>
-    typeof force === 'boolean' ? shadowInspector.setOpen(force) : shadowInspector.toggle();
-  uiPanelRef.isShadowInspectorOpen = shadowInspector.isOpen;
-
-  let revealInspector = null;
   loopRef = createGameLoop({
     state,
     kin,
@@ -479,23 +596,23 @@ async function boot() {
       photo.stepKeyboardOrbit(keys, dt);
     },
     onPhysicsTick: () => {
-      analysisOverlay.recordTick();
-      debugClock.recordFrame();
+      dbg.refs.analysis?.recordTick();
+      dbg.refs.debugClock?.recordFrame();
     },
     onAfterPhysics: (dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
-      revealInspector?.tick(dt);
+      dbg.refs.reveal?.tick(dt);
     },
     onAfterInterpolate: (renderScrollZ) => {
-      st4dDebug.update(renderScrollZ);
-      shadowDebugger.update();
-      shadowInspector.renderTelemetry();
-      analysisOverlay.render();
-      revealInspector?.render();
+      dbg.refs.st4d?.update(renderScrollZ);
+      dbg.refs.shadowDebugger?.update();
+      dbg.refs.shadowInspector?.renderTelemetry();
+      dbg.refs.analysis?.render();
+      dbg.refs.reveal?.render();
     },
     onPostRender: (rend) => {
-      shadowDebugger.renderOverlay(rend);
+      dbg.refs.shadowDebugger?.renderOverlay(rend);
     },
   });
 
@@ -523,15 +640,14 @@ async function boot() {
     onCutSeeked: () => loopRef.renderCurrentFrame?.(),
     setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
     onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
-      analysisOverlay.reset();
-      if (analysisOverlay.isEnabled() && repActive && repUrl) {
-        analysisOverlay.loadTraceForReplayUrl(repUrl);
+      dbg.refs.analysis?.reset();
+      if (dbg.refs.analysis?.isEnabled() && repActive && repUrl) {
+        dbg.refs.analysis.loadTraceForReplayUrl(repUrl);
       }
     },
   });
   replayRef = replay;
-  if (urlParams.get('analysis') === '1') analysisOverlay.setEnabled(true);
-  if (urlParams.get('shadowInspector') === '1') shadowInspector.setOpen(true);
+  await preloadRequestedDebugTools(urlParams, dbg);
 
   if (instantMode) {
     gfx.precompileSceneShaders({
@@ -560,11 +676,13 @@ async function boot() {
       getAoStats: gfx.getAoStats,
       setShadowDebug: gfx.setShadowDebug,
       getStaticShadowStats: gfx.getStaticShadowStats,
-      debugClock,
-      shadowDebugger,
-      shadowInspector,
-      auditVram,
-      st4dDebug,
+      getDebugClock: () => dbg.refs.debugClock,
+      getShadowDebugger: () => dbg.refs.shadowDebugger,
+      getShadowInspector: () => dbg.refs.shadowInspector,
+      getSt4dDebug: () => dbg.refs.st4d,
+      auditVram: () => dbg.auditVram(),
+      ensureVramAudit: () => dbg.ensureVramAudit(),
+      ensureShadowTools: () => dbg.ensureShadowTools(),
       sound: audio.sound,
       touch,
       gamepad,
@@ -579,18 +697,6 @@ async function boot() {
     splash.mark('apiReadyMs');
   };
 
-  const startRevealMode = (lvl) => {
-    revealInspector = createRevealInspector({
-      state,
-      sim,
-      boss: world.boss,
-      canyonBoss: world.canyonBoss,
-      boaBoss: world.boaBoss,
-      initialLevel: lvl,
-    });
-    outboxConsumer.flush(sim.outbox);
-  };
-
   await launchInitialMode({
     replay,
     loopRef,
@@ -601,7 +707,7 @@ async function boot() {
     settings,
     audio,
     exposeDebugApi,
-    startRevealMode,
+    startRevealMode: dbg.startRevealMode,
   });
 }
 

@@ -130,7 +130,7 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   noopConsumer.flush(null);
 });
 
-test('createDebugApi freezes contract, wraps simulation commands with outbox flush, and exposes stages', () => {
+test('createDebugApi freezes contract, wraps simulation commands with outbox flush, and exposes stages', async () => {
   const simCalls = [];
   let flushes = 0;
   const sim = {
@@ -227,5 +227,36 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   });
   assert.equal(bareApi.getAoStats(), null);
   assert.equal(bareApi.getStaticShadowStats(), null);
+  assert.equal(bareApi.debugClock, null);
+  assert.equal(bareApi.shadowDebugger, null);
+  assert.equal(bareApi.shadowInspector, null);
+  assert.equal(bareApi.st4dDebug, null);
+  assert.equal(bareApi.auditVram(), null);
+  assert.equal(await bareApi.ensureVramAudit(), null);
+  assert.equal(await bareApi.ensureShadowTools(), true);
   bareApi.setShadowDebug(false);
+
+  const lazyApi = createDebugApi({
+    state: {},
+    arenas: { allEnemySlots: [] },
+    renderer: { info: {} },
+    photo: {},
+    uiPanelRef: {},
+    getLoopRef: () => ({}),
+    sim,
+    getDebugClock: () => ({ id: 'clk' }),
+    getShadowDebugger: () => ({ id: 'sdbg' }),
+    getShadowInspector: () => ({ id: 'sinsp' }),
+    getSt4dDebug: () => ({ id: 'st4d' }),
+    auditVram: () => ({ totalMB: 12 }),
+    ensureVramAudit: async () => ({ totalMB: 12 }),
+    ensureShadowTools: async () => ({ ok: true }),
+  });
+  assert.deepEqual(lazyApi.debugClock, { id: 'clk' });
+  assert.deepEqual(lazyApi.shadowDebugger, { id: 'sdbg' });
+  assert.deepEqual(lazyApi.shadowInspector, { id: 'sinsp' });
+  assert.deepEqual(lazyApi.st4dDebug, { id: 'st4d' });
+  assert.deepEqual(lazyApi.auditVram(), { totalMB: 12 });
+  assert.deepEqual(await lazyApi.ensureVramAudit(), { totalMB: 12 });
+  assert.deepEqual(await lazyApi.ensureShadowTools(), { ok: true });
 });

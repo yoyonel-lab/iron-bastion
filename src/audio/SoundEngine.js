@@ -2,8 +2,9 @@ import { clamp } from '../core/math.js';
 import { isCoarsePointer } from '../core/device.js';
 import { BOSS_BGM_BPM, BOSS_BGM_PPQ, BOSS_BGM_TOTAL_TICKS, BOSS_BGM_TRACKS } from './bossBgmData.js';
 import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
-import { LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE } from './level2BgmData.js';
 import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from './level3BgmData.js';
+
+const EMPTY_BGM_SCORE = Object.freeze({ ppq: 480, bpm: 120, totalTicks: 1, totalNotes: 0, tracks: [] });
 
 const BOSS_KIND_BY_IDX = ['snare', 'snare_ghost', 'strings', 'strings', 'bass', 'lead_strings', 'lead_strings'];
 const BOSS_PAN_BY_IDX = [0, 0, 0.58, -0.58, 0, 0.36, -0.36];
@@ -215,8 +216,10 @@ export class SoundEngine {
     this.activeScoreState = null;
     this.phase1State = this._makeScoreState(PHASE1_BGM_SCORE);
     this.bossState = this._makeScoreState(BOSS_BGM_SCORE);
-    this.level2State = this._makeScoreState(LEVEL2_BGM_SCORE);
-    this.boss2State = this._makeScoreState(BOSS2_BGM_SCORE);
+    this.level2State = this._makeScoreState(EMPTY_BGM_SCORE);
+    this.boss2State = this._makeScoreState(EMPTY_BGM_SCORE);
+    this._level2ScoresPromise = null;
+    this._level2ScoresLoaded = false;
     this.level3State = this._makeScoreState(LEVEL3_BGM_SCORE);
     this.boss3State = this._makeScoreState(BOSS3_BGM_SCORE);
     this.bgmTracks = this.phase1State.trackMix;
@@ -2495,9 +2498,42 @@ export class SoundEngine {
     }
   }
 
+  _hydrateScoreState(target, score) {
+    const fresh = this._makeScoreState(score);
+    target.score = fresh.score;
+    target.cursors = fresh.cursors;
+    target.trackMix = fresh.trackMix;
+    target.loopStart = 0;
+    target.lastTickTime = 0;
+    target._busesReady = false;
+    if (this.ctx && this._connectedScoreState === target) {
+      this._setScoreBusConnected(target, true);
+    }
+  }
+
+  /** Lazily loads Sector 2 BGM scores (`level2BgmData.js`, 224 KB) off the critical boot path. */
+  ensureLevel2Scores() {
+    if (this._level2ScoresLoaded) return Promise.resolve(true);
+    if (!this._level2ScoresPromise) {
+      this._level2ScoresPromise = import('./level2BgmData.js')
+        .then(({ LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE }) => {
+          this._hydrateScoreState(this.level2State, LEVEL2_BGM_SCORE);
+          this._hydrateScoreState(this.boss2State, BOSS2_BGM_SCORE);
+          this._level2ScoresLoaded = true;
+          return true;
+        })
+        .catch(() => false);
+    }
+    return this._level2ScoresPromise;
+  }
+
   updateBGM(isPlaying, isBoss = false, level = 1) {
     if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
+    if (level === 2 && !this._level2ScoresLoaded) {
+      this.ensureLevel2Scores();
+      return;
+    }
     const nextSt = this.getScoreState(isBoss, level);
     const now = this.ctx.currentTime;
     if (this._bgmSwitchAt > 0) {

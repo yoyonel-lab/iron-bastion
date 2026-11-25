@@ -10,10 +10,11 @@ import { createHudController } from '../src/ui/hud.js';
 import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 
-test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => {
+test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', async () => {
   createDomMock();
   globalThis.window.AudioContext = createAudioContextMock();
   const sfx = new SoundEngine({ ...defaultSettings });
+  await sfx.ensureLevel2Scores();
   sfx.init();
   assert.ok(sfx.ctx !== null);
 
@@ -225,7 +226,12 @@ test('SoundEngine B2: prewarmBuffers avoids AudioContext, initializes score buse
   assert.equal(sfx.level2State._busesReady, undefined);
   assert.equal(sfx.convolverConnected, true);
 
-  // Lazy score bus creation triggers on sector switch
+  // Lazy score loading + lazy bus creation triggers on sector 2 switch
+  assert.equal(sfx._level2ScoresLoaded, false);
+  sfx.updateBGM(true, false, 2);
+  await sfx.ensureLevel2Scores();
+  assert.equal(sfx._level2ScoresLoaded, true);
+  assert.ok(sfx.level2State.score.tracks.length > 0);
   sfx.updateBGM(true, false, 2);
   assert.equal(sfx.level2State._busesReady, true);
 

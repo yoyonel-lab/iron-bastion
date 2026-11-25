@@ -98,6 +98,12 @@ export function createDebugApi({
   shadowInspector = null,
   auditVram = null,
   st4dDebug = null,
+  getDebugClock = null,
+  getShadowDebugger = null,
+  getShadowInspector = null,
+  getSt4dDebug = null,
+  ensureVramAudit = null,
+  ensureShadowTools = null,
   sound,
   touch,
   gamepad,
@@ -134,11 +140,21 @@ export function createDebugApi({
     getAoStats: () => getAoStats?.() ?? null,
     setShadowDebug: (on) => setShadowDebug?.(on),
     getStaticShadowStats: () => getStaticShadowStats?.() ?? null,
-    debugClock,
-    shadowDebugger,
-    shadowInspector,
+    get debugClock() {
+      return getDebugClock ? getDebugClock() : debugClock;
+    },
+    get shadowDebugger() {
+      return getShadowDebugger ? getShadowDebugger() : shadowDebugger;
+    },
+    get shadowInspector() {
+      return getShadowInspector ? getShadowInspector() : shadowInspector;
+    },
     auditVram: () => auditVram?.() ?? null,
-    st4dDebug,
+    ensureVramAudit: () => (ensureVramAudit ? ensureVramAudit() : Promise.resolve(auditVram?.() ?? null)),
+    ensureShadowTools: () => (ensureShadowTools ? ensureShadowTools() : Promise.resolve(true)),
+    get st4dDebug() {
+      return getSt4dDebug ? getSt4dDebug() : st4dDebug;
+    },
     applySettings: uiPanelRef.applySettingsToEngine,
     getLoopStats: () => getLoopRef().getStats(),
     sound,

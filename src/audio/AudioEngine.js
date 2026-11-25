@@ -52,6 +52,7 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     sound,
     init: () => sound?.init?.(),
     prewarmBuffers: (sampleRate) => sound?.prewarmBuffers?.(sampleRate),
+    ensureLevel2Scores: () => sound?.ensureLevel2Scores?.() ?? Promise.resolve(false),
     processOutboxEvent,
     syncSettings: () => {
       sound?.syncPresetGraph?.();

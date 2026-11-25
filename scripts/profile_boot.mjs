@@ -101,7 +101,7 @@ const BOOT_PROBE_SCRIPT = `
   _origRaf(_sampleBootFrame);
 `;
 
-const COLLECT_METRICS_EXPR = `(() => {
+const COLLECT_METRICS_EXPR = `(async () => {
   const nav = performance.getEntriesByType('navigation')[0];
   const paints = Object.fromEntries(
     performance.getEntriesByType('paint').map((p) => [p.name, Number(p.startTime.toFixed(1))])
@@ -129,7 +129,7 @@ const COLLECT_METRICS_EXPR = `(() => {
   const round = (v) => (typeof v === 'number' ? Number(v.toFixed(1)) : null);
   const pickVram = (v) => (v ? { totalMB: v.totalMB, rtMB: v.rtMB, texMB: v.texMB, geoMB: v.geoMB, wastedKB: v.wastedKB } : null);
   let vramAfterPlay = null;
-  try { vramAfterPlay = g?.auditVram?.() || null; } catch {}
+  try { vramAfterPlay = (await g?.ensureVramAudit?.()) || g?.auditVram?.() || null; } catch {}
   return {
     gpu: {
       renderer: gpuRenderer || 'unknown',
