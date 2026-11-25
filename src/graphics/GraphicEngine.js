@@ -698,6 +698,7 @@ export function createGraphicEngine({
   settings,
   fitCanvas = () => {},
   isProfilerOpen = () => false,
+  checkShaderErrors = false,
   createRenderer = (opts) => new THREE.WebGLRenderer(opts),
   createControls = (cam, dom) => new OrbitControls(cam, dom),
 }) {
@@ -705,6 +706,7 @@ export function createGraphicEngine({
     antialias: false,
     powerPreference: 'high-performance',
   });
+  if (renderer.debug) renderer.debug.checkShaderErrors = Boolean(checkShaderErrors);
   renderer.info.autoReset = false;
   renderer.setPixelRatio(1);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -833,12 +835,25 @@ export function createGraphicEngine({
     };
   }
 
+  function collectArenaCompileTargets(arenas, enemyPoolSlice, add) {
+    if (!arenas) return;
+    Object.values(arenas.boltVariants).forEach((b) => add(b.inst));
+    arenas.fbInsts?.forEach(add);
+    arenas.ringPoolList.forEach((p) => add(p.slots[0]?.mesh));
+    arenas.debrisPool?.slots?.forEach((s) => add(s?.mesh));
+    const pools = enemyPoolSlice
+      ? arenas.enemyPoolList.slice(enemyPoolSlice[0], enemyPoolSlice[1])
+      : arenas.enemyPoolList;
+    pools.forEach((p) => add(p.slots[0]?.mesh));
+  }
+
   function collectCompileTargets({
     bosses = [],
     sceneryLists = [],
     arenas = null,
     enemyPoolSlice = null,
     arwing = null,
+    speedLines = null,
     includeEnv = false,
     includeVistaRings = false,
   }) {
@@ -852,29 +867,47 @@ export function createGraphicEngine({
       for (const obj of waterVfx.compileTargets || []) add(obj);
       for (const obj of contactAo.compileTargets || []) add(obj);
     }
-    if (includeVistaRings === true) {
-      for (const r of vistaRings || []) add(r);
-    } else if (typeof includeVistaRings === 'number') {
-      add(vistaRings?.[includeVistaRings]);
-    }
     if (arwing) add(arwing.shipRoot);
-    for (const b of bosses) add(b?.root);
+    if (speedLines?.lines) add(speedLines.lines);
+    collectArenaCompileTargets(arenas, enemyPoolSlice, add);
     for (const list of sceneryLists) {
       add(list?.bossBackdrop);
       list?.forEach?.((s) => add(s?.mesh));
       list?.instancedMeshes?.forEach(add);
     }
-    if (arenas) {
-      const pools = enemyPoolSlice
-        ? arenas.enemyPoolList.slice(enemyPoolSlice[0], enemyPoolSlice[1])
-        : arenas.enemyPoolList;
-      pools.forEach((p) => add(p.slots[0]?.mesh));
-      arenas.ringPoolList.forEach((p) => add(p.slots[0]?.mesh));
-      add(arenas.debrisPool?.slots[0]?.mesh);
-      Object.values(arenas.boltVariants).forEach((b) => add(b.inst));
-      arenas.fbInsts?.forEach(add);
+    for (const b of bosses) add(b?.root);
+    if (includeVistaRings === true) {
+      for (const r of vistaRings || []) add(r);
+    } else if (typeof includeVistaRings === 'number') {
+      add(vistaRings?.[includeVistaRings]);
     }
     return targets;
+  }
+
+  function makeRenderableShaderKey(obj) {
+    const mat = obj.material;
+    const matKey = Array.isArray(mat) ? mat.map((m) => m?.id ?? 'x').join(',') : (mat?.id ?? 'none');
+    const hasVc = Boolean(obj.geometry?.attributes?.color);
+    return `${matKey}|${obj.isInstancedMesh ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${hasVc ? 1 : 0}`;
+  }
+
+  function expandUniqueMaterialTargets(roots) {
+    const out = [];
+    const seenKeys = new Set();
+    for (const root of roots) {
+      if (!root) continue;
+      let foundRenderable = false;
+      root.traverse?.((obj) => {
+        if (!(obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite) || !obj.material) return;
+        foundRenderable = true;
+        const key = makeRenderableShaderKey(obj);
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        out.push(obj);
+      });
+      if (!foundRenderable) out.push(root);
+    }
+    return out;
   }
 
   function precompileSceneShaders(spec) {
@@ -886,30 +919,57 @@ export function createGraphicEngine({
     }
   }
 
-  const yieldStep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const yieldStep = (ms) => {
+    if (ms > 1 && typeof requestAnimationFrame === 'function') {
+      const frames = ms >= 30 ? 2 : 1;
+      return new Promise((resolve) => {
+        let left = frames;
+        const step = () => {
+          if (--left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    }
+    return new Promise((r) => setTimeout(r, ms));
+  };
 
-  async function precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn) {
+  async function precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn, maxItemsPerSlice = Infinity) {
     let i = 0;
     while (i < targets.length) {
       const sliceStart = nowFn();
+      let compiledInSlice = 0;
       do {
+        const progsBefore = renderer.info?.programs?.length ?? -1;
+        const itemStart = nowFn();
         renderer.compile?.(targets[i++], camera, scene);
-      } while (i < targets.length && nowFn() - sliceStart < syncBudgetMs);
+        const progsAfter = renderer.info?.programs?.length ?? -1;
+        // Only count real shader compilations toward maxItemsPerSlice so already-compiled cache hits pack without idle sleeps.
+        if (progsAfter > progsBefore || nowFn() - itemStart >= 0.5) compiledInSlice++;
+      } while (i < targets.length && compiledInSlice < maxItemsPerSlice && nowFn() - sliceStart < syncBudgetMs);
       if (yieldMs > 0 && i < targets.length) await yieldStep(yieldMs);
     }
   }
 
   async function precompileSceneShadersAsync(
     spec,
-    { batchSize = 12, yieldMs = 16, syncBudgetMs = 6, nowFn = () => performance.now() } = {}
+    {
+      batchSize = 12,
+      yieldMs = 16,
+      syncBudgetMs = 6,
+      maxItemsPerSlice = Infinity,
+      expandLeaves = true,
+      nowFn = () => performance.now(),
+    } = {}
   ) {
-    const targets = collectCompileTargets(spec);
+    const rawTargets = collectCompileTargets(spec);
+    const targets = expandLeaves ? expandUniqueMaterialTargets(rawTargets) : rawTargets;
     const hasParallel = Boolean(
       typeof renderer.compileAsync === 'function' &&
       renderer.getContext?.()?.getExtension?.('KHR_parallel_shader_compile')
     );
     if (!hasParallel) {
-      await precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn);
+      await precompileTargetsSyncBudget(targets, syncBudgetMs, yieldMs, nowFn, maxItemsPerSlice);
       return;
     }
     for (let i = 0; i < targets.length; i += batchSize) {

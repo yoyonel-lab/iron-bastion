@@ -211,6 +211,34 @@ test('SoundEngine C2: steal-oldest voice policy, devicechange listener, and MOBI
   }
 });
 
+test('SoundEngine B2: prewarmBuffers avoids AudioContext, initializes score buses lazily, and defers convolver buffer safely', async () => {
+  createDomMock();
+  globalThis.window.AudioContext = createAudioContextMock();
+  const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
+  sfx.prewarmBuffers(48000);
+  assert.equal(sfx.ctx, null);
+  assert.ok(sfx._prebaked?.noise instanceof Float32Array);
+  assert.equal(sfx._prebaked.irChannels?.length, 2);
+
+  sfx.init();
+  assert.equal(sfx.phase1State._busesReady, true);
+  assert.equal(sfx.level2State._busesReady, undefined);
+  assert.equal(sfx.convolverConnected, true);
+
+  // Lazy score bus creation triggers on sector switch
+  sfx.updateBGM(true, false, 2);
+  assert.equal(sfx.level2State._busesReady, true);
+
+  // Deferred convolver IR buffer attaches asynchronously after init()
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(sfx.convolver.buffer !== null);
+
+  // Teardown cancels pending timer safely without throwing
+  sfx._teardownContext();
+  assert.equal(sfx.phase1State._busesReady, false);
+  assert.equal(sfx.level2State._busesReady, false);
+});
+
 test('createComms, createHudController, and initSettingsAndProfiler update DOM', () => {
   const { presetBtns } = createDomMock();
   const sound = {

@@ -123,7 +123,11 @@ async function resolveAttractReplayData() {
   }
 }
 
-function scheduleSecondaryShaderPrecompile(gfx, world, splash) {
+function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) {
+  const isMobile = settings?.preset === 'MOBILE';
+  setTimeout(() => {
+    audio?.prewarmBuffers?.();
+  }, 120);
   setTimeout(() => {
     gfx
       .precompileSceneShadersAsync(
@@ -132,10 +136,16 @@ function scheduleSecondaryShaderPrecompile(gfx, world, splash) {
           sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
           arenas: world.arenas,
           arwing: world.arwing,
+          speedLines: world.speedLines,
           includeEnv: true,
           includeVistaRings: true,
         },
-        { batchSize: 16, yieldMs: 16 }
+        {
+          batchSize: 4,
+          maxItemsPerSlice: isMobile ? 1 : 2,
+          syncBudgetMs: isMobile ? 2.5 : 4,
+          yieldMs: isMobile ? 34 : 18,
+        }
       )
       .then(() => splash.mark('wave2CompileEndMs'))
       .catch(() => {});
@@ -149,6 +159,8 @@ async function launchInitialMode({
   urlParams,
   gfx,
   world,
+  settings,
+  audio,
   exposeDebugApi,
   startRevealMode,
 }) {
@@ -200,8 +212,11 @@ async function launchInitialMode({
   await splash.yieldToPaint();
   splash.setStage(100, 'Ready for launch', 'firstFrameReadyMs');
   splash.revealStartMenu();
+  document
+    .getElementById('start-screen')
+    ?.addEventListener('pointerdown', () => audio?.init?.(), { once: true, passive: true });
   exposeDebugApi();
-  scheduleSecondaryShaderPrecompile(gfx, world, splash);
+  scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio);
 }
 
 async function boot() {
@@ -224,10 +239,12 @@ async function boot() {
     await splash.yieldToPaint();
   }
 
+  const shaderDebug = urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1';
   const gfx = createGraphicEngine({
     settings,
     fitCanvas: fitCanvasToViewport,
     isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
+    checkShaderErrors: shaderDebug,
   });
   splash.mark('gfxEndMs');
 
@@ -574,7 +591,18 @@ async function boot() {
     outboxConsumer.flush(sim.outbox);
   };
 
-  await launchInitialMode({ replay, loopRef, splash, urlParams, gfx, world, exposeDebugApi, startRevealMode });
+  await launchInitialMode({
+    replay,
+    loopRef,
+    splash,
+    urlParams,
+    gfx,
+    world,
+    settings,
+    audio,
+    exposeDebugApi,
+    startRevealMode,
+  });
 }
 
 boot().catch((err) => console.error('Iron Bastion boot failed:', err));

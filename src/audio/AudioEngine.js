@@ -51,6 +51,7 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
   return {
     sound,
     init: () => sound?.init?.(),
+    prewarmBuffers: (sampleRate) => sound?.prewarmBuffers?.(sampleRate),
     processOutboxEvent,
     syncSettings: () => {
       sound?.syncPresetGraph?.();

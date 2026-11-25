@@ -51,6 +51,95 @@ function applyWave(osc, wave, fallbackType = 'sawtooth') {
   else osc.type = fallbackType;
 }
 
+function synthesizeNoiseData(sr, durationSec) {
+  const len = Math.floor(sr * durationSec);
+  const ch = new Float32Array(len);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  for (let i = 0; i < len; i++) {
+    const w = Math.random() * 2 - 1;
+    b0 = 0.997 * b0 + w * 0.029;
+    b1 = 0.985 * b1 + w * 0.042;
+    b2 = 0.95 * b2 + w * 0.06;
+    ch[i] = clamp(w * 0.58 + (b0 + b1 + b2) * 0.42, -1, 1);
+  }
+  return ch;
+}
+
+function synthesizeCrackleData(sr) {
+  const cLen = Math.floor(sr * 0.9);
+  const cOut = new Float32Array(cLen);
+  let env = 0;
+  let bpState = 0;
+  for (let i = 0; i < cLen; i++) {
+    if (Math.random() < 0.0085) env = 0.55 + Math.random() * 0.45;
+    env *= 0.991;
+    const white = Math.random() * 2 - 1;
+    bpState = 0.72 * bpState + 0.28 * white;
+    const highSnap = white - bpState;
+    cOut[i] = clamp(highSnap * env * 0.95 + white * 0.08, -1, 1);
+  }
+  return cOut;
+}
+
+function synthesizeSnareData(sr, dur, bodyHz, wireBright, rimAmt) {
+  const sLen = Math.floor(sr * dur);
+  const out = new Float32Array(sLen);
+  let ph1 = 0;
+  let ph2 = 0;
+  let phRim = 0;
+  let lpWire = 0;
+  let hpPrev = 0;
+  for (let i = 0; i < sLen; i++) {
+    const t = i / sr;
+    const tensionGlide = 1 + 0.32 * Math.exp(-t * 95);
+    ph1 += (2 * Math.PI * bodyHz * tensionGlide) / sr;
+    ph2 += (2 * Math.PI * bodyHz * 1.58 * tensionGlide) / sr;
+    phRim += (2 * Math.PI * 1920) / sr;
+
+    const headEnv = Math.exp(-t * 36);
+    const overEnv = Math.exp(-t * 62);
+    const stickClick = Math.sin(phRim) * Math.exp(-t * 380) * rimAmt;
+    const drumHead = Math.sin(ph1) * 0.52 * headEnv + Math.sin(ph2) * 0.26 * overEnv;
+
+    const w = Math.random() * 2 - 1;
+    const hp = w - hpPrev * 0.82;
+    hpPrev = w;
+    lpWire = lpWire * (1 - wireBright) + hp * wireBright;
+    const wireEnv = Math.pow(1 - t / dur, 1.8) * Math.exp(-t * 15) * (1 - Math.exp(-t * 420));
+    out[i] = clamp(Math.tanh((stickClick + drumHead + lpWire * wireEnv * 0.76) * 1.35), -1, 1);
+  }
+  return out;
+}
+
+const REVERB_ER_TAPS = [
+  [0.011, 0.42, -0.35],
+  [0.019, -0.34, 0.4],
+  [0.029, 0.28, 0.22],
+  [0.043, -0.22, -0.26],
+];
+
+function synthesizeReverbIrChannels(sr, irSec) {
+  const irLen = Math.floor(sr * irSec);
+  const channels = [new Float32Array(irLen), new Float32Array(irLen)];
+  for (let c = 0; c < 2; c++) {
+    const d = channels[c];
+    let lp = 0;
+    for (let i = 0; i < irLen; i++) {
+      const u = i / irLen;
+      const w = Math.random() * 2 - 1;
+      lp = lp * (0.35 + u * 0.45) + w * (0.65 - u * 0.45);
+      d[i] = lp * Math.pow(1 - u, 2.8) * 0.34;
+    }
+    for (const [sec, gainL, gainR] of REVERB_ER_TAPS) {
+      const idx = Math.min(irLen - 1, Math.floor(sec * sr));
+      d[idx] += c === 0 ? gainL : gainR;
+    }
+  }
+  return channels;
+}
+
 /**
  * Procedural Web Audio API synthesizer:
  * - Custom Fourier PeriodicWaves (Helmholtz Violin/Viola, Formant C-Trumpet, Hybrid FM/Analog Bass, Plasma & Turbine)
@@ -99,6 +188,8 @@ export class SoundEngine {
     this.crackleBuffer = null;
     this.snareMainBuf = null;
     this.snareGhostBuf = null;
+    this._prebaked = null;
+    this._reverbAttachTimer = null;
 
     this.engineOsc = null;
     this.engineOsc2 = null;
@@ -191,70 +282,51 @@ export class SoundEngine {
     };
   }
 
+  _resolveReverbDurationSec() {
+    const isCoarse = isCoarsePointer(globalThis.window);
+    if (!isCoarse) return 1.25;
+    return this.settings?.preset === 'PERFORMANCE' ? 0.42 : 0.65;
+  }
+
+  /**
+   * Precomputes pure-JS Float32Array PCM buffers (noise, crackle, snares, stereo reverb IR)
+   * without creating an AudioContext, so the first user-gesture `init()` runs in < 5 ms.
+   */
+  prewarmBuffers(sampleRate = 48000) {
+    if (this._prebaked?.sr === sampleRate) return;
+    const isMobile = this.settings?.preset === 'MOBILE';
+    const noiseDurSec = isMobile ? 1.0 : 2.0;
+    const irSec = isMobile ? 0 : this._resolveReverbDurationSec();
+    this._prebaked = {
+      sr: sampleRate,
+      noiseDurSec,
+      noise: synthesizeNoiseData(sampleRate, noiseDurSec),
+      crackle: synthesizeCrackleData(sampleRate),
+      snareMain: synthesizeSnareData(sampleRate, 0.145, 184, 0.68, 0.42),
+      snareGhost: synthesizeSnareData(sampleRate, 0.095, 208, 0.48, 0.22),
+      irSec,
+      irChannels: irSec > 0 ? synthesizeReverbIrChannels(sampleRate, irSec) : null,
+    };
+  }
+
+  _makeAudioBufferFromFloat32(data, sr) {
+    const buf = this.ctx.createBuffer(1, data.length, sr);
+    buf.getChannelData(0).set(data);
+    return buf;
+  }
+
   _buildNoiseAndPercussionBuffers(durationSec) {
     const sr = this.ctx.sampleRate || 48000;
-    const len = Math.floor(sr * durationSec);
-    this.noiseBuffer = this.ctx.createBuffer(1, len, sr);
-    const ch = this.noiseBuffer.getChannelData(0);
-    let b0 = 0;
-    let b1 = 0;
-    let b2 = 0;
-    for (let i = 0; i < len; i++) {
-      const w = Math.random() * 2 - 1;
-      b0 = 0.997 * b0 + w * 0.029;
-      b1 = 0.985 * b1 + w * 0.042;
-      b2 = 0.95 * b2 + w * 0.06;
-      ch[i] = clamp(w * 0.58 + (b0 + b1 + b2) * 0.42, -1, 1);
-    }
+    const pre = this._prebaked?.sr === sr ? this._prebaked : null;
+    const noiseData = pre && pre.noiseDurSec === durationSec ? pre.noise : synthesizeNoiseData(sr, durationSec);
+    const crackleData = pre ? pre.crackle : synthesizeCrackleData(sr);
+    const snareMainData = pre ? pre.snareMain : synthesizeSnareData(sr, 0.145, 184, 0.68, 0.42);
+    const snareGhostData = pre ? pre.snareGhost : synthesizeSnareData(sr, 0.095, 208, 0.48, 0.22);
 
-    // Pre-baked metallic shrapnel & plasma crackle buffer for realistic explosion/ricochet tails
-    const cLen = Math.floor(sr * 0.9);
-    this.crackleBuffer = this.ctx.createBuffer(1, cLen, sr);
-    const cOut = this.crackleBuffer.getChannelData(0);
-    let env = 0;
-    let bpState = 0;
-    for (let i = 0; i < cLen; i++) {
-      if (Math.random() < 0.0085) env = 0.55 + Math.random() * 0.45;
-      env *= 0.991;
-      const white = Math.random() * 2 - 1;
-      bpState = 0.72 * bpState + 0.28 * white;
-      const highSnap = white - bpState;
-      cOut[i] = clamp(highSnap * env * 0.95 + white * 0.08, -1, 1);
-    }
-
-    // Pre-baked 4-layer orchestral/military snare buffers (stick tip + coupled membrane modes + wire sizzle + shell)
-    const bakeSnare = (dur, bodyHz, wireBright, rimAmt) => {
-      const sLen = Math.floor(sr * dur);
-      const buf = this.ctx.createBuffer(1, sLen, sr);
-      const out = buf.getChannelData(0);
-      let ph1 = 0;
-      let ph2 = 0;
-      let phRim = 0;
-      let lpWire = 0;
-      let hpPrev = 0;
-      for (let i = 0; i < sLen; i++) {
-        const t = i / sr;
-        const tensionGlide = 1 + 0.32 * Math.exp(-t * 95);
-        ph1 += (2 * Math.PI * bodyHz * tensionGlide) / sr;
-        ph2 += (2 * Math.PI * bodyHz * 1.58 * tensionGlide) / sr;
-        phRim += (2 * Math.PI * 1920) / sr;
-
-        const headEnv = Math.exp(-t * 36);
-        const overEnv = Math.exp(-t * 62);
-        const stickClick = Math.sin(phRim) * Math.exp(-t * 380) * rimAmt;
-        const drumHead = Math.sin(ph1) * 0.52 * headEnv + Math.sin(ph2) * 0.26 * overEnv;
-
-        const w = Math.random() * 2 - 1;
-        const hp = w - hpPrev * 0.82;
-        hpPrev = w;
-        lpWire = lpWire * (1 - wireBright) + hp * wireBright;
-        const wireEnv = Math.pow(1 - t / dur, 1.8) * Math.exp(-t * 15) * (1 - Math.exp(-t * 420));
-        out[i] = clamp(Math.tanh((stickClick + drumHead + lpWire * wireEnv * 0.76) * 1.35), -1, 1);
-      }
-      return buf;
-    };
-    this.snareMainBuf = bakeSnare(0.145, 184, 0.68, 0.42);
-    this.snareGhostBuf = bakeSnare(0.095, 208, 0.48, 0.22);
+    this.noiseBuffer = this._makeAudioBufferFromFloat32(noiseData, sr);
+    this.crackleBuffer = this._makeAudioBufferFromFloat32(crackleData, sr);
+    this.snareMainBuf = this._makeAudioBufferFromFloat32(snareMainData, sr);
+    this.snareGhostBuf = this._makeAudioBufferFromFloat32(snareGhostData, sr);
   }
 
   _buildCoreBuses(ratio = 3.4, attack = 0.004, release = 0.16) {
@@ -331,8 +403,15 @@ export class SoundEngine {
     }
   }
 
+  _ensureScoreTrackBuses(st) {
+    if (!st || !this.ctx || st._busesReady) return;
+    this._initTrackBusesForState(st);
+    st._busesReady = true;
+  }
+
   _setScoreBusConnected(st, connected) {
     if (!st || !this.bgmDuckGain) return;
+    if (connected) this._ensureScoreTrackBuses(st);
     for (let i = 0; i < st.trackMix.length; i++) {
       const tr = st.trackMix[i];
       const pan = tr.panNode;
@@ -352,9 +431,7 @@ export class SoundEngine {
   }
 
   _initAllTrackBuses() {
-    for (const st of this._getScoreStates()) {
-      this._initTrackBusesForState(st);
-    }
+    this._ensureScoreTrackBuses(this.phase1State);
     this._connectedScoreState = null;
   }
 
@@ -416,35 +493,20 @@ export class SoundEngine {
     subLpf.connect(this.comp);
   }
 
+  _attachReverbBuffer(convolver, sr, irSec) {
+    if (!this.ctx || this.convolver !== convolver) return;
+    const pre = this._prebaked?.sr === sr && this._prebaked.irSec === irSec ? this._prebaked.irChannels : null;
+    const channels = pre || synthesizeReverbIrChannels(sr, irSec);
+    const irBuf = this.ctx.createBuffer(2, channels[0].length, sr);
+    irBuf.getChannelData(0).set(channels[0]);
+    irBuf.getChannelData(1).set(channels[1]);
+    convolver.buffer = irBuf;
+  }
+
   _initDesktopReverbAndDelay() {
     const sr = this.ctx.sampleRate || 48000;
-    const isCoarse = isCoarsePointer(globalThis.window);
-    const irSec = isCoarse ? (this.settings.preset === 'PERFORMANCE' ? 0.42 : 0.65) : 1.25;
-    const irLen = Math.floor(sr * irSec);
-    const irBuf = this.ctx.createBuffer(2, irLen, sr);
-    // Early reflections taps (simulating cockpit / canyon / hull reflections) + diffuse exponential tail
-    const erTaps = [
-      [0.011, 0.42, -0.35],
-      [0.019, -0.34, 0.4],
-      [0.029, 0.28, 0.22],
-      [0.043, -0.22, -0.26],
-    ];
-    for (let c = 0; c < 2; c++) {
-      const d = irBuf.getChannelData(c);
-      let lp = 0;
-      for (let i = 0; i < irLen; i++) {
-        const u = i / irLen;
-        const w = Math.random() * 2 - 1;
-        lp = lp * (0.35 + u * 0.45) + w * (0.65 - u * 0.45);
-        d[i] = lp * Math.pow(1 - u, 2.8) * 0.34;
-      }
-      for (const [sec, gainL, gainR] of erTaps) {
-        const idx = Math.min(irLen - 1, Math.floor(sec * sr));
-        d[idx] += c === 0 ? gainL : gainR;
-      }
-    }
+    const irSec = this._resolveReverbDurationSec();
     const convolver = this.ctx.createConvolver();
-    convolver.buffer = irBuf;
     const revPre = this.ctx.createDelay(0.05);
     revPre.delayTime.value = 0.016;
     const revHpf = this.ctx.createBiquadFilter();
@@ -489,6 +551,11 @@ export class SoundEngine {
     this.convolverConnected = true;
     revLpf.connect(convolver);
     convolver.connect(this.comp);
+    // Defer FFT IR partitioning off the Play-click frame so audio start never stalls rendering.
+    this._reverbAttachTimer = setTimeout(() => {
+      this._reverbAttachTimer = null;
+      this._attachReverbBuffer(convolver, sr, irSec);
+    }, 16);
   }
 
   _initDesktopEngine() {
@@ -580,10 +647,19 @@ export class SoundEngine {
   }
 
   _teardownContext() {
+    if (this._reverbAttachTimer) {
+      clearTimeout(this._reverbAttachTimer);
+      this._reverbAttachTimer = null;
+    }
     for (const st of this._getScoreStates()) {
       st.loopStart = 0;
       st.lastTickTime = 0;
       st.cursors.fill(0);
+      st._busesReady = false;
+      for (const tr of st.trackMix) {
+        tr.gainNode = null;
+        tr.panNode = null;
+      }
     }
     this.activeScoreState = null;
     this._connectedScoreState = null;
@@ -716,7 +792,8 @@ export class SoundEngine {
   }
 
   setTrackState(idx, patch, isBoss = false, level = 1) {
-    const tr = this.getScoreState(isBoss, level).trackMix[idx];
+    const st = this.getScoreState(isBoss, level);
+    const tr = st.trackMix[idx];
     if (!tr) return;
     if (patch.mute !== undefined) tr.mute = Boolean(patch.mute);
     if (patch.gain !== undefined) tr.gain = clamp(patch.gain, 0, 2);

@@ -327,9 +327,122 @@ test('precompileSceneShadersAsync uses time-budgeted sync slicing without KHR_pa
   });
   await gfxParallel.precompileSceneShadersAsync(
     { sceneryLists: [scenery], includeEnv: true, includeVistaRings: 0 },
-    { batchSize: 4, yieldMs: 0 }
+    { batchSize: 4, yieldMs: 0, expandLeaves: false }
   );
   assert.equal(asyncCalls, 6 + 8 + 1);
+
+  // 3) B1: expandLeaves deduplicates Group child meshes by material & enforces maxItemsPerSlice
+  const compiledLeaves = [];
+  const gfxDedup = makeGfx({
+    hasParallel: false,
+    onCompile: (obj) => compiledLeaves.push(obj),
+  });
+  compiledLeaves.length = 0;
+  const matA = new THREE.MeshBasicMaterial();
+  const matB = new THREE.MeshBasicMaterial();
+  const geo = new THREE.BoxGeometry(1, 1, 1);
+  const bossGroup = new THREE.Group();
+  bossGroup.add(new THREE.Mesh(geo, matA));
+  bossGroup.add(new THREE.Mesh(geo, matA)); // duplicate material -> skipped
+  bossGroup.add(new THREE.Mesh(geo, matB));
+  bossGroup.add(new THREE.Mesh(geo, matB)); // duplicate material -> skipped
+  await gfxDedup.precompileSceneShadersAsync(
+    { bosses: [{ root: bossGroup }] },
+    { yieldMs: 0, syncBudgetMs: 99, maxItemsPerSlice: 1, expandLeaves: true }
+  );
+  assert.equal(compiledLeaves.length, 2);
+  assert.equal(compiledLeaves[0].material, matA);
+  assert.equal(compiledLeaves[1].material, matB);
+
+  // 4) B1: checkShaderErrors defaults to false and can be opted in
+  const dbgRendererOff = { debug: { checkShaderErrors: true } };
+  const dbgRendererOn = { debug: { checkShaderErrors: false } };
+  const makeDbgGfx = (dbgTarget, checkShaderErrors) =>
+    createGraphicEngine({
+      settings: { ...defaultSettings, pomMode: 0 },
+      checkShaderErrors,
+      createRenderer: () => {
+        const r = new (class {
+          constructor() {
+            this.domElement = document.createElement('canvas');
+            this.debug = dbgTarget.debug;
+            this.info = { autoReset: true, reset() {}, render: { calls: 0, triangles: 0 } };
+            this.shadowMap = { enabled: false, type: 0 };
+            this.xr = { enabled: false };
+            this.capabilities = { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 8 };
+            this.extensions = { has: () => true, get: () => ({}) };
+            this.state = { buffers: { depth: { setMask() {} }, color: { setMask() {} } } };
+          }
+          setPixelRatio() {}
+          setSize() {}
+          getSize(v) {
+            return v.set(640, 360);
+          }
+          getPixelRatio() {
+            return 1;
+          }
+          getRenderTarget() {
+            return null;
+          }
+          setRenderTarget() {}
+          getActiveCubeFace() {
+            return 0;
+          }
+          getActiveMipmapLevel() {
+            return 0;
+          }
+          getClearColor(c) {
+            return c.set(0, 0, 0);
+          }
+          getClearAlpha() {
+            return 1;
+          }
+          setClearColor() {}
+          clear() {}
+          render() {}
+          compile() {}
+          getViewport(v) {
+            return v.set(0, 0, 640, 360);
+          }
+          setViewport() {}
+          getScissor(v) {
+            return v.set(0, 0, 640, 360);
+          }
+          setScissor() {}
+          getScissorTest() {
+            return false;
+          }
+          setScissorTest() {}
+          getContext() {
+            return {
+              getExtension: () => null,
+              createFramebuffer: () => ({}),
+              bindFramebuffer() {},
+              framebufferTexture2D() {},
+              checkFramebufferStatus: () => 36053,
+              deleteFramebuffer() {},
+              createTexture: () => ({}),
+              bindTexture() {},
+              texImage2D() {},
+              texParameteri() {},
+              deleteTexture() {},
+            };
+          }
+        })();
+        return r;
+      },
+      createControls: () => ({
+        enableDamping: false,
+        dampingFactor: 0,
+        minDistance: 0,
+        maxDistance: 0,
+        enabled: false,
+      }),
+    });
+  makeDbgGfx(dbgRendererOff, undefined);
+  assert.equal(dbgRendererOff.debug.checkShaderErrors, false);
+  makeDbgGfx(dbgRendererOn, true);
+  assert.equal(dbgRendererOn.debug.checkShaderErrors, true);
 });
 
 test('applyInterpolatedTransforms drives phaseInvuln halo, weaponsHold reticles, dying & shipDestroyed states', () => {
