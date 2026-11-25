@@ -136,20 +136,26 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
   float factor = 1.0;
 
   vec3 sPos = worldPos + nW * (uStaticShadowBias.x * (1.0 - clamp(ndl, 0.0, 1.0) * 0.45));
-  if (uStaticShadowParams.y > 0.5) {
-    sPos.z = mod(sPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0;
-  }
+  bool inPeriodicSpan = !(uStaticShadowParams.y > 0.5 && (worldPos.z < -314.0 || worldPos.z > 46.0));
+  if (inPeriodicSpan) {
+    float spanFade = uStaticShadowParams.y > 0.5
+      ? (1.0 - smoothstep(43.5, 46.0, worldPos.z)) * smoothstep(-314.0, -310.0, worldPos.z)
+      : 1.0;
+    if (uStaticShadowParams.y > 0.5) {
+      sPos.z = mod(sPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0;
+    }
 
-  vec4 clipPos = uStaticShadowMatrix * vec4(sPos, 1.0);
-  vec3 proj = clipPos.xyz / clipPos.w * 0.5 + 0.5;
-  if (proj.x > 0.0 && proj.x < 1.0 && proj.y > 0.0 && proj.y < 1.0 && proj.z > 0.0 && proj.z < 1.0) {
-    float slopeBias = uStaticShadowBias.y * (1.0 + slopeFactor * 2.2);
-    float cmpDepth = proj.z - slopeBias;
-    float lit = _sampleStaticShadowPCF(proj.xy, cmpDepth, uStaticShadowTexelSize * (2.35 * rMul), effPcf, rot);
+    vec4 clipPos = uStaticShadowMatrix * vec4(sPos, 1.0);
+    vec3 proj = clipPos.xyz / clipPos.w * 0.5 + 0.5;
+    if (proj.x > 0.0 && proj.x < 1.0 && proj.y > 0.0 && proj.y < 1.0 && proj.z > 0.0 && proj.z < 1.0) {
+      float slopeBias = uStaticShadowBias.y * (1.0 + slopeFactor * 2.2);
+      float cmpDepth = proj.z - slopeBias;
+      float lit = _sampleStaticShadowPCF(proj.xy, cmpDepth, uStaticShadowTexelSize * (2.35 * rMul), effPcf, rot);
 
-    float edgeU = smoothstep(0.0, 0.035, proj.x) * smoothstep(0.0, 0.035, 1.0 - proj.x);
-    float edgeV = smoothstep(0.0, 0.025, proj.y) * smoothstep(0.0, 0.025, 1.0 - proj.y);
-    factor = mix(1.0, lit, clamp(strength * edgeU * edgeV * distFade, 0.0, 1.0));
+      float edgeU = smoothstep(0.0, 0.035, proj.x) * smoothstep(0.0, 0.035, 1.0 - proj.x);
+      float edgeV = smoothstep(0.0, 0.025, proj.y) * smoothstep(0.0, 0.025, 1.0 - proj.y);
+      factor = mix(1.0, lit, clamp(strength * edgeU * edgeV * distFade * spanFade, 0.0, 1.0));
+    }
   }
 
   if (uBossShadowParams.x > 0.001 && factor > 1.0 - strength + 0.02) {
@@ -176,6 +182,9 @@ vec3 evalStaticShadowDebugColor(vec3 worldPos, float shadowFactor) {
   vec3 sPos = worldPos;
   bool nearWrap = false;
   if (!useBoss && uStaticShadowParams.y > 0.5) {
+    if (sPos.z < -314.0 || sPos.z > 46.0) {
+      return vec3(0.72, 0.14, 0.18) * (0.55 + 0.45 * shadowFactor);
+    }
     float rawZ = mod(sPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0;
     nearWrap = (rawZ < -307.5 || rawZ > 42.5);
     sPos.z = rawZ;

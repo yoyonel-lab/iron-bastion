@@ -119,6 +119,9 @@ const MICRO_PATCH_FRAG = `
     vec3 sPos = pScene;
     bool nearWrap = false;
     if (uPeriodic > 0.5) {
+      if (sPos.z < -314.0 || sPos.z > 46.0) {
+        return vec4(0.76, 0.14, 0.18, 0.14);
+      }
       float rawZ = mod(sPos.z - uScrollZ + 310.0, 355.0) - 310.0;
       nearWrap = (rawZ < -307.5 || rawZ > 42.5);
       sPos.z = rawZ;
