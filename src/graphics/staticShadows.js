@@ -35,7 +35,7 @@ export const SHARED_STATIC_SHADOW_UNIFORMS = {
   uBossShadowMatrix: { value: new THREE.Matrix4() },
   uBossShadowTexelSize: { value: new THREE.Vector2(1 / 512, 1 / 512) },
   uBossShadowParams: { value: new THREE.Vector3(0.0, 0.22, 0.0022) }, // x=enabled, y=normalOffset, z=depthBias
-  uStaticShadowDebugOpt: { value: new THREE.Vector4(0.0, 1.0, 0.0, 0.0) }, // x=lixelGrid(0/1/2), y=pcfRadiusMul, z=noDistFade, w=unused
+  uStaticShadowDebugOpt: { value: new THREE.Vector4(0.0, 1.0, 0.0, 0.0) }, // x=lixelGrid(0/1/2), y=pcfRadiusMul, z=noDistFade, w=roleView(0..3)
 };
 
 /** Attaches shared static-shadow uniform references to any Three.js shader uniforms object. */
@@ -197,6 +197,14 @@ vec3 evalStaticShadowDebugColor(vec3 worldPos, float shadowFactor) {
   col = mix(col, vec3(0.05, 0.08, 0.14), border * 0.48);
   if (nearWrap) col = mix(col, vec3(1.0, 0.88, 0.15), 0.72);
   return col;
+}
+
+vec3 evalWaterRoleDebugColor(vec3 baseCol, float shadowFactor) {
+  if (uStaticShadowDebugOpt.w < 0.5) return baseCol;
+  if (uStaticShadowDebugOpt.w > 1.5 && uStaticShadowDebugOpt.w < 2.5) {
+    return vec3(0.08, 0.12, 0.18) * (0.65 + 0.35 * shadowFactor);
+  }
+  return vec3(0.02, 0.72, 0.84) * (0.45 + 0.55 * shadowFactor);
 }
 `;
 

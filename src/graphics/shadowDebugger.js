@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CORRIDOR_SHADOW_MIN_Z, CORRIDOR_SHADOW_MAX_Z, SHARED_STATIC_SHADOW_UNIFORMS } from './staticShadows.js';
 import { SHARED_HORIZON_UNIFORMS } from './materials.js';
 import { createMicroPatchOverlay, createDepthPipOverlay } from './shadowLixelViz.js';
+import { createShadowRoleVisualizer, ROLE_VIEW_MODE_UNIFORM } from './shadowRoleViz.js';
 
 const FRUSTUM_EDGES = [
   [0, 1],
@@ -184,6 +185,11 @@ export function createShadowDebugger({
   playerCamera,
   postfx,
   staticShadows,
+  contactAo = null,
+  oceanMat = null,
+  waterVfx = null,
+  arwing = null,
+  arenas = null,
   boss,
   canyonBoss,
   boaBoss,
@@ -208,6 +214,7 @@ export function createShadowDebugger({
     microPatchXRay: false,
     hideOccluders: true, // replaces occluders by flat light-aligned micro-patches (Atty et al. Fig. 1 right & Fig. 10c)
     lixelSource: 'static', // 'static' | 'boss'
+    roleViewMode: 'off', // 'off' | 'all' | 'occluders' | 'receivers'
     shadowMaskOnly: false,
   };
 
@@ -223,6 +230,7 @@ export function createShadowDebugger({
   let microPatch = null;
   let depthPip = null;
   let pipFrame = null;
+  let roleViz = null;
   let savedFogFar = null;
   let hiddenOccluderPairs = [];
 
@@ -313,6 +321,23 @@ export function createShadowDebugger({
     microPatch = createMicroPatchOverlay();
     depthPip = createDepthPipOverlay();
     pipFrame = createPipFrameOverlay();
+    roleViz = createShadowRoleVisualizer({
+      scene,
+      staticShadows,
+      contactAo,
+      oceanMat,
+      waterVfx,
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      state,
+      getIgnoreRoot: () => rootGroup,
+    });
 
     rootGroup.add(
       playerFrustum.lines,
@@ -358,8 +383,10 @@ export function createShadowDebugger({
     const uOpt = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value;
     if (!enabled) {
       restoreHiddenOccluders();
+      roleViz?.restoreOverrides?.();
       uOpt.x = 0;
       uOpt.z = 0;
+      uOpt.w = 0;
       applyThirdCamRenderOverrides(false);
       if (allocated) {
         rootGroup.visible = false;
@@ -374,6 +401,8 @@ export function createShadowDebugger({
     rootGroup.visible = true;
     uOpt.x = opts.lixelSurfaceMode;
     uOpt.z = opts.useThirdCam ? 1.0 : 0.0;
+    uOpt.w = ROLE_VIEW_MODE_UNIFORM[opts.roleViewMode] || 0.0;
+    if (opts.roleViewMode === 'off') roleViz?.restoreOverrides?.();
     applyThirdCamRenderOverrides(Boolean(opts.useThirdCam));
     staticShadows?.setDebug?.(opts.shadowMaskOnly);
 
@@ -449,6 +478,7 @@ export function createShadowDebugger({
     }
     updateAnchors(debugState);
     hideActiveOccluders();
+    roleViz?.applyOverrides?.(opts.roleViewMode);
   }
 
   function renderPlayerPip(rend) {
@@ -463,6 +493,7 @@ export function createShadowDebugger({
 
     const prevRootVis = rootGroup.visible;
     const prevNoFade = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.z;
+    const prevRoleMode = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w;
     const prevDissolveOff = SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value;
     const prevFogFar = scene?.fog ? scene.fog.far : null;
     const prevAutoClear = rend.autoClear;
@@ -470,6 +501,7 @@ export function createShadowDebugger({
 
     rootGroup.visible = false;
     SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.z = 0.0;
+    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w = 0.0;
     SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = 0.0;
     if (scene?.fog && savedFogFar !== null) scene.fog.far = savedFogFar;
     rend.autoClear = false;
@@ -482,6 +514,7 @@ export function createShadowDebugger({
 
     rootGroup.visible = prevRootVis;
     SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.z = prevNoFade;
+    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w = prevRoleMode;
     SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = prevDissolveOff;
     if (scene?.fog && prevFogFar !== null) scene.fog.far = prevFogFar;
     rend.setScissorTest?.(prevScissor);
@@ -506,8 +539,9 @@ export function createShadowDebugger({
         hideObjects: [rootGroup],
       });
     }
-    // Restore original occluders before rendering Player PiP (gives side-by-side Fig. 1 left vs right!)
+    // Restore original occluders & materials before rendering Player PiP (gives side-by-side live reference!)
     restoreHiddenOccluders();
+    roleViz?.restoreOverrides?.();
     renderPlayerPip(rend);
     if (opts.showDepthPip) {
       depthPip.render(rend, {
@@ -537,6 +571,8 @@ export function createShadowDebugger({
     depthPip.dispose();
     pipFrame.geo.dispose();
     pipFrame.mat.dispose();
+    roleViz?.dispose?.();
+    roleViz = null;
     debugOrbit?.dispose?.();
     allocated = false;
   }
@@ -551,6 +587,7 @@ export function createShadowDebugger({
     getOptions: () => ({ ...opts }),
     getDebugCamera: () => debugCamera,
     getRenderTargets: () => (allocated && microPatch?.getRenderTargets ? microPatch.getRenderTargets() : []),
+    getParticipationReport: () => (allocated && roleViz ? roleViz.computeParticipationReport() : null),
     update,
     renderOverlay,
     dispose,

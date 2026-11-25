@@ -176,6 +176,8 @@ const COLLAR_FRAG = `
     col = mix(col, uFogColor, fogF);
     if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
       col = evalStaticShadowDebugColor(vWorldPos, collarShadow);
+    } else if (uStaticShadowDebugOpt.w > 0.5) {
+      col = evalWaterRoleDebugColor(col, collarShadow);
     }
     alpha *= (1.0 - fogF * 0.85);
     gl_FragColor = vec4(col, alpha);

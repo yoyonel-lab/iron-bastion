@@ -1,5 +1,37 @@
 import { DEBUG_CLOCK_SPEEDS, DEBUG_SCENE_PRESETS } from '../app/debugClock.js';
 
+const ROLE_LEGEND_ITEMS = [
+  ['#f97316', 'Static SM+Recv'],
+  ['#ec4899', 'Boss SM+Recv'],
+  ['#a855f7', 'AO L3+Recv'],
+  ['#06b6d4', 'Recv Seul'],
+  ['#22c55e', 'Cast+Recv (mode Recv)'],
+  ['#64748b', 'Hors Ombres'],
+];
+
+function fmtK(n) {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n || 0);
+}
+
+function formatParticipationLines(rep) {
+  if (!rep) return 'Recensement passes indisponible';
+  const sm = rep.passes.staticMap;
+  const bm = rep.passes.bossMap;
+  const ao = rep.passes.contactAo;
+  const r = rep.sceneByRole;
+  const smList = sm.items.map((x) => `${x.label}×${x.count}`).join(', ') || 'aucun';
+  const lines = [
+    `[Static SM · ${sm.mode}] ${sm.drawCalls} DC · ${sm.instances} inst (${sm.ghosts} ghost) · ${fmtK(sm.triangles)}t`,
+    `  → ${smList}`,
+    `[Boss SM] ${bm.active ? `${bm.label} · ${bm.drawCalls} DC · ${fmtK(bm.triangles)}t (${bm.mapSize}px)` : 'Inactif (0 DC)'}`,
+    `[Contact AO L3] ${ao.drawCalls} DC · ${ao.slots}/${ao.maxSlots} slots (Arw:${ao.arwing} Enm:${ao.enemies} Boss:${ao.bosses})`,
+    `[Scène Visible · ${rep.totals.visibleDrawCalls} DC] Occl:${rep.totals.occluderDrawCalls} · Recv:${rep.totals.receiverDrawCalls} · Hors:${rep.totals.excludedDrawCalls}`,
+    `  Static+R:${r.static_caster_recv.drawCalls}dc(${r.static_caster_recv.instances}i) · Boss+R:${r.boss_caster_recv.drawCalls}dc · AO+R:${r.ao_caster_recv.drawCalls}dc`,
+    `  RecvSeul:${r.receiver_only.drawCalls}dc (${r.receiver_only.labels.slice(0, 4).join(',') || '-'}) · Hors:${r.none.drawCalls}dc`,
+  ];
+  return lines.join('\n');
+}
+
 function el(doc, tag, css = '', text = '') {
   const node = doc.createElement(tag);
   if (css) node.style.cssText = css;
@@ -281,6 +313,49 @@ export function createShadowInspectorPanel({
     };
   }
 
+  function buildRoleCensusSection(container) {
+    container.appendChild(mkSectionTitle(doc, 'Rôles Ombres & Recensement Passes'));
+    const rRole = mkRow(doc);
+    const roleSpecs = [
+      ['off', 'Rôles: Off', '#57e6ff'],
+      ['all', 'Tous', '#f97316'],
+      ['occluders', 'Occluders', '#ec4899'],
+      ['receivers', 'Receivers', '#06b6d4'],
+    ];
+    const roleBtns = roleSpecs.map(([id, lbl, accent]) => {
+      const btn = mkBtn(doc, lbl, () => {
+        shadowDebugger.setOption('roleViewMode', id);
+        syncUi();
+      });
+      rRole.appendChild(btn);
+      return { id, btn, accent };
+    });
+    container.appendChild(rRole);
+
+    const legend = el(
+      doc,
+      'div',
+      'display:flex;flex-wrap:wrap;gap:4px 8px;margin:2px 0 4px;font:9.5px/1.2 monospace;color:#cbd5e1;'
+    );
+    for (const [color, label] of ROLE_LEGEND_ITEMS) {
+      const item = el(doc, 'span', 'display:inline-flex;align-items:center;gap:4px;');
+      item.appendChild(
+        el(doc, 'span', `display:inline-block;width:8px;height:8px;border-radius:2px;background:${color};`)
+      );
+      item.appendChild(el(doc, 'span', '', label));
+      legend.appendChild(item);
+    }
+    container.appendChild(legend);
+
+    const censusEl = el(
+      doc,
+      'div',
+      'font:9.5px/1.32 monospace;color:#cbd5e1;background:rgba(10,20,34,0.85);padding:4px 6px;border-radius:4px;white-space:pre-wrap;word-break:break-word;margin-bottom:3px;'
+    );
+    container.appendChild(censusEl);
+    return { roleBtns, censusEl };
+  }
+
   function buildTuningSection(container) {
     container.appendChild(mkSectionTitle(doc, 'Réglages Live (Sans Rechargement)'));
     const cur = staticShadows?.getTuning?.() || {
@@ -372,9 +447,10 @@ export function createShadowInspectorPanel({
     const tl = buildTimelineSection(panel);
     const cam = buildCameraSection(panel);
     const ov = buildOverlaySection(panel);
+    const role = buildRoleCensusSection(panel);
     const tun = buildTuningSection(panel);
 
-    refs = { tel, ...tl, ...cam, ...ov, ...tun };
+    refs = { tel, ...tl, ...cam, ...ov, ...role, ...tun };
     doc.body?.appendChild?.(panel);
   }
 
@@ -412,7 +488,11 @@ export function createShadowInspectorPanel({
     setBtnActive(refs.gridBtn, o.microPatchGridDiv === 1, '#f59e0b');
     setBtnActive(refs.hideOcclBtn, Boolean(o.hideOccluders), '#fb923c');
     setBtnActive(refs.xrayBtn, Boolean(o.microPatchXRay), '#a855f7');
+    const curRole = o.roleViewMode || 'off';
+    refs.roleBtns.forEach(({ id, btn, accent }) => setBtnActive(btn, curRole === id, accent));
   }
+
+  let lastCensusMs = -1;
 
   function renderTelemetry() {
     if (!open || !refs) return;
@@ -425,6 +505,11 @@ export function createShadowInspectorPanel({
       `FSM: ${clk.fsm} | revT=${clk.bossRevealT.toFixed(2)} | ${clk.presetLabel}\n` +
       `Static: ${st.lastBakeMode} | bakes=${st.bakesTotal} | dZ=${(st.scrollDeltaZ || 0).toFixed(1)}m | tex=${(st.texelU || 0).toFixed(2)}x${(st.texelV || 0).toFixed(2)}m\n` +
       `Boss: ${st.bossShadowActive ? `ON (${st.bossShadowMapSize}px ${st.bossShadowTriangles}t)` : 'OFF'} | Mem: tex=${mem.textures} geo=${mem.geometries}`;
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (lastCensusMs < 0 || now - lastCensusMs >= 220) {
+      lastCensusMs = now;
+      refs.censusEl.textContent = formatParticipationLines(shadowDebugger.getParticipationReport?.());
+    }
   }
 
   function onKeyDown(e) {

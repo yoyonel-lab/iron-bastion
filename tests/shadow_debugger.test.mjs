@@ -17,6 +17,10 @@ import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { createContactAoSystem } from '../src/graphics/contactAo.js';
+import { createWaterVfx } from '../src/graphics/waterVfx.js';
 
 createDomMock();
 
@@ -264,9 +268,23 @@ test('shadowDebugger & shadowLixelViz are lazy-allocated, switch 3rd cam, render
   const s1 = spawnCorridorScenery(scene, mats);
   const s2 = spawnCanyonScenery(scene, mats);
   const s3 = spawnJungleScenery(scene, mats);
+  const arwing = createArwingRig(textures);
+  arwing.shipRoot.position.set(0, 4, 0);
+  scene.add(arwing.shipRoot);
+  const arenas = createWorldArenas(scene, textures);
+  arenas.enemyPools.xfoil.slots[0].mesh.visible = true;
+  arenas.ringPools.standard.slots[0].mesh.visible = true;
+  arenas.debrisPool.slots[0].mesh.visible = true;
+  const contactAo = createContactAoSystem(scene, textures.contactAoMap, { aoMode: 2, aoIntensity: 1.0 });
+  const waterVfx = createWaterVfx(scene, textures);
+  waterVfx.wakeMesh.visible = true;
+  const oceanMat = new THREE.MeshStandardMaterial();
+  const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), oceanMat);
+  scene.add(oceanMesh);
   const boss = createIronBastionBoss(mats);
   const canyonBoss = createCanyonGoliathBoss(mats);
   const boaBoss = createAmazonBoaBoss(mats);
+  scene.add(boss.root, canyonBoss.root, boaBoss.root);
 
   const renderer = makeMockRenderer();
   const playerCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 800);
@@ -279,9 +297,19 @@ test('shadowDebugger & shadowLixelViz are lazy-allocated, switch 3rd cam, render
   };
   const settings = { preset: 'HIGH', staticShadowMode: 2, staticShadowStrength: 0.72 };
   const staticShadows = createStaticShadowSystem(renderer, settings);
-  staticShadows.registerSectorCasters({ level: 1, sceneryList: s1 });
+  staticShadows.registerSectorCasters({
+    level: 1,
+    sceneryList: s1,
+    extraStaticMeshes: [{ root: boss.carrierHull, sourceVisibility: boss.root, phase2Only: true }],
+  });
   staticShadows.registerSectorCasters({ level: 2, sceneryList: s2 });
-  staticShadows.registerSectorCasters({ level: 3, sceneryList: s3 });
+  staticShadows.registerSectorCasters({
+    level: 3,
+    sceneryList: s3,
+    extraStaticMeshes: [
+      { root: s3.bossBackdrop, sourceVisibility: s3.bossBackdrop, phase2Only: true, includeWhenScrolling: true },
+    ],
+  });
 
   const state = { level: 1, plateauY: 0, fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' } };
   staticShadows.update({ state, boss, canyonBoss, boaBoss });
@@ -299,6 +327,11 @@ test('shadowDebugger & shadowLixelViz are lazy-allocated, switch 3rd cam, render
     playerCamera: playerCam,
     postfx,
     staticShadows,
+    contactAo,
+    oceanMat,
+    waterVfx,
+    arwing,
+    arenas,
     boss,
     canyonBoss,
     boaBoss,
@@ -388,6 +421,74 @@ test('shadowDebugger & shadowLixelViz are lazy-allocated, switch 3rd cam, render
     'overlay must render Micro-Patch, Player PiP, and Depth PiPs'
   );
 
+  // Role View (All / Occluders / Receivers) & exact live participation census across S1/S2/S3
+  s3.waterfallRig.currPos.z = 80;
+  s3.waterfallRig.mesh.visible = true;
+  s3.bossBackdrop.visible = true;
+  s3.bossBackdrop.position.z = -148;
+  staticShadows.update({ state, boss, canyonBoss, boaBoss });
+  contactAo.update({ arwing, arenas, boss, canyonBoss, boaBoss, state });
+  const arwingBodyMesh = arwing.shipRoot.children.find((c) => c.isGroup)?.children?.[0];
+  const origMat = arwingBodyMesh?.material;
+  for (const mode of ['all', 'occluders', 'receivers']) {
+    dbg.setOption('roleViewMode', mode);
+    dbg.update();
+    assert.ok(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w > 0.5);
+    if (mode === 'all') {
+      // Exercise snapshotAndPauseOverrides / resumeOverrides while role overrides are active
+      const liveRep = dbg.getParticipationReport();
+      assert.ok(liveRep.totals.visibleDrawCalls > 0);
+    }
+    dbg.renderOverlay(renderer);
+    if (origMat) assert.equal(arwingBodyMesh.material, origMat, 'renderOverlay must restore original materials');
+  }
+  const repS3 = dbg.getParticipationReport();
+  assert.ok(repS3.passes.staticMap.drawCalls > 0);
+  assert.equal(repS3.passes.bossMap.active, true);
+  assert.equal(repS3.passes.contactAo.active, true);
+  assert.ok(repS3.sceneByRole.ao_caster_recv.drawCalls > 0);
+  assert.ok(repS3.sceneByRole.boss_caster_recv.drawCalls > 0);
+  assert.ok(repS3.sceneByRole.receiver_only.drawCalls > 0);
+  assert.ok(repS3.totals.visibleDrawCalls > 0);
+
+  // S1 Phase 1 BOSS_APPROACH (S1 Approach Proxy + periodic ghosts) & Phase 2 BOSS_COMBAT (static boss hull)
+  state.level = 1;
+  state.bossApproachActive = true;
+  state.fsm.activePhase = 2;
+  state.fsm.current = 'BOSS_REVEAL';
+  boss.root.visible = true;
+  boss.root.position.z = -120;
+  staticShadows.update({ state, boss, canyonBoss, boaBoss });
+  const repS1Approach = dbg.getParticipationReport();
+  assert.equal(repS1Approach.passes.bossMap.active, true);
+  assert.ok(repS1Approach.passes.bossMap.label.includes('Approach'));
+
+  state.bossApproachActive = false;
+  state.fsm.current = 'BOSS_COMBAT';
+  boss.root.position.z = -58;
+  staticShadows.update({ state, boss, canyonBoss, boaBoss });
+  const repS1 = dbg.getParticipationReport();
+  assert.equal(repS1.passes.bossMap.active, false);
+  assert.ok(repS1.sceneByRole.static_caster_recv.drawCalls > 0);
+
+  // S2 Boss Goliath census (and inactive Contact AO branch)
+  state.level = 2;
+  canyonBoss.root.visible = true;
+  staticShadows.update({ state, boss, canyonBoss, boaBoss });
+  arwing.shipRoot.position.set(0, 99, 0);
+  boss.root.visible = false;
+  boaBoss.root.visible = false;
+  canyonBoss.carrierHull.position.y = 99;
+  arenas.enemyPools.xfoil.slots[0].mesh.visible = false;
+  contactAo.update({ arwing, arenas, boss, canyonBoss, boaBoss, state });
+  const repS2 = dbg.getParticipationReport();
+  assert.equal(repS2.passes.bossMap.active, true);
+  assert.ok(repS2.passes.bossMap.label.includes('Goliath'));
+  assert.equal(repS2.passes.contactAo.active, false);
+
+  dbg.setOption('roleViewMode', 'off');
+  assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w, 0.0);
+
   // Turning off microPatchMode releases lazy sceneDepthRT cleanly
   dbg.setOption('microPatchMode', 0);
   dbg.setOption('showFrustums', false);
@@ -473,6 +574,7 @@ test('shadowInspectorPanel creates DOM lazily, wires controls/keys, renders tele
     microPatchXRay: false,
     hideOccluders: true,
     lixelSource: 'static',
+    roleViewMode: 'off',
     shadowMaskOnly: false,
   };
   let dbgEnabled = false;
@@ -484,6 +586,28 @@ test('shadowInspectorPanel creates DOM lazily, wires controls/keys, renders tele
       opts[k] = v;
     },
     getOptions: () => ({ ...opts }),
+    getParticipationReport: () => ({
+      passes: {
+        staticMap: {
+          mode: 'periodic-355m',
+          drawCalls: 4,
+          instances: 28,
+          ghosts: 6,
+          triangles: 6340,
+          items: [{ label: 'oilrig', count: 5 }],
+        },
+        bossMap: { active: true, label: 'S2 Goliath', drawCalls: 1, objects: 1, triangles: 180, mapSize: 512 },
+        contactAo: { active: true, drawCalls: 1, slots: 3, maxSlots: 44, arwing: 1, enemies: 1, bosses: 1 },
+      },
+      sceneByRole: {
+        static_caster_recv: { drawCalls: 4, instances: 22, triangles: 5100, labels: ['oilrig'] },
+        boss_caster_recv: { drawCalls: 15, instances: 15, triangles: 1200, labels: ['Boss S2'] },
+        ao_caster_recv: { drawCalls: 18, instances: 18, triangles: 2400, labels: ['Arwing'] },
+        receiver_only: { drawCalls: 3, instances: 3, triangles: 400, labels: ['ocean/river'] },
+        none: { drawCalls: 10, instances: 10, triangles: 300, labels: ['vfx/sky'] },
+      },
+      totals: { visibleDrawCalls: 50, occluderDrawCalls: 37, receiverDrawCalls: 40, excludedDrawCalls: 10 },
+    }),
   };
   let tuning = { normalOffset: 0.34, depthBias: 0.00155, pcfRadiusMul: 1.0, sunElevationDeg: 26 };
   const staticShadows = {

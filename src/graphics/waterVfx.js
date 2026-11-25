@@ -170,6 +170,8 @@ const VWAKE_FRAG = `
     col = mix(col, uFogColor, fogF);
     if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
       col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    } else if (uStaticShadowDebugOpt.w > 0.5) {
+      col = evalWaterRoleDebugColor(col, vfxShadow);
     }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
@@ -263,6 +265,8 @@ const ENEMY_WAKE_FRAG = `
     col = mix(col, uFogColor, fogF);
     if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
       col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    } else if (uStaticShadowDebugOpt.w > 0.5) {
+      col = evalWaterRoleDebugColor(col, vfxShadow);
     }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
@@ -338,6 +342,8 @@ const MIST_FRAG = `
     col = mix(col, uFogColor, fogF);
     if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
       col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    } else if (uStaticShadowDebugOpt.w > 0.5) {
+      col = evalWaterRoleDebugColor(col, vfxShadow);
     }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
@@ -518,6 +524,8 @@ const SPLASH_COL_FRAG = `
     col = mix(col, uFogColor, fogF);
     if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
       col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    } else if (uStaticShadowDebugOpt.w > 0.5) {
+      col = evalWaterRoleDebugColor(col, vfxShadow);
     }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }
@@ -598,6 +606,8 @@ const SPLASH_RING_FRAG = `
     col = mix(col, uFogColor, fogF);
     if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
       col = evalStaticShadowDebugColor(vWorldPos, vfxShadow);
+    } else if (uStaticShadowDebugOpt.w > 0.5) {
+      col = evalWaterRoleDebugColor(col, vfxShadow);
     }
     gl_FragColor = vec4(col, alpha * (1.0 - fogF * 0.85));
   }

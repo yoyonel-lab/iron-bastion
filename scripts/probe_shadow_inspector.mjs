@@ -238,6 +238,52 @@ async function runProbe(session) {
   await waitFrames(call, 2);
   report.shots.s2Periodic1xNoClip = await captureScreenshot(call, outDir, '10_s2_approach_periodic_1x_noclip.png');
 
+  // 6c-bis. Role View Color-Coded Modes (Tous + Occluders) & live participation census on S2 Boss Combat
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.debugClock.loadPreset('s2_boss_entry', { startPaused: true, initialTick: 360 });
+    g.shadowDebugger.setOption('useThirdCam', true);
+    g.shadowDebugger.setOption('camPreset', 'boss_focus');
+    g.shadowDebugger.setOption('microPatchMode', 0);
+    g.shadowDebugger.setOption('showFrustums', true);
+    g.shadowDebugger.setOption('showPlayerPip', true);
+    g.shadowDebugger.setOption('roleViewMode', 'all');
+    g.shadowInspector.syncUi();
+    g.shadowInspector.renderTelemetry();
+    g.renderCurrentFrame();
+  })()`);
+  await waitFrames(call, 2);
+  report.checks.participationCensusS2 = await evalJS(
+    `window.__IRON_BASTION__.shadowDebugger.getParticipationReport()`
+  );
+  report.shots.s2RoleViewAll = await captureScreenshot(call, outDir, '11_s2_role_view_all.png');
+
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.shadowDebugger.setOption('roleViewMode', 'occluders');
+    g.shadowInspector.syncUi();
+    g.renderCurrentFrame();
+  })()`);
+  await waitFrames(call, 2);
+  report.shots.s2RoleViewOccluders = await captureScreenshot(call, outDir, '12_s2_role_view_occluders.png');
+
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.shadowDebugger.setOption('roleViewMode', 'receivers');
+    g.shadowInspector.syncUi();
+    g.renderCurrentFrame();
+  })()`);
+  await waitFrames(call, 2);
+  report.shots.s2RoleViewReceivers = await captureScreenshot(call, outDir, '13_s2_role_view_receivers.png');
+
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.shadowDebugger.setOption('roleViewMode', 'off');
+    g.debugClock.loadPreset('s2_boss_entry', { startPaused: true, initialTick: 113 });
+    g.shadowDebugger.setOption('camPreset', 'overview');
+    g.shadowInspector.syncUi();
+  })()`);
+
   // 6d. Empirical frame-time / FPS & GPU-sync benchmark on S2 periodic-355m (Off vs Projete vs Micro-Patchs 8x vs 1x)
   const perfEval = await call('Runtime.evaluate', {
     expression: `(async () => {
