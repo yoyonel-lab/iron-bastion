@@ -566,7 +566,10 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   let reflSkyMesh = null;
   if (skyMat) {
     const reflSkyGeo = new THREE.SphereGeometry(460, 16, 10);
+    reflSkyGeo.deleteAttribute('uv');
+    reflSkyGeo.deleteAttribute('normal');
     reflSkyMesh = new THREE.Mesh(reflSkyGeo, skyMat);
+    reflSkyMesh.name = 'waterReflSky';
     reflSkyMesh.frustumCulled = false;
     reflSkyMesh.renderOrder = -10;
     reflectionScene.add(reflSkyMesh);

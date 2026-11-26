@@ -6,10 +6,11 @@
  * if ANY VRAM waste anti-pattern, budget overrun, or GPU memory leak is detected.
  */
 import { spawn } from 'node:child_process';
+import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET } from '../src/core/gpuBudgets.js';
 import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
-const BUDGET_MB = { MOBILE: 42, BALANCED: 55, HIGH: 72, ULTRA: 130 };
+const BUDGET_MB = GPU_VRAM_BUDGET_MB;
 
 async function startServeSh(port) {
   const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
@@ -57,7 +58,8 @@ async function main() {
       await waitFrames(session.call, 2);
       const audit = await session.evalJS('window.__IRON_BASTION__.auditVram()');
       const limit = BUDGET_MB[preset];
-      const ok = audit.ok && audit.wastedKB === 0 && audit.totalMB <= limit;
+      const progsOk = (audit.shaders?.total || 0) <= GPU_SHADER_BUDGET.maxPrograms;
+      const ok = audit.ok && audit.wastedKB === 0 && audit.totalMB <= limit && progsOk;
       if (!ok) failed = true;
       results.push({
         preset,
@@ -66,6 +68,9 @@ async function main() {
         rtMB: audit.rtMB,
         texMB: audit.texMB,
         geoMB: audit.geoMB,
+        progs: audit.shaders?.total ?? 0,
+        dupProgs: audit.shaders?.duplicateCount ?? 0,
+        unkeyed: audit.shaders?.unkeyedCount ?? 0,
         wastedKB: audit.wastedKB,
         warnings: audit.warnings.length,
         rts: audit.counts.rts,
@@ -75,6 +80,9 @@ async function main() {
       });
       if (preset === 'HIGH') {
         console.log('\n[HIGH] Top RenderTargets:', audit.renderTargets);
+        console.log('[HIGH] Pass Contracts:', audit.passes);
+        console.log('[HIGH] VRAM by Owner (KB):', audit.byOwner);
+        console.log('[HIGH] Shaders:', audit.shaders);
       }
     }
 

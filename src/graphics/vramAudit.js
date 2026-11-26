@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GPU_SHADER_BUDGET } from '../core/gpuBudgets.js';
 
 function bytesPerChannel(type) {
   if (type === THREE.FloatType || type === THREE.UnsignedIntType || type === THREE.IntType) return 4;
@@ -46,7 +47,6 @@ export function estimateRenderTargetBytes(rt) {
   const tex = rt.texture;
   const colorBpp = tex ? channelCount(tex.format) * bytesPerChannel(tex.type) : 0;
   const mipMul = tex?.generateMipmaps ? 4 / 3 : 1;
-  // MSAA renderbuffer backing + resolved texture when samples > 1
   const color = Math.round(px * colorBpp * (msaa > 1 ? msaa + 1 : 1) * mipMul);
   const dBpp = depthBytesPerPixel(rt.depthTexture, Boolean(rt.depthBuffer));
   const depth = Math.round(px * dBpp * msaa);
@@ -66,13 +66,38 @@ export function estimateGeometryBytes(geo) {
   return bytes;
 }
 
-function collectMaterialTextures(mat, seenTex, out) {
+function countGeoTriangles(geo) {
+  if (!geo) return 0;
+  if (geo.index) return Math.round(geo.index.count / 3);
+  const pos = geo.attributes?.position;
+  return pos ? Math.round(pos.count / 3) : 0;
+}
+
+function resolveOwner(obj, fallback = 'scene') {
+  let cur = obj;
+  while (cur) {
+    if (cur.userData?.gpuOwner) return cur.userData.gpuOwner;
+    cur = cur.parent;
+  }
+  return fallback;
+}
+
+function addOwnerBytes(byOwner, owner, bucket, bytes) {
+  const key = owner || 'scene';
+  if (!byOwner[key]) byOwner[key] = { rtBytes: 0, texBytes: 0, geoBytes: 0 };
+  byOwner[key][bucket] += bytes;
+}
+
+function collectMaterialTextures(mat, owner, seenTex, out, byOwner) {
   if (!mat) return;
   for (const key in mat) {
     const val = mat[key];
     if (val?.isTexture && !seenTex.has(val)) {
       seenTex.add(val);
-      out.push({ name: val.name || `${mat.name || mat.type}.${key}`, bytes: estimateTextureBytes(val), tex: val });
+      const bytes = estimateTextureBytes(val);
+      const texOwner = val.userData?.gpuOwner || owner;
+      out.push({ name: val.name || `${mat.name || mat.type}.${key}`, owner: texOwner, bytes, tex: val });
+      addOwnerBytes(byOwner, texOwner, 'texBytes', bytes);
     }
   }
   if (mat.uniforms) {
@@ -80,33 +105,34 @@ function collectMaterialTextures(mat, seenTex, out) {
       const val = mat.uniforms[uKey]?.value;
       if (val?.isTexture && !seenTex.has(val)) {
         seenTex.add(val);
-        out.push({ name: val.name || `uniform.${uKey}`, bytes: estimateTextureBytes(val), tex: val });
+        const bytes = estimateTextureBytes(val);
+        const texOwner = val.userData?.gpuOwner || owner;
+        out.push({ name: val.name || `uniform.${uKey}`, owner: texOwner, bytes, tex: val });
+        addOwnerBytes(byOwner, texOwner, 'texBytes', bytes);
       }
     }
   }
 }
 
-function collectSceneResources(scene, seenGeo, seenTex, geos, texs) {
+function collectSceneResources(scene, seenGeo, seenTex, geos, texs, byOwner) {
   if (!scene?.traverse) return;
   if (scene.environment?.isTexture && !seenTex.has(scene.environment)) {
     seenTex.add(scene.environment);
-    texs.push({
-      name: 'scene.environment',
-      bytes: estimateTextureBytes(scene.environment),
-      tex: scene.environment,
-    });
+    const bytes = estimateTextureBytes(scene.environment);
+    const envOwner = scene.environment.userData?.gpuOwner || 'environment';
+    texs.push({ name: 'scene.environment', owner: envOwner, bytes, tex: scene.environment });
+    addOwnerBytes(byOwner, envOwner, 'texBytes', bytes);
   }
   scene.traverse((obj) => {
+    const owner = resolveOwner(obj, 'scene');
     if (obj.geometry && !seenGeo.has(obj.geometry)) {
       seenGeo.add(obj.geometry);
-      geos.push({
-        name: obj.geometry.name || obj.name || obj.type || 'geo',
-        bytes: estimateGeometryBytes(obj.geometry),
-        geo: obj.geometry,
-      });
+      const bytes = estimateGeometryBytes(obj.geometry);
+      geos.push({ name: obj.geometry.name || obj.name || obj.type || 'geo', owner, bytes, geo: obj.geometry });
+      addOwnerBytes(byOwner, owner, 'geoBytes', bytes);
     }
     const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
-    for (let i = 0; i < mats.length; i++) collectMaterialTextures(mats[i], seenTex, texs);
+    for (let i = 0; i < mats.length; i++) collectMaterialTextures(mats[i], owner, seenTex, texs, byOwner);
   });
 }
 
@@ -157,68 +183,222 @@ function checkRenderTargetWaste(entry, bytes, warnings) {
   }
 }
 
-function collectShadowSceneAudit(staticShadows, seenGeo, geos, warnings) {
-  const dbg = staticShadows?.getDebugState?.();
-  if (!dbg) return;
-  const checkScene = (sc, tag) => {
-    if (!sc?.traverse) return;
-    sc.traverse((obj) => {
-      const geo = obj.geometry;
-      if (!geo) return;
-      if (!seenGeo.has(geo)) {
-        seenGeo.add(geo);
-        geos.push({ name: `${tag}:${obj.name || obj.type}`, bytes: estimateGeometryBytes(geo), geo });
-      }
-      const extraAttrs = Object.keys(geo.attributes || {}).filter((k) => k !== 'position');
-      if (extraAttrs.length > 0) {
-        let extraBytes = 0;
-        for (let i = 0; i < extraAttrs.length; i++)
-          extraBytes += geo.attributes[extraAttrs[i]]?.array?.byteLength || 0;
-        warnings.push({
-          code: 'SHADOW_GEO_EXTRA_ATTRS',
-          severity: 'error',
-          name: `${tag}:${obj.name || 'caster'}`,
-          wastedKB: Math.round(extraBytes / 1024),
-          message: `Shadow caster carries unused attributes: ${extraAttrs.join(', ')}`,
-        });
-      }
-    });
-  };
-  checkScene(dbg.shadowScene, 'shadowStatic');
-  checkScene(dbg.boss?.bossScene, 'shadowBoss');
+function checkPassObjectAttrs(obj, tag, allowedSet, warnings) {
+  if (!allowedSet) return;
+  const geo = obj.geometry;
+  const extraAttrs = Object.keys(geo.attributes || {}).filter((k) => !allowedSet.has(k));
+  if (extraAttrs.length === 0) return;
+  let extraBytes = 0;
+  for (let i = 0; i < extraAttrs.length; i++) {
+    extraBytes += geo.attributes[extraAttrs[i]]?.array?.byteLength || 0;
+  }
+  const code = tag.startsWith('shadow') ? 'SHADOW_GEO_EXTRA_ATTRS' : 'PASS_GEO_EXTRA_ATTRS';
+  warnings.push({
+    code,
+    severity: 'error',
+    name: `${tag}:${obj.name || 'caster'}`,
+    wastedKB: Math.round(extraBytes / 1024),
+    message: `${tag} mesh carries disallowed attributes: ${extraAttrs.join(', ')}`,
+  });
 }
 
-function gatherTrackedRenderTargets(postfx, staticShadows, shadowDebugger, waterReflections) {
+function auditPassSceneEntry(entry, seenGeo, geos, byOwner, warnings) {
+  const { id, owner, scene, allowedAttrs, maxTris } = entry;
+  if (!scene?.traverse) return { id, owner, drawCalls: 0, tris: 0, maxTris, overBudget: false };
+  const allowedSet = Array.isArray(allowedAttrs) ? new Set(allowedAttrs) : null;
+  let drawCalls = 0;
+  let tris = 0;
+  scene.traverse((obj) => {
+    const geo = obj.geometry;
+    if (!geo) return;
+    if (!seenGeo.has(geo)) {
+      seenGeo.add(geo);
+      const bytes = estimateGeometryBytes(geo);
+      geos.push({ name: `${id}:${obj.name || obj.type}`, owner, bytes, geo });
+      addOwnerBytes(byOwner, owner, 'geoBytes', bytes);
+    }
+    checkPassObjectAttrs(obj, id, allowedSet, warnings);
+    if (obj.visible) {
+      drawCalls++;
+      tris += countGeoTriangles(geo) * (obj.isInstancedMesh ? obj.count : 1);
+    }
+  });
+  const overBudget = Boolean(maxTris && tris > maxTris);
+  if (overBudget) {
+    warnings.push({
+      code: 'PASS_TRIS_OVER_BUDGET',
+      severity: 'error',
+      name: id,
+      wastedKB: 0,
+      message: `${id}: ${tris} visible tris exceeds pass budget ${maxTris}`,
+    });
+  }
+  return { id, owner, drawCalls, tris, maxTris, overBudget };
+}
+
+function gatherPassScenes(gpuManager, staticShadows) {
+  if (gpuManager?.collectPassScenes) return gpuManager.collectPassScenes();
   const list = [];
-  if (postfx?.getRenderTargets) {
-    const pRts = postfx.getRenderTargets();
-    for (let i = 0; i < pRts.length; i++) list.push(pRts[i]);
+  const dbg = staticShadows?.getDebugState?.();
+  if (dbg?.shadowScene) {
+    list.push({ id: 'shadowStatic', owner: 'staticShadows', scene: dbg.shadowScene, allowedAttrs: ['position'] });
   }
-  if (waterReflections?.getRenderTargets) {
-    const wRts = waterReflections.getRenderTargets();
-    for (let i = 0; i < wRts.length; i++) list.push(wRts[i]);
-  }
-  const sDbg = staticShadows?.getDebugState?.();
-  if (sDbg?.renderTarget) list.push({ name: 'shadow_static', rt: sDbg.renderTarget, role: 'depth_only' });
-  if (sDbg?.boss?.renderTarget) list.push({ name: 'shadow_boss', rt: sDbg.boss.renderTarget, role: 'depth_only' });
-  if (shadowDebugger?.getRenderTargets) {
-    const dRts = shadowDebugger.getRenderTargets();
-    for (let i = 0; i < dRts.length; i++) list.push(dRts[i]);
+  if (dbg?.boss?.bossScene) {
+    list.push({ id: 'shadowBoss', owner: 'staticShadows', scene: dbg.boss.bossScene, allowedAttrs: ['position'] });
   }
   return list;
 }
 
+function gatherTrackedRenderTargets(gpuManager, postfx, staticShadows, shadowDebugger, waterReflections) {
+  if (gpuManager?.collectRenderTargets) return gpuManager.collectRenderTargets();
+  const list = [];
+  if (postfx?.getRenderTargets) {
+    for (const rt of postfx.getRenderTargets()) list.push({ owner: 'postfx', ...rt });
+  }
+  if (waterReflections?.getRenderTargets) {
+    for (const rt of waterReflections.getRenderTargets()) list.push({ owner: 'waterReflections', ...rt });
+  }
+  const sDbg = staticShadows?.getDebugState?.();
+  if (sDbg?.renderTarget) {
+    list.push({ name: 'shadow_static', owner: 'staticShadows', rt: sDbg.renderTarget, role: 'depth_only' });
+  }
+  if (sDbg?.boss?.renderTarget) {
+    list.push({ name: 'shadow_boss', owner: 'staticShadows', rt: sDbg.boss.renderTarget, role: 'depth_only' });
+  }
+  if (shadowDebugger?.getRenderTargets) {
+    for (const rt of shadowDebugger.getRenderTargets()) list.push({ owner: 'shadowDebugger', ...rt });
+  }
+  return list;
+}
+
+function readProgramGlslSignature(renderer, prog) {
+  if (typeof prog?.vertexShader === 'string' && typeof prog?.fragmentShader === 'string') {
+    return `${prog.vertexShader}\n---\n${prog.fragmentShader}`;
+  }
+  const gl = renderer?.getContext?.();
+  if (gl && prog?.vertexShader && prog?.fragmentShader && typeof gl.getShaderSource === 'function') {
+    const vs = gl.getShaderSource(prog.vertexShader) || '';
+    const fs = gl.getShaderSource(prog.fragmentShader) || '';
+    if (vs && fs) return `${vs}\n---\n${fs}`;
+  }
+  return null;
+}
+
+function findUnkeyedSceneShaders(scene) {
+  const unkeyed = [];
+  if (!scene?.traverse) return unkeyed;
+  const seen = new Set();
+  scene.traverse((obj) => {
+    const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m || seen.has(m)) continue;
+      seen.add(m);
+      const isCustom = Boolean(m.isShaderMaterial || m.isRawShaderMaterial);
+      const hasExplicitKey = Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey');
+      if (isCustom && !hasExplicitKey) {
+        unkeyed.push({ name: m.name || obj.name || m.type, owner: resolveOwner(obj, 'scene') });
+      }
+    }
+  });
+  return unkeyed;
+}
+
+function pushShaderBudgetWarnings(warnings, total, duplicateCount, unkeyed) {
+  if (duplicateCount > GPU_SHADER_BUDGET.maxDuplicatePrograms) {
+    warnings.push({
+      code: 'DUPLICATE_SHADER_GLSL',
+      severity: 'error',
+      name: 'renderer.programs',
+      wastedKB: 0,
+      message: `${duplicateCount} duplicate compiled WebGL2 shader programs detected`,
+    });
+  }
+  if (unkeyed.length > 0) {
+    warnings.push({
+      code: 'UNKEYED_CUSTOM_SHADER',
+      severity: 'error',
+      name: unkeyed[0].name,
+      wastedKB: 0,
+      message: `${unkeyed.length} custom ShaderMaterial(s) missing customProgramCacheKey`,
+    });
+  }
+  if (total > GPU_SHADER_BUDGET.maxPrograms) {
+    warnings.push({
+      code: 'SHADER_PROGRAM_OVER_BUDGET',
+      severity: 'error',
+      name: 'renderer.programs',
+      wastedKB: 0,
+      message: `${total} compiled programs exceeds budget ${GPU_SHADER_BUDGET.maxPrograms}`,
+    });
+  }
+}
+
+function auditCompiledShaders(renderer, scene, warnings, enforceShaderBudgets) {
+  const progs = renderer?.info?.programs || [];
+  const sigMap = new Map();
+  let duplicateCount = 0;
+  const duplicates = [];
+
+  for (let i = 0; i < progs.length; i++) {
+    const p = progs[i];
+    const sig = readProgramGlslSignature(renderer, p);
+    if (!sig) continue;
+    const prev = sigMap.get(sig);
+    if (prev) {
+      duplicateCount++;
+      if (duplicates.length < 12) {
+        duplicates.push({
+          firstId: prev.id,
+          dupId: p.id,
+          cacheKey: String(p.cacheKey || '').slice(0, 96),
+        });
+      }
+    } else {
+      sigMap.set(sig, p);
+    }
+  }
+
+  const unkeyed = findUnkeyedSceneShaders(scene);
+  if (enforceShaderBudgets) pushShaderBudgetWarnings(warnings, progs.length, duplicateCount, unkeyed);
+
+  return {
+    total: progs.length,
+    budget: GPU_SHADER_BUDGET.maxPrograms,
+    duplicateCount,
+    duplicates,
+    unkeyedCount: unkeyed.length,
+    unkeyed: unkeyed.slice(0, 10),
+  };
+}
+
+function formatOwnerBreakdown(byOwner) {
+  const out = {};
+  for (const [owner, b] of Object.entries(byOwner)) {
+    const total = b.rtBytes + b.texBytes + b.geoBytes;
+    out[owner] = {
+      rtKB: Math.round(b.rtBytes / 1024),
+      texKB: Math.round(b.texBytes / 1024),
+      geoKB: Math.round(b.geoBytes / 1024),
+      totalKB: Math.round(total / 1024),
+    };
+  }
+  return out;
+}
+
 /**
- * Full GPU / VRAM resource auditor & waste detector (zero runtime cost unless explicitly called
- * by `[F2]` Hardware Profiler, `window.__IRON_BASTION__.auditVram()`, or CI budget locks).
+ * Full GPU / VRAM / Shader / Pass resource auditor & waste detector (zero runtime cost
+ * unless explicitly called by `[F2]` Hardware Profiler, `auditVram()`, or CI `task audit:gpu`).
  */
 export function auditGpuResources({
   scene = null,
   renderer = null,
+  gpuManager = null,
   postfx = null,
   staticShadows = null,
   shadowDebugger = null,
   waterReflections = null,
+  enforceShaderBudgets = false,
 } = {}) {
   const warnings = [];
   const seenRt = new Set();
@@ -227,6 +407,7 @@ export function auditGpuResources({
   const rtEntries = [];
   const texEntries = [];
   const geoEntries = [];
+  const byOwner = {};
 
   if (shadowDebugger && !shadowDebugger.isEnabled?.() && shadowDebugger.isAllocated?.()) {
     warnings.push({
@@ -238,7 +419,13 @@ export function auditGpuResources({
     });
   }
 
-  const trackedRts = gatherTrackedRenderTargets(postfx, staticShadows, shadowDebugger, waterReflections);
+  const trackedRts = gatherTrackedRenderTargets(
+    gpuManager,
+    postfx,
+    staticShadows,
+    shadowDebugger,
+    waterReflections
+  );
   let rtBytes = 0;
   for (let i = 0; i < trackedRts.length; i++) {
     const entry = trackedRts[i];
@@ -248,9 +435,11 @@ export function auditGpuResources({
     if (entry.rt.depthTexture) seenTex.add(entry.rt.depthTexture);
     const est = estimateRenderTargetBytes(entry.rt);
     rtBytes += est.total;
+    addOwnerBytes(byOwner, entry.owner || 'renderTarget', 'rtBytes', est.total);
     checkRenderTargetWaste(entry, est, warnings);
     rtEntries.push({
       name: entry.name,
+      owner: entry.owner || 'renderTarget',
       role: entry.role,
       size: `${entry.rt.width}x${entry.rt.height}`,
       samples: entry.rt.samples || 0,
@@ -260,8 +449,10 @@ export function auditGpuResources({
     });
   }
 
-  collectSceneResources(scene, seenGeo, seenTex, geoEntries, texEntries);
-  collectShadowSceneAudit(staticShadows, seenGeo, geoEntries, warnings);
+  collectSceneResources(scene, seenGeo, seenTex, geoEntries, texEntries, byOwner);
+  const passEntries = gatherPassScenes(gpuManager, staticShadows);
+  const passes = passEntries.map((entry) => auditPassSceneEntry(entry, seenGeo, geoEntries, byOwner, warnings));
+  const shaders = auditCompiledShaders(renderer, scene, warnings, enforceShaderBudgets);
 
   let texBytes = 0;
   for (let i = 0; i < texEntries.length; i++) texBytes += texEntries[i].bytes;
@@ -288,16 +479,21 @@ export function auditGpuResources({
       rts: rtEntries.length,
       textures: texEntries.length,
       geometries: geoEntries.length,
+      programs: shaders.total,
       rendererTextures: mem.textures || 0,
       rendererGeometries: mem.geometries || 0,
     },
+    shaders,
+    passes,
+    byOwner: formatOwnerBreakdown(byOwner),
+    registry: gpuManager?.getSnapshot?.() || null,
     renderTargets: rtEntries.sort((a, b) => b.totalKB - a.totalKB),
     topTextures: texEntries
-      .map((t) => ({ name: t.name, kb: Math.round(t.bytes / 1024) }))
+      .map((t) => ({ name: t.name, owner: t.owner, kb: Math.round(t.bytes / 1024) }))
       .sort((a, b) => b.kb - a.kb)
       .slice(0, 10),
     topGeometries: geoEntries
-      .map((g) => ({ name: g.name, kb: Math.round(g.bytes / 1024) }))
+      .map((g) => ({ name: g.name, owner: g.owner, kb: Math.round(g.bytes / 1024) }))
       .sort((a, b) => b.kb - a.kb)
       .slice(0, 10),
   };

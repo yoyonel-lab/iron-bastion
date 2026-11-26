@@ -4,6 +4,13 @@ import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
 import { PRESETS } from '../src/core/settings.js';
+import {
+  GPU_VRAM_BUDGET_MB,
+  GPU_SHADER_BUDGET,
+  GPU_PASS_CONTRACTS,
+  resolveVramBudgetMB,
+} from '../src/core/gpuBudgets.js';
+import { createGpuResourceManager, tagGpuResource } from '../src/graphics/gpuResourceManager.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import { createPostFX } from '../src/graphics/postfx.js';
@@ -224,4 +231,122 @@ test('VRAM Governance Lock: real engine passes 0 waste warnings and stays strict
     shadowDebugger.dispose();
     staticShadows.dispose();
   }
+});
+
+test('gpuResourceManager centralizes RTs, pass scenes, shared materials, owner tags, scoped disposal, and shader audits', () => {
+  assert.equal(resolveVramBudgetMB('MOBILE'), GPU_VRAM_BUDGET_MB.MOBILE);
+  assert.equal(resolveVramBudgetMB('UNKNOWN_PRESET'), GPU_VRAM_BUDGET_MB.HIGH);
+  assert.ok(GPU_PASS_CONTRACTS.waterRefl.maxTris > 0);
+
+  const mgr = createGpuResourceManager();
+  assert.equal(tagGpuResource(null), null);
+
+  const rt = new THREE.WebGLRenderTarget(64, 64, { format: THREE.RGBAFormat, depthBuffer: true });
+  rt.depthTexture = new THREE.DepthTexture(64, 64);
+  mgr.registerRenderTarget('custom_rt', rt, { owner: 'customPass', role: 'scene_3d', scope: 'temp-scope' });
+  mgr.registerRenderTarget('', null); // no-op guard
+  mgr.registerRenderTargetProvider('dyn_prov', () => [{ name: 'dyn_rt', rt, role: 'scene_3d' }], {
+    owner: 'dynOwner',
+    scope: 'dyn-scope',
+  });
+  mgr.registerRenderTargetProvider('', null); // no-op guard
+
+  // Shared material cache returns identical instance on repeated key
+  let builds = 0;
+  const factory = () => {
+    builds++;
+    return new THREE.ShaderMaterial({ vertexShader: 'void main(){}', fragmentShader: 'void main(){}' });
+  };
+  const m1 = mgr.getOrCreateMaterial('shared_fx', factory, { owner: 'vfx', scope: 'temp-scope' });
+  const m2 = mgr.getOrCreateMaterial('shared_fx', factory, { owner: 'vfx', scope: 'temp-scope' });
+  assert.equal(m1, m2);
+  assert.equal(builds, 1);
+  assert.equal(
+    mgr.getOrCreateMaterial('null_fx', () => null),
+    null
+  );
+
+  // Pass scene with disallowed attribute & over-budget triangles
+  const passScene = new THREE.Scene();
+  const heavyGeo = new THREE.BoxGeometry(1, 1, 1); // 12 tris, carries normal + uv
+  const mainGeo = new THREE.BoxGeometry(1, 1, 1);
+  const heavyMesh = new THREE.Mesh(heavyGeo, new THREE.MeshBasicMaterial());
+  tagGpuResource(heavyMesh, { owner: 'waterReflections', scope: 'temp-scope', label: 'badReflMesh' });
+  passScene.add(heavyMesh);
+  mgr.registerPassScene('waterRefl', () => passScene, {
+    owner: 'waterReflections',
+    scope: 'temp-scope',
+    allowedAttrs: ['position'],
+    maxTris: 4,
+  });
+  mgr.registerPassScene('', null); // no-op guard
+
+  // Scene containing an unkeyed ShaderMaterial + renderer with duplicate GLSL programs
+  const mainScene = new THREE.Scene();
+  const unkeyedMesh = new THREE.Mesh(mainGeo, m1);
+  tagGpuResource(unkeyedMesh, { owner: 'vfx', scope: 'temp-scope' });
+  mainScene.add(unkeyedMesh);
+
+  const dupPrograms = [
+    {
+      id: 1,
+      vertexShader: 'void main(){gl_Position=vec4(0.);}',
+      fragmentShader: 'void main(){gl_FragColor=vec4(1.);}',
+      cacheKey: 'enemy-a',
+    },
+    {
+      id: 2,
+      vertexShader: 'void main(){gl_Position=vec4(0.);}',
+      fragmentShader: 'void main(){gl_FragColor=vec4(1.);}',
+      cacheKey: 'enemy-b',
+    },
+    { id: 3, vertexShader: { src: 'vs3' }, fragmentShader: { src: 'fs3' }, cacheKey: 'gl-handle' },
+    { id: 4, vertexShader: { src: 'vs3' }, fragmentShader: { src: 'fs3' }, cacheKey: 'gl-handle-dup' },
+  ];
+  const mockRenderer = {
+    ...makeMockRenderer(),
+    getContext: () => ({ getShaderSource: (sh) => sh?.src || '' }),
+    info: {
+      memory: { geometries: 12, textures: 4 },
+      render: { calls: 5, triangles: 100 },
+      programs: [
+        ...dupPrograms,
+        ...Array.from({ length: GPU_SHADER_BUDGET.maxPrograms }, (_, i) => ({
+          id: 100 + i,
+          vertexShader: `void main(){/*v${i}*/}`,
+          fragmentShader: `void main(){/*f${i}*/}`,
+          cacheKey: `k${i}`,
+        })),
+      ],
+    },
+  };
+
+  const res = auditGpuResources({
+    scene: mainScene,
+    renderer: mockRenderer,
+    gpuManager: mgr,
+    enforceShaderBudgets: true,
+  });
+
+  const codes = new Set(res.warnings.map((w) => w.code));
+  assert.ok(codes.has('PASS_GEO_EXTRA_ATTRS'));
+  assert.ok(codes.has('PASS_TRIS_OVER_BUDGET'));
+  assert.ok(codes.has('DUPLICATE_SHADER_GLSL'));
+  assert.ok(codes.has('UNKEYED_CUSTOM_SHADER'));
+  assert.ok(codes.has('SHADER_PROGRAM_OVER_BUDGET'));
+  assert.equal(res.shaders.duplicateCount, 2);
+  assert.equal(res.shaders.unkeyedCount, 1);
+  assert.ok(res.byOwner.customPass && res.byOwner.waterReflections);
+  assert.equal(res.passes[0].overBudget, true);
+  assert.ok(res.registry.sharedMaterials.includes('shared_fx'));
+
+  // Atomic scoped disposal + unregister + disposeScope('all')
+  assert.equal(mgr.unregisterRenderTarget('missing'), false);
+  const disposedCount = mgr.disposeScope('temp-scope');
+  assert.ok(disposedCount >= 2);
+  assert.ok(mgr.getSnapshot().disposedScopes.includes('temp-scope'));
+  mgr.trackDisposable('extra', { dispose() {} }, { owner: 'extra' });
+  assert.equal(mgr.disposeScope('all'), 1);
+  heavyGeo.dispose();
+  mainGeo.dispose();
 });

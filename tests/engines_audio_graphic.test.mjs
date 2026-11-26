@@ -163,7 +163,12 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
       enabled: false,
     }),
   });
-  assert.ok(gfx.renderer && gfx.scene && gfx.camera && gfx.postfx && gfx.staticShadows);
+  assert.ok(gfx.renderer && gfx.scene && gfx.camera && gfx.postfx && gfx.staticShadows && gfx.gpuManager);
+  assert.ok(gfx.gpuManager.collectRenderTargets().length >= 2);
+  assert.deepEqual(
+    gfx.gpuManager.collectPassScenes().map((p) => p.id),
+    ['shadowStatic', 'shadowBoss', 'waterRefl']
+  );
   assert.equal(gfx.renderer.shadowMap.enabled, false);
   gfx.syncStaticShadows({ ...defaultSettings, preset: 'MOBILE', staticShadowMode: 1 });
   gfx.setShadowDebug(true);

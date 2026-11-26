@@ -331,8 +331,11 @@ export function createHudController({
     lastVramUpdate = nowMs;
     const v = auditVram();
     if (!v) return;
+    const progCount = v.shaders?.total ?? v.counts?.programs;
+    const progTag = progCount > 0 ? ` P:${progCount}` : '';
+    const dupTag = v.shaders?.duplicateCount > 0 ? `(${v.shaders.duplicateCount}dup)` : '';
     const warnTag = v.warnings.length > 0 ? ` · !${v.warnings.length}w` : ' · OK';
-    elProfVram.textContent = `${v.totalMB.toFixed(1)} MB (RT:${v.rtMB.toFixed(1)} T:${v.texMB.toFixed(1)} G:${v.geoMB.toFixed(1)})${warnTag}`;
+    elProfVram.textContent = `${v.totalMB.toFixed(1)} MB (RT:${v.rtMB.toFixed(1)} T:${v.texMB.toFixed(1)} G:${v.geoMB.toFixed(1)}${progTag}${dupTag})${warnTag}`;
   }
 
   function updateProfilerDom(nowMs, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs) {

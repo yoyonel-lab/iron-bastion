@@ -250,6 +250,14 @@ function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsume
           staticShadows,
           renderer,
         });
+        gfx.gpuManager?.registerRenderTargetProvider(
+          'shadowDebugger',
+          () => refs.shadowDebugger.getRenderTargets(),
+          {
+            owner: 'shadowDebugger',
+            scope: 'debug-f6',
+          }
+        );
         return refs;
       });
     }
@@ -261,6 +269,7 @@ function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsume
       ? refs.auditGpuResources({
           scene,
           renderer,
+          gpuManager: gfx.gpuManager,
           postfx,
           staticShadows,
           shadowDebugger: refs.shadowDebugger,

@@ -5,9 +5,11 @@ import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
+import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
+import { createGpuResourceManager } from './gpuResourceManager.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { SURFACE_HEX } from './palette.js';
 import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './materials.js';
@@ -775,6 +777,46 @@ export function createGraphicEngine({
     isProfilerOpen,
   });
 
+  const gpuManager = createGpuResourceManager();
+  gpuManager.tagResource(skyDome, { owner: 'environment', scope: 'global' });
+  gpuManager.tagResource(oceanMesh, { owner: 'environment', scope: 'global' });
+  if (scene.environment) gpuManager.tagResource(scene.environment, { owner: 'environment', scope: 'global' });
+  for (let i = 0; i < (vistaRings || []).length; i++) {
+    gpuManager.tagResource(vistaRings[i], { owner: 'environment', scope: 'global' });
+  }
+  gpuManager.registerRenderTargetProvider('postfx', () => postfx.getRenderTargets(), {
+    owner: 'postfx',
+    scope: 'postfx',
+  });
+  gpuManager.registerRenderTargetProvider('waterReflections', () => waterReflections.getRenderTargets(), {
+    owner: 'waterReflections',
+    scope: 'water-refl',
+  });
+  gpuManager.registerRenderTargetProvider(
+    'staticShadows',
+    () => {
+      const sDbg = staticShadows.getDebugState?.();
+      const out = [];
+      if (sDbg?.renderTarget) out.push({ name: 'shadow_static', rt: sDbg.renderTarget, role: 'depth_only' });
+      if (sDbg?.boss?.renderTarget)
+        out.push({ name: 'shadow_boss', rt: sDbg.boss.renderTarget, role: 'depth_only' });
+      return out;
+    },
+    { owner: 'staticShadows', scope: 'shadows' }
+  );
+  gpuManager.registerPassScene('shadowStatic', () => staticShadows.getDebugState?.()?.shadowScene || null, {
+    ...GPU_PASS_CONTRACTS.shadowStatic,
+    scope: 'shadows',
+  });
+  gpuManager.registerPassScene('shadowBoss', () => staticShadows.getDebugState?.()?.boss?.bossScene || null, {
+    ...GPU_PASS_CONTRACTS.shadowBoss,
+    scope: 'shadows',
+  });
+  gpuManager.registerPassScene('waterRefl', () => waterReflections.getDebugState?.()?.reflectionScene || null, {
+    ...GPU_PASS_CONTRACTS.waterRefl,
+    scope: 'water-refl',
+  });
+
   function setExposurePulse(delta) {
     const pass = postfx.getCinematicPass();
     if (pass?.uniforms?.uExposure) pass.uniforms.uExposure.value = settings.exposure + delta;
@@ -1024,6 +1066,7 @@ export function createGraphicEngine({
     hemiLight,
     updateBiome,
     postfx,
+    gpuManager,
     enableMeshShadows,
     applyInterpolatedTransforms,
     setExposurePulse,

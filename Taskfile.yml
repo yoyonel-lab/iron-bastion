@@ -264,9 +264,14 @@ tasks:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_inspector.mjs {{.CLI_ARGS}}
 
   audit:vram:
-    desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, 0 gaspillage, 0 leak F6) par preset
+    desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, Shaders, Passes, 0 gaspillage, 0 leak F6) par preset
     cmds:
       - node ./scripts/audit_vram.mjs
+
+  audit:gpu:
+    desc: Alias gouvernance complète GPU (VRAM, Shaders compilés, Doublons GLSL, Passes, Owners & Anti-Leak F6)
+    cmds:
+      - task: audit:vram
 
   perf:shadow-cache:
     desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU (Poisson Rad, IGN, DEPTH16 vs DEPTH24) sur Workstation Vulkan
