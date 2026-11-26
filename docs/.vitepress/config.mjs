@@ -66,7 +66,7 @@ export default withMermaid(
           items: [
             { text: 'Commandes Taskfile (source unique)', link: '/reference/commandes-taskfile' },
             { text: 'Presets, Pools & Modèles', link: '/reference/presets-et-telemetrie' },
-            { text: 'Benchmarks Mobiles Live', link: '/reference/benchmarks-mobiles' },
+            { text: 'Benchmarks Multi-Plateformes', link: '/reference/benchmarks-mobiles' },
           ],
         },
         {
