@@ -150,7 +150,9 @@ async function openAndroidCdpSession({ serial, browser, httpPort, queryPath }) {
   let target = null;
   for (let i = 0; i < 40; i++) {
     try {
-      const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
+      const pages = await (
+        await fetch(`http://127.0.0.1:${cdpPort}/json`, { signal: AbortSignal.timeout(3000) })
+      ).json();
       target = pages.find((p) => p.type === 'page' && p.url.includes(`127.0.0.1:${httpPort}`));
       if (target) break;
     } catch {
@@ -159,6 +161,15 @@ async function openAndroidCdpSession({ serial, browser, httpPort, queryPath }) {
     await sleep(250);
   }
   if (!target) {
+    try {
+      adb(serial, ['forward', '--remove', `tcp:${cdpPort}`]);
+    } catch {}
+    try {
+      adb(serial, ['reverse', '--remove', `tcp:${httpPort}`]);
+    } catch {}
+    try {
+      adb(serial, ['shell', 'wm user-rotation free']);
+    } catch {}
     throw new Error(`Android CDP page target not found for ${browser} at ${url}`);
   }
 

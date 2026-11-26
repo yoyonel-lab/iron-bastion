@@ -1,7 +1,17 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getFreePort, startStaticServer, waitForGame, sleep } from './lib/cdp.mjs';
+import {
+  adb,
+  cleanupAdbTunnels,
+  closeAllStaleAndroidTabs,
+  closeStaleTabsOnPort,
+  detectAdbSerial,
+  fetchJsonTimeout,
+  fetchWithTimeout,
+  launchAndroidBrowser,
+  restoreAndroidRotation,
+} from './lib/adb_cdp.mjs';
 
 const SAMPLE_MS = Number(process.env.SAMPLE_MS || 2200);
 const OUT_DIR = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
@@ -16,68 +26,17 @@ function readFlag(name, fallback) {
 const BROWSER_PKG = readFlag('--browser', process.env.ANDROID_BROWSER || 'com.brave.browser');
 const CDP_SOCKET = readFlag('--socket', process.env.ANDROID_CDP_SOCKET || 'chrome_devtools_remote');
 
-function adb(serial, args) {
-  const full = serial ? ['-s', serial, ...args] : args;
-  return execFileSync('adb', full, { encoding: 'utf8' }).trim();
-}
-
-function detectAdbSerial() {
-  if (process.env.ADB_SERIAL) return process.env.ADB_SERIAL;
-  const out = adb(null, ['devices']);
-  for (const line of out.split('\n').slice(1)) {
-    const [serial, state] = line.trim().split(/\s+/);
-    if (serial && state === 'device') return serial;
-  }
-  throw new Error('No connected ADB device found. Run `adb connect <ip:port>` or plug USB.');
-}
-
-async function closeStaleTabs(cdpPort) {
-  try {
-    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    for (const p of pages) {
-      if (p.url && (p.url.includes('127.0.0.1') || p.url.includes('index.html'))) {
-        await fetch(`http://127.0.0.1:${cdpPort}/json/close/${p.id}`).catch(() => {});
-      }
-    }
-  } catch (_) {}
-}
-
-function launchAndroidBrowser(serial, browserPkg, url) {
-  let comp = '';
-  try {
-    comp = adb(serial, [
-      'shell',
-      'cmd',
-      'package',
-      'resolve-activity',
-      '--brief',
-      '-a',
-      'android.intent.action.VIEW',
-      '-d',
-      url,
-      browserPkg,
-    ])
-      .split('\n')
-      .pop()
-      .trim();
-  } catch (_) {}
-  const args = ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', url];
-  if (comp.startsWith(`${browserPkg}/`)) args.push('-n', comp);
-  else args.push(browserPkg);
-  adb(serial, args);
-}
-
 async function connectAndroidBrowser(serial, cdpPort, url) {
+  await closeAllStaleAndroidTabs(serial, { preferredSocket: CDP_SOCKET });
   adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${CDP_SOCKET}`]);
-  await closeStaleTabs(cdpPort);
   launchAndroidBrowser(serial, BROWSER_PKG, url);
 
   let target = null;
   for (let i = 0; i < 40; i++) {
     await sleep(300);
     try {
-      const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-      target = pages.find((p) => p.url && p.url.includes(url));
+      const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
+      target = pages.find((p) => p.type === 'page' && p.url && p.url.includes(url));
       if (target) break;
     } catch (_) {}
   }
@@ -425,11 +384,12 @@ async function main() {
     ws.close();
   } finally {
     if (targetId) {
-      await fetch(`http://127.0.0.1:${cdpPort}/json/close/${targetId}`).catch(() => {});
+      await fetchWithTimeout(`http://127.0.0.1:${cdpPort}/json/close/${targetId}`, 2500).catch(() => {});
     }
-    try {
-      adb(serial, ['shell', 'wm', 'set-user-rotation', 'free']);
-    } catch (_) {}
+    await closeStaleTabsOnPort(cdpPort);
+    await closeAllStaleAndroidTabs(serial, { preferredSocket: CDP_SOCKET });
+    cleanupAdbTunnels(serial, { forwardPorts: [cdpPort], reversePorts: [port] });
+    restoreAndroidRotation(serial);
     try {
       server.kill();
     } catch (_) {}
