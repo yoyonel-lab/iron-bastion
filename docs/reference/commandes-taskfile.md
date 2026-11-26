@@ -82,13 +82,17 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task st4d:replay` | Exécuter la ré-simulation headless 3 secteurs (`docs/public/data/st4d.telemetry.json`) |
 | `task st4d:sync` | Régénérer manifeste et télémétrie ST4D (`st4d:extract` + `st4d:replay`) |
 
-## Déploiement & Bundles IA
+## Versioning, Déploiement & Bundles IA
 
 | Commande | Description |
 | :--- | :--- |
+| `task version` | Afficher la version locale, la branche, le commit Git et sa date (`FORMAT=line\|json`) |
+| `task version:prod` | Interroger `version.json` en production (`O2SWITCH_URL`) et comparer au `HEAD` local (`IN SYNC` / `DRIFT`) |
+| `task release:preview` | Simuler le prochain bump SemVer et le bloc `CHANGELOG.md` depuis les Conventional Commits (`TYPE=auto\|patch\|minor\|major`) |
+| `task release:bump` | Mettre à jour `package.json` et `CHANGELOG.md` sans auto-commit ni auto-tag (`TYPE=auto\|patch\|minor\|major`) |
 | `task o2switch:dry-run` | Préparer/auditer (`gitleaks` repo + dist) et simuler `rsync` vers o2switch |
-| `task o2switch:deploy` | `check` + déploiement atomique `releases/<ts>` + symlink + HTTP `200` |
-| `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente |
-| `task o2switch:status` | Vérifier la release active et les codes HTTP sur o2switch |
+| `task o2switch:deploy` | `check` + génération `version.json` immuable + déploiement atomique `releases/<ts>` + symlink + HTTP `200` |
+| `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente (restaure aussi son `version.json`) |
+| `task o2switch:status` | Vérifier la release active, les codes HTTP et comparer `version.json` prod vs `HEAD` local |
 | `task review:pack` | Empaqueter les diffs de branche via Repomix (`pack_review.sh`) |
 | `task repo:pack` | Empaqueter le dépôt complet via Repomix (`pack_repo.sh`, alias `review:pack-all`) |

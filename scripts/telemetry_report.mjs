@@ -22,7 +22,7 @@ function pad(str, width, alignRight = false) {
 }
 
 /** Queries sessions from a telemetry SQLite database with optional filters. */
-export function queryTelemetrySessions(dbPath, { days = 30, device = '', ref = '', limit = 500 } = {}) {
+export function queryTelemetrySessions(dbPath, { days = 30, device = '', ref = '', ver = '', limit = 500 } = {}) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const clauses = [];
@@ -39,6 +39,10 @@ export function queryTelemetrySessions(dbPath, { days = 30, device = '', ref = '
     if (ref) {
       clauses.push('ref = ?');
       params.push(ref);
+    }
+    if (ver) {
+      clauses.push('app_version = ?');
+      params.push(ver);
     }
     const where = clauses.length ? ` WHERE ${clauses.join(' AND ')}` : '';
     const sql = `SELECT * FROM sessions${where} ORDER BY last_seen_at DESC LIMIT ?`;
@@ -89,7 +93,38 @@ function accumulateHardwareGroup(groups, s, pSec) {
   }
 }
 
-/** Aggregates KPIs and per-GPU/device performance rows from session records. */
+function accumulateVersionGroup(verGroups, s, pSec) {
+  const version = s.app_version || '';
+  const sha = s.git_sha || '';
+  if (!version && !sha) return;
+  const key = `${version}||${sha}`;
+  let g = verGroups.get(key);
+  if (!g) {
+    g = {
+      version: version || 'unknown',
+      sha,
+      releaseId: s.release_id || '',
+      sessions: 0,
+      fpsSum: 0,
+      low1Sum: 0,
+      fpsN: 0,
+      errors: 0,
+      playSec: 0,
+    };
+    verGroups.set(key, g);
+  }
+  g.sessions++;
+  g.playSec += pSec;
+  if (!g.releaseId && s.release_id) g.releaseId = s.release_id;
+  if ((Number(s.js_errors) || 0) > 0 || (Number(s.webgl_context_lost) || 0) > 0) g.errors++;
+  if ((Number(s.frames) || 0) >= 20 && (Number(s.fps_avg) || 0) > 0) {
+    g.fpsSum += Number(s.fps_avg);
+    g.low1Sum += Number(s.fps_low1) || 0;
+    g.fpsN++;
+  }
+}
+
+/** Aggregates KPIs, per-build, and per-GPU/device performance rows from session records. */
 export function summarizeTelemetrySessions(sessions) {
   let mobile = 0;
   let desktop = 0;
@@ -100,6 +135,7 @@ export function summarizeTelemetrySessions(sessions) {
   const low1Vals = [];
   const bootVals = [];
   const groups = new Map();
+  const verGroups = new Map();
 
   for (const s of sessions) {
     if (s.device_type === 'desktop') desktop++;
@@ -117,6 +153,7 @@ export function summarizeTelemetrySessions(sessions) {
       bootVals.push(Number(s.boot_menu_ms));
     }
     accumulateHardwareGroup(groups, s, pSec);
+    accumulateVersionGroup(verGroups, s, pSec);
   }
 
   const hardware = [...groups.values()]
@@ -135,6 +172,19 @@ export function summarizeTelemetrySessions(sessions) {
     }))
     .sort((a, b) => b.sessions - a.sessions);
 
+  const versions = [...verGroups.values()]
+    .map((v) => ({
+      version: v.version,
+      sha: v.sha,
+      releaseId: v.releaseId,
+      sessions: v.sessions,
+      fpsAvg: v.fpsN ? Number((v.fpsSum / v.fpsN).toFixed(1)) : 0,
+      fpsLow1: v.fpsN ? Number((v.low1Sum / v.fpsN).toFixed(1)) : 0,
+      errors: v.errors,
+      playMin: Number((v.playSec / 60).toFixed(1)),
+    }))
+    .sort((a, b) => b.sessions - a.sessions);
+
   return {
     kpis: {
       sessions: sessions.length,
@@ -147,6 +197,7 @@ export function summarizeTelemetrySessions(sessions) {
       playMinutes: Number((playSec / 60).toFixed(1)),
       errorSessions: errors,
     },
+    versions,
     hardware,
   };
 }
@@ -160,14 +211,36 @@ function formatTable(headers, rows, widths, rightCols = new Set()) {
 
 /** Formats a concise human-readable terminal report. */
 export function formatTelemetryReport(sessions, summary, { recentLimit = 20 } = {}) {
-  const { kpis, hardware } = summary;
+  const { kpis, hardware, versions = [] } = summary;
   const lines = [
     '=== IRON BASTION TELEMETRY REPORT ===',
     `Sessions: ${kpis.sessions} (${kpis.played} played | ${kpis.mobile} mobile/tab | ${kpis.desktop} desktop) | Errors: ${kpis.errorSessions}`,
     `Perf med: ${kpis.medianFps || '--'} FPS (1% Low ${kpis.medianLow1 || '--'}) | Boot TTI med: ${kpis.medianBootMs ?? '--'} ms | Playtime: ${kpis.playMinutes} min`,
-    '',
-    '--- HARDWARE / GPU BREAKDOWN ---',
   ];
+
+  if (versions.length) {
+    lines.push(
+      '',
+      '--- BUILD / VERSION BREAKDOWN ---',
+      formatTable(
+        ['Version', 'SHA', 'Release', 'Sess', 'FPS', '1%Low', 'Err', 'Play'],
+        versions.map((v) => [
+          v.version === 'dev' ? 'dev' : `v${v.version}`,
+          v.sha || '-',
+          v.releaseId || '-',
+          v.sessions,
+          v.fpsAvg || '--',
+          v.fpsLow1 || '--',
+          v.errors,
+          `${v.playMin}m`,
+        ]),
+        [10, 9, 18, 4, 5, 5, 4, 6],
+        new Set([3, 4, 5, 6, 7])
+      )
+    );
+  }
+
+  lines.push('', '--- HARDWARE / GPU BREAKDOWN ---');
 
   if (!hardware.length) {
     lines.push('(no sessions matching filters)');
@@ -197,11 +270,12 @@ export function formatTelemetryReport(sessions, summary, { recentLimit = 20 } = 
   if (sessions.length) {
     lines.push(
       formatTable(
-        ['UTC', 'Ref', 'Device / GPU', 'Preset', 'FPS/1%', 'Boot', 'Play/Sec', 'Outcome', 'Err'],
+        ['UTC', 'Build', 'Ref', 'Device / GPU', 'Preset', 'FPS/1%', 'Boot', 'Play/Sec', 'Outcome', 'Err'],
         sessions
           .slice(0, recentLimit)
           .map((s) => [
             String(s.last_seen_at || '').slice(5, 16),
+            s.app_version ? `v${s.app_version}${s.git_sha ? `@${s.git_sha}` : ''}` : '-',
             s.ref || '-',
             `${s.device_model || `${s.platform || '?'} ${s.cpu_arch || ''}`.trim()} (${s.browser || '?'} ${s.browser_version || ''}) | ${s.gpu_renderer || 'N/A'}`.replace(
               /\s+/g,
@@ -214,8 +288,8 @@ export function formatTelemetryReport(sessions, summary, { recentLimit = 20 } = 
             s.last_outcome || '-',
             (Number(s.js_errors) || 0) + (Number(s.webgl_context_lost) || 0),
           ]),
-        [11, 10, 36, 14, 7, 7, 9, 12, 3],
-        new Set([4, 5, 6, 8])
+        [11, 15, 10, 34, 14, 7, 7, 9, 12, 3],
+        new Set([5, 6, 7, 9])
       )
     );
   }
@@ -223,13 +297,22 @@ export function formatTelemetryReport(sessions, summary, { recentLimit = 20 } = 
 }
 
 function parseCliArgs(argv) {
-  const opts = { file: '.telemetry/telemetry.sqlite', days: 30, device: '', ref: '', limit: 20, json: false };
+  const opts = {
+    file: '.telemetry/telemetry.sqlite',
+    days: 30,
+    device: '',
+    ref: '',
+    ver: '',
+    limit: 20,
+    json: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--file' && argv[i + 1]) opts.file = argv[++i];
     else if (a === '--days' && argv[i + 1]) opts.days = Number.parseInt(argv[++i], 10) || 0;
     else if (a === '--device' && argv[i + 1]) opts.device = argv[++i];
     else if (a === '--ref' && argv[i + 1]) opts.ref = argv[++i];
+    else if (a === '--ver' && argv[i + 1]) opts.ver = argv[++i];
     else if (a === '--limit' && argv[i + 1]) opts.limit = Number.parseInt(argv[++i], 10) || 20;
     else if (a === '--json') opts.json = true;
   }

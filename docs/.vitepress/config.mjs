@@ -1,5 +1,9 @@
 import { defineConfig } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
+import { collectBuildVersion } from '../../scripts/lib/build_version.mjs';
+
+const buildVer = collectBuildVersion({ env: process.env.CI ? 'ci' : 'local' });
+const navVersionLabel = `v${buildVer.version}${buildVer.commitShort ? ` · ${buildVer.commitShort}` : ''}`;
 
 export default withMermaid(
   defineConfig({
@@ -38,6 +42,7 @@ export default withMermaid(
         { text: 'Explications', link: '/explanation/boucle-et-rendu-webgl2' },
         { text: 'Labo 3D', link: '/labo/inspecteur-arwing-et-modeles' },
         { text: 'Roadmap', link: '/roadmap/action-plan' },
+        { text: navVersionLabel, link: '/how-to/ci-cd-et-github#versioning-releases' },
       ],
       sidebar: [
         {

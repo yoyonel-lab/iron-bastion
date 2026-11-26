@@ -13,6 +13,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { getFreePort, openSession, waitForGame, waitFrames, waitUntil, captureScreenshot } from './lib/cdp.mjs';
+import { collectBuildVersion } from './lib/build_version.mjs';
+import { buildApacheVhostConf } from './serve_telemetry_local.mjs';
 import { queryTelemetrySessions, summarizeTelemetrySessions, formatTelemetryReport } from './telemetry_report.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -21,17 +23,6 @@ const SCREENSHOT_DIR = process.env.TELEMETRY_SHOT_DIR || '';
 
 function execDocker(args) {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-}
-
-function buildApacheVhostConf() {
-  return `<VirtualHost *:80>
-  DocumentRoot /var/www/html
-  <Directory /var/www/html>
-    AllowOverride All
-    Require all granted
-  </Directory>
-</VirtualHost>
-`;
 }
 
 async function waitForHttpReady(baseUrl, timeoutMs = 20000) {
@@ -52,6 +43,11 @@ function makeSamplePayload(overrides = {}) {
     sessionId: 'docker_e2e_sess_001',
     reason: 'victory',
     ref: 'qa_bot',
+    build: {
+      appVersion: '0.5.0',
+      gitSha: 'abc1234',
+      releaseId: '20261126T170000Z',
+    },
     hardware: {
       deviceType: 'mobile',
       platform: 'Android',
@@ -273,8 +269,24 @@ async function assertDashboardAuthCspExportsDelete(baseUrl, token) {
   assert.equal(htmlRes.status, 200);
   const html = await htmlRes.text();
   assert.match(html, /Mali-G715/);
+  assert.match(html, /Build &amp; Release Breakdown/);
+  assert.match(html, /v0\.5\.0/);
+  assert.match(html, /abc1234/);
   assert.ok(!html.includes('<script>alert(1)</script>'), 'XSS must be escaped in HTML');
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  const verMatch = await (
+    await fetch(`${baseUrl}/api/dashboard.php?ver=0.5.0&format=json`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  ).json();
+  assert.equal(verMatch.count, 1, 'Expected ?ver=0.5.0 filter to match 1 session');
+  const verMiss = await (
+    await fetch(`${baseUrl}/api/dashboard.php?ver=9.9.9&format=json`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  ).json();
+  assert.equal(verMiss.count, 0, 'Expected ?ver=9.9.9 filter to match 0 sessions');
 
   const jsonRes = await fetch(`${baseUrl}/api/dashboard.php?format=json`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -287,6 +299,9 @@ async function assertDashboardAuthCspExportsDelete(baseUrl, token) {
   assert.equal(parsed.sessions[0].beacons, 2);
   assert.equal(parsed.sessions[0].best_score, 42100);
   assert.equal(parsed.sessions[0].res_scale_min, 60);
+  assert.equal(parsed.sessions[0].app_version, '0.5.0');
+  assert.equal(parsed.sessions[0].git_sha, 'abc1234');
+  assert.equal(parsed.sessions[0].release_id, '20261126T170000Z');
   assert.equal('raw_json' in parsed.sessions[0], false, 'raw_json must be dropped by migration 003');
 
   // CSV export with formula injection neutralization
@@ -296,6 +311,8 @@ async function assertDashboardAuthCspExportsDelete(baseUrl, token) {
   assert.equal(csvRes.status, 200);
   const csvText = await csvRes.text();
   assert.match(csvText, /Mali-G715/);
+  assert.match(csvText, /app_version,git_sha,release_id/);
+  assert.match(csvText, /0\.5\.0,abc1234,20261126T170000Z/);
 
   // CSRF-protected delete
   const badCsrfDel = await fetch(`${baseUrl}/api/dashboard.php`, {
@@ -345,7 +362,7 @@ $p->prepare("INSERT INTO sessions (session_id,first_seen_at,last_seen_at,gpu_ren
 PHP
       IB_TELEMETRY_DATA_DIR="$D" php /var/www/html/api/migrate.php up >/dev/null
       IB_TELEMETRY_DATA_DIR="$D" php /var/www/html/api/migrate.php up | grep -q "Up to date"
-      IB_TELEMETRY_DATA_DIR="$D" php /var/www/html/api/migrate.php status | grep -q "003_drop_raw_json.sql"
+      IB_TELEMETRY_DATA_DIR="$D" php /var/www/html/api/migrate.php status | grep -q "004_app_version.sql"
       ls "$D"/telemetry.pre-migrate-*.sqlite.bak >/dev/null
       php <<'PHP'
 <?php
@@ -354,11 +371,22 @@ $v = (int) $p->query("PRAGMA user_version")->fetchColumn();
 $row = $p->query("SELECT * FROM sessions WHERE session_id='legacy_1'")->fetch(PDO::FETCH_ASSOC);
 $hasV2 = array_key_exists("js_heap_mb", $row) ? 1 : 0;
 $hasRaw = array_key_exists("raw_json", $row) ? 1 : 0;
-echo $v . ":" . $row["gpu_renderer"] . ":" . $hasV2 . ":" . $hasRaw;
+$hasV4 = array_key_exists("app_version", $row) && array_key_exists("git_sha", $row) ? 1 : 0;
+echo $v . ":" . $row["gpu_renderer"] . ":" . $hasV2 . ":" . $hasRaw . ":" . $hasV4;
 PHP
     `,
   ]);
-  assert.equal(migrated, '3:LegacyGPU:1:0', `Expected v1->v3 migration 3:LegacyGPU:1:0, got ${migrated}`);
+  assert.equal(migrated, '4:LegacyGPU:1:0:1', `Expected v1->v4 migration 4:LegacyGPU:1:0:1, got ${migrated}`);
+
+  // Verify SemVer descending ordering in ib_list_versions (0.10.0 before 0.9.0)
+  const verOrder = execDocker([
+    'exec',
+    containerName,
+    'php',
+    '-r',
+    'mkdir("/tmp/ver_order", 0777, true); require "/var/www/html/api/src/db.php"; require "/var/www/html/api/src/repository.php"; $p=ib_open_db("/tmp/ver_order"); $st=$p->prepare("INSERT OR REPLACE INTO sessions (session_id,first_seen_at,last_seen_at,app_version) VALUES (?,?,?,?)"); $st->execute(["v_a","2026-11-26T10:00:00Z","2026-11-26T10:00:00Z","0.9.0"]); $st->execute(["v_b","2026-11-26T10:01:00Z","2026-11-26T10:01:00Z","0.10.0"]); $st->execute(["v_c","2026-11-26T10:02:00Z","2026-11-26T10:02:00Z","0.5.1"]); echo implode(",", ib_list_versions($p));',
+  ]);
+  assert.equal(verOrder, '0.10.0,0.9.0,0.5.1', `Expected SemVer sort 0.10.0,0.9.0,0.5.1, got ${verOrder}`);
 
   // Verify FIFO session pruning cap (maxRows=10 with 12 synthetic rows -> 10 kept)
   const pruned = execDocker([
@@ -413,6 +441,9 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   assert.ok(json.sessions[0].frames >= 20);
   assert.ok(json.sessions[0].gpu_renderer.length > 0);
   assert.equal(json.sessions[0].runs_started, 1);
+  assert.match(json.sessions[0].app_version, /^\d+\.\d+\.\d+$/);
+  assert.match(json.sessions[0].git_sha, /^[0-9a-f]{7,}$/);
+  assert.equal(json.sessions[0].release_id, 'local-dev');
 
   // Produce a consistent WAL snapshot inside the container and verify local Node CLI reads it
   execDocker([
@@ -516,9 +547,14 @@ async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-tel-docker-'));
   const dataDir = path.join(tmpDir, 'data');
   const vhostPath = path.join(tmpDir, '000-default.conf');
+  const versionPath = path.join(tmpDir, 'version.json');
   fs.mkdirSync(dataDir, { mode: 0o777 });
   fs.chmodSync(dataDir, 0o777);
   fs.writeFileSync(vhostPath, buildApacheVhostConf());
+  fs.writeFileSync(
+    versionPath,
+    JSON.stringify(collectBuildVersion({ repoRoot: REPO_ROOT, env: 'local-docker' }), null, 2) + '\n'
+  );
 
   const token = crypto.randomBytes(24).toString('hex');
   const port = await getFreePort();
@@ -541,6 +577,8 @@ async function main() {
       `IB_DASHBOARD_TOKEN=${token}`,
       '-v',
       `${REPO_ROOT}:/var/www/html:ro`,
+      '-v',
+      `${versionPath}:/run/ib-version/version.json:ro`,
       '-v',
       `${dataDir}:/data`,
       '-v',

@@ -8,7 +8,7 @@ declare(strict_types=1);
  * in `PRAGMA user_version` for O(1) fast-path checks on hot HTTP requests.
  */
 
-const IB_LATEST_SCHEMA_VERSION = 3;
+const IB_LATEST_SCHEMA_VERSION = 4;
 
 function ib_migrations_dir(): string {
     return dirname(__DIR__) . '/migrations';

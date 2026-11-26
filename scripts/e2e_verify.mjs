@@ -23,7 +23,9 @@ const STATE_SUMMARY = `(() => ({
   shieldText: document.getElementById("shield-pct").textContent,
   scoreText: document.getElementById("score-val").textContent,
   weaponText: document.getElementById("weapon-tier").textContent,
-  bossVisible: window.__IRON_BASTION__.boss.root.visible
+  bossVisible: window.__IRON_BASTION__.boss.root.visible,
+  versionBadge: document.getElementById("version-badge").textContent,
+  versionInfo: window.__IRON_BASTION__.getVersionInfo()
 }))()`;
 
 const key = (type, code, k) =>
@@ -192,16 +194,56 @@ async function runCasesConcurrent(selected, concurrency) {
   return results;
 }
 
+async function verifyVersionEndpoint(httpPort) {
+  const url = `http://127.0.0.1:${httpPort}/version.json`;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const headRes = await fetch(url, { method: 'HEAD' });
+      const getRes = await fetch(url, { cache: 'no-store' });
+      if (headRes.status === 200 && getRes.status === 200) {
+        const data = await getRes.json();
+        return {
+          ok: Boolean(
+            data.env === 'local' &&
+            /^\d+\.\d+\.\d+$/.test(data.version || '') &&
+            /^[0-9a-f]{7,}$/.test(data.commitShort || '')
+          ),
+          headStatus: headRes.status,
+          getStatus: getRes.status,
+          data,
+        };
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return { ok: false, headStatus: 0, getStatus: 0, data: null };
+}
+
 async function main() {
   const httpPort = await getFreePort();
   const srv = startStaticServer(httpPort);
   try {
+    const versionCheck = await verifyVersionEndpoint(httpPort);
     const base = `http://127.0.0.1:${httpPort}/index.html`;
     const allCases = [
       {
         key: 'r1',
         run: (prof) => runSession(base, 'PHASE1', phase1Actions, 'phase1.png', null, prof),
-        verify: (r) => phaseOk(r, 1, () => Boolean(r.pre?.startVisible && r.pre?.attractMode)),
+        verify: (r) =>
+          phaseOk(
+            r,
+            1,
+            (s) =>
+              Boolean(r.pre?.startVisible && r.pre?.attractMode) &&
+              Boolean(versionCheck.ok) &&
+              s.versionInfo?.env === 'local' &&
+              s.versionInfo?.commitShort === versionCheck.data?.commitShort &&
+              Boolean(
+                s.versionBadge &&
+                s.versionBadge.includes('LOCAL') &&
+                s.versionBadge.includes(s.versionInfo.commitShort)
+              )
+          ),
       },
       {
         key: 'r2',

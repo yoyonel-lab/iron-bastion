@@ -388,6 +388,7 @@ test('createSessionTelemetry records gameplay lifecycle, flushes beacons, handle
     sound,
     splash,
     urlParams: new URLSearchParams('ref=alex'),
+    getVersionInfo: () => ({ version: '0.5.0', commitShort: '3cb47f7', releaseId: '20261126T170000Z' }),
     win: env.win,
     doc: env.doc,
     nav: env.nav,
@@ -404,6 +405,11 @@ test('createSessionTelemetry records gameplay lifecycle, flushes beacons, handle
   assert.equal(attractPayload.perf.scope, 'attract');
   assert.equal(attractPayload.session.lastOutcome, 'ATTRACT_ONLY');
   assert.equal(attractPayload.ref, 'alex');
+  assert.deepEqual(attractPayload.build, {
+    appVersion: '0.5.0',
+    gitSha: '3cb47f7',
+    releaseId: '20261126T170000Z',
+  });
 
   // Start real run + simulate gameplay, dynamic resScale drop, sector advance, photo mode, game_over, victory
   tel.noteBootReady();
@@ -594,12 +600,13 @@ test('telemetry_report CLI queries, summarizes, and formats SQLite sessions clea
         res_scale_min INTEGER, boot_menu_ms REAL, frames INTEGER, fps_avg REAL,
         fps_low1 REAL, spikes_50ms INTEGER, playing_sec REAL, runs_started INTEGER,
         max_level INTEGER, last_outcome TEXT, audio_dropped_voices INTEGER,
-        js_errors INTEGER, webgl_context_lost INTEGER
+        js_errors INTEGER, webgl_context_lost INTEGER,
+        app_version TEXT, git_sha TEXT, release_id TEXT
       );
     `);
     const nowIso = new Date().toISOString().slice(0, 19) + 'Z';
     const ins = db.prepare(`
-      INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     ins.run(
       's1',
@@ -622,7 +629,10 @@ test('telemetry_report CLI queries, summarizes, and formats SQLite sessions clea
       'GAME_OVER',
       0,
       0,
-      0
+      0,
+      '0.5.0',
+      '3cb47f7',
+      '20261126T170000Z'
     );
     ins.run(
       's2',
@@ -645,13 +655,16 @@ test('telemetry_report CLI queries, summarizes, and formats SQLite sessions clea
       'VICTORY',
       0,
       0,
-      0
+      0,
+      '0.5.1',
+      'abc1234',
+      '20261126T180000Z'
     );
     db.close();
 
     const all = queryTelemetrySessions(dbPath, { days: 7 });
     assert.equal(all.length, 2);
-    const onlyAlex = queryTelemetrySessions(dbPath, { days: 7, ref: 'alex', device: 'mobile' });
+    const onlyAlex = queryTelemetrySessions(dbPath, { days: 7, ref: 'alex', device: 'mobile', ver: '0.5.0' });
     assert.equal(onlyAlex.length, 1);
 
     const summary = summarizeTelemetrySessions(all);
@@ -659,9 +672,12 @@ test('telemetry_report CLI queries, summarizes, and formats SQLite sessions clea
     assert.equal(summary.kpis.mobile, 1);
     assert.equal(summary.kpis.desktop, 1);
     assert.equal(summary.hardware.length, 2);
+    assert.equal(summary.versions.length, 2);
 
     const txt = formatTelemetryReport(all, summary);
     assert.match(txt, /IRON BASTION TELEMETRY REPORT/);
+    assert.match(txt, /BUILD \/ VERSION BREAKDOWN/);
+    assert.match(txt, /v0\.5\.0/);
     assert.match(txt, /Mali-G715/);
     assert.match(txt, /Intel Iris Xe/);
   } finally {
