@@ -260,37 +260,60 @@ export function createEnvironment(scene, renderer, textures, settings) {
   skyDome.updateMatrix();
   scene.add(skyDome);
 
-  // Pre-bake IBL Environment once at startup via PMREMGenerator and dispose temporary bake geometry.
-  // On MOBILE, bake from a 64x64 CubeCamera cubemap (~0.38 MB PMREM atlas vs 6.0 MB default 256x256).
+  // Pre-bake IBL Environment via PMREMGenerator and re-bake cleanly in-place on biome switch (Option I1: +0 VRAM).
+  // Uses 64x64 CubeCamera on MOBILE (~0.38 MB) and 128x128 on desktop (~1.5 MB vs 6.0 MB default 256x256).
   const pmremGen = new THREE.PMREMGenerator(renderer);
-  {
-    const envScene = new THREE.Scene();
-    const envDomeGeo = new THREE.SphereGeometry(80, 16, 12);
-    const envDome = new THREE.Mesh(envDomeGeo, skyMat);
-    envScene.add(envDome);
-    const envSeaGeo = new THREE.PlaneGeometry(200, 200);
-    const envSeaMat = new THREE.MeshBasicMaterial({ color: 0x1c425c });
-    const envSea = new THREE.Mesh(envSeaGeo, envSeaMat);
-    envSea.rotation.x = -Math.PI / 2;
-    envSea.position.y = -2;
-    envScene.add(envSea);
-    let envRT;
-    if (isMobile) {
-      const cubeRT = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
+  const pmremCubeSize = isMobile ? 64 : 128;
+  const envScene = new THREE.Scene();
+  const envDomeGeo = new THREE.SphereGeometry(80, 16, 12);
+  const envDome = new THREE.Mesh(envDomeGeo, skyMat);
+  envScene.add(envDome);
+  const envSeaGeo = new THREE.PlaneGeometry(200, 200);
+  const envSeaMat = new THREE.MeshBasicMaterial({ color: 0x1c425c });
+  const envSea = new THREE.Mesh(envSeaGeo, envSeaMat);
+  envSea.rotation.x = -Math.PI / 2;
+  envSea.position.y = -2;
+  envScene.add(envSea);
+
+  let currentEnvRT = null;
+  let bakedPmremBiome = -1;
+  const pmremGroundColors = [0x1c425c, 0x6b3a20, 0x1e4d26];
+
+  function rebakeBiomePmrem(biomeIdx) {
+    if (biomeIdx === bakedPmremBiome) return;
+    const prevBiome = skyUniforms.uBiomeMix.value;
+    const prevJungle = skyUniforms.uJungleMix.value;
+    skyUniforms.uBiomeMix.value = biomeIdx === 1 ? 1.0 : 0.0;
+    skyUniforms.uJungleMix.value = biomeIdx === 2 ? 1.0 : 0.0;
+    envSeaMat.color.setHex(pmremGroundColors[biomeIdx] ?? 0x1c425c);
+
+    let nextEnvRT;
+    if (renderer.coordinateSystem !== undefined) {
+      const cubeRT = new THREE.WebGLCubeRenderTarget(pmremCubeSize, { type: THREE.HalfFloatType });
       const cubeCam = new THREE.CubeCamera(0.1, 120, cubeRT);
       cubeCam.update(renderer, envScene);
-      envRT = pmremGen.fromCubemap(cubeRT.texture);
+      nextEnvRT = pmremGen.fromCubemap(cubeRT.texture);
       cubeRT.dispose();
     } else {
-      envRT = pmremGen.fromScene(envScene, 0.03);
+      nextEnvRT = pmremGen.fromScene(envScene, 0.03);
     }
-    scene.environment = envRT.texture;
+
+    if (currentEnvRT) currentEnvRT.dispose();
+    currentEnvRT = nextEnvRT;
+    currentEnvRT.texture.userData = {
+      ...(currentEnvRT.texture.userData || {}),
+      gpuOwner: 'environment',
+      gpuScope: 'global',
+    };
+    scene.environment = currentEnvRT.texture;
     scene.environmentIntensity = settings.ibl;
-    envDomeGeo.dispose();
-    envSeaGeo.dispose();
-    envSeaMat.dispose();
-    pmremGen.dispose();
+    bakedPmremBiome = biomeIdx;
+
+    skyUniforms.uBiomeMix.value = prevBiome;
+    skyUniforms.uJungleMix.value = prevJungle;
   }
+
+  rebakeBiomePmrem(0);
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
   sunLight.position.copy(SUN_DIR).multiplyScalar(140);
@@ -535,6 +558,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
     skyUniforms.uJungleMix.value = jungleMix;
     oceanUniforms.uBiomeMix.value = canyonMix;
     oceanUniforms.uJungleMix.value = jungleMix;
+    const targetPmremBiome = jungleMix >= 0.5 ? 2 : canyonMix >= 0.5 ? 1 : 0;
+    rebakeBiomePmrem(targetPmremBiome);
     vistaBackdrop.update(canyonMix, jungleMix, plateauY);
     syncWaterlineUniforms(plateauY);
     if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);
@@ -555,5 +580,6 @@ export function createEnvironment(scene, renderer, textures, settings) {
     oceanMesh,
     vistaRings: vistaBackdrop.rings,
     updateBiome,
+    getPmremBiome: () => bakedPmremBiome,
   };
 }

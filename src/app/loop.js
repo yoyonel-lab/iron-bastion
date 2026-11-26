@@ -26,6 +26,7 @@ export function createGameLoop({
   waterPenetration = null,
   waterReflections = null,
   contactAo = null,
+  giProbes = null,
   staticShadows = null,
   sunLight = null,
   hemiLight = null,
@@ -133,6 +134,7 @@ export function createGameLoop({
       shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
     });
     staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha });
+    giProbes?.update?.({ state, arwing, alpha });
     waterReflections?.update?.({
       camera: postfx.getCamera?.() || camera,
       state,

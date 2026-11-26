@@ -76,7 +76,8 @@ function createArwingDepthMaterial(uPartHealth) {
 function createArwingMaterials(textures = {}, uPartHealth) {
   const whiteOrmh = textures.arwingWhiteOrmhMap || null;
   const blueOrmh = textures.arwingBlueOrmhMap || null;
-  const wrapDmg = (mat, suffix) => applyAmbientOcclusion(applyArwingDamageShader(mat, uPartHealth, suffix));
+  const wrapDmg = (mat, suffix) =>
+    applyAmbientOcclusion(applyArwingDamageShader(mat, uPartHealth, suffix), { giRole: 1.0 });
   return {
     whiteMat: wrapDmg(
       new THREE.MeshStandardMaterial({
@@ -141,7 +142,8 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         color: SURFACE_HEX.arwingSlate,
         roughness: 0.36,
         metalness: 0.42,
-      })
+      }),
+      { giRole: 1.0 }
     ),
     plainBlueMat: applyAmbientOcclusion(
       new THREE.MeshStandardMaterial({
@@ -153,7 +155,8 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         roughness: 0.42,
         metalness: 0.72,
         envMapIntensity: 0.42,
-      })
+      }),
+      { giRole: 1.0 }
     ),
     plainRedMat: applyAmbientOcclusion(
       new THREE.MeshStandardMaterial({
@@ -161,7 +164,8 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         emissive: SURFACE_HEX.arwingRedEmissive,
         roughness: 0.3,
         metalness: 0.14,
-      })
+      }),
+      { giRole: 1.0 }
     ),
     charredStubMat: applyAmbientOcclusion(
       new THREE.MeshStandardMaterial({
@@ -169,7 +173,8 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         emissive: 0x3b1204,
         roughness: 0.85,
         metalness: 0.55,
-      })
+      }),
+      { giRole: 1.0 }
     ),
     stubEmberMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.fbCore) }),
     glassMat: new THREE.MeshPhysicalMaterial({

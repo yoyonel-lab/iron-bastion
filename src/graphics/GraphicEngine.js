@@ -15,6 +15,7 @@ import { SURFACE_HEX } from './palette.js';
 import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './materials.js';
 import { getAoBakeStats } from './aoBaker.js';
 import { createContactAoSystem } from './contactAo.js';
+import { createGiProbeSystem } from './giProbes.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
@@ -768,6 +769,7 @@ export function createGraphicEngine({
     oceanMesh,
     vistaRings,
     updateBiome,
+    getPmremBiome,
   } = createEnvironment(scene, renderer, textures, settings);
   const waterVfx = createWaterVfx(scene, textures, settings);
   const waterPenetration = createWaterPenetrationSystem(scene, textures, settings, oceanMat);
@@ -777,6 +779,7 @@ export function createGraphicEngine({
     settings,
   });
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
+  const giProbes = createGiProbeSystem(scene, settings);
   const staticShadows = createStaticShadowSystem(renderer, settings);
 
   sunLight.castShadow = shadowsOn;
@@ -793,6 +796,9 @@ export function createGraphicEngine({
   gpuManager.tagResource(skyDome, { owner: 'environment', scope: 'global' });
   gpuManager.tagResource(oceanMesh, { owner: 'environment', scope: 'global' });
   if (scene.environment) gpuManager.tagResource(scene.environment, { owner: 'environment', scope: 'global' });
+  if (giProbes?.volumeTex) gpuManager.tagResource(giProbes.volumeTex, { owner: 'giProbes', scope: 'global' });
+  if (giProbes?.debugLattice)
+    gpuManager.tagResource(giProbes.debugLattice, { owner: 'giProbes', scope: 'global' });
   for (let i = 0; i < (vistaRings || []).length; i++) {
     gpuManager.tagResource(vistaRings[i], { owner: 'environment', scope: 'global' });
   }
@@ -1073,10 +1079,12 @@ export function createGraphicEngine({
     waterPenetration,
     waterReflections,
     contactAo,
+    giProbes,
     staticShadows,
     sunLight,
     hemiLight,
     updateBiome,
+    getPmremBiome,
     postfx,
     gpuManager,
     enableMeshShadows,
@@ -1086,6 +1094,10 @@ export function createGraphicEngine({
     setFogNear,
     syncAoUniforms: (cfg) => syncAoUniforms(cfg),
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
+    syncGi: (cfg) => giProbes.syncSettings(cfg),
+    setGiDebug: (mode) => giProbes.setDebugMode(mode),
+    getGiStats: () => ({ ...giProbes.getStats(), pmremBiome: getPmremBiome() }),
+    sampleGiPoint: (x, y, z, nx, ny, nz) => giProbes.sampleWorldPoint(x, y, z, nx, ny, nz),
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
     setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
     syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),

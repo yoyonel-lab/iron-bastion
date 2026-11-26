@@ -9,7 +9,7 @@ let amazonCache = null;
 function createMatSet(textures) {
   const armorOrmh = textures.armorOrmhMap || textures.armorHeightMap || null;
   const venomOrmh = textures.venomOrmhMap || null;
-  const wrapStd = (mat) => applyHorizonDissolve(applyAmbientOcclusion(mat));
+  const wrapStd = (mat) => applyHorizonDissolve(applyAmbientOcclusion(mat, { giRole: 2.0 }));
   return {
     darkMetalMat: applyEnemyDamageShader(
       new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.42, metalness: 0.62 }),

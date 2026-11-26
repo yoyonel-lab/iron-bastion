@@ -27,6 +27,7 @@ export function estimateTextureBytes(tex) {
   const img = tex.image;
   const w = img?.width || img?.videoWidth || (Array.isArray(img) ? img[0]?.width : 0) || 0;
   const h = img?.height || img?.videoHeight || (Array.isArray(img) ? img[0]?.height : 0) || 0;
+  const d = tex.isData3DTexture ? Math.max(1, img?.depth || 1) : 1;
   if (w <= 0 || h <= 0) return 0;
   const faces = tex.isCubeTexture ? 6 : 1;
   const bpp =
@@ -36,7 +37,7 @@ export function estimateTextureBytes(tex) {
         : 4
       : channelCount(tex.format) * bytesPerChannel(tex.type);
   const mipMul = tex.generateMipmaps ? 4 / 3 : 1;
-  return Math.round(w * h * bpp * faces * mipMul);
+  return Math.round(w * h * d * bpp * faces * mipMul);
 }
 
 /** Estimates exact GPU memory bytes for a WebGLRenderTarget (color + depth + MSAA backing). */

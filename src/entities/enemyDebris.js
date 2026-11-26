@@ -45,7 +45,7 @@ export function applyEnemyDamageShader(mat, uPartMask, uScorch, _keySuffix = '',
   };
   // Constant key: GLSL is identical across all enemy materials; Three.js already hashes maps/type/side.
   mat.customProgramCacheKey = () => 'enemy-part-dmg-v3';
-  return applyHorizonDissolve(applyAmbientOcclusion(mat));
+  return applyHorizonDissolve(applyAmbientOcclusion(mat, { giRole: 2.0 }));
 }
 
 /**

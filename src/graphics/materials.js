@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { SHARED_WATER_UNIFORMS, createWaterCollarMaterial } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import { GI_FRAG_PARS, bindGiUniforms } from './giProbes.js';
 
 /**
  * Shared runtime uniforms for 3-layer PBR Ambient Occlusion across all MeshStandardMaterials
@@ -37,7 +38,8 @@ export function syncWaterlineUniforms(plateauY = 0) {
 /** Synchronizes global PBR Ambient Occlusion uniforms from runtime settings & debug flags. */
 export function syncAoUniforms(settings, aoDebug = null) {
   const mode = Number.parseInt(settings?.aoMode ?? 2, 10);
-  const intensity = Number.isFinite(settings?.aoIntensity) ? settings.aoIntensity : 1.0;
+  const rawIntensity = Number.isFinite(settings?.aoIntensity) ? settings.aoIntensity : 1.0;
+  const intensity = Math.max(0.0, Math.min(1.5, rawIntensity));
   const active = mode > 0 ? intensity : 0.0;
   SHARED_AO_UNIFORMS.uVertAoIntensity.value = active;
   SHARED_AO_UNIFORMS.uAoMapStrength.value = active;
@@ -196,13 +198,15 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
  * (via Lagarde `computeSpecularOcclusion`) while preserving direct sun & HDR emissive highlights.
  * Unbound `aAoOcc` defaults to 0.0 in WebGL2 -> 1.0 lit (zero black-mesh risk on unbaked geometries).
  */
-export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeight = 0.0 } = {}) {
+export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeight = 0.0, giRole = 0.0 } = {}) {
   if (!material || (!material.isMeshStandardMaterial && !material.isMeshPhysicalMaterial)) return material;
   const hasCustomCompile = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
   const prevCompile = hasCustomCompile ? material.onBeforeCompile : null;
   const wLit = vertWeight.toFixed(2);
   const wetWeightUniform = { value: wetnessWeight };
+  const giRoleUniform = { value: giRole };
   material.userData.wetnessWeightUniform = wetWeightUniform;
+  material.userData.giRoleUniform = giRoleUniform;
 
   material.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile.call(material, shader, renderer);
@@ -212,7 +216,9 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
     shader.uniforms.uWaterlineParams = SHARED_WATERLINE_UNIFORMS.uWaterlineParams;
     shader.uniforms.uWaterScrollZ = SHARED_WATER_UNIFORMS.uScrollZ;
     shader.uniforms.uWetnessWeight = wetWeightUniform;
+    shader.uniforms.uGiRole = giRoleUniform;
     bindStaticShadowUniforms(shader.uniforms);
+    bindGiUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -254,7 +260,8 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         varying vec3 vStaticShadowPos;
         varying vec3 vStaticShadowNorm;
         varying float vStaticShadowDist;
-        ${STATIC_SHADOW_FRAG_PARS}`
+        ${STATIC_SHADOW_FRAG_PARS}
+        ${GI_FRAG_PARS}`
       )
       .replace(
         '#include <metalnessmap_fragment>',
@@ -270,9 +277,39 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         }`
       )
       .replace(
+        '#include <lights_fragment_maps>',
+        `#include <lights_fragment_maps>
+        float _staticShadow = evalStaticShadowFactor( vStaticShadowPos, vStaticShadowNorm, vStaticShadowDist );
+        if ( uGiParams.x > 0.001 && ( uGiRole > 0.5 || uGiParams.w > 0.5 ) ) {
+          vec3 _giWorldN = normalize( vec3(
+            dot( viewMatrix[0].xyz, geometryNormal ),
+            dot( viewMatrix[1].xyz, geometryNormal ),
+            dot( viewMatrix[2].xyz, geometryNormal )
+          ) );
+          vec4 _giSample = evalPrecomputedGi( vStaticShadowPos, _giWorldN, _staticShadow );
+          if ( _giSample.a >= 0.0 ) {
+            // Convert Ambient-Cube radiance L to Three.js irradiance units (~2.15 * L matches hemi + PI * PMREM baseline)
+            vec3 _giTarget = _giSample.rgb * ( 2.15 * uGiParams.y );
+            float _giMix = clamp( uGiParams.x, 0.0, 1.0 );
+            #if defined( USE_ENVMAP ) && defined( STANDARD )
+              irradiance = mix( irradiance, _giTarget * 0.65, _giMix );
+              iblIrradiance = mix( iblIrradiance, _giTarget * 0.35, _giMix );
+              radiance *= mix( 1.0, mix( 0.42, 1.0, _giSample.a ), _giMix );
+            #else
+              irradiance = mix( irradiance, _giTarget, _giMix );
+            #endif
+          }
+        }
+        // Consistent radiance-scale debug buffer across classic lighting, blended GI, and full GI
+        vec3 _giDebugIrrad = irradiance;
+        #if defined( USE_ENVMAP ) && defined( STANDARD )
+          _giDebugIrrad += iblIrradiance;
+        #endif
+        _giDebugIrrad *= ( 1.0 / 2.15 );`
+      )
+      .replace(
         '#include <aomap_fragment>',
-        `float _staticShadow = evalStaticShadowFactor( vStaticShadowPos, vStaticShadowNorm, vStaticShadowDist );
-        reflectedLight.directDiffuse *= _staticShadow;
+        `reflectedLight.directDiffuse *= _staticShadow;
         reflectedLight.directSpecular *= _staticShadow;
         float ambientOcclusion = 1.0;
         #ifdef USE_AOMAP
@@ -281,9 +318,9 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
           #else
             float _aoMapVal = texture2D( aoMap, vAoMapUv ).r;
           #endif
-          ambientOcclusion *= ( _aoMapVal - 1.0 ) * ( aoMapIntensity * uAoMapStrength ) + 1.0;
+          ambientOcclusion *= clamp( ( _aoMapVal - 1.0 ) * ( aoMapIntensity * uAoMapStrength ) + 1.0, 0.0, 1.0 );
         #endif
-        ambientOcclusion *= mix( 1.0, vVertAo, clamp( uVertAoIntensity * ${wLit}, 0.0, 1.5 ) );
+        ambientOcclusion *= clamp( mix( 1.0, vVertAo, clamp( uVertAoIntensity * ${wLit}, 0.0, 1.5 ) ), 0.0, 1.0 );
         ambientOcclusion = clamp( ambientOcclusion, 0.14, 1.0 );
         reflectedLight.indirectDiffuse *= ambientOcclusion;
         // Micro-shadowing coupling in deep crevices (UE-style multi-bounce cavity attenuation, preserves sun highlights)
@@ -305,6 +342,8 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
           outgoingLight = vec3( ambientOcclusion );
         } else if ( uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5 ) {
           outgoingLight = evalStaticShadowDebugColor( vStaticShadowPos, _staticShadow );
+        } else if ( uGiGridFlags.y > 0.5 && uGiGridFlags.y < 1.5 ) {
+          outgoingLight = _giDebugIrrad;
         }
         #include <opaque_fragment>`
       );
@@ -773,8 +812,12 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     boaSaddleMat,
     boaBellyMat,
   ]);
+  const bossExclusiveMats = new Set([boaArmorMat, boaSaddleMat, boaBellyMat]);
   for (let i = 0; i < sceneryMats.length; i++) {
-    applyAmbientOcclusion(sceneryMats[i], { wetnessWeight: waterlineWetMats.has(sceneryMats[i]) ? 1.0 : 0.0 });
+    applyAmbientOcclusion(sceneryMats[i], {
+      wetnessWeight: waterlineWetMats.has(sceneryMats[i]) ? 1.0 : 0.0,
+      giRole: bossExclusiveMats.has(sceneryMats[i]) ? 2.0 : 0.0,
+    });
     applyHorizonDissolve(sceneryMats[i]);
   }
 
