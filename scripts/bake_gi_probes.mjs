@@ -24,7 +24,7 @@ import {
   makeGiVolumeKey,
 } from '../src/core/giProbeBinary.js';
 
-const OUT_PATH = path.resolve(process.env.GI_BIN_OUT || 'assets/gi/probes.v1.bin');
+const OUT_PATH = path.resolve(process.env.GI_BIN_OUT || 'assets/gi/probes.v2.bin');
 
 function extractCanonicalSlots(sceneryList) {
   const out = [];
@@ -115,6 +115,11 @@ function main() {
       label: spec.label,
       boxes: baked.boxCount,
       emissives: baked.emissiveCount,
+      relocated: baked.relocatedCount,
+      inpainted: baked.inpaintedCount,
+      minClearanceM: baked.minClearanceM,
+      zSpacingMinM: baked.zSpacingMinM,
+      zSpacingMaxM: baked.zSpacingMaxM,
       bakeMs,
       ...lum,
     });

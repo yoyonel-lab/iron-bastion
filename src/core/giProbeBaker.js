@@ -1,4 +1,13 @@
 import { clamp, lerp } from './math.js';
+import {
+  GI_ZLUT_SIZE,
+  relocateProbeSdf3D,
+  inpaintTrappedProbes,
+  buildIdentityZLayout,
+  buildAdaptiveZLayout,
+  sampleZLutCpu,
+  quantizeProbeOffset,
+} from './giProbeAdaptive.js';
 
 /**
  * Single Source of Truth (SSOT) for the 3D Ambient Cube GI probe volume:
@@ -484,32 +493,6 @@ function isShadowedFlat(px, py, pz, bx, localIdx, localCount) {
   return false;
 }
 
-function nudgeOutFlat(px, py, pz, bx, localIdx, localCount, outPos) {
-  let x = px;
-  for (let pass = 0; pass < 3; pass++) {
-    let inside = false;
-    for (let k = 0; k < localCount; k++) {
-      const o = localIdx[k] * 9;
-      if (
-        x > bx[o] - 0.4 &&
-        x < bx[o + 1] + 0.4 &&
-        py > bx[o + 2] - 0.3 &&
-        py < bx[o + 3] + 0.3 &&
-        pz > bx[o + 4] - 0.4 &&
-        pz < bx[o + 5] + 0.4
-      ) {
-        inside = true;
-        x = x >= 0 ? Math.min(x, bx[o] - 0.8) : Math.max(x, bx[o + 1] + 0.8);
-        x = clamp(x, GI_GRID_SPEC.minX, GI_GRID_SPEC.maxX);
-      }
-    }
-    if (!inside) break;
-  }
-  outPos[0] = x;
-  outPos[1] = py;
-  outPos[2] = pz;
-}
-
 function evalSkyRadiance(dy, pal, out) {
   const t = Math.sqrt(clamp(dy, 0, 1));
   out[0] = lerp(pal.skyHorizon[0], pal.skyZenith[0], t);
@@ -738,9 +721,87 @@ function bakeProbeFaces(
   }
 }
 
+function collectLocalBoxIndices(bx, boxCount, pz, halfRange, localIdx) {
+  let localCount = 0;
+  for (let i = 0; i < boxCount; i++) {
+    const o = i * 9;
+    if (bx[o + 5] >= pz - halfRange && bx[o + 4] <= pz + halfRange) localIdx[localCount++] = i;
+  }
+  return localCount;
+}
+
+function recordRelocatedProbe(
+  ix,
+  iy,
+  iz,
+  pxRaw,
+  pyRaw,
+  pz,
+  bx,
+  localIdx,
+  localCount,
+  nudgePos,
+  probePositions,
+  probeOffsets,
+  validMask,
+  accStats
+) {
+  const { nx, nz } = GI_GRID_SPEC;
+  const info = relocateProbeSdf3D(pxRaw, pyRaw, pz, bx, localIdx, localCount, GI_GRID_SPEC, nudgePos);
+  const pIdx = iy * nx * nz + ix * nz + iz;
+  const p3 = pIdx * 3;
+  probePositions[p3] = nudgePos[0];
+  probePositions[p3 + 1] = nudgePos[1];
+  probePositions[p3 + 2] = nudgePos[2];
+  probeOffsets[p3] = quantizeProbeOffset(nudgePos[0] - pxRaw);
+  probeOffsets[p3 + 1] = quantizeProbeOffset(nudgePos[1] - pyRaw);
+  probeOffsets[p3 + 2] = quantizeProbeOffset(nudgePos[2] - pz);
+  validMask[pIdx] = info.trapped ? 0 : 1;
+  if (info.relocated) accStats.relocatedCount++;
+  if (info.trapped) accStats.trappedCount++;
+  if (!info.trapped && info.clearance < accStats.minClearanceM) accStats.minClearanceM = info.clearance;
+}
+
+function precomputeProbePositions(zCenters, bx, boxCount, localIdx, probePositions, probeOffsets, validMask) {
+  const { nx, ny, nz, minX, maxX } = GI_GRID_SPEC;
+  const nudgePos = [0, 0, 0];
+  const accStats = { relocatedCount: 0, trappedCount: 0, minClearanceM: Infinity };
+
+  for (let iz = 0; iz < nz; iz++) {
+    const pz = zCenters[iz];
+    const localCount = collectLocalBoxIndices(bx, boxCount, pz, 58, localIdx);
+    for (let ix = 0; ix < nx; ix++) {
+      const pxRaw = minX + (ix / (nx - 1)) * (maxX - minX);
+      for (let iy = 0; iy < ny; iy++) {
+        recordRelocatedProbe(
+          ix,
+          iy,
+          iz,
+          pxRaw,
+          GI_Y_LEVELS[iy],
+          pz,
+          bx,
+          localIdx,
+          localCount,
+          nudgePos,
+          probePositions,
+          probeOffsets,
+          validMask,
+          accStats
+        );
+      }
+    }
+  }
+  return {
+    relocatedCount: accStats.relocatedCount,
+    trappedCount: accStats.trappedCount,
+    minClearanceM: Number.isFinite(accStats.minClearanceM) ? Math.round(accStats.minClearanceM * 100) / 100 : 99,
+  };
+}
+
 function runBakePass({
-  zMin,
-  zSpan,
+  zCenters,
+  probePositions,
   bx,
   boxCount,
   localIdx,
@@ -752,27 +813,24 @@ function runBakePass({
   outFloat,
   outHalf,
 }) {
-  const { nx, ny, nz, minX, maxX } = GI_GRID_SPEC;
+  const { nx, ny, nz } = GI_GRID_SPEC;
   const rayOut = [0, 0, 0, 0];
   const emAcc = [0, 0, 0];
-  const nudgePos = [0, 0, 0];
 
   for (let iz = 0; iz < nz; iz++) {
-    const pz = zMin + ((iz + 0.5) / nz) * zSpan;
+    const pz = zCenters[iz];
     let localCount = 0;
     for (let i = 0; i < boxCount; i++) {
       const o = i * 9;
       if (bx[o + 5] >= pz - 58 && bx[o + 4] <= pz + 58) localIdx[localCount++] = i;
     }
     for (let ix = 0; ix < nx; ix++) {
-      const pxRaw = minX + (ix / (nx - 1)) * (maxX - minX);
       for (let iy = 0; iy < ny; iy++) {
-        const pyRaw = GI_Y_LEVELS[iy];
-        nudgeOutFlat(pxRaw, pyRaw, pz, bx, localIdx, localCount, nudgePos);
+        const p3 = (iy * nx * nz + ix * nz + iz) * 3;
         bakeProbeFaces(
-          nudgePos[0],
-          nudgePos[1],
-          nudgePos[2],
+          probePositions[p3],
+          probePositions[p3 + 1],
+          probePositions[p3 + 2],
           ix,
           iy,
           iz,
@@ -794,11 +852,11 @@ function runBakePass({
   }
 }
 
-function runMultiBouncePasses(passArgs, totalTexels, resolvedBounces, periodic, f32, u16) {
+function runMultiBouncePasses(passArgs, totalTexels, resolvedBounces, periodic, zLutFloat, f32, u16) {
   let prevFloat = new Float32Array(totalTexels * 4);
   let nextFloat = f32;
   const cubeScratch = new Float32Array(24);
-  const sampleOpts = { scrollZ: 0, waterY: 0, periodic };
+  const sampleOpts = { scrollZ: 0, waterY: 0, periodic, zLutFloat };
   for (let pass = 0; pass < resolvedBounces; pass++) {
     const isFinal = pass === resolvedBounces - 1;
     const targetFloat = isFinal ? f32 : pass === 0 ? prevFloat : nextFloat;
@@ -817,9 +875,53 @@ function runMultiBouncePasses(passArgs, totalTexels, resolvedBounces, periodic, 
   }
 }
 
+function accumulateSliceRay(acc, px, py, pz, dx, dy, dz, bx, localIdx, localCount, level, pal, rayOut) {
+  traceSingleRay(px, py, pz, dx, dy, dz, bx, localIdx, localCount, level, pal, null, rayOut);
+  acc[0] += rayOut[0];
+  acc[1] += rayOut[1];
+  acc[2] += rayOut[2];
+  acc[3] += rayOut[3];
+}
+
+function makeSliceGradientSampler(bx, boxCount, localIdx, level, pal) {
+  const rayOut = [0, 0, 0, 0];
+  const samplePts = [
+    [-14, GI_Y_LEVELS[0], -1],
+    [-14, GI_Y_LEVELS[1], -1],
+    [0, GI_Y_LEVELS[0], 0],
+    [0, GI_Y_LEVELS[1], 0],
+    [14, GI_Y_LEVELS[0], 1],
+    [14, GI_Y_LEVELS[1], 1],
+  ];
+  return (pz, out4) => {
+    const localCount = collectLocalBoxIndices(bx, boxCount, pz, 32, localIdx);
+    out4[0] = 0;
+    out4[1] = 0;
+    out4[2] = 0;
+    out4[3] = 0;
+    let cnt = 0;
+    for (let i = 0; i < samplePts.length; i++) {
+      const [px, py, sideDir] = samplePts[i];
+      accumulateSliceRay(out4, px, py, pz, 0, 1, 0, bx, localIdx, localCount, level, pal, rayOut);
+      cnt++;
+      if (sideDir !== 0) {
+        accumulateSliceRay(out4, px, py, pz, sideDir, 0.15, 0, bx, localIdx, localCount, level, pal, rayOut);
+        cnt++;
+      }
+    }
+    const inv = 1 / cnt;
+    out4[0] *= inv;
+    out4[1] *= inv;
+    out4[2] *= inv;
+    out4[3] *= inv;
+  };
+}
+
 /**
  * Bakes the entire 4x3x32 Ambient Cube 3D GI volume on CPU:
- * - `quality: 'high'` (offline `task gi:bake`): 64 stratified Fibonacci rays/face + 2-bounce iterative radiosity
+ * - `quality: 'high'` (offline `task gi:bake`): adaptive Z-warping (portal edges + gradient CDF),
+ *   3D SDF probe relocation (`minClearance=1.8m`), trapped-probe neighbor inpainting,
+ *   64 stratified Fibonacci rays/face + 2-bounce iterative radiosity
  * - `quality: 'fast'` (emergency runtime fallback / unit tests): 5 quincunx rays/face, 1 bounce (`<= 5ms`)
  */
 export function bakeGiProbeVolume({
@@ -833,13 +935,16 @@ export function bakeGiProbeVolume({
   quality = 'fast',
   raysPerFace = null,
   bounces = null,
+  adaptiveZ = null,
 } = {}) {
   const { nx, ny, nz, faces, corridorMinZ, corridorSpanZ, arenaMinZ, arenaSpanZ } = GI_GRID_SPEC;
   const totalTexels = nz * nx * faces * ny;
+  const probeCount = nx * ny * nz;
   const f32 = floatData || new Float32Array(totalTexels * 4);
   const u16 = halfData || new Uint16Array(totalTexels * 4);
 
   const isHigh = quality === 'high';
+  const useAdaptiveZ = adaptiveZ ?? isHigh;
   const resolvedRays = raysPerFace || (isHigh ? GI_HIGH_CONFIG.raysPerFace : GI_GRID_SPEC.raysPerFace);
   const resolvedBounces = Math.max(1, bounces || (isHigh ? GI_HIGH_CONFIG.bounces : 1));
   const rayBundles =
@@ -852,21 +957,68 @@ export function bakeGiProbeVolume({
   const localIdx = new Int32Array(boxCount);
   const zMin = periodic ? corridorMinZ : arenaMinZ;
   const zSpan = periodic ? corridorSpanZ : arenaSpanZ;
-  const passArgs = { zMin, zSpan, bx, boxCount, localIdx, emissives, level, pal, rayBundles };
+
+  const zLayout = useAdaptiveZ
+    ? buildAdaptiveZLayout({
+        nz,
+        zMin,
+        zSpan,
+        periodic,
+        bx,
+        boxCount,
+        sampleSliceFn: makeSliceGradientSampler(bx, boxCount, localIdx, level, pal),
+        float32ToHalfFn: float32ToHalf,
+      })
+    : buildIdentityZLayout(nz, zMin, zSpan, periodic, float32ToHalf);
+
+  const probePositions = new Float32Array(probeCount * 3);
+  const probeOffsets = new Int8Array(probeCount * 3);
+  const validMask = new Uint8Array(probeCount);
+  const placement = precomputeProbePositions(
+    zLayout.zCenters,
+    bx,
+    boxCount,
+    localIdx,
+    probePositions,
+    probeOffsets,
+    validMask
+  );
+
+  const passArgs = {
+    zCenters: zLayout.zCenters,
+    probePositions,
+    bx,
+    boxCount,
+    localIdx,
+    emissives,
+    level,
+    pal,
+    rayBundles,
+  };
 
   if (resolvedBounces <= 1) {
     runBakePass({ ...passArgs, bounceCtx: null, outFloat: f32, outHalf: u16 });
   } else {
-    runMultiBouncePasses(passArgs, totalTexels, resolvedBounces, periodic, f32, u16);
+    runMultiBouncePasses(passArgs, totalTexels, resolvedBounces, periodic, zLayout.zLutFloat, f32, u16);
   }
+
+  const inpaintedCount =
+    placement.trappedCount > 0
+      ? inpaintTrappedProbes(f32, u16, validMask, nx, ny, nz, faces, periodic, float32ToHalf)
+      : 0;
 
   return {
     floatData: f32,
     halfData: u16,
-    probeCount: nx * ny * nz,
+    zCenters: zLayout.zCenters,
+    zLutFloat: zLayout.zLutFloat,
+    zLutHalf: zLayout.zLutHalf,
+    probeOffsets,
+    probeCount,
     boxCount,
     emissiveCount: emissives.length,
     vramBytes: u16.byteLength,
+    zLutBytes: GI_ZLUT_SIZE * 2,
     zMin,
     zSpan,
     periodic,
@@ -874,6 +1026,13 @@ export function bakeGiProbeVolume({
     waterY,
     raysPerFace: resolvedRays,
     bounces: resolvedBounces,
+    adaptiveZ: useAdaptiveZ,
+    relocatedCount: placement.relocatedCount,
+    trappedCount: placement.trappedCount,
+    inpaintedCount,
+    minClearanceM: placement.minClearanceM,
+    zSpacingMinM: zLayout.spacingMinM,
+    zSpacingMaxM: zLayout.spacingMaxM,
   };
 }
 
@@ -887,7 +1046,7 @@ export function sampleGiAmbientCubeCpu(
   worldX,
   worldY,
   worldZ,
-  { scrollZ = 0, waterY = 0, periodic = true } = {},
+  { scrollZ = 0, waterY = 0, periodic = true, zLutFloat = null } = {},
   outCube = new Float32Array(24)
 ) {
   const { nx, ny, nz, faces, minX, maxX, corridorMinZ, corridorSpanZ, arenaMinZ, arenaSpanZ } = GI_GRID_SPEC;
@@ -908,14 +1067,16 @@ export function sampleGiAmbientCubeCpu(
   let tz;
   if (periodic) {
     const zTile = wrapPeriodicZ(worldZ - scrollZ, corridorMinZ, corridorSpanZ);
-    const u = (zTile - corridorMinZ) / corridorSpanZ;
-    const fz = u * nz - 0.5;
+    const uLin = (zTile - corridorMinZ) / corridorSpanZ;
+    const uWarped = zLutFloat ? sampleZLutCpu(zLutFloat, uLin) : uLin;
+    const fz = uWarped * nz - 0.5;
     iz0 = ((Math.floor(fz) % nz) + nz) % nz;
     iz1 = (iz0 + 1) % nz;
     tz = fz - Math.floor(fz);
   } else {
-    const u = clamp((worldZ - arenaMinZ) / arenaSpanZ, 0, 1);
-    const fz = clamp(u * nz - 0.5, 0, nz - 1);
+    const uLin = clamp((worldZ - arenaMinZ) / arenaSpanZ, 0, 1);
+    const uWarped = zLutFloat ? sampleZLutCpu(zLutFloat, uLin) : uLin;
+    const fz = clamp(uWarped * nz - 0.5, 0, nz - 1);
     iz0 = Math.min(nz - 1, Math.floor(fz));
     iz1 = Math.min(nz - 1, iz0 + 1);
     tz = fz - iz0;

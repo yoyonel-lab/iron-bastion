@@ -36,7 +36,7 @@ import { createTouchControls } from './input/touchControls.js';
 import { createGamepadController } from './input/gamepad.js';
 
 const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
-const GI_PROBES_BIN_URL = './assets/gi/probes.v1.bin';
+const GI_PROBES_BIN_URL = './assets/gi/probes.v2.bin';
 
 function tagSceneryOwner(gpuManager, list, owner, scope) {
   if (!gpuManager || !list) return;

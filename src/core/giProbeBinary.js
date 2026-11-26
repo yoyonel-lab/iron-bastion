@@ -1,13 +1,14 @@
-import { GI_GRID_SPEC, GI_HIGH_CONFIG, wrapPeriodicZ } from './giProbeBaker.js';
+import { GI_GRID_SPEC, GI_HIGH_CONFIG, float32ToHalf, wrapPeriodicZ } from './giProbeBaker.js';
+import { GI_ZLUT_SIZE, buildIdentityZLayout } from './giProbeAdaptive.js';
 
 export const GI_BINARY_MAGIC = 0x49424749; // "IBGI"
-export const GI_BINARY_VERSION = 1;
+export const GI_BINARY_VERSION = 2;
 export const GI_HEADER_BYTES = 28;
 export const GI_ENTRY_HEADER_BYTES = 28;
 
 /**
  * Canonical 7 GI probe volumes covering every navigable corridor, waterfall basin,
- * and boss arena across Sectors 01, 02, and 03 (total raw payload = 7 x 18.0 KiB = 126.0 KiB).
+ * and boss arena across Sectors 01, 02, and 03 (IBGI v2: RGBA16F + R16F 1D Z-LUT + Z-centers + 3D offsets).
  */
 export const CANONICAL_GI_VOLUME_SPECS = Object.freeze([
   Object.freeze({ level: 1, periodic: true, waterY: 0, label: 'S1 Ocean Corridor' }),
@@ -34,7 +35,7 @@ export function halfToFloat32(h) {
   return s * Math.pow(2, e - 15) * (1 + m / 1024);
 }
 
-/** Decodes a full `Uint16Array` RGBA16F volume into a `Float32Array` for CPU trilinear sampling. */
+/** Decodes a full `Uint16Array` Float16 buffer into a `Float32Array`. */
 export function decodeHalfVolumeToFloat32(halfData, outFloat = null) {
   const f32 = outFloat || new Float32Array(halfData.length);
   for (let i = 0; i < halfData.length; i++) {
@@ -76,6 +77,7 @@ export function computeGiSceneryHash(sectorSlotsByLevel, bakerConfig = GI_HIGH_C
   h = fnv1aPushU32(h, GI_GRID_SPEC.ny);
   h = fnv1aPushU32(h, GI_GRID_SPEC.nz);
   h = fnv1aPushU32(h, GI_GRID_SPEC.faces);
+  h = fnv1aPushU32(h, GI_ZLUT_SIZE);
   h = fnv1aPushQ(h, GI_GRID_SPEC.minX);
   h = fnv1aPushQ(h, GI_GRID_SPEC.maxX);
   h = fnv1aPushQ(h, GI_GRID_SPEC.corridorMinZ);
@@ -104,9 +106,24 @@ export function computeGiSceneryHash(sectorSlotsByLevel, bakerConfig = GI_HIGH_C
   return h >>> 0;
 }
 
+function getEntryBlockSizes() {
+  const { nx, ny, nz, faces } = GI_GRID_SPEC;
+  const volBytes = nz * nx * ny * faces * 4 * 2; // 18 432 B (RGBA16F)
+  const lutBytes = GI_ZLUT_SIZE * 2; // 512 B (R16F 1D Z-LUT)
+  const centersBytes = nz * 4; // 128 B (Float32 exact Z slice centers)
+  const offsetsBytes = nx * ny * nz * 3; // 1 152 B (Int8 quantized 3D relocation offsets)
+  return {
+    volBytes,
+    lutBytes,
+    centersBytes,
+    offsetsBytes,
+    total: volBytes + lutBytes + centersBytes + offsetsBytes,
+  };
+}
+
 /**
  * Encodes an array of baked GI volume results into a single compact little-endian
- * `IBGI` v1 binary buffer (`Uint8Array`) ready to save as `assets/gi/probes.v1.bin`.
+ * `IBGI` v2 binary buffer (`Uint8Array`) ready to save as `assets/gi/probes.v2.bin`.
  */
 export function encodeGiProbeBundle({
   sceneryHash = 0,
@@ -115,10 +132,10 @@ export function encodeGiProbeBundle({
   entries = [],
 }) {
   const { nx, ny, nz, faces } = GI_GRID_SPEC;
-  const expectedBytes = nz * nx * ny * faces * 4 * 2;
+  const sz = getEntryBlockSizes();
   const dirBytes = entries.length * GI_ENTRY_HEADER_BYTES;
   const payloadStart = GI_HEADER_BYTES + dirBytes;
-  const totalBytes = payloadStart + entries.length * expectedBytes;
+  const totalBytes = payloadStart + entries.length * sz.total;
 
   const out = new Uint8Array(totalBytes);
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
@@ -133,38 +150,52 @@ export function encodeGiProbeBundle({
   view.setUint8(15, faces);
   view.setUint8(16, raysPerFace & 0xff);
   view.setUint8(17, bounces & 0xff);
-  view.setUint16(18, 0, true);
+  view.setUint16(18, GI_ZLUT_SIZE, true);
   view.setUint32(20, 0, true);
   view.setUint32(24, 0, true);
 
   let cursor = payloadStart;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (!e?.halfData || e.halfData.byteLength !== expectedBytes) {
-      throw new Error(`Invalid GI halfData byteLength for entry ${i}: expected ${expectedBytes}`);
+    if (!e?.halfData || e.halfData.byteLength !== sz.volBytes) {
+      throw new Error(`Invalid GI halfData byteLength for entry ${i}: expected ${sz.volBytes}`);
     }
+    const fallbackLayout =
+      !e.zLutHalf || !e.zCenters
+        ? buildIdentityZLayout(nz, e.zMin, e.zSpan, Boolean(e.periodic), float32ToHalf)
+        : null;
+    const zLutHalf = e.zLutHalf || fallbackLayout.zLutHalf;
+    const zCenters = e.zCenters || fallbackLayout.zCenters;
+    const probeOffsets = e.probeOffsets || new Int8Array(sz.offsetsBytes);
+
     const off = GI_HEADER_BYTES + i * GI_ENTRY_HEADER_BYTES;
     view.setUint8(off, e.level & 0xff);
     view.setUint8(off + 1, e.periodic ? 1 : 0);
-    view.setUint16(off + 2, 0, true);
+    view.setUint16(off + 2, e.adaptiveZ ? 1 : 0, true);
     view.setFloat32(off + 4, e.waterY || 0, true);
     view.setFloat32(off + 8, e.zMin, true);
     view.setFloat32(off + 12, e.zSpan, true);
     view.setUint16(off + 16, Math.min(0xffff, e.boxCount || 0), true);
     view.setUint16(off + 18, Math.min(0xffff, e.emissiveCount || 0), true);
     view.setUint32(off + 20, cursor, true);
-    view.setUint32(off + 24, expectedBytes, true);
+    view.setUint32(off + 24, sz.total, true);
 
-    const srcBytes = new Uint8Array(e.halfData.buffer, e.halfData.byteOffset, expectedBytes);
-    out.set(srcBytes, cursor);
-    cursor += expectedBytes;
+    out.set(new Uint8Array(e.halfData.buffer, e.halfData.byteOffset, sz.volBytes), cursor);
+    cursor += sz.volBytes;
+    out.set(new Uint8Array(zLutHalf.buffer, zLutHalf.byteOffset, sz.lutBytes), cursor);
+    cursor += sz.lutBytes;
+    out.set(new Uint8Array(zCenters.buffer, zCenters.byteOffset, sz.centersBytes), cursor);
+    cursor += sz.centersBytes;
+    out.set(new Uint8Array(probeOffsets.buffer, probeOffsets.byteOffset, sz.offsetsBytes), cursor);
+    cursor += sz.offsetsBytes;
   }
   return out;
 }
 
-function readBundleEntry(view, bytes, entryOffset, expectedBytes) {
+function readBundleEntry(view, bytes, entryOffset, sz) {
   const level = view.getUint8(entryOffset);
   const periodic = view.getUint8(entryOffset + 1) !== 0;
+  const adaptiveZ = (view.getUint16(entryOffset + 2, true) & 1) !== 0;
   const waterY = view.getFloat32(entryOffset + 4, true);
   const zMin = view.getFloat32(entryOffset + 8, true);
   const zSpan = view.getFloat32(entryOffset + 12, true);
@@ -172,27 +203,41 @@ function readBundleEntry(view, bytes, entryOffset, expectedBytes) {
   const emissiveCount = view.getUint16(entryOffset + 18, true);
   const byteOffset = view.getUint32(entryOffset + 20, true);
   const byteLength = view.getUint32(entryOffset + 24, true);
-  if (byteLength !== expectedBytes || byteOffset + byteLength > bytes.byteLength || (byteOffset & 1) !== 0) {
+  if (byteLength !== sz.total || byteOffset + byteLength > bytes.byteLength || (byteOffset & 3) !== 0) {
     throw new Error(`Corrupt GI binary entry payload bounds (${byteOffset} + ${byteLength})`);
   }
-  const halfData = new Uint16Array(bytes.buffer, bytes.byteOffset + byteOffset, expectedBytes >>> 1);
+  const base = bytes.byteOffset + byteOffset;
+  const halfData = new Uint16Array(bytes.buffer, base, sz.volBytes >>> 1);
+  const zLutHalf = new Uint16Array(bytes.buffer, base + sz.volBytes, sz.lutBytes >>> 1);
+  const zCenters = new Float32Array(bytes.buffer, base + sz.volBytes + sz.lutBytes, sz.centersBytes >>> 2);
+  const probeOffsets = new Int8Array(
+    bytes.buffer,
+    base + sz.volBytes + sz.lutBytes + sz.centersBytes,
+    sz.offsetsBytes
+  );
+  const zLutFloat = decodeHalfVolumeToFloat32(zLutHalf);
   return {
     key: makeGiVolumeKey(level, periodic, waterY),
     level,
     periodic,
+    adaptiveZ,
     waterY,
     zMin,
     zSpan,
     boxCount,
     emissiveCount,
     halfData,
+    zLutHalf,
+    zLutFloat,
+    zCenters,
+    probeOffsets,
     floatData: null,
   };
 }
 
 /**
- * Decodes an `IBGI` v1 binary buffer (`ArrayBuffer` or `Uint8Array`) with zero-copy
- * `Uint16Array` views for immediate WebGL2 `Data3DTexture` upload.
+ * Decodes an `IBGI` v2 binary buffer (`ArrayBuffer` or `Uint8Array`) with zero-copy
+ * typed views for immediate WebGL2 `Data3DTexture` + 1D `R16F` Z-LUT upload.
  */
 export function decodeGiProbeBundle(input, { eagerFloatDecode = false } = {}) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -214,8 +259,15 @@ export function decodeGiProbeBundle(input, { eagerFloatDecode = false } = {}) {
   const ny = view.getUint8(13);
   const nz = view.getUint8(14);
   const faces = view.getUint8(15);
-  if (nx !== GI_GRID_SPEC.nx || ny !== GI_GRID_SPEC.ny || nz !== GI_GRID_SPEC.nz || faces !== GI_GRID_SPEC.faces) {
-    throw new Error(`GI binary grid mismatch (${nx}x${ny}x${nz}x${faces})`);
+  const zLutSize = view.getUint16(18, true);
+  if (
+    nx !== GI_GRID_SPEC.nx ||
+    ny !== GI_GRID_SPEC.ny ||
+    nz !== GI_GRID_SPEC.nz ||
+    faces !== GI_GRID_SPEC.faces ||
+    zLutSize !== GI_ZLUT_SIZE
+  ) {
+    throw new Error(`GI binary grid mismatch (${nx}x${ny}x${nz}x${faces}, lut=${zLutSize})`);
   }
   const raysPerFace = view.getUint8(16);
   const bounces = view.getUint8(17);
@@ -224,10 +276,10 @@ export function decodeGiProbeBundle(input, { eagerFloatDecode = false } = {}) {
     throw new Error('Truncated GI binary directory');
   }
 
-  const expectedBytes = nz * nx * ny * faces * 4 * 2;
+  const sz = getEntryBlockSizes();
   const entries = new Map();
   for (let i = 0; i < entryCount; i++) {
-    const entry = readBundleEntry(view, bytes, GI_HEADER_BYTES + i * GI_ENTRY_HEADER_BYTES, expectedBytes);
+    const entry = readBundleEntry(view, bytes, GI_HEADER_BYTES + i * GI_ENTRY_HEADER_BYTES, sz);
     if (eagerFloatDecode) {
       entry.floatData = decodeHalfVolumeToFloat32(entry.halfData);
     }
@@ -238,6 +290,7 @@ export function decodeGiProbeBundle(input, { eagerFloatDecode = false } = {}) {
     sceneryHash,
     raysPerFace,
     bounces,
+    zLutSize,
     byteLength: bytes.byteLength,
     entries,
   };
