@@ -136,30 +136,36 @@ async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate) {
   }
 }
 
+async function runSuiteInSession(mode, baseUrl) {
+  const session = await openSession(
+    `${baseUrl}${DOC_CHECKS[0].path}`,
+    `DOCS_E2E_${mode.toUpperCase()}`,
+    DOCS_VIEWPORT,
+    {
+      urlMatch: 'http',
+      onConsole: collectDocConsole,
+    }
+  );
+  try {
+    await verifySuiteRoutes(session, baseUrl, true);
+    return { mode, routesChecked: DOC_CHECKS.length, issues: 0 };
+  } finally {
+    session.close();
+  }
+}
+
 async function main() {
   const [devSrv, prevSrv] = await Promise.all([
     startVitepressServer(['dev', 'docs'], '/'),
     startVitepressServer(['preview', 'docs', '--base', '/iron-bastion/docs/'], '/iron-bastion/docs/'),
   ]);
-  let session = null;
   try {
-    session = await openSession(`${devSrv.baseUrl}${DOC_CHECKS[0].path}`, 'DOCS_E2E', DOCS_VIEWPORT, {
-      urlMatch: 'http',
-      onConsole: collectDocConsole,
-    });
-    await verifySuiteRoutes(session, devSrv.baseUrl, true);
-    await verifySuiteRoutes(session, prevSrv.baseUrl, false);
-    console.log(
-      JSON.stringify({
-        ok: true,
-        suites: [
-          { mode: 'dev', routesChecked: DOC_CHECKS.length, issues: 0 },
-          { mode: 'preview', routesChecked: DOC_CHECKS.length, issues: 0 },
-        ],
-      })
-    );
+    const suites = await Promise.all([
+      runSuiteInSession('dev', devSrv.baseUrl),
+      runSuiteInSession('preview', prevSrv.baseUrl),
+    ]);
+    console.log(JSON.stringify({ ok: true, suites }));
   } finally {
-    session?.close();
     devSrv.stop();
     prevSrv.stop();
   }

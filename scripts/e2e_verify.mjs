@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   getFreePort,
   startStaticServer,
@@ -30,8 +33,8 @@ async function amazonActions(evalJS) {
   await phase1Actions(evalJS);
 }
 
-async function runSession(url, label, actionsFn, shotName, extraFn = null) {
-  const session = await openSession(url, label, DESKTOP);
+async function runSession(url, label, actionsFn, shotName, extraFn = null, userDataDir = null) {
+  const session = await openSession(url, label, DESKTOP, { userDataDir });
   try {
     const pre = await waitForGame(session.evalJS);
     await session.evalJS('document.getElementById("btn-play").click()');
@@ -48,7 +51,7 @@ async function runSession(url, label, actionsFn, shotName, extraFn = null) {
     const stateSummary = await session.evalJS(STATE_SUMMARY);
     return { label, pre, stateSummary, errors: session.errors, shotPath };
   } finally {
-    session.close();
+    await session.close();
   }
 }
 
@@ -69,8 +72,8 @@ function phaseOk(r, phase, extra) {
   return r.errors.length === 0 && r.pre?.gameLoaded && s?.hudVisible && s?.phase === phase && extra(s);
 }
 
-async function runTransitionCheck(url) {
-  const session = await openSession(url, 'TRANSITIONS', DESKTOP);
+async function runTransitionCheck(url, userDataDir = null) {
+  const session = await openSession(url, 'TRANSITIONS', DESKTOP, { userDataDir });
   try {
     const pre = await waitForGame(session.evalJS);
     await session.evalJS('document.getElementById("btn-play").click()');
@@ -121,7 +124,7 @@ async function runTransitionCheck(url) {
       errors: session.errors,
     };
   } finally {
-    session.close();
+    await session.close();
   }
 }
 
@@ -174,9 +177,15 @@ async function runCasesConcurrent(selected, concurrency) {
   const results = new Array(selected.length);
   let nextIdx = 0;
   async function worker() {
-    while (nextIdx < selected.length) {
-      const idx = nextIdx++;
-      results[idx] = await selected[idx].run();
+    // Reuse one Chrome profile dir sequentially per worker so ANGLE/SwiftShader disk shader cache stays warm
+    const workerProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-e2e-prof-'));
+    try {
+      while (nextIdx < selected.length) {
+        const idx = nextIdx++;
+        results[idx] = await selected[idx].run(workerProfileDir);
+      }
+    } finally {
+      fs.rmSync(workerProfileDir, { recursive: true, force: true });
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
@@ -191,36 +200,44 @@ async function main() {
     const allCases = [
       {
         key: 'r1',
-        run: () => runSession(base, 'PHASE1', phase1Actions, 'phase1.png'),
+        run: (prof) => runSession(base, 'PHASE1', phase1Actions, 'phase1.png', null, prof),
         verify: (r) => phaseOk(r, 1, () => Boolean(r.pre?.startVisible && r.pre?.attractMode)),
       },
       {
         key: 'r2',
-        run: () => runSession(`${base}#boss`, 'PHASE2_BOSS', bossActions, 'phase2_boss.png'),
+        run: (prof) => runSession(`${base}#boss`, 'PHASE2_BOSS', bossActions, 'phase2_boss.png', null, prof),
         verify: (r) => phaseOk(r, 2, (s) => s.bossVisible),
       },
       {
         key: 'r3',
-        run: () => runSession(`${base}#level2`, 'LEVEL2_CANYON', phase1Actions, 'level2_canyon.png'),
+        run: (prof) =>
+          runSession(`${base}#level2`, 'LEVEL2_CANYON', phase1Actions, 'level2_canyon.png', null, prof),
         verify: (r) => phaseOk(r, 1, (s) => s.bossLabel.includes('GOLIATH')),
       },
       {
         key: 'r4',
-        run: () => runSession(`${base}#boss2`, 'LEVEL2_BOSS', bossActions, 'level2_boss.png'),
+        run: (prof) => runSession(`${base}#boss2`, 'LEVEL2_BOSS', bossActions, 'level2_boss.png', null, prof),
         verify: (r) => phaseOk(r, 2, (s) => s.bossLabel.includes('GOLIATH')),
       },
       {
         key: 'r5',
-        run: () =>
-          runSession(`${base}#level3`, 'LEVEL3_AMAZON', amazonActions, 'level3_amazon.png', captureWaterfallShot),
+        run: (prof) =>
+          runSession(
+            `${base}#level3`,
+            'LEVEL3_AMAZON',
+            amazonActions,
+            'level3_amazon.png',
+            captureWaterfallShot,
+            prof
+          ),
         verify: (r) => phaseOk(r, 1, (s) => s.bossLabel.includes('MECHA-BOA')),
       },
       {
         key: 'r6',
-        run: () => runSession(`${base}#boss3`, 'LEVEL3_BOA', bossActions, 'level3_boa.png'),
+        run: (prof) => runSession(`${base}#boss3`, 'LEVEL3_BOA', bossActions, 'level3_boa.png', null, prof),
         verify: (r) => phaseOk(r, 2, (s) => s.bossLabel.includes('MECHA-BOA')),
       },
-      { key: 'rTr', run: () => runTransitionCheck(base), verify: transitionOk },
+      { key: 'rTr', run: (prof) => runTransitionCheck(base, prof), verify: transitionOk },
     ];
     const selected = selectShard(allCases, process.env.E2E_SHARD);
     const results = await runCasesConcurrent(selected, resolveConcurrency(selected.length));

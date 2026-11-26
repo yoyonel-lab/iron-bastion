@@ -140,22 +140,42 @@ function createCdpClient(ws, onConsole = null) {
   return { call, evalJS, errors };
 }
 
-function cleanupChrome(chrome, userDataDir, ws) {
+function cleanupChrome(chrome, userDataDir, ws, removeUserDataDir = true) {
   try {
     ws?.close();
   } catch {
     // ignore close error
   }
+  const waitExit =
+    !removeUserDataDir && chrome.exitCode === null && !chrome.killed
+      ? new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            try {
+              chrome.kill('SIGKILL');
+            } catch {
+              // ignore kill error
+            }
+            resolve();
+          }, 1500);
+          chrome.once('exit', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        })
+      : Promise.resolve();
   try {
     chrome.kill();
   } catch {
     // ignore kill error
   }
-  try {
-    fs.rmSync(userDataDir, { recursive: true, force: true });
-  } catch {
-    // ignore temp dir cleanup error
+  if (removeUserDataDir) {
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    } catch {
+      // ignore temp dir cleanup error
+    }
   }
+  return waitExit;
 }
 
 function buildChromeArgs(
@@ -206,9 +226,11 @@ export async function openSession(
     extraFlags = [],
     env = null,
     emulateMetrics = true,
+    userDataDir: sharedUserDataDir = null,
   } = {}
 ) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
+  const ownsUserDataDir = !sharedUserDataDir;
+  const userDataDir = sharedUserDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
   const stderrChunks = [];
   const chromeArgs = buildChromeArgs(url, viewport, userDataDir, {
     gpu,
@@ -228,7 +250,7 @@ export async function openSession(
     const cdpPort = await waitDevToolsPort(chrome, label, stderrChunks);
     target = await waitForPageTarget(cdpPort, label, urlMatch);
   } catch (err) {
-    cleanupChrome(chrome, userDataDir, null);
+    cleanupChrome(chrome, userDataDir, null, ownsUserDataDir);
     throw err;
   }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -251,13 +273,13 @@ export async function openSession(
     await client.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   }
 
-  const close = () => cleanupChrome(chrome, userDataDir, ws);
+  const close = () => cleanupChrome(chrome, userDataDir, ws, ownsUserDataDir);
   return { ...client, close, chrome };
 }
 
 export async function waitForGame(evalJS) {
   let pre = null;
-  for (let i = 0; i < 75; i++) {
+  for (let i = 0; i < 150; i++) {
     pre = await evalJS(`(() => {
       const c = document.querySelector("canvas");
       return {
@@ -270,7 +292,7 @@ export async function waitForGame(evalJS) {
       };
     })()`);
     if (pre && pre.ready === 'complete' && pre.gameLoaded && pre.canvasW > 0) break;
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 100));
   }
   return pre;
 }
