@@ -8,6 +8,9 @@ export default withMermaid(
     title: 'IRON BASTION',
     description: 'Documentation technique du rail-shooter WebGL2 Three.js & WebAudio procédural',
     cleanUrls: true,
+    markdown: {
+      math: true,
+    },
     head: [
       [
         'link',

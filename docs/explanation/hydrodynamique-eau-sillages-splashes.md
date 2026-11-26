@@ -61,19 +61,28 @@ La surface d'eau ([src/graphics/environment.js](../../src/graphics/environment.j
 
 ### 3.1 Réflexions Planaires 1/4-res, Contact-Hardening & Dual Ciel/Objets (`waterReflections.js`)
 
-Plutôt qu'un SSR ray-marché coûteux et troué sous les ponts/arches, [src/graphics/waterReflections.js](../../src/graphics/waterReflections.js) rend une **caméra miroir directe à base droite (`det = +1`)** — 100 % compatible roulis `6-DOF` et `PHOTO ORBIT 360°` sans inversion de winding — vers un `WebGLRenderTarget` basse résolution `RGBA8+D16` :
+Plutôt qu'un SSR ray-marché coûteux et troué sous les ponts/arches, [src/graphics/waterReflections.js](../../src/graphics/waterReflections.js) rend une **caméra miroir directe à base droite** ($\det = +1$) — 100 % compatible roulis 6-DOF et **Photo Orbit 360°** sans inversion de winding — vers un `WebGLRenderTarget` basse résolution `RGBA8+D16` :
 
-- **Proxies compacts paresseux (`1` draw call / type de décor)** : géométries fusionnées par secteur construites uniquement à la demande (`position` Float32, `normal` Int8 normalisé, `aReflColor` Uint8 normalisé), excluant les particules transparentes et les rives externes S3 (`|x| > 42`). Inclut ciel live, décors/obstacles, ennemis proches, Arwing et Boss S1–S3 ; exclut délibérément les tirs/explosions/plumes émissives (résolution RT trop basse, réservé à une approche analytique dédiée).
-- **Encodage hauteur `Alpha` (`+0` VRAM, `+0` DC, `+0` shader)** : le canal Alpha inutilisé du RT `RGBA8` encode la hauteur au-dessus de l'eau `h = max(0, y - uWaterY)` dans `[0.00 .. 0.86]` via `0.86 * sqrt(clamp(h / 22.0, 0, 1))` (précision maximale entre `0 m` et `4 m`), tandis que `skyMat` écrit `1.00`.
-- **Contact-hardening par distance optique `dRefl` (`evalWaterPlanarReflection`)** : une pré-lecture à `rawUv` décode `h` et calcule `dRefl = h / max(ndotvPlane, 0.18)` (`contactT = clamp(dRefl / 26.0, 0, 1)`), modulant continûment le cône de réflexion :
-  - **Au contact (`contactT ≈ 0`, pied de poteau / Arwing rasant)** : distorsion clapotis `0.16×`, flou `0.24×`, clarté `1.0` → reflet net et ancré.
-  - **À distance (`contactT → 1`, sommet de tour / Arwing haut)** : distorsion `1.0×`, étirement vertical 3-taps `1.85×`, clarté `(1 - contactT)^1.35` → reflet progressivement haché, flouté et dissous dans les vagues.
-- **Séparation Ciel vs Objets (`evalWaterPlanarWeight`)** : conserve le Fresnel diélectrique discret sur le **ciel** (`a = 1.0`) pour préserver les teintes de chaque biome, tout en relevant la lisibilité des **objets & de l'Arwing** (`a <= 0.86`) en incidence gameplay 3e personne, modulée par la pente locale du clapotis.
-- **Paliers par preset (`waterReflectionMode`, réglable via `F3` `#set-water-refl` et inspectable via `?waterReflDebug=1`)** :
-  - `0` — **Off (IBL + SSS)** : `MOBILE`, `PERFORMANCE` (`0 Ko` RT, `0` DC, `0 ms` boot).
-  - `1` — **Planar Half-Rate (`256×144`, 1 frame/2, full-rate en Photo Mode)** : `BALANCED`.
-  - `2` — **Planar Full-Rate** : `HIGH` (`320×180`), `ULTRA` (`384×216`).
-- **Validation dédiée** : `task play:water-reflections` (`?waterReflDebug=1`), `task probe:water-reflections` (sonde formelle WebGL2 incluant Arwing bas vs haut & gros plans poteaux/berges), `task perf:water-reflections` (benchmark Vulkan A/B), rapport visuel `AVANT | APRÈS | DIFF ×6` ([Contact-Hardening & Contact Eau A/B](./reflexions-eau-clapotis-contact)), sélecteur F3 `#set-water-debug` et section *Water Passes* dans le Profiler `F2`.
+- **Proxies compacts paresseux** (1 draw call par type de décor) : géométries fusionnées par secteur construites à la demande (`position` Float32, `normal` Int8 normalisé, `aReflColor` Uint8 normalisé), excluant les particules transparentes et les rives externes S3 ($|x| > 42\,\text{m}$). Inclut ciel live, décors/obstacles, ennemis proches, Arwing et Boss S1–S3 ; exclut délibérément tirs/explosions/plumes émissives (résolution RT trop basse, réservé à une approche analytique dédiée).
+- **Encodage hauteur Alpha & pyramide de flou anisotrope 3 passes** (*height-aware*, Solution 2) : le canal Alpha libre du RT `RGBA8` encode la hauteur $h = \max(0,\, y - y_{\text{eau}})$ dans $[0,\, 0.86]$ (`skyMat` écrit $1.00$) :
+
+$$\alpha(h) = 0.86 \sqrt{\operatorname{clamp}\!\left(\frac{h}{22},\, 0,\, 1\right)}$$
+
+  Trois micro-passes low-res (`water-refl-blur-v1` : Kawase 9-taps $2\times$ vertical `Sharp → Mid 1/2`, puis Gaussien séparable 9-taps H+V `Mid → Far 1/4`, +84 Ko VRAM en `HIGH`, 0 Ko sur `MOBILE`) génèrent un flou optique continu ($0 \to \sim 18\times 36\text{ px}$) avec garde continue $\operatorname{smoothstep}(0.32, 0.14, \alpha_c)$ empêchant tout bavage sombre autour des bases au contact.
+
+- **Tri-blend continu par projection optique de Thalès** (`evalWaterPlanarReflection`) : pour une caméra à hauteur $H_c = y_{\text{cam}} - y_{\text{eau}}$ et un point réfléchi à hauteur $h$, les trajets optiques valent $D_1 = H_c / \sin\theta$ et $D_2 = h / \sin\theta$. En projection écran, $\sin\theta$ — donc la distance horizontale caméra — se simplifie exactement :
+
+$$\frac{D_2}{D_1 + D_2} = \frac{h}{h + H_c} \qquad\Longrightarrow\qquad \operatorname{contactT} = \operatorname{clamp}\!\left(\frac{1.38\,h}{h + \max(H_c,\, 3.5)},\, 0,\, 1\right)$$
+
+  La perturbation des vagues est projetée dans le repère horizontal caméra extrait de `viewMatrix` (invariant en **Photo Orbit 360°** et roulis) :
+  - **Au contact** ($\operatorname{contactT} \approx 0$ : pied de poteau, rocher, Arwing rasant) : niveau `Sharp`, distorsion $0.16\times$, clarté $1.0$ → reflet net et ancré.
+  - **En hauteur** ($\operatorname{contactT} \to 1$ : pointes de rochers, derricks, ponts, arches, Arwing haut) : `Mid → Far`, distorsion $1.0\times$, clarté $(1 - t)^{1.25}$ → silhouette floutée et étirée verticalement dans les vagues.
+- **Séparation Ciel vs Objets** (`evalWaterPlanarWeight`) : conserve le Fresnel diélectrique discret sur le **ciel** ($\alpha = 1.0$) pour préserver les teintes de chaque biome, tout en relevant la lisibilité des **objets & de l'Arwing** ($\alpha \le 0.86$) en incidence gameplay 3e personne, modulée par la pente locale du clapotis.
+- **Paliers par preset** (`waterReflectionMode`, réglable via `F3` `#set-water-refl` et inspectable via `?waterReflDebug=1`) :
+  - `0` — **Off (IBL + SSS)** : `MOBILE`, `PERFORMANCE` (0 Ko RT, 0 DC, 0 ms boot).
+  - `1` — **Planar Half-Rate** (256×144, 1 frame/2, full-rate en Photo Mode) : `BALANCED`.
+  - `2` — **Planar Full-Rate** : `HIGH` (320×180), `ULTRA` (384×216).
+- **Validation dédiée** : `task play:water-reflections`, `task probe:water-reflections`, `task perf:water-reflections`, rapport visuel [Contact-Hardening & Contact Eau (A/B)](./reflexions-eau-clapotis-contact), sélecteur `F3` `#set-water-debug` et section *Water Passes* dans le Profiler `F2`.
 
 ### 3.2 Arbitrage CGX : Zéro Réfraction Globale & Micro-Pénétration `waterPenetration.js` (`0` FBO)
 
@@ -132,7 +141,7 @@ Tous les obstacles ancrés ou flottants (`seastack`, `oilrig`, `bastion`, `canyo
 
 - **Projection horizontale anti-clipping (vertex shader)** : chaque sommet de collier est verrouillé sur `waterLevelY + 0.09` (`0 m` en S1/S2, `14 m` sur le plateau S3), empêchant tout Z-clipping même lorsque radeaux, pirogues ou boss en naufrage tanguent.
 - **Rendu multicouche & harmonisation biome (fragment shader)** : halo peu profond (`uShallowColor`, harmonisé ocre-crème `0xf0e3cc / 0x5c4128` en S2 Red Canyon), double onde déferlante concentrique animée (`wPhaseA/B`), étirement aval dans le courant (`vDownstreamBias * uCurrentStretch`), fondu interne adouci (`innerSoft 0..0.16`), **Waterline AO interne** et fondu anti-popping `IGN 240–306 m` à `+0` draw call sur les batches instanciés.
-- **Bande mouillée capillaire PBR (*Waterline Wetness*, [src/graphics/materials.js](../../src/graphics/materials.js))** : injectée dans `applyAmbientOcclusion` sur `#include <metalnessmap_fragment>` (réutilise `vStaticShadowPos` existant, `0` varying en plus), synchronisée via `syncWaterlineUniforms(plateauY)`. Entre `waterY` et `waterY + 1.75 m` (ligne haute légèrement ondulée), les poteaux, rochers, falaises, piles et bois immergés (`uWetnessWeight = 1.0`) subissent un assombrissement poreux (`×0.56`) et une baisse de rugosité (`→ 0.22`), tandis que l'Arwing, les ennemis et le feuillage restent secs (`uWetnessWeight = 0.0`).
+- **Bande mouillée capillaire PBR (*Waterline Wetness*, [src/graphics/materials.js](../../src/graphics/materials.js))** : injectée dans `applyAmbientOcclusion` sur `#include <metalnessmap_fragment>` (réutilise `vStaticShadowPos` existant, `0` varying en plus, ondulation ancrée au monde via `uWaterScrollZ`), synchronisée via `syncWaterlineUniforms(plateauY)`. Entre `waterY` et `waterY + 1.75 m` (ligne haute légèrement ondulée), les poteaux, rochers, falaises, piles et bois immergés (`uWetnessWeight = 1.0`) subissent un assombrissement poreux (`×0.56`) et une baisse de rugosité (`→ 0.22`), tandis que l'Arwing, les ennemis et le feuillage restent secs (`uWetnessWeight = 0.0`).
 - **Rivage sable humide S3 ([src/graphics/environment.js](../../src/graphics/environment.js))** : bande ondulée de `~2.5 m` le long de la ligne d'eau du fleuve Amazonie (`wetShoreBand`) assombrissant le sable mouillé (`×0.62`) avec un léger reflet spéculaire ciel/canopée (`0.14–0.32`) qui se fond progressivement vers le sable sec.
 
 | Collier de coque *Iron Bastion* (S1) | Collier anti-clipping radeau/îlot (S3) |
@@ -147,11 +156,11 @@ Tous les obstacles ancrés ou flottants (`seastack`, `oilrig`, `bastion`, `canyo
 
 Chaque entrée dans l'eau (débris ennemis/Arwing, ennemis rasants/surface, crash joueur, naufrage *Iron Bastion* S1, pales/nacelle et plongeon fluvial *Canyon Goliath* S2, émergence + brassage + effondrement multi-anneaux *Mecha-Boa* S3) passe par **`SIM_EVENT.VFX_WATER_SPLASH`** sans altérer le déterminisme replay.
 
-Les dimensions sont calibrées **1:1 sur l'empreinte physique réelle** `rObj = sqrt(objHx × objHz)` et la vitesse verticale d'impact `impactVy` ([src/core/waterSurface.js](../../src/core/waterSurface.js)) :
+Les dimensions sont calibrées 1:1 sur l'empreinte physique réelle $r_{\text{obj}} = \sqrt{h_x \cdot h_z}$ et la vitesse verticale d'impact $v_y$ ([src/core/waterSurface.js](../../src/core/waterSurface.js)) :
 
-- `speedNorm = clamp(|impactVy| / 18.0, 0.35, 2.2)`
-- `width = clamp(rObj × (0.95 + 0.22 × speedNorm) × densityMul^0.45, 0.35, 18.0)`
-- `height = clamp((0.65 + rObj × 1.45) × (0.52 + 0.55 × speedNorm) × densityMul, 0.65, 26.0)`
+$$s = \operatorname{clamp}\!\left(\frac{|v_y|}{18},\, 0.35,\, 2.2\right)$$
+
+$$W = \operatorname{clamp}\!\left(r_{\text{obj}}\,(0.95 + 0.22\,s)\,\rho^{0.45},\, 0.35,\, 18\right), \qquad H = \operatorname{clamp}\!\left((0.65 + 1.45\,r_{\text{obj}})\,(0.52 + 0.55\,s)\,\rho,\, 0.65,\, 26\right)$$
 
 Le rendu utilise un pool pré-alloué de **`24` slots** (`2` draw calls max en éruption, `0` au repos) : **gerbes verticales multi-nappes** (montée rapide jusqu'à `u = 0.26`, retombée gravitaire `u^1.65`) + **anneaux d'écume cellulaire coaxiaux** ancrés au référentiel eau (`renderScrollZ`).
 

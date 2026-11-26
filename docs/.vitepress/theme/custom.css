@@ -757,3 +757,45 @@ html.doc-lightbox-open {
 .doc-lb-next {
   right: 10px;
 }
+
+/* MathJax SVG equations (compile-time vector rendering) */
+.vp-doc mjx-container {
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc mjx-container:not([display='true']) {
+  display: inline-block;
+  margin: 0 0.08em;
+  overflow: visible !important;
+  vertical-align: baseline;
+}
+
+.vp-doc mjx-container:not([display='true']) > svg {
+  display: inline-block;
+  vertical-align: -0.15em;
+}
+
+.vp-doc mjx-container[display='true'] {
+  display: block;
+  margin: 1rem 0 1.25rem;
+  padding: 0.9rem 1.25rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  background: rgba(14, 24, 46, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 10px;
+  font-size: 1.06em;
+}
+
+.vp-doc mjx-container[display='true'] > svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+
+.vp-doc :not(pre) > code {
+  padding: 0.12rem 0.36rem;
+  font-size: 0.86em;
+}
