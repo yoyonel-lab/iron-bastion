@@ -399,15 +399,15 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
         float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanStaticShadowCached;
         float ndotv = max(dot(wnGlint, Vg), 0.0);
-        float ndotvPlane = max(Vg.y, 0.0);
+        float camHeightAboveWater = max(cameraPosition.y - uWaterReflMeta.x, 0.0);
         float fres = pow(1.0 - ndotv, 4.0);
         // Scientifically grounded terrestrial water optics (IOR 1.333 -> F0 = 0.0204):
-        // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> sky Fresnel preserved, objects contact-hardened
+        // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> sky Fresnel preserved, objects Thales-blurred
         // S2 Red Canyon River (Fe-oxide silt rapids): roughness=0.64, coherence=0.62 -> turbid silt with grounded pier reflections
         float waterRough = mix(0.42, 0.64, uBiomeMix);
         float waterCoherence = mix(0.72, 0.62, uBiomeMix);
         float physFresnel = evalWaterFresnel(ndotv, waterRough);
-        WaterPlanarSample planarRefl = evalWaterPlanarReflection(wnGlint, ndotvPlane, uBiomeMix, uJungleMix);
+        WaterPlanarSample planarRefl = evalWaterPlanarReflection(wnGlint, camHeightAboveWater, uBiomeMix, uJungleMix);
         vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
         vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
         vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.64, 1.0, oceanStaticShadowCached);

@@ -240,7 +240,7 @@ test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-r
   canyonBoss.root.visible = true;
   const beforeCalls = renderer.getRenderCount();
   refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
-  assert.equal(renderer.getRenderCount(), beforeCalls + 1);
+  assert.equal(renderer.getRenderCount(), beforeCalls + 4);
   refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
   assert.equal(refl.getStats().lastDrawCalls, 0);
 
@@ -248,7 +248,7 @@ test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-r
   forceGameState(fsm, GAME_STATE.PAUSED_PHOTO);
   const photoCalls = renderer.getRenderCount();
   refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
-  assert.equal(renderer.getRenderCount(), photoCalls + 1);
+  assert.equal(renderer.getRenderCount(), photoCalls + 4);
 
   // S3 Amazon plateau y=14 + Mecha-Boa
   forceGameState(fsm, GAME_STATE.CORRIDOR_PLAY);
@@ -318,27 +318,30 @@ test('encodeReflectionHeightAlpha and decodeReflectionContact preserve contact-h
   assert.ok(aLow > 0 && aLow < aMid && aMid < aHigh && aHigh < aTop);
   assert.ok(Math.abs(aTop - WATER_REFL_HEIGHT_SPEC.maxObjectAlpha) < 1e-6);
 
-  const cBase = decodeReflectionContact(0, 0.45);
-  const cLow = decodeReflectionContact(aLow, 0.45);
-  const cHigh = decodeReflectionContact(aHigh, 0.45);
-  const cSky = decodeReflectionContact(1.0, 0.45);
-  const cNaN = decodeReflectionContact(Number.NaN, 0.45);
+  const cBase = decodeReflectionContact(0, 8.8);
+  const cLow = decodeReflectionContact(aLow, 8.8);
+  const cHigh = decodeReflectionContact(aHigh, 8.8);
+  const cSky = decodeReflectionContact(1.0, 8.8);
+  const cNaN = decodeReflectionContact(Number.NaN, 8.8);
 
   assert.equal(cBase.objMask, 1);
   assert.equal(cBase.contactT, 0);
+  assert.equal(cBase.blurLevel, 0);
   assert.equal(cBase.clarity, 1);
   assert.ok(cLow.objMask === 1 && cLow.clarity > cHigh.clarity);
   assert.ok(cLow.distortScale < cHigh.distortScale);
-  assert.ok(cLow.blurScale < cHigh.blurScale);
+  assert.ok(cLow.blurLevel < cHigh.blurLevel);
   assert.ok(Math.abs(cLow.heightMeters - 1.8) < 1e-3);
   assert.equal(cSky.objMask, 0);
   assert.equal(cSky.contactT, 1);
+  assert.equal(cSky.blurLevel, 1);
   assert.equal(cNaN.objMask, 0);
 
-  // Grazing view angle widens reflection cone (higher contactT, lower clarity) at same object height
-  const cGrazing = decodeReflectionContact(aLow, 0.18);
-  const cSteep = decodeReflectionContact(aLow, 0.75);
-  assert.ok(cGrazing.contactT > cSteep.contactT && cGrazing.clarity < cSteep.clarity);
+  // Thales ratio h / (h + H_cam): lower camera height widens screen-space reflection cone (clamped at 3.5m floor)
+  const cLowCam = decodeReflectionContact(aLow, 4.0);
+  const cHighCam = decodeReflectionContact(aLow, 16.0);
+  assert.ok(cLowCam.contactT > cHighCam.contactT && cLowCam.clarity < cHighCam.clarity);
+  assert.equal(decodeReflectionContact(aLow, 0.5).contactT, decodeReflectionContact(aLow, 3.5).contactT);
 });
 
 test('waterline wetness uniforms sync across S1/S2/S3 water planes and isolate scenery from foliage/Arwing', () => {

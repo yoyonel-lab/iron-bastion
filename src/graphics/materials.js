@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
-import { createWaterCollarMaterial } from './waterShaders.js';
+import { SHARED_WATER_UNIFORMS, createWaterCollarMaterial } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 
 /**
@@ -210,6 +210,7 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
     shader.uniforms.uAoMapStrength = SHARED_AO_UNIFORMS.uAoMapStrength;
     shader.uniforms.uAoDebug = SHARED_AO_UNIFORMS.uAoDebug;
     shader.uniforms.uWaterlineParams = SHARED_WATERLINE_UNIFORMS.uWaterlineParams;
+    shader.uniforms.uWaterScrollZ = SHARED_WATER_UNIFORMS.uScrollZ;
     shader.uniforms.uWetnessWeight = wetWeightUniform;
     bindStaticShadowUniforms(shader.uniforms);
 
@@ -247,6 +248,7 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         uniform float uAoMapStrength;
         uniform float uAoDebug;
         uniform vec4 uWaterlineParams;
+        uniform float uWaterScrollZ;
         uniform float uWetnessWeight;
         varying float vVertAo;
         varying vec3 vStaticShadowPos;
@@ -258,8 +260,9 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
         if ( uWetnessWeight > 0.01 ) {
-          float _wNoise = sin( vStaticShadowPos.x * 1.15 + vStaticShadowPos.z * 0.92 ) * 0.16
-            + cos( vStaticShadowPos.x * 2.45 - vStaticShadowPos.z * 1.85 ) * 0.07;
+          float _wZ = vStaticShadowPos.z - uWaterScrollZ;
+          float _wNoise = sin( vStaticShadowPos.x * 1.15 + _wZ * 0.92 ) * 0.16
+            + cos( vStaticShadowPos.x * 2.45 - _wZ * 1.85 ) * 0.07;
           float _wH = ( vStaticShadowPos.y - uWaterlineParams.x ) + _wNoise;
           float _wetMask = ( 1.0 - smoothstep( -0.10, uWaterlineParams.y, _wH ) ) * smoothstep( -1.8, -0.3, _wH ) * uWetnessWeight;
           diffuseColor.rgb *= mix( 1.0, uWaterlineParams.z, _wetMask );

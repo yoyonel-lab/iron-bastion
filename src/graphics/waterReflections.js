@@ -70,6 +70,8 @@ const _tmpColor = new THREE.Color();
  */
 export const SHARED_WATER_REFL_UNIFORMS = {
   uWaterReflMap: { value: null },
+  uWaterReflMidMap: { value: null },
+  uWaterReflFarMap: { value: null },
   uWaterReflMatrix: { value: new THREE.Matrix4() },
   uWaterReflTexel: { value: new THREE.Vector2(1 / 320, 1 / 180) },
   uWaterReflParams: { value: new THREE.Vector4(1.0, 0.0, 0.068, 0.42) }, // x=globalScale, y=planarActive, z=baseDistort, w=sss
@@ -79,6 +81,8 @@ export const SHARED_WATER_REFL_UNIFORMS = {
 /** Attaches shared water reflection uniform references to `oceanMat` shader uniforms. */
 export function bindWaterReflectionUniforms(uniforms) {
   uniforms.uWaterReflMap = SHARED_WATER_REFL_UNIFORMS.uWaterReflMap;
+  uniforms.uWaterReflMidMap = SHARED_WATER_REFL_UNIFORMS.uWaterReflMidMap;
+  uniforms.uWaterReflFarMap = SHARED_WATER_REFL_UNIFORMS.uWaterReflFarMap;
   uniforms.uWaterReflMatrix = SHARED_WATER_REFL_UNIFORMS.uWaterReflMatrix;
   uniforms.uWaterReflTexel = SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel;
   uniforms.uWaterReflParams = SHARED_WATER_REFL_UNIFORMS.uWaterReflParams;
@@ -93,18 +97,19 @@ varying vec4 vOceanReflClip;
 
 /**
  * Height-encoding SSOT constants for packing object elevation above `waterY` into the
- * free 8-bit Alpha channel of the planar RGBA8 reflection RenderTarget (`+0` VRAM):
+ * free 8-bit Alpha channel of the planar RGBA8 reflection RenderTarget (`+0` extra RT for height):
  * - `[0.00 .. 0.86]`: solid reflected objects (`0 m .. 22 m`, sqrt curve for high precision near contact)
  * - `1.00`: sky dome (`skyMat`, unchanged)
+ * Drives the unified 3-level anisotropic height-aware blur pyramid (`Sharp` -> `Mid 1/2` -> `Far 1/4`)
+ * across `BALANCED`, `HIGH`, and `ULTRA` (`0 KB` / `0 DC` on `MOBILE` & `PERFORMANCE`).
  */
 export const WATER_REFL_HEIGHT_SPEC = Object.freeze({
   maxHeightMeters: 22.0,
   maxObjectAlpha: 0.86,
-  maxContactDist: 26.0,
+  minCamHeightMeters: 3.5,
+  thalesBlurGain: 1.38,
   minDistortScale: 0.16,
-  minBlurScale: 0.24,
-  maxBlurScale: 1.85,
-  clarityExponent: 1.35,
+  clarityExponent: 1.25,
 });
 
 /** Encodes object height above water (`m`) into RGBA8 planar reflection Alpha `[0..0.86]`. */
@@ -114,12 +119,13 @@ export function encodeReflectionHeightAlpha(heightAboveWater) {
 }
 
 /**
- * Decodes RGBA8 planar reflection Alpha + surface view angle into object mask,
- * normalized contact distance (`0` = anchored contact, `1` = far/high), distortion/blur scales, and clarity `[0..1]`.
+ * Decodes RGBA8 planar reflection Alpha + camera height above water (`H_c = camY - waterY`)
+ * using exact screen-space Thales projection `h / (h + max(H_c, 3.5))` (invariant to horizontal
+ * camera distance: sin(theta) cancels identically between reflected ray length and perspective).
  */
-export function decodeReflectionContact(alpha, ndotvPlane = 0.45) {
+export function decodeReflectionContact(alpha, camHeightAboveWater = 8.8) {
   const a = clamp(Number.isFinite(alpha) ? alpha : 1.0, 0, 1);
-  const tObj = clamp((0.98 - a) / (0.98 - 0.88), 0, 1);
+  const tObj = clamp((0.99 - a) / (0.99 - 0.86), 0, 1);
   const objMask = tObj * tObj * (3 - 2 * tObj);
   if (objMask <= 0.001) {
     return {
@@ -127,22 +133,23 @@ export function decodeReflectionContact(alpha, ndotvPlane = 0.45) {
       heightMeters: WATER_REFL_HEIGHT_SPEC.maxHeightMeters,
       contactT: 1,
       distortScale: 1,
-      blurScale: WATER_REFL_HEIGHT_SPEC.maxBlurScale,
+      blurLevel: 1,
       clarity: 0,
     };
   }
   const hFrac = clamp(a / WATER_REFL_HEIGHT_SPEC.maxObjectAlpha, 0, 1);
   const heightMeters = WATER_REFL_HEIGHT_SPEC.maxHeightMeters * hFrac * hFrac;
-  const dRefl = heightMeters / Math.max(ndotvPlane, 0.18);
-  const contactT = clamp(dRefl / WATER_REFL_HEIGHT_SPEC.maxContactDist, 0, 1);
+  const effCamH = Math.max(
+    Number.isFinite(camHeightAboveWater) ? camHeightAboveWater : 8.8,
+    WATER_REFL_HEIGHT_SPEC.minCamHeightMeters
+  );
+  const contactT = clamp((WATER_REFL_HEIGHT_SPEC.thalesBlurGain * heightMeters) / (heightMeters + effCamH), 0, 1);
   return {
     objMask,
     heightMeters,
     contactT,
     distortScale: WATER_REFL_HEIGHT_SPEC.minDistortScale + (1 - WATER_REFL_HEIGHT_SPEC.minDistortScale) * contactT,
-    blurScale:
-      WATER_REFL_HEIGHT_SPEC.minBlurScale +
-      (WATER_REFL_HEIGHT_SPEC.maxBlurScale - WATER_REFL_HEIGHT_SPEC.minBlurScale) * contactT,
+    blurLevel: contactT,
     clarity: Math.pow(1.0 - contactT, WATER_REFL_HEIGHT_SPEC.clarityExponent),
   };
 }
@@ -150,13 +157,16 @@ export function decodeReflectionContact(alpha, ndotvPlane = 0.45) {
 /**
  * Physically grounded GLSL fragment helpers for `oceanMat`:
  * - Exact dielectric water Schlick Fresnel (`F0 = 0.0204`, IOR 1.333) attenuated by surface roughness
- * - Contact-hardening reflection cone decoded from RGBA8 Alpha height (`0..0.86` objects vs `1.0` sky):
- *   tight & sharp near waterline contact, progressively broken/blurred/attenuated with distance `dRefl`
- * - Dual Sky/Object reflection weighting preserving biome water color while keeping gameplay craft/pillars readable
- * - Backlit wave-crest subsurface scattering (SSS) modulated by biome turbidity
+ * - Global screen-space Thales optical blur via 3-level height-aware anisotropic pyramid
+ *   (`h / (h + H_cam)`: invariant to horizontal camera distance, crisp at waterline contact,
+ *   genuinely defocused & vertically stretched across all tall reflected geometry)
+ * - Camera-basis wave perturbation (360-deg Photo Orbit & banking invariant)
+ * - Dual Sky/Object reflection weighting + backlit wave-crest subsurface scattering (SSS)
  */
 export const WATER_REFL_FRAG_PARS = `
 uniform sampler2D uWaterReflMap;
+uniform sampler2D uWaterReflMidMap;
+uniform sampler2D uWaterReflFarMap;
 uniform vec2 uWaterReflTexel;
 uniform vec4 uWaterReflParams;
 uniform vec4 uWaterReflMeta;
@@ -167,6 +177,7 @@ struct WaterPlanarSample {
   float edge;
   float objMask;
   float clarity;
+  float waveFacing;
 };
 
 float evalWaterFresnel(float ndotv, float roughness) {
@@ -175,61 +186,84 @@ float evalWaterFresnel(float ndotv, float roughness) {
   return f0 + (maxRefl - f0) * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
 }
 
-float evalWaterContactT(float encodedA, float ndotvPlane) {
-  if (encodedA >= 0.92) return 1.0;
+// Exact screen-space Thales projection ratio: D2 / (D1 + D2) = h / (h + H_cam) (horizontal distance cancels!)
+float evalWaterContactT(float encodedA, float camHeightAboveWater) {
+  if (encodedA >= 0.94) return 1.0;
   float hFrac = clamp(encodedA / 0.86, 0.0, 1.0);
   float hMeters = 22.0 * hFrac * hFrac;
-  float dRefl = hMeters / max(ndotvPlane, 0.18);
-  return clamp(dRefl / 26.0, 0.0, 1.0);
+  float effCamH = max(camHeightAboveWater, 3.5);
+  return clamp((1.38 * hMeters) / (hMeters + effCamH), 0.0, 1.0);
 }
 
-WaterPlanarSample evalWaterPlanarReflection(vec3 wn, float ndotvPlane, float biomeMix, float jungleMix) {
+WaterPlanarSample evalWaterPlanarReflection(vec3 wn, float camHeightAboveWater, float biomeMix, float jungleMix) {
   WaterPlanarSample res;
   res.rgb = vec3(0.0);
   res.edge = 0.0;
   res.objMask = 0.0;
-  res.clarity = 0.34;
+  res.clarity = 0.0;
+  res.waveFacing = 0.0;
   if (uWaterReflParams.y < 0.5 || vOceanReflClip.w <= 0.001) return res;
 
   vec2 rawUv = (vOceanReflClip.xy / max(vOceanReflClip.w, 1e-4)) * 0.5 + 0.5;
   vec2 clampedRaw = clamp(rawUv, vec2(0.006), vec2(0.994));
+  // Combine sharp & mid-level height alpha so sky pixels beside a low base stay crisp (zero dark halo bleed)
+  // while pixels on or around tall tips smoothly enter the wide anisotropic Far blur level.
   float rawA = texture2D(uWaterReflMap, clampedRaw).a;
-  float rawContactT = evalWaterContactT(rawA, ndotvPlane);
+  float midA = texture2D(uWaterReflMidMap, clampedRaw).a;
+  float rawContactT = evalWaterContactT(min(rawA, midA), camHeightAboveWater);
 
+  // Project horizontal wave normal onto camera screen basis (360-deg Photo Orbit & roll invariant)
+  vec2 camRightXZ = vec2(viewMatrix[0][0], viewMatrix[2][0]);
+  vec2 camBackXZ = vec2(viewMatrix[0][2], viewMatrix[2][2]);
+  float rLen = length(camRightXZ);
+  float bLen = length(camBackXZ);
+  camRightXZ = rLen > 1e-4 ? camRightXZ / rLen : vec2(1.0, 0.0);
+  camBackXZ = bLen > 1e-4 ? camBackXZ / bLen : vec2(0.0, 1.0);
+  float slopeU = dot(wn.xz, camRightXZ);
+  float slopeV = dot(wn.xz, camBackXZ);
+  res.waveFacing = max(slopeV, 0.0);
+
+  // Screen-space UV deflection obeys the exact same Thales ratio h / (h + H_cam) as optical blur
   float baseDist = mix(uWaterReflParams.z, 0.058, biomeMix);
   baseDist = mix(baseDist, 0.032, jungleMix);
   float distAmp = baseDist * mix(0.16, 1.0, rawContactT);
-  vec2 uv = rawUv + vec2(wn.x, wn.z * 0.72) * distAmp;
+  vec2 uv = rawUv + vec2(slopeU, slopeV * 0.85) * distAmp;
   float edge = smoothstep(0.0, 0.06, uv.x) * smoothstep(0.0, 0.06, 1.0 - uv.x)
     * smoothstep(0.0, 0.06, uv.y) * smoothstep(0.0, 0.06, 1.0 - uv.y);
   if (edge <= 0.001) return res;
 
-  // Contact-hardening 3-tap capillary-wave slope scatter (tight near waterline, vertically stretched far)
-  float baseBlurPx = mix(mix(2.4, 2.0, biomeMix), 1.3, jungleMix);
-  float blurPx = baseBlurPx * mix(0.24, 1.85, rawContactT);
-  vec2 spread = uWaterReflTexel * (blurPx * (0.62 + (1.0 - wn.y) * 4.5));
-  vec4 s0 = texture2D(uWaterReflMap, clamp(uv, vec2(0.006), vec2(0.994)));
-  vec4 s1 = texture2D(uWaterReflMap, clamp(uv + vec2(spread.x * 0.55, spread.y * 1.48), vec2(0.006), vec2(0.994)));
-  vec4 s2 = texture2D(uWaterReflMap, clamp(uv - vec2(spread.x * 0.55, spread.y * 1.24), vec2(0.006), vec2(0.994)));
-  vec4 sAvg = s0 * 0.46 + (s1 + s2) * 0.27;
+  // Biome-calibrated continuous optical blur factor across Sharp -> Mid -> Far pyramid
+  float biomeBlurMul = mix(mix(1.0, 1.12, biomeMix), 0.80, jungleMix);
+  float blurT = clamp(rawContactT * biomeBlurMul, 0.0, 1.0);
+  vec2 cUv = clamp(uv, vec2(0.006), vec2(0.994));
 
-  float objMask = smoothstep(0.98, 0.88, sAvg.a);
-  float sampleContactT = evalWaterContactT(min(rawA, sAvg.a), ndotvPlane);
-  res.rgb = sAvg.rgb;
+  vec4 cMid = texture2D(uWaterReflMidMap, cUv);
+  vec4 blended;
+  if (blurT < 0.45) {
+    vec4 cSharp = texture2D(uWaterReflMap, cUv);
+    blended = mix(cSharp, cMid, smoothstep(0.0, 0.45, blurT));
+  } else {
+    vec4 cFar = texture2D(uWaterReflFarMap, cUv);
+    blended = mix(cMid, cFar, smoothstep(0.45, 1.0, blurT));
+  }
+
+  float objMask = smoothstep(0.99, 0.86, blended.a);
+  float sampleContactT = evalWaterContactT(min(rawA, blended.a), camHeightAboveWater);
+  res.rgb = blended.rgb;
   res.edge = edge;
   res.objMask = objMask;
-  res.clarity = pow(clamp(1.0 - sampleContactT, 0.0, 1.0), 1.35);
+  res.clarity = pow(clamp(1.0 - sampleContactT, 0.0, 1.0), 1.25);
   return res;
 }
 
 float evalWaterPlanarWeight(float physFresnel, float waterCoherence, vec3 wn, float biomeMix, WaterPlanarSample reflSample) {
   float skyW = clamp(physFresnel * waterCoherence * uWaterReflParams.x, 0.0, mix(0.42, 0.24, biomeMix));
   if (reflSample.objMask <= 0.001) return skyW * reflSample.edge;
-  // Chop facet modulation keeps reflected objects embedded in waves rather than pasted flat
-  float chopFacet = clamp((1.0 - wn.y) * 3.6 + max(wn.z, 0.0) * 1.15, 0.0, 1.0);
+  // Camera-invariant chop facet modulation keeps reflected objects embedded in waves across 360-deg orbit
+  float chopFacet = clamp((1.0 - wn.y) * 3.6 + reflSample.waveFacing * 1.15, 0.0, 1.0);
   float chopMod = 0.78 + 0.32 * chopFacet;
-  float oceanObjFloor = mix(0.08, 0.42, reflSample.clarity);
-  float canyonObjFloor = mix(0.05, 0.32, reflSample.clarity);
+  float oceanObjFloor = mix(0.10, 0.44, reflSample.clarity);
+  float canyonObjFloor = mix(0.06, 0.32, reflSample.clarity);
   float objFloor = mix(oceanObjFloor, canyonObjFloor, biomeMix);
   float objCap = mix(0.56, 0.38, biomeMix);
   float objW = clamp(max(physFresnel * mix(1.10, 0.90, biomeMix), objFloor) * chopMod * uWaterReflParams.x, 0.0, objCap);
@@ -507,6 +541,81 @@ const REFL_PROXY_FRAG = `
   }
 `;
 
+const REFL_BLUR_VERT = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+/**
+ * Shared 1-program height-aware anisotropic Gaussian/Kawase reflection blur (`water-refl-blur-v1`):
+ * - Pass 0 (`uBlurAxis = (dx, dy)`): 9-tap anisotropic downsample Sharp -> Mid (2x vertical bias)
+ * - Pass 1 (`uBlurAxis = (dx, 0)`): 9-tap horizontal Gaussian Mid -> FarTmp
+ * - Pass 2 (`uBlurAxis = (0, dy)`): 9-tap vertical Gaussian FarTmp -> Far (wide vertical water stretch)
+ * Low waterline contact bases (`a < 0.28`) are rejected from bleeding dark halos into higher/sky neighbors,
+ * while Alpha carries neighborhood height so `oceanMat` stays crisp near bases and melts high/distant tips.
+ */
+const REFL_BLUR_FRAG = `
+  uniform sampler2D uBlurSrc;
+  uniform vec2 uBlurAxis;
+  uniform float uBlurCross;
+  varying vec2 vUv;
+
+  void main() {
+    vec4 center = texture2D(uBlurSrc, vUv);
+    vec3 colSum = center.rgb * 0.22;
+    float colW = 0.22;
+    float alphaSum = center.a * 0.22;
+    float alphaW = 0.22;
+
+    float centerBase = smoothstep(0.32, 0.14, center.a);
+    if (uBlurCross > 0.5) {
+      // Anisotropic 9-tap Kawase downsample (stronger vertically than horizontally)
+      vec2 offs[8];
+      offs[0] = vec2(-uBlurAxis.x, -uBlurAxis.y);
+      offs[1] = vec2( uBlurAxis.x, -uBlurAxis.y);
+      offs[2] = vec2(-uBlurAxis.x,  uBlurAxis.y);
+      offs[3] = vec2( uBlurAxis.x,  uBlurAxis.y);
+      offs[4] = vec2(0.0, -uBlurAxis.y * 1.65);
+      offs[5] = vec2(0.0,  uBlurAxis.y * 1.65);
+      offs[6] = vec2(-uBlurAxis.x * 1.35, 0.0);
+      offs[7] = vec2( uBlurAxis.x * 1.35, 0.0);
+      for (int i = 0; i < 8; i++) {
+        vec4 t = texture2D(uBlurSrc, clamp(vUv + offs[i], vec2(0.004), vec2(0.996)));
+        float baseW = i < 4 ? 0.11 : (i < 6 ? 0.12 : 0.06);
+        float hGuard = smoothstep(0.10, 0.34, t.a);
+        float wRgb = baseW * mix(hGuard, 1.0, centerBase);
+        colSum += t.rgb * wRgb;
+        colW += wRgb;
+        alphaSum += t.a * baseW;
+        alphaW += baseW;
+      }
+    } else {
+      // Separable 9-tap Gaussian (weights normalized over [-4..+4])
+      float gw[4];
+      gw[0] = 0.194;
+      gw[1] = 0.121;
+      gw[2] = 0.054;
+      gw[3] = 0.018;
+      for (int i = 0; i < 4; i++) {
+        vec2 d = uBlurAxis * float(i + 1);
+        vec4 tp = texture2D(uBlurSrc, clamp(vUv + d, vec2(0.004), vec2(0.996)));
+        vec4 tn = texture2D(uBlurSrc, clamp(vUv - d, vec2(0.004), vec2(0.996)));
+        float wp = gw[i] * mix(smoothstep(0.10, 0.34, tp.a), 1.0, centerBase);
+        float wn = gw[i] * mix(smoothstep(0.10, 0.34, tn.a), 1.0, centerBase);
+        colSum += tp.rgb * wp + tn.rgb * wn;
+        colW += wp + wn;
+        alphaSum += (tp.a + tn.a) * gw[i];
+        alphaW += 2.0 * gw[i];
+      }
+    }
+
+    gl_FragColor = vec4(colSum / max(colW, 1e-4), alphaSum / max(alphaW, 1e-4));
+  }
+`;
+
 function createFallbackReflTexture() {
   const data = new Uint8Array([92, 134, 176, 255]);
   const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
@@ -517,18 +626,41 @@ function createFallbackReflTexture() {
   return tex;
 }
 
-function createPlanarRenderTarget(width, height) {
+function createPlanarRenderTarget(width, height, withDepth = true) {
   const rt = new THREE.WebGLRenderTarget(width, height, {
     type: THREE.UnsignedByteType,
     format: THREE.RGBAFormat,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
-    depthBuffer: true,
+    depthBuffer: withDepth,
     stencilBuffer: false,
     samples: 0,
   });
   rt.texture.generateMipmaps = false;
   return rt;
+}
+
+function createBlurPassQuad() {
+  const blurScene = new THREE.Scene();
+  const blurCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const blurGeo = new THREE.PlaneGeometry(2, 2);
+  const blurUniforms = {
+    uBlurSrc: { value: null },
+    uBlurAxis: { value: new THREE.Vector2(0, 0) },
+    uBlurCross: { value: 1.0 },
+  };
+  const blurMat = new THREE.ShaderMaterial({
+    uniforms: blurUniforms,
+    vertexShader: REFL_BLUR_VERT,
+    fragmentShader: REFL_BLUR_FRAG,
+    depthTest: false,
+    depthWrite: false,
+  });
+  blurMat.customProgramCacheKey = () => 'water-refl-blur-v1';
+  const blurMesh = new THREE.Mesh(blurGeo, blurMat);
+  blurMesh.frustumCulled = false;
+  blurScene.add(blurMesh);
+  return { blurScene, blurCam, blurGeo, blurMat, blurUniforms };
 }
 
 function countGeoTriangles(geo) {
@@ -650,9 +782,12 @@ function syncEnemyReflInstances(arenas, enemyInst, waterY) {
 export function createWaterReflectionSystem({ renderer, skyMat = null, settings = null }) {
   const fallbackTex = createFallbackReflTexture();
   SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = fallbackTex;
+  SHARED_WATER_REFL_UNIFORMS.uWaterReflMidMap.value = fallbackTex;
+  SHARED_WATER_REFL_UNIFORMS.uWaterReflFarMap.value = fallbackTex;
 
   const reflectionScene = new THREE.Scene();
   const reflCamera = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 620);
+  const blurPass = createBlurPassQuad();
 
   const proxyUniforms = {
     uWaterY: { value: 0.0 },
@@ -721,6 +856,9 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   let activeLevelAttached = 0;
   let activeSpec = resolveWaterReflectionSpec(settings);
   let renderTarget = null;
+  let blurMidRT = null;
+  let blurFarTmpRT = null;
+  let blurFarRT = null;
   let framesSinceRender = 0;
   let needsInitialRender = true;
   let lastWaterY = 0;
@@ -738,13 +876,27 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     debug: false,
   };
 
+  function disposeRenderTargets() {
+    if (renderTarget) renderTarget.dispose();
+    if (blurMidRT) blurMidRT.dispose();
+    if (blurFarTmpRT) blurFarTmpRT.dispose();
+    if (blurFarRT) blurFarRT.dispose();
+    renderTarget = null;
+    blurMidRT = null;
+    blurFarTmpRT = null;
+    blurFarRT = null;
+  }
+
+  function bindRenderTargetUniforms() {
+    SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = renderTarget ? renderTarget.texture : fallbackTex;
+    SHARED_WATER_REFL_UNIFORMS.uWaterReflMidMap.value = blurMidRT ? blurMidRT.texture : fallbackTex;
+    SHARED_WATER_REFL_UNIFORMS.uWaterReflFarMap.value = blurFarRT ? blurFarRT.texture : fallbackTex;
+  }
+
   function ensureRenderTarget(spec) {
     if (!spec.planar) {
-      if (renderTarget) {
-        renderTarget.dispose();
-        renderTarget = null;
-      }
-      SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = fallbackTex;
+      disposeRenderTargets();
+      bindRenderTargetUniforms();
       SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.y = 0.0;
       stats.planarActive = false;
       stats.lastDrawCalls = 0;
@@ -754,15 +906,23 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       return;
     }
     if (renderTarget && renderTarget.width === spec.width && renderTarget.height === spec.height) {
-      SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = renderTarget.texture;
+      bindRenderTargetUniforms();
       SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel.value.set(1 / spec.width, 1 / spec.height);
       return;
     }
-    if (renderTarget) renderTarget.dispose();
-    renderTarget = createPlanarRenderTarget(spec.width, spec.height);
-    SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = renderTarget.texture;
+    disposeRenderTargets();
+    const midW = Math.max(32, spec.width >> 1);
+    const midH = Math.max(18, spec.height >> 1);
+    const farW = Math.max(16, spec.width >> 2);
+    const farH = Math.max(9, spec.height >> 2);
+    renderTarget = createPlanarRenderTarget(spec.width, spec.height, true);
+    blurMidRT = createPlanarRenderTarget(midW, midH, false);
+    blurFarTmpRT = createPlanarRenderTarget(farW, farH, false);
+    blurFarRT = createPlanarRenderTarget(farW, farH, false);
+    bindRenderTargetUniforms();
     SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel.value.set(1 / spec.width, 1 / spec.height);
-    stats.vramKB = Math.round((spec.width * spec.height * 6) / 1024);
+    const totalBytes = spec.width * spec.height * 6 + midW * midH * 4 + farW * farH * 8;
+    stats.vramKB = Math.round(totalBytes / 1024);
     needsInitialRender = true;
   }
 
@@ -946,6 +1106,31 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     return { drawCalls, triangles };
   }
 
+  function runBlurPyramid() {
+    if (!blurMidRT || !blurFarTmpRT || !blurFarRT) return;
+    const bu = blurPass.blurUniforms;
+    // Pass 1: Sharp (W x H) -> Mid (W/2 x H/2), height-aware anisotropic Kawase (2x vertical bias)
+    bu.uBlurSrc.value = renderTarget.texture;
+    bu.uBlurAxis.value.set(1.25 / renderTarget.width, 2.5 / renderTarget.height);
+    bu.uBlurCross.value = 1.0;
+    renderer.setRenderTarget?.(blurMidRT);
+    renderer.render?.(blurPass.blurScene, blurPass.blurCam);
+
+    // Pass 2: Mid (W/2 x H/2) -> FarTmp (W/4 x H/4), separable 9-tap horizontal Gaussian
+    bu.uBlurSrc.value = blurMidRT.texture;
+    bu.uBlurAxis.value.set(1.35 / blurMidRT.width, 0.0);
+    bu.uBlurCross.value = 0.0;
+    renderer.setRenderTarget?.(blurFarTmpRT);
+    renderer.render?.(blurPass.blurScene, blurPass.blurCam);
+
+    // Pass 3: FarTmp (W/4 x H/4) -> Far (W/4 x H/4), separable 9-tap vertical Gaussian (wide water stretch)
+    bu.uBlurSrc.value = blurFarTmpRT.texture;
+    bu.uBlurAxis.value.set(0.0, 1.55 / blurFarTmpRT.height);
+    bu.uBlurCross.value = 0.0;
+    renderer.setRenderTarget?.(blurFarRT);
+    renderer.render?.(blurPass.blurScene, blurPass.blurCam);
+  }
+
   function renderPlanarPass({
     camera,
     state,
@@ -989,6 +1174,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     renderer.setRenderTarget?.(renderTarget);
     renderer.clear?.(true, true, false);
     renderer.render?.(reflectionScene, reflCamera);
+    runBlurPyramid();
     renderer.setRenderTarget?.(prevTarget);
     renderer.autoClear = prevAutoClear;
 
@@ -999,8 +1185,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.y = 1.0;
 
     stats.planarActive = true;
-    stats.lastDrawCalls = secCounts.drawCalls + dynCounts.drawCalls;
-    stats.lastTriangles = secCounts.triangles + dynCounts.triangles;
+    stats.lastDrawCalls = secCounts.drawCalls + dynCounts.drawCalls + 3;
+    stats.lastTriangles = secCounts.triangles + dynCounts.triangles + 6;
     stats.lastPassMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
     needsInitialRender = false;
   }
@@ -1051,12 +1237,12 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   }
 
   function dispose() {
-    if (renderTarget) {
-      renderTarget.dispose();
-      renderTarget = null;
-    }
+    disposeRenderTargets();
+    bindRenderTargetUniforms();
     fallbackTex.dispose();
     proxyMat.dispose();
+    blurPass.blurGeo.dispose();
+    blurPass.blurMat.dispose();
     reflSkyMesh?.geometry?.dispose?.();
     ironGeo.dispose();
     goliathGeo.dispose();
@@ -1079,8 +1265,14 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     dispose,
     compileTargets: [],
     getStats: () => ({ ...stats }),
-    getRenderTargets: () =>
-      renderTarget ? [{ name: 'water_planar_refl', rt: renderTarget, role: 'scene_3d' }] : [],
-    getDebugState: () => ({ reflectionScene, reflCamera, renderTarget }),
+    getRenderTargets: () => {
+      if (!renderTarget) return [];
+      const list = [{ name: 'water_planar_refl', rt: renderTarget, role: 'scene_3d' }];
+      if (blurMidRT) list.push({ name: 'water_planar_refl_mid', rt: blurMidRT, role: 'postfx_2d' });
+      if (blurFarTmpRT) list.push({ name: 'water_planar_refl_far_tmp', rt: blurFarTmpRT, role: 'postfx_2d' });
+      if (blurFarRT) list.push({ name: 'water_planar_refl_far', rt: blurFarRT, role: 'postfx_2d' });
+      return list;
+    },
+    getDebugState: () => ({ reflectionScene, reflCamera, renderTarget, blurMidRT, blurFarRT }),
   };
 }
