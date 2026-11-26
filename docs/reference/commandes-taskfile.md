@@ -77,6 +77,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task perf:boot:adb` | Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB |
 | `task perf:adb` | Profiler en direct sur Android connecté via ADB (`--browser`, `--socket` optionnels) |
 | `task perf:matrix` | Matrice complète Android + archivage SQLite + export docs anonymisé |
+| `task perf:matrix:desktop` | Matrice complète Workstation Vulkan local (`5` presets × `6` stages) + archivage SQLite + export docs |
 | `task perf:archive` | Archiver un `RUN_DIR` existant dans `benchmarks/` et exporter vers `docs/` |
 | `task perf:db:rebuild` | Reconstruire `benchmarks/benchmarks.sqlite` et `benchmarks-history.json` |
 | `task perf:db:status` | Afficher le résumé SQLite des campagnes archivées |

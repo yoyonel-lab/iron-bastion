@@ -93,8 +93,14 @@ Paramètres URL disponibles en direct après `task play` :
 ### Sondes visuelles, audit VRAM & contrôles formels WebGL2 (`probe:*`, `audit:vram`)
 
 ```sh
-# Audit & Verrou GPU/VRAM par preset (MOBILE..ULTRA : RenderTargets, Textures, Géométries, 0 gaspillage, 0 leak F6)
-task audit:vram
+# Audit & Verrou GPU/VRAM par preset (MOBILE..ULTRA) + sweep 6 stages (S1–S3 + 3 Boss, shaders, 0 VBO mort, 0 leak F6)
+task audit:gpu
+
+# Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
+task perf:matrix:desktop
+
+# Sonde Global Illumination précalculée (Ambient Cube 3D, PMREM biome, rampe continue & ?giDebug=2)
+task probe:gi
 
 # Sonde Ambient Occlusion (Off / Full / Debug sur S1–S3 + 3 Boss, stats bake & Contact AO)
 task probe:ao
@@ -115,8 +121,9 @@ task probe:shadow-inspector
 task perf:shadow-cache
 task perf:shadow-cache:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
 
-# Lancer le jeu directement en vues debug (Shadow Inspector F6, AO, Réflexions / Pénétration Eau)
+# Lancer le jeu directement en vues debug (Shadow Inspector F6, GI Probes, AO, Réflexions / Pénétration Eau)
 task play:shadow-debug
+task play:gi
 task play:ao
 task play:water-reflections
 task play:water-penetration

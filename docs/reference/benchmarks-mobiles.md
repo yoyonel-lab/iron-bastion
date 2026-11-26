@@ -3,9 +3,13 @@ aside: false
 pageClass: wide-benchmarks
 ---
 
-# Référence : Benchmarks Mobiles & Historique (`Redmi Note 13 Pro+ 5G`)
+# Référence : Benchmarks Multi-Plateformes & Historique
 
-Tableau de bord interactif des campagnes de profiling Android exécutées sur smartphone réel via ADB + Brave/Chrome CDP (scénario standardisé [iron-bastion-matrix-auto.json](../../benchmarks/scenarios/iron-bastion-matrix-auto.json) piloté par **6 cuts replay 100 % humains** de `12–15 s` — vraies interactions joueur, explosions, débris, barrel rolls et combats Boss, `godMode: false`).
+Tableau de bord interactif consolidant **tout l'historique des campagnes de profiling** exécutées sur matériel réel (sans mock) :
+- **Smartphone Android (`Redmi Note 13 Pro+ 5G`, `23090RA98G`, `Mali-G610 MC4`, 120 Hz)** via ADB + Brave/Chrome CDP (`task perf:matrix`),
+- **Workstation Desktop (`Linux`, `Intel Iris Xe Vulkan`, 60 Hz)** via Chromium WebGL2 Vulkan (`task perf:matrix:desktop`).
+
+Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-matrix-auto.json](../../benchmarks/scenarios/iron-bastion-matrix-auto.json) (**5 presets `MOBILE..ULTRA` × 6 cuts replay 100 % humains**, `godMode: false`) et le même schéma canonique `profile.v1.json` (`1.0.0`). Le tableau de bord permet de filtrer par **plateforme**, **scénario**, **stage**, **métrique** (`FPS`, `1% Low`, `Frame ms`, `CPU`, `Draw Calls`, `Tris`, `Audio`, `Heap`, `PSS`, `Trace GPU /s` normalisé) et d'afficher/masquer les **5 presets simultanément** sur toute la chronologie.
 
 ### Cuts Replay de Référence (`BENCHMARK_REPLAY_CUTS` — [src/app/debugApi.js](../../src/app/debugApi.js))
 
@@ -41,6 +45,17 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 | Post-Ombres Portées Statiques `355 m` + Boss Low-Poly `1` DC + Poisson IGN (`2026-11-24`) | **108.8–119.9** (`59.5–119.0`) | `8.34–9.19 ms` | `0.41–1.25 / 0.22–0.66 / 2.63–4.28` | `66–191` / `11k–115k` | `588×264` (`+0.06 ms` MOBILE 1-tap, `+0.72 ms` BALANCED 4-taps IGN, `ULTRA gpuTotal +2.83 %`) |
 | Post-Gouvernance GPU Lots 1–3 (`0` dup GLSL, S3 `-50 %` tris, Cascade, Boa `-64` DC, IBL `64×64`) (`2026-11-26`) | **109.3–119.1** (`40.2–117.6`) | `8.39–9.15 ms` | `0.52–0.92 / 0.32–0.56 / 2.30–3.57` | `50–131` / `10k–59k` | `588×264` (`VRAM 19.03→12.72 MB -33.2 %`, `Boss 3 90 DC 1%L 117.6`, `PERF S3 73.8→102.9 FPS`, `gpuWebGL -15.6 %/s`) |
 | Post-Audio Lifecycle Hardening (5 bugs, `prebaked=0`, `0` deadlock `120 s`, `audio_budget`) (`2026-11-26`) | **106.0–118.8** (`40.0–60.2`) | `8.42–9.43 ms` | `0.53–1.04 / 0.33–0.61 / 2.30–3.73` | `50–131` / `10k–59k` | `588×264` (`30/30` running, `audioDropped 28→10 -64.3 %`, `prebaked 0 B` live, `BALANCED S3 91.1`, `RSS 378.6 MB`) |
+| Post-GI Continue + Rationalisation GPU (`105→76` progs `-27.6 %`, `-287 KB` VBO, 0 onglet orphelin) (`2026-11-26`) | **99.0–119.3** (`40.0–117.6`) | `8.38–10.10 ms` | `0.57–0.87 / 0.35–0.60 / 2.34–3.68` | `50–130` / `10k–59k` | `588×264` (`MOBILE 1%L 72.6 (+47.6 %)`, `BALANCED 94.9`, `HIGH 81.2`, `gpuWebGL -27.7 %/s`, `VRAM boot 12.46 MB`) |
+
+## Relevés Empiriques Workstation (`Linux` — `Intel Iris Xe Vulkan`, `1280×720`, VSync `60 Hz`)
+
+| Preset (`task perf:matrix:desktop`, 6 cuts humains) | FPS (`1% low`) | Frame | Sim / Prep / Sub (ms) | GPU Scene / Bloom / Grade (ms) | Calls / Tris | Résolution interne |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`MOBILE`** | **60.1** (`59.5`) | `16.6 ms` | `1.6 / 0.5 / 3.1` | `2.04–4.54 / — / 0.65–0.79` | `58–126` / `10k–59k` | `832×468` |
+| **`PERFORMANCE`** | **60.2** (`59.5`) | `16.6 ms` | `1.6 / 0.4 / 3.1` | `2.26–4.08 / 0.54–0.97 / 0.72–0.85` | `71–139` / `10k–59k` | `832×468` |
+| **`BALANCED`** | **60.1** (`59.5`) | `16.6 ms` | `1.6 / 0.8 / 2.8` | `2.95–5.08 / — / 0.84–1.13` | `59–129` / `10k–59k` | `832×468–1024×576` |
+| **`HIGH`** | **60.1** (`59.5`) | `16.6 ms` | `1.6 / 1.0 / 3.0` | `3.12–4.40 / 0.44–0.92 / 0.68–1.11` | `72–142` / `10k–59k` | `832×468–1152×648` |
+| **`ULTRA`** | **59.8** (`59.5`) | `16.7 ms` | `1.6 / 1.1 / 3.1` | `4.11–6.09 / 1.24–2.16 / 0.58–0.88` | `72–142` / `10k–59k` | `1088×612–1472×828` |
 
 ### Observations sur les presets sur smartphone
 
