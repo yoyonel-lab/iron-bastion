@@ -465,6 +465,14 @@ export function createEnvironment(scene, renderer, textures, settings) {
           landCol = mix(landCol, meadowRim, smoothstep(riverHalfW + 14.0, riverHalfW + 1.0, bankDist) * 0.62);
           landCol = mix(landCol, amazonSoil, earthPatch * 0.42 + wnGlint.x * 0.12);
           landCol = mix(landCol, amazonSoil * 1.04, mudRim * 0.72);
+          // Progressive wet-shore sand band: capillary darkening + damp sky/canopy sheen fading into dry bank
+          float shoreNoise = sin(zWorld * 0.42 + vOceanWorldPos.x * 0.65) * 0.35
+            + cos(zWorld * 0.85 - vOceanWorldPos.x * 0.50) * 0.18;
+          float wetShoreBand = (1.0 - smoothstep(riverHalfW + 0.1, riverHalfW + 3.2, bankDist + shoreNoise))
+            * smoothstep(riverHalfW - 1.3, riverHalfW + 0.3, bankDist + shoreNoise);
+          landCol *= mix(1.0, 0.62, wetShoreBand);
+          float wetSheen = wetShoreBand * clamp(0.14 + 0.24 * evalWaterFresnel(ndotv, 0.28), 0.0, 0.32);
+          landCol = mix(landCol, reflEnv * 0.92, wetSheen);
           vec3 jungleSurface = mix(riverCol, landCol, landMask) * mix(0.46, 1.0, oceanStaticShadowCached);
           baseWater = mix(baseWater, jungleSurface, uJungleMix);
           sparkle *= (1.0 - jungleLandMask);

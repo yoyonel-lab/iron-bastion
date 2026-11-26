@@ -149,9 +149,9 @@ const COLLAR_FRAG = `
     float downBoost = max(0.0, vDownstreamBias) * uCurrentStretch * 0.22;
     float rEff = clamp(vUv.y + edgeJitter - downBoost, 0.0, 1.25);
 
-    // 1. Translucent turquoise shallow-water halo around obstacle base
+    // 1. Translucent shallow-water halo around obstacle base with softened inner contact ramp
     float outerFade = 1.0 - smoothstep(0.42, 0.98, rEff);
-    float innerSoft = smoothstep(0.0, 0.08, vUv.y);
+    float innerSoft = smoothstep(0.0, 0.16, vUv.y);
     float shallowMask = outerFade * (0.55 + 0.45 * fWorld.b) * uShallowStrength;
 
     // 2. Concentric animated breaking wave rings + lacy shoreline impact rim
@@ -165,11 +165,11 @@ const COLLAR_FRAG = `
 
     vec3 col = mix(uShallowColor, uFoamColor, smoothstep(0.12, 0.65, foamMask));
     // Subtle inner waterline ambient occlusion grounding obstacles into the water surface
-    float waterlineAo = mix(0.68, 1.0, smoothstep(0.0, 0.24, vUv.y));
-    col *= mix(waterlineAo, 1.0, foamMask * 0.55);
+    float waterlineAo = mix(0.62, 1.0, smoothstep(0.0, 0.28, vUv.y));
+    col *= mix(waterlineAo, 1.0, foamMask * 0.52);
     float collarShadow = evalStaticShadowFactor(vWorldPos, vec3(0.0, 1.0, 0.0), vHorizonDist);
     col *= mix(0.55, 1.0, collarShadow);
-    float alpha = clamp((shallowMask * 0.52 + foamMask * 0.92) * uBaseOpacity * (0.45 + 0.55 * innerSoft), 0.0, 0.94);
+    float alpha = clamp((shallowMask * 0.52 + foamMask * 0.92) * uBaseOpacity * (0.38 + 0.62 * innerSoft), 0.0, 0.94);
     if (alpha <= 0.008) discard;
 
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);

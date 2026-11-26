@@ -495,12 +495,12 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
 
   const riverFoamMat = createWaterCollarMaterial({
     foamTex,
-    foamColor: 0xd0ecee,
-    shallowColor: 0x106c64,
+    foamColor: 0xf0e3cc,
+    shallowColor: 0x5c4128,
     surgeSpeed: 3.1,
     currentStretch: 0.65,
-    shallowStrength: 0.96,
-    opacity: 0.94,
+    shallowStrength: 0.86,
+    opacity: 0.92,
   });
 
   const makeFoliageMat = (color, roughness = 0.84, emissive = 0x09220c) =>

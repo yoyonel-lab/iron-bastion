@@ -355,6 +355,9 @@ test('waterline wetness uniforms sync across S1/S2/S3 water planes and isolate s
   assert.equal(mats.jungleMossRockMat.userData.wetnessWeightUniform?.value, 1.0);
   assert.equal(mats.jungleCanopyMidMat.userData.wetnessWeightUniform?.value, 0.0);
   assert.equal(mats.jungleGrassMat.userData.wetnessWeightUniform?.value, 0.0);
+  // S2 canyon river foam matches warm ochre-cream turbid river rather than cyan
+  assert.ok(mats.riverFoamMat.uniforms.uFoamColor.value.r > mats.riverFoamMat.uniforms.uFoamColor.value.b);
+  assert.ok(mats.riverFoamMat.uniforms.uShallowColor.value.r > mats.riverFoamMat.uniforms.uShallowColor.value.b);
 
   const arwing = createArwingRig(textures);
   let arwingWetFound = false;
