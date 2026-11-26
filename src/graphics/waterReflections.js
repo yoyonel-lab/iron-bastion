@@ -676,7 +676,8 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     const rawBatches = rec.sceneryList?.shadowBatches || [];
     for (let i = 0; i < rawBatches.length; i++) {
       const src = rawBatches[i];
-      const mergedGeo = buildMergedReflectionGeometry(src.templateGroup, { skipMaterials: rec.skipMaterials });
+      const reflSource = src.reflectionTemplateGroup || src.templateGroup;
+      const mergedGeo = buildMergedReflectionGeometry(reflSource, { skipMaterials: rec.skipMaterials });
       if (!mergedGeo) continue;
       const maxCount = Math.max(1, src.slots?.length || src.capacity || 1);
       const inst = new THREE.InstancedMesh(mergedGeo, proxyMat, maxCount);

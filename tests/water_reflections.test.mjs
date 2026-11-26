@@ -256,6 +256,11 @@ test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-r
   refl.update({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight });
   assert.equal(SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.x, 14.0);
   assert.equal(refl.getStats().planarActive, true);
+  // S3 low-poly reflectionTemplateGroup proxies keep planar reflection triangles far below raw jungle geometry
+  assert.ok(
+    refl.getStats().lastTriangles > 1000 && refl.getStats().lastTriangles < 30000,
+    `Expected S3 low-poly reflection proxy budget <30k tris, got ${refl.getStats().lastTriangles}`
+  );
 
   refl.setDebug(true);
   assert.equal(SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.y, 1.0);

@@ -11,6 +11,7 @@ const DOC_CHECKS = [
   { path: 'explanation/static-shadows', mermaidCards: 3, images: 24 },
   { path: 'explanation/gpu-cache-texture-et-methodologie-bench', mermaidCards: 1, images: 3 },
   { path: 'explanation/hydrodynamique-eau-sillages-splashes', mermaidCards: 1, images: 10, canvases: 6 },
+  { path: 'explanation/reflexions-eau-s3-optimisation', mermaidCards: 1, images: 8 },
   { path: 'explanation/memoire-et-pools', mermaidCards: 1 },
   { path: 'explanation/cartographie-spatiotemporelle', mermaidCards: 2 },
   { path: 'explanation/machine-a-etats-fsm', images: 4 },

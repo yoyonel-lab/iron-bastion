@@ -173,7 +173,7 @@ Routée par `SIM_EVENT.AUDIO_WATER_SPLASH` → [AudioEngine.js](../../src/audio/
 | Système | Pool / Géométrie | Draw Calls (Actif / Repos) | Fichier |
 | :--- | :---: | :---: | :--- |
 | Surface Eau GGX | 1 mesh `920×920` | `1` / `1` | [environment.js](../../src/graphics/environment.js) |
-| Réflexions Planaires | RT `256×144..384×216` + proxies lazy | `3–11` (`BALANCED` 1f/2, `HIGH`/`ULTRA`) / `0` (`MOBILE`/`PERF`) | [waterReflections.js](../../src/graphics/waterReflections.js) |
+| Réflexions Planaires | RT `256×144..384×216` + proxies lazy low-poly S3 ([étude A/B](./reflexions-eau-s3-optimisation)) | `3–11` (`BALANCED` 1f/2, `HIGH`/`ULTRA`) / `0` (`MOBILE`/`PERF`) | [waterReflections.js](../../src/graphics/waterReflections.js) |
 | Pénétration & Réfraction | Stencil 1-bit + `12` slots débris + Rooster-Tail | `1–4` en immersion / `0` au repos | [waterPenetration.js](../../src/graphics/waterPenetration.js) |
 | Colliers d'écume | Instanciés par décor + boss | `+0` sur batches instanciés | [waterShaders.js](../../src/graphics/waterShaders.js) |
 | V-Wake Arwing | Double ruban paramétrique | `1` / `0` | [waterVfx.js](../../src/graphics/waterVfx.js) |

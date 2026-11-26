@@ -852,13 +852,135 @@ function spawnSideRow(count, placeFn) {
   }
 }
 
+/**
+ * Lightweight silhouette-matched planar water reflection proxy for `createJungleBank`
+ * (~240 tris vs 2,712 tris): replaces 42 swept-airfoil palm fronds and detail-1 icosahedra
+ * with detail-0 canopy volumes at identical coordinates and colors (invisible delta at 320x180).
+ */
+export function createJungleBankReflectionProxy(mats, variant = 0, outerTerrain = false) {
+  const {
+    jungleCanopyDeepMat,
+    jungleCanopyMidMat,
+    jungleCanopySunMat,
+    jungleTrunkMat,
+    jungleEarthMat,
+    jungleGrassMat,
+  } = mats;
+  const g = new THREE.Group();
+  const sideBias = variant % 2 === 0 ? 1 : -1;
+  const hScale = 1.0 + (variant % 3) * 0.2;
+
+  const palmTrunkGeo = new THREE.CylinderGeometry(0.24, 0.48, 12.5 * hScale, 4, 1, true);
+  const kapokTrunkGeo = new THREE.CylinderGeometry(0.68, 1.45, 17.5 * hScale, 5, 1, true);
+  const umbrellaGeo = new THREE.IcosahedronGeometry(6.8, 0);
+  umbrellaGeo.scale(1.55, 0.38, 1.45);
+  const bushGeo = new THREE.IcosahedronGeometry(5.2, 0);
+  bushGeo.scale(1.3, 0.56, 1.35);
+  const palmCrownGeo = new THREE.IcosahedronGeometry(4.2, 0);
+  palmCrownGeo.scale(1.22, 0.28, 1.22);
+
+  if (outerTerrain && jungleEarthMat && jungleGrassMat) {
+    const hillGeo = new THREE.IcosahedronGeometry(9.5, 0);
+    hillGeo.scale(2.4, 0.32, 2.1);
+    g.add(mergeStaticParts([[hillGeo, [sideBias * 2.0, -0.4, 0]]], jungleEarthMat));
+    g.add(mergeStaticParts([[hillGeo, [sideBias * 1.5, 0.15, -1.2]]], jungleGrassMat));
+  }
+
+  g.add(
+    mergeStaticParts(
+      [
+        [kapokTrunkGeo, [sideBias * 2.2, 8.5 * hScale, -1.5]],
+        [palmTrunkGeo, [-sideBias * 4.2, 5.8 * hScale, 2.2], [0.12, 0, -0.18 * sideBias]],
+        [palmTrunkGeo, [-sideBias * 2.5, 5.2 * hScale, -4.8], [-0.1, 0, -0.14 * sideBias]],
+      ],
+      jungleTrunkMat
+    )
+  );
+  g.add(
+    mergeStaticParts(
+      [
+        [bushGeo, [0, 2.0, 0]],
+        [bushGeo, [-sideBias * 3.0, 1.7, -4.5]],
+        [bushGeo, [sideBias * 2.8, 2.1, 4.5]],
+        [umbrellaGeo, [sideBias * 2.0, 11.2 * hScale, -1.5]],
+        [palmCrownGeo, [-sideBias * 5.2, 11.4 * hScale, 2.8]],
+      ],
+      jungleCanopyDeepMat
+    )
+  );
+  g.add(
+    mergeStaticParts(
+      [
+        [umbrellaGeo, [sideBias * 2.2, 15.6 * hScale, -1.6]],
+        [bushGeo, [-sideBias * 3.2, 3.6, 1.2]],
+        [palmCrownGeo, [-sideBias * 3.3, 10.2 * hScale, -5.2]],
+      ],
+      jungleCanopyMidMat
+    )
+  );
+  g.add(
+    mergeStaticParts(
+      [
+        [umbrellaGeo, [sideBias * 2.2, 17.5 * hScale, -1.6]],
+        [palmCrownGeo, [-sideBias * 5.2, 11.8 * hScale, 2.8], [0, 0, 0], [0.76, 0.76, 0.76]],
+      ],
+      jungleCanopySunMat
+    )
+  );
+  freezeStaticMatrices(g);
+  return g;
+}
+
+/**
+ * Lightweight silhouette-matched planar water reflection proxy for `createJungleIslet`
+ * (~130 tris vs 1,578 tris).
+ */
+export function createJungleIsletReflectionProxy(mats, variant = 0) {
+  const { jungleCanopyDeepMat, jungleCanopyMidMat, jungleTrunkMat, jungleEarthMat, jungleGrassMat } = mats;
+  const g = new THREE.Group();
+  const earthGeo = new THREE.CylinderGeometry(4.4, 6.0, 1.35, 6, 1);
+  const bushGeo = new THREE.IcosahedronGeometry(2.6, 0);
+  bushGeo.scale(1.25, 0.62, 1.25);
+  const trunkGeo = new THREE.CylinderGeometry(0.22, 0.46, 9.6 + (variant % 2) * 2.5, 4, 1, true);
+  const crownGeo = new THREE.IcosahedronGeometry(3.4, 0);
+  crownGeo.scale(1.18, 0.28, 1.18);
+
+  if (jungleEarthMat) g.add(mergeStaticParts([[earthGeo, [0, 0.48, 0]]], jungleEarthMat));
+  g.add(mergeStaticParts([[trunkGeo, [0.3, 4.8, -0.2], [0.06, 0, -0.1]]], jungleTrunkMat));
+  g.add(
+    mergeStaticParts(
+      [
+        [bushGeo, [-1.5, 1.9, 0.8]],
+        [bushGeo, [1.6, 1.8, -0.9]],
+        [crownGeo, [0.8, 9.6, -0.2]],
+      ],
+      jungleCanopyDeepMat
+    )
+  );
+  g.add(mergeStaticParts([[bushGeo, [0, 2.5, 0]]], jungleGrassMat || jungleCanopyMidMat));
+  freezeStaticMatrices(g);
+  return g;
+}
+
 function registerJungleLodBatches(lodSys, mats) {
+  const innerBatches = [0, 1].map((v) => {
+    const batch = lodSys.registerInstancedGroup(createJungleBank(mats, v, false), 12);
+    batch.reflectionTemplateGroup = createJungleBankReflectionProxy(mats, v, false);
+    return batch;
+  });
+  const outerBatches = [1, 2].map((v) => {
+    const batch = lodSys.registerInstancedGroup(createJungleBank(mats, v, true), 6);
+    batch.reflectionTemplateGroup = createJungleBankReflectionProxy(mats, v, true);
+    return batch;
+  });
+  const isletBatch = lodSys.registerInstancedGroup(createJungleIslet(mats, 0), 5);
+  isletBatch.reflectionTemplateGroup = createJungleIsletReflectionProxy(mats, 0);
   return {
-    innerBatches: [0, 1].map((v) => lodSys.registerInstancedGroup(createJungleBank(mats, v, false), 12)),
-    outerBatches: [1, 2].map((v) => lodSys.registerInstancedGroup(createJungleBank(mats, v, true), 6)),
+    innerBatches,
+    outerBatches,
     carbetBatch: lodSys.registerInstancedGroup(createRiversideCarbet(mats, 0), 6),
     raftBatches: [0, 1].map((v) => lodSys.registerInstancedGroup(createRiverRaft(mats, v), 3)),
-    isletBatch: lodSys.registerInstancedGroup(createJungleIslet(mats, 0), 5),
+    isletBatch,
     snagBatch: lodSys.registerInstancedGroup(createFloodedSnags(mats, 0), 5),
     archBatch: lodSys.registerHeroHorizonGroup(createJungleArch(mats), 2),
   };
