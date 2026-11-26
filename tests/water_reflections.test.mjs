@@ -19,7 +19,11 @@ import {
 } from '../src/graphics/waterReflections.js';
 import { auditGpuResources } from '../src/graphics/vramAudit.js';
 import { buildTextures } from '../src/graphics/textures.js';
-import { createMaterialLibrary } from '../src/graphics/materials.js';
+import {
+  SHARED_WATERLINE_UNIFORMS,
+  syncWaterlineUniforms,
+  createMaterialLibrary,
+} from '../src/graphics/materials.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
@@ -335,4 +339,28 @@ test('encodeReflectionHeightAlpha and decodeReflectionContact preserve contact-h
   const cGrazing = decodeReflectionContact(aLow, 0.18);
   const cSteep = decodeReflectionContact(aLow, 0.75);
   assert.ok(cGrazing.contactT > cSteep.contactT && cGrazing.clarity < cSteep.clarity);
+});
+
+test('waterline wetness uniforms sync across S1/S2/S3 water planes and isolate scenery from foliage/Arwing', () => {
+  syncWaterlineUniforms(0);
+  assert.equal(SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x, 0.0);
+  syncWaterlineUniforms(14);
+  assert.equal(SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x, 14.0);
+  syncWaterlineUniforms(0);
+
+  const textures = buildTextures();
+  const mats = createMaterialLibrary(textures, { value: 0 });
+  assert.equal(mats.reliefRockMat.userData.wetnessWeightUniform?.value, 1.0);
+  assert.equal(mats.canyonMesaMat.userData.wetnessWeightUniform?.value, 1.0);
+  assert.equal(mats.jungleMossRockMat.userData.wetnessWeightUniform?.value, 1.0);
+  assert.equal(mats.jungleCanopyMidMat.userData.wetnessWeightUniform?.value, 0.0);
+  assert.equal(mats.jungleGrassMat.userData.wetnessWeightUniform?.value, 0.0);
+
+  const arwing = createArwingRig(textures);
+  let arwingWetFound = false;
+  arwing.shipRoot.traverse((obj) => {
+    const m = obj.material;
+    if (m?.userData?.wetnessWeightUniform?.value > 0) arwingWetFound = true;
+  });
+  assert.equal(arwingWetFound, false);
 });

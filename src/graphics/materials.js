@@ -18,6 +18,22 @@ export const SHARED_HORIZON_UNIFORMS = {
   uHorizonDissolveDisable: { value: 0.0 },
 };
 
+/**
+ * Shared runtime waterline parameters for zero-DC capillary wetness band on scenery/pillar bases:
+ * - x: active water plane Y (`0.0` in S1/S2/S3 Boss Basin, `14.0` on S3 Amazon Plateau)
+ * - y: capillary wetness height above waterline (`1.75 m`)
+ * - z: wet porous albedo darkening multiplier (`0.56`)
+ * - w: target wet surface specular roughness (`0.22`)
+ */
+export const SHARED_WATERLINE_UNIFORMS = {
+  uWaterlineParams: { value: new THREE.Vector4(0.0, 1.75, 0.56, 0.22) },
+};
+
+/** Synchronizes waterline elevation (`0 m` or `14 m` S3 plateau) for PBR capillary wetness bands. */
+export function syncWaterlineUniforms(plateauY = 0) {
+  SHARED_WATERLINE_UNIFORMS.uWaterlineParams.value.x = plateauY >= 7 ? 14.0 : 0.0;
+}
+
 /** Synchronizes global PBR Ambient Occlusion uniforms from runtime settings & debug flags. */
 export function syncAoUniforms(settings, aoDebug = null) {
   const mode = Number.parseInt(settings?.aoMode ?? 2, 10);
@@ -180,17 +196,21 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
  * (via Lagarde `computeSpecularOcclusion`) while preserving direct sun & HDR emissive highlights.
  * Unbound `aAoOcc` defaults to 0.0 in WebGL2 -> 1.0 lit (zero black-mesh risk on unbaked geometries).
  */
-export function applyAmbientOcclusion(material, { vertWeight = 1.0 } = {}) {
+export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeight = 0.0 } = {}) {
   if (!material || (!material.isMeshStandardMaterial && !material.isMeshPhysicalMaterial)) return material;
   const hasCustomCompile = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
   const prevCompile = hasCustomCompile ? material.onBeforeCompile : null;
   const wLit = vertWeight.toFixed(2);
+  const wetWeightUniform = { value: wetnessWeight };
+  material.userData.wetnessWeightUniform = wetWeightUniform;
 
   material.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile.call(material, shader, renderer);
     shader.uniforms.uVertAoIntensity = SHARED_AO_UNIFORMS.uVertAoIntensity;
     shader.uniforms.uAoMapStrength = SHARED_AO_UNIFORMS.uAoMapStrength;
     shader.uniforms.uAoDebug = SHARED_AO_UNIFORMS.uAoDebug;
+    shader.uniforms.uWaterlineParams = SHARED_WATERLINE_UNIFORMS.uWaterlineParams;
+    shader.uniforms.uWetnessWeight = wetWeightUniform;
     bindStaticShadowUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
@@ -226,11 +246,25 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0 } = {}) {
         uniform float uVertAoIntensity;
         uniform float uAoMapStrength;
         uniform float uAoDebug;
+        uniform vec4 uWaterlineParams;
+        uniform float uWetnessWeight;
         varying float vVertAo;
         varying vec3 vStaticShadowPos;
         varying vec3 vStaticShadowNorm;
         varying float vStaticShadowDist;
         ${STATIC_SHADOW_FRAG_PARS}`
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        if ( uWetnessWeight > 0.01 ) {
+          float _wNoise = sin( vStaticShadowPos.x * 1.15 + vStaticShadowPos.z * 0.92 ) * 0.16
+            + cos( vStaticShadowPos.x * 2.45 - vStaticShadowPos.z * 1.85 ) * 0.07;
+          float _wH = ( vStaticShadowPos.y - uWaterlineParams.x ) + _wNoise;
+          float _wetMask = ( 1.0 - smoothstep( -0.10, uWaterlineParams.y, _wH ) ) * smoothstep( -1.8, -0.3, _wH ) * uWetnessWeight;
+          diffuseColor.rgb *= mix( 1.0, uWaterlineParams.z, _wetMask );
+          roughnessFactor = mix( roughnessFactor, min( roughnessFactor, uWaterlineParams.w ), _wetMask * 0.85 );
+        }`
       )
       .replace(
         '#include <aomap_fragment>',
@@ -719,8 +753,25 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
     boaSaddleMat,
     boaBellyMat,
   ];
+  const waterlineWetMats = new Set([
+    reliefRockMat,
+    reliefArmorMat,
+    yellowModuleMat,
+    darkDeckMat,
+    canyonCliffMat,
+    canyonMesaMat,
+    canyonBridgeMat,
+    jungleTrunkMat,
+    jungleSnagMat,
+    jungleMossRockMat,
+    jungleEarthMat,
+    woodPlankMat,
+    boaArmorMat,
+    boaSaddleMat,
+    boaBellyMat,
+  ]);
   for (let i = 0; i < sceneryMats.length; i++) {
-    applyAmbientOcclusion(sceneryMats[i]);
+    applyAmbientOcclusion(sceneryMats[i], { wetnessWeight: waterlineWetMats.has(sceneryMats[i]) ? 1.0 : 0.0 });
     applyHorizonDissolve(sceneryMats[i]);
   }
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 import { syncWaterShaderUniforms } from './waterShaders.js';
+import { syncWaterlineUniforms } from './materials.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
 import { WATER_RIPPLE_FRAG_PARS, bindWaterRippleUniforms } from './waterPenetration.js';
@@ -527,6 +528,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     oceanUniforms.uBiomeMix.value = canyonMix;
     oceanUniforms.uJungleMix.value = jungleMix;
     vistaBackdrop.update(canyonMix, jungleMix, plateauY);
+    syncWaterlineUniforms(plateauY);
     if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);
     syncWaterShaderUniforms(oceanUniforms.uTime.value, oceanUniforms.uScrollZ.value, scene.fog);
     sunLight.color.copy(sunOcean).lerp(sunCanyon, canyonMix).lerp(sunJungle, jungleMix);
