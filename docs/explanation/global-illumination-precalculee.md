@@ -1,9 +1,9 @@
 # Global Illumination Précalculée (Ambient Cube 3D & PMREM Biome)
 
-Architecture du système de **Global Illumination (GI) précalculée** d'**Iron Bastion** : une solution **0 draw call / frame** combinant un volume de sondes **Ambient Cube 3D calibré (`4 × 3 × 32 = 384` sondes, `18,0 Kio` VRAM)** appliqué **exclusivement aux entités dynamiques et aux boss** (Arwing, ennemis, *Iron Bastion*, *Canyon Goliath*, *Mecha-Boa* — décors statiques **100 % intacts**, zéro assombrissement, `0` ALU/fetch sur `~85 %` des pixels écran) et un **re-bake PMREM spéculaire in-place par secteur (`+0 Ko` VRAM)**. Elle se couple directement à l'[Ambient Occlusion Hybride PBR (3 Couches)](./ambient-occlusion-pbr.md) et aux [Ombres Statiques Périodiques (`355 m`)](./static-shadows.md) sans ajouter un seul programme GLSL (`0` doublon).
+Architecture du système de **Global Illumination (GI) précalculée hors-ligne** d'**Iron Bastion** : une solution **0 draw call / frame** et **0 bake CPU runtime** chargeant la ressource binaire précalculée [assets/gi/probes.v1.bin](../../assets/gi/probes.v1.bin) (`126,2 Kio` bruts pour les `7` volumes de campagne, **`64` rayons Fibonacci/face × `2` rebonds itératifs**) dans un volume **Ambient Cube 3D calibré (`4 × 3 × 32 = 384` sondes, `18,0 Kio` VRAM actifs)** appliqué **exclusivement aux entités dynamiques et aux boss** (Arwing, ennemis, *Iron Bastion*, *Canyon Goliath*, *Mecha-Boa* — décors statiques **100 % intacts**, zéro assombrissement, `0` ALU/fetch sur `~85 %` des pixels écran) avec **re-bake PMREM spéculaire in-place synchronisé atomiquement par niveau (`+0 Ko` VRAM)**. Elle se couple directement à l'[Ambient Occlusion Hybride PBR (3 Couches)](./ambient-occlusion-pbr.md) et aux [Ombres Statiques Périodiques (`355 m`)](./static-shadows.md) sans ajouter un seul programme GLSL (`0` doublon).
 
 > [!TIP]
-> **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (*Global Illumination*, *GI Intensity*, *GI Debug View* : `Off / GI Irradiance Buffer / 3D Probe Lattice (384)`), ou lancez directement **`task play:gi`** (`index.html?giDebug=2`) ou `?giDebug=1`.
+> **Inspecter ou regénérer en local** : lancez **`task gi:bake`** après toute modification des décors S1–S3 (verrou anti-dérive CI sur le hash FNV-1a), **`task play:gi`** (`index.html?giDebug=2`) pour visualiser les `384` sondes 3D, ou **`F3`** (*Global Illumination*, *GI Intensity*, *GI Debug View*).
 
 ---
 
@@ -11,14 +11,15 @@ Architecture du système de **Global Illumination (GI) précalculée** d'**Iron 
 
 ```mermaid
 flowchart LR
-  subgraph BAKE["Bake CPU Secteur (1 fois/secteur · 0 stall GPU · 0 readPixels)"]
-    SC["Proxies creux décors<br/>OilRig · Bridge · Arch · Falaises · Canopée<br/>+ Émissifs L2 (Torchère · Lanternes)"] --> RAY["giProbeBaker.js<br/>Quincunx 5 rayons/face · Float32Array plat<br/>4(X) × 3(Y) × 32(Z) = 384 sondes"]
-    RAY --> PACK["Pack RGBA16F (Uint16Array)<br/>18.0 Kio · R/G/B=Irradiance · A=skyVis"]
+  subgraph OFFLINE["Précalcul Offline Haute Qualité (task gi:bake · ~0.89s)"]
+    SC["Décors réels S1/S2/S3 + Boss Proxies<br/>OilRig · Bridge · Arch · Falaises · Canopée<br/>+ Émissifs L2 (Torchère · Lanternes)"] --> RAY["giProbeBaker.js (quality=high)<br/>64 rayons Fibonacci/face × 2 rebonds<br/>4(X) × 3(Y) × 32(Z) = 384 sondes × 7 volumes"]
+    RAY --> BIN["assets/gi/probes.v1.bin (IBGI v1)<br/>126.2 Kio · 7×18 Kio RGBA16F + hash FNV-1a"]
   end
 
-  subgraph GPU["Ressources GPU (22 Ko total · +0 programme GLSL)"]
-    PACK --> TEX3D["Data3DTexture WebGL2<br/>32(S:Z) × 4(T:X) × 18(R:6×3Y)<br/>Repeat S · Clamp T/R · LinearFilter"]
-    SKY["environment.js<br/>Re-bake PMREM in-place S1/S2/S3<br/>64² MOBILE · 128² Desktop (+0 Ko)"] --> SPEC["IBL Spéculaire Biome"]
+  subgraph RUNTIME["Chargement & Switch Runtime (< 0.05 ms · 0 bake CPU)"]
+    BIN -- "preload fetch index.html<br/>decode ~1.15 ms (1× au boot)" --> RAM["Map RAM 7 volumes<br/>Swap TypedArray.set (~1.3 µs)<br/>+ Verrou phase ancre décor"]
+    RAM --> TEX3D["Data3DTexture WebGL2<br/>32(S:Z) × 4(T:X) × 18(R:6×3Y)<br/>Repeat S · Clamp T/R · LinearFilter"]
+    SKY["environment.js<br/>PMREM in-place verrouillé sur state.level<br/>64² MOBILE · 128² Desktop (+0 Ko)"] --> SPEC["IBL Spéculaire Biome"]
   end
 
   subgraph FRAG["Fragment Shader PBR (#include lights_fragment_maps)"]
@@ -35,11 +36,12 @@ flowchart LR
 
 | Axe | Décision finale | Justification technique |
 | :--- | :--- | :--- |
+| **Précalcul Offline (`IBGI` v1)** | **`7` volumes précalculés** (`S1/S2/S3` couloirs, S3 plateau `14 m` + bassin `0 m`, `3` arènes Boss) à **`64` rayons Fibonacci/face × `2` rebonds** → `assets/gi/probes.v1.bin` (`126,2 Kio`) | **`25,6×`** plus de rayons + vrai **2e rebond radiosity**, **`0` bake CPU en jeu**, switch secteur en **`~1,3 µs`** (`3 703×` plus rapide que l'ancien bake runtime `3–11 ms`), verrou CI anti-dérive sur hash FNV-1a |
+| **Synchronisation Atomique `S1→S2→S3`** | `applyBiomeTargets(level, true)` au swap blanc `STAGE_WARP` / `enterLevel*`, `PMREM` & GI analytique verrouillés sur `state.level`, resync phase automatique par slot ancre de flanc | Élimine les **`107`–`214` frames** de dérive Canyon→Amazonie (PMREM/sky/GI figés sur S2 avant pop brutal), `0` frame de désync sur toutes les transitions |
 | **Portée (Dynamiques seuls)** | Sondes 3D sur **Arwing, ennemis et 3 boss** ; **décors statiques 100 % intacts** (`early-out` uniform) | Zéro assombrissement du décor, zéro *light bleeding* sur tabliers fins (`1,5 m`), zéro coût fragment sur `~85 %` des pixels GPU mobile (`Mali-G610`) |
-| **Grille calibrée `4×3×32`** | `X ∈ [-22, +22]`, `Y = [2.6, 9.5, 19.5] m`, `Z = 32` tranches (pas `11,1 m`) = **`384` sondes (`18,0 Kio`)** | `0` sonde dans les falaises ; couche `9,5 m` isole totalement le vol sous pont/rig/arche (`14,5 m`) du ciel ouvert au-dessus (`19,5 m`) |
-| **Verrouillage scroll Boss** | `periodic = phase === 1 \|\| bossApproachActive`, suivi monotone `renderScrollZ - bakedWorldScrollZ` | Zéro glissement ou saut des sondes pendant l'approche et le freinage `BOSS_REVEAL` |
-| **IBL Spéculaire (`I1`)** | Re-bake **in-place** du même `envRT` au changement de secteur (`64²` `MOBILE`, `128²` Desktop) | Reflets métalliques cohérents S1 / S2 / S3, **`+0 Ko` VRAM** (et `-4,5 Mo` desktop vs ancien `256²`) |
-| **Sources (`L2`)** | Soleil + Ciel analytique + 1er rebond décors/eau + **émissifs statiques** (torchères *Oil Rig* S1, lanternes *Carbets* S3) | Accents chauds localisés dans le bake CPU à **`+0` coût runtime** |
+| **Grille calibrée `4×3×32`** | `X ∈ [-22, +22]`, `Y = [2.6, 9.5, 19.5] m`, `Z = 32` tranches (pas `11,1 m`) = **`384` sondes (`18,0 Kio`)** | `0` sonde dans les falaises ; couche `9,5 m` isole totalement le vol sous pont/rig/arche (`14,5 m`) du ciel ouvert au-dessus (`19,5 m`) ; suivi continu `state.plateauY` sur la cascade S3 |
+| **IBL Spéculaire (`I1`)** | Re-bake **in-place** du même `envRT` verrouillé sur `state.level` (`64²` `MOBILE`, `128²` Desktop) | Reflets métalliques cohérents S1 / S2 / S3 dès Frame 0, **`+0 Ko` VRAM** (et `-4,5 Mo` desktop vs ancien `256²`) |
+| **Sources (`L2` + 2e rebond)** | Soleil + Ciel analytique + **2 rebonds décors/eau/boss** + **émissifs statiques** (torchères *Oil Rig* S1, lanternes *Carbets* S3) | Inter-réflexions réalistes sous ponts, arches et falaises à **`+0` coût runtime** |
 
 ---
 
@@ -114,12 +116,14 @@ Captures produites par la sonde formelle `task probe:gi` ([scripts/probe_gi.mjs]
 
 ## 4. Budgets GPU, VRAM & Fichiers clés
 
-| Ressource / Métrique | Valeur mesurée (`task audit:gpu`) | Plafond SSOT | Statut |
+| Ressource / Métrique | Valeur mesurée (`task audit:gpu` / `task probe:gi`) | Plafond SSOT | Statut |
 | :--- | :---: | :---: | :---: |
-| **Texture 3D sondes (`giProbes`)** | **`18,0 Kio`** (`32×4×18` `RGBA16F`) | `<= 25 Ko` | PASS |
+| **Ressource binaire offline (`assets/gi/probes.v1.bin`)** | **`126,2 Kio`** (`7` volumes × `18,0 Kio`, `64` rayons × `2` rebonds) | `<= 256 Kio` | PASS |
+| **Texture 3D active (`giProbes`)** | **`18,0 Kio`** (`32×4×18` `RGBA16F`) | `<= 25 Ko` | PASS |
+| **Bake CPU runtime & latence switch secteur** | **`0` bake runtime** · **`1,3 µs`** / switch (`1,15 ms` decode boot) | `0` bake, `< 5 ms` | PASS |
 | **Géométrie Debug Lattice (masquée en vol)** | `4 Ko` (`0` DC en vol, `1` DC si `giDebug=2`) | `0` DC en vol | PASS |
-| **Programmes GLSL ajoutés** | **`+0`** (`92` max en `HIGH/ULTRA`, `0` doublon) | `<= 95`, `0` doublon | PASS |
-| **VRAM totale `MOBILE / BALANCED / HIGH / ULTRA`** | `25,00 / 33,82 / 45,32 / 117,98 Mo` | `42 / 55 / 72 / 130 Mo` | PASS |
+| **Programmes GLSL ajoutés** | **`+0`** (`69` max `HIGH/ULTRA`, `58` `MOBILE`, `0` doublon) | `<= 95`, `0` doublon | PASS |
+| **VRAM totale `MOBILE / BALANCED / HIGH / ULTRA`** | `24,72 / 33,54 / 45,04 / 117,69 Mo` | `42 / 55 / 72 / 130 Mo` | PASS |
 | **Sampler CPU Arwing (`MOBILE` 0-fetch)** | **`1,2 µs / frame`** (`0` allocation GC) | `< 0,05 ms` | PASS |
 
 ### Benchmarks Empiriques A/B (Workstation Vulkan & Redmi Note 13 Pro+ 5G)
@@ -133,8 +137,11 @@ Captures produites par la sonde formelle `task probe:gi` ([scripts/probe_gi.mjs]
 | **Redmi Note 13 Pro+ 5G · `ULTRA`** | `50,7 FPS` (`1%L 20,0`) · `27,1 Mo` Heap | **`47,3 FPS`** (`1%L 17,6`) · **`25,7 Mo` Heap** | `-3,4 FPS` · `-1,5 Mo` Heap |
 | **Trace Chrome `2500 ms` (`gpuTotalMs` / `gpuWebGLMs`)** | `13 959,7 ms` / `1 289,2 ms` | **`13 760,8 ms`** (`-1,4 %`) / `1 403,8 ms` | `-198,9 ms` `gpuTotal` |
 
-- Baker pur JS (0 Three.js, testable Node.js) : [src/core/giProbeBaker.js](../../src/core/giProbeBaker.js)
-- Volume WebGL2 `Data3DTexture`, uniforms & Debug Lattice : [src/graphics/giProbes.js](../../src/graphics/giProbes.js)
+- Baker pur JS (64 rayons Fibonacci/face × 2 rebonds offline + fallback rapide) : [src/core/giProbeBaker.js](../../src/core/giProbeBaker.js)
+- Codec binaire `IBGI` v1 & hash FNV-1a anti-dérive : [src/core/giProbeBinary.js](../../src/core/giProbeBinary.js)
+- Invariant universel `O(1)` de synchronisation rendu (`1..N` niveaux, 6 lois, `?syncAssert=1`) : [src/core/renderSyncInvariant.js](../../src/core/renderSyncInvariant.js)
+- Générateur CLI offline & binaire versionné : [scripts/bake_gi_probes.mjs](../../scripts/bake_gi_probes.mjs) (`task gi:bake`) → [assets/gi/probes.v1.bin](../../assets/gi/probes.v1.bin)
+- Volume WebGL2 `Data3DTexture`, barrière `ensureSectorReady(level)` (prête streaming multi-secteurs), verrou phase ancre & Debug Lattice : [src/graphics/giProbes.js](../../src/graphics/giProbes.js)
 - Injection PBR unifiée (`#include <lights_fragment_maps>`) : [src/graphics/materials.js](../../src/graphics/materials.js)
-- PMREM multi-biome in-place (`S1/S2/S3`) : [src/graphics/environment.js](../../src/graphics/environment.js)
-- Tests unitaires & sonde visuelle : [tests/gi_pipeline.test.mjs](../../tests/gi_pipeline.test.mjs), `task probe:gi`, `task play:gi`, `task audit:gpu`
+- PMREM multi-biome in-place verrouillé sur `state.level` (`S1/S2/S3`) : [src/graphics/environment.js](../../src/graphics/environment.js)
+- Tests unitaires (dont verrou CI anti-dérive + sync Frame 0 `S2→S3`) & sonde visuelle : [tests/gi_pipeline.test.mjs](../../tests/gi_pipeline.test.mjs), `task gi:bake`, `task probe:gi`, `task play:gi`, `task audit:gpu`

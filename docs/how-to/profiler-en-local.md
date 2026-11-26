@@ -99,7 +99,10 @@ task audit:gpu
 # Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
 task perf:matrix:desktop
 
-# Sonde Global Illumination précalculée (Ambient Cube 3D, PMREM biome, rampe continue & ?giDebug=2)
+# Précalcul hors-ligne GI haute qualité (64 rayons Fibonacci/face × 2 rebonds -> assets/gi/probes.v1.bin)
+task gi:bake
+
+# Sonde Global Illumination précalculée (binaire IBGI v1, 0 bake runtime, sync Frame 0 S2→S3, PMREM biome & ?giDebug=2)
 task probe:gi
 
 # Sonde Ambient Occlusion (Off / Full / Debug sur S1–S3 + 3 Boss, stats bake & Contact AO)
