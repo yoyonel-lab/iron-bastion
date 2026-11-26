@@ -284,7 +284,7 @@ test('createEnemyDebrisGeometries builds every referenced chunk + boss subparts 
   assert.ok(fakeShader.vertexShader.includes('vHorizonDist'));
   assert.ok(fakeShader.fragmentShader.includes('uHitFlash'));
   assert.ok(fakeShader.fragmentShader.includes('horizonIgn'));
-  assert.equal(baseMat.customProgramCacheKey(), 'enemy-part-dmg-v3-unit-test');
+  assert.equal(baseMat.customProgramCacheKey(), 'enemy-part-dmg-v3');
 
   const root = new THREE.Group();
   const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), baseMat);

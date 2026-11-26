@@ -12,7 +12,7 @@ const SHARED_ZERO_FLASH = Object.freeze({ value: 0 });
  * flash (`uHitFlash`), and critical-only localized ember fissures (`uScorch > 0.62`) into an enemy
  * material. Base (intact) and damaged clones share the exact same `customProgramCacheKey` (0 recompile).
  */
-export function applyEnemyDamageShader(mat, uPartMask, uScorch, keySuffix, uHitFlash = null) {
+export function applyEnemyDamageShader(mat, uPartMask, uScorch, _keySuffix = '', uHitFlash = null) {
   const maskUniform = uPartMask || SHARED_ZERO_MASK;
   const scorchUniform = uScorch || SHARED_ZERO_SCORCH;
   const flashUniform = uHitFlash || SHARED_ZERO_FLASH;
@@ -43,7 +43,8 @@ export function applyEnemyDamageShader(mat, uPartMask, uScorch, keySuffix, uHitF
         'if (vPartHidden > 0.5) discard;\nfloat _crit = smoothstep(0.62, 1.0, uScorch);\nif (_crit > 0.01) {\n  outgoingLight *= mix(1.0, 0.44, _crit * 0.72);\n  float _w = sin(vLocalPos.x * 3.1 + sin(vLocalPos.z * 2.4) * 1.6) + 0.65 * cos(vLocalPos.y * 4.2 - vLocalPos.z * 2.7);\n  float _crack = 1.0 - smoothstep(0.0, 0.16, abs(_w));\n  outgoingLight += vec3(1.8, 0.42, 0.07) * _crit * _crack * 0.9;\n}\nif (uHitFlash > 0.01) {\n  outgoingLight = mix(outgoingLight, vec3(1.85, 1.72, 1.48), uHitFlash * 0.58);\n}\n#include <opaque_fragment>'
       );
   };
-  mat.customProgramCacheKey = () => `enemy-part-dmg-v3-${keySuffix}`;
+  // Constant key: GLSL is identical across all enemy materials; Three.js already hashes maps/type/side.
+  mat.customProgramCacheKey = () => 'enemy-part-dmg-v3';
   return applyHorizonDissolve(applyAmbientOcclusion(mat));
 }
 

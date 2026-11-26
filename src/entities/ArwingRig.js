@@ -30,7 +30,7 @@ const STUB_PARENTS = Object.freeze({
   wing_tip_r: 'wing_inner_r',
 });
 
-function applyArwingDamageShader(mat, uPartHealth, keySuffix) {
+function applyArwingDamageShader(mat, uPartHealth) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPartHealth = uPartHealth;
     shader.vertexShader = shader.vertexShader
@@ -53,7 +53,8 @@ function applyArwingDamageShader(mat, uPartHealth, keySuffix) {
         'if (vPartHealth < 0.0) discard;\nfloat _dmg = clamp(1.0 - vPartHealth, 0.0, 1.0);\nif (_dmg > 0.01) {\n  outgoingLight *= mix(1.0, 0.30, _dmg * 0.85);\n  float _ember = smoothstep(0.50, 0.95, _dmg);\n  outgoingLight += vec3(1.15, 0.34, 0.06) * _ember * 0.45;\n}\n#include <opaque_fragment>'
       );
   };
-  mat.customProgramCacheKey = () => `arwing-part-dmg-v1-${keySuffix}`;
+  // Constant key: GLSL is identical across all Arwing materials; Three.js already hashes maps/type/side.
+  mat.customProgramCacheKey = () => 'arwing-part-dmg-v1';
   return mat;
 }
 

@@ -34,28 +34,44 @@ import { createGamepadController } from './input/gamepad.js';
 
 const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
 
+function tagSceneryOwner(gpuManager, list, owner, scope) {
+  if (!gpuManager || !list) return;
+  if (list.bossBackdrop) gpuManager.tagResource(list.bossBackdrop, { owner, scope });
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]?.mesh) gpuManager.tagResource(list[i].mesh, { owner, scope });
+  }
+  list.instancedMeshes?.forEach((m) => gpuManager.tagResource(m, { owner, scope }));
+}
+
 function buildWorldEntities(gfx) {
-  const { scene, textures, materials, oceanMat, staticShadows, waterReflections } = gfx;
+  const { scene, textures, materials, oceanMat, staticShadows, waterReflections, gpuManager } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
+  gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
   scene.add(arwing.shipRoot);
   arwing.shipRoot.position.set(0, 6.5, 0);
 
   const boss = createIronBastionBoss(materials);
   boss.root.visible = false;
+  gpuManager?.tagResource(boss.root, { owner: 'boss1', scope: 'sector-1' });
   scene.add(boss.root);
   const canyonBoss = createCanyonGoliathBoss(materials);
   canyonBoss.root.visible = false;
+  gpuManager?.tagResource(canyonBoss.root, { owner: 'boss2', scope: 'sector-2' });
   scene.add(canyonBoss.root);
   const boaBoss = createAmazonBoaBoss(materials);
   boaBoss.root.visible = false;
+  gpuManager?.tagResource(boaBoss.root, { owner: 'boss3', scope: 'sector-3' });
   scene.add(boaBoss.root);
 
   const worldPropsGroup = new THREE.Group();
   scene.add(worldPropsGroup);
   const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
   const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
-  const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat);
+  const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat, gpuManager);
+  tagSceneryOwner(gpuManager, sceneryList, 'sceneryS1', 'sector-1');
+  tagSceneryOwner(gpuManager, canyonSceneryList, 'sceneryS2', 'sector-2');
+  tagSceneryOwner(gpuManager, jungleSceneryList, 'sceneryS3', 'sector-3');
   for (const list of [canyonSceneryList, jungleSceneryList]) {
     if (list.bossBackdrop) list.bossBackdrop.visible = false;
     for (const s of list) if (s?.mesh) s.mesh.visible = false;
@@ -100,6 +116,7 @@ function buildWorldEntities(gfx) {
   const speedLines = createSpeedLines(scene);
 
   const dynamicGroup = new THREE.Group();
+  gpuManager?.tagResource(dynamicGroup, { owner: 'arenas', scope: 'global' });
   scene.add(dynamicGroup);
   const arenas = createWorldArenas(dynamicGroup, textures);
 

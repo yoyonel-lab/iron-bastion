@@ -739,6 +739,10 @@ export function createGraphicEngine({
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
 
+  const shadowsOn = shouldEnableShadows(settings);
+  renderer.shadowMap.enabled = shadowsOn;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
   syncAoUniforms(settings, false);
   const materials = createMaterialLibrary(textures, reliefSharedScale);
@@ -764,9 +768,6 @@ export function createGraphicEngine({
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
   const staticShadows = createStaticShadowSystem(renderer, settings);
 
-  const shadowsOn = shouldEnableShadows(settings);
-  renderer.shadowMap.enabled = shadowsOn;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   sunLight.castShadow = shadowsOn;
 
   const postfx = createPostFX({

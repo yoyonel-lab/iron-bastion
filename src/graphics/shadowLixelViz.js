@@ -509,6 +509,7 @@ export function createMicroPatchOverlay() {
     vertexShader: FULLSCREEN_QUAD_VERT,
     fragmentShader: MINMAX_REDUCE_FRAG,
   });
+  reduceMat.customProgramCacheKey = () => 'shadow-dbg-minmax-reduce-v1';
   reduceScene.add(new THREE.Mesh(reduceGeo, reduceMat));
 
   const quadGeo = new THREE.PlaneGeometry(2, 2);
@@ -535,6 +536,7 @@ export function createMicroPatchOverlay() {
     vertexShader: FULLSCREEN_QUAD_VERT,
     fragmentShader: MICRO_PATCH_FRAG,
   });
+  quadMat.customProgramCacheKey = () => 'shadow-dbg-micro-patch-v1';
   fsScene.add(new THREE.Mesh(quadGeo, quadMat));
 
   let sceneDepthRT = null;
@@ -745,6 +747,7 @@ export function createDepthPipOverlay() {
     vertexShader: DEPTH_PIP_VERT,
     fragmentShader: DEPTH_PIP_FRAG,
   });
+  quadMat.customProgramCacheKey = () => 'shadow-dbg-depth-pip-v1';
   const quad = new THREE.Mesh(quadGeo, quadMat);
   pipScene.add(quad);
 

@@ -58,7 +58,12 @@ async function main() {
       await waitFrames(session.call, 2);
       const audit = await session.evalJS('window.__IRON_BASTION__.auditVram()');
       const limit = BUDGET_MB[preset];
-      const progsOk = (audit.shaders?.total || 0) <= GPU_SHADER_BUDGET.maxPrograms;
+      const dupProgs = audit.shaders?.duplicateCount ?? 0;
+      const unkeyed = audit.shaders?.unkeyedCount ?? 0;
+      const progsOk =
+        (audit.shaders?.total || 0) <= GPU_SHADER_BUDGET.maxPrograms &&
+        dupProgs <= GPU_SHADER_BUDGET.maxDuplicatePrograms &&
+        unkeyed === 0;
       const ok = audit.ok && audit.wastedKB === 0 && audit.totalMB <= limit && progsOk;
       if (!ok) failed = true;
       results.push({

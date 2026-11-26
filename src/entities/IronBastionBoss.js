@@ -115,6 +115,7 @@ export function createIronBastionBoss(mats) {
       }
     `,
   });
+  fresnelDomeMat.customProgramCacheKey = () => 'boss1-fresnel-dome-v1';
 
   const coreOctGeo = new THREE.OctahedronGeometry(1.15, 0);
   const coreOctMat = applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.5, 3.2) }));

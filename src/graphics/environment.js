@@ -131,12 +131,18 @@ export function createEnvironment(scene, renderer, textures, settings) {
     uJungleMix: { value: 0 },
   };
 
-  const skyMat = new THREE.ShaderMaterial({
+  const skyMat = new THREE.RawShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
+    toneMapped: false,
     uniforms: skyUniforms,
     vertexShader: `
+      precision highp float;
+      uniform mat4 modelMatrix;
+      uniform mat4 viewMatrix;
+      uniform mat4 projectionMatrix;
+      attribute vec3 position;
       varying vec3 vWorldDir;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
@@ -145,6 +151,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
       }
     `,
     fragmentShader: `
+      precision highp float;
       uniform float uTime;
       uniform float uScrollZ;
       uniform vec3 uSunDir;
@@ -244,6 +251,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
       }
     `,
   });
+  skyMat.customProgramCacheKey = () => 'sky-dome-360-v1';
 
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 24, 16), skyMat);
   skyDome.renderOrder = 50;

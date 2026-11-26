@@ -14,7 +14,7 @@ export const GPU_VRAM_BUDGET_MB = Object.freeze({
 
 export const GPU_SHADER_BUDGET = Object.freeze({
   /** Hard ceiling for compiled WebGL2 programs after visiting all 3 sectors & bosses. */
-  maxPrograms: 125,
+  maxPrograms: 95,
   /** Target ceiling after Lot 2 shader deduplication (enemyDebris / ArwingRig / waterfallMat). */
   targetProgramsAfterDedup: 85,
   /** Max allowed identical GLSL shader program duplicates in strict governance mode. */

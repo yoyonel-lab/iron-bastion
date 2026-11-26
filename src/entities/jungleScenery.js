@@ -56,7 +56,7 @@ function buildTropicalFrondGeo() {
 }
 
 function createWaterfallMaterial() {
-  return new THREE.ShaderMaterial({
+  const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -98,6 +98,8 @@ function createWaterfallMaterial() {
       }
     `,
   });
+  mat.customProgramCacheKey = () => 's3-waterfall-chute-v1';
+  return mat;
 }
 
 function buildWaterfallChuteGeo(width = 36, height = 14.2, forwardDrop = 22.0, segX = 12, segY = 10) {
@@ -652,7 +654,7 @@ export function createJungleArch(mats) {
  * Giant Kaieteur-style Guiana plateau escarpment + animated multi-sheet waterfall
  * and Upper Plateau surface (70% rainforest land / 30% winding river) dropping 14m.
  */
-export function createWaterfallPlateau(mats, oceanMat = null) {
+export function createWaterfallPlateau(mats, oceanMat = null, sharedWaterfallMat = null) {
   const {
     jungleMossRockMat,
     jungleCanopyDeepMat,
@@ -724,7 +726,7 @@ export function createWaterfallPlateau(mats, oceanMat = null) {
     )
   );
 
-  const waterfallMat = createWaterfallMaterial();
+  const waterfallMat = sharedWaterfallMat || createWaterfallMaterial();
   const chuteMain = new THREE.Mesh(buildWaterfallChuteGeo(36, plateauHeight + 0.2, 22.0), waterfallMat);
   const chuteLeft = new THREE.Mesh(buildWaterfallChuteGeo(14, plateauHeight + 0.2, 19.0), waterfallMat);
   chuteLeft.position.set(-10, 0, -0.5);
@@ -770,7 +772,7 @@ export function createWaterfallPlateau(mats, oceanMat = null) {
 /**
  * Distant monumental Guiana waterfall backdrop framing the Level 3 Mecha-Boa Boss arena.
  */
-export function createBossWaterfallBackdrop(mats) {
+export function createBossWaterfallBackdrop(mats, sharedWaterfallMat = null) {
   const { jungleMossRockMat, jungleCanopyDeepMat, jungleCanopySunMat, jungleWaterFoamMat, jungleMistMat } = mats;
   const g = new THREE.Group();
   g.position.set(0, 0, -148);
@@ -813,7 +815,7 @@ export function createBossWaterfallBackdrop(mats) {
     )
   );
 
-  const waterfallMat = createWaterfallMaterial();
+  const waterfallMat = sharedWaterfallMat || createWaterfallMaterial();
   const chute = new THREE.Mesh(buildWaterfallChuteGeo(42, h + 0.4, -9.5), waterfallMat);
   chute.position.set(0, 0, 2.0);
   g.add(chute);
@@ -990,7 +992,7 @@ function registerJungleLodBatches(lodSys, mats) {
  * Populates the Level 3 Guiana/Amazonia corridor (~70% dense rainforest land, ~30% river)
  * using instanced LOD0/LOD1 batches across banks, carbets, rafts, islets, snags, and mossy arches.
  */
-export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
+export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null, gpuManager = null) {
   const list = [];
   const lodSys = createSceneryLodSystem(worldPropsGroup);
   const batches = registerJungleLodBatches(lodSys, mats);
@@ -1107,11 +1109,17 @@ export function spawnJungleScenery(worldPropsGroup, mats, oceanMat = null) {
     pushHero(createJungleArch(mats), 0, 14.0, az, 'junglearch', batches.archBatch);
   });
 
-  const waterfallRig = createWaterfallPlateau(mats, oceanMat);
+  const sharedWaterfallMat = gpuManager?.getOrCreateMaterial
+    ? gpuManager.getOrCreateMaterial('s3-waterfall-chute-v1', createWaterfallMaterial, {
+        owner: 'sceneryS3',
+        scope: 'sector-3',
+      })
+    : createWaterfallMaterial();
+  const waterfallRig = createWaterfallPlateau(mats, oceanMat, sharedWaterfallMat);
   pushHero(waterfallRig, 0, 0, -1480, 'waterfall');
   list.waterfallRig = list[list.length - 1];
 
-  const bossBackdrop = createBossWaterfallBackdrop(mats);
+  const bossBackdrop = createBossWaterfallBackdrop(mats, sharedWaterfallMat);
   worldPropsGroup.add(bossBackdrop);
   list.bossBackdrop = bossBackdrop;
   list.instancedMeshes = lodSys.instancedMeshes;
