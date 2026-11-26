@@ -109,11 +109,35 @@
         font-size: 12px;
         color: #9dc2e6;
       }
+      .hdr-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      .hdr-row h1 {
+        margin: 0;
+      }
+      .ver-pill {
+        font-size: 10px;
+        padding: 2px 7px;
+        border-radius: 4px;
+        border: 1px solid var(--border);
+        color: #9dc2e6;
+        white-space: nowrap;
+      }
+      .ver-pill:empty {
+        display: none;
+      }
     </style>
   </head>
   <body>
     <main class="card">
-      <h1>IRON BASTION // SOUNDENGINE BGM + FX</h1>
+      <div class="hdr-row">
+        <h1>IRON BASTION // SOUNDENGINE BGM + FX</h1>
+        <span id="bgm-version" class="ver-pill"></span>
+      </div>
       <div class="row">
         <button id="btn-play" class="primary">Play BGM</button>
         <button id="btn-phase" class="active">Sector 01: Asteroids (162 BPM)</button>
@@ -171,7 +195,15 @@
     </script>
     <script type="module">
       import { defaultSettings } from './src/core/settings.js';
+      import { fetchVersionInfo, formatVersionBadge, formatVersionTooltip } from './src/core/buildVersion.js';
       import { SoundEngine } from './src/audio/SoundEngine.js';
+
+      fetchVersionInfo().then((info) => {
+        const el = document.getElementById('bgm-version');
+        if (!el) return;
+        el.textContent = formatVersionBadge(info);
+        el.title = formatVersionTooltip(info);
+      });
 
       const settings = { ...defaultSettings, volBgm: 0.75 };
       const sound = new SoundEngine(settings);

@@ -31,6 +31,8 @@
     <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/CopyShader.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/LuminosityHighPassShader.js" />
     <link rel="modulepreload" href="./src/main.js" />
+    <link rel="modulepreload" href="./src/core/buildVersion.js" />
+    <link rel="modulepreload" href="./src/ui/versionBadge.js" />
     <link rel="modulepreload" href="./src/core/math.js" />
     <link rel="modulepreload" href="./src/core/waterSurface.js" />
     <link rel="modulepreload" href="./src/core/shadowPolicy.js" />
@@ -149,6 +151,13 @@
         color: #92abc9;
         font-variant-numeric: tabular-nums;
       }
+      .splash-version {
+        min-height: 14px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        color: rgba(146, 171, 201, 0.72);
+      }
     </style>
     <link rel="stylesheet" href="styles/main.css" />
   </head>
@@ -206,6 +215,7 @@
           <span id="splash-status">Loading flight modules…</span>
           <span id="splash-pct">8%</span>
         </div>
+        <div id="splash-version" class="splash-version"></div>
       </div>
     </div>
     <div id="damage-vignette"></div>
@@ -506,6 +516,9 @@
           <button id="btn-start-boss2" class="secondary">Direct Goliath Boss [4]</button>
           <button id="btn-start-boss3" class="secondary">Direct Mecha-Boa Boss [6]</button>
         </div>
+        <div class="card-footer">
+          <span id="version-badge" class="version-badge" aria-label="Game version"></span>
+        </div>
       </div>
     </div>
 
@@ -515,6 +528,10 @@
         <span>HARDWARE PROFILER [F2]</span>
         <button id="btn-close-prof" class="close-mini" tabindex="-1">&#10005;</button>
       </div>
+      <div class="prof-row"><span>Build</span><b id="prof-ver-build">--</b></div>
+      <div class="prof-row"><span>Commit</span><b id="prof-ver-commit">--</b></div>
+      <div class="prof-row"><span>Released</span><b id="prof-ver-release">--</b></div>
+      <div class="prof-sub">Frame &amp; GPU</div>
       <div class="prof-row"><span>Resolution</span><b id="prof-res">1280&times;720</b></div>
       <div class="prof-row"><span>Draw Calls / Tris</span><b id="prof-draw">0 / 0</b></div>
       <div class="prof-row"><span>GPU Geo / Tex</span><b id="prof-mem">0 geo / 0 tex</b></div>
@@ -767,6 +784,11 @@
           <option value="true" selected>On (FPS &amp; GPU only, no cookies)</option>
           <option value="false">Off</option>
         </select>
+      </div>
+      <div class="set-sec">Build &amp; Version</div>
+      <div class="set-version-row">
+        <span id="settings-version-text" class="set-version-text">--</span>
+        <button id="btn-copy-version" class="set-copy-btn" type="button" tabindex="-1">Copy</button>
       </div>
     </div>
 

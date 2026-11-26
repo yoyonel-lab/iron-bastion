@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 import { loadSettings } from './core/settings.js';
 import { createOutbox } from './core/outbox.js';
+import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
@@ -27,6 +28,7 @@ import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
+import { mountVersionUi } from './ui/versionBadge.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
 import { createTouchControls } from './input/touchControls.js';
@@ -410,6 +412,13 @@ async function launchInitialMode({
 }
 
 async function boot() {
+  let versionInfo = DEFAULT_VERSION_INFO;
+  const versionPromise = fetchVersionInfo().then((info) => {
+    versionInfo = info;
+    return info;
+  });
+  mountVersionUi(versionPromise);
+
   const splash = createBootSplash();
   const urlParams = new URLSearchParams(window.location.search);
   const instantMode =
@@ -540,6 +549,7 @@ async function boot() {
     sound: audio.sound,
     splash,
     urlParams,
+    getVersionInfo: () => versionInfo,
   });
 
   let dbg = null;
@@ -784,6 +794,7 @@ async function boot() {
       uiPanelRef,
       getLoopRef: () => loopRef,
       replay,
+      getVersionInfo: () => versionInfo,
       flushOutbox: () => outboxConsumer.flush(sim.outbox),
     });
     splash.mark('apiReadyMs');

@@ -185,6 +185,7 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
       stopReplay: () => simCalls.push('stopReplay'),
       getStatus: () => ({ active: false }),
     },
+    getVersionInfo: () => ({ version: '0.5.0', commitShort: '3cb47f7' }),
     flushOutbox: () => flushes++,
   });
 
@@ -214,6 +215,7 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   assert.ok(api.loadReplayFromUrl('replays/sector1.replay.json'));
   api.stopReplay();
   assert.deepEqual(api.getReplayStatus(), { active: false });
+  assert.deepEqual(api.getVersionInfo(), { version: '0.5.0', commitShort: '3cb47f7' });
   api.stepDeterministicFrame(2, false);
   api.stopLoop();
   api.startLoop();
@@ -240,6 +242,7 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   assert.equal(await bareApi.ensureShadowTools(), true);
   bareApi.setShadowDebug(false);
   assert.equal(bareApi.getWaterReflectionStats(), null);
+  assert.equal(bareApi.getVersionInfo(), null);
   bareApi.setWaterReflDebug(false);
 
   const lazyApi = createDebugApi({

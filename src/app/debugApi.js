@@ -118,6 +118,7 @@ export function createDebugApi({
   uiPanelRef,
   getLoopRef,
   replay = null,
+  getVersionInfo = () => null,
   flushOutbox = () => {},
 }) {
   return Object.freeze({
@@ -240,6 +241,7 @@ export function createDebugApi({
     playReplayCut: (url, opts) => replay?.playReplayCut?.(url, opts) ?? null,
     stopReplay: () => replay?.stopReplay?.(),
     getReplayStatus: () => replay?.getStatus?.() ?? null,
+    getVersionInfo: () => getVersionInfo?.() ?? null,
     getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS,
     stepDeterministicFrame: (ticks = 1, shouldRender = true, forceStep = false) =>
       getLoopRef().stepDeterministicFrame?.(ticks, shouldRender, forceStep),
