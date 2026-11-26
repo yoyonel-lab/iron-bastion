@@ -74,5 +74,36 @@ flowchart LR
 [src/audio/AudioEngine.js](../../src/audio/AudioEngine.js) (`createAudioEngine`) encapsule `SoundEngine` afin qu'aucun module `gameplay/`, `ui/`, `input/` ou `app/` n'accède directement au graphe WebAudio :
 
 - **`processOutboxEvent(slot)`** : table de routage unique traduisant les événements `SIM_EVENT.AUDIO_*` consommés par [src/app/outboxConsumer.js](../../src/app/outboxConsumer.js).
-- **API unifiée** : expose `init`, `syncSettings`, `playUiClick`, `playBarrelRoll`, `duckForComms`, `playCommsChirp`, `playVoiceBleep`, `silenceEngine`, `toggleBgm`, `toggleMute` et `getStats`.
+- **API unifiée** : expose `init`, `prewarmBuffers`, `ensureLevel2Scores`, `syncSettings`, `playUiClick`, `playBarrelRoll`, `duckForComms`, `playCommsChirp`, `playVoiceBleep`, `silenceEngine`, `toggleBgm`, `toggleMute`, `getStats` et `dispose`.
 - **Frontière ESLint** : `src/audio/**` interdit tout import vers `physics`, `graphics`, `gameplay`, `entities`, `ui` ou `app`.
+
+## 5. Durcissement Cycle de Vie, Gouvernance RAM & Validation Matérielle (`2026-11-26`)
+
+L'audit d'allocations audio a confirmé l'absence de code dispersé (100 % isolé dans [SoundEngine.js](../../src/audio/SoundEngine.js)) tout en corrigeant **5 défauts concrets de cycle de vie**, verrouillés en CI par [tests/audio_budget.test.mjs](../../tests/audio_budget.test.mjs) :
+
+1. **Libération `_prebaked` (`-1.03 MiB` Desktop / `-401 KiB` Mobile)** : les `Float32Array` pré-calculés par `prewarmBuffers()` sont désormais libérés (`this._prebaked = null`) dès leur copie dans les `AudioBuffer` WebAudio (et immédiatement purgés sur `MOBILE` ou en cas de mismatch sample-rate `44.1 kHz` vs `48 kHz`), supprimant le doublement permanent de l'empreinte PCM.
+2. **Suppression du deadlock d'horloge `120 s` au switch preset (`_teardownContext`)** : lors d'une reconstruction `MOBILE ↔ DESKTOP` (`syncPresetGraph()`), le nouvel `AudioContext` redémarre à `currentTime = 0`. `_resetContextClocksAndNodes()` réinitialise désormais `bgmVoiceEndTimes`, `duckUntil`, les `7` horloges de throttling (`lastHitAt`, `lastEnemyShotAt`, `lastSplashAt`, `lastLowShieldAt`, `lastArmorRicochetAt`, `_lastThrustAt`) et remet à `null` tous les nœuds/buffers fermés.
+3. **Déconnexion des bus expirés (`_pruneVoices`) & routage Comms** : chaque `meta.gainNode` expiré est déconnecté via `disconnectSafe()` (`500/500` sur churn 500 voix) et `playCommsChirp`/`playVoiceBleep` attachent leur bus voix directement sur `commsGain` (`0` bus orphelin sur `sfxGain`).
+4. **Intégrité spatiale `playPartShear()`** : la déconnexion de `rootOut`/`wetOut` est portée par `_playShearNoise()` (`0.54 s` heavy / `0.36 s` light) au lieu de `_playModalHit()` (`0.32 s`), supprimant la coupure prématurée du crépitement et du bruit filtré.
+5. **Résilience `ensureLevel2Scores()` + `dispose()`** : un échec réseau transitoire réinitialise `_level2ScoresPromise = null` pour permettre un nouvel essai ; `dispose()` détache proprement `visibilitychange` et `devicechange` avant teardown.
+
+### Résultats Empiriques sur Smartphone Réel (`Redmi Note 13 Pro+ 5G`, Brave, zéro mock)
+
+- **Sonde WebAudio live (`AudioContext` Android `@ 48 kHz`)** :
+  - Post-tap `#btn-play` (`MOBILE`) : `state = running`, **`prebakedBytes: 410 876 → 0 B`** (`-401.2 KiB`), `pcmBufferBytes = 410 876 B`, `Convolver = 0`, `sharedVibLfo = 0`, `droppedVoices = 0`.
+  - Switch live **`MOBILE → HIGH → MOBILE`** après horloges simulées à `120 s` : `rebuiltHigh = true`, `highConvolverBuf = true`, `pcmBufferBytes = 852 476 B`, **`prebakedBytes = 0`**, **`5/5` SFX throttled + `9` voix BGM** déclenchés immédiatement (`0` deadlock), retour `MOBILE` à `410 876 B` + `2/2` SFX, `ensureLevel2Scores() = true`, **`0` exception JS**.
+- **Matrice complète `5 presets × 6 stages × 10 s` (A/B vs Lot 3 `7bface9`)** :
+
+| Métrique (Redmi `23090RA98G`, 30 cellules) | Lot 3 (`7bface9`) | Audio Hardening | Delta |
+| :--- | :---: | :---: | :--- |
+| **`AudioContext` `running`** | `30 / 30` | **`30 / 30`** | `0` régression |
+| **`audioDropped` cumulé (30 cellules)** | `28` | **`10`** | **`-64.3 %`** |
+| **Latence audio moyenne (`base + output`)** | `406.9 ms` | `412.7 ms` | iso (`+5.8 ms`) |
+| **Trace `webaudioRenderMs/s` (`2.500 s`)** | `519.7 ms/s` | `536.6 ms/s` | iso (`+3.2 %`) |
+| **Trace `gpuWebGLMs/s` / `animationFrameMs/s`** | `508.0` / `506.8` | **`484.2`** / **`483.0`** | **`-4.7 %`** |
+| **FPS `MOBILE` (6 stages)** | `109.3–119.1` | `106.0–118.8` *(S1 `116.9`)* | iso |
+| **RSS Brave fin de campagne** | `381.9 MB` | **`378.6 MB`** | `-3.3 MB` |
+
+> [!NOTE]
+> **Pourquoi `~410 ms` de latence mesurée sur haut-parleur Android ?**
+> La décomposition mesurée (`Aud 413 ms = 21.3 ms baseLatency + 392 ms outputLatency`) montre que `latencyHint: 'playback'` sur Android bascule `AudioTrack` hors du chemin rapide (`fast track` `~40–90 ms`) vers le chemin **deep-buffer média** (`AUDIO_OUTPUT_FLAG_DEEP_BUFFER`, `~380–420 ms` de tampon OS, même sans Bluetooth). Ce choix avait supprimé `149` underruns sur l'ancien graphe pré-C2 ; une étude A/B dédiée `'balanced'` / `latencyHint` numérique sur Redmi permettra d'arbitrer si un chemin basse latence tient désormais `0` underrun avec le graphe allégé.

@@ -183,9 +183,14 @@ export function createAudioContextMock() {
     createPeriodicWave() {
       return {};
     }
-    createBuffer(channels, len) {
+    createBuffer(channels, len, sr) {
       const chans = Array.from({ length: channels }, () => new Float32Array(len));
-      return { getChannelData: (c) => chans[c] };
+      return {
+        length: len,
+        numberOfChannels: channels,
+        sampleRate: sr || this.sampleRate,
+        getChannelData: (c) => chans[c],
+      };
     }
     createBufferSource() {
       return makeNode({ buffer: null, loop: false });

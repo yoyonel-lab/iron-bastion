@@ -227,11 +227,17 @@ export class SoundEngine {
     this.lastEnemyShotAt = -10;
     this.lastHitAt = -10;
     this.lastSplashAt = -10;
+    this.lastArmorRicochetAt = -10;
     this.voiceEndTimes = [];
     this.bgmVoiceEndTimes = [];
     this.peakVoices = 0;
     this.droppedVoices = 0;
+    this.peakBgmVoices = 0;
+    this.droppedBgmVoices = 0;
     this._visBound = false;
+    this._onVisibilityChange = null;
+    this._onDeviceChange = null;
+    this._loadLevel2Module = () => import('./level2BgmData.js');
   }
 
   _buildPeriodicWaves() {
@@ -330,6 +336,18 @@ export class SoundEngine {
     this.crackleBuffer = this._makeAudioBufferFromFloat32(crackleData, sr);
     this.snareMainBuf = this._makeAudioBufferFromFloat32(snareMainData, sr);
     this.snareGhostBuf = this._makeAudioBufferFromFloat32(snareGhostData, sr);
+
+    // Release pre-baked Float32Arrays once copied into WebAudio AudioBuffers (and purge on SR mismatch).
+    if (this._prebaked) {
+      if (this._prebaked.sr !== sr || !this._prebaked.irChannels) {
+        this._prebaked = null;
+      } else {
+        this._prebaked.noise = null;
+        this._prebaked.crackle = null;
+        this._prebaked.snareMain = null;
+        this._prebaked.snareGhost = null;
+      }
+    }
   }
 
   _buildCoreBuses(ratio = 3.4, attack = 0.004, release = 0.16) {
@@ -451,6 +469,7 @@ export class SoundEngine {
     this._buildCoreBuses(4.0, 0.003, 0.15);
     this._buildPeriodicWaves();
     this._buildNoiseAndPercussionBuffers(1.0);
+    this._prebaked = null;
     this.sfxGain.connect(this.comp);
     this.subGain.connect(this.comp);
     this._initAllTrackBuses();
@@ -504,6 +523,7 @@ export class SoundEngine {
     irBuf.getChannelData(0).set(channels[0]);
     irBuf.getChannelData(1).set(channels[1]);
     convolver.buffer = irBuf;
+    this._prebaked = null;
   }
 
   _initDesktopReverbAndDelay() {
@@ -613,7 +633,7 @@ export class SoundEngine {
   _bindVisibilityLifecycle() {
     if (this._visBound || typeof document === 'undefined' || !document.addEventListener) return;
     this._visBound = true;
-    document.addEventListener('visibilitychange', () => {
+    this._onVisibilityChange = () => {
       if (!this.ctx) return;
       if (document.visibilityState === 'hidden') {
         this.silenceEngine();
@@ -621,7 +641,8 @@ export class SoundEngine {
       } else if (!this.muted && this.ctx.state === 'suspended') {
         this.ctx.resume?.().catch(() => {});
       }
-    });
+    };
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
   }
 
   _getScoreStates() {
@@ -649,6 +670,53 @@ export class SoundEngine {
     md.addEventListener('devicechange', this._onDeviceChange);
   }
 
+  _resetContextClocksAndNodes() {
+    this.duckUntil = 0;
+    this._lastBoostAmt = null;
+    this._lastPaused = null;
+    this._lastDucked = null;
+    this._lastThrustAt = -1;
+    this.lastLowShieldAt = -10;
+    this.lastEnemyShotAt = -10;
+    this.lastHitAt = -10;
+    this.lastSplashAt = -10;
+    this.lastArmorRicochetAt = -10;
+
+    this.comp = null;
+    this.master = null;
+    this.sfxGain = null;
+    this.bgmGain = null;
+    this.bgmDuckGain = null;
+    this.bgmXfadeGain = null;
+    this.bgmEqLow = null;
+    this.bgmEqMid = null;
+    this.bgmEqHigh = null;
+    this.commsGain = null;
+    this.commsFilter = null;
+    this.shaper = null;
+    this.subGain = null;
+    this.reverbSend = null;
+    this.delaySend = null;
+    this.convolver = null;
+    this.revLpf = null;
+    this.convolverConnected = false;
+    this.waves = null;
+    this.noiseBuffer = null;
+    this.crackleBuffer = null;
+    this.snareMainBuf = null;
+    this.snareGhostBuf = null;
+    this.engineOsc = null;
+    this.engineOsc2 = null;
+    this.engineSub = null;
+    this.engineLfo = null;
+    this.engineFilter = null;
+    this.engineGain = null;
+    this.jetNoiseSrc = null;
+    this.jetFilter = null;
+    this.jetGain = null;
+    this._graphPreset = null;
+  }
+
   _teardownContext() {
     if (this._reverbAttachTimer) {
       clearTimeout(this._reverbAttachTimer);
@@ -664,6 +732,9 @@ export class SoundEngine {
         tr.panNode = null;
       }
     }
+    for (let i = 0; i < this._voiceMeta.length; i++) {
+      disconnectSafe(this._voiceMeta[i]?.gainNode);
+    }
     this.activeScoreState = null;
     this._connectedScoreState = null;
     this._bgmSwitchAt = 0;
@@ -676,21 +747,27 @@ export class SoundEngine {
       this.ctx?.close?.();
     } catch (_) {}
     this.ctx = null;
-    this.engineOsc = null;
-    this.engineOsc2 = null;
-    this.engineSub = null;
-    this.engineLfo = null;
-    this.engineFilter = null;
-    this.engineGain = null;
-    this.jetFilter = null;
-    this.jetGain = null;
-    this.subGain = null;
-    this.delaySend = null;
-    this.reverbSend = null;
-    this.convolverConnected = false;
     this.voiceEndTimes.length = 0;
+    this.bgmVoiceEndTimes.length = 0;
     this._voiceMeta.length = 0;
     this._currentVoiceBus = null;
+    this._resetContextClocksAndNodes();
+  }
+
+  /** Tears down the AudioContext and detaches global visibility/devicechange listeners cleanly. */
+  dispose() {
+    if (this._visBound && this._onVisibilityChange && typeof document !== 'undefined') {
+      document.removeEventListener?.('visibilitychange', this._onVisibilityChange);
+    }
+    this._visBound = false;
+    this._onVisibilityChange = null;
+    if (this._deviceChangeBound && this._onDeviceChange) {
+      globalThis.navigator?.mediaDevices?.removeEventListener?.('devicechange', this._onDeviceChange);
+    }
+    this._deviceChangeBound = false;
+    this._onDeviceChange = null;
+    this._prebaked = null;
+    this._teardownContext();
   }
 
   syncPresetGraph() {
@@ -849,13 +926,14 @@ export class SoundEngine {
   _pruneVoices(now) {
     this._pruneList(this.voiceEndTimes, now);
     this._pruneList(this.bgmVoiceEndTimes, now);
-    if (this.voiceEndTimes.length === 0) {
-      this._voiceMeta.length = 0;
-      return;
-    }
     let write = 0;
     for (let i = 0; i < this._voiceMeta.length; i++) {
-      if (this._voiceMeta[i].endAt > now) this._voiceMeta[write++] = this._voiceMeta[i];
+      const meta = this._voiceMeta[i];
+      if (meta.endAt > now) {
+        this._voiceMeta[write++] = meta;
+      } else {
+        disconnectSafe(meta.gainNode);
+      }
     }
     this._voiceMeta.length = write;
   }
@@ -909,11 +987,11 @@ export class SoundEngine {
     return true;
   }
 
-  _trackVoice(stopTime) {
+  _trackVoice(stopTime, dest = this.sfxGain) {
     if (!this.ctx) return;
     this._pruneVoices(this.ctx.currentTime);
     const bus = this.ctx.createGain ? this.ctx.createGain() : null;
-    if (bus && this.sfxGain) bus.connect?.(this.sfxGain);
+    if (bus && dest) bus.connect?.(dest);
     this._currentVoiceBus = bus;
     this.voiceEndTimes.push(stopTime);
     this._voiceMeta.push({
@@ -926,7 +1004,39 @@ export class SoundEngine {
     }
   }
 
+  _measurePrebakedBytes() {
+    const pre = this._prebaked;
+    if (!pre) return 0;
+    let total = 0;
+    if (pre.noise) total += pre.noise.byteLength;
+    if (pre.crackle) total += pre.crackle.byteLength;
+    if (pre.snareMain) total += pre.snareMain.byteLength;
+    if (pre.snareGhost) total += pre.snareGhost.byteLength;
+    if (pre.irChannels) {
+      for (let i = 0; i < pre.irChannels.length; i++) total += pre.irChannels[i]?.byteLength || 0;
+    }
+    return total;
+  }
+
+  _measurePcmBufferBytes() {
+    const bufs = [
+      this.noiseBuffer,
+      this.crackleBuffer,
+      this.snareMainBuf,
+      this.snareGhostBuf,
+      this.convolver?.buffer,
+    ];
+    let total = 0;
+    for (let i = 0; i < bufs.length; i++) {
+      const b = bufs[i];
+      if (b && b.length) total += b.length * (b.numberOfChannels || 1) * 4;
+    }
+    return total;
+  }
+
   getStats() {
+    const prebakedBytes = this._measurePrebakedBytes();
+    const pcmBufferBytes = this._measurePcmBufferBytes();
     if (!this.ctx) {
       return {
         state: 'uninit',
@@ -937,6 +1047,14 @@ export class SoundEngine {
         peakVoices: this.peakVoices,
         droppedVoices: this.droppedVoices,
         stolenVoices: this.stolenVoices,
+        activeBgmVoices: 0,
+        peakBgmVoices: this.peakBgmVoices,
+        droppedBgmVoices: this.droppedBgmVoices,
+        pcmBufferBytes,
+        prebakedBytes,
+        convolverConnected: false,
+        graphPreset: this._graphPreset,
+        level2ScoresLoaded: this._level2ScoresLoaded,
         audioDeviceChanges: this.audioDeviceChanges,
         duckActive: false,
       };
@@ -953,6 +1071,14 @@ export class SoundEngine {
       peakVoices: this.peakVoices,
       droppedVoices: this.droppedVoices,
       stolenVoices: this.stolenVoices,
+      activeBgmVoices: this.bgmVoiceEndTimes.length,
+      peakBgmVoices: this.peakBgmVoices,
+      droppedBgmVoices: this.droppedBgmVoices,
+      pcmBufferBytes,
+      prebakedBytes,
+      convolverConnected: Boolean(this.convolverConnected),
+      graphPreset: this._graphPreset,
+      level2ScoresLoaded: this._level2ScoresLoaded,
       audioDeviceChanges: this.audioDeviceChanges,
       duckActive: now < this.duckUntil,
     };
@@ -1757,7 +1883,7 @@ export class SoundEngine {
     }
   }
 
-  _playShearNoise(sink, t, dur, heavy) {
+  _playShearNoise(sink, t, dur, heavy, rootOut = null, wetOut = null) {
     if (!this.noiseBuffer) return;
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
@@ -1772,7 +1898,7 @@ export class SoundEngine {
     ns.connect(bp);
     bp.connect(ng);
     ng.connect(sink);
-    bindEndedDisconnect(ns, ng);
+    bindEndedDisconnect(ns, rootOut || ng, wetOut);
     ns.start(t);
     ns.stop(t + dur);
   }
@@ -1811,11 +1937,20 @@ export class SoundEngine {
     if (heavy) this._duckMix(0.72, 0.06, 0.18);
 
     const { sink, rootOut, wetOut } = this._createSpatialSink(panX, 6);
+    const modalDisconnects = !this.noiseBuffer;
     this._playTransient(sink, t, cfg.trFreq, 1.8, cfg.trGain, 0.022);
     this._playSubPunch(t, cfg.subF, 40, cfg.subG, cfg.subD);
-    this._playModalHit(sink, t, cfg.modes, cfg.mG, cfg.mD, rootOut, wetOut);
+    this._playModalHit(
+      sink,
+      t,
+      cfg.modes,
+      cfg.mG,
+      cfg.mD,
+      modalDisconnects ? rootOut : null,
+      modalDisconnects ? wetOut : null
+    );
     this._playCrackleLayer(sink, t, 0.02, cfg.crG, cfg.crD, 1.25);
-    this._playShearNoise(sink, t, cfg.dur, heavy);
+    this._playShearNoise(sink, t, cfg.dur, heavy, rootOut, wetOut);
   }
 
   playPartRepair() {
@@ -1942,7 +2077,8 @@ export class SoundEngine {
   playCommsChirp(speaker = 'FOX') {
     if (!this.ctx || this.muted || !this._canSpawnVoice(false)) return;
     const t = this.ctx.currentTime;
-    this._trackVoice(t + 0.26);
+    this._trackVoice(t + 0.26, this.commsGain);
+    const commsOut = this._currentVoiceBus || this.commsGain;
     if (this.noiseBuffer) {
       const sq = this.ctx.createBufferSource();
       sq.buffer = this.noiseBuffer;
@@ -1950,7 +2086,7 @@ export class SoundEngine {
       sg.gain.setValueAtTime(0.15, t);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
       sq.connect(sg);
-      sg.connect(this.commsGain);
+      sg.connect(commsOut);
       bindEndedDisconnect(sq, sg);
       sq.start(t);
       sq.stop(t + 0.038);
@@ -1994,7 +2130,7 @@ export class SoundEngine {
       osc.connect(bp2);
       bp1.connect(g);
       bp2.connect(g);
-      g.connect(this.commsGain);
+      g.connect(commsOut);
       bindEndedDisconnect(osc, g);
       osc.start(st);
       osc.stop(st + 0.055);
@@ -2004,7 +2140,8 @@ export class SoundEngine {
   playVoiceBleep(pitchBase = 340) {
     if (!this.ctx || this.muted || !this._canSpawnVoice(false)) return;
     const t = this.ctx.currentTime;
-    this._trackVoice(t + 0.055);
+    this._trackVoice(t + 0.055, this.commsGain);
+    const commsOut = this._currentVoiceBus || this.commsGain;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     applyWave(osc, this.waves?.violin, 'sawtooth');
@@ -2019,7 +2156,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
     osc.connect(bp);
     bp.connect(g);
-    g.connect(this.commsGain);
+    g.connect(commsOut);
     bindEndedDisconnect(osc, g);
     osc.start(t);
     osc.stop(t + 0.052);
@@ -2396,8 +2533,14 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     this._pruneList(this.bgmVoiceEndTimes, now);
     const bgmCap = this.settings.preset === 'MOBILE' ? 16 : 30;
-    if (this.bgmVoiceEndTimes.length >= bgmCap) return;
+    if (this.bgmVoiceEndTimes.length >= bgmCap) {
+      this.droppedBgmVoices++;
+      return;
+    }
     this.bgmVoiceEndTimes.push(t + durSec);
+    if (this.bgmVoiceEndTimes.length > this.peakBgmVoices) {
+      this.peakBgmVoices = this.bgmVoiceEndTimes.length;
+    }
 
     const v = tr.gainNode ? vel : vel * tr.gain;
     const dest = this._resolveTrackDest(tr);
@@ -2515,14 +2658,17 @@ export class SoundEngine {
   ensureLevel2Scores() {
     if (this._level2ScoresLoaded) return Promise.resolve(true);
     if (!this._level2ScoresPromise) {
-      this._level2ScoresPromise = import('./level2BgmData.js')
+      this._level2ScoresPromise = this._loadLevel2Module()
         .then(({ LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE }) => {
           this._hydrateScoreState(this.level2State, LEVEL2_BGM_SCORE);
           this._hydrateScoreState(this.boss2State, BOSS2_BGM_SCORE);
           this._level2ScoresLoaded = true;
           return true;
         })
-        .catch(() => false);
+        .catch(() => {
+          this._level2ScoresPromise = null;
+          return false;
+        });
     }
     return this._level2ScoresPromise;
   }

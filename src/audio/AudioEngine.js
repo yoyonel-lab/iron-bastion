@@ -69,5 +69,6 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     playCommsChirp: (speaker) => sound?.playCommsChirp?.(speaker),
     playVoiceBleep: (pitch) => sound?.playVoiceBleep?.(pitch),
     getStats: () => sound?.getStats?.() ?? null,
+    dispose: () => sound?.dispose?.(),
   };
 }

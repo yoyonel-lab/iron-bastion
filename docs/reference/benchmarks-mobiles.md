@@ -40,6 +40,7 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 | Post-RCS 6-DOF (10 Tuyères + Souffle d'Air Réfracté Screen-Space) (`2026-11-24`) | **116.1–119.7** (`59.9–119.0`) | `8.36–8.61 ms` | `0.37–0.84 / 0.23–0.40 / 2.34–3.01` | `71–173` / `13k–115k` | `588×264` (`120 Hz` tenu sur les 6 stages, `0` draw call au repos / `+1` actif, `+0` FBO, `mainThread -5.1 %/s` vs `0fe519c`) |
 | Post-Ombres Portées Statiques `355 m` + Boss Low-Poly `1` DC + Poisson IGN (`2026-11-24`) | **108.8–119.9** (`59.5–119.0`) | `8.34–9.19 ms` | `0.41–1.25 / 0.22–0.66 / 2.63–4.28` | `66–191` / `11k–115k` | `588×264` (`+0.06 ms` MOBILE 1-tap, `+0.72 ms` BALANCED 4-taps IGN, `ULTRA gpuTotal +2.83 %`) |
 | Post-Gouvernance GPU Lots 1–3 (`0` dup GLSL, S3 `-50 %` tris, Cascade, Boa `-64` DC, IBL `64×64`) (`2026-11-26`) | **109.3–119.1** (`40.2–117.6`) | `8.39–9.15 ms` | `0.52–0.92 / 0.32–0.56 / 2.30–3.57` | `50–131` / `10k–59k` | `588×264` (`VRAM 19.03→12.72 MB -33.2 %`, `Boss 3 90 DC 1%L 117.6`, `PERF S3 73.8→102.9 FPS`, `gpuWebGL -15.6 %/s`) |
+| Post-Audio Lifecycle Hardening (5 bugs, `prebaked=0`, `0` deadlock `120 s`, `audio_budget`) (`2026-11-26`) | **106.0–118.8** (`40.0–60.2`) | `8.42–9.43 ms` | `0.53–1.04 / 0.33–0.61 / 2.30–3.73` | `50–131` / `10k–59k` | `588×264` (`30/30` running, `audioDropped 28→10 -64.3 %`, `prebaked 0 B` live, `BALANCED S3 91.1`, `RSS 378.6 MB`) |
 
 ### Observations sur les presets sur smartphone
 
