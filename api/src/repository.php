@@ -39,6 +39,9 @@ function ib_upsert_session(PDO $pdo, array $row): void {
         beacons = sessions.beacons + 1,
         last_reason = excluded.last_reason,
         ref = CASE WHEN excluded.ref != "" THEN excluded.ref ELSE sessions.ref END,
+        app_version = CASE WHEN excluded.app_version != "" THEN excluded.app_version ELSE sessions.app_version END,
+        git_sha = CASE WHEN excluded.git_sha != "" THEN excluded.git_sha ELSE sessions.git_sha END,
+        release_id = CASE WHEN excluded.release_id != "" THEN excluded.release_id ELSE sessions.release_id END,
         device_type = excluded.device_type,
         platform = CASE WHEN excluded.platform != "" THEN excluded.platform ELSE sessions.platform END,
         platform_version = CASE WHEN excluded.platform_version != "" THEN excluded.platform_version ELSE sessions.platform_version END,
@@ -135,7 +138,14 @@ function ib_upsert_session(PDO $pdo, array $row): void {
     $pdo->prepare($sql)->execute($params);
 }
 
-function ib_query_sessions(PDO $pdo, int $days, string $deviceFilter, string $refFilter, int $limit = 500): array {
+function ib_query_sessions(
+    PDO $pdo,
+    int $days,
+    string $deviceFilter,
+    string $refFilter,
+    int $limit = 500,
+    string $versionFilter = ''
+): array {
     $where = [];
     $params = [];
     if ($days > 0) {
@@ -150,6 +160,10 @@ function ib_query_sessions(PDO $pdo, int $days, string $deviceFilter, string $re
         $where[] = 'ref = ?';
         $params[] = $refFilter;
     }
+    if ($versionFilter !== '') {
+        $where[] = 'app_version = ?';
+        $params[] = $versionFilter;
+    }
 
     $whereSql = $where ? (' WHERE ' . implode(' AND ', $where)) : '';
     $safeLimit = max(1, min(2000, $limit));
@@ -161,6 +175,13 @@ function ib_query_sessions(PDO $pdo, int $days, string $deviceFilter, string $re
 function ib_list_refs(PDO $pdo): array {
     $stmt = $pdo->query('SELECT DISTINCT ref FROM sessions WHERE ref != "" ORDER BY ref ASC');
     return $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
+}
+
+function ib_list_versions(PDO $pdo): array {
+    $stmt = $pdo->query('SELECT DISTINCT app_version FROM sessions WHERE app_version != ""');
+    $vers = $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
+    usort($vers, fn($a, $b) => version_compare((string) $b, (string) $a));
+    return $vers;
 }
 
 function ib_delete_session(PDO $pdo, string $sessionId): void {

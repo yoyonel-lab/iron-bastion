@@ -237,6 +237,7 @@ export function createSessionTelemetry({
   sound = null,
   splash = null,
   urlParams = null,
+  getVersionInfo = null,
   endpoint = './api/telemetry.php',
   bootDelayMs = BOOT_FLUSH_DELAY_MS,
   win = globalThis.window,
@@ -404,12 +405,19 @@ export function createSessionTelemetry({
     if (boot && firstPlayClickMs !== null) boot.firstPlayClickMs = firstPlayClickMs;
     const rs = state.runStats;
     const pageSec = Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10);
+    const ver = getVersionInfo?.() || null;
+    const resolvedAppVer = ver?.version && ver.version !== 'dev' ? ver.version : '';
 
     return {
       v: 1,
       sessionId,
       reason: truncate(String(reason), 24),
       ref,
+      build: {
+        appVersion: truncate(String(resolvedAppVer), 32),
+        gitSha: truncate(String(ver?.commitShort || ''), 16),
+        releaseId: truncate(String(ver?.releaseId || ''), 32),
+      },
       hardware,
       config: {
         presetInit,

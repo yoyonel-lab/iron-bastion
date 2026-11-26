@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { collectBuildVersion } from './lib/build_version.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.1-apache';
@@ -25,9 +26,14 @@ function parseArgs(argv) {
   return opts;
 }
 
-function buildApacheVhostConf() {
+export function buildApacheVhostConf() {
   return `<VirtualHost *:80>
   DocumentRoot /var/www/html
+  Alias /version.json /run/ib-version/version.json
+  <Directory /run/ib-version>
+    Require all granted
+    Header set Cache-Control "no-store, no-cache, must-revalidate"
+  </Directory>
   <Directory /var/www/html>
     AllowOverride All
     Require all granted
@@ -55,6 +61,7 @@ function seedDemoSessions(containerName, uid, gid) {
       $samples = [
         [
           'sessionId' => 'local_demo_mobile_01', 'reason' => 'victory', 'ref' => 'demo_mob',
+          'build' => ['appVersion'=>'0.5.0','gitSha'=>'demo001','releaseId'=>'local-dev'],
           'hardware' => ['deviceType'=>'mobile','platform'=>'Android','platformVersion'=>'16','deviceModel'=>'23090RA98G','cpuArch'=>'arm64','browser'=>'Chrome','browserVersion'=>'131','gpuVendor'=>'ARM','gpuRenderer'=>'Mali-G610 MC4','dpr'=>2.75,'fboW'=>580,'fboH'=>265,'glMaxSamples'=>4,'glAnisoMax'=>16,'netType'=>'4g','netRttMs'=>42,'batteryPct'=>78,'batteryCharging'=>false,'jsHeapMb'=>54.2],
           'config' => ['presetInit'=>'MOBILE','presetCurrent'=>'MOBILE','resScaleInit'=>65,'resScaleCurrent'=>65,'resScaleMin'=>60,'resScaleDrops'=>1],
           'boot' => ['gfxMs'=>489.0,'worldMs'=>198.4,'menuRevealedMs'=>3057.0,'wave2CompileEndMs'=>4180.0],
@@ -65,6 +72,7 @@ function seedDemoSessions(containerName, uid, gid) {
         ],
         [
           'sessionId' => 'local_demo_desk_02', 'reason' => 'game_over', 'ref' => 'demo_pc',
+          'build' => ['appVersion'=>'0.5.0','gitSha'=>'demo001','releaseId'=>'local-dev'],
           'hardware' => ['deviceType'=>'desktop','platform'=>'Linux','cpuArch'=>'x86_64','browser'=>'Firefox','browserVersion'=>'133','gpuVendor'=>'Intel','gpuRenderer'=>'Intel(R) Iris(R) Xe Graphics','dpr'=>1,'fboW'=>1280,'fboH'=>720,'glMaxSamples'=>4,'glAnisoMax'=>16],
           'config' => ['presetInit'=>'HIGH','presetCurrent'=>'HIGH','resScaleInit'=>100,'resScaleCurrent'=>85,'resScaleMin'=>85,'resScaleDrops'=>3],
           'boot' => ['gfxMs'=>436.0,'worldMs'=>151.5,'menuRevealedMs'=>1771.0,'wave2CompileEndMs'=>2495.0],
@@ -115,7 +123,12 @@ async function main() {
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-tel-dev-'));
   const vhostPath = path.join(tmpDir, '000-default.conf');
+  const versionPath = path.join(tmpDir, 'version.json');
   fs.writeFileSync(vhostPath, buildApacheVhostConf());
+  fs.writeFileSync(
+    versionPath,
+    JSON.stringify(collectBuildVersion({ repoRoot: REPO_ROOT, env: 'local-docker' }), null, 2) + '\n'
+  );
 
   const containerName = `ib-tel-dev-${opts.port}`;
   try {
@@ -157,6 +170,8 @@ async function main() {
       '-v',
       `${REPO_ROOT}:/var/www/html:ro`,
       '-v',
+      `${versionPath}:/run/ib-version/version.json:ro`,
+      '-v',
       `${dataDir}:/data`,
       '-v',
       `${vhostPath}:/etc/apache2/sites-available/000-default.conf:ro`,
@@ -184,7 +199,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err.message || err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err.message || err);
+    process.exit(1);
+  });
+}

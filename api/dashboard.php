@@ -75,9 +75,10 @@ if ($method === 'POST' && ($_POST['action'] ?? '') === 'delete') {
 $days = ib_clamp_int($_GET['days'] ?? 30, 0, 3650, 30);
 $deviceFilter = ib_clean_str($_GET['device'] ?? 'all', 16);
 $refFilter = ib_clean_str($_GET['ref'] ?? '', 24);
+$versionFilter = ib_clean_str($_GET['ver'] ?? '', 32);
 $format = ib_clean_str($_GET['format'] ?? 'html', 10);
 
-$sessions = ib_query_sessions($pdo, $days, $deviceFilter, $refFilter, 500);
+$sessions = ib_query_sessions($pdo, $days, $deviceFilter, $refFilter, 500, $versionFilter);
 
 if ($format === 'json') {
     ib_export_sessions_json($sessions);
@@ -90,10 +91,17 @@ if ($format === 'csv') {
 }
 
 $allRefs = ib_list_refs($pdo);
+$allVersions = ib_list_versions($pdo);
 $agg = ib_aggregate_dashboard($sessions);
 $kpis = $agg['kpis'];
 $hwGroups = $agg['hwGroups'];
-$qsBase = http_build_query(['days' => $days, 'device' => $deviceFilter, 'ref' => $refFilter]);
+$versionGroups = $agg['versionGroups'];
+$qsBase = http_build_query([
+    'days' => $days,
+    'device' => $deviceFilter,
+    'ref' => $refFilter,
+    'ver' => $versionFilter,
+]);
 
 header('Content-Type: text/html; charset=utf-8');
 require __DIR__ . '/views/dashboard.php';

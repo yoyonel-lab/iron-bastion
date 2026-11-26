@@ -35,6 +35,12 @@
           <wa-option value="<?= ib_h($r) ?>" <?= $refFilter === $r ? 'selected' : '' ?>>?ref=<?= ib_h($r) ?></wa-option>
         <?php endforeach; ?>
       </wa-select>
+      <wa-select class="filter-select" name="ver" size="small" value="<?= ib_h($versionFilter) ?>" data-auto-submit="1" aria-label="Game version filter">
+        <wa-option value="" <?= $versionFilter === '' ? 'selected' : '' ?>>All versions</wa-option>
+        <?php foreach ($allVersions as $v): ?>
+          <wa-option value="<?= ib_h($v) ?>" <?= $versionFilter === $v ? 'selected' : '' ?>>v<?= ib_h($v) ?></wa-option>
+        <?php endforeach; ?>
+      </wa-select>
       <wa-button size="small" variant="neutral" appearance="outlined" href="?<?= ib_h($qsBase) ?>&amp;format=csv">Export CSV</wa-button>
       <wa-button size="small" variant="neutral" appearance="outlined" href="?<?= ib_h($qsBase) ?>&amp;format=json">Export JSON</wa-button>
     </form>
@@ -71,6 +77,40 @@
       <div class="kpi-sub">JS or WebGL context lost</div>
     </wa-card>
   </div>
+
+  <?php if (!empty($versionGroups)): ?>
+  <wa-card class="section-card">
+    <div slot="header">Build &amp; Release Breakdown (<?= count($versionGroups) ?>)</div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Version</th><th>Commit</th><th>Release</th><th>Sess</th>
+            <th>Avg FPS</th><th>1% Low</th><th>Err Sess</th><th>Play min</th>
+          </tr>
+        </thead>
+        <tbody>
+          <?php foreach ($versionGroups as $vg):
+            $vFps = $vg['fps_n'] > 0 ? $vg['fps_sum'] / $vg['fps_n'] : 0.0;
+            $vLow1 = $vg['fps_n'] > 0 ? $vg['low1_sum'] / $vg['fps_n'] : 0.0;
+            $vLabel = $vg['version'] === 'dev' ? 'dev' : ('v' . $vg['version']);
+          ?>
+          <tr>
+            <td><wa-badge variant="brand" appearance="filled" pill><?= ib_h($vLabel) ?></wa-badge></td>
+            <td><code><?= ib_h($vg['sha'] ?: '—') ?></code></td>
+            <td><span class="mut"><?= ib_h($vg['release_id'] ?: '—') ?></span></td>
+            <td><?= (int) $vg['count'] ?></td>
+            <td><wa-badge variant="<?= $vFps > 0 ? ib_fps_variant($vFps) : 'neutral' ?>" appearance="filled" pill><?= $vFps > 0 ? number_format($vFps, 1) : '--' ?></wa-badge></td>
+            <td><wa-badge variant="<?= $vLow1 > 0 ? ib_fps_variant($vLow1) : 'neutral' ?>" appearance="filled" pill><?= $vLow1 > 0 ? number_format($vLow1, 1) : '--' ?></wa-badge></td>
+            <td><?= (int) $vg['err_count'] > 0 ? '<wa-badge variant="danger" appearance="filled" pill>' . (int) $vg['err_count'] . '</wa-badge>' : '<span class="mut">0</span>' ?></td>
+            <td><?= number_format($vg['play_sec'] / 60, 1) ?></td>
+          </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  </wa-card>
+  <?php endif; ?>
 
   <wa-card class="section-card">
     <div slot="header">Hardware &amp; GPU Breakdown (<?= count($hwGroups) ?>)</div>
@@ -119,7 +159,7 @@
       <table>
         <thead>
           <tr>
-            <th>UTC Time</th><th>Ref</th><th>Device &amp; GPU</th><th>Preset / FBO</th>
+            <th>UTC Time</th><th>Build</th><th>Ref</th><th>Device &amp; GPU</th><th>Preset / FBO</th>
             <th>FPS / 1% Low / Hist</th><th>Boot</th><th>Play / Sector / Score</th>
             <th>Outcome / Inp</th><th>Err</th><th>Details</th>
           </tr>
@@ -150,6 +190,14 @@
           ?>
           <tr>
             <td><?= ib_h(substr((string) $s['last_seen_at'], 0, 16)) ?><br><span class="mut"><?= (int) $s['beacons'] ?>b &middot; <?= ib_h($s['last_reason']) ?></span></td>
+            <td>
+              <?php if (!empty($s['app_version'])): ?>
+                <wa-badge variant="neutral" appearance="filled" pill>v<?= ib_h($s['app_version']) ?></wa-badge>
+                <?php if (!empty($s['git_sha'])): ?><br><span class="mut"><?= ib_h($s['git_sha']) ?></span><?php endif; ?>
+              <?php else: ?>
+                <span class="mut">&mdash;</span>
+              <?php endif; ?>
+            </td>
             <td><?= $s['ref'] !== '' ? '<wa-badge variant="brand" appearance="filled" pill>' . ib_h($s['ref']) . '</wa-badge>' : '<span class="mut">&mdash;</span>' ?></td>
             <td>
               <?= ib_h($deviceLabel) ?><br>
@@ -202,7 +250,7 @@
             </td>
           </tr>
           <tr id="<?= ib_h($histRowId) ?>" class="detail-row" hidden>
-            <td colspan="10" class="detail-cell">
+            <td colspan="11" class="detail-cell">
               <div class="detail-panel">
                 <div class="json-actions">
                   <div class="detail-meta">
@@ -231,7 +279,7 @@
             </td>
           </tr>
           <tr id="<?= ib_h($detailRowId) ?>" class="detail-row" hidden>
-            <td colspan="10" class="detail-cell">
+            <td colspan="11" class="detail-cell">
               <div class="detail-panel">
                 <div class="json-actions">
                   <div class="detail-meta">

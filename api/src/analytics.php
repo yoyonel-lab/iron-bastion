@@ -47,6 +47,7 @@ function ib_aggregate_dashboard(array $sessions): array {
     $low1Vals = [];
     $bootVals = [];
     $hwGroups = [];
+    $versionGroups = [];
 
     foreach ($sessions as $s) {
         if (($s['device_type'] ?? '') === 'desktop') {
@@ -110,9 +111,48 @@ function ib_aggregate_dashboard(array $sessions): array {
             $g['boot_n']++;
         }
         unset($g);
+
+        $appVer = (string) ($s['app_version'] ?? '');
+        $gitSha = (string) ($s['git_sha'] ?? '');
+        $relId = (string) ($s['release_id'] ?? '');
+        if ($appVer !== '' || $gitSha !== '') {
+            $vKey = $appVer . '||' . $gitSha;
+            if (!isset($versionGroups[$vKey])) {
+                $versionGroups[$vKey] = [
+                    'version' => $appVer ?: 'unknown',
+                    'sha' => $gitSha,
+                    'release_id' => $relId,
+                    'count' => 0,
+                    'fps_sum' => 0.0,
+                    'fps_n' => 0,
+                    'low1_sum' => 0.0,
+                    'err_count' => 0,
+                    'play_sec' => 0.0,
+                ];
+            }
+            $vg =& $versionGroups[$vKey];
+            $vg['count']++;
+            $vg['play_sec'] += $pSec;
+            if ($vg['release_id'] === '' && $relId !== '') {
+                $vg['release_id'] = $relId;
+            }
+            if ((int) ($s['js_errors'] ?? 0) > 0 || (int) ($s['webgl_context_lost'] ?? 0) > 0) {
+                $vg['err_count']++;
+            }
+            if ((int) ($s['frames'] ?? 0) >= 20 && (float) ($s['fps_avg'] ?? 0) > 0) {
+                $vg['fps_sum'] += (float) $s['fps_avg'];
+                $vg['low1_sum'] += (float) $s['fps_low1'];
+                $vg['fps_n']++;
+            }
+            unset($vg);
+        }
     }
 
     usort($hwGroups, fn($a, $b) => $b['count'] <=> $a['count']);
+    usort($versionGroups, function ($a, $b) {
+        $cmp = version_compare($b['version'], $a['version']);
+        return $cmp !== 0 ? $cmp : ($b['count'] <=> $a['count']);
+    });
 
     return [
         'kpis' => [
@@ -127,6 +167,7 @@ function ib_aggregate_dashboard(array $sessions): array {
             'errSessions' => $errSessions,
         ],
         'hwGroups' => $hwGroups,
+        'versionGroups' => $versionGroups,
     ];
 }
 
@@ -145,7 +186,8 @@ function ib_export_sessions_csv(array $sessions): void {
     header('Content-Disposition: attachment; filename="iron-bastion-telemetry.csv"');
     $out = fopen('php://output', 'w');
     $cols = [
-        'last_seen_at', 'session_id', 'ref', 'device_type', 'platform', 'platform_version', 'device_model',
+        'last_seen_at', 'session_id', 'ref', 'app_version', 'git_sha', 'release_id',
+        'device_type', 'platform', 'platform_version', 'device_model',
         'cpu_arch', 'browser', 'browser_version', 'gpu_renderer', 'gl_max_samples', 'gl_aniso_max',
         'net_type', 'net_rtt_ms', 'battery_pct', 'battery_charging', 'js_heap_mb',
         'preset_current', 'viewport_w', 'viewport_h', 'dpr', 'fbo_w', 'fbo_h',

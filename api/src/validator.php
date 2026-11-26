@@ -44,6 +44,11 @@ function ib_clamp_float($val, float $min, float $max, ?float $fallback = 0.0): ?
  */
 function ib_payload_field_specs(): array {
     return [
+        // Build & release
+        'app_version'          => ['build', 'appVersion', 'str', 32],
+        'git_sha'              => ['build', 'gitSha', 'str', 16],
+        'release_id'           => ['build', 'releaseId', 'str', 32],
+
         // Hardware
         'device_type'          => ['hardware', 'deviceType', 'str', 16],
         'platform'             => ['hardware', 'platform', 'str', 40],
@@ -181,7 +186,7 @@ function ib_validate_and_normalize_payload(array $data): ?array {
     }
 
     $sections = [];
-    foreach (['hardware', 'config', 'boot', 'perf', 'session', 'audio', 'errors'] as $sec) {
+    foreach (['build', 'hardware', 'config', 'boot', 'perf', 'session', 'audio', 'errors'] as $sec) {
         $sections[$sec] = is_array($data[$sec] ?? null) ? $data[$sec] : [];
     }
 
