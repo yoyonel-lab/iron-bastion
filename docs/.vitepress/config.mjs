@@ -74,6 +74,7 @@ export default withMermaid(
           items: [
             { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
+            { text: 'Global Illumination Précalculée (3D Probes)', link: '/explanation/global-illumination-precalculee' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
             { text: 'Cache Texture GPU & Méthodologie Bench', link: '/explanation/gpu-cache-texture-et-methodologie-bench' },
             { text: 'Eau, Sillages & Éclaboussures', link: '/explanation/hydrodynamique-eau-sillages-splashes' },

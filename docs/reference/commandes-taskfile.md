@@ -9,6 +9,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task` | Lister toutes les tâches disponibles (`task --list`) |
 | `task play` | Démarrer le serveur HTTP local et ouvrir le jeu |
 | `task play:ao` | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs) |
+| `task play:gi` | Lancer le jeu directement en vue Debug Global Illumination (`?giDebug=2`, grille 3D de 384 sondes Ambient Cube) |
 | `task play:shadows` | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur) |
 | `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`) |
 | `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`) |
@@ -50,6 +51,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task probe:water-reflections` | Sonde formelle WebGL2 (`serve.sh` ISO) : réflexions eau planaires (`Off / Half / Full`), optique S1/S2/S3, Photo Orbit `360°`, `?waterReflDebug=1` et captures PNG |
 | `task probe:water-penetration` | Sonde formelle WebGL2 (`serve.sh` ISO) : pénétration eau (`82°`, débris Stencil 1-bit, *Rooster-Tail*, rides, `?waterPenDebug=1`, F3/F2) et captures PNG |
 | `task probe:ao` | Sonde formelle WebGL2 (`serve.sh` ISO) : stats bake AO, Contact AO et captures triples `Off / Full / Debug` S1–S3 |
+| `task probe:gi` | Sonde formelle WebGL2 (`serve.sh` ISO) : GI précalculée Ambient Cube 3D (`18 Kio`, `4×3×32`), PMREM biome, planches `AVANT \| APRÈS \| DIFF ×6` & vues Irradiance / Probes 3D |
 | `task probe:roll` | Sonde formelle WebGL2 (`serve.sh` ISO) : inclinaison ailes (`A`/`E`), rétrécissement OBB, double-tap Barrel Roll, motion-vortex + réfraction screen-space & déviation tir |
 | `task probe:shadows` | Sonde formelle WebGL2 (`serve.sh` ISO) : ombres statiques périodiques `355 m`, boss low-poly `1` DC & Poisson stratifié IGN (captures `Off / On / Debug`) |
 | `task probe:shadow-inspector` | Sonde formelle WebGL2 (`serve.sh` ISO) : Shadow Inspector `F6`, transitions S1/S2/S3 Boss Entry, Micro-Patchs fullscreen (`Projeté / Micro-Patchs / Patchs + Sol`, `1×` 0-clip), `Light Eye`, bench GPU & audit anti-leak 20 cycles |
