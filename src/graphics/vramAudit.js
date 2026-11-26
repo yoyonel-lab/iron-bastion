@@ -115,6 +115,49 @@ function collectMaterialTextures(mat, owner, seenTex, out, byOwner) {
   }
 }
 
+function auditBasicMaterialAttrWaste(scene, warnings) {
+  if (!scene?.traverse) return 0;
+  const geoMats = new Map();
+  scene.traverse((obj) => {
+    const geo = obj.geometry;
+    if (!geo?.attributes || !obj.material) return;
+    let entry = geoMats.get(geo);
+    if (!entry) {
+      entry = { mats: new Set(), name: obj.name || geo.name || geo.type || 'geo' };
+      geoMats.set(geo, entry);
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      if (mats[i]) entry.mats.add(mats[i]);
+    }
+  });
+  let totalWasteBytes = 0;
+  let count = 0;
+  for (const [geo, info] of geoMats.entries()) {
+    const mats = [...info.mats];
+    if (mats.length === 0 || !mats.every((m) => m.isMeshBasicMaterial)) continue;
+    const needsNormal = mats.some((m) => Boolean(m.envMap));
+    const needsUv = mats.some((m) => Boolean(m.map || m.alphaMap || m.aoMap || m.lightMap || m.specularMap));
+    const normB = !needsNormal ? geo.attributes.normal?.array?.byteLength || 0 : 0;
+    const uvB = !needsUv ? geo.attributes.uv?.array?.byteLength || 0 : 0;
+    if (normB + uvB > 0) {
+      totalWasteBytes += normB + uvB;
+      count++;
+    }
+  }
+  if (totalWasteBytes >= 2048) {
+    const wastedKB = Math.round(totalWasteBytes / 1024);
+    warnings.push({
+      code: 'BASIC_MAT_UNUSED_ATTRS',
+      severity: 'error',
+      name: 'scene.basicMaterials',
+      wastedKB,
+      message: `${count} unlit MeshBasicMaterial geometry(ies) carry ${wastedKB} KB of dead normal/uv VBOs`,
+    });
+  }
+  return Math.round(totalWasteBytes / 1024);
+}
+
 function collectSceneResources(scene, seenGeo, seenTex, geos, texs, byOwner) {
   if (!scene?.traverse) return;
   if (scene.environment?.isTexture && !seenTex.has(scene.environment)) {
@@ -451,6 +494,7 @@ export function auditGpuResources({
   }
 
   collectSceneResources(scene, seenGeo, seenTex, geoEntries, texEntries, byOwner);
+  auditBasicMaterialAttrWaste(scene, warnings);
   const passEntries = gatherPassScenes(gpuManager, staticShadows);
   const passes = passEntries.map((entry) => auditPassSceneEntry(entry, seenGeo, geoEntries, byOwner, warnings));
   const shaders = auditCompiledShaders(renderer, scene, warnings, enforceShaderBudgets);

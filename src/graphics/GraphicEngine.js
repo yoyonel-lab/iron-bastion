@@ -1020,10 +1020,22 @@ export function createGraphicEngine({
     return out;
   }
 
+  function withHdrCompileTarget(fn) {
+    const hdrRt = postfx?.getHdrRenderTarget?.();
+    if (!hdrRt || typeof renderer.setRenderTarget !== 'function') return fn();
+    const prevRt = renderer.getRenderTarget?.() ?? null;
+    renderer.setRenderTarget(hdrRt);
+    try {
+      return fn();
+    } finally {
+      renderer.setRenderTarget(prevRt);
+    }
+  }
+
   function precompileSceneShaders(spec) {
     const restore = revealObjectsForCompile(spec);
     try {
-      renderer.compile(scene, camera);
+      withHdrCompileTarget(() => renderer.compile(scene, camera));
     } finally {
       restore();
     }
@@ -1052,7 +1064,8 @@ export function createGraphicEngine({
       do {
         const progsBefore = renderer.info?.programs?.length ?? -1;
         const itemStart = nowFn();
-        renderer.compile?.(targets[i++], camera, scene);
+        const target = targets[i++];
+        withHdrCompileTarget(() => renderer.compile?.(target, camera, scene));
         const progsAfter = renderer.info?.programs?.length ?? -1;
         // Only count real shader compilations toward maxItemsPerSlice so already-compiled cache hits pack without idle sleeps.
         if (progsAfter > progsBefore || nowFn() - itemStart >= 0.5) compiledInSlice++;
@@ -1084,7 +1097,9 @@ export function createGraphicEngine({
     }
     for (let i = 0; i < targets.length; i += batchSize) {
       const slice = targets.slice(i, i + batchSize);
-      await Promise.all(slice.map((obj) => renderer.compileAsync(obj, camera, scene)));
+      // compileAsync invokes renderer.compile() synchronously before returning a Promise; bind hdrRt only around setup.
+      const pending = withHdrCompileTarget(() => slice.map((obj) => renderer.compileAsync(obj, camera, scene)));
+      await Promise.all(pending);
       if (yieldMs > 0 && i + batchSize < targets.length) await yieldStep(yieldMs);
     }
   }
