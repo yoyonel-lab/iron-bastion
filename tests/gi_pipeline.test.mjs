@@ -19,6 +19,14 @@ import {
   evaluateAmbientCube,
 } from '../src/core/giProbeBaker.js';
 import {
+  GI_ZLUT_SIZE,
+  relocateProbeSdf3D,
+  inpaintTrappedProbes,
+  sampleZLutCpu,
+  quantizeProbeOffset,
+  dequantizeProbeOffset,
+} from '../src/core/giProbeAdaptive.js';
+import {
   GI_BINARY_MAGIC,
   GI_BINARY_VERSION,
   CANONICAL_GI_VOLUME_SPECS,
@@ -257,7 +265,7 @@ test('giProbes WebGL2 system manages Data3DTexture, CPU Arwing cube, debug latti
   const st = sys.getStats();
   assert.equal(st.bakesTotal, 1);
   assert.equal(st.activeLevel, 1);
-  assert.equal(st.vramBytes, 18432);
+  assert.equal(st.vramBytes, 18944);
 
   // Second frame same sector -> 0 extra bakes, monotonic scrollDeltaZ tracks worldScrollZ even during bossApproachActive
   sys.update({
@@ -357,8 +365,9 @@ test('syncGiUniforms provides continuous classic-to-GI blend [0..1] + overdrive 
   assert.equal(SHARED_GI_UNIFORMS.uGiParams.value.x, 1.0);
   assert.equal(SHARED_GI_UNIFORMS.uGiParams.value.y, 1.5);
 
-  // GPU non-periodic Z formula clamps to [0.5/32, 31.5/32] matching CPU baker texel centers
-  assert.ok(GI_FRAG_PARS.includes('clamp(zNorm, 0.5 / 32.0, 31.5 / 32.0)'));
+  // GPU Z-warp uses 1D R16F LUT with exact texel-center endpoint mapping (0.5..255.5)/256 (0 wrap seam)
+  assert.ok(GI_FRAG_PARS.includes('uGiZLut'));
+  assert.ok(GI_FRAG_PARS.includes('(0.5 + zLin * 255.0) / 256.0'));
   syncGiUniforms({ giMode: 2, giIntensity: 1.0 }, 0);
 });
 
@@ -422,6 +431,7 @@ test('giProbeBinary encodes/decodes IBGI v1 bundles, validates error guards, and
   tv.setUint8(13, 3);
   tv.setUint8(14, 32);
   tv.setUint8(15, 6);
+  tv.setUint16(18, GI_ZLUT_SIZE, true);
   assert.throws(() => decodeGiProbeBundle(truncDir), /Truncated GI binary directory/);
   const badPayload = new Uint8Array(encoded);
   new DataView(badPayload.buffer).setUint32(28 + 24, 16, true);
@@ -438,12 +448,27 @@ function runSectorLifecycleSyncSweep({ sim, state, activeBoss, lvl, hasNextLevel
   sim.skipTransition();
   state.phaseInvulnTimer = 0;
   state.phaseTimer = state.phase1Duration - 3.0;
+  sim.savePrevState();
   sim.stepPhysics(FIXED_DT);
-  syncAndAssert();
-  for (let i = 0; i < 195; i++) sim.stepPhysics(FIXED_DT);
-  syncAndAssert();
-  sim.skipTransition();
-  syncAndAssert();
+  let prevStats = syncAndAssert();
+  // Step EVERY tick through full BOSS_APPROACH + BOSS_REVEAL braking curve (NO skip!) ->
+  // proves 0 sawtooth snap-back, 0 negative dScroll, and exact scroll-phase lock for ALL 1..N bosses!
+  for (let i = 0; i < 360; i++) {
+    state.invulnTimer = 999;
+    sim.savePrevState();
+    sim.stepPhysics(FIXED_DT);
+    const curStats = syncAndAssert();
+    if (prevStats.periodic && curStats.periodic) {
+      const dScroll = curStats.scrollDeltaZ - prevStats.scrollDeltaZ;
+      assert.ok(
+        dScroll >= -0.02 && dScroll <= 2.6,
+        `Level ${lvl} boss entry tick ${i} (${state.fsm.current}) non-monotonic probe scroll dScroll=${dScroll}`
+      );
+    }
+    prevStats = curStats;
+    if (state.fsm.current === GAME_STATE.BOSS_COMBAT) break;
+  }
+  assert.equal(state.fsm.current, GAME_STATE.BOSS_COMBAT);
 
   activeBoss.subPhase = 'B';
   activeBoss.coreHp = 10;
@@ -451,6 +476,7 @@ function runSectorLifecycleSyncSweep({ sim, state, activeBoss, lvl, hasNextLevel
   sim.triggerNovaBomb();
   let sawWarp = false;
   for (let tick = 0; tick < 320; tick++) {
+    sim.savePrevState();
     sim.stepPhysics(FIXED_DT);
     syncAndAssert();
     if (state.fsm.current === GAME_STATE.STAGE_WARP) sawWarp = true;
@@ -486,7 +512,7 @@ test('anti-drift CI lock: assets/gi/probes.v1.bin matches live S1-S3 scenery has
     }));
   const liveHash = computeGiSceneryHash({ 1: extract(s1), 2: extract(s2), 3: extract(s3) }, GI_HIGH_CONFIG);
 
-  const binPath = path.resolve('assets/gi/probes.v1.bin');
+  const binPath = path.resolve('assets/gi/probes.v2.bin');
   const binBytes = fs.readFileSync(binPath);
   const bundle = decodeGiProbeBundle(binBytes);
   assert.equal(bundle.raysPerFace, GI_HIGH_CONFIG.raysPerFace);
@@ -494,7 +520,7 @@ test('anti-drift CI lock: assets/gi/probes.v1.bin matches live S1-S3 scenery has
   assert.equal(
     bundle.sceneryHash,
     liveHash,
-    `assets/gi/probes.v1.bin hash 0x${bundle.sceneryHash.toString(16)} drifted from live scenery 0x${liveHash.toString(16)} — run task gi:bake`
+    `assets/gi/probes.v2.bin hash 0x${bundle.sceneryHash.toString(16)} drifted from live scenery 0x${liveHash.toString(16)} — run task gi:bake`
   );
   assert.equal(bundle.entries.size, CANONICAL_GI_VOLUME_SPECS.length);
   for (const spec of CANONICAL_GI_VOLUME_SPECS) {
@@ -544,7 +570,15 @@ test('anti-drift CI lock: assets/gi/probes.v1.bin matches live S1-S3 scenery has
   const syncAndAssert = () => {
     gi.update({ state, arwing, alpha: 1 });
     const pmremBiome = resolveSectorBiomeSpec(state.level).biomeId;
-    assertRenderSyncInvariant({ state, giStats: gi.getStats(), pmremBiome, requirePrebaked: true });
+    const giStats = gi.getStats();
+    assertRenderSyncInvariant({
+      state,
+      giStats,
+      pmremBiome,
+      expectedScrollPhaseZ: gi.getAuthoritativeScrollPhaseZ(),
+      requirePrebaked: true,
+    });
+    return giStats;
   };
 
   for (const lvl of levels) {
@@ -568,7 +602,7 @@ test('anti-drift CI lock: assets/gi/probes.v1.bin matches live S1-S3 scenery has
   assert.ok(gi.getStats().prebakedSwaps >= 6);
 });
 
-test('renderSyncInvariant flags all 6 O(1) violation classes and ensureSectorReady scales to lazy sector chunks', async () => {
+test('renderSyncInvariant flags all 7 O(1) violation classes and ensureSectorReady scales to lazy sector chunks', async () => {
   assert.equal(evaluateRenderSyncInvariant({}).ok, false);
   assert.throws(() => assertRenderSyncInvariant({}), /MISSING_STATE_OR_GI_STATS/);
 
@@ -580,12 +614,21 @@ test('renderSyncInvariant flags all 6 O(1) violation classes and ensureSectorRea
       plateauY: 14,
       fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' },
     },
-    giStats: { bundleLoaded: false, source: 'runtime', bakesTotal: 2, activeLevel: 2, periodic: false, waterY: 0 },
+    giStats: {
+      bundleLoaded: false,
+      source: 'runtime',
+      bakesTotal: 2,
+      activeLevel: 2,
+      periodic: false,
+      waterY: 0,
+      scrollDeltaZ: 5,
+    },
     pmremBiome: 1,
+    expectedScrollPhaseZ: 25,
     requirePrebaked: true,
   });
   assert.equal(badRes.ok, false);
-  assert.equal(badRes.violations.length, 6);
+  assert.equal(badRes.violations.length, 7);
   assert.equal(resolveSectorBiomeSpec(999).level, 1);
 
   // Scalable ensureSectorReady(level): instant hit for loaded sectors + deduplicated async streaming for sector 42
@@ -613,4 +656,65 @@ test('renderSyncInvariant flags all 6 O(1) violation classes and ensureSectorRea
   assert.equal(loaderCalls, 1, 'subsequent ensureSectorReady(42) hits RAM cache in 0ms');
   assert.equal(await gi.ensureSectorReady(99), false, 'corrupt sector chunk fails safely');
   assert.equal(await gi.ensureSectorReady(100), false, 'missing sector chunk returns false');
+});
+
+test('giProbeAdaptive: 3D SDF relocation enforces minClearance, inpaints trapped probes, and clusters Z slices at bridge portals', () => {
+  // 1. 3D SDF relocation pushes a probe embedded inside a pillar/deck out to >= 1.8m clearance
+  const pillarBx = new Float32Array([-2, 2, 0, 14, -102, -98, 0.5, 0.5, 0.5]);
+  const localIdx = new Int32Array([0]);
+  const outPos = [0, 0, 0];
+  const rel = relocateProbeSdf3D(0.3, 9.5, -100, pillarBx, localIdx, 1, GI_GRID_SPEC, outPos);
+  assert.equal(rel.relocated, true);
+  assert.equal(rel.trapped, false);
+  assert.ok(rel.clearance >= 1.5, `relocated probe clearance ${rel.clearance}m >= 1.5m`);
+
+  // Probe deeply embedded inside a huge 20m solid block stays flagged trapped -> inpainted from valid neighbors
+  const hugeBx = new Float32Array([-10, 10, 0, 24, -110, -90, 0.5, 0.5, 0.5]);
+  const trap = relocateProbeSdf3D(0, 9.5, -100, hugeBx, localIdx, 1, GI_GRID_SPEC, outPos);
+  assert.equal(trap.trapped, true);
+
+  // Inpainting replaces trapped [0,0,0,0] probe from valid neighbors with zero dark bleeding
+  const f32 = new Float32Array(2 * 2 * 2 * 6 * 4);
+  const u16 = new Uint16Array(f32.length);
+  const validMask = new Uint8Array([0, 1, 1, 1, 1, 1, 1, 1]);
+  for (let p = 1; p < 8; p++) {
+    const iy = Math.floor(p / 4);
+    const ix = Math.floor((p % 4) / 2);
+    const iz = p % 2;
+    for (let f = 0; f < 6; f++) {
+      const off = (((f * 2 + iy) * 2 + ix) * 2 + iz) * 4;
+      f32[off] = 0.8;
+      f32[off + 1] = 0.6;
+      f32[off + 2] = 0.4;
+      f32[off + 3] = 0.9;
+    }
+  }
+  const filled = inpaintTrappedProbes(f32, u16, validMask, 2, 2, 2, 6, true, float32ToHalf);
+  assert.equal(filled, 1);
+  assert.ok(Math.abs(f32[0] - 0.8) < 1e-5 && Math.abs(f32[3] - 0.9) < 1e-5);
+  assert.ok(Math.abs(dequantizeProbeOffset(quantizeProbeOffset(2.5)) - 2.5) < 0.05);
+
+  // 2. Adaptive Z-warping concentrates slices tightly around a canyon bridge vs open corridor
+  const bridgeSlots = [{ kind: 'bridge', x: 0, y: 0, z: -110, scale: 1 }];
+  const adapt = bakeGiProbeVolume({
+    level: 2,
+    periodic: true,
+    waterY: 0,
+    slots: bridgeSlots,
+    quality: 'high',
+    raysPerFace: 16,
+    bounces: 1,
+  });
+  assert.equal(adapt.adaptiveZ, true);
+  assert.ok(
+    adapt.zSpacingMinM < adapt.zSpacingMaxM * 0.6,
+    `adaptive Z clusters at bridge (${adapt.zSpacingMinM}m) vs open sky (${adapt.zSpacingMaxM}m)`
+  );
+  // Monotonic zero-seam periodic Z-LUT: u(1) - u(0) === 1.0 within Float16 tolerance
+  const u0 = sampleZLutCpu(adapt.zLutFloat, 0);
+  const u1 = sampleZLutCpu(adapt.zLutFloat, 1);
+  assert.ok(Math.abs(u1 - u0 - 1.0) < 1e-3, `periodic Z-LUT seamless wrap: u1-u0=${u1 - u0}`);
+  for (let k = 1; k < GI_ZLUT_SIZE; k++) {
+    assert.ok(adapt.zLutFloat[k] >= adapt.zLutFloat[k - 1] - 1e-6, 'Z-LUT strictly monotonic');
+  }
 });

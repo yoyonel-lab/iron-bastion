@@ -53,10 +53,19 @@ function captureScenerySnapshot(list) {
   const backdrop = bd
     ? { vis: Boolean(bd.visible), z: bd.position.z, currZ: bd.userData?.currZ, prevZ: bd.userData?.prevZ }
     : null;
-  return { n, pos, flags, backdrop };
+  return {
+    n,
+    pos,
+    flags,
+    backdrop,
+    scrollPhaseZ: list.scrollPhaseZ || 0,
+    prevScrollPhaseZ: list.prevScrollPhaseZ || 0,
+  };
 }
 
 function restoreScenerySnapshot(list, snap) {
+  list.scrollPhaseZ = snap.scrollPhaseZ || 0;
+  list.prevScrollPhaseZ = snap.prevScrollPhaseZ || 0;
   const n = Math.min(list.length, snap.n);
   for (let i = 0; i < n; i++) {
     const s = list[i];

@@ -56,6 +56,7 @@ export function evaluateRenderSyncInvariant({
   state,
   giStats,
   pmremBiome = null,
+  expectedScrollPhaseZ = null,
   requirePrebaked = true,
   epsilon = 1e-3,
 } = {}) {
@@ -86,6 +87,15 @@ export function evaluateRenderSyncInvariant({
 
   if (Math.abs((giStats.waterY || 0) - expectedWaterY) > 1e-2) {
     violations.push(`GI_WATER_Y_MISMATCH(got=${giStats.waterY},exp=${expectedWaterY})`);
+  }
+  if (
+    expectedPeriodic &&
+    Number.isFinite(expectedScrollPhaseZ) &&
+    Math.abs((giStats.scrollDeltaZ || 0) - expectedScrollPhaseZ) > 0.05
+  ) {
+    violations.push(
+      `GI_SCROLL_PHASE_MISMATCH(got=${giStats.scrollDeltaZ},exp=${Math.round(expectedScrollPhaseZ * 100) / 100})`
+    );
   }
 
   return {

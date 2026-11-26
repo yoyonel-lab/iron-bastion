@@ -1145,6 +1145,7 @@ export function createGraphicEngine({
         state,
         giStats: giProbes.getStats(),
         pmremBiome: getPmremBiome(),
+        expectedScrollPhaseZ: giProbes.getAuthoritativeScrollPhaseZ(),
         requirePrebaked: opts.requirePrebaked ?? giProbes.hasPrecomputedBundle(),
       }),
     assertRenderSync: (state, opts = {}) =>
@@ -1152,6 +1153,7 @@ export function createGraphicEngine({
         state,
         giStats: giProbes.getStats(),
         pmremBiome: getPmremBiome(),
+        expectedScrollPhaseZ: giProbes.getAuthoritativeScrollPhaseZ(),
         requirePrebaked: opts.requirePrebaked ?? giProbes.hasPrecomputedBundle(),
       }),
     sampleGiPoint: (x, y, z, nx, ny, nz) => giProbes.sampleWorldPoint(x, y, z, nx, ny, nz),

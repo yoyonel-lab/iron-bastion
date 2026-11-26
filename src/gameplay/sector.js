@@ -35,14 +35,18 @@ export function createSectorController({
   spawnRing,
   damagePlayer,
 }) {
-  const sceneryInitPos = [sceneryList, canyonSceneryList, jungleSceneryList].map((list) =>
-    list.map((s) => (s?.currPos ? s.currPos.clone() : null))
-  );
+  const sceneryInitPos = [sceneryList, canyonSceneryList, jungleSceneryList].map((list) => {
+    list.scrollPhaseZ = 0;
+    list.prevScrollPhaseZ = 0;
+    return list.map((s) => (s?.currPos ? s.currPos.clone() : null));
+  });
 
   function resetAllCorridorScenery() {
     const lists = [sceneryList, canyonSceneryList, jungleSceneryList];
     for (let li = 0; li < lists.length; li++) {
       const list = lists[li];
+      list.scrollPhaseZ = 0;
+      list.prevScrollPhaseZ = 0;
       const inits = sceneryInitPos[li];
       for (let i = 0; i < list.length; i++) {
         const s = list[i];
@@ -335,6 +339,7 @@ export function createSectorController({
     if (!inPhase1 && !inRevealBrake) return;
     const dz = scrollDeltaOverride !== null ? scrollDeltaOverride : state.worldSpeed * dt;
     const activeScenery = getActiveScenery();
+    activeScenery.scrollPhaseZ = (activeScenery.scrollPhaseZ || 0) + dz;
     for (let i = 0; i < activeScenery.length; i++) {
       stepSingleSceneryItem(activeScenery[i], dt, dz, inPhase1);
     }

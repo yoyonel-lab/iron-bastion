@@ -78,6 +78,7 @@ export function createCameraRig({
     kin.shipPrevJolt?.copy(kin.shipJolt);
 
     const activeScenery = getActiveScenery();
+    activeScenery.prevScrollPhaseZ = activeScenery.scrollPhaseZ || 0;
     for (let i = 0; i < activeScenery.length; i++) {
       activeScenery[i].prevPos.copy(activeScenery[i].currPos);
     }

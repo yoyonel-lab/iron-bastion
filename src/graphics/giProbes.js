@@ -3,12 +3,14 @@ import { clamp, lerp } from '../core/math.js';
 import {
   GI_GRID_SPEC,
   GI_Y_LEVELS,
+  float32ToHalf,
   bakeGiProbeVolume,
   buildCanonicalBossExtraBoxes,
   sampleGiAmbientCubeCpu,
   evaluateAmbientCube,
   wrapPeriodicZ,
 } from '../core/giProbeBaker.js';
+import { GI_ZLUT_SIZE, buildIdentityZLayout, dequantizeProbeOffset } from '../core/giProbeAdaptive.js';
 import { decodeGiProbeBundle, decodeHalfVolumeToFloat32, makeGiVolumeKey } from '../core/giProbeBinary.js';
 
 const { nx: GI_NX, ny: GI_NY, nz: GI_NZ, faces: GI_FACES } = GI_GRID_SPEC;
@@ -26,6 +28,7 @@ function createArwingCubeUniforms() {
  */
 export const SHARED_GI_UNIFORMS = {
   uGiVolume: { value: null },
+  uGiZLut: { value: null },
   uGiParams: { value: new THREE.Vector4(1.0, 1.0, 2.0, 0.0) }, // x=activeMix, y=intensity, z=mode(0/1/2), w=arenaBossBoost
   uGiGridBounds: { value: new THREE.Vector4(0.0, 0.0, GI_GRID_SPEC.corridorMinZ, GI_GRID_SPEC.corridorSpanZ) }, // x=scrollZ, y=waterY, z=zMin, w=zSpan
   uGiGridFlags: { value: new THREE.Vector4(1.0, 0.0, 0.0, 0.0) }, // x=periodic, y=debugMode(0/1/2), z=canyonMix, w=jungleMix
@@ -35,6 +38,7 @@ export const SHARED_GI_UNIFORMS = {
 /** Attaches shared GI uniform references to a Three.js PBR shader uniforms object. */
 export function bindGiUniforms(uniforms) {
   uniforms.uGiVolume = SHARED_GI_UNIFORMS.uGiVolume;
+  uniforms.uGiZLut = SHARED_GI_UNIFORMS.uGiZLut;
   uniforms.uGiParams = SHARED_GI_UNIFORMS.uGiParams;
   uniforms.uGiGridBounds = SHARED_GI_UNIFORMS.uGiGridBounds;
   uniforms.uGiGridFlags = SHARED_GI_UNIFORMS.uGiGridFlags;
@@ -43,12 +47,13 @@ export function bindGiUniforms(uniforms) {
 
 /**
  * Portable WebGL2 GLSL ES 3.00 fragment helpers for:
- * - Single-sampler3D hardware-trilinear Ambient Cube lookup (`3` fetches, 0 cross-face bleed, 0 ringing)
+ * - Single-sampler3D hardware-trilinear Ambient Cube lookup (`3` fetches + 1 L1 `512 B` R16F adaptive Z-LUT fetch)
  * - Zero-fetch CPU Ambient Cube uniform evaluation for Arwing on `MOBILE`/`PERFORMANCE`
  * - Zero-fetch analytic biome bounce (water/cliff/canopy + shadow-coupled fill) for static scenery
  */
 export const GI_FRAG_PARS = `
 uniform highp sampler3D uGiVolume;
+uniform highp sampler2D uGiZLut;
 uniform vec4 uGiParams;
 uniform vec4 uGiGridBounds;
 uniform vec4 uGiGridFlags;
@@ -56,13 +61,10 @@ uniform vec4 uGiArwingCube[6];
 uniform float uGiRole;
 
 vec4 sampleGiProbeVolume(vec3 worldPos, vec3 worldN) {
-  float uZ;
-  if (uGiGridFlags.x > 0.5) {
-    uZ = fract((worldPos.z - uGiGridBounds.x - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0));
-  } else {
-    float zNorm = (worldPos.z - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0);
-    uZ = clamp(zNorm, 0.5 / 32.0, 31.5 / 32.0);
-  }
+  float zLin = uGiGridFlags.x > 0.5
+    ? fract((worldPos.z - uGiGridBounds.x - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0))
+    : clamp((worldPos.z - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0), 0.0, 1.0);
+  float uZ = texture(uGiZLut, vec2((0.5 + zLin * 255.0) / 256.0, 0.5)).r;
   float xNorm = clamp((worldPos.x + 22.0) / 44.0, 0.0, 1.0);
   float vX = (0.5 + xNorm * 3.0) / 4.0;
   float yRel = worldPos.y - uGiGridBounds.y;
@@ -176,12 +178,25 @@ function createGiVolumeTexture(halfData) {
   return tex;
 }
 
+function createGiZLutTexture(zLutHalf) {
+  const tex = new THREE.DataTexture(zLutHalf, GI_ZLUT_SIZE, 1, THREE.RedFormat, THREE.HalfFloatType);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createProbeDebugLattice(scene) {
   const count = GI_NX * GI_NY * GI_NZ;
   const geo = new THREE.SphereGeometry(0.62, 10, 8);
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uGiVolume: SHARED_GI_UNIFORMS.uGiVolume,
+      uGiZLut: SHARED_GI_UNIFORMS.uGiZLut,
       uGiGridBounds: SHARED_GI_UNIFORMS.uGiGridBounds,
       uGiGridFlags: SHARED_GI_UNIFORMS.uGiGridFlags,
     },
@@ -203,19 +218,17 @@ function createProbeDebugLattice(scene) {
     `,
     fragmentShader: `
       uniform highp sampler3D uGiVolume;
+      uniform highp sampler2D uGiZLut;
       uniform vec4 uGiGridBounds;
       uniform vec4 uGiGridFlags;
       varying vec3 vProbeWorldPos;
       varying vec3 vProbeWorldNorm;
       void main() {
         vec3 N = normalize(vProbeWorldNorm);
-        float uZ;
-        if (uGiGridFlags.x > 0.5) {
-          uZ = fract((vProbeWorldPos.z - uGiGridBounds.x - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0));
-        } else {
-          float zNorm = (vProbeWorldPos.z - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0);
-          uZ = clamp(zNorm, 0.5 / 32.0, 31.5 / 32.0);
-        }
+        float zLin = uGiGridFlags.x > 0.5
+          ? fract((vProbeWorldPos.z - uGiGridBounds.x - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0))
+          : clamp((vProbeWorldPos.z - uGiGridBounds.z) / max(uGiGridBounds.w, 1.0), 0.0, 1.0);
+        float uZ = texture(uGiZLut, vec2((0.5 + zLin * 255.0) / 256.0, 0.5)).r;
         float xNorm = clamp((vProbeWorldPos.x + 22.0) / 44.0, 0.0, 1.0);
         float vX = (0.5 + xNorm * 3.0) / 4.0;
         float yRel = vProbeWorldPos.y - uGiGridBounds.y;
@@ -235,7 +248,7 @@ function createProbeDebugLattice(scene) {
     `,
     toneMapped: true,
   });
-  mat.customProgramCacheKey = () => 'gi-probe-lattice-dbg-v1';
+  mat.customProgramCacheKey = () => 'gi-probe-lattice-dbg-v2';
 
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.visible = false;
@@ -269,35 +282,6 @@ function extractSlotDescriptors(sceneryList) {
 
 const _dbgMat4 = new THREE.Matrix4();
 
-function pickSectorAnchorSlot(sceneryList) {
-  if (!Array.isArray(sceneryList)) return null;
-  let fallback = null;
-  for (let i = 0; i < sceneryList.length; i++) {
-    const s = sceneryList[i];
-    if (!s?.mesh || s.kind === 'waterfall') continue;
-    const pos = s.currPos || s.mesh.position;
-    if (!fallback) fallback = { slot: s, initZ: pos.z };
-    if (Math.abs(pos.x) >= 19) return { slot: s, initZ: pos.z };
-  }
-  return fallback;
-}
-
-function wrapSignedDeltaZ(delta, span = GI_GRID_SPEC.corridorSpanZ) {
-  let d = ((delta % span) + span) % span;
-  if (d > span * 0.5) d -= span;
-  return d;
-}
-
-function computeAnchorScrollDelta(anchor, alpha) {
-  if (!anchor?.slot) return null;
-  const s = anchor.slot;
-  const p0 = s.prevPos || s.currPos || s.mesh?.position;
-  const p1 = s.currPos || s.mesh?.position;
-  if (!p0 || !p1) return null;
-  const liveZ = lerp(p0.z, p1.z, alpha);
-  return liveZ - anchor.initZ;
-}
-
 function resolveAnalyticBiomeMix(state, level) {
   const hasExplicitMix = state.biomeMix !== undefined || state.jungleMix !== undefined;
   let canyonMix = state.biomeMix || 0;
@@ -324,9 +308,22 @@ export function createGiProbeSystem(scene, settings) {
   const volumeTex = createGiVolumeTexture(halfData);
   SHARED_GI_UNIFORMS.uGiVolume.value = volumeTex;
 
+  const initLayout = buildIdentityZLayout(
+    GI_NZ,
+    GI_GRID_SPEC.corridorMinZ,
+    GI_GRID_SPEC.corridorSpanZ,
+    true,
+    float32ToHalf
+  );
+  const zLutHalf = new Uint16Array(initLayout.zLutHalf);
+  const zLutFloat = new Float32Array(initLayout.zLutFloat);
+  const zCenters = new Float32Array(initLayout.zCenters);
+  const probeOffsets = new Int8Array(GI_NX * GI_NY * GI_NZ * 3);
+  const zLutTex = createGiZLutTexture(zLutHalf);
+  SHARED_GI_UNIFORMS.uGiZLut.value = zLutTex;
+
   const debugLattice = createProbeDebugLattice(scene);
   const sectorScenery = new Map();
-  const sectorAnchors = new Map();
   const prebakedEntries = new Map();
   const runtimeCache = new Map();
   const inFlightSectorLoads = new Map();
@@ -340,6 +337,7 @@ export function createGiProbeSystem(scene, settings) {
   let bakedWorldScrollZ = 0;
   let bakedWaterY = 0;
   let activeSource = 'none';
+  let lastAuthoritativeScrollZ = null;
 
   const stats = {
     enabled: activeSpec.enabled,
@@ -347,8 +345,9 @@ export function createGiProbeSystem(scene, settings) {
     intensity: activeSpec.intensity,
     debugMode: 0,
     probeCount: GI_NX * GI_NY * GI_NZ,
-    vramBytes: halfData.byteLength,
+    vramBytes: halfData.byteLength + zLutHalf.byteLength,
     source: 'none',
+    adaptiveZ: false,
     bundleLoaded: false,
     bundleVersion: 0,
     bundleHash: 0,
@@ -371,38 +370,37 @@ export function createGiProbeSystem(scene, settings) {
 
   function registerSectorScenery(level, sceneryList) {
     sectorScenery.set(level, { sceneryList });
-    const anchor = pickSectorAnchorSlot(sceneryList);
-    if (anchor) sectorAnchors.set(level, anchor);
   }
 
   function applyActivatedVolume({
     level,
     periodic,
+    adaptiveZ = false,
     waterY,
     zMin,
     zSpan,
     boxCount,
     emissiveCount,
     currentScrollZ,
-    anchorDelta,
     source,
     switchMs,
     bakeMs,
   }) {
     volumeTex.wrapS = periodic ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     volumeTex.needsUpdate = true;
+    zLutTex.needsUpdate = true;
 
     bakedPeriodic = periodic;
     bakedWaterY = waterY;
     activeSource = source;
-    bakedWorldScrollZ =
-      periodic && source === 'prebaked' && anchorDelta !== null ? currentScrollZ - anchorDelta : currentScrollZ;
+    bakedWorldScrollZ = currentScrollZ;
 
     SHARED_GI_UNIFORMS.uGiGridBounds.value.set(0.0, waterY, zMin, zSpan);
     SHARED_GI_UNIFORMS.uGiGridFlags.value.x = periodic ? 1.0 : 0.0;
     SHARED_GI_UNIFORMS.uGiParams.value.w = !periodic && level < 3 ? 1.0 : 0.0;
 
     stats.source = source;
+    stats.adaptiveZ = Boolean(adaptiveZ);
     stats.lastSwitchMs = Math.round(switchMs * 1000) / 1000;
     stats.lastBakeMs = Math.round(bakeMs * 100) / 100;
     stats.lastBoxCount = boxCount;
@@ -413,25 +411,29 @@ export function createGiProbeSystem(scene, settings) {
     stats.scrollDeltaZ = 0;
   }
 
-  function activatePrebakedEntry(entry, currentScrollZ, anchorDelta) {
+  function activatePrebakedEntry(entry, currentScrollZ) {
     const t0 = performance.now();
     halfData.set(entry.halfData);
     if (!entry.floatData) {
       entry.floatData = decodeHalfVolumeToFloat32(entry.halfData);
     }
     floatData.set(entry.floatData);
+    zLutHalf.set(entry.zLutHalf);
+    zLutFloat.set(entry.zLutFloat);
+    zCenters.set(entry.zCenters);
+    probeOffsets.set(entry.probeOffsets);
     const switchMs = performance.now() - t0;
     stats.prebakedSwaps++;
     applyActivatedVolume({
       level: entry.level,
       periodic: entry.periodic,
+      adaptiveZ: entry.adaptiveZ,
       waterY: entry.waterY,
       zMin: entry.zMin,
       zSpan: entry.zSpan,
       boxCount: entry.boxCount,
       emissiveCount: entry.emissiveCount,
       currentScrollZ,
-      anchorDelta,
       source: 'prebaked',
       switchMs,
       bakeMs: 0,
@@ -444,9 +446,14 @@ export function createGiProbeSystem(scene, settings) {
       const t0 = performance.now();
       halfData.set(cached.halfData);
       floatData.set(cached.floatData);
+      zLutHalf.set(cached.zLutHalf);
+      zLutFloat.set(cached.zLutFloat);
+      zCenters.set(cached.zCenters);
+      probeOffsets.set(cached.probeOffsets);
       applyActivatedVolume({
         level,
         periodic,
+        adaptiveZ: cached.adaptiveZ,
         waterY,
         zMin: cached.zMin,
         zSpan: cached.zSpan,
@@ -475,9 +482,18 @@ export function createGiProbeSystem(scene, settings) {
       halfData,
     });
     const bakeMs = performance.now() - t0;
+    zLutHalf.set(res.zLutHalf);
+    zLutFloat.set(res.zLutFloat);
+    zCenters.set(res.zCenters);
+    probeOffsets.set(res.probeOffsets);
     runtimeCache.set(key, {
       halfData: new Uint16Array(halfData),
       floatData: new Float32Array(floatData),
+      zLutHalf: new Uint16Array(zLutHalf),
+      zLutFloat: new Float32Array(zLutFloat),
+      zCenters: new Float32Array(zCenters),
+      probeOffsets: new Int8Array(probeOffsets),
+      adaptiveZ: Boolean(res.adaptiveZ),
       zMin: res.zMin,
       zSpan: res.zSpan,
       boxCount: res.boxCount,
@@ -487,6 +503,7 @@ export function createGiProbeSystem(scene, settings) {
     applyActivatedVolume({
       level,
       periodic,
+      adaptiveZ: res.adaptiveZ,
       waterY,
       zMin: res.zMin,
       zSpan: res.zSpan,
@@ -516,8 +533,7 @@ export function createGiProbeSystem(scene, settings) {
     stats.bundleBytes = merge ? stats.bundleBytes + bundle.byteLength : bundle.byteLength;
     if (bakedKey && prebakedEntries.has(bakedKey)) {
       const entry = prebakedEntries.get(bakedKey);
-      const anchorDelta = computeAnchorScrollDelta(sectorAnchors.get(entry.level), 1.0);
-      activatePrebakedEntry(entry, bakedWorldScrollZ, anchorDelta);
+      activatePrebakedEntry(entry, bakedWorldScrollZ);
     }
     return bundle;
   }
@@ -561,17 +577,18 @@ export function createGiProbeSystem(scene, settings) {
     const show = debugMode === 2;
     debugLattice.mesh.visible = show;
     if (!show) return;
-    const { minX, maxX, corridorMinZ, corridorSpanZ, arenaMinZ, arenaSpanZ } = GI_GRID_SPEC;
-    const zMin = periodic ? corridorMinZ : arenaMinZ;
-    const zSpan = periodic ? corridorSpanZ : arenaSpanZ;
+    const { minX, maxX, corridorMinZ, corridorSpanZ } = GI_GRID_SPEC;
     let idx = 0;
     for (let iz = 0; iz < GI_NZ; iz++) {
-      const zBase = zMin + ((iz + 0.5) / GI_NZ) * zSpan;
-      const wz = periodic ? wrapPeriodicZ(zBase + scrollDeltaZ, corridorMinZ, corridorSpanZ) : zBase;
+      const zBase = zCenters[iz];
       for (let ix = 0; ix < GI_NX; ix++) {
-        const wx = minX + (ix / (GI_NX - 1)) * (maxX - minX);
+        const xBase = minX + (ix / (GI_NX - 1)) * (maxX - minX);
         for (let iy = 0; iy < GI_NY; iy++) {
-          const wy = waterY + GI_Y_LEVELS[iy];
+          const p3 = (iy * GI_NX * GI_NZ + ix * GI_NZ + iz) * 3;
+          const wx = xBase + dequantizeProbeOffset(probeOffsets[p3]);
+          const wy = waterY + GI_Y_LEVELS[iy] + dequantizeProbeOffset(probeOffsets[p3 + 1]);
+          const zReloc = zBase + dequantizeProbeOffset(probeOffsets[p3 + 2]);
+          const wz = periodic ? wrapPeriodicZ(zReloc + scrollDeltaZ, corridorMinZ, corridorSpanZ) : zReloc;
           _dbgMat4.makeTranslation(wx, wy, wz);
           debugLattice.mesh.setMatrixAt(idx++, _dbgMat4);
         }
@@ -595,25 +612,29 @@ export function createGiProbeSystem(scene, settings) {
     SHARED_GI_UNIFORMS.uGiGridFlags.value.z = canyonMix;
     SHARED_GI_UNIFORMS.uGiGridFlags.value.w = jungleMix;
 
-    const anchorDelta = periodic ? computeAnchorScrollDelta(sectorAnchors.get(level), alpha) : null;
     const key = makeGiVolumeKey(level, periodic, volumeWaterY);
     if (key !== bakedKey) {
       bakedKey = key;
       const prebaked = prebakedEntries.get(key);
       if (prebaked) {
-        activatePrebakedEntry(prebaked, renderScrollZ, anchorDelta);
+        activatePrebakedEntry(prebaked, renderScrollZ);
       } else {
         activateRuntimeVolume(key, level, periodic, volumeWaterY, renderScrollZ);
       }
-    } else if (bakedPeriodic && activeSource === 'prebaked' && anchorDelta !== null) {
-      // Automatically re-lock phase origin if scenery reset / seek jumped out of phase with worldScrollZ
-      const expectedDelta = renderScrollZ - bakedWorldScrollZ;
-      if (Math.abs(wrapSignedDeltaZ(expectedDelta - anchorDelta)) > 0.75) {
-        bakedWorldScrollZ = renderScrollZ - anchorDelta;
-      }
     }
 
-    const scrollDeltaZ = bakedPeriodic ? renderScrollZ - bakedWorldScrollZ : 0;
+    // Authoritative scroll phase from `sector.js` (`list.scrollPhaseZ`) eliminates all anchor-slot
+    // heuristics and `approachCleared` sawtooth artifacts across 1..N sectors & boss reveals.
+    const list = sectorScenery.get(level)?.sceneryList;
+    const hasAuthoritativePhase = Boolean(list && Number.isFinite(list.scrollPhaseZ));
+    lastAuthoritativeScrollZ = hasAuthoritativePhase
+      ? lerp(list.prevScrollPhaseZ ?? list.scrollPhaseZ, list.scrollPhaseZ, alpha)
+      : null;
+    const scrollDeltaZ = !bakedPeriodic
+      ? 0
+      : activeSource === 'prebaked' && lastAuthoritativeScrollZ !== null
+        ? lastAuthoritativeScrollZ
+        : renderScrollZ - bakedWorldScrollZ;
     bakedWaterY = liveWaterY;
     SHARED_GI_UNIFORMS.uGiGridBounds.value.x = scrollDeltaZ;
     SHARED_GI_UNIFORMS.uGiGridBounds.value.y = liveWaterY;
@@ -629,7 +650,7 @@ export function createGiProbeSystem(scene, settings) {
         shipPos.x,
         shipPos.y,
         shipPos.z,
-        { scrollZ: scrollDeltaZ, waterY: liveWaterY, periodic: bakedPeriodic },
+        { scrollZ: scrollDeltaZ, waterY: liveWaterY, periodic: bakedPeriodic, zLutFloat },
         cpuCubeScratch
       );
       const uArr = SHARED_GI_UNIFORMS.uGiArwingCube.value;
@@ -647,6 +668,7 @@ export function createGiProbeSystem(scene, settings) {
       scrollZ: SHARED_GI_UNIFORMS.uGiGridBounds.value.x,
       waterY: bakedWaterY,
       periodic: bakedPeriodic,
+      zLutFloat,
     });
     const rgbv = evaluateAmbientCube(cube, nx, ny, nz);
     return {
@@ -679,6 +701,7 @@ export function createGiProbeSystem(scene, settings) {
 
   return {
     volumeTex,
+    zLutTex,
     debugLattice: debugLattice.mesh,
     registerSectorScenery,
     loadPrecomputedBundle,
@@ -692,6 +715,7 @@ export function createGiProbeSystem(scene, settings) {
     resetState,
     sampleWorldPoint,
     getDebugMode: () => debugMode,
+    getAuthoritativeScrollPhaseZ: () => lastAuthoritativeScrollZ,
     getStats: () => ({ ...stats }),
   };
 }
