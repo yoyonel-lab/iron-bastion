@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
-import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
+import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
 
 function perturbCanopyGeometry(geo, amp = 0.22, freq = 0.85) {
@@ -30,23 +30,94 @@ function appendPalmCrownParts(parts, origin, frondGeo, count = 7, scale = 1.0) {
   }
 }
 
+/**
+ * Builds a watertight 3-segment arched diamond-ribbed tropical palm frond (12 tris vs 48 tris
+ * swept-airfoil): preserves the exact 5.9m curved silhouette, raised central midrib, and valid
+ * top/underside normals for FrontSide rendering, shadows, and vertex AO.
+ */
 function buildTropicalFrondGeo() {
-  const bladeA = buildSweptAirfoil([0, 0, 0], 0.9, 0.06, [3.2, 0.65, 0], 1.15, 0.05);
-  const bladeB = buildSweptAirfoil([3.1, 0.62, 0], 1.15, 0.05, [5.9, -1.15, 0], 0.22, 0.03);
-  const gA = bladeA;
-  const gB = bladeB;
-  const posA = gA.attributes.position.array;
-  const posB = gB.attributes.position.array;
-  const pos = new Float32Array(posA.length + posB.length);
-  pos.set(posA, 0);
-  pos.set(posB, posA.length);
-  const uvA = gA.attributes.uv.array;
-  const uvB = gB.attributes.uv.array;
-  const uv = new Float32Array(uvA.length + uvB.length);
-  uv.set(uvA, 0);
-  uv.set(uvB, uvA.length);
-  const nA = gA.attributes.position.count;
-  const idx = [...gA.index.array, ...Array.from(gB.index.array, (v) => v + nA)];
+  const pos = new Float32Array([
+    0.0,
+    0.0,
+    0.0, // 0: stem base
+    1.9,
+    0.64,
+    0.0, // 1: ring1 top midrib
+    1.9,
+    0.5,
+    -0.58, // 2: ring1 left edge
+    1.9,
+    0.5,
+    0.58, // 3: ring1 right edge
+    3.8,
+    0.5,
+    0.0, // 4: ring2 top midrib
+    3.8,
+    0.39,
+    -0.46, // 5: ring2 left edge
+    3.8,
+    0.39,
+    0.46, // 6: ring2 right edge
+    5.9,
+    -1.15,
+    0.0, // 7: tapered drooping tip
+  ]);
+  const uv = new Float32Array([
+    0.0,
+    0.5, // 0
+    0.34,
+    0.5, // 1
+    0.34,
+    0.0, // 2
+    0.34,
+    1.0, // 3
+    0.68,
+    0.5, // 4
+    0.68,
+    0.0, // 5
+    0.68,
+    1.0, // 6
+    1.0,
+    0.5, // 7
+  ]);
+  const idx = [
+    0,
+    1,
+    2,
+    0,
+    3,
+    1,
+    0,
+    2,
+    3, // stem -> ring1
+    1,
+    4,
+    5,
+    1,
+    5,
+    2, // ring1 -> ring2 top-left
+    3,
+    6,
+    4,
+    3,
+    4,
+    1, // ring1 -> ring2 top-right
+    2,
+    5,
+    6,
+    2,
+    6,
+    3, // ring1 -> ring2 underside
+    4,
+    7,
+    5,
+    6,
+    7,
+    4,
+    5,
+    7,
+    6, // ring2 -> tip
+  ];
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -65,9 +136,11 @@ function createWaterfallMaterial() {
     },
     vertexShader: `
       varying vec2 vUv;
+      varying vec3 vNorm;
       varying float vHorizonDist;
       void main() {
         vUv = uv;
+        vNorm = normalize(normalMatrix * normal);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         vHorizonDist = length(mvPos.xyz);
         gl_Position = projectionMatrix * mvPos;
@@ -76,24 +149,58 @@ function createWaterfallMaterial() {
     fragmentShader: `
       uniform float uTime;
       varying vec2 vUv;
+      varying vec3 vNorm;
       varying float vHorizonDist;
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
       void main() {
         float horizonFade = 1.0 - smoothstep(240.0, 306.0, vHorizonDist);
         if (horizonFade <= 0.002) discard;
-        float flow = vUv.y + uTime * 1.35;
-        float streakA = sin(vUv.x * 58.0 + sin(flow * 4.5) * 1.4) * 0.5 + 0.5;
-        float streakB = sin(vUv.x * 116.0 - flow * 8.0) * 0.5 + 0.5;
-        float foam = smoothstep(0.28, 0.92, streakA * 0.62 + streakB * 0.38);
-        float lipFoam = smoothstep(0.78, 1.0, vUv.y) * 0.55;
-        float plungeMist = (1.0 - smoothstep(0.0, 0.26, vUv.y)) * 0.62;
-        float edgeFade = smoothstep(0.0, 0.08, vUv.x) * (1.0 - smoothstep(0.92, 1.0, vUv.x));
 
-        vec3 siltGold = vec3(0.76, 0.72, 0.58);
-        vec3 deepAqua = vec3(0.32, 0.64, 0.74);
-        vec3 brightFoam = vec3(0.96, 0.99, 1.0);
-        vec3 baseCol = mix(deepAqua, siltGold, 0.38);
-        vec3 col = mix(baseCol, brightFoam, clamp(foam * 0.76 + lipFoam + plungeMist, 0.0, 1.0));
-        float alpha = clamp((0.68 + foam * 0.28 + lipFoam + plungeMist) * edgeFade, 0.0, 0.96) * horizonFade;
+        // Gravity-accelerated downward flow (faster near plunge basin than at lip)
+        float fall = 1.0 - vUv.y;
+        float accelV = fall * (0.62 + 0.58 * fall);
+        float t = uTime;
+
+        // Multi-scale turbulent water curtains (organic broken cascades, no rigid stripes)
+        float warp = vnoise(vec2(vUv.x * 7.5, accelV * 3.2 - t * 0.9)) * 0.16;
+        float n1 = vnoise(vec2((vUv.x + warp) * 14.0, accelV * 5.5 - t * 1.95));
+        float n2 = vnoise(vec2((vUv.x - warp * 0.6) * 29.0, accelV * 11.5 - t * 3.1));
+        float n3 = vnoise(vec2(vUv.x * 52.0 + n1 * 1.4, accelV * 19.0 - t * 4.4));
+        float ridge = smoothstep(0.28, 0.86, n1 * 0.52 + n2 * 0.33 + n3 * 0.15);
+
+        // Ragged organic side edges & aerated crest/plunge spray zones
+        float edgeJitter = (n1 - 0.5) * 0.08;
+        float edgeFade = smoothstep(0.0, 0.11, vUv.x + edgeJitter) * (1.0 - smoothstep(0.89, 1.0, vUv.x + edgeJitter));
+        float lipFoam = smoothstep(0.76, 1.0, vUv.y) * (0.48 + 0.36 * n2);
+        float plungeSpray = (1.0 - smoothstep(0.0, 0.32, vUv.y)) * (0.58 + 0.42 * n1);
+        float aeration = clamp(ridge * (0.55 + 0.35 * fall) + lipFoam + plungeSpray, 0.0, 1.0);
+
+        // Sun-lit tropical water palette (deep emerald-teal core + sunlit turquoise crest + bright foam)
+        vec3 sunDir = normalize(vec3(0.45, 0.72, 0.52));
+        float sunLit = 0.64 + 0.36 * max(dot(normalize(vNorm), sunDir), 0.0);
+        vec3 deepTeal = vec3(0.14, 0.44, 0.54);
+        vec3 sunlitAqua = vec3(0.32, 0.72, 0.74);
+        vec3 siltRim = vec3(0.68, 0.68, 0.56);
+        vec3 foamWhite = vec3(0.95, 0.99, 1.0);
+        vec3 waterBody = mix(deepTeal, sunlitAqua, smoothstep(0.2, 0.9, vUv.y) * 0.7 + n1 * 0.3);
+        waterBody = mix(waterBody, siltRim, (1.0 - edgeFade) * 0.25 + n2 * 0.14);
+        vec3 col = mix(waterBody * sunLit, foamWhite * (0.86 + 0.14 * sunLit), aeration);
+
+        float alpha = clamp((0.56 + aeration * 0.40 + n1 * 0.12) * edgeFade, 0.0, 0.95) * horizonFade;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -161,12 +268,12 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
   const rootGeo = new THREE.CylinderGeometry(0.22, 0.4, 5.2, 5);
   const umbrellaGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(6.8, 1), 0.22, 0.72);
   umbrellaGeo.scale(1.55, 0.38, 1.45);
-  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(5.2, 1), 0.25, 0.85);
+  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(5.2, outerTerrain ? 0 : 1), 0.25, 0.85);
   bushGeo.scale(1.3, 0.56, 1.35);
   const flowerGeo = new THREE.ConeGeometry(0.45, 1.35, 5);
 
   if (outerTerrain && jungleEarthMat && jungleGrassMat) {
-    const hillGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(9.5, 1), 0.18, 0.5);
+    const hillGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(9.5, 0), 0.18, 0.5);
     hillGeo.scale(2.4, 0.32, 2.1);
     g.add(mergeStaticParts([[hillGeo, [sideBias * 2.0, -0.4, 0]]], jungleEarthMat));
     g.add(mergeStaticParts([[hillGeo, [sideBias * 1.5, 0.15, -1.2]]], jungleGrassMat));
@@ -204,12 +311,12 @@ export function createJungleBank(mats, variant = 0, outerTerrain = false) {
     [bushGeo, [-sideBias * 3.2, 3.6, 1.2]],
   ];
   appendPalmCrownParts(midParts, [-sideBias * 3.3, 10.2 * hScale, -5.2], frondGeo, 7, 0.86);
-  appendPalmCrownParts(midParts, [-sideBias * 6.0, 2.2, -1.5], frondGeo, 6, 0.58);
+  if (!outerTerrain) appendPalmCrownParts(midParts, [-sideBias * 6.0, 2.2, -1.5], frondGeo, 6, 0.58);
   g.add(mergeStaticParts(midParts, jungleCanopyMidMat));
 
   const sunParts = [[umbrellaGeo, [sideBias * 2.2, 17.5 * hScale, -1.6]]];
   appendPalmCrownParts(sunParts, [-sideBias * 5.2, 11.8 * hScale, 2.8], frondGeo, 5, 0.72);
-  appendPalmCrownParts(sunParts, [-sideBias * 5.6, 2.5, 3.8], frondGeo, 5, 0.52);
+  if (!outerTerrain) appendPalmCrownParts(sunParts, [-sideBias * 5.6, 2.5, 3.8], frondGeo, 5, 0.52);
   g.add(mergeStaticParts(sunParts, jungleCanopySunMat));
 
   if (tropicalFlowerMat) {
@@ -579,7 +686,7 @@ export function createJungleArch(mats) {
     { z: 3.6, hw: 38.0, topY: deckY + 2.1, chineY: deckY + 1.0, botY: deckY, deckFrac: 0.9, keelFrac: 0.92 },
   ]);
   const pierGeo = new THREE.CylinderGeometry(2.1, 3.0, deckY + 1.2, 8);
-  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(2.9, 2), 0.24, 0.85);
+  const bushGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(2.9, 1), 0.24, 0.85);
   bushGeo.scale(1.3, 0.65, 1.2);
   const frondGeo = buildTropicalFrondGeo();
   const vineGeo = new THREE.CylinderGeometry(0.24, 0.12, 7.2, 5);
@@ -650,6 +757,26 @@ export function createJungleArch(mats) {
   return g;
 }
 
+function buildInstancedWaterfallMist(mistSpecs, mistMat, radius = 4.6) {
+  const mistGeo = new THREE.IcosahedronGeometry(radius, 1);
+  const mistInst = new THREE.InstancedMesh(mistGeo, mistMat, mistSpecs.length);
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const sc = new THREE.Vector3();
+  for (let i = 0; i < mistSpecs.length; i++) {
+    const sp = mistSpecs[i];
+    const s = sp.scale || 1;
+    pos.set(sp.x, sp.y, sp.z);
+    sc.set(s * 1.35, s * 0.72, s * 1.15);
+    m.compose(pos, quat, sc);
+    mistInst.setMatrixAt(i, m);
+  }
+  mistInst.instanceMatrix.needsUpdate = true;
+  mistInst.frustumCulled = false;
+  return mistInst;
+}
+
 /**
  * Giant Kaieteur-style Guiana plateau escarpment + animated multi-sheet waterfall
  * and Upper Plateau surface (70% rainforest land / 30% winding river) dropping 14m.
@@ -682,7 +809,12 @@ export function createWaterfallPlateau(mats, oceanMat = null, sharedWaterfallMat
 
   const cliffGeo = new THREE.BoxGeometry(180, plateauHeight + 1.0, 22);
   const backWallGeo = new THREE.BoxGeometry(44, plateauHeight + 0.2, 4.0);
-  const crownGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(6.4, 2), 0.24, 0.72);
+  const buttressGeo = perturbCanopyGeometry(
+    new THREE.CylinderGeometry(4.5, 7.8, plateauHeight + 1.4, 7, 2),
+    0.18,
+    0.5
+  );
+  const crownGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(6.4, 1), 0.24, 0.72);
   crownGeo.scale(1.45, 0.52, 1.35);
   g.add(
     mergeStaticParts(
@@ -690,6 +822,10 @@ export function createWaterfallPlateau(mats, oceanMat = null, sharedWaterfallMat
         [cliffGeo, [-108, plateauHeight * 0.5 - 0.5, -8.5]],
         [cliffGeo, [108, plateauHeight * 0.5 - 0.5, -8.5]],
         [backWallGeo, [0, plateauHeight * 0.5 - 0.5, 2.0]],
+        [buttressGeo, [-21, plateauHeight * 0.5 - 0.4, -14.0]],
+        [buttressGeo, [21, plateauHeight * 0.5 - 0.4, -14.0]],
+        [buttressGeo, [-31, plateauHeight * 0.5 - 0.6, -18.5]],
+        [buttressGeo, [31, plateauHeight * 0.5 - 0.6, -18.5]],
       ],
       jungleMossRockMat
     )
@@ -727,36 +863,39 @@ export function createWaterfallPlateau(mats, oceanMat = null, sharedWaterfallMat
   );
 
   const waterfallMat = sharedWaterfallMat || createWaterfallMaterial();
-  const chuteMain = new THREE.Mesh(buildWaterfallChuteGeo(36, plateauHeight + 0.2, 22.0), waterfallMat);
-  const chuteLeft = new THREE.Mesh(buildWaterfallChuteGeo(14, plateauHeight + 0.2, 19.0), waterfallMat);
-  chuteLeft.position.set(-10, 0, -0.5);
-  const chuteRight = new THREE.Mesh(buildWaterfallChuteGeo(14, plateauHeight + 0.2, 19.0), waterfallMat);
-  chuteRight.position.set(10, 0, -0.5);
-  g.add(chuteMain, chuteLeft, chuteRight);
+  const chuteMainGeo = buildWaterfallChuteGeo(36, plateauHeight + 0.2, 22.0);
+  const chuteSideGeo = buildWaterfallChuteGeo(14, plateauHeight + 0.2, 19.0, 8, 8);
+  g.add(
+    mergeStaticParts([[chuteMainGeo], [chuteSideGeo, [-10, 0, -0.5]], [chuteSideGeo, [10, 0, -0.5]]], waterfallMat)
+  );
 
-  const plungeFoam = new THREE.Mesh(createRadialCollarGeometry(5, 29, 26, 2), jungleWaterFoamMat);
-  plungeFoam.rotation.x = -Math.PI / 2;
-  plungeFoam.scale.set(1.25, 0.65, 1);
-  plungeFoam.position.set(0, 0.16, -22.0);
-  g.add(plungeFoam);
+  const plungeFoamGeo = createRadialCollarGeometry(5, 29, 26, 2);
+  plungeFoamGeo.scale(1.25, 0.65, 1);
+  const crestFoamGeo = new THREE.PlaneGeometry(38, 5.5);
+  g.add(
+    mergeStaticParts(
+      [
+        [plungeFoamGeo, [0, 0.16, -22.0], [-Math.PI / 2, 0, 0]],
+        [crestFoamGeo, [0, plateauHeight + 0.14, 1.2], [-Math.PI / 2, 0, 0]],
+      ],
+      jungleWaterFoamMat
+    )
+  );
 
-  const crestFoam = new THREE.Mesh(new THREE.PlaneGeometry(38, 5.5), jungleWaterFoamMat);
-  crestFoam.rotation.x = -Math.PI / 2;
-  crestFoam.position.set(0, plateauHeight + 0.14, 1.2);
-  g.add(crestFoam);
-
-  const mistGeo = new THREE.IcosahedronGeometry(4.2, 1);
-  const mistPuffs = [];
+  const mistSpecs = [];
   for (let i = 0; i < 8; i++) {
-    const puff = new THREE.Mesh(mistGeo, jungleMistMat);
-    const xPos = -17 + (i / 7) * 34;
-    puff.position.set(xPos, 2.0 + (i % 3) * 0.9, -21.5 - (i % 2) * 1.8);
-    g.add(puff);
-    mistPuffs.push(puff);
+    mistSpecs.push({
+      x: -17 + (i / 7) * 34,
+      y: 2.0 + (i % 3) * 0.9,
+      z: -21.5 - (i % 2) * 1.8,
+      scale: 0.95 + (i % 3) * 0.14,
+    });
   }
+  const mistInst = buildInstancedWaterfallMist(mistSpecs, jungleMistMat, 4.4);
+  g.add(mistInst);
 
-  g.userData = { type: 'waterfall', plateauHeight, waterfallMat, mistPuffs, upperRiverMesh };
-  freezeStaticMatrices(g, mistPuffs);
+  g.userData = { type: 'waterfall', plateauHeight, waterfallMat, mistInst, mistSpecs, upperRiverMesh };
+  freezeStaticMatrices(g, [mistInst]);
   bakeGroupVertexAO(g, {
     radius: 7.5,
     strength: 1.4,
@@ -781,7 +920,9 @@ export function createBossWaterfallBackdrop(mats, sharedWaterfallMat = null) {
   const h = 34;
   const cliffGeo = new THREE.BoxGeometry(120, h, 14);
   const centerWall = new THREE.BoxGeometry(58, h, 8);
-  const crownGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(7.2, 2), 0.24, 0.65);
+  const buttressGeo = perturbCanopyGeometry(new THREE.CylinderGeometry(7.5, 12.5, h + 1.5, 7, 2), 0.22, 0.35);
+  const ledgeGeo = perturbCanopyGeometry(new THREE.BoxGeometry(28, 11, 14, 3, 2, 2), 0.18, 0.4);
+  const crownGeo = perturbCanopyGeometry(new THREE.IcosahedronGeometry(7.2, 1), 0.24, 0.65);
   crownGeo.scale(1.5, 0.48, 1.35);
 
   g.add(
@@ -790,6 +931,12 @@ export function createBossWaterfallBackdrop(mats, sharedWaterfallMat = null) {
         [cliffGeo, [-82, h * 0.5 - 1, 0]],
         [cliffGeo, [82, h * 0.5 - 1, 0]],
         [centerWall, [0, h * 0.5 - 1, -2]],
+        [buttressGeo, [-25, h * 0.5 - 1, 6.2]],
+        [buttressGeo, [25, h * 0.5 - 1, 6.2]],
+        [buttressGeo, [-46, h * 0.46, 8.5]],
+        [buttressGeo, [46, h * 0.46, 8.5]],
+        [ledgeGeo, [-35, 16, 8.2]],
+        [ledgeGeo, [35, 14, 8.2]],
       ],
       jungleMossRockMat
     )
@@ -801,6 +948,8 @@ export function createBossWaterfallBackdrop(mats, sharedWaterfallMat = null) {
         [crownGeo, [34, h + 2.5, 2]],
         [crownGeo, [-56, h + 3.5, 1]],
         [crownGeo, [56, h + 3.5, 1]],
+        [crownGeo, [-34, 21.5, 9.5]],
+        [crownGeo, [34, 19.5, 9.5]],
       ],
       jungleCanopyDeepMat
     )
@@ -816,9 +965,18 @@ export function createBossWaterfallBackdrop(mats, sharedWaterfallMat = null) {
   );
 
   const waterfallMat = sharedWaterfallMat || createWaterfallMaterial();
-  const chute = new THREE.Mesh(buildWaterfallChuteGeo(42, h + 0.4, -9.5), waterfallMat);
-  chute.position.set(0, 0, 2.0);
-  g.add(chute);
+  const mainChuteGeo = buildWaterfallChuteGeo(44, h + 0.4, -9.5);
+  const sideChuteGeo = buildWaterfallChuteGeo(15, h * 0.86, -7.2, 8, 8);
+  g.add(
+    mergeStaticParts(
+      [
+        [mainChuteGeo, [0, 0, 2.0]],
+        [sideChuteGeo, [-16, 0, 3.8]],
+        [sideChuteGeo, [16, 0, 3.8]],
+      ],
+      waterfallMat
+    )
+  );
 
   const foam = new THREE.Mesh(createRadialCollarGeometry(7, 30, 22, 2), jungleWaterFoamMat);
   foam.rotation.x = -Math.PI / 2;
@@ -826,17 +984,20 @@ export function createBossWaterfallBackdrop(mats, sharedWaterfallMat = null) {
   foam.position.set(0, 0.16, 11.5);
   g.add(foam);
 
-  const mistGeo = new THREE.IcosahedronGeometry(4.5, 1);
-  const mistPuffs = [];
+  const mistSpecs = [];
   for (let i = 0; i < 6; i++) {
-    const puff = new THREE.Mesh(mistGeo, jungleMistMat);
-    puff.position.set(-16 + (i / 5) * 32, 2.2 + (i % 2) * 1.1, 11.2);
-    g.add(puff);
-    mistPuffs.push(puff);
+    mistSpecs.push({
+      x: -17 + (i / 5) * 34,
+      y: 2.2 + (i % 2) * 1.1,
+      z: 11.4 + (i % 2) * 1.4,
+      scale: 1.0 + (i % 3) * 0.16,
+    });
   }
+  const mistInst = buildInstancedWaterfallMist(mistSpecs, jungleMistMat, 5.0);
+  g.add(mistInst);
 
-  g.userData = { type: 'bossbackdrop', waterfallMat, mistPuffs };
-  freezeStaticMatrices(g, mistPuffs);
+  g.userData = { type: 'bossbackdrop', waterfallMat, mistInst, mistSpecs };
+  freezeStaticMatrices(g, [mistInst]);
   bakeGroupVertexAO(g, {
     radius: 8.5,
     strength: 1.35,

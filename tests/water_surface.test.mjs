@@ -35,6 +35,7 @@ createDomMock();
 function makeMockRenderer() {
   const vec4 = new THREE.Vector4();
   return {
+    coordinateSystem: THREE.WebGLCoordinateSystem,
     capabilities: { isWebGL2: true, maxTextureSize: 4096 },
     extensions: { has: () => true, get: () => ({}) },
     state: { buffers: { depth: { setMask() {} }, color: { setMask() {} } } },

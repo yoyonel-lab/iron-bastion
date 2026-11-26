@@ -2358,9 +2358,9 @@
       "sector": "S3",
       "sourceFile": "src/entities/AmazonBoaBoss.js",
       "batching": "Multi-segments",
-      "visibleMeshes": 99,
-      "totalMeshes": 117,
-      "triangles": 9844,
+      "visibleMeshes": 39,
+      "totalMeshes": 57,
+      "triangles": 5404,
       "notes": "Écailles POM + 16 segments + 4 générateurs + 4 tourelles",
       "provenance": "probe"
     },
@@ -2451,7 +2451,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 6,
       "totalMeshes": 6,
-      "triangles": 1796,
+      "triangles": 864,
       "notes": "Arche rocheuse moussue Guyane (rock_terrain)",
       "provenance": "probe"
     },
@@ -2464,7 +2464,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 6,
       "totalMeshes": 6,
-      "triangles": 2712,
+      "triangles": 1200,
       "notes": "Berge forêt amazonienne (visuel hors-couloir)",
       "provenance": "probe"
     },
@@ -2490,7 +2490,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 7,
       "totalMeshes": 7,
-      "triangles": 1578,
+      "triangles": 714,
       "notes": "Îlot rivière Kourou (roche + bois + feuillage)",
       "provenance": "probe"
     },
@@ -2503,7 +2503,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 9,
       "totalMeshes": 9,
-      "triangles": 880,
+      "triangles": 700,
       "notes": "Carbet bois sur pilotis (timber_structure)",
       "provenance": "probe"
     },
@@ -2540,9 +2540,9 @@
       "sector": "S3",
       "sourceFile": "src/entities/jungleScenery.js",
       "batching": "Décor boss unique",
-      "visibleMeshes": 11,
-      "totalMeshes": 11,
-      "triangles": 1924,
+      "visibleMeshes": 6,
+      "totalMeshes": 6,
+      "triangles": 1636,
       "notes": "Cascade plateau Guyane + shader eau",
       "provenance": "probe"
     },
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 725,
+        "line": 738,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 726,
+        "line": 739,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20

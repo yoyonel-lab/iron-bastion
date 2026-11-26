@@ -259,7 +259,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
   skyDome.updateMatrix();
   scene.add(skyDome);
 
-  // Pre-bake IBL Environment once at startup via PMREMGenerator and dispose temporary bake geometry
+  // Pre-bake IBL Environment once at startup via PMREMGenerator and dispose temporary bake geometry.
+  // On MOBILE, bake from a 64x64 CubeCamera cubemap (~0.38 MB PMREM atlas vs 6.0 MB default 256x256).
   const pmremGen = new THREE.PMREMGenerator(renderer);
   {
     const envScene = new THREE.Scene();
@@ -272,7 +273,16 @@ export function createEnvironment(scene, renderer, textures, settings) {
     envSea.rotation.x = -Math.PI / 2;
     envSea.position.y = -2;
     envScene.add(envSea);
-    const envRT = pmremGen.fromScene(envScene, 0.03);
+    let envRT;
+    if (isMobile) {
+      const cubeRT = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
+      const cubeCam = new THREE.CubeCamera(0.1, 120, cubeRT);
+      cubeCam.update(renderer, envScene);
+      envRT = pmremGen.fromCubemap(cubeRT.texture);
+      cubeRT.dispose();
+    } else {
+      envRT = pmremGen.fromScene(envScene, 0.03);
+    }
     scene.environment = envRT.texture;
     scene.environmentIntensity = settings.ibl;
     envDomeGeo.dispose();

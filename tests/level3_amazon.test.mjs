@@ -75,7 +75,17 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.equal(arch.userData.type, 'junglearch');
   assert.equal(waterfall.userData.type, 'waterfall');
   assert.equal(waterfall.userData.plateauHeight, 14.0);
+  assert.equal(waterfall.userData.mistInst.isInstancedMesh, true);
   assert.equal(backdrop.userData.type, 'bossbackdrop');
+  assert.equal(backdrop.userData.mistInst.isInstancedMesh, true);
+  const mistShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <project_vertex>',
+    fragmentShader: '#include <common>\n#include <dithering_fragment>',
+  };
+  mats.jungleMistMat.onBeforeCompile(mistShader);
+  assert.ok(mistShader.fragmentShader.includes('mistSoft'));
+  assert.ok(mats.jungleMistMat.customProgramCacheKey().includes('s3-jungle-mist-soft-v1'));
 
   const group = new THREE.Group();
   const list = spawnJungleScenery(group, mats);
@@ -210,6 +220,11 @@ test('Level 3 enemies (wasp, piranha, cayman), patterns, and Mecha-Boa Boss buil
 
   const boa = createAmazonBoaBoss(mats);
   assert.equal(boa.spineSegments.length, 16);
+  assert.equal(boa.spineInsts.length, 4);
+  assert.equal(
+    boa.spineInsts.every((inst) => inst.isInstancedMesh && inst.count === 16),
+    true
+  );
   assert.equal(boa.shieldGens.length, 4);
   assert.equal(boa.barbettes.length, 4);
   assert.equal(boa.eyeBeams.length, 2);

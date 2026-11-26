@@ -5,7 +5,29 @@ const _boaTarget = new THREE.Vector3();
 const _boaPrev = new THREE.Vector3();
 const _boaDelta = new THREE.Vector3();
 const _boaMat4 = new THREE.Matrix4();
+const _boaScale = new THREE.Vector3();
 const _boaUp = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Syncs the 4 shared InstancedMeshes (armor, saddle, belly, conduit) to all 16 articulated
+ * spine segment transforms in a single pass (64 meshes -> 4 draw calls, zero allocations).
+ */
+export function syncBoaSpineInstances(b) {
+  const insts = b?.spineInsts;
+  const segs = b?.spineSegments;
+  if (!insts || !segs) return;
+  for (let i = 0; i < segs.length; i++) {
+    const { group, girth } = segs[i];
+    _boaScale.set(girth, girth, 1);
+    _boaMat4.compose(group.position, group.quaternion, _boaScale);
+    for (let k = 0; k < insts.length; k++) {
+      insts[k].setMatrixAt(i, _boaMat4);
+    }
+  }
+  for (let k = 0; k < insts.length; k++) {
+    insts[k].instanceMatrix.needsUpdate = true;
+  }
+}
 
 function resolveStalkPose(b, t, enrage) {
   const hx = Math.sin(t * (enrage ? 1.05 : 0.78)) * (enrage ? 13.0 : 15.0);
@@ -94,6 +116,7 @@ export function stepBoaKinematics(b, t, shipPos = null, dt = 1 / 60) {
   b.headGroup.position.set(hx, hy, hz);
   updateBoaHeadAndJaws(b, t, pose.jaw, shipPos, dt);
   updateBoaSpine(b, t, hx, hy, hz, pose.waveAmp, pose.pitchSpd);
+  syncBoaSpineInstances(b);
 }
 
 /** Resets cached articulated death-collapse state when restarting or spawning S3 Mecha-Boa. */
@@ -189,4 +212,5 @@ export function stepBoaDeathCollapse(b, dt) {
   for (let i = 0; i < segs.length; i++) {
     stepBoaDeathSegment(segs[i].group, i, st, b.sinkTimer || 0, dt);
   }
+  syncBoaSpineInstances(b);
 }

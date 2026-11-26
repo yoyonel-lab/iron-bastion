@@ -39,6 +39,7 @@ Tableau de bord interactif des campagnes de profiling Android exécutées sur sm
 | Post-Wing Bank + Barrel Roll Motion-Vortex & Réfraction Screen-Space (`2026-11-24`) | **98.0–119.5** (`30.0–117.6`) | `8.37–10.20 ms` | `0.46–0.80 / 0.22–0.48 / 2.39–3.28` | `70–183` / `13k–115k` | `588×264` (`gpuTotal -6.6 %/s`, `gpuWebGL -10.7 %/s`, `+0` FBO / `+0` draw call hors roll ; `PERFORMANCE 103.7–118.3 FPS`) |
 | Post-RCS 6-DOF (10 Tuyères + Souffle d'Air Réfracté Screen-Space) (`2026-11-24`) | **116.1–119.7** (`59.9–119.0`) | `8.36–8.61 ms` | `0.37–0.84 / 0.23–0.40 / 2.34–3.01` | `71–173` / `13k–115k` | `588×264` (`120 Hz` tenu sur les 6 stages, `0` draw call au repos / `+1` actif, `+0` FBO, `mainThread -5.1 %/s` vs `0fe519c`) |
 | Post-Ombres Portées Statiques `355 m` + Boss Low-Poly `1` DC + Poisson IGN (`2026-11-24`) | **108.8–119.9** (`59.5–119.0`) | `8.34–9.19 ms` | `0.41–1.25 / 0.22–0.66 / 2.63–4.28` | `66–191` / `11k–115k` | `588×264` (`+0.06 ms` MOBILE 1-tap, `+0.72 ms` BALANCED 4-taps IGN, `ULTRA gpuTotal +2.83 %`) |
+| Post-Gouvernance GPU Lots 1–3 (`0` dup GLSL, S3 `-50 %` tris, Cascade, Boa `-64` DC, IBL `64×64`) (`2026-11-26`) | **109.3–119.1** (`40.2–117.6`) | `8.39–9.15 ms` | `0.52–0.92 / 0.32–0.56 / 2.30–3.57` | `50–131` / `10k–59k` | `588×264` (`VRAM 19.03→12.72 MB -33.2 %`, `Boss 3 90 DC 1%L 117.6`, `PERF S3 73.8→102.9 FPS`, `gpuWebGL -15.6 %/s`) |
 
 ### Observations sur les presets sur smartphone
 

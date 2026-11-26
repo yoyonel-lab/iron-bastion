@@ -67,8 +67,8 @@ Protocole : **5 rondes entrelacées `AB/BA` × 40 passes** (`200` passes/mode) d
 | **Frame S3 complète SwiftShader** | `1 719.0 ms` | `1 766.5 ms` | *non-goulot (`0.9 % → 0.3 %` de la frame)* |
 
 > [!NOTE]
-> - **Hardware gap (Android)** : Redmi Note 13 Pro+ 5G (Mali-G610) non connecté lors de ce lot (`MOBILE` désactive de toute façon les réflexions planaires à `0 ms` ; le gain GPU/VRAM s'applique sur `BALANCED`, `HIGH` et `ULTRA`).
-> - **Analyse CI SwiftShader** : bien que la passe réflexion accélère de **`-62.2 %`** sous SwiftShader, la frame S3 complète reste dominée à `99.1 %` par la passe principale `1280×720` (`114 600` tris) et la compilation paresseuse de la cascade (`+31` programmes GLSL), traitées dans l'audit GPU global suivant.
+> - **Hardware gap initial (Android)** : Redmi Note 13 Pro+ 5G (Mali-G610) non connecté lors de ce lot (`MOBILE` désactive de toute façon les réflexions planaires à `0 ms` ; le gain GPU/VRAM s'applique sur `BALANCED`, `HIGH` et `ULTRA`).
+> - **Analyse CI SwiftShader & suite (Lots GPU 2–3)** : bien que la passe réflexion accélère de **`-62.2 %`** sous SwiftShader, la frame S3 complète restait dominée à `99.1 %` par la passe principale `1280×720` (`118.6k` tris) et la compilation paresseuse Wave 2 en arrière-plan. Les Lots GPU 2–3 ultérieurs (`0` doublon GLSL, palmes S3 `12` tris ramenant la passe principale à `58.8k` tris, cascade fusionnée `-10`/`-5` DC et épine Mecha-Boa `-64` DC) ont réduit le shard CI `5/7` SwiftShader de `39.1–43.3 s` à `~27 s` et la VRAM `MOBILE` Redmi à `12.72 MB`.
 
 ---
 

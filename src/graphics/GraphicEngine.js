@@ -436,15 +436,26 @@ function updateSpeedLines(speedLines, state, liveTime, alpha = 1) {
   speedLines.lines.geometry.attributes.position.needsUpdate = true;
 }
 
+const _wfMat4 = new THREE.Matrix4();
+const _wfPos = new THREE.Vector3();
+const _wfQuat = new THREE.Quaternion();
+const _wfScale = new THREE.Vector3();
+
 function updateWaterfallVisuals(ud, liveTime) {
   if (ud.waterfallMat) ud.waterfallMat.uniforms.uTime.value = liveTime;
-  if (!ud.mistPuffs) return;
-  for (let i = 0; i < ud.mistPuffs.length; i++) {
-    const pf = ud.mistPuffs[i];
-    const s = 0.9 + Math.sin(liveTime * 2.4 + i * 1.1) * 0.24;
-    pf.scale.setScalar(s);
-    pf.position.y = 1.8 + (i % 3) * 0.9 + Math.sin(liveTime * 1.9 + i) * 0.55;
+  if (!ud.mistInst || !ud.mistSpecs) return;
+  const specs = ud.mistSpecs;
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    const s = (sp.scale || 1) * (0.88 + Math.sin(liveTime * 2.1 + i * 1.15) * 0.22);
+    const bobY = sp.y + Math.sin(liveTime * 1.7 + i * 0.95) * 0.65;
+    const driftX = sp.x + Math.cos(liveTime * 0.9 + i * 1.3) * 0.55;
+    _wfPos.set(driftX, bobY, sp.z);
+    _wfScale.set(s * 1.35, s * 0.72, s * 1.15);
+    _wfMat4.compose(_wfPos, _wfQuat, _wfScale);
+    ud.mistInst.setMatrixAt(i, _wfMat4);
   }
+  ud.mistInst.instanceMatrix.needsUpdate = true;
 }
 
 function updateOilRigVisuals(s, liveTime) {

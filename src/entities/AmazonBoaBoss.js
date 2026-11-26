@@ -60,24 +60,25 @@ function createBoaBarbette(mats, shared, side, yOffset) {
   };
 }
 
-function buildBoaSegment(mats, shared, idx, total) {
-  const { boaArmorMat, boaSaddleMat, boaBellyMat } = mats;
+function buildBoaSegmentTransform(idx, total) {
   const u = idx / (total - 1);
   const girth = idx < 2 ? 0.72 + idx * 0.14 : Math.max(0.24, 1.05 * Math.sin((1 - u * 0.88) * Math.PI * 0.62));
+  return { group: new THREE.Group(), girth };
+}
 
-  const seg = new THREE.Group();
-  const armor = new THREE.Mesh(shared.segBodyGeo, boaArmorMat);
-  const saddle = new THREE.Mesh(shared.segSaddleGeo, boaSaddleMat);
-  const belly = new THREE.Mesh(shared.segBellyGeo, boaBellyMat);
-  const conduit = new THREE.Mesh(shared.segConduitGeo, shared.conduitMat);
-  armor.scale.set(girth, girth, 1);
-  saddle.scale.set(girth, girth, 1);
-  belly.scale.set(girth, girth, 1);
-  conduit.scale.set(girth, girth, 1);
-  seg.add(armor, saddle, belly, conduit);
-  freezeStaticMatrices(seg);
-
-  return { group: seg, girth };
+function buildBoaSpineInstances(mats, shared, segCount) {
+  const { boaArmorMat, boaSaddleMat, boaBellyMat } = mats;
+  const specs = [
+    [shared.segBodyGeo, boaArmorMat],
+    [shared.segSaddleGeo, boaSaddleMat],
+    [shared.segBellyGeo, boaBellyMat],
+    [shared.segConduitGeo, shared.conduitMat],
+  ];
+  return specs.map(([geo, mat]) => {
+    const inst = new THREE.InstancedMesh(geo, mat, segCount);
+    inst.frustumCulled = false;
+    return inst;
+  });
 }
 
 function createEyeSocket(x, y, z, shared) {
@@ -390,10 +391,12 @@ export function createAmazonBoaBoss(mats) {
   const SEG_COUNT = 16;
   const spineSegments = [];
   for (let i = 0; i < SEG_COUNT; i++) {
-    const seg = buildBoaSegment(mats, shared, i, SEG_COUNT);
+    const seg = buildBoaSegmentTransform(i, SEG_COUNT);
     carrierHull.add(seg.group);
     spineSegments.push(seg);
   }
+  const spineInsts = buildBoaSpineInstances(mats, shared, SEG_COUNT);
+  for (let i = 0; i < spineInsts.length; i++) carrierHull.add(spineInsts[i]);
 
   const podSegIndices = [2, 5, 8, 11];
   const shieldGens = podSegIndices.map((si) => {
@@ -433,6 +436,7 @@ export function createAmazonBoaBoss(mats) {
     eyeChargeOrbs,
     beamChargeOrb: eyeChargeOrbs[0],
     spineSegments,
+    spineInsts,
     shieldGens,
     barbettes,
     finTips,

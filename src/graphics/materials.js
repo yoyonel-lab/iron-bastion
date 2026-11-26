@@ -557,9 +557,33 @@ export function createMaterialLibrary(textures, reliefScaleUniform) {
   const jungleMistMat = new THREE.MeshBasicMaterial({
     color: SURFACE_HEX.jungleMist,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.44,
     depthWrite: false,
   });
+  jungleMistMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMistViewNorm;\nvarying vec3 vMistViewPos;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vec3 _mistN = normal;
+        #ifdef USE_INSTANCING
+          _mistN = mat3(instanceMatrix) * _mistN;
+        #endif
+        vMistViewNorm = normalize(normalMatrix * _mistN);
+        vMistViewPos = mvPosition.xyz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMistViewNorm;\nvarying vec3 vMistViewPos;')
+      .replace(
+        '#include <dithering_fragment>',
+        `float mistNdotV = abs(dot(normalize(vMistViewNorm), normalize(-vMistViewPos)));
+        float mistSoft = smoothstep(0.08, 0.82, mistNdotV);
+        gl_FragColor.a *= mistSoft * mistSoft;
+        #include <dithering_fragment>`
+      );
+  };
+  jungleMistMat.customProgramCacheKey = () => 's3-jungle-mist-soft-v1';
 
   const tropicalFlowerMat = new THREE.MeshStandardMaterial({
     color: SURFACE_HEX.tropicalFlower,
