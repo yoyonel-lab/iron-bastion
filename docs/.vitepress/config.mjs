@@ -69,6 +69,7 @@ export default withMermaid(
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
             { text: 'Cache Texture GPU & Méthodologie Bench', link: '/explanation/gpu-cache-texture-et-methodologie-bench' },
             { text: 'Eau, Sillages & Éclaboussures', link: '/explanation/hydrodynamique-eau-sillages-splashes' },
+            { text: 'Contact-Hardening & Contact Eau (A/B)', link: '/explanation/reflexions-eau-clapotis-contact' },
             { text: 'Optimisation Réflexions Eau S3 (A/B)', link: '/explanation/reflexions-eau-s3-optimisation' },
             { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },

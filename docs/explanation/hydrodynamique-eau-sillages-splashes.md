@@ -73,7 +73,7 @@ Plutôt qu'un SSR ray-marché coûteux et troué sous les ponts/arches, [src/gra
   - `0` — **Off (IBL + SSS)** : `MOBILE`, `PERFORMANCE` (`0 Ko` RT, `0` DC, `0 ms` boot).
   - `1` — **Planar Half-Rate (`256×144`, 1 frame/2, full-rate en Photo Mode)** : `BALANCED`.
   - `2` — **Planar Full-Rate** : `HIGH` (`320×180`), `ULTRA` (`384×216`).
-- **Validation dédiée** : `task play:water-reflections` (`?waterReflDebug=1`), `task probe:water-reflections` (sonde formelle WebGL2 incluant Arwing bas vs haut & gros plans poteaux/berges), `task perf:water-reflections` (benchmark Vulkan A/B), sélecteur F3 `#set-water-debug` et section *Water Passes* dans le Profiler `F2`.
+- **Validation dédiée** : `task play:water-reflections` (`?waterReflDebug=1`), `task probe:water-reflections` (sonde formelle WebGL2 incluant Arwing bas vs haut & gros plans poteaux/berges), `task perf:water-reflections` (benchmark Vulkan A/B), rapport visuel `AVANT | APRÈS | DIFF ×6` ([Contact-Hardening & Contact Eau A/B](./reflexions-eau-clapotis-contact)), sélecteur F3 `#set-water-debug` et section *Water Passes* dans le Profiler `F2`.
 
 ### 3.2 Arbitrage CGX : Zéro Réfraction Globale & Micro-Pénétration `waterPenetration.js` (`0` FBO)
 
