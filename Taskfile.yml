@@ -323,6 +323,17 @@ tasks:
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
       - node ./scripts/sanitize_docs.mjs --fix
 
+  perf:matrix:desktop:
+    desc: Exécuter la matrice complète (5 presets x 6 stages) sur Workstation Vulkan local, archiver (SQLite + .gz) et exporter vers docs/
+    vars:
+      SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
+      MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-desktop-v1-latest"}}'
+      STAGE_MS: '{{.STAGE_MS | default "5000"}}'
+    cmds:
+      - node ./scripts/perf_desktop_matrix.mjs --stage-ms "{{.STAGE_MS}}" --out-dir "{{.MATRIX_OUT}}" {{.CLI_ARGS}}
+      - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
+      - node ./scripts/sanitize_docs.mjs --fix
+
   perf:archive:
     desc: Archiver un dossier de run existant (RUN_DIR=...) dans benchmarks/ (SQLite + traces .gz + sync VitePress)
     vars:
