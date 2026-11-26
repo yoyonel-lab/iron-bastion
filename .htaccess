@@ -24,4 +24,7 @@ RewriteRule ^(.+?)/?$ $1.html [L]
   <FilesMatch "\.(html|js|mjs|css)$">
     Header set Cache-Control "public, max-age=60, must-revalidate"
   </FilesMatch>
+  <Files "version.json">
+    Header set Cache-Control "no-store, no-cache, must-revalidate"
+  </Files>
 </IfModule>

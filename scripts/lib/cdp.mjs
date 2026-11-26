@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 export function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -16,7 +19,10 @@ export function getFreePort() {
 }
 
 export function startStaticServer(port) {
-  return spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { stdio: 'ignore' });
+  return spawn('bash', [path.join(REPO_ROOT, 'scripts/serve.sh'), '127.0.0.1', String(port)], {
+    cwd: REPO_ROOT,
+    stdio: 'ignore',
+  });
 }
 
 async function fetchCdpTarget(cdpPort, urlMatch) {

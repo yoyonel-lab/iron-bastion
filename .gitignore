@@ -12,3 +12,4 @@ benchmarks/runs/*/screenshots/
 repomix-*.md
 artifacts/
 .telemetry/
+/version.json

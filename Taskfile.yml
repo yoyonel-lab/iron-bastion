@@ -397,6 +397,32 @@ tasks:
     cmds:
       - ./scripts/deploy_o2switch.sh status
 
+  version:
+    desc: Afficher la version locale, le commit Git et les métadonnées build (FORMAT=line|json)
+    vars:
+      FORMAT: '{{.FORMAT | default "line"}}'
+    cmds:
+      - node ./scripts/lib/build_version.mjs --env local --format "{{.FORMAT}}"
+
+  version:prod:
+    desc: Interroger version.json en production (O2SWITCH_URL) et comparer au HEAD local
+    cmds:
+      - node --env-file-if-exists=.env ./scripts/lib/build_version.mjs --compare-prod
+
+  release:preview:
+    desc: Simuler le prochain bump SemVer et le bloc CHANGELOG.md depuis les Conventional Commits (TYPE=auto|patch|minor|major)
+    vars:
+      TYPE: '{{.TYPE | default "auto"}}'
+    cmds:
+      - node ./scripts/release.mjs --type "{{.TYPE}}" --dry-run
+
+  release:bump:
+    desc: Mettre à jour package.json et CHANGELOG.md pour une nouvelle release sans auto-commit (TYPE=auto|patch|minor|major)
+    vars:
+      TYPE: '{{.TYPE | default "auto"}}'
+    cmds:
+      - node ./scripts/release.mjs --type "{{.TYPE}}"
+
   telemetry:init-token:
     desc: Générer (ou afficher) le token privé du dashboard télémétrie sur o2switch
     cmds:

@@ -60,18 +60,24 @@ prepare_docs_bundle() {
 
 verify_remote_http() {
   [[ -n "${O2SWITCH_URL}" ]] || return 0
-  local code_html code_js code_css code_replay code_docs code_api code_src code_mig code_runner
+  local code_html code_bgm code_js code_css code_replay code_docs code_ver code_api code_src code_mig code_runner
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
+  code_bgm="$(curl_http_code "${O2SWITCH_URL}bgm.html")"
   code_js="$(curl_http_code "${O2SWITCH_URL}src/main.js")"
   code_css="$(curl_http_code "${O2SWITCH_URL}styles/main.css")"
   code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.replay.json")"
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
+  code_ver="$(curl_http_code "${O2SWITCH_URL}version.json")"
   code_api="$(curl_http_code "${O2SWITCH_URL}api/telemetry.php")"
   code_src="$(curl_http_code "${O2SWITCH_URL}api/src/db.php")"
   code_mig="$(curl_http_code "${O2SWITCH_URL}api/migrations/001_initial_schema.sql")"
   code_runner="$(curl_http_code "${O2SWITCH_URL}api/migrate.php")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, docs=${code_docs}, api=${code_api}, src=${code_src}, mig=${code_mig}, runner=${code_runner})"
-  [[ "${code_html}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_docs}" == "200" ]] || return 1
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, docs=${code_docs}, version=${code_ver}, api=${code_api}, src=${code_src}, mig=${code_mig}, runner=${code_runner})"
+  [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_docs}" == "200" ]] || return 1
+  if [[ "${ACTION}" != "rollback" ]]; then
+    [[ "${code_ver}" == "200" ]] || return 1
+    node "${REPO_ROOT}/scripts/lib/build_version.mjs" --compare-url "${O2SWITCH_URL}"
+  fi
   if [[ "${ACTION}" != "rollback" && -f "${REPO_ROOT}/api/telemetry.php" ]]; then
     [[ "${code_api}" == "405" && "${code_src}" == "403" && "${code_mig}" == "403" && "${code_runner}" == "403" ]] || return 1
   fi
@@ -82,6 +88,7 @@ sync_release_bundle() {
   shift
   rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
     --include="/index.html" \
+    --include="/bgm.html" \
     --include="/.htaccess" \
     --include="/api/" \
     --include="/api/**" \
@@ -112,6 +119,8 @@ case "${ACTION}" in
     if [[ -n "${O2SWITCH_URL}" ]]; then
       echo "HTTP ${O2SWITCH_URL} -> $(curl_http_code "${O2SWITCH_URL}")"
       echo "HTTP ${O2SWITCH_URL}docs/ -> $(curl_http_code "${O2SWITCH_URL}docs/")"
+      echo "HTTP ${O2SWITCH_URL}version.json -> $(curl_http_code "${O2SWITCH_URL}version.json")"
+      node "${REPO_ROOT}/scripts/lib/build_version.mjs" --compare-url "${O2SWITCH_URL}" || true
     fi
     ;;
   dry-run)
@@ -123,11 +132,22 @@ case "${ACTION}" in
     prepare_docs_bundle
     check_ssh
     TS="$(date -u +%Y%m%dT%H%M%SZ)"
+    DEPLOYED_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     RELEASE_DIR="${REMOTE_RELEASES_DIR}/${TS}"
     REL_BASE="$(basename "${REMOTE_RELEASES_DIR}")"
+    TMP_VERSION_FILE="$(mktemp)"
+    trap 'rm -f "${TMP_VERSION_FILE}"' EXIT
+    node "${REPO_ROOT}/scripts/lib/build_version.mjs" \
+      --env production \
+      --release-id "${TS}" \
+      --deployed-at "${DEPLOYED_ISO}" \
+      --out "${TMP_VERSION_FILE}"
+    chmod 644 "${TMP_VERSION_FILE}"
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "mkdir -p $(printf '%q' "${RELEASE_DIR}/docs")"
     sync_release_bundle "${O2SWITCH_HOST}:${RELEASE_DIR}"
+    rsync -avz --chmod=F644 --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" \
+      "${TMP_VERSION_FILE}" "${O2SWITCH_HOST}:${RELEASE_DIR}/version.json"
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
