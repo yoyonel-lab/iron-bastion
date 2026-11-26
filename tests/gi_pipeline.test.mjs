@@ -1,18 +1,55 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   GI_GRID_SPEC,
   GI_Y_LEVELS,
+  GI_HIGH_CONFIG,
   GI_BIOME_PALETTES,
   float32ToHalf,
   wrapPeriodicZ,
   mapGiRelativeYToIndex,
   resolveBiomePalette,
+  buildCanonicalBossExtraBoxes,
+  buildFibonacciFaceRayBundles,
   buildGiProxyScene,
   bakeGiProbeVolume,
   sampleGiAmbientCubeCpu,
   evaluateAmbientCube,
 } from '../src/core/giProbeBaker.js';
+import {
+  GI_BINARY_MAGIC,
+  GI_BINARY_VERSION,
+  CANONICAL_GI_VOLUME_SPECS,
+  makeGiVolumeKey,
+  halfToFloat32,
+  decodeHalfVolumeToFloat32,
+  computeGiSceneryHash,
+  encodeGiProbeBundle,
+  decodeGiProbeBundle,
+} from '../src/core/giProbeBinary.js';
+import {
+  getRegisteredSectorLevels,
+  resolveSectorBiomeSpec,
+  evaluateRenderSyncInvariant,
+  assertRenderSyncInvariant,
+} from '../src/core/renderSyncInvariant.js';
+import { FIXED_DT } from '../src/core/math.js';
+import { GAME_STATE } from '../src/core/gameFsm.js';
+import { createDomMock } from './helpers/mocks.mjs';
+import { buildTextures } from '../src/graphics/textures.js';
+import { createMaterialLibrary } from '../src/graphics/materials.js';
+import { spawnCorridorScenery } from '../src/entities/scenery.js';
+import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
+import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { createGameState } from '../src/gameplay/state.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
+import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
+import { createSimulation } from '../src/gameplay/physics.js';
 
 function decodeHalf(h) {
   const s = h & 0x8000 ? -1 : 1;
@@ -323,4 +360,257 @@ test('syncGiUniforms provides continuous classic-to-GI blend [0..1] + overdrive 
   // GPU non-periodic Z formula clamps to [0.5/32, 31.5/32] matching CPU baker texel centers
   assert.ok(GI_FRAG_PARS.includes('clamp(zNorm, 0.5 / 32.0, 31.5 / 32.0)'));
   syncGiUniforms({ giMode: 2, giIntensity: 1.0 }, 0);
+});
+
+test('giProbeBinary encodes/decodes IBGI v1 bundles, validates error guards, and supports 2-bounce Fibonacci quality', () => {
+  assert.equal(halfToFloat32(float32ToHalf(0)), 0);
+  assert.ok(Math.abs(halfToFloat32(float32ToHalf(1.5)) - 1.5) < 1e-3);
+  assert.equal(halfToFloat32(0x7c00), Infinity);
+  assert.equal(halfToFloat32(0xfc00), -Infinity);
+  assert.ok(Number.isNaN(halfToFloat32(0x7e00)));
+  assert.ok(halfToFloat32(0x0001) > 0);
+
+  const fib64 = buildFibonacciFaceRayBundles(64);
+  assert.equal(fib64.length, 6);
+  assert.equal(fib64[0].length, 64);
+  assert.equal(buildFibonacciFaceRayBundles(64), fib64, 'ray bundles are cached');
+  assert.equal(buildCanonicalBossExtraBoxes(1).length, 1);
+  assert.equal(buildCanonicalBossExtraBoxes(2).length, 1);
+  assert.equal(buildCanonicalBossExtraBoxes(3).length, 1);
+  assert.equal(buildCanonicalBossExtraBoxes(99).length, 0);
+
+  const slots = [
+    { kind: 'bridge', x: 0, y: 0, z: -110, scale: 1 },
+    { kind: 'canyoncliff', x: -34, y: 0, z: -140, scale: 1.45, height: 32 },
+  ];
+  const high = bakeGiProbeVolume({ level: 2, periodic: true, waterY: 0, slots, quality: 'high', raysPerFace: 16 });
+  assert.equal(high.raysPerFace, 16);
+  assert.equal(high.bounces, 2);
+
+  const hash = computeGiSceneryHash({ 1: [], 2: slots, 3: [] }, { raysPerFace: 16, bounces: 2 });
+  const encoded = encodeGiProbeBundle({ sceneryHash: hash, raysPerFace: 16, bounces: 2, entries: [high] });
+  const decoded = decodeGiProbeBundle(encoded, { eagerFloatDecode: true });
+  assert.equal(decoded.version, GI_BINARY_VERSION);
+  assert.equal(decoded.sceneryHash, hash);
+  assert.equal(decoded.raysPerFace, 16);
+  assert.equal(decoded.bounces, 2);
+  const e = decoded.entries.get(makeGiVolumeKey(2, true, 0));
+  assert.ok(e);
+  assert.equal(e.halfData.length, high.halfData.length);
+  assert.equal(e.floatData.length, high.floatData.length);
+  assert.ok(Math.abs(e.floatData[0] - halfToFloat32(high.halfData[0])) < 1e-6);
+  assert.equal(decodeHalfVolumeToFloat32(e.halfData).length, high.floatData.length);
+
+  // Guard checks on malformed buffers
+  assert.throws(() => encodeGiProbeBundle({ entries: [{ halfData: new Uint16Array(4) }] }), /Invalid GI halfData/);
+  assert.throws(() => decodeGiProbeBundle(new Uint8Array(8)), /too small/);
+  const badMagic = new Uint8Array(encoded);
+  badMagic[0] = 0;
+  assert.throws(() => decodeGiProbeBundle(badMagic), /Invalid GI binary magic/);
+  const badVer = new Uint8Array(encoded);
+  new DataView(badVer.buffer).setUint16(4, 99, true);
+  assert.throws(() => decodeGiProbeBundle(badVer), /Unsupported GI binary version/);
+  const badGrid = new Uint8Array(encoded);
+  badGrid[12] = 9;
+  assert.throws(() => decodeGiProbeBundle(badGrid), /grid mismatch/);
+  const truncDir = new Uint8Array(28);
+  const tv = new DataView(truncDir.buffer);
+  tv.setUint32(0, GI_BINARY_MAGIC, true);
+  tv.setUint16(4, GI_BINARY_VERSION, true);
+  tv.setUint16(6, 2, true);
+  tv.setUint8(12, 4);
+  tv.setUint8(13, 3);
+  tv.setUint8(14, 32);
+  tv.setUint8(15, 6);
+  assert.throws(() => decodeGiProbeBundle(truncDir), /Truncated GI binary directory/);
+  const badPayload = new Uint8Array(encoded);
+  new DataView(badPayload.buffer).setUint32(28 + 24, 16, true);
+  assert.throws(() => decodeGiProbeBundle(badPayload), /Corrupt GI binary entry/);
+});
+
+function runSectorLifecycleSyncSweep({ sim, state, activeBoss, lvl, hasNextLevel, syncAndAssert }) {
+  sim.startMission({ startLevel: lvl });
+  syncAndAssert();
+
+  sim.retrySector();
+  syncAndAssert();
+
+  sim.skipTransition();
+  state.phaseInvulnTimer = 0;
+  state.phaseTimer = state.phase1Duration - 3.0;
+  sim.stepPhysics(FIXED_DT);
+  syncAndAssert();
+  for (let i = 0; i < 195; i++) sim.stepPhysics(FIXED_DT);
+  syncAndAssert();
+  sim.skipTransition();
+  syncAndAssert();
+
+  activeBoss.subPhase = 'B';
+  activeBoss.coreHp = 10;
+  state.bombs = 1;
+  sim.triggerNovaBomb();
+  let sawWarp = false;
+  for (let tick = 0; tick < 320; tick++) {
+    sim.stepPhysics(FIXED_DT);
+    syncAndAssert();
+    if (state.fsm.current === GAME_STATE.STAGE_WARP) sawWarp = true;
+    const finishedWarp = hasNextLevel && sawWarp && state.fsm.current === GAME_STATE.CORRIDOR_PLAY;
+    const finishedCampaign = !hasNextLevel && state.fsm.current === GAME_STATE.VICTORY;
+    if (finishedWarp || finishedCampaign) break;
+  }
+  if (hasNextLevel) {
+    assert.equal(sawWarp, true, `Level ${lvl} -> ${lvl + 1} must traverse natural STAGE_WARP`);
+    assert.equal(state.level, lvl + 1);
+    assert.equal(state.fsm.current, GAME_STATE.CORRIDOR_PLAY);
+  }
+}
+
+test('anti-drift CI lock: assets/gi/probes.v1.bin matches live S1-S3 scenery hash and switches in 0 runtime bakes', () => {
+  createDomMock();
+  const tex = buildTextures();
+  const mats = createMaterialLibrary(tex, { value: 0.016 });
+  const group = new THREE.Group();
+  const s1 = spawnCorridorScenery(group, mats);
+  const s2 = spawnCanyonScenery(group, mats);
+  const s3 = spawnJungleScenery(group, mats);
+
+  const extract = (list) =>
+    list.map((s) => ({
+      kind: s.kind,
+      x: s.currPos.x,
+      y: s.currPos.y,
+      z: s.currPos.z,
+      scale: s.mesh.scale?.x || 1,
+      height: s.mesh.userData?.height,
+      radius: s.mesh.userData?.radius,
+    }));
+  const liveHash = computeGiSceneryHash({ 1: extract(s1), 2: extract(s2), 3: extract(s3) }, GI_HIGH_CONFIG);
+
+  const binPath = path.resolve('assets/gi/probes.v1.bin');
+  const binBytes = fs.readFileSync(binPath);
+  const bundle = decodeGiProbeBundle(binBytes);
+  assert.equal(bundle.raysPerFace, GI_HIGH_CONFIG.raysPerFace);
+  assert.equal(bundle.bounces, GI_HIGH_CONFIG.bounces);
+  assert.equal(
+    bundle.sceneryHash,
+    liveHash,
+    `assets/gi/probes.v1.bin hash 0x${bundle.sceneryHash.toString(16)} drifted from live scenery 0x${liveHash.toString(16)} — run task gi:bake`
+  );
+  assert.equal(bundle.entries.size, CANONICAL_GI_VOLUME_SPECS.length);
+  for (const spec of CANONICAL_GI_VOLUME_SPECS) {
+    assert.ok(bundle.entries.has(makeGiVolumeKey(spec.level, spec.periodic, spec.waterY)));
+  }
+
+  // Load into WebGL2 GI system and verify 0 runtime bakes across all 7 canonical volumes + atomic S2 -> S3 sync
+  const scene = new THREE.Scene();
+  const gi = createGiProbeSystem(scene, { preset: 'HIGH', giMode: 2, giIntensity: 1.0 });
+  gi.registerSectorScenery(1, s1);
+  gi.registerSectorScenery(2, s2);
+  gi.registerSectorScenery(3, s3);
+  assert.equal(gi.hasPrecomputedBundle(), false);
+  assert.equal(gi.loadPrecomputedBundle(null), null);
+  gi.loadPrecomputedBundle(binBytes);
+  assert.equal(gi.hasPrecomputedBundle(), true);
+
+  const arwing = createArwingRig(tex);
+  const boss = createIronBastionBoss(mats);
+  const canyonBoss = createCanyonGoliathBoss(mats);
+  const boaBoss = createAmazonBoaBoss(mats);
+  const arenas = createWorldArenas(new THREE.Group(), tex);
+  const { state, kin, keys } = createGameState();
+  const camera = new THREE.PerspectiveCamera(38, 1.77, 0.3, 620);
+  const orbitControls = { enabled: false, target: new THREE.Vector3(), update() {} };
+  const sim = createSimulation({
+    state,
+    kin,
+    keys,
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    arenas,
+    sceneryList: s1,
+    canyonSceneryList: s2,
+    jungleSceneryList: s3,
+    camera,
+    orbitControls,
+  });
+
+  // Universal O(1) level-agnostic FSM sweep: automatically covers EVERY registered level (1..N)
+  // across startMission, retrySector, BOSS_APPROACH->REVEAL->COMBAT, natural tick-by-tick STAGE_WARP
+  // (no skipTransition), and waterfall drop without any hand-coded per-pair S_i -> S_j checks.
+  const bossesByLevel = { 1: boss, 2: canyonBoss, 3: boaBoss };
+  const levels = getRegisteredSectorLevels();
+  const syncAndAssert = () => {
+    gi.update({ state, arwing, alpha: 1 });
+    const pmremBiome = resolveSectorBiomeSpec(state.level).biomeId;
+    assertRenderSyncInvariant({ state, giStats: gi.getStats(), pmremBiome, requirePrebaked: true });
+  };
+
+  for (const lvl of levels) {
+    runSectorLifecycleSyncSweep({
+      sim,
+      state,
+      activeBoss: bossesByLevel[lvl],
+      lvl,
+      hasNextLevel: lvl < levels[levels.length - 1],
+      syncAndAssert,
+    });
+  }
+
+  // 5. Continuous S3 waterfall drop (plateauY 14 -> 0) stays strictly in sync
+  sim.startMission({ startLevel: 3 });
+  for (const py of [14, 10, 7, 3, 0]) {
+    state.plateauY = py;
+    syncAndAssert();
+  }
+  assert.equal(gi.getStats().bakesTotal, 0);
+  assert.ok(gi.getStats().prebakedSwaps >= 6);
+});
+
+test('renderSyncInvariant flags all 6 O(1) violation classes and ensureSectorReady scales to lazy sector chunks', async () => {
+  assert.equal(evaluateRenderSyncInvariant({}).ok, false);
+  assert.throws(() => assertRenderSyncInvariant({}), /MISSING_STATE_OR_GI_STATS/);
+
+  const badRes = evaluateRenderSyncInvariant({
+    state: {
+      level: 3,
+      biomeMix: 1,
+      jungleMix: 0,
+      plateauY: 14,
+      fsm: { activePhase: 1, current: 'CORRIDOR_PLAY' },
+    },
+    giStats: { bundleLoaded: false, source: 'runtime', bakesTotal: 2, activeLevel: 2, periodic: false, waterY: 0 },
+    pmremBiome: 1,
+    requirePrebaked: true,
+  });
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.violations.length, 6);
+  assert.equal(resolveSectorBiomeSpec(999).level, 1);
+
+  // Scalable ensureSectorReady(level): instant hit for loaded sectors + deduplicated async streaming for sector 42
+  const scene = new THREE.Scene();
+  const gi = createGiProbeSystem(scene, { preset: 'HIGH', giMode: 2, giIntensity: 1.0 });
+  assert.equal(await gi.ensureSectorReady(42), false);
+
+  const synthetic42 = bakeGiProbeVolume({ level: 1, periodic: true, waterY: 0, slots: [] });
+  synthetic42.level = 42;
+  const chunk42 = encodeGiProbeBundle({ sceneryHash: 0x42, raysPerFace: 64, bounces: 2, entries: [synthetic42] });
+
+  let loaderCalls = 0;
+  gi.setSectorBundleLoader(async (lvl) => {
+    loaderCalls++;
+    if (lvl === 42) return chunk42;
+    if (lvl === 99) return new Uint8Array(4); // corrupt chunk -> safe false
+    return null;
+  });
+
+  const [r1, r2] = await Promise.all([gi.ensureSectorReady(42), gi.ensureSectorReady(42)]);
+  assert.equal(r1, true);
+  assert.equal(r2, true);
+  assert.equal(loaderCalls, 1, 'concurrent ensureSectorReady(42) calls are deduplicated');
+  assert.equal(await gi.ensureSectorReady(42), true);
+  assert.equal(loaderCalls, 1, 'subsequent ensureSectorReady(42) hits RAM cache in 0ms');
+  assert.equal(await gi.ensureSectorReady(99), false, 'corrupt sector chunk fails safely');
+  assert.equal(await gi.ensureSectorReady(100), false, 'missing sector chunk returns false');
 });

@@ -36,6 +36,7 @@ import { createTouchControls } from './input/touchControls.js';
 import { createGamepadController } from './input/gamepad.js';
 
 const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
+const GI_PROBES_BIN_URL = './assets/gi/probes.v1.bin';
 
 function tagSceneryOwner(gpuManager, list, owner, scope) {
   if (!gpuManager || !list) return;
@@ -148,6 +149,28 @@ async function resolveAttractReplayData() {
     return res.ok ? await res.json() : null;
   } catch {
     return null;
+  }
+}
+
+async function resolvePrecomputedGiBundle() {
+  try {
+    if (window.__GI_PROBES_PROMISE__) {
+      return await window.__GI_PROBES_PROMISE__;
+    }
+    const res = await fetch(GI_PROBES_BIN_URL);
+    return res.ok ? await res.arrayBuffer() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function hydratePrecomputedGi(gfx) {
+  const giBundleBuffer = await resolvePrecomputedGiBundle();
+  if (!giBundleBuffer) return;
+  try {
+    gfx.loadGiProbeBundle?.(giBundleBuffer);
+  } catch (err) {
+    console.warn('Precomputed GI bundle corrupt, falling back to runtime bake:', err);
   }
 }
 
@@ -530,6 +553,7 @@ async function boot() {
 
   const world = buildWorldEntities(gfx);
   stripUnusedBasicAttributes(scene);
+  await hydratePrecomputedGi(gfx);
   splash.mark('worldEndMs');
 
   const { state, kin, keys } = createGameState();
@@ -722,6 +746,9 @@ async function boot() {
       dbg.refs.reveal?.tick(dt);
     },
     onAfterInterpolate: (renderScrollZ) => {
+      if (urlParams.get('syncAssert') === '1' && state.fsm?.current !== 'TITLE') {
+        gfx.assertRenderSync?.(state);
+      }
       dbg.refs.st4d?.update(renderScrollZ);
       dbg.refs.shadowDebugger?.update();
       dbg.refs.shadowInspector?.renderTelemetry();
@@ -799,6 +826,8 @@ async function boot() {
       getAoStats: gfx.getAoStats,
       setGiDebug: gfx.setGiDebug,
       getGiStats: gfx.getGiStats,
+      checkRenderSync: () => gfx.checkRenderSync?.(state),
+      ensureSectorGiReady: gfx.ensureSectorGiReady,
       sampleGiPoint: gfx.sampleGiPoint,
       setShadowDebug: gfx.setShadowDebug,
       getStaticShadowStats: gfx.getStaticShadowStats,

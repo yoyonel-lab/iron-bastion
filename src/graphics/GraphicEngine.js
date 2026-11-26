@@ -6,6 +6,7 @@ import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
+import { evaluateRenderSyncInvariant, assertRenderSyncInvariant } from '../core/renderSyncInvariant.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
@@ -1135,8 +1136,24 @@ export function createGraphicEngine({
     syncAoUniforms: (cfg) => syncAoUniforms(cfg),
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
     syncGi: (cfg) => giProbes.syncSettings(cfg),
+    loadGiProbeBundle: (buf, opts) => giProbes.loadPrecomputedBundle(buf, opts),
+    ensureSectorGiReady: (level) => giProbes.ensureSectorReady(level),
     setGiDebug: (mode) => giProbes.setDebugMode(mode),
     getGiStats: () => ({ ...giProbes.getStats(), pmremBiome: getPmremBiome() }),
+    checkRenderSync: (state, opts = {}) =>
+      evaluateRenderSyncInvariant({
+        state,
+        giStats: giProbes.getStats(),
+        pmremBiome: getPmremBiome(),
+        requirePrebaked: opts.requirePrebaked ?? giProbes.hasPrecomputedBundle(),
+      }),
+    assertRenderSync: (state, opts = {}) =>
+      assertRenderSyncInvariant({
+        state,
+        giStats: giProbes.getStats(),
+        pmremBiome: getPmremBiome(),
+        requirePrebaked: opts.requirePrebaked ?? giProbes.hasPrecomputedBundle(),
+      }),
     sampleGiPoint: (x, y, z, nx, ny, nz) => giProbes.sampleWorldPoint(x, y, z, nx, ny, nz),
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
     setShadowDebug: (enabled) => staticShadows.setDebug(enabled),

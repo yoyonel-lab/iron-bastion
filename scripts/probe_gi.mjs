@@ -157,6 +157,7 @@ async function runProbe(session) {
     const p = g.arwing.shipRoot.position;
     return {
       stats: g.getGiStats(),
+      renderSync: g.checkRenderSync(),
       drawCalls: g.getDrawCalls(),
       underRigUp: g.sampleGiPoint(p.x, p.y, p.z, 0, 1, 0),
       underRigDown: g.sampleGiPoint(p.x, p.y, p.z, 0, -1, 0),
@@ -187,8 +188,6 @@ async function runProbe(session) {
     const g = window.__IRON_BASTION__;
     g.enterLevel2();
     g.state.invulnTimer = 9999;
-    g.state.biomeMix = 1.0;
-    g.state.jungleMix = 0.0;
     for (let i = 0; i < 65; i++) g.stepDeterministicFrame(1, false);
     const br = g.canyonSceneryList.find((s) => s.kind === 'bridge' && s.currPos.z > -160 && s.currPos.z < 20)
       || g.canyonSceneryList.find((s) => s.kind === 'bridge');
@@ -208,6 +207,7 @@ async function runProbe(session) {
     const p = g.arwing.shipRoot.position;
     return {
       stats: g.getGiStats(),
+      renderSync: g.checkRenderSync(),
       drawCalls: g.getDrawCalls(),
       underBridgeUp: g.sampleGiPoint(p.x, p.y, p.z, 0, 1, 0),
       cliffLeftBounce: g.sampleGiPoint(-22, 6.5, p.z - 25, -1, 0, 0),
@@ -233,13 +233,27 @@ async function runProbe(session) {
   };
   await evalJS(`window.__IRON_BASTION__.togglePhotoMode(false)`);
 
-  // 3. S3 Guiana Amazon — Arwing under Mossy Arch / emerald river & carbet (Photo Orbit)
-  await evalJS(`(() => {
+  // 2b. Verify Frame-0 atomic S2 -> S3 sync (0 biomeMix/jungleMix/PMREM/GI lag!)
+  const s2ToS3Frame0 = await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.enterLevel3();
     g.state.invulnTimer = 9999;
-    g.state.biomeMix = 0.0;
-    g.state.jungleMix = 1.0;
+    g.stepDeterministicFrame(1, true);
+    const stats = g.getGiStats();
+    return {
+      level: g.state.level,
+      biomeMix: g.state.biomeMix,
+      jungleMix: g.state.jungleMix,
+      plateauY: g.state.plateauY,
+      renderSync: g.checkRenderSync(),
+      stats,
+    };
+  })()`);
+  report.snapshots.s2_to_s3_frame0 = s2ToS3Frame0;
+
+  // 3. S3 Guiana Amazon — Arwing under Mossy Arch / emerald river & carbet (Photo Orbit)
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
     for (let i = 0; i < 70; i++) g.stepDeterministicFrame(1, false);
     const arch = g.jungleSceneryList.find((s) => s.kind === 'junglearch' && s.currPos.z > -160 && s.currPos.z < 20)
       || g.jungleSceneryList.find((s) => s.kind === 'junglearch');
@@ -261,6 +275,7 @@ async function runProbe(session) {
     const baseY = g.state.plateauY || 14;
     return {
       stats: g.getGiStats(),
+      renderSync: g.checkRenderSync(),
       drawCalls: g.getDrawCalls(),
       underArchUp: g.sampleGiPoint(p.x, p.y, p.z, 0, 1, 0),
       riverDown: g.sampleGiPoint(p.x, p.y, p.z, 0, -1, 0),
@@ -291,14 +306,12 @@ async function runProbe(session) {
     const g = window.__IRON_BASTION__;
     g.enterPhase2Boss(3);
     g.state.invulnTimer = 9999;
-    g.state.biomeMix = 0.0;
-    g.state.jungleMix = 1.0;
     for (let i = 0; i < 45; i++) g.stepDeterministicFrame(1, false);
     g.stepDeterministicFrame(1, true);
   })()`);
   await waitFrames(call, 2);
   const s3BossStats = await evalJS(
-    `({ stats: window.__IRON_BASTION__.getGiStats(), drawCalls: window.__IRON_BASTION__.getDrawCalls() })`
+    `({ stats: window.__IRON_BASTION__.getGiStats(), renderSync: window.__IRON_BASTION__.checkRenderSync(), drawCalls: window.__IRON_BASTION__.getDrawCalls() })`
   );
   const s3BossShots = await captureQuad(session, '04_s3_boa_boss');
   report.snapshots.s3_boa_boss = {
@@ -314,8 +327,19 @@ async function runProbe(session) {
 
   report.assertions = {
     vramUnderBudget: s1Sample.stats.vramBytes <= 25 * 1024,
-    bakeMsUnderDesktopBudget:
-      s1Sample.stats.lastBakeMs <= 45 && s2Sample.stats.lastBakeMs <= 45 && s3Sample.stats.lastBakeMs <= 45,
+    prebakedBundleLoaded:
+      s1Sample.stats.bundleLoaded === true &&
+      s1Sample.stats.source === 'prebaked' &&
+      s3BossStats.stats.source === 'prebaked',
+    zeroRuntimeBakes: s3BossStats.stats.bakesTotal === 0,
+    switchMsUnderBudget:
+      s1Sample.stats.lastSwitchMs <= 5 && s2Sample.stats.lastSwitchMs <= 5 && s3Sample.stats.lastSwitchMs <= 5,
+    s2ToS3Frame0Synced:
+      Boolean(s2ToS3Frame0.renderSync?.ok) &&
+      Boolean(s1Sample.renderSync?.ok) &&
+      Boolean(s2Sample.renderSync?.ok) &&
+      Boolean(s3Sample.renderSync?.ok) &&
+      Boolean(s3BossStats.renderSync?.ok),
     pmremSwitchedAll3Biomes:
       s1Sample.stats.pmremBiome === 0 && s2Sample.stats.pmremBiome === 1 && s3Sample.stats.pmremBiome === 2,
     s2UnderBridgeOccluded: s2Sample.underBridgeUp.skyVis < s2Sample.openSkyUp.skyVis,

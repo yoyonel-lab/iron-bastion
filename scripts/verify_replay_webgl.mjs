@@ -61,7 +61,7 @@ function diffParity(expected, actual) {
 
 async function verifySingleReplay(port, fileName) {
   const data = JSON.parse(readFileSync(path.join(REPLAY_DIR, fileName), 'utf8'));
-  const url = `http://127.0.0.1:${port}/index.html?replay=replays/${fileName}&capture=1`;
+  const url = `http://127.0.0.1:${port}/index.html?replay=replays/${fileName}&capture=1&syncAssert=1`;
   const session = await openSession(url, `REPLAY-${data.mode}`, VIEWPORT);
   try {
     const pre = await waitForGame(session.evalJS);
@@ -74,16 +74,33 @@ async function verifySingleReplay(port, fileName) {
     const totalTicks = data.totalTicks;
     const chunk = 180;
     let remaining = totalTicks;
+    let syncChecks = 0;
+    const syncFailures = [];
     while (remaining > 0) {
       const n = Math.min(chunk, remaining);
-      // Step deterministic physics ticks and render periodic WebGL2 + HUD frames
-      await session.evalJS(`window.__IRON_BASTION__.stepDeterministicFrame(${n}, true)`);
+      // Step deterministic physics ticks, render WebGL2 + HUD frame, and enforce universal render-sync invariant
+      const syncRes = await session.evalJS(`(() => {
+        const g = window.__IRON_BASTION__;
+        g.stepDeterministicFrame(${n}, true);
+        return g.checkRenderSync?.() ?? null;
+      })()`);
+      syncChecks++;
+      if (!syncRes?.ok) {
+        syncFailures.push({ tick: totalTicks - remaining + n, res: syncRes });
+      }
       remaining -= n;
     }
 
     const status = await session.evalJS('window.__IRON_BASTION__.getReplayStatus()');
     const drawCalls = await session.evalJS('window.__IRON_BASTION__.getDrawCalls()');
+    const giStats = await session.evalJS('window.__IRON_BASTION__.getGiStats()');
     const diffs = diffParity(data.expected, status.actual);
+    if (syncFailures.length > 0) {
+      diffs.push(`renderSync: ${syncFailures.length} failure(s) (first=${JSON.stringify(syncFailures[0])})`);
+    }
+    if (!giStats?.bundleLoaded || giStats?.bakesTotal !== 0) {
+      diffs.push(`giPrebaked: loaded=${giStats?.bundleLoaded} bakes=${giStats?.bakesTotal}`);
+    }
     const ok = diffs.length === 0 && session.errors.length === 0 && status.done;
     return {
       file: fileName,
@@ -92,6 +109,8 @@ async function verifySingleReplay(port, fileName) {
       diffs,
       errors: session.errors,
       drawCalls,
+      syncChecks,
+      giStats,
       actual: status.actual,
     };
   } finally {
@@ -117,7 +136,7 @@ async function main() {
       const res = await verifySingleReplay(port, f);
       const a = res.actual;
       console.log(
-        `${res.ok ? 'PASS' : 'FAIL'} [WebGL2] ${f}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} shield=${a.shield}% deaths=${a.deaths} dc=${res.drawCalls} errs=${res.errors.length}`
+        `${res.ok ? 'PASS' : 'FAIL'} [WebGL2] ${f}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} shield=${a.shield}% deaths=${a.deaths} dc=${res.drawCalls} sync=${res.syncChecks}/${res.syncChecks} giBakes=${res.giStats?.bakesTotal} errs=${res.errors.length}`
       );
       if (res.diffs.length > 0) console.error('  PARITY DIFFS:', res.diffs);
       if (res.errors.length > 0) console.error('  CONSOLE ERRORS:', res.errors);

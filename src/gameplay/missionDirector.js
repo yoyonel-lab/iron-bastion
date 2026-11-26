@@ -145,7 +145,7 @@ export function createMissionDirector({
 
   function setupLevel2Scene() {
     resetAirframe();
-    sector.applyBiomeTargets(2, false);
+    sector.applyBiomeTargets(2, true);
     state.phaseTimer = 0;
     state.waveCursor = 0;
     state.ringCursor = 0;
@@ -173,7 +173,7 @@ export function createMissionDirector({
 
   function setupLevel3Scene() {
     resetAirframe();
-    sector.applyBiomeTargets(3, false);
+    sector.applyBiomeTargets(3, true);
     state.phaseTimer = 0;
     state.waveCursor = 0;
     state.ringCursor = 0;

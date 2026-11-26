@@ -4,10 +4,12 @@ import {
   GI_GRID_SPEC,
   GI_Y_LEVELS,
   bakeGiProbeVolume,
+  buildCanonicalBossExtraBoxes,
   sampleGiAmbientCubeCpu,
   evaluateAmbientCube,
   wrapPeriodicZ,
 } from '../core/giProbeBaker.js';
+import { decodeGiProbeBundle, decodeHalfVolumeToFloat32, makeGiVolumeKey } from '../core/giProbeBinary.js';
 
 const { nx: GI_NX, ny: GI_NY, nz: GI_NZ, faces: GI_FACES } = GI_GRID_SPEC;
 const GI_DEPTH = GI_NY * GI_FACES;
@@ -267,9 +269,51 @@ function extractSlotDescriptors(sceneryList) {
 
 const _dbgMat4 = new THREE.Matrix4();
 
+function pickSectorAnchorSlot(sceneryList) {
+  if (!Array.isArray(sceneryList)) return null;
+  let fallback = null;
+  for (let i = 0; i < sceneryList.length; i++) {
+    const s = sceneryList[i];
+    if (!s?.mesh || s.kind === 'waterfall') continue;
+    const pos = s.currPos || s.mesh.position;
+    if (!fallback) fallback = { slot: s, initZ: pos.z };
+    if (Math.abs(pos.x) >= 19) return { slot: s, initZ: pos.z };
+  }
+  return fallback;
+}
+
+function wrapSignedDeltaZ(delta, span = GI_GRID_SPEC.corridorSpanZ) {
+  let d = ((delta % span) + span) % span;
+  if (d > span * 0.5) d -= span;
+  return d;
+}
+
+function computeAnchorScrollDelta(anchor, alpha) {
+  if (!anchor?.slot) return null;
+  const s = anchor.slot;
+  const p0 = s.prevPos || s.currPos || s.mesh?.position;
+  const p1 = s.currPos || s.mesh?.position;
+  if (!p0 || !p1) return null;
+  const liveZ = lerp(p0.z, p1.z, alpha);
+  return liveZ - anchor.initZ;
+}
+
+function resolveAnalyticBiomeMix(state, level) {
+  const hasExplicitMix = state.biomeMix !== undefined || state.jungleMix !== undefined;
+  let canyonMix = state.biomeMix || 0;
+  let jungleMix = state.jungleMix || 0;
+  if (!hasExplicitMix || (level === 2 && canyonMix === 0 && jungleMix === 0) || (level === 3 && jungleMix === 0)) {
+    canyonMix = level === 2 ? 1.0 : 0.0;
+    jungleMix = level === 3 ? 1.0 : 0.0;
+  }
+  return { canyonMix, jungleMix };
+}
+
 /**
  * Autonomous Precomputed GI Probe Volume System:
- * - One-shot CPU Ambient Cube 3D bake per sector/phase (4x3x32 = 384 probes, 18.0 KiB VRAM, 0 GPU stall)
+ * - Loads offline high-quality `assets/gi/probes.v1.bin` (64 Fibonacci rays/face x 2 bounces, 7 volumes)
+ *   for instant `< 0.1ms` zero-bake sector switching (`18.0 KiB` active `Data3DTexture` VRAM)
+ * - Falls back to cached CPU runtime bake if binary asset is absent
  * - Zero draw calls in normal gameplay (1 DC only when `giDebug === 2` Probe Lattice is enabled)
  * - Syncs `uGiArwingCube[6]` on CPU each frame for zero-fetch `MOBILE`/`PERFORMANCE` Arwing GI
  */
@@ -282,7 +326,12 @@ export function createGiProbeSystem(scene, settings) {
 
   const debugLattice = createProbeDebugLattice(scene);
   const sectorScenery = new Map();
+  const sectorAnchors = new Map();
+  const prebakedEntries = new Map();
+  const runtimeCache = new Map();
+  const inFlightSectorLoads = new Map();
   const cpuCubeScratch = new Float32Array(24);
+  let sectorBundleLoader = null;
 
   let activeSpec = syncGiUniforms(settings, 0);
   let debugMode = 0;
@@ -290,6 +339,7 @@ export function createGiProbeSystem(scene, settings) {
   let bakedPeriodic = true;
   let bakedWorldScrollZ = 0;
   let bakedWaterY = 0;
+  let activeSource = 'none';
 
   const stats = {
     enabled: activeSpec.enabled,
@@ -298,8 +348,18 @@ export function createGiProbeSystem(scene, settings) {
     debugMode: 0,
     probeCount: GI_NX * GI_NY * GI_NZ,
     vramBytes: halfData.byteLength,
+    source: 'none',
+    bundleLoaded: false,
+    bundleVersion: 0,
+    bundleHash: 0,
+    bundleEntries: 0,
+    bundleRaysPerFace: 0,
+    bundleBounces: 0,
+    bundleBytes: 0,
+    prebakedSwaps: 0,
     bakesTotal: 0,
     lastBakeMs: 0,
+    lastSwitchMs: 0,
     lastBoxCount: 0,
     lastEmissiveCount: 0,
     activeLevel: 0,
@@ -311,11 +371,99 @@ export function createGiProbeSystem(scene, settings) {
 
   function registerSectorScenery(level, sceneryList) {
     sectorScenery.set(level, { sceneryList });
+    const anchor = pickSectorAnchorSlot(sceneryList);
+    if (anchor) sectorAnchors.set(level, anchor);
   }
 
-  function bakeSector(level, periodic, waterY, currentScrollZ, extraBoxes = []) {
+  function applyActivatedVolume({
+    level,
+    periodic,
+    waterY,
+    zMin,
+    zSpan,
+    boxCount,
+    emissiveCount,
+    currentScrollZ,
+    anchorDelta,
+    source,
+    switchMs,
+    bakeMs,
+  }) {
+    volumeTex.wrapS = periodic ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    volumeTex.needsUpdate = true;
+
+    bakedPeriodic = periodic;
+    bakedWaterY = waterY;
+    activeSource = source;
+    bakedWorldScrollZ =
+      periodic && source === 'prebaked' && anchorDelta !== null ? currentScrollZ - anchorDelta : currentScrollZ;
+
+    SHARED_GI_UNIFORMS.uGiGridBounds.value.set(0.0, waterY, zMin, zSpan);
+    SHARED_GI_UNIFORMS.uGiGridFlags.value.x = periodic ? 1.0 : 0.0;
+    SHARED_GI_UNIFORMS.uGiParams.value.w = !periodic && level < 3 ? 1.0 : 0.0;
+
+    stats.source = source;
+    stats.lastSwitchMs = Math.round(switchMs * 1000) / 1000;
+    stats.lastBakeMs = Math.round(bakeMs * 100) / 100;
+    stats.lastBoxCount = boxCount;
+    stats.lastEmissiveCount = emissiveCount;
+    stats.activeLevel = level;
+    stats.periodic = periodic;
+    stats.waterY = waterY;
+    stats.scrollDeltaZ = 0;
+  }
+
+  function activatePrebakedEntry(entry, currentScrollZ, anchorDelta) {
+    const t0 = performance.now();
+    halfData.set(entry.halfData);
+    if (!entry.floatData) {
+      entry.floatData = decodeHalfVolumeToFloat32(entry.halfData);
+    }
+    floatData.set(entry.floatData);
+    const switchMs = performance.now() - t0;
+    stats.prebakedSwaps++;
+    applyActivatedVolume({
+      level: entry.level,
+      periodic: entry.periodic,
+      waterY: entry.waterY,
+      zMin: entry.zMin,
+      zSpan: entry.zSpan,
+      boxCount: entry.boxCount,
+      emissiveCount: entry.emissiveCount,
+      currentScrollZ,
+      anchorDelta,
+      source: 'prebaked',
+      switchMs,
+      bakeMs: 0,
+    });
+  }
+
+  function activateRuntimeVolume(key, level, periodic, waterY, currentScrollZ) {
+    const cached = runtimeCache.get(key);
+    if (cached) {
+      const t0 = performance.now();
+      halfData.set(cached.halfData);
+      floatData.set(cached.floatData);
+      applyActivatedVolume({
+        level,
+        periodic,
+        waterY,
+        zMin: cached.zMin,
+        zSpan: cached.zSpan,
+        boxCount: cached.boxCount,
+        emissiveCount: cached.emissiveCount,
+        currentScrollZ,
+        anchorDelta: null,
+        source: 'runtime-cache',
+        switchMs: performance.now() - t0,
+        bakeMs: 0,
+      });
+      return;
+    }
+
     const rec = sectorScenery.get(level);
     const slots = extractSlotDescriptors(rec?.sceneryList);
+    const extraBoxes = !periodic ? buildCanonicalBossExtraBoxes(level) : [];
     const t0 = performance.now();
     const res = bakeGiProbeVolume({
       level,
@@ -327,26 +475,86 @@ export function createGiProbeSystem(scene, settings) {
       halfData,
     });
     const bakeMs = performance.now() - t0;
-
-    volumeTex.wrapS = periodic ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
-    volumeTex.needsUpdate = true;
-
-    bakedPeriodic = periodic;
-    bakedWaterY = waterY;
-    bakedWorldScrollZ = currentScrollZ;
-
-    SHARED_GI_UNIFORMS.uGiGridBounds.value.set(0.0, waterY, res.zMin, res.zSpan);
-    SHARED_GI_UNIFORMS.uGiGridFlags.value.x = periodic ? 1.0 : 0.0;
-    SHARED_GI_UNIFORMS.uGiParams.value.w = !periodic && level < 3 ? 1.0 : 0.0;
-
+    runtimeCache.set(key, {
+      halfData: new Uint16Array(halfData),
+      floatData: new Float32Array(floatData),
+      zMin: res.zMin,
+      zSpan: res.zSpan,
+      boxCount: res.boxCount,
+      emissiveCount: res.emissiveCount,
+    });
     stats.bakesTotal++;
-    stats.lastBakeMs = Math.round(bakeMs * 100) / 100;
-    stats.lastBoxCount = res.boxCount;
-    stats.lastEmissiveCount = res.emissiveCount;
-    stats.activeLevel = level;
-    stats.periodic = periodic;
-    stats.waterY = waterY;
-    stats.scrollDeltaZ = 0;
+    applyActivatedVolume({
+      level,
+      periodic,
+      waterY,
+      zMin: res.zMin,
+      zSpan: res.zSpan,
+      boxCount: res.boxCount,
+      emissiveCount: res.emissiveCount,
+      currentScrollZ,
+      anchorDelta: null,
+      source: 'runtime',
+      switchMs: bakeMs,
+      bakeMs,
+    });
+  }
+
+  function loadPrecomputedBundle(buffer, { merge = false } = {}) {
+    if (!buffer) return null;
+    const bundle = decodeGiProbeBundle(buffer, { eagerFloatDecode: true });
+    if (!merge) prebakedEntries.clear();
+    for (const [k, entry] of bundle.entries) {
+      prebakedEntries.set(k, entry);
+    }
+    stats.bundleLoaded = true;
+    stats.bundleVersion = bundle.version;
+    stats.bundleHash = bundle.sceneryHash;
+    stats.bundleEntries = prebakedEntries.size;
+    stats.bundleRaysPerFace = bundle.raysPerFace;
+    stats.bundleBounces = bundle.bounces;
+    stats.bundleBytes = merge ? stats.bundleBytes + bundle.byteLength : bundle.byteLength;
+    if (bakedKey && prebakedEntries.has(bakedKey)) {
+      const entry = prebakedEntries.get(bakedKey);
+      const anchorDelta = computeAnchorScrollDelta(sectorAnchors.get(entry.level), 1.0);
+      activatePrebakedEntry(entry, bakedWorldScrollZ, anchorDelta);
+    }
+    return bundle;
+  }
+
+  function isSectorReady(level) {
+    for (const entry of prebakedEntries.values()) {
+      if (entry.level === level) return true;
+    }
+    return false;
+  }
+
+  function setSectorBundleLoader(loaderFn) {
+    sectorBundleLoader = typeof loaderFn === 'function' ? loaderFn : null;
+  }
+
+  /**
+   * Sector readiness barrier (scales O(1) from 3 to 100+ sectors):
+   * - Instant resolved Promise when sector `level` is already in RAM (`probes.v1.bin` today)
+   * - Deduplicated async chunk fetch via `sectorBundleLoader(level)` when streaming per-sector chunks
+   */
+  function ensureSectorReady(level) {
+    if (isSectorReady(level)) return Promise.resolve(true);
+    if (!sectorBundleLoader) return Promise.resolve(false);
+    if (inFlightSectorLoads.has(level)) return inFlightSectorLoads.get(level);
+    const p = Promise.resolve()
+      .then(() => sectorBundleLoader(level))
+      .then((buf) => {
+        if (!buf) return false;
+        loadPrecomputedBundle(buf, { merge: true });
+        return isSectorReady(level);
+      })
+      .catch(() => false)
+      .finally(() => {
+        inFlightSectorLoads.delete(level);
+      });
+    inFlightSectorLoads.set(level, p);
+    return p;
   }
 
   function updateDebugLatticeTransforms(scrollDeltaZ, waterY, periodic) {
@@ -376,29 +584,41 @@ export function createGiProbeSystem(scene, settings) {
     if (!state) return;
     const level = state.level || 1;
     const phase = state.fsm?.activePhase ?? 1;
-    const waterY = (state.plateauY || 0) >= 7 ? 14.0 : 0.0;
+    const liveWaterY = state.plateauY || 0;
+    const volumeWaterY = liveWaterY >= 7 ? 14.0 : 0.0;
     // Stay periodic & locked to monotonic worldScrollZ during boss approach & reveal braking;
     // only switch to static Boss Arena once scrolling has actually stopped in Phase 2.
     const periodic = phase === 1 || Boolean(state.bossApproachActive);
     const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ ?? 0, state.worldScrollZ ?? 0, alpha);
-    const canyonMix = state.biomeMix || 0;
-    const jungleMix = state.jungleMix || 0;
+    const { canyonMix, jungleMix } = resolveAnalyticBiomeMix(state, level);
 
     SHARED_GI_UNIFORMS.uGiGridFlags.value.z = canyonMix;
     SHARED_GI_UNIFORMS.uGiGridFlags.value.w = jungleMix;
 
-    const key = `${level}:${periodic ? 1 : 0}:${waterY}`;
+    const anchorDelta = periodic ? computeAnchorScrollDelta(sectorAnchors.get(level), alpha) : null;
+    const key = makeGiVolumeKey(level, periodic, volumeWaterY);
     if (key !== bakedKey) {
       bakedKey = key;
-      const extraBoxes =
-        !periodic && level === 1 ? [{ minX: -12, maxX: 12, minY: 0, maxY: 16, minZ: -84, maxZ: -32 }] : [];
-      bakeSector(level, periodic, waterY, renderScrollZ, extraBoxes);
+      const prebaked = prebakedEntries.get(key);
+      if (prebaked) {
+        activatePrebakedEntry(prebaked, renderScrollZ, anchorDelta);
+      } else {
+        activateRuntimeVolume(key, level, periodic, volumeWaterY, renderScrollZ);
+      }
+    } else if (bakedPeriodic && activeSource === 'prebaked' && anchorDelta !== null) {
+      // Automatically re-lock phase origin if scenery reset / seek jumped out of phase with worldScrollZ
+      const expectedDelta = renderScrollZ - bakedWorldScrollZ;
+      if (Math.abs(wrapSignedDeltaZ(expectedDelta - anchorDelta)) > 0.75) {
+        bakedWorldScrollZ = renderScrollZ - anchorDelta;
+      }
     }
 
     const scrollDeltaZ = bakedPeriodic ? renderScrollZ - bakedWorldScrollZ : 0;
+    bakedWaterY = liveWaterY;
     SHARED_GI_UNIFORMS.uGiGridBounds.value.x = scrollDeltaZ;
-    SHARED_GI_UNIFORMS.uGiGridBounds.value.y = waterY;
+    SHARED_GI_UNIFORMS.uGiGridBounds.value.y = liveWaterY;
     stats.activePhase = phase;
+    stats.waterY = liveWaterY;
     stats.scrollDeltaZ = Math.round(scrollDeltaZ * 100) / 100;
 
     // Update CPU-interpolated Ambient Cube for Arwing (~50ns, 0 alloc -> 0-fetch MOBILE path + telemetry)
@@ -409,7 +629,7 @@ export function createGiProbeSystem(scene, settings) {
         shipPos.x,
         shipPos.y,
         shipPos.z,
-        { scrollZ: scrollDeltaZ, waterY, periodic: bakedPeriodic },
+        { scrollZ: scrollDeltaZ, waterY: liveWaterY, periodic: bakedPeriodic },
         cpuCubeScratch
       );
       const uArr = SHARED_GI_UNIFORMS.uGiArwingCube.value;
@@ -419,7 +639,7 @@ export function createGiProbeSystem(scene, settings) {
       }
     }
 
-    updateDebugLatticeTransforms(scrollDeltaZ, waterY, bakedPeriodic);
+    updateDebugLatticeTransforms(scrollDeltaZ, liveWaterY, bakedPeriodic);
   }
 
   function sampleWorldPoint(x, y, z, nx = 0, ny = 1, nz = 0) {
@@ -454,12 +674,18 @@ export function createGiProbeSystem(scene, settings) {
 
   function resetState() {
     bakedKey = null;
+    runtimeCache.clear();
   }
 
   return {
     volumeTex,
     debugLattice: debugLattice.mesh,
     registerSectorScenery,
+    loadPrecomputedBundle,
+    hasPrecomputedBundle: () => prebakedEntries.size > 0,
+    isSectorReady,
+    setSectorBundleLoader,
+    ensureSectorReady,
     update,
     syncSettings,
     setDebugMode,

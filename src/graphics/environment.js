@@ -553,13 +553,18 @@ export function createEnvironment(scene, renderer, textures, settings) {
   const hemiGndCanyon = new THREE.Color(0x6b3e24);
   const hemiGndJungle = new THREE.Color(0x215829);
 
-  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
+  function resolvePmremBiome(level, canyonMix, jungleMix) {
+    if (level === 1 || level === 2 || level === 3) return level - 1;
+    if (jungleMix >= 0.5) return 2;
+    return canyonMix >= 0.5 ? 1 : 0;
+  }
+
+  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0, level = 0) {
     skyUniforms.uBiomeMix.value = canyonMix;
     skyUniforms.uJungleMix.value = jungleMix;
     oceanUniforms.uBiomeMix.value = canyonMix;
     oceanUniforms.uJungleMix.value = jungleMix;
-    const targetPmremBiome = jungleMix >= 0.5 ? 2 : canyonMix >= 0.5 ? 1 : 0;
-    rebakeBiomePmrem(targetPmremBiome);
+    rebakeBiomePmrem(resolvePmremBiome(level, canyonMix, jungleMix));
     vistaBackdrop.update(canyonMix, jungleMix, plateauY);
     syncWaterlineUniforms(plateauY);
     if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);

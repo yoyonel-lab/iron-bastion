@@ -107,7 +107,7 @@ export function createGameLoop({
     skyUniforms.uScrollZ.value = renderScrollZ;
     oceanUniforms.uTime.value = shaderTime;
     oceanUniforms.uScrollZ.value = renderScrollZ;
-    updateBiome(state.biomeMix || 0, state.jungleMix || 0, state.plateauY || 0);
+    updateBiome(state.biomeMix || 0, state.jungleMix || 0, state.plateauY || 0, state.level);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = shaderTime;
     applyInterpolatedTransforms({

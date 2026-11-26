@@ -30,6 +30,26 @@ export const GI_GRID_SPEC = Object.freeze({
   maxRayDist: 56.0,
 });
 
+/** High-quality offline baker configuration used by `task gi:bake` -> `assets/gi/probes.v1.bin`. */
+export const GI_HIGH_CONFIG = Object.freeze({
+  raysPerFace: 64,
+  bounces: 2,
+});
+
+/** Canonical SSOT boss hull / backdrop proxy boxes for Phase 2 Boss Arena bakes. */
+export function buildCanonicalBossExtraBoxes(level) {
+  if (level === 1) {
+    return [{ minX: -12, maxX: 12, minY: 0, maxY: 16, minZ: -84, maxZ: -32 }];
+  }
+  if (level === 2) {
+    return [{ minX: -14, maxX: 14, minY: 0, maxY: 15, minZ: -86, maxZ: -34 }];
+  }
+  if (level === 3) {
+    return [{ minX: -48, maxX: 48, minY: 0, maxY: 36, minZ: -124, maxZ: -96 }];
+  }
+  return [];
+}
+
 /** Maps relative altitude `yRel = worldY - waterY` into continuous Y-layer index `[0, 2]`. */
 export function mapGiRelativeYToIndex(yRel) {
   if (yRel <= GI_Y_LEVELS[1]) {
@@ -187,6 +207,47 @@ function buildFaceRayBundles() {
 }
 
 const FACE_RAY_BUNDLES = buildFaceRayBundles();
+
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const FACE_BASES = Object.freeze([
+  { n: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1] },
+  { n: [-1, 0, 0], u: [0, 1, 0], v: [0, 0, -1] },
+  { n: [0, 1, 0], u: [1, 0, 0], v: [0, 0, 1] },
+  { n: [0, -1, 0], u: [1, 0, 0], v: [0, 0, -1] },
+  { n: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] },
+  { n: [0, 0, -1], u: [-1, 0, 0], v: [0, 1, 0] },
+]);
+const _fibonacciBundleCache = new Map();
+
+/**
+ * Generates deterministic cosine-weighted Fibonacci hemisphere ray bundles per Ambient Cube face
+ * for high-quality offline GI baking (smooth soft shadows & multi-bounce integration).
+ */
+export function buildFibonacciFaceRayBundles(raysPerFace = GI_HIGH_CONFIG.raysPerFace) {
+  const count = Math.max(8, raysPerFace | 0);
+  if (_fibonacciBundleCache.has(count)) return _fibonacciBundleCache.get(count);
+  const bundles = [];
+  for (let face = 0; face < 6; face++) {
+    const { n, u, v } = FACE_BASES[face];
+    const rays = [];
+    for (let i = 0; i < count; i++) {
+      const r = Math.sqrt((i + 0.5) / count);
+      const phi = i * GOLDEN_ANGLE;
+      const a = r * Math.cos(phi);
+      const b = r * Math.sin(phi);
+      const c = Math.sqrt(Math.max(0.01, 1 - r * r));
+      const dx = c * n[0] + a * u[0] + b * v[0];
+      const dy = c * n[1] + a * u[1] + b * v[1];
+      const dz = c * n[2] + a * u[2] + b * v[2];
+      const inv = 1 / Math.hypot(dx, dy, dz);
+      // Cosine-weighted hemisphere sample: weight by c matches Valve HL2 N^2 directional lobe
+      rays.push([dx * inv, dy * inv, dz * inv, c]);
+    }
+    bundles.push(rays);
+  }
+  _fibonacciBundleCache.set(count, bundles);
+  return bundles;
+}
 
 function pushBox(boxes, minX, maxX, minY, maxY, minZ, maxZ, albedo) {
   boxes.push({ minX, maxX, minY, maxY, minZ, maxZ, r: albedo[0], g: albedo[1], b: albedo[2] });
@@ -488,6 +549,7 @@ function shadeBoxHit(
   localIdx,
   localCount,
   pal,
+  bounceCtx,
   out
 ) {
   const hx = ox + dx * bestT;
@@ -496,15 +558,31 @@ function shadeBoxHit(
   const nx = bestAxis === 0 ? bestSign : 0;
   const ny = bestAxis === 1 ? bestSign : 0;
   const nz = bestAxis === 2 ? bestSign : 0;
+  const sx = hx + nx * 0.25;
+  const sy = hy + ny * 0.25;
+  const sz = hz + nz * 0.25;
   const ndl = Math.max(0, nx * GI_SUN_DIR[0] + ny * GI_SUN_DIR[1] + nz * GI_SUN_DIR[2]);
-  const sh =
-    ndl > 0.02 ? isShadowedFlat(hx + nx * 0.25, hy + ny * 0.25, hz + nz * 0.25, bx, localIdx, localCount) : true;
+  const sh = ndl > 0.02 ? isShadowedFlat(sx, sy, sz, bx, localIdx, localCount) : true;
   const sunVis = sh ? 0.0 : ndl;
-  const skyFill = ny > 0.2 ? 0.44 : ny < -0.2 ? 0.14 : 0.3;
   const co = bestIdx * 9 + 6;
-  out[0] = bx[co] * (pal.sunColor[0] * sunVis * 1.25 + pal.skyHorizon[0] * skyFill);
-  out[1] = bx[co + 1] * (pal.sunColor[1] * sunVis * 1.25 + pal.skyHorizon[1] * skyFill);
-  out[2] = bx[co + 2] * (pal.sunColor[2] * sunVis * 1.25 + pal.skyHorizon[2] * skyFill);
+  let fillR;
+  let fillG;
+  let fillB;
+  if (bounceCtx?.prevFloat) {
+    sampleGiAmbientCubeCpu(bounceCtx.prevFloat, sx, sy, sz, bounceCtx.sampleOpts, bounceCtx.cubeScratch);
+    const indirect = evaluateAmbientCube(bounceCtx.cubeScratch, nx, ny, nz);
+    fillR = indirect[0] * 0.82;
+    fillG = indirect[1] * 0.82;
+    fillB = indirect[2] * 0.82;
+  } else {
+    const skyFill = ny > 0.2 ? 0.44 : ny < -0.2 ? 0.14 : 0.3;
+    fillR = pal.skyHorizon[0] * skyFill;
+    fillG = pal.skyHorizon[1] * skyFill;
+    fillB = pal.skyHorizon[2] * skyFill;
+  }
+  out[0] = bx[co] * (pal.sunColor[0] * sunVis * 1.25 + fillR);
+  out[1] = bx[co + 1] * (pal.sunColor[1] * sunVis * 1.25 + fillG);
+  out[2] = bx[co + 2] * (pal.sunColor[2] * sunVis * 1.25 + fillB);
   out[3] = clamp((bestT - 3.5) / 32.0, 0.04, 0.42);
 }
 
@@ -512,7 +590,7 @@ function safeInvDir(d) {
   return d > -1e-7 && d < 1e-7 ? 0 : 1 / d;
 }
 
-function traceSingleRay(ox, oy, oz, dx, dy, dz, bx, localIdx, localCount, level, pal, out) {
+function traceSingleRay(ox, oy, oz, dx, dy, dz, bx, localIdx, localCount, level, pal, bounceCtx, out) {
   const invDx = safeInvDir(dx);
   const invDy = safeInvDir(dy);
   const invDz = safeInvDir(dz);
@@ -544,7 +622,24 @@ function traceSingleRay(ox, oy, oz, dx, dy, dz, bx, localIdx, localCount, level,
   }
 
   if (bestIdx >= 0) {
-    shadeBoxHit(ox, oy, oz, dx, dy, dz, bestT, bestIdx, bestAxis, bestSign, bx, localIdx, localCount, pal, out);
+    shadeBoxHit(
+      ox,
+      oy,
+      oz,
+      dx,
+      dy,
+      dz,
+      bestT,
+      bestIdx,
+      bestAxis,
+      bestSign,
+      bx,
+      localIdx,
+      localCount,
+      pal,
+      bounceCtx,
+      out
+    );
     return;
   }
 
@@ -594,6 +689,8 @@ function bakeProbeFaces(
   emissives,
   level,
   pal,
+  rayBundles,
+  bounceCtx,
   f32,
   u16,
   rayOut,
@@ -601,7 +698,7 @@ function bakeProbeFaces(
 ) {
   const { nx, ny, nz, faces } = GI_GRID_SPEC;
   for (let face = 0; face < faces; face++) {
-    const rays = FACE_RAY_BUNDLES[face];
+    const rays = rayBundles[face];
     let sr = 0;
     let sg = 0;
     let sb = 0;
@@ -609,7 +706,7 @@ function bakeProbeFaces(
     let sw = 0;
     for (let ri = 0; ri < rays.length; ri++) {
       const ray = rays[ri];
-      traceSingleRay(ox, oy, oz, ray[0], ray[1], ray[2], bx, localIdx, localCount, level, pal, rayOut);
+      traceSingleRay(ox, oy, oz, ray[0], ray[1], ray[2], bx, localIdx, localCount, level, pal, bounceCtx, rayOut);
       const w = ray[3];
       sr += rayOut[0] * w;
       sg += rayOut[1] * w;
@@ -632,39 +729,30 @@ function bakeProbeFaces(
     f32[off + 1] = g;
     f32[off + 2] = b;
     f32[off + 3] = skyVis;
-    u16[off] = float32ToHalf(r);
-    u16[off + 1] = float32ToHalf(g);
-    u16[off + 2] = float32ToHalf(b);
-    u16[off + 3] = float32ToHalf(skyVis);
+    if (u16) {
+      u16[off] = float32ToHalf(r);
+      u16[off + 1] = float32ToHalf(g);
+      u16[off + 2] = float32ToHalf(b);
+      u16[off + 3] = float32ToHalf(skyVis);
+    }
   }
 }
 
-/**
- * Bakes the entire 4x2x24 Ambient Cube 3D GI volume on CPU with zero GPU stalls and
- * zero inner-loop heap allocations (`<= 4ms` warm desktop, `<= 10ms` Redmi).
- */
-export function bakeGiProbeVolume({
-  level = 1,
-  periodic = true,
-  waterY = 0,
-  slots = [],
-  extraBoxes = [],
-  floatData = null,
-  halfData = null,
-} = {}) {
-  const { nx, ny, nz, faces, minX, maxX, corridorMinZ, corridorSpanZ, arenaMinZ, arenaSpanZ } = GI_GRID_SPEC;
-  const totalTexels = nz * nx * faces * ny;
-  const f32 = floatData || new Float32Array(totalTexels * 4);
-  const u16 = halfData || new Uint16Array(totalTexels * 4);
-
-  const pal = resolveBiomePalette(level);
-  const { boxes, emissives } = buildGiProxyScene(slots, { periodic, waterY, extraBoxes });
-  const bx = packFlatBoxes(boxes);
-  const boxCount = boxes.length;
-  const localIdx = new Int32Array(boxCount);
-  const zMin = periodic ? corridorMinZ : arenaMinZ;
-  const zSpan = periodic ? corridorSpanZ : arenaSpanZ;
-
+function runBakePass({
+  zMin,
+  zSpan,
+  bx,
+  boxCount,
+  localIdx,
+  emissives,
+  level,
+  pal,
+  rayBundles,
+  bounceCtx,
+  outFloat,
+  outHalf,
+}) {
+  const { nx, ny, nz, minX, maxX } = GI_GRID_SPEC;
   const rayOut = [0, 0, 0, 0];
   const emAcc = [0, 0, 0];
   const nudgePos = [0, 0, 0];
@@ -694,13 +782,82 @@ export function bakeGiProbeVolume({
           emissives,
           level,
           pal,
-          f32,
-          u16,
+          rayBundles,
+          bounceCtx,
+          outFloat,
+          outHalf,
           rayOut,
           emAcc
         );
       }
     }
+  }
+}
+
+function runMultiBouncePasses(passArgs, totalTexels, resolvedBounces, periodic, f32, u16) {
+  let prevFloat = new Float32Array(totalTexels * 4);
+  let nextFloat = f32;
+  const cubeScratch = new Float32Array(24);
+  const sampleOpts = { scrollZ: 0, waterY: 0, periodic };
+  for (let pass = 0; pass < resolvedBounces; pass++) {
+    const isFinal = pass === resolvedBounces - 1;
+    const targetFloat = isFinal ? f32 : pass === 0 ? prevFloat : nextFloat;
+    const bounceCtx = pass === 0 ? null : { prevFloat, sampleOpts, cubeScratch };
+    runBakePass({
+      ...passArgs,
+      bounceCtx,
+      outFloat: targetFloat,
+      outHalf: isFinal ? u16 : null,
+    });
+    if (!isFinal && pass > 0) {
+      const tmp = prevFloat;
+      prevFloat = targetFloat;
+      nextFloat = tmp;
+    }
+  }
+}
+
+/**
+ * Bakes the entire 4x3x32 Ambient Cube 3D GI volume on CPU:
+ * - `quality: 'high'` (offline `task gi:bake`): 64 stratified Fibonacci rays/face + 2-bounce iterative radiosity
+ * - `quality: 'fast'` (emergency runtime fallback / unit tests): 5 quincunx rays/face, 1 bounce (`<= 5ms`)
+ */
+export function bakeGiProbeVolume({
+  level = 1,
+  periodic = true,
+  waterY = 0,
+  slots = [],
+  extraBoxes = [],
+  floatData = null,
+  halfData = null,
+  quality = 'fast',
+  raysPerFace = null,
+  bounces = null,
+} = {}) {
+  const { nx, ny, nz, faces, corridorMinZ, corridorSpanZ, arenaMinZ, arenaSpanZ } = GI_GRID_SPEC;
+  const totalTexels = nz * nx * faces * ny;
+  const f32 = floatData || new Float32Array(totalTexels * 4);
+  const u16 = halfData || new Uint16Array(totalTexels * 4);
+
+  const isHigh = quality === 'high';
+  const resolvedRays = raysPerFace || (isHigh ? GI_HIGH_CONFIG.raysPerFace : GI_GRID_SPEC.raysPerFace);
+  const resolvedBounces = Math.max(1, bounces || (isHigh ? GI_HIGH_CONFIG.bounces : 1));
+  const rayBundles =
+    resolvedRays > GI_GRID_SPEC.raysPerFace ? buildFibonacciFaceRayBundles(resolvedRays) : FACE_RAY_BUNDLES;
+
+  const pal = resolveBiomePalette(level);
+  const { boxes, emissives } = buildGiProxyScene(slots, { periodic, waterY, extraBoxes });
+  const bx = packFlatBoxes(boxes);
+  const boxCount = boxes.length;
+  const localIdx = new Int32Array(boxCount);
+  const zMin = periodic ? corridorMinZ : arenaMinZ;
+  const zSpan = periodic ? corridorSpanZ : arenaSpanZ;
+  const passArgs = { zMin, zSpan, bx, boxCount, localIdx, emissives, level, pal, rayBundles };
+
+  if (resolvedBounces <= 1) {
+    runBakePass({ ...passArgs, bounceCtx: null, outFloat: f32, outHalf: u16 });
+  } else {
+    runMultiBouncePasses(passArgs, totalTexels, resolvedBounces, periodic, f32, u16);
   }
 
   return {
@@ -715,6 +872,8 @@ export function bakeGiProbeVolume({
     periodic,
     level,
     waterY,
+    raysPerFace: resolvedRays,
+    bounces: resolvedBounces,
   };
 }
 

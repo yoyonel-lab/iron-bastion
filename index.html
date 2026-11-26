@@ -59,8 +59,12 @@
     <link rel="modulepreload" href="./src/gameplay/bossSystem.js" />
     <link rel="modulepreload" href="./src/physics/entityHitboxes.js" />
     <link rel="modulepreload" href="./src/audio/SoundEngine.js" />
+    <link rel="preload" href="./assets/gi/probes.v1.bin" as="fetch" crossorigin />
     <script>
       window.__THREE_SOURCE__ = './vendor/three/';
+      window.__GI_PROBES_PROMISE__ = fetch('./assets/gi/probes.v1.bin')
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .catch(() => null);
       (function prefetchAttractReplay() {
         const params = new URLSearchParams(window.location.search);
         if (!params.get('replay') && params.get('capture') !== '1' && params.get('noattract') !== '1') {
