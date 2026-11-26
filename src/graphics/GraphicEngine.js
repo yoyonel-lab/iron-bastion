@@ -636,6 +636,23 @@ function syncAnchoredBossInterp(b, isAnchored, alpha) {
   b.root.position.z = lerp(b.prevRootZ ?? b.currRootZ, b.currRootZ, alpha);
 }
 
+function restoreSingleBossIngress(b) {
+  const ud = b?.root?.userData;
+  if (!ud?._ingressApplied || !ud.baseRootPos) return;
+  b.root.position.set(ud.baseRootPos.x, ud.baseRootPos.y, ud.baseRootPos.z);
+  ud._ingressApplied = false;
+}
+
+/**
+ * Restores render-only visual boss emergence offsets before any 60Hz physics tick so
+ * `boaBoss.root.position` (and its world-space hitboxes) stay bit-for-bit invariant to render cadence.
+ */
+export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBoss = null) {
+  restoreSingleBossIngress(boss);
+  restoreSingleBossIngress(canyonBoss);
+  restoreSingleBossIngress(boaBoss);
+}
+
 function updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss) {
   const anchored = Boolean(state.bossApproachActive);
   syncAnchoredBossInterp(boss, anchored && state.level === 1, alpha);
