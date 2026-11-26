@@ -635,18 +635,26 @@ function syncSingleBossIngress(b, bossKey, isRevealing, revealT) {
 function syncAnchoredBossInterp(b, isAnchored, alpha) {
   if (!b?.root || !isAnchored || !b.root.visible || b.currRootZ === undefined) return;
   b.root.position.z = lerp(b.prevRootZ ?? b.currRootZ, b.currRootZ, alpha);
+  b.root.userData._anchoredInterpApplied = true;
 }
 
 function restoreSingleBossIngress(b) {
   const ud = b?.root?.userData;
-  if (!ud?._ingressApplied || !ud.baseRootPos) return;
-  b.root.position.set(ud.baseRootPos.x, ud.baseRootPos.y, ud.baseRootPos.z);
-  ud._ingressApplied = false;
+  if (!ud) return;
+  if (ud._ingressApplied && ud.baseRootPos) {
+    b.root.position.set(ud.baseRootPos.x, ud.baseRootPos.y, ud.baseRootPos.z);
+    ud._ingressApplied = false;
+  }
+  if (ud._anchoredInterpApplied && b.currRootZ !== undefined) {
+    b.root.position.z = b.currRootZ;
+    ud._anchoredInterpApplied = false;
+  }
 }
 
 /**
- * Restores render-only visual boss emergence offsets before any 60Hz physics tick so
- * `boaBoss.root.position` (and its world-space hitboxes) stay bit-for-bit invariant to render cadence.
+ * Restores all render-only boss transform offsets (S3 Boa visual emergence + S1/S2 fractional
+ * `alpha < 1` anchored approach interpolation) before any 60Hz physics tick so boss world-space
+ * hitboxes stay bit-for-bit invariant to render cadence (0 Hz, 1/180 Hz, 60 Hz, 120/144 Hz).
  */
 export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBoss = null) {
   restoreSingleBossIngress(boss);
