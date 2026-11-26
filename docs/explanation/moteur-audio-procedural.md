@@ -48,7 +48,7 @@ flowchart LR
 ```
 
 - **Optimisations mobiles ciblées (`isCoarsePointer` & `MOBILE`)** :
-  - **Tampon adaptatif `latencyHint`** : `'playback'` (`~21.3 ms` / `1024` frames) appliqué dès `preset === 'MOBILE'` ou pointeur tactile (`isCoarsePointer`), tandis que le desktop conserve `'interactive'` (`5.33 ms`). Sur **Redmi Note 13 Pro+ 5G** (`bt_a2dp`, `48 kHz`), `'interactive'` engendrait `149` dépassements de deadline (`> 5.33 ms` sur `22/30` cellules, jusqu'à `17.29 ms`) provoquant des crépitements ; `'playback'` offre `4×` de marge sans impact perceptible face à la latence Bluetooth (`168–189 ms`) et ramène les underruns à **`0 / 30`**.
+  - **Tampon adaptatif `latencyHint`** : `'balanced'` (`20.0 ms` / `960` frames @ `48 kHz`) appliqué dès `preset === 'MOBILE'` ou pointeur tactile (`isCoarsePointer`), tandis que le desktop conserve `'interactive'` (`5.33 ms`). Sur **Redmi Note 13 Pro+ 5G** (haut-parleur, sans Bluetooth), `'playback'` (`21.33 ms`) forçait Android sur le chemin `AUDIO_OUTPUT_FLAG_DEEP_BUFFER` (`400–408 ms` d'`outputLatency`, soit **`421–429 ms`** total), tandis qu'`'interactive'` (`5.33 ms`, `69.3 ms` total) provoquait `4–5` dépassements/4 s (`0.6 %`). `'balanced'` conserve `20.0 ms` de budget DSP tout en sortant du deep-buffer (`outputLatency = 96 ms`, **`116 ms` total = `-73 %` / `3.6×` plus rapide**), avec **`0/255`** underruns en `MOBILE` (S3 Corridor & Boss 3) et **`0/253`–`1/258`** en `HIGH` (Convolver `0.65 s` actif).
   - **Routage par score actif uniquement (`_setScoreBusConnected`)** : seules les `7–9` pistes du score en cours sont reliées à `bgmDuckGain`/`delaySend` (au lieu des `45` pistes / `~110` nœuds persistants des `6` partitions simultanées).
   - **LFO vibrato unique partagé (`sharedVibLfo`)** : un oscillateur `5.65 Hz` réutilisé par toutes les voix soutenues et déconnecté proprement en fin de note (`bindEndedDisconnect`).
   - **Graphe allégé sur tactile** : `_initMobileGraph` supprime `ConvolverNode`, `WaveShaper` et réduit le Timpani `MOBILE` à `1` membrane + `1` sub ; sur `PERFORMANCE..ULTRA` tactiles, l'IR du `ConvolverNode` est raccourcie (`0.42 s` Performance, `0.65 s` Balanced/High/Ultra vs `1.25 s` desktop).
@@ -104,6 +104,11 @@ L'audit d'allocations audio a confirmé l'absence de code dispersé (100 % isol�
 | **FPS `MOBILE` (6 stages)** | `109.3–119.1` | `106.0–118.8` *(S1 `116.9`)* | iso |
 | **RSS Brave fin de campagne** | `381.9 MB` | **`378.6 MB`** | `-3.3 MB` |
 
-> [!NOTE]
-> **Pourquoi `~410 ms` de latence mesurée sur haut-parleur Android ?**
-> La décomposition mesurée (`Aud 413 ms = 21.3 ms baseLatency + 392 ms outputLatency`) montre que `latencyHint: 'playback'` sur Android bascule `AudioTrack` hors du chemin rapide (`fast track` `~40–90 ms`) vers le chemin **deep-buffer média** (`AUDIO_OUTPUT_FLAG_DEEP_BUFFER`, `~380–420 ms` de tampon OS, même sans Bluetooth). Ce choix avait supprimé `149` underruns sur l'ancien graphe pré-C2 ; une étude A/B dédiée `'balanced'` / `latencyHint` numérique sur Redmi permettra d'arbitrer si un chemin basse latence tient désormais `0` underrun avec le graphe allégé.
+### Arbitrage Latence Android A/B/C (`'playback'` vs `'balanced'` vs `'interactive'` — Redmi Note 13 Pro+ 5G)
+
+| Mode (`48 kHz`, haut-parleur) | `baseLatency` | `outputLatency` | **Latence totale** | `Render` `avg / p99 / max` | Dépassements `> base` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `MOBILE` `'playback'` *(ancien)* | `21.33 ms` | `400–408 ms` *(deep-buffer)* | `421–429 ms` | `4.44–4.53` / `11.3–14.6` / `12.4–15.1 ms` | `0 / 192` |
+| **`MOBILE` `'balanced'` *(retenu)*** | **`20.00 ms`** | **`96 ms`** | **`116.0 ms` (`-73 %`)** | `6.61–6.77` / `13.5–15.2` / `14.3–16.1 ms` | **`0 / 255`** *(S3 & Boss 3)* |
+| **`HIGH` (`Convolver 0.65 s`) `'balanced'` *(retenu)*** | **`20.00 ms`** | **`96 ms`** | **`116.0 ms` (`-73 %`)** | `8.96–9.29` / `15.8–18.1` / `17.0–20.8 ms` | **`0 / 253`** *(Boss 3)* · `1 / 258` *(S3)* |
+| `MOBILE` `'interactive'` | `5.33 ms` | `64 ms` | `69.3 ms` | `1.82–2.06` / `4.80–5.10` / `6.22–6.82 ms` | `4–5 / 760` (`0.6 %`) |

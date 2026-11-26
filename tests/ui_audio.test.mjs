@@ -72,7 +72,7 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', async 
   const mobSfx = new SoundEngine({ ...defaultSettings, preset: 'MOBILE' });
   assert.equal(mobSfx.getStats().state, 'uninit');
   mobSfx.init();
-  assert.equal(mobSfx.ctx.options.latencyHint, 'playback');
+  assert.equal(mobSfx.ctx.options.latencyHint, 'balanced');
   mobSfx.setThrust(0.5, false);
   mobSfx.updateBGM(true, false);
   mobSfx.updateBGM(true, true);
@@ -81,7 +81,7 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', async 
   globalThis.window.AudioContext = createAudioContextMock();
   const coarseHigh = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
   coarseHigh.init();
-  assert.equal(coarseHigh.ctx.options.latencyHint, 'playback');
+  assert.equal(coarseHigh.ctx.options.latencyHint, 'balanced');
   createDomMock({ coarse: false });
   globalThis.window.AudioContext = createAudioContextMock();
 

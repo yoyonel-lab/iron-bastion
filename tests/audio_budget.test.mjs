@@ -83,6 +83,11 @@ test('Audio Budget Lock #1: _prebaked Float32Arrays are freed post-init (MOBILE,
   assert.equal(mob.sharedVibLfo, null, 'MOBILE must allocate 0 sharedVibLfo');
   assert.equal(mobStats.convolverConnected, false);
   assert.equal(mobStats.graphPreset, 'MOBILE');
+  assert.equal(
+    mob.ctx.options.latencyHint,
+    'balanced',
+    'MOBILE must use balanced (avoids Android deep-buffer ~400ms)'
+  );
   mob.dispose();
 
   // DESKTOP HIGH: noise/percussion freed at init, reverb IR freed after deferred attach

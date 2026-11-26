@@ -787,7 +787,9 @@ export class SoundEngine {
     if (!AC) return;
     try {
       const lowLatencyDesktop = this.settings.preset !== 'MOBILE' && !isCoarsePointer(globalThis.window);
-      this.ctx = new AC({ latencyHint: lowLatencyDesktop ? 'interactive' : 'playback' });
+      // Use 'balanced' on mobile/coarse-pointer: keeps ~20ms DSP quantum while avoiding Android's
+      // AUDIO_OUTPUT_FLAG_DEEP_BUFFER (~400ms outputLatency triggered by 'playback').
+      this.ctx = new AC({ latencyHint: lowLatencyDesktop ? 'interactive' : 'balanced' });
       this._graphPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
       this._bindVisibilityLifecycle();
       this._bindDeviceChange();
