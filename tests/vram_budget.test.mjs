@@ -10,7 +10,11 @@ import {
   GPU_PASS_CONTRACTS,
   resolveVramBudgetMB,
 } from '../src/core/gpuBudgets.js';
-import { createGpuResourceManager, tagGpuResource } from '../src/graphics/gpuResourceManager.js';
+import {
+  createGpuResourceManager,
+  stripUnusedBasicAttributes,
+  tagGpuResource,
+} from '../src/graphics/gpuResourceManager.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import { createPostFX } from '../src/graphics/postfx.js';
@@ -162,6 +166,8 @@ test('VRAM Governance Lock: real engine passes 0 waste warnings and stays strict
   const canyonBoss = createCanyonGoliathBoss(mats);
   const boaBoss = createAmazonBoaBoss(mats);
   scene.add(boss.root, canyonBoss.root, boaBoss.root);
+  const stripRes = stripUnusedBasicAttributes(scene);
+  assert.ok(stripRes.freedBytes > 0, 'stripUnusedBasicAttributes should reclaim dead MeshBasicMaterial VBOs');
 
   const presetBudgetsMB = {
     MOBILE: 42,
@@ -349,4 +355,44 @@ test('gpuResourceManager centralizes RTs, pass scenes, shared materials, owner t
   assert.equal(mgr.disposeScope('all'), 1);
   heavyGeo.dispose();
   mainGeo.dispose();
+});
+
+test('stripUnusedBasicAttributes and auditGpuResources detect and strip dead MeshBasicMaterial attributes safely', () => {
+  const scene = new THREE.Scene();
+  const basicGeo = new THREE.SphereGeometry(1, 24, 24);
+  const sharedGeo = new THREE.BoxGeometry(1, 1, 1);
+  const texturedGeo = new THREE.PlaneGeometry(2, 2);
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+
+  scene.add(new THREE.Mesh(basicGeo, new THREE.MeshBasicMaterial({ color: 0xffffff })));
+  scene.add(new THREE.Mesh(sharedGeo, new THREE.MeshBasicMaterial({ color: 0xff0000 })));
+  scene.add(new THREE.Mesh(sharedGeo, new THREE.MeshStandardMaterial({ color: 0x00ff00 })));
+  scene.add(new THREE.Mesh(texturedGeo, new THREE.MeshBasicMaterial({ map: tex })));
+
+  const before = auditGpuResources({ scene, renderer: makeMockRenderer() });
+  assert.ok(
+    before.warnings.some((w) => w.code === 'BASIC_MAT_UNUSED_ATTRS'),
+    'Expected BASIC_MAT_UNUSED_ATTRS before stripping'
+  );
+
+  const res = stripUnusedBasicAttributes(scene);
+  assert.equal(res.strippedGeos, 2);
+  assert.ok(res.freedBytes > 4096);
+  assert.equal(basicGeo.attributes.normal, undefined);
+  assert.equal(basicGeo.attributes.uv, undefined);
+  assert.ok(sharedGeo.attributes.normal, 'Shared geometry with MeshStandardMaterial must keep normal');
+  assert.ok(sharedGeo.attributes.uv, 'Shared geometry with MeshStandardMaterial must keep uv');
+  assert.equal(texturedGeo.attributes.normal, undefined);
+  assert.ok(texturedGeo.attributes.uv, 'Textured MeshBasicMaterial must keep uv');
+
+  const after = auditGpuResources({ scene, renderer: makeMockRenderer() });
+  assert.equal(
+    after.warnings.some((w) => w.code === 'BASIC_MAT_UNUSED_ATTRS'),
+    false,
+    'Zero BASIC_MAT_UNUSED_ATTRS expected after stripping'
+  );
+  basicGeo.dispose();
+  sharedGeo.dispose();
+  texturedGeo.dispose();
+  tex.dispose();
 });

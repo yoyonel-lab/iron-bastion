@@ -18,6 +18,7 @@ import {
   createWaterReflectionSystem,
 } from '../src/graphics/waterReflections.js';
 import { auditGpuResources } from '../src/graphics/vramAudit.js';
+import { stripUnusedBasicAttributes } from '../src/graphics/gpuResourceManager.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import {
   SHARED_WATERLINE_UNIFORMS,
@@ -184,6 +185,7 @@ test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-r
   const canyonBoss = createCanyonGoliathBoss(mats);
   const boaBoss = createAmazonBoaBoss(mats);
   scene.add(boss.root, canyonBoss.root, boaBoss.root);
+  stripUnusedBasicAttributes(scene);
 
   const skyMat = new THREE.MeshBasicMaterial({ color: 0x3366aa, side: THREE.BackSide });
   const refl = createWaterReflectionSystem({

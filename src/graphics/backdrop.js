@@ -306,7 +306,6 @@ function finalizeRingMesh(buffers, name) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(buffers.pos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(buffers.col, 3));
-  geo.computeVertexNormals();
   const mat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     fog: false,

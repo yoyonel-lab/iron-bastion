@@ -37,6 +37,57 @@ export function tagGpuResource(resource, { owner = 'unknown', scope = 'global', 
   return resource;
 }
 
+function collectGeometryMaterialMap(root) {
+  const geoMats = new Map();
+  if (!root?.traverse) return geoMats;
+  root.traverse((obj) => {
+    const geo = obj.geometry;
+    if (!geo?.attributes || !obj.material) return;
+    let entry = geoMats.get(geo);
+    if (!entry) {
+      entry = new Set();
+      geoMats.set(geo, entry);
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      if (mats[i]) entry.add(mats[i]);
+    }
+  });
+  return geoMats;
+}
+
+function materialNeedsUv(mat) {
+  return Boolean(mat.map || mat.alphaMap || mat.aoMap || mat.lightMap || mat.specularMap);
+}
+
+/**
+ * Strips dead `normal` and unused `uv` VBO attributes from geometries exclusively rendered
+ * with unlit `MeshBasicMaterial` (never touches shared geometries used by lit/custom shaders).
+ */
+export function stripUnusedBasicAttributes(root) {
+  const geoMats = collectGeometryMaterialMap(root);
+  let strippedGeos = 0;
+  let freedBytes = 0;
+  for (const [geo, matSet] of geoMats.entries()) {
+    const mats = [...matSet];
+    if (mats.length === 0 || !mats.every((m) => m.isMeshBasicMaterial)) continue;
+    let touched = false;
+    const needsNormal = mats.some((m) => Boolean(m.envMap));
+    if (!needsNormal && geo.attributes.normal) {
+      freedBytes += geo.attributes.normal.array?.byteLength || 0;
+      geo.deleteAttribute('normal');
+      touched = true;
+    }
+    if (!mats.some(materialNeedsUv) && geo.attributes.uv) {
+      freedBytes += geo.attributes.uv.array?.byteLength || 0;
+      geo.deleteAttribute('uv');
+      touched = true;
+    }
+    if (touched) strippedGeos++;
+  }
+  return { strippedGeos, freedBytes };
+}
+
 /**
  * Creates a centralized GPU Resource Manager owned by `GraphicEngine`.
  */

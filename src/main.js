@@ -11,6 +11,7 @@ import { createDebugApi } from './app/debugApi.js';
 import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
+import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
@@ -509,6 +510,7 @@ async function boot() {
   }
 
   const world = buildWorldEntities(gfx);
+  stripUnusedBasicAttributes(scene);
   splash.mark('worldEndMs');
 
   const { state, kin, keys } = createGameState();
