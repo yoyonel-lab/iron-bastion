@@ -124,7 +124,9 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
 
   vec3 nW = normalize(worldNorm + vec3(0.0, 1e-5, 0.0));
   float ndl = dot(nW, uStaticShadowSunDir);
-  if (ndl <= -0.05) return 1.0;
+  // 15.05 deg elevation delta between SUN_DIR (11 deg) and shadow map (26 deg) -> sin(15.05 deg) = 0.26;
+  // cutoff at -0.28 guarantees zero direct-sunlight leaks on bevels while still early-outing backfaces.
+  if (ndl <= -0.28) return 1.0;
 
   float distFade = uStaticShadowDebugOpt.z > 0.5 ? 1.0 : (1.0 - smoothstep(225.0, 295.0, horizonDist));
   if (distFade <= 0.001) return 1.0;
