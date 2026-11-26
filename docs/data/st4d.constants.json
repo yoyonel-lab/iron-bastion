@@ -1,0 +1,3401 @@
+{
+  "schema": "st4d.constants.v2",
+  "sourceRoot": "iron-bastion",
+  "provenanceContract": "Every entry carries an exclusive provenance: \"probe\" (measured by executing real src/ modules) or \"scan\" (structural AST/regex read with file + line) or \"derived\" (formula over probe/scan values).",
+  "pipeline": {
+    "fixedDt": {
+      "value": 0.0167,
+      "unit": "s",
+      "provenance": "probe",
+      "src": {
+        "file": "src/core/math.js",
+        "symbol": "FIXED_DT"
+      }
+    },
+    "simHz": {
+      "value": 60,
+      "unit": "Hz",
+      "provenance": "derived",
+      "formula": "1 / FIXED_DT"
+    },
+    "stepMs": {
+      "value": 16.6667,
+      "unit": "ms",
+      "provenance": "derived",
+      "formula": "FIXED_DT * 1000"
+    },
+    "phase1Duration": {
+      "value": 50,
+      "unit": "s",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/state.js",
+        "symbol": "state.phase1Duration"
+      }
+    },
+    "initWorldSpeed": {
+      "value": 72,
+      "unit": "u/s",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/state.js",
+        "symbol": "state.worldSpeed"
+      }
+    },
+    "spawnAltitude": {
+      "value": 6.5,
+      "unit": "u",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/state.js",
+        "symbol": "kin.shipPos.y"
+      }
+    },
+    "seqDurations": {
+      "bossApproach": {
+        "value": 5.3,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/transitionDirector.js",
+          "symbol": "SEQ_DURATIONS.bossApproach"
+        }
+      },
+      "bossVictory": {
+        "value": 4.6,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/transitionDirector.js",
+          "symbol": "SEQ_DURATIONS.bossVictory"
+        }
+      },
+      "playerDeath": {
+        "value": 2.25,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/transitionDirector.js",
+          "symbol": "SEQ_DURATIONS.playerDeath"
+        }
+      },
+      "missionIntro": {
+        "value": 0.55,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/transitionDirector.js",
+          "symbol": "SEQ_DURATIONS.missionIntro"
+        }
+      }
+    },
+    "fsm": {
+      "stateCount": 13,
+      "eventCount": 18,
+      "transitionEdges": 75,
+      "states": [
+        "TITLE",
+        "STAGE_INTRO",
+        "CORRIDOR_PLAY",
+        "BOSS_APPROACH",
+        "BOSS_REVEAL",
+        "BOSS_COMBAT",
+        "BOSS_DEFEATED",
+        "STAGE_WARP",
+        "DYING_DIVE",
+        "DYING_DETONATE",
+        "GAME_OVER",
+        "VICTORY",
+        "PAUSED_PHOTO"
+      ],
+      "events": [
+        "START_MISSION",
+        "RETRY_SECTOR",
+        "INTRO_COMPLETE",
+        "PHASE1_COMPLETE",
+        "APPROACH_COMPLETE",
+        "BOSS_ARMED",
+        "BOSS_CORE_DESTROYED",
+        "BOSS_SUNK_NEXT_STAGE",
+        "BOSS_SUNK_FINAL",
+        "WARP_COMPLETE",
+        "SHIELD_DEPLETED",
+        "DEATH_IMPACT",
+        "DEATH_COMPLETE",
+        "PAUSE_PHOTO",
+        "RESUME_PHOTO",
+        "SKIP_TRANSITION",
+        "ENTER_BOSS_DIRECT",
+        "ENTER_SECTOR_DIRECT"
+      ],
+      "durations": {
+        "STAGE_INTRO": 0.55,
+        "BOSS_APPROACH": 3,
+        "BOSS_REVEAL": 2.3,
+        "BOSS_DEFEATED": 2.8,
+        "STAGE_WARP": 1.8,
+        "DYING_DIVE": 1.65,
+        "DYING_DETONATE": 0.6
+      },
+      "provenance": "probe",
+      "src": {
+        "file": "src/core/gameFsm.js",
+        "symbol": "GAME_STATE"
+      }
+    }
+  },
+  "envelope": {
+    "boundsX": {
+      "min": -26,
+      "max": 26,
+      "span": 52,
+      "unit": "u",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/cameraRig.js:stepShipRig",
+        "expr": "clamp(shipPos.x + shipVel.x*dt, lo, hi)"
+      }
+    },
+    "boundsY": {
+      "min": 2.2,
+      "max": 20.5,
+      "span": 18.3,
+      "unit": "u",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/cameraRig.js:stepShipRig",
+        "expr": "clamp(shipPos.y + shipVel.y*dt, floor+lo, floor+hi)"
+      },
+      "note": "relative to floor (plateauY = 0 standard, 14.0 Amazon upper plateau)"
+    },
+    "steerSpeedX": {
+      "value": 26,
+      "unit": "u/s",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/cameraRig.js:stepShipRig"
+      }
+    },
+    "steerSpeedY": {
+      "value": 19.4968,
+      "unit": "u/s",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/cameraRig.js:stepShipRig"
+      }
+    }
+  },
+  "ship": {
+    "speeds": {
+      "nominal": {
+        "value": 72,
+        "unit": "u/s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js:stepThrustAndSpeed"
+        }
+      },
+      "boostMax": {
+        "value": 126,
+        "unit": "u/s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js:stepThrustAndSpeed"
+        }
+      },
+      "brakeMin": {
+        "value": 34,
+        "unit": "u/s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js:stepThrustAndSpeed"
+        }
+      }
+    },
+    "focal": {
+      "cruise": 20,
+      "boost": 16,
+      "brake": 25,
+      "unit": "mm",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/cameraRig.js:stepCorridorCamera"
+      }
+    },
+    "roll": {
+      "duration": {
+        "value": 0.42,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js:stepShipRig"
+        }
+      },
+      "cooldown": {
+        "value": 0.14,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js:stepShipRig"
+        }
+      },
+      "lateralImpulse": {
+        "value": 14.5,
+        "unit": "u/s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js:stepShipRig"
+        }
+      },
+      "doubleTapWindow": {
+        "value": 0.28,
+        "unit": "s",
+        "provenance": "probe",
+        "src": {
+          "file": "src/input/actions.js",
+          "symbol": "ROLL_DOUBLE_TAP_WINDOW_SEC"
+        }
+      },
+      "bankTiltAngle": {
+        "value": 1.42,
+        "unit": "rad",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "symbol": "BANK_TILT_ANGLE"
+        }
+      },
+      "bankTurnBoost": {
+        "value": 1.32,
+        "unit": "mul",
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "symbol": "BANK_TURN_BOOST"
+        }
+      }
+    }
+  },
+  "shipDecomposition": {
+    "partCount": 7,
+    "repairOrder": [
+      "gdiff_l",
+      "gdiff_r",
+      "wing_inner_l",
+      "wing_inner_r",
+      "wing_tip_l",
+      "wing_tip_r"
+    ],
+    "parts": {
+      "core": {
+        "shaderIdx": 0,
+        "maxHp": 100,
+        "parent": "none",
+        "side": 0,
+        "detachable": false,
+        "hitboxIds": [
+          "nose",
+          "fuselage"
+        ]
+      },
+      "gdiff_l": {
+        "shaderIdx": 1,
+        "maxHp": 54,
+        "parent": "core",
+        "side": -1,
+        "detachable": true,
+        "hitboxIds": [
+          "gdiff_l"
+        ]
+      },
+      "gdiff_r": {
+        "shaderIdx": 2,
+        "maxHp": 54,
+        "parent": "core",
+        "side": 1,
+        "detachable": true,
+        "hitboxIds": [
+          "gdiff_r"
+        ]
+      },
+      "wing_inner_l": {
+        "shaderIdx": 3,
+        "maxHp": 38,
+        "parent": "gdiff_l",
+        "side": -1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_inner_l"
+        ]
+      },
+      "wing_inner_r": {
+        "shaderIdx": 4,
+        "maxHp": 38,
+        "parent": "gdiff_r",
+        "side": 1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_inner_r"
+        ]
+      },
+      "wing_tip_l": {
+        "shaderIdx": 5,
+        "maxHp": 22,
+        "parent": "wing_inner_l",
+        "side": -1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_tip_l"
+        ]
+      },
+      "wing_tip_r": {
+        "shaderIdx": 6,
+        "maxHp": 22,
+        "parent": "wing_inner_r",
+        "side": 1,
+        "detachable": true,
+        "hitboxIds": [
+          "wing_tip_r"
+        ]
+      }
+    },
+    "impactProfiles": {
+      "terrain": {
+        "structMul": 1.8,
+        "usesObstacleSeverity": true,
+        "usesSpeedScale": true,
+        "lowShieldBoost": 1,
+        "coreSplash": 0.35
+      },
+      "boss_physical": {
+        "structMul": 1.65,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1,
+        "coreSplash": 0.4
+      },
+      "enemy": {
+        "structMul": 1.25,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1,
+        "coreSplash": 0.25
+      },
+      "boss_beam": {
+        "structMul": 0.95,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1.15,
+        "coreSplash": 0.2
+      },
+      "boss_bolt": {
+        "structMul": 0.55,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1.35,
+        "coreSplash": 0
+      },
+      "projectile": {
+        "structMul": 0.35,
+        "usesObstacleSeverity": false,
+        "usesSpeedScale": false,
+        "lowShieldBoost": 1.4,
+        "coreSplash": 0
+      }
+    },
+    "handlingBounds": {
+      "intact": {
+        "driftX": 0,
+        "bankBias": 0,
+        "steerXMul": 1,
+        "steerYMul": 1,
+        "dampingMul": 1,
+        "rollDuration": 0.42,
+        "rollCooldown": 0.14,
+        "rollImpulse": 14.5,
+        "boostRegenMul": 1,
+        "boostDrainMul": 1,
+        "cruiseSpeedMul": 1,
+        "boostSpeedMul": 1,
+        "lockChargeSec": 0.22,
+        "leftCannonOnline": true,
+        "rightCannonOnline": true,
+        "detachedCount": 0,
+        "integrityPct": 100
+      },
+      "oneWingTipLost": {
+        "driftX": 2.2,
+        "bankBias": -0.0776,
+        "steerXMul": 0.96,
+        "steerYMul": 0.95,
+        "dampingMul": 1,
+        "rollDuration": 0.42,
+        "rollCooldown": 0.14,
+        "rollImpulse": 14.5,
+        "boostRegenMul": 1,
+        "boostDrainMul": 1,
+        "cruiseSpeedMul": 1,
+        "boostSpeedMul": 1,
+        "lockChargeSec": 0.22,
+        "leftCannonOnline": true,
+        "rightCannonOnline": true,
+        "detachedCount": 1,
+        "integrityPct": 93
+      },
+      "oneWingInnerLost": {
+        "driftX": 5,
+        "bankBias": -0.1765,
+        "steerXMul": 0.86,
+        "steerYMul": 0.81,
+        "dampingMul": 0.85,
+        "rollDuration": 0.42,
+        "rollCooldown": 0.14,
+        "rollImpulse": 14.5,
+        "boostRegenMul": 1,
+        "boostDrainMul": 1,
+        "cruiseSpeedMul": 1,
+        "boostSpeedMul": 1,
+        "lockChargeSec": 0.22,
+        "leftCannonOnline": true,
+        "rightCannonOnline": true,
+        "detachedCount": 2,
+        "integrityPct": 82
+      },
+      "oneGdiffLost": {
+        "driftX": 6.8,
+        "bankBias": -0.24,
+        "steerXMul": 0.78,
+        "steerYMul": 0.75,
+        "dampingMul": 0.79,
+        "rollDuration": 0.52,
+        "rollCooldown": 0.23,
+        "rollImpulse": 10.5,
+        "boostRegenMul": 0.75,
+        "boostDrainMul": 1.15,
+        "cruiseSpeedMul": 0.92,
+        "boostSpeedMul": 0.88,
+        "lockChargeSec": 0.3,
+        "leftCannonOnline": true,
+        "rightCannonOnline": false,
+        "detachedCount": 3,
+        "integrityPct": 65
+      },
+      "bothGdiffsLost": {
+        "driftX": 0,
+        "bankBias": 0,
+        "steerXMul": 0.58,
+        "steerYMul": 0.52,
+        "dampingMul": 0.62,
+        "rollDuration": 0.58,
+        "rollCooldown": 0.55,
+        "rollImpulse": 6.5,
+        "boostRegenMul": 0.55,
+        "boostDrainMul": 1.35,
+        "cruiseSpeedMul": 0.86,
+        "boostSpeedMul": 0.78,
+        "lockChargeSec": 0.38,
+        "leftCannonOnline": false,
+        "rightCannonOnline": false,
+        "detachedCount": 6,
+        "integrityPct": 30
+      }
+    },
+    "provenance": "probe",
+    "src": {
+      "file": "src/gameplay/shipDamage.js",
+      "symbol": "SHIP_PART_SPECS"
+    }
+  },
+  "patterns": {
+    "xfoil/weave": {
+      "zSpeed": 41.9883,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 3.4,
+      "freqY": 0.275,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -3.4,
+      "yRelMax": 3.4
+    },
+    "xfoil/corkscrew": {
+      "zSpeed": 41.9883,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "xfoil/strafe": {
+      "zSpeed": 41.2612,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "xfoil/ambush": {
+      "zSpeed": 41.9883,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "xfoil/hover_turret": {
+      "zSpeed": 41.9883,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "xfoil/canopy_dive": {
+      "zSpeed": 41.9883,
+      "ampX": 5.8445,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5167,
+      "xRelMin": -5.8445,
+      "xRelMax": 5.3,
+      "yRelMin": -4.7903,
+      "yRelMax": 9.5
+    },
+    "xfoil/macaw_flock": {
+      "zSpeed": 41.9883,
+      "ampX": 18.0224,
+      "freqX": 0.55,
+      "ampY": 7,
+      "freqY": 0.75,
+      "xRelMin": -18.0224,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "xfoil/caiman_stalk": {
+      "zSpeed": 41.9883,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0083,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.32
+    },
+    "xfoil/spider_pounce": {
+      "zSpeed": 32.0819,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "xfoil/fire": {
+      "boltCount": 1,
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
+      "cooldown": 1.75,
+      "silentMask": [
+        0
+      ],
+      "provenance": "probe"
+    },
+    "xfoil/meta": {
+      "defaultPattern": "weave",
+      "maxHp": 24
+    },
+    "skimmer/weave": {
+      "zSpeed": 41.9883,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "skimmer/corkscrew": {
+      "zSpeed": 41.9883,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "skimmer/strafe": {
+      "zSpeed": 41.2612,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "skimmer/ambush": {
+      "zSpeed": 41.9883,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "skimmer/hover_turret": {
+      "zSpeed": 41.9883,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "skimmer/canopy_dive": {
+      "zSpeed": 41.9883,
+      "ampX": 5.8445,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5167,
+      "xRelMin": -5.8445,
+      "xRelMax": 5.3,
+      "yRelMin": -4.7903,
+      "yRelMax": 9.5
+    },
+    "skimmer/macaw_flock": {
+      "zSpeed": 41.9883,
+      "ampX": 18.0224,
+      "freqX": 0.55,
+      "ampY": 7,
+      "freqY": 0.75,
+      "xRelMin": -18.0224,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "skimmer/caiman_stalk": {
+      "zSpeed": 41.9883,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0083,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.32
+    },
+    "skimmer/spider_pounce": {
+      "zSpeed": 32.0819,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "skimmer/fire": {
+      "boltCount": 1,
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
+      "cooldown": 1.75,
+      "silentMask": [
+        0
+      ],
+      "provenance": "probe"
+    },
+    "skimmer/meta": {
+      "defaultPattern": "weave",
+      "maxHp": 36
+    },
+    "frigate/weave": {
+      "zSpeed": 29.9916,
+      "ampX": 7.5,
+      "freqX": 0.175,
+      "ampY": 3.4,
+      "freqY": 0.275,
+      "xRelMin": -7.5,
+      "xRelMax": 7.5,
+      "yRelMin": -3.4,
+      "yRelMax": 3.4
+    },
+    "frigate/corkscrew": {
+      "zSpeed": 29.9916,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "frigate/strafe": {
+      "zSpeed": 29.2655,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "frigate/ambush": {
+      "zSpeed": 29.9916,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "frigate/hover_turret": {
+      "zSpeed": 29.9916,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "frigate/canopy_dive": {
+      "zSpeed": 29.9916,
+      "ampX": 6.1292,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5167,
+      "xRelMin": -6.1292,
+      "xRelMax": 5.609,
+      "yRelMin": -5.4712,
+      "yRelMax": 9.5
+    },
+    "frigate/macaw_flock": {
+      "zSpeed": 29.9916,
+      "ampX": 18.0224,
+      "freqX": 0.45,
+      "ampY": 7,
+      "freqY": 0.6167,
+      "xRelMin": -18.0223,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "frigate/caiman_stalk": {
+      "zSpeed": 29.9916,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0167,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.32
+    },
+    "frigate/spider_pounce": {
+      "zSpeed": 22.9157,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "frigate/fire": {
+      "boltCount": 1,
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
+      "cooldown": 1.25,
+      "silentMask": [
+        0
+      ],
+      "provenance": "probe"
+    },
+    "frigate/meta": {
+      "defaultPattern": "weave",
+      "maxHp": 95
+    },
+    "crawler/weave": {
+      "zSpeed": 37.9894,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "crawler/corkscrew": {
+      "zSpeed": 37.9894,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "crawler/strafe": {
+      "zSpeed": 37.2501,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "crawler/ambush": {
+      "zSpeed": 37.9894,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "crawler/hover_turret": {
+      "zSpeed": 37.9894,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "crawler/canopy_dive": {
+      "zSpeed": 37.9894,
+      "ampX": 5.9394,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5167,
+      "xRelMin": -5.9394,
+      "xRelMax": 5.3,
+      "yRelMin": -5.1303,
+      "yRelMax": 9.5
+    },
+    "crawler/macaw_flock": {
+      "zSpeed": 37.9894,
+      "ampX": 18.0224,
+      "freqX": 0.5167,
+      "ampY": 7,
+      "freqY": 0.7,
+      "xRelMin": -18.0224,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "crawler/caiman_stalk": {
+      "zSpeed": 37.9894,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0167,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.3211
+    },
+    "crawler/spider_pounce": {
+      "zSpeed": 29.0265,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "crawler/fire": {
+      "boltCount": 1,
+      "boltSpeeds": [
+        60
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
+      "cooldown": 1.35,
+      "silentMask": [
+        0
+      ],
+      "provenance": "probe"
+    },
+    "crawler/meta": {
+      "defaultPattern": "hover_turret",
+      "maxHp": 42
+    },
+    "gunship/weave": {
+      "zSpeed": 31.9911,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 3.4,
+      "freqY": 0.275,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -3.4,
+      "yRelMax": 3.4
+    },
+    "gunship/corkscrew": {
+      "zSpeed": 31.9911,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "gunship/strafe": {
+      "zSpeed": 31.2606,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "gunship/ambush": {
+      "zSpeed": 31.9911,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "gunship/hover_turret": {
+      "zSpeed": 31.9911,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "gunship/canopy_dive": {
+      "zSpeed": 31.9911,
+      "ampX": 6.0818,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5167,
+      "xRelMin": -6.0818,
+      "xRelMax": 5.5264,
+      "yRelMin": -5.4289,
+      "yRelMax": 9.5
+    },
+    "gunship/macaw_flock": {
+      "zSpeed": 31.9911,
+      "ampX": 18.0224,
+      "freqX": 0.475,
+      "ampY": 7,
+      "freqY": 0.6333,
+      "xRelMin": -18.0224,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "gunship/caiman_stalk": {
+      "zSpeed": 31.9911,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0167,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.3201
+    },
+    "gunship/spider_pounce": {
+      "zSpeed": 24.4434,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "gunship/fire": {
+      "boltCount": 3,
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        9.1663,
+        0
+      ],
+      "cooldown": 1.5,
+      "silentMask": [
+        1,
+        0,
+        1
+      ],
+      "provenance": "probe"
+    },
+    "gunship/meta": {
+      "defaultPattern": "strafe",
+      "maxHp": 70
+    },
+    "interceptor/weave": {
+      "zSpeed": 47.9866,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 3.4,
+      "freqY": 0.275,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -3.4,
+      "yRelMax": 3.4
+    },
+    "interceptor/corkscrew": {
+      "zSpeed": 47.9866,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "interceptor/strafe": {
+      "zSpeed": 47.2586,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "interceptor/ambush": {
+      "zSpeed": 47.9866,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "interceptor/hover_turret": {
+      "zSpeed": 47.9866,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "interceptor/canopy_dive": {
+      "zSpeed": 47.9866,
+      "ampX": 5.7021,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5333,
+      "xRelMin": -5.7021,
+      "xRelMax": 5.3,
+      "yRelMin": -4.0762,
+      "yRelMax": 9.5
+    },
+    "interceptor/macaw_flock": {
+      "zSpeed": 47.9866,
+      "ampX": 18.0224,
+      "freqX": 0.6,
+      "ampY": 7,
+      "freqY": 0.8167,
+      "xRelMin": -18.0222,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "interceptor/caiman_stalk": {
+      "zSpeed": 47.9866,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0083,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.3205
+    },
+    "interceptor/spider_pounce": {
+      "zSpeed": 36.665,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "interceptor/fire": {
+      "boltCount": 1,
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
+      "cooldown": 1.45,
+      "silentMask": [
+        0
+      ],
+      "provenance": "probe"
+    },
+    "interceptor/meta": {
+      "defaultPattern": "corkscrew",
+      "maxHp": 20
+    },
+    "wasp/weave": {
+      "zSpeed": 47.9866,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 3.4,
+      "freqY": 0.275,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -3.4,
+      "yRelMax": 3.4
+    },
+    "wasp/corkscrew": {
+      "zSpeed": 47.9866,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "wasp/strafe": {
+      "zSpeed": 47.2586,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "wasp/ambush": {
+      "zSpeed": 47.9866,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "wasp/hover_turret": {
+      "zSpeed": 47.9866,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "wasp/canopy_dive": {
+      "zSpeed": 47.9866,
+      "ampX": 5.7021,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5333,
+      "xRelMin": -5.7021,
+      "xRelMax": 5.3,
+      "yRelMin": -4.0762,
+      "yRelMax": 9.5
+    },
+    "wasp/macaw_flock": {
+      "zSpeed": 47.9866,
+      "ampX": 18.0224,
+      "freqX": 0.6,
+      "ampY": 7,
+      "freqY": 0.8167,
+      "xRelMin": -18.0222,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "wasp/caiman_stalk": {
+      "zSpeed": 47.9866,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0083,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.3205
+    },
+    "wasp/spider_pounce": {
+      "zSpeed": 36.665,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "wasp/fire": {
+      "boltCount": 1,
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
+      "cooldown": 1.35,
+      "silentMask": [
+        0
+      ],
+      "provenance": "probe"
+    },
+    "wasp/meta": {
+      "defaultPattern": "canopy_dive",
+      "maxHp": 24
+    },
+    "piranha/weave": {
+      "zSpeed": 37.9894,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "piranha/corkscrew": {
+      "zSpeed": 37.9894,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "piranha/strafe": {
+      "zSpeed": 37.2501,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "piranha/ambush": {
+      "zSpeed": 37.9894,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "piranha/hover_turret": {
+      "zSpeed": 37.9894,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "piranha/canopy_dive": {
+      "zSpeed": 37.9894,
+      "ampX": 5.9394,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5167,
+      "xRelMin": -5.9394,
+      "xRelMax": 5.3,
+      "yRelMin": -5.1303,
+      "yRelMax": 9.5
+    },
+    "piranha/macaw_flock": {
+      "zSpeed": 37.9894,
+      "ampX": 18.0224,
+      "freqX": 0.5167,
+      "ampY": 7,
+      "freqY": 0.7,
+      "xRelMin": -18.0224,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "piranha/caiman_stalk": {
+      "zSpeed": 37.9894,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0167,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.3211
+    },
+    "piranha/spider_pounce": {
+      "zSpeed": 29.0265,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "piranha/fire": {
+      "boltCount": 1,
+      "boltSpeeds": [
+        60
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
+      "cooldown": 1.35,
+      "silentMask": [
+        0
+      ],
+      "provenance": "probe"
+    },
+    "piranha/meta": {
+      "defaultPattern": "caiman_stalk",
+      "maxHp": 44
+    },
+    "cayman/weave": {
+      "zSpeed": 31.9911,
+      "ampX": 10.5,
+      "freqX": 0.35,
+      "ampY": 3.4,
+      "freqY": 0.275,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -3.4,
+      "yRelMax": 3.4
+    },
+    "cayman/corkscrew": {
+      "zSpeed": 31.9911,
+      "ampX": 10.5,
+      "freqX": 0.5,
+      "ampY": 5.2,
+      "freqY": 0.5,
+      "xRelMin": -10.5,
+      "xRelMax": 10.5,
+      "yRelMin": -5.2,
+      "yRelMax": 5.2
+    },
+    "cayman/strafe": {
+      "zSpeed": 31.2606,
+      "ampX": 18.5,
+      "freqX": 0.375,
+      "ampY": 2.8,
+      "freqY": 0.25,
+      "xRelMin": -18.5,
+      "xRelMax": 18.5,
+      "yRelMin": -2.8,
+      "yRelMax": 2.8
+    },
+    "cayman/ambush": {
+      "zSpeed": 31.9911,
+      "ampX": 9.5,
+      "freqX": 0.3667,
+      "ampY": 2,
+      "freqY": 0.3333,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": -2,
+      "yRelMax": 2
+    },
+    "cayman/hover_turret": {
+      "zSpeed": 31.9911,
+      "ampX": 9.5,
+      "freqX": 0.2833,
+      "ampY": 0,
+      "freqY": 0,
+      "xRelMin": -9.5,
+      "xRelMax": 9.5,
+      "yRelMin": 0,
+      "yRelMax": 0
+    },
+    "cayman/canopy_dive": {
+      "zSpeed": 31.9911,
+      "ampX": 6.0818,
+      "freqX": 0.4333,
+      "ampY": 9.5,
+      "freqY": 0.5167,
+      "xRelMin": -6.0818,
+      "xRelMax": 5.5264,
+      "yRelMin": -5.4289,
+      "yRelMax": 9.5
+    },
+    "cayman/macaw_flock": {
+      "zSpeed": 31.9911,
+      "ampX": 18.0224,
+      "freqX": 0.475,
+      "ampY": 7,
+      "freqY": 0.6333,
+      "xRelMin": -18.0224,
+      "xRelMax": 18.0224,
+      "yRelMin": -2.6,
+      "yRelMax": 7
+    },
+    "cayman/caiman_stalk": {
+      "zSpeed": 31.9911,
+      "ampX": 6.5,
+      "freqX": 0.6583,
+      "ampY": 9.72,
+      "freqY": 0.0167,
+      "xRelMin": -6.5,
+      "xRelMax": 6.5,
+      "yRelMin": -9.72,
+      "yRelMax": -5.3201
+    },
+    "cayman/spider_pounce": {
+      "zSpeed": 24.4434,
+      "ampX": 17.5,
+      "freqX": 0.3583,
+      "ampY": 5.1983,
+      "freqY": 0.7333,
+      "xRelMin": -17.5,
+      "xRelMax": 17.5,
+      "yRelMin": -0.3,
+      "yRelMax": 5.1983
+    },
+    "cayman/fire": {
+      "boltCount": 4,
+      "boltSpeeds": [
+        58
+      ],
+      "spreadAnglesDeg": [
+        8.9311,
+        8.9667,
+        7.7676,
+        7.786
+      ],
+      "cooldown": 1.45,
+      "silentMask": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "provenance": "probe"
+    },
+    "cayman/meta": {
+      "defaultPattern": "spider_pounce",
+      "maxHp": 80
+    }
+  },
+  "weapons": {
+    "playerLaser": {
+      "speed": 198,
+      "damage": 12,
+      "life": 1.1333,
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/combatSystem.js:spawnPlayerLaser"
+      }
+    },
+    "enemyBolt": {
+      "speeds": [
+        56
+      ],
+      "damage": 11,
+      "life": 3.1833,
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/combatSystem.js:spawnEnemyBolt"
+      }
+    },
+    "fireCooldown": {
+      "value": 0.105,
+      "unit": "s",
+      "provenance": "probe",
+      "src": {
+        "file": "src/gameplay/combatSystem.js:stepWeaponsAndLock"
+      }
+    },
+    "homing": {
+      "speedInitial": 135,
+      "speedSteerMax": 115.2683,
+      "damage": 48,
+      "life": 1.8
+    },
+    "playerLaserScan": {
+      "speed": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/combatSystem.js",
+          "line": 376,
+          "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
+        },
+        "value": 198
+      },
+      "cooldown": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/combatSystem.js",
+          "line": 1284,
+          "expr": "state.fireCooldown = 0.105;"
+        },
+        "value": 0.105
+      },
+      "enemyBoltDefaultSpeed": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/combatSystem.js",
+          "line": 430,
+          "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
+        },
+        "value": 58
+      },
+      "enemyBoltDamageLife": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/combatSystem.js",
+          "line": 447,
+          "expr": "p.damage = 11; p.life = 3.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; if (!silent)"
+        },
+        "damage": 11,
+        "life": 3.2
+      },
+      "homing": {
+        "steerSpeed": {
+          "provenance": "scan",
+          "src": {
+            "file": "src/gameplay/combatSystem.js",
+            "line": 1444,
+            "expr": ".normalize().multiplyScalar(145);"
+          },
+          "value": 145
+        },
+        "damage": {
+          "provenance": "scan",
+          "src": {
+            "file": "src/gameplay/combatSystem.js",
+            "line": 407,
+            "expr": "p.damage = 48; p.life = 2.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; outbox.emit(SIM_EVENT.AUDIO_HOMING)"
+          },
+          "damage": 48,
+          "life": 2.2
+        }
+      }
+    }
+  },
+  "boss": {
+    "level1": {
+      "level": 1,
+      "hasCentralBeam": false,
+      "beamCount": 0,
+      "isSerpentine": false,
+      "beamStateMachine": {
+        "transitions": [],
+        "cycleDurations": {},
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/bossSystem.js",
+          "symbols": "stepBossCentralBeam"
+        }
+      },
+      "barbette": {
+        "fireCooldownMin": 0.0101,
+        "fireCooldownMax": 2.7382,
+        "telegraphMaxCdVisible": 0.55,
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/bossSystem.js:stepSingleBarbette"
+        }
+      }
+    },
+    "level2": {
+      "level": 2,
+      "hasCentralBeam": true,
+      "beamCount": 1,
+      "isSerpentine": false,
+      "beamStateMachine": {
+        "transitions": [
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 56.55,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 58.1167,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 59.1667,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 63.9833,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 65.55,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 66.6,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 71.4167,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 72.9833,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 74.0333,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 78.85,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 80.4167,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 81.4667,
+            "subPhase": "A"
+          }
+        ],
+        "cycleDurations": {
+          "CHARGE->FIRE": [
+            1.5667,
+            1.5667,
+            1.5666,
+            1.5667,
+            1.5667
+          ],
+          "FIRE->IDLE": [
+            1.05,
+            1.05,
+            1.05,
+            1.05,
+            1.05
+          ],
+          "IDLE->CHARGE": [
+            4.8166,
+            4.8167,
+            4.8167,
+            4.8166,
+            4.8167
+          ]
+        },
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/bossSystem.js",
+          "symbols": "stepBossCentralBeam"
+        }
+      },
+      "barbette": {
+        "fireCooldownMin": 0.0103,
+        "fireCooldownMax": 2.6,
+        "telegraphMaxCdVisible": 0.55,
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/bossSystem.js:stepSingleBarbette"
+        }
+      }
+    },
+    "level3": {
+      "level": 3,
+      "hasCentralBeam": true,
+      "beamCount": 2,
+      "isSerpentine": true,
+      "beamStateMachine": {
+        "transitions": [
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 61.75,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "IDLE",
+            "t": 62.05,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 68.0833,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 69.3333,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 70.3333,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 76.3833,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 77.6333,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 78.6333,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 84.6833,
+            "subPhase": "A"
+          },
+          {
+            "from": "CHARGE",
+            "to": "FIRE",
+            "t": 85.9333,
+            "subPhase": "A"
+          },
+          {
+            "from": "FIRE",
+            "to": "IDLE",
+            "t": 86.9333,
+            "subPhase": "A"
+          },
+          {
+            "from": "IDLE",
+            "to": "CHARGE",
+            "t": 87.7833,
+            "subPhase": "A"
+          }
+        ],
+        "cycleDurations": {
+          "CHARGE->IDLE": [
+            0.3,
+            0.1167
+          ],
+          "IDLE->CHARGE": [
+            6.0333,
+            6.05,
+            6.05,
+            0.85,
+            6.0333
+          ],
+          "CHARGE->FIRE": [
+            1.25,
+            1.25,
+            1.25
+          ],
+          "FIRE->IDLE": [
+            1,
+            1,
+            1
+          ]
+        },
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/bossSystem.js",
+          "symbols": "stepBossCentralBeam"
+        }
+      },
+      "barbette": {
+        "fireCooldownMin": 0.01,
+        "fireCooldownMax": 2.6,
+        "telegraphMaxCdVisible": 0.55,
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/bossSystem.js:stepSingleBarbette"
+        }
+      },
+      "boaAtkStateMachine": {
+        "transitions": [
+          {
+            "from": "STALK",
+            "to": "WINDUP",
+            "t": 53.4333,
+            "subPhase": "A"
+          },
+          {
+            "from": "WINDUP",
+            "to": "LUNGE",
+            "t": 54.4833,
+            "subPhase": "A"
+          },
+          {
+            "from": "LUNGE",
+            "to": "CONSTRICT",
+            "t": 55.2167,
+            "subPhase": "A"
+          },
+          {
+            "from": "CONSTRICT",
+            "to": "STALK",
+            "t": 58.6333,
+            "subPhase": "A"
+          },
+          {
+            "from": "STALK",
+            "to": "WINDUP",
+            "t": 62.05,
+            "subPhase": "A"
+          },
+          {
+            "from": "WINDUP",
+            "to": "LUNGE",
+            "t": 63.1,
+            "subPhase": "A"
+          },
+          {
+            "from": "LUNGE",
+            "to": "CONSTRICT",
+            "t": 63.8333,
+            "subPhase": "A"
+          },
+          {
+            "from": "CONSTRICT",
+            "to": "STALK",
+            "t": 67.25,
+            "subPhase": "A"
+          },
+          {
+            "from": "STALK",
+            "to": "WINDUP",
+            "t": 70.6667,
+            "subPhase": "A"
+          },
+          {
+            "from": "WINDUP",
+            "to": "LUNGE",
+            "t": 71.7167,
+            "subPhase": "A"
+          },
+          {
+            "from": "LUNGE",
+            "to": "CONSTRICT",
+            "t": 72.45,
+            "subPhase": "A"
+          },
+          {
+            "from": "CONSTRICT",
+            "to": "STALK",
+            "t": 75.8667,
+            "subPhase": "A"
+          }
+        ],
+        "cycleDurations": {
+          "WINDUP->LUNGE": [
+            1.05,
+            1.05,
+            1.05,
+            1.05,
+            1.05
+          ],
+          "LUNGE->CONSTRICT": [
+            0.7334,
+            0.7333,
+            0.7333,
+            0.7334,
+            0.7333
+          ],
+          "CONSTRICT->STALK": [
+            3.4166,
+            3.4167,
+            3.4167,
+            3.4166,
+            3.4167
+          ],
+          "STALK->WINDUP": [
+            3.4167,
+            3.4167,
+            3.4166,
+            3.4167
+          ]
+        },
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/bossSystem.js",
+          "symbols": "stepBoaCombatAI"
+        }
+      }
+    }
+  },
+  "pools": {
+    "projectile": {
+      "capacity": 180
+    },
+    "enemyTotalCapacity": 78,
+    "enemies": {
+      "xfoil": {
+        "capacity": 14,
+        "radius": 2.4,
+        "score": 250,
+        "maxHp": 24
+      },
+      "skimmer": {
+        "capacity": 6,
+        "radius": 2.4,
+        "score": 350,
+        "maxHp": 36
+      },
+      "frigate": {
+        "capacity": 4,
+        "radius": 4.5,
+        "score": 800,
+        "maxHp": 95
+      },
+      "crawler": {
+        "capacity": 8,
+        "radius": 2.5,
+        "score": 380,
+        "maxHp": 42
+      },
+      "gunship": {
+        "capacity": 6,
+        "radius": 3.4,
+        "score": 620,
+        "maxHp": 70
+      },
+      "interceptor": {
+        "capacity": 14,
+        "radius": 2.2,
+        "score": 300,
+        "maxHp": 20
+      },
+      "wasp": {
+        "capacity": 12,
+        "radius": 2.3,
+        "score": 320,
+        "maxHp": 24
+      },
+      "piranha": {
+        "capacity": 8,
+        "radius": 2.6,
+        "score": 400,
+        "maxHp": 44
+      },
+      "cayman": {
+        "capacity": 6,
+        "radius": 3.6,
+        "score": 680,
+        "maxHp": 80
+      }
+    },
+    "rings": {
+      "standard": 5,
+      "upgrade": 5
+    },
+    "fireball": {
+      "capacity": 40
+    },
+    "debris": {
+      "capacity": 36,
+      "activeCapMobile": 16,
+      "activeCapDesktop": 30,
+      "provenance": "probe",
+      "src": {
+        "file": "src/entities/worldArenas.js",
+        "symbol": "debrisPool"
+      }
+    }
+  },
+  "bgmScores": [
+    {
+      "id": "sector1_corridor",
+      "label": "Sector 01 — Corridor",
+      "symbol": "PHASE1_BGM_SCORE",
+      "file": "src/audio/phase1BgmData.js",
+      "bpm": 162,
+      "ppq": 256,
+      "tracks": 9,
+      "provenance": "probe"
+    },
+    {
+      "id": "sector1_boss",
+      "label": "Sector 01 — Boss Iron Bastion",
+      "symbol": "BOSS_BGM_BPM / BOSS_BGM_PPQ / BOSS_BGM_TRACKS",
+      "file": "src/audio/bossBgmData.js",
+      "bpm": 160,
+      "ppq": 192,
+      "tracks": 7,
+      "provenance": "probe"
+    },
+    {
+      "id": "sector2_corridor",
+      "label": "Sector 02 — Corridor Red Canyon",
+      "symbol": "LEVEL2_BGM_SCORE",
+      "file": "src/audio/level2BgmData.js",
+      "bpm": 128,
+      "ppq": 120,
+      "tracks": 8,
+      "provenance": "probe"
+    },
+    {
+      "id": "sector2_boss",
+      "label": "Sector 02 — Boss Canyon Goliath",
+      "symbol": "BOSS2_BGM_SCORE",
+      "file": "src/audio/level2BgmData.js",
+      "bpm": 88,
+      "ppq": 120,
+      "tracks": 7,
+      "provenance": "probe"
+    },
+    {
+      "id": "sector3_corridor",
+      "label": "Sector 03 — Corridor Guiana Amazon",
+      "symbol": "LEVEL3_BGM_SCORE",
+      "file": "src/audio/level3BgmData.js",
+      "bpm": 116,
+      "ppq": 120,
+      "tracks": 7,
+      "provenance": "probe"
+    },
+    {
+      "id": "sector3_boss",
+      "label": "Sector 03 — Boss Mecha-Boa",
+      "symbol": "BOSS3_BGM_SCORE",
+      "file": "src/audio/level3BgmData.js",
+      "bpm": 152,
+      "ppq": 120,
+      "tracks": 7,
+      "provenance": "probe"
+    }
+  ],
+  "modelCatalog": [
+    {
+      "id": "arwing",
+      "name": "Arwing MK-IV",
+      "category": "player",
+      "sector": "S1–S3",
+      "sourceFile": "src/entities/ArwingRig.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 17,
+      "totalMeshes": 32,
+      "triangles": 2402,
+      "notes": "G-Diffuser lofté (12.6°), 7 pièces dégradables GPU, 8 OBBs SSOT, tuyère octogonale",
+      "provenance": "probe"
+    },
+    {
+      "id": "xfoil",
+      "name": "Venom X-Foil",
+      "category": "enemy",
+      "sector": "S1",
+      "sourceFile": "src/entities/enemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 3,
+      "totalMeshes": 3,
+      "triangles": 192,
+      "notes": "4 ailes en X + membranes cyan/violet",
+      "provenance": "probe"
+    },
+    {
+      "id": "frigate",
+      "name": "Crimson Spire Frigate",
+      "category": "enemy",
+      "sector": "S1",
+      "sourceFile": "src/entities/enemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 3,
+      "totalMeshes": 3,
+      "triangles": 248,
+      "notes": "Frégate lourde à double flèche + nacelles",
+      "provenance": "probe"
+    },
+    {
+      "id": "skimmer",
+      "name": "Hydro-Skimmer",
+      "category": "enemy",
+      "sector": "S1",
+      "sourceFile": "src/entities/enemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 2,
+      "totalMeshes": 2,
+      "triangles": 128,
+      "notes": "Catamaran rasant la surface océanique",
+      "provenance": "probe"
+    },
+    {
+      "id": "interceptor",
+      "name": "Canyon Interceptor",
+      "category": "enemy",
+      "sector": "S2",
+      "sourceFile": "src/entities/enemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 3,
+      "totalMeshes": 3,
+      "triangles": 128,
+      "notes": "Chasseur léger à flèche inversée",
+      "provenance": "probe"
+    },
+    {
+      "id": "crawler",
+      "name": "River Crawler",
+      "category": "enemy",
+      "sector": "S2",
+      "sourceFile": "src/entities/enemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 3,
+      "totalMeshes": 3,
+      "triangles": 140,
+      "notes": "Barge amphibie + tourelle double canon",
+      "provenance": "probe"
+    },
+    {
+      "id": "gunship",
+      "name": "Canyon Gunship",
+      "category": "enemy",
+      "sector": "S2",
+      "sourceFile": "src/entities/enemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 5,
+      "totalMeshes": 5,
+      "triangles": 300,
+      "notes": "Canonnière bimoteur à rotors animés",
+      "provenance": "probe"
+    },
+    {
+      "id": "wasp",
+      "name": "Mecha-Toucan (v0)",
+      "category": "enemy",
+      "sector": "S3",
+      "sourceFile": "src/entities/amazonEnemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 8,
+      "totalMeshes": 8,
+      "triangles": 592,
+      "notes": "Intercepteur canopée articulé, variante Toucan",
+      "provenance": "probe"
+    },
+    {
+      "id": "wasp_macaw",
+      "name": "Mecha-Ara Macaw (v1)",
+      "category": "enemy",
+      "sector": "S3",
+      "sourceFile": "src/entities/amazonEnemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 10,
+      "totalMeshes": 10,
+      "triangles": 336,
+      "notes": "Intercepteur canopée articulé, variante Ara Macaw",
+      "provenance": "probe"
+    },
+    {
+      "id": "piranha",
+      "name": "Mecha-Caiman Skimmer",
+      "category": "enemy",
+      "sector": "S3",
+      "sourceFile": "src/entities/amazonEnemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 5,
+      "totalMeshes": 5,
+      "triangles": 388,
+      "notes": "Hydroglisseur caïman blindé à mâchoires animées",
+      "provenance": "probe"
+    },
+    {
+      "id": "cayman",
+      "name": "Mecha-Mygale Spider-Robot",
+      "category": "enemy",
+      "sector": "S3",
+      "sourceFile": "src/entities/amazonEnemies.js",
+      "batching": "Fusionné (aPartId)",
+      "visibleMeshes": 8,
+      "totalMeshes": 8,
+      "triangles": 1124,
+      "notes": "Araignée-robot 4 pattes articulées (11 OBBs)",
+      "provenance": "probe"
+    },
+    {
+      "id": "bastion",
+      "name": "Iron Bastion Boss",
+      "category": "boss",
+      "sector": "S1",
+      "sourceFile": "src/entities/IronBastionBoss.js",
+      "batching": "Fusionné",
+      "visibleMeshes": 27,
+      "totalMeshes": 32,
+      "triangles": 4698,
+      "notes": "3 dômes Fresnel + 4 barbettes + volets blindés",
+      "provenance": "probe"
+    },
+    {
+      "id": "goliath",
+      "name": "Canyon Goliath Boss",
+      "category": "boss",
+      "sector": "S2",
+      "sourceFile": "src/entities/CanyonGoliathBoss.js",
+      "batching": "Fusionné",
+      "visibleMeshes": 31,
+      "totalMeshes": 45,
+      "triangles": 6896,
+      "notes": "4 nacelles + 4 lames + canon plasma central",
+      "provenance": "probe"
+    },
+    {
+      "id": "boa",
+      "name": "Mecha-Boa Boss",
+      "category": "boss",
+      "sector": "S3",
+      "sourceFile": "src/entities/AmazonBoaBoss.js",
+      "batching": "Multi-segments",
+      "visibleMeshes": 39,
+      "totalMeshes": 57,
+      "triangles": 5404,
+      "notes": "Écailles POM + 16 segments + 4 générateurs + 4 tourelles",
+      "provenance": "probe"
+    },
+    {
+      "id": "oilrig",
+      "name": "Offshore Oil Rig",
+      "category": "scenery",
+      "sector": "S1",
+      "sourceFile": "src/entities/scenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 9,
+      "totalMeshes": 9,
+      "triangles": 1536,
+      "notes": "Plateforme pétrolière (heavy_structure) + torchère",
+      "provenance": "probe"
+    },
+    {
+      "id": "radar",
+      "name": "Marine Radar Bastion",
+      "category": "scenery",
+      "sector": "S1",
+      "sourceFile": "src/entities/scenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 4,
+      "totalMeshes": 4,
+      "triangles": 200,
+      "notes": "Bastion radar offshore (heavy_structure)",
+      "provenance": "probe"
+    },
+    {
+      "id": "seastack",
+      "name": "Offshore Sea Stack",
+      "category": "scenery",
+      "sector": "S1",
+      "sourceFile": "src/entities/scenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 2,
+      "totalMeshes": 2,
+      "triangles": 150,
+      "notes": "Pitons rocheux océaniques (rock_terrain)",
+      "provenance": "probe"
+    },
+    {
+      "id": "bridge",
+      "name": "Red Canyon Bridge",
+      "category": "scenery",
+      "sector": "S2",
+      "sourceFile": "src/entities/canyonScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 5,
+      "totalMeshes": 5,
+      "triangles": 264,
+      "notes": "Pont métallique de canyon (heavy_structure)",
+      "provenance": "probe"
+    },
+    {
+      "id": "butte",
+      "name": "Arizona Canyon Butte",
+      "category": "scenery",
+      "sector": "S2",
+      "sourceFile": "src/entities/canyonScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 3,
+      "totalMeshes": 3,
+      "triangles": 184,
+      "notes": "Butte grès rouge (rock_terrain)",
+      "provenance": "probe"
+    },
+    {
+      "id": "boulder",
+      "name": "River Canyon Boulder",
+      "category": "scenery",
+      "sector": "S2",
+      "sourceFile": "src/entities/canyonScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 2,
+      "totalMeshes": 2,
+      "triangles": 152,
+      "notes": "Rocher rivière canyon (rock_terrain)",
+      "provenance": "probe"
+    },
+    {
+      "id": "junglearch",
+      "name": "Guiana Mossy Arch",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 6,
+      "totalMeshes": 6,
+      "triangles": 864,
+      "notes": "Arche rocheuse moussue Guyane (rock_terrain)",
+      "provenance": "probe"
+    },
+    {
+      "id": "junglebank",
+      "name": "Amazon Rainforest Bank",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 6,
+      "totalMeshes": 6,
+      "triangles": 1200,
+      "notes": "Berge forêt amazonienne (visuel hors-couloir)",
+      "provenance": "probe"
+    },
+    {
+      "id": "snag",
+      "name": "Petit-Saut Flooded Snags",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 2,
+      "totalMeshes": 2,
+      "triangles": 200,
+      "notes": "Troncs noyés Petit-Saut (timber_structure)",
+      "provenance": "probe"
+    },
+    {
+      "id": "islet",
+      "name": "Kourou River Islet",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 7,
+      "totalMeshes": 7,
+      "triangles": 714,
+      "notes": "Îlot rivière Kourou (roche + bois + feuillage)",
+      "provenance": "probe"
+    },
+    {
+      "id": "carbet",
+      "name": "Riverside Carbet Hut",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 9,
+      "totalMeshes": 9,
+      "triangles": 700,
+      "notes": "Carbet bois sur pilotis (timber_structure)",
+      "provenance": "probe"
+    },
+    {
+      "id": "raft",
+      "name": "Amazon River Raft",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 4,
+      "totalMeshes": 4,
+      "triangles": 372,
+      "notes": "Radeau fluvial (floating_vessel)",
+      "provenance": "probe"
+    },
+    {
+      "id": "pirogue",
+      "name": "Amazon River Pirogue",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Instancié (partagé)",
+      "visibleMeshes": 5,
+      "totalMeshes": 5,
+      "triangles": 172,
+      "notes": "Pirogue fluviale (floating_vessel)",
+      "provenance": "probe"
+    },
+    {
+      "id": "waterfall",
+      "name": "Guiana Plateau Waterfall",
+      "category": "scenery",
+      "sector": "S3",
+      "sourceFile": "src/entities/jungleScenery.js",
+      "batching": "Décor boss unique",
+      "visibleMeshes": 6,
+      "totalMeshes": 6,
+      "triangles": 1636,
+      "notes": "Cascade plateau Guyane + shader eau",
+      "provenance": "probe"
+    },
+    {
+      "id": "gring",
+      "name": "G-Rings (Gold & Hyper)",
+      "category": "scenery",
+      "sector": "S1–S3",
+      "sourceFile": "src/entities/scenery.js",
+      "batching": "Partagé (pool 10)",
+      "visibleMeshes": 4,
+      "totalMeshes": 4,
+      "triangles": 1728,
+      "notes": "Paire anneaux standard + upgrade (2 meshes/anneau)",
+      "provenance": "probe"
+    }
+  ],
+  "camera": {
+    "bootFovDeg": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/graphics/GraphicEngine.js",
+        "line": 738,
+        "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
+      },
+      "bootFovDeg": 61.9,
+      "near": 0.3,
+      "far": 620
+    },
+    "designFocalLength": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/graphics/GraphicEngine.js",
+        "line": 739,
+        "expr": "camera.setFocalLength(20)"
+      },
+      "value": 20
+    },
+    "fovAtCruise": {
+      "value": 52.4117,
+      "unit": "deg",
+      "provenance": "probe",
+      "src": {
+        "file": "THREE.PerspectiveCamera.setFocalLength(20)"
+      }
+    },
+    "fovAtBoost": {
+      "value": 63.2025,
+      "unit": "deg",
+      "provenance": "probe"
+    },
+    "fovAtBrake": {
+      "value": 42.9841,
+      "unit": "deg",
+      "provenance": "probe"
+    },
+    "cameraRig": {
+      "followFractionX": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 338,
+          "expr": "camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56"
+        },
+        "value": 0.56
+      },
+      "followFractionY": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 339,
+          "expr": "baseFloor + 8.8 + (localY - 6.5) * 0.68"
+        },
+        "neutralAltitude": 6.5,
+        "fraction": 0.68
+      },
+      "lookFractionX": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 345,
+          "expr": "lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42"
+        },
+        "value": 0.42
+      },
+      "lookFractionY": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 346,
+          "expr": "lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55"
+        },
+        "orbitAlt": 6.5,
+        "chaseAlt": 7.4,
+        "neutralAltitude": 6.5,
+        "fraction": 0.55
+      },
+      "camZ": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 340,
+          "expr": "camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ"
+        },
+        "orbit": -12,
+        "chase": 13.5
+      },
+      "lookZ": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 348,
+          "expr": "bossLookZ = activeBoss ? clamp(activeBoss.currRootZ ?? activeBoss.root.position.z, -135, -58) : -58.0; const lookTargetZ = isOrbitBoss ? bos"
+        },
+        "orbit": -58,
+        "chase": -52
+      },
+      "omegaCam": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 341,
+          "expr": "stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt)"
+        },
+        "value": 7
+      },
+      "omegaLook": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 350,
+          "expr": "[kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring( kin.lookPos.x, kin.lookVel.x, lookTargetX, 8.5,"
+        },
+        "omega": 8.5
+      },
+      "cushionX": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 258,
+          "expr": "applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8)"
+        },
+        "vMax": 26,
+        "lo": -26,
+        "hi": 26,
+        "cushion": 2.8
+      },
+      "cushionY": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 260,
+          "expr": "applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6)"
+        },
+        "vMax": 19.5,
+        "lo": 2.2,
+        "hi": 20.5,
+        "cushion": 2.6
+      },
+      "steerLerpOmega": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 261,
+          "expr": "velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt)"
+        },
+        "value": 9.5
+      },
+      "aimClampYaw": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 276,
+          "expr": "kin.aimYaw = lerp( kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jitterYaw, -0.46, 0.46)"
+        },
+        "steerGain": 0.34,
+        "velGain": 0.004,
+        "lo": -0.46,
+        "hi": 0.46
+      },
+      "traumaMaxRad": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "line": 296,
+          "expr": "maxRad = 0.031416;"
+        },
+        "value": 0.031416
+      }
+    }
+  },
+  "stage": {
+    "corridorMinZ": {
+      "value": -310,
+      "unit": "u",
+      "provenance": "probe",
+      "src": {
+        "file": "src/entities/scenery.js",
+        "symbol": "CORRIDOR_MIN_Z"
+      }
+    },
+    "corridorMaxZ": {
+      "value": 45,
+      "unit": "u",
+      "provenance": "probe",
+      "src": {
+        "file": "src/entities/scenery.js",
+        "symbol": "CORRIDOR_MAX_Z"
+      }
+    },
+    "corridorSpan": {
+      "value": 355,
+      "unit": "u",
+      "provenance": "derived",
+      "formula": "CORRIDOR_MAX_Z - CORRIDOR_MIN_Z"
+    },
+    "waveSchedule": {
+      "firstWaveAt": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/sector.js",
+          "line": 394,
+          "expr": "t > 2.2 + state.waveCursor * 4.0"
+        },
+        "t0": 2.2,
+        "period": 4
+      },
+      "maxWaves": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/sector.js",
+          "line": 394,
+          "expr": "state.waveCursor < 11"
+        },
+        "value": 11
+      },
+      "ringAt": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/sector.js",
+          "line": 397,
+          "expr": "t > 6.5 + state.ringCursor * 8.5"
+        },
+        "t0": 6.5,
+        "period": 8.5
+      },
+      "maxRings": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/sector.js",
+          "line": 397,
+          "expr": "state.ringCursor < 5"
+        },
+        "value": 5
+      },
+      "bossApproachLead": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/sector.js",
+          "line": 402,
+          "expr": "state.phaseTimer >= state.phase1Duration - 3.0"
+        },
+        "value": 3
+      },
+      "junglePlateau": {
+        "provenance": "scan",
+        "src": {
+          "file": "src/gameplay/sector.js",
+          "line": 106,
+          "expr": "resetJungleCorridor(plateauHeight = 14.0)"
+        },
+        "value": 14
+      }
+    },
+    "enemyScreenWindow": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 1352,
+        "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
+      },
+      "zMin": -155,
+      "zMax": -2
+    },
+    "enemyScreenXAbs": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 1352,
+        "expr": "Math.abs(e.currPos.x) <= 30"
+      },
+      "value": 30
+    }
+  },
+  "hitboxes": {
+    "boltVsPlayer": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 162,
+        "expr": "enemyBoltRadius: 0.45,"
+      },
+      "value": 0.45
+    },
+    "shipVsEnemy": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 161,
+        "expr": "shipCoreRadius: 1.45,"
+      },
+      "value": 1.45
+    },
+    "shipRamDamage": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 1363,
+        "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
+      },
+      "value": 18
+    },
+    "ringCollect": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 164,
+        "expr": "ringCollectRadius: 3.6,"
+      },
+      "value": 3.6
+    },
+    "invulnAfterHit": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 1216,
+        "expr": "state.invulnTimer = 0.65;"
+      },
+      "value": 0.65
+    },
+    "boltVsEnemyMargin": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 163,
+        "expr": "playerBoltEnemyMargin: 1.15,"
+      },
+      "value": 1.15
+    },
+    "bossShieldGenRadius": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 165,
+        "expr": "bossShieldGenRadius: 4.6,"
+      },
+      "value": 4.6
+    },
+    "bossCoreRadius": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 166,
+        "expr": "bossCoreRadius: 4.8,"
+      },
+      "value": 4.8
+    },
+    "novaEnemyDamage": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 840,
+        "expr": "e.hp -= 120;"
+      },
+      "value": 120
+    },
+    "novaBossDamage": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 865,
+        "expr": "damageBossArea(55);"
+      },
+      "value": 55
+    },
+    "novaDetonationZ": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 855,
+        "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
+      },
+      "value": -42
+    },
+    "fireballLife": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/combatSystem.js",
+        "line": 228,
+        "expr": "f.life = big ? 1.15 : silent ? 0.28 : 0.65"
+      },
+      "big": 1.15,
+      "small": 0.65
+    }
+  },
+  "obstacles": {
+    "shipAirframeObb": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 51,
+        "expr": "cx: 0, cy: 0.41, cz: -0.97, hx: 3.59, hy: 0.8, hz: 2.77"
+      },
+      "cx": 0,
+      "cy": 0.41,
+      "cz": -0.97,
+      "hx": 3.59,
+      "hy": 0.8,
+      "hz": 2.77
+    },
+    "oilrigScale": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/entities/scenery.js",
+        "line": 257,
+        "expr": "rig.scale.setScalar(1.32)"
+      },
+      "value": 1.32
+    },
+    "beamRayLength": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/PhysicsEngine.js",
+        "line": 32,
+        "expr": "const BEAM_RAY_LENGTH = 160;"
+      },
+      "value": 160
+    },
+    "oilrigHitbox": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 61,
+        "expr": "oilrig: Object.freeze({ deckHalfX: 13.0, deckHalfZ: 9.5, deckHeight: 3.0, deckDamage: 16, legHalfXZ: 1.15, legDamage: 18"
+      },
+      "deckHalfX": 13,
+      "deckHalfZ": 9.5,
+      "deckHeight": 3,
+      "deckDamage": 16,
+      "legHalfXZ": 1.15,
+      "legDamage": 18
+    },
+    "bridgeHitbox": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 69,
+        "expr": "bridge: Object.freeze({ deckHalfX: 26.0, deckHeight: 1.5, deckDamage: 16, pierHalfXZ: 2.05, pierDamage: 18"
+      },
+      "deckHalfX": 26,
+      "deckHeight": 1.5,
+      "deckDamage": 16,
+      "pierHalfXZ": 2.05,
+      "pierDamage": 18
+    },
+    "junglearchHitbox": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 79,
+        "expr": "junglearch: Object.freeze({ deckHalfX: 26.0, deckHeight: 2.1, deckDamage: 16, pierHalfXZ: 2.55, pierDamage: 18"
+      },
+      "deckHalfX": 26,
+      "deckHeight": 2.1,
+      "deckDamage": 16,
+      "pierHalfXZ": 2.55,
+      "pierDamage": 18
+    }
+  },
+  "bossScans": {
+    "coreSpread": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 14,
+        "expr": "const SPREAD_ANGLES = [-0.14, 0, 0.14]"
+      },
+      "values": [
+        -0.14,
+        0,
+        0.14
+      ]
+    },
+    "beamHitRadiusSquared": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "line": 170,
+        "expr": "beamHitRadiusSqStandard: 9.0, beamHitRadiusSqSerpentine: 7.5,"
+      },
+      "standard": 9,
+      "serpentine": 7.5
+    },
+    "beamHitCooldown": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 115,
+        "expr": "b.beamHitCooldown = 0.35;"
+      },
+      "value": 0.35
+    },
+    "beamDamage": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 114,
+        "expr": "damagePlayer(16); b.beamHitCooldown"
+      },
+      "value": 16
+    },
+    "beamChargeDuration": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 342,
+        "expr": "b.beamTimer = b.isSerpentine ? boaDur : 1.55; b.beamTarget.copy"
+      },
+      "standard": 1.55
+    },
+    "beamChargeSerpentine": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 341,
+        "expr": "const boaDur = b.subPhase === 'B' ? 1.15 : 1.25;"
+      },
+      "phaseB": 1.15,
+      "phaseA": 1.25
+    },
+    "beamFireDuration": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 322,
+        "expr": "b.beamTimer = b.isSerpentine ? 1.0 : 1.05; setBeamVis(b, Boolean(b.isSerpentine), false, true);"
+      },
+      "serpentine": 1,
+      "standard": 1.05
+    },
+    "beamIdleStandard": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 94,
+        "expr": "else b.beamTimer = b.subPhase === 'B' ? 3.6 : 4.8;"
+      },
+      "phaseB": 3.6,
+      "phaseA": 4.8
+    },
+    "beamIdleSerpentine": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 93,
+        "expr": "if (b.isSerpentine) b.beamTimer = b.subPhase === 'B' ? 0.55 : 0.85;"
+      },
+      "phaseB": 0.55,
+      "phaseA": 0.85
+    },
+    "barbetteBaseCd": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 136,
+        "expr": "const baseCd = state.level >= 2 ? 1.35 : 1.85;"
+      },
+      "lvl2": 1.35,
+      "lvl1": 1.85
+    },
+    "barbetteJitter": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 137,
+        "expr": "bar.fireCooldown = baseCd + nextGameplayRandom(state) * 0.9;"
+      },
+      "value": 0.9
+    },
+    "barbetteTelegraph": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 131,
+        "expr": "bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;"
+      },
+      "value": 0.55
+    },
+    "barbetteBoltSpeed": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 140,
+        "expr": "spawnEnemyBolt(_vA, _vB, state.level >= 2 ? 60 : 54)"
+      },
+      "lvl2": 60,
+      "lvl1": 54
+    },
+    "coreFireCooldown": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 295,
+        "expr": "b.coreFireTimer = b.isAerial ? 1.2 : 1.55;"
+      },
+      "aerial": 1.2,
+      "ground": 1.55
+    },
+    "coreBoltSpeed": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 302,
+        "expr": "spawnEnemyBolt(_vA, _vC, b.isAerial ? 64 : 58"
+      },
+      "aerial": 64,
+      "ground": 58
+    },
+    "genHpByLevel": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 47,
+        "expr": "const genHp = lvl === 3 ? 105 : lvl === 2 ? 120 : 100;"
+      },
+      "lvl3": 105,
+      "lvl2": 120,
+      "lvl1": 100
+    },
+    "coreMaxHp": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/missionDirector.js",
+        "line": 219,
+        "expr": "b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
+      },
+      "lvl3": 320,
+      "lvl2": 280,
+      "lvl1": 220
+    },
+    "boaStalk": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 17,
+        "expr": "STALK: { next: 'WINDUP', dur: 1.05, enrageDur: 0.88 }"
+      },
+      "dur": 1.05,
+      "enrageDur": 0.88
+    },
+    "boaWindup": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 18,
+        "expr": "WINDUP: { next: 'LUNGE', dur: 0.72, enrageDur: 0.62 }"
+      },
+      "dur": 0.72,
+      "enrageDur": 0.62
+    },
+    "boaLunge": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 19,
+        "expr": "LUNGE: { next: 'CONSTRICT', dur: 3.4, enrageDur: 3.8 }"
+      },
+      "dur": 3.4,
+      "enrageDur": 3.8
+    },
+    "boaConstrict": {
+      "provenance": "scan",
+      "src": {
+        "file": "src/gameplay/bossSystem.js",
+        "line": 20,
+        "expr": "CONSTRICT: { next: 'STALK', dur: 3.4, enrageDur: 2.85 }"
+      },
+      "dur": 3.4,
+      "enrageDur": 2.85
+    }
+  },
+  "presets": {
+    "ULTRA": {
+      "resScale": 125,
+      "dprCap": "1.75",
+      "msaa": 4,
+      "pomMode": 1,
+      "aoMode": 2,
+      "aoIntensity": 1,
+      "staticShadowMode": 2,
+      "staticShadowStrength": 0.74,
+      "waterReflectionMode": 2,
+      "bloomStr": 0.28,
+      "bloomDiv": 2,
+      "exposure": 1,
+      "grain": 0.048,
+      "ca": 0.0012,
+      "ibl": 0.65,
+      "fpsFloor": 60,
+      "sfxReverbMix": 0.22,
+      "audioMaxVoices": 32
+    },
+    "HIGH": {
+      "resScale": 100,
+      "dprCap": "1.35",
+      "msaa": 0,
+      "pomMode": 1,
+      "aoMode": 2,
+      "aoIntensity": 1,
+      "staticShadowMode": 2,
+      "staticShadowStrength": 0.72,
+      "waterReflectionMode": 2,
+      "bloomStr": 0.26,
+      "bloomDiv": 4,
+      "exposure": 1,
+      "grain": 0.048,
+      "ca": 0.0012,
+      "ibl": 0.62,
+      "fpsFloor": 60,
+      "sfxReverbMix": 0.22,
+      "audioMaxVoices": 32
+    },
+    "BALANCED": {
+      "resScale": 90,
+      "dprCap": "1.25",
+      "msaa": 0,
+      "pomMode": 1,
+      "aoMode": 2,
+      "aoIntensity": 1,
+      "staticShadowMode": 2,
+      "staticShadowStrength": 0.72,
+      "waterReflectionMode": 1,
+      "bloomStr": 0.22,
+      "bloomDiv": 8,
+      "exposure": 1,
+      "grain": 0.04,
+      "ca": 0.001,
+      "ibl": 0.56,
+      "fpsFloor": 60,
+      "sfxReverbMix": 0.22,
+      "audioMaxVoices": 32
+    },
+    "PERFORMANCE": {
+      "resScale": 75,
+      "dprCap": "1.0",
+      "msaa": 0,
+      "pomMode": 0,
+      "aoMode": 2,
+      "aoIntensity": 1,
+      "staticShadowMode": 1,
+      "staticShadowStrength": 0.68,
+      "waterReflectionMode": 0,
+      "bloomStr": 0.16,
+      "bloomDiv": 4,
+      "exposure": 1,
+      "grain": 0.025,
+      "ca": 0.0006,
+      "ibl": 0.45,
+      "fpsFloor": 60,
+      "sfxReverbMix": 0.18,
+      "audioMaxVoices": 24
+    },
+    "MOBILE": {
+      "resScale": 65,
+      "dprCap": "1.0",
+      "msaa": 0,
+      "pomMode": 0,
+      "aoMode": 2,
+      "aoIntensity": 1,
+      "staticShadowMode": 1,
+      "staticShadowStrength": 0.68,
+      "waterReflectionMode": 0,
+      "bloomStr": 0.16,
+      "bloomDiv": 8,
+      "exposure": 1,
+      "grain": 0,
+      "ca": 0,
+      "ibl": 0.45,
+      "fpsFloor": 60,
+      "sfxReverbMix": 0,
+      "audioMaxVoices": 16
+    }
+  },
+  "simEvents": {
+    "AUDIO_INIT": 1,
+    "AUDIO_RESET_BGM": 2,
+    "AUDIO_UI_CLICK": 3,
+    "AUDIO_THRUST": 4,
+    "AUDIO_BOOST": 5,
+    "AUDIO_BRAKE": 6,
+    "AUDIO_UPDATE_BGM": 7,
+    "AUDIO_LASER": 8,
+    "AUDIO_HOMING": 9,
+    "AUDIO_ENEMY_FIRE": 10,
+    "AUDIO_EXPLOSION": 11,
+    "AUDIO_NOVA_BOMB": 12,
+    "AUDIO_DEFLECT": 13,
+    "AUDIO_DAMAGE": 14,
+    "AUDIO_HIT": 15,
+    "AUDIO_LOW_SHIELD": 16,
+    "AUDIO_LOCK_CHIRP": 17,
+    "AUDIO_RING_CHIME": 18,
+    "AUDIO_FLYBY": 19,
+    "AUDIO_FANFARE": 20,
+    "AUDIO_CROSSFADE_BGM": 21,
+    "AUDIO_STINGER": 22,
+    "AUDIO_BOSS_BEAM_CHARGE": 23,
+    "AUDIO_BOSS_BEAM_FIRE": 24,
+    "AUDIO_SILENCE_ENGINE": 25,
+    "HAPTIC_EXPLOSION": 26,
+    "HAPTIC_BOMB": 27,
+    "HAPTIC_DAMAGE": 28,
+    "HAPTIC_LOCK": 29,
+    "COMMS_PUSH": 30,
+    "EXPOSURE_PULSE": 31,
+    "FOG_NEAR": 32,
+    "DAMAGE_VIGNETTE": 33,
+    "MISSION_UI_START": 34,
+    "MISSION_UI_END": 35,
+    "TRANSITION_VEIL": 36,
+    "SECTOR_BANNER": 37,
+    "AUDIO_ROLL": 38,
+    "HAPTIC_ROLL": 39,
+    "HAPTIC_IMPACT": 40,
+    "DESATURATE": 41,
+    "AUDIO_ARMOR_RICOCHET": 42,
+    "AUDIO_PART_SHEAR": 43,
+    "AUDIO_PART_REPAIR": 44,
+    "HAPTIC_SHEAR": 45,
+    "VFX_WATER_SPLASH": 46,
+    "AUDIO_WATER_SPLASH": 47
+  },
+  "derived": {
+    "maneuverWidthU": 52,
+    "maneuverHeightU": 18.3,
+    "maneuverCenterY": 11.35,
+    "stageLengthU_nominal": 3600,
+    "dangerWeightUnit": 11,
+    "dangerWeightFormula": "w(entity) = ceil(damage / standardEnemyBoltDamage)",
+    "gridSliceDt": {
+      "value": 0.1333,
+      "provenance": "derived",
+      "formula": "8 * FIXED_DT"
+    }
+  }
+}

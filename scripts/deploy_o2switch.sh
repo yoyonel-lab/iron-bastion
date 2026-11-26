@@ -46,7 +46,7 @@ prepare_docs_bundle() {
     echo "ERROR: gitleaks binary is required before public deploy." >&2
     exit 1
   }
-  (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact .)
+  "${REPO_ROOT}/scripts/gitleaks_scan.sh" full
   node "${REPO_ROOT}/scripts/sanitize_docs.mjs" --check
   if [[ "${PREBUILT_DOCS:-0}" != "1" || ! -f "${REPO_ROOT}/docs/.vitepress/dist/index.html" ]]; then
     local sub_path="${REMOTE_PUBLIC_HTML#public_html/}"
@@ -55,18 +55,26 @@ prepare_docs_bundle() {
     local docs_base="${DOCS_BASE:-/${sub_path}/docs/}"
     DOCS_BASE="${docs_base}" "${REPO_ROOT}/node_modules/.bin/vitepress" build "${REPO_ROOT}/docs"
   fi
-  (cd "${REPO_ROOT}" && gitleaks dir --config .gitleaks.toml --no-banner --redact docs/.vitepress/dist)
+  "${REPO_ROOT}/scripts/gitleaks_scan.sh" dist
 }
 
 verify_remote_http() {
   [[ -n "${O2SWITCH_URL}" ]] || return 0
-  local code_html code_js code_css code_docs
+  local code_html code_js code_css code_replay code_docs code_api code_src code_mig code_runner
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
   code_js="$(curl_http_code "${O2SWITCH_URL}src/main.js")"
   code_css="$(curl_http_code "${O2SWITCH_URL}styles/main.css")"
+  code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.replay.json")"
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, main.js=${code_js}, main.css=${code_css}, docs=${code_docs})"
-  [[ "${code_html}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_docs}" == "200" ]]
+  code_api="$(curl_http_code "${O2SWITCH_URL}api/telemetry.php")"
+  code_src="$(curl_http_code "${O2SWITCH_URL}api/src/db.php")"
+  code_mig="$(curl_http_code "${O2SWITCH_URL}api/migrations/001_initial_schema.sql")"
+  code_runner="$(curl_http_code "${O2SWITCH_URL}api/migrate.php")"
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, docs=${code_docs}, api=${code_api}, src=${code_src}, mig=${code_mig}, runner=${code_runner})"
+  [[ "${code_html}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_docs}" == "200" ]] || return 1
+  if [[ "${ACTION}" != "rollback" && -f "${REPO_ROOT}/api/telemetry.php" ]]; then
+    [[ "${code_api}" == "405" && "${code_src}" == "403" && "${code_mig}" == "403" && "${code_runner}" == "403" ]] || return 1
+  fi
 }
 
 sync_release_bundle() {
@@ -75,6 +83,11 @@ sync_release_bundle() {
   rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
     --include="/index.html" \
     --include="/.htaccess" \
+    --include="/api/" \
+    --include="/api/**" \
+    --include="/replays/" \
+    --include="/replays/*.replay.json" \
+    --include="/replays/*.trace.json" \
     --include="/styles/" \
     --include="/styles/**" \
     --include="/src/" \
@@ -94,7 +107,7 @@ case "${ACTION}" in
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       ls -ld $(printf '%q' "${REMOTE_PUBLIC_HTML}") 2>/dev/null || echo 'Not deployed yet'
-      ls -1t $(printf '%q' "${REMOTE_RELEASES_DIR}") 2>/dev/null | head -n 5 || true
+      ls -1r $(printf '%q' "${REMOTE_RELEASES_DIR}") 2>/dev/null | head -n 5 || true
     "
     if [[ -n "${O2SWITCH_URL}" ]]; then
       echo "HTTP ${O2SWITCH_URL} -> $(curl_http_code "${O2SWITCH_URL}")"
@@ -118,14 +131,20 @@ case "${ACTION}" in
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
+      if [ -f $(printf '%q' "${RELEASE_DIR}/api/migrate.php") ]; then
+        php $(printf '%q' "${RELEASE_DIR}/api/migrate.php") up
+      fi
       TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
       RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
       if [ -d \"\${TARGET}\" ] && [ ! -L \"\${TARGET}\" ]; then
         mv \"\${TARGET}\" \"\${TARGET}.pre-atomic-${TS}\"
       fi
+      touch \"\${RELEASES}/${TS}\"
       ln -sfn $(printf '%q' "${REL_BASE}/${TS}") \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
-      ls -1dt \"\${RELEASES}\"/* 2>/dev/null | tail -n +$((KEEP_RELEASES + 1)) | xargs -r rm -rf
+      # Reload LiteSpeed lsphp workers so PHP OPcache picks up the new symlink target immediately
+      pkill -TERM -u \"\${USER}\" -x lsphp >/dev/null 2>&1 || true
+      (ls -1dr \"\${RELEASES}\"/* 2>/dev/null | grep -vxF \"\${RELEASES}/${TS}\" || true) | tail -n +${KEEP_RELEASES} | xargs -r rm -rf
     "
     verify_remote_http
     ;;
@@ -138,13 +157,14 @@ case "${ACTION}" in
       TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
       RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
       CURR=\$(basename \"\$(readlink -f \"\${TARGET}\")\")
-      PREV=\$(ls -1t \"\${RELEASES}\" | grep -vxF \"\${CURR}\" | head -n 1)
+      PREV=\$(ls -1r \"\${RELEASES}\" | grep -vxF \"\${CURR}\" | head -n 1 || true)
       if [ -z \"\${PREV}\" ]; then
         echo 'ERROR: No previous release available for rollback.' >&2
         exit 1
       fi
       ln -sfn \"${REL_BASE}/\${PREV}\" \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
+      pkill -TERM -u \"\${USER}\" -x lsphp >/dev/null 2>&1 || true
       echo \"Rolled back \${CURR} -> \${PREV}\"
     "
     verify_remote_http

@@ -53,11 +53,13 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
     }
   );
   const comms = { pushComms: (...args) => log.push(['comms.pushComms', ...args]) };
+  const desats = [];
   const consumer = createOutboxConsumer({
     sound,
     comms,
     haptics,
     onExposurePulse: (d) => pulses.push(d),
+    onDesaturate: (d) => desats.push(d),
     onFogNear: (n) => fogs.push(n),
   });
 
@@ -87,15 +89,22 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   ob.emit(SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE);
   ob.emit(SIM_EVENT.AUDIO_BOSS_BEAM_FIRE);
   ob.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
+  ob.emit(SIM_EVENT.AUDIO_PART_SHEAR, -0.72, 1);
+  ob.emit(SIM_EVENT.AUDIO_PART_REPAIR);
   ob.emit(SIM_EVENT.HAPTIC_EXPLOSION);
   ob.emit(SIM_EVENT.HAPTIC_BOMB);
   ob.emit(SIM_EVENT.HAPTIC_DAMAGE);
+  ob.emit(SIM_EVENT.HAPTIC_IMPACT);
+  ob.emit(SIM_EVENT.HAPTIC_SHEAR);
   ob.emit(SIM_EVENT.HAPTIC_LOCK);
   ob.emit(SIM_EVENT.COMMS_PUSH, 360, 4.0, 0, 0, 'FOX', 'Copy', '#fff');
   ob.emit(SIM_EVENT.EXPOSURE_PULSE, 0.45);
+  ob.emit(SIM_EVENT.DESATURATE, 0.56);
   ob.emit(SIM_EVENT.FOG_NEAR, 64);
   ob.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
   ob.emit(SIM_EVENT.MISSION_UI_START);
+  consumer.flush(ob);
+  assert.equal(document.getElementById('hud').classList.contains('visible'), true);
   ob.emit(SIM_EVENT.MISSION_UI_END, 1, 0, 1200, 3);
   ob.emit(SIM_EVENT.MISSION_UI_END, 0, 2, 500, 2);
   ob.emit(SIM_EVENT.TRANSITION_VEIL, 0.6, 0, 0, 0, '#050a12');
@@ -104,11 +113,13 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   ob.emit(SIM_EVENT.SECTOR_BANNER, 0);
   consumer.flush(ob);
 
-  assert.equal(log.length, 30);
+  assert.equal(log.length, 34);
   assert.deepEqual(pulses, [0.45]);
+  assert.deepEqual(desats, [0.56]);
   assert.deepEqual(fogs, [64]);
-  assert.equal(document.getElementById('hud').classList.contains('visible'), true);
+  assert.equal(document.getElementById('hud').classList.contains('visible'), false);
   assert.equal(document.getElementById('end-screen').classList.contains('active'), true);
+  assert.equal(document.getElementById('end-screen').classList.contains('defeat'), true);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);
   // Unknown event & null doc branches fail cleanly
   const noopConsumer = createOutboxConsumer({ doc: null });
@@ -119,7 +130,7 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   noopConsumer.flush(null);
 });
 
-test('createDebugApi freezes contract, wraps simulation commands with outbox flush, and exposes stages', () => {
+test('createDebugApi freezes contract, wraps simulation commands with outbox flush, and exposes stages', async () => {
   const simCalls = [];
   let flushes = 0;
   const sim = {
@@ -131,9 +142,10 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     skipTransition: () => simCalls.push('skipTransition'),
     triggerNovaBomb: () => simCalls.push('triggerNovaBomb'),
     stepPhysics: (dt) => simCalls.push(['stepPhysics', dt]),
+    fsm: { getHistory: () => [{ from: 'TITLE', to: 'STAGE_INTRO' }] },
   };
   const api = createDebugApi({
-    state: {},
+    state: { fsm: { current: 'STAGE_INTRO' } },
     kin: {},
     arwing: {},
     boss: {},
@@ -148,6 +160,12 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     settings: {},
     postfx: {},
     renderer: { info: { render: { calls: 42 }, memory: { geometries: 12, textures: 4 } } },
+    setAoDebug: () => simCalls.push('setAoDebug'),
+    getAoStats: () => ({ bake: { vertsBaked: 10 } }),
+    setShadowDebug: () => simCalls.push('setShadowDebug'),
+    getStaticShadowStats: () => ({ bakesTotal: 1 }),
+    setWaterReflDebug: () => simCalls.push('setWaterReflDebug'),
+    getWaterReflectionStats: () => ({ mode: 3, planarActive: true }),
     sound: {},
     touch: {},
     gamepad: {},
@@ -155,15 +173,34 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     sim,
     photo: { togglePhotoMode() {} },
     uiPanelRef: { applySettingsToEngine() {}, toggleProfiler() {}, toggleSettings() {} },
-    getLoopRef: () => ({ getStats: () => ({ frameCount: 7 }) }),
+    getLoopRef: () => ({
+      getStats: () => ({ frameCount: 7 }),
+      stepDeterministicFrame: (n) => simCalls.push(['stepDet', n]),
+      stop: () => simCalls.push('stopLoop'),
+      start: () => simCalls.push('startLoop'),
+    }),
+    replay: {
+      loadReplay: () => ({ ok: true }),
+      loadReplayFromUrl: () => Promise.resolve({ ok: true }),
+      stopReplay: () => simCalls.push('stopReplay'),
+      getStatus: () => ({ active: false }),
+    },
     flushOutbox: () => flushes++,
   });
 
   assert.equal(Object.isFrozen(api), true);
+  assert.equal(api.getFsmState(), 'STAGE_INTRO');
+  assert.equal(api.getFsmHistory().length, 1);
   assert.equal(api.getBenchmarkStages().length, 6);
   assert.equal(api.getDrawCalls(), 42);
   assert.deepEqual(api.getLoopStats(), { frameCount: 7 });
   assert.equal(api.getMemoryInfo().geometries, 12);
+  assert.deepEqual(api.getAoStats(), { bake: { vertsBaked: 10 } });
+  api.setAoDebug(true);
+  assert.deepEqual(api.getStaticShadowStats(), { bakesTotal: 1 });
+  api.setShadowDebug(true);
+  assert.deepEqual(api.getWaterReflectionStats(), { mode: 3, planarActive: true });
+  api.setWaterReflDebug(true);
 
   api.startMission(false);
   api.enterLevel2();
@@ -173,6 +210,59 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.skipTransition();
   api.triggerNovaBomb();
   api.stepPhysics(1 / 60);
-  assert.equal(simCalls.length, 8);
+  assert.deepEqual(api.loadReplay({}), { ok: true });
+  assert.ok(api.loadReplayFromUrl('replays/sector1.replay.json'));
+  api.stopReplay();
+  assert.deepEqual(api.getReplayStatus(), { active: false });
+  api.stepDeterministicFrame(2, false);
+  api.stopLoop();
+  api.startLoop();
+  assert.equal(simCalls.length, 15);
   assert.equal(flushes, 8);
+
+  const bareApi = createDebugApi({
+    state: {},
+    arenas: { allEnemySlots: [] },
+    renderer: { info: {} },
+    photo: {},
+    uiPanelRef: {},
+    getLoopRef: () => ({}),
+    sim,
+  });
+  assert.equal(bareApi.getAoStats(), null);
+  assert.equal(bareApi.getStaticShadowStats(), null);
+  assert.equal(bareApi.debugClock, null);
+  assert.equal(bareApi.shadowDebugger, null);
+  assert.equal(bareApi.shadowInspector, null);
+  assert.equal(bareApi.st4dDebug, null);
+  assert.equal(bareApi.auditVram(), null);
+  assert.equal(await bareApi.ensureVramAudit(), null);
+  assert.equal(await bareApi.ensureShadowTools(), true);
+  bareApi.setShadowDebug(false);
+  assert.equal(bareApi.getWaterReflectionStats(), null);
+  bareApi.setWaterReflDebug(false);
+
+  const lazyApi = createDebugApi({
+    state: {},
+    arenas: { allEnemySlots: [] },
+    renderer: { info: {} },
+    photo: {},
+    uiPanelRef: {},
+    getLoopRef: () => ({}),
+    sim,
+    getDebugClock: () => ({ id: 'clk' }),
+    getShadowDebugger: () => ({ id: 'sdbg' }),
+    getShadowInspector: () => ({ id: 'sinsp' }),
+    getSt4dDebug: () => ({ id: 'st4d' }),
+    auditVram: () => ({ totalMB: 12 }),
+    ensureVramAudit: async () => ({ totalMB: 12 }),
+    ensureShadowTools: async () => ({ ok: true }),
+  });
+  assert.deepEqual(lazyApi.debugClock, { id: 'clk' });
+  assert.deepEqual(lazyApi.shadowDebugger, { id: 'sdbg' });
+  assert.deepEqual(lazyApi.shadowInspector, { id: 'sinsp' });
+  assert.deepEqual(lazyApi.st4dDebug, { id: 'st4d' });
+  assert.deepEqual(lazyApi.auditVram(), { totalMB: 12 });
+  assert.deepEqual(await lazyApi.ensureVramAudit(), { totalMB: 12 });
+  assert.deepEqual(await lazyApi.ensureShadowTools(), { ok: true });
 });

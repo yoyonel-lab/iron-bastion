@@ -1,61 +1,39 @@
 # Référence : Presets, Capacités & Spécifications
 
-Valeurs normatives extraites des modules sources (`src/core/settings.js`, `src/core/arena.js`, `src/audio/`, `src/entities/`).
+Valeurs normatives **générées automatiquement** depuis les modules sources (`src/core/settings.js`, `src/entities/worldArenas.js`, `src/audio/`, `src/entities/`) via `task st4d:sync` → `docs/data/st4d.constants.json` et verrouillées contre tout drift en CI (`tests/st4d.test.mjs` + `tests/docDrift.test.mjs`).
 
 ## 1. Presets Graphiques & Audio (`src/core/settings.js`)
 
-| Paramètre | `MOBILE` (auto tactile) | `PERFORMANCE` | `BALANCED` | `HIGH` (défaut desktop) | `ULTRA` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `resScale` (%) | `65` | `75` | `90` | `100` | `125` |
-| `dprCap` | `'1.0'` | `'1.0'` | `'1.25'` | `'1.35'` | `'1.75'` |
-| `msaa` | `0` | `0` | `0` | `0` | `4` |
-| `pomMode` (Relief `6+1`) | `0` | `0` | `1` | `1` | `1` |
-| `bloomStr` / `bloomDiv` | `0.16` / `8` | `0.16` / `4` | `0.22` / **`8`** | `0.26` / `4` | `0.28` / `2` |
-| `grain` / `ca` | `0` / `0` | `0.025` / `0.0006` | `0.04` / `0.001` | `0.048` / `0.0012` | `0.048` / `0.0012` |
-| `ibl` | `0.45` | `0.45` | `0.56` | `0.62` | `0.65` |
-| `fpsFloor` (scaler dynamique) | `60` | `60` | `60` | `60` | `60` |
-| `sfxReverbMix` | `0` | `0.18` | `0.22` | `0.22` | `0.22` |
-| `audioMaxVoices` | `16` | `24` | `32` | `32` | `32` |
+<ReferenceSpecsTables section="presets" />
 
-*(Sur PC non tactile en `HIGH`/`ULTRA`, les ombres directionnelles `sunLight` et `anisotropy = 8` sont activées.)*
+*(Sur PC non tactile en `HIGH`/`ULTRA`, `anisotropy = 8` est activée ; le `renderer.shadowMap` natif est désactivé sur tous les presets (`shouldEnableShadows() === false`) au profit des [Ombres Portées Statiques, Boss Low-Poly & Light Frustum Optimization](../explanation/static-shadows.md) en `RedFormat` + Depth Clamping + 2D OBB — `staticShadowMode = 1` Fast 1-tap `1.5 Mo` en `MOBILE`/`PERFORMANCE`, `2` Stratified Vogel/Poisson IGN + PCF adaptatif `> 125 m` `3.0–10.0 Mo` en `BALANCED`/`HIGH`/`ULTRA`, inspectables via `?shadowDebug=1` et `F6` `?shadowInspector=1`. L'Arwing MK-IV utilise l'ombre de proximité **L3 Contact AO** à `0` DC shadow map. Les [Réflexions Eau Planaires](../explanation/hydrodynamique-eau-sillages-splashes.md) s'adaptent via `waterReflectionMode` (`0` Off en `MOBILE`/`PERFORMANCE`, `1` Half-Rate `256×144` en `BALANCED`, `2` Full-Rate `320×180`/`384×216` en `HIGH`/`ULTRA`, inspectables via `?waterReflDebug=1` et `?waterPenDebug=1`, commutable dans `F3` et télémétré dans le Profiler `F2`). L'Ambient Occlusion hybride 3 couches — `aoMode = 2` Full, `aoIntensity = 1.0` — reste active par défaut sur les 5 presets via `?aoDebug=1`, et la gouvernance VRAM est verrouillée en CI par `task audit:vram` (`MOBILE 30.43 Mo` → `ULTRA 123.10 Mo`, `0` warning de gaspillage).)*
 
-## 2. Pools & Batching (`src/core/arena.js`)
+## 2. Pools & Batching (`src/entities/worldArenas.js` + `src/core/arena.js`)
 
-| Pool / Ressource | Capacité | Batching GPU / Source |
+<ReferenceSpecsTables section="pools" />
+
+### Silhouette HUD Intégrité Cellule (0-Reflow)
+
+Le panneau supérieur gauche intègre une silhouette vectorielle SVG 7 zones (`#airframe-svg` : `core`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`) et un badge `#airframe-status` mis à jour exclusivement par commutation de classes CSS via `domCache` (`src/ui/hud.js`) afin de garantir **0 reflow Blink** en vol :
+
+| Classe CSS | Seuil | Visuel |
 | :--- | :--- | :--- |
-| Projectiles (`projectilePool`) | `180` | 4 `THREE.InstancedMesh` (`single`, `hyper`, `homing`, `enemy`), upload `addUpdateRange` |
-| Ennemis (`enemyPools`) | `52` (`14 xfoil`, `6 skimmer`, `4 frigate`, `8 crawler`, `6 gunship`, `14 interceptor`) | Géométries pré-fusionnées par matériau + `freezeStaticMatrices` |
-| G-Rings (`ringPools`) | `10` (`5 standard`, `5 upgrade`) | Géométries/matériaux partagés + `freezeStaticMatrices` |
-| Fireballs (`fireballPool`) | `40` (jusqu'à `7` puffs/slot) | 3 `THREE.InstancedMesh` (`fbCore`, `fbShock`, `fbPuff`) |
+| `.af-intact` | `HP >= 65%` | Cyan translucide (`#57e6ff`) |
+| `.af-worn` | `30% <= HP < 65%` | Ambre (`#ffbe4d`) |
+| `.af-crit` | `HP < 30%` | Rouge critique (`#ff4c65`) |
+| `.af-lost` | Pièce arrachée | Contour fantôme pointillé rouge (`stroke-dasharray: 2.5 2`) |
 
 ## 3. Partitions MIDI (`SoundEngine`)
 
-| Secteur / Phase | Constante | BPM | PPQ | Pistes | Source |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Sector 01 — Corridor | `PHASE1_BGM_SCORE` | `162` | `256` | `9` | [src/audio/phase1BgmData.js](../../src/audio/phase1BgmData.js) |
-| Sector 01 — Boss *Iron Bastion* | `BOSS_BGM_SCORE` | `160` | `192` | `7` | [src/audio/bossBgmData.js](../../src/audio/bossBgmData.js) |
-| Sector 02 — Corridor *Red Canyon* | `LEVEL2_BGM_SCORE` | `128` | `120` | `8` | [src/audio/level2BgmData.js](../../src/audio/level2BgmData.js) |
-| Sector 02 — Boss *Canyon Goliath* | `BOSS2_BGM_SCORE` | `88` | `120` | `7` | [src/audio/level2BgmData.js](../../src/audio/level2BgmData.js) |
-| Sector 03 — Corridor *Guiana Amazon* | `LEVEL3_BGM_SCORE` | `116` | `120` | `7` | [src/audio/level3BgmData.js](../../src/audio/level3BgmData.js) |
-| Sector 03 — Boss *Mecha-Boa* | `BOSS3_BGM_SCORE` | `152` | `120` | `7` | [src/audio/level3BgmData.js](../../src/audio/level3BgmData.js) |
+<ReferenceSpecsTables section="bgm" />
 
-## 4. Catalogue des Vaisseaux, Bosses & Décors (23 modèles)
+## 4. Catalogue des Modèles 3D — Vaisseaux, Bosses & Décors (29 modèles)
 
-| Modèle | Module source | Meshes (draw calls) | Notes géométriques |
-| :--- | :--- | :--- | :--- |
-| **Arwing MK-IV** | `src/entities/ArwingRig.js` | `15` (fusionné depuis `36`) | G-Diffuser `buildLoftedHull` (`12.6°`), verrière `MeshPhysicalMaterial`, tuyère octogonale |
-| **Venom X-Foil** | `src/entities/enemies.js` | `3` (fusionné depuis `17`) | 4 ailes en X + membranes cyan/violet |
-| **Crimson Spire Frigate** | `src/entities/enemies.js` | `3` | Frégate lourde à double flèche + nacelles |
-| **Hydro-Skimmer** | `src/entities/enemies.js` | `3` | Catamaran rasant la surface de l'eau |
-| **Canyon Interceptor** | `src/entities/enemies.js` | `3` (fusionné depuis `6`) | Chasseur léger à flèche inversée |
-| **River Crawler** | `src/entities/enemies.js` | `4` | Barge amphibie + tourelle double canon |
-| **Canyon Gunship** | `src/entities/enemies.js` | `4` (fusionné depuis `9`) | Canonnière bimoteur à rotors animés |
-| **Jungle Canopy Wasp** | `src/entities/enemies.js` | `3` | Intercepteur émeraude/or double paire d'ailes |
-| **River Piranha Skimmer** | `src/entities/enemies.js` | `3` | Hydroglisseur blindé Guyane |
-| **Cayman Canopy Gunship** | `src/entities/enemies.js` | `4` | Canonnière lourde vert olive double canon |
-| **Iron Bastion Boss** | `src/entities/IronBastionBoss.js` | `24` (fusionné depuis `31`) | 3 dômes Fresnel + 4 barbettes + volets blindés |
-| **Canyon Goliath Boss** | `src/entities/CanyonGoliathBoss.js` | `28` (fusionné depuis `43`) | 4 nacelles + 4 lames + canon plasma central |
-| **Mecha-Boa Boss** | `src/entities/AmazonBoaBoss.js` | Multi-segments (`16`) | Écailles `boaScaleMap` POM + 4 réacteurs + 4 tourelles venin |
-| **Décors & G-Rings (10)** | `scenery.js` / `canyonScenery.js` / `jungleScenery.js` | Fusionnés / partagés | Oil Rig (`9` meshes), Radar Bastion, Red Canyon Bridge/Butte, Plateau/Cascade Amazonie, îlots, arches, G-Rings Gold & Hyper |
+- **Draw calls (intact)** : nombre réel de `THREE.Mesh` visibles envoyés au GPU pour **1 instance intacte** au repos.
+- **Meshes arbre** : nombre total de `THREE.Mesh` dans la hiérarchie (inclut les sous-meshes cachés par défaut : moignons de fracture `fractureStubs`, faisceaux boss, effets conditionnels).
+- **Fusionné (`aPartId`)** : plusieurs sous-pièces statiques concaténées en un seul `BufferGeometry` (`mergeStaticGeometry` dans `src/entities/loft.js`) pour minimiser les draw calls tout en permettant le masquage/démembrement GPU par pièce.
+- **Instancié (partagé)** : une seule géométrie + matériau réutilisée par toutes les occurrences du couloir via `THREE.InstancedMesh` (`src/entities/sceneryLod.js`) — toutes les copies d'une classe coûtent 1 seul draw call par sous-pièce.
 
-> Pour manipuler ces 23 modèles en WebGL2 temps réel, rendez-vous dans le [Labo Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md).
+<ReferenceSpecsTables section="models" />
+
+> Pour manipuler ces 29 modèles en WebGL2 temps réel (hitboxes SSOT, démembrement, défragmentation 3D), rendez-vous dans le [Labo Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md).

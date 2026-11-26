@@ -1,4 +1,5 @@
 import { NOOP_HAPTICS } from './haptics.js';
+import { getStateCaps } from '../core/gameFsm.js';
 
 /**
  * Input-source agnostic gameplay actions shared by keyboard, mouse, touch and gamepad.
@@ -6,22 +7,52 @@ import { NOOP_HAPTICS } from './haptics.js';
  */
 
 export const ROLL_BUFFER_SEC = 0.12;
+export const ROLL_DOUBLE_TAP_WINDOW_SEC = 0.28;
+
+function resolveRollDir(codeOrDir) {
+  if (typeof codeOrDir === 'number') return codeOrDir >= 0 ? 1 : -1;
+  return codeOrDir === 'KeyQ' ? 1 : -1;
+}
 
 export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTICS) {
-  if (state.simPaused || !state.started || state.ended) return;
-  const dir = code === 'KeyQ' ? 1 : -1;
+  if (!getStateCaps(state.fsm.current).canRoll) return;
+  const dir = resolveRollDir(code);
   if (state.rollTimer > 0 || state.rollCooldown > 0) {
     state.rollBufferTimer = ROLL_BUFFER_SEC;
     state.rollBufferDir = dir;
     return;
   }
+  const perf = state.shipDamage?.perf;
+  const rollDuration = perf?.rollDuration ?? 0.42;
+  const rollCooldown = perf?.rollCooldown ?? 0.14;
+  const rollImpulse = perf?.rollImpulse ?? 14.5;
   state.rollBufferTimer = 0;
   state.rollDir = dir;
-  state.rollTimer = 0.42;
-  state.rollCooldown = 0.14;
-  kin.shipVel.x += -state.rollDir * 14.5;
+  state.rollDuration = rollDuration;
+  state.rollTimer = rollDuration;
+  state.rollCooldown = rollCooldown;
+  kin.shipVel.x += -state.rollDir * rollImpulse;
   sound.playBarrelRoll();
   haptics.roll();
+}
+
+/**
+ * Handles a fresh (non-repeat) wing-bank press (`KeyQ`/`LB` = left `+1`, `KeyE`/`RB` = right `-1`).
+ * Single tap arms the double-tap window while the held key tilts the wings; a second tap in the
+ * same direction within `ROLL_DOUBLE_TAP_WINDOW_SEC` fires a Barrel Roll.
+ */
+export function pressBankButton(codeOrDir, state, kin, sound, haptics = NOOP_HAPTICS) {
+  if (!getStateCaps(state.fsm.current).canRoll) return false;
+  const dir = resolveRollDir(codeOrDir);
+  if (state.bankTapTimer > 0 && state.bankTapDir === dir) {
+    state.bankTapTimer = 0;
+    state.bankTapDir = 0;
+    triggerBarrelRoll(dir, state, kin, sound, haptics);
+    return true;
+  }
+  state.bankTapDir = dir;
+  state.bankTapTimer = ROLL_DOUBLE_TAP_WINDOW_SEC;
+  return false;
 }
 
 export function beginLock(state) {
@@ -31,7 +62,7 @@ export function beginLock(state) {
 
 export function releaseHomingLock(state, sim) {
   const tgt = state.lockedTarget;
-  if (tgt && tgt.alive && (tgt.genId || 0) === state.lockedTargetGen) {
+  if (getStateCaps(state.fsm.current).canLock && tgt && tgt.alive && (tgt.genId || 0) === state.lockedTargetGen) {
     sim.spawnHomingBolt(tgt);
   }
   state.rmbHeld = false;

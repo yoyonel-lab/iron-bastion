@@ -19,7 +19,7 @@ Toutes les entités dynamiques et vecteurs temporaires sont pré-alloués au dé
 Sur GPU mobile comme sur WebGL2 desktop, soumettre des dizaines de petits maillages coûte bien plus cher en CPU (`RenderSubmit`) que le tracé des triangles eux-mêmes :
 
 - **`mergeStaticParts` & `freezeStaticMatrices`** ([src/entities/loft.js](../../src/entities/loft.js)) : fusionne au chargement les sous-maillages partageant un même matériau et fige `matrixAutoUpdate = false` (Arwing `36 → 15/12` meshes, Venom X-Foil `17 → 3`, Offshore Oil Rig `26 → 9`).
-- **Projectiles & Fireballs instanciés** : jusqu'à `180` projectiles rendus en **4 `InstancedMesh` max** avec upload partiel (`addUpdateRange(0, count * 16)`), et explosions via `fbInsts` (`3` `InstancedMesh`).
+- **Projectiles, Fireballs & VFX Eau instanciés** : jusqu'à `180` projectiles rendus en **4 `InstancedMesh` max** avec upload partiel (`addUpdateRange(0, count * 16)`), explosions via `fbInsts` (`3` `InstancedMesh`), et VFX hydrodynamiques pré-alloués dans [src/graphics/waterVfx.js](../../src/graphics/waterVfx.js) (`96` slots embruns billboards + ruban V-wake Arwing + `24` slots sillages ennemis horizontaux `enemyWakeInst` + `24` slots gerbes verticales / anneaux d'écume d'impact, `0` draw call au repos et zéro allocation/frame).
 - **Pré-compilation shaders** : `precompileSceneShaders` (`renderer.compile`) compile les programmes des boss dès le chargement pour supprimer le gel `1000 ms` à l'approche du secteur boss.
 
 ## 3. Machine à États `LIFE_STATE` & Culling
@@ -38,3 +38,23 @@ stateDiagram-v2
 
 - **Ennemis** : visibles uniquement pour `z ∈ [-155, -2]` ; libérés dès destruction (`hp <= 0`) ou dépassement caméra (`z > 14`).
 - **Décors** (`sceneryList`, `canyonSceneryList`, `jungleSceneryList`) : recyclage spatial continu sur le corridor et culling strict hors `z ∈ [-255, 16]` (couloir) ou `z ∈ [-180, 14]` (arène boss).
+
+## 4. Gouvernance GPU/VRAM & Verrou anti-gaspillage (`vramAudit.js`)
+
+Au-delà des pools CPU/JS, chaque `WebGLRenderTarget`, `Texture` et `BufferGeometry` alloué sur GPU est audité automatiquement par [src/graphics/vramAudit.js](../../src/graphics/vramAudit.js), verrouillé en CI par [tests/vram_budget.test.mjs](../../tests/vram_budget.test.mjs) (`task test:unit`) + la sonde live `task audit:vram` ([scripts/audit_vram.mjs](../../scripts/audit_vram.mjs)), et exposé en temps réel dans le **Hardware Profiler `F2`** (`GPU VRAM Est.`) :
+
+- **7 anti-patterns bloqués en dur (CI rouge dès le moindre octet gaspillé)** :
+  1. `DEPTH_ONLY_RT_RGBA` : toute cible profondeur (`shadow_static`, `shadow_boss`, `debug_scene_depth`) doit utiliser `THREE.RedFormat` (`1 o/px`) au lieu de `RGBAFormat` (`4 o/px`).
+  2. `UNUSED_RT_DEPTH_BUFFER` : toute passe 2D plein écran (`hdr_pingpong`, 11 cibles `UnrealBloomPass`, pyramide Min/Max) doit avoir `depthBuffer: false` (`-3.8 à -8.8 Mo` VRAM économisés dans [src/graphics/postfx.js](../../src/graphics/postfx.js)).
+  3. `UNUSED_RT_STENCIL_BUFFER` : `stencilBuffer: false` sur toutes les cibles sans masque stencil.
+  4. `OVERPROVISIONED_RT_CHANNELS` : la pyramide Min/Max `F6` doit utiliser `THREE.RGFormat` (`RG16F`, `4 o/px`) au lieu de `RGBA16F` (`8 o/px`).
+  5. `SHADOW_GEO_EXTRA_ATTRS` : les géométries des scènes d'ombres (`shadowScene`, `bossScene`) doivent être strictement `position`-only (aucun `normal`, `uv`, `color`).
+  6. `EAGER_DEBUG_ALLOC` : `F6` fermé = **`0` allocation GPU** (`texLeak = 0`, `geoLeak = 0` vérifiés sur 5 cycles ouverture/fermeture).
+  7. `ZERO_SIZE_RT` : aucune cible dégénérée `0×0`.
+
+| Preset (`1280×720`) | VRAM Mesurée (`task audit:vram`) | Plafond CI | RenderTargets | Textures / Géo | Gaspillage / Alertes |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`MOBILE`** | **`34.23 Mo`** | `<= 42 Mo` | `9.11 Mo` (`4` RTs) | `16.85 Mo` / `8.26 Mo` | **`0 Ko` / `0`** |
+| **`BALANCED`** | **`42.54 Mo`** | `<= 55 Mo` | `17.43 Mo` (`4` RTs) | `16.85 Mo` / `8.26 Mo` | **`0 Ko` / `0`** |
+| **`HIGH`** | **`53.85 Mo`** | `<= 72 Mo` | `28.73 Mo` (`15` RTs) | `16.85 Mo` / `8.26 Mo` | **`0 Ko` / `0`** |
+| **`ULTRA`** | **`126.28 Mo`** | `<= 130 Mo` | `101.16 Mo` (`15` RTs) | `16.85 Mo` / `8.26 Mo` | **`0 Ko` / `0`** |

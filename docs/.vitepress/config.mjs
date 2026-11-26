@@ -8,6 +8,9 @@ export default withMermaid(
     title: 'IRON BASTION',
     description: 'Documentation technique du rail-shooter WebGL2 Three.js & WebAudio procédural',
     cleanUrls: true,
+    markdown: {
+      math: true,
+    },
     head: [
       [
         'link',
@@ -19,6 +22,9 @@ export default withMermaid(
       ],
     ],
     vite: {
+      build: {
+        chunkSizeWarningLimit: 1600,
+      },
       optimizeDeps: {
         include: ['mermaid', 'elkjs/lib/elk.bundled.js', 'dayjs', 'three', 'three/addons/controls/OrbitControls.js'],
       },
@@ -46,6 +52,7 @@ export default withMermaid(
           items: [
             { text: 'Contrôles, Tactile & Manette', link: '/how-to/controles-et-entrees' },
             { text: 'Profiler, QA & Déploiement', link: '/how-to/profiler-en-local' },
+            { text: 'Capture OBS & Upload YouTube', link: '/how-to/capture-obs-et-upload-youtube' },
             { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
           ],
         },
@@ -61,17 +68,31 @@ export default withMermaid(
           text: 'Explications (Architecture)',
           items: [
             { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
+            { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
+            { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
+            { text: 'Cache Texture GPU & Méthodologie Bench', link: '/explanation/gpu-cache-texture-et-methodologie-bench' },
+            { text: 'Eau, Sillages & Éclaboussures', link: '/explanation/hydrodynamique-eau-sillages-splashes' },
+            { text: 'Contact-Hardening & Contact Eau (A/B)', link: '/explanation/reflexions-eau-clapotis-contact' },
+            { text: 'Optimisation Réflexions Eau S3 (A/B)', link: '/explanation/reflexions-eau-s3-optimisation' },
             { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
             { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },
+            { text: 'Cartographie ST4D (Ω)', link: '/explanation/cartographie-spatiotemporelle' },
+            { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
+            { text: 'Machine à États (FSM SSOT)', link: '/explanation/machine-a-etats-fsm' },
+            { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
+            { text: 'Pilote Humain & Solveur IA', link: '/explanation/pilote-humain-et-solveur' },
+            { text: 'Replays 100 % & Démarrage', link: '/explanation/replays-et-demarrage-progressif' },
+            { text: 'OBS, Encodage & YouTube', link: '/explanation/encodage-video-obs-et-youtube' },
           ],
         },
         {
           text: 'Labo 3D & Audio Interactif',
           items: [
-            { text: 'Inspecteur 23 Modèles 3D', link: '/labo/inspecteur-arwing-et-modeles' },
+            { text: 'Inspecteur 29 Modèles 3D', link: '/labo/inspecteur-arwing-et-modeles' },
             { text: 'Biomes, Ciel & Océan GGX', link: '/labo/biomes-et-shaders' },
             { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
+            { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },
           ],
         },
         {

@@ -1,0 +1,544 @@
+import * as THREE from 'three';
+import { LIFE_STATE } from '../core/arena.js';
+import { clamp } from '../core/math.js';
+import {
+  COMBAT_HITBOX,
+  HIT_ZONE_ROLE,
+  OBSTACLE_CLASS,
+  createShipCompoundObb,
+  forEachBossHitbox,
+  forEachEnemyHitbox,
+  forEachObstacleHitbox,
+  getEnemyBroadphaseRadius,
+  getEnemyHitboxProfile,
+  getObstacleClassSpec,
+  obbIntersectsObb,
+  obbIntersectsSegment,
+  obbIntersectsSegmentT,
+  obbIntersectsSphere,
+  obbIntersectsYawBox,
+  resetShipCompoundParts,
+  segmentIntersectsSphere,
+  setShipCompoundPartActive,
+  updateShipCompoundFromQuats,
+} from './geometry.js';
+
+const SWEEP_STEPS = [0.25, 0.5, 0.75, 1.0];
+const MAX_MTV_PASSES = 3;
+const MTV_SKIN = 0.05;
+const MAX_HEADON_STEP = 2.6;
+const REBOUND_SPEED_X = 26.0;
+const REBOUND_SPEED_Y = 18.0;
+const BEAM_RAY_LENGTH = 160;
+const PLAYER_BOLT_ENEMY_PAD = 0.28;
+const BOSS_BOLT_VULN_PAD = 0.42;
+const BOSS_BOLT_ARMOR_PAD = 0.14;
+
+/**
+ * Centralized Physics Engine:
+ * - Owns the geometric representations of the player airframe (OOBBox) and world entities
+ * - Executes swept sub-step & normalized 15-axis SAT MTV obstacle collision resolution
+ * - Unifies combat, beam, ramming, and pickup intersection queries across the simulation
+ */
+export function createPhysicsEngine({ state, kin }) {
+  const shipCompound = createShipCompoundObb();
+  const shipObb = shipCompound.broad;
+  const _sweepShipPos = new THREE.Vector3();
+  const _sweepObsPos = new THREE.Vector3();
+  const _sweepAttQuat = new THREE.Quaternion();
+  const _sweepRollQuat = new THREE.Quaternion();
+  const _mtv = { bestScore: Infinity, minPen: 0, pen: 0, nx: 0, ny: 0, nz: 0, isEdge: false };
+  const _rayDir = new THREE.Vector3();
+  const lastHitPart = { id: null, group: null, critical: false, damageScale: 1.0 };
+
+  function recordHitPart(part) {
+    lastHitPart.id = part.id;
+    lastHitPart.group = part.group;
+    lastHitPart.critical = part.critical;
+    lastHitPart.damageScale = part.damageScale;
+  }
+
+  function syncShipObb(
+    pos = kin.shipPos,
+    attQuat = kin.currAttitudeQuat,
+    rollQuat = kin.currRollQuat,
+    out = shipCompound
+  ) {
+    return updateShipCompoundFromQuats(out, pos, attQuat, rollQuat);
+  }
+
+  function testCompoundSegment(p0x, p0y, p0z, p1x, p1y, p1z, radius) {
+    if (!obbIntersectsSegment(shipCompound.broad, p0x, p0y, p0z, p1x, p1y, p1z, radius)) return false;
+    const parts = shipCompound.parts;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsSegment(part.obb, p0x, p0y, p0z, p1x, p1y, p1z, radius)) {
+        recordHitPart(part);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function testCompoundSphere(sx, sy, sz, radius) {
+    if (!obbIntersectsSphere(shipCompound.broad, sx, sy, sz, radius)) return false;
+    const parts = shipCompound.parts;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsSphere(part.obb, sx, sy, sz, radius)) {
+        recordHitPart(part);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findDeepestObstacleHit(s, obsPos, compound, outHit) {
+    let hit = false;
+    const parts = compound.parts;
+    forEachObstacleHitbox(
+      s,
+      (cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = OBSTACLE_CLASS.HEAVY_STRUCTURE) => {
+        if (!obbIntersectsYawBox(compound.broad, cx, cy, cz, hx, hy, hz, rotY)) return;
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i];
+          if (!part.active) continue;
+          if (!obbIntersectsYawBox(part.obb, cx, cy, cz, hx, hy, hz, rotY, _mtv)) continue;
+          if (!hit || dmg > outHit.dmg || (dmg === outHit.dmg && _mtv.pen > outHit.pen)) {
+            hit = true;
+            outHit.dmg = dmg;
+            outHit.obsClass = obsClass;
+            outHit.spec = getObstacleClassSpec(obsClass);
+            outHit.shipPartId = part.id;
+            outHit.shipPartGroup = part.group;
+            outHit.shipPartDamageScale = part.damageScale;
+            outHit.cx = cx;
+            outHit.cy = cy;
+            outHit.cz = cz;
+            outHit.hx = hx;
+            outHit.hy = hy;
+            outHit.hz = hz;
+            outHit.nx = _mtv.nx;
+            outHit.ny = _mtv.ny;
+            outHit.nz = _mtv.nz;
+            outHit.pen = _mtv.pen;
+            recordHitPart(part);
+          }
+        }
+      },
+      obsPos
+    );
+    return hit;
+  }
+
+  function computeRailSeparation(hit, obb) {
+    const absZ = Math.abs(hit.nz);
+    const xyLen = Math.hypot(hit.nx, hit.ny);
+    if (absZ < 0.75 && xyLen > 0.25) {
+      const sepScale = (hit.pen + MTV_SKIN) / xyLen;
+      return {
+        sepX: clamp((hit.nx / xyLen) * sepScale, -4.5, 4.5),
+        sepY: clamp((hit.ny / xyLen) * sepScale, -4.5, 4.5),
+      };
+    }
+    // Head-on Z face impact: push out along the smaller XY escape axis while preserving shipPos.z = 0
+    const dx = Math.abs(obb.center.x - hit.cx);
+    const dy = Math.abs(obb.center.y - hit.cy);
+    const penX = Math.max(0, obb.half[0] + hit.hx - dx) + MTV_SKIN;
+    const penY = Math.max(0, obb.half[1] + hit.hy - dy) + MTV_SKIN;
+    if (hit.hx > hit.hy * 2 || penY <= penX) {
+      const dirY = obb.center.y >= hit.cy ? 1 : -1;
+      return { sepX: 0, sepY: dirY * Math.min(penY, MAX_HEADON_STEP) };
+    }
+    const dirX = obb.center.x >= hit.cx ? 1 : -1;
+    return { sepX: dirX * Math.min(penX, MAX_HEADON_STEP), sepY: 0 };
+  }
+
+  function applySeparationAndRebound(sepX, sepY, reboundScale = 1.0) {
+    const baseFloor = state.plateauY || 0;
+    kin.shipPos.x = clamp(kin.shipPos.x + sepX, -26, 26);
+    kin.shipPos.y = clamp(kin.shipPos.y + sepY, baseFloor + 2.2, baseFloor + 20.5);
+
+    if (Math.abs(sepX) >= Math.abs(sepY)) {
+      const dirX = sepX >= 0 ? 1 : -1;
+      const minReb = REBOUND_SPEED_X * reboundScale;
+      kin.shipVel.x = dirX * Math.max(Math.abs(kin.shipVel.x) * (0.45 + 0.2 * reboundScale), minReb);
+    } else {
+      const dirY = sepY >= 0 ? 1 : -1;
+      const minReb = REBOUND_SPEED_Y * reboundScale;
+      kin.shipVel.y = dirY * Math.max(Math.abs(kin.shipVel.y) * (0.45 + 0.2 * reboundScale), minReb);
+    }
+  }
+
+  function applyObstacleDynamicReaction(s, hit) {
+    const mode = hit.spec?.dynamicReaction;
+    if (!mode || mode === 'static') return;
+    const pushSignX = s.currPos.x >= kin.shipPos.x ? 1 : -1;
+    if (s.baseX === undefined) s.baseX = s.currPos.x;
+    s.physActive = true;
+    if (mode === 'buoyant_push') {
+      s.physVelX = clamp((s.physVelX || 0) + pushSignX * 11.5, -16, 16);
+      s.physTiltZ = clamp((s.physTiltZ || 0) - pushSignX * 0.26, -0.42, 0.42);
+      s.physTiltX = clamp((s.physTiltX || 0) - 0.14, -0.3, 0.3);
+      return;
+    }
+    // Timber / foliage recoil sway without translating rooted structures
+    const amp = hit.obsClass === OBSTACLE_CLASS.FOLIAGE_CANOPY ? 0.14 : 0.1;
+    s.physTiltZ = clamp((s.physTiltZ || 0) - pushSignX * amp, -0.24, 0.24);
+    s.physTiltX = clamp((s.physTiltX || 0) - amp * 0.75, -0.2, 0.2);
+  }
+
+  function detectSweptObstacleHit(s, sweptHit) {
+    const continuous =
+      s.prevPos.distanceToSquared(s.currPos) < 25 && kin.shipPrevPos.distanceToSquared(kin.shipPos) < 25;
+    if (!continuous) {
+      syncShipObb();
+      return findDeepestObstacleHit(s, s.currPos, shipCompound, sweptHit);
+    }
+    for (let i = 0; i < SWEEP_STEPS.length; i++) {
+      const t = SWEEP_STEPS[i];
+      _sweepShipPos.lerpVectors(kin.shipPrevPos, kin.shipPos, t);
+      _sweepObsPos.lerpVectors(s.prevPos, s.currPos, t);
+      _sweepAttQuat.slerpQuaternions(kin.prevAttitudeQuat, kin.currAttitudeQuat, t);
+      _sweepRollQuat.slerpQuaternions(kin.prevRollQuat, kin.currRollQuat, t);
+      syncShipObb(_sweepShipPos, _sweepAttQuat, _sweepRollQuat, shipCompound);
+      if (findDeepestObstacleHit(s, _sweepObsPos, shipCompound, sweptHit)) return true;
+    }
+    return false;
+  }
+
+  const _sweptHit = {
+    dmg: 0,
+    obsClass: OBSTACLE_CLASS.HEAVY_STRUCTURE,
+    spec: getObstacleClassSpec(OBSTACLE_CLASS.HEAVY_STRUCTURE),
+    shipPartId: null,
+    shipPartGroup: null,
+    shipPartDamageScale: 1.0,
+    cx: 0,
+    cy: 0,
+    cz: 0,
+    hx: 0,
+    hy: 0,
+    hz: 0,
+    nx: 0,
+    ny: 0,
+    nz: 0,
+    pen: 0,
+  };
+  const _liveHit = { ..._sweptHit };
+
+  /**
+   * Swept + iterative MTV collision detection & response for solid scenery obstacles.
+   * Returns true if a collision occurred this tick.
+   */
+  function resolveObstacleCollision(s, onImpact) {
+    if (!detectSweptObstacleHit(s, _sweptHit)) return false;
+
+    onImpact(_sweptHit.dmg, _sweptHit);
+    applyObstacleDynamicReaction(s, _sweptHit);
+    let resolvedAtEnd = false;
+    for (let pass = 0; pass < MAX_MTV_PASSES; pass++) {
+      syncShipObb();
+      if (!findDeepestObstacleHit(s, s.currPos, shipCompound, _liveHit)) break;
+      resolvedAtEnd = true;
+      const { sepX, sepY } = computeRailSeparation(_liveHit, shipObb);
+      applySeparationAndRebound(sepX, sepY, _liveHit.spec.reboundScale);
+    }
+    if (!resolvedAtEnd) {
+      const { sepX, sepY } = computeRailSeparation(_sweptHit, shipObb);
+      applySeparationAndRebound(sepX, sepY, _sweptHit.spec.reboundScale);
+    }
+    syncShipObb();
+    return true;
+  }
+
+  /** Swept segment vs compound Arwing OBBs test for enemy bolts hitting the player airframe. */
+  function intersectsEnemyBoltPlayer(p) {
+    syncShipObb();
+    return testCompoundSegment(
+      p.prevPos.x,
+      p.prevPos.y,
+      p.prevPos.z,
+      p.currPos.x,
+      p.currPos.y,
+      p.currPos.z,
+      COMBAT_HITBOX.enemyBoltRadius
+    );
+  }
+
+  function testCompoundObb(targetObb) {
+    if (!obbIntersectsObb(shipObb, targetObb)) return false;
+    for (let i = 0; i < shipCompound.parts.length; i++) {
+      const part = shipCompound.parts[i];
+      if (!part.active) continue;
+      if (obbIntersectsObb(part.obb, targetObb)) {
+        recordHitPart(part);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function testCompoundEnemyAt(e, pos, quat) {
+    return forEachEnemyHitbox(e, (eObb) => testCompoundObb(eObb), pos, quat);
+  }
+
+  /**
+   * Multi-zone compound Arwing OBBs vs multi-zone Enemy OBBs ramming test.
+   * Broadphase sphere rejects in O(1); narrowphase tests exact oriented sub-OBBs (including spider legs/gaps).
+   */
+  function intersectsEnemyPlayer(e) {
+    if (e?.dying || e?.lifeState === LIFE_STATE.DYING) return false;
+    syncShipObb();
+    const hasPrev = Boolean(e.prevPos);
+    const moveSq = hasPrev ? e.prevPos.distanceToSquared(e.currPos) : 0;
+    const isContinuous = hasPrev && moveSq < 100;
+    if (!getEnemyHitboxProfile(e)) {
+      if (isContinuous) {
+        return testCompoundSegment(
+          e.prevPos.x,
+          e.prevPos.y,
+          e.prevPos.z,
+          e.currPos.x,
+          e.currPos.y,
+          e.currPos.z,
+          e.radius
+        );
+      }
+      return testCompoundSphere(e.currPos.x, e.currPos.y, e.currPos.z, e.radius);
+    }
+
+    const broadR = getEnemyBroadphaseRadius(e);
+    const broadHit = isContinuous
+      ? obbIntersectsSegment(
+          shipObb,
+          e.prevPos.x,
+          e.prevPos.y,
+          e.prevPos.z,
+          e.currPos.x,
+          e.currPos.y,
+          e.currPos.z,
+          broadR
+        )
+      : obbIntersectsSphere(shipObb, e.currPos.x, e.currPos.y, e.currPos.z, broadR);
+    if (!broadHit) return false;
+
+    if (testCompoundEnemyAt(e, e.currPos, e.currQuat)) return true;
+    if (isContinuous && moveSq > 0.25) {
+      _sweepObsPos.addVectors(e.prevPos, e.currPos).multiplyScalar(0.5);
+      return testCompoundEnemyAt(e, _sweepObsPos, e.currQuat);
+    }
+    return false;
+  }
+
+  function populateBoltHit(outHit, p, t, partId, role, damageMul) {
+    if (!outHit) return;
+    outHit.hit = true;
+    outHit.t = t;
+    outHit.partId = partId;
+    outHit.role = role;
+    outHit.damageMul = damageMul;
+    outHit.hitX = p.prevPos.x + (p.currPos.x - p.prevPos.x) * t;
+    outHit.hitY = p.prevPos.y + (p.currPos.y - p.prevPos.y) * t;
+    outHit.hitZ = p.prevPos.z + (p.currPos.z - p.prevPos.z) * t;
+  }
+
+  /**
+   * Swept player bolt raycast against multi-zone enemy OBBs.
+   * Picks the closest parametric hit `t` (with weakpoint priority on near-ties <= 0.04) and writes `outHit`.
+   */
+  function raycastPlayerBoltEnemy(p, e, outHit = null) {
+    if (outHit) outHit.hit = false;
+    if (e?.dying || e?.lifeState === LIFE_STATE.DYING) return false;
+    const p0x = p.prevPos.x;
+    const p0y = p.prevPos.y;
+    const p0z = p.prevPos.z;
+    const p1x = p.currPos.x;
+    const p1y = p.currPos.y;
+    const p1z = p.currPos.z;
+    const broadR = getEnemyBroadphaseRadius(e) + COMBAT_HITBOX.playerBoltEnemyMargin;
+    if (!segmentIntersectsSphere(p0x, p0y, p0z, p1x, p1y, p1z, e.currPos.x, e.currPos.y, e.currPos.z, broadR)) {
+      return false;
+    }
+    if (!getEnemyHitboxProfile(e)) {
+      const hitR = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
+      if (!segmentIntersectsSphere(p0x, p0y, p0z, p1x, p1y, p1z, e.currPos.x, e.currPos.y, e.currPos.z, hitR)) {
+        return false;
+      }
+      populateBoltHit(outHit, p, 1, 'body', HIT_ZONE_ROLE.BODY, 1.0);
+      return true;
+    }
+
+    let bestT = Infinity;
+    let bestPart = null;
+    forEachEnemyHitbox(e, (eObb, part) => {
+      const t = obbIntersectsSegmentT(eObb, p0x, p0y, p0z, p1x, p1y, p1z, PLAYER_BOLT_ENEMY_PAD);
+      if (t < 0) return false;
+      const isCloser = t < bestT - 0.04;
+      const isBetterTie = Math.abs(t - bestT) <= 0.04 && (!bestPart || part.damageMul > bestPart.damageMul);
+      if (isCloser || isBetterTie) {
+        bestT = t;
+        bestPart = part;
+      }
+      return false;
+    });
+
+    if (!bestPart) return false;
+    populateBoltHit(outHit, p, bestT, bestPart.id, bestPart.role, bestPart.damageMul);
+    return true;
+  }
+
+  /** G-Ring collection test against player airframe broadphase OOBBox (generous pickup). */
+  function intersectsRingPlayer(r) {
+    syncShipObb();
+    return obbIntersectsSphere(shipObb, r.currPos.x, r.currPos.y, r.currPos.z, 2.0);
+  }
+
+  /** Swept segment vs target sphere test for player lasers / homing bolts. */
+  function intersectsPlayerBoltSphere(p, cx, cy, cz, hitRadius) {
+    return segmentIntersectsSphere(
+      p.prevPos.x,
+      p.prevPos.y,
+      p.prevPos.z,
+      p.currPos.x,
+      p.currPos.y,
+      p.currPos.z,
+      cx,
+      cy,
+      cz,
+      hitRadius
+    );
+  }
+
+  /** Boss beam ray/segment vs compound Arwing OBBs. */
+  function intersectsBossBeamPlayer(orig, target, isSerpentine) {
+    syncShipObb();
+    _rayDir.copy(target).sub(orig);
+    if (_rayDir.lengthSq() < 1e-8) return false;
+    _rayDir.normalize();
+    const hitR = isSerpentine ? COMBAT_HITBOX.beamRadiusSerpentine : COMBAT_HITBOX.beamRadiusStandard;
+    return testCompoundSegment(
+      orig.x,
+      orig.y,
+      orig.z,
+      orig.x + _rayDir.x * BEAM_RAY_LENGTH,
+      orig.y + _rayDir.y * BEAM_RAY_LENGTH,
+      orig.z + _rayDir.z * BEAM_RAY_LENGTH,
+      hitR
+    );
+  }
+
+  /**
+   * Swept player bolt raycast against unified SSOT boss hitboxes (`forEachBossHitbox`).
+   * Picks closest parametric `t` across weakpoints, barbettes, and solid armor (vulnerable wins ties <= 0.05).
+   */
+  function raycastPlayerBoltBoss(p, b, outHit = null) {
+    if (outHit) outHit.hit = false;
+    if (!b?.root) return false;
+    const p0x = p.prevPos.x;
+    const p0y = p.prevPos.y;
+    const p0z = p.prevPos.z;
+    const p1x = p.currPos.x;
+    const p1y = p.currPos.y;
+    const p1z = p.currPos.z;
+
+    let bestT = Infinity;
+    let bestId = null;
+    let bestKind = null;
+    let bestRole = HIT_ZONE_ROLE.ARMOR;
+    let bestRef = null;
+    let bestVuln = false;
+
+    forEachBossHitbox(b, (bObb, meta) => {
+      const isVuln = meta.role !== HIT_ZONE_ROLE.ARMOR;
+      const pad = isVuln ? BOSS_BOLT_VULN_PAD : BOSS_BOLT_ARMOR_PAD;
+      const t = obbIntersectsSegmentT(bObb, p0x, p0y, p0z, p1x, p1y, p1z, pad);
+      if (t < 0) return false;
+      const isCloser = t < bestT - 0.008;
+      const isVulnTie = Math.abs(t - bestT) <= 0.008 && isVuln && !bestVuln;
+      if (isCloser || isVulnTie) {
+        bestT = t;
+        bestId = meta.id;
+        bestKind = meta.kind;
+        bestRole = meta.role;
+        bestRef = meta.targetRef;
+        bestVuln = isVuln;
+      }
+      return false;
+    });
+
+    if (!bestKind) return false;
+    if (outHit) {
+      outHit.hit = true;
+      outHit.t = bestT;
+      outHit.id = bestId;
+      outHit.kind = bestKind;
+      outHit.role = bestRole;
+      outHit.targetRef = bestRef;
+      outHit.hitX = p0x + (p1x - p0x) * bestT;
+      outHit.hitY = p0y + (p1y - p0y) * bestT;
+      outHit.hitZ = p0z + (p1z - p0z) * bestT;
+    }
+    return true;
+  }
+
+  /**
+   * Compound Arwing 8-OBB vs Mecha-Boa oriented head & 16 spine OBBs (`meta.physical`).
+   */
+  function intersectsBoaPhysicalPlayer(b, outHit = null) {
+    if (outHit) outHit.hit = false;
+    if (!b?.isSerpentine) return false;
+    syncShipObb();
+    let matched = false;
+    forEachBossHitbox(b, (bObb, meta) => {
+      if (matched || !meta.physical || bObb.center.z < -16) return;
+      if (!testCompoundObb(bObb)) return;
+      matched = true;
+      if (outHit) {
+        outHit.hit = true;
+        outHit.id = meta.id;
+        outHit.kind = meta.kind;
+        outHit.cx = bObb.center.x;
+        outHit.cy = bObb.center.y;
+        outHit.cz = bObb.center.z;
+      }
+    });
+    return matched;
+  }
+
+  /** Sphere vs compound Arwing OBBs test (e.g. Mecha-Boa head/coils). */
+  function intersectsSpherePlayer(pos, radius) {
+    syncShipObb();
+    return testCompoundSphere(pos.x, pos.y, pos.z, radius);
+  }
+
+  function setShipPartActive(idOrGroup, active) {
+    return setShipCompoundPartActive(shipCompound, idOrGroup, active);
+  }
+
+  function resetShipParts() {
+    return resetShipCompoundParts(shipCompound);
+  }
+
+  return {
+    shipObb,
+    shipCompound,
+    shipParts: shipCompound.parts,
+    syncShipObb,
+    setShipPartActive,
+    resetShipParts,
+    getLastHitPart: () => lastHitPart,
+    resolveObstacleCollision,
+    intersectsEnemyBoltPlayer,
+    intersectsEnemyPlayer,
+    raycastPlayerBoltEnemy,
+    intersectsRingPlayer,
+    intersectsPlayerBoltSphere,
+    raycastPlayerBoltBoss,
+    intersectsBoaPhysicalPlayer,
+    intersectsBossBeamPlayer,
+    intersectsSpherePlayer,
+  };
+}

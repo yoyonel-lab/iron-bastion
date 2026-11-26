@@ -1,68 +1,103 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
+import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
+import { syncWaterShaderUniforms } from './waterShaders.js';
+import { syncWaterlineUniforms } from './materials.js';
+import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
+import { WATER_RIPPLE_FRAG_PARS, bindWaterRippleUniforms } from './waterPenetration.js';
+
+function buildPeriodicGradTable(period) {
+  const lut = new Float32Array(period * period * 2);
+  for (let py = 0; py < period; py++) {
+    const row = py * period;
+    for (let px = 0; px < period; px++) {
+      const n = Math.sin(px * 127.1 + py * 311.7) * 43758.5453123;
+      const ang = (n - Math.floor(n)) * Math.PI * 2;
+      const off = (row + px) * 2;
+      lut[off] = Math.cos(ang);
+      lut[off + 1] = Math.sin(ang);
+    }
+  }
+  return lut;
+}
+
+function samplePerlinPeriodic(x, y, period, lut) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+
+  const isPow2 = (period & (period - 1)) === 0;
+  const px0 = isPow2 ? ix & (period - 1) : ((ix % period) + period) % period;
+  const py0 = isPow2 ? iy & (period - 1) : ((iy % period) + period) % period;
+  const px1 = px0 + 1 === period ? 0 : px0 + 1;
+  const py1 = py0 + 1 === period ? 0 : py0 + 1;
+
+  const o00 = (py0 * period + px0) * 2;
+  const o10 = (py0 * period + px1) * 2;
+  const o01 = (py1 * period + px0) * 2;
+  const o11 = (py1 * period + px1) * 2;
+
+  const d00 = lut[o00] * fx + lut[o00 + 1] * fy;
+  const d10 = lut[o10] * (fx - 1) + lut[o10 + 1] * fy;
+  const d01 = lut[o01] * fx + lut[o01 + 1] * (fy - 1);
+  const d11 = lut[o11] * (fx - 1) + lut[o11 + 1] * (fy - 1);
+
+  const nx0 = d00 + (d10 - d00) * ux;
+  const nx1 = d01 + (d11 - d01) * ux;
+  const val = (nx0 + (nx1 - nx0) * uy) * 1.35 + 0.5;
+  return val < 0 ? 0 : val > 1 ? 1 : val;
+}
+
+const CLOUD_OCTAVE_FREQS = [4, 8, 16, 32, 64];
+
+function clampByte(v) {
+  const n = Math.round(v * 255);
+  if (n < 0) return 0;
+  return n > 255 ? 255 : n;
+}
+
+function evalCloudDensity(u, v, octaveLuts) {
+  let sum = 0;
+  let amp = 0.52;
+  for (let o = 0; o < 5; o++) {
+    const freq = CLOUD_OCTAVE_FREQS[o];
+    const pn = samplePerlinPeriodic(u * freq, v * freq, freq, octaveLuts[o]);
+    const billow = 1.0 - Math.abs(pn * 2.0 - 1.0);
+    sum += amp * (pn * 0.55 + billow * 0.45);
+    amp *= 0.49;
+  }
+  return sum;
+}
 
 /**
  * Builds a seamless tileable 512x512 RGBA8 cloud FBM DataTexture once at startup
- * (R = 5-octave Perlin-Billow density, G = fine wisp detail) to avoid running
- * 20x 3D Perlin evaluations per sky pixel every frame.
+ * (R = 5-octave Perlin-Billow density, G = fine wisp detail) using precomputed
+ * per-octave gradient tables (zero per-pixel allocations, bit-for-bit ISO output).
  */
 function buildCloudNoiseTexture(size = 512) {
   const data = new Uint8Array(size * size * 4);
-
-  const hash2 = (ix, iy, period) => {
-    const px = ((ix % period) + period) % period;
-    const py = ((iy % period) + period) % period;
-    const n = Math.sin(px * 127.1 + py * 311.7) * 43758.5453123;
-    const ang = (n - Math.floor(n)) * Math.PI * 2;
-    return [Math.cos(ang), Math.sin(ang)];
-  };
-
-  const perlin2Periodic = (x, y, period) => {
-    const ix = Math.floor(x);
-    const iy = Math.floor(y);
-    const fx = x - ix;
-    const fy = y - iy;
-    const ux = fx * fx * (3 - 2 * fx);
-    const uy = fy * fy * (3 - 2 * fy);
-
-    const g00 = hash2(ix, iy, period);
-    const g10 = hash2(ix + 1, iy, period);
-    const g01 = hash2(ix, iy + 1, period);
-    const g11 = hash2(ix + 1, iy + 1, period);
-
-    const d00 = g00[0] * fx + g00[1] * fy;
-    const d10 = g10[0] * (fx - 1) + g10[1] * fy;
-    const d01 = g01[0] * fx + g01[1] * (fy - 1);
-    const d11 = g11[0] * (fx - 1) + g11[1] * (fy - 1);
-
-    const nx0 = d00 + (d10 - d00) * ux;
-    const nx1 = d01 + (d11 - d01) * ux;
-    const val = (nx0 + (nx1 - nx0) * uy) * 1.35 + 0.5;
-    return val < 0 ? 0 : val > 1 ? 1 : val;
-  };
+  const octaveLuts = CLOUD_OCTAVE_FREQS.map(buildPeriodicGradTable);
+  const wispLut12 = buildPeriodicGradTable(12);
+  const wispLut24 = buildPeriodicGradTable(24);
+  const invSize = 1 / size;
 
   for (let y = 0; y < size; y++) {
-    const v = y / size;
+    const v = y * invSize;
+    const rowOff = y * size * 4;
     for (let x = 0; x < size; x++) {
-      const u = x / size;
-      let sum = 0;
-      let amp = 0.52;
-      let freq = 4;
-      for (let o = 0; o < 5; o++) {
-        const pn = perlin2Periodic(u * freq, v * freq, freq);
-        const billow = 1.0 - Math.abs(pn * 2.0 - 1.0);
-        const mixed = pn * 0.55 + billow * 0.45;
-        sum += amp * mixed;
-        freq *= 2;
-        amp *= 0.49;
-      }
-      const wispA = perlin2Periodic(u * 12, v * 12, 12);
-      const wispB = perlin2Periodic(u * 24 + 0.3, v * 24 + 0.7, 24);
+      const u = x * invSize;
+      const sum = evalCloudDensity(u, v, octaveLuts);
+      const wispA = samplePerlinPeriodic(u * 12, v * 12, 12, wispLut12);
+      const wispB = samplePerlinPeriodic(u * 24 + 0.3, v * 24 + 0.7, 24, wispLut24);
       const wisp = wispA * 0.65 + (1.0 - Math.abs(wispB * 2.0 - 1.0)) * 0.35;
 
-      const idx = (y * size + x) * 4;
-      data[idx] = Math.max(0, Math.min(255, Math.round(sum * 255)));
-      data[idx + 1] = Math.max(0, Math.min(255, Math.round(wisp * 255)));
+      const idx = rowOff + x * 4;
+      data[idx] = clampByte(sum);
+      data[idx + 1] = clampByte(wisp);
       data[idx + 2] = 255;
       data[idx + 3] = 255;
     }
@@ -84,22 +119,31 @@ function buildCloudNoiseTexture(size = 512) {
  * GGX sun-glitter cerulean ocean.
  */
 export function createEnvironment(scene, renderer, textures, settings) {
-  const cloudTex = buildCloudNoiseTexture(512);
+  const isMobile = settings?.preset === 'MOBILE';
+  const cloudTex = buildCloudNoiseTexture(isMobile ? 256 : 512);
+  const horizonTex = buildHorizonPanoramaTexture(isMobile ? 512 : 1024, isMobile ? 64 : 128);
   const skyUniforms = {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
     uCloudTex: { value: cloudTex },
+    uHorizonTex: { value: horizonTex },
     uBiomeMix: { value: 0 },
     uJungleMix: { value: 0 },
   };
 
-  const skyMat = new THREE.ShaderMaterial({
+  const skyMat = new THREE.RawShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
+    toneMapped: false,
     uniforms: skyUniforms,
     vertexShader: `
+      precision highp float;
+      uniform mat4 modelMatrix;
+      uniform mat4 viewMatrix;
+      uniform mat4 projectionMatrix;
+      attribute vec3 position;
       varying vec3 vWorldDir;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
@@ -108,13 +152,20 @@ export function createEnvironment(scene, renderer, textures, settings) {
       }
     `,
     fragmentShader: `
+      precision highp float;
       uniform float uTime;
       uniform float uScrollZ;
       uniform vec3 uSunDir;
       uniform sampler2D uCloudTex;
+      uniform sampler2D uHorizonTex;
       uniform float uBiomeMix;
       uniform float uJungleMix;
       varying vec3 vWorldDir;
+
+      vec4 sampleHorizonStrip(float u, float lv, float stripIdx) {
+        float v = (stripIdx + clamp(lv, 0.012, 0.988)) / 3.0;
+        return texture2D(uHorizonTex, vec2(u, v));
+      }
 
       float sampleCloudDensity(vec2 uv, float morphShift) {
         float base = texture2D(uCloudTex, uv).r;
@@ -178,19 +229,30 @@ export function createEnvironment(scene, renderer, textures, settings) {
           sky = mix(horizon, abyss, smoothstep(0.0, -0.25, y));
         }
 
-        if (uJungleMix > 0.001 && y > -0.02 && y < 0.11) {
-          float az = atan(dir.x, -dir.z);
-          float tepui = 0.036 + 0.024 * smoothstep(-0.3, 0.6, sin(az * 3.0 + 0.7))
-            + 0.012 * cos(az * 8.0 - 0.5) + 0.006 * sin(az * 19.0);
-          float ridgeMask = (1.0 - smoothstep(tepui - 0.006, tepui + 0.006, y)) * smoothstep(-0.02, 0.01, y);
-          vec3 tepuiCol = mix(vec3(0.20, 0.46, 0.58), vec3(0.45, 0.70, 0.82), smoothstep(0.0, 0.07, y));
-          sky = mix(sky, tepuiCol, ridgeMask * 0.68 * uJungleMix);
+        if (y > -0.04 && y < 0.29) {
+          float uPano = fract(atan(dir.x, -dir.z) / 6.2831853 + 0.5);
+          float lv = clamp((y + 0.03) / 0.31, 0.0, 1.0);
+          vec4 pano = vec4(0.0);
+          if (uJungleMix >= 0.999) {
+            pano = sampleHorizonStrip(uPano, lv, 2.0);
+          } else if (uBiomeMix >= 0.999 && uJungleMix <= 0.001) {
+            pano = sampleHorizonStrip(uPano, lv, 1.0);
+          } else if (uBiomeMix <= 0.001 && uJungleMix <= 0.001) {
+            pano = sampleHorizonStrip(uPano, lv, 0.0);
+          } else {
+            vec4 pOcean = sampleHorizonStrip(uPano, lv, 0.0);
+            vec4 pCanyon = sampleHorizonStrip(uPano, lv, 1.0);
+            vec4 pBase = mix(pOcean, pCanyon, uBiomeMix);
+            pano = uJungleMix > 0.001 ? mix(pBase, sampleHorizonStrip(uPano, lv, 2.0), uJungleMix) : pBase;
+          }
+          sky = mix(sky, pano.rgb, pano.a);
         }
 
         gl_FragColor = vec4(sky, 1.0);
       }
     `,
   });
+  skyMat.customProgramCacheKey = () => 'sky-dome-360-v1';
 
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 24, 16), skyMat);
   skyDome.renderOrder = 50;
@@ -198,7 +260,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
   skyDome.updateMatrix();
   scene.add(skyDome);
 
-  // Pre-bake IBL Environment once at startup via PMREMGenerator and dispose temporary bake geometry
+  // Pre-bake IBL Environment once at startup via PMREMGenerator and dispose temporary bake geometry.
+  // On MOBILE, bake from a 64x64 CubeCamera cubemap (~0.38 MB PMREM atlas vs 6.0 MB default 256x256).
   const pmremGen = new THREE.PMREMGenerator(renderer);
   {
     const envScene = new THREE.Scene();
@@ -211,7 +274,16 @@ export function createEnvironment(scene, renderer, textures, settings) {
     envSea.rotation.x = -Math.PI / 2;
     envSea.position.y = -2;
     envScene.add(envSea);
-    const envRT = pmremGen.fromScene(envScene, 0.03);
+    let envRT;
+    if (isMobile) {
+      const cubeRT = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
+      const cubeCam = new THREE.CubeCamera(0.1, 120, cubeRT);
+      cubeCam.update(renderer, envScene);
+      envRT = pmremGen.fromCubemap(cubeRT.texture);
+      cubeRT.dispose();
+    } else {
+      envRT = pmremGen.fromScene(envScene, 0.03);
+    }
     scene.environment = envRT.texture;
     scene.environmentIntensity = settings.ibl;
     envDomeGeo.dispose();
@@ -250,6 +322,10 @@ export function createEnvironment(scene, renderer, textures, settings) {
     roughness: 0.23,
     metalness: 0.14,
     envMapIntensity: 0.85,
+    stencilWrite: false,
+    stencilRef: 1,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    stencilZPass: THREE.ReplaceStencilOp,
   });
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
@@ -258,13 +334,17 @@ export function createEnvironment(scene, renderer, textures, settings) {
     shader.uniforms.uWaveNorm = oceanUniforms.uWaveNorm;
     shader.uniforms.uBiomeMix = oceanUniforms.uBiomeMix;
     shader.uniforms.uJungleMix = oceanUniforms.uJungleMix;
+    bindStaticShadowUniforms(shader.uniforms);
+    bindWaterReflectionUniforms(shader.uniforms);
+    bindWaterRippleUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vOceanWorldPos;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vOceanWorldPos;\n${WATER_REFL_VERT_PARS}`)
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-        vOceanWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        vOceanWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vOceanReflClip = uWaterReflMatrix * vec4(vOceanWorldPos, 1.0);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -279,19 +359,33 @@ export function createEnvironment(scene, renderer, textures, settings) {
         uniform float uJungleMix;
         varying vec3 vOceanWorldPos;
         vec3 wnCachedOcean;
+        float oceanStaticShadowCached;
+        ${STATIC_SHADOW_FRAG_PARS}
+        ${WATER_REFL_FRAG_PARS}
+        ${WATER_RIPPLE_FRAG_PARS}
         vec3 getOceanWorldNormal() {
-          vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, (vOceanWorldPos.z - uScrollZ) * 0.042 - uTime * 0.055);
-          vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, (vOceanWorldPos.z - uScrollZ) * 0.068 + uTime * 0.042);
+          float zWorld = vOceanWorldPos.z - uScrollZ;
+          vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, zWorld * 0.042 - uTime * 0.055);
+          vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, zWorld * 0.068 + uTime * 0.042);
           vec3 nA = texture2D(uWaveNorm, uvA).xyz * 2.0 - 1.0;
           vec3 nB = texture2D(uWaveNorm, uvB).xyz * 2.0 - 1.0;
           float waveAmp = mix(0.48, 0.20, uJungleMix);
-          return normalize(vec3((nA.x + nB.x) * waveAmp, 1.0, (nA.y + nB.y) * waveAmp));
+          vec2 rpSlope = evalWaterRipplesSlope(vOceanWorldPos.x, zWorld);
+          return normalize(vec3((nA.x + nB.x) * waveAmp + rpSlope.x, 1.0, (nA.y + nB.y) * waveAmp + rpSlope.y));
         }`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `wnCachedOcean = getOceanWorldNormal();
         normal = normalize((viewMatrix * vec4(wnCachedOcean, 0.0)).xyz);`
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `float _oceanFragDist = length(cameraPosition - vOceanWorldPos);
+        oceanStaticShadowCached = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
+        reflectedLight.directDiffuse *= oceanStaticShadowCached;
+        reflectedLight.directSpecular *= oceanStaticShadowCached;
+        #include <aomap_fragment>`
       )
       .replace(
         '#include <dithering_fragment>',
@@ -303,16 +397,34 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float a2 = 0.055 * 0.055;
         float denom = (NdotHg * NdotHg * (a2 - 1.0) + 1.0);
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
-        float sparkle = clamp(ggx * 0.028, 0.0, 0.92);
-        float fres = pow(1.0 - max(dot(wnGlint, Vg), 0.0), 4.0);
-        vec3 riverTint = vec3(0.42, 0.29, 0.16);
-        vec3 baseWater = mix(gl_FragColor.rgb, riverTint * 0.72 + gl_FragColor.rgb * 0.35, uBiomeMix);
+        float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanStaticShadowCached;
+        float ndotv = max(dot(wnGlint, Vg), 0.0);
+        float camHeightAboveWater = max(cameraPosition.y - uWaterReflMeta.x, 0.0);
+        float fres = pow(1.0 - ndotv, 4.0);
+        // Scientifically grounded terrestrial water optics (IOR 1.333 -> F0 = 0.0204):
+        // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> sky Fresnel preserved, objects Thales-blurred
+        // S2 Red Canyon River (Fe-oxide silt rapids): roughness=0.64, coherence=0.62 -> turbid silt with grounded pier reflections
+        float waterRough = mix(0.42, 0.64, uBiomeMix);
+        float waterCoherence = mix(0.72, 0.62, uBiomeMix);
+        float physFresnel = evalWaterFresnel(ndotv, waterRough);
+        WaterPlanarSample planarRefl = evalWaterPlanarReflection(wnGlint, camHeightAboveWater, uBiomeMix, uJungleMix);
+        vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
+        vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
+        vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.64, 1.0, oceanStaticShadowCached);
+        vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
+        if (planarRefl.edge > 0.001) {
+          float oceanReflW = evalWaterPlanarWeight(physFresnel, waterCoherence, wnGlint, uBiomeMix, planarRefl);
+          vec3 reflTinted = planarRefl.rgb * mix(vec3(0.84, 0.93, 1.00), vec3(0.86, 0.76, 0.64), uBiomeMix);
+          baseWater = mix(baseWater, reflTinted, oceanReflW);
+        }
+        float jungleLandMask = 0.0;
         if (uJungleMix > 0.001) {
           float zWorld = vOceanWorldPos.z - uScrollZ;
           float riverCenter = sin(zWorld * 0.014) * 7.5 + cos(zWorld * 0.031) * 3.5;
           float riverHalfW = 15.5 + 2.2 * sin(zWorld * 0.043);
           float bankDist = abs(vOceanWorldPos.x - riverCenter);
           float landMask = smoothstep(riverHalfW - 1.1, riverHalfW + 2.2, bankDist);
+          jungleLandMask = landMask * uJungleMix;
           float mudRim = exp(-pow((bankDist - riverHalfW) / 2.2, 2.0));
 
           vec3 reflDir = normalize(reflect(-Vg, wnGlint));
@@ -329,9 +441,15 @@ export function createEnvironment(scene, renderer, textures, settings) {
           float leafMottle = 0.5 + 0.5 * sin(zWorld * 0.23 + vOceanWorldPos.x * 0.35 + wnGlint.x * 4.0);
           vec3 reflTree = mix(vec3(0.06, 0.30, 0.10), vec3(0.32, 0.62, 0.16), leafMottle);
           vec3 reflEnv = mix(reflSky, reflTree, treeMask * 0.94);
+          if (planarRefl.edge > 0.001) {
+            reflEnv = mix(reflEnv, planarRefl.rgb * vec3(0.86, 0.92, 0.84), planarRefl.edge * 0.88);
+          }
 
-          float jFres = mix(0.26, 0.95, pow(1.0 - max(dot(wnGlint, Vg), 0.0), 2.3));
-          vec3 deepRiver = mix(vec3(0.05, 0.16, 0.16), vec3(0.27, 0.19, 0.11), mudRim * 0.55);
+          // S3 Guiana Amazon (CDOM tannins + clay silt): dark tea-emerald river body + contact-hardened object reflections
+          float jSkyFres = clamp(evalWaterFresnel(ndotv, 0.50) * 0.82 + 0.04, 0.04, 0.38);
+          float jObjBoost = mix(0.0, mix(0.06, 0.34, planarRefl.clarity), planarRefl.objMask * planarRefl.edge);
+          float jFres = clamp(max(jSkyFres, jObjBoost), 0.04, 0.48);
+          vec3 deepRiver = mix(vec3(0.05, 0.14, 0.12), vec3(0.26, 0.19, 0.10), mudRim * 0.68);
           vec3 riverCol = mix(deepRiver, reflEnv, jFres);
 
           float crownA = sin(vOceanWorldPos.x * 0.18 + sin(zWorld * 0.11) * 1.4) * cos(zWorld * 0.15);
@@ -347,27 +465,57 @@ export function createEnvironment(scene, renderer, textures, settings) {
           landCol = mix(landCol, meadowRim, smoothstep(riverHalfW + 14.0, riverHalfW + 1.0, bankDist) * 0.62);
           landCol = mix(landCol, amazonSoil, earthPatch * 0.42 + wnGlint.x * 0.12);
           landCol = mix(landCol, amazonSoil * 1.04, mudRim * 0.72);
-          vec3 jungleSurface = mix(riverCol, landCol, landMask);
+          // Progressive wet-shore sand band: capillary darkening + damp sky/canopy sheen fading into dry bank
+          float shoreNoise = sin(zWorld * 0.42 + vOceanWorldPos.x * 0.65) * 0.35
+            + cos(zWorld * 0.85 - vOceanWorldPos.x * 0.50) * 0.18;
+          float wetShoreBand = (1.0 - smoothstep(riverHalfW + 0.1, riverHalfW + 3.2, bankDist + shoreNoise))
+            * smoothstep(riverHalfW - 1.3, riverHalfW + 0.3, bankDist + shoreNoise);
+          landCol *= mix(1.0, 0.62, wetShoreBand);
+          float wetSheen = wetShoreBand * clamp(0.14 + 0.24 * evalWaterFresnel(ndotv, 0.28), 0.0, 0.32);
+          landCol = mix(landCol, reflEnv * 0.92, wetSheen);
+          vec3 jungleSurface = mix(riverCol, landCol, landMask) * mix(0.46, 1.0, oceanStaticShadowCached);
           baseWater = mix(baseWater, jungleSurface, uJungleMix);
-          sparkle *= (1.0 - landMask * uJungleMix);
-          fres *= (1.0 - landMask * uJungleMix);
+          sparkle *= (1.0 - jungleLandMask);
+          fres *= (1.0 - jungleLandMask);
         }
-        gl_FragColor.rgb = baseWater;
+        gl_FragColor.rgb = baseWater + waveSss * (1.0 - jungleLandMask);
         vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
         glintCol = mix(glintCol, vec3(1.0, 0.94, 0.76), uJungleMix);
-        gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25);
+        gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanStaticShadowCached);
+        if (uWaterReflMeta.y > 0.5) {
+          gl_FragColor.rgb = mix(planarRefl.rgb, gl_FragColor.rgb, jungleLandMask);
+        } else if (uWaterPenDebug > 0.5) {
+          vec3 _penDbgCol = evalWaterPenDebugColor(vOceanWorldPos.x, vOceanWorldPos.z - uScrollZ);
+          #if defined(USE_FOG) && !defined(FOG_EXP2)
+            float _penFogF = smoothstep(fogNear, fogFar, vFogDepth);
+            _penDbgCol = mix(_penDbgCol, fogColor, _penFogF * 0.90);
+          #endif
+          gl_FragColor.rgb = mix(
+            _penDbgCol,
+            gl_FragColor.rgb,
+            jungleLandMask
+          );
+        }
+        if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+          gl_FragColor.rgb = evalStaticShadowDebugColor(vOceanWorldPos, oceanStaticShadowCached);
+        } else if (uStaticShadowDebugOpt.w > 0.5) {
+          gl_FragColor.rgb = evalWaterRoleDebugColor(gl_FragColor.rgb, oceanStaticShadowCached);
+        }
         #include <dithering_fragment>`
       );
   };
-  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v3';
+  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v4-refl';
 
-  const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(820, 720, 1, 1), oceanMat);
+  const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(920, 920, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
-  oceanMesh.position.set(0, 0, -220);
+  oceanMesh.position.set(0, 0, -60);
   oceanMesh.receiveShadow = true;
+  oceanMesh.renderOrder = 10;
   oceanMesh.matrixAutoUpdate = false;
   oceanMesh.updateMatrix();
   scene.add(oceanMesh);
+
+  const vistaBackdrop = createBiomeVistaRings(scene);
 
   const fogOcean = new THREE.Color(0x98a6be);
   const fogCanyon = new THREE.Color(0xc49470);
@@ -382,16 +530,30 @@ export function createEnvironment(scene, renderer, textures, settings) {
   const hemiGndCanyon = new THREE.Color(0x6b3e24);
   const hemiGndJungle = new THREE.Color(0x215829);
 
-  function updateBiome(canyonMix, jungleMix = 0) {
+  function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
     skyUniforms.uBiomeMix.value = canyonMix;
     skyUniforms.uJungleMix.value = jungleMix;
     oceanUniforms.uBiomeMix.value = canyonMix;
     oceanUniforms.uJungleMix.value = jungleMix;
+    vistaBackdrop.update(canyonMix, jungleMix, plateauY);
+    syncWaterlineUniforms(plateauY);
     if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);
+    syncWaterShaderUniforms(oceanUniforms.uTime.value, oceanUniforms.uScrollZ.value, scene.fog);
     sunLight.color.copy(sunOcean).lerp(sunCanyon, canyonMix).lerp(sunJungle, jungleMix);
     hemiLight.color.copy(hemiSkyOcean).lerp(hemiSkyCanyon, canyonMix).lerp(hemiSkyJungle, jungleMix);
     hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, canyonMix).lerp(hemiGndJungle, jungleMix);
   }
 
-  return { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome };
+  return {
+    skyUniforms,
+    oceanUniforms,
+    oceanMat,
+    skyMat,
+    sunLight,
+    hemiLight,
+    skyDome,
+    oceanMesh,
+    vistaRings: vistaBackdrop.rings,
+    updateBiome,
+  };
 }

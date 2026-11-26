@@ -183,9 +183,14 @@ export function createAudioContextMock() {
     createPeriodicWave() {
       return {};
     }
-    createBuffer(channels, len) {
+    createBuffer(channels, len, sr) {
       const chans = Array.from({ length: channels }, () => new Float32Array(len));
-      return { getChannelData: (c) => chans[c] };
+      return {
+        length: len,
+        numberOfChannels: channels,
+        sampleRate: sr || this.sampleRate,
+        getChannelData: (c) => chans[c],
+      };
     }
     createBufferSource() {
       return makeNode({ buffer: null, loop: false });
@@ -203,4 +208,22 @@ export function createAudioContextMock() {
       return makeNode({ pan: makeParam(0) });
     }
   };
+}
+
+/** Runs `fn` with a deterministic mulberry32 PRNG on `Math.random`, restoring the original afterwards. */
+export function withSeededRandom(seed, fn) {
+  const origRandom = Math.random;
+  let s = seed >>> 0;
+  Math.random = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let z = s;
+    z = Math.imul(z ^ (z >>> 15), z | 1);
+    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
+    return ((z ^ (z >>> 14)) >>> 0) / 4294967296;
+  };
+  try {
+    return fn();
+  } finally {
+    Math.random = origRandom;
+  }
 }

@@ -1,0 +1,59 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * CLI-only SQLite migration runner for Iron Bastion telemetry.
+ * Usage:
+ *   php api/migrate.php status
+ *   php api/migrate.php up [--no-backup]
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit;
+}
+
+require_once __DIR__ . '/src/db.php';
+
+$cmd = $argv[1] ?? 'status';
+$noBackup = in_array('--no-backup', $argv, true);
+$dataDir = ib_resolve_data_dir();
+$dbPath = $dataDir . '/telemetry.sqlite';
+
+if ($cmd === 'status') {
+    $pdo = ib_open_raw_db($dataDir);
+    $status = ib_migration_status($pdo);
+    echo "SQLite {$status['sqlite_version']} | user_version={$status['user_version']} | db={$dbPath}\n";
+    foreach ($status['migrations'] as $m) {
+        $mark = $m['applied'] ? '[APPLIED] ' . $m['applied_at'] : '[PENDING]';
+        echo sprintf("  %03d  %-32s  %s\n", $m['version'], $m['name'], $mark);
+    }
+    exit(0);
+}
+
+if ($cmd === 'up') {
+    $pdo = ib_open_raw_db($dataDir);
+    $before = ib_migration_status($pdo);
+    $pending = array_filter($before['migrations'], fn($m) => !$m['applied']);
+
+    if (!$pending) {
+        echo "Up to date (user_version={$before['user_version']}, SQLite {$before['sqlite_version']}).\n";
+        exit(0);
+    }
+
+    if (!$noBackup && is_file($dbPath) && filesize($dbPath) > 0) {
+        $pdo->exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        $bakPath = $dataDir . '/telemetry.pre-migrate-' . gmdate('Ymd\THis\Z') . '.sqlite.bak';
+        if (@copy($dbPath, $bakPath)) {
+            @chmod($bakPath, 0600);
+            echo "Backup created: {$bakPath}\n";
+        }
+    }
+
+    $applied = ib_run_migrations($pdo);
+    echo 'Applied ' . count($applied) . ' migration(s): ' . implode(', ', $applied) . "\n";
+    exit(0);
+}
+
+fwrite(STDERR, "Usage: php api/migrate.php {status|up [--no-backup]}\n");
+exit(1);

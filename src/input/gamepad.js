@@ -1,6 +1,7 @@
 import { computeStick } from './steer.js';
+import { GAME_STATE } from '../core/gameFsm.js';
 import {
-  triggerBarrelRoll,
+  pressBankButton,
   beginLock,
   releaseHomingLock,
   setFire,
@@ -101,23 +102,40 @@ export function createGamepadController({
     state.padBrake = readTriggerValue(pad.buttons[PAD.LT]);
     if (cur[PAD.RT] !== prev[PAD.RT]) setVirtualKey(keys, 'Space', cur[PAD.RT] === 1);
     if (cur[PAD.LT] !== prev[PAD.LT]) setVirtualKey(keys, 'KeyC', cur[PAD.LT] === 1);
-    if (rising(PAD.LB)) triggerBarrelRoll('KeyQ', state, kin, sound, haptics);
-    if (rising(PAD.RB)) triggerBarrelRoll('KeyE', state, kin, sound, haptics);
+    state.padBank = cur[PAD.LB] - cur[PAD.RB];
+    if (rising(PAD.LB)) pressBankButton('KeyQ', state, kin, sound, haptics);
+    if (rising(PAD.RB)) pressBankButton('KeyE', state, kin, sound, haptics);
+  }
+
+  function handleStartPress() {
+    const cur = state.fsm.current;
+    if (cur === GAME_STATE.TITLE || state.attractMode) {
+      sim.startMission(false);
+      return;
+    }
+    if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return;
+    if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
+      if (state.endScreenGuardTimer > 0) return;
+      if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
+      else sim.startMission(false);
+      return;
+    }
+    photo.togglePhotoMode();
   }
 
   function handleSystem() {
-    if (rising(PAD.START)) {
-      if (!state.started || state.ended) sim.startMission(false);
-      else photo.togglePhotoMode();
-    }
-    if (rising(PAD.Y) && state.simPaused) photoNextTarget(state, photo, sound);
+    if (rising(PAD.START)) handleStartPress();
+    if (rising(PAD.Y) && state.fsm.current === GAME_STATE.PAUSED_PHOTO) photoNextTarget(state, photo, sound);
   }
 
   function release() {
     state.padX = 0;
     state.padY = 0;
+    state.padBank = 0;
     state.padBoost = 0;
     state.padBrake = 0;
+    state.bankTapTimer = 0;
+    state.bankTapDir = 0;
     setVirtualKey(keys, 'Space', false);
     setVirtualKey(keys, 'KeyC', false);
     prev.fill(0);
@@ -132,6 +150,11 @@ export function createGamepadController({
       return false;
     }
     sampleButtons(pad);
+    if (state.attractMode) {
+      if (rising(PAD.START) || rising(PAD.A)) sim.startMission(false);
+      prev.set(cur);
+      return true;
+    }
     readSteer(pad);
     handleWeapons();
     handleFlight(pad);

@@ -1,47 +1,69 @@
-const BENCHMARK_STAGES = Object.freeze([
-  {
+/**
+ * SSOT high-action 12-15s human replay cuts used by all profiling/benchmark suites
+ * (`task perf:matrix`, `task perf:adb`, `task perf:mobile`).
+ * Every cut plays authentic player inputs (steering, barrel rolls, G-Rings, kills,
+ * limb-shearing explosions, debris, water wakes, real Boss Tier 1-3 combat) with 0 deaths.
+ */
+export const BENCHMARK_REPLAY_CUTS = Object.freeze([
+  Object.freeze({
     id: '1_sector1_corridor',
-    label: 'Sector 01: Offshore Corridor',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.startMission({ startLevel: 1, jumpToBoss: false }); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 01: Offshore Corridor (Replay 6s-21s)',
+    replayUrl: 'replays/sector1.replay.json',
+    startTick: 360,
+    endTick: 1260,
+  }),
+  Object.freeze({
     id: '2_boss1_iron_bastion',
-    label: 'Sector 01 Boss: Iron Bastion',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(1); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 01 Boss: Iron Bastion (Replay 52s-64s)',
+    replayUrl: 'replays/sector1.replay.json',
+    startTick: 3120,
+    endTick: 3840,
+  }),
+  Object.freeze({
     id: '3_sector2_canyon',
-    label: 'Sector 02: Red Canyon',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel2(); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 02: Red Canyon (Replay 6s-21s)',
+    replayUrl: 'replays/sector2.replay.json',
+    startTick: 360,
+    endTick: 1260,
+  }),
+  Object.freeze({
     id: '4_boss2_goliath',
-    label: 'Sector 02 Boss: Canyon Goliath',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(2); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 02 Boss: Canyon Goliath (Replay 52s-67s)',
+    replayUrl: 'replays/sector2.replay.json',
+    startTick: 3120,
+    endTick: 4020,
+  }),
+  Object.freeze({
     id: '5_sector3_amazon',
-    label: 'Sector 03: Guiana Amazon',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterLevel3(); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
-  {
+    label: 'Sector 03: Guiana Amazon (Replay 6s-21s)',
+    replayUrl: 'replays/sector3.replay.json',
+    startTick: 360,
+    endTick: 1260,
+  }),
+  Object.freeze({
     id: '6_boss3_mecha_boa',
-    label: 'Sector 03 Boss: Mecha-Boa',
-    setupJs:
-      '(() => { const g = window.__IRON_BASTION__; if (!g) return; g.enterPhase2Boss(3); g.state.fireHeld = true; })()',
-    guardJs: '',
-  },
+    label: 'Sector 03 Boss: Mecha-Boa (Replay 52s-67s)',
+    replayUrl: 'replays/sector3.replay.json',
+    startTick: 3120,
+    endTick: 4020,
+  }),
 ]);
+
+function buildReplayCutSetupJs(cut) {
+  return `(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(${JSON.stringify(cut.replayUrl)}, { startTick: ${cut.startTick}, endTick: ${cut.endTick}, loop: true }); })()`;
+}
+
+const BENCHMARK_STAGES = Object.freeze(
+  BENCHMARK_REPLAY_CUTS.map((cut) =>
+    Object.freeze({
+      id: cut.id,
+      label: cut.label,
+      replayCut: cut,
+      setupJs: buildReplayCutSetupJs(cut),
+      guardJs: '',
+    })
+  )
+);
 
 /**
  * Frozen contract for window.__IRON_BASTION__ consumed by Playwright E2E checks
@@ -63,6 +85,30 @@ export function createDebugApi({
   settings,
   postfx,
   renderer,
+  oceanUniforms = null,
+  waterVfx = null,
+  waterPenetration = null,
+  waterReflections = null,
+  contactAo = null,
+  staticShadows = null,
+  setAoDebug = null,
+  getAoStats = null,
+  setShadowDebug = null,
+  getStaticShadowStats = null,
+  setWaterReflDebug = null,
+  getWaterReflectionStats = null,
+  setWaterPenDebug = null,
+  debugClock = null,
+  shadowDebugger = null,
+  shadowInspector = null,
+  auditVram = null,
+  st4dDebug = null,
+  getDebugClock = null,
+  getShadowDebugger = null,
+  getShadowInspector = null,
+  getSt4dDebug = null,
+  ensureVramAudit = null,
+  ensureShadowTools = null,
   sound,
   touch,
   gamepad,
@@ -71,6 +117,7 @@ export function createDebugApi({
   photo,
   uiPanelRef,
   getLoopRef,
+  replay = null,
   flushOutbox = () => {},
 }) {
   return Object.freeze({
@@ -90,6 +137,35 @@ export function createDebugApi({
     settings,
     postfx,
     renderer,
+    oceanUniforms,
+    waterVfx,
+    waterPenetration,
+    waterReflections,
+    contactAo,
+    staticShadows,
+    setAoDebug: (on) => setAoDebug?.(on),
+    getAoStats: () => getAoStats?.() ?? null,
+    setShadowDebug: (on) => setShadowDebug?.(on),
+    getStaticShadowStats: () => getStaticShadowStats?.() ?? null,
+    setWaterReflDebug: (on) => setWaterReflDebug?.(on),
+    getWaterReflectionStats: () => getWaterReflectionStats?.() ?? null,
+    setWaterPenDebug: (on) => setWaterPenDebug?.(on),
+    getWaterPenetrationStats: () => waterPenetration?.getStats?.() ?? null,
+    get debugClock() {
+      return getDebugClock ? getDebugClock() : debugClock;
+    },
+    get shadowDebugger() {
+      return getShadowDebugger ? getShadowDebugger() : shadowDebugger;
+    },
+    get shadowInspector() {
+      return getShadowInspector ? getShadowInspector() : shadowInspector;
+    },
+    auditVram: () => auditVram?.() ?? null,
+    ensureVramAudit: () => (ensureVramAudit ? ensureVramAudit() : Promise.resolve(auditVram?.() ?? null)),
+    ensureShadowTools: () => (ensureShadowTools ? ensureShadowTools() : Promise.resolve(true)),
+    get st4dDebug() {
+      return getSt4dDebug ? getSt4dDebug() : st4dDebug;
+    },
     applySettings: uiPanelRef.applySettingsToEngine,
     getLoopStats: () => getLoopRef().getStats(),
     sound,
@@ -99,6 +175,9 @@ export function createDebugApi({
     togglePhotoMode: photo.togglePhotoMode,
     toggleProfiler: uiPanelRef.toggleProfiler,
     toggleSettings: uiPanelRef.toggleSettings,
+    toggleSt4dDebug: uiPanelRef.toggleSt4dDebug,
+    toggleAnalysisOverlay: uiPanelRef.toggleAnalysis,
+    getAnalysisSnapshot: () => uiPanelRef.getAnalysisSnapshot?.() ?? null,
     enterLevel2: (...args) => {
       sim.enterLevel2(...args);
       flushOutbox();
@@ -109,6 +188,10 @@ export function createDebugApi({
     },
     enterPhase2Boss: (...args) => {
       sim.enterPhase2Boss(...args);
+      flushOutbox();
+    },
+    startBossReveal: (...args) => {
+      sim.startBossReveal?.(...args);
       flushOutbox();
     },
     startMission: (...args) => {
@@ -127,11 +210,47 @@ export function createDebugApi({
       sim.triggerNovaBomb(...args);
       flushOutbox();
     },
+    damageShipPart: (...args) => {
+      const res = sim.damageShipPart(...args);
+      flushOutbox();
+      return [...res];
+    },
+    repairShipParts: (...args) => {
+      const res = sim.repairShipParts(...args);
+      flushOutbox();
+      return [...res];
+    },
+    getShipDamageState: () => state.shipDamage,
+    damageEnemyPart: (...args) => {
+      const res = sim.damageEnemyPart?.(...args) || [];
+      flushOutbox();
+      return [...res];
+    },
+    shatterEnemy: (...args) => {
+      const res = Boolean(sim.shatterEnemy?.(...args));
+      flushOutbox();
+      return res;
+    },
     stepPhysics: (dt) => {
       sim.stepPhysics(dt);
       flushOutbox();
     },
+    loadReplay: (data, opts) => replay?.loadReplay?.(data, opts) ?? null,
+    loadReplayFromUrl: (url, opts) => replay?.loadReplayFromUrl?.(url, opts) ?? null,
+    playReplayCut: (url, opts) => replay?.playReplayCut?.(url, opts) ?? null,
+    stopReplay: () => replay?.stopReplay?.(),
+    getReplayStatus: () => replay?.getStatus?.() ?? null,
+    getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS,
+    stepDeterministicFrame: (ticks = 1, shouldRender = true, forceStep = false) =>
+      getLoopRef().stepDeterministicFrame?.(ticks, shouldRender, forceStep),
+    renderCurrentFrame: () => getLoopRef().renderCurrentFrame?.(),
+    stopLoop: () => getLoopRef().stop?.(),
+    startLoop: () => getLoopRef().start?.(),
     getBenchmarkStages: () => BENCHMARK_STAGES,
+    fsm: sim.fsm || null,
+    physicsEngine: sim.physicsEngine || null,
+    getFsmState: () => state.fsm?.current || null,
+    getFsmHistory: () => sim.fsm?.getHistory?.() || [],
     getDrawCalls: () => renderer.info.render.calls,
     getMemoryInfo: () => ({
       geometries: renderer.info.memory.geometries,

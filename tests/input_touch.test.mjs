@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { createTouchControls, STICK_RADIUS_PX } from '../src/input/touchControls.js';
 
@@ -22,7 +23,7 @@ function ev(type, extra = {}) {
 function setup(domOpts = { coarse: true }, settingsOverride = {}) {
   createDomMock(domOpts);
   const { state, kin, keys } = createGameState();
-  state.started = true;
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
   const calls = { rolls: [], bombs: 0, homings: 0, photoToggles: 0, photoFocus: 0, clicks: 0, haptic: 0 };
   const sound = {
     playBarrelRoll: () => calls.rolls.push(1),

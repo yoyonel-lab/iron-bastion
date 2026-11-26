@@ -1,0 +1,162 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Pure dashboard aggregation, median math, HTML/CSV escaping helpers.
+ */
+
+function ib_h($v): string {
+    return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function ib_csv_cell($v): string {
+    $s = (string) $v;
+    if ($s !== '' && in_array($s[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+        $s = "'" . $s;
+    }
+    return $s;
+}
+
+function ib_median(array $arr): float {
+    $n = count($arr);
+    if ($n === 0) {
+        return 0.0;
+    }
+    sort($arr);
+    $mid = intdiv($n, 2);
+    return ($n % 2 === 1) ? $arr[$mid] : (($arr[$mid - 1] + $arr[$mid]) / 2.0);
+}
+
+function ib_fps_variant(float $fps): string {
+    if ($fps >= 55.0) {
+        return 'success';
+    }
+    if ($fps >= 38.0) {
+        return 'warning';
+    }
+    return 'danger';
+}
+
+function ib_aggregate_dashboard(array $sessions): array {
+    $mobileCount = 0;
+    $desktopCount = 0;
+    $playSessions = 0;
+    $totalPlaySec = 0.0;
+    $errSessions = 0;
+    $fpsVals = [];
+    $low1Vals = [];
+    $bootVals = [];
+    $hwGroups = [];
+
+    foreach ($sessions as $s) {
+        if (($s['device_type'] ?? '') === 'desktop') {
+            $desktopCount++;
+        } else {
+            $mobileCount++;
+        }
+        $pSec = (float) ($s['playing_sec'] ?? 0);
+        $totalPlaySec += $pSec;
+        if ((int) ($s['runs_started'] ?? 0) > 0 || $pSec > 0) {
+            $playSessions++;
+        }
+        if ((int) ($s['js_errors'] ?? 0) > 0 || (int) ($s['webgl_context_lost'] ?? 0) > 0) {
+            $errSessions++;
+        }
+        if ((int) ($s['frames'] ?? 0) >= 30 && (float) ($s['fps_avg'] ?? 0) > 0) {
+            $fpsVals[] = (float) $s['fps_avg'];
+            $low1Vals[] = (float) $s['fps_low1'];
+        }
+        if ($s['boot_menu_ms'] !== null && (float) $s['boot_menu_ms'] > 0) {
+            $bootVals[] = (float) $s['boot_menu_ms'];
+        }
+
+        $gpu = ($s['gpu_renderer'] ?? '') !== '' ? (string) $s['gpu_renderer'] : 'Unknown GPU';
+        $model = ($s['device_model'] ?? '') !== ''
+            ? (string) $s['device_model']
+            : trim(((string) ($s['platform'] ?? '')) . ' ' . ((string) ($s['device_type'] ?? '')));
+        $preset = (string) ($s['preset_current'] ?? '');
+        $key = $gpu . '||' . $model . '||' . $preset;
+
+        if (!isset($hwGroups[$key])) {
+            $hwGroups[$key] = [
+                'gpu' => $gpu,
+                'model' => $model,
+                'preset' => $preset,
+                'count' => 0,
+                'fps_sum' => 0.0,
+                'fps_n' => 0,
+                'low1_sum' => 0.0,
+                'spikes' => 0,
+                'boot_sum' => 0.0,
+                'boot_n' => 0,
+                'res_min' => 200,
+                'aud_drop' => 0,
+                'play_sec' => 0.0,
+            ];
+        }
+        $g =& $hwGroups[$key];
+        $g['count']++;
+        $g['play_sec'] += $pSec;
+        $g['spikes'] += (int) ($s['spikes_50ms'] ?? 0);
+        $g['aud_drop'] += (int) ($s['audio_dropped_voices'] ?? 0);
+        $g['res_min'] = min($g['res_min'], (int) ($s['res_scale_min'] ?? 100));
+        if ((int) ($s['frames'] ?? 0) >= 20 && (float) ($s['fps_avg'] ?? 0) > 0) {
+            $g['fps_sum'] += (float) $s['fps_avg'];
+            $g['low1_sum'] += (float) $s['fps_low1'];
+            $g['fps_n']++;
+        }
+        if ($s['boot_menu_ms'] !== null && (float) $s['boot_menu_ms'] > 0) {
+            $g['boot_sum'] += (float) $s['boot_menu_ms'];
+            $g['boot_n']++;
+        }
+        unset($g);
+    }
+
+    usort($hwGroups, fn($a, $b) => $b['count'] <=> $a['count']);
+
+    return [
+        'kpis' => [
+            'totalSessions' => count($sessions),
+            'playSessions' => $playSessions,
+            'mobileCount' => $mobileCount,
+            'desktopCount' => $desktopCount,
+            'medFps' => ib_median($fpsVals),
+            'medLow1' => ib_median($low1Vals),
+            'medBoot' => ib_median($bootVals),
+            'totalPlaySec' => $totalPlaySec,
+            'errSessions' => $errSessions,
+        ],
+        'hwGroups' => $hwGroups,
+    ];
+}
+
+function ib_export_sessions_json(array $sessions): void {
+    header('Content-Type: application/json; charset=utf-8');
+    $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+    $out = fopen('php://output', 'w');
+    if ($out !== false) {
+        fwrite($out, (string) json_encode(['count' => count($sessions), 'sessions' => $sessions], $flags));
+        fclose($out);
+    }
+}
+
+function ib_export_sessions_csv(array $sessions): void {
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="iron-bastion-telemetry.csv"');
+    $out = fopen('php://output', 'w');
+    $cols = [
+        'last_seen_at', 'session_id', 'ref', 'device_type', 'platform', 'platform_version', 'device_model',
+        'cpu_arch', 'browser', 'browser_version', 'gpu_renderer', 'gl_max_samples', 'gl_aniso_max',
+        'net_type', 'net_rtt_ms', 'battery_pct', 'battery_charging', 'js_heap_mb',
+        'preset_current', 'viewport_w', 'viewport_h', 'dpr', 'fbo_w', 'fbo_h',
+        'boot_menu_ms', 'boot_wave2_ms', 'perf_scope', 'frames', 'fps_avg', 'fps_median', 'fps_low1',
+        'spikes_50ms', 'cpu_sim_avg_ms', 'gpu_avg_ms', 'res_scale_min', 'res_scale_drops',
+        'playing_sec', 'runs_started', 'max_level', 'best_score', 'last_outcome', 'inputs_csv',
+        'audio_dropped_voices', 'js_errors', 'webgl_context_lost', 'last_error',
+    ];
+    fputcsv($out, $cols);
+    foreach ($sessions as $s) {
+        fputcsv($out, array_map(fn($c) => ib_csv_cell($s[$c] ?? ''), $cols));
+    }
+    fclose($out);
+}

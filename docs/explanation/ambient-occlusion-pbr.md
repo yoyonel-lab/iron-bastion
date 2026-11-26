@@ -1,0 +1,147 @@
+# Ambient Occlusion Hybride PBR (3 Couches)
+
+Architecture de l'**Ambient Occlusion (AO)** d'**Iron Bastion** : une approche hybride **3 couches (L1 ORMH + L2 Vertex AO + L3 Contact AO)** conçue pour renforcer le volume, les cavités de blindage et l'ancrage au sol/eau de toutes les entités 3D **sans passe post-process SSAO/GTAO**, afin de préserver `110–120 FPS` sur GPU mobile TBDR (`Mali-G610 MC4`). Elle se combine directement avec les [Ombres Statiques Périodiques (0 DC/frame)](./static-shadows.md) qui modulent l'éclairage direct du soleil.
+
+> [!TIP]
+> **Inspecter en direct dans le Labo 3D** : ouvrez [Inspecteur 3D (29 modèles)](../labo/inspecteur-arwing-et-modeles.md) et cliquez sur **`Carte AO (Debug)`** ou basculez **`Full (PBR) / AO Off`** sur l'Arwing, les 9 classes ennemies, les 3 boss et tous les décors.
+>
+> **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (*Ambient Occlusion*, *AO Intensity*, *AO Debug View*), ou lancez directement **`task play:ao`** (`index.html?aoDebug=1`).
+
+---
+
+## 1. Architecture Globale & Pipeline Shader
+
+```mermaid
+flowchart LR
+  subgraph BOOT["Boot unique (~42 ms CPU · 111 Ko VRAM)"]
+    HF["HeightFields procéduraux<br/>8 matériaux (256×256)"] --> L1["L1 · aoTextures.js<br/>Horizon AO 2-ring → Pack ORMH RGBA8<br/>R=AO · G=Rough · B=Mask · A=Height"]
+    MESH["Géométries 3D loftées<br/>Arwing · 9 ennemis · 3 boss · décors"] --> L2["L2 · aoBaker.js<br/>Disques Bunnell (MAX=48) + Ciel + groundY=0<br/>Attribut aAoOcc Uint8 (1 - ao)"]
+  end
+
+  subgraph FRAG["Fragment Shader PBR (#include aomap_fragment)"]
+    L1 -- "aoMap (channel=0, 0 uv2)" --> COMB["ao = mix(1, aoMap.r, uAoMapStrength)<br/>× mix(1, 1 - aAoOcc, uVertAoIntensity)"]
+    L2 -- "vAoOcc (1 octet/sommet)" --> COMB
+    COMB --> IDIFF["indirectDiffuse *= ao"]
+    COMB --> ISPEC["indirectSpecular *= computeSpecularOcclusion(NoV, ao, rough)"]
+    COMB --> DDIFF["directDiffuse *= mix(1, ao, 0.34)<br/>(micro-shadowing cavités, 0 impact bloom HDR)"]
+    COMB -. "uAoDebug > 0.5" .-> DBG["Sortie Debug Grayscale pur"]
+  end
+
+  subgraph WORLD["Monde & Ligne d'Eau (1 draw call)"]
+    L3["L3 · contactAo.js<br/>1 InstancedMesh zéro-GC (44 slots)<br/>exp(-alt / H) Arwing · Ennemis · 3 Boss"] --> SCENE["Scène 3D finale"]
+    WL["waterShaders.js<br/>Waterline AO interne colliers"] --> SCENE
+    IDIFF --> SCENE
+    ISPEC --> SCENE
+    DDIFF --> SCENE
+  end
+```
+
+### Pourquoi une AO Hybride 3 couches plutôt que SSAO / GTAO ?
+
+| Critère | SSAO / GTAO (Screen-Space) | AO Hybride 3 Couches (Iron Bastion) |
+| :--- | :--- | :--- |
+| **Passes GPU plein écran** | `2–3` passes (Depth prepass + Raymarch + Bilateral Blur) | **`0` passe plein écran** (intégré au forward pass) |
+| **Bande passante TBDR (Mali-G610)** | Très lourde (lectures depth/normal + store tile) | **Nulle** (1 seul fetch `ORMH` partagé avec `roughnessMap` et `POM`) |
+| **Stabilité temporelle en vol rapide** | Halos de désocclusion & scintillement (`72–126 u/s`) | **100 % stable**, zéro ghosting, zéro halo |
+| **Empreinte mémoire (PSS Android)** | `+20..40 Mo` (render targets + buffers) | **`-39.7 Mo` PSS** grâce au compactage `ORMH` (`R/G/B/A` unifié) |
+| **Coût GPU réel (Redmi 120 Hz)** | `-25 % à -45 %` FPS sur mobile | **`+0.48 %`** `gpuTotalMs`, `110–120 FPS` conservés en `MOBILE` |
+
+---
+
+## 2. Cartes Procédurales ORMH & Contact AO (Inspecteur Live)
+
+Les 8 familles de matériaux embarquent leur **AO micro-surface** dans le canal **`R`** d'une unique `DataTexture` `RGBA8` **ORMH** (`R = AO`, `G = Roughness`, `B = Mask`, `A = Height` pour le Relief POM `6+1`). Three.js r170 lisant `aoMap` sur `channel = 0` (`uv`), **aucune duplication `uv2`** n'est nécessaire et les trois maps partagent **une seule ligne de cache GPU**.
+
+Basculez entre les canaux ci-dessous pour visualiser les cartes réelles générées au boot par [src/graphics/aoTextures.js](../../src/graphics/aoTextures.js) et [src/graphics/textures.js](../../src/graphics/textures.js) :
+
+<AoMapsGallery />
+
+---
+
+## 3. Comparaisons Visuelles WebGL2 (`AO Off` vs `AO Full` vs `AO Debug`)
+
+Toutes les captures ci-dessous sont issues de la sonde formelle WebGL2 `task probe:ao` ([scripts/probe_ao.mjs](../../scripts/probe_ao.mjs), servie via `./scripts/serve.sh` sans cache).
+
+### 3.1 Arwing MK-IV — Creux de voilure, jonctions G-Diffusers & lignes de panneaux
+
+| AO Off (`aoMode = 0`) | AO Full (`aoMode = 2`, PBR) | Carte AO Debug (`?aoDebug=1`) |
+| :---: | :---: | :---: |
+| ![Arwing AO Off](/images/ao/arwing-ao-off.webp) | ![Arwing AO Full](/images/ao/arwing-ao-full.webp) | ![Arwing AO Debug](/images/ao/arwing-ao-debug.webp) |
+
+### 3.2 Secteur 01 — Corridor Offshore, Plateformes & Contact AO sur Océan
+
+| AO Off (`aoMode = 0`) | AO Full (`aoMode = 2`, PBR) | Carte AO Debug (`?aoDebug=1`) |
+| :---: | :---: | :---: |
+| ![Corridor S1 AO Off](/images/ao/s1-corridor-ao-off.webp) | ![Corridor S1 AO Full](/images/ao/s1-corridor-ao-full.webp) | ![Corridor S1 AO Debug](/images/ao/s1-corridor-ao-debug.webp) |
+
+### 3.3 Bosses Multi-Phases — *Canyon Goliath* (S2) & *Mecha-Boa* articulé (S3)
+
+| Boss S2 *Canyon Goliath* — AO Full | Boss S2 — Carte AO Debug |
+| :---: | :---: |
+| ![Canyon Goliath AO Full](/images/ao/boss2-goliath-ao-full.webp) | ![Canyon Goliath AO Debug](/images/ao/boss2-goliath-ao-debug.webp) |
+
+| Boss S3 *Mecha-Boa* (9 disques Contact AO tête + anneaux) — AO Full | Boss S3 — Carte AO Debug |
+| :---: | :---: |
+| ![Mecha-Boa AO Full](/images/ao/boss3-boa-ao-full.webp) | ![Mecha-Boa AO Debug](/images/ao/boss3-boa-ao-debug.webp) |
+
+---
+
+## 4. Détail Technique des 3 Couches & Invariants
+
+### Couche L1 — Micro-Surface ORMH ([src/graphics/aoTextures.js](../../src/graphics/aoTextures.js))
+
+- **`computeHeightFieldAO(height, size, opts)`** : échantillonne 2 anneaux de 8 rayons (16 taps périodiques) sur le `heightField` procédural. Pour chaque voisin plus élevé que le texel courant (`dh > 0`), l'angle d'horizon contribue à l'occlusion cavité.
+- **`packOrmhTexture(ao, rough, height, size)`** : emballe `R = AO`, `G = Roughness`, `B = 255`, `A = Height` en `RGBA8` (`LinearSRGBColorSpace`, `channel = 0`).
+- **Actif même en `MOBILE` (`pomMode = 0`)** : lorsque le Parallax Relief `6+1` est coupé sur mobile, `aoMap` continue de souligner rivets, joints de tôle, strates rocheuses et nervures de feuillage gratuitement.
+
+### Couche L2 — Macro-Géométrie Vertex AO ([src/graphics/aoBaker.js](../../src/graphics/aoBaker.js))
+
+- **Disques d'angle solide de Bunnell (2005)** : chaque sous-mesh contribue jusqu'à `MAX_OCCLUDERS = 48` disques stockés dans un buffer `Float32Array` contigu L1-cache (`7` floats/disque : centre, normale, rayon²).
+- **Gradient ciel + ancrage eau (`groundY = 0`)** : combine l'auto-occlusion structurelle entre pièces (ailes/fuselage, tourelles/pont, arches/piliers), l'orientation hémisphérique `n.y` et l'assombrissement de base au niveau de la ligne de flottaison pour les décors ancrés.
+- **Invariant anti-mesh-noir (`aAoOcc = 1 - ao`)** : WebGL2 initialise tout attribut vertex non lié à `(0, 0, 0, 1)`. En stockant l'occlusion inversée `occ = 1 - ao` dans un `Uint8BufferAttribute(occ, 1, true)` (`1 octet / sommet`), un mesh non baké reçoit automatiquement `occ = 0 → ao = 1.0` (100 % éclairé, zéro régression visuelle).
+- **Couplage PBR ([src/graphics/materials.js](../../src/graphics/materials.js))** :
+  - `reflectedLight.indirectDiffuse *= ao`
+  - `reflectedLight.indirectSpecular *= computeSpecularOcclusion(NdotV, ao, roughness)` (approximation de Lagarde anti-reflets brillants dans les creux)
+  - `reflectedLight.directDiffuse *= mix(1.0, ao, 0.34)` (micro-shadowing cavités lisible en plein soleil, sans toucher à `totalEmissiveRadiance` ni au Bloom HDR).
+
+### Couche L3 — Contact AO Monde & Waterline ([src/graphics/contactAo.js](../../src/graphics/contactAo.js))
+
+- **1 seul `InstancedMesh` zéro-GC (`44` slots)** : utilise `contactAoMap` (`64×64` radial doux) avec atténuation exponentielle selon l'altitude `exp(-alt / H)` et projection stricte sur le plan d'eau (`y = plateauY + 0.08`).
+- **Anti-double-ombre sur Desktop** : lorsque `renderer.shadowMap.enabled` est actif (`HIGH` / `ULTRA`), le blob sous l'Arwing est atténué à `0.58×` (il complète l'ombre directionnelle sans la noircir), tandis que les ennemis et boss hors frustum d'ombre (`±45 m`) conservent `1.0×`. En `MOBILE` (sans shadow map), l'Arwing passe à `1.0×`.
+- **Waterline AO** : [src/graphics/waterShaders.js](../../src/graphics/waterShaders.js) ajoute un assombrissement interne sur le bord intérieur des colliers d'écume des rochers, plateformes et coques de boss.
+
+---
+
+## 5. Benchmarks Empiriques A/B (Laptop Vulkan + Redmi Note 13 Pro+ 5G)
+
+### Coût de Boot & Mémoire Géométrique (`task probe:ao` + `task perf:boot`)
+
+| Métrique | Valeur mesurée |
+| :--- | :---: |
+| Assemblages bakés au boot (Arwing + 9 ennemis + 3 boss + décors S1–S3) | **`100` assemblages (`113 899` sommets)** |
+| Temps total de bake CPU au boot | **`42.4 ms`** |
+| Mémoire GPU Vertex AO (`Uint8` 1 octet/sommet) | **`111.2 Ko`** |
+| Textures GPU totales (`ORMH` unifié) | **`31` textures** (`TTI 1661.8 ms`) |
+
+### A/B Smartphone Cible : Redmi Note 13 Pro+ 5G (`120 Hz`, `task perf:matrix`)
+
+Comparaison entre la baseline pré-AO (`0fe519c`) et le build AO 3 couches (`2026-11-23T22-54-55-614Z`) :
+
+| Preset / Métrique | Pré-AO (`0fe519c`) | AO 3 Couches | Delta |
+| :--- | :---: | :---: | :---: |
+| **`MOBILE`** (S1–S3 + 3 Boss) | `113.1–119.4 FPS` | **`110.1–120.1 FPS`** | Stable (`120 Hz` tenu) |
+| **`BALANCED`** | `97.3–118.2 FPS` | **`90.2–119.0 FPS`** | Quasi neutre |
+| **`HIGH`** | `89.3–118.4 FPS` | **`86.8–119.1 FPS`** | Quasi neutre |
+| **`ULTRA`** (Boss 3 trace `2500 ms`) — `gpuTotalMs` | `13 044 ms` | **`13 107 ms`** | **`+0.48 %`** |
+| **Mémoire Process Android (`PSS`)** | `299.2 Mo` | **`259.5 Mo`** | **`-39.7 Mo` (`-13.3 %`)** |
+
+---
+
+## 6. Commandes d'Inspection & Débogage
+
+| Action | Commande / Raccourci | Résultat |
+| :--- | :--- | :--- |
+| **Inspecter en Labo 3D (29 modèles)** | [Labo : Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md) | Boutons **`Full (PBR) / Off / Carte AO (Debug)`**, slider `Intensité` et stats `aAoOcc` par modèle |
+| **Jouer et régler l'AO à la volée** | `task play` puis touche **`F3`** | Contrôles *Ambient Occlusion* (`Off / Baked / Full`), *AO Intensity* (`0..1.5`) et *AO Debug View* |
+| **Lancer directement en vue Debug AO** | `task play:ao` | Ouvre le jeu avec `?aoDebug=1` (sortie AO en niveaux de gris purs sur toute la scène) |
+| **Sonde automatisée + 18 captures** | `task probe:ao` | Capture les triples `Off / Full / Debug` sur S1, S2, S3 et les 3 boss dans `/tmp/iron-bastion-ao-probe` |

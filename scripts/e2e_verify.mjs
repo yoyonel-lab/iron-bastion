@@ -1,4 +1,16 @@
-import { getFreePort, startStaticServer, openSession, waitForGame, captureScreenshot, sleep } from './lib/cdp.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  getFreePort,
+  startStaticServer,
+  openSession,
+  waitForGame,
+  captureScreenshot,
+  waitFrames,
+  waitUntil,
+  waitSimDelta,
+} from './lib/cdp.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-e2e';
 const DESKTOP = { width: 1280, height: 720, mobile: false, touch: false };
@@ -21,32 +33,37 @@ async function amazonActions(evalJS) {
   await phase1Actions(evalJS);
 }
 
-async function runSession(url, label, actionsFn, shotName, extraFn = null) {
-  const session = await openSession(url, label, DESKTOP);
+async function runSession(url, label, actionsFn, shotName, extraFn = null, userDataDir = null) {
+  const session = await openSession(url, label, DESKTOP, { userDataDir });
   try {
     const pre = await waitForGame(session.evalJS);
     await session.evalJS('document.getElementById("btn-play").click()');
-    await sleep(1200);
+    await waitUntil(
+      session.evalJS,
+      'document.getElementById("hud").classList.contains("visible") && window.__IRON_BASTION__.state.started',
+      { label: `${label} start` }
+    );
+    await waitFrames(session.call, 2);
     await actionsFn(session.evalJS);
-    await sleep(700);
+    await waitFrames(session.call, 2);
     const shotPath = await captureScreenshot(session.call, outDir, shotName);
     if (extraFn) await extraFn(session.call, session.evalJS);
     const stateSummary = await session.evalJS(STATE_SUMMARY);
     return { label, pre, stateSummary, errors: session.errors, shotPath };
   } finally {
-    session.close();
+    await session.close();
   }
 }
 
 async function phase1Actions(evalJS) {
   await evalJS(`${key('keydown', 'KeyJ', 'j')}; ${key('keydown', 'Space', ' ')}`);
-  await sleep(1600);
+  await waitSimDelta(evalJS, 0.25);
   await evalJS(key('keyup', 'Space', ' '));
 }
 
 async function bossActions(evalJS) {
   await evalJS(`${key('keydown', 'KeyJ', 'j')}; ${key('keydown', 'KeyA', 'a')}`);
-  await sleep(500);
+  await waitSimDelta(evalJS, 0.15);
   await evalJS(key('keyup', 'KeyA', 'a'));
 }
 
@@ -55,25 +72,25 @@ function phaseOk(r, phase, extra) {
   return r.errors.length === 0 && r.pre?.gameLoaded && s?.hudVisible && s?.phase === phase && extra(s);
 }
 
-async function runTransitionCheck(url) {
-  const session = await openSession(url, 'TRANSITIONS', DESKTOP);
+async function runTransitionCheck(url, userDataDir = null) {
+  const session = await openSession(url, 'TRANSITIONS', DESKTOP, { userDataDir });
   try {
     const pre = await waitForGame(session.evalJS);
     await session.evalJS('document.getElementById("btn-play").click()');
-    await sleep(900);
+    await waitFrames(session.call, 2);
     await session.evalJS(
       '(() => { const g = window.__IRON_BASTION__; g.state.invulnTimer = 99; g.state.phaseTimer = g.state.phase1Duration - 3.0; for (let i = 0; i < 4; i++) g.stepPhysics(1 / 60); })()'
     );
-    await sleep(300);
+    await waitFrames(session.call, 2);
     const approachSnap = await session.evalJS(`(() => ({
       active: window.__IRON_BASTION__.state.transition.active,
       seqId: window.__IRON_BASTION__.state.transition.seqId,
       bossLabel: document.getElementById("boss-label").textContent,
     }))()`);
     await session.evalJS(
-      '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 150; i++) g.stepPhysics(1 / 60); })()'
+      '(() => { const g = window.__IRON_BASTION__; for (let i = 0; i < 200; i++) g.stepPhysics(1 / 60); })()'
     );
-    await sleep(300);
+    await waitFrames(session.call, 2);
     const orbitSnap = await session.evalJS(`(() => ({
       phase: window.__IRON_BASTION__.state.phase,
       cinematicCam: window.__IRON_BASTION__.state.cinematicCam,
@@ -83,7 +100,7 @@ async function runTransitionCheck(url) {
     await session.evalJS(
       '(() => { const g = window.__IRON_BASTION__; g.skipTransition(); g.boss.subPhase = "B"; g.boss.coreHp = 10; g.state.bombs = 1; g.triggerNovaBomb(); for (let i = 0; i < 170; i++) g.stepPhysics(1 / 60); })()'
     );
-    await sleep(300);
+    await waitFrames(session.call, 2);
     const victorySnap = await session.evalJS(`(() => ({
       level: window.__IRON_BASTION__.state.level,
       phase: window.__IRON_BASTION__.state.phase,
@@ -107,7 +124,7 @@ async function runTransitionCheck(url) {
       errors: session.errors,
     };
   } finally {
-    session.close();
+    await session.close();
   }
 }
 
@@ -115,7 +132,7 @@ async function captureWaterfallShot(call, evalJS) {
   await evalJS(
     '(() => { const j = window.__IRON_BASTION__.jungleSceneryList; const wf = j.waterfallRig; wf.currPos.z = -90; wf.prevPos.z = -90; for (const s of j) { if (s.kind !== "waterfall" && s.currPos.z < wf.currPos.z) { s.currPos.y = 0; s.prevPos.y = 0; } } })()'
   );
-  await sleep(700);
+  await waitFrames(call, 2);
   await captureScreenshot(call, outDir, 'level3_waterfall.png');
 }
 
@@ -150,6 +167,31 @@ function transitionOk(rTr) {
   return flags.every(Boolean);
 }
 
+function resolveConcurrency(total) {
+  const raw = Number.parseInt(process.env.E2E_CONCURRENCY || '2', 10);
+  const limit = Number.isInteger(raw) && raw > 0 ? raw : 2;
+  return Math.min(limit, Math.max(1, total));
+}
+
+async function runCasesConcurrent(selected, concurrency) {
+  const results = new Array(selected.length);
+  let nextIdx = 0;
+  async function worker() {
+    // Reuse one Chrome profile dir sequentially per worker so ANGLE/SwiftShader disk shader cache stays warm
+    const workerProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-e2e-prof-'));
+    try {
+      while (nextIdx < selected.length) {
+        const idx = nextIdx++;
+        results[idx] = await selected[idx].run(workerProfileDir);
+      }
+    } finally {
+      fs.rmSync(workerProfileDir, { recursive: true, force: true });
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return results;
+}
+
 async function main() {
   const httpPort = await getFreePort();
   const srv = startStaticServer(httpPort);
@@ -158,44 +200,52 @@ async function main() {
     const allCases = [
       {
         key: 'r1',
-        run: () => runSession(base, 'PHASE1', phase1Actions, 'phase1.png'),
-        verify: (r) => phaseOk(r, 1, () => true),
+        run: (prof) => runSession(base, 'PHASE1', phase1Actions, 'phase1.png', null, prof),
+        verify: (r) => phaseOk(r, 1, () => Boolean(r.pre?.startVisible && r.pre?.attractMode)),
       },
       {
         key: 'r2',
-        run: () => runSession(`${base}#boss`, 'PHASE2_BOSS', bossActions, 'phase2_boss.png'),
+        run: (prof) => runSession(`${base}#boss`, 'PHASE2_BOSS', bossActions, 'phase2_boss.png', null, prof),
         verify: (r) => phaseOk(r, 2, (s) => s.bossVisible),
       },
       {
         key: 'r3',
-        run: () => runSession(`${base}#level2`, 'LEVEL2_CANYON', phase1Actions, 'level2_canyon.png'),
+        run: (prof) =>
+          runSession(`${base}#level2`, 'LEVEL2_CANYON', phase1Actions, 'level2_canyon.png', null, prof),
         verify: (r) => phaseOk(r, 1, (s) => s.bossLabel.includes('GOLIATH')),
       },
       {
         key: 'r4',
-        run: () => runSession(`${base}#boss2`, 'LEVEL2_BOSS', bossActions, 'level2_boss.png'),
+        run: (prof) => runSession(`${base}#boss2`, 'LEVEL2_BOSS', bossActions, 'level2_boss.png', null, prof),
         verify: (r) => phaseOk(r, 2, (s) => s.bossLabel.includes('GOLIATH')),
       },
       {
         key: 'r5',
-        run: () =>
-          runSession(`${base}#level3`, 'LEVEL3_AMAZON', amazonActions, 'level3_amazon.png', captureWaterfallShot),
+        run: (prof) =>
+          runSession(
+            `${base}#level3`,
+            'LEVEL3_AMAZON',
+            amazonActions,
+            'level3_amazon.png',
+            captureWaterfallShot,
+            prof
+          ),
         verify: (r) => phaseOk(r, 1, (s) => s.bossLabel.includes('MECHA-BOA')),
       },
       {
         key: 'r6',
-        run: () => runSession(`${base}#boss3`, 'LEVEL3_BOA', bossActions, 'level3_boa.png'),
+        run: (prof) => runSession(`${base}#boss3`, 'LEVEL3_BOA', bossActions, 'level3_boa.png', null, prof),
         verify: (r) => phaseOk(r, 2, (s) => s.bossLabel.includes('MECHA-BOA')),
       },
-      { key: 'rTr', run: () => runTransitionCheck(base), verify: transitionOk },
+      { key: 'rTr', run: (prof) => runTransitionCheck(base, prof), verify: transitionOk },
     ];
     const selected = selectShard(allCases, process.env.E2E_SHARD);
+    const results = await runCasesConcurrent(selected, resolveConcurrency(selected.length));
     const out = {};
     let ok = selected.length > 0;
-    for (const c of selected) {
-      const res = await c.run();
-      out[c.key] = res;
-      if (!c.verify(res)) ok = false;
+    for (let i = 0; i < selected.length; i++) {
+      out[selected[i].key] = results[i];
+      if (!selected[i].verify(results[i])) ok = false;
     }
     console.log(JSON.stringify(out, null, 2));
     if (!ok) process.exitCode = 1;

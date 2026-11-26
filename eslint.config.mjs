@@ -104,8 +104,58 @@ export default [
         {
           patterns: [
             {
-              group: ['../gameplay/*', '../audio/*', '../ui/*', '../graphics/*', '../app/*'],
-              message: 'src/input adapters cannot directly import simulation, audio, graphics, ui, or app.',
+              group: ['../gameplay/*', '../audio/*', '../ui/*', '../graphics/*', '../app/*', '../physics/*'],
+              message:
+                'src/input adapters cannot directly import simulation, physics, audio, graphics, ui, or app.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/physics/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../graphics/*', '../audio/*', '../ui/*', '../app/*', '../input/*', '../entities/*'],
+              message:
+                'src/physics must remain pure mathematical/geometric simulation without rendering, audio, or UI.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/graphics/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../audio/*', '../input/*', '../app/*', '../gameplay/*'],
+              message: 'src/graphics must remain decoupled from audio, input, gameplay, and app orchestration.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/audio/**/*.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['../graphics/*', '../physics/*', '../gameplay/*', '../ui/*', '../app/*', '../entities/*'],
+              message: 'src/audio must remain dedicated to audio processing only.',
             },
           ],
         },

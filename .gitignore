@@ -10,3 +10,5 @@ benchmarks/benchmarks.sqlite*
 benchmarks/runs/*/traces/
 benchmarks/runs/*/screenshots/
 repomix-*.md
+artifacts/
+.telemetry/

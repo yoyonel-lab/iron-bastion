@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { createArwingRig, createArwingDebrisGeometries, ARWING_PART_INDEX } from '../src/entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
-import { buildLoftedHull } from '../src/entities/loft.js';
+import { buildLoftedHull, mergeColoredGeometry } from '../src/entities/loft.js';
 
-test('createArwingRig builds 3-tier hierarchy and articulated control surfaces', () => {
+test('createArwingRig builds 3-tier hierarchy, GPU part masking, fracture stubs, and debris geometries', () => {
   const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
   const rig = createArwingRig({ arwingWhiteMap: tex, arwingBlueMap: tex });
 
@@ -13,8 +13,64 @@ test('createArwingRig builds 3-tier hierarchy and articulated control surfaces',
   assert.equal(rig.ailerons.length, 2);
   assert.equal(rig.rudders.length, 2);
   assert.equal(rig.contrails.length, 2);
+  assert.ok(rig.rollVortex && rig.rollVortex.disc && rig.rollVortex.shroud);
+  assert.equal(rig.rollVortex.discMat.customProgramCacheKey(), 'arwing-roll-vortex-disc-v1');
+  assert.equal(rig.rollVortex.shroudMat.customProgramCacheKey(), 'arwing-roll-vortex-shroud-v1');
   assert.ok(rig.reticleNear.parent === rig.shipRoot);
   assert.ok(rig.reticleFar.parent === rig.shipRoot);
+
+  // First 7 children are merged static buckets with aPartId attribute & customDepthMaterial
+  for (let i = 0; i < 7; i++) {
+    const m = rig.rollSpinPivot.children[i];
+    assert.ok(m.isMesh && m.geometry.attributes.aPartId, `bucket ${i} must carry aPartId`);
+    assert.ok(m.customDepthMaterial, `bucket ${i} must carry customDepthMaterial`);
+    // Exercise shader hooks cleanly
+    const sh = {
+      uniforms: {},
+      vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>',
+      fragmentShader: '#include <common>\n#include <opaque_fragment>',
+    };
+    m.material.onBeforeCompile(sh);
+    assert.ok(sh.vertexShader.includes('uPartHealth'));
+    assert.ok(sh.fragmentShader.includes('vPartHealth'));
+    assert.equal(m.material.customProgramCacheKey(), 'arwing-part-dmg-v1');
+  }
+  const depthSh = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>' };
+  rig.rollSpinPivot.children[0].customDepthMaterial.onBeforeCompile(depthSh);
+  assert.ok(depthSh.vertexShader.includes('uPartHealth'));
+  assert.equal(rig.rollSpinPivot.children[0].customDepthMaterial.customProgramCacheKey(), 'arwing-part-depth-v1');
+
+  // syncDamageVisuals hides detached wingtip, enables only root-most fracture stub, and restores cleanly
+  rig.syncDamageVisuals(null);
+  assert.equal(rig.partHealthArr[ARWING_PART_INDEX.wing_tip_r], 1);
+  assert.equal(rig.fractureStubs.wing_tip_r.visible, false);
+
+  rig.syncDamageVisuals({
+    parts: {
+      core: { hp: 100, maxHp: 100, detached: false },
+      gdiff_l: { hp: 0, maxHp: 54, detached: true },
+      gdiff_r: { hp: 54, maxHp: 54, detached: false },
+      wing_inner_l: { hp: 0, maxHp: 38, detached: true },
+      wing_inner_r: { hp: 19, maxHp: 38, detached: false },
+      wing_tip_l: { hp: 0, maxHp: 22, detached: true },
+      wing_tip_r: { hp: 0, maxHp: 22, detached: true },
+    },
+  });
+  assert.equal(rig.partHealthArr[ARWING_PART_INDEX.wing_tip_r], -1);
+  assert.equal(rig.partHealthArr[ARWING_PART_INDEX.wing_inner_r], 0.5);
+  assert.equal(rig.contrails[1].visible, false);
+  assert.equal(rig.rudders[0].visible, false);
+  assert.equal(rig.ailerons[0].visible, false);
+  assert.equal(rig.fractureStubs.gdiff_l.visible, true);
+  assert.equal(rig.fractureStubs.wing_inner_l.visible, false, 'child stub hidden when parent detached');
+  assert.equal(rig.fractureStubs.wing_tip_r.visible, true);
+
+  const debrisGeos = createArwingDebrisGeometries(0.68);
+  for (const id of ['gdiff_l', 'gdiff_r', 'wing_inner_l', 'wing_inner_r', 'wing_tip_l', 'wing_tip_r']) {
+    assert.ok(debrisGeos[id]?.attributes?.color, `debris ${id} must have vertex colors`);
+  }
+  const colored = mergeColoredGeometry([[new THREE.BoxGeometry(1, 1, 1), 0xff0000, [1, 2, 3], [0.1, 0.2, 0.3]]]);
+  assert.ok(colored.attributes.color.count > 0);
 });
 
 test('spawnCorridorScenery and createSpeedLines populate world props', () => {

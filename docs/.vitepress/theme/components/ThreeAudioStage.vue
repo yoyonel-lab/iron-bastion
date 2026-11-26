@@ -109,12 +109,15 @@ const autoOrbit = ref(true);
 const bgmPlaying = ref(false);
 const activeBgmKey = ref('phase1');
 
-function playScore(key) {
+async function playScore(key) {
   const s = ensureAudio();
   if (!s) return;
   if (bgmPlaying.value && activeBgmKey.value === key) {
     bgmPlaying.value = false;
     return;
+  }
+  if (key === 'level2' || key === 'boss2') {
+    await s.ensureLevel2Scores?.();
   }
   activeBgmKey.value = key;
   s.getScoreState(key).loopStart = 0;

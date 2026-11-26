@@ -3,16 +3,18 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createComms } from '../src/ui/comms.js';
 import { createHudController } from '../src/ui/hud.js';
 import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 
-test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => {
+test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', async () => {
   createDomMock();
   globalThis.window.AudioContext = createAudioContextMock();
   const sfx = new SoundEngine({ ...defaultSettings });
+  await sfx.ensureLevel2Scores();
   sfx.init();
   assert.ok(sfx.ctx !== null);
 
@@ -36,6 +38,9 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   sfx.playExplosion('boss', -0.2);
   sfx.playRingChime(true);
   sfx.playDamage();
+  sfx.playPartShear(-0.72, false);
+  sfx.playPartShear(0.72, true);
+  sfx.playPartRepair();
   sfx.playLowShieldAlert();
   sfx.playUiClick();
   sfx.playFanfare(true);
@@ -62,13 +67,23 @@ test('SoundEngine synthesizes SFX, comms voices, and 16-bar BGM cleanly', () => 
   sfx.silenceEngine();
   sfx.resetBgm();
 
+  assert.equal(sfx.ctx.options.latencyHint, 'interactive');
+  assert.ok(sfx.sharedVibLfo !== null);
   const mobSfx = new SoundEngine({ ...defaultSettings, preset: 'MOBILE' });
   assert.equal(mobSfx.getStats().state, 'uninit');
   mobSfx.init();
-  assert.equal(mobSfx.ctx.options.latencyHint, 'interactive');
+  assert.equal(mobSfx.ctx.options.latencyHint, 'balanced');
   mobSfx.setThrust(0.5, false);
   mobSfx.updateBGM(true, false);
   mobSfx.updateBGM(true, true);
+
+  createDomMock({ coarse: true });
+  globalThis.window.AudioContext = createAudioContextMock();
+  const coarseHigh = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
+  coarseHigh.init();
+  assert.equal(coarseHigh.ctx.options.latencyHint, 'balanced');
+  createDomMock({ coarse: false });
+  globalThis.window.AudioContext = createAudioContextMock();
 
   // Verify L3/B3 shaker uses noiseBuffer (not undefined noiseBuf) and full durSec polyphony tracking
   let shakerStarted = false;
@@ -197,6 +212,39 @@ test('SoundEngine C2: steal-oldest voice policy, devicechange listener, and MOBI
   }
 });
 
+test('SoundEngine B2: prewarmBuffers avoids AudioContext, initializes score buses lazily, and defers convolver buffer safely', async () => {
+  createDomMock();
+  globalThis.window.AudioContext = createAudioContextMock();
+  const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
+  sfx.prewarmBuffers(48000);
+  assert.equal(sfx.ctx, null);
+  assert.ok(sfx._prebaked?.noise instanceof Float32Array);
+  assert.equal(sfx._prebaked.irChannels?.length, 2);
+
+  sfx.init();
+  assert.equal(sfx.phase1State._busesReady, true);
+  assert.equal(sfx.level2State._busesReady, undefined);
+  assert.equal(sfx.convolverConnected, true);
+
+  // Lazy score loading + lazy bus creation triggers on sector 2 switch
+  assert.equal(sfx._level2ScoresLoaded, false);
+  sfx.updateBGM(true, false, 2);
+  await sfx.ensureLevel2Scores();
+  assert.equal(sfx._level2ScoresLoaded, true);
+  assert.ok(sfx.level2State.score.tracks.length > 0);
+  sfx.updateBGM(true, false, 2);
+  assert.equal(sfx.level2State._busesReady, true);
+
+  // Deferred convolver IR buffer attaches asynchronously after init()
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(sfx.convolver.buffer !== null);
+
+  // Teardown cancels pending timer safely without throwing
+  sfx._teardownContext();
+  assert.equal(sfx.phase1State._busesReady, false);
+  assert.equal(sfx.level2State._busesReady, false);
+});
+
 test('createComms, createHudController, and initSettingsAndProfiler update DOM', () => {
   const { presetBtns } = createDomMock();
   const sound = {
@@ -249,11 +297,20 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   };
 
   let applied = 0;
+  let aoSynced = 0;
+  let aoDebugFlag = false;
   const panel = initSettingsAndProfiler({
     settings,
     renderer,
     scene,
     reliefSharedScale,
+    syncAo: () => {
+      aoSynced++;
+    },
+    setAoDebug: (v) => {
+      aoDebugFlag = Boolean(v);
+    },
+    getAoDebug: () => aoDebugFlag,
     sound,
     postfx,
     onSettingsApplied: () => {
@@ -271,8 +328,25 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(settings.preset, 'PERFORMANCE');
   document.getElementById('set-res-scale').dispatchEvent({ type: 'input', target: { value: '85' } });
   document.getElementById('set-msaa').dispatchEvent({ type: 'change', target: { value: '2' } });
+  document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(document.getElementById('val-ao-mode').textContent, 'Off');
+  document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '9' } });
+  assert.equal(document.getElementById('val-ao-mode').textContent, 'Full');
+  document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '1' } });
+  document.getElementById('set-ao-int').dispatchEvent({ type: 'input', target: { value: '1.25' } });
+  document.getElementById('set-ao-debug').dispatchEvent({ type: 'change', target: { value: '1' } });
+  assert.equal(aoDebugFlag, true);
+  assert.equal(document.getElementById('val-ao-debug').textContent, 'Debug');
+  document.getElementById('set-ao-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(aoDebugFlag, false);
+  assert.equal(document.getElementById('val-ao-debug').textContent, 'Off');
   assert.equal(settings.resScale, 85);
   assert.equal(settings.msaa, 2);
+  assert.equal(settings.aoMode, 1);
+  assert.equal(settings.aoIntensity, 1.25);
+  assert.equal(document.getElementById('val-ao-mode').textContent, 'Baked');
+  assert.equal(document.getElementById('val-ao-int').textContent, '1.25');
+  assert.ok(aoSynced > 0);
 
   const presetBefore = settings.preset;
   document.getElementById('set-touch-scale').dispatchEvent({ type: 'input', target: { value: '1.2' } });
@@ -305,9 +379,6 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(applied > 0, true);
 
   const state = {
-    started: true,
-    simPaused: false,
-    phase: 1,
     phaseTimer: 10,
     phase1Duration: 50,
     shield: 25,
@@ -317,6 +388,27 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     score: 1500,
     lockedTarget: { alive: true, genId: 1, isBossGen: true, gen: boss.shieldGens[0] },
     lockedTargetGen: 1,
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  let mockShadowStats = {
+    enabled: true,
+    width: 1024,
+    height: 2048,
+    depth24: false,
+    pcf: 1,
+    bakesTotal: 1,
+    lastBakeMode: 'periodic-355m',
+    lastBakeDrawCalls: 4,
+    lastBakeTriangles: 6500,
+    lastBakeInstances: 22,
+    lastBakeMs: 0.4,
+    frameDrawCalls: 0,
+    frameTriangles: 0,
+    frameObjects: 0,
+    vramKB: 6144,
+    bossShadowActive: false,
+    bossShadowMapSize: 256,
+    bossShadowMs: 0,
   };
   const hud = createHudController({
     state,
@@ -329,6 +421,14 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     postfx,
     settings,
     sound,
+    staticShadows: { getStats: () => mockShadowStats },
+    auditVram: () => ({
+      totalMB: 24.5,
+      rtMB: 14.0,
+      texMB: 8.5,
+      geoMB: 2.0,
+      warnings: [],
+    }),
     applySettingsToEngine: panel.applySettingsToEngine,
     isProfilerOpen: panel.isProfilerOpen,
   });
@@ -347,13 +447,30 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(document.getElementById('shield-bar').style.transform, 'scaleX(0.250)');
   assert.equal(document.getElementById('boost-bar').style.transform, 'scaleX(0.800)');
   assert.equal(document.getElementById('prof-res').textContent, '1280\u00d7720');
+  assert.equal(document.getElementById('prof-fsm').textContent, 'CORRIDOR_PLAY');
   assert.equal(document.getElementById('prof-aud-state').textContent, 'running @ 48.0kHz');
   assert.equal(document.getElementById('prof-aud-voices').textContent, '3 / 32');
+  assert.equal(document.getElementById('prof-sh-frame').textContent, '0 DC / 0t / 0 obj');
+  assert.ok(document.getElementById('prof-sh-bake').textContent.includes('355m #1'));
+  assert.ok(document.getElementById('prof-sh-cfg').textContent.includes('1024x2048 D16 4-tap'));
 
-  state.phase = 2;
+  forceGameState(state, GAME_STATE.BOSS_COMBAT);
   boss.subPhase = 'A';
   state.weaponTier = 2;
   state.lockedTarget = { alive: true, genId: 1, isBossCore: true };
+  mockShadowStats = {
+    ...mockShadowStats,
+    lastBakeMode: 'arena-oneshot',
+    lastBakeTriangles: 540,
+    depth24: true,
+    pcf: 2,
+    frameDrawCalls: 1,
+    frameTriangles: 180,
+    frameObjects: 1,
+    bossShadowActive: true,
+    bossShadowMapSize: 512,
+    bossShadowMs: 0.15,
+  };
   hud.updateHud(performance.now() + 800, {
     frameHistoryMs: hist,
     frameCount: 1,
@@ -362,10 +479,12 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'TWIN');
+  assert.equal(document.getElementById('prof-sh-frame').textContent, '1 DC / 180t / 1 obj');
 
   boss.subPhase = 'B';
   state.weaponTier = 3;
   state.lockedTarget = null;
+  mockShadowStats = { ...mockShadowStats, enabled: false };
   hud.updateHud(performance.now() + 1100, {
     frameHistoryMs: hist,
     frameCount: 1,
@@ -374,6 +493,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.equal(document.getElementById('weapon-tier').textContent, 'HYPER LASER');
+  assert.equal(document.getElementById('prof-sh-frame').textContent, 'OFF');
 
   // Exercise level 2/3 boss selection, plateau tag, bossApproach HUD, and fpsFloor auto-scaler
   const canyonBoss = createIronBastionBoss({
@@ -404,8 +524,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   });
   state.level = 3;
   state.plateauY = 14;
-  state.phase = 1;
-  state.transition = { active: true, seqId: 'bossApproach' };
+  forceGameState(state, GAME_STATE.BOSS_APPROACH);
   hist[0] = 35;
   hudFull.updateHud(performance.now() + 2500, {
     frameHistoryMs: hist,
@@ -415,8 +534,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 1.5,
   });
   assert.ok(document.getElementById('boss-label').textContent.includes('INCOMING'));
-  state.phase = 2;
-  state.transition = { active: false };
+  forceGameState(state, GAME_STATE.BOSS_COMBAT);
   hudFull.updateHud(performance.now() + 3000, {
     frameHistoryMs: hist,
     frameCount: 1,
@@ -435,18 +553,47 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
 
   // Bidirectional dynamic res scaler scales down under load and recovers when FPS exceeds floor+2
   const bidirSettings = { ...defaultSettings, preset: 'HIGH', fpsFloor: 60, resScale: 80, resCeiling: 100 };
-  const sunLight = { castShadow: false };
+  const sunLight = { castShadow: true };
+  let shadowSynced = 0;
+  let shadowDbg = false;
+  let waterDbg = 0;
+  let waterReflSynced = 0;
   const bidirPanel = initSettingsAndProfiler({
     settings: bidirSettings,
-    renderer: { ...renderer, shadowMap: { enabled: false } },
+    renderer: { ...renderer, shadowMap: { enabled: true } },
     scene,
     reliefSharedScale,
+    syncStaticShadows: () => shadowSynced++,
+    setShadowDebug: (on) => {
+      shadowDbg = on;
+    },
+    getShadowDebug: () => shadowDbg,
+    syncWaterReflections: () => waterReflSynced++,
+    setWaterDebug: (mode) => {
+      waterDbg = mode;
+    },
+    getWaterDebug: () => waterDbg,
     sound,
     postfx,
     sunLight,
   });
-  presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> sunLight shadows enabled on desktop
-  assert.equal(sunLight.castShadow, true);
+  presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> native shadowMap stays off, static shadow synced
+  assert.equal(sunLight.castShadow, false);
+  assert.ok(shadowSynced >= 1);
+  assert.ok(waterReflSynced >= 1);
+  document.getElementById('set-shadow-debug').value = '1';
+  document.getElementById('set-shadow-debug').dispatchEvent({ type: 'change', target: { value: '1' } });
+  assert.equal(shadowDbg, true);
+  document.getElementById('set-water-debug').value = '2';
+  document.getElementById('set-water-debug').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(waterDbg, 2);
+  assert.equal(document.getElementById('val-water-debug').textContent, 'Penetration');
+  document.getElementById('set-water-debug').dispatchEvent({ type: 'change', target: { value: 'invalid' } });
+  assert.equal(waterDbg, 0);
+  assert.equal(document.getElementById('val-water-debug').textContent, 'Off');
+  document.getElementById('set-telemetry').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  assert.equal(bidirSettings.telemetry, false);
+  assert.equal(document.getElementById('val-telemetry').textContent, 'Off');
 
   const hudBidir = createHudController({
     state,
@@ -475,4 +622,97 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastSubCpuMs: 0.5,
   });
   assert.equal(bidirSettings.resScale, 85);
+});
+
+test('HUD airframe silhouette tracks part states and degradation badges with zero reflow', async () => {
+  createDomMock();
+  const { createShipDamageState, applyShipPartDamage, repairShipParts } =
+    await import('../src/gameplay/shipDamage.js');
+  const mat = new THREE.MeshBasicMaterial();
+  const boss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const state = {
+    phaseTimer: 5,
+    phase1Duration: 50,
+    shield: 100,
+    boost: 100,
+    weaponTier: 2,
+    bombs: 3,
+    score: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const hud = createHudController({
+    state,
+    boss,
+    arenas: null,
+    camera: new THREE.PerspectiveCamera(),
+    renderer: { info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } } },
+    postfx: {
+      getInternalSize: () => ({ width: 1280, height: 720 }),
+      gpuTimesMs: { scene: null, bloom: null, grade: null },
+    },
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    sound: null,
+    applySettingsToEngine() {},
+    isProfilerOpen: () => false,
+  });
+  const hist = new Float64Array(120);
+  hist[0] = 16.6;
+  const tick = (t) =>
+    hud.updateHud(t, {
+      frameHistoryMs: hist,
+      frameCount: 1,
+      lastSimCpuMs: 0.2,
+      lastPrepCpuMs: 0.1,
+      lastSubCpuMs: 0.5,
+    });
+
+  // Intact -> NOMINAL
+  tick(performance.now() + 10);
+  assert.equal(document.getElementById('airframe-pct').textContent, '100%');
+  assert.equal(document.getElementById('airframe-status').textContent, 'NOMINAL');
+  assert.equal(document.getElementById('af-wing_tip_r').classList.contains('af-intact'), true);
+
+  // Core worn (<65% then <30%) -> HULL WORN then CORE CRIT
+  state.shipDamage.parts.core.hp = 50;
+  state.shipDamage.perf.integrityPct = 80;
+  tick(performance.now() + 20);
+  assert.equal(document.getElementById('af-core').classList.contains('af-worn'), true);
+  assert.equal(document.getElementById('airframe-status').textContent, 'HULL WORN');
+
+  state.shipDamage.parts.core.hp = 20;
+  tick(performance.now() + 30);
+  assert.equal(document.getElementById('af-core').classList.contains('af-crit'), true);
+  assert.equal(document.getElementById('airframe-status').textContent, 'CORE CRIT');
+
+  // Shear right wingtip -> DRIFT R + af-lost
+  applyShipPartDamage(state.shipDamage, { partId: 'wing_tip_r', amount: 30, impactType: 'terrain' });
+  tick(performance.now() + 40);
+  assert.equal(document.getElementById('af-wing_tip_r').classList.contains('af-lost'), true);
+  assert.ok(document.getElementById('airframe-status').textContent.includes('DRIFT R'));
+
+  // Shear left G-Diffuser -> DRIFT L + G-DIFF -1
+  applyShipPartDamage(state.shipDamage, { partId: 'gdiff_l', amount: 60, impactType: 'boss_physical' });
+  tick(performance.now() + 50);
+  assert.equal(document.getElementById('af-gdiff_l').classList.contains('af-lost'), true);
+  assert.ok(document.getElementById('airframe-status').textContent.includes('DRIFT L'));
+  assert.ok(document.getElementById('airframe-status').textContent.includes('G-DIFF -1'));
+
+  // Shear right G-Diffuser too -> G-DIFF -2 + af-crit severity
+  applyShipPartDamage(state.shipDamage, { partId: 'gdiff_r', amount: 60, impactType: 'boss_physical' });
+  tick(performance.now() + 60);
+  assert.equal(document.getElementById('airframe-status').classList.contains('af-crit'), true);
+  assert.ok(document.getElementById('airframe-status').textContent.includes('G-DIFF -2'));
+
+  // Repair restores parts
+  repairShipParts(state.shipDamage, 6, 100);
+  tick(performance.now() + 70);
+  assert.equal(document.getElementById('af-gdiff_l').classList.contains('af-intact'), true);
 });

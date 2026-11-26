@@ -95,6 +95,7 @@ canvas {
 .stat-row strong {
   color: var(--text-main);
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .bar-track {
@@ -119,6 +120,79 @@ canvas {
 }
 #boost-bar {
   background: linear-gradient(90deg, #3c7cff, #57e6ff);
+}
+
+.airframe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(7, 13, 24, 0.56);
+  border: 1px solid rgba(130, 185, 255, 0.16);
+}
+#airframe-svg {
+  width: 64px;
+  height: 36px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+.af-part {
+  stroke-linejoin: round;
+  transition:
+    fill 0.14s ease,
+    stroke 0.14s ease;
+}
+.af-part.af-intact {
+  fill: rgba(87, 230, 255, 0.24);
+  stroke: #57e6ff;
+  stroke-width: 1.4;
+}
+.af-part.af-worn {
+  fill: rgba(255, 190, 77, 0.36);
+  stroke: #ffbe4d;
+  stroke-width: 1.5;
+}
+.af-part.af-crit {
+  fill: rgba(255, 92, 68, 0.52);
+  stroke: #ff4c65;
+  stroke-width: 1.7;
+}
+.af-part.af-lost {
+  fill: rgba(255, 76, 101, 0.08);
+  stroke: rgba(255, 76, 101, 0.68);
+  stroke-width: 1.25;
+  stroke-dasharray: 2.5 2;
+}
+.airframe-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#airframe-status {
+  display: block;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9px;
+  padding: 2px 6px;
+}
+#airframe-status.af-ok {
+  color: var(--emerald);
+  border-color: rgba(68, 245, 154, 0.3);
+}
+#airframe-status.af-warn {
+  color: var(--amber);
+  border-color: rgba(255, 190, 77, 0.44);
+  background: rgba(255, 190, 77, 0.12);
+}
+#airframe-status.af-crit {
+  color: var(--crimson);
+  border-color: rgba(255, 76, 101, 0.55);
+  background: rgba(255, 76, 101, 0.16);
 }
 
 .hud-pills {
@@ -389,6 +463,34 @@ canvas {
 .overlay.active {
   opacity: 1;
   pointer-events: auto;
+}
+#end-screen {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: radial-gradient(ellipse at 50% 45%, rgba(6, 12, 22, 0.16) 0%, rgba(4, 8, 16, 0.72) 100%);
+  transition: opacity 0.45s ease;
+}
+#end-screen .card {
+  width: min(540px, calc(100vw - 32px));
+  background: rgba(8, 14, 24, 0.86);
+  transform: translateY(18px) scale(0.98);
+  opacity: 0;
+  transition:
+    opacity 0.4s ease,
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+#end-screen.active .card {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+#end-screen.defeat .eyebrow {
+  color: #ff6078;
+}
+#end-screen.defeat .card {
+  border-color: rgba(255, 76, 101, 0.36);
+  box-shadow:
+    0 22px 60px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 110, 130, 0.2);
 }
 .card {
   width: min(680px, calc(100vw - 32px));
@@ -1029,6 +1131,18 @@ body.touch-mode .touch-inline {
   body.touch-mode .hud-pills {
     gap: 4px;
   }
+  body.touch-mode .airframe-row {
+    padding: 3px 6px;
+    gap: 6px;
+  }
+  body.touch-mode #airframe-svg {
+    width: 46px;
+    height: 26px;
+  }
+  body.touch-mode #airframe-status {
+    font-size: 8px;
+    padding: 1px 4px;
+  }
   body.touch-mode #telemetry-badge {
     padding: 4px 8px;
     font-size: 10px;
@@ -1050,4 +1164,145 @@ body.touch-mode .touch-inline {
   body.touch-mode #score-val {
     font-size: 16px;
   }
+}
+
+/* === SF6 Live Analysis & Bot Decision Overlay (F5) === */
+body.analysis-open #comms-box {
+  bottom: 128px;
+}
+
+#analysis-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+}
+
+#analysis-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#analysis-graph-panel {
+  position: absolute;
+  right: 14px;
+  top: 204px;
+  width: 356px;
+  padding: 8px 10px;
+  background: rgba(7, 13, 24, 0.84);
+  border: 1px solid rgba(87, 230, 255, 0.34);
+  border-radius: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.an-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.an-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #57e6ff;
+}
+
+.an-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #e0f2fe;
+}
+
+#analysis-graph-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+#analysis-graph-svg .an-edge {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.35);
+  stroke-width: 1.2;
+}
+
+#analysis-graph-svg .an-lbl {
+  font-size: 8px;
+  font-weight: 700;
+  fill: #64748b;
+}
+
+#analysis-graph-svg .an-node rect {
+  fill: rgba(15, 23, 42, 0.9);
+  stroke: rgba(148, 163, 184, 0.4);
+  stroke-width: 1.1;
+}
+
+#analysis-graph-svg .an-node text {
+  font-size: 9px;
+  font-weight: 700;
+  fill: #94a3b8;
+  text-anchor: middle;
+}
+
+#analysis-graph-svg .an-node.an-active rect {
+  fill: rgba(56, 189, 248, 0.28);
+  stroke: #38bdf8;
+  stroke-width: 1.8;
+}
+
+#analysis-graph-svg .an-node.an-active text {
+  fill: #ffffff;
+}
+
+#analysis-graph-svg .an-node.an-mod-active rect {
+  fill: rgba(232, 121, 249, 0.24);
+  stroke: #e879f9;
+  stroke-width: 1.6;
+}
+
+#analysis-graph-svg .an-node.an-mod-active text {
+  fill: #fdf4ff;
+}
+
+#analysis-graph-svg .an-node.an-warn rect {
+  fill: rgba(245, 158, 11, 0.28);
+  stroke: #fbbf24;
+  stroke-width: 1.6;
+}
+
+#analysis-graph-svg .an-node.an-warn text {
+  fill: #fef3c7;
+}
+
+.an-footer {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.an-meta {
+  font-size: 10px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.an-reason {
+  font-size: 9px;
+  font-weight: 700;
+  color: #e879f9;
+  letter-spacing: 0.04em;
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
-import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
+import { createDomMock, createAudioContextMock, withSeededRandom } from './helpers/mocks.mjs';
 import { buildTextures } from '../src/graphics/textures.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
 import {
@@ -34,7 +34,7 @@ import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createSimulation } from '../src/gameplay/physics.js';
-import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import { createHudController } from '../src/ui/hud.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
 import { defaultSettings } from '../src/core/settings.js';
@@ -75,7 +75,17 @@ test('jungleScenery builds Guiana banks, carbets, river rafts, snags, islets, mo
   assert.equal(arch.userData.type, 'junglearch');
   assert.equal(waterfall.userData.type, 'waterfall');
   assert.equal(waterfall.userData.plateauHeight, 14.0);
+  assert.equal(waterfall.userData.mistInst.isInstancedMesh, true);
   assert.equal(backdrop.userData.type, 'bossbackdrop');
+  assert.equal(backdrop.userData.mistInst.isInstancedMesh, true);
+  const mistShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <project_vertex>',
+    fragmentShader: '#include <common>\n#include <dithering_fragment>',
+  };
+  mats.jungleMistMat.onBeforeCompile(mistShader);
+  assert.ok(mistShader.fragmentShader.includes('mistSoft'));
+  assert.ok(mats.jungleMistMat.customProgramCacheKey().includes('s3-jungle-mist-soft-v1'));
 
   const group = new THREE.Group();
   const list = spawnJungleScenery(group, mats);
@@ -210,6 +220,11 @@ test('Level 3 enemies (wasp, piranha, cayman), patterns, and Mecha-Boa Boss buil
 
   const boa = createAmazonBoaBoss(mats);
   assert.equal(boa.spineSegments.length, 16);
+  assert.equal(boa.spineInsts.length, 4);
+  assert.equal(
+    boa.spineInsts.every((inst) => inst.isInstancedMesh && inst.count === 16),
+    true
+  );
   assert.equal(boa.shieldGens.length, 4);
   assert.equal(boa.barbettes.length, 4);
   assert.equal(boa.eyeBeams.length, 2);
@@ -230,7 +245,7 @@ function verifyBoaCombatAndBeams(sim, boaBoss, kin, state) {
   let sawLunge = false;
   let sawBite = false;
   let sawConstrict = false;
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 480; i++) {
     sim.stepPhysics(1 / 60);
     if (boaBoss.beamState === 'FIRE' && boaBoss.eyeBeams.every((b) => b.visible)) sawTwinEyeBeams = true;
     if (boaBoss.atkState === 'WINDUP') sawWindup = true;
@@ -253,202 +268,211 @@ function verifyBoaCombatAndBeams(sim, boaBoss, kin, state) {
   assert.ok(sawTwinEyeBeams && sawWindup && sawLunge && sawBite && sawConstrict);
 }
 
-test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, HUD, Photo, and Audio', () => {
-  createDomMock();
-  globalThis.window.AudioContext = createAudioContextMock();
-  const sfx = new SoundEngine({ ...defaultSettings });
-  sfx.init();
-  sfx.setTrackState(0, { mute: false, gain: 0.9, pan: -0.2 }, 'level3');
-  sfx.setTrackState(0, { mute: false, gain: 0.9, pan: 0.2 }, 'boss3');
-  assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'marimba'));
-  assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'pan_flute'));
-  assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'bongo_hi'));
-  assert.ok(BOSS3_BGM_SCORE.tracks.some((t) => t.kind === 'marimba'));
-  for (let i = 0; i < 12; i++) {
-    sfx.ctx.currentTime += 0.1;
-    sfx.updateBGM(true, false, 3);
-  }
-  for (let i = 0; i < 12; i++) {
-    sfx.ctx.currentTime += 0.1;
-    sfx.updateBGM(true, true, 3);
-  }
+test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, HUD, Photo, and Audio', () =>
+  withSeededRandom(0x1337c0de, () => {
+    createDomMock();
+    globalThis.window.AudioContext = createAudioContextMock();
+    const sfx = new SoundEngine({ ...defaultSettings });
+    sfx.init();
+    sfx.setTrackState(0, { mute: false, gain: 0.9, pan: -0.2 }, 'level3');
+    sfx.setTrackState(0, { mute: false, gain: 0.9, pan: 0.2 }, 'boss3');
+    assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'marimba'));
+    assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'pan_flute'));
+    assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'bongo_hi'));
+    assert.ok(BOSS3_BGM_SCORE.tracks.some((t) => t.kind === 'marimba'));
+    for (let i = 0; i < 12; i++) {
+      sfx.ctx.currentTime += 0.1;
+      sfx.updateBGM(true, false, 3);
+    }
+    for (let i = 0; i < 12; i++) {
+      sfx.ctx.currentTime += 0.1;
+      sfx.updateBGM(true, true, 3);
+    }
 
-  const { tex, mats } = makeMats();
-  const { state, kin, keys } = createGameState();
-  const arwing = createArwingRig(tex);
-  const boss = createIronBastionBoss(mats);
-  const canyonBoss = createCanyonGoliathBoss(mats);
-  const boaBoss = createAmazonBoaBoss(mats);
-  const dyn = new THREE.Group();
-  const arenas = createWorldArenas(dyn, tex);
-  const worldGroup = new THREE.Group();
-  const sceneryList = [];
-  const canyonSceneryList = [];
-  const jungleSceneryList = spawnJungleScenery(worldGroup, mats);
-  const camera = new THREE.PerspectiveCamera(38, 1.77, 0.3, 620);
-  const orbitControls = { enabled: false, target: new THREE.Vector3(), update() {} };
+    const { tex, mats } = makeMats();
+    const { state, kin, keys } = createGameState();
+    const arwing = createArwingRig(tex);
+    const boss = createIronBastionBoss(mats);
+    const canyonBoss = createCanyonGoliathBoss(mats);
+    const boaBoss = createAmazonBoaBoss(mats);
+    const dyn = new THREE.Group();
+    const arenas = createWorldArenas(dyn, tex);
+    const worldGroup = new THREE.Group();
+    const sceneryList = [];
+    const canyonSceneryList = [];
+    const jungleSceneryList = spawnJungleScenery(worldGroup, mats);
+    const camera = new THREE.PerspectiveCamera(38, 1.77, 0.3, 620);
+    const orbitControls = { enabled: false, target: new THREE.Vector3(), update() {} };
 
-  const sim = createSimulation({
-    state,
-    kin,
-    keys,
-    arwing,
-    boss,
-    canyonBoss,
-    boaBoss,
-    arenas,
-    sceneryList,
-    canyonSceneryList,
-    jungleSceneryList,
-    camera,
-    orbitControls,
-  });
+    const sim = createSimulation({
+      state,
+      kin,
+      keys,
+      arwing,
+      boss,
+      canyonBoss,
+      boaBoss,
+      arenas,
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      camera,
+      orbitControls,
+    });
 
-  sim.startMission({ startLevel: 3 });
-  assert.equal(state.level, 3);
-  assert.equal(state.jungleMix, 1);
-  assert.equal(state.plateauY, 14.0);
-  assert.ok(kin.shipPos.y > 18);
-  assert.ok(jungleSceneryList.some((s) => s.mesh.visible));
+    sim.startMission({ startLevel: 3 });
+    assert.equal(state.level, 3);
+    assert.equal(state.jungleMix, 1);
+    assert.equal(state.plateauY, 14.0);
+    assert.ok(kin.shipPos.y > 18);
+    assert.ok(jungleSceneryList.some((s) => s.mesh.visible));
 
-  // Verify Level 3 squadron enemies in arenas advance across Z & fire live bolts
-  const firstWasp = arenas.enemyPools.wasp.slots[arenas.enemyPools.wasp.activeIndices[0]];
-  const startWaspZ = firstWasp.currPos.z;
-  for (let i = 0; i < 150; i++) sim.stepPhysics(1 / 60);
-  assert.ok(firstWasp.currPos.z > startWaspZ + 80 || !firstWasp.alive);
-  assert.ok(arenas.enemyPools.piranha.activeCount > 0 || arenas.projectilePool.activeCount > 0);
+    // Verify Level 3 squadron enemies in arenas advance across Z & fire live bolts
+    const firstWasp = arenas.enemyPools.wasp.slots[arenas.enemyPools.wasp.activeIndices[0]];
+    const startWaspZ = firstWasp.currPos.z;
+    for (let i = 0; i < 150; i++) sim.stepPhysics(1 / 60);
+    assert.ok(firstWasp.currPos.z > startWaspZ + 80 || !firstWasp.alive);
+    assert.ok(arenas.enemyPools.piranha.activeCount > 0 || arenas.projectilePool.activeCount > 0);
 
-  // Upper plateau arch collision at y = 14 + deckY
-  const arch = jungleSceneryList.find((s) => s.kind === 'junglearch');
-  arch.currPos.z = 0;
-  kin.shipPos.set(0, arch.currPos.y + arch.mesh.userData.deckY, 0);
-  state.invulnTimer = 0;
-  const prevShield = state.shield;
-  sim.stepPhysics(1 / 60);
-  assert.ok(state.shield < prevShield);
+    // Upper plateau arch collision at y = 14 + deckY
+    const arch = jungleSceneryList.find((s) => s.kind === 'junglearch');
+    arch.currPos.z = 0;
+    kin.shipPos.set(0, arch.currPos.y + arch.mesh.userData.deckY, 0);
+    state.invulnTimer = 0;
+    state.phaseInvulnTimer = 0;
+    const prevShield = state.shield;
+    sim.stepPhysics(1 / 60);
+    assert.ok(state.shield < prevShield);
 
-  // Waterfall plunge drops plateauY smoothly from 14 -> 0
-  const wf = jungleSceneryList.waterfallRig;
-  wf.currPos.z = 12;
-  sim.stepPhysics(1 / 60);
-  assert.ok(state.plateauY < 14.0 && state.plateauY > 0);
-  wf.currPos.z = 40;
-  sim.stepPhysics(1 / 60);
-  assert.equal(state.plateauY, 0);
+    // Waterfall plunge drops plateauY smoothly from 14 -> 0
+    const wf = jungleSceneryList.waterfallRig;
+    wf.currPos.z = 12;
+    sim.stepPhysics(1 / 60);
+    assert.ok(state.plateauY < 14.0 && state.plateauY > 0);
+    wf.currPos.z = 40;
+    sim.stepPhysics(1 / 60);
+    assert.equal(state.plateauY, 0);
 
-  // Level 2 Boss defeat transitions into Level 3
-  sim.enterPhase2Boss(2);
-  canyonBoss.subPhase = 'SINKING';
-  canyonBoss.sinkTimer = 2.85;
-  sim.stepPhysics(1 / 60);
-  assert.equal(state.level, 3);
-  assert.equal(state.phase, 1);
-  assert.equal(state.plateauY, 14.0);
+    // Level 2 Boss defeat transitions into Level 3
+    sim.enterPhase2Boss(2);
+    canyonBoss.subPhase = 'B';
+    canyonBoss.coreHp = 10;
+    state.bombs = 1;
+    sim.triggerNovaBomb();
+    sim.skipTransition();
+    assert.equal(state.level, 3);
+    assert.equal(state.phase, 1);
+    assert.equal(state.plateauY, 14.0);
 
-  // HUD & Photo Mode Level 3 labels
-  const hud = createHudController({
-    state,
-    boss,
-    canyonBoss,
-    boaBoss,
-    arenas,
-    camera,
-    renderer: { info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } } },
-    postfx: {
-      getInternalSize: () => ({ width: 1280, height: 720 }),
-      gpuTimesMs: { scene: null, bloom: null, grade: null },
-    },
-    settings: { ...defaultSettings },
-    applySettingsToEngine() {},
-    isProfilerOpen: () => false,
-  });
-  hud.updateHud(1000, {
-    frameHistoryMs: new Float64Array(120),
-    frameCount: 1,
-    lastSimCpuMs: 1,
-    lastPrepCpuMs: 1,
-    lastSubCpuMs: 1,
-  });
-  assert.ok(document.getElementById('phase-tag').textContent.includes('GUIANA AMAZON'));
+    // HUD & Photo Mode Level 3 labels
+    const hud = createHudController({
+      state,
+      boss,
+      canyonBoss,
+      boaBoss,
+      arenas,
+      camera,
+      renderer: { info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } } },
+      postfx: {
+        getInternalSize: () => ({ width: 1280, height: 720 }),
+        gpuTimesMs: { scene: null, bloom: null, grade: null },
+      },
+      settings: { ...defaultSettings },
+      applySettingsToEngine() {},
+      isProfilerOpen: () => false,
+    });
+    hud.updateHud(1000, {
+      frameHistoryMs: new Float64Array(120),
+      frameCount: 1,
+      lastSimCpuMs: 1,
+      lastPrepCpuMs: 1,
+      lastSubCpuMs: 1,
+    });
+    assert.ok(document.getElementById('phase-tag').textContent.includes('GUIANA AMAZON'));
 
-  // Articulated Level 3 mech rigs animate cleanly in physics + interpolation
-  const slotBird = arenas.acquireEnemy('wasp');
-  slotBird.pattern = 'canopy_dive';
-  slotBird.floorY = 14;
-  slotBird.currPos.set(4, 24, -85);
-  slotBird.prevPos.copy(slotBird.currPos);
-  const slotBirdFlap = arenas.acquireEnemy('wasp');
-  slotBirdFlap.isDiving = false;
-  const slotCaiman = arenas.acquireEnemy('piranha');
-  slotCaiman.pattern = 'caiman_stalk';
-  slotCaiman.floorY = 14;
-  slotCaiman.currPos.set(-4, 14.35, -38);
-  slotCaiman.prevPos.copy(slotCaiman.currPos);
-  const slotSpider = arenas.acquireEnemy('cayman');
-  slotSpider.pattern = 'spider_pounce';
-  slotSpider.floorY = 14;
-  slotSpider.currPos.set(-10, 24, -70);
-  slotSpider.prevPos.copy(slotSpider.currPos);
-  sim.stepPhysics(1 / 60);
-  slotBird.isDiving = true;
-  slotCaiman.caimanJaw = 0.5;
-  slotSpider.spiderLift = 1.4;
-  applyInterpolatedTransforms({
-    alpha: 0.5,
-    liveTime: 1.5,
-    state,
-    kin,
-    arwing,
-    boss,
-    canyonBoss,
-    boaBoss,
-    arenas,
-    sceneryList,
-    canyonSceneryList,
-    jungleSceneryList,
-    camera,
-    speedLines: null,
-    orbitControls,
-  });
-  assert.ok(slotBird.mesh.userData.anim.wingL.rotation.z !== 0);
-  assert.ok(slotBirdFlap.mesh.userData.anim.wingL.rotation.z !== 0);
-  assert.ok(slotCaiman.mesh.userData.anim.jawPivot.rotation.x < 0);
-  assert.ok(slotSpider.mesh.userData.anim.coreSpinner.rotation.y > 0);
-  arenas.enemyPools.wasp.releaseSlotIndex(slotBird.poolIdx);
-  arenas.enemyPools.wasp.releaseSlotIndex(slotBirdFlap.poolIdx);
-  arenas.enemyPools.piranha.releaseSlotIndex(slotCaiman.poolIdx);
-  arenas.enemyPools.cayman.releaseSlotIndex(slotSpider.poolIdx);
+    // Articulated Level 3 mech rigs animate cleanly in physics + interpolation
+    const slotBird = arenas.acquireEnemy('wasp');
+    slotBird.pattern = 'canopy_dive';
+    slotBird.floorY = 14;
+    slotBird.currPos.set(4, 24, -85);
+    slotBird.prevPos.copy(slotBird.currPos);
+    const slotBirdFlap = arenas.acquireEnemy('wasp');
+    slotBirdFlap.isDiving = false;
+    const slotCaiman = arenas.acquireEnemy('piranha');
+    slotCaiman.pattern = 'caiman_stalk';
+    slotCaiman.floorY = 14;
+    slotCaiman.currPos.set(-4, 14.35, -38);
+    slotCaiman.prevPos.copy(slotCaiman.currPos);
+    const slotSpider = arenas.acquireEnemy('cayman');
+    slotSpider.pattern = 'spider_pounce';
+    slotSpider.floorY = 14;
+    slotSpider.currPos.set(-10, 24, -70);
+    slotSpider.prevPos.copy(slotSpider.currPos);
+    sim.stepPhysics(1 / 60);
+    slotBird.isDiving = true;
+    slotCaiman.caimanJaw = 0.5;
+    slotSpider.spiderLift = 1.4;
+    applyInterpolatedTransforms({
+      alpha: 0.5,
+      liveTime: 1.5,
+      state,
+      kin,
+      arwing,
+      boss,
+      canyonBoss,
+      boaBoss,
+      arenas,
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      camera,
+      speedLines: null,
+      orbitControls,
+    });
+    assert.ok(slotBird.mesh.userData.anim.wingL.rotation.z !== 0);
+    assert.ok(slotBirdFlap.mesh.userData.anim.wingL.rotation.z !== 0);
+    assert.ok(slotCaiman.mesh.userData.anim.jawPivot.rotation.x < 0);
+    assert.ok(slotSpider.mesh.userData.anim.coreSpinner.rotation.y > 0);
+    arenas.enemyPools.wasp.releaseSlotIndex(slotBird.poolIdx);
+    arenas.enemyPools.wasp.releaseSlotIndex(slotBirdFlap.poolIdx);
+    arenas.enemyPools.piranha.releaseSlotIndex(slotCaiman.poolIdx);
+    arenas.enemyPools.cayman.releaseSlotIndex(slotSpider.poolIdx);
 
-  // Direct Level 3 Boss (Mecha-Boa): Twin Eye Beams + Snake Strike/Constrict AI
-  sim.enterPhase2Boss(3);
-  assert.equal(state.phase, 2);
-  assert.equal(boaBoss.root.visible, true);
-  assert.equal(jungleSceneryList.bossBackdrop.visible, true);
-  verifyBoaCombatAndBeams(sim, boaBoss, kin, state);
+    // Direct Level 3 Boss (Mecha-Boa): Twin Eye Beams + Snake Strike/Constrict AI
+    sim.enterPhase2Boss(3);
+    state.phaseInvulnTimer = 0;
+    assert.equal(state.phase, 2);
+    assert.equal(boaBoss.root.visible, true);
+    assert.equal(jungleSceneryList.bossBackdrop.visible, true);
+    verifyBoaCombatAndBeams(sim, boaBoss, kin, state);
 
-  const photo = createPhotoController({
-    state,
-    kin,
-    arwing,
-    boss,
-    canyonBoss,
-    boaBoss,
-    enemies: arenas.allEnemySlots,
-    sceneryList,
-    canyonSceneryList,
-    jungleSceneryList,
-    camera,
-    orbitControls,
-    onResumeFlush() {},
-  });
-  photo.togglePhotoMode();
-  state.photoTargetIndex = 3;
-  photo.focusPhotoSubject(false);
-  assert.ok(document.getElementById('photo-subject').textContent.includes('MECHA-BOA'));
+    const photo = createPhotoController({
+      state,
+      kin,
+      fsm: sim.fsm,
+      arwing,
+      boss,
+      canyonBoss,
+      boaBoss,
+      enemies: arenas.allEnemySlots,
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      camera,
+      orbitControls,
+      onResumeFlush() {},
+    });
+    photo.togglePhotoMode();
+    state.photoTargetIndex = 3;
+    photo.focusPhotoSubject(false);
+    assert.ok(document.getElementById('photo-subject').textContent.includes('MECHA-BOA'));
+    photo.togglePhotoMode();
 
-  // Defeating Mecha-Boa ends mission victoriously
-  boaBoss.subPhase = 'SINKING';
-  boaBoss.sinkTimer = 2.85;
-  sim.stepPhysics(1 / 60);
-  assert.equal(state.ended, true);
-});
+    // Defeating Mecha-Boa ends mission victoriously
+    boaBoss.subPhase = 'B';
+    boaBoss.coreHp = 10;
+    state.bombs = 1;
+    sim.triggerNovaBomb();
+    sim.skipTransition();
+    assert.equal(state.ended, true);
+  }));

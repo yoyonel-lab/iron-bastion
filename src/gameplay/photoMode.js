@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { GAME_STATE, GAME_EVENT, createGameFsm } from '../core/gameFsm.js';
 
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
@@ -64,6 +65,7 @@ function findNearestLandmark(sceneryList, shipZ) {
 export function createPhotoController({
   state,
   kin,
+  fsm = null,
   arwing,
   boss,
   canyonBoss = null,
@@ -77,6 +79,7 @@ export function createPhotoController({
   sound = null,
   onResumeFlush,
 }) {
+  const activeFsm = fsm || createGameFsm({ state });
   function resolveActiveScenery() {
     if (state.level === 3 && jungleSceneryList.length > 0) return jungleSceneryList;
     if (state.level === 2 && canyonSceneryList.length > 0) return canyonSceneryList;
@@ -112,7 +115,7 @@ export function createPhotoController({
     }
 
     const activeBoss = resolveActiveBoss();
-    if (state.phase === 2 && activeBoss?.root.visible) {
+    if (state.fsm.activePhase === 2 && activeBoss?.root.visible) {
       list.push({
         label: LEVEL_BOSS_LABELS[state.level] || LEVEL_BOSS_LABELS[1],
         pos: activeBoss.root.position,
@@ -139,15 +142,16 @@ export function createPhotoController({
   }
 
   function togglePhotoMode() {
-    if (!state.started || state.ended) return;
-    if (state.transition?.active && !state.simPaused) return;
-    state.simPaused = !state.simPaused;
-    document.body.classList.toggle('photo-mode', state.simPaused);
+    const isPaused = state.fsm.current === GAME_STATE.PAUSED_PHOTO;
+    const transitioned = activeFsm.dispatch(isPaused ? GAME_EVENT.RESUME_PHOTO : GAME_EVENT.PAUSE_PHOTO);
+    if (!transitioned) return;
+    const nowPaused = state.fsm.current === GAME_STATE.PAUSED_PHOTO;
+    document.body.classList.toggle('photo-mode', nowPaused);
     const banner = document.getElementById('photo-banner');
     const hud = document.getElementById('hud');
     const telBadge = document.getElementById('telemetry-badge');
 
-    if (state.simPaused) {
+    if (nowPaused) {
       sound?.silenceEngine?.();
       state.savedCamPos.copy(camera.position);
       state.savedCamQuat.copy(camera.quaternion);
@@ -178,7 +182,7 @@ export function createPhotoController({
   }
 
   function stepKeyboardOrbit(keys, dt) {
-    if (!state.simPaused || !keys || dt <= 0) return;
+    if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO || !keys || dt <= 0) return;
     const yaw =
       (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
     const pitch =

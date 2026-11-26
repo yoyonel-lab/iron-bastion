@@ -4,15 +4,25 @@ title = "Iron Bastion Gitleaks Security & Privacy Policy"
 useDefault = true
 
 [allowlist]
-description = "Skip third-party/build/cache/local-dump artifacts (docs/.vitepress/dist IS scanned)"
+description = "Skip binary, third-party vendor, cache, numeric telemetry, and duplicate dist scan (dist/ is scanned explicitly by doc:check & deploy)"
 paths = [
   '''^node_modules/''',
   '''^\.git/''',
   '''^coverage/''',
   '''^docs/\.vitepress/cache/''',
+  '''^docs/\.vitepress/dist/''',
+  '''^vendor/three/''',
+  '''^benchmarks/benchmarks\.sqlite$''',
   '''^benchmarks/runs/.*/traces/''',
   '''^benchmarks/runs/.*/screenshots/''',
+  '''^docs/public/data/st4d\.telemetry\.json$''',
+  '''^data/st4d\.telemetry\.json$''',
+  '''^replays/.*\.replay\.json$''',
+  '''^package-lock\.json$''',
+  '''^assets/chunks/(?:elk|cytoscape|katex|.*Diagram)-.*\.js$''',
+  '''^artifacts/''',
   '''^repomix-.*\.md$''',
+  '''(?i)\.(?:png|webp|jpe?g|gif|ico|woff2?|ttf|eot|sqlite|db|gz|mp4|webm|mp3|wav)$''',
 ]
 
 [[rules]]

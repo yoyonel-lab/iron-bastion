@@ -4,10 +4,11 @@ import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
-import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { createGameLoop } from '../src/app/loop.js';
@@ -40,7 +41,7 @@ function makeRigAndWorld() {
 
 test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, and arenas', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
   ctx.arenas.acquireEnemy('xfoil');
   ctx.arenas.acquireRing(false);
   const p = ctx.arenas.projectilePool.acquire();
@@ -51,15 +52,64 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
     liveTime: 1.25,
     ...ctx,
   });
+  assert.equal(ctx.speedLines.lines.visible, true);
+  assert.ok(ctx.speedLines.mat.opacity > 0.15);
   assert.ok(ctx.speedLines.lines.geometry.attributes.position.version > 0);
-  ctx.state.simPaused = true;
+  ctx.kin.camShake.set(0.3, 0.2, 0.1);
+  ctx.kin.shipJolt.set(0.1, -0.1, 0);
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.28, ...ctx });
+  forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.3, ...ctx });
+
+  // Active barrel roll and phase invuln drive the procedural rollVortex uniforms + contrail surge
+  ctx.state.rollTimer = 0.21;
+  ctx.state.rollDuration = 0.42;
+  ctx.state.rollDir = -1;
+  ctx.state.rollDeflectFlash = 0.12;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.5, ...ctx });
+  assert.equal(ctx.arwing.rollVortex.group.visible, true);
+  assert.equal(ctx.arwing.rollVortex.disc.visible, true);
+  assert.ok(ctx.arwing.rollVortex.uniforms.uOpacity.value > 0.5);
+  assert.equal(ctx.arwing.rollVortex.uniforms.uRollDir.value, -1);
+  assert.ok(ctx.arwing.contrailMat.opacity > 0.44);
+
+  ctx.state.rollTimer = 0;
+  ctx.state.phaseInvulnTimer = 0.4;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.7, ...ctx });
+  assert.equal(ctx.arwing.rollVortex.group.visible, true);
+  assert.equal(ctx.arwing.rollVortex.disc.visible, false);
+  assert.equal(ctx.arwing.rollVortex.uniforms.uPhaseMode.value, 1);
+
+  ctx.state.phaseInvulnTimer = 0;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.9, ...ctx });
+  assert.equal(ctx.arwing.rollVortex.group.visible, false);
+
+  // Boss combat has zero forward Z-scroll -> speedLines hidden unless warpLinesBoost > 0
+  const verBeforeBoss = ctx.speedLines.lines.geometry.attributes.position.version;
+  forceGameState(ctx.state, GAME_STATE.BOSS_COMBAT);
+  ctx.state.warpLinesBoost = 0;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 2.0, ...ctx });
+  assert.equal(ctx.speedLines.lines.visible, false);
+  assert.equal(ctx.speedLines.lines.geometry.attributes.position.version, verBeforeBoss);
+
+  // Stage warp re-enables speedLines even from activePhase === 2
+  forceGameState(ctx.state, GAME_STATE.STAGE_WARP);
+  ctx.state.warpLinesBoost = 1;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 2.5, ...ctx });
+  assert.equal(ctx.speedLines.lines.visible, true);
+  assert.ok(ctx.speedLines.mat.opacity > 0.35);
+
+  // Corridor deceleration to approach speed (<= 14) fades speedLines out
+  forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);
+  ctx.state.warpLinesBoost = 0;
+  ctx.state.worldSpeed = 14;
+  applyInterpolatedTransforms({ alpha: 0.5, liveTime: 3.0, ...ctx });
+  assert.equal(ctx.speedLines.lines.visible, false);
 });
 
 test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
-  ctx.state.phase = 2;
+  forceGameState(ctx.state, GAME_STATE.BOSS_COMBAT);
   ctx.boss.root.visible = true;
   const enemy = ctx.arenas.acquireEnemy('xfoil');
   enemy.mesh.position.set(2, 6, -25);
@@ -125,20 +175,23 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
 
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, false);
+  assert.equal(ctx.state.fsm.current, GAME_STATE.BOSS_COMBAT);
   assert.equal(flushed, true);
   photo.stepKeyboardOrbit(keys, 0.25);
 
-  ctx.state.transition = { active: true };
+  forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, false);
+  assert.equal(ctx.state.fsm.current, GAME_STATE.BOSS_APPROACH);
 });
 
 test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
   let bombs = 0;
   let homings = 0;
   let starts = 0;
+  let retries = 0;
   let toggles = 0;
   const renderer = { domElement: document.createElement('canvas') };
   const sound = {
@@ -154,6 +207,7 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
     },
     retrySector: () => {
       starts++;
+      retries++;
     },
     skipTransition: () => {
       toggles++;
@@ -197,8 +251,16 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   assert.equal(document.getElementById('sfx-pill').textContent, 'SFX: OFF');
   window.dispatchEvent({ type: 'keydown', code: 'KeyM' });
   assert.equal(ctx.state.mouseAim, true);
-  window.dispatchEvent({ type: 'keydown', code: 'KeyQ' });
+  // Single KeyQ arms bank (no roll), repeat ignored, release + 2nd KeyQ double-tap triggers roll
+  window.dispatchEvent({ type: 'keydown', code: 'KeyQ', repeat: false });
+  assert.equal(ctx.state.rollTimer, 0);
+  assert.equal(ctx.state.bankTapDir, 1);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyQ', repeat: true });
+  assert.equal(ctx.state.rollTimer, 0);
+  window.dispatchEvent({ type: 'keyup', code: 'KeyQ' });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyQ', repeat: false });
   assert.ok(ctx.state.rollTimer > 0);
+  window.dispatchEvent({ type: 'keyup', code: 'KeyQ' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: true });
   window.dispatchEvent({ type: 'keydown', code: 'KeyB', shiftKey: false });
   window.dispatchEvent({ type: 'keydown', code: 'KeyL' });
@@ -214,13 +276,13 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'keyup', code: 'KeyG' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyP' });
   assert.equal(toggles, 1);
-  ctx.state.simPaused = true;
+  forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   window.dispatchEvent({ type: 'keydown', code: 'Tab', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'KeyR' });
   window.dispatchEvent({ type: 'keydown', code: 'KeyH' });
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   assert.equal(toggles, 2);
-  ctx.state.simPaused = false;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
 
   ctx.state.lockedTarget = { alive: true, genId: 1 };
   ctx.state.lockedTargetGen = 1;
@@ -254,12 +316,12 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   assert.equal(profOpen, false);
 
-  ctx.state.transition = { active: true };
+  forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);
   window.dispatchEvent({ type: 'keydown', code: 'Space' });
-  ctx.state.transition = { active: false };
-  ctx.state.simPaused = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
+  forceGameState(ctx.state, GAME_STATE.PAUSED_PHOTO);
   window.dispatchEvent({ type: 'keydown', code: 'Space' });
-  ctx.state.simPaused = false;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
 
   ctx.state.rmbHeld = true;
   ctx.state.rmbHoldTime = 0.35;
@@ -268,22 +330,31 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   window.dispatchEvent({ type: 'mouseup', button: 2 });
   assert.equal(homings, 2);
 
-  ctx.state.started = false;
+  forceGameState(ctx.state, GAME_STATE.TITLE);
   window.dispatchEvent({ type: 'keydown', code: 'ArrowRight', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'ArrowLeft', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'Digit1' });
   window.dispatchEvent({ type: 'keydown', code: 'Digit2' });
   window.dispatchEvent({ type: 'keydown', code: 'Digit3' });
   window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
-  ctx.state.started = true;
-  ctx.state.ended = true;
+  forceGameState(ctx.state, GAME_STATE.DYING_DIVE);
+  window.dispatchEvent({ type: 'keydown', code: 'Space', preventDefault() {} });
+  assert.equal(starts, 8);
+  forceGameState(ctx.state, GAME_STATE.GAME_OVER);
+  ctx.state.endScreenGuardTimer = 0.3;
+  window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
+  assert.equal(starts, 8);
+  ctx.state.endScreenGuardTimer = 0;
+  window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
+  assert.equal(retries, 2);
+  forceGameState(ctx.state, GAME_STATE.VICTORY);
   window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
-  assert.equal(starts, 9);
+  assert.equal(starts, 10);
 });
 
 test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
   const ctx = makeRigAndWorld();
-  ctx.state.started = true;
+  forceGameState(ctx.state, GAME_STATE.CORRIDOR_PLAY);
   let rafCb = null;
   globalThis.requestAnimationFrame = (cb) => {
     rafCb = cb;
@@ -293,13 +364,16 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
   let stepped = 0;
   let hudCalls = 0;
   let polls = 0;
+  const telFrames = [];
   const loop = createGameLoop({
     ...ctx,
     pollInputs: () => {
       polls++;
     },
+    onFrameTelemetry: (dtMs) => telFrames.push(dtMs),
     skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    waterReflections: { update() {} },
     renderer: { info: { reset() {} } },
     postfx: { getCinematicPass: () => ({ uniforms: { uTime: { value: 0 } } }), render() {}, pollGpuQueries() {} },
     sim: {
@@ -349,8 +423,9 @@ test('createGameLoop works without a pollInputs hook', () => {
     ...ctx,
     skyUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
+    waterReflections: { update() {} },
     renderer: { info: { reset() {} } },
-    postfx: { getCinematicPass: () => null, render() {}, pollGpuQueries() {} },
+    postfx: { getCamera: () => ctx.camera, getCinematicPass: () => null, render() {}, pollGpuQueries() {} },
     sim: { savePrevState() {}, stepPhysics() {} },
     hud: { updateHud() {} },
   });

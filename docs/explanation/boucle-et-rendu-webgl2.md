@@ -1,38 +1,58 @@
-# Boucle de jeu & Pipeline WebGL2
+# Boucle de jeu & Architecture des 3 Moteurs
 
-Comprendre les choix d'architecture qui permettent à **Iron Bastion** de maintenir un déterminisme physique à `60 Hz` tout en rendant sans plafond à `60–240 Hz+` sous un budget GPU mobile strict.
+Comprendre le découplage entre les trois moteurs centralisés (**Physic**, **Graphic**, **Audio**) qui permet à **Iron Bastion** de maintenir un déterminisme physique à `60 Hz` tout en rendant à `60–240 Hz+` sous un budget mobile strict.
 
 > [!TIP]
 > Pour manipuler le shader atmosphérique, l'océan GGX et les transitions de biomes en temps réel, ouvrez [Labo : Biomes, Ciel & Océan GGX](../labo/biomes-et-shaders.md).
 
-## 1. Pourquoi découpler simulation `60Hz` et rendu débloqué
+## 1. Séparation des 3 moteurs & frontières ESLint
+
+Les responsabilités sont isolées et garanties par `no-restricted-imports` dans [eslint.config.mjs](../../eslint.config.mjs) :
+
+```mermaid
+flowchart LR
+  LOOP["src/app/loop.js<br/>Boucle 60Hz + rAF uncapped"] --> PHYS["Physic Engine<br/>src/physics/ (geometry · PhysicsEngine · boaKinematics)<br/>+ src/gameplay/ (state · simulation)"]
+  PHYS -- "SIM_EVENT Ring Buffer<br/>src/core/outbox.js" --> OUT["src/app/outboxConsumer.js"]
+  OUT --> AUD["Audio Engine<br/>src/audio/AudioEngine.js<br/>-> SoundEngine.js"]
+  LOOP --> GFX["Graphic Engine<br/>src/graphics/GraphicEngine.js<br/>(renderer · postfx · interpolation · st4dDebug)"]
+  PHYS -. "SSOT hitbox / poses" .-> GFX
+```
+
+| Moteur | Périmètre | Modules principaux | Invariant d'isolation (`eslint.config.mjs`) |
+| :--- | :--- | :--- | :--- |
+| **Physic** | Primitives `OOBBox` / `AABox` / `Sphere` / `Segment`, SAT 15 axes + MTV, cinétique (`stepBoaKinematics`, `cameraRig`), collisions | [geometry.js](../../src/physics/geometry.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [boaKinematics.js](../../src/physics/boaKinematics.js), [physics.js](../../src/gameplay/physics.js) | Aucun import vers `graphics`, `audio`, `ui`, `app`, `input` |
+| **Graphic** | `WebGLRenderer`, scène, caméra, matériaux/textures, PostFX, interpolation visuelle `alpha` et overlay ST4D | [GraphicEngine.js](../../src/graphics/GraphicEngine.js), [postfx.js](../../src/graphics/postfx.js), [materials.js](../../src/graphics/materials.js), [st4dDebugOverlay.js](../../src/graphics/st4dDebugOverlay.js) | Aucun import vers `audio`, `input`, `gameplay`, `app` |
+| **Audio** | Synthèse WebAudio procédurale et routage centralisé des événements outbox / UI / comms | [AudioEngine.js](../../src/audio/AudioEngine.js), [SoundEngine.js](../../src/audio/SoundEngine.js) | Aucun import vers `graphics`, `physics`, `gameplay`, `ui`, `app`, `entities` |
+| **FSM SSOT** | Automate fini 13 états (`GAME_STATE` / `GAME_EVENT` / `STATE_SPEC` / `TRANSITIONS`), source unique des capacités (`canFire`, `canRoll`, `invulnerable`, `bossVulnerable`, `cameraMode`) | [gameFsm.js](../../src/core/gameFsm.js) *(voir [Machine à États (FSM SSOT)](./machine-a-etats-fsm.md))* | Aucun import vers les couches supérieures (JS pur, zéro Three.js/DOM) |
+
+## 2. Boucle découplée simulation `60Hz` / rendu débloqué
 
 ```mermaid
 flowchart LR
   RAF["requestAnimationFrame(animate)<br/>Uncapped (60 / 120 / 144 / 240Hz+)"] --> DT["realDt = (now - last) / 1000<br/>Ring-Buffer Float64Array(120)"]
   DT --> INP["pollInputs(dt)<br/>Gamepad + Photo Orbit"]
   INP --> ACC{"!simPaused &<br/>accumulator >= 1/60"}
-  ACC -- "Oui (boucle while)" --> STEP["savePrevState()<br/>stepPhysics(1/60)<br/>accumulator -= 1/60"]
+  ACC -- "Oui (boucle while)" --> STEP["sim.savePrevState()<br/>sim.stepPhysics(1/60)<br/>accumulator -= 1/60"]
   STEP --> ACC
   ACC -- "Non" --> ALPHA["alpha = accumulator / FIXED_DT"]
-  ALPHA --> PREP["applyInterpolatedTransforms(alpha)<br/>lerpVectors + slerpQuaternions + InstancedMesh"]
+  ALPHA --> PREP["applyInterpolatedTransforms(alpha)<br/>GraphicEngine (lerp/slerp + InstancedMesh)"]
   PREP --> REND["postfx.render()<br/>pollGpuQueries()"]
   REND --> HUD["hud.updateHud(now)<br/>Dirty-check DOM (200ms telemetry)"]
 ```
 
-- **Déterminisme gameplay (`src/app/loop.js` + `src/gameplay/physics.js`)** : les collisions, trajectoires homing, ressorts et vagues avancent par pas exacts `FIXED_DT = 1/60 s`, quel que soit le taux de rafraîchissement réel de l'écran.
-- **Fluidité visuelle (`src/gameplay/interpolation.js`)** : entre deux ticks `60 Hz`, chaque entité interpole sa pose visuelle entre `prevPos`/`currPos` (`lerpVectors`) et `prevQuat`/`currQuat` (`slerpQuaternions`) via `alpha = accumulator / FIXED_DT` sans aucune allocation mémoire.
-- **Séparation logique / rendu (`src/core/outbox.js`)** : la simulation pousse des événements dans un ring buffer `SIM_EVENT` consommé par `src/app/outboxConsumer.js`, isolant la physique des effets HUD/Audio/Haptics.
+- **Déterminisme gameplay (`src/app/loop.js` + `src/gameplay/physics.js`)** : les collisions, trajectoires homing, ressorts et vagues avancent par pas exacts `FIXED_DT = 1/60 s`, quel que soit le taux de rafraîchissement réel de l'écran. La caméra ([cameraRig.js](../../src/gameplay/cameraRig.js)) est évaluée *après* les systèmes de décor, boss et combat pour appliquer le `trauma` d'impact dès le tick courant.
+- **Fluidité visuelle ([GraphicEngine.js](../../src/graphics/GraphicEngine.js))** : `applyInterpolatedTransforms` interpole chaque entité entre `prevPos`/`currPos` (`lerpVectors`), `prevQuat`/`currQuat` (`slerpQuaternions`), ainsi que `camShake` (position caméra) et `shipJolt` (`arwing.shipRoot.position`), via `alpha = accumulator / FIXED_DT` sans allocation mémoire.
+- **Séparation logique / effets ([outbox.js](../../src/core/outbox.js))** : la simulation pousse des événements dans un ring buffer `SIM_EVENT` consommé par [outboxConsumer.js](../../src/app/outboxConsumer.js), puis routé vers `AudioEngine.processOutboxEvent`, haptics (`HAPTIC_DAMAGE`, `HAPTIC_IMPACT`, `HAPTIC_LOCK`, `HAPTIC_BOMB`) et DOM.
 
-## 2. Cinématique de vol et ressorts critiquement amortis (`zeta = 1.0`)
+## 3. Cinématique de vol et ressorts critiquement amortis (`zeta = 1.0`)
 
 `stepCriticallyDampedSpring(val, vel, target, omega, dt)` ([src/core/math.js](../../src/core/math.js)) utilise une résolution analytique exacte (`expTerm = Math.exp(-omega * dt)`) offrant une convergence rapide sans dépassement ni rebond :
 
 - **Cadrage fractionnaire** : la caméra suit une fraction du déplacement (`0.56 X`, `0.68 Y` à `omega = 7.0`) en visant un ancrage lointain (`Z = -52`, `omega = 8.5`) pour stabiliser l'horizon.
 - **Focale dynamique** : `20 mm` croisière, `16 mm` en Turbo Boost, `25 mm` en Aérofrein (`omega = 5.5`).
-- **Hiérarchie Arwing à 3 étages** ([src/entities/ArwingRig.js](../../src/entities/ArwingRig.js)) : `shipRoot` (translation + réticules `Z = -30` / `-65` indépendants du tonneau), `attitudePivot` (tangage, lacet, respiration `0.55 Hz`), `rollSpinPivot` (tonneau `360°` en `0.42 s` + ruban cyan).
+- **Hiérarchie Arwing à 3 étages** ([src/entities/ArwingRig.js](../../src/entities/ArwingRig.js)) : `shipRoot` (translation + réticules `Z = -30` / `-65` indépendants du tonneau), `attitudePivot` (tangage, lacet, inclinaison ailes `BANK_TILT_ANGLE = 1.42 rad`, respiration `0.55 Hz`, vortex motion-blur `rollVortex`), `rollSpinPivot` (tonneau `360°` en `0.42 s` + tableau **RCS 6-DOF à 10 tuyères** fusionnées en `1` mesh unique `rcsThrusters` : `0` draw call au repos, `+1` actif, piloté par couple réel `kin.bankAcc`, `kin.shipAccX/Y`, `kin.speedAcc` et profil d'amorce/freinage du Barrel Roll).
 
-## 3. Pourquoi fusionner `AgX + CinematicLensPass`
+## 4. Pourquoi fusionner `AgX + CinematicLensPass`
 
 ```mermaid
 flowchart LR
@@ -43,6 +63,19 @@ flowchart LR
   LENS --> SCREEN["Default Framebuffer (Screen)"]
 ```
 
-- **Élimination d'un blit plein écran `RGBA16F`** : fusionner `applyAgXToneMap` et `sRGBTransferOETF` dans `CinematicLensShader` ([src/graphics/postfx.js](../../src/graphics/postfx.js)) supprime la passe `OutputPass` séparée, économisant un cycle load/store massif sur GPU mobile TBDR (`Mali-G610 MC4`).
-- **Relief Mapping `6+1` économique** : `buildCotangentFrame` par dérivées écran `dFdx`/`dFdy` est évalué une seule fois sur `reliefBaseUv` puis partagé entre le raymarch `6+1` (`55 m – 145 m`) et la normale perturbée ([src/graphics/materials.js](../../src/graphics/materials.js)).
-- **Mappage mipmap Sobel** : les cartes normales activent `LinearMipmapLinearFilter` + mipmaps pour supprimer le scintillement de l'océan à l'horizon ([src/graphics/textures.js](../../src/graphics/textures.js)).
+- **Élimination d'un blit plein écran `RGBA16F` + Réfraction Screen-Space zéro-passe** : fusionner `applyAgXToneMap` et `sRGBTransferOETF` dans `CinematicLensShader` ([src/graphics/postfx.js](../../src/graphics/postfx.js)) supprime la passe `OutputPass` séparée, économisant un cycle load/store massif sur GPU mobile TBDR (`Mali-G610 MC4`). Le même 3-tap R/G/B existant absorbe sans FBO ni texture fetch additionnel (`+0` call) la **réfraction/diffraction chromatique du Barrel Roll** (`uRollWarp`, `uRollWarpMeta`) ainsi que les **2 cônes directionnels de souffle d'air RCS** (`uRcsJet0`, `uRcsJet1`, `uRcsDir`, projetés depuis les 2 tuyères 3D les plus actives, `0` ALU au repos).
+- **Relief Mapping `6+1` économique** : `buildCotangentFrame` par dérivées écran `dFdx`/`dFdy` est évalué une seule fois sur `reliefBaseUv` puis partagé entre le raymarch `6+1` (`55 m – 145 m`, lecture `.a` via `textureLod(..., 0.0)` sur les textures `ORMH` sans artefact mipmap) et la normale perturbée ([src/graphics/materials.js](../../src/graphics/materials.js)).
+- **Ambient Occlusion Hybride PBR 3 couches (L1 ORMH + L2 Vertex AO + L3 Contact AO)** : micro-surface compactée dans les textures `ORMH` ([aoTextures.js](../../src/graphics/aoTextures.js)), auto-occlusion géométrique bakée au boot par disques de Bunnell dans `aAoOcc` `Uint8` ([aoBaker.js](../../src/graphics/aoBaker.js)) et ombres de contact altitude instanciées (`1` draw call, `44` slots, [contactAo.js](../../src/graphics/contactAo.js), qui assure également l'ombre de proximité de l'Arwing MK-IV sans passe shadow map). Voir le guide dédié avec **cartes AO interactives, captures comparatives et benchmarks** : [Ambient Occlusion Hybride PBR (3 Couches)](./ambient-occlusion-pbr.md).
+- **Ombres Portées Statiques, Boss Low-Poly & Light Frustum Optimization** : bake canonique périodique `355 m` serré en X/Y en Phase 1 (`0` DC/frame en vol) et bake one-shot **2D OBB Rotating Calipers** en arène Phase 2 ([staticShadows.js](../../src/graphics/staticShadows.js), [shadowFrustumObb.js](../../src/core/shadowFrustumObb.js)), complétés par une passe Boss low-poly `1` DC (`projectBoxCornersLight` + span sphère englobante, [bossShadows.js](../../src/graphics/bossShadows.js)), **Depth Clamping** portable WebGL2, cibles `RedFormat`, filtrage Stratified Vogel/Poisson IGN adaptatif (`> 125 m → 1`-tap) et **Shadow Inspector `F6`** zéro-coût fermé ([shadowDebugger.js](../../src/graphics/shadowDebugger.js), [shadowLixelViz.js](../../src/graphics/shadowLixelViz.js)). Voir le guide complet : [Ombres Portées Statiques, Boss Low-Poly & Poisson Stratifié IGN](./static-shadows.md).
+- **Hydrodynamique, Réflexions Planaires & Pénétration Eau (`ocean-ggx-v4-refl`, `waterReflections.js`, `waterPenetration.js`)** : surface multi-biomes Sobel/GGX à optique diélectrique terrestre (`IOR 1.333–1.34`, `F0 = 0.0204`, [environment.js](../../src/graphics/environment.js), [waterSurface.js](../../src/core/waterSurface.js)), réflexions planaires 1/4-res paresseuses sur proxies fusionnés (`det = +1` 6-DOF/Photo Orbit, [waterReflections.js](../../src/graphics/waterReflections.js)), pénétration d'objets sans FBO (`oceanMesh.renderOrder = 10` Early-Z + Stencil 1-bit `DEPTH24_STENCIL8` dynamique + `GreaterDepth` Beer-Lambert/caustiques + *Rooster-Tail* 82° + rides analytiques `uWaterRipples[4]`, [waterPenetration.js](../../src/graphics/waterPenetration.js)), colliers anti-clipping ([waterShaders.js](../../src/graphics/waterShaders.js)), sillages Arwing/ennemis & embruns/splashes instanciés zéro-GC ([waterVfx.js](../../src/graphics/waterVfx.js)), synthèse audio `playWaterSplash` et jauge physique `F4` ([waterFootprintDebug.js](../../src/graphics/waterFootprintDebug.js)). Voir le guide dédié : [Hydrodynamique : Eau, Sillages, Colliers & Éclaboussures](./hydrodynamique-eau-sillages-splashes.md).
+- **Gouvernance GPU centralisée (`GpuResourceManager` + SSOT `gpuBudgets.js`)** : registre central ([gpuResourceManager.js](../../src/graphics/gpuResourceManager.js), [gpuBudgets.js](../../src/core/gpuBudgets.js)) des RenderTargets, scènes de passes, matériaux partagés (`waterfallMat`) et owners VRAM (`byOwner`), verrouillé en CI par `task audit:gpu` (`0` doublon GLSL via `gl.getShaderSource`, `0` shader custom non-clé, `maxPrograms <= 95`, `skyMat` en `RawShaderMaterial`, `0` leak `F6`). Sur `MOBILE`, l'IBL est bakée via `CubeCamera` `64×64` (`pmremGen.fromCubemap`), réduisant la VRAM réelle de `19.03 → 12.72 MB` (`-33.2 %`). En Secteur 3, les palmes 12 tris étanches divisent les triangles par 2 (`118.6k → 58.8k`), la cascade fusionne chutes/écumes + brume Fresnel douce instanciée (`-10`/`-5` DC) et l'épine du Mecha-Boa passe en `4 InstancedMesh` (`-64` DC).
+
+## 5. Décors 360°, Instancing Multi-Biomes & Anti-Popping Horizon
+
+- **Background 360° double couche** ([src/graphics/backdrop.js](../../src/graphics/backdrop.js), [src/graphics/environment.js](../../src/graphics/environment.js)) :
+  1. **Atlas panoramique procédural `1024×384` RGBA8 (`uHorizonTex`)** : 3 bandes empilées (Archipel Offshore S1, Red Canyon S2, Tepuis Amazonie S3) échantillonnées directement dans `skyMat` (`+0` draw call) avec fondu atmosphérique seamless et support du crossfade de biome.
+  2. **Anneaux Vista 3D statiques (`r = 374 m`, `+1` draw call par biome actif)** : silhouettes organiques crantées vertex-colored positionnées au-delà de `CORRIDOR_MIN_Z = -310 m`, suivant `plateauY` en S3, couplées à un `oceanMesh` recentré (`920×920 @ z = -60`) pour couvrir 360° même en Mode Photo.
+- **Instancing complet S1 / S2 / S3** ([src/entities/sceneryLod.js](../../src/entities/sceneryLod.js)) : tous les décors répétés (`seastack`, `canyoncliff`, `butte`, `boulder`, `junglebank`, `carbet`, `raft`, `islet`, `snag`) sont rendus via `InstancedMesh` en géométrie texturée complète sur la fenêtre étendue Phase 1 (`-314 m..+30 m`), avec clones d'approche horizon pour les héros (`oilrig`, `bastion`, `bridge`, `junglearch`) et respect strict du culling d'arène Boss en Phase 2.
+- **Anti-popping silhouette par dither distance (`IGN 240–306 m`)** : `applyHorizonDissolve` ([src/graphics/materials.js](../../src/graphics/materials.js)) injecte un fondu Interleaved Gradient Noise sur `#include <clipping_planes_fragment>` (early-out gratuit sous `240 m`, `100 %` discard au-delà de `306 m` avant écriture Z-buffer) sur **100 % des matériaux décors, 9 classes ennemies, G-Rings, 3 boss et la chute d'eau S3** (`createWaterfallMaterial` dans [src/entities/jungleScenery.js](../../src/entities/jungleScenery.js)), sans aucun draw call additionnel (`+0` call).
+- **Horizon Spawn Ingress SSOT zéro-allocation** ([src/graphics/spawnIngress.js](../../src/graphics/spawnIngress.js)) : les 9 classes ennemies et les G-Rings émergent visuellement au-delà de la dissolution horizon (`z <= -285 m`) puis convergent vers leur pose physique exacte à l'entrée dans l'arène, sans modifier le déterminisme des hitboxes ni allouer par frame.
+- **Approche Boss continue ancrée S1 / S2 / S3** ([src/core/bossApproach.js](../../src/core/bossApproach.js)) : sur les 3 secteurs (`hasAnchoredApproach(1|2|3)`), le boss (S1/S2) ou le décor d'arène falaise + cascade (`bossBackdrop` S3 à `z = -436 m`, 100 % dissous) avance `1:1` avec `worldScrollZ` durant `BOSS_APPROACH` (`3.0 s` @ `72 u/s` = `216 m`), puis décélère sans coupure via une courbe Hermite C¹ durant `BOSS_REVEAL` (`2.0 s`, `72 → 0 u/s` = `72 m`, total `288 m`), avec interpolation sub-frame `alpha` dans [GraphicEngine.js](../../src/graphics/GraphicEngine.js). En S3, le Mecha-Boa reste immergé puis surgit du lagon devant la cascade pendant le freinage. Inspectable en boucle via `task play:reveal LEVEL=1|2|3` ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).

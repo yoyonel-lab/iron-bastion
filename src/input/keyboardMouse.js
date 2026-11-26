@@ -1,7 +1,8 @@
 import { blurActiveControl } from '../core/settings.js';
+import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
 import {
-  triggerBarrelRoll,
+  pressBankButton,
   releaseHomingLock,
   photoNextTarget,
   photoResetView,
@@ -68,17 +69,27 @@ function handleStartScreenKey(e, sim) {
 }
 
 function handleMenuKey(e, state, sim) {
-  if (!state.started) return handleStartScreenKey(e, sim);
-  if (state.ended && (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR')) {
-    e.preventDefault();
-    blurActiveControl();
-    sim.startMission(false);
-    return true;
+  const cur = state.fsm.current;
+  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim);
+  if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return true;
+  if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
+    if (state.endScreenGuardTimer > 0) return true;
+    if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
+      e.preventDefault();
+      blurActiveControl();
+      if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
+      else sim.startMission(false);
+      return true;
+    }
   }
   return false;
 }
 
 function handleEscapeKey(state, photo, ui) {
+  if (ui.isShadowInspectorOpen?.()) {
+    ui.toggleShadowInspector?.(false);
+    return true;
+  }
   if (ui.isSettingsOpen?.()) {
     ui.toggleSettings(false);
     return true;
@@ -87,7 +98,7 @@ function handleEscapeKey(state, photo, ui) {
     ui.toggleProfiler(false);
     return true;
   }
-  if (state.simPaused) {
+  if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
     photo.togglePhotoMode();
     return true;
   }
@@ -95,7 +106,7 @@ function handleEscapeKey(state, photo, ui) {
 }
 
 function handlePhotoKey(e, state, photo, sound) {
-  if (!state.simPaused) return false;
+  if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO) return false;
   if (e.code === 'Tab') {
     e.preventDefault();
     photoNextTarget(state, photo, sound);
@@ -112,18 +123,24 @@ function handlePhotoKey(e, state, photo, sound) {
   return false;
 }
 
+const UI_FKEY_METHOD = {
+  F2: 'toggleProfiler',
+  F3: 'toggleSettings',
+  F4: 'toggleSt4dDebug',
+  F5: 'toggleAnalysis',
+  F6: 'toggleShadowInspector',
+};
+
+const SHADOW_INSPECTOR_KEYS = new Set(['Space', 'BracketLeft', 'BracketRight', 'Comma', 'Period']);
+
 function handleGlobalShortcut(e, state, sound, photo, ui) {
   if (e.code === 'Escape') {
     return handleEscapeKey(state, photo, ui);
   }
-  if (e.code === 'F2') {
+  const fnKeyMethod = UI_FKEY_METHOD[e.code];
+  if (fnKeyMethod) {
     e.preventDefault();
-    ui.toggleProfiler();
-    return true;
-  }
-  if (e.code === 'F3') {
-    e.preventDefault();
-    ui.toggleSettings();
+    ui[fnKeyMethod]?.();
     return true;
   }
   if (e.code === 'KeyM') {
@@ -149,15 +166,16 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
   return false;
 }
 
-function handleCombatKey(e, ctx) {
+function handleCombatKey(e, ctx, isFreshPress = true) {
   const { state, kin, sound, sim, haptics } = ctx;
-  if (!state.started || state.ended || state.simPaused) return;
-  if (state.transition?.active && e.code === 'Space') {
+  const caps = getStateCaps(state.fsm.current);
+  if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
+  if (caps.canSkipTransition && e.code === 'Space') {
     sim.skipTransition?.();
     return;
   }
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
-    triggerBarrelRoll(e.code, state, kin, sound, haptics);
+    if (isFreshPress) pressBankButton(e.code, state, kin, sound, haptics);
   } else if (e.code === 'KeyB' && e.shiftKey) {
     sim.enterPhase2Boss();
   } else if ((e.code === 'KeyB' && !e.shiftKey) || e.code === 'KeyL') {
@@ -179,13 +197,27 @@ const START_BTN_OPTIONS = [
   ['btn-replay', false],
 ];
 
-function bindButtonControls(state, sound, sim) {
+function bindButtonControls(state, sound, sim, ui) {
   for (const [id, opts] of START_BTN_OPTIONS) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.addEventListener('click', () => {
       blurActiveControl();
       sim.startMission(opts);
+    });
+  }
+  const st4dBtn = document.getElementById('btn-st4d-debug');
+  if (st4dBtn) {
+    st4dBtn.addEventListener('click', () => {
+      blurActiveControl();
+      ui?.toggleSt4dDebug?.();
+    });
+  }
+  const analysisBtn = document.getElementById('btn-analysis');
+  if (analysisBtn) {
+    analysisBtn.addEventListener('click', () => {
+      blurActiveControl();
+      ui?.toggleAnalysis?.();
     });
   }
   const retryBtn = document.getElementById('btn-retry-sector');
@@ -216,7 +248,11 @@ function applyKeyboardLabels(doc, isAzerty) {
   const steerEl = doc.getElementById('ctrl-steer-kbd');
   const rollEl = doc.getElementById('ctrl-roll-kbd');
   if (steerEl) steerEl.textContent = isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS';
-  if (rollEl) rollEl.textContent = isAzerty ? 'A / E (AZERTY)' : 'Q / E (QWERTY) \u00b7 A / E (AZERTY)';
+  if (rollEl) {
+    rollEl.textContent = isAzerty
+      ? 'A / E (AZERTY) [Hold / 2\u00d7]'
+      : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]';
+  }
 }
 
 /** Detects AZERTY layout via Keyboard API or French locale fallback and updates start-screen labels. */
@@ -241,6 +277,8 @@ export function clearTransientInputs(keys, state) {
   state.rmbHeld = false;
   state.rmbHoldTime = 0;
   state.rollBufferTimer = 0;
+  state.bankTapTimer = 0;
+  state.bankTapDir = 0;
   state.lockedTarget = null;
   state.lockedTargetGen = 0;
   state.mouseX = 0;
@@ -253,12 +291,14 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
   syncKeyboardLayoutLabels();
 
   window.addEventListener('keydown', (e) => {
+    const wasDown = keys.has(e.code);
     keys.add(e.code);
     if (handleGlobalShortcut(e, state, sound, photo, ui)) return;
     if (ui.isSettingsOpen?.()) return;
+    if (ui.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
     if (handleMenuKey(e, state, sim)) return;
     if (handlePhotoKey(e, state, photo, sound)) return;
-    handleCombatKey(e, ctx);
+    handleCombatKey(e, ctx, !e.repeat && !wasDown);
   });
 
   window.addEventListener('keyup', (e) => {
@@ -277,7 +317,8 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
   });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
-    if (state.simPaused || !state.started || state.ended) return;
+    const caps = getStateCaps(state.fsm.current);
+    if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
     sound.init();
     blurActiveControl();
     if (e.button === 0) state.fireHeld = true;
@@ -311,5 +352,5 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     if (document.visibilityState === 'hidden') clearTransientInputs(keys, state);
   });
   window.addEventListener('contextmenu', (e) => e.preventDefault());
-  bindButtonControls(state, sound, sim);
+  bindButtonControls(state, sound, sim, ui);
 }

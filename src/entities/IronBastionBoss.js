@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
+import { applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, mergeStaticGeometry, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 /**
@@ -26,11 +29,13 @@ export function createIronBastionBoss(mats) {
   ]);
   carrierHull.add(new THREE.Mesh(hullGeo, darkDeckMat));
 
-  const wakeCollar = new THREE.Mesh(new THREE.RingGeometry(10.5, 14.5, 28), foamCollarMat);
-  wakeCollar.rotation.x = -Math.PI / 2;
-  wakeCollar.scale.set(1.0, 2.2, 1.0);
-  wakeCollar.position.y = 0.1;
-  carrierHull.add(wakeCollar);
+  if (foamCollarMat) {
+    const hullCollar = new THREE.Mesh(createRadialCollarGeometry(8.5, 16.5, 28, 2), foamCollarMat);
+    hullCollar.rotation.x = -Math.PI / 2;
+    hullCollar.scale.set(1.06, 2.28, 1);
+    hullCollar.position.set(0, 0.12, 1.5);
+    carrierHull.add(hullCollar);
+  }
 
   const genPositions = [
     new THREE.Vector3(-4.4, 9.0, -9.5),
@@ -68,7 +73,7 @@ export function createIronBastionBoss(mats) {
 
   const bridgeVisor = new THREE.Mesh(
     new THREE.BoxGeometry(3.5, 0.7, 0.4),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.3, 3.2) })
+    applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.3, 3.2) }))
   );
   bridgeVisor.position.set(3.2, 16.4, 12.4);
   carrierHull.add(bridgeVisor);
@@ -81,10 +86,12 @@ export function createIronBastionBoss(mats) {
     vertexShader: `
       varying vec3 vN;
       varying vec3 vV;
+      varying float vHorizonDist;
       void main() {
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vN = normalize(normalMatrix * normal);
         vV = normalize(-mv.xyz);
+        vHorizonDist = length(mv.xyz);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -92,16 +99,26 @@ export function createIronBastionBoss(mats) {
       uniform vec3 uColor;
       varying vec3 vN;
       varying vec3 vV;
+      varying float vHorizonDist;
+      float horizonIgn(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+      }
       void main() {
+        if (vHorizonDist > 240.0) {
+          float hFade = 1.0 - smoothstep(240.0, 306.0, vHorizonDist);
+          if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
+        }
+        float distFade = 1.0 - smoothstep(140.0, 306.0, vHorizonDist);
         float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.6);
-        float alpha = clamp(0.10 + fres * 0.82, 0.08, 0.92);
+        float alpha = clamp(0.10 + fres * 0.82, 0.08, 0.92) * distFade;
         gl_FragColor = vec4(uColor * (0.45 + fres * 1.15), alpha);
       }
     `,
   });
+  fresnelDomeMat.customProgramCacheKey = () => 'boss1-fresnel-dome-v1';
 
   const coreOctGeo = new THREE.OctahedronGeometry(1.15, 0);
-  const coreOctMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.5, 3.2) });
+  const coreOctMat = applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.5, 3.2) }));
   const ringTorusGeo = new THREE.TorusGeometry(1.55, 0.14, 8, 18);
   const domeSphereGeo = new THREE.SphereGeometry(2.45, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.62);
 
@@ -202,6 +219,15 @@ export function createIronBastionBoss(mats) {
     ...barbettes.map((b) => b.group),
     bridgeCoreGroup,
   ]);
+  bakeGroupVertexAO(carrierHull, {
+    radius: 5.5,
+    strength: 1.45,
+    minAo: 0.28,
+    hemiWeight: 0.4,
+    groundY: 0,
+    groundHeight: 3.2,
+    groundStrength: 0.42,
+  });
 
   return {
     root,

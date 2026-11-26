@@ -1,17 +1,15 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-import { loadSettings, shouldEnableShadows } from './core/settings.js';
-import { isCoarsePointer } from './core/device.js';
+import { loadSettings } from './core/settings.js';
 import { createOutbox } from './core/outbox.js';
+import { createBootSplash } from './app/bootSplash.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
+import { createReplayController } from './app/replayController.js';
 import { createDebugApi } from './app/debugApi.js';
-import { SoundEngine } from './audio/SoundEngine.js';
-import { buildTextures, applyTextureAnisotropy } from './graphics/textures.js';
-import { createMaterialLibrary } from './graphics/materials.js';
-import { createEnvironment } from './graphics/environment.js';
-import { createPostFX } from './graphics/postfx.js';
+import { createSessionTelemetry } from './app/sessionTelemetry.js';
+import { createAudioEngine } from './audio/AudioEngine.js';
+import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
@@ -21,6 +19,7 @@ import { createIronBastionBoss } from './entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from './entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from './entities/AmazonBoaBoss.js';
 import { createGameState } from './gameplay/state.js';
+import { stepEnemyMotion } from './gameplay/patterns.js';
 import { createPhotoController } from './gameplay/photoMode.js';
 import { createSimulation } from './gameplay/physics.js';
 import { bindInputHandlers } from './input/keyboardMouse.js';
@@ -33,300 +32,776 @@ import { createHaptics } from './input/haptics.js';
 import { createTouchControls } from './input/touchControls.js';
 import { createGamepadController } from './input/gamepad.js';
 
-const settings = loadSettings();
-const sound = new SoundEngine(settings);
-const comms = createComms(sound);
-const haptics = createHaptics(settings);
+const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
 
-const renderer = new THREE.WebGLRenderer({
-  antialias: false,
-  powerPreference: 'high-performance',
-});
-renderer.info.autoReset = false;
-renderer.setPixelRatio(1);
-// updateStyle = false: three.js must never pin the canvas to a stale pixel size (breaks rotation / resize).
-renderer.setSize(window.innerWidth, window.innerHeight, false);
-fitCanvasToViewport(renderer.domElement);
-renderer.toneMapping = THREE.AgXToneMapping;
-renderer.toneMappingExposure = settings.exposure;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-document.body.prepend(renderer.domElement);
-
-const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x98a6be, 95, 320);
-
-const camera = new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620);
-camera.setFocalLength(20);
-camera.position.set(0, 8.8, 13.5);
-
-const orbitControls = new OrbitControls(camera, renderer.domElement);
-orbitControls.enableDamping = true;
-orbitControls.dampingFactor = 0.07;
-orbitControls.minDistance = 3.5;
-orbitControls.maxDistance = 95;
-orbitControls.enabled = false;
-
-const textures = buildTextures();
-const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
-applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
-const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
-const materials = createMaterialLibrary(textures, reliefSharedScale);
-const { skyUniforms, oceanUniforms, oceanMat, sunLight, updateBiome } = createEnvironment(
-  scene,
-  renderer,
-  textures,
-  settings
-);
-const shadowsOn = shouldEnableShadows(settings);
-renderer.shadowMap.enabled = shadowsOn;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-sunLight.castShadow = shadowsOn;
-
-let uiPanelRef = { isProfilerOpen: () => false };
-let touchRef = { applySettings: () => {} };
-const postfx = createPostFX({
-  renderer,
-  scene,
-  camera,
-  settings,
-  isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
-});
-uiPanelRef = initSettingsAndProfiler({
-  settings,
-  renderer,
-  scene,
-  reliefSharedScale,
-  sound,
-  postfx,
-  sunLight,
-  onSettingsApplied: () => touchRef.applySettings(),
-});
-bindViewportEvents({ onResize: postfx.resizeRenderer });
-
-const enableMeshShadows = (root) => {
-  root?.traverse?.((obj) => {
-    if (obj.isMesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-  });
-};
-
-const arwing = createArwingRig(textures);
-arwing.shipRoot.scale.setScalar(0.68);
-enableMeshShadows(arwing.shipRoot);
-scene.add(arwing.shipRoot);
-arwing.shipRoot.position.set(0, 6.5, 0);
-
-const boss = createIronBastionBoss(materials);
-enableMeshShadows(boss.root);
-scene.add(boss.root);
-const canyonBoss = createCanyonGoliathBoss(materials);
-enableMeshShadows(canyonBoss.root);
-scene.add(canyonBoss.root);
-const boaBoss = createAmazonBoaBoss(materials);
-enableMeshShadows(boaBoss.root);
-scene.add(boaBoss.root);
-
-const worldPropsGroup = new THREE.Group();
-scene.add(worldPropsGroup);
-const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
-const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
-const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat);
-const speedLines = createSpeedLines(scene);
-
-const dynamicGroup = new THREE.Group();
-scene.add(dynamicGroup);
-
-const arenas = createWorldArenas(dynamicGroup, textures);
-const { state, kin, keys } = createGameState();
-const outbox = createOutbox(256);
-
-const sim = createSimulation({
-  state,
-  kin,
-  keys,
-  arwing,
-  boss,
-  canyonBoss,
-  boaBoss,
-  arenas,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  camera,
-  orbitControls,
-  outbox,
-});
-
-const outboxConsumer = createOutboxConsumer({
-  sound,
-  comms,
-  haptics,
-  onExposurePulse: (delta) => {
-    const pass = postfx.getCinematicPass();
-    if (pass?.uniforms?.uExposure) pass.uniforms.uExposure.value = settings.exposure + delta;
-  },
-  onFogNear: (near) => {
-    if (scene.fog) scene.fog.near = near;
-  },
-});
-
-const hud = createHudController({
-  state,
-  boss,
-  canyonBoss,
-  boaBoss,
-  arenas,
-  camera,
-  renderer,
-  postfx,
-  settings,
-  sound,
-  applySettingsToEngine: uiPanelRef.applySettingsToEngine,
-  isProfilerOpen: uiPanelRef.isProfilerOpen,
-});
-
-let loopRef = { flushResumeClock: () => {} };
-const photo = createPhotoController({
-  state,
-  kin,
-  arwing,
-  boss,
-  canyonBoss,
-  boaBoss,
-  enemies: arenas.allEnemySlots,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  camera,
-  orbitControls,
-  sound,
-  onResumeFlush: () => loopRef.flushResumeClock(),
-});
-
-const touch = createTouchControls({ state, kin, keys, sound, sim, photo, settings, haptics });
-touchRef = touch;
-const gamepad = createGamepadController({ state, kin, keys, sound, sim, photo, haptics });
-const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
-mobileShell.suppressGestures();
-mobileShell.bindTriggers([
-  'btn-play',
-  'btn-start-level2',
-  'btn-start-level3',
-  'btn-start-boss',
-  'btn-start-boss2',
-  'btn-start-boss3',
-  'btn-replay',
-]);
-mobileShell.bindFullscreenButton('btn-fullscreen');
-
-loopRef = createGameLoop({
-  state,
-  kin,
-  arwing,
-  camera,
-  orbitControls,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  speedLines,
-  arenas,
-  skyUniforms,
-  oceanUniforms,
-  updateBiome,
-  renderer,
-  postfx,
-  sim,
-  hud,
-  pollInputs: (dt) => {
-    gamepad.poll();
-    photo.stepKeyboardOrbit(keys, dt);
-  },
-  onAfterPhysics: (dt) => {
-    outboxConsumer.flush(sim.outbox);
-    comms.updateComms(dt);
-  },
-});
-
-bindInputHandlers({
-  state,
-  kin,
-  keys,
-  renderer,
-  sound,
-  sim,
-  photo,
-  ui: uiPanelRef,
-  postfx,
-  haptics,
-});
-
-window.__IRON_BASTION__ = createDebugApi({
-  state,
-  kin,
-  arwing,
-  boss,
-  canyonBoss,
-  boaBoss,
-  arenas,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  camera,
-  orbitControls,
-  settings,
-  postfx,
-  renderer,
-  sound,
-  touch,
-  gamepad,
-  haptics,
-  sim,
-  photo,
-  uiPanelRef,
-  getLoopRef: () => loopRef,
-  flushOutbox: () => outboxConsumer.flush(sim.outbox),
-});
-
-function precompileSceneShaders({ renderer, scene, camera, bosses, sceneryLists, arenas, arwing }) {
-  const savedVis = [];
-  const savedCounts = [];
-  const showTemp = (obj) => {
-    if (!obj) return;
-    savedVis.push([obj, obj.visible]);
-    obj.visible = true;
-  };
-  const showInstTemp = (inst) => {
-    if (!inst) return;
-    showTemp(inst);
-    savedCounts.push([inst, inst.count]);
-    if (inst.count === 0) inst.count = 1;
-  };
-  for (const b of bosses) showTemp(b?.root);
-  showTemp(arwing?.rollRibbon);
-  for (const list of sceneryLists) {
-    showTemp(list?.bossBackdrop);
-    list?.forEach?.((s) => showTemp(s?.mesh));
-    list?.instancedMeshes?.forEach(showInstTemp);
+function tagSceneryOwner(gpuManager, list, owner, scope) {
+  if (!gpuManager || !list) return;
+  if (list.bossBackdrop) gpuManager.tagResource(list.bossBackdrop, { owner, scope });
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]?.mesh) gpuManager.tagResource(list[i].mesh, { owner, scope });
   }
-  arenas.enemyPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
-  arenas.ringPoolList.forEach((p) => showTemp(p.slots[0]?.mesh));
-  Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
-  arenas.fbInsts?.forEach(showInstTemp);
-  renderer.compile(scene, camera);
-  for (const [inst, count] of savedCounts) inst.count = count;
-  for (let i = savedVis.length - 1; i >= 0; i--) savedVis[i][0].visible = savedVis[i][1];
+  list.instancedMeshes?.forEach((m) => gpuManager.tagResource(m, { owner, scope }));
 }
 
-precompileSceneShaders({
-  renderer,
-  scene,
-  camera,
-  bosses: [boss, canyonBoss, boaBoss],
-  sceneryLists: [sceneryList, canyonSceneryList, jungleSceneryList],
-  arenas,
-  arwing,
-});
+function buildWorldEntities(gfx) {
+  const { scene, textures, materials, oceanMat, staticShadows, waterReflections, gpuManager } = gfx;
+  const arwing = createArwingRig(textures);
+  arwing.shipRoot.scale.setScalar(0.68);
+  gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
+  scene.add(arwing.shipRoot);
+  arwing.shipRoot.position.set(0, 6.5, 0);
 
-loopRef.start();
+  const boss = createIronBastionBoss(materials);
+  boss.root.visible = false;
+  gpuManager?.tagResource(boss.root, { owner: 'boss1', scope: 'sector-1' });
+  scene.add(boss.root);
+  const canyonBoss = createCanyonGoliathBoss(materials);
+  canyonBoss.root.visible = false;
+  gpuManager?.tagResource(canyonBoss.root, { owner: 'boss2', scope: 'sector-2' });
+  scene.add(canyonBoss.root);
+  const boaBoss = createAmazonBoaBoss(materials);
+  boaBoss.root.visible = false;
+  gpuManager?.tagResource(boaBoss.root, { owner: 'boss3', scope: 'sector-3' });
+  scene.add(boaBoss.root);
+
+  const worldPropsGroup = new THREE.Group();
+  scene.add(worldPropsGroup);
+  const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
+  const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
+  const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat, gpuManager);
+  tagSceneryOwner(gpuManager, sceneryList, 'sceneryS1', 'sector-1');
+  tagSceneryOwner(gpuManager, canyonSceneryList, 'sceneryS2', 'sector-2');
+  tagSceneryOwner(gpuManager, jungleSceneryList, 'sceneryS3', 'sector-3');
+  for (const list of [canyonSceneryList, jungleSceneryList]) {
+    if (list.bossBackdrop) list.bossBackdrop.visible = false;
+    for (const s of list) if (s?.mesh) s.mesh.visible = false;
+    list.instancedMeshes?.forEach((m) => {
+      m.visible = false;
+    });
+  }
+  staticShadows?.registerSectorCasters?.({
+    level: 1,
+    sceneryList,
+    extraStaticMeshes: [{ root: boss.carrierHull, sourceVisibility: boss.root, phase2Only: true }],
+  });
+  staticShadows?.registerSectorCasters?.({
+    level: 2,
+    sceneryList: canyonSceneryList,
+  });
+  staticShadows?.registerSectorCasters?.({
+    level: 3,
+    sceneryList: jungleSceneryList,
+    extraStaticMeshes: [
+      {
+        root: jungleSceneryList.bossBackdrop,
+        sourceVisibility: jungleSceneryList.bossBackdrop,
+        phase2Only: true,
+        includeWhenScrolling: true,
+        scrollMinZ: -265,
+      },
+    ],
+    skipMaterials: oceanMat ? new Set([oceanMat]) : null,
+  });
+  waterReflections?.registerArwingProxy?.(arwing);
+  waterReflections?.registerSectorProxies?.({ level: 1, sceneryList });
+  waterReflections?.registerSectorProxies?.({ level: 2, sceneryList: canyonSceneryList });
+  waterReflections?.registerSectorProxies?.({
+    level: 3,
+    sceneryList: jungleSceneryList,
+    extraStaticMeshes: [
+      { root: jungleSceneryList.bossBackdrop, sourceVisibility: jungleSceneryList.bossBackdrop },
+    ],
+    skipMaterials: oceanMat ? new Set([oceanMat]) : null,
+  });
+  const speedLines = createSpeedLines(scene);
+
+  const dynamicGroup = new THREE.Group();
+  gpuManager?.tagResource(dynamicGroup, { owner: 'arenas', scope: 'global' });
+  scene.add(dynamicGroup);
+  const arenas = createWorldArenas(dynamicGroup, textures);
+
+  return {
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    sceneryList,
+    canyonSceneryList,
+    jungleSceneryList,
+    speedLines,
+    arenas,
+  };
+}
+
+async function resolveAttractReplayData() {
+  try {
+    if (window.__CAMPAIGN_REPLAY_PROMISE__) {
+      return await window.__CAMPAIGN_REPLAY_PROMISE__;
+    }
+    const res = await fetch(ATTRACT_REPLAY_URL);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) {
+  const isMobile = settings?.preset === 'MOBILE';
+  setTimeout(() => {
+    audio?.prewarmBuffers?.();
+  }, 120);
+  setTimeout(() => {
+    gfx
+      .precompileSceneShadersAsync(
+        {
+          bosses: [world.boss, world.canyonBoss, world.boaBoss],
+          sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
+          arenas: world.arenas,
+          arwing: world.arwing,
+          speedLines: world.speedLines,
+          includeEnv: true,
+          includeVistaRings: true,
+        },
+        {
+          batchSize: 4,
+          maxItemsPerSlice: isMobile ? 1 : 2,
+          syncBudgetMs: isMobile ? 2.5 : 4,
+          yieldMs: isMobile ? 34 : 18,
+        }
+      )
+      .then(() => splash.mark('wave2CompileEndMs'))
+      .catch(() => {});
+  }, 250);
+}
+
+function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsumer, getLoopRef, getReplayRef }) {
+  const { scene, renderer, camera, postfx, staticShadows, contactAo, waterReflections } = gfx;
+  const refs = {
+    st4d: null,
+    analysis: null,
+    debugClock: null,
+    shadowDebugger: null,
+    shadowInspector: null,
+    reveal: null,
+    auditGpuResources: null,
+  };
+  const pending = { st4d: null, analysis: null, shadow: null, vram: null };
+
+  const ensureSt4dDebug = () => {
+    if (refs.st4d) return Promise.resolve(refs.st4d);
+    if (!pending.st4d) {
+      pending.st4d = import('./graphics/st4dDebugOverlay.js').then(({ createSt4dDebugOverlay }) => {
+        refs.st4d = createSt4dDebugOverlay({
+          scene,
+          state,
+          kin,
+          ...world,
+          physicsEngine: sim.physicsEngine,
+          stepEnemyMotion,
+        });
+        return refs.st4d;
+      });
+    }
+    return pending.st4d;
+  };
+
+  const ensureAnalysisOverlay = () => {
+    if (refs.analysis) return Promise.resolve(refs.analysis);
+    if (!pending.analysis) {
+      pending.analysis = import('./ui/analysisOverlay.js').then(({ createAnalysisOverlay }) => {
+        refs.analysis = createAnalysisOverlay({
+          state,
+          keys,
+          getReplayStatus: () => getReplayRef().getStatus?.() ?? null,
+        });
+        return refs.analysis;
+      });
+    }
+    return pending.analysis;
+  };
+
+  const ensureShadowTools = () => {
+    if (refs.shadowInspector) return Promise.resolve(refs);
+    if (!pending.shadow) {
+      pending.shadow = Promise.all([
+        import('./app/debugClock.js'),
+        import('./graphics/shadowDebugger.js'),
+        import('./ui/shadowInspectorPanel.js'),
+      ]).then(([{ createDebugClock }, { createShadowDebugger }, { createShadowInspectorPanel }]) => {
+        refs.debugClock = createDebugClock({
+          state,
+          kin,
+          sim,
+          sceneryList: world.sceneryList,
+          canyonSceneryList: world.canyonSceneryList,
+          jungleSceneryList: world.jungleSceneryList,
+          boss: world.boss,
+          canyonBoss: world.canyonBoss,
+          boaBoss: world.boaBoss,
+          getLoopRef,
+          staticShadows,
+          flushOutbox: () => outboxConsumer.flush(sim.outbox),
+        });
+        refs.shadowDebugger = createShadowDebugger({
+          scene,
+          renderer,
+          playerCamera: camera,
+          postfx,
+          staticShadows,
+          contactAo,
+          oceanMat: gfx.oceanMat,
+          waterVfx: gfx.waterVfx,
+          arwing: world.arwing,
+          arenas: world.arenas,
+          boss: world.boss,
+          canyonBoss: world.canyonBoss,
+          boaBoss: world.boaBoss,
+          sceneryList: world.sceneryList,
+          canyonSceneryList: world.canyonSceneryList,
+          jungleSceneryList: world.jungleSceneryList,
+          state,
+        });
+        refs.shadowInspector = createShadowInspectorPanel({
+          debugClock: refs.debugClock,
+          shadowDebugger: refs.shadowDebugger,
+          staticShadows,
+          renderer,
+        });
+        gfx.gpuManager?.registerRenderTargetProvider(
+          'shadowDebugger',
+          () => refs.shadowDebugger.getRenderTargets(),
+          {
+            owner: 'shadowDebugger',
+            scope: 'debug-f6',
+          }
+        );
+        return refs;
+      });
+    }
+    return pending.shadow;
+  };
+
+  const auditVram = () =>
+    refs.auditGpuResources
+      ? refs.auditGpuResources({
+          scene,
+          renderer,
+          gpuManager: gfx.gpuManager,
+          postfx,
+          staticShadows,
+          shadowDebugger: refs.shadowDebugger,
+          waterReflections,
+        })
+      : null;
+
+  const ensureVramAudit = () => {
+    if (refs.auditGpuResources) return Promise.resolve(auditVram());
+    if (!pending.vram) {
+      pending.vram = import('./graphics/vramAudit.js').then(({ auditGpuResources }) => {
+        refs.auditGpuResources = auditGpuResources;
+        return auditVram();
+      });
+    }
+    return pending.vram;
+  };
+
+  const startRevealMode = async (lvl) => {
+    const { createRevealInspector } = await import('./ui/revealInspector.js');
+    refs.reveal = createRevealInspector({
+      state,
+      sim,
+      boss: world.boss,
+      canyonBoss: world.canyonBoss,
+      boaBoss: world.boaBoss,
+      initialLevel: lvl,
+    });
+    outboxConsumer.flush(sim.outbox);
+  };
+
+  return {
+    refs,
+    auditVram,
+    ensureSt4dDebug,
+    ensureAnalysisOverlay,
+    ensureShadowTools,
+    ensureVramAudit,
+    startRevealMode,
+  };
+}
+
+async function preloadRequestedDebugTools(urlParams, dbg) {
+  const tasks = [];
+  const captureMode = urlParams.get('capture') === '1';
+  if (captureMode || urlParams.get('shadowInspector') === '1') tasks.push(dbg.ensureShadowTools());
+  if (captureMode || urlParams.get('vramAudit') === '1') tasks.push(dbg.ensureVramAudit());
+  if (urlParams.get('st4d') === '1') tasks.push(dbg.ensureSt4dDebug());
+  if (urlParams.get('analysis') === '1') tasks.push(dbg.ensureAnalysisOverlay());
+  if (tasks.length) await Promise.all(tasks);
+  if (urlParams.get('st4d') === '1') dbg.refs.st4d?.setEnabled(true);
+  if (urlParams.get('analysis') === '1') dbg.refs.analysis?.setEnabled(true);
+  if (urlParams.get('shadowInspector') === '1') dbg.refs.shadowInspector?.setOpen(true);
+}
+
+async function launchInitialMode({
+  replay,
+  loopRef,
+  splash,
+  urlParams,
+  gfx,
+  world,
+  settings,
+  audio,
+  exposeDebugApi,
+  startRevealMode,
+}) {
+  const captureMode = urlParams.get('capture') === '1';
+  const replayUrl = urlParams.get('replay');
+  const revealParam = urlParams.get('reveal');
+  const noAttract = urlParams.get('noattract') === '1';
+
+  if (revealParam) {
+    splash.dismissImmediate();
+    exposeDebugApi();
+    await startRevealMode(Number.parseInt(revealParam, 10) || 1);
+    if (!captureMode) loopRef.start();
+    return;
+  }
+
+  if (replayUrl) {
+    splash.dismissImmediate();
+    exposeDebugApi();
+    try {
+      await replay.loadReplayFromUrl(replayUrl);
+    } catch (err) {
+      console.error('Replay bootstrap failed:', err);
+    }
+    if (!captureMode) loopRef.start();
+    return;
+  }
+
+  if (captureMode) {
+    splash.dismissImmediate();
+    exposeDebugApi();
+    return;
+  }
+
+  if (!noAttract) {
+    splash.setStage(92, 'Starting live campaign demo…', 'attractLoadStartMs');
+    const attractData = await resolveAttractReplayData();
+    if (attractData) {
+      try {
+        replay.loadReplay(attractData, { attractMode: true, loop: true });
+        splash.mark('attractLoadedMs');
+      } catch (err) {
+        console.warn('Attract replay unavailable:', err);
+      }
+    }
+  }
+
+  loopRef.start();
+  await splash.yieldToPaint();
+  splash.setStage(100, 'Ready for launch', 'firstFrameReadyMs');
+  splash.revealStartMenu();
+  document
+    .getElementById('start-screen')
+    ?.addEventListener('pointerdown', () => audio?.init?.(), { once: true, passive: true });
+  exposeDebugApi();
+  scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio);
+}
+
+async function boot() {
+  const splash = createBootSplash();
+  const urlParams = new URLSearchParams(window.location.search);
+  const instantMode =
+    Boolean(urlParams.get('replay')) || Boolean(urlParams.get('reveal')) || urlParams.get('capture') === '1';
+  if (instantMode) splash.dismissImmediate();
+
+  const settings = loadSettings();
+  const audio = createAudioEngine(settings);
+  const comms = createComms(audio);
+  const haptics = createHaptics(settings);
+
+  let uiPanelRef = { isProfilerOpen: () => false };
+  let touchRef = { applySettings: () => {}, isEnabled: () => false };
+  let telemetryRef = null;
+
+  if (!instantMode) {
+    splash.setStage(20, 'Initializing WebGL2 & atmosphere…', 'gfxStartMs');
+    await splash.yieldToPaint();
+  }
+
+  const shaderDebug = urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1';
+  const gfx = createGraphicEngine({
+    settings,
+    fitCanvas: fitCanvasToViewport,
+    isProfilerOpen: () => uiPanelRef.isProfilerOpen(),
+    checkShaderErrors: shaderDebug,
+  });
+  splash.mark('gfxEndMs');
+
+  const {
+    renderer,
+    scene,
+    camera,
+    orbitControls,
+    reliefSharedScale,
+    skyUniforms,
+    oceanUniforms,
+    waterVfx,
+    waterPenetration,
+    waterReflections,
+    contactAo,
+    staticShadows,
+    sunLight,
+    hemiLight,
+  } = gfx;
+  const { updateBiome, postfx } = gfx;
+  if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
+  if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
+  if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
+  if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+
+  const setWaterDebugMode = (mode) => {
+    gfx.setWaterReflDebug(mode === 1);
+    gfx.setWaterPenDebug(mode === 2);
+  };
+  const getWaterDebugMode = () => {
+    if (gfx.getWaterReflectionStats().debug) return 1;
+    if (gfx.getWaterPenetrationStats().debug) return 2;
+    return 0;
+  };
+
+  uiPanelRef = initSettingsAndProfiler({
+    settings,
+    renderer,
+    scene,
+    reliefSharedScale,
+    oceanUniforms,
+    syncAo: gfx.syncAoUniforms,
+    setAoDebug: gfx.setAoDebug,
+    getAoDebug: () => gfx.getAoStats().uniforms.debug > 0.5,
+    syncStaticShadows: gfx.syncStaticShadows,
+    setShadowDebug: gfx.setShadowDebug,
+    getShadowDebug: () => Boolean(gfx.getStaticShadowStats().debug),
+    syncWaterReflections: gfx.syncWaterReflections,
+    setWaterDebug: setWaterDebugMode,
+    getWaterDebug: getWaterDebugMode,
+    sound: audio,
+    postfx,
+    sunLight,
+    onSettingsApplied: () => touchRef.applySettings(),
+    onSettingsOpen: () => telemetryRef?.noteUiOpen?.('settings'),
+  });
+  bindViewportEvents({ onResize: postfx.resizeRenderer });
+
+  if (!instantMode) {
+    splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
+    await splash.yieldToPaint();
+  }
+
+  const world = buildWorldEntities(gfx);
+  splash.mark('worldEndMs');
+
+  const { state, kin, keys } = createGameState();
+  const outbox = createOutbox(256);
+
+  const sim = createSimulation({
+    state,
+    kin,
+    keys,
+    ...world,
+    camera,
+    orbitControls,
+    outbox,
+    settings,
+  });
+
+  let replayRef = { isAttractMode: () => false, stopReplay: () => {} };
+  const rawStartMission = sim.startMission;
+  sim.startMission = (opts) => {
+    if (replayRef.isAttractMode()) replayRef.stopReplay();
+    staticShadows?.resetState?.();
+    telemetryRef?.noteRunStart?.({ retry: false, isTouch: Boolean(touchRef.isEnabled?.()) });
+    return rawStartMission(opts);
+  };
+  const rawRetrySector = sim.retrySector;
+  if (typeof rawRetrySector === 'function') {
+    sim.retrySector = () => {
+      telemetryRef?.noteRunStart?.({ retry: true, isTouch: Boolean(touchRef.isEnabled?.()) });
+      return rawRetrySector();
+    };
+  }
+
+  telemetryRef = createSessionTelemetry({
+    state,
+    settings,
+    renderer,
+    postfx,
+    sound: audio.sound,
+    splash,
+    urlParams,
+  });
+
+  let dbg = null;
+  const outboxConsumer = createOutboxConsumer({
+    audioEngine: audio,
+    comms,
+    haptics,
+    isAttractMode: () => Boolean(state.attractMode),
+    onExposurePulse: gfx.setExposurePulse,
+    onDesaturate: gfx.setDesaturate,
+    onFogNear: gfx.setFogNear,
+    onWaterSplash: (x, y, z, widthScale, heightScale, objHx, objHz, tag) => {
+      const scrollZ = state.worldScrollZ || 0;
+      waterVfx?.spawnSplash?.(x, y, z, widthScale, heightScale, state.biomeMix || 0, scrollZ);
+      waterPenetration?.registerSplashRipple?.(x, z - scrollZ, widthScale);
+      dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
+    },
+  });
+
+  let loopRef = { flushResumeClock: () => {} };
+  dbg = createLazyDebugTools({
+    gfx,
+    world,
+    state,
+    kin,
+    keys,
+    sim,
+    outboxConsumer,
+    getLoopRef: () => loopRef,
+    getReplayRef: () => replayRef,
+  });
+
+  const rawToggleProfiler = uiPanelRef.toggleProfiler;
+  uiPanelRef.toggleProfiler = (force) => {
+    dbg.ensureVramAudit();
+    return rawToggleProfiler?.(force);
+  };
+
+  const hud = createHudController({
+    state,
+    boss: world.boss,
+    canyonBoss: world.canyonBoss,
+    boaBoss: world.boaBoss,
+    arenas: world.arenas,
+    camera,
+    renderer,
+    postfx,
+    settings,
+    sound: audio,
+    staticShadows,
+    waterReflections,
+    waterPenetration,
+    auditVram: () => dbg.auditVram(),
+    applySettingsToEngine: uiPanelRef.applySettingsToEngine,
+    isProfilerOpen: uiPanelRef.isProfilerOpen,
+  });
+
+  const photo = createPhotoController({
+    state,
+    kin,
+    fsm: sim.fsm,
+    arwing: world.arwing,
+    boss: world.boss,
+    canyonBoss: world.canyonBoss,
+    boaBoss: world.boaBoss,
+    enemies: world.arenas.allEnemySlots,
+    sceneryList: world.sceneryList,
+    canyonSceneryList: world.canyonSceneryList,
+    jungleSceneryList: world.jungleSceneryList,
+    camera,
+    orbitControls,
+    sound: audio,
+    onResumeFlush: () => loopRef.flushResumeClock(),
+  });
+
+  const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });
+  touchRef = touch;
+  const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, haptics });
+  const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
+  mobileShell.suppressGestures();
+  mobileShell.bindTriggers([
+    'btn-play',
+    'btn-start-level2',
+    'btn-start-level3',
+    'btn-start-boss',
+    'btn-start-boss2',
+    'btn-start-boss3',
+    'btn-retry-sector',
+    'btn-replay',
+  ]);
+  mobileShell.bindFullscreenButton('btn-fullscreen');
+
+  uiPanelRef.toggleSt4dDebug = () => {
+    if (dbg.refs.st4d) return dbg.refs.st4d.toggle();
+    dbg.ensureSt4dDebug().then((o) => o.setEnabled(true));
+    return true;
+  };
+  uiPanelRef.toggleAnalysis = () => {
+    if (dbg.refs.analysis) return dbg.refs.analysis.toggle();
+    dbg.ensureAnalysisOverlay().then((o) => o.setEnabled(true));
+    return true;
+  };
+  uiPanelRef.getAnalysisSnapshot = () => dbg.refs.analysis?.getSnapshot?.() ?? null;
+  uiPanelRef.toggleShadowInspector = (force) => {
+    if (dbg.refs.shadowInspector) {
+      return typeof force === 'boolean'
+        ? dbg.refs.shadowInspector.setOpen(force)
+        : dbg.refs.shadowInspector.toggle();
+    }
+    if (force === false) return false;
+    dbg.ensureShadowTools().then(({ shadowInspector }) => shadowInspector.setOpen(true));
+    return true;
+  };
+  uiPanelRef.isShadowInspectorOpen = () => dbg.refs.shadowInspector?.isOpen?.() ?? false;
+
+  loopRef = createGameLoop({
+    state,
+    kin,
+    ...world,
+    camera,
+    orbitControls,
+    skyUniforms,
+    oceanUniforms,
+    waterVfx,
+    waterPenetration,
+    waterReflections,
+    contactAo,
+    staticShadows,
+    sunLight,
+    hemiLight,
+    updateBiome,
+    renderer,
+    postfx,
+    sim,
+    hud,
+    pollInputs: (dt) => {
+      gamepad.poll();
+      photo.stepKeyboardOrbit(keys, dt);
+    },
+    onPhysicsTick: () => {
+      dbg.refs.analysis?.recordTick();
+      dbg.refs.debugClock?.recordFrame();
+    },
+    onAfterPhysics: (dt) => {
+      outboxConsumer.flush(sim.outbox);
+      if (!state.attractMode) comms.updateComms(dt);
+      dbg.refs.reveal?.tick(dt);
+    },
+    onAfterInterpolate: (renderScrollZ) => {
+      dbg.refs.st4d?.update(renderScrollZ);
+      dbg.refs.shadowDebugger?.update();
+      dbg.refs.shadowInspector?.renderTelemetry();
+      dbg.refs.analysis?.render();
+      dbg.refs.reveal?.render();
+    },
+    onPostRender: (rend) => {
+      dbg.refs.shadowDebugger?.renderOverlay(rend);
+    },
+    onFrameTelemetry: (rawDtMs, stats) => {
+      telemetryRef?.recordFrame(rawDtMs, stats);
+    },
+  });
+
+  bindInputHandlers({
+    state,
+    kin,
+    keys,
+    renderer,
+    sound: audio,
+    sim,
+    photo,
+    ui: uiPanelRef,
+    postfx,
+    haptics,
+  });
+
+  const replay = createReplayController({
+    state,
+    keys,
+    sim,
+    startMissionImpl: rawStartMission,
+    scene,
+    flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    clearOutbox: () => sim.outbox?.clear?.(),
+    onCutSeeked: () => loopRef.renderCurrentFrame?.(),
+    setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
+    onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
+      dbg.refs.analysis?.reset();
+      if (dbg.refs.analysis?.isEnabled() && repActive && repUrl) {
+        dbg.refs.analysis.loadTraceForReplayUrl(repUrl);
+      }
+    },
+  });
+  replayRef = replay;
+  await preloadRequestedDebugTools(urlParams, dbg);
+
+  if (instantMode) {
+    gfx.precompileSceneShaders({
+      bosses: [world.boss, world.canyonBoss, world.boaBoss],
+      sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
+      arenas: world.arenas,
+      arwing: world.arwing,
+    });
+  }
+
+  const exposeDebugApi = () => {
+    window.__IRON_BASTION__ = createDebugApi({
+      state,
+      kin,
+      ...world,
+      camera,
+      orbitControls,
+      settings,
+      postfx,
+      renderer,
+      oceanUniforms,
+      waterVfx,
+      waterPenetration,
+      waterReflections,
+      contactAo,
+      staticShadows,
+      setAoDebug: gfx.setAoDebug,
+      getAoStats: gfx.getAoStats,
+      setShadowDebug: gfx.setShadowDebug,
+      getStaticShadowStats: gfx.getStaticShadowStats,
+      setWaterReflDebug: gfx.setWaterReflDebug,
+      getWaterReflectionStats: gfx.getWaterReflectionStats,
+      setWaterPenDebug: gfx.setWaterPenDebug,
+      getDebugClock: () => dbg.refs.debugClock,
+      getShadowDebugger: () => dbg.refs.shadowDebugger,
+      getShadowInspector: () => dbg.refs.shadowInspector,
+      getSt4dDebug: () => dbg.refs.st4d,
+      auditVram: () => dbg.auditVram(),
+      ensureVramAudit: () => dbg.ensureVramAudit(),
+      ensureShadowTools: () => dbg.ensureShadowTools(),
+      sound: audio.sound,
+      touch,
+      gamepad,
+      haptics,
+      sim,
+      photo,
+      uiPanelRef,
+      getLoopRef: () => loopRef,
+      replay,
+      flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    });
+    splash.mark('apiReadyMs');
+  };
+
+  await launchInitialMode({
+    replay,
+    loopRef,
+    splash,
+    urlParams,
+    gfx,
+    world,
+    settings,
+    audio,
+    exposeDebugApi,
+    startRevealMode: dbg.startRevealMode,
+  });
+  telemetryRef?.noteBootReady?.();
+}
+
+boot().catch((err) => console.error('Iron Bastion boot failed:', err));

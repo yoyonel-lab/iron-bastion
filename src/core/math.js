@@ -39,21 +39,46 @@ export function perlin1D(x) {
   return lerp(g0, g1, u) * 2.0;
 }
 
-/** Seamless tileable 2D value noise for procedural PBR canvases. */
+const _tileHashCache = new Map();
+const _tileHashFast = [];
+
+function getTileHashLut(period) {
+  let lut = period < 256 ? _tileHashFast[period] : _tileHashCache.get(period);
+  if (lut) return lut;
+  lut = new Float32Array(period * period);
+  for (let b = 0; b < period; b++) {
+    const row = b * period;
+    for (let a = 0; a < period; a++) {
+      const s = Math.sin(a * 127.1 + b * 269.5) * 43758.5453;
+      lut[row + a] = s - Math.floor(s);
+    }
+  }
+  if (period < 256) _tileHashFast[period] = lut;
+  else _tileHashCache.set(period, lut);
+  return lut;
+}
+
+/** Seamless tileable 2D value noise for procedural PBR canvases (LUT-accelerated, ISO output). */
 export function tileNoise2D(x, y, period) {
-  const xi = ((Math.floor(x) % period) + period) % period;
-  const yi = ((Math.floor(y) % period) + period) % period;
-  const x1 = (xi + 1) % period;
-  const y1 = (yi + 1) % period;
-  const fx = x - Math.floor(x);
-  const fy = y - Math.floor(y);
+  const flX = Math.floor(x);
+  const flY = Math.floor(y);
+  const isPow2 = (period & (period - 1)) === 0;
+  const xi = isPow2 ? flX & (period - 1) : ((flX % period) + period) % period;
+  const yi = isPow2 ? flY & (period - 1) : ((flY % period) + period) % period;
+  const x1 = xi + 1 === period ? 0 : xi + 1;
+  const y1 = yi + 1 === period ? 0 : yi + 1;
+  const fx = x - flX;
+  const fy = y - flY;
   const ux = fx * fx * (3 - 2 * fx);
   const uy = fy * fy * (3 - 2 * fy);
-  const h = (a, b) => {
-    const s = Math.sin(a * 127.1 + b * 269.5) * 43758.5453;
-    return s - Math.floor(s);
-  };
-  return lerp(lerp(h(xi, yi), h(x1, yi), ux), lerp(h(xi, y1), h(x1, y1), ux), uy);
+  const lut = getTileHashLut(period);
+  const row0 = yi * period;
+  const row1 = y1 * period;
+  const n00 = lut[row0 + xi];
+  const n10 = lut[row1 + xi];
+  const n0 = n00 + (lut[row0 + x1] - n00) * ux;
+  const n1 = n10 + (lut[row1 + x1] - n10) * ux;
+  return n0 + (n1 - n0) * uy;
 }
 
 export function tileFbm2D(u, v, baseFreq, octaves = 4) {

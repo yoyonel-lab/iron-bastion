@@ -1,5 +1,9 @@
 import * as THREE from 'three';
+import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
 import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
+import { createSceneryLodSystem } from './sceneryLod.js';
 
 const sharedSmokeMat = new THREE.MeshStandardMaterial({
   color: 0x222830,
@@ -12,13 +16,14 @@ const sharedSmokeMat = new THREE.MeshStandardMaterial({
 export function createOffshoreOilRig(mats) {
   const { reliefArmorMat, yellowModuleMat, foamCollarMat, hdrFlareMat, hdrStrobeMat } = mats;
   const rig = new THREE.Group();
+  const lod0Root = new THREE.Group();
   const legSpanX = 10.5;
   const legSpanZ = 7.5;
   const deckY = 12.2;
 
   const legGeo = new THREE.CylinderGeometry(0.95, 1.15, deckY + 1.0, 10);
   const caissonGeo = new THREE.CylinderGeometry(1.55, 1.85, 2.2, 10);
-  const collarGeo = new THREE.RingGeometry(1.9, 3.0, 16);
+  const collarGeo = createRadialCollarGeometry(1.6, 4.1, 18, 2);
   const armorParts = [];
   const yellowParts = [];
   const collarParts = [];
@@ -65,17 +70,17 @@ export function createOffshoreOilRig(mats) {
   const flareBoomGeo = new THREE.CylinderGeometry(0.18, 0.24, 9.0, 6);
   armorParts.push([flareBoomGeo, [-6.5, deckY + 11.2, 3.0], [0, 0, 0.72]]);
 
-  rig.add(mergeStaticParts(armorParts, reliefArmorMat));
-  rig.add(mergeStaticParts(yellowParts, yellowModuleMat));
-  rig.add(mergeStaticParts(collarParts, foamCollarMat));
+  lod0Root.add(mergeStaticParts(armorParts, reliefArmorMat));
+  lod0Root.add(mergeStaticParts(yellowParts, yellowModuleMat));
+  lod0Root.add(mergeStaticParts(collarParts, foamCollarMat));
 
   const flareFlame = new THREE.Mesh(new THREE.ConeGeometry(1.15, 3.8, 8), hdrFlareMat);
   flareFlame.position.set(-9.6, deckY + 15.6, 3.0);
-  rig.add(flareFlame);
+  lod0Root.add(flareFlame);
 
   const strobe = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), hdrStrobeMat);
   strobe.position.set(-1.0, deckY + 17.5, 1.5);
-  rig.add(strobe);
+  lod0Root.add(strobe);
 
   const smokeGroup = new THREE.Group();
   smokeGroup.position.set(-9.6, deckY + 17.4, 3.0);
@@ -86,20 +91,35 @@ export function createOffshoreOilRig(mats) {
     smokeGroup.add(puff);
     puffs.push(puff);
   }
-  rig.add(smokeGroup);
+  lod0Root.add(smokeGroup);
 
-  rig.userData = { type: 'oilrig', flareFlame, strobe, puffs, legSpanX, legSpanZ, deckY };
-  return freezeStaticMatrices(rig, [flareFlame, strobe, smokeGroup]);
+  freezeStaticMatrices(lod0Root, [flareFlame, strobe, smokeGroup]);
+  lod0Root.matrixAutoUpdate = false;
+  lod0Root.updateMatrix();
+  rig.add(lod0Root);
+  bakeGroupVertexAO(lod0Root, {
+    radius: 5.5,
+    strength: 1.5,
+    hemiWeight: 0.42,
+    groundY: 0,
+    groundHeight: 3.0,
+    groundStrength: 0.44,
+    skipMaterials: [sharedSmokeMat],
+  });
+
+  rig.userData = { type: 'oilrig', lod0Root, flareFlame, strobe, puffs, legSpanX, legSpanZ, deckY };
+  return rig;
 }
 
 export function createRadarBastion(mats) {
   const { reliefArmorMat, yellowModuleMat, foamCollarMat } = mats;
   const g = new THREE.Group();
+  const lod0Root = new THREE.Group();
   const baseGeo = buildLoftedHull([
     { z: -5.5, hw: 5.5, topY: 8.5, chineY: 4.5, botY: -0.5, deckFrac: 0.75, keelFrac: 0.85 },
     { z: 5.5, hw: 5.5, topY: 8.5, chineY: 4.5, botY: -0.5, deckFrac: 0.75, keelFrac: 0.85 },
   ]);
-  g.add(new THREE.Mesh(baseGeo, reliefArmorMat));
+  lod0Root.add(new THREE.Mesh(baseGeo, reliefArmorMat));
 
   const tower = new THREE.Mesh(
     buildLoftedHull([
@@ -108,7 +128,7 @@ export function createRadarBastion(mats) {
     ]),
     yellowModuleMat
   );
-  g.add(tower);
+  lod0Root.add(tower);
 
   const radarDish = new THREE.Group();
   radarDish.position.set(0, 18.2, 0);
@@ -117,15 +137,28 @@ export function createRadarBastion(mats) {
   dish.matrixAutoUpdate = false;
   dish.updateMatrix();
   radarDish.add(dish);
-  g.add(radarDish);
+  lod0Root.add(radarDish);
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(5.8, 8.2, 20), foamCollarMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(5.1, 10.6, 22, 2), foamCollarMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
-  g.add(collar);
+  lod0Root.add(collar);
 
-  g.userData = { type: 'bastion', radarDish };
-  return freezeStaticMatrices(g, [radarDish]);
+  freezeStaticMatrices(lod0Root, [radarDish]);
+  lod0Root.matrixAutoUpdate = false;
+  lod0Root.updateMatrix();
+  g.add(lod0Root);
+  bakeGroupVertexAO(lod0Root, {
+    radius: 4.8,
+    strength: 1.45,
+    hemiWeight: 0.4,
+    groundY: 0,
+    groundHeight: 3.0,
+    groundStrength: 0.44,
+  });
+
+  g.userData = { type: 'bastion', lod0Root, radarDish };
+  return g;
 }
 
 export function createSeaStack(mats, tall = true) {
@@ -147,26 +180,45 @@ export function createSeaStack(mats, tall = true) {
   mesh.position.y = h * 0.48;
   g.add(mesh);
 
-  const collar = new THREE.Mesh(new THREE.RingGeometry(w * 1.12, w * 1.55, 16), foamCollarMat);
+  const collar = new THREE.Mesh(createRadialCollarGeometry(w * 0.92, w * 2.45, 20, 2), foamCollarMat);
   collar.rotation.x = -Math.PI / 2;
   collar.position.y = 0.08;
   g.add(collar);
 
   g.userData = { type: 'seastack', radius: w * 0.85, height: h };
-  return freezeStaticMatrices(g);
+  freezeStaticMatrices(g);
+  bakeGroupVertexAO(g, {
+    radius: 4.5,
+    strength: 1.35,
+    hemiWeight: 0.42,
+    groundY: 0,
+    groundHeight: 3.6,
+    groundStrength: 0.48,
+  });
+  return g;
 }
 
 let gRingShared = null;
 
 export function createGRing(isUpgrade = false) {
   if (!gRingShared) {
+    const torusGeo = new THREE.TorusGeometry(3.3, 0.32, 10, 24);
+    bakeAssemblyVertexAO([torusGeo], { radius: 1.6, strength: 1.15, hemiWeight: 0.32 });
     gRingShared = {
-      torusGeo: new THREE.TorusGeometry(3.3, 0.32, 10, 24),
+      torusGeo,
       innerGeo: new THREE.TorusGeometry(2.85, 0.08, 8, 24),
-      stdMat: new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 }),
-      upgMat: new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 }),
-      stdCoreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4) }),
-      upgCoreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4) }),
+      stdMat: applyHorizonDissolve(
+        applyAmbientOcclusion(
+          new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 })
+        )
+      ),
+      upgMat: applyHorizonDissolve(
+        applyAmbientOcclusion(
+          new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 })
+        )
+      ),
+      stdCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4) })),
+      upgCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4) })),
     };
   }
   const g = new THREE.Group();
@@ -181,9 +233,19 @@ export const CORRIDOR_MIN_Z = -310;
 export const CORRIDOR_MAX_Z = 45;
 export const CORRIDOR_SPAN = CORRIDOR_MAX_Z - CORRIDOR_MIN_Z;
 
-/** Populates the offshore corridor with oil rigs, radar bastions, and sea-stacks. */
+/** Populates the offshore corridor with oil rigs, radar bastions, and instanced sea-stacks. */
 export function spawnCorridorScenery(worldPropsGroup, mats) {
   const sceneryList = [];
+  const lodSys = createSceneryLodSystem(worldPropsGroup);
+
+  const rigHorizonTpl = createOffshoreOilRig(mats);
+  const { lod0Root: rigLodRoot, flareFlame, strobe, puffs } = rigHorizonTpl.userData;
+  rigLodRoot.remove(flareFlame, strobe, puffs[0].parent);
+  const rigLodBatch = lodSys.registerHeroHorizonGroup(rigHorizonTpl, 4);
+  const bastionLodBatch = lodSys.registerHeroHorizonGroup(createRadarBastion(mats), 4);
+  const stackTallBatch = lodSys.registerInstancedGroup(createSeaStack(mats, true), 6);
+  const stackShortBatch = lodSys.registerInstancedGroup(createSeaStack(mats, false), 10);
+
   const rigPlacements = [
     { x: 0, z: -72 },
     { x: -16, z: -158 },
@@ -198,13 +260,15 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     rig.userData.deckY *= 1.32;
     rig.position.set(rp.x, 0, rp.z);
     worldPropsGroup.add(rig);
-    sceneryList.push({
+    const item = {
       mesh: rig,
       prevPos: rig.position.clone(),
       currPos: rig.position.clone(),
       kind: 'oilrig',
       flybyDone: false,
-    });
+    };
+    sceneryList.push(item);
+    rigLodBatch.slots.push(item);
   });
 
   [
@@ -217,30 +281,42 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
     b.scale.setScalar(1.35);
     b.position.set(bp.x, 0, bp.z);
     worldPropsGroup.add(b);
-    sceneryList.push({
+    const item = {
       mesh: b,
       prevPos: b.position.clone(),
       currPos: b.position.clone(),
       kind: 'bastion',
       flybyDone: false,
-    });
+    };
+    sceneryList.push(item);
+    bastionLodBatch.slots.push(item);
   });
 
   for (let i = 0; i < 14; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const st = createSeaStack(mats, i % 3 === 0);
-    st.scale.setScalar(1.38);
-    st.position.set(side * (32 + ((i * 7) % 24)), 0, -25 - i * 21);
-    st.rotation.y = (i * 0.9) % (Math.PI * 2);
-    worldPropsGroup.add(st);
-    sceneryList.push({
-      mesh: st,
-      prevPos: st.position.clone(),
-      currPos: st.position.clone(),
+    const tall = i % 3 === 0;
+    const h = tall ? 22 : 14;
+    const w = tall ? 4.8 : 6.2;
+    const proxy = new THREE.Object3D();
+    proxy.scale.setScalar(1.38);
+    proxy.position.set(side * (32 + ((i * 7) % 24)), 0, -25 - i * 21);
+    proxy.rotation.y = (i * 0.9) % (Math.PI * 2);
+    proxy.userData = { type: 'seastack', radius: w * 0.85, height: h };
+    const item = {
+      mesh: proxy,
+      prevPos: proxy.position.clone(),
+      currPos: proxy.position.clone(),
       kind: 'seastack',
       flybyDone: false,
-    });
+    };
+    sceneryList.push(item);
+    (tall ? stackTallBatch : stackShortBatch).slots.push(item);
   }
+
+  sceneryList.instancedMeshes = lodSys.instancedMeshes;
+  sceneryList.shadowBatches = lodSys.batches;
+  sceneryList.syncInstances = lodSys.sync;
+  sceneryList.getLodStats = lodSys.getLodStats;
   return sceneryList;
 }
 
@@ -271,6 +347,7 @@ export function createSpeedLines(scene, count = 68) {
   });
   const lines = new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false;
+  lines.visible = false;
   scene.add(lines);
 
   return {

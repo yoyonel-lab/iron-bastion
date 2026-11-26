@@ -1,10 +1,25 @@
 import { SIM_EVENT } from '../core/outbox.js';
+import { createAudioEngine } from '../audio/AudioEngine.js';
 
 const END_WIN_META = {
   1: ['IRON BASTION SUNK', 'Carrier destroyed! Sector 01 secured.'],
   2: ['RED CANYON LIBERATED', 'Both sectors cleared! Arizona Canyon secured.'],
   3: ['AMAZONIAN CANOPY LIBERATED', 'All 3 sectors cleared! Guiana Amazon & Mecha-Boa defeated.'],
 };
+
+function updateEndScreenButtons(doc, showRetry) {
+  const retryBtn = doc.getElementById('btn-retry-sector');
+  const replayBtn = doc.getElementById('btn-replay');
+  if (retryBtn) {
+    retryBtn.style.display = showRetry ? '' : 'none';
+    if (showRetry) retryBtn.textContent = `Retry Sector 0${showRetry} [Enter]`;
+  }
+  if (replayBtn) {
+    replayBtn.classList.toggle('primary', !showRetry);
+    replayBtn.classList.toggle('secondary', Boolean(showRetry));
+    replayBtn.textContent = showRetry ? 'New Run (Sector 01)' : 'Fly Again [Enter / R]';
+  }
+}
 
 function updateEndScreenDom(doc, { a: victory, b: showRetry, c: score, d: level }) {
   const scoreStr = String(score).padStart(6, '0');
@@ -19,12 +34,14 @@ function updateEndScreenDom(doc, { a: victory, b: showRetry, c: score, d: level 
       ? `${winDesc} Final Score: ${scoreStr}`
       : `G-Diffuser offline in Sector 0${level}. Score: ${scoreStr}`;
   }
-  const retryBtn = doc.getElementById('btn-retry-sector');
-  if (retryBtn) {
-    retryBtn.style.display = showRetry ? '' : 'none';
-    if (showRetry) retryBtn.textContent = `Retry Sector 0${showRetry}`;
+  updateEndScreenButtons(doc, showRetry);
+  doc.getElementById('hud')?.classList.remove('visible');
+  const endEl = doc.getElementById('end-screen');
+  if (endEl) {
+    endEl.classList.toggle('defeat', !victory);
+    endEl.classList.toggle('victory', Boolean(victory));
+    endEl.classList.add('active');
   }
-  doc.getElementById('end-screen')?.classList.add('active');
 }
 
 function updateSectorBannerDom(doc, e) {
@@ -41,51 +58,44 @@ function updateSectorBannerDom(doc, e) {
   }
 }
 
+const ATTRACT_VISUAL_EVENTS = new Set([
+  SIM_EVENT.EXPOSURE_PULSE,
+  SIM_EVENT.DESATURATE,
+  SIM_EVENT.FOG_NEAR,
+  SIM_EVENT.VFX_WATER_SPLASH,
+]);
+
 /**
  * Presentation-layer consumer draining the simulation outbox into WebAudio,
  * haptics, comms queue, PostFX uniforms, and HUD/mission DOM overlays.
  */
 export function createOutboxConsumer({
   sound = null,
+  audioEngine = null,
   comms = null,
   haptics = null,
   doc = typeof document !== 'undefined' ? document : null,
+  isAttractMode = () => false,
   onExposurePulse = () => {},
+  onDesaturate = () => {},
   onFogNear = () => {},
+  onWaterSplash = () => {},
 } = {}) {
+  const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
+
   const handlers = {
-    [SIM_EVENT.AUDIO_INIT]: () => sound?.init?.(),
-    [SIM_EVENT.AUDIO_RESET_BGM]: () => sound?.resetBgm?.(),
-    [SIM_EVENT.AUDIO_UI_CLICK]: (e) => sound?.playUiClick?.(e.a),
-    [SIM_EVENT.AUDIO_THRUST]: (e) => sound?.setThrust?.(e.a, Boolean(e.b)),
-    [SIM_EVENT.AUDIO_BOOST]: () => sound?.playBoost?.(),
-    [SIM_EVENT.AUDIO_BRAKE]: () => sound?.playBrake?.(),
-    [SIM_EVENT.AUDIO_UPDATE_BGM]: (e) => sound?.updateBGM?.(Boolean(e.a), Boolean(e.b), e.c),
-    [SIM_EVENT.AUDIO_LASER]: (e) => sound?.playLaser?.(e.a, e.b),
-    [SIM_EVENT.AUDIO_HOMING]: () => sound?.playHomingRelease?.(),
-    [SIM_EVENT.AUDIO_ENEMY_FIRE]: (e) => sound?.playEnemyFire?.(e.a, e.b),
-    [SIM_EVENT.AUDIO_EXPLOSION]: (e) => sound?.playExplosion?.(e.s1, e.a, e.b),
-    [SIM_EVENT.AUDIO_NOVA_BOMB]: () => sound?.playNovaBomb?.(),
-    [SIM_EVENT.AUDIO_DEFLECT]: () => sound?.playDeflect?.(),
-    [SIM_EVENT.AUDIO_DAMAGE]: () => sound?.playDamage?.(),
-    [SIM_EVENT.AUDIO_HIT]: (e) => sound?.playHit?.(Boolean(e.a), e.b, e.c),
-    [SIM_EVENT.AUDIO_LOW_SHIELD]: () => sound?.playLowShieldAlert?.(),
-    [SIM_EVENT.AUDIO_LOCK_CHIRP]: () => sound?.playLockChirp?.(),
-    [SIM_EVENT.AUDIO_RING_CHIME]: (e) => sound?.playRingChime?.(Boolean(e.a)),
-    [SIM_EVENT.AUDIO_FLYBY]: (e) => sound?.playDopplerFlyby?.(e.a, Boolean(e.b)),
-    [SIM_EVENT.AUDIO_FANFARE]: (e) => sound?.playFanfare?.(Boolean(e.a)),
-    [SIM_EVENT.AUDIO_CROSSFADE_BGM]: (e) => sound?.crossfadeBgm?.(e.a),
-    [SIM_EVENT.AUDIO_STINGER]: (e) => sound?.playStinger?.(e.s1),
-    [SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE]: () => sound?.playBossBeamCharge?.(),
-    [SIM_EVENT.AUDIO_BOSS_BEAM_FIRE]: () => sound?.playBossBeamFire?.(),
-    [SIM_EVENT.AUDIO_SILENCE_ENGINE]: () => sound?.silenceEngine?.(),
     [SIM_EVENT.HAPTIC_EXPLOSION]: () => haptics?.explosion?.(),
     [SIM_EVENT.HAPTIC_BOMB]: () => haptics?.bomb?.(),
     [SIM_EVENT.HAPTIC_DAMAGE]: () => haptics?.damage?.(),
+    [SIM_EVENT.HAPTIC_IMPACT]: () => (haptics?.impact ? haptics.impact() : haptics?.damage?.()),
+    [SIM_EVENT.HAPTIC_SHEAR]: () => (haptics?.shear ? haptics.shear() : haptics?.impact?.()),
     [SIM_EVENT.HAPTIC_LOCK]: () => haptics?.lock?.(),
     [SIM_EVENT.COMMS_PUSH]: (e) => comms?.pushComms?.(e.s1, e.s2, e.s3, e.a, e.b),
     [SIM_EVENT.EXPOSURE_PULSE]: (e) => onExposurePulse(e.a),
+    [SIM_EVENT.DESATURATE]: (e) => onDesaturate(e.a),
     [SIM_EVENT.FOG_NEAR]: (e) => onFogNear(e.a),
+    [SIM_EVENT.VFX_WATER_SPLASH]: (e) =>
+      onWaterSplash(e.a, e.b, e.c, e.d, e.e || e.d, e.f || 0, e.g || 0, e.s1 || ''),
     [SIM_EVENT.DAMAGE_VIGNETTE]: (e) => {
       const el = doc?.getElementById('damage-vignette');
       if (el) el.style.opacity = String(e.a);
@@ -109,11 +119,15 @@ export function createOutboxConsumer({
     [SIM_EVENT.SECTOR_BANNER]: (e) => {
       if (doc) updateSectorBannerDom(doc, e);
     },
-    [SIM_EVENT.AUDIO_ROLL]: () => sound?.playBarrelRoll?.(),
     [SIM_EVENT.HAPTIC_ROLL]: () => haptics?.roll?.(),
   };
 
   function handle(slot) {
+    if (isAttractMode()) {
+      if (ATTRACT_VISUAL_EVENTS.has(slot.type)) handlers[slot.type]?.(slot);
+      return;
+    }
+    if (audio?.processOutboxEvent(slot)) return;
     handlers[slot.type]?.(slot);
   }
 

@@ -1,0 +1,182 @@
+import crypto from 'node:crypto';
+import { sleep } from './cdp.mjs';
+
+const OP_HELLO = 0;
+const OP_IDENTIFY = 1;
+const OP_IDENTIFIED = 2;
+const OP_EVENT = 5;
+const OP_REQUEST = 6;
+const OP_REQUEST_RESPONSE = 7;
+
+// Subscribe to all standard non-high-volume events (General, Scenes, Inputs, Outputs, etc.)
+const DEFAULT_EVENT_SUBS = 0x7ff;
+
+/**
+ * Computes the OBS WebSocket v5 authentication string:
+ * base64(sha256(base64(sha256(password + salt)) + challenge))
+ */
+export function computeObsAuth(password, salt, challenge) {
+  const secret = crypto.createHash('sha256').update(`${password}${salt}`, 'utf8').digest('base64');
+  return crypto.createHash('sha256').update(`${secret}${challenge}`, 'utf8').digest('base64');
+}
+
+function tryOpenSocket(url, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
+    const timer = setTimeout(() => {
+      try {
+        ws.close();
+      } catch {}
+      done(reject, new Error(`OBS WS connect timeout (${timeoutMs}ms)`));
+    }, timeoutMs);
+    ws.addEventListener('open', () => done(resolve, ws), { once: true });
+    ws.addEventListener('error', () => done(reject, new Error('OBS WS connection refused')), { once: true });
+  });
+}
+
+async function waitForSocketOpen(url, deadlineMs) {
+  let lastErr = null;
+  while (Date.now() < deadlineMs) {
+    const remaining = Math.max(250, Math.min(1500, deadlineMs - Date.now()));
+    try {
+      return await tryOpenSocket(url, remaining);
+    } catch (err) {
+      lastErr = err;
+      await sleep(200);
+    }
+  }
+  throw lastErr || new Error(`OBS WebSocket unreachable at ${url}`);
+}
+
+function performHandshake(ws, password, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let helloInfo = null;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ws.removeEventListener('message', onMsg);
+      ws.removeEventListener('close', onClose);
+      fn(val);
+    };
+    const timer = setTimeout(
+      () => done(reject, new Error(`OBS WS handshake timeout (${timeoutMs}ms)`)),
+      timeoutMs
+    );
+    const onClose = (ev) => done(reject, new Error(`OBS WS closed during handshake (code=${ev.code})`));
+    const onMsg = (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.op === OP_HELLO) {
+        helloInfo = msg.d;
+        const identify = { rpcVersion: 1, eventSubscriptions: DEFAULT_EVENT_SUBS };
+        if (msg.d?.authentication) {
+          identify.authentication = computeObsAuth(
+            password,
+            msg.d.authentication.salt,
+            msg.d.authentication.challenge
+          );
+        }
+        ws.send(JSON.stringify({ op: OP_IDENTIFY, d: identify }));
+      } else if (msg.op === OP_IDENTIFIED) {
+        done(resolve, { hello: helloInfo, negotiatedRpcVersion: msg.d?.negotiatedRpcVersion ?? 1 });
+      }
+    };
+    ws.addEventListener('message', onMsg);
+    ws.addEventListener('close', onClose);
+  });
+}
+
+function createClientHandle(ws, handshake) {
+  let nextReqId = 1;
+  const pending = new Map();
+  const listeners = new Set();
+
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.op === OP_REQUEST_RESPONSE) {
+      const entry = pending.get(msg.d?.requestId);
+      if (!entry) return;
+      pending.delete(msg.d.requestId);
+      clearTimeout(entry.timer);
+      const st = msg.d.requestStatus;
+      if (st?.result) entry.resolve(msg.d.responseData || {});
+      else entry.reject(new Error(`OBS ${msg.d.requestType} failed (${st?.code}): ${st?.comment || 'unknown'}`));
+      return;
+    }
+    if (msg.op === OP_EVENT) {
+      for (const fn of listeners) fn(msg.d.eventType, msg.d.eventData || {});
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    for (const [, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error('OBS WebSocket closed while request in flight'));
+    }
+    pending.clear();
+  });
+
+  function call(requestType, requestData = {}, timeoutMs = 15000) {
+    const requestId = `req-${nextReqId++}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(new Error(`OBS ${requestType} timeout (${timeoutMs}ms)`));
+      }, timeoutMs);
+      pending.set(requestId, { resolve, reject, timer });
+      ws.send(JSON.stringify({ op: OP_REQUEST, d: { requestType, requestId, requestData } }));
+    });
+  }
+
+  function waitForEvent(eventType, predicate = () => true, timeoutMs = 30000) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        listeners.delete(onEv);
+        reject(new Error(`OBS event ${eventType} timeout (${timeoutMs}ms)`));
+      }, timeoutMs);
+      const onEv = (type, data) => {
+        if (type !== eventType || !predicate(data)) return;
+        clearTimeout(timer);
+        listeners.delete(onEv);
+        resolve(data);
+      };
+      listeners.add(onEv);
+    });
+  }
+
+  function close() {
+    try {
+      ws.close();
+    } catch {}
+  }
+
+  return {
+    handshake,
+    call,
+    waitForEvent,
+    onEvent: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    close,
+  };
+}
+
+/**
+ * Connects and authenticates to an OBS WebSocket v5 server (zero external npm deps).
+ */
+export async function connectObsWs({ host = '127.0.0.1', port, password = '', timeoutMs = 15000 }) {
+  const url = `ws://${host}:${port}`;
+  const deadline = Date.now() + timeoutMs;
+  const ws = await waitForSocketOpen(url, deadline);
+  const handshake = await performHandshake(ws, password, Math.max(2000, deadline - Date.now()));
+  return createClientHandle(ws, handshake);
+}

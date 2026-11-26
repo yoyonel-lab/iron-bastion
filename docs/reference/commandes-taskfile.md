@@ -8,6 +8,12 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | :--- | :--- |
 | `task` | Lister toutes les tâches disponibles (`task --list`) |
 | `task play` | Démarrer le serveur HTTP local et ouvrir le jeu |
+| `task play:ao` | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs) |
+| `task play:shadows` | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur) |
+| `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`) |
+| `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`) |
+| `task play:shadow-debug` | Ouvrir le Shadow Inspector in-game `F6` (`?shadowInspector=1&noattract=1`, horloge, 3e caméra, frustums, Depth PiP & Micro-Patchs fullscreen) |
+| `task play:reveal` | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`) |
 | `task bgm` | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`) |
 | `task serve` | Démarrer le serveur HTTP local sans ouvrir le navigateur (`HOST`, `PORT`) |
 | `task serve:lan` | Servir sur le réseau local (`0.0.0.0:PORT`) avec QR-Codes LAN |
@@ -25,26 +31,56 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task cognitive` | Vérifier la complexité cognitive par fonction (`<= 15`) |
 | `task cve` | Auditer `npm audit` (prod + dev), `OSV.dev three@0.170.0` et règles `.htaccess` |
 | `task test:unit` | Tests unitaires `node --test` avec couverture `c8 >= 80 %` par fichier |
+| `task test:world:invariants` | Vérifier formellement tous les invariants physiques 3D (S1/S2/S3, boss, mort/retry, photo) |
+| `task test:world:diff` | Comparer les trajectoires/états 3D contre une ref Git (`BASE_REF=...`) |
+| `task test:gameplay:feasibility` | Simuler un joueur humain (`220 ms` latence, vitesses réelles) sur les 3 boss (Tiers 1–3) & couloirs S1–S3 (preuve de faisabilité & TTK) |
+| `task replay:audit` | Auditer formellement l'atteignabilité 100 % humaine (ennemis, G-Rings, barbettes/générateurs boss) sur S1–S3 |
+| `task replay:solve` | Résoudre et générer les replays humains 100 % (`replays/*.replay.json` + `replays/SUMMARY.md`) |
+| `task replay:check` | Vérifier en headless la conformité humaine et la parité 100 % des replays versionnés |
+| `task replay:verify` | Vérifier la parité bit-à-bit Headless ↔ WebGL2 live dans Chromium (`0` diff, `0` erreur) |
+| `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
+| `task obs:check` | Vérifier les prérequis d'enregistrement OBS Studio (`obs`, `obs-websocket`, VA-API, X11, PipeWire, `ffmpeg`/`ffprobe`) |
+| `task replay:video` | Enregistrer une vidéo `1080p60` + audio stéréo isolé via OBS Studio d'un replay 100 % (`TARGET`, `WIDTH=1920`, `HEIGHT=1080`, `FPS=60`, `FORMAT=mp4\|mkv`, `ENCODER=vaapi\|hevc_vaapi\|x264`, `RATE_CONTROL=vbr\|cqp`, `BITRATE=12000`, `MAXRATE=16000`, `AUDIO=isolated\|desktop\|off`, `ANALYSIS=0\|1`, `BACKGROUND=1\|0`, `VIDEO_OUT`) |
+| `task record:run` | Enregistrer un run live/manuel en `1080p60` + audio isolé via OBS Studio (alias `play:record` ; `NAME`, `QUERY`, `RATE_CONTROL=vbr\|cqp`, `BITRATE=12000`, `MAXRATE=16000`, `MONITOR_AUDIO=1\|0`, `FORMAT=mp4\|mkv`, `ENCODER=vaapi\|hevc_vaapi\|x264`) |
+| `task replay:watch` | Lancer le jeu en local avec un replay 100 % et l'overlay SF6 `F5` (alias `play:replay` ; `TARGET=sector1\|sector2\|sector3\|campaign`, `ANALYSIS=1\|0`) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
-| `task qa` | Chaîne `format:check` + `lint` + `cognitive` + `cve` + `test:unit` |
-| `task verify` | Chaîne complète `check` + `qa` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
+| `task probe:water` | Sonde formelle WebGL2 (`serve.sh` ISO) : coordonnées, uniforms eau, draw calls et captures PNG S1/S2/S3 |
+| `task probe:water-reflections` | Sonde formelle WebGL2 (`serve.sh` ISO) : réflexions eau planaires (`Off / Half / Full`), optique S1/S2/S3, Photo Orbit `360°`, `?waterReflDebug=1` et captures PNG |
+| `task probe:water-penetration` | Sonde formelle WebGL2 (`serve.sh` ISO) : pénétration eau (`82°`, débris Stencil 1-bit, *Rooster-Tail*, rides, `?waterPenDebug=1`, F3/F2) et captures PNG |
+| `task probe:ao` | Sonde formelle WebGL2 (`serve.sh` ISO) : stats bake AO, Contact AO et captures triples `Off / Full / Debug` S1–S3 |
+| `task probe:roll` | Sonde formelle WebGL2 (`serve.sh` ISO) : inclinaison ailes (`A`/`E`), rétrécissement OBB, double-tap Barrel Roll, motion-vortex + réfraction screen-space & déviation tir |
+| `task probe:shadows` | Sonde formelle WebGL2 (`serve.sh` ISO) : ombres statiques périodiques `355 m`, boss low-poly `1` DC & Poisson stratifié IGN (captures `Off / On / Debug`) |
+| `task probe:shadow-inspector` | Sonde formelle WebGL2 (`serve.sh` ISO) : Shadow Inspector `F6`, transitions S1/S2/S3 Boss Entry, Micro-Patchs fullscreen (`Projeté / Micro-Patchs / Patchs + Sol`, `1×` 0-clip), `Light Eye`, bench GPU & audit anti-leak 20 cycles |
+| `task audit:vram` | Audit formel GPU/VRAM WebGL2 (`serve.sh` ISO) : inventaire RenderTargets/Textures/Géométries/Shaders par preset (`MOBILE..ULTRA`), détection anti-patterns (`0` gaspillage, `0` doublon GLSL, `0` unkeyed, `0` leak `F6`) |
+| `task audit:gpu` | Alias gouvernance complète GPU (`audit:vram` : budgets SSOT `gpuBudgets.js`, shaders compilés, contrats passes, `byOwner`, anti-leak `F6`) |
+| `task qa` | Chaîne `format:check` + `lint` + `cve` + `test:unit` |
+| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `replay:check` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
 
 ## Documentation & Benchmarks
 
 | Commande | Description |
 | :--- | :--- |
 | `task doc` | Alias `task doc:serve` (ou `task docs`) : serveur VitePress interactif |
-| `task doc:privacy` | Vérifier l'absence de secrets/IP/chemins (`sanitize_docs` + `gitleaks dir .`) |
+| `task doc:privacy` | Vérifier l'absence de secrets/IP/chemins (`sanitize_docs` + `gitleaks` incrémental `< 0.5 s` en local, complet en CI / `GITLEAKS_FULL=1`) |
+| `task doc:privacy:full` | Exécuter l'audit `gitleaks` complet sur tout le dépôt + `docs/.vitepress/dist` |
 | `task doc:build` | Compiler le site statique VitePress dans `docs/.vitepress/dist` |
 | `task doc:check` | `doc:privacy` + `doc:build` + scan `gitleaks` sur `docs/.vitepress/dist` |
+| `task perf:shadow-cache` | Benchmark microarchitectural localité cache texture L1/L2/DRAM GPU (`Poisson Rad`, `IGN`, `D16/D24`) sur Workstation Vulkan |
+| `task perf:shadow-cache:adb` | Même benchmark localité cache texture GPU sur smartphone Android connecté via ADB (`--serial`, `--browser`, `--presets`) |
+| `task perf:water-reflections` | Benchmark Vulkan Desktop A/B des réflexions eau (`Off` vs `On`) sur coupes replay 100 % (`MOBILE/BALANCED/HIGH/ULTRA`) |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
+| `task perf:boot` | Profiler le démarrage complet, les ~75 premières frames (Wave 2), le clic `#btn-play`, CPU V8, IO & VRAM (`--warm`, `--adb`, `--browser`) |
+| `task perf:boot:adb` | Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB |
 | `task perf:adb` | Profiler en direct sur Android connecté via ADB (`--browser`, `--socket` optionnels) |
 | `task perf:matrix` | Matrice complète Android + archivage SQLite + export docs anonymisé |
 | `task perf:archive` | Archiver un `RUN_DIR` existant dans `benchmarks/` et exporter vers `docs/` |
 | `task perf:db:rebuild` | Reconstruire `benchmarks/benchmarks.sqlite` et `benchmarks-history.json` |
 | `task perf:db:status` | Afficher le résumé SQLite des campagnes archivées |
+| `task st4d:extract` | Extraire le manifeste dynamique ST4D (`docs/data/st4d.constants.json`) depuis `src/` |
+| `task st4d:replay` | Exécuter la ré-simulation headless 3 secteurs (`docs/public/data/st4d.telemetry.json`) |
+| `task st4d:sync` | Régénérer manifeste et télémétrie ST4D (`st4d:extract` + `st4d:replay`) |
 
 ## Déploiement & Bundles IA
 

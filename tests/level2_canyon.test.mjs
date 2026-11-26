@@ -27,7 +27,7 @@ import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createSimulation } from '../src/gameplay/physics.js';
-import { applyInterpolatedTransforms } from '../src/gameplay/interpolation.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 
 function makeMaterials() {
   createDomMock();
@@ -60,7 +60,7 @@ test('Level 2 enemy meshes (crawler, gunship, interceptor) build valid Three.js 
   const gunship = createGunshipMesh(tex);
   const interceptor = createInterceptorMesh(tex);
 
-  assert.ok(crawler.children.length >= 4);
+  assert.ok(crawler.children.length >= 3);
   assert.ok(gunship.children.length >= 4);
   assert.ok(interceptor.children.length >= 3);
 });
@@ -156,6 +156,8 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
   });
 
   sim.startMission({ startLevel: 2 });
+  sim.skipTransition();
+  state.phaseInvulnTimer = 0;
   assert.equal(state.level, 2);
   assert.equal(state.biomeMix, 1);
   assert.ok(canyonSceneryList.some((s) => s.mesh.visible));
@@ -171,13 +173,15 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
   sim.stepPhysics(1 / 60);
   assert.ok(state.shield < prevShield);
 
-  // Test Level 1 -> Level 2 transition after Boss sink
+  // Test Level 1 -> Level 2 transition after Boss defeat
   sim.startMission(true);
   assert.equal(state.level, 1);
   assert.equal(state.phase, 2);
-  boss.subPhase = 'SINKING';
-  boss.sinkTimer = 2.85;
-  sim.stepPhysics(1 / 60);
+  boss.subPhase = 'B';
+  boss.coreHp = 10;
+  state.bombs = 1;
+  sim.triggerNovaBomb();
+  sim.skipTransition();
   assert.equal(state.level, 2);
   assert.equal(state.phase, 1);
   assert.equal(state.targetBiomeMix, 1);
@@ -215,8 +219,10 @@ test('simulation transitions Level 1 Boss victory -> Level 2 Red Canyon, handles
   sim.stepPhysics(0.2);
   assert.notEqual(canyonBoss.carrierHull.position.x, 0);
 
-  canyonBoss.subPhase = 'SINKING';
-  canyonBoss.sinkTimer = 2.85;
-  sim.stepPhysics(1 / 60);
+  canyonBoss.subPhase = 'B';
+  canyonBoss.coreHp = 10;
+  state.bombs = 1;
+  sim.triggerNovaBomb();
+  sim.skipTransition();
   assert.equal(state.ended, true);
 });

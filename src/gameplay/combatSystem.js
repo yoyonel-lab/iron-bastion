@@ -1,7 +1,12 @@
 import * as THREE from 'three';
+import { isCoarsePointer } from '../core/device.js';
 import { clamp, lerp } from '../core/math.js';
+import { nextGameplayRandom, nextVfxRandom } from '../core/rng.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
+import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
+import { computeEnemyWingFlap, computeOobAabbExtents, forEachEnemyHitbox } from '../physics/geometry.js';
 import {
   fireEnemyAttack,
   getEnemyMaxHp,
@@ -10,22 +15,68 @@ import {
   isSurfaceEnemy,
   stepEnemyMotion,
 } from './patterns.js';
+import { REPAIR_PRIORITY_ORDER, SHIP_PART_SPECS, applyShipPartDamage, repairShipParts } from './shipDamage.js';
+import {
+  applyEnemyPartHit,
+  beginEnemyAgony,
+  collectEnemyDeathChunks,
+  resetEnemyDamageState,
+  resolveEnemyDebrisBudget,
+  shedOneAgonyPart,
+  stepEnemyAgony,
+} from './enemyDamage.js';
 
 const _vA = new THREE.Vector3();
 const _vC = new THREE.Vector3();
 const _vDir = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _qShip = new THREE.Quaternion();
+const _qStep = new THREE.Quaternion();
 const _mat4 = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
 const _negZ = new THREE.Vector3(0, 0, -1);
 
 const LASER_OFFSETS_T1 = [new THREE.Vector3(0, -0.1, -2.5)];
 const LASER_OFFSETS_T2 = [new THREE.Vector3(-1.85, -0.28, -1.6), new THREE.Vector3(1.85, -0.28, -1.6)];
+const LASER_OFFSETS_T2_L = [LASER_OFFSETS_T2[0]];
+const LASER_OFFSETS_T2_R = [LASER_OFFSETS_T2[1]];
 const LASER_OFFSETS_T3 = [
   new THREE.Vector3(0, -0.1, -2.6),
   new THREE.Vector3(-2.05, -0.28, -1.6),
   new THREE.Vector3(2.05, -0.28, -1.6),
 ];
+const LASER_OFFSETS_T3_CL = [LASER_OFFSETS_T3[0], LASER_OFFSETS_T3[1]];
+const LASER_OFFSETS_T3_CR = [LASER_OFFSETS_T3[0], LASER_OFFSETS_T3[2]];
+const LASER_OFFSETS_T3_C = [LASER_OFFSETS_T3[0]];
+
+function resolveActiveLaserOffsets(weaponTier, perf) {
+  const leftOk = perf ? perf.leftCannonOnline : true;
+  const rightOk = perf ? perf.rightCannonOnline : true;
+  if (weaponTier === 1) return LASER_OFFSETS_T1;
+  if (weaponTier === 2) {
+    if (leftOk && rightOk) return LASER_OFFSETS_T2;
+    if (leftOk) return LASER_OFFSETS_T2_L;
+    if (rightOk) return LASER_OFFSETS_T2_R;
+    return LASER_OFFSETS_T1;
+  }
+  if (leftOk && rightOk) return LASER_OFFSETS_T3;
+  if (leftOk) return LASER_OFFSETS_T3_CL;
+  if (rightOk) return LASER_OFFSETS_T3_CR;
+  return LASER_OFFSETS_T3_C;
+}
+
+function isPhaseInvulnerable(s) {
+  return Boolean(getStateCaps(s.fsm.current).invulnerable || s.phaseInvulnTimer > 0);
+}
+
+const IMPACT_SPEC = {
+  terrain: { trauma: 0.82, jolt: 0.28, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  enemy: { trauma: 0.76, jolt: 0.25, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  boss_physical: { trauma: 0.88, jolt: 0.34, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  boss_beam: { trauma: 0.8, jolt: 0.26, haptic: SIM_EVENT.HAPTIC_IMPACT },
+  boss_bolt: { trauma: 0.68, jolt: 0.22, haptic: SIM_EVENT.HAPTIC_DAMAGE },
+  projectile: { trauma: 0.58, jolt: 0.18, haptic: SIM_EVENT.HAPTIC_DAMAGE },
+};
 
 /**
  * Combat pools and stepping: player/enemy/homing weapons, nova bombs,
@@ -34,21 +85,108 @@ const LASER_OFFSETS_T3 = [
 export function createCombatSystem({
   state,
   kin,
+  fsm,
   arenas,
   camera,
   outbox,
-  director,
+  physicsEngine,
   getActiveBoss,
   getWaterfallFloorY,
+  settings = null,
 }) {
-  const { projectilePool, fireballPool, boltVariants, enemyPoolList, ringPoolList } = arenas;
+  const {
+    projectilePool,
+    fireballPool,
+    debrisPool = null,
+    debrisGeos = null,
+    boltVariants,
+    enemyPoolList,
+    ringPoolList,
+  } = arenas;
+  let damageVfxTimer = 0;
+  let lastSplashAudioAt = -10;
   const bossGenProxy = { isBossGen: true, gen: null, currPos: new THREE.Vector3(), alive: true, genId: 1 };
   const bossCoreProxy = { isBossCore: true, currPos: new THREE.Vector3(), alive: true, genId: 1 };
 
-  let hitEnemies = () => false;
-  let hitBoss = () => false;
-  let onDestroyGen = () => {};
-  let onBossVictory = () => {};
+  const _fpScratch = { hx: 0.5, hz: 0.5 };
+  const _fpHalf = [0, 0, 0];
+  const _mFpRot = new THREE.Matrix4();
+
+  function measureDebrisFootprint(d, out) {
+    const geo = d?.mesh?.geometry;
+    const sc = d?.scale || 1;
+    if (!geo) {
+      out.hx = 0.5 * sc;
+      out.hz = 0.5 * sc;
+      return out;
+    }
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const lx = ((bb.max.x - bb.min.x) * 0.5 || 0.35) * sc;
+    const ly = ((bb.max.y - bb.min.y) * 0.5 || 0.35) * sc;
+    const lz = ((bb.max.z - bb.min.z) * 0.5 || 0.35) * sc;
+    _mFpRot.makeRotationFromQuaternion(d.currQuat);
+    const el = _mFpRot.elements;
+    out.hx = Math.abs(el[0]) * lx + Math.abs(el[4]) * ly + Math.abs(el[8]) * lz;
+    out.hz = Math.abs(el[2]) * lx + Math.abs(el[6]) * ly + Math.abs(el[10]) * lz;
+    return out;
+  }
+
+  function measureEnemyFootprint(e, pos, out) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let any = false;
+    forEachEnemyHitbox(
+      e,
+      (obb) => {
+        any = true;
+        computeOobAabbExtents(obb, _fpHalf);
+        const ex = _fpHalf[0];
+        const ez = _fpHalf[2];
+        if (obb.center.x - ex < minX) minX = obb.center.x - ex;
+        if (obb.center.x + ex > maxX) maxX = obb.center.x + ex;
+        if (obb.center.z - ez < minZ) minZ = obb.center.z - ez;
+        if (obb.center.z + ez > maxZ) maxZ = obb.center.z + ez;
+        return false;
+      },
+      pos,
+      e.currQuat,
+      true
+    );
+    if (any) {
+      out.hx = Math.max(0.4, (maxX - minX) * 0.5);
+      out.hz = Math.max(0.4, (maxZ - minZ) * 0.5);
+    } else {
+      const r = Math.max(0.6, e.radius || 2.0);
+      out.hx = r;
+      out.hz = r;
+    }
+    return out;
+  }
+
+  function emitWaterSplash(x, waterY, z, densityMul = 1.0, impactVy = 16.0, objHx = 0.8, objHz = 0.8, tag = '') {
+    if (z < -170 || z > 24) return;
+    const worldZ = z - (state.worldScrollZ || 0);
+    if (!isOverWater(x, worldZ, state.level || 1, state.jungleMix || 0)) return;
+    const objRadius = Math.sqrt(Math.max(0.04, objHx * objHz));
+    const prof = computeSplashProfile(objRadius, impactVy, densityMul);
+    outbox.emit(SIM_EVENT.VFX_WATER_SPLASH, x, waterY, z, prof.width, tag, '', '', prof.height, objHx, objHz);
+    const now = state.simTime || 0;
+    if (now - lastSplashAudioAt >= 0.07) {
+      lastSplashAudioAt = now;
+      const panX = clamp((x - kin.shipPos.x) / 18, -1, 1);
+      const dist = Math.hypot(x - kin.shipPos.x, waterY - kin.shipPos.y, z - kin.shipPos.z);
+      const audioScale = clamp(prof.width / 2.2, 0.35, 3.6);
+      outbox.emit(SIM_EVENT.AUDIO_WATER_SPLASH, panX, dist, audioScale);
+    }
+  }
+
+  let hitEnemies = null;
+  let hitBoss = null;
+  let onDestroyGen = null;
+  let onBossVictory = null;
 
   function bindCollisionHooks({
     resolvePlayerHitEnemies,
@@ -62,38 +200,44 @@ export function createCombatSystem({
     onBossVictory = triggerBossVictory;
   }
 
-  function spawnFireball(pos, scale = 1.0, big = false) {
-    const f = fireballPool.acquire();
-    f.group.position.copy(pos);
-    f.group.scale.setScalar(scale);
-    f.group.visible = true;
-    f.age = 0;
-    f.life = big ? 1.15 : 0.65;
-    f.scale = scale;
-    f.puffCount = big ? 7 : 4;
-    f.coreOpacity = 1;
-    f.shockOpacity = 0.9;
-    f.puffOpacity = 0.85;
-    f.coreScale = 1;
-    f.shockScale = 1;
-    _mat4.lookAt(camera.position, pos, _up);
-    f.shockQuat.setFromRotationMatrix(_mat4);
-
+  function initFireballPuffs(f) {
     for (let i = 0; i < 7; i++) {
       const p = f.puffs[i];
       if (i < f.puffCount) {
         p.visible = true;
         p.position.set(0, 0, 0);
         p.scale = p.userData.baseScale;
-        _vDir.set(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5);
+        _vDir.set(nextVfxRandom(state) - 0.5, nextVfxRandom(state) - 0.3, nextVfxRandom(state) - 0.5);
         if (_vDir.lengthSq() < 1e-4) _vDir.set(0, 1, 0);
-        _vDir.normalize().multiplyScalar(5 + Math.random() * 8);
+        _vDir.normalize().multiplyScalar(5 + nextVfxRandom(state) * 8);
         p.userData.vel.copy(_vDir);
       } else {
         p.visible = false;
       }
     }
+  }
 
+  function spawnFireball(pos, scale = 1.0, big = false, silent = false) {
+    const f = fireballPool.acquire();
+    f.group.position.copy(pos);
+    f.group.scale.setScalar(scale);
+    f.group.visible = true;
+    f.isRicochet = false;
+    f.noShock = silent;
+    f.age = 0;
+    f.life = big ? 1.15 : silent ? 0.28 : 0.65;
+    f.scale = scale;
+    f.puffCount = big ? 7 : silent ? 2 : 4;
+    f.coreOpacity = silent ? 0.85 : 1;
+    f.shockOpacity = silent ? 0 : 0.9;
+    f.puffOpacity = 0.85;
+    f.coreScale = 1;
+    f.shockScale = 1;
+    _mat4.lookAt(camera.position, pos, _up);
+    f.shockQuat.setFromRotationMatrix(_mat4);
+    initFireballPuffs(f);
+
+    if (silent) return;
     const tier = big ? (scale >= 3.2 ? 'boss' : 'medium') : 'small';
     outbox.emit(
       SIM_EVENT.AUDIO_EXPLOSION,
@@ -107,6 +251,67 @@ export function createCombatSystem({
       state.trauma = clamp(state.trauma + 0.72, 0, 1);
       outbox.emit(SIM_EVENT.HAPTIC_EXPLOSION);
     }
+  }
+
+  /** Spawns a cold steel-blue armor ricochet flash + oblique bouncing laser tracer (0 damage, 0 explosion audio). */
+  function spawnRicochet(pos) {
+    const f = fireballPool.acquire();
+    f.group.position.copy(pos);
+    f.group.scale.setScalar(0.32);
+    f.group.visible = true;
+    f.isRicochet = true;
+    f.age = 0;
+    f.life = 0.24;
+    f.scale = 0.32;
+    f.puffCount = 3;
+    f.coreOpacity = 0.95;
+    f.shockOpacity = 0.85;
+    f.puffOpacity = 0.9;
+    f.coreScale = 0.85;
+    f.shockScale = 0.9;
+    _mat4.lookAt(camera.position, pos, _up);
+    f.shockQuat.setFromRotationMatrix(_mat4);
+    for (let i = 0; i < 7; i++) {
+      const pf = f.puffs[i];
+      if (i < f.puffCount) {
+        pf.visible = true;
+        pf.position.set(0, 0, 0);
+        pf.scale = pf.userData.baseScale * 0.55;
+        _vDir
+          .set(nextVfxRandom(state) - 0.5, nextVfxRandom(state) * 0.8 + 0.1, nextVfxRandom(state) * 0.9 + 0.2)
+          .normalize();
+        pf.userData.vel.copy(_vDir).multiplyScalar(9 + nextVfxRandom(state) * 9);
+      } else {
+        pf.visible = false;
+      }
+    }
+
+    const variant = boltVariants.ricochet;
+    if (!variant) return;
+    const p = projectilePool.acquire();
+    p.mesh.geometry = variant.geo;
+    p.mesh.material = variant.mat;
+    p.currPos.copy(pos);
+    p.prevPos.copy(pos);
+    p.mesh.position.copy(pos);
+    const side = nextVfxRandom(state) < 0.5 ? -1 : 1;
+    p.vel.set(
+      side * (55 + nextVfxRandom(state) * 65),
+      24 + nextVfxRandom(state) * 72,
+      96 + nextVfxRandom(state) * 54
+    );
+    _vDir.copy(p.vel).normalize();
+    p.mesh.quaternion.setFromUnitVectors(_negZ, _vDir);
+    p.mesh.visible = true;
+    p.fromPlayer = false;
+    p.isRicochet = true;
+    p.homing = false;
+    p.target = null;
+    p.targetGenId = 0;
+    p.damage = 0;
+    p.life = 0.17;
+    p.inScreen = true;
+    p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN;
   }
 
   function spawnEnemy(kind, startX, startY, startZ, patternOffset = 0, pattern = 'weave') {
@@ -124,14 +329,17 @@ export function createCombatSystem({
     e.baseY = y;
     e.floorY = floorY;
     e.hp = getEnemyMaxHp(kind);
+    resetEnemyDamageState(e, e.hp);
     e.age = 0;
+    e.spawnIngress = true;
     e.patternOffset = patternOffset;
     e.pattern = pattern;
     e.fleeing = false;
     e.hitFlash = 0;
-    e.fireTimer = 0.85 + Math.random() * 0.9;
+    e.fireTimer = 0.85 + nextGameplayRandom(state) * 0.9;
     e.inScreen = startZ >= -155 && startZ <= -2;
     e.lifeState = e.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
+    if (state.runStats) state.runStats.enemiesSpawned++;
   }
 
   function spawnRing(x, y, z, isUpgrade = false) {
@@ -141,16 +349,18 @@ export function createCombatSystem({
     r.mesh.position.copy(r.currPos);
     r.mesh.rotation.z = 0;
     r.mesh.visible = true;
+    r.age = 0;
+    r.spawnIngress = true;
     r.inScreen = z >= -170 && z <= 14;
     r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
+    if (state.runStats) state.runStats.ringsSpawned++;
   }
 
   function spawnPlayerLaser() {
     _euler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
     _vDir.copy(_negZ).applyEuler(_euler).normalize();
 
-    const offsets =
-      state.weaponTier === 1 ? LASER_OFFSETS_T1 : state.weaponTier === 2 ? LASER_OFFSETS_T2 : LASER_OFFSETS_T3;
+    const offsets = resolveActiveLaserOffsets(state.weaponTier, state.shipDamage?.perf);
     const variant = state.weaponTier >= 3 ? boltVariants.hyper : boltVariants.single;
     const dmg = state.weaponTier >= 3 ? 16 : 12;
 
@@ -165,6 +375,7 @@ export function createCombatSystem({
       p.mesh.visible = true;
       p.vel.copy(_vDir).multiplyScalar(198);
       p.fromPlayer = true;
+      p.isRicochet = false;
       p.homing = false;
       p.target = null;
       p.targetGenId = 0;
@@ -177,6 +388,7 @@ export function createCombatSystem({
   }
 
   function spawnHomingBolt(targetObj) {
+    if (!getStateCaps(state.fsm.current).canLock) return;
     const p = projectilePool.acquire();
     const variant = boltVariants.homing;
     p.mesh.geometry = variant.geo;
@@ -188,6 +400,7 @@ export function createCombatSystem({
     p.mesh.visible = true;
     p.vel.set(0, 0, -135);
     p.fromPlayer = true;
+    p.isRicochet = false;
     p.homing = true;
     p.target = targetObj;
     p.targetGenId = targetObj ? targetObj.genId || 0 : 0;
@@ -196,6 +409,22 @@ export function createCombatSystem({
     p.inScreen = true;
     p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN;
     outbox.emit(SIM_EVENT.AUDIO_HOMING);
+  }
+
+  function releaseHomingLock() {
+    const tgt = state.lockedTarget;
+    if (
+      getStateCaps(state.fsm.current).canLock &&
+      tgt &&
+      tgt.alive &&
+      (tgt.genId || 0) === state.lockedTargetGen
+    ) {
+      spawnHomingBolt(tgt);
+    }
+    state.rmbHeld = false;
+    state.rmbHoldTime = 0;
+    state.lockedTarget = null;
+    state.lockedTargetGen = 0;
   }
 
   function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false) {
@@ -210,6 +439,8 @@ export function createCombatSystem({
     p.mesh.visible = true;
     p.vel.copy(dirVec).normalize().multiplyScalar(speed);
     p.fromPlayer = false;
+    p.isRicochet = false;
+    p.fromBoss = getStateCaps(state.fsm.current).phase === 2;
     p.homing = false;
     p.target = null;
     p.targetGenId = 0;
@@ -227,38 +458,398 @@ export function createCombatSystem({
   }
 
   function damageBossArea(dmg) {
+    if (!getStateCaps(state.fsm.current).bossVulnerable) return;
     const b = getActiveBoss();
     if (b.subPhase === 'A') {
       for (let i = 0; i < b.shieldGens.length; i++) {
         const gen = b.shieldGens[i];
         if (gen.alive) {
           gen.hp -= dmg;
-          if (gen.hp <= 0) onDestroyGen(gen);
+          if (gen.hp <= 0) onDestroyGen?.(gen);
           break;
         }
       }
     } else if (b.subPhase === 'B') {
       b.coreHp -= dmg;
-      if (b.coreHp <= 0) onBossVictory();
+      if (b.coreHp <= 0) onBossVictory?.();
     }
+  }
+
+  function getDebrisBudget() {
+    return resolveEnemyDebrisBudget(settings?.preset, isCoarsePointer());
+  }
+
+  function acquireEnemyDebrisSlot(budget) {
+    if (!debrisPool) return null;
+    let enemyActive = 0;
+    let oldestEnemySlot = null;
+    let oldestAnySlot = null;
+    for (let i = 0; i < debrisPool.activeCount; i++) {
+      const slot = debrisPool.slots[debrisPool.activeIndices[i]];
+      if (slot.isPlayerDebris) continue;
+      enemyActive++;
+      if (!oldestAnySlot || slot.age > oldestAnySlot.age) oldestAnySlot = slot;
+      if (!slot.isBossDebris && (!oldestEnemySlot || slot.age > oldestEnemySlot.age)) oldestEnemySlot = slot;
+    }
+    const victim = oldestEnemySlot || oldestAnySlot;
+    if (enemyActive >= budget.maxEnemyActive && victim) {
+      debrisPool.releaseSlotIndex(victim.poolIdx);
+    }
+    return debrisPool.acquire();
+  }
+
+  function spawnEnemyDebrisChunk(
+    geoKey,
+    worldPos,
+    worldQuat,
+    scale,
+    dirX,
+    dirY,
+    dirZ,
+    speed,
+    spin,
+    rotY,
+    rotZ,
+    budget,
+    opts = null
+  ) {
+    if (!debrisPool || !debrisGeos?.[geoKey]) return;
+    const d = acquireEnemyDebrisSlot(budget);
+    if (!d) return;
+    const isBoss = Boolean(opts?.isBoss);
+    d.mesh.geometry = debrisGeos[geoKey];
+    d.currPos.copy(worldPos);
+    d.prevPos.copy(worldPos);
+    d.currQuat.copy(worldQuat);
+    if (rotY || rotZ) {
+      _euler.set(0, rotY || 0, rotZ || 0, 'YXZ');
+      _qStep.setFromEuler(_euler);
+      d.currQuat.multiply(_qStep);
+    }
+    d.prevQuat.copy(d.currQuat);
+    d.mesh.position.copy(d.currPos);
+    d.mesh.quaternion.copy(d.currQuat);
+    d.scale = scale;
+    d.baseScale = scale;
+    d.mesh.scale.setScalar(scale);
+    d.mesh.visible = true;
+    d.isPlayerDebris = false;
+    d.isBossDebris = isBoss;
+    d.mass = opts?.mass ?? (isBoss ? 2.6 : 1.0);
+    d.gravity = opts?.gravity ?? (isBoss ? 34.0 : 22.0);
+    if (isBoss) {
+      d.vel.set(
+        dirX * speed + (nextVfxRandom(state) - 0.5) * 3.0,
+        dirY * speed + 1.2 + nextVfxRandom(state) * 2.0,
+        dirZ * speed + 4.5 + nextVfxRandom(state) * 3.5
+      );
+    } else {
+      d.vel.set(
+        dirX * speed + (nextVfxRandom(state) - 0.5) * 4.0,
+        dirY * speed + 2.5 + nextVfxRandom(state) * 3.5,
+        dirZ * speed + 10.0 + nextVfxRandom(state) * 6.0
+      );
+    }
+    d.angVel.set(
+      (nextVfxRandom(state) - 0.5) * spin * 1.4,
+      (nextVfxRandom(state) - 0.5) * spin * 1.4,
+      (nextVfxRandom(state) - 0.5) * spin
+    );
+    d.partId = geoKey;
+    d.age = 0;
+    d.life = opts?.life ?? (isBoss ? budget.bossDebrisLifeSec : budget.debrisLifeSec);
+    d.sparkInterval = budget.sparkIntervalSec;
+    d.sparkTimer = 0.09;
+    d.splashed = false;
+  }
+
+  function spawnShearedEnemyParts(e, parts) {
+    if (!parts || parts.length === 0) return;
+    const budget = getDebrisBudget();
+    const sc = e.baseScale || 1;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      _vA
+        .set(p.anchor[0] * sc, p.anchor[1] * sc, p.anchor[2] * sc)
+        .applyQuaternion(e.currQuat)
+        .add(e.currPos);
+      const sx = p.side || (i % 2 === 0 ? -1 : 1);
+      spawnEnemyDebrisChunk(p.geoKey, _vA, e.currQuat, sc, sx * 0.9, 0.55, 0.3, 13, 8.5, p.rotY, p.rotZ, budget);
+    }
+    const panX = clamp((e.currPos.x - kin.shipPos.x) / 18, -0.85, 0.85);
+    outbox.emit(SIM_EVENT.AUDIO_PART_SHEAR, panX, parts.length >= 2 ? 1 : 0);
+  }
+
+  function spawnBossSubpartDebris(worldPos, kind = 'gen', bossKey = 'bastion') {
+    if (!debrisPool || !debrisGeos) return;
+    const budget = getDebrisBudget();
+    const qId = _qStep.identity();
+    const prefix = bossKey === 'boa' || bossKey === 'goliath' ? bossKey : 'bastion';
+    const heavyTurret = { isBoss: true, mass: 2.8, gravity: 34.0, life: budget.bossDebrisLifeSec };
+    const heavyPart = { isBoss: true, mass: 2.4, gravity: 34.0, life: budget.bossDebrisLifeSec };
+    if (kind === 'barbette') {
+      spawnEnemyDebrisChunk(
+        `${prefix}_barbette`,
+        worldPos,
+        qId,
+        1.0,
+        0.25,
+        0.42,
+        0.35,
+        9.5,
+        2.6,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_core`,
+        worldPos,
+        qId,
+        0.55,
+        -0.65,
+        0.36,
+        0.3,
+        10.5,
+        3.4,
+        0,
+        0,
+        budget,
+        heavyPart
+      );
+      return;
+    }
+    if (kind === 'core') {
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_ring`,
+        worldPos,
+        qId,
+        1.25,
+        -0.75,
+        0.46,
+        0.35,
+        12.0,
+        2.8,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_ring`,
+        worldPos,
+        qId,
+        1.15,
+        0.78,
+        0.42,
+        0.32,
+        12.0,
+        3.0,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_barbette`,
+        worldPos,
+        qId,
+        1.1,
+        -0.28,
+        0.38,
+        0.42,
+        10.5,
+        2.4,
+        0,
+        0,
+        budget,
+        heavyTurret
+      );
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_core`,
+        worldPos,
+        qId,
+        1.05,
+        0.32,
+        0.5,
+        0.4,
+        11.5,
+        3.6,
+        0,
+        0,
+        budget,
+        heavyPart
+      );
+      if (budget.maxChunksPerKill >= 4) {
+        spawnEnemyDebrisChunk(
+          `${prefix}_barbette`,
+          worldPos,
+          qId,
+          0.95,
+          0.55,
+          0.34,
+          0.28,
+          11.0,
+          2.7,
+          0,
+          0,
+          budget,
+          heavyTurret
+        );
+      }
+      return;
+    }
+    spawnEnemyDebrisChunk(
+      `${prefix}_gen_ring`,
+      worldPos,
+      qId,
+      1.0,
+      0.18,
+      0.48,
+      0.3,
+      10.5,
+      3.0,
+      0,
+      0,
+      budget,
+      heavyTurret
+    );
+    spawnEnemyDebrisChunk(
+      `${prefix}_gen_core`,
+      worldPos,
+      qId,
+      1.0,
+      -0.75,
+      0.38,
+      0.25,
+      11.0,
+      3.6,
+      0,
+      0,
+      budget,
+      heavyPart
+    );
+    if (budget.maxChunksPerKill >= 4) {
+      spawnEnemyDebrisChunk(
+        `${prefix}_gen_core`,
+        worldPos,
+        qId,
+        0.72,
+        0.72,
+        0.34,
+        0.35,
+        10.5,
+        3.8,
+        0,
+        0,
+        budget,
+        heavyPart
+      );
+    }
+  }
+
+  function startEnemyAgony(e, hitSide = 0) {
+    beginEnemyAgony(e, hitSide);
+    spawnFireball(e.currPos, 0.62, false);
+    outbox.emit(
+      SIM_EVENT.AUDIO_HIT,
+      1,
+      clamp((e.currPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
+      e.currPos.distanceTo(kin.shipPos)
+    );
+  }
+
+  function emitEnemyDetonationSplash(e, pos, isHeavy) {
+    const surfaceCraft = isSurfaceEnemy(e.kind);
+    const waterY = e.floorY ?? (state.plateauY || 0);
+    if (!surfaceCraft && pos.y > waterY + 3.4) return;
+    const impactVy = Math.abs(e.agonyVelY || 0) > 1 ? Math.abs(e.agonyVelY) : surfaceCraft ? 14 : 18;
+    const density = e.kind === 'frigate' ? 1.12 : isHeavy ? 1.08 : surfaceCraft ? 1.02 : 0.96;
+    const fp = measureEnemyFootprint(e, pos, _fpScratch);
+    emitWaterSplash(pos.x, waterY, pos.z, density, impactVy, fp.hx, fp.hz, e.kind || 'enemy');
+  }
+
+  function detonateEnemy(pool, e, cause = 'instant') {
+    const budget = getDebrisBudget();
+    const maxChunks = cause === 'nova' ? budget.maxChunksPerNova : budget.maxChunksPerKill;
+    const chunks = collectEnemyDeathChunks(e, maxChunks);
+    const sc = e.baseScale || 1;
+    for (let i = 0; i < chunks.length; i++) {
+      const ch = chunks[i];
+      _vA
+        .set(ch.anchor[0] * sc, ch.anchor[1] * sc, ch.anchor[2] * sc)
+        .applyQuaternion(e.currQuat)
+        .add(e.currPos);
+      spawnEnemyDebrisChunk(
+        ch.geoKey,
+        _vA,
+        e.currQuat,
+        sc,
+        ch.dir[0],
+        ch.dir[1],
+        ch.dir[2],
+        ch.speed,
+        ch.spin,
+        ch.rotY,
+        ch.rotZ,
+        budget
+      );
+    }
+    _vA.copy(e.currPos);
+    const isHeavy = e.kind === 'frigate' || e.kind === 'gunship' || e.kind === 'cayman';
+    const fbScale = e.kind === 'frigate' ? 2.2 : isHeavy ? 1.55 : cause === 'nova' ? 1.45 : 1.15;
+    emitEnemyDetonationSplash(e, _vA, isHeavy);
+    resetEnemyDamageState(e, e.maxHp);
+    pool.releaseSlotIndex(e.poolIdx);
+    spawnFireball(_vA, fbScale, e.kind === 'frigate');
+  }
+
+  function findEnemyPool(e) {
+    if (!e) return null;
+    for (let pi = 0; pi < enemyPoolList.length; pi++) {
+      if (enemyPoolList[pi].slots[e.poolIdx] === e) return enemyPoolList[pi];
+    }
+    return null;
+  }
+
+  function damageEnemyPart(e, partId, dmg = 25) {
+    if (!e || !e.alive || e.dying) return [];
+    e.hp = Math.max(1, e.hp - dmg);
+    const sheared = applyEnemyPartHit(e, partId, dmg);
+    if (sheared.length > 0) spawnShearedEnemyParts(e, sheared);
+    return sheared.map((p) => p.id);
+  }
+
+  function shatterEnemy(e, mode = 'instant') {
+    if (!e || !e.alive) return false;
+    const pool = findEnemyPool(e);
+    if (!pool) return false;
+    if (mode === 'agony') {
+      startEnemyAgony(e, 1);
+      return true;
+    }
+    detonateEnemy(pool, e, mode);
+    return true;
   }
 
   function damageEnemyPoolByNova(pool) {
     for (let i = pool.activeCount - 1; i >= 0; i--) {
       const e = pool.slots[pool.activeIndices[i]];
-      if (e.currPos.z <= -160) continue;
+      if (e.dying || e.currPos.z <= -160) continue;
       e.hp -= 120;
       if (e.hp > 0) continue;
       state.score += e.scoreVal;
-      _vA.copy(e.currPos);
-      pool.releaseSlotIndex(e.poolIdx);
-      spawnFireball(_vA, 1.5, false);
+      if (state.runStats) state.runStats.enemiesKilled++;
+      detonateEnemy(pool, e, 'nova');
     }
   }
 
   function triggerNovaBomb() {
-    if (state.bombs <= 0 || !state.started || state.ended || state.simPaused) return;
+    const caps = getStateCaps(state.fsm.current);
+    if (state.bombs <= 0 || !caps.canBomb) return;
     state.bombs--;
+    if (state.runStats) state.runStats.bombsUsed++;
     outbox.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
     outbox.emit(SIM_EVENT.HAPTIC_BOMB);
     _vC.copy(kin.shipPos).add(_vA.set(0, 0, -42));
@@ -271,35 +862,375 @@ export function createCombatSystem({
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       damageEnemyPoolByNova(enemyPoolList[pi]);
     }
-    if (state.phase === 2 && getActiveBoss().root.visible) damageBossArea(55);
+    if (caps.bossVulnerable && getActiveBoss().root.visible) damageBossArea(55);
   }
 
-  function damagePlayer(amount) {
-    if (state.invulnTimer > 0 || state.ended) return;
-    if (state.rollTimer > 0) {
-      outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
-      return;
+  function resolveJoltDir(shipCoord, hitCoord, phase) {
+    if (hitCoord !== null) return shipCoord >= hitCoord ? 1 : -1;
+    return Math.sin(phase) >= 0 ? 1 : -1;
+  }
+
+  function applyImpactFeedback(impactType, scale = 1.0, hitPos = null) {
+    const spec = IMPACT_SPEC[impactType] || IMPACT_SPEC.projectile;
+    state.trauma = clamp(state.trauma + spec.trauma * scale, 0, 1);
+    if (kin.shipJolt) {
+      const mag = spec.jolt * scale;
+      const sx = resolveJoltDir(kin.shipPos.x, hitPos ? hitPos.x : null, state.simTime * 37);
+      const sy = resolveJoltDir(kin.shipPos.y, hitPos ? hitPos.y : null, state.simTime * 29);
+      kin.shipJolt.x = clamp(kin.shipJolt.x + sx * mag, -0.5, 0.5);
+      kin.shipJolt.y = clamp(kin.shipJolt.y + sy * mag * 0.85, -0.5, 0.5);
     }
+    outbox.emit(spec.haptic);
+  }
+
+  function handleInvulnOrDeflect(isTerrain, kind, hitPos) {
+    if (isPhaseInvulnerable(state) || state.invulnTimer > 5) return true;
+    const canDeflect = kind === 'projectile' || kind === 'boss_bolt';
+    if (!isTerrain && canDeflect && state.rollTimer > 0) {
+      state.rollDeflectFlash = 0.18;
+      outbox.emit(SIM_EVENT.AUDIO_DEFLECT);
+      spawnRicochet(hitPos || kin.shipPos);
+      state.trauma = clamp(state.trauma + 0.18, 0, 1);
+      outbox.emit(SIM_EVENT.HAPTIC_LOCK);
+      return true;
+    }
+    if (isTerrain && state.terrainInvulnTimer > 0) {
+      applyImpactFeedback('terrain', 0.35, hitPos);
+      return true;
+    }
+    if (!isTerrain && state.invulnTimer > 0) {
+      applyImpactFeedback(kind, 0.5, hitPos);
+      return true;
+    }
+    return false;
+  }
+
+  let nextImpactKind = null;
+  let nextImpactPartId = null;
+  let nextImpactObsClass = null;
+  const nextImpactPos = new THREE.Vector3();
+  let hasNextImpactPos = false;
+
+  function setNextImpact(kind, pos = null) {
+    nextImpactKind = kind;
+    hasNextImpactPos = Boolean(pos);
+    if (pos) nextImpactPos.copy(pos);
+  }
+
+  function setNextMeta(partId = null, obsClass = null) {
+    nextImpactPartId = partId;
+    nextImpactObsClass = obsClass;
+  }
+
+  function computePartWorldPos(partId, out) {
+    const spec = SHIP_PART_SPECS[partId];
+    if (!spec) return out.copy(kin.shipPos);
+    _qShip.copy(kin.currAttitudeQuat).multiply(kin.currRollQuat);
+    return out
+      .set(spec.anchor[0] * 0.68, spec.anchor[1] * 0.68, spec.anchor[2] * 0.68)
+      .applyQuaternion(_qShip)
+      .add(kin.shipPos);
+  }
+
+  function spawnShipDebris(partId, burstScale = 1.0) {
+    if (!debrisPool || !debrisGeos?.[partId]) return;
+    const spec = SHIP_PART_SPECS[partId];
+    const d = debrisPool.acquire();
+    d.mesh.geometry = debrisGeos[partId];
+    computePartWorldPos(partId, d.currPos);
+    d.prevPos.copy(d.currPos);
+    d.currQuat.copy(kin.currAttitudeQuat).multiply(kin.currRollQuat);
+    d.prevQuat.copy(d.currQuat);
+    d.mesh.position.copy(d.currPos);
+    d.mesh.quaternion.copy(d.currQuat);
+    d.scale = 1;
+    d.baseScale = 1;
+    d.mass = 1.0;
+    d.gravity = 22.0;
+    d.mesh.scale.setScalar(1);
+    d.mesh.visible = true;
+    d.isPlayerDebris = true;
+    d.isBossDebris = false;
+    const side = spec?.side || (nextVfxRandom(state) < 0.5 ? -1 : 1);
+    d.vel.set(
+      kin.shipVel.x * 0.35 + side * (7.5 + nextVfxRandom(state) * 5.5) * burstScale,
+      kin.shipVel.y * 0.25 + (3.2 + nextVfxRandom(state) * 4.5) * burstScale,
+      (12.0 + nextVfxRandom(state) * 9.0) * burstScale
+    );
+    d.angVel.set(
+      (nextVfxRandom(state) - 0.5) * 9.0,
+      side * (4.5 + nextVfxRandom(state) * 5.5),
+      -side * (6.0 + nextVfxRandom(state) * 6.5)
+    );
+    d.partId = partId;
+    d.age = 0;
+    d.life = 2.2;
+    d.sparkInterval = 0.14;
+    d.sparkTimer = 0.08;
+    d.splashed = false;
+  }
+
+  function resolveShearComms(detachedIds, parts) {
+    const first = detachedIds[0];
+    const sideLabel = SHIP_PART_SPECS[first]?.side < 0 ? 'Port' : 'Starboard';
+    if (parts.gdiff_l.detached && parts.gdiff_r.detached) {
+      return {
+        speaker: 'PEPPY // VETERAN',
+        text: 'Both G-Diffusers offline! Counter-steer and hit a G-Ring!',
+        color: '#ff4c65',
+        pitch: 280,
+      };
+    }
+    if (first === 'gdiff_l' || first === 'gdiff_r') {
+      return {
+        speaker: 'SLIPPY // TECH',
+        text: `${sideLabel} G-Diffuser sheared! Boost and side cannon degraded!`,
+        color: '#ffbe4d',
+        pitch: 460,
+      };
+    }
+    if (parts.wing_inner_l.detached && parts.wing_inner_r.detached) {
+      return {
+        speaker: 'FALCO // ACE',
+        text: 'Both wings gone, Fox! Grab a G-Ring for field repair!',
+        color: '#ffbe4d',
+        pitch: 380,
+      };
+    }
+    if (first === 'wing_inner_l' || first === 'wing_inner_r') {
+      return {
+        speaker: 'SLIPPY // TECH',
+        text: `${sideLabel} wing sheared off! Watch the lateral drift!`,
+        color: '#ffbe4d',
+        pitch: 460,
+      };
+    }
+    return {
+      speaker: 'FALCO // ACE',
+      text: `${sideLabel} wingtip ripped off! Keep her steady!`,
+      color: '#57e6ff',
+      pitch: 380,
+    };
+  }
+
+  function syncDetachedParts(detachedIds) {
+    for (let i = 0; i < detachedIds.length; i++) {
+      const id = detachedIds[i];
+      physicsEngine?.setShipPartActive?.(id, false);
+      spawnShipDebris(id, 1.0);
+      computePartWorldPos(id, _vA);
+      spawnFireball(_vA, i === 0 ? 0.36 : 0.22, false, i > 0);
+    }
+    const primary = detachedIds[0];
+    const panX = (SHIP_PART_SPECS[primary]?.side || 0) * 0.72;
+    const heavy = detachedIds.length >= 2 || primary === 'gdiff_l' || primary === 'gdiff_r' ? 1 : 0;
+    outbox.emit(SIM_EVENT.AUDIO_PART_SHEAR, panX, heavy);
+    outbox.emit(SIM_EVENT.HAPTIC_SHEAR);
+    const ds = state.shipDamage;
+    if (ds && ds.commsCooldown <= 0 && !getStateCaps(state.fsm.current).ended) {
+      ds.commsCooldown = 5.5;
+      const msg = resolveShearComms(detachedIds, ds.parts);
+      outbox.emit(SIM_EVENT.COMMS_PUSH, msg.pitch, 3.2, 0, 0, msg.speaker, msg.text, msg.color);
+    }
+  }
+
+  function explodeRemainingShipParts() {
+    const parts = state.shipDamage?.parts;
+    if (!parts) return;
+    for (let i = 0; i < REPAIR_PRIORITY_ORDER.length; i++) {
+      const id = REPAIR_PRIORITY_ORDER[i];
+      if (!parts[id] || parts[id].detached) continue;
+      parts[id].detached = true;
+      parts[id].hp = 0;
+      physicsEngine?.setShipPartActive?.(id, false);
+      spawnShipDebris(id, 1.45);
+    }
+  }
+
+  function emitDebrisWaterSplash(d, waterY) {
+    d.splashed = true;
+    const density = d.isBossDebris ? 1.28 : d.isPlayerDebris ? 0.96 : 0.85;
+    const fp = measureDebrisFootprint(d, _fpScratch);
+    const tag = d.isPlayerDebris ? 'arwing_debris' : d.partId || 'debris';
+    emitWaterSplash(d.currPos.x, waterY, d.currPos.z, density, Math.abs(d.vel.y), fp.hx, fp.hz, tag);
+  }
+
+  function applyDebrisWaterEntry(d, waterY) {
+    emitDebrisWaterSplash(d, waterY);
+    const heavy = d.isBossDebris;
+    d.vel.y *= heavy ? 0.4 : 0.24;
+    d.vel.x *= heavy ? 0.62 : 0.48;
+    d.vel.z *= heavy ? 0.68 : 0.55;
+    d.angVel.multiplyScalar(heavy ? 0.48 : 0.36);
+  }
+
+  function stepSingleDebris(d, dt, waterY, floorY, scrollZ, level, jMix) {
+    d.age += dt;
+    const overWater = isOverWater(d.currPos.x, d.currPos.z - scrollZ, level, jMix);
+    const inWater = overWater && d.currPos.y < waterY;
+    const airGravity = d.gravity || 22.0;
+    const subGravity = d.isBossDebris ? 9.5 : 4.8;
+    d.vel.y -= (inWater ? subGravity : airGravity) * dt;
+    if (inWater) {
+      const drag = Math.max(0, 1 - (d.isBossDebris ? 1.25 : 1.85) * dt);
+      d.vel.x *= drag;
+      d.vel.z *= drag;
+    }
+    d.currPos.addScaledVector(d.vel, dt);
+    if (!overWater && d.currPos.y <= waterY) {
+      d.currPos.y = waterY;
+      d.vel.multiplyScalar(0.2);
+      d.angVel.multiplyScalar(0.3);
+      d.age = Math.max(d.age, d.life - 0.28);
+    }
+    _euler.set(d.angVel.x * dt, d.angVel.y * dt, d.angVel.z * dt, 'YXZ');
+    _qStep.setFromEuler(_euler);
+    d.currQuat.multiply(_qStep).normalize();
+    if (!d.splashed && overWater && d.currPos.y <= waterY) {
+      applyDebrisWaterEntry(d, waterY);
+    }
+    d.sparkTimer -= dt;
+    if (!inWater && d.sparkTimer <= 0 && d.age < 1.1) {
+      d.sparkTimer = d.sparkInterval || 0.14;
+      spawnFireball(d.currPos, 0.14, false, true);
+    }
+    const rem = d.life - d.age;
+    if (!inWater && rem > 0 && rem < 0.25) {
+      d.scale = (d.baseScale || 1) * clamp(rem / 0.25, 0.02, 1);
+    }
+    if (d.age >= d.life || d.currPos.y < floorY || d.currPos.z > 28) {
+      debrisPool.releaseSlotIndex(d.poolIdx);
+    }
+  }
+
+  function stepDebris(dt) {
+    if (!debrisPool) return;
+    const waterY = state.plateauY || 0;
+    const floorY = waterY - 4.3;
+    const scrollZ = state.worldScrollZ || 0;
+    const level = state.level || 1;
+    const jMix = state.jungleMix || 0;
+    for (let i = debrisPool.activeCount - 1; i >= 0; i--) {
+      stepSingleDebris(debrisPool.slots[debrisPool.activeIndices[i]], dt, waterY, floorY, scrollZ, level, jMix);
+    }
+  }
+
+  function stepAirframeDamageVfx(dt) {
+    const ds = state.shipDamage;
+    if (!ds || (ds.perf.detachedCount === 0 && ds.perf.integrityPct > 65)) return;
+    damageVfxTimer -= dt;
+    if (damageVfxTimer > 0) return;
+    damageVfxTimer = 0.28;
+    const parts = ds.parts;
+    for (let i = 0; i < REPAIR_PRIORITY_ORDER.length; i++) {
+      const id = REPAIR_PRIORITY_ORDER[i];
+      const rec = parts[id];
+      const parent = SHIP_PART_SPECS[id].parent;
+      const isBrokenSeam = rec.detached && (!parent || !parts[parent]?.detached);
+      const isCritAttached = !rec.detached && rec.hp / rec.maxHp < 0.4;
+      if (isBrokenSeam || isCritAttached) {
+        computePartWorldPos(id, _vA);
+        spawnFireball(_vA, isBrokenSeam ? 0.15 : 0.11, false, true);
+        return;
+      }
+    }
+  }
+
+  function damageShipPart(partId, amount, impactType = 'terrain', obsClass = null, hitPos = null) {
+    if (!state.shipDamage) return [];
+    const hitSide = hitPos ? Math.sign(hitPos.x - kin.shipPos.x) : 0;
+    const detached = applyShipPartDamage(state.shipDamage, {
+      partId,
+      amount,
+      impactType,
+      obsClass,
+      worldSpeed: state.worldSpeed,
+      shieldPct: state.shield,
+      simTime: state.simTime,
+      hitSide,
+    });
+    if (detached.length > 0) syncDetachedParts(detached);
+    return detached;
+  }
+
+  function repairShipPartsAction(reattachCount = 1, hpRestore = 40) {
+    if (!state.shipDamage) return [];
+    const repaired = repairShipParts(state.shipDamage, reattachCount, hpRestore);
+    for (let i = 0; i < repaired.length; i++) {
+      physicsEngine?.setShipPartActive?.(repaired[i], true);
+    }
+    if (repaired.length > 0) outbox.emit(SIM_EVENT.AUDIO_PART_REPAIR);
+    return repaired;
+  }
+
+  function triggerPlayerDeath() {
+    if (state.runStats) state.runStats.deaths++;
+    state.checkpoint = {
+      level: state.level,
+      score: Math.round(state.score * 0.85),
+      weaponTier: state.weaponTier,
+      bombs: Math.max(2, state.bombs),
+    };
+    state.fireHeld = false;
+    state.fireHoldTime = 0;
+    state.rmbHeld = false;
+    state.rmbHoldTime = 0;
+    state.lockedTarget = null;
+    state.lockedTargetGen = 0;
+    state.rollTimer = 0;
+    state.rollBufferTimer = 0;
+    state.bankTapTimer = 0;
+    state.bankTapDir = 0;
+    state.rollDeflectFlash = 0;
+    state.trauma = 1.0;
+    outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
+    outbox.emit(SIM_EVENT.HAPTIC_EXPLOSION);
+    _vA.copy(kin.shipPos).add(_vC.set(1.1, 0.2, 1.6));
+    spawnFireball(_vA, 0.28, false);
+    outbox.emit(
+      SIM_EVENT.COMMS_PUSH,
+      180,
+      2.4,
+      0,
+      0,
+      'FOX // CRITICAL',
+      'G-Diffuser destroyed! Losing altitude — ejecting!',
+      '#ff4c65'
+    );
+    fsm.dispatch(GAME_EVENT.SHIELD_DEPLETED);
+  }
+
+  function damagePlayer(amount, isTerrain = false, impactType = null, hitPos = null, impactScale = 1.0) {
+    if (getStateCaps(state.fsm.current).ended) return false;
+    const kind = impactType || nextImpactKind || (isTerrain ? 'terrain' : 'projectile');
+    const pos = hitPos || (hasNextImpactPos ? nextImpactPos : null);
+    const partId = nextImpactPartId || physicsEngine?.getLastHitPart?.()?.id || 'core';
+    const obsClass = nextImpactObsClass;
+    nextImpactKind = null;
+    nextImpactPartId = null;
+    nextImpactObsClass = null;
+    hasNextImpactPos = false;
+    if (handleInvulnOrDeflect(isTerrain, kind, pos)) return false;
+
+    if (isTerrain) state.terrainInvulnTimer = 0.22;
+    else state.invulnTimer = 0.65;
+
     state.shield = Math.max(0, state.shield - amount);
-    state.invulnTimer = 0.65;
-    state.trauma = clamp(state.trauma + 0.55, 0, 1);
+    if (state.runStats && state.shield < state.runStats.minShield) {
+      state.runStats.minShield = state.shield;
+    }
+    damageShipPart(partId, amount, kind, obsClass, pos);
+    applyImpactFeedback(kind, impactScale, pos);
+    if (kind === 'terrain' && impactScale >= 0.4) spawnFireball(kin.shipPos, 0.72 * impactScale, false);
     state.damageFlashTimer = 0.14;
     outbox.emit(SIM_EVENT.DAMAGE_VIGNETTE, 1);
     outbox.emit(SIM_EVENT.AUDIO_DAMAGE);
-    outbox.emit(SIM_EVENT.HAPTIC_DAMAGE);
 
-    if (state.shield <= 0) {
-      state.checkpoint = {
-        level: state.level,
-        score: Math.round(state.score * 0.85),
-        weaponTier: state.weaponTier,
-        bombs: Math.max(2, state.bombs),
-      };
-      state.ended = true;
-      outbox.emit(SIM_EVENT.AUDIO_SILENCE_ENGINE);
-      director.start('playerDeath');
-    }
+    if (state.shield <= 0) triggerPlayerDeath();
+    return true;
   }
+  damagePlayer.setNext = setNextImpact;
+  damagePlayer.setNextMeta = setNextMeta;
 
   function findClosestScreenEnemy() {
     let best = null;
@@ -308,7 +1239,7 @@ export function createCombatSystem({
       const pool = enemyPoolList[pi];
       for (let i = 0; i < pool.activeCount; i++) {
         const e = pool.slots[pool.activeIndices[i]];
-        if (e.lifeState !== LIFE_STATE.ACTIVE_IN_SCREEN) continue;
+        if (e.dying || e.lifeState !== LIFE_STATE.ACTIVE_IN_SCREEN) continue;
         const dXY = Math.hypot(e.currPos.x - kin.shipPos.x, e.currPos.y - kin.shipPos.y);
         if (dXY < bestScore) {
           bestScore = dXY;
@@ -320,9 +1251,11 @@ export function createCombatSystem({
   }
 
   function findLockTarget() {
+    const caps = getStateCaps(state.fsm.current);
+    if (!caps.canLock) return null;
     const best = findClosestScreenEnemy();
     const activeBoss = getActiveBoss();
-    if (best || state.phase !== 2 || !activeBoss.root.visible) return best;
+    if (best || !caps.bossVulnerable || !activeBoss.root.visible) return best;
     if (activeBoss.subPhase === 'A') {
       const aliveGen = activeBoss.shieldGens.find((g) => g.alive);
       if (aliveGen) {
@@ -337,6 +1270,13 @@ export function createCombatSystem({
 
   function stepWeaponsAndLock(dt) {
     if (state.fireCooldown > 0) state.fireCooldown -= dt;
+    if (state.reticleHitTimer > 0) state.reticleHitTimer = Math.max(0, state.reticleHitTimer - dt);
+    if (!getStateCaps(state.fsm.current).canFire) {
+      state.lockedTarget = null;
+      state.lockedTargetGen = 0;
+      state.rmbHoldTime = 0;
+      return;
+    }
     if (state.fireHeld || state.autoFire) {
       state.fireHoldTime += dt;
       if (state.fireCooldown <= 0) {
@@ -346,7 +1286,8 @@ export function createCombatSystem({
     }
     if (state.rmbHeld) {
       state.rmbHoldTime += dt;
-      if (state.rmbHoldTime >= 0.22 && !state.lockedTarget) {
+      const lockChargeSec = state.shipDamage?.perf?.lockChargeSec ?? 0.22;
+      if (state.rmbHoldTime >= lockChargeSec && !state.lockedTarget) {
         const best = findLockTarget();
         if (best) {
           state.lockedTarget = best;
@@ -365,14 +1306,17 @@ export function createCombatSystem({
     if (e.currPos.z > 14) pool.releaseSlotIndex(e.poolIdx);
   }
 
-  function stepSingleEnemy(pool, e, dt) {
-    e.age += dt;
-    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
-    if (e.fleeing) {
-      stepFleeingEnemy(pool, e, dt);
-      return;
-    }
-    if (state.level === 3 && state.phase === 1) {
+  function stepDyingEnemy(pool, e, dt) {
+    const res = stepEnemyAgony(e, dt, e.floorY || 0);
+    _euler.set(e.agonyPitch, 0, e.agonyRoll, 'YXZ');
+    e.currQuat.setFromEuler(_euler);
+    if (res.spark) spawnFireball(e.currPos, 0.24, false, true);
+    if (res.midShed) spawnShearedEnemyParts(e, shedOneAgonyPart(e));
+    if (res.detonate) detonateEnemy(pool, e, 'agony_end');
+  }
+
+  function stepAliveEnemyKinematics(e, dt) {
+    if (state.level === 3 && state.fsm.activePhase === 1) {
       const localFloorY = getWaterfallFloorY(e.currPos.z);
       e.floorY = localFloorY;
       if (isSurfaceEnemy(e.kind) && e.pattern !== 'caiman_stalk') {
@@ -381,9 +1325,29 @@ export function createCombatSystem({
       }
     }
     const prevX = e.currPos.x;
+    e.prevSpiderLift = e.spiderLift || 0;
     stepEnemyMotion(e, dt);
-    _euler.set(e.animPitch || 0, 0, clamp(-((e.currPos.x - prevX) / dt) * 0.045, -0.75, 0.75), 'YXZ');
+    if (e.kind === 'wasp') {
+      e.prevWingFlap = e.wingFlap ?? 0;
+      e.wingFlap = computeEnemyWingFlap(e, state.simTime);
+    }
+    const bankZ = clamp(-((e.currPos.x - prevX) / dt) * 0.045 + (e.rollBias || 0), -0.95, 0.95);
+    _euler.set(e.animPitch || 0, 0, bankZ, 'YXZ');
     e.currQuat.setFromEuler(_euler);
+  }
+
+  function stepSingleEnemy(pool, e, dt) {
+    e.age += dt;
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+    if (e.dying) {
+      stepDyingEnemy(pool, e, dt);
+      return;
+    }
+    if (e.fleeing) {
+      stepFleeingEnemy(pool, e, dt);
+      return;
+    }
+    stepAliveEnemyKinematics(e, dt);
 
     const inScr = e.currPos.z >= -155 && e.currPos.z <= -2 && Math.abs(e.currPos.x) <= 30;
     e.inScreen = inScr;
@@ -392,12 +1356,12 @@ export function createCombatSystem({
     e.fireTimer -= dt;
     if (e.fireTimer <= 0 && inScr && e.currPos.z < -12) {
       fireEnemyAttack(e, kin.shipPos, spawnEnemyBolt);
+      if (e.fireRateMul && e.fireRateMul !== 1) e.fireTimer *= e.fireRateMul;
     }
-    if (e.currPos.distanceTo(kin.shipPos) < e.radius + 1.45) {
+    if (physicsEngine.intersectsEnemyPlayer(e)) {
+      setNextImpact('enemy', e.currPos);
       damagePlayer(18);
-      _vA.copy(e.currPos);
-      pool.releaseSlotIndex(e.poolIdx);
-      spawnFireball(_vA, 1.3, false);
+      detonateEnemy(pool, e, 'ram');
     } else if (e.currPos.z > 14) {
       pool.releaseSlotIndex(e.poolIdx);
     }
@@ -416,9 +1380,23 @@ export function createCombatSystem({
     const isUpg = r.isUpgrade;
     pool.releaseSlotIndex(r.poolIdx);
     state.score += 500;
+    if (state.runStats) state.runStats.ringsCollected++;
     state.shield = Math.min(100, state.shield + 28);
+    const repaired = repairShipPartsAction(isUpg ? 2 : 1, isUpg ? 60 : 40);
     if (!isUpg || state.weaponTier >= 3) {
-      outbox.emit(SIM_EVENT.AUDIO_RING_CHIME, 0);
+      outbox.emit(SIM_EVENT.AUDIO_RING_CHIME, repaired.length > 0 ? 1 : 0);
+      if (repaired.length > 0) {
+        outbox.emit(
+          SIM_EVENT.COMMS_PUSH,
+          460,
+          2.6,
+          0,
+          0,
+          'SLIPPY // TECH',
+          `Field repair complete! ${repaired.length > 1 ? 'Airframe assemblies' : 'Wing assembly'} back online!`,
+          '#44f59a'
+        );
+      }
       return;
     }
     state.weaponTier++;
@@ -440,12 +1418,13 @@ export function createCombatSystem({
       const pool = ringPoolList[pi];
       for (let i = pool.activeCount - 1; i >= 0; i--) {
         const r = pool.slots[pool.activeIndices[i]];
+        r.age = (r.age || 0) + dt;
         r.currPos.z += state.worldSpeed * dt;
         r.mesh.rotation.z += 2.2 * dt;
         r.inScreen = r.currPos.z >= -165 && r.currPos.z <= 14;
         r.lifeState = r.inScreen ? LIFE_STATE.ACTIVE_IN_SCREEN : LIFE_STATE.ACTIVE_OFFSCREEN;
 
-        if (r.currPos.distanceTo(kin.shipPos) < 3.6) collectGRing(pool, r);
+        if (!state.dying && !state.ended && physicsEngine.intersectsRingPlayer(r)) collectGRing(pool, r);
         else if (r.currPos.z > 14) pool.releaseSlotIndex(r.poolIdx);
       }
     }
@@ -455,8 +1434,8 @@ export function createCombatSystem({
     if (!p.homing || !p.target || !p.target.alive || (p.target.genId || 0) !== p.targetGenId) return;
     const b = getActiveBoss();
     if (p.target.isBossGen) {
-      p.target.gen.group.getWorldPosition(_vA);
-      if (!b.isAerial) _vA.y += 2.0;
+      const anchor = p.target.gen.dome || p.target.gen.group;
+      anchor.getWorldPosition(_vA);
     } else if (p.target.isBossCore) {
       b.bridgeCoreGroup.getWorldPosition(_vA);
     } else {
@@ -476,11 +1455,12 @@ export function createCombatSystem({
       }
       steerHomingProjectile(p, dt);
       p.currPos.addScaledVector(p.vel, dt);
+      if (p.isRicochet) continue;
       let consumed = false;
-      if (p.fromPlayer) consumed = hitEnemies(p) || hitBoss(p);
-      else if (p.currPos.distanceTo(kin.shipPos) < 1.85) {
+      if (p.fromPlayer) consumed = hitEnemies?.(p) || hitBoss?.(p);
+      else if (physicsEngine.intersectsEnemyBoltPlayer(p)) {
         consumed = true;
-        damagePlayer(p.damage);
+        damagePlayer(p.damage, false, p.fromBoss ? 'boss_bolt' : 'projectile', p.currPos);
       }
       if (consumed) projectilePool.releaseSlotIndex(p.poolIdx);
     }
@@ -491,10 +1471,10 @@ export function createCombatSystem({
       const f = fireballPool.slots[fireballPool.activeIndices[i]];
       f.age += dt;
       const u = clamp(f.age / f.life, 0, 1);
-      f.coreScale = 1 + u * 2.2;
+      f.coreScale = 1 + u * (f.noShock ? 0.45 : 2.2);
       f.coreOpacity = 1 - u;
       f.shockScale = 1 + u * 4.5;
-      f.shockOpacity = (1 - u) * 0.85;
+      f.shockOpacity = f.noShock ? 0 : (1 - u) * 0.85;
       f.puffOpacity = (1 - u) * 0.85;
       for (let pi = 0; pi < f.puffCount; pi++) {
         const pf = f.puffs[pi];
@@ -508,17 +1488,30 @@ export function createCombatSystem({
   return {
     bindCollisionHooks,
     spawnFireball,
+    spawnRicochet,
     spawnEnemy,
     spawnRing,
     spawnPlayerLaser,
     spawnHomingBolt,
+    releaseHomingLock,
     spawnEnemyBolt,
     triggerNovaBomb,
     damagePlayer,
+    damageShipPart,
+    repairShipPartsAction,
+    explodeRemainingShipParts,
+    spawnShearedEnemyParts,
+    spawnBossSubpartDebris,
+    startEnemyAgony,
+    detonateEnemy,
+    damageEnemyPart,
+    shatterEnemy,
     stepWeaponsAndLock,
     stepEnemies,
     stepRings,
     stepProjectiles,
     stepFireballs,
+    stepDebris,
+    stepAirframeDamageVfx,
   };
 }

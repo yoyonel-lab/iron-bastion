@@ -28,10 +28,11 @@ Sur l'écran titre, utilisez les touches numérotées ou les boutons pour démar
 
 ## 4. Dévier les tirs et verrouiller une escadrille
 
-1. Effectuez un **Barrel Roll** avec `Q` (gauche) ou `E` (droite) pour activer le ruban hexagonal et dévier les tirs ennemis.
-2. Maintenez `K`, `G` ou `Clic Droit` (`>= 220 ms`) pour acquérir un verrouillage **Homing**, puis relâchez pour tirer le missile.
-3. En situation critique, déclenchez une **Nova Bomb** avec `B`, `L` ou un `Clic Droit` bref.
-4. Utilisez `Espace` (Turbo Boost `126 m/s`) et `C` (Aérofrein `34 m/s`) pour ajuster votre timing d'approche.
+1. **Incliner les ailes** : maintenez `A` (gauche) ou `E` (droite) en AZERTY (`Q` / `E` en QWERTY) pour passer sur la tranche (`~81°`) entre les piliers, ou combinez avec la direction du même sens pour un virage rapide (`×1.32`).
+2. **Barrel Roll défensif** : effectuez un **double appui rapide** (`2× A` ou `2× E` en `<= 280 ms`) pour déclencher la vrille protectrice (vortex motion-blur + diffraction prismatique) et dévier les tirs ennemis.
+3. Maintenez `K`, `G` ou `Clic Droit` (`>= 220 ms`) pour acquérir un verrouillage **Homing**, puis relâchez pour tirer le missile.
+4. En situation critique, déclenchez une **Nova Bomb** avec `B`, `L` ou un `Clic Droit` bref.
+5. Utilisez `Espace` (Turbo Boost `126 m/s`) et `C` (Aérofrein `34 m/s`) pour ajuster votre timing d'approche.
 
 ## 5. Figer l'action en Mode Photo
 

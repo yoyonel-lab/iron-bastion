@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { createGamepadController, PAD } from '../src/input/gamepad.js';
 
 function makePad() {
@@ -15,12 +16,13 @@ function makePad() {
 function setup() {
   createDomMock();
   const { state, kin, keys } = createGameState();
-  state.started = true;
-  const calls = { bombs: 0, homings: 0, starts: 0, toggles: 0, focus: 0, rolls: 0 };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const calls = { bombs: 0, homings: 0, starts: 0, retries: 0, toggles: 0, focus: 0, rolls: 0 };
   const sim = {
     triggerNovaBomb: () => calls.bombs++,
     spawnHomingBolt: () => calls.homings++,
     startMission: () => calls.starts++,
+    retrySector: () => calls.retries++,
   };
   const photo = { togglePhotoMode: () => calls.toggles++, focusPhotoSubject: () => calls.focus++ };
   const sound = { playBarrelRoll: () => calls.rolls++, playUiClick() {} };
@@ -130,16 +132,37 @@ test('triggers hold boost/brake keys; bumpers roll left / right', () => {
   assert.ok(!t.keys.has('Space'));
   assert.ok(!t.keys.has('KeyC'));
 
+  // Single press LB banks left without rolling; double-tap LB rolls left
+  t.press(PAD.LB, true);
+  t.ctl.poll();
+  assert.equal(t.state.padBank, 1);
+  assert.equal(t.calls.rolls, 0);
+  t.press(PAD.LB, false);
+  t.ctl.poll();
+  assert.equal(t.state.padBank, 0);
   t.press(PAD.LB, true);
   t.ctl.poll();
   assert.equal(t.state.rollDir, 1);
+  assert.equal(t.calls.rolls, 1);
+
   t.state.rollTimer = 0;
   t.state.rollCooldown = 0;
   t.press(PAD.LB, false);
+  t.ctl.poll();
+
+  // Single press RB banks right without rolling; double-tap RB rolls right
+  t.press(PAD.RB, true);
+  t.ctl.poll();
+  assert.equal(t.state.padBank, -1);
+  assert.equal(t.calls.rolls, 1);
+  t.press(PAD.RB, false);
+  t.ctl.poll();
   t.press(PAD.RB, true);
   t.ctl.poll();
   assert.equal(t.state.rollDir, -1);
   assert.equal(t.calls.rolls, 2);
+  t.press(PAD.RB, false);
+  t.ctl.poll();
 
   // Analog partial trigger values modulate padBoost / padBrake above 0.08 deadzone
   t.pad().buttons[PAD.RT] = { pressed: false, value: 0.54 };
@@ -153,22 +176,43 @@ test('Start launches / replays when idle and toggles photo mode in flight; Y cyc
   const t = setup();
   t.connect();
 
-  t.state.started = false;
+  forceGameState(t.state, GAME_STATE.TITLE);
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.starts, 1);
   t.press(PAD.START, false);
   t.ctl.poll();
 
-  t.state.started = true;
-  t.state.ended = true;
+  forceGameState(t.state, GAME_STATE.DYING_DIVE);
+  t.press(PAD.START, true);
+  t.ctl.poll();
+  assert.equal(t.calls.starts, 1);
+  t.press(PAD.START, false);
+  t.ctl.poll();
+
+  forceGameState(t.state, GAME_STATE.GAME_OVER);
+  t.state.endScreenGuardTimer = 0.2;
+  t.press(PAD.START, true);
+  t.ctl.poll();
+  assert.equal(t.calls.retries, 0);
+  t.press(PAD.START, false);
+  t.ctl.poll();
+
+  t.state.endScreenGuardTimer = 0;
+  t.press(PAD.START, true);
+  t.ctl.poll();
+  assert.equal(t.calls.retries, 1);
+  t.press(PAD.START, false);
+  t.ctl.poll();
+
+  forceGameState(t.state, GAME_STATE.VICTORY);
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.starts, 2);
   t.press(PAD.START, false);
   t.ctl.poll();
 
-  t.state.ended = false;
+  forceGameState(t.state, GAME_STATE.CORRIDOR_PLAY);
   t.press(PAD.START, true);
   t.ctl.poll();
   assert.equal(t.calls.toggles, 1);
@@ -180,7 +224,7 @@ test('Start launches / replays when idle and toggles photo mode in flight; Y cyc
   assert.equal(t.calls.focus, 0);
   t.press(PAD.Y, false);
   t.ctl.poll();
-  t.state.simPaused = true;
+  forceGameState(t.state, GAME_STATE.PAUSED_PHOTO);
   t.press(PAD.Y, true);
   t.ctl.poll();
   assert.equal(t.calls.focus, 1);

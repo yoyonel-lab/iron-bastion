@@ -1,0 +1,323 @@
+#!/usr/bin/env node
+/**
+ * 100% Human-Constrained Input Solver for Iron Bastion (Sectors 1, 2, 3 & Full Campaign S1->S3).
+ *
+ * Searches legal human-motor trajectories (No-Bomb first; legal <= 3 Nova Bombs only if needed),
+ * compresses winning timelines into `iron-bastion.replay.v1`, re-verifies from scratch through
+ * `createReplayPlayer` + `validateHumanReplay`, and writes `replays/*.replay.json` + `replays/SUMMARY.md`.
+ *
+ * Usage: node scripts/st4d/solve_100pct.mjs [--only sector1|sector2|sector3|campaign]
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FIXED_DT } from '../../src/core/math.js';
+import {
+  REPLAY_SCHEMA,
+  REPLAY_FLAG,
+  DEFAULT_HUMAN_PROFILE,
+  createReplayPlayer,
+  validateHumanReplay,
+  compressStickTimeline,
+  formatReplaySummary,
+} from '../../src/core/replay.js';
+import { TRACE_SCHEMA, compressDecisionTrace } from '../../src/core/analysisTrace.js';
+import { createHeadlessGame } from './bootstrap.mjs';
+import { createHumanPilot } from './human_pilot.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '../..');
+const REPLAY_DIR = path.join(ROOT, 'replays');
+
+const TARGET_SPECS = Object.freeze({
+  sector1: { mode: 'sector1', startLevel: 1, stopAfterLevel: 1, barbettes: 4, gens: 3, bosses: 1, maxSec: 130 },
+  sector2: { mode: 'sector2', startLevel: 2, stopAfterLevel: 2, barbettes: 4, gens: 4, bosses: 1, maxSec: 135 },
+  sector3: { mode: 'sector3', startLevel: 3, stopAfterLevel: 3, barbettes: 4, gens: 4, bosses: 1, maxSec: 150 },
+  campaign: {
+    mode: 'campaign',
+    startLevel: 1,
+    stopAfterLevel: 3,
+    barbettes: 12,
+    gens: 11,
+    bosses: 3,
+    maxSec: 420,
+  },
+});
+
+const STRATEGY_GRID = [
+  {
+    name: 'nobomb_base',
+    maxBombs: 0,
+    kpX: 0.22,
+    kpY: 0.25,
+    aimComp: 0.32,
+    leadMul: 0.95,
+    useLock: true,
+    boaKp: 0.09,
+    boaPull: 0.055,
+  },
+  {
+    name: 'nobomb_lead',
+    maxBombs: 0,
+    kpX: 0.28,
+    kpY: 0.3,
+    aimComp: 0.42,
+    leadMul: 1.08,
+    useLock: true,
+    boaKp: 0.09,
+    boaPull: 0.055,
+  },
+  {
+    name: 'nobomb_campaign',
+    maxBombs: 0,
+    kpX: 0.22,
+    kpY: 0.25,
+    aimComp: 0.32,
+    leadMul: 0.95,
+    useLock: true,
+    perLevel: {
+      2: { kpX: 0.25, kpY: 0.27, aimComp: 0.42, leadMul: 1.08, fireCone: 16.0 },
+      3: { boaKp: 0.07, boaPull: 0.055 },
+    },
+  },
+  {
+    name: 'bomb1_fallback',
+    maxBombs: 1,
+    kpX: 0.22,
+    kpY: 0.25,
+    aimComp: 0.32,
+    leadMul: 0.95,
+    useLock: true,
+    boaKp: 0.065,
+    boaPull: 0.06,
+    bombZ: -13,
+    bombErr: 7.0,
+  },
+];
+
+function applyRawFrame(g, frame, prevLock) {
+  g.keys.clear();
+  g.state.padX = frame.sx;
+  g.state.padY = frame.sy;
+  g.state.padBoost = frame.flags & REPLAY_FLAG.BOOST ? 1 : 0;
+  g.state.padBrake = frame.flags & REPLAY_FLAG.BRAKE ? 1 : 0;
+  const fireOn = Boolean(frame.flags & REPLAY_FLAG.FIRE);
+  g.state.fireHeld = fireOn;
+  if (!fireOn) g.state.fireHoldTime = 0;
+
+  const lockNow = Boolean(frame.flags & REPLAY_FLAG.LOCK);
+  if (lockNow && !prevLock) {
+    g.state.rmbHeld = true;
+    g.state.rmbHoldTime = 0;
+  } else if (!lockNow && prevLock) {
+    g.sim.releaseHomingLock();
+  }
+  if (frame.flags & REPLAY_FLAG.ROLL_L) g.sim.triggerBarrelRoll(1);
+  else if (frame.flags & REPLAY_FLAG.ROLL_R) g.sim.triggerBarrelRoll(-1);
+  if (frame.flags & REPLAY_FLAG.BOMB) g.sim.triggerNovaBomb();
+  return lockNow;
+}
+
+function isTargetFinished(g, spec) {
+  if (g.state.fsm.current === 'VICTORY') return true;
+  if (spec.stopAfterLevel < 3 && g.state.runStats.bossesDefeated >= spec.bosses) {
+    // Stop cleanly right at end of BOSS_DEFEATED before STAGE_WARP spawns next sector's initial ring
+    return g.state.fsm.current === 'BOSS_DEFEATED' && g.state.fsm.stateTime >= 2.65;
+  }
+  return false;
+}
+
+function evaluateRunStats(stats, spec, score) {
+  const enemyPct = stats.enemiesSpawned > 0 ? stats.enemiesKilled / stats.enemiesSpawned : 0;
+  const ringPct = stats.ringsSpawned > 0 ? stats.ringsCollected / stats.ringsSpawned : 0;
+  const perfect =
+    stats.deaths === 0 &&
+    stats.bossesDefeated >= spec.bosses &&
+    stats.enemiesKilled === stats.enemiesSpawned &&
+    stats.ringsCollected === stats.ringsSpawned &&
+    stats.barbettesDestroyed >= spec.barbettes &&
+    stats.gensDestroyed >= spec.gens;
+  const fitness =
+    (perfect ? 1e6 : 0) -
+    stats.deaths * 1e5 -
+    stats.bombsUsed * 1000 +
+    enemyPct * 5000 +
+    ringPct * 5000 +
+    stats.barbettesDestroyed * 200 +
+    stats.gensDestroyed * 250 +
+    stats.bossesDefeated * 1500 +
+    score * 0.001;
+  return { perfect, fitness };
+}
+
+function runPilotAttempt(spec, seed, cfg) {
+  const g = createHeadlessGame({ seed });
+  g.sim.startMission({ startLevel: spec.startLevel });
+  const pilot = createHumanPilot(cfg, DEFAULT_HUMAN_PROFILE);
+  const frames = [];
+  const decisions = [];
+  const maxTicks = Math.round(spec.maxSec / FIXED_DT);
+  let prevLock = false;
+
+  for (let tick = 0; tick < maxTicks; tick++) {
+    const raw = pilot.stepFrame(g, tick);
+    // Quantize stick identically to replay.v1 (0.01) so re-simulation matches bit-for-bit
+    const frame = {
+      sx: Math.round(raw.sx * 100) / 100,
+      sy: Math.round(raw.sy * 100) / 100,
+      flags: raw.flags,
+    };
+    frames.push(frame);
+    decisions.push(raw.decision);
+    prevLock = applyRawFrame(g, frame, prevLock);
+    g.sim.savePrevState();
+    g.sim.stepPhysics(FIXED_DT);
+    g.scene.updateMatrixWorld(true);
+    if (g.state.runStats.deaths > 0) break;
+    if (isTargetFinished(g, spec)) break;
+  }
+  const { perfect, fitness } = evaluateRunStats(g.state.runStats, spec, g.state.score);
+  return {
+    perfect,
+    fitness,
+    frames,
+    decisions,
+    stats: { ...g.state.runStats },
+    score: g.state.score,
+    fsm: g.state.fsm.current,
+    shield: Math.round(g.state.shield),
+  };
+}
+
+/** Replays a compressed `iron-bastion.replay.v1` payload from scratch in a clean headless engine. */
+export function verifyReplayHeadless(replayData) {
+  const g = createHeadlessGame({ seed: replayData.seed });
+  g.sim.startMission({ startLevel: replayData.startLevel });
+  const player = createReplayPlayer(replayData);
+
+  for (let tick = 0; tick < replayData.totalTicks; tick++) {
+    player.applyTick(g.keys, g.state, g.sim);
+    g.sim.savePrevState();
+    g.sim.stepPhysics(FIXED_DT);
+    g.scene.updateMatrixWorld(true);
+  }
+  const audit = validateHumanReplay(replayData);
+  const actual = {
+    score: g.state.score,
+    shield: Math.round(g.state.shield),
+    fsm: g.state.fsm.current,
+    ...g.state.runStats,
+  };
+  return { actual, audit };
+}
+
+function buildReplayPayload(spec, seed, strategyName, frames, verified) {
+  const events = compressStickTimeline(frames, 1);
+  return {
+    schema: REPLAY_SCHEMA,
+    mode: spec.mode,
+    startLevel: spec.startLevel,
+    stopAfterLevel: spec.stopAfterLevel,
+    seed,
+    strategy: strategyName,
+    fixedDt: FIXED_DT,
+    totalTicks: frames.length,
+    humanProfile: DEFAULT_HUMAN_PROFILE,
+    expected: verified.actual,
+    events,
+  };
+}
+
+function solveTarget(spec, baseSeed = 1337) {
+  let best = null;
+  for (let si = 0; si < STRATEGY_GRID.length; si++) {
+    const cfg = STRATEGY_GRID[si];
+    const seed = baseSeed + spec.startLevel * 100;
+    const res = runPilotAttempt(spec, seed, cfg);
+    const candidate = { ...res, seed, strategy: cfg.name };
+    if (!best || candidate.fitness > best.fitness) best = candidate;
+    console.log(
+      `  [${spec.mode}] try=${cfg.name.padEnd(13)} kills=${res.stats.enemiesKilled}/${res.stats.enemiesSpawned} rings=${res.stats.ringsCollected}/${res.stats.ringsSpawned} barb=${res.stats.barbettesDestroyed}/${spec.barbettes} gens=${res.stats.gensDestroyed}/${spec.gens} boss=${res.stats.bossesDefeated}/${spec.bosses} bombs=${res.stats.bombsUsed} deaths=${res.stats.deaths} score=${res.score} ${res.perfect ? 'PERFECT!' : ''}`
+    );
+    if (res.perfect) break;
+  }
+
+  const buildTrace = () => ({
+    schema: TRACE_SCHEMA,
+    mode: spec.mode,
+    seed: best.seed,
+    strategy: best.strategy,
+    totalTicks: best.frames.length,
+    entries: compressDecisionTrace(best.decisions),
+  });
+
+  // Build compressed payload and re-verify from scratch (tighten tolQ=0 if compression shifts any hit)
+  for (const tolQ of [1, 0]) {
+    const events = compressStickTimeline(best.frames, tolQ);
+    const payload = {
+      schema: REPLAY_SCHEMA,
+      mode: spec.mode,
+      startLevel: spec.startLevel,
+      stopAfterLevel: spec.stopAfterLevel,
+      seed: best.seed,
+      strategy: best.strategy,
+      fixedDt: FIXED_DT,
+      totalTicks: best.frames.length,
+      humanProfile: DEFAULT_HUMAN_PROFILE,
+      expected: null,
+      events,
+    };
+    const verified = verifyReplayHeadless(payload);
+    payload.expected = verified.actual;
+    const check = evaluateRunStats(verified.actual, spec, verified.actual.score);
+    if ((check.perfect || tolQ === 0) && verified.audit.ok) {
+      return { payload, trace: buildTrace(), verified, perfect: check.perfect };
+    }
+  }
+  const fallback = buildReplayPayload(spec, best.seed, best.strategy, best.frames, {
+    actual: { score: best.score, shield: best.shield, fsm: best.fsm, ...best.stats },
+  });
+  const verified = verifyReplayHeadless(fallback);
+  fallback.expected = verified.actual;
+  return {
+    payload: fallback,
+    trace: buildTrace(),
+    verified,
+    perfect: evaluateRunStats(verified.actual, spec, verified.actual.score).perfect,
+  };
+}
+
+function runCli() {
+  const onlyIdx = process.argv.indexOf('--only');
+  const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : null;
+  const targets = only ? [TARGET_SPECS[only]].filter(Boolean) : Object.values(TARGET_SPECS);
+  if (targets.length === 0) throw new Error(`Unknown target: ${only}`);
+
+  mkdirSync(REPLAY_DIR, { recursive: true });
+  const summaries = ['# Replays 100 % Humains — Iron Bastion\n'];
+  let allPerfect = true;
+
+  for (const spec of targets) {
+    console.log(`\n=== Solving ${spec.mode} ===`);
+    const { payload, trace, verified, perfect } = solveTarget(spec);
+    const outFile = path.join(REPLAY_DIR, `${spec.mode}.replay.json`);
+    const traceFile = path.join(REPLAY_DIR, `${spec.mode}.trace.json`);
+    writeFileSync(outFile, JSON.stringify(payload));
+    writeFileSync(traceFile, JSON.stringify(trace));
+    summaries.push(formatReplaySummary(payload, verified.audit));
+    if (!perfect || !verified.audit.ok) allPerfect = false;
+    console.log(
+      `-> Saved ${path.relative(ROOT, outFile)} (${payload.events.length} keyframes, ${trace.entries.length} trace spans, audit=${verified.audit.ok ? 'PASS' : 'FAIL'}, perfect=${perfect})`
+    );
+  }
+
+  writeFileSync(path.join(REPLAY_DIR, 'SUMMARY.md'), summaries.join('\n\n') + '\n');
+  if (!allPerfect) {
+    console.error('\nNot all targets reached strict 100% yet — inspect stats above.');
+    process.exitCode = 1;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runCli();
+}

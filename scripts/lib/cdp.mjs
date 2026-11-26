@@ -19,25 +19,59 @@ export function startStaticServer(port) {
   return spawn('python3', ['-m', 'http.server', String(port), '--bind', '127.0.0.1'], { stdio: 'ignore' });
 }
 
-async function fetchCdpTarget(cdpPort) {
+async function fetchCdpTarget(cdpPort, urlMatch) {
   try {
     const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    return pages.find((p) => p.url.includes('index.html')) || null;
+    return pages.find((p) => p.type === 'page' && p.url.includes(urlMatch)) || null;
   } catch {
     return null;
   }
 }
 
-async function findCdpTarget(cdpPort, label, getChromeStatus) {
-  for (let i = 0; i < 100; i++) {
-    if (getChromeStatus().exited) break;
-    await new Promise((r) => setTimeout(r, 200));
-    const target = await fetchCdpTarget(cdpPort);
+/**
+ * Event-driven Chrome DevTools readiness: listens for `DevTools listening on ws://...`
+ * on stderr and fails fast if the browser exits prematurely (zero blind boot sleep).
+ */
+function waitDevToolsPort(chrome, label, stderrChunks, watchdogMs = 60000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
+    const timer = setTimeout(() => {
+      const tail = stderrChunks.join('').trim().slice(-400);
+      done(
+        reject,
+        new Error(`[${label}] Chrome DevTools watchdog (${watchdogMs}ms) exceeded${tail ? ` (${tail})` : ''}`)
+      );
+    }, watchdogMs);
+    chrome.stderr?.on('data', (chunk) => {
+      const text = chunk.toString('utf8');
+      if (stderrChunks.length < 30) stderrChunks.push(text);
+      const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(text);
+      if (match) done(resolve, Number(match[1]));
+    });
+    chrome.once('exit', (code) => {
+      const tail = stderrChunks.join('').trim().slice(-400);
+      done(
+        reject,
+        new Error(`[${label}] Chrome exited before DevTools ready (code=${code})${tail ? ` (${tail})` : ''}`)
+      );
+    });
+  });
+}
+
+async function waitForPageTarget(cdpPort, label, urlMatch, watchdogMs = 15000) {
+  const deadline = Date.now() + watchdogMs;
+  while (Date.now() < deadline) {
+    const target = await fetchCdpTarget(cdpPort, urlMatch);
     if (target) return target;
+    await sleep(50);
   }
-  const { exited, stderr } = getChromeStatus();
-  const detail = stderr ? ` (${stderr})` : '';
-  throw new Error(`[${label}] Cible Chrome CDP introuvable (exited=${exited})${detail}`);
+  throw new Error(`[${label}] CDP page target matching '${urlMatch}' not found on port ${cdpPort}`);
 }
 
 function isRelevantConsoleError(params) {
@@ -46,16 +80,42 @@ function isRelevantConsoleError(params) {
   return params.type === 'error' || txt.includes('WebGL') || txt.includes('THREE');
 }
 
-function createCdpClient(ws) {
+function isIgnoredAssetUrl(url) {
+  return Boolean(url?.endsWith('/favicon.ico'));
+}
+
+function recordCdpError(msg, onConsole, errors) {
+  const { method, params } = msg;
+  if (method === 'Runtime.exceptionThrown') {
+    errors.push('EXCEPTION: ' + JSON.stringify(params.exceptionDetails));
+    return;
+  }
+  if (method === 'Runtime.consoleAPICalled') {
+    if (onConsole) onConsole(params, errors);
+    else if (isRelevantConsoleError(params))
+      errors.push(`${params.type.toUpperCase()}: ${JSON.stringify(params.args)}`);
+    return;
+  }
+  if (method === 'Network.responseReceived') {
+    const resp = params?.response;
+    if (resp && resp.status >= 400 && !isIgnoredAssetUrl(resp.url))
+      errors.push(`HTTP ${resp.status}: ${resp.url}`);
+    return;
+  }
+  if (method === 'Network.loadingFailed' && !params?.canceled) {
+    errors.push(`NET_FAIL: ${params?.errorText || 'unknown'} (${params?.type || ''})`);
+    return;
+  }
+  if (method === 'Log.entryAdded' && params?.entry?.level === 'error' && !isIgnoredAssetUrl(params.entry.url)) {
+    errors.push(`LOG_ERROR: ${params.entry.text} (${params.entry.url || ''})`);
+  }
+}
+
+function createCdpClient(ws, onConsole = null) {
   let id = 1;
   const errors = [];
   ws.addEventListener('message', (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.method === 'Runtime.exceptionThrown') {
-      errors.push('EXCEPTION: ' + JSON.stringify(msg.params.exceptionDetails));
-    } else if (msg.method === 'Runtime.consoleAPICalled' && isRelevantConsoleError(msg.params)) {
-      errors.push(`${msg.params.type.toUpperCase()}: ${JSON.stringify(msg.params.args)}`);
-    }
+    recordCdpError(JSON.parse(ev.data), onConsole, errors);
   });
 
   const call = (method, params = {}) =>
@@ -80,88 +140,146 @@ function createCdpClient(ws) {
   return { call, evalJS, errors };
 }
 
-function cleanupChrome(chrome, userDataDir, ws) {
+function cleanupChrome(chrome, userDataDir, ws, removeUserDataDir = true) {
   try {
     ws?.close();
   } catch {
     // ignore close error
   }
+  const waitExit =
+    !removeUserDataDir && chrome.exitCode === null && !chrome.killed
+      ? new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            try {
+              chrome.kill('SIGKILL');
+            } catch {
+              // ignore kill error
+            }
+            resolve();
+          }, 1500);
+          chrome.once('exit', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        })
+      : Promise.resolve();
   try {
     chrome.kill();
   } catch {
     // ignore kill error
   }
-  try {
-    fs.rmSync(userDataDir, { recursive: true, force: true });
-  } catch {
-    // ignore temp dir cleanup error
+  if (removeUserDataDir) {
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    } catch {
+      // ignore temp dir cleanup error
+    }
   }
+  return waitExit;
+}
+
+function buildChromeArgs(
+  url,
+  viewport,
+  userDataDir,
+  { gpu, headless, fullscreen, appMode, windowClass, extraFlags }
+) {
+  const gpuFlags =
+    gpu === 'vulkan'
+      ? ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan']
+      : ['--use-gl=angle', '--use-angle=swiftshader'];
+  const sandboxFlags = headless ? ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox'] : [];
+  const args = [
+    ...sandboxFlags,
+    '--no-first-run',
+    '--no-default-browser-check',
+    `--user-data-dir=${userDataDir}`,
+    ...gpuFlags,
+    '--enable-webgl',
+    `--window-size=${viewport.width},${viewport.height}`,
+    '--remote-debugging-port=0',
+    ...(fullscreen ? ['--start-fullscreen'] : []),
+    ...(windowClass ? [`--class=${windowClass}`] : []),
+    ...extraFlags,
+    appMode ? `--app=${url}` : url,
+  ];
+  return args;
 }
 
 /**
- * Opens a headless Chromium (SwiftShader WebGL) session over CDP.
+ * Opens a Chromium (SwiftShader or Vulkan WebGL) session over CDP.
+ * Supports both headless CI mode (default) and visible `--app` window mode for OBS capture.
  * `viewport` = { width, height, mobile, touch }.
  */
-export async function openSession(url, label, viewport) {
-  const cdpPort = await getFreePort();
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
-  let exited = false;
+export async function openSession(
+  url,
+  label,
+  viewport,
+  {
+    urlMatch = 'index.html',
+    onConsole = null,
+    gpu = 'swiftshader',
+    headless = true,
+    fullscreen = false,
+    appMode = false,
+    windowClass = null,
+    extraFlags = [],
+    env = null,
+    emulateMetrics = true,
+    userDataDir: sharedUserDataDir = null,
+  } = {}
+) {
+  const ownsUserDataDir = !sharedUserDataDir;
+  const userDataDir = sharedUserDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'iron-bastion-cdp-'));
   const stderrChunks = [];
-  const chrome = spawn(
-    'google-chrome',
-    [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu-sandbox',
-      '--no-first-run',
-      '--no-default-browser-check',
-      `--user-data-dir=${userDataDir}`,
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
-      '--enable-webgl',
-      `--window-size=${viewport.width},${viewport.height}`,
-      `--remote-debugging-port=${cdpPort}`,
-      url,
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'] }
-  );
-  chrome.stderr?.on('data', (chunk) => {
-    if (stderrChunks.length < 20) stderrChunks.push(chunk.toString('utf8'));
+  const chromeArgs = buildChromeArgs(url, viewport, userDataDir, {
+    gpu,
+    headless,
+    fullscreen,
+    appMode,
+    windowClass,
+    extraFlags,
   });
-  chrome.on('exit', () => {
-    exited = true;
+  const chrome = spawn('google-chrome', chromeArgs, {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: env ? { ...process.env, ...env } : process.env,
   });
 
-  const target = await findCdpTarget(cdpPort, label, () => ({
-    exited,
-    stderr: stderrChunks.join('').trim().slice(-400),
-  })).catch((err) => {
-    cleanupChrome(chrome, userDataDir, null);
+  let target;
+  try {
+    const cdpPort = await waitDevToolsPort(chrome, label, stderrChunks);
+    target = await waitForPageTarget(cdpPort, label, urlMatch);
+  } catch (err) {
+    cleanupChrome(chrome, userDataDir, null, ownsUserDataDir);
     throw err;
-  });
+  }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener('open', r));
-  const client = createCdpClient(ws);
+  const client = createCdpClient(ws, onConsole);
 
   await client.call('Runtime.enable');
   await client.call('Page.enable');
-  await client.call('Emulation.setDeviceMetricsOverride', {
-    width: viewport.width,
-    height: viewport.height,
-    deviceScaleFactor: 1,
-    mobile: Boolean(viewport.mobile),
-  });
+  await client.call('Network.enable');
+  await client.call('Log.enable');
+  if (emulateMetrics) {
+    await client.call('Emulation.setDeviceMetricsOverride', {
+      width: viewport.width,
+      height: viewport.height,
+      deviceScaleFactor: 1,
+      mobile: Boolean(viewport.mobile),
+    });
+  }
   if (viewport.touch) {
     await client.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   }
 
-  const close = () => cleanupChrome(chrome, userDataDir, ws);
-  return { ...client, close };
+  const close = () => cleanupChrome(chrome, userDataDir, ws, ownsUserDataDir);
+  return { ...client, close, chrome };
 }
 
 export async function waitForGame(evalJS) {
   let pre = null;
-  for (let i = 0; i < 75; i++) {
+  for (let i = 0; i < 150; i++) {
     pre = await evalJS(`(() => {
       const c = document.querySelector("canvas");
       return {
@@ -169,11 +287,12 @@ export async function waitForGame(evalJS) {
         gameLoaded: typeof window.__IRON_BASTION__ !== "undefined",
         canvasW: c ? c.width : 0,
         canvasH: c ? c.height : 0,
-        startVisible: document.getElementById("start-screen").classList.contains("active")
+        startVisible: document.getElementById("start-screen").classList.contains("active"),
+        attractMode: Boolean(window.__IRON_BASTION__?.state?.attractMode)
       };
     })()`);
     if (pre && pre.ready === 'complete' && pre.gameLoaded && pre.canvasW > 0) break;
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 100));
   }
   return pre;
 }
@@ -187,6 +306,35 @@ export async function captureScreenshot(call, outDir, name) {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Awaits `count` real browser requestAnimationFrame callbacks (deterministic under SwiftShader). */
+export async function waitFrames(call, count = 2) {
+  await call('Runtime.evaluate', {
+    expression: `new Promise((r) => { let c = ${count}; const f = () => (--c <= 0 ? r(true) : requestAnimationFrame(f)); requestAnimationFrame(f); })`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+}
+
+/** Polls a JS expression in the page until truthy or throws on timeout. */
+export async function waitUntil(evalJS, expression, { timeoutMs = 30000, pollMs = 50, label = 'condition' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await evalJS(expression)) return true;
+    await sleep(pollMs);
+  }
+  throw new Error(`Timeout (${timeoutMs}ms) waiting for ${label}`);
+}
+
+/** Waits until simulation clock (`state.simTime`) advances by at least `deltaSec` seconds. */
+export async function waitSimDelta(evalJS, deltaSec, opts = {}) {
+  const t0 = Number((await evalJS('window.__IRON_BASTION__.state.simTime')) || 0);
+  const target = t0 + deltaSec;
+  return waitUntil(evalJS, `window.__IRON_BASTION__.state.simTime >= ${target}`, {
+    label: `simTime +${deltaSec}s`,
+    ...opts,
+  });
+}
 
 /** Multi-touch emulation helper over Input.dispatchTouchEvent (keeps the active touch list). */
 export function createTouchDevice(call) {

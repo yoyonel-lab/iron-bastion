@@ -63,8 +63,16 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uGrainIntensity: { value: settings.grain },
       uChromaticAberration: { value: settings.ca },
       uVignette: { value: 0.18 },
+      uDesaturate: { value: 0 },
       uFastBloom: { value: 0 },
       uTexelSize: { value: new THREE.Vector2(1 / 640, 1 / 360) },
+      // Screen-space barrel-roll spacetime refraction & prism diffraction (0 extra draws / 0 extra FBOs)
+      uRollWarp: { value: new THREE.Vector4(0.5, 0.5, 0.0, 0.0) },
+      uRollWarpMeta: { value: new THREE.Vector4(1.0, 0.0, 16 / 9, 0.0) },
+      // Screen-space wing RCS air-jet refraction & light chromatic diffraction (0 extra draws / 0 extra FBOs)
+      uRcsJet0: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
+      uRcsJet1: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
+      uRcsDir: { value: new THREE.Vector4(0.0, 1.0, 0.0, -1.0) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -80,9 +88,47 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform float uGrainIntensity;
       uniform float uChromaticAberration;
       uniform float uVignette;
+      uniform float uDesaturate;
       uniform float uFastBloom;
       uniform vec2 uTexelSize;
+      uniform vec4 uRollWarp;
+      uniform vec4 uRollWarpMeta;
+      uniform vec4 uRcsJet0;
+      uniform vec4 uRcsJet1;
+      uniform vec4 uRcsDir;
       varying vec2 vUv;
+
+      void evalRcsAirWarp(
+        vec2 uv,
+        vec4 jet,
+        vec2 dir,
+        float aspect,
+        float t,
+        inout vec2 dispAsp,
+        inout vec2 diffAsp,
+        inout float glow
+      ) {
+        if (jet.w <= 0.001) return;
+        vec2 dAsp = vec2((uv.x - jet.x) * aspect, uv.y - jet.y);
+        float R = max(jet.z, 0.015);
+        vec2 perpAxis = vec2(-dir.y, dir.x);
+        float along = dot(dAsp, dir) / R;
+        if (along < -0.18 || along > 1.65) return;
+        float perp = dot(dAsp, perpAxis) / R;
+        float coneW = 0.22 + max(along, 0.0) * 0.54;
+        float lat = abs(perp) / coneW;
+        if (lat > 1.25) return;
+        float env = smoothstep(-0.14, 0.16, along)
+          * smoothstep(1.62, 0.24, along)
+          * smoothstep(1.22, 0.12, lat)
+          * jet.w;
+        float wave = sin(along * 26.0 - t * 56.0 + abs(perp) * 14.0);
+        float wave2 = cos(along * 16.0 - t * 40.0 - perp * 18.0);
+        float pSign = perp >= 0.0 ? 1.0 : -1.0;
+        dispAsp += (dir * (0.0055 + 0.0028 * wave) + perpAxis * (pSign * 0.0042 * (0.58 + 0.42 * wave2))) * env;
+        diffAsp += (dir * 0.0036 + perpAxis * (pSign * 0.0018)) * env;
+        glow += env * (0.52 + 0.48 * wave) * 0.22;
+      }
 
       float hash12(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -127,25 +173,76 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
       void main() {
         vec2 center = vUv - 0.5;
-        vec3 col;
+        vec2 sampleUv = vUv;
+        vec2 prismOff = vec2(0.0);
+        float warpEdgeGlow = 0.0;
+
+        if (uRollWarp.w > 0.001) {
+          float aspect = max(uRollWarpMeta.z, 0.5);
+          vec2 delta = vUv - uRollWarp.xy;
+          vec2 dAsp = vec2(delta.x * aspect, delta.y);
+          float dist = length(dAsp);
+          float R = max(uRollWarp.z, 0.02);
+          float rn = dist / R;
+          if (rn < 1.32) {
+            float rollDir = uRollWarpMeta.x;
+            float flash = uRollWarpMeta.y;
+            float ang = atan(dAsp.y, dAsp.x);
+            // Smooth concentric energy-field lens + subtle swirling ripple along the vortex rim
+            float ringShell = exp(-pow((rn - 0.80) / 0.24, 2.0));
+            float innerLens = smoothstep(1.12, 0.0, rn) * smoothstep(0.12, 0.48, rn);
+            float ripple = sin(rn * 20.0 - uTime * 20.0 + ang * 2.0 * rollDir);
+            vec2 radDir = dist > 0.0001 ? (dAsp / dist) : vec2(0.0);
+            vec2 tanDir = vec2(-radDir.y, radDir.x) * rollDir;
+            float amp = uRollWarp.w * (1.0 + flash * 0.85);
+
+            vec2 dispAsp = (radDir * (0.014 * ringShell * (0.62 + 0.38 * ripple) - 0.007 * innerLens)
+                          + tanDir * (0.011 * ringShell)) * amp;
+            sampleUv = clamp(vUv + vec2(dispAsp.x / aspect, dispAsp.y), 0.0, 1.0);
+
+            // Chromatic prism diffraction (spectral R/G/B separation on the warped shell)
+            vec2 diffAsp = (radDir * 0.0068 + tanDir * 0.0036) * (ringShell + 0.30 * innerLens) * amp * (1.0 + flash * 1.15);
+            prismOff = vec2(diffAsp.x / aspect, diffAsp.y);
+            warpEdgeGlow = ringShell * (0.55 + 0.45 * ripple) * amp;
+          }
+        }
+
+        if (uRcsJet0.w > 0.001 || uRcsJet1.w > 0.001) {
+          float rcsAspect = max(uRollWarpMeta.z, 0.5);
+          vec2 rcsDisp = vec2(0.0);
+          vec2 rcsDiff = vec2(0.0);
+          evalRcsAirWarp(vUv, uRcsJet0, uRcsDir.xy, rcsAspect, uTime, rcsDisp, rcsDiff, warpEdgeGlow);
+          evalRcsAirWarp(vUv, uRcsJet1, uRcsDir.zw, rcsAspect, uTime, rcsDisp, rcsDiff, warpEdgeGlow);
+          sampleUv = clamp(sampleUv + vec2(rcsDisp.x / rcsAspect, rcsDisp.y), 0.0, 1.0);
+          prismOff += vec2(rcsDiff.x / rcsAspect, rcsDiff.y);
+        }
+
+        vec2 caOff = vec2(0.0);
         if (uChromaticAberration > 0.00001) {
           float r2 = dot(center, center) * 2.0;
           vec2 dir = length(center) > 0.0001 ? normalize(center) : vec2(0.0);
-          vec2 caOff = dir * (r2 * uChromaticAberration);
-          float cr = texture2D(tDiffuse, clamp(vUv + caOff, 0.0, 1.0)).r;
-          float cg = texture2D(tDiffuse, vUv).g;
-          float cb = texture2D(tDiffuse, clamp(vUv - caOff, 0.0, 1.0)).b;
+          caOff = dir * (r2 * uChromaticAberration);
+        }
+        vec2 totalSplit = caOff + prismOff;
+        vec3 col;
+        if (dot(totalSplit, totalSplit) > 1e-10) {
+          float cr = texture2D(tDiffuse, clamp(sampleUv + totalSplit, 0.0, 1.0)).r;
+          float cg = texture2D(tDiffuse, sampleUv).g;
+          float cb = texture2D(tDiffuse, clamp(sampleUv - totalSplit, 0.0, 1.0)).b;
           col = vec3(cr, cg, cb);
         } else {
-          col = texture2D(tDiffuse, vUv).rgb;
+          col = texture2D(tDiffuse, sampleUv).rgb;
+        }
+        if (warpEdgeGlow > 0.001) {
+          col += vec3(0.04, 0.11, 0.16) * warpEdgeGlow;
         }
 
         if (uFastBloom > 0.001) {
           vec2 d1 = uTexelSize * 4.0;
-          vec3 glow = max(vec3(0.0), texture2D(tDiffuse, vUv + d1).rgb - 1.05)
-            + max(vec3(0.0), texture2D(tDiffuse, vUv - d1).rgb - 1.05)
-            + max(vec3(0.0), texture2D(tDiffuse, vUv + vec2(d1.x, -d1.y)).rgb - 1.05)
-            + max(vec3(0.0), texture2D(tDiffuse, vUv + vec2(-d1.x, d1.y)).rgb - 1.05);
+          vec3 glow = max(vec3(0.0), texture2D(tDiffuse, sampleUv + d1).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, sampleUv - d1).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, sampleUv + vec2(d1.x, -d1.y)).rgb - 1.05)
+            + max(vec3(0.0), texture2D(tDiffuse, sampleUv + vec2(-d1.x, d1.y)).rgb - 1.05);
           col += glow * (0.38 * uFastBloom);
         }
 
@@ -158,10 +255,14 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         col = mix(coolShadow, warmHigh, smoothstep(0.18, 0.78, lum));
         vec3 sCurve = col * col * (3.0 - 2.0 * col);
         col = mix(col, sCurve, 0.14);
+        if (uDesaturate > 0.001) {
+          float desatLum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(col, vec3(desatLum) * vec3(0.92, 0.95, 1.04), clamp(uDesaturate, 0.0, 1.0));
+        }
 
         float angle = min(length(center) * 0.95, 1.25);
         float cosA = cos(angle);
-        float vig = mix(1.0, cosA * cosA * cosA * cosA, uVignette * 2.2);
+        float vig = mix(1.0, cosA * cosA * cosA * cosA, (uVignette + uDesaturate * 0.24) * 2.2);
         col *= vig;
 
         if (uGrainIntensity > 0.001) {
@@ -180,6 +281,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
   let composer = null;
   let hdrRenderTarget = null;
+  let renderPass = null;
+  let activeCamera = camera;
   let bloomPass = null;
   let bloomOrigSetSize = null;
   let cinematicPass = null;
@@ -251,16 +354,21 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: true,
       samples: parseInt(settings.msaa, 10) || 0,
     });
 
     composer = new EffectComposer(renderer, hdrRenderTarget);
-    if (hdrRenderTarget.samples > 0 && composer.renderTarget2) {
+    if (composer.renderTarget2) {
       composer.renderTarget2.dispose();
+      // 2D post-FX ping-pong target needs neither MSAA nor a 24-bit depth/stencil attachment
       composer.renderTarget2 = new THREE.WebGLRenderTarget(activeInternalW, activeInternalH, {
         type: THREE.HalfFloatType,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
+        depthBuffer: false,
+        stencilBuffer: false,
         samples: 0,
       });
       composer.readBuffer = composer.renderTarget1;
@@ -269,7 +377,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     composer.setPixelRatio(1);
     composer.setSize(activeInternalW, activeInternalH);
 
-    const renderPass = wrapTimedPass(new RenderPass(scene, camera), 'scene');
+    renderPass = wrapTimedPass(new RenderPass(scene, activeCamera), 'scene');
     composer.addPass(renderPass);
 
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
@@ -282,6 +390,16 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       0.32,
       1.08
     );
+    // Strip unused 24-bit depth/stencil renderbuffers from all 11 2D bloom targets before first GPU bind
+    const bloomRts = [
+      rawBloom.renderTargetBright,
+      ...rawBloom.renderTargetsHorizontal,
+      ...rawBloom.renderTargetsVertical,
+    ];
+    for (let i = 0; i < bloomRts.length; i++) {
+      bloomRts[i].depthBuffer = false;
+      bloomRts[i].stencilBuffer = false;
+    }
     bloomOrigSetSize = rawBloom.setSize.bind(rawBloom);
     // Prevent composer.setSize(w, h) from reallocating 11 HalfFloat targets at full resolution before bDiv resize
     rawBloom.setSize = () => {};
@@ -310,6 +428,11 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       if (cinematicPass && !cinematicPass.enabled) gpuTimesMs.grade = null;
       composer.render();
     },
+    setCamera: (nextCam) => {
+      activeCamera = nextCam || camera;
+      if (renderPass) renderPass.camera = activeCamera;
+    },
+    getCamera: () => activeCamera,
     buildComposer,
     resizeRenderer,
     pollGpuQueries,
@@ -317,5 +440,19 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     getBloomPass: () => bloomPass,
     getCinematicPass: () => cinematicPass,
     getInternalSize: () => ({ width: activeInternalW, height: activeInternalH }),
+    getRenderTargets: () => {
+      const list = [
+        { name: 'hdr_main', rt: hdrRenderTarget, role: 'scene_3d', usesStencil: true },
+        { name: 'hdr_pingpong', rt: composer.renderTarget2, role: 'postfx_2d' },
+      ];
+      if (bloomPass.enabled) {
+        list.push({ name: 'bloom_bright', rt: bloomPass.renderTargetBright, role: 'postfx_2d' });
+        for (let i = 0; i < bloomPass.renderTargetsHorizontal.length; i++) {
+          list.push({ name: `bloom_h${i}`, rt: bloomPass.renderTargetsHorizontal[i], role: 'postfx_2d' });
+          list.push({ name: `bloom_v${i}`, rt: bloomPass.renderTargetsVertical[i], role: 'postfx_2d' });
+        }
+      }
+      return list;
+    },
   };
 }

@@ -1,45 +1,55 @@
 import * as THREE from 'three';
 import { clamp, easeInOutCubic, lerp } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
+import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, getStateCaps } from '../core/gameFsm.js';
+import { SHIP_HITBOX } from '../core/hitboxes.js';
+import { BOSS_REVEAL_BRAKE_DUR } from '../core/bossApproach.js';
+import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
 
 const _zAxis = new THREE.Vector3(0, 0, 1);
+const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
-const SEQ_DURATIONS = {
-  bossApproach: 5.5,
-  bossVictory: 4.6,
-  playerDeath: 1.8,
-  missionIntro: 0.55,
-};
+export const SEQ_DURATIONS = Object.freeze({
+  bossApproach: FSM_DURATIONS[GAME_STATE.BOSS_APPROACH] + FSM_DURATIONS[GAME_STATE.BOSS_REVEAL],
+  bossVictory: FSM_DURATIONS[GAME_STATE.BOSS_DEFEATED] + FSM_DURATIONS[GAME_STATE.STAGE_WARP],
+  playerDeath: FSM_DURATIONS[GAME_STATE.DYING_DIVE] + FSM_DURATIONS[GAME_STATE.DYING_DETONATE],
+  missionIntro: FSM_DURATIONS[GAME_STATE.STAGE_INTRO],
+});
 
 /**
- * Pause-safe, zero-allocation narrative beat sequencer driven by fixed physics ticks.
- * Emits PostFX & overlay state changes through the simulation outbox without touching DOM.
+ * Pause-safe, zero-allocation narrative beat & cinematic curve runner driven by `gameFsm`.
+ * All state transitions flow through `fsm.dispatch(...)`; zero parallel state machine flags.
  */
 export function createTransitionDirector({
   state,
   kin,
+  fsm,
   outbox = null,
+  hasNextStage = () => false,
   onBossApproachStart = () => {},
   onBossSpawn = () => {},
   onBossArm = () => {},
   onVictoryCue = () => {},
   onVictorySwap = () => {},
+  onDeathDiveStart = () => {},
+  onDeathSpark = () => {},
+  onDeathDetonate = () => {},
   onDeathEnd = () => {},
   onExposurePulse = () => {},
+  onDesaturate = () => {},
   onFogNear = () => {},
 }) {
-  const flags = {
-    started: false,
-    spawned: false,
-    armed: false,
-    cued: false,
-    swapped: false,
-    deathDone: false,
-  };
+  let victoryCued = false;
+  let deathSparkStep = 0;
 
   function emitExposure(delta) {
     if (outbox) outbox.emit(SIM_EVENT.EXPOSURE_PULSE, delta);
     else onExposurePulse(delta);
+  }
+
+  function emitDesaturate(amount) {
+    if (outbox) outbox.emit(SIM_EVENT.DESATURATE, amount);
+    else onDesaturate(amount);
   }
 
   function emitFogNear(near) {
@@ -55,175 +65,287 @@ export function createTransitionDirector({
     outbox?.emit(SIM_EVENT.SECTOR_BANNER, visible ? 1 : 0, 0, 0, 0, eyebrow, title);
   }
 
-  function resetFlags() {
-    flags.started = false;
-    flags.spawned = false;
-    flags.armed = false;
-    flags.cued = false;
-    flags.swapped = false;
-    flags.deathDone = false;
+  function resetVisuals(clearDesat = true) {
+    state.timeScale = 1;
+    state.bossRevealT = 1;
+    state.bossApproachActive = false;
+    state.warpLinesBoost = 0;
+    emitVeil('#ffffff', 0);
+    emitBanner(false);
+    emitExposure(0);
+    if (clearDesat) emitDesaturate(0);
+    emitFogNear(95);
+    victoryCued = false;
+    deathSparkStep = 0;
+  }
+
+  function initDeathDive() {
+    deathSparkStep = 0;
+    const dir = kin.bank >= 0 ? 1 : -1;
+    kin.shipVel.x = clamp(kin.shipVel.x * 0.4 + dir * 3.8, -9, 9);
+    kin.shipVel.y = Math.min(kin.shipVel.y * 0.2, -2.4);
+    kin.deathRollVel = dir * 1.85;
+    kin.deathYawVel = -dir * 0.45;
+    kin.deathPitchVel = -1.05;
+    emitExposure(0.2);
+  }
+
+  function stepDeathDiveKinematics(t, dt) {
+    state.timeScale = t < 0.35 ? 0.45 : lerp(0.45, 0.82, clamp((t - 0.35) / 1.3, 0, 1));
+    const simDt = dt * state.timeScale;
+    state.worldSpeed = lerp(state.worldSpeed, 14, 1 - Math.exp(-3.0 * dt));
+    kin.shipVel.y -= 20.0 * simDt;
+    kin.shipVel.x *= Math.exp(-0.9 * simDt);
+    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * simDt, -24, 24);
+    kin.shipPos.z -= 14.0 * simDt;
+    const floorY = (state.plateauY || 0) + 0.5;
+    kin.shipPos.y = Math.max(floorY, kin.shipPos.y + kin.shipVel.y * simDt);
+
+    kin.pitch = clamp(kin.pitch + kin.deathPitchVel * simDt, -1.05, 0.35);
+    kin.yaw = clamp(kin.yaw + kin.deathYawVel * simDt, -0.6, 0.6);
+    kin.bank = clamp(kin.bank + kin.deathRollVel * 0.4 * simDt, -1.05, 1.05);
+    kin.rollAngle += kin.deathRollVel * simDt;
+    _euler.set(kin.pitch, kin.yaw, kin.bank, 'YXZ');
+    kin.currAttitudeQuat.setFromEuler(_euler);
+    kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
+
+    if (t >= 0.25) {
+      const sparkStep = Math.floor((t - 0.25) / 0.28) + 1;
+      if (sparkStep > deathSparkStep) {
+        deathSparkStep = sparkStep;
+        onDeathSpark(sparkStep);
+      }
+    }
+    emitExposure(0.2 * (1 - clamp(t / 0.35, 0, 1)));
+    emitDesaturate(clamp(t / 1.65, 0, 1) * 0.28);
+    return kin.shipPos.y <= floorY + 0.05;
+  }
+
+  const ENTER_HOOKS = {
+    [GAME_STATE.STAGE_INTRO]: () => {
+      emitVeil('#050a12', 0.85);
+    },
+    [GAME_STATE.BOSS_APPROACH]: () => {
+      onBossApproachStart();
+    },
+    [GAME_STATE.BOSS_REVEAL]: () => {
+      state.bossRevealT = 0;
+      onBossSpawn();
+    },
+    [GAME_STATE.BOSS_DEFEATED]: () => {
+      victoryCued = false;
+    },
+    [GAME_STATE.STAGE_WARP]: () => {
+      const title = state.level === 3 ? 'SECTOR 03 // GUIANA AMAZON' : 'SECTOR 02 // RED CANYON';
+      emitBanner(true, 'SECTOR CLEARED // WARP ENTRY', title);
+      emitVeil('#ffffff', 1);
+      emitExposure(0.45);
+      state.warpLinesBoost = 1;
+    },
+    [GAME_STATE.DYING_DIVE]: () => {
+      initDeathDive();
+      onDeathDiveStart();
+    },
+    [GAME_STATE.DYING_DETONATE]: () => {
+      state.timeScale = 0.65;
+      onDeathDetonate();
+      emitExposure(0.38);
+      const waterY = state.plateauY || 0;
+      if (
+        outbox &&
+        kin.shipPos.y <= waterY + 2.5 &&
+        isOverWater(
+          kin.shipPos.x,
+          kin.shipPos.z - (state.worldScrollZ || 0),
+          state.level || 1,
+          state.jungleMix || 0
+        )
+      ) {
+        const shipRad = Math.sqrt(SHIP_HITBOX.hx * SHIP_HITBOX.hz);
+        const prof = computeSplashProfile(shipRad, Math.max(Math.abs(kin.shipVel.y), 22), 1.3);
+        outbox.emit(
+          SIM_EVENT.VFX_WATER_SPLASH,
+          kin.shipPos.x,
+          waterY,
+          kin.shipPos.z,
+          prof.width,
+          'arwing',
+          '',
+          '',
+          prof.height,
+          SHIP_HITBOX.hx,
+          SHIP_HITBOX.hz
+        );
+        outbox.emit(
+          SIM_EVENT.AUDIO_WATER_SPLASH,
+          clamp(kin.shipPos.x / 18, -1, 1),
+          6,
+          clamp(prof.width / 2.2, 1.0, 3.0)
+        );
+      }
+    },
+  };
+
+  function handleBossDefeatedExit(to) {
+    state.timeScale = 1;
+    if (to === GAME_STATE.STAGE_WARP || to === GAME_STATE.VICTORY) {
+      if (!victoryCued) {
+        victoryCued = true;
+        onVictoryCue();
+      }
+      onVictorySwap(to);
+      if (to === GAME_STATE.VICTORY) resetVisuals(true);
+    } else {
+      resetVisuals(true);
+    }
+  }
+
+  function handleDyingDetonateExit(to) {
+    state.timeScale = 1;
+    emitExposure(0);
+    if (to === GAME_STATE.GAME_OVER) {
+      emitDesaturate(0.56);
+      onDeathEnd();
+    } else {
+      resetVisuals(true);
+    }
+  }
+
+  const EXIT_HOOKS = {
+    [GAME_STATE.STAGE_INTRO]: () => {
+      emitVeil('#ffffff', 0);
+    },
+    [GAME_STATE.BOSS_APPROACH]: (to) => {
+      if (to !== GAME_STATE.BOSS_REVEAL) resetVisuals(true);
+    },
+    [GAME_STATE.BOSS_REVEAL]: (to) => {
+      state.bossRevealT = 1;
+      emitFogNear(95);
+      emitExposure(0);
+      if (to === GAME_STATE.BOSS_COMBAT) onBossArm();
+      else resetVisuals(true);
+    },
+    [GAME_STATE.BOSS_DEFEATED]: handleBossDefeatedExit,
+    [GAME_STATE.STAGE_WARP]: () => {
+      emitVeil('#ffffff', 0);
+      emitExposure(0);
+      emitBanner(false);
+      state.warpLinesBoost = 0;
+    },
+    [GAME_STATE.DYING_DIVE]: (to) => {
+      if (to !== GAME_STATE.DYING_DETONATE) resetVisuals(true);
+    },
+    [GAME_STATE.DYING_DETONATE]: handleDyingDetonateExit,
+  };
+
+  function onEnterState(to) {
+    ENTER_HOOKS[to]?.();
+  }
+
+  function onExitState(from, to) {
+    EXIT_HOOKS[from]?.(to);
+  }
+
+  function stepStageIntro(t) {
+    const dur = FSM_DURATIONS[GAME_STATE.STAGE_INTRO];
+    emitVeil('#050a12', 0.85 * (1 - easeInOutCubic(clamp(t / dur, 0, 1))));
+    if (t >= dur) fsm.dispatch(GAME_EVENT.INTRO_COMPLETE);
   }
 
   function stepBossApproach(t, dt) {
-    if (!flags.started) {
-      flags.started = true;
-      onBossApproachStart();
-    }
-    if (t < 2.2) {
-      const u = clamp(t / 2.2, 0, 1);
+    const dur = FSM_DURATIONS[GAME_STATE.BOSS_APPROACH];
+    const u = clamp(t / dur, 0, 1);
+    if (!state.bossApproachActive) {
       state.worldSpeed = lerp(state.worldSpeed, 58, 1 - Math.exp(-3.5 * dt));
-      emitFogNear(lerp(95, 64, easeInOutCubic(u)));
-      emitExposure(0.12 * u);
     }
-    if (t >= 2.2 && !flags.spawned) {
-      flags.spawned = true;
-      state.bossRevealT = 0;
-      state.cinematicCam = 'ORBIT_BOSS';
-      onBossSpawn();
-    }
-    if (t >= 2.2 && t < 4.5) {
-      const u = clamp((t - 2.2) / 2.0, 0, 1);
-      state.bossRevealT = u;
-      const fogU = clamp((t - 2.2) / 2.3, 0, 1);
-      emitFogNear(lerp(64, 95, easeInOutCubic(fogU)));
-      emitExposure(0.12 * (1 - fogU));
-    }
-    if (t >= 4.5 && !flags.armed) {
-      flags.armed = true;
-      state.bossRevealT = 1;
-      state.cinematicCam = 'CHASE';
-      emitFogNear(95);
-      emitExposure(0);
-      onBossArm();
-    }
+    emitFogNear(lerp(95, state.bossApproachActive ? 76 : 64, easeInOutCubic(u)));
+    emitExposure(0.12 * u);
+    if (t >= dur) fsm.dispatch(GAME_EVENT.APPROACH_COMPLETE);
   }
 
-  function triggerVictorySwap() {
-    flags.swapped = true;
-    state.timeScale = 1;
-    onVictorySwap();
-    if (state.ended) return;
-    const title = state.level === 3 ? 'SECTOR 03 // GUIANA AMAZON' : 'SECTOR 02 // RED CANYON';
-    emitBanner(true, 'SECTOR CLEARED // WARP ENTRY', title);
-    state.warpLinesBoost = 1;
+  function stepBossReveal(t) {
+    const dur = FSM_DURATIONS[GAME_STATE.BOSS_REVEAL];
+    state.bossRevealT = clamp(t / BOSS_REVEAL_BRAKE_DUR, 0, 1);
+    const fogU = clamp(t / dur, 0, 1);
+    emitFogNear(lerp(state.bossApproachActive ? 76 : 64, 95, easeInOutCubic(fogU)));
+    emitExposure(0.12 * (1 - fogU));
+    if (t >= dur) fsm.dispatch(GAME_EVENT.BOSS_ARMED);
   }
 
-  function stepBossVictory(t) {
+  function stepBossDefeated(t) {
     if (t >= 1.7 && t < 2.3) state.timeScale = lerp(1.0, 0.55, clamp((t - 1.7) / 0.6, 0, 1));
-    if (t >= 2.3 && !flags.cued) {
-      flags.cued = true;
+    if (t >= 2.3 && !victoryCued) {
+      victoryCued = true;
       onVictoryCue();
     }
-    if (t >= 2.3 && t < 2.8) {
+    if (t >= 2.3) {
       const u = clamp((t - 2.3) / 0.5, 0, 1);
       emitVeil('#ffffff', easeInOutCubic(u));
       emitExposure(0.45 * u);
-      return;
     }
-    if (t < 2.8) return;
-    if (!flags.swapped) triggerVictorySwap();
-    const u = clamp((t - 2.8) / 1.8, 0, 1);
-    emitVeil('#ffffff', state.ended ? 0 : 1 - easeInOutCubic(u));
+    if (t >= FSM_DURATIONS[GAME_STATE.BOSS_DEFEATED]) {
+      fsm.dispatch(hasNextStage() ? GAME_EVENT.BOSS_SUNK_NEXT_STAGE : GAME_EVENT.BOSS_SUNK_FINAL);
+    }
+  }
+
+  function stepStageWarp(t) {
+    const dur = FSM_DURATIONS[GAME_STATE.STAGE_WARP];
+    const u = clamp(t / dur, 0, 1);
+    emitVeil('#ffffff', 1 - easeInOutCubic(u));
     emitExposure(0.45 * (1 - u));
-    state.warpLinesBoost = state.ended ? 0 : 1 - u;
+    state.warpLinesBoost = 1 - u;
+    if (t >= dur) fsm.dispatch(GAME_EVENT.WARP_COMPLETE);
   }
 
-  function stepPlayerDeath(t, dt) {
-    if (t < 1.4) {
-      state.timeScale = 0.35;
-      kin.rollAngle += dt * 7.5;
-      kin.currRollQuat.setFromAxisAngle(_zAxis, kin.rollAngle);
-      emitVeil('#050a12', clamp(t / 1.4, 0, 1) * 0.72);
-    }
-    if (t >= 1.4 && !flags.deathDone) {
-      flags.deathDone = true;
-      state.timeScale = 1;
-      onDeathEnd();
-    }
-    if (t >= 1.4) {
-      const u = clamp((t - 1.4) / 0.4, 0, 1);
-      emitVeil('#050a12', 0.72 * (1 - u));
+  function stepDyingDive(t, dt) {
+    const hitFloor = stepDeathDiveKinematics(t, dt);
+    if (t >= FSM_DURATIONS[GAME_STATE.DYING_DIVE] || hitFloor) {
+      fsm.dispatch(GAME_EVENT.DEATH_IMPACT);
     }
   }
 
-  function stepMissionIntro(t) {
-    const u = clamp(t / SEQ_DURATIONS.missionIntro, 0, 1);
-    emitVeil('#050a12', 0.85 * (1 - easeInOutCubic(u)));
+  function stepDyingDetonate(t, dt) {
+    const dur = FSM_DURATIONS[GAME_STATE.DYING_DETONATE];
+    const postU = clamp(t / dur, 0, 1);
+    state.worldSpeed = lerp(state.worldSpeed, 18, 1 - Math.exp(-2.5 * dt));
+    state.timeScale = lerp(0.65, 0.9, postU);
+    emitExposure(0.38 * (1 - easeInOutCubic(postU)));
+    emitDesaturate(lerp(0.28, 0.56, easeInOutCubic(postU)));
+    if (t >= dur) fsm.dispatch(GAME_EVENT.DEATH_COMPLETE);
   }
 
-  function finishCurrent() {
-    const seqId = state.transition.seqId;
-    if (seqId === 'bossApproach') stepBossApproach(SEQ_DURATIONS.bossApproach, 0.016);
-    else if (seqId === 'bossVictory') stepBossVictory(SEQ_DURATIONS.bossVictory, 0.016);
-    else if (seqId === 'playerDeath') stepPlayerDeath(SEQ_DURATIONS.playerDeath, 0.016);
-
-    state.transition.active = false;
-    state.transition.seqId = null;
-    state.transition.t = 0;
-    state.transition.dur = 0;
-    state.cinematicCam = 'CHASE';
-    state.timeScale = 1;
-    state.bossRevealT = 1;
-    state.warpLinesBoost = 0;
-    emitVeil('#ffffff', 0);
-    emitBanner(false);
-    emitExposure(0);
-    emitFogNear(95);
-    resetFlags();
-  }
-
-  function start(seqId) {
-    const dur = SEQ_DURATIONS[seqId];
-    if (!dur) return;
-    if (state.transition.active) finishCurrent();
-    resetFlags();
-    state.transition.active = true;
-    state.transition.seqId = seqId;
-    state.transition.t = 0;
-    state.transition.dur = dur;
-    update(0);
-  }
+  const STEPPERS = {
+    [GAME_STATE.STAGE_INTRO]: stepStageIntro,
+    [GAME_STATE.BOSS_APPROACH]: stepBossApproach,
+    [GAME_STATE.BOSS_REVEAL]: stepBossReveal,
+    [GAME_STATE.BOSS_DEFEATED]: stepBossDefeated,
+    [GAME_STATE.STAGE_WARP]: stepStageWarp,
+    [GAME_STATE.DYING_DIVE]: stepDyingDive,
+    [GAME_STATE.DYING_DETONATE]: stepDyingDetonate,
+  };
 
   function update(dt) {
-    if (!state.transition.active) return;
-    state.transition.t += dt;
-    const t = state.transition.t;
-    const seqId = state.transition.seqId;
-    if (seqId === 'bossApproach') stepBossApproach(t, dt);
-    else if (seqId === 'bossVictory') stepBossVictory(t, dt);
-    else if (seqId === 'playerDeath') stepPlayerDeath(t, dt);
-    else if (seqId === 'missionIntro') stepMissionIntro(t);
-    if (t >= state.transition.dur) finishCurrent();
+    const cur = fsm.getState();
+    const stepper = STEPPERS[cur];
+    if (!stepper) return;
+    stepper(fsm.getStateTime(), dt);
   }
 
-  function cancel() {
-    if (!state.transition.active) {
-      emitVeil('#ffffff', 0);
-      emitBanner(false);
-      return;
+  function skip() {
+    let guard = 0;
+    while (getStateCaps(fsm.getState()).isTransition && guard < 4) {
+      guard++;
+      const ok = fsm.dispatch(GAME_EVENT.SKIP_TRANSITION, { hasNextStage: hasNextStage() });
+      if (!ok) break;
     }
-    state.transition.active = false;
-    state.transition.seqId = null;
-    state.transition.t = 0;
-    state.transition.dur = 0;
-    state.cinematicCam = 'CHASE';
-    state.timeScale = 1;
-    state.bossRevealT = 1;
-    state.warpLinesBoost = 0;
-    emitVeil('#ffffff', 0);
-    emitBanner(false);
-    emitExposure(0);
-    emitFogNear(95);
-    resetFlags();
   }
 
   return {
-    start,
+    onEnterState,
+    onExitState,
     update,
-    skip: () => {
-      if (state.transition.active) finishCurrent();
-    },
-    cancel,
-    isActive: () => state.transition.active,
+    skip,
+    cancel: () => resetVisuals(true),
+    isActive: () => getStateCaps(fsm.getState()).isTransition,
   };
 }

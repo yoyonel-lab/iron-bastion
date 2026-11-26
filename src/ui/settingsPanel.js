@@ -23,16 +23,35 @@ function syncEngineShadows(settings, renderer, sunLight) {
   if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
 }
 
+function syncPrivacyUi(settings) {
+  const elTel = document.getElementById('set-telemetry');
+  const elTelVal = document.getElementById('val-telemetry');
+  const telOn = settings.telemetry !== false;
+  if (elTel) elTel.value = String(telOn);
+  if (elTelVal) elTelVal.textContent = telOn ? 'On' : 'Off';
+}
+
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
 export function initSettingsAndProfiler({
   settings,
   renderer,
   scene,
   reliefSharedScale,
+  oceanUniforms = null,
+  syncAo = null,
+  setAoDebug = null,
+  getAoDebug = () => false,
+  syncStaticShadows = null,
+  setShadowDebug = null,
+  getShadowDebug = () => false,
+  syncWaterReflections = null,
+  setWaterDebug = null,
+  getWaterDebug = () => 0,
   sound,
   postfx,
   sunLight = null,
   onSettingsApplied = () => {},
+  onSettingsOpen = null,
 }) {
   let profilerOpen = false;
   let settingsOpen = false;
@@ -43,10 +62,12 @@ export function initSettingsAndProfiler({
   }
 
   function toggleSettings(force) {
+    const prev = settingsOpen;
     settingsOpen = force !== undefined ? force : !settingsOpen;
     const drawer = document.getElementById('settings-drawer');
     drawer.classList.toggle('open', settingsOpen);
     if (settingsOpen) {
+      if (!prev) onSettingsOpen?.();
       const first = drawer.querySelector?.('.preset-btn, input, select');
       first?.focus?.();
     } else {
@@ -63,6 +84,33 @@ export function initSettingsAndProfiler({
     document.getElementById('val-msaa').textContent = settings.msaa == 0 ? 'Off' : `${settings.msaa}x`;
     document.getElementById('set-pom').value = String(settings.pomMode);
     document.getElementById('val-pom').textContent = settings.pomMode == 0 ? 'Off' : 'On';
+    const aoLabels = ['Off', 'Baked', 'Full'];
+    document.getElementById('set-ao-mode').value = String(settings.aoMode);
+    document.getElementById('val-ao-mode').textContent = aoLabels[settings.aoMode] || 'Full';
+    document.getElementById('set-ao-int').value = settings.aoIntensity;
+    document.getElementById('val-ao-int').textContent = Number(settings.aoIntensity).toFixed(2);
+    const aoDebugOn = Boolean(getAoDebug());
+    document.getElementById('set-ao-debug').value = aoDebugOn ? '1' : '0';
+    document.getElementById('val-ao-debug').textContent = aoDebugOn ? 'Debug' : 'Off';
+    const shLabels = ['Off', 'Fast', 'High'];
+    document.getElementById('set-shadow-mode').value = String(settings.staticShadowMode);
+    document.getElementById('val-shadow-mode').textContent = shLabels[settings.staticShadowMode] || 'High';
+    document.getElementById('set-shadow-str').value = settings.staticShadowStrength;
+    document.getElementById('val-shadow-str').textContent = Number(settings.staticShadowStrength).toFixed(2);
+    const shDebugOn = Boolean(getShadowDebug());
+    document.getElementById('set-shadow-debug').value = shDebugOn ? '1' : '0';
+    document.getElementById('val-shadow-debug').textContent = shDebugOn ? 'Debug' : 'Off';
+    const wrLabels = ['Off', 'Planar 1/2', 'Planar Full'];
+    document.getElementById('set-water-refl').value = String(settings.waterReflectionMode);
+    document.getElementById('val-water-refl').textContent =
+      wrLabels[settings.waterReflectionMode] || 'Planar Full';
+    const wdLabels = ['Off', 'Planar', 'Penetration'];
+    const wdVal = Number(getWaterDebug()) || 0;
+    const wdSel = document.getElementById('set-water-debug');
+    if (wdSel) {
+      wdSel.value = String(wdVal);
+      document.getElementById('val-water-debug').textContent = wdLabels[wdVal] || 'Off';
+    }
     document.getElementById('set-bloom-str').value = settings.bloomStr;
     document.getElementById('val-bloom-str').textContent = Number(settings.bloomStr).toFixed(2);
     document.getElementById('set-bloom-res').value = String(settings.bloomDiv);
@@ -110,6 +158,7 @@ export function initSettingsAndProfiler({
     document.getElementById('val-haptics').textContent = settings.haptics ? 'On' : 'Off';
     document.getElementById('set-autofire').value = String(settings.autoFire);
     document.getElementById('val-autofire').textContent = settings.autoFire ? 'On' : 'Off';
+    syncPrivacyUi(settings);
 
     document.querySelectorAll('.preset-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.preset === settings.preset);
@@ -139,6 +188,13 @@ export function initSettingsAndProfiler({
     const pomEnabled = parseInt(settings.pomMode, 10) !== 0;
     reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
     syncReliefDefines(pomEnabled);
+    syncAo?.(settings);
+    syncStaticShadows?.(settings);
+    syncWaterReflections?.(settings);
+    if (oceanUniforms?.uWaterQuality) {
+      oceanUniforms.uWaterQuality.value =
+        settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
+    }
     syncPostfxUniforms(postfx, settings);
     sound.syncPresetGraph?.();
     sound.applyVolumes();
@@ -206,6 +262,29 @@ export function initSettingsAndProfiler({
   bindSelect('set-dpr-cap', 'dprCap', false, false);
   bindSelect('set-msaa', 'msaa', true, true);
   bindSelect('set-pom', 'pomMode', true, false);
+  bindSelect('set-ao-mode', 'aoMode', true, false);
+  bindSlider('set-ao-int', 'aoIntensity', false);
+  document.getElementById('set-ao-debug').addEventListener('change', (e) => {
+    setAoDebug?.(e.target.value === '1');
+    syncSettingsUI();
+    blurActiveControl();
+  });
+  bindSelect('set-shadow-mode', 'staticShadowMode', true, false);
+  bindSlider('set-shadow-str', 'staticShadowStrength', false);
+  document.getElementById('set-shadow-debug').addEventListener('change', (e) => {
+    setShadowDebug?.(e.target.value === '1');
+    syncSettingsUI();
+    blurActiveControl();
+  });
+  bindSelect('set-water-refl', 'waterReflectionMode', true, false);
+  const elWaterDebug = document.getElementById('set-water-debug');
+  if (elWaterDebug) {
+    elWaterDebug.addEventListener('change', (e) => {
+      setWaterDebug?.(parseInt(e.target.value, 10) || 0);
+      syncSettingsUI();
+      blurActiveControl();
+    });
+  }
   bindSlider('set-bloom-str', 'bloomStr', false);
   bindSelect('set-bloom-res', 'bloomDiv', true, false);
   bindSlider('set-exposure', 'exposure', false);
@@ -228,6 +307,7 @@ export function initSettingsAndProfiler({
   bindToggle('set-touch-hand', 'touchLeftHanded');
   bindToggle('set-haptics', 'haptics');
   bindToggle('set-autofire', 'autoFire');
+  if (document.getElementById('set-telemetry')) bindToggle('set-telemetry', 'telemetry');
 
   syncSettingsUI();
 

@@ -142,10 +142,11 @@ function stepSpiderPounce(e, dt, zSpeed, minY, maxY) {
   const u = (cyc - 0.46) / 0.54;
   const sm = u * u * (3 - 2 * u);
   const hop = Math.sin(u * Math.PI);
+  const jumpScale = e.jumpHeightMul ?? 1;
   e.currPos.x = clamp(xFrom + (xTo - xFrom) * sm, -22.5, 22.5);
-  e.currPos.y = clamp(e.baseY + hop * 5.2, minY, maxY + 2.5);
-  e.animPitch = hop * 0.34;
-  e.spiderLift = hop;
+  e.currPos.y = clamp(e.baseY + hop * 5.2 * jumpScale, minY, maxY + 2.5);
+  e.animPitch = hop * 0.34 * jumpScale;
+  e.spiderLift = hop * jumpScale;
 }
 
 const JUNGLE_PATTERN_STEPS = {

@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { clamp, lerp } from '../core/math.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
+import { applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
-const _boaTarget = new THREE.Vector3();
-const _boaPrev = new THREE.Vector3();
-const _boaMat4 = new THREE.Matrix4();
-const _boaUp = new THREE.Vector3(0, 1, 0);
+export { stepBoaKinematics };
 
 function createBoaSpineCoilPod(domeMat, shared, yOffset) {
   const g = new THREE.Group();
@@ -26,7 +25,7 @@ function createBoaSpineCoilPod(domeMat, shared, yOffset) {
   g.add(dome);
   freezeStaticMatrices(g, [rotor, dome]);
 
-  return { group: g, rotor, dome, alive: true, hp: 130, maxHp: 130 };
+  return { group: g, rotor, dome, alive: true, hp: 105, maxHp: 105 };
 }
 
 function createBoaBarbette(mats, shared, side, yOffset) {
@@ -61,24 +60,25 @@ function createBoaBarbette(mats, shared, side, yOffset) {
   };
 }
 
-function buildBoaSegment(mats, shared, idx, total) {
-  const { boaArmorMat, boaSaddleMat, boaBellyMat } = mats;
+function buildBoaSegmentTransform(idx, total) {
   const u = idx / (total - 1);
   const girth = idx < 2 ? 0.72 + idx * 0.14 : Math.max(0.24, 1.05 * Math.sin((1 - u * 0.88) * Math.PI * 0.62));
+  return { group: new THREE.Group(), girth };
+}
 
-  const seg = new THREE.Group();
-  const armor = new THREE.Mesh(shared.segBodyGeo, boaArmorMat);
-  const saddle = new THREE.Mesh(shared.segSaddleGeo, boaSaddleMat);
-  const belly = new THREE.Mesh(shared.segBellyGeo, boaBellyMat);
-  const conduit = new THREE.Mesh(shared.segConduitGeo, shared.conduitMat);
-  armor.scale.set(girth, girth, 1);
-  saddle.scale.set(girth, girth, 1);
-  belly.scale.set(girth, girth, 1);
-  conduit.scale.set(girth, girth, 1);
-  seg.add(armor, saddle, belly, conduit);
-  freezeStaticMatrices(seg);
-
-  return { group: seg, girth };
+function buildBoaSpineInstances(mats, shared, segCount) {
+  const { boaArmorMat, boaSaddleMat, boaBellyMat } = mats;
+  const specs = [
+    [shared.segBodyGeo, boaArmorMat],
+    [shared.segSaddleGeo, boaSaddleMat],
+    [shared.segBellyGeo, boaBellyMat],
+    [shared.segConduitGeo, shared.conduitMat],
+  ];
+  return specs.map(([geo, mat]) => {
+    const inst = new THREE.InstancedMesh(geo, mat, segCount);
+    inst.frustumCulled = false;
+    return inst;
+  });
 }
 
 function createEyeSocket(x, y, z, shared) {
@@ -176,6 +176,7 @@ function buildBoaHead(mats, shared) {
   );
   freezeStaticMatrices(lowerJaw);
   headGroup.add(lowerJaw);
+  bakeGroupVertexAO(headGroup, { radius: 3.6, strength: 1.5, minAo: 0.28, hemiWeight: 0.38 });
 
   return {
     headGroup,
@@ -243,14 +244,19 @@ function buildBoaBeamAndShared() {
     { z: -1.5, hw: 1.55, topY: -1.25, chineY: -1.55, botY: -1.98, keelFrac: 0.74 },
     { z: 1.5, hw: 1.55, topY: -1.25, chineY: -1.55, botY: -1.98, keelFrac: 0.74 },
   ]);
+  const turretBaseGeo = new THREE.CylinderGeometry(0.85, 1.05, 1.0, 8);
+  const barrelGeo = new THREE.CylinderGeometry(0.2, 0.26, 2.4, 6);
+  // Bake shared segment geometry once with neighbor occlusion + underside darkening
+  bakeAssemblyVertexAO([segBodyGeo, segSaddleGeo, segBellyGeo], { radius: 3.2, strength: 1.5, hemiWeight: 0.44 });
+  bakeAssemblyVertexAO([turretBaseGeo, barrelGeo], { radius: 2.0, strength: 1.35, hemiWeight: 0.35 });
 
   return {
     segBodyGeo,
     segSaddleGeo,
     segBellyGeo,
     segConduitGeo: new THREE.TorusGeometry(1.95, 0.14, 6, 14),
-    conduitMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.85, 0.35) }),
-    eyeMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(5.2, 0.45, 0.25) }),
+    conduitMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.85, 0.35) })),
+    eyeMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(5.2, 0.45, 0.25) })),
     eyeChargeGeo: new THREE.SphereGeometry(0.95, 12, 10),
     eyeChargeMat: new THREE.MeshBasicMaterial({
       color: new THREE.Color(5.8, 1.1, 0.35),
@@ -259,22 +265,24 @@ function buildBoaBeamAndShared() {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
-    fangMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 4.2, 1.2) }),
+    fangMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 4.2, 1.2) })),
     coreGeo: new THREE.OctahedronGeometry(1.3, 1),
-    coreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 5.4, 2.2) }),
+    coreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 5.4, 2.2) })),
     ringGeo: new THREE.TorusGeometry(2.05, 0.22, 8, 20),
-    ringMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 4.2, 1.6) }),
+    ringMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 4.2, 1.6) })),
     outerRingGeo: new THREE.TorusGeometry(2.75, 0.13, 8, 22),
-    outerRingMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(3.6, 2.4, 0.4),
-      transparent: true,
-      opacity: 0.8,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
+    outerRingMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(3.6, 2.4, 0.4),
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    ),
     domeGeo: new THREE.SphereGeometry(2.55, 16, 12),
-    turretBaseGeo: new THREE.CylinderGeometry(0.85, 1.05, 1.0, 8),
-    barrelGeo: new THREE.CylinderGeometry(0.2, 0.26, 2.4, 6),
+    turretBaseGeo,
+    barrelGeo,
     muzzleGeo: new THREE.SphereGeometry(0.55, 8, 8),
     muzzleMat: new THREE.MeshBasicMaterial({
       color: hdrColor(FACTION_ENERGY.bossMuzzle),
@@ -350,95 +358,6 @@ function buildBoaBeamRig(root) {
   };
 }
 
-function resolveStalkPose(b, t, enrage) {
-  const hx = Math.sin(t * (enrage ? 1.05 : 0.78)) * (enrage ? 13.0 : 15.0);
-  const hy = (enrage ? 10.8 : 9.4) + Math.sin(t * (enrage ? 1.75 : 1.44)) * 3.4;
-  const hz = (enrage ? 18.0 : 12.0) + Math.cos(t * 0.95) * 6.5;
-  let jaw = 0.2 + 0.08 * Math.sin(t * 3.1);
-  if (enrage) jaw = 0.68;
-  else if (b.beamState && b.beamState !== 'IDLE') jaw = 0.42;
-  return { tx: hx, ty: hy, tz: hz, jaw, waveAmp: 6.2, pitchSpd: 2.2 };
-}
-
-function resolveSnakePoseTarget(b, t, enrage) {
-  const st = b.atkState || 'STALK';
-  const u = b.atkDur > 0 ? clamp(1 - b.atkTimer / b.atkDur, 0, 1) : 0;
-  if (st === 'WINDUP') {
-    const coilY = 12.2 + Math.sin(u * Math.PI) * 2.2;
-    return { tx: b.strikeAimX * 0.35, ty: coilY, tz: 4.0, jaw: 0.85, waveAmp: 8.5, pitchSpd: 2.8 };
-  }
-  if (st === 'LUNGE') {
-    const thrust = u < 0.45 ? Math.sin((u / 0.45) * Math.PI * 0.5) : 1 - (u - 0.45) / 0.55;
-    const snap = u > 0.36 && u < 0.58 ? 0.1 : 0.78;
-    return {
-      tx: lerp(b.strikeAimX * 0.35, b.strikeAimX, thrust),
-      ty: lerp(11.5, b.strikeAimY, thrust),
-      tz: lerp(4.0, 56.8, thrust),
-      jaw: snap,
-      waveAmp: 3.5,
-      pitchSpd: 3.6,
-    };
-  }
-  if (st === 'CONSTRICT') {
-    const sweep = Math.sin(t * 2.1) * 19.5;
-    const altY = 8.2 + Math.cos(t * 2.7) * 5.2;
-    const closeZ = 52.0 + Math.sin(t * 1.4) * 4.5;
-    return { tx: sweep, ty: altY, tz: closeZ, jaw: 0.45, waveAmp: 12.5, pitchSpd: 3.2 };
-  }
-  return resolveStalkPose(b, t, enrage);
-}
-
-function updateBoaHeadAndJaws(b, t, jawTarget, shipPos, dt) {
-  if (shipPos && b.subPhase !== 'SINKING') {
-    _boaTarget.set(clamp(shipPos.x, -22, 22), clamp(shipPos.y, 2.5, 20), 0);
-    b.root.worldToLocal(_boaTarget);
-    _boaTarget.y -= b.carrierHull.position.y;
-    if (_boaTarget.z > b.headGroup.position.z - 2) {
-      _boaMat4.lookAt(_boaTarget, b.headGroup.position, _boaUp);
-      b.headGroup.quaternion.setFromRotationMatrix(_boaMat4);
-    }
-  } else {
-    b.headGroup.rotation.set(0.08 * Math.sin(t * 2.0), 0, 0);
-  }
-  const jBlend = dt <= 0 ? 1 : 1 - Math.exp(-12 * dt);
-  b.lowerJaw.rotation.x = lerp(b.lowerJaw.rotation.x, jawTarget, jBlend);
-  b.upperJaw.rotation.x = -b.lowerJaw.rotation.x * 0.42;
-}
-
-function updateBoaSpine(b, t, hx, hy, hz, waveAmp, pitchSpd) {
-  _boaPrev.copy(b.headGroup.position);
-  for (let i = 0; i < b.spineSegments.length; i++) {
-    const seg = b.spineSegments[i].group;
-    const lag = (i + 1) * 0.34;
-    const wave = t * pitchSpd - lag * 1.58;
-    const sx = hx * Math.exp(-i * 0.085) + Math.sin(wave) * (waveAmp + i * 0.45);
-    const sy = Math.max(1.8, hy * Math.exp(-i * 0.028) - i * 0.22 + Math.cos(wave * 1.2) * (1.8 + i * 0.12));
-    const sz = hz - 2.6 - i * 2.75 + Math.cos(wave * 0.72) * 0.9;
-    seg.position.set(sx, sy, sz);
-    _boaMat4.lookAt(_boaPrev, seg.position, _boaUp);
-    seg.quaternion.setFromRotationMatrix(_boaMat4);
-    _boaPrev.copy(seg.position);
-  }
-}
-
-/**
- * Updates the Mecha-Boa's 3D sinusoidal serpentine body, animalistic strike/constrict
- * positioning, head tracking, and hinged jaws.
- */
-export function stepBoaKinematics(b, t, shipPos = null, dt = 1 / 60) {
-  if (!b.isSerpentine) return;
-  const enrage = b.subPhase === 'B';
-  const pose = resolveSnakePoseTarget(b, t, enrage);
-  const blend = dt <= 0 ? 1 : 1 - Math.exp(-(b.atkState === 'LUNGE' ? 18 : 6.5) * dt);
-  const hx = lerp(b.headGroup.position.x, pose.tx, blend);
-  const hy = lerp(b.headGroup.position.y, pose.ty, blend);
-  const hz = lerp(b.headGroup.position.z, pose.tz, blend);
-
-  b.headGroup.position.set(hx, hy, hz);
-  updateBoaHeadAndJaws(b, t, pose.jaw, shipPos, dt);
-  updateBoaSpine(b, t, hx, hy, hz, pose.waveAmp, pose.pitchSpd);
-}
-
 /**
  * Level 3 Boss: Giant Articulated Mechanical Amazonian Boa Constrictor ("MECHA-BOA").
  * 16-segment undulating robotic spine, twin eye laser beams, predatory snake bite lunges,
@@ -459,26 +378,30 @@ export function createAmazonBoaBoss(mats) {
 
   const mawCore = buildBoaMawCore(mats, headGroup);
 
-  const domeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.5, 3.8, 1.4),
-    transparent: true,
-    opacity: 0.42,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
+  const domeMat = applyHorizonDissolve(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.5, 3.8, 1.4),
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
 
   const SEG_COUNT = 16;
   const spineSegments = [];
   for (let i = 0; i < SEG_COUNT; i++) {
-    const seg = buildBoaSegment(mats, shared, i, SEG_COUNT);
+    const seg = buildBoaSegmentTransform(i, SEG_COUNT);
     carrierHull.add(seg.group);
     spineSegments.push(seg);
   }
+  const spineInsts = buildBoaSpineInstances(mats, shared, SEG_COUNT);
+  for (let i = 0; i < spineInsts.length; i++) carrierHull.add(spineInsts[i]);
 
   const podSegIndices = [2, 5, 8, 11];
   const shieldGens = podSegIndices.map((si) => {
     const seg = spineSegments[si];
-    const pod = createBoaSpineCoilPod(domeMat, shared, 2.55 * seg.girth + 1.1);
+    const pod = createBoaSpineCoilPod(domeMat, shared, Math.max(3.75, 2.55 * seg.girth + 1.45));
     seg.group.add(pod.group);
     return pod;
   });
@@ -513,6 +436,7 @@ export function createAmazonBoaBoss(mats) {
     eyeChargeOrbs,
     beamChargeOrb: eyeChargeOrbs[0],
     spineSegments,
+    spineInsts,
     shieldGens,
     barbettes,
     finTips,

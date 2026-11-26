@@ -1,17 +1,58 @@
 import * as THREE from 'three';
+import { createFsmState, syncStateFromFsm } from '../core/gameFsm.js';
+import { createShipDamageState } from './shipDamage.js';
+
+/** Pre-allocated flat mission telemetry counters (zero per-tick allocations). */
+export function createRunStats() {
+  return {
+    enemiesSpawned: 0,
+    enemiesKilled: 0,
+    ringsSpawned: 0,
+    ringsCollected: 0,
+    barbettesDestroyed: 0,
+    gensDestroyed: 0,
+    bossesDefeated: 0,
+    bombsUsed: 0,
+    deaths: 0,
+    minShield: 100,
+  };
+}
+
+/** Resets `runStats` in place without allocating a new object. */
+export function resetRunStats(stats) {
+  if (!stats) return;
+  stats.enemiesSpawned = 0;
+  stats.enemiesKilled = 0;
+  stats.ringsSpawned = 0;
+  stats.ringsCollected = 0;
+  stats.barbettesDestroyed = 0;
+  stats.gensDestroyed = 0;
+  stats.bossesDefeated = 0;
+  stats.bombsUsed = 0;
+  stats.deaths = 0;
+  stats.minShield = 100;
+}
 
 /** Mutable mission state and kinematics snapshots (prev/curr for high-Hz alpha lerp). */
 export function createGameState() {
   const state = {
+    fsm: createFsmState(),
+    rng: null,
+    vfxRng: null,
+    attractMode: false,
+    runStats: createRunStats(),
     started: false,
     ended: false,
+    dying: false,
+    shipDestroyed: false,
+    canRetrySector: false,
+    endScreenGuardTimer: 0,
     level: 1,
     biomeMix: 0,
     targetBiomeMix: 0,
     jungleMix: 0,
     targetJungleMix: 0,
     plateauY: 0,
-    levelTransitionTimer: 0,
     phase: 1,
     phaseTimer: 0,
     phase1Duration: 50,
@@ -19,6 +60,7 @@ export function createGameState() {
     simTime: 0,
     worldSpeed: 72,
     worldScrollZ: 0,
+    prevWorldScrollZ: 0,
     score: 0,
     shield: 100,
     boost: 100,
@@ -29,8 +71,10 @@ export function createGameState() {
     mouseY: 0,
     touchX: 0,
     touchY: 0,
+    touchBank: 0,
     padX: 0,
     padY: 0,
+    padBank: 0,
     padBoost: 0,
     padBrake: 0,
     autoFire: false,
@@ -42,22 +86,37 @@ export function createGameState() {
     lockedTarget: null,
     lockedTargetGen: 0,
     rollTimer: 0,
+    rollDuration: 0.42,
     rollDir: 1,
     rollCooldown: 0,
     rollBufferTimer: 0,
     rollBufferDir: 1,
+    bankTapDir: 0,
+    bankTapTimer: 0,
+    rollDeflectFlash: 0,
+    shipDamage: createShipDamageState(),
     wasBoosting: false,
     wasBraking: false,
     damageFlashTimer: 0,
+    reticleHitTimer: 0,
+    reticleHitKind: '',
     trauma: 0,
     traumaTime: 0,
     invulnTimer: 0,
+    phaseInvulnTimer: 0,
+    terrainInvulnTimer: 0,
+    weaponsHold: false,
     waveCursor: 0,
     ringCursor: 0,
     transition: { active: false, seqId: null, t: 0, dur: 0 },
     cinematicCam: 'CHASE',
     timeScale: 1,
     bossRevealT: 1,
+    bossApproachActive: false,
+    bossApproachTargetScrollZ: 0,
+    bossRevealStartScrollZ: 0,
+    bossRevealEntrySpeed: 72,
+    bossRevealScrollRem: 0,
     warpLinesBoost: 0,
     checkpoint: { level: 1, score: 0, weaponTier: 1, bombs: 3 },
     photoTargetIndex: 0,
@@ -66,11 +125,15 @@ export function createGameState() {
     savedCamQuat: new THREE.Quaternion(),
     savedFocal: 20,
   };
+  syncStateFromFsm(state);
 
   const kin = {
     shipPos: new THREE.Vector3(0, 6.5, 0),
     shipPrevPos: new THREE.Vector3(0, 6.5, 0),
     shipVel: new THREE.Vector3(0, 0, 0),
+    shipAccX: 0,
+    shipAccY: 0,
+    speedAcc: 0,
     aimYaw: 0,
     aimPitch: 0,
     pitch: 0,
@@ -79,7 +142,11 @@ export function createGameState() {
     yawVel: 0,
     bank: 0,
     bankVel: 0,
+    bankAcc: 0,
     rollAngle: 0,
+    deathRollVel: 0,
+    deathYawVel: 0,
+    deathPitchVel: 0,
     prevAttitudeQuat: new THREE.Quaternion(),
     currAttitudeQuat: new THREE.Quaternion(),
     prevRollQuat: new THREE.Quaternion(),
@@ -94,6 +161,10 @@ export function createGameState() {
     camPrevQuat: new THREE.Quaternion(),
     camRoll: 0,
     camRollVel: 0,
+    camShake: new THREE.Vector3(),
+    camPrevShake: new THREE.Vector3(),
+    shipJolt: new THREE.Vector3(),
+    shipPrevJolt: new THREE.Vector3(),
     focal: 20,
     focalVel: 0,
   };

@@ -25,7 +25,7 @@ task serve:lan
 
 ## Étape 3 : Exécuter la matrice et archiver les résultats
 
-Dans un second terminal, lancez la campagne automatisée (**5 Presets × Stages auto-découverts × 5 s**) :
+Dans un second terminal, lancez la campagne automatisée (**5 Presets × 6 cuts replay 100 % humains de `10 s`** issus de `replays/sector{1,2,3}.replay.json`, définis dans `BENCHMARK_REPLAY_CUTS` de [src/app/debugApi.js](../../src/app/debugApi.js)) :
 
 ```sh
 task perf:matrix
@@ -34,7 +34,7 @@ task perf:matrix
 Le workflow exécute automatiquement :
 
 1. Ouverture de Brave en mode paysage et appui `#btn-play` (plein écran + déblocage WebAudio).
-2. Activation du mode God et enchaînement des presets `MOBILE` → `ULTRA`.
+2. Enchaînement des presets `MOBILE` → `ULTRA` sur les **6 cuts d'action réelle (`godMode: false`, 0 mort certifiée)** : pilotage actif, barrel rolls, G-Rings, kills ennemis, explosions avec arrachement de pièces, débris, sillages d'eau et combats Boss Tiers 1–3 (`playReplayCut`, avance rapide silencieuse au tick de début et boucle propre en fin de cut).
 3. Collecte FPS, `1 % Low`, CPU (`Sim/Prep/Sub`), draw calls, latence audio, traces Chrome `.trace.json.gz` et sondes thermiques.
 4. Archivage dans `benchmarks/runs/<runId>/`, indexation SQLite (`benchmarks/benchmarks.sqlite`), export vers `benchmarks-history.json` et anonymisation des identifiants réseau.
 5. Nettoyage de l'onglet de test et restauration du téléphone (`rotation`, `localStorage`, `adb forward`).

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
+import { applyHorizonDissolve } from '../graphics/materials.js';
+import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { buildLoftedHull, buildSweptAirfoil, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 
 function createArmPod(domeMat, shared, x, y) {
@@ -69,6 +71,13 @@ export function createCanyonGoliathBoss(mats) {
   carrierHull.position.y = 9.8;
   root.add(carrierHull);
 
+  // Authoring frame faces -Z; rotate 180deg around Y so front jaws, core, domes, and barbettes face player (+Z)
+  const hullRig = new THREE.Group();
+  hullRig.rotation.y = Math.PI;
+  hullRig.matrixAutoUpdate = false;
+  hullRig.updateMatrix();
+  carrierHull.add(hullRig);
+
   // Central armored diamond/octagonal hull
   const coreHullGeo = buildLoftedHull([
     { z: -6.5, hw: 2.2, topY: 2.0, chineY: 0.0, botY: -2.0, deckFrac: 0.72 },
@@ -76,7 +85,7 @@ export function createCanyonGoliathBoss(mats) {
     { z: 5.5, hw: 4.6, topY: 4.2, chineY: 0.0, botY: -4.2, deckFrac: 0.74 },
     { z: 10.5, hw: 1.8, topY: 1.8, chineY: 0.0, botY: -1.8, deckFrac: 0.68 },
   ]);
-  carrierHull.add(new THREE.Mesh(coreHullGeo, canyonBridgeMat));
+  hullRig.add(new THREE.Mesh(coreHullGeo, canyonBridgeMat));
 
   const podCoords = [
     [-9.5, 0],
@@ -116,35 +125,39 @@ export function createCanyonGoliathBoss(mats) {
     const tipOrb = new THREE.Mesh(tipOrbGeo, tipOrbMat);
     tipOrb.position.set(Math.cos(ang) * 13.2, Math.sin(ang) * 13.2, -0.4);
     tipOrb.visible = false;
-    carrierHull.add(tipOrb);
+    hullRig.add(tipOrb);
     return tipOrb;
   });
 
-  carrierHull.add(mergeStaticParts(darkParts, darkDeckMat));
-  carrierHull.add(mergeStaticParts(cliffParts, canyonCliffMat));
-  carrierHull.add(mergeStaticParts(mesaParts, canyonMesaMat));
+  hullRig.add(mergeStaticParts(darkParts, darkDeckMat));
+  hullRig.add(mergeStaticParts(cliffParts, canyonCliffMat));
+  hullRig.add(mergeStaticParts(mesaParts, canyonMesaMat));
 
-  const domeMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(3.8, 0.45, 3.2),
-    transparent: true,
-    opacity: 0.44,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
+  const domeMat = applyHorizonDissolve(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(3.8, 0.45, 3.2),
+      transparent: true,
+      opacity: 0.44,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
 
   const podShared = {
     coreGeo: new THREE.OctahedronGeometry(1.5, 1),
-    coreMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(6.2, 2.2, 5.4) }),
+    coreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(6.2, 2.2, 5.4) })),
     ringGeo: new THREE.TorusGeometry(2.35, 0.26, 8, 22),
-    ringMat: new THREE.MeshBasicMaterial({ color: new THREE.Color(5.0, 0.6, 4.2) }),
+    ringMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(5.0, 0.6, 4.2) })),
     outerRingGeo: new THREE.TorusGeometry(3.15, 0.14, 8, 24),
-    outerRingMat: new THREE.MeshBasicMaterial({
-      color: new THREE.Color(4.2, 0.4, 3.6),
-      transparent: true,
-      opacity: 0.78,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
+    outerRingMat: applyHorizonDissolve(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(4.2, 0.4, 3.6),
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    ),
     domeGeo: new THREE.SphereGeometry(2.85, 18, 14),
     turretBaseGeo: new THREE.CylinderGeometry(0.9, 1.15, 1.1, 8),
     barrelGeo: new THREE.CylinderGeometry(0.22, 0.28, 2.6, 6),
@@ -160,7 +173,7 @@ export function createCanyonGoliathBoss(mats) {
 
   const shieldGens = podCoords.map(([px, py]) => {
     const pod = createArmPod(domeMat, podShared, px, py);
-    carrierHull.add(pod.group);
+    hullRig.add(pod.group);
     return pod;
   });
 
@@ -171,20 +184,20 @@ export function createCanyonGoliathBoss(mats) {
     [5.2, -4.4],
   ].map(([bx, by]) => {
     const b = createBarbetteTurret(mats, podShared, bx, by);
-    carrierHull.add(b.group);
+    hullRig.add(b.group);
     return b;
   });
 
   // Central Crusher Core & sliding armored jaws
   const bridgeCoreGroup = new THREE.Group();
   bridgeCoreGroup.position.set(0, 0, -6.2);
-  carrierHull.add(bridgeCoreGroup);
+  hullRig.add(bridgeCoreGroup);
 
   const shutterGeo = new THREE.BoxGeometry(2.2, 3.6, 1.3);
   const shutterL = new THREE.Mesh(shutterGeo, canyonCliffMat);
-  shutterL.position.set(-1.15, 0, 0);
+  shutterL.position.set(-1.15, 0, -1.75);
   const shutterR = new THREE.Mesh(shutterGeo, canyonCliffMat);
-  shutterR.position.set(1.15, 0, 0);
+  shutterR.position.set(1.15, 0, -1.75);
   bridgeCoreGroup.add(shutterL, shutterR);
 
   const coreSphere = new THREE.Mesh(
@@ -271,17 +284,19 @@ export function createCanyonGoliathBoss(mats) {
   beamGroup.visible = false;
   root.add(beamGroup);
 
-  freezeStaticMatrices(carrierHull, [
+  freezeStaticMatrices(hullRig, [
     ...finTips,
     ...shieldGens.map((s) => s.group),
     ...barbettes.map((b) => b.group),
     bridgeCoreGroup,
   ]);
+  bakeGroupVertexAO(hullRig, { radius: 4.8, strength: 1.5, minAo: 0.28, hemiWeight: 0.36 });
 
   return {
     isAerial: true,
     root,
     carrierHull,
+    hullRig,
     shieldGens,
     barbettes,
     bridgeCoreGroup,

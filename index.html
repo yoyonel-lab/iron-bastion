@@ -12,9 +12,202 @@
     <meta name="theme-color" content="#09121e" />
     <link rel="icon" href="data:," />
     <title>IRON BASTION // Star Fox Rail-Shooter</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/build/three.module.js",
+          "three/addons/": "./vendor/three/examples/jsm/"
+        }
+      }
+    </script>
+    <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/controls/OrbitControls.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/EffectComposer.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/RenderPass.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/ShaderPass.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/Pass.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/MaskPass.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/CopyShader.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/LuminosityHighPassShader.js" />
+    <link rel="modulepreload" href="./src/main.js" />
+    <link rel="modulepreload" href="./src/core/math.js" />
+    <link rel="modulepreload" href="./src/core/waterSurface.js" />
+    <link rel="modulepreload" href="./src/core/shadowPolicy.js" />
+    <link rel="modulepreload" href="./src/core/shadowFrustumObb.js" />
+    <link rel="modulepreload" href="./src/core/hitboxes.js" />
+    <link rel="modulepreload" href="./src/graphics/GraphicEngine.js" />
+    <link rel="modulepreload" href="./src/graphics/environment.js" />
+    <link rel="modulepreload" href="./src/graphics/textures.js" />
+    <link rel="modulepreload" href="./src/graphics/materials.js" />
+    <link rel="modulepreload" href="./src/graphics/postfx.js" />
+    <link rel="modulepreload" href="./src/graphics/staticShadows.js" />
+    <link rel="modulepreload" href="./src/graphics/bossShadows.js" />
+    <link rel="modulepreload" href="./src/graphics/waterVfx.js" />
+    <link rel="modulepreload" href="./src/entities/worldArenas.js" />
+    <link rel="modulepreload" href="./src/entities/ArwingRig.js" />
+    <link rel="modulepreload" href="./src/entities/scenery.js" />
+    <link rel="modulepreload" href="./src/entities/canyonScenery.js" />
+    <link rel="modulepreload" href="./src/entities/jungleScenery.js" />
+    <link rel="modulepreload" href="./src/entities/amazonEnemies.js" />
+    <link rel="modulepreload" href="./src/entities/enemyDebris.js" />
+    <link rel="modulepreload" href="./src/gameplay/physics.js" />
+    <link rel="modulepreload" href="./src/gameplay/combatSystem.js" />
+    <link rel="modulepreload" href="./src/gameplay/enemyDamage.js" />
+    <link rel="modulepreload" href="./src/gameplay/bossSystem.js" />
+    <link rel="modulepreload" href="./src/physics/entityHitboxes.js" />
+    <link rel="modulepreload" href="./src/audio/SoundEngine.js" />
+    <script>
+      window.__THREE_SOURCE__ = './vendor/three/';
+      (function prefetchAttractReplay() {
+        const params = new URLSearchParams(window.location.search);
+        if (!params.get('replay') && params.get('capture') !== '1' && params.get('noattract') !== '1') {
+          window.__CAMPAIGN_REPLAY_PROMISE__ = fetch('replays/campaign.replay.json')
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null);
+        }
+      })();
+    </script>
+    <style>
+      #splash-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background:
+          radial-gradient(circle at 50% 38%, rgba(28, 62, 108, 0.42), rgba(7, 13, 24, 0.96) 72%), #070d18;
+        color: #eaf3ff;
+        font-family:
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        opacity: 1;
+        transition: opacity 0.28s ease;
+      }
+      #splash-screen.instant {
+        transition: none;
+      }
+      #splash-screen.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .splash-card {
+        width: min(360px, calc(100vw - 40px));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        text-align: center;
+      }
+      .splash-emblem {
+        width: 78px;
+        height: 46px;
+        filter: drop-shadow(0 0 14px rgba(87, 230, 255, 0.45));
+      }
+      .splash-eyebrow {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.22em;
+        color: #57e6ff;
+        text-transform: uppercase;
+      }
+      .splash-title {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: #ffffff;
+      }
+      .splash-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(130, 185, 255, 0.14);
+        border: 1px solid rgba(130, 185, 255, 0.24);
+        overflow: hidden;
+      }
+      #splash-bar-fill {
+        width: 100%;
+        height: 100%;
+        transform-origin: left center;
+        transform: scaleX(0.08);
+        background: linear-gradient(90deg, #3c7cff, #57e6ff, #44f59a);
+        transition: transform 0.12s ease-out;
+        will-change: transform;
+      }
+      .splash-meta {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        color: #92abc9;
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
     <link rel="stylesheet" href="styles/main.css" />
   </head>
   <body>
+    <div id="splash-screen" role="status" aria-live="polite">
+      <div class="splash-card">
+        <svg class="splash-emblem" viewBox="0 0 120 68" aria-hidden="true">
+          <polygon
+            points="4,40 24,25 32,37 17,48"
+            fill="rgba(87,230,255,0.22)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="25,24 44,21 44,44 33,38"
+            fill="rgba(87,230,255,0.26)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="45,14 53,16 52,55 45,51"
+            fill="rgba(60,124,255,0.38)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="60,4 66,22 65,58 60,64 55,58 54,22"
+            fill="rgba(234,243,255,0.3)"
+            stroke="#eaf3ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="75,14 67,16 68,55 75,51"
+            fill="rgba(60,124,255,0.38)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="95,24 76,21 76,44 87,38"
+            fill="rgba(87,230,255,0.26)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+          <polygon
+            points="116,40 96,25 88,37 103,48"
+            fill="rgba(87,230,255,0.22)"
+            stroke="#57e6ff"
+            stroke-width="1.6"
+          />
+        </svg>
+        <div class="splash-eyebrow">CORNERIA DEFENSE FORCE</div>
+        <h2 class="splash-title">IRON BASTION</h2>
+        <div class="splash-track"><div id="splash-bar-fill"></div></div>
+        <div class="splash-meta">
+          <span id="splash-status">Loading flight modules…</span>
+          <span id="splash-pct">8%</span>
+        </div>
+      </div>
+    </div>
     <div id="damage-vignette"></div>
     <div id="transition-veil"></div>
     <div id="sector-banner" class="glass-panel">
@@ -36,12 +229,33 @@
         </div>
         <div class="bar-track"><div id="boost-bar" class="bar-fill"></div></div>
 
+        <div id="airframe-hud" class="airframe-row" aria-label="Arwing Airframe Integrity">
+          <svg id="airframe-svg" viewBox="0 0 120 68" aria-hidden="true">
+            <polygon id="af-wing_tip_l" class="af-part af-intact" points="4,40 24,25 32,37 17,48" />
+            <polygon id="af-wing_inner_l" class="af-part af-intact" points="25,24 44,21 44,44 33,38" />
+            <polygon id="af-gdiff_l" class="af-part af-intact" points="45,14 53,16 52,55 45,51" />
+            <polygon id="af-core" class="af-part af-intact" points="60,4 66,22 65,58 60,64 55,58 54,22" />
+            <polygon id="af-gdiff_r" class="af-part af-intact" points="75,14 67,16 68,55 75,51" />
+            <polygon id="af-wing_inner_r" class="af-part af-intact" points="95,24 76,21 76,44 87,38" />
+            <polygon id="af-wing_tip_r" class="af-part af-intact" points="116,40 96,25 88,37 103,48" />
+          </svg>
+          <div class="airframe-meta">
+            <div class="stat-row">
+              <span>AIRFRAME</span>
+              <strong id="airframe-pct">100%</strong>
+            </div>
+            <span class="pill af-ok" id="airframe-status">NOMINAL</span>
+          </div>
+        </div>
+
         <div class="hud-pills">
           <span class="pill" id="weapon-tier">SINGLE</span>
           <span class="pill amber" id="bombs-pill">BOMBS: 3</span>
           <span class="pill mode" id="input-mode-pill" title="Press M to toggle">MODE: KEYBOARD</span>
           <span class="pill mode" id="bgm-pill" title="Press N to toggle music">BGM: ON</span>
           <span class="pill mode" id="sfx-pill" title="Press V to toggle SFX">SFX: ON</span>
+          <span class="pill amber" id="st4d-debug-pill" style="display: none">ST4D DEBUG: ON (F4)</span>
+          <span class="pill" id="analysis-pill" style="display: none">ANALYSIS: ON (F5)</span>
         </div>
       </div>
 
@@ -73,6 +287,17 @@
           <button id="btn-settings" class="icon-btn" tabindex="-1" title="Settings (F3)">&#9881;</button>
           <button id="btn-profiler" class="icon-btn" tabindex="-1" title="Hardware Profiler (F2)">
             &#128202;
+          </button>
+          <button id="btn-st4d-debug" class="icon-btn" tabindex="-1" title="ST4D 3D Debug Overlay (F4)">
+            &#9635;
+          </button>
+          <button
+            id="btn-analysis"
+            class="icon-btn"
+            tabindex="-1"
+            title="SF6 Input &amp; Bot Decision Overlay (F5)"
+          >
+            &#9673;
           </button>
         </div>
 
@@ -106,6 +331,102 @@
       </div>
     </div>
 
+    <div id="analysis-overlay" style="display: none" aria-hidden="true">
+      <canvas id="analysis-canvas"></canvas>
+      <div id="analysis-graph-panel" class="glass-panel">
+        <div class="an-header">
+          <span class="an-title">PILOT PIPELINE 60Hz (F5)</span>
+          <span id="an-fsm-pill" class="an-badge">FSM: TITLE</span>
+        </div>
+        <svg id="analysis-graph-svg" viewBox="0 0 340 192" aria-hidden="true">
+          <text class="an-lbl" x="32" y="10" text-anchor="middle">DISPATCH</text>
+          <text class="an-lbl" x="111" y="10" text-anchor="middle">1. CIBLE</text>
+          <text class="an-lbl" x="203" y="10" text-anchor="middle">2. MODS</text>
+          <text class="an-lbl" x="300" y="10" text-anchor="middle">3. MOTEUR</text>
+          <path
+            class="an-edge"
+            d="M60,27 H252 V39 H264 M60,51 H252 V39 M60,95 H71 M71,76 V114 M71,76 H82 M71,95 H82 M71,114 H82 M140,76 H153 M140,95 H153 M140,114 H153 M153,76 V114 M153,83 H166 M153,107 H166 M60,159 H71 M71,140 V178 M71,140 H82 M71,159 H82 M71,178 H82 M140,140 H153 M140,159 H153 M140,178 H153 M153,140 V178 M153,140 H166 M153,159 H166 M153,178 H166 M240,83 H252 M240,107 H252 M240,140 H252 M240,159 H252 M240,178 H252 M252,83 V178 M252,107 H264 M300,118 V144"
+          />
+          <g id="an-node-human" class="an-node">
+            <rect x="4" y="18" width="56" height="18" rx="4" />
+            <text x="32" y="30">HUMAN</text>
+          </g>
+          <g id="an-node-trans" class="an-node">
+            <rect x="4" y="42" width="56" height="18" rx="4" />
+            <text x="32" y="54">TRANS</text>
+          </g>
+          <g id="an-stage-corridor" class="an-node">
+            <rect x="4" y="84" width="56" height="22" rx="4" />
+            <text x="32" y="98">COULOIR</text>
+          </g>
+          <g id="an-stage-boss" class="an-node">
+            <rect x="4" y="148" width="56" height="22" rx="4" />
+            <text x="32" y="162">BOSS</text>
+          </g>
+          <g id="an-node-ring" class="an-node">
+            <rect x="82" y="68" width="58" height="16" rx="4" />
+            <text x="111" y="79">RING</text>
+          </g>
+          <g id="an-node-enemy" class="an-node">
+            <rect x="82" y="87" width="58" height="16" rx="4" />
+            <text x="111" y="98">ENEMY</text>
+          </g>
+          <g id="an-node-cruise" class="an-node">
+            <rect x="82" y="106" width="58" height="16" rx="4" />
+            <text x="111" y="117">CRUISE</text>
+          </g>
+          <g id="an-node-barb" class="an-node">
+            <rect x="82" y="132" width="58" height="16" rx="4" />
+            <text x="111" y="143">BARB</text>
+          </g>
+          <g id="an-node-gen" class="an-node">
+            <rect x="82" y="151" width="58" height="16" rx="4" />
+            <text x="111" y="162">GEN</text>
+          </g>
+          <g id="an-node-core" class="an-node">
+            <rect x="82" y="170" width="58" height="16" rx="4" />
+            <text x="111" y="181">CORE</text>
+          </g>
+          <g id="an-mod-avoid" class="an-node">
+            <rect x="166" y="75" width="74" height="16" rx="4" />
+            <text x="203" y="86">AVOID OBS</text>
+          </g>
+          <g id="an-mod-roll" class="an-node">
+            <rect x="166" y="99" width="74" height="16" rx="4" />
+            <text x="203" y="110">ROLL BOLT</text>
+          </g>
+          <g id="an-mod-vantage" class="an-node">
+            <rect x="166" y="132" width="74" height="16" rx="4" />
+            <text x="203" y="143">VANTAGE</text>
+          </g>
+          <g id="an-mod-dodge" class="an-node">
+            <rect x="166" y="151" width="74" height="16" rx="4" />
+            <text x="203" y="162">DODGE</text>
+          </g>
+          <g id="an-mod-guard" class="an-node">
+            <rect x="166" y="170" width="74" height="16" rx="4" />
+            <text x="203" y="181">GUARD CORE</text>
+          </g>
+          <g id="an-stage-direct" class="an-node">
+            <rect x="264" y="30" width="72" height="18" rx="4" />
+            <text x="300" y="42">DIRECT OUT</text>
+          </g>
+          <g id="an-stage-pd" class="an-node">
+            <rect x="264" y="96" width="72" height="22" rx="4" />
+            <text x="300" y="110">3. PD STICK</text>
+          </g>
+          <g id="an-mod-motor" class="an-node">
+            <rect x="264" y="144" width="72" height="22" rx="4" />
+            <text x="300" y="158">4. MOTOR</text>
+          </g>
+        </svg>
+        <div class="an-footer">
+          <div id="an-target-pill" class="an-meta">PILOT: HUMAN LIVE</div>
+          <div id="an-reason-pill" class="an-reason">LIVE INPUT</div>
+        </div>
+      </div>
+    </div>
+
     <!-- Touch controls: shown only in body.touch-mode while the HUD is visible (sibling of #hud) -->
     <div id="touch-controls" aria-hidden="true">
       <div id="touch-steer-zone" class="touch-zone flight-ui">
@@ -134,7 +455,7 @@
       </div>
     </div>
 
-    <div id="start-screen" class="overlay active">
+    <div id="start-screen" class="overlay">
       <div class="card glass-panel">
         <div class="eyebrow">CORNERIA DEFENSE FORCE // OPERATION IRON BASTION</div>
         <h1>ARWING MK-IV<br />IRON BASTION</h1>
@@ -151,8 +472,8 @@
             <span>Auto-Fire / Homing</span><span class="kbd">LMB,J,F / K,G,Hold RMB</span>
           </div>
           <div class="ctrl-item">
-            <span>Barrel Roll Deflect</span
-            ><span class="kbd" id="ctrl-roll-kbd">Q / E (QWERTY) &middot; A / E (AZERTY)</span>
+            <span>Wing Bank / Barrel Roll</span
+            ><span class="kbd" id="ctrl-roll-kbd">Q / E (QWERTY) &middot; A / E (AZERTY) [Hold / 2&times;]</span>
           </div>
           <div class="ctrl-item"><span>Boost / Air Brake</span><span class="kbd">SPACE / C</span></div>
           <div class="ctrl-item"><span>Nova Bomb</span><span class="kbd">B,L / Tap RMB</span></div>
@@ -197,7 +518,9 @@
       <div class="prof-row"><span>Resolution</span><b id="prof-res">1280&times;720</b></div>
       <div class="prof-row"><span>Draw Calls / Tris</span><b id="prof-draw">0 / 0</b></div>
       <div class="prof-row"><span>GPU Geo / Tex</span><b id="prof-mem">0 geo / 0 tex</b></div>
+      <div class="prof-row"><span>GPU VRAM Est.</span><b id="prof-vram">--</b></div>
       <div class="prof-row"><span>Arena Active</span><b id="prof-arena">P:0 E:0 F:0</b></div>
+      <div class="prof-row"><span>FSM State</span><b id="prof-fsm">TITLE</b></div>
       <div class="prof-sub">CPU Breakdown</div>
       <div class="prof-row"><span>Sim60Hz</span><b id="prof-cpu-sim">0.00 ms</b></div>
       <div class="prof-row"><span>ScenePrep</span><b id="prof-cpu-prep">0.00 ms</b></div>
@@ -206,6 +529,14 @@
       <div class="prof-row"><span>GPU Scene</span><b id="prof-gpu-scene">--</b></div>
       <div class="prof-row"><span>GPU Bloom</span><b id="prof-gpu-bloom">--</b></div>
       <div class="prof-row"><span>GPU Grade+Grain</span><b id="prof-gpu-grade">--</b></div>
+      <div class="prof-sub">Shadow Passes (Static + Boss)</div>
+      <div class="prof-row"><span>Frame DC / Tris / Obj</span><b id="prof-sh-frame">0 / 0 / 0</b></div>
+      <div class="prof-row"><span>Last Static Bake</span><b id="prof-sh-bake">--</b></div>
+      <div class="prof-row"><span>Shadow Map / PCF</span><b id="prof-sh-cfg">--</b></div>
+      <div class="prof-row"><span>Shadow VRAM / CPU</span><b id="prof-sh-vram">--</b></div>
+      <div class="prof-sub">Water Passes (Planar + Penetration)</div>
+      <div class="prof-row"><span>Planar Refl (DC/CPU/RT)</span><b id="prof-w-refl">--</b></div>
+      <div class="prof-row"><span>Penetration (Sub/Rip/Wing)</span><b id="prof-w-pen">--</b></div>
       <div class="prof-sub">Audio Engine (WebAudio)</div>
       <div class="prof-row"><span>State / SampleRate</span><b id="prof-aud-state">--</b></div>
       <div class="prof-row"><span>Output Latency</span><b id="prof-aud-lat">--</b></div>
@@ -253,6 +584,60 @@
         <select id="set-pom" tabindex="-1">
           <option value="0">Off (Normals)</option>
           <option value="1" selected>6+1 Steep Relief (Default)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Ambient Occlusion</span><span id="val-ao-mode">Full</span></div>
+        <select id="set-ao-mode" tabindex="-1">
+          <option value="0">Off</option>
+          <option value="1">Baked (Material + Vertex)</option>
+          <option value="2" selected>Full (Baked + Contact)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>AO Intensity</span><span id="val-ao-int">1.00</span></div>
+        <input id="set-ao-int" type="range" min="0" max="1.50" step="0.05" value="1.00" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>AO Debug View</span><span id="val-ao-debug">Off</span></div>
+        <select id="set-ao-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">AO Buffer (Grayscale)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Static Shadows</span><span id="val-shadow-mode">High</span></div>
+        <select id="set-shadow-mode" tabindex="-1">
+          <option value="0">Off</option>
+          <option value="1">Fast (512x1024 1-tap)</option>
+          <option value="2" selected>High (PCF 4-taps)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Shadow Strength</span><span id="val-shadow-str">0.72</span></div>
+        <input id="set-shadow-str" type="range" min="0" max="1.00" step="0.05" value="0.72" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Shadow Debug View</span><span id="val-shadow-debug">Off</span></div>
+        <select id="set-shadow-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">Shadow Mask (Grayscale)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Water Reflections</span><span id="val-water-refl">Planar Full</span></div>
+        <select id="set-water-refl" tabindex="-1">
+          <option value="0">Off (IBL + SSS)</option>
+          <option value="1">Planar 1/2-Rate (Balanced)</option>
+          <option value="2" selected>Planar Full (High / Ultra)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Water Debug View</span><span id="val-water-debug">Off</span></div>
+        <select id="set-water-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">Planar Reflection Buffer</option>
+          <option value="2">Penetration &amp; Ripples</option>
         </select>
       </div>
       <div class="set-sec">Post-Processing &amp; Color</div>
@@ -375,6 +760,14 @@
           <option value="false">Off</option>
         </select>
       </div>
+      <div class="set-sec">Privacy</div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Anonymous Perf Telemetry</span><span id="val-telemetry">On</span></div>
+        <select id="set-telemetry" tabindex="-1">
+          <option value="true" selected>On (FPS &amp; GPU only, no cookies)</option>
+          <option value="false">Off</option>
+        </select>
+      </div>
     </div>
 
     <div id="end-screen" class="overlay">
@@ -389,30 +782,6 @@
       </div>
     </div>
 
-    <script>
-      (async function bootIronBastion() {
-        let base = './vendor/three/';
-        try {
-          const res = await fetch(base + 'build/three.module.js', { method: 'HEAD', cache: 'no-store' });
-          if (!res.ok) throw new Error('local vendor unavailable');
-        } catch (_) {
-          base = 'https://cdn.jsdelivr.net/npm/three@0.170.0/';
-        }
-        window.__THREE_SOURCE__ = base;
-        const im = document.createElement('script');
-        im.type = 'importmap';
-        im.textContent = JSON.stringify({
-          imports: {
-            three: base + 'build/three.module.js',
-            'three/addons/': base + 'examples/jsm/',
-          },
-        });
-        document.head.appendChild(im);
-        const mod = document.createElement('script');
-        mod.type = 'module';
-        mod.src = 'src/main.js';
-        document.body.appendChild(mod);
-      })();
-    </script>
+    <script type="module" src="src/main.js"></script>
   </body>
 </html>

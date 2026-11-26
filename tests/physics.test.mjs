@@ -66,6 +66,7 @@ function makeHaptics() {
 test('touch stick steers the ship and autoFire shoots without fireHeld', () => {
   const { sim, state, kin, arenas } = makeDeps();
   sim.startMission(false);
+  sim.skipTransition();
   state.touchX = 1;
   state.touchY = 1;
   state.autoFire = true;
@@ -91,9 +92,11 @@ test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
   const haptics = makeHaptics();
   const { sim, flush, state, kin, arenas } = makeDeps(haptics);
   sim.startMission(false);
+  sim.skipTransition();
   flush();
 
   state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
   state.rollTimer = 0;
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
@@ -123,7 +126,9 @@ test('haptics fire on damage, Nova Bomb, big explosion and homing lock', () => {
 test('damage vignette fades even when the hit ends the mission', () => {
   const { sim, flush, state, kin, arenas } = makeDeps();
   sim.startMission(false);
+  sim.skipTransition();
   flush();
+  state.phaseInvulnTimer = 0;
   state.shield = 5;
   const e = arenas.acquireEnemy('xfoil');
   e.currPos.copy(kin.shipPos);
@@ -190,6 +195,7 @@ test('Phase 1 wave director, homing missile, barrel roll deflect, and rig collis
   kin.shipPos.set(0, rig.mesh.userData.deckY + 0.2, 0);
   state.shield = 10;
   state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
   sim.stepPhysics(FIXED_DT);
   assert.equal(state.ended, true);
 });
@@ -227,8 +233,9 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   const { sim, state, kin, arenas, boss, canyonBoss } = makeDeps();
   sim.startMission(false);
 
-  // Partial laser hit on frigate (hp > 0) + kill
+  // Partial laser hit on frigate hull (hp > 0) + kill
   const f = arenas.acquireEnemy('frigate');
+  f.pattern = 'hover_turret';
   f.currPos.set(0, 6.5, -25);
   f.baseX = 0;
   f.baseY = 6.5;
@@ -237,6 +244,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   p.fromPlayer = true;
   p.damage = 12;
   p.life = 1;
+  p.prevPos.copy(f.currPos);
   p.currPos.copy(f.currPos);
   p.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -261,6 +269,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   pGen.fromPlayer = true;
   pGen.damage = 12;
   pGen.life = 1;
+  pGen.prevPos.copy(gPos);
   pGen.currPos.copy(gPos);
   pGen.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -273,6 +282,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   pBar.fromPlayer = true;
   pBar.damage = 15;
   pBar.life = 1;
+  pBar.prevPos.copy(bPos);
   pBar.currPos.copy(bPos);
   pBar.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -287,6 +297,7 @@ test('collisions & bossSystem handle partial enemy hits, shield gens, barbettes,
   pCore.fromPlayer = true;
   pCore.damage = 15;
   pCore.life = 1;
+  pCore.prevPos.copy(cPos);
   pCore.currPos.copy(cPos);
   pCore.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -308,6 +319,7 @@ test('C4: hit-flash pulse and barbette muzzle-ramp telegraph activate cleanly', 
   sim.startMission(false);
 
   const f = arenas.acquireEnemy('frigate');
+  f.pattern = 'hover_turret';
   f.currPos.set(0, 6.5, -25);
   f.baseX = 0;
   f.baseY = 6.5;
@@ -316,6 +328,7 @@ test('C4: hit-flash pulse and barbette muzzle-ramp telegraph activate cleanly', 
   p.fromPlayer = true;
   p.damage = 12;
   p.life = 1;
+  p.prevPos.copy(f.currPos);
   p.currPos.copy(f.currPos);
   p.vel.set(0, 0, 0);
   sim.stepPhysics(FIXED_DT);
@@ -363,4 +376,60 @@ test('C5: roll input buffer executes upon cooldown expiry and analog padBoost mo
   sim.stepPhysics(0.25);
   assert.ok(state.worldSpeed > 78 && state.worldSpeed < 105);
   void rolls;
+});
+
+test('wing banking tilts ship to ~81 deg, boosts same-dir turn, and Barrel Roll deflects bolts but not boss_beam', () => {
+  const { sim, state, kin, keys, arenas, canyonBoss } = makeDeps();
+  sim.startMission(false);
+  state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
+
+  // Hold KeyQ -> banks left (~+1.42 rad) without rolling
+  keys.add('KeyQ');
+  for (let i = 0; i < 30; i++) sim.stepPhysics(FIXED_DT);
+  assert.equal(state.rollTimer, 0);
+  assert.ok(kin.bank > 1.25, `expected left bank > 1.25 rad, got ${kin.bank}`);
+
+  // Same-direction KeyA + KeyQ turns faster than KeyA alone
+  keys.add('KeyA');
+  for (let i = 0; i < 15; i++) sim.stepPhysics(FIXED_DT);
+  const bankedVx = Math.abs(kin.shipVel.x);
+  keys.clear();
+  for (let i = 0; i < 60; i++) sim.stepPhysics(FIXED_DT);
+  keys.add('KeyA');
+  for (let i = 0; i < 15; i++) sim.stepPhysics(FIXED_DT);
+  const normalVx = Math.abs(kin.shipVel.x);
+  keys.clear();
+  assert.ok(bankedVx > normalVx * 1.15, `expected bankedVx (${bankedVx}) > normalVx (${normalVx}) * 1.15`);
+
+  // Barrel roll deflects incoming enemy projectile with deflectFlash + ricochet
+  state.shield = 100;
+  state.rollTimer = 0.3;
+  state.rollDir = 1;
+  const p = arenas.projectilePool.acquire();
+  p.currPos.set(kin.shipPos.x, kin.shipPos.y, kin.shipPos.z - 0.5);
+  p.prevPos.set(kin.shipPos.x, kin.shipPos.y, kin.shipPos.z - 3.0);
+  p.vel.set(0, 0, 120);
+  p.fromPlayer = false;
+  p.isRicochet = false;
+  p.fromBoss = false;
+  p.damage = 11;
+  p.life = 2.0;
+  sim.stepPhysics(FIXED_DT);
+  assert.equal(state.shield, 100);
+  assert.ok(state.rollDeflectFlash > 0);
+
+  // Heavy boss_beam (Canyon Goliath) is NOT deflected by Barrel Roll (Star Fox faithful)
+  sim.enterPhase2Boss(2);
+  state.invulnTimer = 0;
+  state.phaseInvulnTimer = 0;
+  state.shield = 100;
+  state.rollTimer = 0.3;
+  canyonBoss.beamState = 'FIRE';
+  canyonBoss.beamTimer = 0.9;
+  canyonBoss.beamHitCooldown = 0;
+  canyonBoss.beamTarget.copy(kin.shipPos);
+  canyonBoss.root.updateMatrixWorld(true);
+  sim.stepPhysics(FIXED_DT);
+  assert.ok(state.shield < 100, `expected boss_beam to damage player during barrel roll, shield=${state.shield}`);
 });

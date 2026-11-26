@@ -1,8 +1,17 @@
 # IRON BASTION — Star Fox Inspired 3D Rail-Shooter
 
-Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (sans bundler), boucle découplée physique `60Hz` + rendu haute fréquence débloqué, post-processing fusionné `AgX + CinematicLens`, synthèse **Web Audio API** 100 % procédurale et contrôles multi-plateformes (Clavier/Souris, Tactile mobile, Manette Gamepad).
+Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (sans bundler), architecture **3 moteurs découplés** (`PhysicsEngine` déterministe `60 Hz` sans Three.js, `GraphicEngine` WebGL2 haute fréquence débloqué, `AudioEngine` Web Audio 100 % procédural) pilotée par une **FSM SSOT** (13 états) et contrôles multi-plateformes (Clavier/Souris, Tactile multi-touch mobile, Manette Gamepad + rumble).
 
 > Toutes les opérations du projet passent par [Taskfile.yml](Taskfile.yml) (`task <cible>`).
+
+---
+
+## Points clés techniques
+
+- **Rendu WebGL2 & Post-FX** : pipeline fusionné `AgX + CinematicLens`, **Ambient Occlusion PBR 3 couches** (ORMH + vertex baker + contact), **ombres statiques périodiques 355 m** + *Light Frustum OBB* + *Shadow Inspector `F6`* (*Micro-Patchs Atty 2006*), gouvernance GPU/VRAM (`0` doublon GLSL, `task audit:gpu`).
+- **Eau & Hydrodynamique S1–S3** : océan/fleuves GGX multi-biomes, **réflexions planaires paresseuses** avec **pyramide de flou optique anisotrope 3 passes par loi de Thalès** (`+84 Ko` HIGH, `0 Ko` MOBILE), **pénétration eau zéro-FBO** (stencil 1-bit + *Rooster-Tail* + rides), bande mouillée capillaire `5a` et sillages/éclaboussures 1:1.
+- **Simulation, Replays 100 % & ST4D** : solveur pilote humain + 4 replays 100 % déterministes bit-à-bit (`task replay:verify`), cartographie spatio-temporelle `Ω`, démembrement et balistique lourde des débris Boss, enregistrement OBS 1080p60 (`task replay:video`).
+- **Audio & Perf Mobile** : synthèse Web Audio procédurale 3 secteurs + 3 boss (`latencyHint: 'balanced'` sur Android, `-73 %` latence), télémétrie anonyme zéro-alloc (`PHP 8.1 + SQLite + Web Awesome 3.15`) et campagnes matérielles **Redmi Note 13 Pro+ 5G (Mali-G610)** archivées (`35` runs).
 
 ---
 
@@ -10,8 +19,8 @@ Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (sans bundler), bouc
 
 ```sh
 task play        # Lancer le jeu en local dans le navigateur
-task doc         # Démarrer le portail documentaire VitePress
-task verify      # Audit sécurité, QA statique, tests unitaires et E2E
+task doc         # Démarrer le portail documentaire VitePress (MathJax SVG + Labo 3D)
+task verify      # Audit sécurité, QA statique, tests unitaires (>= 80 %) et E2E
 ```
 
 La liste complète des commandes et variables (`PORT`, `HOST`, `OUT_DIR`, `QR_ARGS`) est centralisée en source unique dans [docs/reference/commandes-taskfile.md](docs/reference/commandes-taskfile.md) (`task --list` en terminal).
@@ -22,7 +31,10 @@ La liste complète des commandes et variables (`PORT`, `HOST`, `OUT_DIR`, `QR_AR
 
 - **Portail documentaire** : [docs/index.md](docs/index.md)
 - **Tutoriels** : [Premier vol & combat](docs/tutoriels/premier-vol.md) · [Campagne benchmark ADB](docs/tutoriels/campagne-benchmark-adb.md)
-- **How-To** : [Contrôles & entrées](docs/how-to/controles-et-entrees.md) · [Profiler, QA & déploiement](docs/how-to/profiler-en-local.md)
+- **How-To** : [Contrôles & entrées](docs/how-to/controles-et-entrees.md) · [Profiler, QA & déploiement](docs/how-to/profiler-en-local.md) · [Capture OBS & Upload YouTube](docs/how-to/capture-obs-et-upload-youtube.md) · [CI/CD GitHub Actions](docs/how-to/ci-cd-et-github.md)
 - **Référence** : [Commandes Taskfile](docs/reference/commandes-taskfile.md) · [Presets & télémétrie](docs/reference/presets-et-telemetrie.md) · [Benchmarks Mobiles](docs/reference/benchmarks-mobiles.md)
-- **Explications** : [Boucle & rendu WebGL2](docs/explanation/boucle-et-rendu-webgl2.md) · [Mémoire & pools](docs/explanation/memoire-et-pools.md) · [Moteur Audio](docs/explanation/moteur-audio-procedural.md) · [Architecture Perf Mobile](docs/explanation/architecture-perf-mobile.md)
-- **Labo 3D Interactif** : [Inspecteur 3D](docs/labo/inspecteur-arwing-et-modeles.md) · [Biomes & Océan GGX](docs/labo/biomes-et-shaders.md) · [Scène acoustique 3D](docs/labo/scene-acoustique-3d.md)
+- **Explications** :
+  - *Rendu, Ombres & Eau* : [Boucle & rendu WebGL2](docs/explanation/boucle-et-rendu-webgl2.md) · [Ambient Occlusion PBR](docs/explanation/ambient-occlusion-pbr.md) · [Ombres Portées & Shadow Inspector F6](docs/explanation/static-shadows.md) · [Cache Texture GPU & Méthodologie Bench](docs/explanation/gpu-cache-texture-et-methodologie-bench.md) · [Eau, Sillages & Éclaboussures](docs/explanation/hydrodynamique-eau-sillages-splashes.md) · [Contact-Hardening & Contact Eau (A/B)](docs/explanation/reflexions-eau-clapotis-contact.md) · [Optimisation Réflexions Eau S3 (A/B)](docs/explanation/reflexions-eau-s3-optimisation.md)
+  - *Simulation, ST4D, Audio & Perf* : [Machine à États (FSM)](docs/explanation/machine-a-etats-fsm.md) · [Mort, Transitions & Combat](docs/explanation/mort-transitions-et-combat.md) · [Collisions SAT/MTV & Debug ST4D](docs/explanation/collisions-et-debug-st4d.md) · [Cartographie ST4D (Ω)](docs/explanation/cartographie-spatiotemporelle.md) · [Pilote Humain & Solveur IA](docs/explanation/pilote-humain-et-solveur.md) · [Replays 100 % & Démarrage](docs/explanation/replays-et-demarrage-progressif.md) · [Mémoire & pools](docs/explanation/memoire-et-pools.md) · [Moteur Audio](docs/explanation/moteur-audio-procedural.md) · [Architecture Perf Mobile](docs/explanation/architecture-perf-mobile.md) · [OBS, Encodage & YouTube](docs/explanation/encodage-video-obs-et-youtube.md)
+- **Labo 3D Interactif** : [Inspecteur 3D (29 modèles)](docs/labo/inspecteur-arwing-et-modeles.md) · [Biomes & Océan GGX](docs/labo/biomes-et-shaders.md) · [Scène acoustique 3D](docs/labo/scene-acoustique-3d.md) · [Cartographie Spatio-Temporelle 3D](docs/labo/cartographie-spatiotemporelle-3d.md)
+- **Suivi Projet** : [Plan d’action technique](docs/roadmap/action-plan.md)

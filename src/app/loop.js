@@ -1,5 +1,6 @@
-import { FIXED_DT } from '../core/math.js';
-import { applyInterpolatedTransforms } from '../gameplay/interpolation.js';
+import { FIXED_DT, lerp } from '../core/math.js';
+import { getStateCaps } from '../core/gameFsm.js';
+import { applyInterpolatedTransforms, updateRollRefractionUniforms } from '../graphics/GraphicEngine.js';
 
 /**
  * Decoupled uncapped requestAnimationFrame loop ("Fix Your Timestep" 60Hz accumulator)
@@ -9,6 +10,9 @@ export function createGameLoop({
   state,
   kin,
   arwing,
+  boss = null,
+  canyonBoss = null,
+  boaBoss = null,
   camera,
   orbitControls,
   sceneryList,
@@ -18,13 +22,24 @@ export function createGameLoop({
   arenas,
   skyUniforms,
   oceanUniforms,
+  waterVfx = null,
+  waterPenetration = null,
+  waterReflections = null,
+  contactAo = null,
+  staticShadows = null,
+  sunLight = null,
+  hemiLight = null,
   updateBiome = () => {},
   renderer,
   postfx,
   sim,
   hud,
   pollInputs = () => {},
+  onPhysicsTick = () => {},
   onAfterPhysics = () => {},
+  onAfterInterpolate = () => {},
+  onPostRender = () => {},
+  onFrameTelemetry = null,
 }) {
   const FRAME_CAP = 120;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
@@ -37,6 +52,7 @@ export function createGameLoop({
   let liveShaderTime = 0;
   let rafId = null;
   let running = false;
+  let beforePhysicsStep = null;
 
   const loopStats = {
     frameHistoryMs,
@@ -51,6 +67,10 @@ export function createGameLoop({
     accumulator = 0;
   }
 
+  function setBeforePhysicsStep(fn) {
+    beforePhysicsStep = typeof fn === 'function' ? fn : null;
+  }
+
   function onVisibilityChange() {
     if (document.visibilityState === 'visible') flushResumeClock();
   }
@@ -58,17 +78,112 @@ export function createGameLoop({
   function stepSimulation(realDt) {
     const simStart = performance.now();
     pollInputs(Math.min(realDt, 0.05));
-    if (!state.simPaused) {
-      accumulator += Math.min(realDt, 0.1);
+    if (!getStateCaps(state.fsm.current).simFrozen && !state.debugClockPaused) {
+      const speedMul = state.debugSpeedMul ?? 1;
+      accumulator += Math.min(realDt, 0.1) * speedMul;
       while (accumulator >= FIXED_DT) {
+        if (beforePhysicsStep) beforePhysicsStep();
         sim.savePrevState();
         sim.stepPhysics(FIXED_DT);
+        onPhysicsTick();
         accumulator -= FIXED_DT;
       }
       frozenAlpha = accumulator / FIXED_DT;
     }
-    onAfterPhysics(realDt);
+    if (!state.debugClockPaused) onAfterPhysics(realDt);
     loopStats.lastSimCpuMs = performance.now() - simStart;
+  }
+
+  function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT, rawDtMs = renderDt * 1000) {
+    const prepStart = performance.now();
+    const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, alpha);
+    skyUniforms.uTime.value = shaderTime;
+    skyUniforms.uScrollZ.value = renderScrollZ;
+    oceanUniforms.uTime.value = shaderTime;
+    oceanUniforms.uScrollZ.value = renderScrollZ;
+    updateBiome(state.biomeMix || 0, state.jungleMix || 0, state.plateauY || 0);
+    const cinematicPass = postfx.getCinematicPass();
+    if (cinematicPass) cinematicPass.uniforms.uTime.value = shaderTime;
+    applyInterpolatedTransforms({
+      alpha,
+      liveTime: shaderTime,
+      state,
+      kin,
+      arwing,
+      boss,
+      canyonBoss,
+      boaBoss,
+      camera,
+      orbitControls,
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      speedLines,
+      arenas,
+    });
+    waterVfx?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ });
+    waterPenetration?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ, waterVfx });
+    contactAo?.update?.({
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      state,
+      shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
+    });
+    staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha });
+    waterReflections?.update?.({
+      camera: postfx.getCamera?.() || camera,
+      state,
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      sunLight,
+      hemiLight,
+    });
+    onAfterInterpolate(renderScrollZ);
+    updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+    loopStats.lastPrepCpuMs = performance.now() - prepStart;
+
+    const subStart = performance.now();
+    renderer.info.reset();
+    postfx.render();
+    onPostRender(renderer);
+    loopStats.lastSubCpuMs = performance.now() - subStart;
+    postfx.pollGpuQueries();
+    if (onFrameTelemetry) onFrameTelemetry(rawDtMs, loopStats);
+
+    if (getStateCaps(state.fsm.current).started && !state.attractMode) {
+      loopStats.frameCount = frameCount;
+      hud.updateHud(nowMs, loopStats);
+    }
+  }
+
+  function stepDeterministicFrame(ticks = 1, shouldRender = true, forceStep = false) {
+    const n = Math.max(1, ticks | 0);
+    const simStart = performance.now();
+    for (let i = 0; i < n; i++) {
+      if (!forceStep && getStateCaps(state.fsm.current).simFrozen) break;
+      if (beforePhysicsStep) beforePhysicsStep();
+      sim.savePrevState();
+      sim.stepPhysics(FIXED_DT);
+      onPhysicsTick();
+      onAfterPhysics(FIXED_DT);
+    }
+    loopStats.lastSimCpuMs = performance.now() - simStart;
+    liveShaderTime = state.simTime;
+    frameHistoryMs[frameHead] = FIXED_DT * n * 1000;
+    frameHead = (frameHead + 1) % FRAME_CAP;
+    if (frameCount < FRAME_CAP) frameCount++;
+    if (shouldRender) renderFrame(1.0, liveShaderTime, state.simTime * 1000, FIXED_DT * n);
+  }
+
+  function renderCurrentFrame() {
+    liveShaderTime = state.simTime || liveShaderTime;
+    renderFrame(1.0, liveShaderTime, performance.now(), 0);
   }
 
   function animate(now) {
@@ -82,42 +197,9 @@ export function createGameLoop({
     if (frameCount < FRAME_CAP) frameCount++;
 
     stepSimulation(realDt);
-
-    const prepStart = performance.now();
-    liveShaderTime += Math.min(realDt, 0.05);
-    skyUniforms.uTime.value = liveShaderTime;
-    skyUniforms.uScrollZ.value = state.worldScrollZ;
-    oceanUniforms.uTime.value = liveShaderTime;
-    oceanUniforms.uScrollZ.value = state.worldScrollZ;
-    updateBiome(state.biomeMix || 0, state.jungleMix || 0);
-    const cinematicPass = postfx.getCinematicPass();
-    if (cinematicPass) cinematicPass.uniforms.uTime.value = liveShaderTime;
-    applyInterpolatedTransforms({
-      alpha: frozenAlpha,
-      liveTime: liveShaderTime,
-      state,
-      kin,
-      arwing,
-      camera,
-      orbitControls,
-      sceneryList,
-      canyonSceneryList,
-      jungleSceneryList,
-      speedLines,
-      arenas,
-    });
-    loopStats.lastPrepCpuMs = performance.now() - prepStart;
-
-    const subStart = performance.now();
-    renderer.info.reset();
-    postfx.render();
-    loopStats.lastSubCpuMs = performance.now() - subStart;
-    postfx.pollGpuQueries();
-
-    if (state.started) {
-      loopStats.frameCount = frameCount;
-      hud.updateHud(now, loopStats);
-    }
+    const stepDt = Math.min(realDt, 0.05);
+    liveShaderTime += stepDt;
+    renderFrame(frozenAlpha, liveShaderTime, now, stepDt, realDt * 1000);
   }
 
   function start() {
@@ -145,6 +227,9 @@ export function createGameLoop({
     start,
     stop,
     flushResumeClock,
+    setBeforePhysicsStep,
+    stepDeterministicFrame,
+    renderCurrentFrame,
     getStats: () => loopStats,
   };
 }

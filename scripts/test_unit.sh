@@ -4,6 +4,14 @@ set -euo pipefail
 TMP_OUT="$(mktemp)"
 trap 'rm -f "$TMP_OUT"' EXIT
 
+if [[ $# -gt 0 ]]; then
+  TEST_FILES=("$@")
+elif [[ "${SKIP_ST4D:-0}" == "1" ]]; then
+  mapfile -t TEST_FILES < <(printf '%s\n' tests/*.test.mjs | grep -v '/st4d\.test\.mjs$')
+else
+  TEST_FILES=(tests/*.test.mjs)
+fi
+
 set +e
 node --test \
   --experimental-test-coverage \
@@ -11,7 +19,7 @@ node --test \
   --test-coverage-lines=80 \
   --test-coverage-branches=80 \
   --test-coverage-functions=80 \
-  tests/*.test.mjs | tee "$TMP_OUT"
+  "${TEST_FILES[@]}" | tee "$TMP_OUT"
 TEST_RC=${PIPESTATUS[0]}
 set -e
 

@@ -37,6 +37,38 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}"
 
+  play:ao:
+    desc: Lancer le jeu avec le buffer Ambient Occlusion en niveaux de gris (?aoDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?aoDebug=1"
+
+  play:shadows:
+    desc: Lancer le jeu avec le masque d'ombres statiques en niveaux de gris (?shadowDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shadowDebug=1"
+
+  play:water-reflections:
+    desc: Lancer le jeu avec le buffer brut des réflexions eau planaires (?waterReflDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?waterReflDebug=1"
+
+  play:water-penetration:
+    desc: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?waterPenDebug=1"
+
+  play:shadow-debug:
+    desc: Lancer le jeu avec le Shadow Inspector F6 (3e caméra, frustums, Depth PiP, Lixels, timeline)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shadowInspector=1&noattract=1"
+
+  play:reveal:
+    desc: Inspecter les intros Boss ingame en boucle avec slow-mo et comparateur Legacy/Ingress (LEVEL=1|2|3)
+    vars:
+      LEVEL: '{{.LEVEL | default "1"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?reveal={{.LEVEL}}"
+
   bgm:
     aliases: [music, soundtrack]
     desc: Lancer le lecteur BGM / FX standalone (SoundEngine) dans le navigateur
@@ -73,6 +105,109 @@ tasks:
     cmds:
       - ./scripts/test_unit.sh
 
+  test:unit:fast:
+    desc: Exécuter les tests unitaires rapides (hors st4d.test.mjs, couverture >= 80%)
+    env:
+      SKIP_ST4D: "1"
+    cmds:
+      - ./scripts/test_unit.sh
+
+  test:world:invariants:
+    desc: Vérifier formellement tous les invariants du monde 3D (perf:matrix 6 stages > 6.5s, S1/S2/S3, mort/retry, photo)
+    cmds:
+      - node ./scripts/verify_world.mjs invariants
+
+  test:world:diff:
+    desc: Comparer bit-à-bit toutes les positions du monde 3D contre une ref Git ground truth (BASE_REF=6e67755)
+    vars:
+      BASE_REF: '{{.BASE_REF | default "HEAD~1"}}'
+    cmds:
+      - node ./scripts/verify_world.mjs diff "{{.BASE_REF}}"
+
+  test:gameplay:feasibility:
+    desc: Simuler un joueur humain (latence 220ms, vitesses réelles) sur les 3 boss (Tiers 1-3) et couloirs S1-S3 pour prouver la faisabilité/TTK
+    cmds:
+      - node ./scripts/st4d/feasibility_sim.mjs
+
+  replay:audit:
+    desc: Auditer formellement l'atteignabilité 100% humaine (ennemis, G-Rings, barbettes/générateurs boss) sur S1, S2, S3
+    cmds:
+      - node ./scripts/st4d/audit_100pct.mjs
+
+  replay:solve:
+    desc: Résoudre et générer les séquences d'inputs humains 100% (replays/*.replay.json + replays/SUMMARY.md)
+    cmds:
+      - node ./scripts/st4d/solve_100pct.mjs {{.CLI_ARGS}}
+
+  replay:check:
+    desc: Vérifier en headless la conformité humaine et la parité 100% des replays versionnés
+    cmds:
+      - node ./scripts/st4d/check_replays.mjs
+
+  replay:verify:
+    desc: Vérifier la parité bit-à-bit Headless <-> WebGL2 live dans Chromium (score/kills/rings/boss/0 erreur)
+    cmds:
+      - node ./scripts/verify_replay_webgl.mjs {{.CLI_ARGS}}
+
+  replay:adb:
+    desc: Jouer et vérifier les replays 100% en direct sur smartphone Android connecté via ADB (CLI_ARGS="--only sector1 --live")
+    cmds:
+      - node ./scripts/verify_replay_adb.mjs {{.CLI_ARGS}}
+
+  obs:check:
+    desc: Vérifier les prérequis d'enregistrement OBS Studio (obs, obs-websocket, VA-API, X11, PipeWire, ffmpeg)
+    cmds:
+      - node ./scripts/record_obs.mjs --mode check
+
+  replay:video:
+    desc: Enregistrer une vidéo 1080p60 + audio isolé via OBS Studio d'un replay 100% (TARGET=sector1|sector2|sector3|campaign|all, WIDTH=1920, HEIGHT=1080, FPS=60, FORMAT=mp4|mkv, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=vbr|cqp, BITRATE=12000, MAXRATE=16000, AUDIO=isolated|desktop|off, ANALYSIS=0|1, BACKGROUND=1|0)
+    vars:
+      TARGET: '{{.TARGET | default "sector1"}}'
+      WIDTH: '{{.WIDTH | default "1920"}}'
+      HEIGHT: '{{.HEIGHT | default "1080"}}'
+      FPS: '{{.FPS | default "60"}}'
+      FORMAT: '{{.FORMAT | default "mp4"}}'
+      ENCODER: '{{.ENCODER | default "vaapi"}}'
+      RATE_CONTROL: '{{.RATE_CONTROL | default "vbr"}}'
+      BITRATE: '{{.BITRATE | default "12000"}}'
+      MAXRATE: '{{.MAXRATE | default "16000"}}'
+      AUDIO: '{{.AUDIO | default "isolated"}}'
+      MONITOR_AUDIO: '{{.MONITOR_AUDIO | default "0"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+      BACKGROUND: '{{.BACKGROUND | default "1"}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/record_obs.mjs --mode replay --target "{{.TARGET}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --rate-control "{{.RATE_CONTROL}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --analysis "{{.ANALYSIS}}" --background "{{.BACKGROUND}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+
+  record:run:
+    aliases: [play:record]
+    desc: Enregistrer un run live/manuel en 1080p60 + audio isolé via OBS Studio (NAME="", QUERY="", WIDTH=1920, HEIGHT=1080, FPS=60, FORMAT=mp4|mkv, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=vbr|cqp, BITRATE=12000, MAXRATE=16000, MONITOR_AUDIO=1|0)
+    vars:
+      NAME: '{{.NAME | default ""}}'
+      QUERY: '{{.QUERY | default ""}}'
+      WIDTH: '{{.WIDTH | default "1920"}}'
+      HEIGHT: '{{.HEIGHT | default "1080"}}'
+      FPS: '{{.FPS | default "60"}}'
+      FORMAT: '{{.FORMAT | default "mp4"}}'
+      ENCODER: '{{.ENCODER | default "vaapi"}}'
+      RATE_CONTROL: '{{.RATE_CONTROL | default "vbr"}}'
+      BITRATE: '{{.BITRATE | default "12000"}}'
+      MAXRATE: '{{.MAXRATE | default "16000"}}'
+      AUDIO: '{{.AUDIO | default "isolated"}}'
+      MONITOR_AUDIO: '{{.MONITOR_AUDIO | default "1"}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/record_obs.mjs --mode live --name "{{.NAME}}" --query "{{.QUERY}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --rate-control "{{.RATE_CONTROL}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+
+  replay:watch:
+    aliases: [play:replay]
+    desc: Lancer le jeu en local avec un replay 100% + overlay d'analyse SF6 (TARGET=sector1|sector2|sector3|campaign, ANALYSIS=1|0)
+    vars:
+      TARGET: '{{.TARGET | default "sector1"}}'
+      ANALYSIS: '{{.ANALYSIS | default "1"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.replay.json&analysis={{.ANALYSIS}}"
+
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
     cmds:
@@ -88,10 +223,80 @@ tasks:
     cmds:
       - node ./scripts/e2e_docs.mjs
 
+  probe:water:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur rendu d'eau S1/S2/S3 + captures PNG inspectables
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_vfx.mjs {{.CLI_ARGS}}
+
+  probe:water-reflections:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur réflexions eau planaires (Off/Half/Full, S1/S2/S3, Photo Orbit, Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_reflections.mjs {{.CLI_ARGS}}
+
+  probe:water-penetration:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur pénétration eau (aile 82°, débris réfractés Stencil 1-bit, Rooster-Tail, rides & ?waterPenDebug=1) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_water_penetration.mjs {{.CLI_ARGS}}
+
+  perf:water-reflections:
+    desc: Benchmark Vulkan Desktop A/B des réflexions eau sur coupes replay 100% (MOBILE/BALANCED/HIGH/ULTRA)
+    cmds:
+      - node ./scripts/bench_water_reflections.mjs {{.CLI_ARGS}}
+
+  probe:ao:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur Ambient Occlusion 3 couches (Off/Full/Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ao.mjs {{.CLI_ARGS}}
+
+  probe:roll:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur inclinaison ailes (A/E), double-tap Barrel Roll, OBB & motion-vortex + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_barrel_roll.mjs {{.CLI_ARGS}}
+
+  probe:shadows:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur ombres statiques périodiques 355m, boss low-poly & Poisson stratifié IGN (Off/On/Debug) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_static_shadows.mjs {{.CLI_ARGS}}
+
+  probe:shadow-inspector:
+    desc: Sonde formelle WebGL2 sur le Shadow Inspector F6 (3e cam, frustums, Depth PiP, Lixels, timeline S2 Boss Entry) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_inspector.mjs {{.CLI_ARGS}}
+
+  audit:vram:
+    desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, Shaders, Passes, 0 gaspillage, 0 leak F6) par preset
+    cmds:
+      - node ./scripts/audit_vram.mjs
+
+  audit:gpu:
+    desc: Alias gouvernance complète GPU (VRAM, Shaders compilés, Doublons GLSL, Passes, Owners & Anti-Leak F6)
+    cmds:
+      - task: audit:vram
+
+  perf:shadow-cache:
+    desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU (Poisson Rad, IGN, DEPTH16 vs DEPTH24) sur Workstation Vulkan
+    cmds:
+      - node ./scripts/bench_shadow_cache.mjs --desktop {{.CLI_ARGS}}
+
+  perf:shadow-cache:adb:
+    desc: Mesurer empiriquement la localité du cache texture L1/L2 GPU sur Android connecté via ADB (Chrome/Brave, Mali-G610)
+    cmds:
+      - node ./scripts/bench_shadow_cache.mjs --adb {{.CLI_ARGS}}
+
   perf:mobile:
     desc: Simuler la cible mobile Redmi Note 13 Pro+ 5G (CPU 4x, DPR 3x, Vulkan GPU + CDP Trace) et profiler CPU/GPU/Audio
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/perf_mobile.mjs
+
+  perf:boot:
+    desc: Profiler le démarrage complet, les ~75 premières frames (Wave 2), le clic #btn-play et RAM/VRAM (CLI_ARGS="--adb --warm --browser com.android.chrome")
+    cmds:
+      - node ./scripts/profile_boot.mjs {{.CLI_ARGS}}
+
+  perf:boot:adb:
+    desc: Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB
+    cmds:
+      - node ./scripts/profile_boot.mjs --adb {{.CLI_ARGS}}
 
   perf:adb:
     desc: Profiler en direct sur smartphone Android connecté via ADB (Chrome DevTools + Trace GPU/CPU/Audio)
@@ -104,7 +309,7 @@ tasks:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-v1-latest"}}'
     cmds:
-      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --out-dir "{{.MATRIX_OUT}}"
+      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --port "{{.PORT}}" --out-dir "{{.MATRIX_OUT}}"
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
       - node ./scripts/sanitize_docs.mjs --fix
 
@@ -133,24 +338,40 @@ tasks:
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" query --store ./benchmarks
 
   check:
-    desc: Vérifier syntaxe JS, câblage HTML, absence de TODO et CDN Three.js
+    desc: Vérifier syntaxe JS, câblage HTML, absence de TODO, gitleaks et CDN Three.js
+    cmds:
+      - ./scripts/check.sh
+
+  check:fast:
+    desc: Vérifier syntaxe JS, câblage HTML, absence de TODO et privacy docs (sans gitleaks/CDN)
+    env:
+      FAST_CHECK: "1"
     cmds:
       - ./scripts/check.sh
 
   qa:
-    desc: Exécuter toute la chaîne qualité (format:check, lint, cognitive, cve, test:unit)
-    deps:
-      - format:check
-      - lint
-      - cognitive
-      - cve
-      - test:unit
+    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, cve, test:unit)
+    cmds:
+      - task: format:check
+      - task: lint
+      - task: cve
+      - task: test:unit
+
+  qa:fast:
+    desc: Boucle rapide agent (check:fast, format:check, lint, test:unit:fast)
+    cmds:
+      - task: check:fast
+      - task: format:check
+      - task: lint
+      - task: test:unit:fast
 
   verify:
-    desc: Exécuter toutes les vérifications (check + qa + test:e2e + test:e2e:touch + test:e2e:docs)
+    desc: Exécuter toutes les vérifications (check + qa + test:gameplay:feasibility + replay:check + test:e2e + test:e2e:touch + test:e2e:docs)
     cmds:
       - task: check
       - task: qa
+      - task: test:gameplay:feasibility
+      - task: replay:check
       - task: test:e2e
       - task: test:e2e:touch
       - task: test:e2e:docs
@@ -176,16 +397,69 @@ tasks:
     cmds:
       - ./scripts/deploy_o2switch.sh status
 
+  telemetry:init-token:
+    desc: Générer (ou afficher) le token privé du dashboard télémétrie sur o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh init-token {{.CLI_ARGS}}
+
+  telemetry:pull:
+    desc: Télécharger un snapshot cohérent (WAL backup) de la base SQLite télémétrie depuis o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh pull
+
+  telemetry:report:
+    desc: Télécharger la base télémétrie o2switch et afficher le rapport CLI par GPU/mobile et sessions
+    cmds:
+      - task: telemetry:pull
+      - node ./scripts/telemetry_report.mjs {{.CLI_ARGS}}
+
+  telemetry:report:local:
+    desc: Afficher le rapport télémétrie CLI à partir du snapshot local (.telemetry/telemetry.sqlite)
+    cmds:
+      - node ./scripts/telemetry_report.mjs {{.CLI_ARGS}}
+
+  telemetry:migrate:status:
+    desc: Afficher l'état des migrations SQLite télémétrie sur o2switch
+    cmds:
+      - ./scripts/telemetry_o2switch.sh migrate-status
+
+  telemetry:migrate:
+    desc: Appliquer les migrations SQLite télémétrie en attente sur o2switch (avec backup automatique)
+    cmds:
+      - ./scripts/telemetry_o2switch.sh migrate
+
+  telemetry:serve:
+    desc: Lancer le dashboard télémétrie + jeu en local via Docker php:8.1-apache (live reload sur http://127.0.0.1:8088)
+    cmds:
+      - node ./scripts/serve_telemetry_local.mjs {{.CLI_ARGS}}
+
+  test:e2e:telemetry:
+    desc: Tester E2E la chaîne télémétrie complète (Chrome WebGL2 + Docker Apache/PHP 8.1 + SQLite + Dashboard CSP + CLI)
+    cmds:
+      - node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
+
+  security:audit:php:
+    desc: Auditer le backend api/ en SAST via Semgrep Docker (p/php + p/security-audit + p/owasp-top-ten)
+    cmds:
+      - docker run --rm -v "{{.ROOT_DIR}}/api:/src:ro" semgrep/semgrep semgrep scan --config p/php --config p/security-audit --config p/owasp-top-ten --error /src
+
   hooks:install:
     desc: Installer le hook Git pre-commit (gitleaks staged, privacy docs, format, lint)
     cmds:
       - pre-commit install
 
   doc:privacy:
-    desc: Vérifier l'absence de secrets, tokens, IP privées, clés SSH ou chemins locaux (gitleaks + sanitize_docs)
+    desc: Vérifier l'absence de secrets/IP/chemins (incrémental en local <0.5s, complet en CI ou GITLEAKS_FULL=1)
     cmds:
       - node ./scripts/sanitize_docs.mjs --check
-      - gitleaks dir --config .gitleaks.toml --no-banner --redact .
+      - ./scripts/gitleaks_scan.sh auto
+
+  doc:privacy:full:
+    desc: Audit complet gitleaks sur tout le dépôt et docs/.vitepress/dist (si présent)
+    cmds:
+      - node ./scripts/sanitize_docs.mjs --check
+      - ./scripts/gitleaks_scan.sh full
+      - test -d ./docs/.vitepress/dist && ./scripts/gitleaks_scan.sh dist || true
 
   doc:
     aliases: [docs]
@@ -208,7 +482,23 @@ tasks:
     cmds:
       - task: doc:privacy
       - task: doc:build
-      - gitleaks dir --config .gitleaks.toml --no-banner --redact ./docs/.vitepress/dist
+      - ./scripts/gitleaks_scan.sh dist
+
+  st4d:extract:
+    desc: Extraire le manifeste dynamique ST4D (probes + scans src/) vers docs/data/st4d.constants.json
+    cmds:
+      - node ./scripts/st4d/extract_constants.mjs
+
+  st4d:replay:
+    desc: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/public/data/st4d.telemetry.json
+    cmds:
+      - node ./scripts/st4d/headless_replay.mjs
+
+  st4d:sync:
+    desc: Régénérer manifeste et télémétrie ST4D (extract + replay) depuis src/
+    cmds:
+      - task: st4d:extract
+      - task: st4d:replay
 
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
