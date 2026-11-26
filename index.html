@@ -623,6 +623,26 @@
         </select>
       </div>
       <div class="set-row">
+        <div class="set-lbl"><span>Global Illumination</span><span id="val-gi-mode">3D Probes</span></div>
+        <select id="set-gi-mode" tabindex="-1">
+          <option value="0">Off (Hemi + IBL)</option>
+          <option value="1">Fast (CPU Arwing + Analytic)</option>
+          <option value="2" selected>Full (3D Probes + Analytic)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>GI Intensity</span><span id="val-gi-int">1.00</span></div>
+        <input id="set-gi-int" type="range" min="0" max="1.50" step="0.05" value="1.00" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>GI Debug View</span><span id="val-gi-debug">Off</span></div>
+        <select id="set-gi-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">GI Irradiance Buffer</option>
+          <option value="2">3D Probe Lattice (384)</option>
+        </select>
+      </div>
+      <div class="set-row">
         <div class="set-lbl"><span>Static Shadows</span><span id="val-shadow-mode">High</span></div>
         <select id="set-shadow-mode" tabindex="-1">
           <option value="0">Off</option>

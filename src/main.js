@@ -46,7 +46,7 @@ function tagSceneryOwner(gpuManager, list, owner, scope) {
 }
 
 function buildWorldEntities(gfx) {
-  const { scene, textures, materials, oceanMat, staticShadows, waterReflections, gpuManager } = gfx;
+  const { scene, textures, materials, oceanMat, staticShadows, giProbes, waterReflections, gpuManager } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
   gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
@@ -104,6 +104,9 @@ function buildWorldEntities(gfx) {
     ],
     skipMaterials: oceanMat ? new Set([oceanMat]) : null,
   });
+  giProbes?.registerSectorScenery?.(1, sceneryList);
+  giProbes?.registerSectorScenery?.(2, canyonSceneryList);
+  giProbes?.registerSectorScenery?.(3, jungleSceneryList);
   waterReflections?.registerArwingProxy?.(arwing);
   waterReflections?.registerSectorProxies?.({ level: 1, sceneryList });
   waterReflections?.registerSectorProxies?.({ level: 2, sceneryList: canyonSceneryList });
@@ -460,12 +463,25 @@ async function boot() {
     waterPenetration,
     waterReflections,
     contactAo,
+    giProbes,
     staticShadows,
     sunLight,
     hemiLight,
   } = gfx;
   const { updateBiome, postfx } = gfx;
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
+  if (urlParams.has('giMode')) {
+    settings.giMode = Number.parseInt(urlParams.get('giMode'), 10);
+    gfx.syncGi(settings);
+  }
+  if (urlParams.has('giIntensity')) {
+    const giInt = Number.parseFloat(urlParams.get('giIntensity'));
+    if (Number.isFinite(giInt)) {
+      settings.giIntensity = giInt;
+      gfx.syncGi(settings);
+    }
+  }
+  if (urlParams.has('giDebug')) gfx.setGiDebug(Number.parseInt(urlParams.get('giDebug'), 10) || 0);
   if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
   if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
@@ -489,6 +505,9 @@ async function boot() {
     syncAo: gfx.syncAoUniforms,
     setAoDebug: gfx.setAoDebug,
     getAoDebug: () => gfx.getAoStats().uniforms.debug > 0.5,
+    syncGi: gfx.syncGi,
+    setGiDebug: gfx.setGiDebug,
+    getGiDebug: () => gfx.getGiStats().debugMode,
     syncStaticShadows: gfx.syncStaticShadows,
     setShadowDebug: gfx.setShadowDebug,
     getShadowDebug: () => Boolean(gfx.getStaticShadowStats().debug),
@@ -530,6 +549,7 @@ async function boot() {
   sim.startMission = (opts) => {
     if (replayRef.isAttractMode()) replayRef.stopReplay();
     staticShadows?.resetState?.();
+    giProbes?.resetState?.();
     telemetryRef?.noteRunStart?.({ retry: false, isTouch: Boolean(touchRef.isEnabled?.()) });
     return rawStartMission(opts);
   };
@@ -677,6 +697,7 @@ async function boot() {
     waterPenetration,
     waterReflections,
     contactAo,
+    giProbes,
     staticShadows,
     sunLight,
     hemiLight,
@@ -770,9 +791,13 @@ async function boot() {
       waterPenetration,
       waterReflections,
       contactAo,
+      giProbes,
       staticShadows,
       setAoDebug: gfx.setAoDebug,
       getAoStats: gfx.getAoStats,
+      setGiDebug: gfx.setGiDebug,
+      getGiStats: gfx.getGiStats,
+      sampleGiPoint: gfx.sampleGiPoint,
       setShadowDebug: gfx.setShadowDebug,
       getStaticShadowStats: gfx.getStaticShadowStats,
       setWaterReflDebug: gfx.setWaterReflDebug,
