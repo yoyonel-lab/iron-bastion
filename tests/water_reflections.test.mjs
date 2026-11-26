@@ -7,11 +7,14 @@ import { PRESETS } from '../src/core/settings.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
 import {
   WATER_OPTICS_SPECS,
+  WATER_REFL_HEIGHT_SPEC,
   SHARED_WATER_REFL_UNIFORMS,
   bindWaterReflectionUniforms,
   resolveWaterReflectionSpec,
   computePlanarReflectionCamera,
   buildMergedReflectionGeometry,
+  encodeReflectionHeightAlpha,
+  decodeReflectionContact,
   createWaterReflectionSystem,
 } from '../src/graphics/waterReflections.js';
 import { auditGpuResources } from '../src/graphics/vramAudit.js';
@@ -299,4 +302,37 @@ test('createWaterReflectionSystem drives 3-sector planar proxies, actors, half-r
 
   refl.dispose();
   skyMat.dispose();
+});
+
+test('encodeReflectionHeightAlpha and decodeReflectionContact preserve contact-hardening monotonicity and sky separation', () => {
+  assert.equal(encodeReflectionHeightAlpha(-2), 0);
+  assert.equal(encodeReflectionHeightAlpha(0), 0);
+  const aLow = encodeReflectionHeightAlpha(1.8);
+  const aMid = encodeReflectionHeightAlpha(6.0);
+  const aHigh = encodeReflectionHeightAlpha(12.0);
+  const aTop = encodeReflectionHeightAlpha(30.0);
+  assert.ok(aLow > 0 && aLow < aMid && aMid < aHigh && aHigh < aTop);
+  assert.ok(Math.abs(aTop - WATER_REFL_HEIGHT_SPEC.maxObjectAlpha) < 1e-6);
+
+  const cBase = decodeReflectionContact(0, 0.45);
+  const cLow = decodeReflectionContact(aLow, 0.45);
+  const cHigh = decodeReflectionContact(aHigh, 0.45);
+  const cSky = decodeReflectionContact(1.0, 0.45);
+  const cNaN = decodeReflectionContact(Number.NaN, 0.45);
+
+  assert.equal(cBase.objMask, 1);
+  assert.equal(cBase.contactT, 0);
+  assert.equal(cBase.clarity, 1);
+  assert.ok(cLow.objMask === 1 && cLow.clarity > cHigh.clarity);
+  assert.ok(cLow.distortScale < cHigh.distortScale);
+  assert.ok(cLow.blurScale < cHigh.blurScale);
+  assert.ok(Math.abs(cLow.heightMeters - 1.8) < 1e-3);
+  assert.equal(cSky.objMask, 0);
+  assert.equal(cSky.contactT, 1);
+  assert.equal(cNaN.objMask, 0);
+
+  // Grazing view angle widens reflection cone (higher contactT, lower clarity) at same object height
+  const cGrazing = decodeReflectionContact(aLow, 0.18);
+  const cSteep = decodeReflectionContact(aLow, 0.75);
+  assert.ok(cGrazing.contactT > cSteep.contactT && cGrazing.clarity < cSteep.clarity);
 });

@@ -398,21 +398,22 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
         float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanStaticShadowCached;
         float ndotv = max(dot(wnGlint, Vg), 0.0);
+        float ndotvPlane = max(Vg.y, 0.0);
         float fres = pow(1.0 - ndotv, 4.0);
         // Scientifically grounded terrestrial water optics (IOR 1.333 -> F0 = 0.0204):
-        // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> max ~0.42 at horizon, broken by swells
-        // S2 Red Canyon River (Fe-oxide silt rapids): roughness=0.64, coherence=0.62 -> subtle murky ~0.22 max
+        // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> sky Fresnel preserved, objects contact-hardened
+        // S2 Red Canyon River (Fe-oxide silt rapids): roughness=0.64, coherence=0.62 -> turbid silt with grounded pier reflections
         float waterRough = mix(0.42, 0.64, uBiomeMix);
         float waterCoherence = mix(0.72, 0.62, uBiomeMix);
         float physFresnel = evalWaterFresnel(ndotv, waterRough);
-        vec4 planarRefl = evalWaterPlanarReflection(wnGlint, uBiomeMix, uJungleMix);
+        WaterPlanarSample planarRefl = evalWaterPlanarReflection(wnGlint, ndotvPlane, uBiomeMix, uJungleMix);
         vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
         vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
         vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.64, 1.0, oceanStaticShadowCached);
         vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
-        if (planarRefl.a > 0.001) {
-          float oceanReflW = clamp(physFresnel * waterCoherence * uWaterReflParams.x * planarRefl.a, 0.0, mix(0.46, 0.26, uBiomeMix));
-          vec3 reflTinted = planarRefl.rgb * mix(vec3(0.82, 0.92, 1.00), vec3(0.84, 0.74, 0.62), uBiomeMix);
+        if (planarRefl.edge > 0.001) {
+          float oceanReflW = evalWaterPlanarWeight(physFresnel, waterCoherence, wnGlint, uBiomeMix, planarRefl);
+          vec3 reflTinted = planarRefl.rgb * mix(vec3(0.84, 0.93, 1.00), vec3(0.86, 0.76, 0.64), uBiomeMix);
           baseWater = mix(baseWater, reflTinted, oceanReflW);
         }
         float jungleLandMask = 0.0;
@@ -439,12 +440,14 @@ export function createEnvironment(scene, renderer, textures, settings) {
           float leafMottle = 0.5 + 0.5 * sin(zWorld * 0.23 + vOceanWorldPos.x * 0.35 + wnGlint.x * 4.0);
           vec3 reflTree = mix(vec3(0.06, 0.30, 0.10), vec3(0.32, 0.62, 0.16), leafMottle);
           vec3 reflEnv = mix(reflSky, reflTree, treeMask * 0.94);
-          if (planarRefl.a > 0.001) {
-            reflEnv = mix(reflEnv, planarRefl.rgb * vec3(0.86, 0.92, 0.84), planarRefl.a * 0.88);
+          if (planarRefl.edge > 0.001) {
+            reflEnv = mix(reflEnv, planarRefl.rgb * vec3(0.86, 0.92, 0.84), planarRefl.edge * 0.88);
           }
 
-          // S3 Guiana Amazon (CDOM tannins + clay silt): dark tea-emerald river body + realistic Fresnel (0.02..0.38)
-          float jFres = clamp(evalWaterFresnel(ndotv, 0.50) * 0.82 + 0.04, 0.04, 0.38);
+          // S3 Guiana Amazon (CDOM tannins + clay silt): dark tea-emerald river body + contact-hardened object reflections
+          float jSkyFres = clamp(evalWaterFresnel(ndotv, 0.50) * 0.82 + 0.04, 0.04, 0.38);
+          float jObjBoost = mix(0.0, mix(0.06, 0.34, planarRefl.clarity), planarRefl.objMask * planarRefl.edge);
+          float jFres = clamp(max(jSkyFres, jObjBoost), 0.04, 0.48);
           vec3 deepRiver = mix(vec3(0.05, 0.14, 0.12), vec3(0.26, 0.19, 0.10), mudRim * 0.68);
           vec3 riverCol = mix(deepRiver, reflEnv, jFres);
 

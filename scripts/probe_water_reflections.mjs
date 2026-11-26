@@ -165,6 +165,82 @@ async function main() {
     }))()`);
     snapshots.s3_boss.shot = await captureScreenshot(call, outDir, '07_s3_boss_boa.png');
 
+    // 7. S1 Contact-Hardening A/B: Arwing low (y=1.9m) vs high (y=7.4m) clear open-water view
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.startMission({ startLevel: 1, jumpToBoss: false });
+      g.state.invulnTimer = 9999;
+      for (let i = 0; i < 45; i++) g.stepDeterministicFrame(1, false);
+      g.kin.shipPos.set(0, 1.9, 0);
+      g.kin.shipPrevPos.set(0, 1.9, 0);
+      g.stepDeterministicFrame(1, true);
+      g.togglePhotoMode(true);
+      g.camera.position.set(11.5, 4.4, 11.0);
+      g.orbitControls.target.set(0.0, 0.2, -1.0);
+      g.orbitControls.update();
+      g.renderCurrentFrame();
+    })()`);
+    await waitFrames(call, 2);
+    snapshots.s1_arwing_low = await evalJS('window.__IRON_BASTION__.getWaterReflectionStats()');
+    snapshots.s1_arwing_low.shot = await captureScreenshot(call, outDir, '08_s1_arwing_low_contact.png');
+
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.togglePhotoMode(false);
+      g.kin.shipPos.set(0, 6.6, 0);
+      g.kin.shipPrevPos.set(0, 6.6, 0);
+      g.stepDeterministicFrame(1, true);
+      g.togglePhotoMode(true);
+      g.camera.position.set(18.0, 7.6, 17.5);
+      g.orbitControls.target.set(0.0, 2.6, -1.5);
+      g.orbitControls.update();
+      g.renderCurrentFrame();
+    })()`);
+    await waitFrames(call, 2);
+    snapshots.s1_arwing_high = await evalJS('window.__IRON_BASTION__.getWaterReflectionStats()');
+    snapshots.s1_arwing_high.shot = await captureScreenshot(call, outDir, '09_s1_arwing_high_attenuated.png');
+    await evalJS('window.__IRON_BASTION__.togglePhotoMode(false)');
+
+    // 8. S2 Red Canyon Bridge Pier & Cliff waterline closeup
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.enterLevel2();
+      g.state.invulnTimer = 9999;
+      g.state.biomeMix = 1.0;
+      g.state.jungleMix = 0.0;
+      for (let i = 0; i < 65; i++) g.stepDeterministicFrame(1, false);
+      g.stepDeterministicFrame(1, true);
+      g.togglePhotoMode(true);
+      g.camera.position.set(-2.5, 3.8, -8.0);
+      g.orbitControls.target.set(16.0, 1.6, -34.0);
+      g.orbitControls.update();
+      g.renderCurrentFrame();
+    })()`);
+    await waitFrames(call, 2);
+    snapshots.s2_pier_closeup = await evalJS('window.__IRON_BASTION__.getWaterReflectionStats()');
+    snapshots.s2_pier_closeup.shot = await captureScreenshot(call, outDir, '10_s2_canyon_pier_closeup.png');
+    await evalJS('window.__IRON_BASTION__.togglePhotoMode(false)');
+
+    // 9. S3 Amazon wet-shore bank & arch pier closeup (y=14 plateau)
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.enterLevel3();
+      g.state.invulnTimer = 9999;
+      g.state.biomeMix = 0.0;
+      g.state.jungleMix = 1.0;
+      for (let i = 0; i < 65; i++) g.stepDeterministicFrame(1, false);
+      g.stepDeterministicFrame(1, true);
+      g.togglePhotoMode(true);
+      g.camera.position.set(-5.0, 16.8, 3.5);
+      g.orbitControls.target.set(14.5, 14.5, -24.0);
+      g.orbitControls.update();
+      g.renderCurrentFrame();
+    })()`);
+    await waitFrames(call, 2);
+    snapshots.s3_shore_closeup = await evalJS('window.__IRON_BASTION__.getWaterReflectionStats()');
+    snapshots.s3_shore_closeup.shot = await captureScreenshot(call, outDir, '11_s3_shore_arch_closeup.png');
+    await evalJS('window.__IRON_BASTION__.togglePhotoMode(false)');
+
     const reportPath = path.join(outDir, 'probe_report.json');
     fs.writeFileSync(reportPath, JSON.stringify({ snapshots, errors: session.errors }, null, 2));
     console.log('Water Reflections Probe Summary:');

@@ -92,9 +92,67 @@ varying vec4 vOceanReflClip;
 `;
 
 /**
+ * Height-encoding SSOT constants for packing object elevation above `waterY` into the
+ * free 8-bit Alpha channel of the planar RGBA8 reflection RenderTarget (`+0` VRAM):
+ * - `[0.00 .. 0.86]`: solid reflected objects (`0 m .. 22 m`, sqrt curve for high precision near contact)
+ * - `1.00`: sky dome (`skyMat`, unchanged)
+ */
+export const WATER_REFL_HEIGHT_SPEC = Object.freeze({
+  maxHeightMeters: 22.0,
+  maxObjectAlpha: 0.86,
+  maxContactDist: 26.0,
+  minDistortScale: 0.16,
+  minBlurScale: 0.24,
+  maxBlurScale: 1.85,
+  clarityExponent: 1.35,
+});
+
+/** Encodes object height above water (`m`) into RGBA8 planar reflection Alpha `[0..0.86]`. */
+export function encodeReflectionHeightAlpha(heightAboveWater) {
+  const hNorm = clamp(Math.max(0, heightAboveWater || 0) / WATER_REFL_HEIGHT_SPEC.maxHeightMeters, 0, 1);
+  return WATER_REFL_HEIGHT_SPEC.maxObjectAlpha * Math.sqrt(hNorm);
+}
+
+/**
+ * Decodes RGBA8 planar reflection Alpha + surface view angle into object mask,
+ * normalized contact distance (`0` = anchored contact, `1` = far/high), distortion/blur scales, and clarity `[0..1]`.
+ */
+export function decodeReflectionContact(alpha, ndotvPlane = 0.45) {
+  const a = clamp(Number.isFinite(alpha) ? alpha : 1.0, 0, 1);
+  const tObj = clamp((0.98 - a) / (0.98 - 0.88), 0, 1);
+  const objMask = tObj * tObj * (3 - 2 * tObj);
+  if (objMask <= 0.001) {
+    return {
+      objMask: 0,
+      heightMeters: WATER_REFL_HEIGHT_SPEC.maxHeightMeters,
+      contactT: 1,
+      distortScale: 1,
+      blurScale: WATER_REFL_HEIGHT_SPEC.maxBlurScale,
+      clarity: 0,
+    };
+  }
+  const hFrac = clamp(a / WATER_REFL_HEIGHT_SPEC.maxObjectAlpha, 0, 1);
+  const heightMeters = WATER_REFL_HEIGHT_SPEC.maxHeightMeters * hFrac * hFrac;
+  const dRefl = heightMeters / Math.max(ndotvPlane, 0.18);
+  const contactT = clamp(dRefl / WATER_REFL_HEIGHT_SPEC.maxContactDist, 0, 1);
+  return {
+    objMask,
+    heightMeters,
+    contactT,
+    distortScale: WATER_REFL_HEIGHT_SPEC.minDistortScale + (1 - WATER_REFL_HEIGHT_SPEC.minDistortScale) * contactT,
+    blurScale:
+      WATER_REFL_HEIGHT_SPEC.minBlurScale +
+      (WATER_REFL_HEIGHT_SPEC.maxBlurScale - WATER_REFL_HEIGHT_SPEC.minBlurScale) * contactT,
+    clarity: Math.pow(1.0 - contactT, WATER_REFL_HEIGHT_SPEC.clarityExponent),
+  };
+}
+
+/**
  * Physically grounded GLSL fragment helpers for `oceanMat`:
  * - Exact dielectric water Schlick Fresnel (`F0 = 0.0204`, IOR 1.333) attenuated by surface roughness
- * - 3-tap capillary-wave roughness scatter filter breaking up "flat mirror lake" sharpness
+ * - Contact-hardening reflection cone decoded from RGBA8 Alpha height (`0..0.86` objects vs `1.0` sky):
+ *   tight & sharp near waterline contact, progressively broken/blurred/attenuated with distance `dRefl`
+ * - Dual Sky/Object reflection weighting preserving biome water color while keeping gameplay craft/pillars readable
  * - Backlit wave-crest subsurface scattering (SSS) modulated by biome turbidity
  */
 export const WATER_REFL_FRAG_PARS = `
@@ -104,30 +162,78 @@ uniform vec4 uWaterReflParams;
 uniform vec4 uWaterReflMeta;
 varying vec4 vOceanReflClip;
 
+struct WaterPlanarSample {
+  vec3 rgb;
+  float edge;
+  float objMask;
+  float clarity;
+};
+
 float evalWaterFresnel(float ndotv, float roughness) {
   float f0 = 0.0204;
   float maxRefl = max(f0, 1.0 - roughness);
   return f0 + (maxRefl - f0) * pow(clamp(1.0 - ndotv, 0.0, 1.0), 5.0);
 }
 
-vec4 evalWaterPlanarReflection(vec3 wn, float biomeMix, float jungleMix) {
-  if (uWaterReflParams.y < 0.5 || vOceanReflClip.w <= 0.001) return vec4(0.0);
+float evalWaterContactT(float encodedA, float ndotvPlane) {
+  if (encodedA >= 0.92) return 1.0;
+  float hFrac = clamp(encodedA / 0.86, 0.0, 1.0);
+  float hMeters = 22.0 * hFrac * hFrac;
+  float dRefl = hMeters / max(ndotvPlane, 0.18);
+  return clamp(dRefl / 26.0, 0.0, 1.0);
+}
+
+WaterPlanarSample evalWaterPlanarReflection(vec3 wn, float ndotvPlane, float biomeMix, float jungleMix) {
+  WaterPlanarSample res;
+  res.rgb = vec3(0.0);
+  res.edge = 0.0;
+  res.objMask = 0.0;
+  res.clarity = 0.34;
+  if (uWaterReflParams.y < 0.5 || vOceanReflClip.w <= 0.001) return res;
+
   vec2 rawUv = (vOceanReflClip.xy / max(vOceanReflClip.w, 1e-4)) * 0.5 + 0.5;
-  float distAmp = mix(uWaterReflParams.z, 0.058, biomeMix);
-  distAmp = mix(distAmp, 0.032, jungleMix);
+  vec2 clampedRaw = clamp(rawUv, vec2(0.006), vec2(0.994));
+  float rawA = texture2D(uWaterReflMap, clampedRaw).a;
+  float rawContactT = evalWaterContactT(rawA, ndotvPlane);
+
+  float baseDist = mix(uWaterReflParams.z, 0.058, biomeMix);
+  baseDist = mix(baseDist, 0.032, jungleMix);
+  float distAmp = baseDist * mix(0.16, 1.0, rawContactT);
   vec2 uv = rawUv + vec2(wn.x, wn.z * 0.72) * distAmp;
   float edge = smoothstep(0.0, 0.06, uv.x) * smoothstep(0.0, 0.06, 1.0 - uv.x)
     * smoothstep(0.0, 0.06, uv.y) * smoothstep(0.0, 0.06, 1.0 - uv.y);
-  if (edge <= 0.001) return vec4(0.0);
+  if (edge <= 0.001) return res;
 
-  // Anisotropic 3-tap capillary-wave slope scatter (wider vertically like real choppy water)
-  float blurPx = mix(mix(2.4, 2.0, biomeMix), 1.3, jungleMix);
-  vec2 spread = uWaterReflTexel * (blurPx * (0.65 + (1.0 - wn.y) * 4.5));
-  vec2 cUv = clamp(uv, vec2(0.006), vec2(0.994));
-  vec3 c0 = texture2D(uWaterReflMap, cUv).rgb;
-  vec3 c1 = texture2D(uWaterReflMap, clamp(uv + vec2(spread.x * 0.6, spread.y * 1.35), vec2(0.006), vec2(0.994))).rgb;
-  vec3 c2 = texture2D(uWaterReflMap, clamp(uv - vec2(spread.x * 0.6, spread.y * 1.15), vec2(0.006), vec2(0.994))).rgb;
-  return vec4(c0 * 0.46 + (c1 + c2) * 0.27, edge);
+  // Contact-hardening 3-tap capillary-wave slope scatter (tight near waterline, vertically stretched far)
+  float baseBlurPx = mix(mix(2.4, 2.0, biomeMix), 1.3, jungleMix);
+  float blurPx = baseBlurPx * mix(0.24, 1.85, rawContactT);
+  vec2 spread = uWaterReflTexel * (blurPx * (0.62 + (1.0 - wn.y) * 4.5));
+  vec4 s0 = texture2D(uWaterReflMap, clamp(uv, vec2(0.006), vec2(0.994)));
+  vec4 s1 = texture2D(uWaterReflMap, clamp(uv + vec2(spread.x * 0.55, spread.y * 1.48), vec2(0.006), vec2(0.994)));
+  vec4 s2 = texture2D(uWaterReflMap, clamp(uv - vec2(spread.x * 0.55, spread.y * 1.24), vec2(0.006), vec2(0.994)));
+  vec4 sAvg = s0 * 0.46 + (s1 + s2) * 0.27;
+
+  float objMask = smoothstep(0.98, 0.88, sAvg.a);
+  float sampleContactT = evalWaterContactT(min(rawA, sAvg.a), ndotvPlane);
+  res.rgb = sAvg.rgb;
+  res.edge = edge;
+  res.objMask = objMask;
+  res.clarity = pow(clamp(1.0 - sampleContactT, 0.0, 1.0), 1.35);
+  return res;
+}
+
+float evalWaterPlanarWeight(float physFresnel, float waterCoherence, vec3 wn, float biomeMix, WaterPlanarSample reflSample) {
+  float skyW = clamp(physFresnel * waterCoherence * uWaterReflParams.x, 0.0, mix(0.42, 0.24, biomeMix));
+  if (reflSample.objMask <= 0.001) return skyW * reflSample.edge;
+  // Chop facet modulation keeps reflected objects embedded in waves rather than pasted flat
+  float chopFacet = clamp((1.0 - wn.y) * 3.6 + max(wn.z, 0.0) * 1.15, 0.0, 1.0);
+  float chopMod = 0.78 + 0.32 * chopFacet;
+  float oceanObjFloor = mix(0.08, 0.42, reflSample.clarity);
+  float canyonObjFloor = mix(0.05, 0.32, reflSample.clarity);
+  float objFloor = mix(oceanObjFloor, canyonObjFloor, biomeMix);
+  float objCap = mix(0.56, 0.38, biomeMix);
+  float objW = clamp(max(physFresnel * mix(1.10, 0.90, biomeMix), objFloor) * chopMod * uWaterReflParams.x, 0.0, objCap);
+  return mix(skyW, objW, reflSample.objMask) * reflSample.edge;
 }
 
 vec3 evalWaterWaveSss(vec3 wn, vec3 viewDir, vec3 sunDir, float biomeMix, float jungleMix, float shadowF) {
@@ -394,7 +500,10 @@ const REFL_PROXY_FRAG = `
     float fogF = smoothstep(uFogNear, uFogFar, vHorizonDist);
     float hFade = smoothstep(245.0, 304.0, vHorizonDist);
     lit = mix(lit, uFogColor, clamp(max(fogF, hFade), 0.0, 1.0));
-    gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
+    float hAbove = max(0.0, vWorldPos.y - uWaterY);
+    float hNorm = clamp(hAbove / 22.0, 0.0, 1.0);
+    float encodedA = 0.86 * sqrt(hNorm);
+    gl_FragColor = vec4(clamp(lit, 0.0, 1.0), encodedA);
   }
 `;
 
