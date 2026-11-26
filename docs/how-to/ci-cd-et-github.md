@@ -53,3 +53,19 @@ TOKEN="$(gh api -X POST repos/<org>/<repo>/actions/runners/registration-token --
   --name "$(hostname)-o2switch-deploy" --labels "o2switch-deploy" --work "_work" --unattended
 sudo ./svc.sh install && sudo ./svc.sh start   # Sur Raspberry Pi / serveur Always-On (ou ./run.sh en test)
 ```
+
+## 5. Versioning SemVer, `version.json` & Releases {#versioning-releases}
+
+Iron Bastion fonctionne en **ESM natif sans bundler** : la traçabilité runtime repose sur un manifeste **`version.json` hybride** (jamais commité dans Git, `Cache-Control: no-store`) :
+
+- **Local (`task play` / `task serve`)** : `scripts/serve.sh` génère `GET /version.json` à la volée en mémoire depuis `package.json` + Git (`commitShort`, `commitDate`, `branch`, `dirty`) sans salir `git status`.
+- **Docker télémétrie (`task telemetry:serve`)** : `version.json` éphémère monté en lecture seule dans `/run/ib-version/version.json` et exposé sur `/version.json` via une directive Apache `Alias` (le dépôt reste monté `:ro` dans `/var/www/html`).
+- **Production o2switch (`task o2switch:deploy`)** : `scripts/deploy_o2switch.sh` injecte un `version.json` immuable dans `releases/<TS>/version.json` (`releaseId`, `deployedAt`, `commitSha`, `commitDate`). Un `task o2switch:rollback` restaure automatiquement le `version.json` de la release précédente.
+- **Surfaces exposées** : badge discret `#start-screen` / `#splash-screen`, section `Build Info` dans `F2` Profiler, footer + bouton copie dans `F3` Settings, `bgm.html`, navbar VitePress, `window.__IRON_BASTION__.getVersionInfo()`, `console.info`, télémétrie SQLite (`app_version`, `git_sha`, `release_id`) et CLI `task version` / `task version:prod`.
+
+Pour préparer une nouvelle release SemVer :
+
+```sh
+task release:preview                 # Simule le bump auto + aperçu CHANGELOG.md
+task release:bump TYPE=minor         # Met à jour package.json + CHANGELOG.md (0 auto-commit)
+```
