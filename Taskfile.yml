@@ -42,6 +42,11 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?aoDebug=1"
 
+  play:gi:
+    desc: Lancer le jeu avec la grille 3D de 384 sondes Ambient Cube GI (?giDebug=2)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?giDebug=2"
+
   play:shadows:
     desc: Lancer le jeu avec le masque d'ombres statiques en niveaux de gris (?shadowDebug=1)
     cmds:
@@ -247,6 +252,11 @@ tasks:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur Ambient Occlusion 3 couches (Off/Full/Debug) + captures PNG
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ao.mjs {{.CLI_ARGS}}
+
+  probe:gi:
+    desc: Sonde formelle WebGL2 (serve.sh ISO) sur Global Illumination précalculée (Ambient Cube 3D, rebonds S1/S2/S3, PMREM biome, planches AVANT|APRÈS|DIFF×6 & debug Probes)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_gi.mjs {{.CLI_ARGS}}
 
   probe:roll:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur inclinaison ailes (A/E), double-tap Barrel Roll, OBB & motion-vortex + captures PNG

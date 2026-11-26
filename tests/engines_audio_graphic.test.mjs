@@ -180,6 +180,11 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   gfx.setWaterPenDebug(true);
   assert.equal(gfx.getWaterPenetrationStats().debug, true);
   gfx.setWaterPenDebug(false);
+  gfx.syncGi({ ...defaultSettings, giMode: 1, giIntensity: 0.9 });
+  gfx.setGiDebug(1);
+  assert.equal(gfx.getGiStats().debugMode, 1);
+  assert.ok(gfx.sampleGiPoint(0, 6, 0, 0, 1, 0).skyVis >= 0);
+  gfx.setGiDebug(0);
   gfx.setExposurePulse(0.2);
   gfx.setDesaturate(0.5);
   gfx.setFogNear(50);

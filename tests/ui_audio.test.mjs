@@ -299,6 +299,8 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   let applied = 0;
   let aoSynced = 0;
   let aoDebugFlag = false;
+  let giSynced = 0;
+  let giDebugVal = 0;
   const panel = initSettingsAndProfiler({
     settings,
     renderer,
@@ -311,6 +313,13 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
       aoDebugFlag = Boolean(v);
     },
     getAoDebug: () => aoDebugFlag,
+    syncGi: () => {
+      giSynced++;
+    },
+    setGiDebug: (v) => {
+      giDebugVal = v;
+    },
+    getGiDebug: () => giDebugVal,
     sound,
     postfx,
     onSettingsApplied: () => {
@@ -347,6 +356,18 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(document.getElementById('val-ao-mode').textContent, 'Baked');
   assert.equal(document.getElementById('val-ao-int').textContent, '1.25');
   assert.ok(aoSynced > 0);
+  document.getElementById('set-gi-mode').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(document.getElementById('val-gi-mode').textContent, 'Off');
+  document.getElementById('set-gi-mode').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(document.getElementById('val-gi-mode').textContent, '3D Probes');
+  document.getElementById('set-gi-int').dispatchEvent({ type: 'input', target: { value: '1.15' } });
+  assert.equal(document.getElementById('val-gi-int').textContent, '1.15');
+  document.getElementById('set-gi-debug').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(giDebugVal, 2);
+  assert.equal(document.getElementById('val-gi-debug').textContent, 'Probes 3D');
+  document.getElementById('set-gi-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(giDebugVal, 0);
+  assert.ok(giSynced > 0);
 
   const presetBefore = settings.preset;
   document.getElementById('set-touch-scale').dispatchEvent({ type: 'input', target: { value: '1.2' } });

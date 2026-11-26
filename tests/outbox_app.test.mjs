@@ -162,6 +162,9 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
     renderer: { info: { render: { calls: 42 }, memory: { geometries: 12, textures: 4 } } },
     setAoDebug: () => simCalls.push('setAoDebug'),
     getAoStats: () => ({ bake: { vertsBaked: 10 } }),
+    setGiDebug: () => {},
+    getGiStats: () => ({ bakesTotal: 1, mode: 2 }),
+    sampleGiPoint: () => ({ r: 0.3, g: 0.4, b: 0.5, skyVis: 0.9 }),
     setShadowDebug: () => simCalls.push('setShadowDebug'),
     getStaticShadowStats: () => ({ bakesTotal: 1 }),
     setWaterReflDebug: () => simCalls.push('setWaterReflDebug'),
@@ -198,6 +201,9 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   assert.equal(api.getMemoryInfo().geometries, 12);
   assert.deepEqual(api.getAoStats(), { bake: { vertsBaked: 10 } });
   api.setAoDebug(true);
+  assert.deepEqual(api.getGiStats(), { bakesTotal: 1, mode: 2 });
+  api.setGiDebug(1);
+  assert.equal(api.sampleGiPoint(0, 5, 0).skyVis, 0.9);
   assert.deepEqual(api.getStaticShadowStats(), { bakesTotal: 1 });
   api.setShadowDebug(true);
   assert.deepEqual(api.getWaterReflectionStats(), { mode: 3, planarActive: true });

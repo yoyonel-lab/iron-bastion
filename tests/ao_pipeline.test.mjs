@@ -177,13 +177,17 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   assert.ok(textures.venomOrmhMap);
   assert.ok(textures.contactAoMap);
 
-  // syncAoUniforms toggles cleanly
+  // syncAoUniforms toggles cleanly and clamps out-of-range intensities to [0, 1.5]
   syncAoUniforms({ aoMode: 0, aoIntensity: 1.0 }, false);
   assert.equal(SHARED_AO_UNIFORMS.uVertAoIntensity.value, 0);
   assert.equal(SHARED_AO_UNIFORMS.uAoMapStrength.value, 0);
   syncAoUniforms({ aoMode: 2, aoIntensity: 1.2 }, true);
   assert.equal(SHARED_AO_UNIFORMS.uVertAoIntensity.value, 1.2);
   assert.equal(SHARED_AO_UNIFORMS.uAoDebug.value, 1.0);
+  syncAoUniforms({ aoMode: 2, aoIntensity: -0.5 }, false);
+  assert.equal(SHARED_AO_UNIFORMS.uVertAoIntensity.value, 0);
+  syncAoUniforms({ aoMode: 2, aoIntensity: 3.0 }, false);
+  assert.equal(SHARED_AO_UNIFORMS.uVertAoIntensity.value, 1.5);
   syncAoUniforms({ aoMode: 2, aoIntensity: 1.0 }, false);
 
   // applyAmbientOcclusion shader injection check
@@ -191,7 +195,8 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   const shader = {
     uniforms: {},
     vertexShader: '#include <common>\n#include <begin_vertex>',
-    fragmentShader: '#include <common>\n#include <aomap_fragment>\n#include <opaque_fragment>',
+    fragmentShader:
+      '#include <common>\n#include <lights_fragment_maps>\n#include <aomap_fragment>\n#include <opaque_fragment>',
   };
   mat.onBeforeCompile(shader);
   assert.ok(shader.vertexShader.includes('attribute float aAoOcc;'));
@@ -199,6 +204,15 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   assert.ok(shader.fragmentShader.includes('uVertAoIntensity'));
   assert.ok(shader.fragmentShader.includes('computeSpecularOcclusion'));
   assert.ok(shader.fragmentShader.includes('uAoDebug'));
+  // Both aoMap and vVertAo terms clamp to [0, 1] before multiplying (prevents negative*negative cavity inversion at aoIntensity > 1)
+  assert.ok(
+    shader.fragmentShader.includes(
+      'clamp( ( _aoMapVal - 1.0 ) * ( aoMapIntensity * uAoMapStrength ) + 1.0, 0.0, 1.0 )'
+    )
+  );
+  assert.ok(shader.fragmentShader.includes('clamp( mix( 1.0, vVertAo, clamp( uVertAoIntensity *'));
+  // GI debug buffer uses unified radiance scale across classic, blended, and full GI
+  assert.ok(shader.fragmentShader.includes('_giDebugIrrad *= ( 1.0 / 2.15 );'));
 
   // Non-standard materials are ignored cleanly
   const basic = new THREE.MeshBasicMaterial();
