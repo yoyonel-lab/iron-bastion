@@ -1,6 +1,10 @@
 import { FIXED_DT, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
-import { applyInterpolatedTransforms, updateRollRefractionUniforms } from '../graphics/GraphicEngine.js';
+import {
+  applyInterpolatedTransforms,
+  restoreBossIngressVisuals,
+  updateRollRefractionUniforms,
+} from '../graphics/GraphicEngine.js';
 
 /**
  * Decoupled uncapped requestAnimationFrame loop ("Fix Your Timestep" 60Hz accumulator)
@@ -82,6 +86,7 @@ export function createGameLoop({
     if (!getStateCaps(state.fsm.current).simFrozen && !state.debugClockPaused) {
       const speedMul = state.debugSpeedMul ?? 1;
       accumulator += Math.min(realDt, 0.1) * speedMul;
+      if (accumulator >= FIXED_DT) restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
       while (accumulator >= FIXED_DT) {
         if (beforePhysicsStep) beforePhysicsStep();
         sim.savePrevState();
@@ -167,6 +172,7 @@ export function createGameLoop({
   function stepDeterministicFrame(ticks = 1, shouldRender = true, forceStep = false) {
     const n = Math.max(1, ticks | 0);
     const simStart = performance.now();
+    restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
     for (let i = 0; i < n; i++) {
       if (!forceStep && getStateCaps(state.fsm.current).simFrozen) break;
       if (beforePhysicsStep) beforePhysicsStep();

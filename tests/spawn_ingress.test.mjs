@@ -10,7 +10,7 @@ import {
   computeEnemyIngress,
   computeRingIngress,
 } from '../src/graphics/spawnIngress.js';
-import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
+import { applyInterpolatedTransforms, restoreBossIngressVisuals } from '../src/graphics/GraphicEngine.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import {
@@ -500,4 +500,50 @@ test('sim.startBossReveal & createRevealInspector drive S1/S2/S3 boss intros, sl
   });
   insp2.tick(0.1);
   insp2.destroy();
+});
+
+test('restoreBossIngressVisuals clears S3 Boa visual emergence offset before next 60Hz physics tick', () => {
+  const { state, kin } = createGameState();
+  state.level = 3;
+  state.bossRevealT = 0.45;
+  forceGameState(state, GAME_STATE.BOSS_REVEAL);
+  const arwing = {
+    shipRoot: new THREE.Group(),
+    attitudePivot: new THREE.Group(),
+    rollSpinPivot: new THREE.Group(),
+    ailerons: [new THREE.Group(), new THREE.Group()],
+    rudders: [new THREE.Group()],
+    plumeGroup: new THREE.Group(),
+    shockDiamond: new THREE.Group(),
+    reticleNear: new THREE.Mesh(),
+    reticleFar: new THREE.Mesh(),
+  };
+  const boaBoss = { root: new THREE.Group() };
+  boaBoss.root.position.set(0, 0, -60);
+  boaBoss.root.visible = true;
+  const arenas = {
+    enemyPoolList: [],
+    projectilePool: { activeCount: 0, activeIndices: [], slots: [] },
+    ringPoolList: [],
+  };
+
+  applyInterpolatedTransforms({
+    alpha: 1,
+    liveTime: 1,
+    state,
+    kin,
+    arwing,
+    boaBoss,
+    camera: new THREE.PerspectiveCamera(),
+    orbitControls: { update() {} },
+    sceneryList: [],
+    speedLines: null,
+    arenas,
+  });
+  assert.ok(boaBoss.root.position.y < -1 && boaBoss.root.position.z < -65, 'visual ingress offset applied');
+  assert.equal(boaBoss.root.userData._ingressApplied, true);
+
+  restoreBossIngressVisuals(null, null, boaBoss);
+  assert.deepEqual([boaBoss.root.position.x, boaBoss.root.position.y, boaBoss.root.position.z], [0, 0, -60]);
+  assert.equal(boaBoss.root.userData._ingressApplied, false);
 });
