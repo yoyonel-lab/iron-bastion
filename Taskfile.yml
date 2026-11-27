@@ -542,6 +542,11 @@ tasks:
     cmds:
       - node ./scripts/bench_gi_placement.mjs {{.CLI_ARGS}}
 
+  gi:bench:bvh:
+    desc: Auditer les pénétrations sous-pièces fines & baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT)
+    cmds:
+      - node ./scripts/bench_gi_bvh.mjs {{.CLI_ARGS}}
+
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
     cmds:
