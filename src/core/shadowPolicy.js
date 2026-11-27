@@ -33,7 +33,7 @@ export const SHADOW_POLICY_MATRIX = Object.freeze([
     label: 'Boss S1 Iron Bastion (coque, pont, tourelles, volets)',
     castStatic: true,
     castBoss: true,
-    castContactAo: true,
+    castContactAo: false,
     receiveShadow: true,
   }),
   Object.freeze({
@@ -51,7 +51,7 @@ export const SHADOW_POLICY_MATRIX = Object.freeze([
     label: 'Boss S2 Canyon Goliath (blindage, châssis, barbettes, volets)',
     castStatic: false,
     castBoss: true,
-    castContactAo: true,
+    castContactAo: false,
     receiveShadow: true,
   }),
   Object.freeze({
@@ -60,7 +60,7 @@ export const SHADOW_POLICY_MATRIX = Object.freeze([
     label: 'Boss S3 Mecha-Boa (tête, mâchoires, 16 segments, barbettes, volets)',
     castStatic: false,
     castBoss: true,
-    castContactAo: true,
+    castContactAo: false,
     receiveShadow: true,
   }),
   Object.freeze({
