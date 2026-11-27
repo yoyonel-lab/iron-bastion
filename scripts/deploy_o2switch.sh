@@ -92,6 +92,8 @@ sync_release_bundle() {
     --include="/.htaccess" \
     --include="/api/" \
     --include="/api/**" \
+    --include="/assets/" \
+    --include="/assets/**" \
     --include="/replays/" \
     --include="/replays/*.replay.json" \
     --include="/replays/*.trace.json" \
