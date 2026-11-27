@@ -136,6 +136,7 @@ export function decodeTelemetryRun(run, kindList = [], obsKindList = ['oilrig', 
       t: f[0],
       phase: f[1],
       speed: f[2],
+      scrollZ: f[3],
       floorY: f[4],
       ship: { x: f[5], y: f[6], z: f[7] },
       cam: { cx: f[8], cy: f[9], cz: f[10], q, qInv: q.clone().invert(), focal: f[15] },
@@ -307,7 +308,20 @@ function stampFrameBeams(dens, collOcc, Rx, Ry, Rt, cellT, fr, repere, bindings,
       const rN = repere === 'plane' ? hitR / bindings.w2 : Math.max(0.05, hitR / Math.max(4, fr.cam.cz - bm.tz));
       for (let i = 0; i <= 14; i++) {
         const u = i / 14;
-        stampCellCircle(dens, null, Rx, Ry, Rt, cellT, s.nx + (e.nx - s.nx) * u, s.ny + (e.ny - s.ny) * u, fr.t, rN, wBeam, false);
+        stampCellCircle(
+          dens,
+          null,
+          Rx,
+          Ry,
+          Rt,
+          cellT,
+          s.nx + (e.nx - s.nx) * u,
+          s.ny + (e.ny - s.ny) * u,
+          fr.t,
+          rN,
+          wBeam,
+          false
+        );
       }
     }
 
@@ -316,7 +330,20 @@ function stampFrameBeams(dens, collOcc, Rx, Ry, Rt, cellT, fr, repere, bindings,
         const rN = Math.max(0.05, hitR / Math.max(4, fr.cam.cz - bm.tz));
         for (let i = 0; i <= 14; i++) {
           const u = i / 14;
-          stampCellCircle(dens, collOcc, Rx, Ry, Rt, cellT, s.nx + (e.nx - s.nx) * u, s.ny + (e.ny - s.ny) * u, fr.t, rN, 0, true);
+          stampCellCircle(
+            dens,
+            collOcc,
+            Rx,
+            Ry,
+            Rt,
+            cellT,
+            s.nx + (e.nx - s.nx) * u,
+            s.ny + (e.ny - s.ny) * u,
+            fr.t,
+            rN,
+            0,
+            true
+          );
         }
       }
       continue;
@@ -511,10 +538,22 @@ function largestFreeComponent(dil, Rx, Ry) {
       area++;
       const i = p % Rx;
       const j = (p / Rx) | 0;
-      if (i > 0 && !dil[p - 1] && !seen[p - 1]) { seen[p - 1] = 1; stack.push(p - 1); }
-      if (i < Rx - 1 && !dil[p + 1] && !seen[p + 1]) { seen[p + 1] = 1; stack.push(p + 1); }
-      if (j > 0 && !dil[p - Rx] && !seen[p - Rx]) { seen[p - Rx] = 1; stack.push(p - Rx); }
-      if (j < Ry - 1 && !dil[p + Rx] && !seen[p + Rx]) { seen[p + Rx] = 1; stack.push(p + Rx); }
+      if (i > 0 && !dil[p - 1] && !seen[p - 1]) {
+        seen[p - 1] = 1;
+        stack.push(p - 1);
+      }
+      if (i < Rx - 1 && !dil[p + 1] && !seen[p + 1]) {
+        seen[p + 1] = 1;
+        stack.push(p + 1);
+      }
+      if (j > 0 && !dil[p - Rx] && !seen[p - Rx]) {
+        seen[p - Rx] = 1;
+        stack.push(p - Rx);
+      }
+      if (j < Ry - 1 && !dil[p + Rx] && !seen[p + Rx]) {
+        seen[p + Rx] = 1;
+        stack.push(p + Rx);
+      }
     }
     if (area > bestArea) bestArea = area;
   }
