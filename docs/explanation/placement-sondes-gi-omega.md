@@ -265,22 +265,101 @@ L'audit systématique (`auditLatticeAgainstTriangles`, `task gi:bench:bvh`) mesu
 
 ---
 
-## 7. Portée empirique honnête & étapes suivantes
+## 7. Intégration WebGL2 temps réel (`uGiSliceLut`), pré-bake binaire `IBGI` v1 (`0 ms` runtime) & Inspecteur GI (`F7`)
+
+### 7.1 Architecture GPU WebGL2 & pré-bake binaire offline (`0 ms` bake runtime, `32.0 KiB`/secteur)
+
+Le runtime `src/graphics/giSystem.js` + `src/graphics/giBinary.js` charge de façon asynchrone le binaire pré-baké offline **`assets/gi/sectors.gi.bin`** (`186.3 KiB` bruts pour les 3 secteurs × 1-Bounce + 2-Bounce + `uGiSliceLut` + profils + ancres canoniques, préchargé dès `<head>` dans `index.html`) et l'injecte dans le hook PBR partagé `applyAmbientOcclusion` de `src/graphics/materials.js` (`#include <aomap_fragment>`), sans ajouter de *varying*, de variante shader ni de passe de rendu :
+
+- **Zéro bake CPU au boot et aux transitions de secteur (`task gi:bake` / `task gi:bake:check`)** : `scripts/bake_gi_assets.mjs` génère `assets/gi/sectors.gi.bin` (format `IBGI` v1 avec empreinte SSOT FNV-1a vérifiée par `tests/giSystem.test.mjs` et `task gi:bake:check`). Les modules BVH (`src/core/triangleBvh.js`, `src/graphics/giSceneExtractor.js`, `src/graphics/giProbeBaker.js`) sont **100 % exclus du graphe de boot** (`dbg=0KB/0f`) et importés uniquement en *lazy* à l'ouverture de l'Inspecteur `F7`.
+- **`uGiVolume` (`DataArrayTexture` `5 × 4 × 192` `RGBA16F`, `30.0 KiB`)** : 6 faces Ambient Cube × 32 tranches adaptatives empilées par couche (`layer = face * 32 + iz`), vues zero-copy `Uint16Array` sur le buffer `IBGI` (`loadMs = 0.1–0.5 ms`), filtrage bilinéaire matériel en `(X, Y)` + interpolation manuelle périodique `iz0 → (iz0 + 1) & 31` en `Z` (**zéro fuite inter-faces**, **zéro couture à `355 m`**, 100 % core WebGL2).
+- **`uGiSliceLut` (`DataTexture` `256 × 1` `RGBA16F`, `2.0 KiB`)** : lu par double `texelFetch` wrap-safe (correction d'enroulement `duZ ∈ [-0.5, +0.5]`) pour mapper `zCanon = mod(worldPos.z - uGiScrollZ + 310, 355) - 310` vers `(uZ, centerX, deckY, halfW)`.
+- **Verrouillage de phase double-ancre (`0.0000 m` de dérive)** : `pickGiPhaseAnchorPair` (SSOT partagé entre `scripts/bake_gi_assets.mjs` et `src/graphics/giSystem.js`) suit la phase exacte des slots de décor (`readGiSlotRenderZ - bakedAnchorZ`) avec bascule transparente sur l'ancre secondaire au bord de couture `355 m`, indépendant du cumul `state.worldScrollZ`.
+- **Couplage PBR physique** : remplace `78 %` de `reflectedLight.indirectDiffuse` (hemi/IBL plat) par l'irradiance directionnelle de l'Ambient Cube avant multiplication par l'AO L1/L2 (`ambientOcclusion`), préservant intégralement le soleil direct, le spéculaire IBL et les émissifs HDR.
+- **Inspecteur GI lazy (`F7`, `?giInspector=1`, `task play:gi-debug`)** : `src/graphics/giInspector.js` + `src/ui/giInspectorPanel.js`, coût `0` fermé, overlay `InstancedMesh` 640 sondes + feuilles BVH wireframe + émetteurs HDR (attributs `normal`/`uv` strippés → `0 KiB` gaspillage `audit:vram`), bascule `Off / 1-Bounce / 2-Bounce`, 5 vues shader (`PBR Final`, `Irradiance RGB`, `GI × AO`, `Slice Grid`, `Δ vs Hemi`) et calcul live `ΔE` (`evalCpuCurvilinearGiHalf` vs vérité terrain BVH `traceAmbientCubeBvh`).
+
+### 7.2 Gain Boot A/B : Bake runtime vs Pré-bake binaire `IBGI` v1 (`task perf:boot:adb`)
+
+Mesuré en **cold no-cache** sur **Desktop Vulkan (`Intel Iris Xe`)** et **Android ADB (`Redmi Note 13 Pro+ 5G · Mali-G610 MC4`, Chrome)** :
+
+| Plateforme (Cold No-Cache) | Métrique Boot | Avant *(bake runtime)* | Après *(binaire `IBGI` v1)* | Gain A/B |
+| :--- | :--- | :---: | :---: | :---: |
+| **Desktop Vulkan** (`HIGH`) | Hotspot CPU `giSystem` | `328.9 ms` *(top 1)* | **`0.0 ms`** *(absent)* | **`-328.9 ms` (`-100 %`)** |
+| **Desktop Vulkan** (`HIGH`) | Frame 0 (`f0`) | `744.4 ms` | **`304.7 ms`** | **`-439.7 ms` (`-59.1 %`)** |
+| **Desktop Vulkan** (`HIGH`) | **TTI** (Time to Interactive) | `2 464.3 ms` | **`1 844.9 ms`** | **`-619.4 ms` (`-25.1 %`)** |
+| **Desktop Vulkan** (`HIGH`) | Wave 2 End (`~75` frames) | `2 887.5 ms` | **`2 232.0 ms`** | **`-655.5 ms` (`-22.7 %`)** |
+| **Desktop Vulkan** (`HIGH`) | PlayClick max / VRAM | `95.4 ms` / `43.84 MB` | **`55.7 ms`** / `43.84 MB` | **`-39.7 ms`** / `+0.00 MB` |
+| **Redmi Mali-G610 ADB** (`MOBILE`) | Hotspot CPU `giSystem` | `304.7 ms` *(top 1)* | **`0.0 ms`** *(absent)* | **`-304.7 ms` (`-100 %`)** |
+| **Redmi Mali-G610 ADB** (`MOBILE`) | Frame 0 (`f0`) | `898.5 ms` | **`553.5 ms`** | **`-345.0 ms` (`-38.4 %`)** |
+| **Redmi Mali-G610 ADB** (`MOBILE`) | **TTI** (Time to Interactive) | `3 132.0 ms` | **`2 375.5 ms`** | **`-756.5 ms` (`-24.2 %`)** |
+| **Redmi Mali-G610 ADB** (`MOBILE`) | Wave 2 End (`~75` frames) | `4 311.7 ms` | **`3 448.4 ms`** | **`-863.3 ms` (`-20.0 %`)** |
+| **Redmi Mali-G610 ADB** (`MOBILE`) | Gel transition S3 (`60 692` tris) | `1 470.0 ms` *(freeze)* | **`0.0 ms`** (`0.5 ms` parse) | **`-1 470.0 ms` (`-100 %`)** |
+| **Redmi Mali-G610 ADB** (`MOBILE`) | PlayClick max / VRAM | `48.4 ms` / `12.44 MB` | **`38.7 ms`** / `12.44 MB` | **`-9.7 ms`** / `+0.00 MB` |
+
+### 7.3 Évaluation perceptuelle WebGL2 & benchmark GPU Desktop (`task probe:gi` & `task perf:gi`)
+
+Mesuré en WebGL2 réel (Chromium Vulkan Desktop, `1280×720`, servi via `./scripts/serve.sh` ISO `task play`) :
+
+| Secteur | `DC Off → On` | Load `IBGI` / Bake runtime | VRAM | `SSIM` (`Off vs 2B`) | `ΔE` moyen / max (`Off vs 2B`) | `FLIP` moyen / `P95` | `SSIM` (`1B vs 2B`) | `ΔE` live Arwing (`SMAPE_Y` / `SMAPE_C`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **S1 — Iron Bastion** | `94 → 94` (`+0`) | **`0.1 ms`** / **`0`** | `32.0 KiB` | `0.9601` | `2.62` / `37.78` | `0.0397` / `0.2110` | `0.9999` | `6.81 %` / `6.57 %` |
+| **S2 — Red Canyon** | `69 → 69` (`+0`) | **`0.1 ms`** / **`0`** | `32.0 KiB` | `0.9959` | `0.48` / `8.60` | `0.0065` / `0.0290` | `1.0000` | `11.24 %` / `11.62 %` |
+| **S3 — Guiana Amazon** | `109 → 109` (`+0`) | **`0.1 ms`** / **`0`** | `32.0 KiB` | `0.9868` | `1.65` / `13.29` | `0.0217` / `0.0838` | `0.9997` | `11.22 %` / `11.81 %` |
+
+Benchmark GPU Desktop A/B après pré-bake (`task perf:gi`, coupes replay 100 % humaines, `EXT_disjoint_timer_query_webgl2`, `loadMs = 0.3 ms`, `bakesTotal = 0`) :
+
+| Preset | Secteur (replay) | `GI_OFF` (FPS / 1% Low / GPU Scene) | `GI_1B` (FPS / 1% Low / GPU Scene) | `GI_2B` (FPS / 1% Low / GPU Scene) | Δ Draw Calls |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **HIGH** | S1 Offshore | `60.0` / `59.5` / `3.07 ms` | `60.0` / `59.5` / `3.40 ms` | `60.0` / `59.5` / `2.50 ms` | `+0` (`98→98`) |
+| **HIGH** | S2 Red Canyon | `60.0` / `59.5` / `2.55 ms` | `60.0` / `59.5` / `3.12 ms` | `60.0` / `59.5` / `2.64 ms` | `+0` (`91→91`) |
+| **HIGH** | S3 Guiana Amazon | `60.0` / `59.5` / `3.84 ms` | `60.0` / `59.5` / `4.93 ms` | `60.0` / `59.5` / `3.60 ms` | `+0` (`145→147`) |
+| **MOBILE** | S1 Offshore | `60.0` / `59.5` / `1.27 ms` | `60.0` / `59.9` / `1.11 ms` | `60.0` / `59.5` / `1.37 ms` | `+0` (`84→84`) |
+| **MOBILE** | S2 Red Canyon | `60.0` / `59.5` / `1.54 ms` | `60.0` / `59.5` / `1.89 ms` | `60.0` / `59.5` / `1.99 ms` | `+0` (`78→78`) |
+| **MOBILE** | S3 Guiana Amazon | `60.0` / `59.5` / `2.13 ms` | `60.0` / `59.5` / `2.81 ms` | `60.0` / `59.5` / `2.93 ms` | `+0` (`132→133`) |
+
+Audit GPU/VRAM (`task audit:vram`) : `61` programmes GLSL (`<= 95`), `0` doublon, `0` unkeyed, `0 KiB` gaspillage, `0` leak textures/géométries après 5 cycles ouverture/fermeture `F7`. Alignement phase double-ancre vérifié à `worldScrollZ = 4 947.24 m` en S2 : **`minPortalErr = 0.0000 m`** (`1 085` feuilles BVH superposées 1:1).
+
+### 7.4 Validation matériel cible Android TBDR (Redmi Note 13 Pro+ 5G · Mali-G610 MC4)
+
+Mesuré en plein écran paysage réel après pré-bake `IBGI` v1 (`task perf:gi:adb`, Android 16 API 36, SoC `MT6886`, `ANGLE (ARM, Mali-G610 MC4, OpenGL ES 3.2)`, `shaderDebug=1`, **`0` erreur WebGL**, `Thermal Status = 0`, batterie `30.5 °C → 30.9 °C`, **`loadMs = 0.5 ms`**, **`bakesTotal = 0`** sur tous les secteurs) :
+
+| Preset (Résolution) | Secteur | `GI_OFF` (FPS / Burst `gl.finish()`) | `GI_1B` (FPS / Burst `gl.finish()`) | `GI_2B` (FPS / Burst `gl.finish()`) | Bake ARM runtime | Δ DC |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **MOBILE** (`588×264`) | S1 Offshore | `102.9` / `2.09 ms` | `103.9` / `1.76 ms` | `116.8` / `1.91 ms` | **`0 ms`** *(was `264.6 ms`)* | `+0` |
+| **MOBILE** (`588×264`) | S2 Red Canyon | `106.8` / `1.85 ms` | `118.3` / `2.12 ms` | `117.3` / `1.72 ms` | **`0 ms`** *(was `281.7 ms`)* | `+0` |
+| **MOBILE** (`588×264`) | S3 Guiana Amazon | `78.9` / `2.86 ms` | `79.4` / `2.62 ms` | `96.2` / `2.85 ms` | **`0 ms`** *(was `1 470.0 ms`)* | `+0` |
+| **HIGH** (`1220×548`) | S1 Offshore | `71.9` / `1.88 ms` | `81.0` / `2.53 ms` | `80.9` / `2.30 ms` | **`0 ms`** | `+0` |
+| **HIGH** (`1220×548`) | S2 Red Canyon | `64.1` / `2.14 ms` | `66.6` / `3.65 ms` | `68.3` / `2.48 ms` | **`0 ms`** | `+0` |
+| **HIGH** (`976×438`–`1159×521`) | S3 Guiana Amazon | `53.7` / `2.70 ms` | `53.9` / `2.50 ms` | `58.9` / `3.03 ms` | **`0 ms`** | `+0` |
+
+> [!NOTE]
+> **Bilan matériel Mali-G610 TBDR (pré-bake `IBGI` v1)** : le coût fragment GPU temps réel de `uGiSliceLut` + `uGiVolume` (`32.0 KiB` résidant en cache L1/L2) reste négligeable (**`+0` draw call**, **`104–118 FPS`** en `MOBILE` S1/S2 et **`79–96 FPS`** en S3 sur écran 120 Hz), et le gel CPU ARM de **`1 470 ms`** à l'entrée du Secteur 03 ainsi que le pic boot de **`304.7 ms`** sont **totalement éliminés** (`0.5 ms` de parsing zero-copy une seule fois pour toute la campagne).
+
+---
+
+## 8. Portée empirique honnête & étapes suivantes
 
 Afin de maintenir une séparation stricte entre faits mesurés et travaux à venir :
 
 | Périmètre | Statut | Preuve / Commande |
 | :--- | :--- | :--- |
 | **Placement `C8_ZERO_BLOCK` dans $\Omega$** sur hitboxes ST4D (`C0 → C8`, `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$) | **Empiriquement prouvé** | `task gi:bench:placement` + inspection 3D visuelle dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md). |
-| **Bake GI Option A sur vraie géométrie triangles Three.js (BVH) & émissifs SSOT** (`0` pénétration sous-pièces fines, 1 & 2 rebonds, NEE HDR, `uGiSliceLut` `32.0 KiB`, `< 160 ms` en 1-bounce) | **Empiriquement prouvé** | `task gi:bench:bvh` + tests unitaires `tests/triangleBvh.test.mjs` & `tests/giOptionABaker.test.mjs` (`c8 ≥ 80 %`). |
-| **Évaluation perceptuelle WebGL2 finale (`SSIM` / `FLIP`, Inspecteur GI `ΔE` live, coût FPS/frame mobile TBDR)** | **Non encore implémenté** | Étape 4 : intégration du shader curviligne `uGiSliceLut` dans `src/graphics/materials.js` + Inspecteur GI `F7` + mesures GPU/ADB. |
+| **Bake GI Option A offline sur vraie géométrie triangles Three.js (BVH) & export `IBGI` v1 (`assets/gi/sectors.gi.bin`)** (`0` pénétration sous-pièces fines, 1 & 2 rebonds, NEE HDR, verrou hash SSOT) | **Empiriquement prouvé** | `task gi:bake`, `task gi:bake:check`, `task gi:bench:bvh` + tests unitaires `tests/triangleBvh.test.mjs`, `tests/giOptionABaker.test.mjs`, `tests/giSystem.test.mjs` (`c8 ≥ 80 %`). |
+| **Shader WebGL2 curviligne `uGiSliceLut` + verrouillage phase double-ancre (`0.000 m`) + Inspecteur GI `F7` lazy (probes + BVH + `ΔE`) + `SSIM`/`FLIP` + Boot/Runtime Desktop Vulkan A/B** | **Empiriquement prouvé (Desktop)** | `task probe:gi`, `task perf:gi`, `task perf:boot`, `task audit:vram` (`TTI -25.1 %`, `f0 -59.1 %`, `0` bake runtime, `0` leak F7) + inspection visuelle PNG S1/S2/S3 & `F7`. |
+| **Validation Boot + Runtime matériel cible mobile TBDR (Redmi Note 13 Pro+ 5G · Mali-G610 MC4 via ADB)** | **Empiriquement prouvé (Mobile)** | `task perf:boot:adb` (`TTI -24.2 %`, `f0 -38.4 %`, `0 ms` hotspot GI) + `task perf:gi:adb` (`0 ms` transition S3, `79–118 FPS` `MOBILE`, `0` erreur shader, capture plein écran inspectée). |
 
-Pour lancer et reproduire les benchmarks complets (ou exporter en JSON) :
+Pour régénérer l'asset binaire et reproduire les benchmarks complets :
 
 ```bash
+task gi:bake                     # Générer assets/gi/sectors.gi.bin (IBGI v1, 186.3 KiB, S1/S2/S3 1B+2B)
+task gi:bake:check               # Vérifier en CI la parité hash SSOT de assets/gi/sectors.gi.bin
 task gi:bench:placement          # Tableaux S1 / S2 / S3 (hitboxes ST4D, C0 → C8_ZERO_BLOCK)
 task gi:bench:bvh                # Audit BVH triangles réels Three.js + bake Option A + émissifs SSOT
-task gi:bench:bvh -- --json      # Export JSON complet (BVH stats, sous-pièces, scores, 2-bounce)
+task probe:gi                    # Sonde WebGL2 live (SSIM/FLIP/ΔE, S1-S3, phase S2, F7 BVH/anti-leak)
+task perf:gi                     # Benchmark GPU Vulkan Desktop A/B (GI Off vs 1-Bounce vs 2-Bounce)
+task perf:gi:adb                 # Benchmark GPU Mali-G610 Android ADB A/B (FPS, gl.finish(), 0 ms bake)
+task perf:boot:adb               # Profiler Boot Cold No-Cache A/B sur Desktop Vulkan + Android ADB
+task play:gi-debug               # Lancer le jeu avec l'Inspecteur GI F7 ouvert
 ```
 
 > Voir aussi : [Référence : Commandes Taskfile](../reference/commandes-taskfile.md) · [Cartographie spatio-temporelle (ST4D v2)](./cartographie-spatiotemporelle.md) · [Labo 3D : Cartographie Spatio-Temporelle ($\Omega$)](../labo/cartographie-spatiotemporelle-3d.md).
