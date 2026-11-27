@@ -423,6 +423,11 @@ tasks:
       - task: check
       - ./scripts/deploy_o2switch.sh deploy
 
+  o2switch:deploy:ci:
+    desc: Déploiement CD atomique o2switch en CI (réutilise docs-dist et audits gitleaks déjà validés par qa-static/build-docs)
+    cmds:
+      - PREBUILT_DOCS=1 SKIP_CI_VERIFIED_SCANS=1 ./scripts/deploy_o2switch.sh deploy
+
   o2switch:rollback:
     desc: Basculer atomiquement le symlink o2switch vers la release précédente
     cmds:

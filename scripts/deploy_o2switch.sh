@@ -42,6 +42,10 @@ curl_http_code() {
 }
 
 prepare_docs_bundle() {
+  if [[ "${SKIP_CI_VERIFIED_SCANS:-0}" == "1" && "${PREBUILT_DOCS:-0}" == "1" && -f "${REPO_ROOT}/docs/.vitepress/dist/index.html" ]]; then
+    node "${REPO_ROOT}/scripts/sanitize_docs.mjs" --check
+    return 0
+  fi
   command -v gitleaks >/dev/null 2>&1 || {
     echo "ERROR: gitleaks binary is required before public deploy." >&2
     exit 1

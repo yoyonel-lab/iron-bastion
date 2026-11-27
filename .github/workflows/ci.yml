@@ -260,7 +260,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_o2switch))
     runs-on: [self-hosted, o2switch-deploy]
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -313,7 +313,7 @@ jobs:
             echo "  IdentitiesOnly yes"
           } > "${SSH_TMP_DIR}/config"
           chmod 600 "${SSH_TMP_DIR}/config"
-          O2SWITCH_HOST="o2switch-ci" O2SWITCH_SSH_CONFIG="${SSH_TMP_DIR}/config" SSH_CONNECT_TIMEOUT=15 task o2switch:deploy
+          O2SWITCH_HOST="o2switch-ci" O2SWITCH_SSH_CONFIG="${SSH_TMP_DIR}/config" SSH_CONNECT_TIMEOUT=15 task o2switch:deploy:ci
 
       - name: Cleanup isolated SSH credentials
         if: always()
