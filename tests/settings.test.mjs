@@ -19,6 +19,8 @@ test('PRESETS and loadSettings / saveSettings round-trip', () => {
     assert.equal(p.fpsFloor, 60);
     assert.ok(p.staticShadowMode >= 1);
     assert.ok(p.staticShadowStrength > 0.5 && p.staticShadowStrength <= 1);
+    assert.ok(p.giMode >= 1 && p.giMode <= 2);
+    assert.equal(p.giIntensity, 1.0);
   }
   assert.equal(PRESETS.MOBILE.staticShadowMode, 1);
   assert.equal(PRESETS.HIGH.staticShadowMode, 2);

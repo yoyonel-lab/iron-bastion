@@ -16,6 +16,7 @@ import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './mat
 import { getAoBakeStats } from './aoBaker.js';
 import { createContactAoSystem } from './contactAo.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
+import { createPrecomputedGiSystem } from './giSystem.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
@@ -815,6 +816,7 @@ export function createGraphicEngine({
   });
 
   const gpuManager = createGpuResourceManager();
+  const precomputedGi = createPrecomputedGiSystem({ settings, gpuManager });
   gpuManager.tagResource(skyDome, { owner: 'environment', scope: 'global' });
   gpuManager.tagResource(oceanMesh, { owner: 'environment', scope: 'global' });
   if (scene.environment) gpuManager.tagResource(scene.environment, { owner: 'environment', scope: 'global' });
@@ -1114,6 +1116,7 @@ export function createGraphicEngine({
     waterReflections,
     contactAo,
     staticShadows,
+    precomputedGi,
     sunLight,
     hemiLight,
     updateBiome,
@@ -1128,6 +1131,9 @@ export function createGraphicEngine({
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
     setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
+    syncPrecomputedGi: (cfg) => precomputedGi.syncSettings(cfg),
+    setGiDebug: (mode) => precomputedGi.setDebugMode(mode),
+    getGiStats: () => precomputedGi.getStats(),
     syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),
     setWaterReflDebug: (enabled) => waterReflections.setDebug(enabled),
     getWaterReflectionStats: () => waterReflections.getStats(),
