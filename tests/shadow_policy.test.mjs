@@ -259,17 +259,18 @@ test('Shadow Policy SSOT Lock: live scene entities, VFX, and scenery match SHADO
     );
   }
 
-  // 6. L3 Contact AO covers Arwing, 9 enemies, and 3 bosses
+  // 6. L3 Contact AO covers Arwing and 9 enemies only (bosses use uBossShadowMap across all presets)
   arwing.shipRoot.position.set(0, 4, 0);
   contactAo.update({
     arwing,
     arenas,
-    boss: boss1,
-    canyonBoss: boss2,
-    boaBoss: boss3,
     state: { plateauY: 0, fsm: { current: 'CORRIDOR_PLAY' } },
   });
   assert.equal(contactAo.getStats().arwingActive, SHADOW_POLICY_BY_ID.arwing_hull.castContactAo);
+  assert.equal(SHADOW_POLICY_BY_ID.boss1_hull.castContactAo, false);
+  assert.equal(SHADOW_POLICY_BY_ID.boss2_hull.castContactAo, false);
+  assert.equal(SHADOW_POLICY_BY_ID.boss3_hull.castContactAo, false);
+  assert.equal(contactAo.getStats().bossCount, 0);
 
   sys.dispose();
 });

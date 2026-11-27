@@ -296,14 +296,14 @@ Les rôles d'ombres et d'AO de **100 % des objets instanciés du jeu** sont déc
 
 | Catégorie | Objet / Élément | Cast SM | Cast AO (L3) | Recv SM | Détail / Matériau |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Joueur** | **Arwing MK-IV** — coque, ailes, G-Diffusers, gouvernes, `fractureStubs` (`17` meshes) | **NON** | **OUI** (`alt <= 18.5 m`) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
+| **Joueur** | **Arwing MK-IV** — coque, ailes, G-Diffusers, gouvernes, `fractureStubs` (`17` meshes) | **NON** | **OUI** (`alt <= 18.5 m`, 0 sous-marin) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
 | Joueur FX | Verrière cockpit, tuyères/Mach diamonds, `contrails`, `rollRibbon`, **`rollVortex` (motion-blur Barrel Roll)**, **`rcsThrusters`**, `hexMat`, réticules | **NON** | **NON** | **NON** | `MeshPhysicalMaterial` transparent / `MeshBasicMaterial` / `ShaderMaterial` / `LineBasicMaterial` |
-| **Boss S1** | ***Iron Bastion*** — coque, pont, tourelles, volets (`19` meshes) | **OUI** (`Boss 72t` approche → `Static 2 504t` combat) | **OUI** | **OUI** | Relais `1` DC approche → `0` DC `arena-oneshot` |
+| **Boss S1** | ***Iron Bastion*** — coque, pont, tourelles, volets (`19` meshes) | **OUI** (`Boss 72t` approche → `Static 2 504t` combat) | **NON** *(Boss SM)* | **OUI** | Relais `1` DC approche → `0` DC `arena-oneshot` |
 | Boss S1 | Collier d'écume coque (`hullCollar`) | **NON** | **NON** | **OUI** | `foamCollarMat` (`ShaderMaterial` transparent) |
-| **Boss S2** | ***Canyon Goliath*** — blindage, châssis, barbettes, volets (`15` meshes) | **OUI** (`Boss 180t`, `1` DC) | **OUI** | **OUI** | Proxy inner-hull `~0.86×` + fondu horizon `240–306 m` |
-| **Boss S3** | ***Mecha-Boa*** — tête, mâchoires, `16` segments, barbettes, volets (`63` meshes) | **OUI** (`Boss 17×32t = 544t`, `1` DC) | **OUI** (tête + 1 seg/2) | **OUI** | `InstancedMesh` proxy + culling sous-marin `y + r < plateauY - 0.5` |
+| **Boss S2** | ***Canyon Goliath*** — blindage, châssis, barbettes, volets (`15` meshes) | **OUI** (`Boss 180t`, `1` DC) | **NON** *(Boss SM)* | **OUI** | Proxy inner-hull `~0.86×` + fondu horizon `240–306 m` |
+| **Boss S3** | ***Mecha-Boa*** — tête, mâchoires, `16` segments, barbettes, volets (`63` meshes) | **OUI** (`Boss 17×32t = 544t`, `1` DC) | **NON** *(Boss SM)* | **OUI** | `InstancedMesh` proxy + culling sous-marin `y + r < plateauY - 0.5` |
 | Boss FX | Dômes Fresnel, cœurs énergie, yeux, crocs, télégraphes, **`beamGroup`**, **`eyeBeams`** (S1/S2/S3) | **NON** | **NON** | **NON** | `MeshBasicMaterial` / `ShaderMaterial` |
-| **Ennemis** | **9 classes ennemies** (`xfoil`, `skimmer`, `frigate`, `crawler`, `gunship`, `interceptor`, `wasp`, `piranha`, `cayman`) — blindages/corps | **NON** | **OUI** (`alt <= 10..15.5 m`) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
+| **Ennemis** | **9 classes ennemies** (`xfoil`, `skimmer`, `frigate`, `crawler`, `gunship`, `interceptor`, `wasp`, `piranha`, `cayman`) — blindages/corps | **NON** | **OUI** (`alt <= 10..15.5 m`, 0 sous-marin) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
 | Ennemis FX | Yeux, visières, réacteurs, cœurs énergie (`MeshBasicMaterial`) | **NON** | **NON** | **NON** | Émissifs non ombrés |
 | **Collectibles** | **G-Rings** (`standard` / `upgrade`) — anneau métallique | **NON** | **NON** | **OUI** | `MeshStandardMaterial` (`stdMat` / `upgMat`) |
 | Collectibles | G-Rings — cœur lumineux interne | **NON** | **NON** | **NON** | `MeshBasicMaterial` |

@@ -28,7 +28,7 @@ flowchart LR
   end
 
   subgraph WORLD["Monde & Ligne d'Eau (1 draw call)"]
-    L3["L3 · contactAo.js<br/>1 InstancedMesh zéro-GC (44 slots)<br/>exp(-alt / H) Arwing · Ennemis · 3 Boss"] --> SCENE["Scène 3D finale"]
+    L3["L3 · contactAo.js<br/>1 InstancedMesh zéro-GC (44 slots)<br/>exp(-alt / H) Arwing · Ennemis (0 sous-marin · Boss via BossShadowMap)"] --> SCENE["Scène 3D finale"]
     WL["waterShaders.js<br/>Waterline AO interne colliers"] --> SCENE
     IDIFF --> SCENE
     ISPEC --> SCENE
@@ -80,7 +80,7 @@ Toutes les captures ci-dessous sont issues de la sonde formelle WebGL2 `task pro
 | :---: | :---: |
 | ![Canyon Goliath AO Full](/images/ao/boss2-goliath-ao-full.webp) | ![Canyon Goliath AO Debug](/images/ao/boss2-goliath-ao-debug.webp) |
 
-| Boss S3 *Mecha-Boa* (9 disques Contact AO tête + anneaux) — AO Full | Boss S3 — Carte AO Debug |
+| Boss S3 *Mecha-Boa* (ombre directionnelle `uBossShadowMap`, 0 blob Contact AO) — AO Full | Boss S3 — Carte AO Debug |
 | :---: | :---: |
 | ![Mecha-Boa AO Full](/images/ao/boss3-boa-ao-full.webp) | ![Mecha-Boa AO Debug](/images/ao/boss3-boa-ao-debug.webp) |
 
@@ -107,7 +107,8 @@ Toutes les captures ci-dessous sont issues de la sonde formelle WebGL2 `task pro
 ### Couche L3 — Contact AO Monde & Waterline ([src/graphics/contactAo.js](../../src/graphics/contactAo.js))
 
 - **1 seul `InstancedMesh` zéro-GC (`44` slots)** : utilise `contactAoMap` (`64×64` radial doux) avec atténuation exponentielle selon l'altitude `exp(-alt / H)` et projection stricte sur le plan d'eau (`y = plateauY + 0.08`).
-- **Anti-double-ombre sur Desktop** : lorsque `renderer.shadowMap.enabled` est actif (`HIGH` / `ULTRA`), le blob sous l'Arwing est atténué à `0.58×` (il complète l'ombre directionnelle sans la noircir), tandis que les ennemis et boss hors frustum d'ombre (`±45 m`) conservent `1.0×`. En `MOBILE` (sans shadow map), l'Arwing passe à `1.0×`.
+- **Périmètre strict & anti-double-ombre** : s'applique uniquement à l'**Arwing** et aux **9 classes ennemies** (`enemyPoolList`, **jamais** sur `debrisPool`). Les **3 boss** (`boss1_hull`, `boss2_hull`, `boss3_hull`) ont `castContactAo = false` : ils sont déjà ombrés par `uBossShadowMap` (`512²`) / `uStaticShadowMap` dès le preset `MOBILE`, évitant toute double-ombre floue.
+- **Clipping sous-marin (`computeSubmergeFade`)** : pour l'Arwing et les ennemis en piqué ou en chute sous l'eau, l'opacité décroît linéairement entre `surfaceY + 0.2` et `surfaceY - 0.6` (`0` blob fantôme posé sur l'eau quand l'entité est immergée).
 - **Waterline AO** : [src/graphics/waterShaders.js](../../src/graphics/waterShaders.js) ajoute un assombrissement interne sur le bord intérieur des colliers d'écume des rochers, plateformes et coques de boss.
 
 ---

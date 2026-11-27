@@ -21,8 +21,11 @@ const _mat4 = new THREE.Matrix4();
 const _pos = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
-const _worldPos = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
+
+function computeSubmergeFade(rawAlt) {
+  return clamp((rawAlt + 0.6) / 0.8, 0, 1);
+}
 
 const CONTACT_AO_VERT = `
   attribute vec4 aContactMeta;
@@ -66,7 +69,8 @@ const CONTACT_AO_FRAG = `
 /**
  * Single-draw-call zero-GC instanced World-Space Contact AO system (`MAX_CONTACT_AO_SLOTS = 44`).
  * Projects soft altitude-attenuated ambient shadows onto the water/river/plateau surface under
- * the Arwing, low-altitude enemies, and all 3 bosses (essential on mobile where shadowMap = false).
+ * the Arwing and low-altitude enemies (with strict underwater fade-out; debris are excluded and
+ * all 3 bosses use the directional `uBossShadowMap` / `uStaticShadowMap` across all presets).
  */
 export function createContactAoSystem(scene, contactAoMap, settings) {
   const geo = new THREE.PlaneGeometry(2, 2);
@@ -137,9 +141,11 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const caps = getStateCaps(state.fsm?.current);
     if (!arwing?.shipRoot?.visible || !caps.shipVisible) return;
     const sp = arwing.shipRoot.position;
-    const alt = Math.max(0, sp.y - surfaceY);
-    if (alt > 18.5) return;
-    const atten = Math.exp(-alt * 0.13) * (1 - clamp((alt - 13.5) / 5.0, 0, 1));
+    const rawAlt = sp.y - surfaceY;
+    const subFade = computeSubmergeFade(rawAlt);
+    if (subFade <= 0.01 || rawAlt > 18.5) return;
+    const alt = Math.max(0, rawAlt);
+    const atten = Math.exp(-alt * 0.13) * (1 - clamp((alt - 13.5) / 5.0, 0, 1)) * subFade;
     const spread = 1 + alt * 0.085;
     const shadowMul = shadowsEnabled ? 0.58 : 1.0;
     const op = clamp(0.68 * atten * shadowMul, 0, 0.7);
@@ -156,9 +162,12 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     if (!spec) return;
     const ep = e.mesh.position;
     if (ep.z < -240 || ep.z > 24) return;
-    const alt = Math.max(0, ep.y - surfaceY);
-    if (alt > spec.maxAlt) return;
-    const atten = Math.exp(-alt * 0.17) * (1 - clamp((alt - spec.maxAlt * 0.72) / (spec.maxAlt * 0.28), 0, 1));
+    const rawAlt = ep.y - surfaceY;
+    const subFade = computeSubmergeFade(rawAlt);
+    if (subFade <= 0.01 || rawAlt > spec.maxAlt) return;
+    const alt = Math.max(0, rawAlt);
+    const atten =
+      Math.exp(-alt * 0.17) * (1 - clamp((alt - spec.maxAlt * 0.72) / (spec.maxAlt * 0.28), 0, 1)) * subFade;
     const spread = 1 + alt * 0.07;
     const op = clamp(spec.peakOp * atten, 0, 0.62);
     const pushed = pushBlob(
@@ -178,59 +187,13 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     for (let pi = 0; pi < pools.length; pi++) {
       const pool = pools[pi];
       for (let i = 0; i < pool.activeCount; i++) {
-        if (inst.count >= MAX_CONTACT_AO_SLOTS - 12) return;
+        if (inst.count >= MAX_CONTACT_AO_SLOTS) return;
         pushEnemyBlob(pool.slots[pool.activeIndices[i]], surfaceY);
       }
     }
   }
 
-  function pushWorldNodeBlob(node, surfaceY, baseRadius, peakOp, maxAlt = 18) {
-    if (!node?.visible) return;
-    node.getWorldPosition(_worldPos);
-    const alt = Math.max(0, _worldPos.y - surfaceY);
-    if (alt > maxAlt) return;
-    const atten = Math.exp(-alt * 0.11);
-    const r = baseRadius * (1 + alt * 0.05);
-    if (
-      pushBlob(_worldPos.x + alt * sunShiftX, surfaceY, _worldPos.z + alt * sunShiftZ, r, r * 1.15, peakOp * atten)
-    ) {
-      stats.bossCount++;
-    }
-  }
-
-  function updateBoaBlobs(boaBoss, surfaceY) {
-    if (!boaBoss?.root?.visible) return;
-    pushWorldNodeBlob(boaBoss.headGroup, surfaceY, 4.4, 0.64, 18);
-    const segs = boaBoss.spineSegments || boaBoss.segments;
-    if (!Array.isArray(segs)) return;
-    for (let i = 0; i < segs.length; i += 2) {
-      const seg = segs[i];
-      if (!seg?.group) continue;
-      pushWorldNodeBlob(seg.group, surfaceY, 2.8 + (seg.girth || 0.8) * 1.7, 0.6, 18);
-    }
-  }
-
-  function updateBossBlobs(boss, canyonBoss, boaBoss, surfaceY) {
-    if (boss?.root?.visible && boss.carrierHull) {
-      const bp = boss.root.position;
-      const sinkY = boss.carrierHull.position.y || 0;
-      const op = clamp(0.62 * (1 + sinkY * 0.04), 0, 0.62);
-      if (pushBlob(bp.x, surfaceY, bp.z, 13.8, 30.5, op, boss.root.rotation.y || 0)) stats.bossCount++;
-    }
-    if (canyonBoss?.root?.visible && canyonBoss.carrierHull) {
-      const bp = canyonBoss.root.position;
-      const alt = Math.max(0, (canyonBoss.carrierHull.position.y || 9.8) - surfaceY);
-      const atten = Math.exp(-alt * 0.075);
-      const spread = 1 + alt * 0.045;
-      const op = clamp(0.66 * atten, 0, 0.66);
-      if (pushBlob(bp.x + alt * sunShiftX, surfaceY, bp.z + alt * sunShiftZ, 13.4 * spread, 12.6 * spread, op)) {
-        stats.bossCount++;
-      }
-    }
-    updateBoaBlobs(boaBoss, surfaceY);
-  }
-
-  function update({ arwing, arenas, boss, canyonBoss, boaBoss, state, shadowsEnabled = false }) {
+  function update({ arwing, arenas, state, shadowsEnabled = false }) {
     const mode = Number.parseInt(settings?.aoMode ?? 2, 10);
     const intensity = Number.isFinite(settings?.aoIntensity) ? settings.aoIntensity : 1.0;
     const enabled = mode >= 2 && intensity > 0.01;
@@ -256,7 +219,6 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const surfaceY = state?.plateauY || 0;
     updateArwingBlob(arwing, state, surfaceY, shadowsEnabled);
     updateEnemyBlobs(arenas, surfaceY);
-    updateBossBlobs(boss, canyonBoss, boaBoss, surfaceY);
 
     stats.activeCount = inst.count;
     inst.visible = inst.count > 0;

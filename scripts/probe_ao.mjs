@@ -40,9 +40,6 @@ async function setAoMode(evalJS, mode, debug = false, intensity = 1.0) {
     g.contactAo?.update?.({
       arwing: g.arwing,
       arenas: g.arenas,
-      boss: g.boss,
-      canyonBoss: g.canyonBoss,
-      boaBoss: g.boaBoss,
       state: g.state,
       shadowsEnabled: Boolean(g.renderer?.shadowMap?.enabled),
     });

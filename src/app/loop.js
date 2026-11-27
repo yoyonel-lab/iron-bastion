@@ -132,9 +132,6 @@ export function createGameLoop({
     contactAo?.update?.({
       arwing,
       arenas,
-      boss,
-      canyonBoss,
-      boaBoss,
       state,
       shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
     });
