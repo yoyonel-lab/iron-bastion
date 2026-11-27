@@ -35,6 +35,7 @@ const layersVis = reactive({
   safes: true,
   ship: true,
   giProbes: true,
+  giBvhDebug: false,
 });
 
 const giCounts = reactive({
@@ -46,6 +47,11 @@ const giCounts = reactive({
   relocated: 0,
   near: 0,
   blocked: 0,
+  backfaceBad: 0,
+  minClearanceM: 0,
+  solidTris: 0,
+  bvhLeaves: 0,
+  emitters: 0,
 });
 
 const kindLegend = ref([]);
@@ -200,6 +206,7 @@ function rebuildVolume() {
   const isSerp = run.level === 3;
   currentGrid = computeSt4dGridFn(run.frames, repere.value, bindings.value, isSerp, 8);
   const built = buildSt4dSceneGroupFn({
+    level: run.level,
     frames: run.frames,
     grid: currentGrid,
     repere: repere.value,
@@ -820,7 +827,7 @@ onBeforeUnmount(() => {
           <label><input v-model="layersVis.safes" type="checkbox" /> Zones mortes (≥8 s)</label>
           <label><input v-model="showContours" type="checkbox" /> Contours volumes (isolignes)</label>
           <label><input v-model="layersVis.ship" type="checkbox" /> Vaisseau &amp; atteignable</label>
-          <label><input v-model="layersVis.giProbes" type="checkbox" /> Probes GI (5×4×32 · C8)</label>
+          <label><input v-model="layersVis.giProbes" type="checkbox" /> Probes GI (5×4×32 · C8 BVH)</label>
           <div
             v-if="layersVis.giProbes"
             style="font-size: 11px; line-height: 1.5; margin: 4px 0 2px 16px; opacity: 0.92"
@@ -838,15 +845,31 @@ onBeforeUnmount(() => {
               <span style="color: #c084fc">●</span> Plafond Ω : <b>{{ giCounts.top }}</b>
             </div>
             <div>
-              <span style="color: #f97316">●</span> Relocalisées :
+              <span style="color: #f97316">●</span> Relocalisées BVH :
               <b style="color: #f97316">{{ giCounts.relocated }}</b>
             </div>
             <div>
-              <span style="color: #ef4444">●</span> Dans obstacle :
-              <b style="color: #ef4444">{{ giCounts.blocked }}</b>
+              <span style="color: #ef4444">●</span> Bloquées / BF&gt;25% :
+              <b style="color: #ef4444">{{ giCounts.blocked }} / {{ giCounts.backfaceBad }}</b>
             </div>
             <div style="opacity: 0.78">
-              Total 1 période (355m) : <b>{{ giCounts.total }}</b> (proches &lt;1m : {{ giCounts.near }})
+              Total 1 période (355m) : <b>{{ giCounts.total }}</b> · garde min <b>{{ giCounts.minClearanceM }}m</b>
+              (proches &lt;1m : {{ giCounts.near }})
+            </div>
+          </div>
+          <label><input v-model="layersVis.giBvhDebug" type="checkbox" /> Debug BVH &amp; Émissifs GI</label>
+          <div
+            v-if="layersVis.giBvhDebug"
+            style="font-size: 11px; line-height: 1.5; margin: 4px 0 2px 16px; opacity: 0.92"
+          >
+            <div>
+              <span style="color: #94a3b8">■</span> Maillages Three.js : <b>{{ giCounts.solidTris }}</b> tris
+            </div>
+            <div>
+              <span style="color: #34d399">□</span> Feuilles BVH (Ω) : <b>{{ giCounts.bvhLeaves }}</b> boîtes
+            </div>
+            <div>
+              <span style="color: #fb923c">●</span> Émetteurs HDR : <b>{{ giCounts.emitters }}</b> (flare/strobe/lanterne)
             </div>
           </div>
         </div>

@@ -1,340 +1,73 @@
 import * as THREE from 'three';
-import { ST4D_VIEW, projectPoint, getObstacleBoxes } from './st4dModel.js';
+import { ST4D_VIEW, projectPoint } from './st4dModel.js';
+import { createMaterialLibrary } from '../../../../src/graphics/materials.js';
+import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN, spawnCorridorScenery } from '../../../../src/entities/scenery.js';
+import { spawnCanyonScenery } from '../../../../src/entities/canyonScenery.js';
+import { spawnJungleScenery } from '../../../../src/entities/jungleScenery.js';
+import { extractSectorTriangleScene } from '../../../../src/graphics/giSceneExtractor.js';
+import { buildCurvilinearProbeLattice, auditLatticeAgainstTriangles } from '../../../../src/graphics/giProbeBaker.js';
+import { TRI_FLAG_SOLID } from '../../../../src/core/triangleBvh.js';
 
 const { timeUnitsPerSecond: TS, hw: HW, hh: HH } = ST4D_VIEW;
-const CORRIDOR_SPAN = 355.0;
-const NZ = 32;
-const Z_BINS = 256;
-const PORTAL_KINDS = new Set(['oilrig', 'bridge', 'junglearch']);
-const X_UNIT_COLS = [-1.0, -0.5, 0.0, 0.5, 1.0];
 
-// C8_ZERO_BLOCK profiles per sector (bot-optimized J_v2 + per-slice pinch + minimal residual relocation)
-const SECTOR_PROFILES = Object.freeze({
-  oilrig: Object.freeze({
-    outerMult: 1.48,
-    capHalfW: 24.0,
-    axisFollow: 0.5,
-    y0: 4.5,
-    y1Frac: 0.58,
-    underDeckMargin: 1.4,
-    yTop: 20.5,
-    zCfg: { baseW: 0.55, edgeSig: 4.8, edgeAmp: 9.5, midAmp: 2.8, maxW: 9.0 },
-  }),
-  bridge: Object.freeze({
-    outerMult: 1.38,
-    capHalfW: 24.5,
-    axisFollow: 1.0,
-    y0: 4.5,
-    y1Frac: 0.58,
-    underDeckMargin: 2.0,
-    yTop: 18.5,
-    zCfg: { baseW: 0.18, edgeSig: 3.2, edgeAmp: 6.5, midAmp: 2.8, maxW: 9.0 },
-  }),
-  junglearch: Object.freeze({
-    outerMult: 1.32,
-    capHalfW: 22.0,
-    axisFollow: 1.0,
-    y0: 4.5,
-    y1Frac: 0.65,
-    underDeckMargin: 1.4,
-    yTop: 18.5,
-    zCfg: { baseW: 0.55, edgeSig: 3.2, edgeAmp: 6.5, midAmp: 2.8, maxW: 9.0 },
-  }),
-});
+let _sharedMats = null;
+const _sectorGiCache = new Map();
+
+function getHeadlessNullTextures() {
+  return {
+    rockMap: null,
+    rockNormalMap: null,
+    rockHeightMap: null,
+    rockOrmhMap: null,
+    armorMap: null,
+    armorNormalMap: null,
+    armorHeightMap: null,
+    armorOrmhMap: null,
+    armorRoughMap: null,
+    oceanNormalMap: null,
+    oceanFoamMap: null,
+    foliageMap: null,
+    foliageNormalMap: null,
+    foliageHeightMap: null,
+    foliageOrmhMap: null,
+    barkMap: null,
+    barkOrmhMap: null,
+    boaScaleMap: null,
+    boaScaleNormalMap: null,
+    boaScaleHeightMap: null,
+    boaScaleOrmhMap: null,
+  };
+}
+
+function getSectorOptionAData(level) {
+  const lvl = level || 1;
+  if (_sectorGiCache.has(lvl)) return _sectorGiCache.get(lvl);
+
+  if (!_sharedMats) _sharedMats = createMaterialLibrary(getHeadlessNullTextures(), { value: 0 });
+  const root = new THREE.Group();
+  const list =
+    lvl === 1
+      ? spawnCorridorScenery(root, _sharedMats)
+      : lvl === 2
+        ? spawnCanyonScenery(root, _sharedMats)
+        : spawnJungleScenery(root, _sharedMats, null, null);
+  const bvhScene = extractSectorTriangleScene(list, { level: lvl, floorY: lvl === 3 ? 14.0 : 0 });
+  const lattice = buildCurvilinearProbeLattice(bvhScene, { resolveTriangles: true });
+  const audit = auditLatticeAgainstTriangles(lattice, bvhScene, { rays: 24 });
+
+  // Count canonical BVH leaves overlapping Ω (|x| <= 28, y <= 23, cz in [-310, +45))
+  const omegaLeaves = collectCanonicalOmegaBvhLeaves(bvhScene.bvh);
+  const canonicalEmitters = bvhScene.emissiveEmitters.filter(
+    (e) => e.z >= CORRIDOR_MIN_Z && e.z < CORRIDOR_MAX_Z
+  );
+
+  const entry = { bvhScene, lattice, audit, omegaLeaves, canonicalEmitters };
+  _sectorGiCache.set(lvl, entry);
+  return entry;
+}
 
 function wrapS(s) {
   return ((s % CORRIDOR_SPAN) + CORRIDOR_SPAN) % CORRIDOR_SPAN;
-}
-
-function periodicDelta(a, b) {
-  let d = a - b;
-  if (d > CORRIDOR_SPAN * 0.5) d -= CORRIDOR_SPAN;
-  else if (d < -CORRIDOR_SPAN * 0.5) d += CORRIDOR_SPAN;
-  return d;
-}
-
-function pointBoxSdf(x, y, s, b) {
-  const dx = Math.max(b.minX - x, 0, x - b.maxX);
-  const dy = Math.max(b.minY - y, 0, y - b.maxY);
-  const ds = Math.max(b.minS - s, 0, s - b.maxS);
-  if (dx === 0 && dy === 0 && ds === 0) {
-    return -Math.min(x - b.minX, b.maxX - x, y - b.minY, b.maxY - y, s - b.minS, b.maxS - s);
-  }
-  return Math.hypot(dx, dy, ds);
-}
-
-function minSdf(x, y, s, boxes) {
-  let d = Infinity;
-  for (let i = 0; i < boxes.length; i++) {
-    const bd = pointBoxSdf(x, y, s, boxes[i]);
-    if (bd < d) d = bd;
-  }
-  return d;
-}
-
-function evalBoxEscape(x, y, s, boxes) {
-  let minD = Infinity;
-  let best = null;
-  for (let i = 0; i < boxes.length; i++) {
-    const b = boxes[i];
-    const d = pointBoxSdf(x, y, s, b);
-    if (d < minD) {
-      minD = d;
-      best = b;
-    }
-  }
-  if (!best || minD >= 0.7) return { x, y, s, moved: false, minD };
-  let nx = 0;
-  let ny = 0;
-  let ns = 0;
-  if (minD > 1e-5) {
-    const cx = Math.min(best.maxX, Math.max(best.minX, x));
-    const cy = Math.min(best.maxY, Math.max(best.minY, y));
-    const cs = Math.min(best.maxS, Math.max(best.minS, s));
-    const l = Math.hypot(x - cx, y - cy, s - cs) || 1;
-    nx = (x - cx) / l;
-    ny = (y - cy) / l;
-    ns = (s - cs) / l;
-  } else {
-    const dL = x - best.minX;
-    const dR = best.maxX - x;
-    const dB = y - best.minY;
-    const dT = best.maxY - y;
-    const dBk = s - best.minS;
-    const dFr = best.maxS - s;
-    const m = Math.min(dL, dR, dT, dBk, dFr, best.minY > 2.0 ? dB : 999);
-    if (m === dL) nx = -1;
-    else if (m === dR) nx = 1;
-    else if (m === dT) ny = 1;
-    else if (m === dB) ny = -1;
-    else if (m === dBk) ns = -1;
-    else ns = 1;
-  }
-  const push = Math.min(2.6, 0.75 - minD);
-  const rx = Math.min(25.8, Math.max(-25.8, x + nx * push));
-  const ry = Math.min(20.5, Math.max(2.2, y + ny * push));
-  const rs = wrapS(s + ns * push);
-  return { x: rx, y: ry, s: rs, moved: true, minD: minSdf(rx, ry, rs, boxes) };
-}
-
-function extractPeriodicObstacles(p1Frames, bindings) {
-  const s0 = p1Frames[0].scrollZ ?? 0;
-  const sEnd = s0 + CORRIDOR_SPAN;
-  const boxMap = new Map();
-  const portalMap = new Map();
-
-  for (const fr of p1Frames) {
-    if ((fr.scrollZ ?? 0) > sEnd + 15) break;
-    const fl = fr.floorY || 0;
-    for (const o of fr.obstacles || []) {
-      if (Math.abs(o.z) > (o.halfZ || 6) + 8) continue;
-      const oS = wrapS((fr.scrollZ ?? 0) - o.z);
-      if (PORTAL_KINDS.has(o.kind)) {
-        const pk = `${o.kind}:${Math.round(o.x)}:${Math.round(oS / 8)}`;
-        if (!portalMap.has(pk)) {
-          portalMap.set(pk, {
-            kind: o.kind,
-            x: o.x,
-            s: oS,
-            halfZ: o.halfZ || 4.0,
-            deckY: o.deckY || 14.5,
-            spanX: o.spanX || 14.0,
-          });
-        }
-      }
-      for (const b of getObstacleBoxes(o, bindings)) {
-        const bS = wrapS((fr.scrollZ ?? 0) - b.cz);
-        const key = `${o.kind}:${b.part}:${Math.round(b.cx * 2)}:${Math.round((b.cy - fl) * 2)}:${Math.round(bS / 4)}`;
-        if (!boxMap.has(key)) {
-          boxMap.set(key, {
-            minX: b.cx - b.hx,
-            maxX: b.cx + b.hx,
-            minY: b.cy - fl - b.hy,
-            maxY: b.cy - fl + b.hy,
-            sCenter: bS,
-            hz: b.hz,
-          });
-        }
-      }
-    }
-  }
-
-  const boxes = [];
-  for (const b of boxMap.values()) {
-    const minS = b.sCenter - b.hz;
-    const maxS = b.sCenter + b.hz;
-    boxes.push({ minX: b.minX, maxX: b.maxX, minY: b.minY, maxY: b.maxY, minS, maxS });
-    if (minS < 50)
-      boxes.push({
-        minX: b.minX,
-        maxX: b.maxX,
-        minY: b.minY,
-        maxY: b.maxY,
-        minS: minS + CORRIDOR_SPAN,
-        maxS: maxS + CORRIDOR_SPAN,
-      });
-    if (maxS > CORRIDOR_SPAN - 50)
-      boxes.push({
-        minX: b.minX,
-        maxX: b.maxX,
-        minY: b.minY,
-        maxY: b.maxY,
-        minS: minS - CORRIDOR_SPAN,
-        maxS: maxS - CORRIDOR_SPAN,
-      });
-  }
-  const portals = [...portalMap.values()].sort((a, b) => a.s - b.s);
-  return { boxes, portals };
-}
-
-function buildAdaptiveSPhases(portals, zCfg) {
-  const w = new Float32Array(Z_BINS);
-  w.fill(zCfg.baseW);
-  const addG = (c, sig, amp) => {
-    const inv = 0.5 / (sig * sig);
-    for (let i = 0; i < Z_BINS; i++) {
-      const s = ((i + 0.5) / Z_BINS) * CORRIDOR_SPAN;
-      const ds = periodicDelta(s, c);
-      if (Math.abs(ds) < sig * 3.5) w[i] += amp * Math.exp(-ds * ds * inv);
-    }
-  };
-  for (const p of portals) {
-    addG(wrapS(p.s - p.halfZ), zCfg.edgeSig, zCfg.edgeAmp);
-    addG(wrapS(p.s + p.halfZ), zCfg.edgeSig, zCfg.edgeAmp);
-    addG(p.s, Math.max(3.0, p.halfZ * 0.7), zCfg.midAmp);
-  }
-  for (let i = 0; i < Z_BINS; i++) if (w[i] > zCfg.maxW) w[i] = zCfg.maxW;
-  const cdf = new Float64Array(Z_BINS + 1);
-  for (let i = 0; i < Z_BINS; i++) cdf[i + 1] = cdf[i] + w[i];
-  const tot = cdf[Z_BINS] || 1;
-  for (let i = 0; i <= Z_BINS; i++) cdf[i] /= tot;
-  const edges = new Float32Array(NZ + 1);
-  edges[0] = 0;
-  edges[NZ] = CORRIDOR_SPAN;
-  let cur = 0;
-  for (let k = 1; k < NZ; k++) {
-    const tgt = k / NZ;
-    while (cur < Z_BINS - 1 && cdf[cur + 1] < tgt) cur++;
-    const seg = Math.max(1e-9, cdf[cur + 1] - cdf[cur]);
-    edges[k] = ((cur + Math.min(1, Math.max(0, (tgt - cdf[cur]) / seg))) / Z_BINS) * CORRIDOR_SPAN;
-  }
-  const phases = [];
-  for (let iz = 0; iz < NZ; iz++) phases.push(0.5 * (edges[iz] + edges[iz + 1]));
-  return phases;
-}
-
-function evalPortalAxis(portals, s) {
-  if (!portals.length) return { cx: 0, deckY: 14.5, spanX: 15.0 };
-  const n = portals.length;
-  let idx = n - 1;
-  for (let i = 0; i < n; i++) if (portals[i].s <= s) idx = i;
-  const a = portals[idx];
-  const b = portals[(idx + 1) % n];
-  const aEnd = a.s + a.halfZ + 2.5;
-  let bStart = b.s - b.halfZ - 2.5;
-  let sWork = s;
-  if (idx === n - 1) {
-    bStart += CORRIDOR_SPAN;
-    if (sWork < a.s) sWork += CORRIDOR_SPAN;
-  }
-  if (sWork <= aEnd) return { cx: a.x, deckY: a.deckY, spanX: a.spanX };
-  if (sWork >= bStart) return { cx: b.x, deckY: b.deckY, spanX: b.spanX };
-  const u = Math.min(1, Math.max(0, (sWork - aEnd) / Math.max(1, bStart - aEnd)));
-  const sm = u * u * (3 - 2 * u);
-  return {
-    cx: a.x + (b.x - a.x) * sm,
-    deckY: a.deckY + (b.deckY - a.deckY) * sm,
-    spanX: a.spanX + (b.spanX - a.spanX) * sm,
-  };
-}
-
-function buildCanonicalPeriodProbes(portals, boxes, prof) {
-  const sPhases = buildAdaptiveSPhases(portals, prof.zCfg);
-  const nx = X_UNIT_COLS.length;
-  const ny = 4;
-  const periodProbes = [];
-
-  for (let iz = 0; iz < NZ; iz++) {
-    const s = sPhases[iz];
-    const sp = evalPortalAxis(portals, s);
-    const baseHalfW = Math.min(prof.outerMult * sp.spanX, prof.capHalfW);
-    const maxCx0 = Math.max(0, 26 - baseHalfW);
-    const baseCx = Math.min(maxCx0, Math.max(-maxCx0, sp.cx * prof.axisFollow));
-    const y1 = sp.deckY * prof.y1Frac;
-    const y2 = Math.max(y1 + 1.5, sp.deckY - prof.underDeckMargin);
-    const yLvls = [prof.y0, y1, y2, prof.yTop];
-
-    const countBad = (cx, hw) => {
-      let bad = 0;
-      let minClear = Infinity;
-      for (let ix = 0; ix < nx; ix++) {
-        const px = cx + X_UNIT_COLS[ix] * hw;
-        for (let iy = 0; iy < ny; iy++) {
-          const d = minSdf(px, yLvls[iy], s, boxes);
-          if (d < 0.35) bad++;
-          if (d < minClear) minClear = d;
-        }
-      }
-      return { bad, minClear };
-    };
-
-    let bestCx = baseCx;
-    let bestHw = baseHalfW;
-    let bestScore = countBad(baseCx, baseHalfW);
-    if (bestScore.bad > 0) {
-      for (const dh of [0, -1.5, -3.0, -4.5, 1.5]) {
-        const hw = Math.min(25.0, Math.max(14.0, baseHalfW + dh));
-        const mCx = Math.max(0, 26 - hw);
-        for (const dcx of [0, -1.5, 1.5, -3.0, 3.0]) {
-          const cx = Math.min(mCx, Math.max(-mCx, baseCx + dcx));
-          const sc = countBad(cx, hw);
-          if (sc.bad < bestScore.bad || (sc.bad === bestScore.bad && sc.minClear > bestScore.minClear + 0.1)) {
-            bestScore = sc;
-            bestCx = cx;
-            bestHw = hw;
-          }
-        }
-      }
-    }
-
-    for (let ix = 0; ix < nx; ix++) {
-      const gx = bestCx + X_UNIT_COLS[ix] * bestHw;
-      for (let iy = 0; iy < ny; iy++) {
-        const gy = yLvls[iy];
-        let x = gx;
-        let y = gy;
-        let ps = s;
-        let relocated = false;
-        if (minSdf(x, y, ps, boxes) < 0.35) {
-          for (let it = 0; it < 3; it++) {
-            const esc = evalBoxEscape(x, y, ps, boxes);
-            if (!esc.moved) break;
-            x = esc.x;
-            y = esc.y;
-            ps = esc.s;
-            relocated = true;
-            if (esc.minD >= 0.65) break;
-          }
-        }
-        const finalD = minSdf(x, y, ps, boxes);
-        periodProbes.push({
-          iz,
-          ix,
-          iy,
-          x,
-          y,
-          s: ps,
-          gx,
-          gy,
-          gs: s,
-          relocated,
-          blocked: finalD <= 0.15,
-          near: finalD > 0.15 && finalD < 1.0,
-        });
-      }
-    }
-  }
-  return periodProbes;
 }
 
 function scrollToTimeAndFrame(p1Frames, targetS) {
@@ -375,12 +108,281 @@ function addLineSegments(group, verts, colorHex, opacity, clipPlanes, applyAbDim
   group.add(new THREE.LineSegments(geo, mat));
 }
 
+function collectCanonicalOmegaBvhLeaves(bvh) {
+  const leaves = [];
+  const { nodeCount, isLeaf, bounds } = bvh;
+  for (let i = 0; i < nodeCount; i++) {
+    if (!isLeaf[i]) continue;
+    const o = i * 6;
+    const minX = bounds[o];
+    const minY = bounds[o + 1];
+    const minZ = bounds[o + 2];
+    const maxX = bounds[o + 3];
+    const maxY = bounds[o + 4];
+    const maxZ = bounds[o + 5];
+    const cz = 0.5 * (minZ + maxZ);
+    if (cz < CORRIDOR_MIN_Z || cz >= CORRIDOR_MAX_Z) continue;
+    if (maxX < -28 || minX > 28 || minY > 23.5) continue;
+    leaves.push([minX, minY, minZ, maxX, maxY, maxZ]);
+  }
+  return leaves;
+}
+
+function pushBoxWireframeEdges(verts, x0, y0, z0, x1, y1, z1) {
+  // 12 AABB edges (24 vertices)
+  verts.push(
+    x0, y0, z0, x1, y0, z0,
+    x1, y0, z0, x1, y0, z1,
+    x1, y0, z1, x0, y0, z1,
+    x0, y0, z1, x0, y0, z0,
+    x0, y1, z0, x1, y1, z0,
+    x1, y1, z0, x1, y1, z1,
+    x1, y1, z1, x0, y1, z1,
+    x0, y1, z1, x0, y1, z0,
+    x0, y0, z0, x0, y1, z0,
+    x1, y0, z0, x1, y1, z0,
+    x1, y0, z1, x1, y1, z1,
+    x0, y0, z1, x0, y1, z1
+  );
+}
+
+function buildCanonicalRealMeshGeo(tris, bindings, scaleZ) {
+  const { bx, by } = bindings;
+  const cx = 0.5 * (bx.min + bx.max);
+  const w2 = 0.5 * (bx.max - bx.min) || 26;
+  const cy = 0.5 * (by.min + by.max);
+  const h2 = 0.5 * (by.max - by.min) || 9.15;
+  const mapX = (x) => ((x - cx) / w2) * HW;
+  const mapY = (y) => ((y - cy) / h2) * HH;
+
+  const pos = [];
+  const col = [];
+  const cTmp = new THREE.Color();
+  for (let i = 0; i < tris.count; i++) {
+    if (!(tris.flags[i] & TRI_FLAG_SOLID)) continue;
+    const o = i * 3;
+    const ax = tris.v0[o];
+    const ay = tris.v0[o + 1];
+    const az = tris.v0[o + 2];
+    const bx0 = tris.v1[o];
+    const by0 = tris.v1[o + 1];
+    const bz0 = tris.v1[o + 2];
+    const cx0 = tris.v2[o];
+    const cy0 = tris.v2[o + 1];
+    const cz0 = tris.v2[o + 2];
+    const centX = (ax + bx0 + cx0) / 3;
+    const centZ = (az + bz0 + cz0) / 3;
+    if (centZ < CORRIDOR_MIN_Z || centZ >= CORRIDOR_MAX_Z) continue;
+    if (Math.abs(centX) > 34) continue;
+
+    // Swap v1/v2 because mapping wz = -z * scaleZ flips handedness along Z
+    pos.push(
+      mapX(ax), mapY(ay), -az * scaleZ,
+      mapX(cx0), mapY(cy0), -cz0 * scaleZ,
+      mapX(bx0), mapY(by0), -bz0 * scaleZ
+    );
+    // Boost dark linear albedos slightly for crisp readability in the dark ST4D viewport
+    cTmp.setRGB(tris.albedo[o], tris.albedo[o + 1], tris.albedo[o + 2]).convertLinearToSRGB();
+    const r = Math.min(1, cTmp.r * 0.85 + 0.12);
+    const g = Math.min(1, cTmp.g * 0.85 + 0.14);
+    const b = Math.min(1, cTmp.b * 0.85 + 0.18);
+    col.push(r, g, b, r, g, b, r, g, b);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function scrollToTimeExtrap(p1Frames, targetS, cruiseSpeed) {
+  const fFirst = p1Frames[0];
+  const fLast = p1Frames[p1Frames.length - 1];
+  const sFirst = fFirst.scrollZ ?? 0;
+  const sLast = fLast.scrollZ ?? sFirst;
+  if (targetS <= sFirst) return fFirst.t + (targetS - sFirst) / cruiseSpeed;
+  if (targetS >= sLast) return fLast.t + (targetS - sLast) / cruiseSpeed;
+  return scrollToTimeAndFrame(p1Frames, targetS).t;
+}
+
+function estimateCruiseSpeed(p1Frames) {
+  const n = Math.min(p1Frames.length - 1, 20);
+  if (n < 1) return 72.0;
+  const ds = (p1Frames[n].scrollZ ?? 0) - (p1Frames[0].scrollZ ?? 0);
+  const dt = p1Frames[n].t - p1Frames[0].t;
+  return dt > 0.01 && ds > 0.1 ? ds / dt : 72.0;
+}
+
+function buildBvhDebugLayer({
+  data,
+  p1Frames,
+  repere,
+  bindings,
+  clipPlanes,
+  abUniforms,
+  applyAbDimming,
+}) {
+  const group = new THREE.Group();
+  group.name = 'giBvhDebug';
+  const sMin = p1Frames[0].scrollZ ?? 0;
+  const sMax = p1Frames[p1Frames.length - 1].scrollZ ?? sMin;
+  const t0 = p1Frames[0].t;
+  const tEnd = p1Frames[p1Frames.length - 1].t;
+  const cruiseSpeed = estimateCruiseSpeed(p1Frames);
+  const baseScaleZ = TS / cruiseSpeed;
+
+  const p1ClipPlanes = [
+    ...clipPlanes,
+    new THREE.Plane(new THREE.Vector3(0, 0, 1), -(t0 * TS - 0.05)),
+    new THREE.Plane(new THREE.Vector3(0, 0, -1), tEnd * TS + 0.05),
+  ];
+
+  const minCycle = Math.floor((sMin - 60) / CORRIDOR_SPAN);
+  const maxCycle = Math.floor((sMax + 60) / CORRIDOR_SPAN);
+
+  // 1. Real Three.js triangle meshes (1 single InstancedMesh aligned per-cycle via exact scrollZ->t)
+  if (repere === 'plane') {
+    const triGeo = buildCanonicalRealMeshGeo(data.bvhScene.bvh.tris, bindings, baseScaleZ);
+    const cycleTransforms = [];
+    for (let cyc = minCycle; cyc <= maxCycle; cyc++) {
+      const cycS = cyc * CORRIDOR_SPAN;
+      const tA = scrollToTimeExtrap(p1Frames, cycS, cruiseSpeed);
+      const tB = scrollToTimeExtrap(p1Frames, cycS + CORRIDOR_SPAN, cruiseSpeed);
+      const cycScaleZ = ((tB - tA) * TS) / CORRIDOR_SPAN;
+      cycleTransforms.push({ cycS, wzOff: tA * TS, zRatio: cycScaleZ / baseScaleZ });
+    }
+    if (triGeo.attributes.position.count > 0 && cycleTransforms.length > 0) {
+      const mat = applyAbDimming(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          vertexColors: true,
+          roughness: 0.72,
+          metalness: 0.15,
+          transparent: true,
+          opacity: 0.42,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          clippingPlanes: p1ClipPlanes,
+        }),
+        abUniforms
+      );
+      const inst = new THREE.InstancedMesh(triGeo, mat, cycleTransforms.length);
+      const m4 = new THREE.Matrix4();
+      for (let i = 0; i < cycleTransforms.length; i++) {
+        const ct = cycleTransforms[i];
+        m4.makeScale(1, 1, ct.zRatio);
+        m4.setPosition(0, 0, ct.wzOff);
+        inst.setMatrixAt(i, m4);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      group.add(inst);
+    }
+
+    // 2. BVH Leaf AABBs overlapping Ω (exact scrollZ->t per leaf edge, zero drift during braking)
+    const { bx, by } = bindings;
+    const cx = 0.5 * (bx.min + bx.max);
+    const w2 = 0.5 * (bx.max - bx.min) || 26;
+    const cy = 0.5 * (by.min + by.max);
+    const h2 = 0.5 * (by.max - by.min) || 9.15;
+    const mapX = (x) => ((x - cx) / w2) * HW;
+    const mapY = (y) => ((y - cy) / h2) * HH;
+    const leafVerts = [];
+    for (let i = 0; i < cycleTransforms.length; i++) {
+      const cycS = cycleTransforms[i].cycS;
+      for (let k = 0; k < data.omegaLeaves.length; k++) {
+        const b = data.omegaLeaves[k];
+        const sA = cycS - b[5];
+        const sB = cycS - b[2];
+        if (sB < sMin - 5 || sA > sMax + 5) continue;
+        const zA = scrollToTimeExtrap(p1Frames, sA, cruiseSpeed) * TS;
+        const zB = scrollToTimeExtrap(p1Frames, sB, cruiseSpeed) * TS;
+        pushBoxWireframeEdges(leafVerts, mapX(b[0]), mapY(b[1]), zA, mapX(b[3]), mapY(b[4]), zB);
+      }
+    }
+    addLineSegments(group, leafVerts, 0x34d399, 0.34, p1ClipPlanes, applyAbDimming, abUniforms);
+  }
+
+  // 3. Real HDR Emissive Emitters (hdrFlare, hdrStrobe, cabinLantern)
+  const emRendered = [];
+  for (let cyc = Math.floor(sMin / CORRIDOR_SPAN); cyc <= Math.floor(sMax / CORRIDOR_SPAN); cyc++) {
+    for (let i = 0; i < data.canonicalEmitters.length; i++) {
+      const em = data.canonicalEmitters[i];
+      const absS = cyc * CORRIDOR_SPAN + wrapS(-em.z);
+      if (absS < sMin || absS > sMax) continue;
+      const sample = scrollToTimeAndFrame(p1Frames, absS);
+      const p = projectPoint(em.x, sample.floorY + em.y, 0, sample.fr, repere, bindings);
+      if (!p) continue;
+      const maxC = Math.max(em.r, em.g, em.b, 1e-4);
+      emRendered.push({
+        wx: p.nx * HW,
+        wy: p.ny * HH,
+        wz: sample.t * TS,
+        r: Math.max(0.55, Math.min(1.4, em.radius * 0.65)),
+        cr: em.r / maxC,
+        cg: em.g / maxC,
+        cb: em.b / maxC,
+      });
+    }
+  }
+
+  if (emRendered.length) {
+    const coreGeo = new THREE.SphereGeometry(1, 10, 8);
+    const coreMat = applyAbDimming(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        clippingPlanes: clipPlanes,
+      }),
+      abUniforms
+    );
+    const haloGeo = new THREE.SphereGeometry(1, 10, 8);
+    const haloMat = applyAbDimming(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        clippingPlanes: clipPlanes,
+      }),
+      abUniforms
+    );
+    const coreInst = new THREE.InstancedMesh(coreGeo, coreMat, emRendered.length);
+    const haloInst = new THREE.InstancedMesh(haloGeo, haloMat, emRendered.length);
+    const m4 = new THREE.Matrix4();
+    const col = new THREE.Color();
+    for (let i = 0; i < emRendered.length; i++) {
+      const e = emRendered[i];
+      col.setRGB(e.cr, e.cg, e.cb);
+      m4.makeScale(e.r, e.r, e.r);
+      m4.setPosition(e.wx, e.wy, e.wz);
+      coreInst.setMatrixAt(i, m4);
+      coreInst.setColorAt(i, col);
+      m4.makeScale(e.r * 2.5, e.r * 2.5, e.r * 2.5);
+      m4.setPosition(e.wx, e.wy, e.wz);
+      haloInst.setMatrixAt(i, m4);
+      haloInst.setColorAt(i, col);
+    }
+    coreInst.instanceMatrix.needsUpdate = true;
+    if (coreInst.instanceColor) coreInst.instanceColor.needsUpdate = true;
+    haloInst.instanceMatrix.needsUpdate = true;
+    if (haloInst.instanceColor) haloInst.instanceColor.needsUpdate = true;
+    group.add(coreInst, haloInst);
+  }
+
+  return group;
+}
+
 /**
- * Builds the C8_ZERO_BLOCK 5×4×32 volumetric GI probe lattice inside Ω (S1, S2, S3):
- * - Exact 32 adaptive Z slices + per-slice (cx, halfW) pinch + minimal SDF relocation (0% blocked)
- * - Returns per-period probe type counts for direct verification in the ST4D sidebar
+ * Builds the Option A `C8_TRI_ZERO_BLOCK` 5×4×32 volumetric GI probe lattice + optional
+ * real Three.js triangle mesh / BVH leaf / HDR emissive debug layer inside Ω (S1, S2, S3).
  */
 export function buildGiProbesDraftLayer({
+  level = 1,
   frames,
   repere,
   bindings,
@@ -390,25 +392,49 @@ export function buildGiProbesDraftLayer({
 }) {
   const group = new THREE.Group();
   group.name = 'giProbes';
-  const counts = { total: 0, axis: 0, inner: 0, outer: 0, top: 0, relocated: 0, near: 0, blocked: 0 };
+  const bvhEmpty = new THREE.Group();
+  bvhEmpty.name = 'giBvhDebug';
+  const counts = {
+    total: 0,
+    axis: 0,
+    inner: 0,
+    outer: 0,
+    top: 0,
+    relocated: 0,
+    near: 0,
+    blocked: 0,
+    backfaceBad: 0,
+    minClearanceM: 0,
+    solidTris: 0,
+    bvhLeaves: 0,
+    emitters: 0,
+  };
 
   const p1Frames = frames.filter((f) => f.phase === 1);
-  if (p1Frames.length < 2) return { group, counts };
+  if (p1Frames.length < 2) return { group, bvhDebugGroup: bvhEmpty, counts };
 
-  const { boxes, portals } = extractPeriodicObstacles(p1Frames, bindings);
-  const prof = SECTOR_PROFILES[portals[0]?.kind] || SECTOR_PROFILES.bridge;
-  const periodProbes = buildCanonicalPeriodProbes(portals, boxes, prof);
+  const data = getSectorOptionAData(level);
+  const { lattice, audit, bvhScene, omegaLeaves, canonicalEmitters } = data;
+  const periodProbes = lattice.probes;
+  const offendingSet = new Set(audit.offendingProbes.map((p) => `${p.iz}:${p.ix}:${p.iy}`));
 
-  // Tally canonical 1-period (355m = 640 probes) type breakdown
+  // Tally canonical 1-period (355m = 640 probes) type breakdown from real Option A BVH audit
   counts.total = periodProbes.length;
+  counts.near = audit.nearCount;
+  counts.blocked = audit.blockedCount;
+  counts.backfaceBad = audit.backfaceBadCount;
+  counts.minClearanceM = audit.minClearanceM;
+  counts.solidTris = bvhScene.stats.solidTriangles;
+  counts.bvhLeaves = omegaLeaves.length;
+  counts.emitters = canonicalEmitters.length;
   for (const pr of periodProbes) {
-    if (pr.blocked) counts.blocked++;
-    else if (pr.relocated) counts.relocated++;
+    const isBad = offendingSet.has(`${pr.iz}:${pr.ix}:${pr.iy}`);
+    if (isBad) continue;
+    if (pr.relocated) counts.relocated++;
     else if (pr.ix === 2 && pr.iy === 1) counts.axis++;
     else if (pr.iy === 3) counts.top++;
     else if (pr.ix === 0 || pr.ix === 4) counts.outer++;
     else counts.inner++;
-    if (!pr.blocked && pr.near) counts.near++;
   }
 
   const sMin = p1Frames[0].scrollZ ?? 0;
@@ -427,7 +453,7 @@ export function buildGiProbesDraftLayer({
   for (let cyc = minCycle; cyc <= maxCycle; cyc++) {
     for (let i = 0; i < periodProbes.length; i++) {
       const pr = periodProbes[i];
-      const absS = cyc * CORRIDOR_SPAN + pr.s;
+      const absS = cyc * CORRIDOR_SPAN + wrapS(-pr.z);
       if (absS < sMin || absS > sMax) continue;
       const sample = scrollToTimeAndFrame(p1Frames, absS);
       const p = projectPoint(pr.x, sample.floorY + pr.y, 0, sample.fr, repere, bindings);
@@ -439,6 +465,7 @@ export function buildGiProbesDraftLayer({
       const isAxis = pr.ix === 2 && pr.iy === 1;
       const isTop = pr.iy === 3;
       const isOuter = pr.ix === 0 || pr.ix === 4;
+      const isBad = offendingSet.has(`${pr.iz}:${pr.ix}:${pr.iy}`);
 
       let color = isTop ? 0xc084fc : isOuter ? 0x22d3ee : 0x4ade80;
       let r = 0.28;
@@ -449,14 +476,14 @@ export function buildGiProbesDraftLayer({
       if (pr.relocated) {
         color = 0xf97316;
         r = 0.44;
-        const absGs = cyc * CORRIDOR_SPAN + pr.gs;
+        const absGs = cyc * CORRIDOR_SPAN + wrapS(-pr.gz);
         if (absGs >= sMin && absGs <= sMax) {
           const gSample = scrollToTimeAndFrame(p1Frames, absGs);
           const gp = projectPoint(pr.gx, gSample.floorY + pr.gy, 0, gSample.fr, repere, bindings);
           if (gp) relocVerts.push(gp.nx * HW, gp.ny * HH, gSample.t * TS, wx, wy, wz);
         }
       }
-      if (pr.blocked) {
+      if (isBad) {
         color = 0xef4444;
         r = 0.54;
       }
@@ -506,5 +533,15 @@ export function buildGiProbesDraftLayer({
   addLineSegments(group, topVerts, 0xc084fc, 0.16, clipPlanes, applyAbDimming, abUniforms);
   addLineSegments(group, relocVerts, 0xf97316, 0.95, clipPlanes, applyAbDimming, abUniforms);
 
-  return { group, counts };
+  const bvhDebugGroup = buildBvhDebugLayer({
+    data,
+    p1Frames,
+    repere,
+    bindings,
+    clipPlanes,
+    abUniforms,
+    applyAbDimming,
+  });
+
+  return { group, bvhDebugGroup, counts };
 }

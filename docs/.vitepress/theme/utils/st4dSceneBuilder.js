@@ -638,6 +638,7 @@ function buildSafesLayer(grid, clipPlanes, abUniforms = null) {
 
 /** Builds all ST4D named layer groups inside a root group with shared GPU clipping planes. */
 export function buildSt4dSceneGroup({
+  level = 1,
   frames,
   grid,
   repere,
@@ -666,6 +667,7 @@ export function buildSt4dSceneGroup({
     abUniforms
   );
   const giDraft = buildGiProbesDraftLayer({
+    level,
     frames,
     repere,
     bindings,
@@ -684,6 +686,7 @@ export function buildSt4dSceneGroup({
     safes: buildSafesLayer(grid, clipPlanes, abUniforms),
     ship: buildShipRibbonLayer(frames, coord, clipPlanes, abUniforms),
     giProbes: giDraft.group,
+    giBvhDebug: giDraft.bvhDebugGroup,
   };
   Object.values(layers).forEach((l) => root.add(l));
   return { root, layers, kindLegend, giProbeCounts: giDraft.counts };
