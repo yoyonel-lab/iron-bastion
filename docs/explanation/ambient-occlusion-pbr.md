@@ -111,6 +111,24 @@ Toutes les captures ci-dessous sont issues de la sonde formelle WebGL2 `task pro
 - **Clipping sous-marin (`computeSubmergeFade`)** : pour l'Arwing et les ennemis en piqué ou en chute sous l'eau, l'opacité décroît linéairement entre `surfaceY + 0.2` et `surfaceY - 0.6` (`0` blob fantôme posé sur l'eau quand l'entité est immergée).
 - **Waterline AO** : [src/graphics/waterShaders.js](../../src/graphics/waterShaders.js) ajoute un assombrissement interne sur le bord intérieur des colliers d'écume des rochers, plateformes et coques de boss.
 
+### Invariant Géométrie & UV — Projection Métrique Boîte (`applyMetricBoxUvs`) & Ponts S2
+
+L'AO micro-surface `L1` (`armorOrmh`, joints `2 px` + chanfrein/cavité `5 px` sur `256×256` répété `2×2`) et le Relief Mapping (`buildCotangentFrame`) exigent des coordonnées UV **non dégénérées et quasi-isotropes** sur les structures architecturales larges :
+
+- **Piège historique sur les ponts S2 (`createCanyonBridge`)** : un tablier de `72 m × 7,2 m` lofté le long de `Z` avec `uScale = 1` projetait `33,84 m` sur `Δu = 0,125` (`0,53 m/texel`, anisotropie `37,6 : 1`), transformant la rainure centrale (`u = 0,5`, `px = 0..5`) en une bande sombre de `~2,7 m` sous le tablier. En parallèle, les caps avant/arrière d'`appendCreasedHull` émettaient un `v` constant (`0` / `1`), produisant `16` triangles UV dégénérés (bande floue verticale sur la poutre frontale) et l'absence de sommets près des piliers (`x = ±17,5`) empêchait `bakeGroupVertexAO` de baker l'AO de jonction (`vVertAo` plat à `0,745`).
+- **Correction architecturale (`+0` draw call)** :
+  1. **Caps planaires non dégénérés** dans [src/entities/loft.js](../../src/entities/loft.js) : `appendCreasedHull` projette les faces avant/arrière en `(x, y)` normalisé par l'envergure de la station (aire UV > 0 garantie sur toute coque loftée).
+  2. **Projection boîte métrique 1:1 (`applyMetricBoxUvs`)** dans [src/entities/loft.js](../../src/entities/loft.js) : re-projette chaque triangle sur son plan cardinal dominant (`|n.y| → (x, z)`, `|n.z| → (x, y)`, `|n.x| → (z, y)`) à l'échelle `1.0 UV = tileMeters` (avec décalage `offset = 0.04` évitant l'alignement d'arêtes sur `px = 0`).
+  3. **Tablier S2 lofté selon `X` + stations de jonction** dans [src/entities/canyonScenery.js](../../src/entities/canyonScenery.js) : `createCanyonBridge` découpe la portée `[-36..+36]` avec stations autour des piliers (`±17,5`), applique `applyMetricBoxUvs(deckGeo, 9.6, 0.04)` (dalles `1,2 m × 1,2 m`, anisotropie `≤ 1,5 : 1`) et élève `maxOccluders: 96` pour baker une véritable AO de jonction piliers/tablier (`vVertAo = 0,529` aux piliers vs `0,745` en travée libre).
+- **Verrous unitaires** : [tests/loft.test.mjs](../../tests/loft.test.mjs) (aire UV non nulle sur tous les caps + `applyMetricBoxUvs`) et [tests/ao_pipeline.test.mjs](../../tests/ao_pipeline.test.mjs) (`degenerateUvTris === 0`, `maxAnisotropy <= 1.5`, gradient AO pilier > travée centrale).
+
+| Invariant Pont S2 (`createCanyonBridge`) | Avant | Après |
+| :--- | :---: | :---: |
+| Largeur bande sombre sous tablier (WebGL2 `AO Debug`) | `66 px` (`-72,3` luma) | **`7 px`** (joints fins `1,2 m`) |
+| Triangles UV dégénérés / anisotropie max | `16` tris · `37,6 : 1` | **`0` tri · `≤ 1,5 : 1`** |
+| `vVertAo` jonction pilier vs travée centrale | `0,745 / 0,745` (plat) | **`0,529 / 0,745`** |
+| Coût runtime (`DC` / boot CPU / VRAM `aAoOcc`) | `5 DC` · `0,67 ms` · `360 o` | **`5 DC` (`+0`) · `0,95 ms` · `888 o`** |
+
 ---
 
 ## 5. Benchmarks Empiriques A/B (Laptop Vulkan + Redmi Note 13 Pro+ 5G)
