@@ -86,6 +86,10 @@ function handleMenuKey(e, state, sim) {
 }
 
 function handleEscapeKey(state, photo, ui) {
+  if (ui.isGiInspectorOpen?.()) {
+    ui.toggleGiInspector?.(false);
+    return true;
+  }
   if (ui.isShadowInspectorOpen?.()) {
     ui.toggleShadowInspector?.(false);
     return true;
@@ -129,6 +133,7 @@ const UI_FKEY_METHOD = {
   F4: 'toggleSt4dDebug',
   F5: 'toggleAnalysis',
   F6: 'toggleShadowInspector',
+  F7: 'toggleGiInspector',
 };
 
 const SHADOW_INSPECTOR_KEYS = new Set(['Space', 'BracketLeft', 'BracketRight', 'Comma', 'Period']);

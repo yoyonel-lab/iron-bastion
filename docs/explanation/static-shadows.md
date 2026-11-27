@@ -90,7 +90,7 @@ Toutes les captures ci-dessous proviennent de la sonde formelle WebGL2 `task pro
 
 ## 3. Choix Techniques Clés & Invariants
 
-1. **Base lumière alignée couloir & élévation `26°`** : `computeShadowSunDirection()` conserve l'azimut exact de `SUN_DIR` (`src/core/math.js`) mais relève l'élévation de `10.97°` (ratio `5.16×` qui plongeait 100 % des rivières S2/S3 dans l'ombre des falaises gauches) à **`26°`** (ratio `~2×`). La base `(uRight, vUp, zBack)` aligne la grande dimension de la texture (`1024`/`2048`) sur l'axe `Z` du couloir (`uRight.z === 0`).
+1. **Base lumière alignée couloir & élévation `26°` (backface cutoff `-0.28`)** : `computeShadowSunDirection()` conserve l'azimut exact de `SUN_DIR` (`src/core/math.js`) mais relève l'élévation de `10.97°` (ratio `5.16×` qui plongeait 100 % des rivières S2/S3 dans l'ombre des falaises gauches) à **`26°`** (ratio `~2×`). La base `(uRight, vUp, zBack)` aligne la grande dimension de la texture (`1024`/`2048`) sur l'axe `Z` du couloir (`uRight.z === 0`). Pour empêcher toute fuite de lumière solaire directe sur les biseaux/surfaces rasantes dont la normale subit cet écart angulaire de `15.03°` (`sin(15.03°) ≈ 0.259`), `evalStaticShadowFactor()` élargit l'*early-out* backface à **`ndl <= -0.28`** (marge géométrique au-delà de `0.259`).
 2. **Light Frustum Optimization universelle, Depth Clamping (Pancaking) & 2D OBB Rotating Calipers ([src/core/shadowFrustumObb.js](../../src/core/shadowFrustumObb.js))** :
    - **Vertex-Shader Depth Clamping portable WebGL2** (`gl_Position.z = max(gl_Position.z, -gl_Position.w)`) : appliqué à **100 % des shadow maps** (Statique périodique, Statique arène, Boss dynamiques S1/S2/S3), plaquant les occluders amont sur le plan `near` sans clipping (`~2×` plus de précision `DEPTH16`, zéro *Peter-Panning*).
    - **Couloir périodique `355 m` serré (`collectPeriodicTightBounds`)** : serre dynamiquement les bornes `X`/`Y` sur l'union des casters actifs du secteur et des récepteurs jouables (`casterPadSun = 4 m, receiverPadFar = 4 m`), tout en verrouillant `Z` sur la période canonique `355 m`.
@@ -296,14 +296,14 @@ Les rôles d'ombres et d'AO de **100 % des objets instanciés du jeu** sont déc
 
 | Catégorie | Objet / Élément | Cast SM | Cast AO (L3) | Recv SM | Détail / Matériau |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Joueur** | **Arwing MK-IV** — coque, ailes, G-Diffusers, gouvernes, `fractureStubs` (`17` meshes) | **NON** | **OUI** (`alt <= 18.5 m`) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
+| **Joueur** | **Arwing MK-IV** — coque, ailes, G-Diffusers, gouvernes, `fractureStubs` (`17` meshes) | **NON** | **OUI** (`alt <= 18.5 m`, 0 sous-marin) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
 | Joueur FX | Verrière cockpit, tuyères/Mach diamonds, `contrails`, `rollRibbon`, **`rollVortex` (motion-blur Barrel Roll)**, **`rcsThrusters`**, `hexMat`, réticules | **NON** | **NON** | **NON** | `MeshPhysicalMaterial` transparent / `MeshBasicMaterial` / `ShaderMaterial` / `LineBasicMaterial` |
-| **Boss S1** | ***Iron Bastion*** — coque, pont, tourelles, volets (`19` meshes) | **OUI** (`Boss 72t` approche → `Static 2 504t` combat) | **OUI** | **OUI** | Relais `1` DC approche → `0` DC `arena-oneshot` |
+| **Boss S1** | ***Iron Bastion*** — coque, pont, tourelles, volets (`19` meshes) | **OUI** (`Boss 72t` approche → `Static 2 504t` combat) | **NON** *(Boss SM)* | **OUI** | Relais `1` DC approche → `0` DC `arena-oneshot` |
 | Boss S1 | Collier d'écume coque (`hullCollar`) | **NON** | **NON** | **OUI** | `foamCollarMat` (`ShaderMaterial` transparent) |
-| **Boss S2** | ***Canyon Goliath*** — blindage, châssis, barbettes, volets (`15` meshes) | **OUI** (`Boss 180t`, `1` DC) | **OUI** | **OUI** | Proxy inner-hull `~0.86×` + fondu horizon `240–306 m` |
-| **Boss S3** | ***Mecha-Boa*** — tête, mâchoires, `16` segments, barbettes, volets (`63` meshes) | **OUI** (`Boss 17×32t = 544t`, `1` DC) | **OUI** (tête + 1 seg/2) | **OUI** | `InstancedMesh` proxy + culling sous-marin `y + r < plateauY - 0.5` |
+| **Boss S2** | ***Canyon Goliath*** — blindage, châssis, barbettes, volets (`15` meshes) | **OUI** (`Boss 180t`, `1` DC) | **NON** *(Boss SM)* | **OUI** | Proxy inner-hull `~0.86×` + fondu horizon `240–306 m` |
+| **Boss S3** | ***Mecha-Boa*** — tête, mâchoires, `16` segments, barbettes, volets (`63` meshes) | **OUI** (`Boss 17×32t = 544t`, `1` DC) | **NON** *(Boss SM)* | **OUI** | `InstancedMesh` proxy + culling sous-marin `y + r < plateauY - 0.5` |
 | Boss FX | Dômes Fresnel, cœurs énergie, yeux, crocs, télégraphes, **`beamGroup`**, **`eyeBeams`** (S1/S2/S3) | **NON** | **NON** | **NON** | `MeshBasicMaterial` / `ShaderMaterial` |
-| **Ennemis** | **9 classes ennemies** (`xfoil`, `skimmer`, `frigate`, `crawler`, `gunship`, `interceptor`, `wasp`, `piranha`, `cayman`) — blindages/corps | **NON** | **OUI** (`alt <= 10..15.5 m`) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
+| **Ennemis** | **9 classes ennemies** (`xfoil`, `skimmer`, `frigate`, `crawler`, `gunship`, `interceptor`, `wasp`, `piranha`, `cayman`) — blindages/corps | **NON** | **OUI** (`alt <= 10..15.5 m`, 0 sous-marin) | **OUI** | `MeshStandardMaterial` + `applyAmbientOcclusion` |
 | Ennemis FX | Yeux, visières, réacteurs, cœurs énergie (`MeshBasicMaterial`) | **NON** | **NON** | **NON** | Émissifs non ombrés |
 | **Collectibles** | **G-Rings** (`standard` / `upgrade`) — anneau métallique | **NON** | **NON** | **OUI** | `MeshStandardMaterial` (`stdMat` / `upgMat`) |
 | Collectibles | G-Rings — cœur lumineux interne | **NON** | **NON** | **NON** | `MeshBasicMaterial` |

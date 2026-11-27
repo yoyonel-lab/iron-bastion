@@ -439,6 +439,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     gpuTimesMs,
     getBloomPass: () => bloomPass,
     getCinematicPass: () => cinematicPass,
+    getHdrRenderTarget: () => hdrRenderTarget,
     getInternalSize: () => ({ width: activeInternalW, height: activeInternalH }),
     getRenderTargets: () => {
       const list = [

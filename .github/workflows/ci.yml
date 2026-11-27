@@ -56,15 +56,17 @@ jobs:
           task cognitive
           task cve
 
-      - name: Verify 3D world invariants & predictive human gameplay feasibility
+      - name: Verify 3D world invariants, gameplay feasibility & headless replay parity
         run: |
           task test:world:invariants
           task test:gameplay:feasibility
+          task replay:check
 
-      - name: Verify ST4D dynamic constants manifest sync
+      - name: Verify ST4D dynamic constants manifest & prebaked GI SSOT hash sync
         run: |
           task st4d:extract
           git diff --exit-code docs/data/st4d.constants.json
+          task gi:bake:check
 
   qa-unit:
     name: Tests Unitaires & Couverture >= 80%
@@ -225,9 +227,35 @@ jobs:
           DOCS_BASE: /iron-bastion/docs/
         run: task test:e2e:docs
 
+  replay-webgl-parity:
+    name: E2E Replay WebGL2 Parity (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [sector1, sector2, sector3, campaign]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup cached toolchain (runtime only, zero npm ci)
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+          with-npm-ci: 'false'
+
+      - name: Verify Chrome binary
+        run: google-chrome --version
+
+      - name: Verify Headless <-> WebGL2 replay parity (${{ matrix.target }})
+        run: task replay:verify -- --only ${{ matrix.target }}
+
   deploy-o2switch:
     name: Déploiement atomique o2switch
-    needs: [qa-static, qa-unit, build-docs, e2e-desktop, e2e-touch, e2e-docs]
+    needs: [qa-static, qa-unit, build-docs, e2e-desktop, e2e-touch, e2e-docs, replay-webgl-parity]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_o2switch))

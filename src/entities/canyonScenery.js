@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
-import { buildLoftedHull, mergeStaticParts, freezeStaticMatrices } from './loft.js';
+import { buildLoftedHull, applyMetricBoxUvs, mergeStaticParts, freezeStaticMatrices } from './loft.js';
 import { createSceneryLodSystem } from './sceneryLod.js';
 
 function perturbRockGeometry(geo, amp = 0.16, freqY = 0.52) {
@@ -109,10 +109,20 @@ export function createCanyonBridge(mats) {
   const pierSpanX = 17.5;
   const deckY = 14.5;
 
-  const deckGeo = buildLoftedHull([
-    { z: -3.6, hw: 36.0, topY: deckY + 1.5, chineY: deckY + 0.75, botY: deckY, deckFrac: 0.94, keelFrac: 0.94 },
-    { z: 3.6, hw: 36.0, topY: deckY + 1.5, chineY: deckY + 0.75, botY: deckY, deckFrac: 0.94, keelFrac: 0.94 },
-  ]);
+  const spanStations = [-36, -24, -19.5, -17.5, -15.5, -8, 0, 8, 15.5, 17.5, 19.5, 24, 36];
+  const deckGeo = buildLoftedHull(
+    spanStations.map((sx) => ({
+      z: sx,
+      hw: 3.6,
+      topY: deckY + 1.5,
+      chineY: deckY + 0.75,
+      botY: deckY,
+      deckFrac: 0.94,
+      keelFrac: 0.94,
+    }))
+  );
+  deckGeo.rotateY(Math.PI / 2);
+  applyMetricBoxUvs(deckGeo, 9.6, 0.04);
   lod0Root.add(new THREE.Mesh(deckGeo, canyonBridgeMat));
 
   const pierGeo = new THREE.CylinderGeometry(1.7, 2.4, deckY + 0.8, 8);
@@ -167,6 +177,7 @@ export function createCanyonBridge(mats) {
     groundY: 0,
     groundHeight: 3.5,
     groundStrength: 0.46,
+    maxOccluders: 96,
   });
 
   g.userData = { type: 'bridge', lod0Root, pierSpanX, deckY, deckHalfZ: 3.6 };

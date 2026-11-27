@@ -11,6 +11,7 @@ import { createDebugApi } from './app/debugApi.js';
 import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
+import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
 import { createArwingRig } from './entities/ArwingRig.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
@@ -46,7 +47,7 @@ function tagSceneryOwner(gpuManager, list, owner, scope) {
 }
 
 function buildWorldEntities(gfx) {
-  const { scene, textures, materials, oceanMat, staticShadows, waterReflections, gpuManager } = gfx;
+  const { scene, textures, materials, oceanMat, staticShadows, precomputedGi, waterReflections, gpuManager } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
   gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
@@ -115,6 +116,9 @@ function buildWorldEntities(gfx) {
     ],
     skipMaterials: oceanMat ? new Set([oceanMat]) : null,
   });
+  precomputedGi?.registerSector?.({ level: 1, sceneryList, floorY: 0 });
+  precomputedGi?.registerSector?.({ level: 2, sceneryList: canyonSceneryList, floorY: 0 });
+  precomputedGi?.registerSector?.({ level: 3, sceneryList: jungleSceneryList, floorY: 14 });
   const speedLines = createSpeedLines(scene);
 
   const dynamicGroup = new THREE.Group();
@@ -176,18 +180,32 @@ function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) 
   }, 250);
 }
 
-function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsumer, getLoopRef, getReplayRef }) {
-  const { scene, renderer, camera, postfx, staticShadows, contactAo, waterReflections } = gfx;
+function createLazyDebugTools({
+  gfx,
+  world,
+  state,
+  kin,
+  keys,
+  sim,
+  settings,
+  getUiPanelRef,
+  outboxConsumer,
+  getLoopRef,
+  getReplayRef,
+}) {
+  const { scene, renderer, camera, postfx, staticShadows, precomputedGi, contactAo, waterReflections } = gfx;
   const refs = {
     st4d: null,
     analysis: null,
     debugClock: null,
     shadowDebugger: null,
     shadowInspector: null,
+    giInspector: null,
+    giInspectorPanel: null,
     reveal: null,
     auditGpuResources: null,
   };
-  const pending = { st4d: null, analysis: null, shadow: null, vram: null };
+  const pending = { st4d: null, analysis: null, shadow: null, gi: null, vram: null };
 
   const ensureSt4dDebug = () => {
     if (refs.st4d) return Promise.resolve(refs.st4d);
@@ -283,6 +301,31 @@ function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsume
     return pending.shadow;
   };
 
+  const ensureGiTools = () => {
+    if (refs.giInspectorPanel) return Promise.resolve(refs);
+    if (!pending.gi) {
+      pending.gi = Promise.all([import('./graphics/giInspector.js'), import('./ui/giInspectorPanel.js')]).then(
+        ([{ createGiInspector }, { createGiInspectorPanel }]) => {
+          refs.giInspector = createGiInspector({
+            scene,
+            precomputedGi,
+            arwing: world.arwing,
+            state,
+            gpuManager: gfx.gpuManager,
+          });
+          refs.giInspectorPanel = createGiInspectorPanel({
+            giInspector: refs.giInspector,
+            precomputedGi,
+            settings,
+            applySettings: (rebuild) => getUiPanelRef?.()?.applySettingsToEngine?.(rebuild),
+          });
+          return refs;
+        }
+      );
+    }
+    return pending.gi;
+  };
+
   const auditVram = () =>
     refs.auditGpuResources
       ? refs.auditGpuResources({
@@ -326,15 +369,20 @@ function createLazyDebugTools({ gfx, world, state, kin, keys, sim, outboxConsume
     ensureSt4dDebug,
     ensureAnalysisOverlay,
     ensureShadowTools,
+    ensureGiTools,
     ensureVramAudit,
     startRevealMode,
   };
 }
 
-async function preloadRequestedDebugTools(urlParams, dbg) {
+async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi) {
   const tasks = [];
   const captureMode = urlParams.get('capture') === '1';
+  if ((captureMode || urlParams.get('giInspector') === '1') && precomputedGi?.readyPromise) {
+    tasks.push(precomputedGi.readyPromise);
+  }
   if (captureMode || urlParams.get('shadowInspector') === '1') tasks.push(dbg.ensureShadowTools());
+  if (captureMode || urlParams.get('giInspector') === '1') tasks.push(dbg.ensureGiTools());
   if (captureMode || urlParams.get('vramAudit') === '1') tasks.push(dbg.ensureVramAudit());
   if (urlParams.get('st4d') === '1') tasks.push(dbg.ensureSt4dDebug());
   if (urlParams.get('analysis') === '1') tasks.push(dbg.ensureAnalysisOverlay());
@@ -342,6 +390,7 @@ async function preloadRequestedDebugTools(urlParams, dbg) {
   if (urlParams.get('st4d') === '1') dbg.refs.st4d?.setEnabled(true);
   if (urlParams.get('analysis') === '1') dbg.refs.analysis?.setEnabled(true);
   if (urlParams.get('shadowInspector') === '1') dbg.refs.shadowInspector?.setOpen(true);
+  if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
 async function launchInitialMode({
@@ -461,12 +510,20 @@ async function boot() {
     waterReflections,
     contactAo,
     staticShadows,
+    precomputedGi,
     sunLight,
     hemiLight,
   } = gfx;
   const { updateBiome, postfx } = gfx;
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
   if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
+  const giModeParam = urlParams.get('giMode');
+  if (giModeParam !== null) {
+    settings.giMode = Math.max(0, Math.min(2, Number.parseInt(giModeParam, 10) || 0));
+    gfx.syncPrecomputedGi(settings);
+  }
+  const giDebugParam = urlParams.get('giDebug');
+  if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
   if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
 
@@ -489,6 +546,9 @@ async function boot() {
     syncAo: gfx.syncAoUniforms,
     setAoDebug: gfx.setAoDebug,
     getAoDebug: () => gfx.getAoStats().uniforms.debug > 0.5,
+    syncPrecomputedGi: gfx.syncPrecomputedGi,
+    setGiDebug: gfx.setGiDebug,
+    getGiDebug: () => gfx.getGiStats().debugMode,
     syncStaticShadows: gfx.syncStaticShadows,
     setShadowDebug: gfx.setShadowDebug,
     getShadowDebug: () => Boolean(gfx.getStaticShadowStats().debug),
@@ -509,6 +569,7 @@ async function boot() {
   }
 
   const world = buildWorldEntities(gfx);
+  stripUnusedBasicAttributes(scene);
   splash.mark('worldEndMs');
 
   const { state, kin, keys } = createGameState();
@@ -577,6 +638,8 @@ async function boot() {
     kin,
     keys,
     sim,
+    settings,
+    getUiPanelRef: () => uiPanelRef,
     outboxConsumer,
     getLoopRef: () => loopRef,
     getReplayRef: () => replayRef,
@@ -664,6 +727,17 @@ async function boot() {
     return true;
   };
   uiPanelRef.isShadowInspectorOpen = () => dbg.refs.shadowInspector?.isOpen?.() ?? false;
+  uiPanelRef.toggleGiInspector = (force) => {
+    if (dbg.refs.giInspectorPanel) {
+      return typeof force === 'boolean'
+        ? dbg.refs.giInspectorPanel.setOpen(force)
+        : dbg.refs.giInspectorPanel.toggle();
+    }
+    if (force === false) return false;
+    dbg.ensureGiTools().then(({ giInspectorPanel }) => giInspectorPanel.setOpen(true));
+    return true;
+  };
+  uiPanelRef.isGiInspectorOpen = () => dbg.refs.giInspectorPanel?.isOpen?.() ?? false;
 
   loopRef = createGameLoop({
     state,
@@ -678,6 +752,7 @@ async function boot() {
     waterReflections,
     contactAo,
     staticShadows,
+    precomputedGi,
     sunLight,
     hemiLight,
     updateBiome,
@@ -702,6 +777,8 @@ async function boot() {
       dbg.refs.st4d?.update(renderScrollZ);
       dbg.refs.shadowDebugger?.update();
       dbg.refs.shadowInspector?.renderTelemetry();
+      dbg.refs.giInspector?.update();
+      dbg.refs.giInspectorPanel?.renderTelemetry();
       dbg.refs.analysis?.render();
       dbg.refs.reveal?.render();
     },
@@ -744,7 +821,7 @@ async function boot() {
     },
   });
   replayRef = replay;
-  await preloadRequestedDebugTools(urlParams, dbg);
+  await preloadRequestedDebugTools(urlParams, dbg, precomputedGi);
 
   if (instantMode) {
     gfx.precompileSceneShaders({
@@ -771,8 +848,11 @@ async function boot() {
       waterReflections,
       contactAo,
       staticShadows,
+      precomputedGi,
       setAoDebug: gfx.setAoDebug,
       getAoStats: gfx.getAoStats,
+      setGiDebug: gfx.setGiDebug,
+      getGiStats: gfx.getGiStats,
       setShadowDebug: gfx.setShadowDebug,
       getStaticShadowStats: gfx.getStaticShadowStats,
       setWaterReflDebug: gfx.setWaterReflDebug,
@@ -781,10 +861,13 @@ async function boot() {
       getDebugClock: () => dbg.refs.debugClock,
       getShadowDebugger: () => dbg.refs.shadowDebugger,
       getShadowInspector: () => dbg.refs.shadowInspector,
+      getGiInspector: () => dbg.refs.giInspector,
+      getGiInspectorPanel: () => dbg.refs.giInspectorPanel,
       getSt4dDebug: () => dbg.refs.st4d,
       auditVram: () => dbg.auditVram(),
       ensureVramAudit: () => dbg.ensureVramAudit(),
       ensureShadowTools: () => dbg.ensureShadowTools(),
+      ensureGiTools: () => dbg.ensureGiTools(),
       sound: audio.sound,
       touch,
       gamepad,

@@ -16,6 +16,7 @@ import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './mat
 import { getAoBakeStats } from './aoBaker.js';
 import { createContactAoSystem } from './contactAo.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
+import { createPrecomputedGiSystem } from './giSystem.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
@@ -634,6 +635,31 @@ function syncSingleBossIngress(b, bossKey, isRevealing, revealT) {
 function syncAnchoredBossInterp(b, isAnchored, alpha) {
   if (!b?.root || !isAnchored || !b.root.visible || b.currRootZ === undefined) return;
   b.root.position.z = lerp(b.prevRootZ ?? b.currRootZ, b.currRootZ, alpha);
+  b.root.userData._anchoredInterpApplied = true;
+}
+
+function restoreSingleBossIngress(b) {
+  const ud = b?.root?.userData;
+  if (!ud) return;
+  if (ud._ingressApplied && ud.baseRootPos) {
+    b.root.position.set(ud.baseRootPos.x, ud.baseRootPos.y, ud.baseRootPos.z);
+    ud._ingressApplied = false;
+  }
+  if (ud._anchoredInterpApplied && b.currRootZ !== undefined) {
+    b.root.position.z = b.currRootZ;
+    ud._anchoredInterpApplied = false;
+  }
+}
+
+/**
+ * Restores all render-only boss transform offsets (S3 Boa visual emergence + S1/S2 fractional
+ * `alpha < 1` anchored approach interpolation) before any 60Hz physics tick so boss world-space
+ * hitboxes stay bit-for-bit invariant to render cadence (0 Hz, 1/180 Hz, 60 Hz, 120/144 Hz).
+ */
+export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBoss = null) {
+  restoreSingleBossIngress(boss);
+  restoreSingleBossIngress(canyonBoss);
+  restoreSingleBossIngress(boaBoss);
 }
 
 function updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss) {
@@ -790,6 +816,7 @@ export function createGraphicEngine({
   });
 
   const gpuManager = createGpuResourceManager();
+  const precomputedGi = createPrecomputedGiSystem({ settings, gpuManager });
   gpuManager.tagResource(skyDome, { owner: 'environment', scope: 'global' });
   gpuManager.tagResource(oceanMesh, { owner: 'environment', scope: 'global' });
   if (scene.environment) gpuManager.tagResource(scene.environment, { owner: 'environment', scope: 'global' });
@@ -989,10 +1016,22 @@ export function createGraphicEngine({
     return out;
   }
 
+  function withHdrCompileTarget(fn) {
+    const hdrRt = postfx?.getHdrRenderTarget?.();
+    if (!hdrRt || typeof renderer.setRenderTarget !== 'function') return fn();
+    const prevRt = renderer.getRenderTarget?.() ?? null;
+    renderer.setRenderTarget(hdrRt);
+    try {
+      return fn();
+    } finally {
+      renderer.setRenderTarget(prevRt);
+    }
+  }
+
   function precompileSceneShaders(spec) {
     const restore = revealObjectsForCompile(spec);
     try {
-      renderer.compile(scene, camera);
+      withHdrCompileTarget(() => renderer.compile(scene, camera));
     } finally {
       restore();
     }
@@ -1021,7 +1060,8 @@ export function createGraphicEngine({
       do {
         const progsBefore = renderer.info?.programs?.length ?? -1;
         const itemStart = nowFn();
-        renderer.compile?.(targets[i++], camera, scene);
+        const target = targets[i++];
+        withHdrCompileTarget(() => renderer.compile?.(target, camera, scene));
         const progsAfter = renderer.info?.programs?.length ?? -1;
         // Only count real shader compilations toward maxItemsPerSlice so already-compiled cache hits pack without idle sleeps.
         if (progsAfter > progsBefore || nowFn() - itemStart >= 0.5) compiledInSlice++;
@@ -1053,7 +1093,9 @@ export function createGraphicEngine({
     }
     for (let i = 0; i < targets.length; i += batchSize) {
       const slice = targets.slice(i, i + batchSize);
-      await Promise.all(slice.map((obj) => renderer.compileAsync(obj, camera, scene)));
+      // compileAsync invokes renderer.compile() synchronously before returning a Promise; bind hdrRt only around setup.
+      const pending = withHdrCompileTarget(() => slice.map((obj) => renderer.compileAsync(obj, camera, scene)));
+      await Promise.all(pending);
       if (yieldMs > 0 && i + batchSize < targets.length) await yieldStep(yieldMs);
     }
   }
@@ -1074,6 +1116,7 @@ export function createGraphicEngine({
     waterReflections,
     contactAo,
     staticShadows,
+    precomputedGi,
     sunLight,
     hemiLight,
     updateBiome,
@@ -1088,6 +1131,9 @@ export function createGraphicEngine({
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
     setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
+    syncPrecomputedGi: (cfg) => precomputedGi.syncSettings(cfg),
+    setGiDebug: (mode) => precomputedGi.setDebugMode(mode),
+    getGiStats: () => precomputedGi.getStats(),
     syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),
     setWaterReflDebug: (enabled) => waterReflections.setDebug(enabled),
     getWaterReflectionStats: () => waterReflections.getStats(),

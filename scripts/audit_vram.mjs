@@ -6,7 +6,7 @@
  * if ANY VRAM waste anti-pattern, budget overrun, or GPU memory leak is detected.
  */
 import { spawn } from 'node:child_process';
-import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET } from '../src/core/gpuBudgets.js';
+import { GPU_VRAM_BUDGET_MB, GPU_SHADER_BUDGET, GPU_STAGE_BUDGETS } from '../src/core/gpuBudgets.js';
 import { getFreePort, openSession, waitForGame, waitFrames, sleep } from './lib/cdp.mjs';
 
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
@@ -91,11 +91,74 @@ async function main() {
       }
     }
 
+    // Multi-stage campaign sweep (all 3 sectors + 3 bosses) on HIGH before F6 debug open
+    const stageAudit = await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.settings.preset = 'HIGH';
+      g.applySettings(true);
+      const stages = [];
+      const snap = (id) => {
+        g.renderCurrentFrame();
+        const info = g.renderer.info;
+        stages.push({
+          id,
+          calls: info.render.calls,
+          tris: info.render.triangles,
+          progs: info.programs?.length || 0,
+          geos: info.memory.geometries,
+          texs: info.memory.textures,
+        });
+      };
+      g.startMission({ startLevel: 1, jumpToBoss: false });
+      for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
+      snap('S1_CORRIDOR');
+      g.enterPhase2Boss(1);
+      for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
+      snap('S1_BOSS');
+      g.enterLevel2();
+      for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
+      snap('S2_CANYON');
+      g.enterPhase2Boss(2);
+      for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
+      snap('S2_BOSS');
+      g.enterLevel3();
+      for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
+      snap('S3_AMAZON');
+      g.enterPhase2Boss(3);
+      for (let i = 0; i < 40; i++) g.stepDeterministicFrame(1, false);
+      snap('S3_BOSS');
+      return { stages, finalVram: g.auditVram() };
+    })()`);
+
+    const stageRows = stageAudit.stages.map((s) => {
+      const b = GPU_STAGE_BUDGETS[s.id];
+      const ok = !b || (s.calls <= b.maxDrawCalls && s.tris <= b.maxTris);
+      if (!ok) failed = true;
+      return {
+        stage: s.id,
+        calls: s.calls,
+        maxCalls: b?.maxDrawCalls ?? '-',
+        tris: s.tris,
+        maxTris: b?.maxTris ?? '-',
+        progs: s.progs,
+        status: ok ? 'PASS' : 'FAIL',
+      };
+    });
+    const postSweepProgs = stageAudit.finalVram.shaders?.total ?? 0;
+    const postSweepOk =
+      stageAudit.finalVram.ok &&
+      stageAudit.finalVram.wastedKB === 0 &&
+      postSweepProgs <= GPU_SHADER_BUDGET.maxPrograms &&
+      (stageAudit.finalVram.shaders?.duplicateCount ?? 0) <= GPU_SHADER_BUDGET.maxDuplicatePrograms &&
+      (stageAudit.finalVram.shaders?.unkeyedCount ?? 0) === 0;
+    if (!postSweepOk) failed = true;
+
     // Verify F6 open (Micro-Patchs) -> 0 waste, close -> 0 RT bytes kept, and 5 reopen cycles -> 0 tex/geo leak
     const f6Check = await session.evalJS(`(() => {
       const g = window.__IRON_BASTION__;
       g.settings.preset = 'HIGH';
       g.applySettings(true);
+      g.enterPhase2Boss(2);
       g.renderCurrentFrame();
       const before = g.auditVram();
       // Warmup 1st lazy allocation of F6 wireframes/quads, then verify 0 leak across 5 cycles
@@ -125,6 +188,19 @@ async function main() {
     })()`);
 
     console.table(results);
+    console.table(stageRows);
+    console.log(
+      'Post-6-Stage Shader/Waste Audit:',
+      JSON.stringify({
+        progs: postSweepProgs,
+        budget: GPU_SHADER_BUDGET.maxPrograms,
+        dupProgs: stageAudit.finalVram.shaders?.duplicateCount ?? 0,
+        unkeyed: stageAudit.finalVram.shaders?.unkeyedCount ?? 0,
+        wastedKB: stageAudit.finalVram.wastedKB,
+        warnings: stageAudit.finalVram.warnings,
+        status: postSweepOk ? 'PASS' : 'FAIL',
+      })
+    );
     console.log('F6 Micro-Patchs VRAM & Anti-Leak check:', f6Check);
 
     if (

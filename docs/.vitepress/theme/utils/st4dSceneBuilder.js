@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ST4D_VIEW, projectPoint, getObstacleBoxes } from './st4dModel.js';
 import { buildPaddedSmoothedField, extractSurfaceNetsGeometry } from './st4dIsosurface.js';
+import { buildGiProbesDraftLayer } from './st4dGiProbesDraft.js';
 
 const { timeUnitsPerSecond: TS, hw: HW, hh: HH, colors: COL } = ST4D_VIEW;
 
@@ -36,7 +37,9 @@ function applyAbDimming(mat, abUniforms, fresnelCfg = null) {
       shader.uniforms.uContourAlpha = { value: fresnelCfg.contourAlpha ?? 0.42 };
       shader.uniforms.uContourColor = { value: new THREE.Color(fresnelCfg.contourColor ?? 0xffffff) };
     }
-    const abDecl = abUniforms ? 'uniform float uRangeMinZ;\nuniform float uRangeMaxZ;\nuniform float uOutFactor;\n' : '';
+    const abDecl = abUniforms
+      ? 'uniform float uRangeMinZ;\nuniform float uRangeMaxZ;\nuniform float uOutFactor;\n'
+      : '';
     const frDecl = fresnelCfg
       ? `uniform float uFresnelCore;\nuniform float uFresnelRim;\nuniform float uFresnelPow;
         uniform float uContours;\nuniform float uContourStepZ;\nuniform float uContourStepY;
@@ -137,7 +140,15 @@ export function buildEnvelopeGroup(runT, bindings, clipPlanes, p2StartT = null, 
     );
     const sepTick = new THREE.LineSegments(
       sepGeo,
-      applyAbDimming(new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.75, clippingPlanes: clipPlanes }), abUniforms)
+      applyAbDimming(
+        new THREE.LineBasicMaterial({
+          color: 0xfbbf24,
+          transparent: true,
+          opacity: 0.75,
+          clippingPlanes: clipPlanes,
+        }),
+        abUniforms
+      )
     );
     const sepLbl = makeLabelSprite(`P1 | P2 (t=${p2StartT.toFixed(1)}s)`, 0xfbbf24);
     sepLbl.position.set(0, HH + 3.5, pz);
@@ -626,7 +637,17 @@ function buildSafesLayer(grid, clipPlanes, abUniforms = null) {
 }
 
 /** Builds all ST4D named layer groups inside a root group with shared GPU clipping planes. */
-export function buildSt4dSceneGroup({ frames, grid, repere, bindings, threshold, clipPlanes, hiddenKinds, abUniforms = null }) {
+export function buildSt4dSceneGroup({
+  level = 1,
+  frames,
+  grid,
+  repere,
+  bindings,
+  threshold,
+  clipPlanes,
+  hiddenKinds,
+  abUniforms = null,
+}) {
   const runT = frames[frames.length - 1]?.t || 1;
   const p2Frame = frames.find((f) => f.phase === 2);
   const root = new THREE.Group();
@@ -638,7 +659,22 @@ export function buildSt4dSceneGroup({ frames, grid, repere, bindings, threshold,
   };
 
   const { veilsGroup, teleGroup } = buildBeamsLayers(frames, repere, bindings, clipPlanes, abUniforms);
-  const { group: tubesGroup, kindLegend } = buildEnemyTubesLayer(frames, coord, clipPlanes, hiddenKinds, abUniforms);
+  const { group: tubesGroup, kindLegend } = buildEnemyTubesLayer(
+    frames,
+    coord,
+    clipPlanes,
+    hiddenKinds,
+    abUniforms
+  );
+  const giDraft = buildGiProbesDraftLayer({
+    level,
+    frames,
+    repere,
+    bindings,
+    clipPlanes,
+    abUniforms,
+    applyAbDimming,
+  });
   const layers = {
     envelope: buildEnvelopeGroup(runT, bindings, clipPlanes, p2Frame ? p2Frame.t : null, abUniforms),
     tubes: tubesGroup,
@@ -649,9 +685,11 @@ export function buildSt4dSceneGroup({ frames, grid, repere, bindings, threshold,
     voxels: buildVoxelsLayer(grid, threshold, clipPlanes, abUniforms),
     safes: buildSafesLayer(grid, clipPlanes, abUniforms),
     ship: buildShipRibbonLayer(frames, coord, clipPlanes, abUniforms),
+    giProbes: giDraft.group,
+    giBvhDebug: giDraft.bvhDebugGroup,
   };
   Object.values(layers).forEach((l) => root.add(l));
-  return { root, layers, kindLegend };
+  return { root, layers, kindLegend, giProbeCounts: giDraft.counts };
 }
 
 /** Disposes geometries, materials, and textures on a Three.js object subtree. */
@@ -666,5 +704,6 @@ export function disposeSubtree(obj) {
         m.dispose?.();
       }
     }
+    o.dispose?.();
   });
 }

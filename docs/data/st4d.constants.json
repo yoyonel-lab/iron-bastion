@@ -2412,7 +2412,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 5,
       "totalMeshes": 5,
-      "triangles": 264,
+      "triangles": 440,
       "notes": "Pont métallique de canyon (heavy_structure)",
       "provenance": "probe"
     },
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 738,
+        "line": 764,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 739,
+        "line": 765,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -3242,6 +3242,8 @@
       "pomMode": 1,
       "aoMode": 2,
       "aoIntensity": 1,
+      "giMode": 2,
+      "giIntensity": 1,
       "staticShadowMode": 2,
       "staticShadowStrength": 0.74,
       "waterReflectionMode": 2,
@@ -3262,6 +3264,8 @@
       "pomMode": 1,
       "aoMode": 2,
       "aoIntensity": 1,
+      "giMode": 2,
+      "giIntensity": 1,
       "staticShadowMode": 2,
       "staticShadowStrength": 0.72,
       "waterReflectionMode": 2,
@@ -3282,6 +3286,8 @@
       "pomMode": 1,
       "aoMode": 2,
       "aoIntensity": 1,
+      "giMode": 1,
+      "giIntensity": 1,
       "staticShadowMode": 2,
       "staticShadowStrength": 0.72,
       "waterReflectionMode": 1,
@@ -3302,6 +3308,8 @@
       "pomMode": 0,
       "aoMode": 2,
       "aoIntensity": 1,
+      "giMode": 1,
+      "giIntensity": 1,
       "staticShadowMode": 1,
       "staticShadowStrength": 0.68,
       "waterReflectionMode": 0,
@@ -3322,6 +3330,8 @@
       "pomMode": 0,
       "aoMode": 2,
       "aoIntensity": 1,
+      "giMode": 1,
+      "giIntensity": 1,
       "staticShadowMode": 1,
       "staticShadowStrength": 0.68,
       "waterReflectionMode": 0,

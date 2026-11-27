@@ -34,6 +34,24 @@ const layersVis = reactive({
   voxels: true,
   safes: true,
   ship: true,
+  giProbes: true,
+  giBvhDebug: false,
+});
+
+const giCounts = reactive({
+  total: 640,
+  axis: 0,
+  inner: 0,
+  outer: 0,
+  top: 0,
+  relocated: 0,
+  near: 0,
+  blocked: 0,
+  backfaceBad: 0,
+  minClearanceM: 0,
+  solidTris: 0,
+  bvhLeaves: 0,
+  emitters: 0,
 });
 
 const kindLegend = ref([]);
@@ -87,6 +105,8 @@ let layerMap = {};
 let cutPlane = null;
 let sliceB = null;
 let cutMarks = null;
+let cutMarksCap = 0;
+let cutMarkMat4 = null;
 let currentGrid = null;
 let clipPlanes = null;
 const abUniforms = {
@@ -188,6 +208,7 @@ function rebuildVolume() {
   const isSerp = run.level === 3;
   currentGrid = computeSt4dGridFn(run.frames, repere.value, bindings.value, isSerp, 8);
   const built = buildSt4dSceneGroupFn({
+    level: run.level,
     frames: run.frames,
     grid: currentGrid,
     repere: repere.value,
@@ -200,6 +221,7 @@ function rebuildVolume() {
   sceneRoot = built.root;
   layerMap = built.layers;
   kindLegend.value = built.kindLegend;
+  if (built.giProbeCounts) Object.assign(giCounts, built.giProbeCounts);
   scene.add(sceneRoot);
   applyLayerVisibility();
   updateClipPlaneConstants();
@@ -232,7 +254,7 @@ function updateCutSlice() {
   const shipDot = cutPlane.children[2];
   const reach = cutPlane.children[3];
   if (p) {
-    shipDot.visible = true;
+    shipDot.visible = camMode.value !== 'fly';
     reach.visible = true;
     shipDot.position.set(p.nx * HW, p.ny * HH, 0);
     const rx = Math.min(2, (b.steerVx * reachDt.value) / b.w2);
@@ -244,49 +266,69 @@ function updateCutSlice() {
     reach.visible = false;
   }
 
-  if (cutMarks) {
-    cutPlane.remove(cutMarks);
-    cutMarks.geometry.dispose();
-    cutMarks.material.dispose();
-    cutMarks = null;
-  }
   const maxMarks = fr.enemies.length + (fr.beamCode === 2 ? fr.beams.length * 13 : 0);
-  if (maxMarks > 0) {
+  if (maxMarks > cutMarksCap) {
+    if (cutMarks) {
+      cutPlane.remove(cutMarks);
+      cutMarks.geometry.dispose();
+      cutMarks.material.dispose();
+      cutMarks.dispose?.();
+      cutMarks = null;
+    }
+    cutMarksCap = Math.max(maxMarks, 64);
     cutMarks = new THREE.InstancedMesh(
       new THREE.RingGeometry(0.82, 1.0, 24),
-      new THREE.MeshBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }),
-      maxMarks
+      new THREE.MeshBasicMaterial({
+        color: 0xf87171,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+      cutMarksCap
     );
-    const m4 = new THREE.Matrix4();
-    let n = 0;
-    for (const e of fr.enemies) {
-      if (!(e.flags & 1)) continue;
-      const q = projectPointFn(e.x, e.y, e.z, fr, repere.value, b);
-      if (!q) continue;
-      const r = repere.value === 'plane' ? (e.r / b.w2) * HW : Math.max(0.5, (e.r / Math.max(4, fr.cam.cz - e.z)) * HW);
-      m4.makeScale(r, r, 1);
-      m4.setPosition(q.nx * HW, q.ny * HH, 0.2);
-      cutMarks.setMatrixAt(n++, m4);
-    }
-    if (fr.beamCode === 2) {
-      for (const bm of fr.beams) {
-        const s = projectPointFn(bm.ox, bm.oy, bm.oz, fr, repere.value, b);
-        const e2 = projectPointFn(bm.tx, bm.ty, bm.tz, fr, repere.value, b);
-        if (!s || !e2) continue;
-        for (let i = 0; i <= 12; i++) {
-          const u = i / 12;
-          m4.makeScale(0.7, 0.7, 1);
-          m4.setPosition((s.nx + (e2.nx - s.nx) * u) * HW, (s.ny + (e2.ny - s.ny) * u) * HH, 0.3);
-          cutMarks.setMatrixAt(n++, m4);
-        }
-      }
-    }
-    cutMarks.count = n;
-    cutMarks.instanceMatrix.needsUpdate = true;
+    cutMarks.frustumCulled = false;
     cutPlane.add(cutMarks);
   }
+  if (cutMarks) {
+    if (maxMarks === 0) {
+      cutMarks.count = 0;
+      cutMarks.visible = false;
+    } else {
+      if (!cutMarkMat4) cutMarkMat4 = new THREE.Matrix4();
+      const m4 = cutMarkMat4;
+      let n = 0;
+      for (const e of fr.enemies) {
+        if (!(e.flags & 1)) continue;
+        const q = projectPointFn(e.x, e.y, e.z, fr, repere.value, b);
+        if (!q) continue;
+        const r =
+          repere.value === 'plane' ? (e.r / b.w2) * HW : Math.max(0.5, (e.r / Math.max(4, fr.cam.cz - e.z)) * HW);
+        m4.makeScale(r, r, 1);
+        m4.setPosition(q.nx * HW, q.ny * HH, 0.2);
+        cutMarks.setMatrixAt(n++, m4);
+      }
+      if (fr.beamCode === 2) {
+        for (const bm of fr.beams) {
+          const s = projectPointFn(bm.ox, bm.oy, bm.oz, fr, repere.value, b);
+          const e2 = projectPointFn(bm.tx, bm.ty, bm.tz, fr, repere.value, b);
+          if (!s || !e2) continue;
+          for (let i = 0; i <= 12; i++) {
+            const u = i / 12;
+            m4.makeScale(0.7, 0.7, 1);
+            m4.setPosition((s.nx + (e2.nx - s.nx) * u) * HW, (s.ny + (e2.ny - s.ny) * u) * HH, 0.3);
+            cutMarks.setMatrixAt(n++, m4);
+          }
+        }
+      }
+      cutMarks.count = n;
+      cutMarks.visible = n > 0;
+      cutMarks.instanceMatrix.needsUpdate = true;
+    }
+  }
 
-  diag.phase = fr.phase === 1 ? 'Couloir (P1)' : fr.phase === 2 ? `Boss (P2${fr.bossSub === 2 ? ' noyau' : ''})` : '—';
+  diag.phase =
+    fr.phase === 1 ? 'Couloir (P1)' : fr.phase === 2 ? `Boss (P2${fr.bossSub === 2 ? ' noyau' : ''})` : '—';
   diag.floorY = `${(fr.floorY || 0).toFixed(1)} u`;
   diag.speed = `${fr.speed.toFixed(0)} u/s`;
   diag.threats = String(fr.enemies.filter((e) => e.flags & 1).length + fr.bolts.filter((bl) => !bl.fp).length);
@@ -613,13 +655,22 @@ onMounted(async () => {
     canvas.removeEventListener('dblclick', onDblClick);
   };
 
-  clipPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 9999), new THREE.Plane(new THREE.Vector3(0, 0, -1), 9999)];
+  clipPlanes = [
+    new THREE.Plane(new THREE.Vector3(0, 0, 1), 9999),
+    new THREE.Plane(new THREE.Vector3(0, 0, -1), 9999),
+  ];
 
   const addSliceQuad = (grp, fillHex, edgeHex, HW2, HH2, edgeOpacity) => {
     grp.add(
       new THREE.Mesh(
         new THREE.PlaneGeometry(HW2 * 2, HH2 * 2),
-        new THREE.MeshBasicMaterial({ color: fillHex, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false })
+        new THREE.MeshBasicMaterial({
+          color: fillHex,
+          transparent: true,
+          opacity: 0.1,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
       ),
       new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.PlaneGeometry(HW2 * 2, HH2 * 2)),
@@ -635,7 +686,13 @@ onMounted(async () => {
     new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff })),
     new THREE.Mesh(
       new THREE.RingGeometry(0.98, 1.0, 48),
-      new THREE.MeshBasicMaterial({ color: COL.reach, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({
+        color: COL.reach,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
     )
   );
   sliceB = new THREE.Group();
@@ -700,6 +757,9 @@ onBeforeUnmount(() => {
   if (sceneRoot && disposeSubtreeFn) disposeSubtreeFn(sceneRoot);
   if (cutPlane && disposeSubtreeFn) disposeSubtreeFn(cutPlane);
   if (sliceB && disposeSubtreeFn) disposeSubtreeFn(sliceB);
+  cutMarks = null;
+  cutMarksCap = 0;
+  cutMarkMat4 = null;
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, renderer });
 });
 </script>
@@ -721,12 +781,34 @@ onBeforeUnmount(() => {
         </select>
       </label>
       <div class="st4d-ctrl">
-        <button type="button" :class="{ active: camMode === 'orbit' }" @click="camMode = 'orbit'; frameOrbitCamera()">Orbite</button>
+        <button
+          type="button"
+          :class="{ active: camMode === 'orbit' }"
+          @click="
+            camMode = 'orbit';
+            frameOrbitCamera();
+          "
+        >
+          Orbite
+        </button>
         <button type="button" :class="{ active: camMode === 'fly' }" @click="camMode = 'fly'">Vol</button>
-        <button type="button" title="Recadrer le volume Ω entier" @click="camMode = 'orbit'; frameOrbitCamera()">Recadrer</button>
+        <button
+          type="button"
+          title="Recadrer le volume Ω entier"
+          @click="
+            camMode = 'orbit';
+            frameOrbitCamera();
+          "
+        >
+          Recadrer
+        </button>
       </div>
       <div class="st4d-bindings">
-        Ω: x ∈ [{{ bindings.bx.min }}, {{ bindings.bx.max }}] u · y ∈ [{{ bindings.by.min }}, {{ bindings.by.max }}] u (plancher+) · T = {{ bindings.stageT }} s · <span style="opacity:.8">Gauche: orbiter · Droit/Maj: pan 1:1 · Molette: zoom curseur · 2×clic: centrer</span>
+        Ω: x ∈ [{{ bindings.bx.min }}, {{ bindings.bx.max }}] u · y ∈ [{{ bindings.by.min }},
+        {{ bindings.by.max }}] u (plancher+) · T = {{ bindings.stageT }} s ·
+        <span style="opacity: 0.8"
+          >Gauche: orbiter · Droit/Maj: pan 1:1 · Molette: zoom curseur · 2×clic: centrer</span
+        >
       </div>
     </div>
 
@@ -762,34 +844,99 @@ onBeforeUnmount(() => {
           <label><input v-model="layersVis.safes" type="checkbox" /> Zones mortes (≥8 s)</label>
           <label><input v-model="showContours" type="checkbox" /> Contours volumes (isolignes)</label>
           <label><input v-model="layersVis.ship" type="checkbox" /> Vaisseau &amp; atteignable</label>
+          <label><input v-model="layersVis.giProbes" type="checkbox" /> Probes GI (5×4×32 · C8 BVH)</label>
+          <div
+            v-if="layersVis.giProbes"
+            style="font-size: 11px; line-height: 1.5; margin: 4px 0 2px 16px; opacity: 0.92"
+          >
+            <div>
+              <span style="color: #fde047">●</span> Axe central : <b>{{ giCounts.axis }}</b>
+            </div>
+            <div>
+              <span style="color: #4ade80">●</span> Intérieur portique : <b>{{ giCounts.inner }}</b>
+            </div>
+            <div>
+              <span style="color: #22d3ee">●</span> Côtés extérieurs : <b>{{ giCounts.outer }}</b>
+            </div>
+            <div>
+              <span style="color: #c084fc">●</span> Plafond Ω : <b>{{ giCounts.top }}</b>
+            </div>
+            <div>
+              <span style="color: #f97316">●</span> Relocalisées BVH :
+              <b style="color: #f97316">{{ giCounts.relocated }}</b>
+            </div>
+            <div>
+              <span style="color: #ef4444">●</span> Bloquées / BF&gt;25% :
+              <b style="color: #ef4444">{{ giCounts.blocked }} / {{ giCounts.backfaceBad }}</b>
+            </div>
+            <div style="opacity: 0.78">
+              Total 1 période (355m) : <b>{{ giCounts.total }}</b> · garde min <b>{{ giCounts.minClearanceM }}m</b>
+              (proches &lt;1m : {{ giCounts.near }})
+            </div>
+          </div>
+          <label><input v-model="layersVis.giBvhDebug" type="checkbox" /> Debug BVH &amp; Émissifs GI</label>
+          <div
+            v-if="layersVis.giBvhDebug"
+            style="font-size: 11px; line-height: 1.5; margin: 4px 0 2px 16px; opacity: 0.92"
+          >
+            <div>
+              <span style="color: #94a3b8">■</span> Maillages Three.js : <b>{{ giCounts.solidTris }}</b> tris
+            </div>
+            <div>
+              <span style="color: #34d399">□</span> Feuilles BVH (Ω) : <b>{{ giCounts.bvhLeaves }}</b> boîtes
+            </div>
+            <div>
+              <span style="color: #fb923c">●</span> Émetteurs HDR : <b>{{ giCounts.emitters }}</b> (flare/strobe/lanterne)
+            </div>
+          </div>
         </div>
 
         <div class="st4d-group">
           <strong>Paramètres</strong>
-          <label>Seuil densité: <b>{{ voxelThresh }}</b>
+          <label
+            >Seuil densité: <b>{{ voxelThresh }}</b>
             <input v-model.number="voxelThresh" type="range" min="1" max="8" step="1" />
           </label>
-          <label>Passé: <b>{{ pastWindow >= 110 ? 'tout' : pastWindow + ' s' }}</b>
+          <label
+            >Passé: <b>{{ pastWindow >= 110 ? 'tout' : pastWindow + ' s' }}</b>
             <input v-model.number="pastWindow" type="range" min="1" max="110" step="1" />
           </label>
-          <label>Futur: <b>{{ futureWindow >= 110 ? 'tout' : futureWindow + ' s' }}</b>
+          <label
+            >Futur: <b>{{ futureWindow >= 110 ? 'tout' : futureWindow + ' s' }}</b>
             <input v-model.number="futureWindow" type="range" min="1" max="110" step="1" />
           </label>
-          <label>Réaction Δt: <b>{{ reachDt.toFixed(2) }} s</b>
+          <label
+            >Réaction Δt: <b>{{ reachDt.toFixed(2) }} s</b>
             <input v-model.number="reachDt" type="range" min="0" max="2" step="0.05" />
           </label>
         </div>
 
         <div class="st4d-group st4d-diag">
           <strong>Diagnostics coupe</strong>
-          <div><span>Phase</span><b>{{ diag.phase }}</b></div>
-          <div><span>Plancher</span><b>{{ diag.floorY }}</b></div>
-          <div><span>Vitesse</span><b>{{ diag.speed }}</b></div>
-          <div><span>Menaces</span><b>{{ diag.threats }}</b></div>
-          <div><span>Densité P(t)</span><b>{{ diag.density }}</b></div>
-          <div><span>Pire zone morte</span><b>{{ diag.worstSafe }}</b></div>
-          <div><span>Espace libre</span><b :class="diag.unfairTone">{{ diag.unfairLabel }}</b></div>
-          <div><span>Murs (&lt;15%)</span><b>{{ diag.unfairSlicesTotal }} tranches</b></div>
+          <div>
+            <span>Phase</span><b>{{ diag.phase }}</b>
+          </div>
+          <div>
+            <span>Plancher</span><b>{{ diag.floorY }}</b>
+          </div>
+          <div>
+            <span>Vitesse</span><b>{{ diag.speed }}</b>
+          </div>
+          <div>
+            <span>Menaces</span><b>{{ diag.threats }}</b>
+          </div>
+          <div>
+            <span>Densité P(t)</span><b>{{ diag.density }}</b>
+          </div>
+          <div>
+            <span>Pire zone morte</span><b>{{ diag.worstSafe }}</b>
+          </div>
+          <div>
+            <span>Espace libre</span><b :class="diag.unfairTone">{{ diag.unfairLabel }}</b>
+          </div>
+          <div>
+            <span>Murs (&lt;15%)</span><b>{{ diag.unfairSlicesTotal }} tranches</b>
+          </div>
         </div>
       </aside>
     </div>
@@ -797,9 +944,36 @@ onBeforeUnmount(() => {
     <div class="st4d-timeline">
       <div class="st4d-tl-row">
         <button type="button" @click="playing = !playing">{{ playing ? 'Pause' : 'Lecture' }}</button>
-        <button type="button" :class="{ active: playSpeed === -1 }" @click="playSpeed = -1; playing = true">&lt;&lt;</button>
-        <button type="button" :class="{ active: playSpeed === 0.25 }" @click="playSpeed = 0.25; playing = true">×0,25</button>
-        <button type="button" :class="{ active: playSpeed === 1 }" @click="playSpeed = 1; playing = true">×1</button>
+        <button
+          type="button"
+          :class="{ active: playSpeed === -1 }"
+          @click="
+            playSpeed = -1;
+            playing = true;
+          "
+        >
+          &lt;&lt;
+        </button>
+        <button
+          type="button"
+          :class="{ active: playSpeed === 0.25 }"
+          @click="
+            playSpeed = 0.25;
+            playing = true;
+          "
+        >
+          ×0,25
+        </button>
+        <button
+          type="button"
+          :class="{ active: playSpeed === 1 }"
+          @click="
+            playSpeed = 1;
+            playing = true;
+          "
+        >
+          ×1
+        </button>
         <input
           v-model.number="playhead"
           type="range"
@@ -826,8 +1000,17 @@ onBeforeUnmount(() => {
           <span class="st4d-tinfo">(1 slice)</span>
         </template>
         <span v-else class="st4d-tinfo st4d-ab-empty">Aucune sélection (0 slice)</span>
-        <button v-if="selMode !== 'none'" type="button" title="Effacer la sélection (0 slice)" @click="resetSectionAB">Effacer (0)</button>
-        <span class="st4d-tinfo st4d-ab-hint">Clic : A (efface l'ancien) · Cliquer-glisser : [A..B] · Double-clic : effacer</span>
+        <button
+          v-if="selMode !== 'none'"
+          type="button"
+          title="Effacer la sélection (0 slice)"
+          @click="resetSectionAB"
+        >
+          Effacer (0)
+        </button>
+        <span class="st4d-tinfo st4d-ab-hint"
+          >Clic : A (efface l'ancien) · Cliquer-glisser : [A..B] · Double-clic : effacer</span
+        >
       </div>
       <canvas
         ref="timelineRef"

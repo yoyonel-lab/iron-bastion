@@ -12,11 +12,21 @@
  * Usage:
  *   node scripts/verify_replay_adb.mjs [--only sector1|sector2|sector3|campaign] [--live] [--browser com.brave.browser]
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getFreePort, waitForGame, waitUntil, sleep } from './lib/cdp.mjs';
+import {
+  adb,
+  cleanupAdbTunnels as removeAdbTunnels,
+  closeAllStaleAndroidTabs,
+  closeStaleTabsOnPort,
+  detectAdbSerial,
+  fetchJsonTimeout,
+  fetchWithTimeout,
+  launchAndroidBrowser,
+} from './lib/adb_cdp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -43,21 +53,6 @@ function readFlag(argv, flag, fallback) {
   return argv[idx + 1];
 }
 
-function adb(serial, args) {
-  const full = serial ? ['-s', serial, ...args] : args;
-  return execFileSync('adb', full, { encoding: 'utf8' }).trim();
-}
-
-function detectAdbSerial() {
-  if (process.env.ADB_SERIAL) return process.env.ADB_SERIAL;
-  const out = adb(null, ['devices']);
-  for (const line of out.split('\n').slice(1)) {
-    const [serial, st] = line.trim().split(/\s+/);
-    if (serial && st === 'device') return serial;
-  }
-  throw new Error('No connected ADB device found.');
-}
-
 function startNoCacheServer(port) {
   return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
 }
@@ -73,52 +68,15 @@ async function waitServerReady(port) {
   throw new Error(`serve.sh did not become ready on port ${port}`);
 }
 
-function launchAndroidBrowser(serial, browserPkg, url) {
-  const quotedUrl = `'${url.replace(/'/g, "'\\''")}'`;
-  let comp = '';
-  try {
-    comp = adb(serial, [
-      'shell',
-      'cmd',
-      'package',
-      'resolve-activity',
-      '--brief',
-      '-a',
-      'android.intent.action.VIEW',
-      '-d',
-      quotedUrl,
-      browserPkg,
-    ])
-      .split('\n')
-      .pop()
-      .trim();
-  } catch {}
-  const args = ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', quotedUrl];
-  if (comp.startsWith(`${browserPkg}/`)) args.push('-n', comp);
-  else args.push(browserPkg);
-  adb(serial, args);
-}
-
-async function closeMatchingTabs(cdpPort) {
-  try {
-    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-    for (const p of pages) {
-      if (p.url && (p.url.includes('127.0.0.1') || p.url.includes('index.html'))) {
-        await fetch(`http://127.0.0.1:${cdpPort}/json/close/${p.id}`).catch(() => {});
-      }
-    }
-  } catch {}
-}
-
 async function connectAndroidTab(serial, cdpPort, browserPkg, url) {
-  await closeMatchingTabs(cdpPort);
+  await closeStaleTabsOnPort(cdpPort, ['replay=']);
   launchAndroidBrowser(serial, browserPkg, url);
   let target = null;
   for (let i = 0; i < 40; i++) {
     await sleep(250);
     try {
-      const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-      target = pages.find((p) => p.url && p.url.includes('replay='));
+      const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
+      target = pages.find((p) => p.type === 'page' && p.url && p.url.includes('replay='));
       if (target) break;
     } catch {}
   }
@@ -236,7 +194,7 @@ async function runSingleAdbReplay(ctx, fileName) {
     try {
       tab.ws.close();
     } catch {}
-    await fetch(`http://127.0.0.1:${ctx.cdpPort}/json/close/${tab.targetId}`).catch(() => {});
+    await fetchWithTimeout(`http://127.0.0.1:${ctx.cdpPort}/json/close/${tab.targetId}`, 2500).catch(() => {});
   }
 }
 
@@ -246,13 +204,10 @@ function formatReplayLine(res, live) {
   return `${res.ok ? 'PASS' : 'FAIL'} [ADB ${live ? 'LIVE' : 'CAPTURE'}] ${res.file}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} shield=${a.shield}% deaths=${a.deaths} dc=${res.drawCalls}${fpsTag} wall=${res.wallSec}s errs=${res.errors.length} gpu="${res.gpu}"`;
 }
 
-function cleanupAdbTunnels(serial, httpPort, cdpPort, srv) {
-  try {
-    adb(serial, ['reverse', '--remove', `tcp:${httpPort}`]);
-  } catch {}
-  try {
-    adb(serial, ['forward', '--remove', `tcp:${cdpPort}`]);
-  } catch {}
+async function cleanupAdbTunnels(serial, httpPort, cdpPort, socket, srv) {
+  await closeStaleTabsOnPort(cdpPort, ['replay=']);
+  await closeAllStaleAndroidTabs(serial, { extraPatterns: ['replay='], preferredSocket: socket });
+  removeAdbTunnels(serial, { forwardPorts: [cdpPort], reversePorts: [httpPort] });
   srv.kill();
 }
 
@@ -279,6 +234,7 @@ async function main() {
   const srv = startNoCacheServer(httpPort);
   try {
     await waitServerReady(httpPort);
+    await closeAllStaleAndroidTabs(serial, { extraPatterns: ['replay='], preferredSocket: socket });
     adb(serial, ['reverse', `tcp:${httpPort}`, `tcp:${httpPort}`]);
     adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${socket}`]);
 
@@ -293,7 +249,7 @@ async function main() {
     }
     if (!allOk) process.exitCode = 1;
   } finally {
-    cleanupAdbTunnels(serial, httpPort, cdpPort, srv);
+    await cleanupAdbTunnels(serial, httpPort, cdpPort, socket, srv);
   }
 }
 

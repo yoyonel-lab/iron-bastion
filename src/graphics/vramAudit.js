@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GPU_SHADER_BUDGET } from '../core/gpuBudgets.js';
+import { inspectBasicMaterialAttrWaste } from './gpuResourceManager.js';
 
 function bytesPerChannel(type) {
   if (type === THREE.FloatType || type === THREE.UnsignedIntType || type === THREE.IntType) return 4;
@@ -28,6 +29,7 @@ export function estimateTextureBytes(tex) {
   const w = img?.width || img?.videoWidth || (Array.isArray(img) ? img[0]?.width : 0) || 0;
   const h = img?.height || img?.videoHeight || (Array.isArray(img) ? img[0]?.height : 0) || 0;
   if (w <= 0 || h <= 0) return 0;
+  const depth = Math.max(1, img?.depth || 1);
   const faces = tex.isCubeTexture ? 6 : 1;
   const bpp =
     tex.format === THREE.DepthFormat
@@ -36,7 +38,7 @@ export function estimateTextureBytes(tex) {
         : 4
       : channelCount(tex.format) * bytesPerChannel(tex.type);
   const mipMul = tex.generateMipmaps ? 4 / 3 : 1;
-  return Math.round(w * h * bpp * faces * mipMul);
+  return Math.round(w * h * depth * bpp * faces * mipMul);
 }
 
 /** Estimates exact GPU memory bytes for a WebGLRenderTarget (color + depth + MSAA backing). */
@@ -112,6 +114,31 @@ function collectMaterialTextures(mat, owner, seenTex, out, byOwner) {
       }
     }
   }
+}
+
+function auditBasicMaterialAttrWaste(scene, warnings) {
+  if (!scene?.traverse) return 0;
+  const waste = inspectBasicMaterialAttrWaste(scene);
+  let totalWasteBytes = 0;
+  let count = 0;
+  for (let i = 0; i < waste.length; i++) {
+    const bytes = waste[i].normalBytes + waste[i].uvBytes;
+    if (bytes > 0) {
+      totalWasteBytes += bytes;
+      count++;
+    }
+  }
+  if (totalWasteBytes >= 2048) {
+    const wastedKB = Math.round(totalWasteBytes / 1024);
+    warnings.push({
+      code: 'BASIC_MAT_UNUSED_ATTRS',
+      severity: 'error',
+      name: 'scene.basicMaterials',
+      wastedKB,
+      message: `${count} unlit MeshBasicMaterial geometry(ies) carry ${wastedKB} KB of dead normal/uv VBOs`,
+    });
+  }
+  return Math.round(totalWasteBytes / 1024);
 }
 
 function collectSceneResources(scene, seenGeo, seenTex, geos, texs, byOwner) {
@@ -450,6 +477,7 @@ export function auditGpuResources({
   }
 
   collectSceneResources(scene, seenGeo, seenTex, geoEntries, texEntries, byOwner);
+  auditBasicMaterialAttrWaste(scene, warnings);
   const passEntries = gatherPassScenes(gpuManager, staticShadows);
   const passes = passEntries.map((entry) => auditPassSceneEntry(entry, seenGeo, geoEntries, byOwner, warnings));
   const shaders = auditCompiledShaders(renderer, scene, warnings, enforceShaderBudgets);

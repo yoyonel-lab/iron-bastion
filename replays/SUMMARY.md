@@ -9,18 +9,18 @@
 - **Audit Humain** : `PASS` (slew max `5.692/s`, inversions max `3 Hz`, locks `91`, rolls `18`)
 
 ### Replay `sector2` (seed `1537`)
-- **Durée** : `70.63 s` (`4238` ticks @ 60 Hz, `2264` keyframes)
+- **Durée** : `71.30 s` (`4278` ticks @ 60 Hz, `1339` keyframes)
 - **Score** : `32980` | **Ennemis** : `47/47` | **G-Rings** : `6/6`
 - **Boss** : `1` vaincu(s) | **Générateurs** : `4` | **Barbettes** : `4`
 - **Survie** : `0` mort | **Bouclier min** : `68%` | **Nova Bombs** : `0`
-- **Audit Humain** : `PASS` (slew max `5.692/s`, inversions max `3 Hz`, locks `104`, rolls `19`)
+- **Audit Humain** : `PASS` (slew max `5.532/s`, inversions max `3 Hz`, locks `112`, rolls `19`)
 
 ### Replay `sector3` (seed `1637`)
-- **Durée** : `106.63 s` (`6398` ticks @ 60 Hz, `1717` keyframes)
+- **Durée** : `124.92 s` (`7495` ticks @ 60 Hz, `2038` keyframes)
 - **Score** : `34720` | **Ennemis** : `49/49` | **G-Rings** : `6/6`
 - **Boss** : `1` vaincu(s) | **Générateurs** : `4` | **Barbettes** : `4`
-- **Survie** : `0` mort | **Bouclier min** : `6%` | **Nova Bombs** : `0`
-- **Audit Humain** : `PASS` (slew max `5.66/s`, inversions max `3 Hz`, locks `94`, rolls `35`)
+- **Survie** : `0` mort | **Bouclier min** : `42%` | **Nova Bombs** : `1`
+- **Audit Humain** : `PASS` (slew max `5.66/s`, inversions max `3 Hz`, locks `94`, rolls `43`)
 
 ### Replay `campaign` (seed `1437`)
 - **Durée** : `238.85 s` (`14331` ticks @ 60 Hz, `8194` keyframes)

@@ -9,7 +9,11 @@ import { createMaterialLibrary } from '../src/graphics/materials.js';
 import { createEnvironment } from '../src/graphics/environment.js';
 import { createWaterVfx } from '../src/graphics/waterVfx.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
-import { createStaticShadowSystem, SHARED_STATIC_SHADOW_UNIFORMS } from '../src/graphics/staticShadows.js';
+import {
+  createStaticShadowSystem,
+  SHARED_STATIC_SHADOW_UNIFORMS,
+  STATIC_SHADOW_FRAG_PARS,
+} from '../src/graphics/staticShadows.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.js';
@@ -259,17 +263,24 @@ test('Shadow Policy SSOT Lock: live scene entities, VFX, and scenery match SHADO
     );
   }
 
-  // 6. L3 Contact AO covers Arwing, 9 enemies, and 3 bosses
+  // 6. L3 Contact AO covers Arwing and 9 enemies only (bosses use uBossShadowMap across all presets)
   arwing.shipRoot.position.set(0, 4, 0);
   contactAo.update({
     arwing,
     arenas,
-    boss: boss1,
-    canyonBoss: boss2,
-    boaBoss: boss3,
     state: { plateauY: 0, fsm: { current: 'CORRIDOR_PLAY' } },
   });
   assert.equal(contactAo.getStats().arwingActive, SHADOW_POLICY_BY_ID.arwing_hull.castContactAo);
+  assert.equal(SHADOW_POLICY_BY_ID.boss1_hull.castContactAo, false);
+  assert.equal(SHADOW_POLICY_BY_ID.boss2_hull.castContactAo, false);
+  assert.equal(SHADOW_POLICY_BY_ID.boss3_hull.castContactAo, false);
+  assert.equal(contactAo.getStats().bossCount, 0);
+
+  // 7. Static shadow backface cutoff lock (-0.28 prevents 26° vs 10.97° sun-elevation leaks on bevels)
+  assert.ok(
+    STATIC_SHADOW_FRAG_PARS.includes('ndl <= -0.28'),
+    'evalStaticShadowFactor must keep -0.28 backface cutoff'
+  );
 
   sys.dispose();
 });

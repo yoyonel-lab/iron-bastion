@@ -280,7 +280,7 @@ export async function openSession(
   }
 
   const close = () => cleanupChrome(chrome, userDataDir, ws, ownsUserDataDir);
-  return { ...client, close, chrome };
+  return { ...client, ws, close, chrome };
 }
 
 export async function waitForGame(evalJS) {

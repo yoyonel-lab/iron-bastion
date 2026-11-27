@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { SHARED_WATER_UNIFORMS, createWaterCollarMaterial } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
+import { PRECOMPUTED_GI_FRAG_PARS, bindGiUniforms } from './giSystem.js';
 
 /**
  * Shared runtime uniforms for 3-layer PBR Ambient Occlusion across all MeshStandardMaterials
@@ -213,6 +214,7 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
     shader.uniforms.uWaterScrollZ = SHARED_WATER_UNIFORMS.uScrollZ;
     shader.uniforms.uWetnessWeight = wetWeightUniform;
     bindStaticShadowUniforms(shader.uniforms);
+    bindGiUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -254,7 +256,8 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         varying vec3 vStaticShadowPos;
         varying vec3 vStaticShadowNorm;
         varying float vStaticShadowDist;
-        ${STATIC_SHADOW_FRAG_PARS}`
+        ${STATIC_SHADOW_FRAG_PARS}
+        ${PRECOMPUTED_GI_FRAG_PARS}`
       )
       .replace(
         '#include <metalnessmap_fragment>',
@@ -285,6 +288,17 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         #endif
         ambientOcclusion *= mix( 1.0, vVertAo, clamp( uVertAoIntensity * ${wLit}, 0.0, 1.5 ) );
         ambientOcclusion = clamp( ambientOcclusion, 0.14, 1.0 );
+        vec3 _flatIndirect = reflectedLight.indirectDiffuse;
+        vec3 _giIrrad = vec3( 0.0 );
+        if ( uGiParams.w > 0.5 && ( uGiParams.x > 0.001 || uGiDebug > 0.5 ) ) {
+          _giIrrad = evalPrecomputedGi( vStaticShadowPos, vStaticShadowNorm );
+          if ( uGiParams.x > 0.001 ) {
+            // _giIrrad stores average incoming radiance L_avg = E / pi (Ambient Cube / Three.js envMap convention),
+            // so Lambertian reflected radiance is L_o = (diffuseColor / pi) * (pi * L_avg) = _giIrrad * diffuseColor.
+            vec3 _giDiffuse = _giIrrad * material.diffuseColor * uGiParams.x;
+            reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, _giDiffuse, clamp( uGiParams.y, 0.0, 1.0 ) );
+          }
+        }
         reflectedLight.indirectDiffuse *= ambientOcclusion;
         // Micro-shadowing coupling in deep crevices (UE-style multi-bounce cavity attenuation, preserves sun highlights)
         reflectedLight.directDiffuse *= mix( 1.0, ambientOcclusion, 0.34 );
@@ -305,6 +319,8 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
           outgoingLight = vec3( ambientOcclusion );
         } else if ( uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5 ) {
           outgoingLight = evalStaticShadowDebugColor( vStaticShadowPos, _staticShadow );
+        } else if ( uGiDebug > 0.5 && uGiParams.w > 0.5 ) {
+          outgoingLight = evalGiDebugColor( vStaticShadowPos, _giIrrad, ambientOcclusion, _flatIndirect, material.diffuseColor );
         }
         #include <opaque_fragment>`
       );
@@ -357,8 +373,35 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
   return material;
 }
 
+/** Headless null-texture stub for offline bakers, ST4D labo & unit tests (SSOT). */
+export function createNullTextures() {
+  return {
+    rockMap: null,
+    rockNormalMap: null,
+    rockHeightMap: null,
+    rockOrmhMap: null,
+    armorMap: null,
+    armorNormalMap: null,
+    armorHeightMap: null,
+    armorOrmhMap: null,
+    armorRoughMap: null,
+    oceanNormalMap: null,
+    oceanFoamMap: null,
+    foliageMap: null,
+    foliageNormalMap: null,
+    foliageHeightMap: null,
+    foliageOrmhMap: null,
+    barkMap: null,
+    barkOrmhMap: null,
+    boaScaleMap: null,
+    boaScaleNormalMap: null,
+    boaScaleHeightMap: null,
+    boaScaleOrmhMap: null,
+  };
+}
+
 /** Shared architectural & industrial material palette with channel-packed ORMH AO + vertex AO. */
-export function createMaterialLibrary(textures, reliefScaleUniform) {
+export function createMaterialLibrary(textures = createNullTextures(), reliefScaleUniform = { value: 0 }) {
   const rockOrmh = textures.rockOrmhMap || textures.rockHeightMap || null;
   const armorOrmh = textures.armorOrmhMap || textures.armorHeightMap || null;
   const armorRough = textures.armorRoughMap || armorOrmh || null;

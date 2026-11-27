@@ -37,6 +37,74 @@ export function tagGpuResource(resource, { owner = 'unknown', scope = 'global', 
   return resource;
 }
 
+/** Collects `BufferGeometry -> Set<Material>` map across a Three.js hierarchy. */
+export function collectGeometryMaterialMap(root) {
+  const geoMats = new Map();
+  if (!root?.traverse) return geoMats;
+  root.traverse((obj) => {
+    const geo = obj.geometry;
+    if (!geo?.attributes || !obj.material) return;
+    let entry = geoMats.get(geo);
+    if (!entry) {
+      entry = new Set();
+      geoMats.set(geo, entry);
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      if (mats[i]) entry.add(mats[i]);
+    }
+  });
+  return geoMats;
+}
+
+/** Returns true if a Three.js material reads vertex UVs. */
+export function materialNeedsUv(mat) {
+  return Boolean(mat.map || mat.alphaMap || mat.aoMap || mat.lightMap || mat.specularMap);
+}
+
+/**
+ * Inspects unlit `MeshBasicMaterial`-only geometries for dead `normal` and unused `uv` VBOs.
+ * Shared SSOT between `stripUnusedBasicAttributes` and `vramAudit.js`.
+ */
+export function inspectBasicMaterialAttrWaste(root) {
+  const geoMats = collectGeometryMaterialMap(root);
+  const items = [];
+  for (const [geo, matSet] of geoMats.entries()) {
+    const mats = [...matSet];
+    if (mats.length === 0 || !mats.every((m) => m.isMeshBasicMaterial)) continue;
+    const dropNormal = !mats.some((m) => Boolean(m.envMap)) && Boolean(geo.attributes.normal);
+    const dropUv = !mats.some(materialNeedsUv) && Boolean(geo.attributes.uv);
+    if (!dropNormal && !dropUv) continue;
+    const normalBytes = dropNormal ? geo.attributes.normal.array?.byteLength || 0 : 0;
+    const uvBytes = dropUv ? geo.attributes.uv.array?.byteLength || 0 : 0;
+    items.push({ geo, dropNormal, dropUv, normalBytes, uvBytes });
+  }
+  return items;
+}
+
+/**
+ * Strips dead `normal` and unused `uv` VBO attributes from geometries exclusively rendered
+ * with unlit `MeshBasicMaterial` (never touches shared geometries used by lit/custom shaders).
+ */
+export function stripUnusedBasicAttributes(root) {
+  const waste = inspectBasicMaterialAttrWaste(root);
+  let strippedGeos = 0;
+  let freedBytes = 0;
+  for (let i = 0; i < waste.length; i++) {
+    const { geo, dropNormal, dropUv, normalBytes, uvBytes } = waste[i];
+    if (dropNormal) {
+      freedBytes += normalBytes;
+      geo.deleteAttribute('normal');
+    }
+    if (dropUv) {
+      freedBytes += uvBytes;
+      geo.deleteAttribute('uv');
+    }
+    strippedGeos++;
+  }
+  return { strippedGeos, freedBytes };
+}
+
 /**
  * Creates a centralized GPU Resource Manager owned by `GraphicEngine`.
  */

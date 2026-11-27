@@ -10,6 +10,8 @@ export const PRESETS = {
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
+    giMode: 2,
+    giIntensity: 1.0,
     staticShadowMode: 2,
     staticShadowStrength: 0.74,
     waterReflectionMode: 2,
@@ -30,6 +32,8 @@ export const PRESETS = {
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
+    giMode: 2,
+    giIntensity: 1.0,
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 2,
@@ -50,6 +54,8 @@ export const PRESETS = {
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
+    giMode: 1,
+    giIntensity: 1.0,
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 1,
@@ -70,6 +76,8 @@ export const PRESETS = {
     pomMode: 0,
     aoMode: 2,
     aoIntensity: 1.0,
+    giMode: 1,
+    giIntensity: 1.0,
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
@@ -90,6 +98,8 @@ export const PRESETS = {
     pomMode: 0,
     aoMode: 2,
     aoIntensity: 1.0,
+    giMode: 1,
+    giIntensity: 1.0,
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
@@ -126,6 +136,16 @@ export const defaultSettings = {
   telemetry: true,
 };
 
+function sanitizeGiSettings(settings) {
+  const rawMode = Number.parseInt(settings.giMode, 10);
+  settings.giMode = Number.isFinite(rawMode) ? Math.max(0, Math.min(2, rawMode)) : defaultSettings.giMode;
+  const rawInt = Number(settings.giIntensity);
+  settings.giIntensity = Number.isFinite(rawInt)
+    ? Math.max(0, Math.min(2.0, rawInt))
+    : defaultSettings.giIntensity;
+  return settings;
+}
+
 export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
@@ -133,7 +153,7 @@ export function loadSettings(win = globalThis.window) {
     if (saved) settings = { ...defaultSettings, ...JSON.parse(saved) };
     else if (isCoarsePointer(win)) settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
   } catch (_) {}
-  return settings;
+  return sanitizeGiSettings(settings);
 }
 
 /**

@@ -13,12 +13,22 @@
  * Usage:
  *   node scripts/profile_boot.mjs [--adb] [--adb-only] [--warm] [--browser com.android.chrome] [--json /tmp/boot.json]
  */
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getFreePort, sleep } from './lib/cdp.mjs';
+import {
+  adb,
+  cleanupAdbTunnels,
+  closeAllStaleAndroidTabs,
+  closeStaleTabsOnPort,
+  detectAdbSerial,
+  fetchJsonTimeout,
+  fetchWithTimeout,
+  launchAndroidBrowser,
+} from './lib/adb_cdp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -408,70 +418,58 @@ async function runDesktopProfile(port, warm) {
   }
 }
 
-function detectAdbSerial() {
-  if (process.env.ADB_SERIAL) return process.env.ADB_SERIAL;
-  const out = execFileSync('adb', ['devices'], { encoding: 'utf8' });
-  for (const line of out.split('\n').slice(1)) {
-    const [s, st] = line.trim().split(/\s+/);
-    if (s && st === 'device') return s;
-  }
-  throw new Error('No ADB device connected');
-}
-
 async function runAndroidProfile(port, warm, browserPkg) {
   const serial = detectAdbSerial();
   const cdpPort = await getFreePort();
-  const pkg = browserPkg || process.env.ANDROID_BROWSER || 'com.android.chrome';
+  const socket = process.env.ANDROID_CDP_SOCKET || 'chrome_devtools_remote';
+  const pkg = browserPkg || process.env.ANDROID_BROWSER || 'com.brave.browser';
   const url = `http://127.0.0.1:${port}/index.html?bootprof=1`;
+  let targetId = null;
+  let ws = null;
   try {
-    execFileSync('adb', ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
-    execFileSync('adb', ['-s', serial, 'forward', `tcp:${cdpPort}`, 'localabstract:chrome_devtools_remote']);
-    execFileSync('adb', [
-      '-s',
-      serial,
-      'shell',
-      'am',
-      'start',
-      '-W',
-      '-a',
-      'android.intent.action.VIEW',
-      '-d',
-      `'${url}'`,
-      pkg,
-    ]);
+    await closeAllStaleAndroidTabs(serial, { preferredSocket: socket });
+    adb(serial, ['reverse', `tcp:${port}`, `tcp:${port}`]);
+    adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${socket}`]);
+    launchAndroidBrowser(serial, pkg, url);
 
     let target = null;
     for (let i = 0; i < 40; i++) {
       await sleep(250);
       try {
-        const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
-        target = pages.find((p) => p.url?.includes('bootprof=1'));
+        const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
+        target = pages.find((p) => p.type === 'page' && p.url?.includes('bootprof=1'));
         if (target) break;
-      } catch {}
+      } catch {
+        // retry
+      }
     }
     if (!target) throw new Error(`Android tab not found for ${pkg} (unlock screen or check DevTools)`);
+    targetId = target.id;
 
     const wsUrl = target.webSocketDebuggerUrl.replace(/127\.0\.0\.1:\d+/, `127.0.0.1:${cdpPort}`);
-    const { ws, call, evalJS } = await openCdpWs(wsUrl);
-    const rep = await runProfileFlow({
-      call,
-      evalJS,
+    const conn = await openCdpWs(wsUrl);
+    ws = conn.ws;
+    return await runProfileFlow({
+      call: conn.call,
+      evalJS: conn.evalJS,
       target: `android-adb (${pkg})`,
       warm,
       url,
       isReload: true,
       sampleIntervalUs: 500,
     });
-    ws.close();
-    await fetch(`http://127.0.0.1:${cdpPort}/json/close/${target.id}`).catch(() => {});
-    return rep;
   } finally {
     try {
-      execFileSync('adb', ['-s', serial, 'reverse', '--remove', `tcp:${port}`]);
-    } catch {}
-    try {
-      execFileSync('adb', ['-s', serial, 'forward', '--remove', `tcp:${cdpPort}`]);
-    } catch {}
+      ws?.close();
+    } catch {
+      // ignore
+    }
+    if (targetId) {
+      await fetchWithTimeout(`http://127.0.0.1:${cdpPort}/json/close/${targetId}`, 2500).catch(() => {});
+    }
+    await closeStaleTabsOnPort(cdpPort, ['bootprof=1']);
+    await closeAllStaleAndroidTabs(serial, { extraPatterns: ['bootprof=1'], preferredSocket: socket });
+    cleanupAdbTunnels(serial, { forwardPorts: [cdpPort], reversePorts: [port] });
   }
 }
 

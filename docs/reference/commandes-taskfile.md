@@ -13,6 +13,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`) |
 | `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`) |
 | `task play:shadow-debug` | Ouvrir le Shadow Inspector in-game `F6` (`?shadowInspector=1&noattract=1`, horloge, 3e caméra, frustums, Depth PiP & Micro-Patchs fullscreen) |
+| `task play:gi` | Lancer le jeu directement en vue Debug GI Irradiance RGB (`?giDebug=1`) |
+| `task play:gi-debug` | Ouvrir l'Inspecteur GI in-game `F7` (`?giInspector=1&noattract=1`, sondes 3D, `ΔE` BVH live, vues debug `uGiSliceLut`) |
 | `task play:reveal` | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`) |
 | `task bgm` | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`) |
 | `task serve` | Démarrer le serveur HTTP local sans ouvrir le navigateur (`HOST`, `PORT`) |
@@ -53,6 +55,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task probe:roll` | Sonde formelle WebGL2 (`serve.sh` ISO) : inclinaison ailes (`A`/`E`), rétrécissement OBB, double-tap Barrel Roll, motion-vortex + réfraction screen-space & déviation tir |
 | `task probe:shadows` | Sonde formelle WebGL2 (`serve.sh` ISO) : ombres statiques périodiques `355 m`, boss low-poly `1` DC & Poisson stratifié IGN (captures `Off / On / Debug`) |
 | `task probe:shadow-inspector` | Sonde formelle WebGL2 (`serve.sh` ISO) : Shadow Inspector `F6`, transitions S1/S2/S3 Boss Entry, Micro-Patchs fullscreen (`Projeté / Micro-Patchs / Patchs + Sol`, `1×` 0-clip), `Light Eye`, bench GPU & audit anti-leak 20 cycles |
+| `task probe:gi` | Sonde formelle WebGL2 (`serve.sh` ISO) : GI curviligne `uGiSliceLut` (`Off / 1B / 2B`, `SSIM`/`FLIP`/`ΔE`, vues debug, Inspecteur `F7`, anti-leak) + captures PNG S1–S3 |
 | `task audit:vram` | Audit formel GPU/VRAM WebGL2 (`serve.sh` ISO) : inventaire RenderTargets/Textures/Géométries/Shaders par preset (`MOBILE..ULTRA`), détection anti-patterns (`0` gaspillage, `0` doublon GLSL, `0` unkeyed, `0` leak `F6`) |
 | `task audit:gpu` | Alias gouvernance complète GPU (`audit:vram` : budgets SSOT `gpuBudgets.js`, shaders compilés, contrats passes, `byOwner`, anti-leak `F6`) |
 | `task qa` | Chaîne `format:check` + `lint` + `cve` + `test:unit` |
@@ -70,17 +73,24 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task perf:shadow-cache` | Benchmark microarchitectural localité cache texture L1/L2/DRAM GPU (`Poisson Rad`, `IGN`, `D16/D24`) sur Workstation Vulkan |
 | `task perf:shadow-cache:adb` | Même benchmark localité cache texture GPU sur smartphone Android connecté via ADB (`--serial`, `--browser`, `--presets`) |
 | `task perf:water-reflections` | Benchmark Vulkan Desktop A/B des réflexions eau (`Off` vs `On`) sur coupes replay 100 % (`MOBILE/BALANCED/HIGH/ULTRA`) |
+| `task perf:gi` | Benchmark Vulkan Desktop A/B de la GI curviligne `uGiSliceLut` (`GI Off` vs `1-Bounce` vs `2-Bounce`, coupes replay S1–S3, `HIGH`/`MOBILE`, GPU timer) |
+| `task perf:gi:adb` | Benchmark Android ADB (Redmi Mali-G610 TBDR) A/B de la GI curviligne `uGiSliceLut` (`GI Off` vs `1-Bounce` vs `2-Bounce`, FPS, VSync-free `gl.finish()`, bake ARM & thermique) |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
 | `task perf:boot` | Profiler le démarrage complet, les ~75 premières frames (Wave 2), le clic `#btn-play`, CPU V8, IO & VRAM (`--warm`, `--adb`, `--browser`) |
 | `task perf:boot:adb` | Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB |
 | `task perf:adb` | Profiler en direct sur Android connecté via ADB (`--browser`, `--socket` optionnels) |
 | `task perf:matrix` | Matrice complète Android + archivage SQLite + export docs anonymisé |
+| `task perf:matrix:desktop` | Matrice complète Workstation Vulkan local (`5` presets × `6` stages) + archivage SQLite + export docs |
 | `task perf:archive` | Archiver un `RUN_DIR` existant dans `benchmarks/` et exporter vers `docs/` |
 | `task perf:db:rebuild` | Reconstruire `benchmarks/benchmarks.sqlite` et `benchmarks-history.json` |
 | `task perf:db:status` | Afficher le résumé SQLite des campagnes archivées |
 | `task st4d:extract` | Extraire le manifeste dynamique ST4D (`docs/data/st4d.constants.json`) depuis `src/` |
 | `task st4d:replay` | Exécuter la ré-simulation headless 3 secteurs (`docs/public/data/st4d.telemetry.json`) |
 | `task st4d:sync` | Régénérer manifeste et télémétrie ST4D (`st4d:extract` + `st4d:replay`) |
+| `task gi:bench:placement` | Évaluer et optimiser en headless le placement des sondes GI dans $\Omega$ (`C0 → C8_ZERO_BLOCK`, scores `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$ sur S1/S2/S3 ; `-- --json` pour export JSON) |
+| `task gi:bench:bvh` | Auditer les pénétrations sous-pièces fines et exécuter le baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT + 1/2 rebonds ; `-- --json` pour export JSON) |
+| `task gi:bake` | Pré-baker offline le binaire GI `IBGI` v1 (`assets/gi/sectors.gi.bin`, `186.3 KiB`, S1/S2/S3 1B+2B + `uGiSliceLut` + ancres canoniques) pour un coût CPU runtime de `0 ms` |
+| `task gi:bake:check` | Vérifier en CI la fraîcheur et parité hash SSOT de `assets/gi/sectors.gi.bin` (0 dérive géométrie) |
 
 ## Versioning, Déploiement & Bundles IA
 

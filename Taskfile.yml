@@ -62,6 +62,16 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shadowInspector=1&noattract=1"
 
+  play:gi:
+    desc: Lancer le jeu avec la vue debug GI Irradiance RGB (?giDebug=1)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?giDebug=1"
+
+  play:gi-debug:
+    desc: Lancer le jeu avec l'Inspecteur GI F7 (probes 3D, ΔE BVH live, vues debug uGiSliceLut)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?giInspector=1&noattract=1"
+
   play:reveal:
     desc: Inspecter les intros Boss ingame en boucle avec slow-mo et comparateur Legacy/Ingress (LEVEL=1|2|3)
     vars:
@@ -263,6 +273,21 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_shadow_inspector.mjs {{.CLI_ARGS}}
 
+  probe:gi:
+    desc: Sonde formelle WebGL2 sur la GI curviligne uGiSliceLut (Off/1B/2B, SSIM/FLIP/ΔE, Debug, Inspecteur F7, anti-leak) + captures PNG
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_gi.mjs {{.CLI_ARGS}}
+
+  perf:gi:
+    desc: Benchmark Vulkan Desktop A/B de la GI curviligne uGiSliceLut (Off vs 1-Bounce vs 2-Bounce sur coupes replay S1/S2/S3)
+    cmds:
+      - node ./scripts/bench_gi_gpu.mjs {{.CLI_ARGS}}
+
+  perf:gi:adb:
+    desc: Benchmark Mali-G610 Android ADB A/B de la GI curviligne uGiSliceLut (Off vs 1-Bounce vs 2-Bounce, FPS + VSync-free gl.finish() + bake ARM)
+    cmds:
+      - node ./scripts/bench_gi_gpu.mjs --adb {{.CLI_ARGS}}
+
   audit:vram:
     desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, Shaders, Passes, 0 gaspillage, 0 leak F6) par preset
     cmds:
@@ -310,6 +335,17 @@ tasks:
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-v1-latest"}}'
     cmds:
       - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --port "{{.PORT}}" --out-dir "{{.MATRIX_OUT}}"
+      - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
+      - node ./scripts/sanitize_docs.mjs --fix
+
+  perf:matrix:desktop:
+    desc: Exécuter la matrice complète (5 presets x 6 stages) sur Workstation Vulkan local, archiver (SQLite + .gz) et exporter vers docs/
+    vars:
+      SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
+      MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-desktop-v1-latest"}}'
+      STAGE_MS: '{{.STAGE_MS | default "5000"}}'
+    cmds:
+      - node ./scripts/perf_desktop_matrix.mjs --stage-ms "{{.STAGE_MS}}" --out-dir "{{.MATRIX_OUT}}" {{.CLI_ARGS}}
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
       - node ./scripts/sanitize_docs.mjs --fix
 
@@ -525,6 +561,26 @@ tasks:
     cmds:
       - task: st4d:extract
       - task: st4d:replay
+
+  gi:bench:placement:
+    desc: Évaluer et optimiser le placement des sondes GI 5x4x32 dans Ω (SMAPE YCoCg, LeakP, Backface, Pop95)
+    cmds:
+      - node ./scripts/bench_gi_placement.mjs {{.CLI_ARGS}}
+
+  gi:bench:bvh:
+    desc: Auditer les pénétrations sous-pièces fines & baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT)
+    cmds:
+      - node ./scripts/bench_gi_bvh.mjs {{.CLI_ARGS}}
+
+  gi:bake:
+    desc: Pré-baker offline le binaire GI IBGI v1 (S1/S2/S3 1B+2B + uGiSliceLut + ancres) vers assets/gi/sectors.gi.bin
+    cmds:
+      - node ./scripts/bake_gi_assets.mjs {{.CLI_ARGS}}
+
+  gi:bake:check:
+    desc: Vérifier en CI la fraîcheur et parité hash SSOT de assets/gi/sectors.gi.bin (0 dérive géométrie)
+    cmds:
+      - node ./scripts/bake_gi_assets.mjs --check
 
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix

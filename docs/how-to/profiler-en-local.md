@@ -85,6 +85,8 @@ Paramètres URL disponibles en direct après `task play` :
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).
+- `?giDebug=1` : affiche directement l'irradiance RGB de la Global Illumination curviligne `uGiSliceLut` (**`task play:gi`**, ou commutable en jeu dans **`F3`** *GI Debug View*).
+- `?giInspector=1&noattract=1` : ouvre directement le **GI Inspector (`F7`)** (**`task play:gi-debug`**) avec overlay 3D `640` sondes `5×4×32`, feuilles BVH wireframe, émetteurs HDR, bascule `Off / 1-Bounce / 2-Bounce`, 5 vues debug shader et mesure live `ΔE` contre vérité terrain BVH.
 - `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
 - `?waterReflDebug=1` : affiche le buffer brut des réflexions eau planaires (**`task play:water-reflections`**, commutable via **`F3`** *Water Debug*).
 - `?waterPenDebug=1` : affiche la vue debug pénétration eau & rides analytiques sur grille `4 m` anti-aliasée analytiquement (**`task play:water-penetration`**, commutable via **`F3`** *Water Debug*).
@@ -93,8 +95,17 @@ Paramètres URL disponibles en direct après `task play` :
 ### Sondes visuelles, audit VRAM & contrôles formels WebGL2 (`probe:*`, `audit:vram`)
 
 ```sh
-# Audit & Verrou GPU/VRAM par preset (MOBILE..ULTRA : RenderTargets, Textures, Géométries, 0 gaspillage, 0 leak F6)
-task audit:vram
+# Audit & Verrou GPU/VRAM par preset (MOBILE..ULTRA) + sweep 6 stages (S1–S3 + 3 Boss, shaders, 0 VBO mort, 0 leak F6)
+task audit:gpu
+
+# Matrice complète Workstation Vulkan local (5 presets × 6 cuts humains -> benchmarks/ + dashboard VitePress)
+task perf:matrix:desktop
+
+# Sonde Global Illumination curviligne uGiSliceLut (Off/1B/2B, SSIM/FLIP/ΔE, Debug, Inspecteur F7, anti-leak)
+task probe:gi
+task gi:bake:check
+task perf:gi
+task perf:gi:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
 
 # Sonde Ambient Occlusion (Off / Full / Debug sur S1–S3 + 3 Boss, stats bake & Contact AO)
 task probe:ao
@@ -115,8 +126,10 @@ task probe:shadow-inspector
 task perf:shadow-cache
 task perf:shadow-cache:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
 
-# Lancer le jeu directement en vues debug (Shadow Inspector F6, AO, Réflexions / Pénétration Eau)
+# Lancer le jeu directement en vues debug (Shadow Inspector F6, GI Inspector F7, GI Debug, AO, Réflexions / Pénétration Eau)
 task play:shadow-debug
+task play:gi-debug
+task play:gi
 task play:ao
 task play:water-reflections
 task play:water-penetration

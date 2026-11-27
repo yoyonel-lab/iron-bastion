@@ -66,7 +66,7 @@ export default withMermaid(
           items: [
             { text: 'Commandes Taskfile (source unique)', link: '/reference/commandes-taskfile' },
             { text: 'Presets, Pools & Modèles', link: '/reference/presets-et-telemetrie' },
-            { text: 'Benchmarks Mobiles Live', link: '/reference/benchmarks-mobiles' },
+            { text: 'Benchmarks Multi-Plateformes', link: '/reference/benchmarks-mobiles' },
           ],
         },
         {
@@ -83,6 +83,7 @@ export default withMermaid(
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
             { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },
             { text: 'Cartographie ST4D (Ω)', link: '/explanation/cartographie-spatiotemporelle' },
+            { text: 'Placement Sondes GI (Ω & Métriques)', link: '/explanation/placement-sondes-gi-omega' },
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
             { text: 'Machine à États (FSM SSOT)', link: '/explanation/machine-a-etats-fsm' },
             { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
