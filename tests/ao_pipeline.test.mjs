@@ -24,7 +24,7 @@ import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
-import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
+import { createCanyonBridge, spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';
@@ -354,4 +354,100 @@ test('L3 contactAo: projects altitude-attenuated blobs for Arwing and enemies (0
   contactAo.update({ arwing, arenas, state, shadowsEnabled: false });
   assert.equal(contactAo.mesh.visible, false);
   assert.equal(contactAo.getStats().activeCount, 0);
+});
+
+function measureDeckUvQuality(deckGeo) {
+  const pos = deckGeo.attributes.position;
+  const uv = deckGeo.attributes.uv;
+  const idx = deckGeo.index;
+  const triCount = idx ? idx.count / 3 : pos.count / 3;
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  let degenerateUvTris = 0;
+  let maxAnisotropy = 0;
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx ? idx.getX(t * 3) : t * 3;
+    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i1);
+    c.fromBufferAttribute(pos, i2);
+    e1.subVectors(b, a);
+    e2.subVectors(c, a);
+    if (e1.clone().cross(e2).length() * 0.5 < 1e-5) continue;
+
+    const du1 = uv.getX(i1) - uv.getX(i0);
+    const dv1 = uv.getY(i1) - uv.getY(i0);
+    const du2 = uv.getX(i2) - uv.getX(i0);
+    const dv2 = uv.getY(i2) - uv.getY(i0);
+    if (Math.abs(du1 * dv2 - du2 * dv1) * 0.5 < 1e-7) {
+      degenerateUvTris++;
+      continue;
+    }
+    const uvl1 = Math.hypot(du1, dv1);
+    const uvl2 = Math.hypot(du2, dv2);
+    const s1 = e1.length() / Math.max(1e-6, uvl1);
+    const s2 = e2.length() / Math.max(1e-6, uvl2);
+    maxAnisotropy = Math.max(maxAnisotropy, Math.max(s1, s2) / Math.max(1e-6, Math.min(s1, s2)));
+  }
+  return { degenerateUvTris, maxAnisotropy };
+}
+
+function measureBridgeUndersidePierAo(deckGeo, pierSpanX) {
+  const pos = deckGeo.attributes.position;
+  const norm = deckGeo.attributes.normal;
+  const occ = deckGeo.attributes.aAoOcc;
+  let nearPierSum = 0;
+  let nearPierN = 0;
+  let midSpanSum = 0;
+  let midSpanN = 0;
+  for (let i = 0; i < pos.count; i++) {
+    if (norm.getY(i) >= -0.5) continue;
+    const x = pos.getX(i);
+    const o = occ.getX(i);
+    if (Math.abs(Math.abs(x) - pierSpanX) < 3.0) {
+      nearPierSum += o;
+      nearPierN++;
+    } else if (Math.abs(x) < 5.0) {
+      midSpanSum += o;
+      midSpanN++;
+    }
+  }
+  return {
+    nearPierN,
+    midSpanN,
+    nearPierAvg: nearPierN > 0 ? nearPierSum / nearPierN : 0,
+    midSpanAvg: midSpanN > 0 ? midSpanSum / midSpanN : 0,
+  };
+}
+
+test('S2 Canyon Bridge deck has isotropic non-degenerate UVs (no stretched AO seam band) and pier-junction vertex AO', () => {
+  const textures = buildTextures();
+  const mats = createMaterialLibrary(textures, { value: 0.016 });
+  const bridge = createCanyonBridge(mats);
+  const deckGeo = bridge.userData.lod0Root.children[0].geometry;
+
+  const { degenerateUvTris, maxAnisotropy } = measureDeckUvQuality(deckGeo);
+  assert.equal(degenerateUvTris, 0, `bridge deck must have 0 degenerate UV triangles (got ${degenerateUvTris})`);
+  assert.ok(
+    maxAnisotropy <= 1.5,
+    `bridge deck UV anisotropy must be <= 1.5 to prevent stretched armor AO bands (got ${maxAnisotropy.toFixed(2)})`
+  );
+
+  const { nearPierN, midSpanN, nearPierAvg, midSpanAvg } = measureBridgeUndersidePierAo(
+    deckGeo,
+    bridge.userData.pierSpanX
+  );
+  assert.ok(
+    nearPierN > 0 && midSpanN > 0,
+    `expected underside verts near piers (${nearPierN}) and midspan (${midSpanN})`
+  );
+  assert.ok(
+    nearPierAvg > midSpanAvg + 0.04,
+    `pier junction AO (${nearPierAvg.toFixed(3)}) must exceed open midspan (${midSpanAvg.toFixed(3)})`
+  );
 });
