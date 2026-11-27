@@ -551,11 +551,35 @@ test('giInspector + giInspectorPanel: lazy BVH extraction, overlay modes, half-f
   giSync.syncSettings({ giMode: 0, giQuality: 2, giIntensity: 1.0 });
   assert.deepEqual(modeLog, ['debug', 'vertex', 'frag', 'off']);
   giSync.dispose();
+
+  // Regression lock: setting giIntensity=0 or giMode=0 must keep uGiScrollZ phase-locked
+  // so F7 3D probes, BVH overlay, and Arwing ΔE never jump to Phase ΔZ=0.
+  const giPhase = createPrecomputedGiSystem({
+    settings: { giMode: 2, giQuality: 2, giIntensity: 1.0 },
+    prebakedBuffer: readPrebakedDiskBuffer(),
+  });
+  const shiftedSlot = {
+    kind: 'oilrig',
+    baseX: 40,
+    currPos: { x: 40, y: 0, z: -80 },
+    prevPos: { x: 40, y: 0, z: -80 },
+  };
+  giPhase.registerSector({ level: 1, sceneryList: [shiftedSlot], floorY: 0 });
+  giPhase.update({ state: { level: 1, plateauY: 0 }, alpha: 1.0 });
+  const phaseAtFull = SHARED_GI_UNIFORMS.uGiScrollZ.value;
+  assert.ok(Math.abs(phaseAtFull) > 0.5, `Expected non-zero phase ΔZ, got ${phaseAtFull}`);
+  giPhase.syncSettings({ giMode: 2, giQuality: 2, giIntensity: 0.0 });
+  giPhase.update({ state: { level: 1, plateauY: 0 }, alpha: 1.0 });
+  assert.equal(SHARED_GI_UNIFORMS.uGiScrollZ.value, phaseAtFull);
+  giPhase.syncSettings({ giMode: 0, giQuality: 2, giIntensity: 1.0 });
+  giPhase.update({ state: { level: 1, plateauY: 0 }, alpha: 1.0 });
+  assert.equal(SHARED_GI_UNIFORMS.uGiScrollZ.value, phaseAtFull);
+  giPhase.dispose();
 });
 
 test('debugApi, loop & settingsPanel GI wiring coverage', async () => {
   createDomMock();
-  let giDebugVal = 0;
+  let giOpened = 0;
   let giSynced = 0;
   const settings = { ...defaultSettings };
   const panel = initSettingsAndProfiler({
@@ -566,13 +590,12 @@ test('debugApi, loop & settingsPanel GI wiring coverage', async () => {
     syncPrecomputedGi: () => {
       giSynced++;
     },
-    setGiDebug: (m) => {
-      giDebugVal = m;
-    },
-    getGiDebug: () => giDebugVal,
     sound: { applyVolumes: () => {} },
     postfx: { getBloomPass: () => null, getCinematicPass: () => null, resizeRenderer: () => {} },
   });
+  panel.toggleGiInspector = () => {
+    giOpened++;
+  };
   document.getElementById('set-gi-mode').dispatchEvent({ type: 'change', target: { value: '1' } });
   document.getElementById('set-gi-quality').dispatchEvent({ type: 'change', target: { value: '1' } });
   assert.equal(document.getElementById('val-gi-quality').textContent, 'Vertex');
@@ -580,13 +603,15 @@ test('debugApi, loop & settingsPanel GI wiring coverage', async () => {
   assert.equal(document.getElementById('val-gi-quality').textContent, 'Fragment');
   document.getElementById('set-gi-quality').dispatchEvent({ type: 'change', target: { value: '1' } });
   document.getElementById('set-gi-int').dispatchEvent({ type: 'input', target: { value: '1.25' } });
-  document.getElementById('set-gi-debug').dispatchEvent({ type: 'change', target: { value: '3' } });
+  document.getElementById('btn-dbg-gi').dispatchEvent({ type: 'click' });
   assert.equal(settings.giMode, 1);
   assert.equal(settings.giQuality, 1);
   assert.equal(settings.giIntensity, 1.25);
-  assert.equal(giDebugVal, 3);
+  assert.equal(giOpened, 1);
   assert.ok(giSynced >= 2);
   panel.toggleSettings(false);
+
+  let giDebugVal = 0;
 
   let giUpdates = 0;
   const mockGi = {

@@ -498,19 +498,20 @@ export function createPrecomputedGiSystem({
     if (!state) return;
     const lvl = state.level || 1;
     SHARED_GI_UNIFORMS.uGiParams.value.z = state.plateauY || 0;
+    const entry = prebakedSectors.get(lvl);
+    const reg = registeredSectors.get(lvl);
     if (!loaded || !isGiSamplingNeeded()) {
       if (SHARED_GI_UNIFORMS.uGiParams.value.w > 0.5) applyUniformsForActive(null);
       activeLevel = lvl;
       activeBounces = 0;
-      SHARED_GI_UNIFORMS.uGiScrollZ.value = 0.0;
+      // Keep corridor phase lock live even at intensity=0 / mode=Off so F7 3D probes, BVH & ΔE never jump to ΔZ=0.
+      SHARED_GI_UNIFORMS.uGiScrollZ.value = loaded ? computeGiAnchorDeltaZ(reg, entry, alpha) : 0.0;
       return;
     }
     const bounces = mode >= 2 ? 2 : 1;
     if (activeLevel !== lvl || activeBounces !== bounces || SHARED_GI_UNIFORMS.uGiParams.value.w < 0.5) {
       activateSector(lvl);
     }
-    const entry = prebakedSectors.get(lvl);
-    const reg = registeredSectors.get(lvl);
     SHARED_GI_UNIFORMS.uGiScrollZ.value = computeGiAnchorDeltaZ(reg, entry, alpha);
   }
 

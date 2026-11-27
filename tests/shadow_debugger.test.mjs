@@ -709,6 +709,25 @@ test('shadowInspectorPanel creates DOM lazily, wires controls/keys, renders tele
   panel.dispose();
   assert.equal(panel.isOpen(), false);
   assert.equal(dbgEnabled, false);
+
+  // Fallback branches when staticShadows / participation report are absent
+  const minimalPanel = createShadowInspectorPanel({
+    debugClock: clock,
+    shadowDebugger: {
+      setEnabled() {},
+      setOptions() {},
+      getOptions: () => ({}),
+      getStats: () => ({}),
+      getState: () => ({}),
+    },
+    staticShadows: null,
+    renderer: null,
+    doc: mockDoc,
+    win: mockWin,
+  });
+  minimalPanel.setOpen(true);
+  minimalPanel.renderTelemetry();
+  minimalPanel.dispose();
 });
 
 test('Space key with F6 Shadow Inspector open toggles Play/Pause and never triggers sim.skipTransition in BOSS_APPROACH', () => {

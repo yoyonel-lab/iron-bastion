@@ -495,7 +495,7 @@
           <div class="ctrl-item">
             <span>Photo Orbit Mode</span><span class="kbd">P (ARROWS / +/- / TAB / H / R)</span>
           </div>
-          <div class="ctrl-item"><span>Menu / Panels</span><span class="kbd">1-6,ENTER / F2,F3,ESC</span></div>
+          <div class="ctrl-item"><span>Menu / Panels</span><span class="kbd">1-6,ENTER / F2-F7,ESC</span></div>
           <div class="ctrl-item">
             <span>Gamepad</span><span class="kbd">Stick &middot; A B X &middot; LB RB LT RT &middot; Start</span>
           </div>
@@ -621,13 +621,6 @@
         <input id="set-ao-int" type="range" min="0" max="1.50" step="0.05" value="1.00" tabindex="-1" />
       </div>
       <div class="set-row">
-        <div class="set-lbl"><span>AO Debug View</span><span id="val-ao-debug">Off</span></div>
-        <select id="set-ao-debug" tabindex="-1">
-          <option value="0" selected>Off (PBR Final)</option>
-          <option value="1">AO Buffer (Grayscale)</option>
-        </select>
-      </div>
-      <div class="set-row">
         <div class="set-lbl"><span>Global Illumination</span><span id="val-gi-mode">2-Bounce</span></div>
         <select id="set-gi-mode" tabindex="-1">
           <option value="0">Off (Flat Hemi)</option>
@@ -647,16 +640,6 @@
         <input id="set-gi-int" type="range" min="0" max="2.00" step="0.05" value="1.00" tabindex="-1" />
       </div>
       <div class="set-row">
-        <div class="set-lbl"><span>GI Debug View</span><span id="val-gi-debug">Off</span></div>
-        <select id="set-gi-debug" tabindex="-1">
-          <option value="0" selected>Off (PBR Final)</option>
-          <option value="1">GI Irradiance (RGB)</option>
-          <option value="2">GI x AO</option>
-          <option value="3">Curvilinear Slice Grid</option>
-          <option value="4">GI vs Flat Hemi Delta</option>
-        </select>
-      </div>
-      <div class="set-row">
         <div class="set-lbl"><span>Static Shadows</span><span id="val-shadow-mode">High</span></div>
         <select id="set-shadow-mode" tabindex="-1">
           <option value="0">Off</option>
@@ -669,26 +652,11 @@
         <input id="set-shadow-str" type="range" min="0" max="1.00" step="0.05" value="0.72" tabindex="-1" />
       </div>
       <div class="set-row">
-        <div class="set-lbl"><span>Shadow Debug View</span><span id="val-shadow-debug">Off</span></div>
-        <select id="set-shadow-debug" tabindex="-1">
-          <option value="0" selected>Off (PBR Final)</option>
-          <option value="1">Shadow Mask (Grayscale)</option>
-        </select>
-      </div>
-      <div class="set-row">
         <div class="set-lbl"><span>Water Reflections</span><span id="val-water-refl">Planar Full</span></div>
         <select id="set-water-refl" tabindex="-1">
           <option value="0">Off (IBL + SSS)</option>
           <option value="1">Planar 1/2-Rate (Balanced)</option>
           <option value="2" selected>Planar Full (High / Ultra)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Water Debug View</span><span id="val-water-debug">Off</span></div>
-        <select id="set-water-debug" tabindex="-1">
-          <option value="0" selected>Off (PBR Final)</option>
-          <option value="1">Planar Reflection Buffer</option>
-          <option value="2">Penetration &amp; Ripples</option>
         </select>
       </div>
       <div class="set-sec">Post-Processing &amp; Color</div>
@@ -817,6 +785,51 @@
         <select id="set-telemetry" tabindex="-1">
           <option value="true" selected>On (FPS &amp; GPU only, no cookies)</option>
           <option value="false">Off</option>
+        </select>
+      </div>
+      <div class="set-sec">Developer &amp; Debug Inspectors</div>
+      <div class="preset-grid">
+        <button
+          id="btn-dbg-profiler"
+          class="set-copy-btn"
+          type="button"
+          tabindex="-1"
+          title="Hardware Profiler (F2)"
+        >
+          F2 Perf
+        </button>
+        <button id="btn-dbg-st4d" class="set-copy-btn" type="button" tabindex="-1" title="ST4D 3D Debug (F4)">
+          F4 ST4D
+        </button>
+        <button id="btn-dbg-analysis" class="set-copy-btn" type="button" tabindex="-1" title="Pilot Pipeline (F5)">
+          F5 Pilot
+        </button>
+        <button
+          id="btn-dbg-shadows"
+          class="set-copy-btn"
+          type="button"
+          tabindex="-1"
+          title="Shadow Inspector (F6)"
+        >
+          F6 Shad
+        </button>
+        <button id="btn-dbg-gi" class="set-copy-btn" type="button" tabindex="-1" title="GI Inspector (F7)">
+          F7 GI
+        </button>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>AO Debug View</span><span id="val-ao-debug">Off</span></div>
+        <select id="set-ao-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">AO Buffer (Grayscale)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Water Debug View</span><span id="val-water-debug">Off</span></div>
+        <select id="set-water-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">Planar Reflection Buffer</option>
+          <option value="2">Penetration &amp; Ripples</option>
         </select>
       </div>
       <div class="set-sec">Build &amp; Version</div>

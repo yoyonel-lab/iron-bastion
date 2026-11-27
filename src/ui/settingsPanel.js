@@ -31,7 +31,7 @@ function syncPrivacyUi(settings) {
   if (elTelVal) elTelVal.textContent = telOn ? 'On' : 'Off';
 }
 
-function syncGiUi(settings, getGiDebug) {
+function syncGiUi(settings) {
   const giModeEl = document.getElementById('set-gi-mode');
   if (giModeEl) {
     const giLabels = ['Off', '1-Bounce', '2-Bounce'];
@@ -49,13 +49,6 @@ function syncGiUi(settings, getGiDebug) {
     giIntEl.value = settings.giIntensity ?? 1.0;
     document.getElementById('val-gi-int').textContent = Number(settings.giIntensity ?? 1.0).toFixed(2);
   }
-  const giDbgEl = document.getElementById('set-gi-debug');
-  if (giDbgEl) {
-    const gdLabels = ['Off', 'Irradiance', 'GI × AO', 'Slice Grid', 'Δ vs Hemi'];
-    const gdVal = Number(getGiDebug()) || 0;
-    giDbgEl.value = String(gdVal);
-    document.getElementById('val-gi-debug').textContent = gdLabels[gdVal] || 'Off';
-  }
 }
 
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
@@ -69,11 +62,7 @@ export function initSettingsAndProfiler({
   setAoDebug = null,
   getAoDebug = () => false,
   syncPrecomputedGi = null,
-  setGiDebug = null,
-  getGiDebug = () => 0,
   syncStaticShadows = null,
-  setShadowDebug = null,
-  getShadowDebug = () => false,
   syncWaterReflections = null,
   setWaterDebug = null,
   getWaterDebug = () => 0,
@@ -122,15 +111,12 @@ export function initSettingsAndProfiler({
     const aoDebugOn = Boolean(getAoDebug());
     document.getElementById('set-ao-debug').value = aoDebugOn ? '1' : '0';
     document.getElementById('val-ao-debug').textContent = aoDebugOn ? 'Debug' : 'Off';
-    syncGiUi(settings, getGiDebug);
+    syncGiUi(settings);
     const shLabels = ['Off', 'Fast', 'High'];
     document.getElementById('set-shadow-mode').value = String(settings.staticShadowMode);
     document.getElementById('val-shadow-mode').textContent = shLabels[settings.staticShadowMode] || 'High';
     document.getElementById('set-shadow-str').value = settings.staticShadowStrength;
     document.getElementById('val-shadow-str').textContent = Number(settings.staticShadowStrength).toFixed(2);
-    const shDebugOn = Boolean(getShadowDebug());
-    document.getElementById('set-shadow-debug').value = shDebugOn ? '1' : '0';
-    document.getElementById('val-shadow-debug').textContent = shDebugOn ? 'Debug' : 'Off';
     const wrLabels = ['Off', 'Planar 1/2', 'Planar Full'];
     document.getElementById('set-water-refl').value = String(settings.waterReflectionMode);
     document.getElementById('val-water-refl').textContent =
@@ -304,21 +290,8 @@ export function initSettingsAndProfiler({
   bindSelect('set-gi-mode', 'giMode', true, false);
   bindSelect('set-gi-quality', 'giQuality', true, false);
   bindSlider('set-gi-int', 'giIntensity', false);
-  const elGiDebug = document.getElementById('set-gi-debug');
-  if (elGiDebug) {
-    elGiDebug.addEventListener('change', (e) => {
-      setGiDebug?.(parseInt(e.target.value, 10) || 0);
-      syncSettingsUI();
-      blurActiveControl();
-    });
-  }
   bindSelect('set-shadow-mode', 'staticShadowMode', true, false);
   bindSlider('set-shadow-str', 'staticShadowStrength', false);
-  document.getElementById('set-shadow-debug').addEventListener('change', (e) => {
-    setShadowDebug?.(e.target.value === '1');
-    syncSettingsUI();
-    blurActiveControl();
-  });
   bindSelect('set-water-refl', 'waterReflectionMode', true, false);
   const elWaterDebug = document.getElementById('set-water-debug');
   if (elWaterDebug) {
@@ -354,11 +327,26 @@ export function initSettingsAndProfiler({
 
   syncSettingsUI();
 
-  return {
+  const api = {
     toggleProfiler,
     toggleSettings,
     applySettingsToEngine,
     isProfilerOpen: () => profilerOpen,
     isSettingsOpen: () => settingsOpen,
   };
+
+  const bindInspectorBtn = (id, fn, closeSettings = false) => {
+    document.getElementById(id)?.addEventListener('click', () => {
+      if (closeSettings) toggleSettings(false);
+      fn();
+      blurActiveControl();
+    });
+  };
+  bindInspectorBtn('btn-dbg-profiler', () => toggleProfiler());
+  bindInspectorBtn('btn-dbg-st4d', () => api.toggleSt4dDebug?.());
+  bindInspectorBtn('btn-dbg-analysis', () => api.toggleAnalysis?.());
+  bindInspectorBtn('btn-dbg-shadows', () => api.toggleShadowInspector?.(), true);
+  bindInspectorBtn('btn-dbg-gi', () => api.toggleGiInspector?.(), true);
+
+  return api;
 }
