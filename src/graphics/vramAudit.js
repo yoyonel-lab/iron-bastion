@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GPU_SHADER_BUDGET } from '../core/gpuBudgets.js';
+import { inspectBasicMaterialAttrWaste } from './gpuResourceManager.js';
 
 function bytesPerChannel(type) {
   if (type === THREE.FloatType || type === THREE.UnsignedIntType || type === THREE.IntType) return 4;
@@ -117,31 +118,13 @@ function collectMaterialTextures(mat, owner, seenTex, out, byOwner) {
 
 function auditBasicMaterialAttrWaste(scene, warnings) {
   if (!scene?.traverse) return 0;
-  const geoMats = new Map();
-  scene.traverse((obj) => {
-    const geo = obj.geometry;
-    if (!geo?.attributes || !obj.material) return;
-    let entry = geoMats.get(geo);
-    if (!entry) {
-      entry = { mats: new Set(), name: obj.name || geo.name || geo.type || 'geo' };
-      geoMats.set(geo, entry);
-    }
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (let i = 0; i < mats.length; i++) {
-      if (mats[i]) entry.mats.add(mats[i]);
-    }
-  });
+  const waste = inspectBasicMaterialAttrWaste(scene);
   let totalWasteBytes = 0;
   let count = 0;
-  for (const [geo, info] of geoMats.entries()) {
-    const mats = [...info.mats];
-    if (mats.length === 0 || !mats.every((m) => m.isMeshBasicMaterial)) continue;
-    const needsNormal = mats.some((m) => Boolean(m.envMap));
-    const needsUv = mats.some((m) => Boolean(m.map || m.alphaMap || m.aoMap || m.lightMap || m.specularMap));
-    const normB = !needsNormal ? geo.attributes.normal?.array?.byteLength || 0 : 0;
-    const uvB = !needsUv ? geo.attributes.uv?.array?.byteLength || 0 : 0;
-    if (normB + uvB > 0) {
-      totalWasteBytes += normB + uvB;
+  for (let i = 0; i < waste.length; i++) {
+    const bytes = waste[i].normalBytes + waste[i].uvBytes;
+    if (bytes > 0) {
+      totalWasteBytes += bytes;
       count++;
     }
   }

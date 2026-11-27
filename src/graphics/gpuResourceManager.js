@@ -37,7 +37,8 @@ export function tagGpuResource(resource, { owner = 'unknown', scope = 'global', 
   return resource;
 }
 
-function collectGeometryMaterialMap(root) {
+/** Collects `BufferGeometry -> Set<Material>` map across a Three.js hierarchy. */
+export function collectGeometryMaterialMap(root) {
   const geoMats = new Map();
   if (!root?.traverse) return geoMats;
   root.traverse((obj) => {
@@ -56,8 +57,29 @@ function collectGeometryMaterialMap(root) {
   return geoMats;
 }
 
-function materialNeedsUv(mat) {
+/** Returns true if a Three.js material reads vertex UVs. */
+export function materialNeedsUv(mat) {
   return Boolean(mat.map || mat.alphaMap || mat.aoMap || mat.lightMap || mat.specularMap);
+}
+
+/**
+ * Inspects unlit `MeshBasicMaterial`-only geometries for dead `normal` and unused `uv` VBOs.
+ * Shared SSOT between `stripUnusedBasicAttributes` and `vramAudit.js`.
+ */
+export function inspectBasicMaterialAttrWaste(root) {
+  const geoMats = collectGeometryMaterialMap(root);
+  const items = [];
+  for (const [geo, matSet] of geoMats.entries()) {
+    const mats = [...matSet];
+    if (mats.length === 0 || !mats.every((m) => m.isMeshBasicMaterial)) continue;
+    const dropNormal = !mats.some((m) => Boolean(m.envMap)) && Boolean(geo.attributes.normal);
+    const dropUv = !mats.some(materialNeedsUv) && Boolean(geo.attributes.uv);
+    if (!dropNormal && !dropUv) continue;
+    const normalBytes = dropNormal ? geo.attributes.normal.array?.byteLength || 0 : 0;
+    const uvBytes = dropUv ? geo.attributes.uv.array?.byteLength || 0 : 0;
+    items.push({ geo, dropNormal, dropUv, normalBytes, uvBytes });
+  }
+  return items;
 }
 
 /**
@@ -65,25 +87,20 @@ function materialNeedsUv(mat) {
  * with unlit `MeshBasicMaterial` (never touches shared geometries used by lit/custom shaders).
  */
 export function stripUnusedBasicAttributes(root) {
-  const geoMats = collectGeometryMaterialMap(root);
+  const waste = inspectBasicMaterialAttrWaste(root);
   let strippedGeos = 0;
   let freedBytes = 0;
-  for (const [geo, matSet] of geoMats.entries()) {
-    const mats = [...matSet];
-    if (mats.length === 0 || !mats.every((m) => m.isMeshBasicMaterial)) continue;
-    let touched = false;
-    const needsNormal = mats.some((m) => Boolean(m.envMap));
-    if (!needsNormal && geo.attributes.normal) {
-      freedBytes += geo.attributes.normal.array?.byteLength || 0;
+  for (let i = 0; i < waste.length; i++) {
+    const { geo, dropNormal, dropUv, normalBytes, uvBytes } = waste[i];
+    if (dropNormal) {
+      freedBytes += normalBytes;
       geo.deleteAttribute('normal');
-      touched = true;
     }
-    if (!mats.some(materialNeedsUv) && geo.attributes.uv) {
-      freedBytes += geo.attributes.uv.array?.byteLength || 0;
+    if (dropUv) {
+      freedBytes += uvBytes;
       geo.deleteAttribute('uv');
-      touched = true;
     }
-    if (touched) strippedGeos++;
+    strippedGeos++;
   }
   return { strippedGeos, freedBytes };
 }
