@@ -3,7 +3,7 @@
 Conception, formalisation mathématique et validation empirique du maillage volumique de sondes d'illumination globale précalculée (**`5 × 4 × 32` · `C8_ZERO_BLOCK`**) ancré sur le volume de manœuvre réel $\Omega$ des trois secteurs d'**Iron Bastion**.
 
 > [!TIP]
-> Inspectez ce maillage `5 × 4 × 32` en 3D temps réel (avec code couleur par rôle, vecteurs de relocalisation et dénombrement canonique des `640` sondes par période de `355 m`) dans le [Labo 3D : Cartographie Spatio-Temporelle ($\Omega$)](../labo/cartographie-spatiotemporelle-3d.md) en activant la couche **`Probes GI (5×4×32 · C8)`**.
+> Inspectez ce maillage `5 × 4 × 32` en 3D temps réel (avec code couleur par rôle, vecteurs de relocalisation et dénombrement canonique des `640` sondes par période de `355 m`) dans le [Labo 3D : Cartographie Spatio-Temporelle ($\Omega$)](../labo/cartographie-spatiotemporelle-3d.md) en activant la couche **`Probes GI (5×4×32 · C8 BVH)`**.
 
 ---
 
@@ -214,9 +214,9 @@ Tous les chiffres ci-dessous proviennent de l'exécution directe de `task gi:ben
 > [!IMPORTANT]
 > Ce tableau démontre aussi la **sensibilité discriminante** de $J_{v2}$ : la proposition intermédiaire `C4` (`5 × 3` uniquement sous-tablier), qui semblait pourtant intuitive sur S1 (`-33.5 %`), est **immédiatement démasquée comme régression** sur S2 (`+13.1 %`) et S3 (`+11.8 %`) à cause de l'absence de strate au-dessus des tabliers (`yTop`). L'ajout de la 4e strate verticale (`C6`) inverse aussitôt la courbe, et l'optimisation + pincement (`C8_ZERO_BLOCK`) divise $J_{v2}$ par **`~2`** sur les 3 secteurs avec **`0.0 %` de sondes bloquées** et **`0.0 %` hors $\Omega$**.
 
-### 5.3 Dénombrement canonique des `640` sondes par période (`355 m`)
+### 5.3 Dénombrement canonique des `640` sondes par période (`355 m`) — passe AABB pure
 
-Vérifié en direct dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md) (`st4dGiProbesDraft.js`) :
+Résultat de la passe AABB pure (`bench_gi_placement.mjs`, avant audit triangles réels) — le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md) (`st4dGiProbesDraft.js`) a depuis basculé sur **Option A · BVH triangles réels**, portant les relocalisations live à `5 / 3 / 17` (voir §6) :
 
 | Type de sonde (code couleur Labo 3D) | S1 (`oilrig`) | S2 (`bridge`) | S3 (`junglearch`) | Rôle volumique |
 | :--- | :---: | :---: | :---: | :--- |
@@ -236,7 +236,7 @@ Afin de valider le placement au-delà des hitboxes AABB simplifiées et de prép
 
 ### 6.1 Ce que le BVH triangles réels révèle (sous-pièces fines manquées par les hitboxes)
 
-L'audit systématique (`auditLatticeAgainstTriangles`, `task gi:bench:bvh`) mesure sur chaque sonde la distance euclidienne exacte point → triangle (algorithme de Voronoi d'Ericson accéléré par BVH) et le ratio de rayons *backface* (`48` rayons Fibonacci). Il démontre que les hitboxes ST4D seules laissaient passer des **pénétrations dans les sous-pièces décoratives non-collisionnables** :
+L'audit systématique (`auditLatticeAgainstTriangles`, `task gi:bench:bvh`) mesure sur chaque sonde la distance euclidienne exacte point → triangle (algorithme de Voronoi d'Ericson accéléré par BVH) et le ratio de rayons *backface* (`48` rayons Fibonacci). Pour dégager les sous-pièces décoratives épaisses non-collisionnables (canopées S3, saillies `butte` S2), l'échappement résiduel Option A (`relocateProbeAwayFromTriangles` dans `src/graphics/giProbeBaker.js`) utilise `minClear = 0.35 m`, `targetClear = 0.55 m` et une recherche radiale progressive `r ∈ {0.85, 1.65, 2.5, 3.6, 4.8} m` avec arrêt anticipé dès qu'une position libre est trouvée (étendant la borne AABB `≤ 2.6 m` de §2.3). Il démontre que les hitboxes ST4D seules laissaient passer des **pénétrations dans les sous-pièces décoratives non-collisionnables** :
 
 | Secteur | Triangles solides / émissifs (BVH) | Émetteurs HDR réels extraits | Pénétrations sous-pièces AVANT résolution BVH (`C8_NO_TRI`) | Sous-pièces fautives identifiées | Pénétrations APRÈS résolution BVH (`C8_TRI_ZERO_BLOCK`) |
 | :--- | :---: | :---: | :---: | :--- | :---: |
@@ -275,8 +275,8 @@ Le runtime `src/graphics/giSystem.js` + `src/graphics/giBinary.js` charge de fa�
 - **`uGiVolume` (`DataArrayTexture` `5 × 4 × 192` `RGBA16F`, `30.0 KiB`)** : 6 faces Ambient Cube × 32 tranches adaptatives empilées par couche (`layer = face * 32 + iz`), vues zero-copy `Uint16Array` sur le buffer `IBGI` (`loadMs = 0.1–0.5 ms`), filtrage bilinéaire matériel en `(X, Y)` + interpolation manuelle périodique `iz0 → (iz0 + 1) & 31` en `Z` (**zéro fuite inter-faces**, **zéro couture à `355 m`**, 100 % core WebGL2).
 - **`uGiSliceLut` (`DataTexture` `256 × 1` `RGBA16F`, `2.0 KiB`)** : lu par double `texelFetch` wrap-safe (correction d'enroulement `duZ ∈ [-0.5, +0.5]`) pour mapper `zCanon = mod(worldPos.z - uGiScrollZ + 310, 355) - 310` vers `(uZ, centerX, deckY, halfW)`.
 - **Verrouillage de phase double-ancre (`0.0000 m` de dérive)** : `pickGiPhaseAnchorPair` (SSOT partagé entre `scripts/bake_gi_assets.mjs` et `src/graphics/giSystem.js`) suit la phase exacte des slots de décor (`readGiSlotRenderZ - bakedAnchorZ`) avec bascule transparente sur l'ancre secondaire au bord de couture `355 m`, indépendant du cumul `state.worldScrollZ`.
-- **Couplage PBR physique** : remplace `78 %` de `reflectedLight.indirectDiffuse` (hemi/IBL plat) par l'irradiance directionnelle de l'Ambient Cube avant multiplication par l'AO L1/L2 (`ambientOcclusion`), préservant intégralement le soleil direct, le spéculaire IBL et les émissifs HDR.
-- **Inspecteur GI lazy (`F7`, `?giInspector=1`, `task play:gi-debug`)** : `src/graphics/giInspector.js` + `src/ui/giInspectorPanel.js`, coût `0` fermé, overlay `InstancedMesh` 640 sondes + feuilles BVH wireframe + émetteurs HDR (attributs `normal`/`uv` strippés → `0 KiB` gaspillage `audit:vram`), bascule `Off / 1-Bounce / 2-Bounce`, 5 vues shader (`PBR Final`, `Irradiance RGB`, `GI × AO`, `Slice Grid`, `Δ vs Hemi`) et calcul live `ΔE` (`evalCpuCurvilinearGiHalf` vs vérité terrain BVH `traceAmbientCubeBvh`).
+- **Couplage PBR physique (`E/π`)** : `uGiVolume` stocke la radiance incidente moyenne normalisée $L_{\text{avg}} = E / \pi$ (convention Valve Ambient Cube / `envMap` Three.js, de sorte que la radiance diffuse réfléchie vaut directement $L_o = \rho \cdot L_{\text{avg}}$ sans division supplémentaire par $\pi$). Le hook remplace `78 %` de `reflectedLight.indirectDiffuse` (hemi/IBL plat) par `_giIrrad * material.diffuseColor * uGiParams.x` avant multiplication par l'AO L1/L2 (`ambientOcclusion`), préservant intégralement le soleil direct, le spéculaire IBL et les émissifs HDR.
+- **Inspecteur GI lazy (`F7`, `?giInspector=1`, `task play:gi-debug`) & réglages joueur (`F3`, `task play:gi`)** : `src/graphics/giInspector.js` + `src/ui/giInspectorPanel.js`, coût `0` fermé (GPU + cache BVH CPU libérés à la fermeture), overlay `InstancedMesh` 640 sondes + feuilles BVH wireframe + émetteurs HDR (attributs `normal`/`uv` strippés → `0 KiB` gaspillage `audit:vram`), bascule `Off / 1-Bounce / 2-Bounce`, 5 vues shader (`PBR Final`, `Irradiance RGB`, `GI × AO`, `Slice Grid`, `Δ vs Hemi` en radiance diffuse réfléchie homogène, actives même à `intensity = 0`) et calcul live `ΔE` (`SMAPE_Y` / `SMAPE_C` en espace YCoCg §4.1–4.2, `evalCpuCurvilinearGiHalf` vs vérité terrain BVH `traceAmbientCubeBvh`). Les contrôles utilisateur (`Mode GI`, `Intensité`, `Vue Debug`) sont également exposés dans le tiroir **Settings `F3`** (`src/ui/settingsPanel.js`, `task play:gi`).
 
 ### 7.2 Gain Boot A/B : Bake runtime vs Pré-bake binaire `IBGI` v1 (`task perf:boot:adb`)
 
@@ -302,9 +302,9 @@ Mesuré en WebGL2 réel (Chromium Vulkan Desktop, `1280×720`, servi via `./scri
 
 | Secteur | `DC Off → On` | Load `IBGI` / Bake runtime | VRAM | `SSIM` (`Off vs 2B`) | `ΔE` moyen / max (`Off vs 2B`) | `FLIP` moyen / `P95` | `SSIM` (`1B vs 2B`) | `ΔE` live Arwing (`SMAPE_Y` / `SMAPE_C`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **S1 — Iron Bastion** | `94 → 94` (`+0`) | **`0.1 ms`** / **`0`** | `32.0 KiB` | `0.9601` | `2.62` / `37.78` | `0.0397` / `0.2110` | `0.9999` | `6.81 %` / `6.57 %` |
-| **S2 — Red Canyon** | `69 → 69` (`+0`) | **`0.1 ms`** / **`0`** | `32.0 KiB` | `0.9959` | `0.48` / `8.60` | `0.0065` / `0.0290` | `1.0000` | `11.24 %` / `11.62 %` |
-| **S3 — Guiana Amazon** | `109 → 109` (`+0`) | **`0.1 ms`** / **`0`** | `32.0 KiB` | `0.9868` | `1.65` / `13.29` | `0.0217` / `0.0838` | `0.9997` | `11.22 %` / `11.81 %` |
+| **S1 — Iron Bastion** | `94 → 94` (`+0`) | **`0.3 ms`** / **`0`** | `32.0 KiB` | `0.9734` | `2.26` / `26.37` | `0.0344` / `0.1725` | `0.9999` | `3.08 %` / `2.95 %` |
+| **S2 — Red Canyon** | `69 → 69` (`+0`) | **`0.3 ms`** / **`0`** | `32.0 KiB` | `0.9960` | `0.48` / `8.60` | `0.0065` / `0.0291` | `1.0000` | `5.04 %` / `11.30 %` |
+| **S3 — Guiana Amazon** | `109 → 109` (`+0`) | **`0.3 ms`** / **`0`** | `32.0 KiB` | `0.9872` | `1.65` / `13.29` | `0.0217` / `0.0837` | `0.9997` | `4.65 %` / `5.67 %` |
 
 Benchmark GPU Desktop A/B après pré-bake (`task perf:gi`, coupes replay 100 % humaines, `EXT_disjoint_timer_query_webgl2`, `loadMs = 0.3 ms`, `bakesTotal = 0`) :
 
@@ -333,7 +333,22 @@ Mesuré en plein écran paysage réel après pré-bake `IBGI` v1 (`task perf:gi:
 | **HIGH** (`976×438`–`1159×521`) | S3 Guiana Amazon | `53.7` / `2.70 ms` | `53.9` / `2.50 ms` | `58.9` / `3.03 ms` | **`0 ms`** | `+0` |
 
 > [!NOTE]
-> **Bilan matériel Mali-G610 TBDR (pré-bake `IBGI` v1)** : le coût fragment GPU temps réel de `uGiSliceLut` + `uGiVolume` (`32.0 KiB` résidant en cache L1/L2) reste négligeable (**`+0` draw call**, **`104–118 FPS`** en `MOBILE` S1/S2 et **`79–96 FPS`** en S3 sur écran 120 Hz), et le gel CPU ARM de **`1 470 ms`** à l'entrée du Secteur 03 ainsi que le pic boot de **`304.7 ms`** sont **totalement éliminés** (`0.5 ms` de parsing zero-copy une seule fois pour toute la campagne).
+> **Bilan matériel Mali-G610 TBDR (pré-bake `IBGI` v1)** : le gel CPU ARM de **`1 470 ms`** à l'entrée du Secteur 03 ainsi que le pic boot de **`304.7 ms`** sont **totalement éliminés** (`0.5 ms` de parsing zero-copy une seule fois pour toute la campagne), avec **`+0` draw call**, **`32.0 KiB`** VRAM constants (`1` paire GPU réutilisée sur S1–S3 × 1B/2B) et une baisse du `JS Heap` sur `5/5` presets.
+
+#### Matrice complète 5 presets × 6 stages (`task perf:matrix` Redmi ADB — coût fragment Mali-G610 documenté)
+
+Mesuré en campagne complète `task perf:matrix` (`2026-11-27T16-03-28-667Z_23090RA98G_iron-bastion-matrix-auto`, GI 2-Bounce active par défaut + fixes Zero-GC/VRAM) contre le dernier baseline Redmi pré-GI (`2026-11-26T20-46-26-732Z`, `git=1a41234`, `finalTrace.durationMs = 2500 ms` identique) :
+
+| Preset *(moy. 6 stages)* | FPS moy. (`1a41234` sans GI → GI 2B) | `1% Low` | S3 Amazon *(pire stage)* | `JS Heap` (MB) |
+| :--- | :---: | :---: | :---: | :---: |
+| **MOBILE** (`588×264`) | `113.1 → 107.6` (`-5.5`) | `72.6 → 51.7` | `107.1 → 83.3` (`-23.8`) | `35.08 → 34.46` (`-0.62`) |
+| **PERFORMANCE** (`678×305`) | `104.4 → 107.6` (**`+3.1`**) | `51.6 → 46.7` | `92.9 → 83.4` (`-9.5`) | `27.64 → 22.44` (`-5.20`) |
+| **BALANCED** (`1017×457`) | `94.9 → 84.8` (`-10.2`) | `38.4 → 35.1` | `75.7 → 61.0` (`-14.7`) | `24.84 → 23.40` (`-1.44`) |
+| **HIGH** (`1220×548`) | `81.2 → 69.5` (`-11.7`) | `35.0 → 25.9` | `63.7 → 53.4` (`-10.3`) | `26.52 → 25.30` (`-1.22`) |
+| **ULTRA** | `46.5 → 45.6` (`-0.9`) | `18.8 → 18.2` | `34.8 → 39.0` (`+4.2`) | `25.82 → 24.90` (`-0.92`) |
+
+> [!WARNING]
+> **Régression fragment GPU Mali-G610 documentée (coût GI 2-Bounce par défaut)** : alors que le CPU/main-thread (`-3.0 %`), `gpuWebGLMs/s` (`-15.6 %`) et le `JS Heap` (`-0.62` à `-5.20 MB`) progressent, l'activation par défaut de la GI (`2` `texelFetch` sur `uGiSliceLut` + `6` fetches `sampler2DArray` par fragment) coûte **`~10–12 FPS`** sur `BALANCED` (`94.9 → 84.8`) et `HIGH` (`81.2 → 69.5`), ainsi que **`-23.8 FPS`** sur `MOBILE S3 Amazon` (`107.1 → 83.3 FPS`, restant `> 80 FPS`), tandis que **`HIGH S3 Amazon` passe sous `60 FPS` (`63.7 → 53.4 FPS`)**. Un plan d'atténuation dédié (**G1 · Mitigation coût fragment GI Mali-G610**) est suivi dans [Plan d'action](../roadmap/action-plan.md).
 
 ---
 
@@ -346,7 +361,8 @@ Afin de maintenir une séparation stricte entre faits mesurés et travaux à ven
 | **Placement `C8_ZERO_BLOCK` dans $\Omega$** sur hitboxes ST4D (`C0 → C8`, `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$) | **Empiriquement prouvé** | `task gi:bench:placement` + inspection 3D visuelle dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md). |
 | **Bake GI Option A offline sur vraie géométrie triangles Three.js (BVH) & export `IBGI` v1 (`assets/gi/sectors.gi.bin`)** (`0` pénétration sous-pièces fines, 1 & 2 rebonds, NEE HDR, verrou hash SSOT) | **Empiriquement prouvé** | `task gi:bake`, `task gi:bake:check`, `task gi:bench:bvh` + tests unitaires `tests/triangleBvh.test.mjs`, `tests/giOptionABaker.test.mjs`, `tests/giSystem.test.mjs` (`c8 ≥ 80 %`). |
 | **Shader WebGL2 curviligne `uGiSliceLut` + verrouillage phase double-ancre (`0.000 m`) + Inspecteur GI `F7` lazy (probes + BVH + `ΔE`) + `SSIM`/`FLIP` + Boot/Runtime Desktop Vulkan A/B** | **Empiriquement prouvé (Desktop)** | `task probe:gi`, `task perf:gi`, `task perf:boot`, `task audit:vram` (`TTI -25.1 %`, `f0 -59.1 %`, `0` bake runtime, `0` leak F7) + inspection visuelle PNG S1/S2/S3 & `F7`. |
-| **Validation Boot + Runtime matériel cible mobile TBDR (Redmi Note 13 Pro+ 5G · Mali-G610 MC4 via ADB)** | **Empiriquement prouvé (Mobile)** | `task perf:boot:adb` (`TTI -24.2 %`, `f0 -38.4 %`, `0 ms` hotspot GI) + `task perf:gi:adb` (`0 ms` transition S3, `79–118 FPS` `MOBILE`, `0` erreur shader, capture plein écran inspectée). |
+| **Validation Boot + Runtime matériel cible mobile TBDR (Redmi Note 13 Pro+ 5G · Mali-G610 MC4 via ADB)** | **Empiriquement prouvé (Mobile)** | `task perf:boot:adb` (`TTI -24.2 %`, `f0 -38.4 %`, `0 ms` hotspot GI) + `task perf:gi:adb` (`0 ms` transition S3) + `task perf:matrix` (`2026-11-27T16-03-28-667Z` : `JS Heap` `-0.6..-5.2 MB`, `gpuWebGLMs/s -15.6 %`, régression fragment documentée `BALANCED -10.2 / HIGH -11.7 / MOBILE S3 -23.8 FPS`). |
+| **Mitigation coût fragment GI mobile TBDR (`Phase G · G1–G4`)** | **TODO planifié** | [Plan d'action — Phase G](../roadmap/action-plan.md) : réduction fetches texture (`sampler3D` / GI vertex sur décor à fort overdraw), tier GI par preset, audit occupancy `#ifdef USE_PRECOMPUTED_GI`, objectif `HIGH S3 >= 60 FPS` & `MOBILE S3 >= 100 FPS`. |
 
 Pour régénérer l'asset binaire et reproduire les benchmarks complets :
 

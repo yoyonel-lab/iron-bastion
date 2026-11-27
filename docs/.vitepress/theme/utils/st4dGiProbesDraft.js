@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ST4D_VIEW, projectPoint } from './st4dModel.js';
-import { createMaterialLibrary } from '../../../../src/graphics/materials.js';
+import { createMaterialLibrary, createNullTextures } from '../../../../src/graphics/materials.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN, spawnCorridorScenery } from '../../../../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../../../../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../../../../src/entities/jungleScenery.js';
@@ -13,37 +13,11 @@ const { timeUnitsPerSecond: TS, hw: HW, hh: HH } = ST4D_VIEW;
 let _sharedMats = null;
 const _sectorGiCache = new Map();
 
-function getHeadlessNullTextures() {
-  return {
-    rockMap: null,
-    rockNormalMap: null,
-    rockHeightMap: null,
-    rockOrmhMap: null,
-    armorMap: null,
-    armorNormalMap: null,
-    armorHeightMap: null,
-    armorOrmhMap: null,
-    armorRoughMap: null,
-    oceanNormalMap: null,
-    oceanFoamMap: null,
-    foliageMap: null,
-    foliageNormalMap: null,
-    foliageHeightMap: null,
-    foliageOrmhMap: null,
-    barkMap: null,
-    barkOrmhMap: null,
-    boaScaleMap: null,
-    boaScaleNormalMap: null,
-    boaScaleHeightMap: null,
-    boaScaleOrmhMap: null,
-  };
-}
-
 function getSectorOptionAData(level) {
   const lvl = level || 1;
   if (_sectorGiCache.has(lvl)) return _sectorGiCache.get(lvl);
 
-  if (!_sharedMats) _sharedMats = createMaterialLibrary(getHeadlessNullTextures(), { value: 0 });
+  if (!_sharedMats) _sharedMats = createMaterialLibrary(createNullTextures(), { value: 0 });
   const root = new THREE.Group();
   const list =
     lvl === 1
