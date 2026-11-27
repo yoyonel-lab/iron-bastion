@@ -291,6 +291,12 @@ test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on H
   const renderer = {
     ...makeMockRenderer(),
     autoClear: true,
+    render(sc) {
+      for (const child of sc?.children || []) {
+        child.onBeforeRender?.();
+        child.onAfterRender?.();
+      }
+    },
     getContext: () => occGl,
     getSize: (v) => v.set(1280, 720),
     getPixelRatio: () => 1,
@@ -362,6 +368,15 @@ test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on H
   assert.equal(postfx.getSunFlareState().enabled, false);
   assert.equal(postfx.getSunFlareState().vis, 0);
   assert.equal(postfx.getCinematicPass().uniforms.uSunFlare.value.w, 0);
+
+  // Explicit sunMode overrides preset tier (0/1 -> flare off, 2 -> flare on even on MOBILE)
+  settings.sunMode = 2;
+  postfx.updateSunFlare({ dt: 1 / 60 });
+  assert.equal(postfx.getSunFlareState().enabled, true);
+  settings.preset = 'HIGH';
+  settings.sunMode = 1;
+  postfx.updateSunFlare({ dt: 1 / 60 });
+  assert.equal(postfx.getSunFlareState().enabled, false);
 });
 
 test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', () => {

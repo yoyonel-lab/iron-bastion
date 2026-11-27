@@ -542,6 +542,7 @@ async function boot() {
     renderer,
     scene,
     reliefSharedScale,
+    skyUniforms,
     oceanUniforms,
     syncAo: gfx.syncAoUniforms,
     setAoDebug: gfx.setAoDebug,

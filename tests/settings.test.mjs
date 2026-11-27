@@ -102,21 +102,27 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
     getItem: (k) => mem.get(k) ?? null,
     setItem: (k, v) => mem.set(k, String(v)),
   };
-  saveSettings({ ...defaultSettings, giMode: 99, giQuality: 99, giIntensity: 5.5 });
+  saveSettings({ ...defaultSettings, giMode: 99, giQuality: 99, giIntensity: 5.5, sunMode: 99 });
   const high = loadSettings();
   assert.equal(high.giMode, 2);
   assert.equal(high.giQuality, 2);
   assert.equal(high.giIntensity, 2.0);
+  assert.equal(high.sunMode, 2);
 
-  saveSettings({ ...defaultSettings, giMode: 'invalid', giQuality: -5, giIntensity: -3 });
+  saveSettings({ ...defaultSettings, giMode: 'invalid', giQuality: -5, giIntensity: -3, sunMode: 'bad' });
   const bad = loadSettings();
   assert.equal(bad.giMode, defaultSettings.giMode);
   assert.equal(bad.giQuality, 1);
   assert.equal(bad.giIntensity, 0);
+  assert.equal(bad.sunMode, defaultSettings.sunMode);
 
-  saveSettings({ ...defaultSettings, giMode: 0, giQuality: 'NaN', giIntensity: 'NaN' });
+  saveSettings({ ...defaultSettings, giMode: 0, giQuality: 'NaN', giIntensity: 'NaN', sunMode: 0 });
   const zeroMode = loadSettings();
   assert.equal(zeroMode.giMode, 0);
   assert.equal(zeroMode.giQuality, defaultSettings.giQuality);
+  assert.equal(zeroMode.sunMode, 0);
+  assert.equal(PRESETS.MOBILE.sunMode, 1);
+  assert.equal(PRESETS.HIGH.sunMode, 2);
+  assert.equal(PRESETS.ULTRA.sunMode, 2);
   assert.equal(zeroMode.giIntensity, defaultSettings.giIntensity);
 });

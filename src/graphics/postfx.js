@@ -7,6 +7,7 @@ import { SUN_DIR } from '../core/math.js';
 
 function isSunFlareTier(settings) {
   if (!settings) return false;
+  if (settings.sunMode !== undefined) return (parseInt(settings.sunMode, 10) || 0) >= 2;
   if (settings.preset === 'HIGH' || settings.preset === 'ULTRA') return true;
   if (settings.preset === 'CUSTOM') {
     return (parseInt(settings.bloomDiv, 10) || 2) <= 4 && (settings.bloomStr || 0) > 0.001;
@@ -47,10 +48,22 @@ function createSunOcclusionProbe(gl) {
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
-  const occScene = new THREE.Scene();
-  occScene.add(mesh);
+  mesh.renderOrder = 9999;
+  mesh.userData.shadowCaster = false;
 
   const pending = [];
+  let activeQuery = null;
+  mesh.onBeforeRender = () => {
+    if (!hasOcc || activeQuery || pending.length >= 3) return;
+    activeQuery = gl.createQuery();
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, activeQuery);
+  };
+  mesh.onAfterRender = () => {
+    if (!activeQuery) return;
+    gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+    pending.push(activeQuery);
+    activeQuery = null;
+  };
   const camFwd = new THREE.Vector3();
   const sunWorldPos = new THREE.Vector3();
   const sunRayDir = new THREE.Vector3();
@@ -126,27 +139,29 @@ function createSunOcclusionProbe(gl) {
     }
   }
 
-  function runOcclusionDraw(renderer, readBuffer, camera) {
-    if (!state.enabled || !state.inView || !camera || pending.length >= 3) return;
+  function attachInlineForPass(scene, camera) {
+    if (!state.enabled || !state.inView || !camera || !scene || pending.length >= 3) return false;
     mesh.position.copy(camera.position).addScaledVector(sunRayDir, state.sunDist);
     mesh.scale.setScalar(state.sunDist * 0.018);
     mesh.lookAt(camera.position);
     mesh.updateMatrixWorld();
+    scene.add(mesh);
+    return true;
+  }
 
-    const prevAutoClear = renderer.autoClear;
-    renderer.autoClear = false;
-    renderer.setRenderTarget(readBuffer);
-    const q = gl.createQuery();
-    gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, q);
-    renderer.render(occScene, camera);
-    gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
-    pending.push(q);
-    renderer.autoClear = prevAutoClear;
+  function detachInlineFromPass(scene) {
+    if (mesh.parent === scene) scene.remove(mesh);
+    if (activeQuery) {
+      gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+      pending.push(activeQuery);
+      activeQuery = null;
+    }
   }
 
   return {
     update,
-    runOcclusionDraw,
+    attachInlineForPass,
+    detachInlineFromPass,
     pollQueries,
     flushQueries,
     getState: () => ({ ...state }),
@@ -196,13 +211,17 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     }
   }
 
-  function wrapTimedPass(pass, key, onAfterRender = null) {
+  function wrapTimedPass(pass, key, { onBeforeRender = null, onAfterRender = null } = {}) {
     const origRender = pass.render.bind(pass);
     pass.render = (rend, writeBuffer, readBuffer, deltaTime, maskActive) => {
       const tok = beginGpuQuery(key);
-      origRender(rend, writeBuffer, readBuffer, deltaTime, maskActive);
-      endGpuQuery(tok);
-      if (onAfterRender) onAfterRender(rend, writeBuffer, readBuffer);
+      const token = onBeforeRender ? onBeforeRender(rend, writeBuffer, readBuffer) : null;
+      try {
+        origRender(rend, writeBuffer, readBuffer, deltaTime, maskActive);
+      } finally {
+        if (onAfterRender) onAfterRender(rend, writeBuffer, readBuffer, token);
+        endGpuQuery(tok);
+      }
     };
     return pass;
   }
@@ -568,8 +587,11 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     composer.setPixelRatio(1);
     composer.setSize(activeInternalW, activeInternalH);
 
-    renderPass = wrapTimedPass(new RenderPass(scene, activeCamera), 'scene', (rend, _wb, readBuffer) => {
-      sunProbe.runOcclusionDraw(rend, readBuffer, activeCamera);
+    renderPass = wrapTimedPass(new RenderPass(scene, activeCamera), 'scene', {
+      onBeforeRender: () => sunProbe.attachInlineForPass(scene, activeCamera),
+      onAfterRender: (_rend, _wb, _rb, attached) => {
+        if (attached) sunProbe.detachInlineFromPass(scene);
+      },
     });
     composer.addPass(renderPass);
 

@@ -560,11 +560,13 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   let shadowOpened = 0;
   let st4dOpened = 0;
   let analysisOpened = 0;
+  const skyUniforms = { uSunDiscScale: { value: 1.0 } };
   const bidirPanel = initSettingsAndProfiler({
     settings: bidirSettings,
     renderer: { ...renderer, shadowMap: { enabled: true } },
     scene,
     reliefSharedScale,
+    skyUniforms,
     syncStaticShadows: () => shadowSynced++,
     syncWaterReflections: () => waterReflSynced++,
     setWaterDebug: (mode) => {
@@ -596,6 +598,14 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   document.getElementById('set-water-debug').dispatchEvent({ type: 'change', target: { value: 'invalid' } });
   assert.equal(waterDbg, 0);
   assert.equal(document.getElementById('val-water-debug').textContent, 'Off');
+  document.getElementById('set-sun-mode').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(bidirSettings.sunMode, 0);
+  assert.equal(skyUniforms.uSunDiscScale.value, 0.0);
+  assert.equal(document.getElementById('val-sun-mode').textContent, 'Off');
+  document.getElementById('set-sun-mode').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(bidirSettings.sunMode, 2);
+  assert.equal(skyUniforms.uSunDiscScale.value, 1.0);
+  assert.equal(document.getElementById('val-sun-mode').textContent, 'Disc + Flare');
   document.getElementById('set-telemetry').dispatchEvent({ type: 'change', target: { value: 'false' } });
   assert.equal(bidirSettings.telemetry, false);
   assert.equal(document.getElementById('val-telemetry').textContent, 'Off');

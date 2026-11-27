@@ -16,6 +16,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.74,
     waterReflectionMode: 2,
+    sunMode: 2,
     bloomStr: 0.28,
     bloomDiv: 2,
     exposure: 1.0,
@@ -39,6 +40,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 2,
+    sunMode: 2,
     bloomStr: 0.26,
     bloomDiv: 4,
     exposure: 1.0,
@@ -62,6 +64,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 1,
+    sunMode: 1,
     bloomStr: 0.22,
     bloomDiv: 8,
     exposure: 1.0,
@@ -85,6 +88,7 @@ export const PRESETS = {
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
+    sunMode: 1,
     bloomStr: 0.16,
     bloomDiv: 4,
     exposure: 1.0,
@@ -108,6 +112,7 @@ export const PRESETS = {
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
+    sunMode: 1,
     bloomStr: 0.16,
     bloomDiv: 8,
     exposure: 1.0,
@@ -150,6 +155,8 @@ function sanitizeGiSettings(settings) {
   settings.giIntensity = Number.isFinite(rawInt)
     ? Math.max(0, Math.min(2.0, rawInt))
     : defaultSettings.giIntensity;
+  const rawSun = Number.parseInt(settings.sunMode, 10);
+  settings.sunMode = Number.isFinite(rawSun) ? Math.max(0, Math.min(2, rawSun)) : defaultSettings.sunMode;
   return settings;
 }
 

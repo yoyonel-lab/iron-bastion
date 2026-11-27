@@ -339,7 +339,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
     pmremGen.dispose();
   }
   // Enable visible regulated HDR solar disc after PMREM IBL bake so IBL stays 100% ring-free & invariant.
-  skyUniforms.uSunDiscScale.value = 1.0;
+  const initSunMode = settings?.sunMode === undefined ? 1 : Number.parseInt(settings.sunMode, 10) || 0;
+  skyUniforms.uSunDiscScale.value = initSunMode >= 1 ? 1.0 : 0.0;
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
   sunLight.position.copy(SUN_DIR).multiplyScalar(140);
