@@ -90,3 +90,25 @@ test('default settings expose touch layout, haptics and auto-fire defaults', () 
   assert.equal(defaultSettings.autoFire, true);
   assert.ok(PRESETS.MOBILE);
 });
+
+test('loadSettings clamps corrupted or out-of-range GI values from localStorage', () => {
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  saveSettings({ ...defaultSettings, giMode: 99, giIntensity: 5.5 });
+  const high = loadSettings();
+  assert.equal(high.giMode, 2);
+  assert.equal(high.giIntensity, 2.0);
+
+  saveSettings({ ...defaultSettings, giMode: 'invalid', giIntensity: -3 });
+  const bad = loadSettings();
+  assert.equal(bad.giMode, defaultSettings.giMode);
+  assert.equal(bad.giIntensity, 0);
+
+  saveSettings({ ...defaultSettings, giMode: 0, giIntensity: 'NaN' });
+  const zeroMode = loadSettings();
+  assert.equal(zeroMode.giMode, 0);
+  assert.equal(zeroMode.giIntensity, defaultSettings.giIntensity);
+});

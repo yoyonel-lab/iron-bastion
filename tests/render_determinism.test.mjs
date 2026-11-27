@@ -9,6 +9,7 @@ import { FIXED_DT } from '../src/core/math.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';
 import { createReplayPlayer } from '../src/core/replay.js';
 import { applyInterpolatedTransforms, restoreBossIngressVisuals } from '../src/graphics/GraphicEngine.js';
+import { createDebugApi } from '../src/app/debugApi.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -110,6 +111,47 @@ test('restoreBossIngressVisuals restores S1/S2 anchored fractional alpha interpo
 
   restoreBossIngressVisuals(b1, null, null);
   assert.equal(b1.root.position.z, -116);
+  assert.equal(b1.root.userData._anchoredInterpApplied, false);
+});
+
+test('debugApi.stepPhysics restores render-only boss ingress visuals before stepping physics', () => {
+  const b1 = { root: new THREE.Group(), prevRootZ: -120, currRootZ: -116 };
+  b1.root.position.set(0, 0, -118.52);
+  b1.root.visible = true;
+  b1.root.userData._anchoredInterpApplied = true;
+
+  let zSeenByPhysics = null;
+  const api = createDebugApi({
+    state: {},
+    kin: {},
+    arwing: {},
+    boss: b1,
+    canyonBoss: null,
+    boaBoss: null,
+    arenas: { allEnemySlots: [], getStats: () => ({}) },
+    sceneryList: [],
+    canyonSceneryList: [],
+    jungleSceneryList: [],
+    camera: {},
+    orbitControls: {},
+    settings: {},
+    postfx: {},
+    renderer: { info: { render: { calls: 0 }, memory: { geometries: 0, textures: 0 } } },
+    sound: {},
+    touch: {},
+    gamepad: {},
+    haptics: {},
+    sim: {
+      stepPhysics: () => {
+        zSeenByPhysics = b1.root.position.z;
+      },
+    },
+    photo: {},
+    uiPanelRef: {},
+    getLoopRef: () => ({}),
+  });
+  api.stepPhysics(FIXED_DT);
+  assert.equal(zSeenByPhysics, -116);
   assert.equal(b1.root.userData._anchoredInterpApplied, false);
 });
 

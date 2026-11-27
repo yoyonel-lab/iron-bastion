@@ -115,7 +115,7 @@ export function createGiInspectorPanel({
     const intSlider = doc.createElement('input');
     intSlider.type = 'range';
     intSlider.min = '0';
-    intSlider.max = '1.5';
+    intSlider.max = '2.0';
     intSlider.step = '0.05';
     const initInt = Number(settings.giIntensity ?? 1.0);
     intSlider.value = String(initInt);

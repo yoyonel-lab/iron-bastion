@@ -1,3 +1,5 @@
+import { restoreBossIngressVisuals } from '../graphics/GraphicEngine.js';
+
 /**
  * SSOT high-action 12-15s human replay cuts used by all profiling/benchmark suites
  * (`task perf:matrix`, `task perf:adb`, `task perf:mobile`).
@@ -252,6 +254,7 @@ export function createDebugApi({
       return res;
     },
     stepPhysics: (dt) => {
+      restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
       sim.stepPhysics(dt);
       flushOutbox();
     },

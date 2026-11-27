@@ -60,20 +60,21 @@ prepare_docs_bundle() {
 
 verify_remote_http() {
   [[ -n "${O2SWITCH_URL}" ]] || return 0
-  local code_html code_bgm code_js code_css code_replay code_docs code_ver code_api code_src code_mig code_runner
+  local code_html code_bgm code_js code_css code_replay code_gi code_docs code_ver code_api code_src code_mig code_runner
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
   code_bgm="$(curl_http_code "${O2SWITCH_URL}bgm.html")"
   code_js="$(curl_http_code "${O2SWITCH_URL}src/main.js")"
   code_css="$(curl_http_code "${O2SWITCH_URL}styles/main.css")"
   code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.replay.json")"
+  code_gi="$(curl_http_code "${O2SWITCH_URL}assets/gi/sectors.gi.bin")"
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
   code_ver="$(curl_http_code "${O2SWITCH_URL}version.json")"
   code_api="$(curl_http_code "${O2SWITCH_URL}api/telemetry.php")"
   code_src="$(curl_http_code "${O2SWITCH_URL}api/src/db.php")"
   code_mig="$(curl_http_code "${O2SWITCH_URL}api/migrations/001_initial_schema.sql")"
   code_runner="$(curl_http_code "${O2SWITCH_URL}api/migrate.php")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, docs=${code_docs}, version=${code_ver}, api=${code_api}, src=${code_src}, mig=${code_mig}, runner=${code_runner})"
-  [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_docs}" == "200" ]] || return 1
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, gi=${code_gi}, docs=${code_docs}, version=${code_ver}, api=${code_api}, src=${code_src}, mig=${code_mig}, runner=${code_runner})"
+  [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_gi}" == "200" && "${code_docs}" == "200" ]] || return 1
   if [[ "${ACTION}" != "rollback" ]]; then
     [[ "${code_ver}" == "200" ]] || return 1
     node "${REPO_ROOT}/scripts/lib/build_version.mjs" --compare-url "${O2SWITCH_URL}"
