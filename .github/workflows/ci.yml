@@ -11,10 +11,6 @@ on:
         description: Ignorer les appels réseau npm audit / OSV.dev / CDN (OFFLINE_AUDIT=1)
         type: boolean
         default: false
-      deploy_o2switch:
-        description: Déployer manuellement vers o2switch après passage complet des checks
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -112,7 +108,7 @@ jobs:
         with:
           name: docs-dist
           path: docs/.vitepress/dist
-          retention-days: 1
+          retention-days: 3
           if-no-files-found: error
 
   e2e-desktop:
@@ -252,69 +248,3 @@ jobs:
 
       - name: Verify Headless <-> WebGL2 replay parity (${{ matrix.target }})
         run: task replay:verify -- --only ${{ matrix.target }}
-
-  deploy-o2switch:
-    name: Déploiement atomique o2switch
-    needs: [qa-static, qa-unit, build-docs, e2e-desktop, e2e-touch, e2e-docs, replay-webgl-parity]
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_o2switch))
-    runs-on: [self-hosted, o2switch-deploy]
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup cached CLI toolchain (no npm ci)
-        uses: ./.github/actions/setup-toolchain
-        with:
-          task-version: ${{ env.TASK_VERSION }}
-          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
-          node-version: ${{ env.NODE_VERSION }}
-          with-npm-ci: 'false'
-
-      - name: Download built docs artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: docs-dist
-          path: docs/.vitepress/dist
-
-      - name: Configure isolated SSH & Deploy atomically to o2switch
-        env:
-          O2SWITCH_SSH_KEY: ${{ secrets.O2SWITCH_SSH_KEY }}
-          O2SWITCH_HOST_VALUE: ${{ secrets.O2SWITCH_HOST }}
-          O2SWITCH_PORT_VALUE: ${{ secrets.O2SWITCH_PORT }}
-          O2SWITCH_USER_VALUE: ${{ secrets.O2SWITCH_USER }}
-          O2SWITCH_KNOWN_HOSTS_VALUE: ${{ secrets.O2SWITCH_KNOWN_HOSTS }}
-          REMOTE_PUBLIC_HTML: ${{ secrets.O2SWITCH_REMOTE_PUBLIC_HTML }}
-          O2SWITCH_URL: ${{ secrets.O2SWITCH_URL }}
-          PREBUILT_DOCS: '1'
-        run: |
-          if [[ -z "${O2SWITCH_SSH_KEY}" || -z "${O2SWITCH_HOST_VALUE}" || -z "${O2SWITCH_USER_VALUE}" || -z "${O2SWITCH_KNOWN_HOSTS_VALUE}" ]]; then
-            echo "::warning::Secrets SSH o2switch incomplets — déploiement CD ignoré."
-            exit 0
-          fi
-          SSH_TMP_DIR="${RUNNER_TEMP}/o2switch-ssh"
-          mkdir -p "${SSH_TMP_DIR}"
-          chmod 700 "${SSH_TMP_DIR}"
-          printf '%s\n' "${O2SWITCH_SSH_KEY}" > "${SSH_TMP_DIR}/id_ed25519_o2switch"
-          chmod 600 "${SSH_TMP_DIR}/id_ed25519_o2switch"
-          printf '%s\n' "${O2SWITCH_KNOWN_HOSTS_VALUE}" > "${SSH_TMP_DIR}/known_hosts"
-          chmod 644 "${SSH_TMP_DIR}/known_hosts"
-          {
-            echo "Host o2switch-ci"
-            echo "  HostName ${O2SWITCH_HOST_VALUE}"
-            echo "  Port ${O2SWITCH_PORT_VALUE:-22}"
-            echo "  User ${O2SWITCH_USER_VALUE}"
-            echo "  AddressFamily inet"
-            echo "  ConnectTimeout 15"
-            echo "  IdentityFile ${SSH_TMP_DIR}/id_ed25519_o2switch"
-            echo "  UserKnownHostsFile ${SSH_TMP_DIR}/known_hosts"
-            echo "  IdentitiesOnly yes"
-          } > "${SSH_TMP_DIR}/config"
-          chmod 600 "${SSH_TMP_DIR}/config"
-          O2SWITCH_HOST="o2switch-ci" O2SWITCH_SSH_CONFIG="${SSH_TMP_DIR}/config" SSH_CONNECT_TIMEOUT=15 task o2switch:deploy:ci
-
-      - name: Cleanup isolated SSH credentials
-        if: always()
-        run: rm -rf "${RUNNER_TEMP}/o2switch-ssh"
