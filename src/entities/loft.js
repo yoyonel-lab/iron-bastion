@@ -46,14 +46,43 @@ function appendCreasedHull(stations, rings, { uScale, vScale, closedEnds }, pos,
 
   if (!closedEnds) return;
   const front = rings[0];
-  const fc = [0, (stations[0].topY + stations[0].botY) * 0.5, stations[0].z];
+  const fs = stations[0];
+  const fcy = (fs.topY + fs.botY) * 0.5;
+  const fc = [0, fcy, fs.z];
+  const fSpan = Math.max(0.001, Math.max(fs.hw * 2, fs.topY - fs.botY));
   const back = rings[ringCount - 1];
   const bs = stations[ringCount - 1];
-  const bc = [0, (bs.topY + bs.botY) * 0.5, bs.z];
+  const bcy = (bs.topY + bs.botY) * 0.5;
+  const bc = [0, bcy, bs.z];
+  const bSpan = Math.max(0.001, Math.max(bs.hw * 2, bs.topY - bs.botY));
   for (let j = 0; j < ptsPerRing; j++) {
     const jn = (j + 1) % ptsPerRing;
-    pushTri(fc, front[j], front[jn], 0.5, 0, j / ptsPerRing, 0, (j + 1) / ptsPerRing, 0);
-    pushTri(bc, back[jn], back[j], 0.5, 1, (j + 1) / ptsPerRing, 1, j / ptsPerRing, 1);
+    const f0 = front[j];
+    const f1 = front[jn];
+    pushTri(
+      fc,
+      f0,
+      f1,
+      0.5,
+      0.5,
+      0.5 + (f0[0] / fSpan) * uScale,
+      0.5 + ((f0[1] - fcy) / fSpan) * vScale,
+      0.5 + (f1[0] / fSpan) * uScale,
+      0.5 + ((f1[1] - fcy) / fSpan) * vScale
+    );
+    const b0 = back[jn];
+    const b1 = back[j];
+    pushTri(
+      bc,
+      b0,
+      b1,
+      0.5,
+      0.5,
+      0.5 + (b0[0] / bSpan) * uScale,
+      0.5 + ((b0[1] - bcy) / bSpan) * vScale,
+      0.5 + (b1[0] / bSpan) * uScale,
+      0.5 + ((b1[1] - bcy) / bSpan) * vScale
+    );
   }
 }
 
@@ -105,6 +134,58 @@ export function buildLoftedHull(stations, options = {}) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  return geo;
+}
+
+function projectTriMetricUv(pos, uv, i0, i1, i2, invTile, offset) {
+  const x0 = pos.getX(i0),
+    y0 = pos.getY(i0),
+    z0 = pos.getZ(i0);
+  const e1x = pos.getX(i1) - x0,
+    e1y = pos.getY(i1) - y0,
+    e1z = pos.getZ(i1) - z0;
+  const e2x = pos.getX(i2) - x0,
+    e2y = pos.getY(i2) - y0,
+    e2z = pos.getZ(i2) - z0;
+  const ax = Math.abs(e1y * e2z - e1z * e2y);
+  const ay = Math.abs(e1z * e2x - e1x * e2z);
+  const az = Math.abs(e1x * e2y - e1y * e2x);
+
+  const verts = [i0, i1, i2];
+  for (let k = 0; k < 3; k++) {
+    const vi = verts[k];
+    const vx = pos.getX(vi);
+    const vy = pos.getY(vi);
+    const vz = pos.getZ(vi);
+    if (ay >= ax && ay >= az) {
+      uv.setXY(vi, vx * invTile + offset, vz * invTile + offset);
+    } else if (az >= ax) {
+      uv.setXY(vi, vx * invTile + offset, vy * invTile + offset);
+    } else {
+      uv.setXY(vi, vz * invTile + offset, vy * invTile + offset);
+    }
+  }
+}
+
+/**
+ * Re-projects per-triangle UVs onto world-metric box planes (`1.0 UV = tileMeters`)
+ * so wide/anisotropic architectural hulls keep isotropic 1:1 texel density and
+ * non-degenerate tangent frames for ORMH AO & Steep Relief mapping.
+ */
+export function applyMetricBoxUvs(geo, tileMeters = 8.0, offset = 0.04) {
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  const idx = geo.index;
+  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+  const invTile = 1 / Math.max(0.001, tileMeters);
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx ? idx.getX(t * 3) : t * 3;
+    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+    projectTriMetricUv(pos, uv, i0, i1, i2, invTile, offset);
+  }
+  uv.needsUpdate = true;
   return geo;
 }
 
