@@ -823,7 +823,11 @@ export function createGraphicEngine({
   });
 
   const gpuManager = createGpuResourceManager();
-  const precomputedGi = createPrecomputedGiSystem({ settings, gpuManager });
+  const precomputedGi = createPrecomputedGiSystem({
+    settings,
+    gpuManager,
+    onShaderModeChange: (shaderMode) => syncGiMaterialDefines(scene, shaderMode),
+  });
   gpuManager.tagResource(skyDome, { owner: 'environment', scope: 'global' });
   gpuManager.tagResource(oceanMesh, { owner: 'environment', scope: 'global' });
   if (scene.environment) gpuManager.tagResource(scene.environment, { owner: 'environment', scope: 'global' });

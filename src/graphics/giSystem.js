@@ -338,6 +338,7 @@ export function createPrecomputedGiSystem({
   gpuManager = null,
   autoLoad = true,
   prebakedBuffer = null,
+  onShaderModeChange = null,
 } = {}) {
   const registeredSectors = new Map(); // level -> { sceneryList, floorY, anchorSlot, anchorSlotAlt }
   const prebakedSectors = new Map(); // level -> parsed binary sector entry
@@ -348,6 +349,7 @@ export function createPrecomputedGiSystem({
   let quality = settings?.giQuality ?? 2; // 1=Vertex, 2=Fragment (4-fetch 3D)
   let intensity = settings?.giIntensity ?? 1.0;
   let debugMode = 0;
+  let lastNotifiedShaderMode = resolveGiShaderMode(mode, quality, debugMode);
   let activeLevel = 0;
   let activeBounces = 0;
   let activeVolumeTex = null;
@@ -466,6 +468,13 @@ export function createPrecomputedGiSystem({
     registeredSectors.set(level, { level, sceneryList, floorY, anchorSlot, anchorSlotAlt });
   }
 
+  function notifyShaderMode() {
+    const next = getShaderMode();
+    if (next === lastNotifiedShaderMode) return;
+    lastNotifiedShaderMode = next;
+    onShaderModeChange?.(next);
+  }
+
   function syncSettings(cfg) {
     if (!cfg) return;
     mode = Math.max(0, Math.min(2, parseInt(cfg.giMode ?? 2, 10) || 0));
@@ -474,6 +483,7 @@ export function createPrecomputedGiSystem({
     intensity = clamp(Number(cfg.giIntensity ?? 1.0), 0, 2.0);
     if (activeLevel > 0) activateSector(activeLevel);
     else applyUniformsForActive(null);
+    notifyShaderMode();
   }
 
   function setDebugMode(nextMode) {
@@ -481,6 +491,7 @@ export function createPrecomputedGiSystem({
     debugMode = clamp(num, 0, 4);
     SHARED_GI_UNIFORMS.uGiDebug.value = debugMode;
     if (activeLevel > 0 && loaded) activateSector(activeLevel);
+    notifyShaderMode();
   }
 
   function update({ state, alpha = 1.0 } = {}) {

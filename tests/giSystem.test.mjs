@@ -535,6 +535,22 @@ test('giInspector + giInspectorPanel: lazy BVH extraction, overlay modes, half-f
   assert.ok(panelEl.children.length > 0);
   panel.setOpen(false);
   gi.dispose();
+
+  // Regression lock: F7 panel Shader Debug View clicks must trigger onShaderModeChange
+  // (recompiling scene materials to USE_GI_DEBUG even when starting in Vertex tier, and back on close).
+  const modeLog = [];
+  const giSync = createPrecomputedGiSystem({
+    settings: { giMode: 2, giQuality: 1, giIntensity: 1.0 },
+    autoLoad: false,
+    onShaderModeChange: (m) => modeLog.push(m),
+  });
+  giSync.setDebugMode(1);
+  giSync.setDebugMode(2); // already 'debug' -> no redundant recompile
+  giSync.setDebugMode(0);
+  giSync.syncSettings({ giMode: 2, giQuality: 2, giIntensity: 1.0 });
+  giSync.syncSettings({ giMode: 0, giQuality: 2, giIntensity: 1.0 });
+  assert.deepEqual(modeLog, ['debug', 'vertex', 'frag', 'off']);
+  giSync.dispose();
 });
 
 test('debugApi, loop & settingsPanel GI wiring coverage', async () => {
