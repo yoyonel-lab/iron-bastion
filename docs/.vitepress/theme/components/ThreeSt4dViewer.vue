@@ -105,6 +105,8 @@ let layerMap = {};
 let cutPlane = null;
 let sliceB = null;
 let cutMarks = null;
+let cutMarksCap = 0;
+let cutMarkMat4 = null;
 let currentGrid = null;
 let clipPlanes = null;
 const abUniforms = {
@@ -264,14 +266,16 @@ function updateCutSlice() {
     reach.visible = false;
   }
 
-  if (cutMarks) {
-    cutPlane.remove(cutMarks);
-    cutMarks.geometry.dispose();
-    cutMarks.material.dispose();
-    cutMarks = null;
-  }
   const maxMarks = fr.enemies.length + (fr.beamCode === 2 ? fr.beams.length * 13 : 0);
-  if (maxMarks > 0) {
+  if (maxMarks > cutMarksCap) {
+    if (cutMarks) {
+      cutPlane.remove(cutMarks);
+      cutMarks.geometry.dispose();
+      cutMarks.material.dispose();
+      cutMarks.dispose?.();
+      cutMarks = null;
+    }
+    cutMarksCap = Math.max(maxMarks, 64);
     cutMarks = new THREE.InstancedMesh(
       new THREE.RingGeometry(0.82, 1.0, 24),
       new THREE.MeshBasicMaterial({
@@ -281,36 +285,46 @@ function updateCutSlice() {
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
-      maxMarks
+      cutMarksCap
     );
-    const m4 = new THREE.Matrix4();
-    let n = 0;
-    for (const e of fr.enemies) {
-      if (!(e.flags & 1)) continue;
-      const q = projectPointFn(e.x, e.y, e.z, fr, repere.value, b);
-      if (!q) continue;
-      const r =
-        repere.value === 'plane' ? (e.r / b.w2) * HW : Math.max(0.5, (e.r / Math.max(4, fr.cam.cz - e.z)) * HW);
-      m4.makeScale(r, r, 1);
-      m4.setPosition(q.nx * HW, q.ny * HH, 0.2);
-      cutMarks.setMatrixAt(n++, m4);
-    }
-    if (fr.beamCode === 2) {
-      for (const bm of fr.beams) {
-        const s = projectPointFn(bm.ox, bm.oy, bm.oz, fr, repere.value, b);
-        const e2 = projectPointFn(bm.tx, bm.ty, bm.tz, fr, repere.value, b);
-        if (!s || !e2) continue;
-        for (let i = 0; i <= 12; i++) {
-          const u = i / 12;
-          m4.makeScale(0.7, 0.7, 1);
-          m4.setPosition((s.nx + (e2.nx - s.nx) * u) * HW, (s.ny + (e2.ny - s.ny) * u) * HH, 0.3);
-          cutMarks.setMatrixAt(n++, m4);
+    cutMarks.frustumCulled = false;
+    cutPlane.add(cutMarks);
+  }
+  if (cutMarks) {
+    if (maxMarks === 0) {
+      cutMarks.count = 0;
+      cutMarks.visible = false;
+    } else {
+      if (!cutMarkMat4) cutMarkMat4 = new THREE.Matrix4();
+      const m4 = cutMarkMat4;
+      let n = 0;
+      for (const e of fr.enemies) {
+        if (!(e.flags & 1)) continue;
+        const q = projectPointFn(e.x, e.y, e.z, fr, repere.value, b);
+        if (!q) continue;
+        const r =
+          repere.value === 'plane' ? (e.r / b.w2) * HW : Math.max(0.5, (e.r / Math.max(4, fr.cam.cz - e.z)) * HW);
+        m4.makeScale(r, r, 1);
+        m4.setPosition(q.nx * HW, q.ny * HH, 0.2);
+        cutMarks.setMatrixAt(n++, m4);
+      }
+      if (fr.beamCode === 2) {
+        for (const bm of fr.beams) {
+          const s = projectPointFn(bm.ox, bm.oy, bm.oz, fr, repere.value, b);
+          const e2 = projectPointFn(bm.tx, bm.ty, bm.tz, fr, repere.value, b);
+          if (!s || !e2) continue;
+          for (let i = 0; i <= 12; i++) {
+            const u = i / 12;
+            m4.makeScale(0.7, 0.7, 1);
+            m4.setPosition((s.nx + (e2.nx - s.nx) * u) * HW, (s.ny + (e2.ny - s.ny) * u) * HH, 0.3);
+            cutMarks.setMatrixAt(n++, m4);
+          }
         }
       }
+      cutMarks.count = n;
+      cutMarks.visible = n > 0;
+      cutMarks.instanceMatrix.needsUpdate = true;
     }
-    cutMarks.count = n;
-    cutMarks.instanceMatrix.needsUpdate = true;
-    cutPlane.add(cutMarks);
   }
 
   diag.phase =
@@ -743,6 +757,9 @@ onBeforeUnmount(() => {
   if (sceneRoot && disposeSubtreeFn) disposeSubtreeFn(sceneRoot);
   if (cutPlane && disposeSubtreeFn) disposeSubtreeFn(cutPlane);
   if (sliceB && disposeSubtreeFn) disposeSubtreeFn(sliceB);
+  cutMarks = null;
+  cutMarksCap = 0;
+  cutMarkMat4 = null;
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, renderer });
 });
 </script>

@@ -704,5 +704,6 @@ export function disposeSubtree(obj) {
         m.dispose?.();
       }
     }
+    o.dispose?.();
   });
 }

@@ -502,11 +502,13 @@ const allRuns = computed(() => {
   const base = Array.isArray(initialHistory?.runs) ? initialHistory.runs : [];
   const merged = [...importedRuns.value, ...base];
   const seen = new Set();
-  return merged.filter((r) => {
-    if (!r?.runId || seen.has(r.runId)) return false;
-    seen.add(r.runId);
-    return true;
-  });
+  return merged
+    .filter((r) => {
+      if (!r?.runId || seen.has(r.runId)) return false;
+      seen.add(r.runId);
+      return true;
+    })
+    .sort((a, b) => String(b.timestampUtc || '').localeCompare(String(a.timestampUtc || '')));
 });
 
 const platformOptions = computed(() => {
