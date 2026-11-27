@@ -362,7 +362,17 @@ export function createPrecomputedGiSystem({
   function loadPrebakedBuffer(buf) {
     if (!buf) return false;
     const t0 = performance.now();
-    const parsed = parsePrebakedGiBinary(buf);
+    let parsed;
+    try {
+      parsed = parsePrebakedGiBinary(buf);
+    } catch (err) {
+      console.warn('[precomputedGi] Failed to parse IBGI binary, falling back to GI off:', err?.message || err);
+      prebakedSectors.clear();
+      loaded = false;
+      sourceHash = 0;
+      applyUniformsForActive(null);
+      return false;
+    }
     prebakedSectors.clear();
     for (const [lvl, sec] of parsed.sectors.entries()) prebakedSectors.set(lvl, sec);
     sourceHash = parsed.sourceHash;
@@ -374,8 +384,7 @@ export function createPrecomputedGiSystem({
 
   let readyPromise = Promise.resolve(false);
   if (prebakedBuffer) {
-    loadPrebakedBuffer(prebakedBuffer);
-    readyPromise = Promise.resolve(true);
+    readyPromise = Promise.resolve(loadPrebakedBuffer(prebakedBuffer));
   } else if (autoLoad) {
     readyPromise = fetchDefaultPrebakedBuffer().then((buf) => loadPrebakedBuffer(buf));
   }
@@ -460,6 +469,9 @@ export function createPrecomputedGiSystem({
     activeSliceLutTex?.dispose?.();
     activeVolumeTex = null;
     activeSliceLutTex = null;
+    prebakedSectors.clear();
+    loaded = false;
+    sourceHash = 0;
     uploadedLevel = 0;
     uploadedBounces = 0;
     activeLevel = 0;

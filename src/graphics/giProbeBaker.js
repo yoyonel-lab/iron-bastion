@@ -1,48 +1,20 @@
 import { clamp } from '../core/math.js';
-import { raycastBvh, anyHitBvh, nearestTriangleBvh, TRI_FLAG_EMISSIVE } from '../core/triangleBvh.js';
+import { raycastBvh, anyHitBvh, nearestTriangleBvh } from '../core/triangleBvh.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
-import { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE, wrapCorridorZ } from './giBinary.js';
+import {
+  GI_GRID_NX,
+  GI_GRID_NY,
+  GI_GRID_NZ,
+  GI_SLICE_LUT_SIZE,
+  GI_BAKE_PARAMS,
+  SECTOR_GI_PROFILES,
+  wrapCorridorZ,
+} from './giBinary.js';
 import { evalSkyRadiance, evalFloorRadiance } from './giSceneExtractor.js';
 
-export { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE };
+export { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE, GI_BAKE_PARAMS, SECTOR_GI_PROFILES };
 
 const X_UNIT_COLS = [-1.0, -0.5, 0.0, 0.5, 1.0];
-
-/**
- * Validated curvilinear 5×4×32 placement profiles (`C8`) per portal class.
- */
-export const SECTOR_GI_PROFILES = Object.freeze({
-  oilrig: Object.freeze({
-    outerMult: 1.48,
-    capHalfW: 24.0,
-    axisFollow: 0.5,
-    y0: 4.5,
-    y1Frac: 0.58,
-    underDeckMargin: 1.4,
-    yTop: 20.5,
-    zCfg: { baseW: 0.55, edgeSig: 4.8, edgeAmp: 9.5, midAmp: 2.8, maxW: 9.0 },
-  }),
-  bridge: Object.freeze({
-    outerMult: 1.38,
-    capHalfW: 24.5,
-    axisFollow: 1.0,
-    y0: 4.5,
-    y1Frac: 0.58,
-    underDeckMargin: 2.0,
-    yTop: 18.5,
-    zCfg: { baseW: 0.18, edgeSig: 3.2, edgeAmp: 6.5, midAmp: 2.8, maxW: 9.0 },
-  }),
-  junglearch: Object.freeze({
-    outerMult: 1.32,
-    capHalfW: 22.0,
-    axisFollow: 1.0,
-    y0: 4.5,
-    y1Frac: 0.65,
-    underDeckMargin: 1.4,
-    yTop: 18.5,
-    zCfg: { baseW: 0.55, edgeSig: 3.2, edgeAmp: 6.5, midAmp: 2.8, maxW: 9.0 },
-  }),
-});
 
 export function buildFibonacciSphereDirs(count) {
   const dirs = [];
@@ -510,9 +482,6 @@ function shadeBvhSurfaceHit(bvhScene, x, y, z, dx, dy, dz, hit, prevCubes, locat
   const { tris } = bvh;
   const ti = hit.triIdx;
   const to = ti * 3;
-  if (tris.flags[ti] & TRI_FLAG_EMISSIVE) {
-    return [tris.emissive[to], tris.emissive[to + 1], tris.emissive[to + 2]];
-  }
   if (hit.backface) return [0.02, 0.02, 0.02];
 
   const hx = x + dx * hit.t + hit.nx * 0.12;
@@ -529,24 +498,28 @@ function shadeBvhSurfaceHit(bvhScene, x, y, z, dx, dy, dz, hit, prevCubes, locat
   let fillB = biome.hemiGround[2] + (biome.hemiSky[2] - biome.hemiGround[2]) * hemiT;
   if (prevCubes && locate) {
     const b2 = sampleBounceVolume(prevCubes, locate, hx, hy, hz, hit.nx, hit.ny, hit.nz);
-    fillR = fillR * 0.35 + b2[0] * 0.65;
-    fillG = fillG * 0.35 + b2[1] * 0.65;
-    fillB = fillB * 0.35 + b2[2] * 0.65;
+    fillR = fillR * GI_BAKE_PARAMS.bounceHemiMix + b2[0] * GI_BAKE_PARAMS.bounceGiMix;
+    fillG = fillG * GI_BAKE_PARAMS.bounceHemiMix + b2[1] * GI_BAKE_PARAMS.bounceGiMix;
+    fillB = fillB * GI_BAKE_PARAMS.bounceHemiMix + b2[2] * GI_BAKE_PARAMS.bounceGiMix;
   }
 
   const diffMul = 1.0 - 0.5 * tris.metalness[ti];
   const ar = tris.albedo[to] * diffMul;
   const ag = tris.albedo[to + 1] * diffMul;
   const ab = tris.albedo[to + 2] * diffMul;
+  const bScale = GI_BAKE_PARAMS.surfaceBounceScale;
   return [
-    tris.emissive[to] + ar * (biome.sunColor[0] * sunVis + fillR * 0.55),
-    tris.emissive[to + 1] + ag * (biome.sunColor[1] * sunVis + fillG * 0.55),
-    tris.emissive[to + 2] + ab * (biome.sunColor[2] * sunVis + fillB * 0.55),
+    tris.emissive[to] + ar * (biome.sunColor[0] * sunVis + fillR * bScale),
+    tris.emissive[to + 1] + ag * (biome.sunColor[1] * sunVis + fillG * bScale),
+    tris.emissive[to + 2] + ab * (biome.sunColor[2] * sunVis + fillB * bScale),
   ];
 }
 
 function addEmissiveNee(cube18, x, y, z, bvhScene) {
   const { bvh, emissiveEmitters } = bvhScene;
+  const maxDistSq = GI_BAKE_PARAMS.emissiveMaxDist * GI_BAKE_PARAMS.emissiveMaxDist;
+  const maxSolidAngle = GI_BAKE_PARAMS.emissiveNeeMaxSolidAngle;
+  const neeGain = GI_BAKE_PARAMS.emissiveNeeGain;
   let maxContrib = 0;
   for (let i = 0; i < emissiveEmitters.length; i++) {
     const em = emissiveEmitters[i];
@@ -554,18 +527,18 @@ function addEmissiveNee(cube18, x, y, z, bvhScene) {
     const ey = em.y - y;
     const ez = em.z - z;
     const distSq = ex * ex + ey * ey + ez * ez;
-    if (distSq > 34.0 * 34.0 || distSq < 0.04) continue;
+    if (distSq > maxDistSq || distSq < 0.04) continue;
     const dist = Math.sqrt(distSq);
     const dx = ex / dist;
     const dy = ey / dist;
     const dz = ez / dist;
     if (anyHitBvh(bvh, x, y, z, dx, dy, dz, Math.max(0.1, dist - em.radius - 0.15), true)) continue;
 
-    // Solid angle subtended by emissive area (clamped for stability near beacons)
-    const solidAngle = Math.min(0.65, em.area / (4 * Math.PI * (distSq + em.radius * em.radius)));
-    const cr = em.r * solidAngle * 2.2;
-    const cg = em.g * solidAngle * 2.2;
-    const cb = em.b * solidAngle * 2.2;
+    // Solid angle subtended by emissive area (clamped for stability near beacons; boosted via GI_BAKE_PARAMS.emissiveNeeGain)
+    const solidAngle = Math.min(maxSolidAngle, em.area / (4 * Math.PI * (distSq + em.radius * em.radius)));
+    const cr = em.r * solidAngle * neeGain;
+    const cg = em.g * solidAngle * neeGain;
+    const cb = em.b * solidAngle * neeGain;
     const mag = Math.max(cr, cg, cb);
     if (mag > maxContrib) maxContrib = mag;
 
@@ -591,6 +564,8 @@ function addEmissiveNee(cube18, x, y, z, bvhScene) {
 /**
  * Evaluates the exact 6-face RGB Ambient Cube at any 3D point `(x, y, z)` against the real
  * Three.js triangle BVH + SSOT sky/sun/water + BVH-shadowed HDR emissive NEE.
+ * Primary rays intersect solid occluders only (`GI_BAKE_PARAMS.primarySolidOnly`) so compact HDR
+ * beacons contribute solely through deterministic NEE without discrete-ray double counting.
  */
 export function traceAmbientCubeBvh(x, y, z, bvhScene, options = {}) {
   const dirs = options.dirs || BAKE_DIRS_64;
@@ -603,7 +578,7 @@ export function traceAmbientCubeBvh(x, y, z, bvhScene, options = {}) {
 
   for (let i = 0; i < dirs.length; i++) {
     const [dx, dy, dz] = dirs[i];
-    const hit = raycastBvh(bvh, x, y, z, dx, dy, dz, 75.0, false);
+    const hit = raycastBvh(bvh, x, y, z, dx, dy, dz, 75.0, GI_BAKE_PARAMS.primarySolidOnly);
     const maxT = hit ? hit.t : 75.0;
     let rgb;
 

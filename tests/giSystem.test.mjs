@@ -11,6 +11,8 @@ import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import {
   GI_PREBAKED_URL,
+  GI_BAKE_PARAMS,
+  SECTOR_GI_PROFILES,
   computeGiSourceHash,
   packGiVolumeHalfFloat,
   packGiSliceLutHalfFloat,
@@ -157,10 +159,52 @@ test('giBinary: IBGI v1 codec, SSOT asset freshness lock & half-float CPU evalua
   assert.equal(roundTrip.sourceHash, 0x12345678);
   assert.equal(roundTrip.sectors.get(1).bakedAnchorZ, -120);
 
-  // Guard branches: malformed buffers & null inputs
+  // Guard branches: malformed, truncated, checksum-corrupted & out-of-bounds IBGI buffers
   assert.throws(() => parsePrebakedGiBinary(new ArrayBuffer(8)), /too small/);
   const badMagic = new ArrayBuffer(64);
   assert.throws(() => parsePrebakedGiBinary(badMagic), /Invalid IBGI header/);
+
+  const badCount = new Uint8Array(encoded);
+  new DataView(badCount.buffer).setUint32(8, 0, true);
+  assert.throws(() => parsePrebakedGiBinary(badCount), /Invalid IBGI sector table/);
+
+  const truncTable = encoded.slice(0, 48);
+  assert.throws(() => parsePrebakedGiBinary(truncTable), /Invalid IBGI sector table/);
+
+  const badChecksum = new Uint8Array(encoded);
+  badChecksum[badChecksum.length - 1] ^= 0xff;
+  assert.throws(() => parsePrebakedGiBinary(badChecksum), /Invalid IBGI payload checksum/);
+
+  const badOffset = new Uint8Array(encoded);
+  const badOffDv = new DataView(badOffset.buffer);
+  badOffDv.setUint32(16, 0, true); // bypass checksum to exercise slice bounds validator directly
+  badOffDv.setUint32(24 + 52, badOffset.byteLength - 4, true);
+  assert.throws(() => parsePrebakedGiBinary(badOffset), /Invalid IBGI lut slice bounds/);
+
+  const unalignedOffset = new Uint8Array(encoded);
+  const unalDv = new DataView(unalignedOffset.buffer);
+  unalDv.setUint32(16, 0, true);
+  unalDv.setUint32(24 + 52, 24 + 80 + 1, true);
+  assert.throws(() => parsePrebakedGiBinary(unalignedOffset), /Invalid IBGI lut slice bounds/);
+
+  // Hash freshness lock must react to bake parameter or profile edits (not only scenery geometry)
+  const specList = [
+    { level: 1, sceneryList: s1List, floorY: 0 },
+    { level: 2, sceneryList: s2List, floorY: 0 },
+    { level: 3, sceneryList: s3List, floorY: 14 },
+  ];
+  assert.notEqual(
+    computeGiSourceHash(specList, { ...GI_BAKE_PARAMS, emissiveNeeGain: 1.0 }, SECTOR_GI_PROFILES),
+    expectedHash
+  );
+  assert.notEqual(
+    computeGiSourceHash(specList, GI_BAKE_PARAMS, {
+      ...SECTOR_GI_PROFILES,
+      oilrig: { ...SECTOR_GI_PROFILES.oilrig, yTop: 19.0 },
+    }),
+    expectedHash
+  );
+
   assert.deepEqual(evalCpuCurvilinearGiHalf(null, 2, [0, 5, 0], [0, 1, 0]), [0, 0, 0]);
   assert.deepEqual(evalCpuCurvilinearGiHalf({ sliceLutHalf: lutHalf }, 2, [0, 5, 0], [0, 1, 0]), [0, 0, 0]);
 
@@ -293,6 +337,22 @@ test('giSystem: zero-bake runtime loader, dual-anchor phase lock & async preload
   gi.syncSettings(null);
   gi.dispose();
   assert.equal(gi.getStats().cachedVariants, 0);
+  assert.equal(gi.getStats().loaded, false);
+
+  // Corrupt IBGI binary degrades cleanly to GI off (both sync & async preload, zero unhandled rejection)
+  const corruptBuf = new Uint8Array(diskBuf.slice(0, 48)).buffer;
+  const giCorruptSync = createPrecomputedGiSystem({ prebakedBuffer: corruptBuf });
+  assert.equal(await giCorruptSync.readyPromise, false);
+  assert.equal(giCorruptSync.getStats().loaded, false);
+  assert.equal(giCorruptSync.getStats().active, false);
+  giCorruptSync.dispose();
+
+  globalThis.window.__GI_PREBAKED_PROMISE__ = Promise.resolve(corruptBuf);
+  const giCorruptAsync = createPrecomputedGiSystem({ autoLoad: true });
+  assert.equal(await giCorruptAsync.readyPromise, false);
+  assert.equal(giCorruptAsync.getStats().loaded, false);
+  giCorruptAsync.dispose();
+  delete globalThis.window.__GI_PREBAKED_PROMISE__;
 
   // Async preload path via window.__GI_PREBAKED_PROMISE__
   globalThis.window.__GI_PREBAKED_PROMISE__ = Promise.resolve(diskBuf);

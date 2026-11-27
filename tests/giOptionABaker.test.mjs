@@ -16,9 +16,11 @@ import {
 } from '../src/graphics/giSceneExtractor.js';
 import {
   GI_SLICE_LUT_SIZE,
+  GI_BAKE_PARAMS,
   buildCurvilinearProbeLattice,
   auditLatticeAgainstTriangles,
   bakeGiProbeVolume,
+  traceAmbientCubeBvh,
 } from '../src/graphics/giProbeBaker.js';
 
 function buildRealSectorScene(level, mats) {
@@ -186,4 +188,35 @@ test('giSceneExtractor: handles empty scenes, non-indexed/flipped/degenerate geo
     'Microscopic emissive triangle below area threshold is skipped'
   );
   assert.equal(extracted.portals.length, 2, 'Default portal descriptors extracted for oilrig & bridge');
+});
+
+test('giProbeBaker: primary rays exclude emissive triangles (no double-count fireflies); HDR enters solely via NEE', () => {
+  assert.equal(GI_BAKE_PARAMS.primarySolidOnly, true);
+  assert.equal(GI_BAKE_PARAMS.emissiveNeeGain, 2.2);
+
+  // Build a scene with a large close emissive quad (would be hit by many Fibonacci rays if solidOnly=false)
+  const emGeo = new THREE.PlaneGeometry(6, 6);
+  const emMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.0, 0.2, 0.0) });
+  const tpl = new THREE.Group();
+  tpl.add(new THREE.Mesh(emGeo, emMat));
+  const slotMesh = new THREE.Object3D();
+  slotMesh.position.set(0, 6, -104);
+  const emScene = extractSectorTriangleScene(
+    { shadowBatches: [{ mode: 'instanced', templateGroup: tpl, slots: [{ kind: 'beacon', mesh: slotMesh }] }] },
+    { level: 1, floorY: 0, ghostMargin: 55 }
+  );
+  const emptyScene = extractSectorTriangleScene(null, { level: 1, floorY: 0 });
+  assert.equal(emScene.emissiveEmitters.length, 1);
+
+  const noNee = traceAmbientCubeBvh(0, 6, -100, emScene, { includeEmissive: false });
+  const pureSky = traceAmbientCubeBvh(0, 6, -100, emptyScene, { includeEmissive: false });
+  assert.deepEqual(
+    noNee.cube,
+    pureSky.cube,
+    'Primary rays must ignore emissive triangles so NEE is the sole emissive illumination path'
+  );
+
+  const withNee = traceAmbientCubeBvh(0, 6, -100, emScene, { includeEmissive: true });
+  assert.ok(withNee.emissiveContrib > 0.5, 'NEE must inject deterministic HDR emissive energy');
+  assert.ok(withNee.cube[5 * 3] > noNee.cube[5 * 3] + 0.5, '-Z face facing beacon must receive NEE red radiance');
 });

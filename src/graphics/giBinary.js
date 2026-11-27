@@ -14,7 +14,60 @@ export const GI_VOLUME_LAYERS = GI_FACE_COUNT * GI_GRID_NZ; // 192
 export const GI_SLICE_LUT_SIZE = 256;
 export const GI_SLICE_LUT_U16 = GI_SLICE_LUT_SIZE * 4; // 1024 uint16 (2048 B)
 export const GI_VOLUME_U16 = GI_GRID_NX * GI_GRID_NY * GI_VOLUME_LAYERS * 4; // 15360 uint16 (30720 B)
+export const GI_SECTOR_VRAM_KIB = ((GI_VOLUME_U16 + GI_SLICE_LUT_U16) * 2) / 1024; // 32 KiB
 export const GI_PREBAKED_URL = 'assets/gi/sectors.gi.bin';
+const GI_MAX_SECTORS = 64;
+
+/**
+ * SSOT offline bake parameters hashed into `computeGiSourceHash` so any radiometric or ray
+ * budget change immediately invalidates stale `assets/gi/sectors.gi.bin` in `task gi:bake:check`.
+ */
+export const GI_BAKE_PARAMS = Object.freeze({
+  rays: 64,
+  bounceHemiMix: 0.35,
+  bounceGiMix: 0.65,
+  surfaceBounceScale: 0.55,
+  emissiveMaxDist: 34.0,
+  emissiveNeeMaxSolidAngle: 0.65,
+  // Intentional artistic boost (+120%) for compact HDR beacons via deterministic BVH-shadowed NEE
+  emissiveNeeGain: 2.2,
+  // Primary rays intersect solid occluders only; HDR emissives enter exclusively via NEE (no double-count fireflies)
+  primarySolidOnly: true,
+});
+
+/** Validated curvilinear 5×4×32 placement profiles (`C8`) per portal class. */
+export const SECTOR_GI_PROFILES = Object.freeze({
+  oilrig: Object.freeze({
+    outerMult: 1.48,
+    capHalfW: 24.0,
+    axisFollow: 0.5,
+    y0: 4.5,
+    y1Frac: 0.58,
+    underDeckMargin: 1.4,
+    yTop: 20.5,
+    zCfg: Object.freeze({ baseW: 0.55, edgeSig: 4.8, edgeAmp: 9.5, midAmp: 2.8, maxW: 9.0 }),
+  }),
+  bridge: Object.freeze({
+    outerMult: 1.38,
+    capHalfW: 24.5,
+    axisFollow: 1.0,
+    y0: 4.5,
+    y1Frac: 0.58,
+    underDeckMargin: 2.0,
+    yTop: 18.5,
+    zCfg: Object.freeze({ baseW: 0.18, edgeSig: 3.2, edgeAmp: 6.5, midAmp: 2.8, maxW: 9.0 }),
+  }),
+  junglearch: Object.freeze({
+    outerMult: 1.32,
+    capHalfW: 22.0,
+    axisFollow: 1.0,
+    y0: 4.5,
+    y1Frac: 0.65,
+    underDeckMargin: 1.4,
+    yTop: 18.5,
+    zCfg: Object.freeze({ baseW: 0.55, edgeSig: 3.2, edgeAmp: 6.5, midAmp: 2.8, maxW: 9.0 }),
+  }),
+});
 
 function fnvMixInt(h, v) {
   let x = (h ^ (v | 0)) >>> 0;
@@ -28,13 +81,56 @@ function fnvMixStr(h, s) {
   return x;
 }
 
+function fnvMixNum(h, v) {
+  return fnvMixInt(h, Math.round(Number(v) * 1000));
+}
+
+function mixBakeConfigHash(h, bakeParams, profiles) {
+  let x = fnvMixInt(h, bakeParams.rays);
+  x = fnvMixNum(x, bakeParams.bounceHemiMix);
+  x = fnvMixNum(x, bakeParams.bounceGiMix);
+  x = fnvMixNum(x, bakeParams.surfaceBounceScale);
+  x = fnvMixNum(x, bakeParams.emissiveMaxDist);
+  x = fnvMixNum(x, bakeParams.emissiveNeeMaxSolidAngle);
+  x = fnvMixNum(x, bakeParams.emissiveNeeGain);
+  x = fnvMixInt(x, bakeParams.primarySolidOnly ? 1 : 0);
+  for (const key of Object.keys(profiles).sort()) {
+    const p = profiles[key];
+    x = fnvMixStr(x, key);
+    x = fnvMixNum(x, p.outerMult);
+    x = fnvMixNum(x, p.capHalfW);
+    x = fnvMixNum(x, p.axisFollow);
+    x = fnvMixNum(x, p.y0);
+    x = fnvMixNum(x, p.y1Frac);
+    x = fnvMixNum(x, p.underDeckMargin);
+    x = fnvMixNum(x, p.yTop);
+    const zc = p.zCfg || {};
+    x = fnvMixNum(x, zc.baseW ?? 0);
+    x = fnvMixNum(x, zc.edgeSig ?? 0);
+    x = fnvMixNum(x, zc.edgeAmp ?? 0);
+    x = fnvMixNum(x, zc.midAmp ?? 0);
+    x = fnvMixNum(x, zc.maxW ?? 0);
+  }
+  return x >>> 0;
+}
+
+function computePayloadFnv1a(u8, startOffset = GI_BIN_HEADER_BYTES) {
+  let h = 2166136261 >>> 0;
+  for (let i = startOffset; i < u8.length; i++) {
+    h = Math.imul((h ^ u8[i]) >>> 0, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
 /**
- * Computes a deterministic FNV-1a 32-bit fingerprint of canonical scenery slot placements
- * so unit tests detect stale `assets/gi/sectors.gi.bin` immediately if any sector layout changes.
+ * Computes a deterministic FNV-1a 32-bit fingerprint of canonical scenery slot placements,
+ * curvilinear placement profiles, and offline bake parameters so `task gi:bake:check` & unit tests
+ * detect stale `assets/gi/sectors.gi.bin` immediately on either geometry or baker changes.
  */
-export function computeGiSourceHash(sectorSpecs) {
+export function computeGiSourceHash(sectorSpecs, bakeParams = GI_BAKE_PARAMS, profiles = SECTOR_GI_PROFILES) {
   let h = 2166136261 >>> 0;
   h = fnvMixInt(h, GI_BIN_VERSION);
+  h = mixBakeConfigHash(h, bakeParams, profiles);
   for (const spec of sectorSpecs) {
     h = fnvMixInt(h, spec.level);
     h = fnvMixInt(h, Math.round((spec.floorY || 0) * 100));
@@ -140,7 +236,48 @@ export function encodePrebakedGiBinary(sectors, sourceHash = 0) {
     u8.set(new Uint8Array(s.vol1bHalf.buffer, s.vol1bHalf.byteOffset, volBytes), v1Off);
     u8.set(new Uint8Array(s.vol2bHalf.buffer, s.vol2bHalf.byteOffset, volBytes), v2Off);
   }
+  dv.setUint32(16, computePayloadFnv1a(u8, GI_BIN_HEADER_BYTES), true);
   return u8;
+}
+
+function validateIbgiSliceBounds(off, byteLen, totalLen, headerAndTable, label) {
+  if ((off & 1) !== 0 || off < headerAndTable || off + byteLen > totalLen) {
+    throw new Error(`Invalid IBGI ${label} slice bounds: offset=${off} len=${byteLen} total=${totalLen}`);
+  }
+}
+
+function parseIbgiSectorEntry(dv, buf, byteOffset, byteLength, headerAndTable, index) {
+  const base = GI_BIN_HEADER_BYTES + index * GI_BIN_ENTRY_BYTES;
+  const level = dv.getUint32(base + 0, true);
+  const lutOff = dv.getUint32(base + 52, true);
+  const v1Off = dv.getUint32(base + 56, true);
+  const v2Off = dv.getUint32(base + 60, true);
+  validateIbgiSliceBounds(lutOff, GI_SLICE_LUT_U16 * 2, byteLength, headerAndTable, 'lut');
+  validateIbgiSliceBounds(v1Off, GI_VOLUME_U16 * 2, byteLength, headerAndTable, 'vol1b');
+  validateIbgiSliceBounds(v2Off, GI_VOLUME_U16 * 2, byteLength, headerAndTable, 'vol2b');
+  return {
+    level,
+    floorY: dv.getFloat32(base + 4, true),
+    profile: {
+      y0: dv.getFloat32(base + 8, true),
+      y1Frac: dv.getFloat32(base + 12, true),
+      underDeckMargin: dv.getFloat32(base + 16, true),
+      yTop: dv.getFloat32(base + 20, true),
+    },
+    bakedAnchorZ: dv.getFloat32(base + 24, true),
+    bakedAnchorAltZ: dv.getFloat32(base + 28, true),
+    stats: {
+      probeCount: dv.getUint32(base + 32, true),
+      relocatedCount: dv.getUint32(base + 36, true),
+      backfaceBadCount: dv.getUint32(base + 40, true),
+      solidTriCount: dv.getUint32(base + 44, true),
+      emissiveEmitterCount: dv.getUint32(base + 48, true),
+      vramKib: GI_SECTOR_VRAM_KIB,
+    },
+    sliceLutHalf: new Uint16Array(buf, byteOffset + lutOff, GI_SLICE_LUT_U16),
+    vol1bHalf: new Uint16Array(buf, byteOffset + v1Off, GI_VOLUME_U16),
+    vol2bHalf: new Uint16Array(buf, byteOffset + v2Off, GI_VOLUME_U16),
+  };
 }
 
 /** Parses an `IBGI` v1 `ArrayBuffer` into zero-copy `Uint16Array` GPU-ready sector views (<0.1 ms). */
@@ -158,38 +295,25 @@ export function parsePrebakedGiBinary(input) {
     throw new Error(`Invalid IBGI header: magic=0x${magic.toString(16)} version=${version}`);
   }
   const count = dv.getUint32(8, true);
+  const headerAndTable = GI_BIN_HEADER_BYTES + count * GI_BIN_ENTRY_BYTES;
+  if (count === 0 || count > GI_MAX_SECTORS || headerAndTable > byteLength) {
+    throw new Error(`Invalid IBGI sector table: count=${count} total=${byteLength}`);
+  }
+  const storedChecksum = dv.getUint32(16, true);
+  if (storedChecksum !== 0) {
+    const actualChecksum = computePayloadFnv1a(new Uint8Array(buf, byteOffset, byteLength), GI_BIN_HEADER_BYTES);
+    if (actualChecksum !== storedChecksum) {
+      throw new Error(
+        `Invalid IBGI payload checksum: expected=0x${storedChecksum.toString(16)} actual=0x${actualChecksum.toString(16)}`
+      );
+    }
+  }
   const sourceHash = dv.getUint32(20, true);
   const sectors = new Map();
 
   for (let i = 0; i < count; i++) {
-    const base = GI_BIN_HEADER_BYTES + i * GI_BIN_ENTRY_BYTES;
-    const level = dv.getUint32(base + 0, true);
-    const lutOff = dv.getUint32(base + 52, true);
-    const v1Off = dv.getUint32(base + 56, true);
-    const v2Off = dv.getUint32(base + 60, true);
-    sectors.set(level, {
-      level,
-      floorY: dv.getFloat32(base + 4, true),
-      profile: {
-        y0: dv.getFloat32(base + 8, true),
-        y1Frac: dv.getFloat32(base + 12, true),
-        underDeckMargin: dv.getFloat32(base + 16, true),
-        yTop: dv.getFloat32(base + 20, true),
-      },
-      bakedAnchorZ: dv.getFloat32(base + 24, true),
-      bakedAnchorAltZ: dv.getFloat32(base + 28, true),
-      stats: {
-        probeCount: dv.getUint32(base + 32, true),
-        relocatedCount: dv.getUint32(base + 36, true),
-        backfaceBadCount: dv.getUint32(base + 40, true),
-        solidTriCount: dv.getUint32(base + 44, true),
-        emissiveEmitterCount: dv.getUint32(base + 48, true),
-        vramKib: 32,
-      },
-      sliceLutHalf: new Uint16Array(buf, byteOffset + lutOff, GI_SLICE_LUT_U16),
-      vol1bHalf: new Uint16Array(buf, byteOffset + v1Off, GI_VOLUME_U16),
-      vol2bHalf: new Uint16Array(buf, byteOffset + v2Off, GI_VOLUME_U16),
-    });
+    const entry = parseIbgiSectorEntry(dv, buf, byteOffset, byteLength, headerAndTable, i);
+    sectors.set(entry.level, entry);
   }
   return { version, sourceHash, byteLength, sectors };
 }
