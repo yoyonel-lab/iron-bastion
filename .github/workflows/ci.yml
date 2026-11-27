@@ -62,10 +62,11 @@ jobs:
           task test:gameplay:feasibility
           task replay:check
 
-      - name: Verify ST4D dynamic constants manifest sync
+      - name: Verify ST4D dynamic constants manifest & prebaked GI SSOT hash sync
         run: |
           task st4d:extract
           git diff --exit-code docs/data/st4d.constants.json
+          task gi:bake:check
 
   qa-unit:
     name: Tests Unitaires & Couverture >= 80%
