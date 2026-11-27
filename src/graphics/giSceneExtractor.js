@@ -3,7 +3,10 @@ import { SUN_DIR, clamp, smoothstep } from '../core/math.js';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { buildTriangleBvh, TRI_FLAG_SOLID, TRI_FLAG_EMISSIVE } from '../core/triangleBvh.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
+import { wrapCorridorZ } from './giBinary.js';
 import { SURFACE_HEX } from './palette.js';
+
+export { wrapCorridorZ };
 
 const PORTAL_KINDS = new Set(['oilrig', 'bridge', 'junglearch']);
 
@@ -113,11 +116,6 @@ export function evalFloorRadiance(x, z, biome, shadowed) {
     wc[1] + (lc[1] - wc[1]) * landMask,
     wc[2] + (lc[2] - wc[2]) * landMask,
   ];
-}
-
-/** Wraps canonical Z into `[CORRIDOR_MIN_Z, CORRIDOR_MAX_Z)` (`[-310, +45)`). */
-export function wrapCorridorZ(z) {
-  return ((((z - CORRIDOR_MIN_Z) % CORRIDOR_SPAN) + CORRIDOR_SPAN) % CORRIDOR_SPAN) + CORRIDOR_MIN_Z;
 }
 
 const HEX_NAME_MAP = new Map(Object.entries(SURFACE_HEX).map(([k, v]) => [v, k]));
@@ -274,10 +272,10 @@ function collectGroupMeshes(root) {
   return out;
 }
 
-function computeSlotCanonicalMat(slot, floorY) {
+function computeSlotCanonicalMat(slot, floorY, zOffset = 0, forceZeroY = false) {
   const m = slot.mesh;
-  const zCanon = wrapCorridorZ(slot.currPos?.z ?? m.position.z);
-  const yRel = (slot.currPos?.y ?? m.position.y) - floorY;
+  const zCanon = wrapCorridorZ((slot.currPos?.z ?? m.position.z) - zOffset);
+  const yRel = forceZeroY ? 0 : (slot.currPos?.y ?? m.position.y) - floorY;
   const x = slot.currPos?.x ?? m.position.x;
   _mSlot.compose(new THREE.Vector3(x, yRel, zCanon), m.quaternion, m.scale);
   return { mat4: _mSlot.clone(), x, yRel, zCanon };
@@ -356,7 +354,10 @@ function countFlaggedTris(flags) {
  * Extracts the complete real Three.js triangle geometry, SSOT material albedos, and HDR emissive
  * emitters for a periodic sector (`sceneryList.shadowBatches`) into a flat Triangle BVH.
  */
-export function extractSectorTriangleScene(sceneryList, { level = 1, floorY = 0, ghostMargin = 55 } = {}) {
+export function extractSectorTriangleScene(
+  sceneryList,
+  { level = 1, floorY = 0, ghostMargin = 55, zOffset = 0, forceZeroY = false } = {}
+) {
   const t0 = performance.now();
   const acc = {
     v0: [],
@@ -382,7 +383,7 @@ export function extractSectorTriangleScene(sceneryList, { level = 1, floorY = 0,
     const instParts = batch.mode === 'instanced' ? collectGroupMeshes(batch.templateGroup) : null;
     for (const slot of batch.slots || []) {
       if (!slot?.mesh || slot.kind === 'waterfall') continue;
-      const { mat4, x, zCanon } = computeSlotCanonicalMat(slot, floorY);
+      const { mat4, x, zCanon } = computeSlotCanonicalMat(slot, floorY, zOffset, forceZeroY);
       const kindId = internTag(acc.kindNames, acc.kindMap, slot.kind || 'scenery');
       if (PORTAL_KINDS.has(slot.kind)) portals.push(extractPortalDescriptor(slot, x, zCanon));
       const parts = batch.mode === 'heroHorizon' ? collectHeroSlotParts(slot.mesh) : instParts;

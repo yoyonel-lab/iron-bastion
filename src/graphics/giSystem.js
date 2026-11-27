@@ -158,7 +158,7 @@ vec3 evalPrecomputedGi( vec3 worldPos, vec3 worldNormal ) {
   return cX * n2.x + cY * n2.y + cZ * n2.z;
 }
 
-vec3 evalGiDebugColor( vec3 worldPos, vec3 giIrrad, float aoVal, vec3 flatIndirect ) {
+vec3 evalGiDebugColor( vec3 worldPos, vec3 giIrrad, float aoVal, vec3 flatIndirect, vec3 diffuseAlbedo ) {
   if ( uGiDebug < 1.5 ) return giIrrad;
   if ( uGiDebug < 2.5 ) return giIrrad * aoVal;
   if ( uGiDebug < 3.5 ) {
@@ -169,7 +169,7 @@ vec3 evalGiDebugColor( vec3 worldPos, vec3 giIrrad, float aoVal, vec3 flatIndire
     vec3 base = vec3( c.uZ, c.xNorm * 0.7 + 0.15, clamp( c.yIdx / 3.0, 0.0, 1.0 ) ) * 0.45 + giIrrad * 0.4;
     return base + vec3( 0.15, 0.9, 1.0 ) * zLine * 0.65 + vec3( 1.0, 0.7, 0.2 ) * ( xLine + yLine ) * 0.35;
   }
-  vec3 delta = abs( giIrrad - flatIndirect * 3.14159 );
+  vec3 delta = abs( giIrrad * diffuseAlbedo - flatIndirect );
   return delta * 2.5;
 }
 `;
@@ -281,63 +281,81 @@ export function createPrecomputedGiSystem({
 } = {}) {
   const registeredSectors = new Map(); // level -> { sceneryList, floorY, anchorSlot, anchorSlotAlt }
   const prebakedSectors = new Map(); // level -> parsed binary sector entry
-  const gpuTexCache = new Map(); // `${level}:${bounces}` -> { volumeTex, sliceLutTex }
 
   let mode = settings?.giMode ?? 2; // 0=Off, 1=1-bounce, 2=2-bounce
   let intensity = settings?.giIntensity ?? 1.0;
   let debugMode = 0;
   let activeLevel = 0;
-  let activeKey = '';
+  let activeBounces = 0;
+  let activeVolumeTex = null;
+  let activeSliceLutTex = null;
+  let uploadedLevel = 0;
+  let uploadedBounces = 0;
   let loaded = false;
   let loadMs = 0;
   let sourceHash = 0;
 
-  function applyUniformsForActive(entry, texPack) {
-    if (!entry || !texPack || mode <= 0 || intensity <= 0.001) {
+  function isGiSamplingNeeded() {
+    return mode > 0 && (intensity > 0.001 || debugMode > 0);
+  }
+
+  function applyUniformsForActive(entry) {
+    const floorY = SHARED_GI_UNIFORMS.uGiParams.value.z;
+    if (!entry || !activeVolumeTex || !activeSliceLutTex || !isGiSamplingNeeded()) {
       SHARED_GI_UNIFORMS.uGiVolume.value = DUMMY_GI_VOLUME;
       SHARED_GI_UNIFORMS.uGiSliceLut.value = DUMMY_GI_SLICE_LUT;
-      SHARED_GI_UNIFORMS.uGiParams.value.set(mode > 0 ? intensity : 0, GI_DEFAULT_MIX, 0, 0);
+      SHARED_GI_UNIFORMS.uGiParams.value.set(mode > 0 ? intensity : 0, GI_DEFAULT_MIX, floorY, 0);
       return;
     }
     const p = entry.profile;
-    SHARED_GI_UNIFORMS.uGiVolume.value = texPack.volumeTex;
-    SHARED_GI_UNIFORMS.uGiSliceLut.value = texPack.sliceLutTex;
-    SHARED_GI_UNIFORMS.uGiParams.value.set(intensity, GI_DEFAULT_MIX, SHARED_GI_UNIFORMS.uGiParams.value.z, 1.0);
+    SHARED_GI_UNIFORMS.uGiVolume.value = activeVolumeTex;
+    SHARED_GI_UNIFORMS.uGiSliceLut.value = activeSliceLutTex;
+    SHARED_GI_UNIFORMS.uGiParams.value.set(intensity, GI_DEFAULT_MIX, floorY, 1.0);
     SHARED_GI_UNIFORMS.uGiYParams.value.set(p.y0, p.y1Frac, p.underDeckMargin, p.yTop);
   }
 
-  function ensureGpuTextures(entry, bounces) {
-    const key = `${entry.level}:${bounces}`;
-    const existing = gpuTexCache.get(key);
-    if (existing) return existing;
+  function syncActiveGpuTextures(entry, bounces) {
     const volHalf = bounces >= 2 ? entry.vol2bHalf : entry.vol1bHalf;
-    const volumeTex = createVolumeTexFromHalf(volHalf, entry.level, bounces);
-    const sliceLutTex = createSliceLutTexFromHalf(entry.sliceLutHalf, entry.level);
-    gpuManager?.tagResource?.(volumeTex, { owner: 'precomputedGi', scope: `sector-${entry.level}` });
-    gpuManager?.tagResource?.(sliceLutTex, { owner: 'precomputedGi', scope: `sector-${entry.level}` });
-    const pack = { volumeTex, sliceLutTex };
-    gpuTexCache.set(key, pack);
-    return pack;
+    if (!activeVolumeTex) {
+      activeVolumeTex = createVolumeTexFromHalf(volHalf, entry.level, bounces);
+      activeSliceLutTex = createSliceLutTexFromHalf(entry.sliceLutHalf, entry.level);
+      gpuManager?.tagResource?.(activeVolumeTex, { owner: 'precomputedGi', scope: 'active-sector' });
+      gpuManager?.tagResource?.(activeSliceLutTex, { owner: 'precomputedGi', scope: 'active-sector' });
+      uploadedLevel = entry.level;
+      uploadedBounces = bounces;
+      return;
+    }
+    if (uploadedLevel !== entry.level || uploadedBounces !== bounces) {
+      activeVolumeTex.image.data = volHalf;
+      activeVolumeTex.name = `gi_volume_s${entry.level}_${bounces}b`;
+      activeVolumeTex.needsUpdate = true;
+      uploadedBounces = bounces;
+    }
+    if (uploadedLevel !== entry.level) {
+      activeSliceLutTex.image.data = entry.sliceLutHalf;
+      activeSliceLutTex.name = `gi_slice_lut_s${entry.level}`;
+      activeSliceLutTex.needsUpdate = true;
+      uploadedLevel = entry.level;
+    }
   }
 
   function activateSector(level) {
     activeLevel = level;
-    if (mode <= 0 || !loaded) {
-      activeKey = '';
-      applyUniformsForActive(null, null);
+    if (!loaded || !isGiSamplingNeeded()) {
+      activeBounces = 0;
+      applyUniformsForActive(null);
       return null;
     }
     const entry = prebakedSectors.get(level);
     if (!entry) {
-      activeKey = '';
-      applyUniformsForActive(null, null);
+      activeBounces = 0;
+      applyUniformsForActive(null);
       return null;
     }
     const bounces = mode >= 2 ? 2 : 1;
-    const key = `${level}:${bounces}`;
-    const texPack = ensureGpuTextures(entry, bounces);
-    activeKey = key;
-    applyUniformsForActive(entry, texPack);
+    syncActiveGpuTextures(entry, bounces);
+    activeBounces = bounces;
+    applyUniformsForActive(entry);
     return entry;
   }
 
@@ -373,28 +391,29 @@ export function createPrecomputedGiSystem({
     mode = Math.max(0, Math.min(2, parseInt(cfg.giMode ?? 2, 10) || 0));
     intensity = clamp(Number(cfg.giIntensity ?? 1.0), 0, 2.0);
     if (activeLevel > 0) activateSector(activeLevel);
-    else applyUniformsForActive(null, null);
+    else applyUniformsForActive(null);
   }
 
   function setDebugMode(nextMode) {
     const num = typeof nextMode === 'boolean' ? (nextMode ? 1 : 0) : parseInt(nextMode, 10) || 0;
     debugMode = clamp(num, 0, 4);
     SHARED_GI_UNIFORMS.uGiDebug.value = debugMode;
+    if (activeLevel > 0 && loaded) activateSector(activeLevel);
   }
 
   function update({ state, alpha = 1.0 } = {}) {
     if (!state) return;
     const lvl = state.level || 1;
     SHARED_GI_UNIFORMS.uGiParams.value.z = state.plateauY || 0;
-    if (mode <= 0 || !loaded) {
-      if (SHARED_GI_UNIFORMS.uGiParams.value.w > 0.5) applyUniformsForActive(null, null);
+    if (!loaded || !isGiSamplingNeeded()) {
+      if (SHARED_GI_UNIFORMS.uGiParams.value.w > 0.5) applyUniformsForActive(null);
       activeLevel = lvl;
+      activeBounces = 0;
       SHARED_GI_UNIFORMS.uGiScrollZ.value = 0.0;
       return;
     }
     const bounces = mode >= 2 ? 2 : 1;
-    const wantKey = `${lvl}:${bounces}`;
-    if (activeKey !== wantKey || SHARED_GI_UNIFORMS.uGiParams.value.w < 0.5) {
+    if (activeLevel !== lvl || activeBounces !== bounces || SHARED_GI_UNIFORMS.uGiParams.value.w < 0.5) {
       activateSector(lvl);
     }
     const entry = prebakedSectors.get(lvl);
@@ -423,7 +442,7 @@ export function createPrecomputedGiSystem({
       sourceHash,
       bakesTotal: 0,
       lastBakeMs: loadMs,
-      cachedVariants: gpuTexCache.size,
+      cachedVariants: activeVolumeTex ? 1 : 0,
       vramKib: active ? active.stats.vramKib : 0,
       probeCount: active ? active.stats.probeCount : 0,
       relocatedCount: active ? active.stats.relocatedCount : 0,
@@ -437,13 +456,15 @@ export function createPrecomputedGiSystem({
   }
 
   function dispose() {
-    for (const pack of gpuTexCache.values()) {
-      pack.volumeTex?.dispose?.();
-      pack.sliceLutTex?.dispose?.();
-    }
-    gpuTexCache.clear();
-    activeKey = '';
-    applyUniformsForActive(null, null);
+    activeVolumeTex?.dispose?.();
+    activeSliceLutTex?.dispose?.();
+    activeVolumeTex = null;
+    activeSliceLutTex = null;
+    uploadedLevel = 0;
+    uploadedBounces = 0;
+    activeLevel = 0;
+    activeBounces = 0;
+    applyUniformsForActive(null);
   }
 
   syncSettings(settings || { giMode: 2, giIntensity: 1.0 });

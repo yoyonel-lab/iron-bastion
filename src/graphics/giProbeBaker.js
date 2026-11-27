@@ -1,12 +1,10 @@
 import { clamp } from '../core/math.js';
 import { raycastBvh, anyHitBvh, nearestTriangleBvh, TRI_FLAG_EMISSIVE } from '../core/triangleBvh.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
-import { evalSkyRadiance, evalFloorRadiance, wrapCorridorZ } from './giSceneExtractor.js';
+import { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE, wrapCorridorZ } from './giBinary.js';
+import { evalSkyRadiance, evalFloorRadiance } from './giSceneExtractor.js';
 
-export const GI_GRID_NX = 5;
-export const GI_GRID_NY = 4;
-export const GI_GRID_NZ = 32;
-export const GI_SLICE_LUT_SIZE = 256;
+export { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE };
 
 const X_UNIT_COLS = [-1.0, -0.5, 0.0, 0.5, 1.0];
 
@@ -263,24 +261,28 @@ function locateYBracket(g0, g1, tz, y, ny) {
   return { iy0: ny - 1, iy1: ny - 1, ty: 0 };
 }
 
+function locatePeriodicZSlice(zSlices, z) {
+  const nz = zSlices.length;
+  let iz0 = nz - 1;
+  for (let i = 0; i < nz; i++) if (zSlices[i] <= z) iz0 = i;
+  const iz1 = (iz0 + 1) % nz;
+  const z0 = zSlices[iz0];
+  let z1 = zSlices[iz1];
+  let zw = z;
+  if (iz1 === 0) {
+    z1 += CORRIDOR_SPAN;
+    if (zw < z0) zw += CORRIDOR_SPAN;
+  }
+  return { iz0, iz1, tz: clamp((zw - z0) / Math.max(1e-4, z1 - z0), 0, 1) };
+}
+
 /** Builds a trilinear locator matching the GPU `uGiSliceLut` coordinate transform. */
 export function buildTrilinearSliceLocator(zSlices, sliceGrids, nx = GI_GRID_NX, ny = GI_GRID_NY) {
-  const nz = zSlices.length;
   const idx = (iz, ix, iy) => (iz * nx + ix) * ny + iy;
 
   return (x, y, zRaw) => {
     const z = wrapCorridorZ(zRaw);
-    let iz0 = nz - 1;
-    for (let i = 0; i < nz; i++) if (zSlices[i] <= z) iz0 = i;
-    const iz1 = (iz0 + 1) % nz;
-    const z0 = zSlices[iz0];
-    let z1 = zSlices[iz1];
-    let zw = z;
-    if (iz1 === 0) {
-      z1 += CORRIDOR_SPAN;
-      if (zw < z0) zw += CORRIDOR_SPAN;
-    }
-    const tz = clamp((zw - z0) / Math.max(1e-4, z1 - z0), 0, 1);
+    const { iz0, iz1, tz } = locatePeriodicZSlice(zSlices, z);
 
     const g0 = sliceGrids[iz0];
     const g1 = sliceGrids[iz1];
@@ -318,17 +320,7 @@ export function packGiSliceLut(zSlices, sliceGrids) {
 
   for (let i = 0; i < GI_SLICE_LUT_SIZE; i++) {
     const z = CORRIDOR_MIN_Z + ((i + 0.5) / GI_SLICE_LUT_SIZE) * CORRIDOR_SPAN;
-    let iz0 = nz - 1;
-    for (let k = 0; k < nz; k++) if (zSlices[k] <= z) iz0 = k;
-    const iz1 = (iz0 + 1) % nz;
-    const z0 = zSlices[iz0];
-    let z1 = zSlices[iz1];
-    let zw = z;
-    if (iz1 === 0) {
-      z1 += CORRIDOR_SPAN;
-      if (zw < z0) zw += CORRIDOR_SPAN;
-    }
-    const tz = clamp((zw - z0) / Math.max(1e-4, z1 - z0), 0, 1);
+    const { iz0, iz1, tz } = locatePeriodicZSlice(zSlices, z);
     const uZ = ((iz0 + tz + 0.5) / nz) % 1.0;
     const g0 = sliceGrids[iz0];
     const g1 = sliceGrids[iz1];

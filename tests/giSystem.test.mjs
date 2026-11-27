@@ -5,7 +5,7 @@ import path from 'node:path';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
-import { createMaterialLibrary } from '../src/graphics/materials.js';
+import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
@@ -37,32 +37,7 @@ import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
 createDomMock();
 
 function buildMinimalMaterials() {
-  return createMaterialLibrary(
-    {
-      rockMap: null,
-      rockNormalMap: null,
-      rockHeightMap: null,
-      rockOrmhMap: null,
-      armorMap: null,
-      armorNormalMap: null,
-      armorHeightMap: null,
-      armorOrmhMap: null,
-      armorRoughMap: null,
-      oceanNormalMap: null,
-      oceanFoamMap: null,
-      foliageMap: null,
-      foliageNormalMap: null,
-      foliageHeightMap: null,
-      foliageOrmhMap: null,
-      barkMap: null,
-      barkOrmhMap: null,
-      boaScaleMap: null,
-      boaScaleNormalMap: null,
-      boaScaleHeightMap: null,
-      boaScaleOrmhMap: null,
-    },
-    { value: 0 }
-  );
+  return createMaterialLibrary(createNullTextures(), { value: 0 });
 }
 
 function createTreeDocMock() {
@@ -276,15 +251,30 @@ test('giSystem: zero-bake runtime loader, dual-anchor phase lock & async preload
   const liveRgb = gi.evalCpuAt([2.0, 6.5, 0], [0, 1, 0]);
   assert.ok(liveRgb[0] > 0 && liveRgb[1] > 0 && liveRgb[2] > 0);
 
-  // Switch to 1-bounce & S2 -> still 0 runtime bakes
+  // Switch to 1-bounce & S2 -> still 0 runtime bakes & constant single-pair VRAM (cachedVariants === 1)
   gi.syncSettings({ giMode: 1, giIntensity: 0.85 });
   assert.equal(gi.getStats().bounces, 1);
   assert.equal(gi.getStats().bakesTotal, 0);
+  assert.equal(gi.getStats().cachedVariants, 1);
   gi.update({ state: { level: 2, worldScrollZ: 0, plateauY: 0 }, alpha: 1.0 });
   assert.equal(gi.getStats().activeLevel, 2);
   assert.equal(gi.getStats().bakesTotal, 0);
+  assert.equal(gi.getStats().cachedVariants, 1);
   // Missing sector level gracefully disables GI
   assert.equal(gi.activateSector(99), null);
+
+  // Intensity == 0 disables GI sampling normally, but F7 shader debug views stay operational
+  gi.activateSector(1);
+  gi.syncSettings({ giMode: 2, giIntensity: 0 });
+  gi.update({ state: { level: 1, worldScrollZ: 0, plateauY: 0 }, alpha: 1.0 });
+  assert.equal(gi.getStats().active, false);
+  gi.setDebugMode(4);
+  assert.equal(gi.getDebugMode(), 4);
+  assert.equal(gi.getStats().active, true);
+  gi.setDebugMode(false);
+  assert.equal(gi.getDebugMode(), 0);
+  assert.equal(gi.getStats().active, false);
+  gi.syncSettings({ giMode: 2, giIntensity: 1.0 });
 
   // Debug modes & Off mode
   gi.setDebugMode(true);
@@ -356,8 +346,13 @@ test('giInspector + giInspectorPanel: lazy BVH extraction, overlay modes, half-f
   });
   assert.equal(panel.isOpen(), false);
 
-  // Open panel -> creates DOM + 3D InstancedMesh (stripped attributes: no normal/uv)
+  // Open panel -> creates DOM + 3D InstancedMesh (stripped attributes: no normal/uv) without mutating sim currPos
+  const zSnapshotBefore = s1List.map((s) => s?.currPos?.z ?? null);
   panel.toggle();
+  assert.deepEqual(
+    s1List.map((s) => s?.currPos?.z ?? null),
+    zSnapshotBefore
+  );
   assert.equal(panel.isOpen(), true);
   assert.equal(inspector.isOpen(), true);
   assert.equal(scene.children.length, 1);

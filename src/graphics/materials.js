@@ -293,6 +293,8 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         if ( uGiParams.w > 0.5 && ( uGiParams.x > 0.001 || uGiDebug > 0.5 ) ) {
           _giIrrad = evalPrecomputedGi( vStaticShadowPos, vStaticShadowNorm );
           if ( uGiParams.x > 0.001 ) {
+            // _giIrrad stores average incoming radiance L_avg = E / pi (Ambient Cube / Three.js envMap convention),
+            // so Lambertian reflected radiance is L_o = (diffuseColor / pi) * (pi * L_avg) = _giIrrad * diffuseColor.
             vec3 _giDiffuse = _giIrrad * material.diffuseColor * uGiParams.x;
             reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, _giDiffuse, clamp( uGiParams.y, 0.0, 1.0 ) );
           }
@@ -318,7 +320,7 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         } else if ( uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5 ) {
           outgoingLight = evalStaticShadowDebugColor( vStaticShadowPos, _staticShadow );
         } else if ( uGiDebug > 0.5 && uGiParams.w > 0.5 ) {
-          outgoingLight = evalGiDebugColor( vStaticShadowPos, _giIrrad, ambientOcclusion, _flatIndirect );
+          outgoingLight = evalGiDebugColor( vStaticShadowPos, _giIrrad, ambientOcclusion, _flatIndirect, material.diffuseColor );
         }
         #include <opaque_fragment>`
       );
@@ -371,8 +373,35 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
   return material;
 }
 
+/** Headless null-texture stub for offline bakers, ST4D labo & unit tests (SSOT). */
+export function createNullTextures() {
+  return {
+    rockMap: null,
+    rockNormalMap: null,
+    rockHeightMap: null,
+    rockOrmhMap: null,
+    armorMap: null,
+    armorNormalMap: null,
+    armorHeightMap: null,
+    armorOrmhMap: null,
+    armorRoughMap: null,
+    oceanNormalMap: null,
+    oceanFoamMap: null,
+    foliageMap: null,
+    foliageNormalMap: null,
+    foliageHeightMap: null,
+    foliageOrmhMap: null,
+    barkMap: null,
+    barkOrmhMap: null,
+    boaScaleMap: null,
+    boaScaleNormalMap: null,
+    boaScaleHeightMap: null,
+    boaScaleOrmhMap: null,
+  };
+}
+
 /** Shared architectural & industrial material palette with channel-packed ORMH AO + vertex AO. */
-export function createMaterialLibrary(textures, reliefScaleUniform) {
+export function createMaterialLibrary(textures = createNullTextures(), reliefScaleUniform = { value: 0 }) {
   const rockOrmh = textures.rockOrmhMap || textures.rockHeightMap || null;
   const armorOrmh = textures.armorOrmhMap || textures.armorHeightMap || null;
   const armorRough = textures.armorRoughMap || armorOrmh || null;

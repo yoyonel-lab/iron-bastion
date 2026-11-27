@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three';
-import { createMaterialLibrary } from '../src/graphics/materials.js';
+import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
@@ -18,32 +20,6 @@ import {
   auditLatticeAgainstTriangles,
   bakeGiProbeVolume,
 } from '../src/graphics/giProbeBaker.js';
-
-function createNullTextures() {
-  return {
-    rockMap: null,
-    rockNormalMap: null,
-    rockHeightMap: null,
-    rockOrmhMap: null,
-    armorMap: null,
-    armorNormalMap: null,
-    armorHeightMap: null,
-    armorOrmhMap: null,
-    armorRoughMap: null,
-    oceanNormalMap: null,
-    oceanFoamMap: null,
-    foliageMap: null,
-    foliageNormalMap: null,
-    foliageHeightMap: null,
-    foliageOrmhMap: null,
-    barkMap: null,
-    barkOrmhMap: null,
-    boaScaleMap: null,
-    boaScaleNormalMap: null,
-    boaScaleHeightMap: null,
-    boaScaleOrmhMap: null,
-  };
-}
 
 function buildRealSectorScene(level, mats) {
   const root = new THREE.Group();
@@ -79,6 +55,20 @@ test('giSceneExtractor: SSOT sky, floor, and periodic Z wrap behave accurately a
   assert.equal(wrapCorridorZ(45), -310);
   assert.equal(wrapCorridorZ(-315), 40);
   assert.equal(wrapCorridorZ(50), -305);
+
+  // SSOT parity lock: sky GLSL literals in environment.js must match BIOME_GI_SSOT
+  const envSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/graphics/environment.js'), 'utf8');
+  for (const lvl of [1, 2, 3]) {
+    const b = BIOME_GI_SSOT[lvl];
+    for (const key of ['skyZenith', 'skyMid', 'skyHorizon', 'skyAbyss', 'haloTint']) {
+      const vec = `vec3(${b[key].map((v) => v.toFixed(2)).join(', ')})`;
+      const vecShort = `vec3(${b[key].map((v) => (Number.isInteger(v) ? v.toFixed(1) : v.toFixed(2))).join(', ')})`;
+      assert.ok(
+        envSrc.includes(vec) || envSrc.includes(vecShort),
+        `BIOME_GI_SSOT[${lvl}].${key} (${vec}) drifted from src/graphics/environment.js`
+      );
+    }
+  }
 });
 
 test('giProbeBaker (Option A): real S1/S2/S3 Triangle BVH catches fine sub-parts and resolves to 0 blocked', () => {

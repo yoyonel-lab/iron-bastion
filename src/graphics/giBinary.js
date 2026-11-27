@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 
 export const GI_BIN_MAGIC = 0x49474249; // 'IBGI' LE
 export const GI_BIN_VERSION = 1;
@@ -14,9 +15,6 @@ export const GI_SLICE_LUT_SIZE = 256;
 export const GI_SLICE_LUT_U16 = GI_SLICE_LUT_SIZE * 4; // 1024 uint16 (2048 B)
 export const GI_VOLUME_U16 = GI_GRID_NX * GI_GRID_NY * GI_VOLUME_LAYERS * 4; // 15360 uint16 (30720 B)
 export const GI_PREBAKED_URL = 'assets/gi/sectors.gi.bin';
-
-const CORRIDOR_MIN_Z = -310;
-const CORRIDOR_SPAN = 355;
 
 function fnvMixInt(h, v) {
   let x = (h ^ (v | 0)) >>> 0;
@@ -196,7 +194,8 @@ export function parsePrebakedGiBinary(input) {
   return { version, sourceHash, byteLength, sectors };
 }
 
-function wrapZ(z) {
+/** Wraps canonical Z into `[CORRIDOR_MIN_Z, CORRIDOR_MAX_Z)` (`[-310, +45)`). */
+export function wrapCorridorZ(z) {
   return ((((z - CORRIDOR_MIN_Z) % CORRIDOR_SPAN) + CORRIDOR_SPAN) % CORRIDOR_SPAN) + CORRIDOR_MIN_Z;
 }
 
@@ -276,7 +275,7 @@ export function evalCpuCurvilinearGiHalf(sectorEntry, bounces, worldPos, worldNo
   if (!sectorEntry?.sliceLutHalf) return [0, 0, 0];
   const volHalf = bounces >= 2 ? sectorEntry.vol2bHalf : sectorEntry.vol1bHalf;
   if (!volHalf) return [0, 0, 0];
-  const zCanon = wrapZ(worldPos[2] - scrollZ);
+  const zCanon = wrapCorridorZ(worldPos[2] - scrollZ);
   const sl = sampleSliceLutHalf(sectorEntry.sliceLutHalf, zCanon);
   const xNorm = clamp((worldPos[0] - (sl.cx - sl.halfW)) / Math.max(2 * sl.halfW, 1.0), 0, 1);
   const fx = xNorm * (GI_GRID_NX - 1);

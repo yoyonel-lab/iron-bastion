@@ -35,8 +35,11 @@ function createStrippedUnitBoxGeo() {
   return geo;
 }
 
-function rgbLuminance(r, g, b) {
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+function rgbToYCoCg(r, g, b) {
+  const co = r - b;
+  const tmp = b + co * 0.5;
+  const cg = g - tmp;
+  return [tmp + cg * 0.5, co, cg];
 }
 
 function readProbeHalfRgb(volHalf, probe) {
@@ -114,12 +117,12 @@ function evaluateHalfFloatVsBvhDeltaE(sectorEntry, bounces, bvhScene, worldPos, 
     const gtR = gt.cube[f * 3];
     const gtG = gt.cube[f * 3 + 1];
     const gtB = gt.cube[f * 3 + 2];
-    const yGpu = rgbLuminance(gpuRgb[0], gpuRgb[1], gpuRgb[2]);
-    const yGt = rgbLuminance(gtR, gtG, gtB);
-    smapeYSum += Math.abs(yGpu - yGt) / Math.max(0.05, 0.5 * (yGpu + yGt));
-    smapeCSum +=
-      (Math.abs(gpuRgb[0] - gtR) + Math.abs(gpuRgb[1] - gtG) + Math.abs(gpuRgb[2] - gtB)) /
-      Math.max(0.15, 0.5 * (gpuRgb[0] + gpuRgb[1] + gpuRgb[2] + gtR + gtG + gtB));
+    const [yGpu, coGpu, cgGpu] = rgbToYCoCg(gpuRgb[0], gpuRgb[1], gpuRgb[2]);
+    const [yGt, coGt, cgGt] = rgbToYCoCg(gtR, gtG, gtB);
+    smapeYSum += Math.abs(yGpu - yGt) / (Math.abs(yGpu) + Math.abs(yGt) + 0.04);
+    const cDiff = Math.hypot(coGpu - coGt, cgGpu - cgGt);
+    const cNorm = Math.hypot(coGpu, cgGpu) + Math.hypot(coGt, cgGt) + 0.06;
+    smapeCSum += cDiff / cNorm;
     gpuAvg[0] += gpuRgb[0] / 6;
     gpuAvg[1] += gpuRgb[1] / 6;
     gpuAvg[2] += gpuRgb[2] / 6;
@@ -170,28 +173,16 @@ export function createGiInspector({ scene, precomputedGi, arwing, state, gpuMana
     if (existing) return existing;
     const reg = precomputedGi?.getRegisteredSector?.(level);
     if (!reg?.sceneryList) return null;
-    // Shift slots back to canonical baked phase so BVH/lattice match the prebaked IBGI asset 1:1
-    const deltaZ = SHARED_GI_UNIFORMS.uGiScrollZ.value;
-    const saved = [];
-    for (let i = 0; i < reg.sceneryList.length; i++) {
-      const s = reg.sceneryList[i];
-      if (!s?.currPos) continue;
-      saved.push([s, s.currPos.z, s.currPos.y]);
-      s.currPos.z = wrapCorridorZ(s.currPos.z - deltaZ);
-      if (reg.floorY > 0) s.currPos.y = reg.floorY;
-    }
-    let bvhScene;
-    let lattice;
-    try {
-      bvhScene = extractSectorTriangleScene(reg.sceneryList, { level, floorY: reg.floorY });
-      lattice = buildCurvilinearProbeLattice(bvhScene, { resolveTriangles: true });
-    } finally {
-      for (let i = 0; i < saved.length; i++) {
-        saved[i][0].currPos.z = saved[i][1];
-        saved[i][0].currPos.y = saved[i][2];
-      }
-    }
+    // Shift slots back to canonical baked phase in read-only extraction (zero mutation of sim currPos)
+    const bvhScene = extractSectorTriangleScene(reg.sceneryList, {
+      level,
+      floorY: reg.floorY,
+      zOffset: SHARED_GI_UNIFORMS.uGiScrollZ.value,
+      forceZeroY: reg.floorY > 0,
+    });
+    const lattice = buildCurvilinearProbeLattice(bvhScene, { resolveTriangles: true });
     const pack = { bvhScene, lattice, leaves: collectCanonicalBvhLeaves(bvhScene.bvh) };
+    debugBvhCache.clear();
     debugBvhCache.set(level, pack);
     return pack;
   }
@@ -214,6 +205,7 @@ export function createGiInspector({ scene, precomputedGi, arwing, state, gpuMana
 
   function disposeOverlay() {
     disposeBvhOverlay();
+    debugBvhCache.clear();
     if (rootGroup && rootGroup.parent) rootGroup.parent.remove(rootGroup);
     probeGeo?.dispose?.();
     probeMat?.dispose?.();
@@ -369,7 +361,7 @@ export function createGiInspector({ scene, precomputedGi, arwing, state, gpuMana
       lastDeltaE = null;
       return null;
     }
-    const dbgPack = ensureDebugBvhForLevel(sectorEntry.level, sectorEntry);
+    const dbgPack = ensureDebugBvhForLevel(sectorEntry.level);
     if (!dbgPack) return null;
     const shipPos = arwing?.shipRoot?.position;
     const worldPos = shipPos ? [shipPos.x, shipPos.y, shipPos.z] : [0, 6.5, 0];
@@ -396,7 +388,7 @@ export function createGiInspector({ scene, precomputedGi, arwing, state, gpuMana
     if (!sectorEntry) {
       if (rootGroup) rootGroup.visible = false;
     } else {
-      const dbgPack = ensureDebugBvhForLevel(sectorEntry.level, sectorEntry);
+      const dbgPack = ensureDebugBvhForLevel(sectorEntry.level);
       if (dbgPack) {
         if (rootGroup) rootGroup.visible = true;
         const bounces = precomputedGi.getStats().bounces || 2;
@@ -446,7 +438,7 @@ export function createGiInspector({ scene, precomputedGi, arwing, state, gpuMana
     getBvhLeafCount: () => (cachedLevel ? debugBvhCache.get(cachedLevel)?.leaves.length || 0 : 0),
     getDebugBvhForActive: () => {
       const sec = precomputedGi?.getActiveSectorData?.();
-      return sec ? ensureDebugBvhForLevel(sec.level, sec) : null;
+      return sec ? ensureDebugBvhForLevel(sec.level) : null;
     },
     sampleDeltaENow,
     getLastDeltaE: () => lastDeltaE,

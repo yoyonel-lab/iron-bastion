@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
-import { createMaterialLibrary } from '../src/graphics/materials.js';
+import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
@@ -28,32 +28,6 @@ import { pickGiPhaseAnchorPair } from '../src/graphics/giSystem.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const OUT_PATH = path.join(ROOT, 'assets/gi/sectors.gi.bin');
-
-function createNullTextures() {
-  return {
-    rockMap: null,
-    rockNormalMap: null,
-    rockHeightMap: null,
-    rockOrmhMap: null,
-    armorMap: null,
-    armorNormalMap: null,
-    armorHeightMap: null,
-    armorOrmhMap: null,
-    armorRoughMap: null,
-    oceanNormalMap: null,
-    oceanFoamMap: null,
-    foliageMap: null,
-    foliageNormalMap: null,
-    foliageHeightMap: null,
-    foliageOrmhMap: null,
-    barkMap: null,
-    barkOrmhMap: null,
-    boaScaleMap: null,
-    boaScaleNormalMap: null,
-    boaScaleHeightMap: null,
-    boaScaleOrmhMap: null,
-  };
-}
 
 function buildCanonicalSectors() {
   const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
