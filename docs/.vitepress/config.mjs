@@ -73,6 +73,7 @@ export default withMermaid(
           text: 'Explications (Architecture)',
           items: [
             { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
+            { text: 'Soleil HDR & Optique Atmosphérique (AAA)', link: '/explanation/soleil-hdr-et-optique-atmospherique' },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
             { text: 'Cache Texture GPU & Méthodologie Bench', link: '/explanation/gpu-cache-texture-et-methodologie-bench' },

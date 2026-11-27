@@ -126,6 +126,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
+    uSunDiscScale: { value: 0 },
     uCloudTex: { value: cloudTex },
     uHorizonTex: { value: horizonTex },
     uBiomeMix: { value: 0 },
@@ -133,6 +134,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
   };
 
   const skyMat = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
@@ -143,8 +145,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
       uniform mat4 modelMatrix;
       uniform mat4 viewMatrix;
       uniform mat4 projectionMatrix;
-      attribute vec3 position;
-      varying vec3 vWorldDir;
+      in vec3 position;
+      out vec3 vWorldDir;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldDir = position;
@@ -156,20 +158,30 @@ export function createEnvironment(scene, renderer, textures, settings) {
       uniform float uTime;
       uniform float uScrollZ;
       uniform vec3 uSunDir;
+      uniform float uSunDiscScale;
       uniform sampler2D uCloudTex;
       uniform sampler2D uHorizonTex;
       uniform float uBiomeMix;
       uniform float uJungleMix;
-      varying vec3 vWorldDir;
+      in vec3 vWorldDir;
+      out vec4 outColor;
+
+      // Peak-normalized Henyey-Greenstein phase function (1.0 at cosTheta=1, zero pow() cost).
+      float hgPhase(float cosTheta, float g) {
+        float oneMinusG = 1.0 - g;
+        float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 1e-5);
+        float ratio = oneMinusG * inversesqrt(denom);
+        return ratio * ratio * ratio;
+      }
 
       vec4 sampleHorizonStrip(float u, float lv, float stripIdx) {
         float v = (stripIdx + clamp(lv, 0.012, 0.988)) / 3.0;
-        return texture2D(uHorizonTex, vec2(u, v));
+        return texture(uHorizonTex, vec2(u, v));
       }
 
       float sampleCloudDensity(vec2 uv, float morphShift) {
-        float base = texture2D(uCloudTex, uv).r;
-        float wisp = texture2D(uCloudTex, uv * 1.75 + vec2(morphShift, -morphShift * 0.65)).g;
+        float base = texture(uCloudTex, uv).r;
+        float wisp = texture(uCloudTex, uv * 1.75 + vec2(morphShift, -morphShift * 0.65)).g;
         return mix(base, wisp, 0.22);
       }
 
@@ -196,6 +208,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec3 topCol  = mix(vec3(0.92, 0.87, 0.77), vec3(0.98, 0.83, 0.68), uBiomeMix);
         topCol = mix(topCol, vec3(1.0, 1.0, 1.0), uJungleMix);
         vec3 col = mix(baseCol, topCol, lit);
+        float silver = hgPhase(max(dot(dir, uSunDir), 0.0), 0.84) * (1.0 - density * 0.72) * 0.26 * uSunDiscScale;
+        col = min(col + vec3(1.0, 0.88, 0.68) * silver, vec3(1.02));
         return vec4(col, density * 0.94);
       }
 
@@ -212,21 +226,54 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(y, 0.0)));
         sky = mix(sky, zenith, smoothstep(0.20, 0.85, max(y, 0.0)));
 
+        // Double-lobe Henyey-Greenstein atmospheric Mie (dustier S2 canyon, clearer S3 jungle), clamped <= 0.96.
         float sunDot = max(dot(dir, uSunDir), 0.0);
-        float mieHalo = pow(sunDot, 12.0) * 0.34 + pow(sunDot, 140.0) * 0.38;
-        vec3 haloTint = mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.92, 0.72), uJungleMix);
+        float gWide = mix(mix(0.72, 0.77, uBiomeMix), 0.67, uJungleMix);
+        float wideAmp = mix(mix(0.32, 0.42, uBiomeMix), 0.26, uJungleMix);
+        float aureoleAmp = mix(mix(0.36, 0.44, uBiomeMix), 0.30, uJungleMix);
+        float mieHalo = hgPhase(sunDot, gWide) * wideAmp + hgPhase(sunDot, 0.935) * aureoleAmp;
+        vec3 haloTint = mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.65, 0.34), uBiomeMix);
+        haloTint = mix(haloTint, vec3(1.0, 0.92, 0.72), uJungleMix);
         sky += haloTint * mieHalo;
         sky = min(sky, vec3(0.96));
 
+        float cloudTau = 0.0;
         if (y > 0.01) {
           vec4 cHigh = evalCloudLayer(dir, 78.0, 0.00135, 0.36, 0.17);
           vec4 cLow  = evalCloudLayer(dir, 42.0, 0.00210, 0.75, 0.53);
           sky = mix(sky, cHigh.rgb, cHigh.a);
           sky = mix(sky, cLow.rgb, cLow.a);
+          cloudTau = cHigh.a * 1.15 + cLow.a * 1.45;
         } else {
           vec3 abyss = mix(vec3(0.11, 0.24, 0.36), vec3(0.34, 0.23, 0.14), uBiomeMix);
           abyss = mix(abyss, vec3(0.07, 0.22, 0.24), uJungleMix);
           sky = mix(horizon, abyss, smoothstep(0.0, -0.25, y));
+        }
+
+        // Physically motivated solar disc: Eddington/Hestroffer-Magnan spectral limb darkening,
+        // fwidth() angular AA, tight double-lobe HG corona, and Beer-Lambert cloud transmittance.
+        // Disabled (uSunDiscScale=0) during PMREM IBL bake; capped <= 3.40 linear HDR for incandescent AgX core + localized 1.08 bloom.
+        if (uSunDiscScale > 0.001 && sunDot > 0.94 && y > -0.02) {
+          const float SUN_RADIUS = 0.0215;
+          float alpha = length(dir - uSunDir);
+          float aa = max(fwidth(alpha) * 1.25, 0.0011);
+          float sunDisc = 1.0 - smoothstep(SUN_RADIUS - aa, SUN_RADIUS + aa, alpha);
+          float rNorm = clamp(alpha / SUN_RADIUS, 0.0, 1.0);
+          float mu = sqrt(max(0.0, 1.0 - rNorm * rNorm));
+          float muPow = pow(max(mu, 1e-4), 0.65);
+          vec3 limbDark = vec3(1.0) - vec3(0.36, 0.56, 0.78) * (1.0 - muPow);
+
+          vec3 sunTint = mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.88, 0.68), uBiomeMix);
+          sunTint = mix(sunTint, vec3(1.0, 0.99, 0.94), uJungleMix);
+          vec3 coronaTint = mix(vec3(1.0, 0.78, 0.44), vec3(1.0, 0.68, 0.32), uBiomeMix);
+          coronaTint = mix(coronaTint, vec3(1.0, 0.92, 0.70), uJungleMix);
+
+          float corona = hgPhase(sunDot, 0.988) * 0.76 + hgPhase(sunDot, 0.962) * 0.30;
+          float cloudTrans = clamp(exp(-cloudTau * 0.85), 0.24, 1.0);
+          float horizonVis = smoothstep(-0.02, 0.03, y);
+          sky += (sunTint * limbDark * (sunDisc * 2.95) + coronaTint * (corona * 0.72))
+            * cloudTrans * horizonVis * uSunDiscScale;
+          sky = min(sky, vec3(3.40));
         }
 
         if (y > -0.04 && y < 0.29) {
@@ -248,11 +295,11 @@ export function createEnvironment(scene, renderer, textures, settings) {
           sky = mix(sky, pano.rgb, pano.a);
         }
 
-        gl_FragColor = vec4(sky, 1.0);
+        outColor = vec4(sky, 1.0);
       }
     `,
   });
-  skyMat.customProgramCacheKey = () => 'sky-dome-360-v1';
+  skyMat.customProgramCacheKey = () => 'sky-dome-360-v2';
 
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 24, 16), skyMat);
   skyDome.renderOrder = 50;
@@ -291,6 +338,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
     envSeaMat.dispose();
     pmremGen.dispose();
   }
+  // Enable visible regulated HDR solar disc after PMREM IBL bake so IBL stays 100% ring-free & invariant.
+  skyUniforms.uSunDiscScale.value = 1.0;
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
   sunLight.position.copy(SUN_DIR).multiplyScalar(140);
