@@ -38,19 +38,19 @@ Une grille cartésienne uniforme `4 × 3 × 32` centrée sur $x \in [-22, +22]$,
 
 ---
 
-## 2. Architecture curviligne `5 × 4 × 32` + LUT 1D `uGiSpineLut` (`C8_ZERO_BLOCK`)
+## 2. Architecture curviligne `5 × 4 × 32` + LUT 1D `uGiSliceLut` (`C8_ZERO_BLOCK`)
 
 Pour couvrir intégralement le volume libre **sous les portiques**, **sur les côtés des portiques** et **au plafond de $\Omega$** sans surcoût GPU ni tétraèdres coûteux, la grille quitte le repère cartésien droit au profit d'un **repère curviligne périodique guidé par les portiques**.
 
 ```mermaid
 flowchart LR
   ST4D["Hitboxes ST4D périodiques<br/>(355 m · S1 / S2 / S3)"] --> Z["1. Densité adaptative Z<br/>32 tranches CDF inversée<br/>(gaussiennes bords portiques)"]
-  ST4D --> SP["2. Spline portiques<br/>centerX(s), deckY(s), spanX(s)<br/>clampées dans Ω"]
+  ST4D --> SP["2. Axe portiques lissé<br/>centerX(s), deckY(s), spanX(s)<br/>clampés dans Ω"]
   Z --> GRID["3. Grille curviligne 5 × 4 × 32<br/>5 colonnes u ∈ {-1,-0.5,0,+0.5,+1}<br/>4 altitudes [y0, y1, y2, yTop]"]
   SP --> GRID
   GRID --> PINCH["4. Pincement par tranche<br/>optimisation locale (cx, halfW)<br/>pour maximiser la garde SDF"]
   PINCH --> RELOC["5. Relocalisation résiduelle<br/>si SDF < 0.35 m uniquement<br/>(≤ 3 pas · poussée ≤ 2.6 m)"]
-  RELOC --> LUT["6. Encodage GPU zéro surcoût<br/>Volume 5×4×32 (30 KiB)<br/>+ uGiSpineLut 256×1 RGBA16F (2 KiB)"]
+  RELOC --> LUT["6. Encodage GPU zéro surcoût<br/>Volume 5×4×32 (30 KiB)<br/>+ uGiSliceLut 256×1 RGBA16F (2 KiB)"]
 ```
 
 ### 2.1 Discrétisation adaptative longitudinale ($N_z = 32$)
@@ -65,10 +65,10 @@ où $\Delta_{\text{per}}(a, b) \in [-177.5, +177.5]$ est la distance circulaire 
 
 Pour chaque tranche $i_z \in \{0,\dots,31\}$ :
 
-- **Spline lissée** : entre deux portiques successifs (avec palier constant sur $[s_p - h_p - 2.5,\; s_p + h_p + 2.5]$ autour de chaque portique), `evalPortalSpine(s)` interpole par *smoothstep* cubique $3u^2 - 2u^3$ le centre $c_x^{\text{port}}(s)$, la hauteur de tablier $y_{\text{deck}}(s)$ et la demi-portée $w_{\text{span}}(s)$.
+- **Axe central lissé** : entre deux portiques successifs (avec palier constant sur $[s_p - h_p - 2.5,\; s_p + h_p + 2.5]$ autour de chaque portique), `evalPortalAxis(s)` interpole par *smoothstep* cubique $3u^2 - 2u^3$ le centre $c_x^{\text{port}}(s)$, la hauteur de tablier $y_{\text{deck}}(s)$ et la demi-portée $w_{\text{span}}(s)$.
 - **5 colonnes uniformes en espace local** : $u \in \{-1.0,\; -0.5,\; 0.0,\; +0.5,\; +1.0\}$ donnant :
   $$x(i_z, i_x) = c_x(i_z) + u_{i_x}\cdot \text{halfW}(i_z)$$
-  avec $\text{halfW}_0 = \min(\text{outerMult}\cdot w_{\text{span}},\; \text{capHalfW})$ et $c_{x,0} = \text{clamp}(\text{spineFollow}\cdot c_x^{\text{port}},\; -(26 - \text{halfW}_0),\; +(26 - \text{halfW}_0))$.
+  avec $\text{halfW}_0 = \min(\text{outerMult}\cdot w_{\text{span}},\; \text{capHalfW})$ et $c_{x,0} = \text{clamp}(\text{axisFollow}\cdot c_x^{\text{port}},\; -(26 - \text{halfW}_0),\; +(26 - \text{halfW}_0))$.
   - $u = 0$ : colonne centrale sous portique (axe central jaune au niveau $i_y = 1$).
   - $u = \pm 0.5$ : flancs intérieurs sous portique (vert).
   - $u = \pm 1.0$ : côtés extérieurs hors piliers, couvrant les couloirs d'esquive latéraux dans $\Omega$ (cyan).
@@ -85,16 +85,16 @@ Plutôt que de déplacer aveuglément des dizaines de sondes hors grille (ce qui
 
 ### 2.4 Contrat mémoire GPU : `32.0 KiB` total et `+0` fetch shader
 
-Parce que les 5 colonnes $u \in \{-1, -0.5, 0, +0.5, +1\}$ sont uniformément espacées autour de $c_x(s)$ avec demi-largeur $\text{halfW}(s)$, toute la transformation curviligne tient dans **une seule texture LUT 1D `RGBA16F` de taille `256 × 1` (`uGiSpineLut`)** :
+Parce que les 5 colonnes $u \in \{-1, -0.5, 0, +0.5, +1\}$ sont uniformément espacées autour de $c_x(s)$ avec demi-largeur $\text{halfW}(s)$, toute la transformation curviligne par tranche tient dans **une seule texture LUT 1D `RGBA16F` de taille `256 × 1` (`uGiSliceLut`)** :
 
-| Canal `uGiSpineLut` (`256 × 1`, `RGBA16F`) | Grandeur encodée | Rôle dans le fragment shader |
+| Canal `uGiSliceLut` (`256 × 1`, `RGBA16F`) | Grandeur encodée | Rôle dans le fragment shader |
 | :---: | :--- | :--- |
 | `.r` | `uZ(s) ∈ [0, 1)` | Coordonnée longitudinale adaptative (remplace l'ancienne `uGiZLut`). |
 | `.g` | `centerX(s)` | Centre latéral de la tranche (incluant le pincement). |
 | `.b` | `deckY(s)` | Altitude de tablier locale pour l'indexation verticale non uniforme. |
 | `.a` | `halfW(s)` | Demi-largeur locale de la tranche (incluant le pincement). |
 
-- **Empreinte VRAM** : `5 × 4 × 32 × 6 faces × 8 octets (RGBA16F)` = **`30.0 KiB`** + `uGiSpineLut (256 × 1 × 8 o)` = **`2.0 KiB`** → **`32.0 KiB` au total** (zéro LUT X séparée, `+0` fetch texture additionnel par pixel par rapport à une LUT Z simple).
+- **Empreinte VRAM** : `5 × 4 × 32 × 6 faces × 8 octets (RGBA16F)` = **`30.0 KiB`** + `uGiSliceLut (256 × 1 × 8 o)` = **`2.0 KiB`** → **`32.0 KiB` au total** (zéro LUT X séparée, `+0` fetch texture additionnel par pixel par rapport à une LUT Z simple).
 
 ---
 
@@ -164,13 +164,13 @@ La hiérarchie des poids reflète directement la sévérité visuelle en jeu :
 
 ### 5.1 Espace de recherche & paramètres découverts par secteur
 
-La fonction `optimizeSpline5x4` (`scripts/bench_gi_placement.mjs`) exécute une **descente de coordonnées en 2 passes** sur `10` hyperparamètres (`outerMult`, `capHalfW`, `spineFollow`, `y0`, `y1Frac`, `underDeckMargin`, `yTop`, `zBase`, `zEdgeSig`, `zEdgeAmp`), suivie de l'étape déterministe `C8_ZERO_BLOCK` (pincement par tranche + relocalisation résiduelle `< 0.35 m`).
+La fonction `optimizeCurvilinear5x4` (`scripts/bench_gi_placement.mjs`) exécute une **descente de coordonnées en 2 passes** sur `10` hyperparamètres (`outerMult`, `capHalfW`, `axisFollow`, `y0`, `y1Frac`, `underDeckMargin`, `yTop`, `zBase`, `zEdgeSig`, `zEdgeAmp`), suivie de l'étape déterministe `C8_ZERO_BLOCK` (pincement par tranche + relocalisation résiduelle `< 0.35 m`).
 
 | Paramètre | S1 (`oilrig`) | S2 (`bridge`) | S3 (`junglearch`) | Explication physique découverte par l'optimiseur |
 | :--- | :---: | :---: | :---: | :--- |
 | `outerMult` | `1.48` | `1.38` | `1.32` | Écarte les colonnes extérieures au-delà des piliers pour couvrir les couloirs d'esquive latéraux sans taper les falaises/îlots. |
 | `capHalfW` | `24.0 u` | `24.5 u` | `22.0 u` | Resserre légèrement S3 (`22.0 u`) pour éviter les îlots et carbets latéraux denses. |
-| `spineFollow` | `0.50` | `1.00` | `1.00` | **Découverte clé S1** : suivre à `50 %` le slalom extrême (`±16 u`) garde les `5` colonnes intégralement dans $\Omega$ (`OutΩ = 0 %`) tout en s'alignant sur les portiques. |
+| `axisFollow` | `0.50` | `1.00` | `1.00` | **Découverte clé S1** : suivre à `50 %` le slalom extrême (`±16 u`) garde les `5` colonnes intégralement dans $\Omega$ (`OutΩ = 0 %`) tout en s'alignant sur les portiques. |
 | `y0` | `4.5 u` | `4.5 u` | `4.5 u` | **Découverte clé S2/S3** : remonter la strate basse de `2.8 u` à `4.5 u` dégage proprement les rochers (`boulder ≤ 3.6 u`) et radeaux (`raft ≤ 3.3 u`). |
 | `y1Frac` | `0.58` | `0.58` | `0.65` | Place la couche médiane dans la zone de vol principale sous tablier. |
 | `underDeckMargin` | `1.4 u` | `2.0 u` | `1.4 u` | Maintient la 3e couche juste sous la face inférieure du tablier pour capturer la transition d'ombre nette sans pénétrer le solide. |
@@ -186,8 +186,8 @@ Tous les chiffres ci-dessous proviennent de l'exécution directe de `task gi:ben
 | Configuration | VRAM (KiB) | `SMAPE_Y` (%) | `P95_Y` (%) | `SMAPE_C` (%) | `LeakP` (%) | `BF_Bloq` (%) | `OutΩ` (%) | `Pop95` | `PopMax` | **$J_{v2}$** | Gain vs `C0` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `C0: 4×3 droite [-22] unif (ancien)` | `18.0` | `5.5` | `18.5` | `9.1` | `7.9` | `4.7` | `0.0` | `4.00` | `6.48` | `57.9` | — |
-| `C4: 5×3 SPLINE sous-tablier` | `24.5` | `5.3` | `11.6` | `8.7` | `0.8` | `0.0` | `9.4` | `4.47` | `7.59` | `38.5` | `-33.5 %` |
-| `C6: 5×4 SPLINE + yTop=20.5 + inΩ` | `32.0` | `4.6` | `11.7` | `7.9` | `2.2` | `0.0` | `0.0` | `4.22` | `7.59` | `31.4` | `-45.8 %` |
+| `C4: 5×3 curviligne sous-tablier` | `24.5` | `5.3` | `11.6` | `8.7` | `0.8` | `0.0` | `9.4` | `4.47` | `7.59` | `38.5` | `-33.5 %` |
+| `C6: 5×4 curviligne + yTop=20.5 + inΩ` | `32.0` | `4.6` | `11.7` | `7.9` | `2.2` | `0.0` | `0.0` | `4.22` | `7.59` | `31.4` | `-45.8 %` |
 | `C7_OPT` | `32.0` | `4.1` | `10.6` | `7.4` | `1.2` | `0.0` | `0.0` | `3.87` | `7.00` | `27.4` | `-52.7 %` |
 | **`C8_ZERO_BLOCK (reloc=0)`** | **`32.0`** | **`4.1`** | **`10.6`** | **`7.4`** | **`1.2`** | **`0.0`** | **`0.0`** | **`3.87`** | **`7.00`** | **`27.4`** | **`-52.7 %`** |
 
@@ -196,8 +196,8 @@ Tous les chiffres ci-dessous proviennent de l'exécution directe de `task gi:ben
 | Configuration | VRAM (KiB) | `SMAPE_Y` (%) | `P95_Y` (%) | `SMAPE_C` (%) | `LeakP` (%) | `BF_Bloq` (%) | `OutΩ` (%) | `Pop95` | `PopMax` | **$J_{v2}$** | Gain vs `C0` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `C0: 4×3 droite [-22] unif (ancien)` | `18.0` | `5.6` | `15.1` | `9.8` | `5.2` | `4.2` | `0.0` | `3.40` | `5.48` | `49.8` | — |
-| `C4: 5×3 SPLINE sous-tablier` | `24.5` | `6.7` | `21.3` | `10.6` | `7.2` | `3.3` | `0.0` | `3.12` | `5.75` | `56.3` | `+13.1 %` *(régression)* |
-| `C6: 5×4 SPLINE + yTop=20.5 + inΩ` | `32.0` | `4.2` | `10.5` | `8.1` | `3.2` | `2.5` | `0.0` | `3.12` | `5.75` | `36.2` | `-27.3 %` |
+| `C4: 5×3 curviligne sous-tablier` | `24.5` | `6.7` | `21.3` | `10.6` | `7.2` | `3.3` | `0.0` | `3.12` | `5.75` | `56.3` | `+13.1 %` *(régression)* |
+| `C6: 5×4 curviligne + yTop=20.5 + inΩ` | `32.0` | `4.2` | `10.5` | `8.1` | `3.2` | `2.5` | `0.0` | `3.12` | `5.75` | `36.2` | `-27.3 %` |
 | `C7_OPT` | `32.0` | `3.6` | `7.4` | `7.6` | `1.6` | `0.8` | `0.0` | `3.06` | `5.35` | `26.1` | `-47.6 %` |
 | **`C8_ZERO_BLOCK (reloc=0)`** | **`32.0`** | **`3.6`** | **`7.5`** | **`7.7`** | **`1.1`** | **`0.0`** | **`0.0`** | **`3.06`** | **`5.35`** | **`23.6`** | **`-52.6 %`** |
 
@@ -206,8 +206,8 @@ Tous les chiffres ci-dessous proviennent de l'exécution directe de `task gi:ben
 | Configuration | VRAM (KiB) | `SMAPE_Y` (%) | `P95_Y` (%) | `SMAPE_C` (%) | `LeakP` (%) | `BF_Bloq` (%) | `OutΩ` (%) | `Pop95` | `PopMax` | **$J_{v2}$** | Gain vs `C0` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `C0: 4×3 droite [-22] unif (ancien)` | `18.0` | `4.9` | `14.0` | `7.7` | `4.9` | `2.6` | `0.0` | `4.84` | `8.19` | `45.7` | — |
-| `C4: 5×3 SPLINE sous-tablier` | `24.5` | `6.0` | `17.1` | `9.4` | `7.4` | `2.1` | `0.0` | `3.98` | `6.52` | `51.1` | `+11.8 %` *(régression)* |
-| `C6: 5×4 SPLINE + yTop=20.5 + inΩ` | `32.0` | `3.9` | `9.0` | `6.4` | `3.3` | `1.6` | `0.0` | `3.98` | `6.52` | `33.6` | `-26.5 %` |
+| `C4: 5×3 curviligne sous-tablier` | `24.5` | `6.0` | `17.1` | `9.4` | `7.4` | `2.1` | `0.0` | `3.98` | `6.52` | `51.1` | `+11.8 %` *(régression)* |
+| `C6: 5×4 curviligne + yTop=20.5 + inΩ` | `32.0` | `3.9` | `9.0` | `6.4` | `3.3` | `1.6` | `0.0` | `3.98` | `6.52` | `33.6` | `-26.5 %` |
 | `C7_OPT` | `32.0` | `3.4` | `7.9` | `5.8` | `1.0` | `0.5` | `0.0` | `3.95` | `5.86` | `24.6` | `-46.2 %` |
 | **`C8_ZERO_BLOCK (reloc=2)`** | **`32.0`** | **`3.4`** | **`7.7`** | **`5.8`** | **`1.0`** | **`0.0`** | **`0.0`** | **`3.95`** | **`6.13`** | **`23.4`** | **`-48.8 %`** |
 
@@ -220,7 +220,7 @@ Vérifié en direct dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle
 
 | Type de sonde (code couleur Labo 3D) | S1 (`oilrig`) | S2 (`bridge`) | S3 (`junglearch`) | Rôle volumique |
 | :--- | :---: | :---: | :---: | :--- |
-| **Axe central** (`#fde047`, jaune) | `32` | `32` | `32` | Colonne centrale $u = 0$, strate médiane $i_y = 1$ suivant la spline des portiques. |
+| **Axe central** (`#fde047`, jaune) | `32` | `32` | `32` | Colonne centrale $u = 0$, strate médiane $i_y = 1$ suivant l'axe lissé des portiques. |
 | **Intérieur portique** (`#4ade80`, vert) | `256` | `256` | `254` | Sous-volume central et flancs intérieurs ($u \in \{-0.5, 0, +0.5\}$, $i_y \in \{0, 1, 2\}$). |
 | **Côtés extérieurs** (`#22d3ee`, cyan) | `192` | `192` | `192` | Couloirs latéraux hors piliers ($u = \pm 1.0$, $i_y \in \{0, 1, 2\}$). |
 | **Plafond $\Omega$** (`#c084fc`, violet) | `160` | `160` | `160` | Strate supérieure ($i_y = 3$, $y_{\text{top}}$) au-dessus des tabliers. |
@@ -238,7 +238,7 @@ Afin de maintenir une séparation stricte entre faits mesurés et travaux à ven
 | :--- | :--- | :--- |
 | **Placement `C8_ZERO_BLOCK` dans $\Omega$**, `0` sonde bloquée, scores `C0 → C8` (`SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$) | **Empiriquement prouvé (sur hitboxes ST4D + proxy 32 rayons RGB)** | `task gi:bench:placement` + inspection 3D visuelle dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md). |
 | **Bake GI sur vraie géométrie triangles Three.js (BVH) & émissifs SSOT** *(Option A)* | **Non encore implémenté** | Étape suivante : remplacer le proxy AABB par le lancer de rayons sur les vrais maillages triangulaires de chaque secteur et vérifier que `0` sonde ne pénètre une sous-pièce fine non couverte par les hitboxes. |
-| **Évaluation perceptuelle WebGL2 finale (`SSIM` / `FLIP`, Inspecteur GI `ΔE` live, coût FPS/frame mobile TBDR)** | **Non encore implémenté** | Étape ultérieure après intégration du shader curviligne `uGiSpineLut` et de l'inspecteur GI in-game. |
+| **Évaluation perceptuelle WebGL2 finale (`SSIM` / `FLIP`, Inspecteur GI `ΔE` live, coût FPS/frame mobile TBDR)** | **Non encore implémenté** | Étape ultérieure après intégration du shader curviligne `uGiSliceLut` et de l'inspecteur GI in-game. |
 
 Pour lancer et reproduire les tableaux complets (ou exporter en JSON) :
 

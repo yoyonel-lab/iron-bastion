@@ -34,7 +34,7 @@ La case **`Probes GI (5×4×32 · C8)`** affiche la grille curviligne périodiqu
 
 | Couleur | Catégorie | Signification géométrique |
 | :--- | :--- | :--- |
-| **Jaune** (`#fde047`) | Axe central | Colonne centrale ($u = 0$, niveau médian $i_y = 1$) suivant la spline des portiques. |
+| **Jaune** (`#fde047`) | Axe central | Colonne centrale ($u = 0$, niveau médian $i_y = 1$) suivant l'axe lissé des portiques. |
 | **Vert** (`#4ade80`) | Intérieur portique | Volume navigable sous les tabliers ($u \in \{-0.5, 0, +0.5\}$, $i_y \in \{0, 1, 2\}$). |
 | **Cyan** (`#22d3ee`) | Côtés extérieurs | Couloirs d'esquive latéraux hors piliers ($u = \pm 1.0$, $i_y \in \{0, 1, 2\}$). |
 | **Violet** (`#c084fc`) | Plafond $\Omega$ | Strate supérieure ($i_y = 3$) couvrant l'espace au-dessus des tabliers. |

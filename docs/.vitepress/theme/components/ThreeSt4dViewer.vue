@@ -39,7 +39,7 @@ const layersVis = reactive({
 
 const giCounts = reactive({
   total: 640,
-  spine: 0,
+  axis: 0,
   inner: 0,
   outer: 0,
   top: 0,
@@ -826,7 +826,7 @@ onBeforeUnmount(() => {
             style="font-size: 11px; line-height: 1.5; margin: 4px 0 2px 16px; opacity: 0.92"
           >
             <div>
-              <span style="color: #fde047">●</span> Axe central : <b>{{ giCounts.spine }}</b>
+              <span style="color: #fde047">●</span> Axe central : <b>{{ giCounts.axis }}</b>
             </div>
             <div>
               <span style="color: #4ade80">●</span> Intérieur portique : <b>{{ giCounts.inner }}</b>

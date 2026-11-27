@@ -411,7 +411,7 @@ function buildAdaptiveSPhases(portals, zCfg = {}) {
   return phases;
 }
 
-function evalPortalSpine(portals, s) {
+function evalPortalAxis(portals, s) {
   if (!portals.length) return { cx: 0, deckY: 14.5, spanX: 15.0 };
   const n = portals.length;
   let idx = n - 1;
@@ -497,12 +497,12 @@ function buildTrilinearLocator(sPhases, sliceGrids, nx, ny) {
 }
 
 function makeSliceGridFromCfg(portals, s, cfg) {
-  if (!cfg.spline) return { cx: 0, halfW: cfg.halfW, yLvls: cfg.yLevels };
-  const sp = evalPortalSpine(portals, s);
+  if (!cfg.curvilinear) return { cx: 0, halfW: cfg.halfW, yLvls: cfg.yLevels };
+  const sp = evalPortalAxis(portals, s);
   const rawHalfW = (cfg.outerMult ?? 1.38) * sp.spanX;
   const halfW = cfg.capHalfW ? Math.min(rawHalfW, cfg.capHalfW) : rawHalfW;
-  const maxCx = cfg.clampSplineInsideOmega ? Math.max(0, 26 - halfW) : 26;
-  const cx = Math.min(maxCx, Math.max(-maxCx, sp.cx * (cfg.spineFollow ?? 1.0)));
+  const maxCx = cfg.clampInsideOmega ? Math.max(0, 26 - halfW) : 26;
+  const cx = Math.min(maxCx, Math.max(-maxCx, sp.cx * (cfg.axisFollow ?? 1.0)));
   const y0 = cfg.y0 ?? 2.8;
   const y1 = sp.deckY * (cfg.y1Frac ?? 0.5);
   const y2 = Math.max(y1 + 1.5, sp.deckY - (cfg.underDeckMargin ?? 2.4));
@@ -530,7 +530,7 @@ function makeCandidate(name, portals, cfg) {
     nx: cfg.nx,
     ny: cfg.ny,
     nz: NZ,
-    vramKib: +((cfg.nx * cfg.ny * NZ * 6 * 8) / 1024 + (cfg.adaptiveZ || cfg.spline ? 2.0 : 0)).toFixed(1),
+    vramKib: +((cfg.nx * cfg.ny * NZ * 6 * 8) / 1024 + (cfg.adaptiveZ || cfg.curvilinear ? 2.0 : 0)).toFixed(1),
     probes,
     locate: buildTrilinearLocator(sPhases, sliceGrids, cfg.nx, cfg.ny),
   };
@@ -835,16 +835,16 @@ function applyTrialParam(baseCfg, param, val) {
   return nextCfg;
 }
 
-function optimizeSpline5x4(portals, boxes, pal, testPts, flightGT) {
+function optimizeCurvilinear5x4(portals, boxes, pal, testPts, flightGT) {
   let bestCfg = {
     nx: 5,
     ny: 4,
     adaptiveZ: true,
-    spline: true,
+    curvilinear: true,
     outerMult: 1.38,
     capHalfW: 24.0,
-    clampSplineInsideOmega: true,
-    spineFollow: 1.0,
+    clampInsideOmega: true,
+    axisFollow: 1.0,
     y0: 2.8,
     y1Frac: 0.5,
     underDeckMargin: 2.4,
@@ -856,7 +856,7 @@ function optimizeSpline5x4(portals, boxes, pal, testPts, flightGT) {
   const trials = [
     ['outerMult', [1.2, 1.32, 1.38, 1.48, 1.6]],
     ['capHalfW', [20.5, 22.0, 23.5, 24.5, 25.5]],
-    ['spineFollow', [0.0, 0.5, 0.85, 1.0]],
+    ['axisFollow', [0.0, 0.5, 0.85, 1.0]],
     ['y0', [2.2, 2.8, 3.6, 4.5]],
     ['y1Frac', [0.42, 0.5, 0.58, 0.65]],
     ['underDeckMargin', [1.4, 2.0, 2.6, 3.4]],
@@ -904,28 +904,28 @@ function main() {
         halfW: 22,
         yLevels: [2.6, 9.5, 19.5],
         adaptiveZ: false,
-        spline: false,
+        curvilinear: false,
       }),
-      makeCandidate('C4: 5x3 SPLINE sous-tablier', portals, {
+      makeCandidate('C4: 5x3 curviligne sous-tablier', portals, {
         nx: 5,
         ny: 3,
         adaptiveZ: true,
-        spline: true,
+        curvilinear: true,
         outerMult: 1.4,
       }),
-      makeCandidate('C6: 5x4 SPLINE + yTop=20.5 + inΩ', portals, {
+      makeCandidate('C6: 5x4 curviligne + yTop=20.5 + inΩ', portals, {
         nx: 5,
         ny: 4,
         adaptiveZ: true,
-        spline: true,
+        curvilinear: true,
         outerMult: 1.38,
         capHalfW: 24.0,
-        clampSplineInsideOmega: true,
+        clampInsideOmega: true,
       }),
     ];
 
     const rows = baseCandidates.map((c) => evaluateCandidate(c, boxes, pal, testPts, flightGT));
-    const { bestCfg, bestRes } = optimizeSpline5x4(portals, boxes, pal, testPts, flightGT);
+    const { bestCfg, bestRes } = optimizeCurvilinear5x4(portals, boxes, pal, testPts, flightGT);
     rows.push(bestRes);
     const c8 = makeZeroBlockCandidate('C8_ZERO_BLOCK', portals, boxes, bestCfg);
     rows.push(evaluateCandidate(c8, boxes, pal, testPts, flightGT));

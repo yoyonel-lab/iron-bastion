@@ -13,7 +13,7 @@ const SECTOR_PROFILES = Object.freeze({
   oilrig: Object.freeze({
     outerMult: 1.48,
     capHalfW: 24.0,
-    spineFollow: 0.5,
+    axisFollow: 0.5,
     y0: 4.5,
     y1Frac: 0.58,
     underDeckMargin: 1.4,
@@ -23,7 +23,7 @@ const SECTOR_PROFILES = Object.freeze({
   bridge: Object.freeze({
     outerMult: 1.38,
     capHalfW: 24.5,
-    spineFollow: 1.0,
+    axisFollow: 1.0,
     y0: 4.5,
     y1Frac: 0.58,
     underDeckMargin: 2.0,
@@ -33,7 +33,7 @@ const SECTOR_PROFILES = Object.freeze({
   junglearch: Object.freeze({
     outerMult: 1.32,
     capHalfW: 22.0,
-    spineFollow: 1.0,
+    axisFollow: 1.0,
     y0: 4.5,
     y1Frac: 0.65,
     underDeckMargin: 1.4,
@@ -223,7 +223,7 @@ function buildAdaptiveSPhases(portals, zCfg) {
   return phases;
 }
 
-function evalPortalSpine(portals, s) {
+function evalPortalAxis(portals, s) {
   if (!portals.length) return { cx: 0, deckY: 14.5, spanX: 15.0 };
   const n = portals.length;
   let idx = n - 1;
@@ -256,10 +256,10 @@ function buildCanonicalPeriodProbes(portals, boxes, prof) {
 
   for (let iz = 0; iz < NZ; iz++) {
     const s = sPhases[iz];
-    const sp = evalPortalSpine(portals, s);
+    const sp = evalPortalAxis(portals, s);
     const baseHalfW = Math.min(prof.outerMult * sp.spanX, prof.capHalfW);
     const maxCx0 = Math.max(0, 26 - baseHalfW);
-    const baseCx = Math.min(maxCx0, Math.max(-maxCx0, sp.cx * prof.spineFollow));
+    const baseCx = Math.min(maxCx0, Math.max(-maxCx0, sp.cx * prof.axisFollow));
     const y1 = sp.deckY * prof.y1Frac;
     const y2 = Math.max(y1 + 1.5, sp.deckY - prof.underDeckMargin);
     const yLvls = [prof.y0, y1, y2, prof.yTop];
@@ -390,7 +390,7 @@ export function buildGiProbesDraftLayer({
 }) {
   const group = new THREE.Group();
   group.name = 'giProbes';
-  const counts = { total: 0, spine: 0, inner: 0, outer: 0, top: 0, relocated: 0, near: 0, blocked: 0 };
+  const counts = { total: 0, axis: 0, inner: 0, outer: 0, top: 0, relocated: 0, near: 0, blocked: 0 };
 
   const p1Frames = frames.filter((f) => f.phase === 1);
   if (p1Frames.length < 2) return { group, counts };
@@ -404,7 +404,7 @@ export function buildGiProbesDraftLayer({
   for (const pr of periodProbes) {
     if (pr.blocked) counts.blocked++;
     else if (pr.relocated) counts.relocated++;
-    else if (pr.ix === 2 && pr.iy === 1) counts.spine++;
+    else if (pr.ix === 2 && pr.iy === 1) counts.axis++;
     else if (pr.iy === 3) counts.top++;
     else if (pr.ix === 0 || pr.ix === 4) counts.outer++;
     else counts.inner++;
@@ -417,7 +417,7 @@ export function buildGiProbesDraftLayer({
   const maxCycle = Math.floor(sMax / CORRIDOR_SPAN);
 
   const rendered = [];
-  const spineVerts = [];
+  const axisVerts = [];
   const innerVerts = [];
   const outerVerts = [];
   const topVerts = [];
@@ -436,13 +436,13 @@ export function buildGiProbesDraftLayer({
       const wy = p.ny * HH;
       const wz = sample.t * TS;
 
-      const isSpine = pr.ix === 2 && pr.iy === 1;
+      const isAxis = pr.ix === 2 && pr.iy === 1;
       const isTop = pr.iy === 3;
       const isOuter = pr.ix === 0 || pr.ix === 4;
 
       let color = isTop ? 0xc084fc : isOuter ? 0x22d3ee : 0x4ade80;
       let r = 0.28;
-      if (isSpine) {
+      if (isAxis) {
         color = 0xfde047;
         r = 0.42;
       }
@@ -465,7 +465,7 @@ export function buildGiProbesDraftLayer({
       const key = `${pr.ix}:${pr.iy}`;
       const prev = prevPts.get(key);
       if (prev) {
-        const dst = isSpine ? spineVerts : isTop ? topVerts : isOuter ? outerVerts : innerVerts;
+        const dst = isAxis ? axisVerts : isTop ? topVerts : isOuter ? outerVerts : innerVerts;
         dst.push(prev[0], prev[1], prev[2], wx, wy, wz);
       }
       prevPts.set(key, [wx, wy, wz]);
@@ -500,7 +500,7 @@ export function buildGiProbesDraftLayer({
     group.add(inst);
   }
 
-  addLineSegments(group, spineVerts, 0xfde047, 0.85, clipPlanes, applyAbDimming, abUniforms);
+  addLineSegments(group, axisVerts, 0xfde047, 0.85, clipPlanes, applyAbDimming, abUniforms);
   addLineSegments(group, innerVerts, 0x4ade80, 0.22, clipPlanes, applyAbDimming, abUniforms);
   addLineSegments(group, outerVerts, 0x22d3ee, 0.18, clipPlanes, applyAbDimming, abUniforms);
   addLineSegments(group, topVerts, 0xc084fc, 0.16, clipPlanes, applyAbDimming, abUniforms);
