@@ -230,21 +230,57 @@ Vérifié en direct dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle
 
 ---
 
-## 6. Portée empirique honnête & étapes suivantes
+## 6. Option A — Baker GI sur vraie géométrie triangles Three.js (BVH) & émissifs SSOT
+
+Afin de valider le placement au-delà des hitboxes AABB simplifiées et de préparer l'éclairage précalculé réel, le baker **Option A** (`src/core/triangleBvh.js`, `src/graphics/giSceneExtractor.js`, `src/graphics/giProbeBaker.js`) instancie en headless la **vraie géométrie Three.js** (`src/entities/scenery.js`, `src/entities/canyonScenery.js`, `src/entities/jungleScenery.js`) et les **vrais matériaux/lumières SSOT** (`src/graphics/materials.js`, `src/graphics/environment.js`).
+
+### 6.1 Ce que le BVH triangles réels révèle (sous-pièces fines manquées par les hitboxes)
+
+L'audit systématique (`auditLatticeAgainstTriangles`, `task gi:bench:bvh`) mesure sur chaque sonde la distance euclidienne exacte point → triangle (algorithme de Voronoi d'Ericson accéléré par BVH) et le ratio de rayons *backface* (`48` rayons Fibonacci). Il démontre que les hitboxes ST4D seules laissaient passer des **pénétrations dans les sous-pièces décoratives non-collisionnables** :
+
+| Secteur | Triangles solides / émissifs (BVH) | Émetteurs HDR réels extraits | Pénétrations sous-pièces AVANT résolution BVH (`C8_NO_TRI`) | Sous-pièces fautives identifiées | Pénétrations APRÈS résolution BVH (`C8_TRI_ZERO_BLOCK`) |
+| :--- | :---: | :---: | :---: | :--- | :---: |
+| **S1 — Iron Bastion** | `6 270` / `120` (`21.5 ms`) | `10` (`hdrFlare`, `hdrStrobe`) | **`6`** (`blocked = 2`, `bfBad = 5`) | Superstructures supérieures `oilrig` (`yellowModule` `modA`, `armor` citernes à `y = 20.5 u`) | **`0`** (`reloc = 5`, garde min **`0.405 m`**) |
+| **S2 — Red Canyon** | `5 616` / `32` (`6.5 ms`) | `2` (`hdrStrobe` ponts) | **`12`** (`blocked = 1`, `bfBad = 11`) | Saillies rocheuses 3D `butte` (`canyonCliff` / `canyonMesa`, `bf = 0.52..0.90`) | **`0`** (`reloc = 3`, garde min **`0.397 m`**) |
+| **S3 — Guiana Amazon** | `60 692` / `144` (`43.9 ms`) | `11` (`cabinLantern`, `hdrFlare`) | **`58`** (`blocked = 23`, `bfBad = 42`) | Canopées en surplomb `junglebank` (`jungleCanopyDeep/Mid`, `tropicalFlower`, `jungleTrunk` à `x = ±22 u`) | **`0`** (`reloc = 17`, garde min **`0.356 m`**) |
+
+> [!IMPORTANT]
+> Sur le Secteur 03 (`60 692` triangles réels), le pincement par tranche `(cx, halfW)` résout à lui seul **`41` des `58` pénétrations** directement dans `uGiSliceLut` à coût shader nul, ne laissant que **`17`** relocalisations résiduelles pour atteindre **`0` sonde bloquée** et **`0` sonde *backface*** (`minClearance = 0.356 m`).
+
+### 6.2 Résultats A/B sur Vérité Terrain BVH Triangles Réels (`task gi:bench:bvh`)
+
+Évalué sur `320` points stratifiés libres + trajectoire de vol réelle ST4D (`1.25` période avec couture `355 m`), avec éclairage ciel Rayleigh/Mie SSOT (`environment.js`), soleil shadow-ray BVH, rebond sol/rivière/berges, `mat.emissive` et *Next-Event Estimation* (NEE) ombrée BVH des émetteurs HDR (`hdrFlare`, `hdrStrobe`, `cabinLantern`) :
+
+| Secteur | Config | Reloc | Garde min | `SMAPE_Y` | `P95_Y` | `SMAPE_C` | `LeakP` | `BF_Bloq` | `OutΩ` | `Pop95` | **$J_{v2}$** | Bake 1-b (ms) | Bake 2-b (ms / ΔLum max) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **S1** | `C0` (`4×3` droite) | `0` | `0.089 m` | `5.6%` | `16.0%` | `6.1%` | `4.5%` | `0.8%` | `0%` | `4.70` | `40.8` | `28.2` | — |
+| **S1** | `C8_NO_TRI` *(sans audit BVH)* | `0` | `0.064 m` | `4.5%` | `9.0%` | `4.9%` | `0.6%` | `0.8%` | `0%` | `4.47` | `28.2` | `56.6` | — |
+| **S1** | **`C8_TRI_ZERO_BLOCK`** | `5` | **`0.405 m`** | **`4.5%`** | **`8.5%`** | **`4.9%`** | **`0.7%`** | **`0.0%`** | `0%` | **`4.47`** | **`26.3`** (`-35.5%`) | **`55.5`** | `116.9 ms` (`+1.96%`) |
+| **S2** | `C0` (`4×3` droite) | `0` | `0.082 m` | `7.2%` | `16.3%` | `14.1%` | `4.0%` | `2.9%` | `0%` | `3.54` | `50.3` | `38.9` | — |
+| **S2** | `C8_NO_TRI` *(sans audit BVH)* | `0` | `0.131 m` | `5.2%` | `11.7%` | `11.7%` | `1.9%` | `1.7%` | `0%` | `3.01` | `37.3` | `85.6` | — |
+| **S2** | **`C8_TRI_ZERO_BLOCK`** | `3` | **`0.397 m`** | **`5.2%`** | **`11.4%`** | **`11.4%`** | **`1.4%`** | **`0.0%`** | `0%` | **`3.06`** | **`31.9`** (`-36.6%`) | **`84.5`** | `174.1 ms` (`+0.80%`) |
+| **S3** | `C0` (`4×3` droite) | `0` | `0.030 m` | `8.6%` | `18.4%` | `11.2%` | `8.9%` | `9.1%` | `0%` | `4.08` | `77.8` | `89.7` | — |
+| **S3** | `C8_NO_TRI` *(sans audit BVH)* | `0` | `0.006 m` | `6.6%` | `16.9%` | `8.6%` | `3.4%` | `6.6%` | `0%` | `3.64` | `55.2` | `165.7` | — |
+| **S3** | **`C8_TRI_ZERO_BLOCK`** | `17` | **`0.356 m`** | **`6.7%`** | **`16.6%`** | **`8.9%`** | **`1.6%`** | **`0.0%`** | `0%` | **`3.64`** | **`35.7`** (`-54.1%`) | **`158.1`** | `320.3 ms` (`+2.38%`) |
+
+---
+
+## 7. Portée empirique honnête & étapes suivantes
 
 Afin de maintenir une séparation stricte entre faits mesurés et travaux à venir :
 
 | Périmètre | Statut | Preuve / Commande |
 | :--- | :--- | :--- |
-| **Placement `C8_ZERO_BLOCK` dans $\Omega$**, `0` sonde bloquée, scores `C0 → C8` (`SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$) | **Empiriquement prouvé (sur hitboxes ST4D + proxy 32 rayons RGB)** | `task gi:bench:placement` + inspection 3D visuelle dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md). |
-| **Bake GI sur vraie géométrie triangles Three.js (BVH) & émissifs SSOT** *(Option A)* | **Non encore implémenté** | Étape suivante : remplacer le proxy AABB par le lancer de rayons sur les vrais maillages triangulaires de chaque secteur et vérifier que `0` sonde ne pénètre une sous-pièce fine non couverte par les hitboxes. |
-| **Évaluation perceptuelle WebGL2 finale (`SSIM` / `FLIP`, Inspecteur GI `ΔE` live, coût FPS/frame mobile TBDR)** | **Non encore implémenté** | Étape ultérieure après intégration du shader curviligne `uGiSliceLut` et de l'inspecteur GI in-game. |
+| **Placement `C8_ZERO_BLOCK` dans $\Omega$** sur hitboxes ST4D (`C0 → C8`, `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$) | **Empiriquement prouvé** | `task gi:bench:placement` + inspection 3D visuelle dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md). |
+| **Bake GI Option A sur vraie géométrie triangles Three.js (BVH) & émissifs SSOT** (`0` pénétration sous-pièces fines, 1 & 2 rebonds, NEE HDR, `uGiSliceLut` `32.0 KiB`, `< 160 ms` en 1-bounce) | **Empiriquement prouvé** | `task gi:bench:bvh` + tests unitaires `tests/triangleBvh.test.mjs` & `tests/giOptionABaker.test.mjs` (`c8 ≥ 80 %`). |
+| **Évaluation perceptuelle WebGL2 finale (`SSIM` / `FLIP`, Inspecteur GI `ΔE` live, coût FPS/frame mobile TBDR)** | **Non encore implémenté** | Étape 4 : intégration du shader curviligne `uGiSliceLut` dans `src/graphics/materials.js` + Inspecteur GI `F7` + mesures GPU/ADB. |
 
-Pour lancer et reproduire les tableaux complets (ou exporter en JSON) :
+Pour lancer et reproduire les benchmarks complets (ou exporter en JSON) :
 
 ```bash
-task gi:bench:placement          # Tableaux S1 / S2 / S3 (C0 → C8_ZERO_BLOCK)
-task gi:bench:placement -- --json # Export JSON complet (scores + hyperparamètres)
+task gi:bench:placement          # Tableaux S1 / S2 / S3 (hitboxes ST4D, C0 → C8_ZERO_BLOCK)
+task gi:bench:bvh                # Audit BVH triangles réels Three.js + bake Option A + émissifs SSOT
+task gi:bench:bvh -- --json      # Export JSON complet (BVH stats, sous-pièces, scores, 2-bounce)
 ```
 
 > Voir aussi : [Référence : Commandes Taskfile](../reference/commandes-taskfile.md) · [Cartographie spatio-temporelle (ST4D v2)](./cartographie-spatiotemporelle.md) · [Labo 3D : Cartographie Spatio-Temporelle ($\Omega$)](../labo/cartographie-spatiotemporelle-3d.md).

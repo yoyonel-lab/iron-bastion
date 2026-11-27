@@ -83,6 +83,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task st4d:replay` | Exécuter la ré-simulation headless 3 secteurs (`docs/public/data/st4d.telemetry.json`) |
 | `task st4d:sync` | Régénérer manifeste et télémétrie ST4D (`st4d:extract` + `st4d:replay`) |
 | `task gi:bench:placement` | Évaluer et optimiser en headless le placement des sondes GI dans $\Omega$ (`C0 → C8_ZERO_BLOCK`, scores `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$ sur S1/S2/S3 ; `-- --json` pour export JSON) |
+| `task gi:bench:bvh` | Auditer les pénétrations sous-pièces fines et exécuter le baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT + 1/2 rebonds ; `-- --json` pour export JSON) |
 
 ## Versioning, Déploiement & Bundles IA
 
