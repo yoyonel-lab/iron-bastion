@@ -43,6 +43,8 @@
     <link rel="modulepreload" href="./src/graphics/textures.js" />
     <link rel="modulepreload" href="./src/graphics/materials.js" />
     <link rel="modulepreload" href="./src/graphics/postfx.js" />
+    <link rel="modulepreload" href="./src/graphics/giBinary.js" />
+    <link rel="modulepreload" href="./src/graphics/giSystem.js" />
     <link rel="modulepreload" href="./src/graphics/staticShadows.js" />
     <link rel="modulepreload" href="./src/graphics/bossShadows.js" />
     <link rel="modulepreload" href="./src/graphics/waterVfx.js" />
@@ -61,7 +63,10 @@
     <link rel="modulepreload" href="./src/audio/SoundEngine.js" />
     <script>
       window.__THREE_SOURCE__ = './vendor/three/';
-      (function prefetchAttractReplay() {
+      (function prefetchBootAssets() {
+        window.__GI_PREBAKED_PROMISE__ = fetch('assets/gi/sectors.gi.bin')
+          .then((r) => (r.ok ? r.arrayBuffer() : null))
+          .catch(() => null);
         const params = new URLSearchParams(window.location.search);
         if (!params.get('replay') && params.get('capture') !== '1' && params.get('noattract') !== '1') {
           window.__CAMPAIGN_REPLAY_PROMISE__ = fetch('replays/campaign.replay.json')
@@ -620,6 +625,28 @@
         <select id="set-ao-debug" tabindex="-1">
           <option value="0" selected>Off (PBR Final)</option>
           <option value="1">AO Buffer (Grayscale)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>Global Illumination</span><span id="val-gi-mode">2-Bounce</span></div>
+        <select id="set-gi-mode" tabindex="-1">
+          <option value="0">Off (Flat Hemi)</option>
+          <option value="1">1-Bounce (5x4x32 BVH)</option>
+          <option value="2" selected>2-Bounce (Multi-Bounce)</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>GI Intensity</span><span id="val-gi-int">1.00</span></div>
+        <input id="set-gi-int" type="range" min="0" max="1.50" step="0.05" value="1.00" tabindex="-1" />
+      </div>
+      <div class="set-row">
+        <div class="set-lbl"><span>GI Debug View</span><span id="val-gi-debug">Off</span></div>
+        <select id="set-gi-debug" tabindex="-1">
+          <option value="0" selected>Off (PBR Final)</option>
+          <option value="1">GI Irradiance (RGB)</option>
+          <option value="2">GI x AO</option>
+          <option value="3">Curvilinear Slice Grid</option>
+          <option value="4">GI vs Flat Hemi Delta</option>
         </select>
       </div>
       <div class="set-row">

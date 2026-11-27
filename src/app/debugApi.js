@@ -91,8 +91,11 @@ export function createDebugApi({
   waterReflections = null,
   contactAo = null,
   staticShadows = null,
+  precomputedGi = null,
   setAoDebug = null,
   getAoStats = null,
+  setGiDebug = null,
+  getGiStats = null,
   setShadowDebug = null,
   getStaticShadowStats = null,
   setWaterReflDebug = null,
@@ -101,14 +104,19 @@ export function createDebugApi({
   debugClock = null,
   shadowDebugger = null,
   shadowInspector = null,
+  giInspector = null,
+  giInspectorPanel = null,
   auditVram = null,
   st4dDebug = null,
   getDebugClock = null,
   getShadowDebugger = null,
   getShadowInspector = null,
+  getGiInspector = null,
+  getGiInspectorPanel = null,
   getSt4dDebug = null,
   ensureVramAudit = null,
   ensureShadowTools = null,
+  ensureGiTools = null,
   sound,
   touch,
   gamepad,
@@ -144,8 +152,11 @@ export function createDebugApi({
     waterReflections,
     contactAo,
     staticShadows,
+    precomputedGi,
     setAoDebug: (on) => setAoDebug?.(on),
     getAoStats: () => getAoStats?.() ?? null,
+    setGiDebug: (mode) => setGiDebug?.(mode),
+    getGiStats: () => getGiStats?.() ?? null,
     setShadowDebug: (on) => setShadowDebug?.(on),
     getStaticShadowStats: () => getStaticShadowStats?.() ?? null,
     setWaterReflDebug: (on) => setWaterReflDebug?.(on),
@@ -161,9 +172,16 @@ export function createDebugApi({
     get shadowInspector() {
       return getShadowInspector ? getShadowInspector() : shadowInspector;
     },
+    get giInspector() {
+      return getGiInspector ? getGiInspector() : giInspector;
+    },
+    get giInspectorPanel() {
+      return getGiInspectorPanel ? getGiInspectorPanel() : giInspectorPanel;
+    },
     auditVram: () => auditVram?.() ?? null,
     ensureVramAudit: () => (ensureVramAudit ? ensureVramAudit() : Promise.resolve(auditVram?.() ?? null)),
     ensureShadowTools: () => (ensureShadowTools ? ensureShadowTools() : Promise.resolve(true)),
+    ensureGiTools: () => (ensureGiTools ? ensureGiTools() : Promise.resolve(true)),
     get st4dDebug() {
       return getSt4dDebug ? getSt4dDebug() : st4dDebug;
     },
@@ -178,6 +196,7 @@ export function createDebugApi({
     toggleSettings: uiPanelRef.toggleSettings,
     toggleSt4dDebug: uiPanelRef.toggleSt4dDebug,
     toggleAnalysisOverlay: uiPanelRef.toggleAnalysis,
+    toggleGiInspector: uiPanelRef.toggleGiInspector,
     getAnalysisSnapshot: () => uiPanelRef.getAnalysisSnapshot?.() ?? null,
     enterLevel2: (...args) => {
       sim.enterLevel2(...args);

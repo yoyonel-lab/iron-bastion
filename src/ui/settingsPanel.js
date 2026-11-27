@@ -31,6 +31,27 @@ function syncPrivacyUi(settings) {
   if (elTelVal) elTelVal.textContent = telOn ? 'On' : 'Off';
 }
 
+function syncGiUi(settings, getGiDebug) {
+  const giModeEl = document.getElementById('set-gi-mode');
+  if (giModeEl) {
+    const giLabels = ['Off', '1-Bounce', '2-Bounce'];
+    giModeEl.value = String(settings.giMode ?? 2);
+    document.getElementById('val-gi-mode').textContent = giLabels[settings.giMode ?? 2] || '2-Bounce';
+  }
+  const giIntEl = document.getElementById('set-gi-int');
+  if (giIntEl) {
+    giIntEl.value = settings.giIntensity ?? 1.0;
+    document.getElementById('val-gi-int').textContent = Number(settings.giIntensity ?? 1.0).toFixed(2);
+  }
+  const giDbgEl = document.getElementById('set-gi-debug');
+  if (giDbgEl) {
+    const gdLabels = ['Off', 'Irradiance', 'GI × AO', 'Slice Grid', 'Δ vs Hemi'];
+    const gdVal = Number(getGiDebug()) || 0;
+    giDbgEl.value = String(gdVal);
+    document.getElementById('val-gi-debug').textContent = gdLabels[gdVal] || 'Off';
+  }
+}
+
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
 export function initSettingsAndProfiler({
   settings,
@@ -41,6 +62,9 @@ export function initSettingsAndProfiler({
   syncAo = null,
   setAoDebug = null,
   getAoDebug = () => false,
+  syncPrecomputedGi = null,
+  setGiDebug = null,
+  getGiDebug = () => 0,
   syncStaticShadows = null,
   setShadowDebug = null,
   getShadowDebug = () => false,
@@ -92,6 +116,7 @@ export function initSettingsAndProfiler({
     const aoDebugOn = Boolean(getAoDebug());
     document.getElementById('set-ao-debug').value = aoDebugOn ? '1' : '0';
     document.getElementById('val-ao-debug').textContent = aoDebugOn ? 'Debug' : 'Off';
+    syncGiUi(settings, getGiDebug);
     const shLabels = ['Off', 'Fast', 'High'];
     document.getElementById('set-shadow-mode').value = String(settings.staticShadowMode);
     document.getElementById('val-shadow-mode').textContent = shLabels[settings.staticShadowMode] || 'High';
@@ -189,6 +214,7 @@ export function initSettingsAndProfiler({
     reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
     syncReliefDefines(pomEnabled);
     syncAo?.(settings);
+    syncPrecomputedGi?.(settings);
     syncStaticShadows?.(settings);
     syncWaterReflections?.(settings);
     if (oceanUniforms?.uWaterQuality) {
@@ -269,6 +295,16 @@ export function initSettingsAndProfiler({
     syncSettingsUI();
     blurActiveControl();
   });
+  if (document.getElementById('set-gi-mode')) bindSelect('set-gi-mode', 'giMode', true, false);
+  if (document.getElementById('set-gi-int')) bindSlider('set-gi-int', 'giIntensity', false);
+  const elGiDebug = document.getElementById('set-gi-debug');
+  if (elGiDebug) {
+    elGiDebug.addEventListener('change', (e) => {
+      setGiDebug?.(parseInt(e.target.value, 10) || 0);
+      syncSettingsUI();
+      blurActiveControl();
+    });
+  }
   bindSelect('set-shadow-mode', 'staticShadowMode', true, false);
   bindSlider('set-shadow-str', 'staticShadowStrength', false);
   document.getElementById('set-shadow-debug').addEventListener('change', (e) => {
