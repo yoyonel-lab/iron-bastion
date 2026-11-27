@@ -537,6 +537,11 @@ tasks:
       - task: st4d:extract
       - task: st4d:replay
 
+  gi:bench:placement:
+    desc: Évaluer et optimiser le placement des sondes GI 5x4x32 dans Ω (SMAPE YCoCg, LeakP, Backface, Pop95)
+    cmds:
+      - node ./scripts/bench_gi_placement.mjs {{.CLI_ARGS}}
+
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
     cmds:
