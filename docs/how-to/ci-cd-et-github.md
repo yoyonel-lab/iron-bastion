@@ -2,53 +2,88 @@
 
 Ce guide explique comment configurer le dépôt GitHub distant et activer le pipeline [.github/workflows/ci.yml](../../.github/workflows/ci.yml) pour exécuter automatiquement la QA, la sécurité, VitePress et le déploiement atomique sur o2switch.
 
-## 1. Architecture du workflow (`.github/workflows/ci.yml`)
+## 1. Architecture du workflow (`.github/workflows/ci.yml` — 16 jobs cloud)
 
-Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`), cache `npm` et cache VitePress.
+Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`, `x64`/`arm64`), Node `24`, cache `npm` et cache VitePress.
 
-1. **`qa-and-security`** *(t=0)* :
-   - Exécute `task check` (`gitleaks`, `sanitize_docs`, syntaxe `node --check` parallèle, CDN), `task qa` (Prettier, ESLint/SonarJS, complexité cognitive `<= 15`, `npm audit`/OSV, tests unitaires `>= 80 %` en parallèle), **`task test:world:invariants`** + **`task test:gameplay:feasibility`** (preuve de battabilité joueur humain `220 ms` sur 3 boss × 3 tiers + 3 corridors), `task st4d:extract`, puis `DOCS_BASE=/iron-bastion/docs/ task doc:check`.
-   - Publie l'artifact `docs-dist` (`docs/.vitepress/dist`) consommé sans rebuild par `e2e-docs` et `deploy-o2switch`.
-2. **`e2e-desktop` (`matrix.shard: 1/3, 2/3, 3/3`) & `e2e-touch`** *(en parallèle dès t=0)* :
-   - Exécutent `E2E_SHARD=<shard> task test:e2e` (3 shards WebGL sans contention SwiftShader) et `task test:e2e:touch` dans Chrome headless.
-3. **`e2e-docs`** *(`needs: qa-and-security`)* :
-   - Télécharge l'artifact `docs-dist` et exécute `task test:e2e:docs` (`dev` + `preview` en parallèle).
-4. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
-   - Sur `main`, une fois les 16 jobs cloud GitHub Actions verts, le timer `systemd --user` du Raspberry Pi 4 whitelisté (`0 Mo` RAM au repos, zéro Docker/.NET, tick 60 s) détecte le nouveau SHA vert via `gh api`, récupère l'artifact `docs-dist` déjà audité, génère `version.json`, synchronise atomiquement par `rsync` + bascule symlink sur o2switch, vérifie les 12 codes HTTP (`200`/`403`/`405` incl. `assets/gi/sectors.gi.bin`) et publie un commit status GitHub `o2switch-deploy (RPi4)`.
+1. **`qa-static`** *(t=0)* : `task check` (`gitleaks`, `sanitize_docs`, `node --check`, CDN), `task format:check`, `task lint`, `task cognitive` (`<= 15`), `task cve`, `task test:world:invariants`, `task test:gameplay:feasibility`, `task replay:check` (parité headless), parité `docs/data/st4d.constants.json` et **`task gi:bake:check`** (empreinte SSOT `assets/gi/sectors.gi.bin`).
+2. **`qa-unit`** *(t=0)* : `task test:unit` avec verrou de couverture `c8 >= 80 %` par fichier (lignes, branches, fonctions).
+3. **`build-docs`** *(t=0)* : `DOCS_BASE=/iron-bastion/docs/ task doc:check` (privacy, `gitleaks` + build VitePress + scan `dist`) et publication de l'artifact **`docs-dist`** (`retention-days: 3`), consommé sans rebuild par `e2e-docs` et par le poller CD du Raspberry Pi 4.
+4. **`e2e-desktop` (`7` shards : `1/7` à `7/7`) & `e2e-touch`** *(t=0)* : `task test:e2e` shardé par secteur/boss/transitions et `task test:e2e:touch` dans Chrome headless.
+5. **`replay-webgl-parity` (`4` shards : `sector1`, `sector2`, `sector3`, `campaign`)** *(t=0)* : `task replay:verify -- --only <target>` verrouillant la parité bit-à-bit Headless ↔ WebGL2.
+6. **`e2e-docs`** *(`needs: build-docs`)* : télécharge `docs-dist` et exécute `DOCS_BASE=/iron-bastion/docs/ task test:e2e:docs` (`dev` + `preview` en parallèle sur 22 routes).
+7. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
+   - Sur `main`, dès que les 16 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère l'artifact `docs-dist` déjà audité, génère `version.json`, synchronise atomiquement par `rsync` + bascule symlink sur o2switch, vérifie les 12 codes HTTP (`200`/`403`/`405` incl. `assets/gi/sectors.gi.bin`) et publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
 
-## 2. Préparation avant le premier `git push`
+## 2. Préparation avant un `git push`
 
-- Si le dépôt GitHub est **public** : les anciens commits contiennent encore des occurrences d'IP LAN sur l'historique avant D2. Il est recommandé de créer d'abord un dépôt **privé** ou de purger l'historique (`git filter-repo`) avant publication publique.
 - Vérifier localement la chaîne complète :
 
 ```sh
 task check
-task qa
+task qa:fast
 task verify
 ```
 
-## 3. Secrets GitHub Actions requis pour la CD auto
+## 3. Prérequis CD sur le Raspberry Pi 4 (0 secret GitHub Actions requis)
 
-Dans **Settings → Secrets and variables → Actions → Repository secrets** :
+Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`16/16` jobs) et le déploiement piloté en *pull* depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
 
-| Secret | Description |
+| Prérequis RPi4 | Rôle |
 | :--- | :--- |
-| `O2SWITCH_SSH_KEY` | Clé privée SSH dédiée au déploiement CI (sans mot de passe) |
-| `O2SWITCH_HOST` | Nom d'hôte SSH du serveur o2switch |
-| `O2SWITCH_USER` | Compte utilisateur cPanel SSH |
-| `O2SWITCH_KNOWN_HOSTS` | Empreinte publique du serveur (`ssh-keyscan <host>`) |
-| `O2SWITCH_REMOTE_PUBLIC_HTML` | *(Optionnel)* Chemin cible (défaut `public_html/iron-bastion`) |
-| `O2SWITCH_URL` | *(Optionnel)* URL publique pour le smoke check HTTP `200` |
+| `gh auth login` *(scopes `repo`, `workflow`)* | Lecture des runs `main` verts, téléchargement artifact `docs-dist`, publication du commit status `o2switch-deploy (RPi4)`. |
+| `~/.ssh/config` (`Host o2switch`) | Clé SSH dédiée o2switch (accès non-interactif `BatchMode=yes`, IP box whitelistée dans cPanel). |
+| `python3`, `git`, `rsync`, `ssh`, `gh` | Dépendances système standard (zéro Node, zéro Docker, zéro .NET). |
+| `loginctl enable-linger $USER` | Maintien du timer `systemd --user` actif après reboot sans session SSH ouverte. |
 
-## 4. Poller CD zéro-RAM sur Raspberry Pi 4 (contournement whitelist SSH o2switch)
+## 4. Installation & exploitation du poller CD zéro-RAM (`scripts/rpi4_deploy_poller.py`)
 
-Chez o2switch, le port `22` est bloqué par défaut (`o2switch-ssh-whitelist`, max 5 IP fixes/DynDNS). Plutôt qu'un runner GitHub Actions .NET résident (~500 Mo disque / 126–450 Mo RAM), un timer `systemd --user` (`iron-bastion-deploy.timer`, `60 s`, **`0 Mo` RAM entre deux ticks**) sur le Raspberry Pi 4 whitelisté consomme les runs `main` verts et déploie atomiquement en `~15 s` via `gh` + `rsync` + `ssh o2switch`, puis publie le statut de commit `o2switch-deploy (RPi4)` sur GitHub :
+Plutôt qu'un runner GitHub Actions .NET résident (`~650 Mo` disque / `178–448 MiB` RAM / `3m05s` par deploy), le poller versionné `scripts/rpi4_deploy_poller.py` tourne en *oneshot* `systemd --user` toutes les `60 s` (**`0 Mo` RAM entre ticks**, **`1.0 s`** en veille, **`~14 s` / `7.4 s` CPU** en déploiement warm) :
 
 ```sh
-# Inspection & déclenchement manuel sur le Raspberry Pi 4 :
-systemctl --user status iron-bastion-deploy.timer
+# 1. Copier le script versionné sur le Raspberry Pi 4 :
+mkdir -p "$HOME/iron-bastion-cd" "$HOME/.local/state/iron-bastion-cd" "$HOME/.config/systemd/user"
+cp scripts/rpi4_deploy_poller.py "$HOME/iron-bastion-cd/deploy_poller.py"
+chmod +x "$HOME/iron-bastion-cd/deploy_poller.py"
+
+# 2. Créer les unités systemd --user (%h = $HOME) :
+cat > "$HOME/.config/systemd/user/iron-bastion-deploy.service" <<'EOF'
+[Unit]
+Description=Iron Bastion zero-RAM atomic o2switch CD poller
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/iron-bastion-cd/deploy_poller.py
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+EOF
+
+cat > "$HOME/.config/systemd/user/iron-bastion-deploy.timer" <<'EOF'
+[Unit]
+Description=Poll GitHub Actions main green runs every 60s for Iron Bastion o2switch deploy
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+# 3. Activer le timer persistant :
+sudo loginctl enable-linger "$USER"
+systemctl --user daemon-reload
+systemctl --user enable --now iron-bastion-deploy.timer
+
+# Exploitation courante sur le Raspberry Pi 4 :
+systemctl --user list-timers iron-bastion-deploy.timer --no-pager
 journalctl --user -u iron-bastion-deploy.service -n 30 --no-pager
 systemctl --user start iron-bastion-deploy.service   # Force un tick immédiat
+python3 "$HOME/iron-bastion-cd/deploy_poller.py" --force  # Re-déploie le dernier SHA vert
 ```
 
 ## 5. Versioning SemVer, `version.json` & Releases {#versioning-releases}
