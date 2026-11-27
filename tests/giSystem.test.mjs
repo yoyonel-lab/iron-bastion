@@ -5,7 +5,12 @@ import path from 'node:path';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
-import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
+import {
+  createMaterialLibrary,
+  createNullTextures,
+  setActiveGiShaderMode,
+  syncGiMaterialDefines,
+} from '../src/graphics/materials.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
@@ -22,7 +27,12 @@ import {
 } from '../src/graphics/giBinary.js';
 import {
   SHARED_GI_UNIFORMS,
+  PRECOMPUTED_GI_SAMPLE_PARS,
+  PRECOMPUTED_GI_DEBUG_PARS,
   PRECOMPUTED_GI_FRAG_PARS,
+  resolveGiShaderMode,
+  packGiVolume3dWithWrap,
+  packLinearSliceLutHalf,
   bindGiUniforms,
   pickGiPhaseAnchorPair,
   createPrecomputedGiSystem,
@@ -226,8 +236,54 @@ test('giSystem: zero-bake runtime loader, dual-anchor phase lock & async preload
   assert.strictEqual(uniforms.uGiVolume, SHARED_GI_UNIFORMS.uGiVolume);
   assert.strictEqual(uniforms.uGiSliceLut, SHARED_GI_UNIFORMS.uGiSliceLut);
   assert.strictEqual(uniforms.uGiParams, SHARED_GI_UNIFORMS.uGiParams);
+  assert.ok(PRECOMPUTED_GI_SAMPLE_PARS.includes('sampler3D uGiVolume'));
+  assert.ok(PRECOMPUTED_GI_DEBUG_PARS.includes('evalGiDebugColor'));
   assert.ok(PRECOMPUTED_GI_FRAG_PARS.includes('evalPrecomputedGi'));
   assert.ok(PRECOMPUTED_GI_FRAG_PARS.includes('uGiSliceLut'));
+  assert.equal(resolveGiShaderMode(0, 2, 0), 'off');
+  assert.equal(resolveGiShaderMode(1, 1, 0), 'vertex');
+  assert.equal(resolveGiShaderMode(2, 2, 0), 'frag');
+  assert.equal(resolveGiShaderMode(1, 1, 3), 'debug');
+
+  // Verify Data3D wrap packer & unwrapped linear LUT packer invariants
+  const parsedDisk = parsePrebakedGiBinary(readPrebakedDiskBuffer());
+  const s1Disk = parsedDisk.sectors.get(1);
+  const vol3d = packGiVolume3dWithWrap(s1Disk.vol2bHalf);
+  assert.equal(vol3d.length, 5 * 4 * 198 * 4);
+  const sliceU16 = 5 * 4 * 4;
+  // Face 0 slice 32 must equal Face 0 slice 0 (periodic wrap guard)
+  assert.deepEqual(vol3d.subarray(32 * sliceU16, 33 * sliceU16), vol3d.subarray(0, sliceU16));
+  const linLut = packLinearSliceLutHalf(s1Disk.sliceLutHalf);
+  assert.equal(linLut.length, 258 * 4);
+  const rLeft = THREE.DataUtils.fromHalfFloat(linLut[0]);
+  const rFirst = THREE.DataUtils.fromHalfFloat(linLut[4]);
+  const rLast = THREE.DataUtils.fromHalfFloat(linLut[256 * 4]);
+  const rRight = THREE.DataUtils.fromHalfFloat(linLut[257 * 4]);
+  assert.ok(rFirst > rLeft && rLast > rFirst && rRight > rLast, 'linear LUT uZ must be strictly monotonic');
+
+  // Verify compile-time define switching (GI-Off compile-out, Vertex tier, Frag hybrid + foliage, Debug)
+  setActiveGiShaderMode('vertex');
+  const matsVert = buildMinimalMaterials();
+  assert.equal(matsVert.reliefArmorMat.defines.USE_GI_VERTEX, 1);
+  assert.equal(matsVert.reliefArmorMat.defines.USE_GI_FRAG, undefined);
+  const defineScene = new THREE.Scene();
+  defineScene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matsVert.reliefArmorMat));
+  defineScene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), matsVert.jungleCanopyDeepMat));
+  defineScene.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), [matsVert.reliefRockMat, null]));
+  syncGiMaterialDefines(defineScene, 'frag');
+  assert.equal(matsVert.reliefArmorMat.defines.USE_GI_FRAG, 1);
+  assert.equal(matsVert.reliefArmorMat.defines.USE_GI_VERTEX, undefined);
+  assert.equal(matsVert.jungleCanopyDeepMat.defines.USE_GI_VERTEX, 1);
+  assert.equal(matsVert.jungleCanopyDeepMat.defines.USE_GI_FRAG, undefined);
+  syncGiMaterialDefines(defineScene, 'debug');
+  assert.equal(matsVert.jungleCanopyDeepMat.defines.USE_GI_FRAG, 1);
+  assert.equal(matsVert.jungleCanopyDeepMat.defines.USE_GI_DEBUG, 1);
+  syncGiMaterialDefines(defineScene, 'off');
+  assert.equal(matsVert.reliefArmorMat.defines.USE_GI_FRAG, undefined);
+  assert.equal(matsVert.reliefArmorMat.defines.USE_GI_VERTEX, undefined);
+  assert.equal(matsVert.reliefArmorMat.defines.USE_GI_DEBUG, undefined);
+  assert.equal(syncGiMaterialDefines(null, 'frag'), 0);
+  setActiveGiShaderMode('frag');
 
   assert.deepEqual(pickGiPhaseAnchorPair([]), [null, null]);
 
@@ -479,11 +535,51 @@ test('giInspector + giInspectorPanel: lazy BVH extraction, overlay modes, half-f
   assert.ok(panelEl.children.length > 0);
   panel.setOpen(false);
   gi.dispose();
+
+  // Regression lock: F7 panel Shader Debug View clicks must trigger onShaderModeChange
+  // (recompiling scene materials to USE_GI_DEBUG even when starting in Vertex tier, and back on close).
+  const modeLog = [];
+  const giSync = createPrecomputedGiSystem({
+    settings: { giMode: 2, giQuality: 1, giIntensity: 1.0 },
+    autoLoad: false,
+    onShaderModeChange: (m) => modeLog.push(m),
+  });
+  giSync.setDebugMode(1);
+  giSync.setDebugMode(2); // already 'debug' -> no redundant recompile
+  giSync.setDebugMode(0);
+  giSync.syncSettings({ giMode: 2, giQuality: 2, giIntensity: 1.0 });
+  giSync.syncSettings({ giMode: 0, giQuality: 2, giIntensity: 1.0 });
+  assert.deepEqual(modeLog, ['debug', 'vertex', 'frag', 'off']);
+  giSync.dispose();
+
+  // Regression lock: setting giIntensity=0 or giMode=0 must keep uGiScrollZ phase-locked
+  // so F7 3D probes, BVH overlay, and Arwing ΔE never jump to Phase ΔZ=0.
+  const giPhase = createPrecomputedGiSystem({
+    settings: { giMode: 2, giQuality: 2, giIntensity: 1.0 },
+    prebakedBuffer: readPrebakedDiskBuffer(),
+  });
+  const shiftedSlot = {
+    kind: 'oilrig',
+    baseX: 40,
+    currPos: { x: 40, y: 0, z: -80 },
+    prevPos: { x: 40, y: 0, z: -80 },
+  };
+  giPhase.registerSector({ level: 1, sceneryList: [shiftedSlot], floorY: 0 });
+  giPhase.update({ state: { level: 1, plateauY: 0 }, alpha: 1.0 });
+  const phaseAtFull = SHARED_GI_UNIFORMS.uGiScrollZ.value;
+  assert.ok(Math.abs(phaseAtFull) > 0.5, `Expected non-zero phase ΔZ, got ${phaseAtFull}`);
+  giPhase.syncSettings({ giMode: 2, giQuality: 2, giIntensity: 0.0 });
+  giPhase.update({ state: { level: 1, plateauY: 0 }, alpha: 1.0 });
+  assert.equal(SHARED_GI_UNIFORMS.uGiScrollZ.value, phaseAtFull);
+  giPhase.syncSettings({ giMode: 0, giQuality: 2, giIntensity: 1.0 });
+  giPhase.update({ state: { level: 1, plateauY: 0 }, alpha: 1.0 });
+  assert.equal(SHARED_GI_UNIFORMS.uGiScrollZ.value, phaseAtFull);
+  giPhase.dispose();
 });
 
 test('debugApi, loop & settingsPanel GI wiring coverage', async () => {
   createDomMock();
-  let giDebugVal = 0;
+  let giOpened = 0;
   let giSynced = 0;
   const settings = { ...defaultSettings };
   const panel = initSettingsAndProfiler({
@@ -494,21 +590,28 @@ test('debugApi, loop & settingsPanel GI wiring coverage', async () => {
     syncPrecomputedGi: () => {
       giSynced++;
     },
-    setGiDebug: (m) => {
-      giDebugVal = m;
-    },
-    getGiDebug: () => giDebugVal,
     sound: { applyVolumes: () => {} },
     postfx: { getBloomPass: () => null, getCinematicPass: () => null, resizeRenderer: () => {} },
   });
+  panel.toggleGiInspector = () => {
+    giOpened++;
+  };
   document.getElementById('set-gi-mode').dispatchEvent({ type: 'change', target: { value: '1' } });
+  document.getElementById('set-gi-quality').dispatchEvent({ type: 'change', target: { value: '1' } });
+  assert.equal(document.getElementById('val-gi-quality').textContent, 'Vertex');
+  document.getElementById('set-gi-quality').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(document.getElementById('val-gi-quality').textContent, 'Fragment');
+  document.getElementById('set-gi-quality').dispatchEvent({ type: 'change', target: { value: '1' } });
   document.getElementById('set-gi-int').dispatchEvent({ type: 'input', target: { value: '1.25' } });
-  document.getElementById('set-gi-debug').dispatchEvent({ type: 'change', target: { value: '3' } });
+  document.getElementById('btn-dbg-gi').dispatchEvent({ type: 'click' });
   assert.equal(settings.giMode, 1);
+  assert.equal(settings.giQuality, 1);
   assert.equal(settings.giIntensity, 1.25);
-  assert.equal(giDebugVal, 3);
+  assert.equal(giOpened, 1);
   assert.ok(giSynced >= 2);
   panel.toggleSettings(false);
+
+  let giDebugVal = 0;
 
   let giUpdates = 0;
   const mockGi = {

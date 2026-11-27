@@ -1,48 +1,10 @@
-function el(doc, tag, css = '', text = '') {
-  const node = doc.createElement(tag);
-  if (css) node.style.cssText = css;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function mkBtn(doc, label, onClick) {
-  const b = el(
-    doc,
-    'button',
-    'background:rgba(16,28,44,0.92);color:#d7eeff;border:1px solid rgba(87,230,255,0.34);border-radius:4px;padding:3px 7px;font:600 10px/1.25 monospace;cursor:pointer;',
-    label
-  );
-  b.type = 'button';
-  b.addEventListener('click', () => {
-    b.blur?.();
-    onClick();
-  });
-  return b;
-}
-
-function setBtnActive(btn, on, accent = '#57e6ff') {
-  btn.style.borderColor = on ? accent : 'rgba(87,230,255,0.28)';
-  btn.style.background = on ? 'rgba(26,76,102,0.94)' : 'rgba(16,28,44,0.88)';
-  btn.style.color = on ? '#ffffff' : '#c6e2f7';
-}
-
-function mkSectionTitle(doc, title) {
-  return el(
-    doc,
-    'div',
-    'font:700 10px/1.2 monospace;letter-spacing:0.06em;color:#7de3ff;text-transform:uppercase;margin:6px 0 3px;border-top:1px solid rgba(87,230,255,0.18);padding-top:5px;',
-    title
-  );
-}
-
-function mkRow(doc) {
-  return el(doc, 'div', 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:3px;');
-}
+import { el, mkBtn, setBtnActive, mkSectionTitle, mkRow } from './inspectorDom.js';
 
 function formatGiTelemetry(stats, deltaE) {
   const modeLbl = stats.bounces === 0 ? 'OFF' : `${stats.bounces}-Bounce`;
+  const shLbl = stats.shaderMode || (stats.quality === 1 ? 'vertex' : 'frag');
   const lines = [
-    `Sector: S${stats.activeLevel || 1} · Mode: ${modeLbl} · VRAM: ${stats.vramKib} KiB`,
+    `Sector: S${stats.activeLevel || 1} · Mode: ${modeLbl} · Shader: ${shLbl} · VRAM: ${stats.vramKib} KiB`,
     `Prebaked Load: ${stats.loadMs ?? stats.lastBakeMs} ms · 0 DC/frame · 0 runtime bake`,
     `Probes: ${stats.probeCount} (5×4×32) · Reloc: ${stats.relocatedCount} · BF>25%: ${stats.backfaceBadCount}`,
     `BVH: ${stats.solidTriCount} solid tris · ${stats.emissiveEmitterCount} HDR emitters`,
@@ -93,7 +55,7 @@ export function createGiInspectorPanel({
     hdr.appendChild(mkBtn(doc, '✕', () => setOpen(false)));
     panel.appendChild(hdr);
 
-    panel.appendChild(mkSectionTitle(doc, 'Bake Mode & Intensity'));
+    panel.appendChild(mkSectionTitle(doc, 'Bake Mode, Quality & Intensity'));
     const modeRow = mkRow(doc);
     const modeBtns = [
       [0, 'Off'],
@@ -107,6 +69,18 @@ export function createGiInspectorPanel({
       });
       modeRow.appendChild(b);
       return [m, b];
+    });
+    const qualBtns = [
+      [1, 'Vertex'],
+      [2, 'Frag 4F'],
+    ].map(([q, lbl]) => {
+      const b = mkBtn(doc, lbl, () => {
+        settings.giQuality = q;
+        applySettings(false);
+        syncUi();
+      });
+      modeRow.appendChild(b);
+      return [q, b];
     });
     panel.appendChild(modeRow);
 
@@ -195,7 +169,7 @@ export function createGiInspectorPanel({
     );
     panel.appendChild(pre);
 
-    refs = { modeBtns, dbgBtns, ovBtns, bvhBtns, intSlider, intVal, pre };
+    refs = { modeBtns, qualBtns, dbgBtns, ovBtns, bvhBtns, intSlider, intVal, pre };
     doc.body.appendChild(panel);
   }
 
@@ -206,6 +180,7 @@ export function createGiInspectorPanel({
     const ov = giInspector.getOverlayMode();
     const bvh = giInspector.getBvhMode();
     for (const [m, b] of refs.modeBtns) setBtnActive(b, stats.mode === m);
+    for (const [q, b] of refs.qualBtns) setBtnActive(b, (stats.quality ?? 2) === q, '#38bdf8');
     for (const [m, b] of refs.dbgBtns) setBtnActive(b, dbg === m, '#f59e0b');
     for (const [m, b] of refs.ovBtns) setBtnActive(b, ov === m, '#10b981');
     for (const [m, b] of refs.bvhBtns) setBtnActive(b, bvh === m, '#34d399');

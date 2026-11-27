@@ -555,19 +555,17 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   const bidirSettings = { ...defaultSettings, preset: 'HIGH', fpsFloor: 60, resScale: 80, resCeiling: 100 };
   const sunLight = { castShadow: true };
   let shadowSynced = 0;
-  let shadowDbg = false;
   let waterDbg = 0;
   let waterReflSynced = 0;
+  let shadowOpened = 0;
+  let st4dOpened = 0;
+  let analysisOpened = 0;
   const bidirPanel = initSettingsAndProfiler({
     settings: bidirSettings,
     renderer: { ...renderer, shadowMap: { enabled: true } },
     scene,
     reliefSharedScale,
     syncStaticShadows: () => shadowSynced++,
-    setShadowDebug: (on) => {
-      shadowDbg = on;
-    },
-    getShadowDebug: () => shadowDbg,
     syncWaterReflections: () => waterReflSynced++,
     setWaterDebug: (mode) => {
       waterDbg = mode;
@@ -577,13 +575,20 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     postfx,
     sunLight,
   });
+  bidirPanel.toggleShadowInspector = () => shadowOpened++;
+  bidirPanel.toggleSt4dDebug = () => st4dOpened++;
+  bidirPanel.toggleAnalysis = () => analysisOpened++;
   presetBtns[0].dispatchEvent({ type: 'click' }); // ULTRA -> native shadowMap stays off, static shadow synced
   assert.equal(sunLight.castShadow, false);
   assert.ok(shadowSynced >= 1);
   assert.ok(waterReflSynced >= 1);
-  document.getElementById('set-shadow-debug').value = '1';
-  document.getElementById('set-shadow-debug').dispatchEvent({ type: 'change', target: { value: '1' } });
-  assert.equal(shadowDbg, true);
+  document.getElementById('btn-dbg-profiler').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-dbg-st4d').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-dbg-analysis').dispatchEvent({ type: 'click' });
+  document.getElementById('btn-dbg-shadows').dispatchEvent({ type: 'click' });
+  assert.equal(shadowOpened, 1);
+  assert.equal(st4dOpened, 1);
+  assert.equal(analysisOpened, 1);
   document.getElementById('set-water-debug').value = '2';
   document.getElementById('set-water-debug').dispatchEvent({ type: 'change', target: { value: '2' } });
   assert.equal(waterDbg, 2);

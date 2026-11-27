@@ -3,7 +3,7 @@
 > **Date** : 2026-11-27 18:06  
 > **Référence scientifique** : K. Vardis, A.-A. Vasilakis & G. Papaioannou — *Illumination-driven Light Probe Placement* (Eurographics 2021, [PDF Eurographics](https://diglib.eg.org/server/api/core/bitstreams/06e7d905-7403-4f6e-bab6-4f3541e064a7/content), Figure 2)  
 > **Périmètre** : Pipeline GI précalculée (`src/graphics/giProbeBaker.js`, `src/graphics/giSceneExtractor.js`, `src/graphics/giInspector.js`, `scripts/bake_gi_assets.mjs`, `scripts/bench_gi_bvh.mjs`, `scripts/bench_gi_placement.mjs`)  
-> **Statut** : Planification & cadrage (0 code runtime/script modifié avant GO)
+> **Statut** : **Déscopé / Archivé (2026-11-27)** — ROI visuel joueur quasi nul face au vrai goulot GI mobile (**Phase G · G1–G4**, régression fragment `-10` à `-24 FPS` sur Mali-G610). Faits empiriques décisifs : impact écran `1B → 2B` imperceptible (`SSIM = 0.9997–1.0000`, `mean ΔLum = 0.16–0.44 %`), émissifs HDR trop faibles pour piloter `uGiSliceLut` (`emMax = 0.078 / 0.005 / 0.017` mesurés sur `bench_gi_bvh.mjs`), erreur résiduelle S2/S3 bornée par la résolution XY `5×4`, et graphe sparse non déployable sur TBDR mobile. Priorité basculée sur [Plan d'action — Phase G](./action-plan.md).
 
 ---
 

@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 764,
+        "line": 770,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 765,
+        "line": 771,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -3243,6 +3243,7 @@
       "aoMode": 2,
       "aoIntensity": 1,
       "giMode": 2,
+      "giQuality": 2,
       "giIntensity": 1,
       "staticShadowMode": 2,
       "staticShadowStrength": 0.74,
@@ -3265,6 +3266,7 @@
       "aoMode": 2,
       "aoIntensity": 1,
       "giMode": 2,
+      "giQuality": 1,
       "giIntensity": 1,
       "staticShadowMode": 2,
       "staticShadowStrength": 0.72,
@@ -3287,6 +3289,7 @@
       "aoMode": 2,
       "aoIntensity": 1,
       "giMode": 1,
+      "giQuality": 1,
       "giIntensity": 1,
       "staticShadowMode": 2,
       "staticShadowStrength": 0.72,
@@ -3309,6 +3312,7 @@
       "aoMode": 2,
       "aoIntensity": 1,
       "giMode": 1,
+      "giQuality": 1,
       "giIntensity": 1,
       "staticShadowMode": 1,
       "staticShadowStrength": 0.68,
@@ -3331,6 +3335,7 @@
       "aoMode": 2,
       "aoIntensity": 1,
       "giMode": 1,
+      "giQuality": 1,
       "giIntensity": 1,
       "staticShadowMode": 1,
       "staticShadowStrength": 0.68,
