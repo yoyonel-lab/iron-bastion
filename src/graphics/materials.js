@@ -2,7 +2,61 @@ import * as THREE from 'three';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { SHARED_WATER_UNIFORMS, createWaterCollarMaterial } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
-import { PRECOMPUTED_GI_FRAG_PARS, bindGiUniforms } from './giSystem.js';
+import { PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS, bindGiUniforms } from './giSystem.js';
+
+let activeGiShaderMode = 'frag';
+
+function applyGiDefinesToMaterial(mat, shaderMode) {
+  if (!mat?.userData?.giManaged) return false;
+  mat.defines = mat.defines || {};
+  const wantOff = shaderMode === 'off';
+  const wantDebug = shaderMode === 'debug';
+  const wantVertex = !wantOff && !wantDebug && (shaderMode === 'vertex' || Boolean(mat.userData.giPreferVertex));
+  const wantFrag = !wantOff && !wantVertex;
+
+  const hadVertex = Boolean(mat.defines.USE_GI_VERTEX);
+  const hadFrag = Boolean(mat.defines.USE_GI_FRAG);
+  const hadDebug = Boolean(mat.defines.USE_GI_DEBUG);
+
+  if (wantVertex) mat.defines.USE_GI_VERTEX = 1;
+  else delete mat.defines.USE_GI_VERTEX;
+  if (wantFrag) mat.defines.USE_GI_FRAG = 1;
+  else delete mat.defines.USE_GI_FRAG;
+  if (wantDebug) mat.defines.USE_GI_DEBUG = 1;
+  else delete mat.defines.USE_GI_DEBUG;
+
+  const changed = hadVertex !== wantVertex || hadFrag !== wantFrag || hadDebug !== wantDebug;
+  if (changed) mat.needsUpdate = true;
+  return changed;
+}
+
+/** Sets the initial GI shader compile tier applied to newly created PBR materials (0 boot recompile). */
+export function setActiveGiShaderMode(shaderMode = 'frag') {
+  activeGiShaderMode = shaderMode;
+}
+
+/**
+ * Synchronizes compile-time `#ifdef USE_GI_VERTEX / USE_GI_FRAG / USE_GI_DEBUG` defines across
+ * all scene PBR materials so GI-Off compiles out completely (0 Mali Valhall register pressure)
+ * and mobile tiers evaluate GI once per vertex with zero fragment texture fetches.
+ */
+export function syncGiMaterialDefines(scene, shaderMode = 'frag') {
+  activeGiShaderMode = shaderMode;
+  if (typeof scene?.traverse !== 'function') return 0;
+  let updated = 0;
+  const seen = new Set();
+  scene.traverse((obj) => {
+    if (!obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m || seen.has(m)) continue;
+      seen.add(m);
+      if (applyGiDefinesToMaterial(m, shaderMode)) updated++;
+    }
+  });
+  return updated;
+}
 
 /**
  * Shared runtime uniforms for 3-layer PBR Ambient Occlusion across all MeshStandardMaterials
@@ -197,13 +251,19 @@ export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
  * (via Lagarde `computeSpecularOcclusion`) while preserving direct sun & HDR emissive highlights.
  * Unbound `aAoOcc` defaults to 0.0 in WebGL2 -> 1.0 lit (zero black-mesh risk on unbaked geometries).
  */
-export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeight = 0.0 } = {}) {
+export function applyAmbientOcclusion(
+  material,
+  { vertWeight = 1.0, wetnessWeight = 0.0, giPreferVertex = false } = {}
+) {
   if (!material || (!material.isMeshStandardMaterial && !material.isMeshPhysicalMaterial)) return material;
   const hasCustomCompile = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
   const prevCompile = hasCustomCompile ? material.onBeforeCompile : null;
   const wLit = vertWeight.toFixed(2);
   const wetWeightUniform = { value: wetnessWeight };
   material.userData.wetnessWeightUniform = wetWeightUniform;
+  material.userData.giManaged = true;
+  material.userData.giPreferVertex = Boolean(giPreferVertex);
+  applyGiDefinesToMaterial(material, activeGiShaderMode);
 
   material.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile.call(material, shader, renderer);
@@ -224,7 +284,11 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         varying float vVertAo;
         varying vec3 vStaticShadowPos;
         varying vec3 vStaticShadowNorm;
-        varying float vStaticShadowDist;`
+        varying float vStaticShadowDist;
+        #ifdef USE_GI_VERTEX
+          varying vec3 vGiIrrad;
+          ${PRECOMPUTED_GI_SAMPLE_PARS}
+        #endif`
       )
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvVertAo = 1.0 - aAoOcc;')
       .replace(
@@ -239,7 +303,10 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         _ssWp = modelMatrix * _ssWp;
         vStaticShadowPos = _ssWp.xyz;
         vStaticShadowNorm = normalize(mat3(modelMatrix) * _ssWn);
-        vStaticShadowDist = length(mvPosition.xyz);`
+        vStaticShadowDist = length(mvPosition.xyz);
+        #ifdef USE_GI_VERTEX
+          vGiIrrad = uGiParams.w > 0.5 ? evalPrecomputedGi( vStaticShadowPos, vStaticShadowNorm ) : vec3( 0.0 );
+        #endif`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -257,7 +324,15 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         varying vec3 vStaticShadowNorm;
         varying float vStaticShadowDist;
         ${STATIC_SHADOW_FRAG_PARS}
-        ${PRECOMPUTED_GI_FRAG_PARS}`
+        #ifdef USE_GI_VERTEX
+          uniform vec4 uGiParams;
+          varying vec3 vGiIrrad;
+        #elif defined( USE_GI_FRAG )
+          ${PRECOMPUTED_GI_SAMPLE_PARS}
+          #ifdef USE_GI_DEBUG
+            ${PRECOMPUTED_GI_DEBUG_PARS}
+          #endif
+        #endif`
       )
       .replace(
         '#include <metalnessmap_fragment>',
@@ -288,17 +363,27 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
         #endif
         ambientOcclusion *= mix( 1.0, vVertAo, clamp( uVertAoIntensity * ${wLit}, 0.0, 1.5 ) );
         ambientOcclusion = clamp( ambientOcclusion, 0.14, 1.0 );
-        vec3 _flatIndirect = reflectedLight.indirectDiffuse;
-        vec3 _giIrrad = vec3( 0.0 );
-        if ( uGiParams.w > 0.5 && ( uGiParams.x > 0.001 || uGiDebug > 0.5 ) ) {
-          _giIrrad = evalPrecomputedGi( vStaticShadowPos, vStaticShadowNorm );
-          if ( uGiParams.x > 0.001 ) {
-            // _giIrrad stores average incoming radiance L_avg = E / pi (Ambient Cube / Three.js envMap convention),
-            // so Lambertian reflected radiance is L_o = (diffuseColor / pi) * (pi * L_avg) = _giIrrad * diffuseColor.
-            vec3 _giDiffuse = _giIrrad * material.diffuseColor * uGiParams.x;
-            reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, _giDiffuse, clamp( uGiParams.y, 0.0, 1.0 ) );
+        #ifdef USE_GI_VERTEX
+          if ( uGiParams.w > 0.5 && uGiParams.x > 0.001 ) {
+            reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, vGiIrrad * material.diffuseColor * uGiParams.x, clamp( uGiParams.y, 0.0, 1.0 ) );
           }
-        }
+        #elif defined( USE_GI_FRAG )
+          vec3 _flatIndirect = reflectedLight.indirectDiffuse;
+          vec3 _giIrrad = vec3( 0.0 );
+          #ifdef USE_GI_DEBUG
+            if ( uGiParams.w > 0.5 ) {
+              _giIrrad = evalPrecomputedGi( vStaticShadowPos, vStaticShadowNorm );
+              if ( uGiParams.x > 0.001 ) {
+                reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, _giIrrad * material.diffuseColor * uGiParams.x, clamp( uGiParams.y, 0.0, 1.0 ) );
+              }
+            }
+          #else
+            if ( uGiParams.w > 0.5 && uGiParams.x > 0.001 ) {
+              _giIrrad = evalPrecomputedGi( vStaticShadowPos, vStaticShadowNorm );
+              reflectedLight.indirectDiffuse = mix( reflectedLight.indirectDiffuse, _giIrrad * material.diffuseColor * uGiParams.x, clamp( uGiParams.y, 0.0, 1.0 ) );
+            }
+          #endif
+        #endif
         reflectedLight.indirectDiffuse *= ambientOcclusion;
         // Micro-shadowing coupling in deep crevices (UE-style multi-bounce cavity attenuation, preserves sun highlights)
         reflectedLight.directDiffuse *= mix( 1.0, ambientOcclusion, 0.34 );
@@ -319,8 +404,10 @@ export function applyAmbientOcclusion(material, { vertWeight = 1.0, wetnessWeigh
           outgoingLight = vec3( ambientOcclusion );
         } else if ( uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5 ) {
           outgoingLight = evalStaticShadowDebugColor( vStaticShadowPos, _staticShadow );
+        #ifdef USE_GI_DEBUG
         } else if ( uGiDebug > 0.5 && uGiParams.w > 0.5 ) {
           outgoingLight = evalGiDebugColor( vStaticShadowPos, _giIrrad, ambientOcclusion, _flatIndirect, material.diffuseColor );
+        #endif
         }
         #include <opaque_fragment>`
       );
@@ -816,8 +903,25 @@ export function createMaterialLibrary(textures = createNullTextures(), reliefSca
     boaSaddleMat,
     boaBellyMat,
   ]);
+  const giVertexSceneryMats = new Set([
+    jungleCanopyDeepMat,
+    jungleCanopyMidMat,
+    jungleCanopySunMat,
+    jungleTrunkMat,
+    jungleSnagMat,
+    jungleMossRockMat,
+    tropicalFlowerMat,
+    jungleEarthMat,
+    jungleGrassMat,
+    woodPlankMat,
+    thatchRoofMat,
+    cabinDarkMat,
+  ]);
   for (let i = 0; i < sceneryMats.length; i++) {
-    applyAmbientOcclusion(sceneryMats[i], { wetnessWeight: waterlineWetMats.has(sceneryMats[i]) ? 1.0 : 0.0 });
+    applyAmbientOcclusion(sceneryMats[i], {
+      wetnessWeight: waterlineWetMats.has(sceneryMats[i]) ? 1.0 : 0.0,
+      giPreferVertex: giVertexSceneryMats.has(sceneryMats[i]),
+    });
     applyHorizonDissolve(sceneryMats[i]);
   }
 

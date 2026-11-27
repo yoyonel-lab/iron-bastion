@@ -11,6 +11,7 @@ export const PRESETS = {
     aoMode: 2,
     aoIntensity: 1.0,
     giMode: 2,
+    giQuality: 2,
     giIntensity: 1.0,
     staticShadowMode: 2,
     staticShadowStrength: 0.74,
@@ -33,6 +34,7 @@ export const PRESETS = {
     aoMode: 2,
     aoIntensity: 1.0,
     giMode: 2,
+    giQuality: 1,
     giIntensity: 1.0,
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
@@ -55,6 +57,7 @@ export const PRESETS = {
     aoMode: 2,
     aoIntensity: 1.0,
     giMode: 1,
+    giQuality: 1,
     giIntensity: 1.0,
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
@@ -77,6 +80,7 @@ export const PRESETS = {
     aoMode: 2,
     aoIntensity: 1.0,
     giMode: 1,
+    giQuality: 1,
     giIntensity: 1.0,
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
@@ -99,6 +103,7 @@ export const PRESETS = {
     aoMode: 2,
     aoIntensity: 1.0,
     giMode: 1,
+    giQuality: 1,
     giIntensity: 1.0,
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
@@ -139,6 +144,8 @@ export const defaultSettings = {
 function sanitizeGiSettings(settings) {
   const rawMode = Number.parseInt(settings.giMode, 10);
   settings.giMode = Number.isFinite(rawMode) ? Math.max(0, Math.min(2, rawMode)) : defaultSettings.giMode;
+  const rawQual = Number.parseInt(settings.giQuality, 10);
+  settings.giQuality = Number.isFinite(rawQual) ? Math.max(1, Math.min(2, rawQual)) : defaultSettings.giQuality;
   const rawInt = Number(settings.giIntensity);
   settings.giIntensity = Number.isFinite(rawInt)
     ? Math.max(0, Math.min(2.0, rawInt))

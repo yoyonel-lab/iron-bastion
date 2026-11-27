@@ -41,8 +41,9 @@ function mkRow(doc) {
 
 function formatGiTelemetry(stats, deltaE) {
   const modeLbl = stats.bounces === 0 ? 'OFF' : `${stats.bounces}-Bounce`;
+  const shLbl = stats.shaderMode || (stats.quality === 1 ? 'vertex' : 'frag');
   const lines = [
-    `Sector: S${stats.activeLevel || 1} · Mode: ${modeLbl} · VRAM: ${stats.vramKib} KiB`,
+    `Sector: S${stats.activeLevel || 1} · Mode: ${modeLbl} · Shader: ${shLbl} · VRAM: ${stats.vramKib} KiB`,
     `Prebaked Load: ${stats.loadMs ?? stats.lastBakeMs} ms · 0 DC/frame · 0 runtime bake`,
     `Probes: ${stats.probeCount} (5×4×32) · Reloc: ${stats.relocatedCount} · BF>25%: ${stats.backfaceBadCount}`,
     `BVH: ${stats.solidTriCount} solid tris · ${stats.emissiveEmitterCount} HDR emitters`,
@@ -93,7 +94,7 @@ export function createGiInspectorPanel({
     hdr.appendChild(mkBtn(doc, '✕', () => setOpen(false)));
     panel.appendChild(hdr);
 
-    panel.appendChild(mkSectionTitle(doc, 'Bake Mode & Intensity'));
+    panel.appendChild(mkSectionTitle(doc, 'Bake Mode, Quality & Intensity'));
     const modeRow = mkRow(doc);
     const modeBtns = [
       [0, 'Off'],
@@ -107,6 +108,18 @@ export function createGiInspectorPanel({
       });
       modeRow.appendChild(b);
       return [m, b];
+    });
+    const qualBtns = [
+      [1, 'Vertex'],
+      [2, 'Frag 4F'],
+    ].map(([q, lbl]) => {
+      const b = mkBtn(doc, lbl, () => {
+        settings.giQuality = q;
+        applySettings(false);
+        syncUi();
+      });
+      modeRow.appendChild(b);
+      return [q, b];
     });
     panel.appendChild(modeRow);
 
@@ -195,7 +208,7 @@ export function createGiInspectorPanel({
     );
     panel.appendChild(pre);
 
-    refs = { modeBtns, dbgBtns, ovBtns, bvhBtns, intSlider, intVal, pre };
+    refs = { modeBtns, qualBtns, dbgBtns, ovBtns, bvhBtns, intSlider, intVal, pre };
     doc.body.appendChild(panel);
   }
 
@@ -206,6 +219,7 @@ export function createGiInspectorPanel({
     const ov = giInspector.getOverlayMode();
     const bvh = giInspector.getBvhMode();
     for (const [m, b] of refs.modeBtns) setBtnActive(b, stats.mode === m);
+    for (const [q, b] of refs.qualBtns) setBtnActive(b, (stats.quality ?? 2) === q, '#38bdf8');
     for (const [m, b] of refs.dbgBtns) setBtnActive(b, dbg === m, '#f59e0b');
     for (const [m, b] of refs.ovBtns) setBtnActive(b, ov === m, '#10b981');
     for (const [m, b] of refs.bvhBtns) setBtnActive(b, bvh === m, '#34d399');

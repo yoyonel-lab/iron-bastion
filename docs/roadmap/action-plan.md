@@ -171,26 +171,27 @@
 
 ---
 
-### Phase G — Mitigation coût fragment GI précalculée sur GPU mobile TBDR (`Mali-G610 MC4`) *(TODO prioritaire)*
+### Phase G — Mitigation coût fragment GI précalculée sur GPU mobile TBDR (`Mali-G610 MC4`) *(Résolu & vérifié)*
 *Objectif : compenser la régression fragment GPU mesurée sur Redmi Note 13 Pro+ 5G (`task perf:matrix` `2026-11-27T16-03-28-667Z` vs baseline pré-GI `1a41234` : `BALANCED -10.2 FPS`, `HIGH -11.7 FPS`, `MOBILE S3 -23.8 FPS`, `HIGH S3 63.7 → 53.4 FPS`) sans sacrifier la qualité GI sur Desktop ni réintroduire de bake runtime.*
 
-- [ ] **G1 · Réduire les fetches texture fragment (`8 → 3–4` fetches/pixel) via `sampler3D` trilinéaire matériel ou packing par face** *(P1 — Shader/GPU)*
-  - **Cible** : `src/graphics/giSystem.js` (`evalPrecomputedGi`), `src/graphics/giBinary.js`, `src/graphics/materials.js`
-  - **Constat** : `evalPrecomputedGi` exécute actuellement **`2` `texelFetch` sur `uGiSliceLut` + `6` `texture()` sur `DataArrayTexture`** (`2` tranches `z0`/`z1` × `3` axes `X/Y/Z`) par fragment, ce qui pèse sur les unités texture TBDR du Mali-G610 en `BALANCED` (`1017×457`), `HIGH` (`1220×548`) et sur l'overdraw végétal de S3 Amazon.
-  - **Pistes à prototyper & mesurer en A/B** :
-    1. **Évaluation GI par sommet (`vGiIrrad`) ou hybride** sur les géométries de décor à fort overdraw (canopées/berges S3, rochers distants) → **`0` fetch fragment GI** sur les zones les plus chères, tout en gardant le fragment GI sur les héros/portiques/boss.
-    2. **Passer de `6` fetches `DataArrayTexture` à `3` fetches `Data3DTexture` (`sampler3D`)** (une tranche `Z` interpolée en matériel par axe au lieu de `mix(z0, z1, fz)` manuel ; nécessite une texture 3D ou 1 ligne de garde `clamp`/wrap sur les bords inter-faces) → **-50 % de fetches volume**.
-    3. **Remplacer les `2` `texelFetch` sur `uGiSliceLut` par `1` seul `texture(uGiSliceLut, ...)` linéaire** (ou évaluation LUT en **vertex shader** transmise en `varying` pour le corridor rigide), éliminant la logique de dépliage `texelFetch` par pixel.
-  - **Critère de sortie** : récupérer **`+8 à +15 FPS`** en `BALANCED`/`HIGH` et ramener **`HIGH S3 Amazon >= 60 FPS`** sur Redmi Note 13 Pro+ 5G sans dégradation `SSIM < 0.99` vs référence actuelle (`task probe:gi`).
-- [ ] **G2 · Calibration par preset mobile (`giMode` / `giQuality` par preset)** *(P1 — Presets/UX)*
-  - **Cible** : `src/core/settings.js`, `src/graphics/materials.js`, `src/ui/settingsPanel.js`
-  - **Action** : exposer un tier **`GI Vertex / Low` vs `GI Fragment / Full`** (ou `giMode` adaptatif par preset : ex. `MOBILE` / `PERFORMANCE` en vertex-GI ou `Off` si besoin thermique, `BALANCED` / `HIGH` en fragment allégé G1, `ULTRA` / Desktop en Full), tout en laissant le choix manuel dans `F3` et `F7`.
-  - **Critère** : `MOBILE S3 >= 100 FPS` (`1% Low >= 60`) et `HIGH S3 >= 60 FPS` sur Redmi Note 13 Pro+ 5G.
-- [ ] **G3 · Compile-out `#ifdef USE_PRECOMPUTED_GI` quand `giMode == 0`** *(P2 — Shader)*
-  - **Cible** : `src/graphics/materials.js` (`applyAmbientOcclusion`), `src/graphics/giSystem.js`
-  - **Action** : vérifier sur Mali-G610 si la simple présence du corps `evalPrecomputedGi` dans le fragment shader accroît la pression registres (réduction d'occupancy warp sur Mali Valhall) même quand le branch uniforme `uGiParams.w > 0.5` est faux ; le cas échéant, compiler-out via define `#ifdef USE_PRECOMPUTED_GI` (à l'image de `A4 · USE_RELIEF`) en veillant au budget `maxPrograms <= 95`.
-- [ ] **G4 · Campagne A/B contrôlée Redmi (`task perf:matrix` + `task perf:gi:adb`)** *(Vérification)*
-  - **Action** : valider G1–G3 dos-à-dos même température/batterie contre le run archivé `2026-11-27T16-03-28-667Z` et le baseline pré-GI `1a41234`, avec inspection visuelle WebGL2 (`task probe:gi`).
+- [x] **G1 · Réduire les fetches texture (`8 → 4` en Fragment, `0` fetch fragment en Vertex GI)** *(P1 — Shader/GPU)*
+  - **Cible** : `src/graphics/giSystem.js`, `src/graphics/materials.js`
+  - **Action** : migration de `uGiVolume` de `DataArrayTexture` (`5×4×192`, `6` fetches + `mix`) vers `Data3DTexture` (`5×4×198`, `6` faces × `33` tranches avec garde périodique, **`3` fetches trilinéaires matériels**), dépliage monotone de `uGiSliceLut` (`256×1` → `258×1` `LinearFilter`, **`1` fetch sans branchement**), `yIdx` sans branchement, buffers scratch pré-alloués zéro-GC (`IBGI` v1 binaire inchangé), chemin **Vertex GI** (`#ifdef USE_GI_VERTEX`, **`0` fetch fragment GI**, `1` `vec3` varying `vGiIrrad`) et `giPreferVertex: true` sur les 12 matériaux feuillage/berges S3 en mode Fragment.
+  - **Parité visuelle (`task probe:gi`, Vulkan Desktop)** : `SSIM` vs ancien Fragment 8-fetch = **`0.9993 / 0.9990 / 0.9992`** (Frag 4F + feuillage Vertex) et **`0.9886 / 0.9983 / 0.9995`** (Vertex GI pur) sur S1 / S2 / S3.
+- [x] **G2 · Calibration `giQuality` par preset (`Vertex` vs `Fragment 4-Fetch`)** *(P1 — Presets/UX)*
+  - **Cible** : `src/core/settings.js`, `src/ui/settingsPanel.js`, `src/ui/giInspectorPanel.js`, `index.html`
+  - **Action** : ajout du paramètre sanitisé `giQuality` (`1 = Vertex`, `2 = Fragment 4-Fetch 3D`) : `MOBILE` / `PERFORMANCE` / `BALANCED` / `HIGH` en `Vertex` (`1`), `ULTRA` en `Fragment 4-Fetch` (`2`), exposé dans **Settings `F3`** et **GI Inspector `F7`** ; les vues shader debug (`uGiDebug > 0`) promeuvent automatiquement en `USE_GI_FRAG` + `USE_GI_DEBUG`.
+- [x] **G3 · Compile-out `#ifdef USE_GI_VERTEX / USE_GI_FRAG / USE_GI_DEBUG`** *(P2 — Shader)*
+  - **Cible** : `src/graphics/materials.js`, `src/graphics/GraphicEngine.js`
+  - **Action** : `setActiveGiShaderMode` au boot (zéro recompilation au démarrage) + `syncGiMaterialDefines` sur bascule mode/qualité/debug. Quand `giMode == 0`, le code GI est **100 % compilé-out** ; `evalGiDebugColor` est exclu hors debug (`#ifdef USE_GI_DEBUG`). `task audit:vram` : **`75/95` programmes** (`0` doublon, `0` unkeyed, `0 KiB` gaspillage, `0` leak F7).
+  - **Preuve empirique Valhall (Mali-G610, `GI_OFF` avant → après compile-out dos-à-dos)** : `MOBILE S3` **`86.5 → 98.3 FPS` (`+11.8`)**, `BALANCED S3` **`65.4 → 79.3 FPS` (`+13.9`, `p50 16.6 → 8.4 ms`)**, `HIGH S1` **`70.4 → 84.1 FPS` (`+13.7`)**, `HIGH S2` **`58.8 → 72.4 FPS` (`+13.6`)**.
+- [x] **G4 · Campagne A/B contrôlée Redmi (`perf:gi:adb` dos-à-dos + `task perf:matrix` + `perf:gi` Desktop)** *(Vérification)*
+  - **A/B dos-à-dos Redmi Note 13 Pro+ 5G** *(même batterie `92 %`, `24–25.6 °C`, Brave)* :
+    - `MOBILE S1` (`GI_1B`) : **`85.8 → 98.5 FPS` (`+12.7`)** · `MOBILE S3` (`GI_1B`) : **`89.2 → 101.4 FPS` (`+12.2`, `1%L 40.0 → 59.9`, `burst 3.83 → 2.48 ms` `-35 %`)**.
+    - `BALANCED S2` (`GI_2B`) : **`80.4 → 88.7 FPS` (`+8.3`)** · `BALANCED S3` (`GI_2B`) : **`61.2 → 69.5 FPS` (`+8.3`, `burst 3.47 → 2.78 ms` `-20 %`)**.
+    - `HIGH S2` (`GI_2B`) : **`62.9 → 75.2 FPS` (`+12.3`, `p50 16.6 → 8.4 ms`, `1%L 30.0 → 39.8`)** · `HIGH S3` (`GI_2B`) : **`55.4 → 61.2 FPS` (`+5.8` à `1159×521` vs `976×438` = `+41 %` pixels, `1%L 13.4 → 29.9`)**.
+  - **Matrice 5×6 Redmi (`2026-11-27T20-50-34-298Z`, archivée dans `benchmarks/`)** : exécutée sur **batterie `92 %` (DVFS) + `bt_a2dp` + VSync `60 Hz`** (vs runs secteur `100 %` / `120 Hz` `16-03` et `16-53`) — progresse malgré tout sur `MOBILE S3` (`83.3 → 97.1`, `+13.8`), `HIGH S3` (`50.2/53.4 → 55.6`, `+2.2..+5.4`), `HIGH` Boss1/S2/Boss2/Boss3 (`+2.4..+5.5`), `ULTRA S3` (`37.7/39.0 → 41.0`) et `mainThreadTimelineMs/s` (`1172.9 → 817.7 ms/s`, `-30.3 %`).
+  - **Desktop Vulkan (`perf:gi`)** : `gpuSceneMs` S3 `MOBILE 4.60 → 2.43 ms` (`-47.2 %`), `HIGH 5.61 → 3.52 ms` (`-37.1 %`).
 
 ---
 

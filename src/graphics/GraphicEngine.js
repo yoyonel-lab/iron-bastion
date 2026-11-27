@@ -12,11 +12,17 @@ import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
 import { createGpuResourceManager } from './gpuResourceManager.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
 import { SURFACE_HEX } from './palette.js';
-import { SHARED_AO_UNIFORMS, createMaterialLibrary, syncAoUniforms } from './materials.js';
+import {
+  SHARED_AO_UNIFORMS,
+  createMaterialLibrary,
+  syncAoUniforms,
+  setActiveGiShaderMode,
+  syncGiMaterialDefines,
+} from './materials.js';
 import { getAoBakeStats } from './aoBaker.js';
 import { createContactAoSystem } from './contactAo.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
-import { createPrecomputedGiSystem } from './giSystem.js';
+import { createPrecomputedGiSystem, resolveGiShaderMode } from './giSystem.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
@@ -782,6 +788,7 @@ export function createGraphicEngine({
 
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
   syncAoUniforms(settings, false);
+  setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = createMaterialLibrary(textures, reliefSharedScale);
   const {
     skyUniforms,
@@ -1131,8 +1138,14 @@ export function createGraphicEngine({
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
     setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
-    syncPrecomputedGi: (cfg) => precomputedGi.syncSettings(cfg),
-    setGiDebug: (mode) => precomputedGi.setDebugMode(mode),
+    syncPrecomputedGi: (cfg) => {
+      precomputedGi.syncSettings(cfg);
+      syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
+    },
+    setGiDebug: (mode) => {
+      precomputedGi.setDebugMode(mode);
+      syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
+    },
     getGiStats: () => precomputedGi.getStats(),
     syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),
     setWaterReflDebug: (enabled) => waterReflections.setDebug(enabled),

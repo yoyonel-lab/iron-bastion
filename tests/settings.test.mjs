@@ -20,8 +20,13 @@ test('PRESETS and loadSettings / saveSettings round-trip', () => {
     assert.ok(p.staticShadowMode >= 1);
     assert.ok(p.staticShadowStrength > 0.5 && p.staticShadowStrength <= 1);
     assert.ok(p.giMode >= 1 && p.giMode <= 2);
+    assert.ok(p.giQuality >= 1 && p.giQuality <= 2);
     assert.equal(p.giIntensity, 1.0);
   }
+  assert.equal(PRESETS.MOBILE.giQuality, 1);
+  assert.equal(PRESETS.BALANCED.giQuality, 1);
+  assert.equal(PRESETS.HIGH.giQuality, 1);
+  assert.equal(PRESETS.ULTRA.giQuality, 2);
   assert.equal(PRESETS.MOBILE.staticShadowMode, 1);
   assert.equal(PRESETS.HIGH.staticShadowMode, 2);
   // Native Three.js per-frame shadowMap is disabled everywhere in favor of 0-DC periodic static shadows
@@ -97,18 +102,21 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
     getItem: (k) => mem.get(k) ?? null,
     setItem: (k, v) => mem.set(k, String(v)),
   };
-  saveSettings({ ...defaultSettings, giMode: 99, giIntensity: 5.5 });
+  saveSettings({ ...defaultSettings, giMode: 99, giQuality: 99, giIntensity: 5.5 });
   const high = loadSettings();
   assert.equal(high.giMode, 2);
+  assert.equal(high.giQuality, 2);
   assert.equal(high.giIntensity, 2.0);
 
-  saveSettings({ ...defaultSettings, giMode: 'invalid', giIntensity: -3 });
+  saveSettings({ ...defaultSettings, giMode: 'invalid', giQuality: -5, giIntensity: -3 });
   const bad = loadSettings();
   assert.equal(bad.giMode, defaultSettings.giMode);
+  assert.equal(bad.giQuality, 1);
   assert.equal(bad.giIntensity, 0);
 
-  saveSettings({ ...defaultSettings, giMode: 0, giIntensity: 'NaN' });
+  saveSettings({ ...defaultSettings, giMode: 0, giQuality: 'NaN', giIntensity: 'NaN' });
   const zeroMode = loadSettings();
   assert.equal(zeroMode.giMode, 0);
+  assert.equal(zeroMode.giQuality, defaultSettings.giQuality);
   assert.equal(zeroMode.giIntensity, defaultSettings.giIntensity);
 });

@@ -38,6 +38,12 @@ function syncGiUi(settings, getGiDebug) {
     giModeEl.value = String(settings.giMode ?? 2);
     document.getElementById('val-gi-mode').textContent = giLabels[settings.giMode ?? 2] || '2-Bounce';
   }
+  const giQualEl = document.getElementById('set-gi-quality');
+  if (giQualEl) {
+    const qVal = settings.giQuality === 1 ? 1 : 2;
+    giQualEl.value = String(qVal);
+    document.getElementById('val-gi-quality').textContent = qVal === 1 ? 'Vertex' : 'Fragment';
+  }
   const giIntEl = document.getElementById('set-gi-int');
   if (giIntEl) {
     giIntEl.value = settings.giIntensity ?? 1.0;
@@ -295,8 +301,9 @@ export function initSettingsAndProfiler({
     syncSettingsUI();
     blurActiveControl();
   });
-  if (document.getElementById('set-gi-mode')) bindSelect('set-gi-mode', 'giMode', true, false);
-  if (document.getElementById('set-gi-int')) bindSlider('set-gi-int', 'giIntensity', false);
+  bindSelect('set-gi-mode', 'giMode', true, false);
+  bindSelect('set-gi-quality', 'giQuality', true, false);
+  bindSlider('set-gi-int', 'giIntensity', false);
   const elGiDebug = document.getElementById('set-gi-debug');
   if (elGiDebug) {
     elGiDebug.addEventListener('change', (e) => {
