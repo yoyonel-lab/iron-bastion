@@ -239,20 +239,30 @@
     </div>
 
     <div id="hud">
-      <div class="hud-top-left glass-panel">
-        <div class="stat-row">
-          <span>SHIELD // G-DIFFUSER</span>
-          <strong id="shield-pct">100%</strong>
+      <div class="hud-top-left vitals cut strong">
+        <div class="vitals-row">
+          <span class="lbl">SHIELD // G-DIFF</span>
+          <strong id="shield-pct" class="val mono">100%</strong>
+          <div class="bar"><i id="shield-bar" class="bar-fill"></i></div>
+          <span id="shield-status" class="chip is-hidden" aria-live="polite"
+            ><span class="dot"></span><span id="shield-status-txt">SAFE</span></span
+          >
         </div>
-        <div class="bar-track"><div id="shield-bar" class="bar-fill"></div></div>
 
-        <div class="stat-row">
-          <span>TURBO BOOST</span>
-          <strong id="boost-pct">100%</strong>
+        <div class="vitals-row">
+          <span class="lbl">TURBO BOOST</span>
+          <strong id="boost-pct" class="val mono">100%</strong>
+          <div class="bar"><i id="boost-bar" class="bar-fill fuel"></i></div>
         </div>
-        <div class="bar-track"><div id="boost-bar" class="bar-fill"></div></div>
 
-        <div id="airframe-hud" class="airframe-row" aria-label="Arwing Airframe Integrity">
+        <div class="vitals-row">
+          <span class="lbl">AIRFRAME</span>
+          <strong id="airframe-pct" class="val mono">100%</strong>
+          <div class="bar seg"><i id="airframe-bar" class="bar-fill hp"></i></div>
+          <span id="airframe-status" class="chip af-ok is-hidden" aria-live="polite">NOMINAL</span>
+        </div>
+
+        <div id="airframe-hud" class="airframe-schematic is-hidden" aria-label="Arwing Airframe Integrity">
           <svg id="airframe-svg" viewBox="0 0 120 68" aria-hidden="true">
             <polygon id="af-wing_tip_l" class="af-part af-intact" points="4,40 24,25 32,37 17,48" />
             <polygon id="af-wing_inner_l" class="af-part af-intact" points="25,24 44,21 44,44 33,38" />
@@ -262,25 +272,61 @@
             <polygon id="af-wing_inner_r" class="af-part af-intact" points="95,24 76,21 76,44 87,38" />
             <polygon id="af-wing_tip_r" class="af-part af-intact" points="116,40 96,25 88,37 103,48" />
           </svg>
-          <div class="airframe-meta">
-            <div class="stat-row">
-              <span>AIRFRAME</span>
-              <strong id="airframe-pct">100%</strong>
-            </div>
-            <span class="pill af-ok" id="airframe-status">NOMINAL</span>
-          </div>
+          <span class="lbl small airframe-dmg-lbl">DAMAGE TELEMETRY</span>
         </div>
 
-        <div class="hud-pills">
-          <span class="pill" id="weapon-tier">SINGLE</span>
-          <span class="pill amber" id="bombs-pill">BOMBS: 3</span>
-          <span class="pill mode" id="input-mode-pill" title="Press M to toggle">MODE: KEYBOARD</span>
-          <span class="pill mode" id="bgm-pill" title="Press N to toggle music">BGM: ON</span>
-          <span class="pill mode" id="sfx-pill" title="Press V to toggle SFX">SFX: ON</span>
-          <span class="pill amber" id="st4d-debug-pill" style="display: none">ST4D DEBUG: ON (F4)</span>
-          <span class="pill" id="analysis-pill" style="display: none">ANALYSIS: ON (F5)</span>
+        <div class="vitals-divider"></div>
+
+        <div class="gear-row">
+          <span class="chip cy" id="weapon-tier">SINGLE</span>
+          <span class="chip amber" id="bombs-pill"
+            >BOMBS <span id="bomb-pips" class="bomb-pips" aria-hidden="true"><s></s><s></s><s></s></span
+          ></span>
+          <span class="chip warn is-hidden" id="drift-chip">DÉRIVE G</span>
+          <span class="chip amber" id="st4d-debug-pill" style="display: none">ST4D DEBUG: ON (F4)</span>
+          <span class="chip cy" id="analysis-pill" style="display: none">ANALYSIS: ON (F5)</span>
         </div>
       </div>
+
+      <div id="hud-sector-chip" class="sector-chip" aria-live="polite">
+        <div class="main">
+          <span class="tick"></span>
+          <span id="phase-tag">SECTOR 01 // CORRIDOR</span>
+          <span class="tick"></span>
+        </div>
+        <div id="sector-obj" class="obj">INTERCEPT THE X-FOIL SQUADRONS</div>
+      </div>
+
+      <div id="boss-panel" class="boss-plate cut strong is-hidden" role="region" aria-label="Boss Status">
+        <div class="boss-head">
+          <div class="boss-title-col">
+            <div id="boss-eyebrow" class="lbl small boss-eyebrow">HOSTILE CAPITAL SHIP DETECTED</div>
+            <div id="boss-label" class="boss-nm">DREADNOUGHT IRON BASTION</div>
+          </div>
+          <div id="boss-pct" class="mono boss-pct">100%</div>
+        </div>
+        <div class="boss-hp">
+          <i id="boss-bar" class="bar-fill"></i>
+          <span class="phase-mark" aria-hidden="true"></span>
+        </div>
+        <div class="boss-sub">
+          <div class="phase-pips" aria-label="Boss Phases">
+            <span id="boss-p1" class="phase-chip on">P1 TURRETS</span>
+            <span id="boss-p2" class="phase-chip">P2 WINGS</span>
+            <span id="boss-p3" class="phase-chip">P3 CORE</span>
+          </div>
+          <div class="boss-barricade">
+            <span class="lbl small">CORE BARRICADE</span>
+            <span id="boss-barricade-pips" class="barricade-pips" aria-label="Remaining shield generators"
+              ><s></s><s></s><s></s><s></s
+            ></span>
+          </div>
+          <div class="lbl small boss-clock-wrap">
+            MISSION CLOCK <span id="boss-clock" class="mono">00:00</span>
+          </div>
+        </div>
+      </div>
+      <div id="boss-core-chip" class="core-chip is-hidden" aria-live="polite">CORE EXPOSED</div>
 
       <div id="photo-banner" class="glass-panel">
         <span>PHOTO ORBIT</span>
@@ -294,62 +340,85 @@
       </div>
 
       <div class="hud-top-right">
-        <div class="tel-wrap">
-          <div id="telemetry-badge" class="glass-panel">
-            <span id="tel-fps">60 FPS</span>
-            <span class="tel-sep">|</span>
-            <span id="tel-ms">16.7 ms</span>
-            <span class="tel-sep">|</span>
-            <span id="tel-low">1% 60</span>
-            <span class="tel-sep">|</span>
-            <span id="tel-sim">SIM 60Hz</span>
-          </div>
-          <button id="btn-fullscreen" class="icon-btn touch-inline" tabindex="-1" title="Fullscreen">
-            &#9974;
-          </button>
-          <button id="btn-settings" class="icon-btn" tabindex="-1" title="Settings (F3)">&#9881;</button>
-          <button id="btn-profiler" class="icon-btn" tabindex="-1" title="Hardware Profiler (F2)">
-            &#128202;
-          </button>
-          <button id="btn-st4d-debug" class="icon-btn" tabindex="-1" title="ST4D 3D Debug Overlay (F4)">
-            &#9635;
-          </button>
-          <button
-            id="btn-analysis"
-            class="icon-btn"
-            tabindex="-1"
-            title="SF6 Input &amp; Bot Decision Overlay (F5)"
-          >
-            &#9673;
-          </button>
+        <div id="telemetry-badge" class="glass-panel">
+          <span id="tel-fps">60 FPS</span>
+          <span class="tel-sep">|</span>
+          <span id="tel-ms">16.7 ms</span>
+          <span class="tel-sep">|</span>
+          <span id="tel-low">1% 60</span>
+          <span class="tel-sep">|</span>
+          <span id="tel-sim">SIM 60Hz</span>
         </div>
 
-        <div class="score-box glass-panel">
-          <div class="stat-row">
-            <span>SCORE</span>
-            <span id="phase-tag">SECTOR 01 // CORRIDOR</span>
+        <div class="score-box score cut strong">
+          <div class="score-head">
+            <span class="lbl">SCORE</span>
+            <span id="score-combo" class="mono score-combo is-hidden">&times;2 COMBO</span>
           </div>
-          <div id="score-val">000000</div>
-          <div id="boss-panel">
-            <div class="stat-row">
-              <span id="boss-label">APPROACHING IRON BASTION</span>
-              <span id="boss-pct">00:50</span>
-            </div>
-            <div class="bar-track"><div id="boss-bar" class="bar-fill" style="transform: scaleX(0)"></div></div>
+          <div id="score-val" class="digits mono">000000</div>
+          <div class="score-meta">
+            <span id="score-meta-lbl" class="lbl small">MISSION CLOCK</span>
+            <span id="mission-clock" class="clock mono">00:00</span>
           </div>
+        </div>
+
+        <div id="score-pop-layer" aria-hidden="true">
+          <span class="combo-pop"></span>
+          <span class="combo-pop"></span>
+          <span class="combo-pop"></span>
+          <span class="combo-pop"></span>
+          <span class="combo-pop"></span>
+          <span class="combo-pop"></span>
         </div>
       </div>
 
-      <div id="lock-hud"></div>
+      <div id="offscreen-layer" aria-hidden="true">
+        <span class="offscreen-chevron"></span>
+        <span class="offscreen-chevron"></span>
+        <span class="offscreen-chevron"></span>
+        <span class="offscreen-chevron"></span>
+        <span class="offscreen-chevron"></span>
+        <span class="offscreen-chevron"></span>
+      </div>
 
-      <div id="comms-box" class="glass-panel">
-        <canvas id="comms-portrait" width="64" height="64"></canvas>
+      <div id="lock-hud" aria-hidden="true">
+        <span class="brk tl"></span>
+        <span class="brk tr"></span>
+        <span class="brk bl"></span>
+        <span class="brk br"></span>
+        <span id="lock-tag" class="lock-tag">LOCK</span>
+      </div>
+
+      <div id="hud-hints" class="hint-bar keyboard-only" aria-label="Flight Hints">
+        <span><kbd>SPACE</kbd> Boost</span>
+        <span><kbd>Q</kbd><kbd>E</kbd> Barrel roll</span>
+        <span><kbd>RMB</kbd> hold = lock</span>
+      </div>
+
+      <div class="hud-dev-bar">
+        <button id="btn-fullscreen" class="icon-btn touch-inline" tabindex="-1" title="Fullscreen">&#9974;</button>
+        <button id="btn-profiler" class="dev-btn" tabindex="-1" title="Hardware Profiler (F2)">F2 PROFILER</button>
+        <span class="dev-dot" aria-hidden="true">&middot;</span>
+        <button id="btn-settings" class="dev-btn" tabindex="-1" title="Settings (F3)">F3 SETTINGS</button>
+        <span class="dev-dot" aria-hidden="true">&middot;</span>
+        <button id="btn-st4d-debug" class="dev-btn" tabindex="-1" title="ST4D 3D Debug Overlay (F4)">
+          F4 ST4D
+        </button>
+        <span class="dev-dot" aria-hidden="true">&middot;</span>
+        <button id="btn-analysis" class="dev-btn" tabindex="-1" title="SF6 Input &amp; Bot Decision Overlay (F5)">
+          F5 ANALYSIS
+        </button>
+      </div>
+
+      <div id="comms-box" class="comms cut" role="status" aria-live="polite">
+        <div id="comms-avatar" class="ava" aria-hidden="true">F</div>
         <div class="comms-body">
           <div class="comms-header">
-            <span id="comms-speaker">FOX // LEADER</span>
-            <canvas id="comms-wave" width="96" height="16"></canvas>
+            <span id="comms-speaker" class="name">FOX</span>
+            <span id="comms-tag" class="stat">WINGMAN</span>
+            <span class="comms-skip">[&Eacute;chap : passer]</span>
           </div>
-          <div id="comms-text">All range wings locked. Skim low between the offshore rigs!</div>
+          <div id="comms-text" class="txt">All range wings locked. Skim low between the offshore rigs!</div>
         </div>
       </div>
     </div>
@@ -692,6 +761,17 @@
         <button class="preset-btn" data-preset="BALANCED" tabindex="-1">BALANCED</button>
         <button class="preset-btn" data-preset="PERFORMANCE" tabindex="-1">PERF</button>
         <button class="preset-btn" data-preset="MOBILE" tabindex="-1">MOBILE</button>
+      </div>
+      <div class="set-quick-toggles">
+        <button type="button" class="pill mode" id="input-mode-pill" title="Press M to toggle" tabindex="-1">
+          MODE: KEYBOARD
+        </button>
+        <button type="button" class="pill mode" id="bgm-pill" title="Press N to toggle music" tabindex="-1">
+          BGM: ON
+        </button>
+        <button type="button" class="pill mode" id="sfx-pill" title="Press V to toggle SFX" tabindex="-1">
+          SFX: ON
+        </button>
       </div>
       <div class="set-sec">Display &amp; Pipeline</div>
       <div class="set-row">

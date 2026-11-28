@@ -36,16 +36,30 @@ const EXPECTED_TOKENS = {
 };
 
 const CONTRAST_PROBES = [
-  { id: 'hud-stat-label', sel: '.hud-top-left .stat-row span', panel: '.hud-top-left' },
-  { id: 'hud-stat-val', sel: '#shield-pct', panel: '.hud-top-left' },
-  { id: 'hud-airframe-ok', sel: '#airframe-status', panel: '.airframe-row' },
+  { id: 'hud-vitals-label', sel: '.hud-top-left .vitals-row .lbl', panel: '.hud-top-left' },
+  { id: 'hud-vitals-val', sel: '#shield-pct', panel: '.hud-top-left' },
   { id: 'hud-pill-weapon', sel: '#weapon-tier', panel: '.hud-top-left' },
   { id: 'hud-pill-bombs', sel: '#bombs-pill', panel: '.hud-top-left' },
-  { id: 'hud-score-label', sel: '.score-box .stat-row span', panel: '.score-box' },
+  { id: 'hud-sector-main', sel: '#phase-tag', panel: '#hud-sector-chip .main' },
+  { id: 'hud-sector-obj', sel: '#sector-obj', panel: '#sector-obj' },
+  { id: 'hud-score-label', sel: '.score-box .score-head .lbl', panel: '.score-box' },
   { id: 'hud-score-val', sel: '#score-val', panel: '.score-box' },
-  { id: 'hud-boss-label', sel: '#boss-label', panel: '.score-box' },
+  { id: 'hud-mission-clock', sel: '#mission-clock', panel: '.score-box' },
+  { id: 'hud-hints-text', sel: '#hud-hints', panel: '#hud-hints' },
+  { id: 'hud-hints-kbd', sel: '#hud-hints kbd', panel: '#hud-hints' },
+  { id: 'hud-dev-btn', sel: '#btn-settings', panel: '.hud-dev-bar' },
   { id: 'hud-comms-speaker', sel: '#comms-speaker', panel: '#comms-box' },
+  { id: 'hud-comms-tag', sel: '#comms-tag', panel: '#comms-box' },
   { id: 'hud-comms-text', sel: '#comms-text', panel: '#comms-box' },
+];
+
+const BOSS_CONTRAST_PROBES = [
+  { id: 'boss-eyebrow', sel: '#boss-eyebrow', panel: '#boss-panel' },
+  { id: 'boss-name', sel: '#boss-label', panel: '#boss-panel' },
+  { id: 'boss-pct', sel: '#boss-pct', panel: '#boss-panel' },
+  { id: 'boss-phase-on', sel: '#boss-panel .phase-chip.on', panel: '#boss-panel' },
+  { id: 'boss-clock', sel: '#boss-clock', panel: '#boss-panel' },
+  { id: 'boss-core-chip', sel: '#boss-core-chip', panel: '#boss-core-chip' },
 ];
 
 const TITLE_CONTRAST_PROBES = [
@@ -72,7 +86,9 @@ const DIGIT_SELECTORS = [
   '#boost-pct',
   '#airframe-pct',
   '#score-val',
+  '#mission-clock',
   '#boss-pct',
+  '#boss-clock',
   '#telemetry-badge',
 ];
 
@@ -232,6 +248,26 @@ function checkTokenParity(actualTokens) {
   return diffs;
 }
 
+async function measureHudCoverage(evalJS, viewportW = 1440, viewportH = 900) {
+  return evalJS(`(() => {
+    const ids = ['.hud-top-left', '.score-box', '#hud-sector-chip', '#boss-panel', '#boss-core-chip', '#hud-hints', '#comms-box', '.hud-dev-bar'];
+    let totalArea = 0;
+    const boxes = {};
+    for (const sel of ids) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || Number.parseFloat(st.opacity) < 0.05) continue;
+      const r = el.getBoundingClientRect();
+      const area = Math.round(r.width * r.height);
+      boxes[sel] = { w: Math.round(r.width), h: Math.round(r.height), area };
+      totalArea += area;
+    }
+    const refArea = ${viewportW} * ${viewportH};
+    return { totalArea, pctAt1440x900: Number(((totalArea / refArea) * 100).toFixed(2)), boxes };
+  })()`);
+}
+
 async function runDesktopProbe(baseUrl, outDir, tag, gpu) {
   const session = await openSession(`${baseUrl}?noattract=1`, `UI_${tag}_1600`, DESKTOP_1600, { gpu });
   try {
@@ -254,20 +290,38 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu) {
     );
     await waitFrames(session.call, 4);
     const hudSamples = await sampleStyles(session.evalJS, CONTRAST_PROBES);
+    const hudCoverageCorridor = await measureHudCoverage(session.evalJS);
     const hudShot = await captureScreenshot(session.call, outDir, `${tag}_02_hud_corridor_1600x900.png`);
     const perf = await sampleFlightPerf(session.call);
+
+    await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.startMission(true);
+      g.skipTransition();
+      g.boss.subPhase = 'B';
+      g.boss.coreHp = g.boss.coreMaxHp * 0.62;
+      g.state.score = 12750;
+      g.state.simTime = 221;
+      for (let i = 0; i < 4; i++) g.stepPhysics(1 / 60);
+    })()`);
+    await waitFrames(session.call, 4);
+    const bossSamples = await sampleStyles(session.evalJS, BOSS_CONTRAST_PROBES);
+    const hudCoverageBoss = await measureHudCoverage(session.evalJS);
+    const bossShot = await captureScreenshot(session.call, outDir, `${tag}_04_boss_1600x900.png`);
 
     await session.evalJS('document.getElementById("btn-settings").click()');
     await waitFrames(session.call, 3);
     const settingsShot = await captureScreenshot(session.call, outDir, `${tag}_03_settings_1600x900.png`);
 
     return {
-      shots: { titleShot, hudShot, settingsShot },
+      shots: { titleShot, hudShot, bossShot, settingsShot },
       tokenAudit,
       tokenDiffs: checkTokenParity(tokenAudit.tokens),
+      hudCoverage: { corridor: hudCoverageCorridor, boss: hudCoverageBoss },
       contrasts: {
         title: evaluateContrasts(titleSamples),
         hud: evaluateContrasts(hudSamples),
+        boss: evaluateContrasts(bossSamples),
       },
       perf,
       errors: session.errors,
@@ -320,7 +374,22 @@ async function runNarrowTitleProbe(baseUrl, outDir, tag, gpu) {
         stacked: Boolean(brief && ctl && ctl.top >= brief.bottom - 2),
       };
     })()`);
-    return { title390Shot, layout, errors: session.errors };
+    await session.evalJS('document.getElementById("btn-play").click()');
+    await waitUntil(
+      session.evalJS,
+      'document.getElementById("hud").classList.contains("visible") && Number.parseFloat(getComputedStyle(document.getElementById("start-screen")).opacity) === 0',
+      {
+        label: 'narrow hud visible',
+      }
+    );
+    await waitFrames(session.call, 4);
+    const hud390Shot = await captureScreenshot(session.call, outDir, `${tag}_06_hud_390x844.png`);
+    const hudOverflow = await session.evalJS(`(() => ({
+      docScrollW: document.documentElement.scrollWidth,
+      docClientW: document.documentElement.clientWidth,
+      overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    }))()`);
+    return { title390Shot, hud390Shot, layout, hudOverflow, errors: session.errors };
   } finally {
     await session.close();
   }

@@ -652,6 +652,7 @@ async function boot() {
     return rawToggleProfiler?.(force);
   };
 
+  let gamepadRef = { isActive: () => false };
   const hud = createHudController({
     state,
     boss: world.boss,
@@ -669,6 +670,7 @@ async function boot() {
     auditVram: () => dbg.auditVram(),
     applySettingsToEngine: uiPanelRef.applySettingsToEngine,
     isProfilerOpen: uiPanelRef.isProfilerOpen,
+    isGamepadActive: () => gamepadRef.isActive(),
   });
 
   const photo = createPhotoController({
@@ -694,6 +696,8 @@ async function boot() {
   const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });
   touchRef = touch;
   const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, haptics });
+  gamepadRef = gamepad;
+  uiPanelRef.dismissComms = () => comms.dismissComms();
   startScreenRef = createStartScreenController({
     state,
     sound: audio,

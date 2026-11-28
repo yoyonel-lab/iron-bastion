@@ -132,6 +132,9 @@ body.touch-mode .cut.strong {
 .chip.crit {
   color: var(--red);
   border-color: rgba(255, 77, 94, 0.5);
+}
+
+.chip.crit.is-pulsing {
   animation: ds-blink 1.1s steps(2) infinite;
 }
 
@@ -159,6 +162,7 @@ body.touch-mode .cut.strong {
   top: 0;
   left: 0;
   bottom: 0;
+  width: 100%;
   transform-origin: left center;
   background: linear-gradient(90deg, #1290bc, var(--cyan) 60%, var(--cyan2));
   box-shadow: 0 0 14px rgba(56, 214, 255, 0.55);
@@ -177,7 +181,14 @@ body.touch-mode .cut.strong {
 .bar i.low {
   background: linear-gradient(90deg, #b01e2e, var(--red) 55%, #ff9aa5);
   box-shadow: 0 0 16px rgba(255, 77, 94, 0.65);
+}
+
+.bar i.low.is-pulsing {
   animation: ds-pulse 0.9s infinite;
+}
+
+.is-hidden {
+  display: none !important;
 }
 
 .bar.seg::after {

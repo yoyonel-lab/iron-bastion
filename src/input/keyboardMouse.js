@@ -107,6 +107,9 @@ function handleEscapeKey(state, photo, ui) {
     photo.togglePhotoMode();
     return true;
   }
+  if (ui.dismissComms?.()) {
+    return true;
+  }
   return false;
 }
 
@@ -139,34 +142,35 @@ const UI_FKEY_METHOD = {
 
 const SHADOW_INSPECTOR_KEYS = new Set(['Space', 'BracketLeft', 'BracketRight', 'Comma', 'Period']);
 
-function handleGlobalShortcut(e, state, sound, photo, ui) {
-  if (e.code === 'Escape') {
-    return handleEscapeKey(state, photo, ui);
+function setPillText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function handleToggleShortcut(code, state, sound, ui) {
+  if (code === 'KeyM') {
+    state.mouseAim = !state.mouseAim;
+    setPillText('input-mode-pill', state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD');
+  } else if (code === 'KeyN') {
+    setPillText('bgm-pill', sound.toggleBgm() ? 'BGM: ON' : 'BGM: OFF');
+  } else if (code === 'KeyV') {
+    setPillText('sfx-pill', sound.toggleMute() ? 'SFX: ON' : 'SFX: OFF');
+  } else {
+    return false;
   }
+  ui?.syncStartScreen?.();
+  return true;
+}
+
+function handleGlobalShortcut(e, state, sound, photo, ui) {
+  if (e.code === 'Escape') return handleEscapeKey(state, photo, ui);
   const fnKeyMethod = UI_FKEY_METHOD[e.code];
   if (fnKeyMethod) {
     e.preventDefault();
     ui[fnKeyMethod]?.();
     return true;
   }
-  if (e.code === 'KeyM') {
-    state.mouseAim = !state.mouseAim;
-    document.getElementById('input-mode-pill').textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
-    ui?.syncStartScreen?.();
-    return true;
-  }
-  if (e.code === 'KeyN') {
-    const on = sound.toggleBgm();
-    document.getElementById('bgm-pill').textContent = on ? 'BGM: ON' : 'BGM: OFF';
-    ui?.syncStartScreen?.();
-    return true;
-  }
-  if (e.code === 'KeyV') {
-    const on = sound.toggleMute();
-    document.getElementById('sfx-pill').textContent = on ? 'SFX: ON' : 'SFX: OFF';
-    ui?.syncStartScreen?.();
-    return true;
-  }
+  if (handleToggleShortcut(e.code, state, sound, ui)) return true;
   if (e.code === 'KeyP') {
     sound.playUiClick(760);
     photo.togglePhotoMode();
@@ -237,24 +241,33 @@ function bindButtonControls(state, sound, sim, ui) {
       sim.retrySector?.();
     });
   }
-  document.getElementById('input-mode-pill').addEventListener('click', () => {
-    state.mouseAim = !state.mouseAim;
-    document.getElementById('input-mode-pill').textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
-    ui?.syncStartScreen?.();
-    blurActiveControl();
-  });
-  document.getElementById('bgm-pill').addEventListener('click', () => {
-    const on = sound.toggleBgm();
-    document.getElementById('bgm-pill').textContent = on ? 'BGM: ON' : 'BGM: OFF';
-    ui?.syncStartScreen?.();
-    blurActiveControl();
-  });
-  document.getElementById('sfx-pill').addEventListener('click', () => {
-    const on = sound.toggleMute();
-    document.getElementById('sfx-pill').textContent = on ? 'SFX: ON' : 'SFX: OFF';
-    ui?.syncStartScreen?.();
-    blurActiveControl();
-  });
+  const inputModePill = document.getElementById('input-mode-pill');
+  if (inputModePill) {
+    inputModePill.addEventListener('click', () => {
+      state.mouseAim = !state.mouseAim;
+      inputModePill.textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
+      ui?.syncStartScreen?.();
+      blurActiveControl();
+    });
+  }
+  const bgmPill = document.getElementById('bgm-pill');
+  if (bgmPill) {
+    bgmPill.addEventListener('click', () => {
+      const on = sound.toggleBgm();
+      bgmPill.textContent = on ? 'BGM: ON' : 'BGM: OFF';
+      ui?.syncStartScreen?.();
+      blurActiveControl();
+    });
+  }
+  const sfxPill = document.getElementById('sfx-pill');
+  if (sfxPill) {
+    sfxPill.addEventListener('click', () => {
+      const on = sound.toggleMute();
+      sfxPill.textContent = on ? 'SFX: ON' : 'SFX: OFF';
+      ui?.syncStartScreen?.();
+      blurActiveControl();
+    });
+  }
 }
 
 function applyKeyboardLabels(doc, isAzerty) {

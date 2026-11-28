@@ -1,0 +1,454 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createDomMock } from './helpers/mocks.mjs';
+import { defaultSettings } from '../src/core/settings.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
+import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { createShipDamageState, applyShipPartDamage } from '../src/gameplay/shipDamage.js';
+import {
+  formatMissionClock,
+  classifyShieldStatus,
+  formatDriftChip,
+  parseCommsSpeaker,
+  sanitizeCommsText,
+  resolveFlightHints,
+  resolveBossPhaseIndex,
+} from '../src/ui/statusStrings.js';
+import { createComms } from '../src/ui/comms.js';
+import { createHudOverlays } from '../src/ui/hudOverlays.js';
+import { createHudController } from '../src/ui/hud.js';
+
+test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hints, and boss phases', () => {
+  assert.equal(formatMissionClock(0), '00:00');
+  assert.equal(formatMissionClock(134.9), '02:14');
+  assert.equal(formatMissionClock(-5), '00:00');
+  assert.equal(formatMissionClock(Number.NaN), '00:00');
+
+  assert.deepEqual(classifyShieldStatus(82, false), { level: 'nominal', label: '', visible: false });
+  assert.deepEqual(classifyShieldStatus(82, true), { level: 'safe', label: 'SAFE', visible: true });
+  assert.deepEqual(classifyShieldStatus(65, false), {
+    level: 'warn',
+    label: 'BOUCLIER FAIBLE',
+    visible: true,
+  });
+  assert.deepEqual(classifyShieldStatus(18, false), { level: 'crit', label: 'CRITICAL', visible: true });
+
+  assert.equal(formatDriftChip(0.1), null);
+  assert.equal(formatDriftChip(-0.8), 'DÉRIVE G');
+  assert.equal(formatDriftChip(0.9), 'DÉRIVE D');
+  assert.equal(formatDriftChip(Number.NaN), null);
+
+  assert.deepEqual(parseCommsSpeaker('FOX // LEADER', '#38d6ff'), {
+    name: 'FOX',
+    tag: 'WINGMAN',
+    initial: 'F',
+    tone: 'ally',
+  });
+  assert.deepEqual(parseCommsSpeaker('SLIPPY // TECH', '#3be8a8'), {
+    name: 'SLIPPY',
+    tag: 'TACTICAL',
+    initial: 'S',
+    tone: 'tactical',
+  });
+  assert.deepEqual(parseCommsSpeaker('FOX // LEADER', '#ff4c65'), {
+    name: 'FOX',
+    tag: 'URGENT',
+    initial: 'F',
+    tone: 'crit',
+  });
+  assert.deepEqual(parseCommsSpeaker('IRON COMMANDER', '#ff4c65'), {
+    name: 'IRON COMMANDER',
+    tag: 'HOSTILE',
+    initial: 'I',
+    tone: 'crit',
+  });
+  assert.equal(sanitizeCommsText('  All   range  wings\nlocked! '), 'All range wings locked!');
+
+  const kbHints = resolveFlightHints({ isAzerty: false, isGamepad: false });
+  assert.deepEqual(kbHints[1].keys, ['Q', 'E']);
+  const azHints = resolveFlightHints({ isAzerty: true, isGamepad: false });
+  assert.deepEqual(azHints[1].keys, ['A', 'E']);
+  const padHints = resolveFlightHints({ isGamepad: true });
+  assert.deepEqual(padHints[0].keys, ['RT']);
+  const bossCoreHints = resolveFlightHints({ isBoss: true, isCoreExposed: true });
+  assert.ok(bossCoreHints[0].label.includes('Nova bomb'));
+  const bossGenHints = resolveFlightHints({ isBoss: true, isCoreExposed: false });
+  assert.ok(bossGenHints[0].label.includes('generators'));
+  const critHints = resolveFlightHints({ isCritical: true });
+  assert.ok(critHints[0].label.includes('air brake'));
+
+  assert.equal(resolveBossPhaseIndex(null), 1);
+  assert.equal(resolveBossPhaseIndex({ subPhase: 'B' }), 3);
+  assert.equal(
+    resolveBossPhaseIndex({
+      subPhase: 'A',
+      barbettes: [{ alive: true }, { alive: true }, { alive: true }, { alive: false }],
+    }),
+    1
+  );
+  assert.equal(
+    resolveBossPhaseIndex({
+      subPhase: 'A',
+      barbettes: [{ alive: true }, { alive: false }, { alive: false }, { alive: false }],
+    }),
+    2
+  );
+});
+
+test('createComms updates hexagonal avatar, tags, critical tone, and Escape dismiss', () => {
+  createDomMock();
+  let chirps = 0;
+  let bleeps = 0;
+  const sound = {
+    duckForComms() {},
+    playCommsChirp() {
+      chirps++;
+    },
+    playVoiceBleep() {
+      bleeps++;
+    },
+  };
+  const comms = createComms(sound);
+  assert.equal(comms.isCommsActive(), false);
+  assert.equal(comms.dismissComms(), false);
+
+  comms.pushComms('SLIPPY // TECH', 'Shield generators exposed!', '#3be8a8', 420, 4.0);
+  assert.equal(comms.isCommsActive(), true);
+  assert.equal(document.getElementById('comms-avatar').textContent, 'S');
+  assert.equal(document.getElementById('comms-speaker').textContent, 'SLIPPY');
+  assert.equal(document.getElementById('comms-tag').textContent, 'TACTICAL');
+  assert.equal(document.getElementById('comms-box').classList.contains('crit'), false);
+  assert.equal(chirps, 1);
+
+  for (let i = 0; i < 20; i++) comms.updateComms(0.03);
+  assert.equal(document.getElementById('comms-text').textContent, 'Shield generators exposed!');
+  assert.ok(bleeps > 0);
+  assert.equal(comms.dismissComms(), true);
+  assert.equal(comms.isCommsActive(), false);
+  assert.equal(document.getElementById('comms-box').classList.contains('active'), false);
+
+  comms.pushComms('IRON COMMANDER', 'Destroy the intruder!', '#ff4c65', 200, 1.0);
+  assert.equal(document.getElementById('comms-box').classList.contains('crit'), true);
+  assert.equal(document.getElementById('comms-tag').textContent, 'HOSTILE');
+  comms.updateComms(1.5);
+  assert.equal(comms.isCommsActive(), false);
+});
+
+test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fade, and off-screen chevrons', async () => {
+  const { makeEl } = createDomMock();
+  const popLayer = document.getElementById('score-pop-layer');
+  popLayer.children = [makeEl('span'), makeEl('span'), makeEl('span')];
+  const offLayer = document.getElementById('offscreen-layer');
+  offLayer.children = [makeEl('span'), makeEl('span')];
+  const hintsEl = document.getElementById('hud-hints');
+  document.createTextNode = (txt) => ({ textContent: txt });
+  const origCreateEl = document.createElement;
+  document.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    el.children = [];
+    el.appendChild = (child) => {
+      el.children.push(child);
+      el.textContent += child.textContent;
+      return child;
+    };
+    return el;
+  };
+  hintsEl.replaceChildren = (...nodes) => {
+    hintsEl.children = nodes;
+    hintsEl.textContent = nodes.map((n) => n.textContent).join(' · ');
+  };
+
+  let layoutResolved = false;
+  const overlays = createHudOverlays({
+    doc: document,
+    win: window,
+    nav: {
+      language: 'en-US',
+      keyboard: {
+        getLayoutMap: () => {
+          layoutResolved = true;
+          return Promise.resolve(new Map([['KeyW', 'z']]));
+        },
+      },
+    },
+    isGamepadActive: () => false,
+  });
+  await Promise.resolve();
+  assert.equal(layoutResolved, true);
+
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 500);
+  camera.position.set(0, 5, 10);
+  camera.lookAt(0, 5, -50);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+
+  const offscreenEnemy = { alive: true, mesh: { visible: true, position: new THREE.Vector3(120, 5, -20) } };
+  const behindEnemy = { alive: true, mesh: { visible: true, position: new THREE.Vector3(-40, 5, 4) } };
+  const onscreenEnemy = { alive: true, mesh: { visible: true, position: new THREE.Vector3(0, 5, -30) } };
+  const arenas = { allEnemySlots: [offscreenEnemy, behindEnemy, onscreenEnemy] };
+  const state = { simTime: 0.1, score: 0, shield: 100 };
+
+  overlays.update({
+    state,
+    arenas,
+    activeBoss: null,
+    camera,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
+  assert.equal(document.getElementById('hud-sector-chip').classList.contains('is-faded'), false);
+  assert.equal(hintsEl.classList.contains('is-faded'), false);
+  assert.equal(offLayer.children[0].classList.contains('active'), true);
+
+  // Score gains trigger floating popups + combo multiplier up to hot (>=4)
+  for (let i = 1; i <= 4; i++) {
+    state.simTime += 0.2;
+    state.score += 100;
+    overlays.update({
+      state,
+      arenas,
+      activeBoss: null,
+      camera,
+      sectorTagKey: '1:CORRIDOR:0',
+      isBossUi: false,
+      isBossCombat: false,
+      isCoreExposed: false,
+    });
+  }
+  assert.equal(popLayer.children[0].textContent, '+100');
+  assert.equal(popLayer.children[0].classList.contains('is-pop'), true);
+  assert.equal(document.getElementById('score-combo').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('score-combo').textContent, '×4 COMBO');
+  assert.equal(document.getElementById('score-combo').classList.contains('is-hot'), true);
+
+  // Boss combat offscreen generators (subPhase A) and exposed core (subPhase B) + sector chip hidden
+  const bossGenGroup = new THREE.Group();
+  bossGenGroup.position.set(160, 12, -40);
+  bossGenGroup.updateMatrixWorld();
+  const bossCoreGroup = new THREE.Group();
+  bossCoreGroup.position.set(-160, 12, -40);
+  bossCoreGroup.updateMatrixWorld();
+  const mockBoss = {
+    subPhase: 'A',
+    shieldGens: [{ alive: true, group: bossGenGroup }],
+    bridgeCoreGroup: bossCoreGroup,
+  };
+  state.simTime += 0.2;
+  overlays.update({
+    state,
+    arenas,
+    activeBoss: mockBoss,
+    camera,
+    sectorTagKey: '1:BOSS',
+    isBossUi: true,
+    isBossCombat: true,
+    isCoreExposed: false,
+  });
+  assert.equal(document.getElementById('hud-sector-chip').classList.contains('is-hidden'), true);
+  assert.equal(offLayer.children[0].classList.contains('active'), true);
+
+  mockBoss.subPhase = 'B';
+  state.simTime += 0.2;
+  overlays.update({
+    state,
+    arenas,
+    activeBoss: mockBoss,
+    camera,
+    sectorTagKey: '1:BOSS',
+    isBossUi: true,
+    isBossCombat: true,
+    isCoreExposed: true,
+  });
+  assert.equal(offLayer.children[0].classList.contains('active'), true);
+
+  // Step 6.5s -> sector chip fades out, combo decays to 0, hints stay visible until 20s
+  for (let i = 0; i < 35; i++) {
+    state.simTime += 0.2;
+    overlays.update({
+      state,
+      arenas: { allEnemySlots: [] },
+      activeBoss: null,
+      camera,
+      sectorTagKey: '1:CORRIDOR:0',
+      isBossUi: false,
+      isBossCombat: false,
+      isCoreExposed: false,
+    });
+  }
+  assert.equal(document.getElementById('hud-sector-chip').classList.contains('is-faded'), true);
+  assert.equal(document.getElementById('score-combo').classList.contains('is-hidden'), true);
+  assert.equal(hintsEl.classList.contains('is-faded'), false);
+  assert.equal(offLayer.children[0].classList.contains('active'), false);
+
+  // Step past 20s quiet flight -> hints fade out
+  for (let i = 0; i < 80; i++) {
+    state.simTime += 0.2;
+    overlays.update({
+      state,
+      arenas: { allEnemySlots: [] },
+      activeBoss: null,
+      camera,
+      sectorTagKey: '1:CORRIDOR:0',
+      isBossUi: false,
+      isBossCombat: false,
+      isCoreExposed: false,
+    });
+  }
+  assert.equal(hintsEl.classList.contains('is-faded'), true);
+
+  // Taking damage resets quiet flight timer & critical shield keeps hints visible
+  state.shield = 20;
+  state.simTime += 0.2;
+  overlays.update({
+    state,
+    arenas: { allEnemySlots: [] },
+    activeBoss: null,
+    camera,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
+  assert.equal(hintsEl.classList.contains('is-faded'), false);
+  assert.equal(hintsEl.classList.contains('is-crit'), true);
+
+  // Run reset clears trackers cleanly
+  state.simTime = 0.05;
+  state.score = 0;
+  state.shield = 100;
+  overlays.update({
+    state,
+    arenas: { allEnemySlots: [] },
+    activeBoss: null,
+    camera,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
+  assert.equal(document.getElementById('score-combo').classList.contains('is-hidden'), true);
+
+  // Fallback hint renderer when replaceChildren is unavailable
+  delete hintsEl.replaceChildren;
+  const fallbackOverlays = createHudOverlays({ doc: document, win: window, nav: {} });
+  fallbackOverlays.update({
+    state: { simTime: 0.1, score: 0, shield: 100 },
+    arenas: null,
+    activeBoss: null,
+    camera,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
+  assert.ok(hintsEl.textContent.includes('Boost'));
+});
+
+test('createHudController D3 vitals thresholds, single pulsation, drift chip, bomb pips, and Boss Plate', () => {
+  const { makeEl } = createDomMock();
+  const bombPips = document.getElementById('bomb-pips');
+  bombPips.children = [makeEl('s'), makeEl('s'), makeEl('s')];
+  const barPips = document.getElementById('boss-barricade-pips');
+  barPips.children = [makeEl('s'), makeEl('s'), makeEl('s'), makeEl('s')];
+
+  const mat = new THREE.MeshBasicMaterial();
+  const boss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const state = {
+    level: 1,
+    phaseTimer: 10,
+    phase1Duration: 50,
+    simTime: 134,
+    shield: 85,
+    boost: 100,
+    weaponTier: 2,
+    bombs: 2,
+    score: 500,
+    phaseInvulnTimer: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  const hud = createHudController({
+    state,
+    boss,
+    arenas: { allEnemySlots: [] },
+    camera: new THREE.PerspectiveCamera(),
+    renderer: { info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } } },
+    postfx: { getInternalSize: () => ({ width: 1600, height: 900 }), gpuTimesMs: {} },
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    applySettingsToEngine() {},
+    isProfilerOpen: () => false,
+  });
+
+  const hist = new Float64Array(120);
+  hist[0] = 16.6;
+  const tick = (t) =>
+    hud.updateHud(t, {
+      frameHistoryMs: hist,
+      frameCount: 1,
+      lastSimCpuMs: 0.2,
+      lastPrepCpuMs: 0.1,
+      lastSubCpuMs: 0.5,
+    });
+
+  // Nominal corridor flight: status chips hidden, boss panel hidden, bomb pips reflect 2/3, clock formatted
+  tick(1000);
+  assert.equal(document.getElementById('shield-status').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('airframe-status').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('boss-panel').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('mission-clock').textContent, '02:14');
+  assert.equal(bombPips.children[0].classList.contains('off'), false);
+  assert.equal(bombPips.children[1].classList.contains('off'), false);
+  assert.equal(bombPips.children[2].classList.contains('off'), true);
+  assert.equal(document.getElementById('drift-chip').classList.contains('is-hidden'), true);
+
+  // Under 70% shield -> amber BOUCLIER FAIBLE chip visible, not pulsing
+  state.shield = 58;
+  tick(1100);
+  assert.equal(document.getElementById('shield-status').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('shield-status-txt').textContent, 'BOUCLIER FAIBLE');
+  assert.equal(document.getElementById('shield-bar').classList.contains('is-pulsing'), false);
+
+  // Under 30% shield + damaged wing -> red CRITICAL + single pulsation on shield-bar + DÉRIVE G chip
+  state.shield = 18;
+  applyShipPartDamage(state.shipDamage, { partId: 'wing_tip_l', amount: 30, impactType: 'terrain' });
+  state.shipDamage.perf.integrityPct = 35;
+  tick(1200);
+  assert.equal(document.getElementById('shield-status-txt').textContent, 'CRITICAL');
+  assert.equal(document.getElementById('shield-bar').classList.contains('is-pulsing'), true);
+  assert.equal(document.getElementById('airframe-bar').classList.contains('is-pulsing'), false);
+  assert.equal(document.getElementById('drift-chip').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('drift-chip').textContent, 'DÉRIVE G');
+
+  // Boss Phase 2: Boss plate visible, barricade pips active, then subPhase B exposes core
+  state.shield = 80;
+  forceGameState(state, GAME_STATE.BOSS_COMBAT);
+  boss.subPhase = 'A';
+  boss.shieldGens[0].alive = false;
+  tick(1300);
+  assert.equal(document.getElementById('boss-panel').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('boss-label').textContent, 'DREADNOUGHT IRON BASTION');
+  assert.equal(barPips.children[0].classList.contains('off'), false);
+  assert.equal(barPips.children[1].classList.contains('off'), false);
+  assert.equal(barPips.children[2].classList.contains('off'), true);
+  assert.equal(barPips.children[3].style.display, 'none');
+  assert.equal(document.getElementById('boss-core-chip').classList.contains('is-hidden'), true);
+
+  boss.subPhase = 'B';
+  boss.coreHp = boss.coreMaxHp * 0.5;
+  tick(1400);
+  assert.equal(document.getElementById('boss-core-chip').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('boss-core-chip').classList.contains('is-pulsing'), true);
+  assert.equal(document.getElementById('boss-pct').textContent, '25%');
+  assert.equal(document.getElementById('boss-p3').classList.contains('on'), true);
+});
