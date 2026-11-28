@@ -75,11 +75,13 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task perf:water-reflections` | Benchmark Vulkan Desktop A/B des réflexions eau (`Off` vs `On`) sur coupes replay 100 % (`MOBILE/BALANCED/HIGH/ULTRA`) |
 | `task perf:gi` | Benchmark Vulkan Desktop A/B de la GI curviligne `uGiSliceLut` (`GI Off` vs `1-Bounce` vs `2-Bounce`, coupes replay S1–S3, `HIGH`/`MOBILE`, GPU timer) |
 | `task perf:gi:adb` | Benchmark Android ADB (Redmi Mali-G610 TBDR) A/B de la GI curviligne `uGiSliceLut` (`GI Off` vs `1-Bounce` vs `2-Bounce`, FPS, VSync-free `gl.finish()`, bake ARM & thermique) |
+| `task perf:sun` | Benchmark Vulkan Desktop A/B de l'optique solaire HDR (`SUN_OFF` vs `SUN_DISC` vs `SUN_FLARE` sur vue soleil direct & coupes replay S1/S3, GPU timer + `gl.finish()`) |
+| `task perf:sun:adb` | Benchmark Android ADB (Redmi Mali-G610 TBDR) A/B de l'optique solaire HDR (`SUN_OFF` vs `SUN_DISC` vs `SUN_FLARE`, FPS, VSync-free `gl.finish()` & thermique) |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
 | `task perf:boot` | Profiler le démarrage complet, les ~75 premières frames (Wave 2), le clic `#btn-play`, CPU V8, IO & VRAM (`--warm`, `--adb`, `--browser`) |
 | `task perf:boot:adb` | Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB |
 | `task perf:adb` | Profiler en direct sur Android connecté via ADB (`--browser`, `--socket` optionnels) |
-| `task perf:matrix` | Matrice complète Android + archivage SQLite + export docs anonymisé |
+| `task perf:matrix` | Matrice complète Android + archivage SQLite + export docs anonymisé (`MATRIX_OUT` et `-- --serial <ID> --browser <PKG> --presets <LIST> --no-rotate` optionnels) |
 | `task perf:matrix:desktop` | Matrice complète Workstation Vulkan local (`5` presets × `6` stages) + archivage SQLite + export docs |
 | `task perf:archive` | Archiver un `RUN_DIR` existant dans `benchmarks/` et exporter vers `docs/` |
 | `task perf:db:rebuild` | Reconstruire `benchmarks/benchmarks.sqlite` et `benchmarks-history.json` |

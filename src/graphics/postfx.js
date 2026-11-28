@@ -3,6 +3,169 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { SUN_DIR } from '../core/math.js';
+import { resolveSunMode } from '../core/settings.js';
+
+function isSunFlareTier(settings) {
+  return Boolean(settings) && resolveSunMode(settings) >= 2;
+}
+
+function evalBiomeSunFlareTint(outCol, biomeMix, jungleMix) {
+  const r = 1.0;
+  const gBase = 0.78 + (0.64 - 0.78) * biomeMix;
+  const bBase = 0.48 + (0.34 - 0.48) * biomeMix;
+  outCol.set(r, gBase + (0.9 - gBase) * jungleMix, bBase + (0.7 - bBase) * jungleMix);
+}
+
+function createSunOcclusionProbe(gl) {
+  const hasOcc = Boolean(
+    gl?.ANY_SAMPLES_PASSED_CONSERVATIVE &&
+    gl?.QUERY_RESULT_AVAILABLE &&
+    gl?.QUERY_RESULT &&
+    gl?.createQuery &&
+    gl?.beginQuery &&
+    gl?.endQuery &&
+    gl?.getQueryParameter &&
+    gl?.deleteQuery
+  );
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)
+  );
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  const mat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 9999;
+  mesh.userData.shadowCaster = false;
+
+  const pending = [];
+  let activeQuery = null;
+  mesh.onBeforeRender = () => {
+    if (!hasOcc || activeQuery || pending.length >= 3) return;
+    const q = gl.createQuery();
+    if (!q) return;
+    activeQuery = q;
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, activeQuery);
+  };
+  mesh.onAfterRender = () => {
+    if (!activeQuery) return;
+    gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+    pending.push(activeQuery);
+    activeQuery = null;
+  };
+  const camFwd = new THREE.Vector3();
+  const sunWorldPos = new THREE.Vector3();
+  const sunRayDir = new THREE.Vector3();
+  const sunProj = new THREE.Vector3();
+  const SKY_DOME_RADIUS = 520;
+  const state = {
+    enabled: false,
+    inView: false,
+    rawVis: 0,
+    vis: 0,
+    uvX: 0.5,
+    uvY: 0.5,
+    edgeFade: 0,
+    sunDist: 495,
+  };
+
+  function flushQueries() {
+    while (pending.length > 0) {
+      gl.deleteQuery(pending.shift());
+    }
+  }
+
+  function pollQueries() {
+    if (!hasOcc) return;
+    while (pending.length > 0) {
+      const q = pending[0];
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+      pending.shift();
+      state.rawVis = gl.getQueryParameter(q, gl.QUERY_RESULT) ? 1.0 : 0.0;
+      gl.deleteQuery(q);
+    }
+  }
+
+  function update({ camera, settings, cinematicPass, dt = 0, biomeMix = 0, jungleMix = 0 }) {
+    pollQueries();
+    state.enabled = isSunFlareTier(settings) && hasOcc;
+    if (!state.enabled || !camera) {
+      state.inView = false;
+      state.rawVis = 0;
+      state.vis = 0;
+      if (cinematicPass?.uniforms?.uSunFlare) cinematicPass.uniforms.uSunFlare.value.w = 0;
+      return;
+    }
+
+    // Match the exact 3D sun position on the origin-centered r=520 skyDome so screen UV & occlusion
+    // stay 100% pixel-aligned with the visible solar disc at every camera altitude (S1/S2/S3/Photo).
+    sunWorldPos.copy(SUN_DIR).multiplyScalar(SKY_DOME_RADIUS);
+    sunRayDir.subVectors(sunWorldPos, camera.position);
+    const domeDist = Math.max(sunRayDir.length(), 1);
+    sunRayDir.multiplyScalar(1 / domeDist);
+    camera.getWorldDirection(camFwd);
+    const inFront = camFwd.dot(sunRayDir) > 0.08;
+    state.sunDist = Math.min(domeDist - 10, (camera.far || 620) * 0.88);
+    sunProj.copy(sunWorldPos).project(camera);
+
+    const uvX = sunProj.x * 0.5 + 0.5;
+    const uvY = sunProj.y * 0.5 + 0.5;
+    const edgeDist = Math.max(Math.max(-uvX, uvX - 1), Math.max(-uvY, uvY - 1));
+    const edgeFade = inFront ? Math.max(0, Math.min(1, 1 - edgeDist / 0.18)) : 0;
+    state.uvX = uvX;
+    state.uvY = uvY;
+    state.edgeFade = edgeFade;
+    state.inView = inFront && edgeFade > 0.01;
+    if (!state.inView) state.rawVis = 0;
+
+    const targetVis = state.inView ? state.rawVis * edgeFade : 0;
+    const blend = dt > 0 ? Math.min(1, 1 - Math.exp(-dt * 16.0)) : 0.5;
+    state.vis += (targetVis - state.vis) * blend;
+    if (state.vis < 0.001 && targetVis === 0) state.vis = 0;
+
+    if (cinematicPass?.uniforms?.uSunFlare) {
+      const aspect = Math.max(camera.aspect || 16 / 9, 0.5);
+      cinematicPass.uniforms.uSunFlare.value.set(uvX, uvY, aspect, state.vis);
+      evalBiomeSunFlareTint(cinematicPass.uniforms.uSunFlareCol.value, biomeMix, jungleMix);
+    }
+  }
+
+  function attachInlineForPass(scene, camera) {
+    if (!state.enabled || !state.inView || !camera || !scene || pending.length >= 3) return false;
+    mesh.position.copy(camera.position).addScaledVector(sunRayDir, state.sunDist);
+    mesh.scale.setScalar(state.sunDist * 0.018);
+    mesh.lookAt(camera.position);
+    mesh.updateMatrixWorld();
+    scene.add(mesh);
+    return true;
+  }
+
+  function detachInlineFromPass(scene) {
+    if (mesh.parent === scene) scene.remove(mesh);
+    if (activeQuery) {
+      gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+      pending.push(activeQuery);
+      activeQuery = null;
+    }
+  }
+
+  return {
+    update,
+    attachInlineForPass,
+    detachInlineFromPass,
+    pollQueries,
+    flushQueries,
+    getState: () => ({ ...state }),
+  };
+}
 
 /**
  * Creates HDR HalfFloat EffectComposer (RenderPass -> UnrealBloomPass -> Fused AgX + CinematicLensPass)
@@ -12,6 +175,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen }) {
   const gl = renderer.getContext();
   const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+  const sunProbe = createSunOcclusionProbe(gl);
 
   const gpuTimesMs = { scene: null, bloom: null, grade: null };
   const pendingGpuQueries = [];
@@ -30,6 +194,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   function pollGpuQueries() {
+    sunProbe.pollQueries();
     if (!timerExt) return;
     const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
     while (pendingGpuQueries.length > 0) {
@@ -45,12 +210,17 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     }
   }
 
-  function wrapTimedPass(pass, key) {
+  function wrapTimedPass(pass, key, { onBeforeRender = null, onAfterRender = null } = {}) {
     const origRender = pass.render.bind(pass);
     pass.render = (rend, writeBuffer, readBuffer, deltaTime, maskActive) => {
       const tok = beginGpuQuery(key);
-      origRender(rend, writeBuffer, readBuffer, deltaTime, maskActive);
-      endGpuQuery(tok);
+      const token = onBeforeRender ? onBeforeRender(rend, writeBuffer, readBuffer) : null;
+      try {
+        origRender(rend, writeBuffer, readBuffer, deltaTime, maskActive);
+      } finally {
+        if (onAfterRender) onAfterRender(rend, writeBuffer, readBuffer, token);
+        endGpuQuery(tok);
+      }
     };
     return pass;
   }
@@ -73,6 +243,9 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uRcsJet0: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
       uRcsJet1: { value: new THREE.Vector4(0.5, 0.5, 0.05, 0.0) },
       uRcsDir: { value: new THREE.Vector4(0.0, 1.0, 0.0, -1.0) },
+      // Async WebGL2 occlusion-queried anamorphic sun flare + optical ghosts (HIGH/ULTRA only, 0 extra FBOs)
+      uSunFlare: { value: new THREE.Vector4(0.5, 0.5, 16 / 9, 0.0) },
+      uSunFlareCol: { value: new THREE.Vector3(1.0, 0.78, 0.48) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -96,7 +269,38 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform vec4 uRcsJet0;
       uniform vec4 uRcsJet1;
       uniform vec4 uRcsDir;
+      uniform vec4 uSunFlare;
+      uniform vec3 uSunFlareCol;
       varying vec2 vUv;
+
+      vec3 evalSunLensFlare(vec2 uv, vec4 sunFlare, vec3 sunCol) {
+        float vis = sunFlare.w;
+        if (vis <= 0.001) return vec3(0.0);
+        float aspect = max(sunFlare.z, 0.5);
+        vec2 sunUv = sunFlare.xy;
+        vec2 d = uv - sunUv;
+        vec2 dAsp = vec2(d.x * aspect, d.y);
+
+        // Cinema anamorphic streak (crisp horizontal diffraction spine + soft veil + radiant core glow)
+        float horizSpine = exp(-abs(d.x) * 3.8) * exp(-abs(d.y) * 68.0);
+        float horizVeil = exp(-abs(d.x) * 1.8) * exp(-abs(d.y) * 20.0);
+        float coreHalo = exp(-length(dAsp) * 6.8);
+        vec3 streakCol = mix(sunCol, vec3(0.72, 0.90, 1.0), 0.34);
+        vec3 flare = streakCol * (horizSpine * 0.58 + horizVeil * 0.14) + sunCol * (coreHalo * 0.26);
+
+        // Two subtle chromatic optical ghosts mirrored across optical center (0.5, 0.5)
+        vec2 axis = vec2(0.5) - sunUv;
+        vec2 g1Pos = sunUv + axis * 1.44;
+        vec2 g2Pos = sunUv + axis * 2.08;
+        float r1 = length(vec2((uv.x - g1Pos.x) * aspect, uv.y - g1Pos.y));
+        float r2 = length(vec2((uv.x - g2Pos.x) * aspect, uv.y - g2Pos.y));
+        float ghost1 = smoothstep(0.062, 0.015, r1) * 0.14;
+        float ghost2 = exp(-pow((r2 - 0.072) / 0.016, 2.0)) * 0.12;
+        vec3 g1Tint = vec3(sunCol.r * 0.94, sunCol.g * 0.88, 0.72);
+        vec3 g2Tint = mix(sunCol, vec3(0.58, 0.92, 1.0), 0.68);
+        flare += g1Tint * ghost1 + g2Tint * ghost2;
+        return flare * vis;
+      }
 
       void evalRcsAirWarp(
         vec2 uv,
@@ -246,6 +450,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
           col += glow * (0.38 * uFastBloom);
         }
 
+        if (uSunFlare.w > 0.001) {
+          col += evalSunLensFlare(vUv, uSunFlare, uSunFlareCol);
+        }
+
         col = applyAgXToneMap(col, uExposure);
         col = sRGBTransferOETF(vec4(col, 1.0)).rgb;
 
@@ -321,6 +529,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   function disposeComposerPasses() {
+    sunProbe.flushQueries();
     if (bloomPass) {
       bloomPass.dispose?.();
       bloomPass.materialHighPassFilter?.dispose?.();
@@ -377,7 +586,12 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     composer.setPixelRatio(1);
     composer.setSize(activeInternalW, activeInternalH);
 
-    renderPass = wrapTimedPass(new RenderPass(scene, activeCamera), 'scene');
+    renderPass = wrapTimedPass(new RenderPass(scene, activeCamera), 'scene', {
+      onBeforeRender: () => sunProbe.attachInlineForPass(scene, activeCamera),
+      onAfterRender: (_rend, _wb, _rb, attached) => {
+        if (attached) sunProbe.detachInlineFromPass(scene);
+      },
+    });
     composer.addPass(renderPass);
 
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
@@ -436,6 +650,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     buildComposer,
     resizeRenderer,
     pollGpuQueries,
+    updateSunFlare: (opts = {}) => sunProbe.update({ camera: activeCamera, settings, cinematicPass, ...opts }),
+    getSunFlareState: () => sunProbe.getState(),
     gpuTimesMs,
     getBloomPass: () => bloomPass,
     getCinematicPass: () => cinematicPass,

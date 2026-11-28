@@ -260,17 +260,171 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
   assert.ok(postfx.getBloomPass());
 });
 
+test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on HIGH/ULTRA and gates off on MOBILE', () => {
+  createDomMock();
+  globalThis.window.innerWidth = 1280;
+  globalThis.window.innerHeight = 720;
+  globalThis.window.devicePixelRatio = 1;
+
+  let occResult = 1;
+  let occAvail = true;
+  let createdQ = 0;
+  let deletedQ = 0;
+  let beginCalls = 0;
+  const occGl = {
+    ANY_SAMPLES_PASSED_CONSERVATIVE: 0x8d6a,
+    QUERY_RESULT_AVAILABLE: 0x8867,
+    QUERY_RESULT: 0x8866,
+    getExtension: () => null,
+    createQuery: () => ({ id: ++createdQ }),
+    beginQuery(target) {
+      if (target === 0x8d6a) beginCalls++;
+    },
+    endQuery() {},
+    getQueryParameter(_q, p) {
+      return p === 0x8867 ? occAvail : occResult;
+    },
+    deleteQuery() {
+      deletedQ++;
+    },
+  };
+  const renderer = {
+    ...makeMockRenderer(),
+    autoClear: true,
+    render(sc) {
+      for (const child of sc?.children || []) {
+        child.onBeforeRender?.();
+        child.onAfterRender?.();
+      }
+    },
+    getContext: () => occGl,
+    getSize: (v) => v.set(1280, 720),
+    getPixelRatio: () => 1,
+    setPixelRatio() {},
+    setSize() {},
+  };
+  const cam = new THREE.PerspectiveCamera(61.9, 16 / 9, 0.3, 620);
+  cam.position.set(0, 10, 0);
+  cam.lookAt(-58, 29, -79);
+  cam.updateMatrixWorld();
+
+  const settings = {
+    preset: 'HIGH',
+    dprCap: '1.35',
+    resScale: 100,
+    msaa: 0,
+    bloomDiv: 4,
+    bloomStr: 0.26,
+    exposure: 1,
+    grain: 0,
+    ca: 0.0012,
+  };
+  const postfx = createPostFX({
+    renderer,
+    scene: new THREE.Scene(),
+    camera: cam,
+    settings,
+    isProfilerOpen: () => false,
+  });
+
+  // Frame 1: in view -> issues occlusion query
+  postfx.updateSunFlare({ dt: 1 / 60, biomeMix: 0, jungleMix: 0 });
+  postfx.render();
+  assert.equal(beginCalls, 1);
+
+  // Frame 2: query available with samples passed -> vis rises smoothly
+  postfx.updateSunFlare({ dt: 0.2, biomeMix: 1, jungleMix: 0 });
+  const stVisible = postfx.getSunFlareState();
+  assert.equal(stVisible.enabled, true);
+  assert.equal(stVisible.inView, true);
+  assert.equal(stVisible.rawVis, 1);
+  assert.ok(stVisible.vis > 0.8, `Expected visible flare > 0.8, got ${stVisible.vis}`);
+  assert.ok(postfx.getCinematicPass().uniforms.uSunFlare.value.w > 0.8);
+  assert.ok(postfx.getCinematicPass().material.fragmentShader.includes('evalSunLensFlare'));
+
+  // Frame 3: occluded (0 samples passed) -> decays smoothly to 0
+  occResult = 0;
+  postfx.render();
+  postfx.updateSunFlare({ dt: 0.8, biomeMix: 0, jungleMix: 1 });
+  postfx.updateSunFlare({ dt: 0.8, biomeMix: 0, jungleMix: 1 });
+  assert.equal(postfx.getSunFlareState().rawVis, 0);
+  assert.equal(postfx.getSunFlareState().vis, 0);
+
+  // Pending query not yet available + rebuild flushes cleanly without leaks
+  occAvail = false;
+  postfx.render();
+  postfx.pollGpuQueries();
+  assert.ok(createdQ > deletedQ);
+  postfx.buildComposer();
+  assert.equal(deletedQ, createdQ);
+
+  // CUSTOM preset with bloomDiv<=4 keeps flare enabled; MOBILE/BALANCED gates it off
+  settings.preset = 'CUSTOM';
+  postfx.updateSunFlare({ dt: 0 });
+  assert.equal(postfx.getSunFlareState().enabled, true);
+
+  settings.preset = 'MOBILE';
+  postfx.updateSunFlare({ dt: 1 / 60 });
+  assert.equal(postfx.getSunFlareState().enabled, false);
+  assert.equal(postfx.getSunFlareState().vis, 0);
+  assert.equal(postfx.getCinematicPass().uniforms.uSunFlare.value.w, 0);
+
+  // Explicit sunMode overrides preset tier (0/1 -> flare off, 2 -> flare on even on MOBILE)
+  settings.sunMode = 2;
+  postfx.updateSunFlare({ dt: 1 / 60 });
+  assert.equal(postfx.getSunFlareState().enabled, true);
+  settings.preset = 'HIGH';
+  settings.sunMode = 1;
+  postfx.updateSunFlare({ dt: 1 / 60 });
+  assert.equal(postfx.getSunFlareState().enabled, false);
+
+  // Re-enabling flare or re-entering view never flashes stale rawVis=1 before the new query finishes
+  occAvail = true;
+  occResult = 1;
+  settings.sunMode = 2;
+  postfx.updateSunFlare({ dt: 0.2 });
+  postfx.render();
+  postfx.updateSunFlare({ dt: 0.2 });
+  assert.equal(postfx.getSunFlareState().rawVis, 1);
+  settings.sunMode = 0;
+  postfx.updateSunFlare({ dt: 1 / 60 });
+  assert.equal(postfx.getSunFlareState().rawVis, 0);
+  settings.sunMode = 2;
+  occAvail = false;
+  postfx.updateSunFlare({ dt: 0.2 });
+  assert.equal(postfx.getSunFlareState().rawVis, 0);
+  assert.equal(postfx.getSunFlareState().vis, 0);
+
+  // Context loss: gl.createQuery() returning null must not invoke beginQuery with null
+  const prevBegins = beginCalls;
+  occGl.createQuery = () => null;
+  postfx.render();
+  assert.equal(beginCalls, prevBegins);
+});
+
 test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', () => {
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0x98a6be, 95, 320);
   const renderer = makeMockRenderer();
   const textures = buildTextures();
-  const { skyUniforms, oceanUniforms, vistaRings, updateBiome } = createEnvironment(scene, renderer, textures, {
-    ibl: 0.62,
-  });
+  const { skyUniforms, skyMat, oceanUniforms, vistaRings, updateBiome } = createEnvironment(
+    scene,
+    renderer,
+    textures,
+    {
+      ibl: 0.62,
+    }
+  );
 
   assert.ok(skyUniforms.uCloudTex.value instanceof THREE.DataTexture);
   assert.ok(skyUniforms.uHorizonTex.value instanceof THREE.DataTexture);
+  assert.equal(skyUniforms.uSunDiscScale.value, 1.0);
+  assert.equal(skyMat.glslVersion, THREE.GLSL3);
+  assert.ok(skyMat.fragmentShader.includes('hgPhase'));
+  assert.ok(skyMat.fragmentShader.includes('fwidth(alpha)'));
+  assert.ok(skyMat.fragmentShader.includes('limbDark'));
+  assert.ok(skyMat.fragmentShader.includes('uSunDiscScale'));
+  assert.ok(skyMat.fragmentShader.includes('sunDisc'));
   assert.equal(vistaRings.length, 3);
   assert.equal(vistaRings[0].visible, true);
   assert.equal(vistaRings[1].visible, false);

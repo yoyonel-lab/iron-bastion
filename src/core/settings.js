@@ -16,6 +16,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.74,
     waterReflectionMode: 2,
+    sunMode: 2,
     bloomStr: 0.28,
     bloomDiv: 2,
     exposure: 1.0,
@@ -39,6 +40,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 2,
+    sunMode: 2,
     bloomStr: 0.26,
     bloomDiv: 4,
     exposure: 1.0,
@@ -62,6 +64,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 1,
+    sunMode: 1,
     bloomStr: 0.22,
     bloomDiv: 8,
     exposure: 1.0,
@@ -85,6 +88,7 @@ export const PRESETS = {
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
+    sunMode: 1,
     bloomStr: 0.16,
     bloomDiv: 4,
     exposure: 1.0,
@@ -108,6 +112,7 @@ export const PRESETS = {
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
+    sunMode: 1,
     bloomStr: 0.16,
     bloomDiv: 8,
     exposure: 1.0,
@@ -141,6 +146,18 @@ export const defaultSettings = {
   telemetry: true,
 };
 
+export function resolveSunMode(settings) {
+  if (!settings) return defaultSettings.sunMode;
+  const raw = Number.parseInt(settings.sunMode, 10);
+  if (Number.isFinite(raw)) return Math.max(0, Math.min(2, raw));
+  const presetDefault = PRESETS[settings.preset]?.sunMode;
+  if (presetDefault !== undefined) return presetDefault;
+  if (settings.preset === 'CUSTOM') {
+    return (Number.parseInt(settings.bloomDiv, 10) || 2) <= 4 && (settings.bloomStr || 0) > 0.001 ? 2 : 1;
+  }
+  return defaultSettings.sunMode;
+}
+
 function sanitizeGiSettings(settings) {
   const rawMode = Number.parseInt(settings.giMode, 10);
   settings.giMode = Number.isFinite(rawMode) ? Math.max(0, Math.min(2, rawMode)) : defaultSettings.giMode;
@@ -150,6 +167,7 @@ function sanitizeGiSettings(settings) {
   settings.giIntensity = Number.isFinite(rawInt)
     ? Math.max(0, Math.min(2.0, rawInt))
     : defaultSettings.giIntensity;
+  settings.sunMode = resolveSunMode(settings);
   return settings;
 }
 
@@ -157,8 +175,13 @@ export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) settings = { ...defaultSettings, ...JSON.parse(saved) };
-    else if (isCoarsePointer(win)) settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      const presetBase = PRESETS[parsed?.preset] || {};
+      settings = { ...defaultSettings, ...presetBase, ...parsed };
+    } else if (isCoarsePointer(win)) {
+      settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
+    }
   } catch (_) {}
   return sanitizeGiSettings(settings);
 }

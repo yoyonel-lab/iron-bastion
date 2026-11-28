@@ -375,7 +375,12 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
     oceanUniforms: { uTime: { value: 0 }, uScrollZ: { value: 0 } },
     waterReflections: { update() {} },
     renderer: { info: { reset() {} } },
-    postfx: { getCinematicPass: () => ({ uniforms: { uTime: { value: 0 } } }), render() {}, pollGpuQueries() {} },
+    postfx: {
+      getCinematicPass: () => ({ uniforms: { uTime: { value: 0 } } }),
+      updateSunFlare() {},
+      render() {},
+      pollGpuQueries() {},
+    },
     sim: {
       savePrevState() {},
       stepPhysics: () => {

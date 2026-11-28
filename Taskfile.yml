@@ -288,6 +288,16 @@ tasks:
     cmds:
       - node ./scripts/bench_gi_gpu.mjs --adb {{.CLI_ARGS}}
 
+  perf:sun:
+    desc: Benchmark Vulkan Desktop A/B de l'optique solaire HDR (SUN_OFF vs SUN_DISC vs SUN_FLARE sur vue soleil direct & coupes replay S1/S3)
+    cmds:
+      - node ./scripts/bench_sun_gpu.mjs {{.CLI_ARGS}}
+
+  perf:sun:adb:
+    desc: Benchmark Mali-G610 Android ADB A/B de l'optique solaire HDR (SUN_OFF vs SUN_DISC vs SUN_FLARE, FPS + VSync-free gl.finish() + thermique)
+    cmds:
+      - node ./scripts/bench_sun_gpu.mjs --adb {{.CLI_ARGS}}
+
   audit:vram:
     desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, Shaders, Passes, 0 gaspillage, 0 leak F6) par preset
     cmds:
@@ -329,12 +339,12 @@ tasks:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/perf_adb.mjs
 
   perf:matrix:
-    desc: Exécuter la matrice complète (presets et stages auto-découverts x 5s) sur Android, archiver (SQLite + .gz) et exporter vers docs/
+    desc: Exécuter la matrice complète Android (presets/stages auto), archiver (SQLite + .gz) et exporter vers docs/ (CLI_ARGS="--serial ... --browser ... --presets ...")
     vars:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
       MATRIX_OUT: '{{.MATRIX_OUT | default "/tmp/iron-bastion-v1-latest"}}'
     cmds:
-      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --port "{{.PORT}}" --out-dir "{{.MATRIX_OUT}}"
+      - node "{{.SKILL_DIR}}/scripts/adb_profile_run.mjs" --scenario ./benchmarks/scenarios/iron-bastion-matrix-auto.json --port "{{.PORT}}" --out-dir "{{.MATRIX_OUT}}" {{.CLI_ARGS}}
       - node "{{.SKILL_DIR}}/scripts/archive_profile.mjs" ingest --input "{{.MATRIX_OUT}}" --store ./benchmarks --export-docs ./docs/data/benchmarks-history.json
       - node ./scripts/sanitize_docs.mjs --fix
 

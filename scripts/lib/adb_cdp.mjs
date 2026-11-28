@@ -1,163 +1,195 @@
-import { execFileSync } from 'node:child_process';
+/**
+ * Shared Android ADB + CDP + `./scripts/serve.sh` launcher for GPU A/B benchmarks
+ * (`scripts/bench_gi_gpu.mjs`, `scripts/bench_sun_gpu.mjs`).
+ */
+import { execFileSync, spawn } from 'node:child_process';
 import { getFreePort, sleep } from './cdp.mjs';
 
-const DEFAULT_TEST_URL_PATTERNS = ['127.0.0.1:', 'index.html', 'bootprof=', 'replay='];
-
-/** Executes an adb command synchronously and returns trimmed stdout. */
-export function adb(serial, args) {
+export function adbCmd(serial, args) {
   const full = serial ? ['-s', serial, ...args] : args;
-  return execFileSync('adb', full, { encoding: 'utf8' }).trim();
+  return execFileSync('adb', full, { encoding: 'utf8', timeout: 20000 }).trim();
 }
 
-/** Detects the active ADB device serial (respecting explicit arg or ADB_SERIAL env). */
-export function detectAdbSerial(explicit = null) {
-  const wanted = explicit || process.env.ADB_SERIAL;
-  if (wanted) return wanted;
-  const out = adb(null, ['devices']);
-  for (const line of out.split('\n').slice(1)) {
-    const [serial, state] = line.trim().split(/\s+/);
-    if (serial && state === 'device') return serial;
-  }
-  throw new Error('No connected ADB device found. Run `adb connect <ip:port>` or plug USB.');
+export function detectAdbSerial(explicit) {
+  if (explicit) return explicit;
+  const ready = adbCmd(null, ['devices'])
+    .split('\n')
+    .slice(1)
+    .map((l) => l.trim().split(/\s+/))
+    .filter((p) => p[0] && p[1] === 'device')
+    .map((p) => p[0]);
+  if (ready.length !== 1) throw new Error(`Expected 1 ADB device, found ${ready.length}`);
+  return ready[0];
 }
 
-/** Fetch wrapper with hard AbortSignal timeout so dead Android DevTools sockets never hang. */
-export async function fetchWithTimeout(url, timeoutMs = 4000) {
-  return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+export function readAndroidBattery(serial) {
+  const out = adbCmd(serial, ['shell', 'dumpsys battery']);
+  const tempMatch = /temperature:\s*(\d+)/.exec(out);
+  const levelMatch = /level:\s*(\d+)/.exec(out);
+  return {
+    tempC: tempMatch ? Number(tempMatch[1]) / 10 : null,
+    batteryPct: levelMatch ? Number(levelMatch[1]) : null,
+  };
 }
 
-/** Fetches and parses JSON with a hard timeout. */
-export async function fetchJsonTimeout(url, timeoutMs = 4000) {
-  const res = await fetchWithTimeout(url, timeoutMs);
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-  return res.json();
+export function readAndroidTelemetry(serial) {
+  const model = adbCmd(serial, ['shell', 'getprop ro.product.model']);
+  const soc = adbCmd(serial, ['shell', 'getprop ro.hardware']);
+  const androidVer = adbCmd(serial, ['shell', 'getprop ro.build.version.release']);
+  const thermalRaw = adbCmd(serial, ['shell', 'dumpsys thermalservice']);
+  const statusMatch = /Thermal Status:\s*(\d+)/.exec(thermalRaw);
+  const batt = readAndroidBattery(serial);
+  return {
+    platform: 'android-adb',
+    model,
+    soc,
+    androidVer,
+    thermalStatus: statusMatch ? Number(statusMatch[1]) : null,
+    batteryTempC: batt.tempC,
+    batteryPct: batt.batteryPct,
+  };
 }
 
-/** Discovers all active `@chrome_devtools_remote*` abstract unix sockets on the Android device. */
-export function discoverDevToolsSockets(serial, preferredSocket = 'chrome_devtools_remote') {
-  const sockets = new Set();
-  if (preferredSocket) sockets.add(preferredSocket);
-  try {
-    const raw = adb(serial, ['shell', 'cat /proc/net/unix']);
-    for (const m of raw.matchAll(/@(chrome_devtools_remote[^\s]*)/g)) {
-      if (m[1]) sockets.add(m[1]);
+export function resolveBrowserActivity(serial, pkg) {
+  const out = adbCmd(serial, [
+    'shell',
+    `cmd package resolve-activity --brief -a android.intent.action.VIEW -d https://example.com ${pkg}`,
+  ]);
+  const lines = out
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.includes('/'));
+  return lines[lines.length - 1] || `${pkg}/com.google.android.apps.chrome.Main`;
+}
+
+export async function startServeSh(port) {
+  const proc = spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { stdio: 'ignore' });
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/index.html`);
+      if (res.ok) return proc;
+    } catch {
+      // retry until server responds
     }
-  } catch {
-    // Fallback to preferredSocket only
+    await sleep(100);
   }
-  return [...sockets];
+  proc.kill();
+  throw new Error(`serve.sh failed on port ${port}`);
 }
 
-/** Checks if a browser tab URL belongs to an automated local test/benchmark session. */
-export function isTestTabUrl(url, extraPatterns = []) {
-  if (!url) return false;
-  const patterns = extraPatterns.length
-    ? [...DEFAULT_TEST_URL_PATTERNS, ...extraPatterns]
-    : DEFAULT_TEST_URL_PATTERNS;
-  return patterns.some((p) => p && url.includes(p));
+async function findAndroidTarget(cdpPort, httpPort) {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const pages = await (
+        await fetch(`http://127.0.0.1:${cdpPort}/json`, { signal: AbortSignal.timeout(3000) })
+      ).json();
+      const hit = pages.find((p) => p.type === 'page' && p.url.includes(`127.0.0.1:${httpPort}`));
+      if (hit) return hit;
+    } catch {
+      // retry until browser tab registers
+    }
+    await sleep(250);
+  }
+  return null;
 }
 
-/** Closes every matching test tab on an already-forwarded local CDP port. */
-export async function closeStaleTabsOnPort(cdpPort, extraPatterns = []) {
-  let closed = 0;
+async function cleanupAndroidPorts(serial, cdpPort, httpPort) {
   try {
-    const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
+    const pages = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();
     for (const p of pages) {
-      if (p.type === 'page' && isTestTabUrl(p.url, extraPatterns)) {
-        await fetchWithTimeout(`http://127.0.0.1:${cdpPort}/json/close/${p.id}`, 2500).catch(() => {});
-        closed++;
+      if (p.url?.includes(`127.0.0.1:${httpPort}`)) {
+        await fetch(`http://127.0.0.1:${cdpPort}/json/close/${p.id}`).catch(() => {});
       }
     }
-    if (closed > 0) await sleep(200);
   } catch {
-    // Socket may be closed or inactive
+    // ignore cleanup fetch failures
   }
-  return closed;
+  for (const args of [
+    ['forward', '--remove', `tcp:${cdpPort}`],
+    ['reverse', '--remove', `tcp:${httpPort}`],
+    ['shell', 'wm user-rotation free'],
+  ]) {
+    try {
+      adbCmd(serial, args);
+    } catch {
+      // ignore teardown errors
+    }
+  }
 }
 
-/** Sweeps ALL active Chrome/Brave DevTools sockets on Android and closes every leftover test tab. */
-export async function closeAllStaleAndroidTabs(
-  serial,
-  { extraPatterns = [], preferredSocket = 'chrome_devtools_remote' } = {}
-) {
-  const sockets = discoverDevToolsSockets(serial, preferredSocket);
-  let totalClosed = 0;
-  for (const sock of sockets) {
-    const tmpPort = await getFreePort();
-    try {
-      adb(serial, ['forward', `tcp:${tmpPort}`, `localabstract:${sock}`]);
-      totalClosed += await closeStaleTabsOnPort(tmpPort, extraPatterns);
-    } catch {
-      // Ignore unreachable sockets
-    } finally {
+function attachCdpSocket(ws) {
+  let seq = 1;
+  const pending = new Map();
+  const errors = [];
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.method === 'Runtime.exceptionThrown') {
+      errors.push(JSON.stringify(msg.params?.exceptionDetails || msg.params));
+    }
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
+    }
+  });
+  const call = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = seq++;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  const evalJS = async (expression) => {
+    const res = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (res?.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description || JSON.stringify(res.exceptionDetails));
+    }
+    return res?.result?.value;
+  };
+  return { call, evalJS, errors };
+}
+
+export async function openAndroidSession({ serial, browser, httpPort, query = 'noattract=1&shaderDebug=1' }) {
+  const cdpPort = await getFreePort();
+  adbCmd(serial, ['reverse', `tcp:${httpPort}`, `tcp:${httpPort}`]);
+  try {
+    adbCmd(serial, ['shell', 'wm user-rotation lock 1']);
+  } catch {
+    // ignore if rotation lock unavailable
+  }
+  const url = `http://127.0.0.1:${httpPort}/index.html?${query}`;
+  const activity = resolveBrowserActivity(serial, browser);
+  adbCmd(serial, ['shell', `am start -a android.intent.action.VIEW -d "${url}" -n "${activity}"`]);
+  await sleep(1800);
+  adbCmd(serial, ['forward', `tcp:${cdpPort}`, 'localabstract:chrome_devtools_remote']);
+
+  const target = await findAndroidTarget(cdpPort, httpPort);
+  if (!target) {
+    await cleanupAndroidPorts(serial, cdpPort, httpPort);
+    throw new Error(`Android CDP target not found for ${browser} at ${url}`);
+  }
+
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  const { call, evalJS, errors } = attachCdpSocket(ws);
+  await call('Runtime.enable');
+  await call('Page.enable');
+  return {
+    call,
+    evalJS,
+    errors,
+    close: async () => {
       try {
-        adb(serial, ['forward', '--remove', `tcp:${tmpPort}`]);
+        ws.close();
       } catch {
-        // Ignore cleanup errors
+        // ignore close error
       }
-    }
-  }
-  return totalClosed;
-}
-
-/** Resolves the VIEW activity for browserPkg and opens url on Android. */
-export function launchAndroidBrowser(serial, browserPkg, url) {
-  const quotedUrl = `'${url.replace(/'/g, "'\\''")}'`;
-  let comp = '';
-  try {
-    comp = adb(serial, [
-      'shell',
-      'cmd',
-      'package',
-      'resolve-activity',
-      '--brief',
-      '-a',
-      'android.intent.action.VIEW',
-      '-d',
-      quotedUrl,
-      browserPkg,
-    ])
-      .split('\n')
-      .pop()
-      .trim();
-  } catch {
-    // Fallback to package name
-  }
-  const args = ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', quotedUrl];
-  if (comp.startsWith(`${browserPkg}/`)) args.push('-n', comp);
-  else args.push(browserPkg);
-  adb(serial, args);
-}
-
-/** Removes listed adb forward/reverse TCP ports cleanly without throwing. */
-export function cleanupAdbTunnels(serial, { forwardPorts = [], reversePorts = [] } = {}) {
-  for (const p of reversePorts) {
-    if (!p) continue;
-    try {
-      adb(serial, ['reverse', '--remove', `tcp:${p}`]);
-    } catch {
-      // Ignore already removed
-    }
-  }
-  for (const p of forwardPorts) {
-    if (!p) continue;
-    try {
-      adb(serial, ['forward', '--remove', `tcp:${p}`]);
-    } catch {
-      // Ignore already removed
-    }
-  }
-}
-
-/** Restores Android user-rotation to free. */
-export function restoreAndroidRotation(serial) {
-  try {
-    adb(serial, ['shell', 'wm', 'user-rotation', 'free']);
-  } catch {
-    try {
-      adb(serial, ['shell', 'wm', 'set-user-rotation', 'free']);
-    } catch {
-      // Ignore
-    }
-  }
+      await cleanupAndroidPorts(serial, cdpPort, httpPort);
+    },
+  };
 }

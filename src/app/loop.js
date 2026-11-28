@@ -107,7 +107,9 @@ export function createGameLoop({
     skyUniforms.uScrollZ.value = renderScrollZ;
     oceanUniforms.uTime.value = shaderTime;
     oceanUniforms.uScrollZ.value = renderScrollZ;
-    updateBiome(state.biomeMix || 0, state.jungleMix || 0, state.plateauY || 0);
+    const biomeMix = state.biomeMix || 0;
+    const jungleMix = state.jungleMix || 0;
+    updateBiome(biomeMix, jungleMix, state.plateauY || 0);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = shaderTime;
     applyInterpolatedTransforms({
@@ -150,6 +152,7 @@ export function createGameLoop({
     });
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+    postfx.updateSunFlare?.({ dt: renderDt, biomeMix, jungleMix });
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
     const subStart = performance.now();

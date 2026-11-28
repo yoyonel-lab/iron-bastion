@@ -1,4 +1,10 @@
-import { PRESETS, saveSettings, blurActiveControl, shouldEnableShadows } from '../core/settings.js';
+import {
+  PRESETS,
+  saveSettings,
+  blurActiveControl,
+  shouldEnableShadows,
+  resolveSunMode,
+} from '../core/settings.js';
 
 function syncPostfxUniforms(postfx, settings) {
   const bloomPass = postfx.getBloomPass();
@@ -51,12 +57,23 @@ function syncGiUi(settings) {
   }
 }
 
+function syncSunUi(settings) {
+  const elSun = document.getElementById('set-sun-mode');
+  if (!elSun) return;
+  const sunLabels = ['Off', 'Disc Only', 'Disc + Flare'];
+  const sunVal = resolveSunMode(settings);
+  elSun.value = String(sunVal);
+  const lbl = document.getElementById('val-sun-mode');
+  if (lbl) lbl.textContent = sunLabels[sunVal] || 'Disc + Flare';
+}
+
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
 export function initSettingsAndProfiler({
   settings,
   renderer,
   scene,
   reliefSharedScale,
+  skyUniforms = null,
   oceanUniforms = null,
   syncAo = null,
   setAoDebug = null,
@@ -128,6 +145,7 @@ export function initSettingsAndProfiler({
       wdSel.value = String(wdVal);
       document.getElementById('val-water-debug').textContent = wdLabels[wdVal] || 'Off';
     }
+    syncSunUi(settings);
     document.getElementById('set-bloom-str').value = settings.bloomStr;
     document.getElementById('val-bloom-str').textContent = Number(settings.bloomStr).toFixed(2);
     document.getElementById('set-bloom-res').value = String(settings.bloomDiv);
@@ -209,6 +227,9 @@ export function initSettingsAndProfiler({
     syncPrecomputedGi?.(settings);
     syncStaticShadows?.(settings);
     syncWaterReflections?.(settings);
+    if (skyUniforms?.uSunDiscScale) {
+      skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
+    }
     if (oceanUniforms?.uWaterQuality) {
       oceanUniforms.uWaterQuality.value =
         settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
@@ -301,6 +322,7 @@ export function initSettingsAndProfiler({
       blurActiveControl();
     });
   }
+  if (document.getElementById('set-sun-mode')) bindSelect('set-sun-mode', 'sunMode', true, false);
   bindSlider('set-bloom-str', 'bloomStr', false);
   bindSelect('set-bloom-res', 'bloomDiv', true, false);
   bindSlider('set-exposure', 'exposure', false);
