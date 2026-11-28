@@ -2,7 +2,7 @@
   "schemaVersion": "1.0.0",
   "scenarioId": "iron-bastion-matrix-5x4x5s",
   "browser": "com.brave.browser",
-  "url": "http://192.168.16.97:8080/index.html",
+  "url": "http://lan-host:8080/index.html",
   "presets": [
     "MOBILE",
     "PERFORMANCE",

@@ -9,7 +9,7 @@
     "dirtyFiles": 2
   },
   "device": {
-    "serial": "192.168.1.30:36849",
+    "serial": "adb-device",
     "transport": "Wi-Fi TCP/IP",
     "manufacturer": "Xiaomi",
     "model": "23090RA98G",
@@ -34,7 +34,7 @@
     "schemaVersion": "1.0.0",
     "scenarioId": "iron-bastion-matrix-auto",
     "browser": "com.brave.browser",
-    "url": "http://192.168.1.42:8080/index.html",
+    "url": "http://lan-host:8080/index.html",
     "presets": [
       "MOBILE",
       "PERFORMANCE",
@@ -144,7 +144,7 @@
     {
       "preset": "MOBILE",
       "envProbe": {
-        "url": "http://192.168.1.42:8080/index.html",
+        "url": "http://lan-host:8080/index.html",
         "fullscreen": true,
         "visibility": "visible",
         "inner": "904x406",
@@ -1456,7 +1456,7 @@
     {
       "preset": "PERFORMANCE",
       "envProbe": {
-        "url": "http://192.168.1.42:8080/index.html",
+        "url": "http://lan-host:8080/index.html",
         "fullscreen": true,
         "visibility": "visible",
         "inner": "904x406",
@@ -2768,7 +2768,7 @@
     {
       "preset": "BALANCED",
       "envProbe": {
-        "url": "http://192.168.1.42:8080/index.html",
+        "url": "http://lan-host:8080/index.html",
         "fullscreen": true,
         "visibility": "visible",
         "inner": "904x406",
@@ -4080,7 +4080,7 @@
     {
       "preset": "HIGH",
       "envProbe": {
-        "url": "http://192.168.1.42:8080/index.html",
+        "url": "http://lan-host:8080/index.html",
         "fullscreen": true,
         "visibility": "visible",
         "inner": "904x406",
@@ -5392,7 +5392,7 @@
     {
       "preset": "ULTRA",
       "envProbe": {
-        "url": "http://192.168.1.42:8080/index.html",
+        "url": "http://lan-host:8080/index.html",
         "fullscreen": true,
         "visibility": "visible",
         "inner": "904x406",
