@@ -2619,6 +2619,10 @@ body.photo-mode #touch-photo-bar {
   background: linear-gradient(135deg, #2b65ff, #38b8ff);
 }
 
+.bf-portrait-hint {
+  display: none;
+}
+
 #rotate-overlay {
   display: none;
   position: fixed;
@@ -2626,15 +2630,18 @@ body.photo-mode #touch-photo-bar {
   z-index: 60;
   align-items: center;
   justify-content: center;
-  background: rgba(6, 11, 20, 0.97);
+  background: rgba(4, 7, 13, 0.84);
+  padding: 16px;
   text-align: center;
 }
 .rotate-card {
+  width: min(360px, calc(100vw - 32px));
   padding: 24px 28px;
+  --cut: 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
 .rotate-icon {
   font-size: 54px;
@@ -2642,12 +2649,17 @@ body.photo-mode #touch-photo-bar {
   animation: rotate-hint 2.4s ease-in-out infinite;
 }
 .rotate-title {
-  font-weight: 800;
+  font: 700 18px/1.1 var(--fd);
   letter-spacing: 0.18em;
+  color: #ffffff;
 }
 .rotate-sub {
-  font-size: 12px;
+  font: 400 13px/1.45 var(--fb);
   color: var(--mut);
+}
+.rotate-pause-btn {
+  margin-top: 6px;
+  width: 100%;
 }
 @keyframes rotate-hint {
   0%,
@@ -2659,8 +2671,11 @@ body.photo-mode #touch-photo-bar {
   }
 }
 @media (orientation: portrait) {
-  body.touch-mode #rotate-overlay {
+  body.touch-mode:not(.game-paused):not(.photo-mode) #hud.visible ~ #rotate-overlay {
     display: flex;
+  }
+  body.touch-mode .bf-portrait-hint {
+    display: inline-flex;
   }
 }
 

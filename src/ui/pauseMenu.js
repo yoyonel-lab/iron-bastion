@@ -275,6 +275,7 @@ export function createPauseMenuController({
       elBtnAbort.focus();
     });
     elBtnFs.addEventListener('click', () => onToggleFullscreen());
+    doc.getElementById('btn-rotate-pause')?.addEventListener('click', () => togglePause(true));
     elOverlay.addEventListener('click', (e) => {
       if (e.target === elOverlay) closeModal();
     });
