@@ -24,6 +24,16 @@ import { createComms } from '../src/ui/comms.js';
 import { createHudOverlays } from '../src/ui/hudOverlays.js';
 import { createHudController } from '../src/ui/hud.js';
 import { writeTextInPlace, setCachedText, setCachedStyle, setCachedClass } from '../src/ui/domFast.js';
+import {
+  projectScoreOrigin,
+  evaluateScoreFlight,
+  createScorePopFlight,
+  SCORE_POP_HOLD_SEC,
+  SCORE_POP_TOTAL_SEC,
+  SCORE_POP_REDUCED_SEC,
+} from '../src/ui/scorePopFlight.js';
+import { createOutbox, SIM_EVENT } from '../src/core/outbox.js';
+import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
 
 test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hints, and boss phases', () => {
   assert.equal(formatMissionClock(0), '00:00');
@@ -282,9 +292,45 @@ test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fa
   }
   assert.equal(popLayer.children[0].textContent, '+100');
   assert.equal(popLayer.children[0].classList.contains('is-pop'), true);
+  assert.equal(popLayer.children[0].classList.contains('is-active'), true);
   assert.equal(document.getElementById('score-combo').classList.contains('is-hidden'), false);
   assert.equal(document.getElementById('score-combo').textContent, '×4 COMBO');
   assert.equal(document.getElementById('score-combo').classList.contains('is-hot'), true);
+
+  // High-value (+600 amber) and boss (+5000 green) world-space kills reuse pool slots cleanly
+  state.simTime += 0.2;
+  state.score += 600;
+  overlays.enqueueScorePop(600, 0, 5, -30);
+  overlays.update({
+    state,
+    arenas,
+    activeBoss: null,
+    camera,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
+  assert.equal(popLayer.children[1].textContent, '+600');
+  assert.equal(popLayer.children[1].classList.contains('is-big'), true);
+  assert.equal(popLayer.children[1].classList.contains('is-active'), true);
+
+  state.simTime += 0.2;
+  state.score += 5000;
+  overlays.enqueueScorePop(5000, -10, 8, -40);
+  overlays.update({
+    state,
+    arenas,
+    activeBoss: null,
+    camera,
+    sectorTagKey: '1:CORRIDOR:0',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+  });
+  assert.equal(popLayer.children[2].textContent, '+5000');
+  assert.equal(popLayer.children[2].classList.contains('is-boss'), true);
+  assert.equal(popLayer.children[2].classList.contains('is-active'), true);
 
   // Boss combat offscreen generators (subPhase A) and exposed core (subPhase B) + sector chip hidden
   const bossGenGroup = new THREE.Group();
@@ -743,4 +789,81 @@ test('domFast updates single Text nodes in-place and eliminates redundant steady
   }
   assert.equal(comboWrites, writesAfterInit);
   assert.equal(pipStyleWrites, pipsAfterInit);
+});
+
+test('scorePopFlight projects 3D kills, curves magnetically into #score-val, pulses absorption, and routes via outbox', () => {
+  const { makeEl } = createDomMock();
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 500);
+  camera.position.set(0, 5, 10);
+  camera.lookAt(0, 5, -50);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+
+  // Center enemy projects near viewport center; behind-camera enemy clamps to safe viewport bounds
+  const pt = { x: 0, y: 0 };
+  projectScoreOrigin(0, 5, -30, camera, 1600, 900, pt);
+  assert.ok(Math.abs(pt.x - 800) < 20);
+  assert.ok(Math.abs(pt.y - 450) < 20);
+
+  projectScoreOrigin(5, 5, 40, camera, 1600, 900, pt);
+  assert.ok(pt.x >= 56 && pt.x <= 1544);
+  assert.ok(pt.y >= 64 && pt.y <= 822);
+
+  // Full 3-phase flight: Pop & Hold -> Curved Bézier Homing -> Absorption pulse on #score-val & .score-box
+  const elScoreVal = makeEl('div', 'score-val');
+  elScoreVal.getBoundingClientRect = () => ({ left: 1380, top: 68, width: 180, height: 42 });
+  const elScoreBox = makeEl('div', 'score-box');
+  const pool = [makeEl('span'), makeEl('span'), makeEl('span'), makeEl('span')];
+  const winMock = { innerWidth: 1600, innerHeight: 900, matchMedia: () => ({ matches: false }) };
+
+  const flight = createScorePopFlight({ popPool: pool, elScoreVal, elScoreBox, win: winMock });
+  flight.enqueue(100, 0, 5, -30, true);
+  // Second kill at identical 3D spot triggers anti-stack nudge
+  flight.enqueue(600, 0, 5, -30, true);
+  flight.step(0.05, camera);
+  assert.equal(flight.getActiveCount(), 2);
+  assert.equal(pool[0].textContent, '+100');
+  assert.equal(pool[1].textContent, '+600');
+  assert.equal(pool[1].classList.contains('is-big'), true);
+  assert.notEqual(pool[0].style.transform, pool[1].style.transform);
+
+  // Advance into homing phase: popup moves toward target (1470, 89) and sets .is-homing
+  const parseX = (tf) => Number(/translate3d\(([-\d.]+)px/.exec(tf)?.[1] ?? NaN);
+  const startX = parseX(pool[0].style.transform);
+  flight.step(SCORE_POP_HOLD_SEC + 0.25, camera);
+  assert.equal(pool[0].classList.contains('is-homing'), true);
+  const midX = parseX(pool[0].style.transform);
+  assert.ok(midX > startX + 100 && midX < 1470, `expected magnetic pull toward 1470, got ${midX}`);
+
+  // Complete flight -> hides popup and pulses #score-val & .score-box
+  flight.step(SCORE_POP_TOTAL_SEC, camera);
+  assert.equal(flight.getActiveCount(), 0);
+  assert.equal(pool[0].style.opacity, '0');
+  assert.equal(elScoreVal.classList.contains('is-absorb-a') || elScoreVal.classList.contains('is-absorb-b'), true);
+  assert.equal(elScoreBox.classList.contains('is-absorb-big'), true);
+
+  // Reduced-motion mode holds gently in place without homing travel
+  const ev = { x: 0, y: 0, scale: 1, opacity: 0, homing: false, done: false };
+  evaluateScoreFlight({ sx: 500, sy: 400, p0x: 500, p0y: 380, cx: 900, cy: 200, tx: 1470, ty: 89 }, 0.5, true, ev);
+  assert.equal(ev.x, 500);
+  assert.equal(ev.homing, false);
+  assert.equal(ev.done, false);
+  evaluateScoreFlight(
+    { sx: 500, sy: 400, p0x: 500, p0y: 380, cx: 900, cy: 200, tx: 1470, ty: 89 },
+    SCORE_POP_REDUCED_SEC,
+    true,
+    ev
+  );
+  assert.equal(ev.done, true);
+
+  // Outbox SIM_EVENT.SCORE_POP routes (delta, x, y, z) to onScorePop callback
+  const ob = createOutbox(8);
+  const received = [];
+  const consumer = createOutboxConsumer({ onScorePop: (d, x, y, z) => received.push([d, x, y, z]) });
+  ob.emit(SIM_EVENT.SCORE_POP, 250, -4, 6, -35);
+  consumer.flush(ob);
+  assert.deepEqual(received, [[250, -4, 6, -35]]);
+
+  flight.reset();
+  assert.equal(flight.getActiveCount(), 0);
 });

@@ -149,6 +149,7 @@ export function createHudController({
   onCriticalChange = null,
 }) {
   let lastTelUpdate = performance.now();
+  let prevHudMs = lastTelUpdate;
   let lastVramUpdate = 0;
   let autoFpsCooldown = 0;
   const sortScratch = new Float64Array(120);
@@ -572,6 +573,8 @@ export function createHudController({
     const isCritical =
       caps.started && !caps.ended && !inTransition && isCriticalVitals(Math.round(state.shield), airframePct);
     const bossCtx = updateBossHud(clockStr, shieldPulsing, isCritical);
+    const visualDt = caps.simFrozen ? 0 : Math.min(0.06, Math.max(0, (nowMs - prevHudMs) / 1000));
+    prevHudMs = nowMs;
     overlays.update({
       state,
       arenas,
@@ -582,12 +585,14 @@ export function createHudController({
       isBossCombat: bossCtx.isBossCombat,
       isCoreExposed: bossCtx.isCoreExposed,
       isCritical,
+      visualDt,
     });
     updateTelemetryHud(nowMs, loopStats);
   }
 
   return {
     updateHud,
+    enqueueScorePop: (delta, x, y, z) => overlays.enqueueScorePop(delta, x, y, z),
     getRunMetrics: () => overlays.getRunMetrics(),
   };
 }

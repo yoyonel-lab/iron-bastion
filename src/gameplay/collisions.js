@@ -64,6 +64,7 @@ export function createCollisionSystem({
     spawnFireball(_vA, 2.2, true);
     spawnBossSubpartDebris?.(_vA, 'gen', resolveBossKey(b));
     state.score += 1200;
+    outbox.emit(SIM_EVENT.SCORE_POP, 1200, _vA.x, _vA.y, _vA.z);
     if (state.runStats) state.runStats.gensDestroyed++;
 
     let remaining = 0;
@@ -95,6 +96,7 @@ export function createCollisionSystem({
 
   function killEnemySlot(pool, e, p, hit) {
     state.score += e.scoreVal;
+    outbox.emit(SIM_EVENT.SCORE_POP, e.scoreVal, e.currPos.x, e.currPos.y, e.currPos.z);
     if (state.runStats) state.runStats.enemiesKilled++;
     const overkillDmg = Math.max(0, -e.hp);
     const mode = resolveEnemyDeathMode(e, {
@@ -199,6 +201,7 @@ export function createCollisionSystem({
       state.score += 600;
       if (state.runStats) state.runStats.barbettesDestroyed++;
       bar.group.getWorldPosition(_vA);
+      outbox.emit(SIM_EVENT.SCORE_POP, 600, _vA.x, _vA.y, _vA.z);
       spawnFireball(_vA, 1.6, false);
       spawnBossSubpartDebris?.(_vA, 'barbette', resolveBossKey(getActiveBoss()));
     }

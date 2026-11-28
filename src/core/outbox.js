@@ -47,6 +47,7 @@ export const SIM_EVENT = Object.freeze({
   HAPTIC_SHEAR: 45,
   VFX_WATER_SPLASH: 46,
   AUDIO_WATER_SPLASH: 47,
+  SCORE_POP: 48,
 });
 
 /**

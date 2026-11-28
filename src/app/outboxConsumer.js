@@ -164,6 +164,7 @@ export function createOutboxConsumer({
   onDesaturate = () => {},
   onFogNear = () => {},
   onWaterSplash = () => {},
+  onScorePop = null,
   onMissionEnd = null,
 } = {}) {
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
@@ -206,6 +207,7 @@ export function createOutboxConsumer({
     [SIM_EVENT.FOG_NEAR]: (e) => onFogNear(e.a),
     [SIM_EVENT.VFX_WATER_SPLASH]: (e) =>
       onWaterSplash(e.a, e.b, e.c, e.d, e.e || e.d, e.f || 0, e.g || 0, e.s1 || ''),
+    [SIM_EVENT.SCORE_POP]: (e) => onScorePop?.(e.a, e.b, e.c, e.d),
     [SIM_EVENT.DAMAGE_VIGNETTE]: (e) => {
       const nextOp = String(e.a);
       if (nextOp === lastDmgOpacity) return;

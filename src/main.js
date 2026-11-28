@@ -636,6 +636,7 @@ async function boot() {
       waterPenetration?.registerSplashRipple?.(x, z - scrollZ, widthScale);
       dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
     },
+    onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
     onMissionEnd: (info) => startScreenRef?.recordMissionEnd?.(info),
   });
 

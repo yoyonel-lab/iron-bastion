@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveFlightHints, isCriticalVitals, formatCriticalBannerText } from './statusStrings.js';
-import { writeTextInPlace, setCachedText, setCachedClass } from './domFast.js';
+import { setCachedText, setCachedClass } from './domFast.js';
+import { createScorePopFlight } from './scorePopFlight.js';
 
 const _projPos = new THREE.Vector3();
 const SECTOR_FADE_SEC = 6.0;
@@ -99,6 +100,8 @@ export function createHudOverlays({
 } = {}) {
   const elSectorChip = doc?.getElementById('hud-sector-chip');
   const elScoreCombo = doc?.getElementById('score-combo');
+  const elScoreVal = doc?.getElementById('score-val');
+  const elScoreBox = doc?.querySelector?.('.score-box') || null;
   const elPopLayer = doc?.getElementById('score-pop-layer');
   const elOffscreenLayer = doc?.getElementById('offscreen-layer');
   const elHints = doc?.getElementById('hud-hints');
@@ -110,6 +113,7 @@ export function createHudOverlays({
   const popPool = elPopLayer?.children ? [...elPopLayer.children] : [];
   const chevPool = elOffscreenLayer?.children ? [...elOffscreenLayer.children] : [];
   const domCache = Object.create(null);
+  const popFlight = createScorePopFlight({ popPool, elScoreVal, elScoreBox, win });
   const chevTfCache = new Array(chevPool.length).fill('');
   const chevActiveCache = new Array(chevPool.length).fill(false);
 
@@ -130,7 +134,7 @@ export function createHudOverlays({
   let bestCombo = 1;
   let damageTaken = 0;
   let comboTimer = 0;
-  let popCursor = 0;
+  let queuedScoreDelta = 0;
   let sectorKey = '';
   let sectorVisibleTime = 0;
   let hintKey = '';
@@ -138,6 +142,12 @@ export function createHudOverlays({
   let prevChevActive = 0;
   let wasCritical = false;
   let critCommsCooldown = 0;
+
+  function registerComboHit() {
+    comboCount = comboTimer > 0 ? Math.min(9, comboCount + 1) : 1;
+    if (comboCount > bestCombo) bestCombo = comboCount;
+    comboTimer = COMBO_WINDOW_SEC;
+  }
 
   function resetRunTrackers(state) {
     lastScore = state.score || 0;
@@ -147,6 +157,7 @@ export function createHudOverlays({
     bestCombo = 1;
     damageTaken = 0;
     comboTimer = 0;
+    queuedScoreDelta = 0;
     sectorVisibleTime = 0;
     quietFlightTime = 0;
     wasCritical = false;
@@ -156,30 +167,31 @@ export function createHudOverlays({
     setCachedClass(domCache, elDamageArc, 'dmgArc', 'active', false);
     setCachedClass(domCache, elCritBanner, 'critBanHide', 'is-hidden', true);
     setCachedClass(domCache, elSectorChip, 'sectCrit', 'is-crit', false);
+    popFlight.reset();
   }
 
-  function triggerScorePop(delta) {
-    if (popPool.length === 0) return;
-    const node = popPool[popCursor % popPool.length];
-    popCursor++;
-    writeTextInPlace(node, `+${delta}`);
-    node.classList?.remove('is-pop');
-    node.classList?.add('is-pop');
+  function enqueueScorePop(delta, wx, wy, wz) {
+    if (!delta || delta <= 0) return;
+    queuedScoreDelta += delta;
+    registerComboHit();
+    popFlight.enqueue(delta, wx, wy, wz, true);
   }
 
-  function updateScoreCombo(state, dt) {
+  function updateScoreCombo(state, dt, visualDt, camera) {
     const score = state.score || 0;
     if (score > lastScore) {
-      const delta = score - lastScore;
-      comboCount = comboTimer > 0 ? Math.min(9, comboCount + 1) : 1;
-      if (comboCount > bestCombo) bestCombo = comboCount;
-      comboTimer = COMBO_WINDOW_SEC;
-      triggerScorePop(delta);
+      const unqueued = score - lastScore - queuedScoreDelta;
+      queuedScoreDelta = 0;
+      if (unqueued > 0) {
+        registerComboHit();
+        popFlight.enqueue(unqueued, 0, 0, 0, false);
+      }
     } else if (comboTimer > 0) {
       comboTimer = Math.max(0, comboTimer - dt);
       if (comboTimer === 0) comboCount = 0;
     }
     lastScore = score;
+    popFlight.step(visualDt, camera);
     if (!elScoreCombo) return;
     const showCombo = comboCount >= 2;
     setCachedClass(domCache, elScoreCombo, 'comboHide', 'is-hidden', !showCombo);
@@ -308,6 +320,7 @@ export function createHudOverlays({
     isBossCombat,
     isCoreExposed,
     isCritical = undefined,
+    visualDt = undefined,
   }) {
     const simTime = state.simTime || 0;
     if (simTime < lastSimTime - 0.5 || (state.score || 0) < lastScore) {
@@ -315,13 +328,14 @@ export function createHudOverlays({
     }
     const dt = Math.max(0, Math.min(0.25, simTime - lastSimTime));
     lastSimTime = simTime;
+    const popDt = typeof visualDt === 'number' ? Math.max(0, Math.min(0.08, visualDt)) : dt;
 
     const crit =
       typeof isCritical === 'boolean'
         ? isCritical
         : isCriticalVitals(Math.round(state.shield ?? 100), state.shipDamage?.perf?.integrityPct ?? 100);
 
-    updateScoreCombo(state, dt);
+    updateScoreCombo(state, dt, popDt, camera);
     updateSectorFade(sectorTagKey, dt, isBossUi, crit);
     updateCriticalOverlays(state, dt, crit, isBossUi);
     updateHints(state, dt, isBossCombat, isCoreExposed, crit);
@@ -330,6 +344,7 @@ export function createHudOverlays({
 
   return {
     update,
+    enqueueScorePop,
     resetRunTrackers,
     getRunMetrics: () => ({ bestCombo, damageTaken: Math.round(damageTaken) }),
   };
