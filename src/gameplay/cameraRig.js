@@ -4,14 +4,12 @@ import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bossApproach.js';
 import { resolveSteerInput, resolveBankInput } from '../input/steer.js';
+import { createCameraDirector } from './cameraDirector.js';
 
 export const BANK_TILT_ANGLE = 1.42;
 export const BANK_TURN_BOOST = 1.32;
 
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
-const _quat = new THREE.Quaternion();
-const _mat4 = new THREE.Matrix4();
-const _up = new THREE.Vector3(0, 1, 0);
 const _zAxis = new THREE.Vector3(0, 0, 1);
 
 function applyBorderCushion(val, pos, minBound, maxBound, cushion) {
@@ -58,6 +56,7 @@ export function createCameraRig({
   getBossBackdrop = () => null,
 }) {
   const { projectilePool, enemyPoolList, ringPoolList, debrisPool = null } = arenas;
+  const cameraDirector = createCameraDirector({ state, kin, getActiveBoss });
 
   function savePrevState() {
     state.prevWorldScrollZ = state.worldScrollZ;
@@ -72,9 +71,7 @@ export function createCameraRig({
     kin.shipPrevPos.copy(kin.shipPos);
     kin.prevAttitudeQuat.copy(kin.currAttitudeQuat);
     kin.prevRollQuat.copy(kin.currRollQuat);
-    kin.camPrevPos.copy(kin.camPos);
-    kin.camPrevQuat.copy(kin.camQuat);
-    kin.camPrevShake?.copy(kin.camShake);
+    cameraDirector.savePrevCameraState();
     kin.shipPrevJolt?.copy(kin.shipJolt);
 
     const activeScenery = getActiveScenery();
@@ -288,178 +285,6 @@ export function createCameraRig({
     stepShipRoll(dt, perf);
   }
 
-  function stepCameraShake(dt) {
-    if (state.trauma > 0.001) {
-      state.traumaTime += dt * 26.0;
-      const tAmp = Math.min(1, state.trauma * 1.45);
-      const tSq = tAmp * tAmp;
-      const maxRad = 0.031416;
-      const pitch = perlin1D(state.traumaTime) * maxRad * tSq;
-      const yaw = perlin1D(state.traumaTime + 19.3) * maxRad * tSq;
-      const roll = perlin1D(state.traumaTime + 47.1) * maxRad * tSq;
-      kin.camShake?.set(
-        perlin1D(state.traumaTime + 7.1) * 0.85 * tSq,
-        perlin1D(state.traumaTime + 31.7) * 0.7 * tSq,
-        perlin1D(state.traumaTime + 63.9) * 0.45 * tSq
-      );
-      if (kin.shipJolt) {
-        kin.shipJolt.multiplyScalar(Math.exp(-16 * dt));
-        kin.shipJolt.x += perlin1D(state.traumaTime + 81.3) * 0.18 * tSq;
-        kin.shipJolt.y += perlin1D(state.traumaTime + 93.7) * 0.15 * tSq;
-      }
-      state.trauma = Math.max(0, state.trauma - 1.35 * dt);
-      return { pitch, yaw, roll };
-    }
-    kin.camShake?.set(0, 0, 0);
-    kin.shipJolt?.multiplyScalar(Math.exp(-18 * dt));
-    return { pitch: 0, yaw: 0, roll: 0 };
-  }
-
-  function applyCameraPoseAndTrauma(dt, targetFocal) {
-    const sympRoll = clamp(kin.bank * 0.055, -0.078, 0.078);
-    [kin.camRoll, kin.camRollVel] = stepCriticallyDampedSpring(kin.camRoll, kin.camRollVel, sympRoll, 6.0, dt);
-
-    const trauma = stepCameraShake(dt);
-
-    _mat4.lookAt(kin.camPos, kin.lookPos, _up);
-    kin.camQuat.setFromRotationMatrix(_mat4);
-    _euler.set(trauma.pitch, trauma.yaw, kin.camRoll + trauma.roll, 'YXZ');
-    _quat.setFromEuler(_euler);
-    kin.camQuat.multiply(_quat);
-
-    [kin.focal, kin.focalVel] = stepCriticallyDampedSpring(kin.focal, kin.focalVel, targetFocal, 5.5, dt);
-  }
-
-  function stepCorridorCamera(dt, boostOffsetZ, targetFocal) {
-    const baseFloor = state.plateauY || 0;
-    const localY = kin.shipPos.y - baseFloor;
-    const diveSlope = baseFloor > 0.2 && baseFloor < 13.8 ? Math.sin((baseFloor / 14.0) * Math.PI) : 0;
-    const isOrbitBoss = getStateCaps(state.fsm.current).cameraMode === 'ORBIT_BOSS';
-    const camTargetX = isOrbitBoss ? 14.0 : kin.shipPos.x * 0.56;
-    const camTargetY = isOrbitBoss ? baseFloor + 11.0 : baseFloor + 8.8 + (localY - 6.5) * 0.68 + diveSlope * 1.4;
-    const camTargetZ = isOrbitBoss ? -12.0 : 13.5 + boostOffsetZ;
-    [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 7.0, dt);
-    [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camTargetY, 7.0, dt);
-    [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camTargetZ, 7.0, dt);
-
-    const lookTargetX = isOrbitBoss ? 0.0 : kin.shipPos.x * 0.42;
-    const lookTargetY = isOrbitBoss ? baseFloor + 6.5 : baseFloor + 7.4 + (localY - 6.5) * 0.55 - diveSlope * 3.2;
-    const activeBoss = isOrbitBoss && state.bossApproachActive ? getActiveBoss() : null;
-    const bossLookZ = activeBoss ? clamp(activeBoss.currRootZ ?? activeBoss.root.position.z, -135, -58) : -58.0;
-    const lookTargetZ = isOrbitBoss ? bossLookZ : -52.0;
-    [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
-      kin.lookPos.x,
-      kin.lookVel.x,
-      lookTargetX,
-      8.5,
-      dt
-    );
-    [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
-      kin.lookPos.y,
-      kin.lookVel.y,
-      lookTargetY,
-      8.5,
-      dt
-    );
-    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(
-      kin.lookPos.z,
-      kin.lookVel.z,
-      lookTargetZ,
-      8.5,
-      dt
-    );
-    applyCameraPoseAndTrauma(dt, targetFocal);
-  }
-
-  function stepDeathCamera(dt) {
-    const baseFloor = state.plateauY || 0;
-    const camTargetX = kin.shipPos.x * 0.35;
-    const camTargetY = Math.max(baseFloor + 7.5, kin.shipPos.y + 3.2);
-    const camTargetZ = 18.5;
-    [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camTargetX, 3.6, dt);
-    [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camTargetY, 3.6, dt);
-    [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camTargetZ, 3.2, dt);
-
-    [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
-      kin.lookPos.x,
-      kin.lookVel.x,
-      kin.shipPos.x,
-      6.5,
-      dt
-    );
-    [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
-      kin.lookPos.y,
-      kin.lookVel.y,
-      kin.shipPos.y,
-      6.5,
-      dt
-    );
-    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(
-      kin.lookPos.z,
-      kin.lookVel.z,
-      kin.shipPos.z,
-      6.5,
-      dt
-    );
-    applyCameraPoseAndTrauma(dt, 24);
-  }
-
-  function stepEndedCamera(dt) {
-    const baseFloor = state.plateauY || 0;
-    if (state.fsm.current === GAME_STATE.GAME_OVER) {
-      const camX = kin.shipPos.x * 0.35 + Math.sin(state.simTime * 0.22) * 0.45;
-      const camY = Math.max(baseFloor + 8.5, kin.shipPos.y + 4.5);
-      const camZ = 19.0;
-      [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, camX, 2.0, dt);
-      [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(kin.camPos.y, kin.camVel.y, camY, 2.0, dt);
-      [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, camZ, 2.0, dt);
-      [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(
-        kin.lookPos.x,
-        kin.lookVel.x,
-        kin.shipPos.x * 0.6,
-        2.4,
-        dt
-      );
-      [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
-        kin.lookPos.y,
-        kin.lookVel.y,
-        baseFloor + 2.8,
-        2.4,
-        dt
-      );
-      [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(
-        kin.lookPos.z,
-        kin.lookVel.z,
-        kin.shipPos.z - 8.0,
-        2.4,
-        dt
-      );
-      applyCameraPoseAndTrauma(dt, 23);
-      return;
-    }
-    const sway = Math.sin(state.simTime * 0.25) * 3.5;
-    [kin.camPos.x, kin.camVel.x] = stepCriticallyDampedSpring(kin.camPos.x, kin.camVel.x, sway, 1.8, dt);
-    [kin.camPos.y, kin.camVel.y] = stepCriticallyDampedSpring(
-      kin.camPos.y,
-      kin.camVel.y,
-      baseFloor + 11.2,
-      1.8,
-      dt
-    );
-    [kin.camPos.z, kin.camVel.z] = stepCriticallyDampedSpring(kin.camPos.z, kin.camVel.z, 19.0, 1.8, dt);
-
-    [kin.lookPos.x, kin.lookVel.x] = stepCriticallyDampedSpring(kin.lookPos.x, kin.lookVel.x, sway * 0.3, 2.2, dt);
-    [kin.lookPos.y, kin.lookVel.y] = stepCriticallyDampedSpring(
-      kin.lookPos.y,
-      kin.lookVel.y,
-      baseFloor + 6.0,
-      2.2,
-      dt
-    );
-    [kin.lookPos.z, kin.lookVel.z] = stepCriticallyDampedSpring(kin.lookPos.z, kin.lookVel.z, -52.0, 2.2, dt);
-    applyCameraPoseAndTrauma(dt, 22);
-  }
-
   function triggerBarrelRoll(dir = 1) {
     if (!getStateCaps(state.fsm.current).canRoll) return false;
     const rollDir = dir >= 0 ? 1 : -1;
@@ -487,9 +312,11 @@ export function createCameraRig({
     savePrevState,
     stepThrustAndSpeed,
     stepShipRig,
-    stepCorridorCamera,
-    stepDeathCamera,
-    stepEndedCamera,
+    stepCorridorCamera: cameraDirector.stepCorridorCamera,
+    stepDeathCamera: cameraDirector.stepDeathCamera,
+    stepEndedCamera: cameraDirector.stepEndedCamera,
+    snapCameraToPose: cameraDirector.snapToPose,
+    cameraDirector,
     triggerBarrelRoll,
   };
 }
