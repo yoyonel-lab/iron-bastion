@@ -125,6 +125,12 @@ export const PRESETS = {
   },
 };
 
+export const UI_THEME_PRESETS = Object.freeze({
+  MINIMAL: { hudBgOpacity: 0.4, uiModalOpacity: 0.85, uiBlur: false },
+  GLASS: { hudBgOpacity: 0.85, uiModalOpacity: 0.95, uiBlur: true },
+  SOLID: { hudBgOpacity: 0.95, uiModalOpacity: 0.98, uiBlur: true },
+});
+
 export const defaultSettings = {
   preset: 'HIGH',
   ...PRESETS.HIGH,
@@ -143,6 +149,9 @@ export const defaultSettings = {
   touchLeftHanded: false,
   haptics: true,
   autoFire: true,
+  hudStyle: 'GLASS',
+  ...UI_THEME_PRESETS.GLASS,
+  showFps: true,
   telemetry: true,
 };
 
@@ -171,6 +180,21 @@ function sanitizeGiSettings(settings) {
   return settings;
 }
 
+function sanitizeUiThemeSettings(settings) {
+  const hudOp = Number(settings.hudBgOpacity);
+  settings.hudBgOpacity = Number.isFinite(hudOp) ? Math.max(0, Math.min(1, hudOp)) : defaultSettings.hudBgOpacity;
+  const modOp = Number(settings.uiModalOpacity);
+  settings.uiModalOpacity = Number.isFinite(modOp)
+    ? Math.max(0.45, Math.min(1, modOp))
+    : defaultSettings.uiModalOpacity;
+  settings.uiBlur = settings.uiBlur !== false;
+  settings.showFps = settings.showFps !== false;
+  if (!['MINIMAL', 'GLASS', 'SOLID', 'CUSTOM'].includes(settings.hudStyle)) {
+    settings.hudStyle = defaultSettings.hudStyle;
+  }
+  return settings;
+}
+
 export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
@@ -180,10 +204,16 @@ export function loadSettings(win = globalThis.window) {
       const presetBase = PRESETS[parsed?.preset] || {};
       settings = { ...defaultSettings, ...presetBase, ...parsed };
     } else if (isCoarsePointer(win)) {
-      settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
+      settings = {
+        ...defaultSettings,
+        ...PRESETS.MOBILE,
+        ...UI_THEME_PRESETS.MINIMAL,
+        preset: 'MOBILE',
+        hudStyle: 'MINIMAL',
+      };
     }
   } catch (_) {}
-  return sanitizeGiSettings(settings);
+  return sanitizeUiThemeSettings(sanitizeGiSettings(settings));
 }
 
 /**

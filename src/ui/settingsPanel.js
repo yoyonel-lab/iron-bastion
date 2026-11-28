@@ -1,5 +1,6 @@
 import {
   PRESETS,
+  UI_THEME_PRESETS,
   saveSettings,
   blurActiveControl,
   shouldEnableShadows,
@@ -29,7 +30,43 @@ function syncEngineShadows(settings, renderer, sunLight) {
   if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
 }
 
+const HUD_TRANSLUCENT_SHADOW = '0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72)';
+
+function setControlPair(ctrlId, valId, value, label) {
+  const ctrl = document.getElementById(ctrlId);
+  if (ctrl) ctrl.value = value;
+  const lbl = document.getElementById(valId);
+  if (lbl) lbl.textContent = label;
+}
+
+function syncUiThemeVars(settings) {
+  const rootStyle = document.documentElement?.style;
+  const hudOp = Math.max(0, Math.min(1, Number(settings.hudBgOpacity ?? 0.85)));
+  const modalOp = Math.max(0.45, Math.min(1, Number(settings.uiModalOpacity ?? 0.95)));
+  const blurOn = settings.uiBlur !== false;
+  if (rootStyle?.setProperty) {
+    rootStyle.setProperty('--hud-vitals-alpha', hudOp.toFixed(2));
+    rootStyle.setProperty('--hud-alert-alpha', Math.min(0.98, hudOp * 0.965).toFixed(2));
+    rootStyle.setProperty('--hud-bg-alpha', Math.min(0.96, hudOp * 0.87).toFixed(2));
+    rootStyle.setProperty('--hud-badge-alpha', Math.min(0.92, hudOp * 0.73).toFixed(2));
+    rootStyle.setProperty('--ui-modal-alpha', modalOp.toFixed(2));
+    rootStyle.setProperty('--ui-backdrop-alpha', Math.min(0.92, modalOp * 0.82).toFixed(2));
+    rootStyle.setProperty('--hud-blur', blurOn ? '6px' : '0px');
+    rootStyle.setProperty('--ui-blur', blurOn ? '10px' : '0px');
+    rootStyle.setProperty('--hud-text-shadow', hudOp < 0.65 ? HUD_TRANSLUCENT_SHADOW : 'none');
+  }
+  const styleVal = settings.hudStyle || 'GLASS';
+  const showFps = settings.showFps !== false;
+  document.body?.classList?.toggle('show-fps', showFps);
+  setControlPair('set-hud-style', 'val-hud-style', styleVal, styleVal);
+  setControlPair('set-hud-opacity', 'val-hud-opacity', hudOp, `${Math.round(hudOp * 100)}%`);
+  setControlPair('set-ui-modal-opacity', 'val-ui-modal-opacity', modalOp, `${Math.round(modalOp * 100)}%`);
+  setControlPair('set-ui-blur', 'val-ui-blur', String(blurOn), blurOn ? 'On' : 'Off');
+  setControlPair('set-show-fps', 'val-show-fps', String(showFps), showFps ? 'On' : 'Off');
+}
+
 function syncPrivacyUi(settings) {
+  syncUiThemeVars(settings);
   const elTel = document.getElementById('set-telemetry');
   const elTelVal = document.getElementById('val-telemetry');
   const telOn = settings.telemetry !== false;
@@ -67,6 +104,79 @@ function syncSunUi(settings) {
   if (lbl) lbl.textContent = sunLabels[sunVal] || 'Disc + Flare';
 }
 
+function syncD1Sliders() {
+  for (const wrap of document.querySelectorAll('.d1-slider')) {
+    const input = wrap.querySelector('input[type="range"]');
+    if (!input) continue;
+    const min = Number.parseFloat(input.min);
+    const max = Number.parseFloat(input.max);
+    const val = Number.parseFloat(input.value);
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    wrap.style.setProperty('--slider-pct', `${pct.toFixed(1)}%`);
+  }
+}
+
+function syncD1SegmentedGroups() {
+  for (const grp of document.querySelectorAll('[data-sync-select]')) {
+    const sel = document.getElementById(grp.dataset.syncSelect);
+    const curVal = String(sel.value);
+    for (const btn of grp.querySelectorAll('button[data-val]')) {
+      const on = btn.dataset.val === curVal;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+  }
+}
+
+function syncD1ToggleSwitches(settings) {
+  for (const btn of document.querySelectorAll('[data-sync-bool]')) {
+    const sel = document.getElementById(btn.dataset.syncBool);
+    const on = sel.value === 'true';
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-checked', String(on));
+  }
+  const giTog = document.getElementById('tog-gi-enabled');
+  if (giTog) {
+    const on = (settings.giMode ?? 2) > 0;
+    giTog.classList.toggle('on', on);
+    giTog.setAttribute?.('aria-checked', String(on));
+  }
+}
+
+function dispatchSelectChange(sel) {
+  const ev =
+    typeof sel.matches === 'function' ? new Event('change', { bubbles: true }) : { type: 'change', target: sel };
+  sel.dispatchEvent(ev);
+}
+
+function bindD1InteractiveMirrors(settings, applySettingsToEngine) {
+  for (const grp of document.querySelectorAll('[data-sync-select]')) {
+    const selId = grp.dataset.syncSelect;
+    for (const btn of grp.querySelectorAll('button[data-val]')) {
+      btn.addEventListener('click', () => {
+        const sel = document.getElementById(selId);
+        sel.value = btn.dataset.val;
+        dispatchSelectChange(sel);
+      });
+    }
+  }
+  for (const btn of document.querySelectorAll('[data-sync-bool]')) {
+    btn.addEventListener('click', () => {
+      const sel = document.getElementById(btn.dataset.syncBool);
+      sel.value = sel.value === 'true' ? 'false' : 'true';
+      dispatchSelectChange(sel);
+    });
+  }
+  const giTog = document.getElementById('tog-gi-enabled');
+  if (giTog) {
+    giTog.addEventListener('click', () => {
+      settings.giMode = (settings.giMode ?? 2) > 0 ? 0 : 2;
+      settings.preset = 'CUSTOM';
+      applySettingsToEngine(false);
+    });
+  }
+}
+
 /** Wires F2 Hardware Profiler & F3 Fine-Grained Settings Drawer UI to engine/audio. */
 export function initSettingsAndProfiler({
   settings,
@@ -91,6 +201,7 @@ export function initSettingsAndProfiler({
 }) {
   let profilerOpen = false;
   let settingsOpen = false;
+  let pauseMenu = null;
 
   function toggleProfiler(force) {
     profilerOpen = force !== undefined ? force : !profilerOpen;
@@ -99,6 +210,10 @@ export function initSettingsAndProfiler({
   }
 
   function toggleSettings(force) {
+    if (pauseMenu) {
+      settingsOpen = pauseMenu.toggleSettings(force);
+      return settingsOpen;
+    }
     const prev = settingsOpen;
     settingsOpen = force !== undefined ? force : !settingsOpen;
     const drawer = document.getElementById('settings-drawer');
@@ -110,6 +225,7 @@ export function initSettingsAndProfiler({
     } else {
       blurActiveControl();
     }
+    return settingsOpen;
   }
 
   function syncSettingsUI() {
@@ -197,8 +313,14 @@ export function initSettingsAndProfiler({
     syncPrivacyUi(settings);
 
     document.querySelectorAll('.preset-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.preset === settings.preset);
+      const on = b.dataset.preset === settings.preset;
+      b.classList.toggle('active', on);
+      b.classList.toggle('on', on);
+      b.setAttribute?.('aria-pressed', String(on));
     });
+    syncD1Sliders();
+    syncD1SegmentedGroups();
+    syncD1ToggleSwitches(settings);
   }
 
   function syncReliefDefines(pomEnabled) {
@@ -346,16 +468,47 @@ export function initSettingsAndProfiler({
   bindToggle('set-touch-hand', 'touchLeftHanded');
   bindToggle('set-haptics', 'haptics');
   bindToggle('set-autofire', 'autoFire');
+  const elHudStyle = document.getElementById('set-hud-style');
+  if (elHudStyle) {
+    elHudStyle.addEventListener('change', (e) => {
+      const styleKey = e.target.value;
+      const theme = UI_THEME_PRESETS[styleKey];
+      settings.hudStyle = styleKey;
+      if (theme) Object.assign(settings, theme);
+      applySettingsToEngine(false);
+      blurActiveControl();
+    });
+  }
+  const bindThemeSlider = (id, key) => {
+    document.getElementById(id)?.addEventListener('input', (e) => {
+      settings[key] = parseFloat(e.target.value);
+      settings.hudStyle = 'CUSTOM';
+      applySettingsToEngine(false);
+    });
+  };
+  bindThemeSlider('set-hud-opacity', 'hudBgOpacity');
+  bindThemeSlider('set-ui-modal-opacity', 'uiModalOpacity');
+  document.getElementById('set-ui-blur')?.addEventListener('change', (e) => {
+    settings.uiBlur = e.target.value === 'true';
+    settings.hudStyle = 'CUSTOM';
+    applySettingsToEngine(false);
+    blurActiveControl();
+  });
+  if (document.getElementById('set-show-fps')) bindToggle('set-show-fps', 'showFps');
   if (document.getElementById('set-telemetry')) bindToggle('set-telemetry', 'telemetry');
 
+  bindD1InteractiveMirrors(settings, applySettingsToEngine);
   syncSettingsUI();
 
   const api = {
     toggleProfiler,
     toggleSettings,
     applySettingsToEngine,
+    attachPauseMenu: (menu) => {
+      pauseMenu = menu;
+    },
     isProfilerOpen: () => profilerOpen,
-    isSettingsOpen: () => settingsOpen,
+    isSettingsOpen: () => (pauseMenu ? pauseMenu.isOpen() : settingsOpen),
   };
 
   const bindInspectorBtn = (id, fn, closeSettings = false) => {

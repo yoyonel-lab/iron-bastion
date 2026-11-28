@@ -575,5 +575,8 @@ export function createHudController({
     updateTelemetryHud(nowMs, loopStats);
   }
 
-  return { updateHud };
+  return {
+    updateHud,
+    getRunMetrics: () => overlays.getRunMetrics(),
+  };
 }

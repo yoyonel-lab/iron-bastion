@@ -232,3 +232,180 @@ export function resolveBossPhaseIndex(boss) {
   }
   return 2;
 }
+
+const VICTORY_REPORT_META = Object.freeze({
+  1: Object.freeze({
+    title: 'IRON BASTION SUNK',
+    subtitle: 'Corridor secured — dreadnought destroyed, squadrons scattered.',
+    nextLevel: 2,
+    nextLabel: 'NEXT : SECTOR 02 — RED CANYON',
+  }),
+  2: Object.freeze({
+    title: 'RED CANYON LIBERATED',
+    subtitle: 'Canyon secured — Goliath command cruiser downed over the gorge.',
+    nextLevel: 3,
+    nextLabel: 'NEXT : SECTOR 03 — GUIANA AMAZON',
+  }),
+  3: Object.freeze({
+    title: 'AMAZONIAN CANOPY LIBERATED',
+    subtitle: 'All three sectors cleared — Mecha-Boa apex leviathan neutralized.',
+    nextLevel: null,
+    nextLabel: '',
+  }),
+});
+
+const DEATH_TIPS_BY_CAUSE = Object.freeze({
+  boss_beam:
+    'Sweep laterally out of the boss beam telegraph and double-tap Q/E to barrel-roll clear of thermal glare.',
+  boss_physical:
+    'Keep wide lateral clearance during boss swoops — hold air-brake [C] to open safe firing windows.',
+  boss_bolt: 'Double-tap Q/E to barrel-roll and deflect boss plasma volleys before they overload your G-Diffuser.',
+  enemy: 'Avoid flying head-on into diving interceptors — strafe wide and charge homing locks with RMB hold.',
+});
+
+const TERRAIN_TIPS_BY_SECTOR = Object.freeze({
+  1: 'Bank early around the offshore oil-rig legs and boost out of tight gaps to keep your wings intact.',
+  2: 'Watch the sandstone spires and canyon ridges — hold air-brake [C] before threading narrow arches.',
+  3: 'Stay clear of canopy snags and waterfall rock ledges — roll laterally through tight tree corridors.',
+});
+
+const DEFAULT_TIPS_BY_SECTOR = Object.freeze({
+  1: 'Bank behind the rig legs to break missile lock, then boost out. Your shield recharges when you break line of sight.',
+  2: 'Break canyon turret crossfire with lateral strafes and double-tap Q/E to deflect incoming cannon fire.',
+  3: 'Prioritize flanking interceptors and thread gold G-Rings to restore both shield and airframe integrity.',
+});
+
+/** Formats a score integer into tabular grouped digits (e.g. 18250 -> "018 250"). */
+export function formatSpacedScore(score) {
+  const raw = String(Math.max(0, Math.floor(Number.isFinite(score) ? score : 0))).padStart(6, '0');
+  return raw.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+/** Formats the Screen 06 Pause header mission status chip. */
+export function formatPauseStatusChip({ level = 1, phase = 1, simTime = 0, score = 0 } = {}) {
+  const meta = LEVEL_HUD_META[level] || LEVEL_HUD_META[1];
+  const tag = phase === 2 ? meta.p2Tag : meta.p1Tag;
+  const clock = formatMissionClock(simTime);
+  const scoreStr = String(Math.max(0, Math.floor(Number.isFinite(score) ? score : 0))).padStart(6, '0');
+  return `${tag} · ${clock} · SCORE ${scoreStr}`;
+}
+
+/** Resolves a concrete, death-cause-specific tactical tip for Screen 08 (P5). */
+export function resolveDeathTip(impactType = null, level = 1, phase = 1) {
+  const lvl = level === 2 || level === 3 ? level : 1;
+  if (impactType === 'terrain') {
+    return TERRAIN_TIPS_BY_SECTOR[lvl] || TERRAIN_TIPS_BY_SECTOR[1];
+  }
+  if (impactType && DEATH_TIPS_BY_CAUSE[impactType]) {
+    return DEATH_TIPS_BY_CAUSE[impactType];
+  }
+  if (phase === 2) {
+    return DEATH_TIPS_BY_CAUSE.boss_bolt;
+  }
+  return DEFAULT_TIPS_BY_SECTOR[lvl] || DEFAULT_TIPS_BY_SECTOR[1];
+}
+
+/** Classifies victory mission rank (S/A/B/C) with transparent rating summary. */
+export function classifyMissionRank({ accuracyPct = 0, damageTaken = 0, bombsLost = 0 } = {}) {
+  let letter = 'C';
+  let label = 'PILOT';
+  if (accuracyPct >= 75 && damageTaken <= 50 && bombsLost === 0) {
+    letter = 'S';
+    label = 'STAR ACE';
+  } else if (accuracyPct >= 60 && damageTaken <= 150 && bombsLost <= 1) {
+    letter = 'A';
+    label = 'ACE';
+  } else if (accuracyPct >= 40 && damageTaken <= 300) {
+    letter = 'B';
+    label = 'VETERAN';
+  }
+  return {
+    letter,
+    title: `RANK — ${label}`,
+    ratingLine: `RATING — ACCURACY ${accuracyPct}% · DAMAGE TAKEN ${damageTaken} · BOMBS LOST ${bombsLost}`,
+  };
+}
+
+function buildScoreBreakdown(score, kills, bestCombo, damageTaken, runStats) {
+  const total = Math.max(0, Math.floor(Number.isFinite(score) ? score : 0));
+  const bossPts = Math.min(total, (runStats?.bossesDefeated || 0) * 5000 + (runStats?.gensDestroyed || 0) * 500);
+  const remAfterBoss = total - bossPts;
+  const noHitBonus = damageTaken === 0 && total >= 500 ? Math.min(remAfterBoss, 2000) : 0;
+  const remAfterNoHit = remAfterBoss - noHitBonus;
+  const comboBonus = bestCombo >= 2 ? Math.min(remAfterNoHit, bestCombo * 150) : 0;
+  const baseScore = Math.max(0, remAfterNoHit - comboBonus);
+  const fmt = (n) => String(Math.max(0, Math.floor(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return {
+    baseLabel: `Base score — ${kills} kills · structures`,
+    baseText: fmt(baseScore),
+    comboLabel: `Combo bonus (peak ×${Math.max(1, bestCombo)})`,
+    comboText: `+${fmt(comboBonus)}`,
+    noHitText: `+${fmt(noHitBonus)}`,
+    bossText: `+${fmt(bossPts)}`,
+    totalText: formatSpacedScore(total),
+  };
+}
+
+/** Computes complete Screen 07 (Victory) or Screen 08 (Defeat) mission report data. */
+export function computeMissionReport({
+  victory = false,
+  level = 1,
+  retryLevel = 0,
+  score = 0,
+  runStats = null,
+  runTimeSec = 0,
+  bestCombo = 1,
+  shotsFired = 0,
+  shotsHit = 0,
+  damageTaken = 0,
+  bombsLeft = 0,
+  impactType = null,
+  phase = 1,
+} = {}) {
+  const lvl = level === 2 || level === 3 ? level : 1;
+  const winMeta = VICTORY_REPORT_META[lvl] || VICTORY_REPORT_META[1];
+  const scoreInt = Math.max(0, Math.floor(Number.isFinite(score) ? score : 0));
+  const scoreStr = String(scoreInt).padStart(6, '0');
+  const kills =
+    (runStats?.enemiesKilled || 0) +
+    (runStats?.barbettesDestroyed || 0) +
+    (runStats?.gensDestroyed || 0) +
+    (runStats?.bossesDefeated || 0);
+  let accuracyPct = victory ? 100 : 0;
+  if (shotsFired > 0) {
+    accuracyPct = Math.min(100, Math.round((shotsHit / shotsFired) * 100));
+  } else if ((runStats?.enemiesSpawned || 0) > 0) {
+    accuracyPct = Math.min(100, Math.round(((runStats?.enemiesKilled || 0) / runStats.enemiesSpawned) * 100));
+  }
+  const dmgInt = Math.max(0, Math.round(Number.isFinite(damageTaken) ? damageTaken : 0));
+  const bombsLeftInt = Math.max(0, Math.floor(Number.isFinite(bombsLeft) ? bombsLeft : 0));
+  const bombsLostInt = Math.max(0, runStats?.bombsUsed ?? Math.max(0, 3 - bombsLeftInt));
+  const peakCombo = Math.max(1, Math.floor(Number.isFinite(bestCombo) ? bestCombo : 1));
+  const timeStr = formatMissionClock(runTimeSec);
+  const rank = classifyMissionRank({ accuracyPct, damageTaken: dmgInt, bombsLost: bombsLostInt });
+  const breakdown = buildScoreBreakdown(scoreInt, kills, peakCombo, dmgInt, runStats);
+  const retryNum = retryLevel || lvl;
+
+  return {
+    victory: Boolean(victory),
+    eyebrow: victory ? 'MISSION COMPLETE' : 'ARWING CRITICAL',
+    title: victory ? winMeta.title : 'MISSION FAILED',
+    subtitle: victory ? winMeta.subtitle : `G-Diffuser offline in Sector 0${lvl} · Score: ${scoreStr}`,
+    rank,
+    stats: {
+      timeStr,
+      kills: String(kills),
+      accuracyStr: `${accuracyPct}%`,
+      damageStr: String(dmgInt),
+      bombsLeftStr: String(bombsLeftInt),
+      bombsLost: bombsLostInt,
+      comboStr: `×${peakCombo}`,
+      scoreStr,
+      scoreSpaced: formatSpacedScore(scoreInt),
+    },
+    breakdown,
+    tip: resolveDeathTip(impactType, lvl, phase),
+    nextSector: victory && winMeta.nextLevel ? { level: winMeta.nextLevel, label: winMeta.nextLabel } : null,
+    retrySectorLabel: `RETRY SECTOR 0${retryNum}`,
+  };
+}

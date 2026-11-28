@@ -123,6 +123,8 @@ export function createHudOverlays({
   let lastSimTime = 0;
   let lastShield = 100;
   let comboCount = 0;
+  let bestCombo = 1;
+  let damageTaken = 0;
   let comboTimer = 0;
   let popCursor = 0;
   let sectorKey = '';
@@ -139,6 +141,8 @@ export function createHudOverlays({
     lastSimTime = state.simTime || 0;
     lastShield = state.shield ?? 100;
     comboCount = 0;
+    bestCombo = 1;
+    damageTaken = 0;
     comboTimer = 0;
     sectorVisibleTime = 0;
     quietFlightTime = 0;
@@ -166,6 +170,7 @@ export function createHudOverlays({
     if (score > lastScore) {
       const delta = score - lastScore;
       comboCount = comboTimer > 0 ? Math.min(9, comboCount + 1) : 1;
+      if (comboCount > bestCombo) bestCombo = comboCount;
       comboTimer = COMBO_WINDOW_SEC;
       triggerScorePop(delta);
     } else if (comboTimer > 0) {
@@ -235,8 +240,14 @@ export function createHudOverlays({
   }
 
   function updateHints(state, dt, isBoss, isCoreExposed, isCritical) {
-    if (!elHints) return;
     const sh = state.shield ?? 100;
+    if (sh < lastShield - 0.5) {
+      damageTaken += lastShield - sh;
+    }
+    if (!elHints) {
+      lastShield = sh;
+      return;
+    }
     if (sh < lastShield - 1 || isCritical) quietFlightTime = 0;
     else quietFlightTime += dt;
     lastShield = sh;
@@ -305,5 +316,9 @@ export function createHudOverlays({
     updateOffscreenChevrons(state, arenas, activeBoss, camera, isBossCombat);
   }
 
-  return { update, resetRunTrackers };
+  return {
+    update,
+    resetRunTrackers,
+    getRunMetrics: () => ({ bestCombo, damageTaken: Math.round(damageTaken) }),
+  };
 }
