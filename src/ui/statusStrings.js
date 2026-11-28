@@ -305,24 +305,53 @@ export function resolveDeathTip(impactType = null, level = 1, phase = 1) {
   return DEFAULT_TIPS_BY_SECTOR[lvl] || DEFAULT_TIPS_BY_SECTOR[1];
 }
 
-/** Classifies victory mission rank (S/A/B/C) with transparent rating summary. */
-export function classifyMissionRank({ accuracyPct = 0, damageTaken = 0, bombsLost = 0 } = {}) {
+/** Computes strict enemy kill completion percentage (100% only when every spawned enemy is destroyed). */
+export function computeKillPct(runStats) {
+  const spawned = Math.max(0, Math.floor(runStats?.enemiesSpawned || 0));
+  if (spawned === 0) return 100;
+  const killed = Math.max(0, Math.floor(runStats?.enemiesKilled || 0));
+  if (killed >= spawned) return 100;
+  return Math.min(99, Math.floor((killed / spawned) * 100));
+}
+
+function resolveRankDamageCaps(sectorsCleared) {
+  const s = Math.max(1, Math.floor(Number.isFinite(sectorsCleared) ? sectorsCleared : 1));
+  return {
+    s: s <= 1 ? 50 : 50 + (s - 1) * 45,
+    a: s <= 1 ? 100 : 100 + (s - 1) * 80,
+    b: s <= 1 ? 160 : 160 + (s - 1) * 130,
+  };
+}
+
+/** Classifies victory mission rank (S+/S/A/B/C) across kills, volley accuracy, sector-scaled damage, and bombs. */
+export function classifyMissionRank({
+  killPct = 100,
+  accuracyPct = 0,
+  damageTaken = 0,
+  bombsLost = 0,
+  sectorsCleared = 1,
+} = {}) {
+  const caps = resolveRankDamageCaps(sectorsCleared);
+  const starAceEligible = accuracyPct >= 55 && damageTaken <= caps.s && bombsLost === 0;
   let letter = 'C';
   let label = 'PILOT';
-  if (accuracyPct >= 75 && damageTaken <= 50 && bombsLost === 0) {
+  if (killPct >= 100 && starAceEligible) {
+    letter = 'S+';
+    label = 'STAR LEGEND';
+  } else if (killPct >= 85 && starAceEligible) {
     letter = 'S';
     label = 'STAR ACE';
-  } else if (accuracyPct >= 60 && damageTaken <= 150 && bombsLost <= 1) {
+  } else if (killPct >= 70 && accuracyPct >= 40 && damageTaken <= caps.a && bombsLost <= 1) {
     letter = 'A';
     label = 'ACE';
-  } else if (accuracyPct >= 40 && damageTaken <= 300) {
+  } else if (killPct >= 50 && accuracyPct >= 25 && damageTaken <= caps.b && bombsLost <= 2) {
     letter = 'B';
     label = 'VETERAN';
   }
   return {
     letter,
     title: `RANK — ${label}`,
-    ratingLine: `RATING — ACCURACY ${accuracyPct}% · DAMAGE TAKEN ${damageTaken} · BOMBS LOST ${bombsLost}`,
+    ratingLine: `RATING — KILLS ${killPct}% · ACCURACY ${accuracyPct}% · DAMAGE TAKEN ${damageTaken} · BOMBS LOST ${bombsLost}`,
   };
 }
 
@@ -344,6 +373,15 @@ function buildScoreBreakdown(score, kills, bestCombo, damageTaken, runStats) {
     bossText: `+${fmt(bossPts)}`,
     totalText: formatSpacedScore(total),
   };
+}
+
+function resolveReportAccuracy(runStats, shotsFired, shotsHit, killPct, victory) {
+  const hasSimShots = (runStats?.shotsFired || 0) > 0;
+  const effFired = hasSimShots ? runStats.shotsFired : shotsFired;
+  const effHit = hasSimShots ? runStats.shotsHit || 0 : shotsHit;
+  if (effFired > 0) return Math.min(100, Math.round((effHit / effFired) * 100));
+  if ((runStats?.enemiesSpawned || 0) > 0) return killPct;
+  return victory ? 100 : 0;
 }
 
 /** Computes complete Screen 07 (Victory) or Screen 08 (Defeat) mission report data. */
@@ -371,18 +409,22 @@ export function computeMissionReport({
     (runStats?.barbettesDestroyed || 0) +
     (runStats?.gensDestroyed || 0) +
     (runStats?.bossesDefeated || 0);
-  let accuracyPct = victory ? 100 : 0;
-  if (shotsFired > 0) {
-    accuracyPct = Math.min(100, Math.round((shotsHit / shotsFired) * 100));
-  } else if ((runStats?.enemiesSpawned || 0) > 0) {
-    accuracyPct = Math.min(100, Math.round(((runStats?.enemiesKilled || 0) / runStats.enemiesSpawned) * 100));
-  }
-  const dmgInt = Math.max(0, Math.round(Number.isFinite(damageTaken) ? damageTaken : 0));
+  const killPct = computeKillPct(runStats);
+  const accuracyPct = resolveReportAccuracy(runStats, shotsFired, shotsHit, killPct, victory);
+  const rawDmg = (runStats?.damageTaken || 0) > 0 ? runStats.damageTaken : damageTaken;
+  const dmgInt = Math.max(0, Math.round(Number.isFinite(rawDmg) ? rawDmg : 0));
   const bombsLeftInt = Math.max(0, Math.floor(Number.isFinite(bombsLeft) ? bombsLeft : 0));
   const bombsLostInt = Math.max(0, runStats?.bombsUsed ?? Math.max(0, 3 - bombsLeftInt));
+  const sectorsCleared = Math.max(1, runStats?.bossesDefeated || 1);
   const peakCombo = Math.max(1, Math.floor(Number.isFinite(bestCombo) ? bestCombo : 1));
   const timeStr = formatMissionClock(runTimeSec);
-  const rank = classifyMissionRank({ accuracyPct, damageTaken: dmgInt, bombsLost: bombsLostInt });
+  const rank = classifyMissionRank({
+    killPct,
+    accuracyPct,
+    damageTaken: dmgInt,
+    bombsLost: bombsLostInt,
+    sectorsCleared,
+  });
   const breakdown = buildScoreBreakdown(scoreInt, kills, peakCombo, dmgInt, runStats);
   const retryNum = retryLevel || lvl;
 

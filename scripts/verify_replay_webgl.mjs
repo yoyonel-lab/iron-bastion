@@ -11,7 +11,7 @@
  * Usage: node scripts/verify_replay_webgl.mjs [--only sector1|sector2|sector3|campaign]
  */
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getFreePort, openSession, waitForGame, waitUntil, sleep } from './lib/cdp.mjs';
@@ -59,7 +59,7 @@ function diffParity(expected, actual) {
   return diffs;
 }
 
-async function verifySingleReplay(port, fileName) {
+async function verifySingleReplay(port, fileName, snapDir = null) {
   const data = JSON.parse(readFileSync(path.join(REPLAY_DIR, fileName), 'utf8'));
   const url = `http://127.0.0.1:${port}/index.html?replay=replays/${fileName}&capture=1`;
   const session = await openSession(url, `REPLAY-${data.mode}`, VIEWPORT);
@@ -83,11 +83,34 @@ async function verifySingleReplay(port, fileName) {
 
     const status = await session.evalJS('window.__IRON_BASTION__.getReplayStatus()');
     const drawCalls = await session.evalJS('window.__IRON_BASTION__.getDrawCalls()');
+    const domRank = await session.evalJS(`(() => {
+      const endEl = document.getElementById('end-screen');
+      return {
+        active: Boolean(endEl?.classList?.contains('active')),
+        victory: Boolean(endEl?.classList?.contains('victory')),
+        letter: document.getElementById('end-rank-badge')?.textContent?.trim() || null,
+        title: document.getElementById('end-rank-title')?.textContent?.trim() || null,
+        criteria: document.getElementById('end-rank-criteria')?.textContent?.trim() || null,
+      };
+    })()`);
+    let snapPath = null;
+    if (snapDir) {
+      mkdirSync(snapDir, { recursive: true });
+      const shot = await session.call('Page.captureScreenshot', { format: 'png' });
+      snapPath = path.join(snapDir, `${data.mode}.png`);
+      writeFileSync(snapPath, Buffer.from(shot.data, 'base64'));
+    }
     const diffs = diffParity(data.expected, status.actual);
+    if (data.targetRank && domRank.letter !== data.targetRank) {
+      diffs.push(`domRank: exp=${data.targetRank} got=${domRank.letter} (active=${domRank.active})`);
+    }
     const ok = diffs.length === 0 && session.errors.length === 0 && status.done;
     return {
       file: fileName,
       mode: data.mode,
+      targetRank: data.targetRank || null,
+      domRank,
+      snapPath,
       ok,
       diffs,
       errors: session.errors,
@@ -99,14 +122,34 @@ async function verifySingleReplay(port, fileName) {
   }
 }
 
-async function main() {
-  const onlyIdx = process.argv.indexOf('--only');
-  const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : null;
+function selectReplayFiles(only) {
   let files = readdirSync(REPLAY_DIR)
     .filter((f) => f.endsWith('.replay.json'))
     .sort();
-  if (only) files = files.filter((f) => f === `${only}.replay.json`);
+  if (only) {
+    const wanted = new Set(only.split(',').map((s) => `${s.trim()}.replay.json`));
+    files = files.filter((f) => wanted.has(f));
+  }
   if (files.length === 0) throw new Error('No replay files selected');
+  return files;
+}
+
+function logReplayResult(f, res) {
+  const a = res.actual;
+  const rankInfo = res.targetRank ? ` rank=${res.domRank.letter}/${res.targetRank} (${res.domRank.criteria})` : '';
+  console.log(
+    `${res.ok ? 'PASS' : 'FAIL'} [WebGL2] ${f}:${rankInfo} score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} shield=${a.shield}% deaths=${a.deaths} dc=${res.drawCalls} errs=${res.errors.length}`
+  );
+  if (res.diffs.length > 0) console.error('  PARITY DIFFS:', res.diffs);
+  if (res.errors.length > 0) console.error('  CONSOLE ERRORS:', res.errors);
+}
+
+async function main() {
+  const onlyIdx = process.argv.indexOf('--only');
+  const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : null;
+  const snapIdx = process.argv.indexOf('--snap-dir');
+  const snapDir = snapIdx >= 0 ? process.argv[snapIdx + 1] : null;
+  const files = selectReplayFiles(only);
 
   const port = await getFreePort();
   const srv = startNoCacheServer(port);
@@ -114,13 +157,8 @@ async function main() {
     await waitServerReady(port);
     let allOk = true;
     for (const f of files) {
-      const res = await verifySingleReplay(port, f);
-      const a = res.actual;
-      console.log(
-        `${res.ok ? 'PASS' : 'FAIL'} [WebGL2] ${f}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} shield=${a.shield}% deaths=${a.deaths} dc=${res.drawCalls} errs=${res.errors.length}`
-      );
-      if (res.diffs.length > 0) console.error('  PARITY DIFFS:', res.diffs);
-      if (res.errors.length > 0) console.error('  CONSOLE ERRORS:', res.errors);
+      const res = await verifySingleReplay(port, f, snapDir);
+      logReplayResult(f, res);
       if (!res.ok) allOk = false;
     }
     if (!allOk) process.exitCode = 1;

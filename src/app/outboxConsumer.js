@@ -51,7 +51,11 @@ function updateEndScreenButtons(doc, showRetry, report) {
 }
 
 function populateVictoryReportDom(doc, report) {
-  setElText(doc, 'end-rank-badge', report.rank.letter);
+  const badgeEl = doc.getElementById('end-rank-badge');
+  if (badgeEl) {
+    badgeEl.textContent = report.rank.letter;
+    badgeEl.classList?.toggle('rank-s-plus', report.rank.letter === 'S+');
+  }
   setElText(doc, 'end-rank-title', report.rank.title);
   setElText(doc, 'end-rank-criteria', report.rank.ratingLine);
   setElText(doc, 'end-stat-time', report.stats.timeStr);
@@ -263,7 +267,7 @@ export function createOutboxConsumer({
   };
 
   function trackCombatTelemetry(slot) {
-    if (slot.type === SIM_EVENT.AUDIO_LASER) tracker.shotsFired += Math.max(1, slot.a | 0);
+    if (slot.type === SIM_EVENT.AUDIO_LASER) tracker.shotsFired += 1;
     else if (slot.type === SIM_EVENT.AUDIO_HOMING) tracker.shotsFired += 1;
     else if (slot.type === SIM_EVENT.AUDIO_HIT) tracker.shotsHit += 1;
   }

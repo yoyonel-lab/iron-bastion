@@ -2026,6 +2026,12 @@ body.touch-mode .pause-backdrop {
   clip-path: polygon(50% 0, 100% 28%, 78% 100%, 22% 100%, 0 28%);
   box-shadow: 0 0 24px rgba(255, 176, 32, 0.5);
 }
+.rank.rank-s-plus {
+  font-size: 24px;
+  letter-spacing: -0.04em;
+  background-image: linear-gradient(135deg, #fff5c8 0%, #ffd25a 48%, #57e6ff 100%);
+  box-shadow: 0 0 28px rgba(87, 230, 255, 0.55);
+}
 .rank-meta {
   text-align: left;
   min-width: 0;

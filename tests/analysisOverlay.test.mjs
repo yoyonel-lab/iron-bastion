@@ -354,8 +354,18 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
   assert.ok(els.get('an-target-pill').textContent.includes('RING: G-Ring'));
 });
 
-test('Generated sidecar traces exist for all 4 replays and contain Sector 1 Boss b3 vantage + guardCore', () => {
-  for (const mode of ['sector1', 'sector2', 'sector3', 'campaign']) {
+test('Generated sidecar traces exist for all 100% and Rank S+/S/A/B/C replays and contain Sector 1 Boss b3 vantage + guardCore', () => {
+  for (const mode of [
+    'sector1',
+    'sector2',
+    'sector3',
+    'campaign',
+    'campaign_rank_s_plus',
+    'campaign_rank_s',
+    'campaign_rank_a',
+    'campaign_rank_b',
+    'campaign_rank_c',
+  ]) {
     const file = `replays/${mode}.trace.json`;
     assert.ok(fs.existsSync(file), `Missing sidecar trace: ${file}`);
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));

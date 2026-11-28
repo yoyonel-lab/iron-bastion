@@ -16,6 +16,9 @@ export function createRunStats() {
     bombsUsed: 0,
     deaths: 0,
     minShield: 100,
+    shotsFired: 0,
+    shotsHit: 0,
+    damageTaken: 0,
   };
 }
 
@@ -32,6 +35,9 @@ export function resetRunStats(stats) {
   stats.bombsUsed = 0;
   stats.deaths = 0;
   stats.minShield = 100;
+  stats.shotsFired = 0;
+  stats.shotsHit = 0;
+  stats.damageTaken = 0;
 }
 
 /** Mutable mission state and kinematics snapshots (prev/curr for high-Hz alpha lerp). */
