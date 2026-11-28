@@ -23,6 +23,7 @@ import {
 import { createComms } from '../src/ui/comms.js';
 import { createHudOverlays } from '../src/ui/hudOverlays.js';
 import { createHudController } from '../src/ui/hud.js';
+import { writeTextInPlace, setCachedText, setCachedStyle, setCachedClass } from '../src/ui/domFast.js';
 
 test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hints, and boss phases', () => {
   assert.equal(formatMissionClock(0), '00:00');
@@ -625,4 +626,121 @@ test('D4 critical state (shield <= 30% or airframe <= 40%) and Screen 05 sector 
   assert.equal(document.getElementById('crit-banner').classList.contains('is-hidden'), true);
   assert.equal(document.getElementById('sector-countdown').textContent, 'HUD RESUMES IN 1.3 S');
   assert.equal(document.getElementById('sector-score-val').textContent, '006400');
+});
+
+test('domFast updates single Text nodes in-place and eliminates redundant steady-state HUD DOM writes', () => {
+  const txtNode = { nodeType: 3, nodeValue: '000000' };
+  let fallbackWrites = 0;
+  const liveEl = {
+    firstChild: txtNode,
+    childNodes: [txtNode],
+    set textContent(_v) {
+      fallbackWrites++;
+    },
+  };
+  writeTextInPlace(liveEl, '000500');
+  assert.equal(txtNode.nodeValue, '000500');
+  assert.equal(fallbackWrites, 0);
+  writeTextInPlace(liveEl, '000500');
+  assert.equal(fallbackWrites, 0);
+  writeTextInPlace(null, 'noop');
+
+  const cache = Object.create(null);
+  const mockEl = {
+    textContent: '',
+    style: {},
+    toggles: 0,
+    classList: {
+      toggle() {
+        mockEl.toggles++;
+      },
+    },
+  };
+  setCachedText(cache, mockEl, 't', 'ABC');
+  setCachedText(cache, mockEl, 't', 'ABC');
+  assert.equal(mockEl.textContent, 'ABC');
+  setCachedStyle(cache, mockEl, 'transform', 's', 'scaleX(1.000)');
+  setCachedStyle(cache, mockEl, 'transform', 's', 'scaleX(1.000)');
+  assert.equal(mockEl.style.transform, 'scaleX(1.000)');
+  setCachedClass(cache, mockEl, 'c', 'active', true);
+  setCachedClass(cache, mockEl, 'c', 'active', true);
+  setCachedClass(cache, mockEl, 'c', 'active', false);
+  assert.equal(mockEl.toggles, 2);
+
+  // Steady-state HUD boss + combo frames perform zero redundant textContent/barricade DOM mutations
+  const { makeEl } = createDomMock();
+  document.getElementById('bomb-pips').children = [makeEl('s'), makeEl('s'), makeEl('s')];
+  const barPips = document.getElementById('boss-barricade-pips');
+  barPips.children = [makeEl('s'), makeEl('s'), makeEl('s'), makeEl('s')];
+  const comboEl = document.getElementById('score-combo');
+  let comboWrites = 0;
+  let comboVal = '';
+  Object.defineProperty(comboEl, 'textContent', {
+    get: () => comboVal,
+    set: (v) => {
+      comboWrites++;
+      comboVal = v;
+    },
+  });
+  let pipStyleWrites = 0;
+  Object.defineProperty(barPips.children[0].style, 'display', {
+    get: () => '',
+    set: () => {
+      pipStyleWrites++;
+    },
+  });
+
+  const mat = new THREE.MeshBasicMaterial();
+  const boss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const state = {
+    level: 1,
+    phaseTimer: 10,
+    phase1Duration: 50,
+    simTime: 10,
+    shield: 85,
+    boost: 100,
+    weaponTier: 2,
+    bombs: 2,
+    score: 100,
+    phaseInvulnTimer: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.BOSS_COMBAT);
+  const hud = createHudController({
+    state,
+    boss,
+    arenas: { allEnemySlots: [] },
+    camera: new THREE.PerspectiveCamera(),
+    renderer: { info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } } },
+    postfx: { getInternalSize: () => ({ width: 1600, height: 900 }), gpuTimesMs: {} },
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    applySettingsToEngine() {},
+    isProfilerOpen: () => false,
+  });
+  const hist = new Float64Array(120);
+  hist[0] = 16.6;
+  const stats = { frameHistoryMs: hist, frameCount: 1, lastSimCpuMs: 0.2, lastPrepCpuMs: 0.1, lastSubCpuMs: 0.5 };
+  // Build x2 combo, then run 30 steady-state boss frames
+  hud.updateHud(1000, stats);
+  state.score = 200;
+  state.simTime = 10.1;
+  hud.updateHud(1016, stats);
+  state.score = 300;
+  state.simTime = 10.2;
+  hud.updateHud(1032, stats);
+  const writesAfterInit = comboWrites;
+  const pipsAfterInit = pipStyleWrites;
+  for (let i = 0; i < 30; i++) {
+    state.simTime += 0.016;
+    hud.updateHud(1050 + i * 16, stats);
+  }
+  assert.equal(comboWrites, writesAfterInit);
+  assert.equal(pipStyleWrites, pipsAfterInit);
 });

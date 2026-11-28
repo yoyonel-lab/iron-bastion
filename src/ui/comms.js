@@ -1,4 +1,5 @@
 import { parseCommsSpeaker, sanitizeCommsText } from './statusStrings.js';
+import { writeTextInPlace } from './domFast.js';
 
 /**
  * Squadron / Boss Radio Comms widget (Screens 02 & 04):
@@ -31,11 +32,10 @@ export function createComms(sound) {
     const isUrgent = commsState.baseCrit || commsState.criticalMode;
     commsBox?.classList?.toggle('crit', isUrgent);
     if (commsTag) {
-      commsTag.textContent = commsState.baseCrit
-        ? commsState.baseTag
-        : commsState.criticalMode
-          ? 'URGENT'
-          : commsState.baseTag;
+      writeTextInPlace(
+        commsTag,
+        commsState.baseCrit ? commsState.baseTag : commsState.criticalMode ? 'URGENT' : commsState.baseTag
+      );
     }
   }
 
@@ -79,10 +79,10 @@ export function createComms(sound) {
     commsState.baseCrit = parsed.tone === 'crit';
     if (parsed.tag === 'URGENT') commsState.urgentLockTimer = Math.min(duration, 3.0);
 
-    if (commsAvatar) commsAvatar.textContent = parsed.initial;
-    if (commsSpeaker) commsSpeaker.textContent = parsed.name;
+    if (commsAvatar) writeTextInPlace(commsAvatar, parsed.initial);
+    if (commsSpeaker) writeTextInPlace(commsSpeaker, parsed.name);
     if (commsText) {
-      commsText.textContent = '';
+      writeTextInPlace(commsText, '');
       commsText.classList?.add('is-typing');
     }
     if (commsBox) {
@@ -104,7 +104,7 @@ export function createComms(sound) {
       if (commsState.charTimer >= 0.026) {
         commsState.charTimer = 0;
         commsState.shownChars = Math.min(commsState.fullText.length, commsState.shownChars + 2);
-        if (commsText) commsText.textContent = commsState.fullText.slice(0, commsState.shownChars);
+        if (commsText) writeTextInPlace(commsText, commsState.fullText.slice(0, commsState.shownChars));
         if (commsState.shownChars % 4 === 0) sound?.playVoiceBleep?.(commsState.pitch);
         if (commsState.shownChars >= commsState.fullText.length) {
           commsText?.classList?.remove('is-typing');

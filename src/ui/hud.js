@@ -12,6 +12,7 @@ import {
   resolveBossPhaseIndex,
 } from './statusStrings.js';
 import { createHudOverlays } from './hudOverlays.js';
+import { setCachedText, setCachedStyle, setCachedClass } from './domFast.js';
 
 const _lockPos = new THREE.Vector3();
 const AIRFRAME_PART_IDS = [
@@ -156,17 +157,15 @@ export function createHudController({
   const overlays = createHudOverlays({ isGamepadActive, onCriticalAlert, onCriticalChange });
 
   function setText(el, key, val) {
-    if (el && domCache[key] !== val) {
-      domCache[key] = val;
-      el.textContent = val;
-    }
+    setCachedText(domCache, el, key, val);
   }
 
   function setStyle(el, prop, key, val) {
-    if (el && domCache[key] !== val) {
-      domCache[key] = val;
-      el.style[prop] = val;
-    }
+    setCachedStyle(domCache, el, prop, key, val);
+  }
+
+  function setClass(el, key, cls, on) {
+    setCachedClass(domCache, el, key, cls, on);
   }
 
   function setBarScale(el, key, ratio) {
@@ -254,13 +253,11 @@ export function createHudController({
     setText(elShieldPct, 'shPct', `${sh}%`);
     swapClass(elShieldPct, 'shValSev', sh <= 30 ? 'is-crit' : sh < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
     setBarScale(elShieldBar, 'shW', sh / 100);
-    if (elShieldBar) {
-      elShieldBar.classList.toggle('fuel', st.level === 'warn');
-      elShieldBar.classList.toggle('low', st.level === 'crit');
-      elShieldBar.classList.toggle('is-pulsing', st.level === 'crit');
-    }
+    setClass(elShieldBar, 'shBarFuel', 'fuel', st.level === 'warn');
+    setClass(elShieldBar, 'shBarLow', 'low', st.level === 'crit');
+    setClass(elShieldBar, 'shBarPulse', 'is-pulsing', st.level === 'crit');
     if (elShieldStatus) {
-      elShieldStatus.classList.toggle('is-hidden', !st.visible);
+      setClass(elShieldStatus, 'shStHide', 'is-hidden', !st.visible);
       if (st.visible) {
         swapClass(elShieldStatus, 'shChip', st.level, SHIELD_CHIP_CLASSES);
         setText(elShieldStatusTxt, 'shChipTxt', st.label);
@@ -282,24 +279,23 @@ export function createHudController({
     const { parts, perf } = ds;
     updateAirframeParts(parts);
     const pct = perf.integrityPct;
+    const hideSchematic = perf.detachedCount === 0 && pct >= 100;
     setText(elAirframePct, 'afPct', `${pct}%`);
     swapClass(elAirframePct, 'afValSev', pct <= 40 ? 'is-crit' : pct < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
     setBarScale(elAirframeBar, 'afW', pct / 100);
-    if (elAirframeBar) {
-      elAirframeBar.classList.toggle('hp', pct >= 70);
-      elAirframeBar.classList.toggle('fuel', pct > 40 && pct < 70);
-      elAirframeBar.classList.toggle('low', pct <= 40);
-      elAirframeBar.classList.toggle('is-pulsing', pct <= 40 && !shieldPulsing);
-    }
-    elAirframeHud?.classList.toggle('is-hidden', perf.detachedCount === 0 && pct >= 100);
+    setClass(elAirframeBar, 'afBarHp', 'hp', pct >= 70);
+    setClass(elAirframeBar, 'afBarFuel', 'fuel', pct > 40 && pct < 70);
+    setClass(elAirframeBar, 'afBarLow', 'low', pct <= 40);
+    setClass(elAirframeBar, 'afBarPulse', 'is-pulsing', pct <= 40 && !shieldPulsing);
+    setClass(elAirframeHud, 'afHudHide', 'is-hidden', hideSchematic);
     if (elAirframeStatus) {
       const st = formatAirframeStatus(perf, parts);
       setText(elAirframeStatus, 'afSt', st.text);
       swapClass(elAirframeStatus, 'afSev', st.sev, AF_STATUS_CLASSES);
-      elAirframeStatus.classList.toggle('is-hidden', st.nominal);
+      setClass(elAirframeStatus, 'afStHide', 'is-hidden', st.nominal);
     }
     const driftLabel = formatDriftChip(perf.driftX);
-    elDriftChip?.classList.toggle('is-hidden', !driftLabel);
+    setClass(elDriftChip, 'driftHide', 'is-hidden', !driftLabel);
     if (driftLabel) setText(elDriftChip, 'driftTxt', driftLabel);
   }
 
@@ -347,18 +343,20 @@ export function createHudController({
   }
 
   function updateBossPhaseChips(meta, phaseIdx) {
+    const key = `${state.level}:${phaseIdx}`;
+    if (domCache.bossPhaseKey === key) return;
+    domCache.bossPhaseKey = key;
     for (let i = 0; i < elBossPhaseChips.length; i++) {
       const chip = elBossPhaseChips[i];
       if (!chip) continue;
       setText(chip, `bpTxt_${i}`, meta.phases[i] || `P${i + 1}`);
       const pNum = i + 1;
-      chip.classList.toggle('on', pNum === phaseIdx);
-      chip.classList.toggle('done', pNum < phaseIdx);
+      setClass(chip, `bpOn_${i}`, 'on', pNum === phaseIdx);
+      setClass(chip, `bpDone_${i}`, 'done', pNum < phaseIdx);
     }
   }
 
-  function updateCorridorBossHud(meta, isCritical) {
-    const rem = Math.max(0, Math.ceil(state.phase1Duration - state.phaseTimer));
+  function updateCorridorBossHud(meta, isCritical, clockStr) {
     const plateauTag = state.level === 3 && state.plateauY > 1 ? `${meta.p1Tag} // PLATEAU` : meta.p1Tag;
     const approaching = state.fsm.current === GAME_STATE.BOSS_APPROACH;
     const objTxt = isCritical
@@ -373,12 +371,17 @@ export function createHudController({
         : meta.objectiveP1;
     setText(elPhaseTag, 'phaseTag', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
     setText(elSectorObj, 'sectObj', objTxt);
-    setText(elBossLabel, 'bossLbl', approaching ? `INCOMING ${meta.bossName}` : `APPROACHING ${meta.bossName}`);
-    setText(elBossPct, 'bossPct', approaching ? 'ALERT' : `00:${String(rem).padStart(2, '0')}`);
-    setBarScale(elBossBar, 'bossW', approaching ? 1 : state.phaseTimer / state.phase1Duration);
-    elBossPanel?.classList.toggle('is-hidden', !approaching);
-    elBossCoreChip?.classList.add('is-hidden');
-    if (approaching) updateBossPhaseChips(meta, 1);
+    const progressPct = Math.round((state.phaseTimer / state.phase1Duration) * 100) / 100;
+    setBarScale(elBossBar, 'bossW', approaching ? 1 : progressPct);
+    setClass(elBossPanel, 'bossHide', 'is-hidden', !approaching);
+    setClass(elBossCoreChip, 'bossCoreHide', 'is-hidden', true);
+    if (approaching) {
+      setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
+      setText(elBossClock, 'bossClk', clockStr);
+      setText(elBossLabel, 'bossLbl', `INCOMING ${meta.bossName}`);
+      setText(elBossPct, 'bossPct', 'ALERT');
+      updateBossPhaseChips(meta, 1);
+    }
     return {
       sectorTagKey: `${state.level}:${plateauTag}:${approaching ? 1 : 0}`,
       isBossUi: approaching,
@@ -396,24 +399,29 @@ export function createHudController({
 
   function updateBossHud(clockStr, shieldPulsing, isCritical) {
     const meta = LEVEL_HUD_META[state.level] || LEVEL_HUD_META[1];
+    if (state.fsm.activePhase === 1) return updateCorridorBossHud(meta, isCritical, clockStr);
+
     setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
     setText(elBossClock, 'bossClk', clockStr);
-    if (state.fsm.activePhase === 1) return updateCorridorBossHud(meta, isCritical);
-
     setText(elPhaseTag, 'phaseTag', meta.p2Tag);
-    elBossPanel?.classList.remove('is-hidden');
+    setClass(elBossPanel, 'bossHide', 'is-hidden', false);
     const activeBoss = resolveActiveBoss();
     const genInfo = sumAliveGenHp(activeBoss.shieldGens);
     updateBossPhaseChips(meta, resolveBossPhaseIndex(activeBoss));
     const isCoreExposed = activeBoss.subPhase === 'B';
     const barricadeAlive = isCoreExposed || activeBoss.subPhase === 'SINKING' ? 0 : genInfo.aliveCount;
-    syncPipStrip(elBossBarricadePips, barricadeAlive, Math.min(4, Math.max(3, genInfo.total)));
+    const barricadeTotal = Math.min(4, Math.max(3, genInfo.total));
+    const barricadeKey = `${barricadeAlive}:${barricadeTotal}`;
+    if (domCache.bossBarricadeKey !== barricadeKey) {
+      domCache.bossBarricadeKey = barricadeKey;
+      syncPipStrip(elBossBarricadePips, barricadeAlive, barricadeTotal);
+    }
     const unifiedPct = computeBossUnifiedPct(activeBoss, genInfo.pct);
     setText(elBossLabel, 'bossLbl', meta.bossFullTitle);
     setText(elBossPct, 'bossPct', `${Math.ceil(unifiedPct)}%`);
     setBarScale(elBossBar, 'bossW', unifiedPct / 100);
-    elBossCoreChip?.classList.toggle('is-hidden', !isCoreExposed);
-    elBossCoreChip?.classList.toggle('is-pulsing', isCoreExposed && !shieldPulsing);
+    setClass(elBossCoreChip, 'bossCoreHide', 'is-hidden', !isCoreExposed);
+    setClass(elBossCoreChip, 'bossCorePulse', 'is-pulsing', isCoreExposed && !shieldPulsing);
     return {
       sectorTagKey: meta.p2Tag,
       isBossUi: true,
@@ -513,11 +521,14 @@ export function createHudController({
     const p99Ms = slice[Math.max(0, n - 1 - Math.floor(n * 0.02))] || avgDt;
     const fps = Math.round(1000 / Math.max(0.5, avgDt));
     const low1 = Math.round(1000 / Math.max(0.5, p99Ms));
-    if (elTelFps) elTelFps.textContent = `${fps} FPS`;
-    if (elTelMs) elTelMs.textContent = `${avgDt.toFixed(1)} ms`;
-    if (elTelLow) elTelLow.textContent = `1% ${low1}`;
+    const profOpen = isProfilerOpen();
+    if (settings.showFps !== false || profOpen) {
+      setText(elTelFps, 'telFps', `${fps} FPS`);
+      setText(elTelMs, 'telMs', `${avgDt.toFixed(1)} ms`);
+      setText(elTelLow, 'telLow', `1% ${low1}`);
+    }
 
-    if (isProfilerOpen()) updateProfilerDom(nowMs, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs);
+    if (profOpen) updateProfilerDom(nowMs, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs);
 
     const caps = getStateCaps(state.fsm.current);
     if (caps.started && !caps.simFrozen) {
@@ -544,13 +555,13 @@ export function createHudController({
     const clockStr = formatMissionClock(state.simTime);
     const scoreStr = String(state.score).padStart(6, '0');
     setText(elScoreVal, 'score', scoreStr);
-    setText(elSectorScoreVal, 'sectScore', scoreStr);
     setText(elMissionClock, 'mClock', clockStr);
 
     const fsmCur = state.fsm.current;
     const caps = getStateCaps(fsmCur);
     const inTransition = fsmCur === GAME_STATE.STAGE_WARP;
     if (inTransition) {
+      setText(elSectorScoreVal, 'sectScore', scoreStr);
       const remSec = Math.max(0, (state.transition?.dur || 1.8) - (state.transition?.t || 0));
       setText(elSectorCountdown, 'sectCd', formatTransitionCountdown(remSec));
     }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { resolveFlightHints, isCriticalVitals, formatCriticalBannerText } from './statusStrings.js';
+import { writeTextInPlace, setCachedText, setCachedClass } from './domFast.js';
 
 const _projPos = new THREE.Vector3();
 const SECTOR_FADE_SEC = 6.0;
@@ -108,6 +109,9 @@ export function createHudOverlays({
 
   const popPool = elPopLayer?.children ? [...elPopLayer.children] : [];
   const chevPool = elOffscreenLayer?.children ? [...elOffscreenLayer.children] : [];
+  const domCache = Object.create(null);
+  const chevTfCache = new Array(chevPool.length).fill('');
+  const chevActiveCache = new Array(chevPool.length).fill(false);
 
   let isAzerty = Boolean(nav?.language?.toLowerCase?.().startsWith('fr'));
   if (typeof nav?.keyboard?.getLayoutMap === 'function') {
@@ -134,7 +138,6 @@ export function createHudOverlays({
   let prevChevActive = 0;
   let wasCritical = false;
   let critCommsCooldown = 0;
-  let lastCritBannerText = '';
 
   function resetRunTrackers(state) {
     lastScore = state.score || 0;
@@ -148,19 +151,18 @@ export function createHudOverlays({
     quietFlightTime = 0;
     wasCritical = false;
     critCommsCooldown = 0;
-    lastCritBannerText = '';
-    elScoreCombo?.classList?.add('is-hidden');
-    elCritVignette?.classList?.remove('active');
-    elDamageArc?.classList?.remove('active');
-    elCritBanner?.classList?.add('is-hidden');
-    elSectorChip?.classList?.remove('is-crit');
+    setCachedClass(domCache, elScoreCombo, 'comboHide', 'is-hidden', true);
+    setCachedClass(domCache, elCritVignette, 'critVig', 'active', false);
+    setCachedClass(domCache, elDamageArc, 'dmgArc', 'active', false);
+    setCachedClass(domCache, elCritBanner, 'critBanHide', 'is-hidden', true);
+    setCachedClass(domCache, elSectorChip, 'sectCrit', 'is-crit', false);
   }
 
   function triggerScorePop(delta) {
     if (popPool.length === 0) return;
     const node = popPool[popCursor % popPool.length];
     popCursor++;
-    node.textContent = `+${delta}`;
+    writeTextInPlace(node, `+${delta}`);
     node.classList?.remove('is-pop');
     node.classList?.add('is-pop');
   }
@@ -180,21 +182,21 @@ export function createHudOverlays({
     lastScore = score;
     if (!elScoreCombo) return;
     const showCombo = comboCount >= 2;
-    elScoreCombo.classList?.toggle('is-hidden', !showCombo);
+    setCachedClass(domCache, elScoreCombo, 'comboHide', 'is-hidden', !showCombo);
     if (showCombo) {
-      elScoreCombo.textContent = `\u00d7${comboCount} COMBO`;
-      elScoreCombo.classList?.toggle('is-hot', comboCount >= 4);
+      setCachedText(domCache, elScoreCombo, 'comboTxt', `\u00d7${comboCount} COMBO`);
+      setCachedClass(domCache, elScoreCombo, 'comboHot', 'is-hot', comboCount >= 4);
     }
   }
 
   function updateSectorFade(nextKey, dt, isBossUi, isCritical) {
     if (!elSectorChip) return;
-    elSectorChip.classList?.toggle('is-hidden', Boolean(isBossUi));
-    elSectorChip.classList?.toggle('is-crit', Boolean(isCritical && !isBossUi));
+    setCachedClass(domCache, elSectorChip, 'sectHide', 'is-hidden', Boolean(isBossUi));
+    setCachedClass(domCache, elSectorChip, 'sectCrit', 'is-crit', Boolean(isCritical && !isBossUi));
     if (isBossUi) return;
     if (isCritical) {
       sectorVisibleTime = 0;
-      elSectorChip.classList?.remove('is-faded');
+      setCachedClass(domCache, elSectorChip, 'sectFade', 'is-faded', false);
       return;
     }
     if (nextKey !== sectorKey) {
@@ -203,19 +205,15 @@ export function createHudOverlays({
     } else {
       sectorVisibleTime += dt;
     }
-    elSectorChip.classList?.toggle('is-faded', sectorVisibleTime >= SECTOR_FADE_SEC);
+    setCachedClass(domCache, elSectorChip, 'sectFade', 'is-faded', sectorVisibleTime >= SECTOR_FADE_SEC);
   }
 
   function syncCriticalBanner(isCritical, isBossUi, sh, af) {
     if (!elCritBanner) return;
-    elCritBanner.classList?.toggle('is-hidden', !isCritical);
-    elCritBanner.classList?.toggle('in-boss', Boolean(isBossUi));
+    setCachedClass(domCache, elCritBanner, 'critBanHide', 'is-hidden', !isCritical);
+    setCachedClass(domCache, elCritBanner, 'critBanBoss', 'in-boss', Boolean(isBossUi));
     if (!isCritical || !elCritBannerText) return;
-    const txt = formatCriticalBannerText(sh, af);
-    if (txt !== lastCritBannerText) {
-      lastCritBannerText = txt;
-      elCritBannerText.textContent = txt;
-    }
+    setCachedText(domCache, elCritBannerText, 'critBanTxt', formatCriticalBannerText(sh, af));
   }
 
   function updateCriticalOverlays(state, dt, isCritical, isBossUi) {
@@ -223,10 +221,10 @@ export function createHudOverlays({
     const af = state.shipDamage?.perf?.integrityPct ?? 100;
     if (critCommsCooldown > 0) critCommsCooldown = Math.max(0, critCommsCooldown - dt);
 
-    elCritVignette?.classList?.toggle('active', isCritical);
+    setCachedClass(domCache, elCritVignette, 'critVig', 'active', isCritical);
     if (elDamageArc) {
-      elDamageArc.classList?.toggle('active', isCritical || (state.damageFlashTimer || 0) > 0);
-      elDamageArc.classList?.toggle('is-right', (state.shipDamage?.perf?.driftX || 0) > 0.5);
+      setCachedClass(domCache, elDamageArc, 'dmgArc', 'active', isCritical || (state.damageFlashTimer || 0) > 0);
+      setCachedClass(domCache, elDamageArc, 'dmgArcR', 'is-right', (state.shipDamage?.perf?.driftX || 0) > 0.5);
     }
     syncCriticalBanner(isCritical, isBossUi, sh, af);
     if (isCritical !== wasCritical) {
@@ -259,9 +257,9 @@ export function createHudOverlays({
       quietFlightTime = 0;
       const items = resolveFlightHints({ isBoss, isCoreExposed, isCritical, isGamepad: pad, isAzerty });
       renderHintChildren(doc, elHints, items);
-      elHints.classList?.toggle('is-crit', isCritical);
+      setCachedClass(domCache, elHints, 'hintCrit', 'is-crit', isCritical);
     }
-    elHints.classList?.toggle('is-faded', !isCritical && quietFlightTime >= HINT_FADE_SEC);
+    setCachedClass(domCache, elHints, 'hintFade', 'is-faded', !isCritical && quietFlightTime >= HINT_FADE_SEC);
   }
 
   function updateOffscreenChevrons(state, arenas, activeBoss, camera, isBossCombat) {
@@ -276,12 +274,26 @@ export function createHudOverlays({
       else _tmpWorld.copy(obj.position);
       const edge = projectToEdge(_tmpWorld, camera, w, h);
       if (!edge) continue;
-      const node = chevPool[used++];
-      node.style.transform = `translate3d(${edge.x}px, ${edge.y}px, 0) translate(-50%, -50%) rotate(${edge.angle.toFixed(2)}rad)`;
-      node.classList?.add('active');
+      const idx = used++;
+      const node = chevPool[idx];
+      const qx = Math.round(edge.x * 0.5) * 2;
+      const qy = Math.round(edge.y * 0.5) * 2;
+      const qa = (Math.round(edge.angle * 20) / 20).toFixed(2);
+      const tf = `translate3d(${qx}px, ${qy}px, 0) rotate(${qa}rad)`;
+      if (chevTfCache[idx] !== tf) {
+        chevTfCache[idx] = tf;
+        node.style.transform = tf;
+      }
+      if (!chevActiveCache[idx]) {
+        chevActiveCache[idx] = true;
+        node.classList?.add('active');
+      }
     }
     for (let i = used; i < prevChevActive; i++) {
-      chevPool[i].classList?.remove('active');
+      if (chevActiveCache[i]) {
+        chevActiveCache[i] = false;
+        chevPool[i].classList?.remove('active');
+      }
     }
     prevChevActive = used;
   }

@@ -72,6 +72,7 @@ canvas {
   background: var(--hud-vitals-bg);
   box-shadow: inset 0 0 0 1px var(--line);
   text-shadow: var(--hud-text-shadow);
+  contain: layout style;
 }
 
 .vitals-row {
@@ -237,6 +238,7 @@ body:not(.analysis-open) #analysis-overlay {
   gap: 5px;
   opacity: 1;
   transition: opacity 0.45s ease;
+  contain: layout style;
 }
 .sector-chip.is-faded {
   opacity: 0;
@@ -304,6 +306,7 @@ body:not(.analysis-open) #analysis-overlay {
   text-shadow: var(--hud-text-shadow);
   white-space: nowrap;
   max-width: calc(100vw - 32px);
+  contain: layout style;
 }
 #crit-banner.warn-banner::before,
 #crit-banner.warn-banner::after {
@@ -344,6 +347,7 @@ body:not(.analysis-open) #analysis-overlay {
   background: var(--hud-vitals-bg);
   box-shadow: inset 0 0 0 1px var(--line);
   text-shadow: var(--hud-text-shadow);
+  contain: layout style;
 }
 .boss-head {
   display: flex;
@@ -516,6 +520,7 @@ body:not(.analysis-open) #analysis-overlay {
   gap: 8px;
   background: var(--hud-badge-bg);
   text-shadow: var(--hud-text-shadow);
+  contain: layout style;
 }
 body.show-fps #telemetry-badge,
 body.profiler-open #telemetry-badge,
@@ -540,6 +545,7 @@ body.photo-mode #telemetry-badge {
   background: var(--hud-bg);
   box-shadow: inset 0 0 0 1px var(--line);
   text-shadow: var(--hud-text-shadow);
+  contain: layout style;
 }
 .score-head {
   display: flex;
@@ -582,6 +588,7 @@ body.photo-mode #telemetry-badge {
   width: 100%;
   height: 0;
   pointer-events: none;
+  contain: layout style;
 }
 .combo-pop {
   position: absolute;
@@ -625,6 +632,7 @@ body.photo-mode #telemetry-badge {
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+  contain: strict;
 }
 .offscreen-chevron {
   position: absolute;
@@ -632,6 +640,7 @@ body.photo-mode #telemetry-badge {
   left: 0;
   width: 0;
   height: 0;
+  margin: -9px 0 0 -7px;
   border-top: 9px solid transparent;
   border-bottom: 9px solid transparent;
   border-left: 14px solid var(--hostile);
@@ -684,6 +693,7 @@ body.photo-mode #telemetry-badge {
   opacity: 0;
   will-change: transform, opacity;
   transform: translate3d(-200px, -200px, 0);
+  contain: layout style;
 }
 #lock-hud.active {
   opacity: 1;
@@ -753,6 +763,7 @@ body.photo-mode #telemetry-badge {
   opacity: 1;
   transition: opacity 0.55s ease;
   white-space: nowrap;
+  contain: layout style;
 }
 #hud-hints.hint-bar.is-faded {
   opacity: 0;
@@ -829,6 +840,7 @@ body:not(.debug-unlocked) .hud-dev-bar {
     opacity 0.22s ease,
     transform 0.22s ease;
   overflow: hidden;
+  contain: layout style;
 }
 #comms-box.comms.active {
   opacity: 1;

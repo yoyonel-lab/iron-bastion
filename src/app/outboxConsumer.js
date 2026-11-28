@@ -168,6 +168,9 @@ export function createOutboxConsumer({
 } = {}) {
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
   const tracker = { startSimTime: 0, shotsFired: 0, shotsHit: 0 };
+  let lastDmgOpacity = '';
+  let lastVeilOpacity = '';
+  let lastVeilBg = '';
 
   function buildEndReport(e) {
     const hudMetrics = getRunMetrics?.() || {};
@@ -204,8 +207,13 @@ export function createOutboxConsumer({
     [SIM_EVENT.VFX_WATER_SPLASH]: (e) =>
       onWaterSplash(e.a, e.b, e.c, e.d, e.e || e.d, e.f || 0, e.g || 0, e.s1 || ''),
     [SIM_EVENT.DAMAGE_VIGNETTE]: (e) => {
+      const nextOp = String(e.a);
+      if (nextOp === lastDmgOpacity) return;
       const el = doc?.getElementById('damage-vignette');
-      if (el) el.style.opacity = String(e.a);
+      if (el) {
+        lastDmgOpacity = nextOp;
+        el.style.opacity = nextOp;
+      }
     },
     [SIM_EVENT.MISSION_UI_START]: () => {
       tracker.startSimTime = state?.simTime || 0;
@@ -232,10 +240,19 @@ export function createOutboxConsumer({
       onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0, report });
     },
     [SIM_EVENT.TRANSITION_VEIL]: (e) => {
+      const nextBg = e.s1 || '#ffffff';
+      const nextOp = e.a <= 0.002 ? '0' : e.a.toFixed(3);
+      if (nextBg === lastVeilBg && nextOp === lastVeilOpacity) return;
       const veilEl = doc?.getElementById('transition-veil');
       if (!veilEl) return;
-      veilEl.style.background = e.s1 || '#ffffff';
-      veilEl.style.opacity = e.a <= 0.002 ? '0' : e.a.toFixed(3);
+      if (nextBg !== lastVeilBg) {
+        lastVeilBg = nextBg;
+        veilEl.style.background = nextBg;
+      }
+      if (nextOp !== lastVeilOpacity) {
+        lastVeilOpacity = nextOp;
+        veilEl.style.opacity = nextOp;
+      }
     },
     [SIM_EVENT.SECTOR_BANNER]: (e) => {
       if (doc) updateSectorBannerDom(doc, e);
