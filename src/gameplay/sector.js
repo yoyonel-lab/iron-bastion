@@ -56,6 +56,7 @@ export function createSectorController({
         s.physTiltZ = 0;
         s.flybyDone = false;
         s.approachCleared = false;
+        s.wrappedThisTick = false;
       }
       list.syncInstances?.();
     }
@@ -306,6 +307,7 @@ export function createSectorController({
       s.currPos.y = getWaterfallFloorY(s.currPos.z);
     }
     s.prevPos.copy(s.currPos);
+    s.wrappedThisTick = true;
     s.flybyDone = false;
   }
 

@@ -40,6 +40,7 @@ export default withMermaid(
         { text: 'How-To', link: '/how-to/controles-et-entrees' },
         { text: 'Référence', link: '/reference/commandes-taskfile' },
         { text: 'Explications', link: '/explanation/boucle-et-rendu-webgl2' },
+        { text: 'ADR', link: '/adr/' },
         { text: 'Labo 3D', link: '/labo/inspecteur-arwing-et-modeles' },
         { text: 'Roadmap', link: '/roadmap/action-plan' },
         { text: navVersionLabel, link: '/how-to/ci-cd-et-github#versioning-releases' },
@@ -91,6 +92,13 @@ export default withMermaid(
             { text: 'Pilote Humain & Solveur IA', link: '/explanation/pilote-humain-et-solveur' },
             { text: 'Replays 100 % & Démarrage', link: '/explanation/replays-et-demarrage-progressif' },
             { text: 'OBS, Encodage & YouTube', link: '/explanation/encodage-video-obs-et-youtube' },
+          ],
+        },
+        {
+          text: 'Décisions d’Architecture (ADR)',
+          items: [
+            { text: 'Registre des ADR', link: '/adr/' },
+            { text: 'ADR-0001 · GI IBGI v2 & F7 BVH', link: '/adr/0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh' },
           ],
         },
         {

@@ -5,6 +5,7 @@ import path from 'node:path';
 
 const LIVE_DOC_ROOTS = [
   'docs/index.md',
+  'docs/adr',
   'docs/explanation',
   'docs/how-to',
   'docs/labo',

@@ -1,0 +1,7 @@
+# Registre des Décisions d'Architecture (ADR)
+
+Ce registre consigne les décisions d'architecture structurantes d'**Iron Bastion** : contexte empirique, options évaluées, arbitrage retenu, invariants vérifiés en CI et conséquences mesurées.
+
+| ID | Décision | Statut | Portée |
+| :--- | :--- | :---: | :--- |
+| [ADR-0001](./0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh.md) | GI pré-bakée bi-régime `IBGI v2` (`corridor` / `arena`), verrouillage de phase SSOT (`42 m`) & refonte Inspecteur F7 | **Accepté** | `giSystem`, `giBinary`, `giInspector`, `staticShadows`, `st4dDebugOverlay` |

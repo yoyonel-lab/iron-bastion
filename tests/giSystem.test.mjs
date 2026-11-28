@@ -18,8 +18,12 @@ import {
   GI_PREBAKED_URL,
   GI_BAKE_PARAMS,
   SECTOR_GI_PROFILES,
+  getGiProfileForLevel,
+  normalizeGiRegimeId,
+  giRegimeKey,
   computeGiSourceHash,
   packGiVolumeHalfFloat,
+  unpackGiVolumeHalfFloatToCubes,
   packGiSliceLutHalfFloat,
   encodePrebakedGiBinary,
   parsePrebakedGiBinary,
@@ -31,12 +35,14 @@ import {
   PRECOMPUTED_GI_DEBUG_PARS,
   PRECOMPUTED_GI_FRAG_PARS,
   resolveGiShaderMode,
+  resolveGiRegime,
   packGiVolume3dWithWrap,
   packLinearSliceLutHalf,
   bindGiUniforms,
   pickGiPhaseAnchorPair,
   createPrecomputedGiSystem,
 } from '../src/graphics/giSystem.js';
+import { ARENA_CLEAR_HALF_X } from '../src/core/bossApproach.js';
 import { createGiInspector } from '../src/graphics/giInspector.js';
 import { createGiInspectorPanel } from '../src/ui/giInspectorPanel.js';
 import { createDebugApi } from '../src/app/debugApi.js';
@@ -98,13 +104,13 @@ function readPrebakedDiskBuffer() {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
-test('giBinary: IBGI v1 codec, SSOT asset freshness lock & half-float CPU evaluator', () => {
+test('giBinary: IBGI v2 dual-regime codec, SSOT asset freshness lock & half-float CPU evaluator', () => {
   const mats = buildMinimalMaterials();
   const s1List = spawnCorridorScenery(new THREE.Group(), mats);
   const s2List = spawnCanyonScenery(new THREE.Group(), mats);
   const s3List = spawnJungleScenery(new THREE.Group(), mats);
 
-  // Live SSOT parity check against versioned assets/gi/sectors.gi.bin
+  // Live SSOT parity check against versioned assets/gi/sectors.gi.bin (IBGI v2: 3 sectors x corridor/arena)
   const expectedHash = computeGiSourceHash([
     { level: 1, sceneryList: s1List, floorY: 0 },
     { level: 2, sceneryList: s2List, floorY: 0 },
@@ -112,24 +118,37 @@ test('giBinary: IBGI v1 codec, SSOT asset freshness lock & half-float CPU evalua
   ]);
   const diskBuf = readPrebakedDiskBuffer();
   const parsed = parsePrebakedGiBinary(diskBuf);
-  assert.equal(parsed.version, 1);
+  assert.equal(parsed.version, 2);
   assert.equal(parsed.sectors.size, 3);
+  assert.equal(parsed.variants.size, 6);
   assert.equal(
     parsed.sourceHash,
     expectedHash,
     'assets/gi/sectors.gi.bin is stale — run `task gi:bake` to refresh'
   );
+  assert.equal(normalizeGiRegimeId('arena'), 1);
+  assert.equal(normalizeGiRegimeId('corridor'), 0);
+  assert.equal(giRegimeKey(2, 'arena'), '2:arena');
+  assert.strictEqual(getGiProfileForLevel(1), SECTOR_GI_PROFILES.oilrig);
+  assert.strictEqual(getGiProfileForLevel(3), SECTOR_GI_PROFILES.junglearch);
 
   for (const lvl of [1, 2, 3]) {
     const sec = parsed.sectors.get(lvl);
     assert.ok(sec, `missing sector ${lvl}`);
+    assert.equal(sec.regime, 'corridor');
     assert.equal(sec.stats.probeCount, 640);
     assert.equal(sec.stats.backfaceBadCount, 0);
     assert.equal(sec.stats.vramKib, 32);
     assert.ok(sec.stats.solidTriCount > 1000);
+    assert.ok(sec.arena, `missing arena regime for sector ${lvl}`);
+    assert.equal(sec.arena.regime, 'arena');
+    assert.equal(sec.arena.stats.probeCount, 640);
+    assert.equal(sec.arena.stats.backfaceBadCount, 0);
+    assert.equal(sec.arena.stats.emissiveEmitterCount, 0);
+    assert.ok(sec.arena.stats.solidTriCount < sec.stats.solidTriCount);
   }
 
-  // Round-trip encode/decode + half-float packers
+  // Round-trip encode/decode + half-float packers + unpacker
   const cubes = new Float32Array(640 * 18).fill(0.35);
   const lut = new Float32Array(256 * 4);
   for (let i = 0; i < 256; i++) {
@@ -139,6 +158,10 @@ test('giBinary: IBGI v1 codec, SSOT asset freshness lock & half-float CPU evalua
     lut[i * 4 + 3] = 24;
   }
   const volHalf = packGiVolumeHalfFloat(cubes);
+  const unpackedCubes = unpackGiVolumeHalfFloatToCubes(volHalf);
+  assert.equal(unpackedCubes.length, cubes.length);
+  assert.ok(Math.abs(unpackedCubes[0] - 0.35) < 0.002);
+  assert.equal(unpackGiVolumeHalfFloatToCubes(null).length, cubes.length);
   const lutHalf = packGiSliceLutHalfFloat(lut);
   assert.equal(volHalf.length, 5 * 4 * 192 * 4);
   assert.equal(lutHalf.length, 256 * 4);
@@ -360,6 +383,52 @@ test('giSystem: zero-bake runtime loader, dual-anchor phase lock & async preload
   assert.equal(gi.getStats().activeLevel, 2);
   assert.equal(gi.getStats().bakesTotal, 0);
   assert.equal(gi.getStats().cachedVariants, 1);
+  // Regression lock: S1/S2/S3 phase anchors must all satisfy |x| >= ARENA_CLEAR_HALF_X (42m)
+  const s3List = spawnJungleScenery(new THREE.Group(), mats);
+  for (const [lvl, list] of [
+    [1, s1List],
+    [2, s2List],
+    [3, s3List],
+  ]) {
+    const [a1, a2] = pickGiPhaseAnchorPair(list);
+    assert.ok(a1 && a2, `Sector ${lvl} must pick dual anchors`);
+    assert.ok(
+      Math.abs(a1.currPos.x) >= ARENA_CLEAR_HALF_X && Math.abs(a2.currPos.x) >= ARENA_CLEAR_HALF_X,
+      `Sector ${lvl} anchors must stay >= ${ARENA_CLEAR_HALF_X}m (got ${a1.currPos.x}, ${a2.currPos.x})`
+    );
+  }
+
+  // Regime resolver & dual-regime GPU swap (corridor <-> arena)
+  assert.equal(resolveGiRegime(null), 'corridor');
+  assert.equal(resolveGiRegime({ fsm: { current: 'CORRIDOR_PLAY', activePhase: 1 } }, s1List), 'corridor');
+  assert.equal(resolveGiRegime({ fsm: { current: 'BOSS_APPROACH', activePhase: 1 } }, s1List), 'corridor');
+  assert.equal(
+    resolveGiRegime({ fsm: { current: 'BOSS_APPROACH', activePhase: 1 } }, [
+      { kind: 'oilrig', approachCleared: true, currPos: { z: -80 } },
+    ]),
+    'arena'
+  );
+  assert.equal(resolveGiRegime({ fsm: { current: 'BOSS_REVEAL', activePhase: 2 } }, s1List), 'arena');
+  assert.equal(resolveGiRegime({ fsm: { current: 'BOSS_COMBAT', activePhase: 2 } }, s1List), 'arena');
+
+  // Switch S1 to BOSS_REVEAL arena regime -> swaps to 0-emitter arena variant with 0 runtime bakes
+  gi.update({ state: { level: 1, plateauY: 0, fsm: { current: 'BOSS_REVEAL', activePhase: 2 } }, alpha: 1.0 });
+  assert.equal(gi.getStats().regime, 'arena');
+  assert.equal(gi.getStats().emissiveEmitterCount, 0);
+  assert.equal(gi.getStats().bakesTotal, 0);
+  // Stationary wrap guard: currPos.z === prevPos.z (worldSpeed=0) must NOT switch away from primary anchor
+  const reg1Static = gi.getRegisteredSector(1);
+  const beforeStaticZ = gi.getStats().scrollZ;
+  reg1Static.anchorSlot.prevPos.z = reg1Static.anchorSlot.currPos.z;
+  reg1Static.anchorSlot.wrappedThisTick = false;
+  gi.update({ state: { level: 1, plateauY: 0, fsm: { current: 'BOSS_COMBAT', activePhase: 2 } }, alpha: 1.0 });
+  assert.equal(gi.getStats().scrollZ, beforeStaticZ);
+  // Explicit wrappedThisTick=true hands off seamlessly to secondary anchor
+  reg1Static.anchorSlot.wrappedThisTick = true;
+  gi.update({ state: { level: 1, plateauY: 0, fsm: { current: 'CORRIDOR_PLAY', activePhase: 1 } }, alpha: 1.0 });
+  assert.ok(Number.isFinite(gi.getStats().scrollZ));
+  reg1Static.anchorSlot.wrappedThisTick = false;
+
   // Missing sector level gracefully disables GI
   assert.equal(gi.activateSector(99), null);
 
@@ -494,8 +563,50 @@ test('giInspector + giInspectorPanel: lazy BVH extraction, overlay modes, half-f
   assert.equal(bvhChild.geometry.attributes.normal, undefined);
   assert.equal(emChild.geometry.attributes.uv, undefined);
   assert.ok(inspector.getDebugBvhForActive()?.bvhScene?.portals?.length > 0);
+  assert.equal(inspector.setBvhMode(3), 3);
+  assert.ok(inspector.getBvhLeafCount() > 100);
+  inspector.invalidate();
   assert.equal(inspector.setBvhMode(0), 0);
   assert.equal(inspector.getBvhLeafCount(), 0);
+
+  // Late F7 open in BOSS_REVEAL with approachCleared slots must preserve canonical lattice & 2B GT parity
+  for (const s of s1List) {
+    if (Math.abs(s.currPos.x) < ARENA_CLEAR_HALF_X) s.approachCleared = true;
+  }
+  state.fsm = { current: 'BOSS_REVEAL', activePhase: 2 };
+  gi.update({ state: { level: 1, plateauY: 0, fsm: state.fsm }, alpha: 1.0 });
+  inspector.setBvhMode(2);
+  const arenaDe = inspector.sampleDeltaENow(32);
+  assert.equal(arenaDe.gtBounces, 2);
+  assert.equal(inspector.getLiveBvhPack().bvhScene.emissiveEmitters.length, 0);
+  assert.equal(
+    inspector.getDebugBvhForActive().lattice.relocatedCount,
+    gi.getActiveSectorData().stats.relocatedCount
+  );
+
+  // BOSS_COMBAT visibleOnly + waterfall Y-split (mixed y=0 & y=14) + 1B GT parity
+  const activeSlots = s1List.filter((s) => !s.approachCleared);
+  const origYs = activeSlots.map((s) => s.currPos.y);
+  if (activeSlots.length >= 2) {
+    activeSlots[0].currPos.y = 14;
+    if (activeSlots[0].mesh) activeSlots[0].mesh.visible = true;
+    activeSlots[1].currPos.y = 0;
+  }
+  state.fsm = { current: 'BOSS_COMBAT', activePhase: 2 };
+  settings.giMode = 1;
+  gi.syncSettings(settings);
+  gi.update({ state: { level: 1, plateauY: 0, fsm: state.fsm }, alpha: 1.0 });
+  inspector.update(600);
+  assert.equal(inspector.getLiveBvhPack().useAbsoluteY, true);
+  assert.equal(inspector.sampleDeltaENow(32).gtBounces, 1);
+  // Restore corridor state for remaining panel button checks
+  for (let i = 0; i < activeSlots.length; i++) activeSlots[i].currPos.y = origYs[i];
+  for (const s of s1List) s.approachCleared = false;
+  state.fsm = { current: 'CORRIDOR_PLAY', activePhase: 1 };
+  settings.giMode = 2;
+  gi.syncSettings(settings);
+  gi.update({ state: { level: 1, plateauY: 0, fsm: state.fsm }, alpha: 1.0 });
+  inspector.setBvhMode(0);
 
   // Click panel buttons & intensity slider
   const panelEl = mockDoc.getElementById('gi-inspector-panel');
@@ -528,13 +639,15 @@ test('giInspector + giInspectorPanel: lazy BVH extraction, overlay modes, half-f
   assert.equal(scene.children.length, 0);
   panel.renderTelemetry();
 
-  // Closed -> open with GI disabled (tests null deltaE & OFF label branches)
+  // Closed -> open with GI disabled and no active sector (tests null deltaE & OFF label branches)
+  gi.dispose();
   settings.giMode = 0;
   gi.syncSettings(settings);
+  assert.equal(inspector.sampleDeltaENow(32), null);
   panel.setOpen(true);
+  inspector.update(900);
   assert.ok(panelEl.children.length > 0);
   panel.setOpen(false);
-  gi.dispose();
 
   // Regression lock: F7 panel Shader Debug View clicks must trigger onShaderModeChange
   // (recompiling scene materials to USE_GI_DEBUG even when starting in Vertex tier, and back on close).

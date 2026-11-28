@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 
 export const GI_BIN_MAGIC = 0x49474249; // 'IBGI' LE
-export const GI_BIN_VERSION = 1;
+export const GI_BIN_VERSION = 2;
+export const GI_REGIME_CORRIDOR = 0;
+export const GI_REGIME_ARENA = 1;
+export const GI_REGIME_NAMES = Object.freeze(['corridor', 'arena']);
 export const GI_BIN_HEADER_BYTES = 24;
 export const GI_BIN_ENTRY_BYTES = 80;
 export const GI_GRID_NX = 5;
@@ -69,6 +73,27 @@ export const SECTOR_GI_PROFILES = Object.freeze({
   }),
 });
 
+export const LEVEL_GI_PROFILE_KEYS = Object.freeze({
+  1: 'oilrig',
+  2: 'bridge',
+  3: 'junglearch',
+});
+
+/** Resolves the SSOT curvilinear probe profile for a sector level (even when arena has 0 portals). */
+export function getGiProfileForLevel(level) {
+  return SECTOR_GI_PROFILES[LEVEL_GI_PROFILE_KEYS[level] || 'bridge'];
+}
+
+/** Normalizes a GI regime identifier (`0 | 'corridor'` -> `0`, `1 | 'arena'` -> `1`). */
+export function normalizeGiRegimeId(regime) {
+  return regime === GI_REGIME_ARENA || regime === 'arena' ? GI_REGIME_ARENA : GI_REGIME_CORRIDOR;
+}
+
+/** Builds a stable map key for `(level, regime)` prebaked GI variants. */
+export function giRegimeKey(level, regime = 'corridor') {
+  return `${level}:${GI_REGIME_NAMES[normalizeGiRegimeId(regime)]}`;
+}
+
 function fnvMixInt(h, v) {
   let x = (h ^ (v | 0)) >>> 0;
   x = Math.imul(x, 16777619) >>> 0;
@@ -130,6 +155,7 @@ function computePayloadFnv1a(u8, startOffset = GI_BIN_HEADER_BYTES) {
 export function computeGiSourceHash(sectorSpecs, bakeParams = GI_BAKE_PARAMS, profiles = SECTOR_GI_PROFILES) {
   let h = 2166136261 >>> 0;
   h = fnvMixInt(h, GI_BIN_VERSION);
+  h = fnvMixNum(h, ARENA_CLEAR_HALF_X);
   h = mixBakeConfigHash(h, bakeParams, profiles);
   for (const spec of sectorSpecs) {
     h = fnvMixInt(h, spec.level);
@@ -167,6 +193,28 @@ export function packGiVolumeHalfFloat(cubes) {
           out[dst + 1] = THREE.DataUtils.toHalfFloat(clamp(cubes[src + 1], 0, 65000));
           out[dst + 2] = THREE.DataUtils.toHalfFloat(clamp(cubes[src + 2], 0, 65000));
           out[dst + 3] = oneHalf;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Unpacks a `5×4×192 RGBA16F` half-float `Uint16Array` back into `640 × 18` `Float32Array` Ambient Cubes. */
+export function unpackGiVolumeHalfFloatToCubes(volHalf) {
+  const out = new Float32Array(GI_GRID_NX * GI_GRID_NY * GI_GRID_NZ * GI_FACE_COUNT * 3);
+  if (!volHalf) return out;
+  for (let face = 0; face < GI_FACE_COUNT; face++) {
+    for (let iz = 0; iz < GI_GRID_NZ; iz++) {
+      const layer = face * GI_GRID_NZ + iz;
+      for (let iy = 0; iy < GI_GRID_NY; iy++) {
+        for (let ix = 0; ix < GI_GRID_NX; ix++) {
+          const pi = (iz * GI_GRID_NX + ix) * GI_GRID_NY + iy;
+          const dst = pi * 18 + face * 3;
+          const src = ((layer * GI_GRID_NY + iy) * GI_GRID_NX + ix) * 4;
+          out[dst] = THREE.DataUtils.fromHalfFloat(volHalf[src]);
+          out[dst + 1] = THREE.DataUtils.fromHalfFloat(volHalf[src + 1]);
+          out[dst + 2] = THREE.DataUtils.fromHalfFloat(volHalf[src + 2]);
         }
       }
     }
@@ -231,6 +279,7 @@ export function encodePrebakedGiBinary(sectors, sourceHash = 0) {
     dv.setUint32(base + 52, lutOff >>> 0, true);
     dv.setUint32(base + 56, v1Off >>> 0, true);
     dv.setUint32(base + 60, v2Off >>> 0, true);
+    dv.setUint32(base + 64, normalizeGiRegimeId(s.regime) >>> 0, true);
 
     u8.set(new Uint8Array(s.sliceLutHalf.buffer, s.sliceLutHalf.byteOffset, lutBytes), lutOff);
     u8.set(new Uint8Array(s.vol1bHalf.buffer, s.vol1bHalf.byteOffset, volBytes), v1Off);
@@ -252,11 +301,13 @@ function parseIbgiSectorEntry(dv, buf, byteOffset, byteLength, headerAndTable, i
   const lutOff = dv.getUint32(base + 52, true);
   const v1Off = dv.getUint32(base + 56, true);
   const v2Off = dv.getUint32(base + 60, true);
+  const regimeId = normalizeGiRegimeId(dv.getUint32(base + 64, true));
   validateIbgiSliceBounds(lutOff, GI_SLICE_LUT_U16 * 2, byteLength, headerAndTable, 'lut');
   validateIbgiSliceBounds(v1Off, GI_VOLUME_U16 * 2, byteLength, headerAndTable, 'vol1b');
   validateIbgiSliceBounds(v2Off, GI_VOLUME_U16 * 2, byteLength, headerAndTable, 'vol2b');
   return {
     level,
+    regime: GI_REGIME_NAMES[regimeId],
     floorY: dv.getFloat32(base + 4, true),
     profile: {
       y0: dv.getFloat32(base + 8, true),
@@ -280,15 +331,7 @@ function parseIbgiSectorEntry(dv, buf, byteOffset, byteLength, headerAndTable, i
   };
 }
 
-/** Parses an `IBGI` v1 `ArrayBuffer` into zero-copy `Uint16Array` GPU-ready sector views (<0.1 ms). */
-export function parsePrebakedGiBinary(input) {
-  const buf = input instanceof ArrayBuffer ? input : input?.buffer;
-  const byteOffset = input instanceof ArrayBuffer ? 0 : input?.byteOffset || 0;
-  const byteLength = input instanceof ArrayBuffer ? input.byteLength : input?.byteLength || 0;
-  if (!buf || byteLength < GI_BIN_HEADER_BYTES) {
-    throw new Error('Invalid IBGI binary: buffer too small');
-  }
-  const dv = new DataView(buf, byteOffset, byteLength);
+function validateIbgiHeaderAndChecksum(dv, buf, byteOffset, byteLength) {
   const magic = dv.getUint32(0, true);
   const version = dv.getUint32(4, true);
   if (magic !== GI_BIN_MAGIC || version !== GI_BIN_VERSION) {
@@ -308,14 +351,39 @@ export function parsePrebakedGiBinary(input) {
       );
     }
   }
-  const sourceHash = dv.getUint32(20, true);
+  return { version, count, headerAndTable, sourceHash: dv.getUint32(20, true) };
+}
+
+/** Parses an `IBGI` v2 `ArrayBuffer` into zero-copy `Uint16Array` GPU-ready sector & regime views (<0.2 ms). */
+export function parsePrebakedGiBinary(input) {
+  const buf = input instanceof ArrayBuffer ? input : input?.buffer;
+  const byteOffset = input instanceof ArrayBuffer ? 0 : input?.byteOffset || 0;
+  const byteLength = input instanceof ArrayBuffer ? input.byteLength : input?.byteLength || 0;
+  if (!buf || byteLength < GI_BIN_HEADER_BYTES) {
+    throw new Error('Invalid IBGI binary: buffer too small');
+  }
+  const dv = new DataView(buf, byteOffset, byteLength);
+  const { version, count, headerAndTable, sourceHash } = validateIbgiHeaderAndChecksum(
+    dv,
+    buf,
+    byteOffset,
+    byteLength
+  );
   const sectors = new Map();
+  const variants = new Map();
 
   for (let i = 0; i < count; i++) {
     const entry = parseIbgiSectorEntry(dv, buf, byteOffset, byteLength, headerAndTable, i);
-    sectors.set(entry.level, entry);
+    variants.set(giRegimeKey(entry.level, entry.regime), entry);
+    if (entry.regime === 'corridor' || !sectors.has(entry.level)) {
+      sectors.set(entry.level, entry);
+    }
   }
-  return { version, sourceHash, byteLength, sectors };
+  for (const [lvl, corridorEntry] of sectors.entries()) {
+    const arenaEntry = variants.get(giRegimeKey(lvl, 'arena')) || null;
+    if (arenaEntry && arenaEntry !== corridorEntry) corridorEntry.arena = arenaEntry;
+  }
+  return { version, sourceHash, byteLength, sectors, variants };
 }
 
 /** Wraps canonical Z into `[CORRIDOR_MIN_Z, CORRIDOR_MAX_Z)` (`[-310, +45)`). */

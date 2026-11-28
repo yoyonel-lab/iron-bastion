@@ -567,7 +567,10 @@ function readSlotRenderZ(slot, alpha) {
 function isAnchorInSafeInterior(slot) {
   if (!slot?.currPos || slot.approachCleared) return false;
   const z = slot.currPos.z;
-  const wrappedJustNow = slot.prevPos && Math.abs(slot.currPos.z - slot.prevPos.z) < 1e-6;
+  const wrappedJustNow = Boolean(
+    slot.wrappedThisTick ||
+    (slot.prevPos && Math.abs(slot.currPos.z - slot.prevPos.z) > CORRIDOR_SHADOW_SPAN * 0.5)
+  );
   return z > CORRIDOR_SHADOW_MIN_Z + 12 && z < CORRIDOR_SHADOW_MAX_Z - 12 && !wrappedJustNow;
 }
 
