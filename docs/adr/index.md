@@ -4,4 +4,5 @@ Ce registre consigne les décisions d'architecture structurantes d'**Iron Bastio
 
 | ID | Décision | Statut | Portée |
 | :--- | :--- | :---: | :--- |
+| [ADR-0001](./0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh.md) | GI pré-bakée bi-régime `IBGI v2` (`corridor` / `arena`), verrouillage de phase SSOT (`42 m`) & refonte Inspecteur F7 | **Accepté** | `giSystem`, `giBinary`, `giInspector`, `staticShadows`, `st4dDebugOverlay` |
 | [ADR-0002](./0002-camera-director-and-boss-cinematics.md) | Camera Director SSOT (`cameraSpecs` + `cameraDirector`), cinématiques Boss C² & arbitrage multi-caméras | **Accepté** | `cameraSpecs`, `cameraDirector`, `cameraRig`, `GraphicEngine`, `photoMode`, `shadowDebugger`, `debugClock` |

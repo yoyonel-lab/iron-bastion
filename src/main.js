@@ -260,6 +260,7 @@ function createLazyDebugTools({
           boaBoss: world.boaBoss,
           getLoopRef,
           staticShadows,
+          onTimelineSeek: () => refs.giInspector?.invalidate?.(),
           flushOutbox: () => outboxConsumer.flush(sim.outbox),
         });
         refs.shadowDebugger = createShadowDebugger({

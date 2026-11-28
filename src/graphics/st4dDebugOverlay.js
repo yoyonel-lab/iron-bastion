@@ -307,10 +307,9 @@ function activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryL
 }
 
 function activeBossForLevel(state, boss, canyonBoss, boaBoss) {
-  if ((state.fsm?.activePhase ?? state.phase) !== 2) return null;
-  if (state.level === 3) return boaBoss;
-  if (state.level === 2) return canyonBoss;
-  return boss;
+  const b = state.level === 3 ? boaBoss : state.level === 2 ? canyonBoss : boss;
+  if ((state.fsm?.activePhase ?? state.phase) === 2) return b;
+  return b?.root?.visible ? b : null;
 }
 
 /** Computes a static frozen polyline from an enemy's current state to despawn (z > 14). */
@@ -793,7 +792,7 @@ export function createSt4dDebugOverlay({
   }
 
   function updateObstacles(verts, cols, boxCount, hasShip) {
-    if ((state.fsm?.activePhase ?? state.phase) !== 1) return false;
+    if ((state.fsm?.activePhase ?? state.phase) !== 1 && !state.bossApproachActive) return false;
     const list = activeSceneryList(state, sceneryList, canyonSceneryList, jungleSceneryList);
     let anyOverlap = false;
     for (let i = 0; i < list.length; i++) {

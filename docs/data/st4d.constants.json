@@ -2680,7 +2680,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 255,
+          "line": 256,
           "expr": "applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8)"
         },
         "vMax": 26,
@@ -2692,7 +2692,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 257,
+          "line": 258,
           "expr": "applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6)"
         },
         "vMax": 19.5,
@@ -2704,7 +2704,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 258,
+          "line": 259,
           "expr": "velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt)"
         },
         "value": 9.5
@@ -2713,7 +2713,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 273,
+          "line": 274,
           "expr": "kin.aimYaw = lerp( kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jitterYaw, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -2762,7 +2762,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 387,
+          "line": 389,
           "expr": "t > 2.2 + state.waveCursor * 4.0"
         },
         "t0": 2.2,
@@ -2772,7 +2772,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 387,
+          "line": 389,
           "expr": "state.waveCursor < 11"
         },
         "value": 11
@@ -2781,7 +2781,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 390,
+          "line": 392,
           "expr": "t > 6.5 + state.ringCursor * 8.5"
         },
         "t0": 6.5,
@@ -2791,7 +2791,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 390,
+          "line": 392,
           "expr": "state.ringCursor < 5"
         },
         "value": 5
@@ -2800,7 +2800,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 395,
+          "line": 397,
           "expr": "state.phaseTimer >= state.phase1Duration - 3.0"
         },
         "value": 3
@@ -2809,7 +2809,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/sector.js",
-          "line": 104,
+          "line": 105,
           "expr": "resetJungleCorridor(plateauHeight = 14.0)"
         },
         "value": 14

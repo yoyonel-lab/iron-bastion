@@ -99,6 +99,7 @@ export default withMermaid(
           text: 'Décisions d’Architecture (ADR)',
           items: [
             { text: 'Registre des ADR', link: '/adr/' },
+            { text: 'ADR-0001 · GI IBGI v2 & F7 BVH', link: '/adr/0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh' },
             { text: 'ADR-0002 · Camera Director & Boss C²', link: '/adr/0002-camera-director-and-boss-cinematics' },
           ],
         },

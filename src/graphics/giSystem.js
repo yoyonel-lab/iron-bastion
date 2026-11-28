@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
+import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import {
   GI_GRID_NX,
@@ -8,12 +9,13 @@ import {
   GI_FACE_COUNT,
   GI_SLICE_LUT_SIZE,
   GI_PREBAKED_URL,
+  giRegimeKey,
   parsePrebakedGiBinary,
   evalCpuCurvilinearGiHalf,
 } from './giBinary.js';
 
 const GI_DEFAULT_MIX = 0.78;
-const ARENA_CLEAR_HALF_X = 36;
+const PORTAL_KINDS = new Set(['oilrig', 'bridge', 'junglearch']);
 const GI_VOLUME_3D_SLICES_PER_FACE = GI_GRID_NZ + 1; // 33 (32 slices + 1 periodic wrap guard per face)
 const GI_VOLUME_3D_DEPTH = GI_FACE_COUNT * GI_VOLUME_3D_SLICES_PER_FACE; // 198
 const GI_VOLUME_3D_U16 = GI_GRID_NX * GI_GRID_NY * GI_VOLUME_3D_DEPTH * 4; // 15840 uint16 (30.94 KiB)
@@ -269,8 +271,46 @@ function readGiSlotRenderZ(slot, alpha) {
 function isGiAnchorInSafeInterior(slot) {
   if (!slot.currPos || slot.approachCleared) return false;
   const z = slot.currPos.z;
-  const wrappedJustNow = Boolean(slot.prevPos && Math.abs(slot.currPos.z - slot.prevPos.z) < 1e-6);
+  const wrappedJustNow = Boolean(
+    slot.wrappedThisTick || (slot.prevPos && Math.abs(slot.currPos.z - slot.prevPos.z) > CORRIDOR_SPAN * 0.5)
+  );
   return z > CORRIDOR_MIN_Z + 12 && z < CORRIDOR_MAX_Z - 12 && !wrappedJustNow;
+}
+
+function hasActivePortalAhead(sceneryList) {
+  if (!Array.isArray(sceneryList)) return false;
+  for (let i = 0; i < sceneryList.length; i++) {
+    const s = sceneryList[i];
+    if (!s || s.approachCleared || !PORTAL_KINDS.has(s.kind)) continue;
+    const z = slotBaseZ(s);
+    if (z < 10) return true;
+  }
+  return false;
+}
+
+const ARENA_FSM_STATES = new Set(['BOSS_REVEAL', 'BOSS_COMBAT', 'BOSS_DEFEATED']);
+
+/** Resolves the active GI lighting regime (`'corridor'` | `'arena'`) from FSM & cleared portals. */
+export function resolveGiRegime(state, sceneryList = null) {
+  if (!state) return 'corridor';
+  const fsmCur = state.fsm?.current || '';
+  const activePhase = state.fsm?.activePhase ?? state.phase ?? 1;
+  if (activePhase === 2 || ARENA_FSM_STATES.has(fsmCur)) return 'arena';
+  if (fsmCur === 'BOSS_APPROACH' || state.bossApproachActive) {
+    return hasActivePortalAhead(sceneryList) ? 'corridor' : 'arena';
+  }
+  return 'corridor';
+}
+
+function captureCanonicalPositions(sceneryList) {
+  const map = new Map();
+  for (let i = 0; i < sceneryList.length; i++) {
+    const s = sceneryList[i];
+    if (!s || s.kind === 'waterfall') continue;
+    const p = s.currPos || s.mesh?.position;
+    if (p) map.set(s, { x: p.x, y: p.y, z: p.z });
+  }
+  return map;
 }
 
 function computeGiAnchorDeltaZ(reg, entry, alpha) {
@@ -340,8 +380,9 @@ export function createPrecomputedGiSystem({
   prebakedBuffer = null,
   onShaderModeChange = null,
 } = {}) {
-  const registeredSectors = new Map(); // level -> { sceneryList, floorY, anchorSlot, anchorSlotAlt }
-  const prebakedSectors = new Map(); // level -> parsed binary sector entry
+  const registeredSectors = new Map(); // level -> { sceneryList, floorY, anchorSlot, anchorSlotAlt, canonicalPosMap }
+  const prebakedSectors = new Map(); // level -> corridor binary entry
+  const prebakedVariants = new Map(); // `${level}:${regime}` -> parsed binary variant entry
   const volume3dScratch = new Uint16Array(GI_VOLUME_3D_U16);
   const sliceLutScratch = new Uint16Array(GI_SLICE_LUT_LIN_U16);
 
@@ -351,14 +392,20 @@ export function createPrecomputedGiSystem({
   let debugMode = 0;
   let lastNotifiedShaderMode = resolveGiShaderMode(mode, quality, debugMode);
   let activeLevel = 0;
+  let activeRegime = 'corridor';
   let activeBounces = 0;
   let activeVolumeTex = null;
   let activeSliceLutTex = null;
   let uploadedLevel = 0;
+  let uploadedRegime = '';
   let uploadedBounces = 0;
   let loaded = false;
   let loadMs = 0;
   let sourceHash = 0;
+
+  function resolveVariantEntry(level, regime = 'corridor') {
+    return prebakedVariants.get(giRegimeKey(level, regime)) || prebakedSectors.get(level) || null;
+  }
 
   function isGiSamplingNeeded() {
     return mode > 0 && (intensity > 0.001 || debugMode > 0);
@@ -385,6 +432,7 @@ export function createPrecomputedGiSystem({
 
   function syncActiveGpuTextures(entry, bounces) {
     const volHalf = bounces >= 2 ? entry.vol2bHalf : entry.vol1bHalf;
+    const regime = entry.regime || 'corridor';
     if (!activeVolumeTex) {
       packGiVolume3dWithWrap(volHalf, volume3dScratch);
       packLinearSliceLutHalf(entry.sliceLutHalf, sliceLutScratch);
@@ -393,33 +441,37 @@ export function createPrecomputedGiSystem({
       gpuManager?.tagResource?.(activeVolumeTex, { owner: 'precomputedGi', scope: 'active-sector' });
       gpuManager?.tagResource?.(activeSliceLutTex, { owner: 'precomputedGi', scope: 'active-sector' });
       uploadedLevel = entry.level;
+      uploadedRegime = regime;
       uploadedBounces = bounces;
       return;
     }
-    if (uploadedLevel !== entry.level || uploadedBounces !== bounces) {
+    const variantChanged = uploadedLevel !== entry.level || uploadedRegime !== regime;
+    if (variantChanged || uploadedBounces !== bounces) {
       packGiVolume3dWithWrap(volHalf, volume3dScratch);
       activeVolumeTex.image.data = volume3dScratch;
-      activeVolumeTex.name = `gi_volume_s${entry.level}_${bounces}b`;
+      activeVolumeTex.name = `gi_volume_s${entry.level}_${regime}_${bounces}b`;
       activeVolumeTex.needsUpdate = true;
       uploadedBounces = bounces;
     }
-    if (uploadedLevel !== entry.level) {
+    if (variantChanged) {
       packLinearSliceLutHalf(entry.sliceLutHalf, sliceLutScratch);
       activeSliceLutTex.image.data = sliceLutScratch;
-      activeSliceLutTex.name = `gi_slice_lut_s${entry.level}`;
+      activeSliceLutTex.name = `gi_slice_lut_s${entry.level}_${regime}`;
       activeSliceLutTex.needsUpdate = true;
       uploadedLevel = entry.level;
+      uploadedRegime = regime;
     }
   }
 
-  function activateSector(level) {
+  function activateSector(level, regime = activeRegime) {
     activeLevel = level;
+    activeRegime = regime === 'arena' ? 'arena' : 'corridor';
     if (!loaded || !isGiSamplingNeeded()) {
       activeBounces = 0;
       applyUniformsForActive(null);
       return null;
     }
-    const entry = prebakedSectors.get(level);
+    const entry = resolveVariantEntry(level, activeRegime);
     if (!entry) {
       activeBounces = 0;
       applyUniformsForActive(null);
@@ -441,17 +493,20 @@ export function createPrecomputedGiSystem({
     } catch (err) {
       console.warn('[precomputedGi] Failed to parse IBGI binary, falling back to GI off:', err?.message || err);
       prebakedSectors.clear();
+      prebakedVariants.clear();
       loaded = false;
       sourceHash = 0;
       applyUniformsForActive(null);
       return false;
     }
     prebakedSectors.clear();
+    prebakedVariants.clear();
     for (const [lvl, sec] of parsed.sectors.entries()) prebakedSectors.set(lvl, sec);
+    for (const [key, entry] of (parsed.variants || new Map()).entries()) prebakedVariants.set(key, entry);
     sourceHash = parsed.sourceHash;
     loaded = true;
     loadMs = +(performance.now() - t0).toFixed(2);
-    if (activeLevel > 0) activateSector(activeLevel);
+    if (activeLevel > 0) activateSector(activeLevel, activeRegime);
     return true;
   }
 
@@ -465,7 +520,8 @@ export function createPrecomputedGiSystem({
   function registerSector({ level, sceneryList, floorY = 0 }) {
     if (!level || !sceneryList) return;
     const [anchorSlot, anchorSlotAlt] = pickGiPhaseAnchorPair(sceneryList);
-    registeredSectors.set(level, { level, sceneryList, floorY, anchorSlot, anchorSlotAlt });
+    const canonicalPosMap = captureCanonicalPositions(sceneryList);
+    registeredSectors.set(level, { level, sceneryList, floorY, anchorSlot, anchorSlotAlt, canonicalPosMap });
   }
 
   function notifyShaderMode() {
@@ -497,27 +553,32 @@ export function createPrecomputedGiSystem({
   function update({ state, alpha = 1.0 } = {}) {
     if (!state) return;
     const lvl = state.level || 1;
-    SHARED_GI_UNIFORMS.uGiParams.value.z = state.plateauY || 0;
-    const entry = prebakedSectors.get(lvl);
     const reg = registeredSectors.get(lvl);
+    const nextRegime = resolveGiRegime(state, reg?.sceneryList);
+    SHARED_GI_UNIFORMS.uGiParams.value.z = state.plateauY || 0;
+    const entry = resolveVariantEntry(lvl, nextRegime);
     if (!loaded || !isGiSamplingNeeded()) {
       if (SHARED_GI_UNIFORMS.uGiParams.value.w > 0.5) applyUniformsForActive(null);
       activeLevel = lvl;
+      activeRegime = nextRegime;
       activeBounces = 0;
       // Keep corridor phase lock live even at intensity=0 / mode=Off so F7 3D probes, BVH & ΔE never jump to ΔZ=0.
       SHARED_GI_UNIFORMS.uGiScrollZ.value = loaded ? computeGiAnchorDeltaZ(reg, entry, alpha) : 0.0;
       return;
     }
     const bounces = mode >= 2 ? 2 : 1;
-    if (activeLevel !== lvl || activeBounces !== bounces || SHARED_GI_UNIFORMS.uGiParams.value.w < 0.5) {
-      activateSector(lvl);
-    }
+    const needsActivate =
+      activeLevel !== lvl ||
+      activeRegime !== nextRegime ||
+      activeBounces !== bounces ||
+      SHARED_GI_UNIFORMS.uGiParams.value.w < 0.5;
+    if (needsActivate) activateSector(lvl, nextRegime);
     SHARED_GI_UNIFORMS.uGiScrollZ.value = computeGiAnchorDeltaZ(reg, entry, alpha);
   }
 
   function getActiveSectorData() {
     if (!loaded || activeLevel <= 0) return null;
-    return prebakedSectors.get(activeLevel) || null;
+    return resolveVariantEntry(activeLevel, activeRegime);
   }
 
   function getStats() {
@@ -531,6 +592,7 @@ export function createPrecomputedGiSystem({
       intensity: +intensity.toFixed(2),
       debugMode,
       activeLevel,
+      regime: activeRegime,
       loaded,
       active: SHARED_GI_UNIFORMS.uGiParams.value.w > 0.5,
       prebaked: true,
@@ -557,11 +619,14 @@ export function createPrecomputedGiSystem({
     activeVolumeTex = null;
     activeSliceLutTex = null;
     prebakedSectors.clear();
+    prebakedVariants.clear();
     loaded = false;
     sourceHash = 0;
     uploadedLevel = 0;
+    uploadedRegime = '';
     uploadedBounces = 0;
     activeLevel = 0;
+    activeRegime = 'corridor';
     activeBounces = 0;
     applyUniformsForActive(null);
   }
