@@ -32,17 +32,17 @@ kbd {
   box-shadow:
     inset 0 0 0 1px var(--line),
     inset 0 0 24px rgba(4, 10, 18, 0.45);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(var(--hud-blur));
+  -webkit-backdrop-filter: blur(var(--hud-blur));
 }
 
 .cut.strong {
-  background: var(--panel2);
+  background: var(--ui-modal-bg);
   box-shadow:
     inset 0 0 0 1px rgba(140, 200, 255, 0.22),
     inset 0 0 30px rgba(4, 10, 18, 0.6);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(var(--ui-blur));
+  -webkit-backdrop-filter: blur(var(--ui-blur));
 }
 
 .cut::before,
@@ -242,9 +242,9 @@ body.touch-mode .cut.strong {
 
 .btn.danger {
   background-color: var(--red);
-  background-image: linear-gradient(135deg, #d6293b, var(--red) 55%, #ff9aa5);
+  background-image: linear-gradient(135deg, #ff6b79, var(--red) 55%, #ff9aa5);
   box-shadow: 0 0 22px rgba(255, 77, 94, 0.35);
-  color: #ffffff;
+  color: var(--bg0);
 }
 
 .btn kbd {

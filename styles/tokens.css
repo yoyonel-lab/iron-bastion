@@ -41,4 +41,24 @@
   --sp-4: 16px;
   --sp-6: 24px;
   --sp-8: 32px;
+
+  /* Configurable UI & HUD surface variables (live-tuned via PAUSED -> SYSTEM) */
+  --hud-bg-rgb: 6, 13, 26;
+  --hud-panel-rgb: 9, 18, 32;
+  --hud-bg-alpha: 0.74;
+  --hud-vitals-alpha: 0.85;
+  --hud-alert-alpha: 0.82;
+  --hud-badge-alpha: 0.62;
+  --hud-bg: rgba(var(--hud-bg-rgb), var(--hud-bg-alpha));
+  --hud-chip-bg: rgba(var(--hud-panel-rgb), var(--hud-bg-alpha));
+  --hud-vitals-bg: rgba(var(--hud-bg-rgb), var(--hud-vitals-alpha));
+  --hud-alert-bg: rgba(var(--hud-bg-rgb), var(--hud-alert-alpha));
+  --hud-badge-bg: rgba(var(--hud-bg-rgb), var(--hud-badge-alpha));
+  --ui-modal-alpha: 0.95;
+  --ui-backdrop-alpha: 0.78;
+  --ui-modal-bg: rgba(var(--hud-bg-rgb), var(--ui-modal-alpha));
+  --ui-backdrop-bg: rgba(4, 7, 13, var(--ui-backdrop-alpha));
+  --hud-blur: 6px;
+  --ui-blur: 10px;
+  --hud-text-shadow: none;
 }

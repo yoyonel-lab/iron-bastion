@@ -553,6 +553,7 @@
       <button id="touch-btn-roll" class="touch-btn flight-ui" tabindex="-1">ROLL</button>
       <button id="touch-btn-bomb" class="touch-btn flight-ui" tabindex="-1">BOMB</button>
       <button id="touch-btn-photo" class="touch-btn flight-ui" tabindex="-1">PHOTO</button>
+      <button id="touch-btn-pause" class="touch-btn flight-ui" aria-label="Pause" tabindex="-1">II</button>
       <div id="touch-photo-bar" class="glass-panel">
         <button id="touch-photo-next" class="touch-pill" tabindex="-1">TARGET</button>
         <button id="touch-photo-reset" class="touch-pill" tabindex="-1">RESET</button>
@@ -771,306 +772,976 @@
       <div class="prof-row"><span>Peak / Dropped</span><b id="prof-aud-peak">0 / 0</b></div>
     </div>
 
-    <!-- F3 Fine-Grained Settings Drawer -->
-    <div id="settings-drawer" class="glass-panel">
-      <div class="panel-hdr">
-        <span>SETTINGS [F3]</span>
-        <button id="btn-close-set" class="close-mini" tabindex="-1">&#10005;</button>
-      </div>
-      <div class="preset-grid">
-        <button class="preset-btn" data-preset="ULTRA" tabindex="-1">ULTRA</button>
-        <button class="preset-btn active" data-preset="HIGH" tabindex="-1">HIGH</button>
-        <button class="preset-btn" data-preset="BALANCED" tabindex="-1">BALANCED</button>
-        <button class="preset-btn" data-preset="PERFORMANCE" tabindex="-1">PERF</button>
-        <button class="preset-btn" data-preset="MOBILE" tabindex="-1">MOBILE</button>
-      </div>
-      <div class="set-quick-toggles">
-        <button type="button" class="pill mode" id="input-mode-pill" title="Press M to toggle" tabindex="-1">
-          MODE: KEYBOARD
-        </button>
-        <button type="button" class="pill mode" id="bgm-pill" title="Press N to toggle music" tabindex="-1">
-          BGM: ON
-        </button>
-        <button type="button" class="pill mode" id="sfx-pill" title="Press V to toggle SFX" tabindex="-1">
-          SFX: ON
-        </button>
-      </div>
-      <div class="set-sec">Display &amp; Pipeline</div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Resolution Scale</span><span id="val-res-scale">100%</span></div>
-        <input id="set-res-scale" type="range" min="65" max="150" step="5" value="100" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Max DPR Cap</span><span id="val-dpr-cap">1.35</span></div>
-        <select id="set-dpr-cap" tabindex="-1">
-          <option value="1.0">1.0</option>
-          <option value="1.35" selected>1.35 (High Default)</option>
-          <option value="1.75">1.75 (Ultra)</option>
-          <option value="native">Native</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Anti-Aliasing (MSAA)</span><span id="val-msaa">Off</span></div>
-        <select id="set-msaa" tabindex="-1">
-          <option value="0" selected>Off (v5 Default)</option>
-          <option value="2">2x MSAA</option>
-          <option value="4">4x MSAA</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Parallax Relief (6+1)</span><span id="val-pom">On</span></div>
-        <select id="set-pom" tabindex="-1">
-          <option value="0">Off (Normals)</option>
-          <option value="1" selected>6+1 Steep Relief (Default)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Ambient Occlusion</span><span id="val-ao-mode">Full</span></div>
-        <select id="set-ao-mode" tabindex="-1">
-          <option value="0">Off</option>
-          <option value="1">Baked (Material + Vertex)</option>
-          <option value="2" selected>Full (Baked + Contact)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>AO Intensity</span><span id="val-ao-int">1.00</span></div>
-        <input id="set-ao-int" type="range" min="0" max="1.50" step="0.05" value="1.00" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Global Illumination</span><span id="val-gi-mode">2-Bounce</span></div>
-        <select id="set-gi-mode" tabindex="-1">
-          <option value="0">Off (Flat Hemi)</option>
-          <option value="1">1-Bounce (5x4x32 BVH)</option>
-          <option value="2" selected>2-Bounce (Multi-Bounce)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>GI Quality</span><span id="val-gi-quality">Vertex</span></div>
-        <select id="set-gi-quality" tabindex="-1">
-          <option value="1" selected>Vertex (Mobile Fast)</option>
-          <option value="2">Fragment (4-Fetch 3D)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>GI Intensity</span><span id="val-gi-int">1.00</span></div>
-        <input id="set-gi-int" type="range" min="0" max="2.00" step="0.05" value="1.00" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Static Shadows</span><span id="val-shadow-mode">High</span></div>
-        <select id="set-shadow-mode" tabindex="-1">
-          <option value="0">Off</option>
-          <option value="1">Fast (512x1024 1-tap)</option>
-          <option value="2" selected>High (PCF 4-taps)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Shadow Strength</span><span id="val-shadow-str">0.72</span></div>
-        <input id="set-shadow-str" type="range" min="0" max="1.00" step="0.05" value="0.72" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Water Reflections</span><span id="val-water-refl">Planar Full</span></div>
-        <select id="set-water-refl" tabindex="-1">
-          <option value="0">Off (IBL + SSS)</option>
-          <option value="1">Planar 1/2-Rate (Balanced)</option>
-          <option value="2" selected>Planar Full (High / Ultra)</option>
-        </select>
-      </div>
-      <div class="set-sec">Post-Processing &amp; Color</div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Sun Optics</span><span id="val-sun-mode">Disc + Flare</span></div>
-        <select id="set-sun-mode" tabindex="-1">
-          <option value="0">Off (Sky Halo Only)</option>
-          <option value="1">Disc Only (Eddington + HG)</option>
-          <option value="2" selected>Disc + Anamorphic Flare</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Bloom Strength</span><span id="val-bloom-str">0.26</span></div>
-        <input id="set-bloom-str" type="range" min="0" max="0.60" step="0.02" value="0.26" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Bloom Resolution</span><span id="val-bloom-res">1/4</span></div>
-        <select id="set-bloom-res" tabindex="-1">
-          <option value="2">1/2 (Ultra)</option>
-          <option value="4" selected>1/4 (Fast Default)</option>
-          <option value="8">1/8 (Mobile Eco)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>AgX Exposure</span><span id="val-exposure">1.00</span></div>
-        <input id="set-exposure" type="range" min="0.75" max="1.30" step="0.01" value="1.00" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>35mm Film Grain</span><span id="val-grain">0.048</span></div>
-        <input id="set-grain" type="range" min="0" max="0.09" step="0.002" value="0.048" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Chromatic Aberration</span><span id="val-ca">0.0012</span></div>
-        <input id="set-ca" type="range" min="0" max="0.0030" step="0.0002" value="0.0012" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>IBL Intensity</span><span id="val-ibl">0.62</span></div>
-        <input id="set-ibl" type="range" min="0" max="1.0" step="0.02" value="0.62" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Auto-FPS Floor</span><span id="val-fps-floor">&gt;=60</span></div>
-        <select id="set-fps-floor" tabindex="-1">
-          <option value="0">Off</option>
-          <option value="60" selected>&gt;= 60 FPS (Default)</option>
-          <option value="90">&gt;= 90 FPS</option>
-          <option value="120">&gt;= 120 FPS</option>
-        </select>
-      </div>
-      <div class="set-sec">Audio Mixer</div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Master Volume</span><span id="val-vol-master">80%</span></div>
-        <input id="set-vol-master" type="range" min="0" max="1" step="0.02" value="0.80" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Weapons / SFX</span><span id="val-vol-sfx">85%</span></div>
-        <input id="set-vol-sfx" type="range" min="0" max="1" step="0.02" value="0.85" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Music (BGM)</span><span id="val-vol-bgm">65%</span></div>
-        <input id="set-vol-bgm" type="range" min="0" max="1" step="0.02" value="0.65" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Squadron Comms</span><span id="val-vol-comms">90%</span></div>
-        <input id="set-vol-comms" type="range" min="0" max="1" step="0.02" value="0.90" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Sub-Bass Punch</span><span id="val-sfx-sub">95%</span></div>
-        <input id="set-sfx-sub" type="range" min="0" max="1.5" step="0.05" value="0.95" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Space Reverb</span><span id="val-sfx-rev">22%</span></div>
-        <input id="set-sfx-rev" type="range" min="0" max="0.5" step="0.02" value="0.22" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Stereo Delay</span><span id="val-sfx-del">14%</span></div>
-        <input id="set-sfx-del" type="range" min="0" max="0.4" step="0.02" value="0.14" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>3D Air Absorption</span><span id="val-aud-spatial">On</span></div>
-        <select id="set-aud-spatial" tabindex="-1">
-          <option value="true" selected>On (Distance LPF + Wet)</option>
-          <option value="false">Off (Flat 2D)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Explosion Ducking</span><span id="val-aud-duck">On</span></div>
-        <select id="set-aud-duck" tabindex="-1">
-          <option value="true" selected>On (Sidechain BGM)</option>
-          <option value="false">Off</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Max SFX Voices</span><span id="val-aud-voices">32</span></div>
-        <select id="set-aud-voices" tabindex="-1">
-          <option value="16">16 (Low CPU)</option>
-          <option value="32" selected>32 (Default)</option>
-          <option value="48">48 (High)</option>
-          <option value="64">64 (Unrestricted)</option>
-        </select>
-      </div>
-      <div class="set-sec">Touch &amp; Haptics</div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Control Size</span><span id="val-touch-scale">100%</span></div>
-        <input id="set-touch-scale" type="range" min="0.7" max="1.4" step="0.05" value="1" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Control Opacity</span><span id="val-touch-opacity">75%</span></div>
-        <input id="set-touch-opacity" type="range" min="0.3" max="1" step="0.05" value="0.75" tabindex="-1" />
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Handedness (stick side)</span><span id="val-touch-hand">Right</span></div>
-        <select id="set-touch-hand" tabindex="-1">
-          <option value="false" selected>Right-handed (stick left)</option>
-          <option value="true">Left-handed (stick right)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Auto-Fire (touch)</span><span id="val-autofire">On</span></div>
-        <select id="set-autofire" tabindex="-1">
-          <option value="true" selected>On (hold FIRE = lock-on)</option>
-          <option value="false">Off (hold FIRE = shoot)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Haptic Feedback</span><span id="val-haptics">On</span></div>
-        <select id="set-haptics" tabindex="-1">
-          <option value="true" selected>On (Android / Vibration API)</option>
-          <option value="false">Off</option>
-        </select>
-      </div>
-      <div class="set-sec">Privacy</div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Anonymous Perf Telemetry</span><span id="val-telemetry">On</span></div>
-        <select id="set-telemetry" tabindex="-1">
-          <option value="true" selected>On (FPS &amp; GPU only, no cookies)</option>
-          <option value="false">Off</option>
-        </select>
-      </div>
-      <div class="set-sec">Developer &amp; Debug Inspectors</div>
-      <div class="preset-grid">
-        <button
-          id="btn-dbg-profiler"
-          class="set-copy-btn"
-          type="button"
-          tabindex="-1"
-          title="Hardware Profiler (F2)"
-        >
-          F2 Perf
-        </button>
-        <button id="btn-dbg-st4d" class="set-copy-btn" type="button" tabindex="-1" title="ST4D 3D Debug (F4)">
-          F4 ST4D
-        </button>
-        <button id="btn-dbg-analysis" class="set-copy-btn" type="button" tabindex="-1" title="Pilot Pipeline (F5)">
-          F5 Pilot
-        </button>
-        <button
-          id="btn-dbg-shadows"
-          class="set-copy-btn"
-          type="button"
-          tabindex="-1"
-          title="Shadow Inspector (F6)"
-        >
-          F6 Shad
-        </button>
-        <button id="btn-dbg-gi" class="set-copy-btn" type="button" tabindex="-1" title="GI Inspector (F7)">
-          F7 GI
-        </button>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>AO Debug View</span><span id="val-ao-debug">Off</span></div>
-        <select id="set-ao-debug" tabindex="-1">
-          <option value="0" selected>Off (PBR Final)</option>
-          <option value="1">AO Buffer (Grayscale)</option>
-        </select>
-      </div>
-      <div class="set-row">
-        <div class="set-lbl"><span>Water Debug View</span><span id="val-water-debug">Off</span></div>
-        <select id="set-water-debug" tabindex="-1">
-          <option value="0" selected>Off (PBR Final)</option>
-          <option value="1">Planar Reflection Buffer</option>
-          <option value="2">Penetration &amp; Ripples</option>
-        </select>
-      </div>
-      <div class="set-sec">Build &amp; Version</div>
-      <div class="set-version-row">
-        <span id="settings-version-text" class="set-version-text">--</span>
-        <button id="btn-copy-version" class="set-copy-btn" type="button" tabindex="-1">Copy</button>
+    <!-- Screen 06: Pause & Tabbed Settings Modal (replaces flat F3 drawer) -->
+    <div
+      id="pause-screen"
+      class="overlay pause-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pause-title"
+      aria-hidden="true"
+    >
+      <div class="pause-backdrop" aria-hidden="true"></div>
+      <div class="pause-vignette" aria-hidden="true"></div>
+      <div class="pause-scanlines" aria-hidden="true"></div>
+      <div class="pause-wrap">
+        <div id="settings-drawer" class="pause-card cut strong">
+          <div class="pause-head">
+            <h2 id="pause-title">PAUSED</h2>
+            <span id="pause-mission-chip" class="chip cy mono"
+              >SECTOR 01 // CORRIDOR &middot; 00:00 &middot; SCORE 000000</span
+            >
+            <span id="pause-esc-hint" class="pause-esc-hint">ESC = RESUME</span>
+            <button id="btn-close-set" class="close-mini is-hidden" type="button" tabindex="-1" aria-label="Close">
+              &#10005;
+            </button>
+          </div>
+
+          <div class="pause-tabs" role="tablist" aria-label="Settings Categories">
+            <button
+              type="button"
+              class="pause-tab on"
+              role="tab"
+              id="tab-btn-graphics"
+              data-tab="graphics"
+              aria-selected="true"
+              aria-controls="pause-tab-graphics"
+            >
+              GRAPHICS
+            </button>
+            <button
+              type="button"
+              class="pause-tab"
+              role="tab"
+              id="tab-btn-controls"
+              data-tab="controls"
+              aria-selected="false"
+              aria-controls="pause-tab-controls"
+              tabindex="-1"
+            >
+              CONTROLS
+            </button>
+            <button
+              type="button"
+              class="pause-tab"
+              role="tab"
+              id="tab-btn-audio"
+              data-tab="audio"
+              aria-selected="false"
+              aria-controls="pause-tab-audio"
+              tabindex="-1"
+            >
+              AUDIO
+            </button>
+            <button
+              type="button"
+              class="pause-tab"
+              role="tab"
+              id="tab-btn-system"
+              data-tab="system"
+              aria-selected="false"
+              aria-controls="pause-tab-system"
+              tabindex="-1"
+            >
+              SYSTEM
+            </button>
+          </div>
+
+          <div class="pause-body">
+            <!-- TAB 1: GRAPHICS -->
+            <div id="pause-tab-graphics" class="pause-tabpanel" role="tabpanel" aria-labelledby="tab-btn-graphics">
+              <div class="p-row p-row-preset">
+                <div class="p-k">
+                  <span class="lbl">QUALITY PRESET</span>
+                </div>
+                <div class="seg" role="group" aria-label="Quality Preset">
+                  <button type="button" class="preset-btn" data-preset="ULTRA">ULTRA</button>
+                  <button type="button" class="preset-btn active on" data-preset="HIGH">HIGH</button>
+                  <button type="button" class="preset-btn" data-preset="BALANCED">BALANCED</button>
+                  <button type="button" class="preset-btn" data-preset="PERFORMANCE">PERF</button>
+                  <button type="button" class="preset-btn" data-preset="MOBILE">MOBILE</button>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-res-scale">RESOLUTION SCALE</label>
+                  <p>Internal render &mdash; direct FPS impact</p>
+                </div>
+                <div class="d1-slider" data-slider="set-res-scale">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-res-scale" type="range" min="65" max="150" step="5" value="100" />
+                  <span id="val-res-scale" class="pct mono">100%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">DPR CAP</span>
+                  <p>Pixel density ceiling</p>
+                </div>
+                <div class="seg" data-sync-select="set-dpr-cap" role="group" aria-label="DPR Cap">
+                  <button type="button" data-val="1.0">1.0</button>
+                  <button type="button" data-val="1.35" class="on">1.35</button>
+                  <button type="button" data-val="1.75">1.75</button>
+                  <button type="button" data-val="native">Native</button>
+                </div>
+                <select id="set-dpr-cap" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="1.0">1.0</option>
+                  <option value="1.35" selected>1.35 (High Default)</option>
+                  <option value="1.75">1.75 (Ultra)</option>
+                  <option value="native">Native</option>
+                </select>
+                <span id="val-dpr-cap" class="sr-control" aria-hidden="true">1.35</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">ANTI-ALIASING (MSAA)</span>
+                  <p>Edge smoothing</p>
+                </div>
+                <div class="seg" data-sync-select="set-msaa" role="group" aria-label="Anti-Aliasing MSAA">
+                  <button type="button" data-val="0" class="on">Off</button>
+                  <button type="button" data-val="2">2&times;</button>
+                  <button type="button" data-val="4">4&times;</button>
+                </div>
+                <select id="set-msaa" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="0" selected>Off (v5 Default)</option>
+                  <option value="2">2x MSAA</option>
+                  <option value="4">4x MSAA</option>
+                </select>
+                <span id="val-msaa" class="sr-control" aria-hidden="true">Off</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-ao-int">AMBIENT OCCLUSION</label>
+                  <p>Contact shadow intensity &mdash; depth under structures</p>
+                </div>
+                <div class="d1-slider" data-slider="set-ao-int">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-ao-int" type="range" min="0" max="1.50" step="0.05" value="1.00" />
+                  <span id="val-ao-int" class="pct mono">1.00</span>
+                </div>
+              </div>
+
+              <div class="p-row p-row-last">
+                <div class="p-k">
+                  <span class="lbl">GLOBAL ILLUMINATION</span>
+                  <p id="pause-gi-desc">2-bounce light bounce &mdash; costly on mobile</p>
+                </div>
+                <button
+                  id="tog-gi-enabled"
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Global Illumination"
+                  data-sync-gi="set-gi-mode"
+                ></button>
+              </div>
+
+              <details class="adv-details">
+                <summary class="adv-summary">ADVANCED GRAPHICS &amp; POST-FX</summary>
+                <div class="adv-grid">
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-pom">PARALLAX RELIEF</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-pom" class="d1-select">
+                        <option value="0">Off (Normals)</option>
+                        <option value="1" selected>6+1 Steep Relief</option>
+                      </select>
+                      <span id="val-pom" class="mono p-val">On</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-ao-mode">AO MODE</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-ao-mode" class="d1-select">
+                        <option value="0">Off</option>
+                        <option value="1">Baked (Material + Vertex)</option>
+                        <option value="2" selected>Full (Baked + Contact)</option>
+                      </select>
+                      <span id="val-ao-mode" class="mono p-val">Full</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-gi-mode">GI BOUNCES</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-gi-mode" class="d1-select">
+                        <option value="0">Off (Flat Hemi)</option>
+                        <option value="1">1-Bounce (BVH)</option>
+                        <option value="2" selected>2-Bounce (Multi)</option>
+                      </select>
+                      <span id="val-gi-mode" class="mono p-val">2-Bounce</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-gi-quality">GI QUALITY</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-gi-quality" class="d1-select">
+                        <option value="1" selected>Vertex (Fast)</option>
+                        <option value="2">Fragment (4-Fetch 3D)</option>
+                      </select>
+                      <span id="val-gi-quality" class="mono p-val">Vertex</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-gi-int">GI INTENSITY</label></div>
+                    <div class="d1-slider" data-slider="set-gi-int">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-gi-int" type="range" min="0" max="2.00" step="0.05" value="1.00" />
+                      <span id="val-gi-int" class="pct mono">1.00</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-shadow-mode">STATIC SHADOWS</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-shadow-mode" class="d1-select">
+                        <option value="0">Off</option>
+                        <option value="1">Fast (1-tap)</option>
+                        <option value="2" selected>High (PCF 4-taps)</option>
+                      </select>
+                      <span id="val-shadow-mode" class="mono p-val">High</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-shadow-str">SHADOW STRENGTH</label></div>
+                    <div class="d1-slider" data-slider="set-shadow-str">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-shadow-str" type="range" min="0" max="1.00" step="0.05" value="0.72" />
+                      <span id="val-shadow-str" class="pct mono">0.72</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-water-refl">WATER REFLECTIONS</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-water-refl" class="d1-select">
+                        <option value="0">Off (IBL + SSS)</option>
+                        <option value="1">Planar 1/2-Rate</option>
+                        <option value="2" selected>Planar Full</option>
+                      </select>
+                      <span id="val-water-refl" class="mono p-val">Planar Full</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-sun-mode">SUN OPTICS</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-sun-mode" class="d1-select">
+                        <option value="0">Off (Sky Halo Only)</option>
+                        <option value="1">Disc Only</option>
+                        <option value="2" selected>Disc + Flare</option>
+                      </select>
+                      <span id="val-sun-mode" class="mono p-val">Disc + Flare</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-bloom-str">BLOOM STRENGTH</label></div>
+                    <div class="d1-slider" data-slider="set-bloom-str">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-bloom-str" type="range" min="0" max="0.60" step="0.02" value="0.26" />
+                      <span id="val-bloom-str" class="pct mono">0.26</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-bloom-res">BLOOM RESOLUTION</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-bloom-res" class="d1-select">
+                        <option value="2">1/2 (Ultra)</option>
+                        <option value="4" selected>1/4 (Fast)</option>
+                        <option value="8">1/8 (Mobile)</option>
+                      </select>
+                      <span id="val-bloom-res" class="mono p-val">1/4</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-exposure">EXPOSURE</label></div>
+                    <div class="d1-slider" data-slider="set-exposure">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-exposure" type="range" min="0.75" max="1.30" step="0.01" value="1.00" />
+                      <span id="val-exposure" class="pct mono">1.00</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-grain">FILM GRAIN</label></div>
+                    <div class="d1-slider" data-slider="set-grain">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-grain" type="range" min="0" max="0.09" step="0.002" value="0.048" />
+                      <span id="val-grain" class="pct mono">0.048</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-ca">CHROMATIC ABERRATION</label></div>
+                    <div class="d1-slider" data-slider="set-ca">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-ca" type="range" min="0" max="0.0030" step="0.0002" value="0.0012" />
+                      <span id="val-ca" class="pct mono">0.0012</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-ibl">AMBIENT SKY LIGHT</label></div>
+                    <div class="d1-slider" data-slider="set-ibl">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-ibl" type="range" min="0" max="1.0" step="0.02" value="0.62" />
+                      <span id="val-ibl" class="pct mono">0.62</span>
+                    </div>
+                  </div>
+                  <div class="p-row p-row-last">
+                    <div class="p-k"><label class="lbl" for="set-fps-floor">AUTO-FPS TARGET</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-fps-floor" class="d1-select">
+                        <option value="0">Off</option>
+                        <option value="60" selected>&gt;= 60 FPS</option>
+                        <option value="90">&gt;= 90 FPS</option>
+                        <option value="120">&gt;= 120 FPS</option>
+                      </select>
+                      <span id="val-fps-floor" class="mono p-val">&gt;=60</span>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- TAB 2: CONTROLS -->
+            <div
+              id="pause-tab-controls"
+              class="pause-tabpanel is-hidden"
+              role="tabpanel"
+              aria-labelledby="tab-btn-controls"
+            >
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">AIM MODE</span>
+                  <p>Toggle between keyboard steering and mouse reticle aim [M]</p>
+                </div>
+                <button type="button" class="chip cy bf-chip-btn" id="input-mode-pill" title="Press M to toggle">
+                  MODE: KEYBOARD
+                </button>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">HAPTIC FEEDBACK</span>
+                  <p>Gamepad rumble and mobile vibration on impacts</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Haptic Feedback"
+                  data-sync-bool="set-haptics"
+                ></button>
+                <select id="set-haptics" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="true" selected>On</option>
+                  <option value="false">Off</option>
+                </select>
+                <span id="val-haptics" class="sr-control" aria-hidden="true">On</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">TOUCH AUTO-FIRE</span>
+                  <p>Hold FIRE to lock homing missiles on touch screens</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Touch Auto-Fire"
+                  data-sync-bool="set-autofire"
+                ></button>
+                <select id="set-autofire" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="true" selected>On</option>
+                  <option value="false">Off</option>
+                </select>
+                <span id="val-autofire" class="sr-control" aria-hidden="true">On</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">TOUCH HANDEDNESS</span>
+                  <p>Virtual flight stick side on touch screens</p>
+                </div>
+                <div class="seg" data-sync-select="set-touch-hand" role="group" aria-label="Touch Handedness">
+                  <button type="button" data-val="false" class="on">Right</button>
+                  <button type="button" data-val="true">Left</button>
+                </div>
+                <select id="set-touch-hand" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="false" selected>Right</option>
+                  <option value="true">Left</option>
+                </select>
+                <span id="val-touch-hand" class="sr-control" aria-hidden="true">Right</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-touch-scale">TOUCH CONTROL SIZE</label>
+                  <p>Virtual stick &amp; button scale</p>
+                </div>
+                <div class="d1-slider" data-slider="set-touch-scale">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-touch-scale" type="range" min="0.7" max="1.4" step="0.05" value="1" />
+                  <span id="val-touch-scale" class="pct mono">100%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-touch-opacity">TOUCH OPACITY</label>
+                  <p>Transparency of on-screen flight buttons</p>
+                </div>
+                <div class="d1-slider" data-slider="set-touch-opacity">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-touch-opacity" type="range" min="0.3" max="1" step="0.05" value="0.75" />
+                  <span id="val-touch-opacity" class="pct mono">75%</span>
+                </div>
+              </div>
+
+              <div class="pause-flight-ref" aria-label="Flight Controls Reminder">
+                <div class="lbl small pause-ref-title">FLIGHT CONTROLS REMINDER</div>
+                <div class="pause-ref-grid">
+                  <div>
+                    <span class="k">STEER</span
+                    ><span class="v"><kbd>WASD</kbd><kbd>ZQSD</kbd><kbd>ARROWS</kbd></span>
+                  </div>
+                  <div>
+                    <span class="k">FIRE / LOCK</span
+                    ><span class="v"><kbd>LMB</kbd><kbd>J</kbd><kbd>RMB hold</kbd></span>
+                  </div>
+                  <div>
+                    <span class="k">BARREL ROLL</span
+                    ><span class="v"><kbd>Q</kbd><kbd>E</kbd><kbd>&times;2</kbd></span>
+                  </div>
+                  <div>
+                    <span class="k">BOOST / BRAKE</span><span class="v"><kbd>SPACE</kbd><kbd>C</kbd></span>
+                  </div>
+                  <div>
+                    <span class="k">NOVA BOMB</span><span class="v"><kbd>B</kbd><kbd>L</kbd></span>
+                  </div>
+                  <div>
+                    <span class="k">PHOTO / PAUSE</span><span class="v"><kbd>P</kbd><kbd>ESC</kbd></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 3: AUDIO -->
+            <div
+              id="pause-tab-audio"
+              class="pause-tabpanel is-hidden"
+              role="tabpanel"
+              aria-labelledby="tab-btn-audio"
+            >
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">AUDIO CHANNELS</span>
+                  <p>Quick mute toggles for music [N] and sound effects [V]</p>
+                </div>
+                <div class="p-ctrl-inline">
+                  <button type="button" class="chip cy bf-chip-btn" id="bgm-pill" title="Press N to toggle music">
+                    BGM: ON
+                  </button>
+                  <button type="button" class="chip cy bf-chip-btn" id="sfx-pill" title="Press V to toggle SFX">
+                    SFX: ON
+                  </button>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-vol-master">MASTER VOLUME</label>
+                  <p>Overall audio output level</p>
+                </div>
+                <div class="d1-slider" data-slider="set-vol-master">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-vol-master" type="range" min="0" max="1" step="0.02" value="0.80" />
+                  <span id="val-vol-master" class="pct mono">80%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-vol-bgm">MUSIC (BGM)</label>
+                  <p>Orchestral soundtrack &mdash; automatically ducks to 30% in pause</p>
+                </div>
+                <div class="d1-slider" data-slider="set-vol-bgm">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-vol-bgm" type="range" min="0" max="1" step="0.02" value="0.65" />
+                  <span id="val-vol-bgm" class="pct mono">65%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-vol-sfx">WEAPONS &amp; SFX</label>
+                  <p>Lasers, explosions, impacts and engine thrusters</p>
+                </div>
+                <div class="d1-slider" data-slider="set-vol-sfx">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-vol-sfx" type="range" min="0" max="1" step="0.02" value="0.85" />
+                  <span id="val-vol-sfx" class="pct mono">85%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-vol-comms">SQUADRON COMMS</label>
+                  <p>Wingman radio chirps and alerts</p>
+                </div>
+                <div class="d1-slider" data-slider="set-vol-comms">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-vol-comms" type="range" min="0" max="1" step="0.02" value="0.90" />
+                  <span id="val-vol-comms" class="pct mono">90%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">3D SPATIAL AUDIO</span>
+                  <p>Distance filtering and stereo depth cues</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="3D Spatial Audio"
+                  data-sync-bool="set-aud-spatial"
+                ></button>
+                <select id="set-aud-spatial" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="true" selected>On</option>
+                  <option value="false">Off</option>
+                </select>
+                <span id="val-aud-spatial" class="sr-control" aria-hidden="true">On</span>
+              </div>
+
+              <div class="p-row p-row-last">
+                <div class="p-k">
+                  <span class="lbl">EXPLOSION DUCKING</span>
+                  <p>Briefly dips music during heavy impacts and radio comms</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Explosion Ducking"
+                  data-sync-bool="set-aud-duck"
+                ></button>
+                <select id="set-aud-duck" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="true" selected>On</option>
+                  <option value="false">Off</option>
+                </select>
+                <span id="val-aud-duck" class="sr-control" aria-hidden="true">On</span>
+              </div>
+
+              <details class="adv-details">
+                <summary class="adv-summary">ADVANCED MIXER</summary>
+                <div class="adv-grid">
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-sfx-sub">SUB-BASS PUNCH</label></div>
+                    <div class="d1-slider" data-slider="set-sfx-sub">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-sfx-sub" type="range" min="0" max="1.5" step="0.05" value="0.95" />
+                      <span id="val-sfx-sub" class="pct mono">95%</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-sfx-rev">SPACE REVERB</label></div>
+                    <div class="d1-slider" data-slider="set-sfx-rev">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-sfx-rev" type="range" min="0" max="0.5" step="0.02" value="0.22" />
+                      <span id="val-sfx-rev" class="pct mono">22%</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-sfx-del">STEREO DELAY</label></div>
+                    <div class="d1-slider" data-slider="set-sfx-del">
+                      <span class="track" aria-hidden="true"></span>
+                      <span class="fill" aria-hidden="true"></span>
+                      <span class="knob" aria-hidden="true"></span>
+                      <input id="set-sfx-del" type="range" min="0" max="0.4" step="0.02" value="0.14" />
+                      <span id="val-sfx-del" class="pct mono">14%</span>
+                    </div>
+                  </div>
+                  <div class="p-row p-row-last">
+                    <div class="p-k"><label class="lbl" for="set-aud-voices">MAX SFX VOICES</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-aud-voices" class="d1-select">
+                        <option value="16">16 (Low CPU)</option>
+                        <option value="32" selected>32 (Default)</option>
+                        <option value="48">48 (High)</option>
+                        <option value="64">64 (Unrestricted)</option>
+                      </select>
+                      <span id="val-aud-voices" class="mono p-val">32</span>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- TAB 4: SYSTEM -->
+            <div
+              id="pause-tab-system"
+              class="pause-tabpanel is-hidden"
+              role="tabpanel"
+              aria-labelledby="tab-btn-system"
+            >
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">INTERFACE STYLE</span>
+                  <p>Live CSS surface preset for HUD, menus &amp; backdrop blur</p>
+                </div>
+                <div class="seg" data-sync-select="set-hud-style" role="group" aria-label="Interface Style">
+                  <button type="button" data-val="MINIMAL">Minimal</button>
+                  <button type="button" data-val="GLASS" class="on">Glass</button>
+                  <button type="button" data-val="SOLID">Solid</button>
+                </div>
+                <select id="set-hud-style" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="MINIMAL">Minimal</option>
+                  <option value="GLASS" selected>Glass</option>
+                  <option value="SOLID">Solid</option>
+                  <option value="CUSTOM">Custom</option>
+                </select>
+                <span id="val-hud-style" class="sr-control" aria-hidden="true">Glass</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-hud-opacity">HUD BACKGROUND</label>
+                  <p>In-game HUD panel opacity &mdash; lower for maximum visibility</p>
+                </div>
+                <div class="d1-slider" data-slider="set-hud-opacity">
+                  <span class="track"></span>
+                  <span class="fill"></span>
+                  <span class="knob"></span>
+                  <input id="set-hud-opacity" type="range" min="0" max="1" step="0.05" value="0.85" />
+                  <span id="val-hud-opacity" class="pct mono">85%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-ui-modal-opacity">MENU &amp; MODAL OPACITY</label>
+                  <p>Pause, briefing &amp; mission report panel transparency</p>
+                </div>
+                <div class="d1-slider" data-slider="set-ui-modal-opacity">
+                  <span class="track"></span>
+                  <span class="fill"></span>
+                  <span class="knob"></span>
+                  <input id="set-ui-modal-opacity" type="range" min="0.45" max="1" step="0.05" value="0.95" />
+                  <span id="val-ui-modal-opacity" class="pct mono">95%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">GLASS BLUR</span>
+                  <p>Frosted backdrop blur on HUD &amp; menus &mdash; off saves mobile GPU</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Glass Blur"
+                  data-sync-bool="set-ui-blur"
+                ></button>
+                <select id="set-ui-blur" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="true" selected>On</option>
+                  <option value="false">Off</option>
+                </select>
+                <span id="val-ui-blur" class="sr-control" aria-hidden="true">On</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">FPS COUNTER</span>
+                  <p>Live frame rate &amp; frame time badge in top-right HUD</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="FPS Counter"
+                  data-sync-bool="set-show-fps"
+                ></button>
+                <select id="set-show-fps" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="true" selected>On</option>
+                  <option value="false">Off</option>
+                </select>
+                <span id="val-show-fps" class="sr-control" aria-hidden="true">On</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">ANONYMOUS PERF TELEMETRY</span>
+                  <p>FPS &amp; GPU model only &mdash; zero cookies or personal data</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Anonymous Performance Telemetry"
+                  data-sync-bool="set-telemetry"
+                ></button>
+                <select id="set-telemetry" class="sr-control" aria-hidden="true" tabindex="-1">
+                  <option value="true" selected>On</option>
+                  <option value="false">Off</option>
+                </select>
+                <span id="val-telemetry" class="sr-control" aria-hidden="true">On</span>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">BUILD &amp; VERSION</span>
+                  <p id="settings-version-text" class="mono p-ver-line">--</p>
+                </div>
+                <button id="btn-copy-version" class="chip cy bf-chip-btn" type="button">COPY</button>
+              </div>
+
+              <div id="sys-debug-hint" class="sys-debug-hint">
+                Developer inspectors hidden &middot; press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> or launch
+                with
+                <kbd>?debug=1</kbd>
+              </div>
+
+              <div class="debug-only">
+                <div class="p-row">
+                  <div class="p-k">
+                    <span class="lbl">DEVELOPER INSPECTORS</span>
+                    <p>Live hardware profiler, ST4D hitboxes, shadow &amp; GI views</p>
+                  </div>
+                  <div class="debug-btn-row">
+                    <button
+                      id="btn-dbg-profiler"
+                      class="chip cy bf-chip-btn"
+                      type="button"
+                      title="Hardware Profiler (F2)"
+                    >
+                      F2 PERF
+                    </button>
+                    <button id="btn-dbg-st4d" class="chip bf-chip-btn" type="button" title="ST4D 3D Debug (F4)">
+                      F4 ST4D
+                    </button>
+                    <button
+                      id="btn-dbg-analysis"
+                      class="chip bf-chip-btn"
+                      type="button"
+                      title="Pilot Pipeline (F5)"
+                    >
+                      F5 PILOT
+                    </button>
+                    <button
+                      id="btn-dbg-shadows"
+                      class="chip bf-chip-btn"
+                      type="button"
+                      title="Shadow Inspector (F6)"
+                    >
+                      F6 SHAD
+                    </button>
+                    <button id="btn-dbg-gi" class="chip bf-chip-btn" type="button" title="GI Inspector (F7)">
+                      F7 GI
+                    </button>
+                  </div>
+                </div>
+                <div class="p-row">
+                  <div class="p-k"><label class="lbl" for="set-ao-debug">AO DEBUG VIEW</label></div>
+                  <div class="p-ctrl-inline">
+                    <select id="set-ao-debug" class="d1-select">
+                      <option value="0" selected>Off (PBR Final)</option>
+                      <option value="1">AO Buffer (Grayscale)</option>
+                    </select>
+                    <span id="val-ao-debug" class="mono p-val">Off</span>
+                  </div>
+                </div>
+                <div class="p-row p-row-last">
+                  <div class="p-k"><label class="lbl" for="set-water-debug">WATER DEBUG VIEW</label></div>
+                  <div class="p-ctrl-inline">
+                    <select id="set-water-debug" class="d1-select">
+                      <option value="0" selected>Off (PBR Final)</option>
+                      <option value="1">Planar Reflection Buffer</option>
+                      <option value="2">Penetration &amp; Ripples</option>
+                    </select>
+                    <span id="val-water-debug" class="mono p-val">Off</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="pause-foot">
+            <button id="btn-pause-resume" type="button" class="btn">RESUME <kbd>ESC</kbd></button>
+            <button id="btn-pause-restart" type="button" class="btn ghost">RESTART SECTOR</button>
+            <button id="btn-pause-abort" type="button" class="btn danger">ABORT MISSION</button>
+            <button id="btn-pause-abort-cancel" type="button" class="btn ghost is-hidden">CANCEL</button>
+            <span class="sp" aria-hidden="true"></span>
+            <button
+              id="btn-pause-fullscreen"
+              type="button"
+              class="chip pause-fs-chip"
+              title="Toggle Fullscreen (F11)"
+            >
+              FULLSCREEN <kbd>F11</kbd>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
-    <div id="end-screen" class="overlay">
-      <div class="card glass-panel">
-        <div class="eyebrow" id="end-eyebrow">MISSION COMPLETE</div>
-        <h1 id="end-title">IRON BASTION SUNK</h1>
-        <p class="subtitle" id="end-summary">Corridor secured. Final score: 000000</p>
-        <div class="btn-row">
-          <button id="btn-retry-sector" class="primary" style="display: none">Retry Sector</button>
-          <button id="btn-replay" class="primary">Fly Again [Enter / R]</button>
+    <!-- Screens 07 & 08: Victory & Defeat Mission Reports -->
+    <div
+      id="end-screen"
+      class="overlay rep-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="end-title"
+      aria-hidden="true"
+    >
+      <div class="rep-backdrop" aria-hidden="true"></div>
+      <div class="rep-redtint" aria-hidden="true"></div>
+      <div class="rep-vignette" aria-hidden="true"></div>
+      <div class="rep-scanlines" aria-hidden="true"></div>
+      <div class="rep-wrap">
+        <div id="end-report-card" class="rep-card ok cut strong">
+          <div class="eyebrow" id="end-eyebrow">MISSION COMPLETE</div>
+          <h1 id="end-title">IRON BASTION SUNK</h1>
+          <p class="cause" id="end-summary">
+            Corridor secured &mdash; dreadnought destroyed, squadrons scattered.
+          </p>
+
+          <!-- Screen 07: Victory Report Body -->
+          <div id="end-victory-body">
+            <div class="rank-row">
+              <div id="end-rank-badge" class="rank" aria-label="Mission Rank">A</div>
+              <div class="rank-meta">
+                <div id="end-rank-title" class="lbl small rank-title">RANK &mdash; ACE</div>
+                <div id="end-rank-criteria" class="lbl small mono rank-criteria">
+                  RATING &mdash; ACCURACY 100% &middot; DAMAGE TAKEN 0 &middot; BOMBS LOST 0
+                </div>
+              </div>
+            </div>
+
+            <div class="stats-grid" aria-label="Mission Statistics">
+              <div class="cell">
+                <span class="lbl">TIME</span><span id="end-stat-time" class="v mono">00:00</span>
+              </div>
+              <div class="cell">
+                <span class="lbl">KILLS</span><span id="end-stat-kills" class="v mono">0</span>
+              </div>
+              <div class="cell">
+                <span class="lbl">ACCURACY</span><span id="end-stat-acc" class="v mono">100%</span>
+              </div>
+              <div class="cell">
+                <span class="lbl">DAMAGE</span><span id="end-stat-dmg" class="v mono">0</span>
+              </div>
+              <div class="cell">
+                <span class="lbl">BOMBS</span><span id="end-stat-bombs" class="v mono">3</span>
+              </div>
+              <div class="cell cell-score">
+                <span class="lbl">SCORE</span><span id="end-stat-score" class="v mono">000000</span>
+              </div>
+            </div>
+
+            <div class="breakdown" aria-label="Score Breakdown">
+              <div class="ln">
+                <span id="end-bd-base-lbl">Base score &mdash; 0 kills &middot; structures</span>
+                <span id="end-bd-base-val" class="mono">0</span>
+              </div>
+              <div class="ln">
+                <span id="end-bd-combo-lbl">Combo bonus (peak &times;1)</span>
+                <span id="end-bd-combo-val" class="mono">+0</span>
+              </div>
+              <div class="ln">
+                <span>No-hit bonus</span>
+                <span id="end-bd-nohit-val" class="mono">+0</span>
+              </div>
+              <div class="ln">
+                <span>Boss / sectors</span>
+                <span id="end-bd-boss-val" class="mono">+0</span>
+              </div>
+              <div class="ln tot">
+                <span>TOTAL</span>
+                <span id="end-bd-total-val" class="vv mono">000 000</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Screen 08: Defeat Report Body -->
+          <div id="end-defeat-body" class="is-hidden">
+            <div class="tip-box">
+              <div class="ic" aria-hidden="true">i</div>
+              <p>
+                <b>TIP &mdash; NEXT ATTEMPT</b>
+                <span id="end-tip-text">
+                  Bank behind the rig legs to break missile lock, then boost out. Your shield recharges when you
+                  break line of sight.
+                </span>
+              </p>
+            </div>
+
+            <div class="mini-stats" aria-label="Run Summary">
+              <div class="ms">
+                <span class="lbl">MISSION TIME</span><span id="end-fail-time" class="v mono">00:00</span>
+              </div>
+              <div class="ms"><span class="lbl">KILLS</span><span id="end-fail-kills" class="v mono">0</span></div>
+              <div class="ms">
+                <span class="lbl">BEST COMBO</span><span id="end-fail-combo" class="v mono">&times;1</span>
+              </div>
+              <div class="ms">
+                <span class="lbl">SCORE</span><span id="end-fail-score" class="v mono">000000</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="rep-foot">
+            <button id="btn-retry-sector" type="button" class="btn" style="display: none">
+              RETRY SECTOR 01 <kbd>ENTER</kbd>
+            </button>
+            <button id="btn-replay" type="button" class="btn">FLY AGAIN <kbd>ENTER</kbd><kbd>R</kbd></button>
+            <button id="btn-mission-select" type="button" class="btn ghost">MISSION SELECT</button>
+            <button id="btn-next-sector" type="button" class="btn ghost rep-next-btn is-hidden">
+              NEXT : SECTOR 02 &mdash; RED CANYON
+            </button>
+          </div>
         </div>
       </div>
     </div>
