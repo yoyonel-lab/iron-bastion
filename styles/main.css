@@ -1,13 +1,10 @@
 :root {
-  --slate-bg: rgba(13, 21, 34, 0.72);
-  --slate-border: rgba(130, 185, 255, 0.28);
-  --cyan: #57e6ff;
-  --emerald: #44f59a;
-  --amber: #ffbe4d;
-  --crimson: #ff4c65;
-  --cobalt: #3c7cff;
-  --text-main: #eaf3ff;
-  --text-dim: #92abc9;
+  --slate-bg: var(--panel);
+  --slate-border: var(--line);
+  --emerald: var(--green);
+  --crimson: var(--red);
+  --text-main: var(--ink);
+  --text-dim: var(--mut);
 }
 
 * {
@@ -94,7 +91,9 @@ canvas {
 }
 .stat-row strong {
   color: var(--text-main);
+  font-family: var(--fm);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -234,6 +233,7 @@ canvas {
 
 #telemetry-badge {
   padding: 6px 11px;
+  font-family: var(--fm);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -258,12 +258,17 @@ canvas {
   gap: 5px;
 }
 #score-val {
+  font-family: var(--fm);
   font-size: 22px;
   font-weight: 800;
   letter-spacing: 0.12em;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 12px rgba(87, 230, 255, 0.35);
+  text-shadow: 0 0 12px rgba(56, 214, 255, 0.35);
+}
+#boss-pct {
+  font-family: var(--fm);
+  font-variant-numeric: tabular-nums;
 }
 #boss-panel {
   margin-top: 4px;
@@ -966,7 +971,7 @@ body.photo-mode #touch-controls .flight-ui {
 #touch-btn-boost {
   right: calc(146px * var(--touch-scale));
   bottom: calc(20px * var(--touch-scale));
-  border-color: var(--cobalt);
+  border-color: var(--cyan);
 }
 #touch-btn-roll {
   right: calc(20px * var(--touch-scale));

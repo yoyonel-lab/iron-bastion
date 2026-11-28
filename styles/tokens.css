@@ -1,0 +1,44 @@
+/* ============================================================
+   IRON BASTION — Design Tokens (Source: docs/design/mockup.html)
+   Screen 09 "Système de design" — single source of truth
+   ============================================================ */
+
+:root {
+  /* Deep Flight surfaces */
+  --bg0: #04070d;
+  --bg1: #0b1322;
+  --bg2: #060b14;
+
+  /* Typography inks */
+  --ink: #eaf4ff;
+  --mut: #b9c9db;
+  --dim: #8ca2b8;
+
+  /* Translucent glass panels & hairlines */
+  --panel: rgba(9, 18, 32, 0.88);
+  --panel2: rgba(6, 13, 26, 0.95);
+  --line: rgba(140, 200, 255, 0.18);
+  --line2: rgba(140, 200, 255, 0.32);
+
+  /* Semantic state accents (color = state, never decorative) */
+  --cyan: #38d6ff;
+  --cyan2: #8debff;
+  --green: #3be8a8;
+  --amber: #ffb020;
+  --red: #ff4d5e;
+  --hostile: #ff7a3d;
+
+  /* Font stacks (Google Fonts with display=swap + system fallbacks) */
+  --fd: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
+  --fb: 'Barlow', 'Segoe UI', system-ui, sans-serif;
+  --fm: 'Share Tech Mono', ui-monospace, 'Courier New', monospace;
+
+  /* Shape & spacing scale (4 / 8 / 12 / 16 / 24 / 32px) */
+  --cut: 14px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+}
