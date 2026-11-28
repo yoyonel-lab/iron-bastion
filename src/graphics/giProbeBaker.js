@@ -8,6 +8,7 @@ import {
   GI_SLICE_LUT_SIZE,
   GI_BAKE_PARAMS,
   SECTOR_GI_PROFILES,
+  getGiProfileForLevel,
   wrapCorridorZ,
 } from './giBinary.js';
 import { evalSkyRadiance, evalFloorRadiance } from './giSceneExtractor.js';
@@ -29,6 +30,7 @@ export function buildFibonacciSphereDirs(count) {
 }
 
 const AUDIT_DIRS_24 = buildFibonacciSphereDirs(24);
+const BAKE_DIRS_32 = buildFibonacciSphereDirs(32);
 const BAKE_DIRS_64 = buildFibonacciSphereDirs(64);
 
 function periodicDeltaZ(a, b) {
@@ -327,7 +329,7 @@ function populateSliceProbes(iz, z, g, bvh, resolveTriangles, minClear, probes) 
  */
 export function buildCurvilinearProbeLattice(bvhScene, options = {}) {
   const portals = bvhScene.portals || [];
-  const profile = options.profile || SECTOR_GI_PROFILES[portals[0]?.kind] || SECTOR_GI_PROFILES.bridge;
+  const profile = options.profile || SECTOR_GI_PROFILES[portals[0]?.kind] || getGiProfileForLevel(bvhScene.level);
   const resolveTriangles = options.resolveTriangles !== false;
   const minClear = options.minClear ?? 0.35;
 
@@ -567,8 +569,16 @@ function addEmissiveNee(cube18, x, y, z, bvhScene) {
  * Primary rays intersect solid occluders only (`GI_BAKE_PARAMS.primarySolidOnly`) so compact HDR
  * beacons contribute solely through deterministic NEE without discrete-ray double counting.
  */
+function resolveTraceDirs(options) {
+  if (options.dirs) return options.dirs;
+  if (options.rays === 32) return BAKE_DIRS_32;
+  if (options.rays === 24) return AUDIT_DIRS_24;
+  if (options.rays && options.rays !== 64) return buildFibonacciSphereDirs(options.rays);
+  return BAKE_DIRS_64;
+}
+
 export function traceAmbientCubeBvh(x, y, z, bvhScene, options = {}) {
-  const dirs = options.dirs || BAKE_DIRS_64;
+  const dirs = resolveTraceDirs(options);
   const prevCubes = options.prevCubes || null;
   const locate = options.locate || null;
   const { bvh, biome } = bvhScene;

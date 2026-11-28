@@ -3,19 +3,21 @@ import { el, mkBtn, setBtnActive, mkSectionTitle, mkRow } from './inspectorDom.j
 function formatGiTelemetry(stats, deltaE) {
   const modeLbl = stats.bounces === 0 ? 'OFF' : `${stats.bounces}-Bounce`;
   const shLbl = stats.shaderMode || (stats.quality === 1 ? 'vertex' : 'frag');
+  const regLbl = (stats.regime || 'corridor').toUpperCase();
   const lines = [
-    `Sector: S${stats.activeLevel || 1} · Mode: ${modeLbl} · Shader: ${shLbl} · VRAM: ${stats.vramKib} KiB`,
+    `Sector: S${stats.activeLevel || 1} [${regLbl}] · Mode: ${modeLbl} · Shader: ${shLbl} · VRAM: ${stats.vramKib} KiB`,
     `Prebaked Load: ${stats.loadMs ?? stats.lastBakeMs} ms · 0 DC/frame · 0 runtime bake`,
     `Probes: ${stats.probeCount} (5×4×32) · Reloc: ${stats.relocatedCount} · BF>25%: ${stats.backfaceBadCount}`,
     `BVH: ${stats.solidTriCount} solid tris · ${stats.emissiveEmitterCount} HDR emitters`,
     `Phase ΔZ: ${stats.scrollZ} m · FloorY: ${stats.floorY} m`,
   ];
   if (deltaE) {
+    const gtB = deltaE.gtBounces ? `${deltaE.gtBounces}B` : '1B';
     lines.push(
       `Arwing ΔE @ [${deltaE.canonicalPos.join(', ')}]`,
       `  SMAPE_Y: ${deltaE.smapeYPct}% · SMAPE_C: ${deltaE.smapeCPct}%`,
       `  GPU RGB: (${deltaE.gpuRgb.join(', ')})`,
-      `  BVH GT : (${deltaE.gtRgb.join(', ')}) · NEE: ${deltaE.emissiveContrib}`
+      `  BVH GT (${gtB}): (${deltaE.gtRgb.join(', ')}) · NEE: ${deltaE.emissiveContrib}`
     );
   } else {
     lines.push('Arwing ΔE: GI inactive or awaiting sample');
@@ -149,8 +151,9 @@ export function createGiInspectorPanel({
     const bvhRow = mkRow(doc);
     const bvhBtns = [
       [0, 'Hidden'],
-      [1, 'BVH Leaves'],
-      [2, 'BVH + Emitters'],
+      [1, 'BVH Auto'],
+      [2, 'BVH + Emit'],
+      [3, 'All Leaves'],
     ].map(([m, lbl]) => {
       const b = mkBtn(doc, lbl, () => {
         giInspector.setBvhMode(m);

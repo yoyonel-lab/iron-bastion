@@ -178,15 +178,17 @@ function compareFramesPerceptual(bufA, bufB, w, h) {
 }
 
 async function setGiAndRender(evalJS, mode, debug = 0, intensity = 1.0) {
-  await evalJS(`(() => {
+  return evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.settings.giMode = ${mode};
     g.settings.giIntensity = ${intensity};
     g.applySettings(false);
     g.setGiDebug(${debug});
     g.precomputedGi?.update?.({ state: g.state, alpha: 1.0 });
+    g.postfx.updateSunFlare?.({ dt: 0, biomeMix: g.state.biomeMix, jungleMix: g.state.jungleMix });
     g.renderer.info.reset();
     g.postfx.render();
+    return g.getDrawCalls();
   })()`);
 }
 
@@ -289,9 +291,8 @@ async function captureSectorSuite(session, name, setupJs) {
   await evalJS(setupJs);
   await waitFrames(call, 2);
 
-  await setGiAndRender(evalJS, 0, 0);
+  const dcOff = await setGiAndRender(evalJS, 0, 0);
   await waitFrames(call, 2);
-  const dcOff = await evalJS('window.__IRON_BASTION__.getDrawCalls()');
   const shotOff = await captureScreenshot(call, outDir, `${name}_gi_off.png`);
 
   await setGiAndRender(evalJS, 1, 0);
@@ -299,9 +300,8 @@ async function captureSectorSuite(session, name, setupJs) {
   const stats1B = await evalJS('window.__IRON_BASTION__.getGiStats()');
   const shot1B = await captureScreenshot(call, outDir, `${name}_gi_1b.png`);
 
-  await setGiAndRender(evalJS, 2, 0);
+  const dcOn = await setGiAndRender(evalJS, 2, 0);
   await waitFrames(call, 2);
-  const dcOn = await evalJS('window.__IRON_BASTION__.getDrawCalls()');
   const stats2B = await evalJS('window.__IRON_BASTION__.getGiStats()');
   const shotOn = await captureScreenshot(call, outDir, `${name}_gi_on.png`);
 
@@ -453,6 +453,84 @@ async function runProbe(session) {
   await waitFrames(call, 2);
   const shotF7 = await captureScreenshot(call, outDir, '05_f7_gi_inspector.png');
 
+  // Verify Boss Cinematic (BOSS_APPROACH -> BOSS_REVEAL -> BOSS_COMBAT) across S1/S2/S3:
+  // 0 anchor freeze/jump, corridor->arena switch, 0 phantom portals/emitters, late-F7 lattice parity
+  const bossCinematic = {};
+  for (const lvl of [1, 2, 3]) {
+    const res = await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.giInspectorPanel.setOpen(false);
+      g.setGiDebug(0);
+      g.settings.giMode = 2;
+      g.settings.giQuality = 2;
+      g.settings.giIntensity = 1.0;
+      g.applySettings(false);
+      g.startBossReveal(${lvl});
+      g.state.invulnTimer = 9999;
+      g.state.phaseInvulnTimer = 0;
+
+      const reg = g.precomputedGi.getRegisteredSector(${lvl});
+      const safeRef = reg.sceneryList.find((s) => s && s.kind !== 'waterfall' && Math.abs(s.baseX ?? s.currPos.x) >= 42);
+      const safeRefInitZ = reg.canonicalPosMap?.get?.(safeRef)?.z ?? (safeRef ? safeRef.currPos.z : 0);
+      const wrap355 = (d) => ((((d + 177.5) % 355) + 355) % 355) - 177.5;
+      let maxDriftM = 0;
+      let maxStepJumpM = 0;
+      let prevScroll = null;
+      let sawArenaRegime = false;
+      let bossGiMinY = Infinity;
+      let bossGiMaxY = -Infinity;
+
+      for (let t = 1; t <= 330; t++) {
+        g.stepDeterministicFrame(1, t === 230 || t === 330);
+        g.precomputedGi.update({ state: g.state, alpha: 1.0 });
+        const st = g.getGiStats();
+        if (st.regime === 'arena') sawArenaRegime = true;
+        const trueDelta = safeRef ? safeRef.currPos.z - safeRefInitZ : 0;
+        const drift = Math.abs(wrap355(st.scrollZ - trueDelta));
+        if (drift > maxDriftM) maxDriftM = drift;
+        if (prevScroll !== null) {
+          const step = Math.abs(wrap355(st.scrollZ - prevScroll));
+          if (step > maxStepJumpM) maxStepJumpM = step;
+        }
+        prevScroll = st.scrollZ;
+        if (g.getFsmState() === 'BOSS_REVEAL') {
+          const b = ${lvl} === 3 ? g.boaBoss : ${lvl} === 2 ? g.canyonBoss : g.boss;
+          const rgb = g.precomputedGi.evalCpuAt([0, 8, Math.max(-300, b.root.position.z)], [0, 1, 0]);
+          const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+          if (lum < bossGiMinY) bossGiMinY = lum;
+          if (lum > bossGiMaxY) bossGiMaxY = lum;
+        }
+      }
+
+      // Late-open F7 in BOSS_COMBAT to verify 0 phantom emitters, 0 lattice mismatch, and 2B GT
+      g.giInspectorPanel.setOpen(true);
+      g.giInspector.setOverlayMode(1);
+      g.giInspector.setBvhMode(2);
+      g.giInspector.update();
+      g.giInspectorPanel.syncUi();
+      const livePack = g.giInspector.getLiveBvhPack();
+      const canonPack = g.giInspector.getDebugBvhForActive();
+      const activeSec = g.precomputedGi.getActiveSectorData();
+      const deltaE = g.giInspector.sampleDeltaENow(64);
+      g.postfx.render();
+      return {
+        regime: g.getGiStats().regime,
+        sawArenaRegime,
+        maxDriftM: +maxDriftM.toFixed(4),
+        maxStepJumpM: +maxStepJumpM.toFixed(2),
+        bossGiSwingPct: bossGiMaxY > 0 ? +(((bossGiMaxY - bossGiMinY) / bossGiMaxY) * 100).toFixed(1) : 0,
+        liveEmitters: livePack?.bvhScene?.emissiveEmitters?.length ?? -1,
+        livePortals: livePack?.bvhScene?.portals?.length ?? -1,
+        liveBoxes: livePack?.boxes?.length ?? 0,
+        relocMatch: canonPack?.lattice?.relocatedCount === activeSec?.stats?.relocatedCount,
+        gtBounces: deltaE?.gtBounces ?? 0,
+      };
+    })()`);
+    await waitFrames(call, 2);
+    res.shot = await captureScreenshot(call, outDir, `06_s${lvl}_boss_arena_f7_fixed.png`);
+    bossCinematic[`s${lvl}`] = res;
+  }
+
   const antiLeak = await evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     const openAudit = g.auditVram();
@@ -479,7 +557,7 @@ async function runProbe(session) {
     };
   })()`);
 
-  report.inspector = { shotS2Bvh, shotF7, s2PhaseCheck, antiLeak };
+  report.inspector = { shotS2Bvh, shotF7, s2PhaseCheck, bossCinematic, antiLeak };
   report.invariants = {
     zeroRuntimeBake:
       report.sectors.s1.stats2B.prebaked === true &&
@@ -500,6 +578,19 @@ async function runProbe(session) {
       report.sectors.s2.stats2B.backfaceBadCount === 0 &&
       report.sectors.s3.stats2B.backfaceBadCount === 0,
     zeroS2PhaseDrift: s2PhaseCheck.minPortalErrM < 0.01 && s2PhaseCheck.bvhLeafCount > 100,
+    bossCinematicLocked: ['s1', 's2', 's3'].every((k) => {
+      const b = bossCinematic[k];
+      return (
+        b.sawArenaRegime &&
+        b.regime === 'arena' &&
+        b.maxDriftM < 0.05 &&
+        b.maxStepJumpM < 5.0 &&
+        b.liveEmitters === 0 &&
+        b.livePortals === 0 &&
+        b.relocMatch &&
+        b.gtBounces === 2
+      );
+    }),
     visiblePerceptualChange:
       report.sectors.s1.perceptualOffVs2B.meanDeltaE > 0.3 &&
       report.sectors.s2.perceptualOffVs2B.meanDeltaE > 0.3 &&

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SUN_DIR, clamp, smoothstep } from '../core/math.js';
+import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { buildTriangleBvh, TRI_FLAG_SOLID, TRI_FLAG_EMISSIVE } from '../core/triangleBvh.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
@@ -272,13 +273,28 @@ function collectGroupMeshes(root) {
   return out;
 }
 
-function computeSlotCanonicalMat(slot, floorY, zOffset = 0, forceZeroY = false) {
+function computeSlotCanonicalMat(
+  slot,
+  { floorY = 0, zOffset = 0, forceZeroY = false, canonicalPos = null, useSlotY = false }
+) {
   const m = slot.mesh;
-  const zCanon = wrapCorridorZ((slot.currPos?.z ?? m.position.z) - zOffset);
-  const yRel = forceZeroY ? 0 : (slot.currPos?.y ?? m.position.y) - floorY;
-  const x = slot.currPos?.x ?? m.position.x;
+  const srcPos = canonicalPos || slot.currPos || m.position;
+  const zCanon = wrapCorridorZ(srcPos.z - zOffset);
+  const yRel = forceZeroY ? 0 : useSlotY ? srcPos.y : srcPos.y - floorY;
+  const x = srcPos.x;
   _mSlot.compose(new THREE.Vector3(x, yRel, zCanon), m.quaternion, m.scale);
   return { mat4: _mSlot.clone(), x, yRel, zCanon };
+}
+
+function shouldSkipExtractedSlot(slot, opts, canonicalPos) {
+  if (!slot?.mesh || slot.kind === 'waterfall') return true;
+  if (opts.excludeCleared && slot.approachCleared) return true;
+  if (opts.visibleOnly && !slot.mesh.visible) return true;
+  if (opts.arenaOnly) {
+    const laneX = Math.abs(slot.baseX ?? canonicalPos?.x ?? slot.currPos?.x ?? slot.mesh.position.x);
+    if (laneX < ARENA_CLEAR_HALF_X) return true;
+  }
+  return false;
 }
 
 function ghostShiftsForZ(zCanon, ghostMargin) {
@@ -325,9 +341,10 @@ function collectHeroSlotParts(mesh) {
   return collected;
 }
 
-function appendSlotWrappedParts(acc, parts, mat4, zCanon, ghostMargin, kindId) {
+function appendSlotWrappedParts(acc, parts, mat4, zCanon, ghostMargin, kindId, includeGhostWraps = true) {
   let count = 0;
-  for (const dz of ghostShiftsForZ(zCanon, ghostMargin)) {
+  const shifts = includeGhostWraps ? ghostShiftsForZ(zCanon, ghostMargin) : [0];
+  for (const dz of shifts) {
     _mShift.makeTranslation(0, 0, dz);
     for (let p = 0; p < parts.length; p++) {
       const part = parts[p];
@@ -350,15 +367,66 @@ function countFlaggedTris(flags) {
   return { solidTriangles, emissiveTriangles };
 }
 
+function extractBatchSlots(acc, portals, batch, opts) {
+  const instParts = batch.mode === 'instanced' ? collectGroupMeshes(batch.templateGroup) : null;
+  let meshInstances = 0;
+  for (const slot of batch.slots || []) {
+    const canonicalPos = opts.canonicalPosMap ? opts.canonicalPosMap.get(slot) || null : null;
+    if (shouldSkipExtractedSlot(slot, opts.filterOpts, canonicalPos)) continue;
+    const { mat4, x, zCanon } = computeSlotCanonicalMat(slot, {
+      floorY: opts.floorY,
+      zOffset: opts.zOffset,
+      forceZeroY: opts.forceZeroY,
+      canonicalPos,
+      useSlotY: opts.useSlotY,
+    });
+    const kindId = internTag(acc.kindNames, acc.kindMap, slot.kind || 'scenery');
+    if (PORTAL_KINDS.has(slot.kind)) portals.push(extractPortalDescriptor(slot, x, zCanon));
+    const parts = batch.mode === 'heroHorizon' ? collectHeroSlotParts(slot.mesh) : instParts;
+    meshInstances += appendSlotWrappedParts(
+      acc,
+      parts,
+      mat4,
+      zCanon,
+      opts.ghostMargin,
+      kindId,
+      opts.includeGhostWraps
+    );
+  }
+  return meshInstances;
+}
+
 /**
  * Extracts the complete real Three.js triangle geometry, SSOT material albedos, and HDR emissive
  * emitters for a periodic sector (`sceneryList.shadowBatches`) into a flat Triangle BVH.
  */
 export function extractSectorTriangleScene(
   sceneryList,
-  { level = 1, floorY = 0, ghostMargin = 55, zOffset = 0, forceZeroY = false } = {}
+  {
+    level = 1,
+    floorY = 0,
+    ghostMargin = 55,
+    zOffset = 0,
+    forceZeroY = false,
+    useSlotY = false,
+    arenaOnly = false,
+    excludeCleared = false,
+    visibleOnly = false,
+    canonicalPosMap = null,
+    includeGhostWraps = true,
+  } = {}
 ) {
   const t0 = performance.now();
+  const extractOpts = {
+    floorY,
+    ghostMargin,
+    zOffset,
+    forceZeroY,
+    useSlotY,
+    canonicalPosMap,
+    includeGhostWraps,
+    filterOpts: { arenaOnly, excludeCleared, visibleOnly },
+  };
   const acc = {
     v0: [],
     v1: [],
@@ -380,15 +448,7 @@ export function extractSectorTriangleScene(
   let meshInstances = 0;
 
   for (const batch of sceneryList?.shadowBatches || []) {
-    const instParts = batch.mode === 'instanced' ? collectGroupMeshes(batch.templateGroup) : null;
-    for (const slot of batch.slots || []) {
-      if (!slot?.mesh || slot.kind === 'waterfall') continue;
-      const { mat4, x, zCanon } = computeSlotCanonicalMat(slot, floorY, zOffset, forceZeroY);
-      const kindId = internTag(acc.kindNames, acc.kindMap, slot.kind || 'scenery');
-      if (PORTAL_KINDS.has(slot.kind)) portals.push(extractPortalDescriptor(slot, x, zCanon));
-      const parts = batch.mode === 'heroHorizon' ? collectHeroSlotParts(slot.mesh) : instParts;
-      meshInstances += appendSlotWrappedParts(acc, parts, mat4, zCanon, ghostMargin, kindId);
-    }
+    meshInstances += extractBatchSlots(acc, portals, batch, extractOpts);
   }
 
   const count = acc.flags.length;

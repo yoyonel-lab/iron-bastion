@@ -17,6 +17,8 @@ import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { extractSectorTriangleScene, wrapCorridorZ } from '../src/graphics/giSceneExtractor.js';
 import { buildCurvilinearProbeLattice, bakeGiProbeVolume } from '../src/graphics/giProbeBaker.js';
 import {
+  GI_REGIME_NAMES,
+  getGiProfileForLevel,
   computeGiSourceHash,
   packGiVolumeHalfFloat,
   packGiSliceLutHalfFloat,
@@ -38,26 +40,25 @@ function buildCanonicalSectors() {
   ];
 }
 
-function bakeAllSectors(sectorSpecs) {
-  const sourceHash = computeGiSourceHash(sectorSpecs);
-  const encodedSectors = [];
-  const summary = [];
+function bakeSingleVariant(spec, regime, bakedAnchorZ, bakedAnchorAltZ) {
+  const t0 = performance.now();
+  const arenaOnly = regime === 'arena';
+  const bvhScene = extractSectorTriangleScene(spec.sceneryList, {
+    level: spec.level,
+    floorY: spec.floorY,
+    arenaOnly,
+  });
+  const lattice = buildCurvilinearProbeLattice(bvhScene, {
+    resolveTriangles: true,
+    profile: getGiProfileForLevel(spec.level),
+  });
+  const baked1B = bakeGiProbeVolume(lattice, bvhScene, { rays: 64, bounces: 1 });
+  const baked2B = bakeGiProbeVolume(lattice, bvhScene, { rays: 64, bounces: 2 });
 
-  for (const spec of sectorSpecs) {
-    const t0 = performance.now();
-    const [anchorSlot, anchorSlotAlt] = pickGiPhaseAnchorPair(spec.sceneryList);
-    const bakedAnchorZ = anchorSlot ? wrapCorridorZ(anchorSlot.currPos.z) : 0;
-    const bakedAnchorAltZ = anchorSlotAlt ? wrapCorridorZ(anchorSlotAlt.currPos.z) : 0;
-    const bvhScene = extractSectorTriangleScene(spec.sceneryList, {
+  return {
+    entry: {
       level: spec.level,
-      floorY: spec.floorY,
-    });
-    const lattice = buildCurvilinearProbeLattice(bvhScene, { resolveTriangles: true });
-    const baked1B = bakeGiProbeVolume(lattice, bvhScene, { rays: 64, bounces: 1 });
-    const baked2B = bakeGiProbeVolume(lattice, bvhScene, { rays: 64, bounces: 2 });
-
-    encodedSectors.push({
-      level: spec.level,
+      regime,
       floorY: spec.floorY,
       profile: lattice.profile,
       bakedAnchorZ,
@@ -72,10 +73,9 @@ function bakeAllSectors(sectorSpecs) {
       sliceLutHalf: packGiSliceLutHalfFloat(baked2B.sliceLutData),
       vol1bHalf: packGiVolumeHalfFloat(baked1B.cubes),
       vol2bHalf: packGiVolumeHalfFloat(baked2B.cubes),
-    });
-
-    summary.push({
-      sector: `S${spec.level}`,
+    },
+    row: {
+      sector: `S${spec.level}:${regime}`,
       solidTris: bvhScene.stats.solidTriangles,
       emitters: bvhScene.emissiveEmitters.length,
       reloc: baked2B.stats.relocatedCount,
@@ -83,7 +83,24 @@ function bakeAllSectors(sectorSpecs) {
       anchorZ: +bakedAnchorZ.toFixed(2),
       anchorAltZ: +bakedAnchorAltZ.toFixed(2),
       offlineBakeMs: +(performance.now() - t0).toFixed(1),
-    });
+    },
+  };
+}
+
+function bakeAllSectors(sectorSpecs) {
+  const sourceHash = computeGiSourceHash(sectorSpecs);
+  const encodedSectors = [];
+  const summary = [];
+
+  for (const spec of sectorSpecs) {
+    const [anchorSlot, anchorSlotAlt] = pickGiPhaseAnchorPair(spec.sceneryList);
+    const bakedAnchorZ = anchorSlot ? wrapCorridorZ(anchorSlot.currPos.z) : 0;
+    const bakedAnchorAltZ = anchorSlotAlt ? wrapCorridorZ(anchorSlotAlt.currPos.z) : 0;
+    for (const regime of GI_REGIME_NAMES) {
+      const { entry, row } = bakeSingleVariant(spec, regime, bakedAnchorZ, bakedAnchorAltZ);
+      encodedSectors.push(entry);
+      summary.push(row);
+    }
   }
 
   return { bytes: encodePrebakedGiBinary(encodedSectors, sourceHash), sourceHash, summary };
@@ -100,14 +117,14 @@ function main() {
       process.exit(1);
     }
     const parsed = parsePrebakedGiBinary(fs.readFileSync(OUT_PATH));
-    if (parsed.sourceHash !== expectedHash || parsed.sectors.size !== 3) {
+    if (parsed.sourceHash !== expectedHash || parsed.sectors.size !== 3 || parsed.variants.size !== 6) {
       console.error(
         `Stale prebaked GI asset (hash 0x${parsed.sourceHash.toString(16)} != 0x${expectedHash.toString(16)}). Run 'task gi:bake'.`
       );
       process.exit(1);
     }
     console.log(
-      `Prebaked GI asset verified OK -> assets/gi/sectors.gi.bin (${(parsed.byteLength / 1024).toFixed(1)} KiB, hash=0x${expectedHash.toString(16)})`
+      `Prebaked GI asset verified OK -> assets/gi/sectors.gi.bin (IBGI v${parsed.version}, ${parsed.variants.size} variants, ${(parsed.byteLength / 1024).toFixed(1)} KiB, hash=0x${expectedHash.toString(16)})`
     );
     return;
   }

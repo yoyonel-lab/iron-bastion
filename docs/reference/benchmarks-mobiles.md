@@ -46,6 +46,7 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 | Post-Gouvernance GPU Lots 1–3 (`0` dup GLSL, S3 `-50 %` tris, Cascade, Boa `-64` DC, IBL `64×64`) (`2026-11-26`) | **109.3–119.1** (`40.2–117.6`) | `8.39–9.15 ms` | `0.52–0.92 / 0.32–0.56 / 2.30–3.57` | `50–131` / `10k–59k` | `588×264` (`VRAM 19.03→12.72 MB -33.2 %`, `Boss 3 90 DC 1%L 117.6`, `PERF S3 73.8→102.9 FPS`, `gpuWebGL -15.6 %/s`) |
 | Post-Audio Lifecycle Hardening (5 bugs, `prebaked=0`, `0` deadlock `120 s`, `audio_budget`) (`2026-11-26`) | **106.0–118.8** (`40.0–60.2`) | `8.42–9.43 ms` | `0.53–1.04 / 0.33–0.61 / 2.30–3.73` | `50–131` / `10k–59k` | `588×264` (`30/30` running, `audioDropped 28→10 -64.3 %`, `prebaked 0 B` live, `BALANCED S3 91.1`, `RSS 378.6 MB`) |
 | Post-GI Continue + Rationalisation GPU (`105→76` progs `-27.6 %`, `-287 KB` VBO, 0 onglet orphelin) (`2026-11-26`) | **99.0–119.3** (`40.0–117.6`) | `8.38–10.10 ms` | `0.57–0.87 / 0.35–0.60 / 2.34–3.68` | `50–130` / `10k–59k` | `588×264` (`MOBILE 1%L 72.6 (+47.6 %)`, `BALANCED 94.9`, `HIGH 81.2`, `gpuWebGL -27.7 %/s`, `VRAM boot 12.46 MB`) |
+| Post-GI `IBGI v2` Bi-Régime (`corridor`/`arena`), ancres SSOT `42 m` & F7 `LineSegments` (`2026-11-28`, `task perf:gi:adb`) | **110.3–116.0** (`59.9`) | `8.30 ms` | `0.61–0.91 / 0.43–0.56 / 2.63–3.61` | `78–133` / — | `588×264` (`GI_2B` burst `1.80–3.09 ms`, `HIGH 1220×548: 62.6–82.8 FPS`, `VRAM GI 32.0 KiB`, `Load 2.5 ms`, `0` bake runtime) |
 
 ## Relevés Empiriques Workstation (`Linux` — `Intel Iris Xe Vulkan`, `1280×720`, VSync `60 Hz`)
 

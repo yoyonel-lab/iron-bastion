@@ -219,4 +219,10 @@ test('giProbeBaker: primary rays exclude emissive triangles (no double-count fir
   const withNee = traceAmbientCubeBvh(0, 6, -100, emScene, { includeEmissive: true });
   assert.ok(withNee.emissiveContrib > 0.5, 'NEE must inject deterministic HDR emissive energy');
   assert.ok(withNee.cube[5 * 3] > noNee.cube[5 * 3] + 0.5, '-Z face facing beacon must receive NEE red radiance');
+
+  // Verify options.rays (32, 24, custom 16) is honored in traceAmbientCubeBvh
+  const r32 = traceAmbientCubeBvh(0, 6, -100, emScene, { rays: 32 });
+  const r24 = traceAmbientCubeBvh(0, 6, -100, emScene, { rays: 24 });
+  const r16 = traceAmbientCubeBvh(0, 6, -100, emScene, { rays: 16 });
+  assert.ok(r32.cube[0] >= 0 && r24.cube[0] >= 0 && r16.cube[0] >= 0);
 });

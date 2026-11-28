@@ -198,6 +198,7 @@ export function createDebugClock({
   boaBoss,
   getLoopRef,
   staticShadows = null,
+  onTimelineSeek = null,
   flushOutbox = () => {},
 }) {
   const lists = { sceneryList, canyonSceneryList, jungleSceneryList };
@@ -288,6 +289,7 @@ export function createDebugClock({
     restoreScenerySnapshot(getSceneryForLevel(snap.level, lists), snap.scenery);
     restoreBossSnapshot(getBossForLevel(snap.level, bosses), snap.bossSnap);
     staticShadows?.invalidate?.();
+    onTimelineSeek?.();
     getLoopRef?.()?.renderCurrentFrame?.();
   }
 
@@ -329,6 +331,7 @@ export function createDebugClock({
     runScenePreset(preset.id, { state, sim, jungleSceneryList, flushOutbox });
     staticShadows?.resetState?.();
     staticShadows?.invalidate?.();
+    onTimelineSeek?.();
     const target = clamp(initialTick | 0, 0, preset.maxTicks);
     if (target > 0) {
       getLoopRef?.()?.stepDeterministicFrame?.(target, true, true);
@@ -356,6 +359,7 @@ export function createDebugClock({
     runScenePreset(activePreset.id, { state, sim, jungleSceneryList, flushOutbox });
     staticShadows?.resetState?.();
     staticShadows?.invalidate?.();
+    onTimelineSeek?.();
     presetTick = 0;
     if (clamped > 0) {
       loop?.stepDeterministicFrame?.(clamped, true, true);

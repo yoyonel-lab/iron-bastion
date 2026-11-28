@@ -80,6 +80,7 @@ export function createCameraRig({
     const activeScenery = getActiveScenery();
     for (let i = 0; i < activeScenery.length; i++) {
       activeScenery[i].prevPos.copy(activeScenery[i].currPos);
+      activeScenery[i].wrappedThisTick = false;
     }
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       const pool = enemyPoolList[pi];
