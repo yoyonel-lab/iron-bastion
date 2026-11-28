@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
+import { resolveSunMode } from '../core/settings.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 import { syncWaterShaderUniforms } from './waterShaders.js';
 import { syncWaterlineUniforms } from './materials.js';
@@ -185,7 +186,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
         return mix(base, wisp, 0.22);
       }
 
-      vec4 evalCloudLayer(vec3 dir, float altitude, float scale, float scrollFactor, float seedOffset) {
+      vec4 evalCloudLayer(vec3 dir, float sunDot, float altitude, float scale, float scrollFactor, float seedOffset) {
         if (dir.y <= 0.015) return vec4(0.0);
         float t = altitude / dir.y;
         vec2 hit = dir.xz * t;
@@ -208,8 +209,10 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec3 topCol  = mix(vec3(0.92, 0.87, 0.77), vec3(0.98, 0.83, 0.68), uBiomeMix);
         topCol = mix(topCol, vec3(1.0, 1.0, 1.0), uJungleMix);
         vec3 col = mix(baseCol, topCol, lit);
-        float silver = hgPhase(max(dot(dir, uSunDir), 0.0), 0.84) * (1.0 - density * 0.72) * 0.26 * uSunDiscScale;
-        col = min(col + vec3(1.0, 0.88, 0.68) * silver, vec3(1.02));
+        if (uSunDiscScale > 0.001) {
+          float silver = hgPhase(sunDot, 0.84) * (1.0 - density * 0.72) * 0.26 * uSunDiscScale;
+          col = min(col + vec3(1.0, 0.88, 0.68) * silver, vec3(1.02));
+        }
         return vec4(col, density * 0.94);
       }
 
@@ -239,8 +242,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
 
         float cloudTau = 0.0;
         if (y > 0.01) {
-          vec4 cHigh = evalCloudLayer(dir, 78.0, 0.00135, 0.36, 0.17);
-          vec4 cLow  = evalCloudLayer(dir, 42.0, 0.00210, 0.75, 0.53);
+          vec4 cHigh = evalCloudLayer(dir, sunDot, 78.0, 0.00135, 0.36, 0.17);
+          vec4 cLow  = evalCloudLayer(dir, sunDot, 42.0, 0.00210, 0.75, 0.53);
           sky = mix(sky, cHigh.rgb, cHigh.a);
           sky = mix(sky, cLow.rgb, cLow.a);
           cloudTau = cHigh.a * 1.15 + cLow.a * 1.45;
@@ -339,8 +342,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     pmremGen.dispose();
   }
   // Enable visible regulated HDR solar disc after PMREM IBL bake so IBL stays 100% ring-free & invariant.
-  const initSunMode = settings?.sunMode === undefined ? 1 : Number.parseInt(settings.sunMode, 10) || 0;
-  skyUniforms.uSunDiscScale.value = initSunMode >= 1 ? 1.0 : 0.0;
+  skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
 
   const sunLight = new THREE.DirectionalLight(0xffcf94, 2.4);
   sunLight.position.copy(SUN_DIR).multiplyScalar(140);

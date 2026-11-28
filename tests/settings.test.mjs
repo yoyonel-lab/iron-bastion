@@ -7,6 +7,7 @@ import {
   saveSettings,
   blurActiveControl,
   shouldEnableShadows,
+  resolveSunMode,
 } from '../src/core/settings.js';
 
 test('PRESETS and loadSettings / saveSettings round-trip', () => {
@@ -125,4 +126,16 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
   assert.equal(PRESETS.HIGH.sunMode, 2);
   assert.equal(PRESETS.ULTRA.sunMode, 2);
   assert.equal(zeroMode.giIntensity, defaultSettings.giIntensity);
+
+  // Returning MOBILE / BALANCED / PERFORMANCE users with pre-sunMode v6 localStorage keep preset sunMode=1
+  for (const preset of ['MOBILE', 'BALANCED', 'PERFORMANCE']) {
+    saveSettings({ preset, resScale: PRESETS[preset].resScale });
+    const migrated = loadSettings();
+    assert.equal(migrated.preset, preset);
+    assert.equal(migrated.sunMode, 1);
+  }
+  assert.equal(resolveSunMode({ preset: 'MOBILE' }), 1);
+  assert.equal(resolveSunMode({ preset: 'CUSTOM', bloomDiv: 4, bloomStr: 0.2 }), 2);
+  assert.equal(resolveSunMode({ preset: 'CUSTOM', bloomDiv: 8, bloomStr: 0.2 }), 1);
+  assert.equal(resolveSunMode(null), defaultSettings.sunMode);
 });

@@ -146,6 +146,18 @@ export const defaultSettings = {
   telemetry: true,
 };
 
+export function resolveSunMode(settings) {
+  if (!settings) return defaultSettings.sunMode;
+  const raw = Number.parseInt(settings.sunMode, 10);
+  if (Number.isFinite(raw)) return Math.max(0, Math.min(2, raw));
+  const presetDefault = PRESETS[settings.preset]?.sunMode;
+  if (presetDefault !== undefined) return presetDefault;
+  if (settings.preset === 'CUSTOM') {
+    return (Number.parseInt(settings.bloomDiv, 10) || 2) <= 4 && (settings.bloomStr || 0) > 0.001 ? 2 : 1;
+  }
+  return defaultSettings.sunMode;
+}
+
 function sanitizeGiSettings(settings) {
   const rawMode = Number.parseInt(settings.giMode, 10);
   settings.giMode = Number.isFinite(rawMode) ? Math.max(0, Math.min(2, rawMode)) : defaultSettings.giMode;
@@ -155,8 +167,7 @@ function sanitizeGiSettings(settings) {
   settings.giIntensity = Number.isFinite(rawInt)
     ? Math.max(0, Math.min(2.0, rawInt))
     : defaultSettings.giIntensity;
-  const rawSun = Number.parseInt(settings.sunMode, 10);
-  settings.sunMode = Number.isFinite(rawSun) ? Math.max(0, Math.min(2, rawSun)) : defaultSettings.sunMode;
+  settings.sunMode = resolveSunMode(settings);
   return settings;
 }
 
@@ -164,8 +175,13 @@ export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) settings = { ...defaultSettings, ...JSON.parse(saved) };
-    else if (isCoarsePointer(win)) settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      const presetBase = PRESETS[parsed?.preset] || {};
+      settings = { ...defaultSettings, ...presetBase, ...parsed };
+    } else if (isCoarsePointer(win)) {
+      settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
+    }
   } catch (_) {}
   return sanitizeGiSettings(settings);
 }

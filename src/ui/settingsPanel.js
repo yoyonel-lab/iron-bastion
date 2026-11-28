@@ -1,4 +1,10 @@
-import { PRESETS, saveSettings, blurActiveControl, shouldEnableShadows } from '../core/settings.js';
+import {
+  PRESETS,
+  saveSettings,
+  blurActiveControl,
+  shouldEnableShadows,
+  resolveSunMode,
+} from '../core/settings.js';
 
 function syncPostfxUniforms(postfx, settings) {
   const bloomPass = postfx.getBloomPass();
@@ -55,8 +61,7 @@ function syncSunUi(settings) {
   const elSun = document.getElementById('set-sun-mode');
   if (!elSun) return;
   const sunLabels = ['Off', 'Disc Only', 'Disc + Flare'];
-  const sunVal =
-    settings.sunMode === undefined ? 2 : Math.max(0, Math.min(2, parseInt(settings.sunMode, 10) || 0));
+  const sunVal = resolveSunMode(settings);
   elSun.value = String(sunVal);
   const lbl = document.getElementById('val-sun-mode');
   if (lbl) lbl.textContent = sunLabels[sunVal] || 'Disc + Flare';
@@ -223,8 +228,7 @@ export function initSettingsAndProfiler({
     syncStaticShadows?.(settings);
     syncWaterReflections?.(settings);
     if (skyUniforms?.uSunDiscScale) {
-      const sunVal = settings.sunMode === undefined ? 1 : parseInt(settings.sunMode, 10) || 0;
-      skyUniforms.uSunDiscScale.value = sunVal >= 1 ? 1.0 : 0.0;
+      skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
     }
     if (oceanUniforms?.uWaterQuality) {
       oceanUniforms.uWaterQuality.value =

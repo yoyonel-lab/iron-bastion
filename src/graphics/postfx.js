@@ -4,15 +4,10 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SUN_DIR } from '../core/math.js';
+import { resolveSunMode } from '../core/settings.js';
 
 function isSunFlareTier(settings) {
-  if (!settings) return false;
-  if (settings.sunMode !== undefined) return (parseInt(settings.sunMode, 10) || 0) >= 2;
-  if (settings.preset === 'HIGH' || settings.preset === 'ULTRA') return true;
-  if (settings.preset === 'CUSTOM') {
-    return (parseInt(settings.bloomDiv, 10) || 2) <= 4 && (settings.bloomStr || 0) > 0.001;
-  }
-  return false;
+  return Boolean(settings) && resolveSunMode(settings) >= 2;
 }
 
 function evalBiomeSunFlareTint(outCol, biomeMix, jungleMix) {
@@ -55,7 +50,9 @@ function createSunOcclusionProbe(gl) {
   let activeQuery = null;
   mesh.onBeforeRender = () => {
     if (!hasOcc || activeQuery || pending.length >= 3) return;
-    activeQuery = gl.createQuery();
+    const q = gl.createQuery();
+    if (!q) return;
+    activeQuery = q;
     gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, activeQuery);
   };
   mesh.onAfterRender = () => {
@@ -102,6 +99,7 @@ function createSunOcclusionProbe(gl) {
     state.enabled = isSunFlareTier(settings) && hasOcc;
     if (!state.enabled || !camera) {
       state.inView = false;
+      state.rawVis = 0;
       state.vis = 0;
       if (cinematicPass?.uniforms?.uSunFlare) cinematicPass.uniforms.uSunFlare.value.w = 0;
       return;
@@ -126,6 +124,7 @@ function createSunOcclusionProbe(gl) {
     state.uvY = uvY;
     state.edgeFade = edgeFade;
     state.inView = inFront && edgeFade > 0.01;
+    if (!state.inView) state.rawVis = 0;
 
     const targetVis = state.inView ? state.rawVis * edgeFade : 0;
     const blend = dt > 0 ? Math.min(1, 1 - Math.exp(-dt * 16.0)) : 0.5;

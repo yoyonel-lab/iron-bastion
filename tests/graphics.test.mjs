@@ -377,6 +377,29 @@ test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on H
   settings.sunMode = 1;
   postfx.updateSunFlare({ dt: 1 / 60 });
   assert.equal(postfx.getSunFlareState().enabled, false);
+
+  // Re-enabling flare or re-entering view never flashes stale rawVis=1 before the new query finishes
+  occAvail = true;
+  occResult = 1;
+  settings.sunMode = 2;
+  postfx.updateSunFlare({ dt: 0.2 });
+  postfx.render();
+  postfx.updateSunFlare({ dt: 0.2 });
+  assert.equal(postfx.getSunFlareState().rawVis, 1);
+  settings.sunMode = 0;
+  postfx.updateSunFlare({ dt: 1 / 60 });
+  assert.equal(postfx.getSunFlareState().rawVis, 0);
+  settings.sunMode = 2;
+  occAvail = false;
+  postfx.updateSunFlare({ dt: 0.2 });
+  assert.equal(postfx.getSunFlareState().rawVis, 0);
+  assert.equal(postfx.getSunFlareState().vis, 0);
+
+  // Context loss: gl.createQuery() returning null must not invoke beginQuery with null
+  const prevBegins = beginCalls;
+  occGl.createQuery = () => null;
+  postfx.render();
+  assert.equal(beginCalls, prevBegins);
 });
 
 test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome lerp', () => {
