@@ -128,6 +128,7 @@ export function createMissionDirector({
     state.score += 5000;
     if (state.runStats) state.runStats.bossesDefeated++;
     b.bridgeCoreGroup.getWorldPosition(_vA);
+    outbox.emit(SIM_EVENT.SCORE_POP, 5000, _vA.x, _vA.y, _vA.z);
     combat.spawnFireball(_vA, 3.8, true);
     const spk = b.isSerpentine ? 'BOA COMMANDER' : b.isAerial ? 'CANYON COMMANDER' : 'IRON COMMANDER';
     const msg = b.isSerpentine

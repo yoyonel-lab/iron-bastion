@@ -509,7 +509,12 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     activeInternalH = Math.max(180, Math.round(window.innerHeight * effDpr));
 
     camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
+    if (camera.userData?._appliedFocal !== undefined && typeof camera.setFocalLength === 'function') {
+      camera.setFocalLength(camera.userData._appliedFocal);
+      camera.userData._appliedAspect = camera.aspect;
+    } else {
+      camera.updateProjectionMatrix();
+    }
 
     renderer.setPixelRatio(1);
     renderer.setSize(activeInternalW, activeInternalH, false);

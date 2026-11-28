@@ -268,7 +268,7 @@ test('playerDeath runs ballistic dive, detonation, diegetic end-screen, and retr
   assert.equal(document.getElementById('hud').classList.contains('visible'), false);
   assert.equal(document.getElementById('end-screen').classList.contains('active'), true);
   assert.equal(document.getElementById('end-screen').classList.contains('defeat'), true);
-  assert.equal(document.getElementById('btn-retry-sector').style.display, '');
+  assert.equal(document.getElementById('btn-retry-sector').classList.contains('is-hidden'), false);
 
   // Post-death GAME_OVER steps decay anti-spam guard timer down to 0 while keeping scenery halted at crash site
   const scrollBeforeAmbient = state.worldScrollZ;

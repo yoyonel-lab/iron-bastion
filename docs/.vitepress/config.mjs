@@ -57,6 +57,7 @@ export default withMermaid(
           text: 'How-To (Guides)',
           items: [
             { text: 'Contrôles, Tactile & Manette', link: '/how-to/controles-et-entrees' },
+            { text: 'Personnaliser & Auditer l’UI', link: '/how-to/personnaliser-et-auditer-ui' },
             { text: 'Profiler, QA & Déploiement', link: '/how-to/profiler-en-local' },
             { text: 'Capture OBS & Upload YouTube', link: '/how-to/capture-obs-et-upload-youtube' },
             { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
@@ -66,6 +67,7 @@ export default withMermaid(
           text: 'Référence',
           items: [
             { text: 'Commandes Taskfile (source unique)', link: '/reference/commandes-taskfile' },
+            { text: 'Design System & UI (Deep Flight)', link: '/reference/design-system-et-ui' },
             { text: 'Presets, Pools & Modèles', link: '/reference/presets-et-telemetrie' },
             { text: 'Benchmarks Multi-Plateformes', link: '/reference/benchmarks-mobiles' },
           ],
@@ -85,6 +87,7 @@ export default withMermaid(
             { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
             { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },
+            { text: 'Architecture UI & Perf Blink', link: '/explanation/architecture-ui-et-perf-blink' },
             { text: 'Cartographie ST4D (Ω)', link: '/explanation/cartographie-spatiotemporelle' },
             { text: 'Placement Sondes GI (Ω & Métriques)', link: '/explanation/placement-sondes-gi-omega' },
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
@@ -101,6 +104,7 @@ export default withMermaid(
             { text: 'Registre des ADR', link: '/adr/' },
             { text: 'ADR-0001 · GI IBGI v2 & F7 BVH', link: '/adr/0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh' },
             { text: 'ADR-0002 · Camera Director & Boss C²', link: '/adr/0002-camera-director-and-boss-cinematics' },
+            { text: 'ADR-0003 · Design System & Perf DOM', link: '/adr/0003-design-system-deep-flight-et-perf-dom' },
           ],
         },
         {

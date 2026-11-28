@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { loadSettings } from './core/settings.js';
 import { createOutbox } from './core/outbox.js';
 import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
+import { GAME_STATE, forceGameState } from './core/gameFsm.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
@@ -24,11 +25,13 @@ import { createGameState } from './gameplay/state.js';
 import { stepEnemyMotion } from './gameplay/patterns.js';
 import { createPhotoController } from './gameplay/photoMode.js';
 import { createSimulation } from './gameplay/physics.js';
-import { bindInputHandlers } from './input/keyboardMouse.js';
+import { bindInputHandlers, clearTransientInputs } from './input/keyboardMouse.js';
 import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
+import { createPauseMenuController } from './ui/pauseMenu.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
+import { createStartScreenController } from './ui/startScreen.js';
 import { mountVersionUi } from './ui/versionBadge.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -388,7 +391,10 @@ async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi) {
   if (urlParams.get('st4d') === '1') tasks.push(dbg.ensureSt4dDebug());
   if (urlParams.get('analysis') === '1') tasks.push(dbg.ensureAnalysisOverlay());
   if (tasks.length) await Promise.all(tasks);
-  if (urlParams.get('st4d') === '1') dbg.refs.st4d?.setEnabled(true);
+  if (urlParams.get('st4d') === '1') {
+    const on = Boolean(dbg.refs.st4d?.setEnabled(true));
+    document.body.classList.toggle('st4d-open', on);
+  }
   if (urlParams.get('analysis') === '1') dbg.refs.analysis?.setEnabled(true);
   if (urlParams.get('shadowInspector') === '1') dbg.refs.shadowInspector?.setOpen(true);
   if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
@@ -612,10 +618,14 @@ async function boot() {
   });
 
   let dbg = null;
+  let startScreenRef = null;
+  let hudRef = null;
   const outboxConsumer = createOutboxConsumer({
     audioEngine: audio,
     comms,
     haptics,
+    state,
+    getRunMetrics: () => hudRef?.getRunMetrics?.() ?? null,
     isAttractMode: () => Boolean(state.attractMode),
     onExposurePulse: gfx.setExposurePulse,
     onDesaturate: gfx.setDesaturate,
@@ -626,6 +636,8 @@ async function boot() {
       waterPenetration?.registerSplashRipple?.(x, z - scrollZ, widthScale);
       dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
     },
+    onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
+    onMissionEnd: (info) => startScreenRef?.recordMissionEnd?.(info),
   });
 
   let loopRef = { flushResumeClock: () => {} };
@@ -649,6 +661,7 @@ async function boot() {
     return rawToggleProfiler?.(force);
   };
 
+  let gamepadRef = { isActive: () => false };
   const hud = createHudController({
     state,
     boss: world.boss,
@@ -666,7 +679,30 @@ async function boot() {
     auditVram: () => dbg.auditVram(),
     applySettingsToEngine: uiPanelRef.applySettingsToEngine,
     isProfilerOpen: uiPanelRef.isProfilerOpen,
+    isGamepadActive: () => gamepadRef.isActive(),
+    onCriticalChange: (active) => comms.setCriticalMode(active),
+    onCriticalAlert: (kind) => {
+      if (kind === 'shield') {
+        comms.pushComms(
+          'FOX // LEADER',
+          'Your G-Diffuser is critical — break off and recharge!',
+          '#ff4d5e',
+          380,
+          5.0
+        );
+      } else {
+        comms.pushComms(
+          'SLIPPY // TECH',
+          'Airframe critical — fall back and hold air-brake!',
+          '#ff4d5e',
+          410,
+          5.0
+        );
+      }
+    },
   });
+
+  hudRef = hud;
 
   const photo = createPhotoController({
     state,
@@ -688,13 +724,36 @@ async function boot() {
     onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
   });
 
-  const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });
+  const touch = createTouchControls({
+    state,
+    kin,
+    keys,
+    sound: audio,
+    sim,
+    photo,
+    ui: uiPanelRef,
+    settings,
+    haptics,
+  });
   touchRef = touch;
-  const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, haptics });
+  const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, ui: uiPanelRef, haptics });
+  gamepadRef = gamepad;
+  uiPanelRef.dismissComms = () => comms.dismissComms();
+  startScreenRef = createStartScreenController({
+    state,
+    sound: audio,
+    ui: uiPanelRef,
+    isTouchEnabled: touch.isEnabled,
+    isGamepadActive: gamepad.isActive,
+  });
+  uiPanelRef.syncStartScreen = () => startScreenRef.syncAll();
+  uiPanelRef.handleStartNavKey = (e) => startScreenRef.handleStartNavKey(e);
+  uiPanelRef.getSelectedMissionOpts = () => startScreenRef.getSelectedLaunchOpts();
   const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
   mobileShell.suppressGestures();
   mobileShell.bindTriggers([
     'btn-play',
+    'btn-start-level1',
     'btn-start-level2',
     'btn-start-level3',
     'btn-start-boss',
@@ -702,12 +761,70 @@ async function boot() {
     'btn-start-boss3',
     'btn-retry-sector',
     'btn-replay',
+    'btn-next-sector',
   ]);
   mobileShell.bindFullscreenButton('btn-fullscreen');
 
+  function returnToMissionSelect() {
+    state.userPaused = false;
+    clearTransientInputs(keys, state);
+    audio?.silenceEngine?.();
+    comms?.dismissComms?.();
+    world.arenas?.releaseAll?.();
+    if (world.boss?.root) world.boss.root.visible = false;
+    if (world.canyonBoss?.root) world.canyonBoss.root.visible = false;
+    if (world.boaBoss?.root) world.boaBoss.root.visible = false;
+    forceGameState(state, GAME_STATE.TITLE);
+    document.getElementById('hud')?.classList.remove('visible', 'in-transition');
+    document.getElementById('sector-banner')?.classList.remove('active');
+    document.getElementById('crit-vignette')?.classList.remove('active');
+    document.getElementById('damage-arc')?.classList.remove('active');
+    document.getElementById('crit-banner')?.classList.add('is-hidden');
+    const endEl = document.getElementById('end-screen');
+    endEl?.classList.remove('active', 'victory', 'defeat');
+    endEl?.setAttribute?.('aria-hidden', 'true');
+    const startEl = document.getElementById('start-screen');
+    startEl?.classList.add('active');
+    startScreenRef?.syncAll?.();
+    document.getElementById('btn-play')?.focus?.();
+  }
+
+  const pauseMenu = createPauseMenuController({
+    state,
+    sound: audio,
+    onPauseEnter: () => clearTransientInputs(keys, state),
+    onPauseExit: () => {
+      clearTransientInputs(keys, state);
+      loopRef.flushResumeClock();
+    },
+    onRestartSector: () => {
+      clearTransientInputs(keys, state);
+      sim.retrySector ? sim.retrySector() : sim.startMission({ startLevel: state.level || 1 });
+      loopRef.flushResumeClock();
+    },
+    onAbortMission: returnToMissionSelect,
+    onToggleFullscreen: () => mobileShell.toggleFullscreen(),
+    onOpenSettings: () => telemetryRef?.noteUiOpen?.('settings'),
+  });
+  uiPanelRef.attachPauseMenu?.(pauseMenu);
+  uiPanelRef.togglePause = (force) => pauseMenu.togglePause(force);
+  uiPanelRef.isPauseOpen = () => pauseMenu.isOpen();
+  uiPanelRef.isGamePaused = () => pauseMenu.isPaused();
+  uiPanelRef.cyclePauseTab = (dir) => pauseMenu.cycleTab(dir);
+  uiPanelRef.handleDialogKeydown = (e) => pauseMenu.handleDialogKeydown(e);
+  uiPanelRef.returnToMissionSelect = returnToMissionSelect;
+  uiPanelRef.pauseMenu = pauseMenu;
+
   uiPanelRef.toggleSt4dDebug = () => {
-    if (dbg.refs.st4d) return dbg.refs.st4d.toggle();
-    dbg.ensureSt4dDebug().then((o) => o.setEnabled(true));
+    if (dbg.refs.st4d) {
+      const on = dbg.refs.st4d.toggle();
+      document.body.classList.toggle('st4d-open', Boolean(on));
+      return on;
+    }
+    dbg.ensureSt4dDebug().then((o) => {
+      const on = o.setEnabled(true);
+      document.body.classList.toggle('st4d-open', Boolean(on));
+    });
     return true;
   };
   uiPanelRef.toggleAnalysis = () => {
@@ -788,6 +905,7 @@ async function boot() {
     onFrameTelemetry: (rawDtMs, stats) => {
       telemetryRef?.recordFrame(rawDtMs, stats);
     },
+    isPaused: () => pauseMenu.isPaused(),
   });
 
   bindInputHandlers({

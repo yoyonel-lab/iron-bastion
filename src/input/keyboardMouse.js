@@ -9,21 +9,42 @@ import {
   photoToggleUi,
 } from '../input/actions.js';
 
-const START_BTNS = [
+export const START_BTNS = [
   'btn-play',
+  'btn-start-level1',
   'btn-start-level2',
   'btn-start-level3',
-  'btn-start-boss',
   'btn-start-boss2',
   'btn-start-boss3',
+  'btn-start-boss',
 ];
 
-function cycleStartFocus(dir) {
-  const btns = START_BTNS.map((id) => document.getElementById(id)).filter(Boolean);
+export const END_BTNS = ['btn-retry-sector', 'btn-replay', 'btn-mission-select', 'btn-next-sector'];
+export const PAUSE_BTNS = ['btn-pause-resume', 'btn-pause-restart', 'btn-pause-abort', 'btn-pause-fullscreen'];
+
+function isFocusableVisible(el) {
+  if (!el || el.style?.display === 'none') return false;
+  return !el.classList?.contains?.('is-hidden');
+}
+
+function cycleButtonFocus(ids, dir) {
+  const btns = ids.map((id) => document.getElementById(id)).filter(isFocusableVisible);
   if (btns.length === 0) return;
   const idx = btns.indexOf(document.activeElement);
   const next = idx === -1 ? 0 : (idx + dir + btns.length) % btns.length;
   btns[next].focus();
+}
+
+export function cycleStartFocus(dir) {
+  cycleButtonFocus(START_BTNS, dir);
+}
+
+export function cycleEndFocus(dir) {
+  cycleButtonFocus(END_BTNS, dir);
+}
+
+export function cyclePauseFocus(dir) {
+  cycleButtonFocus(PAUSE_BTNS, dir);
 }
 
 const START_SHORTCUTS = {
@@ -31,22 +52,23 @@ const START_SHORTCUTS = {
   Numpad1: false,
   Digit2: { startLevel: 2 },
   Numpad2: { startLevel: 2 },
-  Digit3: true,
-  Numpad3: true,
+  Digit3: { startLevel: 3 },
+  Numpad3: { startLevel: 3 },
   Digit4: { startLevel: 2, jumpToBoss: true },
   Numpad4: { startLevel: 2, jumpToBoss: true },
-  Digit5: { startLevel: 3 },
-  Numpad5: { startLevel: 3 },
-  Digit6: { startLevel: 3, jumpToBoss: true },
-  Numpad6: { startLevel: 3, jumpToBoss: true },
+  Digit5: { startLevel: 3, jumpToBoss: true },
+  Numpad5: { startLevel: 3, jumpToBoss: true },
+  Digit6: true,
+  Numpad6: true,
 };
 
-function handleStartScreenKey(e, sim) {
+function handleStartScreenKey(e, sim, ui) {
   if (e.code in START_SHORTCUTS) {
     blurActiveControl();
     sim.startMission(START_SHORTCUTS[e.code]);
     return true;
   }
+  if (ui?.handleStartNavKey?.(e)) return true;
   const focusDir =
     e.code === 'ArrowRight' || e.code === 'ArrowDown'
       ? 1
@@ -59,28 +81,74 @@ function handleStartScreenKey(e, sim) {
     return true;
   }
   if (e.code === 'Enter' || e.code === 'Space') {
-    if (START_BTNS.includes(document.activeElement?.id)) return true;
+    const activeEl = document.activeElement;
+    if (activeEl && START_BTNS.includes(activeEl.id)) {
+      if (typeof activeEl.click === 'function') {
+        e.preventDefault();
+        activeEl.click();
+      }
+      return true;
+    }
     e.preventDefault();
     blurActiveControl();
-    sim.startMission(false);
+    sim.startMission(ui?.getSelectedMissionOpts?.() ?? false);
     return true;
   }
   return false;
 }
 
-function handleMenuKey(e, state, sim) {
+function resolveArrowDir(code) {
+  if (code === 'ArrowRight' || code === 'ArrowDown') return 1;
+  if (code === 'ArrowLeft' || code === 'ArrowUp') return -1;
+  return 0;
+}
+
+function triggerPrimaryEndAction(cur, sim) {
+  blurActiveControl();
+  if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
+  else sim.startMission(false);
+}
+
+function handleEndScreenKey(e, cur, sim) {
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    cycleEndFocus(e.shiftKey ? -1 : 1);
+    return true;
+  }
+  const focusDir = resolveArrowDir(e.code);
+  if (focusDir !== 0) {
+    e.preventDefault();
+    cycleEndFocus(focusDir);
+    return true;
+  }
+  if (e.code === 'Enter' || e.code === 'Space') {
+    const activeEl = document.activeElement;
+    if (activeEl && END_BTNS.includes(activeEl.id) && isFocusableVisible(activeEl)) {
+      if (typeof activeEl.click === 'function') {
+        e.preventDefault();
+        activeEl.click();
+      }
+      return true;
+    }
+    e.preventDefault();
+    triggerPrimaryEndAction(cur, sim);
+    return true;
+  }
+  if (e.code === 'KeyR') {
+    e.preventDefault();
+    triggerPrimaryEndAction(cur, sim);
+    return true;
+  }
+  return false;
+}
+
+function handleMenuKey(e, state, sim, ui) {
   const cur = state.fsm.current;
-  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim);
+  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim, ui);
   if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return true;
   if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
     if (state.endScreenGuardTimer > 0) return true;
-    if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
-      e.preventDefault();
-      blurActiveControl();
-      if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
-      else sim.startMission(false);
-      return true;
-    }
+    return handleEndScreenKey(e, cur, sim);
   }
   return false;
 }
@@ -94,7 +162,7 @@ function handleEscapeKey(state, photo, ui) {
     ui.toggleShadowInspector?.(false);
     return true;
   }
-  if (ui.isSettingsOpen?.()) {
+  if (ui.isSettingsOpen?.() || ui.isPauseOpen?.()) {
     ui.toggleSettings(false);
     return true;
   }
@@ -104,6 +172,14 @@ function handleEscapeKey(state, photo, ui) {
   }
   if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
     photo.togglePhotoMode();
+    return true;
+  }
+  const caps = getStateCaps(state.fsm.current);
+  if (ui.togglePause && caps.started && !caps.ended && !state.attractMode) {
+    ui.togglePause(true);
+    return true;
+  }
+  if (ui.dismissComms?.()) {
     return true;
   }
   return false;
@@ -138,31 +214,37 @@ const UI_FKEY_METHOD = {
 
 const SHADOW_INSPECTOR_KEYS = new Set(['Space', 'BracketLeft', 'BracketRight', 'Comma', 'Period']);
 
-function handleGlobalShortcut(e, state, sound, photo, ui) {
-  if (e.code === 'Escape') {
-    return handleEscapeKey(state, photo, ui);
+function setPillText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function handleToggleShortcut(code, state, sound, ui) {
+  if (code === 'KeyM') {
+    state.mouseAim = !state.mouseAim;
+    setPillText('input-mode-pill', state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD');
+  } else if (code === 'KeyN') {
+    setPillText('bgm-pill', sound.toggleBgm() ? 'BGM: ON' : 'BGM: OFF');
+  } else if (code === 'KeyV') {
+    setPillText('sfx-pill', sound.toggleMute() ? 'SFX: ON' : 'SFX: OFF');
+  } else {
+    return false;
   }
+  ui?.syncStartScreen?.();
+  return true;
+}
+
+function handleGlobalShortcut(e, state, sound, photo, ui) {
+  if (ui.handleDialogKeydown?.(e)) return true;
+  if (e.code === 'Escape') return handleEscapeKey(state, photo, ui);
   const fnKeyMethod = UI_FKEY_METHOD[e.code];
   if (fnKeyMethod) {
     e.preventDefault();
     ui[fnKeyMethod]?.();
     return true;
   }
-  if (e.code === 'KeyM') {
-    state.mouseAim = !state.mouseAim;
-    document.getElementById('input-mode-pill').textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
-    return true;
-  }
-  if (e.code === 'KeyN') {
-    const on = sound.toggleBgm();
-    document.getElementById('bgm-pill').textContent = on ? 'BGM: ON' : 'BGM: OFF';
-    return true;
-  }
-  if (e.code === 'KeyV') {
-    const on = sound.toggleMute();
-    document.getElementById('sfx-pill').textContent = on ? 'SFX: ON' : 'SFX: OFF';
-    return true;
-  }
+  if (ui.isSettingsOpen?.() || ui.isPauseOpen?.()) return false;
+  if (handleToggleShortcut(e.code, state, sound, ui)) return true;
   if (e.code === 'KeyP') {
     sound.playUiClick(760);
     photo.togglePhotoMode();
@@ -194,6 +276,7 @@ function handleCombatKey(e, ctx, isFreshPress = true) {
 
 const START_BTN_OPTIONS = [
   ['btn-play', false],
+  ['btn-start-level1', false],
   ['btn-start-boss', true],
   ['btn-start-level2', { startLevel: 2 }],
   ['btn-start-boss2', { startLevel: 2, jumpToBoss: true }],
@@ -208,7 +291,8 @@ function bindButtonControls(state, sound, sim, ui) {
     if (!el) continue;
     el.addEventListener('click', () => {
       blurActiveControl();
-      sim.startMission(opts);
+      const launchOpts = id === 'btn-play' ? (ui?.getSelectedMissionOpts?.() ?? opts) : opts;
+      sim.startMission(launchOpts);
     });
   }
   const st4dBtn = document.getElementById('btn-st4d-debug');
@@ -232,21 +316,48 @@ function bindButtonControls(state, sound, sim, ui) {
       sim.retrySector?.();
     });
   }
-  document.getElementById('input-mode-pill').addEventListener('click', () => {
-    state.mouseAim = !state.mouseAim;
-    document.getElementById('input-mode-pill').textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
-    blurActiveControl();
-  });
-  document.getElementById('bgm-pill').addEventListener('click', () => {
-    const on = sound.toggleBgm();
-    document.getElementById('bgm-pill').textContent = on ? 'BGM: ON' : 'BGM: OFF';
-    blurActiveControl();
-  });
-  document.getElementById('sfx-pill').addEventListener('click', () => {
-    const on = sound.toggleMute();
-    document.getElementById('sfx-pill').textContent = on ? 'SFX: ON' : 'SFX: OFF';
-    blurActiveControl();
-  });
+  const missionSelectBtn = document.getElementById('btn-mission-select');
+  if (missionSelectBtn) {
+    missionSelectBtn.addEventListener('click', () => {
+      blurActiveControl();
+      ui?.returnToMissionSelect?.();
+    });
+  }
+  const nextSectorBtn = document.getElementById('btn-next-sector');
+  if (nextSectorBtn) {
+    nextSectorBtn.addEventListener('click', () => {
+      blurActiveControl();
+      const nextLvl = Number.parseInt(nextSectorBtn.dataset?.nextLevel || '2', 10) || 2;
+      sim.startMission({ startLevel: nextLvl });
+    });
+  }
+  const inputModePill = document.getElementById('input-mode-pill');
+  if (inputModePill) {
+    inputModePill.addEventListener('click', () => {
+      state.mouseAim = !state.mouseAim;
+      inputModePill.textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
+      ui?.syncStartScreen?.();
+      blurActiveControl();
+    });
+  }
+  const bgmPill = document.getElementById('bgm-pill');
+  if (bgmPill) {
+    bgmPill.addEventListener('click', () => {
+      const on = sound.toggleBgm();
+      bgmPill.textContent = on ? 'BGM: ON' : 'BGM: OFF';
+      ui?.syncStartScreen?.();
+      blurActiveControl();
+    });
+  }
+  const sfxPill = document.getElementById('sfx-pill');
+  if (sfxPill) {
+    sfxPill.addEventListener('click', () => {
+      const on = sound.toggleMute();
+      sfxPill.textContent = on ? 'SFX: ON' : 'SFX: OFF';
+      ui?.syncStartScreen?.();
+      blurActiveControl();
+    });
+  }
 }
 
 function applyKeyboardLabels(doc, isAzerty) {
@@ -301,7 +412,7 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     if (handleGlobalShortcut(e, state, sound, photo, ui)) return;
     if (ui.isSettingsOpen?.()) return;
     if (ui.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
-    if (handleMenuKey(e, state, sim)) return;
+    if (handleMenuKey(e, state, sim, ui)) return;
     if (handlePhotoKey(e, state, photo, sound)) return;
     handleCombatKey(e, ctx, !e.repeat && !wasDown);
   });
@@ -323,7 +434,16 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
 
   renderer.domElement.addEventListener('mousedown', (e) => {
     const caps = getStateCaps(state.fsm.current);
-    if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
+    if (
+      !caps.started ||
+      caps.ended ||
+      caps.simFrozen ||
+      state.attractMode ||
+      state.userPaused ||
+      ui.isPauseOpen?.()
+    ) {
+      return;
+    }
     sound.init();
     blurActiveControl();
     if (e.button === 0) state.fireHeld = true;

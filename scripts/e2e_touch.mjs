@@ -180,6 +180,58 @@ async function canvasPhase(session, report) {
   report.canvasRestored = await snapCanvas(evalJS);
 }
 
+async function pauseAndCriticalPhase(session, touch, report) {
+  const { call, evalJS } = session;
+  // 1. Tap dedicated touch PAUSE button -> verify Screen 06 modal + simTime frozen -> tap RESUME
+  await tap(touch, call, evalJS, 'touch-btn-pause');
+  await waitUntil(
+    evalJS,
+    'document.getElementById("pause-screen").classList.contains("active") && window.__IRON_BASTION__.state.userPaused',
+    { label: 'touch pause open' }
+  );
+  const t1 = await evalJS('window.__IRON_BASTION__.state.simTime');
+  await waitFrames(call, 8);
+  const t2 = await evalJS('window.__IRON_BASTION__.state.simTime');
+  report.shots.push(await captureScreenshot(call, outDir, 'touch_pause.png'));
+  await tap(touch, call, evalJS, 'btn-pause-resume');
+  await waitUntil(
+    evalJS,
+    '!document.getElementById("pause-screen").classList.contains("active") && !window.__IRON_BASTION__.state.userPaused',
+    { label: 'touch pause resume' }
+  );
+  report.pause = { frozen: t1 === t2, t1, t2, resumed: true };
+
+  // 2. Critical state HUD footprint check on 844x390 landscape phone
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.state.phaseInvulnTimer = 0;
+    g.state.invulnTimer = 0;
+    g.state.shield = 20;
+    g.state.shipDamage.perf.integrityPct = 41;
+    for (let i = 0; i < 6; i++) g.stepPhysics(1 / 60);
+    g.state.invulnTimer = 15;
+    g.state.terrainInvulnTimer = 15;
+    g.state.shipDamage.perf.integrityPct = 41;
+  })()`);
+  await waitFrames(call, 6);
+  report.shots.push(await captureScreenshot(call, outDir, 'touch_critical.png'));
+  report.criticalHud = await evalJS(`(() => {
+    const crit = document.getElementById('crit-banner').getBoundingClientRect();
+    const vitals = document.querySelector('.hud-top-left');
+    const vr = vitals.getBoundingClientRect();
+    const hintsDisp = getComputedStyle(document.getElementById('hud-hints')).display;
+    const devDisp = getComputedStyle(document.querySelector('.hud-dev-bar')).display;
+    return {
+      critTop: Math.round(crit.top),
+      critBottom: Math.round(crit.bottom),
+      vitalsHeight: Math.round(vr.height),
+      vitalsOverflowX: vitals.scrollWidth > vitals.clientWidth,
+      hintsHidden: hintsDisp === 'none',
+      devBarHidden: devDisp === 'none',
+    };
+  })()`);
+}
+
 async function runLandscape(url) {
   const session = await openSession(url, 'TOUCH_LANDSCAPE', LANDSCAPE);
   const report = { shots: [] };
@@ -190,6 +242,7 @@ async function runLandscape(url) {
     const touch = createTouchDevice(session.call);
     await flightPhase(session, touch, report);
     await photoPhase(session, touch, report);
+    await pauseAndCriticalPhase(session, touch, report);
     report.errors = session.errors;
     return report;
   } finally {
@@ -201,10 +254,56 @@ async function runPortrait(url) {
   const session = await openSession(url, 'TOUCH_PORTRAIT', PORTRAIT);
   try {
     await waitForGame(session.evalJS);
-    const dom = await snapDom(session.evalJS);
+    await waitUntil(
+      session.evalJS,
+      'Number.parseFloat(getComputedStyle(document.getElementById("splash-screen")).opacity) === 0',
+      { label: 'portrait splash faded' }
+    );
+    const touch = createTouchDevice(session.call);
+    const domStart = await snapDom(session.evalJS);
     const canvas = await snapCanvas(session.evalJS);
-    const shot = await captureScreenshot(session.call, outDir, 'touch_portrait.png');
-    return { dom, canvas, shot, errors: session.errors };
+    const startShot = await captureScreenshot(session.call, outDir, 'touch_portrait_start.png');
+
+    // Settings modal must be reachable and usable in portrait from intro briefing
+    await tap(touch, session.call, session.evalJS, 'bf-settings-chip');
+    await waitUntil(session.evalJS, 'document.getElementById("pause-screen").classList.contains("active")', {
+      label: 'portrait settings open',
+    });
+    const domSettings = await snapDom(session.evalJS);
+    const settingsShot = await captureScreenshot(session.call, outDir, 'touch_portrait_settings.png');
+    await tap(touch, session.call, session.evalJS, 'btn-pause-resume');
+    await waitUntil(session.evalJS, '!document.getElementById("pause-screen").classList.contains("active")', {
+      label: 'portrait settings closed',
+    });
+
+    // Launching flight in portrait brings up the rotate overlay, with Pause escape hatch
+    await tap(touch, session.call, session.evalJS, 'btn-play');
+    await waitUntil(
+      session.evalJS,
+      'window.__IRON_BASTION__.state.started && getComputedStyle(document.getElementById("rotate-overlay")).display === "flex"',
+      { label: 'portrait rotate overlay in flight' }
+    );
+    const domFlight = await snapDom(session.evalJS);
+    const flightShot = await captureScreenshot(session.call, outDir, 'touch_portrait.png');
+
+    await tap(touch, session.call, session.evalJS, 'btn-rotate-pause');
+    await waitUntil(
+      session.evalJS,
+      'document.getElementById("pause-screen").classList.contains("active") && getComputedStyle(document.getElementById("rotate-overlay")).display === "none"',
+      { label: 'portrait rotate overlay hidden when paused' }
+    );
+    const domPaused = await snapDom(session.evalJS);
+
+    return {
+      dom: domFlight,
+      domStart,
+      domSettings,
+      domFlight,
+      domPaused,
+      canvas,
+      shots: [startShot, settingsShot, flightShot],
+      errors: session.errors,
+    };
   } finally {
     session.close();
   }
@@ -229,7 +328,14 @@ function evaluate(land, portrait) {
     photoModeOnTouch:
       land.domPhoto.photoMode === true && land.domPhoto.photoBar === 'flex' && land.photo.simPaused,
     photoResumeOnTouch: land.resumed.simPaused === false,
-    rotateOverlayInPortrait: portrait.dom.touchMode === true && portrait.dom.rotate === 'flex',
+    touchPauseWorks: land.pause?.frozen === true && land.pause?.resumed === true,
+    critBannerClearsCenter: land.criticalHud?.critBottom > 0 && land.criticalHud?.critBottom <= 105,
+    compactMobileVitals: land.criticalHud?.vitalsHeight <= 115 && land.criticalHud?.vitalsOverflowX === false,
+    touchChromeClean: land.criticalHud?.hintsHidden === true && land.criticalHud?.devBarHidden === true,
+    portraitBriefingAccessible: portrait.domStart.touchMode === true && portrait.domStart.rotate === 'none',
+    portraitSettingsAccessible: portrait.domSettings.rotate === 'none',
+    rotateOverlayInPortraitFlight: portrait.domFlight.touchMode === true && portrait.domFlight.rotate === 'flex',
+    rotateOverlayHiddenWhenPaused: portrait.domPaused.rotate === 'none',
     noConsoleErrors: land.errors.length === 0 && portrait.errors.length === 0,
   };
   return checks;

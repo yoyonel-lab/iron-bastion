@@ -840,6 +840,7 @@ export function createCombatSystem({
       e.hp -= 120;
       if (e.hp > 0) continue;
       state.score += e.scoreVal;
+      outbox.emit(SIM_EVENT.SCORE_POP, e.scoreVal, e.currPos.x, e.currPos.y, e.currPos.z);
       if (state.runStats) state.runStats.enemiesKilled++;
       detonateEnemy(pool, e, 'nova');
     }
@@ -1378,8 +1379,12 @@ export function createCombatSystem({
 
   function collectGRing(pool, r) {
     const isUpg = r.isUpgrade;
+    const rx = r.currPos.x;
+    const ry = r.currPos.y;
+    const rz = r.currPos.z;
     pool.releaseSlotIndex(r.poolIdx);
     state.score += 500;
+    outbox.emit(SIM_EVENT.SCORE_POP, 500, rx, ry + 1.8, rz);
     if (state.runStats) state.runStats.ringsCollected++;
     state.shield = Math.min(100, state.shield + 28);
     const repaired = repairShipPartsAction(isUpg ? 2 : 1, isUpg ? 60 : 40);

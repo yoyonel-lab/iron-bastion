@@ -283,6 +283,11 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_camera.mjs {{.CLI_ARGS}}
 
+  probe:ui:
+    desc: Sonde formelle UI Design (captures 1600x900 & 390x844, parité tokens :root, contrastes WCAG ciel clair, perf HUD)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ui_design.mjs {{.CLI_ARGS}}
+
   perf:gi:
     desc: Benchmark Vulkan Desktop A/B de la GI curviligne uGiSliceLut (Off vs 1-Bounce vs 2-Bounce sur coupes replay S1/S2/S3)
     cmds:

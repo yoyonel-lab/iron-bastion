@@ -1,0 +1,748 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
+import { createGameState } from '../src/gameplay/state.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
+import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
+import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
+import { createPauseMenuController, PAUSE_TABS } from '../src/ui/pauseMenu.js';
+import {
+  formatSpacedScore,
+  formatPauseStatusChip,
+  resolveDeathTip,
+  classifyMissionRank,
+  computeMissionReport,
+} from '../src/ui/statusStrings.js';
+import { bindInputHandlers } from '../src/input/keyboardMouse.js';
+import { createGamepadController, PAD } from '../src/input/gamepad.js';
+import { defaultSettings } from '../src/core/settings.js';
+import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
+
+function attachAttrs(el) {
+  el._attrs = new Map();
+  el.setAttribute = (k, v) => el._attrs.set(k, String(v));
+  el.getAttribute = (k) => el._attrs.get(k) ?? null;
+  el.click = () => el.dispatchEvent({ type: 'click', target: el });
+  return el;
+}
+
+test('statusStrings D5 helpers: pause chip, death tips, rank classification, and score breakdown parity', () => {
+  assert.equal(formatSpacedScore(18250), '018 250');
+  assert.equal(formatSpacedScore(0), '000 000');
+
+  assert.equal(
+    formatPauseStatusChip({ level: 1, phase: 1, simTime: 134, score: 500 }),
+    'SECTOR 01 // CORRIDOR · 02:14 · SCORE 000500'
+  );
+  assert.equal(
+    formatPauseStatusChip({ level: 2, phase: 2, simTime: 245, score: 12750 }),
+    'SECTOR 02 // GOLIATH · 04:05 · SCORE 012750'
+  );
+
+  // Death tips cover every impactType and sector
+  assert.ok(resolveDeathTip('boss_beam', 1, 2).includes('beam'));
+  assert.ok(resolveDeathTip('boss_physical', 2, 2).includes('swoops'));
+  assert.ok(resolveDeathTip('boss_bolt', 1, 2).includes('deflect'));
+  assert.ok(resolveDeathTip('terrain', 1, 1).includes('oil-rig'));
+  assert.ok(resolveDeathTip('terrain', 2, 1).includes('sandstone'));
+  assert.ok(resolveDeathTip('terrain', 3, 1).includes('canopy'));
+  assert.ok(resolveDeathTip('enemy', 1, 1).includes('homing'));
+  assert.ok(resolveDeathTip('projectile', 1, 1).includes('rig legs'));
+  assert.ok(resolveDeathTip(null, 2, 1).includes('turret'));
+  assert.ok(resolveDeathTip(null, 3, 1).includes('G-Rings'));
+  assert.ok(resolveDeathTip(null, 1, 2).includes('deflect'));
+
+  // Rank thresholds S / A / B / C
+  assert.equal(classifyMissionRank({ accuracyPct: 80, damageTaken: 20, bombsLost: 0 }).letter, 'S');
+  assert.equal(classifyMissionRank({ accuracyPct: 68, damageTaken: 120, bombsLost: 1 }).letter, 'A');
+  assert.equal(classifyMissionRank({ accuracyPct: 45, damageTaken: 260, bombsLost: 2 }).letter, 'B');
+  assert.equal(classifyMissionRank({ accuracyPct: 20, damageTaken: 420, bombsLost: 3 }).letter, 'C');
+
+  // Victory report breakdown sums strictly to total score
+  const winRep = computeMissionReport({
+    victory: true,
+    level: 1,
+    score: 18250,
+    runStats: { enemiesKilled: 40, barbettesDestroyed: 3, gensDestroyed: 2, bossesDefeated: 1, bombsUsed: 1 },
+    runTimeSec: 252,
+    bestCombo: 6,
+    shotsFired: 100,
+    shotsHit: 68,
+    damageTaken: 124,
+    bombsLeft: 2,
+  });
+  assert.equal(winRep.eyebrow, 'MISSION COMPLETE');
+  assert.equal(winRep.title, 'IRON BASTION SUNK');
+  assert.equal(winRep.rank.letter, 'A');
+  assert.equal(winRep.stats.timeStr, '04:12');
+  assert.equal(winRep.stats.kills, '46');
+  assert.equal(winRep.stats.accuracyStr, '68%');
+  assert.equal(winRep.nextSector.level, 2);
+  const parseNum = (s) => Number(String(s).replace(/[^\d]/g, ''));
+  const sum =
+    parseNum(winRep.breakdown.baseText) +
+    parseNum(winRep.breakdown.comboText) +
+    parseNum(winRep.breakdown.noHitText) +
+    parseNum(winRep.breakdown.bossText);
+  assert.equal(sum, 18250);
+
+  // Defeat report provides contextual death tip and retry label
+  const failRep = computeMissionReport({
+    victory: false,
+    level: 2,
+    retryLevel: 2,
+    score: 4250,
+    runStats: { enemiesKilled: 12, enemiesSpawned: 20 },
+    runTimeSec: 151,
+    bestCombo: 4,
+    impactType: 'terrain',
+    phase: 1,
+  });
+  assert.equal(failRep.eyebrow, 'ARWING CRITICAL');
+  assert.equal(failRep.title, 'MISSION FAILED');
+  assert.ok(failRep.subtitle.includes('Sector 02'));
+  assert.equal(failRep.retrySectorLabel, 'RETRY SECTOR 02');
+  assert.ok(failRep.tip.includes('sandstone'));
+  assert.equal(failRep.nextSector, null);
+});
+
+test('createPauseMenuController handles pause freeze, BGM 30% ducking, tabs, abort confirm [Q], and Ctrl+Shift+D debug gate', () => {
+  const { makeEl } = createDomMock();
+  const tabEls = PAUSE_TABS.map((t) => {
+    const el = attachAttrs(makeEl('button'));
+    el.dataset.tab = t;
+    el.classList.add('pause-tab');
+    return el;
+  });
+  const origQsa = document.querySelectorAll;
+  document.querySelectorAll = (sel) => (sel === '.pause-tab' ? tabEls : origQsa(sel));
+  document.querySelector = (sel) => tabEls.find((t) => sel.includes(t.dataset.tab)) || null;
+
+  for (const id of [
+    'pause-screen',
+    'settings-drawer',
+    'pause-title',
+    'pause-mission-chip',
+    'pause-esc-hint',
+    'btn-pause-resume',
+    'btn-pause-restart',
+    'btn-pause-abort',
+    'btn-pause-abort-cancel',
+    'btn-pause-fullscreen',
+    'sys-debug-hint',
+    ...PAUSE_TABS.map((t) => `pause-tab-${t}`),
+  ]) {
+    attachAttrs(document.getElementById(id));
+  }
+
+  const AudioCtx = createAudioContextMock();
+  const ctx = new AudioCtx();
+  const bgmDuckGain = ctx.createGain();
+  const duckTargets = [];
+  bgmDuckGain.gain.setTargetAtTime = (v, t, tc) => {
+    bgmDuckGain.gain.value = v;
+    duckTargets.push({ v, t, tc });
+  };
+  let silenced = 0;
+  const sound = {
+    sound: { ctx, bgmDuckGain },
+    silenceEngine: () => silenced++,
+  };
+
+  const { state } = createGameState();
+  state.level = 1;
+  state.simTime = 134;
+  state.score = 500;
+  let entered = 0;
+  let exited = 0;
+  let restarted = 0;
+  let aborted = 0;
+  let fsToggled = 0;
+
+  const menu = createPauseMenuController({
+    state,
+    sound,
+    doc: document,
+    win: window,
+    onPauseEnter: () => entered++,
+    onPauseExit: () => exited++,
+    onRestartSector: () => restarted++,
+    onAbortMission: () => aborted++,
+    onToggleFullscreen: () => fsToggled++,
+  });
+
+  // Cannot enter pause mode while on TITLE, but toggleSettings opens in settings mode
+  assert.equal(menu.togglePause(true), false);
+  assert.equal(menu.toggleSettings(true), true);
+  assert.equal(menu.getMode(), 'settings');
+  assert.equal(document.getElementById('pause-title').textContent, 'SETTINGS');
+  assert.equal(menu.isPaused(), false);
+  menu.closeModal();
+
+  // Active flight -> togglePause freezes simulation and smoothly ducks BGM to 0.3
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(menu.isPaused(), true);
+  assert.equal(state.userPaused, true);
+  assert.equal(entered, 1);
+  assert.equal(silenced, 1);
+  assert.equal(duckTargets[0].v, 0.3);
+  assert.equal(document.getElementById('pause-title').textContent, 'PAUSED');
+  assert.equal(
+    document.getElementById('pause-mission-chip').textContent,
+    'SECTOR 01 // CORRIDOR · 02:14 · SCORE 000500'
+  );
+  assert.equal(document.getElementById('pause-screen').getAttribute('aria-hidden'), 'false');
+
+  // Tab cycling + direct select
+  assert.equal(menu.getActiveTab(), 'graphics');
+  assert.equal(menu.cycleTab(1), 'controls');
+  assert.equal(menu.cycleTab(1), 'audio');
+  assert.equal(menu.cycleTab(-1), 'controls');
+  assert.equal(document.getElementById('pause-tab-controls').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('pause-tab-graphics').classList.contains('is-hidden'), true);
+
+  // Debug gate hidden by default, unlocked by Ctrl+Shift+D
+  assert.equal(menu.isDebugUnlocked(), false);
+  assert.equal(document.body.classList.contains('debug-unlocked'), false);
+  assert.equal(
+    menu.handleDialogKeydown({ code: 'KeyD', ctrlKey: true, shiftKey: true, preventDefault() {} }),
+    true
+  );
+  assert.equal(menu.isDebugUnlocked(), true);
+  assert.equal(document.body.classList.contains('debug-unlocked'), true);
+
+  // F11 toggles fullscreen
+  assert.equal(menu.handleDialogKeydown({ code: 'F11', preventDefault() {} }), true);
+  assert.equal(fsToggled, 1);
+
+  // Inline Abort confirmation -> Cancel resets -> re-arm -> Q confirms abort
+  document.getElementById('btn-pause-abort').click();
+  assert.equal(menu.isAbortConfirming(), true);
+  assert.equal(document.getElementById('btn-pause-abort').textContent, 'CONFIRM ABORT? [Q]');
+  document.getElementById('btn-pause-abort-cancel').click();
+  assert.equal(menu.isAbortConfirming(), false);
+
+  document.getElementById('btn-pause-abort').click();
+  assert.equal(menu.handleDialogKeydown({ code: 'KeyQ', preventDefault() {} }), true);
+  assert.equal(aborted, 1);
+  assert.equal(menu.isOpen(), false);
+  assert.equal(state.userPaused, false);
+  assert.equal(exited, 1);
+  assert.equal(duckTargets[duckTargets.length - 1].v, 1.0);
+
+  // Restart sector button closes pause and triggers restart callback
+  menu.togglePause(true);
+  document.getElementById('btn-pause-restart').click();
+  assert.equal(restarted, 1);
+  assert.equal(menu.isOpen(), false);
+
+  // Focus trap (Tab & Shift+Tab), tab arrow navigation, fullscreen chip, and backdrop click close
+  menu.togglePause(true);
+  const f1 = attachAttrs(makeEl('button'));
+  const f2 = attachAttrs(makeEl('button'));
+  f1.closest = () => null;
+  f2.closest = () => null;
+  document.getElementById('settings-drawer').querySelectorAll = () => [f1, f2];
+  document.activeElement = f2;
+  assert.equal(menu.handleDialogKeydown({ code: 'Tab', shiftKey: false, preventDefault() {} }), true);
+  assert.equal(document.activeElement, f1);
+  assert.equal(menu.handleDialogKeydown({ code: 'Tab', shiftKey: true, preventDefault() {} }), true);
+  assert.equal(document.activeElement, f2);
+
+  document.activeElement = tabEls[0];
+  assert.equal(menu.handleDialogKeydown({ code: 'ArrowRight', preventDefault() {} }), true);
+  assert.equal(menu.handleDialogKeydown({ code: 'ArrowLeft', preventDefault() {} }), true);
+
+  document.getElementById('btn-pause-fullscreen').click();
+  assert.equal(fsToggled, 2);
+  document.getElementById('pause-screen').dispatchEvent({
+    type: 'click',
+    target: document.getElementById('pause-screen'),
+  });
+  assert.equal(menu.isOpen(), false);
+
+  // Resume button and click on second tab directly
+  menu.togglePause(true);
+  tabEls[3].click();
+  assert.equal(menu.getActiveTab(), 'system');
+  // Invalid tab leaves activeTab untouched
+  assert.equal(menu.selectTab('nonexistent'), 'system');
+  // Second click on Abort confirms directly
+  document.getElementById('btn-pause-abort').click();
+  document.getElementById('btn-pause-abort').click();
+  assert.equal(aborted, 2);
+  assert.equal(menu.isOpen(), false);
+  // Closing when already closed returns false
+  assert.equal(menu.closeModal(), false);
+
+  // Toggle without force argument + focus trap edge cases + replaceChildren + ?debug=1
+  const prevBtn = attachAttrs(makeEl('button'));
+  document.activeElement = prevBtn;
+  const resumeBtn = document.getElementById('btn-pause-resume');
+  resumeBtn.replaceChildren = (...nodes) => {
+    resumeBtn._children = nodes;
+  };
+  assert.equal(menu.togglePause(), true);
+  assert.equal(Array.isArray(resumeBtn._children), true);
+  // Calling open while already open refreshes without re-entering pause
+  assert.equal(menu.toggleSettings(true), true);
+  assert.equal(entered, 5);
+  // Backdrop click on inner child does NOT close modal
+  document.getElementById('pause-screen').dispatchEvent({ type: 'click', target: resumeBtn });
+  assert.equal(menu.isOpen(), true);
+  // Focus trap filtering (disabled, hidden, sr-control, debug-only) & middle element Tab passthrough
+  menu.setDebugUnlocked(false);
+  const fDisabled = attachAttrs(makeEl('button'));
+  fDisabled.disabled = true;
+  const fHidden = attachAttrs(makeEl('button'));
+  fHidden.classList.add('is-hidden');
+  const fSr = attachAttrs(makeEl('button'));
+  fSr.classList.add('sr-control');
+  const fInHidden = attachAttrs(makeEl('button'));
+  fInHidden.closest = (s) => (s === '.is-hidden' ? {} : null);
+  const fDebug = attachAttrs(makeEl('button'));
+  fDebug.closest = (s) => (s === '.debug-only' ? {} : null);
+  const fMid = attachAttrs(makeEl('button'));
+  fMid.closest = () => null;
+  document.getElementById('settings-drawer').querySelectorAll = () => [
+    fDisabled,
+    fHidden,
+    fSr,
+    fInHidden,
+    fDebug,
+    f1,
+    fMid,
+    f2,
+  ];
+  document.activeElement = fMid;
+  assert.equal(menu.handleDialogKeydown({ code: 'Tab', shiftKey: false, preventDefault() {} }), false);
+  // Non-arrow key on pause tab returns false
+  document.activeElement = tabEls[0];
+  assert.equal(menu.handleDialogKeydown({ code: 'KeyX', preventDefault() {} }), false);
+  // Empty focusable container returns false on Tab
+  document.getElementById('settings-drawer').querySelectorAll = () => [];
+  assert.equal(menu.handleDialogKeydown({ code: 'Tab', shiftKey: false, preventDefault() {} }), false);
+  document.getElementById('settings-drawer').querySelectorAll = null;
+  assert.equal(menu.handleDialogKeydown({ code: 'Tab', shiftKey: false, preventDefault() {} }), false);
+  // Close via togglePause() restores focus to prevBtn
+  assert.equal(menu.togglePause(), false);
+  assert.equal(document.activeElement, prevBtn);
+  // Keydown while closed returns false (except Ctrl/Meta+Shift+D)
+  assert.equal(menu.handleDialogKeydown({ code: 'F11', preventDefault() {} }), false);
+  assert.equal(
+    menu.handleDialogKeydown({ code: 'KeyD', metaKey: true, shiftKey: true, preventDefault() {} }),
+    true
+  );
+  // Attract mode and photo mode block pause; null sound & ?debug=1 work safely
+  state.attractMode = true;
+  assert.equal(menu.togglePause(true), false);
+  state.attractMode = false;
+  const menuDebug = createPauseMenuController({
+    state,
+    sound: null,
+    doc: document,
+    win: { location: { search: '?debug=1' } },
+  });
+  assert.equal(menuDebug.isDebugUnlocked(), true);
+  assert.equal(menuDebug.toggleSettings(), true);
+  assert.equal(menuDebug.toggleSettings(), false);
+});
+
+test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and attached pauseMenu', () => {
+  const { makeEl, presetBtns } = createDomMock();
+  const sliderWrap = makeEl('div');
+  const sliderInput = makeEl('input');
+  sliderInput.min = '65';
+  sliderInput.max = '150';
+  sliderInput.value = '100';
+  sliderWrap.querySelector = () => sliderInput;
+
+  const segGrp = makeEl('div');
+  segGrp.dataset.syncSelect = 'set-msaa';
+  const segOff = attachAttrs(makeEl('button'));
+  segOff.dataset.val = '0';
+  const seg2x = attachAttrs(makeEl('button'));
+  seg2x.dataset.val = '2';
+  segGrp.querySelectorAll = () => [segOff, seg2x];
+
+  const togBtn = attachAttrs(makeEl('button'));
+  togBtn.dataset.syncBool = 'set-haptics';
+
+  const giTog = attachAttrs(document.getElementById('tog-gi-enabled'));
+  document.getElementById('set-haptics').value = 'true';
+  document.getElementById('set-msaa').value = '0';
+
+  document.querySelectorAll = (sel) => {
+    if (sel === '.preset-btn') return presetBtns;
+    if (sel === '.d1-slider') return [sliderWrap];
+    if (sel === '[data-sync-select]') return [segGrp];
+    if (sel === '[data-sync-bool]') return [togBtn];
+    return [];
+  };
+
+  const settings = { ...defaultSettings };
+  let rebuilt = 0;
+  const panel = initSettingsAndProfiler({
+    settings,
+    renderer: { toneMappingExposure: 1 },
+    scene: { environmentIntensity: 0.62 },
+    reliefSharedScale: { value: 0.016 },
+    sound: { applyVolumes() {} },
+    postfx: {
+      getBloomPass: () => null,
+      getCinematicPass: () => null,
+      buildComposer: () => rebuilt++,
+      resizeRenderer() {},
+    },
+  });
+
+  // Clicking segmented button dispatches change onto backing select
+  seg2x.click();
+  assert.equal(settings.msaa, 2);
+  assert.equal(seg2x.classList.contains('on'), true);
+  assert.ok(rebuilt >= 1);
+
+  // Clicking boolean toggle flips backing select
+  togBtn.click();
+  assert.equal(settings.haptics, false);
+  assert.equal(togBtn.classList.contains('on'), false);
+
+  // Clicking GI toggle switches giMode 2 -> 0 -> 2
+  giTog.click();
+  assert.equal(settings.giMode, 0);
+  assert.equal(giTog.classList.contains('on'), false);
+  giTog.click();
+  assert.equal(settings.giMode, 2);
+  assert.equal(giTog.classList.contains('on'), true);
+
+  // Also cover fast bloom (bloomDiv=8), relief define toggling (on & off), sky/ocean uniforms, and D1 slider edge cases
+  const emptyWrap = makeEl('div');
+  emptyWrap.querySelector = () => null;
+  const flatWrap = makeEl('div');
+  const flatInput = makeEl('input');
+  flatInput.min = '10';
+  flatInput.max = '10';
+  flatInput.value = '10';
+  flatWrap.querySelector = () => flatInput;
+  const origQsa2 = document.querySelectorAll;
+  document.querySelectorAll = (sel) => (sel === '.d1-slider' ? [sliderWrap, emptyWrap, flatWrap] : origQsa2(sel));
+
+  const mat = { userData: { reliefScaleUniform: true }, defines: {} };
+  const plainMat = { userData: {} };
+  const skyUniforms = { uSunDiscScale: { value: 1 } };
+  const oceanUniforms = { uWaterQuality: { value: 1 } };
+  const fastSettings = { ...defaultSettings, preset: 'MOBILE', bloomDiv: 8, pomMode: 1, sunMode: 0 };
+  const panelFast = initSettingsAndProfiler({
+    settings: fastSettings,
+    renderer: { toneMappingExposure: 1, shadowMap: { enabled: true } },
+    scene: {
+      environmentIntensity: 0.62,
+      traverse: (fn) => {
+        fn({});
+        fn({ material: plainMat });
+        fn({ material: [mat] });
+      },
+    },
+    reliefSharedScale: { value: 0.016 },
+    skyUniforms,
+    oceanUniforms,
+    sunLight: { castShadow: true },
+    sound: { applyVolumes() {} },
+    postfx: {
+      getBloomPass: () => ({ strength: 0.2, enabled: true }),
+      getCinematicPass: () => ({
+        uniforms: {
+          uExposure: { value: 1 },
+          uGrainIntensity: { value: 0 },
+          uChromaticAberration: { value: 0 },
+          uFastBloom: { value: 0 },
+        },
+      }),
+      buildComposer() {},
+      resizeRenderer() {},
+    },
+  });
+  panelFast.applySettingsToEngine(false);
+  assert.equal(mat.defines.USE_RELIEF, 1);
+  assert.equal(skyUniforms.uSunDiscScale.value, 0);
+  assert.equal(oceanUniforms.uWaterQuality.value, 0);
+
+  // Disable POM and switch preset to HIGH + sunMode 2 to cover deletion & high water quality branches
+  fastSettings.pomMode = 0;
+  fastSettings.preset = 'HIGH';
+  fastSettings.sunMode = 2;
+  fastSettings.giMode = undefined;
+  panelFast.applySettingsToEngine(false);
+  assert.equal(mat.defines.USE_RELIEF, undefined);
+  assert.equal(skyUniforms.uSunDiscScale.value, 1);
+  assert.equal(oceanUniforms.uWaterQuality.value, 1);
+
+  // Exercise non-attached toggleSettings and bindSelect/bindSlider with markCustom=false
+  assert.equal(panelFast.isSettingsOpen(), false);
+  assert.equal(panelFast.toggleSettings(), true);
+  assert.equal(panelFast.toggleSettings(), false);
+  document.getElementById('set-aud-voices').dispatchEvent({ type: 'change', target: { value: '16' } });
+  document.getElementById('set-sfx-sub').dispatchEvent({ type: 'input', target: { value: '0.5' } });
+  assert.equal(fastSettings.audioMaxVoices, 16);
+  assert.equal(fastSettings.sfxSubGain, 0.5);
+
+  // Live CSS custom property UI theme presets & sliders
+  const cssVars = new Map();
+  document.documentElement = { style: { setProperty: (k, v) => cssVars.set(k, v) } };
+  document.getElementById('set-hud-style').dispatchEvent({ type: 'change', target: { value: 'MINIMAL' } });
+  assert.equal(fastSettings.hudStyle, 'MINIMAL');
+  assert.equal(fastSettings.hudBgOpacity, 0.28);
+  assert.equal(fastSettings.uiModalOpacity, 0.68);
+  assert.equal(fastSettings.uiBlur, false);
+  assert.equal(cssVars.get('--hud-vitals-alpha'), '0.28');
+  assert.equal(cssVars.get('--ui-panel-alpha'), '0.58');
+  assert.equal(cssVars.get('--hud-blur'), '0px');
+  assert.ok(cssVars.get('--hud-text-shadow').includes('rgba'));
+
+  document.getElementById('set-hud-opacity').dispatchEvent({ type: 'input', target: { value: '0.9' } });
+  assert.equal(fastSettings.hudStyle, 'CUSTOM');
+  assert.equal(cssVars.get('--hud-vitals-alpha'), '0.90');
+  assert.equal(cssVars.get('--hud-text-shadow'), 'none');
+
+  document.getElementById('set-ui-modal-opacity').dispatchEvent({ type: 'input', target: { value: '0.7' } });
+  assert.equal(cssVars.get('--ui-modal-alpha'), '0.70');
+
+  document.getElementById('set-ui-blur').dispatchEvent({ type: 'change', target: { value: 'true' } });
+  assert.equal(fastSettings.uiBlur, true);
+  assert.equal(cssVars.get('--ui-blur'), '10px');
+  assert.equal(document.body.classList.contains('show-fps'), true);
+  document.getElementById('set-show-fps').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  assert.equal(fastSettings.showFps, false);
+  assert.equal(document.body.classList.contains('show-fps'), false);
+  document.getElementById('set-show-fps').dispatchEvent({ type: 'change', target: { value: 'true' } });
+  assert.equal(fastSettings.showFps, true);
+  assert.equal(document.body.classList.contains('show-fps'), true);
+  delete document.documentElement;
+
+  // Attaching pauseMenu delegates toggleSettings / isSettingsOpen
+  let pOpen = false;
+  panel.attachPauseMenu({
+    toggleSettings: (force) => {
+      pOpen = typeof force === 'boolean' ? force : !pOpen;
+      return pOpen;
+    },
+    isOpen: () => pOpen,
+  });
+  assert.equal(panel.toggleSettings(true), true);
+  assert.equal(panel.isSettingsOpen(), true);
+  assert.equal(panel.toggleSettings(false), false);
+});
+
+test('outboxConsumer populates Screen 07 Victory & Screen 08 Defeat DOM with real combat telemetry', () => {
+  createDomMock();
+  for (const id of ['end-screen', 'btn-retry-sector', 'btn-replay', 'btn-next-sector']) {
+    attachAttrs(document.getElementById(id));
+  }
+  const { state } = createGameState();
+  state.level = 1;
+  state.simTime = 10;
+  state.bombs = 2;
+  state.runStats.enemiesKilled = 18;
+  state.runStats.bossesDefeated = 1;
+  state.runStats.bombsUsed = 1;
+
+  const consumer = createOutboxConsumer({
+    state,
+    getRunMetrics: () => ({ bestCombo: 5, damageTaken: 64 }),
+  });
+  const ob = createOutbox(32);
+  ob.emit(SIM_EVENT.MISSION_UI_START);
+  consumer.flush(ob);
+
+  // Fire 4 shots (tier 2 -> 2 bolts each = 8), land 6 hits -> 75% accuracy
+  state.simTime = 142;
+  for (let i = 0; i < 4; i++) ob.emit(SIM_EVENT.AUDIO_LASER, 2, 0);
+  for (let i = 0; i < 6; i++) ob.emit(SIM_EVENT.AUDIO_HIT, 1, 0, 10);
+  ob.emit(SIM_EVENT.MISSION_UI_END, 1, 0, 9500, 1);
+  consumer.flush(ob);
+
+  assert.equal(document.getElementById('end-eyebrow').textContent, 'MISSION COMPLETE');
+  assert.equal(document.getElementById('end-title').textContent, 'IRON BASTION SUNK');
+  assert.equal(document.getElementById('end-stat-time').textContent, '02:12');
+  assert.equal(document.getElementById('end-stat-acc').textContent, '75%');
+  assert.equal(document.getElementById('end-stat-dmg').textContent, '64');
+  assert.equal(document.getElementById('end-stat-bombs').textContent, '2');
+  assert.equal(document.getElementById('end-stat-score').textContent, '009500');
+  assert.equal(document.getElementById('end-rank-badge').textContent, 'A');
+  assert.equal(document.getElementById('end-bd-total-val').textContent, '009 500');
+  assert.equal(document.getElementById('end-victory-body').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('end-defeat-body').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('btn-next-sector').classList.contains('is-hidden'), false);
+
+  // Defeat with terrain impact populates Screen 08 tip & mini-stats
+  state.shipDamage.lastEvent.impactType = 'terrain';
+  ob.emit(SIM_EVENT.MISSION_UI_END, 0, 1, 1200, 1);
+  consumer.flush(ob);
+  assert.equal(document.getElementById('end-eyebrow').textContent, 'ARWING CRITICAL');
+  assert.equal(document.getElementById('end-title').textContent, 'MISSION FAILED');
+  assert.equal(document.getElementById('end-victory-body').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('end-defeat-body').classList.contains('is-hidden'), false);
+  assert.ok(document.getElementById('end-tip-text').textContent.includes('oil-rig'));
+  assert.equal(document.getElementById('end-fail-combo').textContent, '×5');
+  assert.equal(document.getElementById('btn-retry-sector').classList.contains('is-hidden'), false);
+});
+
+test('Keyboard Escape and Gamepad START toggle pause, cycle tabs, and navigate end-screen reports', () => {
+  createDomMock();
+  for (const id of [
+    'btn-retry-sector',
+    'btn-replay',
+    'btn-mission-select',
+    'btn-next-sector',
+    'btn-pause-resume',
+    'btn-pause-restart',
+    'btn-pause-abort',
+    'btn-pause-fullscreen',
+  ]) {
+    attachAttrs(document.getElementById(id));
+  }
+  const { state, kin, keys } = createGameState();
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  let paused = false;
+  let tabCycles = 0;
+  let missionSelects = 0;
+  let starts = 0;
+  let lastStartArg = null;
+  const ui = {
+    toggleProfiler() {},
+    toggleSettings: (force) => {
+      paused = typeof force === 'boolean' ? force : !paused;
+    },
+    togglePause: (force) => {
+      paused = typeof force === 'boolean' ? force : !paused;
+    },
+    isPauseOpen: () => paused,
+    isSettingsOpen: () => paused,
+    cyclePauseTab: (dir) => {
+      tabCycles += dir;
+    },
+    returnToMissionSelect: () => missionSelects++,
+  };
+  const sim = {
+    startMission: (arg) => {
+      starts++;
+      lastStartArg = arg;
+    },
+    retrySector() {},
+    enterPhase2Boss() {},
+    triggerNovaBomb() {},
+    spawnHomingBolt() {},
+  };
+
+  bindInputHandlers({
+    state,
+    kin,
+    keys,
+    renderer: { domElement: document.createElement('canvas') },
+    sound: { init() {}, playUiClick() {}, toggleBgm: () => true, toggleMute: () => true },
+    sim,
+    photo: { togglePhotoMode() {} },
+    ui,
+  });
+
+  // Escape opens pause in flight, Escape again resumes
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(paused, true);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(paused, false);
+
+  // Tab focus-trap wraps across visible end-screen buttons
+  forceGameState(state, GAME_STATE.VICTORY);
+  state.endScreenGuardTimer = 0;
+  document.getElementById('btn-retry-sector').classList.add('is-hidden');
+  document.getElementById('btn-next-sector').classList.add('is-hidden');
+  for (const id of ['btn-replay', 'btn-mission-select']) {
+    const el = document.getElementById(id);
+    el.focus = () => {
+      document.activeElement = el;
+    };
+  }
+  document.getElementById('btn-replay').focus();
+  let tabPrevented = false;
+  window.dispatchEvent({
+    type: 'keydown',
+    code: 'Tab',
+    shiftKey: false,
+    preventDefault: () => {
+      tabPrevented = true;
+    },
+  });
+  assert.equal(tabPrevented, true);
+  assert.equal(document.activeElement, document.getElementById('btn-mission-select'));
+  window.dispatchEvent({ type: 'keydown', code: 'Tab', shiftKey: true, preventDefault() {} });
+  assert.equal(document.activeElement, document.getElementById('btn-replay'));
+  document.getElementById('btn-retry-sector').classList.remove('is-hidden');
+  document.getElementById('btn-next-sector').classList.remove('is-hidden');
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  // Mission Select & Next Sector button bindings
+  document.getElementById('btn-mission-select').click();
+  assert.equal(missionSelects, 1);
+  document.getElementById('btn-next-sector').dataset.nextLevel = '2';
+  document.getElementById('btn-next-sector').click();
+  assert.equal(starts, 1);
+  assert.deepEqual(lastStartArg, { startLevel: 2 });
+
+  // Gamepad START pauses in flight, RB cycles tab, B resumes
+  const pad = {
+    connected: true,
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false })),
+  };
+  const gp = createGamepadController({
+    state,
+    kin,
+    keys,
+    sound: { playBarrelRoll() {}, playUiClick() {} },
+    sim,
+    photo: { togglePhotoMode() {} },
+    ui,
+    getPads: () => [pad],
+  });
+  window.dispatchEvent({ type: 'gamepadconnected' });
+  pad.buttons[PAD.START].pressed = true;
+  gp.poll();
+  assert.equal(paused, true);
+  pad.buttons[PAD.START].pressed = false;
+  gp.poll();
+
+  pad.buttons[PAD.RB].pressed = true;
+  gp.poll();
+  assert.equal(tabCycles, 1);
+  pad.buttons[PAD.RB].pressed = false;
+  gp.poll();
+
+  pad.buttons[PAD.B].pressed = true;
+  gp.poll();
+  assert.equal(paused, false);
+  pad.buttons[PAD.B].pressed = false;
+  gp.poll();
+
+  // Keyboard & Gamepad navigation on GAME_OVER & VICTORY reports
+  forceGameState(state, GAME_STATE.GAME_OVER);
+  state.endScreenGuardTimer = 0;
+  window.dispatchEvent({ type: 'keydown', code: 'ArrowRight', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'ArrowLeft', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
+  window.dispatchEvent({ type: 'keydown', code: 'Enter', preventDefault() {} });
+
+  pad.buttons[PAD.RIGHT].pressed = true;
+  gp.poll();
+  pad.buttons[PAD.RIGHT].pressed = false;
+  gp.poll();
+  pad.buttons[PAD.A].pressed = true;
+  gp.poll();
+  pad.buttons[PAD.A].pressed = false;
+  gp.poll();
+
+  forceGameState(state, GAME_STATE.VICTORY);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
+  assert.ok(starts >= 2);
+});

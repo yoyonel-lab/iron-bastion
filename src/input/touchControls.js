@@ -31,6 +31,7 @@ export function createTouchControls({
   sound,
   sim,
   photo,
+  ui = null,
   settings,
   haptics = NOOP_HAPTICS,
   win = globalThis.window,
@@ -184,6 +185,10 @@ export function createTouchControls({
   bindTap('touch-btn-bomb', () => sim.triggerNovaBomb());
   bindTap('touch-btn-roll', () => doRoll(kin.shipVel.x > 1 ? 'KeyE' : 'KeyQ'));
   bindTap('touch-btn-photo', () => photo.togglePhotoMode());
+  bindTap('touch-btn-pause', () => {
+    releaseAll();
+    ui?.togglePause?.();
+  });
   bindTap('touch-photo-next', () => photoNextTarget(state, photo, sound));
   bindTap('touch-photo-reset', () => photoResetView(photo, sound));
   bindTap('touch-photo-hide', () => photoToggleUi(state));

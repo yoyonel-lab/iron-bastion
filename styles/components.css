@@ -1,0 +1,393 @@
+/* ============================================================
+   IRON BASTION — Shared UI Components (Screen 09 Design System)
+   Loaded after styles/tokens.css; applied screen-by-screen in D2–D5.
+   ============================================================ */
+
+/* Keycap hints */
+kbd {
+  font-family: var(--fm);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(140, 200, 255, 0.1);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  padding: 1px 6px;
+  color: var(--cyan2);
+  white-space: nowrap;
+}
+
+/* Chamfered panels (14px default, glass + hairline + corner ticks) */
+.cut {
+  position: relative;
+  background: var(--ui-panel-bg);
+  clip-path: polygon(
+    var(--cut) 0,
+    100% 0,
+    100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%,
+    0 100%,
+    0 var(--cut)
+  );
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 0 24px rgba(4, 10, 18, 0.45);
+  backdrop-filter: blur(var(--hud-blur));
+  -webkit-backdrop-filter: blur(var(--hud-blur));
+}
+
+.cut.strong {
+  background: var(--ui-modal-bg);
+  box-shadow:
+    inset 0 0 0 1px rgba(140, 200, 255, 0.22),
+    inset 0 0 30px rgba(4, 10, 18, 0.6);
+  backdrop-filter: blur(var(--ui-blur));
+  -webkit-backdrop-filter: blur(var(--ui-blur));
+}
+
+.cut::before,
+.cut::after {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.cut::before {
+  top: 5px;
+  left: 5px;
+  border-top: 2px solid var(--cyan);
+  border-left: 2px solid var(--cyan);
+  clip-path: polygon(0 0, 100% 0, 100% 30%, 30% 30%, 30% 100%, 0 100%);
+}
+
+.cut::after {
+  bottom: 5px;
+  right: 5px;
+  border-bottom: 2px solid var(--cyan);
+  border-right: 2px solid var(--cyan);
+  clip-path: polygon(70% 0, 100% 0, 100% 100%, 0 100%, 0 70%);
+}
+
+body.touch-mode .cut,
+body.touch-mode .cut.strong {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Typography helpers */
+.lbl {
+  font: 600 10px/1 var(--fd);
+  letter-spacing: 0.2em;
+  color: var(--mut);
+  text-transform: uppercase;
+}
+
+.lbl.small {
+  font-size: 9px;
+  letter-spacing: 0.16em;
+}
+
+.mono {
+  font-family: var(--fm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* State chips (color = state) */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 10px/1 var(--fd);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border: 1px solid var(--line);
+  padding: 5px 9px;
+  border-radius: 3px;
+  color: var(--mut);
+  background: var(--hud-badge-bg);
+}
+
+.chip .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.chip.safe {
+  color: var(--green);
+  border-color: rgba(59, 232, 168, 0.4);
+}
+
+.chip.warn,
+.chip.amber {
+  color: var(--amber);
+  border-color: rgba(255, 176, 32, 0.45);
+}
+
+.chip.crit {
+  color: var(--red);
+  border-color: rgba(255, 77, 94, 0.5);
+}
+
+.chip.crit.is-pulsing {
+  animation: ds-blink 1.1s steps(2) infinite;
+}
+
+.chip.cy {
+  color: var(--cyan2);
+  border-color: rgba(56, 214, 255, 0.4);
+}
+
+.chip.hostile {
+  color: var(--hostile);
+  border-color: rgba(255, 122, 61, 0.45);
+}
+
+/* Segmented & continuous bars (9px height, 4px chamfer) */
+.bar {
+  position: relative;
+  height: 9px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+  clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px);
+}
+
+.bar i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #1290bc, var(--cyan) 60%, var(--cyan2));
+  box-shadow: 0 0 14px rgba(56, 214, 255, 0.55);
+}
+
+.bar i.fuel {
+  background: linear-gradient(90deg, #c77700, var(--amber) 60%, #ffd98a);
+  box-shadow: 0 0 14px rgba(255, 176, 32, 0.5);
+}
+
+.bar i.hp {
+  background: linear-gradient(90deg, #0e9e77, var(--green) 60%, #a9ffdd);
+  box-shadow: 0 0 14px rgba(59, 232, 168, 0.45);
+}
+
+.bar i.low {
+  background: linear-gradient(90deg, #b01e2e, var(--red) 55%, #ff9aa5);
+  box-shadow: 0 0 16px rgba(255, 77, 94, 0.65);
+}
+
+.bar i.low.is-pulsing {
+  animation: ds-pulse 0.9s infinite;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+.bar.seg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(10% - 3px),
+    rgba(4, 10, 18, 0.9) calc(10% - 3px) 10%
+  );
+}
+
+/* Chamfered CTA buttons (10px chamfer, glow reserved for CTA/danger) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  font: 700 13px/1 var(--fd);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 13px 22px;
+  color: var(--bg0);
+  background-color: var(--cyan);
+  background-image: linear-gradient(135deg, #2bc1f0, var(--cyan) 55%, #9ff0ff);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  border: 0;
+  box-shadow: 0 0 22px rgba(56, 214, 255, 0.35);
+  cursor: pointer;
+  transition:
+    transform 0.15s ease-out,
+    filter 0.15s ease-out;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+.btn.ghost {
+  color: var(--ink);
+  background: rgba(10, 22, 38, 0.6);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+
+.btn.ghost:hover {
+  box-shadow: inset 0 0 0 1px var(--cyan);
+}
+
+.btn.danger {
+  background-color: var(--red);
+  background-image: linear-gradient(135deg, #ff6b79, var(--red) 55%, #ff9aa5);
+  box-shadow: 0 0 22px rgba(255, 77, 94, 0.35);
+  color: var(--bg0);
+}
+
+.btn kbd {
+  background: rgba(4, 7, 13, 0.62);
+  border-color: rgba(4, 7, 13, 0.52);
+  color: var(--ink);
+}
+
+.btn.ghost kbd {
+  background: rgba(140, 200, 255, 0.1);
+  border-color: var(--line);
+  color: var(--cyan2);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+  box-shadow: 0 0 12px rgba(56, 214, 255, 0.35);
+}
+
+.seg button:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 2px var(--cyan2),
+    inset 0 0 14px rgba(56, 214, 255, 0.32);
+  color: var(--ink);
+  background: rgba(56, 214, 255, 0.14);
+}
+
+.seg button.on:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px #ffffff,
+    inset 0 0 10px rgba(255, 255, 255, 0.35);
+}
+
+.d1-slider:has(input:focus-visible) {
+  outline: 2px solid var(--cyan);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+/* Segmented selector & toggle (Screen 09 / D5 settings controls) */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+
+.seg button,
+.seg s {
+  font: 600 10.5px/1 var(--fd);
+  letter-spacing: 0.12em;
+  color: var(--mut);
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--line);
+  padding: 8px 16px;
+  text-decoration: none;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.seg button:last-child,
+.seg s:last-child {
+  border-right: 0;
+}
+
+.seg button.on,
+.seg s.on {
+  color: var(--bg0);
+  background: var(--cyan);
+  font-weight: 700;
+}
+
+.toggle {
+  position: relative;
+  width: 44px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.toggle::before {
+  content: '';
+  position: absolute;
+  inset: -11px 0;
+}
+
+.toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: var(--dim);
+  transition: transform 0.15s ease-out;
+}
+
+.toggle.on {
+  border-color: rgba(56, 214, 255, 0.5);
+  background: rgba(56, 214, 255, 0.15);
+}
+
+.toggle.on::after {
+  transform: translateX(22px);
+  background: var(--cyan);
+  box-shadow: 0 0 10px rgba(56, 214, 255, 0.8);
+}
+
+@keyframes ds-blink {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes ds-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip.crit,
+  .chip.crit.is-pulsing,
+  .bar i.low,
+  .bar i.low.is-pulsing {
+    animation: none !important;
+  }
+  .btn,
+  .toggle::after {
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,71 @@
+/* ============================================================
+   IRON BASTION — Design Tokens (Source: docs/design/mockup.html)
+   Screen 09 "Système de design" — single source of truth
+   ============================================================ */
+
+:root {
+  /* Deep Flight surfaces */
+  --bg0: #04070d;
+  --bg1: #0b1322;
+  --bg2: #060b14;
+
+  /* Typography inks */
+  --ink: #eaf4ff;
+  --mut: #b9c9db;
+  --dim: #8ca2b8;
+
+  /* Translucent glass panels & hairlines */
+  --panel: rgba(9, 18, 32, 0.88);
+  --panel2: rgba(6, 13, 26, 0.95);
+  --line: rgba(140, 200, 255, 0.18);
+  --line2: rgba(140, 200, 255, 0.32);
+
+  /* Semantic state accents (color = state, never decorative) */
+  --cyan: #38d6ff;
+  --cyan2: #8debff;
+  --green: #3be8a8;
+  --amber: #ffb020;
+  --red: #ff4d5e;
+  --hostile: #ff7a3d;
+
+  /* Font stacks (Google Fonts with display=swap + system fallbacks) */
+  --fd: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
+  --fb: 'Barlow', 'Segoe UI', system-ui, sans-serif;
+  --fm: 'Share Tech Mono', ui-monospace, 'Courier New', monospace;
+
+  /* Shape & spacing scale (4 / 8 / 12 / 16 / 24 / 32px) */
+  --cut: 14px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* Configurable UI & HUD surface variables (live-tuned via PAUSED -> SYSTEM) */
+  --hud-bg-rgb: 6, 13, 26;
+  --hud-panel-rgb: 9, 18, 32;
+  --hud-bg-alpha: 0.5;
+  --hud-vitals-alpha: 0.58;
+  --hud-alert-alpha: 0.66;
+  --hud-badge-alpha: 0.42;
+  --hud-bg: rgba(var(--hud-bg-rgb), var(--hud-bg-alpha));
+  --hud-chip-bg: rgba(var(--hud-panel-rgb), var(--hud-bg-alpha));
+  --hud-vitals-bg: rgba(var(--hud-bg-rgb), var(--hud-vitals-alpha));
+  --hud-alert-bg: rgba(var(--hud-bg-rgb), var(--hud-alert-alpha));
+  --hud-badge-bg: rgba(var(--hud-bg-rgb), var(--hud-badge-alpha));
+  --ui-modal-alpha: 0.78;
+  --ui-panel-alpha: 0.66;
+  --ui-backdrop-alpha: 0.52;
+  --ui-panel-bg: rgba(var(--hud-panel-rgb), var(--ui-panel-alpha));
+  --ui-modal-bg: rgba(var(--hud-bg-rgb), var(--ui-modal-alpha));
+  --ui-backdrop-bg: rgba(4, 7, 13, var(--ui-backdrop-alpha));
+  --hud-blur: 6px;
+  --ui-blur: 10px;
+  --hud-text-shadow: 0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72);
+
+  /* Component dynamic state defaults */
+  --slider-pct: 50%;
+  --touch-scale: 1;
+  --touch-opacity: 0.75;
+}

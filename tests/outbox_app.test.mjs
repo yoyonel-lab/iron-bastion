@@ -109,7 +109,14 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   ob.emit(SIM_EVENT.MISSION_UI_END, 0, 2, 500, 2);
   ob.emit(SIM_EVENT.TRANSITION_VEIL, 0.6, 0, 0, 0, '#050a12');
   ob.emit(SIM_EVENT.TRANSITION_VEIL, 0.0, 0, 0, 0, '');
-  ob.emit(SIM_EVENT.SECTOR_BANNER, 1, 0, 0, 0, 'SECTOR', 'AMAZON');
+  ob.emit(SIM_EVENT.SECTOR_BANNER, 1, 0, 0, 0, 'SECTOR CLEARED', 'SECTOR 02 // RED CANYON');
+  consumer.flush(ob);
+  assert.equal(document.getElementById('sector-banner').classList.contains('active'), true);
+  assert.equal(document.getElementById('hud').classList.contains('in-transition'), true);
+  assert.equal(document.getElementById('sector-eyebrow').textContent, 'SECTOR TRANSITION');
+  assert.equal(document.getElementById('sector-title').textContent, 'SECTOR 02');
+  assert.equal(document.getElementById('sector-name').textContent, 'RED CANYON');
+  assert.ok(document.getElementById('sector-desc').textContent.includes('Crosswinds'));
   ob.emit(SIM_EVENT.SECTOR_BANNER, 0);
   consumer.flush(ob);
 
@@ -118,6 +125,7 @@ test('createOutboxConsumer dispatches all simulation events to audio, haptics, c
   assert.deepEqual(desats, [0.56]);
   assert.deepEqual(fogs, [64]);
   assert.equal(document.getElementById('hud').classList.contains('visible'), false);
+  assert.equal(document.getElementById('hud').classList.contains('in-transition'), false);
   assert.equal(document.getElementById('end-screen').classList.contains('active'), true);
   assert.equal(document.getElementById('end-screen').classList.contains('defeat'), true);
   assert.equal(document.getElementById('sector-banner').classList.contains('active'), false);

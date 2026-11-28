@@ -125,6 +125,14 @@ export const PRESETS = {
   },
 };
 
+export const UI_THEME_VERSION = 2;
+
+export const UI_THEME_PRESETS = Object.freeze({
+  MINIMAL: { hudBgOpacity: 0.28, uiModalOpacity: 0.68, uiBlur: false },
+  GLASS: { hudBgOpacity: 0.58, uiModalOpacity: 0.78, uiBlur: true },
+  SOLID: { hudBgOpacity: 0.9, uiModalOpacity: 0.96, uiBlur: true },
+});
+
 export const defaultSettings = {
   preset: 'HIGH',
   ...PRESETS.HIGH,
@@ -143,6 +151,10 @@ export const defaultSettings = {
   touchLeftHanded: false,
   haptics: true,
   autoFire: true,
+  hudStyle: 'GLASS',
+  ...UI_THEME_PRESETS.GLASS,
+  uiThemeVersion: UI_THEME_VERSION,
+  showFps: true,
   telemetry: true,
 };
 
@@ -171,6 +183,36 @@ function sanitizeGiSettings(settings) {
   return settings;
 }
 
+function sanitizeUiThemeSettings(settings) {
+  const hudOp = Number(settings.hudBgOpacity);
+  settings.hudBgOpacity = Number.isFinite(hudOp) ? Math.max(0, Math.min(1, hudOp)) : defaultSettings.hudBgOpacity;
+  const modOp = Number(settings.uiModalOpacity);
+  settings.uiModalOpacity = Number.isFinite(modOp)
+    ? Math.max(0.35, Math.min(1, modOp))
+    : defaultSettings.uiModalOpacity;
+  settings.uiBlur = settings.uiBlur !== false;
+  settings.showFps = settings.showFps !== false;
+  settings.uiThemeVersion = UI_THEME_VERSION;
+  if (!['MINIMAL', 'GLASS', 'SOLID', 'CUSTOM'].includes(settings.hudStyle)) {
+    settings.hudStyle = defaultSettings.hudStyle;
+  }
+  return settings;
+}
+
+function migrateLegacyUiTheme(settings, parsed, win) {
+  if ((Number(parsed?.uiThemeVersion) || 0) >= UI_THEME_VERSION) return settings;
+  const coarse = isCoarsePointer(win);
+  const style = parsed?.hudStyle;
+  if (coarse && (!style || style === 'GLASS' || style === 'MINIMAL')) {
+    Object.assign(settings, UI_THEME_PRESETS.MINIMAL, { hudStyle: 'MINIMAL' });
+  } else if (!coarse && (!style || style === 'GLASS')) {
+    Object.assign(settings, UI_THEME_PRESETS.GLASS, { hudStyle: 'GLASS' });
+  }
+  settings.showFps = true;
+  settings.uiThemeVersion = UI_THEME_VERSION;
+  return settings;
+}
+
 export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
@@ -178,12 +220,18 @@ export function loadSettings(win = globalThis.window) {
     if (saved) {
       const parsed = JSON.parse(saved);
       const presetBase = PRESETS[parsed?.preset] || {};
-      settings = { ...defaultSettings, ...presetBase, ...parsed };
+      settings = migrateLegacyUiTheme({ ...defaultSettings, ...presetBase, ...parsed }, parsed, win);
     } else if (isCoarsePointer(win)) {
-      settings = { ...defaultSettings, ...PRESETS.MOBILE, preset: 'MOBILE' };
+      settings = {
+        ...defaultSettings,
+        ...PRESETS.MOBILE,
+        ...UI_THEME_PRESETS.MINIMAL,
+        preset: 'MOBILE',
+        hudStyle: 'MINIMAL',
+      };
     }
   } catch (_) {}
-  return sanitizeGiSettings(settings);
+  return sanitizeUiThemeSettings(sanitizeGiSettings(settings));
 }
 
 /**

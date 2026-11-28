@@ -682,6 +682,23 @@ function updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss) {
  * Render-frame state interpolation (alpha = accumulator / FIXED_DT) plus live
  * shader/rig/speed-line updates at native monitor refresh rate with zero allocations.
  */
+function syncCameraFocal(camera, nextFocal) {
+  const prevApplied = camera.userData?._appliedFocal;
+  const prevAspect = camera.userData?._appliedAspect;
+  const aspectChanged = prevAspect !== undefined && Math.abs(camera.aspect - prevAspect) > 1e-4;
+  if (
+    prevApplied === undefined ||
+    aspectChanged ||
+    Math.abs(nextFocal - prevApplied) > CAMERA_LIMITS.focalUpdateEps
+  ) {
+    camera.setFocalLength(nextFocal);
+    if (camera.userData) {
+      camera.userData._appliedFocal = nextFocal;
+      camera.userData._appliedAspect = camera.aspect;
+    }
+  }
+}
+
 export function applyInterpolatedTransforms({
   alpha,
   liveTime,
@@ -711,12 +728,7 @@ export function applyInterpolatedTransforms({
       camera.position.z += lerp(kin.camPrevShake.z, kin.camShake.z, alpha);
     }
     camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
-    const nextFocal = lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha);
-    const prevApplied = camera.userData?._appliedFocal;
-    if (prevApplied === undefined || Math.abs(nextFocal - prevApplied) > CAMERA_LIMITS.focalUpdateEps) {
-      camera.setFocalLength(nextFocal);
-      if (camera.userData) camera.userData._appliedFocal = nextFocal;
-    }
+    syncCameraFocal(camera, lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha));
   } else {
     orbitControls.update();
   }
@@ -777,6 +789,7 @@ export function createGraphicEngine({
   const camera = new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620);
   camera.setFocalLength(20);
   camera.userData._appliedFocal = 20;
+  camera.userData._appliedAspect = camera.aspect;
   camera.position.set(0, 8.8, 13.5);
 
   const orbitControls = createControls(camera, renderer.domElement);
