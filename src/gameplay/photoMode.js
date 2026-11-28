@@ -78,6 +78,8 @@ export function createPhotoController({
   orbitControls,
   sound = null,
   onResumeFlush,
+  onBeforePhotoEnter = null,
+  onAfterPhotoExit = null,
 }) {
   const activeFsm = fsm || createGameFsm({ state });
   function resolveActiveScenery() {
@@ -115,7 +117,7 @@ export function createPhotoController({
     }
 
     const activeBoss = resolveActiveBoss();
-    if (state.fsm.activePhase === 2 && activeBoss?.root.visible) {
+    if (activeBoss?.root?.visible) {
       list.push({
         label: LEVEL_BOSS_LABELS[state.level] || LEVEL_BOSS_LABELS[1],
         pos: activeBoss.root.position,
@@ -152,12 +154,14 @@ export function createPhotoController({
     const telBadge = document.getElementById('telemetry-badge');
 
     if (nowPaused) {
+      onBeforePhotoEnter?.();
       sound?.silenceEngine?.();
       state.savedCamPos.copy(camera.position);
       state.savedCamQuat.copy(camera.quaternion);
       state.savedFocal = kin.focal;
 
       camera.setFocalLength(40);
+      if (camera.userData) camera.userData._appliedFocal = 40;
       camera.rotation.z = 0;
       orbitControls.enabled = true;
       state.photoTargetIndex = 0;
@@ -177,7 +181,9 @@ export function createPhotoController({
       camera.position.copy(state.savedCamPos);
       camera.quaternion.copy(state.savedCamQuat);
       camera.setFocalLength(state.savedFocal);
-      onResumeFlush();
+      if (camera.userData) camera.userData._appliedFocal = state.savedFocal;
+      onAfterPhotoExit?.();
+      onResumeFlush?.();
     }
   }
 
