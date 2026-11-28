@@ -19,12 +19,32 @@ export const START_BTNS = [
   'btn-start-boss',
 ];
 
-export function cycleStartFocus(dir) {
-  const btns = START_BTNS.map((id) => document.getElementById(id)).filter(Boolean);
+export const END_BTNS = ['btn-retry-sector', 'btn-replay', 'btn-mission-select', 'btn-next-sector'];
+export const PAUSE_BTNS = ['btn-pause-resume', 'btn-pause-restart', 'btn-pause-abort', 'btn-pause-fullscreen'];
+
+function isFocusableVisible(el) {
+  if (!el || el.style?.display === 'none') return false;
+  return !el.classList?.contains?.('is-hidden');
+}
+
+function cycleButtonFocus(ids, dir) {
+  const btns = ids.map((id) => document.getElementById(id)).filter(isFocusableVisible);
   if (btns.length === 0) return;
   const idx = btns.indexOf(document.activeElement);
   const next = idx === -1 ? 0 : (idx + dir + btns.length) % btns.length;
   btns[next].focus();
+}
+
+export function cycleStartFocus(dir) {
+  cycleButtonFocus(START_BTNS, dir);
+}
+
+export function cycleEndFocus(dir) {
+  cycleButtonFocus(END_BTNS, dir);
+}
+
+export function cyclePauseFocus(dir) {
+  cycleButtonFocus(PAUSE_BTNS, dir);
 }
 
 const START_SHORTCUTS = {
@@ -69,19 +89,53 @@ function handleStartScreenKey(e, sim) {
   return false;
 }
 
+function resolveArrowDir(code) {
+  if (code === 'ArrowRight' || code === 'ArrowDown') return 1;
+  if (code === 'ArrowLeft' || code === 'ArrowUp') return -1;
+  return 0;
+}
+
+function triggerPrimaryEndAction(cur, sim) {
+  blurActiveControl();
+  if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
+  else sim.startMission(false);
+}
+
+function handleEndScreenKey(e, cur, sim) {
+  const focusDir = resolveArrowDir(e.code);
+  if (focusDir !== 0) {
+    e.preventDefault();
+    cycleEndFocus(focusDir);
+    return true;
+  }
+  if (e.code === 'Enter' || e.code === 'Space') {
+    const activeEl = document.activeElement;
+    if (activeEl && END_BTNS.includes(activeEl.id) && isFocusableVisible(activeEl)) {
+      if (typeof activeEl.click === 'function') {
+        e.preventDefault();
+        activeEl.click();
+      }
+      return true;
+    }
+    e.preventDefault();
+    triggerPrimaryEndAction(cur, sim);
+    return true;
+  }
+  if (e.code === 'KeyR') {
+    e.preventDefault();
+    triggerPrimaryEndAction(cur, sim);
+    return true;
+  }
+  return false;
+}
+
 function handleMenuKey(e, state, sim) {
   const cur = state.fsm.current;
   if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim);
   if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return true;
   if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
     if (state.endScreenGuardTimer > 0) return true;
-    if (e.code === 'Enter' || e.code === 'Space' || e.code === 'KeyR') {
-      e.preventDefault();
-      blurActiveControl();
-      if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
-      else sim.startMission(false);
-      return true;
-    }
+    return handleEndScreenKey(e, cur, sim);
   }
   return false;
 }
@@ -95,7 +149,7 @@ function handleEscapeKey(state, photo, ui) {
     ui.toggleShadowInspector?.(false);
     return true;
   }
-  if (ui.isSettingsOpen?.()) {
+  if (ui.isSettingsOpen?.() || ui.isPauseOpen?.()) {
     ui.toggleSettings(false);
     return true;
   }
@@ -105,6 +159,11 @@ function handleEscapeKey(state, photo, ui) {
   }
   if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
     photo.togglePhotoMode();
+    return true;
+  }
+  const caps = getStateCaps(state.fsm.current);
+  if (ui.togglePause && caps.started && !caps.ended && !state.attractMode) {
+    ui.togglePause(true);
     return true;
   }
   if (ui.dismissComms?.()) {
@@ -163,6 +222,7 @@ function handleToggleShortcut(code, state, sound, ui) {
 }
 
 function handleGlobalShortcut(e, state, sound, photo, ui) {
+  if (ui.handleDialogKeydown?.(e)) return true;
   if (e.code === 'Escape') return handleEscapeKey(state, photo, ui);
   const fnKeyMethod = UI_FKEY_METHOD[e.code];
   if (fnKeyMethod) {
@@ -170,6 +230,7 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
     ui[fnKeyMethod]?.();
     return true;
   }
+  if (ui.isSettingsOpen?.() || ui.isPauseOpen?.()) return false;
   if (handleToggleShortcut(e.code, state, sound, ui)) return true;
   if (e.code === 'KeyP') {
     sound.playUiClick(760);
@@ -239,6 +300,21 @@ function bindButtonControls(state, sound, sim, ui) {
     retryBtn.addEventListener('click', () => {
       blurActiveControl();
       sim.retrySector?.();
+    });
+  }
+  const missionSelectBtn = document.getElementById('btn-mission-select');
+  if (missionSelectBtn) {
+    missionSelectBtn.addEventListener('click', () => {
+      blurActiveControl();
+      ui?.returnToMissionSelect?.();
+    });
+  }
+  const nextSectorBtn = document.getElementById('btn-next-sector');
+  if (nextSectorBtn) {
+    nextSectorBtn.addEventListener('click', () => {
+      blurActiveControl();
+      const nextLvl = Number.parseInt(nextSectorBtn.dataset?.nextLevel || '2', 10) || 2;
+      sim.startMission({ startLevel: nextLvl });
     });
   }
   const inputModePill = document.getElementById('input-mode-pill');
@@ -344,7 +420,16 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
 
   renderer.domElement.addEventListener('mousedown', (e) => {
     const caps = getStateCaps(state.fsm.current);
-    if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
+    if (
+      !caps.started ||
+      caps.ended ||
+      caps.simFrozen ||
+      state.attractMode ||
+      state.userPaused ||
+      ui.isPauseOpen?.()
+    ) {
+      return;
+    }
     sound.init();
     blurActiveControl();
     if (e.button === 0) state.fireHeld = true;

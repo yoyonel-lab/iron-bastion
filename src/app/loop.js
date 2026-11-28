@@ -45,6 +45,7 @@ export function createGameLoop({
   onAfterInterpolate = () => {},
   onPostRender = () => {},
   onFrameTelemetry = null,
+  isPaused = () => false,
 }) {
   const FRAME_CAP = 120;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
@@ -80,10 +81,17 @@ export function createGameLoop({
     if (document.visibilityState === 'visible') flushResumeClock();
   }
 
+  function isSimFrozen() {
+    return Boolean(
+      getStateCaps(state.fsm.current).simFrozen || state.debugClockPaused || state.userPaused || isPaused()
+    );
+  }
+
   function stepSimulation(realDt) {
     const simStart = performance.now();
     pollInputs(Math.min(realDt, 0.05));
-    if (!getStateCaps(state.fsm.current).simFrozen && !state.debugClockPaused) {
+    const userPaused = Boolean(state.userPaused || isPaused());
+    if (!isSimFrozen()) {
       const speedMul = state.debugSpeedMul ?? 1;
       accumulator += Math.min(realDt, 0.1) * speedMul;
       if (accumulator >= FIXED_DT) restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
@@ -96,7 +104,7 @@ export function createGameLoop({
       }
       frozenAlpha = accumulator / FIXED_DT;
     }
-    if (!state.debugClockPaused) onAfterPhysics(realDt);
+    if (!state.debugClockPaused && !userPaused) onAfterPhysics(realDt);
     loopStats.lastSimCpuMs = performance.now() - simStart;
   }
 
@@ -207,7 +215,8 @@ export function createGameLoop({
     if (frameCount < FRAME_CAP) frameCount++;
 
     stepSimulation(realDt);
-    const stepDt = Math.min(realDt, 0.05);
+    const pausedNow = Boolean(state.userPaused || isPaused());
+    const stepDt = pausedNow ? 0 : Math.min(realDt, 0.05);
     liveShaderTime += stepDt;
     renderFrame(frozenAlpha, liveShaderTime, now, stepDt, realDt * 1000);
   }

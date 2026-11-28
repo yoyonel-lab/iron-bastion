@@ -9,7 +9,14 @@ import {
   photoNextTarget,
 } from './actions.js';
 import { NOOP_HAPTICS } from './haptics.js';
-import { START_BTNS, cycleStartFocus } from './keyboardMouse.js';
+import {
+  START_BTNS,
+  END_BTNS,
+  PAUSE_BTNS,
+  cycleStartFocus,
+  cycleEndFocus,
+  cyclePauseFocus,
+} from './keyboardMouse.js';
 
 /** Standard Gamepad API mapping (Xbox / PlayStation / most Bluetooth pads in "standard" layout). */
 export const PAD = Object.freeze({
@@ -61,6 +68,7 @@ export function createGamepadController({
   sound,
   sim,
   photo,
+  ui = null,
   haptics = NOOP_HAPTICS,
   getPads = () => globalThis.navigator?.getGamepads?.() ?? null,
   win = globalThis.window,
@@ -109,16 +117,20 @@ export function createGamepadController({
   }
 
   function handleStartPress() {
-    const cur = state.fsm.current;
-    if (cur === GAME_STATE.TITLE || state.attractMode) {
+    const curState = state.fsm.current;
+    if (curState === GAME_STATE.TITLE || state.attractMode) {
       sim.startMission(false);
       return;
     }
-    if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return;
-    if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
+    if (curState === GAME_STATE.DYING_DIVE || curState === GAME_STATE.DYING_DETONATE) return;
+    if (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY) {
       if (state.endScreenGuardTimer > 0) return;
-      if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
+      if (curState === GAME_STATE.GAME_OVER) sim.retrySector?.();
       else sim.startMission(false);
+      return;
+    }
+    if (ui?.togglePause && curState !== GAME_STATE.PAUSED_PHOTO) {
+      ui.togglePause();
       return;
     }
     photo.togglePhotoMode();
@@ -143,19 +155,43 @@ export function createGamepadController({
     cur.fill(0);
   }
 
-  function activateStartSelection() {
+  function activateFocusedButton(allowedIds, fallbackFn) {
     const activeEl = globalThis.document?.activeElement;
-    if (activeEl && START_BTNS.includes(activeEl.id) && typeof activeEl.click === 'function') {
+    if (activeEl && allowedIds.includes(activeEl.id) && typeof activeEl.click === 'function') {
       activeEl.click();
       return;
     }
-    sim.startMission(false);
+    fallbackFn?.();
   }
 
   function handleTitleGamepad() {
     if (rising(PAD.RIGHT) || rising(PAD.DOWN)) cycleStartFocus(1);
     else if (rising(PAD.LEFT) || rising(PAD.UP)) cycleStartFocus(-1);
-    if (rising(PAD.START) || rising(PAD.A)) activateStartSelection();
+    if (rising(PAD.START) || rising(PAD.A)) activateFocusedButton(START_BTNS, () => sim.startMission(false));
+  }
+
+  function handlePauseGamepad() {
+    if (rising(PAD.LB)) ui?.cyclePauseTab?.(-1);
+    else if (rising(PAD.RB)) ui?.cyclePauseTab?.(1);
+    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) cyclePauseFocus(1);
+    else if (rising(PAD.LEFT) || rising(PAD.UP)) cyclePauseFocus(-1);
+    if (rising(PAD.START) || rising(PAD.B)) {
+      ui?.toggleSettings?.(false);
+      return;
+    }
+    if (rising(PAD.A)) activateFocusedButton(PAUSE_BTNS, () => ui?.toggleSettings?.(false));
+  }
+
+  function handleEndGamepad(curState) {
+    if (state.endScreenGuardTimer > 0) return;
+    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) cycleEndFocus(1);
+    else if (rising(PAD.LEFT) || rising(PAD.UP)) cycleEndFocus(-1);
+    if (rising(PAD.START) || rising(PAD.A)) {
+      activateFocusedButton(END_BTNS, () => {
+        if (curState === GAME_STATE.GAME_OVER) sim.retrySector?.();
+        else sim.startMission(false);
+      });
+    }
   }
 
   function poll() {
@@ -166,8 +202,19 @@ export function createGamepadController({
       return false;
     }
     sampleButtons(pad);
-    if (state.attractMode || state.fsm.current === GAME_STATE.TITLE) {
+    if (ui?.isPauseOpen?.() || ui?.isSettingsOpen?.()) {
+      handlePauseGamepad();
+      prev.set(cur);
+      return true;
+    }
+    const curState = state.fsm.current;
+    if (state.attractMode || curState === GAME_STATE.TITLE) {
       handleTitleGamepad();
+      prev.set(cur);
+      return true;
+    }
+    if (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY) {
+      handleEndGamepad(curState);
       prev.set(cur);
       return true;
     }
