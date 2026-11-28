@@ -228,6 +228,7 @@ test('GraphicEngine focal alpha interpolation + epsilon guard eliminates steady-
   const camera = new THREE.PerspectiveCamera(61.9, 16 / 9, 0.3, 620);
   camera.setFocalLength(20);
   camera.userData._appliedFocal = 20;
+  camera.userData._appliedAspect = camera.aspect;
 
   let projCalls = 0;
   const origProj = camera.updateProjectionMatrix.bind(camera);
@@ -286,6 +287,31 @@ test('GraphicEngine focal alpha interpolation + epsilon guard eliminates steady-
   });
   assert.ok(Math.abs(camera.getFocalLength() - 19) < 0.05);
   assert.equal(projCalls, 1);
+
+  // Aspect change (e.g. mobile portrait -> landscape or fullscreen resize) MUST recompute FOV even at steady focal
+  camera.aspect = 0.46;
+  camera.setFocalLength(20);
+  camera.userData._appliedFocal = 20;
+  camera.userData._appliedAspect = 0.46;
+  const portraitFov = camera.fov;
+  camera.aspect = 904 / 406;
+  kin.prevFocal = 20;
+  kin.focal = 20;
+  applyInterpolatedTransforms({
+    alpha: 0.5,
+    liveTime: 2,
+    state,
+    kin,
+    arwing: dummyArwing,
+    camera,
+    orbitControls: { update() {} },
+    sceneryList: [],
+    speedLines: dummySpeed,
+    arenas: dummyArenas,
+  });
+  assert.ok(portraitFov > 75, `expected wide portrait vertical FOV, got ${portraitFov}`);
+  assert.ok(camera.fov > 40 && camera.fov < 46, `expected ~42.9deg landscape FOV, got ${camera.fov}`);
+  assert.ok(Math.abs(camera.userData._appliedAspect - 904 / 406) < 1e-4);
 });
 
 test('photoMode arbitrates exclusivity hooks (F6 3rd-cam suspend/resume) and targets visible bosses early', () => {
@@ -296,6 +322,7 @@ test('photoMode arbitrates exclusivity hooks (F6 3rd-cam suspend/resume) and tar
   const camera = new THREE.PerspectiveCamera(61.9, 16 / 9, 0.3, 620);
   camera.setFocalLength(20);
   camera.userData._appliedFocal = 20;
+  camera.userData._appliedAspect = camera.aspect;
   const orbitControls = { target: new THREE.Vector3(), enabled: false, update() {} };
   const arwing = { shipRoot: { position: new THREE.Vector3(0, 6.5, 0) } };
   const boss = { root: { visible: true, position: new THREE.Vector3(0, 0, -90) } };
