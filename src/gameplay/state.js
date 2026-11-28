@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createFsmState, syncStateFromFsm } from '../core/gameFsm.js';
+import { resetCameraKinematics } from './cameraDirector.js';
 import { createShipDamageState } from './shipDamage.js';
 
 /** Pre-allocated flat mission telemetry counters (zero per-tick allocations). */
@@ -166,8 +167,10 @@ export function createGameState() {
     shipJolt: new THREE.Vector3(),
     shipPrevJolt: new THREE.Vector3(),
     focal: 20,
+    prevFocal: 20,
     focalVel: 0,
   };
+  resetCameraKinematics(kin, 0, 20);
 
   return {
     state,

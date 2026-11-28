@@ -639,43 +639,27 @@ function probeCameraFovs() {
     fovAtBoost: { value: measure(16), unit: 'deg', provenance: 'probe' },
     fovAtBrake: { value: measure(25), unit: 'deg', provenance: 'probe' },
     cameraRig: {
-      followFractionX: scanLit(
-        'src/gameplay/cameraRig.js',
-        /camTargetX = isOrbitBoss \? [\d.]+ : kin\.shipPos\.x \* ([\d.]+)/
+      followFractionX: scanLit('src/core/cameraSpecs.js', /followX:\s*([\d.]+)/),
+      followFractionY: scanLitM(
+        'src/core/cameraSpecs.js',
+        /followY:\s*([\d.]+),\s*\n\s*baseY:\s*[\d.]+,\s*\n\s*neutralY:\s*([\d.]+)/,
+        ['fraction', 'neutralAltitude']
       ),
-      followFractionY: scanLit(
-        'src/gameplay/cameraRig.js',
-        /baseFloor \+ [\d.]+ \+ \(localY - ([\d.]+)\) \* ([\d.]+)/,
-        ['neutralAltitude', 'fraction']
-      ),
-      lookFractionX: scanLit(
-        'src/gameplay/cameraRig.js',
-        /lookTargetX = isOrbitBoss \? [\d.]+ : kin\.shipPos\.x \* ([\d.]+)/
-      ),
-      lookFractionY: scanLitM(
-        'src/gameplay/cameraRig.js',
-        /lookTargetY = isOrbitBoss \? baseFloor \+ ([\d.]+) : baseFloor \+ ([\d.]+) \+ \(localY - ([\d.]+)\) \* ([\d.]+)/,
-        ['orbitAlt', 'chaseAlt', 'neutralAltitude', 'fraction']
-      ),
-      camZ: scanLitM(
-        'src/gameplay/cameraRig.js',
-        /camTargetZ = isOrbitBoss \? (-?[\d.]+) : (-?[\d.]+) \+ boostOffsetZ/,
-        ['orbit', 'chase']
-      ),
-      lookZ: scanLitM(
-        'src/gameplay/cameraRig.js',
-        /bossLookZ = .* : (-?[\d.]+);\n\s+const lookTargetZ = isOrbitBoss \? bossLookZ : (-?[\d.]+);/,
-        ['orbit', 'chase']
-      ),
-      omegaCam: scanLit(
-        'src/gameplay/cameraRig.js',
-        /stepCriticallyDampedSpring\(kin\.camPos\.x, kin\.camVel\.x, camTargetX, ([\d.]+), dt\)/
-      ),
-      omegaLook: scanLitM(
-        'src/gameplay/cameraRig.js',
-        /\[kin\.lookPos\.x, kin\.lookVel\.x\] = stepCriticallyDampedSpring\(\n\s*kin\.lookPos\.x,\n\s*kin\.lookVel\.x,\n\s*lookTargetX,\n\s*([\d.]+),/,
-        ['omega']
-      ),
+      lookFractionX: scanLit('src/core/cameraSpecs.js', /lookX:\s*([\d.]+)/),
+      lookFractionY: scanLitM('src/core/cameraSpecs.js', /lookY:\s*([\d.]+),\s*\n\s*lookBaseY:\s*([\d.]+)/, [
+        'fraction',
+        'chaseAlt',
+      ]),
+      camZ: scanLitM('src/core/cameraSpecs.js', /baseZ:\s*(-?[\d.]+)[\s\S]*?camZ:\s*(-?[\d.]+)/, [
+        'chase',
+        'orbit',
+      ]),
+      lookZ: scanLitM('src/core/cameraSpecs.js', /lookZ:\s*(-?[\d.]+),\s*\n\s*bossCombatLookZ:\s*(-?[\d.]+)/, [
+        'chase',
+        'orbit',
+      ]),
+      omegaCam: scanLit('src/core/cameraSpecs.js', /omegaPos:\s*([\d.]+)/),
+      omegaLook: scanLitM('src/core/cameraSpecs.js', /omegaLook:\s*([\d.]+)/, ['omega']),
       cushionX: scanLit(
         'src/gameplay/cameraRig.js',
         /applyBorderCushion\(steer\.x \* ([\d.]+) \* steerXMul \+ driftX, kin\.shipPos\.x, (-?[\d.]+), ([\d.]+), ([\d.]+)\)/,
@@ -695,7 +679,7 @@ function probeCameraFovs() {
         /kin\.aimYaw = lerp\(\s*kin\.aimYaw,\s*clamp\(-steer\.x \* ([\d.]+) - kin\.shipVel\.x \* ([\d.]+) \+ jitterYaw, (-?[\d.]+), ([\d.]+)\)/,
         ['steerGain', 'velGain', 'lo', 'hi']
       ),
-      traumaMaxRad: scanLit('src/gameplay/cameraRig.js', /maxRad = ([\d.]+);/),
+      traumaMaxRad: scanLit('src/core/cameraSpecs.js', /traumaMaxRad:\s*([\d.]+)/),
     },
   };
 }

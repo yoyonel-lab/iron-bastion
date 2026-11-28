@@ -4,6 +4,7 @@ import { isCoarsePointer } from '../core/device.js';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
 import { shouldEnableShadows } from '../core/settings.js';
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
@@ -691,6 +692,7 @@ export function applyInterpolatedTransforms({
   canyonBoss = null,
   boaBoss = null,
   camera,
+  renderCamera = camera,
   orbitControls,
   sceneryList,
   canyonSceneryList = [],
@@ -709,7 +711,12 @@ export function applyInterpolatedTransforms({
       camera.position.z += lerp(kin.camPrevShake.z, kin.camShake.z, alpha);
     }
     camera.quaternion.slerpQuaternions(kin.camPrevQuat, kin.camQuat, alpha);
-    camera.setFocalLength(kin.focal);
+    const nextFocal = lerp(kin.prevFocal ?? kin.focal, kin.focal, alpha);
+    const prevApplied = camera.userData?._appliedFocal;
+    if (prevApplied === undefined || Math.abs(nextFocal - prevApplied) > CAMERA_LIMITS.focalUpdateEps) {
+      camera.setFocalLength(nextFocal);
+      if (camera.userData) camera.userData._appliedFocal = nextFocal;
+    }
   } else {
     orbitControls.update();
   }
@@ -721,7 +728,7 @@ export function applyInterpolatedTransforms({
       : state.level === 2 && canyonSceneryList.length > 0
         ? canyonSceneryList
         : sceneryList;
-  updateSceneryVisuals(activeScenery, alpha, liveTime, camera, state);
+  updateSceneryVisuals(activeScenery, alpha, liveTime, renderCamera || camera, state);
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
   interpolateArenas(arenas, alpha, liveTime);
   return activeScenery;
@@ -769,6 +776,7 @@ export function createGraphicEngine({
 
   const camera = new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620);
   camera.setFocalLength(20);
+  camera.userData._appliedFocal = 20;
   camera.position.set(0, 8.8, 13.5);
 
   const orbitControls = createControls(camera, renderer.domElement);

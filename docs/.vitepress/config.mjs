@@ -74,6 +74,7 @@ export default withMermaid(
           text: 'Explications (Architecture)',
           items: [
             { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
+            { text: 'Caméras, Cinématiques Boss & Arbitrage', link: '/explanation/cameras-et-cinematiques' },
             { text: 'Soleil HDR & Optique Atmosphérique (AAA)', link: '/explanation/soleil-hdr-et-optique-atmospherique' },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
@@ -99,6 +100,7 @@ export default withMermaid(
           items: [
             { text: 'Registre des ADR', link: '/adr/' },
             { text: 'ADR-0001 · GI IBGI v2 & F7 BVH', link: '/adr/0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh' },
+            { text: 'ADR-0002 · Camera Director & Boss C²', link: '/adr/0002-camera-director-and-boss-cinematics' },
           ],
         },
         {
@@ -108,6 +110,7 @@ export default withMermaid(
             { text: 'Biomes, Ciel & Océan GGX', link: '/labo/biomes-et-shaders' },
             { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
             { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },
+            { text: 'Caméras & Cinématiques Boss 3D', link: '/labo/cinematiques-cameras-3d' },
           ],
         },
         {

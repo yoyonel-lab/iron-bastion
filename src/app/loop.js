@@ -112,6 +112,7 @@ export function createGameLoop({
     updateBiome(biomeMix, jungleMix, state.plateauY || 0);
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = shaderTime;
+    const activeCamera = postfx.getCamera?.() || camera;
     applyInterpolatedTransforms({
       alpha,
       liveTime: shaderTime,
@@ -122,6 +123,7 @@ export function createGameLoop({
       canyonBoss,
       boaBoss,
       camera,
+      renderCamera: activeCamera,
       orbitControls,
       sceneryList,
       canyonSceneryList,
@@ -140,7 +142,7 @@ export function createGameLoop({
     staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha });
     precomputedGi?.update?.({ state, alpha });
     waterReflections?.update?.({
-      camera: postfx.getCamera?.() || camera,
+      camera: activeCamera,
       state,
       arwing,
       arenas,
@@ -151,7 +153,7 @@ export function createGameLoop({
       hemiLight,
     });
     onAfterInterpolate(renderScrollZ);
-    updateRollRefractionUniforms(cinematicPass, arwing, camera, state);
+    updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state);
     postfx.updateSunFlare?.({ dt: renderDt, biomeMix, jungleMix });
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 

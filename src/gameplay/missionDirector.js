@@ -6,6 +6,7 @@ import { ANCHORED_BOSS_APPROACH_DIST } from '../core/bossApproach.js';
 import { stepBoaKinematics } from '../physics/boaKinematics.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 import { resetShipDamageState } from './shipDamage.js';
+import { resetCameraKinematics } from './cameraDirector.js';
 import { resetRunStats } from './state.js';
 
 const _vA = new THREE.Vector3();
@@ -150,6 +151,7 @@ export function createMissionDirector({
     state.waveCursor = 0;
     state.ringCursor = 0;
     state.plateauY = 0;
+    resetCameraKinematics(kin, 0);
     state.invulnTimer = 0;
     state.terrainInvulnTimer = 0;
     state.phaseInvulnTimer = 3.0;
@@ -332,6 +334,7 @@ export function createMissionDirector({
     fsm.dispatch(GAME_EVENT.ENTER_BOSS_DIRECT);
     const lvl = state.level;
     spawnBossForPhase2(lvl, true);
+    resetCameraKinematics(kin, 0);
     state.phaseInvulnTimer = 1.5;
     bossSys.pushBossIntroComms(lvl);
     outbox.emit(SIM_EVENT.AUDIO_CROSSFADE_BGM, 0.6);

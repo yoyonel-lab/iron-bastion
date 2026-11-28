@@ -56,6 +56,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task probe:shadows` | Sonde formelle WebGL2 (`serve.sh` ISO) : ombres statiques périodiques `355 m`, boss low-poly `1` DC & Poisson stratifié IGN (captures `Off / On / Debug`) |
 | `task probe:shadow-inspector` | Sonde formelle WebGL2 (`serve.sh` ISO) : Shadow Inspector `F6`, transitions S1/S2/S3 Boss Entry, Micro-Patchs fullscreen (`Projeté / Micro-Patchs / Patchs + Sol`, `1×` 0-clip), `Light Eye`, bench GPU & audit anti-leak 20 cycles |
 | `task probe:gi` | Sonde formelle WebGL2 (`serve.sh` ISO) : GI curviligne `uGiSliceLut` (`Off / 1B / 2B`, `SSIM`/`FLIP`/`ΔE`, vues debug, Inspecteur `F7`, anti-leak) + captures PNG S1–S3 |
+| `task probe:camera` | Sonde formelle WebGL2 (`serve.sh` ISO) : continuité C¹/C² caméras Boss S1–S3, anti-clipping Arwing, warps, FOV `120 Hz` (0 churn projectionMatrix) & arbitrage Photo/F6 + captures PNG |
 | `task audit:vram` | Audit formel GPU/VRAM WebGL2 (`serve.sh` ISO) : inventaire RenderTargets/Textures/Géométries/Shaders par preset (`MOBILE..ULTRA`), détection anti-patterns (`0` gaspillage, `0` doublon GLSL, `0` unkeyed, `0` leak `F6`) |
 | `task audit:gpu` | Alias gouvernance complète GPU (`audit:vram` : budgets SSOT `gpuBudgets.js`, shaders compilés, contrats passes, `byOwner`, anti-leak `F6`) |
 | `task qa` | Chaîne `format:check` + `lint` + `cve` + `test:unit` |

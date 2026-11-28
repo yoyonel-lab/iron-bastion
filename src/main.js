@@ -684,6 +684,8 @@ async function boot() {
     orbitControls,
     sound: audio,
     onResumeFlush: () => loopRef.flushResumeClock(),
+    onBeforePhotoEnter: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(true),
+    onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
   });
 
   const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });

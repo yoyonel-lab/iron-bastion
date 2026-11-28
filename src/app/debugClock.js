@@ -1,5 +1,6 @@
 import { clamp } from '../core/math.js';
 import { installDeterministicRng, clearDeterministicRng } from '../core/rng.js';
+import { captureCameraSnapshot, restoreCameraSnapshot } from '../gameplay/cameraDirector.js';
 
 export const DEBUG_CLOCK_SPEEDS = Object.freeze([0.1, 0.25, 0.5, 1, 2]);
 const RING_CAP = 180;
@@ -248,10 +249,7 @@ export function createDebugClock({
       fsmActivePhase: state.fsm.activePhase,
       shipPos: kin.shipPos.toArray(),
       shipPrevPos: kin.shipPrevPos.toArray(),
-      camPos: kin.camPos.toArray(),
-      camPrevPos: kin.camPrevPos.toArray(),
-      camQuat: kin.camQuat.toArray(),
-      camPrevQuat: kin.camPrevQuat.toArray(),
+      camSnap: captureCameraSnapshot(kin),
       scenery: captureScenerySnapshot(getSceneryForLevel(level, lists)),
       bossSnap: captureBossSnapshot(getBossForLevel(level, bosses)),
     };
@@ -282,10 +280,7 @@ export function createDebugClock({
     state.fsm.activePhase = snap.fsmActivePhase;
     kin.shipPos.fromArray(snap.shipPos);
     kin.shipPrevPos.fromArray(snap.shipPrevPos);
-    kin.camPos.fromArray(snap.camPos);
-    kin.camPrevPos.fromArray(snap.camPrevPos);
-    kin.camQuat.fromArray(snap.camQuat);
-    kin.camPrevQuat.fromArray(snap.camPrevQuat);
+    restoreCameraSnapshot(kin, snap.camSnap);
     restoreScenerySnapshot(getSceneryForLevel(snap.level, lists), snap.scenery);
     restoreBossSnapshot(getBossForLevel(snap.level, bosses), snap.bossSnap);
     staticShadows?.invalidate?.();

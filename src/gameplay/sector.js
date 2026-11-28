@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import { clamp, easeInOutCubic } from '../core/math.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
@@ -6,10 +5,9 @@ import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { SCENERY_BROADPHASE } from '../physics/entityHitboxes.js';
 import { isObstacleReachable } from '../core/hitboxes.js';
+import { resetCameraKinematics } from './cameraDirector.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 
-const _mat4 = new THREE.Matrix4();
-const _up = new THREE.Vector3(0, 1, 0);
 const FLYBY_KINDS = new Set(['bastion', 'butte', 'islet', 'snag', 'carbet', 'raft']);
 
 function rampMixValue(curr, target, dt) {
@@ -127,12 +125,7 @@ export function createSectorController({
     kin.shipPos.set(0, floorY + 6.5, 0);
     kin.shipPrevPos.copy(kin.shipPos);
     kin.shipVel.set(0, 0, 0);
-    kin.camPos.set(0, floorY + 8.8, 13.5);
-    kin.camPrevPos.copy(kin.camPos);
-    kin.lookPos.set(0, floorY + 7.4, -52.0);
-    _mat4.lookAt(kin.camPos, kin.lookPos, _up);
-    kin.camQuat.setFromRotationMatrix(_mat4);
-    kin.camPrevQuat.copy(kin.camQuat);
+    resetCameraKinematics(kin, floorY);
   }
 
   function beginBossApproachClear() {

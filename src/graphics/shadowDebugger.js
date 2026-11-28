@@ -379,6 +379,8 @@ export function createShadowDebugger({
     }
   }
 
+  let photoSuspended = false;
+
   function syncUniformsAndCamera() {
     const uOpt = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value;
     if (!enabled) {
@@ -398,15 +400,16 @@ export function createShadowDebugger({
       return;
     }
     ensureAllocated();
+    const effectiveThirdCam = Boolean(opts.useThirdCam && !photoSuspended);
     rootGroup.visible = true;
     uOpt.x = opts.lixelSurfaceMode;
-    uOpt.z = opts.useThirdCam ? 1.0 : 0.0;
+    uOpt.z = effectiveThirdCam ? 1.0 : 0.0;
     uOpt.w = ROLE_VIEW_MODE_UNIFORM[opts.roleViewMode] || 0.0;
     if (opts.roleViewMode === 'off') roleViz?.restoreOverrides?.();
-    applyThirdCamRenderOverrides(Boolean(opts.useThirdCam));
+    applyThirdCamRenderOverrides(effectiveThirdCam);
     staticShadows?.setDebug?.(opts.shadowMaskOnly);
 
-    if (opts.useThirdCam) {
+    if (effectiveThirdCam) {
       debugCamera.aspect = playerCamera?.aspect || 16 / 9;
       debugCamera.updateProjectionMatrix();
       postfx?.setCamera?.(debugCamera);
@@ -415,6 +418,13 @@ export function createShadowDebugger({
       postfx?.setCamera?.(playerCamera);
       if (debugOrbit) debugOrbit.enabled = false;
     }
+  }
+
+  function setPhotoSuspend(suspended) {
+    const next = Boolean(suspended);
+    if (photoSuspended === next) return;
+    photoSuspended = next;
+    syncUniformsAndCamera();
   }
 
   function setEnabled(next) {
@@ -583,8 +593,16 @@ export function createShadowDebugger({
     isEnabled: () => enabled,
     isAllocated: () => allocated,
     setOption,
+    setPhotoSuspend,
     applyCameraPreset,
     getOptions: () => ({ ...opts }),
+    getState: () => ({
+      enabled,
+      allocated,
+      useThirdCam: Boolean(opts.useThirdCam && !photoSuspended),
+      photoSuspended,
+      debugOrbitEnabled: Boolean(debugOrbit?.enabled),
+    }),
     getDebugCamera: () => debugCamera,
     getRenderTargets: () => (allocated && microPatch?.getRenderTargets ? microPatch.getRenderTargets() : []),
     getParticipationReport: () => (allocated && roleViz ? roleViz.computeParticipationReport() : null),
