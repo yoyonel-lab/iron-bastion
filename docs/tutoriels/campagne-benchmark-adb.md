@@ -31,6 +31,27 @@ Dans un second terminal, lancez la campagne automatisée (**5 Presets × 6 cuts 
 task perf:matrix
 ```
 
+### Cibler un appareil spécifique (multi-devices ADB, Smart TV / Google TV)
+
+Lorsque plusieurs appareils Android sont connectés en parallèle (ex. smartphone + Smart TV Android) ou pour restreindre les presets/navigateurs sans modifier le scénario par défaut, passez les options du profiler après `--` (`CLI_ARGS` relayé à `adb_profile_run.mjs`) :
+
+```sh
+# Cibler un appareil et un navigateur précis (ex. Smart TV / Google TV)
+task perf:matrix MATRIX_OUT=/tmp/iron-bastion-tv-latest -- \
+  --serial <IP_APPAREIL>:<PORT_ADB> \
+  --browser com.android.chrome \
+  --presets MOBILE,PERFORMANCE
+```
+
+Options utiles relayées via `--` :
+
+- `--serial <SERIAL>` : sélectionne l'appareil cible parmi `adb devices` (auto-détecté si un seul appareil prêt).
+- `--browser <PKG>` : paquet Chromium cible (`com.brave.browser` par défaut, `com.android.chrome`, `com.brave.browser_nightly`, etc.) exposant le socket `@chrome_devtools_remote`.
+- `--presets <CSV|all>` : sous-ensemble de presets (recommandé sur Smart TV à faible RAM, ex. `MOBILE,PERFORMANCE`).
+- `--no-rotate` : conserve l'orientation native (appliqué automatiquement sur écrans nativement paysage `width > height` comme les TV).
+
+> **Compatibilité & rétrocompatibilité** : sans arguments après `--`, `task perf:matrix` reste strictement identique au comportement historique (1 appareil auto-détecté, `com.brave.browser`, tous presets). Sur Android TV / Google TV sans navigateur préinstallé, vérifiez l'ABI système (`adb -s <SERIAL> shell getprop ro.product.cpu.abi`, souvent `armeabi-v7a` 32-bit) avant de sideloader un APK Chromium/Brave.
+
 Le workflow exécute automatiquement :
 
 1. Ouverture de Brave en mode paysage et appui `#btn-play` (plein écran + déblocage WebAudio).
