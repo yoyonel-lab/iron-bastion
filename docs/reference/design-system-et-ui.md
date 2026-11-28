@@ -61,15 +61,18 @@ Déclarés dans `src/core/settings.js` et synchronisés en temps réel sur `:roo
 
 | # | Écran | Conteneur DOM | Modules pilotes |
 | :-: | :--- | :--- | :--- |
-| **01** | Briefing & lancement | `#start-screen.bf-screen` | `src/ui/startScreen.js`, `src/ui/versionBadge.js` |
-| **02** | HUD — vol & combat | `#hud` (`.hud-top-left`, `#hud-sector-chip`, `.score-box`, `#telemetry-badge`, `#hud-hints`, `#comms-box`) | `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/comms.js`, `src/ui/domFast.js` |
+| **01** | Briefing & lancement | `#start-screen.bf-screen` (`#brief-preview-frame` 16:10 + 6 vignettes `assets/previews/*.webp`, cartes secteur & boss dynamiques) | `src/ui/startScreen.js`, `src/ui/menuNav.js`, `src/ui/versionBadge.js` |
+| **02** | HUD — vol & combat | `#hud` (`.hud-top-left`, `#hud-sector-chip`, `.score-box`, `#score-pop-layer`, `#telemetry-badge`, `#hud-hints`, `#comms-box`) | `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/scorePopFlight.js`, `src/ui/comms.js`, `src/ui/domFast.js` |
 | **03** | HUD — état critique | `#hud` + `#crit-vignette`, `#damage-arc`, `#crit-banner` | `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/statusStrings.js` |
-| **04** | Combat de boss | `#boss-panel`, `#boss-core-chip`, `#lock-hud`, `#offscreen-layer` | `src/ui/hud.js`, `src/ui/hudOverlays.js` |
+| **04** | Combat de boss | `#boss-panel`, `#boss-core-chip`, `#lock-hud` (`.lock-tag` transparent + glow ambre), `#offscreen-layer` | `src/ui/hud.js`, `src/ui/hudOverlays.js` |
 | **05** | Transition de secteur | `#sector-banner.sector-transition` | `src/app/outboxConsumer.js`, `src/ui/hud.js` |
-| **06** | Pause & réglages (4 onglets) | `#pause-screen` + `#settings-drawer` (`GRAPHICS`, `CONTROLS`, `AUDIO`, `SYSTEM`) | `src/ui/pauseMenu.js`, `src/ui/settingsPanel.js` |
+| **06** | Pause & réglages (4 onglets) | `#pause-screen` + `#settings-drawer` (`GRAPHICS`, `CONTROLS`, `AUDIO`, `SYSTEM`) | `src/ui/pauseMenu.js`, `src/ui/menuNav.js`, `src/ui/settingsPanel.js` |
 | **07** | Rapport — victoire | `#end-screen.victory` (`#end-victory-body`, rang `S/A/B/C`, décomposition score) | `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
 | **08** | Rapport — échec | `#end-screen.defeat` (`#end-defeat-body`, conseil contextuel selon cause de mort) | `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
 | **09** | Système de design | `styles/tokens.css`, `styles/components.css`, `styles/main.css` | Vérifié par `scripts/probe_ui_design.mjs` (`task probe:ui`) |
+
+- **Briefing dynamique & vignettes (`src/ui/startScreen.js`)** : `BRIEFING_CATALOG` (6 entrées : 3 secteurs + 3 assauts boss directs) met à jour en direct titre, eyebrow, description, touche CTA (`LAUNCH MISSION`) et aperçu WebP `640×400` (`assets/previews/*.webp`) au survol, focus clavier ou déplacement par flèches.
+- **Popups de points magnétiques & `LOCK` lumineux (`src/ui/scorePopFlight.js`, `styles/main.css`)** : à chaque destruction (`SIM_EVENT.SCORE_POP`), `+<points>` (fond transparent, glow subtil cyan / ambre `≥500` / vert `≥2000`) apparaît sur la position écran projetée de l'ennemi, puis suit une courbe de Bézier accélérée vers `#score-val` (pulse d'absorption à l'arrivée, `contain: strict`, `0` reflow). `#lock-hud .lock-tag` adopte le même rendu transparent + glow ambre subtil.
 
 ---
 
@@ -80,11 +83,12 @@ Déclarés dans `src/core/settings.js` et synchronisés en temps réel sur `:roo
   - Fond sombre : **88/88 sondes ≥ 4.5:1** (`min 5.57:1`).
   - Ciel plein soleil (`rgb(220,238,255)`) en mode **`SOLID`** (alpha nu sans ombre) : **15/15 sondes ≥ 4.5:1** (`min 5.80:1`).
   - Modes translucides **`GLASS` / `MINIMAL`** : lisibilité ciel clair assurée par le halo sombre automatique `--hud-text-shadow`.
-- **Accessibilité** :
-  - Focus clavier cyan universel (`outline: 2px solid var(--cyan); outline-offset: 2px`) sur tous les contrôles interactifs.
-  - Modales `role="dialog" aria-modal="true"` avec piège de focus `Tab`/`Shift+Tab` (`#pause-screen` et `#end-screen`).
-  - Cibles interactives `≥ 44 px` en mobile/étroit (`390×844` vérifié sans overflowX ni chevauchement).
-  - `@media (prefers-reduced-motion: reduce)` désactive toutes les pulsations (`.is-pulsing`), shimmers et transitions.
+- **Accessibilité & Navigation 100 % clavier (`src/ui/menuNav.js`)** :
+  - Focus clavier cyan universel (`outline: 2px solid var(--cyan)`, focus inset `.seg button:focus-visible` non rogné par `clip-path`, halo `.d1-slider:has(input:focus-visible)`).
+  - `#start-screen` : navigation spatiale 2D (`↑↓←→`, `Tab`/`Shift+Tab`, `Home`/`End`, `Enter`/`Space`) incluant la barre supérieure (`BGM`/`SFX`/`⚙`/`KEYBOARD`), le CTA, les 3 secteurs et les 3 boss ; raccourcis directs `1–6`.
+  - `#pause-screen` & `#end-screen` : `role="dialog" aria-modal="true"`, piège de focus `Tab`/`Shift+Tab` ignorant les `<details>` fermés, navigation ligne par ligne (`↑↓` + auto-scroll), groupes segmentés/footer (`←→`), ajustement natif des sliders (`←→`), changement d'onglet rapide (`←→` sur onglets, `Q`/`E`/`PageUp`/`PageDown`/`[`/`]`), `Esc` pour fermer et restaurer le focus.
+  - **Mobile portrait** : `#start-screen`, `#pause-screen` et `#end-screen` restent utilisables en portrait (`390×844` vérifié sans overflowX ni chevauchement, cibles `≥ 44 px`) ; `#rotate-overlay` n'apparaît qu'en vol actif (`#hud.visible` non pausé).
+  - `@media (prefers-reduced-motion: reduce)` désactive les pulsations (`.is-pulsing`, absorption `#score-val`), shimmers, trajectoires magnétiques (remplacées par fondu doux sur place) et transitions.
 - **Porte développeur** : `.hud-dev-bar` et les inspecteurs `F2 / F4 / F5 / F6 / F7` sont masqués par défaut hors `body.debug-unlocked` (`Ctrl+Shift+D` ou `?debug=1`).
 
 Pour comprendre l'architecture des modules UI et l'optimisation des layouts Blink, consulter [Architecture UI & Performance DOM/Blink](../explanation/architecture-ui-et-perf-blink.md).

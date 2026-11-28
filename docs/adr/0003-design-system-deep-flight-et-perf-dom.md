@@ -1,7 +1,7 @@
 # ADR-0003 : Design System « Deep Flight » natif, Transparence adaptative & Zero-Layout-Churn DOM
 
 - **Statut** : Accepté (`2026-11-28`)
-- **Portée** : `styles/tokens.css`, `styles/components.css`, `styles/main.css`, `index.html`, `src/core/settings.js`, `src/ui/domFast.js`, `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/comms.js`, `src/ui/pauseMenu.js`, `src/ui/settingsPanel.js`, `src/app/outboxConsumer.js`, `scripts/probe_ui_design.mjs`
+- **Portée** : `styles/tokens.css`, `styles/components.css`, `styles/main.css`, `index.html`, `assets/previews/*.webp`, `src/core/settings.js`, `src/ui/domFast.js`, `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/scorePopFlight.js`, `src/ui/comms.js`, `src/ui/startScreen.js`, `src/ui/menuNav.js`, `src/ui/pauseMenu.js`, `src/ui/settingsPanel.js`, `src/app/outboxConsumer.js`, `scripts/probe_ui_design.mjs`
 - **Références** : [Design System & UI](../reference/design-system-et-ui.md) · [Architecture UI & Perf Blink](../explanation/architecture-ui-et-perf-blink.md) · [Benchmarks Multi-Plateformes](../reference/benchmarks-mobiles.md)
 
 ---
@@ -33,14 +33,15 @@ La v0.5.0 d'Iron Bastion combinait des panneaux HUD historiques à opacité fixe
    - Desktop : **`GLASS`** (`HUD 58 %`, `Modal 78 %`, `uiBlur: true`).
    - Accessibilité plein soleil : **`SOLID`** (`HUD 90 %`, `Modal 96 %`, `15/15 ≥ 4.5:1` sans ombre) sélectionnable en 1 clic, et `--hud-text-shadow` activé automatiquement dès `hudOp < 0.78`.
 3. **Compteur FPS léger visible par défaut (`showFps: true`)** : pilule compacte `FPS` sur mobile/étroit (écart `6 px` au-dessus des boutons tactiles `PHOTO` / `II`) et toggle dans `PAUSED → SYSTEM`, tandis que la barre dev `.hud-dev-bar` et les inspecteurs `F2/F4/F5/F6/F7` restent strictement verrouillés derrière `Ctrl+Shift+D` / `?debug=1`.
-4. **Zero-Layout-Churn DOM (`src/ui/domFast.js` + CSS `contain`)** : toute mise à jour texte dans la boucle `rAF` mute le nœud `Text` existant in-place (`firstChild.nodeValue`) derrière un cache strict ; tous les conteneurs HUD portent `contain: layout style` (`contain: strict` sur `#offscreen-layer`).
+4. **Zero-Layout-Churn DOM (`src/ui/domFast.js` + CSS `contain`)** : toute mise à jour texte dans la boucle `rAF` mute le nœud `Text` existant in-place (`firstChild.nodeValue`) derrière un cache strict ; tous les conteneurs HUD portent `contain: layout style` (`contain: strict` sur `#offscreen-layer` et `#score-pop-layer` pour les popups de score magnétiques `src/ui/scorePopFlight.js`).
+5. **Menus 100 % clavier, Briefing dynamique & Portrait mobile** : `src/ui/menuNav.js` unifie la navigation 2D de l'écran titre et la navigation par lignes/groupes/onglets de la modale Pause/Settings (skip `<details>` fermés) ; `src/ui/startScreen.js` pilote les aperçus WebP `assets/previews/*.webp` et descriptions dynamiques ; `#rotate-overlay` est restreint au vol actif pour permettre l'usage des menus et réglages en portrait mobile.
 
 ---
 
 ## 4. Invariants vérifiés en CI & Sondes
 
-- `tests/hud_design.test.mjs` : couverture `100 %` sur `src/ui/domFast.js` + test espion prouvant **0 écriture DOM redondante** sur 30 frames boss+combo stables.
-- `tests/pause_reports.test.mjs` & `tests/settings.test.mjs` : parité des presets `MINIMAL`/`GLASS`/`SOLID`, migration `UI_THEME_VERSION = 2`, piège de focus `Tab` sur `#pause-screen` et `#end-screen`.
+- `tests/hud_design.test.mjs` : couverture `100 %` sur `src/ui/domFast.js`, test espion prouvant **0 écriture DOM redondante** sur 30 frames boss+combo stables, et cycle complet de `src/ui/scorePopFlight.js` (projection 3D → courbe Bézier → pulse d'absorption → `SIM_EVENT.SCORE_POP`).
+- `tests/menu_nav.test.mjs`, `tests/pause_reports.test.mjs` & `tests/settings.test.mjs` : grille clavier 2D, briefing dynamique 6 cibles, navigation modale complète (`↑↓←→`/`Q`/`E`/`Tab`/`Esc`), presets `MINIMAL`/`GLASS`/`SOLID` et migration `UI_THEME_VERSION = 2`.
 - `task probe:ui` (`scripts/probe_ui_design.mjs`) : parité 17/17 tokens, couverture HUD `≤ 12 %`, contrastes `SOLID` et `GLASS`, parcours clavier (`11/11`) et manette (`4/4`), `prefers-reduced-motion`, `390×844` sans overflow ni chevauchement.
 
 ---

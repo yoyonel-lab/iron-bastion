@@ -27,19 +27,21 @@ La simulation physique (`src/gameplay/*`) ne touche **jamais** le DOM (règle ES
 flowchart LR
   SIM["Simulation 60 Hz (src/gameplay/*)"] -->|"Evenements discrets (SIM_EVENT)"| OB["Outbox RingBuffer (src/core/outbox.js)"]
   SIM -->|"Etat courant (state, boss, arenas)"| LOOP["Boucle rAF (src/app/loop.js)"]
-  OB -->|"drain()"| CONS["outboxConsumer.js (Fin, Transition, Vignette)"]
+  OB -->|"drain()"| CONS["outboxConsumer.js (Fin, Transition, Vignette, ScorePop)"]
   LOOP -->|"updateHud()"| HUD["hud.js (Vitals, Score, Boss, FPS)"]
   HUD --> OVL["hudOverlays.js (Combo, Hints, Chevrons, Critique)"]
+  OVL --> POP["scorePopFlight.js (Bézier 3D→SCORE, contain:strict)"]
   CONS --> COMMS["comms.js (Radio 2 lignes)"]
   HUD --> FAST["domFast.js (nodeValue in-place + cache)"]
   OVL --> FAST
+  POP --> FAST
   COMMS --> FAST
   FAST --> DOM["DOM #hud (contain: layout style)"]
 ```
 
-- **Événements discrets** (`MISSION_UI_START`, `MISSION_UI_END`, `SECTOR_BANNER`, `COMMS_PUSH`, `DAMAGE_VIGNETTE`) : traités par `src/app/outboxConsumer.js` pour les changements d'écran, rapports de fin (`S/A/B/C`) et transitions cinématiques.
-- **Échantillonnage continu** : `src/ui/hud.js` et `src/ui/hudOverlays.js` projettent l'état courant à chaque `rAF` en passant systématiquement par un cache d'état (`src/ui/domFast.js`).
-- **Pause & Réglages** : `src/ui/pauseMenu.js` gère le gel simulation, le ducking BGM (`30 %`), le piège de focus modal et les 4 onglets ; `src/ui/settingsPanel.js` synchronise les variables CSS live (`--hud-vitals-alpha`, `--ui-modal-alpha`, `--ui-panel-alpha`, `--ui-backdrop-alpha`).
+- **Événements discrets** (`MISSION_UI_START`, `MISSION_UI_END`, `SECTOR_BANNER`, `COMMS_PUSH`, `DAMAGE_VIGNETTE`, `SCORE_POP`) : traités par `src/app/outboxConsumer.js` pour les changements d'écran, rapports de fin (`S/A/B/C`), transitions cinématiques et coordonnées 3D des points gagnés.
+- **Échantillonnage continu & vol magnétique** : `src/ui/hud.js`, `src/ui/hudOverlays.js` et `src/ui/scorePopFlight.js` projettent l'état courant à chaque `rAF` en passant systématiquement par un cache d'état (`src/ui/domFast.js`). Les popups `+<points>` utilisent un pool fixe de 10 nœuds, mettent en cache la position cible `#score-val` par taille de viewport (`0` `getBoundingClientRect` en combat) et n'écrivent rien quand aucun popup n'est en vol.
+- **Menus & Navigation 100 % clavier** : `src/ui/menuNav.js` pilote la grille 2D de l'écran de briefing (`src/ui/startScreen.js`) et la navigation par lignes/groupes/onglets dans la modale Pause/Settings (`src/ui/pauseMenu.js`, ducking BGM `30 %`), découplé de `src/input/` ; `src/ui/settingsPanel.js` synchronise les variables CSS live (`--hud-vitals-alpha`, `--ui-modal-alpha`, `--ui-panel-alpha`, `--ui-backdrop-alpha`).
 
 ---
 
@@ -65,7 +67,7 @@ Le lot d'optimisation **D7** applique quatre mécanismes complémentaires (zéro
 - **Mutation in-place (`writeTextInPlace` dans `src/ui/domFast.js`)** : quand `el.firstChild?.nodeType === 3 && el.childNodes.length === 1`, modifie directement `el.firstChild.nodeValue = val` → **0 allocation de nœud DOM**, 0 pression GC.
 - **Cache strict texte / style / classe** (`setCachedText`, `setCachedStyle`, `setCachedClass`) : `0` appel DOM sur les frames stables (`hud.js`, `hudOverlays.js`, `outboxConsumer.js`), plus cache dédié sur `bossBarricadeKey` et `bossPhaseKey`.
 - **Chevrons hors-écran découplés** : centrage via `margin: -9px 0 0 -7px` en CSS, `transform` quantifié (`2 px` / `0.05 rad`) sans pourcentage, et `contain: strict` sur `#offscreen-layer`.
-- **Confinement CSS (`styles/main.css`)** : `contain: layout style` posé sur les 10 conteneurs HUD indépendants (`.hud-top-left`, `.score-box`, `#telemetry-badge`, `.sector-chip`, `#boss-panel`, `#crit-banner`, `#comms-box`, `#hud-hints`, `#score-pop-layer`, `#lock-hud`), confinant toute mise à jour de compteur à sa boîte locale.
+- **Confinement CSS (`styles/main.css`)** : `contain: layout style` posé sur les conteneurs HUD indépendants (`.hud-top-left`, `.score-box`, `#telemetry-badge`, `.sector-chip`, `#boss-panel`, `#crit-banner`, `#comms-box`, `#hud-hints`, `#lock-hud`), et `contain: strict` sur les couches plein écran `#offscreen-layer` et `#score-pop-layer`, confinant toute mutation à sa boîte locale.
 
 ---
 
