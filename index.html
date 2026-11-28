@@ -231,11 +231,28 @@
         <div id="splash-version" class="splash-version"></div>
       </div>
     </div>
+    <div id="crit-vignette" aria-hidden="true"></div>
     <div id="damage-vignette"></div>
+    <div id="damage-arc" class="dmg-arc" aria-hidden="true"></div>
     <div id="transition-veil"></div>
-    <div id="sector-banner" class="glass-panel">
-      <div id="sector-eyebrow">SECTOR TRANSITION</div>
-      <div id="sector-title">SECTOR 02 // RED CANYON</div>
+    <div id="sector-banner" class="sector-transition" role="status" aria-live="polite">
+      <div class="sect-backdrop" aria-hidden="true"></div>
+      <div class="sect-vignette" aria-hidden="true"></div>
+      <div class="sect-scanlines" aria-hidden="true"></div>
+      <div class="sect-banner cut strong">
+        <div id="sector-eyebrow" class="eyebrow">SECTOR TRANSITION</div>
+        <div id="sector-title" class="big">SECTOR 02</div>
+        <div id="sector-name" class="nm">RED CANYON</div>
+        <div id="sector-desc" class="sub">
+          Low-altitude canyon run &middot; Crosswinds &middot; Turret nests on the ridges
+        </div>
+        <div class="shimmer" aria-hidden="true"><i></i></div>
+        <div id="sector-countdown" class="lbl small mono sect-countdown">HUD RESUMES IN 1.8 S</div>
+      </div>
+      <div class="sect-score score cut strong" aria-label="Mission Score">
+        <div class="score-head"><span class="lbl">SCORE</span></div>
+        <div id="sector-score-val" class="digits mono">000000</div>
+      </div>
     </div>
 
     <div id="hud">
@@ -295,6 +312,11 @@
           <span class="tick"></span>
         </div>
         <div id="sector-obj" class="obj">INTERCEPT THE X-FOIL SQUADRONS</div>
+      </div>
+
+      <div id="crit-banner" class="warn-banner cut strong is-hidden" role="alert" aria-live="assertive">
+        <span class="tri" aria-hidden="true"></span>
+        <span id="crit-banner-text" class="t">G-DIFFUSER CRITICAL &mdash; FALL BACK</span>
       </div>
 
       <div id="boss-panel" class="boss-plate cut strong is-hidden" role="region" aria-label="Boss Status">

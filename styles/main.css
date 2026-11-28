@@ -63,17 +63,22 @@ canvas {
 #hud.visible {
   opacity: 1;
 }
+#hud.in-transition {
+  opacity: 0 !important;
+  visibility: hidden;
+  transition: none;
+}
 #hud.chrome-hidden {
   opacity: 0 !important;
 }
 
-/* Top-Left Vitals (.cut.strong ~266px) */
+/* Top-Left Vitals (.cut.strong 300px — fits CRITICAL/CAUTION chips cleanly) */
 .hud-top-left.vitals {
   position: absolute;
   top: 20px;
   left: 20px;
-  width: 266px;
-  padding: 11px 13px 9px;
+  width: 300px;
+  padding: 11px 14px 10px;
   --cut: 12px;
   display: flex;
   flex-direction: column;
@@ -110,7 +115,7 @@ canvas {
 }
 .vitals-row .bar {
   flex: 1;
-  min-width: 42px;
+  min-width: 36px;
 }
 .vitals-row .chip {
   padding: 2px 6px;
@@ -296,6 +301,60 @@ canvas {
   background: var(--panel);
   padding: 3px 10px;
   border-radius: 2px;
+}
+.sector-chip.is-crit .main {
+  background: var(--panel2);
+  border-color: rgba(255, 77, 94, 0.55);
+}
+.sector-chip.is-crit .main .tick:first-child {
+  background: var(--red);
+  box-shadow: 0 0 10px var(--red);
+}
+.sector-chip.is-crit .obj {
+  background: var(--panel2);
+  color: var(--ink);
+  border: 1px solid rgba(255, 77, 94, 0.35);
+}
+
+/* Central Critical Banner (Screen 03 — action inside alert, >=4.5:1 over bright sky + red tint) */
+#crit-banner.warn-banner {
+  position: absolute;
+  top: 98px;
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 22px;
+  --cut: 12px;
+  background: var(--panel2);
+  box-shadow:
+    inset 0 0 0 1px var(--red),
+    inset 0 0 28px rgba(180, 30, 45, 0.34);
+  white-space: nowrap;
+  max-width: calc(100vw - 32px);
+}
+#crit-banner.warn-banner::before,
+#crit-banner.warn-banner::after {
+  border-color: var(--red);
+}
+#crit-banner.warn-banner.in-boss {
+  top: 124px;
+}
+#crit-banner.warn-banner .tri {
+  width: 0;
+  height: 0;
+  flex: none;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 14px solid var(--red);
+  filter: drop-shadow(0 0 8px rgba(255, 77, 94, 0.85));
+}
+#crit-banner.warn-banner .t {
+  font: 700 14px/1.1 var(--fd);
+  letter-spacing: 0.2em;
+  color: var(--ink);
+  text-transform: uppercase;
 }
 
 /* Top-Center Boss Plate (Screen 04 — ~560px centered) */
@@ -716,7 +775,9 @@ body.photo-mode #telemetry-badge {
   opacity: 0;
 }
 #hud-hints.hint-bar.is-crit {
-  border-color: rgba(255, 77, 94, 0.55);
+  background: var(--panel2);
+  border-color: var(--red);
+  color: var(--ink);
 }
 #hud-hints.hint-bar span {
   display: inline-flex;
@@ -863,17 +924,35 @@ body.photo-mode #telemetry-badge {
 
 @media (prefers-reduced-motion: reduce) {
   .combo-pop.is-pop,
-  .core-chip.is-pulsing {
+  .core-chip.is-pulsing,
+  .sect-banner .shimmer i {
     animation: none;
   }
   .sector-chip,
+  #hud,
   #hud-hints.hint-bar,
-  #comms-box.comms {
+  #comms-box.comms,
+  #crit-vignette,
+  #damage-arc.dmg-arc,
+  #sector-banner.sector-transition {
     transition-duration: 0.01ms;
   }
 }
 
-/* Damage Flash */
+/* Screen 03 Critical Red Tint + Instant Damage Flash + Directional Arc */
+#crit-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 40%, rgba(180, 30, 45, 0.34) 100%);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  z-index: 8;
+}
+#crit-vignette.active {
+  opacity: 1;
+}
+
 #damage-vignette {
   position: fixed;
   inset: 0;
@@ -884,7 +963,38 @@ body.photo-mode #telemetry-badge {
   z-index: 9;
 }
 
-/* Cinematic Transition Veil & Sector Banner */
+#damage-arc.dmg-arc {
+  position: fixed;
+  left: -60px;
+  top: 50%;
+  width: 150px;
+  height: 340px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, -50%, 0);
+  transition: opacity 0.2s ease;
+  z-index: 9;
+}
+#damage-arc.dmg-arc.is-right {
+  left: auto;
+  right: -60px;
+  transform: translate3d(0, -50%, 0) scaleX(-1);
+}
+#damage-arc.dmg-arc.active {
+  opacity: 1;
+}
+#damage-arc.dmg-arc::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 6px solid transparent;
+  border-left-color: var(--red);
+  border-radius: 50%;
+  filter: blur(1px);
+  box-shadow: -18px 0 44px rgba(255, 77, 94, 0.55);
+}
+
+/* Screen 05 — Cinematic Sector Transition Overlay */
 #transition-veil {
   position: fixed;
   inset: 0;
@@ -893,36 +1003,130 @@ body.photo-mode #telemetry-badge {
   opacity: 0;
   z-index: 15;
 }
-#sector-banner {
+#transition-veil.in-sector-banner {
+  visibility: hidden;
+}
+
+#sector-banner.sector-transition {
   position: fixed;
-  top: 22%;
-  left: 50%;
-  transform: translate(-50%, -12px);
-  padding: 12px 26px;
-  text-align: center;
+  inset: 0;
   pointer-events: none;
   opacity: 0;
   z-index: 16;
-  transition:
-    opacity 0.35s ease,
-    transform 0.35s ease;
+  transition: opacity 0.22s ease;
+  font-family: var(--fb);
 }
-#sector-banner.active {
+#sector-banner.sector-transition.active {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transition: opacity 0.12s ease-out;
+}
+.sect-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 7, 13, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+body.touch-mode .sect-backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.sect-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, transparent 42%, rgba(2, 6, 12, 0.72) 100%);
+}
+.sect-scanlines {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, rgba(255, 255, 255, 0.014) 3px 4px);
+}
+.sect-banner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate3d(-50%, -50%, 0);
+  width: min(620px, calc(100vw - 32px));
+  padding: 32px 38px 28px;
+  --cut: 16px;
+  text-align: center;
 }
 #sector-eyebrow {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
+  font: 600 11px/1.2 var(--fd);
+  letter-spacing: 0.4em;
   color: var(--cyan);
-  margin-bottom: 4px;
+  text-transform: uppercase;
+  margin-bottom: 12px;
 }
 #sector-title {
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: #ffffff;
+  font: 700 clamp(34px, 4.2vw, 52px) / 1.05 var(--fd);
+  letter-spacing: 0.1em;
+  color: var(--ink);
+  text-shadow: 0 0 28px rgba(56, 214, 255, 0.35);
+  text-transform: uppercase;
+}
+#sector-name {
+  font: 600 clamp(18px, 2.2vw, 24px) / 1.2 var(--fd);
+  letter-spacing: 0.32em;
+  color: var(--cyan2);
+  margin-top: 10px;
+  text-transform: uppercase;
+}
+#sector-desc {
+  font: 500 13.5px/1.5 var(--fb);
+  color: var(--mut);
+  margin-top: 12px;
+  letter-spacing: 0.04em;
+}
+.sect-banner .shimmer {
+  position: relative;
+  height: 2px;
+  background: var(--line);
+  margin-top: 20px;
+  overflow: hidden;
+}
+.sect-banner .shimmer i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+  will-change: transform;
+  animation: sect-sweep 1.8s linear infinite;
+}
+@keyframes sect-sweep {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(280%, 0, 0);
+  }
+}
+.sect-countdown {
+  margin-top: 14px;
+  color: var(--mut);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+}
+.sect-score {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 220px;
+  padding: 10px 14px;
+  --cut: 12px;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  opacity: 0.86;
+}
+#sector-score-val.digits {
+  font: 400 40px/1.02 var(--fm);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
 }
 
 /* ===== Screen 01 — Briefing & Launch (#start-screen) ===== */
@@ -2170,6 +2374,36 @@ body.photo-mode #touch-photo-bar {
   #hud-hints.hint-bar {
     display: none;
   }
+  #hud-hints.hint-bar.is-crit {
+    display: flex;
+    bottom: 84px;
+    max-width: calc(100vw - 20px);
+    padding: 7px 12px;
+    font-size: 10.5px;
+    white-space: normal;
+    text-align: center;
+  }
+  #crit-banner.warn-banner {
+    top: 174px;
+    padding: 8px 14px;
+    gap: 8px;
+  }
+  #crit-banner.warn-banner .t {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+  }
+  .sect-score {
+    top: 10px;
+    right: 10px;
+    width: 150px;
+    padding: 8px 10px;
+  }
+  #sector-score-val.digits {
+    font-size: 24px;
+  }
+  .sect-banner {
+    padding: 24px 20px 20px;
+  }
   .hud-dev-bar {
     bottom: 10px;
     left: 10px;
@@ -2178,14 +2412,35 @@ body.photo-mode #touch-photo-bar {
 
 @media (max-width: 480px) {
   .hud-top-left.vitals {
-    width: calc(100vw - 166px);
+    width: calc(100vw - 160px);
+    padding: 8px 9px 7px;
+  }
+  .vitals-row {
+    gap: 5px;
   }
   .vitals-row .lbl {
-    width: 68px;
-    font-size: 8px;
+    width: 60px;
+    font-size: 7.5px;
+    letter-spacing: 0.06em;
+  }
+  .vitals-row .val {
+    width: 30px;
+    font-size: 12px;
+  }
+  .vitals-row .bar {
+    min-width: 24px;
+  }
+  .vitals-row .chip {
+    padding: 2px 4px;
+    font-size: 7.5px;
+    letter-spacing: 0.05em;
+    gap: 3px;
+  }
+  .airframe-schematic {
+    display: none;
   }
   .score-box.score {
-    width: 140px;
+    width: 136px;
     padding: 7px 9px;
   }
   #score-val.digits {
@@ -2201,10 +2456,25 @@ body.photo-mode #touch-photo-bar {
   }
   .sector-chip,
   #boss-panel.boss-plate {
-    top: 170px;
+    top: 146px;
+  }
+  #crit-banner.warn-banner {
+    top: 214px;
+    white-space: normal;
+    text-align: center;
+  }
+  #crit-banner.warn-banner.in-boss {
+    top: 256px;
+  }
+  .sect-score {
+    width: 136px;
+    padding: 7px 9px;
+  }
+  #sector-score-val.digits {
+    font-size: 20px;
   }
   .core-chip {
-    top: 266px;
+    top: 246px;
   }
   .hud-dev-bar {
     display: none;

@@ -14,6 +14,7 @@ const DESKTOP_1600 = { width: 1600, height: 900, mobile: false, touch: false };
 const MOBILE_390 = { width: 390, height: 844, mobile: true, touch: true };
 const NARROW_390 = { width: 390, height: 844, mobile: false, touch: false };
 const BRIGHT_SKY_RGB = [220, 238, 255];
+const CRIT_RED_TINT_RGBA = [180, 30, 45, 0.34];
 
 const EXPECTED_TOKENS = {
   '--bg0': '#04070D',
@@ -62,6 +63,31 @@ const BOSS_CONTRAST_PROBES = [
   { id: 'boss-core-chip', sel: '#boss-core-chip', panel: '#boss-core-chip' },
 ];
 
+const CRITICAL_CONTRAST_PROBES = [
+  { id: 'crit-banner-text', sel: '#crit-banner-text', panel: '#crit-banner' },
+  { id: 'crit-sector-main', sel: '#phase-tag', panel: '#hud-sector-chip .main' },
+  { id: 'crit-sector-obj', sel: '#sector-obj', panel: '#sector-obj' },
+  { id: 'crit-shield-pct', sel: '#shield-pct', panel: '.hud-top-left' },
+  { id: 'crit-shield-chip', sel: '#shield-status', panel: '.hud-top-left' },
+  { id: 'crit-airframe-pct', sel: '#airframe-pct', panel: '.hud-top-left' },
+  { id: 'crit-airframe-chip', sel: '#airframe-status', panel: '.hud-top-left' },
+  { id: 'crit-hints-text', sel: '#hud-hints', panel: '#hud-hints' },
+  { id: 'crit-hints-kbd', sel: '#hud-hints kbd', panel: '#hud-hints' },
+  { id: 'crit-comms-speaker', sel: '#comms-speaker', panel: '#comms-box' },
+  { id: 'crit-comms-tag', sel: '#comms-tag', panel: '#comms-box' },
+  { id: 'crit-comms-text', sel: '#comms-text', panel: '#comms-box' },
+];
+
+const TRANSITION_CONTRAST_PROBES = [
+  { id: 'trans-eyebrow', sel: '#sector-eyebrow', panel: '.sect-banner' },
+  { id: 'trans-title', sel: '#sector-title', panel: '.sect-banner' },
+  { id: 'trans-name', sel: '#sector-name', panel: '.sect-banner' },
+  { id: 'trans-desc', sel: '#sector-desc', panel: '.sect-banner' },
+  { id: 'trans-countdown', sel: '#sector-countdown', panel: '.sect-banner' },
+  { id: 'trans-score-lbl', sel: '.sect-score .lbl', panel: '.sect-score' },
+  { id: 'trans-score-val', sel: '#sector-score-val', panel: '.sect-score' },
+];
+
 const TITLE_CONTRAST_PROBES = [
   { id: 'title-top-eyebrow', sel: '#start-screen .bf-eyebrow', panel: '#start-screen' },
   { id: 'title-top-h1', sel: '#start-screen .bf-logo h1', panel: '#start-screen' },
@@ -86,6 +112,8 @@ const DIGIT_SELECTORS = [
   '#boost-pct',
   '#airframe-pct',
   '#score-val',
+  '#sector-score-val',
+  '#sector-countdown',
   '#mission-clock',
   '#boss-pct',
   '#boss-clock',
@@ -96,12 +124,15 @@ function parseArgs(argv) {
   let outDir = process.env.OUT_DIR || '/tmp/iron-bastion-ui-probe';
   let tag = 'run';
   let gpu = 'swiftshader';
+  let frames = null;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out-dir' && argv[i + 1]) outDir = argv[++i];
     else if (argv[i] === '--tag' && argv[i + 1]) tag = argv[++i];
     else if (argv[i] === '--gpu' && argv[i + 1]) gpu = argv[++i];
+    else if (argv[i] === '--frames' && argv[i + 1]) frames = Number.parseInt(argv[++i], 10);
   }
-  return { outDir, tag, gpu };
+  if (!Number.isInteger(frames) || frames < 10) frames = gpu === 'vulkan' ? 300 : 45;
+  return { outDir, tag, gpu, frames };
 }
 
 function parseRgba(cssColor) {
@@ -135,13 +166,13 @@ function contrastRatio(rgb1, rgb2) {
   return Number(((hi + 0.05) / (lo + 0.05)).toFixed(2));
 }
 
-function evaluateContrasts(samples) {
+function evaluateContrasts(samples, underLayer = null) {
   return samples.map((s) => {
     const fg = parseRgba(s.fg);
     const layers = (s.bgStack || []).map(parseRgba).filter(Boolean);
     if (!fg || layers.length === 0) return { id: s.id, ratioSky: null, ratioDark: null, fg: s.fg, bg: s.bgStack };
-    let effSky = BRIGHT_SKY_RGB;
-    let effDark = [11, 19, 34];
+    let effSky = underLayer ? blendOver(underLayer, BRIGHT_SKY_RGB) : BRIGHT_SKY_RGB;
+    let effDark = underLayer ? blendOver(underLayer, [11, 19, 34]) : [11, 19, 34];
     for (const layer of layers) {
       effSky = blendOver(layer, effSky);
       effDark = blendOver(layer, effDark);
@@ -211,31 +242,66 @@ async function auditTokensAndFonts(call) {
   );
 }
 
-async function sampleFlightPerf(call) {
-  return evalAsync(
+function summarizeFrameSlice(slice) {
+  if (slice.length === 0) return { frames: 0, avgFrameMs: 0, fpsAvg: 0, fps1PctLow: 0, maxMs: 0 };
+  const sorted = [...slice].sort((a, b) => a - b);
+  const avgMs = slice.reduce((a, b) => a + b, 0) / slice.length;
+  const p99Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
+  return {
+    frames: slice.length,
+    avgFrameMs: Number(avgMs.toFixed(2)),
+    fpsAvg: Number((1000 / Math.max(0.1, avgMs)).toFixed(1)),
+    fps1PctLow: Number((1000 / Math.max(0.1, p99Ms)).toFixed(1)),
+    maxMs: Number(sorted[sorted.length - 1].toFixed(2)),
+  };
+}
+
+async function sampleFlightPerf(call, frameCount = 45) {
+  const raw = await evalAsync(
     call,
     `(async () => {
     const times = [];
     let last = performance.now();
-    for (let i = 0; i < 45; i++) {
+    for (let i = 0; i < ${frameCount}; i++) {
       await new Promise((r) => requestAnimationFrame(r));
       const now = performance.now();
       times.push(now - last);
       last = now;
     }
-    const sorted = [...times].sort((a, b) => a - b);
-    const avgMs = times.reduce((a, b) => a + b, 0) / times.length;
-    const p99Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
     const g = window.__IRON_BASTION__;
+    const loopStats = g?.getLoopStats?.();
     return {
-      frames: times.length,
-      avgFrameMs: Number(avgMs.toFixed(2)),
-      fpsAvg: Number((1000 / Math.max(0.1, avgMs)).toFixed(1)),
-      fps1PctLow: Number((1000 / Math.max(0.1, p99Ms)).toFixed(1)),
-      simCpuMs: Number((g?.state?.perf?.simMs || 0).toFixed(3)),
+      times,
+      simCpuMs: Number((loopStats?.lastSimCpuMs || 0).toFixed(3)),
+      prepCpuMs: Number((loopStats?.lastPrepCpuMs || 0).toFixed(3)),
+      subCpuMs: Number((loopStats?.lastSubCpuMs || 0).toFixed(3)),
     };
   })()`
   );
+  const times = raw.times || [];
+  const overall = summarizeFrameSlice(times);
+  const early = summarizeFrameSlice(times.slice(0, Math.min(30, times.length)));
+  const steady = summarizeFrameSlice(times.slice(Math.min(30, times.length)));
+  const buckets = [];
+  const bucketSize = Math.max(15, Math.floor(times.length / 5));
+  for (let i = 0; i < times.length; i += bucketSize) {
+    const end = Math.min(times.length, i + bucketSize);
+    buckets.push({ range: `${i}-${end - 1}`, ...summarizeFrameSlice(times.slice(i, end)) });
+  }
+  const worstFrames = times
+    .map((ms, frame) => ({ frame, ms: Number(ms.toFixed(2)) }))
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, 5);
+  return {
+    ...overall,
+    simCpuMs: raw.simCpuMs,
+    prepCpuMs: raw.prepCpuMs,
+    subCpuMs: raw.subCpuMs,
+    early,
+    steady,
+    buckets,
+    worstFrames,
+  };
 }
 
 function checkTokenParity(actualTokens) {
@@ -268,7 +334,167 @@ async function measureHudCoverage(evalJS, viewportW = 1440, viewportH = 900) {
   })()`);
 }
 
-async function runDesktopProbe(baseUrl, outDir, tag, gpu) {
+async function probeCriticalRecovery(session, outDir, tag) {
+  // Regenerate shield above threshold via real G-Ring pickups (18% -> 46% -> 74%) + repair airframe
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.state.phaseTimer = 12;
+    g.repairShipParts(6, 100);
+    for (let k = 0; k < 2; k++) {
+      const ring = g.arenas.acquireRing(false);
+      ring.currPos.copy(g.kin.shipPos);
+      ring.prevPos.copy(g.kin.shipPos);
+      ring.mesh.visible = true;
+      g.stepPhysics(1 / 60);
+    }
+  })()`);
+  await waitFrames(session.call, 24);
+  const recoveryState = await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      shield: Math.round(g.state.shield),
+      airframePct: g.state.shipDamage?.perf?.integrityPct,
+      vignetteActive: document.getElementById('crit-vignette')?.classList.contains('active'),
+      damageArcActive: document.getElementById('damage-arc')?.classList.contains('active'),
+      bannerHidden: document.getElementById('crit-banner')?.classList.contains('is-hidden'),
+      shieldPulsing: document.getElementById('shield-bar')?.classList.contains('is-pulsing'),
+      airframePulsing: document.getElementById('airframe-bar')?.classList.contains('is-pulsing'),
+      shieldChipHidden: document.getElementById('shield-status')?.classList.contains('is-hidden'),
+      sectorCrit: document.getElementById('hud-sector-chip')?.classList.contains('is-crit'),
+      sectorObj: document.getElementById('sector-obj')?.textContent,
+      hintsCrit: document.getElementById('hud-hints')?.classList.contains('is-crit'),
+      hintText: document.getElementById('hud-hints')?.textContent,
+      commsActive: document.getElementById('comms-box')?.classList.contains('active'),
+      commsCrit: document.getElementById('comms-box')?.classList.contains('crit'),
+      commsTag: document.getElementById('comms-tag')?.textContent,
+      commsText: document.getElementById('comms-text')?.textContent,
+    };
+  })()`);
+  const recoveryShot = await captureScreenshot(session.call, outDir, `${tag}_03b_recovered_1600x900.png`);
+  return { recoveryState, recoveryShot };
+}
+
+async function captureCriticalAndTransition(session, outDir, tag, frames) {
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission(false);
+    g.skipTransition();
+    g.state.phaseInvulnTimer = 0;
+    g.state.invulnTimer = 0;
+    g.state.score = 4250;
+    g.state.simTime = 151;
+    g.state.phaseTimer = 10;
+    g.state.boost = 42;
+    g.state.weaponTier = 2;
+    g.state.bombs = 2;
+    g.state.shield = 28;
+    g.state.ringCursor = 99;
+    for (const r of g.arenas.allRingSlots) {
+      r.currPos.set(0, 999, 999);
+      r.prevPos.set(0, 999, 999);
+      r.mesh.visible = false;
+    }
+    const bolt = g.arenas.projectilePool.acquire();
+    bolt.fromPlayer = false;
+    bolt.damage = 10;
+    bolt.life = 2;
+    bolt.vel.set(0, 0, 50);
+    bolt.prevPos.copy(g.kin.shipPos);
+    bolt.currPos.copy(g.kin.shipPos);
+    g.damageShipPart('wing_tip_l', 30, 'terrain');
+    g.stepPhysics(1 / 60);
+    g.state.invulnTimer = 12.0;
+    g.state.terrainInvulnTimer = 12.0;
+    g.state.shipDamage.perf.integrityPct = 41;
+  })()`);
+  const perfCritical = await sampleFlightPerf(session.call, frames);
+  const critSamples = await sampleStyles(session.evalJS, CRITICAL_CONTRAST_PROBES);
+  const critState = await session.evalJS(`(() => ({
+    vignetteActive: document.getElementById('crit-vignette')?.classList.contains('active'),
+    damageArcActive: document.getElementById('damage-arc')?.classList.contains('active'),
+    bannerVisible: !document.getElementById('crit-banner')?.classList.contains('is-hidden'),
+    bannerText: document.getElementById('crit-banner-text')?.textContent,
+    shieldPulsing: document.getElementById('shield-bar')?.classList.contains('is-pulsing'),
+    sectorObj: document.getElementById('sector-obj')?.textContent,
+    commsCrit: document.getElementById('comms-box')?.classList.contains('crit'),
+    commsTag: document.getElementById('comms-tag')?.textContent,
+    hintText: document.getElementById('hud-hints')?.textContent,
+    shieldPct: document.getElementById('shield-pct')?.textContent,
+  }))()`);
+  const critShot = await captureScreenshot(session.call, outDir, `${tag}_03_critical_1600x900.png`);
+
+  // Verify full recovery cycle BEFORE Escape dismiss so urgent comms auto-dismiss + unlock is empirically proved
+  const recovery = await probeCriticalRecovery(session, outDir, tag);
+
+  // Re-trigger critical briefly to verify keyboard Escape dismisses urgent comms and Gamepad switches C -> LT
+  const inputCheck = await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.state.shield = 20;
+    g.state.simTime += 13;
+    for (let i = 0; i < 65; i++) g.stepPhysics(1 / 60);
+    window.dispatchEvent(new Event('gamepadconnected'));
+    g.stepPhysics(1 / 60);
+    return { shield: Math.round(g.state.shield) };
+  })()`);
+  await waitFrames(session.call, 4);
+  const padCheck = await session.evalJS(`(() => {
+    const padCritHint = document.getElementById('hud-hints')?.textContent || '';
+    const commsBefore = document.getElementById('comms-box')?.classList.contains('active');
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }));
+    const commsAfterEsc = document.getElementById('comms-box')?.classList.contains('active');
+    window.dispatchEvent(new Event('gamepaddisconnected'));
+    return { commsBefore, commsAfterEsc, padCritHint };
+  })()`);
+  critState.inputCheck = { ...inputCheck, ...padCheck };
+
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission(true);
+    g.skipTransition();
+    g.state.score = 6400;
+    g.state.phaseInvulnTimer = 0;
+    g.boss.subPhase = 'B';
+    g.boss.coreHp = 10;
+    g.state.bombs = 1;
+    g.triggerNovaBomb();
+    for (let i = 0; i < 175; i++) g.stepPhysics(1 / 60);
+  })()`);
+  await waitFrames(session.call, 16);
+  const transSamples = await sampleStyles(session.evalJS, TRANSITION_CONTRAST_PROBES);
+  const transState = await session.evalJS(`(() => ({
+    bannerActive: document.getElementById('sector-banner')?.classList.contains('active'),
+    hudInTransition: document.getElementById('hud')?.classList.contains('in-transition'),
+    eyebrow: document.getElementById('sector-eyebrow')?.textContent,
+    title: document.getElementById('sector-title')?.textContent,
+    name: document.getElementById('sector-name')?.textContent,
+    desc: document.getElementById('sector-desc')?.textContent,
+    countdown: document.getElementById('sector-countdown')?.textContent,
+    score: document.getElementById('sector-score-val')?.textContent,
+  }))()`);
+  const transShot = await captureScreenshot(session.call, outDir, `${tag}_05_transition_1600x900.png`);
+
+  await session.evalJS('window.__IRON_BASTION__.skipTransition()');
+  await waitFrames(session.call, 4);
+  const postTrans = await session.evalJS(`(() => ({
+    bannerActive: document.getElementById('sector-banner')?.classList.contains('active'),
+    hudInTransition: document.getElementById('hud')?.classList.contains('in-transition'),
+    hudVisible: document.getElementById('hud')?.classList.contains('visible'),
+  }))()`);
+  return {
+    critShot,
+    recoveryShot: recovery.recoveryShot,
+    transShot,
+    critSamples,
+    transSamples,
+    critState,
+    recoveryState: recovery.recoveryState,
+    transState,
+    postTrans,
+    perfCritical,
+  };
+}
+
+async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
   const session = await openSession(`${baseUrl}?noattract=1`, `UI_${tag}_1600`, DESKTOP_1600, { gpu });
   try {
     await waitForGame(session.evalJS);
@@ -288,11 +514,20 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu) {
       'document.getElementById("hud").classList.contains("visible") && Number.parseFloat(getComputedStyle(document.getElementById("start-screen")).opacity) === 0',
       { label: 'hud visible and start faded' }
     );
-    await waitFrames(session.call, 4);
+    await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.skipTransition();
+      g.state.invulnTimer = 20;
+      g.state.terrainInvulnTimer = 20;
+      g.state.phaseInvulnTimer = 0;
+    })()`);
+    await waitFrames(session.call, 24);
     const hudSamples = await sampleStyles(session.evalJS, CONTRAST_PROBES);
     const hudCoverageCorridor = await measureHudCoverage(session.evalJS);
     const hudShot = await captureScreenshot(session.call, outDir, `${tag}_02_hud_corridor_1600x900.png`);
-    const perf = await sampleFlightPerf(session.call);
+    const perf = await sampleFlightPerf(session.call, frames);
+
+    const d4 = await captureCriticalAndTransition(session, outDir, tag, frames);
 
     await session.evalJS(`(() => {
       const g = window.__IRON_BASTION__;
@@ -311,19 +546,36 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu) {
 
     await session.evalJS('document.getElementById("btn-settings").click()');
     await waitFrames(session.call, 3);
-    const settingsShot = await captureScreenshot(session.call, outDir, `${tag}_03_settings_1600x900.png`);
+    const settingsShot = await captureScreenshot(session.call, outDir, `${tag}_06_settings_1600x900.png`);
 
     return {
-      shots: { titleShot, hudShot, bossShot, settingsShot },
+      shots: {
+        titleShot,
+        hudShot,
+        critShot: d4.critShot,
+        recoveryShot: d4.recoveryShot,
+        bossShot,
+        transShot: d4.transShot,
+        settingsShot,
+      },
+      d4State: {
+        crit: d4.critState,
+        recovery: d4.recoveryState,
+        transition: d4.transState,
+        postTransition: d4.postTrans,
+      },
       tokenAudit,
       tokenDiffs: checkTokenParity(tokenAudit.tokens),
       hudCoverage: { corridor: hudCoverageCorridor, boss: hudCoverageBoss },
       contrasts: {
         title: evaluateContrasts(titleSamples),
         hud: evaluateContrasts(hudSamples),
+        critical: evaluateContrasts(d4.critSamples, CRIT_RED_TINT_RGBA),
         boss: evaluateContrasts(bossSamples),
+        transition: evaluateContrasts(d4.transSamples),
       },
       perf,
+      perfCritical: d4.perfCritical,
       errors: session.errors,
     };
   } finally {
@@ -389,23 +641,70 @@ async function runNarrowTitleProbe(baseUrl, outDir, tag, gpu) {
       docClientW: document.documentElement.clientWidth,
       overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     }))()`);
-    return { title390Shot, hud390Shot, layout, hudOverflow, errors: session.errors };
+
+    await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.state.phaseInvulnTimer = 0;
+      g.state.invulnTimer = 0;
+      g.state.shield = 20;
+      g.state.shipDamage.perf.integrityPct = 41;
+      for (let i = 0; i < 18; i++) g.stepPhysics(1 / 60);
+      g.state.shipDamage.perf.integrityPct = 41;
+    })()`);
+    await waitFrames(session.call, 18);
+    const crit390Shot = await captureScreenshot(session.call, outDir, `${tag}_07_critical_390x844.png`);
+    const critOverflow = await session.evalJS(`(() => ({
+      docScrollW: document.documentElement.scrollWidth,
+      docClientW: document.documentElement.clientWidth,
+      overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    }))()`);
+
+    await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.startMission(true);
+      g.skipTransition();
+      g.state.score = 6400;
+      g.boss.subPhase = 'B';
+      g.boss.coreHp = 10;
+      g.state.bombs = 1;
+      g.triggerNovaBomb();
+      for (let i = 0; i < 175; i++) g.stepPhysics(1 / 60);
+    })()`);
+    await waitFrames(session.call, 16);
+    const trans390Shot = await captureScreenshot(session.call, outDir, `${tag}_08_transition_390x844.png`);
+    const transOverflow = await session.evalJS(`(() => ({
+      docScrollW: document.documentElement.scrollWidth,
+      docClientW: document.documentElement.clientWidth,
+      overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    }))()`);
+
+    return {
+      title390Shot,
+      hud390Shot,
+      crit390Shot,
+      trans390Shot,
+      layout,
+      hudOverflow,
+      critOverflow,
+      transOverflow,
+      errors: session.errors,
+    };
   } finally {
     await session.close();
   }
 }
 
 async function main() {
-  const { outDir, tag, gpu } = parseArgs(process.argv.slice(2));
+  const { outDir, tag, gpu, frames } = parseArgs(process.argv.slice(2));
   fs.mkdirSync(outDir, { recursive: true });
   const port = await getFreePort();
   const srv = startStaticServer(port);
   try {
     const baseUrl = `http://127.0.0.1:${port}/index.html`;
-    const desktop = await runDesktopProbe(baseUrl, outDir, tag, gpu);
+    const desktop = await runDesktopProbe(baseUrl, outDir, tag, gpu, frames);
     const mobile = await runMobileProbe(baseUrl, outDir, tag, gpu);
     const narrowTitle = await runNarrowTitleProbe(baseUrl, outDir, tag, gpu);
-    const report = { tag, gpu, desktop, mobile, narrowTitle };
+    const report = { tag, gpu, frames, desktop, mobile, narrowTitle };
     const reportPath = path.join(outDir, `${tag}_report.json`);
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n');
     console.log(JSON.stringify(report, null, 2));

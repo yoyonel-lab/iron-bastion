@@ -1,5 +1,6 @@
 import { SIM_EVENT } from '../core/outbox.js';
 import { createAudioEngine } from '../audio/AudioEngine.js';
+import { formatSectorTransition } from '../ui/statusStrings.js';
 
 const END_WIN_META = {
   1: ['IRON BASTION SUNK', 'Carrier destroyed! Sector 01 secured.'],
@@ -44,17 +45,38 @@ function updateEndScreenDom(doc, { a: victory, b: showRetry, c: score, d: level 
   }
 }
 
+function resetCriticalDom(doc) {
+  doc?.getElementById('crit-vignette')?.classList?.remove('active');
+  doc?.getElementById('damage-arc')?.classList?.remove('active');
+  doc?.getElementById('crit-banner')?.classList?.add('is-hidden');
+}
+
 function updateSectorBannerDom(doc, e) {
   const bannerEl = doc.getElementById('sector-banner');
   if (!bannerEl) return;
+  const hudEl = doc.getElementById('hud');
+  const veilEl = doc.getElementById('transition-veil');
   if (e.a) {
+    const meta = formatSectorTransition(e.s1, e.s2);
     const eb = doc.getElementById('sector-eyebrow');
     const tl = doc.getElementById('sector-title');
-    if (eb && e.s1) eb.textContent = e.s1;
-    if (tl && e.s2) tl.textContent = e.s2;
+    const nm = doc.getElementById('sector-name');
+    const desc = doc.getElementById('sector-desc');
+    const scoreOut = doc.getElementById('sector-score-val');
+    const scoreSrc = doc.getElementById('score-val');
+    if (eb) eb.textContent = meta.eyebrow;
+    if (tl) tl.textContent = meta.code;
+    if (nm) nm.textContent = meta.name;
+    if (desc) desc.textContent = meta.desc;
+    if (scoreOut && scoreSrc?.textContent) scoreOut.textContent = scoreSrc.textContent;
+    resetCriticalDom(doc);
+    veilEl?.classList?.add('in-sector-banner');
+    hudEl?.classList?.add('in-transition');
     bannerEl.classList.add('active');
   } else {
     bannerEl.classList.remove('active');
+    veilEl?.classList?.remove('in-sector-banner');
+    hudEl?.classList?.remove('in-transition');
   }
 }
 
@@ -106,10 +128,17 @@ export function createOutboxConsumer({
       doc?.getElementById('end-screen')?.classList.remove('active');
       const retryBtn = doc?.getElementById('btn-retry-sector');
       if (retryBtn) retryBtn.style.display = 'none';
-      doc?.getElementById('hud')?.classList.add('visible');
+      const hudEl = doc?.getElementById('hud');
+      hudEl?.classList?.remove('in-transition');
+      hudEl?.classList?.add('visible');
+      resetCriticalDom(doc);
     },
     [SIM_EVENT.MISSION_UI_END]: (e) => {
-      if (doc) updateEndScreenDom(doc, e);
+      if (doc) {
+        resetCriticalDom(doc);
+        doc.getElementById('hud')?.classList?.remove('in-transition');
+        updateEndScreenDom(doc, e);
+      }
       onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0 });
     },
     [SIM_EVENT.TRANSITION_VEIL]: (e) => {

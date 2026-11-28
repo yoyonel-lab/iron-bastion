@@ -21,12 +21,43 @@ export function createComms(sound) {
     pitch: 360,
     color: '#38d6ff',
     speaker: 'FOX',
+    baseTag: 'WINGMAN',
+    baseCrit: false,
+    criticalMode: false,
+    urgentLockTimer: 0,
   };
+
+  function syncCommsTone() {
+    const isUrgent = commsState.baseCrit || commsState.criticalMode;
+    commsBox?.classList?.toggle('crit', isUrgent);
+    if (commsTag) {
+      commsTag.textContent = commsState.baseCrit
+        ? commsState.baseTag
+        : commsState.criticalMode
+          ? 'URGENT'
+          : commsState.baseTag;
+    }
+  }
+
+  function setCriticalMode(active) {
+    const next = Boolean(active);
+    if (commsState.criticalMode === next) return;
+    commsState.criticalMode = next;
+    if (!next) {
+      commsState.urgentLockTimer = 0;
+      if (commsState.active && commsState.baseTag === 'URGENT') {
+        dismissComms();
+        return;
+      }
+    }
+    if (commsState.active) syncCommsTone();
+  }
 
   function dismissComms() {
     if (!commsState.active) return false;
     commsState.active = false;
     commsState.timer = 0;
+    commsState.urgentLockTimer = 0;
     commsBox?.classList?.remove('active');
     commsText?.classList?.remove('is-typing');
     return true;
@@ -34,6 +65,7 @@ export function createComms(sound) {
 
   function pushComms(speaker, text, color = '#38d6ff', pitch = 360, duration = 4.2) {
     const parsed = parseCommsSpeaker(speaker, color);
+    if (commsState.urgentLockTimer > 0 && parsed.tone !== 'crit') return;
     const cleanText = sanitizeCommsText(text);
     commsState.active = true;
     commsState.timer = duration;
@@ -43,16 +75,18 @@ export function createComms(sound) {
     commsState.pitch = pitch;
     commsState.color = color;
     commsState.speaker = parsed.name;
+    commsState.baseTag = parsed.tag;
+    commsState.baseCrit = parsed.tone === 'crit';
+    if (parsed.tag === 'URGENT') commsState.urgentLockTimer = Math.min(duration, 3.0);
 
     if (commsAvatar) commsAvatar.textContent = parsed.initial;
     if (commsSpeaker) commsSpeaker.textContent = parsed.name;
-    if (commsTag) commsTag.textContent = parsed.tag;
     if (commsText) {
       commsText.textContent = '';
       commsText.classList?.add('is-typing');
     }
     if (commsBox) {
-      commsBox.classList?.toggle('crit', parsed.tone === 'crit');
+      syncCommsTone();
       commsBox.classList?.add('active');
     }
     sound?.duckForComms?.();
@@ -60,6 +94,9 @@ export function createComms(sound) {
   }
 
   function updateComms(dt) {
+    if (commsState.urgentLockTimer > 0) {
+      commsState.urgentLockTimer = Math.max(0, commsState.urgentLockTimer - dt);
+    }
     if (!commsState.active) return;
     commsState.timer -= dt;
     if (commsState.shownChars < commsState.fullText.length) {
@@ -83,6 +120,7 @@ export function createComms(sound) {
     pushComms,
     updateComms,
     dismissComms,
+    setCriticalMode,
     isCommsActive: () => commsState.active,
   };
 }

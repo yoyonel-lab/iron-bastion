@@ -5,6 +5,9 @@
 
 export const LEVEL_HUD_META = Object.freeze({
   1: Object.freeze({
+    sectorCode: 'SECTOR 01',
+    sectorName: 'CORRIDOR',
+    transitionDesc: 'Sunlit offshore oil-rig corridor · Interception run · Iron Bastion ahead',
     bossName: 'IRON BASTION',
     bossFullTitle: 'DREADNOUGHT IRON BASTION',
     bossEyebrow: 'HOSTILE CAPITAL SHIP DETECTED',
@@ -18,6 +21,9 @@ export const LEVEL_HUD_META = Object.freeze({
     barricadeLabel: 'CORE BARRICADE',
   }),
   2: Object.freeze({
+    sectorCode: 'SECTOR 02',
+    sectorName: 'RED CANYON',
+    transitionDesc: 'Low-altitude canyon run · Crosswinds · Turret nests on the ridges',
     bossName: 'GOLIATH',
     bossFullTitle: 'GOLIATH COMMAND CRUISER',
     bossEyebrow: 'HOSTILE CAPITAL SHIP DETECTED',
@@ -31,6 +37,9 @@ export const LEVEL_HUD_META = Object.freeze({
     barricadeLabel: 'CORE BARRICADE',
   }),
   3: Object.freeze({
+    sectorCode: 'SECTOR 03',
+    sectorName: 'GUIANA AMAZON',
+    transitionDesc: 'Dense jungle canopy · Waterfall ascent · Mecha-Boa apex predator',
     bossName: 'MECHA-BOA',
     bossFullTitle: 'MECHA-BOA APEX LEVIATHAN',
     bossEyebrow: 'HOSTILE CAPITAL SHIP DETECTED',
@@ -56,9 +65,90 @@ export function formatMissionClock(seconds) {
 /** Classifies shield severity; nominal (>=70% without phase invuln) hides state chip. */
 export function classifyShieldStatus(shieldPct, phaseSafe = false) {
   if (phaseSafe) return { level: 'safe', label: 'SAFE', visible: true };
-  if (shieldPct < 30) return { level: 'crit', label: 'CRITICAL', visible: true };
+  if (shieldPct <= 30) return { level: 'crit', label: 'CRITICAL', visible: true };
   if (shieldPct < 70) return { level: 'warn', label: 'BOUCLIER FAIBLE', visible: true };
   return { level: 'nominal', label: '', visible: false };
+}
+
+/** Returns true when D4 critical alert state should activate (shield <= 30% or airframe <= 40%). */
+export function isCriticalVitals(shieldPct, airframePct = 100) {
+  return (
+    (Number.isFinite(shieldPct) ? shieldPct : 100) <= 30 ||
+    (Number.isFinite(airframePct) ? airframePct : 100) <= 40
+  );
+}
+
+/** Returns action-oriented critical banner copy (golden rule: action inside the alert). */
+export function formatCriticalBannerText(shieldPct, airframePct = 100) {
+  if ((Number.isFinite(shieldPct) ? shieldPct : 100) <= 30) {
+    return 'G-DIFFUSER CRITICAL — FALL BACK';
+  }
+  if ((Number.isFinite(airframePct) ? airframePct : 100) <= 40) {
+    return 'AIRFRAME CRITICAL — FALL BACK';
+  }
+  return '';
+}
+
+/** Formats survival-priority objective shown under top sector chip during critical state (Screen 03). */
+export function formatCriticalObjective({
+  phase = 1,
+  phase1Duration = 50,
+  phaseTimer = 0,
+  worldSpeed = 72,
+  activeBoss = null,
+} = {}) {
+  if (phase === 2 && activeBoss) {
+    if (activeBoss.subPhase === 'B') {
+      const pct =
+        activeBoss.coreMaxHp > 0 ? Math.ceil(Math.max(0, activeBoss.coreHp / activeBoss.coreMaxHp) * 100) : 0;
+      return `STRIKE EXPOSED CORE — ${pct}%`;
+    }
+    const gens = Array.isArray(activeBoss.shieldGens) ? activeBoss.shieldGens.filter((g) => g.alive).length : 0;
+    return `BREACH CORE BARRICADE — ${gens} GENS`;
+  }
+  const remSec = Math.max(
+    0,
+    (Number.isFinite(phase1Duration) ? phase1Duration : 50) - (Number.isFinite(phaseTimer) ? phaseTimer : 0)
+  );
+  const speed = Math.max(20, Number.isFinite(worldSpeed) ? worldSpeed : 72);
+  const meters = Math.max(10, Math.round(remSec * speed));
+  return `REACH THE SECTOR GATE — ${meters} M`;
+}
+
+function inferSectorLevel(rawTitle, fallbackLevel = 2) {
+  const up = String(rawTitle || '').toUpperCase();
+  if (up.includes('03') || up.includes('AMAZON') || up.includes('BOA')) return 3;
+  if (up.includes('02') || up.includes('CANYON') || up.includes('GOLIATH')) return 2;
+  if (up.includes('01') || up.includes('CORRIDOR') || up.includes('BASTION')) return 1;
+  return LEVEL_HUD_META[fallbackLevel] ? fallbackLevel : 2;
+}
+
+/** Parses sector transition banner payload into Screen 05 eyebrow, code, subtitle, and briefing line. */
+export function formatSectorTransition(_rawEyebrow = '', rawTitle = '', fallbackLevel = 2) {
+  const lvl = inferSectorLevel(rawTitle, fallbackLevel);
+  const meta = LEVEL_HUD_META[lvl] || LEVEL_HUD_META[2];
+  const cleanTitle = String(rawTitle || '').trim();
+  let code = meta.sectorCode;
+  let name = meta.sectorName;
+  if (cleanTitle.includes('//')) {
+    const [left, right] = cleanTitle.split('//').map((s) => s.trim());
+    if (left) code = left;
+    if (right) name = right;
+  } else if (cleanTitle) {
+    name = cleanTitle;
+  }
+  return {
+    eyebrow: 'SECTOR TRANSITION',
+    code,
+    name,
+    desc: meta.transitionDesc,
+  };
+}
+
+/** Formats mono countdown shown below the Screen 05 transition shimmer bar. */
+export function formatTransitionCountdown(remainingSec) {
+  const s = Math.max(0, Number.isFinite(remainingSec) ? remainingSec : 0);
+  return `HUD RESUMES IN ${s.toFixed(1)} S`;
 }
 
 /** Returns localized drift chip text when wing shear induces lateral drift, or null if nominal. */

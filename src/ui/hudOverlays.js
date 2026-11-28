@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { resolveFlightHints } from './statusStrings.js';
+import { resolveFlightHints, isCriticalVitals, formatCriticalBannerText } from './statusStrings.js';
 
 const _projPos = new THREE.Vector3();
 const SECTOR_FADE_SEC = 6.0;
 const HINT_FADE_SEC = 20.0;
 const COMBO_WINDOW_SEC = 3.5;
+const CRIT_COMMS_COOLDOWN_SEC = 12.0;
 const EDGE_MARGIN_PX = 24;
 
 function renderHintChildren(doc, container, items) {
@@ -92,12 +93,18 @@ export function createHudOverlays({
   win = globalThis.window,
   nav = globalThis.navigator,
   isGamepadActive = () => false,
+  onCriticalAlert = null,
+  onCriticalChange = null,
 } = {}) {
   const elSectorChip = doc?.getElementById('hud-sector-chip');
   const elScoreCombo = doc?.getElementById('score-combo');
   const elPopLayer = doc?.getElementById('score-pop-layer');
   const elOffscreenLayer = doc?.getElementById('offscreen-layer');
   const elHints = doc?.getElementById('hud-hints');
+  const elCritVignette = doc?.getElementById('crit-vignette');
+  const elDamageArc = doc?.getElementById('damage-arc');
+  const elCritBanner = doc?.getElementById('crit-banner');
+  const elCritBannerText = doc?.getElementById('crit-banner-text');
 
   const popPool = elPopLayer?.children ? [...elPopLayer.children] : [];
   const chevPool = elOffscreenLayer?.children ? [...elOffscreenLayer.children] : [];
@@ -123,6 +130,9 @@ export function createHudOverlays({
   let hintKey = '';
   let quietFlightTime = 0;
   let prevChevActive = 0;
+  let wasCritical = false;
+  let critCommsCooldown = 0;
+  let lastCritBannerText = '';
 
   function resetRunTrackers(state) {
     lastScore = state.score || 0;
@@ -132,7 +142,14 @@ export function createHudOverlays({
     comboTimer = 0;
     sectorVisibleTime = 0;
     quietFlightTime = 0;
+    wasCritical = false;
+    critCommsCooldown = 0;
+    lastCritBannerText = '';
     elScoreCombo?.classList?.add('is-hidden');
+    elCritVignette?.classList?.remove('active');
+    elDamageArc?.classList?.remove('active');
+    elCritBanner?.classList?.add('is-hidden');
+    elSectorChip?.classList?.remove('is-crit');
   }
 
   function triggerScorePop(delta) {
@@ -165,10 +182,16 @@ export function createHudOverlays({
     }
   }
 
-  function updateSectorFade(nextKey, dt, isBossUi) {
+  function updateSectorFade(nextKey, dt, isBossUi, isCritical) {
     if (!elSectorChip) return;
     elSectorChip.classList?.toggle('is-hidden', Boolean(isBossUi));
+    elSectorChip.classList?.toggle('is-crit', Boolean(isCritical && !isBossUi));
     if (isBossUi) return;
+    if (isCritical) {
+      sectorVisibleTime = 0;
+      elSectorChip.classList?.remove('is-faded');
+      return;
+    }
     if (nextKey !== sectorKey) {
       sectorKey = nextKey;
       sectorVisibleTime = 0;
@@ -178,10 +201,42 @@ export function createHudOverlays({
     elSectorChip.classList?.toggle('is-faded', sectorVisibleTime >= SECTOR_FADE_SEC);
   }
 
-  function updateHints(state, dt, isBoss, isCoreExposed) {
+  function syncCriticalBanner(isCritical, isBossUi, sh, af) {
+    if (!elCritBanner) return;
+    elCritBanner.classList?.toggle('is-hidden', !isCritical);
+    elCritBanner.classList?.toggle('in-boss', Boolean(isBossUi));
+    if (!isCritical || !elCritBannerText) return;
+    const txt = formatCriticalBannerText(sh, af);
+    if (txt !== lastCritBannerText) {
+      lastCritBannerText = txt;
+      elCritBannerText.textContent = txt;
+    }
+  }
+
+  function updateCriticalOverlays(state, dt, isCritical, isBossUi) {
+    const sh = Math.round(state.shield ?? 100);
+    const af = state.shipDamage?.perf?.integrityPct ?? 100;
+    if (critCommsCooldown > 0) critCommsCooldown = Math.max(0, critCommsCooldown - dt);
+
+    elCritVignette?.classList?.toggle('active', isCritical);
+    if (elDamageArc) {
+      elDamageArc.classList?.toggle('active', isCritical || (state.damageFlashTimer || 0) > 0);
+      elDamageArc.classList?.toggle('is-right', (state.shipDamage?.perf?.driftX || 0) > 0.5);
+    }
+    syncCriticalBanner(isCritical, isBossUi, sh, af);
+    if (isCritical !== wasCritical) {
+      onCriticalChange?.(isCritical);
+      if (isCritical && critCommsCooldown === 0) {
+        critCommsCooldown = CRIT_COMMS_COOLDOWN_SEC;
+        onCriticalAlert?.(sh <= 30 ? 'shield' : 'airframe');
+      }
+    }
+    wasCritical = isCritical;
+  }
+
+  function updateHints(state, dt, isBoss, isCoreExposed, isCritical) {
     if (!elHints) return;
     const sh = state.shield ?? 100;
-    const isCritical = sh < 30;
     if (sh < lastShield - 1 || isCritical) quietFlightTime = 0;
     else quietFlightTime += dt;
     lastShield = sh;
@@ -220,7 +275,17 @@ export function createHudOverlays({
     prevChevActive = used;
   }
 
-  function update({ state, arenas, activeBoss, camera, sectorTagKey, isBossUi, isBossCombat, isCoreExposed }) {
+  function update({
+    state,
+    arenas,
+    activeBoss,
+    camera,
+    sectorTagKey,
+    isBossUi,
+    isBossCombat,
+    isCoreExposed,
+    isCritical = undefined,
+  }) {
     const simTime = state.simTime || 0;
     if (simTime < lastSimTime - 0.5 || (state.score || 0) < lastScore) {
       resetRunTrackers(state);
@@ -228,9 +293,15 @@ export function createHudOverlays({
     const dt = Math.max(0, Math.min(0.25, simTime - lastSimTime));
     lastSimTime = simTime;
 
+    const crit =
+      typeof isCritical === 'boolean'
+        ? isCritical
+        : isCriticalVitals(Math.round(state.shield ?? 100), state.shipDamage?.perf?.integrityPct ?? 100);
+
     updateScoreCombo(state, dt);
-    updateSectorFade(sectorTagKey, dt, isBossUi);
-    updateHints(state, dt, isBossCombat, isCoreExposed);
+    updateSectorFade(sectorTagKey, dt, isBossUi, crit);
+    updateCriticalOverlays(state, dt, crit, isBossUi);
+    updateHints(state, dt, isBossCombat, isCoreExposed, crit);
     updateOffscreenChevrons(state, arenas, activeBoss, camera, isBossCombat);
   }
 

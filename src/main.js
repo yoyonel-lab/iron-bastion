@@ -671,6 +671,26 @@ async function boot() {
     applySettingsToEngine: uiPanelRef.applySettingsToEngine,
     isProfilerOpen: uiPanelRef.isProfilerOpen,
     isGamepadActive: () => gamepadRef.isActive(),
+    onCriticalChange: (active) => comms.setCriticalMode(active),
+    onCriticalAlert: (kind) => {
+      if (kind === 'shield') {
+        comms.pushComms(
+          'FOX // LEADER',
+          'Your G-Diffuser is critical — break off and recharge!',
+          '#ff4d5e',
+          380,
+          5.0
+        );
+      } else {
+        comms.pushComms(
+          'SLIPPY // TECH',
+          'Airframe critical — fall back and hold air-brake!',
+          '#ff4d5e',
+          410,
+          5.0
+        );
+      }
+    },
   });
 
   const photo = createPhotoController({

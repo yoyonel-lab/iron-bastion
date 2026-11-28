@@ -9,6 +9,11 @@ import { createShipDamageState, applyShipPartDamage } from '../src/gameplay/ship
 import {
   formatMissionClock,
   classifyShieldStatus,
+  isCriticalVitals,
+  formatCriticalBannerText,
+  formatCriticalObjective,
+  formatSectorTransition,
+  formatTransitionCountdown,
   formatDriftChip,
   parseCommsSpeaker,
   sanitizeCommsText,
@@ -33,6 +38,43 @@ test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hi
     visible: true,
   });
   assert.deepEqual(classifyShieldStatus(18, false), { level: 'crit', label: 'CRITICAL', visible: true });
+  assert.deepEqual(classifyShieldStatus(30, false), { level: 'crit', label: 'CRITICAL', visible: true });
+
+  assert.equal(isCriticalVitals(31, 41), false);
+  assert.equal(isCriticalVitals(30, 100), true);
+  assert.equal(isCriticalVitals(80, 40), true);
+  assert.equal(isCriticalVitals(Number.NaN, Number.NaN), false);
+  assert.equal(formatCriticalBannerText(25, 100), 'G-DIFFUSER CRITICAL — FALL BACK');
+  assert.equal(formatCriticalBannerText(80, 35), 'AIRFRAME CRITICAL — FALL BACK');
+  assert.equal(formatCriticalBannerText(80, 90), '');
+
+  assert.equal(
+    formatCriticalObjective({ phase: 1, phase1Duration: 50, phaseTimer: 45, worldSpeed: 76 }),
+    'REACH THE SECTOR GATE — 380 M'
+  );
+  assert.equal(
+    formatCriticalObjective({
+      phase: 2,
+      activeBoss: { subPhase: 'A', shieldGens: [{ alive: true }, { alive: false }, { alive: true }] },
+    }),
+    'BREACH CORE BARRICADE — 2 GENS'
+  );
+  assert.equal(
+    formatCriticalObjective({ phase: 2, activeBoss: { subPhase: 'B', coreHp: 45, coreMaxHp: 100 } }),
+    'STRIKE EXPOSED CORE — 45%'
+  );
+
+  assert.deepEqual(formatSectorTransition('SECTOR CLEARED', 'SECTOR 02 // RED CANYON'), {
+    eyebrow: 'SECTOR TRANSITION',
+    code: 'SECTOR 02',
+    name: 'RED CANYON',
+    desc: 'Low-altitude canyon run · Crosswinds · Turret nests on the ridges',
+  });
+  assert.equal(formatSectorTransition('', 'SECTOR 03 // GUIANA AMAZON').code, 'SECTOR 03');
+  assert.equal(formatSectorTransition('', 'CORRIDOR', 1).code, 'SECTOR 01');
+  assert.equal(formatSectorTransition('', '', 99).code, 'SECTOR 02');
+  assert.equal(formatTransitionCountdown(2.46), 'HUD RESUMES IN 2.5 S');
+  assert.equal(formatTransitionCountdown(-1), 'HUD RESUMES IN 0.0 S');
 
   assert.equal(formatDriftChip(0.1), null);
   assert.equal(formatDriftChip(-0.8), 'DÉRIVE G');
@@ -133,6 +175,25 @@ test('createComms updates hexagonal avatar, tags, critical tone, and Escape dism
   assert.equal(document.getElementById('comms-tag').textContent, 'HOSTILE');
   comms.updateComms(1.5);
   assert.equal(comms.isCommsActive(), false);
+
+  // Critical mode upgrades ally comms to URGENT, locks out non-critical chatter, and dismisses stale URGENT on recovery
+  comms.setCriticalMode(true);
+  comms.pushComms('FOX // LEADER', 'Your G-Diffuser is critical — break off and recharge!', '#ff4d5e', 380, 5.0);
+  assert.equal(document.getElementById('comms-box').classList.contains('crit'), true);
+  assert.equal(document.getElementById('comms-tag').textContent, 'URGENT');
+  comms.pushComms('FALCO // WINGMAN', 'Routine wave chatter', '#38d6ff', 360, 4.0);
+  assert.equal(document.getElementById('comms-speaker').textContent, 'FOX');
+  comms.setCriticalMode(false);
+  assert.equal(comms.isCommsActive(), false);
+  comms.pushComms('FALCO // WINGMAN', 'Back to nominal!', '#38d6ff', 360, 4.0);
+  assert.equal(document.getElementById('comms-box').classList.contains('crit'), false);
+  assert.equal(document.getElementById('comms-tag').textContent, 'WINGMAN');
+  comms.setCriticalMode(true);
+  assert.equal(document.getElementById('comms-box').classList.contains('crit'), true);
+  assert.equal(document.getElementById('comms-tag').textContent, 'URGENT');
+  comms.setCriticalMode(false);
+  assert.equal(document.getElementById('comms-box').classList.contains('crit'), false);
+  assert.equal(document.getElementById('comms-tag').textContent, 'WINGMAN');
 });
 
 test('createHudOverlays drives score popups, combo, 6s sector fade, 20s hints fade, and off-screen chevrons', async () => {
@@ -451,4 +512,117 @@ test('createHudController D3 vitals thresholds, single pulsation, drift chip, bo
   assert.equal(document.getElementById('boss-core-chip').classList.contains('is-pulsing'), true);
   assert.equal(document.getElementById('boss-pct').textContent, '25%');
   assert.equal(document.getElementById('boss-p3').classList.contains('on'), true);
+});
+
+test('D4 critical state (shield <= 30% or airframe <= 40%) and Screen 05 sector transition HUD sync', () => {
+  const { makeEl } = createDomMock();
+  document.getElementById('bomb-pips').children = [makeEl('s'), makeEl('s'), makeEl('s')];
+  document.getElementById('boss-barricade-pips').children = [makeEl('s'), makeEl('s'), makeEl('s'), makeEl('s')];
+
+  const mat = new THREE.MeshBasicMaterial();
+  const boss = createIronBastionBoss({
+    darkDeckMat: mat,
+    reliefArmorMat: mat,
+    yellowModuleMat: mat,
+    foamCollarMat: mat,
+  });
+  const state = {
+    level: 1,
+    phase: 1,
+    phaseTimer: 44.7,
+    phase1Duration: 50,
+    worldSpeed: 72,
+    simTime: 10,
+    shield: 85,
+    boost: 60,
+    weaponTier: 2,
+    bombs: 2,
+    score: 4250,
+    phaseInvulnTimer: 0,
+    damageFlashTimer: 0,
+    lockedTarget: null,
+    lockedTargetGen: 0,
+    transition: { active: false, seqId: null, t: 0, dur: 0 },
+    shipDamage: createShipDamageState(),
+  };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  const alerts = [];
+  const hud = createHudController({
+    state,
+    boss,
+    arenas: { allEnemySlots: [] },
+    camera: new THREE.PerspectiveCamera(),
+    renderer: { info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } } },
+    postfx: { getInternalSize: () => ({ width: 1600, height: 900 }), gpuTimesMs: {} },
+    settings: { ...defaultSettings, fpsFloor: 0 },
+    applySettingsToEngine() {},
+    isProfilerOpen: () => false,
+    onCriticalAlert: (kind) => alerts.push(kind),
+  });
+
+  const hist = new Float64Array(120);
+  hist[0] = 16.6;
+  const tick = (t) =>
+    hud.updateHud(t, {
+      frameHistoryMs: hist,
+      frameCount: 1,
+      lastSimCpuMs: 0.2,
+      lastPrepCpuMs: 0.1,
+      lastSubCpuMs: 0.5,
+    });
+
+  // Nominal corridor: critical overlays inactive
+  tick(1000);
+  assert.equal(document.getElementById('crit-vignette').classList.contains('active'), false);
+  assert.equal(document.getElementById('crit-banner').classList.contains('is-hidden'), true);
+  assert.equal(alerts.length, 0);
+
+  // Trigger critical via shield = 30% + airframe 41% (CAUTION) -> Screen 03 state
+  state.shield = 30;
+  state.shipDamage.perf.integrityPct = 41;
+  state.simTime += 0.1;
+  tick(1100);
+  assert.equal(document.getElementById('crit-vignette').classList.contains('active'), true);
+  assert.equal(document.getElementById('damage-arc').classList.contains('active'), true);
+  assert.equal(document.getElementById('crit-banner').classList.contains('is-hidden'), false);
+  assert.equal(document.getElementById('crit-banner-text').textContent, 'G-DIFFUSER CRITICAL — FALL BACK');
+  assert.equal(document.getElementById('hud-sector-chip').classList.contains('is-crit'), true);
+  assert.equal(document.getElementById('hud-sector-chip').classList.contains('is-faded'), false);
+  assert.ok(document.getElementById('sector-obj').textContent.includes('REACH THE SECTOR GATE'));
+  assert.equal(document.getElementById('airframe-status').textContent, 'CAUTION');
+  assert.equal(document.getElementById('hud-hints').classList.contains('is-crit'), true);
+  assert.deepEqual(alerts, ['shield']);
+
+  // Recover above thresholds and advance 13s so 12s comms cooldown expires
+  state.shield = 75;
+  state.shipDamage.perf.integrityPct = 90;
+  for (let i = 0; i < 65; i++) {
+    state.simTime += 0.2;
+    tick(1200 + i * 20);
+  }
+  assert.equal(document.getElementById('crit-vignette').classList.contains('active'), false);
+  assert.equal(document.getElementById('sector-obj').textContent, 'INTERCEPT THE X-FOIL SQUADRONS');
+
+  state.shipDamage.perf.integrityPct = 40;
+  state.shipDamage.perf.driftX = 0.8;
+  state.simTime += 0.1;
+  tick(1300);
+  assert.equal(document.getElementById('crit-vignette').classList.contains('active'), true);
+  assert.equal(document.getElementById('damage-arc').classList.contains('is-right'), true);
+  assert.equal(document.getElementById('crit-banner-text').textContent, 'AIRFRAME CRITICAL — FALL BACK');
+  assert.equal(document.getElementById('airframe-bar').classList.contains('is-pulsing'), true);
+  assert.deepEqual(alerts, ['shield', 'airframe']);
+
+  // Enter STAGE_WARP (Screen 05): critical suppressed, countdown + score synced in tabular mono
+  forceGameState(state, GAME_STATE.STAGE_WARP);
+  state.transition.t = 0.5;
+  state.transition.dur = 1.8;
+  state.score = 6400;
+  state.simTime += 0.1;
+  tick(1400);
+  assert.equal(document.getElementById('crit-vignette').classList.contains('active'), false);
+  assert.equal(document.getElementById('crit-banner').classList.contains('is-hidden'), true);
+  assert.equal(document.getElementById('sector-countdown').textContent, 'HUD RESUMES IN 1.3 S');
+  assert.equal(document.getElementById('sector-score-val').textContent, '006400');
 });

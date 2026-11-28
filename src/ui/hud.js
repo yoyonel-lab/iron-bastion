@@ -5,6 +5,9 @@ import {
   LEVEL_HUD_META,
   formatMissionClock,
   classifyShieldStatus,
+  isCriticalVitals,
+  formatCriticalObjective,
+  formatTransitionCountdown,
   formatDriftChip,
   resolveBossPhaseIndex,
 } from './statusStrings.js';
@@ -33,6 +36,13 @@ function classifyPartState(part) {
   return 'af-intact';
 }
 
+function classifyAirframeFallback(perf, parts) {
+  if (parts.core && parts.core.hp / parts.core.maxHp < 0.4) return 'CORE CRIT';
+  if (perf.integrityPct <= 40) return 'CRITICAL';
+  if (perf.integrityPct < 70) return 'CAUTION';
+  return 'HULL WORN';
+}
+
 function formatAirframeStatus(perf, parts) {
   if (perf.detachedCount === 0 && perf.integrityPct >= 85) {
     return { text: 'NOMINAL', sev: 'af-ok', nominal: true };
@@ -42,9 +52,8 @@ function formatAirframeStatus(perf, parts) {
   if (perf.lostGdiffs > 0) tags.push(`G-DIFF -${perf.lostGdiffs}`);
   const lostGuns = Number(!perf.leftCannonOnline) + Number(!perf.rightCannonOnline);
   if (lostGuns > 0) tags.push(`GUN -${lostGuns}`);
-  const fallback = parts.core && parts.core.hp / parts.core.maxHp < 0.4 ? 'CORE CRIT' : 'HULL WORN';
-  const text = tags.length > 0 ? tags.slice(0, 2).join(' · ') : fallback;
-  const sev = perf.lostGdiffs >= 2 || perf.integrityPct < 45 ? 'af-crit' : 'af-warn';
+  const text = tags.length > 0 ? tags.slice(0, 2).join(' · ') : classifyAirframeFallback(perf, parts);
+  const sev = perf.lostGdiffs >= 2 || perf.integrityPct <= 40 ? 'af-crit' : 'af-warn';
   return { text, sev, nominal: false };
 }
 
@@ -135,6 +144,8 @@ export function createHudController({
   applySettingsToEngine,
   isProfilerOpen,
   isGamepadActive = () => false,
+  onCriticalAlert = null,
+  onCriticalChange = null,
 }) {
   let lastTelUpdate = performance.now();
   let lastVramUpdate = 0;
@@ -142,7 +153,7 @@ export function createHudController({
   const sortScratch = new Float64Array(120);
   const domCache = Object.create(null);
 
-  const overlays = createHudOverlays({ isGamepadActive });
+  const overlays = createHudOverlays({ isGamepadActive, onCriticalAlert, onCriticalChange });
 
   function setText(el, key, val) {
     if (el && domCache[key] !== val) {
@@ -185,6 +196,8 @@ export function createHudController({
   const elBombPips = document.getElementById('bomb-pips');
   const elDriftChip = document.getElementById('drift-chip');
   const elScoreVal = document.getElementById('score-val');
+  const elSectorScoreVal = document.getElementById('sector-score-val');
+  const elSectorCountdown = document.getElementById('sector-countdown');
   const elMissionClock = document.getElementById('mission-clock');
   const elLockHud = document.getElementById('lock-hud');
   const elLockTag = document.getElementById('lock-tag');
@@ -239,7 +252,7 @@ export function createHudController({
     const phaseSafe = (state.phaseInvulnTimer || 0) > 0;
     const st = classifyShieldStatus(sh, phaseSafe);
     setText(elShieldPct, 'shPct', `${sh}%`);
-    swapClass(elShieldPct, 'shValSev', sh < 30 ? 'is-crit' : sh < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
+    swapClass(elShieldPct, 'shValSev', sh <= 30 ? 'is-crit' : sh < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
     setBarScale(elShieldBar, 'shW', sh / 100);
     if (elShieldBar) {
       elShieldBar.classList.toggle('fuel', st.level === 'warn');
@@ -270,13 +283,13 @@ export function createHudController({
     updateAirframeParts(parts);
     const pct = perf.integrityPct;
     setText(elAirframePct, 'afPct', `${pct}%`);
-    swapClass(elAirframePct, 'afValSev', pct < 45 ? 'is-crit' : pct < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
+    swapClass(elAirframePct, 'afValSev', pct <= 40 ? 'is-crit' : pct < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
     setBarScale(elAirframeBar, 'afW', pct / 100);
     if (elAirframeBar) {
       elAirframeBar.classList.toggle('hp', pct >= 70);
-      elAirframeBar.classList.toggle('fuel', pct >= 45 && pct < 70);
-      elAirframeBar.classList.toggle('low', pct < 45);
-      elAirframeBar.classList.toggle('is-pulsing', pct < 45 && !shieldPulsing);
+      elAirframeBar.classList.toggle('fuel', pct > 40 && pct < 70);
+      elAirframeBar.classList.toggle('low', pct <= 40);
+      elAirframeBar.classList.toggle('is-pulsing', pct <= 40 && !shieldPulsing);
     }
     elAirframeHud?.classList.toggle('is-hidden', perf.detachedCount === 0 && pct >= 100);
     if (elAirframeStatus) {
@@ -344,12 +357,22 @@ export function createHudController({
     }
   }
 
-  function updateCorridorBossHud(meta) {
+  function updateCorridorBossHud(meta, isCritical) {
     const rem = Math.max(0, Math.ceil(state.phase1Duration - state.phaseTimer));
     const plateauTag = state.level === 3 && state.plateauY > 1 ? `${meta.p1Tag} // PLATEAU` : meta.p1Tag;
     const approaching = state.fsm.current === GAME_STATE.BOSS_APPROACH;
+    const objTxt = isCritical
+      ? formatCriticalObjective({
+          phase: 1,
+          phase1Duration: state.phase1Duration,
+          phaseTimer: state.phaseTimer,
+          worldSpeed: state.worldSpeed,
+        })
+      : approaching
+        ? meta.objectiveApproach
+        : meta.objectiveP1;
     setText(elPhaseTag, 'phaseTag', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
-    setText(elSectorObj, 'sectObj', approaching ? meta.objectiveApproach : meta.objectiveP1);
+    setText(elSectorObj, 'sectObj', objTxt);
     setText(elBossLabel, 'bossLbl', approaching ? `INCOMING ${meta.bossName}` : `APPROACHING ${meta.bossName}`);
     setText(elBossPct, 'bossPct', approaching ? 'ALERT' : `00:${String(rem).padStart(2, '0')}`);
     setBarScale(elBossBar, 'bossW', approaching ? 1 : state.phaseTimer / state.phase1Duration);
@@ -371,11 +394,11 @@ export function createHudController({
     return coreRatio * 50;
   }
 
-  function updateBossHud(clockStr, shieldPulsing) {
+  function updateBossHud(clockStr, shieldPulsing, isCritical) {
     const meta = LEVEL_HUD_META[state.level] || LEVEL_HUD_META[1];
     setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
     setText(elBossClock, 'bossClk', clockStr);
-    if (state.fsm.activePhase === 1) return updateCorridorBossHud(meta);
+    if (state.fsm.activePhase === 1) return updateCorridorBossHud(meta, isCritical);
 
     setText(elPhaseTag, 'phaseTag', meta.p2Tag);
     elBossPanel?.classList.remove('is-hidden');
@@ -519,12 +542,25 @@ export function createHudController({
     }
 
     const clockStr = formatMissionClock(state.simTime);
-    setText(elScoreVal, 'score', String(state.score).padStart(6, '0'));
+    const scoreStr = String(state.score).padStart(6, '0');
+    setText(elScoreVal, 'score', scoreStr);
+    setText(elSectorScoreVal, 'sectScore', scoreStr);
     setText(elMissionClock, 'mClock', clockStr);
+
+    const fsmCur = state.fsm.current;
+    const caps = getStateCaps(fsmCur);
+    const inTransition = fsmCur === GAME_STATE.STAGE_WARP;
+    if (inTransition) {
+      const remSec = Math.max(0, (state.transition?.dur || 1.8) - (state.transition?.t || 0));
+      setText(elSectorCountdown, 'sectCd', formatTransitionCountdown(remSec));
+    }
 
     updateAirframeHud(shieldPulsing);
     updateLockHud();
-    const bossCtx = updateBossHud(clockStr, shieldPulsing);
+    const airframePct = state.shipDamage?.perf?.integrityPct ?? 100;
+    const isCritical =
+      caps.started && !caps.ended && !inTransition && isCriticalVitals(Math.round(state.shield), airframePct);
+    const bossCtx = updateBossHud(clockStr, shieldPulsing, isCritical);
     overlays.update({
       state,
       arenas,
@@ -534,6 +570,7 @@ export function createHudController({
       isBossUi: bossCtx.isBossUi,
       isBossCombat: bossCtx.isBossCombat,
       isCoreExposed: bossCtx.isCoreExposed,
+      isCritical,
     });
     updateTelemetryHud(nowMs, loopStats);
   }
