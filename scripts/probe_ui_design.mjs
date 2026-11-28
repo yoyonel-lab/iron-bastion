@@ -12,6 +12,7 @@ import {
 
 const DESKTOP_1600 = { width: 1600, height: 900, mobile: false, touch: false };
 const MOBILE_390 = { width: 390, height: 844, mobile: true, touch: true };
+const NARROW_390 = { width: 390, height: 844, mobile: false, touch: false };
 const BRIGHT_SKY_RGB = [220, 238, 255];
 
 const EXPECTED_TOKENS = {
@@ -48,14 +49,22 @@ const CONTRAST_PROBES = [
 ];
 
 const TITLE_CONTRAST_PROBES = [
-  { id: 'title-eyebrow', sel: '#start-screen .eyebrow', panel: '#start-screen .card' },
-  { id: 'title-subtitle', sel: '#start-screen .subtitle', panel: '#start-screen .card' },
-  {
-    id: 'title-ctrl-label',
-    sel: '#start-screen .ctrl-item span:first-child',
-    panel: '#start-screen .controls-grid',
-  },
-  { id: 'title-ctrl-kbd', sel: '#start-screen .kbd', panel: '#start-screen .controls-grid' },
+  { id: 'title-top-eyebrow', sel: '#start-screen .bf-eyebrow', panel: '#start-screen' },
+  { id: 'title-top-h1', sel: '#start-screen .bf-logo h1', panel: '#start-screen' },
+  { id: 'title-top-sub', sel: '#start-screen .bf-logo h1 small', panel: '#start-screen' },
+  { id: 'title-chip-bgm', sel: '#bf-bgm-chip', panel: '#bf-bgm-chip' },
+  { id: 'title-brief-eyebrow', sel: '#start-screen .brief-card .eyebrow', panel: '#start-screen .brief-card' },
+  { id: 'title-brief-subtitle', sel: '#start-screen .brief-card .subtitle', panel: '#start-screen .brief-card' },
+  { id: 'title-brief-lastrun', sel: '#last-run-note', panel: '#start-screen .brief-card' },
+  { id: 'title-cta-text', sel: '#btn-play', panel: '#btn-play' },
+  { id: 'title-cta-kbd', sel: '#btn-play kbd', panel: '#btn-play kbd' },
+  { id: 'title-mission-tag', sel: '#btn-start-level1 .tag', panel: '#btn-start-level1' },
+  { id: 'title-mission-title', sel: '#btn-start-level1 h4', panel: '#btn-start-level1' },
+  { id: 'title-mission-rec', sel: '#sector-badge-1', panel: '#sector-badge-1' },
+  { id: 'title-boss-cap', sel: '#start-screen .boss-row .cap', panel: '#start-screen' },
+  { id: 'title-boss-chip', sel: '#btn-start-boss2', panel: '#btn-start-boss2' },
+  { id: 'title-ctrl-label', sel: '#start-screen .ctl-group .k', panel: '#start-screen .ctl-panel' },
+  { id: 'title-ctrl-kbd', sel: '#start-screen .ctl-group kbd', panel: '#start-screen .ctl-panel' },
 ];
 
 const DIGIT_SELECTORS = [
@@ -285,6 +294,38 @@ async function runMobileProbe(baseUrl, outDir, tag, gpu) {
   }
 }
 
+async function runNarrowTitleProbe(baseUrl, outDir, tag, gpu) {
+  const session = await openSession(`${baseUrl}?noattract=1`, `UI_${tag}_NARROW_390`, NARROW_390, { gpu });
+  try {
+    await waitForGame(session.evalJS);
+    await waitUntil(
+      session.evalJS,
+      'Number.parseFloat(getComputedStyle(document.getElementById("splash-screen")).opacity) === 0',
+      { label: 'narrow splash faded' }
+    );
+    await waitFrames(session.call, 4);
+    const title390Shot = await captureScreenshot(session.call, outDir, `${tag}_05_title_390x844.png`);
+    const layout = await session.evalJS(`(() => {
+      const s = document.getElementById('start-screen');
+      const brief = s.querySelector('.brief-card')?.getBoundingClientRect();
+      const ctl = s.querySelector('.ctl-panel')?.getBoundingClientRect();
+      return {
+        docScrollW: document.documentElement.scrollWidth,
+        docClientW: document.documentElement.clientWidth,
+        startScrollW: s.scrollWidth,
+        startClientW: s.clientWidth,
+        startScrollH: s.scrollHeight,
+        startClientH: s.clientHeight,
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth || s.scrollWidth > s.clientWidth,
+        stacked: Boolean(brief && ctl && ctl.top >= brief.bottom - 2),
+      };
+    })()`);
+    return { title390Shot, layout, errors: session.errors };
+  } finally {
+    await session.close();
+  }
+}
+
 async function main() {
   const { outDir, tag, gpu } = parseArgs(process.argv.slice(2));
   fs.mkdirSync(outDir, { recursive: true });
@@ -294,11 +335,12 @@ async function main() {
     const baseUrl = `http://127.0.0.1:${port}/index.html`;
     const desktop = await runDesktopProbe(baseUrl, outDir, tag, gpu);
     const mobile = await runMobileProbe(baseUrl, outDir, tag, gpu);
-    const report = { tag, gpu, desktop, mobile };
+    const narrowTitle = await runNarrowTitleProbe(baseUrl, outDir, tag, gpu);
+    const report = { tag, gpu, desktop, mobile, narrowTitle };
     const reportPath = path.join(outDir, `${tag}_report.json`);
     fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n');
     console.log(JSON.stringify(report, null, 2));
-    if (desktop.errors.length > 0 || mobile.errors.length > 0) {
+    if (desktop.errors.length > 0 || mobile.errors.length > 0 || narrowTitle.errors.length > 0) {
       process.exitCode = 1;
     }
   } finally {

@@ -9,16 +9,17 @@ import {
   photoToggleUi,
 } from '../input/actions.js';
 
-const START_BTNS = [
+export const START_BTNS = [
   'btn-play',
+  'btn-start-level1',
   'btn-start-level2',
   'btn-start-level3',
-  'btn-start-boss',
   'btn-start-boss2',
   'btn-start-boss3',
+  'btn-start-boss',
 ];
 
-function cycleStartFocus(dir) {
+export function cycleStartFocus(dir) {
   const btns = START_BTNS.map((id) => document.getElementById(id)).filter(Boolean);
   if (btns.length === 0) return;
   const idx = btns.indexOf(document.activeElement);
@@ -31,14 +32,14 @@ const START_SHORTCUTS = {
   Numpad1: false,
   Digit2: { startLevel: 2 },
   Numpad2: { startLevel: 2 },
-  Digit3: true,
-  Numpad3: true,
+  Digit3: { startLevel: 3 },
+  Numpad3: { startLevel: 3 },
   Digit4: { startLevel: 2, jumpToBoss: true },
   Numpad4: { startLevel: 2, jumpToBoss: true },
-  Digit5: { startLevel: 3 },
-  Numpad5: { startLevel: 3 },
-  Digit6: { startLevel: 3, jumpToBoss: true },
-  Numpad6: { startLevel: 3, jumpToBoss: true },
+  Digit5: { startLevel: 3, jumpToBoss: true },
+  Numpad5: { startLevel: 3, jumpToBoss: true },
+  Digit6: true,
+  Numpad6: true,
 };
 
 function handleStartScreenKey(e, sim) {
@@ -151,16 +152,19 @@ function handleGlobalShortcut(e, state, sound, photo, ui) {
   if (e.code === 'KeyM') {
     state.mouseAim = !state.mouseAim;
     document.getElementById('input-mode-pill').textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
+    ui?.syncStartScreen?.();
     return true;
   }
   if (e.code === 'KeyN') {
     const on = sound.toggleBgm();
     document.getElementById('bgm-pill').textContent = on ? 'BGM: ON' : 'BGM: OFF';
+    ui?.syncStartScreen?.();
     return true;
   }
   if (e.code === 'KeyV') {
     const on = sound.toggleMute();
     document.getElementById('sfx-pill').textContent = on ? 'SFX: ON' : 'SFX: OFF';
+    ui?.syncStartScreen?.();
     return true;
   }
   if (e.code === 'KeyP') {
@@ -194,6 +198,7 @@ function handleCombatKey(e, ctx, isFreshPress = true) {
 
 const START_BTN_OPTIONS = [
   ['btn-play', false],
+  ['btn-start-level1', false],
   ['btn-start-boss', true],
   ['btn-start-level2', { startLevel: 2 }],
   ['btn-start-boss2', { startLevel: 2, jumpToBoss: true }],
@@ -235,16 +240,19 @@ function bindButtonControls(state, sound, sim, ui) {
   document.getElementById('input-mode-pill').addEventListener('click', () => {
     state.mouseAim = !state.mouseAim;
     document.getElementById('input-mode-pill').textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
+    ui?.syncStartScreen?.();
     blurActiveControl();
   });
   document.getElementById('bgm-pill').addEventListener('click', () => {
     const on = sound.toggleBgm();
     document.getElementById('bgm-pill').textContent = on ? 'BGM: ON' : 'BGM: OFF';
+    ui?.syncStartScreen?.();
     blurActiveControl();
   });
   document.getElementById('sfx-pill').addEventListener('click', () => {
     const on = sound.toggleMute();
     document.getElementById('sfx-pill').textContent = on ? 'SFX: ON' : 'SFX: OFF';
+    ui?.syncStartScreen?.();
     blurActiveControl();
   });
 }

@@ -29,6 +29,7 @@ import { createComms } from './ui/comms.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
+import { createStartScreenController } from './ui/startScreen.js';
 import { mountVersionUi } from './ui/versionBadge.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -612,6 +613,7 @@ async function boot() {
   });
 
   let dbg = null;
+  let startScreenRef = null;
   const outboxConsumer = createOutboxConsumer({
     audioEngine: audio,
     comms,
@@ -626,6 +628,7 @@ async function boot() {
       waterPenetration?.registerSplashRipple?.(x, z - scrollZ, widthScale);
       dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
     },
+    onMissionEnd: (info) => startScreenRef?.recordMissionEnd?.(info),
   });
 
   let loopRef = { flushResumeClock: () => {} };
@@ -691,10 +694,19 @@ async function boot() {
   const touch = createTouchControls({ state, kin, keys, sound: audio, sim, photo, settings, haptics });
   touchRef = touch;
   const gamepad = createGamepadController({ state, kin, keys, sound: audio, sim, photo, haptics });
+  startScreenRef = createStartScreenController({
+    state,
+    sound: audio,
+    ui: uiPanelRef,
+    isTouchEnabled: touch.isEnabled,
+    isGamepadActive: gamepad.isActive,
+  });
+  uiPanelRef.syncStartScreen = () => startScreenRef.syncAll();
   const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
   mobileShell.suppressGestures();
   mobileShell.bindTriggers([
     'btn-play',
+    'btn-start-level1',
     'btn-start-level2',
     'btn-start-level3',
     'btn-start-boss',

@@ -80,6 +80,7 @@ export function createOutboxConsumer({
   onDesaturate = () => {},
   onFogNear = () => {},
   onWaterSplash = () => {},
+  onMissionEnd = null,
 } = {}) {
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
 
@@ -109,6 +110,7 @@ export function createOutboxConsumer({
     },
     [SIM_EVENT.MISSION_UI_END]: (e) => {
       if (doc) updateEndScreenDom(doc, e);
+      onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0 });
     },
     [SIM_EVENT.TRANSITION_VEIL]: (e) => {
       const veilEl = doc?.getElementById('transition-veil');

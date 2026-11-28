@@ -478,59 +478,165 @@
       </div>
     </div>
 
-    <div id="start-screen" class="overlay">
-      <div class="card glass-panel">
-        <div class="eyebrow">CORNERIA DEFENSE FORCE // OPERATION IRON BASTION</div>
-        <h1>ARWING MK-IV<br />IRON BASTION</h1>
-        <p class="subtitle">
-          Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept Venomian X-Foil squadrons, and
-          shatter the dreadnought carrier <strong>Iron Bastion</strong>.
-        </p>
-        <div class="controls-grid keyboard-only">
-          <div class="ctrl-item">
-            <span>Flight Steer</span><span class="kbd" id="ctrl-steer-kbd">WASD / ZQSD / ARROWS</span>
+    <div id="start-screen" class="overlay bf-screen" role="region" aria-label="Mission Briefing">
+      <div class="bf-vignette" aria-hidden="true"></div>
+      <div class="bf-scanlines" aria-hidden="true"></div>
+      <div class="bf-shell">
+        <header class="bf-top">
+          <div class="bf-logo">
+            <div class="bf-eyebrow">CORNERIA DEFENSE FORCE // OPERATION IRON BASTION</div>
+            <h1>IRON BASTION<small>ARWING MK-IV</small></h1>
           </div>
-          <div class="ctrl-item"><span>Mouse Aim / BGM / SFX</span><span class="kbd">M / N / V</span></div>
-          <div class="ctrl-item">
-            <span>Auto-Fire / Homing</span><span class="kbd">LMB,J,F / K,G,Hold RMB</span>
+          <div class="bf-status-chips">
+            <button id="bf-bgm-chip" type="button" class="chip cy bf-chip-btn" title="Toggle music (N)">
+              BGM : ON
+            </button>
+            <button id="bf-sfx-chip" type="button" class="chip cy bf-chip-btn" title="Toggle SFX (V)">
+              SFX : ON
+            </button>
+            <span id="version-badge" class="chip mono" aria-label="Game version"></span>
+            <button
+              id="bf-settings-chip"
+              type="button"
+              class="chip bf-chip-btn bf-chip-icon"
+              title="Settings (F3)"
+              aria-label="Settings"
+            >
+              &#9881;
+            </button>
           </div>
-          <div class="ctrl-item">
-            <span>Wing Bank / Barrel Roll</span
-            ><span class="kbd" id="ctrl-roll-kbd">Q / E (QWERTY) &middot; A / E (AZERTY) [Hold / 2&times;]</span>
+        </header>
+
+        <div class="bf-main">
+          <div class="bf-left">
+            <section class="brief-card cut" aria-label="Active Mission Briefing">
+              <div class="eyebrow">MISSION BRIEFING &mdash; SECTOR 01</div>
+              <h2>CORRIDOR RUN</h2>
+              <p class="subtitle">
+                Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept
+                <b>Venomian X-Foil squadrons</b> &mdash; and shatter the dreadnought carrier <b>Iron Bastion</b>.
+              </p>
+              <div class="cta-row">
+                <button id="btn-play" type="button" class="btn">
+                  LAUNCH MISSION <kbd>1</kbd><kbd>ENTER</kbd>
+                </button>
+                <span id="last-run-note" class="lbl small bf-last-run"
+                  >READY FOR SORTIE &middot; SECTOR 01 CORRIDOR</span
+                >
+              </div>
+            </section>
+
+            <div class="missions-row" role="group" aria-label="Select Sector">
+              <button id="btn-start-level1" type="button" class="mission-card cut" data-sector="1">
+                <span class="rec" id="sector-badge-1">RECOMMENDED</span>
+                <div class="tag">SECTOR 01 &middot; KEY 1</div>
+                <h4>CORRIDOR</h4>
+                <div class="diff" aria-label="Difficulty 2 of 3"><s class="on"></s><s class="on"></s><s></s></div>
+              </button>
+              <button id="btn-start-level2" type="button" class="mission-card cut" data-sector="2">
+                <span class="rec is-hidden" id="sector-badge-2"></span>
+                <div class="tag">SECTOR 02 &middot; KEY 2</div>
+                <h4>RED CANYON</h4>
+                <div class="diff" aria-label="Difficulty 3 of 3">
+                  <s class="on"></s><s class="on"></s><s class="on"></s>
+                </div>
+              </button>
+              <button id="btn-start-level3" type="button" class="mission-card cut" data-sector="3">
+                <span class="rec is-hidden" id="sector-badge-3"></span>
+                <div class="tag">SECTOR 03 &middot; KEY 3</div>
+                <h4>GUIANA AMAZON</h4>
+                <div class="diff" aria-label="Difficulty 4 of 4">
+                  <s class="on"></s><s class="on"></s><s class="on"></s><s class="on"></s>
+                </div>
+              </button>
+            </div>
+
+            <div class="boss-row" role="group" aria-label="Direct Boss Assault">
+              <span class="cap">BOSS ASSAULT &mdash; DIRECT :</span>
+              <button id="btn-start-boss2" type="button" class="chip hostile bf-boss-chip">
+                GOLIATH <kbd>4</kbd>
+              </button>
+              <button id="btn-start-boss3" type="button" class="chip hostile bf-boss-chip">
+                MECHA-BOA <kbd>5</kbd>
+              </button>
+              <button id="btn-start-boss" type="button" class="chip hostile bf-boss-chip">
+                IRON BASTION <kbd>6</kbd>
+              </button>
+            </div>
           </div>
-          <div class="ctrl-item"><span>Boost / Air Brake</span><span class="kbd">SPACE / C</span></div>
-          <div class="ctrl-item"><span>Nova Bomb</span><span class="kbd">B,L / Tap RMB</span></div>
-          <div class="ctrl-item">
-            <span>Photo Orbit Mode</span><span class="kbd">P (ARROWS / +/- / TAB / H / R)</span>
-          </div>
-          <div class="ctrl-item"><span>Menu / Panels</span><span class="kbd">1-6,ENTER / F2-F7,ESC</span></div>
-          <div class="ctrl-item">
-            <span>Gamepad</span><span class="kbd">Stick &middot; A B X &middot; LB RB LT RT &middot; Start</span>
-          </div>
-        </div>
-        <div class="controls-grid touch-only">
-          <div class="ctrl-item">
-            <span>Flight Steer</span><span class="kbd">Drag left thumb (floating stick)</span>
-          </div>
-          <div class="ctrl-item"><span>Fire</span><span class="kbd">Auto &middot; hold FIRE = lock-on</span></div>
-          <div class="ctrl-item">
-            <span>Barrel Roll</span><span class="kbd">Swipe &#9664; &#9654; / ROLL</span>
-          </div>
-          <div class="ctrl-item"><span>Boost / Air Brake</span><span class="kbd">Hold BOOST / BRAKE</span></div>
-          <div class="ctrl-item"><span>Nova Bomb</span><span class="kbd">BOMB</span></div>
-          <div class="ctrl-item"><span>Photo Orbit Mode</span><span class="kbd">PHOTO (drag = orbit)</span></div>
-          <div class="ctrl-item"><span>Gamepad</span><span class="kbd">Bluetooth pad supported</span></div>
-        </div>
-        <div class="btn-row">
-          <button id="btn-play" class="primary">Launch Mission [1 / Enter]</button>
-          <button id="btn-start-level2" class="secondary">Sector 02: Red Canyon [2]</button>
-          <button id="btn-start-level3" class="secondary">Sector 03: Guiana Amazon [5]</button>
-          <button id="btn-start-boss" class="secondary">Direct Boss Assault [3]</button>
-          <button id="btn-start-boss2" class="secondary">Direct Goliath Boss [4]</button>
-          <button id="btn-start-boss3" class="secondary">Direct Mecha-Boa Boss [6]</button>
-        </div>
-        <div class="card-footer">
-          <span id="version-badge" class="version-badge" aria-label="Game version"></span>
+
+          <aside class="ctl-panel cut strong" aria-label="Control Scheme">
+            <div class="head">
+              <span class="lbl">CONTROLS</span>
+              <button id="bf-input-chip" type="button" class="chip cy bf-chip-btn" title="Toggle Mouse Aim (M)">
+                KEYBOARD
+              </button>
+            </div>
+            <div class="ctl-list keyboard-only">
+              <div class="ctl-group">
+                <span class="k">FLIGHT STEER</span>
+                <span class="v" id="bf-steer-keys"><kbd>WASD</kbd><kbd>ZQSD</kbd><kbd>ARROWS</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">AIM</span>
+                <span class="v"><kbd>MOUSE</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">FIRE / HOMING</span>
+                <span class="v"><kbd>LMB</kbd><kbd>J</kbd><kbd>F</kbd><kbd>RMB hold</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">BARREL ROLL</span>
+                <span class="v" id="bf-roll-keys"><kbd>Q</kbd><kbd>E</kbd><kbd>&times;2</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">BOOST / BRAKE</span>
+                <span class="v"><kbd>SPACE</kbd><kbd>C</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">NOVA BOMB</span>
+                <span class="v"><kbd>B</kbd><kbd>L</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">PHOTO ORBIT</span>
+                <span class="v"><kbd>P</kbd></span>
+              </div>
+              <div class="ctl-group ctl-group-last">
+                <span class="k">GAMEPAD</span>
+                <span class="v"><kbd>STICK</kbd><kbd>A B X</kbd><kbd>LB RB LT RT</kbd></span>
+              </div>
+            </div>
+            <div class="ctl-list touch-only">
+              <div class="ctl-group">
+                <span class="k">FLIGHT STEER</span>
+                <span class="v"><kbd>LEFT THUMB</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">FIRE / HOMING</span>
+                <span class="v"><kbd>AUTO</kbd><kbd>HOLD FIRE</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">BARREL ROLL</span>
+                <span class="v"><kbd>SWIPE &#9664; &#9654;</kbd><kbd>ROLL</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">BOOST / BRAKE</span>
+                <span class="v"><kbd>BOOST</kbd><kbd>BRAKE</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">NOVA BOMB</span>
+                <span class="v"><kbd>BOMB</kbd></span>
+              </div>
+              <div class="ctl-group">
+                <span class="k">PHOTO ORBIT</span>
+                <span class="v"><kbd>PHOTO</kbd><kbd>DRAG</kbd></span>
+              </div>
+              <div class="ctl-group ctl-group-last">
+                <span class="k">GAMEPAD</span>
+                <span class="v"><kbd>BLUETOOTH PAD</kbd></span>
+              </div>
+            </div>
+          </aside>
         </div>
       </div>
     </div>

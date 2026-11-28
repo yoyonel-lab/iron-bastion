@@ -203,7 +203,8 @@ body.touch-mode .cut.strong {
   text-transform: uppercase;
   padding: 13px 22px;
   color: var(--bg0);
-  background: linear-gradient(135deg, #2bc1f0, var(--cyan) 55%, #9ff0ff);
+  background-color: var(--cyan);
+  background-image: linear-gradient(135deg, #2bc1f0, var(--cyan) 55%, #9ff0ff);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   border: 0;
   box-shadow: 0 0 22px rgba(56, 214, 255, 0.35);
@@ -229,15 +230,16 @@ body.touch-mode .cut.strong {
 }
 
 .btn.danger {
-  background: linear-gradient(135deg, #d6293b, var(--red) 55%, #ff9aa5);
+  background-color: var(--red);
+  background-image: linear-gradient(135deg, #d6293b, var(--red) 55%, #ff9aa5);
   box-shadow: 0 0 22px rgba(255, 77, 94, 0.35);
   color: #ffffff;
 }
 
 .btn kbd {
-  background: rgba(0, 0, 0, 0.22);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #ffffff;
+  background: rgba(4, 7, 13, 0.62);
+  border-color: rgba(4, 7, 13, 0.52);
+  color: var(--ink);
 }
 
 .btn.ghost kbd {

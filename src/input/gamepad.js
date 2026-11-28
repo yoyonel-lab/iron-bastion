@@ -9,6 +9,7 @@ import {
   photoNextTarget,
 } from './actions.js';
 import { NOOP_HAPTICS } from './haptics.js';
+import { START_BTNS, cycleStartFocus } from './keyboardMouse.js';
 
 /** Standard Gamepad API mapping (Xbox / PlayStation / most Bluetooth pads in "standard" layout). */
 export const PAD = Object.freeze({
@@ -142,6 +143,21 @@ export function createGamepadController({
     cur.fill(0);
   }
 
+  function activateStartSelection() {
+    const activeEl = globalThis.document?.activeElement;
+    if (activeEl && START_BTNS.includes(activeEl.id) && typeof activeEl.click === 'function') {
+      activeEl.click();
+      return;
+    }
+    sim.startMission(false);
+  }
+
+  function handleTitleGamepad() {
+    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) cycleStartFocus(1);
+    else if (rising(PAD.LEFT) || rising(PAD.UP)) cycleStartFocus(-1);
+    if (rising(PAD.START) || rising(PAD.A)) activateStartSelection();
+  }
+
   function poll() {
     if (!active) return false;
     const pad = firstConnectedPad(getPads());
@@ -150,8 +166,8 @@ export function createGamepadController({
       return false;
     }
     sampleButtons(pad);
-    if (state.attractMode) {
-      if (rising(PAD.START) || rising(PAD.A)) sim.startMission(false);
+    if (state.attractMode || state.fsm.current === GAME_STATE.TITLE) {
+      handleTitleGamepad();
       prev.set(cur);
       return true;
     }
