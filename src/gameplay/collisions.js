@@ -47,6 +47,18 @@ export function createCollisionSystem({
   triggerBossVictory,
 }) {
   const { enemyPoolList } = arenas;
+  const volleyHitMarks = new Int32Array(64);
+
+  function recordPlayerShotHit(p) {
+    if (!state.runStats) return;
+    const vid = p?.volleyId | 0;
+    if (vid > 0) {
+      const slot = vid & 63;
+      if (volleyHitMarks[slot] === vid) return;
+      volleyHitMarks[slot] = vid;
+    }
+    state.runStats.shotsHit++;
+  }
 
   function resolveBossKey(b) {
     if (b?.isSerpentine) return 'boa';
@@ -121,6 +133,7 @@ export function createCollisionSystem({
   }
 
   function hitEnemySlot(pool, e, p, hit) {
+    recordPlayerShotHit(p);
     const dmg = Math.max(1, Math.round(p.damage * (hit?.damageMul ?? 1.0)));
     e.hp -= dmg;
     state.reticleHitTimer = 0.11;
@@ -169,6 +182,7 @@ export function createCollisionSystem({
   }
 
   function applyBossGenHit(gen, p, hitPos) {
+    recordPlayerShotHit(p);
     gen.hp -= p.damage;
     gen.hitFlash = 0.09;
     state.reticleHitTimer = 0.11;
@@ -184,6 +198,7 @@ export function createCollisionSystem({
   }
 
   function applyBossBarbetteHit(bar, p, hitPos) {
+    recordPlayerShotHit(p);
     bar.hp -= p.damage;
     bar.hitFlash = 0.09;
     state.reticleHitTimer = 0.11;
@@ -208,6 +223,7 @@ export function createCollisionSystem({
   }
 
   function applyBossCoreHit(b, p, hitPos) {
+    recordPlayerShotHit(p);
     b.coreHp -= p.damage;
     b.coreHitFlash = 0.09;
     state.reticleHitTimer = 0.11;

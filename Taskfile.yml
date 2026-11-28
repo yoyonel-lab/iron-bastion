@@ -149,6 +149,11 @@ tasks:
     cmds:
       - node ./scripts/st4d/solve_100pct.mjs {{.CLI_ARGS}}
 
+  replay:solve:ranks:
+    desc: Résoudre et générer les replays + traces campagne complète par rang (S+, S, A, B, C -> replays/campaign_rank_*.{replay,trace}.json)
+    cmds:
+      - node ./scripts/st4d/solve_ranks.mjs {{.CLI_ARGS}}
+
   replay:check:
     desc: Vérifier en headless la conformité humaine et la parité 100% des replays versionnés
     cmds:
@@ -211,7 +216,7 @@ tasks:
 
   replay:watch:
     aliases: [play:replay]
-    desc: Lancer le jeu en local avec un replay 100% + overlay d'analyse SF6 (TARGET=sector1|sector2|sector3|campaign, ANALYSIS=1|0)
+    desc: Lancer le jeu en local avec un replay + overlay d'analyse SF6 (TARGET=sector1|sector2|sector3|campaign|campaign_rank_s_plus|campaign_rank_s|campaign_rank_a|campaign_rank_b|campaign_rank_c, ANALYSIS=1|0)
     vars:
       TARGET: '{{.TARGET | default "sector1"}}'
       ANALYSIS: '{{.ANALYSIS | default "1"}}'

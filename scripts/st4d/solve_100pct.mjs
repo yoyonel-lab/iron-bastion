@@ -22,6 +22,7 @@ import {
   formatReplaySummary,
 } from '../../src/core/replay.js';
 import { TRACE_SCHEMA, compressDecisionTrace } from '../../src/core/analysisTrace.js';
+import { classifyMissionRank, computeKillPct } from '../../src/ui/statusStrings.js';
 import { createHeadlessGame } from './bootstrap.mjs';
 import { createHumanPilot } from './human_pilot.mjs';
 
@@ -202,11 +203,30 @@ export function verifyReplayHeadless(replayData) {
     g.scene.updateMatrixWorld(true);
   }
   const audit = validateHumanReplay(replayData);
+  const rs = g.state.runStats;
+  const shotsFired = rs?.shotsFired || 0;
+  const shotsHit = rs?.shotsHit || 0;
+  const killPct = computeKillPct(rs);
+  const accuracyPct = shotsFired > 0 ? Math.min(100, Math.round((shotsHit / shotsFired) * 100)) : killPct;
+  const dmgInt = Math.round(rs?.damageTaken || 0);
+  const bombsUsed = rs?.bombsUsed || 0;
+  const sectorsCleared = Math.max(1, rs?.bossesDefeated || 1);
+  const rank = classifyMissionRank({
+    killPct,
+    accuracyPct,
+    damageTaken: dmgInt,
+    bombsLost: bombsUsed,
+    sectorsCleared,
+  }).letter;
   const actual = {
     score: g.state.score,
     shield: Math.round(g.state.shield),
     fsm: g.state.fsm.current,
-    ...g.state.runStats,
+    ...rs,
+    damageTaken: dmgInt,
+    killPct,
+    accuracyPct,
+    rank,
   };
   return { actual, audit };
 }

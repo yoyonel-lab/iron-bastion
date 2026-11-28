@@ -37,12 +37,28 @@ export function checkAllReplays() {
       actual.barbettesDestroyed === exp.barbettesDestroyed &&
       actual.gensDestroyed === exp.gensDestroyed &&
       actual.bossesDefeated === exp.bossesDefeated &&
-      actual.deaths === 0;
-    const pct100 =
-      actual.enemiesKilled === actual.enemiesSpawned &&
-      actual.ringsCollected === actual.ringsSpawned &&
-      actual.deaths === 0;
-    results.push({ file: f, ok: audit.ok && parityOk && pct100, auditOk: audit.ok, parityOk, pct100, actual });
+      actual.deaths === 0 &&
+      (exp.rank === undefined || actual.rank === exp.rank) &&
+      (exp.shotsFired === undefined || actual.shotsFired === exp.shotsFired) &&
+      (exp.shotsHit === undefined || actual.shotsHit === exp.shotsHit) &&
+      (exp.damageTaken === undefined || actual.damageTaken === exp.damageTaken);
+    const goalOk = data.targetRank
+      ? actual.fsm === 'VICTORY' &&
+        actual.bossesDefeated === 3 &&
+        actual.deaths === 0 &&
+        actual.rank === data.targetRank
+      : actual.enemiesKilled === actual.enemiesSpawned &&
+        actual.ringsCollected === actual.ringsSpawned &&
+        actual.deaths === 0;
+    results.push({
+      file: f,
+      ok: audit.ok && parityOk && goalOk,
+      auditOk: audit.ok,
+      parityOk,
+      goalOk,
+      targetRank: data.targetRank || null,
+      actual,
+    });
   }
   return { ok: results.every((r) => r.ok), results };
 }
@@ -51,8 +67,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const report = checkAllReplays();
   for (const r of report.results) {
     const a = r.actual;
+    const rankTag = r.targetRank ? ` rank=${a.rank}/${r.targetRank}` : ` rank=${a.rank}`;
     console.log(
-      `${r.ok ? 'PASS' : 'FAIL'} ${r.file}: score=${a.score} kills=${a.enemiesKilled}/${a.enemiesSpawned} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} bombs=${a.bombsUsed} deaths=${a.deaths}`
+      `${r.ok ? 'PASS' : 'FAIL'} ${r.file}:${rankTag} kills=${a.enemiesKilled}/${a.enemiesSpawned}(${a.killPct}%) acc=${a.accuracyPct}% dmg=${a.damageTaken} bombs=${a.bombsUsed} score=${a.score} rings=${a.ringsCollected}/${a.ringsSpawned} barb=${a.barbettesDestroyed} gens=${a.gensDestroyed} boss=${a.bossesDefeated} deaths=${a.deaths}`
     );
   }
   if (!report.ok) process.exit(1);

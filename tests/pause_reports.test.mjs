@@ -52,28 +52,74 @@ test('statusStrings D5 helpers: pause chip, death tips, rank classification, and
   assert.ok(resolveDeathTip(null, 3, 1).includes('G-Rings'));
   assert.ok(resolveDeathTip(null, 1, 2).includes('deflect'));
 
-  // Rank thresholds S / A / B / C
-  assert.equal(classifyMissionRank({ accuracyPct: 80, damageTaken: 20, bombsLost: 0 }).letter, 'S');
-  assert.equal(classifyMissionRank({ accuracyPct: 68, damageTaken: 120, bombsLost: 1 }).letter, 'A');
-  assert.equal(classifyMissionRank({ accuracyPct: 45, damageTaken: 260, bombsLost: 2 }).letter, 'B');
-  assert.equal(classifyMissionRank({ accuracyPct: 20, damageTaken: 420, bombsLost: 3 }).letter, 'C');
+  // Rank thresholds S+ / S / A / B / C (1-sector & 3-sector scaling)
+  assert.equal(
+    classifyMissionRank({ killPct: 100, accuracyPct: 55, damageTaken: 50, bombsLost: 0, sectorsCleared: 1 })
+      .letter,
+    'S+'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 100, accuracyPct: 55, damageTaken: 140, bombsLost: 0, sectorsCleared: 3 })
+      .letter,
+    'S+'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 99, accuracyPct: 80, damageTaken: 20, bombsLost: 0, sectorsCleared: 1 }).letter,
+    'S'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 85, accuracyPct: 55, damageTaken: 140, bombsLost: 0, sectorsCleared: 3 })
+      .letter,
+    'S'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 75, accuracyPct: 45, damageTaken: 95, bombsLost: 1, sectorsCleared: 1 }).letter,
+    'A'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 70, accuracyPct: 40, damageTaken: 260, bombsLost: 1, sectorsCleared: 3 })
+      .letter,
+    'A'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 55, accuracyPct: 30, damageTaken: 155, bombsLost: 2, sectorsCleared: 1 })
+      .letter,
+    'B'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 20, accuracyPct: 90, damageTaken: 0, bombsLost: 0, sectorsCleared: 3 }).letter,
+    'C'
+  );
+  assert.equal(
+    classifyMissionRank({ killPct: 100, accuracyPct: 20, damageTaken: 450, bombsLost: 3, sectorsCleared: 3 })
+      .letter,
+    'C'
+  );
 
   // Victory report breakdown sums strictly to total score
   const winRep = computeMissionReport({
     victory: true,
     level: 1,
     score: 18250,
-    runStats: { enemiesKilled: 40, barbettesDestroyed: 3, gensDestroyed: 2, bossesDefeated: 1, bombsUsed: 1 },
+    runStats: {
+      enemiesSpawned: 50,
+      enemiesKilled: 40,
+      barbettesDestroyed: 3,
+      gensDestroyed: 2,
+      bossesDefeated: 1,
+      bombsUsed: 1,
+    },
     runTimeSec: 252,
     bestCombo: 6,
     shotsFired: 100,
     shotsHit: 68,
-    damageTaken: 124,
+    damageTaken: 94,
     bombsLeft: 2,
   });
   assert.equal(winRep.eyebrow, 'MISSION COMPLETE');
   assert.equal(winRep.title, 'IRON BASTION SUNK');
   assert.equal(winRep.rank.letter, 'A');
+  assert.ok(winRep.rank.ratingLine.includes('KILLS 80%'));
   assert.equal(winRep.stats.timeStr, '04:12');
   assert.equal(winRep.stats.kills, '46');
   assert.equal(winRep.stats.accuracyStr, '68%');
@@ -85,6 +131,49 @@ test('statusStrings D5 helpers: pause chip, death tips, rank classification, and
     parseNum(winRep.breakdown.noHitText) +
     parseNum(winRep.breakdown.bossText);
   assert.equal(sum, 18250);
+
+  // Strict 100% killPct check -> S+ only at exact 100% (131/131), 130/131 -> S
+  const legRep = computeMissionReport({
+    victory: true,
+    level: 3,
+    score: 65000,
+    runStats: {
+      enemiesSpawned: 131,
+      enemiesKilled: 131,
+      bossesDefeated: 3,
+      bombsUsed: 0,
+      shotsFired: 200,
+      shotsHit: 130,
+      damageTaken: 120,
+    },
+    bombsLeft: 3,
+  });
+  assert.equal(legRep.rank.letter, 'S+');
+  assert.equal(legRep.rank.title, 'RANK — STAR LEGEND');
+  assert.equal(legRep.stats.scoreStr, '065000');
+  const legSum =
+    parseNum(legRep.breakdown.baseText) +
+    parseNum(legRep.breakdown.comboText) +
+    parseNum(legRep.breakdown.noHitText) +
+    parseNum(legRep.breakdown.bossText);
+  assert.equal(legSum, 65000);
+  const almostLegRep = computeMissionReport({
+    victory: true,
+    level: 3,
+    score: 64000,
+    runStats: {
+      enemiesSpawned: 131,
+      enemiesKilled: 130,
+      bossesDefeated: 3,
+      bombsUsed: 0,
+      shotsFired: 200,
+      shotsHit: 130,
+      damageTaken: 120,
+    },
+    bombsLeft: 3,
+  });
+  assert.equal(almostLegRep.rank.letter, 'S');
+  assert.ok(almostLegRep.rank.ratingLine.includes('KILLS 99%'));
 
   // Defeat report provides contextual death tip and retry label
   const failRep = computeMissionReport({
@@ -555,9 +644,9 @@ test('outboxConsumer populates Screen 07 Victory & Screen 08 Defeat DOM with rea
   ob.emit(SIM_EVENT.MISSION_UI_START);
   consumer.flush(ob);
 
-  // Fire 4 shots (tier 2 -> 2 bolts each = 8), land 6 hits -> 75% accuracy
+  // Fire 8 volleys, land 6 hits -> 75% accuracy
   state.simTime = 142;
-  for (let i = 0; i < 4; i++) ob.emit(SIM_EVENT.AUDIO_LASER, 2, 0);
+  for (let i = 0; i < 8; i++) ob.emit(SIM_EVENT.AUDIO_LASER, 2, 0);
   for (let i = 0; i < 6; i++) ob.emit(SIM_EVENT.AUDIO_HIT, 1, 0, 10);
   ob.emit(SIM_EVENT.MISSION_UI_END, 1, 0, 9500, 1);
   consumer.flush(ob);

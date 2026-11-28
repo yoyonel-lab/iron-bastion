@@ -356,6 +356,8 @@ export function createCombatSystem({
     if (state.runStats) state.runStats.ringsSpawned++;
   }
 
+  let volleySeq = 0;
+
   function spawnPlayerLaser() {
     _euler.set(kin.aimPitch, kin.aimYaw, 0, 'YXZ');
     _vDir.copy(_negZ).applyEuler(_euler).normalize();
@@ -363,6 +365,8 @@ export function createCombatSystem({
     const offsets = resolveActiveLaserOffsets(state.weaponTier, state.shipDamage?.perf);
     const variant = state.weaponTier >= 3 ? boltVariants.hyper : boltVariants.single;
     const dmg = state.weaponTier >= 3 ? 16 : 12;
+    volleySeq = (volleySeq + 1) | 0;
+    if (volleySeq <= 0) volleySeq = 1;
 
     for (let i = 0; i < offsets.length; i++) {
       const p = projectilePool.acquire();
@@ -377,6 +381,7 @@ export function createCombatSystem({
       p.fromPlayer = true;
       p.isRicochet = false;
       p.homing = false;
+      p.volleyId = volleySeq;
       p.target = null;
       p.targetGenId = 0;
       p.damage = dmg;
@@ -384,6 +389,7 @@ export function createCombatSystem({
       p.inScreen = true;
       p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN;
     }
+    if (state.runStats) state.runStats.shotsFired++;
     outbox.emit(SIM_EVENT.AUDIO_LASER, state.weaponTier, clamp(kin.shipPos.x / 18, -1, 1));
   }
 
@@ -402,6 +408,7 @@ export function createCombatSystem({
     p.fromPlayer = true;
     p.isRicochet = false;
     p.homing = true;
+    p.volleyId = 0;
     p.target = targetObj;
     p.targetGenId = targetObj ? targetObj.genId || 0 : 0;
     p.damage = 48;
@@ -409,6 +416,7 @@ export function createCombatSystem({
     p.inScreen = true;
     p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN;
     outbox.emit(SIM_EVENT.AUDIO_HOMING);
+    if (state.runStats) state.runStats.shotsFired++;
   }
 
   function releaseHomingLock() {
@@ -1217,8 +1225,9 @@ export function createCombatSystem({
     else state.invulnTimer = 0.65;
 
     state.shield = Math.max(0, state.shield - amount);
-    if (state.runStats && state.shield < state.runStats.minShield) {
-      state.runStats.minShield = state.shield;
+    if (state.runStats) {
+      state.runStats.damageTaken += amount;
+      if (state.shield < state.runStats.minShield) state.runStats.minShield = state.shield;
     }
     damageShipPart(partId, amount, kind, obsClass, pos);
     applyImpactFeedback(kind, impactScale, pos);
