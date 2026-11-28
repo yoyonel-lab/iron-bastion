@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 777,
+        "line": 789,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 778,
+        "line": 790,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20

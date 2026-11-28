@@ -371,6 +371,7 @@ export function createHudController({
         : meta.objectiveP1;
     setText(elPhaseTag, 'phaseTag', approaching ? `${meta.p1Tag} // ALERT` : plateauTag);
     setText(elSectorObj, 'sectObj', objTxt);
+    setText(elBossLabel, 'bossLbl', approaching ? `INCOMING ${meta.bossName}` : `APPROACHING ${meta.bossName}`);
     const progressPct = Math.round((state.phaseTimer / state.phase1Duration) * 100) / 100;
     setBarScale(elBossBar, 'bossW', approaching ? 1 : progressPct);
     setClass(elBossPanel, 'bossHide', 'is-hidden', !approaching);
@@ -378,7 +379,6 @@ export function createHudController({
     if (approaching) {
       setText(elBossEyebrow, 'bossEye', meta.bossEyebrow);
       setText(elBossClock, 'bossClk', clockStr);
-      setText(elBossLabel, 'bossLbl', `INCOMING ${meta.bossName}`);
       setText(elBossPct, 'bossPct', 'ALERT');
       updateBossPhaseChips(meta, 1);
     }
