@@ -747,6 +747,8 @@ async function boot() {
     isGamepadActive: gamepad.isActive,
   });
   uiPanelRef.syncStartScreen = () => startScreenRef.syncAll();
+  uiPanelRef.handleStartNavKey = (e) => startScreenRef.handleStartNavKey(e);
+  uiPanelRef.getSelectedMissionOpts = () => startScreenRef.getSelectedLaunchOpts();
   const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
   mobileShell.suppressGestures();
   mobileShell.bindTriggers([

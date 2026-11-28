@@ -268,6 +268,28 @@ summary:focus-visible,
 [tabindex]:focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;
+  box-shadow: 0 0 12px rgba(56, 214, 255, 0.35);
+}
+
+.seg button:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 2px var(--cyan2),
+    inset 0 0 14px rgba(56, 214, 255, 0.32);
+  color: var(--ink);
+  background: rgba(56, 214, 255, 0.14);
+}
+
+.seg button.on:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px #ffffff,
+    inset 0 0 10px rgba(255, 255, 255, 0.35);
+}
+
+.d1-slider:has(input:focus-visible) {
+  outline: 2px solid var(--cyan);
+  outline-offset: 4px;
+  border-radius: 2px;
 }
 
 /* Segmented selector & toggle (Screen 09 / D5 settings controls) */

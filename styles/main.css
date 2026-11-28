@@ -1371,8 +1371,19 @@ body.touch-mode #start-screen.bf-screen {
 }
 
 .brief-card {
-  padding: 22px 26px;
+  padding: 20px 24px;
   --cut: 14px;
+}
+
+.brief-card-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 238px;
+  gap: 20px;
+  align-items: center;
+}
+
+.brief-copy {
+  min-width: 0;
 }
 
 .brief-card .eyebrow {
@@ -1380,6 +1391,10 @@ body.touch-mode #start-screen.bf-screen {
   letter-spacing: 0.28em;
   color: var(--cyan);
   text-transform: uppercase;
+}
+
+.brief-card .eyebrow.is-boss {
+  color: var(--hostile);
 }
 
 .brief-card h2 {
@@ -1392,14 +1407,89 @@ body.touch-mode #start-screen.bf-screen {
 
 .brief-card .subtitle {
   margin: 0;
-  font: 400 15px/1.6 var(--fb);
+  font: 400 14.5px/1.58 var(--fb);
   color: var(--mut);
-  max-width: 640px;
+  max-width: 560px;
+  min-height: 68px;
 }
 
 .brief-card .subtitle b {
   color: var(--ink);
   font-weight: 600;
+}
+
+.brief-preview {
+  margin: 0;
+  position: relative;
+  aspect-ratio: 16 / 10;
+  width: 100%;
+  overflow: hidden;
+  background: rgba(4, 10, 20, 0.72);
+  border: 1px solid rgba(56, 214, 255, 0.36);
+  box-shadow:
+    inset 0 0 0 1px rgba(56, 214, 255, 0.12),
+    0 10px 26px rgba(2, 6, 14, 0.42);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  transition: border-color 0.2s ease-out;
+}
+
+.brief-preview.is-boss {
+  border-color: rgba(255, 122, 61, 0.56);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 122, 61, 0.16),
+    0 10px 26px rgba(20, 6, 4, 0.45);
+}
+
+.brief-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: contrast(1.04) saturate(1.06);
+}
+
+.brief-preview-scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(4, 10, 20, 0.58) 0%,
+      transparent 30%,
+      transparent 64%,
+      rgba(4, 10, 20, 0.82) 100%
+    ),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px);
+}
+
+.brief-preview-meta {
+  position: absolute;
+  inset: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+#brief-preview-code {
+  align-self: flex-start;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  color: var(--cyan2);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.brief-preview.is-boss #brief-preview-code {
+  color: var(--hostile);
+}
+
+#brief-preview-threat {
+  align-self: flex-end;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--ink);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
 .cta-row {
@@ -1445,11 +1535,13 @@ body.touch-mode #start-screen.bf-screen {
     box-shadow 0.15s ease-out;
 }
 
-.mission-card:hover {
+.mission-card:hover,
+.mission-card:focus-visible,
+.mission-card.is-brief-active {
   transform: translateY(-1px);
   box-shadow:
     inset 0 0 0 1px var(--cyan),
-    inset 0 0 24px rgba(56, 214, 255, 0.12);
+    inset 0 0 24px rgba(56, 214, 255, 0.14);
 }
 
 .mission-card .tag {
@@ -1467,7 +1559,9 @@ body.touch-mode #start-screen.bf-screen {
   text-transform: uppercase;
 }
 
-.mission-card:hover h4 {
+.mission-card:hover h4,
+.mission-card:focus-visible h4,
+.mission-card.is-brief-active h4 {
   color: var(--cyan2);
 }
 
@@ -1537,10 +1631,13 @@ body.touch-mode #start-screen.bf-screen {
   margin-left: 4px;
 }
 
-.bf-boss-chip:hover {
+.bf-boss-chip:hover,
+.bf-boss-chip:focus-visible,
+.bf-boss-chip.is-brief-active {
   transform: translateY(-1px);
   border-color: var(--hostile);
   background: rgba(34, 18, 12, 0.92);
+  color: var(--ink);
 }
 
 .ctl-panel {
@@ -1651,12 +1748,21 @@ body.touch-mode .ctl-panel .ctl-list.keyboard-only {
   .brief-card {
     padding: 16px;
   }
+  .brief-card-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .brief-preview {
+    order: -1;
+    max-height: 150px;
+  }
   .brief-card h2 {
     font-size: 22px;
   }
   .brief-card .subtitle {
     font-size: 13.5px;
     line-height: 1.5;
+    min-height: 0;
   }
   .brief-card .btn {
     width: 100%;
@@ -1721,6 +1827,10 @@ body.touch-mode .ctl-panel .ctl-list.keyboard-only {
   .brief-card {
     padding: 12px 16px;
   }
+  .brief-card-grid {
+    grid-template-columns: minmax(0, 1fr) 168px;
+    gap: 12px;
+  }
   .brief-card h2 {
     font-size: 20px;
     margin: 4px 0 6px;
@@ -1728,6 +1838,7 @@ body.touch-mode .ctl-panel .ctl-list.keyboard-only {
   .brief-card .subtitle {
     font-size: 12.5px;
     line-height: 1.4;
+    min-height: 0;
   }
   .cta-row {
     margin-top: 10px;

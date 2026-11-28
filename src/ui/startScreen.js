@@ -1,3 +1,5 @@
+import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
+
 const STORAGE_KEY = 'iron_bastion_progress_v1';
 
 const SECTOR_TITLES = {
@@ -6,6 +8,122 @@ const SECTOR_TITLES = {
   3: 'GUIANA AMAZON',
 };
 
+/**
+ * Authoritative catalog of Mission Briefing targets (3 sectors + 3 direct boss assaults)
+ * driving the live preview vignette, description, and primary CTA launch options.
+ */
+export const BRIEFING_CATALOG = Object.freeze({
+  'btn-start-level1': Object.freeze({
+    id: 'btn-start-level1',
+    key: '1',
+    eyebrow: 'MISSION BRIEFING — SECTOR 01',
+    title: 'CORRIDOR RUN',
+    descSegments: Object.freeze([
+      ['text', 'Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept '],
+      ['b', 'Venomian X-Foil squadrons'],
+      ['text', ' — and shatter the dreadnought carrier '],
+      ['b', 'Iron Bastion'],
+      ['text', '.'],
+    ]),
+    previewSrc: 'assets/previews/sector-01-corridor.webp',
+    previewAlt: 'Sector 01 Offshore Corridor preview',
+    previewCode: 'SEC-01 // OCEAN',
+    previewThreat: 'BOSS: IRON BASTION',
+    launchOpts: false,
+    isBoss: false,
+  }),
+  'btn-start-level2': Object.freeze({
+    id: 'btn-start-level2',
+    key: '2',
+    eyebrow: 'MISSION BRIEFING — SECTOR 02',
+    title: 'RED CANYON',
+    descSegments: Object.freeze([
+      ['text', 'Bank through sun-baked crimson gorges, weave past bridge pylons and '],
+      ['b', 'flak gunships'],
+      ['text', ' — then bring down the aerial dreadnought '],
+      ['b', 'Goliath'],
+      ['text', '.'],
+    ]),
+    previewSrc: 'assets/previews/sector-02-canyon.webp',
+    previewAlt: 'Sector 02 Red Canyon preview',
+    previewCode: 'SEC-02 // CANYON',
+    previewThreat: 'BOSS: GOLIATH',
+    launchOpts: Object.freeze({ startLevel: 2 }),
+    isBoss: false,
+  }),
+  'btn-start-level3': Object.freeze({
+    id: 'btn-start-level3',
+    key: '3',
+    eyebrow: 'MISSION BRIEFING — SECTOR 03',
+    title: 'GUIANA AMAZON',
+    descSegments: Object.freeze([
+      ['text', 'Dive beneath the emerald rainforest canopy, dodge '],
+      ['b', 'piranha swarms and river ambushes'],
+      ['text', ' — and sever the spine coils of the '],
+      ['b', 'Mecha-Boa'],
+      ['text', '.'],
+    ]),
+    previewSrc: 'assets/previews/sector-03-amazon.webp',
+    previewAlt: 'Sector 03 Guiana Amazon preview',
+    previewCode: 'SEC-03 // AMAZON',
+    previewThreat: 'BOSS: MECHA-BOA',
+    launchOpts: Object.freeze({ startLevel: 3 }),
+    isBoss: false,
+  }),
+  'btn-start-boss2': Object.freeze({
+    id: 'btn-start-boss2',
+    key: '4',
+    eyebrow: 'BOSS ASSAULT — DIRECT DROP',
+    title: 'GOLIATH',
+    descSegments: Object.freeze([
+      ['text', 'Direct orbital drop into Red Canyon airspace. Neutralize all '],
+      ['b', '4 plasma thruster pods'],
+      ['text', ' to crack open Goliath’s armored central core.'],
+    ]),
+    previewSrc: 'assets/previews/boss-02-goliath.webp',
+    previewAlt: 'Goliath aerial dreadnought boss preview',
+    previewCode: 'BOSS // CANYON',
+    previewThreat: 'AERIAL DREADNOUGHT',
+    launchOpts: Object.freeze({ startLevel: 2, jumpToBoss: true }),
+    isBoss: true,
+  }),
+  'btn-start-boss3': Object.freeze({
+    id: 'btn-start-boss3',
+    key: '5',
+    eyebrow: 'BOSS ASSAULT — DIRECT DROP',
+    title: 'MECHA-BOA',
+    descSegments: Object.freeze([
+      ['text', 'Direct strike over the Guiana lagoon. Shatter all '],
+      ['b', '4 spine reactor coils'],
+      ['text', ' as the serpentine Leviathan lunges from the depths.'],
+    ]),
+    previewSrc: 'assets/previews/boss-03-boa.webp',
+    previewAlt: 'Mecha-Boa serpentine boss preview',
+    previewCode: 'BOSS // AMAZON',
+    previewThreat: 'SERPENT LEVIATHAN',
+    launchOpts: Object.freeze({ startLevel: 3, jumpToBoss: true }),
+    isBoss: true,
+  }),
+  'btn-start-boss': Object.freeze({
+    id: 'btn-start-boss',
+    key: '6',
+    eyebrow: 'BOSS ASSAULT — DIRECT DROP',
+    title: 'IRON BASTION',
+    descSegments: Object.freeze([
+      ['text', 'Direct assault on the offshore flagship. Destroy all '],
+      ['b', '4 shield generator domes'],
+      ['text', ' before firing inside the exposed Bridge Core.'],
+    ]),
+    previewSrc: 'assets/previews/boss-01-bastion.webp',
+    previewAlt: 'Iron Bastion carrier boss preview',
+    previewCode: 'BOSS // OCEAN',
+    previewThreat: 'CARRIER FLAGSHIP',
+    launchOpts: true,
+    isBoss: true,
+  }),
+});
+
+const BRIEFING_IDS = Object.freeze(Object.keys(BRIEFING_CATALOG));
 const EMPTY_PROGRESS = Object.freeze({ lastRun: null, clearedSectors: [] });
 
 function sanitizeProgress(raw) {
@@ -83,6 +201,23 @@ function setKbdGroup(doc, containerId, labels) {
   }
 }
 
+function renderRichSegments(doc, container, segments) {
+  if (!container) return;
+  if (typeof doc?.createElement === 'function' && typeof container.replaceChildren === 'function') {
+    const nodes = segments.map(([kind, text]) => {
+      if (kind === 'b') {
+        const b = doc.createElement('b');
+        b.textContent = text;
+        return b;
+      }
+      return typeof doc.createTextNode === 'function' ? doc.createTextNode(text) : text;
+    });
+    container.replaceChildren(...nodes);
+    return;
+  }
+  container.textContent = segments.map(([, text]) => text).join('');
+}
+
 /** Applies AZERTY or QWERTY keycap labels to the Screen 01 Controls panel. */
 export function applyStartKeycaps(doc, isAzerty) {
   setKbdGroup(doc, 'bf-steer-keys', isAzerty ? ['ZQSD', 'ARROWS'] : ['WASD', 'ZQSD', 'ARROWS']);
@@ -103,7 +238,8 @@ function detectAzertyAndSync(doc, nav) {
 
 /**
  * Manages the Screen 01 Briefing start screen: audio/input status chips,
- * settings trigger, AZERTY keycaps, and persistent last-run / sector progression.
+ * settings trigger, AZERTY keycaps, live sector/boss preview & descriptions,
+ * full keyboard grid navigation, and persistent last-run / sector progression.
  */
 export function createStartScreenController({
   doc = globalThis.document,
@@ -118,6 +254,62 @@ export function createStartScreenController({
 } = {}) {
   let progress = loadStartProgress(storage);
   let padConnected = Boolean(isGamepadActive());
+  let selectedBriefId = 'btn-start-level1';
+
+  function syncBriefingPreviewImage(entry) {
+    const imgEl = doc?.getElementById('brief-preview-img');
+    if (!imgEl || imgEl.getAttribute?.('src') === entry.previewSrc) return;
+    if (typeof imgEl.setAttribute === 'function') {
+      imgEl.setAttribute('src', entry.previewSrc);
+      imgEl.setAttribute('alt', entry.previewAlt);
+      return;
+    }
+    imgEl.src = entry.previewSrc;
+    imgEl.alt = entry.previewAlt;
+  }
+
+  function syncBriefingActiveCards(targetId) {
+    for (let i = 0; i < BRIEFING_IDS.length; i++) {
+      const id = BRIEFING_IDS[i];
+      const el = doc?.getElementById(id);
+      if (!el) continue;
+      const on = id === targetId;
+      el.classList?.toggle('is-brief-active', on);
+      el.setAttribute?.('aria-current', on ? 'true' : 'false');
+    }
+  }
+
+  function selectBriefingTarget(targetId) {
+    const entry = BRIEFING_CATALOG[targetId];
+    if (!entry) return selectedBriefId;
+    selectedBriefId = targetId;
+
+    const eyebrowEl = doc?.getElementById('brief-eyebrow');
+    const titleEl = doc?.getElementById('brief-title');
+    const descEl = doc?.getElementById('brief-desc');
+    const frameEl = doc?.getElementById('brief-preview-frame');
+    const codeEl = doc?.getElementById('brief-preview-code');
+    const threatEl = doc?.getElementById('brief-preview-threat');
+    const keyEl = doc?.getElementById('btn-play-key');
+
+    if (eyebrowEl) {
+      eyebrowEl.textContent = entry.eyebrow;
+      eyebrowEl.classList?.toggle('is-boss', entry.isBoss);
+    }
+    if (titleEl) titleEl.textContent = entry.title;
+    renderRichSegments(doc, descEl, entry.descSegments);
+    syncBriefingPreviewImage(entry);
+    frameEl?.classList?.toggle('is-boss', entry.isBoss);
+    if (codeEl) codeEl.textContent = entry.previewCode;
+    if (threatEl) threatEl.textContent = entry.previewThreat;
+    if (keyEl) keyEl.textContent = entry.key;
+    syncBriefingActiveCards(targetId);
+    return selectedBriefId;
+  }
+
+  function getSelectedLaunchOpts() {
+    return BRIEFING_CATALOG[selectedBriefId]?.launchOpts ?? false;
+  }
 
   function renderProgress() {
     const noteEl = doc?.getElementById('last-run-note');
@@ -181,6 +373,7 @@ export function createStartScreenController({
     syncAudioChips();
     syncInputChip();
     renderProgress();
+    selectBriefingTarget(selectedBriefId);
   }
 
   function recordMissionEnd({ victory, level = 1, score = 0 } = {}) {
@@ -198,6 +391,24 @@ export function createStartScreenController({
     return progress;
   }
 
+  function handleStartNavKey(e) {
+    const target = navigateStartGrid(doc, e.code, { shiftKey: e.shiftKey, sound });
+    if (target) {
+      e.preventDefault();
+      if (target.id in BRIEFING_CATALOG) selectBriefingTarget(target.id);
+      return true;
+    }
+    if (e.code === 'Enter' || e.code === 'Space') {
+      const active = doc?.activeElement;
+      if (active && START_ALL_IDS.includes(active.id) && typeof active.click === 'function') {
+        e.preventDefault();
+        active.click();
+        return true;
+      }
+    }
+    return false;
+  }
+
   function bindEvents() {
     const bgmChip = doc?.getElementById('bf-bgm-chip');
     if (bgmChip) {
@@ -206,7 +417,6 @@ export function createStartScreenController({
         const hudPill = doc.getElementById('bgm-pill');
         if (hudPill && typeof on === 'boolean') hudPill.textContent = on ? 'BGM: ON' : 'BGM: OFF';
         syncAudioChips();
-        bgmChip.blur();
       });
     }
 
@@ -217,7 +427,6 @@ export function createStartScreenController({
         const hudPill = doc.getElementById('sfx-pill');
         if (hudPill && typeof on === 'boolean') hudPill.textContent = on ? 'SFX: ON' : 'SFX: OFF';
         syncAudioChips();
-        sfxChip.blur();
       });
     }
 
@@ -225,7 +434,6 @@ export function createStartScreenController({
     if (settingsChip) {
       settingsChip.addEventListener('click', () => {
         ui?.toggleSettings();
-        settingsChip.blur();
       });
     }
 
@@ -237,8 +445,15 @@ export function createStartScreenController({
         const hudPill = doc.getElementById('input-mode-pill');
         if (hudPill) hudPill.textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
         syncInputChip();
-        inputChip.blur();
       });
+    }
+
+    for (let i = 0; i < BRIEFING_IDS.length; i++) {
+      const id = BRIEFING_IDS[i];
+      const el = doc?.getElementById(id);
+      if (!el) continue;
+      el.addEventListener('mouseenter', () => selectBriefingTarget(id));
+      el.addEventListener('focus', () => selectBriefingTarget(id));
     }
 
     win?.addEventListener('gamepadconnected', () => {
@@ -251,15 +466,20 @@ export function createStartScreenController({
     });
   }
 
-  bindEvents();
   detectAzertyAndSync(doc, nav);
+  bindEvents();
   syncAll();
 
   return {
     syncAll,
     syncAudioChips,
     syncInputChip,
+    renderProgress,
     recordMissionEnd,
-    getProgress: () => progress,
+    selectBriefingTarget,
+    getSelectedLaunchOpts,
+    getSelectedBriefId: () => selectedBriefId,
+    handleStartNavKey,
+    getProgress: () => ({ lastRun: progress.lastRun, clearedSectors: [...progress.clearedSectors] }),
   };
 }

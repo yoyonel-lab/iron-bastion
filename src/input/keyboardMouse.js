@@ -62,12 +62,13 @@ const START_SHORTCUTS = {
   Numpad6: true,
 };
 
-function handleStartScreenKey(e, sim) {
+function handleStartScreenKey(e, sim, ui) {
   if (e.code in START_SHORTCUTS) {
     blurActiveControl();
     sim.startMission(START_SHORTCUTS[e.code]);
     return true;
   }
+  if (ui?.handleStartNavKey?.(e)) return true;
   const focusDir =
     e.code === 'ArrowRight' || e.code === 'ArrowDown'
       ? 1
@@ -90,7 +91,7 @@ function handleStartScreenKey(e, sim) {
     }
     e.preventDefault();
     blurActiveControl();
-    sim.startMission(false);
+    sim.startMission(ui?.getSelectedMissionOpts?.() ?? false);
     return true;
   }
   return false;
@@ -141,9 +142,9 @@ function handleEndScreenKey(e, cur, sim) {
   return false;
 }
 
-function handleMenuKey(e, state, sim) {
+function handleMenuKey(e, state, sim, ui) {
   const cur = state.fsm.current;
-  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim);
+  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim, ui);
   if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return true;
   if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
     if (state.endScreenGuardTimer > 0) return true;
@@ -290,7 +291,8 @@ function bindButtonControls(state, sound, sim, ui) {
     if (!el) continue;
     el.addEventListener('click', () => {
       blurActiveControl();
-      sim.startMission(opts);
+      const launchOpts = id === 'btn-play' ? (ui?.getSelectedMissionOpts?.() ?? opts) : opts;
+      sim.startMission(launchOpts);
     });
   }
   const st4dBtn = document.getElementById('btn-st4d-debug');
@@ -410,7 +412,7 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     if (handleGlobalShortcut(e, state, sound, photo, ui)) return;
     if (ui.isSettingsOpen?.()) return;
     if (ui.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
-    if (handleMenuKey(e, state, sim)) return;
+    if (handleMenuKey(e, state, sim, ui)) return;
     if (handlePhotoKey(e, state, photo, sound)) return;
     handleCombatKey(e, ctx, !e.repeat && !wasDown);
   });

@@ -1,6 +1,7 @@
 import { blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { formatPauseStatusChip } from './statusStrings.js';
+import { navigateDialogKey } from './menuNav.js';
 
 export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'system']);
 
@@ -17,17 +18,6 @@ function rampBgmDuck(sound, targetGain, timeConstant) {
   gainParam.cancelScheduledValues(now);
   gainParam.setTargetAtTime(targetGain, now, timeConstant);
   return true;
-}
-
-function getDialogFocusable(container, doc) {
-  if (!container?.querySelectorAll) return [];
-  const nodes = [...container.querySelectorAll('button, input, select, summary, [tabindex]:not([tabindex="-1"])')];
-  const unlocked = doc.body.classList.contains('debug-unlocked');
-  return nodes.filter((el) => {
-    if (el.disabled || el.classList.contains('is-hidden') || el.classList.contains('sr-control')) return false;
-    if (el.closest?.('.is-hidden')) return false;
-    return unlocked || !el.closest?.('.debug-only');
-  });
 }
 
 /**
@@ -207,33 +197,6 @@ export function createPauseMenuController({
     onAbortMission();
   }
 
-  function handleFocusTrapKey(e) {
-    if (e.code !== 'Tab') return false;
-    const list = getDialogFocusable(elCard, doc);
-    if (list.length === 0) return false;
-    const first = list[0];
-    const last = list[list.length - 1];
-    if (e.shiftKey && doc.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-      return true;
-    }
-    if (!e.shiftKey && doc.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-      return true;
-    }
-    return false;
-  }
-
-  function handleTabArrowKey(e) {
-    if (!doc.activeElement?.classList?.contains('pause-tab')) return false;
-    if (e.code !== 'ArrowRight' && e.code !== 'ArrowLeft') return false;
-    e.preventDefault();
-    cycleTab(e.code === 'ArrowRight' ? 1 : -1);
-    return true;
-  }
-
   function handleDialogKeydown(e) {
     if (e.code === 'KeyD' && (e.ctrlKey || e.metaKey) && e.shiftKey) {
       e.preventDefault();
@@ -251,7 +214,13 @@ export function createPauseMenuController({
       confirmAbort();
       return true;
     }
-    return handleFocusTrapKey(e) || handleTabArrowKey(e);
+    return navigateDialogKey(e, {
+      container: elCard,
+      doc,
+      cycleTab,
+      isAbortConfirming: mode === 'pause' && abortConfirm,
+      sound,
+    });
   }
 
   function bindEvents() {

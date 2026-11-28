@@ -608,20 +608,40 @@
         <div class="bf-main">
           <div class="bf-left">
             <section class="brief-card cut" aria-label="Active Mission Briefing">
-              <div class="eyebrow">MISSION BRIEFING &mdash; SECTOR 01</div>
-              <h2>CORRIDOR RUN</h2>
-              <p class="subtitle">
-                Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept
-                <b>Venomian X-Foil squadrons</b> &mdash; and shatter the dreadnought carrier <b>Iron Bastion</b>.
-              </p>
-              <div class="cta-row">
-                <button id="btn-play" type="button" class="btn">
-                  LAUNCH MISSION <kbd>1</kbd><kbd>ENTER</kbd>
-                </button>
-                <span id="last-run-note" class="lbl small bf-last-run"
-                  >READY FOR SORTIE &middot; SECTOR 01 CORRIDOR</span
-                >
-                <span class="chip cy bf-portrait-hint">&#10227; LANDSCAPE RECOMMENDED FOR FLIGHT</span>
+              <div class="brief-card-grid">
+                <div class="brief-copy">
+                  <div id="brief-eyebrow" class="eyebrow">MISSION BRIEFING &mdash; SECTOR 01</div>
+                  <h2 id="brief-title">CORRIDOR RUN</h2>
+                  <p id="brief-desc" class="subtitle">
+                    Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept
+                    <b>Venomian X-Foil squadrons</b> &mdash; and shatter the dreadnought carrier
+                    <b>Iron Bastion</b>.
+                  </p>
+                  <div class="cta-row">
+                    <button id="btn-play" type="button" class="btn">
+                      LAUNCH MISSION <kbd id="btn-play-key">1</kbd><kbd>ENTER</kbd>
+                    </button>
+                    <span id="last-run-note" class="lbl small bf-last-run"
+                      >READY FOR SORTIE &middot; SECTOR 01 CORRIDOR</span
+                    >
+                    <span class="chip cy bf-portrait-hint">&#10227; LANDSCAPE RECOMMENDED FOR FLIGHT</span>
+                  </div>
+                </div>
+                <figure id="brief-preview-frame" class="brief-preview" aria-label="Mission Sector Preview">
+                  <img
+                    id="brief-preview-img"
+                    src="assets/previews/sector-01-corridor.webp"
+                    alt="Sector 01 Offshore Corridor preview"
+                    width="640"
+                    height="400"
+                    decoding="async"
+                  />
+                  <span class="brief-preview-scan" aria-hidden="true"></span>
+                  <figcaption class="brief-preview-meta">
+                    <span id="brief-preview-code" class="mono">SEC-01 // OCEAN</span>
+                    <span id="brief-preview-threat" class="mono">BOSS: IRON BASTION</span>
+                  </figcaption>
+                </figure>
               </div>
             </section>
 
