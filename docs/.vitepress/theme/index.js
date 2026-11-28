@@ -7,6 +7,7 @@ import ThreeAudioStage from './components/ThreeAudioStage.vue';
 import ThreeArwingInspector from './components/ThreeArwingInspector.vue';
 import PerfBenchmarkDashboard from './components/PerfBenchmarkDashboard.vue';
 import ThreeSt4dViewer from './components/ThreeSt4dViewer.vue';
+import ThreeCameraCinematicsViewer from './components/ThreeCameraCinematicsViewer.vue';
 import St4dConstantsPanel from './components/St4dConstantsPanel.vue';
 import ReferenceSpecsTables from './components/ReferenceSpecsTables.vue';
 import AoMapsGallery from './components/AoMapsGallery.vue';
@@ -30,6 +31,7 @@ export default {
     app.component('ThreeArwingInspector', ThreeArwingInspector);
     app.component('PerfBenchmarkDashboard', PerfBenchmarkDashboard);
     app.component('ThreeSt4dViewer', ThreeSt4dViewer);
+    app.component('ThreeCameraCinematicsViewer', ThreeCameraCinematicsViewer);
     app.component('St4dConstantsPanel', St4dConstantsPanel);
     app.component('ReferenceSpecsTables', ReferenceSpecsTables);
     app.component('AoMapsGallery', AoMapsGallery);

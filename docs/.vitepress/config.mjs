@@ -40,6 +40,7 @@ export default withMermaid(
         { text: 'How-To', link: '/how-to/controles-et-entrees' },
         { text: 'Référence', link: '/reference/commandes-taskfile' },
         { text: 'Explications', link: '/explanation/boucle-et-rendu-webgl2' },
+        { text: 'ADR', link: '/adr/' },
         { text: 'Labo 3D', link: '/labo/inspecteur-arwing-et-modeles' },
         { text: 'Roadmap', link: '/roadmap/action-plan' },
         { text: navVersionLabel, link: '/how-to/ci-cd-et-github#versioning-releases' },
@@ -73,6 +74,7 @@ export default withMermaid(
           text: 'Explications (Architecture)',
           items: [
             { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
+            { text: 'Caméras, Cinématiques Boss & Arbitrage', link: '/explanation/cameras-et-cinematiques' },
             { text: 'Soleil HDR & Optique Atmosphérique (AAA)', link: '/explanation/soleil-hdr-et-optique-atmospherique' },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
@@ -94,12 +96,20 @@ export default withMermaid(
           ],
         },
         {
+          text: 'Décisions d’Architecture (ADR)',
+          items: [
+            { text: 'Registre des ADR', link: '/adr/' },
+            { text: 'ADR-0002 · Camera Director & Boss C²', link: '/adr/0002-camera-director-and-boss-cinematics' },
+          ],
+        },
+        {
           text: 'Labo 3D & Audio Interactif',
           items: [
             { text: 'Inspecteur 29 Modèles 3D', link: '/labo/inspecteur-arwing-et-modeles' },
             { text: 'Biomes, Ciel & Océan GGX', link: '/labo/biomes-et-shaders' },
             { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
             { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },
+            { text: 'Caméras & Cinématiques Boss 3D', link: '/labo/cinematiques-cameras-3d' },
           ],
         },
         {

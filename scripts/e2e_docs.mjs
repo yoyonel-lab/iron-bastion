@@ -7,6 +7,8 @@ const DOC_CHECKS = [
   { path: 'explanation/moteur-audio-procedural', mermaidCards: 1, interactive: true },
   { path: 'explanation/architecture-perf-mobile', mermaidCards: 3 },
   { path: 'explanation/boucle-et-rendu-webgl2', mermaidCards: 2 },
+  { path: 'explanation/cameras-et-cinematiques', mermaidCards: 2 },
+  { path: 'adr/0002-camera-director-and-boss-cinematics', textMatch: 'ADR-0002' },
   { path: 'explanation/ambient-occlusion-pbr', mermaidCards: 1, images: 10, canvases: 9, lightbox: true },
   { path: 'explanation/static-shadows', mermaidCards: 3, images: 24 },
   { path: 'explanation/gpu-cache-texture-et-methodologie-bench', mermaidCards: 1, images: 3 },
@@ -24,6 +26,7 @@ const DOC_CHECKS = [
   { path: 'labo/biomes-et-shaders', canvases: 1 },
   { path: 'labo/scene-acoustique-3d', canvases: 1 },
   { path: 'labo/cartographie-spatiotemporelle-3d', canvases: 1, st4dRuns: 3 },
+  { path: 'labo/cinematiques-cameras-3d', canvases: 1 },
   { path: 'reference/benchmarks-mobiles', textMatch: 'Benchmarks' },
   { path: 'reference/presets-et-telemetrie', minRefRows: 45 },
 ];
