@@ -24,7 +24,16 @@ function setup(domOpts = { coarse: true }, settingsOverride = {}) {
   createDomMock(domOpts);
   const { state, kin, keys } = createGameState();
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
-  const calls = { rolls: [], bombs: 0, homings: 0, photoToggles: 0, photoFocus: 0, clicks: 0, haptic: 0 };
+  const calls = {
+    rolls: [],
+    bombs: 0,
+    homings: 0,
+    photoToggles: 0,
+    photoFocus: 0,
+    pauseToggles: 0,
+    clicks: 0,
+    haptic: 0,
+  };
   const sound = {
     playBarrelRoll: () => calls.rolls.push(1),
     playUiClick: () => calls.clicks++,
@@ -37,6 +46,9 @@ function setup(domOpts = { coarse: true }, settingsOverride = {}) {
     togglePhotoMode: () => calls.photoToggles++,
     focusPhotoSubject: () => calls.photoFocus++,
   };
+  const ui = {
+    togglePause: () => calls.pauseToggles++,
+  };
   const haptics = {
     supported: true,
     roll: () => calls.haptic++,
@@ -46,7 +58,7 @@ function setup(domOpts = { coarse: true }, settingsOverride = {}) {
     lock() {},
   };
   const settings = { ...defaultSettings, ...settingsOverride };
-  const touch = createTouchControls({ state, kin, keys, sound, sim, photo, settings, haptics });
+  const touch = createTouchControls({ state, kin, keys, sound, sim, photo, ui, settings, haptics });
   const el = (id) => document.getElementById(id);
   return { state, kin, keys, calls, settings, touch, el };
 }
@@ -208,6 +220,10 @@ test('BOOST / BRAKE hold virtual keys; BOMB, ROLL and PHOTO buttons tap', () => 
   el('touch-btn-photo').dispatchEvent(ev('pointerdown', { pointerId: 26 }));
   assert.equal(calls.photoToggles, 1);
   el('touch-btn-photo').dispatchEvent(ev('pointerup', { pointerId: 26 }));
+
+  el('touch-btn-pause').dispatchEvent(ev('pointerdown', { pointerId: 27 }));
+  assert.equal(calls.pauseToggles, 1);
+  el('touch-btn-pause').dispatchEvent(ev('pointerup', { pointerId: 27 }));
 });
 
 test('Photo bar buttons cycle target, reset, hide UI and resume', () => {

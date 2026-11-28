@@ -88,6 +88,47 @@ const TRANSITION_CONTRAST_PROBES = [
   { id: 'trans-score-val', sel: '#sector-score-val', panel: '.sect-score' },
 ];
 
+const PAUSE_CONTRAST_PROBES = [
+  { id: 'pause-title', sel: '#pause-title', panel: '#settings-drawer' },
+  { id: 'pause-chip', sel: '#pause-mission-chip', panel: '#settings-drawer' },
+  { id: 'pause-esc-hint', sel: '#pause-esc-hint', panel: '#settings-drawer' },
+  { id: 'pause-tab-on', sel: '#tab-btn-graphics', panel: '#settings-drawer' },
+  { id: 'pause-tab-off', sel: '#tab-btn-controls', panel: '#settings-drawer' },
+  { id: 'pause-row-lbl', sel: '#pause-tab-graphics .p-k .lbl', panel: '#settings-drawer' },
+  { id: 'pause-row-desc', sel: '#pause-tab-graphics .p-k p', panel: '#settings-drawer' },
+  { id: 'pause-slider-pct', sel: '#val-res-scale', panel: '#settings-drawer' },
+  { id: 'pause-btn-resume', sel: '#btn-pause-resume', panel: '#btn-pause-resume' },
+  { id: 'pause-btn-restart', sel: '#btn-pause-restart', panel: '#btn-pause-restart' },
+  { id: 'pause-btn-abort', sel: '#btn-pause-abort', panel: '#btn-pause-abort' },
+  { id: 'pause-btn-fs', sel: '#btn-pause-fullscreen', panel: '#btn-pause-fullscreen' },
+];
+
+const VICTORY_CONTRAST_PROBES = [
+  { id: 'win-eyebrow', sel: '#end-eyebrow', panel: '#end-report-card' },
+  { id: 'win-title', sel: '#end-title', panel: '#end-report-card' },
+  { id: 'win-summary', sel: '#end-summary', panel: '#end-report-card' },
+  { id: 'win-rank-badge', sel: '#end-rank-badge', panel: '#end-rank-badge' },
+  { id: 'win-rank-title', sel: '#end-rank-title', panel: '#end-report-card' },
+  { id: 'win-rank-criteria', sel: '#end-rank-criteria', panel: '#end-report-card' },
+  { id: 'win-stat-val', sel: '#end-stat-score', panel: '#end-report-card' },
+  { id: 'win-bd-line', sel: '#end-bd-base-lbl', panel: '#end-report-card' },
+  { id: 'win-bd-total', sel: '#end-bd-total-val', panel: '#end-report-card' },
+  { id: 'win-btn-replay', sel: '#btn-replay', panel: '#btn-replay' },
+  { id: 'win-btn-select', sel: '#btn-mission-select', panel: '#btn-mission-select' },
+  { id: 'win-btn-next', sel: '#btn-next-sector', panel: '#btn-next-sector' },
+];
+
+const DEFEAT_CONTRAST_PROBES = [
+  { id: 'fail-eyebrow', sel: '#end-eyebrow', panel: '#end-report-card' },
+  { id: 'fail-title', sel: '#end-title', panel: '#end-report-card' },
+  { id: 'fail-summary', sel: '#end-summary', panel: '#end-report-card' },
+  { id: 'fail-tip-text', sel: '#end-tip-text', panel: '.tip-box' },
+  { id: 'fail-stat-val', sel: '#end-fail-score', panel: '#end-report-card' },
+  { id: 'fail-btn-retry', sel: '#btn-retry-sector', panel: '#btn-retry-sector' },
+  { id: 'fail-btn-newrun', sel: '#btn-replay', panel: '#btn-replay' },
+  { id: 'fail-btn-select', sel: '#btn-mission-select', panel: '#btn-mission-select' },
+];
+
 const TITLE_CONTRAST_PROBES = [
   { id: 'title-top-eyebrow', sel: '#start-screen .bf-eyebrow', panel: '#start-screen' },
   { id: 'title-top-h1', sel: '#start-screen .bf-logo h1', panel: '#start-screen' },
@@ -426,7 +467,7 @@ async function captureCriticalAndTransition(session, outDir, tag, frames) {
   // Verify full recovery cycle BEFORE Escape dismiss so urgent comms auto-dismiss + unlock is empirically proved
   const recovery = await probeCriticalRecovery(session, outDir, tag);
 
-  // Re-trigger critical briefly to verify keyboard Escape dismisses urgent comms and Gamepad switches C -> LT
+  // Re-trigger critical briefly to verify Gamepad switches C -> LT
   const inputCheck = await session.evalJS(`(() => {
     const g = window.__IRON_BASTION__;
     g.state.shield = 20;
@@ -439,11 +480,8 @@ async function captureCriticalAndTransition(session, outDir, tag, frames) {
   await waitFrames(session.call, 4);
   const padCheck = await session.evalJS(`(() => {
     const padCritHint = document.getElementById('hud-hints')?.textContent || '';
-    const commsBefore = document.getElementById('comms-box')?.classList.contains('active');
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }));
-    const commsAfterEsc = document.getElementById('comms-box')?.classList.contains('active');
     window.dispatchEvent(new Event('gamepaddisconnected'));
-    return { commsBefore, commsAfterEsc, padCritHint };
+    return { padCritHint };
   })()`);
   critState.inputCheck = { ...inputCheck, ...padCheck };
 
@@ -491,6 +529,205 @@ async function captureCriticalAndTransition(session, outDir, tag, frames) {
     transState,
     postTrans,
     perfCritical,
+  };
+}
+
+async function capturePauseAndReports(session, outDir, tag) {
+  // Screen 06: Pause via Escape in active corridor flight — verify dt=0 (simTime & phaseTimer frozen), role=dialog, tabs, abort confirm
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission(false);
+    g.skipTransition();
+    g.state.score = 500;
+    g.state.simTime = 134;
+    g.state.phaseTimer = 18.5;
+  })()`);
+  await waitFrames(session.call, 4);
+  await session.evalJS(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }))`);
+  await waitFrames(session.call, 6);
+  const pauseSnap1 = await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    const dlg = document.getElementById('pause-screen');
+    const card = document.getElementById('settings-drawer');
+    return {
+      active: dlg?.classList.contains('active'),
+      role: dlg?.getAttribute('role'),
+      ariaModal: dlg?.getAttribute('aria-modal'),
+      title: document.getElementById('pause-title')?.textContent,
+      chip: document.getElementById('pause-mission-chip')?.textContent,
+      userPaused: Boolean(g.state.userPaused),
+      simTime1: g.state.simTime,
+      phaseTimer1: g.state.phaseTimer,
+      debugUnlocked: document.body.classList.contains('debug-unlocked'),
+      cardOverflowX: card ? card.scrollWidth > card.clientWidth : false,
+      docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  })()`);
+  await waitFrames(session.call, 18);
+  const pauseFreeze = await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      simTime2: g.state.simTime,
+      phaseTimer2: g.state.phaseTimer,
+    };
+  })()`);
+  const pauseSamples = await sampleStyles(session.evalJS, PAUSE_CONTRAST_PROBES);
+  const pauseShot = await captureScreenshot(session.call, outDir, `${tag}_06_pause_1600x900.png`);
+
+  // Verify Escape resumes cleanly and simTime advances again
+  await session.evalJS(`window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }))`);
+  await waitFrames(session.call, 10);
+  const resumeSnap = await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    return {
+      pauseActiveAfterEsc: document.getElementById('pause-screen')?.classList.contains('active'),
+      userPausedAfterEsc: Boolean(g.state.userPaused),
+      simTimeAfterResume: g.state.simTime,
+    };
+  })()`);
+
+  // Screen 07: Victory Report (trigger real final boss victory via Sector 1 carrier -> emit victory report preview)
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission({ startLevel: 3, jumpToBoss: true });
+    g.skipTransition();
+    g.state.simTime = 252;
+    g.state.score = 13250;
+    g.state.bombs = 1;
+    g.state.runStats.enemiesKilled = 42;
+    g.state.runStats.barbettesDestroyed = 2;
+    g.state.runStats.gensDestroyed = 1;
+    g.state.runStats.bombsUsed = 1;
+    g.boaBoss.subPhase = 'B';
+    g.boaBoss.coreHp = 10;
+    g.triggerNovaBomb();
+    for (let i = 0; i < 180; i++) g.stepPhysics(1 / 60);
+  })()`);
+  await waitFrames(session.call, 12);
+  const victoryState = await session.evalJS(`(() => {
+    const dlg = document.getElementById('end-screen');
+    const card = document.getElementById('end-report-card');
+    return {
+      active: dlg?.classList.contains('active'),
+      victory: dlg?.classList.contains('victory'),
+      role: dlg?.getAttribute('role'),
+      ariaModal: dlg?.getAttribute('aria-modal'),
+      eyebrow: document.getElementById('end-eyebrow')?.textContent,
+      title: document.getElementById('end-title')?.textContent,
+      rank: document.getElementById('end-rank-badge')?.textContent,
+      score: document.getElementById('end-stat-score')?.textContent,
+      total: document.getElementById('end-bd-total-val')?.textContent,
+      cardOverflowX: card ? card.scrollWidth > card.clientWidth : false,
+      docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  })()`);
+  const victorySamples = await sampleStyles(session.evalJS, VICTORY_CONTRAST_PROBES);
+  const victoryShot = await captureScreenshot(session.call, outDir, `${tag}_07_victory_1600x900.png`);
+
+  // Screen 08: Defeat Report (provoke real death via Sector 1 lethal hit + dive/detonate)
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission(false);
+    g.skipTransition();
+    g.state.phaseInvulnTimer = 0;
+    g.state.invulnTimer = 0;
+    g.state.simTime = 151;
+    g.state.score = 4250;
+    g.state.runStats.enemiesKilled = 12;
+    g.state.shield = 5;
+    const bolt = g.arenas.projectilePool.acquire();
+    bolt.fromPlayer = false;
+    bolt.damage = 25;
+    bolt.life = 2;
+    bolt.vel.set(0, 0, 50);
+    bolt.prevPos.copy(g.kin.shipPos);
+    bolt.currPos.copy(g.kin.shipPos);
+    for (let i = 0; i < 165; i++) g.stepPhysics(1 / 60);
+  })()`);
+  await waitFrames(session.call, 12);
+  const defeatState = await session.evalJS(`(() => {
+    const dlg = document.getElementById('end-screen');
+    const card = document.getElementById('end-report-card');
+    return {
+      active: dlg?.classList.contains('active'),
+      defeat: dlg?.classList.contains('defeat'),
+      role: dlg?.getAttribute('role'),
+      ariaModal: dlg?.getAttribute('aria-modal'),
+      eyebrow: document.getElementById('end-eyebrow')?.textContent,
+      title: document.getElementById('end-title')?.textContent,
+      subtitle: document.getElementById('end-summary')?.textContent,
+      tip: document.getElementById('end-tip-text')?.textContent,
+      retryText: document.getElementById('btn-retry-sector')?.textContent?.trim(),
+      cardOverflowX: card ? card.scrollWidth > card.clientWidth : false,
+      docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  })()`);
+  const defeatSamples = await sampleStyles(session.evalJS, DEFEAT_CONTRAST_PROBES);
+  const defeatShot = await captureScreenshot(session.call, outDir, `${tag}_08_defeat_1600x900.png`);
+
+  // Verify 0 overflow at 1440x900 across Defeat, Pause, and Victory cards
+  await session.call('Emulation.setDeviceMetricsOverride', {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await waitFrames(session.call, 3);
+  const overflow1440Defeat = await session.evalJS(`(() => {
+    const c = document.getElementById('end-report-card');
+    return {
+      docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      cardOverflowX: c ? c.scrollWidth > c.clientWidth : false,
+    };
+  })()`);
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission(false);
+    g.skipTransition();
+    g.togglePause(true);
+  })()`);
+  await waitFrames(session.call, 3);
+  const overflow1440Pause = await session.evalJS(`(() => {
+    const c = document.getElementById('settings-drawer');
+    return {
+      docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      cardOverflowX: c ? c.scrollWidth > c.clientWidth : false,
+    };
+  })()`);
+  await session.evalJS('window.__IRON_BASTION__.togglePause(false)');
+  await session.call('Emulation.setDeviceMetricsOverride', {
+    width: DESKTOP_1600.width,
+    height: DESKTOP_1600.height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  return {
+    pauseShot,
+    victoryShot,
+    defeatShot,
+    pauseSamples,
+    victorySamples,
+    defeatSamples,
+    d5State: {
+      pause: {
+        ...pauseSnap1,
+        ...pauseFreeze,
+        timerFrozen:
+          pauseFreeze.phaseTimer2 === pauseSnap1.phaseTimer1 && pauseFreeze.simTime2 === pauseSnap1.simTime1,
+        ...resumeSnap,
+        resumedCleanly:
+          !resumeSnap.pauseActiveAfterEsc &&
+          !resumeSnap.userPausedAfterEsc &&
+          resumeSnap.simTimeAfterResume > pauseFreeze.simTime2,
+      },
+      victory: victoryState,
+      defeat: defeatState,
+      overflow1440: {
+        pause: overflow1440Pause,
+        defeat: overflow1440Defeat,
+      },
+    },
   };
 }
 
@@ -544,9 +781,7 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
     const hudCoverageBoss = await measureHudCoverage(session.evalJS);
     const bossShot = await captureScreenshot(session.call, outDir, `${tag}_04_boss_1600x900.png`);
 
-    await session.evalJS('document.getElementById("btn-settings").click()');
-    await waitFrames(session.call, 3);
-    const settingsShot = await captureScreenshot(session.call, outDir, `${tag}_06_settings_1600x900.png`);
+    const d5 = await capturePauseAndReports(session, outDir, tag);
 
     return {
       shots: {
@@ -556,7 +791,9 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
         recoveryShot: d4.recoveryShot,
         bossShot,
         transShot: d4.transShot,
-        settingsShot,
+        pauseShot: d5.pauseShot,
+        victoryShot: d5.victoryShot,
+        defeatShot: d5.defeatShot,
       },
       d4State: {
         crit: d4.critState,
@@ -564,6 +801,7 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
         transition: d4.transState,
         postTransition: d4.postTrans,
       },
+      d5State: d5.d5State,
       tokenAudit,
       tokenDiffs: checkTokenParity(tokenAudit.tokens),
       hudCoverage: { corridor: hudCoverageCorridor, boss: hudCoverageBoss },
@@ -573,6 +811,9 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
         critical: evaluateContrasts(d4.critSamples, CRIT_RED_TINT_RGBA),
         boss: evaluateContrasts(bossSamples),
         transition: evaluateContrasts(d4.transSamples),
+        pause: evaluateContrasts(d5.pauseSamples),
+        victory: evaluateContrasts(d5.victorySamples),
+        defeat: evaluateContrasts(d5.defeatSamples, CRIT_RED_TINT_RGBA),
       },
       perf,
       perfCritical: d4.perfCritical,
@@ -678,15 +919,85 @@ async function runNarrowTitleProbe(baseUrl, outDir, tag, gpu) {
       overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     }))()`);
 
+    // 390x844 Pause, Victory, and Defeat zero-overflow checks
+    await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.startMission(false);
+      g.skipTransition();
+      g.togglePause(true);
+    })()`);
+    await waitFrames(session.call, 6);
+    const pause390Shot = await captureScreenshot(session.call, outDir, `${tag}_09_pause_390x844.png`);
+    const pause390Overflow = await session.evalJS(`(() => {
+      const c = document.getElementById('settings-drawer');
+      return {
+        docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        cardOverflowX: c ? c.scrollWidth > c.clientWidth : false,
+        scrollable: c ? c.scrollHeight >= c.clientHeight : false,
+      };
+    })()`);
+    await session.evalJS('window.__IRON_BASTION__.togglePause(false)');
+
+    await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.startMission({ startLevel: 3, jumpToBoss: true });
+      g.skipTransition();
+      g.boaBoss.subPhase = 'B';
+      g.boaBoss.coreHp = 10;
+      g.triggerNovaBomb();
+      for (let i = 0; i < 180; i++) g.stepPhysics(1 / 60);
+    })()`);
+    await waitFrames(session.call, 10);
+    const victory390Shot = await captureScreenshot(session.call, outDir, `${tag}_10_victory_390x844.png`);
+    const victory390Overflow = await session.evalJS(`(() => {
+      const c = document.getElementById('end-report-card');
+      return {
+        docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        cardOverflowX: c ? c.scrollWidth > c.clientWidth : false,
+      };
+    })()`);
+
+    await session.evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.startMission(false);
+      g.skipTransition();
+      g.state.phaseInvulnTimer = 0;
+      g.state.invulnTimer = 0;
+      g.state.shield = 5;
+      const bolt = g.arenas.projectilePool.acquire();
+      bolt.fromPlayer = false;
+      bolt.damage = 25;
+      bolt.life = 2;
+      bolt.vel.set(0, 0, 50);
+      bolt.prevPos.copy(g.kin.shipPos);
+      bolt.currPos.copy(g.kin.shipPos);
+      for (let i = 0; i < 165; i++) g.stepPhysics(1 / 60);
+    })()`);
+    await waitFrames(session.call, 10);
+    const defeat390Shot = await captureScreenshot(session.call, outDir, `${tag}_11_defeat_390x844.png`);
+    const defeat390Overflow = await session.evalJS(`(() => {
+      const c = document.getElementById('end-report-card');
+      return {
+        docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        cardOverflowX: c ? c.scrollWidth > c.clientWidth : false,
+      };
+    })()`);
+
     return {
       title390Shot,
       hud390Shot,
       crit390Shot,
       trans390Shot,
+      pause390Shot,
+      victory390Shot,
+      defeat390Shot,
       layout,
       hudOverflow,
       critOverflow,
       transOverflow,
+      pause390Overflow,
+      victory390Overflow,
+      defeat390Overflow,
       errors: session.errors,
     };
   } finally {

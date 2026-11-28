@@ -180,6 +180,58 @@ async function canvasPhase(session, report) {
   report.canvasRestored = await snapCanvas(evalJS);
 }
 
+async function pauseAndCriticalPhase(session, touch, report) {
+  const { call, evalJS } = session;
+  // 1. Tap dedicated touch PAUSE button -> verify Screen 06 modal + simTime frozen -> tap RESUME
+  await tap(touch, call, evalJS, 'touch-btn-pause');
+  await waitUntil(
+    evalJS,
+    'document.getElementById("pause-screen").classList.contains("active") && window.__IRON_BASTION__.state.userPaused',
+    { label: 'touch pause open' }
+  );
+  const t1 = await evalJS('window.__IRON_BASTION__.state.simTime');
+  await waitFrames(call, 8);
+  const t2 = await evalJS('window.__IRON_BASTION__.state.simTime');
+  report.shots.push(await captureScreenshot(call, outDir, 'touch_pause.png'));
+  await tap(touch, call, evalJS, 'btn-pause-resume');
+  await waitUntil(
+    evalJS,
+    '!document.getElementById("pause-screen").classList.contains("active") && !window.__IRON_BASTION__.state.userPaused',
+    { label: 'touch pause resume' }
+  );
+  report.pause = { frozen: t1 === t2, t1, t2, resumed: true };
+
+  // 2. Critical state HUD footprint check on 844x390 landscape phone
+  await evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.state.phaseInvulnTimer = 0;
+    g.state.invulnTimer = 0;
+    g.state.shield = 20;
+    g.state.shipDamage.perf.integrityPct = 41;
+    for (let i = 0; i < 6; i++) g.stepPhysics(1 / 60);
+    g.state.invulnTimer = 15;
+    g.state.terrainInvulnTimer = 15;
+    g.state.shipDamage.perf.integrityPct = 41;
+  })()`);
+  await waitFrames(call, 6);
+  report.shots.push(await captureScreenshot(call, outDir, 'touch_critical.png'));
+  report.criticalHud = await evalJS(`(() => {
+    const crit = document.getElementById('crit-banner').getBoundingClientRect();
+    const vitals = document.querySelector('.hud-top-left');
+    const vr = vitals.getBoundingClientRect();
+    const hintsDisp = getComputedStyle(document.getElementById('hud-hints')).display;
+    const devDisp = getComputedStyle(document.querySelector('.hud-dev-bar')).display;
+    return {
+      critTop: Math.round(crit.top),
+      critBottom: Math.round(crit.bottom),
+      vitalsHeight: Math.round(vr.height),
+      vitalsOverflowX: vitals.scrollWidth > vitals.clientWidth,
+      hintsHidden: hintsDisp === 'none',
+      devBarHidden: devDisp === 'none',
+    };
+  })()`);
+}
+
 async function runLandscape(url) {
   const session = await openSession(url, 'TOUCH_LANDSCAPE', LANDSCAPE);
   const report = { shots: [] };
@@ -190,6 +242,7 @@ async function runLandscape(url) {
     const touch = createTouchDevice(session.call);
     await flightPhase(session, touch, report);
     await photoPhase(session, touch, report);
+    await pauseAndCriticalPhase(session, touch, report);
     report.errors = session.errors;
     return report;
   } finally {
@@ -229,6 +282,10 @@ function evaluate(land, portrait) {
     photoModeOnTouch:
       land.domPhoto.photoMode === true && land.domPhoto.photoBar === 'flex' && land.photo.simPaused,
     photoResumeOnTouch: land.resumed.simPaused === false,
+    touchPauseWorks: land.pause?.frozen === true && land.pause?.resumed === true,
+    critBannerClearsCenter: land.criticalHud?.critBottom > 0 && land.criticalHud?.critBottom <= 105,
+    compactMobileVitals: land.criticalHud?.vitalsHeight <= 115 && land.criticalHud?.vitalsOverflowX === false,
+    touchChromeClean: land.criticalHud?.hintsHidden === true && land.criticalHud?.devBarHidden === true,
     rotateOverlayInPortrait: portrait.dom.touchMode === true && portrait.dom.rotate === 'flex',
     noConsoleErrors: land.errors.length === 0 && portrait.errors.length === 0,
   };
