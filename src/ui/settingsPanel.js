@@ -41,19 +41,20 @@ function setControlPair(ctrlId, valId, value, label) {
 
 function syncUiThemeVars(settings) {
   const rootStyle = document.documentElement?.style;
-  const hudOp = Math.max(0, Math.min(1, Number(settings.hudBgOpacity ?? 0.85)));
-  const modalOp = Math.max(0.45, Math.min(1, Number(settings.uiModalOpacity ?? 0.95)));
+  const hudOp = Math.max(0, Math.min(1, Number(settings.hudBgOpacity ?? 0.58)));
+  const modalOp = Math.max(0.35, Math.min(1, Number(settings.uiModalOpacity ?? 0.78)));
   const blurOn = settings.uiBlur !== false;
   if (rootStyle?.setProperty) {
     rootStyle.setProperty('--hud-vitals-alpha', hudOp.toFixed(2));
-    rootStyle.setProperty('--hud-alert-alpha', Math.min(0.98, hudOp * 0.965).toFixed(2));
-    rootStyle.setProperty('--hud-bg-alpha', Math.min(0.96, hudOp * 0.87).toFixed(2));
-    rootStyle.setProperty('--hud-badge-alpha', Math.min(0.92, hudOp * 0.73).toFixed(2));
+    rootStyle.setProperty('--hud-alert-alpha', Math.min(0.98, Math.max(hudOp, hudOp * 0.92 + 0.12)).toFixed(2));
+    rootStyle.setProperty('--hud-bg-alpha', Math.min(0.96, hudOp * 0.86).toFixed(2));
+    rootStyle.setProperty('--hud-badge-alpha', Math.min(0.92, hudOp * 0.72).toFixed(2));
     rootStyle.setProperty('--ui-modal-alpha', modalOp.toFixed(2));
-    rootStyle.setProperty('--ui-backdrop-alpha', Math.min(0.92, modalOp * 0.82).toFixed(2));
+    rootStyle.setProperty('--ui-panel-alpha', Math.min(0.96, modalOp * 0.85).toFixed(2));
+    rootStyle.setProperty('--ui-backdrop-alpha', Math.min(0.86, modalOp * 0.66).toFixed(2));
     rootStyle.setProperty('--hud-blur', blurOn ? '6px' : '0px');
     rootStyle.setProperty('--ui-blur', blurOn ? '10px' : '0px');
-    rootStyle.setProperty('--hud-text-shadow', hudOp < 0.65 ? HUD_TRANSLUCENT_SHADOW : 'none');
+    rootStyle.setProperty('--hud-text-shadow', hudOp < 0.78 ? HUD_TRANSLUCENT_SHADOW : 'none');
   }
   const styleVal = settings.hudStyle || 'GLASS';
   const showFps = settings.showFps !== false;

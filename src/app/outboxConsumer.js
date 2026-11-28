@@ -35,7 +35,7 @@ function updateEndScreenButtons(doc, showRetry, report) {
   const retryBtn = doc.getElementById('btn-retry-sector');
   const replayBtn = doc.getElementById('btn-replay');
   if (retryBtn) {
-    retryBtn.style.display = showRetry ? '' : 'none';
+    retryBtn.classList?.toggle?.('is-hidden', !showRetry);
     if (showRetry) {
       retryBtn.classList.add('btn');
       retryBtn.classList.remove('ghost');
@@ -45,8 +45,6 @@ function updateEndScreenButtons(doc, showRetry, report) {
   if (replayBtn) {
     replayBtn.classList.add('btn');
     replayBtn.classList.toggle('ghost', Boolean(showRetry));
-    replayBtn.classList.toggle('primary', !showRetry);
-    replayBtn.classList.toggle('secondary', Boolean(showRetry));
     setButtonWithKeys(doc, replayBtn, showRetry ? 'NEW RUN' : 'FLY AGAIN', showRetry ? [] : ['ENTER', 'R']);
   }
   syncNextSectorButton(doc, report.nextSector);
@@ -218,7 +216,7 @@ export function createOutboxConsumer({
       endEl?.classList.remove('active');
       endEl?.setAttribute?.('aria-hidden', 'true');
       const retryBtn = doc?.getElementById('btn-retry-sector');
-      if (retryBtn) retryBtn.style.display = 'none';
+      retryBtn?.classList?.add('is-hidden');
       const hudEl = doc?.getElementById('hud');
       hudEl?.classList?.remove('in-transition');
       hudEl?.classList?.add('visible');

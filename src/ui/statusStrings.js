@@ -66,7 +66,7 @@ export function formatMissionClock(seconds) {
 export function classifyShieldStatus(shieldPct, phaseSafe = false) {
   if (phaseSafe) return { level: 'safe', label: 'SAFE', visible: true };
   if (shieldPct <= 30) return { level: 'crit', label: 'CRITICAL', visible: true };
-  if (shieldPct < 70) return { level: 'warn', label: 'BOUCLIER FAIBLE', visible: true };
+  if (shieldPct < 70) return { level: 'warn', label: 'CAUTION', visible: true };
   return { level: 'nominal', label: '', visible: false };
 }
 
@@ -151,10 +151,10 @@ export function formatTransitionCountdown(remainingSec) {
   return `HUD RESUMES IN ${s.toFixed(1)} S`;
 }
 
-/** Returns localized drift chip text when wing shear induces lateral drift, or null if nominal. */
+/** Returns drift chip text when wing shear induces lateral drift, or null if nominal. */
 export function formatDriftChip(driftX) {
   if (!Number.isFinite(driftX) || Math.abs(driftX) < 0.5) return null;
-  return driftX > 0 ? 'DÉRIVE D' : 'DÉRIVE G';
+  return driftX > 0 ? 'DRIFT R' : 'DRIFT L';
 }
 
 const HOSTILE_SPEAKER_RE = /COMMANDER|GOLIATH|VENOM|BOA|DREADNOUGHT/i;

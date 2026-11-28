@@ -391,7 +391,10 @@ async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi) {
   if (urlParams.get('st4d') === '1') tasks.push(dbg.ensureSt4dDebug());
   if (urlParams.get('analysis') === '1') tasks.push(dbg.ensureAnalysisOverlay());
   if (tasks.length) await Promise.all(tasks);
-  if (urlParams.get('st4d') === '1') dbg.refs.st4d?.setEnabled(true);
+  if (urlParams.get('st4d') === '1') {
+    const on = Boolean(dbg.refs.st4d?.setEnabled(true));
+    document.body.classList.toggle('st4d-open', on);
+  }
   if (urlParams.get('analysis') === '1') dbg.refs.analysis?.setEnabled(true);
   if (urlParams.get('shadowInspector') === '1') dbg.refs.shadowInspector?.setOpen(true);
   if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
@@ -810,8 +813,15 @@ async function boot() {
   uiPanelRef.pauseMenu = pauseMenu;
 
   uiPanelRef.toggleSt4dDebug = () => {
-    if (dbg.refs.st4d) return dbg.refs.st4d.toggle();
-    dbg.ensureSt4dDebug().then((o) => o.setEnabled(true));
+    if (dbg.refs.st4d) {
+      const on = dbg.refs.st4d.toggle();
+      document.body.classList.toggle('st4d-open', Boolean(on));
+      return on;
+    }
+    dbg.ensureSt4dDebug().then((o) => {
+      const on = o.setEnabled(true);
+      document.body.classList.toggle('st4d-open', Boolean(on));
+    });
     return true;
   };
   uiPanelRef.toggleAnalysis = () => {

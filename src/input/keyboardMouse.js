@@ -80,7 +80,14 @@ function handleStartScreenKey(e, sim) {
     return true;
   }
   if (e.code === 'Enter' || e.code === 'Space') {
-    if (START_BTNS.includes(document.activeElement?.id)) return true;
+    const activeEl = document.activeElement;
+    if (activeEl && START_BTNS.includes(activeEl.id)) {
+      if (typeof activeEl.click === 'function') {
+        e.preventDefault();
+        activeEl.click();
+      }
+      return true;
+    }
     e.preventDefault();
     blurActiveControl();
     sim.startMission(false);
@@ -102,6 +109,11 @@ function triggerPrimaryEndAction(cur, sim) {
 }
 
 function handleEndScreenKey(e, cur, sim) {
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    cycleEndFocus(e.shiftKey ? -1 : 1);
+    return true;
+  }
   const focusDir = resolveArrowDir(e.code);
   if (focusDir !== 0) {
     e.preventDefault();

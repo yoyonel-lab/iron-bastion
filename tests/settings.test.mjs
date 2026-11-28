@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PRESETS,
+  UI_THEME_PRESETS,
+  UI_THEME_VERSION,
   defaultSettings,
   loadSettings,
   saveSettings,
@@ -74,6 +76,11 @@ test('loadSettings picks the MOBILE preset on first launch with a coarse pointer
 
   const mobile = loadSettings(coarse);
   assert.equal(mobile.preset, 'MOBILE');
+  assert.equal(mobile.hudStyle, 'MINIMAL');
+  assert.equal(mobile.hudBgOpacity, UI_THEME_PRESETS.MINIMAL.hudBgOpacity);
+  assert.equal(mobile.uiModalOpacity, UI_THEME_PRESETS.MINIMAL.uiModalOpacity);
+  assert.equal(mobile.uiBlur, false);
+  assert.equal(mobile.showFps, true);
   assert.equal(mobile.dprCap, '1.0');
   assert.equal(mobile.pomMode, 0);
   assert.equal(mobile.fpsFloor, 60);
@@ -81,11 +88,40 @@ test('loadSettings picks the MOBILE preset on first launch with a coarse pointer
   assert.equal(mobile.haptics, true);
 
   assert.equal(loadSettings(fine).preset, 'HIGH');
+  assert.equal(loadSettings(fine).hudStyle, 'GLASS');
+  assert.equal(loadSettings(fine).hudBgOpacity, UI_THEME_PRESETS.GLASS.hudBgOpacity);
+  assert.equal(loadSettings(fine).showFps, true);
 
-  saveSettings({ ...defaultSettings, preset: 'ULTRA', touchLeftHanded: true });
+  // Returning pre-v2 coarse-pointer users migrate to translucent MINIMAL + showFps=true
+  saveSettings({ preset: 'MOBILE', hudStyle: 'GLASS', hudBgOpacity: 0.85, showFps: false });
+  const migratedMobile = loadSettings(coarse);
+  assert.equal(migratedMobile.hudStyle, 'MINIMAL');
+  assert.equal(migratedMobile.hudBgOpacity, UI_THEME_PRESETS.MINIMAL.hudBgOpacity);
+  assert.equal(migratedMobile.uiThemeVersion, UI_THEME_VERSION);
+  assert.equal(migratedMobile.showFps, true);
+
+  // Returning pre-v2 desktop users migrate to lighter GLASS
+  saveSettings({ preset: 'HIGH', hudStyle: 'GLASS', hudBgOpacity: 0.85, uiModalOpacity: 0.95 });
+  const migratedDesktop = loadSettings(fine);
+  assert.equal(migratedDesktop.hudStyle, 'GLASS');
+  assert.equal(migratedDesktop.hudBgOpacity, UI_THEME_PRESETS.GLASS.hudBgOpacity);
+  assert.equal(migratedDesktop.uiModalOpacity, UI_THEME_PRESETS.GLASS.uiModalOpacity);
+
+  // Once on UI_THEME_VERSION, explicit user customizations persist across reloads
+  saveSettings({
+    ...defaultSettings,
+    preset: 'ULTRA',
+    touchLeftHanded: true,
+    showFps: false,
+    hudBgOpacity: 0.45,
+    hudStyle: 'CUSTOM',
+  });
   const saved = loadSettings(coarse);
   assert.equal(saved.preset, 'ULTRA');
   assert.equal(saved.touchLeftHanded, true);
+  assert.equal(saved.showFps, false);
+  assert.equal(saved.hudStyle, 'CUSTOM');
+  assert.equal(saved.hudBgOpacity, 0.45);
 });
 
 test('default settings expose touch layout, haptics and auto-fire defaults', () => {

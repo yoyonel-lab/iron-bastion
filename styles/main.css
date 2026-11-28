@@ -1,12 +1,3 @@
-:root {
-  --slate-bg: var(--panel);
-  --slate-border: var(--line);
-  --emerald: var(--green);
-  --crimson: var(--red);
-  --text-main: var(--ink);
-  --text-dim: var(--mut);
-}
-
 * {
   box-sizing: border-box;
   user-select: none;
@@ -22,14 +13,9 @@ body {
   overscroll-behavior: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-  background: #09121e;
-  color: var(--text-main);
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
+  background: var(--bg0);
+  color: var(--ink);
+  font-family: var(--fb);
 }
 
 canvas {
@@ -40,10 +26,10 @@ canvas {
 }
 
 .glass-panel {
-  background: var(--slate-bg);
-  border: 1px solid var(--slate-border);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--ui-panel-bg);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(var(--ui-blur));
+  -webkit-backdrop-filter: blur(var(--ui-blur));
   box-shadow:
     0 10px 30px rgba(0, 0, 0, 0.38),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -231,30 +217,11 @@ canvas {
   box-shadow: none;
 }
 
-/* Legacy pill class kept for Settings drawer quick toggles */
-.pill {
-  font: 700 10px/1 var(--fd);
-  letter-spacing: 0.08em;
-  padding: 4px 8px;
-  border-radius: 3px;
-  background: rgba(8, 16, 28, 0.75);
-  border: 1px solid var(--line2);
-  color: var(--cyan2);
-  font-variant-numeric: tabular-nums;
-}
-.pill.mode {
-  color: var(--ink);
-  cursor: pointer;
-  pointer-events: auto;
-}
-.pill.mode:hover {
-  border-color: var(--cyan);
-}
-.set-quick-toggles {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 2px 0;
+/* Debug pills hidden by default until F4 / F5 enabled */
+body:not(.st4d-open) #st4d-debug-pill,
+body:not(.analysis-open) #analysis-pill,
+body:not(.analysis-open) #analysis-overlay {
+  display: none;
 }
 
 /* Top-Center Sector Chip (Screen 02 — auto-fades after 6s) */
@@ -514,7 +481,7 @@ canvas {
   font: 700 11px/1 var(--fd);
   letter-spacing: 0.2em;
   color: var(--amber);
-  background: var(--panel2);
+  background: var(--hud-alert-bg);
   border: 1px solid rgba(255, 176, 32, 0.65);
   padding: 7px 14px;
   clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
@@ -612,7 +579,7 @@ body.photo-mode #telemetry-badge {
 /* Score floating popups (transform + opacity only) */
 #score-pop-layer {
   position: relative;
-  width: 232px;
+  width: 100%;
   height: 0;
   pointer-events: none;
 }
@@ -760,7 +727,7 @@ body.photo-mode #telemetry-badge {
   font: 700 10px/1 var(--fd);
   letter-spacing: 0.22em;
   color: var(--amber);
-  background: var(--panel2);
+  background: var(--hud-badge-bg);
   padding: 2px 6px;
   white-space: nowrap;
 }
@@ -802,7 +769,7 @@ body.photo-mode #telemetry-badge {
   white-space: nowrap;
 }
 
-/* Bottom-Left Dev Chip Triggers (replaces top-right icon clutter) */
+/* Bottom-Left Dev Chip Triggers (Golden Rule #7: hidden by default unless ?debug=1 or Ctrl+Shift+D) */
 .hud-dev-bar {
   position: absolute;
   bottom: 22px;
@@ -815,6 +782,9 @@ body.photo-mode #telemetry-badge {
   border: 1px solid var(--line);
   border-radius: 3px;
   pointer-events: auto;
+}
+body:not(.debug-unlocked) .hud-dev-bar {
+  display: none;
 }
 #hud:not(.visible) .hud-dev-bar {
   pointer-events: none;
@@ -832,20 +802,19 @@ body.photo-mode #telemetry-badge {
 .dev-btn:hover,
 .dev-btn:focus-visible {
   color: var(--cyan2);
-  outline: none;
 }
 .dev-dot {
   font: 500 10px/1 var(--fm);
   color: var(--dim);
 }
 
-/* Bottom-Right Radio Comms (.cut 340–520px, hexagonal avatar, 2 lines max) */
+/* Bottom-Right Radio Comms (.cut 340px exact mockup width, hexagonal avatar, 2 lines max) */
 #comms-box.comms {
   position: absolute;
   bottom: 22px;
   right: 20px;
-  width: min(520px, calc(100vw - 40px));
-  max-width: 520px;
+  width: min(340px, calc(100vw - 40px));
+  max-width: 340px;
   padding: 12px 15px 12px 16px;
   --cut: 12px;
   background: var(--hud-vitals-bg);
@@ -922,12 +891,6 @@ body.photo-mode #telemetry-badge {
 #comms-box.comms.crit #comms-tag.stat {
   color: #ff9aa5;
 }
-.comms-skip {
-  margin-left: auto;
-  font: 400 10px/1 var(--fm);
-  color: var(--mut);
-  white-space: nowrap;
-}
 #comms-text.txt {
   font: 400 13.5px/1.4 var(--fb);
   color: var(--ink);
@@ -946,17 +909,23 @@ body.photo-mode #telemetry-badge {
 @media (prefers-reduced-motion: reduce) {
   .combo-pop.is-pop,
   .core-chip.is-pulsing,
-  .sect-banner .shimmer i {
-    animation: none;
+  .sect-banner .shimmer i,
+  .rotate-icon {
+    animation: none !important;
   }
   .sector-chip,
+  .bar-fill,
+  .af-part,
   #hud,
   #hud-hints.hint-bar,
   #comms-box.comms,
   #crit-vignette,
+  #damage-vignette,
   #damage-arc.dmg-arc,
-  #sector-banner.sector-transition {
-    transition-duration: 0.01ms;
+  #sector-banner.sector-transition,
+  .pause-tab,
+  .pause-fs-chip {
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -1044,9 +1013,9 @@ body.photo-mode #telemetry-badge {
 .sect-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(4, 7, 13, 0.78);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--ui-backdrop-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  -webkit-backdrop-filter: blur(var(--ui-blur));
 }
 body.touch-mode .sect-backdrop {
   backdrop-filter: none;
@@ -1153,10 +1122,10 @@ body.touch-mode .sect-backdrop {
 /* ===== Screen 01 — Briefing & Launch (#start-screen) ===== */
 #start-screen.bf-screen {
   display: block;
-  background-color: rgba(4, 7, 13, 0.72);
+  background-color: var(--ui-backdrop-bg);
   background-image: none;
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(var(--hud-blur));
+  -webkit-backdrop-filter: blur(var(--hud-blur));
   overflow-x: hidden;
   overflow-y: auto;
   font-family: var(--fb);
@@ -1239,7 +1208,7 @@ body.touch-mode #start-screen.bf-screen {
 }
 
 .bf-top .chip {
-  background: var(--panel);
+  background: var(--ui-panel-bg);
 }
 
 .bf-chip-btn {
@@ -1452,7 +1421,7 @@ body.touch-mode #start-screen.bf-screen {
 }
 
 .bf-boss-chip {
-  background: var(--panel);
+  background: var(--ui-panel-bg);
   cursor: pointer;
   transition:
     transform 0.15s ease-out,
@@ -1598,7 +1567,16 @@ body.touch-mode .ctl-panel .ctl-list.keyboard-only {
     min-height: 64px;
   }
   .bf-boss-chip {
-    min-height: 36px;
+    min-height: 44px;
+  }
+  .bf-chip-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+  .bf-chip-icon {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
   }
   .ctl-panel {
     padding: 16px;
@@ -1906,7 +1884,7 @@ body.touch-mode .pause-backdrop {
   gap: 12px;
   align-items: flex-start;
   text-align: left;
-  background: var(--panel2);
+  background: var(--ui-panel-bg);
   border: 1px solid var(--cyan);
   padding: 12px 14px;
 }
@@ -1968,149 +1946,21 @@ body.touch-mode .pause-backdrop {
   border-color: rgba(56, 214, 255, 0.45);
 }
 
-.eyebrow {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.22em;
-  color: var(--cyan);
-  text-transform: uppercase;
-}
-h1 {
-  margin: 0;
-  font-size: clamp(28px, 4.5vw, 44px);
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  line-height: 1.04;
-  color: #ffffff;
-}
-.subtitle {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--text-dim);
-}
-.btn-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 4px;
-}
-.card-footer {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  margin-top: -4px;
-}
-.version-badge {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  padding: 3px 8px;
-  border-radius: 4px;
-  background: rgba(87, 230, 255, 0.08);
-  border: 1px solid rgba(87, 230, 255, 0.24);
-  color: rgba(190, 232, 255, 0.88);
-  font-variant-numeric: tabular-nums;
-}
-.version-badge:empty {
-  display: none;
-}
-.version-badge.is-local {
-  background: rgba(255, 190, 77, 0.1);
-  border-color: rgba(255, 190, 77, 0.34);
-  color: var(--amber);
-}
-.version-badge.is-dirty {
-  background: rgba(255, 148, 68, 0.16);
-  border-color: rgba(255, 148, 68, 0.5);
-  color: #ffcf7d;
-}
-.set-version-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 0 4px;
-}
-.set-version-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 10px;
-  color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.set-copy-btn {
-  padding: 3px 8px;
-  border-radius: 4px;
-  border: 1px solid rgba(130, 185, 255, 0.3);
-  background: rgba(20, 36, 68, 0.8);
-  color: #cfe4ff;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.set-copy-btn:hover {
-  border-color: var(--cyan);
-  color: #ffffff;
-}
-button.primary:not(.btn) {
-  background: linear-gradient(135deg, #2b65ff, #38b8ff);
-  color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 6px;
-  padding: 12px 24px;
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  cursor: pointer;
-  box-shadow: 0 8px 24px rgba(43, 101, 255, 0.42);
-  transition:
-    transform 0.14s ease,
-    filter 0.14s ease;
-}
-button.primary:not(.btn):hover {
-  transform: translateY(-1px);
-  filter: brightness(1.08);
-}
-button.secondary:not(.btn) {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-main);
-  border: 1px solid var(--slate-border);
-  border-radius: 6px;
-  padding: 11px 16px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-
-/* F2 Profiler, F3 Settings & Top-Right Icons */
-.tel-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
+/* F2 Profiler & Icon Button */
 .icon-btn {
   width: 30px;
   height: 30px;
   border-radius: 6px;
-  background: var(--slate-bg);
-  border: 1px solid var(--slate-border);
-  color: var(--text-main);
+  background: var(--hud-badge-bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
   font-size: 14px;
   cursor: pointer;
   pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--hud-blur));
 }
 .icon-btn:hover {
   border-color: var(--cyan);
@@ -2143,21 +1993,21 @@ button.secondary:not(.btn) {
   font-weight: 800;
   letter-spacing: 0.1em;
   color: var(--cyan);
-  border-bottom: 1px solid rgba(130, 185, 255, 0.24);
+  border-bottom: 1px solid var(--line2);
   padding-bottom: 5px;
   margin-bottom: 2px;
 }
 .prof-row {
   display: flex;
   justify-content: space-between;
-  color: #cfe2ff;
+  color: var(--mut);
 }
 .prof-row b {
-  color: #ffffff;
+  color: var(--ink);
 }
 .prof-sub {
   font-size: 10px;
-  color: var(--text-dim);
+  color: var(--dim);
   letter-spacing: 0.08em;
   margin-top: 3px;
   text-transform: uppercase;
@@ -2165,14 +2015,14 @@ button.secondary:not(.btn) {
 .close-mini {
   background: none;
   border: none;
-  color: var(--text-dim);
+  color: var(--mut);
   cursor: pointer;
   font-size: 14px;
   font-weight: 700;
   padding: 0 4px;
 }
 .close-mini:hover {
-  color: #ffffff;
+  color: var(--ink);
 }
 
 /* ===== Screen 06 — Pause & Tabbed Settings Modal (#pause-screen) ===== */
@@ -2227,6 +2077,10 @@ button.secondary:not(.btn) {
 }
 .pause-tab {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
   background: transparent;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -2318,14 +2172,14 @@ button.secondary:not(.btn) {
 .d1-slider {
   position: relative;
   width: 220px;
-  height: 22px;
+  height: 44px;
   margin-right: 54px;
   flex: none;
   --slider-pct: 50%;
 }
 .d1-slider .track {
   position: absolute;
-  top: 9px;
+  top: 20px;
   left: 0;
   right: 0;
   height: 4px;
@@ -2334,7 +2188,7 @@ button.secondary:not(.btn) {
 }
 .d1-slider .fill {
   position: absolute;
-  top: 9px;
+  top: 20px;
   left: 0;
   width: var(--slider-pct);
   height: 4px;
@@ -2344,7 +2198,7 @@ button.secondary:not(.btn) {
 }
 .d1-slider .knob {
   position: absolute;
-  top: 4px;
+  top: 15px;
   left: var(--slider-pct);
   width: 14px;
   height: 14px;
@@ -2369,7 +2223,7 @@ button.secondary:not(.btn) {
 .d1-slider .pct {
   position: absolute;
   right: -54px;
-  top: 4px;
+  top: 16px;
   width: 48px;
   font: 400 12px/1 var(--fm);
   color: var(--cyan2);
@@ -2464,7 +2318,7 @@ body:not(.debug-unlocked) .debug-only {
 }
 .pause-fs-chip {
   cursor: pointer;
-  background: rgba(8, 16, 28, 0.72);
+  background: var(--hud-badge-bg);
   color: var(--ink);
   transition:
     border-color 0.15s ease,
@@ -2503,7 +2357,6 @@ body.touch-mode .keyboard-only,
 body.touch-mode .hud-dev-bar,
 body.touch-mode #hud-hints.hint-bar,
 body.touch-mode #hud-hints.hint-bar.is-crit,
-body.touch-mode .comms-skip,
 body.touch-mode .pause-esc-hint {
   display: none;
 }
@@ -2531,12 +2384,9 @@ body.touch-mode #comms-box.comms.crit {
   box-shadow: inset 0 0 0 1px rgba(255, 77, 94, 0.65);
 }
 body.touch-mode .icon-btn {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   font-size: 18px;
-}
-body.touch-mode .pill.mode {
-  padding: 6px 9px;
 }
 body.touch-mode #input-mode-pill {
   display: none;
@@ -2636,11 +2486,11 @@ body.photo-mode #touch-controls .flight-ui {
   border-radius: 50%;
   border: 2px solid rgba(130, 185, 255, 0.55);
   background: rgba(13, 21, 34, 0.55);
-  color: var(--text-main);
+  color: var(--ink);
   font-size: calc(11px * var(--touch-scale));
   font-weight: 800;
   letter-spacing: 0.08em;
-  backdrop-filter: blur(6px);
+  backdrop-filter: blur(var(--hud-blur));
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;
@@ -2655,8 +2505,8 @@ body.photo-mode #touch-controls .flight-ui {
   height: calc(104px * var(--touch-scale));
   right: calc(26px * var(--touch-scale));
   bottom: calc(26px * var(--touch-scale));
-  border-color: var(--crimson);
-  background: rgba(255, 76, 101, 0.28);
+  border-color: var(--red);
+  background: rgba(255, 77, 94, 0.28);
   font-size: calc(14px * var(--touch-scale));
 }
 #touch-btn-boost {
@@ -2667,7 +2517,7 @@ body.photo-mode #touch-controls .flight-ui {
 #touch-btn-roll {
   right: calc(20px * var(--touch-scale));
   bottom: calc(142px * var(--touch-scale));
-  border-color: var(--emerald);
+  border-color: var(--green);
 }
 #touch-btn-bomb {
   right: calc(112px * var(--touch-scale));
@@ -2702,7 +2552,7 @@ body.photo-mode #touch-controls .flight-ui {
 }
 body.show-fps #touch-btn-photo,
 body.show-fps #touch-btn-pause {
-  top: 90px;
+  top: 98px;
 }
 #touch-controls.left-handed .touch-btn:not(#touch-btn-photo):not(#touch-btn-pause) {
   right: auto;
@@ -2740,9 +2590,9 @@ body.photo-mode #touch-photo-bar {
   min-height: 44px;
   padding: 0 14px;
   border-radius: 8px;
-  border: 1px solid var(--slate-border);
+  border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.08);
-  color: var(--text-main);
+  color: var(--ink);
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -2785,7 +2635,7 @@ body.photo-mode #touch-photo-bar {
 }
 .rotate-sub {
   font-size: 12px;
-  color: var(--text-dim);
+  color: var(--mut);
 }
 @keyframes rotate-hint {
   0%,
@@ -2846,6 +2696,7 @@ body.photo-mode #touch-photo-bar {
   }
   .p-row .seg button {
     flex: 1 1 auto;
+    min-height: 44px;
     padding: 8px 8px;
     font-size: 9.5px;
     text-align: center;
@@ -3104,6 +2955,16 @@ body.photo-mode #touch-photo-bar {
   .hud-dev-bar {
     display: none;
   }
+  #telemetry-badge {
+    padding: 3px 7px;
+    font-size: 9.5px;
+  }
+  #telemetry-badge #tel-ms,
+  #telemetry-badge #tel-low,
+  #telemetry-badge #tel-sim,
+  #telemetry-badge .tel-sep {
+    display: none;
+  }
 }
 
 @media (max-height: 520px) {
@@ -3269,24 +3130,6 @@ body.photo-mode #touch-photo-bar {
     bottom: 8px;
     left: 10px;
   }
-  .card {
-    padding: 14px 18px;
-    gap: 8px;
-    max-height: calc(100vh - 16px);
-    overflow-y: auto;
-    touch-action: pan-y;
-  }
-  h1 {
-    font-size: 22px;
-  }
-  .subtitle {
-    display: none;
-  }
-  .controls-grid {
-    padding: 8px 10px;
-    gap: 4px 10px;
-    font-size: 11px;
-  }
   #profiler-panel {
     top: 120px;
     right: 10px;
@@ -3315,6 +3158,7 @@ body.touch-mode .touch-inline {
   }
   body.touch-mode #telemetry-badge #tel-ms,
   body.touch-mode #telemetry-badge #tel-low,
+  body.touch-mode #telemetry-badge #tel-sim,
   body.touch-mode #telemetry-badge .tel-sep {
     display: none;
   }

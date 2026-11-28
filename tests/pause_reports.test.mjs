@@ -492,9 +492,11 @@ test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and 
   document.documentElement = { style: { setProperty: (k, v) => cssVars.set(k, v) } };
   document.getElementById('set-hud-style').dispatchEvent({ type: 'change', target: { value: 'MINIMAL' } });
   assert.equal(fastSettings.hudStyle, 'MINIMAL');
-  assert.equal(fastSettings.hudBgOpacity, 0.4);
+  assert.equal(fastSettings.hudBgOpacity, 0.28);
+  assert.equal(fastSettings.uiModalOpacity, 0.68);
   assert.equal(fastSettings.uiBlur, false);
-  assert.equal(cssVars.get('--hud-vitals-alpha'), '0.40');
+  assert.equal(cssVars.get('--hud-vitals-alpha'), '0.28');
+  assert.equal(cssVars.get('--ui-panel-alpha'), '0.58');
   assert.equal(cssVars.get('--hud-blur'), '0px');
   assert.ok(cssVars.get('--hud-text-shadow').includes('rgba'));
 
@@ -513,6 +515,9 @@ test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and 
   document.getElementById('set-show-fps').dispatchEvent({ type: 'change', target: { value: 'false' } });
   assert.equal(fastSettings.showFps, false);
   assert.equal(document.body.classList.contains('show-fps'), false);
+  document.getElementById('set-show-fps').dispatchEvent({ type: 'change', target: { value: 'true' } });
+  assert.equal(fastSettings.showFps, true);
+  assert.equal(document.body.classList.contains('show-fps'), true);
   delete document.documentElement;
 
   // Attaching pauseMenu delegates toggleSettings / isSettingsOpen
@@ -580,7 +585,7 @@ test('outboxConsumer populates Screen 07 Victory & Screen 08 Defeat DOM with rea
   assert.equal(document.getElementById('end-defeat-body').classList.contains('is-hidden'), false);
   assert.ok(document.getElementById('end-tip-text').textContent.includes('oil-rig'));
   assert.equal(document.getElementById('end-fail-combo').textContent, '×5');
-  assert.equal(document.getElementById('btn-retry-sector').style.display, '');
+  assert.equal(document.getElementById('btn-retry-sector').classList.contains('is-hidden'), false);
 });
 
 test('Keyboard Escape and Gamepad START toggle pause, cycle tabs, and navigate end-screen reports', () => {
@@ -647,6 +652,35 @@ test('Keyboard Escape and Gamepad START toggle pause, cycle tabs, and navigate e
   assert.equal(paused, true);
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   assert.equal(paused, false);
+
+  // Tab focus-trap wraps across visible end-screen buttons
+  forceGameState(state, GAME_STATE.VICTORY);
+  state.endScreenGuardTimer = 0;
+  document.getElementById('btn-retry-sector').classList.add('is-hidden');
+  document.getElementById('btn-next-sector').classList.add('is-hidden');
+  for (const id of ['btn-replay', 'btn-mission-select']) {
+    const el = document.getElementById(id);
+    el.focus = () => {
+      document.activeElement = el;
+    };
+  }
+  document.getElementById('btn-replay').focus();
+  let tabPrevented = false;
+  window.dispatchEvent({
+    type: 'keydown',
+    code: 'Tab',
+    shiftKey: false,
+    preventDefault: () => {
+      tabPrevented = true;
+    },
+  });
+  assert.equal(tabPrevented, true);
+  assert.equal(document.activeElement, document.getElementById('btn-mission-select'));
+  window.dispatchEvent({ type: 'keydown', code: 'Tab', shiftKey: true, preventDefault() {} });
+  assert.equal(document.activeElement, document.getElementById('btn-replay'));
+  document.getElementById('btn-retry-sector').classList.remove('is-hidden');
+  document.getElementById('btn-next-sector').classList.remove('is-hidden');
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
 
   // Mission Select & Next Sector button bindings
   document.getElementById('btn-mission-select').click();

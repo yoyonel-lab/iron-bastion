@@ -731,6 +731,149 @@ async function capturePauseAndReports(session, outDir, tag) {
   };
 }
 
+async function verifyReducedMotionAndJourneys(session, frames) {
+  await session.call('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+  });
+  await session.evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.startMission(false);
+    g.skipTransition();
+    g.state.shield = 18;
+    g.state.invulnTimer = 10;
+    g.stepPhysics(1 / 60);
+  })()`);
+  await waitFrames(session.call, 4);
+  const reducedMotion = await session.evalJS(`(() => ({
+    matches: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    shieldBarAnim: getComputedStyle(document.getElementById('shield-bar')).animationName,
+    shimmerAnim: getComputedStyle(document.querySelector('.sect-banner .shimmer i')).animationName,
+    coreChipAnim: getComputedStyle(document.getElementById('boss-core-chip')).animationName,
+  }))()`);
+  const perfReducedMotion = await sampleFlightPerf(session.call, Math.min(frames, 60));
+  await session.call('Emulation.setEmulatedMedia', { features: [] });
+
+  const keyboardJourney = await evalAsync(
+    session.call,
+    `(async () => {
+      const g = window.__IRON_BASTION__;
+      const waitF = () => new Promise((r) => requestAnimationFrame(r));
+      const sendKey = (code, shiftKey = false) =>
+        window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code, shiftKey, bubbles: true }));
+      g.returnToMissionSelect();
+      await waitF();
+      const atTitle = document.getElementById('start-screen').classList.contains('active');
+      sendKey('ArrowDown');
+      const focusedStartId = document.activeElement?.id || null;
+      sendKey('Enter');
+      await waitF();
+      await waitF();
+      const started = g.state.started && document.getElementById('hud').classList.contains('visible');
+      g.skipTransition();
+      await waitF();
+      sendKey('Escape');
+      await waitF();
+      const paused = document.getElementById('pause-screen').classList.contains('active') && g.state.userPaused;
+      document.getElementById('tab-btn-graphics').focus();
+      sendKey('ArrowRight');
+      const pauseTabAfterArrow = g.getPauseMenu().getActiveTab();
+      sendKey('Escape');
+      await waitF();
+      const resumed = !document.getElementById('pause-screen').classList.contains('active') && !g.state.userPaused;
+      g.startMission({ startLevel: 3, jumpToBoss: true });
+      g.skipTransition();
+      g.boaBoss.subPhase = 'B';
+      g.boaBoss.coreHp = 10;
+      g.triggerNovaBomb();
+      for (let i = 0; i < 180; i++) g.stepPhysics(1 / 60);
+      g.state.endScreenGuardTimer = 0;
+      await waitF();
+      const victoryShown = document.getElementById('end-screen').classList.contains('victory');
+      sendKey('Tab');
+      const endTabFocused = document.activeElement?.id || null;
+      document.getElementById('btn-mission-select').focus();
+      sendKey('Enter');
+      await waitF();
+      const returnedToTitle = document.getElementById('start-screen').classList.contains('active');
+      g.startMission(false);
+      g.skipTransition();
+      g.state.phaseInvulnTimer = 0;
+      g.state.invulnTimer = 0;
+      g.state.shield = 5;
+      const bolt = g.arenas.projectilePool.acquire();
+      bolt.fromPlayer = false;
+      bolt.damage = 25;
+      bolt.life = 2;
+      bolt.vel.set(0, 0, 50);
+      bolt.prevPos.copy(g.kin.shipPos);
+      bolt.currPos.copy(g.kin.shipPos);
+      for (let i = 0; i < 165; i++) g.stepPhysics(1 / 60);
+      g.state.endScreenGuardTimer = 0;
+      await waitF();
+      const defeatShown = document.getElementById('end-screen').classList.contains('defeat');
+      sendKey('Enter');
+      await waitF();
+      const retried = !document.getElementById('end-screen').classList.contains('active') && g.state.started;
+      return {
+        atTitle,
+        focusedStartId,
+        started,
+        paused,
+        pauseTabAfterArrow,
+        resumed,
+        victoryShown,
+        endTabFocused,
+        returnedToTitle,
+        defeatShown,
+        retried,
+      };
+    })()`
+  );
+
+  const gamepadJourney = await evalAsync(
+    session.call,
+    `(async () => {
+      const g = window.__IRON_BASTION__;
+      const waitF = () => new Promise((r) => requestAnimationFrame(r));
+      const btns = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+      const pad = { connected: true, axes: [0, 0, 0, 0], buttons: btns };
+      const origGetPads = navigator.getGamepads?.bind(navigator);
+      navigator.getGamepads = () => [pad];
+      window.dispatchEvent(new Event('gamepadconnected'));
+      const tapBtn = async (idx) => {
+        btns[idx].pressed = true;
+        btns[idx].value = 1;
+        g.gamepad.poll();
+        await waitF();
+        btns[idx].pressed = false;
+        btns[idx].value = 0;
+        g.gamepad.poll();
+        await waitF();
+      };
+      try {
+        g.returnToMissionSelect();
+        await waitF();
+        await tapBtn(0); // A launches mission
+        const started = g.state.started;
+        g.skipTransition();
+        await waitF();
+        await tapBtn(9); // START opens pause
+        const paused = g.getPauseMenu().isPaused();
+        await tapBtn(5); // RB cycles pause tab
+        const tabAfterRb = g.getPauseMenu().getActiveTab();
+        await tapBtn(1); // B resumes
+        const resumed = !g.getPauseMenu().isPaused();
+        return { started, paused, tabAfterRb, resumed };
+      } finally {
+        window.dispatchEvent(new Event('gamepaddisconnected'));
+        if (origGetPads) navigator.getGamepads = origGetPads;
+      }
+    })()`
+  );
+
+  return { reducedMotion, perfReducedMotion, keyboardJourney, gamepadJourney };
+}
+
 async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
   const session = await openSession(`${baseUrl}?noattract=1`, `UI_${tag}_1600`, DESKTOP_1600, { gpu });
   try {
@@ -761,7 +904,28 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
     await waitFrames(session.call, 24);
     const hudSamples = await sampleStyles(session.evalJS, CONTRAST_PROBES);
     const hudCoverageCorridor = await measureHudCoverage(session.evalJS);
+    const defaultDebugHidden = await session.evalJS(`(() => ({
+      telemetryDisplay: getComputedStyle(document.getElementById('telemetry-badge')).display,
+      devBarDisplay: getComputedStyle(document.querySelector('.hud-dev-bar')).display,
+      debugUnlocked: document.body.classList.contains('debug-unlocked'),
+      showFps: document.body.classList.contains('show-fps'),
+      hudVitalsAlpha: getComputedStyle(document.documentElement).getPropertyValue('--hud-vitals-alpha').trim(),
+      hudTextShadow: getComputedStyle(document.documentElement).getPropertyValue('--hud-text-shadow').trim(),
+      pulsingCount: document.querySelectorAll('.is-pulsing').length,
+    }))()`);
     const hudShot = await captureScreenshot(session.call, outDir, `${tag}_02_hud_corridor_1600x900.png`);
+    // Also sample high-contrast SOLID preset bare-alpha contrast for WCAG verification without text-shadow
+    await session.evalJS(`(() => {
+      const sel = document.getElementById('set-hud-style');
+      if (sel) { sel.value = 'SOLID'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    })()`);
+    await waitFrames(session.call, 2);
+    const hudSamplesSolid = await sampleStyles(session.evalJS, CONTRAST_PROBES);
+    await session.evalJS(`(() => {
+      const sel = document.getElementById('set-hud-style');
+      if (sel) { sel.value = 'GLASS'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    })()`);
+    await waitFrames(session.call, 2);
     const perf = await sampleFlightPerf(session.call, frames);
 
     const d4 = await captureCriticalAndTransition(session, outDir, tag, frames);
@@ -779,9 +943,11 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
     await waitFrames(session.call, 4);
     const bossSamples = await sampleStyles(session.evalJS, BOSS_CONTRAST_PROBES);
     const hudCoverageBoss = await measureHudCoverage(session.evalJS);
+    const bossPulsingCount = await session.evalJS(`document.querySelectorAll('.is-pulsing').length`);
     const bossShot = await captureScreenshot(session.call, outDir, `${tag}_04_boss_1600x900.png`);
 
     const d5 = await capturePauseAndReports(session, outDir, tag);
+    const journeys = await verifyReducedMotionAndJourneys(session, frames);
 
     return {
       shots: {
@@ -802,12 +968,16 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
         postTransition: d4.postTrans,
       },
       d5State: d5.d5State,
+      defaultDebugHidden,
+      bossPulsingCount,
+      ...journeys,
       tokenAudit,
       tokenDiffs: checkTokenParity(tokenAudit.tokens),
       hudCoverage: { corridor: hudCoverageCorridor, boss: hudCoverageBoss },
       contrasts: {
         title: evaluateContrasts(titleSamples),
         hud: evaluateContrasts(hudSamples),
+        hudSolid: evaluateContrasts(hudSamplesSolid),
         critical: evaluateContrasts(d4.critSamples, CRIT_RED_TINT_RGBA),
         boss: evaluateContrasts(bossSamples),
         transition: evaluateContrasts(d4.transSamples),
@@ -877,11 +1047,16 @@ async function runNarrowTitleProbe(baseUrl, outDir, tag, gpu) {
     );
     await waitFrames(session.call, 4);
     const hud390Shot = await captureScreenshot(session.call, outDir, `${tag}_06_hud_390x844.png`);
-    const hudOverflow = await session.evalJS(`(() => ({
-      docScrollW: document.documentElement.scrollWidth,
-      docClientW: document.documentElement.clientWidth,
-      overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-    }))()`);
+    const hudOverflow = await session.evalJS(`(() => {
+      const vl = document.querySelector('.hud-top-left')?.getBoundingClientRect();
+      const vr = document.querySelector('.hud-top-right')?.getBoundingClientRect();
+      return {
+        docScrollW: document.documentElement.scrollWidth,
+        docClientW: document.documentElement.clientWidth,
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        topHudOverlap: Boolean(vl && vr && vl.right > vr.left + 1 && vl.bottom > vr.top + 1),
+      };
+    })()`);
 
     await session.evalJS(`(() => {
       const g = window.__IRON_BASTION__;
@@ -930,10 +1105,23 @@ async function runNarrowTitleProbe(baseUrl, outDir, tag, gpu) {
     const pause390Shot = await captureScreenshot(session.call, outDir, `${tag}_09_pause_390x844.png`);
     const pause390Overflow = await session.evalJS(`(() => {
       const c = document.getElementById('settings-drawer');
+      const targets = [
+        '#btn-pause-resume',
+        '#btn-pause-restart',
+        '#btn-pause-abort',
+        '#btn-pause-fullscreen',
+        '#tab-btn-graphics',
+        '.preset-btn',
+      ].map((sel) => {
+        const r = document.querySelector(sel)?.getBoundingClientRect();
+        return { sel, h: r ? Math.round(r.height) : 0 };
+      });
       return {
         docOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
         cardOverflowX: c ? c.scrollWidth > c.clientWidth : false,
         scrollable: c ? c.scrollHeight >= c.clientHeight : false,
+        minTargetHeight: Math.min(...targets.map((t) => t.h)),
+        targets,
       };
     })()`);
     await session.evalJS('window.__IRON_BASTION__.togglePause(false)');

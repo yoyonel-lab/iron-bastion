@@ -34,7 +34,7 @@ test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hi
   assert.deepEqual(classifyShieldStatus(82, true), { level: 'safe', label: 'SAFE', visible: true });
   assert.deepEqual(classifyShieldStatus(65, false), {
     level: 'warn',
-    label: 'BOUCLIER FAIBLE',
+    label: 'CAUTION',
     visible: true,
   });
   assert.deepEqual(classifyShieldStatus(18, false), { level: 'crit', label: 'CRITICAL', visible: true });
@@ -77,8 +77,8 @@ test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hi
   assert.equal(formatTransitionCountdown(-1), 'HUD RESUMES IN 0.0 S');
 
   assert.equal(formatDriftChip(0.1), null);
-  assert.equal(formatDriftChip(-0.8), 'DÉRIVE G');
-  assert.equal(formatDriftChip(0.9), 'DÉRIVE D');
+  assert.equal(formatDriftChip(-0.8), 'DRIFT L');
+  assert.equal(formatDriftChip(0.9), 'DRIFT R');
   assert.equal(formatDriftChip(Number.NaN), null);
 
   assert.deepEqual(parseCommsSpeaker('FOX // LEADER', '#38d6ff'), {
@@ -473,14 +473,14 @@ test('createHudController D3 vitals thresholds, single pulsation, drift chip, bo
   assert.equal(bombPips.children[2].classList.contains('off'), true);
   assert.equal(document.getElementById('drift-chip').classList.contains('is-hidden'), true);
 
-  // Under 70% shield -> amber BOUCLIER FAIBLE chip visible, not pulsing
+  // Under 70% shield -> amber CAUTION chip visible, not pulsing
   state.shield = 58;
   tick(1100);
   assert.equal(document.getElementById('shield-status').classList.contains('is-hidden'), false);
-  assert.equal(document.getElementById('shield-status-txt').textContent, 'BOUCLIER FAIBLE');
+  assert.equal(document.getElementById('shield-status-txt').textContent, 'CAUTION');
   assert.equal(document.getElementById('shield-bar').classList.contains('is-pulsing'), false);
 
-  // Under 30% shield + damaged wing -> red CRITICAL + single pulsation on shield-bar + DÉRIVE G chip
+  // Under 30% shield + damaged wing -> red CRITICAL + single pulsation on shield-bar + DRIFT L chip
   state.shield = 18;
   applyShipPartDamage(state.shipDamage, { partId: 'wing_tip_l', amount: 30, impactType: 'terrain' });
   state.shipDamage.perf.integrityPct = 35;
@@ -489,7 +489,7 @@ test('createHudController D3 vitals thresholds, single pulsation, drift chip, bo
   assert.equal(document.getElementById('shield-bar').classList.contains('is-pulsing'), true);
   assert.equal(document.getElementById('airframe-bar').classList.contains('is-pulsing'), false);
   assert.equal(document.getElementById('drift-chip').classList.contains('is-hidden'), false);
-  assert.equal(document.getElementById('drift-chip').textContent, 'DÉRIVE G');
+  assert.equal(document.getElementById('drift-chip').textContent, 'DRIFT L');
 
   // Boss Phase 2: Boss plate visible, barricade pips active, then subPhase B exposes core
   state.shield = 80;

@@ -299,9 +299,9 @@
           <span class="chip amber" id="bombs-pill"
             >BOMBS <span id="bomb-pips" class="bomb-pips" aria-hidden="true"><s></s><s></s><s></s></span
           ></span>
-          <span class="chip warn is-hidden" id="drift-chip">DÉRIVE G</span>
-          <span class="chip amber" id="st4d-debug-pill" style="display: none">ST4D DEBUG: ON (F4)</span>
-          <span class="chip cy" id="analysis-pill" style="display: none">ANALYSIS: ON (F5)</span>
+          <span class="chip warn is-hidden" id="drift-chip">DRIFT L</span>
+          <span class="chip amber" id="st4d-debug-pill">ST4D DEBUG: ON (F4)</span>
+          <span class="chip cy" id="analysis-pill">ANALYSIS: ON (F5)</span>
         </div>
       </div>
 
@@ -348,7 +348,9 @@
           </div>
         </div>
       </div>
-      <div id="boss-core-chip" class="core-chip is-hidden" aria-live="polite">CORE EXPOSED</div>
+      <div id="boss-core-chip" class="core-chip is-hidden" aria-live="polite">
+        CORE EXPOSED &mdash; HIT THE CORE
+      </div>
 
       <div id="photo-banner" class="glass-panel">
         <span>PHOTO ORBIT</span>
@@ -438,14 +440,13 @@
           <div class="comms-header">
             <span id="comms-speaker" class="name">FOX</span>
             <span id="comms-tag" class="stat">WINGMAN</span>
-            <span class="comms-skip">[&Eacute;chap : passer]</span>
           </div>
           <div id="comms-text" class="txt">All range wings locked. Skim low between the offshore rigs!</div>
         </div>
       </div>
     </div>
 
-    <div id="analysis-overlay" style="display: none" aria-hidden="true">
+    <div id="analysis-overlay" aria-hidden="true">
       <canvas id="analysis-canvas"></canvas>
       <div id="analysis-graph-panel" class="glass-panel">
         <div class="an-header">
@@ -734,7 +735,7 @@
     </div>
 
     <!-- F2 Live Hardware Profiler -->
-    <div id="profiler-panel" class="glass-panel">
+    <div id="profiler-panel" class="glass-panel" role="region" aria-label="Hardware Profiler">
       <div class="panel-hdr">
         <span>HARDWARE PROFILER [F2]</span>
         <button id="btn-close-prof" class="close-mini" tabindex="-1">&#10005;</button>
@@ -1448,11 +1449,11 @@
                   <p>In-game HUD panel opacity &mdash; lower for maximum visibility</p>
                 </div>
                 <div class="d1-slider" data-slider="set-hud-opacity">
-                  <span class="track"></span>
-                  <span class="fill"></span>
-                  <span class="knob"></span>
-                  <input id="set-hud-opacity" type="range" min="0" max="1" step="0.05" value="0.85" />
-                  <span id="val-hud-opacity" class="pct mono">85%</span>
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-hud-opacity" type="range" min="0" max="1" step="0.05" value="0.58" />
+                  <span id="val-hud-opacity" class="pct mono">58%</span>
                 </div>
               </div>
 
@@ -1462,11 +1463,11 @@
                   <p>Pause, briefing &amp; mission report panel transparency</p>
                 </div>
                 <div class="d1-slider" data-slider="set-ui-modal-opacity">
-                  <span class="track"></span>
-                  <span class="fill"></span>
-                  <span class="knob"></span>
-                  <input id="set-ui-modal-opacity" type="range" min="0.45" max="1" step="0.05" value="0.95" />
-                  <span id="val-ui-modal-opacity" class="pct mono">95%</span>
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-ui-modal-opacity" type="range" min="0.35" max="1" step="0.05" value="0.78" />
+                  <span id="val-ui-modal-opacity" class="pct mono">78%</span>
                 </div>
               </div>
 
@@ -1733,7 +1734,7 @@
           </div>
 
           <div class="rep-foot">
-            <button id="btn-retry-sector" type="button" class="btn" style="display: none">
+            <button id="btn-retry-sector" type="button" class="btn is-hidden">
               RETRY SECTOR 01 <kbd>ENTER</kbd>
             </button>
             <button id="btn-replay" type="button" class="btn">FLY AGAIN <kbd>ENTER</kbd><kbd>R</kbd></button>

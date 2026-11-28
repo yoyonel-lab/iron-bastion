@@ -20,7 +20,7 @@ kbd {
 /* Chamfered panels (14px default, glass + hairline + corner ticks) */
 .cut {
   position: relative;
-  background: var(--panel);
+  background: var(--ui-panel-bg);
   clip-path: polygon(
     var(--cut) 0,
     100% 0,
@@ -107,7 +107,7 @@ body.touch-mode .cut.strong {
   padding: 5px 9px;
   border-radius: 3px;
   color: var(--mut);
-  background: rgba(8, 16, 28, 0.5);
+  background: var(--hud-badge-bg);
 }
 
 .chip .dot {
@@ -209,6 +209,7 @@ body.touch-mode .cut.strong {
   align-items: center;
   justify-content: center;
   gap: 10px;
+  min-height: 44px;
   font: 700 13px/1 var(--fd);
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -259,9 +260,12 @@ body.touch-mode .cut.strong {
   color: var(--cyan2);
 }
 
-.btn:focus-visible,
-.toggle:focus-visible,
-.seg button:focus-visible {
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;
 }
@@ -309,6 +313,12 @@ body.touch-mode .cut.strong {
   cursor: pointer;
 }
 
+.toggle::before {
+  content: '';
+  position: absolute;
+  inset: -11px 0;
+}
+
 .toggle::after {
   content: '';
   position: absolute;
@@ -349,11 +359,13 @@ body.touch-mode .cut.strong {
 
 @media (prefers-reduced-motion: reduce) {
   .chip.crit,
-  .bar i.low {
-    animation: none;
+  .chip.crit.is-pulsing,
+  .bar i.low,
+  .bar i.low.is-pulsing {
+    animation: none !important;
   }
   .btn,
   .toggle::after {
-    transition-duration: 0.01ms;
+    transition-duration: 0.01ms !important;
   }
 }
