@@ -1,0 +1,156 @@
+import { CMD } from '../core/commandBus.js';
+import { GAME_STATE, forceGameState } from '../core/gameFsm.js';
+
+/**
+ * Centralized Application Controller subscribing to `AppCommandBus` (`CMD.*`) and routing
+ * discrete UI/Input intents to simulation, audio, photo mode, UI shell, and lazy debug tools.
+ * Replaces the former monkey-patched `uiPanelRef` god-bag in `src/main.js`.
+ */
+export function createAppController({
+  commandBus,
+  state,
+  keys,
+  sim,
+  world,
+  audio,
+  photo,
+  uiShell,
+  dbg = null,
+  clearTransientInputs = () => {},
+}) {
+  function returnToMissionSelect() {
+    state.userPaused = false;
+    clearTransientInputs(keys, state);
+    audio?.silenceEngine?.();
+    uiShell?.comms?.dismissComms?.();
+    world?.arenas?.releaseAll?.();
+    if (world?.boss?.root) world.boss.root.visible = false;
+    if (world?.canyonBoss?.root) world.canyonBoss.root.visible = false;
+    if (world?.boaBoss?.root) world.boaBoss.root.visible = false;
+    forceGameState(state, GAME_STATE.TITLE);
+    uiShell?.endScreen?.hide?.();
+    uiShell?.sectorBanner?.showTitleScreen?.();
+    uiShell?.syncStartScreen?.();
+  }
+
+  function toggleProfiler(force) {
+    dbg?.ensureVramAudit?.();
+    return uiShell?.settingsPanel?.toggleProfiler?.(force);
+  }
+
+  function toggleSettings(force) {
+    return uiShell?.settingsPanel?.toggleSettings?.(force);
+  }
+
+  function togglePause(force) {
+    return uiShell?.pauseMenu?.togglePause?.(force);
+  }
+
+  function toggleSt4dDebug() {
+    if (dbg?.refs?.st4d) {
+      const on = dbg.refs.st4d.toggle();
+      uiShell?.setSt4dOpen?.(on);
+      return on;
+    }
+    dbg?.ensureSt4dDebug?.().then((o) => {
+      const on = o.setEnabled(true);
+      uiShell?.setSt4dOpen?.(on);
+    });
+    return true;
+  }
+
+  function toggleAnalysis() {
+    if (dbg?.refs?.analysis) return dbg.refs.analysis.toggle();
+    dbg?.ensureAnalysisOverlay?.().then((o) => o.setEnabled(true));
+    return true;
+  }
+
+  function toggleShadowInspector(force) {
+    if (dbg?.refs?.shadowInspector) {
+      return typeof force === 'boolean'
+        ? dbg.refs.shadowInspector.setOpen(force)
+        : dbg.refs.shadowInspector.toggle();
+    }
+    if (force === false) return false;
+    dbg?.ensureShadowTools?.().then(({ shadowInspector }) => shadowInspector.setOpen(true));
+    return true;
+  }
+
+  function toggleGiInspector(force) {
+    if (dbg?.refs?.giInspectorPanel) {
+      return typeof force === 'boolean'
+        ? dbg.refs.giInspectorPanel.setOpen(force)
+        : dbg.refs.giInspectorPanel.toggle();
+    }
+    if (force === false) return false;
+    dbg?.ensureGiTools?.().then(({ giInspectorPanel }) => giInspectorPanel.setOpen(true));
+    return true;
+  }
+
+  function toggleBgm() {
+    const on = audio?.toggleBgm?.();
+    uiShell?.syncAudioPills?.({ bgmEnabled: Boolean(on) });
+    return on;
+  }
+
+  function toggleMute() {
+    const sfxOn = audio?.toggleMute?.();
+    uiShell?.syncAudioPills?.({ muted: !sfxOn });
+    return sfxOn;
+  }
+
+  function toggleMouseAim() {
+    state.mouseAim = !state.mouseAim;
+    uiShell?.syncInputModePill?.(state.mouseAim);
+    return state.mouseAim;
+  }
+
+  commandBus.handle(CMD.MISSION_START, (opts) => sim.startMission(opts));
+  commandBus.handle(CMD.MISSION_RETRY, () => sim.retrySector?.());
+  commandBus.handle(CMD.MISSION_ABORT, () => returnToMissionSelect());
+  commandBus.handle(CMD.MISSION_NEXT_SECTOR, (lvl) => sim.startMission({ startLevel: lvl || 2 }));
+  commandBus.handle(CMD.PAUSE_TOGGLE, (force) => togglePause(force));
+  commandBus.handle(CMD.SETTINGS_TOGGLE, (force) => toggleSettings(force));
+  commandBus.handle(CMD.PHOTO_TOGGLE, () => {
+    audio?.playUiClick?.(760);
+    photo?.togglePhotoMode?.();
+  });
+  commandBus.handle(CMD.PHOTO_NEXT_TARGET, () => {
+    state.photoTargetIndex++;
+    audio?.playUiClick?.(980);
+    photo?.focusPhotoSubject?.(true);
+  });
+  commandBus.handle(CMD.PHOTO_RESET_VIEW, () => {
+    audio?.playUiClick?.(820);
+    photo?.focusPhotoSubject?.(true);
+  });
+  commandBus.handle(CMD.PHOTO_TOGGLE_CHROME, () => photo?.togglePhotoUi?.());
+  commandBus.handle(CMD.AUDIO_TOGGLE_BGM, () => toggleBgm());
+  commandBus.handle(CMD.AUDIO_TOGGLE_MUTE, () => toggleMute());
+  commandBus.handle(CMD.INPUT_TOGGLE_MOUSE_AIM, () => toggleMouseAim());
+  commandBus.handle(CMD.COMMS_DISMISS, () => Boolean(uiShell?.comms?.dismissComms?.()));
+  commandBus.handle(CMD.DEBUG_TOGGLE_PROFILER, (force) => toggleProfiler(force));
+  commandBus.handle(CMD.DEBUG_TOGGLE_ST4D, () => toggleSt4dDebug());
+  commandBus.handle(CMD.DEBUG_TOGGLE_ANALYSIS, () => toggleAnalysis());
+  commandBus.handle(CMD.DEBUG_TOGGLE_SHADOWS, (force) => toggleShadowInspector(force));
+  commandBus.handle(CMD.DEBUG_TOGGLE_GI, (force) => toggleGiInspector(force));
+  commandBus.handle(CMD.UI_PAUSE_CYCLE_TAB, (dir) => uiShell?.cyclePauseTab?.(dir));
+  commandBus.handle(CMD.UI_DIALOG_KEY, (e) => Boolean(uiShell?.handleDialogKeydown?.(e)));
+  commandBus.handle(CMD.UI_START_NAV_KEY, (e) => Boolean(uiShell?.handleStartNavKey?.(e)));
+
+  return {
+    returnToMissionSelect,
+    toggleProfiler,
+    toggleSettings,
+    togglePause,
+    toggleSt4dDebug,
+    toggleAnalysis,
+    toggleShadowInspector,
+    toggleGiInspector,
+    toggleBgm,
+    toggleMute,
+    toggleMouseAim,
+    getAnalysisSnapshot: () => dbg?.refs?.analysis?.getSnapshot?.() ?? null,
+    getPauseMenu: () => uiShell?.pauseMenu ?? null,
+  };
+}

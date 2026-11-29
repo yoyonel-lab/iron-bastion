@@ -1,5 +1,6 @@
 import { blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { CMD } from '../core/commandBus.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
 import {
   pressBankButton,
@@ -8,44 +9,6 @@ import {
   photoResetView,
   photoToggleUi,
 } from '../input/actions.js';
-
-export const START_BTNS = [
-  'btn-play',
-  'btn-start-level1',
-  'btn-start-level2',
-  'btn-start-level3',
-  'btn-start-boss2',
-  'btn-start-boss3',
-  'btn-start-boss',
-];
-
-export const END_BTNS = ['btn-retry-sector', 'btn-replay', 'btn-mission-select', 'btn-next-sector'];
-export const PAUSE_BTNS = ['btn-pause-resume', 'btn-pause-restart', 'btn-pause-abort', 'btn-pause-fullscreen'];
-
-function isFocusableVisible(el) {
-  if (!el || el.style?.display === 'none') return false;
-  return !el.classList?.contains?.('is-hidden');
-}
-
-function cycleButtonFocus(ids, dir) {
-  const btns = ids.map((id) => document.getElementById(id)).filter(isFocusableVisible);
-  if (btns.length === 0) return;
-  const idx = btns.indexOf(document.activeElement);
-  const next = idx === -1 ? 0 : (idx + dir + btns.length) % btns.length;
-  btns[next].focus();
-}
-
-export function cycleStartFocus(dir) {
-  cycleButtonFocus(START_BTNS, dir);
-}
-
-export function cycleEndFocus(dir) {
-  cycleButtonFocus(END_BTNS, dir);
-}
-
-export function cyclePauseFocus(dir) {
-  cycleButtonFocus(PAUSE_BTNS, dir);
-}
 
 const START_SHORTCUTS = {
   Digit1: false,
@@ -62,39 +25,20 @@ const START_SHORTCUTS = {
   Numpad6: true,
 };
 
-function handleStartScreenKey(e, sim, ui) {
-  if (e.code in START_SHORTCUTS) {
-    blurActiveControl();
-    sim.startMission(START_SHORTCUTS[e.code]);
-    return true;
-  }
-  if (ui?.handleStartNavKey?.(e)) return true;
-  const focusDir =
-    e.code === 'ArrowRight' || e.code === 'ArrowDown'
-      ? 1
-      : e.code === 'ArrowLeft' || e.code === 'ArrowUp'
-        ? -1
-        : 0;
-  if (focusDir !== 0) {
-    e.preventDefault();
-    cycleStartFocus(focusDir);
-    return true;
-  }
-  if (e.code === 'Enter' || e.code === 'Space') {
-    const activeEl = document.activeElement;
-    if (activeEl && START_BTNS.includes(activeEl.id)) {
-      if (typeof activeEl.click === 'function') {
-        e.preventDefault();
-        activeEl.click();
-      }
-      return true;
-    }
-    e.preventDefault();
-    blurActiveControl();
-    sim.startMission(ui?.getSelectedMissionOpts?.() ?? false);
-    return true;
-  }
-  return false;
+const FKEY_COMMANDS = Object.freeze({
+  F2: [CMD.DEBUG_TOGGLE_PROFILER, 'toggleProfiler'],
+  F3: [CMD.SETTINGS_TOGGLE, 'toggleSettings'],
+  F4: [CMD.DEBUG_TOGGLE_ST4D, 'toggleSt4dDebug'],
+  F5: [CMD.DEBUG_TOGGLE_ANALYSIS, 'toggleAnalysis'],
+  F6: [CMD.DEBUG_TOGGLE_SHADOWS, 'toggleShadowInspector'],
+  F7: [CMD.DEBUG_TOGGLE_GI, 'toggleGiInspector'],
+});
+
+const SHADOW_INSPECTOR_KEYS = new Set(['Space', 'BracketLeft', 'BracketRight', 'Comma', 'Period']);
+
+function dispatchOr(bus, cmd, payload, fallback) {
+  if (bus?.hasHandler?.(cmd)) return bus.dispatch(cmd, payload);
+  return fallback();
 }
 
 function resolveArrowDir(code) {
@@ -103,71 +47,93 @@ function resolveArrowDir(code) {
   return 0;
 }
 
-function triggerPrimaryEndAction(cur, sim) {
-  blurActiveControl();
-  if (cur === GAME_STATE.GAME_OVER) sim.retrySector?.();
-  else sim.startMission(false);
+function handleStartScreenKey(e, sim, ui, commandBus) {
+  if (e.code in START_SHORTCUTS) {
+    blurActiveControl();
+    dispatchOr(commandBus, CMD.MISSION_START, START_SHORTCUTS[e.code], () =>
+      sim.startMission(START_SHORTCUTS[e.code])
+    );
+    return true;
+  }
+  if (dispatchOr(commandBus, CMD.UI_START_NAV_KEY, e, () => ui?.handleStartNavKey?.(e))) return true;
+  const focusDir = resolveArrowDir(e.code);
+  if (focusDir !== 0) {
+    e.preventDefault();
+    ui?.cycleFocus?.('start', focusDir);
+    return true;
+  }
+  if (e.code === 'Enter' || e.code === 'Space') {
+    e.preventDefault();
+    if (ui?.activateFocusedButton?.('start')) return true;
+    blurActiveControl();
+    const opts = ui?.getSelectedMissionOpts?.() ?? false;
+    dispatchOr(commandBus, CMD.MISSION_START, opts, () => sim.startMission(opts));
+    return true;
+  }
+  return false;
 }
 
-function handleEndScreenKey(e, cur, sim) {
+function triggerPrimaryEndAction(cur, sim, commandBus) {
+  blurActiveControl();
+  if (cur === GAME_STATE.GAME_OVER) {
+    dispatchOr(commandBus, CMD.MISSION_RETRY, undefined, () => sim.retrySector?.());
+  } else {
+    dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
+  }
+}
+
+function handleEndScreenKey(e, cur, sim, ui, commandBus) {
   if (e.code === 'Tab') {
     e.preventDefault();
-    cycleEndFocus(e.shiftKey ? -1 : 1);
+    ui?.cycleFocus?.('end', e.shiftKey ? -1 : 1);
     return true;
   }
   const focusDir = resolveArrowDir(e.code);
   if (focusDir !== 0) {
     e.preventDefault();
-    cycleEndFocus(focusDir);
+    ui?.cycleFocus?.('end', focusDir);
     return true;
   }
   if (e.code === 'Enter' || e.code === 'Space') {
-    const activeEl = document.activeElement;
-    if (activeEl && END_BTNS.includes(activeEl.id) && isFocusableVisible(activeEl)) {
-      if (typeof activeEl.click === 'function') {
-        e.preventDefault();
-        activeEl.click();
-      }
-      return true;
-    }
     e.preventDefault();
-    triggerPrimaryEndAction(cur, sim);
+    if (ui?.activateFocusedButton?.('end')) return true;
+    triggerPrimaryEndAction(cur, sim, commandBus);
     return true;
   }
   if (e.code === 'KeyR') {
     e.preventDefault();
-    triggerPrimaryEndAction(cur, sim);
+    triggerPrimaryEndAction(cur, sim, commandBus);
     return true;
   }
   return false;
 }
 
-function handleMenuKey(e, state, sim, ui) {
+function handleMenuKey(e, state, sim, ui, commandBus) {
   const cur = state.fsm.current;
-  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim, ui);
+  if (cur === GAME_STATE.TITLE || state.attractMode) return handleStartScreenKey(e, sim, ui, commandBus);
   if (cur === GAME_STATE.DYING_DIVE || cur === GAME_STATE.DYING_DETONATE) return true;
   if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
     if (state.endScreenGuardTimer > 0) return true;
-    return handleEndScreenKey(e, cur, sim);
+    return handleEndScreenKey(e, cur, sim, ui, commandBus);
   }
   return false;
 }
 
-function handleEscapeKey(state, photo, ui) {
-  if (ui.isGiInspectorOpen?.()) {
-    ui.toggleGiInspector?.(false);
+function handleEscapeKey(state, photo, ui, commandBus) {
+  if (ui?.isGiInspectorOpen?.()) {
+    dispatchOr(commandBus, CMD.DEBUG_TOGGLE_GI, false, () => ui.toggleGiInspector?.(false));
     return true;
   }
-  if (ui.isShadowInspectorOpen?.()) {
-    ui.toggleShadowInspector?.(false);
+  if (ui?.isShadowInspectorOpen?.()) {
+    dispatchOr(commandBus, CMD.DEBUG_TOGGLE_SHADOWS, false, () => ui.toggleShadowInspector?.(false));
     return true;
   }
-  if (ui.isSettingsOpen?.() || ui.isPauseOpen?.()) {
-    ui.toggleSettings(false);
+  if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) {
+    dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui.toggleSettings?.(false));
     return true;
   }
-  if (ui.isProfilerOpen?.()) {
-    ui.toggleProfiler(false);
+  if (ui?.isProfilerOpen?.()) {
+    dispatchOr(commandBus, CMD.DEBUG_TOGGLE_PROFILER, false, () => ui.toggleProfiler?.(false));
     return true;
   }
   if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
@@ -175,79 +141,83 @@ function handleEscapeKey(state, photo, ui) {
     return true;
   }
   const caps = getStateCaps(state.fsm.current);
-  if (ui.togglePause && caps.started && !caps.ended && !state.attractMode) {
-    ui.togglePause(true);
+  if (
+    (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE) || ui?.togglePause) &&
+    caps.started &&
+    !caps.ended &&
+    !state.attractMode
+  ) {
+    dispatchOr(commandBus, CMD.PAUSE_TOGGLE, true, () => ui.togglePause(true));
     return true;
   }
-  if (ui.dismissComms?.()) {
+  if (dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.())) {
     return true;
   }
   return false;
 }
 
-function handlePhotoKey(e, state, photo, sound) {
+function handlePhotoKey(e, state, photo, sound, commandBus) {
   if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO) return false;
   if (e.code === 'Tab') {
     e.preventDefault();
-    photoNextTarget(state, photo, sound);
+    dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound));
     return true;
   }
   if (e.code === 'KeyH') {
-    photoToggleUi(state);
+    dispatchOr(commandBus, CMD.PHOTO_TOGGLE_CHROME, undefined, () => photoToggleUi(state, photo));
     return true;
   }
   if (e.code === 'KeyR') {
-    photoResetView(photo, sound);
+    dispatchOr(commandBus, CMD.PHOTO_RESET_VIEW, undefined, () => photoResetView(photo, sound));
     return true;
   }
   return false;
 }
 
-const UI_FKEY_METHOD = {
-  F2: 'toggleProfiler',
-  F3: 'toggleSettings',
-  F4: 'toggleSt4dDebug',
-  F5: 'toggleAnalysis',
-  F6: 'toggleShadowInspector',
-  F7: 'toggleGiInspector',
-};
-
-const SHADOW_INSPECTOR_KEYS = new Set(['Space', 'BracketLeft', 'BracketRight', 'Comma', 'Period']);
-
-function setPillText(id, text) {
-  const el = document.getElementById(id);
-  if (el) el.textContent = text;
-}
-
-function handleToggleShortcut(code, state, sound, ui) {
+function handleToggleShortcut(code, state, sound, ui, commandBus) {
   if (code === 'KeyM') {
-    state.mouseAim = !state.mouseAim;
-    setPillText('input-mode-pill', state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD');
-  } else if (code === 'KeyN') {
-    setPillText('bgm-pill', sound.toggleBgm() ? 'BGM: ON' : 'BGM: OFF');
-  } else if (code === 'KeyV') {
-    setPillText('sfx-pill', sound.toggleMute() ? 'SFX: ON' : 'SFX: OFF');
-  } else {
-    return false;
-  }
-  ui?.syncStartScreen?.();
-  return true;
-}
-
-function handleGlobalShortcut(e, state, sound, photo, ui) {
-  if (ui.handleDialogKeydown?.(e)) return true;
-  if (e.code === 'Escape') return handleEscapeKey(state, photo, ui);
-  const fnKeyMethod = UI_FKEY_METHOD[e.code];
-  if (fnKeyMethod) {
-    e.preventDefault();
-    ui[fnKeyMethod]?.();
+    dispatchOr(commandBus, CMD.INPUT_TOGGLE_MOUSE_AIM, undefined, () => {
+      state.mouseAim = !state.mouseAim;
+      ui?.syncInputModePill?.(state.mouseAim);
+      ui?.syncStartScreen?.();
+    });
     return true;
   }
-  if (ui.isSettingsOpen?.() || ui.isPauseOpen?.()) return false;
-  if (handleToggleShortcut(e.code, state, sound, ui)) return true;
+  if (code === 'KeyN') {
+    dispatchOr(commandBus, CMD.AUDIO_TOGGLE_BGM, undefined, () => {
+      const on = sound.toggleBgm();
+      ui?.syncAudioPills?.({ bgmEnabled: Boolean(on) });
+      ui?.syncStartScreen?.();
+    });
+    return true;
+  }
+  if (code === 'KeyV') {
+    dispatchOr(commandBus, CMD.AUDIO_TOGGLE_MUTE, undefined, () => {
+      const sfxOn = sound.toggleMute();
+      ui?.syncAudioPills?.({ muted: !sfxOn });
+      ui?.syncStartScreen?.();
+    });
+    return true;
+  }
+  return false;
+}
+
+function handleGlobalShortcut(e, state, sound, photo, ui, commandBus) {
+  if (dispatchOr(commandBus, CMD.UI_DIALOG_KEY, e, () => ui?.handleDialogKeydown?.(e))) return true;
+  if (e.code === 'Escape') return handleEscapeKey(state, photo, ui, commandBus);
+  const fEntry = FKEY_COMMANDS[e.code];
+  if (fEntry) {
+    e.preventDefault();
+    dispatchOr(commandBus, fEntry[0], undefined, () => ui?.[fEntry[1]]?.());
+    return true;
+  }
+  if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) return false;
+  if (handleToggleShortcut(e.code, state, sound, ui, commandBus)) return true;
   if (e.code === 'KeyP') {
-    sound.playUiClick(760);
-    photo.togglePhotoMode();
+    dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => {
+      sound.playUiClick(760);
+      photo.togglePhotoMode();
+    });
     return true;
   }
   return false;
@@ -274,117 +244,6 @@ function handleCombatKey(e, ctx, isFreshPress = true) {
   }
 }
 
-const START_BTN_OPTIONS = [
-  ['btn-play', false],
-  ['btn-start-level1', false],
-  ['btn-start-boss', true],
-  ['btn-start-level2', { startLevel: 2 }],
-  ['btn-start-boss2', { startLevel: 2, jumpToBoss: true }],
-  ['btn-start-level3', { startLevel: 3 }],
-  ['btn-start-boss3', { startLevel: 3, jumpToBoss: true }],
-  ['btn-replay', false],
-];
-
-function bindButtonControls(state, sound, sim, ui) {
-  for (const [id, opts] of START_BTN_OPTIONS) {
-    const el = document.getElementById(id);
-    if (!el) continue;
-    el.addEventListener('click', () => {
-      blurActiveControl();
-      const launchOpts = id === 'btn-play' ? (ui?.getSelectedMissionOpts?.() ?? opts) : opts;
-      sim.startMission(launchOpts);
-    });
-  }
-  const st4dBtn = document.getElementById('btn-st4d-debug');
-  if (st4dBtn) {
-    st4dBtn.addEventListener('click', () => {
-      blurActiveControl();
-      ui?.toggleSt4dDebug?.();
-    });
-  }
-  const analysisBtn = document.getElementById('btn-analysis');
-  if (analysisBtn) {
-    analysisBtn.addEventListener('click', () => {
-      blurActiveControl();
-      ui?.toggleAnalysis?.();
-    });
-  }
-  const retryBtn = document.getElementById('btn-retry-sector');
-  if (retryBtn) {
-    retryBtn.addEventListener('click', () => {
-      blurActiveControl();
-      sim.retrySector?.();
-    });
-  }
-  const missionSelectBtn = document.getElementById('btn-mission-select');
-  if (missionSelectBtn) {
-    missionSelectBtn.addEventListener('click', () => {
-      blurActiveControl();
-      ui?.returnToMissionSelect?.();
-    });
-  }
-  const nextSectorBtn = document.getElementById('btn-next-sector');
-  if (nextSectorBtn) {
-    nextSectorBtn.addEventListener('click', () => {
-      blurActiveControl();
-      const nextLvl = Number.parseInt(nextSectorBtn.dataset?.nextLevel || '2', 10) || 2;
-      sim.startMission({ startLevel: nextLvl });
-    });
-  }
-  const inputModePill = document.getElementById('input-mode-pill');
-  if (inputModePill) {
-    inputModePill.addEventListener('click', () => {
-      state.mouseAim = !state.mouseAim;
-      inputModePill.textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
-      ui?.syncStartScreen?.();
-      blurActiveControl();
-    });
-  }
-  const bgmPill = document.getElementById('bgm-pill');
-  if (bgmPill) {
-    bgmPill.addEventListener('click', () => {
-      const on = sound.toggleBgm();
-      bgmPill.textContent = on ? 'BGM: ON' : 'BGM: OFF';
-      ui?.syncStartScreen?.();
-      blurActiveControl();
-    });
-  }
-  const sfxPill = document.getElementById('sfx-pill');
-  if (sfxPill) {
-    sfxPill.addEventListener('click', () => {
-      const on = sound.toggleMute();
-      sfxPill.textContent = on ? 'SFX: ON' : 'SFX: OFF';
-      ui?.syncStartScreen?.();
-      blurActiveControl();
-    });
-  }
-}
-
-function applyKeyboardLabels(doc, isAzerty) {
-  const steerEl = doc.getElementById('ctrl-steer-kbd');
-  const rollEl = doc.getElementById('ctrl-roll-kbd');
-  if (steerEl) steerEl.textContent = isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS';
-  if (rollEl) {
-    rollEl.textContent = isAzerty
-      ? 'A / E (AZERTY) [Hold / 2\u00d7]'
-      : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]';
-  }
-}
-
-/** Detects AZERTY layout via Keyboard API or French locale fallback and updates start-screen labels. */
-export function syncKeyboardLayoutLabels(doc = globalThis.document, nav = globalThis.navigator) {
-  if (!doc?.getElementById) return;
-  const kbd = nav?.keyboard;
-  if (typeof kbd?.getLayoutMap === 'function') {
-    kbd
-      .getLayoutMap()
-      .then((map) => applyKeyboardLabels(doc, map?.get?.('KeyW') === 'z' || map?.get?.('KeyQ') === 'a'))
-      .catch(() => {});
-    return;
-  }
-  if (nav?.language?.toLowerCase().startsWith('fr')) applyKeyboardLabels(doc, true);
-}
-
 /** Clears held keyboard and mouse combat inputs on focus/visibility loss. */
 export function clearTransientInputs(keys, state) {
   keys.clear();
@@ -401,23 +260,37 @@ export function clearTransientInputs(keys, state) {
   state.mouseY = 0;
 }
 
-/** Binds keyboard, pointer, Photo Mode, Profiler (F2), Settings (F3), and HUD pill controls. */
-export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, photo, ui, haptics = NOOP_HAPTICS }) {
+/**
+ * Pure keyboard & pointer input adapter (zero DOM button ownership).
+ * Dispatches discrete UI/system commands via `commandBus` and writes flight axes to `state`/`keys`.
+ */
+export function bindInputHandlers({
+  state,
+  kin,
+  keys,
+  renderer,
+  sound,
+  sim,
+  photo,
+  ui = null,
+  commandBus = null,
+  haptics = NOOP_HAPTICS,
+  win = globalThis.window,
+}) {
   const ctx = { state, kin, sound, sim, haptics };
-  syncKeyboardLayoutLabels();
 
-  window.addEventListener('keydown', (e) => {
+  win.addEventListener('keydown', (e) => {
     const wasDown = keys.has(e.code);
     keys.add(e.code);
-    if (handleGlobalShortcut(e, state, sound, photo, ui)) return;
-    if (ui.isSettingsOpen?.()) return;
-    if (ui.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
-    if (handleMenuKey(e, state, sim, ui)) return;
-    if (handlePhotoKey(e, state, photo, sound)) return;
+    if (handleGlobalShortcut(e, state, sound, photo, ui, commandBus)) return;
+    if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) return;
+    if (ui?.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
+    if (handleMenuKey(e, state, sim, ui, commandBus)) return;
+    if (handlePhotoKey(e, state, photo, sound, commandBus)) return;
     handleCombatKey(e, ctx, !e.repeat && !wasDown);
   });
 
-  window.addEventListener('keyup', (e) => {
+  win.addEventListener('keyup', (e) => {
     keys.delete(e.code);
     if ((e.code === 'KeyJ' || e.code === 'KeyF') && !keys.has('KeyJ') && !keys.has('KeyF')) {
       state.fireHeld = false;
@@ -427,9 +300,9 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     }
   });
 
-  window.addEventListener('mousemove', (e) => {
-    state.mouseX = (e.clientX / window.innerWidth) * 2 - 1;
-    state.mouseY = -((e.clientY / window.innerHeight) * 2 - 1);
+  win.addEventListener('mousemove', (e) => {
+    state.mouseX = (e.clientX / win.innerWidth) * 2 - 1;
+    state.mouseY = -((e.clientY / win.innerHeight) * 2 - 1);
   });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
@@ -440,7 +313,7 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
       caps.simFrozen ||
       state.attractMode ||
       state.userPaused ||
-      ui.isPauseOpen?.()
+      ui?.isPauseOpen?.()
     ) {
       return;
     }
@@ -456,7 +329,7 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     }
   });
 
-  window.addEventListener('mouseup', (e) => {
+  win.addEventListener('mouseup', (e) => {
     if (e.button === 0) {
       state.fireHeld = false;
       state.fireHoldTime = 0;
@@ -472,10 +345,9 @@ export function bindInputHandlers({ state, kin, keys, renderer, sound, sim, phot
     }
   });
 
-  window.addEventListener('blur', () => clearTransientInputs(keys, state));
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') clearTransientInputs(keys, state);
+  win.addEventListener('blur', () => clearTransientInputs(keys, state));
+  win.document?.addEventListener?.('visibilitychange', () => {
+    if (win.document.visibilityState === 'hidden') clearTransientInputs(keys, state);
   });
-  window.addEventListener('contextmenu', (e) => e.preventDefault());
-  bindButtonControls(state, sound, sim, ui);
+  win.addEventListener('contextmenu', (e) => e.preventDefault());
 }

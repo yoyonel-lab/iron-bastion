@@ -1,4 +1,5 @@
 import { blurActiveControl, resolveSunMode } from '../core/settings.js';
+import { CMD } from '../core/commandBus.js';
 
 const HUD_TRANSLUCENT_SHADOW = '0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72)';
 
@@ -253,6 +254,7 @@ function bindDeclarativeControls(settingsStore) {
  */
 export function initSettingsAndProfiler({
   settingsStore,
+  commandBus = null,
   setAoDebug = null,
   getAoDebug = () => false,
   setWaterDebug = null,
@@ -372,11 +374,27 @@ export function initSettingsAndProfiler({
       blurActiveControl();
     });
   };
-  bindInspectorBtn('btn-dbg-profiler', () => toggleProfiler());
-  bindInspectorBtn('btn-dbg-st4d', () => api.toggleSt4dDebug?.());
-  bindInspectorBtn('btn-dbg-analysis', () => api.toggleAnalysis?.());
-  bindInspectorBtn('btn-dbg-shadows', () => api.toggleShadowInspector?.(), true);
-  bindInspectorBtn('btn-dbg-gi', () => api.toggleGiInspector?.(), true);
+  const dispatchOrFallback = (cmd, fallback) => {
+    if (commandBus?.hasHandler?.(cmd)) commandBus.dispatch(cmd);
+    else fallback();
+  };
+  bindInspectorBtn('btn-dbg-profiler', () =>
+    dispatchOrFallback(CMD.DEBUG_TOGGLE_PROFILER, () => toggleProfiler())
+  );
+  bindInspectorBtn('btn-dbg-st4d', () => dispatchOrFallback(CMD.DEBUG_TOGGLE_ST4D, () => api.toggleSt4dDebug?.()));
+  bindInspectorBtn('btn-dbg-analysis', () =>
+    dispatchOrFallback(CMD.DEBUG_TOGGLE_ANALYSIS, () => api.toggleAnalysis?.())
+  );
+  bindInspectorBtn(
+    'btn-dbg-shadows',
+    () => dispatchOrFallback(CMD.DEBUG_TOGGLE_SHADOWS, () => api.toggleShadowInspector?.()),
+    true
+  );
+  bindInspectorBtn(
+    'btn-dbg-gi',
+    () => dispatchOrFallback(CMD.DEBUG_TOGGLE_GI, () => api.toggleGiInspector?.()),
+    true
+  );
 
   return api;
 }

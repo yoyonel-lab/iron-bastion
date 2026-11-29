@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isAzertyLocale, detectAzertyLayout } from '../core/keyboardLayout.js';
 import { resolveFlightHints, isCriticalVitals, formatCriticalBannerText } from './statusStrings.js';
 import { setCachedText, setCachedClass } from './domFast.js';
 import { createScorePopFlight } from './scorePopFlight.js';
@@ -117,15 +118,10 @@ export function createHudOverlays({
   const chevTfCache = new Array(chevPool.length).fill('');
   const chevActiveCache = new Array(chevPool.length).fill(false);
 
-  let isAzerty = Boolean(nav?.language?.toLowerCase?.().startsWith('fr'));
-  if (typeof nav?.keyboard?.getLayoutMap === 'function') {
-    nav.keyboard
-      .getLayoutMap()
-      .then((map) => {
-        isAzerty = map?.get?.('KeyW') === 'z' || map?.get?.('KeyQ') === 'a';
-      })
-      .catch(() => {});
-  }
+  let isAzerty = isAzertyLocale(nav);
+  detectAzertyLayout(nav, (isAz) => {
+    isAzerty = isAz;
+  });
 
   let lastScore = 0;
   let lastSimTime = 0;

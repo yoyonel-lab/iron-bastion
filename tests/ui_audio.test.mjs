@@ -5,6 +5,7 @@ import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
 import { createSettingsStore } from '../src/core/settingsStore.js';
 import { createDynamicResScaler } from '../src/app/dynamicResScaler.js';
+import { createProfilerProvider } from '../src/app/profilerProvider.js';
 import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
@@ -414,16 +415,14 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     bossShadowMapSize: 256,
     bossShadowMs: 0,
   };
-  const hud = createHudController({
-    state,
-    boss,
-    arenas: {
-      getStats: () => ({ projActive: 2, projCap: 180, enemyActive: 1, enemyCap: 24, fbActive: 0, fbCap: 40 }),
-    },
-    camera: new THREE.PerspectiveCamera(),
+  const mockArenas = {
+    getStats: () => ({ projActive: 2, projCap: 180, enemyActive: 1, enemyCap: 24, fbActive: 0, fbCap: 40 }),
+  };
+  const profilerProvider = createProfilerProvider({
     renderer,
     postfx,
-    settings,
+    arenas: mockArenas,
+    state,
     sound,
     staticShadows: { getStats: () => mockShadowStats },
     auditVram: () => ({
@@ -433,7 +432,14 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
       geoMB: 2.0,
       warnings: [],
     }),
-    applySettingsToEngine: panel.applySettingsToEngine,
+  });
+  const hud = createHudController({
+    state,
+    boss,
+    arenas: mockArenas,
+    camera: new THREE.PerspectiveCamera(),
+    settings,
+    profilerProvider,
     isProfilerOpen: panel.isProfilerOpen,
   });
 

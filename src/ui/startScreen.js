@@ -1,3 +1,5 @@
+import { CMD } from '../core/commandBus.js';
+import { detectAzertyLayout } from '../core/keyboardLayout.js';
 import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
 
 const STORAGE_KEY = 'iron_bastion_progress_v1';
@@ -224,18 +226,6 @@ export function applyStartKeycaps(doc, isAzerty) {
   setKbdGroup(doc, 'bf-roll-keys', isAzerty ? ['A', 'E', '×2'] : ['Q', 'E', '×2']);
 }
 
-function detectAzertyAndSync(doc, nav) {
-  const kbd = nav?.keyboard;
-  if (typeof kbd?.getLayoutMap === 'function') {
-    kbd
-      .getLayoutMap()
-      .then((map) => applyStartKeycaps(doc, map?.get?.('KeyW') === 'z' || map?.get?.('KeyQ') === 'a'))
-      .catch(() => {});
-    return;
-  }
-  if (nav?.language?.toLowerCase().startsWith('fr')) applyStartKeycaps(doc, true);
-}
-
 /**
  * Manages the Screen 01 Briefing start screen: audio/input status chips,
  * settings trigger, AZERTY keycaps, live sector/boss preview & descriptions,
@@ -249,6 +239,7 @@ export function createStartScreenController({
   state = null,
   sound = null,
   ui = null,
+  commandBus = null,
   isTouchEnabled = () => Boolean(doc?.body?.classList?.contains?.('touch-mode')),
   isGamepadActive = () => false,
 } = {}) {
@@ -411,6 +402,10 @@ export function createStartScreenController({
     const bgmChip = doc?.getElementById('bf-bgm-chip');
     if (bgmChip) {
       bgmChip.addEventListener('click', () => {
+        if (commandBus?.hasHandler?.(CMD.AUDIO_TOGGLE_BGM)) {
+          commandBus.dispatch(CMD.AUDIO_TOGGLE_BGM);
+          return;
+        }
         const on = sound?.toggleBgm();
         const hudPill = doc.getElementById('bgm-pill');
         if (hudPill && typeof on === 'boolean') hudPill.textContent = on ? 'BGM: ON' : 'BGM: OFF';
@@ -421,6 +416,10 @@ export function createStartScreenController({
     const sfxChip = doc?.getElementById('bf-sfx-chip');
     if (sfxChip) {
       sfxChip.addEventListener('click', () => {
+        if (commandBus?.hasHandler?.(CMD.AUDIO_TOGGLE_MUTE)) {
+          commandBus.dispatch(CMD.AUDIO_TOGGLE_MUTE);
+          return;
+        }
         const on = sound?.toggleMute();
         const hudPill = doc.getElementById('sfx-pill');
         if (hudPill && typeof on === 'boolean') hudPill.textContent = on ? 'SFX: ON' : 'SFX: OFF';
@@ -431,7 +430,8 @@ export function createStartScreenController({
     const settingsChip = doc?.getElementById('bf-settings-chip');
     if (settingsChip) {
       settingsChip.addEventListener('click', () => {
-        ui?.toggleSettings();
+        if (commandBus?.hasHandler?.(CMD.SETTINGS_TOGGLE)) commandBus.dispatch(CMD.SETTINGS_TOGGLE);
+        else ui?.toggleSettings();
       });
     }
 
@@ -439,6 +439,10 @@ export function createStartScreenController({
     if (inputChip) {
       inputChip.addEventListener('click', () => {
         if (!state || isTouchEnabled()) return;
+        if (commandBus?.hasHandler?.(CMD.INPUT_TOGGLE_MOUSE_AIM)) {
+          commandBus.dispatch(CMD.INPUT_TOGGLE_MOUSE_AIM);
+          return;
+        }
         state.mouseAim = !state.mouseAim;
         const hudPill = doc.getElementById('input-mode-pill');
         if (hudPill) hudPill.textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
@@ -462,9 +466,13 @@ export function createStartScreenController({
       padConnected = false;
       syncInputChip();
     });
+
+    doc
+      ?.getElementById('start-screen')
+      ?.addEventListener('pointerdown', () => sound?.init?.(), { once: true, passive: true });
   }
 
-  detectAzertyAndSync(doc, nav);
+  detectAzertyLayout(nav, (isAz) => applyStartKeycaps(doc, isAz));
   bindEvents();
   syncAll();
 

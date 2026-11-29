@@ -15,6 +15,8 @@ import {
 } from '../src/ui/statusStrings.js';
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { createGamepadController, PAD } from '../src/input/gamepad.js';
+import { CMD, createCommandBus } from '../src/core/commandBus.js';
+import { createUiShell } from '../src/ui/uiShell.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { createSettingsStore } from '../src/core/settingsStore.js';
 import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
@@ -648,6 +650,13 @@ test('Keyboard Escape and Gamepad START toggle pause, cycle tabs, and navigate e
     spawnHomingBolt() {},
   };
 
+  const commandBus = createCommandBus();
+  const uiShell = createUiShell({ commandBus, doc: document });
+  ui.cycleFocus = uiShell.cycleFocus;
+  ui.activateFocusedButton = uiShell.activateFocusedButton;
+  commandBus.handle(CMD.MISSION_ABORT, () => missionSelects++);
+  commandBus.handle(CMD.MISSION_NEXT_SECTOR, (lvl) => sim.startMission({ startLevel: lvl }));
+
   bindInputHandlers({
     state,
     kin,
@@ -657,6 +666,7 @@ test('Keyboard Escape and Gamepad START toggle pause, cycle tabs, and navigate e
     sim,
     photo: { togglePhotoMode() {} },
     ui,
+    commandBus,
   });
 
   // Escape opens pause in flight, Escape again resumes

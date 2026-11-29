@@ -1,6 +1,7 @@
 import { computeStick } from './steer.js';
 import { clamp } from '../core/math.js';
 import { isTouchPreferred } from '../core/device.js';
+import { CMD } from '../core/commandBus.js';
 import {
   triggerBarrelRoll,
   beginLock,
@@ -32,6 +33,7 @@ export function createTouchControls({
   sim,
   photo,
   ui = null,
+  commandBus = null,
   settings,
   haptics = NOOP_HAPTICS,
   win = globalThis.window,
@@ -187,11 +189,12 @@ export function createTouchControls({
   bindTap('touch-btn-photo', () => photo.togglePhotoMode());
   bindTap('touch-btn-pause', () => {
     releaseAll();
-    ui?.togglePause?.();
+    if (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE)) commandBus.dispatch(CMD.PAUSE_TOGGLE);
+    else ui?.togglePause?.();
   });
   bindTap('touch-photo-next', () => photoNextTarget(state, photo, sound));
   bindTap('touch-photo-reset', () => photoResetView(photo, sound));
-  bindTap('touch-photo-hide', () => photoToggleUi(state));
+  bindTap('touch-photo-hide', () => photoToggleUi(state, photo));
   bindTap('touch-photo-resume', () => photo.togglePhotoMode());
 
   function releaseAll() {
