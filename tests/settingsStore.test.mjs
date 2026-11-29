@@ -123,6 +123,27 @@ test('createDynamicResScaler scales down under fpsFloor and recovers up to resCe
   settings.fpsFloor = 0;
   scaler.reset();
   assert.equal(scaler.step(20, true), false);
+
+  // Zero-reallocation onDynamicScale bypasses settingsStore.patch & persist completely
+  let persistHits = 0;
+  const zeroSettings = { ...defaultSettings, preset: 'HIGH', fpsFloor: 60, resScale: 100, resCeiling: 100 };
+  const zeroStore = createSettingsStore(zeroSettings, { persist: () => persistHits++ });
+  const scaledTo = [];
+  const zeroScaler = createDynamicResScaler({
+    settingsStore: zeroStore,
+    onDynamicScale: (next) => scaledTo.push(next),
+  });
+  assert.equal(zeroScaler.step(48, true, 30), true);
+  assert.equal(zeroSettings.resScale, 95);
+  assert.deepEqual(scaledTo, [95]);
+  assert.equal(persistHits, 0);
+  zeroScaler.reset();
+  // Does not scale back up if 1% Low is unhealthy
+  assert.equal(zeroScaler.step(60, true, 25), false);
+  // Scales back up smoothly when both avg FPS & 1% Low are healthy
+  assert.equal(zeroScaler.step(60, true, 52), true);
+  assert.equal(zeroSettings.resScale, 100);
+  assert.equal(persistHits, 0);
 });
 
 test('applyGraphicSettings applies exposure, POM relief defines, uniforms, fast bloom, and composer rebuilds', () => {

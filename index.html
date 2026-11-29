@@ -939,6 +939,40 @@
 
               <div class="p-row">
                 <div class="p-k">
+                  <span class="lbl">FXAA 3.11 (FUSED)</span>
+                  <p>HDR-safe post-FX edge smoothing &mdash; 0 extra FBO / 0 KB VRAM</p>
+                </div>
+                <button
+                  id="tog-fxaa"
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Fused FXAA 3.11"
+                  data-setting-bool="fxaa"
+                  data-custom="1"
+                ></button>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <span class="lbl">SPECULAR AA</span>
+                  <p>Normal-variance GGX roughness clamping &mdash; kills ocean &amp; metal shimmer</p>
+                </div>
+                <button
+                  id="tog-specular-aa"
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Screen-Space Specular AA"
+                  data-setting-bool="specularAA"
+                  data-custom="1"
+                ></button>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
                   <label class="lbl" for="set-ao-int">AMBIENT OCCLUSION</label>
                   <p>Contact shadow intensity &mdash; depth under structures</p>
                 </div>
@@ -1580,7 +1614,7 @@
                     <span id="val-ao-debug" class="mono p-val">Off</span>
                   </div>
                 </div>
-                <div class="p-row p-row-last">
+                <div class="p-row">
                   <div class="p-k"><label class="lbl" for="set-water-debug">WATER DEBUG VIEW</label></div>
                   <div class="p-ctrl-inline">
                     <select id="set-water-debug" class="d1-select">
@@ -1589,6 +1623,18 @@
                       <option value="2">Penetration &amp; Ripples</option>
                     </select>
                     <span id="val-water-debug" class="mono p-val">Off</span>
+                  </div>
+                </div>
+                <div class="p-row p-row-last">
+                  <div class="p-k"><label class="lbl" for="set-aa-debug">AA DEBUG VIEW</label></div>
+                  <div class="p-ctrl-inline">
+                    <select id="set-aa-debug" class="d1-select">
+                      <option value="0" selected>Off (Final)</option>
+                      <option value="1">FXAA Edges (Cyan / Red)</option>
+                      <option value="2">Split A/B (Left ON | Right OFF)</option>
+                      <option value="3">Specular AA Variance Heatmap</option>
+                    </select>
+                    <span id="val-aa-debug" class="mono p-val">Off</span>
                   </div>
                 </div>
               </div>

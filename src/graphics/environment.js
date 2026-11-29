@@ -3,7 +3,7 @@ import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode } from '../core/settings.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 import { syncWaterShaderUniforms } from './waterShaders.js';
-import { syncWaterlineUniforms } from './materials.js';
+import { SHARED_SPECULAR_AA_UNIFORMS, syncWaterlineUniforms } from './materials.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
 import { WATER_RIPPLE_FRAG_PARS, bindWaterRippleUniforms } from './waterPenetration.js';
@@ -386,6 +386,9 @@ export function createEnvironment(scene, renderer, textures, settings) {
     shader.uniforms.uWaveNorm = oceanUniforms.uWaveNorm;
     shader.uniforms.uBiomeMix = oceanUniforms.uBiomeMix;
     shader.uniforms.uJungleMix = oceanUniforms.uJungleMix;
+    shader.uniforms.uSpecularAA = SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA;
+    shader.uniforms.uSpecularAaDebug = SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaDebug;
+    shader.uniforms.uSpecularAaSplitPx = SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaSplitPx;
     bindStaticShadowUniforms(shader.uniforms);
     bindWaterReflectionUniforms(shader.uniforms);
     bindWaterRippleUniforms(shader.uniforms);
@@ -409,6 +412,9 @@ export function createEnvironment(scene, renderer, textures, settings) {
         uniform sampler2D uWaveNorm;
         uniform float uBiomeMix;
         uniform float uJungleMix;
+        uniform float uSpecularAA;
+        uniform float uSpecularAaDebug;
+        uniform float uSpecularAaSplitPx;
         varying vec3 vOceanWorldPos;
         vec3 wnCachedOcean;
         float oceanStaticShadowCached;
@@ -432,6 +438,19 @@ export function createEnvironment(scene, renderer, textures, settings) {
         normal = normalize((viewMatrix * vec4(wnCachedOcean, 0.0)).xyz);`
       )
       .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+        bool _oSaaAllowed = (uSpecularAaDebug > 1.5)
+          ? (gl_FragCoord.x < uSpecularAaSplitPx)
+          : (uSpecularAA > 0.5 || uSpecularAaDebug > 0.5);
+        if (_oSaaAllowed) {
+          vec3 _oNdX = dFdx(normal);
+          vec3 _oNdY = dFdy(normal);
+          float _oNVar = min(max(dot(_oNdX, _oNdX), dot(_oNdY, _oNdY)) * 0.35, 0.18);
+          material.roughness = clamp(sqrt(material.roughness * material.roughness + _oNVar), 0.0525, 1.0);
+        }`
+      )
+      .replace(
         '#include <aomap_fragment>',
         `float _oceanFragDist = length(cameraPosition - vOceanWorldPos);
         oceanStaticShadowCached = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
@@ -446,7 +465,16 @@ export function createEnvironment(scene, renderer, textures, settings) {
         vec3 Lg = normalize(uSunDir);
         vec3 Hg = normalize(Lg + Vg);
         float NdotHg = max(dot(wnGlint, Hg), 0.0);
-        float a2 = 0.055 * 0.055;
+        float _oceanSaaVar = 0.0;
+        bool _oGlintSaa = (uSpecularAaDebug > 1.5)
+          ? (gl_FragCoord.x < uSpecularAaSplitPx)
+          : (uSpecularAA > 0.5 || uSpecularAaDebug > 0.5);
+        if (_oGlintSaa) {
+          vec3 _odx = dFdx(wnGlint);
+          vec3 _ody = dFdy(wnGlint);
+          _oceanSaaVar = min(max(dot(_odx, _odx), dot(_ody, _ody)) * 0.35, 0.16);
+        }
+        float a2 = 0.055 * 0.055 + _oceanSaaVar;
         float denom = (NdotHg * NdotHg * (a2 - 1.0) + 1.0);
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
         float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanStaticShadowCached;
@@ -548,7 +576,12 @@ export function createEnvironment(scene, renderer, textures, settings) {
             jungleLandMask
           );
         }
-        if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
+        if (uSpecularAaDebug > 0.5 && uSpecularAaDebug < 1.5) {
+          float _ov = clamp(_oceanSaaVar / 0.16, 0.0, 1.0);
+          vec3 _ovLo = mix(vec3(0.04, 0.07, 0.14), vec3(0.06, 0.78, 0.94), clamp(_ov * 2.0, 0.0, 1.0));
+          vec3 _ovHi = mix(vec3(0.98, 0.84, 0.12), vec3(1.0, 0.18, 0.12), clamp((_ov - 0.5) * 2.0, 0.0, 1.0));
+          gl_FragColor.rgb = mix(_ovLo, _ovHi, step(0.5, _ov));
+        } else if (uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5) {
           gl_FragColor.rgb = evalStaticShadowDebugColor(vOceanWorldPos, oceanStaticShadowCached);
         } else if (uStaticShadowDebugOpt.w > 0.5) {
           gl_FragColor.rgb = evalWaterRoleDebugColor(gl_FragColor.rgb, oceanStaticShadowCached);

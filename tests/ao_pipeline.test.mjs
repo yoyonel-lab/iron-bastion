@@ -14,7 +14,9 @@ import { createContactAoSystem } from '../src/graphics/contactAo.js';
 import { buildTextures } from '../src/graphics/textures.js';
 import {
   SHARED_AO_UNIFORMS,
+  SHARED_SPECULAR_AA_UNIFORMS,
   syncAoUniforms,
+  syncSpecularAaUniforms,
   applyAmbientOcclusion,
   createMaterialLibrary,
 } from '../src/graphics/materials.js';
@@ -185,18 +187,30 @@ test('L1+L2 Shader & Entity Integration: Arwing, 9 enemies, 3 bosses, and 3-biom
   assert.equal(SHARED_AO_UNIFORMS.uVertAoIntensity.value, 1.2);
   assert.equal(SHARED_AO_UNIFORMS.uAoDebug.value, 1.0);
   syncAoUniforms({ aoMode: 2, aoIntensity: 1.0 }, false);
+  syncSpecularAaUniforms({ specularAA: false });
+  assert.equal(SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA.value, 0.0);
+  syncSpecularAaUniforms({ specularAA: true }, 2, 640);
+  assert.equal(SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA.value, 1.0);
+  assert.equal(SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaDebug.value, 2.0);
+  assert.equal(SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaSplitPx.value, 640);
+  syncSpecularAaUniforms({ specularAA: true }, 3, 640);
+  assert.equal(SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaDebug.value, 1.0);
+  syncSpecularAaUniforms({ specularAA: true }, 0, 640);
+  assert.equal(SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaDebug.value, 0.0);
 
   // applyAmbientOcclusion shader injection check
   const mat = applyAmbientOcclusion(new THREE.MeshStandardMaterial({ aoMap: textures.armorOrmhMap }));
   const shader = {
     uniforms: {},
     vertexShader: '#include <common>\n#include <begin_vertex>',
-    fragmentShader: '#include <common>\n#include <aomap_fragment>\n#include <opaque_fragment>',
+    fragmentShader:
+      '#include <common>\n#include <metalnessmap_fragment>\n#include <lights_physical_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>',
   };
   mat.onBeforeCompile(shader);
   assert.ok(shader.vertexShader.includes('attribute float aAoOcc;'));
   assert.ok(shader.vertexShader.includes('vVertAo = 1.0 - aAoOcc;'));
   assert.ok(shader.fragmentShader.includes('uVertAoIntensity'));
+  assert.ok(shader.fragmentShader.includes('uSpecularAA'));
   assert.ok(shader.fragmentShader.includes('computeSpecularOcclusion'));
   assert.ok(shader.fragmentShader.includes('uAoDebug'));
 

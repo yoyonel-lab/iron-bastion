@@ -190,6 +190,14 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   assert.equal(gfx.getWaterDebugMode(), 2);
   gfx.setWaterDebugMode(0);
   assert.equal(gfx.getWaterDebugMode(), 0);
+  gfx.setAaDebugMode(1);
+  assert.equal(gfx.getAaDebugMode(), 1);
+  gfx.setAaDebugMode(2);
+  assert.equal(gfx.getAaDebugMode(), 2);
+  gfx.setAaDebugMode(3);
+  assert.equal(gfx.getAaDebugMode(), 3);
+  gfx.setAaDebugMode(0);
+  assert.equal(gfx.getAaDebugMode(), 0);
   gfx.applySettings({ ...defaultSettings, pomMode: 1, exposure: 1.15 }, { rebuildTarget: false });
   assert.equal(gfx.renderer.toneMappingExposure, 1.15);
   gfx.setExposurePulse(0.2);

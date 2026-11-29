@@ -321,12 +321,17 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   settingsStore.subscribe('all', () => {
     applied++;
   });
+  let aaDebugMode = 0;
   const panel = initSettingsAndProfiler({
     settingsStore,
     setAoDebug: (v) => {
       aoDebugFlag = Boolean(v);
     },
     getAoDebug: () => aoDebugFlag,
+    setAaDebug: (m) => {
+      aaDebugMode = m;
+    },
+    getAaDebug: () => aaDebugMode,
   });
   panel.toggleProfiler(true);
   panel.toggleSettings(true);
@@ -351,6 +356,12 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   document.getElementById('set-ao-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
   assert.equal(aoDebugFlag, false);
   assert.equal(document.getElementById('val-ao-debug').textContent, 'Off');
+  document.getElementById('set-aa-debug').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(aaDebugMode, 2);
+  assert.equal(document.getElementById('val-aa-debug').textContent, 'Split A/B');
+  document.getElementById('set-aa-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(aaDebugMode, 0);
+  assert.equal(document.getElementById('val-aa-debug').textContent, 'Off');
   assert.equal(settings.resScale, 85);
   assert.equal(settings.msaa, 2);
   assert.equal(settings.aoMode, 1);
@@ -502,6 +513,22 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     lastPrepCpuMs: 0.2,
     lastSubCpuMs: 1.5,
   });
+
+  // Honest 1% Low: 2 worst 100ms spikes in 120 frames must NEVER be discarded
+  const spikeHist = new Float64Array(120).fill(16.67);
+  spikeHist[40] = 100;
+  spikeHist[95] = 100;
+  const spikeStats = {
+    frameHistoryMs: spikeHist,
+    frameCount: 120,
+    lastSimCpuMs: 0.5,
+    lastPrepCpuMs: 0.2,
+    lastSubCpuMs: 1.5,
+  };
+  hud.updateHud(performance.now() + 1450, spikeStats);
+  assert.equal(spikeStats.lastLow1Fps, 10);
+  assert.equal(spikeStats.lastMaxDtMs, 100);
+  assert.equal(document.getElementById('tel-low').textContent, '1% 10');
   assert.equal(document.getElementById('weapon-tier').textContent, 'HYPER LASER');
   assert.equal(document.getElementById('prof-sh-frame').textContent, 'OFF');
 

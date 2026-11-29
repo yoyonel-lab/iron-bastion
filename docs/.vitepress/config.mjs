@@ -76,6 +76,7 @@ export default withMermaid(
           text: 'Explications (Architecture)',
           items: [
             { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
+            { text: 'Anti-Aliasing : FXAA 3.11 & Specular AA', link: '/explanation/anti-aliasing-fxaa-specular' },
             { text: 'Caméras, Cinématiques Boss & Arbitrage', link: '/explanation/cameras-et-cinematiques' },
             { text: 'Soleil HDR & Optique Atmosphérique (AAA)', link: '/explanation/soleil-hdr-et-optique-atmospherique' },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
@@ -106,6 +107,8 @@ export default withMermaid(
             { text: 'ADR-0002 · Camera Director & Boss C²', link: '/adr/0002-camera-director-and-boss-cinematics' },
             { text: 'ADR-0003 · Design System & Perf DOM', link: '/adr/0003-design-system-deep-flight-et-perf-dom' },
             { text: 'ADR-0004 · Architecture Dual-Channel UI/Moteur', link: '/adr/0004-architecture-dual-channel-ui-moteur' },
+            { text: 'ADR-0005 · FXAA 3.11 Fusionné & Specular AA', link: '/adr/0005-fused-perceptual-fxaa-specular-aa' },
+            { text: 'ADR-0006 · DRS 0-Realloc, Dual-Kawase & 1% Low', link: '/adr/0006-zero-realloc-drs-kawase-bloom-honest-1pct' },
           ],
         },
         {

@@ -42,6 +42,13 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?aoDebug=1"
 
+  play:aa:
+    desc: Lancer le jeu avec une vue debug Anti-Aliasing (MODE=split|edges|spec, défaut split)
+    vars:
+      MODE: '{{.MODE | default "split"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?aaDebug={{.MODE}}"
+
   play:shadows:
     desc: Lancer le jeu avec le masque d'ombres statiques en niveaux de gris (?shadowDebug=1)
     cmds:
@@ -84,6 +91,12 @@ tasks:
     desc: Lancer le lecteur BGM / FX standalone (SoundEngine) dans le navigateur
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "bgm.html"
+
+  presentation:
+    aliases: [slides, talk]
+    desc: Ouvrir la présentation technique de conférence Iron Bastion (25 slides autonomes HTML)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "presentation.html"
 
   format:
     desc: Formater le code (Prettier)
@@ -307,6 +320,16 @@ tasks:
     desc: Benchmark Mali-G610 Android ADB A/B de l'optique solaire HDR (SUN_OFF vs SUN_DISC vs SUN_FLARE, FPS + VSync-free gl.finish() + thermique)
     cmds:
       - node ./scripts/bench_sun_gpu.mjs --adb {{.CLI_ARGS}}
+
+  perf:aa:
+    desc: Benchmark Vulkan Desktop A/B de Fused FXAA 3.11 + Specular AA (OFF vs SPEC_AA vs FXAA vs FXAA_SPEC vs MSAA4)
+    cmds:
+      - node ./scripts/bench_aa_gpu.mjs {{.CLI_ARGS}}
+
+  perf:aa:adb:
+    desc: Benchmark Mali-G610 Android ADB A/B de Fused FXAA 3.11 + Specular AA (FPS + VSync-free gl.finish() + thermique)
+    cmds:
+      - node ./scripts/bench_aa_gpu.mjs --adb {{.CLI_ARGS}}
 
   audit:vram:
     desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, Shaders, Passes, 0 gaspillage, 0 leak F6) par preset

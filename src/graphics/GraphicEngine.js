@@ -5,7 +5,7 @@ import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
-import { shouldEnableShadows, resolveSunMode } from '../core/settings.js';
+import { shouldEnableShadows, resolveSunMode, resolveBloomMode } from '../core/settings.js';
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
@@ -17,6 +17,7 @@ import {
   SHARED_AO_UNIFORMS,
   createMaterialLibrary,
   syncAoUniforms,
+  syncSpecularAaUniforms,
   setActiveGiShaderMode,
   syncGiMaterialDefines,
 } from './materials.js';
@@ -772,20 +773,36 @@ function syncReliefDefines(scene, pomEnabled) {
   });
 }
 
-function syncPostfxUniforms(postfx, cfg) {
+const AA_DEBUG_FXAA_MAP = [null, 2.0, 3.0, 0.0];
+
+function syncPostfxAa(postfx, settings) {
+  const dbg = postfx?.getAaDebugMode?.() ?? 0;
+  const width = postfx?.getInternalSize?.()?.width;
+  syncSpecularAaUniforms(settings, dbg, width ? width * 0.5 : null);
+}
+
+function syncFallbackBloom(postfx, cfg) {
+  const mode = resolveBloomMode(cfg);
   const bloomPass = postfx?.getBloomPass?.();
-  const cinematicPass = postfx?.getCinematicPass?.();
-  const useFastBloom = (Number.parseInt(cfg.bloomDiv, 10) || 2) >= 8;
   if (bloomPass) {
     bloomPass.strength = cfg.bloomStr;
-    bloomPass.enabled = !useFastBloom && cfg.bloomStr > 0.001;
+    bloomPass.enabled = mode === 'unreal' || mode === 'kawase';
   }
-  if (!cinematicPass?.uniforms) return;
-  if (cinematicPass.uniforms.uExposure) cinematicPass.uniforms.uExposure.value = cfg.exposure;
-  if (cinematicPass.uniforms.uGrainIntensity) cinematicPass.uniforms.uGrainIntensity.value = cfg.grain;
-  if (cinematicPass.uniforms.uChromaticAberration) cinematicPass.uniforms.uChromaticAberration.value = cfg.ca;
-  if (cinematicPass.uniforms.uFastBloom) {
-    cinematicPass.uniforms.uFastBloom.value = useFastBloom ? cfg.bloomStr * 1.8 : 0;
+  const u = postfx?.getCinematicPass?.()?.uniforms;
+  if (u?.uFastBloom) u.uFastBloom.value = mode === 'fast' ? cfg.bloomStr * 1.8 : 0;
+}
+
+function syncPostfxUniforms(postfx, cfg) {
+  if (typeof postfx?.syncBloomMode === 'function') postfx.syncBloomMode(cfg);
+  else syncFallbackBloom(postfx, cfg);
+  const u = postfx?.getCinematicPass?.()?.uniforms;
+  if (!u) return;
+  if (u.uExposure) u.uExposure.value = cfg.exposure;
+  if (u.uGrainIntensity) u.uGrainIntensity.value = cfg.grain;
+  if (u.uChromaticAberration) u.uChromaticAberration.value = cfg.ca;
+  if (u.uFxaaMode) {
+    const dbg = postfx?.getAaDebugMode?.() || 0;
+    u.uFxaaMode.value = AA_DEBUG_FXAA_MAP[dbg] ?? (cfg.fxaa ? 1.0 : 0.0);
   }
 }
 
@@ -830,6 +847,7 @@ export function applyGraphicSettings({
   if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
   if (rebuildTarget) postfx?.buildComposer?.();
   else postfx?.resizeRenderer?.();
+  syncPostfxAa(postfx, settings);
 }
 
 /**
@@ -885,6 +903,7 @@ export function createGraphicEngine({
 
   const reliefSharedScale = { value: settings.pomMode === 0 ? 0.0 : 0.016 };
   syncAoUniforms(settings, false);
+  syncSpecularAaUniforms(settings);
   setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = createMaterialLibrary(textures, reliefSharedScale);
   const {
@@ -1218,6 +1237,15 @@ export function createGraphicEngine({
     waterPenetration.setDebug(mode === 2);
   };
 
+  const setAaDebugMode = (mode) => {
+    const m = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
+    postfx.setAaDebugMode(m);
+    const sz = postfx.getInternalSize();
+    syncSpecularAaUniforms(settings, m, sz.width * 0.5);
+  };
+
+  const getAaDebugMode = () => postfx.getAaDebugMode();
+
   const getWaterDebugMode = () => {
     if (waterReflections.getStats().debug) return 1;
     if (waterPenetration.getStats().debug) return 2;
@@ -1240,6 +1268,12 @@ export function createGraphicEngine({
       syncWaterReflections: (c) => waterReflections.syncSettings(c),
       rebuildTarget,
     });
+
+  const applyDynamicResScale = (nextScale) => {
+    settings.resScale = nextScale;
+    postfx.setDynamicScale?.(nextScale);
+    syncPostfxAa(postfx, settings);
+  };
 
   return {
     renderer,
@@ -1266,6 +1300,7 @@ export function createGraphicEngine({
     enableMeshShadows,
     applyInterpolatedTransforms,
     applySettings,
+    applyDynamicResScale,
     setExposurePulse,
     setDesaturate,
     setFogNear,
@@ -1287,6 +1322,8 @@ export function createGraphicEngine({
     getWaterPenetrationStats: () => waterPenetration.getStats(),
     setWaterDebugMode,
     getWaterDebugMode,
+    setAaDebugMode,
+    getAaDebugMode,
     getStaticShadowStats: () => ({
       ...staticShadows.getStats(),
       debug: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5,

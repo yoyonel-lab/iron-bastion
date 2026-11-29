@@ -489,7 +489,11 @@ async function boot() {
   const settings = loadSettings();
   const settingsStore = createSettingsStore(settings);
   const commandBus = createCommandBus();
-  const dynamicResScaler = createDynamicResScaler({ settingsStore });
+  let dynamicScaleHandler = null;
+  const dynamicResScaler = createDynamicResScaler({
+    settingsStore,
+    onDynamicScale: (nextScale) => dynamicScaleHandler?.(nextScale),
+  });
   const audio = createAudioEngine(settings);
   const comms = createComms(audio);
   const haptics = createHaptics(settings);
@@ -529,6 +533,7 @@ async function boot() {
     hemiLight,
   } = gfx;
   const { updateBiome, postfx } = gfx;
+  dynamicScaleHandler = gfx.applyDynamicResScale;
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
   if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
   const giModeParam = urlParams.get('giMode');
@@ -540,6 +545,11 @@ async function boot() {
   if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
   if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+  const aaDebugRaw = (urlParams.get('aaDebug') || '').toLowerCase();
+  const aaDebugMap = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
+  if (aaDebugMap[aaDebugRaw]) gfx.setAaDebugMode(aaDebugMap[aaDebugRaw]);
+  else if (urlParams.get('fxaaDebug') === '1') gfx.setAaDebugMode(1);
+  else if (urlParams.get('specAaDebug') === '1') gfx.setAaDebugMode(3);
 
   settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
   settingsStore.subscribe('audio', () => audio.applySettings());
@@ -552,9 +562,16 @@ async function boot() {
     getAoDebug: gfx.getAoDebug,
     setWaterDebug: gfx.setWaterDebugMode,
     getWaterDebug: gfx.getWaterDebugMode,
+    setAaDebug: gfx.setAaDebugMode,
+    getAaDebug: gfx.getAaDebugMode,
     onSettingsOpen: () => telemetryRef?.noteUiOpen?.('settings'),
   });
-  bindViewportEvents({ onResize: postfx.resizeRenderer });
+  bindViewportEvents({
+    onResize: () => {
+      postfx.resizeRenderer();
+      gfx.setAaDebugMode(gfx.getAaDebugMode());
+    },
+  });
 
   if (!instantMode) {
     splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
@@ -682,7 +699,7 @@ async function boot() {
     camera,
     settings,
     profilerProvider,
-    onFpsSample: (fps, canScale) => dynamicResScaler.step(fps, canScale),
+    onFpsSample: (fps, canScale, low1) => dynamicResScaler.step(fps, canScale, low1),
     isProfilerOpen: () => uiShell.isProfilerOpen(),
     isGamepadActive: () => gamepadRef.isActive(),
     onCriticalChange: (active) => comms.setCriticalMode(active),
@@ -930,6 +947,8 @@ async function boot() {
       staticShadows,
       precomputedGi,
       setAoDebug: gfx.setAoDebug,
+      setAaDebug: gfx.setAaDebugMode,
+      getAaDebug: gfx.getAaDebugMode,
       getAoStats: gfx.getAoStats,
       setGiDebug: gfx.setGiDebug,
       getGiStats: gfx.getGiStats,
