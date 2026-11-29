@@ -90,8 +90,52 @@ function isIgnoredAssetUrl(url) {
   return Boolean(url?.endsWith('/favicon.ico'));
 }
 
-function recordCdpError(msg, onConsole, errors) {
+function isExternalGoogleFontUrl(url) {
+  return typeof url === 'string' && /^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url);
+}
+
+function isTransientFontCertReload(errorText, url) {
+  return Boolean(errorText?.includes('ERR_CERT_VERIFIER_CHANGED') && isExternalGoogleFontUrl(url));
+}
+
+function onNetworkRequestWillBeSent(params, _errors, requestUrls) {
+  if (params?.requestId && params?.request?.url) requestUrls.set(params.requestId, params.request.url);
+}
+
+function onNetworkLoadingFinished(params, _errors, requestUrls) {
+  if (params?.requestId) requestUrls.delete(params.requestId);
+}
+
+function onNetworkResponseReceived(params, errors) {
+  const resp = params?.response;
+  if (resp && resp.status >= 400 && !isIgnoredAssetUrl(resp.url)) errors.push(`HTTP ${resp.status}: ${resp.url}`);
+}
+
+function onNetworkLoadingFailed(params, errors, requestUrls) {
+  const reqUrl = params?.requestId ? requestUrls.get(params.requestId) : '';
+  if (params?.requestId) requestUrls.delete(params.requestId);
+  if (!params?.canceled && !isTransientFontCertReload(params?.errorText, reqUrl)) {
+    errors.push(`NET_FAIL: ${params?.errorText || 'unknown'} (${params?.type || ''})`);
+  }
+}
+
+const NETWORK_CDP_HANDLERS = {
+  'Network.requestWillBeSent': onNetworkRequestWillBeSent,
+  'Network.loadingFinished': onNetworkLoadingFinished,
+  'Network.responseReceived': onNetworkResponseReceived,
+  'Network.loadingFailed': onNetworkLoadingFailed,
+};
+
+function recordNetworkCdpError(method, params, errors, requestUrls) {
+  const fn = NETWORK_CDP_HANDLERS[method];
+  if (!fn) return false;
+  fn(params, errors, requestUrls);
+  return true;
+}
+
+function recordCdpError(msg, onConsole, errors, requestUrls) {
   const { method, params } = msg;
+  if (recordNetworkCdpError(method, params, errors, requestUrls)) return;
   if (method === 'Runtime.exceptionThrown') {
     errors.push('EXCEPTION: ' + JSON.stringify(params.exceptionDetails));
     return;
@@ -102,17 +146,8 @@ function recordCdpError(msg, onConsole, errors) {
       errors.push(`${params.type.toUpperCase()}: ${JSON.stringify(params.args)}`);
     return;
   }
-  if (method === 'Network.responseReceived') {
-    const resp = params?.response;
-    if (resp && resp.status >= 400 && !isIgnoredAssetUrl(resp.url))
-      errors.push(`HTTP ${resp.status}: ${resp.url}`);
-    return;
-  }
-  if (method === 'Network.loadingFailed' && !params?.canceled) {
-    errors.push(`NET_FAIL: ${params?.errorText || 'unknown'} (${params?.type || ''})`);
-    return;
-  }
   if (method === 'Log.entryAdded' && params?.entry?.level === 'error' && !isIgnoredAssetUrl(params.entry.url)) {
+    if (isTransientFontCertReload(params.entry.text, params.entry.url)) return;
     errors.push(`LOG_ERROR: ${params.entry.text} (${params.entry.url || ''})`);
   }
 }
@@ -120,8 +155,9 @@ function recordCdpError(msg, onConsole, errors) {
 function createCdpClient(ws, onConsole = null) {
   let id = 1;
   const errors = [];
+  const requestUrls = new Map();
   ws.addEventListener('message', (ev) => {
-    recordCdpError(JSON.parse(ev.data), onConsole, errors);
+    recordCdpError(JSON.parse(ev.data), onConsole, errors, requestUrls);
   });
 
   const call = (method, params = {}) =>
