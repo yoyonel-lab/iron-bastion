@@ -94,7 +94,7 @@ tasks:
 
   presentation:
     aliases: [slides, talk]
-    desc: Ouvrir la présentation technique de conférence Iron Bastion (25 slides autonomes HTML)
+    desc: Ouvrir la présentation technique de conférence Iron Bastion (27 slides autonomes HTML)
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "presentation.html"
 
