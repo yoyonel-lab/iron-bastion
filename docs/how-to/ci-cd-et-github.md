@@ -2,18 +2,18 @@
 
 Ce guide explique comment configurer le dépôt GitHub distant et activer le pipeline [.github/workflows/ci.yml](../../.github/workflows/ci.yml) pour exécuter automatiquement la QA, la sécurité, VitePress et le déploiement atomique sur o2switch.
 
-## 1. Architecture du workflow (`.github/workflows/ci.yml` — 16 jobs cloud)
+## 1. Architecture du workflow (`.github/workflows/ci.yml` — 17 jobs cloud)
 
 Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`, `x64`/`arm64`), Node `24`, cache `npm` et cache VitePress.
 
 1. **`qa-static`** *(t=0)* : `task check` (`gitleaks`, `sanitize_docs`, `node --check`, CDN), `task format:check`, `task lint`, `task cognitive` (`<= 15`), `task cve`, `task test:world:invariants`, `task test:gameplay:feasibility`, `task replay:check` (parité headless), parité `docs/data/st4d.constants.json` et **`task gi:bake:check`** (empreinte SSOT `assets/gi/sectors.gi.bin`).
 2. **`qa-unit`** *(t=0)* : `task test:unit` avec verrou de couverture `c8 >= 80 %` par fichier (lignes, branches, fonctions).
 3. **`build-docs`** *(t=0)* : `DOCS_BASE=/iron-bastion/docs/ task doc:check` (privacy, `gitleaks` + build VitePress + scan `dist`) et publication de l'artifact **`docs-dist`** (`retention-days: 3`), consommé sans rebuild par `e2e-docs` et par le poller CD du Raspberry Pi 4.
-4. **`e2e-desktop` (`7` shards : `1/7` à `7/7`) & `e2e-touch`** *(t=0)* : `task test:e2e` shardé par secteur/boss/transitions et `task test:e2e:touch` dans Chrome headless.
+4. **`e2e-desktop` (`7` shards : `1/7` à `7/7`), `e2e-touch` & `e2e-controls`** *(t=0)* : `task test:e2e` shardé par secteur/boss/transitions, `task test:e2e:touch` (multi-touch paysage/portrait/photo) et `task test:e2e:controls` (parité ISO DualShock 4 / Xbox / AZERTY / souris / coexistence BT Android) dans Chrome headless.
 5. **`replay-webgl-parity` (`4` shards : `sector1`, `sector2`, `sector3`, `campaign`)** *(t=0)* : `task replay:verify -- --only <target>` verrouillant la parité bit-à-bit Headless ↔ WebGL2.
 6. **`e2e-docs`** *(`needs: build-docs`)* : télécharge `docs-dist` et exécute `DOCS_BASE=/iron-bastion/docs/ task test:e2e:docs` (`dev` + `preview` en parallèle sur 22 routes).
 7. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
-   - Sur `main`, dès que les 16 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère l'artifact `docs-dist` déjà audité, génère `version.json`, synchronise atomiquement par `rsync` + bascule symlink sur o2switch, vérifie les 12 codes HTTP (`200`/`403`/`405` incl. `assets/gi/sectors.gi.bin`) et publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
+   - Sur `main`, dès que les 17 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère l'artifact `docs-dist` déjà audité, génère `version.json`, synchronise atomiquement par `rsync` + bascule symlink sur o2switch, vérifie les 12 codes HTTP (`200`/`403`/`405` incl. `assets/gi/sectors.gi.bin`) et publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
 
 ## 2. Préparation avant un `git push`
 
@@ -27,7 +27,7 @@ task verify
 
 ## 3. Prérequis CD sur le Raspberry Pi 4 (0 secret GitHub Actions requis)
 
-Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`16/16` jobs) et le déploiement piloté en *pull* depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
+Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`17/17` jobs) et le déploiement piloté en *pull* depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
 
 | Prérequis RPi4 | Rôle |
 | :--- | :--- |

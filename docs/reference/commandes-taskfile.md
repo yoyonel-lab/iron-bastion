@@ -49,6 +49,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:watch` | Lancer le jeu en local avec un replay 100 % et l'overlay SF6 `F5` (alias `play:replay` ; `TARGET=sector1\|sector2\|sector3\|campaign`, `ANALYSIS=1\|0`) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
+| `task test:e2e:controls` | Test E2E parité ISO contrôles (DualShock 4, Xbox, Clavier AZERTY, Souris Photo, coexistence Tactile+BT) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task probe:water` | Sonde formelle WebGL2 (`serve.sh` ISO) : coordonnées, uniforms eau, draw calls et captures PNG S1/S2/S3 |
 | `task probe:water-reflections` | Sonde formelle WebGL2 (`serve.sh` ISO) : réflexions eau planaires (`Off / Half / Full`), optique S1/S2/S3, Photo Orbit `360°`, `?waterReflDebug=1` et captures PNG |
@@ -63,7 +64,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task audit:vram` | Audit formel GPU/VRAM WebGL2 (`serve.sh` ISO) : inventaire RenderTargets/Textures/Géométries/Shaders par preset (`MOBILE..ULTRA`), détection anti-patterns (`0` gaspillage, `0` doublon GLSL, `0` unkeyed, `0` leak `F6`) |
 | `task audit:gpu` | Alias gouvernance complète GPU (`audit:vram` : budgets SSOT `gpuBudgets.js`, shaders compilés, contrats passes, `byOwner`, anti-leak `F6`) |
 | `task qa` | Chaîne `format:check` + `lint` + `cve` + `test:unit` |
-| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `replay:check` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
+| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `replay:check` + `test:e2e` + `test:e2e:touch` + `test:e2e:controls` + `test:e2e:docs` |
 
 ## Documentation & Benchmarks
 

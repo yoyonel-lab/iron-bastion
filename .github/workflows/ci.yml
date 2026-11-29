@@ -192,6 +192,36 @@ jobs:
           path: /tmp/iron-bastion-e2e
           if-no-files-found: ignore
 
+  e2e-controls:
+    name: E2E ISO Controls (DS4 / Xbox / AZERTY / Mouse / BT)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup cached toolchain (runtime only, zero npm ci)
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+          with-npm-ci: 'false'
+
+      - name: Verify Chrome binary
+        run: google-chrome --version
+
+      - name: Run ISO controls E2E suite
+        run: task test:e2e:controls
+
+      - name: Upload E2E screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-controls-screenshots
+          path: /tmp/iron-bastion-e2e
+          if-no-files-found: ignore
+
   e2e-docs:
     name: E2E VitePress Docs & Labo 3D
     needs: build-docs

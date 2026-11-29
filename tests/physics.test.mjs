@@ -374,12 +374,24 @@ test('C5: roll input buffer executes upon cooldown expiry and analog padBoost mo
 
   state.padBoost = 0.5;
   sim.stepPhysics(0.25);
+  sim.stepPhysics(0.1);
   assert.ok(state.worldSpeed > 78 && state.worldSpeed < 105);
+  state.boost = 1;
+  sim.stepPhysics(0.1);
+  state.boost = 100;
   state.padBoost = 0;
   state.padBrake = 0.5;
   sim.stepPhysics(0.35);
+  sim.stepPhysics(0.1);
   assert.ok(state.worldSpeed < 70 && state.worldSpeed > 40);
   state.padBrake = 0;
+  state.rollTimer = 0;
+  state.rollCooldown = 0;
+  assert.equal(sim.triggerBarrelRoll(-1), true);
+  assert.equal(sim.triggerBarrelRoll(1), false);
+  assert.equal(state.rollBufferDir, 1);
+  sim.fsm.dispatch('OPEN_PAUSE');
+  assert.equal(sim.triggerBarrelRoll(1), false);
   void rolls;
 });
 

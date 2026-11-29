@@ -22,7 +22,10 @@ test('detectGamepadFamily identifies DualShock 4, DualSense, Sony VID 054c, Xbox
   assert.equal(detectGamepadFamily('Sony Interactive Entertainment DualSense Wireless Controller'), 'playstation');
   assert.equal(detectGamepadFamily('DUALSHOCK 4 USB Wireless Adaptor'), 'playstation');
   assert.equal(detectGamepadFamily('PS4 Controller'), 'playstation');
+  assert.equal(detectGamepadFamily('Wireless Controller'), 'playstation');
   assert.equal(detectGamepadFamily('Xbox 360 Controller (XInput STANDARD GAMEPAD)'), 'xbox');
+  assert.equal(detectGamepadFamily('Xbox Wireless Controller (XInput STANDARD GAMEPAD)'), 'xbox');
+  assert.equal(detectGamepadFamily('Microsoft Xbox Series X Controller (Vendor: 045e Product: 0b12)'), 'xbox');
   assert.equal(detectGamepadFamily('Generic USB Gamepad'), 'xbox');
   assert.equal(detectGamepadFamily(''), 'xbox');
   assert.equal(detectGamepadFamily(null), 'xbox');

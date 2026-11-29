@@ -85,6 +85,7 @@ La sonde `scripts/probe_ui_design.mjs` lance un serveur statique isolé (`Cache-
 ```bash
 task qa
 task test:e2e:touch
+task test:e2e:controls
 ```
 
 Pour un benchmark matériel réel sur smartphone Android connecté en ADB (incluant `blinkLayoutCount`, `1% Low` et traces Chrome), suivre [Campagne benchmark ADB](../tutoriels/campagne-benchmark-adb.md) ou exécuter `task perf:matrix`.

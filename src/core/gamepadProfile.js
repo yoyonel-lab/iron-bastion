@@ -27,11 +27,14 @@ export const PAD = Object.freeze({
 
 export const PAD_BUTTON_COUNT = 18;
 
+const XBOX_ID_RE = /xbox|xinput|045e|microsoft/i;
 const PLAYSTATION_ID_RE = /dualshock|dualsense|playstation|ps4|ps5|054c|sony|wireless controller/i;
 
 /** Detects controller glyph family from `Gamepad.id`. Defaults to `'xbox'` for generic standard pads. */
 export function detectGamepadFamily(padId = '') {
-  if (typeof padId === 'string' && PLAYSTATION_ID_RE.test(padId)) return 'playstation';
+  if (typeof padId !== 'string') return 'xbox';
+  if (XBOX_ID_RE.test(padId)) return 'xbox';
+  if (PLAYSTATION_ID_RE.test(padId)) return 'playstation';
   return 'xbox';
 }
 
