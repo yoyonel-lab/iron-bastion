@@ -108,6 +108,7 @@ export default withMermaid(
             { text: 'ADR-0003 · Design System & Perf DOM', link: '/adr/0003-design-system-deep-flight-et-perf-dom' },
             { text: 'ADR-0004 · Architecture Dual-Channel UI/Moteur', link: '/adr/0004-architecture-dual-channel-ui-moteur' },
             { text: 'ADR-0005 · FXAA 3.11 Fusionné & Specular AA', link: '/adr/0005-fused-perceptual-fxaa-specular-aa' },
+            { text: 'ADR-0006 · DRS 0-Realloc, Dual-Kawase & 1% Low', link: '/adr/0006-zero-realloc-drs-kawase-bloom-honest-1pct' },
           ],
         },
         {

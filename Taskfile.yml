@@ -92,6 +92,12 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "bgm.html"
 
+  presentation:
+    aliases: [slides, talk]
+    desc: Ouvrir la présentation technique de conférence Iron Bastion (25 slides autonomes HTML)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "presentation.html"
+
   format:
     desc: Formater le code (Prettier)
     cmds:

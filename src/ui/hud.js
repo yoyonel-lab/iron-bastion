@@ -431,9 +431,17 @@ export function createHudController({
     const avgDt = frameCount > 0 ? sum / n : 16.67;
     const slice = sortScratch.subarray(0, n);
     slice.sort();
-    const p99Ms = slice[Math.max(0, n - 1 - Math.floor(n * 0.02))] || avgDt;
+    // True 1% Low = mean of the slowest 1% frames (never discard worst spikes)
+    const k1 = Math.max(1, Math.ceil(n * 0.01));
+    let slow1Sum = 0;
+    for (let i = n - k1; i < n; i++) slow1Sum += slice[i];
+    const low1Ms = slow1Sum / k1 || avgDt;
+    const maxDtMs = slice[n - 1] || avgDt;
     const fps = Math.round(1000 / Math.max(0.5, avgDt));
-    const low1 = Math.round(1000 / Math.max(0.5, p99Ms));
+    const low1 = Math.round(1000 / Math.max(0.5, low1Ms));
+    loopStats.lastAvgDtMs = avgDt;
+    loopStats.lastLow1Fps = low1;
+    loopStats.lastMaxDtMs = maxDtMs;
     const profOpen = isProfilerOpen();
     if (settings.showFps !== false || profOpen) {
       setText(elTelFps, 'telFps', `${fps} FPS`);
@@ -444,7 +452,7 @@ export function createHudController({
     if (profOpen) updateProfilerDom(nowMs, loopStats);
 
     const caps = getStateCaps(state.fsm.current);
-    if (onFpsSample) onFpsSample(fps, Boolean(caps.started && !caps.simFrozen));
+    if (onFpsSample) onFpsSample(fps, Boolean(caps.started && !caps.simFrozen), low1);
     lastTelUpdate = nowMs;
   }
 

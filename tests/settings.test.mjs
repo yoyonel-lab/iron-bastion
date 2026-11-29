@@ -9,6 +9,8 @@ import {
   saveSettings,
   blurActiveControl,
   shouldEnableShadows,
+  resolveBloomMode,
+  shouldUseFastBloom,
   resolveSunMode,
 } from '../src/core/settings.js';
 
@@ -187,4 +189,19 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
   const customAa = loadSettings();
   assert.equal(customAa.fxaa, false);
   assert.equal(customAa.specularAA, false);
+
+  // 3-tier bloom routing: mobile HIGH/PERF -> Dual-Kawase 2-mip, BALANCED/MOBILE -> 0-RT fast, Desktop/ULTRA -> Unreal
+  const coarseWin = { matchMedia: () => ({ matches: true }) };
+  const fineWin = { matchMedia: () => ({ matches: false }) };
+  assert.equal(resolveBloomMode({ preset: 'HIGH', bloomDiv: 4, bloomStr: 0.26 }, fineWin), 'unreal');
+  assert.equal(resolveBloomMode({ preset: 'HIGH', bloomDiv: 4, bloomStr: 0.26 }, coarseWin), 'kawase');
+  assert.equal(resolveBloomMode({ preset: 'ULTRA', bloomDiv: 2, bloomStr: 0.34 }, coarseWin), 'unreal');
+  assert.equal(resolveBloomMode({ preset: 'BALANCED', bloomDiv: 8, bloomStr: 0.18 }, fineWin), 'fast');
+  assert.equal(resolveBloomMode({ preset: 'HIGH', bloomDiv: 4, bloomStr: 0 }, fineWin), 'off');
+  assert.equal(
+    resolveBloomMode({ preset: 'HIGH', bloomDiv: 4, bloomStr: 0.26, bloomMode: 'kawase' }, fineWin),
+    'kawase'
+  );
+  assert.equal(shouldUseFastBloom({ preset: 'BALANCED', bloomDiv: 8, bloomStr: 0.18 }, fineWin), true);
+  assert.equal(shouldUseFastBloom({ preset: 'HIGH', bloomDiv: 4, bloomStr: 0.26 }, coarseWin), false);
 });

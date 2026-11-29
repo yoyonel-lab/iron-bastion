@@ -131,9 +131,11 @@ export function createProfilerProvider({
     snap.audPeak = `${a.peakVoices} / ${a.droppedVoices}`;
   }
 
-  function read(nowMs, { lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs }) {
+  function read(nowMs, { lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs, lastMaxDtMs = null }) {
     const { width, height } = postfx.getInternalSize();
-    snap.res = `${width}\u00d7${height}`;
+    const alloc = postfx.getAllocatedSize?.();
+    const drsTag = alloc && (alloc.width !== width || alloc.height !== height) ? ` (DRS/${alloc.width})` : '';
+    snap.res = `${width}\u00d7${height}${drsTag}`;
     snap.draw = `${renderer.info.render.calls} / ${renderer.info.render.triangles}`;
     snap.mem = renderer.info.memory
       ? `${renderer.info.memory.geometries} geo / ${renderer.info.memory.textures} tex`
@@ -148,7 +150,8 @@ export function createProfilerProvider({
     snap.fsm = state.fsm.current;
     snap.cpuSim = `${lastSimCpuMs.toFixed(2)} ms`;
     snap.cpuPrep = `${lastPrepCpuMs.toFixed(2)} ms`;
-    snap.cpuSub = `${lastSubCpuMs.toFixed(2)} ms`;
+    const maxTag = Number.isFinite(lastMaxDtMs) ? ` · max ${lastMaxDtMs.toFixed(1)}ms` : '';
+    snap.cpuSub = `${lastSubCpuMs.toFixed(2)} ms${maxTag}`;
     snap.gpuScene = fmtGpu(postfx.gpuTimesMs.scene);
     snap.gpuBloom = fmtGpu(postfx.gpuTimesMs.bloom);
     snap.gpuGrade = fmtGpu(postfx.gpuTimesMs.grade);

@@ -21,7 +21,11 @@ CPU_RATE=4 SAMPLE_MS=2200 SWIFTSHADER=1 task perf:mobile
 | GPU Workstation | Vulkan ANGLE + timer queries WebGL2 | `--use-gl=angle --use-angle=vulkan` |
 
 > [!NOTE]
-> `task perf:mobile` mesure le CPU throttlé, le DOM Blink, les draw calls et la GPU workstation (beaucoup plus rapide qu'un Mali-G610). Pour mesurer les vrais FPS et le comportement thermique SoC, exécutez [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
+> `task perf:mobile` mesure le CPU throttlé, le DOM Blink, les draw calls et la GPU workstation (beaucoup plus rapide qu'un Mali-G610). Pour mesurer les vrais FPS et le comportement thermique SoC, appliquez le **workflow dual** :
+> 1. **Boucle interne rapide (10 s)** : sonde ciblée sur 1 preset/stage (`HIGH` S1 ou `task perf:aa:adb`) pour itérer vite sur un shader, le DRS ou un bloom.
+> 2. **Validation fin de cycle (`task perf:matrix`)** : matrice officielle `5` presets × `6` stages (`iron-bastion-matrix-auto.json`) archivée dans `benchmarks/` + `docs/data/benchmarks-history.json` (seule garantie pour détecter les effets croisés inter-presets, ex. bande passante `ULTRA` `msaa = 4` vs `msaa = 0`). Voir [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
+>
+> En jeu (`F2`), le Profiler affiche le **`1% Low` honnête** (moyenne exacte des `ceil(n × 0.01)` pires frames), le pic **`max Xms`** sur la ligne CPU, et le suffixe **`(DRS/<allocW>)`** sur la résolution interne dès que le DRS sub-viewport abaisse l'échelle sans réallouer de RenderTarget.
 
 ## 2. Profiler le démarrage & les premières frames (`task perf:boot` / `task perf:boot:adb`)
 

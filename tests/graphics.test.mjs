@@ -271,6 +271,62 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
   settings.fxaa = true;
   postfx.resizeRenderer();
   assert.equal(postfx.getCinematicPass().uniforms.uFxaaMode.value, 1.0);
+
+  // Zero-reallocation DRS viewport scaling (msaa=0) across UnrealBloom and Dual-Kawase 2-mip bloom
+  settings.msaa = 0;
+  settings.bloomStr = 0.26;
+  settings.bloomMode = 'unreal';
+  postfx.syncBloomMode(settings);
+  assert.equal(postfx.getBloomMode(), 'unreal');
+  assert.equal(postfx.getRenderTargets().length, 13);
+  const rtBefore = postfx.getHdrRenderTarget();
+  settings.resCeiling = 100;
+  settings.resScale = 100;
+  postfx.resizeRenderer();
+  const alloc = postfx.getAllocatedSize();
+  const sizeAfterCeil = sizeCalls.length;
+  postfx.setDynamicScale(75);
+  assert.equal(sizeCalls.length, sizeAfterCeil);
+  assert.equal(postfx.getHdrRenderTarget(), rtBefore);
+  assert.equal(rtBefore.scissorTest, false);
+  const drsSize = postfx.getInternalSize();
+  assert.ok(drsSize.width < alloc.width);
+  assert.ok(postfx.getCinematicPass().uniforms.uViewportUvScale.value.x < 1.0);
+  assert.ok(postfx.getBloomPass().materialHighPassFilter.uniforms.uViewportUvScale.value.x < 1.0);
+
+  // MSAA > 0 (ULTRA) DRS resizes the backing RT so 4x MSAA resolve + UnrealBloom reclaim bandwidth
+  settings.msaa = 4;
+  settings.resScale = 65;
+  postfx.setDynamicScale(65);
+  assert.ok(postfx.getAllocatedSize().width < alloc.width);
+  settings.msaa = 0;
+  settings.resScale = 100;
+  postfx.resizeRenderer();
+
+  // Switch live to Dual-Kawase 2-mip bloom (only 2 bloom RTs = 4 total, 3 passes, fused composite)
+  settings.bloomMode = 'kawase';
+  postfx.syncBloomMode(settings);
+  assert.equal(postfx.getBloomMode(), 'kawase');
+  assert.equal(postfx.getRenderTargets().length, 4);
+  assert.ok(postfx.getCinematicPass().uniforms.tBloom.value);
+  assert.ok(postfx.getCinematicPass().uniforms.uKawaseBloomStr.value > 0);
+  postfx.setDynamicScale(70);
+  assert.ok(postfx.getBloomPass().down1Mat.uniforms.uViewportUvScale.value.x < 1.0);
+  postfx.getCinematicPass().enabled = true;
+  postfx.render();
+  postfx.resizeRenderer();
+  postfx.getBloomPass().enabled = false;
+  postfx.render();
+  assert.equal(postfx.getCinematicPass().uniforms.uKawaseBloomStr.value, 0);
+  assert.equal(postfx.gpuTimesMs.bloom, null);
+
+  // FastBloom disposes Kawase RTs cleanly (only 2 RTs total)
+  settings.bloomMode = 'fast';
+  postfx.syncBloomMode(settings);
+  assert.equal(postfx.getBloomMode(), 'fast');
+  assert.equal(postfx.getRenderTargets().length, 2);
+  assert.equal(postfx.getCinematicPass().uniforms.tBloom.value, null);
+  assert.ok(postfx.getCinematicPass().uniforms.uFastBloom.value > 0);
 });
 
 test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on HIGH/ULTRA and gates off on MOBILE', () => {
@@ -408,7 +464,8 @@ test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on H
   assert.equal(postfx.getSunFlareState().rawVis, 0);
   assert.equal(postfx.getSunFlareState().vis, 0);
 
-  // Context loss: gl.createQuery() returning null must not invoke beginQuery with null
+  // Context loss: after flush, gl.createQuery() returning null must not invoke beginQuery with null
+  postfx.buildComposer();
   const prevBegins = beginCalls;
   occGl.createQuery = () => null;
   postfx.render();

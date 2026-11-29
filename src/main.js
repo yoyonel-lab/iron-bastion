@@ -489,7 +489,11 @@ async function boot() {
   const settings = loadSettings();
   const settingsStore = createSettingsStore(settings);
   const commandBus = createCommandBus();
-  const dynamicResScaler = createDynamicResScaler({ settingsStore });
+  let dynamicScaleHandler = null;
+  const dynamicResScaler = createDynamicResScaler({
+    settingsStore,
+    onDynamicScale: (nextScale) => dynamicScaleHandler?.(nextScale),
+  });
   const audio = createAudioEngine(settings);
   const comms = createComms(audio);
   const haptics = createHaptics(settings);
@@ -529,6 +533,7 @@ async function boot() {
     hemiLight,
   } = gfx;
   const { updateBiome, postfx } = gfx;
+  dynamicScaleHandler = gfx.applyDynamicResScale;
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
   if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
   const giModeParam = urlParams.get('giMode');
@@ -694,7 +699,7 @@ async function boot() {
     camera,
     settings,
     profilerProvider,
-    onFpsSample: (fps, canScale) => dynamicResScaler.step(fps, canScale),
+    onFpsSample: (fps, canScale, low1) => dynamicResScaler.step(fps, canScale, low1),
     isProfilerOpen: () => uiShell.isProfilerOpen(),
     isGamepadActive: () => gamepadRef.isActive(),
     onCriticalChange: (active) => comms.setCriticalMode(active),
