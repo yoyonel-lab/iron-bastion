@@ -259,3 +259,96 @@ export function navigateDialogKey(e, { container, doc, cycleTab, isAbortConfirmi
   }
   return false;
 }
+
+function dispatchControlEvent(el, type) {
+  if (typeof el?.dispatchEvent !== 'function') return;
+  const ev = typeof Event === 'function' ? new Event(type, { bubbles: true }) : { type, target: el };
+  el.dispatchEvent(ev);
+}
+
+function adjustRangeSlider(el, dir, sound) {
+  const min = Number.parseFloat(el.min);
+  const max = Number.parseFloat(el.max);
+  const stepRaw = Number.parseFloat(el.step);
+  const cur = Number.parseFloat(el.value);
+  const lo = Number.isFinite(min) ? min : 0;
+  const hi = Number.isFinite(max) ? max : 100;
+  const step = Number.isFinite(stepRaw) && stepRaw > 0 ? stepRaw : (hi - lo) / 20 || 1;
+  const next = Math.max(lo, Math.min(hi, (Number.isFinite(cur) ? cur : lo) + dir * step));
+  const stepStr = String(step);
+  const decimals = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
+  const nextStr = decimals > 0 ? next.toFixed(decimals) : String(Math.round(next));
+  if (String(el.value) === nextStr) return true;
+  el.value = nextStr;
+  dispatchControlEvent(el, 'input');
+  sound?.playUiClick?.(dir > 0 ? 740 : 620);
+  return true;
+}
+
+function adjustSelectControl(el, dir, sound) {
+  const len = el.options?.length || 0;
+  if (len === 0) return false;
+  const curIdx = Number.isInteger(el.selectedIndex) && el.selectedIndex >= 0 ? el.selectedIndex : 0;
+  const nextIdx = (curIdx + dir + len) % len;
+  el.selectedIndex = nextIdx;
+  if (el.options[nextIdx]?.value !== undefined) el.value = el.options[nextIdx].value;
+  dispatchControlEvent(el, 'change');
+  sound?.playUiClick?.(720);
+  return true;
+}
+
+/** Adjusts a focused `<input type="range">` or `<select>` by `dir` (-1 | +1) for gamepad parity. */
+export function adjustDialogControl(el, dir, sound = null) {
+  if (!el || !dir) return false;
+  const tag = el.tagName?.toUpperCase?.();
+  if (tag === 'INPUT' && el.type === 'range') return adjustRangeSlider(el, dir, sound);
+  if (tag === 'SELECT') return adjustSelectControl(el, dir, sound);
+  return false;
+}
+
+/** Activates the focused control inside a dialog (button, toggle, summary, select) for gamepad A/×. */
+export function activateDialogControl(el, sound = null) {
+  if (!el) return false;
+  const tag = el.tagName?.toUpperCase?.();
+  if (tag === 'SELECT') return adjustSelectControl(el, 1, sound);
+  if (tag === 'SUMMARY') {
+    const details = el.closest?.('details') || el.parentElement;
+    if (details && typeof details.open === 'boolean') {
+      details.open = !details.open;
+      sound?.playUiClick?.(760);
+      return true;
+    }
+  }
+  if (typeof el.click === 'function') {
+    el.click();
+    sound?.playUiClick?.(780);
+    return true;
+  }
+  return false;
+}
+
+function stepSelectRowVertical(dirY, active, controls, sound) {
+  const rows = buildDialogRows(controls);
+  const pos = locateInGrid(rows, active);
+  const nextRowIdx = pos ? (pos.r + (dirY > 0 ? 1 : -1) + rows.length) % rows.length : 0;
+  focusControl(pickRowTarget(rows[nextRowIdx], 0), sound);
+  return true;
+}
+
+/** Full 2D gamepad navigation & inline control adjustment inside the Pause / Settings dialog. */
+export function stepDialogGamepad(dirX, dirY, { container, doc, cycleTab, sound = null }) {
+  const controls = getVisibleDialogControls(container, doc);
+  if (controls.length === 0) return false;
+  const active = doc?.activeElement || null;
+  if (dirX !== 0) {
+    if (adjustDialogControl(active, dirX, sound)) return true;
+    const fakeEv = { code: dirX > 0 ? 'ArrowRight' : 'ArrowLeft', preventDefault() {} };
+    if (handleDialogHorizontal(fakeEv, active, controls, cycleTab, sound)) return true;
+  }
+  if (dirY === 0) return false;
+  if (active?.tagName?.toUpperCase?.() === 'SELECT') {
+    return stepSelectRowVertical(dirY, active, controls, sound);
+  }
+  const fakeEv = { code: dirY > 0 ? 'ArrowDown' : 'ArrowUp', preventDefault() {} };
+  return handleDialogVertical(fakeEv, active, controls, sound);
+}

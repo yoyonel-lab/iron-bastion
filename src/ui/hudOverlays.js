@@ -96,6 +96,7 @@ export function createHudOverlays({
   win = globalThis.window,
   nav = globalThis.navigator,
   isGamepadActive = () => false,
+  getGamepadFamily = () => 'xbox',
   onCriticalAlert = null,
   onCriticalChange = null,
 } = {}) {
@@ -259,11 +260,19 @@ export function createHudOverlays({
     lastShield = sh;
 
     const pad = Boolean(isGamepadActive());
-    const nextKey = `${isBoss ? 1 : 0}:${isCoreExposed ? 1 : 0}:${isCritical ? 1 : 0}:${pad ? 1 : 0}:${isAzerty ? 1 : 0}`;
+    const fam = pad ? getGamepadFamily() || 'xbox' : '';
+    const nextKey = `${isBoss ? 1 : 0}:${isCoreExposed ? 1 : 0}:${isCritical ? 1 : 0}:${pad ? 1 : 0}:${fam}:${isAzerty ? 1 : 0}`;
     if (nextKey !== hintKey) {
       hintKey = nextKey;
       quietFlightTime = 0;
-      const items = resolveFlightHints({ isBoss, isCoreExposed, isCritical, isGamepad: pad, isAzerty });
+      const items = resolveFlightHints({
+        isBoss,
+        isCoreExposed,
+        isCritical,
+        isGamepad: pad,
+        gamepadFamily: fam || 'xbox',
+        isAzerty,
+      });
       renderHintChildren(doc, elHints, items);
       setCachedClass(domCache, elHints, 'hintCrit', 'is-crit', isCritical);
     }

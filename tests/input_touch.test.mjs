@@ -41,6 +41,9 @@ function setup(domOpts = { coarse: true }, settingsOverride = {}) {
   const sim = {
     triggerNovaBomb: () => calls.bombs++,
     spawnHomingBolt: () => calls.homings++,
+    skipTransition: () => {
+      calls.skips = (calls.skips || 0) + 1;
+    },
   };
   const photo = {
     togglePhotoMode: () => calls.photoToggles++,
@@ -188,8 +191,8 @@ test('FIRE button: hold begins lock + fire, release homes in and stops firing', 
   assert.equal(fire.classList.contains('pressed'), false);
 });
 
-test('BOOST / BRAKE hold virtual keys; BOMB, ROLL and PHOTO buttons tap', () => {
-  const { state, keys, kin, calls, el } = setup();
+test('BOOST / BRAKE hold virtual keys; BANK L/R hold wing bank + double-tap roll; BOMB, PHOTO, PAUSE & transition skip', () => {
+  const { state, keys, calls, el } = setup();
 
   el('touch-btn-boost').dispatchEvent(ev('pointerdown', { pointerId: 21 }));
   assert.ok(keys.has('Space'));
@@ -205,17 +208,38 @@ test('BOOST / BRAKE hold virtual keys; BOMB, ROLL and PHOTO buttons tap', () => 
   el('touch-btn-bomb').dispatchEvent(ev('pointerup', { pointerId: 23 }));
   assert.equal(calls.bombs, 1);
 
-  kin.shipVel.x = 5;
-  el('touch-btn-roll').dispatchEvent(ev('pointerdown', { pointerId: 24 }));
-  el('touch-btn-roll').dispatchEvent(ev('pointerup', { pointerId: 24 }));
-  assert.equal(state.rollDir, -1);
+  // Single hold on BANK L sets touchBank=+1 without rolling; second tap rolls left (dir=+1)
+  el('touch-btn-bank-l').dispatchEvent(ev('pointerdown', { pointerId: 24 }));
+  assert.equal(state.touchBank, 1);
+  assert.equal(calls.rolls.length, 0);
+  el('touch-btn-bank-l').dispatchEvent(ev('pointerup', { pointerId: 24 }));
+  assert.equal(state.touchBank, 0);
+  el('touch-btn-bank-l').dispatchEvent(ev('pointerdown', { pointerId: 241 }));
+  el('touch-btn-bank-l').dispatchEvent(ev('pointerup', { pointerId: 241 }));
+  assert.equal(state.rollDir, 1);
+  assert.equal(calls.rolls.length, 1);
+
   state.rollTimer = 0;
   state.rollCooldown = 0;
-  kin.shipVel.x = -5;
-  el('touch-btn-roll').dispatchEvent(ev('pointerdown', { pointerId: 25 }));
-  el('touch-btn-roll').dispatchEvent(ev('pointerup', { pointerId: 25 }));
-  assert.equal(state.rollDir, 1);
+  // Single hold on BANK R sets touchBank=-1; second tap rolls right (dir=-1)
+  el('touch-btn-bank-r').dispatchEvent(ev('pointerdown', { pointerId: 25 }));
+  assert.equal(state.touchBank, -1);
+  el('touch-btn-bank-r').dispatchEvent(ev('pointerup', { pointerId: 25 }));
+  assert.equal(state.touchBank, 0);
+  el('touch-btn-bank-r').dispatchEvent(ev('pointerdown', { pointerId: 251 }));
+  el('touch-btn-bank-r').dispatchEvent(ev('pointerup', { pointerId: 251 }));
+  assert.equal(state.rollDir, -1);
+  assert.equal(calls.rolls.length, 2);
   assert.equal(calls.haptic, 2);
+
+  // Tap action zone or BOOST during transition skips transition
+  forceGameState(state, GAME_STATE.STAGE_INTRO);
+  el('touch-action-zone').dispatchEvent(ev('pointerdown', { pointerId: 28, clientX: 500, clientY: 200 }));
+  el('touch-action-zone').dispatchEvent(ev('pointerup', { pointerId: 28, clientX: 504, clientY: 202 }));
+  assert.equal(calls.skips, 1);
+  el('touch-btn-boost').dispatchEvent(ev('pointerdown', { pointerId: 29 }));
+  el('touch-btn-boost').dispatchEvent(ev('pointerup', { pointerId: 29 }));
+  assert.equal(calls.skips, 2);
 
   el('touch-btn-photo').dispatchEvent(ev('pointerdown', { pointerId: 26 }));
   assert.equal(calls.photoToggles, 1);
@@ -224,6 +248,29 @@ test('BOOST / BRAKE hold virtual keys; BOMB, ROLL and PHOTO buttons tap', () => 
   el('touch-btn-pause').dispatchEvent(ev('pointerdown', { pointerId: 27 }));
   assert.equal(calls.pauseToggles, 1);
   el('touch-btn-pause').dispatchEvent(ev('pointerup', { pointerId: 27 }));
+});
+
+test('setGamepadOverride hides touch controls on Android+BT pad and touch pointer wakes it back', () => {
+  let woke = 0;
+  createDomMock({ coarse: true });
+  const { state, kin, keys } = createGameState();
+  const touch = createTouchControls({
+    state,
+    kin,
+    keys,
+    sound: { playBarrelRoll() {}, playUiClick() {} },
+    sim: { triggerNovaBomb() {}, spawnHomingBolt() {} },
+    photo: { togglePhotoMode() {}, focusPhotoSubject() {} },
+    settings: { ...defaultSettings },
+    onTouchWake: () => woke++,
+  });
+  assert.equal(touch.isEnabled(), true);
+  touch.setGamepadOverride(true);
+  assert.equal(touch.isEnabled(), false);
+  assert.equal(state.autoFire, false);
+  window.dispatchEvent(ev('pointerdown', { pointerType: 'touch' }));
+  assert.equal(touch.isEnabled(), true);
+  assert.equal(woke, 1);
 });
 
 test('Photo bar buttons cycle target, reset, hide UI and resume', () => {

@@ -250,6 +250,27 @@ test('createPauseMenuController handles pause freeze, BGM 30% ducking, tabs, abo
   assert.equal(menu.handleDialogKeydown({ code: 'Tab', shiftKey: true, preventDefault() {} }), true);
   assert.equal(document.activeElement, f2);
 
+  document.activeElement = f1;
+  assert.equal(menu.navigateGamepad(0, 1), true);
+  assert.equal(document.activeElement, f2);
+  let f2Clicks = 0;
+  f2.addEventListener('click', () => f2Clicks++);
+  assert.equal(menu.activateGamepad(), true);
+  assert.equal(f2Clicks, 1);
+
+  // backGamepad cancels abort confirmation before closing pause
+  document.getElementById('btn-pause-abort').click();
+  assert.equal(menu.isAbortConfirming(), true);
+  assert.equal(menu.backGamepad(), true);
+  assert.equal(menu.isAbortConfirming(), false);
+  assert.equal(menu.isOpen(), true);
+  assert.equal(menu.backGamepad(), true);
+  assert.equal(menu.isOpen(), false);
+  assert.equal(menu.navigateGamepad(0, 1), false);
+  assert.equal(menu.activateGamepad(), false);
+  assert.equal(menu.backGamepad(), false);
+  menu.togglePause(true);
+
   document.activeElement = tabEls[0];
   assert.equal(menu.handleDialogKeydown({ code: 'ArrowRight', preventDefault() {} }), true);
   assert.equal(menu.handleDialogKeydown({ code: 'ArrowLeft', preventDefault() {} }), true);
@@ -287,7 +308,7 @@ test('createPauseMenuController handles pause freeze, BGM 30% ducking, tabs, abo
   assert.equal(Array.isArray(resumeBtn._children), true);
   // Calling open while already open refreshes without re-entering pause
   assert.equal(menu.toggleSettings(true), true);
-  assert.equal(entered, 5);
+  assert.equal(entered, 6);
   // Backdrop click on inner child does NOT close modal
   document.getElementById('pause-screen').dispatchEvent({ type: 'click', target: resumeBtn });
   assert.equal(menu.isOpen(), true);

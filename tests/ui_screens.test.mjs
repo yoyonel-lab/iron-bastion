@@ -101,11 +101,13 @@ test('createPhotoOverlay owns photo mode DOM chrome without touching gameplay st
   const overlay = createPhotoOverlay({ doc: document });
   overlay.setActive(true);
   overlay.setSubject('4. IRON BASTION BOSS');
+  overlay.syncHint({ isGamepad: true, gamepadFamily: 'playstation' });
   overlay.setChromeHidden(true);
   assert.equal(document.body.classList.contains('photo-mode'), true);
   assert.equal(document.getElementById('photo-banner').classList.contains('active'), true);
   assert.equal(document.getElementById('tel-sim').textContent, 'PAUSED // PHOTO');
   assert.equal(document.getElementById('photo-subject').textContent, '4. IRON BASTION BOSS');
+  assert.ok(document.getElementById('photo-keys-hint').textContent.includes('[L2/R2] ZOOM'));
   assert.equal(document.getElementById('hud').classList.contains('chrome-hidden'), true);
 
   overlay.setActive(false);

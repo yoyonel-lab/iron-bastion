@@ -108,17 +108,19 @@ Toute modification passe par `settingsStore.patch(partial, opts)` ou `settingsSt
 
 *(Compatibilité benchmarks : `settingsStore.settings === window.__IRON_BASTION__.settings` ; `window.__IRON_BASTION__.applySettings(rebuild)` délègue à `settingsStore.commit({ rebuildTarget })`.)*
 
-### 6.2 Catalogue des 22 commandes `CMD.*` (`src/core/commandBus.js`)
+### 6.2 Catalogue des 23 commandes `CMD.*` (`src/core/commandBus.js`)
 
-Émises par `src/ui/uiShell.js`, `src/input/keyboardMouse.js` et `src/input/gamepad.js` ; consommées centralement par `src/app/appController.js` (`10.9 ns/dispatch`, `~0 B` GC) :
+Émises par `src/ui/uiShell.js`, `src/input/keyboardMouse.js`, `src/input/touchControls.js` et `src/input/gamepad.js` ; consommées centralement par `src/app/appController.js` (`10.9 ns/dispatch`, `~0 B` GC) :
 
 | Groupe | Commandes `CMD.*` | Cible dans `AppController` |
 | :--- | :--- | :--- |
-| **Mission** | `MISSION_START`, `MISSION_RETRY`, `MISSION_ABORT`, `MISSION_NEXT_SECTOR` | `sim.startMission`, `sim.retrySector`, `returnToMissionSelect` |
+| **Mission** | `MISSION_START`, `MISSION_RETRY`, `MISSION_ABORT`, `MISSION_NEXT_SECTOR`, `TRANSITION_SKIP` | `sim.startMission`, `sim.retrySector`, `sim.skipTransition`, `returnToMissionSelect` |
 | **Modales & Navigation** | `PAUSE_TOGGLE`, `SETTINGS_TOGGLE`, `UI_PAUSE_CYCLE_TAB`, `UI_DIALOG_KEY`, `UI_START_NAV_KEY` | `uiShell.pauseMenu`, `uiShell.settingsPanel`, `uiShell` |
-| **Mode Photo** | `PHOTO_TOGGLE`, `PHOTO_NEXT_TARGET`, `PHOTO_RESET_VIEW`, `PHOTO_TOGGLE_CHROME` | `photoMode` (`src/gameplay/photoMode.js`) + `photoOverlay` |
+| **Mode Photo** | `PHOTO_TOGGLE`, `PHOTO_NEXT_TARGET`, `PHOTO_RESET_VIEW`, `PHOTO_TOGGLE_CHROME` | `photoMode` (`src/gameplay/photoMode.js`) + `photoOverlay` (barre `#touch-photo-bar` desktop + mobile) |
 | **Audio / Input / Comms** | `AUDIO_TOGGLE_BGM`, `AUDIO_TOGGLE_MUTE`, `INPUT_TOGGLE_MOUSE_AIM`, `COMMS_DISMISS` | `AudioEngine`, `state.mouseAim`, `uiShell.comms` |
 | **Inspecteurs Debug** | `DEBUG_TOGGLE_PROFILER`, `DEBUG_TOGGLE_ST4D`, `DEBUG_TOGGLE_ANALYSIS`, `DEBUG_TOGGLE_SHADOWS`, `DEBUG_TOGGLE_GI` | Chargement paresseux des modules debug + `uiShell` |
+
+*(Profils périphériques SSOT : `src/core/keyboardLayout.js` pour AZERTY/QWERTY et `src/core/gamepadProfile.js` pour les glyphes dynamiques PlayStation DualShock 4/5 vs Xbox/Générique ; boutons tactiles `◀ BANK` / `BANK ▶` ISO `Hold / 2×` et `#btn-fullscreen` dédiés dans `#touch-controls`.)*
 
 ### 6.3 Verrous statiques CI (`eslint.config.mjs`)
 

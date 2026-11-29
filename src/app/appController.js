@@ -137,6 +137,7 @@ export function createAppController({
   commandBus.handle(CMD.UI_PAUSE_CYCLE_TAB, (dir) => uiShell?.cyclePauseTab?.(dir));
   commandBus.handle(CMD.UI_DIALOG_KEY, (e) => Boolean(uiShell?.handleDialogKeydown?.(e)));
   commandBus.handle(CMD.UI_START_NAV_KEY, (e) => Boolean(uiShell?.handleStartNavKey?.(e)));
+  commandBus.handle(CMD.TRANSITION_SKIP, () => sim.skipTransition?.());
 
   return {
     returnToMissionSelect,

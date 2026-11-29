@@ -1,5 +1,6 @@
 import { CMD } from '../core/commandBus.js';
 import { detectAzertyLayout } from '../core/keyboardLayout.js';
+import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
 
 const STORAGE_KEY = 'iron_bastion_progress_v1';
@@ -242,6 +243,7 @@ export function createStartScreenController({
   commandBus = null,
   isTouchEnabled = () => Boolean(doc?.body?.classList?.contains?.('touch-mode')),
   isGamepadActive = () => false,
+  getGamepadFamily = () => state?.gamepadFamily || 'xbox',
 } = {}) {
   let progress = loadStartProgress(storage);
   let padConnected = Boolean(isGamepadActive());
@@ -350,12 +352,17 @@ export function createStartScreenController({
 
   function syncInputChip() {
     const chip = doc?.getElementById('bf-input-chip');
-    if (!chip) return;
-    let label = 'KEYBOARD';
-    if (isTouchEnabled()) label = 'TOUCH';
-    else if (padConnected || isGamepadActive()) label = 'GAMEPAD';
-    else if (state?.mouseAim) label = 'MOUSE AIM';
-    chip.textContent = label;
+    const padOn = Boolean(padConnected || isGamepadActive());
+    const glyphs = getGamepadGlyphs(getGamepadFamily());
+    if (chip) {
+      let label = 'KEYBOARD';
+      if (padOn) label = glyphs.chipLabel;
+      else if (isTouchEnabled()) label = 'TOUCH';
+      else if (state?.mouseAim) label = 'MOUSE AIM';
+      chip.textContent = label;
+    }
+    setKbdGroup(doc, 'bf-aim-keys', state?.mouseAim ? ['MOUSE ON', 'M OFF'] : ['KEY / STICK', 'M MOUSE']);
+    setKbdGroup(doc, 'bf-gamepad-keys', ['STICK', glyphs.briefingFaces, glyphs.briefingShoulders]);
   }
 
   function syncAll() {
@@ -394,6 +401,27 @@ export function createStartScreenController({
         active.click();
         return true;
       }
+    }
+    return false;
+  }
+
+  function navigateGamepad(dx, dy) {
+    let code = null;
+    if (dy > 0) code = 'ArrowDown';
+    else if (dy < 0) code = 'ArrowUp';
+    else if (dx > 0) code = 'ArrowRight';
+    else if (dx < 0) code = 'ArrowLeft';
+    if (!code) return null;
+    const target = navigateStartGrid(doc, code, { sound });
+    if (target && target.id in BRIEFING_CATALOG) selectBriefingTarget(target.id);
+    return target;
+  }
+
+  function activateGamepad() {
+    const active = doc?.activeElement;
+    if (active && START_ALL_IDS.includes(active.id) && typeof active.click === 'function') {
+      active.click();
+      return true;
     }
     return false;
   }
@@ -486,6 +514,8 @@ export function createStartScreenController({
     getSelectedLaunchOpts,
     getSelectedBriefId: () => selectedBriefId,
     handleStartNavKey,
+    navigateGamepad,
+    activateGamepad,
     getProgress: () => ({ lastRun: progress.lastRun, clearedSectors: [...progress.clearedSectors] }),
   };
 }

@@ -357,7 +357,7 @@
         <span class="tel-sep">|</span>
         <span id="photo-subject">1. ARWING MK-IV</span>
         <span class="tel-sep">|</span>
-        <span class="photo-keys keyboard-only"
+        <span id="photo-keys-hint" class="photo-keys keyboard-only"
           >[ARROWS/WASD/ZQSD] ORBIT &middot; [+/-] ZOOM &middot; [TAB] TARGET &middot; [R] RESET &middot; [H] HIDE
           UI &middot; [P/ESC] RESUME</span
         >
@@ -424,7 +424,8 @@
       </div>
 
       <div class="hud-dev-bar">
-        <button id="btn-fullscreen" class="icon-btn touch-inline" tabindex="-1" title="Fullscreen">&#9974;</button>
+        <button id="btn-photo-hud" class="dev-btn" tabindex="-1" title="Photo Orbit Mode (P)">P PHOTO</button>
+        <span class="dev-dot" aria-hidden="true">&middot;</span>
         <button id="btn-profiler" class="dev-btn" tabindex="-1" title="Hardware Profiler (F2)">F2 PROFILER</button>
         <span class="dev-dot" aria-hidden="true">&middot;</span>
         <button id="btn-settings" class="dev-btn" tabindex="-1" title="Settings (F3)">F3 SETTINGS</button>
@@ -555,8 +556,32 @@
       <button id="touch-btn-fire" class="touch-btn flight-ui" tabindex="-1">FIRE</button>
       <button id="touch-btn-boost" class="touch-btn flight-ui" tabindex="-1">BOOST</button>
       <button id="touch-btn-brake" class="touch-btn flight-ui" tabindex="-1">BRAKE</button>
-      <button id="touch-btn-roll" class="touch-btn flight-ui" tabindex="-1">ROLL</button>
+      <button
+        id="touch-btn-bank-l"
+        class="touch-btn touch-btn-bank flight-ui"
+        aria-label="Bank Left / Double-tap Roll Left"
+        tabindex="-1"
+      >
+        &#9664; BANK
+      </button>
+      <button
+        id="touch-btn-bank-r"
+        class="touch-btn touch-btn-bank flight-ui"
+        aria-label="Bank Right / Double-tap Roll Right"
+        tabindex="-1"
+      >
+        BANK &#9654;
+      </button>
       <button id="touch-btn-bomb" class="touch-btn flight-ui" tabindex="-1">BOMB</button>
+      <button
+        id="btn-fullscreen"
+        class="touch-btn flight-ui"
+        aria-label="Fullscreen"
+        tabindex="-1"
+        title="Fullscreen"
+      >
+        &#9974;
+      </button>
       <button id="touch-btn-photo" class="touch-btn flight-ui" tabindex="-1">PHOTO</button>
       <button id="touch-btn-pause" class="touch-btn flight-ui" aria-label="Pause" tabindex="-1">II</button>
       <div id="touch-photo-bar" class="glass-panel">
@@ -698,14 +723,14 @@
               </div>
               <div class="ctl-group">
                 <span class="k">AIM</span>
-                <span class="v"><kbd>MOUSE</kbd></span>
+                <span class="v" id="bf-aim-keys"><kbd>KEY / STICK</kbd><kbd>M MOUSE</kbd></span>
               </div>
               <div class="ctl-group">
                 <span class="k">FIRE / HOMING</span>
                 <span class="v"><kbd>LMB</kbd><kbd>J</kbd><kbd>F</kbd><kbd>RMB hold</kbd></span>
               </div>
               <div class="ctl-group">
-                <span class="k">BARREL ROLL</span>
+                <span class="k">BANK / ROLL</span>
                 <span class="v" id="bf-roll-keys"><kbd>Q</kbd><kbd>E</kbd><kbd>&times;2</kbd></span>
               </div>
               <div class="ctl-group">
@@ -718,11 +743,13 @@
               </div>
               <div class="ctl-group">
                 <span class="k">PHOTO ORBIT</span>
-                <span class="v"><kbd>P</kbd></span>
+                <span class="v"><kbd>P</kbd><kbd>SHARE</kbd></span>
               </div>
               <div class="ctl-group ctl-group-last">
                 <span class="k">GAMEPAD</span>
-                <span class="v"><kbd>STICK</kbd><kbd>A B X</kbd><kbd>LB RB LT RT</kbd></span>
+                <span class="v" id="bf-gamepad-keys"
+                  ><kbd>STICK</kbd><kbd>A B X Y</kbd><kbd>LB RB LT RT</kbd></span
+                >
               </div>
             </div>
             <div class="ctl-list touch-only">
@@ -735,8 +762,8 @@
                 <span class="v"><kbd>AUTO</kbd><kbd>HOLD FIRE</kbd></span>
               </div>
               <div class="ctl-group">
-                <span class="k">BARREL ROLL</span>
-                <span class="v"><kbd>SWIPE &#9664; &#9654;</kbd><kbd>ROLL</kbd></span>
+                <span class="k">BANK / ROLL</span>
+                <span class="v"><kbd>BANK &#9664; &#9654;</kbd><kbd>&times;2 / SWIPE</kbd></span>
               </div>
               <div class="ctl-group">
                 <span class="k">BOOST / BRAKE</span>
@@ -1272,24 +1299,30 @@
                 <div class="pause-ref-grid">
                   <div>
                     <span class="k">STEER</span
-                    ><span class="v"><kbd>WASD</kbd><kbd>ZQSD</kbd><kbd>ARROWS</kbd></span>
+                    ><span class="v" id="ctrl-steer-kbd"><kbd>WASD</kbd><kbd>ZQSD</kbd><kbd>ARROWS</kbd></span>
                   </div>
                   <div>
                     <span class="k">FIRE / LOCK</span
                     ><span class="v"><kbd>LMB</kbd><kbd>J</kbd><kbd>RMB hold</kbd></span>
                   </div>
                   <div>
-                    <span class="k">BARREL ROLL</span
-                    ><span class="v"><kbd>Q</kbd><kbd>E</kbd><kbd>&times;2</kbd></span>
+                    <span class="k">BANK / ROLL</span
+                    ><span class="v" id="ctrl-roll-kbd"><kbd>Q</kbd><kbd>E</kbd><kbd>&times;2</kbd></span>
                   </div>
                   <div>
                     <span class="k">BOOST / BRAKE</span><span class="v"><kbd>SPACE</kbd><kbd>C</kbd></span>
                   </div>
                   <div>
-                    <span class="k">NOVA BOMB</span><span class="v"><kbd>B</kbd><kbd>L</kbd></span>
+                    <span class="k">NOVA / COMMS</span><span class="v"><kbd>B</kbd><kbd>L</kbd><kbd>X</kbd></span>
                   </div>
                   <div>
                     <span class="k">PHOTO / PAUSE</span><span class="v"><kbd>P</kbd><kbd>ESC</kbd></span>
+                  </div>
+                  <div>
+                    <span class="k">GAMEPAD</span>
+                    <span class="v" id="ctrl-gamepad-ref"
+                      ><kbd>A B X Y</kbd><kbd>LB RB LT RT</kbd><kbd>VIEW/MENU</kbd></span
+                    >
                   </div>
                 </div>
               </div>

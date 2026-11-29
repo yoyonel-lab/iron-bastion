@@ -1,7 +1,13 @@
 import { blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { isAzertyLocale, detectAzertyLayout } from '../core/keyboardLayout.js';
 import { formatPauseStatusChip } from './statusStrings.js';
-import { navigateDialogKey } from './menuNav.js';
+import {
+  navigateDialogKey,
+  stepDialogGamepad,
+  activateDialogControl,
+  getVisibleDialogControls,
+} from './menuNav.js';
 
 export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'system']);
 
@@ -29,6 +35,11 @@ export function createPauseMenuController({
   let abortConfirm = false;
   let debugUnlocked = Boolean(new URLSearchParams(win?.location?.search || '').get('debug') === '1');
   let returnFocusEl = null;
+  let isAzerty = isAzertyLocale(win?.navigator);
+  detectAzertyLayout(win?.navigator, (az) => {
+    isAzerty = az;
+    if (abortConfirm && elBtnAbort) elBtnAbort.textContent = az ? 'CONFIRM ABORT? [A]' : 'CONFIRM ABORT? [Q]';
+  });
 
   const elOverlay = doc.getElementById('pause-screen');
   const elCard = doc.getElementById('settings-drawer');
@@ -56,7 +67,11 @@ export function createPauseMenuController({
   function setAbortConfirm(next) {
     abortConfirm = Boolean(next);
     elBtnAbort.classList.toggle('is-confirming', abortConfirm);
-    elBtnAbort.textContent = abortConfirm ? 'CONFIRM ABORT? [Q]' : 'ABORT MISSION';
+    elBtnAbort.textContent = abortConfirm
+      ? isAzerty
+        ? 'CONFIRM ABORT? [A]'
+        : 'CONFIRM ABORT? [Q]'
+      : 'ABORT MISSION';
     elBtnAbortCancel.classList.toggle('is-hidden', !abortConfirm);
   }
 
@@ -235,6 +250,31 @@ export function createPauseMenuController({
     });
   }
 
+  function navigateGamepad(dx, dy) {
+    if (!open) return false;
+    return stepDialogGamepad(dx, dy, { container: elCard, doc, cycleTab, sound });
+  }
+
+  function activateGamepad() {
+    if (!open) return false;
+    const controls = getVisibleDialogControls(elCard, doc);
+    const active = doc?.activeElement || null;
+    if (!active || !controls.includes(active)) return false;
+    return activateDialogControl(active, sound);
+  }
+
+  function backGamepad() {
+    if (!open) return false;
+    if (abortConfirm) {
+      setAbortConfirm(false);
+      elBtnAbort.focus?.();
+      sound?.playUiClick?.(620);
+      return true;
+    }
+    closeModal();
+    return true;
+  }
+
   bindEvents();
   syncDebugGate();
 
@@ -246,6 +286,9 @@ export function createPauseMenuController({
     cycleTab,
     setDebugUnlocked,
     handleDialogKeydown,
+    navigateGamepad,
+    activateGamepad,
+    backGamepad,
     syncStatusHeader,
     isOpen: () => open,
     isPaused: () => open && mode === 'pause',

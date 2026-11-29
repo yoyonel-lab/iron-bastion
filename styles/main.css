@@ -934,6 +934,11 @@ body:not(.debug-unlocked) .hud-dev-bar {
 #comms-box.comms.active {
   opacity: 1;
   transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+  cursor: pointer;
+}
+body.touch-mode #comms-box.comms.active {
+  pointer-events: none;
 }
 #comms-box.comms.crit {
   box-shadow:
@@ -2627,6 +2632,7 @@ body.touch-mode #hud.visible ~ #touch-controls {
   display: block;
 }
 body.photo-mode #touch-controls {
+  display: block;
   opacity: 1;
 }
 body.photo-mode #touch-controls .flight-ui {
@@ -2729,21 +2735,43 @@ body.photo-mode #touch-controls .flight-ui {
   bottom: calc(20px * var(--touch-scale));
   border-color: var(--cyan);
 }
-#touch-btn-roll {
-  right: calc(20px * var(--touch-scale));
-  bottom: calc(142px * var(--touch-scale));
+#touch-btn-bank-l,
+#touch-btn-bank-r {
+  width: calc(54px * var(--touch-scale));
+  height: calc(52px * var(--touch-scale));
+  border-radius: 14px;
+  font-size: calc(8.5px * var(--touch-scale));
+  letter-spacing: 0.04em;
   border-color: var(--green);
 }
+#touch-btn-bank-l {
+  right: calc(74px * var(--touch-scale));
+  bottom: calc(146px * var(--touch-scale));
+}
+#touch-btn-bank-r {
+  right: calc(14px * var(--touch-scale));
+  bottom: calc(146px * var(--touch-scale));
+}
 #touch-btn-bomb {
-  right: calc(112px * var(--touch-scale));
+  right: calc(134px * var(--touch-scale));
   bottom: calc(148px * var(--touch-scale));
+  width: calc(68px * var(--touch-scale));
+  height: calc(68px * var(--touch-scale));
   border-color: var(--amber);
 }
 #touch-btn-brake {
-  right: calc(200px * var(--touch-scale));
-  bottom: calc(106px * var(--touch-scale));
+  right: calc(210px * var(--touch-scale));
+  bottom: calc(102px * var(--touch-scale));
   width: calc(64px * var(--touch-scale));
   height: calc(64px * var(--touch-scale));
+}
+#btn-fullscreen {
+  top: 66px;
+  right: calc(114px * var(--touch-scale));
+  width: calc(44px * var(--touch-scale));
+  height: calc(44px * var(--touch-scale));
+  font-size: calc(16px * var(--touch-scale));
+  background: var(--hud-badge-bg);
 }
 #touch-btn-photo {
   top: 66px;
@@ -2765,11 +2793,12 @@ body.photo-mode #touch-controls .flight-ui {
   color: var(--cyan2);
   background: var(--hud-badge-bg);
 }
+body.show-fps #btn-fullscreen,
 body.show-fps #touch-btn-photo,
 body.show-fps #touch-btn-pause {
   top: 98px;
 }
-#touch-controls.left-handed .touch-btn:not(#touch-btn-photo):not(#touch-btn-pause) {
+#touch-controls.left-handed .touch-btn:not(#btn-fullscreen):not(#touch-btn-photo):not(#touch-btn-pause) {
   right: auto;
 }
 #touch-controls.left-handed #touch-btn-fire {
@@ -2778,14 +2807,17 @@ body.show-fps #touch-btn-pause {
 #touch-controls.left-handed #touch-btn-boost {
   left: calc(146px * var(--touch-scale));
 }
-#touch-controls.left-handed #touch-btn-roll {
-  left: calc(20px * var(--touch-scale));
+#touch-controls.left-handed #touch-btn-bank-l {
+  left: calc(14px * var(--touch-scale));
+}
+#touch-controls.left-handed #touch-btn-bank-r {
+  left: calc(74px * var(--touch-scale));
 }
 #touch-controls.left-handed #touch-btn-bomb {
-  left: calc(112px * var(--touch-scale));
+  left: calc(134px * var(--touch-scale));
 }
 #touch-controls.left-handed #touch-btn-brake {
-  left: calc(200px * var(--touch-scale));
+  left: calc(210px * var(--touch-scale));
 }
 
 #touch-photo-bar {

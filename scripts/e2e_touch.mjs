@@ -24,7 +24,7 @@ const snapState = (evalJS) =>
     const g = window.__IRON_BASTION__;
     const s = g.state;
     return {
-      touchX: s.touchX, touchY: s.touchY, fireHeld: s.fireHeld, rmbHeld: s.rmbHeld,
+      touchX: s.touchX, touchY: s.touchY, touchBank: s.touchBank, fireHeld: s.fireHeld, rmbHeld: s.rmbHeld,
       autoFire: s.autoFire, simPaused: s.simPaused, rollDir: s.rollDir, rollTimer: s.rollTimer,
       worldSpeed: s.worldSpeed, shipX: g.kin.shipPos.x, projActive: g.arenas.getStats().projActive,
     };
@@ -53,6 +53,9 @@ const snapDom = (evalJS) =>
       controls: disp('touch-controls'),
       rotate: disp('rotate-overlay'),
       photoBar: disp('touch-photo-bar'),
+      fullscreenBtn: disp('btn-fullscreen'),
+      bankLBtn: disp('touch-btn-bank-l'),
+      bankRBtn: disp('touch-btn-bank-r'),
     };
   })()`);
 
@@ -119,6 +122,12 @@ async function flightPhase(session, touch, report) {
       label: 'touch release inputs',
     }
   );
+  // Hold BANK L to verify touch Wing Bank (+1) then release
+  await hold(touch, evalJS, 5, 'touch-btn-bank-l');
+  await waitUntil(evalJS, 'window.__IRON_BASTION__.state.touchBank === 1', { label: 'touch bank left hold' });
+  report.bankHold = await snapState(evalJS);
+  await touch.up(5);
+  await waitUntil(evalJS, 'window.__IRON_BASTION__.state.touchBank === 0', { label: 'touch bank release' });
   report.released = await snapState(evalJS);
 }
 
@@ -324,6 +333,12 @@ function evaluate(land, portrait) {
     fireButtonHeld: land.flight.fireHeld === true && land.flight.rmbHeld === true,
     boostHeld: land.flight.worldSpeed > 80,
     swipeRolls: land.swipe.rollDir === -1,
+    bankButtonsVisibleAndHold:
+      land.domFlight.bankLBtn === 'flex' &&
+      land.domFlight.bankRBtn === 'flex' &&
+      land.bankHold?.touchBank === 1 &&
+      land.released?.touchBank === 0,
+    fullscreenBtnVisibleOnTouch: land.domFlight.fullscreenBtn === 'flex',
     releaseClearsInput: land.released.touchX === 0 && land.released.fireHeld === false,
     photoModeOnTouch:
       land.domPhoto.photoMode === true && land.domPhoto.photoBar === 'flex' && land.photo.simPaused,

@@ -1,9 +1,11 @@
 import { computeStick } from './steer.js';
 import { clamp } from '../core/math.js';
 import { isTouchPreferred } from '../core/device.js';
+import { getStateCaps } from '../core/gameFsm.js';
 import { CMD } from '../core/commandBus.js';
 import {
   triggerBarrelRoll,
+  pressBankButton,
   beginLock,
   releaseHomingLock,
   setFire,
@@ -20,10 +22,17 @@ export const SWIPE_MIN_PX = 56;
 // The action zone has no other gesture, so a slower swipe cannot cause false positives.
 export const SWIPE_MAX_MS = 600;
 const SWIPE_AXIS_RATIO = 1.5;
+const TAP_SKIP_MAX_PX = 24;
+
+function dispatchOr(bus, cmd, payload, fallback) {
+  if (bus?.hasHandler?.(cmd)) return bus.dispatch(cmd, payload);
+  return fallback();
+}
 
 /**
- * Touch controller: floating virtual joystick (steer), action buttons, lateral-swipe barrel roll,
- * and a compact Photo-Mode bar. All pointer-event driven (multi-touch safe, one pointer per control).
+ * Touch controller: floating virtual joystick (steer), action buttons (incl. BANK L/R hold + 2x roll),
+ * lateral-swipe barrel roll, tap transition skip, and shared Photo-Mode bar.
+ * All pointer-event driven (multi-touch safe, one pointer per control).
  */
 export function createTouchControls({
   state,
@@ -36,6 +45,7 @@ export function createTouchControls({
   commandBus = null,
   settings,
   haptics = NOOP_HAPTICS,
+  onTouchWake = null,
   win = globalThis.window,
 }) {
   const doc = win.document;
@@ -49,9 +59,15 @@ export function createTouchControls({
   const swipe = { id: null, x: 0, y: 0, t: 0, done: false };
   const out = { knobX: 0, knobY: 0, x: 0, y: 0 };
   let enabled = false;
+  let bankLHeld = false;
+  let bankRHeld = false;
   const heldButtons = [];
 
   const radius = () => STICK_RADIUS_PX * settings.touchScale;
+
+  function syncTouchBank() {
+    state.touchBank = (bankLHeld ? 1 : 0) - (bankRHeld ? 1 : 0);
+  }
 
   function resetStickVisual() {
     stickBase.classList.remove('active');
@@ -106,6 +122,12 @@ export function createTouchControls({
     triggerBarrelRoll(code, state, kin, sound, haptics);
   }
 
+  function trySkipTransition() {
+    if (!getStateCaps(state.fsm.current).canSkipTransition) return false;
+    dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
+    return true;
+  }
+
   function onSwipeDown(e) {
     e.preventDefault();
     if (swipe.id !== null) return;
@@ -129,7 +151,12 @@ export function createTouchControls({
   }
 
   function onSwipeUp(e) {
-    if (e.pointerId === swipe.id) swipe.id = null;
+    if (e.pointerId !== swipe.id) return;
+    if (!swipe.done && e.type === 'pointerup') {
+      const dist = Math.hypot((e.clientX ?? swipe.x) - swipe.x, (e.clientY ?? swipe.y) - swipe.y);
+      if (dist <= TAP_SKIP_MAX_PX) trySkipTransition();
+    }
+    swipe.id = null;
   }
 
   actionZone.addEventListener('pointerdown', onSwipeDown);
@@ -139,6 +166,7 @@ export function createTouchControls({
 
   function bindHold(id, onDown, onUp) {
     const el = doc.getElementById(id);
+    if (!el) return;
     const btn = { el, pid: null, onUp };
     heldButtons.push(btn);
     el.addEventListener('pointerdown', (e) => {
@@ -176,7 +204,10 @@ export function createTouchControls({
   );
   bindHold(
     'touch-btn-boost',
-    () => setVirtualKey(keys, 'Space', true),
+    () => {
+      trySkipTransition();
+      setVirtualKey(keys, 'Space', true);
+    },
     () => setVirtualKey(keys, 'Space', false)
   );
   bindHold(
@@ -184,22 +215,57 @@ export function createTouchControls({
     () => setVirtualKey(keys, 'KeyC', true),
     () => setVirtualKey(keys, 'KeyC', false)
   );
+  bindHold(
+    'touch-btn-bank-l',
+    () => {
+      bankLHeld = true;
+      syncTouchBank();
+      pressBankButton('KeyQ', state, kin, sound, haptics);
+    },
+    () => {
+      bankLHeld = false;
+      syncTouchBank();
+    }
+  );
+  bindHold(
+    'touch-btn-bank-r',
+    () => {
+      bankRHeld = true;
+      syncTouchBank();
+      pressBankButton('KeyE', state, kin, sound, haptics);
+    },
+    () => {
+      bankRHeld = false;
+      syncTouchBank();
+    }
+  );
   bindTap('touch-btn-bomb', () => sim.triggerNovaBomb());
-  bindTap('touch-btn-roll', () => doRoll(kin.shipVel.x > 1 ? 'KeyE' : 'KeyQ'));
-  bindTap('touch-btn-photo', () => photo.togglePhotoMode());
+  bindTap('touch-btn-photo', () =>
+    dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode())
+  );
   bindTap('touch-btn-pause', () => {
     releaseAll();
-    if (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE)) commandBus.dispatch(CMD.PAUSE_TOGGLE);
-    else ui?.togglePause?.();
+    dispatchOr(commandBus, CMD.PAUSE_TOGGLE, undefined, () => ui?.togglePause?.());
   });
-  bindTap('touch-photo-next', () => photoNextTarget(state, photo, sound));
-  bindTap('touch-photo-reset', () => photoResetView(photo, sound));
-  bindTap('touch-photo-hide', () => photoToggleUi(state, photo));
-  bindTap('touch-photo-resume', () => photo.togglePhotoMode());
+  bindTap('touch-photo-next', () =>
+    dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound))
+  );
+  bindTap('touch-photo-reset', () =>
+    dispatchOr(commandBus, CMD.PHOTO_RESET_VIEW, undefined, () => photoResetView(photo, sound))
+  );
+  bindTap('touch-photo-hide', () =>
+    dispatchOr(commandBus, CMD.PHOTO_TOGGLE_CHROME, undefined, () => photoToggleUi(state, photo))
+  );
+  bindTap('touch-photo-resume', () =>
+    dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode())
+  );
 
   function releaseAll() {
     releaseStick();
     swipe.id = null;
+    bankLHeld = false;
+    bankRHeld = false;
+    state.touchBank = 0;
     for (const btn of heldButtons) {
       if (btn.pid === null) continue;
       btn.pid = null;
@@ -230,13 +296,20 @@ export function createTouchControls({
     releaseAll();
   }
 
+  function setGamepadOverride(active) {
+    if (active && enabled) disable();
+  }
+
   win.addEventListener('blur', releaseAll);
   win.addEventListener('pointerdown', (e) => {
-    if (!enabled && e.pointerType === 'touch') enable();
+    if (!enabled && e.pointerType === 'touch') {
+      enable();
+      onTouchWake?.();
+    }
   });
 
   applySettings();
   if (isTouchPreferred(win)) enable();
 
-  return { enable, disable, applySettings, releaseAll, isEnabled: () => enabled };
+  return { enable, disable, setGamepadOverride, applySettings, releaseAll, isEnabled: () => enabled };
 }

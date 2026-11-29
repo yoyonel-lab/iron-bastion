@@ -375,6 +375,11 @@ test('C5: roll input buffer executes upon cooldown expiry and analog padBoost mo
   state.padBoost = 0.5;
   sim.stepPhysics(0.25);
   assert.ok(state.worldSpeed > 78 && state.worldSpeed < 105);
+  state.padBoost = 0;
+  state.padBrake = 0.5;
+  sim.stepPhysics(0.35);
+  assert.ok(state.worldSpeed < 70 && state.worldSpeed > 40);
+  state.padBrake = 0;
   void rolls;
 });
 

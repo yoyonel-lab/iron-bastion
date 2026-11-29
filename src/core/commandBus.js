@@ -24,6 +24,7 @@ export const CMD = Object.freeze({
   UI_PAUSE_CYCLE_TAB: 20,
   UI_DIALOG_KEY: 21,
   UI_START_NAV_KEY: 22,
+  TRANSITION_SKIP: 23,
 });
 
 /**

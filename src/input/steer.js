@@ -27,8 +27,7 @@ export function computeStick(dx, dy, radius, deadzone = 0.14, out = _stickOut) {
 
 const axisX = (k) =>
   (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-const axisY = (k) =>
-  (k.has('KeyW') || k.has('KeyZ') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+const axisY = (k) => (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
 const bankAxis = (k) => (k.has('KeyQ') ? 1 : 0) - (k.has('KeyE') ? 1 : 0);
 
 /**

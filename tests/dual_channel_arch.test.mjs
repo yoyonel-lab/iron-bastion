@@ -81,11 +81,13 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
     ...START_BTNS,
     ...END_BTNS,
     ...PAUSE_BTNS,
+    'btn-photo-hud',
     'btn-st4d-debug',
     'btn-analysis',
     'input-mode-pill',
     'bgm-pill',
     'sfx-pill',
+    'comms-box',
   ]) {
     const el = document.getElementById(id);
     el.id = id;
@@ -127,11 +129,13 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
   document.getElementById('btn-retry-sector').click();
   document.getElementById('btn-mission-select').click();
   document.getElementById('btn-next-sector').click();
+  document.getElementById('btn-photo-hud').click();
   document.getElementById('btn-st4d-debug').click();
   document.getElementById('btn-analysis').click();
   document.getElementById('input-mode-pill').click();
   document.getElementById('bgm-pill').click();
   document.getElementById('sfx-pill').click();
+  document.getElementById('comms-box').click();
 
   assert.deepEqual(dispatched, [
     [CMD.MISSION_START, { startLevel: 2 }],
@@ -139,11 +143,13 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
     [CMD.MISSION_RETRY, undefined],
     [CMD.MISSION_ABORT, undefined],
     [CMD.MISSION_NEXT_SECTOR, 3],
+    [CMD.PHOTO_TOGGLE, undefined],
     [CMD.DEBUG_TOGGLE_ST4D, undefined],
     [CMD.DEBUG_TOGGLE_ANALYSIS, undefined],
     [CMD.INPUT_TOGGLE_MOUSE_AIM, undefined],
     [CMD.AUDIO_TOGGLE_BGM, undefined],
     [CMD.AUDIO_TOGGLE_MUTE, undefined],
+    [CMD.COMMS_DISMISS, undefined],
   ]);
 
   // Focus cycling & activation
@@ -155,7 +161,9 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
   assert.equal(shell.cycleFocus('unknown', 1), null);
   assert.equal(shell.activateFocusedButton('unknown'), false);
 
-  // Pills & st4d class sync
+  // Pills, gamepad profile & st4d class sync
+  shell.syncGamepadProfile('playstation');
+  assert.ok(document.getElementById('ctrl-gamepad-ref').textContent.includes('L1 R1 L2 R2'));
   shell.syncAudioPills({ bgmEnabled: false, muted: true });
   assert.equal(document.getElementById('bgm-pill').textContent, 'BGM: OFF');
   assert.equal(document.getElementById('sfx-pill').textContent, 'SFX: OFF');
@@ -163,7 +171,7 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
 
   shell.syncInputModePill(true);
   assert.equal(document.getElementById('input-mode-pill').textContent, 'MODE: MOUSE AIM');
-  assert.equal(inputSynced, 1);
+  assert.equal(inputSynced, 2);
 
   shell.setSt4dOpen(true);
   assert.equal(document.body.classList.contains('st4d-open'), true);
@@ -178,6 +186,12 @@ test('createUiShell binds all menu/HUD buttons into CommandBus, cycles focus, an
   assert.equal(shell.isGiInspectorOpen(), false);
   assert.equal(shell.handleDialogKeydown({}), true);
   assert.equal(shell.handleStartNavKey({}), true);
+  assert.equal(shell.navigateStartGamepad(1, 0), null);
+  assert.equal(shell.activateStartGamepad(), false);
+  assert.equal(shell.navigatePauseGamepad(0, 1), false);
+  assert.equal(shell.activatePauseGamepad(), false);
+  assert.equal(shell.backPauseGamepad(), false);
+  assert.equal(shell.dismissComms(), false);
   assert.equal(shell.cyclePauseTab(1), 1);
   assert.deepEqual(shell.getSelectedMissionOpts(), { startLevel: 2 });
 });

@@ -264,6 +264,7 @@ test('device probes: coarse pointer, ?touch=1 override, portrait', () => {
 test('clearTransientInputs resets held keys and pointer combat state on blur / hidden', () => {
   createDomMock();
   const { state, kin, keys } = createGameState();
+  let commsDismissed = 0;
   bindInputHandlers({
     state,
     kin,
@@ -272,8 +273,22 @@ test('clearTransientInputs resets held keys and pointer combat state on blur / h
     sound: { init() {}, playUiClick() {}, toggleBgm: () => true, toggleMute: () => true },
     sim: { startMission() {}, enterPhase2Boss() {}, triggerNovaBomb() {}, spawnHomingBolt() {} },
     photo: { togglePhotoMode() {} },
-    ui: { toggleProfiler() {}, toggleSettings() {} },
+    ui: {
+      toggleProfiler() {},
+      toggleSettings() {},
+      dismissComms: () => {
+        commsDismissed++;
+        return true;
+      },
+    },
   });
+
+  // AZERTY 'm' (physical code Semicolon) toggles mouseAim, and KeyX dismisses comms in flight
+  window.dispatchEvent({ type: 'keydown', code: 'Semicolon', key: 'm' });
+  assert.equal(state.mouseAim, true);
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  window.dispatchEvent({ type: 'keydown', code: 'KeyX', key: 'x', repeat: false });
+  assert.equal(commsDismissed, 1);
 
   keys.add('KeyW');
   keys.add('Space');
@@ -285,6 +300,9 @@ test('clearTransientInputs resets held keys and pointer combat state on blur / h
   state.lockedTargetGen = 2;
   state.mouseX = 0.7;
   state.mouseY = -0.5;
+  state.padX = 0.6;
+  state.padBoost = 0.8;
+  state.touchBank = 1;
 
   window.dispatchEvent({ type: 'blur' });
   assert.equal(keys.size, 0);
@@ -292,6 +310,9 @@ test('clearTransientInputs resets held keys and pointer combat state on blur / h
   assert.equal(state.rmbHeld, false);
   assert.equal(state.lockedTarget, null);
   assert.equal(state.mouseX, 0);
+  assert.equal(state.padX, 0);
+  assert.equal(state.padBoost, 0);
+  assert.equal(state.touchBank, 0);
 
   keys.add('KeyD');
   state.fireHeld = true;
@@ -305,6 +326,7 @@ test('clearTransientInputs resets held keys and pointer combat state on blur / h
 
 test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layout label sync', async () => {
   const rumbles = [];
+  const legacyPulses = [];
   const pads = [
     {
       connected: true,
@@ -315,12 +337,24 @@ test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layou
         },
       },
     },
+    {
+      connected: true,
+      hapticActuators: [
+        {
+          pulse: (mag, dur) => {
+            legacyPulses.push({ mag, dur });
+            return Promise.resolve(true);
+          },
+        },
+      ],
+    },
   ];
   const h = createHaptics({ haptics: true }, { vibrate: () => {}, getGamepads: () => pads });
   h.damage();
   h.bomb();
   h.roll();
   assert.equal(rumbles.length, 3);
+  assert.equal(legacyPulses.length, 3);
   assert.equal(rumbles[0].type, 'dual-rumble');
   assert.ok(rumbles[1].strongMagnitude > rumbles[2].strongMagnitude);
 

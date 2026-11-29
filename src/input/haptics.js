@@ -25,17 +25,28 @@ function rumblePads(nav, fx) {
   const pads = nav?.getGamepads?.();
   if (!pads) return;
   for (let i = 0; i < pads.length; i++) {
-    const act = pads[i]?.connected !== false ? pads[i]?.vibrationActuator : null;
-    if (typeof act?.playEffect !== 'function') continue;
-    try {
-      const p = act.playEffect('dual-rumble', {
-        startDelay: 0,
-        duration: fx.duration,
-        weakMagnitude: fx.weakMagnitude,
-        strongMagnitude: fx.strongMagnitude,
-      });
-      p?.catch?.(() => {});
-    } catch (_) {}
+    const pad = pads[i];
+    if (!pad || pad.connected === false) continue;
+    const act = pad.vibrationActuator;
+    if (typeof act?.playEffect === 'function') {
+      try {
+        const p = act.playEffect('dual-rumble', {
+          startDelay: 0,
+          duration: fx.duration,
+          weakMagnitude: fx.weakMagnitude,
+          strongMagnitude: fx.strongMagnitude,
+        });
+        p?.catch?.(() => {});
+      } catch (_) {}
+      continue;
+    }
+    const legacy = pad.hapticActuators?.[0];
+    if (typeof legacy?.pulse === 'function') {
+      try {
+        const p = legacy.pulse(fx.strongMagnitude, fx.duration);
+        p?.catch?.(() => {});
+      } catch (_) {}
+    }
   }
 }
 

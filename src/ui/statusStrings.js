@@ -2,6 +2,7 @@
  * Centralized HUD, Boss, Comms, and Contextual Hint status strings (D3 / P5).
  * Pure data + formatting helpers with zero DOM side effects.
  */
+import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 
 export const LEVEL_HUD_META = Object.freeze({
   1: Object.freeze({
@@ -196,29 +197,41 @@ export function resolveFlightHints({
   isCoreExposed = false,
   isCritical = false,
   isGamepad = false,
+  gamepadFamily = 'xbox',
   isAzerty = false,
 } = {}) {
-  const rollKeys = isGamepad ? ['LB', 'RB'] : isAzerty ? ['A', 'E'] : ['Q', 'E'];
+  const g = getGamepadGlyphs(gamepadFamily);
+  const rollKeys = isGamepad ? [g.lb, g.rb] : isAzerty ? ['A', 'E'] : ['Q', 'E'];
   if (isCritical) {
-    return [{ keys: [isGamepad ? 'LT' : 'C'], label: 'hold — air brake regenerates shield' }];
+    return [{ keys: [isGamepad ? g.lt : 'C'], label: 'hold — air brake regenerates shield' }];
   }
   if (isBoss && isCoreExposed) {
     return [
-      { keys: [isGamepad ? 'B' : 'B'], label: 'Nova bomb the exposed core' },
+      { keys: [isGamepad ? g.bomb : 'B'], label: 'Nova bomb the exposed core' },
       { keys: rollKeys, label: 'Dodge the crossfire' },
     ];
   }
   if (isBoss) {
     return [
-      { keys: [isGamepad ? 'X' : 'RMB'], label: 'hold = lock generators' },
+      { keys: [isGamepad ? g.lock : 'RMB'], label: 'hold = lock generators' },
       { keys: rollKeys, label: 'Deflect boss fire' },
     ];
   }
   return [
-    { keys: [isGamepad ? 'RT' : 'SPACE'], label: 'Boost' },
+    { keys: [isGamepad ? g.rt : 'SPACE'], label: 'Boost' },
     { keys: rollKeys, label: 'Barrel roll' },
-    { keys: [isGamepad ? 'X' : 'RMB'], label: 'hold = lock' },
+    { keys: [isGamepad ? g.lock : 'RMB'], label: 'hold = lock' },
   ];
+}
+
+/** Formats the Photo Mode banner controls hint for keyboard (AZERTY/QWERTY) or gamepad (PS4/Xbox). */
+export function formatPhotoBannerHint({ isGamepad = false, gamepadFamily = 'xbox', isAzerty = false } = {}) {
+  if (isGamepad) {
+    const g = getGamepadGlyphs(gamepadFamily);
+    return `[L/R STICK] ORBIT · [${g.lt}/${g.rt}] ZOOM · [${g.alt}] TARGET · [${g.lock}] RESET · [${g.select}] HIDE UI · [${g.cancel}/${g.start}] RESUME`;
+  }
+  const steer = isAzerty ? 'ARROWS/ZQSD' : 'ARROWS/WASD';
+  return `[${steer}] ORBIT · [+/-] ZOOM · [TAB] TARGET · [R] RESET · [H] HIDE UI · [P/ESC] RESUME`;
 }
 
 /** Computes boss active phase index (1=Turrets/Barbettes, 2=Generators/Wings, 3=Core). */

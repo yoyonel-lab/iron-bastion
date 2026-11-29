@@ -174,8 +174,9 @@ function handlePhotoKey(e, state, photo, sound, commandBus) {
   return false;
 }
 
-function handleToggleShortcut(code, state, sound, ui, commandBus) {
-  if (code === 'KeyM') {
+function handleToggleShortcut(e, state, sound, ui, commandBus) {
+  const code = e.code;
+  if (code === 'KeyM' || e.key?.toLowerCase?.() === 'm') {
     dispatchOr(commandBus, CMD.INPUT_TOGGLE_MOUSE_AIM, undefined, () => {
       state.mouseAim = !state.mouseAim;
       ui?.syncInputModePill?.(state.mouseAim);
@@ -212,7 +213,7 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus) {
     return true;
   }
   if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) return false;
-  if (handleToggleShortcut(e.code, state, sound, ui, commandBus)) return true;
+  if (handleToggleShortcut(e, state, sound, ui, commandBus)) return true;
   if (e.code === 'KeyP') {
     dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => {
       sound.playUiClick(760);
@@ -224,11 +225,15 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus) {
 }
 
 function handleCombatKey(e, ctx, isFreshPress = true) {
-  const { state, kin, sound, sim, haptics } = ctx;
+  const { state, kin, sound, sim, ui, commandBus, haptics } = ctx;
   const caps = getStateCaps(state.fsm.current);
   if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
   if (caps.canSkipTransition && e.code === 'Space') {
-    sim.skipTransition?.();
+    dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
+    return;
+  }
+  if (e.code === 'KeyX' && isFreshPress) {
+    dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.());
     return;
   }
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
@@ -244,7 +249,7 @@ function handleCombatKey(e, ctx, isFreshPress = true) {
   }
 }
 
-/** Clears held keyboard and mouse combat inputs on focus/visibility loss. */
+/** Clears held keyboard, pointer, touch, and gamepad combat inputs on pause/photo/focus loss. */
 export function clearTransientInputs(keys, state) {
   keys.clear();
   state.fireHeld = false;
@@ -258,6 +263,17 @@ export function clearTransientInputs(keys, state) {
   state.lockedTargetGen = 0;
   state.mouseX = 0;
   state.mouseY = 0;
+  state.touchX = 0;
+  state.touchY = 0;
+  state.touchBank = 0;
+  state.padX = 0;
+  state.padY = 0;
+  state.padBank = 0;
+  state.padBoost = 0;
+  state.padBrake = 0;
+  state.padOrbitX = 0;
+  state.padOrbitY = 0;
+  state.padOrbitZoom = 0;
 }
 
 /**
@@ -277,11 +293,12 @@ export function bindInputHandlers({
   haptics = NOOP_HAPTICS,
   win = globalThis.window,
 }) {
-  const ctx = { state, kin, sound, sim, haptics };
+  const ctx = { state, kin, sound, sim, ui, commandBus, haptics };
 
   win.addEventListener('keydown', (e) => {
     const wasDown = keys.has(e.code);
     keys.add(e.code);
+    if (!wasDown) sound?.init?.();
     if (handleGlobalShortcut(e, state, sound, photo, ui, commandBus)) return;
     if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) return;
     if (ui?.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
@@ -334,7 +351,8 @@ export function bindInputHandlers({
       state.fireHeld = false;
       state.fireHoldTime = 0;
     } else if (e.button === 2 && state.rmbHeld) {
-      if (state.rmbHoldTime >= 0.22) releaseHomingLock(state, sim);
+      const lockThreshold = Math.min(0.22, state.shipDamage?.perf?.lockChargeSec ?? 0.22);
+      if (state.rmbHoldTime >= lockThreshold || state.lockedTarget) releaseHomingLock(state, sim);
       else {
         sim.triggerNovaBomb();
         state.rmbHeld = false;

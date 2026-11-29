@@ -173,12 +173,20 @@ function readKeyboardStick(keys) {
 
 /** Resolves effective player/replay stick and button bitmask from live engine state + keys. */
 export function sampleLiveInputState(state, keys) {
-  let sx = state.padX || state.touchX || 0;
-  let sy = state.padY || state.touchY || 0;
-  if (Math.abs(sx) < 0.01 && Math.abs(sy) < 0.01) {
-    const kbd = readKeyboardStick(keys);
-    sx = kbd.sx;
-    sy = kbd.sy;
+  const kbd = readKeyboardStick(keys);
+  let sx = kbd.sx;
+  let sy = kbd.sy;
+  if (sx === 0 && sy === 0) {
+    sx = state.touchX || 0;
+    sy = state.touchY || 0;
+  }
+  if (sx === 0 && sy === 0) {
+    sx = state.padX || 0;
+    sy = state.padY || 0;
+  }
+  if (sx === 0 && sy === 0 && state.mouseAim) {
+    sx = Math.max(-1, Math.min(1, (state.mouseX || 0) * 1.35));
+    sy = Math.max(-1, Math.min(1, (state.mouseY || 0) * 1.35));
   }
   let flags = 0;
   if (state.fireHeld) flags |= REPLAY_FLAG.FIRE;

@@ -1,6 +1,7 @@
 import { blurActiveControl } from '../core/settings.js';
 import { CMD } from '../core/commandBus.js';
 import { detectAzertyLayout } from '../core/keyboardLayout.js';
+import { getGamepadGlyphs } from '../core/gamepadProfile.js';
 
 export const START_BTNS = Object.freeze([
   'btn-play',
@@ -112,6 +113,15 @@ export function createUiShell({
     boundStartScreen?.syncInputChip?.();
   }
 
+  function syncGamepadProfile(family = 'xbox') {
+    const refEl = doc?.getElementById?.('ctrl-gamepad-ref');
+    if (refEl) {
+      const g = getGamepadGlyphs(family);
+      refEl.textContent = `${g.briefingFaces} · ${g.briefingShoulders} · ${g.briefingMeta}`;
+    }
+    boundStartScreen?.syncInputChip?.();
+  }
+
   function setSt4dOpen(on) {
     doc?.body?.classList?.toggle('st4d-open', Boolean(on));
   }
@@ -134,6 +144,7 @@ export function createUiShell({
         commandBus.dispatch(CMD.MISSION_START, launchOpts);
       });
     }
+    bindClick('btn-photo-hud', () => commandBus.dispatch(CMD.PHOTO_TOGGLE));
     bindClick('btn-st4d-debug', () => commandBus.dispatch(CMD.DEBUG_TOGGLE_ST4D));
     bindClick('btn-analysis', () => commandBus.dispatch(CMD.DEBUG_TOGGLE_ANALYSIS));
     bindClick('btn-retry-sector', () => commandBus.dispatch(CMD.MISSION_RETRY));
@@ -145,6 +156,7 @@ export function createUiShell({
     bindClick('input-mode-pill', () => commandBus.dispatch(CMD.INPUT_TOGGLE_MOUSE_AIM));
     bindClick('bgm-pill', () => commandBus.dispatch(CMD.AUDIO_TOGGLE_BGM));
     bindClick('sfx-pill', () => commandBus.dispatch(CMD.AUDIO_TOGGLE_MUTE));
+    bindClick('comms-box', () => commandBus.dispatch(CMD.COMMS_DISMISS));
   }
 
   detectAzertyLayout(nav, (isAz) => applyControlsKeyLabels(doc, isAz));
@@ -173,6 +185,7 @@ export function createUiShell({
     activateFocusedButton,
     syncAudioPills,
     syncInputModePill,
+    syncGamepadProfile,
     syncStartScreen: () => boundStartScreen?.syncAll?.(),
     setSt4dOpen,
     isProfilerOpen: () => Boolean(settingsPanel?.isProfilerOpen?.()),
@@ -185,6 +198,12 @@ export function createUiShell({
     getSelectedMissionOpts: () => boundStartScreen?.getSelectedLaunchOpts?.() ?? false,
     handleDialogKeydown: (e) => Boolean(boundPauseMenu?.handleDialogKeydown?.(e)),
     handleStartNavKey: (e) => Boolean(boundStartScreen?.handleStartNavKey?.(e)),
+    navigateStartGamepad: (dx, dy) => boundStartScreen?.navigateGamepad?.(dx, dy) ?? null,
+    activateStartGamepad: () => Boolean(boundStartScreen?.activateGamepad?.()),
+    navigatePauseGamepad: (dx, dy) => Boolean(boundPauseMenu?.navigateGamepad?.(dx, dy)),
+    activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
+    backPauseGamepad: () => Boolean(boundPauseMenu?.backGamepad?.()),
     cyclePauseTab: (dir) => boundPauseMenu?.cycleTab?.(dir),
+    dismissComms: () => Boolean(comms?.dismissComms?.()),
   };
 }

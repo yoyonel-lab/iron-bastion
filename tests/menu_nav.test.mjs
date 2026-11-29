@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { navigateStartGrid, getVisibleDialogControls, navigateDialogKey } from '../src/ui/menuNav.js';
+import {
+  navigateStartGrid,
+  getVisibleDialogControls,
+  navigateDialogKey,
+  adjustDialogControl,
+  activateDialogControl,
+  stepDialogGamepad,
+} from '../src/ui/menuNav.js';
 import { BRIEFING_CATALOG, createStartScreenController } from '../src/ui/startScreen.js';
 
 function makeNode(tag = 'button', { id = '', classes = [], attrs = {}, parent = null, type = '' } = {}) {
@@ -304,4 +311,114 @@ test('navigateDialogKey drives Pause/Settings tabs, row navigation, segmented gr
   assert.equal(navigateDialogKey(tabEv, { container, doc, cycleTab }), true);
   assert.equal(doc.activeElement, tab1);
   assert.equal(tabEv.prevented, true);
+});
+
+test('gamepad dialog helpers adjust range sliders, cycle selects, toggle <details>, and navigate 2D rows', () => {
+  const doc = { activeElement: null, body: makeNode('body') };
+  const clicks = [];
+  const sound = { playUiClick: (f) => clicks.push(f) };
+
+  const rowRange = makeNode('div', { classes: ['p-row'] });
+  const slider = makeNode('input', { id: 'sl-1', type: 'range', parent: rowRange });
+  slider.min = '0';
+  slider.max = '1';
+  slider.step = '0.25';
+  slider.value = '0.5';
+  let inputEvents = 0;
+  slider.dispatchEvent = (ev) => {
+    if (ev.type === 'input') inputEvents++;
+  };
+
+  const rowSelect = makeNode('div', { classes: ['p-row'] });
+  const sel = makeNode('select', { id: 'sel-1', parent: rowSelect });
+  sel.options = [{ value: '0' }, { value: '1' }, { value: '2' }];
+  sel.selectedIndex = 0;
+  sel.value = '0';
+  let changeEvents = 0;
+  sel.dispatchEvent = (ev) => {
+    if (ev.type === 'change') changeEvents++;
+  };
+
+  const details = makeNode('details');
+  details.open = false;
+  const summary = makeNode('summary', { id: 'sum-1', parent: details });
+  summary.parentElement = details;
+  const btn = makeNode('button', { id: 'btn-1' });
+
+  const allNodes = [slider, sel, summary, btn];
+  for (const n of allNodes) n._ownerDoc = doc;
+  const container = { querySelectorAll: () => allNodes };
+  const cycleTab = () => {};
+
+  // Range slider +/- step and clamp
+  slider.focus();
+  assert.equal(adjustDialogControl(slider, 1, sound), true);
+  assert.equal(slider.value, '0.75');
+  assert.equal(inputEvents, 1);
+  assert.equal(stepDialogGamepad(1, 0, { container, doc, cycleTab, sound }), true);
+  assert.equal(slider.value, '1.00');
+  assert.equal(adjustDialogControl(slider, 1, sound), true); // clamped at max
+
+  // Step vertically from slider -> select, then horizontally cycles select options
+  assert.equal(stepDialogGamepad(0, 1, { container, doc, cycleTab, sound }), true);
+  assert.equal(doc.activeElement, sel);
+  assert.equal(stepDialogGamepad(1, 0, { container, doc, cycleTab, sound }), true);
+  assert.equal(sel.selectedIndex, 1);
+  assert.equal(sel.value, '1');
+  assert.equal(changeEvents, 1);
+  assert.equal(activateDialogControl(sel, sound), true);
+  assert.equal(sel.selectedIndex, 2);
+
+  // Vertical step off <select> moves to <summary>, activate toggles details.open
+  assert.equal(stepDialogGamepad(0, 1, { container, doc, cycleTab, sound }), true);
+  assert.equal(doc.activeElement, summary);
+  assert.equal(activateDialogControl(summary, sound), true);
+  assert.equal(details.open, true);
+
+  // Activate button clicks it
+  btn.focus();
+  assert.equal(activateDialogControl(btn, sound), true);
+  assert.equal(btn.clickCount, 1);
+  // Horizontal nav on a plain non-grouped button falls through cleanly; empty select & default slider bounds
+  assert.equal(stepDialogGamepad(1, 0, { container, doc, cycleTab, sound }), false);
+  const defaultSlider = makeNode('input', { id: 'sl-def', type: 'range' });
+  defaultSlider.value = '50';
+  assert.equal(adjustDialogControl(defaultSlider, -1, sound), true);
+  assert.equal(defaultSlider.value, '45');
+  const emptySel = makeNode('select', { id: 'sel-empty' });
+  emptySel.options = [];
+  assert.equal(adjustDialogControl(emptySel, 1, sound), false);
+  assert.equal(adjustDialogControl(null, 1), false);
+  assert.equal(activateDialogControl(null), false);
+  assert.equal(stepDialogGamepad(0, 0, { container, doc, cycleTab, sound }), false);
+  assert.equal(
+    stepDialogGamepad(0, 1, { container: { querySelectorAll: () => [] }, doc, cycleTab, sound }),
+    false
+  );
+});
+
+test('createStartScreenController exposes 2D gamepad navigation & activation incl. top chips', () => {
+  const doc = makeStartDoc();
+  let settingsToggled = 0;
+  const ctrl = createStartScreenController({
+    doc,
+    win: { addEventListener: () => {} },
+    nav: { language: 'en-US' },
+    storage: { getItem: () => null, setItem: () => {} },
+    state: { mouseAim: false, gamepadFamily: 'playstation' },
+    sound: { toggleBgm: () => false, toggleMute: () => false, playUiClick: () => {} },
+    ui: { toggleSettings: () => settingsToggled++ },
+    isGamepadActive: () => true,
+    getGamepadFamily: () => 'playstation',
+  });
+  assert.equal(doc.getElementById('bf-input-chip').textContent, 'DUALSHOCK');
+
+  // Navigate up from btn-play into top bar, then right to settings chip, then activate
+  doc.getElementById('btn-play').focus();
+  assert.equal(ctrl.navigateGamepad(0, -1).id, 'bf-bgm-chip');
+  assert.equal(ctrl.navigateGamepad(1, 0).id, 'bf-sfx-chip');
+  assert.equal(ctrl.navigateGamepad(1, 0).id, 'bf-settings-chip');
+  assert.equal(ctrl.activateGamepad(), true);
+  assert.equal(settingsToggled, 1);
+  assert.equal(ctrl.navigateGamepad(0, 0), null);
 });

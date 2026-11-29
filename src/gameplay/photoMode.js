@@ -178,6 +178,9 @@ export function createPhotoController({
     } else {
       orbitControls.enabled = false;
       state.photoUiHidden = false;
+      state.padOrbitX = 0;
+      state.padOrbitY = 0;
+      state.padOrbitZoom = 0;
 
       camera.position.copy(state.savedCamPos);
       camera.quaternion.copy(state.savedCamQuat);
@@ -189,16 +192,30 @@ export function createPhotoController({
     }
   }
 
+  const _orbitAxes = { yaw: 0, pitch: 0, zoom: 0 };
+
+  function resolvePhotoOrbitAxes(keys, state, out) {
+    let yaw = 0;
+    let pitch = 0;
+    let zoom = 0;
+    if (keys) {
+      yaw =
+        (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+      pitch =
+        (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0) - (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0);
+      const zOut = keys.has('Minus') || keys.has('NumpadSubtract') || keys.has('KeyQ') || keys.has('PageDown');
+      const zIn = keys.has('Equal') || keys.has('NumpadAdd') || keys.has('KeyE') || keys.has('PageUp');
+      zoom = (zOut ? 1 : 0) - (zIn ? 1 : 0);
+    }
+    out.yaw = yaw || state.padOrbitX || 0;
+    out.pitch = pitch || -(state.padOrbitY || 0);
+    out.zoom = zoom || state.padOrbitZoom || 0;
+    return out;
+  }
+
   function stepKeyboardOrbit(keys, dt) {
-    if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO || !keys || dt <= 0) return;
-    const yaw =
-      (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
-    const pitch =
-      (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0) -
-      (keys.has('ArrowUp') || keys.has('KeyW') || keys.has('KeyZ') ? 1 : 0);
-    const zoom =
-      (keys.has('Minus') || keys.has('NumpadSubtract') || keys.has('KeyQ') || keys.has('PageDown') ? 1 : 0) -
-      (keys.has('Equal') || keys.has('NumpadAdd') || keys.has('KeyE') || keys.has('PageUp') ? 1 : 0);
+    if (state.fsm.current !== GAME_STATE.PAUSED_PHOTO || dt <= 0) return;
+    const { yaw, pitch, zoom } = resolvePhotoOrbitAxes(keys, state, _orbitAxes);
     if (yaw === 0 && pitch === 0 && zoom === 0) return;
 
     _orbitOffset.copy(camera.position).sub(orbitControls.target);

@@ -689,7 +689,7 @@ async function boot() {
     auditVram: () => dbg.auditVram(),
   });
 
-  let gamepadRef = { isActive: () => false };
+  let gamepadRef = { isActive: () => false, getFamily: () => 'xbox', resetInputNotified: () => {} };
   const hud = createHudController({
     state,
     boss: world.boss,
@@ -702,6 +702,7 @@ async function boot() {
     onFpsSample: (fps, canScale, low1) => dynamicResScaler.step(fps, canScale, low1),
     isProfilerOpen: () => uiShell.isProfilerOpen(),
     isGamepadActive: () => gamepadRef.isActive(),
+    getGamepadFamily: () => gamepadRef.getFamily(),
     onCriticalChange: (active) => comms.setCriticalMode(active),
     onCriticalAlert: (kind) => {
       if (kind === 'shield') {
@@ -742,10 +743,14 @@ async function boot() {
     orbitControls,
     onResumeFlush: () => loopRef.flushResumeClock(),
     onBeforePhotoEnter: () => {
+      clearTransientInputs(keys, state);
       audio.silenceEngine();
       dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
     },
-    onPhotoEnter: () => photoOverlay.setActive(true),
+    onPhotoEnter: () => {
+      photoOverlay.syncHint({ isGamepad: gamepadRef.isActive(), gamepadFamily: gamepadRef.getFamily() });
+      photoOverlay.setActive(true);
+    },
     onPhotoExit: () => photoOverlay.setActive(false),
     onSubjectChange: (label) => photoOverlay.setSubject(label),
     onChromeToggle: (hidden) => photoOverlay.setChromeHidden(hidden),
@@ -763,18 +768,23 @@ async function boot() {
     commandBus,
     settings,
     haptics,
+    onTouchWake: () => gamepadRef.resetInputNotified(),
   });
   touchRef = touch;
   const gamepad = createGamepadController({
     state,
     kin,
-    keys,
     sound: audio,
     sim,
     photo,
     ui: uiShell,
     commandBus,
     haptics,
+    onActivityChange: ({ active: padAct, family, hasInput }) => {
+      if (hasInput) touch.setGamepadOverride(true);
+      uiShell.syncGamepadProfile(family);
+      photoOverlay.syncHint({ isGamepad: padAct, gamepadFamily: family });
+    },
   });
   gamepadRef = gamepad;
   const startScreen = createStartScreenController({
@@ -784,6 +794,7 @@ async function boot() {
     commandBus,
     isTouchEnabled: touch.isEnabled,
     isGamepadActive: gamepad.isActive,
+    getGamepadFamily: gamepad.getFamily,
   });
   uiShell.attachStartScreen(startScreen);
   const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
@@ -856,7 +867,7 @@ async function boot() {
     sim,
     hud,
     pollInputs: (dt) => {
-      gamepad.poll();
+      gamepad.poll(dt);
       photo.stepKeyboardOrbit(keys, dt);
     },
     onPhysicsTick: () => {

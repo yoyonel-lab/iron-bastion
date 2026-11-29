@@ -98,6 +98,7 @@ export function createHudController({
   onFpsSample = null,
   isProfilerOpen = () => false,
   isGamepadActive = () => false,
+  getGamepadFamily = () => state?.gamepadFamily || 'xbox',
   onCriticalAlert = null,
   onCriticalChange = null,
 }) {
@@ -106,7 +107,7 @@ export function createHudController({
   const sortScratch = new Float64Array(120);
   const domCache = Object.create(null);
 
-  const overlays = createHudOverlays({ isGamepadActive, onCriticalAlert, onCriticalChange });
+  const overlays = createHudOverlays({ isGamepadActive, getGamepadFamily, onCriticalAlert, onCriticalChange });
 
   function setText(el, key, val) {
     setCachedText(domCache, el, key, val);

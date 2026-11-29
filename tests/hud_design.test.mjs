@@ -18,6 +18,7 @@ import {
   parseCommsSpeaker,
   sanitizeCommsText,
   resolveFlightHints,
+  formatPhotoBannerHint,
   resolveBossPhaseIndex,
 } from '../src/ui/statusStrings.js';
 import { createComms } from '../src/ui/comms.js';
@@ -124,6 +125,22 @@ test('statusStrings formats clocks, shield thresholds, drift, comms speakers, hi
   assert.deepEqual(azHints[1].keys, ['A', 'E']);
   const padHints = resolveFlightHints({ isGamepad: true });
   assert.deepEqual(padHints[0].keys, ['RT']);
+  const ds4Hints = resolveFlightHints({ isGamepad: true, gamepadFamily: 'playstation' });
+  assert.deepEqual(ds4Hints[0].keys, ['R2']);
+  assert.deepEqual(ds4Hints[1].keys, ['L1', 'R1']);
+  assert.deepEqual(ds4Hints[2].keys, ['□']);
+  const ds4Crit = resolveFlightHints({ isCritical: true, isGamepad: true, gamepadFamily: 'playstation' });
+  assert.deepEqual(ds4Crit[0].keys, ['L2']);
+  const ds4Core = resolveFlightHints({
+    isBoss: true,
+    isCoreExposed: true,
+    isGamepad: true,
+    gamepadFamily: 'playstation',
+  });
+  assert.deepEqual(ds4Core[0].keys, ['○']);
+  assert.ok(formatPhotoBannerHint({ isGamepad: true, gamepadFamily: 'playstation' }).includes('[SHARE]'));
+  assert.ok(formatPhotoBannerHint({ isGamepad: false, isAzerty: true }).includes('ARROWS/ZQSD'));
+  assert.ok(formatPhotoBannerHint({ isGamepad: false, isAzerty: false }).includes('ARROWS/WASD'));
   const bossCoreHints = resolveFlightHints({ isBoss: true, isCoreExposed: true });
   assert.ok(bossCoreHints[0].label.includes('Nova bomb'));
   const bossGenHints = resolveFlightHints({ isBoss: true, isCoreExposed: false });
