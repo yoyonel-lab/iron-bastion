@@ -125,12 +125,15 @@ export function createDebugApi({
   haptics,
   sim,
   photo,
-  uiPanelRef,
+  uiPanelRef = null,
+  appController = null,
+  settingsStore = null,
   getLoopRef,
   replay = null,
   getVersionInfo = () => null,
   flushOutbox = () => {},
 }) {
+  const ctl = appController || uiPanelRef || {};
   return Object.freeze({
     state,
     kin,
@@ -187,22 +190,25 @@ export function createDebugApi({
     get st4dDebug() {
       return getSt4dDebug ? getSt4dDebug() : st4dDebug;
     },
-    applySettings: uiPanelRef.applySettingsToEngine,
+    applySettings: (rebuild) =>
+      settingsStore
+        ? settingsStore.commit({ rebuildTarget: Boolean(rebuild) })
+        : ctl.applySettingsToEngine?.(rebuild),
     getLoopStats: () => getLoopRef().getStats(),
     sound,
     touch,
     gamepad,
     haptics,
     togglePhotoMode: photo.togglePhotoMode,
-    togglePause: (...args) => uiPanelRef.togglePause?.(...args),
-    getPauseMenu: () => uiPanelRef.pauseMenu ?? null,
-    returnToMissionSelect: () => uiPanelRef.returnToMissionSelect?.(),
-    toggleProfiler: uiPanelRef.toggleProfiler,
-    toggleSettings: uiPanelRef.toggleSettings,
-    toggleSt4dDebug: uiPanelRef.toggleSt4dDebug,
-    toggleAnalysisOverlay: uiPanelRef.toggleAnalysis,
-    toggleGiInspector: uiPanelRef.toggleGiInspector,
-    getAnalysisSnapshot: () => uiPanelRef.getAnalysisSnapshot?.() ?? null,
+    togglePause: (...args) => ctl.togglePause?.(...args),
+    getPauseMenu: () => (ctl.getPauseMenu ? ctl.getPauseMenu() : (ctl.pauseMenu ?? null)),
+    returnToMissionSelect: () => ctl.returnToMissionSelect?.(),
+    toggleProfiler: (...args) => ctl.toggleProfiler?.(...args),
+    toggleSettings: (...args) => ctl.toggleSettings?.(...args),
+    toggleSt4dDebug: (...args) => ctl.toggleSt4dDebug?.(...args),
+    toggleAnalysisOverlay: (...args) => ctl.toggleAnalysis?.(...args),
+    toggleGiInspector: (...args) => ctl.toggleGiInspector?.(...args),
+    getAnalysisSnapshot: () => ctl.getAnalysisSnapshot?.() ?? null,
     enterLevel2: (...args) => {
       sim.enterLevel2(...args);
       flushOutbox();

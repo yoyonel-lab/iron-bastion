@@ -51,8 +51,8 @@ Déclarés dans `src/core/settings.js` et synchronisés en temps réel sur `:roo
 | Puces d'état | `.chip` (`.safe`, `.warn`, `.crit`, `.cy`, `.hostile`) | Étiquette majuscule + point lumineux `.dot`, fond `--hud-badge-bg` |
 | Jauges | `.bar` / `.bar.seg` + `<i>` | Hauteur `9 px`, chanfrein `4 px`, mise à jour **uniquement** par `transform: scaleX(...)` (`0` layout), segments airframe 10 crans |
 | Boutons CTA | `.btn`, `.btn.ghost`, `.btn.danger` | Hauteur min `44 px`, chanfrein `10 px`, glow réservé au CTA primaire et confirmation danger |
-| Sélecteur segmenté | `.seg button` | Miroir interactif des `<select>` cachés (`data-sync-select`), `aria-pressed`, cible `44 px` en mobile |
-| Interrupteur | `.toggle` | `role="switch"` + `aria-checked`, zone tactile `44 × 44 px` via `::before { inset: -11px 0 }` |
+| Sélecteur segmenté | `.seg button` | Groupe déclaratif `[data-setting]` (`button[data-val]`) relié directement à `src/core/settingsStore.js` (`0` `<select>` caché `.sr-control`), `aria-pressed`, cible `44 px` en mobile |
+| Interrupteur | `.toggle` | Contrôle déclaratif `[data-setting-bool]`, `role="switch"` + `aria-checked`, zone tactile `44 × 44 px` via `::before { inset: -11px 0 }` |
 | Touche clavier | `kbd` | Mono tabulaire `--fm`, bordure inférieure `2 px`, contraste adapté sur `.btn` clair et `.btn.ghost` sombre |
 
 ---
@@ -61,15 +61,15 @@ Déclarés dans `src/core/settings.js` et synchronisés en temps réel sur `:roo
 
 | # | Écran | Conteneur DOM | Modules pilotes |
 | :-: | :--- | :--- | :--- |
-| **01** | Briefing & lancement | `#start-screen.bf-screen` (`#brief-preview-frame` 16:10 + 6 vignettes `assets/previews/*.webp`, cartes secteur & boss dynamiques) | `src/ui/startScreen.js`, `src/ui/menuNav.js`, `src/ui/versionBadge.js` |
-| **02** | HUD — vol & combat | `#hud` (`.hud-top-left`, `#hud-sector-chip`, `.score-box`, `#score-pop-layer`, `#telemetry-badge`, `#hud-hints`, `#comms-box`) | `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/scorePopFlight.js`, `src/ui/comms.js`, `src/ui/domFast.js` |
+| **01** | Briefing & lancement | `#start-screen.bf-screen` (`#brief-preview-frame` 16:10 + 6 vignettes `assets/previews/*.webp`, cartes secteur & boss dynamiques) | `src/ui/startScreen.js`, `src/ui/uiShell.js`, `src/ui/menuNav.js`, `src/ui/versionBadge.js`, `src/core/keyboardLayout.js` |
+| **02** | HUD — vol & combat | `#hud` (`.hud-top-left`, `#hud-sector-chip`, `.score-box`, `#score-pop-layer`, `#telemetry-badge`, `#hud-hints`, `#comms-box`) | `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/scorePopFlight.js`, `src/ui/comms.js`, `src/ui/domFast.js`, `src/app/profilerProvider.js` |
 | **03** | HUD — état critique | `#hud` + `#crit-vignette`, `#damage-arc`, `#crit-banner` | `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/statusStrings.js` |
 | **04** | Combat de boss | `#boss-panel`, `#boss-core-chip`, `#lock-hud` (`.lock-tag` transparent + glow ambre), `#offscreen-layer` | `src/ui/hud.js`, `src/ui/hudOverlays.js` |
-| **05** | Transition de secteur | `#sector-banner.sector-transition` | `src/app/outboxConsumer.js`, `src/ui/hud.js` |
-| **06** | Pause & réglages (4 onglets) | `#pause-screen` + `#settings-drawer` (`GRAPHICS`, `CONTROLS`, `AUDIO`, `SYSTEM`) | `src/ui/pauseMenu.js`, `src/ui/menuNav.js`, `src/ui/settingsPanel.js` |
-| **07** | Rapport — victoire | `#end-screen.victory` (`#end-victory-body`, rang `S/A/B/C`, décomposition score) | `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
-| **08** | Rapport — échec | `#end-screen.defeat` (`#end-defeat-body`, conseil contextuel selon cause de mort) | `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
-| **09** | Système de design | `styles/tokens.css`, `styles/components.css`, `styles/main.css` | Vérifié par `scripts/probe_ui_design.mjs` (`task probe:ui`) |
+| **05** | Transition de secteur | `#sector-banner.sector-transition` | `src/ui/sectorBanner.js`, `src/app/outboxConsumer.js`, `src/ui/hud.js` |
+| **06** | Pause & réglages (4 onglets) | `#pause-screen` + `#settings-drawer` (`GRAPHICS`, `CONTROLS`, `AUDIO`, `SYSTEM`) | `src/ui/pauseMenu.js`, `src/ui/menuNav.js`, `src/ui/settingsPanel.js`, `src/ui/uiShell.js`, `src/core/settingsStore.js` |
+| **07** | Rapport — victoire | `#end-screen.victory` (`#end-victory-body`, rang `S/A/B/C`, décomposition score) | `src/ui/endScreen.js`, `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
+| **08** | Rapport — échec | `#end-screen.defeat` (`#end-defeat-body`, conseil contextuel selon cause de mort) | `src/ui/endScreen.js`, `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
+| **09** | Système de design & Mode Photo | `styles/tokens.css`, `styles/components.css`, `styles/main.css`, `#photo-hud` | `src/ui/photoOverlay.js`, `src/gameplay/photoMode.js`, vérifié par `scripts/probe_ui_design.mjs` (`task probe:ui`) |
 
 - **Briefing dynamique & vignettes (`src/ui/startScreen.js`)** : `BRIEFING_CATALOG` (6 entrées : 3 secteurs + 3 assauts boss directs) met à jour en direct titre, eyebrow, description, touche CTA (`LAUNCH MISSION`) et aperçu WebP `640×400` (`assets/previews/*.webp`) au survol, focus clavier ou déplacement par flèches.
 - **Popups de points magnétiques & `LOCK` lumineux (`src/ui/scorePopFlight.js`, `styles/main.css`)** : à chaque destruction (`SIM_EVENT.SCORE_POP`), `+<points>` (fond transparent, glow subtil cyan / ambre `≥500` / vert `≥2000`) apparaît sur la position écran projetée de l'ennemi, puis suit une courbe de Bézier accélérée vers `#score-val` (pulse d'absorption à l'arrivée, `contain: strict`, `0` reflow). `#lock-hud .lock-tag` adopte le même rendu transparent + glow ambre subtil.
@@ -91,4 +91,40 @@ Déclarés dans `src/core/settings.js` et synchronisés en temps réel sur `:roo
   - `@media (prefers-reduced-motion: reduce)` désactive les pulsations (`.is-pulsing`, absorption `#score-val`), shimmers, trajectoires magnétiques (remplacées par fondu doux sur place) et transitions.
 - **Porte développeur** : `.hud-dev-bar` et les inspecteurs `F2 / F4 / F5 / F6 / F7` sont masqués par défaut hors `body.debug-unlocked` (`Ctrl+Shift+D` ou `?debug=1`).
 
-Pour comprendre l'architecture des modules UI et l'optimisation des layouts Blink, consulter [Architecture UI & Performance DOM/Blink](../explanation/architecture-ui-et-perf-blink.md).
+---
+
+## 6. Contrat Dual-Channel UI ↔ Moteur (`ADR-0004`)
+
+### 6.1 Domaines réactifs `SETTING_DOMAINS` (`src/core/settingsStore.js`)
+
+Toute modification passe par `settingsStore.patch(partial, opts)` ou `settingsStore.applyPreset(name)`. Seuls les abonnés du domaine touché sont notifiés (`0` recalcul WebGL sur un patch `audio`, `controls` ou `ui`) :
+
+| Domaine | Clés gouvernées | Abonnés principaux |
+| :--- | :--- | :--- |
+| **`graphics`** | `preset`, `resScale`, `resCeiling`, `dprCap`, `msaa`, `pomMode`, `aoMode`, `aoIntensity`, `giMode`, `giQuality`, `giIntensity`, `staticShadowMode`, `staticShadowStrength`, `waterReflectionMode`, `sunMode`, `bloomStr`, `bloomDiv`, `exposure`, `grain`, `ca`, `ibl`, `fpsFloor` | `GraphicEngine.applySettings()` (`src/graphics/GraphicEngine.js`), `src/app/dynamicResScaler.js` |
+| **`audio`** | `preset`, `volMaster`, `volSfx`, `volBgm`, `volComms`, `sfxSubGain`, `sfxReverbMix`, `sfxDelayMix`, `audioSpatial`, `audioDucking`, `audioMaxVoices` | `AudioEngine.applySettings()` (`src/audio/AudioEngine.js`) |
+| **`controls`** | `touchScale`, `touchOpacity`, `touchLeftHanded`, `haptics`, `autoFire` | `src/input/touchControls.js`, `src/input/haptics.js` |
+| **`ui`** | `hudStyle`, `hudBgOpacity`, `uiModalOpacity`, `uiBlur`, `showFps`, `telemetry` | `src/ui/settingsPanel.js` (variables CSS `:root`, `#telemetry-badge`) |
+
+*(Compatibilité benchmarks : `settingsStore.settings === window.__IRON_BASTION__.settings` ; `window.__IRON_BASTION__.applySettings(rebuild)` délègue à `settingsStore.commit({ rebuildTarget })`.)*
+
+### 6.2 Catalogue des 22 commandes `CMD.*` (`src/core/commandBus.js`)
+
+Émises par `src/ui/uiShell.js`, `src/input/keyboardMouse.js` et `src/input/gamepad.js` ; consommées centralement par `src/app/appController.js` (`10.9 ns/dispatch`, `~0 B` GC) :
+
+| Groupe | Commandes `CMD.*` | Cible dans `AppController` |
+| :--- | :--- | :--- |
+| **Mission** | `MISSION_START`, `MISSION_RETRY`, `MISSION_ABORT`, `MISSION_NEXT_SECTOR` | `sim.startMission`, `sim.retrySector`, `returnToMissionSelect` |
+| **Modales & Navigation** | `PAUSE_TOGGLE`, `SETTINGS_TOGGLE`, `UI_PAUSE_CYCLE_TAB`, `UI_DIALOG_KEY`, `UI_START_NAV_KEY` | `uiShell.pauseMenu`, `uiShell.settingsPanel`, `uiShell` |
+| **Mode Photo** | `PHOTO_TOGGLE`, `PHOTO_NEXT_TARGET`, `PHOTO_RESET_VIEW`, `PHOTO_TOGGLE_CHROME` | `photoMode` (`src/gameplay/photoMode.js`) + `photoOverlay` |
+| **Audio / Input / Comms** | `AUDIO_TOGGLE_BGM`, `AUDIO_TOGGLE_MUTE`, `INPUT_TOGGLE_MOUSE_AIM`, `COMMS_DISMISS` | `AudioEngine`, `state.mouseAim`, `uiShell.comms` |
+| **Inspecteurs Debug** | `DEBUG_TOGGLE_PROFILER`, `DEBUG_TOGGLE_ST4D`, `DEBUG_TOGGLE_ANALYSIS`, `DEBUG_TOGGLE_SHADOWS`, `DEBUG_TOGGLE_GI` | Chargement paresseux des modules debug + `uiShell` |
+
+### 6.3 Verrous statiques CI (`eslint.config.mjs`)
+
+- **`src/ui/**/*.js`** : `no-restricted-imports` bloque `../graphics/**`, `../audio/**`, `../gameplay/**`, `../physics/**`, `../entities/**`, `../app/**`, `../input/**` *(seule exception : `src/ui/shadowInspectorPanel.js` pour les constantes de presets `debugClock`)*.
+- **`src/graphics/**/*.js`** : `no-restricted-imports` bloque `../ui/*`.
+- **`no-restricted-globals: ['document']`** : interdit tout accès DOM global dans `src/gameplay/**`, `src/physics/**`, `src/main.js`, `src/app/outboxConsumer.js`, `src/app/appController.js`, `src/app/profilerProvider.js`, `src/app/dynamicResScaler.js`, `src/input/actions.js`, `src/input/keyboardMouse.js` et `src/input/gamepad.js`.
+- **Agrégateur Profiler F2 (`src/app/profilerProvider.js`)** : fournit un snapshot réutilisable unique à `src/ui/hud.js` (qui n'a plus aucune référence directe vers `renderer`, `postfx`, `staticShadows`, `waterReflections`, `waterPenetration`, `auditVram` ou `sound`).
+
+Pour comprendre l'architecture Dual-Channel, les microbenchmarks V8 et les résultats A/B complets, consulter [Architecture UI & Performance DOM/Blink](../explanation/architecture-ui-et-perf-blink.md) et [ADR-0004](../adr/0004-architecture-dual-channel-ui-moteur.md).

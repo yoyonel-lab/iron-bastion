@@ -916,14 +916,12 @@ async function runDesktopProbe(baseUrl, outDir, tag, gpu, frames) {
     const hudShot = await captureScreenshot(session.call, outDir, `${tag}_02_hud_corridor_1600x900.png`);
     // Also sample high-contrast SOLID preset bare-alpha contrast for WCAG verification without text-shadow
     await session.evalJS(`(() => {
-      const sel = document.getElementById('set-hud-style');
-      if (sel) { sel.value = 'SOLID'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      document.querySelector('[data-setting="hudStyle"] button[data-val="SOLID"]')?.click();
     })()`);
     await waitFrames(session.call, 2);
     const hudSamplesSolid = await sampleStyles(session.evalJS, CONTRAST_PROBES);
     await session.evalJS(`(() => {
-      const sel = document.getElementById('set-hud-style');
-      if (sel) { sel.value = 'GLASS'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      document.querySelector('[data-setting="hudStyle"] button[data-val="GLASS"]')?.click();
     })()`);
     await waitFrames(session.call, 2);
     const perf = await sampleFlightPerf(session.call, frames);

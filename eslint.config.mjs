@@ -138,10 +138,59 @@ export default [
         {
           patterns: [
             {
-              group: ['../audio/*', '../input/*', '../app/*', '../gameplay/*'],
-              message: 'src/graphics must remain decoupled from audio, input, gameplay, and app orchestration.',
+              group: ['../audio/*', '../input/*', '../app/*', '../gameplay/*', '../ui/*'],
+              message:
+                'src/graphics must remain decoupled from audio, input, gameplay, ui, and app orchestration.',
             },
           ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/ui/**/*.js'],
+    ignores: ['src/ui/shadowInspectorPanel.js'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '../gameplay/*',
+                '../physics/*',
+                '../entities/*',
+                '../graphics/*',
+                '../audio/*',
+                '../input/*',
+                '../app/*',
+              ],
+              message: 'src/ui must stay pure presentation and only import ../core/* or sibling ./ui modules.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      'src/gameplay/**/*.js',
+      'src/physics/**/*.js',
+      'src/app/outboxConsumer.js',
+      'src/app/appController.js',
+      'src/app/profilerProvider.js',
+      'src/app/dynamicResScaler.js',
+      'src/input/actions.js',
+      'src/input/keyboardMouse.js',
+      'src/input/gamepad.js',
+      'src/main.js',
+    ],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        {
+          name: 'document',
+          message: 'Direct DOM access is forbidden outside src/ui/ (and touch/boot adapters).',
         },
       ],
     },

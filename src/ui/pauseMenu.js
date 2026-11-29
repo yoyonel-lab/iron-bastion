@@ -5,21 +5,6 @@ import { navigateDialogKey } from './menuNav.js';
 
 export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'system']);
 
-const PAUSE_BGM_DUCK_GAIN = 0.3;
-const PAUSE_BGM_RAMP_TC = 0.14;
-const RESUME_BGM_RAMP_TC = 0.12;
-
-function rampBgmDuck(sound, targetGain, timeConstant) {
-  const engine = sound?.sound || sound;
-  const ctx = engine?.ctx;
-  const gainParam = engine?.bgmDuckGain?.gain;
-  if (!ctx || !gainParam) return false;
-  const now = ctx.currentTime || 0;
-  gainParam.cancelScheduledValues(now);
-  gainParam.setTargetAtTime(targetGain, now, timeConstant);
-  return true;
-}
-
 /**
  * Screen 06 — Pause & Tabbed Settings Modal Controller.
  * Owns pause freeze state (`dt = 0`), smooth BGM ducking to 30%, 4 tabs
@@ -143,7 +128,7 @@ export function createPauseMenuController({
       if (mode === 'pause') {
         state.userPaused = true;
         sound?.silenceEngine?.();
-        rampBgmDuck(sound, PAUSE_BGM_DUCK_GAIN, PAUSE_BGM_RAMP_TC);
+        sound?.setPauseDuck?.(true);
         onPauseEnter();
       }
       onOpenSettings();
@@ -167,7 +152,7 @@ export function createPauseMenuController({
     doc.body.classList.remove('game-paused');
     if (wasPause) {
       state.userPaused = false;
-      rampBgmDuck(sound, 1.0, RESUME_BGM_RAMP_TC);
+      sound?.setPauseDuck?.(false);
       onPauseExit();
     }
     if (restoreFocus && returnFocusEl && returnFocusEl !== doc.body) {

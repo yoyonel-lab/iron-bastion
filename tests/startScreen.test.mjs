@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createGameState } from '../src/gameplay/state.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
+import { CMD, createCommandBus } from '../src/core/commandBus.js';
+import { createUiShell } from '../src/ui/uiShell.js';
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { createGamepadController, PAD } from '../src/input/gamepad.js';
 import {
@@ -73,6 +75,8 @@ test('createStartScreenController syncs audio/input/settings chips, AZERTY keyca
       sfxOn = !sfxOn;
       return sfxOn;
     },
+    isBgmEnabled: () => bgmOn,
+    isMuted: () => !sfxOn,
   };
   const ui = {
     toggleSettings: () => {
@@ -265,6 +269,9 @@ test('Start screen keyboard shortcuts map 1/2/3 to Sectors 1/2/3 and 4/5/6 to Bo
   const btnLevel1 = document.getElementById('btn-start-level1');
   btnLevel1.id = 'btn-start-level1';
 
+  const commandBus = createCommandBus();
+  commandBus.handle(CMD.MISSION_START, (opts) => sim.startMission(opts));
+  const uiShell = createUiShell({ commandBus, doc: document });
   const gp = createGamepadController({
     state,
     kin,
@@ -272,6 +279,8 @@ test('Start screen keyboard shortcuts map 1/2/3 to Sectors 1/2/3 and 4/5/6 to Bo
     sound,
     sim,
     photo,
+    ui: uiShell,
+    commandBus,
     getPads: () => [pad],
   });
   window.dispatchEvent({ type: 'gamepadconnected' });

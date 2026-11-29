@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeStick, resolveSteerInput, resolveBankInput } from '../src/input/steer.js';
-import { clearTransientInputs, bindInputHandlers, syncKeyboardLayoutLabels } from '../src/input/keyboardMouse.js';
+import { clearTransientInputs, bindInputHandlers } from '../src/input/keyboardMouse.js';
+import { createUiShell } from '../src/ui/uiShell.js';
 import {
   triggerBarrelRoll,
   pressBankButton,
@@ -193,11 +194,19 @@ test('photo helpers drive the photo controller and HUD chrome toggle', () => {
   photoResetView(photo, sound);
   assert.deepEqual(calls, [980, true, 820, true]);
 
-  photoToggleUi(state);
+  const toggles = [];
+  photoToggleUi(state, (hidden) => toggles.push(hidden));
   assert.equal(state.photoUiHidden, true);
-  assert.equal(document.getElementById('hud').classList.contains('chrome-hidden'), true);
-  photoToggleUi(state);
-  assert.equal(document.getElementById('hud').classList.contains('chrome-hidden'), false);
+  assert.deepEqual(toggles, [true]);
+  photoToggleUi(state, {
+    togglePhotoUi: () => {
+      state.photoUiHidden = !state.photoUiHidden;
+      toggles.push(state.photoUiHidden);
+      return state.photoUiHidden;
+    },
+  });
+  assert.equal(state.photoUiHidden, false);
+  assert.deepEqual(toggles, [true, false]);
 });
 
 test('createHaptics honours support flag and user setting; NOOP is inert', () => {
@@ -331,17 +340,19 @@ test('C5: gamepad vibrationActuator rumble + roll input buffering + AZERTY layou
   assert.equal(state.rollBufferDir, -1);
 
   createDomMock();
-  syncKeyboardLayoutLabels(document, { language: 'fr-FR' });
+  createUiShell({ doc: document, nav: { language: 'fr-FR' } });
   assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY) [Hold / 2\u00d7]');
 
-  syncKeyboardLayoutLabels(document, {
-    keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'w']])) },
+  createUiShell({
+    doc: document,
+    nav: { keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'w']])) } },
   });
   await Promise.resolve();
   assert.ok(document.getElementById('ctrl-roll-kbd').textContent.includes('QWERTY'));
 
-  syncKeyboardLayoutLabels(document, {
-    keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'z']])) },
+  createUiShell({
+    doc: document,
+    nav: { keyboard: { getLayoutMap: () => Promise.resolve(new Map([['KeyW', 'z']])) } },
   });
   await Promise.resolve();
   assert.equal(document.getElementById('ctrl-roll-kbd').textContent, 'A / E (AZERTY) [Hold / 2\u00d7]');

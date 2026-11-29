@@ -1,5 +1,6 @@
 import { computeStick } from './steer.js';
 import { GAME_STATE } from '../core/gameFsm.js';
+import { CMD } from '../core/commandBus.js';
 import {
   pressBankButton,
   beginLock,
@@ -9,14 +10,6 @@ import {
   photoNextTarget,
 } from './actions.js';
 import { NOOP_HAPTICS } from './haptics.js';
-import {
-  START_BTNS,
-  END_BTNS,
-  PAUSE_BTNS,
-  cycleStartFocus,
-  cycleEndFocus,
-  cyclePauseFocus,
-} from './keyboardMouse.js';
 
 /** Standard Gamepad API mapping (Xbox / PlayStation / most Bluetooth pads in "standard" layout). */
 export const PAD = Object.freeze({
@@ -57,9 +50,14 @@ function firstConnectedPad(pads) {
   return null;
 }
 
+function dispatchOr(bus, cmd, payload, fallback) {
+  if (bus?.hasHandler?.(cmd)) return bus.dispatch(cmd, payload);
+  return fallback();
+}
+
 /**
- * Polled gamepad controller. Zero per-frame allocation once a pad is connected;
- * polling is skipped entirely until the browser reports a `gamepadconnected` event.
+ * Polled gamepad controller (zero per-frame allocation, zero direct DOM access).
+ * Delegates menu focus cycling / activation to `ui` and discrete commands to `commandBus`.
  */
 export function createGamepadController({
   state,
@@ -69,6 +67,7 @@ export function createGamepadController({
   sim,
   photo,
   ui = null,
+  commandBus = null,
   haptics = NOOP_HAPTICS,
   getPads = () => globalThis.navigator?.getGamepads?.() ?? null,
   win = globalThis.window,
@@ -119,18 +118,21 @@ export function createGamepadController({
   function handleStartPress() {
     const curState = state.fsm.current;
     if (curState === GAME_STATE.TITLE || state.attractMode) {
-      sim.startMission(false);
+      dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
       return;
     }
     if (curState === GAME_STATE.DYING_DIVE || curState === GAME_STATE.DYING_DETONATE) return;
     if (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY) {
       if (state.endScreenGuardTimer > 0) return;
-      if (curState === GAME_STATE.GAME_OVER) sim.retrySector?.();
-      else sim.startMission(false);
+      if (curState === GAME_STATE.GAME_OVER) {
+        dispatchOr(commandBus, CMD.MISSION_RETRY, undefined, () => sim.retrySector?.());
+      } else {
+        dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
+      }
       return;
     }
-    if (ui?.togglePause && curState !== GAME_STATE.PAUSED_PHOTO) {
-      ui.togglePause();
+    if ((commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE) || ui?.togglePause) && curState !== GAME_STATE.PAUSED_PHOTO) {
+      dispatchOr(commandBus, CMD.PAUSE_TOGGLE, undefined, () => ui.togglePause());
       return;
     }
     photo.togglePhotoMode();
@@ -138,7 +140,9 @@ export function createGamepadController({
 
   function handleSystem() {
     if (rising(PAD.START)) handleStartPress();
-    if (rising(PAD.Y) && state.fsm.current === GAME_STATE.PAUSED_PHOTO) photoNextTarget(state, photo, sound);
+    if (rising(PAD.Y) && state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
+      dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound));
+    }
   }
 
   function release() {
@@ -155,42 +159,38 @@ export function createGamepadController({
     cur.fill(0);
   }
 
-  function activateFocusedButton(allowedIds, fallbackFn) {
-    const activeEl = globalThis.document?.activeElement;
-    if (activeEl && allowedIds.includes(activeEl.id) && typeof activeEl.click === 'function') {
-      activeEl.click();
-      return;
-    }
-    fallbackFn?.();
-  }
-
   function handleTitleGamepad() {
-    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) cycleStartFocus(1);
-    else if (rising(PAD.LEFT) || rising(PAD.UP)) cycleStartFocus(-1);
-    if (rising(PAD.START) || rising(PAD.A)) activateFocusedButton(START_BTNS, () => sim.startMission(false));
+    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) ui?.cycleFocus?.('start', 1);
+    else if (rising(PAD.LEFT) || rising(PAD.UP)) ui?.cycleFocus?.('start', -1);
+    if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('start')) {
+      dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
+    }
   }
 
   function handlePauseGamepad() {
-    if (rising(PAD.LB)) ui?.cyclePauseTab?.(-1);
-    else if (rising(PAD.RB)) ui?.cyclePauseTab?.(1);
-    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) cyclePauseFocus(1);
-    else if (rising(PAD.LEFT) || rising(PAD.UP)) cyclePauseFocus(-1);
+    if (rising(PAD.LB)) dispatchOr(commandBus, CMD.UI_PAUSE_CYCLE_TAB, -1, () => ui?.cyclePauseTab?.(-1));
+    else if (rising(PAD.RB)) dispatchOr(commandBus, CMD.UI_PAUSE_CYCLE_TAB, 1, () => ui?.cyclePauseTab?.(1));
+    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) ui?.cycleFocus?.('pause', 1);
+    else if (rising(PAD.LEFT) || rising(PAD.UP)) ui?.cycleFocus?.('pause', -1);
     if (rising(PAD.START) || rising(PAD.B)) {
-      ui?.toggleSettings?.(false);
+      dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui?.toggleSettings?.(false));
       return;
     }
-    if (rising(PAD.A)) activateFocusedButton(PAUSE_BTNS, () => ui?.toggleSettings?.(false));
+    if (rising(PAD.A) && !ui?.activateFocusedButton?.('pause')) {
+      dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui?.toggleSettings?.(false));
+    }
   }
 
   function handleEndGamepad(curState) {
     if (state.endScreenGuardTimer > 0) return;
-    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) cycleEndFocus(1);
-    else if (rising(PAD.LEFT) || rising(PAD.UP)) cycleEndFocus(-1);
-    if (rising(PAD.START) || rising(PAD.A)) {
-      activateFocusedButton(END_BTNS, () => {
-        if (curState === GAME_STATE.GAME_OVER) sim.retrySector?.();
-        else sim.startMission(false);
-      });
+    if (rising(PAD.RIGHT) || rising(PAD.DOWN)) ui?.cycleFocus?.('end', 1);
+    else if (rising(PAD.LEFT) || rising(PAD.UP)) ui?.cycleFocus?.('end', -1);
+    if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('end')) {
+      if (curState === GAME_STATE.GAME_OVER) {
+        dispatchOr(commandBus, CMD.MISSION_RETRY, undefined, () => sim.retrySector?.());
+      } else {
+        dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
+      }
     }
   }
 

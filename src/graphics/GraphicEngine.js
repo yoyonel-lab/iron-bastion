@@ -5,7 +5,7 @@ import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
-import { shouldEnableShadows } from '../core/settings.js';
+import { shouldEnableShadows, resolveSunMode } from '../core/settings.js';
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
@@ -756,6 +756,82 @@ export function enableMeshShadows(root) {
   });
 }
 
+function syncReliefDefines(scene, pomEnabled) {
+  if (typeof scene?.traverse !== 'function') return;
+  scene.traverse((obj) => {
+    if (!obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (!m?.userData?.reliefScaleUniform) continue;
+      m.defines = m.defines || {};
+      const had = Boolean(m.defines.USE_RELIEF);
+      if (pomEnabled) m.defines.USE_RELIEF = 1;
+      else delete m.defines.USE_RELIEF;
+      if (had !== pomEnabled) m.needsUpdate = true;
+    }
+  });
+}
+
+function syncPostfxUniforms(postfx, cfg) {
+  const bloomPass = postfx?.getBloomPass?.();
+  const cinematicPass = postfx?.getCinematicPass?.();
+  const useFastBloom = (Number.parseInt(cfg.bloomDiv, 10) || 2) >= 8;
+  if (bloomPass) {
+    bloomPass.strength = cfg.bloomStr;
+    bloomPass.enabled = !useFastBloom && cfg.bloomStr > 0.001;
+  }
+  if (!cinematicPass?.uniforms) return;
+  if (cinematicPass.uniforms.uExposure) cinematicPass.uniforms.uExposure.value = cfg.exposure;
+  if (cinematicPass.uniforms.uGrainIntensity) cinematicPass.uniforms.uGrainIntensity.value = cfg.grain;
+  if (cinematicPass.uniforms.uChromaticAberration) cinematicPass.uniforms.uChromaticAberration.value = cfg.ca;
+  if (cinematicPass.uniforms.uFastBloom) {
+    cinematicPass.uniforms.uFastBloom.value = useFastBloom ? cfg.bloomStr * 1.8 : 0;
+  }
+}
+
+/**
+ * Pure graphics-layer settings applicator (exposure, IBL, POM relief defines, AO, GI,
+ * static shadows, planar water reflections, sky/ocean uniforms, PostFX, render targets).
+ */
+export function applyGraphicSettings({
+  settings,
+  renderer,
+  scene,
+  reliefSharedScale,
+  skyUniforms = null,
+  oceanUniforms = null,
+  postfx,
+  sunLight = null,
+  syncAo = null,
+  syncPrecomputedGi = null,
+  syncStaticShadows = null,
+  syncWaterReflections = null,
+  rebuildTarget = false,
+}) {
+  if (renderer) renderer.toneMappingExposure = settings.exposure;
+  if (scene) scene.environmentIntensity = settings.ibl;
+  const pomEnabled = Number.parseInt(settings.pomMode, 10) !== 0;
+  if (reliefSharedScale) reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
+  syncReliefDefines(scene, pomEnabled);
+  syncAo?.(settings);
+  syncPrecomputedGi?.(settings);
+  syncStaticShadows?.(settings);
+  syncWaterReflections?.(settings);
+  if (skyUniforms?.uSunDiscScale) {
+    skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
+  }
+  if (oceanUniforms?.uWaterQuality) {
+    oceanUniforms.uWaterQuality.value =
+      settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
+  }
+  syncPostfxUniforms(postfx, settings);
+  const shadowsOn = shouldEnableShadows(settings);
+  if (sunLight) sunLight.castShadow = shadowsOn;
+  if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
+  if (rebuildTarget) postfx?.buildComposer?.();
+  else postfx?.resizeRenderer?.();
+}
+
 /**
  * Centralized Graphic Engine:
  * - Owns WebGLRenderer, Scene, PerspectiveCamera, OrbitControls, Textures, Materials, Environment, and PostFX
@@ -1132,6 +1208,39 @@ export function createGraphicEngine({
     }
   }
 
+  const syncPrecomputedGi = (cfg) => {
+    precomputedGi.syncSettings(cfg);
+    syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
+  };
+
+  const setWaterDebugMode = (mode) => {
+    waterReflections.setDebug(mode === 1);
+    waterPenetration.setDebug(mode === 2);
+  };
+
+  const getWaterDebugMode = () => {
+    if (waterReflections.getStats().debug) return 1;
+    if (waterPenetration.getStats().debug) return 2;
+    return 0;
+  };
+
+  const applySettings = (cfg = settings, { rebuildTarget = false } = {}) =>
+    applyGraphicSettings({
+      settings: cfg,
+      renderer,
+      scene,
+      reliefSharedScale,
+      skyUniforms,
+      oceanUniforms,
+      postfx,
+      sunLight,
+      syncAo: syncAoUniforms,
+      syncPrecomputedGi,
+      syncStaticShadows: (c) => staticShadows.syncSettings(c),
+      syncWaterReflections: (c) => waterReflections.syncSettings(c),
+      rebuildTarget,
+    });
+
   return {
     renderer,
     scene,
@@ -1156,17 +1265,16 @@ export function createGraphicEngine({
     gpuManager,
     enableMeshShadows,
     applyInterpolatedTransforms,
+    applySettings,
     setExposurePulse,
     setDesaturate,
     setFogNear,
     syncAoUniforms: (cfg) => syncAoUniforms(cfg),
     setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
+    getAoDebug: () => SHARED_AO_UNIFORMS.uAoDebug.value > 0.5,
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
     setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
-    syncPrecomputedGi: (cfg) => {
-      precomputedGi.syncSettings(cfg);
-      syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
-    },
+    syncPrecomputedGi,
     setGiDebug: (mode) => {
       precomputedGi.setDebugMode(mode);
       syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
@@ -1177,6 +1285,8 @@ export function createGraphicEngine({
     getWaterReflectionStats: () => waterReflections.getStats(),
     setWaterPenDebug: (enabled) => waterPenetration.setDebug(enabled),
     getWaterPenetrationStats: () => waterPenetration.getStats(),
+    setWaterDebugMode,
+    getWaterDebugMode,
     getStaticShadowStats: () => ({
       ...staticShadows.getStats(),
       debug: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5,

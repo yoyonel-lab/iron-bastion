@@ -180,6 +180,18 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   gfx.setWaterPenDebug(true);
   assert.equal(gfx.getWaterPenetrationStats().debug, true);
   gfx.setWaterPenDebug(false);
+  gfx.setAoDebug(true);
+  assert.equal(gfx.getAoDebug(), true);
+  gfx.setAoDebug(false);
+  assert.equal(gfx.getAoDebug(), false);
+  gfx.setWaterDebugMode(1);
+  assert.equal(gfx.getWaterDebugMode(), 1);
+  gfx.setWaterDebugMode(2);
+  assert.equal(gfx.getWaterDebugMode(), 2);
+  gfx.setWaterDebugMode(0);
+  assert.equal(gfx.getWaterDebugMode(), 0);
+  gfx.applySettings({ ...defaultSettings, pomMode: 1, exposure: 1.15 }, { rebuildTarget: false });
+  assert.equal(gfx.renderer.toneMappingExposure, 1.15);
   gfx.setExposurePulse(0.2);
   gfx.setDesaturate(0.5);
   gfx.setFogNear(50);

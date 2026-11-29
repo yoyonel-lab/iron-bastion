@@ -7,6 +7,8 @@ import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { createHeadlessGame, installProbeShip } from '../scripts/st4d/bootstrap.mjs';
 import { FIXED_DT } from '../src/core/math.js';
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
+import { CMD, createCommandBus } from '../src/core/commandBus.js';
+import { createUiShell } from '../src/ui/uiShell.js';
 import { createDomMock } from './helpers/mocks.mjs';
 
 function distPointToPolyline(pos, pts) {
@@ -199,14 +201,12 @@ test('F4 shortcut and #btn-st4d-debug button trigger toggleSt4dDebug', () => {
       arenas: g.arenas,
       sceneryList: g.sceneryList,
     });
-    const ui = {
-      toggleProfiler() {},
-      toggleSettings() {},
-      toggleSt4dDebug: () => {
-        toggled++;
-        return overlay.toggle();
-      },
-    };
+    const commandBus = createCommandBus();
+    commandBus.handle(CMD.DEBUG_TOGGLE_ST4D, () => {
+      toggled++;
+      return overlay.toggle();
+    });
+    const uiShell = createUiShell({ commandBus, doc: globalThis.document });
     bindInputHandlers({
       state: g.state,
       kin: g.kin,
@@ -215,7 +215,8 @@ test('F4 shortcut and #btn-st4d-debug button trigger toggleSt4dDebug', () => {
       sound: { init() {}, toggleBgm: () => true, toggleMute: () => false, playUiClick() {} },
       sim: g.sim,
       photo: { togglePhotoMode() {}, stepKeyboardOrbit() {} },
-      ui,
+      ui: uiShell,
+      commandBus,
     });
 
     globalThis.window.dispatchEvent({ type: 'keydown', code: 'F4', preventDefault() {} });

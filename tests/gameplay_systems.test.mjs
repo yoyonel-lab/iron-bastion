@@ -10,6 +10,8 @@ import { spawnCorridorScenery, createSpeedLines } from '../src/entities/scenery.
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import { createPhotoController } from '../src/gameplay/photoMode.js';
+import { CMD, createCommandBus } from '../src/core/commandBus.js';
+import { createUiShell } from '../src/ui/uiShell.js';
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { createGameLoop } from '../src/app/loop.js';
 
@@ -115,26 +117,44 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
   enemy.mesh.position.set(2, 6, -25);
 
   let flushed = false;
+  let photoActive = false;
+  let lastLabel = '';
+  let chromeHidden = false;
   const photo = createPhotoController({
     ...ctx,
     enemies: ctx.arenas.allEnemySlots,
     onResumeFlush: () => {
       flushed = true;
     },
+    onPhotoEnter: () => {
+      photoActive = true;
+    },
+    onPhotoExit: () => {
+      photoActive = false;
+    },
+    onSubjectChange: (lbl) => {
+      lastLabel = lbl;
+    },
+    onChromeToggle: (hidden) => {
+      chromeHidden = hidden;
+    },
   });
 
   photo.togglePhotoMode();
   assert.equal(ctx.state.simPaused, true);
-  assert.equal(document.body.classList.contains('photo-mode'), true);
+  assert.equal(photoActive, true);
   assert.equal(ctx.orbitControls.enabled, true);
+
+  assert.equal(photo.togglePhotoUi(), true);
+  assert.equal(chromeHidden, true);
 
   ctx.state.photoTargetIndex = 1;
   photo.focusPhotoSubject(true);
-  assert.equal(document.getElementById('photo-subject').textContent, '2. NEAREST ENEMY CRAFT');
+  assert.equal(lastLabel, '2. NEAREST ENEMY CRAFT');
 
   ctx.state.photoTargetIndex = 2;
   photo.focusPhotoSubject(false);
-  assert.ok(document.getElementById('photo-subject').textContent.includes('OIL RIG'));
+  assert.ok(lastLabel.includes('OIL RIG'));
 
   const beforePos = ctx.camera.position.clone();
   const keys = new Set(['ArrowRight', 'Equal']);
@@ -160,20 +180,24 @@ test('createPhotoController toggles Photo Mode and cycles Tab targets', () => {
     onResumeFlush: () => {
       flushed = true;
     },
+    onSubjectChange: (lbl) => {
+      lastLabel = lbl;
+    },
   });
   ctx.state.level = 2;
   ctx.state.photoTargetIndex = 3;
   photoAll.focusPhotoSubject(false);
-  assert.ok(document.getElementById('photo-subject').textContent.includes('GOLIATH'));
+  assert.ok(lastLabel.includes('GOLIATH'));
   ctx.state.level = 3;
   ctx.state.photoTargetIndex = 1;
   photoAll.focusPhotoSubject(false);
-  assert.ok(document.getElementById('photo-subject').textContent.includes('(NONE)'));
+  assert.ok(lastLabel.includes('(NONE)'));
   ctx.state.photoTargetIndex = 3;
   photoAll.focusPhotoSubject(false);
-  assert.ok(document.getElementById('photo-subject').textContent.includes('MECHA-BOA'));
+  assert.ok(lastLabel.includes('MECHA-BOA'));
 
   photo.togglePhotoMode();
+  assert.equal(photoActive, false);
   assert.equal(ctx.state.simPaused, false);
   assert.equal(ctx.state.fsm.current, GAME_STATE.BOSS_COMBAT);
   assert.equal(flushed, true);
@@ -228,19 +252,36 @@ test('bindInputHandlers routes keyboard, mouse, and button events cleanly', () =
   };
   let settingsOpen = false;
   let profOpen = false;
-  const ui = {
-    isSettingsOpen: () => settingsOpen,
-    isProfilerOpen: () => profOpen,
-    toggleProfiler: () => {
-      profOpen = !profOpen;
+  const commandBus = createCommandBus();
+  const uiShell = createUiShell({
+    commandBus,
+    settingsPanel: {
+      isSettingsOpen: () => settingsOpen,
+      isProfilerOpen: () => profOpen,
+      toggleProfiler: (f) => {
+        profOpen = f !== undefined ? f : !profOpen;
+      },
+      toggleSettings: (f) => {
+        settingsOpen = f !== undefined ? f : !settingsOpen;
+      },
     },
-    toggleSettings: () => {
-      settingsOpen = !settingsOpen;
-    },
-  };
+    doc: document,
+  });
+  commandBus.handle(CMD.MISSION_START, () => sim.startMission());
+  commandBus.handle(CMD.MISSION_RETRY, () => sim.retrySector());
+  commandBus.handle(CMD.DEBUG_TOGGLE_PROFILER, (f) => uiShell.settingsPanel.toggleProfiler(f));
+  commandBus.handle(CMD.SETTINGS_TOGGLE, (f) => uiShell.settingsPanel.toggleSettings(f));
+  commandBus.handle(CMD.AUDIO_TOGGLE_BGM, () =>
+    uiShell.syncAudioPills({ bgmEnabled: Boolean(sound.toggleBgm()) })
+  );
+  commandBus.handle(CMD.AUDIO_TOGGLE_MUTE, () => uiShell.syncAudioPills({ muted: !sound.toggleMute() }));
+  commandBus.handle(CMD.INPUT_TOGGLE_MOUSE_AIM, () => {
+    ctx.state.mouseAim = !ctx.state.mouseAim;
+    uiShell.syncInputModePill(ctx.state.mouseAim);
+  });
   const postfx = { resizeRenderer() {} };
 
-  bindInputHandlers({ ...ctx, renderer, sound, sim, photo, ui, postfx });
+  bindInputHandlers({ ...ctx, renderer, sound, sim, photo, ui: uiShell, commandBus, postfx });
 
   window.dispatchEvent({ type: 'keydown', code: 'F2', preventDefault() {} });
   window.dispatchEvent({ type: 'keydown', code: 'F2', preventDefault() {} });
@@ -400,6 +441,15 @@ test('createGameLoop steps fixed physics accumulator and updates HUD', () => {
   assert.ok(stepped >= 1);
   assert.equal(hudCalls, 1);
   assert.equal(polls, 1);
+  const prevSteps = stepped;
+  ctx.state.userPaused = true;
+  rafCb(performance.now() + 68);
+  assert.equal(stepped, prevSteps);
+  ctx.state.userPaused = false;
+  ctx.state.debugClockPaused = true;
+  rafCb(performance.now() + 102);
+  assert.equal(stepped, prevSteps);
+  ctx.state.debugClockPaused = false;
   loop.flushResumeClock();
 
   document.visibilityState = 'visible';
