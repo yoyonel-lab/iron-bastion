@@ -19,29 +19,38 @@ Le design Deep Flight repose sur un contrat visuel strict hérité des cockpits 
 
 ---
 
-## 2. Flux de données unidirectionnel (Simulation → Présentation)
+## 2. Flux de données Dual-Channel (Canal Chaud vs Canal Froid)
 
-La simulation physique (`src/gameplay/*`) ne touche **jamais** le DOM (règle ESLint `no-restricted-imports`). Deux canaux alimentent l'UI :
+La simulation physique (`src/gameplay/*`), les entrées (`src/input/actions.js`, `src/input/keyboardMouse.js`, `src/input/gamepad.js`), l'orchestrateur (`src/app/appController.js`, `src/app/outboxConsumer.js`) et `src/main.js` ne touchent **jamais** `document` (verrou ESLint `no-restricted-globals`). L'architecture sépare deux canaux selon leur fréquence :
 
 ```mermaid
 flowchart LR
-  SIM["Simulation 60 Hz (src/gameplay/*)"] -->|"Evenements discrets (SIM_EVENT)"| OB["Outbox RingBuffer (src/core/outbox.js)"]
-  SIM -->|"Etat courant (state, boss, arenas)"| LOOP["Boucle rAF (src/app/loop.js)"]
-  OB -->|"drain()"| CONS["outboxConsumer.js (Fin, Transition, Vignette, ScorePop)"]
-  LOOP -->|"updateHud()"| HUD["hud.js (Vitals, Score, Boss, FPS)"]
-  HUD --> OVL["hudOverlays.js (Combo, Hints, Chevrons, Critique)"]
-  OVL --> POP["scorePopFlight.js (Bézier 3D→SCORE, contain:strict)"]
-  CONS --> COMMS["comms.js (Radio 2 lignes)"]
-  HUD --> FAST["domFast.js (nodeValue in-place + cache)"]
-  OVL --> FAST
-  POP --> FAST
-  COMMS --> FAST
-  FAST --> DOM["DOM #hud (contain: layout style)"]
+  subgraph Hot["Canal Chaud (60-120 Hz, 0 alloc)"]
+    SIM["Simulation 60 Hz (src/gameplay/*)"] -->|"SIM_EVENT"| OB["Outbox RingBuffer (src/core/outbox.js)"]
+    SIM -->|"state / arenas"| LOOP["Boucle rAF (src/app/loop.js)"]
+    OB -->|"drain()"| CONS["outboxConsumer.js (headless)"]
+    CONS --> SCR["endScreen.js / sectorBanner.js / comms.js"]
+    PROF["profilerProvider.js (F2)"] --> HUD["hud.js + hudOverlays.js + scorePopFlight.js"]
+    LOOP -->|"updateHud()"| HUD
+    HUD --> FAST["domFast.js (nodeValue in-place + cache)"]
+    SCR --> FAST
+    FAST --> DOM["DOM #hud (contain: layout style)"]
+  end
+
+  subgraph Cold["Canal Froid / Tiede (0-30 Hz)"]
+    UI["uiShell.js + settingsPanel.js (src/ui/*)"] -->|"CMD.*"| BUS["commandBus.js (10.9 ns/ev)"]
+    INP["keyboardMouse.js / gamepad.js (src/input/*)"] -->|"CMD.*"| BUS
+    BUS --> CTL["appController.js (src/app/)"]
+    UI -->|"patch()"| STORE["settingsStore.js (4 domaines)"]
+    STORE -->|"graphics"| GFX["GraphicEngine.applySettings()"]
+    STORE -->|"audio"| AUD["AudioEngine.applySettings()"]
+    STORE -->|"ui"| UI
+  end
 ```
 
-- **Événements discrets** (`MISSION_UI_START`, `MISSION_UI_END`, `SECTOR_BANNER`, `COMMS_PUSH`, `DAMAGE_VIGNETTE`, `SCORE_POP`) : traités par `src/app/outboxConsumer.js` pour les changements d'écran, rapports de fin (`S/A/B/C`), transitions cinématiques et coordonnées 3D des points gagnés.
-- **Échantillonnage continu & vol magnétique** : `src/ui/hud.js`, `src/ui/hudOverlays.js` et `src/ui/scorePopFlight.js` projettent l'état courant à chaque `rAF` en passant systématiquement par un cache d'état (`src/ui/domFast.js`). Les popups `+<points>` utilisent un pool fixe de 10 nœuds, mettent en cache la position cible `#score-val` par taille de viewport (`0` `getBoundingClientRect` en combat) et n'écrivent rien quand aucun popup n'est en vol.
-- **Menus & Navigation 100 % clavier** : `src/ui/menuNav.js` pilote la grille 2D de l'écran de briefing (`src/ui/startScreen.js`) et la navigation par lignes/groupes/onglets dans la modale Pause/Settings (`src/ui/pauseMenu.js`, ducking BGM `30 %`), découplé de `src/input/` ; `src/ui/settingsPanel.js` synchronise les variables CSS live (`--hud-vitals-alpha`, `--ui-modal-alpha`, `--ui-panel-alpha`, `--ui-backdrop-alpha`).
+- **Canal Chaud — Événements discrets (`SIM_EVENT`)** : `src/app/outboxConsumer.js` (100 % headless, `30.5 ns/ev`) consomme le RingBuffer `src/core/outbox.js` et délègue les écrans de fin (`S/A/B/C`) à `src/ui/endScreen.js`, les transitions à `src/ui/sectorBanner.js`, la radio à `src/ui/comms.js` et les popups/vignettes à `src/ui/hud.js`.
+- **Canal Chaud — Échantillonnage continu & F2** : `src/ui/hud.js`, `src/ui/hudOverlays.js` et `src/ui/scorePopFlight.js` projettent l'état courant à chaque `rAF` via `src/ui/domFast.js` (pool fixe de 10 popups Bézier, `0` `getBoundingClientRect` en combat). Les compteurs hardware `F2` sont agrégés hors UI dans `src/app/profilerProvider.js`.
+- **Canal Froid / Tiède — Commandes & Réglages** : `src/ui/uiShell.js` centralise tous les bindings DOM boutons/focus/pills et émet des commandes entières `CMD.*` (`src/core/commandBus.js`, `10.9 ns/dispatch`) routées par `src/app/appController.js`. `src/ui/settingsPanel.js` (`[data-setting]` / `[data-setting-bool]`) patche `src/core/settingsStore.js`, qui ne réveille que les domaines concernés (`0` recalcul WebGL lors d'un réglage audio). `src/ui/menuNav.js` pilote la navigation 100 % clavier et `src/core/keyboardLayout.js` fournit la détection AZERTY unique.
 
 ---
 
@@ -85,4 +94,19 @@ Comparaison sur scénario identique (`benchmarks/scenarios/iron-bastion-matrix-a
 | **Jank > 16.7 ms (somme)** | `2 710` | `2 387` | **`1 971`** | **`-17.4 %`** | **`-27.3 %`** |
 | **DOM Nodes (moyenne)** | `3 518` | `9 494` | **`7 220`** | **`-24.0 %`** | `+3 702` |
 
-Pour les spécifications exactes des tokens et composants, consulter [Référence : Design System & UI](../reference/design-system-et-ui.md) et [ADR-0003](../adr/0003-design-system-deep-flight-et-perf-dom.md).
+## 6. Découplage « Dual-Channel » UI ↔ Moteur & KPI mesurés (ADR-0004)
+
+Afin que les futures évolutions UI/UX n'exigent plus d'intervenir sur les moteurs WebGL2, Audio, Physique ou Input, les lots **P0 → P3** ont introduit un découplage strict verrouillé par ESLint (`eslint.config.mjs`) avec **zéro surcoût mesuré** sur le hot path :
+
+| Axe | Métrique | Sens optimal | Avant (`3bba119`) | Après (`P0–P3`) | Delta | Verdict |
+| :--- | :--- | :-: | :-: | :-: | :-: | :--- |
+| **Couplage DOM** | `document.*` hors `src/ui/` (`main`, `outbox`, `photo`, `input`) | `↓` plus bas = mieux | `36` | **`0`** *(+1 `visibilityState`)* | **`-97.2 %`** | **Progression (`+`)** |
+| **Couplage UI→Moteur** | Deps moteur `settingsPanel.js` / `hud.js` (F2) | `↓` plus bas = mieux | `20` / `7` | **`1`** / **`1`** | **`-92.6 %`** | **Progression (`+`)** |
+| **Dette & DOM mort** | `uiPanelRef` (`src/`) / `.sr-control` (`index.html`) | `↓` plus bas = mieux | `43` / `22` | **`2`** (`0` `main.js`) / **`0`** | **`-95.3 %`** / **`-100 %`** | **Progression (`+`)** |
+| **Isolation Settings (V8)** | Recalculs GPU sur `10k` patchs volume audio | `↓` plus bas = mieux | `10 000` | **`0`** | **`-100 %`** | **Progression (`+`)** |
+| **Workstation Vulkan A/B** | `DOM Nodes` / `Heap MOBILE` / `CPU HIGH` (`12` stages) | `↓` plus bas = mieux | `4 754` / `24.27 MB` / `5.63 ms` | **`4 435`** / **`21.57 MB`** / **`5.45 ms`** | **`-6.7 %`** / **`-11.1 %`** / **`-0.18 ms`** | **Progression (`+`)** |
+| **Redmi (`P0–P3`) — FPS** | `MOBILE FPS` (`6` stages) | `↑` plus haut = mieux | `114.20` | **`114.67`** | **`+0.47 FPS`** | **Progression (`+`)** |
+| **Redmi (`P0–P3`) — DOM/Trace** | `DOM Nodes` / `blinkMs/s` / `gpuRasterMs/s` (`12` stages) | `↓` plus bas = mieux | `5 586` / `19.28` / `69.49` | **`4 782`** / **`17.12`** / **`51.28`** | **`-14.4 %`** / **`-11.2 %`** / **`-26.2 %`** | **Progression (`+`)** |
+| **Redmi (`P0–P3`) — Stress** | `HIGH FPS` / `1% Low` *(pic `166 ms` S1 + `+1.1 °C`)* | `↑` plus haut = mieux | `85.40 / 37.33` | `80.63 / 33.33` | `-4.77 / -4.00 FPS` | **Régression (`-`, thermique + pic S1)** |
+
+*(Les recettes d'extension UI/Settings/Commands sont détaillées dans [How-To : Personnaliser & Auditer l'UI](../how-to/personnaliser-et-auditer-ui.md), les tables `SETTING_DOMAINS` / `CMD.*` dans [Référence : Design System & UI](../reference/design-system-et-ui.md) et l'arbitrage complet dans [ADR-0004](../adr/0004-architecture-dual-channel-ui-moteur.md).)*

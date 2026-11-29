@@ -31,11 +31,39 @@ Respecter ces règles avant d'ouvrir une PR touchant `index.html`, `styles/*` ou
    - Ne jamais supprimer le contour `:focus-visible` cyan hérité de `styles/components.css`.
    - Garantir une cible tactile `≥ 44 × 44 px` sur les boutons mobiles et modales (`role="dialog" aria-modal="true"` + focus-trap `Tab` si modale).
    - Couper toute pulsation ou transition longue sous `@media (prefers-reduced-motion: reduce)`.
-5. **Couches ESLint** : ne jamais importer `src/gameplay/*`, `src/graphics/*` ou `src/audio/*` depuis `src/ui/*` hors injection de dépendances depuis `src/main.js`.
+5. **Couches ESLint (`eslint.config.mjs`)** :
+   - Interdiction absolue d'importer `src/graphics/*`, `src/audio/*`, `src/gameplay/*`, `src/physics/*`, `src/entities/*`, `src/app/*` ou `src/input/*` depuis `src/ui/*`.
+   - Interdiction absolue d'utiliser `document` dans `src/main.js`, `src/gameplay/*`, `src/physics/*`, `src/app/{outboxConsumer,appController,profilerProvider,dynamicResScaler}.js` et `src/input/{actions,keyboardMouse,gamepad}.js`.
 
 ---
 
-## 3. Lancer la boucle de vérification UI automatisée
+## 3. Étendre l'UI sans coupler le moteur (Recettes Dual-Channel)
+
+### 3.1 Ajouter un nouveau réglage utilisateur
+
+1. Déclarer la valeur par défaut (et sa borne dans `PRESETS` si nécessaire) dans `src/core/settings.js`.
+2. Ajouter la clé dans le domaine pertinent (`graphics`, `audio`, `controls` ou `ui`) de `SETTING_DOMAINS` dans `src/core/settingsStore.js`.
+3. Ajouter le contrôle dans `index.html` avec les attributs déclaratifs :
+   - Groupe segmenté : `data-setting="<clé>"` (+ `data-type="int|bool|theme"`, `data-custom="1"`, `data-rebuild="1"` si la cible FBO doit être reconstruite) et `<button data-val="...">`.
+   - Interrupteur booléen : `data-setting-bool="<clé>"` (`role="switch"`).
+   - Slider / `<select>` : ajouter son descripteur dans `SLIDER_SPECS` ou `SELECT_SPECS` dans `src/ui/settingsPanel.js`.
+4. Consommer la clé dans la façade du seul moteur abonné au domaine (`GraphicEngine.applySettings()`, `AudioEngine.applySettings()`, `touchControls.js` ou `settingsPanel.js`).
+
+### 3.2 Ajouter une action (bouton UI, touche clavier ou bouton manette)
+
+1. Ajouter une constante entière dans `CMD` (`src/core/commandBus.js`).
+2. Câbler le bouton DOM dans `src/ui/uiShell.js` (et/ou le raccourci dans `src/input/keyboardMouse.js` / `src/input/gamepad.js`) via `commandBus.dispatch(CMD.<MA_COMMANDE>, payload)`.
+3. Enregistrer le handler unique dans `src/app/appController.js` via `commandBus.handle(CMD.<MA_COMMANDE>, ...)`.
+4. Couvrir le routage dans `tests/dual_channel_arch.test.mjs` (zéro DOM nécessaire côté `AppController`).
+
+### 3.3 Exposer une nouvelle métrique dans le Profiler `F2`
+
+1. Lire et formater la statistique dans `src/app/profilerProvider.js` (en réutilisant l'objet `snap` pour préserver `0` allocation par tick).
+2. Afficher le champ depuis `snap` dans `src/ui/hud.js` via `writeProf(...)` (`src/ui/domFast.js`) — ne jamais injecter de sous-système moteur directement dans `hud.js`.
+
+---
+
+## 4. Lancer la boucle de vérification UI automatisée
 
 ### Sonde design complète (9 écrans + contrastes + 390×844 + clavier/manette)
 

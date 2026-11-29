@@ -105,6 +105,7 @@ export default withMermaid(
             { text: 'ADR-0001 · GI IBGI v2 & F7 BVH', link: '/adr/0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh' },
             { text: 'ADR-0002 · Camera Director & Boss C²', link: '/adr/0002-camera-director-and-boss-cinematics' },
             { text: 'ADR-0003 · Design System & Perf DOM', link: '/adr/0003-design-system-deep-flight-et-perf-dom' },
+            { text: 'ADR-0004 · Architecture Dual-Channel UI/Moteur', link: '/adr/0004-architecture-dual-channel-ui-moteur' },
           ],
         },
         {
