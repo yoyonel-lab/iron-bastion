@@ -318,11 +318,14 @@ function updateWingRcsVisuals(arwing, kin, state, dying, liveTime) {
     return;
   }
   const roll = computeRcsRollTorque(kin, state);
-  const lat = computeAccSignal(kin.shipAccX, 42, 175);
-  const vert = computeAccSignal(kin.shipAccY, 36, 135);
+  const latAcc = computeAccSignal(kin.shipAccX, 34, 155);
+  // Sustained lateral drift justification: bank angle fires opposite flank air-thruster softly
+  const latDrift = computeAccSignal(-(kin.bank || 0), 0.14, 0.42) * 0.58;
+  const lat = clamp(latAcc + latDrift, -1, 1);
+  const vert = computeAccSignal(kin.shipAccY, 32, 130);
   const speedAcc = kin.speedAcc || 0;
-  const brakePwr = state.wasBraking ? clamp(0.48 + clamp(-speedAcc / 210, 0, 1) * 0.52, 0, 1) : 0;
-  const boostPwr = state.wasBoosting ? clamp(0.55 + clamp(speedAcc / 260, 0, 1) * 0.45, 0, 1) : 0;
+  const brakePwr = state.wasBraking ? clamp(0.54 + clamp(-speedAcc / 210, 0, 1) * 0.46, 0, 1) : 0;
+  const boostPwr = state.wasBoosting ? clamp(0.62 + clamp(speedAcc / 260, 0, 1) * 0.38, 0, 1) : 0;
 
   // Newton's 3rd law 6-DOF superposition across the 10 thruster ports
   pArr[0] = clamp(Math.max(0, roll) + Math.max(0, -vert), 0, 1); // L_UP: roll left (+Z) or dive (-Y)
@@ -369,6 +372,27 @@ function updateArwingReticles(arwing, kin, state, showReticles) {
   updateReticleFeedback(arwing.reticleNear, state);
 }
 
+function updateArwingPlume(arwing, state, thrustNorm, plumeVisible, liveTime) {
+  arwing.plumeGroup.visible = plumeVisible;
+  if (!plumeVisible) return;
+  const tu = arwing.triPlumeUniforms;
+  if (tu) {
+    tu.uTime.value = liveTime;
+    tu.uThrust.value = clamp(thrustNorm, 0.15, 1.35);
+    tu.uBoostMix.value += ((state.wasBoosting ? 1 : 0) - tu.uBoostMix.value) * 0.22;
+    tu.uBrakeMix.value += ((state.wasBraking ? 1 : 0) - tu.uBrakeMix.value) * 0.22;
+    tu.uHoverMix.value += ((state.fsm?.activePhase === 2 ? 1 : 0) - tu.uHoverMix.value) * 0.12;
+    return;
+  }
+  const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
+  arwing.plumeGroup.scale.set(
+    0.85 + thrustNorm * 0.35,
+    0.85 + thrustNorm * 0.35,
+    (0.65 + thrustNorm * 0.88) * pulse
+  );
+  arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
+}
+
 function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
   const caps = getStateCaps(state.fsm.current);
   const dying = caps.dying;
@@ -394,16 +418,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     arwing.rudders[i].rotation.y = yawRate;
   }
 
-  arwing.plumeGroup.visible = caps.plumeVisible;
-  if (caps.plumeVisible) {
-    const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
-    arwing.plumeGroup.scale.set(
-      0.85 + thrustNorm * 0.35,
-      0.85 + thrustNorm * 0.35,
-      (0.65 + thrustNorm * 0.88) * pulse
-    );
-    arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
-  }
+  updateArwingPlume(arwing, state, thrustNorm, caps.plumeVisible, liveTime);
   updatePhaseShieldVisual(arwing, state, dying, liveTime);
   updateWingRcsVisuals(arwing, kin, state, dying, liveTime);
   updateArwingContrails(arwing, thrustNorm, dying, state);

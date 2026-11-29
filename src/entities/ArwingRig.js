@@ -80,42 +80,44 @@ function createArwingMaterials(textures = {}, uPartHealth) {
   return {
     whiteMat: wrapDmg(
       new THREE.MeshStandardMaterial({
-        color: SURFACE_HEX.arwingWhite,
+        color: 0xeef3fa,
         map: textures.arwingWhiteMap || null,
         aoMap: whiteOrmh,
-        aoMapIntensity: 0.88,
-        roughness: 0.3,
-        metalness: 0.14,
+        aoMapIntensity: 0.72,
+        roughness: 0.24,
+        metalness: 0.22,
+        envMapIntensity: 0.9,
       }),
       'white'
     ),
     blueMat: wrapDmg(
       new THREE.MeshStandardMaterial({
-        color: SURFACE_HEX.arwingCobalt,
+        color: 0x1640c4,
         map: textures.arwingBlueMap || null,
         aoMap: blueOrmh,
-        aoMapIntensity: 0.9,
-        emissive: SURFACE_HEX.arwingCobaltEmissive,
-        roughness: 0.42,
-        metalness: 0.72,
-        envMapIntensity: 0.42,
+        aoMapIntensity: 0.85,
+        emissive: 0x05144a,
+        roughness: 0.26,
+        metalness: 0.78,
+        envMapIntensity: 0.85,
       }),
       'blue'
     ),
     slateMat: wrapDmg(
       new THREE.MeshStandardMaterial({
-        color: SURFACE_HEX.arwingSlate,
-        roughness: 0.36,
-        metalness: 0.42,
+        color: 0x738298,
+        roughness: 0.3,
+        metalness: 0.62,
+        envMapIntensity: 0.8,
       }),
       'slate'
     ),
     yellowTipMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingYellow,
-        emissive: SURFACE_HEX.arwingYellowEmissive,
-        roughness: 0.25,
-        metalness: 0.12,
+        emissive: 0x553c00,
+        roughness: 0.24,
+        metalness: 0.18,
       }),
       'yellow'
     ),
@@ -123,16 +125,17 @@ function createArwingMaterials(textures = {}, uPartHealth) {
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingRed,
         emissive: SURFACE_HEX.arwingRedEmissive,
-        roughness: 0.3,
-        metalness: 0.14,
+        roughness: 0.28,
+        metalness: 0.2,
       }),
       'red'
     ),
     frameMat: wrapDmg(
       new THREE.MeshStandardMaterial({
-        color: SURFACE_HEX.arwingDark,
-        roughness: 0.36,
-        metalness: 0.72,
+        color: 0x1a202c,
+        roughness: 0.28,
+        metalness: 0.84,
+        envMapIntensity: 0.9,
       }),
       'frame'
     ),
@@ -200,72 +203,154 @@ function createArwingMaterials(textures = {}, uPartHealth) {
   };
 }
 
+/** Appends discrete overlapping titanium vectoring exhaust petals around a thruster nozzle exit. */
+function appendThrusterPetals(frameParts, slateParts, cx, cy, zStart, radius, petalLen, count, partId) {
+  const petalGeo = buildLoftedHull([
+    { z: 0.0, hw: ((Math.PI * radius) / count) * 0.82, topY: 0.032, chineY: 0.012, botY: -0.022, deckFrac: 0.72 },
+    {
+      z: petalLen * 0.55,
+      hw: ((Math.PI * radius) / count) * 0.72,
+      topY: 0.024,
+      chineY: 0.008,
+      botY: -0.018,
+      deckFrac: 0.68,
+    },
+    {
+      z: petalLen,
+      hw: ((Math.PI * radius) / count) * 0.46,
+      topY: 0.012,
+      chineY: 0.0,
+      botY: -0.012,
+      deckFrac: 0.6,
+    },
+  ]);
+  const collarRing = new THREE.CylinderGeometry(
+    radius * 1.08,
+    radius * 1.15,
+    0.14,
+    Math.max(14, count * 2),
+    1,
+    false
+  );
+  collarRing.rotateX(Math.PI / 2);
+  slateParts.push([collarRing, [cx, cy, zStart - 0.05], null, partId]);
+  for (let i = 0; i < count; i++) {
+    const ang = (i / count) * Math.PI * 2;
+    const px = cx + Math.cos(ang) * radius;
+    const py = cy + Math.sin(ang) * radius;
+    // Rotate petal tangent to ring and cant slightly inward toward exhaust axis
+    const rotZ = ang - Math.PI / 2;
+    frameParts.push([petalGeo, [px, py, zStart], [0.11, 0, rotZ], partId]);
+  }
+}
+
 function buildFuselageAndCanopy(buckets, mats) {
   const { whiteParts, slateParts, frameParts, redParts, yellowParts, cyanParts } = buckets;
 
-  // 1A. Metallic Slate Nose-Cone Tip (z = -5.50 -> -4.25)
+  // 1A. High-Definition Metallic Slate Nose-Cone Tip (z = -5.65 -> -4.15)
   slateParts.push([
     buildLoftedHull([
-      { z: -5.5, hw: 0.015, topY: -0.04, chineY: -0.05, botY: -0.06, deckFrac: 0.4, keelFrac: 0.4 },
-      { z: -4.85, hw: 0.13, topY: 0.03, chineY: -0.02, botY: -0.08, deckFrac: 0.42, keelFrac: 0.45 },
-      { z: -4.25, hw: 0.25, topY: 0.11, chineY: 0.0, botY: -0.12, deckFrac: 0.44, keelFrac: 0.46 },
+      { z: -5.65, hw: 0.012, topY: -0.05, chineY: -0.06, botY: -0.07, deckFrac: 0.35, keelFrac: 0.35 },
+      { z: -5.15, hw: 0.09, topY: 0.0, chineY: -0.04, botY: -0.08, deckFrac: 0.38, keelFrac: 0.4 },
+      { z: -4.65, hw: 0.18, topY: 0.06, chineY: -0.02, botY: -0.1, deckFrac: 0.4, keelFrac: 0.44 },
+      { z: -4.15, hw: 0.27, topY: 0.13, chineY: 0.0, botY: -0.13, deckFrac: 0.42, keelFrac: 0.46 },
     ]),
   ]);
 
-  // 1B. Sleek Chiseled Arrowhead White Fuselage (z = -4.25 -> +2.35)
+  // 1B. Sculpted 10-Station Stealth-Interceptor White Fuselage (z = -4.15 -> +2.32)
   whiteParts.push([
     buildLoftedHull([
-      { z: -4.25, hw: 0.25, topY: 0.11, chineY: 0.0, botY: -0.12, deckFrac: 0.44, keelFrac: 0.46 },
-      { z: -2.95, hw: 0.46, topY: 0.24, chineY: 0.04, botY: -0.19, deckFrac: 0.42, keelFrac: 0.48 },
-      { z: -1.75, hw: 0.65, topY: 0.36, chineY: 0.07, botY: -0.26, deckFrac: 0.44, keelFrac: 0.5 },
-      { z: -0.35, hw: 0.76, topY: 0.46, chineY: 0.09, botY: -0.32, deckFrac: 0.46, keelFrac: 0.52 },
-      { z: 0.95, hw: 0.68, topY: 0.44, chineY: 0.07, botY: -0.3, deckFrac: 0.46, keelFrac: 0.48 },
-      { z: 2.35, hw: 0.46, topY: 0.32, chineY: 0.04, botY: -0.24, deckFrac: 0.5, keelFrac: 0.48 },
+      { z: -4.15, hw: 0.27, topY: 0.13, chineY: 0.0, botY: -0.13, deckFrac: 0.42, keelFrac: 0.46 },
+      { z: -3.45, hw: 0.39, topY: 0.2, chineY: 0.02, botY: -0.17, deckFrac: 0.4, keelFrac: 0.46 },
+      { z: -2.65, hw: 0.52, topY: 0.29, chineY: 0.05, botY: -0.22, deckFrac: 0.42, keelFrac: 0.48 },
+      { z: -1.85, hw: 0.65, topY: 0.38, chineY: 0.07, botY: -0.27, deckFrac: 0.42, keelFrac: 0.5 },
+      { z: -1.05, hw: 0.75, topY: 0.45, chineY: 0.09, botY: -0.31, deckFrac: 0.44, keelFrac: 0.52 },
+      { z: -0.25, hw: 0.78, topY: 0.48, chineY: 0.1, botY: -0.33, deckFrac: 0.46, keelFrac: 0.52 },
+      { z: 0.55, hw: 0.74, topY: 0.46, chineY: 0.08, botY: -0.31, deckFrac: 0.46, keelFrac: 0.5 },
+      { z: 1.25, hw: 0.66, topY: 0.42, chineY: 0.06, botY: -0.29, deckFrac: 0.48, keelFrac: 0.48 },
+      { z: 1.85, hw: 0.56, topY: 0.37, chineY: 0.05, botY: -0.26, deckFrac: 0.5, keelFrac: 0.48 },
+      { z: 2.32, hw: 0.44, topY: 0.31, chineY: 0.04, botY: -0.22, deckFrac: 0.52, keelFrac: 0.5 },
     ]),
   ]);
 
-  // 1C. Raised Dorsal Centerline Ridge + Recessed Slate Sensor Trench (z = -4.20 -> -1.78)
+  // 1C. Raised Dorsal Centerline Ridge + Recessed Slate Sensor Trench
   whiteParts.push([
     buildLoftedHull([
-      { z: -4.2, hw: 0.065, topY: 0.16, chineY: 0.13, botY: 0.09, deckFrac: 0.55 },
-      { z: -2.9, hw: 0.14, topY: 0.31, chineY: 0.26, botY: 0.2, deckFrac: 0.55 },
-      { z: -1.78, hw: 0.18, topY: 0.42, chineY: 0.37, botY: 0.31, deckFrac: 0.55 },
+      { z: -4.15, hw: 0.06, topY: 0.17, chineY: 0.14, botY: 0.1, deckFrac: 0.52 },
+      { z: -3.0, hw: 0.13, topY: 0.31, chineY: 0.26, botY: 0.2, deckFrac: 0.52 },
+      { z: -1.82, hw: 0.18, topY: 0.43, chineY: 0.38, botY: 0.32, deckFrac: 0.52 },
     ]),
   ]);
   slateParts.push([
     buildLoftedHull([
-      { z: -4.05, hw: 0.032, topY: 0.175, chineY: 0.16, botY: 0.14 },
-      { z: -1.85, hw: 0.06, topY: 0.435, chineY: 0.41, botY: 0.38 },
+      { z: -4.0, hw: 0.032, topY: 0.185, chineY: 0.17, botY: 0.15 },
+      { z: -1.9, hw: 0.058, topY: 0.445, chineY: 0.42, botY: 0.39 },
     ]),
   ]);
 
-  // 1D. Sculpted Dorsal Cockpit Spine behind Canopy (z = +0.32 -> +2.32)
+  // 1D. Sculpted Multi-Tier Dorsal Armor Spine + Recessed Dark Rear Spine Vent (matches Pics center cowl!)
   whiteParts.push([
     buildLoftedHull([
-      { z: 0.32, hw: 0.38, topY: 0.82, chineY: 0.58, botY: 0.38, deckFrac: 0.38 },
-      { z: 0.92, hw: 0.42, topY: 0.86, chineY: 0.58, botY: 0.38, deckFrac: 0.34 },
-      { z: 1.72, hw: 0.34, topY: 0.66, chineY: 0.48, botY: 0.32, deckFrac: 0.38 },
-      { z: 2.34, hw: 0.24, topY: 0.42, chineY: 0.34, botY: 0.26, deckFrac: 0.44 },
+      { z: 0.25, hw: 0.38, topY: 0.84, chineY: 0.59, botY: 0.38, deckFrac: 0.38 },
+      { z: 0.72, hw: 0.43, topY: 0.88, chineY: 0.61, botY: 0.39, deckFrac: 0.36 },
+      { z: 1.28, hw: 0.41, topY: 0.82, chineY: 0.58, botY: 0.36, deckFrac: 0.38 },
+      { z: 1.88, hw: 0.34, topY: 0.66, chineY: 0.48, botY: 0.32, deckFrac: 0.42 },
+      { z: 2.38, hw: 0.24, topY: 0.44, chineY: 0.35, botY: 0.27, deckFrac: 0.48 },
+    ]),
+  ]);
+  // Recessed dark gunmetal spine radiator slot right above center exhaust
+  frameParts.push([
+    buildLoftedHull([
+      { z: 1.25, hw: 0.11, topY: 0.82, chineY: 0.76, botY: 0.68, deckFrac: 0.75 },
+      { z: 1.98, hw: 0.12, topY: 0.66, chineY: 0.58, botY: 0.48, deckFrac: 0.75 },
+      { z: 2.42, hw: 0.095, topY: 0.46, chineY: 0.4, botY: 0.32, deckFrac: 0.72 },
     ]),
   ]);
 
-  // 1E. Bold Red Star Fox Shoulder Flashes + Gold Cheek Chevrons
+  // 1E. Sculpted Overlapping Rear Shoulder Cowls + Subtle Intake Strakes (replaces blocky red tabs)
   [-1, 1].forEach((side) => {
-    const badgeGeo = buildLoftedHull([
-      { z: 0.48, hw: 0.06, topY: 0.68, chineY: 0.63, botY: 0.58 },
-      { z: 1.05, hw: 0.09, topY: 0.72, chineY: 0.65, botY: 0.56 },
-      { z: 1.68, hw: 0.06, topY: 0.58, chineY: 0.53, botY: 0.48 },
+    // Angled ceramic white shoulder fairing hugging rear engine bay
+    whiteParts.push([
+      buildLoftedHull([
+        { z: 0.25, hw: 0.16, topY: 0.54, chineY: 0.44, botY: 0.26, deckFrac: 0.55 },
+        { z: 1.15, hw: 0.22, topY: 0.58, chineY: 0.45, botY: 0.22, deckFrac: 0.5 },
+        { z: 2.05, hw: 0.18, topY: 0.44, chineY: 0.32, botY: 0.14, deckFrac: 0.48 },
+        { z: 2.46, hw: 0.1, topY: 0.26, chineY: 0.18, botY: 0.08, deckFrac: 0.45 },
+      ]),
+      [side * 0.44, 0, 0],
+      [0, 0, -side * 0.34],
     ]);
-    redParts.push([badgeGeo, [side * 0.36, 0, 0], [0, 0, -side * 0.28]]);
-
-    const chevGeo = buildLoftedHull([
-      { z: -1.62, hw: 0.05, topY: 0.26, chineY: 0.23, botY: 0.2 },
-      { z: -1.12, hw: 0.08, topY: 0.32, chineY: 0.28, botY: 0.24 },
+    // Dark recessed cooling intake louvre tucked under each shoulder cowl
+    frameParts.push([
+      buildLoftedHull([
+        { z: 0.65, hw: 0.09, topY: 0.36, chineY: 0.28, botY: 0.18 },
+        { z: 1.95, hw: 0.11, topY: 0.3, chineY: 0.22, botY: 0.12 },
+      ]),
+      [side * 0.58, 0.04, 0],
+      [0, 0, -side * 0.28],
     ]);
-    yellowParts.push([chevGeo, [side * 0.46, 0, 0], [0, 0, -side * 0.22]]);
+    // Sleek crimson squadron flash strip flush along dorsal cheek
+    redParts.push([
+      buildLoftedHull([
+        { z: 0.52, hw: 0.04, topY: 0.67, chineY: 0.63, botY: 0.6 },
+        { z: 1.15, hw: 0.055, topY: 0.69, chineY: 0.64, botY: 0.59 },
+        { z: 1.72, hw: 0.035, topY: 0.57, chineY: 0.53, botY: 0.5 },
+      ]),
+      [side * 0.34, 0, 0],
+      [0, 0, -side * 0.28],
+    ]);
+    // Forward cheek chevron accent
+    yellowParts.push([
+      buildLoftedHull([
+        { z: -1.65, hw: 0.045, topY: 0.26, chineY: 0.23, botY: 0.2 },
+        { z: -1.1, hw: 0.075, topY: 0.32, chineY: 0.28, botY: 0.24 },
+      ]),
+      [side * 0.46, 0, 0],
+      [0, 0, -side * 0.22],
+    ]);
   });
 
-  // 1F. Ventral Keel & Armored Afterburner Shroud Collar
+  // 1F. Ventral Keel + Armored Exhaust Fairing Collar
   frameParts.push([
     buildLoftedHull([
       { z: -3.55, hw: 0.07, topY: -0.12, chineY: -0.22, botY: -0.3 },
@@ -275,33 +360,34 @@ function buildFuselageAndCanopy(buckets, mats) {
   ]);
   slateParts.push([
     buildLoftedHull([
-      { z: 1.85, hw: 0.5, topY: 0.38, chineY: 0.05, botY: -0.26, deckFrac: 0.52, keelFrac: 0.5 },
-      { z: 2.38, hw: 0.44, topY: 0.34, chineY: 0.04, botY: -0.24, deckFrac: 0.54, keelFrac: 0.52 },
+      { z: 1.72, hw: 0.48, topY: 0.38, chineY: 0.05, botY: -0.26, deckFrac: 0.52, keelFrac: 0.5 },
+      { z: 2.36, hw: 0.41, topY: 0.32, chineY: 0.04, botY: -0.23, deckFrac: 0.54, keelFrac: 0.52 },
     ]),
   ]);
 
   // 1G. Multi-Faceted Smoked-Sapphire Canopy + Gunmetal Struts + Cockpit Interior
   const canopyGeo = buildLoftedHull([
-    { z: -1.85, hw: 0.22, topY: 0.41, chineY: 0.35, botY: 0.3, deckFrac: 0.46 },
-    { z: -1.05, hw: 0.4, topY: 0.74, chineY: 0.52, botY: 0.34, deckFrac: 0.42 },
-    { z: -0.15, hw: 0.42, topY: 0.84, chineY: 0.58, botY: 0.36, deckFrac: 0.4 },
-    { z: 0.42, hw: 0.38, topY: 0.82, chineY: 0.58, botY: 0.38, deckFrac: 0.38 },
+    { z: -1.9, hw: 0.2, topY: 0.4, chineY: 0.34, botY: 0.29, deckFrac: 0.46 },
+    { z: -1.35, hw: 0.34, topY: 0.62, chineY: 0.46, botY: 0.33, deckFrac: 0.44 },
+    { z: -0.75, hw: 0.42, topY: 0.79, chineY: 0.55, botY: 0.35, deckFrac: 0.42 },
+    { z: -0.1, hw: 0.43, topY: 0.85, chineY: 0.59, botY: 0.36, deckFrac: 0.4 },
+    { z: 0.42, hw: 0.38, topY: 0.83, chineY: 0.58, botY: 0.38, deckFrac: 0.38 },
   ]);
   const canopyMesh = new THREE.Mesh(canopyGeo, mats.glassMat);
 
   frameParts.push([
     buildLoftedHull([
-      { z: -1.88, hw: 0.032, topY: 0.43, chineY: 0.4, botY: 0.37 },
-      { z: -1.05, hw: 0.035, topY: 0.76, chineY: 0.73, botY: 0.7 },
-      { z: -0.15, hw: 0.035, topY: 0.86, chineY: 0.83, botY: 0.8 },
-      { z: 0.44, hw: 0.032, topY: 0.84, chineY: 0.81, botY: 0.78 },
+      { z: -1.92, hw: 0.028, topY: 0.42, chineY: 0.39, botY: 0.36 },
+      { z: -1.05, hw: 0.032, topY: 0.77, chineY: 0.74, botY: 0.71 },
+      { z: -0.12, hw: 0.032, topY: 0.87, chineY: 0.84, botY: 0.81 },
+      { z: 0.44, hw: 0.028, topY: 0.85, chineY: 0.82, botY: 0.79 },
     ]),
   ]);
   [-1.05, -0.15, 0.38].forEach((cz) => {
     frameParts.push([
       buildLoftedHull([
-        { z: cz - 0.035, hw: 0.43, topY: 0.84, chineY: 0.56, botY: 0.34, deckFrac: 0.42 },
-        { z: cz + 0.035, hw: 0.43, topY: 0.84, chineY: 0.56, botY: 0.34, deckFrac: 0.42 },
+        { z: cz - 0.032, hw: 0.43, topY: 0.84, chineY: 0.56, botY: 0.34, deckFrac: 0.42 },
+        { z: cz + 0.032, hw: 0.43, topY: 0.84, chineY: 0.56, botY: 0.34, deckFrac: 0.42 },
       ]),
     ]);
   });
@@ -329,46 +415,67 @@ function buildGDiffuserBlades(rollSpinPivot, buckets, mats) {
   const { blueParts, slateParts, frameParts, cyanParts } = buckets;
   const rudders = [];
 
-  // True 3D Diamond-Faceted Star Fox Zero / 2026 Royal-Blue G-Diffuser Monolith (z = -3.65 -> +2.38)
-  // Sweeps continuously from the sharp forward prow (-3.65) up to a high swept-back peak (z = +1.88, topY = 1.78)
+  // High-Definition 9-Station Swept Deep-Cobalt Vertical G-Diffuser Stabilizer Fin
   const gBladeMonoGeo = buildLoftedHull([
-    { z: -3.65, hw: 0.015, topY: -0.02, chineY: -0.05, botY: -0.08, deckFrac: 0.25, keelFrac: 0.25 },
-    { z: -2.45, hw: 0.16, topY: 0.34, chineY: 0.02, botY: -0.26, deckFrac: 0.22, keelFrac: 0.28 },
-    { z: -0.95, hw: 0.25, topY: 0.82, chineY: 0.06, botY: -0.5, deckFrac: 0.2, keelFrac: 0.24 },
-    { z: 0.55, hw: 0.24, topY: 1.34, chineY: 0.1, botY: -0.64, deckFrac: 0.18, keelFrac: 0.22 },
-    { z: 1.88, hw: 0.16, topY: 1.78, chineY: 0.16, botY: -0.34, deckFrac: 0.16, keelFrac: 0.24 },
-    { z: 2.38, hw: 0.05, topY: 0.34, chineY: 0.02, botY: -0.1, deckFrac: 0.25, keelFrac: 0.35 },
+    { z: -3.55, hw: 0.014, topY: -0.02, chineY: -0.05, botY: -0.08, deckFrac: 0.25, keelFrac: 0.25 },
+    { z: -2.65, hw: 0.13, topY: 0.26, chineY: 0.01, botY: -0.22, deckFrac: 0.22, keelFrac: 0.28 },
+    { z: -1.65, hw: 0.22, topY: 0.58, chineY: 0.05, botY: -0.38, deckFrac: 0.2, keelFrac: 0.26 },
+    { z: -0.55, hw: 0.26, topY: 0.94, chineY: 0.08, botY: -0.48, deckFrac: 0.18, keelFrac: 0.24 },
+    { z: 0.45, hw: 0.25, topY: 1.28, chineY: 0.1, botY: -0.5, deckFrac: 0.18, keelFrac: 0.24 },
+    { z: 1.25, hw: 0.21, topY: 1.56, chineY: 0.12, botY: -0.42, deckFrac: 0.16, keelFrac: 0.26 },
+    { z: 1.88, hw: 0.14, topY: 1.66, chineY: 0.14, botY: -0.26, deckFrac: 0.16, keelFrac: 0.28 },
+    { z: 2.28, hw: 0.05, topY: 0.44, chineY: 0.06, botY: -0.12, deckFrac: 0.24, keelFrac: 0.34 },
   ]);
 
-  // Mid-flank G-Diffuser linear accelerator channel (sits above wing root, leaving top blade crest pure blue)
+  // Stepped inner gunmetal mechanical spine flange hugging the lower blade root
+  const gInnerFlangeGeo = buildLoftedHull([
+    { z: -1.9, hw: 0.055, topY: 0.36, chineY: 0.2, botY: 0.04 },
+    { z: 0.6, hw: 0.085, topY: 0.72, chineY: 0.42, botY: 0.06 },
+    { z: 1.75, hw: 0.07, topY: 0.68, chineY: 0.36, botY: 0.02 },
+  ]);
+
   const gTrenchGeo = buildLoftedHull([
     { z: -2.65, hw: 0.045, topY: 0.22, chineY: 0.14, botY: 0.06 },
     { z: -0.85, hw: 0.075, topY: 0.46, chineY: 0.34, botY: 0.22 },
     { z: 1.35, hw: 0.065, topY: 0.64, chineY: 0.52, botY: 0.38 },
   ]);
 
-  // Forward Laser Cannon Barrel mounted in the mid-flank G-Diffuser groove
-  const barrelGeo = new THREE.CylinderGeometry(0.042, 0.058, 2.45, 8);
+  const barrelGeo = new THREE.CylinderGeometry(0.042, 0.058, 2.45, 10);
   barrelGeo.rotateX(Math.PI / 2);
+
+  // High-definition 18-segment outboard turbine barrel + intake collar
+  const latTurbinePts = [
+    new THREE.Vector2(0.16, 0.0),
+    new THREE.Vector2(0.32, 0.22),
+    new THREE.Vector2(0.35, 0.72),
+    new THREE.Vector2(0.33, 1.32),
+    new THREE.Vector2(0.28, 1.62),
+    new THREE.Vector2(0.24, 1.72),
+    new THREE.Vector2(0.18, 1.72),
+    new THREE.Vector2(0.18, 1.25),
+  ];
+  const latTurbineGeo = new THREE.LatheGeometry(latTurbinePts, 18);
+  latTurbineGeo.rotateX(Math.PI / 2);
 
   [-1, 1].forEach((side) => {
     const sx = side * 1.12;
     const sy = 0.05;
-    const cantRoll = -side * 0.22; // ~12.6 deg outward Star Fox cant
+    const nx = side * 0.96;
+    const ny = -0.02;
+    const cantRoll = -side * 0.26; // Crisp aggressive outward Star Fox cant (~15 deg)
     const partId = side < 0 ? ARWING_PART_INDEX.gdiff_l : ARWING_PART_INDEX.gdiff_r;
 
-    // Heavy gunmetal wing-root truss connecting fuselage to G-Diffuser inner wall (stays on core)
+    // Sculpted wing-root bridge truss connecting fuselage to G-Diffuser & outboard turbine
     frameParts.push([
-      buildSweptAirfoil([side * 0.58, 0.02, -0.35], 1.85, 0.2, [sx, sy, -0.15], 2.05, 0.24),
+      buildSweptAirfoil([side * 0.52, 0.02, -0.45], 2.15, 0.22, [sx, sy, -0.15], 2.25, 0.26),
       null,
       null,
       ARWING_PART_INDEX.core,
     ]);
 
-    // Royal-Blue G-Diffuser Monolith Blade
+    // Royal-Blue G-Diffuser Monolith Blade + Inner Structural Flange
     blueParts.push([gBladeMonoGeo, [sx, sy, 0], [0, 0, cantRoll], partId]);
-
-    // Mid-flank dark gunmetal accelerator channel on outer face
+    frameParts.push([gInnerFlangeGeo, [sx - side * 0.14, sy + 0.04, 0], [0, 0, cantRoll], partId]);
     frameParts.push([gTrenchGeo, [sx + side * 0.18, sy, 0], [0, 0, cantRoll], partId]);
 
     // Forward Laser Cannon Barrel + Slate Muzzle Shroud
@@ -394,21 +501,38 @@ function buildGDiffuserBlades(rollSpinPivot, buckets, mats) {
       partId,
     ]);
 
-    // Rear G-Diffuser auxiliary thruster collar + cyan plasma core
-    frameParts.push([
+    // High-Definition Outboard Turbine Nacelle + 10 Discrete Titanium Exhaust Petals
+    frameParts.push([latTurbineGeo, [nx, ny, 0.72], null, partId]);
+    appendThrusterPetals(frameParts, slateParts, nx, ny, 2.36, 0.23, 0.28, 10, partId);
+
+    // Sculpted Integrated Cobalt-Blue Ventral Exhaust Shroud hugging lower turbine & sweeping into razor dagger tip
+    blueParts.push([
       buildLoftedHull([
-        { z: 2.05, hw: 0.14, topY: 0.16, chineY: 0.02, botY: -0.12 },
-        { z: 2.38, hw: 0.11, topY: 0.13, chineY: 0.02, botY: -0.09 },
+        { z: 0.75, hw: 0.26, topY: -0.1, chineY: -0.24, botY: -0.36, deckFrac: 0.65, keelFrac: 0.38 },
+        { z: 1.55, hw: 0.29, topY: -0.08, chineY: -0.25, botY: -0.39, deckFrac: 0.62, keelFrac: 0.34 },
+        { z: 2.25, hw: 0.25, topY: -0.14, chineY: -0.29, botY: -0.43, deckFrac: 0.5, keelFrac: 0.26 },
+        { z: 2.95, hw: 0.14, topY: -0.24, chineY: -0.36, botY: -0.48, deckFrac: 0.34, keelFrac: 0.18 },
+        { z: 3.62, hw: 0.018, topY: -0.36, chineY: -0.42, botY: -0.48, deckFrac: 0.2, keelFrac: 0.16 },
       ]),
-      [sx, sy, 0],
+      [nx + side * 0.05, ny, 0],
+      [0, 0, cantRoll * 0.55],
+      partId,
+    ]);
+    // Outer metallic upper shroud rib tying nacelle to wing root
+    slateParts.push([
+      buildLoftedHull([
+        { z: 0.85, hw: 0.18, topY: 0.34, chineY: 0.24, botY: 0.14, deckFrac: 0.55 },
+        { z: 1.85, hw: 0.2, topY: 0.32, chineY: 0.22, botY: 0.12, deckFrac: 0.52 },
+        { z: 2.42, hw: 0.14, topY: 0.22, chineY: 0.15, botY: 0.08, deckFrac: 0.46 },
+      ]),
+      [nx, ny, 0],
       null,
       partId,
     ]);
-    cyanParts.push([new THREE.CircleGeometry(0.095, 12), [sx, sy + 0.02, 2.39], null, partId]);
 
-    // Lateral strafe RCS port collar embedded flush on G-Diffuser outer flank (+0 draw call)
-    const sideCollarGeo = new THREE.CylinderGeometry(0.056, 0.072, 0.05, 8);
-    frameParts.push([sideCollarGeo, [sx + side * 0.22, sy + 0.05, 0.45], [0, 0, -side * (Math.PI / 2)], partId]);
+    // Lateral strafe RCS air-jet port collar protruding cleanly on sculpted nacelle flank (+0 draw call)
+    const sideCollarGeo = new THREE.CylinderGeometry(0.068, 0.088, 0.09, 10);
+    frameParts.push([sideCollarGeo, [sx + side * 0.28, sy + 0.09, 0.45], [0, 0, -side * (Math.PI / 2)], partId]);
 
     // Articulated trailing-edge rudder integrated cleanly into lower-rear G-Diffuser blade
     const rudderPivot = new THREE.Group();
@@ -437,17 +561,48 @@ function buildCrankedMainWings(rollSpinPivot, buckets, mats) {
     const innerId = side < 0 ? ARWING_PART_INDEX.wing_inner_l : ARWING_PART_INDEX.wing_inner_r;
     const tipId = side < 0 ? ARWING_PART_INDEX.wing_tip_l : ARWING_PART_INDEX.wing_tip_r;
 
-    // 3A. Broad Swept Inner & Mid White Delta-Gull Wing (|x| = 1.22 -> 3.65)
+    // 3A. High-Definition 4-Stage Swept Gull-Wing Airfoil (|x| = 1.15 -> 3.78)
     whiteParts.push([
-      buildSweptAirfoil([side * 1.22, 0.04, -0.15], 2.55, 0.22, [side * 2.55, -0.06, 0.28], 1.82, 0.15),
+      buildSweptAirfoil([side * 1.15, 0.06, -0.22], 2.65, 0.24, [side * 2.05, -0.02, 0.12], 2.18, 0.19),
       null,
       null,
       innerId,
     ]);
     whiteParts.push([
-      buildSweptAirfoil([side * 2.55, -0.06, 0.28], 1.82, 0.15, [side * 3.75, 0.08, 0.95], 1.05, 0.085),
+      buildSweptAirfoil([side * 2.05, -0.02, 0.12], 2.18, 0.19, [side * 2.95, -0.06, 0.52], 1.56, 0.13),
       null,
       null,
+      innerId,
+    ]);
+    whiteParts.push([
+      buildSweptAirfoil([side * 2.95, -0.06, 0.52], 1.56, 0.13, [side * 3.78, 0.05, 0.96], 1.02, 0.082),
+      null,
+      null,
+      innerId,
+    ]);
+
+    // 3A-bis. Sculpted Dark Gunmetal Under-Wing Intake Scoop & Flap Bay Fairing (signature silhouette detail!)
+    frameParts.push([
+      buildSweptAirfoil([side * 1.55, -0.14, 0.58], 1.52, 0.16, [side * 2.75, -0.18, 1.08], 1.15, 0.12),
+      null,
+      null,
+      innerId,
+    ]);
+    slateParts.push([
+      buildSweptAirfoil([side * 1.72, -0.19, 0.95], 0.92, 0.075, [side * 2.62, -0.22, 1.32], 0.68, 0.055),
+      null,
+      null,
+      innerId,
+    ]);
+    // Sleek ventral wingtip stability strake under mid-wing bend
+    frameParts.push([
+      buildLoftedHull([
+        { z: 0.72, hw: 0.032, topY: -0.08, chineY: -0.18, botY: -0.26, deckFrac: 0.45 },
+        { z: 1.85, hw: 0.022, topY: -0.09, chineY: -0.21, botY: -0.32, deckFrac: 0.35 },
+        { z: 2.38, hw: 0.01, topY: -0.12, chineY: -0.19, botY: -0.24, deckFrac: 0.3 },
+      ]),
+      [side * 2.72, 0.0, 0],
+      [0, 0, side * 0.24],
       innerId,
     ]);
 
@@ -510,11 +665,11 @@ function buildCrankedMainWings(rollSpinPivot, buckets, mats) {
     ]);
 
     // 3D-bis. Recessed Dorsal/Ventral Wing RCS Collars + Leading-Edge Retro-Brake Port (+0 draw call, merged into frameParts)
-    const rcsCollarGeo = new THREE.CylinderGeometry(0.062, 0.078, 0.042, 8);
-    frameParts.push([rcsCollarGeo, [side * 3.72, 0.125, 1.28], null, innerId]);
-    frameParts.push([rcsCollarGeo, [side * 3.72, 0.035, 1.28], [Math.PI, 0, 0], innerId]);
-    // Welded flush into swept inner-wing leading edge (LE at |x|=1.92 is y=-0.013, z=+0.076)
-    const brakeCollarGeo = new THREE.CylinderGeometry(0.056, 0.078, 0.11, 8);
+    const rcsCollarGeo = new THREE.CylinderGeometry(0.068, 0.086, 0.055, 10);
+    frameParts.push([rcsCollarGeo, [side * 3.72, 0.092, 1.28], null, innerId]);
+    frameParts.push([rcsCollarGeo, [side * 3.72, 0.002, 1.28], [Math.PI, 0, 0], innerId]);
+    // Welded flush into swept inner-wing leading edge
+    const brakeCollarGeo = new THREE.CylinderGeometry(0.062, 0.086, 0.12, 10);
     frameParts.push([brakeCollarGeo, [side * 1.92, -0.013, 0.12], [-Math.PI / 2, -side * 0.46, 0], innerId]);
 
     // 3E. Articulated Trailing-Edge Aileron
@@ -687,7 +842,7 @@ const ROLL_VORTEX_DISC_FRAG = /* glsl */ `
 
     vec3 col = mix(uColorInner, uColorOuter, smoothstep(0.18, 0.86, rn));
     col += vec3(0.75, 0.95, 1.0) * (uDeflectFlash * 1.65);
-    float alpha = clamp(density * (0.26 + uDeflectFlash * 0.58) * uOpacity, 0.0, 1.0);
+    float alpha = clamp(density * (0.44 + uDeflectFlash * 0.56) * uOpacity, 0.0, 1.0);
     if (alpha < 0.008) discard;
     gl_FragColor = vec4(col * alpha, alpha);
   }
@@ -738,7 +893,7 @@ const ROLL_VORTEX_SHROUD_FRAG = /* glsl */ `
     float mask = mix(rollMask, phaseMask, uPhaseMode);
     vec3 col = mix(uColorOuter, uColorInner, clamp(fresnel + uDeflectFlash * 0.6, 0.0, 1.0));
     col += vec3(0.65, 0.92, 1.0) * (uDeflectFlash * 1.45);
-    float alpha = clamp(mask * (0.24 + uDeflectFlash * 0.52) * uOpacity, 0.0, 1.0);
+    float alpha = clamp(mask * (0.38 + uDeflectFlash * 0.52) * uOpacity, 0.0, 1.0);
     if (alpha < 0.008) discard;
     gl_FragColor = vec4(col * alpha, alpha);
   }
@@ -802,83 +957,83 @@ function buildBarrelRollVortex(attitudePivot) {
 export const RCS_JET_SPECS = Object.freeze([
   Object.freeze({
     id: 'L_UP',
-    origin: [-3.72, 0.145, 1.28],
+    origin: [-3.72, 0.11, 1.28],
     dir: [0, 1, 0],
     wingPart: 'wing_inner_l',
-    lenMul: 1.0,
-    radMul: 1.0,
+    lenMul: 1.25,
+    radMul: 1.22,
   }),
   Object.freeze({
     id: 'L_DN',
-    origin: [-3.72, 0.015, 1.28],
+    origin: [-3.72, -0.015, 1.28],
     dir: [0, -1, 0],
     wingPart: 'wing_inner_l',
-    lenMul: 1.0,
-    radMul: 1.0,
+    lenMul: 1.25,
+    radMul: 1.22,
   }),
   Object.freeze({
     id: 'R_UP',
-    origin: [3.72, 0.145, 1.28],
+    origin: [3.72, 0.11, 1.28],
     dir: [0, 1, 0],
     wingPart: 'wing_inner_r',
-    lenMul: 1.0,
-    radMul: 1.0,
+    lenMul: 1.25,
+    radMul: 1.22,
   }),
   Object.freeze({
     id: 'R_DN',
-    origin: [3.72, 0.015, 1.28],
+    origin: [3.72, -0.015, 1.28],
     dir: [0, -1, 0],
     wingPart: 'wing_inner_r',
-    lenMul: 1.0,
-    radMul: 1.0,
+    lenMul: 1.25,
+    radMul: 1.22,
   }),
   Object.freeze({
     id: 'SIDE_L',
-    origin: [-1.36, 0.09, 0.45],
+    origin: [-1.42, 0.14, 0.45],
     dir: [-1, 0, 0],
     wingPart: 'gdiff_l',
-    lenMul: 0.92,
-    radMul: 0.92,
+    lenMul: 1.45,
+    radMul: 1.28,
   }),
   Object.freeze({
     id: 'SIDE_R',
-    origin: [1.36, 0.09, 0.45],
+    origin: [1.42, 0.14, 0.45],
     dir: [1, 0, 0],
     wingPart: 'gdiff_r',
-    lenMul: 0.92,
-    radMul: 0.92,
+    lenMul: 1.45,
+    radMul: 1.28,
   }),
   Object.freeze({
     id: 'BRAKE_L',
     origin: [-1.92, -0.013, 0.06],
     dir: [-0.46, 0.08, -0.884],
     wingPart: 'wing_inner_l',
-    lenMul: 1.65,
-    radMul: 1.22,
+    lenMul: 1.85,
+    radMul: 1.32,
   }),
   Object.freeze({
     id: 'BRAKE_R',
     origin: [1.92, -0.013, 0.06],
     dir: [0.46, 0.08, -0.884],
     wingPart: 'wing_inner_r',
-    lenMul: 1.65,
-    radMul: 1.22,
+    lenMul: 1.85,
+    radMul: 1.32,
   }),
   Object.freeze({
     id: 'BOOST_L',
-    origin: [-1.12, 0.07, 2.4],
-    dir: [-0.14, 0.0, 0.99],
+    origin: [-1.32, 0.06, 2.38],
+    dir: [-0.22, 0.0, 0.975],
     wingPart: 'gdiff_l',
     lenMul: 2.05,
-    radMul: 1.38,
+    radMul: 1.35,
   }),
   Object.freeze({
     id: 'BOOST_R',
-    origin: [1.12, 0.07, 2.4],
-    dir: [0.14, 0.0, 0.99],
+    origin: [1.32, 0.06, 2.38],
+    dir: [0.22, 0.0, 0.975],
     wingPart: 'gdiff_r',
     lenMul: 2.05,
-    radMul: 1.38,
+    radMul: 1.35,
   }),
 ]);
 
@@ -956,10 +1111,10 @@ const RCS_JET_FRAG = /* glsl */ `
     vec3 plumeCol = mix(vec3(0.58, 0.90, 1.0), vec3(0.18, 0.68, 0.98), smoothstep(0.08, 0.78, y));
     vec3 col = mix(plumeCol, coreCol, clamp(vLayer * 0.85 + (1.0 - smoothstep(0.0, 0.28, y)) * 0.65, 0.0, 1.0));
 
-    float density = mix(stream * 0.56, mach * 0.95, vLayer) * nozzleFade * tipFade * angleMask;
-    float alpha = clamp(density * (0.42 + vPower * 0.58) * vPower, 0.0, 1.0);
+    float density = mix(stream * 0.62, mach * 1.05, vLayer) * nozzleFade * tipFade * angleMask;
+    float alpha = clamp(density * (0.58 + vPower * 0.62) * vPower, 0.0, 1.0);
     if (alpha < 0.01) discard;
-    gl_FragColor = vec4(col * alpha * (0.95 + vLayer * 0.38), alpha);
+    gl_FragColor = vec4(col * alpha * (1.05 + vLayer * 0.42), alpha);
   }
 `;
 
@@ -1045,6 +1200,215 @@ function buildWingRcsThrusters(rollSpinPivot) {
   return { mesh, mat, uniforms, powerArr, specs: RCS_JET_SPECS };
 }
 
+const TRI_PLUME_VERT = /* glsl */ `
+  attribute float aPlumePart;
+  attribute float aPlumeLayer;
+  attribute vec3 aPlumeOrigin;
+  uniform float uTime;
+  uniform float uThrust;
+  uniform float uBoostMix;
+  uniform float uBrakeMix;
+  uniform float uHoverMix;
+  uniform float uPartHealth[7];
+  varying vec2 vUv;
+  varying float vLayer;
+  varying float vFacing;
+  varying float vAlive;
+
+  void main() {
+    vUv = uv;
+    vLayer = aPlumeLayer;
+    int pid = int(aPlumePart + 0.5);
+    float hp = uPartHealth[pid];
+    vAlive = hp >= 0.0 ? 1.0 : 0.0;
+    vec3 localOff = position - aPlumeOrigin;
+    vec3 pos = aPlumeOrigin;
+    if (vAlive > 0.5) {
+      float hoverPulse = 1.0 + uHoverMix * 0.085 * sin(uTime * 7.5 + aPlumePart * 1.7);
+      float flutter = 1.0 + (0.055 + uBoostMix * 0.055) * sin(uTime * (64.0 + uBoostMix * 38.0) + aPlumePart * 2.3 + uv.y * 7.0);
+      float baseLen = 0.88 + uThrust * 0.42;
+      baseLen = mix(baseLen, baseLen * 1.48, uBoostMix);
+      baseLen = mix(baseLen, 0.48, uBrakeMix);
+      baseLen = mix(baseLen, 0.76 * hoverPulse, uHoverMix * (1.0 - uBoostMix) * (1.0 - uBrakeMix));
+      float zStretch = baseLen * flutter;
+      float rStretch = (0.92 + uThrust * 0.14 + uBoostMix * 0.18 - uBrakeMix * 0.14) * hoverPulse;
+      float yDrop = -localOff.z * 0.085;
+      pos += vec3(localOff.x * rStretch, localOff.y * rStretch + yDrop, localOff.z * zStretch);
+    }
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    vec3 n = normalize(normalMatrix * normal);
+    vec3 v = normalize(-mvPos.xyz);
+    vFacing = pow(clamp(abs(dot(n, v)), 0.0, 1.0), 0.65);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const TRI_PLUME_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uThrust;
+  uniform float uBoostMix;
+  uniform float uBrakeMix;
+  uniform float uHoverMix;
+  varying vec2 vUv;
+  varying float vLayer;
+  varying float vFacing;
+  varying float vAlive;
+
+  void main() {
+    if (vAlive < 0.5) discard;
+    float y = vUv.y;
+    float nozzleIn = smoothstep(0.0, 0.07, y);
+    float tailOut = pow(clamp(1.0 - smoothstep(0.14, 1.0, y), 0.0, 1.0), 1.25);
+    float machFreq = mix(28.0, 42.0, uBoostMix);
+    float machSpd = mix(68.0, 112.0, uBoostMix);
+    float mach = (0.76 - uBoostMix * 0.08) + (0.24 + uBoostMix * 0.18) * cos(y * machFreq - uTime * machSpd);
+    float streaks = 0.74 + 0.26 * sin(vUv.x * 25.1327 - uTime * (36.0 + uBoostMix * 28.0) + sin(y * 10.0));
+
+    // Regime-reactive plasma palettes:
+    // Cruise: white-pink throat -> royal violet-blue -> electric cyan
+    // Boost: blazing ice-white throat -> hyper neon magenta-violet -> brilliant electric cyan
+    // Brake: throttled low-energy deep indigo-amber / muted violet burn
+    // Hover (Boss): stabilized aquamarine / emerald-cyan ion-hover glow
+    float hoverEff = uHoverMix * (1.0 - uBoostMix) * (1.0 - uBrakeMix);
+    vec3 hotCol = vec3(3.4, 2.85, 3.2);
+    hotCol = mix(hotCol, vec3(3.7, 3.9, 4.4), uBoostMix);
+    hotCol = mix(hotCol, vec3(2.35, 1.45, 0.95), uBrakeMix * 0.72);
+    hotCol = mix(hotCol, vec3(2.4, 3.6, 3.2), hoverEff * 0.68);
+
+    vec3 midPink = vec3(2.2, 0.75, 2.55);
+    midPink = mix(midPink, vec3(2.6, 0.65, 3.65), uBoostMix);
+    midPink = mix(midPink, vec3(1.45, 0.68, 0.92), uBrakeMix * 0.75);
+    midPink = mix(midPink, vec3(0.45, 2.25, 2.45), hoverEff * 0.78);
+
+    vec3 midBlue = vec3(0.32, 0.65, 3.45);
+    midBlue = mix(midBlue, vec3(0.28, 1.15, 4.15), uBoostMix);
+    midBlue = mix(midBlue, vec3(0.26, 0.34, 1.45), uBrakeMix * 0.78);
+    midBlue = mix(midBlue, vec3(0.16, 1.95, 2.15), hoverEff * 0.82);
+
+    vec3 tipCyan = vec3(0.14, 1.65, 3.35);
+    tipCyan = mix(tipCyan, vec3(0.38, 2.45, 4.25), uBoostMix);
+    tipCyan = mix(tipCyan, vec3(0.24, 0.42, 1.25), uBrakeMix * 0.80);
+    tipCyan = mix(tipCyan, vec3(0.18, 2.35, 1.75), hoverEff * 0.85);
+
+    float intensityScale = 1.0 + uBoostMix * 0.32 - uBrakeMix * 0.34 + hoverEff * 0.06 * sin(uTime * 7.5);
+
+    vec3 col;
+    float alpha;
+    if (vLayer > 1.5) {
+      float coreDecay = pow(clamp(1.0 - smoothstep(0.0, 0.85, y), 0.0, 1.0), 1.4);
+      col = mix(midPink * 1.15, hotCol, 1.0 - smoothstep(0.0, 0.48, y));
+      alpha = clamp(nozzleIn * coreDecay * mix(0.65, 1.0, vFacing) * 0.96 * intensityScale, 0.0, 1.0);
+    } else if (vLayer > 0.5) {
+      col = mix(midPink, midBlue, smoothstep(0.05, 0.34, y));
+      col = mix(col, tipCyan, smoothstep(0.32, 0.80, y));
+      alpha = clamp(nozzleIn * tailOut * mach * mix(0.55, 1.0, vFacing) * (0.76 + uThrust * 0.24) * intensityScale, 0.0, 0.98);
+    } else {
+      col = mix(midPink * 0.75, midBlue * 0.82, smoothstep(0.06, 0.42, y));
+      col = mix(col, tipCyan * 0.75, smoothstep(0.42, 0.92, y));
+      alpha = clamp(nozzleIn * tailOut * streaks * vFacing * (0.48 + uThrust * 0.22) * intensityScale, 0.0, 0.82);
+    }
+
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
+function appendTriPlumePart(acc, srcGeo, origin, partId, layerVal) {
+  const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+  g.translate(origin[0], origin[1], origin[2]);
+  const pos = g.attributes.position.array;
+  const norm = g.attributes.normal.array;
+  const uv = g.attributes.uv.array;
+  const vCount = pos.length / 3;
+  for (let i = 0; i < vCount; i++) {
+    acc.pos.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    acc.norm.push(norm[i * 3], norm[i * 3 + 1], norm[i * 3 + 2]);
+    acc.uv.push(uv[i * 2], uv[i * 2 + 1]);
+    acc.part.push(partId);
+    acc.layer.push(layerVal);
+    acc.origin.push(origin[0], origin[1], origin[2]);
+  }
+  g.dispose();
+}
+
+function buildTriPlumeAssembly(rollSpinPivot, uPartHealth) {
+  const acc = { pos: [], norm: [], uv: [], part: [], layer: [], origin: [] };
+  const specs = [
+    { origin: [0, 0.03, 2.34], partId: ARWING_PART_INDEX.core, rad: 0.3, len: 3.35 },
+    { origin: [-0.96, -0.02, 2.3], partId: ARWING_PART_INDEX.gdiff_l, rad: 0.23, len: 2.95 },
+    { origin: [0.96, -0.02, 2.3], partId: ARWING_PART_INDEX.gdiff_r, rad: 0.23, len: 2.95 },
+  ];
+  for (let i = 0; i < specs.length; i++) {
+    const s = specs[i];
+    // Layer 0: Outer wide electric lavender-blue plasma aura sheath
+    const outer = new THREE.CylinderGeometry(s.rad * 0.03, s.rad * 1.32, s.len, 16, 1, true);
+    outer.rotateX(Math.PI / 2);
+    outer.translate(0, 0, s.len * 0.5);
+    // Layer 1: Mid vivid electric-blue/cyan Mach jet spear
+    const mid = new THREE.CylinderGeometry(s.rad * 0.02, s.rad * 0.86, s.len * 0.84, 16, 1, true);
+    mid.rotateX(Math.PI / 2);
+    mid.translate(0, 0, s.len * 0.42);
+    // Layer 2: Tight incandescent white-pink inner throat flame heart + solid molten plasma core bulb (no hollow ring!)
+    const heart = new THREE.CylinderGeometry(s.rad * 0.02, s.rad * 0.64, s.len * 0.44, 14, 1, true);
+    heart.rotateX(Math.PI / 2);
+    heart.translate(0, 0, s.len * 0.22);
+    const bulb = new THREE.IcosahedronGeometry(s.rad * 0.56, 1);
+    bulb.scale(1.0, 1.0, 1.65);
+    bulb.translate(0, 0, s.rad * 0.55);
+    appendTriPlumePart(acc, outer, s.origin, s.partId, 0);
+    appendTriPlumePart(acc, mid, s.origin, s.partId, 1);
+    appendTriPlumePart(acc, heart, s.origin, s.partId, 2);
+    appendTriPlumePart(acc, bulb, s.origin, s.partId, 2);
+    outer.dispose();
+    mid.dispose();
+    heart.dispose();
+    bulb.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(acc.pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(acc.norm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv, 2));
+  geo.setAttribute('aPlumePart', new THREE.Float32BufferAttribute(acc.part, 1));
+  geo.setAttribute('aPlumeLayer', new THREE.Float32BufferAttribute(acc.layer, 1));
+  geo.setAttribute('aPlumeOrigin', new THREE.Float32BufferAttribute(acc.origin, 3));
+  geo.computeBoundingSphere();
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uThrust: { value: 0.5 },
+    uBoostMix: { value: 0 },
+    uBrakeMix: { value: 0 },
+    uHoverMix: { value: 0 },
+    uPartHealth,
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: TRI_PLUME_VERT,
+    fragmentShader: TRI_PLUME_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  mat.customProgramCacheKey = () => 'arwing-tri-plume-v2';
+
+  const plumeGroup = new THREE.Group();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  const shockDiamond = new THREE.Object3D();
+  plumeGroup.add(mesh, shockDiamond);
+  rollSpinPivot.add(plumeGroup);
+  return { plumeGroup, shockDiamond, uniforms };
+}
+
+function buildReticleAnchors(shipRoot) {
+  // Lightweight 3D world-space aim anchors at 30m & 65m projected to razor-sharp SVG vector HUD reticle
+  const reticleNear = new THREE.Object3D();
+  const reticleFar = new THREE.Object3D();
+  shipRoot.add(reticleNear, reticleFar);
+  return { reticleNear, reticleFar };
+}
+
 /**
  * 3-tier hierarchical Star Fox Arwing MK-IV rig (Star Fox Zero / 2026 HD Edition):
  * shipRoot (world pos + decoupled reticles) -> attitudePivot -> rollSpinPivot (isolated barrel roll).
@@ -1076,18 +1440,29 @@ export function createArwingRig(textures = {}) {
   const rudders = buildGDiffuserBlades(rollSpinPivot, buckets, mats);
   const ailerons = buildCrankedMainWings(rollSpinPivot, buckets, mats);
 
-  // Central Octagonal Vectoring Plasma Nozzle + Mach-Diamond Shock Cones
+  // High-Definition 20-Segment Central Vectoring Plasma Nozzle + 12 Titanium Exhaust Petals (no flat white cap!)
   const nozzlePts = [
     new THREE.Vector2(0.24, 0.0),
-    new THREE.Vector2(0.42, 0.12),
-    new THREE.Vector2(0.46, 0.36),
-    new THREE.Vector2(0.34, 0.58),
-    new THREE.Vector2(0.28, 0.58),
+    new THREE.Vector2(0.41, 0.14),
+    new THREE.Vector2(0.43, 0.44),
+    new THREE.Vector2(0.34, 0.62),
+    new THREE.Vector2(0.28, 0.62),
+    new THREE.Vector2(0.26, 0.18),
   ];
-  const nozzleGeo = new THREE.LatheGeometry(nozzlePts, 8);
+  const nozzleGeo = new THREE.LatheGeometry(nozzlePts, 20);
   nozzleGeo.rotateX(Math.PI / 2);
-  buckets.frameParts.push([nozzleGeo, [0, 0.03, 2.08], null, ARWING_PART_INDEX.core]);
-  buckets.cyanParts.push([new THREE.CircleGeometry(0.27, 16), [0, 0.03, 2.62], null, ARWING_PART_INDEX.core]);
+  buckets.frameParts.push([nozzleGeo, [0, 0.03, 1.96], null, ARWING_PART_INDEX.core]);
+  appendThrusterPetals(
+    buckets.frameParts,
+    buckets.slateParts,
+    0,
+    0.03,
+    2.44,
+    0.31,
+    0.32,
+    12,
+    ARWING_PART_INDEX.core
+  );
 
   // Preserve exact first-9 child order [white..cyan, pilotVisor, canopyMesh] for ThreeArwingInspector CAD explode
   const mergedSpecs = [
@@ -1114,30 +1489,23 @@ export function createArwingRig(textures = {}) {
 
   const fractureStubs = buildFractureStubs(rollSpinPivot, mats);
 
-  const plumeGroup = new THREE.Group();
-  plumeGroup.position.set(0, 0.03, 2.64);
-  const outerCone = new THREE.Mesh(new THREE.ConeGeometry(0.29, 2.55, 12, 1, true), mats.hdrMachMat);
-  outerCone.rotation.x = Math.PI / 2;
-  outerCone.position.z = 1.25;
-  outerCone.matrixAutoUpdate = false;
-  outerCone.updateMatrix();
-  const shockDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.19, 0), mats.plainCyanMat);
-  shockDiamond.scale.set(0.78, 0.78, 2.2);
-  shockDiamond.position.z = 0.68;
-  plumeGroup.add(outerCone, shockDiamond);
-  rollSpinPivot.add(plumeGroup);
+  const {
+    plumeGroup,
+    shockDiamond,
+    uniforms: triPlumeUniforms,
+  } = buildTriPlumeAssembly(rollSpinPivot, partHealthUniform);
 
   const contrailMat = new THREE.MeshBasicMaterial({
     color: SURFACE_HEX.arwingVapor,
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.14,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const contrailGeo = new THREE.PlaneGeometry(0.11, 5.4);
+  const contrailGeo = new THREE.PlaneGeometry(0.05, 4.6);
   contrailGeo.rotateX(-Math.PI / 2);
-  contrailGeo.translate(0, 0, 2.7);
+  contrailGeo.translate(0, 0, 2.3);
   const contrails = [-1, 1].map((side) => {
     const trail = new THREE.Mesh(contrailGeo, contrailMat);
     trail.position.set(side * 5.22, 0.37, 2.12);
@@ -1180,29 +1548,8 @@ export function createArwingRig(textures = {}) {
     }
   }
 
-  // Decoupled 3D Reticles (anchored to shipRoot, never spin on barrel roll)
-  const retNearMat = new THREE.LineBasicMaterial({
-    color: SURFACE_HEX.reticleNear,
-    transparent: true,
-    opacity: 0.92,
-  });
-  const retFarMat = new THREE.LineBasicMaterial({
-    color: SURFACE_HEX.reticleFar,
-    transparent: true,
-    opacity: 0.85,
-  });
-  const makeSquareLoop = (s, mat) => {
-    const pts = [
-      new THREE.Vector3(-s, -s, 0),
-      new THREE.Vector3(s, -s, 0),
-      new THREE.Vector3(s, s, 0),
-      new THREE.Vector3(-s, s, 0),
-    ];
-    return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), mat);
-  };
-  const reticleNear = makeSquareLoop(1.15, retNearMat);
-  const reticleFar = makeSquareLoop(1.85, retFarMat);
-  shipRoot.add(reticleNear, reticleFar);
+  // Decoupled 3D aim anchors projected to razor-sharp SVG vector reticle
+  const { reticleNear, reticleFar } = buildReticleAnchors(shipRoot);
 
   return {
     shipRoot,
@@ -1212,6 +1559,7 @@ export function createArwingRig(textures = {}) {
     rudders,
     plumeGroup,
     shockDiamond,
+    triPlumeUniforms,
     contrails,
     contrailMat,
     rollRibbon,

@@ -692,6 +692,7 @@ async function boot() {
   let gamepadRef = { isActive: () => false };
   const hud = createHudController({
     state,
+    arwing: world.arwing,
     boss: world.boss,
     canyonBoss: world.canyonBoss,
     boaBoss: world.boaBoss,

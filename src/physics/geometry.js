@@ -50,10 +50,10 @@ export {
 export const SHIP_HITBOX = Object.freeze({
   cx: 0,
   cy: 0.41,
-  cz: -0.97,
-  hx: 3.59,
+  cz: -0.96,
+  hx: 3.5,
   hy: 0.8,
-  hz: 2.77,
+  hz: 2.76,
 });
 
 /** Canonical collision box parameters for static corridor scenery obstacles. */
