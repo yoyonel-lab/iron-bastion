@@ -464,8 +464,9 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
     });
     photo.togglePhotoMode();
     state.photoTargetIndex = 3;
-    photo.focusPhotoSubject(false);
-    assert.ok(document.getElementById('photo-subject').textContent.includes('MECHA-BOA'));
+    const label = photo.focusPhotoSubject(false);
+    assert.ok(label.includes('MECHA-BOA'));
+    assert.equal(photo.getCurrentSubjectLabel(), label);
     photo.togglePhotoMode();
 
     // Defeating Mecha-Boa ends mission victoriously

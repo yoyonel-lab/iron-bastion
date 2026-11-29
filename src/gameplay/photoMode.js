@@ -76,12 +76,17 @@ export function createPhotoController({
   jungleSceneryList = [],
   camera,
   orbitControls,
-  sound = null,
-  onResumeFlush,
+  onResumeFlush = null,
   onBeforePhotoEnter = null,
   onAfterPhotoExit = null,
+  onPhotoEnter = null,
+  onPhotoExit = null,
+  onSubjectChange = null,
+  onChromeToggle = null,
 }) {
   const activeFsm = fsm || createGameFsm({ state });
+  let currentSubjectLabel = '1. ARWING MK-IV';
+
   function resolveActiveScenery() {
     if (state.level === 3 && jungleSceneryList.length > 0) return jungleSceneryList;
     if (state.level === 2 && canyonSceneryList.length > 0) return canyonSceneryList;
@@ -132,7 +137,8 @@ export function createPhotoController({
     const subjects = getPhotoSubjects();
     state.photoTargetIndex = state.photoTargetIndex % subjects.length;
     const subj = subjects[state.photoTargetIndex];
-    document.getElementById('photo-subject').textContent = subj.label;
+    currentSubjectLabel = subj.label;
+    onSubjectChange?.(subj.label, subj);
     orbitControls.target.copy(subj.pos);
     orbitControls.target.y += subj.yOff;
     if (snapCamera) {
@@ -141,6 +147,13 @@ export function createPhotoController({
       camera.lookAt(orbitControls.target);
     }
     orbitControls.update();
+    return subj.label;
+  }
+
+  function togglePhotoUi() {
+    state.photoUiHidden = !state.photoUiHidden;
+    onChromeToggle?.(state.photoUiHidden);
+    return state.photoUiHidden;
   }
 
   function togglePhotoMode() {
@@ -148,14 +161,9 @@ export function createPhotoController({
     const transitioned = activeFsm.dispatch(isPaused ? GAME_EVENT.RESUME_PHOTO : GAME_EVENT.PAUSE_PHOTO);
     if (!transitioned) return;
     const nowPaused = state.fsm.current === GAME_STATE.PAUSED_PHOTO;
-    document.body.classList.toggle('photo-mode', nowPaused);
-    const banner = document.getElementById('photo-banner');
-    const hud = document.getElementById('hud');
-    const telBadge = document.getElementById('telemetry-badge');
 
     if (nowPaused) {
       onBeforePhotoEnter?.();
-      sound?.silenceEngine?.();
       state.savedCamPos.copy(camera.position);
       state.savedCamQuat.copy(camera.quaternion);
       state.savedFocal = kin.focal;
@@ -166,22 +174,16 @@ export function createPhotoController({
       orbitControls.enabled = true;
       state.photoTargetIndex = 0;
       focusPhotoSubject(false);
-
-      banner.classList.add('active');
-      telBadge.classList.add('paused');
-      document.getElementById('tel-sim').textContent = 'PAUSED // PHOTO';
+      onPhotoEnter?.(currentSubjectLabel);
     } else {
       orbitControls.enabled = false;
       state.photoUiHidden = false;
-      hud.classList.remove('chrome-hidden');
-      banner.classList.remove('active');
-      telBadge.classList.remove('paused');
-      document.getElementById('tel-sim').textContent = 'SIM 60Hz';
 
       camera.position.copy(state.savedCamPos);
       camera.quaternion.copy(state.savedCamQuat);
       camera.setFocalLength(state.savedFocal);
       if (camera.userData) camera.userData._appliedFocal = state.savedFocal;
+      onPhotoExit?.();
       onAfterPhotoExit?.();
       onResumeFlush?.();
     }
@@ -211,5 +213,11 @@ export function createPhotoController({
     camera.lookAt(orbitControls.target);
   }
 
-  return { togglePhotoMode, focusPhotoSubject, stepKeyboardOrbit };
+  return {
+    togglePhotoMode,
+    focusPhotoSubject,
+    togglePhotoUi,
+    stepKeyboardOrbit,
+    getCurrentSubjectLabel: () => currentSubjectLabel,
+  };
 }

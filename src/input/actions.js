@@ -92,7 +92,11 @@ export function photoResetView(photo, sound) {
   photo.focusPhotoSubject(true);
 }
 
-export function photoToggleUi(state) {
+export function photoToggleUi(state, photoOrCallback = null) {
+  if (typeof photoOrCallback?.togglePhotoUi === 'function') {
+    return photoOrCallback.togglePhotoUi();
+  }
   state.photoUiHidden = !state.photoUiHidden;
-  document.getElementById('hud').classList.toggle('chrome-hidden', state.photoUiHidden);
+  if (typeof photoOrCallback === 'function') photoOrCallback(state.photoUiHidden);
+  return state.photoUiHidden;
 }

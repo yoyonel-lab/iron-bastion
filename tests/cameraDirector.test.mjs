@@ -369,8 +369,8 @@ test('photoMode arbitrates exclusivity hooks (F6 3rd-cam suspend/resume) and tar
 
     // Cycle to boss subject even while activePhase === 1 (visible boss)
     state.photoTargetIndex = 2;
-    photo.focusPhotoSubject(true);
-    assert.equal(els.get('photo-subject').textContent, '4. IRON BASTION BOSS');
+    const subjLabel = photo.focusPhotoSubject(true);
+    assert.equal(subjLabel, '4. IRON BASTION BOSS');
 
     photo.togglePhotoMode();
     assert.equal(suspended, false);
