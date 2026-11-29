@@ -73,6 +73,8 @@ test('createStartScreenController syncs audio/input/settings chips, AZERTY keyca
       sfxOn = !sfxOn;
       return sfxOn;
     },
+    isBgmEnabled: () => bgmOn,
+    isMuted: () => !sfxOn,
   };
   const ui = {
     toggleSettings: () => {

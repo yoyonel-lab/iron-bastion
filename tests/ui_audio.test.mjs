@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
+import { createSettingsStore } from '../src/core/settingsStore.js';
+import { createDynamicResScaler } from '../src/app/dynamicResScaler.js';
+import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createComms } from '../src/ui/comms.js';
@@ -299,23 +302,30 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   let applied = 0;
   let aoSynced = 0;
   let aoDebugFlag = false;
+  const settingsStore = createSettingsStore(settings);
+  settingsStore.subscribe('graphics', (cfg, meta) =>
+    applyGraphicSettings({
+      settings: cfg,
+      renderer,
+      scene,
+      reliefSharedScale,
+      syncAo: () => {
+        aoSynced++;
+      },
+      postfx,
+      rebuildTarget: meta.rebuildTarget,
+    })
+  );
+  settingsStore.subscribe('audio', () => sound.applyVolumes());
+  settingsStore.subscribe('all', () => {
+    applied++;
+  });
   const panel = initSettingsAndProfiler({
-    settings,
-    renderer,
-    scene,
-    reliefSharedScale,
-    syncAo: () => {
-      aoSynced++;
-    },
+    settingsStore,
     setAoDebug: (v) => {
       aoDebugFlag = Boolean(v);
     },
     getAoDebug: () => aoDebugFlag,
-    sound,
-    postfx,
-    onSettingsApplied: () => {
-      applied++;
-    },
   });
   panel.toggleProfiler(true);
   panel.toggleSettings(true);
@@ -327,7 +337,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   presetBtns[3].dispatchEvent({ type: 'click' });
   assert.equal(settings.preset, 'PERFORMANCE');
   document.getElementById('set-res-scale').dispatchEvent({ type: 'input', target: { value: '85' } });
-  document.getElementById('set-msaa').dispatchEvent({ type: 'change', target: { value: '2' } });
+  settingsStore.patch({ msaa: 2 }, { markCustom: true });
   document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '0' } });
   assert.equal(document.getElementById('val-ao-mode').textContent, 'Off');
   document.getElementById('set-ao-mode').dispatchEvent({ type: 'change', target: { value: '9' } });
@@ -351,24 +361,18 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   const presetBefore = settings.preset;
   document.getElementById('set-touch-scale').dispatchEvent({ type: 'input', target: { value: '1.2' } });
   document.getElementById('set-touch-opacity').dispatchEvent({ type: 'input', target: { value: '0.5' } });
-  document.getElementById('set-touch-hand').dispatchEvent({ type: 'change', target: { value: 'true' } });
-  document.getElementById('set-haptics').dispatchEvent({ type: 'change', target: { value: 'false' } });
-  document.getElementById('set-autofire').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  settingsStore.patch({ touchLeftHanded: true, haptics: false, autoFire: false });
   assert.equal(settings.touchScale, 1.2);
   assert.equal(settings.touchOpacity, 0.5);
   assert.equal(settings.touchLeftHanded, true);
   assert.equal(settings.haptics, false);
   assert.equal(settings.autoFire, false);
   assert.equal(settings.preset, presetBefore);
-  assert.equal(document.getElementById('val-touch-hand').textContent, 'Left');
-  assert.equal(document.getElementById('val-haptics').textContent, 'Off');
-  assert.equal(document.getElementById('val-autofire').textContent, 'Off');
 
   document.getElementById('set-sfx-sub').dispatchEvent({ type: 'input', target: { value: '1.2' } });
   document.getElementById('set-sfx-rev').dispatchEvent({ type: 'input', target: { value: '0.3' } });
   document.getElementById('set-sfx-del').dispatchEvent({ type: 'input', target: { value: '0.2' } });
-  document.getElementById('set-aud-spatial').dispatchEvent({ type: 'change', target: { value: 'false' } });
-  document.getElementById('set-aud-duck').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  settingsStore.patch({ audioSpatial: false, audioDucking: false });
   document.getElementById('set-aud-voices').dispatchEvent({ type: 'change', target: { value: '48' } });
   assert.equal(settings.sfxSubGain, 1.2);
   assert.equal(settings.sfxReverbMix, 0.3);
@@ -553,6 +557,8 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
 
   // Bidirectional dynamic res scaler scales down under load and recovers when FPS exceeds floor+2
   const bidirSettings = { ...defaultSettings, preset: 'HIGH', fpsFloor: 60, resScale: 80, resCeiling: 100 };
+  const bidirStore = createSettingsStore(bidirSettings);
+  const bidirScaler = createDynamicResScaler({ settingsStore: bidirStore });
   const sunLight = { castShadow: true };
   let shadowSynced = 0;
   let waterDbg = 0;
@@ -561,21 +567,26 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   let st4dOpened = 0;
   let analysisOpened = 0;
   const skyUniforms = { uSunDiscScale: { value: 1.0 } };
+  bidirStore.subscribe('graphics', (cfg, meta) =>
+    applyGraphicSettings({
+      settings: cfg,
+      renderer: { ...renderer, shadowMap: { enabled: true } },
+      scene,
+      reliefSharedScale,
+      skyUniforms,
+      syncStaticShadows: () => shadowSynced++,
+      syncWaterReflections: () => waterReflSynced++,
+      postfx,
+      sunLight,
+      rebuildTarget: meta.rebuildTarget,
+    })
+  );
   const bidirPanel = initSettingsAndProfiler({
-    settings: bidirSettings,
-    renderer: { ...renderer, shadowMap: { enabled: true } },
-    scene,
-    reliefSharedScale,
-    skyUniforms,
-    syncStaticShadows: () => shadowSynced++,
-    syncWaterReflections: () => waterReflSynced++,
+    settingsStore: bidirStore,
     setWaterDebug: (mode) => {
       waterDbg = mode;
     },
     getWaterDebug: () => waterDbg,
-    sound,
-    postfx,
-    sunLight,
   });
   bidirPanel.toggleShadowInspector = () => shadowOpened++;
   bidirPanel.toggleSt4dDebug = () => st4dOpened++;
@@ -606,9 +617,8 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   assert.equal(bidirSettings.sunMode, 2);
   assert.equal(skyUniforms.uSunDiscScale.value, 1.0);
   assert.equal(document.getElementById('val-sun-mode').textContent, 'Disc + Flare');
-  document.getElementById('set-telemetry').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  bidirStore.patch({ telemetry: false });
   assert.equal(bidirSettings.telemetry, false);
-  assert.equal(document.getElementById('val-telemetry').textContent, 'Off');
 
   const hudBidir = createHudController({
     state,
@@ -621,7 +631,7 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
     postfx,
     settings: bidirSettings,
     sound: null,
-    applySettingsToEngine: bidirPanel.applySettingsToEngine,
+    onFpsSample: (fps, canScale) => bidirScaler.step(fps, canScale),
     isProfilerOpen: bidirPanel.isProfilerOpen,
   });
   bidirSettings.resScale = 80;

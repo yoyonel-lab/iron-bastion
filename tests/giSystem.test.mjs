@@ -50,6 +50,7 @@ import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createGameLoop } from '../src/app/loop.js';
 import { defaultSettings } from '../src/core/settings.js';
+import { createSettingsStore } from '../src/core/settingsStore.js';
 import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
 
 createDomMock();
@@ -695,17 +696,11 @@ test('debugApi, loop & settingsPanel GI wiring coverage', async () => {
   let giOpened = 0;
   let giSynced = 0;
   const settings = { ...defaultSettings };
-  const panel = initSettingsAndProfiler({
-    settings,
-    renderer: { toneMappingExposure: 1, shadowMap: { enabled: false } },
-    scene: { environmentIntensity: 0.6 },
-    reliefSharedScale: { value: 0.016 },
-    syncPrecomputedGi: () => {
-      giSynced++;
-    },
-    sound: { applyVolumes: () => {} },
-    postfx: { getBloomPass: () => null, getCinematicPass: () => null, resizeRenderer: () => {} },
+  const settingsStore = createSettingsStore(settings);
+  settingsStore.subscribe('graphics', () => {
+    giSynced++;
   });
+  const panel = initSettingsAndProfiler({ settingsStore });
   panel.toggleGiInspector = () => {
     giOpened++;
   };

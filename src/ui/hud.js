@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { PRESETS } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import {
   LEVEL_HUD_META,
@@ -56,26 +55,6 @@ function formatAirframeStatus(perf, parts) {
   const text = tags.length > 0 ? tags.slice(0, 2).join(' · ') : classifyAirframeFallback(perf, parts);
   const sev = perf.lostGdiffs >= 2 || perf.integrityPct <= 40 ? 'af-crit' : 'af-warn';
   return { text, sev, nominal: false };
-}
-
-function stepDynamicResScale(fps, settings, applySettingsToEngine, cooldown) {
-  const nextCd = Math.max(0, cooldown - 0.2);
-  if (settings.fpsFloor <= 0 || nextCd > 0) return nextCd;
-  const ceiling = settings.resCeiling ?? PRESETS[settings.preset]?.resScale ?? settings.resScale;
-  let nextScale = settings.resScale;
-  let wait = nextCd;
-  if (fps < settings.fpsFloor - 4 && settings.resScale > 65) {
-    nextScale = Math.max(65, settings.resScale - 5);
-    wait = 1.5;
-  } else if (fps >= settings.fpsFloor + 2 && settings.resScale < ceiling) {
-    nextScale = Math.min(ceiling, settings.resScale + 5);
-    wait = 2.5;
-  }
-  if (nextScale !== settings.resScale) {
-    settings.resScale = nextScale;
-    applySettingsToEngine(false);
-  }
-  return wait;
 }
 
 function formatShadowBakeSummary(s) {
@@ -142,7 +121,7 @@ export function createHudController({
   waterReflections = null,
   waterPenetration = null,
   auditVram = null,
-  applySettingsToEngine,
+  onFpsSample = null,
   isProfilerOpen,
   isGamepadActive = () => false,
   onCriticalAlert = null,
@@ -151,7 +130,6 @@ export function createHudController({
   let lastTelUpdate = performance.now();
   let prevHudMs = lastTelUpdate;
   let lastVramUpdate = 0;
-  let autoFpsCooldown = 0;
   const sortScratch = new Float64Array(120);
   const domCache = Object.create(null);
 
@@ -532,9 +510,7 @@ export function createHudController({
     if (profOpen) updateProfilerDom(nowMs, lastSimCpuMs, lastPrepCpuMs, lastSubCpuMs);
 
     const caps = getStateCaps(state.fsm.current);
-    if (caps.started && !caps.simFrozen) {
-      autoFpsCooldown = stepDynamicResScale(fps, settings, applySettingsToEngine, autoFpsCooldown);
-    }
+    if (onFpsSample) onFpsSample(fps, Boolean(caps.started && !caps.simFrozen));
     lastTelUpdate = nowMs;
   }
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
+import { createDomMock } from './helpers/mocks.mjs';
 import { createGameState } from '../src/gameplay/state.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
@@ -16,6 +16,8 @@ import {
 import { bindInputHandlers } from '../src/input/keyboardMouse.js';
 import { createGamepadController, PAD } from '../src/input/gamepad.js';
 import { defaultSettings } from '../src/core/settings.js';
+import { createSettingsStore } from '../src/core/settingsStore.js';
+import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
 import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
 
 function attachAttrs(el) {
@@ -135,18 +137,14 @@ test('createPauseMenuController handles pause freeze, BGM 30% ducking, tabs, abo
     attachAttrs(document.getElementById(id));
   }
 
-  const AudioCtx = createAudioContextMock();
-  const ctx = new AudioCtx();
-  const bgmDuckGain = ctx.createGain();
   const duckTargets = [];
-  bgmDuckGain.gain.setTargetAtTime = (v, t, tc) => {
-    bgmDuckGain.gain.value = v;
-    duckTargets.push({ v, t, tc });
-  };
   let silenced = 0;
   const sound = {
-    sound: { ctx, bgmDuckGain },
     silenceEngine: () => silenced++,
+    setPauseDuck: (active) => {
+      duckTargets.push({ v: active ? 0.3 : 1.0, active });
+      return true;
+    },
   };
 
   const { state } = createGameState();
@@ -349,7 +347,7 @@ test('createPauseMenuController handles pause freeze, BGM 30% ducking, tabs, abo
   assert.equal(menuDebug.toggleSettings(), false);
 });
 
-test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and attached pauseMenu', () => {
+test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle switches, and attached pauseMenu', () => {
   const { makeEl, presetBtns } = createDomMock();
   const sliderWrap = makeEl('div');
   const sliderInput = makeEl('input');
@@ -359,51 +357,58 @@ test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and 
   sliderWrap.querySelector = () => sliderInput;
 
   const segGrp = makeEl('div');
-  segGrp.dataset.syncSelect = 'set-msaa';
+  segGrp.dataset.setting = 'msaa';
+  segGrp.dataset.type = 'int';
+  segGrp.dataset.rebuild = '1';
+  segGrp.dataset.custom = '1';
   const segOff = attachAttrs(makeEl('button'));
   segOff.dataset.val = '0';
   const seg2x = attachAttrs(makeEl('button'));
   seg2x.dataset.val = '2';
   segGrp.querySelectorAll = () => [segOff, seg2x];
 
+  const themeGrp = makeEl('div');
+  themeGrp.dataset.setting = 'hudStyle';
+  themeGrp.dataset.type = 'theme';
+  const themeMin = attachAttrs(makeEl('button'));
+  themeMin.dataset.val = 'MINIMAL';
+  const themeGlass = attachAttrs(makeEl('button'));
+  themeGlass.dataset.val = 'GLASS';
+  themeGrp.querySelectorAll = () => [themeMin, themeGlass];
+
   const togBtn = attachAttrs(makeEl('button'));
-  togBtn.dataset.syncBool = 'set-haptics';
+  togBtn.dataset.settingBool = 'haptics';
+  const blurBtn = attachAttrs(makeEl('button'));
+  blurBtn.dataset.settingBool = 'uiBlur';
+  blurBtn.dataset.themeCustom = '1';
+  const fpsBtn = attachAttrs(makeEl('button'));
+  fpsBtn.dataset.settingBool = 'showFps';
 
   const giTog = attachAttrs(document.getElementById('tog-gi-enabled'));
-  document.getElementById('set-haptics').value = 'true';
-  document.getElementById('set-msaa').value = '0';
 
   document.querySelectorAll = (sel) => {
     if (sel === '.preset-btn') return presetBtns;
     if (sel === '.d1-slider') return [sliderWrap];
-    if (sel === '[data-sync-select]') return [segGrp];
-    if (sel === '[data-sync-bool]') return [togBtn];
+    if (sel === '[data-setting]') return [segGrp, themeGrp];
+    if (sel === '[data-setting-bool]') return [togBtn, blurBtn, fpsBtn];
     return [];
   };
 
   const settings = { ...defaultSettings };
   let rebuilt = 0;
-  const panel = initSettingsAndProfiler({
-    settings,
-    renderer: { toneMappingExposure: 1 },
-    scene: { environmentIntensity: 0.62 },
-    reliefSharedScale: { value: 0.016 },
-    sound: { applyVolumes() {} },
-    postfx: {
-      getBloomPass: () => null,
-      getCinematicPass: () => null,
-      buildComposer: () => rebuilt++,
-      resizeRenderer() {},
-    },
+  const store = createSettingsStore(settings);
+  store.subscribe('graphics', (_cfg, meta) => {
+    if (meta.rebuildTarget) rebuilt++;
   });
+  const panel = initSettingsAndProfiler({ settingsStore: store });
 
-  // Clicking segmented button dispatches change onto backing select
+  // Clicking segmented button patches SettingsStore directly without hidden <select>
   seg2x.click();
   assert.equal(settings.msaa, 2);
   assert.equal(seg2x.classList.contains('on'), true);
   assert.ok(rebuilt >= 1);
 
-  // Clicking boolean toggle flips backing select
+  // Clicking boolean toggle flips setting directly on SettingsStore
   togBtn.click();
   assert.equal(settings.haptics, false);
   assert.equal(togBtn.classList.contains('on'), false);
@@ -433,36 +438,43 @@ test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and 
   const skyUniforms = { uSunDiscScale: { value: 1 } };
   const oceanUniforms = { uWaterQuality: { value: 1 } };
   const fastSettings = { ...defaultSettings, preset: 'MOBILE', bloomDiv: 8, pomMode: 1, sunMode: 0 };
-  const panelFast = initSettingsAndProfiler({
-    settings: fastSettings,
-    renderer: { toneMappingExposure: 1, shadowMap: { enabled: true } },
-    scene: {
-      environmentIntensity: 0.62,
-      traverse: (fn) => {
-        fn({});
-        fn({ material: plainMat });
-        fn({ material: [mat] });
+  const fastStore = createSettingsStore(fastSettings);
+  const gfxRenderer = { toneMappingExposure: 1, shadowMap: { enabled: true } };
+  const gfxScene = {
+    environmentIntensity: 0.62,
+    traverse: (fn) => {
+      fn({});
+      fn({ material: plainMat });
+      fn({ material: [mat] });
+    },
+  };
+  const gfxPostfx = {
+    getBloomPass: () => ({ strength: 0.2, enabled: true }),
+    getCinematicPass: () => ({
+      uniforms: {
+        uExposure: { value: 1 },
+        uGrainIntensity: { value: 0 },
+        uChromaticAberration: { value: 0 },
+        uFastBloom: { value: 0 },
       },
-    },
-    reliefSharedScale: { value: 0.016 },
-    skyUniforms,
-    oceanUniforms,
-    sunLight: { castShadow: true },
-    sound: { applyVolumes() {} },
-    postfx: {
-      getBloomPass: () => ({ strength: 0.2, enabled: true }),
-      getCinematicPass: () => ({
-        uniforms: {
-          uExposure: { value: 1 },
-          uGrainIntensity: { value: 0 },
-          uChromaticAberration: { value: 0 },
-          uFastBloom: { value: 0 },
-        },
-      }),
-      buildComposer() {},
-      resizeRenderer() {},
-    },
-  });
+    }),
+    buildComposer() {},
+    resizeRenderer() {},
+  };
+  fastStore.subscribe('graphics', (cfg, meta) =>
+    applyGraphicSettings({
+      settings: cfg,
+      renderer: gfxRenderer,
+      scene: gfxScene,
+      reliefSharedScale: { value: 0.016 },
+      skyUniforms,
+      oceanUniforms,
+      sunLight: { castShadow: true },
+      postfx: gfxPostfx,
+      rebuildTarget: meta.rebuildTarget,
+    })
+  );
+  const panelFast = initSettingsAndProfiler({ settingsStore: fastStore });
   panelFast.applySettingsToEngine(false);
   assert.equal(mat.defines.USE_RELIEF, 1);
   assert.equal(skyUniforms.uSunDiscScale.value, 0);
@@ -478,7 +490,7 @@ test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and 
   assert.equal(skyUniforms.uSunDiscScale.value, 1);
   assert.equal(oceanUniforms.uWaterQuality.value, 1);
 
-  // Exercise non-attached toggleSettings and bindSelect/bindSlider with markCustom=false
+  // Exercise non-attached toggleSettings and selects/sliders with markCustom=false
   assert.equal(panelFast.isSettingsOpen(), false);
   assert.equal(panelFast.toggleSettings(), true);
   assert.equal(panelFast.toggleSettings(), false);
@@ -490,7 +502,7 @@ test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and 
   // Live CSS custom property UI theme presets & sliders
   const cssVars = new Map();
   document.documentElement = { style: { setProperty: (k, v) => cssVars.set(k, v) } };
-  document.getElementById('set-hud-style').dispatchEvent({ type: 'change', target: { value: 'MINIMAL' } });
+  themeMin.click();
   assert.equal(fastSettings.hudStyle, 'MINIMAL');
   assert.equal(fastSettings.hudBgOpacity, 0.28);
   assert.equal(fastSettings.uiModalOpacity, 0.68);
@@ -508,14 +520,14 @@ test('settingsPanel syncs D1 sliders, segmented selectors, toggle switches, and 
   document.getElementById('set-ui-modal-opacity').dispatchEvent({ type: 'input', target: { value: '0.7' } });
   assert.equal(cssVars.get('--ui-modal-alpha'), '0.70');
 
-  document.getElementById('set-ui-blur').dispatchEvent({ type: 'change', target: { value: 'true' } });
+  blurBtn.click();
   assert.equal(fastSettings.uiBlur, true);
   assert.equal(cssVars.get('--ui-blur'), '10px');
   assert.equal(document.body.classList.contains('show-fps'), true);
-  document.getElementById('set-show-fps').dispatchEvent({ type: 'change', target: { value: 'false' } });
+  fpsBtn.click();
   assert.equal(fastSettings.showFps, false);
   assert.equal(document.body.classList.contains('show-fps'), false);
-  document.getElementById('set-show-fps').dispatchEvent({ type: 'change', target: { value: 'true' } });
+  fpsBtn.click();
   assert.equal(fastSettings.showFps, true);
   assert.equal(document.body.classList.contains('show-fps'), true);
   delete document.documentElement;

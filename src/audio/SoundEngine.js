@@ -1246,6 +1246,14 @@ export class SoundEngine {
     this._lastPaused = true;
   }
 
+  setPauseDuck(active) {
+    const gainParam = this.bgmDuckGain?.gain;
+    if (!this.ctx || !gainParam) return false;
+    const now = this.ctx.currentTime || 0;
+    setParamTargetSafe(gainParam, active ? 0.3 : 1.0, now, active ? 0.14 : 0.12);
+    return true;
+  }
+
   _isThrustUnchanged(boostAmt, paused, ducked, t) {
     return (
       this._lastBoostAmt !== null &&

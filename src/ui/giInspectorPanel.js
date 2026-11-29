@@ -34,6 +34,7 @@ export function createGiInspectorPanel({
   giInspector,
   precomputedGi,
   settings,
+  settingsStore = null,
   applySettings = () => {},
   doc = globalThis.document,
 }) {
@@ -59,14 +60,22 @@ export function createGiInspectorPanel({
 
     panel.appendChild(mkSectionTitle(doc, 'Bake Mode, Quality & Intensity'));
     const modeRow = mkRow(doc);
+    const patchGi = (partial) => {
+      if (settingsStore) {
+        settingsStore.patch(partial);
+      } else {
+        Object.assign(settings, partial);
+        applySettings(false);
+      }
+    };
+
     const modeBtns = [
       [0, 'Off'],
       [1, '1-Bounce'],
       [2, '2-Bounce'],
     ].map(([m, lbl]) => {
       const b = mkBtn(doc, lbl, () => {
-        settings.giMode = m;
-        applySettings(false);
+        patchGi({ giMode: m });
         syncUi();
       });
       modeRow.appendChild(b);
@@ -77,8 +86,7 @@ export function createGiInspectorPanel({
       [2, 'Frag 4F'],
     ].map(([q, lbl]) => {
       const b = mkBtn(doc, lbl, () => {
-        settings.giQuality = q;
-        applySettings(false);
+        patchGi({ giQuality: q });
         syncUi();
       });
       modeRow.appendChild(b);
@@ -98,9 +106,9 @@ export function createGiInspectorPanel({
     intSlider.style.cssText = 'flex:1;accent-color:#57e6ff;cursor:pointer;';
     const intVal = el(doc, 'span', 'width:36px;text-align:right;color:#e6f6ff;', initInt.toFixed(2));
     intSlider.addEventListener('input', () => {
-      settings.giIntensity = parseFloat(intSlider.value);
-      intVal.textContent = settings.giIntensity.toFixed(2);
-      applySettings(false);
+      const nextInt = Number.parseFloat(intSlider.value);
+      intVal.textContent = nextInt.toFixed(2);
+      patchGi({ giIntensity: nextInt });
       renderTelemetry();
     });
     intRow.appendChild(intSlider);

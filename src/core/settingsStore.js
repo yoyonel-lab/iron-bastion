@@ -1,0 +1,170 @@
+import { PRESETS, UI_THEME_PRESETS, saveSettings } from './settings.js';
+
+export const SETTING_DOMAINS = Object.freeze({
+  graphics: Object.freeze(
+    new Set([
+      'preset',
+      'resScale',
+      'resCeiling',
+      'dprCap',
+      'msaa',
+      'pomMode',
+      'aoMode',
+      'aoIntensity',
+      'giMode',
+      'giQuality',
+      'giIntensity',
+      'staticShadowMode',
+      'staticShadowStrength',
+      'waterReflectionMode',
+      'sunMode',
+      'bloomStr',
+      'bloomDiv',
+      'exposure',
+      'grain',
+      'ca',
+      'ibl',
+      'fpsFloor',
+    ])
+  ),
+  audio: Object.freeze(
+    new Set([
+      'preset',
+      'volMaster',
+      'volSfx',
+      'volBgm',
+      'volComms',
+      'sfxSubGain',
+      'sfxReverbMix',
+      'sfxDelayMix',
+      'audioSpatial',
+      'audioDucking',
+      'audioMaxVoices',
+    ])
+  ),
+  controls: Object.freeze(new Set(['touchScale', 'touchOpacity', 'touchLeftHanded', 'haptics', 'autoFire'])),
+  ui: Object.freeze(new Set(['hudStyle', 'hudBgOpacity', 'uiModalOpacity', 'uiBlur', 'showFps', 'telemetry'])),
+});
+
+const ALL_DOMAINS = Object.freeze(['graphics', 'audio', 'controls', 'ui']);
+
+function resolveDomainsForKeys(keys) {
+  const out = new Set();
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    for (let d = 0; d < ALL_DOMAINS.length; d++) {
+      const dom = ALL_DOMAINS[d];
+      if (SETTING_DOMAINS[dom].has(k)) out.add(dom);
+    }
+  }
+  return out;
+}
+
+/**
+ * Domain-scoped reactive Settings Store (zero runtime deps, preserves live `settings`
+ * reference for full compatibility with `window.__IRON_BASTION__.settings` & benchmarks).
+ */
+export function createSettingsStore(initialSettings, { persist = saveSettings } = {}) {
+  const settings = initialSettings;
+  const listeners = new Map([
+    ['graphics', []],
+    ['audio', []],
+    ['controls', []],
+    ['ui', []],
+    ['all', []],
+  ]);
+
+  function emitDomain(domain, meta) {
+    const list = listeners.get(domain);
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) {
+      list[i](settings, meta);
+    }
+  }
+
+  function notify(domainSet, meta) {
+    for (let i = 0; i < ALL_DOMAINS.length; i++) {
+      const dom = ALL_DOMAINS[i];
+      if (domainSet.has(dom)) emitDomain(dom, meta);
+    }
+    emitDomain('all', meta);
+  }
+
+  function commit({ rebuildTarget = false, domains = null, changedKeys = null } = {}) {
+    persist(settings);
+    const domainSet = domains ? new Set(domains) : new Set(ALL_DOMAINS);
+    notify(domainSet, {
+      rebuildTarget: Boolean(rebuildTarget),
+      domains: domainSet,
+      changedKeys: changedKeys || [],
+    });
+    return settings;
+  }
+
+  function patch(
+    partial,
+    { markCustom = false, markThemeCustom = false, rebuildTarget = false, preserveCeiling = false } = {}
+  ) {
+    if (!partial || typeof partial !== 'object') return settings;
+    const keys = Object.keys(partial);
+    if (keys.length === 0) return settings;
+    const prevMsaa = settings.msaa;
+    Object.assign(settings, partial);
+    if (!preserveCeiling && Object.prototype.hasOwnProperty.call(partial, 'resScale')) {
+      settings.resCeiling = settings.resScale;
+    }
+    if (markCustom) settings.preset = 'CUSTOM';
+    if (markThemeCustom) settings.hudStyle = 'CUSTOM';
+
+    const domains = resolveDomainsForKeys(keys);
+    if (markCustom) domains.add('graphics');
+    if (markThemeCustom) domains.add('ui');
+    const needRebuild = Boolean(rebuildTarget) || settings.msaa !== prevMsaa;
+    return commit({ rebuildTarget: needRebuild, domains, changedKeys: keys });
+  }
+
+  function applyPreset(presetName) {
+    const p = PRESETS[presetName];
+    if (!p) return false;
+    const prevMsaa = settings.msaa;
+    Object.assign(settings, p, { preset: presetName, resCeiling: p.resScale });
+    commit({
+      rebuildTarget: settings.msaa !== prevMsaa,
+      domains: ['graphics', 'audio'],
+      changedKeys: ['preset', ...Object.keys(p)],
+    });
+    return true;
+  }
+
+  function applyThemePreset(styleKey) {
+    const theme = UI_THEME_PRESETS[styleKey];
+    settings.hudStyle = styleKey;
+    if (theme) Object.assign(settings, theme);
+    commit({
+      rebuildTarget: false,
+      domains: ['ui'],
+      changedKeys: theme ? ['hudStyle', ...Object.keys(theme)] : ['hudStyle'],
+    });
+    return true;
+  }
+
+  function subscribe(domain, fn) {
+    const list = listeners.get(domain);
+    if (!list || typeof fn !== 'function') return () => {};
+    list.push(fn);
+    return () => {
+      const idx = list.indexOf(fn);
+      if (idx !== -1) list.splice(idx, 1);
+    };
+  }
+
+  return {
+    settings,
+    get: () => settings,
+    patch,
+    applyPreset,
+    applyThemePreset,
+    commit,
+    subscribe,
+  };
+}

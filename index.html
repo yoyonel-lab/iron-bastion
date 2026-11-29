@@ -909,19 +909,12 @@
                   <span class="lbl">DPR CAP</span>
                   <p>Pixel density ceiling</p>
                 </div>
-                <div class="seg" data-sync-select="set-dpr-cap" role="group" aria-label="DPR Cap">
+                <div class="seg" data-setting="dprCap" data-custom="1" role="group" aria-label="DPR Cap">
                   <button type="button" data-val="1.0">1.0</button>
                   <button type="button" data-val="1.35" class="on">1.35</button>
                   <button type="button" data-val="1.75">1.75</button>
                   <button type="button" data-val="native">Native</button>
                 </div>
-                <select id="set-dpr-cap" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="1.0">1.0</option>
-                  <option value="1.35" selected>1.35 (High Default)</option>
-                  <option value="1.75">1.75 (Ultra)</option>
-                  <option value="native">Native</option>
-                </select>
-                <span id="val-dpr-cap" class="sr-control" aria-hidden="true">1.35</span>
               </div>
 
               <div class="p-row">
@@ -929,17 +922,19 @@
                   <span class="lbl">ANTI-ALIASING (MSAA)</span>
                   <p>Edge smoothing</p>
                 </div>
-                <div class="seg" data-sync-select="set-msaa" role="group" aria-label="Anti-Aliasing MSAA">
+                <div
+                  class="seg"
+                  data-setting="msaa"
+                  data-type="int"
+                  data-rebuild="1"
+                  data-custom="1"
+                  role="group"
+                  aria-label="Anti-Aliasing MSAA"
+                >
                   <button type="button" data-val="0" class="on">Off</button>
                   <button type="button" data-val="2">2&times;</button>
                   <button type="button" data-val="4">4&times;</button>
                 </div>
-                <select id="set-msaa" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="0" selected>Off (v5 Default)</option>
-                  <option value="2">2x MSAA</option>
-                  <option value="4">4x MSAA</option>
-                </select>
-                <span id="val-msaa" class="sr-control" aria-hidden="true">Off</span>
               </div>
 
               <div class="p-row">
@@ -968,7 +963,6 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="Global Illumination"
-                  data-sync-gi="set-gi-mode"
                 ></button>
               </div>
 
@@ -1175,13 +1169,8 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="Haptic Feedback"
-                  data-sync-bool="set-haptics"
+                  data-setting-bool="haptics"
                 ></button>
-                <select id="set-haptics" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="true" selected>On</option>
-                  <option value="false">Off</option>
-                </select>
-                <span id="val-haptics" class="sr-control" aria-hidden="true">On</span>
               </div>
 
               <div class="p-row">
@@ -1195,13 +1184,8 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="Touch Auto-Fire"
-                  data-sync-bool="set-autofire"
+                  data-setting-bool="autoFire"
                 ></button>
-                <select id="set-autofire" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="true" selected>On</option>
-                  <option value="false">Off</option>
-                </select>
-                <span id="val-autofire" class="sr-control" aria-hidden="true">On</span>
               </div>
 
               <div class="p-row">
@@ -1209,15 +1193,16 @@
                   <span class="lbl">TOUCH HANDEDNESS</span>
                   <p>Virtual flight stick side on touch screens</p>
                 </div>
-                <div class="seg" data-sync-select="set-touch-hand" role="group" aria-label="Touch Handedness">
+                <div
+                  class="seg"
+                  data-setting="touchLeftHanded"
+                  data-type="bool"
+                  role="group"
+                  aria-label="Touch Handedness"
+                >
                   <button type="button" data-val="false" class="on">Right</button>
                   <button type="button" data-val="true">Left</button>
                 </div>
-                <select id="set-touch-hand" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="false" selected>Right</option>
-                  <option value="true">Left</option>
-                </select>
-                <span id="val-touch-hand" class="sr-control" aria-hidden="true">Right</span>
               </div>
 
               <div class="p-row">
@@ -1365,13 +1350,8 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="3D Spatial Audio"
-                  data-sync-bool="set-aud-spatial"
+                  data-setting-bool="audioSpatial"
                 ></button>
-                <select id="set-aud-spatial" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="true" selected>On</option>
-                  <option value="false">Off</option>
-                </select>
-                <span id="val-aud-spatial" class="sr-control" aria-hidden="true">On</span>
               </div>
 
               <div class="p-row p-row-last">
@@ -1385,13 +1365,8 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="Explosion Ducking"
-                  data-sync-bool="set-aud-duck"
+                  data-setting-bool="audioDucking"
                 ></button>
-                <select id="set-aud-duck" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="true" selected>On</option>
-                  <option value="false">Off</option>
-                </select>
-                <span id="val-aud-duck" class="sr-control" aria-hidden="true">On</span>
               </div>
 
               <details class="adv-details">
@@ -1455,18 +1430,17 @@
                   <span class="lbl">INTERFACE STYLE</span>
                   <p>Live CSS surface preset for HUD, menus &amp; backdrop blur</p>
                 </div>
-                <div class="seg" data-sync-select="set-hud-style" role="group" aria-label="Interface Style">
+                <div
+                  class="seg"
+                  data-setting="hudStyle"
+                  data-type="theme"
+                  role="group"
+                  aria-label="Interface Style"
+                >
                   <button type="button" data-val="MINIMAL">Minimal</button>
                   <button type="button" data-val="GLASS" class="on">Glass</button>
                   <button type="button" data-val="SOLID">Solid</button>
                 </div>
-                <select id="set-hud-style" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="MINIMAL">Minimal</option>
-                  <option value="GLASS" selected>Glass</option>
-                  <option value="SOLID">Solid</option>
-                  <option value="CUSTOM">Custom</option>
-                </select>
-                <span id="val-hud-style" class="sr-control" aria-hidden="true">Glass</span>
               </div>
 
               <div class="p-row">
@@ -1508,13 +1482,9 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="Glass Blur"
-                  data-sync-bool="set-ui-blur"
+                  data-setting-bool="uiBlur"
+                  data-theme-custom="1"
                 ></button>
-                <select id="set-ui-blur" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="true" selected>On</option>
-                  <option value="false">Off</option>
-                </select>
-                <span id="val-ui-blur" class="sr-control" aria-hidden="true">On</span>
               </div>
 
               <div class="p-row">
@@ -1528,13 +1498,8 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="FPS Counter"
-                  data-sync-bool="set-show-fps"
+                  data-setting-bool="showFps"
                 ></button>
-                <select id="set-show-fps" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="true" selected>On</option>
-                  <option value="false">Off</option>
-                </select>
-                <span id="val-show-fps" class="sr-control" aria-hidden="true">On</span>
               </div>
 
               <div class="p-row">
@@ -1548,13 +1513,8 @@
                   role="switch"
                   aria-checked="true"
                   aria-label="Anonymous Performance Telemetry"
-                  data-sync-bool="set-telemetry"
+                  data-setting-bool="telemetry"
                 ></button>
-                <select id="set-telemetry" class="sr-control" aria-hidden="true" tabindex="-1">
-                  <option value="true" selected>On</option>
-                  <option value="false">Off</option>
-                </select>
-                <span id="val-telemetry" class="sr-control" aria-hidden="true">On</span>
               </div>
 
               <div class="p-row">

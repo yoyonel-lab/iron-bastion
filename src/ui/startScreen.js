@@ -340,10 +340,8 @@ export function createStartScreenController({
   }
 
   function syncAudioChips() {
-    const bgmPill = doc?.getElementById('bgm-pill');
-    const sfxPill = doc?.getElementById('sfx-pill');
-    const bgmOn = bgmPill ? !bgmPill.textContent.includes('OFF') : true;
-    const sfxOn = sfxPill ? !sfxPill.textContent.includes('OFF') : true;
+    const bgmOn = typeof sound?.isBgmEnabled === 'function' ? Boolean(sound.isBgmEnabled()) : true;
+    const sfxOn = typeof sound?.isMuted === 'function' ? !sound.isMuted() : true;
 
     const bgmChip = doc?.getElementById('bf-bgm-chip');
     if (bgmChip) {

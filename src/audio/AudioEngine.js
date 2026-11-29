@@ -48,20 +48,27 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     return true;
   }
 
+  const applySettings = () => {
+    sound?.syncPresetGraph?.();
+    sound?.applyVolumes?.();
+  };
+
   return {
     sound,
     init: () => sound?.init?.(),
     prewarmBuffers: (sampleRate) => sound?.prewarmBuffers?.(sampleRate),
     ensureLevel2Scores: () => sound?.ensureLevel2Scores?.() ?? Promise.resolve(false),
     processOutboxEvent,
-    syncSettings: () => {
-      sound?.syncPresetGraph?.();
-      sound?.applyVolumes?.();
-    },
+    applySettings,
+    syncSettings: applySettings,
     syncPresetGraph: () => sound?.syncPresetGraph?.(),
     applyVolumes: () => sound?.applyVolumes?.(),
     toggleBgm: () => sound?.toggleBgm?.(),
     toggleMute: () => sound?.toggleMute?.(),
+    isBgmEnabled: () => sound?.bgmEnabled !== false,
+    isMuted: () => Boolean(sound?.muted),
+    getAudioState: () => ({ bgmEnabled: sound?.bgmEnabled !== false, muted: Boolean(sound?.muted) }),
+    setPauseDuck: (active) => sound?.setPauseDuck?.(Boolean(active)) ?? false,
     silenceEngine: () => sound?.silenceEngine?.(),
     playUiClick: (freq) => sound?.playUiClick?.(freq),
     playBarrelRoll: () => sound?.playBarrelRoll?.(),

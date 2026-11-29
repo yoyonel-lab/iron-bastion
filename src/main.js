@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 
 import { loadSettings } from './core/settings.js';
+import { createSettingsStore } from './core/settingsStore.js';
 import { createOutbox } from './core/outbox.js';
 import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
 import { GAME_STATE, forceGameState } from './core/gameFsm.js';
 import { createBootSplash } from './app/bootSplash.js';
+import { createDynamicResScaler } from './app/dynamicResScaler.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
@@ -191,7 +193,7 @@ function createLazyDebugTools({
   keys,
   sim,
   settings,
-  getUiPanelRef,
+  settingsStore,
   outboxConsumer,
   getLoopRef,
   getReplayRef,
@@ -321,7 +323,7 @@ function createLazyDebugTools({
             giInspector: refs.giInspector,
             precomputedGi,
             settings,
-            applySettings: (rebuild) => getUiPanelRef?.()?.applySettingsToEngine?.(rebuild),
+            settingsStore,
           });
           return refs;
         }
@@ -482,6 +484,8 @@ async function boot() {
   if (instantMode) splash.dismissImmediate();
 
   const settings = loadSettings();
+  const settingsStore = createSettingsStore(settings);
+  const dynamicResScaler = createDynamicResScaler({ settingsStore });
   const audio = createAudioEngine(settings);
   const comms = createComms(audio);
   const haptics = createHaptics(settings);
@@ -509,7 +513,6 @@ async function boot() {
     scene,
     camera,
     orbitControls,
-    reliefSharedScale,
     skyUniforms,
     oceanUniforms,
     waterVfx,
@@ -534,35 +537,16 @@ async function boot() {
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
   if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
 
-  const setWaterDebugMode = (mode) => {
-    gfx.setWaterReflDebug(mode === 1);
-    gfx.setWaterPenDebug(mode === 2);
-  };
-  const getWaterDebugMode = () => {
-    if (gfx.getWaterReflectionStats().debug) return 1;
-    if (gfx.getWaterPenetrationStats().debug) return 2;
-    return 0;
-  };
+  settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
+  settingsStore.subscribe('audio', () => audio.applySettings());
+  settingsStore.subscribe('controls', () => touchRef.applySettings());
 
   uiPanelRef = initSettingsAndProfiler({
-    settings,
-    renderer,
-    scene,
-    reliefSharedScale,
-    skyUniforms,
-    oceanUniforms,
-    syncAo: gfx.syncAoUniforms,
+    settingsStore,
     setAoDebug: gfx.setAoDebug,
-    getAoDebug: () => gfx.getAoStats().uniforms.debug > 0.5,
-    syncPrecomputedGi: gfx.syncPrecomputedGi,
-    syncStaticShadows: gfx.syncStaticShadows,
-    syncWaterReflections: gfx.syncWaterReflections,
-    setWaterDebug: setWaterDebugMode,
-    getWaterDebug: getWaterDebugMode,
-    sound: audio,
-    postfx,
-    sunLight,
-    onSettingsApplied: () => touchRef.applySettings(),
+    getAoDebug: gfx.getAoDebug,
+    setWaterDebug: gfx.setWaterDebugMode,
+    getWaterDebug: gfx.getWaterDebugMode,
     onSettingsOpen: () => telemetryRef?.noteUiOpen?.('settings'),
   });
   bindViewportEvents({ onResize: postfx.resizeRenderer });
@@ -649,7 +633,7 @@ async function boot() {
     keys,
     sim,
     settings,
-    getUiPanelRef: () => uiPanelRef,
+    settingsStore,
     outboxConsumer,
     getLoopRef: () => loopRef,
     getReplayRef: () => replayRef,
@@ -677,7 +661,7 @@ async function boot() {
     waterReflections,
     waterPenetration,
     auditVram: () => dbg.auditVram(),
-    applySettingsToEngine: uiPanelRef.applySettingsToEngine,
+    onFpsSample: (fps, canScale) => dynamicResScaler.step(fps, canScale),
     isProfilerOpen: uiPanelRef.isProfilerOpen,
     isGamepadActive: () => gamepadRef.isActive(),
     onCriticalChange: (active) => comms.setCriticalMode(active),
