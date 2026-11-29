@@ -85,6 +85,7 @@ Paramètres URL disponibles en direct après `task play` :
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).
+- `?aaDebug=edges|split|spec` : active les vues debug Anti-Aliasing (**`task play:aa MODE=split|edges|spec`**, ou dans **`F3 → SYSTEM`** après `Ctrl+Shift+D` / `?debug=1`) : arêtes FXAA cyan/rouge, écran scindé A/B (gauche ON / droite OFF) ou heatmap variance Specular AA.
 - `?giDebug=1` : affiche directement l'irradiance RGB de la Global Illumination curviligne `uGiSliceLut` (**`task play:gi`**, ou commutable en jeu dans **`F3`** *GI Debug View*).
 - `?giInspector=1&noattract=1` : ouvre directement le **GI Inspector (`F7`)** (**`task play:gi-debug`**) avec overlay 3D `640` sondes `5×4×32` (régime actif `[CORRIDOR|ARENA]` `IBGI` v2), BVH live `LineSegments` 1-DC sans diagonales (`Hidden | BVH Auto | BVH + Emit | All Leaves`, synchronisé cascade S3 et scrub `F6`), émetteurs HDR, bascule `Off / 1-Bounce / 2-Bounce`, 5 vues debug shader et mesure live `ΔE` contre vérité terrain BVH (`1B|2B`).
 - `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
@@ -126,11 +127,16 @@ task probe:shadow-inspector
 task perf:shadow-cache
 task perf:shadow-cache:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
 
-# Lancer le jeu directement en vues debug (Shadow Inspector F6, GI Inspector F7, GI Debug, AO, Réflexions / Pénétration Eau)
+# Benchmark A/B Anti-Aliasing Fusionné (FXAA 3.11 + Specular AA vs OFF vs MSAA4, Desktop Vulkan + Redmi ADB)
+task perf:aa
+task perf:aa:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
+
+# Lancer le jeu directement en vues debug (Shadow Inspector F6, GI Inspector F7, GI Debug, AO, AA, Réflexions / Pénétration Eau)
 task play:shadow-debug
 task play:gi-debug
 task play:gi
 task play:ao
+task play:aa
 task play:water-reflections
 task play:water-penetration
 ```

@@ -258,6 +258,19 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
   postfx.pollGpuQueries();
   assert.equal(postfx.gpuTimesMs.grade, null);
   assert.ok(postfx.getBloomPass());
+
+  // AA debug mode persistence across resize & composer rebuild
+  postfx.setAaDebugMode(1);
+  assert.equal(postfx.getAaDebugMode(), 1);
+  assert.equal(postfx.getCinematicPass().uniforms.uFxaaMode.value, 2.0);
+  postfx.setAaDebugMode(2);
+  assert.equal(postfx.getCinematicPass().uniforms.uFxaaMode.value, 3.0);
+  postfx.setAaDebugMode(3);
+  assert.equal(postfx.getCinematicPass().uniforms.uFxaaMode.value, 0.0);
+  postfx.setAaDebugMode(0);
+  settings.fxaa = true;
+  postfx.resizeRenderer();
+  assert.equal(postfx.getCinematicPass().uniforms.uFxaaMode.value, 1.0);
 });
 
 test('createPostFX async WebGL2 sun occlusion query drives anamorphic flare on HIGH/ULTRA and gates off on MOBILE', () => {

@@ -174,4 +174,17 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
   assert.equal(resolveSunMode({ preset: 'CUSTOM', bloomDiv: 4, bloomStr: 0.2 }), 2);
   assert.equal(resolveSunMode({ preset: 'CUSTOM', bloomDiv: 8, bloomStr: 0.2 }), 1);
   assert.equal(resolveSunMode(null), defaultSettings.sunMode);
+
+  // Fused FXAA + Specular AA preset defaults & legacy migration
+  assert.equal(PRESETS.ULTRA.fxaa, false);
+  assert.equal(PRESETS.HIGH.fxaa, true);
+  assert.equal(PRESETS.BALANCED.fxaa, true);
+  assert.equal(PRESETS.PERFORMANCE.fxaa, true);
+  assert.equal(PRESETS.MOBILE.fxaa, false);
+  assert.equal(PRESETS.ULTRA.specularAA, true);
+  assert.equal(PRESETS.MOBILE.specularAA, true);
+  saveSettings({ preset: 'HIGH', fxaa: false, specularAA: false });
+  const customAa = loadSettings();
+  assert.equal(customAa.fxaa, false);
+  assert.equal(customAa.specularAA, false);
 });

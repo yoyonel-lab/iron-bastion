@@ -235,6 +235,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uVignette: { value: 0.18 },
       uDesaturate: { value: 0 },
       uFastBloom: { value: 0 },
+      uFxaaMode: { value: settings.fxaa ? 1.0 : 0.0 },
       uTexelSize: { value: new THREE.Vector2(1 / 640, 1 / 360) },
       // Screen-space barrel-roll spacetime refraction & prism diffraction (0 extra draws / 0 extra FBOs)
       uRollWarp: { value: new THREE.Vector4(0.5, 0.5, 0.0, 0.0) },
@@ -263,6 +264,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform float uVignette;
       uniform float uDesaturate;
       uniform float uFastBloom;
+      uniform float uFxaaMode;
       uniform vec2 uTexelSize;
       uniform vec4 uRollWarp;
       uniform vec4 uRollWarpMeta;
@@ -375,6 +377,103 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         return clamp(color, 0.0, 1.0);
       }
 
+      // Perceptual HDR-safe luma in [0, 1): monotonic Reinhard compression + sqrt gamma
+      // prevents HDR sun/lasers (> 1.0) from blowing up rangeMax * edgeThreshold while keeping dark edges crisp.
+      float fxaaPerceptualLuma(vec3 rgb) {
+        float linLum = dot(max(rgb, vec3(0.0)), vec3(0.299, 0.587, 0.114));
+        return sqrt(linLum / (1.0 + linLum));
+      }
+
+      // Fused FXAA 3.11 Quality (PS=5: 1.0, 1.5, 2.0, 4.0, 8.0) returning sub-pixel UV offset
+      // so Chromatic Aberration & Roll/RCS warp compose cleanly without overwriting AA or adding an FBO.
+      vec2 evalFxaaOffset(vec2 uv, vec2 px, out vec3 rgbCenter, out float edgeWeight) {
+        rgbCenter = texture2D(tDiffuse, uv).rgb;
+        edgeWeight = 0.0;
+        bool splitRightBypass = (uFxaaMode > 2.5) && (vUv.x >= 0.5);
+        if (uFxaaMode < 0.5 || splitRightBypass) return vec2(0.0);
+
+        float lumaM = fxaaPerceptualLuma(rgbCenter);
+        float lumaN = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2(0.0, -px.y)).rgb);
+        float lumaS = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2(0.0,  px.y)).rgb);
+        float lumaW = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2(-px.x, 0.0)).rgb);
+        float lumaE = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2( px.x, 0.0)).rgb);
+
+        float rangeMin = min(lumaM, min(min(lumaN, lumaS), min(lumaW, lumaE)));
+        float rangeMax = max(lumaM, max(max(lumaN, lumaS), max(lumaW, lumaE)));
+        float range = rangeMax - rangeMin;
+        if (range < max(0.0312, rangeMax * 0.125)) return vec2(0.0);
+
+        float lumaNW = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2(-px.x, -px.y)).rgb);
+        float lumaNE = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2( px.x, -px.y)).rgb);
+        float lumaSW = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2(-px.x,  px.y)).rgb);
+        float lumaSE = fxaaPerceptualLuma(texture2D(tDiffuse, uv + vec2( px.x,  px.y)).rgb);
+
+        float lumaNS = lumaN + lumaS;
+        float lumaWE = lumaW + lumaE;
+        float lumaL = (lumaNS + lumaWE) * 0.25;
+
+        float edgeHorz = abs(-2.0 * lumaW + lumaNW + lumaSW)
+                       + abs(-2.0 * lumaM + lumaN  + lumaS ) * 2.0
+                       + abs(-2.0 * lumaE + lumaNE + lumaSE);
+        float edgeVert = abs(-2.0 * lumaN + lumaNW + lumaNE)
+                       + abs(-2.0 * lumaM + lumaW  + lumaE ) * 2.0
+                       + abs(-2.0 * lumaS + lumaSW + lumaSE);
+        bool isHorz = edgeHorz >= edgeVert;
+
+        float subpix1 = clamp(abs(lumaL - lumaM) / range, 0.0, 1.0);
+        float subpix2 = (-2.0 * subpix1 + 3.0) * subpix1 * subpix1;
+        float subpixFinal = subpix2 * subpix2 * 0.65;
+
+        float luma1 = isHorz ? lumaN : lumaW;
+        float luma2 = isHorz ? lumaS : lumaE;
+        float grad1 = luma1 - lumaM;
+        float grad2 = luma2 - lumaM;
+        bool is1Steep = abs(grad1) >= abs(grad2);
+        float gradScaled = 0.25 * max(abs(grad1), abs(grad2));
+
+        float stepLen = isHorz ? px.y : px.x;
+        float lumaLocalAvg = 0.5 * ((is1Steep ? luma1 : luma2) + lumaM);
+        if (is1Steep) stepLen = -stepLen;
+
+        vec2 curUv = uv + (isHorz ? vec2(0.0, stepLen * 0.5) : vec2(stepLen * 0.5, 0.0));
+        vec2 edgeStep = isHorz ? vec2(px.x, 0.0) : vec2(0.0, px.y);
+
+        vec2 uv1 = curUv - edgeStep;
+        vec2 uv2 = curUv + edgeStep;
+        float lumaEnd1 = fxaaPerceptualLuma(texture2D(tDiffuse, uv1).rgb) - lumaLocalAvg;
+        float lumaEnd2 = fxaaPerceptualLuma(texture2D(tDiffuse, uv2).rgb) - lumaLocalAvg;
+        bool reached1 = abs(lumaEnd1) >= gradScaled;
+        bool reached2 = abs(lumaEnd2) >= gradScaled;
+        if (!reached1) uv1 -= edgeStep * 1.5;
+        if (!reached2) uv2 += edgeStep * 1.5;
+
+        if (!(reached1 && reached2)) {
+          for (int i = 0; i < 3; i++) {
+            float stepMul = (i == 0) ? 2.0 : ((i == 1) ? 4.0 : 8.0);
+            if (!reached1) lumaEnd1 = fxaaPerceptualLuma(texture2D(tDiffuse, uv1).rgb) - lumaLocalAvg;
+            if (!reached2) lumaEnd2 = fxaaPerceptualLuma(texture2D(tDiffuse, uv2).rgb) - lumaLocalAvg;
+            reached1 = abs(lumaEnd1) >= gradScaled;
+            reached2 = abs(lumaEnd2) >= gradScaled;
+            if (reached1 && reached2) break;
+            if (!reached1) uv1 -= edgeStep * stepMul;
+            if (!reached2) uv2 += edgeStep * stepMul;
+          }
+        }
+
+        float dist1 = isHorz ? (uv.x - uv1.x) : (uv.y - uv1.y);
+        float dist2 = isHorz ? (uv2.x - uv.x) : (uv2.y - uv.y);
+        bool isDir1 = dist1 < dist2;
+        float distFinal = min(dist1, dist2);
+        float span = max(dist1 + dist2, 1e-6);
+        float pixelOff = -distFinal / span + 0.5;
+
+        bool isCenterSmall = lumaM < lumaLocalAvg;
+        bool goodSpan = ((isDir1 ? lumaEnd1 : lumaEnd2) < 0.0) != isCenterSmall;
+        float finalOff = max(goodSpan ? pixelOff : 0.0, subpixFinal);
+        edgeWeight = finalOff;
+        return isHorz ? vec2(0.0, finalOff * stepLen) : vec2(finalOff * stepLen, 0.0);
+      }
+
       void main() {
         vec2 center = vUv - 0.5;
         vec2 sampleUv = vUv;
@@ -428,14 +527,27 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
           caOff = dir * (r2 * uChromaticAberration);
         }
         vec2 totalSplit = caOff + prismOff;
+        vec3 rgbCenter;
+        float fxaaEdgeWeight;
+        vec2 fxaaOff = evalFxaaOffset(sampleUv, uTexelSize, rgbCenter, fxaaEdgeWeight);
+        if (uFxaaMode > 1.5 && uFxaaMode < 2.5) {
+          float baseLum = fxaaPerceptualLuma(rgbCenter) * 0.42;
+          vec3 dbg = fxaaEdgeWeight > 0.001
+            ? mix(vec3(0.05, 0.88, 0.96), vec3(1.0, 0.24, 0.16), clamp(fxaaEdgeWeight * 1.4, 0.0, 1.0))
+            : vec3(baseLum);
+          gl_FragColor = vec4(dbg, 1.0);
+          return;
+        }
+        vec2 aaUv = clamp(sampleUv + fxaaOff, 0.0, 1.0);
+        bool didAaShift = dot(fxaaOff, fxaaOff) > 1e-12;
         vec3 col;
         if (dot(totalSplit, totalSplit) > 1e-10) {
-          float cr = texture2D(tDiffuse, clamp(sampleUv + totalSplit, 0.0, 1.0)).r;
-          float cg = texture2D(tDiffuse, sampleUv).g;
-          float cb = texture2D(tDiffuse, clamp(sampleUv - totalSplit, 0.0, 1.0)).b;
+          float cr = texture2D(tDiffuse, clamp(aaUv + totalSplit, 0.0, 1.0)).r;
+          float cg = didAaShift ? texture2D(tDiffuse, aaUv).g : rgbCenter.g;
+          float cb = texture2D(tDiffuse, clamp(aaUv - totalSplit, 0.0, 1.0)).b;
           col = vec3(cr, cg, cb);
         } else {
-          col = texture2D(tDiffuse, sampleUv).rgb;
+          col = didAaShift ? texture2D(tDiffuse, aaUv).rgb : rgbCenter;
         }
         if (warpEdgeGlow > 0.001) {
           col += vec3(0.04, 0.11, 0.16) * warpEdgeGlow;
@@ -482,6 +594,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
           col += grain * uGrainIntensity * midShadowWeight;
         }
 
+        if (uFxaaMode > 2.5 && abs(vUv.x - 0.5) < uTexelSize.x * 1.25) {
+          col = vec3(0.12, 0.92, 1.0);
+        }
+
         gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
     `,
@@ -496,6 +612,14 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   let cinematicPass = null;
   let activeInternalW = window.innerWidth;
   let activeInternalH = window.innerHeight;
+  let aaDebugMode = 0;
+
+  function resolveFxaaModeValue() {
+    if (aaDebugMode === 1) return 2.0; // FXAA edges overlay
+    if (aaDebugMode === 2) return 3.0; // Split A/B (left ON | right OFF)
+    if (aaDebugMode === 3) return 0.0; // Raw Specular AA variance heatmap (unblurred)
+    return settings.fxaa ? 1.0 : 0.0;
+  }
 
   function getEffectiveDpr() {
     const nativeDpr = window.devicePixelRatio || 1;
@@ -529,6 +653,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     }
     if (cinematicPass) {
       cinematicPass.uniforms.uExposure.value = settings.exposure;
+      cinematicPass.uniforms.uFxaaMode.value = resolveFxaaModeValue();
       cinematicPass.uniforms.uTexelSize.value.set(1 / activeInternalW, 1 / activeInternalH);
     }
   }
@@ -634,6 +759,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     cinematicPass.uniforms.uGrainIntensity.value = settings.grain;
     cinematicPass.uniforms.uChromaticAberration.value = settings.ca;
     cinematicPass.uniforms.uFastBloom.value = useFastBloom ? settings.bloomStr * 1.8 : 0;
+    cinematicPass.uniforms.uFxaaMode.value = resolveFxaaModeValue();
     composer.addPass(cinematicPass);
 
     resizeRenderer();
@@ -660,6 +786,13 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     gpuTimesMs,
     getBloomPass: () => bloomPass,
     getCinematicPass: () => cinematicPass,
+    setAaDebugMode: (mode) => {
+      aaDebugMode = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
+      if (cinematicPass?.uniforms?.uFxaaMode) {
+        cinematicPass.uniforms.uFxaaMode.value = resolveFxaaModeValue();
+      }
+    },
+    getAaDebugMode: () => aaDebugMode,
     getHdrRenderTarget: () => hdrRenderTarget,
     getInternalSize: () => ({ width: activeInternalW, height: activeInternalH }),
     getRenderTargets: () => {

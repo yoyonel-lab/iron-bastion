@@ -194,12 +194,15 @@ function syncToggleSwitches(settings) {
   }
 }
 
-function syncDebugSelects(getAoDebug, getWaterDebug) {
+function syncDebugSelects(getAoDebug, getWaterDebug, getAaDebug) {
   const aoDebugOn = Boolean(getAoDebug());
   setControlPair('set-ao-debug', 'val-ao-debug', aoDebugOn ? '1' : '0', aoDebugOn ? 'Debug' : 'Off');
   const wdLabels = ['Off', 'Planar', 'Penetration'];
   const wdVal = Number(getWaterDebug()) || 0;
   setControlPair('set-water-debug', 'val-water-debug', String(wdVal), wdLabels[wdVal] || 'Off');
+  const aaLabels = ['Off', 'Edges', 'Split A/B', 'Spec Var'];
+  const aaVal = Number(getAaDebug()) || 0;
+  setControlPair('set-aa-debug', 'val-aa-debug', String(aaVal), aaLabels[aaVal] || 'Off');
 }
 
 function bindDeclarativeControls(settingsStore) {
@@ -234,10 +237,11 @@ function bindDeclarativeControls(settingsStore) {
   }
   for (const btn of document.querySelectorAll('[data-setting-bool]')) {
     const key = btn.dataset.settingBool;
+    const markCustom = btn.dataset.custom === '1';
     const markThemeCustom = btn.dataset.themeCustom === '1';
     btn.addEventListener('click', () => {
       const cur = settingsStore.get()[key] !== false;
-      settingsStore.patch({ [key]: !cur }, { markThemeCustom });
+      settingsStore.patch({ [key]: !cur }, { markCustom, markThemeCustom });
       blurActiveControl();
     });
   }
@@ -259,6 +263,8 @@ export function initSettingsAndProfiler({
   getAoDebug = () => false,
   setWaterDebug = null,
   getWaterDebug = () => 0,
+  setAaDebug = null,
+  getAaDebug = () => 0,
   onSettingsOpen = null,
 }) {
   let profilerOpen = false;
@@ -299,7 +305,7 @@ export function initSettingsAndProfiler({
       const raw = spec.read ? spec.read(settings) : (settings[spec.key] ?? spec.def ?? 0);
       setControlPair(spec.id, spec.valId, String(raw), spec.fmt(raw));
     }
-    syncDebugSelects(getAoDebug, getWaterDebug);
+    syncDebugSelects(getAoDebug, getWaterDebug, getAaDebug);
     syncUiThemeVars(settings);
     for (const b of document.querySelectorAll('.preset-btn')) {
       const on = b.dataset.preset === settings.preset;
@@ -347,6 +353,11 @@ export function initSettingsAndProfiler({
   });
   document.getElementById('set-water-debug')?.addEventListener('change', (e) => {
     setWaterDebug?.(Number.parseInt(e.target.value, 10) || 0);
+    syncSettingsUI();
+    blurActiveControl();
+  });
+  document.getElementById('set-aa-debug')?.addEventListener('change', (e) => {
+    setAaDebug?.(Number.parseInt(e.target.value, 10) || 0);
     syncSettingsUI();
     blurActiveControl();
   });

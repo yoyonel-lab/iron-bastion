@@ -540,6 +540,11 @@ async function boot() {
   if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
   if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+  const aaDebugRaw = (urlParams.get('aaDebug') || '').toLowerCase();
+  const aaDebugMap = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
+  if (aaDebugMap[aaDebugRaw]) gfx.setAaDebugMode(aaDebugMap[aaDebugRaw]);
+  else if (urlParams.get('fxaaDebug') === '1') gfx.setAaDebugMode(1);
+  else if (urlParams.get('specAaDebug') === '1') gfx.setAaDebugMode(3);
 
   settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
   settingsStore.subscribe('audio', () => audio.applySettings());
@@ -552,9 +557,16 @@ async function boot() {
     getAoDebug: gfx.getAoDebug,
     setWaterDebug: gfx.setWaterDebugMode,
     getWaterDebug: gfx.getWaterDebugMode,
+    setAaDebug: gfx.setAaDebugMode,
+    getAaDebug: gfx.getAaDebugMode,
     onSettingsOpen: () => telemetryRef?.noteUiOpen?.('settings'),
   });
-  bindViewportEvents({ onResize: postfx.resizeRenderer });
+  bindViewportEvents({
+    onResize: () => {
+      postfx.resizeRenderer();
+      gfx.setAaDebugMode(gfx.getAaDebugMode());
+    },
+  });
 
   if (!instantMode) {
     splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
@@ -930,6 +942,8 @@ async function boot() {
       staticShadows,
       precomputedGi,
       setAoDebug: gfx.setAoDebug,
+      setAaDebug: gfx.setAaDebugMode,
+      getAaDebug: gfx.getAaDebugMode,
       getAoStats: gfx.getAoStats,
       setGiDebug: gfx.setGiDebug,
       getGiStats: gfx.getGiStats,

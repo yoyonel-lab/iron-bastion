@@ -68,6 +68,29 @@ export const SHARED_AO_UNIFORMS = {
   uAoDebug: { value: 0.0 },
 };
 
+/**
+ * Shared runtime uniforms for screen-space perturbed-normal Specular AA (Kaplanyan/Toksvig variance)
+ * complementing Three.js r170's vertex-only `geometryRoughness` across normal-mapped & ocean materials.
+ * - `uSpecularAA`: 0=off, 1=on
+ * - `uSpecularAaDebug`: 0=normal, 1=variance heatmap, 2=split A/B (left ON, right OFF at `uSpecularAaSplitPx`)
+ */
+export const SHARED_SPECULAR_AA_UNIFORMS = {
+  uSpecularAA: { value: 1.0 },
+  uSpecularAaDebug: { value: 0.0 },
+  uSpecularAaSplitPx: { value: 640.0 },
+};
+
+/** Synchronizes global screen-space Specular AA uniforms with zero shader recompile. */
+export function syncSpecularAaUniforms(settings, aaDebugMode = null, splitPx = null) {
+  SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA.value = settings?.specularAA !== false ? 1.0 : 0.0;
+  if (aaDebugMode !== null) {
+    SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaDebug.value = aaDebugMode === 3 ? 1.0 : aaDebugMode === 2 ? 2.0 : 0.0;
+  }
+  if (Number.isFinite(splitPx) && splitPx > 0) {
+    SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaSplitPx.value = splitPx;
+  }
+}
+
 /** Shared uniform disabling camera-relative horizon dissolve when observing from 3rd debug camera. */
 export const SHARED_HORIZON_UNIFORMS = {
   uHorizonDissolveDisable: { value: 0.0 },
@@ -270,6 +293,9 @@ export function applyAmbientOcclusion(
     shader.uniforms.uVertAoIntensity = SHARED_AO_UNIFORMS.uVertAoIntensity;
     shader.uniforms.uAoMapStrength = SHARED_AO_UNIFORMS.uAoMapStrength;
     shader.uniforms.uAoDebug = SHARED_AO_UNIFORMS.uAoDebug;
+    shader.uniforms.uSpecularAA = SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA;
+    shader.uniforms.uSpecularAaDebug = SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaDebug;
+    shader.uniforms.uSpecularAaSplitPx = SHARED_SPECULAR_AA_UNIFORMS.uSpecularAaSplitPx;
     shader.uniforms.uWaterlineParams = SHARED_WATERLINE_UNIFORMS.uWaterlineParams;
     shader.uniforms.uWaterScrollZ = SHARED_WATER_UNIFORMS.uScrollZ;
     shader.uniforms.uWetnessWeight = wetWeightUniform;
@@ -316,6 +342,9 @@ export function applyAmbientOcclusion(
         uniform float uVertAoIntensity;
         uniform float uAoMapStrength;
         uniform float uAoDebug;
+        uniform float uSpecularAA;
+        uniform float uSpecularAaDebug;
+        uniform float uSpecularAaSplitPx;
         uniform vec4 uWaterlineParams;
         uniform float uWaterScrollZ;
         uniform float uWetnessWeight;
@@ -345,6 +374,20 @@ export function applyAmbientOcclusion(
           float _wetMask = ( 1.0 - smoothstep( -0.10, uWaterlineParams.y, _wH ) ) * smoothstep( -1.8, -0.3, _wH ) * uWetnessWeight;
           diffuseColor.rgb *= mix( 1.0, uWaterlineParams.z, _wetMask );
           roughnessFactor = mix( roughnessFactor, min( roughnessFactor, uWaterlineParams.w ), _wetMask * 0.85 );
+        }`
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+        float _saaVarDbg = 0.0;
+        bool _saaAllowed = ( uSpecularAaDebug > 1.5 )
+          ? ( gl_FragCoord.x < uSpecularAaSplitPx )
+          : ( uSpecularAA > 0.5 || uSpecularAaDebug > 0.5 );
+        if ( _saaAllowed ) {
+          vec3 _saaDx = dFdx( normal );
+          vec3 _saaDy = dFdy( normal );
+          _saaVarDbg = min( max( dot( _saaDx, _saaDx ), dot( _saaDy, _saaDy ) ) * 0.35, 0.18 );
+          material.roughness = clamp( sqrt( material.roughness * material.roughness + _saaVarDbg ), 0.0525, 1.0 );
         }`
       )
       .replace(
@@ -400,7 +443,12 @@ export function applyAmbientOcclusion(
       )
       .replace(
         '#include <opaque_fragment>',
-        `if ( uAoDebug > 0.5 ) {
+        `if ( uSpecularAaDebug > 0.5 && uSpecularAaDebug < 1.5 ) {
+          float _sv = clamp( _saaVarDbg / 0.18, 0.0, 1.0 );
+          vec3 _svLo = mix( vec3( 0.04, 0.07, 0.14 ), vec3( 0.06, 0.78, 0.94 ), clamp( _sv * 2.0, 0.0, 1.0 ) );
+          vec3 _svHi = mix( vec3( 0.98, 0.84, 0.12 ), vec3( 1.0, 0.18, 0.12 ), clamp( ( _sv - 0.5 ) * 2.0, 0.0, 1.0 ) );
+          outgoingLight = mix( _svLo, _svHi, step( 0.5, _sv ) );
+        } else if ( uAoDebug > 0.5 ) {
           outgoingLight = vec3( ambientOcclusion );
         } else if ( uStaticShadowParams.w > 0.5 || uStaticShadowDebugOpt.x > 0.5 ) {
           outgoingLight = evalStaticShadowDebugColor( vStaticShadowPos, _staticShadow );

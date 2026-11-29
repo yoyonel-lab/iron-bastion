@@ -9,6 +9,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task` | Lister toutes les tâches disponibles (`task --list`) |
 | `task play` | Démarrer le serveur HTTP local et ouvrir le jeu |
 | `task play:ao` | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs) |
+| `task play:aa` | Lancer le jeu en vue Debug Anti-Aliasing (`MODE=split\|edges\|spec`, défaut `split`, `?aaDebug=...`) |
 | `task play:shadows` | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur) |
 | `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`) |
 | `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`) |
@@ -79,6 +80,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task perf:gi:adb` | Benchmark Android ADB (Redmi Mali-G610 TBDR) A/B de la GI curviligne `uGiSliceLut` (`GI Off` vs `1-Bounce` vs `2-Bounce`, FPS, VSync-free `gl.finish()`, bake ARM & thermique) |
 | `task perf:sun` | Benchmark Vulkan Desktop A/B de l'optique solaire HDR (`SUN_OFF` vs `SUN_DISC` vs `SUN_FLARE` sur vue soleil direct & coupes replay S1/S3, GPU timer + `gl.finish()`) |
 | `task perf:sun:adb` | Benchmark Android ADB (Redmi Mali-G610 TBDR) A/B de l'optique solaire HDR (`SUN_OFF` vs `SUN_DISC` vs `SUN_FLARE`, FPS, VSync-free `gl.finish()` & thermique) |
+| `task perf:aa` | Benchmark Vulkan Desktop A/B de Fused FXAA 3.11 + Specular AA (`OFF` vs `SPEC_AA` vs `FXAA` vs `FXAA_SPEC` vs `MSAA4`, GPU timer + `gl.finish()`) |
+| `task perf:aa:adb` | Benchmark Android ADB (Redmi Mali-G610 TBDR) A/B de Fused FXAA 3.11 + Specular AA (FPS, VSync-free `gl.finish()` & thermique) |
 | `task perf:mobile` | Simuler Redmi Note 13 Pro+ 5G sur workstation (CPU `4×`, DPR `3`, Vulkan + trace) |
 | `task perf:boot` | Profiler le démarrage complet, les ~75 premières frames (Wave 2), le clic `#btn-play`, CPU V8, IO & VRAM (`--warm`, `--adb`, `--browser`) |
 | `task perf:boot:adb` | Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB |

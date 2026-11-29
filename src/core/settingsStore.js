@@ -8,6 +8,8 @@ export const SETTING_DOMAINS = Object.freeze({
       'resCeiling',
       'dprCap',
       'msaa',
+      'fxaa',
+      'specularAA',
       'pomMode',
       'aoMode',
       'aoIntensity',

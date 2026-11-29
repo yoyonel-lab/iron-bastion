@@ -7,6 +7,8 @@ export const PRESETS = {
     resScale: 125,
     dprCap: '1.75',
     msaa: 4,
+    fxaa: false,
+    specularAA: true,
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
@@ -31,6 +33,8 @@ export const PRESETS = {
     resScale: 100,
     dprCap: '1.35',
     msaa: 0,
+    fxaa: true,
+    specularAA: true,
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
@@ -55,6 +59,8 @@ export const PRESETS = {
     resScale: 90,
     dprCap: '1.25',
     msaa: 0,
+    fxaa: true,
+    specularAA: true,
     pomMode: 1,
     aoMode: 2,
     aoIntensity: 1.0,
@@ -79,6 +85,8 @@ export const PRESETS = {
     resScale: 75,
     dprCap: '1.0',
     msaa: 0,
+    fxaa: true,
+    specularAA: true,
     pomMode: 0,
     aoMode: 2,
     aoIntensity: 1.0,
@@ -103,6 +111,8 @@ export const PRESETS = {
     resScale: 65,
     dprCap: '1.0',
     msaa: 0,
+    fxaa: false,
+    specularAA: true,
     pomMode: 0,
     aoMode: 2,
     aoIntensity: 1.0,
@@ -180,6 +190,10 @@ function sanitizeGiSettings(settings) {
     ? Math.max(0, Math.min(2.0, rawInt))
     : defaultSettings.giIntensity;
   settings.sunMode = resolveSunMode(settings);
+  const presetAa = PRESETS[settings.preset] || defaultSettings;
+  settings.fxaa = typeof settings.fxaa === 'boolean' ? settings.fxaa : Boolean(presetAa.fxaa);
+  settings.specularAA =
+    typeof settings.specularAA === 'boolean' ? settings.specularAA : presetAa.specularAA !== false;
   return settings;
 }
 

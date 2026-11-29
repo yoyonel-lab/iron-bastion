@@ -321,12 +321,17 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   settingsStore.subscribe('all', () => {
     applied++;
   });
+  let aaDebugMode = 0;
   const panel = initSettingsAndProfiler({
     settingsStore,
     setAoDebug: (v) => {
       aoDebugFlag = Boolean(v);
     },
     getAoDebug: () => aoDebugFlag,
+    setAaDebug: (m) => {
+      aaDebugMode = m;
+    },
+    getAaDebug: () => aaDebugMode,
   });
   panel.toggleProfiler(true);
   panel.toggleSettings(true);
@@ -351,6 +356,12 @@ test('createComms, createHudController, and initSettingsAndProfiler update DOM',
   document.getElementById('set-ao-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
   assert.equal(aoDebugFlag, false);
   assert.equal(document.getElementById('val-ao-debug').textContent, 'Off');
+  document.getElementById('set-aa-debug').dispatchEvent({ type: 'change', target: { value: '2' } });
+  assert.equal(aaDebugMode, 2);
+  assert.equal(document.getElementById('val-aa-debug').textContent, 'Split A/B');
+  document.getElementById('set-aa-debug').dispatchEvent({ type: 'change', target: { value: '0' } });
+  assert.equal(aaDebugMode, 0);
+  assert.equal(document.getElementById('val-aa-debug').textContent, 'Off');
   assert.equal(settings.resScale, 85);
   assert.equal(settings.msaa, 2);
   assert.equal(settings.aoMode, 1);

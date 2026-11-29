@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 865,
+        "line": 877,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 866,
+        "line": 878,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -3237,6 +3237,8 @@
       "resScale": 125,
       "dprCap": "1.75",
       "msaa": 4,
+      "fxaa": false,
+      "specularAA": true,
       "pomMode": 1,
       "aoMode": 2,
       "aoIntensity": 1,
@@ -3261,6 +3263,8 @@
       "resScale": 100,
       "dprCap": "1.35",
       "msaa": 0,
+      "fxaa": true,
+      "specularAA": true,
       "pomMode": 1,
       "aoMode": 2,
       "aoIntensity": 1,
@@ -3285,6 +3289,8 @@
       "resScale": 90,
       "dprCap": "1.25",
       "msaa": 0,
+      "fxaa": true,
+      "specularAA": true,
       "pomMode": 1,
       "aoMode": 2,
       "aoIntensity": 1,
@@ -3309,6 +3315,8 @@
       "resScale": 75,
       "dprCap": "1.0",
       "msaa": 0,
+      "fxaa": true,
+      "specularAA": true,
       "pomMode": 0,
       "aoMode": 2,
       "aoIntensity": 1,
@@ -3333,6 +3341,8 @@
       "resScale": 65,
       "dprCap": "1.0",
       "msaa": 0,
+      "fxaa": false,
+      "specularAA": true,
       "pomMode": 0,
       "aoMode": 2,
       "aoIntensity": 1,
