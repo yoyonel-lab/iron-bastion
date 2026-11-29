@@ -18,6 +18,7 @@ import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
 import { createArwingRig } from './entities/ArwingRig.js';
+import { computeArwingHitboxParts } from './entities/arwingHitboxes.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
 import { spawnCanyonScenery } from './entities/canyonScenery.js';
@@ -61,6 +62,7 @@ function buildWorldEntities(gfx) {
   const { scene, textures, materials, oceanMat, staticShadows, precomputedGi, waterReflections, gpuManager } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(0.68);
+  arwing.hitboxParts = computeArwingHitboxParts(arwing, 0.68);
   gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
   scene.add(arwing.shipRoot);
   arwing.shipRoot.position.set(0, 6.5, 0);

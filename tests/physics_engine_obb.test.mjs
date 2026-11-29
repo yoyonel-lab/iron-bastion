@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
+  SHIP_HITBOX_PARTS,
   createAABox,
   createOOBBox,
   createShipObb,
@@ -426,7 +427,8 @@ test('Lot 2: 8-OBB Arwing compound airframe eliminates front empty corners, repo
   kin.currAttitudeQuat.identity();
   kin.currRollQuat.identity();
 
-  assert.equal(phys.shipParts.length, 8);
+  assert.equal(phys.shipParts.length, SHIP_HITBOX_PARTS.length);
+  assert.ok(phys.shipParts.length >= 8);
   assert.ok(phys.shipParts.every((p) => p.active));
 
   // Bolt flying straight through empty air in front of right wing (x=+2.6, y=6.1, z=-2.6) MUST MISS

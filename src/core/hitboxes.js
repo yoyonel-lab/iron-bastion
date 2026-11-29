@@ -24,6 +24,7 @@ export {
   createShipObb,
   createShipCompoundObb,
   setShipCompoundPartActive,
+  setShipCompoundSpecs,
   resetShipCompoundParts,
   recomputeShipBroadBounds,
   createAABox,

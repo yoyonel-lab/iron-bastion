@@ -599,6 +599,11 @@ tasks:
     cmds:
       - node ./scripts/st4d/headless_replay.mjs
 
+  hitboxes:sync:
+    desc: Recalculer automatiquement les multi-OBB Arwing depuis la géométrie 3D réelle (Rotating Calipers + OBBTree)
+    cmds:
+      - node scripts/sync_hitboxes.mjs
+
   st4d:sync:
     desc: Régénérer manifeste et télémétrie ST4D (extract + replay) depuis src/
     cmds:

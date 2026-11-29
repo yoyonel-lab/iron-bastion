@@ -49,11 +49,11 @@ export {
  */
 export const SHIP_HITBOX = Object.freeze({
   cx: 0,
-  cy: 0.41,
-  cz: -0.96,
-  hx: 3.5,
-  hy: 0.8,
-  hz: 2.76,
+  cy: 0.37,
+  cz: -0.92,
+  hx: 3.64,
+  hy: 0.76,
+  hz: 2.92,
 });
 
 /** Canonical collision box parameters for static corridor scenery obstacles. */
@@ -233,25 +233,28 @@ export function recomputeShipBroadBounds(compound) {
   return compound;
 }
 
-/** Allocates a reusable 8-OBB compound Arwing airframe with dynamic broadphase envelope (0 runtime alloc). */
-export function createShipCompoundObb() {
-  const parts = SHIP_HITBOX_PARTS.map((spec) => {
-    _eulerPart.set(spec.rx, spec.ry, spec.rz, 'YXZ');
-    const localQuat = new THREE.Quaternion().setFromEuler(_eulerPart);
-    const localObb = createOOBBox(spec.hx, spec.hy, spec.hz);
-    updateOOBBoxFromQuat(localObb, new THREE.Vector3(spec.cx, spec.cy, spec.cz), localQuat);
-    return {
-      id: spec.id,
-      group: spec.group,
-      critical: spec.critical,
-      damageScale: spec.damageScale,
-      active: true,
-      spec,
-      localQuat,
-      localObb,
-      obb: createOOBBox(spec.hx, spec.hy, spec.hz),
-    };
-  });
+function compileShipPart(spec) {
+  _eulerPart.set(spec.rx, spec.ry, spec.rz, 'YXZ');
+  const localQuat = new THREE.Quaternion().setFromEuler(_eulerPart);
+  const localObb = createOOBBox(spec.hx, spec.hy, spec.hz);
+  updateOOBBoxFromQuat(localObb, new THREE.Vector3(spec.cx, spec.cy, spec.cz), localQuat);
+  return {
+    id: spec.id,
+    group: spec.group,
+    critical: spec.critical,
+    damageScale: spec.damageScale,
+    active: true,
+    spec,
+    localQuat,
+    localObb,
+    obb: createOOBBox(spec.hx, spec.hy, spec.hz),
+  };
+}
+
+/** Allocates a reusable multi-OBB compound Arwing airframe with dynamic broadphase envelope (0 runtime alloc). */
+export function createShipCompoundObb(specs = SHIP_HITBOX_PARTS) {
+  const src = Array.isArray(specs) && specs.length > 0 ? specs : SHIP_HITBOX_PARTS;
+  const parts = src.map(compileShipPart);
   const compound = {
     broad: createShipObb(),
     broadLocal: {
@@ -264,6 +267,14 @@ export function createShipCompoundObb() {
     },
     parts,
   };
+  return recomputeShipBroadBounds(compound);
+}
+
+/** Dynamically replaces a compound Arwing airframe's OBB parts (e.g. after geometry change) and updates broadphase. */
+export function setShipCompoundSpecs(compound, specs) {
+  if (!compound || !Array.isArray(specs) || specs.length === 0) return compound;
+  compound.parts.length = 0;
+  for (let i = 0; i < specs.length; i++) compound.parts.push(compileShipPart(specs[i]));
   return recomputeShipBroadBounds(compound);
 }
 

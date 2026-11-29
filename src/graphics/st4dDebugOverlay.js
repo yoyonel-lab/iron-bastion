@@ -523,17 +523,19 @@ export function createSt4dDebugOverlay({
     opacity: 0.22,
     depthWrite: false,
   });
+  const dynamicShipSpecs =
+    physicsEngine?.shipParts?.length > 0 ? physicsEngine.shipParts.map((p) => p.spec) : SHIP_HITBOX_PARTS;
+  const shipCompound = createShipCompoundObb(dynamicShipSpecs);
   const shipPartsInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
     shipPartsMat,
-    SHIP_HITBOX_PARTS.length
+    Math.max(24, shipCompound.parts.length)
   );
   shipPartsInst.count = 0;
   shipPartsInst.frustumCulled = false;
 
-  const shipCompound = createShipCompoundObb();
   const shipObb = shipCompound.broad;
-  const partOverlapFlags = new Uint8Array(SHIP_HITBOX_PARTS.length);
+  const partOverlapFlags = new Uint8Array(Math.max(24, shipCompound.parts.length));
 
   const obsInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),

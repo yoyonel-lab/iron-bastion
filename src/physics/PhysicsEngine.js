@@ -20,6 +20,7 @@ import {
   resetShipCompoundParts,
   segmentIntersectsSphere,
   setShipCompoundPartActive,
+  setShipCompoundSpecs,
   updateShipCompoundFromQuats,
 } from './geometry.js';
 
@@ -40,8 +41,8 @@ const BOSS_BOLT_ARMOR_PAD = 0.14;
  * - Executes swept sub-step & normalized 15-axis SAT MTV obstacle collision resolution
  * - Unifies combat, beam, ramming, and pickup intersection queries across the simulation
  */
-export function createPhysicsEngine({ state, kin }) {
-  const shipCompound = createShipCompoundObb();
+export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
+  const shipCompound = createShipCompoundObb(shipHitboxParts);
   const shipObb = shipCompound.broad;
   const _sweepShipPos = new THREE.Vector3();
   const _sweepObsPos = new THREE.Vector3();
@@ -522,12 +523,17 @@ export function createPhysicsEngine({ state, kin }) {
     return resetShipCompoundParts(shipCompound);
   }
 
+  function setShipHitboxParts(specs) {
+    return setShipCompoundSpecs(shipCompound, specs);
+  }
+
   return {
     shipObb,
     shipCompound,
     shipParts: shipCompound.parts,
     syncShipObb,
     setShipPartActive,
+    setShipHitboxParts,
     resetShipParts,
     getLastHitPart: () => lastHitPart,
     resolveObstacleCollision,
