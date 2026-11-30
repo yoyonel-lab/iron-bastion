@@ -69,7 +69,7 @@ const STRATEGY_GRID = [
         gridStepY: 1.8,
       },
       2: { kpX: 0.22, kpY: 0.25, aimComp: 0.42, leadMul: 1.08, fireCone: 12.5, obsPadX: 3.2 },
-      3: { obsPadX: 3.85, obsPadY: 2.2, boaGain: 0.8 },
+      3: { obsPadX: 3.85, obsPadY: 2.2, ringBypassZ: -36, boaGain: 0.82, boaGainY: 0.82, invertRoll: true },
     },
   },
   {
@@ -118,7 +118,7 @@ const STRATEGY_GRID = [
         gridStepY: 1.8,
       },
       2: { kpX: 0.22, kpY: 0.25, aimComp: 0.42, leadMul: 1.08, fireCone: 12.5, obsPadX: 3.2 },
-      3: { obsPadX: 3.85, obsPadY: 2.2, ringBypassZ: -36, boaGain: 0.9, boaGainY: 0.85 },
+      3: { obsPadX: 3.85, obsPadY: 2.2, ringBypassZ: -36, boaGain: 0.82, boaGainY: 0.82, invertRoll: true },
     },
   },
   {

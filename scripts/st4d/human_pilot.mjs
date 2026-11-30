@@ -302,7 +302,7 @@ function evalBoltThreat(p, sx, sy, vx, vy, tick, seenAt, reactTicks, minZ, maxTH
     inBoa || inCorridor
       ? Math.hypot(px - (sx + vx * Math.min(tHit, 0.3)), py - (sy + vy * Math.min(tHit, 0.3)))
       : dNow;
-  const rad = inCorridor ? 5.2 : inBoa ? 4.8 : 4.0;
+  const rad = inCorridor ? 5.2 : inBoa ? 5.6 : 4.0;
   if (Math.min(dNow, dPred) >= rad) return null;
   return { threat: true, rollDir: sx >= px ? -1 : 1, px, py };
 }
@@ -316,7 +316,7 @@ function detectIncomingBolt(g, tick, seenAt, reactTicks) {
   const inCorridor = g.state.phase === 1;
   const inBoa = g.state.phase === 2 && g.state.level === 3;
   const minZ = inBoa ? -68 : -42;
-  const maxTHit = inBoa ? 0.18 : 0.58;
+  const maxTHit = inBoa ? 0.24 : 0.58;
   for (let i = 0; i < pool.activeCount; i++) {
     const hit = evalBoltThreat(
       pool.slots[pool.activeIndices[i]],
@@ -406,7 +406,7 @@ function pickLowestHpBarbette(g, b, lvl) {
     bar.group.getWorldPosition(_vPos);
     const ty = _vPos.y + yOff;
     if (b.isSerpentine) {
-      const key = bar.hp * 100 + i;
+      const key = bar.hp * 100 + (b.barbettes.length - 1 - i);
       if (key < bestKey) {
         bestKey = key;
         bestBar = {
@@ -702,7 +702,7 @@ function computeBoaReticleStick(kin, tx, ty, tz, dodging, cfg) {
     };
   }
   const distZ = Math.max(18, Math.abs(tz || 55));
-  const gain = cfg?.boaGain ?? 0.9;
+  const gain = cfg?.boaGain ?? 0.82;
   const gainY = cfg?.boaGainY ?? gain;
   const rawSx = clamp((((tx - kin.shipPos.x) / distZ - kin.shipVel.x * 0.004) / 0.34) * gain, -1, 1);
   const rawSy = clamp((((ty - kin.shipPos.y) / distZ - kin.shipVel.y * 0.004) / 0.3) * gainY, -1, 1);
@@ -738,6 +738,25 @@ function buildBossDecision(b, tgt, safe, bolt, dodging, guardCore) {
   };
 }
 
+function isReticleNearBoaCore(g, b, radius = 5.5) {
+  if (!b.bridgeCoreGroup) return false;
+  b.bridgeCoreGroup.getWorldPosition(_vPos);
+  const dz = Math.max(8, g.kin.shipPos.z - _vPos.z);
+  _euler.set(g.kin.aimPitch, g.kin.aimYaw, 0, 'YXZ');
+  _vDir.copy(_negZ).applyEuler(_euler).normalize();
+  const tRay = dz / Math.max(0.25, -_vDir.z);
+  const rx = g.kin.shipPos.x + _vDir.x * tRay;
+  const ry = g.kin.shipPos.y + _vDir.y * tRay;
+  return Math.hypot(rx - _vPos.x, ry - _vPos.y) < radius;
+}
+
+function hasBossCoreRisk(g, b, volley, barbettesLeft) {
+  if (barbettesLeft <= 0 || b.subPhase !== 'B') return false;
+  if (volley.hitsCore) return true;
+  if (b.isSerpentine) return b.coreHp <= 64 && isReticleNearBoaCore(g, b, 6.0);
+  return b.coreHp < 180 && !volley.hitsBarbette;
+}
+
 function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
   const b = getActiveBoss(g);
   b.root.updateMatrixWorld(true);
@@ -755,8 +774,7 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
 
   const volley = probeBossVolley(g, b);
   const barbettesLeft = countAliveBarbettes(b);
-  const coreRisk =
-    barbettesLeft > 0 && b.subPhase === 'B' && (volley.hitsCore || (b.coreHp < 180 && !volley.hitsBarbette));
+  const coreRisk = hasBossCoreRisk(g, b, volley, barbettesLeft);
   const wantFire = b.isSerpentine
     ? Boolean(tgt && !coreRisk)
     : shouldFireBoss(b, tgt, g.kin.shipPos, volley, aimErr, barbettesLeft);
@@ -830,13 +848,14 @@ export function createHumanPilot(cfgOverride = {}, profile = DEFAULT_HUMAN_PROFI
     const { sx, sy } = motor.stepStick(act.rawSx, act.rawSy, tick);
     const lockHeld = motor.resolveLock(act.wantLock && caps.canLock && !g.state.lockedTarget, caps.canLock, tick);
     const rollDir = caps.canRoll ? motor.resolveRoll(act.rollDir, tick) : 0;
+    const effRollDir = activeCfg.invertRoll ? -rollDir : rollDir;
 
     let flags = 0;
     if (act.wantFire && caps.canFire) flags |= REPLAY_FLAG.FIRE;
     if (act.wantBrake && caps.phase === 1) flags |= REPLAY_FLAG.BRAKE;
     if (lockHeld) flags |= REPLAY_FLAG.LOCK;
-    if (rollDir > 0) flags |= REPLAY_FLAG.ROLL_L;
-    else if (rollDir < 0) flags |= REPLAY_FLAG.ROLL_R;
+    if (effRollDir > 0) flags |= REPLAY_FLAG.ROLL_L;
+    else if (effRollDir < 0) flags |= REPLAY_FLAG.ROLL_R;
     if (act.wantBomb && bombsRemaining > 0) {
       flags |= REPLAY_FLAG.BOMB;
       bombsRemaining--;
