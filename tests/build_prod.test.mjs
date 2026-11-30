@@ -154,11 +154,16 @@ describe('buildProd end-to-end', () => {
 
     for (const rel of [
       'api/dashboard.php',
+      'api/assets/dashboard.js',
       'vendor/webawesome/styles/webawesome.css',
-      'vendor/webawesome/components/card/card.js',
+      'vendor/webawesome/styles/webawesome.css.br',
     ]) {
       assert.ok(fs.existsSync(path.join(distDir, rel)), `Missing ${rel}`);
     }
+    const bundledDashJs = fs.readFileSync(path.join(distDir, 'api/assets/dashboard.js'), 'utf8');
+    assert.ok(!bundledDashJs.includes('../../vendor/webawesome'), 'dashboard.js must inline Web Awesome chunks');
+    const bundledWaCss = fs.readFileSync(path.join(distDir, 'vendor/webawesome/styles/webawesome.css'), 'utf8');
+    assert.ok(!bundledWaCss.includes('@import'), 'webawesome.css must inline @import stylesheets');
 
     const replayFiles = fs.readdirSync(path.join(distDir, 'replays'));
     assert.ok(replayFiles.some((f) => f.endsWith('.replay.json')));

@@ -133,6 +133,39 @@ function buildCssBundle() {
   return { cssFile: relPath, rawBytes: Buffer.byteLength(combined), minBytes: Buffer.byteLength(minified) };
 }
 
+function inlineCssImports(filePath, seen = new Set()) {
+  const abs = path.resolve(filePath);
+  if (seen.has(abs) || !fs.existsSync(abs)) return '';
+  seen.add(abs);
+  const dir = path.dirname(abs);
+  const raw = fs.readFileSync(abs, 'utf8');
+  return raw.replace(/@import\s+(?:url\(\s*)?['"]([^'"]+)['"]\s*\)?\s*;/g, (_m, rel) => {
+    if (/^(?:https?:)?\/\//.test(rel)) return _m;
+    return inlineCssImports(path.join(dir, rel), seen);
+  });
+}
+
+async function bundleDashboardAssets() {
+  const dashEntry = path.join(REPO_ROOT, 'api/assets/dashboard.js');
+  const waCssEntry = path.join(REPO_ROOT, 'vendor/webawesome/styles/webawesome.css');
+  if (fs.existsSync(dashEntry)) {
+    const bundle = await rolldown({ input: dashEntry });
+    await bundle.write({
+      dir: path.join(DIST_DIR, 'api/assets'),
+      format: 'esm',
+      minify: true,
+      entryFileNames: 'dashboard.js',
+      codeSplitting: false,
+    });
+  }
+  if (fs.existsSync(waCssEntry)) {
+    const inlined = inlineCssImports(waCssEntry);
+    const outCss = path.join(DIST_DIR, 'vendor/webawesome/styles/webawesome.css');
+    fs.mkdirSync(path.dirname(outCss), { recursive: true });
+    fs.writeFileSync(outCss, minifyCss(inlined), 'utf8');
+  }
+}
+
 function precompressDist(minBytes = 1024) {
   const files = walkFiles(DIST_DIR);
   let compressedCount = 0;
@@ -188,7 +221,7 @@ export async function buildProd({ silent = false } = {}) {
     name.endsWith('.replay.json')
   );
   copyDirRecursive(path.join(REPO_ROOT, 'api'), path.join(DIST_DIR, 'api'));
-  copyDirRecursive(path.join(REPO_ROOT, 'vendor', 'webawesome'), path.join(DIST_DIR, 'vendor', 'webawesome'));
+  await bundleDashboardAssets();
   fs.copyFileSync(path.join(REPO_ROOT, '.htaccess'), path.join(DIST_DIR, '.htaccess'));
 
   const precomp = precompressDist();
