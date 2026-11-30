@@ -76,9 +76,28 @@ $days = ib_clamp_int($_GET['days'] ?? 30, 0, 3650, 30);
 $deviceFilter = ib_clean_str($_GET['device'] ?? 'all', 16);
 $refFilter = ib_clean_str($_GET['ref'] ?? '', 24);
 $versionFilter = ib_clean_str($_GET['ver'] ?? '', 32);
+$commitFilter = ib_clean_str($_GET['commit'] ?? '', 16);
+$presetFilter = ib_clean_str($_GET['preset'] ?? '', 24);
+$outcomeFilter = ib_clean_str($_GET['outcome'] ?? '', 24);
+$errorsFilter = ib_clean_str($_GET['errors'] ?? '', 16);
+$searchQuery = ib_clean_str($_GET['q'] ?? '', 80);
+$sortKey = ib_clean_str($_GET['sort'] ?? 'newest', 24);
+$allowedPerPage = [10, 20, 50, 100];
+$perPageRaw = ib_clamp_int($_GET['per_page'] ?? 20, 10, 100, 20);
+$perPage = in_array($perPageRaw, $allowedPerPage, true) ? $perPageRaw : 20;
+$page = ib_clamp_int($_GET['page'] ?? 1, 1, 500, 1);
 $format = ib_clean_str($_GET['format'] ?? 'html', 10);
 
-$sessions = ib_query_sessions($pdo, $days, $deviceFilter, $refFilter, 500, $versionFilter);
+$extraFilters = [
+    'commit' => $commitFilter,
+    'preset' => $presetFilter,
+    'outcome' => $outcomeFilter,
+    'errors' => $errorsFilter,
+    'q' => $searchQuery,
+    'sort' => $sortKey,
+];
+
+$sessions = ib_query_sessions($pdo, $days, $deviceFilter, $refFilter, 1000, $versionFilter, $extraFilters);
 
 if ($format === 'json') {
     ib_export_sessions_json($sessions);
@@ -92,16 +111,43 @@ if ($format === 'csv') {
 
 $allRefs = ib_list_refs($pdo);
 $allVersions = ib_list_versions($pdo);
+$allCommits = ib_list_commits($pdo);
+$allPresets = ib_list_presets($pdo);
 $agg = ib_aggregate_dashboard($sessions);
 $kpis = $agg['kpis'];
 $hwGroups = $agg['hwGroups'];
 $versionGroups = $agg['versionGroups'];
-$qsBase = http_build_query([
-    'days' => $days,
+
+$totalSessions = count($sessions);
+$totalPages = max(1, (int) ceil($totalSessions / $perPage));
+$page = min($page, $totalPages);
+$offset = ($page - 1) * $perPage;
+$pagedSessions = array_slice($sessions, $offset, $perPage);
+
+$filterParams = array_filter([
+    'days' => (string) $days,
     'device' => $deviceFilter,
     'ref' => $refFilter,
     'ver' => $versionFilter,
-]);
+    'commit' => $commitFilter,
+    'preset' => $presetFilter,
+    'outcome' => $outcomeFilter,
+    'errors' => $errorsFilter,
+    'q' => $searchQuery,
+    'sort' => $sortKey !== 'newest' ? $sortKey : '',
+    'per_page' => $perPage !== 20 ? (string) $perPage : '',
+], static fn($v) => $v !== '');
+$qsBase = http_build_query($filterParams);
+$hasActiveFilters = $days !== 30
+    || $deviceFilter !== 'all'
+    || $refFilter !== ''
+    || $versionFilter !== ''
+    || $commitFilter !== ''
+    || $presetFilter !== ''
+    || $outcomeFilter !== ''
+    || $errorsFilter !== ''
+    || $searchQuery !== ''
+    || $sortKey !== 'newest';
 
 header('Content-Type: text/html; charset=utf-8');
 require __DIR__ . '/views/dashboard.php';

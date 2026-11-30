@@ -155,7 +155,8 @@ function ib_query_sessions(
     string $deviceFilter,
     string $refFilter,
     int $limit = 500,
-    string $versionFilter = ''
+    string $versionFilter = '',
+    array $extra = []
 ): array {
     $where = [];
     $params = [];
@@ -175,12 +176,64 @@ function ib_query_sessions(
         $where[] = 'app_version = ?';
         $params[] = $versionFilter;
     }
+    $commitFilter = (string) ($extra['commit'] ?? '');
+    if ($commitFilter !== '') {
+        $where[] = 'git_sha = ?';
+        $params[] = $commitFilter;
+    }
+    $presetFilter = (string) ($extra['preset'] ?? '');
+    if ($presetFilter !== '') {
+        $where[] = 'preset_current = ?';
+        $params[] = $presetFilter;
+    }
+    $outcomeFilter = (string) ($extra['outcome'] ?? '');
+    if ($outcomeFilter === 'played') {
+        $where[] = 'last_outcome != "ATTRACT_ONLY"';
+    } elseif (in_array($outcomeFilter, ['VICTORY', 'GAME_OVER', 'ATTRACT_ONLY'], true)) {
+        $where[] = 'last_outcome = ?';
+        $params[] = $outcomeFilter;
+    }
+    $errorsFilter = (string) ($extra['errors'] ?? '');
+    if ($errorsFilter === 'only') {
+        $where[] = '(js_errors > 0 OR webgl_context_lost > 0)';
+    } elseif ($errorsFilter === 'clean') {
+        $where[] = '(js_errors = 0 AND webgl_context_lost = 0)';
+    }
+    $search = trim((string) ($extra['q'] ?? ''));
+    if ($search !== '') {
+        $like = '%' . $search . '%';
+        $where[] = '(gpu_renderer LIKE ? OR device_model LIKE ? OR browser LIKE ? OR platform LIKE ? OR git_sha LIKE ? OR ref LIKE ? OR session_id LIKE ? OR last_error LIKE ?)';
+        for ($i = 0; $i < 8; $i++) {
+            $params[] = $like;
+        }
+    }
+
+    $sortMap = [
+        'newest' => 'last_seen_at DESC',
+        'fps_asc' => 'CASE WHEN fps_avg > 0 THEN 0 ELSE 1 END ASC, fps_avg ASC, last_seen_at DESC',
+        'fps_desc' => 'fps_avg DESC, last_seen_at DESC',
+        'spikes_desc' => 'spikes_50ms DESC, last_seen_at DESC',
+        'play_desc' => 'playing_sec DESC, last_seen_at DESC',
+        'errors_desc' => '(js_errors + webgl_context_lost) DESC, last_seen_at DESC',
+    ];
+    $sortKey = (string) ($extra['sort'] ?? 'newest');
+    $orderSql = $sortMap[$sortKey] ?? $sortMap['newest'];
 
     $whereSql = $where ? (' WHERE ' . implode(' AND ', $where)) : '';
     $safeLimit = max(1, min(2000, $limit));
-    $stmt = $pdo->prepare('SELECT * FROM sessions' . $whereSql . ' ORDER BY last_seen_at DESC LIMIT ' . $safeLimit);
+    $stmt = $pdo->prepare('SELECT * FROM sessions' . $whereSql . ' ORDER BY ' . $orderSql . ' LIMIT ' . $safeLimit);
     $stmt->execute($params);
     return $stmt->fetchAll();
+}
+
+function ib_list_commits(PDO $pdo): array {
+    $stmt = $pdo->query('SELECT git_sha FROM sessions WHERE git_sha != "" GROUP BY git_sha ORDER BY MAX(last_seen_at) DESC LIMIT 40');
+    return $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
+}
+
+function ib_list_presets(PDO $pdo): array {
+    $stmt = $pdo->query('SELECT DISTINCT preset_current FROM sessions WHERE preset_current != "" ORDER BY preset_current ASC');
+    return $stmt ? $stmt->fetchAll(PDO::FETCH_COLUMN) : [];
 }
 
 function ib_list_refs(PDO $pdo): array {

@@ -1,12 +1,14 @@
 import '../../vendor/webawesome/components/card/card.js';
-import '../../vendor/webawesome/components/badge/badge.js';
 import '../../vendor/webawesome/components/button/button.js';
 import '../../vendor/webawesome/components/select/select.js';
 import '../../vendor/webawesome/components/option/option.js';
 import '../../vendor/webawesome/components/input/input.js';
 import '../../vendor/webawesome/components/callout/callout.js';
 import '../../vendor/webawesome/components/copy-button/copy-button.js';
-import '../../vendor/webawesome/components/divider/divider.js';
+import '../../vendor/webawesome/components/details/details.js';
+import '../../vendor/webawesome/components/tab/tab.js';
+import '../../vendor/webawesome/components/tab-group/tab-group.js';
+import '../../vendor/webawesome/components/tab-panel/tab-panel.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const JSON_TOKEN_RE =
@@ -155,12 +157,41 @@ function highlightJsonPre(pre) {
   pre.dataset.jsonHighlighted = '1';
 }
 
+function submitFilterForm(el) {
+  const form = el.form || el.closest('form');
+  if (!form) return;
+  const pageInput = form.querySelector('#filter-page-input');
+  if (pageInput) pageInput.value = '1';
+  form.submit();
+}
+
 document.querySelectorAll('wa-select[data-auto-submit]').forEach((el) => {
-  el.addEventListener('change', () => {
-    const form = el.form || el.closest('form');
-    if (form) form.submit();
-  });
+  el.addEventListener('change', () => submitFilterForm(el));
 });
+
+document.querySelectorAll('wa-input[data-auto-clear-submit]').forEach((el) => {
+  el.addEventListener('wa-clear', () => submitFilterForm(el));
+});
+
+const tabGroup = document.getElementById('dash-tabs');
+if (tabGroup) {
+  const saved = window.location.hash.slice(1) || window.sessionStorage?.getItem('ib_dash_tab') || '';
+  if (saved && ['sessions', 'builds', 'hardware'].includes(saved)) {
+    customElements.whenDefined('wa-tab-group').then(() => {
+      tabGroup.active = saved;
+    });
+  }
+  tabGroup.addEventListener('wa-tab-show', (ev) => {
+    const name = ev.detail?.name;
+    if (!name) return;
+    try {
+      window.sessionStorage?.setItem('ib_dash_tab', name);
+    } catch {}
+    if (window.history?.replaceState) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${name}`);
+    }
+  });
+}
 
 document.querySelectorAll('button[data-toggle-hist]').forEach((btn) => {
   btn.addEventListener('click', () => {
