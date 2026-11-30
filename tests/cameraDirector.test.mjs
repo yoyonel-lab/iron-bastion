@@ -381,3 +381,33 @@ test('photoMode arbitrates exclusivity hooks (F6 3rd-cam suspend/resume) and tar
     globalThis.document = prevDoc;
   }
 });
+
+test('cameraRig cushions corridor bounds, buffers barrel rolls, and handles default boss getters', () => {
+  const { state, kin, keys } = createGameState();
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const rig = createCameraRig({
+    state,
+    kin,
+    keys,
+    arwing: { wingL: { rotation: { z: 0 } }, wingR: { rotation: { z: 0 } }, thrusterMeshes: [] },
+    arenas: {
+      projectilePool: { activeCount: 0, activeIndices: [], slots: [] },
+      enemyPoolList: [],
+      ringPoolList: [],
+    },
+    outbox: { emit() {} },
+    getActiveScenery: () => [],
+  });
+  rig.savePrevState();
+  kin.shipPos.set(24.5, 20.5, 0);
+  state.padX = 1;
+  state.padY = 1;
+  rig.stepShipRig(FIXED_DT);
+  kin.shipPos.set(-24.5, 1.5, 0);
+  state.padX = -1;
+  state.padY = -1;
+  rig.stepShipRig(FIXED_DT);
+  assert.equal(rig.triggerBarrelRoll(1), true);
+  assert.equal(rig.triggerBarrelRoll(-1), false);
+  assert.equal(state.rollBufferDir, -1);
+});

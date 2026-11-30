@@ -9,7 +9,7 @@ import {
   resolveArwingLivery,
 } from '../src/core/arwingLiveries.js';
 import { createSettingsStore } from '../src/core/settingsStore.js';
-import { defaultSettings } from '../src/core/settings.js';
+import { defaultSettings, loadSettings, STORAGE_KEY } from '../src/core/settings.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 
 test('normalizeHexColor validates 6-digit hex strings and falls back safely', () => {
@@ -73,4 +73,48 @@ test('settingsStore ship domain and rig.applyLivery mutate materials live with 0
   const applied = rig.applyLivery(store.get());
   assert.equal(applied.primary, '#ff00aa');
   assert.equal(applied.finishKey, 'METALLIC');
+});
+
+test('loadSettings sanitizes persisted ship livery presets, custom hexes, and invalid keys', () => {
+  const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const mem = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+    },
+  });
+  try {
+    mem.set(STORAGE_KEY, JSON.stringify({ shipLivery: 'STAR_WOLF', shipFinish: 'MATTE' }));
+    const s1 = loadSettings({});
+    assert.equal(s1.shipLivery, 'STAR_WOLF');
+    assert.equal(s1.shipFinish, 'MATTE');
+
+    mem.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        shipLivery: 'CUSTOM',
+        shipPrimary: '#123456',
+        shipSecondary: 'invalid',
+        shipAccent: '#abcdef',
+        shipTrim: '#654321',
+        shipCanopy: '#00ff88',
+        shipFinish: 'METALLIC',
+      })
+    );
+    const s2 = loadSettings({});
+    assert.equal(s2.shipLivery, 'CUSTOM');
+    assert.equal(s2.shipPrimary, '#123456');
+    assert.equal(s2.shipSecondary, ARWING_LIVERIES.CORNERIA.shipSecondary);
+    assert.equal(s2.shipFinish, 'METALLIC');
+
+    mem.set(STORAGE_KEY, JSON.stringify({ shipLivery: 'BOGUS', shipFinish: 'BOGUS' }));
+    const s3 = loadSettings({});
+    assert.equal(s3.shipLivery, 'CORNERIA');
+    assert.equal(s3.shipFinish, 'SATIN');
+  } finally {
+    if (prevDesc) Object.defineProperty(globalThis, 'localStorage', prevDesc);
+  }
 });

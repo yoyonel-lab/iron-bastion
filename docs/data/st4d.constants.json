@@ -1601,7 +1601,7 @@
     },
     "homing": {
       "speedInitial": 135,
-      "speedSteerMax": 114.4541,
+      "speedSteerMax": 109.6452,
       "damage": 48,
       "life": 1.7833
     },
@@ -2954,7 +2954,7 @@
       }
     },
     "oilrigHitbox": {
-      "boxCount": 5,
+      "boxCount": 9,
       "deck": {
         "cx": 0,
         "cy": 13.9,
@@ -2965,7 +2965,7 @@
         "dmg": 16,
         "obsClass": "heavy_structure"
       },
-      "supports": 4,
+      "supports": 8,
       "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
@@ -2992,7 +2992,7 @@
       }
     },
     "junglearchHitbox": {
-      "boxCount": 6,
+      "boxCount": 8,
       "deck": {
         "cx": 0,
         "cy": 15.99,
@@ -3003,7 +3003,7 @@
         "dmg": 16,
         "obsClass": "rock_terrain"
       },
-      "supports": 5,
+      "supports": 7,
       "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
