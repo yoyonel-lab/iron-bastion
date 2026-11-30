@@ -48,6 +48,7 @@ export const SIM_EVENT = Object.freeze({
   VFX_WATER_SPLASH: 46,
   AUDIO_WATER_SPLASH: 47,
   SCORE_POP: 48,
+  VFX_RING_COLLECT: 49,
 });
 
 /**

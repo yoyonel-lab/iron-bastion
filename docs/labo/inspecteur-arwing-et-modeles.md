@@ -4,7 +4,9 @@ Laboratoire WebGL2 interactif exécutant directement les constructeurs géométr
 
 > Pour les tableaux complets de draw calls et triangles, consultez [Référence : Presets & Spécifications](../reference/presets-et-telemetrie.md), [Collisions, Physique SAT/MTV & Debug ST4D](../explanation/collisions-et-debug-st4d.md) et [Ambient Occlusion Hybride PBR (3 Couches)](../explanation/ambient-occlusion-pbr.md).
 >
-> Chaque banc ci-dessous inclut un **sélecteur Ambient Occlusion live (`Full (PBR) / Off / Carte AO (Debug)`)**, un slider `Intensité` (`0..1.5`) et la télémétrie en temps réel de l'attribut baké `aAoOcc` (`min / moy / max`, sommets, Ko VRAM et `aoMap` actives).
+> Chaque banc ci-dessous inclut un **environnement IBL Studio PBR (`PMREMGenerator` 4 softboxes + dôme horizon)**, un éclairage 3-points + **Bloom HDR sélectif** (`seuil > 1.02`, activables en direct via `IBL Studio` et `Bloom HDR`), un **sélecteur Ambient Occlusion live (`Full (PBR) / Off / Carte AO (Debug)`)**, un slider `Intensité` (`0..1.5`) et la télémétrie en temps réel de l'attribut baké `aAoOcc`.
+>
+> En sélectionnant **`G-Rings (Standard & Upgrade)`** dans la section 4, inspectez le tore **Or 24K / Titane-Cyan** avec champ magnétique interne réactif à la proximité (`Proximité Vaisseau 0–100 %`), la sphère de collecte SSOT (`r = 3.6 u`) et déclenchez en direct la séquence d'**activation magnétique + contraction d'aura** (`Or`, `Or + Réparation Aile`, `Cyan`). Dans la section 1 (**Arwing MK-IV**), testez également la **coque électrique/magnétique conforme** (`Infusion Bouclier (Or)`, `Infusion Laser (Cyan)` et `Réparer (+G-Ring)`).
 
 ## 1. Banc CAD, Décomposition Structurale & Télémétrie — Arwing MK-IV (8 OBBs SSOT)
 

@@ -540,6 +540,7 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    ringCollectVfx,
     waterPenetration,
     waterReflections,
     contactAo,
@@ -686,6 +687,8 @@ async function boot() {
       waterPenetration?.registerSplashRipple?.(x, z - scrollZ, widthScale);
       dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
     },
+    onRingCollect: (x, y, z, isUpgrade, repairedCount) =>
+      gfx.triggerRingCollect?.(x, y, z, isUpgrade, repairedCount),
     onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
     onMissionEnd: (info) => uiShell.startScreen?.recordMissionEnd?.(info),
   });
@@ -891,6 +894,7 @@ async function boot() {
     skyUniforms,
     oceanUniforms,
     waterVfx,
+    ringCollectVfx,
     waterPenetration,
     waterReflections,
     contactAo,

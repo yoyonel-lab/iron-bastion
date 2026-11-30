@@ -1,4 +1,5 @@
 import {
+  COMBAT_HITBOX,
   HIT_ZONE_SPEC,
   createShipCompoundObb,
   forEachBossHitbox,
@@ -315,14 +316,15 @@ export function createPhysicsHitboxOverlay(THREE) {
 
   function syncGRings(ringPositions) {
     beginFrame();
+    const r = COMBAT_HITBOX.ringCollectRadius;
     for (let i = 0; i < ringPositions.length; i++) {
       const p = ringPositions[i];
-      pushSphere(p[0], p[1], p[2], 2.0, 0x38bdf8, 0.15);
+      pushSphere(p[0], p[1], p[2], r, 0x38bdf8, 0.14);
     }
     endFrame();
     lastSummary = {
       count: ringPositions.length,
-      badges: [{ label: 'Sphère collecte G-Ring (r = 2.0 u)', color: '#38bdf8' }],
+      badges: [{ label: `Sphère collecte G-Ring (r = ${r.toFixed(1)} u)`, color: '#38bdf8' }],
     };
     return lastSummary;
   }

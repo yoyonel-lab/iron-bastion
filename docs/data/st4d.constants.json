@@ -1648,7 +1648,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1455,
+            "line": 1456,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -2190,7 +2190,7 @@
       "sourceFile": "src/entities/ArwingRig.js",
       "batching": "Fusionné (aPartId)",
       "visibleMeshes": 16,
-      "totalMeshes": 31,
+      "totalMeshes": 32,
       "triangles": 6314,
       "notes": "G-Diffuser lofté (12.6°), 7 pièces dégradables GPU, 8 OBBs SSOT, tuyère octogonale",
       "provenance": "probe"
@@ -2553,9 +2553,9 @@
       "sector": "S1–S3",
       "sourceFile": "src/entities/scenery.js",
       "batching": "Partagé (pool 10)",
-      "visibleMeshes": 4,
-      "totalMeshes": 4,
-      "triangles": 1728,
+      "visibleMeshes": 6,
+      "totalMeshes": 6,
+      "triangles": 3136,
       "notes": "Paire anneaux standard + upgrade (2 meshes/anneau)",
       "provenance": "probe"
     }
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 898,
+        "line": 951,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 899,
+        "line": 952,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2940,7 +2940,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 258,
+        "line": 434,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32
@@ -3402,7 +3402,8 @@
     "HAPTIC_SHEAR": 45,
     "VFX_WATER_SPLASH": 46,
     "AUDIO_WATER_SPLASH": 47,
-    "SCORE_POP": 48
+    "SCORE_POP": 48,
+    "VFX_RING_COLLECT": 49
   },
   "derived": {
     "maneuverWidthU": 52,

@@ -360,7 +360,7 @@ test('precompileSceneShadersAsync uses time-budgeted sync slicing without KHR_pa
     { sceneryLists: [scenery], includeEnv: true, includeVistaRings: 0 },
     { batchSize: 4, yieldMs: 0, expandLeaves: false }
   );
-  assert.equal(asyncCalls, 6 + 10 + 1);
+  assert.equal(asyncCalls, 6 + 11 + 1);
 
   // 3) B1: expandLeaves deduplicates Group child meshes by material & enforces maxItemsPerSlice
   const compiledLeaves = [];

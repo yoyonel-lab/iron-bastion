@@ -142,22 +142,48 @@ async function runDs4TitleAndFlight(s) {
   await padSetBtn(evalJS, 6, false, 0);
 
   // L1 hold -> Wing Bank (+1), then second tap within double-tap window -> Barrel Roll Left
-  await padSetBtn(evalJS, 4, true, 1);
-  await waitFrames(call, 1);
-  const bankState = await evalJS(`({
-    padBank: window.__IRON_BASTION__.state.padBank,
-    rollTimer: window.__IRON_BASTION__.state.rollTimer,
-  })`);
-  await padSetBtn(evalJS, 4, false, 0);
-  await waitFrames(call, 1);
-  await padSetBtn(evalJS, 4, true, 1);
-  await waitFrames(call, 1);
-  const rollState = await evalJS(`({
-    rollDir: window.__IRON_BASTION__.state.rollDir,
-    rollTimer: window.__IRON_BASTION__.state.rollTimer,
-  })`);
-  await padSetBtn(evalJS, 4, false, 0);
-  await waitFrames(call, 1);
+  // Drive the release -> re-press -> sample inside browser rAFs to avoid CDP IPC latency exceeding the 280ms window on 2-vCPU SwiftShader.
+  const l1Eval = await call('Runtime.evaluate', {
+    expression: `(async () => {
+      const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+      const setL1 = (pressed) => {
+        const b = window.__testPad?.buttons?.[4];
+        if (!b) return;
+        b.pressed = pressed;
+        b.value = pressed ? 1 : 0;
+      };
+      const st = window.__IRON_BASTION__.state;
+      setL1(true);
+      let bankState = { padBank: 0, rollTimer: 0 };
+      for (let i = 0; i < 2; i++) {
+        await nextFrame();
+        if (st.padBank === 1) {
+          bankState = { padBank: st.padBank, rollTimer: st.rollTimer };
+          break;
+        }
+      }
+      setL1(false);
+      await nextFrame();
+      setL1(true);
+      let maxRollTimer = 0;
+      let rollDir = 0;
+      for (let i = 0; i < 3; i++) {
+        await nextFrame();
+        if (st.rollTimer > maxRollTimer) {
+          maxRollTimer = st.rollTimer;
+          rollDir = st.rollDir;
+        }
+        if (maxRollTimer > 0) break;
+      }
+      const rollState = { rollDir: rollDir || st.rollDir, rollTimer: maxRollTimer };
+      setL1(false);
+      await nextFrame();
+      return { bankState, rollState };
+    })()`,
+    returnByValue: true,
+    awaitPromise: true,
+  });
+  const { bankState, rollState } = l1Eval.result.value;
 
   // Circle Nova Bomb
   const bombsBefore = await evalJS(`window.__IRON_BASTION__.state.bombs`);

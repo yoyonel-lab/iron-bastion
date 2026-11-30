@@ -27,6 +27,7 @@ export function createGameLoop({
   skyUniforms,
   oceanUniforms,
   waterVfx = null,
+  ringCollectVfx = null,
   waterPenetration = null,
   waterReflections = null,
   contactAo = null,
@@ -138,6 +139,8 @@ export function createGameLoop({
       jungleSceneryList,
       speedLines,
       arenas,
+      ringCollectVfx,
+      renderDt,
     });
     waterVfx?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ });
     waterPenetration?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ, waterVfx });
