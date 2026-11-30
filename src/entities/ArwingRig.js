@@ -954,8 +954,6 @@ function buildBarrelRollVortex(attitudePivot) {
 const ENERGY_SHELL_VERT = /* glsl */ `
   attribute float aPartId;
   uniform float uPartHealth[7];
-  uniform float uTime;
-  uniform float uIntensity;
   varying vec3 vNormalView;
   varying vec3 vViewPos;
   varying vec3 vLocalPos;
@@ -965,9 +963,7 @@ const ENERGY_SHELL_VERT = /* glsl */ `
     int pid = int(aPartId + 0.5);
     vPartHealth = uPartHealth[pid];
     vLocalPos = position;
-    float jitter = sin(position.z * 7.0 - uTime * 34.0) * cos(position.x * 8.5 + uTime * 27.0);
-    float inflate = 0.055 + 0.022 * abs(jitter) * clamp(uIntensity, 0.0, 1.5);
-    vec3 displaced = position + normal * inflate;
+    vec3 displaced = position + normal * 0.062;
     vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
     vViewPos = -mvPos.xyz;
     vNormalView = normalize(normalMatrix * normal);
@@ -990,19 +986,20 @@ const ENERGY_SHELL_FRAG = /* glsl */ `
     if (vPartHealth < 0.0) discard;
     vec3 n = normalize(vNormalView);
     vec3 v = normalize(vViewPos);
-    float fresnel = pow(1.0 - abs(dot(n, v)), 1.55);
+    float ndv = 1.0 - abs(dot(n, v));
+    float fresnel = ndv * ndv;
 
-    // Fast longitudinal energy sweep from nose (-4.5) to tail (+3.5)
-    float zNorm = clamp((vLocalPos.z + 4.4) / 8.0, 0.0, 1.0);
-    float sweep = exp(-pow((zNorm - uProgress) / 0.28, 2.0));
+    float zNorm = clamp((vLocalPos.z + 4.4) * 0.125, 0.0, 1.0);
+    float dz = clamp(1.0 - abs(zNorm - uProgress) * 3.2, 0.0, 1.0);
+    float sweep = dz * dz;
 
-    // High-frequency electromagnetic crackle filaments hugging hull & wings
     float arcA = abs(sin(vLocalPos.x * 9.5 + vLocalPos.z * 6.5 - uTime * 26.0));
     float arcB = abs(sin(vLocalPos.y * 12.0 - vLocalPos.z * 11.0 + uTime * 31.0));
-    float bolt = pow(1.0 - min(arcA, arcB), 5.0);
-    float flicker = 0.78 + 0.22 * sin(uTime * 62.0 + vLocalPos.z * 4.0);
+    float b0 = 1.0 - min(arcA, arcB);
+    float b2 = b0 * b0;
+    float bolt = b2 * b2;
 
-    float energy = (fresnel * 0.92 + sweep * 0.85 + bolt * 1.15) * flicker;
+    float energy = fresnel * 0.92 + sweep * 0.85 + bolt * 1.15;
     vec3 col = mix(uColorOuter, uColorInner, clamp(fresnel * 0.65 + bolt * 0.85 + sweep * 0.5, 0.0, 1.0));
     float alpha = clamp(energy * uIntensity, 0.0, 1.0);
     if (alpha < 0.01) discard;
