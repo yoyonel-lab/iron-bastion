@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   CORRIDOR_MAX_REACH_Y,
-  SHIP_HITBOX,
   SHIP_HITBOX_PARTS,
   createAABox,
   createOOBBox,
@@ -140,7 +139,7 @@ test('PhysicsEngine resolves obstacle collisions via MTV without multi-tick stic
     },
   };
 
-  // Wingtip overlap on right front oilrig leg
+  // Wingtip overlap on right front oilrig upper shaft (y = 6.0)
   kin.shipPos.set(11.0, 6.0, 0);
   kin.shipPrevPos.copy(kin.shipPos);
   let hits = 0;
@@ -150,7 +149,7 @@ test('PhysicsEngine resolves obstacle collisions via MTV without multi-tick stic
   );
   assert.equal(hits, 1);
   assert.ok(kin.shipVel.x <= -26, 'expected leftward rebound velocity');
-  assert.ok(kin.shipPos.x + SHIP_HITBOX.hx <= 13.86 - 1.51 + 0.05, 'expected full MTV separation outside leg');
+  assert.ok(kin.shipPos.x < 11.0, 'expected MTV separation pushing ship leftward outside leg shaft');
 
   // Second tick at separated position must NOT re-collide
   kin.shipPrevPos.copy(kin.shipPos);

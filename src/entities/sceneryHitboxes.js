@@ -127,14 +127,38 @@ function fitOilRig(mesh) {
   const legZMin = (mesh.userData?.legSpanZ || 7.5) * 0.5;
   const [belowDeck] = clipTrianglesByPlaneY(tris, deckY - 0.05);
   const [, legClip] = clipTrianglesByPlaneY(belowDeck, 0.0);
+  const [legBaseClip, legShaftClip] = clipTrianglesByPlaneY(legClip, 2.4);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const legTris = legClip.filter((tri) => tri.every((v) => v[0] * sx > 4.0 && v[2] * sz > legZMin));
-      const b = fitOneBox(legTris, 18, 'heavy_structure', 0.8);
-      if (b) boxes.push(b);
+      const inQuad = (tri) => tri.every((v) => v[0] * sx > 4.0 && v[2] * sz > legZMin);
+      const baseBox = fitOneBox(legBaseClip.filter(inQuad), 18, 'heavy_structure', 0.5);
+      const shaftBox = fitOneBox(legShaftClip.filter(inQuad), 18, 'heavy_structure', 0.5);
+      if (baseBox) boxes.push(baseBox);
+      if (shaftBox) boxes.push(shaftBox);
     }
   }
   return boxes;
+}
+
+function pushPortalPiers(boxes, belowDeck, deckY, cls) {
+  const bands = cls === 'rock_terrain' ? clipTrianglesByPlaneY(belowDeck, deckY * 0.52) : [belowDeck];
+  const minHalf = cls === 'rock_terrain' ? 0.8 : 1.0;
+  for (const band of bands) {
+    const pL = fitOneBox(
+      filterTris(band, (x) => x < -4),
+      18,
+      cls,
+      minHalf
+    );
+    const pR = fitOneBox(
+      filterTris(band, (x) => x > 4),
+      18,
+      cls,
+      minHalf
+    );
+    if (pL) boxes.push(pL);
+    if (pR) boxes.push(pR);
+  }
 }
 
 function fitPortalBridge(mesh, cls) {
@@ -148,21 +172,9 @@ function fitPortalBridge(mesh, cls) {
   const deckBox = fitOneBox(deckTris, 16, cls, 0.7);
   if (deckBox) boxes.push(deckBox);
 
-  // Indices 1..2: Left & right piers (y < deckY) preserving wide central under-bridge portal
-  const leftPier = fitOneBox(
-    filterTris(tris, (x, y) => y < deckY - 0.1 && x < -4),
-    18,
-    cls,
-    1.0
-  );
-  const rightPier = fitOneBox(
-    filterTris(tris, (x, y) => y < deckY - 0.1 && x > 4),
-    18,
-    cls,
-    1.0
-  );
-  if (leftPier) boxes.push(leftPier);
-  if (rightPier) boxes.push(rightPier);
+  // Indices 1..2+: Left & right piers (y < deckY) preserving wide central under-bridge portal
+  const [belowDeck] = clipTrianglesByPlaneY(tris, deckY - 0.1);
+  pushPortalPiers(boxes, belowDeck, deckY, cls);
 
   // Indices 3+: Upper flanking pylons / rock shoulders above deck (keeps central over-deck clearance open)
   const upL = fitOneBox(
@@ -180,11 +192,13 @@ function fitPortalBridge(mesh, cls) {
   if (upL) boxes.push(upL);
   if (upR) boxes.push(upR);
 
-  // Optional center foliage canopy on junglearch
+  // Optional center foliage canopy on junglearch (strictly clipped above deck so under-arch portal stays clear)
   if (cls === 'rock_terrain') {
     const canopyTris = collectSolidTriangles(mesh, (o) => String(o.material?.name || '').includes('Canopy'));
+    const [, canopyAbove] = clipTrianglesByPlaneY(canopyTris, deckY + 0.5);
+    const [canopyClipped] = clipTrianglesByPlaneY(canopyAbove, CORRIDOR_MAX_Y + 1);
     const midCanopy = fitOneBox(
-      filterTris(canopyTris, (x, y) => Math.abs(x) <= 24 && y >= deckY - 1.5 && y <= CORRIDOR_MAX_Y + 1),
+      filterTris(canopyClipped, (x) => Math.abs(x) <= 24),
       4,
       'foliage_canopy',
       0.6
@@ -209,18 +223,9 @@ function fitLayeredColumn(mesh, bands) {
 function fitRaftOrPirogue(mesh, isPirogue) {
   const tris = collectSolidTriangles(mesh);
   const dmg = isPirogue ? 7 : 8;
-  const hull = fitOneBox(
-    filterTris(tris, (_x, y) => y <= 1.65),
-    dmg,
-    'floating_vessel',
-    0.35
-  );
-  const upper = fitOneBox(
-    filterTris(tris, (_x, y) => y > 1.5),
-    dmg,
-    'floating_vessel',
-    0.3
-  );
+  const [hullClip, upperClip] = clipTrianglesByPlaneY(tris, isPirogue ? 0.85 : 1.05);
+  const hull = fitOneBox(hullClip, dmg, 'floating_vessel', 0.25);
+  const upper = fitOneBox(upperClip, dmg, 'floating_vessel', 0.25);
   const out = [];
   if (hull) out.push(hull);
   if (upper) out.push(upper);
@@ -232,11 +237,11 @@ function fitSnag(mesh) {
   const obbs = fitMultiObbFromTriangles(tris, {
     fitYaw: false,
     fitRoll: false,
-    splitAxis: 0,
-    maxBoxes: 2,
-    targetFillRatio: 0.85,
-    minGain: 0.06,
-    minHalf: 0.4,
+    splitAxis: 1,
+    maxBoxes: 4,
+    targetFillRatio: 0.82,
+    minGain: 0.05,
+    minHalf: 0.3,
   });
   return obbs.map((o) => toBox(o, 12, 'timber_structure'));
 }
@@ -262,25 +267,15 @@ function fitIslet(mesh) {
 
 function fitCarbet(mesh) {
   const tris = collectSolidTriangles(mesh);
-  const mound = fitOneBox(
-    filterTris(tris, (_x, y) => y <= 1.75),
-    13,
-    'timber_structure',
-    0.5
-  );
-  const structureTris = filterTris(tris, (_x, y) => y > 1.6);
-  const hutObbs = fitMultiObbFromTriangles(structureTris, {
-    fitYaw: false,
-    fitRoll: false,
-    splitAxis: 0,
-    maxBoxes: 2,
-    targetFillRatio: 0.86,
-    minGain: 0.06,
-    minHalf: 0.5,
-  });
+  const [moundClip, aboveMound] = clipTrianglesByPlaneY(tris, 1.8);
+  const [midClip, peakClip] = clipTrianglesByPlaneY(aboveMound, 3.8);
   const out = [];
+  const mound = fitOneBox(moundClip, 13, 'timber_structure', 0.45);
+  const mid = fitOneBox(midClip, 13, 'timber_structure', 0.45);
+  const peak = fitOneBox(peakClip, 10, 'timber_structure', 0.4);
   if (mound) out.push(mound);
-  for (let i = 0; i < hutObbs.length; i++) out.push(toBox(hutObbs[i], i === 0 ? 13 : 10, 'timber_structure'));
+  if (mid) out.push(mid);
+  if (peak) out.push(peak);
   return out;
 }
 
