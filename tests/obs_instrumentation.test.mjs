@@ -218,6 +218,7 @@ test('publish_youtube CLI, metadata, title sanitizer, and ffmpeg encode args mat
   });
   assert.match(meta.title, /Iron Bastion/);
   assert.doesNotMatch(meta.title, /[<>]/);
+  assert.doesNotMatch(meta.description, /[<>]/);
   assert.match(meta.description, /Score: 92900/);
   assert.match(meta.description, /v1\.2\.3 \(abc1234\)/);
 

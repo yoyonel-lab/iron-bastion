@@ -85,6 +85,15 @@ export function sanitizeYoutubeTitle(raw) {
     .slice(0, 100);
 }
 
+export function sanitizeYoutubeDescription(raw) {
+  return String(raw || '')
+    .replaceAll('->', 'to')
+    .replaceAll('<', '')
+    .replaceAll('>', '')
+    .trim()
+    .slice(0, 5000);
+}
+
 function readGitShortHash() {
   const res = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
   return res.status === 0 ? res.stdout.trim() : 'unknown';
@@ -112,7 +121,7 @@ export function buildYoutubeMetadata({
   const dateIso = new Date().toISOString().slice(0, 10);
   const title = sanitizeYoutubeTitle(customTitle || `Iron Bastion — ${label} | 1080p60 WebGL2 (${dateIso})`);
 
-  if (customDescription) return { title, description: customDescription };
+  if (customDescription) return { title, description: sanitizeYoutubeDescription(customDescription) };
 
   const exp = replayData?.expected || {};
   const v = probe?.video;
@@ -132,11 +141,11 @@ export function buildYoutubeMetadata({
     '',
     'Technical Stack & Video Pipeline:',
     '- Engine: WebGL2 / Three.js rail-shooter with 60 Hz deterministic fixed-timestep physics & procedural WebAudio synthesizer',
-    `- Capture & Mastering: ${v ? `${v.codec.toUpperCase()} ${v.width}x${v.height}@${v.avgFrameRate}fps` : '1080p60'} Rec.709 (OBS VA-API CQP -> ffmpeg hqdn3d + libx264 High +faststart)`,
+    `- Capture & Mastering: ${v ? `${v.codec.toUpperCase()} ${v.width}x${v.height}@${v.avgFrameRate}fps` : '1080p60'} Rec.709 (OBS VA-API CQP, ffmpeg hqdn3d + libx264 High +faststart)`,
     `- Audio: ${a ? `${a.codec.toUpperCase()} ${a.sampleRate}Hz ${a.channels}ch (mean ${a.meanDb}dB, peak ${a.maxDb}dB)` : 'AAC 48kHz Stereo'}`,
     `- Build: v${version} (${commitHash})`,
   ];
-  return { title, description: lines.join('\n') };
+  return { title, description: sanitizeYoutubeDescription(lines.join('\n')) };
 }
 
 export function resolveYutuBin() {
