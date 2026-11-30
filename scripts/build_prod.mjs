@@ -188,6 +188,7 @@ export async function buildProd({ silent = false } = {}) {
     name.endsWith('.replay.json')
   );
   copyDirRecursive(path.join(REPO_ROOT, 'api'), path.join(DIST_DIR, 'api'));
+  copyDirRecursive(path.join(REPO_ROOT, 'vendor', 'webawesome'), path.join(DIST_DIR, 'vendor', 'webawesome'));
   fs.copyFileSync(path.join(REPO_ROOT, '.htaccess'), path.join(DIST_DIR, '.htaccess'));
 
   const precomp = precompressDist();

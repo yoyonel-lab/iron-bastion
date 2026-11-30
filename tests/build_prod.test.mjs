@@ -152,6 +152,14 @@ describe('buildProd end-to-end', () => {
       assert.ok(fs.existsSync(path.join(distDir, `${rel}.gz`)), `Missing ${rel}.gz`);
     }
 
+    for (const rel of [
+      'api/dashboard.php',
+      'vendor/webawesome/styles/webawesome.css',
+      'vendor/webawesome/components/card/card.js',
+    ]) {
+      assert.ok(fs.existsSync(path.join(distDir, rel)), `Missing ${rel}`);
+    }
+
     const replayFiles = fs.readdirSync(path.join(distDir, 'replays'));
     assert.ok(replayFiles.some((f) => f.endsWith('.replay.json')));
     assert.ok(!replayFiles.some((f) => f.endsWith('.trace.json')));
