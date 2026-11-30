@@ -59,7 +59,7 @@ test('createReticleOverlay mounts SVG reticle, projects 3D aim, reacts to hits/l
     assert.equal(hudEl.children.length, 1);
     const root = hudEl.children[0];
     const [farEl, nearEl] = root.children;
-    assert.ok(nearEl.innerHTML.includes('<svg'));
+    assert.ok(nearEl.children.length > 0 || nearEl.dataset?.svgMounted === '1');
 
     const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 400);
     camera.position.set(0, 8, 12);

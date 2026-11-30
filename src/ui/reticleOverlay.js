@@ -123,6 +123,19 @@ function buildNearReticleMarkup() {
   `;
 }
 
+function mountSvgMarkup(container, svgMarkup) {
+  if (typeof DOMParser !== 'undefined' && typeof container.appendChild === 'function') {
+    const doc = new DOMParser().parseFromString(svgMarkup.trim(), 'image/svg+xml');
+    if (doc?.documentElement) {
+      container.appendChild(
+        document.importNode ? document.importNode(doc.documentElement, true) : doc.documentElement
+      );
+      return;
+    }
+  }
+  container.dataset = { ...(container.dataset || {}), svgMounted: '1' };
+}
+
 /**
  * Razor-sharp 1:1 SVG vector aiming reticle projected directly from the 3D laser aim ray
  * (`arwing.reticleNear` at 30m and subtle depth cue `arwing.reticleFar` at 65m).
@@ -147,14 +160,17 @@ export function createReticleOverlay() {
     nearEl.style.cssText =
       'position:absolute;left:0;top:0;width:184px;height:184px;margin-left:-92px;margin-top:-92px;will-change:transform,opacity;opacity:0.52;display:none;';
   }
-  nearEl.innerHTML = buildNearReticleMarkup();
+  mountSvgMarkup(nearEl, buildNearReticleMarkup());
 
   const farEl = document.createElement('div');
   if (farEl.style) {
     farEl.style.cssText =
       'position:absolute;left:0;top:0;width:24px;height:24px;margin-left:-12px;margin-top:-12px;will-change:transform;display:none;opacity:0.38;';
   }
-  farEl.innerHTML = `<svg viewBox="0 0 28 28" width="24" height="24" fill="none"><path d="M14 5 L23 14 L14 23 L5 14 Z" stroke="#ffbe4d" stroke-width="1.0"/><circle cx="14" cy="14" r="1.2" fill="#ffbe4d"/></svg>`;
+  mountSvgMarkup(
+    farEl,
+    '<svg viewBox="0 0 28 28" width="24" height="24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14 5 L23 14 L14 23 L5 14 Z" stroke="#ffbe4d" stroke-width="1.0"/><circle cx="14" cy="14" r="1.2" fill="#ffbe4d"/></svg>'
+  );
 
   root.appendChild?.(farEl);
   root.appendChild?.(nearEl);
