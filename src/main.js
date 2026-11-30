@@ -955,7 +955,14 @@ async function boot() {
     scene,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
     clearOutbox: () => sim.outbox?.clear?.(),
-    onCutSeeked: () => loopRef.renderCurrentFrame?.(),
+    onCutSeeked: () => {
+      sectorBanner.setTransitionVeil(0, '#ffffff');
+      sectorBanner.hideBanner();
+      sectorBanner.setDamageVignette(0);
+      gfx.setExposurePulse(0);
+      gfx.setDesaturate(0);
+      loopRef.renderCurrentFrame?.();
+    },
     setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
     onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
       dbg.refs.analysis?.reset();
