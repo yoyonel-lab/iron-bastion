@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, GAME_EVENT } from '../core/gameFsm.js';
 import { ANCHORED_BOSS_APPROACH_DIST } from '../core/bossApproach.js';
@@ -184,8 +185,8 @@ export function createMissionDirector({
     state.terrainInvulnTimer = 0;
     state.phaseInvulnTimer = 3.0;
     state.shield = Math.min(100, state.shield + 35);
-    sector.resetJungleCorridor(14.0);
-    sector.setFlightAltitude(14.0);
+    sector.resetJungleCorridor(CORRIDOR_BOUNDS.plateauY);
+    sector.setFlightAltitude(CORRIDOR_BOUNDS.plateauY);
     hideAllBosses();
     releaseAllEnemies();
     releaseAllRings();
@@ -268,7 +269,7 @@ export function createMissionDirector({
 
   function revealAnchoredBoa() {
     state.plateauY = 0;
-    kin.shipPos.y = clamp(kin.shipPos.y, 2.2, 20.5);
+    kin.shipPos.y = clamp(kin.shipPos.y, CORRIDOR_BOUNDS.minY, CORRIDOR_BOUNDS.maxY);
     kin.shipPrevPos.y = kin.shipPos.y;
     const b = getActiveBoss();
     const bd = jungleSceneryList.bossBackdrop;
@@ -284,7 +285,7 @@ export function createMissionDirector({
   function spawnBossForPhase2(lvl, releaseEnemies = true) {
     state.plateauY = 0;
     state.bossApproachActive = false;
-    kin.shipPos.y = clamp(kin.shipPos.y, 2.2, 20.5);
+    kin.shipPos.y = clamp(kin.shipPos.y, CORRIDOR_BOUNDS.minY, CORRIDOR_BOUNDS.maxY);
     kin.shipPrevPos.y = kin.shipPos.y;
     sector.syncSceneryVisibility();
 
@@ -361,7 +362,7 @@ export function createMissionDirector({
 
   function spawnInitialSectorEncounter(startLvl) {
     if (startLvl === 3) {
-      spawnLevel3Wave(0, combat.spawnEnemy, outbox, 14.0);
+      spawnLevel3Wave(0, combat.spawnEnemy, outbox, CORRIDOR_BOUNDS.plateauY);
       state.waveCursor = 1;
       combat.spawnRing(0, 20.0, -58, true);
       outbox.emit(

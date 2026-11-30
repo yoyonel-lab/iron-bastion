@@ -1,20 +1,39 @@
 import * as THREE from 'three';
 import { SUN_DIR, clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
+import { ENEMY_HITBOXES } from '../core/hitboxes.js';
 import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
 
 const MAX_CONTACT_AO_SLOTS = 44;
 
+function enemyContactSpec(key, maxAlt, peakOp) {
+  const hb = ENEMY_HITBOXES[key];
+  let maxX = 2.2;
+  let maxZ = 2.6;
+  if (hb) {
+    maxX = 0;
+    maxZ = 0;
+    for (let i = 0; i < hb.parts.length; i++) {
+      const p = hb.parts[i];
+      maxX = Math.max(maxX, Math.abs(p.cx) + p.hx);
+      maxZ = Math.max(maxZ, Math.abs(p.cz) + p.hz);
+    }
+  }
+  return { rx: Number((maxX * 1.12).toFixed(2)), rz: Number((maxZ * 1.12).toFixed(2)), maxAlt, peakOp };
+}
+
 const ENEMY_CONTACT_SPECS = {
-  skimmer: { rx: 2.2, rz: 3.1, maxAlt: 10.0, peakOp: 0.56 },
-  crawler: { rx: 2.7, rz: 3.1, maxAlt: 11.0, peakOp: 0.6 },
-  piranha: { rx: 2.6, rz: 3.6, maxAlt: 10.0, peakOp: 0.58 },
-  xfoil: { rx: 2.8, rz: 2.7, maxAlt: 13.5, peakOp: 0.48 },
-  interceptor: { rx: 2.7, rz: 2.7, maxAlt: 13.5, peakOp: 0.48 },
-  frigate: { rx: 4.8, rz: 5.4, maxAlt: 15.5, peakOp: 0.54 },
-  gunship: { rx: 4.4, rz: 4.4, maxAlt: 14.5, peakOp: 0.52 },
-  wasp: { rx: 3.2, rz: 3.1, maxAlt: 13.5, peakOp: 0.48 },
-  cayman: { rx: 3.9, rz: 3.9, maxAlt: 14.0, peakOp: 0.54 },
+  skimmer: enemyContactSpec('skimmer', 10.0, 0.56),
+  crawler: enemyContactSpec('crawler', 11.0, 0.6),
+  piranha: enemyContactSpec('piranha', 10.0, 0.58),
+  xfoil: enemyContactSpec('xfoil', 13.5, 0.48),
+  interceptor: enemyContactSpec('interceptor', 13.5, 0.48),
+  frigate: enemyContactSpec('frigate', 15.5, 0.54),
+  gunship: enemyContactSpec('gunship', 14.5, 0.52),
+  wasp_toucan: enemyContactSpec('wasp_toucan', 13.5, 0.48),
+  wasp_macaw: enemyContactSpec('wasp_macaw', 13.5, 0.48),
+  cayman: enemyContactSpec('cayman', 14.0, 0.54),
 };
 
 const _mat4 = new THREE.Matrix4();
@@ -137,6 +156,15 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     return true;
   }
 
+  function resolveArwingHalfSpanX(parts) {
+    const sideSpan = (s) => {
+      if (!parts || !parts[`wing_tip_${s}`]?.detached) return ARWING_ANCHORS.wingTip[0];
+      if (!parts[`wing_inner_${s}`]?.detached) return ARWING_ANCHORS.wingInnerKink[0];
+      return ARWING_ANCHORS.coreStub[0];
+    };
+    return Math.max(1.2, (sideSpan('l') + sideSpan('r')) * 0.5 * ARWING_SCALE);
+  }
+
   function updateArwingBlob(arwing, state, surfaceY, shadowsEnabled) {
     const caps = getStateCaps(state.fsm?.current);
     if (!arwing?.shipRoot?.visible || !caps.shipVisible) return;
@@ -149,7 +177,10 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const spread = 1 + alt * 0.085;
     const shadowMul = shadowsEnabled ? 0.58 : 1.0;
     const op = clamp(0.68 * atten * shadowMul, 0, 0.7);
-    if (pushBlob(sp.x + alt * sunShiftX, surfaceY, sp.z + alt * sunShiftZ, 3.55 * spread, 3.75 * spread, op)) {
+    const halfSpanX = resolveArwingHalfSpanX(state?.shipDamage?.parts);
+    if (
+      pushBlob(sp.x + alt * sunShiftX, surfaceY, sp.z + alt * sunShiftZ, halfSpanX * spread, 3.75 * spread, op)
+    ) {
       stats.arwingActive = true;
       stats.arwingAlt = alt;
       stats.arwingOpacity = op;
@@ -158,7 +189,8 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
 
   function pushEnemyBlob(e, surfaceY) {
     if (!e?.mesh?.visible) return;
-    const spec = ENEMY_CONTACT_SPECS[e.kind];
+    const specKey = e.kind === 'wasp' ? (e.variant % 2 === 1 ? 'wasp_macaw' : 'wasp_toucan') : e.kind;
+    const spec = ENEMY_CONTACT_SPECS[specKey];
     if (!spec) return;
     const ep = e.mesh.position;
     if (ep.z < -240 || ep.z > 24) return;
@@ -168,7 +200,8 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     const alt = Math.max(0, rawAlt);
     const atten =
       Math.exp(-alt * 0.17) * (1 - clamp((alt - spec.maxAlt * 0.72) / (spec.maxAlt * 0.28), 0, 1)) * subFade;
-    const spread = 1 + alt * 0.07;
+    const sc = e.baseScale || 1;
+    const spread = (1 + alt * 0.07) * sc;
     const op = clamp(spec.peakOp * atten, 0, 0.62);
     const pushed = pushBlob(
       ep.x + alt * sunShiftX,

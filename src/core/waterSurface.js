@@ -2,13 +2,27 @@ import { clamp } from './math.js';
 
 const _boundsScratch = { center: 0, halfWidth: 15.5 };
 
+/** Canonical Amazonian river meander & width coefficients (SSOT for JS physics, GI baker, and ocean GLSL). */
+export const AMAZON_RIVER_SPEC = Object.freeze({
+  sinFreq: 0.014,
+  sinAmp: 7.5,
+  cosFreq: 0.031,
+  cosAmp: 3.5,
+  baseHalfW: 15.5,
+  widthAmp: 2.2,
+  widthFreq: 0.043,
+});
+
 /**
  * Canonical SSOT Amazonian river channel geometry matching `oceanMat` GLSL in `src/graphics/environment.js`.
  * Writes `{ center, halfWidth }` into `out` with zero heap allocation when reused.
  */
 export function getAmazonRiverBounds(zWorld, out = _boundsScratch) {
-  out.center = Math.sin(zWorld * 0.014) * 7.5 + Math.cos(zWorld * 0.031) * 3.5;
-  out.halfWidth = 15.5 + 2.2 * Math.sin(zWorld * 0.043);
+  out.center =
+    Math.sin(zWorld * AMAZON_RIVER_SPEC.sinFreq) * AMAZON_RIVER_SPEC.sinAmp +
+    Math.cos(zWorld * AMAZON_RIVER_SPEC.cosFreq) * AMAZON_RIVER_SPEC.cosAmp;
+  out.halfWidth =
+    AMAZON_RIVER_SPEC.baseHalfW + AMAZON_RIVER_SPEC.widthAmp * Math.sin(zWorld * AMAZON_RIVER_SPEC.widthFreq);
   return out;
 }
 

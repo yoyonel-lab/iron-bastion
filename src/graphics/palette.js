@@ -99,6 +99,15 @@ export const SURFACE_HEX = Object.freeze({
   interceptorOrange: 0xd45b2c,
 });
 
+/**
+ * Canonical Biome Lighting & Fog Hex Palette (SSOT shared between `environment.js` and `giSceneExtractor.js`).
+ */
+export const BIOME_LIGHTING_PALETTE = Object.freeze({
+  1: Object.freeze({ fog: 0x98a6be, sun: 0xffcf94, hemiSky: 0x8bb6e0, hemiGround: 0x223a4e }),
+  2: Object.freeze({ fog: 0xc49470, sun: 0xffbe76, hemiSky: 0x9ac2eb, hemiGround: 0x6b3e24 }),
+  3: Object.freeze({ fog: 0x7ac3ef, sun: 0xffe8b8, hemiSky: 0x6ec3ff, hemiGround: 0x215829 }),
+});
+
 /** Allocates a THREE.Color from an RGB tuple in FACTION_ENERGY. */
 export function hdrColor(rgb) {
   return new THREE.Color(rgb[0], rgb[1], rgb[2]);

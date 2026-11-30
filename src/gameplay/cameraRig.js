@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, easeInOutCubic, stepCriticallyDampedSpring, perlin1D } from '../core/math.js';
+import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { BOSS_REVEAL_BRAKE_DUR, computeAnchoredBrakeProgress } from '../core/bossApproach.js';
@@ -253,9 +254,21 @@ export function createCameraRig({
     const steerYMul = perf ? perf.steerYMul : 1;
     const dampingMul = perf ? perf.dampingMul : 1;
     const sameDirBank = bankInput !== 0 && steer.x * -bankInput > 0;
-    const baseVx = applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8);
+    const baseVx = applyBorderCushion(
+      steer.x * 26.0 * steerXMul + driftX,
+      kin.shipPos.x,
+      -CORRIDOR_BOUNDS.boundX,
+      CORRIDOR_BOUNDS.boundX,
+      2.8
+    );
     const desiredVx = sameDirBank ? baseVx * BANK_TURN_BOOST : baseVx;
-    const desiredVy = applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6);
+    const desiredVy = applyBorderCushion(
+      steer.y * 19.5 * steerYMul,
+      localY,
+      CORRIDOR_BOUNDS.minY,
+      CORRIDOR_BOUNDS.maxY,
+      2.6
+    );
     const velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt);
     const prevVx = kin.shipVel.x;
     const prevVy = kin.shipVel.y;
@@ -264,8 +277,12 @@ export function createCameraRig({
     const invDt = 1 / Math.max(dt, 1e-4);
     kin.shipAccX = (kin.shipVel.x - prevVx) * invDt;
     kin.shipAccY = (kin.shipVel.y - prevVy) * invDt;
-    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -26, 26);
-    kin.shipPos.y = clamp(kin.shipPos.y + kin.shipVel.y * dt, baseFloor + 2.2, baseFloor + 20.5);
+    kin.shipPos.x = clamp(kin.shipPos.x + kin.shipVel.x * dt, -CORRIDOR_BOUNDS.boundX, CORRIDOR_BOUNDS.boundX);
+    kin.shipPos.y = clamp(
+      kin.shipPos.y + kin.shipVel.y * dt,
+      baseFloor + CORRIDOR_BOUNDS.minY,
+      baseFloor + CORRIDOR_BOUNDS.maxY
+    );
 
     const aimJitter = perf ? perf.aimJitter : 0;
     const jitterYaw = aimJitter > 0 ? perlin1D(state.simTime * 9.7 + 17.5) * aimJitter : 0;

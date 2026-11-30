@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { attachBossAutoHitboxes } from './bossHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
@@ -229,7 +230,7 @@ export function createIronBastionBoss(mats) {
     groundStrength: 0.42,
   });
 
-  return {
+  const boss = {
     root,
     carrierHull,
     shieldGens,
@@ -244,4 +245,6 @@ export function createIronBastionBoss(mats) {
     coreFireTimer: 1.5,
     sinkTimer: 0,
   };
+  attachBossAutoHitboxes(boss);
+  return boss;
 }

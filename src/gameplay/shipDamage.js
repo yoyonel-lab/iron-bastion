@@ -1,9 +1,33 @@
 import { clamp } from '../core/math.js';
-import { getObstacleClassSpec } from '../physics/geometry.js';
+import { ARWING_SCALE } from '../core/worldSpecs.js';
+import { SHIP_HITBOX_PARTS, getObstacleClassSpec } from '../physics/geometry.js';
+
+function computePartAnchor(hitboxIds, fallback) {
+  let sx = 0;
+  let sy = 0;
+  let sz = 0;
+  let n = 0;
+  for (let i = 0; i < SHIP_HITBOX_PARTS.length; i++) {
+    const p = SHIP_HITBOX_PARTS[i];
+    if (!hitboxIds.includes(p.id)) continue;
+    sx += p.cx;
+    sy += p.cy;
+    sz += p.cz;
+    n++;
+  }
+  if (!n) return Object.freeze(fallback);
+  const inv = 1 / (n * ARWING_SCALE);
+  return Object.freeze([
+    Number((sx * inv).toFixed(2)),
+    Number((sy * inv).toFixed(2)),
+    Number((sz * inv).toFixed(2)),
+  ]);
+}
 
 /**
  * Canonical Arwing MK-IV structural assembly tree (1:1 SSOT with `SHIP_HITBOX_PARTS`).
  * `shaderIdx` maps each assembly to `uPartHealth[0..6]` in `ArwingRig.js`.
+ * Debris spawn anchors are auto-derived from `SHIP_HITBOX_PARTS` centroids (zero geometry drift).
  */
 export const SHIP_PART_SPECS = Object.freeze({
   core: Object.freeze({
@@ -13,7 +37,7 @@ export const SHIP_PART_SPECS = Object.freeze({
     parent: null,
     side: 0,
     detachable: false,
-    anchor: Object.freeze([0, 0.1, 0]),
+    anchor: computePartAnchor(['nose', 'fuselage'], [0, 0.1, 0]),
     hitboxIds: Object.freeze(['nose', 'fuselage']),
   }),
   gdiff_l: Object.freeze({
@@ -23,7 +47,7 @@ export const SHIP_PART_SPECS = Object.freeze({
     parent: 'core',
     side: -1,
     detachable: true,
-    anchor: Object.freeze([-1.12, 0.05, 0]),
+    anchor: computePartAnchor(['gdiff_l'], [-1.12, 0.05, 0]),
     hitboxIds: Object.freeze(['gdiff_l']),
   }),
   gdiff_r: Object.freeze({
@@ -33,7 +57,7 @@ export const SHIP_PART_SPECS = Object.freeze({
     parent: 'core',
     side: 1,
     detachable: true,
-    anchor: Object.freeze([1.12, 0.05, 0]),
+    anchor: computePartAnchor(['gdiff_r'], [1.12, 0.05, 0]),
     hitboxIds: Object.freeze(['gdiff_r']),
   }),
   wing_inner_l: Object.freeze({
@@ -43,7 +67,7 @@ export const SHIP_PART_SPECS = Object.freeze({
     parent: 'gdiff_l',
     side: -1,
     detachable: true,
-    anchor: Object.freeze([-2.4, 0.0, 0.35]),
+    anchor: computePartAnchor(['wing_inner_l'], [-2.4, 0.0, 0.35]),
     hitboxIds: Object.freeze(['wing_inner_l']),
   }),
   wing_inner_r: Object.freeze({
@@ -53,7 +77,7 @@ export const SHIP_PART_SPECS = Object.freeze({
     parent: 'gdiff_r',
     side: 1,
     detachable: true,
-    anchor: Object.freeze([2.4, 0.0, 0.35]),
+    anchor: computePartAnchor(['wing_inner_r'], [2.4, 0.0, 0.35]),
     hitboxIds: Object.freeze(['wing_inner_r']),
   }),
   wing_tip_l: Object.freeze({
@@ -63,7 +87,7 @@ export const SHIP_PART_SPECS = Object.freeze({
     parent: 'wing_inner_l',
     side: -1,
     detachable: true,
-    anchor: Object.freeze([-4.4, 0.22, 1.45]),
+    anchor: computePartAnchor(['wing_tip_l'], [-4.4, 0.22, 1.45]),
     hitboxIds: Object.freeze(['wing_tip_l']),
   }),
   wing_tip_r: Object.freeze({
@@ -73,7 +97,7 @@ export const SHIP_PART_SPECS = Object.freeze({
     parent: 'wing_inner_r',
     side: 1,
     detachable: true,
-    anchor: Object.freeze([4.4, 0.22, 1.45]),
+    anchor: computePartAnchor(['wing_tip_r'], [4.4, 0.22, 1.45]),
     hitboxIds: Object.freeze(['wing_tip_r']),
   }),
 });

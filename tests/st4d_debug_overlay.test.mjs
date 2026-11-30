@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { SHIP_HITBOX, createShipObb, obbIntersectsAabb, updateShipObbFromQuats } from '../src/core/hitboxes.js';
+import {
+  SHIP_HITBOX,
+  SHIP_HITBOX_PARTS,
+  createShipObb,
+  obbIntersectsAabb,
+  updateShipObbFromQuats,
+} from '../src/core/hitboxes.js';
 import { computeTemporalTubeAlpha, createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { createHeadlessGame, installProbeShip } from '../scripts/st4d/bootstrap.mjs';
@@ -65,7 +71,11 @@ test('createSt4dDebugOverlay toggles, builds obstacle portals and volumetric tub
       overlay.update();
     }
     assert.equal(overlay.shipBoxMesh.visible, true, `expected player ship OBB on level ${lvl}`);
-    assert.equal(overlay.shipPartsInst.count, 8, `expected 8 compound ship OBBs on level ${lvl}`);
+    assert.equal(
+      overlay.shipPartsInst.count,
+      SHIP_HITBOX_PARTS.length,
+      `expected ${SHIP_HITBOX_PARTS.length} compound ship OBBs on level ${lvl}`
+    );
     assert.ok(Math.abs(overlay.shipBoxMesh.scale.x - SHIP_HITBOX.hx * 2) < 0.08);
     g.state.damageFlashTimer = 0.2;
     overlay.update();

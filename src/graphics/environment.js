@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode } from '../core/settings.js';
+import { AMAZON_RIVER_SPEC } from '../core/waterSurface.js';
+import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
 import { syncWaterShaderUniforms } from './waterShaders.js';
 import { SHARED_SPECULAR_AA_UNIFORMS, syncWaterlineUniforms } from './materials.js';
@@ -500,8 +502,8 @@ export function createEnvironment(scene, renderer, textures, settings) {
         float jungleLandMask = 0.0;
         if (uJungleMix > 0.001) {
           float zWorld = vOceanWorldPos.z - uScrollZ;
-          float riverCenter = sin(zWorld * 0.014) * 7.5 + cos(zWorld * 0.031) * 3.5;
-          float riverHalfW = 15.5 + 2.2 * sin(zWorld * 0.043);
+          float riverCenter = sin(zWorld * ${AMAZON_RIVER_SPEC.sinFreq}) * ${AMAZON_RIVER_SPEC.sinAmp.toFixed(1)} + cos(zWorld * ${AMAZON_RIVER_SPEC.cosFreq}) * ${AMAZON_RIVER_SPEC.cosAmp.toFixed(1)};
+          float riverHalfW = ${AMAZON_RIVER_SPEC.baseHalfW.toFixed(1)} + ${AMAZON_RIVER_SPEC.widthAmp.toFixed(1)} * sin(zWorld * ${AMAZON_RIVER_SPEC.widthFreq});
           float bankDist = abs(vOceanWorldPos.x - riverCenter);
           float landMask = smoothstep(riverHalfW - 1.1, riverHalfW + 2.2, bankDist);
           jungleLandMask = landMask * uJungleMix;
@@ -602,18 +604,18 @@ export function createEnvironment(scene, renderer, textures, settings) {
 
   const vistaBackdrop = createBiomeVistaRings(scene);
 
-  const fogOcean = new THREE.Color(0x98a6be);
-  const fogCanyon = new THREE.Color(0xc49470);
-  const fogJungle = new THREE.Color(0x7ac3ef);
-  const sunOcean = new THREE.Color(0xffcf94);
-  const sunCanyon = new THREE.Color(0xffbe76);
-  const sunJungle = new THREE.Color(0xffe8b8);
-  const hemiSkyOcean = new THREE.Color(0x8bb6e0);
-  const hemiSkyCanyon = new THREE.Color(0x9ac2eb);
-  const hemiSkyJungle = new THREE.Color(0x6ec3ff);
-  const hemiGndOcean = new THREE.Color(0x223a4e);
-  const hemiGndCanyon = new THREE.Color(0x6b3e24);
-  const hemiGndJungle = new THREE.Color(0x215829);
+  const fogOcean = new THREE.Color(BIOME_LIGHTING_PALETTE[1].fog);
+  const fogCanyon = new THREE.Color(BIOME_LIGHTING_PALETTE[2].fog);
+  const fogJungle = new THREE.Color(BIOME_LIGHTING_PALETTE[3].fog);
+  const sunOcean = new THREE.Color(BIOME_LIGHTING_PALETTE[1].sun);
+  const sunCanyon = new THREE.Color(BIOME_LIGHTING_PALETTE[2].sun);
+  const sunJungle = new THREE.Color(BIOME_LIGHTING_PALETTE[3].sun);
+  const hemiSkyOcean = new THREE.Color(BIOME_LIGHTING_PALETTE[1].hemiSky);
+  const hemiSkyCanyon = new THREE.Color(BIOME_LIGHTING_PALETTE[2].hemiSky);
+  const hemiSkyJungle = new THREE.Color(BIOME_LIGHTING_PALETTE[3].hemiSky);
+  const hemiGndOcean = new THREE.Color(BIOME_LIGHTING_PALETTE[1].hemiGround);
+  const hemiGndCanyon = new THREE.Color(BIOME_LIGHTING_PALETTE[2].hemiGround);
+  const hemiGndJungle = new THREE.Color(BIOME_LIGHTING_PALETTE[3].hemiGround);
 
   function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
     skyUniforms.uBiomeMix.value = canyonMix;

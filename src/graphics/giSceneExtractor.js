@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { SUN_DIR, clamp, smoothstep } from '../core/math.js';
+import { getAmazonRiverBounds } from '../core/waterSurface.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { buildTriangleBvh, TRI_FLAG_SOLID, TRI_FLAG_EMISSIVE } from '../core/triangleBvh.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_MAX_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import { wrapCorridorZ } from './giBinary.js';
-import { SURFACE_HEX } from './palette.js';
+import { BIOME_LIGHTING_PALETTE, SURFACE_HEX } from './palette.js';
 
 export { wrapCorridorZ };
 
@@ -26,15 +27,15 @@ export const BIOME_GI_SSOT = Object.freeze({
   1: Object.freeze({
     name: 'Iron Bastion (Ocean)',
     sunDir: [SUN_DIR.x, SUN_DIR.y, SUN_DIR.z],
-    sunColor: hexToLinearRgb(0xffcf94),
+    sunColor: hexToLinearRgb(BIOME_LIGHTING_PALETTE[1].sun),
     sunIntensity: 2.4,
     skyZenith: [0.09, 0.29, 0.58],
     skyMid: [0.3, 0.54, 0.78],
     skyHorizon: [0.58, 0.66, 0.77],
     skyAbyss: [0.11, 0.24, 0.36],
     haloTint: [1.0, 0.74, 0.42],
-    hemiSky: hexToLinearRgb(0x8bb6e0),
-    hemiGround: hexToLinearRgb(0x223a4e),
+    hemiSky: hexToLinearRgb(BIOME_LIGHTING_PALETTE[1].hemiSky),
+    hemiGround: hexToLinearRgb(BIOME_LIGHTING_PALETTE[1].hemiGround),
     waterLit: [0.15, 0.38, 0.54],
     waterShadow: [0.06, 0.16, 0.24],
     isJungle: false,
@@ -42,15 +43,15 @@ export const BIOME_GI_SSOT = Object.freeze({
   2: Object.freeze({
     name: 'Red Canyon (Goliath)',
     sunDir: [SUN_DIR.x, SUN_DIR.y, SUN_DIR.z],
-    sunColor: hexToLinearRgb(0xffbe76),
+    sunColor: hexToLinearRgb(BIOME_LIGHTING_PALETTE[2].sun),
     sunIntensity: 2.4,
     skyZenith: [0.06, 0.25, 0.57],
     skyMid: [0.32, 0.53, 0.79],
     skyHorizon: [0.84, 0.63, 0.46],
     skyAbyss: [0.34, 0.23, 0.14],
     haloTint: [1.0, 0.74, 0.42],
-    hemiSky: hexToLinearRgb(0x9ac2eb),
-    hemiGround: hexToLinearRgb(0x6b3e24),
+    hemiSky: hexToLinearRgb(BIOME_LIGHTING_PALETTE[2].hemiSky),
+    hemiGround: hexToLinearRgb(BIOME_LIGHTING_PALETTE[2].hemiGround),
     waterLit: [0.42, 0.27, 0.15],
     waterShadow: [0.16, 0.1, 0.06],
     isJungle: false,
@@ -58,15 +59,15 @@ export const BIOME_GI_SSOT = Object.freeze({
   3: Object.freeze({
     name: 'Guiana Amazon (Mecha-Boa)',
     sunDir: [SUN_DIR.x, SUN_DIR.y, SUN_DIR.z],
-    sunColor: hexToLinearRgb(0xffe8b8),
+    sunColor: hexToLinearRgb(BIOME_LIGHTING_PALETTE[3].sun),
     sunIntensity: 2.4,
     skyZenith: [0.03, 0.26, 0.76],
     skyMid: [0.11, 0.49, 0.92],
     skyHorizon: [0.44, 0.77, 0.98],
     skyAbyss: [0.07, 0.22, 0.24],
     haloTint: [1.0, 0.92, 0.72],
-    hemiSky: hexToLinearRgb(0x6ec3ff),
-    hemiGround: hexToLinearRgb(0x215829),
+    hemiSky: hexToLinearRgb(BIOME_LIGHTING_PALETTE[3].hemiSky),
+    hemiGround: hexToLinearRgb(BIOME_LIGHTING_PALETTE[3].hemiGround),
     waterLit: [0.09, 0.26, 0.2],
     waterShadow: [0.04, 0.11, 0.09],
     landLit: [0.22, 0.44, 0.13],
@@ -104,12 +105,13 @@ export function evalSkyRadiance(dx, dy, dz, biome) {
   return [r, g, b];
 }
 
+const _riverBounds = { center: 0, halfWidth: 15.5 };
+
 /** Evaluates the diffuse water/river/jungle-bank ground plane radiance at `(x, z)`. */
 export function evalFloorRadiance(x, z, biome, shadowed) {
   const wc = shadowed ? biome.waterShadow : biome.waterLit;
   if (!biome.isJungle) return wc;
-  const riverCenter = Math.sin(z * 0.014) * 7.5 + Math.cos(z * 0.031) * 3.5;
-  const riverHalfW = 15.5 + 2.2 * Math.sin(z * 0.043);
+  const { center: riverCenter, halfWidth: riverHalfW } = getAmazonRiverBounds(z, _riverBounds);
   const landMask = smoothstep(riverHalfW - 1.1, riverHalfW + 2.2, Math.abs(x - riverCenter));
   const lc = shadowed ? biome.landShadow : biome.landLit;
   return [

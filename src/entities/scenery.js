@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { applyAmbientOcclusion, applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
 import { createRadialCollarGeometry } from '../graphics/waterShaders.js';
@@ -229,9 +230,9 @@ export function createGRing(isUpgrade = false) {
   return freezeStaticMatrices(g);
 }
 
-export const CORRIDOR_MIN_Z = -310;
-export const CORRIDOR_MAX_Z = 45;
-export const CORRIDOR_SPAN = CORRIDOR_MAX_Z - CORRIDOR_MIN_Z;
+export const CORRIDOR_MIN_Z = CORRIDOR_BOUNDS.minZ;
+export const CORRIDOR_MAX_Z = CORRIDOR_BOUNDS.maxZ;
+export const CORRIDOR_SPAN = CORRIDOR_BOUNDS.spanZ;
 
 /** Populates the offshore corridor with oil rigs, radar bastions, and instanced sea-stacks. */
 export function spawnCorridorScenery(worldPropsGroup, mats) {

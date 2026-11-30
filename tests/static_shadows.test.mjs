@@ -474,7 +474,10 @@ test('Dynamic 1-DC low-poly boss shadows: S1 approach proxy, S2 Goliath horizon 
   sys.update({ state, boss: boss1, canyonBoss, boaBoss });
   assert.equal(sys.getStats().lastBakeMode, 'periodic-355m');
   assert.equal(sys.getStats().bossShadowActive, true);
-  assert.equal(sys.getStats().bossShadowTriangles, iTris);
+  const autoIronGeo = buildIronBastionShadowProxyGeometry(boss1);
+  const autoIronTris = autoIronGeo.index.count / 3;
+  autoIronGeo.dispose();
+  assert.equal(sys.getStats().bossShadowTriangles, autoIronTris);
 
   // S1 BOSS_COMBAT (isScrolling=false): hands off to 0-DC static arena-oneshot
   state.bossApproachActive = false;

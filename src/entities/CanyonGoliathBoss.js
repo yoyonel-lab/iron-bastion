@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
+import { attachBossAutoHitboxes } from './bossHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
@@ -260,15 +262,17 @@ export function createCanyonGoliathBoss(mats) {
   beamTelegraphPivot.visible = false;
   root.add(beamTelegraphPivot);
 
+  const beamLen = BOSS_BEAM_SPEC.length;
+  const gBeam = BOSS_BEAM_SPEC.goliath;
   const beamGroup = new THREE.Group();
   const beamCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.85, 0.85, 130, 12, 1, false),
+    new THREE.CylinderGeometry(gBeam.coreRadius, gBeam.coreRadius, beamLen, 12, 1, false),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 4.0, 2.6) })
   );
   beamCore.rotation.x = Math.PI / 2;
-  beamCore.position.z = 65;
+  beamCore.position.z = beamLen * 0.5;
   const beamHalo = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.35, 2.35, 130, 14, 1, true),
+    new THREE.CylinderGeometry(gBeam.haloRadius, gBeam.haloRadius, beamLen, 14, 1, true),
     new THREE.MeshBasicMaterial({
       color: new THREE.Color(0.35, 3.6, 0.85),
       transparent: true,
@@ -278,7 +282,7 @@ export function createCanyonGoliathBoss(mats) {
     })
   );
   beamHalo.rotation.x = Math.PI / 2;
-  beamHalo.position.z = 65;
+  beamHalo.position.z = beamLen * 0.5;
   beamGroup.add(beamCore, beamHalo);
   freezeStaticMatrices(beamGroup);
   beamGroup.visible = false;
@@ -292,7 +296,7 @@ export function createCanyonGoliathBoss(mats) {
   ]);
   bakeGroupVertexAO(hullRig, { radius: 4.8, strength: 1.5, minAo: 0.28, hemiWeight: 0.36 });
 
-  return {
+  const boss = {
     isAerial: true,
     root,
     carrierHull,
@@ -318,4 +322,6 @@ export function createCanyonGoliathBoss(mats) {
     coreFireTimer: 0,
     sinkTimer: 0,
   };
+  attachBossAutoHitboxes(boss);
+  return boss;
 }
