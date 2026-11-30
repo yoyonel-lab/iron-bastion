@@ -41,6 +41,12 @@ curl_http_code() {
   curl -s --connect-timeout 5 --max-time "${CURL_MAX_TIME}" -o /dev/null -w '%{http_code}' "$1" || echo "000"
 }
 
+prepare_prod_bundle() {
+  if [[ "${PREBUILT_PROD:-0}" != "1" || ! -f "${REPO_ROOT}/dist/manifest.json" ]]; then
+    node "${REPO_ROOT}/scripts/build_prod.mjs"
+  fi
+}
+
 prepare_docs_bundle() {
   command -v gitleaks >/dev/null 2>&1 || {
     echo "ERROR: gitleaks binary is required before public deploy." >&2
@@ -48,6 +54,7 @@ prepare_docs_bundle() {
   }
   "${REPO_ROOT}/scripts/gitleaks_scan.sh" full
   node "${REPO_ROOT}/scripts/sanitize_docs.mjs" --check
+  prepare_prod_bundle
   if [[ "${PREBUILT_DOCS:-0}" != "1" || ! -f "${REPO_ROOT}/docs/.vitepress/dist/index.html" ]]; then
     local sub_path="${REMOTE_PUBLIC_HTML#public_html/}"
     sub_path="${sub_path#/}"
@@ -58,13 +65,32 @@ prepare_docs_bundle() {
   "${REPO_ROOT}/scripts/gitleaks_scan.sh" dist
 }
 
+resolve_manifest_assets() {
+  local manifest_file="${REPO_ROOT}/dist/manifest.json"
+  if [[ "${ACTION}" == "rollback" || ! -f "${manifest_file}" ]]; then
+    local remote_manifest
+    remote_manifest="$(curl -fsS --connect-timeout 5 --max-time "${CURL_MAX_TIME}" "${O2SWITCH_URL}manifest.json" 2>/dev/null || true)"
+    if [[ -n "${remote_manifest}" ]]; then
+      node -e "const m=JSON.parse(process.argv[1]); console.log((m.entries?.mainJs||'src/main.js')+'|'+(m.entries?.css||'styles/main.css'));" "${remote_manifest}"
+      return 0
+    fi
+    echo "src/main.js|styles/main.css"
+    return 0
+  fi
+  node -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1],'utf8')); console.log(m.entries.mainJs+'|'+m.entries.css);" "${manifest_file}"
+}
+
 verify_remote_http() {
   [[ -n "${O2SWITCH_URL}" ]] || return 0
+  local entry_pair main_js_path main_css_path
+  entry_pair="$(resolve_manifest_assets)"
+  main_js_path="${entry_pair%%|*}"
+  main_css_path="${entry_pair##*|}"
   local code_html code_bgm code_js code_css code_replay code_gi code_docs code_ver code_api code_src code_mig code_runner
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
   code_bgm="$(curl_http_code "${O2SWITCH_URL}bgm.html")"
-  code_js="$(curl_http_code "${O2SWITCH_URL}src/main.js")"
-  code_css="$(curl_http_code "${O2SWITCH_URL}styles/main.css")"
+  code_js="$(curl_http_code "${O2SWITCH_URL}${main_js_path}")"
+  code_css="$(curl_http_code "${O2SWITCH_URL}${main_css_path}")"
   code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.replay.json")"
   code_gi="$(curl_http_code "${O2SWITCH_URL}assets/gi/sectors.gi.bin")"
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
@@ -73,7 +99,7 @@ verify_remote_http() {
   code_src="$(curl_http_code "${O2SWITCH_URL}api/src/db.php")"
   code_mig="$(curl_http_code "${O2SWITCH_URL}api/migrations/001_initial_schema.sql")"
   code_runner="$(curl_http_code "${O2SWITCH_URL}api/migrate.php")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, main.js=${code_js}, main.css=${code_css}, replay=${code_replay}, gi=${code_gi}, docs=${code_docs}, version=${code_ver}, api=${code_api}, src=${code_src}, mig=${code_mig}, runner=${code_runner})"
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, js=${code_js} [${main_js_path}], css=${code_css} [${main_css_path}], replay=${code_replay}, gi=${code_gi}, docs=${code_docs}, version=${code_ver}, api=${code_api}, src=${code_src}, mig=${code_mig}, runner=${code_runner})"
   [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_gi}" == "200" && "${code_docs}" == "200" ]] || return 1
   if [[ "${ACTION}" != "rollback" ]]; then
     [[ "${code_ver}" == "200" ]] || return 1
@@ -88,24 +114,9 @@ sync_release_bundle() {
   local dest="$1"
   shift
   rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
-    --include="/index.html" \
-    --include="/bgm.html" \
-    --include="/.htaccess" \
-    --include="/api/" \
-    --include="/api/**" \
-    --include="/assets/" \
-    --include="/assets/**" \
-    --include="/replays/" \
-    --include="/replays/*.replay.json" \
-    --include="/replays/*.trace.json" \
-    --include="/styles/" \
-    --include="/styles/**" \
-    --include="/src/" \
-    --include="/src/**" \
-    --include="/vendor/" \
-    --include="/vendor/**" \
-    --exclude="*" \
-    "${REPO_ROOT}/" "${dest}/"
+    --exclude="/docs" \
+    --exclude="/version.json" \
+    "${REPO_ROOT}/dist/" "${dest}/"
 
   rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
     "${REPO_ROOT}/docs/.vitepress/dist/" "${dest}/docs/"

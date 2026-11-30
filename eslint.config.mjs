@@ -4,7 +4,7 @@ import sonarjs from 'eslint-plugin-sonarjs';
 
 export default [
   {
-    ignores: ['vendor/**', 'node_modules/**', 'coverage/**'],
+    ignores: ['vendor/**', 'node_modules/**', 'dist/**', 'coverage/**'],
   },
   js.configs.recommended,
   {

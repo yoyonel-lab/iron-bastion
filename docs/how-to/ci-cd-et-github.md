@@ -6,14 +6,14 @@ Ce guide explique comment configurer le dépôt GitHub distant et activer le pip
 
 Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`, `x64`/`arm64`), Node `24`, cache `npm` et cache VitePress.
 
-1. **`qa-static`** *(t=0)* : `task check` (`gitleaks`, `sanitize_docs`, `node --check`, CDN), `task format:check`, `task lint`, `task cognitive` (`<= 15`), `task cve`, `task test:world:invariants`, `task test:gameplay:feasibility`, `task replay:check` (parité headless), parité `docs/data/st4d.constants.json` et **`task gi:bake:check`** (empreinte SSOT `assets/gi/sectors.gi.bin`).
-2. **`qa-unit`** *(t=0)* : `task test:unit` avec verrou de couverture `c8 >= 80 %` par fichier (lignes, branches, fonctions).
-3. **`build-docs`** *(t=0)* : `DOCS_BASE=/iron-bastion/docs/ task doc:check` (privacy, `gitleaks` + build VitePress + scan `dist`) et publication de l'artifact **`docs-dist`** (`retention-days: 3`), consommé sans rebuild par `e2e-docs` et par le poller CD du Raspberry Pi 4.
-4. **`e2e-desktop` (`7` shards : `1/7` à `7/7`), `e2e-touch` & `e2e-controls`** *(t=0)* : `task test:e2e` shardé par secteur/boss/transitions, `task test:e2e:touch` (multi-touch paysage/portrait/photo) et `task test:e2e:controls` (parité ISO DualShock 4 / Xbox / AZERTY / souris / coexistence BT Android) dans Chrome headless.
-5. **`replay-webgl-parity` (`4` shards : `sector1`, `sector2`, `sector3`, `campaign`)** *(t=0)* : `task replay:verify -- --only <target>` verrouillant la parité bit-à-bit Headless ↔ WebGL2.
-6. **`e2e-docs`** *(`needs: build-docs`)* : télécharge `docs-dist` et exécute `DOCS_BASE=/iron-bastion/docs/ task test:e2e:docs` (`dev` + `preview` en parallèle sur 22 routes).
+1. **`qa-static`** _(t=0)_ : `task check` (`gitleaks`, `sanitize_docs`, `node --check`, CDN), `task format:check`, `task lint`, `task cognitive` (`<= 15`), `task cve`, `task test:world:invariants`, `task test:gameplay:feasibility`, `task replay:check` (parité headless), parité `docs/data/st4d.constants.json` et **`task gi:bake:check`** (empreinte SSOT `assets/gi/sectors.gi.bin`).
+2. **`qa-unit`** _(t=0)_ : `task test:unit` avec verrou de couverture `c8 >= 80 %` par fichier (lignes, branches, fonctions).
+3. **`build-docs`** _(t=0)_ : `DOCS_BASE=/iron-bastion/docs/ task doc:check` (privacy, `gitleaks` + build VitePress + scan `dist`), `task build:prod` (bundle Rolldown minifié/tree-shaké + split `vendor-three` + CSS minifié + pré-compression statique `.br`/`.gz` dans `dist/`), et publication des artifacts **`docs-dist`** et **`game-dist`** (`retention-days: 3`), consommés sans rebuild par `e2e-docs` et par le poller CD du Raspberry Pi 4.
+4. **`e2e-desktop` (`7` shards : `1/7` à `7/7`), `e2e-touch` & `e2e-controls`** _(t=0)_ : `task test:e2e` shardé par secteur/boss/transitions, `task test:e2e:touch` (multi-touch paysage/portrait/photo) et `task test:e2e:controls` (parité ISO DualShock 4 / Xbox / AZERTY / souris / coexistence BT Android) dans Chrome headless.
+5. **`replay-webgl-parity` (`4` shards : `sector1`, `sector2`, `sector3`, `campaign`)** _(t=0)_ : `task replay:verify -- --only <target>` verrouillant la parité bit-à-bit Headless ↔ WebGL2.
+6. **`e2e-docs`** _(`needs: build-docs`)_ : télécharge `docs-dist` et exécute `DOCS_BASE=/iron-bastion/docs/ task test:e2e:docs` (`dev` + `preview` en parallèle sur 22 routes).
 7. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
-   - Sur `main`, dès que les 17 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère l'artifact `docs-dist` déjà audité, génère `version.json`, synchronise atomiquement par `rsync` + bascule symlink sur o2switch, vérifie les 12 codes HTTP (`200`/`403`/`405` incl. `assets/gi/sectors.gi.bin`) et publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
+   - Sur `main`, dès que les 17 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET/Node, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère les artifacts `docs-dist` et `game-dist` déjà audités, génère `version.json`, synchronise atomiquement par `rsync` + bascule symlink sur o2switch, vérifie les 12 codes HTTP (`200`/`403`/`405` incl. bundles hashés depuis `manifest.json` et `assets/gi/sectors.gi.bin`) et publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
 
 ## 2. Préparation avant un `git push`
 
@@ -27,18 +27,18 @@ task verify
 
 ## 3. Prérequis CD sur le Raspberry Pi 4 (0 secret GitHub Actions requis)
 
-Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`17/17` jobs) et le déploiement piloté en *pull* depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
+Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`17/17` jobs) et le déploiement piloté en _pull_ depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
 
-| Prérequis RPi4 | Rôle |
-| :--- | :--- |
-| `gh auth login` *(scopes `repo`, `workflow`)* | Lecture des runs `main` verts, téléchargement artifact `docs-dist`, publication du commit status `o2switch-deploy (RPi4)`. |
-| `~/.ssh/config` (`Host o2switch`) | Clé SSH dédiée o2switch (accès non-interactif `BatchMode=yes`, IP box whitelistée dans cPanel). |
-| `python3`, `git`, `rsync`, `ssh`, `gh` | Dépendances système standard (zéro Node, zéro Docker, zéro .NET). |
-| `loginctl enable-linger $USER` | Maintien du timer `systemd --user` actif après reboot sans session SSH ouverte. |
+| Prérequis RPi4                                | Rôle                                                                                                                       |
+| :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| `gh auth login` _(scopes `repo`, `workflow`)_ | Lecture des runs `main` verts, téléchargement artifact `docs-dist`, publication du commit status `o2switch-deploy (RPi4)`. |
+| `~/.ssh/config` (`Host o2switch`)             | Clé SSH dédiée o2switch (accès non-interactif `BatchMode=yes`, IP box whitelistée dans cPanel).                            |
+| `python3`, `git`, `rsync`, `ssh`, `gh`        | Dépendances système standard (zéro Node, zéro Docker, zéro .NET).                                                          |
+| `loginctl enable-linger $USER`                | Maintien du timer `systemd --user` actif après reboot sans session SSH ouverte.                                            |
 
 ## 4. Installation & exploitation du poller CD zéro-RAM (`scripts/rpi4_deploy_poller.py`)
 
-Plutôt qu'un runner GitHub Actions .NET résident (`~650 Mo` disque / `178–448 MiB` RAM / `3m05s` par deploy), le poller versionné `scripts/rpi4_deploy_poller.py` tourne en *oneshot* `systemd --user` toutes les `60 s` (**`0 Mo` RAM entre ticks**, **`1.0 s`** en veille, **`~14 s` / `7.4 s` CPU** en déploiement warm) :
+Plutôt qu'un runner GitHub Actions .NET résident (`~650 Mo` disque / `178–448 MiB` RAM / `3m05s` par deploy), le poller versionné `scripts/rpi4_deploy_poller.py` tourne en _oneshot_ `systemd --user` toutes les `60 s` (**`0 Mo` RAM entre ticks**, **`1.0 s`** en veille, **`~14 s` / `7.4 s` CPU** en déploiement warm) :
 
 ```sh
 # 1. Copier le script versionné sur le Raspberry Pi 4 :
@@ -88,7 +88,7 @@ python3 "$HOME/iron-bastion-cd/deploy_poller.py" --force  # Re-déploie le derni
 
 ## 5. Versioning SemVer, `version.json` & Releases {#versioning-releases}
 
-Iron Bastion fonctionne en **ESM natif sans bundler** : la traçabilité runtime repose sur un manifeste **`version.json` hybride** (jamais commité dans Git, `Cache-Control: no-store`) :
+Iron Bastion fonctionne en **ESM natif sans bundler en développement local** (`task play`) et déploie un **bundle production Rolldown (`dist/`) pré-compressé `.br`/`.gz`** sur o2switch (`task build:prod`, voir [ADR-0008](../adr/0008-prod-bundle-rolldown-immutable-cache-o2switch.md)). La traçabilité runtime repose sur un manifeste **`version.json` hybride** (jamais commité dans Git, `Cache-Control: no-store`) :
 
 - **Local (`task play` / `task serve`)** : `scripts/serve.sh` génère `GET /version.json` à la volée en mémoire depuis `package.json` + Git (`commitShort`, `commitDate`, `branch`, `dirty`) sans salir `git status`.
 - **Docker télémétrie (`task telemetry:serve`)** : `version.json` éphémère monté en lecture seule dans `/run/ib-version/version.json` et exposé sur `/version.json` via une directive Apache `Alias` (le dépôt reste monté `:ro` dans `/var/www/html`).

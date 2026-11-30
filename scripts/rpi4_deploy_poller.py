@@ -110,12 +110,12 @@ def http_status(url):
         return e.code, b""
 
 
-def verify_live_http(expected_sha):
+def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="styles/main.css"):
     checks = {
         "index": (BASE_URL, 200),
         "bgm": (f"{BASE_URL}bgm.html", 200),
-        "main.js": (f"{BASE_URL}src/main.js", 200),
-        "main.css": (f"{BASE_URL}styles/main.css", 200),
+        "main.js": (f"{BASE_URL}{main_js_path}", 200),
+        "main.css": (f"{BASE_URL}{main_css_path}", 200),
         "replay": (f"{BASE_URL}replays/campaign.replay.json", 200),
         "gi": (f"{BASE_URL}assets/gi/sectors.gi.bin", 200),
         "docs": (f"{BASE_URL}docs/", 200),
@@ -151,6 +151,9 @@ def deploy_run(run_info):
     ensure_repo_at_sha(sha)
     run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", SSH_HOST, "true"])
 
+    main_js_path = "src/main.js"
+    main_css_path = "styles/main.css"
+
     with tempfile.TemporaryDirectory(prefix="ib-deploy-") as tmp:
         tmp_path = Path(tmp)
         docs_dir = tmp_path / "docs-dist"
@@ -158,6 +161,16 @@ def deploy_run(run_info):
         run(["gh", "run", "download", run_id, "-R", REPO, "-n", "docs-dist", "-D", str(docs_dir)])
         if not (docs_dir / "index.html").is_file():
             raise RuntimeError("Downloaded docs-dist artifact missing index.html")
+
+        game_dir = tmp_path / "game-dist"
+        game_dir.mkdir()
+        run(["gh", "run", "download", run_id, "-R", REPO, "-n", "game-dist", "-D", str(game_dir)])
+        manifest_path = game_dir / "manifest.json"
+        if not (game_dir / "index.html").is_file() or not manifest_path.is_file():
+            raise RuntimeError("Downloaded game-dist artifact missing index.html or manifest.json")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        main_js_path = manifest["entries"]["mainJs"]
+        main_css_path = manifest["entries"]["css"]
 
         version_file = tmp_path / "version.json"
         version_file.write_text(
@@ -169,15 +182,8 @@ def deploy_run(run_info):
 
         run([
             "rsync", "-az", "--delete", f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
-            "--include=/index.html", "--include=/bgm.html", "--include=/.htaccess",
-            "--include=/api/", "--include=/api/**",
-            "--include=/assets/", "--include=/assets/**",
-            "--include=/replays/", "--include=/replays/*.replay.json", "--include=/replays/*.trace.json",
-            "--include=/styles/", "--include=/styles/**",
-            "--include=/src/", "--include=/src/**",
-            "--include=/vendor/", "--include=/vendor/**",
-            "--exclude=*",
-            f"{REPO_DIR}/", f"{SSH_HOST}:{remote_release}/",
+            "--exclude=/docs", "--exclude=/version.json",
+            f"{game_dir}/", f"{SSH_HOST}:{remote_release}/",
         ])
         run([
             "rsync", "-az", "--delete", f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
@@ -195,7 +201,7 @@ def deploy_run(run_info):
         f"ls -1dt {shlex.quote(REMOTE_RELEASES_DIR)}/* 2>/dev/null | tail -n +{KEEP_RELEASES + 1} | xargs -r rm -rf"
     )
     run(["ssh", "-o", "BatchMode=yes", SSH_HOST, switch_cmd])
-    verify_live_http(sha)
+    verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(sha + "\n", encoding="utf-8")
     post_commit_status(sha, "success", f"Atomic deploy {release_id} verified HTTP 200")
