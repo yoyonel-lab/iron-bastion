@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode, resolveBloomMode } from '../core/settings.js';
+import { resolveSupportedMsaaSamples } from '../core/gpuProfile.js';
 import { KawaseBloomPass } from './kawaseBloom.js';
 
 function isSunFlareTier(settings) {
@@ -194,7 +195,7 @@ function createSunOcclusionProbe(gl) {
  * Eliminates the redundant intermediate OutputPass RGBA16F blit by fusing AgX tone-mapping + sRGB OETF
  * directly into CinematicLensPass, plus WebGL2 disjoint timer queries for F2 per-pass GPU profiling.
  */
-export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen }) {
+export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen, gpuProfile = null }) {
   const gl = renderer.getContext();
   const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
   const sunProbe = createSunOcclusionProbe(gl);
@@ -758,7 +759,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   function syncBloomMode(cfg = settings) {
-    const mode = resolveBloomMode(cfg);
+    const mode = resolveBloomMode(cfg, window, gpuProfile);
     activeBloomMode = mode;
     ensureBloomPassForMode(mode, cfg);
     applyBloomUniformsAndOrder(mode, cfg);
@@ -860,7 +861,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
       stencilBuffer: true,
-      samples: parseInt(settings.msaa, 10) || 0,
+      samples: resolveSupportedMsaaSamples(settings.msaa, gpuProfile),
     });
 
     composer = new EffectComposer(renderer, hdrRenderTarget);
@@ -939,6 +940,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       }
     },
     getAaDebugMode: () => aaDebugMode,
+    getGpuProfile: () => gpuProfile,
+    getEffectiveMsaa: () => hdrRenderTarget?.samples ?? 0,
     getHdrRenderTarget: () => hdrRenderTarget,
     getInternalSize: () => ({ width: activeInternalW, height: activeInternalH }),
     getAllocatedSize: () => ({ width: activeMaxW, height: activeMaxH }),

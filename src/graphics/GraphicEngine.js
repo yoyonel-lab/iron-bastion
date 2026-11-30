@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { isCoarsePointer } from '../core/device.js';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
 import { shouldEnableShadows, resolveSunMode, resolveBloomMode } from '../core/settings.js';
+import { probeWebGLGpuProfile, resolveAnisotropyForProfile } from '../core/gpuProfile.js';
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
@@ -908,9 +908,10 @@ export function createGraphicEngine({
   orbitControls.maxDistance = 95;
   orbitControls.enabled = false;
 
+  const gpuProfile = probeWebGLGpuProfile(renderer.getContext());
   const textures = buildTextures({ size: settings?.preset === 'MOBILE' ? 128 : 256 });
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
-  applyTextureAnisotropy(textures, isCoarsePointer() ? 1 : Math.min(8, maxAniso));
+  applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
 
   const shadowsOn = shouldEnableShadows(settings);
   renderer.shadowMap.enabled = shadowsOn;
@@ -932,7 +933,7 @@ export function createGraphicEngine({
     oceanMesh,
     vistaRings,
     updateBiome,
-  } = createEnvironment(scene, renderer, textures, settings);
+  } = createEnvironment(scene, renderer, textures, settings, gpuProfile);
   const waterVfx = createWaterVfx(scene, textures, settings);
   const waterPenetration = createWaterPenetrationSystem(scene, textures, settings, oceanMat);
   const waterReflections = createWaterReflectionSystem({
@@ -951,6 +952,7 @@ export function createGraphicEngine({
     camera,
     settings,
     isProfilerOpen,
+    gpuProfile,
   });
 
   const gpuManager = createGpuResourceManager();
@@ -1339,6 +1341,8 @@ export function createGraphicEngine({
     getWaterDebugMode,
     setAaDebugMode,
     getAaDebugMode,
+    gpuProfile,
+    getGpuProfile: () => gpuProfile,
     getStaticShadowStats: () => ({
       ...staticShadows.getStats(),
       debug: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5,

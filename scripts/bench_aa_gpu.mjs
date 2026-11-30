@@ -28,7 +28,9 @@ const ALL_MODES = {
   SPEC_AA: { label: 'SPEC_AA', apply: true, fxaa: false, specularAA: true, msaa: 0 },
   FXAA: { label: 'FXAA', apply: true, fxaa: true, specularAA: false, msaa: 0 },
   FXAA_SPEC: { label: 'FXAA_SPEC', apply: true, fxaa: true, specularAA: true, msaa: 0 },
+  MSAA2_SPEC: { label: 'MSAA2_SPEC', apply: true, fxaa: false, specularAA: true, msaa: 2 },
   MSAA4: { label: 'MSAA4', apply: true, fxaa: false, specularAA: false, msaa: 4 },
+  MSAA4_SPEC: { label: 'MSAA4_SPEC', apply: true, fxaa: false, specularAA: true, msaa: 4 },
 };
 
 function splitUpperList(raw) {
@@ -67,7 +69,7 @@ function parseCliArgs(argv) {
     adb: false,
     baseline: false,
     serial: '',
-    browser: 'com.android.chrome',
+    browser: process.env.ANDROID_BROWSER || 'com.brave.browser',
     out: null,
     captureDir: null,
     sampleMs: 2000,
@@ -102,9 +104,12 @@ async function applyPresetAndAaMode(evalJS, preset, modeSpec) {
     }
     g.toggleProfiler(true);
     const sz = g.postfx.getInternalSize();
+    const gp = g.getGpuProfile?.();
     return {
+      gpuProfile: gp?.id || 'UNKNOWN',
       preset: g.settings.preset,
       msaa: Number(g.settings.msaa) || 0,
+      effectiveMsaa: g.getEffectiveMsaa?.() ?? (Number(g.settings.msaa) || 0),
       fxaa: Boolean(g.settings.fxaa),
       specularAA: g.settings.specularAA !== false,
       res: sz.width + 'x' + sz.height,
@@ -287,9 +292,11 @@ async function runBenchMatrix(session, opts, serial) {
         const metrics = await sampleWindow(session.call, opts.sampleMs);
         const batt = serial ? readAndroidBattery(serial) : {};
         rows.push({
+          gpuProfile: applied.gpuProfile,
           preset,
           scene: sc.id,
           mode: modeSpec.label,
+          effMsaa: applied.effectiveMsaa,
           res: applied.res,
           rtCount: applied.rtCount,
           ...metrics,

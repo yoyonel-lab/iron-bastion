@@ -684,3 +684,89 @@ test('telemetry_report CLI queries, summarizes, and formats SQLite sessions clea
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('telemetry captures GPU profile and AA/bloom/GI/water config fields and migration 005 applies cleanly', async () => {
+  const env = makeEnv({ coarse: true });
+  const renderer = makeMockRenderer({ withDebugExt: true, withTimer: false });
+  const postfx = {
+    getInternalSize: () => ({ width: 1102, height: 419 }),
+    getGpuProfile: () => ({
+      id: 'TBDR_MOBILE',
+      architecture: 'tbdr',
+      source: 'renderer',
+      hasMultisampledRTT: false,
+      policy: { maxAnisotropy: 1 },
+    }),
+    getEffectiveMsaa: () => 0,
+    getBloomMode: () => 'kawase',
+    gpuTimesMs: { scene: null, bloom: null, grade: null },
+  };
+  const settings = {
+    telemetry: true,
+    preset: 'HIGH',
+    resScale: 100,
+    dprCap: '1.35',
+    msaa: 0,
+    fxaa: true,
+    specularAA: true,
+    giMode: 2,
+    waterReflectionMode: 2,
+    staticShadowMode: 2,
+    fpsFloor: 60,
+    autoFire: true,
+  };
+  const tel = createSessionTelemetry({
+    state: { fsm: { current: 'ATTRACT' } },
+    settings,
+    renderer,
+    postfx,
+    win: env.win,
+    nav: env.nav,
+    doc: env.doc,
+    urlParams: new URLSearchParams('ref=qa'),
+  });
+  const payload = tel.buildPayload('test');
+  assert.equal(payload.hardware.gpuProfileId, 'TBDR_MOBILE');
+  assert.equal(payload.hardware.gpuProfileArch, 'tbdr');
+  assert.equal(payload.hardware.gpuProfileSource, 'renderer');
+  assert.equal(payload.hardware.hasMultisampledRtt, false);
+  assert.equal(payload.config.effectiveMsaa, 0);
+  assert.equal(payload.config.fxaa, true);
+  assert.equal(payload.config.specularAA, true);
+  assert.equal(payload.config.bloomMode, 'kawase');
+  assert.equal(payload.config.anisoActive, 1);
+  assert.equal(payload.config.giMode, 2);
+  assert.equal(payload.config.waterReflMode, 2);
+
+  // Verify SQLite migrations 001..005 apply cleanly end-to-end
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  const migDir = path.resolve(process.cwd(), 'api/migrations');
+  const files = fs
+    .readdirSync(migDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const f of files) {
+    db.exec(fs.readFileSync(path.join(migDir, f), 'utf8'));
+  }
+  const cols = db
+    .prepare('PRAGMA table_info(sessions)')
+    .all()
+    .map((r) => r.name);
+  for (const col of [
+    'gpu_profile_id',
+    'gpu_profile_arch',
+    'gpu_profile_source',
+    'has_multisampled_rtt',
+    'effective_msaa',
+    'fxaa',
+    'specular_aa',
+    'bloom_mode',
+    'aniso_active',
+    'gi_mode',
+    'water_refl_mode',
+  ]) {
+    assert.ok(cols.includes(col), `Expected migration 005 column ${col}`);
+  }
+  db.close();
+});

@@ -249,6 +249,35 @@ function sanitizeShipLiverySettings(settings) {
   return settings;
 }
 
+export function hasSavedSettings(storage = globalThis.localStorage) {
+  try {
+    return Boolean(storage?.getItem?.(STORAGE_KEY));
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Computes the optimal preset & AA settings for a detected `gpuProfile`.
+ * Used on first launch (no saved localStorage), GPU architecture change, or explicit reset.
+ */
+export function buildOptimalSettingsForGpuProfile(gpuProfile) {
+  const presetName = gpuProfile?.policy?.defaultPreset || 'HIGH';
+  const preset = PRESETS[presetName] || PRESETS.HIGH;
+  const out = {
+    ...preset,
+    preset: presetName,
+    resCeiling: preset.resScale,
+    gpuProfileId: gpuProfile?.id || null,
+  };
+  if (gpuProfile?.id === 'SOFTWARE' && gpuProfile.policy?.preferredHighAa) {
+    Object.assign(out, gpuProfile.policy.preferredHighAa);
+  }
+  if (gpuProfile?.id === 'TBDR_MOBILE') {
+    Object.assign(out, UI_THEME_PRESETS.MINIMAL, { hudStyle: 'MINIMAL' });
+  }
+  return out;
+}
 export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
@@ -288,12 +317,16 @@ export function shouldEnableShadows(_settings, _win = globalThis.window) {
  *   at -82% RTs and -77% passes vs 11-RT UnrealBloomPass)
  * - `'unreal'`: desktop 11-RT 5-mip UnrealBloomPass (or mobile ULTRA)
  */
-export function resolveBloomMode(settings, win = globalThis.window) {
+export function resolveBloomMode(settings, win = globalThis.window, gpuProfile = null) {
   if (!settings || (settings.bloomStr ?? 0) <= 0.001) return 'off';
   const forced = settings.bloomMode;
   if (forced === 'unreal' || forced === 'kawase' || forced === 'fast' || forced === 'off') return forced;
   const bDiv = Number.parseInt(settings.bloomDiv, 10) || 2;
   if (bDiv >= 8) return 'fast';
+  const policy = gpuProfile?.policy?.bloomPolicy;
+  if (policy === 'fast') return 'fast';
+  if (policy === 'kawase-non-ultra') return settings.preset === 'ULTRA' ? 'unreal' : 'kawase';
+  if (policy === 'unreal') return 'unreal';
   if (isCoarsePointer(win) && settings.preset !== 'ULTRA') return 'kawase';
   return 'unreal';
 }

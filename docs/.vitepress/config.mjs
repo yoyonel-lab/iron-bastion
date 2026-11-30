@@ -149,6 +149,10 @@ export default withMermaid(
               text: 'ADR-0008 · Bundle Prod Rolldown & Cache o2switch',
               link: '/adr/0008-prod-bundle-rolldown-immutable-cache-o2switch',
             },
+            {
+              text: 'ADR-0009 · Profils GPU & Chemins Runtime',
+              link: '/adr/0009-gpu-architecture-profiles',
+            },
           ],
         },
         {

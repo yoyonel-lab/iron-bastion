@@ -288,6 +288,9 @@ export function createDebugApi({
     physicsEngine: sim.physicsEngine || null,
     getFsmState: () => state.fsm?.current || null,
     getFsmHistory: () => sim.fsm?.getHistory?.() || [],
+    getGpuProfile: () => postfx?.getGpuProfile?.() ?? null,
+    getEffectiveMsaa: () => postfx?.getEffectiveMsaa?.() ?? 0,
+    resetToGpuOptimal: () => settingsStore?.applyGpuProfileDefaults?.(postfx?.getGpuProfile?.()) ?? false,
     getDrawCalls: () => renderer.info.render.calls,
     getMemoryInfo: () => ({
       geometries: renderer.info.memory.geometries,

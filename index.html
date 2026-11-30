@@ -916,6 +916,25 @@
           <div class="pause-body">
             <!-- TAB 1: GRAPHICS -->
             <div id="pause-tab-graphics" class="pause-tabpanel" role="tabpanel" aria-labelledby="tab-btn-graphics">
+              <div id="gpu-profile-banner" class="gpu-banner" role="status" aria-live="polite">
+                <div class="gpu-banner-head">
+                  <div class="gpu-banner-id">
+                    <span id="gpu-profile-badge" class="gpu-badge">GPU AUTO</span>
+                    <strong id="gpu-profile-name" class="gpu-name">Detecting WebGL2…</strong>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-gpu-auto"
+                    class="gpu-auto-btn"
+                    title="Appliquer les réglages optimaux détectés pour ce GPU"
+                  >
+                    AUTO (GPU)
+                  </button>
+                </div>
+                <div id="gpu-profile-summary" class="gpu-summary"></div>
+                <div id="gpu-profile-advice" class="gpu-advice"></div>
+              </div>
+
               <div class="p-row p-row-preset">
                 <div class="p-k">
                   <span class="lbl">QUALITY PRESET</span>

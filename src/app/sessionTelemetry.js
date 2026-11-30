@@ -105,6 +105,7 @@ export function detectHardwareProfile({
 } = {}) {
   const ua = typeof nav?.userAgent === 'string' ? nav.userAgent : '';
   const glInfo = readWebGlProfile(renderer);
+  const gp = postfx?.getGpuProfile?.() || null;
   const fbo = postfx?.getInternalSize?.() || { width: 0, height: 0 };
   const vw = Math.round(win?.innerWidth || 0);
   const vh = Math.round(win?.innerHeight || 0);
@@ -117,6 +118,10 @@ export function detectHardwareProfile({
   const conn = nav?.connection;
   return {
     ...glInfo,
+    gpuProfileId: truncate(String(gp?.id || ''), 24),
+    gpuProfileArch: truncate(String(gp?.architecture || ''), 16),
+    gpuProfileSource: truncate(String(gp?.source || ''), 16),
+    hasMultisampledRtt: Boolean(gp?.hasMultisampledRTT),
     deviceType: resolveDeviceType(win, nav),
     platform,
     platformVersion: truncate(platFallback.platformVersion, 24),
@@ -428,6 +433,13 @@ export function createSessionTelemetry({
         resScaleDrops,
         dprCap: truncate(String(settings.dprCap || '1.0'), 8),
         msaa: Number(settings.msaa) || 0,
+        effectiveMsaa: postfx?.getEffectiveMsaa?.() ?? (Number(settings.msaa) || 0),
+        fxaa: Boolean(settings.fxaa),
+        specularAA: settings.specularAA !== false,
+        bloomMode: truncate(String(postfx?.getBloomMode?.() || ''), 16),
+        anisoActive: postfx?.getGpuProfile?.()?.policy?.maxAnisotropy ?? 1,
+        giMode: Number(settings.giMode) || 0,
+        waterReflMode: Number(settings.waterReflectionMode) || 0,
         staticShadowMode: Number(settings.staticShadowMode) || 0,
         fpsFloor: Number(settings.fpsFloor) || 0,
         autoFire: Boolean(settings.autoFire),

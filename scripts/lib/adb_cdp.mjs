@@ -150,6 +150,32 @@ function attachCdpSocket(ws) {
   return { call, evalJS, errors };
 }
 
+export async function wakeAndroidDisplay120Hz(call) {
+  try {
+    await call('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: 16, y: 16, id: 1 }],
+    });
+    await call('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await call('Runtime.evaluate', {
+      expression: `(async () => {
+        if (!document.fullscreenElement && document.documentElement?.requestFullscreen) {
+          await document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+        }
+        return Boolean(document.fullscreenElement);
+      })()`,
+      userGesture: true,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+  } catch {
+    // ignore if browser blocks fullscreen or input dispatch
+  }
+}
+
 export async function openAndroidSession({ serial, browser, httpPort, query = 'noattract=1&shaderDebug=1' }) {
   const cdpPort = await getFreePort();
   adbCmd(serial, ['reverse', `tcp:${httpPort}`, `tcp:${httpPort}`]);
@@ -179,6 +205,7 @@ export async function openAndroidSession({ serial, browser, httpPort, query = 'n
   const { call, evalJS, errors } = attachCdpSocket(ws);
   await call('Runtime.enable');
   await call('Page.enable');
+  await wakeAndroidDisplay120Hz(call);
   return {
     call,
     evalJS,

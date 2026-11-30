@@ -121,8 +121,9 @@ function buildCloudNoiseTexture(size = 512) {
  * pre-baked PMREM IBL environment, directional/hemisphere lights, and
  * GGX sun-glitter cerulean ocean.
  */
-export function createEnvironment(scene, renderer, textures, settings) {
+export function createEnvironment(scene, renderer, textures, settings, gpuProfile = null) {
   const isMobile = settings?.preset === 'MOBILE';
+  const useCompactPmrem = isMobile || (gpuProfile?.policy?.pmremSize ?? 256) <= 64;
   const cloudTex = buildCloudNoiseTexture(isMobile ? 256 : 512);
   const horizonTex = buildHorizonPanoramaTexture(isMobile ? 512 : 1024, isMobile ? 64 : 128);
   const skyUniforms = {
@@ -327,7 +328,7 @@ export function createEnvironment(scene, renderer, textures, settings) {
     envSea.position.y = -2;
     envScene.add(envSea);
     let envRT;
-    if (isMobile) {
+    if (useCompactPmrem) {
       const cubeRT = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
       const cubeCam = new THREE.CubeCamera(0.1, 120, cubeRT);
       cubeCam.update(renderer, envScene);
