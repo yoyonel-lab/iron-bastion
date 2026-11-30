@@ -2,7 +2,7 @@
 
 - **Statut :** Accepté
 - **Date :** 2026-11-30
-- **Portée :** [gpuProfile.js](../../src/core/gpuProfile.js), [settings.js](../../src/core/settings.js), [postfx.js](../../src/graphics/postfx.js), [environment.js](../../src/graphics/environment.js), [GraphicEngine.js](../../src/graphics/GraphicEngine.js), [main.js](../../src/main.js), [debugApi.js](../../src/app/debugApi.js), [bench_aa_gpu.mjs](../../scripts/bench_aa_gpu.mjs)
+- **Portée :** [gpuProfile.js](../../src/core/gpuProfile.js), [settings.js](../../src/core/settings.js), [settingsStore.js](../../src/core/settingsStore.js), [postfx.js](../../src/graphics/postfx.js), [environment.js](../../src/graphics/environment.js), [GraphicEngine.js](../../src/graphics/GraphicEngine.js), [settingsPanel.js](../../src/ui/settingsPanel.js), [sessionTelemetry.js](../../src/app/sessionTelemetry.js), [main.js](../../src/main.js), [debugApi.js](../../src/app/debugApi.js), `api/migrations/005_gpu_profile_and_aa.sql`, [bench_aa_gpu.mjs](../../scripts/bench_aa_gpu.mjs)
 - **Références liées :** [ADR-0005 · Anti-Aliasing Fusionné](./0005-fused-perceptual-fxaa-specular-aa.md), [ADR-0006 · DRS Zéro-Réallocation & Dual-Kawase](./0006-zero-realloc-drs-kawase-bloom-honest-1pct.md)
 
 ---
@@ -57,3 +57,13 @@ Introduire un module fondationnel pur [src/core/gpuProfile.js](../../src/core/gp
 | **Mali-G610** (`TBDR_MOBILE`, `HIGH 1102×419`) | **`FXAA_SPEC` *(après, 4 RTs)*** | `0` | **`4`** | **`56.5`** | **`21.7`** | **`3.12 ms`** | **Progression (+) (`+3.3 FPS`, `-16.7 %` burst)** |
 | **Mali-G610** (`TBDR_MOBILE`, `HIGH 1102×419`) | `MSAA4_SPEC` *(avant, 13 RTs)* | `4` | `13` | `46.2` | `8.8` | `6.60 ms` | Baseline ADR-0005 |
 | **Mali-G610** (`TBDR_MOBILE`, `HIGH 1102×419`) | **`MSAA4_SPEC` *(après, 4 RTs)*** | `4` | **`4`** | **`58.1`** | **`21.7`** | **`3.45 ms`** | **Progression (+) (`+11.9 FPS`, `-47.7 %` burst)** |
+
+---
+
+## 5. UX `F3 → GRAPHICS` & Télémétrie SQLite (`005_gpu_profile_and_aa.sql`)
+
+- **UI `F3 → GRAPHICS`** ([settingsPanel.js](../../src/ui/settingsPanel.js), `index.html`, [main.css](../../styles/main.css)) : bandeau `#gpu-profile-banner` affichant le profil détecté (`DESKTOP IGPU · IMR`, `MOBILE TBDR`, …), le nom GPU court (`formatGpuRendererShort`), le résumé pipeline actif (`Bloom / AA / Aniso / PMREM`), un bouton `AUTO (GPU)` (`applyGpuProfileDefaults`), le marqueur `★` sur le `.preset-btn` recommandé et un avertissement ambre dynamique dès qu'un réglage s'écarte de la politique GPU (ex. `MSAA 4×` sur iGPU ou TBDR sans RTT).
+- **Télémétrie anonyme & Dashboard** ([sessionTelemetry.js](../../src/app/sessionTelemetry.js), `api/migrations/005_gpu_profile_and_aa.sql`, `api/src/validator.php`, `api/src/repository.php`, `api/src/analytics.php`, `api/views/dashboard.php`) :
+  - **Hardware** : `gpu_profile_id`, `gpu_profile_arch`, `gpu_profile_source`, `has_multisampled_rtt`.
+  - **Config active** : `effective_msaa`, `fxaa`, `specular_aa`, `bloom_mode`, `aniso_active`, `gi_mode`, `water_refl_mode`.
+  - Exposés en badge profil + ligne AA/Bloom dans le tableau *Recent Sessions* et dans l'export CSV.

@@ -200,7 +200,11 @@
             </td>
             <td><?= $s['ref'] !== '' ? '<wa-badge variant="brand" appearance="filled" pill>' . ib_h($s['ref']) . '</wa-badge>' : '<span class="mut">&mdash;</span>' ?></td>
             <td>
-              <?= ib_h($deviceLabel) ?><br>
+              <?= ib_h($deviceLabel) ?>
+              <?php if (!empty($s['gpu_profile_id'])): ?>
+                <wa-badge variant="brand" appearance="outlined" pill><?= ib_h($s['gpu_profile_id']) ?></wa-badge>
+              <?php endif; ?>
+              <br>
               <span class="gpu mut" title="<?= ib_h($s['gpu_renderer']) ?>"><?= ib_h($s['gpu_renderer'] ?: 'N/A') ?></span>
               <?php if ($envLine !== ''): ?><br><span class="mut"><?= ib_h($envLine) ?></span><?php endif; ?>
             </td>
@@ -208,6 +212,14 @@
               <wa-badge variant="neutral" appearance="filled" pill><?= ib_h($s['preset_current']) ?></wa-badge>
               <span><?= (int) $s['res_scale_min'] ?>%</span><br>
               <span class="mut"><?= (int) $s['fbo_w'] ?>&times;<?= (int) $s['fbo_h'] ?> @<?= ib_h($s['dpr']) ?>x</span>
+              <?php
+                $cfgBits = [];
+                if ((int) ($s['effective_msaa'] ?? 0) > 0) $cfgBits[] = 'MSAA' . (int) $s['effective_msaa'] . 'x';
+                if (!empty($s['fxaa'])) $cfgBits[] = 'FXAA';
+                if (!empty($s['specular_aa'])) $cfgBits[] = 'SpecAA';
+                if (!empty($s['bloom_mode'])) $cfgBits[] = (string) $s['bloom_mode'];
+              ?>
+              <?php if ($cfgBits): ?><br><span class="mut"><?= ib_h(implode(' · ', $cfgBits)) ?></span><?php endif; ?>
             </td>
             <td>
               <div class="perf-row">
