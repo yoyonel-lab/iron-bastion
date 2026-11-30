@@ -183,7 +183,7 @@ tasks:
       - node ./scripts/record_obs.mjs --mode check
 
   replay:video:
-    desc: Enregistrer une vidéo 1080p60 + audio isolé via OBS Studio d'un replay 100% (TARGET=sector1|sector2|sector3|campaign|all, WIDTH=1920, HEIGHT=1080, FPS=60, FORMAT=mp4|mkv, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=vbr|cqp, BITRATE=12000, MAXRATE=16000, AUDIO=isolated|desktop|off, ANALYSIS=0|1, BACKGROUND=1|0)
+    desc: Enregistrer une vidéo 1080p60 + audio isolé via OBS Studio d'un replay 100% (TARGET=sector1|sector2|sector3|campaign|all, ENCODER=vaapi|hevc_vaapi|x264, RATE_CONTROL=cqp|vbr, QP=24, FULLSCREEN=0|1, SNAPSHOTS=0|1, AUDIO=isolated|desktop|off, BACKGROUND=1|0)
     vars:
       TARGET: '{{.TARGET | default "sector1"}}'
       WIDTH: '{{.WIDTH | default "1920"}}'
@@ -191,16 +191,39 @@ tasks:
       FPS: '{{.FPS | default "60"}}'
       FORMAT: '{{.FORMAT | default "mp4"}}'
       ENCODER: '{{.ENCODER | default "vaapi"}}'
-      RATE_CONTROL: '{{.RATE_CONTROL | default "vbr"}}'
+      PRESET: '{{.PRESET | default "veryfast"}}'
+      RATE_CONTROL: '{{.RATE_CONTROL | default "cqp"}}'
+      QP: '{{.QP | default "24"}}'
       BITRATE: '{{.BITRATE | default "12000"}}'
       MAXRATE: '{{.MAXRATE | default "16000"}}'
       AUDIO: '{{.AUDIO | default "isolated"}}'
       MONITOR_AUDIO: '{{.MONITOR_AUDIO | default "0"}}'
       ANALYSIS: '{{.ANALYSIS | default "0"}}'
       BACKGROUND: '{{.BACKGROUND | default "1"}}'
+      FULLSCREEN: '{{.FULLSCREEN | default "0"}}'
+      SNAPSHOTS: '{{.SNAPSHOTS | default "0"}}'
       VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
     cmds:
-      - node ./scripts/record_obs.mjs --mode replay --target "{{.TARGET}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --rate-control "{{.RATE_CONTROL}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --analysis "{{.ANALYSIS}}" --background "{{.BACKGROUND}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+      - node ./scripts/record_obs.mjs --mode replay --target "{{.TARGET}}" --width "{{.WIDTH}}" --height "{{.HEIGHT}}" --fps "{{.FPS}}" --format "{{.FORMAT}}" --encoder "{{.ENCODER}}" --preset "{{.PRESET}}" --rate-control "{{.RATE_CONTROL}}" --qp "{{.QP}}" --bitrate "{{.BITRATE}}" --maxrate "{{.MAXRATE}}" --audio "{{.AUDIO}}" --monitor-audio "{{.MONITOR_AUDIO}}" --analysis "{{.ANALYSIS}}" --background "{{.BACKGROUND}}" --fullscreen "{{.FULLSCREEN}}" --snapshots "{{.SNAPSHOTS}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
+
+  replay:youtube:
+    aliases: [youtube:publish]
+    desc: Chaîne complète en 1 commande (capture OBS 1080p60 CQP -> compression YouTube hqdn3d+libx264 -> miniature -> upload YouTube via yutu) (TARGET=campaign|sector1|sector2|sector3, PRIVACY=unlisted|public|private, CRF=16, PRESET=medium, SKIP_RECORD=0|1, DRY_RUN=0|1, TITLE="")
+    vars:
+      TARGET: '{{.TARGET | default "campaign"}}'
+      PRIVACY: '{{.PRIVACY | default "unlisted"}}'
+      CRF: '{{.CRF | default "16"}}'
+      PRESET: '{{.PRESET | default "medium"}}'
+      QP: '{{.QP | default "24"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+      SKIP_RECORD: '{{.SKIP_RECORD | default "0"}}'
+      SKIP_ENCODE: '{{.SKIP_ENCODE | default "0"}}'
+      DRY_RUN: '{{.DRY_RUN | default "0"}}'
+      TITLE: '{{.TITLE | default ""}}'
+      DESCRIPTION: '{{.DESCRIPTION | default ""}}'
+      VIDEO_OUT: '{{.VIDEO_OUT | default "artifacts/replays"}}'
+    cmds:
+      - node ./scripts/publish_youtube.mjs --target "{{.TARGET}}" --privacy "{{.PRIVACY}}" --crf "{{.CRF}}" --preset "{{.PRESET}}" --qp "{{.QP}}" --analysis "{{.ANALYSIS}}" --skip-record "{{.SKIP_RECORD}}" --skip-encode "{{.SKIP_ENCODE}}" --dry-run "{{.DRY_RUN}}" --title "{{.TITLE}}" --description "{{.DESCRIPTION}}" --out-dir "{{.VIDEO_OUT}}" {{.CLI_ARGS}}
 
   record:run:
     aliases: [play:record]

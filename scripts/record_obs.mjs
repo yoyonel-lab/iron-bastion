@@ -71,19 +71,21 @@ export function parseCli(argv) {
   const fps = Number(readFlag(argv, '--fps', '60'));
   const format = readFlag(argv, '--format', 'mp4').toLowerCase();
   const encoder = readFlag(argv, '--encoder', 'vaapi').toLowerCase();
-  const rateControl = readFlag(argv, '--rate-control', 'vbr').toUpperCase();
+  const rateControl = readFlag(argv, '--rate-control', 'cqp').toUpperCase();
   const bitrate = Number(readFlag(argv, '--bitrate', '12000'));
   const maxrate = Number(readFlag(argv, '--maxrate', '16000'));
   const qp = Number(readFlag(argv, '--qp', '24'));
   const crf = Number(readFlag(argv, '--crf', '18'));
+  const preset = readFlag(argv, '--preset', 'veryfast').toLowerCase();
   const audio = readFlag(argv, '--audio', 'isolated').toLowerCase();
   const monitorDefault = mode === 'live' ? '1' : '0';
   const monitorAudio = readFlag(argv, '--monitor-audio', monitorDefault) === '1';
   const analysis = readFlag(argv, '--analysis', '0') === '1';
   const bgDefault = mode === 'replay' ? '1' : '0';
   const background = readFlag(argv, '--background', bgDefault) === '1';
-  const fullscreenOpt = readFlag(argv, '--fullscreen', 'auto').toLowerCase();
+  const fullscreenOpt = readFlag(argv, '--fullscreen', '0').toLowerCase();
   const fullscreen = fullscreenOpt === '1' || (fullscreenOpt === 'auto' && width >= 1920 && height >= 1080);
+  const snapshots = readFlag(argv, '--snapshots', '0') === '1';
   const query = readFlag(argv, '--query', '');
   const outDir = path.resolve(ROOT, readFlag(argv, '--out-dir', 'artifacts/replays'));
   const maxSec = Number(readFlag(argv, '--max-sec', '0'));
@@ -115,11 +117,13 @@ export function parseCli(argv) {
     maxrate,
     qp,
     crf,
+    preset,
     audio,
     monitorAudio,
     analysis,
     background,
     fullscreen,
+    snapshots,
     query,
     outDir,
     maxSec,
@@ -225,6 +229,7 @@ async function startObsHarness(opts, envCheck, audioDeviceId, winMeta) {
     maxrate: opts.maxrate,
     qp: opts.qp,
     crf: opts.crf,
+    preset: opts.preset,
     audioDeviceId,
     wsPort,
   });
@@ -351,7 +356,26 @@ async function prepareGamePage(session, sinkName = null) {
   }
 }
 
-async function monitorReplayRecording({ obsWs, session, data, opts, snapDir, targetName }) {
+async function maybeCaptureScheduledSnapshots({
+  obsWs,
+  evalJS,
+  snapDir,
+  targetName,
+  opts,
+  snapThresholds,
+  frac,
+  snapshots,
+}) {
+  if (!opts.snapshots) return;
+  for (const s of snapThresholds) {
+    if (!s.done && frac >= s.frac) {
+      s.done = true;
+      snapshots.push(await captureFormalSnapshot(obsWs, evalJS, snapDir, targetName, s.tag, opts));
+    }
+  }
+}
+
+async function monitorReplayRecording({ obsWs, session, data, opts, snapDir, targetName, isAborted }) {
   const snapThresholds = [
     { frac: 0.03, tag: '01_start', done: false },
     { frac: 0.35, tag: '02_corridor', done: false },
@@ -362,8 +386,9 @@ async function monitorReplayRecording({ obsWs, session, data, opts, snapDir, tar
   let lastStats = null;
   let lastRec = null;
 
-  while (true) {
+  while (!isAborted()) {
     await sleep(500);
+    if (isAborted()) break;
     const [status, rec, stats] = await Promise.all([
       session.evalJS('window.__IRON_BASTION__.getReplayStatus()'),
       obsWs.call('GetRecordStatus'),
@@ -377,20 +402,86 @@ async function monitorReplayRecording({ obsWs, session, data, opts, snapDir, tar
     const pct = (frac * 100).toFixed(1).padStart(5);
     logObsProgress('replay', rec, stats, `tick=${String(tick).padStart(5)}/${total} (${pct}%) `);
 
-    for (const s of snapThresholds) {
-      if (!s.done && frac >= s.frac) {
-        s.done = true;
-        snapshots.push(await captureFormalSnapshot(obsWs, session.evalJS, snapDir, targetName, s.tag, opts));
-      }
-    }
+    await maybeCaptureScheduledSnapshots({
+      obsWs,
+      evalJS: session.evalJS,
+      snapDir,
+      targetName,
+      opts,
+      snapThresholds,
+      frac,
+      snapshots,
+    });
     const elapsedSec = (Date.now() - startedAt) / 1000;
     if (status?.done || (opts.maxSec > 0 && elapsedSec >= opts.maxSec)) break;
   }
 
-  await sleep(1500);
-  snapshots.push(await captureFormalSnapshot(obsWs, session.evalJS, snapDir, targetName, '04_finish', opts));
+  if (!isAborted()) {
+    await sleep(1500);
+    if (opts.snapshots) {
+      snapshots.push(await captureFormalSnapshot(obsWs, session.evalJS, snapDir, targetName, '04_finish', opts));
+    }
+  }
   if (process.stdout.isTTY) process.stdout.write('\n');
-  return { snapshots, lastStats, lastRec };
+  return { snapshots, lastStats, lastRec, aborted: isAborted() };
+}
+
+async function cleanupReplayObs(obs, recordingActive, abortSignal) {
+  if (!obs) return;
+  if (recordingActive && obs.obsWs) {
+    try {
+      const rawPath = await stopObsRecording(obs.obsWs);
+      if (abortSignal && rawPath && fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
+    } catch {}
+  }
+  await shutdownObsProcess(obs.obsWs, obs.obsChild.proc);
+  obs.obsCfg.cleanup();
+}
+
+function buildReplayResult({
+  targetName,
+  outPath,
+  t0,
+  encoder,
+  winMeta,
+  startStats,
+  lastStats,
+  probe,
+  data,
+  status,
+  opts,
+  errors,
+  snapshots,
+}) {
+  const diffs = opts.maxSec > 0 ? [] : diffParity(data.expected, status.actual);
+  const renderSkipped = Math.max(
+    0,
+    (lastStats?.renderSkippedFrames ?? 0) - (startStats?.renderSkippedFrames ?? 0)
+  );
+  const outputSkipped = Math.max(
+    0,
+    (lastStats?.outputSkippedFrames ?? 0) - (startStats?.outputSkippedFrames ?? 0)
+  );
+  const sizeMb = (fs.statSync(outPath).size / (1024 * 1024)).toFixed(2);
+  const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
+  const ok = diffs.length === 0 && errors.length === 0 && (opts.maxSec > 0 || status.done);
+  return {
+    ok,
+    targetName,
+    outPath,
+    sizeMb,
+    elapsedSec,
+    encoder,
+    winMeta,
+    renderSkipped,
+    outputSkipped,
+    avgObsFps: Number((lastStats?.activeFps || 0).toFixed(2)),
+    probe,
+    diffs,
+    errors,
+    snapshots,
+    actual: status.actual,
+  };
 }
 
 async function recordReplayTarget(port, fileName, opts, envCheck) {
@@ -406,6 +497,14 @@ async function recordReplayTarget(port, fileName, opts, envCheck) {
   const prevWin = opts.background ? getActiveWindowId() : null;
   let session = null;
   let obs = null;
+  let recordingActive = false;
+  let abortSignal = null;
+  const onSig = (sig) => {
+    abortSignal = sig;
+  };
+  process.once('SIGINT', onSig);
+  process.once('SIGTERM', onSig);
+
   try {
     const url = `http://127.0.0.1:${port}/index.html?noattract=1`;
     session = await openSession(
@@ -437,6 +536,7 @@ async function recordReplayTarget(port, fileName, opts, envCheck) {
 
     const startStats = await obs.obsWs.call('GetStats');
     await startObsRecording(obs.obsWs);
+    recordingActive = true;
 
     await session.call('Runtime.evaluate', {
       expression: `(async () => {
@@ -453,57 +553,48 @@ async function recordReplayTarget(port, fileName, opts, envCheck) {
       ensureSinkInputsFullVolume(audio.sinkName);
     }
 
-    const { snapshots, lastStats } = await monitorReplayRecording({
+    const { snapshots, lastStats, aborted } = await monitorReplayRecording({
       obsWs: obs.obsWs,
       session,
       data,
       opts,
       snapDir,
       targetName,
+      isAborted: () => abortSignal !== null,
     });
 
-    const status = await session.evalJS('window.__IRON_BASTION__.getReplayStatus()');
     const rawPath = await stopObsRecording(obs.obsWs);
+    recordingActive = false;
     await shutdownObsProcess(obs.obsWs, obs.obsChild.proc);
     obs.obsWs = null;
 
+    if (aborted) {
+      if (rawPath && fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
+      throw new Error(`Recording aborted by ${abortSignal} (cleaned up OBS, Chrome, audio sink, and partial MKV)`);
+    }
+
+    const status = await session.evalJS('window.__IRON_BASTION__.getReplayStatus()');
     const outPath = finalizeRecordingFile(rawPath, finalOutPath, opts.format);
     const probe = probeRecordedVideo(outPath);
-    const diffs = opts.maxSec > 0 ? [] : diffParity(data.expected, status.actual);
-    const renderSkipped = Math.max(
-      0,
-      (lastStats?.renderSkippedFrames ?? 0) - (startStats?.renderSkippedFrames ?? 0)
-    );
-    const outputSkipped = Math.max(
-      0,
-      (lastStats?.outputSkippedFrames ?? 0) - (startStats?.outputSkippedFrames ?? 0)
-    );
-    const sizeMb = (fs.statSync(outPath).size / (1024 * 1024)).toFixed(2);
-    const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
-    const ok = diffs.length === 0 && session.errors.length === 0 && (opts.maxSec > 0 || status.done);
-
-    return {
-      ok,
+    return buildReplayResult({
       targetName,
       outPath,
-      sizeMb,
-      elapsedSec,
+      t0,
       encoder: obs.encoder,
       winMeta,
-      renderSkipped,
-      outputSkipped,
-      avgObsFps: Number((lastStats?.activeFps || 0).toFixed(2)),
+      startStats,
+      lastStats,
       probe,
-      diffs,
+      data,
+      status,
+      opts,
       errors: session.errors,
       snapshots,
-      actual: status.actual,
-    };
+    });
   } finally {
-    if (obs) {
-      await shutdownObsProcess(obs.obsWs, obs.obsChild.proc);
-      obs.obsCfg.cleanup();
-    }
+    process.off('SIGINT', onSig);
+    process.off('SIGTERM', onSig);
+    await cleanupReplayObs(obs, recordingActive, abortSignal);
     session?.close();
     audio.cleanup();
   }
@@ -620,6 +711,11 @@ function printReplayResult(res) {
     const st = s.state || {};
     console.log(
       `  SNAP [${s.tag}]: ${path.relative(ROOT, s.path)} | tick=${st.tick} fsm=${st.fsm} lvl=${st.level} dc=${st.drawCalls} vp=${st.viewport?.join('x')} arwing=${JSON.stringify(st.arwing)} cam=${JSON.stringify(st.camera)} boss=${JSON.stringify(st.boss)}`
+    );
+  }
+  if (res.outputSkipped > 0 || res.renderSkipped > 0) {
+    console.warn(
+      `  WARN: OBS skipped frames (rSkip=${res.renderSkipped}, oSkip=${res.outputSkipped}). Ensure AC power and RATE_CONTROL=cqp --fullscreen 0 --snapshots 0.`
     );
   }
   if (res.diffs.length > 0) console.error('  PARITY DIFFS:', res.diffs);
