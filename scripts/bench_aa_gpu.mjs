@@ -69,7 +69,7 @@ function parseCliArgs(argv) {
     adb: false,
     baseline: false,
     serial: '',
-    browser: 'com.android.chrome',
+    browser: process.env.ANDROID_BROWSER || 'com.brave.browser',
     out: null,
     captureDir: null,
     sampleMs: 2000,

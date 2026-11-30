@@ -30,7 +30,7 @@ function parseCliArgs(argv) {
   const opts = {
     adb: false,
     serial: '',
-    browser: 'com.android.chrome',
+    browser: process.env.ANDROID_BROWSER || 'com.brave.browser',
     out: null,
     sampleMs: 2200,
     presets: ['MOBILE', 'HIGH', 'ULTRA'],

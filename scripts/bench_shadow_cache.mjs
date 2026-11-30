@@ -33,7 +33,7 @@ function parseArgs(argv) {
   const opts = {
     mode: 'desktop',
     serial: '',
-    browser: 'com.android.chrome',
+    browser: process.env.ANDROID_BROWSER || 'com.brave.browser',
     out: '',
     rounds: 7,
     gameRounds: 5,
