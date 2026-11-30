@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
+  CORRIDOR_MAX_REACH_Y,
+  SHIP_HITBOX_PARTS,
   createAABox,
   createOOBBox,
   createShipObb,
@@ -426,7 +428,8 @@ test('Lot 2: 8-OBB Arwing compound airframe eliminates front empty corners, repo
   kin.currAttitudeQuat.identity();
   kin.currRollQuat.identity();
 
-  assert.equal(phys.shipParts.length, 8);
+  assert.equal(phys.shipParts.length, SHIP_HITBOX_PARTS.length);
+  assert.ok(phys.shipParts.length >= 8);
   assert.ok(phys.shipParts.every((p) => p.active));
 
   // Bolt flying straight through empty air in front of right wing (x=+2.6, y=6.1, z=-2.6) MUST MISS
@@ -888,13 +891,16 @@ test('CI Lock: bank scenery and out-of-corridor props are culled O(1) and emit z
     assert.equal(count, 0, `${prop.kind}@${prop.currPos.x} must emit 0 hitboxes`);
   }
 
-  // Corridor butte emits reachable boxes capped to the playable ceiling (<= 21.3u)
+  // Corridor butte emits reachable boxes capped to the playable ceiling (<= CORRIDOR_MAX_REACH_Y)
   assert.equal(isObstacleReachable(corridorButte), true);
   let slalomCount = 0;
   forEachObstacleHitbox(corridorButte, (cx, cy, _cz, hx, hy, hz, _dmg, rotY = 0) => {
     slalomCount++;
     assert.equal(isObstacleBoxReachable(cx, cy, hx, hy, hz, rotY, 0), true);
-    assert.ok(cy + hy <= 21.35, `corridor butte box top ${cy + hy} must not exceed corridor ceiling`);
+    assert.ok(
+      cy + hy <= CORRIDOR_MAX_REACH_Y + 0.05,
+      `corridor butte box top ${cy + hy} must not exceed corridor ceiling ${CORRIDOR_MAX_REACH_Y}`
+    );
   });
   assert.ok(slalomCount >= 2);
 
