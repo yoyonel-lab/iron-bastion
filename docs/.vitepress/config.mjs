@@ -30,7 +30,13 @@ export default withMermaid(
         chunkSizeWarningLimit: 1600,
       },
       optimizeDeps: {
-        include: ['mermaid', 'elkjs/lib/elk.bundled.js', 'dayjs', 'three', 'three/addons/controls/OrbitControls.js'],
+        include: [
+          'mermaid',
+          'elkjs/lib/elk.bundled.js',
+          'dayjs',
+          'three',
+          'three/addons/controls/OrbitControls.js',
+        ],
       },
     },
     themeConfig: {
@@ -78,12 +84,21 @@ export default withMermaid(
             { text: 'Boucle & Rendu WebGL2', link: '/explanation/boucle-et-rendu-webgl2' },
             { text: 'Anti-Aliasing : FXAA 3.11 & Specular AA', link: '/explanation/anti-aliasing-fxaa-specular' },
             { text: 'Caméras, Cinématiques Boss & Arbitrage', link: '/explanation/cameras-et-cinematiques' },
-            { text: 'Soleil HDR & Optique Atmosphérique (AAA)', link: '/explanation/soleil-hdr-et-optique-atmospherique' },
+            {
+              text: 'Soleil HDR & Optique Atmosphérique (AAA)',
+              link: '/explanation/soleil-hdr-et-optique-atmospherique',
+            },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
-            { text: 'Cache Texture GPU & Méthodologie Bench', link: '/explanation/gpu-cache-texture-et-methodologie-bench' },
+            {
+              text: 'Cache Texture GPU & Méthodologie Bench',
+              link: '/explanation/gpu-cache-texture-et-methodologie-bench',
+            },
             { text: 'Eau, Sillages & Éclaboussures', link: '/explanation/hydrodynamique-eau-sillages-splashes' },
-            { text: 'Contact-Hardening & Contact Eau (A/B)', link: '/explanation/reflexions-eau-clapotis-contact' },
+            {
+              text: 'Contact-Hardening & Contact Eau (A/B)',
+              link: '/explanation/reflexions-eau-clapotis-contact',
+            },
             { text: 'Optimisation Réflexions Eau S3 (A/B)', link: '/explanation/reflexions-eau-s3-optimisation' },
             { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
@@ -104,11 +119,30 @@ export default withMermaid(
           items: [
             { text: 'Registre des ADR', link: '/adr/' },
             { text: 'ADR-0001 · GI IBGI v2 & F7 BVH', link: '/adr/0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh' },
-            { text: 'ADR-0002 · Camera Director & Boss C²', link: '/adr/0002-camera-director-and-boss-cinematics' },
-            { text: 'ADR-0003 · Design System & Perf DOM', link: '/adr/0003-design-system-deep-flight-et-perf-dom' },
-            { text: 'ADR-0004 · Architecture Dual-Channel UI/Moteur', link: '/adr/0004-architecture-dual-channel-ui-moteur' },
-            { text: 'ADR-0005 · FXAA 3.11 Fusionné & Specular AA', link: '/adr/0005-fused-perceptual-fxaa-specular-aa' },
-            { text: 'ADR-0006 · DRS 0-Realloc, Dual-Kawase & 1% Low', link: '/adr/0006-zero-realloc-drs-kawase-bloom-honest-1pct' },
+            {
+              text: 'ADR-0002 · Camera Director & Boss C²',
+              link: '/adr/0002-camera-director-and-boss-cinematics',
+            },
+            {
+              text: 'ADR-0003 · Design System & Perf DOM',
+              link: '/adr/0003-design-system-deep-flight-et-perf-dom',
+            },
+            {
+              text: 'ADR-0004 · Architecture Dual-Channel UI/Moteur',
+              link: '/adr/0004-architecture-dual-channel-ui-moteur',
+            },
+            {
+              text: 'ADR-0005 · FXAA 3.11 Fusionné & Specular AA',
+              link: '/adr/0005-fused-perceptual-fxaa-specular-aa',
+            },
+            {
+              text: 'ADR-0006 · DRS 0-Realloc, Dual-Kawase & 1% Low',
+              link: '/adr/0006-zero-realloc-drs-kawase-bloom-honest-1pct',
+            },
+            {
+              text: 'ADR-0008 · Bundle Prod Rolldown & Cache o2switch',
+              link: '/adr/0008-prod-bundle-rolldown-immutable-cache-o2switch',
+            },
           ],
         },
         {

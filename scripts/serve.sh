@@ -5,20 +5,24 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 HOST="${1:-127.0.0.1}"
 PORT="${2:-8080}"
+SERVE_DIR="${3:-${REPO_ROOT}}"
+if [[ "${SERVE_DIR}" != /* ]]; then
+  SERVE_DIR="${REPO_ROOT}/${SERVE_DIR}"
+fi
 
 if [[ "${HOST}" == "0.0.0.0" ]]; then
   echo "Serveur Iron Bastion exposé sur le réseau local (HTTP non sécurisé : Gamepad API / WakeLock indisponibles)."
   node --env-file-if-exists=.env "${SCRIPT_DIR}/qr_urls.mjs" --port "${PORT}"
 else
-  echo "Serveur Iron Bastion sur http://${HOST}:${PORT}/index.html (Ctrl+C pour arrêter)"
+  echo "Serveur Iron Bastion (${SERVE_DIR}) sur http://${HOST}:${PORT}/index.html (Ctrl+C pour arrêter)"
 fi
 
-exec python3 - "${PORT}" "${HOST}" "${REPO_ROOT}" <<'PY'
+exec python3 - "${PORT}" "${HOST}" "${REPO_ROOT}" "${SERVE_DIR}" <<'PY'
 import http.server, json, os, subprocess, sys
 from urllib.parse import urlparse
 
-port, host, repo_root = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-os.chdir(repo_root)
+port, host, repo_root, serve_dir = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+os.chdir(serve_dir)
 build_version_script = os.path.join(repo_root, "scripts", "lib", "build_version.mjs")
 
 def build_local_version_bytes():

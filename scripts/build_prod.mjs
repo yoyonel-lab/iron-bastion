@@ -1,0 +1,227 @@
+#!/usr/bin/env node
+/**
+ * Production build pipeline for Iron Bastion (o2switch static deploy).
+ * - Bundles + tree-shakes + minifies JS via Rolldown (main + bgm + vendor-three + lazy chunks)
+ * - Concatenates + minifies CSS into a single content-hashed bundle
+ * - Rewrites index.html and bgm.html to use hashed assets (zero importmap / ESM waterfall)
+ * - Copies runtime assets (assets/gi, replays/*.replay.json, api, .htaccess)
+ * - Generates pre-compressed .br (Brotli q11) & .gz (Gzip 9) siblings for static negotiation
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { rolldown } from 'rolldown';
+import {
+  compressBuffer,
+  contentHash,
+  extractBgmInlineModule,
+  isCompressiblePath,
+  minifyCss,
+  rewriteBgmHtml,
+  rewriteIndexHtml,
+} from './lib/build_prod_helpers.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(REPO_ROOT, 'dist');
+const VIRTUAL_BGM_ID = '\0virtual:bgm-entry';
+
+function copyDirRecursive(src, dest, filter = null) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dest, { recursive: true });
+  for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, ent.name);
+    const destPath = path.join(dest, ent.name);
+    if (ent.isDirectory()) {
+      copyDirRecursive(srcPath, destPath, filter);
+    } else if (!filter || filter(srcPath, ent.name)) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+function walkFiles(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...walkFiles(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+function createPlugins(bgmSource) {
+  return [
+    {
+      name: 'iron-bastion-resolve',
+      resolveId(source, importer) {
+        if (source === VIRTUAL_BGM_ID) return VIRTUAL_BGM_ID;
+        if (source === 'three') return path.join(REPO_ROOT, 'vendor/three/build/three.module.js');
+        if (source.startsWith('three/addons/')) {
+          return path.join(REPO_ROOT, 'vendor/three/examples/jsm', source.slice('three/addons/'.length));
+        }
+        if (importer === VIRTUAL_BGM_ID && source.startsWith('./')) {
+          return path.resolve(REPO_ROOT, source);
+        }
+        return null;
+      },
+      load(id) {
+        if (id === VIRTUAL_BGM_ID) return bgmSource;
+        return null;
+      },
+    },
+  ];
+}
+
+async function bundleJs(bgmSource) {
+  const bundle = await rolldown({
+    input: {
+      main: path.join(REPO_ROOT, 'src/main.js'),
+      bgm: VIRTUAL_BGM_ID,
+    },
+    plugins: createPlugins(bgmSource),
+  });
+
+  const { output } = await bundle.write({
+    dir: DIST_DIR,
+    format: 'es',
+    minify: true,
+    entryFileNames: 'assets/[name]-[hash].js',
+    chunkFileNames: 'assets/[name]-[hash].js',
+    codeSplitting: {
+      groups: [
+        {
+          name: 'vendor-three',
+          test: /vendor[\\/]three/,
+        },
+      ],
+    },
+  });
+
+  const mainEntry = output.find((c) => c.type === 'chunk' && c.name === 'main');
+  const bgmEntry = output.find((c) => c.type === 'chunk' && c.name === 'bgm');
+  if (!mainEntry || !bgmEntry) {
+    throw new Error('Missing main or bgm entry chunk in Rolldown output');
+  }
+
+  return {
+    mainFile: mainEntry.fileName,
+    mainPreloads: mainEntry.imports || [],
+    bgmFile: bgmEntry.fileName,
+    bgmPreloads: bgmEntry.imports || [],
+    chunks: output
+      .filter((c) => c.type === 'chunk')
+      .map((c) => ({
+        name: c.name,
+        file: c.fileName,
+        isEntry: Boolean(c.isEntry),
+        isDynamicEntry: Boolean(c.isDynamicEntry),
+        bytes: Buffer.byteLength(c.code, 'utf8'),
+      })),
+  };
+}
+
+function buildCssBundle() {
+  const cssFiles = ['styles/tokens.css', 'styles/components.css', 'styles/main.css'];
+  const combined = cssFiles.map((rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8')).join('\n');
+  const minified = minifyCss(combined);
+  const hash = contentHash(minified);
+  const relPath = `assets/app-${hash}.css`;
+  fs.mkdirSync(path.join(DIST_DIR, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(DIST_DIR, relPath), minified, 'utf8');
+  return { cssFile: relPath, rawBytes: Buffer.byteLength(combined), minBytes: Buffer.byteLength(minified) };
+}
+
+function precompressDist(minBytes = 1024) {
+  const files = walkFiles(DIST_DIR);
+  let compressedCount = 0;
+  let totalRaw = 0;
+  let totalGz = 0;
+  let totalBr = 0;
+
+  for (const file of files) {
+    const rel = path.relative(DIST_DIR, file);
+    if (rel.startsWith(`api${path.sep}`) || rel === 'manifest.json') continue;
+    if (!isCompressiblePath(file)) continue;
+    const buf = fs.readFileSync(file);
+    if (buf.length < minBytes) continue;
+    const { gz, br } = compressBuffer(buf);
+    if (gz.length < buf.length) fs.writeFileSync(`${file}.gz`, gz);
+    if (br.length < buf.length) fs.writeFileSync(`${file}.br`, br);
+    totalRaw += buf.length;
+    totalGz += gz.length;
+    totalBr += br.length;
+    compressedCount += 1;
+  }
+
+  return { compressedCount, totalRaw, totalGz, totalBr };
+}
+
+export async function buildProd({ silent = false } = {}) {
+  const t0 = performance.now();
+  fs.rmSync(DIST_DIR, { recursive: true, force: true });
+  fs.mkdirSync(DIST_DIR, { recursive: true });
+
+  const indexHtmlRaw = fs.readFileSync(path.join(REPO_ROOT, 'index.html'), 'utf8');
+  const bgmHtmlRaw = fs.readFileSync(path.join(REPO_ROOT, 'bgm.html'), 'utf8');
+  const bgmSource = extractBgmInlineModule(bgmHtmlRaw);
+
+  const js = await bundleJs(bgmSource);
+  const css = buildCssBundle();
+
+  const indexOut = rewriteIndexHtml(indexHtmlRaw, {
+    mainFile: js.mainFile,
+    preloadFiles: js.mainPreloads,
+    cssFile: css.cssFile,
+  });
+  const bgmOut = rewriteBgmHtml(bgmHtmlRaw, {
+    bgmFile: js.bgmFile,
+    preloadFiles: js.bgmPreloads,
+  });
+
+  fs.writeFileSync(path.join(DIST_DIR, 'index.html'), indexOut, 'utf8');
+  fs.writeFileSync(path.join(DIST_DIR, 'bgm.html'), bgmOut, 'utf8');
+
+  copyDirRecursive(path.join(REPO_ROOT, 'assets'), path.join(DIST_DIR, 'assets'));
+  copyDirRecursive(path.join(REPO_ROOT, 'replays'), path.join(DIST_DIR, 'replays'), (_p, name) =>
+    name.endsWith('.replay.json')
+  );
+  copyDirRecursive(path.join(REPO_ROOT, 'api'), path.join(DIST_DIR, 'api'));
+  fs.copyFileSync(path.join(REPO_ROOT, '.htaccess'), path.join(DIST_DIR, '.htaccess'));
+
+  const precomp = precompressDist();
+  const buildMs = Math.round(performance.now() - t0);
+
+  const manifest = {
+    builtAt: new Date().toISOString(),
+    buildMs,
+    entries: {
+      index: 'index.html',
+      bgm: 'bgm.html',
+      mainJs: js.mainFile,
+      bgmJs: js.bgmFile,
+      mainPreloads: js.mainPreloads,
+      css: css.cssFile,
+    },
+    chunks: js.chunks,
+    precompressed: precomp,
+  };
+  fs.writeFileSync(path.join(DIST_DIR, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+
+  if (!silent) {
+    const kb = (b) => `${(b / 1024).toFixed(1)} KB`;
+    console.log(
+      `build:prod ok in ${buildMs}ms | chunks=${js.chunks.length} | main=${js.mainFile} | css=${css.cssFile} (${kb(css.rawBytes)} -> ${kb(css.minBytes)}) | precompressed=${precomp.compressedCount} files (raw=${kb(precomp.totalRaw)}, gz=${kb(precomp.totalGz)}, br=${kb(precomp.totalBr)})`
+    );
+  }
+
+  return manifest;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  buildProd().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
