@@ -550,20 +550,20 @@ test('Attract-mode replay loops silently, filters UI/audio outbox events, and st
   assert.equal(g.state.rmbHeld, false);
 });
 
-test('Deploy script ships all runtime assets (incl. replays/*.replay.json) and gitleaks ignores artifacts/', async () => {
+test('Deploy script ships production dist/ bundle (incl. replays/*.replay.json) and gitleaks ignores artifacts/', async () => {
   const { readFileSync } = await import('node:fs');
   const deploySh = readFileSync(new URL('../scripts/deploy_o2switch.sh', import.meta.url), 'utf8');
   for (const required of [
-    '--include="/index.html"',
-    '--include="/.htaccess"',
-    '--include="/replays/"',
-    '--include="/replays/*.replay.json"',
-    '--include="/styles/**"',
-    '--include="/src/**"',
-    '--include="/vendor/**"',
+    'scripts/build_prod.mjs',
+    '"${REPO_ROOT}/dist/"',
     'replays/campaign.replay.json',
+    'assets/gi/sectors.gi.bin',
   ]) {
-    assert.ok(deploySh.includes(required), `deploy_o2switch.sh missing required runtime asset rule: ${required}`);
+    assert.ok(deploySh.includes(required), `deploy_o2switch.sh missing required prod bundle rule: ${required}`);
+  }
+  const buildProdJs = readFileSync(new URL('../scripts/build_prod.mjs', import.meta.url), 'utf8');
+  for (const required of ["'index.html'", "'bgm.html'", "'.htaccess'", "'.replay.json'", "'assets'", "'api'"]) {
+    assert.ok(buildProdJs.includes(required), `build_prod.mjs missing required runtime asset copy: ${required}`);
   }
   const gitleaks = readFileSync(new URL('../.gitleaks.toml', import.meta.url), 'utf8');
   assert.ok(gitleaks.includes('^artifacts/'), '.gitleaks.toml must exclude gitignored local artifacts/');

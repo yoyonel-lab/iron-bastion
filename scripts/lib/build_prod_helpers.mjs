@@ -1,0 +1,80 @@
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+
+const IMPORTMAP_RE = /\s*<script\s+type="importmap">[\s\S]*?<\/script>/g;
+const MODULEPRELOAD_RE = /\s*<link\s+rel="modulepreload"[^>]*\/>/g;
+const DEV_STYLES_RE =
+  /[ \t]*<link\s+rel="stylesheet"\s+href="styles\/tokens\.css"\s*\/>\s*<link\s+rel="stylesheet"\s+href="styles\/components\.css"\s*\/>\s*<link\s+rel="stylesheet"\s+href="styles\/main\.css"\s*\/>/;
+const MAIN_SCRIPT_RE = /<script\s+type="module"\s+src="src\/main\.js"><\/script>/;
+const BGM_INLINE_MODULE_RE = /<script\s+type="module">([\s\S]*?)<\/script>/;
+
+export function contentHash(buf, len = 8) {
+  return crypto.createHash('sha256').update(buf).digest('hex').slice(0, len);
+}
+
+export function minifyCss(css) {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{}:;,>~])\s*/g, '$1')
+    .replace(/;}/g, '}')
+    .replace(/@media\s*\(/g, '@media (')
+    .replace(/and\(/g, 'and (')
+    .trim();
+}
+
+export function rewriteIndexHtml(html, { mainFile, preloadFiles = [], cssFile }) {
+  let out = html.replace(IMPORTMAP_RE, '').replace(MODULEPRELOAD_RE, '');
+
+  const preloadTags = preloadFiles.map((file) => `    <link rel="modulepreload" href="./${file}" />`).join('\n');
+
+  if (preloadTags) {
+    out = out.replace(/(<\/title>)/, `$1\n${preloadTags}`);
+  }
+
+  if (!DEV_STYLES_RE.test(out)) {
+    throw new Error('Could not locate dev stylesheet links in index.html');
+  }
+  out = out.replace(DEV_STYLES_RE, `    <link rel="stylesheet" href="./${cssFile}" />`);
+
+  if (!MAIN_SCRIPT_RE.test(out)) {
+    throw new Error('Could not locate <script type="module" src="src/main.js"> in index.html');
+  }
+  out = out.replace(MAIN_SCRIPT_RE, `<script type="module" src="./${mainFile}"></script>`);
+  return out;
+}
+
+export function extractBgmInlineModule(bgmHtml) {
+  const match = bgmHtml.match(BGM_INLINE_MODULE_RE);
+  if (!match) {
+    throw new Error('Could not locate inline <script type="module"> in bgm.html');
+  }
+  return match[1];
+}
+
+export function rewriteBgmHtml(bgmHtml, { bgmFile, preloadFiles = [] }) {
+  let out = bgmHtml.replace(IMPORTMAP_RE, '');
+  const preloadTags = preloadFiles.map((file) => `    <link rel="modulepreload" href="./${file}" />`).join('\n');
+
+  if (preloadTags) {
+    out = out.replace(/(<\/title>)/, `$1\n${preloadTags}`);
+  }
+
+  if (!BGM_INLINE_MODULE_RE.test(out)) {
+    throw new Error('Could not locate inline <script type="module"> in bgm.html');
+  }
+  out = out.replace(BGM_INLINE_MODULE_RE, `<script type="module" src="./${bgmFile}"></script>`);
+  return out;
+}
+
+export function compressBuffer(buf) {
+  const gz = zlib.gzipSync(buf, { level: 9 });
+  const br = zlib.brotliCompressSync(buf, {
+    params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 },
+  });
+  return { gz, br };
+}
+
+export function isCompressiblePath(filePath) {
+  return /\.(js|mjs|css|html|json|bin|svg)$/i.test(filePath);
+}

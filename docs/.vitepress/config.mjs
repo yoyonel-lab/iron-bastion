@@ -145,6 +145,10 @@ export default withMermaid(
               text: 'ADR-0007 · Multi-OBB Auto-Dérivés (3D → SAT)',
               link: '/adr/0007-geometry-derived-multi-obb-hitboxes',
             },
+            {
+              text: 'ADR-0008 · Bundle Prod Rolldown & Cache o2switch',
+              link: '/adr/0008-prod-bundle-rolldown-immutable-cache-o2switch',
+            },
           ],
         },
         {

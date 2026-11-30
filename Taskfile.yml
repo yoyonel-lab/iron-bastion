@@ -455,6 +455,17 @@ tasks:
       - task: test:e2e:touch
       - task: test:e2e:docs
 
+  build:prod:
+    desc: Construire le bundle de production minifié/tree-shaké + .br/.gz dans dist/ (Rolldown)
+    cmds:
+      - node ./scripts/build_prod.mjs
+
+  serve:prod:
+    desc: Construire et servir le bundle de production dist/ localement (PORT={{.PORT}})
+    cmds:
+      - task: build:prod
+      - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}" "dist"
+
   o2switch:dry-run:
     desc: Simuler la synchronisation statique vers o2switch (sans modifier le serveur)
     cmds:

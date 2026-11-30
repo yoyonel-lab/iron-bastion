@@ -4,25 +4,25 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 
 ## Exécution locale & LAN
 
-| Commande | Description |
-| :--- | :--- |
-| `task` | Lister toutes les tâches disponibles (`task --list`) |
-| `task play` | Démarrer le serveur HTTP local et ouvrir le jeu |
-| `task play:ao` | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs) |
-| `task play:aa` | Lancer le jeu en vue Debug Anti-Aliasing (`MODE=split\|edges\|spec`, défaut `split`, `?aaDebug=...`) |
-| `task play:shadows` | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur) |
-| `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`) |
-| `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`) |
-| `task play:shadow-debug` | Ouvrir le Shadow Inspector in-game `F6` (`?shadowInspector=1&noattract=1`, horloge, 3e caméra, frustums, Depth PiP & Micro-Patchs fullscreen) |
-| `task play:gi` | Lancer le jeu directement en vue Debug GI Irradiance RGB (`?giDebug=1`) |
-| `task play:gi-debug` | Ouvrir l'Inspecteur GI in-game `F7` (`?giInspector=1&noattract=1`, sondes 3D, `ΔE` BVH live, vues debug `uGiSliceLut`) |
-| `task play:reveal` | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`) |
-| `task bgm` | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`) |
-| `task presentation` | Ouvrir la présentation technique autonome `presentation.html` (28 slides, alias `slides`, `talk`) |
-| `task serve` | Démarrer le serveur HTTP local sans ouvrir le navigateur (`HOST`, `PORT`) |
-| `task serve:lan` | Servir sur le réseau local (`0.0.0.0:PORT`) avec QR-Codes LAN |
-| `task qr` | Afficher les QR-Codes ASCII des endpoints de test LAN (`QR_ARGS` optionnel) |
-| `task qr:prod` | Afficher les QR-Codes ASCII des endpoints HTTPS de production (`O2SWITCH_URL`) |
+| Commande                      | Description                                                                                                                                   |
+| :---------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task`                        | Lister toutes les tâches disponibles (`task --list`)                                                                                          |
+| `task play`                   | Démarrer le serveur HTTP local et ouvrir le jeu                                                                                               |
+| `task play:ao`                | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs)                                                 |
+| `task play:aa`                | Lancer le jeu en vue Debug Anti-Aliasing (`MODE=split\|edges\|spec`, défaut `split`, `?aaDebug=...`)                                          |
+| `task play:shadows`           | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur)                                               |
+| `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`)                                                              |
+| `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`)                                                           |
+| `task play:shadow-debug`      | Ouvrir le Shadow Inspector in-game `F6` (`?shadowInspector=1&noattract=1`, horloge, 3e caméra, frustums, Depth PiP & Micro-Patchs fullscreen) |
+| `task play:gi`                | Lancer le jeu directement en vue Debug GI Irradiance RGB (`?giDebug=1`)                                                                       |
+| `task play:gi-debug`          | Ouvrir l'Inspecteur GI in-game `F7` (`?giInspector=1&noattract=1`, sondes 3D, `ΔE` BVH live, vues debug `uGiSliceLut`)                        |
+| `task play:reveal`            | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`)                                              |
+| `task bgm`                    | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`)                                                                   |
+| `task presentation`           | Ouvrir la présentation technique autonome `presentation.html` (28 slides, alias `slides`, `talk`)                                             |
+| `task serve`                  | Démarrer le serveur HTTP local sans ouvrir le navigateur (`HOST`, `PORT`)                                                                     |
+| `task serve:lan`              | Servir sur le réseau local (`0.0.0.0:PORT`) avec QR-Codes LAN                                                                                 |
+| `task qr`                     | Afficher les QR-Codes ASCII des endpoints de test LAN (`QR_ARGS` optionnel)                                                                   |
+| `task qr:prod`                | Afficher les QR-Codes ASCII des endpoints HTTPS de production (`O2SWITCH_URL`)                                                                |
 
 ## Qualité, Sécurité & Hooks
 
@@ -49,6 +49,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:watch` | Lancer le jeu en local avec un replay 100 % et l'overlay SF6 `F5` (alias `play:replay` ; `TARGET=sector1\|sector2\|sector3\|campaign`, `ANALYSIS=1\|0`) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
+| `task test:e2e:controls` | Test E2E parité ISO contrôles (DualShock 4, Xbox, Clavier AZERTY, Souris Photo, coexistence Tactile+BT) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task probe:water` | Sonde formelle WebGL2 (`serve.sh` ISO) : coordonnées, uniforms eau, draw calls et captures PNG S1/S2/S3 |
 | `task probe:water-reflections` | Sonde formelle WebGL2 (`serve.sh` ISO) : réflexions eau planaires (`Off / Half / Full`), optique S1/S2/S3, Photo Orbit `360°`, `?waterReflDebug=1` et captures PNG |
@@ -104,15 +105,17 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 
 ## Versioning, Déploiement & Bundles IA
 
-| Commande | Description |
-| :--- | :--- |
-| `task version` | Afficher la version locale, la branche, le commit Git et sa date (`FORMAT=line\|json`) |
-| `task version:prod` | Interroger `version.json` en production (`O2SWITCH_URL`) et comparer au `HEAD` local (`IN SYNC` / `DRIFT`) |
-| `task release:preview` | Simuler le prochain bump SemVer et le bloc `CHANGELOG.md` depuis les Conventional Commits (`TYPE=auto\|patch\|minor\|major`) |
-| `task release:bump` | Mettre à jour `package.json` et `CHANGELOG.md` sans auto-commit ni auto-tag (`TYPE=auto\|patch\|minor\|major`) |
-| `task o2switch:dry-run` | Préparer/auditer (`gitleaks` repo + dist) et simuler `rsync` vers o2switch |
-| `task o2switch:deploy` | `check` + génération `version.json` immuable + déploiement atomique `releases/<ts>` + symlink + HTTP `200` |
-| `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente (restaure aussi son `version.json`) |
-| `task o2switch:status` | Vérifier la release active, les codes HTTP et comparer `version.json` prod vs `HEAD` local |
-| `task review:pack` | Empaqueter les diffs de branche via Repomix (`pack_review.sh`) |
-| `task repo:pack` | Empaqueter le dépôt complet via Repomix (`pack_repo.sh`, alias `review:pack-all`) |
+| Commande                 | Description                                                                                                                  |
+| :----------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `task version`           | Afficher la version locale, la branche, le commit Git et sa date (`FORMAT=line\|json`)                                       |
+| `task version:prod`      | Interroger `version.json` en production (`O2SWITCH_URL`) et comparer au `HEAD` local (`IN SYNC` / `DRIFT`)                   |
+| `task release:preview`   | Simuler le prochain bump SemVer et le bloc `CHANGELOG.md` depuis les Conventional Commits (`TYPE=auto\|patch\|minor\|major`) |
+| `task release:bump`      | Mettre à jour `package.json` et `CHANGELOG.md` sans auto-commit ni auto-tag (`TYPE=auto\|patch\|minor\|major`)               |
+| `task build:prod`        | Construire le bundle de production `dist/` (Rolldown minifié/tree-shaké + vendor split + CSS minifié + `.br`/`.gz`)          |
+| `task serve:prod`        | Construire et servir `dist/` localement pour validation pré-déploiement (`PORT=8080`)                                        |
+| `task o2switch:dry-run`  | Préparer/auditer (`gitleaks` repo + dist + `build:prod`) et simuler `rsync` vers o2switch                                    |
+| `task o2switch:deploy`   | `check` + `build:prod` + génération `version.json` immuable + déploiement atomique `releases/<ts>` + symlink + HTTP `200`    |
+| `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente (restaure aussi son `version.json`)                     |
+| `task o2switch:status`   | Vérifier la release active, les codes HTTP et comparer `version.json` prod vs `HEAD` local                                   |
+| `task review:pack`       | Empaqueter les diffs de branche via Repomix (`pack_review.sh`)                                                               |
+| `task repo:pack`         | Empaqueter le dépôt complet via Repomix (`pack_repo.sh`, alias `review:pack-all`)                                            |
