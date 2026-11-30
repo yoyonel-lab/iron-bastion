@@ -11,7 +11,9 @@ Toute détection et résolution de collision est centralisée dans trois modules
 
 ```mermaid
 flowchart LR
-  DATA["src/physics/entityHitboxes.js<br/>OBSTACLE_CLASS (5 classes)<br/>13 types décors S1/S2/S3<br/>SCENERY_BROADPHASE"] --> GEO["src/physics/geometry.js<br/>OOBBox · AABox · YawBox · Sphere · Segment<br/>SAT 15 axes + MTV"]
+  FIT["src/core/obbFitter.js<br/>Andrew 2D Convex Hull · Rotating Calipers<br/>Sutherland-Hodgman OBBTree (Z & Y)"] --> DER["Dérivateurs 3D<br/>arwingHitboxes (14) · enemyHitboxes (10)<br/>sceneryHitboxes (12) · bossHitboxes (3 boot)"]
+  DER --> DATA["src/physics/entityHitboxes.js<br/>SSOT synchronisé (task hitboxes:sync)<br/>OBSTACLE_CLASS · SCENERY_HITBOX_PROFILES<br/>ENEMY_HITBOXES · SCENERY_BROADPHASE"]
+  DATA --> GEO["src/physics/geometry.js<br/>OOBBox · AABox · YawBox · Sphere · Segment<br/>SAT 15 axes + MTV"]
   GEO --> PHYS["src/physics/PhysicsEngine.js<br/>Balayage sous-ticks + Solveur MTV<br/>Réactions dynamiques décors (0-GC)"]
   DATA --> DBG["src/graphics/st4dDebugOverlay.js<br/>Overlay 3D F4 (boîtes colorées par classe<br/>+ tubes ouverts alpha temporel)"]
   GEO --> DBG
@@ -20,6 +22,7 @@ flowchart LR
 ```
 
 - **Rétro-compatibilité** : [src/core/hitboxes.js](../../src/core/hitboxes.js) ré-exporte les primitives, `OBSTACLE_CLASS`, `OBSTACLE_CLASS_SPEC` et descripteurs canoniques de [src/physics/geometry.js](../../src/physics/geometry.js).
+- **Dérivation automatique depuis la géométrie 3D** : plus aucune boîte de collision n'est ajustée au jugé. [src/core/obbFitter.js](../../src/core/obbFitter.js) extrait les triangles réels des `BufferGeometry` (excluant VFX additifs et nœuds `!visible`), découpe exactement les trapèzes en flèche (`clipTrianglesBySlabZ`) et cylindres 1-segment (`clipTrianglesByPlaneY`), puis ajuste l'angle optimal via **Andrew Convex Hull + Rotating Calipers (Toussaint 1983)**. Les prototypes statiques (Arwing `14` OBBs, `10` classes ennemies, `12` décors collidables) sont synchronisés offline (`task hitboxes:sync`, vérifiés en CI par `task hitboxes:check`, coût `0 ms` au boot) tandis que les `3` boss dérivent leurs OBBs dynamiquement à la construction via [src/entities/bossHitboxes.js](../../src/entities/bossHitboxes.js) (`15.8 ms` cumulés). Voir [ADR-0007](../adr/0007-geometry-derived-multi-obb-hitboxes.md) et le guide [How-To : Synchroniser les Multi-OBB 3D](../how-to/synchroniser-hitboxes-obb.md).
 - **Identité stricte `Debug == Physique == Gameplay == ST4D`** : `PhysicsEngine.js`, `st4dDebugOverlay.js` et `st4dModel.js` consomment tous `forEachObstacleHitbox`, `getObstacleClassSpec` et `obbIntersectsYawBox`.
 
 ### Classes physiques d'obstacles (`OBSTACLE_CLASS`)
@@ -44,19 +47,19 @@ flowchart TD
 | **`floating_vessel`** | `raft`, `pirogue` (OBB pivotée) | `0.45×` | `0.50×` | `0.25` | `buoyant_push` (dérive X + tangage/roulis sur eau) | `#38bdf8` bleu ciel |
 | **`foliage_canopy`** | `islet` (couronne palmier) | `0.22×` | `0.30×` | `0.05` | `sway` (frémissement léger) | `#4ade80` vert |
 
-### Décomposition Multi-OBB de l'Arwing joueur (8 OBBs + Broadphase `O(1)`)
+### Décomposition Multi-OBB de l'Arwing joueur (14 OBBs auto-dérivées + Broadphase `O(1)`)
 
-L'ancienne OBB monolithique (`63.6 u³`) est remplacée par une hiérarchie à 2 niveaux dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) (`SHIP_HITBOX_PARTS`) et [geometry.js](../../src/physics/geometry.js) (`createShipCompoundObb`) :
+L'ancienne OBB monolithique (`63.6 u³`) puis les 8 boîtes manuelles (`73.1 %` de containment après refonte HD) sont remplacées par **14 sous-OBB orientées dérivées automatiquement** de `ArwingRig.js` par [arwingHitboxes.js](../../src/entities/arwingHitboxes.js) (`99.4 %` des sommets réels contenus), stockées dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) (`SHIP_HITBOX_PARTS`) et instanciées dynamiquement par [geometry.js](../../src/physics/geometry.js) (`createShipCompoundObb`) :
 
 ```mermaid
 flowchart TD
   BROAD["Enveloppe Broadphase O(1)<br/>shipCompound.broad (recalculée si aile perdue)"] -->|"Rejet rapide si séparé"| SKIP["0 test SAT supplémentaire"]
-  BROAD -->|"Chevauchement"| CORE["Noyau critique (×1.0)<br/>nose · fuselage"]
-  BROAD -->|"Chevauchement"| GDIFF["Lames G-Diffuser (×0.90)<br/>gdiff_l · gdiff_r (±12.6°)"]
+  BROAD -->|"Chevauchement"| CORE["Noyau critique (×1.0)<br/>nose · fuselage (OBBTree multi-tranches)"]
+  BROAD -->|"Chevauchement"| GDIFF["Lames G-Diffuser (×0.90)<br/>gdiff_l · gdiff_r (dièdre exact Rotating Calipers)"]
   BROAD -->|"Chevauchement"| WINGS["Ailes delta balayées (×0.75 / ×0.60)<br/>wing_inner_l/r · wing_tip_l/r (désactivables via setShipPartActive)"]
 ```
 
-- **-83 % de volume fantôme** (`63.6 u³ → ~10.1 u³`) : l'air vide devant les ailes en flèche ne déclenche plus de collision.
+- **Containment `99.4 %` & zéro volume fantôme** : l'air vide devant les ailes en flèche ne déclenche aucune collision, tout en épousant au millimètre le fuselage HD, les nacelles et les ailes en flèche.
 - **Décomposition structurale active (`shipDamage.js`, Lot 1)** : chaque sous-OBB mappe sur l'arbre structural 7 pièces (`core` → `gdiff_l/r` `54 HP` → `wing_inner_l/r` `38 HP` → `wing_tip_l/r` `22 HP`). Les dégâts sont pondérés par le type de choc (`terrain × partDamageSeverity × speedMul`, `boss_physical ×1.65`, `enemy ×1.25`, `boss_beam ×0.95`, `boss_bolt ×0.55`, `projectile ×0.35`, renforcés sous `40 %` de bouclier). La perte d'un parent déclenche la cascade enfant, désactive les sous-OBB via `setShipPartActive` (rétrécissement réel de la broadphase), et applique dérive asymétrique (`±2.2 / ±5.0 / ±6.8 u/s`), `bankBias`, perte d'autorité X/Y, dégradation du G-Diffuser (Barrel Roll, Boost, Lock-On) et perte de canon latéral. Les **G-Rings** réparent de l'intérieur vers l'extérieur (`+1` pièce standard, `+2` upgrade) et les warps de secteur remettent la cellule à neuf.
 - **Surlignage localisé & état structural en `F4`** : les sous-OBB intactes restent émeraude/cyan, passent ambre (`< 65 %`) puis orange (`< 30 %`) selon leur intégrité, rouge `#ff2e4c` en contact actif, et disparaissent instantanément une fois détachées.
 
@@ -90,7 +93,7 @@ Chaque classe ennemie remplace l'ancienne sphère unique (`e.radius`) par des so
 
 ```mermaid
 flowchart TD
-  BOLT["Tir joueur (segment prevPos -> currPos)<br/>ou Arwing 8-OBB"] --> BP{"Broadphase sphère O(1)<br/>getEnemyBroadphaseRadius(e)"}
+  BOLT["Tir joueur (segment prevPos -> currPos)<br/>ou Arwing 14-OBB"] --> BP{"Broadphase sphère O(1)<br/>getEnemyBroadphaseRadius(e)"}
   BP -->|"Hors rayon"| MISS["Rejet immédiat"]
   BP -->|"Dans rayon"| NP["Itération forEachEnemyHitbox(e)<br/>obbIntersectsSegmentT (plus proche t)"]
   NP -->|"weakpoint (#fde047 or)"| WP["Dégâts ×1.5 · Étincelle critique<br/>ex: cœur cyan Mygale, œil XFoil, cockpit Gunship"]
@@ -132,9 +135,9 @@ flowchart TD
 - **Effets comportementaux pré-mort** : cascade `gunship wing_l/r → rotor_l/r`, biais de roulis sur perte d'aile/nageoire, cadence `-20 %`/nacelle sur `frigate`, hauteur de saut `-20 %`/patte sur Mecha-Mygale (`cayman`).
 - **Alignement repère S3 (`rig.rotation.y = π`)** : le tagging `aPartId`, les nœuds articulés (`wingR`/`wingL`) et les géométries de débris S3 compensent la rotation `π` sur Y pour une continuité 1:1 entre OBB, mesh masqué et fragment éjecté.
 
-### Hitboxes Boss SSOT Unifiées & Ricochet Blindage (`forEachBossHitbox`)
+### Hitboxes Boss SSOT Unifiées Auto-Dérivées & Ricochet Blindage (`bossHitboxes.js` → `forEachBossHitbox`)
 
-Les 3 boss (*Iron Bastion*, *Canyon Goliath*, *Mecha-Boa*) partagent désormais un émetteur déclaratif unique `forEachBossHitbox(b, emit)` dans [entityHitboxes.js](../../src/physics/entityHitboxes.js) lu directement par le raycast laser (`raycastPlayerBoltBoss`), les collisions physiques Boa (`intersectsBoaPhysicalPlayer`), la vue debug `F4` et l'inspecteur docs 3D :
+Les 3 boss (*Iron Bastion* `14` OBBs, *Canyon Goliath* `19` OBBs, *Mecha-Boa* `27` OBBs) dérivent automatiquement toutes leurs boîtes orientées à la construction via `attachBossAutoHitboxes(boss)` ([bossHitboxes.js](../../src/entities/bossHitboxes.js)) — incluant un filtre par cône diagonal `45°` sur les 4 lames fines du Goliath, l'exclusion des VFX/objets `!visible` et le scellement des volets `shutterL/R` (`pad: 0.22`) — puis les exposent via l'émetteur unique `forEachBossHitbox(b, emit)` dans [entityHitboxes.js](../../src/physics/entityHitboxes.js), lu directement par le raycast laser (`raycastPlayerBoltBoss`), les collisions physiques Boa (`intersectsBoaPhysicalPlayer`), la vue debug `F4` et l'inspecteur docs 3D :
 
 ```mermaid
 flowchart TD
@@ -143,7 +146,7 @@ flowchart TD
   EMIT -->|"barbette (#f97316)"| BAR["Dégâts tourelle AA"]
   EMIT -->|"core (Phase B, #ff2e4c)"| CORE["Dégâts noyau central<br/>Accessible dès ouverture volets / mâchoires"]
   EMIT -->|"armor / shutters / boa_spine (#64748b)"| ARM["Ricochet cuirasse (0 dégât)<br/>Étincelle bleu-acier + laser ricochet oblique<br/>+ AUDIO_ARMOR_RICOCHET doux/throttlé + réticule contracté"]
-  EMIT -->|"physical: true (tête + mâchoires + 16 anneaux Boa)"| PHYS["intersectsBoaPhysicalPlayer<br/>8 OBBs Arwing vs OBBs orientées Boa"]
+  EMIT -->|"physical: true (tête + mâchoires + 16 anneaux Boa)"| PHYS["intersectsBoaPhysicalPlayer<br/>14 OBBs Arwing vs OBBs orientées Boa"]
 ```
 
 | Boss (Secteur) | Cibles vulnérables | Blindage solide & Occlusion (`AUDIO_DEFLECT`, `0` dégât) | Spécificités & Correctifs |
@@ -156,13 +159,13 @@ flowchart TD
 
 | Cible | Forme & Primitive | Règles / Réponse | Source |
 | :--- | :--- | :--- | :--- |
-| **Vaisseau joueur** (`SHIP_HITBOX_PARTS`) | **8 `OOBBox` orientées** (`nose`, `fuselage`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`, `~10.1 u³`) + broadphase `O(1)` (`SHIP_HITBOX`) | Orientées par `currAttitudeQuat × currRollQuat × localQuat`, remontée `getLastHitPart()`, hooks `setShipPartActive` | [entityHitboxes.js](../../src/physics/entityHitboxes.js), [geometry.js](../../src/physics/geometry.js) |
-| **Décors solides S1/S2/S3** (10 types couloir) | `OOBBox` vaisseau vs `AABox` / `YawBox` (OBB pivotée `rotY`), balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]` | `damagePlayer(dmg, true, 'terrain', pos, traumaScale)` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), **MTV** (`MAX_MTV_PASSES = 3`) modulé par `reboundScale` + réaction `buoyant_push`/`sway` | [entityHitboxes.js](../../src/physics/entityHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
+| **Vaisseau joueur** (`SHIP_HITBOX_PARTS`) | **14 `OOBBox` orientées auto-dérivées** (`nose`, `fuselage`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`, `99.4 %` containment) + broadphase `O(1)` (`SHIP_HITBOX`) | Orientées par `currAttitudeQuat × currRollQuat × localQuat`, remontée `getLastHitPart()`, hooks `setShipPartActive` | [arwingHitboxes.js](../../src/entities/arwingHitboxes.js), [entityHitboxes.js](../../src/physics/entityHitboxes.js), [geometry.js](../../src/physics/geometry.js) |
+| **Décors solides S1/S2/S3** (12 prototypes couloir) | `OOBBox` vaisseau vs `SCENERY_HITBOX_PROFILES` (`AABox` / `YawBox` auto-dérivés `100 %` containment), balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]` | `damagePlayer(dmg, true, 'terrain', pos, traumaScale)` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), **MTV** (`MAX_MTV_PASSES = 3`) modulé par `reboundScale` + réaction `buoyant_push`/`sway` | [sceneryHitboxes.js](../../src/entities/sceneryHitboxes.js), [entityHitboxes.js](../../src/physics/entityHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
 | **Tirs ennemis → Joueur** | `obbIntersectsSegment(shipObb, prevPos, currPos, 0.45)` | `damagePlayer(11)` (`projectile` ou `boss_bolt` si phase boss ; `invulnTimer = 0.65 s`, dévié avec `AUDIO_DEFLECT`, ricochet visuel, flash vortex `rollDeflectFlash = 0.18 s` et micro-shake `0.18` si `rollTimer > 0`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
-| **Ennemis → Joueur** (abordage) | Broadphase sphère `O(1)` → 8 OBBs Arwing vs multi-OBB ennemi (`forEachEnemyHitbox`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` ; arche sous les pattes Mygale traversable | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [combatSystem.js](../../src/gameplay/combatSystem.js) |
+| **Ennemis → Joueur** (abordage) | Broadphase sphère `O(1)` → 14 OBBs Arwing vs multi-OBB ennemi auto-dérivé (`forEachEnemyHitbox`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` ; arche sous les pattes Mygale traversable | [enemyHitboxes.js](../../src/entities/enemyHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [combatSystem.js](../../src/gameplay/combatSystem.js) |
 | **G-Rings → Joueur** | `obbIntersectsSphere(shipObb, r.currPos, 2.0)` | `+500` score, `+28` shield, upgrade laser optionnel | [combatSystem.js](../../src/gameplay/combatSystem.js) |
 | **Tirs joueur → Ennemis / Boss** | Ennemis : `raycastPlayerBoltEnemy` (`obbIntersectsSegmentT`, plus proche `t`) ; Boss : `raycastPlayerBoltBoss` (`forEachBossHitbox`) | Ennemis : `weakpoint ×1.5`, `body ×1.0`, `limb ×0.65` ; Boss : cibles vulnérables vs blindage/volets fermés (`AUDIO_DEFLECT`, `0` dégât) — zéro tunneling à `198 u/s` | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [collisions.js](../../src/gameplay/collisions.js) |
-| **Rayon / Corps Boss → Joueur** | `obbIntersectsSegment` (rayon `3.0` ou `2.74` Boa, visualisé en tube `F4`) ; `intersectsBoaPhysicalPlayer` (8 OBBs Arwing vs tête/mâchoires/16 anneaux Boa) | `damagePlayer(16)` (`boss_beam`, cooldown `0.35 s`) ; `applyBoaBodyImpact` `damagePlayer(14..20)` (`boss_physical`, cooldown `0.55 s`, knockback `±24 X / ±16 Y u/s`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [bossSystem.js](../../src/gameplay/bossSystem.js) |
+| **Rayon / Corps Boss → Joueur** | `obbIntersectsSegment` (rayon `3.0` ou `2.74` Boa, visualisé en tube `F4`) ; `intersectsBoaPhysicalPlayer` (14 OBBs Arwing vs tête/mâchoires/16 anneaux Boa) | `damagePlayer(16)` (`boss_beam`, cooldown `0.35 s`) ; `applyBoaBodyImpact` `damagePlayer(14..20)` (`boss_physical`, cooldown `0.55 s`, knockback `±24 X / ±16 Y u/s`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [bossSystem.js](../../src/gameplay/bossSystem.js) |
 
 ### Réponse multi-axes aux impacts (`IMPACT_SPEC` & trauma zéro-latence)
 
@@ -179,7 +182,7 @@ Tout contact joueur alimente de façon uniforme le tremblement caméra, le sursa
 
 - **Latence 0-tick** : [physics.js](../../src/gameplay/physics.js) exécute `cameraRig.stepCorridorCamera` *après* `sector.stepScenery`, `bossSystem` et `combatSystem` pour intégrer immédiatement le `trauma` du tick courant.
 - **Oscillation quadratique & vecteurs pré-alloués** : `stepCameraShake` ([cameraRig.js](../../src/gameplay/cameraRig.js)) échantillonne `perlin1D` à `26 Hz` (`tAmp = min(1, trauma * 1.45)`, carré `tSq`), produit une rotation (`maxRad = 0.031416 rad`), un décalage caméra `kin.camShake` (`(0.85, 0.70, 0.45) u` max) et un sursaut opposé à `hitPos` sur `kin.shipJolt` amorti exponentiellement (`-16/s` sous trauma, `-18/s` au repos). [GraphicEngine.js](../../src/graphics/GraphicEngine.js) interpole `camPrevShake → camShake` et `shipPrevJolt → shipJolt` à chaque frame rendue sans allocation GC.
-- **Continuité pendant l'invulnérabilité et le tonneau** : `handleInvulnOrDeflect` préserve les rebonds et impacts sans double perte de bouclier — rebond décor sous `terrainInvulnTimer` (`×0.35`), choc ennemi/boss sous `invulnTimer` (`×0.50`), et déviation fidèle Star Fox des projectiles (`projectile` / `boss_bolt`) sous `rollTimer` (`spawnRicochet`, `rollDeflectFlash = 0.18 s`, `trauma +0.18`, `HAPTIC_LOCK`), tandis que `boss_beam`, `terrain` et les collisions physiques restent non déviés. De plus, l'inclinaison sur la tranche (`BANK_TILT_ANGLE = 1.42 rad`, `Hold A/E` ou `LB/RB`) pivote réellement les 8 sous-OBB et réduit l'envergure horizontale de `7.13 u` à `1.82 u` (`-74.5 %`).
+- **Continuité pendant l'invulnérabilité et le tonneau** : `handleInvulnOrDeflect` préserve les rebonds et impacts sans double perte de bouclier — rebond décor sous `terrainInvulnTimer` (`×0.35`), choc ennemi/boss sous `invulnTimer` (`×0.50`), et déviation fidèle Star Fox des projectiles (`projectile` / `boss_bolt`) sous `rollTimer` (`spawnRicochet`, `rollDeflectFlash = 0.18 s`, `trauma +0.18`, `HAPTIC_LOCK`), tandis que `boss_beam`, `terrain` et les collisions physiques restent non déviés. De plus, l'inclinaison sur la tranche (`BANK_TILT_ANGLE = 1.42 rad`, `Hold A/E` ou `LB/RB`) pivote réellement les 14 sous-OBB et réduit l'envergure horizontale de `7.13 u` à `1.82 u` (`-74.5 %`).
 
 ---
 

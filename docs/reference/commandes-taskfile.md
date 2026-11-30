@@ -49,7 +49,6 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:watch` | Lancer le jeu en local avec un replay 100 % et l'overlay SF6 `F5` (alias `play:replay` ; `TARGET=sector1\|sector2\|sector3\|campaign`, `ANALYSIS=1\|0`) |
 | `task test:e2e` | Test E2E WebGL Phase 1 & Boss avec captures PNG |
 | `task test:e2e:touch` | Test E2E tactile multi-touch (paysage / portrait / photo) |
-| `task test:e2e:controls` | Test E2E parité ISO contrôles (DualShock 4, Xbox, Clavier AZERTY, Souris Photo, coexistence Tactile+BT) |
 | `task test:e2e:docs` | Test E2E VitePress (`dev` + `preview`) : schémas Mermaid, labos 3D, `0` erreur Vue/JS |
 | `task probe:water` | Sonde formelle WebGL2 (`serve.sh` ISO) : coordonnées, uniforms eau, draw calls et captures PNG S1/S2/S3 |
 | `task probe:water-reflections` | Sonde formelle WebGL2 (`serve.sh` ISO) : réflexions eau planaires (`Off / Half / Full`), optique S1/S2/S3, Photo Orbit `360°`, `?waterReflDebug=1` et captures PNG |
@@ -64,7 +63,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task audit:vram` | Audit formel GPU/VRAM WebGL2 (`serve.sh` ISO) : inventaire RenderTargets/Textures/Géométries/Shaders par preset (`MOBILE..ULTRA`), détection anti-patterns (`0` gaspillage, `0` doublon GLSL, `0` unkeyed, `0` leak `F6`) |
 | `task audit:gpu` | Alias gouvernance complète GPU (`audit:vram` : budgets SSOT `gpuBudgets.js`, shaders compilés, contrats passes, `byOwner`, anti-leak `F6`) |
 | `task qa` | Chaîne `format:check` + `lint` + `cve` + `test:unit` |
-| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `replay:check` + `test:e2e` + `test:e2e:touch` + `test:e2e:controls` + `test:e2e:docs` |
+| `task verify` | Chaîne complète `check` + `qa` + `test:gameplay:feasibility` + `replay:check` + `test:e2e` + `test:e2e:touch` + `test:e2e:docs` |
 
 ## Documentation & Benchmarks
 
@@ -96,6 +95,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task st4d:extract` | Extraire le manifeste dynamique ST4D (`docs/data/st4d.constants.json`) depuis `src/` |
 | `task st4d:replay` | Exécuter la ré-simulation headless 3 secteurs (`docs/public/data/st4d.telemetry.json`) |
 | `task st4d:sync` | Régénérer manifeste et télémétrie ST4D (`st4d:extract` + `st4d:replay`) |
+| `task hitboxes:sync` | Recalculer automatiquement les multi-OBB (`Arwing` 14 OBB + `10` ennemis + `12` décors) depuis les meshes 3D (`obbFitter.js`) vers `src/physics/entityHitboxes.js` |
+| `task hitboxes:check` | Vérifier en CI la parité zéro-dérive entre les géométries 3D réelles et les multi-OBB SSOT (`scripts/sync_hitboxes.mjs --check`) |
 | `task gi:bench:placement` | Évaluer et optimiser en headless le placement des sondes GI dans $\Omega$ (`C0 → C8_ZERO_BLOCK`, scores `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$ sur S1/S2/S3 ; `-- --json` pour export JSON) |
 | `task gi:bench:bvh` | Auditer les pénétrations sous-pièces fines et exécuter le baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT + 1/2 rebonds ; `-- --json` pour export JSON) |
 | `task gi:bake` | Pré-baker offline le binaire GI `IBGI` v1 (`assets/gi/sectors.gi.bin`, `186.3 KiB`, S1/S2/S3 1B+2B + `uGiSliceLut` + ancres canoniques) pour un coût CPU runtime de `0 ms` |
