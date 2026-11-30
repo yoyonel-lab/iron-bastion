@@ -54,11 +54,11 @@ export {
  */
 export const SHIP_HITBOX = Object.freeze({
   cx: 0,
-  cy: 0.39,
-  cz: -0.89,
-  hx: 3.64,
-  hy: 0.82,
-  hz: 2.85,
+  cy: 0.51,
+  cz: -0.74,
+  hx: 2.75,
+  hy: 0.9,
+  hz: 3.37,
 });
 
 /** Normalized live combat & trigger hitbox constants used across PhysicsEngine (SSOT). */

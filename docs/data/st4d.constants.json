@@ -1601,7 +1601,7 @@
     },
     "homing": {
       "speedInitial": 135,
-      "speedSteerMax": 105.2604,
+      "speedSteerMax": 114.4541,
       "damage": 48,
       "life": 1.7833
     },
@@ -2189,9 +2189,9 @@
       "sector": "S1–S3",
       "sourceFile": "src/entities/ArwingRig.js",
       "batching": "Fusionné (aPartId)",
-      "visibleMeshes": 17,
-      "totalMeshes": 32,
-      "triangles": 2402,
+      "visibleMeshes": 16,
+      "totalMeshes": 31,
+      "triangles": 6314,
       "notes": "G-Diffuser lofté (12.6°), 7 pièces dégradables GPU, 8 OBBs SSOT, tuyère octogonale",
       "provenance": "probe"
     },
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 883,
+        "line": 898,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 884,
+        "line": 899,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2925,11 +2925,11 @@
   "obstacles": {
     "shipAirframeObb": {
       "cx": 0,
-      "cy": 0.39,
-      "cz": -0.89,
-      "hx": 3.64,
-      "hy": 0.82,
-      "hz": 2.85,
+      "cy": 0.51,
+      "cz": -0.74,
+      "hx": 2.75,
+      "hy": 0.9,
+      "hz": 3.37,
       "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",

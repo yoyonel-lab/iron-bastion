@@ -99,7 +99,7 @@ test('waterPenetration: 82 deg banked wingtip activates submerged stencil pass, 
   const sys = createWaterPenetrationSystem(scene, textures, settings, oceanMat);
 
   const arwing = makeMockArwing();
-  arwing.shipRoot.position.set(0, 2.15, -6);
+  arwing.shipRoot.position.set(0, 1.6, -6);
   arwing.rollSpinPivot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (82 * Math.PI) / 180);
 
   const puffs = [];
@@ -127,7 +127,7 @@ test('waterPenetration: 82 deg banked wingtip activates submerged stencil pass, 
   assert.ok(puffs.length > 0, 'expected wing-slice mist puffs emitted');
 
   // Test right-side dip with shortened outer wingtip (detached) at low skim altitude
-  arwing.shipRoot.position.set(0, 1.4, -6);
+  arwing.shipRoot.position.set(0, 1.2, -6);
   arwing.rollSpinPivot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (-82 * Math.PI) / 180);
   state.shipDamage.parts.wing_inner_l = { detached: true };
   sys.update({ dt: 0.025, state, arwing, arenas: null, renderScrollZ: 10, waterVfx: mockVfx });

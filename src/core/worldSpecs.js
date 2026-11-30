@@ -12,11 +12,11 @@ export const ARWING_SCALE = 0.68;
  * Multiply by `ARWING_SCALE` for world-space offsets relative to `shipPos`.
  */
 export const ARWING_ANCHORS = Object.freeze({
-  wingTip: Object.freeze([5.28, 0.38, 2.15]),
-  wingInnerKink: Object.freeze([3.75, 0.08, 0.95]),
+  wingTip: Object.freeze([3.85, 0.36, 3.52]),
+  wingInnerKink: Object.freeze([2.88, 0.05, 1.76]),
   coreStub: Object.freeze([1.25, 0.04, 1.15]),
   muzzleCenter: Object.freeze([0, -0.22, -3.55]),
-  muzzleWing: Object.freeze([1.36, 0.19, -3.1]),
+  muzzleWing: Object.freeze([1.23, 0.2, -3.2]),
 });
 
 /**

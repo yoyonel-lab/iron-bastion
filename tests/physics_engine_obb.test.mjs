@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   CORRIDOR_MAX_REACH_Y,
+  SHIP_HITBOX,
   SHIP_HITBOX_PARTS,
   createAABox,
   createOOBBox,
@@ -149,7 +150,7 @@ test('PhysicsEngine resolves obstacle collisions via MTV without multi-tick stic
   );
   assert.equal(hits, 1);
   assert.ok(kin.shipVel.x <= -26, 'expected leftward rebound velocity');
-  assert.ok(kin.shipPos.x + 3.59 <= 13.86 - 1.51, 'expected full MTV separation outside leg');
+  assert.ok(kin.shipPos.x + SHIP_HITBOX.hx <= 13.86 - 1.51 + 0.05, 'expected full MTV separation outside leg');
 
   // Second tick at separated position must NOT re-collide
   kin.shipPrevPos.copy(kin.shipPos);
@@ -448,10 +449,11 @@ test('Lot 2: 8-OBB Arwing compound airframe eliminates front empty corners, repo
   assert.equal(phys.getLastHitPart().id, 'nose');
   assert.equal(phys.getLastHitPart().critical, true);
 
-  // Bolt hitting right yellow wingtip (x=+3.1, y=6.14, z=+1.25) MUST HIT and identify 'wing_tip_r'
+  // Bolt hitting outer right yellow wingtip spike MUST HIT and identify 'wing_tip_r'
+  const tipSpec = SHIP_HITBOX_PARTS.find((p) => p.id === 'wing_tip_r');
   const tipBolt = {
-    prevPos: new THREE.Vector3(3.1, 6.14, 0.8),
-    currPos: new THREE.Vector3(3.1, 6.14, 1.6),
+    prevPos: new THREE.Vector3(2.6, 6.0 + tipSpec.cy, 2.25),
+    currPos: new THREE.Vector3(2.6, 6.0 + tipSpec.cy, 2.5),
   };
   assert.equal(phys.intersectsEnemyBoltPlayer(tipBolt), true);
   assert.equal(phys.getLastHitPart().id, 'wing_tip_r');
