@@ -1,5 +1,6 @@
 import { blurActiveControl, resolveSunMode } from '../core/settings.js';
 import { CMD } from '../core/commandBus.js';
+import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
 
 const HUD_TRANSLUCENT_SHADOW = '0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72)';
 
@@ -284,6 +285,31 @@ function bindDeclarativeControls(settingsStore) {
  * Pure UI controller for F2 Hardware Profiler & F3 Settings Drawer.
  * Zero Three.js / WebAudio mutations — reads/writes exclusively via `SettingsStore`.
  */
+function formatGpuBadgeText(gpuProfile) {
+  if (!gpuProfile) return 'GPU AUTO';
+  const lbl = gpuProfile.label.toUpperCase();
+  const arch = gpuProfile.architecture.toUpperCase();
+  return lbl.includes(arch) ? lbl : `${lbl} · ${arch}`;
+}
+
+function setTextById(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function syncGpuProfileBanner(settings, gpuProfile, effectiveMsaa, bloomMode) {
+  const advice = evaluateGpuSettingsAdvice(settings, gpuProfile, { effectiveMsaa, bloomMode });
+  const banner = document.getElementById('gpu-profile-banner');
+  if (banner) {
+    banner.classList.toggle('is-warn', advice.level === 'warn');
+    setTextById('gpu-profile-badge', formatGpuBadgeText(gpuProfile));
+    setTextById('gpu-profile-name', advice.gpuName);
+    setTextById('gpu-profile-summary', advice.summary);
+    setTextById('gpu-profile-advice', advice.level === 'warn' ? `⚠ ${advice.message}` : `✓ ${advice.message}`);
+  }
+  return advice;
+}
+
 export function initSettingsAndProfiler({
   settingsStore,
   commandBus = null,
@@ -293,6 +319,9 @@ export function initSettingsAndProfiler({
   getWaterDebug = () => 0,
   setAaDebug = null,
   getAaDebug = () => 0,
+  getGpuProfile = () => null,
+  getEffectiveMsaa = () => null,
+  getBloomMode = () => '',
   onSettingsOpen = null,
 }) {
   let profilerOpen = false;
@@ -335,10 +364,19 @@ export function initSettingsAndProfiler({
     }
     syncDebugSelects(getAoDebug, getWaterDebug, getAaDebug);
     syncUiThemeVars(settings);
+    const gpuProfile = getGpuProfile?.() ?? null;
+    const advice = syncGpuProfileBanner(
+      settings,
+      gpuProfile,
+      getEffectiveMsaa?.() ?? null,
+      getBloomMode?.() ?? ''
+    );
     for (const b of document.querySelectorAll('.preset-btn')) {
       const on = b.dataset.preset === settings.preset;
+      const isRec = Boolean(gpuProfile) && b.dataset.preset === advice.recommendedPreset;
       b.classList.toggle('active', on);
       b.classList.toggle('on', on);
+      b.classList.toggle('recommended', isRec);
       b.setAttribute?.('aria-pressed', String(on));
     }
     syncD1Sliders();
@@ -374,6 +412,12 @@ export function initSettingsAndProfiler({
       blurActiveControl();
     });
   }
+
+  document.getElementById('btn-gpu-auto')?.addEventListener('click', () => {
+    const gp = getGpuProfile?.();
+    if (gp) settingsStore.applyGpuProfileDefaults(gp);
+    blurActiveControl();
+  });
 
   document.getElementById('set-ao-debug')?.addEventListener('change', (e) => {
     setAoDebug?.(e.target.value === '1');

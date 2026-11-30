@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-import { loadSettings } from './core/settings.js';
+import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
+import { parseAaUrlOverride } from './core/gpuProfile.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus } from './core/commandBus.js';
 import { createOutbox } from './core/outbox.js';
@@ -476,6 +477,16 @@ async function launchInitialMode({
   scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio);
 }
 
+function syncBootGpuProfileSettings(settings, settingsStore, gpuProfile, hadSavedSettings) {
+  if (!gpuProfile) return;
+  if (!hadSavedSettings || (settings.gpuProfileId && settings.gpuProfileId !== gpuProfile.id)) {
+    settingsStore.applyGpuProfileDefaults(gpuProfile);
+  } else if (!settings.gpuProfileId) {
+    settings.gpuProfileId = gpuProfile.id;
+    saveSettings(settings);
+  }
+}
+
 async function boot() {
   let versionInfo = DEFAULT_VERSION_INFO;
   const versionPromise = fetchVersionInfo().then((info) => {
@@ -490,6 +501,7 @@ async function boot() {
     Boolean(urlParams.get('replay')) || Boolean(urlParams.get('reveal')) || urlParams.get('capture') === '1';
   if (instantMode) splash.dismissImmediate();
 
+  const hadSavedSettings = hasSavedSettings();
   const settings = loadSettings();
   const settingsStore = createSettingsStore(settings);
   const commandBus = createCommandBus();
@@ -549,15 +561,22 @@ async function boot() {
   if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
   if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+  settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
+  settingsStore.subscribe('audio', () => audio.applySettings());
+  settingsStore.subscribe('controls', () => touchRef.applySettings());
+  syncBootGpuProfileSettings(settings, settingsStore, gfx.gpuProfile, hadSavedSettings);
+
+  const aaOverride = parseAaUrlOverride(urlParams.get('aa'));
+  if (aaOverride) {
+    const prevMsaa = Number(settings.msaa) || 0;
+    Object.assign(settings, aaOverride);
+    gfx.applySettings(settings, { rebuildTarget: prevMsaa !== aaOverride.msaa });
+  }
   const aaDebugRaw = (urlParams.get('aaDebug') || '').toLowerCase();
   const aaDebugMap = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
   if (aaDebugMap[aaDebugRaw]) gfx.setAaDebugMode(aaDebugMap[aaDebugRaw]);
   else if (urlParams.get('fxaaDebug') === '1') gfx.setAaDebugMode(1);
   else if (urlParams.get('specAaDebug') === '1') gfx.setAaDebugMode(3);
-
-  settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
-  settingsStore.subscribe('audio', () => audio.applySettings());
-  settingsStore.subscribe('controls', () => touchRef.applySettings());
 
   settingsPanel = initSettingsAndProfiler({
     settingsStore,
@@ -568,6 +587,9 @@ async function boot() {
     getWaterDebug: gfx.getWaterDebugMode,
     setAaDebug: gfx.setAaDebugMode,
     getAaDebug: gfx.getAaDebugMode,
+    getGpuProfile: gfx.getGpuProfile,
+    getEffectiveMsaa: postfx.getEffectiveMsaa,
+    getBloomMode: postfx.getBloomMode,
     onSettingsOpen: () => telemetryRef?.noteUiOpen?.('settings'),
   });
   bindViewportEvents({

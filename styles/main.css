@@ -2350,6 +2350,99 @@ body.touch-mode .pause-backdrop {
   padding-top: 2px;
   padding-bottom: 8px;
 }
+.gpu-banner {
+  margin: 0 0 10px 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(90, 210, 255, 0.28);
+  background: linear-gradient(135deg, rgba(16, 42, 68, 0.72), rgba(10, 24, 42, 0.62));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gpu-banner.is-warn {
+  border-color: rgba(255, 184, 72, 0.52);
+  background: linear-gradient(135deg, rgba(58, 36, 12, 0.72), rgba(26, 18, 10, 0.65));
+}
+.gpu-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gpu-banner-id {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.gpu-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #7ee8ff;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  white-space: nowrap;
+}
+.gpu-banner.is-warn .gpu-badge {
+  color: #ffd080;
+  background: rgba(255, 184, 72, 0.16);
+  border-color: rgba(255, 184, 72, 0.4);
+}
+.gpu-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e6f4ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gpu-auto-btn {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(94, 234, 212, 0.45);
+  background: rgba(20, 184, 166, 0.18);
+  color: #99f6e4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gpu-auto-btn:hover,
+.gpu-auto-btn:focus-visible {
+  background: rgba(20, 184, 166, 0.34);
+  border-color: #5eead4;
+}
+.gpu-summary {
+  font-size: 10px;
+  color: rgba(186, 224, 255, 0.82);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.gpu-advice {
+  font-size: 10.5px;
+  color: #86efac;
+}
+.gpu-banner.is-warn .gpu-advice {
+  color: #fcd34d;
+}
+.preset-btn.recommended {
+  position: relative;
+}
+.preset-btn.recommended::after {
+  content: '★';
+  margin-left: 4px;
+  font-size: 9px;
+  color: #5eead4;
+}
+.preset-btn.recommended.active::after,
+.preset-btn.recommended.on::after {
+  color: #04131f;
+}
 .p-row-last {
   border-bottom: 0;
 }

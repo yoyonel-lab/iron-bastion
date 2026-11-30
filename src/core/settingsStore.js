@@ -1,4 +1,4 @@
-import { PRESETS, UI_THEME_PRESETS, saveSettings } from './settings.js';
+import { PRESETS, UI_THEME_PRESETS, buildOptimalSettingsForGpuProfile, saveSettings } from './settings.js';
 import { ARWING_LIVERIES } from './arwingLiveries.js';
 
 export const SETTING_DOMAINS = Object.freeze({
@@ -151,6 +151,19 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     return true;
   }
 
+  function applyGpuProfileDefaults(gpuProfile) {
+    if (!gpuProfile) return false;
+    const opt = buildOptimalSettingsForGpuProfile(gpuProfile);
+    const prevMsaa = settings.msaa;
+    Object.assign(settings, opt);
+    commit({
+      rebuildTarget: settings.msaa !== prevMsaa,
+      domains: ['graphics', 'audio', 'ui'],
+      changedKeys: Object.keys(opt),
+    });
+    return true;
+  }
+
   function applyThemePreset(styleKey) {
     const theme = UI_THEME_PRESETS[styleKey];
     settings.hudStyle = styleKey;
@@ -206,6 +219,7 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     get: () => settings,
     patch,
     applyPreset,
+    applyGpuProfileDefaults,
     applyThemePreset,
     applyShipLiveryPreset,
     commit,
