@@ -5,6 +5,12 @@ import path from 'node:path';
 import { computeObsAuth } from '../scripts/lib/obs_ws.mjs';
 import { parseCli } from '../scripts/record_obs.mjs';
 import {
+  buildYoutubeEncodeArgs,
+  buildYoutubeMetadata,
+  parsePublishCli,
+  sanitizeYoutubeTitle,
+} from '../scripts/publish_youtube.mjs';
+import {
   buildObsGlobalIni,
   buildObsProfileIni,
   buildObsRecordEncoderJson,
@@ -87,9 +93,10 @@ test('OBS profile INI, encoder JSON, and scene JSON produce 1080p60 Rec.709 isol
     profile: 100,
   });
 
-  const x264Enc = buildObsRecordEncoderJson({ encoder: 'x264', crf: 18 });
+  const x264Enc = buildObsRecordEncoderJson({ encoder: 'x264', crf: 18, preset: 'superfast' });
   assert.equal(x264Enc.rate_control, 'CRF');
   assert.equal(x264Enc.crf, 18);
+  assert.equal(x264Enc.preset, 'superfast');
 
   const sceneWithAudio = buildObsSceneJson({
     width: 1920,
@@ -168,16 +175,56 @@ test('record_obs parseCli sets safe defaults for replay (background=true, monito
   assert.equal(rep.fps, 60);
   assert.equal(rep.format, 'mp4');
   assert.equal(rep.encoder, 'vaapi');
-  assert.equal(rep.rateControl, 'VBR');
+  assert.equal(rep.rateControl, 'CQP');
   assert.equal(rep.bitrate, 12000);
   assert.equal(rep.maxrate, 16000);
   assert.equal(rep.qp, 24);
   assert.equal(rep.background, true);
   assert.equal(rep.monitorAudio, false);
-  assert.equal(rep.fullscreen, true);
+  assert.equal(rep.fullscreen, false);
+  assert.equal(rep.snapshots, false);
 
   const live = parseCli(['--mode', 'live', '--name', 'demo']);
   assert.equal(live.background, false);
   assert.equal(live.monitorAudio, true);
   assert.equal(live.name, 'demo');
+  assert.equal(live.preset, 'veryfast');
+});
+
+test('publish_youtube CLI, metadata, title sanitizer, and ffmpeg encode args match YouTube 1080p60 spec', () => {
+  const opts = parsePublishCli(['--target', 'campaign', '--privacy', 'unlisted', '--skip-record', '1']);
+  assert.equal(opts.target, 'campaign');
+  assert.equal(opts.privacy, 'unlisted');
+  assert.equal(opts.crf, 16);
+  assert.equal(opts.preset, 'medium');
+  assert.equal(opts.qp, 24);
+  assert.equal(opts.skipRecord, true);
+
+  assert.equal(sanitizeYoutubeTitle('Iron <Bastion>  Demo'), 'Iron Bastion Demo');
+
+  const meta = buildYoutubeMetadata({
+    target: 'campaign',
+    replayData: {
+      totalTicks: 15288,
+      expected: { score: 92900, enemiesKilled: 131, enemiesSpawned: 131, bossesDefeated: 3, shield: 28 },
+    },
+    probe: {
+      durationSec: 255,
+      video: { codec: 'h264', width: 1920, height: 1080, avgFrameRate: 60 },
+      audio: null,
+    },
+    version: '1.2.3',
+    commitHash: 'abc1234',
+  });
+  assert.match(meta.title, /Iron Bastion/);
+  assert.doesNotMatch(meta.title, /[<>]/);
+  assert.doesNotMatch(meta.description, /[<>]/);
+  assert.match(meta.description, /Score: 92900/);
+  assert.match(meta.description, /v1\.2\.3 \(abc1234\)/);
+
+  const ffArgs = buildYoutubeEncodeArgs({ inputPath: 'in.mp4', outputPath: 'out.mp4', preset: 'medium', crf: 16 });
+  assert.ok(ffArgs.includes('hqdn3d=1.5:1.5:4:4'));
+  assert.ok(ffArgs.includes('libx264'));
+  assert.ok(ffArgs.includes('+faststart'));
+  assert.equal(ffArgs[ffArgs.length - 1], 'out.mp4');
 });

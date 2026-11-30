@@ -131,13 +131,14 @@ export function buildObsRecordEncoderJson({
   maxrate = 16000,
   qp = 24,
   crf = 18,
+  preset = 'veryfast',
   keyintSec = 2,
 }) {
   if (encoder === 'x264') {
     return {
       rate_control: 'CRF',
       crf,
-      preset: 'veryfast',
+      preset,
       keyint_sec: keyintSec,
       profile: 'high',
     };
@@ -297,6 +298,7 @@ export function createIsolatedObsConfig({
   maxrate = 16000,
   qp = 24,
   crf = 18,
+  preset = 'veryfast',
   audioDeviceId = null,
   wsPort,
 }) {
@@ -318,7 +320,9 @@ export function createIsolatedObsConfig({
   );
   fs.writeFileSync(
     path.join(profileDir, 'recordEncoder.json'),
-    JSON.stringify(buildObsRecordEncoderJson({ encoder, vaapiDevice, rateControl, bitrate, maxrate, qp, crf })),
+    JSON.stringify(
+      buildObsRecordEncoderJson({ encoder, vaapiDevice, rateControl, bitrate, maxrate, qp, crf, preset })
+    ),
     'utf8'
   );
   fs.writeFileSync(

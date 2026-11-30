@@ -55,6 +55,10 @@ flowchart TD
    - Chrome charge `?noattract=1`, attend `wave2CompileEndMs` (zéro micro-gel de compilation shader pendant la vidéo), attend `OBS_WEBSOCKET_OUTPUT_STARTED`, puis déclenche `window.__IRON_BASTION__.loadReplayFromUrl(...)`.
    - Les snapshots formels utilisent `SaveSourceScreenshot` côté OBS (zéro blocage de la boucle WebGL2).
    - L'analyse audio post-record passe `-vn` à `ffmpeg -af volumedetect` pour éviter de décoder les frames H.264 : **`~95 s` → `319 ms`** sur une campagne de 4m17s (`~298×` plus rapide).
+5. **Anti-saccades & robustesse (`CQP 24`, `1:1`, `SNAPSHOTS=0`, `SIGINT`)** :
+   - Sur écran laptop `16:10` (`1920×1200`), `--fullscreen` imposait `+11 %` de pixels WebGL2 et un rescale bicubic GPU côté OBS ; combiné à la boucle rate-control `VA-API VBR` sur le Secteur 3 (jungle), `gpu_encode_frame` montait à `35–52 ms` (`oSkip=1333`). Passer par défaut à `RATE_CONTROL=cqp` (`QP=24`) + `FULLSCREEN=0` (`1920×1080` exact `1:1`) + `SNAPSHOTS=0` (évite les pics `SaveSourceScreenshot` en cours de capture ; miniature extraite post-encodage par `ffmpeg -ss`) réduit les drops S2+S3 de `~1220` à `5` (`-99.6 %`).
+   - `recordReplayTarget()` intercepte `SIGINT`/`SIGTERM` pour arrêter proprement OBS, fermer Chrome, décharger le sink PipeWire et supprimer tout `.mkv` partiel.
+   - `task replay:youtube` (`scripts/publish_youtube.mjs`) orchestre la chaîne complète en une seule commande : pré-vérification OAuth `yutu` → capture OBS → mastering `hqdn3d + libx264` → extraction miniature → upload `yutu video insert`.
 
 ---
 
@@ -72,8 +76,8 @@ En compression inter-frame (H.264 / VP9 / AV1), le bruit haute fréquence non co
 
 | Profil d'encodage (workstation Intel Iris Xe) | B-frames | Débit mesuré | Poids `4m17s` | Drops OBS | CPU OBS | Qualité locale (VLC) | Comportement YouTube |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`VA-API CQP 24`** *(test initial)* | `0` | `31.4 Mb/s` | `963 Mo` | **`0`** | `1.3–3.0 %` | Très propre | Surdimensionné en poids ; re-compressé en `avc1` si `1080p` |
-| **`VA-API VBR 12 000 / 16 000`** *(défaut capture rapide)* | `0` | `12.1–12.6 Mb/s` | **`375 Mo`** | **`0`** | `1.7–3.1 %` | Propre (`1.03×` TR) | Bon fichier local, mais souffre en double compression sous `avc1` |
+| **`VA-API CQP 24` (`--fullscreen 0 --snapshots 0`)** *(défaut retenu)* | `0` | `31–37 Mb/s` | `~1.0–1.2 Go` | **`0–5`** *(S2+S3)* | `2.0–3.0 %` | Très propre (`1:1`) | Master idéal avant `hqdn3d + libx264` (`task replay:youtube`) |
+| **`VA-API VBR 12 000 / 16 000`** *(ancien défaut)* | `0` | `12.1–12.6 Mb/s` | `375 Mo` | `0 → 1333` *(S3 sur écran 16:10)* | `1.7–3.1 %` | Saccades S3 si VBR saturé | Remplacé par `CQP 24` (`--fullscreen 0` évite le rescale `1920×1200`) |
 | **`obs_x264 CRF 18` live (`veryfast`)** | `2` | `20.0 Mb/s` | `~640 Mo` | **`oSkip=22`** | `40–49 %` | Propre mais saccadé | **À écarter** : CPU insuffisant en capture live 60 fps |
 | **`VA-API CQP 18` → `libx264 medium CRF 18 -tune film`** | `2` | `26.9 Mb/s` | `~860 Mo` | `oSkip=6` *(pic disk)* | `2.5–3.9 %` | Quasi lossless | Prouve que même le meilleur H.264 demande `> 20 Mb/s` sur grain brut |
 | **Upscale `2560×1440@60` (`VA-API 24 Mb/s`)** | `0` | `24.5 Mb/s` | `755 Mo` | — | — | Léger flou d'upscale | Force YouTube en **`vp09` (`itag 308`, `9.6 Mb/s`)** (propre mais lourd) |

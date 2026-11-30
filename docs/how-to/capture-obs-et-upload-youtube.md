@@ -28,10 +28,24 @@ Sortie attendue : `"ok": true`, `"missing": []` avec :
 
 ## 2. Capturer un replay 100 % ou un run live via OBS Studio
 
+### Chaîne complète en 1 commande (`task replay:youtube`)
+
+Une fois `yutu` configuré (section 4 ci-dessous), une seule commande enchaîne capture `1080p60` (`VA-API CQP 24`, sans rescale `16:10`), mastering YouTube (`hqdn3d + libx264 CRF 16`), extraction miniature `< 2 Mo` et upload `yutu` avec titre/description générés automatiquement :
+
+```sh
+# Chaîne complète : record OBS -> compression YouTube -> miniature -> upload YouTube (non répertorié)
+task replay:youtube TARGET=campaign
+
+# Variantes utiles
+task replay:youtube TARGET=campaign PRIVACY=public               # publier directement en public
+task replay:youtube TARGET=campaign SKIP_RECORD=1                # réutiliser artifacts/replays/campaign.mp4 existant
+task replay:youtube TARGET=campaign SKIP_RECORD=1 DRY_RUN=1      # préparer + vérifier auth yutu sans uploader
+```
+
 ### Replay automatisé en arrière-plan (`task replay:video`)
 
 ```sh
-# Replay Secteur 1 (1920x1080 @ 60fps CFR, VA-API VBR 12/16 Mb/s, audio isolé, arrière-plan)
+# Replay Secteur 1 (1920x1080 @ 60fps CFR, VA-API CQP 24, 1:1 sans rescale, audio isolé, arrière-plan)
 task replay:video TARGET=sector1
 
 # Campagne complète (3 secteurs + 3 boss, ~4 min 26 s wall, 0 focus volé)
@@ -40,9 +54,9 @@ task replay:video TARGET=campaign
 # Variantes utiles
 task replay:video TARGET=sector1 ANALYSIS=1           # avec overlay d'analyse SF6 F5
 task replay:video TARGET=sector1 MONITOR_AUDIO=1      # écouter le jeu au casque pendant le record
-task replay:video TARGET=sector1 BACKGROUND=0         # garder la fenêtre plein écran devant
-task replay:video TARGET=sector1 RATE_CONTROL=cqp     # master haute qualité (CQP)
-task replay:video TARGET=sector1 BITRATE=20000 MAXRATE=26000
+task replay:video TARGET=sector1 BACKGROUND=0         # garder la fenêtre devant
+task replay:video TARGET=sector1 RATE_CONTROL=vbr BITRATE=12000 MAXRATE=16000
+task replay:video TARGET=sector1 SNAPSHOTS=1          # activer les 4 PNG SaveSourceScreenshot en cours de record
 ```
 
 Ce que fait la tâche automatiquement :
