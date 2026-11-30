@@ -951,6 +951,138 @@ function buildBarrelRollVortex(attitudePivot) {
   return { group, disc, shroud, discMat, shroudMat, uniforms };
 }
 
+const ENERGY_SHELL_VERT = /* glsl */ `
+  attribute float aPartId;
+  uniform float uPartHealth[7];
+  uniform float uTime;
+  uniform float uIntensity;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+  varying float vPartHealth;
+
+  void main() {
+    int pid = int(aPartId + 0.5);
+    vPartHealth = uPartHealth[pid];
+    vLocalPos = position;
+    float jitter = sin(position.z * 7.0 - uTime * 34.0) * cos(position.x * 8.5 + uTime * 27.0);
+    float inflate = 0.055 + 0.022 * abs(jitter) * clamp(uIntensity, 0.0, 1.5);
+    vec3 displaced = position + normal * inflate;
+    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+    vViewPos = -mvPos.xyz;
+    vNormalView = normalize(normalMatrix * normal);
+    gl_Position = vPartHealth < 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPos;
+  }
+`;
+
+const ENERGY_SHELL_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uProgress;
+  uniform float uIntensity;
+  uniform vec3 uColorInner;
+  uniform vec3 uColorOuter;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+  varying float vPartHealth;
+
+  void main() {
+    if (vPartHealth < 0.0) discard;
+    vec3 n = normalize(vNormalView);
+    vec3 v = normalize(vViewPos);
+    float fresnel = pow(1.0 - abs(dot(n, v)), 1.55);
+
+    // Fast longitudinal energy sweep from nose (-4.5) to tail (+3.5)
+    float zNorm = clamp((vLocalPos.z + 4.4) / 8.0, 0.0, 1.0);
+    float sweep = exp(-pow((zNorm - uProgress) / 0.28, 2.0));
+
+    // High-frequency electromagnetic crackle filaments hugging hull & wings
+    float arcA = abs(sin(vLocalPos.x * 9.5 + vLocalPos.z * 6.5 - uTime * 26.0));
+    float arcB = abs(sin(vLocalPos.y * 12.0 - vLocalPos.z * 11.0 + uTime * 31.0));
+    float bolt = pow(1.0 - min(arcA, arcB), 5.0);
+    float flicker = 0.78 + 0.22 * sin(uTime * 62.0 + vLocalPos.z * 4.0);
+
+    float energy = (fresnel * 0.92 + sweep * 0.85 + bolt * 1.15) * flicker;
+    vec3 col = mix(uColorOuter, uColorInner, clamp(fresnel * 0.65 + bolt * 0.85 + sweep * 0.5, 0.0, 1.0));
+    float alpha = clamp(energy * uIntensity, 0.0, 1.0);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(col * (1.2 + uIntensity * 1.15) * alpha, alpha);
+  }
+`;
+
+function appendShellIndices(g, idx, iOff, vOff) {
+  if (g.index) {
+    const ia = g.index.array;
+    for (let k = 0; k < ia.length; k++) idx[iOff + k] = ia[k] + vOff;
+    return iOff + ia.length;
+  }
+  const vc = g.attributes.position.count;
+  for (let k = 0; k < vc; k++) idx[iOff + k] = vOff + k;
+  return iOff + vc;
+}
+
+function mergeConformalShellGeometries(geos) {
+  const valid = geos.filter((g) => g?.attributes?.position && g.attributes.normal);
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (let i = 0; i < valid.length; i++) {
+    const g = valid[i];
+    totalVerts += g.attributes.position.count;
+    totalIdx += g.index ? g.index.count : g.attributes.position.count;
+  }
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  const pid = new Float32Array(totalVerts);
+  const idx = new Uint32Array(totalIdx);
+  let vOff = 0;
+  let iOff = 0;
+  for (let i = 0; i < valid.length; i++) {
+    const g = valid[i];
+    pos.set(g.attributes.position.array, vOff * 3);
+    norm.set(g.attributes.normal.array, vOff * 3);
+    if (g.attributes.aPartId) pid.set(g.attributes.aPartId.array, vOff);
+    iOff = appendShellIndices(g, idx, iOff, vOff);
+    vOff += g.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.setAttribute('aPartId', new THREE.BufferAttribute(pid, 1));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+function buildArwingEnergyShell(rollSpinPivot, sourceMeshes, partHealthUniform) {
+  const uniforms = {
+    uPartHealth: partHealthUniform,
+    uTime: { value: 0 },
+    uProgress: { value: 0 },
+    uIntensity: { value: 0 },
+    uColorInner: { value: new THREE.Color(2.4, 1.85, 0.55) },
+    uColorOuter: { value: new THREE.Color(1.45, 0.92, 0.16) },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: ENERGY_SHELL_VERT,
+    fragmentShader: ENERGY_SHELL_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+  mat.customProgramCacheKey = () => 'arwing-energy-shell-v1';
+
+  const geo = mergeConformalShellGeometries(sourceMeshes.map((m) => m.geometry));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.visible = false;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 4;
+  mesh.userData = { isEnergyShell: true };
+  rollSpinPivot.add(mesh);
+  return { mesh, mat, uniforms };
+}
+
 /**
  * SSOT 6-DOF RCS propulsion ports in `rollSpinPivot` local space:
  * 0-3 wing roll/vertical jets, 4-5 lateral strafe jets, 6-7 forward retro-brake jets, 8-9 G-Diffuser boost jets.
@@ -1516,10 +1648,22 @@ export function createArwingRig(textures = {}) {
 
   const rcsThrusters = buildWingRcsThrusters(rollSpinPivot);
   const rollVortex = buildBarrelRollVortex(attitudePivot);
+  const energyShell = buildArwingEnergyShell(
+    rollSpinPivot,
+    [rollSpinPivot.children[0], rollSpinPivot.children[1], rollSpinPivot.children[3]],
+    partHealthUniform
+  );
   const rollRibbon = rollVortex.group;
   const hexMat = rollVortex.shroudMat;
 
-  freezeStaticMatrices(rollSpinPivot, [...rudders, ...ailerons, plumeGroup, ...contrails, rcsThrusters.mesh]);
+  freezeStaticMatrices(rollSpinPivot, [
+    ...rudders,
+    ...ailerons,
+    plumeGroup,
+    ...contrails,
+    rcsThrusters.mesh,
+    energyShell.mesh,
+  ]);
 
   function syncDamageVisuals(shipDamage) {
     const parts = shipDamage?.parts;
@@ -1602,6 +1746,7 @@ export function createArwingRig(textures = {}) {
     contrailMat,
     rollRibbon,
     rollVortex,
+    energyShell,
     rcsThrusters,
     hexMat,
     reticleNear,

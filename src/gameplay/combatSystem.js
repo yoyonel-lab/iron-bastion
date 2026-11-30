@@ -1394,6 +1394,7 @@ export function createCombatSystem({
     if (state.runStats) state.runStats.ringsCollected++;
     state.shield = Math.min(100, state.shield + 28);
     const repaired = repairShipPartsAction(isUpg ? 2 : 1, isUpg ? 60 : 40);
+    outbox.emit(SIM_EVENT.VFX_RING_COLLECT, rx, ry, rz, isUpg ? 1 : 0, '', '', '', repaired.length);
     if (!isUpg || state.weaponTier >= 3) {
       outbox.emit(SIM_EVENT.AUDIO_RING_CHIME, repaired.length > 0 ? 1 : 0);
       if (repaired.length > 0) {

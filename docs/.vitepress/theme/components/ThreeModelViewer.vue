@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
 import { computeGeometryAoStats } from '../utils/aoInspectUtils.js';
+import { createLabStudioEnvironment, createLabStudioLights } from '../utils/labStudioEnv.js';
 
 const props = defineProps({
   initialModel: { type: String, default: 'arwing' },
@@ -78,6 +79,9 @@ const wireframe = ref(false);
 const showHitboxes = ref(true);
 const pomEnabled = ref(true);
 const animateParts = ref(true);
+const bloomEnabled = ref(true);
+const iblEnabled = ref(true);
+const ringProximity = ref(0.25);
 const aoView = ref('full');
 const aoIntensity = ref(1.0);
 const aoStats = ref({ verts: 0, bakedVerts: 0, bytes: 0, minAo: 1, meanAo: 1, maxAo: 1, aoMapCount: 0 });
@@ -90,6 +94,7 @@ const activeDebrisCount = ref(0);
 const containerRef = ref(null);
 
 const isEnemySelected = computed(() => ENEMY_MODEL_IDS.has(selected.value));
+const isGRingSelected = computed(() => selected.value === 'gring');
 
 let THREE_REF = null;
 let enemyDmgMod = null;
@@ -100,6 +105,11 @@ let blastCoreGeo = null;
 let blastRingGeo = null;
 
 let renderer = null;
+let composer = null;
+let bloomPass = null;
+let studioEnvMap = null;
+let ringCollectVfx = null;
+let ringTargetPos = null;
 let scene = null;
 let camera = null;
 let controls = null;
@@ -153,8 +163,16 @@ function clearFx() {
     b.ringMat?.dispose();
   }
   activeBlasts.length = 0;
+  ringCollectVfx?.clear?.();
   activeDebrisCount.value = 0;
   autoRestoreTimer = 0;
+}
+
+function triggerGRingPreview(isUpgrade, repairedCount = 0) {
+  if (!ringCollectVfx || !THREE_REF) return;
+  const rx = isUpgrade ? 4.2 : -4.2;
+  if (ringTargetPos) ringTargetPos.set(isUpgrade ? 1.1 : -1.1, 0.35, 3.1);
+  ringCollectVfx.trigger(rx, 0, 0, isUpgrade, repairedCount);
 }
 
 function spawnBlast(pos, scale = 0.65, withRing = true) {
@@ -362,6 +380,12 @@ watch(pomEnabled, (v) => {
 watch(autoRotate, (v) => {
   if (controls) controls.autoRotate = v;
 });
+watch(bloomEnabled, (v) => {
+  if (bloomPass) bloomPass.enabled = v;
+});
+watch(iblEnabled, (v) => {
+  if (scene) scene.environment = v ? studioEnvMap : null;
+});
 
 onMounted(async () => {
   const el = containerRef.value;
@@ -370,8 +394,13 @@ onMounted(async () => {
   const [
     THREE,
     { OrbitControls },
+    { EffectComposer },
+    { RenderPass },
+    { UnrealBloomPass },
+    { OutputPass },
     { buildTextures },
     { createMaterialLibrary, syncAoUniforms },
+    { createRingCollectVfx },
     { createArwingRig },
     enemies,
     enemyDebris,
@@ -385,8 +414,13 @@ onMounted(async () => {
   ] = await Promise.all([
     import('three'),
     import('three/addons/controls/OrbitControls.js'),
+    import('three/addons/postprocessing/EffectComposer.js'),
+    import('three/addons/postprocessing/RenderPass.js'),
+    import('three/addons/postprocessing/UnrealBloomPass.js'),
+    import('three/addons/postprocessing/OutputPass.js'),
     import('../../../../src/graphics/textures.js'),
     import('../../../../src/graphics/materials.js'),
+    import('../../../../src/graphics/ringCollectVfx.js'),
     import('../../../../src/entities/ArwingRig.js'),
     import('../../../../src/entities/enemies.js'),
     import('../../../../src/entities/enemyDebris.js'),
@@ -650,8 +684,13 @@ onMounted(async () => {
       return {
         root: grp,
         step(t) {
-          rStd.rotation.z = t * 2.0;
-          rUpg.rotation.z = -t * 2.0;
+          const p = ringProximity.value;
+          scenery.updateGRingAnimations(t);
+          rStd.userData.setProximity(p);
+          rUpg.userData.setProximity(p);
+          const spin = 1.1 + p * 3.0;
+          rStd.rotation.z = t * spin;
+          rUpg.rotation.z = -t * spin;
         },
         syncHitbox: () => hitboxOverlay.syncGRings([[-4.2, 0, 0], [4.2, 0, 0]]),
       };
@@ -659,16 +698,13 @@ onMounted(async () => {
   };
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b1422);
+  scene.background = new THREE.Color(0x091220);
   const grid = new THREE.GridHelper(48, 24, 0x264b73, 0x162942);
   grid.position.y = -2.2;
   scene.add(grid);
   scene.add(hitboxOverlay.group);
 
-  const sun = new THREE.DirectionalLight(0xffdfb0, 2.4);
-  sun.position.set(-14, 18, 12);
-  scene.add(sun);
-  scene.add(new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.9));
+  createLabStudioLights(THREE, scene);
 
   const w = el.clientWidth || 640;
   const h = props.height;
@@ -677,8 +713,23 @@ onMounted(async () => {
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h);
-  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
   el.appendChild(renderer.domElement);
+
+  studioEnvMap = createLabStudioEnvironment(THREE, renderer);
+  scene.environment = iblEnabled.value ? studioEnvMap : null;
+
+  ringCollectVfx = createRingCollectVfx(scene);
+  ringTargetPos = new THREE.Vector3(0, 0.35, 3.1);
+
+  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.26, 0.36, 1.18);
+  bloomPass.enabled = bloomEnabled.value;
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -693,6 +744,8 @@ onMounted(async () => {
     camera.aspect = nw / h;
     camera.updateProjectionMatrix();
     renderer.setSize(nw, h);
+    composer?.setSize(nw, h);
+    bloomPass?.setSize(nw, h);
   });
   resizeObs.observe(el);
 
@@ -777,9 +830,11 @@ onMounted(async () => {
       }
     }
 
+    ringCollectVfx?.update?.(dt, ringTargetPos);
     controls.update();
     syncAoUniformsFn?.({ aoMode: aoView.value === 'off' ? 0 : 2, aoIntensity: aoIntensity.value }, aoView.value === 'debug');
-    renderer.render(scene, camera);
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
   };
   viewerLoop = startViewportLoop(el, tick);
 });
@@ -787,6 +842,13 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   syncAoUniformsFn?.({ aoMode: 2, aoIntensity: 1.0 }, false);
   clearFx();
+  ringCollectVfx?.dispose?.();
+  ringCollectVfx = null;
+  composer?.dispose?.();
+  composer = null;
+  bloomPass = null;
+  if (scene) scene.environment = studioEnvMap;
+  studioEnvMap = null;
   if (enemyDebrisGeos) Object.values(enemyDebrisGeos).forEach((g) => g.dispose());
   debrisMat?.dispose();
   blastCoreGeo?.dispose();
@@ -806,6 +868,8 @@ onBeforeUnmount(() => {
       <label class="tv-check"><input v-model="autoRotate" type="checkbox" /> Rotation</label>
       <label class="tv-check"><input v-model="animateParts" type="checkbox" /> Animation</label>
       <label class="tv-check"><input v-model="pomEnabled" type="checkbox" /> Relief POM</label>
+      <label class="tv-check"><input v-model="iblEnabled" type="checkbox" /> IBL Studio</label>
+      <label class="tv-check"><input v-model="bloomEnabled" type="checkbox" /> Bloom HDR</label>
       <label class="tv-check"><input v-model="wireframe" type="checkbox" /> Wireframe</label>
       <span class="tv-stats">{{ stats.meshes }} draw calls &middot; {{ stats.tris }} tris</span>
     </div>
@@ -847,6 +911,16 @@ onBeforeUnmount(() => {
       <button class="tv-btn tv-btn-shatter" @click="triggerEnemyShatter">Défragmentation 3D</button>
       <button class="tv-btn" @click="resetEnemyModel">Reset 100%</button>
       <span class="tv-debris-chip">Fragments actifs : {{ activeDebrisCount }}</span>
+    </div>
+    <div v-if="isGRingSelected" class="tv-destruct-bar">
+      <span class="tv-ao-lbl">Champ Magnétique G-Ring :</span>
+      <label class="tv-ao-slider">
+        <span>Proximité Vaisseau <strong>{{ Math.round(ringProximity * 100) }}%</strong></span>
+        <input v-model.number="ringProximity" type="range" min="0" max="1" step="0.05" />
+      </label>
+      <button class="tv-btn" @click="triggerGRingPreview(false, 0)">Activer Or (Standard)</button>
+      <button class="tv-btn" @click="triggerGRingPreview(false, 1)">Activer Or + Réparation Aile</button>
+      <button class="tv-btn" @click="triggerGRingPreview(true, 0)">Activer Cyan (Upgrade)</button>
     </div>
     <div v-if="showHitboxes && hitboxSummary.count > 0" class="tv-hitbox-legend">
       <span class="tv-hb-count">SSOT Physique : {{ hitboxSummary.count }} volumes</span>

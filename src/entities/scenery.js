@@ -199,34 +199,210 @@ export function createSeaStack(mats, tall = true) {
   return g;
 }
 
+const GRING_CORE_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying float vHorizonDist;
+  void main() {
+    vUv = uv;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vHorizonDist = length(mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const GRING_CORE_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uProximity;
+  uniform vec3 uColorBase;
+  uniform vec3 uColorHot;
+  varying vec2 vUv;
+  varying float vHorizonDist;
+  float horizonIgn(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+  }
+  void main() {
+    if (vHorizonDist > 240.0) {
+      float hFade = 1.0 - smoothstep(240.0, 306.0, vHorizonDist);
+      if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
+    }
+    float p = clamp(uProximity, 0.0, 1.0);
+    float ang = vUv.x * 6.2831853;
+    float speed = mix(1.6, 7.2, p);
+    float waveA = 0.5 + 0.5 * sin(ang * 3.0 - uTime * speed);
+    float waveB = 0.5 + 0.5 * sin(ang * 7.0 + uTime * (1.2 + p * 4.5));
+    float baseGlow = mix(0.46, 1.12, p);
+    float animAmp = mix(0.08, 0.46, p);
+    float pulse = baseGlow + animAmp * (0.45 * sin(uTime * mix(1.8, 7.5, p)) + 0.55 * pow(waveA, 2.0) + 0.25 * waveB);
+    vec3 col = mix(uColorBase, uColorHot, clamp((0.2 + 0.8 * p) * (waveA * 0.65 + waveB * 0.35), 0.0, 1.0)) * pulse;
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const GRING_FIELD_VERT = /* glsl */ `
+  varying vec2 vLocal;
+  varying float vHorizonDist;
+  void main() {
+    vLocal = position.xy;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vHorizonDist = length(mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const GRING_FIELD_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uProximity;
+  uniform vec3 uColorInner;
+  uniform vec3 uColorRim;
+  varying vec2 vLocal;
+  varying float vHorizonDist;
+  float horizonIgn(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+  }
+  void main() {
+    if (vHorizonDist > 240.0) {
+      float hFade = 1.0 - smoothstep(240.0, 306.0, vHorizonDist);
+      if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
+    }
+    float r = length(vLocal) / 2.86;
+    if (r > 1.0) discard;
+    float p = clamp(uProximity, 0.0, 1.0);
+    float ang = atan(vLocal.y, vLocal.x);
+    float rimGlow = exp(-pow((r - 0.92) / 0.12, 2.0)) * mix(0.42, 1.05, p);
+    float waveSpeed = mix(0.14, 0.72, p);
+    float midWave = exp(-pow((r - fract(0.55 - uTime * waveSpeed)) / 0.10, 2.0)) * (0.08 + 0.48 * p) * smoothstep(0.08, 0.35, r);
+    float spokes = pow(0.5 + 0.5 * sin(ang * 6.0 - uTime * mix(0.9, 4.4, p) + r * 5.2), 3.0);
+    float fineArcs = 0.5 + 0.5 * sin(ang * 12.0 + uTime * mix(1.4, 6.2, p) - r * 9.0);
+    float centerMask = smoothstep(0.05, 0.92, r);
+    float field = (rimGlow + midWave + spokes * fineArcs * (0.12 + 0.44 * p) * centerMask) * (1.0 - smoothstep(0.95, 1.0, r));
+    vec3 col = mix(uColorInner, uColorRim, smoothstep(0.35, 0.94, r)) * mix(0.65, 1.35, p);
+    float alpha = clamp(field * mix(0.18, 0.85, p), 0.0, 0.95);
+    if (alpha < 0.006) discard;
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
+const gRingTimeUniform = { value: 0 };
 let gRingShared = null;
 
+/** Advances shared G-Ring magnetic field & HDR core pulse shaders (zero allocation). */
+export function updateGRingAnimations(liveTime) {
+  gRingTimeUniform.value = liveTime || 0;
+}
+
+/**
+ * Evaluates normalized [0..1] player approach & activation-alignment proximity for a G-Ring.
+ * Calm at distance (`0.0`), ramps sharply as the ship closes in (`72 m -> 8 m`) on-axis.
+ */
+export function computeRingProximity(ringPos, shipPos) {
+  if (!ringPos || !shipPos) return 0;
+  const dz = shipPos.z - ringPos.z;
+  if (dz < -6 || dz > 76) return 0;
+  const dx = ringPos.x - shipPos.x;
+  const dy = ringPos.y - shipPos.y;
+  const dist3d = Math.hypot(dx, dy, dz);
+  const distFactor = Math.max(0, Math.min(1, (72 - dist3d) / 62));
+  const dXY = Math.hypot(dx, dy);
+  const alignFactor = 0.35 + 0.65 * Math.max(0, Math.min(1, (16 - dXY) / 11.5));
+  return Math.max(0, Math.min(1, distFactor * alignFactor));
+}
+
+function makeGRingCoreMat(baseRgb, hotRgb, key, proximityUniform) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: gRingTimeUniform,
+      uProximity: proximityUniform,
+      uColorBase: { value: new THREE.Color(...baseRgb) },
+      uColorHot: { value: new THREE.Color(...hotRgb) },
+    },
+    vertexShader: GRING_CORE_VERT,
+    fragmentShader: GRING_CORE_FRAG,
+  });
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
+
+function makeGRingFieldMat(innerRgb, rimRgb, key, proximityUniform) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: gRingTimeUniform,
+      uProximity: proximityUniform,
+      uColorInner: { value: new THREE.Color(...innerRgb) },
+      uColorRim: { value: new THREE.Color(...rimRgb) },
+    },
+    vertexShader: GRING_FIELD_VERT,
+    fragmentShader: GRING_FIELD_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  mat.customProgramCacheKey = () => key;
+  return mat;
+}
+
+function buildGRingShared() {
+  const torusGeo = new THREE.TorusGeometry(3.3, 0.34, 14, 32);
+  bakeAssemblyVertexAO([torusGeo], { radius: 1.6, strength: 0.95, hemiWeight: 0.38 });
+  const innerGeo = new THREE.TorusGeometry(2.86, 0.1, 10, 32);
+  const fieldGeo = new THREE.CircleGeometry(2.86, 32);
+
+  return {
+    torusGeo,
+    innerGeo,
+    fieldGeo,
+    stdMat: applyHorizonDissolve(
+      applyAmbientOcclusion(
+        new THREE.MeshStandardMaterial({
+          color: 0xffd24c,
+          emissive: 0x995800,
+          emissiveIntensity: 0.34,
+          roughness: 0.16,
+          metalness: 0.94,
+          envMapIntensity: 1.85,
+        })
+      )
+    ),
+    upgMat: applyHorizonDissolve(
+      applyAmbientOcclusion(
+        new THREE.MeshStandardMaterial({
+          color: 0x4ee0ff,
+          emissive: 0x0b6b9e,
+          emissiveIntensity: 0.42,
+          roughness: 0.16,
+          metalness: 0.92,
+          envMapIntensity: 1.75,
+        })
+      )
+    ),
+  };
+}
+
 export function createGRing(isUpgrade = false) {
-  if (!gRingShared) {
-    const torusGeo = new THREE.TorusGeometry(3.3, 0.32, 10, 24);
-    bakeAssemblyVertexAO([torusGeo], { radius: 1.6, strength: 1.15, hemiWeight: 0.32 });
-    gRingShared = {
-      torusGeo,
-      innerGeo: new THREE.TorusGeometry(2.85, 0.08, 8, 24),
-      stdMat: applyHorizonDissolve(
-        applyAmbientOcclusion(
-          new THREE.MeshStandardMaterial({ color: 0xc79238, roughness: 0.28, metalness: 0.85 })
-        )
-      ),
-      upgMat: applyHorizonDissolve(
-        applyAmbientOcclusion(
-          new THREE.MeshStandardMaterial({ color: 0x3ec8ff, roughness: 0.28, metalness: 0.85 })
-        )
-      ),
-      stdCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.9, 0.4) })),
-      upgCoreMat: applyHorizonDissolve(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.4, 3.4) })),
-    };
-  }
+  if (!gRingShared) gRingShared = buildGRingShared();
+  const proximityUniform = { value: 0 };
+  const coreMat = isUpgrade
+    ? makeGRingCoreMat([0.42, 2.2, 3.45], [1.4, 3.45, 4.35], 'g-ring-core-upg-v2', proximityUniform)
+    : makeGRingCoreMat([2.4, 1.6, 0.24], [3.9, 2.95, 1.0], 'g-ring-core-std-v2', proximityUniform);
+  const fieldMat = isUpgrade
+    ? makeGRingFieldMat([0.22, 1.15, 1.9], [0.65, 2.55, 3.6], 'g-ring-field-upg-v2', proximityUniform)
+    : makeGRingFieldMat([1.1, 0.72, 0.14], [2.4, 1.8, 0.45], 'g-ring-field-std-v2', proximityUniform);
+
   const g = new THREE.Group();
   const torus = new THREE.Mesh(gRingShared.torusGeo, isUpgrade ? gRingShared.upgMat : gRingShared.stdMat);
-  const inner = new THREE.Mesh(gRingShared.innerGeo, isUpgrade ? gRingShared.upgCoreMat : gRingShared.stdCoreMat);
-  g.add(torus, inner);
-  g.userData = { isUpgrade };
+  const inner = new THREE.Mesh(gRingShared.innerGeo, coreMat);
+  const field = new THREE.Mesh(gRingShared.fieldGeo, fieldMat);
+  g.add(torus, inner, field);
+  g.userData = {
+    isUpgrade,
+    torus,
+    inner,
+    field,
+    proximityUniform,
+    setProximity: (v) => {
+      proximityUniform.value = Math.max(0, Math.min(1, v || 0));
+    },
+  };
   return freezeStaticMatrices(g);
 }
 

@@ -24,7 +24,7 @@ Sur l'écran titre, utilisez les touches numérotées ou les boutons pour démar
 
 1. Dirigez l'Arwing MK-IV avec `WASD` / `ZQSD` ou les `Flèches`.
 2. Tirez les lasers jumeaux avec `J`, `F` ou `Clic Gauche`.
-3. Passez dans un **G-Ring bleu** pour faire évoluer l'armement (`SINGLE` → `TWIN` → `HYPER LASER`) ou dans un **G-Ring doré** pour réparer le bouclier (`+28 %`).
+3. Passez dans un **G-Ring** (sphère de collecte `r = 3.6 u`, `+500 pts`, `+28 %` bouclier) : le **G-Ring doré (Standard)** soigne la cellule (`+40 HP`) et réattache **1** aile/G-Diffuser arraché, tandis que le **G-Ring cyan (Upgrade)** réattache jusqu'à **2** pièces (`+60 HP`) et fait évoluer l'armement (`SINGLE` → `TWIN` → `HYPER LASER`). À la traversée, le champ magnétique de l'anneau flashe en HDR, poursuit l'Arwing et se resserre sur la carlingue pour lui infuser son énergie.
 
 ## 4. Dévier les tirs et verrouiller une escadrille
 

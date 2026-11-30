@@ -79,6 +79,8 @@
         </button>
         <button class="ctrl-btn boom-btn" @click="triggerDebrisExplosion">Explosion Débris</button>
         <button class="ctrl-btn repair-btn" @click="repairOnePart">Réparer (+G-Ring)</button>
+        <button class="ctrl-btn" @click="triggerEnergyInfusion('gold')">Infusion Bouclier (Or)</button>
+        <button class="ctrl-btn" @click="triggerEnergyInfusion('cyan')">Infusion Laser (Cyan)</button>
         <button class="ctrl-btn" @click="resetAirframe">Reset 100%</button>
       </div>
     </div>
@@ -126,6 +128,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
 import { createPhysicsHitboxOverlay } from '../utils/physicsHitboxOverlay.js';
 import { computeGeometryAoStats } from '../utils/aoInspectUtils.js';
+import { createLabStudioEnvironment } from '../utils/labStudioEnv.js';
 
 defineProps({
   height: { type: Number, default: 440 },
@@ -344,14 +347,29 @@ function hitPart(partId) {
   syncUiFromDamage();
 }
 
+let energyInfusionAge = -1;
+let energyInfusionKind = 'gold';
+const ENERGY_INFUSION_DUR = 0.68;
+const INFUSION_TINTS = {
+  gold: { in: [2.5, 1.88, 0.55], out: [1.4, 0.9, 0.18] },
+  cyan: { in: [1.0, 2.35, 2.9], out: [0.28, 1.15, 2.0] },
+  repair: { in: [1.05, 2.55, 1.55], out: [0.32, 1.35, 0.72] },
+};
+
+function triggerEnergyInfusion(kind = 'gold') {
+  energyInfusionKind = kind;
+  energyInfusionAge = 0;
+}
+
 function repairOnePart() {
   if (!shipDamage || !damageMod) return;
   if (shipDestroyedTimer > 0) {
     resetAirframe();
     return;
   }
-  damageMod.repairShipParts(shipDamage, 1, 50);
+  const rep = damageMod.repairShipParts(shipDamage, 1, 50);
   syncUiFromDamage();
+  triggerEnergyInfusion(rep.length > 0 ? 'repair' : 'gold');
 }
 
 function resetAirframe() {
@@ -490,6 +508,7 @@ onMounted(async () => {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.18;
   el.appendChild(renderer.domElement);
+  scene.environment = createLabStudioEnvironment(THREE, renderer);
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -659,6 +678,29 @@ onMounted(async () => {
       }
       rig.rcsThrusters.mesh.visible = anyRcs;
       if (anyRcs) rig.rcsThrusters.uniforms.uTime.value = t;
+    }
+
+    if (rig.energyShell?.uniforms) {
+      if (energyInfusionAge >= 0 && shipDestroyedTimer <= 0) {
+        energyInfusionAge += dt;
+        if (energyInfusionAge >= ENERGY_INFUSION_DUR) {
+          energyInfusionAge = -1;
+          rig.energyShell.mesh.visible = false;
+        } else {
+          const u = energyInfusionAge / ENERGY_INFUSION_DUR;
+          const env = Math.sin(u * Math.PI) * Math.pow(1 - u * 0.35, 0.6);
+          const tint = INFUSION_TINTS[energyInfusionKind] || INFUSION_TINTS.gold;
+          const su = rig.energyShell.uniforms;
+          rig.energyShell.mesh.visible = true;
+          su.uTime.value = t;
+          su.uProgress.value = u;
+          su.uIntensity.value = env * 1.15;
+          su.uColorInner.value.setRGB(tint.in[0], tint.in[1], tint.in[2]);
+          su.uColorOuter.value.setRGB(tint.out[0], tint.out[1], tint.out[2]);
+        }
+      } else {
+        rig.energyShell.mesh.visible = false;
+      }
     }
 
     // Step 3D tumbling detached debris chunks

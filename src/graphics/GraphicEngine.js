@@ -9,6 +9,7 @@ import { probeWebGLGpuProfile, resolveAnisotropyForProfile } from '../core/gpuPr
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
+import { computeRingProximity, updateGRingAnimations } from '../entities/scenery.js';
 import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
 import { createGpuResourceManager } from './gpuResourceManager.js';
 import { buildTextures, applyTextureAnisotropy } from './textures.js';
@@ -27,6 +28,7 @@ import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './stati
 import { createPrecomputedGiSystem, resolveGiShaderMode } from './giSystem.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
+import { createRingCollectVfx } from './ringCollectVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
 import { createWaterPenetrationSystem } from './waterPenetration.js';
 import { createPostFX } from './postfx.js';
@@ -224,6 +226,8 @@ function updateReticleFeedback(retNear, state) {
 
 function updateRollVortexUniforms(rv, state, dying, liveTime) {
   const u = rv.uniforms;
+  u.uColorInner.value.setRGB(0.55, 0.88, 1.0);
+  u.uColorOuter.value.setRGB(0.24, 0.74, 0.98);
   if (dying) {
     u.uOpacity.value = 0;
     rv.group.visible = false;
@@ -261,6 +265,43 @@ function updateRollVortexUniforms(rv, state, dying, liveTime) {
   }
   u.uOpacity.value = 0;
   rv.group.visible = false;
+}
+
+function applyRingInfusionToShip(arwing, infusion, state, liveTime) {
+  const dying = getStateCaps(state.fsm.current).dying;
+  const active = Boolean(!dying && infusion && infusion.alpha > 0.005);
+  const shell = arwing?.energyShell;
+  if (shell?.uniforms) {
+    shell.mesh.visible = active;
+    if (active) {
+      const su = shell.uniforms;
+      su.uTime.value = liveTime;
+      su.uProgress.value = infusion.progress ?? 0;
+      su.uIntensity.value = infusion.alpha * 1.15;
+      su.uColorInner.value.setRGB(infusion.innerR * 1.85, infusion.innerG * 1.85, infusion.innerB * 1.85);
+      su.uColorOuter.value.setRGB(infusion.outerR * 1.45, infusion.outerG * 1.45, infusion.outerB * 1.45);
+    } else {
+      shell.uniforms.uIntensity.value = 0;
+    }
+  }
+  const rv = arwing?.rollVortex;
+  if (!active || !rv?.uniforms) return;
+  const u = rv.uniforms;
+  const a = infusion.alpha;
+  u.uColorInner.value.setRGB(infusion.innerR, infusion.innerG, infusion.innerB);
+  u.uColorOuter.value.setRGB(infusion.outerR, infusion.outerG, infusion.outerB);
+  if (state.rollTimer > 0) {
+    u.uDeflectFlash.value = Math.max(u.uDeflectFlash.value, a * 0.85);
+    return;
+  }
+  u.uTime.value = liveTime * 2.4;
+  u.uProgress.value = 0;
+  u.uOpacity.value = Math.max(u.uOpacity.value, 0.56 * a);
+  u.uDeflectFlash.value = a * 0.52;
+  u.uPhaseMode.value = 1;
+  rv.group.visible = true;
+  rv.disc.visible = false;
+  rv.shroud.visible = true;
 }
 
 function updatePhaseShieldVisual(arwing, state, dying, liveTime) {
@@ -598,15 +639,18 @@ function applyEnemyRenderPose(e, alpha, liveTime) {
   animateAmazonEnemy(e, liveTime, alpha);
 }
 
-function applyRingRenderPose(r, alpha) {
+function applyRingRenderPose(r, alpha, shipPos) {
   r.mesh.position.lerpVectors(r.prevPos, r.currPos, alpha);
   const renderAge = r.age !== undefined ? Math.max(0, r.age - (1 - alpha) * FIXED_DT) : 0;
   computeRingIngress(r, renderAge, r.mesh.position.z, _ingress);
   if (_ingress.active) r.mesh.position.z += _ingress.dz;
   r.mesh.scale?.setScalar?.(_ingress.scaleMul);
+  if (r.mesh.userData?.setProximity) {
+    r.mesh.userData.setProximity(computeRingProximity(r.mesh.position, shipPos));
+  }
 }
 
-function interpolateArenas(arenas, alpha, liveTime) {
+function interpolateArenas(arenas, alpha, liveTime, shipPos = null) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
     const pool = enemyPoolList[pi];
@@ -623,11 +667,12 @@ function interpolateArenas(arenas, alpha, liveTime) {
   if (arenas.syncProjectileInstances) arenas.syncProjectileInstances();
   if (arenas.syncFireballInstances) arenas.syncFireballInstances();
 
+  updateGRingAnimations(liveTime);
   const rPools = arenas.ringPoolList;
   for (let pi = 0; pi < rPools.length; pi++) {
     const pool = rPools[pi];
     for (let i = 0; i < pool.activeCount; i++) {
-      applyRingRenderPose(pool.slots[pool.activeIndices[i]], alpha);
+      applyRingRenderPose(pool.slots[pool.activeIndices[i]], alpha, shipPos);
     }
   }
 
@@ -732,9 +777,17 @@ export function applyInterpolatedTransforms({
   jungleSceneryList = [],
   speedLines,
   arenas,
+  ringCollectVfx = null,
+  renderDt = 0,
 }) {
   const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
   updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime);
+  if (ringCollectVfx) {
+    const infusion = ringCollectVfx.update(renderDt, arwing.shipRoot.position);
+    applyRingInfusionToShip(arwing, infusion, state, liveTime);
+  } else if (arwing?.energyShell?.mesh) {
+    arwing.energyShell.mesh.visible = false;
+  }
 
   if (!getStateCaps(state.fsm.current).simFrozen) {
     camera.position.lerpVectors(kin.camPrevPos, kin.camPos, alpha);
@@ -758,14 +811,14 @@ export function applyInterpolatedTransforms({
         : sceneryList;
   updateSceneryVisuals(activeScenery, alpha, liveTime, renderCamera || camera, state);
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
-  interpolateArenas(arenas, alpha, liveTime);
+  interpolateArenas(arenas, alpha, liveTime, arwing?.shipRoot?.position || null);
   return activeScenery;
 }
 
 /** Enables shadow casting/receiving across an entity Three.js hierarchy. */
 export function enableMeshShadows(root) {
   root?.traverse?.((obj) => {
-    if (obj.isMesh) {
+    if (obj.isMesh && !obj.userData?.isEnergyShell) {
       obj.castShadow = true;
       obj.receiveShadow = true;
     }
@@ -935,6 +988,7 @@ export function createGraphicEngine({
     updateBiome,
   } = createEnvironment(scene, renderer, textures, settings, gpuProfile);
   const waterVfx = createWaterVfx(scene, textures, settings);
+  const ringCollectVfx = createRingCollectVfx(scene);
   const waterPenetration = createWaterPenetrationSystem(scene, textures, settings, oceanMat);
   const waterReflections = createWaterReflectionSystem({
     renderer,
@@ -963,6 +1017,7 @@ export function createGraphicEngine({
   });
   gpuManager.tagResource(skyDome, { owner: 'environment', scope: 'global' });
   gpuManager.tagResource(oceanMesh, { owner: 'environment', scope: 'global' });
+  gpuManager.tagResource(ringCollectVfx.rootGroup, { owner: 'vfx', scope: 'global' });
   if (scene.environment) gpuManager.tagResource(scene.environment, { owner: 'environment', scope: 'global' });
   for (let i = 0; i < (vistaRings || []).length; i++) {
     gpuManager.tagResource(vistaRings[i], { owner: 'environment', scope: 'global' });
@@ -1051,9 +1106,11 @@ export function createGraphicEngine({
     showTemp(arwing?.rollRibbon);
     showTemp(arwing?.rollVortex?.disc);
     showTemp(arwing?.rollVortex?.shroud);
+    showTemp(arwing?.energyShell?.mesh);
     showTemp(arwing?.rcsThrusters?.mesh);
     if (includeFractureStubs && arwing?.fractureStubs) Object.values(arwing.fractureStubs).forEach(showTemp);
     showTargets(waterVfx.compileTargets);
+    showTemp(ringCollectVfx.slots[0]?.group);
     showTargets(waterReflections.compileTargets);
     showTargets(contactAo.compileTargets);
     for (const list of sceneryLists) {
@@ -1113,6 +1170,7 @@ export function createGraphicEngine({
       add(skyDome);
       add(oceanMesh);
       addAll(waterVfx.compileTargets);
+      add(ringCollectVfx.slots[0]?.group);
       addAll(waterPenetration.compileTargets);
       addAll(waterReflections.compileTargets);
       addAll(contactAo.compileTargets);
@@ -1304,6 +1362,9 @@ export function createGraphicEngine({
     oceanUniforms,
     oceanMat,
     waterVfx,
+    ringCollectVfx,
+    triggerRingCollect: (x, y, z, isUpgrade = false, repairedCount = 0) =>
+      ringCollectVfx.trigger(x, y, z, isUpgrade, repairedCount),
     waterPenetration,
     waterReflections,
     contactAo,

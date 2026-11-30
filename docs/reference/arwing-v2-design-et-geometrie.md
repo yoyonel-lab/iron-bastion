@@ -102,3 +102,10 @@ L'onglet **`SHIP`** du menu Pause/Réglages (`#pause-tab-ship`) embarque un view
 - **Contrôles 360°** : drag souris/tactile pour l'orbite (`yaw`/`pitch`), molette souris (`wheel`, `passive: false`, scroll modal isolé) et pinch-to-zoom 2 doigts (`dist ∈ [3.8, 15.0]`), plus 3 presets caméra (`3/4`, `TOP`, `REAR`).
 - **Éclairage studio 3 points** (`HemisphereLight` + key/fill/rim `DirectionalLight`) pour rendre immédiatement lisibles les écarts `Matte / Satin / Metallic` et les livrées sombres.
 
+### 4.3 Coque Électrique/Magnétique d'Infusion (`energyShell`, `arwing-energy-shell-v1`)
+
+- **Géométrie conforme fusionnée** (`1 136` tris, `3 408` sommets) issue des buckets fuselage + ailes + G-Diffusers (`buildArwingEnergyShell` dans `src/entities/ArwingRig.js`), attachée à `rollSpinPivot` avec `castShadow = false` / `receiveShadow = false`.
+- **Budget zéro au repos** : `visible = false` (`+0` draw call) hors collecte ; activée (`+1` draw call) uniquement durant les `0.68 s` d'infusion d'un G-Ring (`SIM_EVENT.VFX_RING_COLLECT`).
+- **Rendu & masquage structurel** : inflation normale anti-z-fighting, Fresnel de silhouette, balayage longitudinal nez → queue et filaments électromagnétiques HDR (Or = bouclier, Cyan = upgrade laser, Émeraude = réparation d'aile), avec respect strict de `aPartId` / `uPartHealth[7]`.
+
+

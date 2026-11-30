@@ -9,6 +9,7 @@ const ATTRACT_VISUAL_EVENTS = new Set([
   SIM_EVENT.DESATURATE,
   SIM_EVENT.FOG_NEAR,
   SIM_EVENT.VFX_WATER_SPLASH,
+  SIM_EVENT.VFX_RING_COLLECT,
 ]);
 
 function resolveUiScreens(uiScreens, doc) {
@@ -39,6 +40,7 @@ export function createOutboxConsumer({
   onDesaturate = () => {},
   onFogNear = () => {},
   onWaterSplash = () => {},
+  onRingCollect = null,
   onScorePop = null,
   onMissionEnd = null,
 } = {}) {
@@ -81,6 +83,7 @@ export function createOutboxConsumer({
     [SIM_EVENT.FOG_NEAR]: (e) => onFogNear(e.a),
     [SIM_EVENT.VFX_WATER_SPLASH]: (e) =>
       onWaterSplash(e.a, e.b, e.c, e.d, e.e || e.d, e.f || 0, e.g || 0, e.s1 || ''),
+    [SIM_EVENT.VFX_RING_COLLECT]: (e) => onRingCollect?.(e.a, e.b, e.c, Boolean(e.d), e.e || 0),
     [SIM_EVENT.SCORE_POP]: (e) => onScorePop?.(e.a, e.b, e.c, e.d),
     [SIM_EVENT.DAMAGE_VIGNETTE]: (e) => sectorBanner?.setDamageVignette?.(e.a),
     [SIM_EVENT.MISSION_UI_START]: () => {
