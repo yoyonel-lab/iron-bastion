@@ -2,6 +2,7 @@
 """Zero-RAM-idle atomic o2switch CD poller for Iron Bastion (Raspberry Pi 4 systemd --user timer)."""
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -72,11 +73,53 @@ def find_latest_green_main_run():
 def ensure_repo_at_sha(sha):
     if not (REPO_DIR / ".git").is_dir():
         run(["gh", "repo", "clone", REPO, str(REPO_DIR), "--", "--depth", "1", "--branch", "main"])
+    else:
+        current = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR, check=False, capture=True)
+        if current.returncode == 0 and current.stdout.strip() == sha:
+            return
     run(["git", "fetch", "--depth", "1", "origin", sha], cwd=REPO_DIR)
     run(["git", "checkout", "--force", sha], cwd=REPO_DIR)
     actual = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR, capture=True).stdout.strip()
     if actual != sha:
         raise RuntimeError(f"Checkout SHA mismatch: expected {sha}, got {actual}")
+
+
+def maybe_self_update(lock_file=None, current_script=None, repo_script=None, exec_fn=os.execv):
+    """Atomically sync the installed poller from the CI-green repo checkout and re-exec once."""
+    if os.environ.get("IB_CD_REEXEC") == "1":
+        return False
+    dst = Path(current_script or __file__).resolve()
+    src = Path(repo_script or (REPO_DIR / "scripts/rpi4_deploy_poller.py")).resolve()
+    if not src.is_file() or not dst.is_file() or src == dst:
+        return False
+    src_bytes = src.read_bytes()
+    if hashlib.sha256(src_bytes).digest() == hashlib.sha256(dst.read_bytes()).digest():
+        return False
+    compile(src_bytes, str(src), "exec")
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=".deploy_poller.", suffix=".tmp", dir=str(dst.parent))
+    try:
+        with os.fdopen(tmp_fd, "wb") as tmp_f:
+            tmp_f.write(src_bytes)
+            tmp_f.flush()
+            os.fsync(tmp_f.fileno())
+        os.chmod(tmp_name, 0o755)
+        os.replace(tmp_name, dst)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    print(f"Poller self-updated ({dst.name}) from CI-green checkout; re-executing...", flush=True)
+    os.environ["IB_CD_REEXEC"] = "1"
+    if lock_file is not None:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+            lock_file.close()
+        except OSError:
+            pass
+    exec_fn(sys.executable, [sys.executable, str(dst), *sys.argv[1:]])
+    return True
 
 
 def build_version_payload(sha, release_id, deployed_at):
@@ -223,6 +266,8 @@ def main():
         if not force and sha == last_sha:
             return
         try:
+            ensure_repo_at_sha(sha)
+            maybe_self_update(lock_file=lf)
             deploy_run(latest)
         except Exception as exc:
             print(f"DEPLOY ERROR for {sha[:7]}: {exc}", file=sys.stderr, flush=True)
