@@ -727,7 +727,7 @@ function buildBossDecision(b, tgt, safe, bolt, dodging, guardCore) {
   if (b.beamGroup && beamActive) reasons |= DECISION_FLAG.DODGE_BEAM;
   if (dodging) reasons |= DECISION_FLAG.DODGE_BOA;
   if (guardCore) reasons |= DECISION_FLAG.GUARD_CORE;
-  if (tgt?.vantageOff) reasons |= DECISION_FLAG.VANTAGE_OFFSET;
+  if (tgt?.vantageOff || tgt?.clear === false) reasons |= DECISION_FLAG.VANTAGE_OFFSET;
   return {
     branch: BOSS_KIND_BRANCH[tgt?.kind] ?? DECISION_BRANCH.TRANSITION,
     target: tgt?.id || 'boss',
@@ -750,10 +750,12 @@ function isReticleNearBoaCore(g, b, radius = 5.5) {
   return Math.hypot(rx - _vPos.x, ry - _vPos.y) < radius;
 }
 
-function hasBossCoreRisk(g, b, volley, barbettesLeft) {
+function hasBossCoreRisk(g, b, volley, barbettesLeft, cfg) {
   if (barbettesLeft <= 0 || b.subPhase !== 'B') return false;
   if (volley.hitsCore) return true;
-  if (b.isSerpentine) return b.coreHp <= 64 && isReticleNearBoaCore(g, b, 6.0);
+  if (b.isSerpentine) {
+    return b.coreHp <= (cfg?.boaCoreGuardHp ?? 64) && isReticleNearBoaCore(g, b, cfg?.boaCoreGuardRad ?? 6.0);
+  }
   return b.coreHp < 180 && !volley.hitsBarbette;
 }
 
@@ -774,7 +776,7 @@ function decideBossAction(g, tick, seenAt, reactTicks, cfg, prevBossPos) {
 
   const volley = probeBossVolley(g, b);
   const barbettesLeft = countAliveBarbettes(b);
-  const coreRisk = hasBossCoreRisk(g, b, volley, barbettesLeft);
+  const coreRisk = hasBossCoreRisk(g, b, volley, barbettesLeft, cfg);
   const wantFire = b.isSerpentine
     ? Boolean(tgt && !coreRisk)
     : shouldFireBoss(b, tgt, g.kin.shipPos, volley, aimErr, barbettesLeft);
