@@ -12,7 +12,7 @@ import { REPLAY_FLAG, DEFAULT_HUMAN_PROFILE } from '../../src/core/replay.js';
 import { DECISION_BRANCH, DECISION_FLAG } from '../../src/core/analysisTrace.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../../src/core/worldSpecs.js';
 import { isObstacleReachable } from '../../src/core/hitboxes.js';
-import { forEachObstacleHitbox } from '../../src/physics/geometry.js';
+import { SHIP_HITBOX, forEachObstacleHitbox } from '../../src/physics/geometry.js';
 
 const _vPos = new THREE.Vector3();
 const _vOff = new THREE.Vector3();
@@ -108,11 +108,11 @@ function getActiveScenery(g) {
 function collectCorridorHazards(g, cfg) {
   if (g.state.phase !== 1) return [];
   const list = getActiveScenery(g);
-  const lookZ = -Math.max(54, g.state.worldSpeed * 0.76);
-  const padX = cfg.obsPadX ?? 3.4;
-  const padY = cfg.obsPadY ?? 2.3;
-  const lookPad = cfg.obsLookPad ?? 14;
-  const frontZ = cfg.obsFrontZ ?? 16;
+  const lookZ = -Math.max(34, g.state.worldSpeed * (cfg.obsLookSec ?? 0.48));
+  const padX = cfg.obsPadX ?? SHIP_HITBOX.hx + 0.55;
+  const padY = cfg.obsPadY ?? SHIP_HITBOX.hy + 1.05;
+  const lookPad = cfg.obsLookPad ?? 18;
+  const frontZ = cfg.obsFrontZ ?? 20;
   const boxes = [];
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
@@ -121,7 +121,7 @@ function collectCorridorHazards(g, cfg) {
     forEachObstacleHitbox(s, (cx, cy, cz, hx, hy, hz, _dmg, rotY = 0) => {
       const ex = rotY ? hx * Math.abs(Math.cos(rotY)) + hz * Math.abs(Math.sin(rotY)) : hx;
       const ez = rotY ? hx * Math.abs(Math.sin(rotY)) + hz * Math.abs(Math.cos(rotY)) : hz;
-      if (cz + ez < lookZ || cz - ez > 4.5) return;
+      if (cz + ez < lookZ || cz - ez > 5.2) return;
       boxes.push({ cx, cy, hx: ex + padX, hy: hy + padY });
     });
   }
@@ -144,8 +144,8 @@ function isPointSafe(x, y, boxes) {
 }
 
 function isSegmentSafe(x0, y0, x1, y1, boxes) {
-  for (let k = 1; k <= 4; k++) {
-    const u = k * 0.25;
+  for (let k = 1; k <= 8; k++) {
+    const u = k * 0.125;
     if (!isPointSafe(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, boxes)) return false;
   }
   return true;
@@ -217,7 +217,7 @@ function findUrgentRing(g, shipPos) {
       if (r.currPos.z > 2.0 || r.currPos.z < -160) continue;
       const tCross = Math.max(0.01, -r.currPos.z / spd);
       const tMove = Math.max(Math.abs(r.currPos.x - shipPos.x) / 20, Math.abs(r.currPos.y - shipPos.y) / 14);
-      if (tCross <= tMove + 1.15 && tCross < bestTime) {
+      if (tCross <= tMove + 1.45 && tCross < bestTime) {
         bestTime = tCross;
         best = { x: r.currPos.x, y: r.currPos.y, z: r.currPos.z, tCross, tMove };
       }
@@ -288,7 +288,7 @@ function findBestCorridorEnemy(g, tick, seenAt, reactTicks, cfg) {
   return { best, dangerEscape };
 }
 
-function evalBoltThreat(p, sx, sy, vx, vy, tick, seenAt, reactTicks, minZ, maxTHit, inBoa) {
+function evalBoltThreat(p, sx, sy, vx, vy, tick, seenAt, reactTicks, minZ, maxTHit, inBoa, inCorridor) {
   if (p.fromPlayer || p.isRicochet || p.currPos.z > -1.5 || p.currPos.z < minZ) return null;
   const key = `p:${p.poolIdx}:${p.genId}`;
   if (!seenAt.has(key)) seenAt.set(key, tick);
@@ -298,8 +298,11 @@ function evalBoltThreat(p, sx, sy, vx, vy, tick, seenAt, reactTicks, minZ, maxTH
   const px = p.currPos.x + p.vel.x * tHit;
   const py = p.currPos.y + p.vel.y * tHit;
   const dNow = Math.hypot(px - sx, py - sy);
-  const dPred = inBoa ? Math.hypot(px - (sx + vx * tHit), py - (sy + vy * tHit)) : dNow;
-  const rad = inBoa ? 4.8 : 4.0;
+  const dPred =
+    inBoa || inCorridor
+      ? Math.hypot(px - (sx + vx * Math.min(tHit, 0.3)), py - (sy + vy * Math.min(tHit, 0.3)))
+      : dNow;
+  const rad = inCorridor ? 5.2 : inBoa ? 4.8 : 4.0;
   if (Math.min(dNow, dPred) >= rad) return null;
   return { threat: true, rollDir: sx >= px ? -1 : 1, px, py };
 }
@@ -310,6 +313,7 @@ function detectIncomingBolt(g, tick, seenAt, reactTicks) {
   const sy = g.kin.shipPos.y;
   const vx = g.kin.shipVel.x;
   const vy = g.kin.shipVel.y;
+  const inCorridor = g.state.phase === 1;
   const inBoa = g.state.phase === 2 && g.state.level === 3;
   const minZ = inBoa ? -68 : -42;
   const maxTHit = inBoa ? 0.18 : 0.58;
@@ -325,7 +329,8 @@ function detectIncomingBolt(g, tick, seenAt, reactTicks) {
       reactTicks,
       minZ,
       maxTHit,
-      inBoa
+      inBoa,
+      inCorridor
     );
     if (hit) return hit;
   }
@@ -383,12 +388,12 @@ function findClearBossVantage(g, b, tx, ty, tz, expectedKind, expectedRef) {
     return { x: clamp(tx, -23.0, 23.0), y: sy, clear: true };
   }
   for (let i = 0; i < VANTAGE_DX_STATIC.length; i++) {
-    const sx = clamp(tx + VANTAGE_DX_STATIC[i], -23.0, 23.0);
+    const sx = clamp(tx + VANTAGE_DX_STATIC[i], -19.5, 19.5);
     if (hasObliqueShotFrom(g, b, sx, sy, tx, ty, tz, expectedKind, expectedRef)) {
       return { x: sx, y: sy, clear: true };
     }
   }
-  return { x: clamp(tx, -23.0, 23.0), y: sy, clear: false };
+  return { x: clamp(tx, -19.5, 19.5), y: sy, clear: false };
 }
 
 function pickLowestHpBarbette(g, b, lvl) {
@@ -424,6 +429,7 @@ function pickLowestHpBarbette(g, b, lvl) {
         x: v.x,
         y: v.y,
         z: _vPos.z,
+        rawX: _vPos.x,
         hp: bar.hp,
         vantageOff: Math.abs(v.x - _vPos.x) > 2.0,
         kind: 'barbette',
@@ -503,17 +509,19 @@ function probeBossVolley(g, b) {
   let hitsBarbette = false;
   let hitsGen = false;
   let hitsCore = false;
+  let hitsBoss = false;
   for (let i = 0; i < count; i++) {
     const off = count === 2 ? PROBE_OFFSETS[i + 1] : PROBE_OFFSETS[i];
     _vOff.copy(off).applyQuaternion(_qShip);
     _rayBolt.prevPos.copy(g.kin.shipPos).add(_vOff);
     _rayBolt.currPos.copy(_rayBolt.prevPos).addScaledVector(_vDir, 150);
     if (!g.sim.physicsEngine.raycastPlayerBoltBoss(_rayBolt, b, _bossRayHit)) continue;
+    hitsBoss = true;
     if (_bossRayHit.kind === 'barbette') hitsBarbette = true;
     else if (_bossRayHit.kind === 'shield_gen') hitsGen = true;
     else if (_bossRayHit.kind === 'core') hitsCore = true;
   }
-  return { hitsBarbette, hitsGen, hitsCore };
+  return { hitsBarbette, hitsGen, hitsCore, hitsBoss };
 }
 
 function dodgeBossBeam(b, shipPos, x) {
@@ -569,13 +577,30 @@ function dodgeBoaBody(b, shipPos, x, y, tick = 0) {
   };
 }
 
+function computeStaticBossStrafe(tgt, shipPos, bolt, tick, x, y) {
+  let sx = x;
+  let sy = y;
+  if ((tgt?.vantageOff || tgt?.clear === false) && tgt.rawX !== undefined) {
+    // Active flank-strafe on the clear vantage side so aimYaw banks obliquely onto occluded target (never parks at wall!)
+    const flankCenter = tgt.vantageOff
+      ? clamp(tgt.x, -18.5, 18.5)
+      : clamp(tgt.rawX + (tgt.rawX >= 0 ? 1 : -1) * 6.4, -18.5, 18.5);
+    sx = clamp(flankCenter + Math.sin(tick * 0.125) * 3.4, -21.5, 21.5);
+    if (tgt.clear === false) sy = clamp(sy + 0.5, 2.5, 20.0);
+  } else {
+    sx += Math.sin(tick * 0.045) * 0.8;
+  }
+  if (bolt.threat) sx = clamp(sx + (shipPos.x >= bolt.px ? 3.2 : -3.2), -21.5, 21.5);
+  return { x: sx, y: sy };
+}
+
 function applyBossDodging(b, tgt, shipPos, bolt, tick) {
   let x = dodgeBossBeam(b, shipPos, tgt ? tgt.x : 0);
+  let y = tgt ? tgt.y : 10;
   if (!b.isSerpentine) {
-    x += tgt?.vantageOff ? Math.sin(tick * 0.085) * 4.5 : Math.sin(tick * 0.045) * 1.4;
-    if (bolt.threat) x = clamp(x + (shipPos.x >= bolt.px ? 5.5 : -5.5), -23, 23);
+    ({ x, y } = computeStaticBossStrafe(tgt, shipPos, bolt, tick, x, y));
   }
-  const pos = dodgeBoaBody(b, shipPos, x, tgt ? tgt.y : 10, tick);
+  const pos = dodgeBoaBody(b, shipPos, x, y, tick);
   return { x: clamp(pos.x, -23.5, 23.5), y: clamp(pos.y, 2.5, 20.0) };
 }
 
@@ -603,7 +628,6 @@ function selectCorridorGoal(g, ring, best, floorY, cfg) {
     };
   }
   if (best) {
-    const dist = Math.hypot(best.pred.x - g.kin.shipPos.x, best.pred.y - g.kin.shipPos.y);
     return {
       x: best.pred.x,
       y: best.pred.y,
@@ -611,7 +635,7 @@ function selectCorridorGoal(g, ring, best, floorY, cfg) {
       aimComp: cfg.aimComp,
       wantFire: true,
       wantBrake: false,
-      wantLock: Boolean(cfg.useLock && (best.e.hp >= 40 || best.pred.isSurface || dist > 8.5 || best.escape)),
+      wantLock: Boolean(cfg.useLock && g.state.phaseTimer > 0.5),
     };
   }
   return { x: 0, y: floorY + 7.5, z: -65, aimComp: 0, wantFire: false, wantBrake: false, wantLock: false };
@@ -637,7 +661,7 @@ function decideCorridorAction(g, tick, seenAt, reactTicks, cfg, bombBudgetLeft) 
       ? { x: goalClampedX, y: goalClampedY }
       : avoidCorridorHazards(goal.x, goal.y, shipPos, floorY, boxes, cfg);
   const { rawSx, rawSy, aimErr } = computeDesiredStick(g.kin, safe.x, safe.y, goal.z, goal.aimComp, cfg);
-  const canFireNow = goal.wantFire && (aimErr < cfg.fireCone || Boolean(best && best.pred.z > -45));
+  const canFireNow = goal.wantFire && (aimErr < cfg.fireCone || Boolean(best && best.pred.z > -55));
   let reasons = 0;
   if (Math.hypot(safe.x - clamp(goal.x, -23.5, 23.5), safe.y - clamp(goal.y, floorY + 2.4, floorY + 19.6)) > 0.6) {
     reasons |= DECISION_FLAG.AVOID_OBS;
@@ -666,7 +690,7 @@ function shouldFireBoss(b, tgt, shipPos, volley, aimErr, barbettesLeft) {
   }
   const nearSweep =
     b.isSerpentine && tgt.rawX !== undefined && Math.hypot(tgt.rawX - shipPos.x, tgt.rawY - shipPos.y) < 9.5;
-  return Boolean(volley.hitsBarbette || volley.hitsGen || volley.hitsCore || aimErr < 5.5 || nearSweep);
+  return Boolean(volley.hitsBarbette || volley.hitsGen || volley.hitsCore || volley.hitsBoss || nearSweep);
 }
 
 function computeBoaReticleStick(kin, tx, ty, tz, dodging, cfg) {
