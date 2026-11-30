@@ -61,10 +61,42 @@ function appendTransformedCyl(positions, indices, rTop, rBot, h, segs, pos, rotE
 }
 
 /**
+ * Builds a single-draw-call inset box shadow proxy directly from `boss.autoHitboxes.armor`
+ * (zero manual geometry drift, full sponsons/superstructure/blades coverage, inset ~0.90x to prevent acne).
+ */
+export function buildShadowProxyFromAutoHitboxes(autoHitboxes, nodeKey, inset = 0.9) {
+  const boxes = (autoHitboxes?.armor || []).filter((b) => !nodeKey || b.nodeKey === nodeKey);
+  if (!boxes.length) return null;
+  const positions = [];
+  const indices = [];
+  let v = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    const rot = b.rotZ ? [0, 0, b.rotZ] : null;
+    v = appendTransformedBox(
+      positions,
+      indices,
+      [Math.max(0.2, b.hx * 2 * inset), Math.max(0.2, b.hy * 2 * inset), Math.max(0.2, b.hz * 2 * inset)],
+      [b.lx, b.ly, b.lz],
+      rot,
+      v
+    );
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setIndex(new THREE.BufferAttribute(new Uint16Array(indices), 1));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
  * Low-poly temporary 1-DC shadow proxy for S1 Iron Bastion during its 5s anchored approach
  * (`BOSS_APPROACH` + `BOSS_REVEAL`). Hands off to 0-DC static bake once moored in `BOSS_COMBAT`.
  */
-export function buildIronBastionShadowProxyGeometry() {
+export function buildIronBastionShadowProxyGeometry(boss = null) {
+  const auto = buildShadowProxyFromAutoHitboxes(boss?.autoHitboxes, 'carrierHull', 0.9);
+  if (auto) return auto;
   const positions = [];
   const indices = [];
   let v = 0;
@@ -88,7 +120,9 @@ export function buildIronBastionShadowProxyGeometry() {
  * Low-poly inner-hull shadow proxy for S2 Canyon Goliath (1 draw call, ~180 triangles).
  * Slightly inset (~0.88x) vs high-poly armor so sunlit faces receive zero proxy self-shadow acne.
  */
-export function buildGoliathShadowProxyGeometry() {
+export function buildGoliathShadowProxyGeometry(boss = null) {
+  const auto = buildShadowProxyFromAutoHitboxes(boss?.autoHitboxes, 'hullRig', 0.9);
+  if (auto) return auto;
   const positions = [];
   const indices = [];
   let v = 0;
@@ -199,6 +233,38 @@ function projectPointLight(pt, basis) {
   };
 }
 
+function composeBoaHeadLocalMatrix(boaParts) {
+  const skull = boaParts?.skull;
+  if (skull) {
+    const jawU = boaParts.upperJaw || skull;
+    const jawL = boaParts.lowerJaw || skull;
+    const hx = Math.max(skull.hx, jawU.hx, jawL.hx) * 0.9;
+    const hy = Math.max(skull.hy, jawU.hy, jawL.hy) * 0.9;
+    const minZ = Math.min(skull.lz - skull.hz, jawU.lz - jawU.hz, jawL.lz - jawL.hz);
+    const maxZ = Math.max(skull.lz + skull.hz, jawU.lz + jawU.hz, jawL.lz + jawL.hz);
+    _posVec.set(skull.lx, skull.ly, (minZ + maxZ) * 0.5);
+    _scaleVec.set(hx, hy, Math.max(1.0, (maxZ - minZ) * 0.9));
+  } else {
+    _posVec.set(0, 0.2, 1.45);
+    _scaleVec.set(2.55, 1.65, 7.2);
+  }
+  _quat.identity();
+  _localMat4.compose(_posVec, _quat, _scaleVec);
+  return Math.max(_scaleVec.x, _scaleVec.z * 0.55) + 0.6;
+}
+
+function composeBoaSpineLocalMatrix(spineSpec, gRad) {
+  const s = spineSpec || { hx: 2.05 / 0.9, hy: 1.9 / 0.9, hz: 5.1 / 1.8, ly: 0.05 };
+  const sx = s.hx * 0.9 * gRad;
+  const sy = s.hy * 0.9 * gRad;
+  const sz = s.hz * 1.8;
+  _posVec.set(0, s.ly * gRad, 0);
+  _quat.identity();
+  _scaleVec.set(sx, sy, sz);
+  _localMat4.compose(_posVec, _quat, _scaleVec);
+  return Math.max(sx, sy) * 1.35 + 1.0;
+}
+
 function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
   boaBoss.root.updateWorldMatrix(true, false);
   const segs = boaBoss.spineSegments || [];
@@ -222,38 +288,31 @@ function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
     if (_posVec.z < minWorldZ || aboveWaterCount === 1) minWorldZ = _posVec.z;
     if (_posVec.y + pad > maxY) maxY = _posVec.y + pad;
     const p = projectPointLight(_posVec, basis);
-    if (p.u - pad < uMin) uMin = p.u - pad;
-    if (p.u + pad > uMax) uMax = p.u + pad;
-    if (p.v - pad < vMin) vMin = p.v - pad;
-    if (p.v + pad > vMax) vMax = p.v + pad;
-    if (p.z - pad < zMin) zMin = p.z - pad;
-    if (p.z + pad > zMax) zMax = p.z + pad;
+    uMin = Math.min(uMin, p.u - pad);
+    uMax = Math.max(uMax, p.u + pad);
+    vMin = Math.min(vMin, p.v - pad);
+    vMax = Math.max(vMax, p.v + pad);
+    zMin = Math.min(zMin, p.z - pad);
+    zMax = Math.max(zMax, p.z + pad);
   };
 
   if (boaBoss.headGroup && count < maxCount) {
     boaBoss.headGroup.updateWorldMatrix(true, false);
-    _posVec.set(0, 0.2, 1.45);
-    _quat.identity();
-    _scaleVec.set(2.55, 1.65, 7.2);
-    _localMat4.compose(_posVec, _quat, _scaleVec);
+    const pad = composeBoaHeadLocalMatrix(boaBoss.autoHitboxes?.boaParts);
     _tmpMat4.multiplyMatrices(boaBoss.headGroup.matrixWorld, _localMat4);
     boaInst.setMatrixAt(count++, _tmpMat4);
-    trackPoint(_tmpMat4, 4.2);
+    trackPoint(_tmpMat4, pad);
   }
 
+  const spineSpec = boaBoss.autoHitboxes?.boaParts?.spineProto;
   for (let i = 0; i < segs.length && count < maxCount; i++) {
     const seg = segs[i];
     if (!seg?.group) continue;
     seg.group.updateWorldMatrix(true, false);
-    const g = seg.girth ?? 0.85;
-    const gRad = Math.max(0.46, g);
-    _posVec.set(0, 0.05, 0);
-    _quat.identity();
-    _scaleVec.set(2.05 * gRad, 1.9 * gRad, 5.1);
-    _localMat4.compose(_posVec, _quat, _scaleVec);
+    const pad = composeBoaSpineLocalMatrix(spineSpec, Math.max(0.46, seg.girth ?? 0.85));
     _tmpMat4.multiplyMatrices(seg.group.matrixWorld, _localMat4);
     boaInst.setMatrixAt(count++, _tmpMat4);
-    trackPoint(_tmpMat4, 2.8 * gRad + 1.0);
+    trackPoint(_tmpMat4, pad);
   }
 
   boaInst.count = aboveWaterCount > 0 ? count : 0;
@@ -277,23 +336,36 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
   bossScene.overrideMaterial = depthMat;
   const bossCamera = new THREE.OrthographicCamera(-30, 30, 30, -30, 1, 100);
 
-  const ironGeo = buildIronBastionShadowProxyGeometry();
-  const ironMesh = new THREE.Mesh(ironGeo, depthMat);
-  ironMesh.visible = false;
-  ironMesh.frustumCulled = false;
-  ironMesh.matrixAutoUpdate = false;
-  const ironTris = Math.round((ironGeo.index ? ironGeo.index.count : ironGeo.attributes.position.count) / 3);
-  const ironSpan = Math.ceil(ironGeo.boundingSphere.radius * 2 + 2.0);
+  function makeProxySlot(geo) {
+    const mesh = new THREE.Mesh(geo, depthMat);
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    return {
+      mesh,
+      geo,
+      tris: Math.round((geo.index ? geo.index.count : geo.attributes.position.count) / 3),
+      span: Math.ceil(geo.boundingSphere.radius * 2 + 2.0),
+      sourceRef: null,
+    };
+  }
 
-  const goliathGeo = buildGoliathShadowProxyGeometry();
-  const goliathMesh = new THREE.Mesh(goliathGeo, depthMat);
-  goliathMesh.visible = false;
-  goliathMesh.frustumCulled = false;
-  goliathMesh.matrixAutoUpdate = false;
-  const goliathTris = Math.round(
-    (goliathGeo.index ? goliathGeo.index.count : goliathGeo.attributes.position.count) / 3
-  );
-  const goliathSpan = Math.ceil(goliathGeo.boundingSphere.radius * 2 + 2.0);
+  function syncProxyFromAuto(slot, boss, nodeKey) {
+    if (!boss?.autoHitboxes || slot.sourceRef === boss.autoHitboxes) return;
+    const autoGeo = buildShadowProxyFromAutoHitboxes(boss.autoHitboxes, nodeKey, 0.9);
+    if (!autoGeo) return;
+    slot.geo?.dispose?.();
+    slot.geo = autoGeo;
+    slot.mesh.geometry = autoGeo;
+    slot.tris = Math.round((autoGeo.index ? autoGeo.index.count : autoGeo.attributes.position.count) / 3);
+    slot.span = Math.ceil(autoGeo.boundingSphere.radius * 2 + 2.0);
+    slot.sourceRef = boss.autoHitboxes;
+  }
+
+  const ironSlot = makeProxySlot(buildIronBastionShadowProxyGeometry());
+  const goliathSlot = makeProxySlot(buildGoliathShadowProxyGeometry());
+  const ironMesh = ironSlot.mesh;
+  const goliathMesh = goliathSlot.mesh;
 
   const boaGeo = buildBoaShadowProxyGeometry();
   const boaInst = new THREE.InstancedMesh(boaGeo, depthMat, 20);
@@ -359,6 +431,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     boaInst.visible = false;
 
     if (level === 1 && isScrolling && boss?.root?.visible && boss?.carrierHull) {
+      syncProxyFromAuto(ironSlot, boss, 'carrierHull');
       boss.carrierHull.updateWorldMatrix(true, false);
       _posVec.setFromMatrixPosition(boss.carrierHull.matrixWorld);
       const fade = computeBossHorizonFade(_posVec.z + 25);
@@ -366,7 +439,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       ironMesh.matrix.copy(boss.carrierHull.matrixWorld);
       ironMesh.matrixWorld.copy(boss.carrierHull.matrixWorld);
       ironMesh.visible = true;
-      const proj = projectBoxCornersLight(ironGeo.boundingBox, boss.carrierHull.matrixWorld, basis);
+      const proj = projectBoxCornersLight(ironSlot.geo.boundingBox, boss.carrierHull.matrixWorld, basis);
       const fit = fitBossOrthoCamera(bossCamera, basis, {
         uMid: (proj.uMin + proj.uMax) * 0.5,
         vMid: (proj.vMin + proj.vMax) * 0.5,
@@ -374,14 +447,15 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
         zMax: proj.zMax,
         maxCasterY: proj.maxY,
         plateauY,
-        spanU: ironSpan,
-        spanV: ironSpan,
+        spanU: ironSlot.span,
+        spanV: ironSlot.span,
         mapSize: targetSize,
       });
-      return { fit, triangles: ironTris, objects: 1, fade };
+      return { fit, triangles: ironSlot.tris, objects: 1, fade };
     }
 
     if (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) {
+      syncProxyFromAuto(goliathSlot, canyonBoss, 'hullRig');
       canyonBoss.hullRig.updateWorldMatrix(true, false);
       _posVec.setFromMatrixPosition(canyonBoss.hullRig.matrixWorld);
       const fade = computeBossHorizonFade(_posVec.z + 12);
@@ -389,7 +463,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
       goliathMesh.matrix.copy(canyonBoss.hullRig.matrixWorld);
       goliathMesh.matrixWorld.copy(canyonBoss.hullRig.matrixWorld);
       goliathMesh.visible = true;
-      const proj = projectBoxCornersLight(goliathGeo.boundingBox, canyonBoss.hullRig.matrixWorld, basis);
+      const proj = projectBoxCornersLight(goliathSlot.geo.boundingBox, canyonBoss.hullRig.matrixWorld, basis);
       const fit = fitBossOrthoCamera(bossCamera, basis, {
         uMid: (proj.uMin + proj.uMax) * 0.5,
         vMid: (proj.vMin + proj.vMax) * 0.5,
@@ -397,11 +471,11 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
         zMax: proj.zMax,
         maxCasterY: proj.maxY,
         plateauY,
-        spanU: goliathSpan,
-        spanV: goliathSpan,
+        spanU: goliathSlot.span,
+        spanV: goliathSlot.span,
         mapSize: targetSize,
       });
-      return { fit, triangles: goliathTris, objects: 1, fade };
+      return { fit, triangles: goliathSlot.tris, objects: 1, fade };
     }
 
     if (level === 3 && boaBoss?.root?.visible) {
@@ -467,8 +541,8 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
   function dispose() {
     deactivate();
     bossScene.remove(ironMesh, goliathMesh, boaInst);
-    ironGeo.dispose();
-    goliathGeo.dispose();
+    ironSlot.geo.dispose();
+    goliathSlot.geo.dispose();
     boaGeo.dispose();
     if (renderTarget) {
       renderTarget.depthTexture?.dispose?.();

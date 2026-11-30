@@ -6,6 +6,7 @@ import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
+import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { computeEnemyWingFlap, computeOobAabbExtents, forEachEnemyHitbox } from '../physics/geometry.js';
 import {
   fireEnemyAttack,
@@ -36,18 +37,20 @@ const _mat4 = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
 const _negZ = new THREE.Vector3(0, 0, -1);
 
-const LASER_OFFSETS_T1 = [new THREE.Vector3(0, -0.1, -2.5)];
-const LASER_OFFSETS_T2 = [new THREE.Vector3(-1.85, -0.28, -1.6), new THREE.Vector3(1.85, -0.28, -1.6)];
-const LASER_OFFSETS_T2_L = [LASER_OFFSETS_T2[0]];
-const LASER_OFFSETS_T2_R = [LASER_OFFSETS_T2[1]];
-const LASER_OFFSETS_T3 = [
-  new THREE.Vector3(0, -0.1, -2.6),
-  new THREE.Vector3(-2.05, -0.28, -1.6),
-  new THREE.Vector3(2.05, -0.28, -1.6),
-];
-const LASER_OFFSETS_T3_CL = [LASER_OFFSETS_T3[0], LASER_OFFSETS_T3[1]];
-const LASER_OFFSETS_T3_CR = [LASER_OFFSETS_T3[0], LASER_OFFSETS_T3[2]];
-const LASER_OFFSETS_T3_C = [LASER_OFFSETS_T3[0]];
+const _mC = ARWING_ANCHORS.muzzleCenter;
+const _mW = ARWING_ANCHORS.muzzleWing;
+const MUZZLE_C = new THREE.Vector3(_mC[0] * ARWING_SCALE, _mC[1] * ARWING_SCALE, _mC[2] * ARWING_SCALE);
+const MUZZLE_L = new THREE.Vector3(-_mW[0] * ARWING_SCALE, _mW[1] * ARWING_SCALE, _mW[2] * ARWING_SCALE);
+const MUZZLE_R = new THREE.Vector3(_mW[0] * ARWING_SCALE, _mW[1] * ARWING_SCALE, _mW[2] * ARWING_SCALE);
+
+const LASER_OFFSETS_T1 = [MUZZLE_C];
+const LASER_OFFSETS_T2 = [MUZZLE_L, MUZZLE_R];
+const LASER_OFFSETS_T2_L = [MUZZLE_L];
+const LASER_OFFSETS_T2_R = [MUZZLE_R];
+const LASER_OFFSETS_T3 = [MUZZLE_C, MUZZLE_L, MUZZLE_R];
+const LASER_OFFSETS_T3_CL = [MUZZLE_C, MUZZLE_L];
+const LASER_OFFSETS_T3_CR = [MUZZLE_C, MUZZLE_R];
+const LASER_OFFSETS_T3_C = [MUZZLE_C];
 
 function resolveActiveLaserOffsets(weaponTier, perf) {
   const leftOk = perf ? perf.leftCannonOnline : true;
@@ -363,12 +366,15 @@ export function createCombatSystem({
     const offsets = resolveActiveLaserOffsets(state.weaponTier, state.shipDamage?.perf);
     const variant = state.weaponTier >= 3 ? boltVariants.hyper : boltVariants.single;
     const dmg = state.weaponTier >= 3 ? 16 : 12;
+    _euler.set(0, 0, kin.bank || 0, 'YXZ');
+    _qShip.setFromEuler(_euler).multiply(kin.currRollQuat);
 
     for (let i = 0; i < offsets.length; i++) {
       const p = projectilePool.acquire();
       p.mesh.geometry = variant.geo;
       p.mesh.material = variant.mat;
-      p.currPos.copy(kin.shipPos).add(offsets[i]);
+      _vA.copy(offsets[i]).applyQuaternion(_qShip);
+      p.currPos.copy(kin.shipPos).add(_vA);
       p.prevPos.copy(p.currPos);
       p.mesh.position.copy(p.currPos);
       p.mesh.quaternion.setFromUnitVectors(_negZ, _vDir);
@@ -928,7 +934,7 @@ export function createCombatSystem({
     if (!spec) return out.copy(kin.shipPos);
     _qShip.copy(kin.currAttitudeQuat).multiply(kin.currRollQuat);
     return out
-      .set(spec.anchor[0] * 0.68, spec.anchor[1] * 0.68, spec.anchor[2] * 0.68)
+      .set(spec.anchor[0] * ARWING_SCALE, spec.anchor[1] * ARWING_SCALE, spec.anchor[2] * ARWING_SCALE)
       .applyQuaternion(_qShip)
       .add(kin.shipPos);
   }

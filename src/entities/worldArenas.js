@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ArenaPool } from '../core/arena.js';
+import { getEnemyBroadphaseRadius } from '../physics/geometry.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyAmbientOcclusion } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO } from '../graphics/aoBaker.js';
@@ -75,13 +76,15 @@ export function createWorldArenas(dynamicGroup, textures) {
   });
 
   // --- 2. Enemy Arenas (fixed slots per craft class, zero runtime Mesh/Material alloc) ---
-  const makeEnemySlot = (kind, mesh, radius, scoreVal, variant = 0) => {
+  const makeEnemySlot = (kind, mesh, scoreVal, variant = 0) => {
     mesh.visible = false;
     dynamicGroup.add(mesh);
+    const baseScale = mesh.scale.x || 1;
+    const radius = getEnemyBroadphaseRadius({ kind, variant, baseScale });
     return {
       kind,
       variant,
-      baseScale: mesh.scale.x || 1,
+      baseScale,
       mesh,
       prevPos: new THREE.Vector3(),
       currPos: new THREE.Vector3(),
@@ -121,15 +124,15 @@ export function createWorldArenas(dynamicGroup, textures) {
   };
 
   const enemyPools = {
-    xfoil: new ArenaPool(14, () => makeEnemySlot('xfoil', createXFoilMesh(textures), 2.4, 250)),
-    skimmer: new ArenaPool(6, () => makeEnemySlot('skimmer', createHydroSkimmerMesh(textures), 2.4, 350)),
-    frigate: new ArenaPool(4, () => makeEnemySlot('frigate', createFrigateMesh(textures), 4.5, 800)),
-    crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 2.5, 380)),
-    gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 3.4, 620)),
-    interceptor: new ArenaPool(14, () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 2.2, 300)),
-    wasp: new ArenaPool(12, (i) => makeEnemySlot('wasp', createWaspMesh(textures, i), 2.3, 320, i % 2)),
-    piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 2.6, 400)),
-    cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 3.6, 680)),
+    xfoil: new ArenaPool(14, () => makeEnemySlot('xfoil', createXFoilMesh(textures), 250)),
+    skimmer: new ArenaPool(6, () => makeEnemySlot('skimmer', createHydroSkimmerMesh(textures), 350)),
+    frigate: new ArenaPool(4, () => makeEnemySlot('frigate', createFrigateMesh(textures), 800)),
+    crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 380)),
+    gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 620)),
+    interceptor: new ArenaPool(14, () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 300)),
+    wasp: new ArenaPool(12, (i) => makeEnemySlot('wasp', createWaspMesh(textures, i), 320, i % 2)),
+    piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 400)),
+    cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 680)),
   };
 
   const allEnemySlots = [

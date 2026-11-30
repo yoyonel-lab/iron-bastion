@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LIFE_STATE } from '../core/arena.js';
 import { clamp } from '../core/math.js';
+import { BOSS_BEAM_SPEC, CORRIDOR_BOUNDS, GRING_SPEC } from '../core/worldSpecs.js';
 import {
   COMBAT_HITBOX,
   HIT_ZONE_ROLE,
@@ -20,6 +21,7 @@ import {
   resetShipCompoundParts,
   segmentIntersectsSphere,
   setShipCompoundPartActive,
+  setShipCompoundSpecs,
   updateShipCompoundFromQuats,
 } from './geometry.js';
 
@@ -29,7 +31,7 @@ const MTV_SKIN = 0.05;
 const MAX_HEADON_STEP = 2.6;
 const REBOUND_SPEED_X = 26.0;
 const REBOUND_SPEED_Y = 18.0;
-const BEAM_RAY_LENGTH = 160;
+const BEAM_RAY_LENGTH = BOSS_BEAM_SPEC.length;
 const PLAYER_BOLT_ENEMY_PAD = 0.28;
 const BOSS_BOLT_VULN_PAD = 0.42;
 const BOSS_BOLT_ARMOR_PAD = 0.14;
@@ -40,8 +42,8 @@ const BOSS_BOLT_ARMOR_PAD = 0.14;
  * - Executes swept sub-step & normalized 15-axis SAT MTV obstacle collision resolution
  * - Unifies combat, beam, ramming, and pickup intersection queries across the simulation
  */
-export function createPhysicsEngine({ state, kin }) {
-  const shipCompound = createShipCompoundObb();
+export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
+  const shipCompound = createShipCompoundObb(shipHitboxParts);
   const shipObb = shipCompound.broad;
   const _sweepShipPos = new THREE.Vector3();
   const _sweepObsPos = new THREE.Vector3();
@@ -158,8 +160,12 @@ export function createPhysicsEngine({ state, kin }) {
 
   function applySeparationAndRebound(sepX, sepY, reboundScale = 1.0) {
     const baseFloor = state.plateauY || 0;
-    kin.shipPos.x = clamp(kin.shipPos.x + sepX, -26, 26);
-    kin.shipPos.y = clamp(kin.shipPos.y + sepY, baseFloor + 2.2, baseFloor + 20.5);
+    kin.shipPos.x = clamp(kin.shipPos.x + sepX, -CORRIDOR_BOUNDS.boundX, CORRIDOR_BOUNDS.boundX);
+    kin.shipPos.y = clamp(
+      kin.shipPos.y + sepY,
+      baseFloor + CORRIDOR_BOUNDS.minY,
+      baseFloor + CORRIDOR_BOUNDS.maxY
+    );
 
     if (Math.abs(sepX) >= Math.abs(sepY)) {
       const dirX = sepX >= 0 ? 1 : -1;
@@ -390,10 +396,11 @@ export function createPhysicsEngine({ state, kin }) {
     return true;
   }
 
-  /** G-Ring collection test against player airframe broadphase OOBBox (generous pickup). */
+  /** G-Ring collection test against player airframe broadphase OOBBox aligned to torus bounds. */
   function intersectsRingPlayer(r) {
     syncShipObb();
-    return obbIntersectsSphere(shipObb, r.currPos.x, r.currPos.y, r.currPos.z, 2.0);
+    if (Math.abs(r.currPos.z - shipObb.center.z) > shipObb.half[2] + GRING_SPEC.halfZ) return false;
+    return obbIntersectsSphere(shipObb, r.currPos.x, r.currPos.y, r.currPos.z, COMBAT_HITBOX.ringCollectRadius);
   }
 
   /** Swept segment vs target sphere test for player lasers / homing bolts. */
@@ -452,6 +459,7 @@ export function createPhysicsEngine({ state, kin }) {
     let bestVuln = false;
 
     forEachBossHitbox(b, (bObb, meta) => {
+      if (meta.kind === 'core' && b.subPhase !== 'B') return false;
       const isVuln = meta.role !== HIT_ZONE_ROLE.ARMOR;
       const pad = isVuln ? BOSS_BOLT_VULN_PAD : BOSS_BOLT_ARMOR_PAD;
       const t = obbIntersectsSegmentT(bObb, p0x, p0y, p0z, p1x, p1y, p1z, pad);
@@ -522,12 +530,17 @@ export function createPhysicsEngine({ state, kin }) {
     return resetShipCompoundParts(shipCompound);
   }
 
+  function setShipHitboxParts(specs) {
+    return setShipCompoundSpecs(shipCompound, specs);
+  }
+
   return {
     shipObb,
     shipCompound,
     shipParts: shipCompound.parts,
     syncShipObb,
     setShipPartActive,
+    setShipHitboxParts,
     resetShipParts,
     getLastHitPart: () => lastHitPart,
     resolveObstacleCollision,

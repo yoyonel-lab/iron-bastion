@@ -65,6 +65,7 @@ export default withMermaid(
             { text: 'Contrôles, Tactile & Manette', link: '/how-to/controles-et-entrees' },
             { text: 'Personnaliser & Auditer l’UI', link: '/how-to/personnaliser-et-auditer-ui' },
             { text: 'Profiler, QA & Déploiement', link: '/how-to/profiler-en-local' },
+            { text: 'Synchroniser les Multi-OBB 3D', link: '/how-to/synchroniser-hitboxes-obb' },
             { text: 'Capture OBS & Upload YouTube', link: '/how-to/capture-obs-et-upload-youtube' },
             { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
           ],
@@ -74,6 +75,7 @@ export default withMermaid(
           items: [
             { text: 'Commandes Taskfile (source unique)', link: '/reference/commandes-taskfile' },
             { text: 'Design System & UI (Deep Flight)', link: '/reference/design-system-et-ui' },
+            { text: 'Arwing V2 — Design & Géométrie', link: '/reference/arwing-v2-design-et-geometrie' },
             { text: 'Presets, Pools & Modèles', link: '/reference/presets-et-telemetrie' },
             { text: 'Benchmarks Multi-Plateformes', link: '/reference/benchmarks-mobiles' },
           ],
@@ -138,6 +140,10 @@ export default withMermaid(
             {
               text: 'ADR-0006 · DRS 0-Realloc, Dual-Kawase & 1% Low',
               link: '/adr/0006-zero-realloc-drs-kawase-bloom-honest-1pct',
+            },
+            {
+              text: 'ADR-0007 · Multi-OBB Auto-Dérivés (3D → SAT)',
+              link: '/adr/0007-geometry-derived-multi-obb-hitboxes',
             },
             {
               text: 'ADR-0008 · Bundle Prod Rolldown & Cache o2switch',

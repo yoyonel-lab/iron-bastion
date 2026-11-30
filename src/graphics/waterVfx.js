@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { computeWakeSpeedProfile, getWaterSurfaceFactor } from '../core/waterSurface.js';
+import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
+import { ENEMY_HITBOXES } from '../core/hitboxes.js';
 import { SHARED_WATER_UNIFORMS, createRadialCollarGeometry } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 
-const ARWING_SCALE = 0.68;
 const MAX_MIST_SLOTS = 96;
 const MAX_SPLASH_SLOTS = 24;
 const MAX_ENEMY_WAKES = 24;
@@ -14,16 +15,28 @@ const SKIM_PEAK_ALT = 1.6;
 const ENEMY_SKIM_MAX_ALT = 6.5;
 const ENEMY_SKIM_PEAK_ALT = 1.4;
 
+function enemyHalfSpanFromHitbox(key, factor = 0.85) {
+  const hb = ENEMY_HITBOXES[key];
+  if (!hb) return 2.2;
+  let maxX = 0;
+  for (let i = 0; i < hb.parts.length; i++) {
+    const p = hb.parts[i];
+    maxX = Math.max(maxX, Math.abs(p.cx) + p.hx);
+  }
+  return Number((maxX * factor).toFixed(2));
+}
+
 const ENEMY_WAKE_SPECS = {
-  skimmer: { surface: true, halfSpan: 1.45, length: 14.5, spray: 18 },
-  crawler: { surface: true, halfSpan: 1.95, length: 15.5, spray: 20 },
-  piranha: { surface: true, halfSpan: 1.85, length: 15.0, spray: 19 },
-  xfoil: { surface: false, halfSpan: 2.1, length: 12.0, spray: 10 },
-  interceptor: { surface: false, halfSpan: 2.2, length: 12.0, spray: 10 },
-  frigate: { surface: false, halfSpan: 4.1, length: 17.5, spray: 15 },
-  gunship: { surface: false, halfSpan: 4.0, length: 16.5, spray: 17 },
-  wasp: { surface: false, halfSpan: 3.0, length: 12.5, spray: 10 },
-  cayman: { surface: false, halfSpan: 3.4, length: 14.5, spray: 12 },
+  skimmer: { surface: true, halfSpan: enemyHalfSpanFromHitbox('skimmer', 1.05), length: 14.5, spray: 18 },
+  crawler: { surface: true, halfSpan: enemyHalfSpanFromHitbox('crawler', 1.02), length: 15.5, spray: 20 },
+  piranha: { surface: true, halfSpan: enemyHalfSpanFromHitbox('piranha', 0.82), length: 15.0, spray: 19 },
+  xfoil: { surface: false, halfSpan: enemyHalfSpanFromHitbox('xfoil', 0.82), length: 12.0, spray: 10 },
+  interceptor: { surface: false, halfSpan: enemyHalfSpanFromHitbox('interceptor', 0.95), length: 12.0, spray: 10 },
+  frigate: { surface: false, halfSpan: enemyHalfSpanFromHitbox('frigate', 0.92), length: 17.5, spray: 15 },
+  gunship: { surface: false, halfSpan: enemyHalfSpanFromHitbox('gunship', 0.82), length: 16.5, spray: 17 },
+  wasp_toucan: { surface: false, halfSpan: enemyHalfSpanFromHitbox('wasp_toucan', 0.85), length: 12.5, spray: 10 },
+  wasp_macaw: { surface: false, halfSpan: enemyHalfSpanFromHitbox('wasp_macaw', 0.85), length: 13.5, spray: 11 },
+  cayman: { surface: false, halfSpan: enemyHalfSpanFromHitbox('cayman', 0.98), length: 14.5, spray: 12 },
 };
 
 const _qShip = new THREE.Quaternion();
@@ -613,28 +626,21 @@ const SPLASH_RING_FRAG = `
   }
 `;
 
-function resolveWingAnchorX(parts, side) {
+function resolveWingAnchorTuple(parts, side) {
   const suffix = side < 0 ? 'l' : 'r';
-  if (!parts) return side * 5.28;
-  if (!parts[`wing_tip_${suffix}`]?.detached) return side * 5.28;
-  if (!parts[`wing_inner_${suffix}`]?.detached) return side * 3.55;
-  return side * 1.25;
+  if (!parts || !parts[`wing_tip_${suffix}`]?.detached) return ARWING_ANCHORS.wingTip;
+  if (!parts[`wing_inner_${suffix}`]?.detached) return ARWING_ANCHORS.wingInnerKink;
+  return ARWING_ANCHORS.coreStub;
+}
+
+function resolveWingAnchorX(parts, side) {
+  return side * resolveWingAnchorTuple(parts, side)[0];
 }
 
 function resolveWingAnchorYZ(parts, side, out) {
-  const suffix = side < 0 ? 'l' : 'r';
-  if (!parts || !parts[`wing_tip_${suffix}`]?.detached) {
-    out.y = 0.38;
-    out.z = 2.15;
-    return;
-  }
-  if (!parts[`wing_inner_${suffix}`]?.detached) {
-    out.y = 0.05;
-    out.z = 0.95;
-    return;
-  }
-  out.y = 0.0;
-  out.z = 1.2;
+  const anchor = resolveWingAnchorTuple(parts, side);
+  out.y = anchor[1];
+  out.z = anchor[2];
 }
 
 function computeSmoothProximity(alt) {
@@ -1187,7 +1193,8 @@ export function createWaterVfx(scene, textures, settings = null) {
 
   function processEnemyWakeSlot(e, ctx) {
     if (e.dying || !e.mesh?.visible) return;
-    const spec = ENEMY_WAKE_SPECS[e.kind];
+    const specKey = e.kind === 'wasp' ? (e.variant % 2 === 1 ? 'wasp_macaw' : 'wasp_toucan') : e.kind;
+    const spec = ENEMY_WAKE_SPECS[specKey];
     if (!spec) return;
     const p = e.mesh.position;
     if (p.z < -195 || p.z > 20) return;

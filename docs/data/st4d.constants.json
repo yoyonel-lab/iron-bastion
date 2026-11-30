@@ -1601,16 +1601,16 @@
     },
     "homing": {
       "speedInitial": 135,
-      "speedSteerMax": 115.2683,
+      "speedSteerMax": 109.6452,
       "damage": 48,
-      "life": 1.8
+      "life": 1.7833
     },
     "playerLaserScan": {
       "speed": {
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 376,
+          "line": 382,
           "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
         },
         "value": 198
@@ -1619,7 +1619,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 1285,
+          "line": 1291,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1628,7 +1628,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 430,
+          "line": 436,
           "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
         },
         "value": 58
@@ -1637,7 +1637,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 447,
+          "line": 453,
           "expr": "p.damage = 11; p.life = 3.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; if (!silent)"
         },
         "damage": 11,
@@ -1648,7 +1648,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1449,
+            "line": 1455,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -1657,7 +1657,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 407,
+            "line": 413,
             "expr": "p.damage = 48; p.life = 2.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; outbox.emit(SIM_EVENT.AUDIO_HOMING)"
           },
           "damage": 48,
@@ -2048,55 +2048,55 @@
     "enemies": {
       "xfoil": {
         "capacity": 14,
-        "radius": 2.4,
+        "radius": 3.45,
         "score": 250,
         "maxHp": 24
       },
       "skimmer": {
         "capacity": 6,
-        "radius": 2.4,
+        "radius": 3.45,
         "score": 350,
         "maxHp": 36
       },
       "frigate": {
         "capacity": 4,
-        "radius": 4.5,
+        "radius": 6.95,
         "score": 800,
         "maxHp": 95
       },
       "crawler": {
         "capacity": 8,
-        "radius": 2.5,
+        "radius": 4.1,
         "score": 380,
         "maxHp": 42
       },
       "gunship": {
         "capacity": 6,
-        "radius": 3.4,
+        "radius": 6.1,
         "score": 620,
         "maxHp": 70
       },
       "interceptor": {
         "capacity": 14,
-        "radius": 2.2,
+        "radius": 3.3,
         "score": 300,
         "maxHp": 20
       },
       "wasp": {
         "capacity": 12,
-        "radius": 2.3,
+        "radius": 5.418,
         "score": 320,
         "maxHp": 24
       },
       "piranha": {
         "capacity": 8,
-        "radius": 2.6,
+        "radius": 4.898,
         "score": 400,
         "maxHp": 44
       },
       "cayman": {
         "capacity": 6,
-        "radius": 3.6,
+        "radius": 6.283,
         "score": 680,
         "maxHp": 80
       }
@@ -2189,9 +2189,9 @@
       "sector": "S1–S3",
       "sourceFile": "src/entities/ArwingRig.js",
       "batching": "Fusionné (aPartId)",
-      "visibleMeshes": 17,
-      "totalMeshes": 32,
-      "triangles": 2402,
+      "visibleMeshes": 16,
+      "totalMeshes": 31,
+      "triangles": 6314,
       "notes": "G-Diffuser lofté (12.6°), 7 pièces dégradables GPU, 8 OBBs SSOT, tuyère octogonale",
       "provenance": "probe"
     },
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 883,
+        "line": 898,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 884,
+        "line": 899,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2677,34 +2677,32 @@
         "omega": 8.5
       },
       "cushionX": {
-        "provenance": "scan",
-        "src": {
-          "file": "src/gameplay/cameraRig.js",
-          "line": 256,
-          "expr": "applyBorderCushion(steer.x * 26.0 * steerXMul + driftX, kin.shipPos.x, -26, 26, 2.8)"
-        },
         "vMax": 26,
         "lo": -26,
         "hi": 26,
-        "cushion": 2.8
-      },
-      "cushionY": {
-        "provenance": "scan",
+        "cushion": 2.8,
+        "provenance": "probe",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 258,
-          "expr": "applyBorderCushion(steer.y * 19.5 * steerYMul, localY, 2.2, 20.5, 2.6)"
-        },
+          "symbol": "CORRIDOR_BOUNDS.boundX"
+        }
+      },
+      "cushionY": {
         "vMax": 19.5,
         "lo": 2.2,
         "hi": 20.5,
-        "cushion": 2.6
+        "cushion": 2.6,
+        "provenance": "probe",
+        "src": {
+          "file": "src/gameplay/cameraRig.js",
+          "symbol": "CORRIDOR_BOUNDS.{minY,maxY}"
+        }
       },
       "steerLerpOmega": {
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 259,
+          "line": 272,
           "expr": "velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt)"
         },
         "value": 9.5
@@ -2713,7 +2711,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 274,
+          "line": 291,
           "expr": "kin.aimYaw = lerp( kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jitterYaw, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -2819,7 +2817,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1353,
+        "line": 1359,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2829,7 +2827,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1353,
+        "line": 1359,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2837,82 +2835,60 @@
   },
   "hitboxes": {
     "boltVsPlayer": {
-      "provenance": "scan",
+      "value": 0.45,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 162,
-        "expr": "enemyBoltRadius: 0.45,"
-      },
-      "value": 0.45
-    },
-    "shipVsEnemy": {
-      "provenance": "scan",
-      "src": {
-        "file": "src/physics/geometry.js",
-        "line": 161,
-        "expr": "shipCoreRadius: 1.45,"
-      },
-      "value": 1.45
+        "symbol": "COMBAT_HITBOX.enemyBoltRadius"
+      }
     },
     "shipRamDamage": {
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1364,
+        "line": 1370,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
     },
     "ringCollect": {
-      "provenance": "scan",
+      "value": 3.6,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 164,
-        "expr": "ringCollectRadius: 3.6,"
-      },
-      "value": 3.6
+        "symbol": "COMBAT_HITBOX.ringCollectRadius"
+      }
+    },
+    "ringHalfZ": {
+      "value": 0.45,
+      "provenance": "probe",
+      "src": {
+        "file": "src/physics/geometry.js",
+        "symbol": "COMBAT_HITBOX.ringHalfZ"
+      }
     },
     "invulnAfterHit": {
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1217,
+        "line": 1223,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
     },
     "boltVsEnemyMargin": {
-      "provenance": "scan",
+      "value": 1.15,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 163,
-        "expr": "playerBoltEnemyMargin: 1.15,"
-      },
-      "value": 1.15
-    },
-    "bossShieldGenRadius": {
-      "provenance": "scan",
-      "src": {
-        "file": "src/physics/geometry.js",
-        "line": 165,
-        "expr": "bossShieldGenRadius: 4.6,"
-      },
-      "value": 4.6
-    },
-    "bossCoreRadius": {
-      "provenance": "scan",
-      "src": {
-        "file": "src/physics/geometry.js",
-        "line": 166,
-        "expr": "bossCoreRadius: 4.8,"
-      },
-      "value": 4.8
+        "symbol": "COMBAT_HITBOX.playerBoltEnemyMargin"
+      }
     },
     "novaEnemyDamage": {
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 840,
+        "line": 846,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2921,7 +2897,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 866,
+        "line": 872,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2930,7 +2906,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 856,
+        "line": 862,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
@@ -2939,7 +2915,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 228,
+        "line": 231,
         "expr": "f.life = big ? 1.15 : silent ? 0.28 : 0.65"
       },
       "big": 1.15,
@@ -2948,76 +2924,91 @@
   },
   "obstacles": {
     "shipAirframeObb": {
-      "provenance": "scan",
+      "cx": 0,
+      "cy": 0.51,
+      "cz": -0.74,
+      "hx": 2.75,
+      "hy": 0.9,
+      "hz": 3.37,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 51,
-        "expr": "cx: 0, cy: 0.41, cz: -0.97, hx: 3.59, hy: 0.8, hz: 2.77"
-      },
-      "cx": 0,
-      "cy": 0.41,
-      "cz": -0.97,
-      "hx": 3.59,
-      "hy": 0.8,
-      "hz": 2.77
+        "symbol": "SHIP_HITBOX"
+      }
     },
     "oilrigScale": {
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 257,
+        "line": 258,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32
     },
     "beamRayLength": {
-      "provenance": "scan",
+      "value": 130,
+      "provenance": "probe",
       "src": {
-        "file": "src/physics/PhysicsEngine.js",
-        "line": 32,
-        "expr": "const BEAM_RAY_LENGTH = 160;"
-      },
-      "value": 160
+        "file": "src/physics/geometry.js",
+        "symbol": "BOSS_BEAM_SPEC.length"
+      }
     },
     "oilrigHitbox": {
-      "provenance": "scan",
+      "boxCount": 9,
+      "deck": {
+        "cx": 0,
+        "cy": 13.9,
+        "cz": 0,
+        "hx": 13,
+        "hy": 1.7,
+        "hz": 9.5,
+        "dmg": 16,
+        "obsClass": "heavy_structure"
+      },
+      "supports": 8,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 61,
-        "expr": "oilrig: Object.freeze({ deckHalfX: 13.0, deckHalfZ: 9.5, deckHeight: 3.0, deckDamage: 16, legHalfXZ: 1.15, legDamage: 18"
-      },
-      "deckHalfX": 13,
-      "deckHalfZ": 9.5,
-      "deckHeight": 3,
-      "deckDamage": 16,
-      "legHalfXZ": 1.15,
-      "legDamage": 18
+        "symbol": "SCENERY_HITBOX_PROFILES.oilrig"
+      }
     },
     "bridgeHitbox": {
-      "provenance": "scan",
+      "boxCount": 5,
+      "deck": {
+        "cx": 0,
+        "cy": 15.25,
+        "cz": 0,
+        "hx": 24,
+        "hy": 0.75,
+        "hz": 3.6,
+        "dmg": 16,
+        "obsClass": "heavy_structure"
+      },
+      "supports": 4,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 69,
-        "expr": "bridge: Object.freeze({ deckHalfX: 26.0, deckHeight: 1.5, deckDamage: 16, pierHalfXZ: 2.05, pierDamage: 18"
-      },
-      "deckHalfX": 26,
-      "deckHeight": 1.5,
-      "deckDamage": 16,
-      "pierHalfXZ": 2.05,
-      "pierDamage": 18
+        "symbol": "SCENERY_HITBOX_PROFILES.bridge"
+      }
     },
     "junglearchHitbox": {
-      "provenance": "scan",
+      "boxCount": 8,
+      "deck": {
+        "cx": 0,
+        "cy": 15.99,
+        "cz": 0.07,
+        "hx": 38,
+        "hy": 1.49,
+        "hz": 4.05,
+        "dmg": 16,
+        "obsClass": "rock_terrain"
+      },
+      "supports": 7,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 79,
-        "expr": "junglearch: Object.freeze({ deckHalfX: 26.0, deckHeight: 2.1, deckDamage: 16, pierHalfXZ: 2.55, pierDamage: 18"
-      },
-      "deckHalfX": 26,
-      "deckHeight": 2.1,
-      "deckDamage": 16,
-      "pierHalfXZ": 2.55,
-      "pierDamage": 18
+        "symbol": "SCENERY_HITBOX_PROFILES.junglearch"
+      }
     }
   },
   "bossScans": {
@@ -3034,15 +3025,14 @@
         0.14
       ]
     },
-    "beamHitRadiusSquared": {
-      "provenance": "scan",
+    "beamHitRadius": {
+      "standard": 2.2,
+      "serpentine": 1.35,
+      "provenance": "probe",
       "src": {
         "file": "src/physics/geometry.js",
-        "line": 170,
-        "expr": "beamHitRadiusSqStandard: 9.0, beamHitRadiusSqSerpentine: 7.5,"
-      },
-      "standard": 9,
-      "serpentine": 7.5
+        "symbol": "BOSS_BEAM_SPEC.{goliath,boa}.hitRadius"
+      }
     },
     "beamHitCooldown": {
       "provenance": "scan",
@@ -3184,7 +3174,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/missionDirector.js",
-        "line": 222,
+        "line": 223,
         "expr": "b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;"
       },
       "lvl3": 320,

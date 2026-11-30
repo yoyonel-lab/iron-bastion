@@ -1,4 +1,5 @@
 import { isCoarsePointer } from './device.js';
+import { ARWING_LIVERIES, ARWING_FINISHES, normalizeHexColor } from './arwingLiveries.js';
 
 export const STORAGE_KEY = 'iron_bastion_v6_settings';
 
@@ -164,6 +165,13 @@ export const defaultSettings = {
   hudStyle: 'GLASS',
   ...UI_THEME_PRESETS.GLASS,
   uiThemeVersion: UI_THEME_VERSION,
+  shipLivery: 'CORNERIA',
+  shipPrimary: ARWING_LIVERIES.CORNERIA.shipPrimary,
+  shipSecondary: ARWING_LIVERIES.CORNERIA.shipSecondary,
+  shipAccent: ARWING_LIVERIES.CORNERIA.shipAccent,
+  shipTrim: ARWING_LIVERIES.CORNERIA.shipTrim,
+  shipCanopy: ARWING_LIVERIES.CORNERIA.shipCanopy,
+  shipFinish: ARWING_LIVERIES.CORNERIA.shipFinish,
   showFps: true,
   telemetry: true,
 };
@@ -227,6 +235,20 @@ function migrateLegacyUiTheme(settings, parsed, win) {
   return settings;
 }
 
+function sanitizeShipLiverySettings(settings) {
+  const def = ARWING_LIVERIES.CORNERIA;
+  const key = settings.shipLivery;
+  if (key !== 'CUSTOM' && !ARWING_LIVERIES[key]) settings.shipLivery = 'CORNERIA';
+  const base = ARWING_LIVERIES[settings.shipLivery] || def;
+  settings.shipPrimary = normalizeHexColor(settings.shipPrimary, base.shipPrimary);
+  settings.shipSecondary = normalizeHexColor(settings.shipSecondary, base.shipSecondary);
+  settings.shipAccent = normalizeHexColor(settings.shipAccent, base.shipAccent);
+  settings.shipTrim = normalizeHexColor(settings.shipTrim, base.shipTrim);
+  settings.shipCanopy = normalizeHexColor(settings.shipCanopy, base.shipCanopy);
+  if (!ARWING_FINISHES[settings.shipFinish]) settings.shipFinish = base.shipFinish;
+  return settings;
+}
+
 export function loadSettings(win = globalThis.window) {
   let settings = { ...defaultSettings };
   try {
@@ -245,7 +267,7 @@ export function loadSettings(win = globalThis.window) {
       };
     }
   } catch (_) {}
-  return sanitizeUiThemeSettings(sanitizeGiSettings(settings));
+  return sanitizeShipLiverySettings(sanitizeUiThemeSettings(sanitizeGiSettings(settings)));
 }
 
 /**

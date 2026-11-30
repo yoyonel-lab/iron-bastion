@@ -1,9 +1,11 @@
+export { ARWING_ANCHORS, ARWING_SCALE, BOSS_BEAM_SPEC, CORRIDOR_BOUNDS, GRING_SPEC } from './worldSpecs.js';
 export {
   SHIP_HITBOX,
   SHIP_HITBOX_PARTS,
-  OBSTACLE_HITBOX,
   OBSTACLE_CLASS,
   OBSTACLE_CLASS_SPEC,
+  SCENERY_BROADPHASE,
+  SCENERY_HITBOX_PROFILES,
   CORRIDOR_BOUND_X,
   CORRIDOR_REACH_X,
   CORRIDOR_MIN_REACH_Y,
@@ -24,6 +26,7 @@ export {
   createShipObb,
   createShipCompoundObb,
   setShipCompoundPartActive,
+  setShipCompoundSpecs,
   resetShipCompoundParts,
   recomputeShipBroadBounds,
   createAABox,

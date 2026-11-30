@@ -18,6 +18,8 @@ import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
 import { createArwingRig } from './entities/ArwingRig.js';
+import { computeArwingHitboxParts } from './entities/arwingHitboxes.js';
+import { ARWING_SCALE } from './core/worldSpecs.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
 import { spawnCanyonScenery } from './entities/canyonScenery.js';
@@ -37,6 +39,7 @@ import { createPhotoOverlay } from './ui/photoOverlay.js';
 import { createUiShell } from './ui/uiShell.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createPauseMenuController } from './ui/pauseMenu.js';
+import { createShipPreview } from './graphics/shipPreview.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { createStartScreenController } from './ui/startScreen.js';
@@ -60,7 +63,8 @@ function tagSceneryOwner(gpuManager, list, owner, scope) {
 function buildWorldEntities(gfx) {
   const { scene, textures, materials, oceanMat, staticShadows, precomputedGi, waterReflections, gpuManager } = gfx;
   const arwing = createArwingRig(textures);
-  arwing.shipRoot.scale.setScalar(0.68);
+  arwing.shipRoot.scale.setScalar(ARWING_SCALE);
+  arwing.hitboxParts = computeArwingHitboxParts(arwing, ARWING_SCALE);
   gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
   scene.add(arwing.shipRoot);
   arwing.shipRoot.position.set(0, 6.5, 0);
@@ -579,6 +583,8 @@ async function boot() {
   }
 
   const world = buildWorldEntities(gfx);
+  world.arwing.applyLivery(settings);
+  settingsStore.subscribe('ship', (cfg) => world.arwing.applyLivery(cfg));
   stripUnusedBasicAttributes(scene);
   splash.mark('worldEndMs');
 
@@ -692,6 +698,7 @@ async function boot() {
   let gamepadRef = { isActive: () => false, getFamily: () => 'xbox', resetInputNotified: () => {} };
   const hud = createHudController({
     state,
+    arwing: world.arwing,
     boss: world.boss,
     canyonBoss: world.canyonBoss,
     boaBoss: world.boaBoss,
@@ -826,6 +833,13 @@ async function boot() {
     clearTransientInputs,
   });
 
+  const shipPreview = createShipPreview({
+    ...settingsPanel.getShipPreviewElements(),
+    getSettings: () => settingsStore.get(),
+  });
+  settingsPanel.bindShipPreviewControls((cam) => shipPreview.setPresetView(cam));
+  settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
+
   const pauseMenu = createPauseMenuController({
     state,
     sound: audio,
@@ -842,6 +856,7 @@ async function boot() {
     onAbortMission: appController.returnToMissionSelect,
     onToggleFullscreen: () => mobileShell.toggleFullscreen(),
     onOpenSettings: () => telemetryRef?.noteUiOpen?.('settings'),
+    onTabChange: (isOpen, tab) => shipPreview.setActive(isOpen && tab === 'ship'),
   });
   uiShell.attachPauseMenu(pauseMenu);
 

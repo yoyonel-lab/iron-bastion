@@ -178,14 +178,17 @@ test('headless simulation integrates OBB shrink, asymmetric drift, cannon loss, 
   g.sim.skipTransition();
   g.state.phaseInvulnTimer = 0;
 
-  const activeCount = () => g.sim.physicsEngine.shipParts.filter((p) => p.active).length;
+  const allParts = g.sim.physicsEngine.shipParts;
+  const countByIds = (...ids) => allParts.filter((p) => ids.includes(p.id)).length;
+  const activeCount = () => allParts.filter((p) => p.active).length;
+  const totalParts = allParts.length;
   const broadHx0 = g.sim.physicsEngine.shipObb.half[0];
-  assert.equal(activeCount(), 8);
+  assert.equal(activeCount(), totalParts);
 
-  // Shear right wingtip -> active OBBs 8 -> 7 and broadphase narrows
+  // Shear right wingtip -> wingtip OBBs deactivated and broadphase narrows
   const detTip = g.sim.damageShipPart('wing_tip_r', 18, 'terrain', OBSTACLE_CLASS.HEAVY_STRUCTURE);
   assert.deepEqual([...detTip], ['wing_tip_r']);
-  assert.equal(activeCount(), 7);
+  assert.equal(activeCount(), totalParts - countByIds('wing_tip_r'));
   assert.ok(g.sim.physicsEngine.shipObb.half[0] < broadHx0);
 
   // Neutral stick flight drifts right (+X) and banks right (-Z)
@@ -201,7 +204,7 @@ test('headless simulation integrates OBB shrink, asymmetric drift, cannon loss, 
 
   // Detach gdiff_l -> Tier 2 fires 1 right bolt, Tier 3 fires 2 bolts (center + right)
   g.sim.damageShipPart('gdiff_l', 45, 'boss_physical');
-  assert.equal(activeCount(), 4);
+  assert.equal(activeCount(), totalParts - countByIds('wing_tip_r', 'gdiff_l', 'wing_inner_l', 'wing_tip_l'));
   g.arenas.projectilePool.releaseAll();
   g.state.weaponTier = 2;
   g.state.fireCooldown = 0;
@@ -220,8 +223,9 @@ test('headless simulation integrates OBB shrink, asymmetric drift, cannon loss, 
   assert.equal(g.arenas.projectilePool.activeCount, 2, 'Tier 3 with left G-Diffuser lost fires center + right');
 
   // Detach gdiff_r too -> Tier 2 falls back to 1 center bolt, Tier 3 fires 1 center bolt, roll degraded
+  const coreCount = countByIds('nose', 'fuselage');
   g.sim.damageShipPart('gdiff_r', 45, 'boss_physical');
-  assert.equal(activeCount(), 2);
+  assert.equal(activeCount(), coreCount);
   g.arenas.projectilePool.releaseAll();
   g.state.weaponTier = 2;
   g.state.fireCooldown = 0;
@@ -255,18 +259,19 @@ test('headless simulation integrates OBB shrink, asymmetric drift, cannon loss, 
   });
   overlay.setEnabled(true);
   overlay.update();
-  assert.equal(overlay.shipPartsInst.count, 2);
+  assert.equal(overlay.shipPartsInst.count, coreCount);
 
-  // Repair 1 part via API + check F4 active count increases to 3, and Stage Warp resets to 8
+  // Repair 1 part via API + check F4 active count increases, and Stage Warp resets to full multi-OBB count
   const rep = g.sim.repairShipParts(1, 40);
   assert.deepEqual([...rep], ['gdiff_l']);
-  assert.equal(activeCount(), 3);
+  const repairedCount = coreCount + countByIds('gdiff_l');
+  assert.equal(activeCount(), repairedCount);
   g.sim.damageShipPart('gdiff_l', 15, 'boss_beam'); // worn/damaged color path in F4
   overlay.update();
-  assert.equal(overlay.shipPartsInst.count, 3);
+  assert.equal(overlay.shipPartsInst.count, repairedCount);
 
   g.sim.enterLevel2();
-  assert.equal(activeCount(), 8);
+  assert.equal(activeCount(), totalParts);
   assert.equal(g.state.shipDamage.perf.detachedCount, 0);
 
   // Verify debugApi bridge for ship damage inspection & deterministic probes

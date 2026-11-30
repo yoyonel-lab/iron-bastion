@@ -227,23 +227,12 @@ export function getObstacleBoxes(o, bindings) {
   };
   const boxes = [];
   let idx = 0;
-  forEachObstacleHitbox(proxy, (cx, cy, cz, hx, hy, hz, dmg, boxRotY = 0) => {
+  forEachObstacleHitbox(proxy, (cx, cy, cz, hx, hy, hz, dmg, boxRotY = 0, _obsClass = null, partId = null) => {
     const absC = Math.abs(Math.cos(boxRotY));
     const absS = Math.abs(Math.sin(boxRotY));
     const ex = boxRotY ? hx * absC + hz * absS : hx;
     const ez = boxRotY ? hx * absS + hz * absC : hz;
-    const part =
-      o.kind === 'oilrig'
-        ? idx === 0
-          ? 'deck'
-          : 'leg'
-        : isPortal
-          ? idx === 0
-            ? 'deck'
-            : idx <= 2
-              ? 'pier'
-              : 'pylon'
-          : `${o.kind}_${idx}`;
+    const part = partId || `${o.kind}_${idx}`;
     boxes.push({ part, cx, cy, cz, hx: ex, hy, hz: ez, dmg });
     idx++;
   });

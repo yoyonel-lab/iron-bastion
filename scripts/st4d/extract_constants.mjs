@@ -13,6 +13,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
+import {
+  BOSS_BEAM_SPEC,
+  COMBAT_HITBOX,
+  CORRIDOR_BOUNDS,
+  SCENERY_HITBOX_PROFILES,
+  SHIP_HITBOX,
+} from '../../src/core/hitboxes.js';
 import { PRESETS } from '../../src/core/settings.js';
 import { SIM_EVENT } from '../../src/core/outbox.js';
 import { GAME_STATE, GAME_EVENT, FSM_DURATIONS, TRANSITIONS } from '../../src/core/gameFsm.js';
@@ -68,6 +75,13 @@ function scanLitM(file, re, fields) {
   if (!m) return { src: { file }, error: 'pattern_not_found', pattern: String(re) };
   const line = src.slice(0, m.index).split('\n').length;
   return buildScanResult(file, line, m[0].replace(/\s+/g, ' ').trim().slice(0, 140), m, fields);
+}
+
+function probe(value, symbol, file = 'src/physics/geometry.js') {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return { ...value, provenance: 'probe', src: { file, symbol } };
+  }
+  return { value, provenance: 'probe', src: { file, symbol } };
 }
 
 function probeSeqDurations() {
@@ -660,15 +674,15 @@ function probeCameraFovs() {
       ]),
       omegaCam: scanLit('src/core/cameraSpecs.js', /omegaPos:\s*([\d.]+)/),
       omegaLook: scanLitM('src/core/cameraSpecs.js', /omegaLook:\s*([\d.]+)/, ['omega']),
-      cushionX: scanLit(
-        'src/gameplay/cameraRig.js',
-        /applyBorderCushion\(steer\.x \* ([\d.]+) \* steerXMul \+ driftX, kin\.shipPos\.x, (-?[\d.]+), ([\d.]+), ([\d.]+)\)/,
-        ['vMax', 'lo', 'hi', 'cushion']
+      cushionX: probe(
+        { vMax: 26.0, lo: -CORRIDOR_BOUNDS.boundX, hi: CORRIDOR_BOUNDS.boundX, cushion: 2.8 },
+        'CORRIDOR_BOUNDS.boundX',
+        'src/gameplay/cameraRig.js'
       ),
-      cushionY: scanLit(
-        'src/gameplay/cameraRig.js',
-        /applyBorderCushion\(steer\.y \* ([\d.]+) \* steerYMul, localY, (-?[\d.]+), ([\d.]+), ([\d.]+)\)/,
-        ['vMax', 'lo', 'hi', 'cushion']
+      cushionY: probe(
+        { vMax: 19.5, lo: CORRIDOR_BOUNDS.minY, hi: CORRIDOR_BOUNDS.maxY, cushion: 2.6 },
+        'CORRIDOR_BOUNDS.{minY,maxY}',
+        'src/gameplay/cameraRig.js'
       ),
       steerLerpOmega: scanLit(
         'src/gameplay/cameraRig.js',
@@ -730,17 +744,15 @@ function scanStageAndHitboxes() {
       enemyScreenXAbs: scanLit('src/gameplay/combatSystem.js', /Math\.abs\(e\.currPos\.x\) <= ([\d.]+)/),
     },
     hitboxes: {
-      boltVsPlayer: scanLit('src/physics/geometry.js', /enemyBoltRadius: ([\d.]+),/),
-      shipVsEnemy: scanLit('src/physics/geometry.js', /shipCoreRadius: ([\d.]+),/),
+      boltVsPlayer: probe(COMBAT_HITBOX.enemyBoltRadius, 'COMBAT_HITBOX.enemyBoltRadius'),
       shipRamDamage: scanLitM(
         'src/gameplay/combatSystem.js',
         /damagePlayer\((\d+)\);\n\s+detonateEnemy\(pool, e, 'ram'\);/
       ),
-      ringCollect: scanLit('src/physics/geometry.js', /ringCollectRadius: ([\d.]+),/),
+      ringCollect: probe(COMBAT_HITBOX.ringCollectRadius, 'COMBAT_HITBOX.ringCollectRadius'),
+      ringHalfZ: probe(COMBAT_HITBOX.ringHalfZ, 'COMBAT_HITBOX.ringHalfZ'),
       invulnAfterHit: scanLit('src/gameplay/combatSystem.js', /state\.invulnTimer = ([\d.]+);/),
-      boltVsEnemyMargin: scanLit('src/physics/geometry.js', /playerBoltEnemyMargin: ([\d.]+),/),
-      bossShieldGenRadius: scanLit('src/physics/geometry.js', /bossShieldGenRadius: ([\d.]+),/),
-      bossCoreRadius: scanLit('src/physics/geometry.js', /bossCoreRadius: ([\d.]+),/),
+      boltVsEnemyMargin: probe(COMBAT_HITBOX.playerBoltEnemyMargin, 'COMBAT_HITBOX.playerBoltEnemyMargin'),
       novaEnemyDamage: scanLit('src/gameplay/combatSystem.js', /e\.hp -= (\d+);/),
       novaBossDamage: scanLit('src/gameplay/combatSystem.js', /damageBossArea\((\d+)\);/),
       novaDetonationZ: scanLit(
@@ -755,10 +767,9 @@ function scanStageAndHitboxes() {
     },
     bossScans: {
       coreSpread: scanLit('src/gameplay/bossSystem.js', /const SPREAD_ANGLES = \[([-.\d, ]+)\]/, 'array'),
-      beamHitRadiusSquared: scanLitM(
-        'src/physics/geometry.js',
-        /beamHitRadiusSqStandard: ([\d.]+),\n\s+beamHitRadiusSqSerpentine: ([\d.]+),/,
-        ['standard', 'serpentine']
+      beamHitRadius: probe(
+        { standard: BOSS_BEAM_SPEC.goliath.hitRadius, serpentine: BOSS_BEAM_SPEC.boa.hitRadius },
+        'BOSS_BEAM_SPEC.{goliath,boa}.hitRadius'
       ),
       beamHitCooldown: scanLit('src/gameplay/bossSystem.js', /b\.beamHitCooldown = (0\.[\d]+);/),
       beamDamage: scanLitM('src/gameplay/bossSystem.js', /damagePlayer\((\d+)\);\n\s+b\.beamHitCooldown/),
@@ -850,29 +861,20 @@ function scanStageAndHitboxes() {
 }
 
 function scanObstacles() {
+  const portalSummary = (key) => {
+    const boxes = SCENERY_HITBOX_PROFILES[key];
+    return probe(
+      { boxCount: boxes.length, deck: boxes[0], supports: boxes.length - 1 },
+      `SCENERY_HITBOX_PROFILES.${key}`
+    );
+  };
   return {
-    shipAirframeObb: scanLitM(
-      'src/physics/geometry.js',
-      /cx: ([\d.-]+),\n\s+cy: ([\d.-]+),\n\s+cz: ([\d.-]+),\n\s+hx: ([\d.]+),\n\s+hy: ([\d.]+),\n\s+hz: ([\d.]+)/,
-      ['cx', 'cy', 'cz', 'hx', 'hy', 'hz']
-    ),
+    shipAirframeObb: probe({ ...SHIP_HITBOX }, 'SHIP_HITBOX'),
     oilrigScale: scanLit('src/entities/scenery.js', /rig\.scale\.setScalar\(([\d.]+)\)/),
-    beamRayLength: scanLit('src/physics/PhysicsEngine.js', /const BEAM_RAY_LENGTH = (\d+);/),
-    oilrigHitbox: scanLitM(
-      'src/physics/geometry.js',
-      /oilrig: Object\.freeze\(\{\n\s+deckHalfX: ([\d.]+),\n\s+deckHalfZ: ([\d.]+),\n\s+deckHeight: ([\d.]+),\n\s+deckDamage: (\d+),\n\s+legHalfXZ: ([\d.]+),\n\s+legDamage: (\d+)/,
-      ['deckHalfX', 'deckHalfZ', 'deckHeight', 'deckDamage', 'legHalfXZ', 'legDamage']
-    ),
-    bridgeHitbox: scanLitM(
-      'src/physics/geometry.js',
-      /bridge: Object\.freeze\(\{\n\s+deckHalfX: ([\d.]+),\n\s+deckHeight: ([\d.]+),\n\s+deckDamage: (\d+),\n\s+pierHalfXZ: ([\d.]+),\n\s+pierDamage: (\d+)/,
-      ['deckHalfX', 'deckHeight', 'deckDamage', 'pierHalfXZ', 'pierDamage']
-    ),
-    junglearchHitbox: scanLitM(
-      'src/physics/geometry.js',
-      /junglearch: Object\.freeze\(\{\n\s+deckHalfX: ([\d.]+),\n\s+deckHeight: ([\d.]+),\n\s+deckDamage: (\d+),\n\s+pierHalfXZ: ([\d.]+),\n\s+pierDamage: (\d+)/,
-      ['deckHalfX', 'deckHeight', 'deckDamage', 'pierHalfXZ', 'pierDamage']
-    ),
+    beamRayLength: probe(BOSS_BEAM_SPEC.length, 'BOSS_BEAM_SPEC.length'),
+    oilrigHitbox: portalSummary('oilrig'),
+    bridgeHitbox: portalSummary('bridge'),
+    junglearchHitbox: portalSummary('junglearch'),
   };
 }
 

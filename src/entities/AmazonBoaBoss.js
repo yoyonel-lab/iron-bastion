@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
+import { attachBossAutoHitboxes } from './bossHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
@@ -320,15 +322,17 @@ function makeSingleEyeBeam(root) {
   pivot.visible = false;
   root.add(pivot);
 
+  const beamLen = BOSS_BEAM_SPEC.length;
+  const bBeam = BOSS_BEAM_SPEC.boa;
   const beamGroup = new THREE.Group();
   const beamCore = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.46, 0.46, 130, 10, 1, false),
+    new THREE.CylinderGeometry(bBeam.coreRadius, bBeam.coreRadius, beamLen, 10, 1, false),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(5.5, 2.2, 0.9) })
   );
   beamCore.rotation.x = Math.PI / 2;
-  beamCore.position.z = 65;
+  beamCore.position.z = beamLen * 0.5;
   const beamHalo = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.35, 1.35, 130, 12, 1, true),
+    new THREE.CylinderGeometry(bBeam.haloRadius, bBeam.haloRadius, beamLen, 12, 1, true),
     new THREE.MeshBasicMaterial({
       color: new THREE.Color(4.4, 0.55, 0.25),
       transparent: true,
@@ -339,7 +343,7 @@ function makeSingleEyeBeam(root) {
     })
   );
   beamHalo.rotation.x = Math.PI / 2;
-  beamHalo.position.z = 65;
+  beamHalo.position.z = beamLen * 0.5;
   beamGroup.add(beamCore, beamHalo);
   freezeStaticMatrices(beamGroup);
   beamGroup.visible = false;
@@ -465,5 +469,6 @@ export function createAmazonBoaBoss(mats) {
   };
 
   stepBoaKinematics(boa, 0, null, 0);
+  attachBossAutoHitboxes(boa);
   return boa;
 }

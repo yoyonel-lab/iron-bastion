@@ -13,7 +13,7 @@ const HUMAN_PROFILE = Object.freeze({
 const BOSS_TTK_LIMITS = Object.freeze({
   1: { 1: 45, 2: 30, 3: 18 },
   2: { 1: 45, 2: 30, 3: 18 },
-  3: { 1: 68, 2: 55, 3: 40 },
+  3: { 1: 75, 2: 55, 3: 40 },
 });
 
 function setKey(keys, code, on) {

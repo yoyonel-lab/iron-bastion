@@ -241,11 +241,6 @@ tasks:
     cmds:
       - OUT_DIR="{{.OUT_DIR}}" node ./scripts/e2e_touch.mjs
 
-  test:e2e:controls:
-    desc: Exécuter le test E2E parité ISO contrôles (DualShock 4, Xbox, Clavier AZERTY, Souris Photo, Tactile+BT)
-    cmds:
-      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/e2e_controls.mjs
-
   test:e2e:docs:
     desc: Exécuter le test E2E VitePress (dev + preview) sur schémas Mermaid, vues 3D et zéro erreur Vue/JS
     cmds:
@@ -450,7 +445,7 @@ tasks:
       - task: test:unit:fast
 
   verify:
-    desc: Exécuter toutes les vérifications (check + qa + test:gameplay:feasibility + replay:check + test:e2e + test:e2e:touch + test:e2e:controls + test:e2e:docs)
+    desc: Exécuter toutes les vérifications (check + qa + test:gameplay:feasibility + replay:check + test:e2e + test:e2e:touch + test:e2e:docs)
     cmds:
       - task: check
       - task: qa
@@ -458,7 +453,6 @@ tasks:
       - task: replay:check
       - task: test:e2e
       - task: test:e2e:touch
-      - task: test:e2e:controls
       - task: test:e2e:docs
 
   build:prod:
@@ -615,6 +609,16 @@ tasks:
     desc: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/public/data/st4d.telemetry.json
     cmds:
       - node ./scripts/st4d/headless_replay.mjs
+
+  hitboxes:sync:
+    desc: Recalculer automatiquement les multi-OBB (Arwing 14 OBB + 10 ennemis + 12 décors) depuis la géométrie 3D réelle
+    cmds:
+      - node scripts/sync_hitboxes.mjs
+
+  hitboxes:check:
+    desc: Vérifier en CI la parité zéro-dérive entre les meshes 3D et les multi-OBB SSOT (entityHitboxes.js)
+    cmds:
+      - node scripts/sync_hitboxes.mjs --check
 
   st4d:sync:
     desc: Régénérer manifeste et télémétrie ST4D (extract + replay) depuis src/

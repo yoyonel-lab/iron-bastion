@@ -283,12 +283,12 @@ test('createPauseMenuController handles pause freeze, BGM 30% ducking, tabs, abo
   });
   assert.equal(menu.isOpen(), false);
 
-  // Resume button and click on second tab directly
+  // Resume button and click on Ship tab directly
   menu.togglePause(true);
   tabEls[3].click();
-  assert.equal(menu.getActiveTab(), 'system');
+  assert.equal(menu.getActiveTab(), 'ship');
   // Invalid tab leaves activeTab untouched
-  assert.equal(menu.selectTab('nonexistent'), 'system');
+  assert.equal(menu.selectTab('nonexistent'), 'ship');
   // Second click on Abort confirms directly
   document.getElementById('btn-pause-abort').click();
   document.getElementById('btn-pause-abort').click();

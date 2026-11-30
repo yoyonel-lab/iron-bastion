@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SUN_DIR, clamp, lerp } from '../core/math.js';
+import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { ARENA_CLEAR_HALF_X } from '../core/bossApproach.js';
 import { isCoarsePointer } from '../core/device.js';
 import { computeMinAreaObb2D, rotateLightBasis } from '../core/shadowFrustumObb.js';
@@ -7,9 +8,9 @@ import { isOpaqueCasterMaterial } from '../core/shadowPolicy.js';
 import { createBossShadowPass } from './bossShadows.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
-export const CORRIDOR_SHADOW_MIN_Z = -310;
-export const CORRIDOR_SHADOW_MAX_Z = 45;
-export const CORRIDOR_SHADOW_SPAN = CORRIDOR_SHADOW_MAX_Z - CORRIDOR_SHADOW_MIN_Z;
+export const CORRIDOR_SHADOW_MIN_Z = CORRIDOR_BOUNDS.minZ;
+export const CORRIDOR_SHADOW_MAX_Z = CORRIDOR_BOUNDS.maxZ;
+export const CORRIDOR_SHADOW_SPAN = CORRIDOR_BOUNDS.spanZ;
 
 const GHOST_OVERHANG_Z = 100;
 const SHADOW_ELEVATION_RAD = (26 * Math.PI) / 180;
@@ -140,13 +141,13 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
   float factor = 1.0;
 
   vec3 sPos = worldPos + nW * (uStaticShadowBias.x * (1.0 - clamp(ndl, 0.0, 1.0) * 0.45));
-  bool inPeriodicSpan = !(uStaticShadowParams.y > 0.5 && (worldPos.z < -314.0 || worldPos.z > 46.0));
+  bool inPeriodicSpan = !(uStaticShadowParams.y > 0.5 && (worldPos.z < ${(CORRIDOR_SHADOW_MIN_Z - 4).toFixed(1)} || worldPos.z > ${(CORRIDOR_SHADOW_MAX_Z + 1).toFixed(1)}));
   if (inPeriodicSpan) {
     float spanFade = uStaticShadowParams.y > 0.5
-      ? (1.0 - smoothstep(43.5, 46.0, worldPos.z)) * smoothstep(-314.0, -310.0, worldPos.z)
+      ? (1.0 - smoothstep(${(CORRIDOR_SHADOW_MAX_Z - 1.5).toFixed(1)}, ${(CORRIDOR_SHADOW_MAX_Z + 1).toFixed(1)}, worldPos.z)) * smoothstep(${(CORRIDOR_SHADOW_MIN_Z - 4).toFixed(1)}, ${CORRIDOR_SHADOW_MIN_Z.toFixed(1)}, worldPos.z)
       : 1.0;
     if (uStaticShadowParams.y > 0.5) {
-      sPos.z = mod(sPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0;
+      sPos.z = mod(sPos.z - uStaticShadowScrollZ + ${(-CORRIDOR_SHADOW_MIN_Z).toFixed(1)}, ${CORRIDOR_SHADOW_SPAN.toFixed(1)}) - ${(-CORRIDOR_SHADOW_MIN_Z).toFixed(1)};
     }
 
     vec4 clipPos = uStaticShadowMatrix * vec4(sPos, 1.0);

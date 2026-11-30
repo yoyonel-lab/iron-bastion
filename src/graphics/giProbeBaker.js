@@ -1,4 +1,5 @@
 import { clamp } from '../core/math.js';
+import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 import { raycastBvh, anyHitBvh, nearestTriangleBvh } from '../core/triangleBvh.js';
 import { CORRIDOR_MIN_Z, CORRIDOR_SPAN } from '../entities/scenery.js';
 import {
@@ -155,7 +156,7 @@ function pinchSliceAgainstBvh(slice, z, bvh, minClear) {
 
   for (const dh of [0, -1.5, -3.0, -4.5, 1.5]) {
     const hw = clamp(slice.halfW + dh, 14.0, 25.0);
-    const maxCx = Math.max(0, 26.0 - hw);
+    const maxCx = Math.max(0, CORRIDOR_BOUNDS.boundX - hw);
     for (const dcx of [0, -1.5, 1.5, -3.0, 3.0]) {
       const cx = clamp(slice.cx + dcx, -maxCx, maxCx);
       const sc = scoreGrid(cx, hw);
@@ -190,8 +191,8 @@ function relocateProbeAwayFromTriangles(gx, gy, gz, bvh, minClear = 0.35, target
 
   let best = { x: gx, y: gy, z: gz, dist: init.dist, bf: init.bf, bad: init.bad, moveDist: 0 };
   const tryPos = (cx, cy, cz) => {
-    const x = clamp(cx, -25.8, 25.8);
-    const y = clamp(cy, 2.2, 20.5);
+    const x = clamp(cx, -(CORRIDOR_BOUNDS.boundX - 0.2), CORRIDOR_BOUNDS.boundX - 0.2);
+    const y = clamp(cy, CORRIDOR_BOUNDS.minY, CORRIDOR_BOUNDS.maxY);
     const z = wrapCorridorZ(cz);
     const moveDist = Math.hypot(x - gx, y - gy, periodicDeltaZ(z, gz));
     const st = probeTriClearance(bvh, x, y, z, minClear);
@@ -339,7 +340,7 @@ export function buildCurvilinearProbeLattice(bvhScene, options = {}) {
     const z = zSlices[iz];
     const ax = evalPortalAxis(portals, z);
     const halfW = Math.min(profile.outerMult * ax.spanX, profile.capHalfW);
-    const maxCx = Math.max(0, 26.0 - halfW);
+    const maxCx = Math.max(0, CORRIDOR_BOUNDS.boundX - halfW);
     const cx = clamp(ax.cx * profile.axisFollow, -maxCx, maxCx);
     const y1 = ax.deckY * profile.y1Frac;
     const y2 = Math.max(y1 + 1.5, ax.deckY - profile.underDeckMargin);
@@ -376,7 +377,12 @@ export function buildCurvilinearProbeLattice(bvhScene, options = {}) {
 }
 
 function isOutsideOmega(pr) {
-  return pr.x < -26.5 || pr.x > 26.5 || pr.y < 1.8 || pr.y > 20.8;
+  return (
+    pr.x < -(CORRIDOR_BOUNDS.boundX + 0.5) ||
+    pr.x > CORRIDOR_BOUNDS.boundX + 0.5 ||
+    pr.y < CORRIDOR_BOUNDS.minY - 0.4 ||
+    pr.y > CORRIDOR_BOUNDS.maxY + 0.3
+  );
 }
 
 function makeOffendingEntry(pr, dist, bf, near, tris) {

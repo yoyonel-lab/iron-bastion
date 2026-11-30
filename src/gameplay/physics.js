@@ -65,7 +65,11 @@ export function createSimulation({
     onEnter: (to, from, ev, payload) => directorApi?.onEnterState(to, from, ev, payload),
   });
 
-  const physicsEngine = createPhysicsEngine({ state, kin });
+  const physicsEngine = createPhysicsEngine({
+    state,
+    kin,
+    shipHitboxParts: arwing?.hitboxParts || null,
+  });
 
   directorApi = createTransitionDirector({
     state,

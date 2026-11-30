@@ -1,0 +1,99 @@
+{
+  "schemaVersion": "1.0.0",
+  "scenarioId": "iron-bastion-matrix-auto",
+  "browser": "com.android.chrome",
+  "url": "http://192.168.16.97:8091/index.html",
+  "presets": [
+    "MOBILE",
+    "PERFORMANCE",
+    "BALANCED",
+    "HIGH",
+    "ULTRA"
+  ],
+  "stageDurationMs": 10000,
+  "warmupMs": 1200,
+  "traceMs": 2500,
+  "traceMode": "final",
+  "godMode": false,
+  "playSelector": "#btn-play",
+  "stages": [
+    {
+      "id": "1_sector1_corridor",
+      "label": "Sector 01: Offshore Corridor (Replay 6s-21s)",
+      "replayCut": {
+        "id": "1_sector1_corridor",
+        "label": "Sector 01: Offshore Corridor (Replay 6s-21s)",
+        "replayUrl": "replays/sector1.replay.json",
+        "startTick": 360,
+        "endTick": 1260
+      },
+      "setupJs": "(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(\"replays/sector1.replay.json\", { startTick: 360, endTick: 1260, loop: true }); })()",
+      "guardJs": ""
+    },
+    {
+      "id": "2_boss1_iron_bastion",
+      "label": "Sector 01 Boss: Iron Bastion (Replay 52s-64s)",
+      "replayCut": {
+        "id": "2_boss1_iron_bastion",
+        "label": "Sector 01 Boss: Iron Bastion (Replay 52s-64s)",
+        "replayUrl": "replays/sector1.replay.json",
+        "startTick": 3120,
+        "endTick": 3840
+      },
+      "setupJs": "(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(\"replays/sector1.replay.json\", { startTick: 3120, endTick: 3840, loop: true }); })()",
+      "guardJs": ""
+    },
+    {
+      "id": "3_sector2_canyon",
+      "label": "Sector 02: Red Canyon (Replay 6s-21s)",
+      "replayCut": {
+        "id": "3_sector2_canyon",
+        "label": "Sector 02: Red Canyon (Replay 6s-21s)",
+        "replayUrl": "replays/sector2.replay.json",
+        "startTick": 360,
+        "endTick": 1260
+      },
+      "setupJs": "(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(\"replays/sector2.replay.json\", { startTick: 360, endTick: 1260, loop: true }); })()",
+      "guardJs": ""
+    },
+    {
+      "id": "4_boss2_goliath",
+      "label": "Sector 02 Boss: Canyon Goliath (Replay 52s-67s)",
+      "replayCut": {
+        "id": "4_boss2_goliath",
+        "label": "Sector 02 Boss: Canyon Goliath (Replay 52s-67s)",
+        "replayUrl": "replays/sector2.replay.json",
+        "startTick": 3120,
+        "endTick": 4020
+      },
+      "setupJs": "(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(\"replays/sector2.replay.json\", { startTick: 3120, endTick: 4020, loop: true }); })()",
+      "guardJs": ""
+    },
+    {
+      "id": "5_sector3_amazon",
+      "label": "Sector 03: Guiana Amazon (Replay 6s-21s)",
+      "replayCut": {
+        "id": "5_sector3_amazon",
+        "label": "Sector 03: Guiana Amazon (Replay 6s-21s)",
+        "replayUrl": "replays/sector3.replay.json",
+        "startTick": 360,
+        "endTick": 1260
+      },
+      "setupJs": "(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(\"replays/sector3.replay.json\", { startTick: 360, endTick: 1260, loop: true }); })()",
+      "guardJs": ""
+    },
+    {
+      "id": "6_boss3_mecha_boa",
+      "label": "Sector 03 Boss: Mecha-Boa (Replay 52s-67s)",
+      "replayCut": {
+        "id": "6_boss3_mecha_boa",
+        "label": "Sector 03 Boss: Mecha-Boa (Replay 52s-67s)",
+        "replayUrl": "replays/sector3.replay.json",
+        "startTick": 3120,
+        "endTick": 4020
+      },
+      "setupJs": "(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(\"replays/sector3.replay.json\", { startTick: 3120, endTick: 4020, loop: true }); })()",
+      "guardJs": ""
+    }
+  ]
+}

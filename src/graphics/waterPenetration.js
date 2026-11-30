@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { getWaterSurfaceFactor } from '../core/waterSurface.js';
+import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
 export const WATER_RIPPLE_SLOTS = 4;
 const MAX_SUBMERGED_DEBRIS = 12;
-const ARWING_SCALE = 0.68;
 
 const _tipL = new THREE.Vector3();
 const _tipR = new THREE.Vector3();
@@ -369,19 +369,12 @@ function collectMergedSubmergedGeo(root) {
 function resolveWingTipAnchor(parts, side, out) {
   const outerDet = side < 0 ? parts?.wing_tip_l?.detached : parts?.wing_tip_r?.detached;
   const innerDet = side < 0 ? parts?.wing_inner_l?.detached : parts?.wing_inner_r?.detached;
-  let ax = 5.15;
-  let ay = 0.25;
-  let az = 2.0;
-  if (innerDet) {
-    ax = 1.35;
-    ay = -0.18;
-    az = 0.9;
-  } else if (outerDet) {
-    ax = 3.15;
-    ay = 0.1;
-    az = 1.4;
-  }
-  return out.set(side * ax, ay, az);
+  const anchor = innerDet
+    ? ARWING_ANCHORS.coreStub
+    : outerDet
+      ? ARWING_ANCHORS.wingInnerKink
+      : ARWING_ANCHORS.wingTip;
+  return out.set(side * anchor[0], anchor[1], anchor[2]);
 }
 
 function computeWingTipPos(arwing, parts, side, out) {

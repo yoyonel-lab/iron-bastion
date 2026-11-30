@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
 import {
   COMBAT_HITBOX,
   HIT_ZONE_SPEC,
@@ -523,17 +524,19 @@ export function createSt4dDebugOverlay({
     opacity: 0.22,
     depthWrite: false,
   });
+  const dynamicShipSpecs =
+    physicsEngine?.shipParts?.length > 0 ? physicsEngine.shipParts.map((p) => p.spec) : SHIP_HITBOX_PARTS;
+  const shipCompound = createShipCompoundObb(dynamicShipSpecs);
   const shipPartsInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
     shipPartsMat,
-    SHIP_HITBOX_PARTS.length
+    Math.max(24, shipCompound.parts.length)
   );
   shipPartsInst.count = 0;
   shipPartsInst.frustumCulled = false;
 
-  const shipCompound = createShipCompoundObb();
   const shipObb = shipCompound.broad;
-  const partOverlapFlags = new Uint8Array(SHIP_HITBOX_PARTS.length);
+  const partOverlapFlags = new Uint8Array(Math.max(24, shipCompound.parts.length));
 
   const obsInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1, 1, 1),
@@ -874,9 +877,10 @@ export function createSt4dDebugOverlay({
       _vDir.copy(b.beamTarget).sub(orig);
       if (_vDir.lengthSq() < 1e-6) continue;
       _vDir.normalize();
+      const beamLen = BOSS_BEAM_SPEC.length;
       const beamPts = [
         [orig.x, orig.y, orig.z],
-        [orig.x + _vDir.x * 160, orig.y + _vDir.y * 160, orig.z + _vDir.z * 160],
+        [orig.x + _vDir.x * beamLen, orig.y + _vDir.y * beamLen, orig.z + _vDir.z * beamLen],
       ];
       emitTubeWithGradient(beamPts, beamHex, rad, tubeBuf, startInst, endInst, tipCounter, () => alpha);
     }

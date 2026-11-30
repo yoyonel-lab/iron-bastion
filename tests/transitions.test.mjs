@@ -398,6 +398,9 @@ test('all impact sources trigger screen shake and haptics (scenery, enemy, proje
   assert.ok(state.trauma > 0);
 
   // 4. Barrel roll deflect of projectile -> lock haptic + deflect micro-shake
+  rig.currPos.z = -999;
+  rig.prevPos.z = -999;
+  kin.shipVel.set(0, 0, 0);
   hapticCalls.length = 0;
   state.rollTimer = 0.25;
   state.invulnTimer = 0;

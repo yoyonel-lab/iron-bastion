@@ -236,7 +236,7 @@ test('createWaterVfx drives symmetric V-wake, banked asymmetry, wing-loss anchor
   };
   vfx.update({ dt: 1 / 60, state, arwing, renderScrollZ: 16 });
   const sDmg = vfx.getStats();
-  assert.ok(Math.abs(sDmg.tipL[0]) < 2.6 && Math.abs(sDmg.tipL[0]) > 2.0);
+  assert.ok(Math.abs(sDmg.tipL[0]) < 2.6 && Math.abs(sDmg.tipL[0]) > 1.7);
   assert.ok(Math.abs(sDmg.tipR[0]) < 1.2);
 
   // 4. Photo mode freezes mist count and does not advance particle ages

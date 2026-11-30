@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
+import { BOSS_BEAM_SPEC, GRING_SPEC } from '../core/worldSpecs.js';
 import {
   CORRIDOR_BOUND_X,
   CORRIDOR_MAX_REACH_Y,
@@ -10,6 +11,8 @@ import {
   HIT_ZONE_SPEC,
   OBSTACLE_CLASS,
   OBSTACLE_CLASS_SPEC,
+  SCENERY_BROADPHASE,
+  SCENERY_HITBOX_PROFILES,
   SHIP_HITBOX_PARTS,
   computeEnemyWingFlap,
   emitSceneryHitboxes,
@@ -32,6 +35,8 @@ export {
   HIT_ZONE_SPEC,
   OBSTACLE_CLASS,
   OBSTACLE_CLASS_SPEC,
+  SCENERY_BROADPHASE,
+  SCENERY_HITBOX_PROFILES,
   SHIP_HITBOX_PARTS,
   computeEnemyWingFlap,
   forEachBossHitbox,
@@ -49,126 +54,22 @@ export {
  */
 export const SHIP_HITBOX = Object.freeze({
   cx: 0,
-  cy: 0.41,
-  cz: -0.97,
-  hx: 3.59,
-  hy: 0.8,
-  hz: 2.77,
+  cy: 0.51,
+  cz: -0.74,
+  hx: 2.75,
+  hy: 0.9,
+  hz: 3.37,
 });
 
-/** Canonical collision box parameters for static corridor scenery obstacles. */
-export const OBSTACLE_HITBOX = Object.freeze({
-  oilrig: Object.freeze({
-    deckHalfX: 13.0,
-    deckHalfZ: 9.5,
-    deckHeight: 3.0,
-    deckDamage: 16,
-    legHalfXZ: 1.15,
-    legDamage: 18,
-  }),
-  bridge: Object.freeze({
-    deckHalfX: 26.0,
-    deckHeight: 1.5,
-    deckDamage: 16,
-    pierHalfXZ: 2.05,
-    pierDamage: 18,
-    pylonHalfXZ: 0.72,
-    pylonHalfY: 2.5,
-    pylonOffsetY: 3.4,
-  }),
-  junglearch: Object.freeze({
-    deckHalfX: 26.0,
-    deckHeight: 2.1,
-    deckDamage: 16,
-    pierHalfXZ: 2.55,
-    pierDamage: 18,
-  }),
-  butte: Object.freeze({
-    ledgeHalfY: 1.5,
-    ledgeRadiusMul: 1.12,
-    midRadiusMul: 0.78,
-    topRadiusMul: 0.44,
-    damage: 18,
-  }),
-  boulder: Object.freeze({
-    centerY: 1.15,
-    halfX: 3.1,
-    halfY: 1.35,
-    halfZ: 2.75,
-    damage: 14,
-  }),
-  raft: Object.freeze({
-    centerY: 1.25,
-    halfX: 1.8,
-    halfY: 1.22,
-    halfZ: 3.55,
-    damage: 8,
-  }),
-  pirogue: Object.freeze({
-    centerY: 0.9,
-    halfX: 0.88,
-    halfY: 0.85,
-    halfZ: 3.95,
-    damage: 7,
-  }),
-  snag: Object.freeze({
-    mainHalfXZ: 0.65,
-    sideHalfXZ: 0.45,
-    sideOffsetX: 2.1,
-    sideOffsetZ: -1.4,
-    damage: 12,
-  }),
-  islet: Object.freeze({
-    moundHalfXZ: 4.6,
-    moundHalfY: 1.6,
-    trunkHalfXZ: 0.55,
-    trunkHalfY: 2.7,
-    trunkCenterY: 5.9,
-    crownHalfXZ: 3.2,
-    crownHalfY: 1.1,
-    crownCenterY: 9.7,
-    damage: 16,
-    trunkDamage: 12,
-    crownDamage: 4,
-  }),
-  carbet: Object.freeze({
-    hutOffsetX: -0.65,
-    hutCenterY: 3.0,
-    hutHalfX: 2.55,
-    hutHalfY: 2.95,
-    hutHalfZ: 3.25,
-    jettyOffsetX: 3.3,
-    jettyCenterY: 2.0,
-    jettyHalfX: 1.85,
-    jettyHalfY: 1.85,
-    jettyHalfZ: 2.05,
-    damage: 13,
-    jettyDamage: 10,
-  }),
-  waterfall: Object.freeze({
-    wallCenterX: 22.0,
-    wallCenterY: 7.0,
-    wallOffsetZ: -8.5,
-    wallHalfX: 4.0,
-    wallHalfY: 7.2,
-    wallHalfZ: 11.0,
-    damage: 18,
-  }),
-});
-
-/** Normalized combat & trigger hitbox constants used across PhysicsEngine. */
+/** Normalized live combat & trigger hitbox constants used across PhysicsEngine (SSOT). */
 export const COMBAT_HITBOX = Object.freeze({
-  shipCoreRadius: 1.45,
   enemyBoltRadius: 0.45,
   playerBoltEnemyMargin: 1.15,
-  ringCollectRadius: 3.6,
-  bossShieldGenRadius: 4.6,
-  bossCoreRadius: 4.8,
-  bossBarbetteRadius: 2.6,
-  beamRadiusStandard: 3.0,
-  beamRadiusSerpentine: Math.sqrt(7.5),
-  beamHitRadiusSqStandard: 9.0,
-  beamHitRadiusSqSerpentine: 7.5,
+  ringCollectRadius: GRING_SPEC.outerRadius,
+  ringHalfZ: GRING_SPEC.halfZ,
+  beamLength: BOSS_BEAM_SPEC.length,
+  beamRadiusStandard: BOSS_BEAM_SPEC.goliath.hitRadius,
+  beamRadiusSerpentine: BOSS_BEAM_SPEC.boa.hitRadius,
 });
 
 const SAT_EPS = 1e-6;
@@ -233,25 +134,28 @@ export function recomputeShipBroadBounds(compound) {
   return compound;
 }
 
-/** Allocates a reusable 8-OBB compound Arwing airframe with dynamic broadphase envelope (0 runtime alloc). */
-export function createShipCompoundObb() {
-  const parts = SHIP_HITBOX_PARTS.map((spec) => {
-    _eulerPart.set(spec.rx, spec.ry, spec.rz, 'YXZ');
-    const localQuat = new THREE.Quaternion().setFromEuler(_eulerPart);
-    const localObb = createOOBBox(spec.hx, spec.hy, spec.hz);
-    updateOOBBoxFromQuat(localObb, new THREE.Vector3(spec.cx, spec.cy, spec.cz), localQuat);
-    return {
-      id: spec.id,
-      group: spec.group,
-      critical: spec.critical,
-      damageScale: spec.damageScale,
-      active: true,
-      spec,
-      localQuat,
-      localObb,
-      obb: createOOBBox(spec.hx, spec.hy, spec.hz),
-    };
-  });
+function compileShipPart(spec) {
+  _eulerPart.set(spec.rx, spec.ry, spec.rz, 'YXZ');
+  const localQuat = new THREE.Quaternion().setFromEuler(_eulerPart);
+  const localObb = createOOBBox(spec.hx, spec.hy, spec.hz);
+  updateOOBBoxFromQuat(localObb, new THREE.Vector3(spec.cx, spec.cy, spec.cz), localQuat);
+  return {
+    id: spec.id,
+    group: spec.group,
+    critical: spec.critical,
+    damageScale: spec.damageScale,
+    active: true,
+    spec,
+    localQuat,
+    localObb,
+    obb: createOOBBox(spec.hx, spec.hy, spec.hz),
+  };
+}
+
+/** Allocates a reusable multi-OBB compound Arwing airframe with dynamic broadphase envelope (0 runtime alloc). */
+export function createShipCompoundObb(specs = SHIP_HITBOX_PARTS) {
+  const src = Array.isArray(specs) && specs.length > 0 ? specs : SHIP_HITBOX_PARTS;
+  const parts = src.map(compileShipPart);
   const compound = {
     broad: createShipObb(),
     broadLocal: {
@@ -264,6 +168,14 @@ export function createShipCompoundObb() {
     },
     parts,
   };
+  return recomputeShipBroadBounds(compound);
+}
+
+/** Dynamically replaces a compound Arwing airframe's OBB parts (e.g. after geometry change) and updates broadphase. */
+export function setShipCompoundSpecs(compound, specs) {
+  if (!compound || !Array.isArray(specs) || specs.length === 0) return compound;
+  compound.parts.length = 0;
+  for (let i = 0; i < specs.length; i++) compound.parts.push(compileShipPart(specs[i]));
   return recomputeShipBroadBounds(compound);
 }
 
@@ -645,10 +557,10 @@ export function obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY = 0, outMt
 
 /** Emits each corridor-reachable solid world-space box of a scenery obstacle. */
 export function forEachObstacleHitbox(s, emit, pos = s?.currPos) {
-  emitSceneryHitboxes(s, emit, pos, OBSTACLE_HITBOX);
+  emitSceneryHitboxes(s, emit, pos);
 }
 
 /** O(1) cached SSOT check: true iff scenery prop `s` intersects the reachable corridor Ω. */
 export function isObstacleReachable(s) {
-  return hasReachableObstacleHitbox(s, OBSTACLE_HITBOX);
+  return hasReachableObstacleHitbox(s);
 }

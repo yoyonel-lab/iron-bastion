@@ -1,4 +1,5 @@
 import { PRESETS, UI_THEME_PRESETS, saveSettings } from './settings.js';
+import { ARWING_LIVERIES } from './arwingLiveries.js';
 
 export const SETTING_DOMAINS = Object.freeze({
   graphics: Object.freeze(
@@ -46,9 +47,12 @@ export const SETTING_DOMAINS = Object.freeze({
   ),
   controls: Object.freeze(new Set(['touchScale', 'touchOpacity', 'touchLeftHanded', 'haptics', 'autoFire'])),
   ui: Object.freeze(new Set(['hudStyle', 'hudBgOpacity', 'uiModalOpacity', 'uiBlur', 'showFps', 'telemetry'])),
+  ship: Object.freeze(
+    new Set(['shipLivery', 'shipPrimary', 'shipSecondary', 'shipAccent', 'shipTrim', 'shipCanopy', 'shipFinish'])
+  ),
 });
 
-const ALL_DOMAINS = Object.freeze(['graphics', 'audio', 'controls', 'ui']);
+const ALL_DOMAINS = Object.freeze(['graphics', 'audio', 'controls', 'ui', 'ship']);
 
 function resolveDomainsForKeys(keys) {
   const out = new Set();
@@ -73,6 +77,7 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     ['audio', []],
     ['controls', []],
     ['ui', []],
+    ['ship', []],
     ['all', []],
   ]);
 
@@ -105,7 +110,13 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
 
   function patch(
     partial,
-    { markCustom = false, markThemeCustom = false, rebuildTarget = false, preserveCeiling = false } = {}
+    {
+      markCustom = false,
+      markThemeCustom = false,
+      markShipCustom = false,
+      rebuildTarget = false,
+      preserveCeiling = false,
+    } = {}
   ) {
     if (!partial || typeof partial !== 'object') return settings;
     const keys = Object.keys(partial);
@@ -117,10 +128,12 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     }
     if (markCustom) settings.preset = 'CUSTOM';
     if (markThemeCustom) settings.hudStyle = 'CUSTOM';
+    if (markShipCustom) settings.shipLivery = 'CUSTOM';
 
     const domains = resolveDomainsForKeys(keys);
     if (markCustom) domains.add('graphics');
     if (markThemeCustom) domains.add('ui');
+    if (markShipCustom) domains.add('ship');
     const needRebuild = Boolean(rebuildTarget) || settings.msaa !== prevMsaa;
     return commit({ rebuildTarget: needRebuild, domains, changedKeys: keys });
   }
@@ -150,6 +163,34 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     return true;
   }
 
+  function applyShipLiveryPreset(liveryKey) {
+    const liv = ARWING_LIVERIES[liveryKey];
+    if (!liv) return false;
+    Object.assign(settings, {
+      shipLivery: liveryKey,
+      shipPrimary: liv.shipPrimary,
+      shipSecondary: liv.shipSecondary,
+      shipAccent: liv.shipAccent,
+      shipTrim: liv.shipTrim,
+      shipCanopy: liv.shipCanopy,
+      shipFinish: liv.shipFinish,
+    });
+    commit({
+      rebuildTarget: false,
+      domains: ['ship'],
+      changedKeys: [
+        'shipLivery',
+        'shipPrimary',
+        'shipSecondary',
+        'shipAccent',
+        'shipTrim',
+        'shipCanopy',
+        'shipFinish',
+      ],
+    });
+    return true;
+  }
+
   function subscribe(domain, fn) {
     const list = listeners.get(domain);
     if (!list || typeof fn !== 'function') return () => {};
@@ -166,6 +207,7 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     patch,
     applyPreset,
     applyThemePreset,
+    applyShipLiveryPreset,
     commit,
     subscribe,
   };

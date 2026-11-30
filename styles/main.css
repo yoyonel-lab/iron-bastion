@@ -3575,3 +3575,205 @@ body.analysis-open #comms-box {
   color: #e879f9;
   letter-spacing: 0.04em;
 }
+
+/* ─── ARWING LIVERY / HANGAR CUSTOMIZATION (SHIP TAB) ─── */
+.ship-preview-wrap {
+  position: relative;
+  width: 100%;
+  height: 176px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(88, 224, 255, 0.26);
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(30, 68, 118, 0.42) 0%, rgba(7, 14, 26, 0.92) 74%),
+    linear-gradient(180deg, rgba(12, 22, 38, 0.9) 0%, rgba(5, 10, 18, 0.96) 100%);
+  overflow: hidden;
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.45);
+}
+
+.ship-preview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.ship-preview-canvas:active {
+  cursor: grabbing;
+}
+
+.ship-preview-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.ship-preview-hint {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: rgba(186, 214, 240, 0.68);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+.ship-cam-pills {
+  display: inline-flex;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.ship-cam-btn {
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 184, 216, 0.28);
+  background: rgba(8, 16, 28, 0.72);
+  color: rgba(219, 231, 245, 0.85);
+  font: 700 9px/1.2 var(--font-mono, monospace);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.ship-cam-btn:hover {
+  border-color: rgba(88, 224, 255, 0.6);
+  color: #fff;
+}
+
+.ship-cam-btn.on {
+  border-color: #38bdf8;
+  background: rgba(24, 72, 112, 0.85);
+  color: #f8fafc;
+}
+
+.p-row-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.livery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.livery-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 184, 216, 0.24);
+  background: rgba(12, 20, 34, 0.62);
+  color: #dbe7f5;
+  font: 600 11px/1.2 var(--font-ui, sans-serif);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.livery-btn:hover {
+  border-color: rgba(88, 224, 255, 0.55);
+  background: rgba(20, 34, 56, 0.8);
+}
+
+.livery-btn.on {
+  border-color: #44f59a;
+  background: rgba(22, 54, 52, 0.72);
+  box-shadow: 0 0 0 1px rgba(68, 245, 154, 0.35);
+  color: #f8fafc;
+}
+
+.livery-swatches {
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.livery-swatches i {
+  display: block;
+  width: 9px;
+  height: 16px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.livery-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.color-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.color-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 184, 216, 0.22);
+  background: rgba(10, 18, 30, 0.58);
+  cursor: pointer;
+}
+
+.color-chip:hover {
+  border-color: rgba(88, 224, 255, 0.5);
+}
+
+.color-chip input[type='color'] {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.color-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.color-lbl {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(203, 219, 238, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.color-hex {
+  font-size: 10px;
+  color: #f1f5f9;
+}
+
+@media (max-width: 680px) {
+  .ship-preview-wrap {
+    height: 144px;
+  }
+  .livery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .color-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

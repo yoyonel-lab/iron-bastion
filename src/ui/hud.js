@@ -11,6 +11,7 @@ import {
   resolveBossPhaseIndex,
 } from './statusStrings.js';
 import { createHudOverlays } from './hudOverlays.js';
+import { createReticleOverlay } from './reticleOverlay.js';
 import { setCachedText, setCachedStyle, setCachedClass } from './domFast.js';
 
 const _lockPos = new THREE.Vector3();
@@ -88,6 +89,7 @@ function syncPipStrip(container, activeCount, totalCount) {
  */
 export function createHudController({
   state,
+  arwing = null,
   boss,
   canyonBoss = null,
   boaBoss = null,
@@ -108,6 +110,7 @@ export function createHudController({
   const domCache = Object.create(null);
 
   const overlays = createHudOverlays({ isGamepadActive, getGamepadFamily, onCriticalAlert, onCriticalChange });
+  const reticleOverlay = createReticleOverlay();
 
   function setText(el, key, val) {
     setCachedText(domCache, el, key, val);
@@ -488,6 +491,7 @@ export function createHudController({
 
     updateAirframeHud(shieldPulsing);
     updateLockHud();
+    reticleOverlay.update(arwing, camera, state);
     const airframePct = state.shipDamage?.perf?.integrityPct ?? 100;
     const isCritical =
       caps.started && !caps.ended && !inTransition && isCriticalVitals(Math.round(state.shield), airframePct);

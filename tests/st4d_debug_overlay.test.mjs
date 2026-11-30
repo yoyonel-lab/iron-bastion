@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { SHIP_HITBOX, createShipObb, obbIntersectsAabb, updateShipObbFromQuats } from '../src/core/hitboxes.js';
+import {
+  SHIP_HITBOX,
+  SHIP_HITBOX_PARTS,
+  createShipObb,
+  obbIntersectsAabb,
+  updateShipObbFromQuats,
+} from '../src/core/hitboxes.js';
 import { computeTemporalTubeAlpha, createSt4dDebugOverlay } from '../src/graphics/st4dDebugOverlay.js';
 import { stepEnemyMotion } from '../src/gameplay/patterns.js';
 import { createHeadlessGame, installProbeShip } from '../scripts/st4d/bootstrap.mjs';
@@ -65,7 +71,11 @@ test('createSt4dDebugOverlay toggles, builds obstacle portals and volumetric tub
       overlay.update();
     }
     assert.equal(overlay.shipBoxMesh.visible, true, `expected player ship OBB on level ${lvl}`);
-    assert.equal(overlay.shipPartsInst.count, 8, `expected 8 compound ship OBBs on level ${lvl}`);
+    assert.equal(
+      overlay.shipPartsInst.count,
+      SHIP_HITBOX_PARTS.length,
+      `expected ${SHIP_HITBOX_PARTS.length} compound ship OBBs on level ${lvl}`
+    );
     assert.ok(Math.abs(overlay.shipBoxMesh.scale.x - SHIP_HITBOX.hx * 2) < 0.08);
     g.state.damageFlashTimer = 0.2;
     overlay.update();
@@ -242,9 +252,9 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ);
   rig.mesh.visible = true;
 
-  // Center at x=9.0 sits outside old point check (13.86 - 1.85 = 12.01),
-  // but right wingtip (9.0 + 3.59 = 12.59) overlaps scaled leg [12.34, 15.38]
-  g.kin.shipPos.set(9.0, 6.0, 0);
+  // Center at x=10.3 sits outside old point check (13.86 - 1.85 = 12.01),
+  // while Arwing V2 right wingtip (10.3 + 2.75 = 13.05) overlaps slimmer upper leg [12.64, 15.08]
+  g.kin.shipPos.set(10.3, 6.0, 0);
   g.kin.currAttitudeQuat.identity();
   g.kin.currRollQuat.identity();
   g.state.invulnTimer = 0;
@@ -253,12 +263,12 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   assert.ok(g.state.shield < shieldBefore, 'expected wingtip clip on oilrig leg to deal damage');
   assert.equal(g.state.shipDamage.parts.wing_tip_r.detached, true, 'steel oilrig leg shears right wingtip');
 
-  // Rolled 90deg knife-edge shrinks horizontal half-extent to 0.80u (max x = 9.80 < 12.34) -> clean pass
+  // Rolled 90deg knife-edge shrinks horizontal half-extent to 0.90u (max x = 11.20 < 12.34) -> clean pass
   g.sim.repairShipParts(2, 100);
   g.state.shield = 100;
   g.state.invulnTimer = 0;
   g.state.rollTimer = 0.25;
-  g.kin.shipPos.set(9.0, 6.0, 0);
+  g.kin.shipPos.set(10.3, 6.0, 0);
   g.kin.currRollQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
   const obb = createShipObb();
   updateShipObbFromQuats(obb, g.kin.shipPos, g.kin.currAttitudeQuat, g.kin.currRollQuat);
@@ -271,7 +281,7 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   g.state.rollTimer = 0;
   g.kin.currRollQuat.identity();
   rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ - 0.35);
-  g.kin.shipPos.set(9.2, 6.0, 0);
+  g.kin.shipPos.set(10.8, 6.0, 0);
   g.sim.savePrevState();
   g.kin.shipVel.set(-55, 0, 0);
   g.sim.stepPhysics(FIXED_DT);
@@ -284,7 +294,7 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   g.state.shield = 100;
   g.state.invulnTimer = 0;
   g.state.terrainInvulnTimer = 0;
-  g.kin.shipPos.set(9.0, 6.0, 0);
+  g.kin.shipPos.set(10.3, 6.0, 0);
   g.kin.shipVel.set(0, 0, 0);
   rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ - 4.7);
   g.sim.savePrevState();
@@ -305,7 +315,7 @@ test('Ship airframe OBB catches wingtip collision on oilrig legs and rewards 90d
   rig.currPos.set(0, 0, -rig.mesh.userData.legSpanZ);
   rig.mesh.position.copy(rig.currPos);
   rig.mesh.visible = true;
-  g.kin.shipPos.set(9.0, 6.0, 0);
+  g.kin.shipPos.set(10.3, 6.0, 0);
   overlay.update();
   assert.equal(overlay.shipBoxMesh.material.color.getHex(), 0xff2e4c);
 
