@@ -66,7 +66,7 @@ Déclarés dans `src/core/settings.js` et synchronisés en temps réel sur `:roo
 | **03** | HUD — état critique | `#hud` + `#crit-vignette`, `#damage-arc`, `#crit-banner` | `src/ui/hud.js`, `src/ui/hudOverlays.js`, `src/ui/statusStrings.js` |
 | **04** | Combat de boss | `#boss-panel`, `#boss-core-chip`, `#lock-hud` (`.lock-tag` transparent + glow ambre), `#offscreen-layer` | `src/ui/hud.js`, `src/ui/hudOverlays.js` |
 | **05** | Transition de secteur | `#sector-banner.sector-transition` | `src/ui/sectorBanner.js`, `src/app/outboxConsumer.js`, `src/ui/hud.js` |
-| **06** | Pause & réglages (4 onglets) | `#pause-screen` + `#settings-drawer` (`GRAPHICS`, `CONTROLS`, `AUDIO`, `SYSTEM`) | `src/ui/pauseMenu.js`, `src/ui/menuNav.js`, `src/ui/settingsPanel.js`, `src/ui/uiShell.js`, `src/core/settingsStore.js` |
+| **06** | Pause & réglages (5 onglets) | `#pause-screen` + `#settings-drawer` (`GRAPHICS`, `CONTROLS`, `AUDIO`, `SHIP`, `SYSTEM`) | `src/ui/pauseMenu.js`, `src/ui/menuNav.js`, `src/ui/settingsPanel.js`, `src/ui/uiShell.js`, `src/core/settingsStore.js`, `src/core/arwingLiveries.js`, `src/graphics/shipPreview.js` |
 | **07** | Rapport — victoire | `#end-screen.victory` (`#end-victory-body`, rang `S/A/B/C`, décomposition score) | `src/ui/endScreen.js`, `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
 | **08** | Rapport — échec | `#end-screen.defeat` (`#end-defeat-body`, conseil contextuel selon cause de mort) | `src/ui/endScreen.js`, `src/app/outboxConsumer.js`, `src/ui/statusStrings.js` |
 | **09** | Système de design & Mode Photo | `styles/tokens.css`, `styles/components.css`, `styles/main.css`, `#photo-hud` | `src/ui/photoOverlay.js`, `src/gameplay/photoMode.js`, vérifié par `scripts/probe_ui_design.mjs` (`task probe:ui`) |

@@ -205,6 +205,22 @@ function syncDebugSelects(getAoDebug, getWaterDebug, getAaDebug) {
   setControlPair('set-aa-debug', 'val-aa-debug', String(aaVal), aaLabels[aaVal] || 'Off');
 }
 
+function syncShipLiveryControls(settings) {
+  for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
+    const on = btn.dataset.livery === settings.shipLivery;
+    btn.classList.toggle('on', on);
+    btn.setAttribute?.('aria-pressed', String(on));
+  }
+  for (const inp of document.querySelectorAll('input[data-ship-color]')) {
+    const key = inp.dataset.shipColor;
+    const hex = settings[key];
+    if (typeof hex !== 'string') continue;
+    if (inp.value.toLowerCase() !== hex.toLowerCase()) inp.value = hex;
+    const valEl = document.getElementById(inp.id.replace('set-', 'val-'));
+    if (valEl) valEl.textContent = hex.toUpperCase();
+  }
+}
+
 function bindDeclarativeControls(settingsStore) {
   for (const spec of SLIDER_SPECS) {
     document.getElementById(spec.id)?.addEventListener('input', (e) => {
@@ -250,6 +266,18 @@ function bindDeclarativeControls(settingsStore) {
     settingsStore.patch({ giMode: next }, { markCustom: true });
     blurActiveControl();
   });
+  for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
+    btn.addEventListener('click', () => {
+      settingsStore.applyShipLiveryPreset(btn.dataset.livery);
+      blurActiveControl();
+    });
+  }
+  for (const inp of document.querySelectorAll('input[data-ship-color]')) {
+    const key = inp.dataset.shipColor;
+    inp.addEventListener('input', (e) => {
+      settingsStore.patch({ [key]: e.target.value }, { markShipCustom: true });
+    });
+  }
 }
 
 /**
@@ -316,6 +344,7 @@ export function initSettingsAndProfiler({
     syncD1Sliders();
     syncSegmentedGroups(settings);
     syncToggleSwitches(settings);
+    syncShipLiveryControls(settings);
   }
 
   function applySettingsToEngine(rebuildTarget = false) {
@@ -376,6 +405,20 @@ export function initSettingsAndProfiler({
     },
     isProfilerOpen: () => profilerOpen,
     isSettingsOpen: () => (pauseMenu ? pauseMenu.isOpen() : settingsOpen),
+    getShipPreviewElements: () => ({
+      canvas: document.getElementById('ship-preview-canvas'),
+      container: document.getElementById('ship-preview-wrap'),
+    }),
+    bindShipPreviewControls: (onCamPreset) => {
+      const btns = document.querySelectorAll('.ship-cam-btn[data-cam]');
+      for (const btn of btns) {
+        btn.addEventListener('click', () => {
+          for (const b of btns) b.classList.toggle('on', b === btn);
+          onCamPreset(btn.dataset.cam);
+          blurActiveControl();
+        });
+      }
+    },
   };
 
   const bindInspectorBtn = (id, fn, closeSettings = false) => {

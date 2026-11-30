@@ -39,6 +39,7 @@ import { createPhotoOverlay } from './ui/photoOverlay.js';
 import { createUiShell } from './ui/uiShell.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createPauseMenuController } from './ui/pauseMenu.js';
+import { createShipPreview } from './graphics/shipPreview.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { createStartScreenController } from './ui/startScreen.js';
@@ -582,6 +583,8 @@ async function boot() {
   }
 
   const world = buildWorldEntities(gfx);
+  world.arwing.applyLivery(settings);
+  settingsStore.subscribe('ship', (cfg) => world.arwing.applyLivery(cfg));
   stripUnusedBasicAttributes(scene);
   splash.mark('worldEndMs');
 
@@ -695,6 +698,7 @@ async function boot() {
   let gamepadRef = { isActive: () => false, getFamily: () => 'xbox', resetInputNotified: () => {} };
   const hud = createHudController({
     state,
+    arwing: world.arwing,
     boss: world.boss,
     canyonBoss: world.canyonBoss,
     boaBoss: world.boaBoss,
@@ -829,6 +833,13 @@ async function boot() {
     clearTransientInputs,
   });
 
+  const shipPreview = createShipPreview({
+    ...settingsPanel.getShipPreviewElements(),
+    getSettings: () => settingsStore.get(),
+  });
+  settingsPanel.bindShipPreviewControls((cam) => shipPreview.setPresetView(cam));
+  settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
+
   const pauseMenu = createPauseMenuController({
     state,
     sound: audio,
@@ -845,6 +856,7 @@ async function boot() {
     onAbortMission: appController.returnToMissionSelect,
     onToggleFullscreen: () => mobileShell.toggleFullscreen(),
     onOpenSettings: () => telemetryRef?.noteUiOpen?.('settings'),
+    onTabChange: (isOpen, tab) => shipPreview.setActive(isOpen && tab === 'ship'),
   });
   uiShell.attachPauseMenu(pauseMenu);
 

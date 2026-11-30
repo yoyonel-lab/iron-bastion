@@ -9,7 +9,7 @@ import {
   getVisibleDialogControls,
 } from './menuNav.js';
 
-export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'system']);
+export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'ship', 'system']);
 
 /**
  * Screen 06 — Pause & Tabbed Settings Modal Controller.
@@ -28,6 +28,7 @@ export function createPauseMenuController({
   onAbortMission = () => {},
   onToggleFullscreen = () => {},
   onOpenSettings = () => {},
+  onTabChange = () => {},
 } = {}) {
   let open = false;
   let mode = 'pause';
@@ -111,6 +112,7 @@ export function createPauseMenuController({
     for (const id of PAUSE_TABS) {
       doc.getElementById(`pause-tab-${id}`).classList.toggle('is-hidden', id !== tabId);
     }
+    onTabChange(open, activeTab);
     return activeTab;
   }
 
@@ -165,6 +167,7 @@ export function createPauseMenuController({
     elOverlay.setAttribute('aria-hidden', 'true');
     elCard.classList.remove('open');
     doc.body.classList.remove('game-paused');
+    onTabChange(false, activeTab);
     if (wasPause) {
       state.userPaused = false;
       sound?.setPauseDuck?.(false);

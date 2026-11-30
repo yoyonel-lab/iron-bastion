@@ -61,6 +61,11 @@ Respecter ces règles avant d'ouvrir une PR touchant `index.html`, `styles/*` ou
 1. Lire et formater la statistique dans `src/app/profilerProvider.js` (en réutilisant l'objet `snap` pour préserver `0` allocation par tick).
 2. Afficher le champ depuis `snap` dans `src/ui/hud.js` via `writeProf(...)` (`src/ui/domFast.js`) — ne jamais injecter de sous-système moteur directement dans `hud.js`.
 
+### 3.4 Personnaliser la livrée Arwing ou ajouter un preset (`SHIP`)
+
+- **En jeu** : ouvrir Pause (`ESC`) → onglet **`SHIP`**. Choisir un des 6 presets (`Corneria`, `Star Wolf`, `Stealth`, `Valkyrie`, `Crimson Ace`, `Emerald`), basculer le fini (`Matte` / `Satin` / `Metallic`) ou ajuster les 5 sélecteurs couleur (`Primary Hull`, `G-Diffusers`, `Wingtips`, `Squadron Trim`, `Canopy Tint`). La prévisualisation 3D intégrée supporte l'orbite au glisser, le zoom molette / pinch 2 doigts et les angles `3/4`, `TOP`, `REAR`.
+- **Dans le code** : ajouter une entrée dans `ARWING_LIVERIES` (`src/core/arwingLiveries.js`) puis un bouton `.livery-btn[data-livery="<KEY>"]` dans `index.html` (`#pause-tab-ship`). Le domaine réactif `ship` de `src/core/settingsStore.js` met à jour simultanément le vaisseau en vol (`world.arwing.applyLivery`) et le Hangar 3D (`shipPreview.syncLivery`), et persiste le choix dans `localStorage`. Voir aussi [Arwing V2 — Design & Géométrie](../reference/arwing-v2-design-et-geometrie.md).
+
 ---
 
 ## 4. Lancer la boucle de vérification UI automatisée

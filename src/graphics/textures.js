@@ -71,21 +71,20 @@ function makeCanvasTexture(canvas, srgb = true, repeat = 1) {
 }
 
 function evalArwingWhitePanelHeight(x, y) {
-  const px32 = x % 32;
-  const py32 = y % 32;
-  let seam = 1.0;
-  if (px32 === 0 || py32 === 0) seam = 0.12;
-  else if (px32 === 1 || py32 === 1) seam = 0.62;
-
-  const px64 = x % 64;
+  const px128 = x % 128;
   const py64 = y % 64;
-  const inHatchX = px64 >= 8 && px64 <= 32;
-  const inHatchY = py64 >= 8 && py64 <= 29;
-  const onHatchEdge = ((px64 === 8 || px64 === 32) && inHatchY) || ((py64 === 8 || py64 === 29) && inHatchX);
-  const hatch = onHatchEdge ? 0.35 : 1.0;
+  let seam = 1.0;
+  if (px128 === 0 || py64 === 0) seam = 0.42;
+  else if (px128 === 1 || py64 === 1) seam = 0.78;
 
-  const rivet = x % 16 === 4 && y % 16 === 4 ? 0.48 : 1.0;
-  return clamp(seam * hatch * rivet, 0, 1);
+  const px = x % 128;
+  const py = y % 128;
+  const inHatchX = px >= 24 && px <= 62;
+  const inHatchY = py >= 18 && py <= 46;
+  const onHatchEdge = ((px === 24 || px === 62) && inHatchY) || ((py === 18 || py === 46) && inHatchX);
+  const hatch = onHatchEdge ? 0.58 : 1.0;
+
+  return clamp(seam * hatch, 0, 1);
 }
 
 function buildArwingWhiteOrmhMap(sz = 256) {
@@ -96,14 +95,14 @@ function buildArwingWhiteOrmhMap(sz = 256) {
       const h = evalArwingWhitePanelHeight(x, y);
       const idx = y * sz + x;
       hField[idx] = h;
-      rField[idx] = clamp(0.28 + (1 - h) * 0.44, 0.24, 0.82);
+      rField[idx] = clamp(0.24 + (1 - h) * 0.34, 0.22, 0.68);
     }
   }
   const aoField = computeHeightFieldAO(hField, sz, {
     innerRadius: 1,
-    outerRadius: 3,
-    strength: 3.0,
-    minAo: 0.24,
+    outerRadius: 2,
+    strength: 1.35,
+    minAo: 0.52,
     bias: 0.01,
   });
   return packOrmhTexture(aoField, rField, hField, sz);
@@ -113,52 +112,54 @@ function buildArwingWhiteMaps() {
   const c = document.createElement('canvas');
   c.width = c.height = 512;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#f3f6fb';
+  // Neutral grayscale ceramic composite detail map so material.color tints any livery cleanly
+  const bg = ctx.createLinearGradient(0, 0, 512, 512);
+  bg.addColorStop(0, '#ffffff');
+  bg.addColorStop(0.5, '#f4f4f4');
+  bg.addColorStop(1, '#eaeaea');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle two-tone ceramic armor plates
-  ctx.fillStyle = '#e5ebf4';
-  for (let y = 0; y < 512; y += 128) {
-    for (let x = 0; x < 512; x += 128) {
-      ctx.fillRect(x + 6, y + 6, 52, 116);
-      ctx.fillRect(x + 66, y + 18, 54, 44);
-    }
-  }
+  // Subtle elongated tonal composite panels (neutral grayscale)
+  ctx.fillStyle = 'rgba(180, 180, 180, 0.22)';
+  ctx.fillRect(14, 14, 228, 112);
+  ctx.fillRect(268, 140, 230, 118);
+  ctx.fillRect(24, 280, 210, 198);
+  ctx.fillRect(262, 310, 232, 168);
 
-  // Crisp aerospace panel seams
-  ctx.strokeStyle = 'rgba(42, 56, 82, 0.36)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 64) {
+  // Ultra-fine aerospace panel seams (wide spacing, low contrast)
+  ctx.strokeStyle = 'rgba(40, 40, 40, 0.16)';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i <= 512; i += 256) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i, 512);
     ctx.stroke();
+  }
+  for (let y = 0; y <= 512; y += 128) {
     ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
+    ctx.moveTo(0, y);
+    ctx.lineTo(512, y);
     ctx.stroke();
   }
 
-  // Angled technical access hatches
-  ctx.strokeStyle = 'rgba(52, 68, 96, 0.28)';
-  ctx.lineWidth = 1.5;
-  for (let y = 16; y < 512; y += 128) {
-    for (let x = 16; x < 512; x += 128) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + 36, y);
-      ctx.lineTo(x + 48, y + 14);
-      ctx.lineTo(x + 48, y + 42);
-      ctx.lineTo(x, y + 42);
-      ctx.closePath();
-      ctx.stroke();
-    }
-  }
-
-  // Micro fastener rivets
-  ctx.fillStyle = 'rgba(34, 48, 72, 0.34)';
-  for (let y = 8; y < 512; y += 32) {
-    for (let x = 8; x < 512; x += 32) ctx.fillRect(x, y, 2, 2);
+  // Subtle chamfered maintenance hatch accents
+  ctx.strokeStyle = 'rgba(48, 48, 48, 0.18)';
+  ctx.lineWidth = 1.0;
+  for (const [hx, hy] of [
+    [48, 36],
+    [304, 164],
+    [72, 320],
+    [320, 352],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(hx + 62, hy);
+    ctx.lineTo(hx + 76, hy + 16);
+    ctx.lineTo(hx + 76, hy + 54);
+    ctx.lineTo(hx, hy + 54);
+    ctx.closePath();
+    ctx.stroke();
   }
 
   return {
@@ -171,30 +172,28 @@ function buildArwingBlueMaps() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const ctx = c.getContext('2d');
+  // Neutral grayscale anodized metallic detail map so material.color tints any secondary livery hue cleanly
   const grad = ctx.createLinearGradient(0, 0, 256, 256);
-  grad.addColorStop(0, '#1044e8');
-  grad.addColorStop(0.5, '#0b34c4');
-  grad.addColorStop(1, '#072499');
+  grad.addColorStop(0, '#f5f5f5');
+  grad.addColorStop(0.5, '#dedede');
+  grad.addColorStop(1, '#c8c8c8');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Anodized cobalt G-Diffuser panel ribs
-  ctx.fillStyle = 'rgba(42, 108, 255, 0.28)';
-  for (let i = 8; i < 256; i += 64) {
-    ctx.fillRect(i, 6, 24, 244);
-  }
-  ctx.strokeStyle = 'rgba(4, 12, 46, 0.65)';
-  ctx.lineWidth = 2.5;
-  for (let i = 0; i <= 256; i += 32) {
+  // Subtle anodized metallic sheen bands
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillRect(16, 0, 52, 256);
+  ctx.fillRect(144, 0, 44, 256);
+  ctx.strokeStyle = 'rgba(20, 20, 20, 0.26)';
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i <= 256; i += 128) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i, 256);
     ctx.stroke();
-  }
-  for (let y = 0; y <= 256; y += 64) {
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(256, y);
+    ctx.moveTo(0, i);
+    ctx.lineTo(256, i);
     ctx.stroke();
   }
 
