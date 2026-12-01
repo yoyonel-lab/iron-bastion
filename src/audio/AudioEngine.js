@@ -1,6 +1,13 @@
 import { SIM_EVENT } from '../core/outbox.js';
 import { SoundEngine } from './SoundEngine.js';
 
+const FAST_FORWARD_ALLOWED_EVENTS = new Set([
+  SIM_EVENT.AUDIO_RESET_BGM,
+  SIM_EVENT.AUDIO_UPDATE_BGM,
+  SIM_EVENT.AUDIO_CROSSFADE_BGM,
+  SIM_EVENT.AUDIO_SILENCE_ENGINE,
+]);
+
 /**
  * Centralized Audio Engine facade:
  * - Owns the underlying SoundEngine WebAudio synthesizer
@@ -44,6 +51,12 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
   function processOutboxEvent(slot, simTime = null) {
     const handler = outboxHandlers[slot.type];
     if (!handler) return false;
+    if (
+      (sound?._silentSeek === true || sound?._fastForwardMuted === true) &&
+      !FAST_FORWARD_ALLOWED_EVENTS.has(slot.type)
+    ) {
+      return true;
+    }
     handler(slot, simTime);
     return true;
   }
@@ -69,6 +82,11 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     isMuted: () => Boolean(sound?.muted),
     getAudioState: () => ({ bgmEnabled: sound?.bgmEnabled !== false, muted: Boolean(sound?.muted) }),
     setPauseDuck: (active) => sound?.setPauseDuck?.(Boolean(active)) ?? false,
+    setSimSpeed: (mul) => sound?.setSimSpeed?.(mul) ?? 1,
+    setSilentSeek: (active) => sound?.setSilentSeek?.(Boolean(active)) ?? false,
+    flushBgmVoices: (opts) => sound?.flushBgmVoices?.(opts) ?? 0,
+    resyncBgm: (simTimeSec = null) => sound?.resyncBgm?.(simTimeSec),
+    getBgmState: () => sound?.getBgmState?.() ?? null,
     silenceEngine: () => sound?.silenceEngine?.(),
     playUiClick: (freq) => sound?.playUiClick?.(freq),
     playBarrelRoll: () => sound?.playBarrelRoll?.(),
