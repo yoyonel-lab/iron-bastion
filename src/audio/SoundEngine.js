@@ -3020,6 +3020,44 @@ export class SoundEngine {
     return { audioCtxSongTimeSec, driftMs };
   }
 
+  getBgmLogicalSnapshot() {
+    const lg = this._bgmLogical;
+    if (!lg) return null;
+    return {
+      trackKey: lg.trackKey,
+      level: lg.level,
+      isBoss: Boolean(lg.isBoss),
+      playing: Boolean(lg.playing),
+      trackStartSimTime: lg.trackStartSimTime || 0,
+      xfadeUntilSimTime: lg.xfadeUntilSimTime || 0,
+      xfadeDurSec: lg.xfadeDurSec || 0,
+    };
+  }
+
+  restoreBgmLogicalSnapshot(snap, simTimeSec = null) {
+    const lg = this._bgmLogical;
+    if (!lg || !snap) return;
+    lg.trackKey = snap.trackKey ?? null;
+    lg.level = snap.level || 1;
+    lg.isBoss = Boolean(snap.isBoss);
+    lg.playing = Boolean(snap.playing);
+    lg.trackStartSimTime = Number.isFinite(snap.trackStartSimTime) ? snap.trackStartSimTime : 0;
+    lg.xfadeUntilSimTime = Number.isFinite(snap.xfadeUntilSimTime) ? snap.xfadeUntilSimTime : 0;
+    lg.xfadeDurSec = Number.isFinite(snap.xfadeDurSec) ? snap.xfadeDurSec : 0;
+    const t = Number.isFinite(simTimeSec) ? simTimeSec : lg.trackStartSimTime;
+    lg.lastSimTime = t;
+    const st = lg.trackKey ? this.getScoreState(lg.trackKey) : null;
+    const sc = st?.score;
+    const loopDur = sc && sc.bpm > 0 && sc.ppq > 0 ? (sc.totalTicks * 60) / (sc.bpm * sc.ppq) : 0;
+    lg.loopDurSec = loopDur;
+    const elapsed = Math.max(0, t - lg.trackStartSimTime);
+    lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
+    this._bgmSwitchAt = 0;
+    this._bgmXfadeEnd = 0;
+    this._bgmResyncPending = true;
+    this.flushBgmVoices({ keepMuted: false });
+  }
+
   getBgmState() {
     const lg = this._bgmLogical;
     const { audioCtxSongTimeSec, driftMs } = this._computeAudioCtxSongTime(this.activeScoreState);
