@@ -775,6 +775,7 @@ test('telemetry captures GPU profile and AA/bloom/GI/water config fields and mig
     .all()
     .map((r) => r.name);
   assert.ok(tables.includes('dash_sessions'), 'Expected migration 006 dash_sessions table');
+  assert.ok(tables.includes('session_replays'), 'Expected migration 007 session_replays table');
   const rateCols = db
     .prepare('PRAGMA table_info(rate_limit)')
     .all()

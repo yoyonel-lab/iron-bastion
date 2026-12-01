@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -162,6 +163,7 @@ function makeSamplePayload(overrides = {}) {
 function assertPhpLintInContainer(containerName) {
   const files = [
     'api/telemetry.php',
+    'api/replay.php',
     'api/dashboard.php',
     'api/migrate.php',
     'api/src/bootstrap.php',
@@ -169,6 +171,7 @@ function assertPhpLintInContainer(containerName) {
     'api/src/migrator.php',
     'api/src/validator.php',
     'api/src/repository.php',
+    'api/src/replay_store.php',
     'api/src/analytics.php',
     'api/src/auth.php',
     'api/views/login.php',
@@ -513,12 +516,114 @@ PHP
     echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT"
   `;
   const out = execDocker(['exec', containerName, 'bash', '-lc', migScript]);
-  assert.match(out, /V4=6/, `Expected v4->v6 auto-migration, got: ${out}`);
-  assert.match(out, /V1=6:2:LegacyGPU:1:0/, `Expected v1->v6 + auto_vacuum=2, got: ${out}`);
+  assert.match(out, /V4=7/, `Expected v4->v7 auto-migration, got: ${out}`);
+  assert.match(out, /V1=7:2:LegacyGPU:1:0/, `Expected v1->v7 + auto_vacuum=2, got: ${out}`);
   assert.match(out, /RB=ROLLED_BACK/, `Expected broken migration rollback, got: ${out}`);
   assert.match(out, /VAC=SHRUNK/, `Expected incremental_vacuum shrink, got: ${out}`);
   assert.match(out, /FC=FAIL_CLOSED:CSV_OK/, `Expected fail-closed data dir + CSV guard, got: ${out}`);
-  console.log('✔ Migrations (v1->v6, v4->v6, rollback), incremental_vacuum & fail-closed data dir PASS');
+  console.log('✔ Migrations (v1->v7, v4->v7, rollback), incremental_vacuum & fail-closed data dir PASS');
+}
+
+async function assertSessionReplayEndpointSecurity(baseUrl, token) {
+  assert.equal((await fetch(`${baseUrl}/api/replay.php`)).status, 405);
+
+  const replayObj = {
+    schema: 'iron-bastion.replay.v1',
+    mode: 'user_session',
+    seed: 123456,
+    startLevel: 1,
+    totalTicks: 120,
+    events: [
+      [0, 0, 0, 1],
+      [60, 50, -25, 17],
+    ],
+    markers: [[60, 'js_error', 'sample']],
+    checkpoints: [],
+  };
+  const gzBuf = zlib.gzipSync(Buffer.from(JSON.stringify(replayObj), 'utf8'));
+  const baseHeaders = {
+    'Content-Type': 'application/gzip',
+    Origin: baseUrl,
+    'X-IB-Session-Id': 'docker_e2e_sess_001',
+    'X-IB-Write-Key': SAMPLE_WRITE_KEY,
+    'X-IB-Run-Index': '0',
+    'X-IB-Encoding': 'gzip',
+    'X-IB-Total-Ticks': '120',
+    'X-IB-Keyframes': '2',
+    'X-IB-Seed': '123456',
+    'X-IB-Has-Error': '1',
+    'X-IB-Outcome': 'GAME_OVER',
+    'X-IB-Git-Sha': 'abc1234',
+    'X-IB-App-Version': '0.5.0',
+  };
+
+  // Missing Origin -> 403
+  const noOrigHeaders = { ...baseHeaders };
+  delete noOrigHeaders.Origin;
+  assert.equal(
+    (await fetch(`${baseUrl}/api/replay.php`, { method: 'POST', headers: noOrigHeaders, body: gzBuf })).status,
+    403
+  );
+
+  // Wrong writeKey -> 403
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/api/replay.php`, {
+        method: 'POST',
+        headers: { ...baseHeaders, 'X-IB-Write-Key': 'wrong_replay_key_000000000000000' },
+        body: gzBuf,
+      })
+    ).status,
+    403
+  );
+
+  // Non-gzip blob declared as gzip -> 422 (Zip-Bomb / magic-byte guard)
+  assert.equal(
+    (await fetch(`${baseUrl}/api/replay.php`, { method: 'POST', headers: baseHeaders, body: '{"not":"gzip"}' }))
+      .status,
+    422
+  );
+
+  // Oversized > 64KB -> 413
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/api/replay.php`, {
+        method: 'POST',
+        headers: baseHeaders,
+        body: Buffer.alloc(70000, 0x1f),
+      })
+    ).status,
+    413
+  );
+
+  // Valid upload -> 204
+  assert.equal(
+    (await fetch(`${baseUrl}/api/replay.php`, { method: 'POST', headers: baseHeaders, body: gzBuf })).status,
+    204
+  );
+
+  // Authenticated replay list + download round-trip
+  const listRes = await fetch(`${baseUrl}/api/dashboard.php?format=replays&session_id=docker_e2e_sess_001`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.count, 1);
+  assert.equal(listJson.replays[0].seed, 123456);
+  assert.equal(listJson.replays[0].has_error, 1);
+
+  const rid = listJson.replays[0].id;
+  // Unauthenticated download -> 401
+  assert.equal((await fetch(`${baseUrl}/api/dashboard.php?action=download_replay&id=${rid}`)).status, 401);
+
+  // Authenticated download -> exact gzip round-trip
+  const dlRes = await fetch(`${baseUrl}/api/dashboard.php?action=download_replay&id=${rid}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(dlRes.status, 200);
+  const dlBuf = Buffer.from(await dlRes.arrayBuffer());
+  assert.deepEqual(JSON.parse(zlib.gunzipSync(dlBuf).toString('utf8')), replayObj);
+  console.log('✔ POST /api/replay.php (Origin, writeKey, gzip guard, 64KB cap) & auth download PASS');
 }
 
 async function assertBearerRateLimit(baseUrl) {
@@ -706,6 +811,7 @@ async function main() {
     assertPhpLintInContainer(containerName);
     await assertHtaccessSecurity(baseUrl, containerName);
     await assertTelemetryEndpointSecurity(baseUrl);
+    await assertSessionReplayEndpointSecurity(baseUrl, token);
     await assertDashboardSecurityAndExports(baseUrl, token);
     assertMigrationsAndStorageControls(containerName);
     await assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, path.join(dataDir, 'snap.sqlite'));
@@ -714,9 +820,14 @@ async function main() {
     console.log('\nALL DOCKER TELEMETRY SECURITY, INTEGRATION & E2E CHECKS PASSED.');
   } finally {
     try {
+      execDocker(['exec', containerName, 'rm', '-rf', '/data/replays', '/data/snap.sqlite']);
+    } catch {}
+    try {
       execDocker(['rm', '-f', containerName]);
     } catch {}
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {}
   }
 }
 

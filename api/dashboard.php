@@ -5,6 +5,7 @@ require_once __DIR__ . '/src/bootstrap.php';
 require_once __DIR__ . '/src/db.php';
 require_once __DIR__ . '/src/validator.php';
 require_once __DIR__ . '/src/repository.php';
+require_once __DIR__ . '/src/replay_store.php';
 require_once __DIR__ . '/src/analytics.php';
 require_once __DIR__ . '/src/auth.php';
 
@@ -101,6 +102,16 @@ try {
 
     $csrfToken = $auth['csrf'];
 
+    if ($method === 'GET' && ($_GET['action'] ?? '') === 'download_replay') {
+        $replayId = ib_clamp_int($_GET['id'] ?? 0, 1, 100000000, 0);
+        if (!ib_stream_replay_download($pdo, $dataDir, $replayId)) {
+            http_response_code(404);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo "Replay not found.\n";
+        }
+        exit;
+    }
+
     $days = ib_clamp_int($_GET['days'] ?? 30, 0, 3650, 30);
     $deviceFilter = ib_clean_str($_GET['device'] ?? 'all', 16);
     $refFilter = ib_clean_str($_GET['ref'] ?? '', 24);
@@ -161,6 +172,12 @@ try {
         'q' => $searchQuery,
         'sort' => $sortKey,
     ];
+
+    if ($format === 'replays') {
+        $sidFilter = ib_clean_str($_GET['session_id'] ?? '', 64);
+        ib_export_replays_json(ib_list_session_replays($pdo, $sidFilter, 200));
+        exit;
+    }
 
     if ($format === 'json' || $format === 'csv') {
         $totalMatching = ib_count_sessions($pdo, $days, $deviceFilter, $refFilter, $versionFilter, $extraFilters);
