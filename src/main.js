@@ -4,9 +4,10 @@ import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js
 import { isCoarsePointer } from './core/device.js';
 import { parseAaUrlOverride } from './core/gpuProfile.js';
 import { createSettingsStore } from './core/settingsStore.js';
-import { createCommandBus } from './core/commandBus.js';
+import { createCommandBus, CMD } from './core/commandBus.js';
 import { createOutbox } from './core/outbox.js';
 import { createTickInputQueue } from './core/tickInputQueue.js';
+import { hasSavedLocalReplay } from './core/replayFormat.js';
 import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createDynamicResScaler } from './app/dynamicResScaler.js';
@@ -474,6 +475,89 @@ function createReplayBarController({ initialKind, replay, replayRecorder, state 
   };
 }
 
+function createReplayMenuActions({
+  state,
+  audio,
+  uiShell,
+  getReplay,
+  getReplayRecorder,
+  getAppController,
+  getLoopRef,
+  mountReplayBar,
+  disposeReplayBar,
+}) {
+  const startBarForRecorder = async () => {
+    const replay = getReplay();
+    const replayRecorder = getReplayRecorder();
+    const controller = createReplayBarController({ initialKind: 'ibr2', replay, replayRecorder, state });
+    await mountReplayBar(() => replayRecorder.seekToTick(0), controller);
+    getLoopRef()?.flushResumeClock?.();
+  };
+
+  const watchLastReplay = async () => {
+    const replay = getReplay();
+    const replayRecorder = getReplayRecorder();
+    if (!replayRecorder) return { ok: false };
+    audio?.init?.();
+    await audio?.ensureLevel2Scores?.();
+    if (replay?.isActive?.()) replay.stopReplay();
+    uiShell?.endScreen?.hide?.();
+    const res = await replayRecorder.replayCurrentOrLastRun({ fixedVisualStep: false });
+    if (!res?.ok) {
+      uiShell?.showReplayNotice?.('NO SAVED REPLAY FOUND — COMPLETE A SORTIE FIRST');
+      return res || { ok: false };
+    }
+    await startBarForRecorder();
+    return res;
+  };
+
+  const saveReplayIbr2 = async () => {
+    const replayRecorder = getReplayRecorder();
+    if (!replayRecorder) return { ok: false };
+    const res = await replayRecorder.exportLastReplayBytes();
+    if (!res?.bytes) return { ok: false };
+    uiShell?.downloadReplayFile?.(res.bytes, res.filename);
+    return { ok: true, filename: res.filename, bytes: res.bytes.byteLength };
+  };
+
+  const importReplayBytes = async (payload) => {
+    const bytes = payload?.bytes || payload;
+    const replay = getReplay();
+    const replayRecorder = getReplayRecorder();
+    if (!bytes || !replayRecorder) return { ok: false };
+    audio?.init?.();
+    await audio?.ensureLevel2Scores?.();
+    if (replay?.isActive?.()) replay.stopReplay();
+    try {
+      uiShell?.endScreen?.hide?.();
+      const res = await replayRecorder.startReplayFromBytes(bytes, { fixedVisualStep: false });
+      await startBarForRecorder();
+      return res;
+    } catch {
+      uiShell?.showReplayNotice?.('INVALID .IBR2 REPLAY FILE');
+      return { ok: false };
+    }
+  };
+
+  const cleanupOnTitleReturn = () => {
+    const replay = getReplay();
+    const replayRecorder = getReplayRecorder();
+    if (replay?.isActive?.()) replay.stopReplay();
+    if (replayRecorder?.isReplaying?.() || replayRecorder?.getStatus?.().mode === 'replay_done') {
+      replayRecorder.stop();
+    }
+    disposeReplayBar();
+  };
+
+  const exitReplay = () => {
+    cleanupOnTitleReturn();
+    getAppController()?.returnToMissionSelect?.();
+    uiShell?.syncReplayButtons?.();
+  };
+
+  return { watchLastReplay, saveReplayIbr2, importReplayBytes, exitReplay, cleanupOnTitleReturn };
+}
+
 async function launchReplayMode({
   replay,
   replayRecorder,
@@ -741,9 +825,15 @@ async function boot() {
 
   let replayRef = { isAttractMode: () => false, isActive: () => false, stopReplay: () => {} };
   let replayRecorderRef = null;
+  let replayBarRef = null;
+  const disposeReplayBar = () => {
+    replayBarRef?.dispose?.();
+    replayBarRef = null;
+  };
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
-    if (replayRef.isAttractMode()) replayRef.stopReplay();
+    disposeReplayBar();
+    if (replayRef.isActive()) replayRef.stopReplay();
     staticShadows?.resetState?.();
     const isTouch = Boolean(touchRef.isEnabled?.());
     telemetryRef?.noteRunStart?.({ retry: false, isTouch });
@@ -774,7 +864,8 @@ async function boot() {
     getVersionInfo: () => versionInfo,
   });
 
-  const endScreen = createEndScreenController();
+  const hasAvailableReplay = () => (replayRecorderRef ? replayRecorderRef.hasLastReplay() : hasSavedLocalReplay());
+  const endScreen = createEndScreenController({ hasSavedReplay: hasAvailableReplay });
   const sectorBanner = createSectorBannerController();
   const photoOverlay = createPhotoOverlay();
   const uiScreens = { endScreen, sectorBanner };
@@ -813,8 +904,16 @@ async function boot() {
       gfx.triggerRingCollect?.(x, y, z, isUpgrade, repairedCount),
     onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
     onMissionEnd: (info) => {
-      if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay().catch(() => {});
+      if (replayRecorderRef?.isRecording?.()) {
+        replayRecorderRef
+          .saveLastReplay()
+          .then((res) => {
+            if (res?.ok) uiShell.syncReplayButtons?.(true);
+          })
+          .catch(() => {});
+      }
       uiShell.startScreen?.recordMissionEnd?.(info);
+      uiShell.syncReplayButtons?.();
     },
     onMissionStart: () => {
       waterVfx?.reset?.();
@@ -831,15 +930,15 @@ async function boot() {
   });
 
   let loopRef = { flushResumeClock: () => {} };
-  let replayBarRef = null;
   const mountReplayBar = async (onRestart, controller = null) => {
-    replayBarRef?.dispose?.();
+    disposeReplayBar();
     const { createReplayBar } = await import('./ui/replayBar.js');
     replayBarRef = createReplayBar({
       state,
       audio,
       getLoopRef: () => loopRef,
       onRestart,
+      onExit: () => commandBus.dispatch(CMD.REPLAY_EXIT),
       controller,
       doc: window.document,
     });
@@ -985,6 +1084,7 @@ async function boot() {
     isTouchEnabled: touch.isEnabled,
     isGamepadActive: gamepad.isActive,
     getGamepadFamily: gamepad.getFamily,
+    hasSavedReplay: hasAvailableReplay,
   });
   uiShell.attachStartScreen(startScreen);
   const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
@@ -997,13 +1097,27 @@ async function boot() {
     'btn-start-boss',
     'btn-start-boss2',
     'btn-start-boss3',
+    'btn-watch-last-replay',
     'btn-retry-sector',
     'btn-replay',
     'btn-next-sector',
+    'btn-end-watch-replay',
   ]);
   mobileShell.bindFullscreenButton('btn-fullscreen');
 
-  const appController = createAppController({
+  let appController = null;
+  const replayMenuActions = createReplayMenuActions({
+    state,
+    audio,
+    uiShell,
+    getReplay: () => replayRef,
+    getReplayRecorder: () => replayRecorderRef,
+    getAppController: () => appController,
+    getLoopRef: () => loopRef,
+    mountReplayBar,
+    disposeReplayBar,
+  });
+  appController = createAppController({
     commandBus,
     state,
     keys,
@@ -1013,6 +1127,7 @@ async function boot() {
     photo,
     uiShell,
     dbg,
+    replayActions: replayMenuActions,
     clearTransientInputs: clearInputs,
   });
 
@@ -1041,6 +1156,10 @@ async function boot() {
     },
     onAbortMission: () => {
       if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay({ syncOnly: true });
+      if (replayBarRef || replayRef.isActive() || replayRecorderRef?.isReplaying?.()) {
+        replayMenuActions.exitReplay();
+        return;
+      }
       appController.returnToMissionSelect();
     },
     onToggleFullscreen: () => mobileShell.toggleFullscreen(),
@@ -1118,6 +1237,7 @@ async function boot() {
   });
 
   const onCutSeeked = () => {
+    endScreen.hide();
     sectorBanner.setTransitionVeil(0, '#ffffff');
     sectorBanner.hideBanner();
     sectorBanner.setDamageVignette(0);

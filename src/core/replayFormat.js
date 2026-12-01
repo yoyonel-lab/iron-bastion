@@ -31,6 +31,16 @@ export const IBR2_BYTES_PER_TICK = 8;
 export const IBR2_MAX_META_BYTES = 16384;
 export const IBR2_MAX_TICKS = 60 * 60 * 60 * 2; // 2h @ 60Hz (432,000 ticks)
 export const IBR2_MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024; // 16 MiB anti-zip-bomb guard
+export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
+
+/** Safely checks whether a saved local `.ibr2` replay exists in browser storage. */
+export function hasSavedLocalReplay(storage = globalThis.localStorage) {
+  try {
+    return Boolean(storage?.getItem?.(LAST_REPLAY_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
 
 export const IBR2_HEADER_FLAG = Object.freeze({
   MOBILE_DEBRIS: 1 << 0,
