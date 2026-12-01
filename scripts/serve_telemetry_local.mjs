@@ -37,6 +37,7 @@ export function buildApacheVhostConf() {
   <Directory /var/www/html>
     AllowOverride All
     Require all granted
+    Header always set Cache-Control "no-store, no-cache, must-revalidate"
   </Directory>
 </VirtualHost>
 `;
@@ -178,7 +179,7 @@ async function main() {
       DOCKER_IMAGE,
       'bash',
       '-lc',
-      'a2enmod rewrite headers >/dev/null && exec apache2-foreground',
+      `printf 'export APACHE_RUN_USER=#%s\\nexport APACHE_RUN_GROUP=#%s\\n' '${hostUid}' '${hostGid}' >> /etc/apache2/envvars && a2enmod rewrite headers >/dev/null && exec apache2-foreground`,
     ],
     { stdio: 'ignore' }
   );

@@ -14,7 +14,7 @@ header('X-Robots-Tag: noindex, nofollow');
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
-header("Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header("Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 
 $selfPath = ib_safe_script_path('dashboard.php');
 $apiRootDir = __DIR__;
@@ -214,6 +214,9 @@ try {
         $versionFilter,
         $extraFilters
     );
+    $replaysBySession = ib_list_replays_for_sessions($pdo, array_column($pagedSessions, 'session_id'));
+    $recentReplays = ib_list_session_replays($pdo, '', 100);
+    $replaySummary = ib_replay_storage_summary($pdo);
 
     $hasActiveFilters = $days !== 30
         || $deviceFilter !== 'all'

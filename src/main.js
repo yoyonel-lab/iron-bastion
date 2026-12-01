@@ -414,8 +414,118 @@ async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell
   if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
+function applyEmbedVolume(audio, settings, volume, muted) {
+  if (!audio || !settings) return;
+  audio.init?.();
+  if (Number.isFinite(volume)) settings.volMaster = Math.max(0, Math.min(1, volume));
+  if (audio.sound && typeof muted === 'boolean') audio.sound.muted = muted;
+  audio.applyVolumes?.();
+}
+
+function mountEmbedReplayBridge({ replay, state, loopRef, splash, exposeDebugApi, audio, settings }) {
+  splash.dismissImmediate();
+  exposeDebugApi();
+  let loopStarted = false;
+  let lastPayload = null;
+  let currentSpeed = 1;
+  let currentLoop = false;
+  const postToParent = (msg) => {
+    if (window.parent && window.parent !== window) window.parent.postMessage(msg, window.location.origin);
+  };
+  const emitProgress = () => {
+    const st = replay.getStatus();
+    postToParent({
+      type: 'ib:replay-progress',
+      tick: st.tick,
+      totalTicks: st.totalTicks,
+      paused: Boolean(state.debugClockPaused),
+      active: Boolean(st.active),
+    });
+  };
+  const loadPayloadAt = (payload, startTick, startPaused = false) => {
+    lastPayload = payload;
+    state.debugClockPaused = Boolean(startPaused);
+    state.debugSpeedMul = currentSpeed;
+    replay.loadReplay(payload, {
+      startTick: Math.max(0, Number(startTick) || 0),
+      loop: currentLoop,
+      pauseOnFinish: true,
+      onFinish: (status) => {
+        audio?.silenceEngine?.();
+        postToParent({ type: 'ib:replay-ended', status });
+      },
+    });
+    if (!loopStarted) {
+      loopRef.start();
+      loopStarted = true;
+    }
+    if (startPaused) audio?.silenceEngine?.();
+    emitProgress();
+  };
+  const handlers = {
+    'ib:load-replay': (d) => {
+      if (!d.payload) return;
+      if (typeof d.loop === 'boolean') currentLoop = d.loop;
+      if (Number.isFinite(d.speed)) currentSpeed = Math.max(0.25, Math.min(4, d.speed));
+      if (Number.isFinite(d.volume) || typeof d.muted === 'boolean') {
+        applyEmbedVolume(audio, settings, d.volume, d.muted);
+      }
+      loadPayloadAt(d.payload, d.startTick, Boolean(d.paused));
+    },
+    'ib:replay-seek': (d) => {
+      if (lastPayload) loadPayloadAt(lastPayload, d.tick, Boolean(d.paused));
+    },
+    'ib:replay-speed': (d) => {
+      currentSpeed = Math.max(0.25, Math.min(4, Number(d.speed) || 1));
+      state.debugSpeedMul = currentSpeed;
+    },
+    'ib:replay-pause': (d) => {
+      const nextPaused = Boolean(d.paused) || !replay.isActive();
+      state.debugClockPaused = nextPaused;
+      if (nextPaused) audio?.silenceEngine?.();
+      emitProgress();
+    },
+    'ib:replay-loop': (d) => {
+      currentLoop = Boolean(d.loop);
+      replay.setLoop?.(currentLoop);
+    },
+    'ib:replay-volume': (d) => applyEmbedVolume(audio, settings, Number(d.volume), d.muted),
+    'ib:replay-stop': () => {
+      audio?.silenceEngine?.();
+      replay.stopReplay();
+    },
+  };
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== window.location.origin || !ev.data || typeof ev.data !== 'object') return;
+    const fn = handlers[ev.data.type];
+    if (!fn) return;
+    try {
+      fn(ev.data);
+    } catch (err) {
+      console.error('Embed replay message failed:', err);
+    }
+  });
+  window.setInterval(() => {
+    if (replay.isActive() && !state.debugClockPaused) emitProgress();
+  }, 100);
+  postToParent({ type: 'ib:embed-ready' });
+}
+
+async function startAttractReplay(replay, splash) {
+  splash.setStage(92, 'Starting live campaign demo…', 'attractLoadStartMs');
+  const attractData = await resolveAttractReplayData();
+  if (!attractData) return;
+  try {
+    replay.loadReplay(attractData, { attractMode: true, loop: true });
+    splash.mark('attractLoadedMs');
+  } catch (err) {
+    console.warn('Attract replay unavailable:', err);
+  }
+}
+
 async function launchInitialMode({
   replay,
+  state,
   loopRef,
   splash,
   urlParams,
@@ -439,11 +549,16 @@ async function launchInitialMode({
     return;
   }
 
+  if (urlParams.get('embedReplay') === '1') {
+    mountEmbedReplayBridge({ replay, state, loopRef, splash, exposeDebugApi, audio, settings });
+    return;
+  }
+
   if (replayUrl) {
     splash.dismissImmediate();
     exposeDebugApi();
     try {
-      await replay.loadReplayFromUrl(replayUrl);
+      await replay.loadReplayFromUrl(replayUrl, { pauseOnFinish: !captureMode });
     } catch (err) {
       console.error('Replay bootstrap failed:', err);
     }
@@ -457,18 +572,7 @@ async function launchInitialMode({
     return;
   }
 
-  if (!noAttract) {
-    splash.setStage(92, 'Starting live campaign demo…', 'attractLoadStartMs');
-    const attractData = await resolveAttractReplayData();
-    if (attractData) {
-      try {
-        replay.loadReplay(attractData, { attractMode: true, loop: true });
-        splash.mark('attractLoadedMs');
-      } catch (err) {
-        console.warn('Attract replay unavailable:', err);
-      }
-    }
-  }
+  if (!noAttract) await startAttractReplay(replay, splash);
 
   loopRef.start();
   await splash.yieldToPaint();
@@ -1056,6 +1160,7 @@ async function boot() {
 
   await launchInitialMode({
     replay,
+    state,
     loopRef,
     splash,
     urlParams,

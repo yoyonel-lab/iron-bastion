@@ -190,7 +190,7 @@ document.querySelectorAll('wa-input[data-auto-clear-submit]').forEach((el) => {
 const tabGroup = document.getElementById('dash-tabs');
 if (tabGroup) {
   const saved = window.location.hash.slice(1) || window.sessionStorage?.getItem('ib_dash_tab') || '';
-  if (saved && ['sessions', 'builds', 'hardware'].includes(saved)) {
+  if (saved && ['sessions', 'builds', 'hardware', 'replays'].includes(saved)) {
     customElements.whenDefined('wa-tab-group').then(() => {
       tabGroup.active = saved;
     });
@@ -254,3 +254,341 @@ document.querySelectorAll('form[data-confirm]').forEach((form) => {
     if (!window.confirm(msg)) ev.preventDefault();
   });
 });
+
+async function fetchAndDecodeReplay(replayId) {
+  const res = await fetch(`?action=download_replay&id=${encodeURIComponent(String(replayId))}`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b && typeof DecompressionStream === 'function') {
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(stream).text();
+    return JSON.parse(text);
+  }
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+
+function formatTimecode(ticks) {
+  const sec = Math.max(0, Math.floor((Number(ticks) || 0) / 60));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function renderScrubMarkers(container, payload) {
+  if (!container) return;
+  container.replaceChildren();
+  const total = Math.max(1, Number(payload?.totalTicks) || 1);
+  const markers = Array.isArray(payload?.markers) ? payload.markers : [];
+  for (const [tick, kind] of markers) {
+    const pct = Math.max(0, Math.min(100, ((Number(tick) || 0) / total) * 100));
+    const pin = document.createElement('span');
+    pin.className =
+      kind === 'js_error' || kind === 'webgl_lost'
+        ? 'replay-scrub-pin is-err'
+        : kind === 'victory'
+          ? 'replay-scrub-pin is-ok'
+          : 'replay-scrub-pin';
+    pin.style.left = `${pct.toFixed(2)}%`;
+    container.appendChild(pin);
+  }
+}
+
+function initEmbeddedReplayModal() {
+  const modal = document.getElementById('replay-modal');
+  const card = document.getElementById('replay-modal-card');
+  const iframe = document.getElementById('replay-iframe');
+  const metaEl = document.getElementById('replay-modal-meta');
+  const markersBar = document.getElementById('replay-markers-bar');
+  const scrubMarkers = document.getElementById('replay-scrub-markers');
+  const scrubber = document.getElementById('replay-scrubber');
+  const timeCur = document.getElementById('replay-time-cur');
+  const timeTotal = document.getElementById('replay-time-total');
+  const pauseBtn = document.getElementById('replay-btn-pause');
+  const backBtn = document.getElementById('replay-btn-back');
+  const stopBtn = document.getElementById('replay-btn-stop');
+  const fwdBtn = document.getElementById('replay-btn-fwd');
+  const loopBtn = document.getElementById('replay-btn-loop');
+  const fsBtn = document.getElementById('replay-btn-fs');
+  const muteBtn = document.getElementById('replay-btn-mute');
+  const volSlider = document.getElementById('replay-vol');
+  const volPct = document.getElementById('replay-vol-pct');
+  const closeBtn = document.getElementById('replay-btn-close');
+  if (!modal || !iframe) return;
+
+  let activePayload = null;
+  let iframeReady = false;
+  let paused = false;
+  let ended = false;
+  let loopEnabled = false;
+  let showRemaining = false;
+  let scrubbing = false;
+  let currentTick = 0;
+  let totalTicks = 1;
+  let currentSpeed = 1;
+  let muted = false;
+  let volume = 0.5;
+  let baseMetaText = '';
+
+  const postToFrame = (msg) => {
+    if (iframe.contentWindow) iframe.contentWindow.postMessage(msg, window.location.origin);
+  };
+
+  const syncPlayBtn = () => {
+    if (!pauseBtn) return;
+    pauseBtn.textContent = paused || ended ? '\u25B6' : '\u23F8';
+  };
+
+  const syncTimelineUi = (tick) => {
+    currentTick = Math.max(0, Math.min(totalTicks, Number(tick) || 0));
+    if (scrubber) {
+      scrubber.max = String(Math.max(1, totalTicks));
+      if (!scrubbing) scrubber.value = String(currentTick);
+      const pct = totalTicks > 0 ? (currentTick / totalTicks) * 100 : 0;
+      scrubber.style.background = `linear-gradient(to right, #38bdf8 ${pct.toFixed(1)}%, #27272e ${pct.toFixed(1)}%)`;
+    }
+    if (timeCur) timeCur.textContent = formatTimecode(currentTick);
+    if (timeTotal) {
+      timeTotal.textContent = showRemaining
+        ? `-${formatTimecode(Math.max(0, totalTicks - currentTick))}`
+        : formatTimecode(totalTicks);
+    }
+  };
+
+  const syncVolumeUi = () => {
+    const pct = Math.round(volume * 100);
+    if (volSlider) volSlider.value = String(pct);
+    if (volPct) volPct.textContent = muted ? '0%' : `${pct}%`;
+    if (muteBtn) muteBtn.textContent = muted || pct === 0 ? '\uD83D\uDD07' : '\uD83D\uDD0A';
+  };
+
+  const sendLoad = (startTick, startPaused = false) => {
+    if (!activePayload) return;
+    paused = Boolean(startPaused);
+    ended = false;
+    syncPlayBtn();
+    if (metaEl && baseMetaText) metaEl.textContent = baseMetaText;
+    syncTimelineUi(startTick);
+    postToFrame({
+      type: 'ib:load-replay',
+      payload: activePayload,
+      startTick,
+      paused,
+      loop: loopEnabled,
+      speed: currentSpeed,
+      volume,
+      muted,
+    });
+  };
+
+  const seekTo = (targetTick, keepPaused = paused) => {
+    if (!activePayload) return;
+    const clamped = Math.max(0, Math.min(Math.max(0, totalTicks - 1), Math.round(targetTick)));
+    ended = false;
+    paused = Boolean(keepPaused);
+    syncPlayBtn();
+    if (metaEl && baseMetaText) metaEl.textContent = baseMetaText;
+    syncTimelineUi(clamped);
+    postToFrame({ type: 'ib:replay-seek', tick: clamped, paused });
+  };
+
+  const renderMarkers = (payload) => {
+    renderScrubMarkers(scrubMarkers, payload);
+    markersBar.replaceChildren();
+    const markers = Array.isArray(payload.markers) ? payload.markers : [];
+    if (markers.length === 0) {
+      const span = document.createElement('span');
+      span.className = 'mut';
+      span.textContent = 'No event markers recorded for this run.';
+      markersBar.appendChild(span);
+      return;
+    }
+    const label = document.createElement('span');
+    label.className = 'mut';
+    label.textContent = 'Markers (-3s):';
+    markersBar.appendChild(label);
+    for (const [tick, kind, detail] of markers) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = kind === 'js_error' || kind === 'webgl_lost' ? 'chip chip-err replay-chip' : 'chip replay-chip';
+      btn.textContent = `${formatTimecode(tick)} ${kind}${detail ? ` (${detail})` : ''}`;
+      btn.addEventListener('click', () => {
+        if (!activePayload) return;
+        seekTo(Math.max(0, (Number(tick) || 0) - 180), false);
+      });
+      markersBar.appendChild(btn);
+    }
+  };
+
+  const closeModal = () => {
+    if (document.fullscreenElement === card) document.exitFullscreen?.().catch(() => {});
+    postToFrame({ type: 'ib:replay-stop' });
+    iframe.src = 'about:blank';
+    iframeReady = false;
+    activePayload = null;
+    paused = false;
+    ended = false;
+    baseMetaText = '';
+    modal.hidden = true;
+  };
+
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== window.location.origin || !ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'ib:embed-ready') {
+      iframeReady = true;
+      if (activePayload) sendLoad(0, false);
+    } else if (ev.data.type === 'ib:replay-progress') {
+      if (Number.isFinite(ev.data.totalTicks) && ev.data.totalTicks > 0) totalTicks = ev.data.totalTicks;
+      if (!scrubbing) syncTimelineUi(ev.data.tick);
+    } else if (ev.data.type === 'ib:replay-ended') {
+      ended = true;
+      paused = true;
+      syncPlayBtn();
+      syncTimelineUi(totalTicks);
+      if (metaEl && baseMetaText) metaEl.textContent = `${baseMetaText} · ENDED`;
+    }
+  });
+
+  const openReplay = async (replayId) => {
+    modal.hidden = false;
+    baseMetaText = '';
+    paused = false;
+    ended = false;
+    currentTick = 0;
+    totalTicks = 1;
+    syncPlayBtn();
+    syncVolumeUi();
+    syncTimelineUi(0);
+    metaEl.textContent = `Loading replay #${replayId}…`;
+    markersBar.replaceChildren();
+    scrubMarkers?.replaceChildren();
+    iframeReady = false;
+    iframe.src = '../index.html?noTelemetry=1&analysis=1&embedReplay=1';
+    try {
+      const payload = await fetchAndDecodeReplay(replayId);
+      activePayload = payload;
+      totalTicks = Math.max(1, Number(payload.totalTicks) || 1);
+      const m = payload.meta || {};
+      baseMetaText = `Run #${m.runIndex ?? 0} · ${m.outcome || 'PARTIAL'} · ${formatTimecode(totalTicks)} (${payload.events.length} kf) · ${m.gitSha || '?'}`;
+      metaEl.textContent = baseMetaText;
+      renderMarkers(payload);
+      syncTimelineUi(0);
+      if (iframeReady) sendLoad(0, false);
+    } catch (err) {
+      metaEl.textContent = `Failed to load replay #${replayId}: ${err?.message || err}`;
+    }
+  };
+
+  document.querySelectorAll('[data-watch-replay]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-watch-replay');
+      if (id) openReplay(id);
+    });
+  });
+
+  scrubber?.addEventListener('pointerdown', () => {
+    scrubbing = true;
+  });
+  scrubber?.addEventListener('input', () => {
+    scrubbing = true;
+    syncTimelineUi(Number(scrubber.value) || 0);
+  });
+  scrubber?.addEventListener('change', () => {
+    const target = Number(scrubber.value) || 0;
+    scrubbing = false;
+    seekTo(target, paused && !ended);
+  });
+
+  timeTotal?.addEventListener('click', () => {
+    showRemaining = !showRemaining;
+    syncTimelineUi(currentTick);
+  });
+
+  const togglePlayPause = () => {
+    if (ended && activePayload) {
+      sendLoad(0, false);
+      return;
+    }
+    paused = !paused;
+    syncPlayBtn();
+    postToFrame({ type: 'ib:replay-pause', paused });
+  };
+
+  pauseBtn?.addEventListener('click', togglePlayPause);
+  backBtn?.addEventListener('click', () => seekTo(currentTick - 300, paused));
+  fwdBtn?.addEventListener('click', () => seekTo(currentTick + 300, paused));
+  stopBtn?.addEventListener('click', () => seekTo(0, true));
+
+  const toggleLoop = () => {
+    loopEnabled = !loopEnabled;
+    loopBtn?.classList.toggle('is-active', loopEnabled);
+    loopBtn?.setAttribute('aria-pressed', String(loopEnabled));
+    postToFrame({ type: 'ib:replay-loop', loop: loopEnabled });
+  };
+  loopBtn?.addEventListener('click', toggleLoop);
+
+  const toggleFullscreen = () => {
+    if (!card) return;
+    if (document.fullscreenElement === card) document.exitFullscreen?.().catch(() => {});
+    else card.requestFullscreen?.().catch(() => {});
+  };
+  fsBtn?.addEventListener('click', toggleFullscreen);
+
+  modal.querySelectorAll('button[data-rp-speed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentSpeed = Number(btn.getAttribute('data-rp-speed')) || 1;
+      postToFrame({ type: 'ib:replay-speed', speed: currentSpeed });
+      modal.querySelectorAll('button[data-rp-speed]').forEach((b) => {
+        b.classList.toggle('is-active', Number(b.getAttribute('data-rp-speed')) === currentSpeed);
+      });
+    });
+  });
+
+  const applyVolume = () => {
+    syncVolumeUi();
+    postToFrame({ type: 'ib:replay-volume', volume, muted });
+  };
+  muteBtn?.addEventListener('click', () => {
+    muted = !muted;
+    applyVolume();
+  });
+  volSlider?.addEventListener('input', () => {
+    volume = Math.max(0, Math.min(1, (Number(volSlider.value) || 0) / 100));
+    if (volume > 0 && muted) muted = false;
+    applyVolume();
+  });
+
+  closeBtn?.addEventListener('click', closeModal);
+  modal.addEventListener('click', (ev) => {
+    if (ev.target === modal) closeModal();
+  });
+  window.addEventListener('keydown', (ev) => {
+    if (modal.hidden) return;
+    if (ev.key === 'Escape' && document.fullscreenElement !== card) {
+      closeModal();
+      return;
+    }
+    const tag = ev.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (ev.code === 'Space') {
+      ev.preventDefault();
+      togglePlayPause();
+    } else if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      seekTo(currentTick - 300, paused);
+    } else if (ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      seekTo(currentTick + 300, paused);
+    } else if (ev.key === 'm' || ev.key === 'M') {
+      muted = !muted;
+      applyVolume();
+    } else if (ev.key === 'l' || ev.key === 'L') {
+      toggleLoop();
+    } else if (ev.key === 'f' || ev.key === 'F') {
+      toggleFullscreen();
+    }
+  });
+}
+
+initEmbeddedReplayModal();

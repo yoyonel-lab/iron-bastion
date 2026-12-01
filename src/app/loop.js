@@ -98,6 +98,10 @@ export function createGameLoop({
       if (accumulator >= FIXED_DT) restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
       while (accumulator >= FIXED_DT) {
         if (beforePhysicsStep) beforePhysicsStep();
+        if (isSimFrozen()) {
+          accumulator = 0;
+          break;
+        }
         sim.savePrevState();
         sim.stepPhysics(FIXED_DT);
         onPhysicsTick();

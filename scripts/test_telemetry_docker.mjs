@@ -711,6 +711,10 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   await new Promise((r) => setTimeout(r, 300));
   const heading = await dash.evalJS('document.querySelector("h1.dash-title")?.textContent || ""');
   assert.match(heading, /Iron Bastion/);
+  const hasReplaysTab = await dash.evalJS(
+    'Boolean(document.querySelector(\'wa-tab[panel="replays"]\') && document.querySelector(\'wa-tab-panel[name="replays"]\'))'
+  );
+  assert.equal(hasReplaysTab, true, 'Dashboard must render Replays tab');
 
   const jsonCheck = await dash.evalJS(`(() => {
     const btn = document.querySelector('wa-button[data-toggle-detail]');
@@ -804,7 +808,7 @@ async function main() {
       DOCKER_IMAGE,
       'bash',
       '-lc',
-      'a2enmod rewrite headers >/dev/null && exec apache2-foreground',
+      `printf 'export APACHE_RUN_USER=#%s\\nexport APACHE_RUN_GROUP=#%s\\n' '${hostUid}' '${hostGid}' >> /etc/apache2/envvars && a2enmod rewrite headers >/dev/null && exec apache2-foreground`,
     ]);
 
     await waitForHttpReady(baseUrl);

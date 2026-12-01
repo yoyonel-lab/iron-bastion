@@ -578,6 +578,16 @@ tasks:
     cmds:
       - node ./scripts/serve_telemetry_local.mjs {{.CLI_ARGS}}
 
+  telemetry:replay:
+    desc: Rejouer localement une session joueur enregistrée (-- --id <id> | --session <sid> | --file <path> | --remote)
+    cmds:
+      - node ./scripts/telemetry_replay.mjs {{.CLI_ARGS}}
+
+  telemetry:replay:audit:
+    desc: Auditer en headless un replay joueur (marqueurs, erreurs, checkpoints, parité gitSha)
+    cmds:
+      - node ./scripts/telemetry_replay.mjs --audit {{.CLI_ARGS}}
+
   test:e2e:telemetry:
     desc: Tester E2E la chaîne télémétrie complète (Chrome WebGL2 + Docker Apache/PHP 8.1 + SQLite + Dashboard CSP + CLI)
     cmds:

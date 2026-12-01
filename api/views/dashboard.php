@@ -171,6 +171,7 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
 
   <wa-tab-group id="dash-tabs" class="dash-tabs">
     <wa-tab slot="nav" panel="sessions">Sessions <span class="tab-count mono"><?= $totalSessions ?></span></wa-tab>
+    <wa-tab slot="nav" panel="replays">Replays <span class="tab-count mono"><?= (int) ($replaySummary['count'] ?? 0) ?></span></wa-tab>
     <wa-tab slot="nav" panel="builds">Builds <span class="tab-count mono"><?= count($versionGroups) ?></span></wa-tab>
     <wa-tab slot="nav" panel="hardware">Hardware <span class="tab-count mono"><?= count($hwGroups) ?></span></wa-tab>
 
@@ -290,6 +291,10 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
                   <?= $errCount > 0 ? '<span class="val-err">' . $errCount . '</span>' : '<span class="mut">0</span>' ?>
                 </td>
                 <td class="num">
+                  <?php $sessReplays = $replaysBySession[$s['session_id']] ?? []; ?>
+                  <?php if ($sessReplays): ?>
+                    <button type="button" class="chip chip-ok replay-chip" data-watch-replay="<?= (int) $sessReplays[count($sessReplays) - 1]['id'] ?>" title="Watch latest replay in dashboard">&#9654; <?= count($sessReplays) ?></button>
+                  <?php endif; ?>
                   <wa-button
                     size="s"
                     variant="neutral"
@@ -344,6 +349,24 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
                         <wa-button type="submit" size="s" variant="danger" appearance="outlined">Delete session</wa-button>
                       </form>
                     </div>
+                    <?php if ($sessReplays): ?>
+                      <div class="replay-strip mono">
+                        <span class="mut">Recorded runs:</span>
+                        <?php foreach ($sessReplays as $rp):
+                          $rpSec = number_format(((int) $rp['total_ticks']) / 60, 1);
+                          $rpKb = number_format(((int) $rp['size_bytes']) / 1024, 1);
+                          $rpCmd = 'task telemetry:replay -- --id ' . (int) $rp['id'];
+                        ?>
+                          <span class="replay-pill">
+                            <strong>#<?= (int) $rp['run_index'] ?></strong>
+                            <span><?= ib_h($rp['outcome']) ?> &middot; <?= $rpSec ?>s &middot; <?= $rpKb ?>KB</span>
+                            <button type="button" class="chip chip-ok replay-chip" data-watch-replay="<?= (int) $rp['id'] ?>">&#9654; Watch</button>
+                            <a class="commit-link" href="?action=download_replay&amp;id=<?= (int) $rp['id'] ?>">Download</a>
+                            <wa-copy-button value="<?= ib_h($rpCmd) ?>" title="Copy local replay CLI command"></wa-copy-button>
+                          </span>
+                        <?php endforeach; ?>
+                      </div>
+                    <?php endif; ?>
                     <pre id="<?= ib_h($preId) ?>" class="json-pre" data-json-highlight="1"><?= ib_h((string) json_encode($s, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) ?></pre>
                   </div>
                 </td>
@@ -383,6 +406,62 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
           </div>
         </nav>
         <?php endif; ?>
+      </div>
+    </wa-tab-panel>
+
+    <wa-tab-panel name="replays">
+      <div class="panel-surface">
+        <div class="panel-hdr">
+          <span class="panel-title">Recorded Gameplay Replays</span>
+          <span class="pager-meta mono"><?= (int) ($replaySummary['count'] ?? 0) ?> runs &middot; <?= number_format(((int) ($replaySummary['total_bytes'] ?? 0)) / 1024, 1) ?> KB stored</span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Time (UTC)</th><th>Session / Run</th><th>Build</th>
+                <th class="num">Duration / KF</th><th class="num">Size</th>
+                <th>Outcome</th><th class="num">Err</th><th>Local Replay</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php if (!$recentReplays): ?>
+                <tr><td colspan="8" class="empty-cell">
+                  <wa-callout variant="neutral" size="s">No gameplay replays recorded yet.</wa-callout>
+                </td></tr>
+              <?php endif; ?>
+              <?php foreach ($recentReplays as $rp):
+                $rpId = (int) $rp['id'];
+                $rpSec = number_format(((int) $rp['total_ticks']) / 60, 1);
+                $rpKb = number_format(((int) $rp['size_bytes']) / 1024, 1);
+                $rpOut = (string) ($rp['outcome'] ?? 'PARTIAL');
+                $rpCls = $rpOut === 'VICTORY' ? 'chip-ok' : ($rpOut === 'GAME_OVER' ? 'chip-warn' : 'chip-mut');
+                $rpCmd = 'task telemetry:replay -- --remote --id ' . $rpId;
+              ?>
+              <tr>
+                <td class="mono"><?= ib_h(substr((string) $rp['updated_at'], 5, 11)) ?></td>
+                <td class="mono">
+                  <a class="commit-link" href="?q=<?= ib_h(urlencode((string) $rp['session_id'])) ?>"><?= ib_h(substr((string) $rp['session_id'], 0, 18)) ?></a>
+                  <span class="chip chip-subtle">run #<?= (int) $rp['run_index'] ?></span>
+                </td>
+                <td class="mono">
+                  <?php if (!empty($rp['app_version'])): ?><span class="chip">v<?= ib_h($rp['app_version']) ?></span><?php endif; ?>
+                  <?php if (!empty($rp['git_sha'])): ?> <span class="mut"><?= ib_h($rp['git_sha']) ?></span><?php endif; ?>
+                </td>
+                <td class="num mono"><?= $rpSec ?>s <span class="mut">(<?= (int) $rp['keyframes'] ?> kf)</span></td>
+                <td class="num mono"><?= $rpKb ?> KB</td>
+                <td><span class="chip <?= $rpCls ?>"><?= ib_h($rpOut) ?></span></td>
+                <td class="num mono"><?= !empty($rp['has_error']) ? '<span class="val-err">ERR</span>' : '<span class="mut">0</span>' ?></td>
+                <td class="mono">
+                  <wa-button size="s" variant="brand" appearance="outlined" data-watch-replay="<?= $rpId ?>">&#9654; Watch</wa-button>
+                  <wa-button size="s" variant="neutral" appearance="outlined" href="?action=download_replay&amp;id=<?= $rpId ?>">Download</wa-button>
+                  <wa-copy-button value="<?= ib_h($rpCmd) ?>" title="Copy: <?= ib_h($rpCmd) ?>"></wa-copy-button>
+                </td>
+              </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
       </div>
     </wa-tab-panel>
 
@@ -480,6 +559,55 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
       </div>
     </wa-tab-panel>
   </wa-tab-group>
+</div>
+
+<div id="replay-modal" class="replay-modal" hidden role="dialog" aria-modal="true" aria-label="Embedded Replay Player">
+  <div id="replay-modal-card" class="replay-modal-card">
+    <div class="replay-modal-hdr">
+      <div class="detail-meta">
+        <strong>Replay Player</strong>
+        <span id="replay-modal-meta" class="mut mono">Loading…</span>
+      </div>
+      <div class="replay-modal-controls">
+        <wa-button size="s" variant="danger" appearance="outlined" id="replay-btn-close">Close</wa-button>
+      </div>
+    </div>
+    <div class="replay-frame-wrap">
+      <iframe id="replay-iframe" class="replay-iframe" title="Iron Bastion Replay"></iframe>
+    </div>
+    <div class="replay-vlc-bar">
+      <div class="replay-timeline-row">
+        <span id="replay-time-cur" class="replay-time mono">00:00</span>
+        <div class="replay-scrub-wrap">
+          <div id="replay-scrub-markers" class="replay-scrub-markers" aria-hidden="true"></div>
+          <input id="replay-scrubber" class="replay-scrubber" type="range" min="0" max="1" value="0" step="1" aria-label="Replay timeline">
+        </div>
+        <button id="replay-time-total" type="button" class="replay-time replay-time-btn mono" title="Click to toggle remaining time">00:00</button>
+      </div>
+      <div class="replay-transport-row">
+        <div class="replay-transport-group">
+          <button type="button" id="replay-btn-pause" class="vlc-btn vlc-btn-primary" title="Play / Pause (Space)" aria-label="Play or Pause">&#9208;</button>
+          <button type="button" id="replay-btn-back" class="vlc-btn" title="Back 5s (Left Arrow)" aria-label="Rewind 5 seconds">&#9198;</button>
+          <button type="button" id="replay-btn-stop" class="vlc-btn" title="Stop &amp; reset to 00:00" aria-label="Stop">&#9209;</button>
+          <button type="button" id="replay-btn-fwd" class="vlc-btn" title="Forward 5s (Right Arrow)" aria-label="Forward 5 seconds">&#9197;</button>
+          <button type="button" id="replay-btn-loop" class="vlc-btn" title="Toggle Loop (L)" aria-label="Toggle Loop" aria-pressed="false">&#128257;</button>
+          <button type="button" id="replay-btn-fs" class="vlc-btn" title="Fullscreen (F)" aria-label="Toggle Fullscreen">&#9974;</button>
+        </div>
+        <div class="replay-transport-group">
+          <button type="button" class="vlc-btn vlc-spd" data-rp-speed="0.25">0.25&times;</button>
+          <button type="button" class="vlc-btn vlc-spd" data-rp-speed="0.5">0.5&times;</button>
+          <button type="button" class="vlc-btn vlc-spd is-active" data-rp-speed="1">1&times;</button>
+          <button type="button" class="vlc-btn vlc-spd" data-rp-speed="2">2&times;</button>
+        </div>
+        <div class="replay-vol-group">
+          <button type="button" id="replay-btn-mute" class="vlc-btn" title="Mute / Unmute (M)" aria-label="Toggle Mute">&#128266;</button>
+          <input id="replay-vol" class="replay-vol-slider" type="range" min="0" max="100" value="50" step="1" aria-label="Volume">
+          <span id="replay-vol-pct" class="replay-vol-pct mono">50%</span>
+        </div>
+      </div>
+    </div>
+    <div id="replay-markers-bar" class="replay-markers-bar mono"></div>
+  </div>
 </div>
 </body>
 </html>

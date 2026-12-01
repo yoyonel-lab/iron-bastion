@@ -7,6 +7,7 @@ import { createSessionRecorder, REPLAY_CHECKPOINT_INTERVAL_TICKS } from '../src/
 import { createReplayPlayer, REPLAY_FLAG, REPLAY_SCHEMA } from '../src/core/replay.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
 import { compressReplayJson, createSessionReplayRecorder } from '../src/app/sessionReplayUploader.js';
+import { decodeReplayBuffer, formatReplayDiagnostic, parseReplayCliArgs } from '../scripts/telemetry_replay.mjs';
 
 function recordSyntheticRun(rec, totalTicks = 360) {
   rec.beginRun({ seed: 0x1234abcd, startLevel: 2, runIndex: 1, retry: true });
@@ -268,4 +269,33 @@ test('createSessionReplayRecorder installs deterministic RNG, records exhaustive
   fallbackCrypto.recordPhysicsTick();
   assert.equal(await fallbackCrypto.uploadCurrentRun('PARTIAL'), false);
   fallbackCrypto.dispose();
+});
+
+test('telemetry_replay CLI parses args, decodes gzip/json replays, and formats diagnostics with SHA warnings', () => {
+  const opts = parseReplayCliArgs(['--remote', '--id', '42', '--port', '8099', '--audit', '--no-open']);
+  assert.equal(opts.remote, true);
+  assert.equal(opts.id, 42);
+  assert.equal(opts.port, 8099);
+  assert.equal(opts.audit, true);
+  assert.equal(opts.open, false);
+
+  const sample = {
+    schema: REPLAY_SCHEMA,
+    mode: 'user_session',
+    seed: 0x123456,
+    startLevel: 1,
+    totalTicks: 180,
+    events: [[0, 0, 0, 1]],
+    meta: { sessionId: 'sess_cli_01', runIndex: 0, outcome: 'GAME_OVER', appVersion: '0.5.0', gitSha: 'aaaa111' },
+    markers: [[120, 'js_error', 'boom']],
+    checkpoints: [[180, 300, 1000, 80, 'CORRIDOR_PLAY']],
+  };
+  const gzBuf = zlib.gzipSync(Buffer.from(JSON.stringify(sample), 'utf8'));
+  assert.deepEqual(decodeReplayBuffer(gzBuf), sample);
+  assert.throws(() => decodeReplayBuffer(Buffer.from('{"schema":"bad"}', 'utf8')), /Invalid replay payload/);
+
+  const diag = formatReplayDiagnostic(sample, { localSha: 'bbbb222' });
+  assert.match(diag, /sess_cli_01/);
+  assert.match(diag, /WARNING : Local HEAD \(bbbb222\) != replay gitSha \(aaaa111\)/);
+  assert.match(diag, /js_error: boom/);
 });

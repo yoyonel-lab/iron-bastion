@@ -219,6 +219,36 @@ function ib_list_session_replays(PDO $pdo, string $sessionId = '', int $limit = 
     return $stmt ? $stmt->fetchAll() : [];
 }
 
+/** Batch-fetches replay metadata for a list of session IDs (single query, zero N+1). */
+function ib_list_replays_for_sessions(PDO $pdo, array $sessionIds): array {
+    $clean = array_values(array_unique(array_filter($sessionIds, fn($s) => is_string($s) && $s !== '')));
+    if (!$clean) {
+        return [];
+    }
+    $placeholders = implode(',', array_fill(0, count($clean), '?'));
+    $stmt = $pdo->prepare(
+        'SELECT id, session_id, run_index, updated_at, git_sha, app_version,
+                seed, total_ticks, keyframes, size_bytes, encoding, has_error, outcome
+         FROM session_replays WHERE session_id IN (' . $placeholders . ') ORDER BY run_index ASC'
+    );
+    $stmt->execute($clean);
+    $grouped = [];
+    foreach ($stmt->fetchAll() as $r) {
+        $grouped[(string) $r['session_id']][] = $r;
+    }
+    return $grouped;
+}
+
+function ib_replay_storage_summary(PDO $pdo): array {
+    $row = $pdo->query(
+        'SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM session_replays'
+    )->fetch();
+    return [
+        'count' => (int) ($row['cnt'] ?? 0),
+        'total_bytes' => (int) ($row['total_bytes'] ?? 0),
+    ];
+}
+
 /**
  * Resolves a replay record and validated absolute path inside `replays/` for authenticated download.
  */

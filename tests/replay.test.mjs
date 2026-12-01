@@ -550,6 +550,59 @@ test('Attract-mode replay loops silently, filters UI/audio outbox events, and st
   assert.equal(g.state.rmbHeld, false);
 });
 
+test('createReplayController: pauseOnFinish freezes simulation at final tick and triggers onFinish', () => {
+  const g = createHeadlessGame();
+  g.state.autoFire = true;
+  let beforeStep = null;
+  let finishStatus = null;
+  const ctrl = createReplayController({
+    state: g.state,
+    keys: g.keys,
+    sim: g.sim,
+    setBeforePhysicsStep: (fn) => {
+      beforeStep = fn;
+    },
+  });
+  const mini = {
+    schema: REPLAY_SCHEMA,
+    mode: 'embed-test',
+    seed: 0x1234,
+    startLevel: 1,
+    totalTicks: 2,
+    events: [
+      [0, 50, 0, REPLAY_FLAG.FIRE],
+      [1, 0, 0, 0],
+    ],
+  };
+  ctrl.loadReplay(mini, {
+    pauseOnFinish: true,
+    onFinish: (st) => {
+      finishStatus = st;
+    },
+  });
+  assert.equal(g.state.debugClockPaused, false);
+  assert.equal(ctrl.isActive(), true);
+
+  // Tick 0 -> active
+  beforeStep();
+  assert.equal(ctrl.isActive(), true);
+  assert.equal(g.state.debugClockPaused, false);
+
+  // Tick 1 (final tick) -> sets pendingSnapshot, still allows final stepPhysics before freeze
+  beforeStep();
+  assert.equal(ctrl.isActive(), false);
+  assert.equal(g.state.autoFire, false);
+
+  // Next pre-step -> finalizes snapshot, freezes debugClockPaused, detaches hook, fires onFinish
+  beforeStep();
+  assert.equal(g.state.debugClockPaused, true);
+  assert.equal(g.state.autoFire, false);
+  assert.equal(beforeStep, null);
+  assert.ok(finishStatus);
+  assert.equal(finishStatus.done, true);
+  assert.equal(finishStatus.tick, 2);
+});
+
 test('Deploy script ships production dist/ bundle (incl. replays/*.replay.json) and gitleaks ignores artifacts/', async () => {
   const { readFileSync } = await import('node:fs');
   const deploySh = readFileSync(new URL('../scripts/deploy_o2switch.sh', import.meta.url), 'utf8');

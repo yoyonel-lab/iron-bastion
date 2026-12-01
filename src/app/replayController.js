@@ -42,6 +42,8 @@ export function createReplayController({
   let finalActual = null;
   let syncedTicks = 0;
   let savedAutoFire = null;
+  let pauseOnFinish = false;
+  let onFinishCb = null;
 
   function snapshotActual() {
     return {
@@ -87,54 +89,72 @@ export function createReplayController({
     });
   }
 
+  function finishReplay() {
+    finalActual = snapshotActual();
+    pendingSnapshot = false;
+    active = false;
+    setBeforePhysicsStep(null);
+    if (pauseOnFinish) {
+      state.debugClockPaused = true;
+    } else {
+      restoreAutoFire();
+    }
+    const status = getStatus();
+    onReplayChange({ active: false, finished: true, replayUrl: currentReplayUrl, attractMode: attract });
+    onFinishCb?.(status);
+  }
+
+  function handleReplayEnd() {
+    if (loopReplay && replayData) {
+      reloadCurrentCut();
+      return;
+    }
+    active = false;
+    pendingSnapshot = true;
+    if (!pauseOnFinish) restoreAutoFire();
+  }
+
   function onBeforePhysicsStep() {
     if (pendingSnapshot) {
-      finalActual = snapshotActual();
-      pendingSnapshot = false;
-      active = false;
-      setBeforePhysicsStep(null);
-      restoreAutoFire();
+      finishReplay();
       return;
     }
     if (!active || !player) return;
     if (cutEndTick > 0 && player.getStatus().tick >= cutEndTick) {
-      if (loopReplay && replayData) {
-        reloadCurrentCut();
-        return;
-      }
-      active = false;
-      pendingSnapshot = true;
-      restoreAutoFire();
+      handleReplayEnd();
       return;
     }
     if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
     const keepGoing = player.applyTick(keys, state, sim);
     syncedTicks++;
-    if (!keepGoing) {
-      if (loopReplay && replayData) {
-        reloadCurrentCut();
-        return;
-      }
-      active = false;
-      pendingSnapshot = true;
-      restoreAutoFire();
-    }
+    if (!keepGoing) handleReplayEnd();
   }
 
   function loadReplay(
     data,
-    { attractMode = false, loop = false, replayUrl = null, startTick = 0, endTick = 0 } = {}
+    {
+      attractMode = false,
+      loop = false,
+      replayUrl = null,
+      startTick = 0,
+      endTick = 0,
+      pauseOnFinish: shouldPause = false,
+      onFinish = null,
+    } = {}
   ) {
     if (!data || data.schema !== REPLAY_SCHEMA || !Array.isArray(data.events) || data.events.length === 0) {
       throw new Error('Invalid iron-bastion replay payload');
     }
     if (savedAutoFire === null) savedAutoFire = Boolean(state.autoFire);
     replayData = data;
-    currentReplayUrl = replayUrl ?? (data.mode ? `replays/${data.mode}.replay.json` : null);
+    currentReplayUrl =
+      replayUrl ?? (data.mode && data.mode !== 'user_session' ? `replays/${data.mode}.replay.json` : null);
     player = createReplayPlayer(data);
     syncedTicks = 0;
     attract = Boolean(attractMode);
     loopReplay = Boolean(loop);
+    pauseOnFinish = Boolean(shouldPause);
+    onFinishCb = typeof onFinish === 'function' ? onFinish : null;
     cutStartTick = Math.max(0, startTick | 0);
     cutEndTick = endTick > cutStartTick ? endTick | 0 : 0;
     state.attractMode = attract;
@@ -173,6 +193,8 @@ export function createReplayController({
     active = false;
     attract = false;
     loopReplay = false;
+    pauseOnFinish = false;
+    onFinishCb = null;
     cutStartTick = 0;
     cutEndTick = 0;
     state.attractMode = false;
@@ -234,11 +256,16 @@ export function createReplayController({
     };
   }
 
+  function setLoop(enabled) {
+    loopReplay = Boolean(enabled);
+  }
+
   return {
     loadReplay,
     loadReplayFromUrl,
     playReplayCut,
     stopReplay,
+    setLoop,
     onBeforePhysicsStep,
     getStatus,
     isActive: () => active,
