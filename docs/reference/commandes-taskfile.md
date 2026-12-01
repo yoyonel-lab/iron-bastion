@@ -42,6 +42,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:solve` | Résoudre et générer les replays humains 100 % (`replays/*.replay.json` + `replays/SUMMARY.md`) |
 | `task replay:check` | Vérifier en headless la conformité humaine et la parité 100 % des replays versionnés |
 | `task replay:verify` | Vérifier la parité bit-à-bit Headless ↔ WebGL2 live dans Chromium (`0` diff, `0` erreur) |
+| `task replay:verify:live` | Prouver en WebGL2 live (+ Redmi ADB Brave 120 Hz ISO `HIGH` si connecté) l'enregistrement humain → binaire `IBR2+gzip` → reload → `0` divergence (`MODE=all\|human\|campaign\|cross-device`) |
+| `task replay:last` | Rejouer dans le navigateur la dernière partie humaine enregistrée localement (`?replay=last`, alias `play:last`) |
 | `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
 | `task obs:check` | Vérifier les prérequis d'enregistrement OBS Studio (`obs`, `obs-websocket`, VA-API, X11, PipeWire, `ffmpeg`/`ffprobe`) |
 | `task replay:video` | Enregistrer une vidéo `1080p60` + audio stéréo isolé via OBS Studio d'un replay 100 % (`TARGET`, `WIDTH=1920`, `HEIGHT=1080`, `FPS=60`, `FORMAT=mp4\|mkv`, `ENCODER=vaapi\|hevc_vaapi\|x264`, `RATE_CONTROL=cqp\|vbr`, `QP=24`, `FULLSCREEN=0\|1`, `SNAPSHOTS=0\|1`, `AUDIO=isolated\|desktop\|off`, `ANALYSIS=0\|1`, `BACKGROUND=1\|0`, `VIDEO_OUT`) |

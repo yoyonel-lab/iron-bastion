@@ -1,6 +1,6 @@
 # Comment configurer contrôles, tactile et manette
 
-Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** (Clavier AZERTY/QWERTY, Souris, Tactile et Manette DualShock 4 / DualSense / Xbox / W3C Standard) et leurs priorités d'arbitrage temps réel (`Clavier > Tactile > Manette > Souris`).
+Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** (Clavier AZERTY/QWERTY, Souris, Tactile et Manette DualShock 4 / DualSense / Xbox / W3C Standard) et leurs priorités d'arbitrage temps réel (`Clavier > Tactile > Manette > Souris`). Toutes les actions combat discrètes transitent par la file tick-boundary `src/core/tickInputQueue.js`, consommée de manière déterministe en frontière de tick `60 Hz` indépendamment du taux de rafraîchissement (`60 / 120 / 240 Hz`).
 
 ## Clavier & Souris (Desktop / AZERTY & QWERTY)
 
