@@ -13,6 +13,7 @@ import { createProfilerProvider } from './app/profilerProvider.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
+import { createGroundTruthRecorder } from './app/groundTruthRecorder.js';
 import { createDebugApi } from './app/debugApi.js';
 import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
@@ -691,6 +692,18 @@ async function boot() {
       gfx.triggerRingCollect?.(x, y, z, isUpgrade, repairedCount),
     onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
     onMissionEnd: (info) => uiShell.startScreen?.recordMissionEnd?.(info),
+    onMissionStart: () => {
+      waterVfx?.reset?.();
+      waterPenetration?.reset?.();
+      ringCollectVfx?.clear?.();
+      comms?.dismissComms?.();
+      const tu = world.arwing?.triPlumeUniforms;
+      if (tu) {
+        tu.uBoostMix.value = 0;
+        tu.uBrakeMix.value = 0;
+        tu.uHoverMix.value = 0;
+      }
+    },
   });
 
   let loopRef = { flushResumeClock: () => {} };
@@ -976,6 +989,18 @@ async function boot() {
     },
   });
   replayRef = replay;
+  const groundTruth = createGroundTruthRecorder({
+    state,
+    kin,
+    keys,
+    sim,
+    rawStartMission,
+    ...world,
+    sound: audio.sound,
+    waterVfx,
+    getLoopRef: () => loopRef,
+    flushOutbox: () => outboxConsumer.flush(sim.outbox),
+  });
   await preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell);
 
   if (instantMode) {
@@ -1035,6 +1060,7 @@ async function boot() {
       appController,
       getLoopRef: () => loopRef,
       replay,
+      groundTruth,
       getVersionInfo: () => versionInfo,
       flushOutbox: () => outboxConsumer.flush(sim.outbox),
     });

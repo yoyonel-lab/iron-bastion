@@ -132,6 +132,7 @@ export function createDebugApi({
   settingsStore = null,
   getLoopRef,
   replay = null,
+  groundTruth = null,
   getVersionInfo = () => null,
   flushOutbox = () => {},
 }) {
@@ -276,6 +277,7 @@ export function createDebugApi({
     playReplayCut: (url, opts) => replay?.playReplayCut?.(url, opts) ?? null,
     stopReplay: () => replay?.stopReplay?.(),
     getReplayStatus: () => replay?.getStatus?.() ?? null,
+    groundTruth,
     getVersionInfo: () => getVersionInfo?.() ?? null,
     getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS,
     stepDeterministicFrame: (ticks = 1, shouldRender = true, forceStep = false) =>
