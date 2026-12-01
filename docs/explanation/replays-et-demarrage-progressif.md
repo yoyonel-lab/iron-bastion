@@ -180,3 +180,11 @@ Pour éliminer le coût résiduel du waterfall ESM (~120 requêtes JS) et des as
 | **`firstFrameReadyMs`**                                |      `↓`       |     `1 896.3 ms`      |    **`888.6 ms`**    |     **`-53.1 %` (`-1 007.7 ms`)**     | Progression (+) |
 | **Requêtes HTTP boot (total / JS / CSS)**              |      `↓`       |    `131 / 123 / 3`    |   **`9 / 3 / 1`**    | **`-93.1 %` / `-97.6 %` / `-66.7 %`** | Progression (+) |
 | **Payload brut transféré boot**                        |      `↓`       |     `3 712.8 KB`      |   **`2 056.9 KB`**   |             **`-44.6 %`**             | Progression (+) |
+
+## Enregistrement de sessions joueurs & Lecteur embarqué ([ADR-0011](../adr/0011-session-replay-recording-and-embedded-player.md))
+
+Le même format déterministe `iron-bastion.replay.v1` sert à enregistrer en continu les parties réelles sans dégrader le framerate :
+
+- **Enregistreur zéro-allocation (`src/core/sessionRecorder.js`)** : écrit dans des `TypedArray` pré-alloués (`84 Ko`, `0.74 µs/tick`, `0` allocation GC) avec capture delta analogique (`4 %` / heartbeat `20 Hz`), capture exacte `60 Hz` de tous les boutons et impulsions (`ROLL_L`, `ROLL_R`, `BOMB`), marqueurs d'événements (`damage`, `phase`, `boss`, `js_error`, `webgl_lost`) et checkpoints toutes les `5 s`.
+- **Upload asynchrone (`src/app/sessionReplayUploader.js`)** : compresse le payload hors boucle via `CompressionStream('gzip')` et le pousse en `fetch(..., { keepalive: true })` vers `api/replay.php` (validé par `Origin`, `writeKey` et magic bytes gzip sans décompression serveur).
+- **Lecteur WebGL2 intégré au Dashboard** : `api/dashboard.php` décompresse le `.replay.json.gz` côté navigateur (`DecompressionStream`) et pilote une iframe same-origin `?embedReplay=1` avec barre de transport style VLC (scrubber + repères marqueurs, `±5s`, vitesse `0.25×`–`2×`, boucle, plein écran, volume WebAudio, arrêt figé sur le dernier tick exact via `pauseOnFinish`).

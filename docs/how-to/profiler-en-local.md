@@ -201,3 +201,21 @@ task o2switch:rollback
 # 4. Vérifier le symlink actif et les codes HTTP publics
 task o2switch:status
 ```
+
+## Rejouer une session joueur enregistrée ([ADR-0011](../adr/0011-session-replay-recording-and-embedded-player.md))
+
+Deux options pour observer un run réel enregistré par la télémétrie :
+
+1. **Directement dans le Dashboard (1 clic)** : ouvrir `/api/dashboard.php` (local via `task telemetry:serve` ou prod o2switch), onglet **Replays** (ou badge vert `▶ N` dans **Sessions**) → cliquer **`▶ Watch`**. Le lecteur embarqué offre timeline + marqueurs cliquables, `±5s`, vitesse `0.25×`–`2×`, boucle, plein écran et volume (`Space`, `←`, `→`, `M`, `L`, `F`, `Esc`).
+2. **En local via CLI Taskfile** :
+
+```sh
+# Rejouer le dernier replay local (.telemetry/) dans le navigateur avec overlay F5
+task telemetry:replay
+
+# Auditer uniquement les métadonnées, marqueurs et checkpoints (sans navigateur)
+task telemetry:replay:audit
+
+# Télécharger et rejouer un replay précis depuis la production o2switch
+task telemetry:replay -- --remote --id 42
+```

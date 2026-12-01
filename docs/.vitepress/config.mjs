@@ -157,6 +157,10 @@ export default withMermaid(
               text: 'ADR-0010 · Sécurité & SQLite Télémétrie',
               link: '/adr/0010-telemetry-server-security-and-sqlite-architecture',
             },
+            {
+              text: 'ADR-0011 · Session Replay & Lecteur Dashboard',
+              link: '/adr/0011-session-replay-recording-and-embedded-player',
+            },
           ],
         },
         {

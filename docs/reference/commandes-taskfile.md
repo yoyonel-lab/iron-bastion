@@ -119,6 +119,8 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente (restaure aussi son `version.json`)                     |
 | `task o2switch:status`   | Vérifier la release active, les codes HTTP et comparer `version.json` prod vs `HEAD` local                                   |
 | `task telemetry:serve`   | Lancer le serveur télémétrie + dashboard en local via Docker `php:8.1-apache` (`http://127.0.0.1:8088/api/dashboard.php`)    |
+| `task telemetry:replay`  | Rejouer localement une session joueur enregistrée (`-- --id <id> \| --session <sid> \| --file <path> \| --remote`, overlay `F5`) |
+| `task telemetry:replay:audit` | Auditer en headless un replay joueur (marqueurs, erreurs, checkpoints, parité `gitSha`)                                 |
 | `task telemetry:pull`    | Télécharger un snapshot cohérent (`sqlite3 .backup`) de la DB télémétrie depuis o2switch vers `.telemetry/telemetry.sqlite`  |
 | `task telemetry:report`  | Pull + rapport CLI synthétique (builds, GPU/mobile, sessions récentes) ; `telemetry:report:local` sur snapshot local         |
 | `task telemetry:init-token` | Générer (ou afficher via `-- --show`, renouveler via `-- --rotate`) le token privé du dashboard sur o2switch (`umask 077`) |
