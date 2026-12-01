@@ -147,6 +147,7 @@ export function createReplayController({
     state.touchX = 0;
     state.touchY = 0;
     state.mouseAim = false;
+    if (state.tickInput) state.tickInput.active = false;
     if (cutStartTick > 0) {
       clearOutbox();
       if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);

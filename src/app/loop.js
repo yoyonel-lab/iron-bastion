@@ -59,6 +59,7 @@ export function createGameLoop({
   let liveShaderTime = 0;
   let rafId = null;
   let running = false;
+  let tickInputHandler = null;
   let beforePhysicsStep = null;
   let afterPhysicsTick = null;
 
@@ -73,6 +74,10 @@ export function createGameLoop({
   function flushResumeClock() {
     lastFrameTime = performance.now();
     accumulator = 0;
+  }
+
+  function setTickInputHandler(fn) {
+    tickInputHandler = typeof fn === 'function' ? fn : null;
   }
 
   function setBeforePhysicsStep(fn) {
@@ -133,6 +138,7 @@ export function createGameLoop({
 
   function executeSingleTick(alwaysAfterPhysics) {
     restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
+    if (tickInputHandler) tickInputHandler();
     if (beforePhysicsStep) beforePhysicsStep();
     syncActiveBossMatrices();
     sim.savePrevState();
@@ -311,6 +317,7 @@ export function createGameLoop({
     start,
     stop,
     flushResumeClock,
+    setTickInputHandler,
     setBeforePhysicsStep,
     setAfterPhysicsTick,
     stepDeterministicFrame,
