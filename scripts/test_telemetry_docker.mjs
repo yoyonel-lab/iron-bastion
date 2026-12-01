@@ -651,12 +651,11 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   });
   await waitForGame(s.evalJS);
   await s.evalJS(`(async () => {
-    for (let i = 0; i < 40; i++) {
-      document.getElementById("btn-play")?.click();
-      const st = window.__IRON_BASTION__?.state;
-      if (st?.started && !st?.attractMode) return;
+    for (let i = 0; i < 80; i++) {
+      if (document.getElementById("start-screen")?.classList.contains("active")) break;
       await new Promise((r) => setTimeout(r, 150));
     }
+    document.getElementById("btn-play")?.click();
   })()`);
   await waitFrames(s.call, 30);
   await s.evalJS('document.getElementById("btn-settings").click()');
