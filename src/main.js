@@ -423,9 +423,61 @@ async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell
   if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
+function createReplayBarController({ initialKind, replay, replayRecorder, state }) {
+  let kind = initialKind;
+  return {
+    getTimelineState: () => {
+      if (kind === 'ibr2') {
+        const st = replayRecorder.getStatus();
+        const cps = st.checkpoints || [];
+        const startLvl = st.startLevel || 1;
+        const maxCpLvl = cps.reduce((m, c) => (c.level > m ? c.level : m), startLvl);
+        const maxLevel = st.totalTicks >= 3600 ? 3 : Math.max(maxCpLvl, state.level || startLvl);
+        return {
+          tick: st.tick || 0,
+          totalTicks: st.totalTicks || 0,
+          level: state.level || startLvl,
+          startLevel: startLvl,
+          maxLevel,
+          seeking: Boolean(st.seeking),
+          canExportIbr2: Boolean(st.totalTicks > 0),
+          checkpoints: cps,
+        };
+      }
+      const st = replay.getStatus();
+      const startLvl = st.startLevel || 1;
+      const maxLevel = st.stopAfterLevel || (st.mode === 'campaign' ? 3 : startLvl);
+      return {
+        tick: st.tick || 0,
+        totalTicks: st.totalTicks || 0,
+        level: state.level || startLvl,
+        startLevel: startLvl,
+        maxLevel,
+        seeking: Boolean(st.seeking),
+        canExportIbr2: false,
+        checkpoints: st.checkpoints || [],
+      };
+    },
+    seekToTick: (tick) => (kind === 'ibr2' ? replayRecorder.seekToTick(tick) : replay.seekToTick(tick)),
+    seekToSector: (lvl) => (kind === 'ibr2' ? replayRecorder.seekToSector(lvl) : replay.seekToSector(lvl)),
+    exportIbr2: async () => {
+      if (kind !== 'ibr2') return null;
+      const st = replayRecorder.getStatus();
+      const bytes = await replayRecorder.exportCompressed().catch(() => replayRecorder.exportBinary());
+      return { bytes, filename: `iron-bastion-${st.seed || 0}-${st.totalTicks || 0}t.ibr2` };
+    },
+    importIbr2: async (bytes) => {
+      if (replay.isActive()) replay.stopReplay();
+      await replayRecorder.startReplayFromBytes(bytes, { fixedVisualStep: false });
+      kind = 'ibr2';
+    },
+  };
+}
+
 async function launchReplayMode({
   replay,
   replayRecorder,
+  state,
   replayUrl,
   loopRef,
   splash,
@@ -446,15 +498,20 @@ async function launchReplayMode({
     } catch (err) {
       console.error('Last replay bootstrap failed:', err);
     }
-    if (started && !captureMode)
-      await mountReplayBar(() => replayRecorder.replayLastRun({ fixedVisualStep: false }));
+    if (started && !captureMode) {
+      const controller = createReplayBarController({ initialKind: 'ibr2', replay, replayRecorder, state });
+      await mountReplayBar(() => replayRecorder.seekToTick(0), controller);
+    }
     if (!captureMode) loopRef.start();
     if (!started) splash.revealStartMenu();
     return;
   }
   try {
     await replay.loadReplayFromUrl(replayUrl);
-    if (!captureMode) await mountReplayBar(() => replay.loadReplayFromUrl(replayUrl));
+    if (!captureMode) {
+      const controller = createReplayBarController({ initialKind: 'json', replay, replayRecorder, state });
+      await mountReplayBar(() => controller.seekToTick(0), controller);
+    }
   } catch (err) {
     console.error('Replay bootstrap failed:', err);
   }
@@ -464,6 +521,7 @@ async function launchReplayMode({
 async function launchInitialMode({
   replay,
   replayRecorder,
+  state,
   loopRef,
   splash,
   urlParams,
@@ -492,6 +550,7 @@ async function launchInitialMode({
     await launchReplayMode({
       replay,
       replayRecorder,
+      state,
       replayUrl,
       loopRef,
       splash,
@@ -773,7 +832,7 @@ async function boot() {
 
   let loopRef = { flushResumeClock: () => {} };
   let replayBarRef = null;
-  const mountReplayBar = async (onRestart) => {
+  const mountReplayBar = async (onRestart, controller = null) => {
     replayBarRef?.dispose?.();
     const { createReplayBar } = await import('./ui/replayBar.js');
     replayBarRef = createReplayBar({
@@ -781,6 +840,7 @@ async function boot() {
       audio,
       getLoopRef: () => loopRef,
       onRestart,
+      controller,
       doc: window.document,
     });
     return replayBarRef;
@@ -1057,6 +1117,15 @@ async function boot() {
     haptics,
   });
 
+  const onCutSeeked = () => {
+    sectorBanner.setTransitionVeil(0, '#ffffff');
+    sectorBanner.hideBanner();
+    sectorBanner.setDamageVignette(0);
+    gfx.setExposurePulse(0);
+    gfx.setDesaturate(0);
+    loopRef.renderCurrentFrame?.();
+  };
+
   const replay = createReplayController({
     state,
     keys,
@@ -1069,14 +1138,10 @@ async function boot() {
     preloadAudioScores: () => audio.ensureLevel2Scores(),
     setSilentSeek: (active) => audio.setSilentSeek(active),
     onAudioResync: (t) => audio.resyncBgm(t),
-    onCutSeeked: () => {
-      sectorBanner.setTransitionVeil(0, '#ffffff');
-      sectorBanner.hideBanner();
-      sectorBanner.setDamageVignette(0);
-      gfx.setExposurePulse(0);
-      gfx.setDesaturate(0);
-      loopRef.renderCurrentFrame?.();
-    },
+    getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
+    restoreBgmLogicalSnapshot: (snap, t) => audio.restoreBgmLogicalSnapshot(snap, t),
+    onCutSeeked,
+    getLoopRef: () => loopRef,
     setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
     onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
       if (repActive) replayRecorderRef?.stop?.();
@@ -1100,9 +1165,16 @@ async function boot() {
       return isCoarsePointer() || p === 'MOBILE' || p === 'PERF' || p === 'PERFORMANCE' ? 'mobile' : 'desktop';
     },
     getVersionInfo: () => versionInfo,
+    scene,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
+    clearOutbox: () => sim.outbox?.clear?.(),
     preloadAudioScores: () => audio.ensureLevel2Scores(),
+    setSilentSeek: (active) => audio.setSilentSeek(active),
     onAudioResync: (t) => audio.resyncBgm(t),
+    getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
+    restoreBgmLogicalSnapshot: (snap, t) => audio.restoreBgmLogicalSnapshot(snap, t),
+    onCutSeeked,
   });
   replayRecorderRef = replayRecorder;
   replayRecorder.attachLoop();
@@ -1183,6 +1255,7 @@ async function boot() {
   await launchInitialMode({
     replay,
     replayRecorder,
+    state,
     loopRef,
     splash,
     urlParams,
