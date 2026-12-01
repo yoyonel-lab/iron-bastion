@@ -4,6 +4,9 @@ Cette page explique l'architecture **Single Source of Truth (SSOT)** de la Finit
 
 ---
 
+> [!NOTE]
+> `src/core/gameFsm.js` gouverne exclusivement le cycle **Mission / Joueur**. Pour l'audit complet de la couche supérieure (**Modes Applicatifs, Pause, Photo, Replays, Seek**), ses deadlocks identifiés et la spécification cible prouvable `AppSessionFSM`, voir [Audit d'Architecture : Modes Applicatifs, Replays & FSM de Session](./architecture-modes-et-fsm-session.md).
+
 ## 1. Pourquoi une FSM SSOT dans `src/core/gameFsm.js`
 
 Avant cette refonte, le cycle de vie joueur/mission dépendait de **12+ drapeaux et timers mutés dans 8 modules** (`started`, `ended`, `dying`, `shipDestroyed`, `canRetrySector`, `simPaused`, `weaponsHold`, `cinematicCam`, `phase`, `bossRevealT < 0.99`, `transition.*`, `levelTransitionTimer` mort) ainsi que d'une machine parallèle à 9 sous-drapeaux privés dans `transitionDirector.js`.
