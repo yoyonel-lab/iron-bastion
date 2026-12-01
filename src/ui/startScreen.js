@@ -1,6 +1,7 @@
 import { CMD } from '../core/commandBus.js';
 import { detectAzertyLayout } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
+import { hasSavedLocalReplay } from '../core/replayFormat.js';
 import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
 
 const STORAGE_KEY = 'iron_bastion_progress_v1';
@@ -244,6 +245,7 @@ export function createStartScreenController({
   isTouchEnabled = () => Boolean(doc?.body?.classList?.contains?.('touch-mode')),
   isGamepadActive = () => false,
   getGamepadFamily = () => state?.gamepadFamily || 'xbox',
+  hasSavedReplay = () => hasSavedLocalReplay(storage),
 } = {}) {
   let progress = loadStartProgress(storage);
   let padConnected = Boolean(isGamepadActive());
@@ -365,10 +367,24 @@ export function createStartScreenController({
     setKbdGroup(doc, 'bf-gamepad-keys', ['STICK', glyphs.briefingFaces, glyphs.briefingShoulders]);
   }
 
+  function syncReplayButtons() {
+    const watchBtn = doc?.getElementById?.('btn-watch-last-replay');
+    if (watchBtn) watchBtn.classList?.toggle?.('is-hidden', !hasSavedReplay());
+  }
+
+  function showReplayNotice(text) {
+    const noteEl = doc?.getElementById?.('last-run-note');
+    if (!noteEl) return;
+    noteEl.textContent = text;
+    noteEl.classList?.add?.('is-fail');
+    noteEl.classList?.remove?.('is-win');
+  }
+
   function syncAll() {
     syncAudioChips();
     syncInputChip();
     renderProgress();
+    syncReplayButtons();
     selectBriefingTarget(selectedBriefId);
   }
 
@@ -508,6 +524,8 @@ export function createStartScreenController({
     syncAll,
     syncAudioChips,
     syncInputChip,
+    syncReplayButtons,
+    showReplayNotice,
     renderProgress,
     recordMissionEnd,
     selectBriefingTarget,

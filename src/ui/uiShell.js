@@ -2,6 +2,7 @@ import { blurActiveControl } from '../core/settings.js';
 import { CMD } from '../core/commandBus.js';
 import { detectAzertyLayout } from '../core/keyboardLayout.js';
 import { getGamepadGlyphs } from '../core/gamepadProfile.js';
+import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 
 export const START_BTNS = Object.freeze([
   'btn-play',
@@ -11,9 +12,19 @@ export const START_BTNS = Object.freeze([
   'btn-start-boss2',
   'btn-start-boss3',
   'btn-start-boss',
+  'btn-watch-last-replay',
+  'btn-import-replay',
 ]);
 
-export const END_BTNS = Object.freeze(['btn-retry-sector', 'btn-replay', 'btn-mission-select', 'btn-next-sector']);
+export const END_BTNS = Object.freeze([
+  'btn-retry-sector',
+  'btn-replay',
+  'btn-mission-select',
+  'btn-next-sector',
+  'btn-end-watch-replay',
+  'btn-end-save-ibr2',
+  'btn-end-import-ibr2',
+]);
 export const PAUSE_BTNS = Object.freeze([
   'btn-pause-resume',
   'btn-pause-restart',
@@ -157,6 +168,18 @@ export function createUiShell({
     bindClick('bgm-pill', () => commandBus.dispatch(CMD.AUDIO_TOGGLE_BGM));
     bindClick('sfx-pill', () => commandBus.dispatch(CMD.AUDIO_TOGGLE_MUTE));
     bindClick('comms-box', () => commandBus.dispatch(CMD.COMMS_DISMISS));
+
+    bindClick('btn-watch-last-replay', () => commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
+    bindClick('btn-end-watch-replay', () => commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
+    bindClick('btn-end-save-ibr2', () => commandBus.dispatch(CMD.REPLAY_SAVE_IBR2));
+
+    const openImportPicker = () => doc.getElementById('input-import-replay')?.click?.();
+    bindClick('btn-import-replay', openImportPicker);
+    bindClick('btn-end-import-ibr2', openImportPicker);
+    bindReplayFileInput(doc.getElementById('input-import-replay'), {
+      onBytes: (bytes, filename) => commandBus.dispatch(CMD.REPLAY_IMPORT_BYTES, { bytes, filename }),
+      onError: () => boundStartScreen?.showReplayNotice?.('REPLAY IMPORT FAILED — COULD NOT READ FILE'),
+    });
   }
 
   detectAzertyLayout(nav, (isAz) => applyControlsKeyLabels(doc, isAz));
@@ -187,6 +210,12 @@ export function createUiShell({
     syncInputModePill,
     syncGamepadProfile,
     syncStartScreen: () => boundStartScreen?.syncAll?.(),
+    syncReplayButtons: (forceHasReplay) => {
+      boundStartScreen?.syncReplayButtons?.();
+      endScreen?.syncReplayButtons?.(forceHasReplay);
+    },
+    showReplayNotice: (text) => boundStartScreen?.showReplayNotice?.(text),
+    downloadReplayFile: (bytes, filename) => triggerBinaryDownload(doc, bytes, filename),
     setSt4dOpen,
     isProfilerOpen: () => Boolean(settingsPanel?.isProfilerOpen?.()),
     isSettingsOpen: () => Boolean(settingsPanel?.isSettingsOpen?.()),
