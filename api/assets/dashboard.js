@@ -157,20 +157,34 @@ function highlightJsonPre(pre) {
   pre.dataset.jsonHighlighted = '1';
 }
 
-function submitFilterForm(el) {
+async function submitFilterForm(el) {
   const form = el.form || el.closest('form');
   if (!form) return;
+  if (el.updateComplete) {
+    try {
+      await el.updateComplete;
+    } catch {}
+  }
+  await new Promise((resolve) => queueMicrotask(resolve));
   const pageInput = form.querySelector('#filter-page-input');
   if (pageInput) pageInput.value = '1';
-  form.submit();
+  if (typeof form.requestSubmit === 'function') {
+    form.requestSubmit();
+  } else {
+    form.submit();
+  }
 }
 
 document.querySelectorAll('wa-select[data-auto-submit]').forEach((el) => {
-  el.addEventListener('change', () => submitFilterForm(el));
+  el.addEventListener('change', () => {
+    submitFilterForm(el);
+  });
 });
 
 document.querySelectorAll('wa-input[data-auto-clear-submit]').forEach((el) => {
-  el.addEventListener('wa-clear', () => submitFilterForm(el));
+  el.addEventListener('wa-clear', () => {
+    submitFilterForm(el);
+  });
 });
 
 const tabGroup = document.getElementById('dash-tabs');

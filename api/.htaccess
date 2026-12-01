@@ -1,15 +1,35 @@
 Options -Indexes
 
-# Block direct HTTP access to internal PHP modules, templates, SQL migrations, CLI runner, and DB/token files
+# Enforce HTTPS (api/.htaccess resets parent mod_rewrite inheritance),
+# block direct HTTP access to internal PHP modules, templates, SQL migrations, CLI runner,
+# forward Authorization header, and serve pre-compressed dashboard assets.
 <IfModule mod_rewrite.c>
   RewriteEngine On
+
+  RewriteCond %{HTTPS} off
+  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
   RewriteRule ^(src|views|migrations)(/|$) - [F,L]
   RewriteRule ^migrate\.php$ - [F,L]
+
   RewriteCond %{HTTP:Authorization} .
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Pre-compressed Brotli (.br) for dashboard JS/CSS assets
+  RewriteCond %{HTTP:Accept-Encoding} br
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME}\.br -f
+  RewriteRule ^(assets/.+\.(?:js|css))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
+
+  # Fallback: pre-compressed Gzip (.gz) for dashboard JS/CSS assets
+  RewriteCond %{HTTP:Accept-Encoding} gzip
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME}\.gz -f
+  RewriteRule ^(assets/.+\.(?:js|css))$ $1.gz [L,E=no-gzip:1,E=no-brotli:1]
 </IfModule>
 
-<FilesMatch "\.(sql|sqlite|sqlite3|db|token|log|bak)$">
+<FilesMatch "\.(sql|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite-journal|db|db-wal|db-shm|token|log|bak|env)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -20,9 +40,23 @@ Options -Indexes
 </FilesMatch>
 
 <IfModule mod_headers.c>
+  Header unset X-Robots-Tag
+  Header unset X-Content-Type-Options
+  Header unset X-Frame-Options
+  Header unset Referrer-Policy
   Header always set X-Robots-Tag "noindex, nofollow"
   Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "no-referrer"
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+  <FilesMatch "\.(br|gz)$">
+    Header append Vary "Accept-Encoding"
+  </FilesMatch>
   <FilesMatch "\.php$">
+    Header unset Cache-Control
     Header always set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+  </FilesMatch>
+  <FilesMatch "^dashboard\.(js|css)(\.(br|gz))?$">
+    Header set Cache-Control "public, max-age=3600, must-revalidate"
   </FilesMatch>
 </IfModule>

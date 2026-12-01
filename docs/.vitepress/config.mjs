@@ -153,6 +153,10 @@ export default withMermaid(
               text: 'ADR-0009 · Profils GPU & Chemins Runtime',
               link: '/adr/0009-gpu-architecture-profiles',
             },
+            {
+              text: 'ADR-0010 · Sécurité & SQLite Télémétrie',
+              link: '/adr/0010-telemetry-server-security-and-sqlite-architecture',
+            },
           ],
         },
         {

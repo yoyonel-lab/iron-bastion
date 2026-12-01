@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/src/bootstrap.php';
 require_once __DIR__ . '/src/db.php';
 require_once __DIR__ . '/src/validator.php';
 require_once __DIR__ . '/src/repository.php';
@@ -9,6 +10,7 @@ require_once __DIR__ . '/src/auth.php';
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('X-Robots-Tag: noindex, nofollow');
 header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($method === 'OPTIONS') {
@@ -50,19 +52,27 @@ if ($normalized === null) {
 try {
     $dataDir = ib_resolve_data_dir();
     $dbFile = $dataDir . '/telemetry.sqlite';
-    if (is_file($dbFile) && filesize($dbFile) > 25 * 1024 * 1024) {
-        http_response_code(507);
-        exit;
-    }
     $pdo = ib_open_db($dataDir);
-    if (!ib_check_rate_limit($pdo, $dataDir, 90, 600)) {
+    if (!ib_check_rate_limit($pdo, $dataDir . '|ingest', 90, 600)) {
         http_response_code(429);
+        header('Retry-After: 600');
         exit;
     }
-    ib_upsert_session($pdo, $normalized);
     $maxSessions = ib_clamp_int(getenv('IB_TELEMETRY_MAX_SESSIONS') ?: 5000, 10, 50000, 5000);
+    if (!ib_ensure_db_storage_quota($pdo, $dbFile, 25 * 1024 * 1024)) {
+        ib_prune_old_sessions($pdo, max(10, intdiv($maxSessions, 2)));
+        if (!ib_ensure_db_storage_quota($pdo, $dbFile, 25 * 1024 * 1024)) {
+            http_response_code(507);
+            exit;
+        }
+    }
+    if (!ib_upsert_session($pdo, $normalized)) {
+        http_response_code(403);
+        exit;
+    }
     ib_prune_old_sessions($pdo, $maxSessions);
     http_response_code(204);
 } catch (Throwable $e) {
+    ib_log_error('telemetry', $e);
     http_response_code(500);
 }

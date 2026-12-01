@@ -27,13 +27,14 @@ describe('build_prod_helpers', () => {
 
   it('minifies CSS while preserving media query spacing', () => {
     const css = `
-      /* Header comment */
+      /* Header comment: Safari doesn't choke on apostrophes */
       body {
         margin: 0;
         color: #fff;
       }
       @media (max-width: 600px) and (orientation: portrait) {
         .hud > .bar { padding: 4px 8px; }
+        wa-page :is(*, *:after) { box-sizing: border-box; mask: url('data:image/svg+xml;utf8,<svg><path d="M 1 2"/></svg>'); }
       }
     `;
     const min = minifyCss(css);
@@ -41,6 +42,11 @@ describe('build_prod_helpers', () => {
     assert.ok(min.includes('body{margin:0;color:#fff}'));
     assert.ok(min.includes('@media (max-width:600px) and (orientation:portrait)'));
     assert.ok(min.includes('.hud>.bar{padding:4px 8px}'));
+    assert.ok(min.includes('wa-page :is(*,*:after)'), 'Descendant space before :is() must be preserved');
+    assert.ok(
+      min.includes('data:image/svg+xml;utf8,<svg><path d="M 1 2"/></svg>'),
+      'data URI must not be mangled'
+    );
   });
 
   it('rewrites index.html removing importmap and dev preloads and injecting hashed assets', () => {
@@ -155,6 +161,9 @@ describe('buildProd end-to-end', () => {
     for (const rel of [
       'api/dashboard.php',
       'api/assets/dashboard.js',
+      'api/assets/dashboard.js.br',
+      'api/assets/dashboard.css',
+      'api/assets/dashboard.css.br',
       'vendor/webawesome/styles/webawesome.css',
       'vendor/webawesome/styles/webawesome.css.br',
     ]) {

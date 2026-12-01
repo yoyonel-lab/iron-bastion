@@ -33,14 +33,23 @@ function ib_clamp_float($val, float $min, float $max, ?float $fallback = 0.0): ?
     return round(max($min, min($max, $f)), 2);
 }
 
+function ib_parse_bool($val): int {
+    if (is_bool($val)) {
+        return $val ? 1 : 0;
+    }
+    if (is_int($val) || is_float($val)) {
+        return $val != 0 ? 1 : 0;
+    }
+    if (is_string($val)) {
+        $parsed = filter_var(trim($val), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        return $parsed === true ? 1 : 0;
+    }
+    return 0;
+}
+
 /**
  * Declarative field specification:
  *   db_column => [section, key, type, arg1, arg2, fallback]
- * Types:
- *   - 'str'   : [maxLen]
- *   - 'int'   : [min, max, fallback]
- *   - 'float' : [min, max, fallback]
- *   - 'bool'  : [] -> 0|1
  */
 function ib_payload_field_specs(): array {
     return [
@@ -180,9 +189,9 @@ function ib_apply_field_spec($rawVal, array $spec) {
         return ib_clamp_float($rawVal ?? null, (float) $spec[3], (float) $spec[4], $spec[5]);
     }
     if ($type === 'opt_bool') {
-        return $rawVal === null ? null : (!empty($rawVal) ? 1 : 0);
+        return $rawVal === null ? null : ib_parse_bool($rawVal);
     }
-    return !empty($rawVal) ? 1 : 0;
+    return ib_parse_bool($rawVal);
 }
 
 function ib_validate_and_normalize_payload(array $data): ?array {
@@ -190,6 +199,12 @@ function ib_validate_and_normalize_payload(array $data): ?array {
     if (!preg_match('/^[a-zA-Z0-9_-]{8,64}$/', $sessionId)) {
         return null;
     }
+
+    $writeKey = ib_clean_str($data['writeKey'] ?? '', 64);
+    if ($writeKey !== '' && !preg_match('/^[a-zA-Z0-9_-]{16,64}$/', $writeKey)) {
+        return null;
+    }
+    $writeKeyHash = $writeKey !== '' ? hash('sha256', $writeKey) : '';
 
     $ref = ib_clean_str($data['ref'] ?? '', 24);
     if (!preg_match('/^[a-zA-Z0-9_-]*$/', $ref)) {
@@ -203,6 +218,7 @@ function ib_validate_and_normalize_payload(array $data): ?array {
 
     $row = [
         'session_id' => $sessionId,
+        'write_key_hash' => $writeKeyHash,
         'last_reason' => ib_clean_str($data['reason'] ?? 'update', 24) ?: 'update',
         'ref' => $ref,
         'perf_scope' => ($sections['perf']['scope'] ?? '') === 'gameplay' ? 'gameplay' : 'attract',

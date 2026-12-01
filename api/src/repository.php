@@ -2,33 +2,97 @@
 declare(strict_types=1);
 
 /**
- * Isolated prepared-statement data access layer for telemetry sessions and rate limiting.
+ * Isolated prepared-statement data access layer for telemetry sessions, atomic rate limiting,
+ * true SQL pagination, SQLite aggregation, and incremental space reclamation.
  */
 
+/**
+ * Atomic per-scope rate limiter using IMMEDIATE SQLite transaction + ON CONFLICT upsert.
+ * Eliminates TOCTOU PK collisions and UTC midnight window resets.
+ */
 function ib_check_rate_limit(PDO $pdo, string $saltScope, int $maxHits = 90, int $windowSec = 600): bool {
     $now = time();
+    $expiresAt = $now + max(1, $windowSec);
     $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
-    $ipHash = hash('sha256', gmdate('Y-m-d') . '|' . $saltScope . '|' . $remote);
+    $ipHash = hash('sha256', $saltScope . '|' . $remote);
 
-    $pdo->prepare('DELETE FROM rate_limit WHERE window_start < ?')->execute([$now - $windowSec]);
-    $stmt = $pdo->prepare('SELECT hits FROM rate_limit WHERE ip_hash = ?');
-    $stmt->execute([$ipHash]);
-    $row = $stmt->fetch();
+    $txOpen = false;
+    try {
+        $pdo->exec('BEGIN IMMEDIATE');
+        $txOpen = true;
 
-    if (!$row) {
-        $pdo->prepare('INSERT INTO rate_limit (ip_hash, window_start, hits) VALUES (?, ?, 1)')
-            ->execute([$ipHash, $now]);
-        return true;
+        $pdo->prepare(
+            'INSERT INTO rate_limit (ip_hash, window_start, hits, expires_at)
+             VALUES (:h, :now, 1, :exp)
+             ON CONFLICT(ip_hash) DO UPDATE SET
+                 hits = CASE
+                     WHEN (rate_limit.expires_at > 0 AND rate_limit.expires_at <= :now)
+                       OR (rate_limit.expires_at = 0 AND rate_limit.window_start <= :legacy_cutoff)
+                     THEN 1
+                     ELSE rate_limit.hits + 1
+                 END,
+                 window_start = CASE
+                     WHEN (rate_limit.expires_at > 0 AND rate_limit.expires_at <= :now)
+                       OR (rate_limit.expires_at = 0 AND rate_limit.window_start <= :legacy_cutoff)
+                     THEN :now
+                     ELSE rate_limit.window_start
+                 END,
+                 expires_at = CASE
+                     WHEN (rate_limit.expires_at > 0 AND rate_limit.expires_at <= :now)
+                       OR (rate_limit.expires_at = 0 AND rate_limit.window_start <= :legacy_cutoff)
+                     THEN :exp
+                     ELSE rate_limit.expires_at
+                 END'
+        )->execute([
+            ':h' => $ipHash,
+            ':now' => $now,
+            ':exp' => $expiresAt,
+            ':legacy_cutoff' => $now - $windowSec,
+        ]);
+
+        $stmt = $pdo->prepare('SELECT hits FROM rate_limit WHERE ip_hash = ?');
+        $stmt->execute([$ipHash]);
+        $hits = (int) $stmt->fetchColumn();
+
+        if (random_int(1, 50) === 1) {
+            $pdo->prepare(
+                'DELETE FROM rate_limit WHERE (expires_at > 0 AND expires_at <= ?) OR (expires_at = 0 AND window_start < ?)'
+            )->execute([$now, $now - 3600]);
+        }
+
+        $pdo->exec('COMMIT');
+        $txOpen = false;
+        return $hits <= $maxHits;
+    } catch (Throwable $e) {
+        if ($txOpen) {
+            try {
+                $pdo->exec('ROLLBACK');
+            } catch (Throwable $_) {
+                // Ignore secondary rollback errors
+            }
+        }
+        throw $e;
     }
-    if ((int) $row['hits'] >= $maxHits) {
-        return false;
-    }
-    $pdo->prepare('UPDATE rate_limit SET hits = hits + 1 WHERE ip_hash = ?')->execute([$ipHash]);
-    return true;
 }
 
-function ib_upsert_session(PDO $pdo, array $row): void {
+/**
+ * Upserts a validated telemetry session.
+ * Enforces write-key ownership: if the existing session has a non-empty `write_key_hash`,
+ * callers with a mismatched or missing write key are rejected (returns false -> HTTP 403).
+ */
+function ib_upsert_session(PDO $pdo, array $row): bool {
     $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+    $incomingKey = (string) ($row['write_key_hash'] ?? '');
+
+    $check = $pdo->prepare('SELECT write_key_hash FROM sessions WHERE session_id = ? LIMIT 1');
+    $check->execute([$row['session_id']]);
+    $existingKey = $check->fetchColumn();
+    if ($existingKey !== false && is_string($existingKey) && $existingKey !== '') {
+        if ($incomingKey === '' || !hash_equals($existingKey, $incomingKey)) {
+            return false;
+        }
+    }
+
     $cols = array_keys($row);
     $insertCols = array_merge(['first_seen_at', 'last_seen_at', 'beacons'], $cols);
     $binds = array_merge([':first_seen_at', ':last_seen_at', '1'], array_map(fn($c) => ':' . $c, $cols));
@@ -37,6 +101,7 @@ function ib_upsert_session(PDO $pdo, array $row): void {
     ON CONFLICT(session_id) DO UPDATE SET
         last_seen_at = excluded.last_seen_at,
         beacons = sessions.beacons + 1,
+        write_key_hash = CASE WHEN sessions.write_key_hash != "" THEN sessions.write_key_hash ELSE excluded.write_key_hash END,
         last_reason = excluded.last_reason,
         ref = CASE WHEN excluded.ref != "" THEN excluded.ref ELSE sessions.ref END,
         app_version = CASE WHEN excluded.app_version != "" THEN excluded.app_version ELSE sessions.app_version END,
@@ -108,21 +173,25 @@ function ib_upsert_session(PDO $pdo, array $row): void {
         max_dt_ms = MAX(sessions.max_dt_ms, excluded.max_dt_ms),
         spikes_50ms = MAX(sessions.spikes_50ms, excluded.spikes_50ms),
         spikes_100ms = MAX(sessions.spikes_100ms, excluded.spikes_100ms),
-        cpu_sim_avg_ms = excluded.cpu_sim_avg_ms,
+        cpu_sim_avg_ms = CASE WHEN excluded.perf_scope = "gameplay" OR sessions.perf_scope != "gameplay" THEN excluded.cpu_sim_avg_ms ELSE sessions.cpu_sim_avg_ms END,
         cpu_sim_max_ms = MAX(sessions.cpu_sim_max_ms, excluded.cpu_sim_max_ms),
-        cpu_prep_avg_ms = excluded.cpu_prep_avg_ms,
-        cpu_sub_avg_ms = excluded.cpu_sub_avg_ms,
+        cpu_prep_avg_ms = CASE WHEN excluded.perf_scope = "gameplay" OR sessions.perf_scope != "gameplay" THEN excluded.cpu_prep_avg_ms ELSE sessions.cpu_prep_avg_ms END,
+        cpu_sub_avg_ms = CASE WHEN excluded.perf_scope = "gameplay" OR sessions.perf_scope != "gameplay" THEN excluded.cpu_sub_avg_ms ELSE sessions.cpu_sub_avg_ms END,
         gpu_avg_ms = COALESCE(excluded.gpu_avg_ms, sessions.gpu_avg_ms),
         gpu_max_ms = COALESCE(excluded.gpu_max_ms, sessions.gpu_max_ms),
-        draw_calls_avg = excluded.draw_calls_avg,
-        triangles_avg = excluded.triangles_avg,
+        draw_calls_avg = CASE WHEN excluded.perf_scope = "gameplay" OR sessions.perf_scope != "gameplay" THEN excluded.draw_calls_avg ELSE sessions.draw_calls_avg END,
+        triangles_avg = CASE WHEN excluded.perf_scope = "gameplay" OR sessions.perf_scope != "gameplay" THEN excluded.triangles_avg ELSE sessions.triangles_avg END,
         buckets_json = CASE WHEN excluded.perf_scope = "gameplay" OR sessions.perf_scope != "gameplay" THEN excluded.buckets_json ELSE sessions.buckets_json END,
         page_sec = MAX(sessions.page_sec, excluded.page_sec),
         playing_sec = MAX(sessions.playing_sec, excluded.playing_sec),
         runs_started = MAX(sessions.runs_started, excluded.runs_started),
         retries = MAX(sessions.retries, excluded.retries),
         max_level = MAX(sessions.max_level, excluded.max_level),
-        max_phase = CASE WHEN excluded.max_level > sessions.max_level THEN excluded.max_phase ELSE MAX(sessions.max_phase, excluded.max_phase) END,
+        max_phase = CASE
+            WHEN excluded.max_level > sessions.max_level THEN excluded.max_phase
+            WHEN excluded.max_level = sessions.max_level THEN MAX(sessions.max_phase, excluded.max_phase)
+            ELSE sessions.max_phase
+        END,
         max_fsm_state = excluded.max_fsm_state,
         best_score = MAX(sessions.best_score, excluded.best_score),
         last_score = excluded.last_score,
@@ -147,14 +216,18 @@ function ib_upsert_session(PDO $pdo, array $row): void {
         $params[':' . $k] = $v;
     }
     $pdo->prepare($sql)->execute($params);
+    return true;
 }
 
-function ib_query_sessions(
-    PDO $pdo,
+function ib_escape_like(string $raw): string {
+    return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $raw);
+}
+
+/** Builds parameterized WHERE clause and ORDER BY fragment from validated dashboard filters. */
+function ib_build_session_filter_sql(
     int $days,
     string $deviceFilter,
     string $refFilter,
-    int $limit = 500,
     string $versionFilter = '',
     array $extra = []
 ): array {
@@ -201,8 +274,8 @@ function ib_query_sessions(
     }
     $search = trim((string) ($extra['q'] ?? ''));
     if ($search !== '') {
-        $like = '%' . $search . '%';
-        $where[] = '(gpu_renderer LIKE ? OR device_model LIKE ? OR browser LIKE ? OR platform LIKE ? OR git_sha LIKE ? OR ref LIKE ? OR session_id LIKE ? OR last_error LIKE ?)';
+        $like = '%' . ib_escape_like($search) . '%';
+        $where[] = '(gpu_renderer LIKE ? ESCAPE \'\\\' OR device_model LIKE ? ESCAPE \'\\\' OR browser LIKE ? ESCAPE \'\\\' OR platform LIKE ? ESCAPE \'\\\' OR git_sha LIKE ? ESCAPE \'\\\' OR ref LIKE ? ESCAPE \'\\\' OR session_id LIKE ? ESCAPE \'\\\' OR last_error LIKE ? ESCAPE \'\\\')';
         for ($i = 0; $i < 8; $i++) {
             $params[] = $like;
         }
@@ -218,12 +291,200 @@ function ib_query_sessions(
     ];
     $sortKey = (string) ($extra['sort'] ?? 'newest');
     $orderSql = $sortMap[$sortKey] ?? $sortMap['newest'];
-
     $whereSql = $where ? (' WHERE ' . implode(' AND ', $where)) : '';
-    $safeLimit = max(1, min(2000, $limit));
-    $stmt = $pdo->prepare('SELECT * FROM sessions' . $whereSql . ' ORDER BY ' . $orderSql . ' LIMIT ' . $safeLimit);
+
+    return [$whereSql, $params, $orderSql];
+}
+
+function ib_strip_internal_session_fields(array $rows): array {
+    foreach ($rows as &$r) {
+        unset($r['write_key_hash']);
+    }
+    unset($r);
+    return $rows;
+}
+
+function ib_count_sessions(
+    PDO $pdo,
+    int $days,
+    string $deviceFilter,
+    string $refFilter,
+    string $versionFilter = '',
+    array $extra = []
+): int {
+    [$whereSql, $params] = ib_build_session_filter_sql($days, $deviceFilter, $refFilter, $versionFilter, $extra);
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM sessions' . $whereSql);
     $stmt->execute($params);
-    return $stmt->fetchAll();
+    return (int) $stmt->fetchColumn();
+}
+
+function ib_query_sessions_page(
+    PDO $pdo,
+    int $days,
+    string $deviceFilter,
+    string $refFilter,
+    int $limit = 20,
+    int $offset = 0,
+    string $versionFilter = '',
+    array $extra = []
+): array {
+    [$whereSql, $params, $orderSql] = ib_build_session_filter_sql($days, $deviceFilter, $refFilter, $versionFilter, $extra);
+    $safeLimit = max(1, min(5000, $limit));
+    $safeOffset = max(0, $offset);
+    $stmt = $pdo->prepare(
+        'SELECT * FROM sessions' . $whereSql . ' ORDER BY ' . $orderSql . ' LIMIT ' . $safeLimit . ' OFFSET ' . $safeOffset
+    );
+    $stmt->execute($params);
+    return ib_strip_internal_session_fields($stmt->fetchAll());
+}
+
+function ib_query_sessions(
+    PDO $pdo,
+    int $days,
+    string $deviceFilter,
+    string $refFilter,
+    int $limit = 5000,
+    string $versionFilter = '',
+    array $extra = []
+): array {
+    return ib_query_sessions_page($pdo, $days, $deviceFilter, $refFilter, $limit, 0, $versionFilter, $extra);
+}
+
+/**
+ * Computes exact KPIs, hardware groups, and build groups in SQL across ALL matching sessions
+ * (eliminates silent 1,000-row truncation and reduces PHP memory usage by ~10x).
+ */
+function ib_query_dashboard_summary(
+    PDO $pdo,
+    int $days,
+    string $deviceFilter,
+    string $refFilter,
+    string $versionFilter = '',
+    array $extra = []
+): array {
+    [$whereSql, $params] = ib_build_session_filter_sql($days, $deviceFilter, $refFilter, $versionFilter, $extra);
+
+    $kpiStmt = $pdo->prepare(
+        'SELECT
+            COUNT(*) AS total_sessions,
+            COALESCE(SUM(CASE WHEN runs_started > 0 OR playing_sec > 0 THEN 1 ELSE 0 END), 0) AS play_sessions,
+            COALESCE(SUM(CASE WHEN device_type = "mobile" THEN 1 ELSE 0 END), 0) AS mobile_count,
+            COALESCE(SUM(CASE WHEN device_type = "tablet" THEN 1 ELSE 0 END), 0) AS tablet_count,
+            COALESCE(SUM(CASE WHEN device_type = "desktop" THEN 1 ELSE 0 END), 0) AS desktop_count,
+            COALESCE(SUM(playing_sec), 0.0) AS total_play_sec,
+            COALESCE(SUM(CASE WHEN js_errors > 0 OR webgl_context_lost > 0 THEN 1 ELSE 0 END), 0) AS err_sessions
+         FROM sessions' . $whereSql
+    );
+    $kpiStmt->execute($params);
+    $kRow = $kpiStmt->fetch() ?: [];
+
+    // Lightweight 4-column projection for exact medians (uses frames >= 20 parity with CLI report)
+    $medStmt = $pdo->prepare('SELECT frames, fps_avg, fps_low1, boot_menu_ms FROM sessions' . $whereSql);
+    $medStmt->execute($params);
+    $fpsVals = [];
+    $low1Vals = [];
+    $bootVals = [];
+    while ($r = $medStmt->fetch()) {
+        if ((int) $r['frames'] >= 20 && (float) $r['fps_avg'] > 0) {
+            $fpsVals[] = (float) $r['fps_avg'];
+            $low1Vals[] = (float) $r['fps_low1'];
+        }
+        if ($r['boot_menu_ms'] !== null && (float) $r['boot_menu_ms'] > 0) {
+            $bootVals[] = (float) $r['boot_menu_ms'];
+        }
+    }
+
+    $hwStmt = $pdo->prepare(
+        'SELECT
+            CASE WHEN gpu_renderer != "" THEN gpu_renderer ELSE "Unknown GPU" END AS gpu,
+            CASE WHEN device_model != "" THEN device_model ELSE TRIM(platform || " " || device_type) END AS model,
+            preset_current AS preset,
+            COUNT(*) AS count,
+            COALESCE(SUM(CASE WHEN frames >= 20 AND fps_avg > 0 THEN fps_avg ELSE 0.0 END), 0.0) AS fps_sum,
+            COALESCE(SUM(CASE WHEN frames >= 20 AND fps_avg > 0 THEN 1 ELSE 0 END), 0) AS fps_n,
+            COALESCE(SUM(CASE WHEN frames >= 20 AND fps_avg > 0 THEN fps_low1 ELSE 0.0 END), 0.0) AS low1_sum,
+            COALESCE(SUM(spikes_50ms), 0) AS spikes,
+            COALESCE(SUM(CASE WHEN boot_menu_ms IS NOT NULL AND boot_menu_ms > 0 THEN boot_menu_ms ELSE 0.0 END), 0.0) AS boot_sum,
+            COALESCE(SUM(CASE WHEN boot_menu_ms IS NOT NULL AND boot_menu_ms > 0 THEN 1 ELSE 0 END), 0) AS boot_n,
+            COALESCE(MIN(res_scale_min), 100) AS res_min,
+            COALESCE(SUM(audio_dropped_voices), 0) AS aud_drop,
+            COALESCE(SUM(playing_sec), 0.0) AS play_sec
+         FROM sessions' . $whereSql . '
+         GROUP BY gpu, model, preset
+         ORDER BY count DESC, play_sec DESC'
+    );
+    $hwStmt->execute($params);
+    $hwGroups = array_map(static function (array $r): array {
+        return [
+            'gpu' => (string) $r['gpu'],
+            'model' => (string) $r['model'],
+            'preset' => (string) $r['preset'],
+            'count' => (int) $r['count'],
+            'fps_sum' => (float) $r['fps_sum'],
+            'fps_n' => (int) $r['fps_n'],
+            'low1_sum' => (float) $r['low1_sum'],
+            'spikes' => (int) $r['spikes'],
+            'boot_sum' => (float) $r['boot_sum'],
+            'boot_n' => (int) $r['boot_n'],
+            'res_min' => (int) $r['res_min'],
+            'aud_drop' => (int) $r['aud_drop'],
+            'play_sec' => (float) $r['play_sec'],
+        ];
+    }, $hwStmt->fetchAll());
+
+    $verWhere = $whereSql !== ''
+        ? ($whereSql . ' AND (app_version != "" OR git_sha != "")')
+        : ' WHERE (app_version != "" OR git_sha != "")';
+    $verStmt = $pdo->prepare(
+        'SELECT
+            CASE WHEN app_version != "" THEN app_version ELSE "unknown" END AS version,
+            git_sha AS sha,
+            MAX(release_id) AS release_id,
+            COUNT(*) AS count,
+            COALESCE(SUM(CASE WHEN frames >= 20 AND fps_avg > 0 THEN fps_avg ELSE 0.0 END), 0.0) AS fps_sum,
+            COALESCE(SUM(CASE WHEN frames >= 20 AND fps_avg > 0 THEN 1 ELSE 0 END), 0) AS fps_n,
+            COALESCE(SUM(CASE WHEN frames >= 20 AND fps_avg > 0 THEN fps_low1 ELSE 0.0 END), 0.0) AS low1_sum,
+            COALESCE(SUM(CASE WHEN js_errors > 0 OR webgl_context_lost > 0 THEN 1 ELSE 0 END), 0) AS err_count,
+            COALESCE(SUM(playing_sec), 0.0) AS play_sec
+         FROM sessions' . $verWhere . '
+         GROUP BY version, sha'
+    );
+    $verStmt->execute($params);
+    $versionGroups = array_map(static function (array $r): array {
+        return [
+            'version' => (string) $r['version'],
+            'sha' => (string) $r['sha'],
+            'release_id' => (string) ($r['release_id'] ?? ''),
+            'count' => (int) $r['count'],
+            'fps_sum' => (float) $r['fps_sum'],
+            'fps_n' => (int) $r['fps_n'],
+            'low1_sum' => (float) $r['low1_sum'],
+            'err_count' => (int) $r['err_count'],
+            'play_sec' => (float) $r['play_sec'],
+        ];
+    }, $verStmt->fetchAll());
+
+    usort($versionGroups, static function (array $a, array $b): int {
+        $cmp = version_compare($b['version'], $a['version']);
+        return $cmp !== 0 ? $cmp : ($b['count'] <=> $a['count']);
+    });
+
+    return [
+        'kpis' => [
+            'totalSessions' => (int) ($kRow['total_sessions'] ?? 0),
+            'playSessions' => (int) ($kRow['play_sessions'] ?? 0),
+            'mobileCount' => (int) ($kRow['mobile_count'] ?? 0),
+            'tabletCount' => (int) ($kRow['tablet_count'] ?? 0),
+            'desktopCount' => (int) ($kRow['desktop_count'] ?? 0),
+            'medFps' => ib_median($fpsVals),
+            'medLow1' => ib_median($low1Vals),
+            'medBoot' => ib_median($bootVals),
+            'totalPlaySec' => (float) ($kRow['total_play_sec'] ?? 0.0),
+            'errSessions' => (int) ($kRow['err_sessions'] ?? 0),
+        ],
+        'hwGroups' => $hwGroups,
+        'versionGroups' => $versionGroups,
+    ];
 }
 
 function ib_list_commits(PDO $pdo): array {
@@ -255,6 +516,9 @@ function ib_delete_session(PDO $pdo, string $sessionId): void {
     $pdo->prepare('DELETE FROM sessions WHERE session_id = ?')->execute([$sessionId]);
 }
 
+/**
+ * FIFO pruning with incremental SQLite page reclamation so DB file size shrinks after deletes.
+ */
 function ib_prune_old_sessions(PDO $pdo, int $maxRows = 5000): int {
     $cap = max(10, min(50000, $maxRows));
     $count = (int) $pdo->query('SELECT COUNT(*) FROM sessions')->fetchColumn();
@@ -268,5 +532,23 @@ function ib_prune_old_sessions(PDO $pdo, int $maxRows = 5000): int {
     );
     $stmt->bindValue(1, $cap, PDO::PARAM_INT);
     $stmt->execute();
-    return $stmt->rowCount();
+    $deleted = $stmt->rowCount();
+    if ($deleted > 0) {
+        $pdo->exec('PRAGMA incremental_vacuum(200);');
+    }
+    return $deleted;
+}
+
+/**
+ * Checks total SQLite + WAL footprint against `$maxBytes`; attempts checkpoint + incremental vacuum
+ * before returning false so transient WAL growth or deleted pages never permanently brick ingestion.
+ */
+function ib_ensure_db_storage_quota(PDO $pdo, string $dbPath, int $maxBytes): bool {
+    $bytes = ib_db_total_bytes($dbPath);
+    if ($bytes <= (int) ($maxBytes * 0.85)) {
+        return true;
+    }
+    $pdo->exec('PRAGMA incremental_vacuum(500);');
+    $pdo->exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    return ib_db_total_bytes($dbPath) <= $maxBytes;
 }

@@ -290,3 +290,24 @@ jobs:
 
       - name: Verify Headless <-> WebGL2 replay parity (${{ matrix.target }})
         run: task replay:verify -- --only ${{ matrix.target }}
+
+  qa-telemetry:
+    name: E2E Telemetry Backend & Dashboard (Docker PHP 8.1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup cached toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build production bundle for telemetry parity check
+        run: task build:prod
+
+      - name: Run full-stack Docker PHP 8.1 + SQLite + Chrome telemetry & security E2E
+        run: task test:e2e:telemetry

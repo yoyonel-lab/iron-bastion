@@ -583,6 +583,12 @@ tasks:
     cmds:
       - node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
 
+  test:e2e:telemetry:prod:
+    desc: Tester E2E le bundle production dist/ complet (Rolldown + .br + Apache/PHP 8.1 + sécurité + Chrome) avant déploiement
+    cmds:
+      - task: build:prod
+      - TELEMETRY_DOCROOT="{{.ROOT_DIR}}/dist" node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
+
   security:audit:php:
     desc: Auditer le backend api/ en SAST via Semgrep Docker (p/php + p/security-audit + p/owasp-top-ten)
     cmds:

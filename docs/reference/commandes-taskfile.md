@@ -118,5 +118,13 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task o2switch:deploy`   | `check` + `build:prod` + génération `version.json` immuable + déploiement atomique `releases/<ts>` + symlink + HTTP `200`    |
 | `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente (restaure aussi son `version.json`)                     |
 | `task o2switch:status`   | Vérifier la release active, les codes HTTP et comparer `version.json` prod vs `HEAD` local                                   |
+| `task telemetry:serve`   | Lancer le serveur télémétrie + dashboard en local via Docker `php:8.1-apache` (`http://127.0.0.1:8088/api/dashboard.php`)    |
+| `task telemetry:pull`    | Télécharger un snapshot cohérent (`sqlite3 .backup`) de la DB télémétrie depuis o2switch vers `.telemetry/telemetry.sqlite`  |
+| `task telemetry:report`  | Pull + rapport CLI synthétique (builds, GPU/mobile, sessions récentes) ; `telemetry:report:local` sur snapshot local         |
+| `task telemetry:init-token` | Générer (ou afficher via `-- --show`, renouveler via `-- --rotate`) le token privé du dashboard sur o2switch (`umask 077`) |
+| `task telemetry:migrate` | Appliquer les migrations SQLite en attente sur o2switch avec backup auto (`telemetry:migrate:status` pour l'état)            |
+| `task test:e2e:telemetry` | Suite E2E Docker `php:8.1-apache` + Chrome (lint PHP, `.htaccess` HTTPS, auth/CSRF/rate-limit, migrations, dashboard)       |
+| `task test:e2e:telemetry:prod` | Construire `dist/` (`build:prod`) et exécuter la suite E2E Docker complète sur le bundle production avant déploiement  |
+| `task security:audit:php` | Audit SAST Semgrep Docker sur `api/` (`p/php`, `p/security-audit`, `p/owasp-top-ten`)                                       |
 | `task review:pack`       | Empaqueter les diffs de branche via Repomix (`pack_review.sh`)                                                               |
 | `task repo:pack`         | Empaqueter le dépôt complet via Repomix (`pack_repo.sh`, alias `review:pack-all`)                                            |

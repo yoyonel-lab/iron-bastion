@@ -24,8 +24,8 @@ Jusqu'à cette décision, Iron Bastion déployait directement les sources ESM br
   - Bundle multi-entry Rolldown (`src/main.js` + module inline extrait de `bgm.html`) avec tree-shaking, minification ES, split `vendor-three-[hash].js` + chunk partagé `SoundEngine-[hash].js` et conservation des `11` chunks dynamiques lazy (`level2BgmData`, `shadowDebugger`, `giInspector`, `st4dDebugOverlay`, `vramAudit`, etc.).
   - Concaténation + minification CSS (`tokens.css` + `components.css` + `main.css` → `assets/app-[hash].css`).
   - Réécriture de `dist/index.html` et `dist/bgm.html` (suppression `importmap` et preloads dev, injection `modulepreload` ciblés, préservation des prefetch `__GI_PREBAKED_PROMISE__` et `__CAMPAIGN_REPLAY_PROMISE__`).
-  - Copie des assets runtime uniquement (`assets/gi/**`, `replays/*.replay.json`, `api/**`, `.htaccess`) — exclusion de `replays/*.trace.json`.
-  - Pré-compression statique Brotli q11 (`.br`) et Gzip 9 (`.gz`) sur tous les fichiers compressibles `>= 1 KB`, plus génération de `dist/manifest.json`.
+  - Copie des assets runtime uniquement (`assets/gi/**`, `replays/*.replay.json`, `api/**`, `.htaccess`) — exclusion de `replays/*.trace.json` — plus bundling Rolldown de `api/assets/dashboard.js` et inlining de `vendor/webawesome/styles/webawesome.css` (voir [ADR-0010](./0010-telemetry-server-security-and-sqlite-architecture.md)).
+  - Pré-compression statique Brotli q11 (`.br`) et Gzip 9 (`.gz`) sur tous les fichiers compressibles `>= 1 KB` (incluant `api/assets/dashboard.{js,css}`), plus génération de `dist/manifest.json`.
 - **`.htaccess` o2switch** : négociation statique `.br` puis `.gz` (`AddEncoding` + `ForceType` + `Vary: Accept-Encoding`), filet `mod_deflate`, `Cache-Control: public, max-age=31536000, immutable` sur les bundles hashés (`-[A-Za-z0-9_-]{8}.(js|css)`), `no-cache` sur `.html` et `no-store` sur `version.json`/`manifest.json`.
 - **CI/CD** : GitHub Actions publie l'artifact `game-dist` (`include-hidden-files: true`), consommé sans Node.js par `scripts/rpi4_deploy_poller.py` ; `scripts/deploy_o2switch.sh` synchronise `dist/` et vérifie les URLs hashées issues de `manifest.json`.
 

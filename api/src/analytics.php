@@ -9,9 +9,10 @@ function ib_h($v): string {
     return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/** Neutralizes spreadsheet formula injection including leading whitespace/control chars. */
 function ib_csv_cell($v): string {
     $s = (string) $v;
-    if ($s !== '' && in_array($s[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+    if ($s !== '' && preg_match('/^[\s\x00-\x1F]*[=+\-@\t\r]/', $s)) {
         $s = "'" . $s;
     }
     return $s;
@@ -39,6 +40,7 @@ function ib_fps_variant(float $fps): string {
 
 function ib_aggregate_dashboard(array $sessions): array {
     $mobileCount = 0;
+    $tabletCount = 0;
     $desktopCount = 0;
     $playSessions = 0;
     $totalPlaySec = 0.0;
@@ -50,9 +52,12 @@ function ib_aggregate_dashboard(array $sessions): array {
     $versionGroups = [];
 
     foreach ($sessions as $s) {
-        if (($s['device_type'] ?? '') === 'desktop') {
+        $dt = (string) ($s['device_type'] ?? '');
+        if ($dt === 'desktop') {
             $desktopCount++;
-        } else {
+        } elseif ($dt === 'tablet') {
+            $tabletCount++;
+        } elseif ($dt === 'mobile') {
             $mobileCount++;
         }
         $pSec = (float) ($s['playing_sec'] ?? 0);
@@ -63,7 +68,7 @@ function ib_aggregate_dashboard(array $sessions): array {
         if ((int) ($s['js_errors'] ?? 0) > 0 || (int) ($s['webgl_context_lost'] ?? 0) > 0) {
             $errSessions++;
         }
-        if ((int) ($s['frames'] ?? 0) >= 30 && (float) ($s['fps_avg'] ?? 0) > 0) {
+        if ((int) ($s['frames'] ?? 0) >= 20 && (float) ($s['fps_avg'] ?? 0) > 0) {
             $fpsVals[] = (float) $s['fps_avg'];
             $low1Vals[] = (float) $s['fps_low1'];
         }
@@ -159,6 +164,7 @@ function ib_aggregate_dashboard(array $sessions): array {
             'totalSessions' => count($sessions),
             'playSessions' => $playSessions,
             'mobileCount' => $mobileCount,
+            'tabletCount' => $tabletCount,
             'desktopCount' => $desktopCount,
             'medFps' => ib_median($fpsVals),
             'medLow1' => ib_median($low1Vals),
@@ -171,20 +177,37 @@ function ib_aggregate_dashboard(array $sessions): array {
     ];
 }
 
-function ib_export_sessions_json(array $sessions): void {
+function ib_export_sessions_json(array $sessions, ?int $totalMatching = null): void {
     header('Content-Type: application/json; charset=utf-8');
+    $count = count($sessions);
+    $total = $totalMatching ?? $count;
+    $truncated = $total > $count;
+    if ($truncated) {
+        header('X-Export-Truncated: true');
+    }
     $flags = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
     $out = fopen('php://output', 'w');
     if ($out !== false) {
-        fwrite($out, (string) json_encode(['count' => count($sessions), 'sessions' => $sessions], $flags));
+        fwrite($out, (string) json_encode([
+            'count' => $count,
+            'total' => $total,
+            'truncated' => $truncated,
+            'sessions' => $sessions,
+        ], $flags));
         fclose($out);
     }
 }
 
-function ib_export_sessions_csv(array $sessions): void {
+function ib_export_sessions_csv(array $sessions, ?int $totalMatching = null): void {
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="iron-bastion-telemetry.csv"');
+    if ($totalMatching !== null && $totalMatching > count($sessions)) {
+        header('X-Export-Truncated: true');
+    }
     $out = fopen('php://output', 'w');
+    if ($out === false) {
+        return;
+    }
     $cols = [
         'last_seen_at', 'session_id', 'ref', 'app_version', 'git_sha', 'release_id',
         'device_type', 'platform', 'platform_version', 'device_model',
@@ -198,9 +221,9 @@ function ib_export_sessions_csv(array $sessions): void {
         'playing_sec', 'runs_started', 'max_level', 'best_score', 'last_outcome', 'inputs_csv',
         'audio_dropped_voices', 'js_errors', 'webgl_context_lost', 'last_error',
     ];
-    fputcsv($out, $cols);
+    fputcsv($out, $cols, ',', '"', '');
     foreach ($sessions as $s) {
-        fputcsv($out, array_map(fn($c) => ib_csv_cell($s[$c] ?? ''), $cols));
+        fputcsv($out, array_map(fn($c) => ib_csv_cell($s[$c] ?? ''), $cols), ',', '"', '');
     }
     fclose($out);
 }

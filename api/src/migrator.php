@@ -4,11 +4,11 @@ declare(strict_types=1);
 /**
  * Forward-only versioned SQLite migration engine (zero external deps, SQLite 3.26+ compatible).
  * Discovers `api/migrations/NNN_*.sql`, tracks applied versions in `schema_migrations`,
- * executes each pending migration inside an atomic transaction, and caches the latest version
- * in `PRAGMA user_version` for O(1) fast-path checks on hot HTTP requests.
+ * executes each pending migration inside an atomic IMMEDIATE transaction with guaranteed rollback,
+ * and caches the latest version in `PRAGMA user_version` for O(1) fast-path checks on hot HTTP requests.
  */
 
-const IB_LATEST_SCHEMA_VERSION = 4;
+const IB_LATEST_SCHEMA_VERSION = 6;
 
 function ib_migrations_dir(): string {
     return dirname(__DIR__) . '/migrations';
@@ -32,6 +32,16 @@ function ib_discover_migrations(?string $dir = null): array {
     }
     usort($list, fn($a, $b) => $a['version'] <=> $b['version']);
     return $list;
+}
+
+function ib_latest_migration_version(?string $dir = null): int {
+    $max = 0;
+    foreach (ib_discover_migrations($dir) as $m) {
+        if ($m['version'] > $max) {
+            $max = $m['version'];
+        }
+    }
+    return $max;
 }
 
 function ib_table_exists(PDO $pdo, string $table): bool {
@@ -62,7 +72,7 @@ function ib_ensure_migrations_table(PDO $pdo): void {
 }
 
 /**
- * Adopts pre-existing databases created before `schema_migrations` existed (v1 or v2)
+ * Adopts pre-existing databases created before `schema_migrations` existed
  * without re-running already-applied DDL statements.
  */
 function ib_bootstrap_legacy_migrations(PDO $pdo, array $migrations): void {
@@ -85,6 +95,15 @@ function ib_bootstrap_legacy_migrations(PDO $pdo, array $migrations): void {
     }
     if (isset($byVer[3]) && isset($cols['browser_version']) && !isset($cols['raw_json'])) {
         $ins->execute([3, $byVer[3], $now]);
+    }
+    if (isset($byVer[4]) && isset($cols['app_version'])) {
+        $ins->execute([4, $byVer[4], $now]);
+    }
+    if (isset($byVer[5]) && isset($cols['gpu_profile_id'])) {
+        $ins->execute([5, $byVer[5], $now]);
+    }
+    if (isset($byVer[6]) && isset($cols['write_key_hash']) && ib_table_exists($pdo, 'dash_sessions')) {
+        $ins->execute([6, $byVer[6], $now]);
     }
 }
 
@@ -117,12 +136,14 @@ function ib_migration_status(PDO $pdo, ?string $dir = null): array {
     return [
         'sqlite_version' => (string) $pdo->query('SELECT sqlite_version()')->fetchColumn(),
         'user_version' => (int) $pdo->query('PRAGMA user_version')->fetchColumn(),
+        'latest_const' => IB_LATEST_SCHEMA_VERSION,
         'migrations' => $entries,
     ];
 }
 
 /**
  * Executes all pending SQL migrations in order, each wrapped in an atomic IMMEDIATE transaction.
+ * Explicitly tracks transaction state (PDO::inTransaction() is false for raw `BEGIN IMMEDIATE`).
  * Returns the list of newly applied migration names.
  */
 function ib_run_migrations(PDO $pdo, ?string $dir = null): array {
@@ -132,36 +153,45 @@ function ib_run_migrations(PDO $pdo, ?string $dir = null): array {
     $applied = ib_applied_migration_versions($pdo);
 
     $newlyApplied = [];
-    $maxVersion = 0;
+    $highestApplied = 0;
     foreach ($migrations as $m) {
         $v = $m['version'];
-        if ($v > $maxVersion) {
-            $maxVersion = $v;
-        }
         if (isset($applied[$v])) {
+            if ($v > $highestApplied) {
+                $highestApplied = $v;
+            }
             continue;
         }
         $sql = file_get_contents($m['path']);
         if (!is_string($sql) || trim($sql) === '') {
             throw new RuntimeException('Empty migration file: ' . $m['name']);
         }
-        $pdo->exec('BEGIN IMMEDIATE');
+        $txOpen = false;
         try {
+            $pdo->exec('BEGIN IMMEDIATE');
+            $txOpen = true;
             $pdo->exec($sql);
             $stmt = $pdo->prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)');
             $stmt->execute([$v, $m['name'], gmdate('Y-m-d\TH:i:s\Z')]);
+            $pdo->exec('PRAGMA user_version = ' . $v);
             $pdo->exec('COMMIT');
+            $txOpen = false;
         } catch (Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->exec('ROLLBACK');
+            if ($txOpen) {
+                try {
+                    $pdo->exec('ROLLBACK');
+                } catch (Throwable $_) {
+                    // Best-effort rollback if SQLite already aborted transaction
+                }
             }
             throw $e;
         }
+        $highestApplied = $v;
         $newlyApplied[] = $m['name'];
     }
 
-    if ($maxVersion > 0) {
-        $pdo->exec('PRAGMA user_version = ' . $maxVersion);
+    if ($highestApplied > 0 && (int) $pdo->query('PRAGMA user_version')->fetchColumn() < $highestApplied) {
+        $pdo->exec('PRAGMA user_version = ' . $highestApplied);
     }
     return $newlyApplied;
 }
