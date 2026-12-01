@@ -313,6 +313,15 @@ export function createWorldArenas(dynamicGroup, textures) {
     debrisPool.releaseAll();
   }
 
+  function resetDeterministic() {
+    projectilePool.resetDeterministic();
+    for (let i = 0; i < enemyPoolList.length; i++) enemyPoolList[i].resetDeterministic();
+    ringPools.standard.resetDeterministic();
+    ringPools.upgrade.resetDeterministic();
+    fireballPool.resetDeterministic();
+    debrisPool.resetDeterministic();
+  }
+
   function getStats() {
     let enemyActive = 0;
     for (let i = 0; i < enemyPoolList.length; i++) enemyActive += enemyPoolList[i].activeCount;
@@ -445,6 +454,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     acquireEnemy,
     acquireRing,
     releaseAll,
+    resetDeterministic,
     getStats,
     syncProjectileInstances,
     syncFireballInstances,

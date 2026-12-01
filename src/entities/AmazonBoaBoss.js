@@ -57,7 +57,7 @@ function createBoaBarbette(mats, shared, side, yOffset) {
     muzzle,
     alive: true,
     hp: 95,
-    fireCooldown: 0.9 + Math.random() * 0.8,
+    fireCooldown: 1.4,
     recoil: 0,
   };
 }

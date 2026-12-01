@@ -90,7 +90,7 @@ export function createCombatSystem({
   kin,
   fsm,
   arenas,
-  camera,
+  camera: _camera,
   outbox,
   physicsEngine,
   getActiveBoss,
@@ -236,7 +236,7 @@ export function createCombatSystem({
     f.puffOpacity = 0.85;
     f.coreScale = 1;
     f.shockScale = 1;
-    _mat4.lookAt(camera.position, pos, _up);
+    _mat4.lookAt(kin.camPos, pos, _up);
     f.shockQuat.setFromRotationMatrix(_mat4);
     initFireballPuffs(f);
 
@@ -272,7 +272,7 @@ export function createCombatSystem({
     f.puffOpacity = 0.9;
     f.coreScale = 0.85;
     f.shockScale = 0.9;
-    _mat4.lookAt(camera.position, pos, _up);
+    _mat4.lookAt(kin.camPos, pos, _up);
     f.shockQuat.setFromRotationMatrix(_mat4);
     for (let i = 0; i < 7; i++) {
       const pf = f.puffs[i];
@@ -482,6 +482,8 @@ export function createCombatSystem({
   }
 
   function getDebrisBudget() {
+    if (state.debrisBudgetMode === 'mobile') return resolveEnemyDebrisBudget('MOBILE', true);
+    if (state.debrisBudgetMode === 'desktop') return resolveEnemyDebrisBudget('HIGH', false);
     return resolveEnemyDebrisBudget(settings?.preset, isCoarsePointer());
   }
 
@@ -1497,7 +1499,18 @@ export function createCombatSystem({
     }
   }
 
+  function resetInternalState() {
+    damageVfxTimer = 0;
+    lastSplashAudioAt = -10;
+    nextImpactKind = null;
+    nextImpactPartId = null;
+    nextImpactObsClass = null;
+    hasNextImpactPos = false;
+    bossGenProxy.gen = null;
+  }
+
   return {
+    resetInternalState,
     bindCollisionHooks,
     spawnFireball,
     spawnRicochet,
