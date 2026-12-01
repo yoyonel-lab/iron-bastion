@@ -45,6 +45,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:verify:live` | Prouver en WebGL2 live (+ Redmi ADB Brave 120 Hz ISO `HIGH` si connecté) l'enregistrement humain → binaire `IBR2+gzip` → reload → `0` divergence (`MODE=all\|human\|campaign\|cross-device`) |
 | `task replay:verify:audio` | Prouver en WebAudio réel (Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH` si connecté) la synchro MIDI `simTime` (pause/reprise, `0.5×`/`1×`/`2×`/`4×`, preload S2, `?replay=last`) |
 | `task replay:verify:seek` | Prouver les mini-checkpoints secteur (`192 o < 200 o`), le seek chunké bit-à-bit, la timeline UI (`S1/S2/S3`, scrubber, `.ibr2`) et les gains A/B (Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH`) |
+| `task replay:verify:prod` | Prouver le bundle prod Rolldown (`dist/`), le chunk lazy `replayBar`, le lecteur VLC et l'UI menus/export/import (Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH`) |
 | `task replay:last` | Rejouer dans le navigateur la dernière partie humaine enregistrée localement (`?replay=last`, alias `play:last`) |
 | `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
 | `task obs:check` | Vérifier les prérequis d'enregistrement OBS Studio (`obs`, `obs-websocket`, VA-API, X11, PipeWire, `ffmpeg`/`ffprobe`) |
@@ -118,6 +119,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task release:bump`      | Mettre à jour `package.json` et `CHANGELOG.md` sans auto-commit ni auto-tag (`TYPE=auto\|patch\|minor\|major`)               |
 | `task build:prod`        | Construire le bundle de production `dist/` (Rolldown minifié/tree-shaké + vendor split + CSS minifié + `.br`/`.gz`)          |
 | `task serve:prod`        | Construire et servir `dist/` localement pour validation pré-déploiement (`PORT=8080`)                                        |
+| `task play:prod`         | Construire, servir `dist/` et ouvrir le bundle de production directement dans le navigateur (`PORT=8080`)                    |
 | `task o2switch:dry-run`  | Préparer/auditer (`gitleaks` repo + dist + `build:prod`) et simuler `rsync` vers o2switch                                    |
 | `task o2switch:deploy`   | `check` + `build:prod` + génération `version.json` immuable + déploiement atomique `releases/<ts>` + symlink + HTTP `200`    |
 | `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente (restaure aussi son `version.json`)                     |

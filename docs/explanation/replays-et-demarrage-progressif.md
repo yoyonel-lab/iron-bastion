@@ -177,6 +177,8 @@ flowchart LR
 | **Redmi Note 13 Pro+ 5G (`MOBILE`) — Wave 2 max spike**          |           **`667.3 – 792.8 ms`** (`12` spikes `≥ 50 ms`)           | `77.7 – 85.7 ms` (`4–6` `≥ 50 ms`) | **`38.7 ms`** en Wave 2 (**`0` spike Wave 2 `≥ 50 ms`** ! `f106: 90 ms` = CDP stop) |       **`-94.2 %` à `-95.1 %`!!**       |
 | **Redmi Note 13 Pro+ 5G (`MOBILE`) — GPU VRAM (`auditVram`)**    |                `28.69 MB` (`Tex 16.85 / Geo 8.30`)                 |             `28.69 MB`             |                       **`19.01 MB`** (`Tex 10.98 / Geo 4.49`)                       |       **`-9.68 MB` (`-33.7 %`)**        |
 
+- **Lazy chunking production (`dist/`)** : le lecteur replay style VLC (`src/ui/replayBar.js`) est chargé exclusivement par `import()` dynamique à l'ouverture d'un replay (`assets/replayBar-*.js`, `4.3 KiB` brotli, absent de `mainPreloads` → `0` requête ajoutée au boot). L'accès produit depuis `#start-screen` (`WATCH LAST REPLAY`, `IMPORT .IBR2`) et `#end-screen` (`WATCH REPLAY`, `SAVE .IBR2`, `IMPORT .IBR2`) est vérifié bout-en-bout sur le bundle prod Rolldown via `task replay:verify:prod`.
+
 ### Étape `B5` — Bundle Production Rolldown, Cache `immutable` & Pré-Compression `.br`/`.gz` ([ADR-0008](../adr/0008-prod-bundle-rolldown-immutable-cache-o2switch.md))
 
 Pour éliminer le coût résiduel du waterfall ESM (~120 requêtes JS) et des assets non compressés sur o2switch tout en préservant `task play` en ESM natif zéro-build en local, `task build:prod` génère `dist/` via Rolldown (tree-shaking Three.js, minification JS/CSS, split `vendor-three` + `SoundEngine`, `11` chunks lazy, pré-compression Brotli q11 / Gzip 9 incl. `sectors.gi.bin` et `campaign.replay.json`, cache `immutable` 1 an).
