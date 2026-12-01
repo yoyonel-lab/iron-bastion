@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 
 import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
+import { isCoarsePointer } from './core/device.js';
 import { parseAaUrlOverride } from './core/gpuProfile.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus } from './core/commandBus.js';
 import { createOutbox } from './core/outbox.js';
+import { createTickInputQueue } from './core/tickInputQueue.js';
 import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createDynamicResScaler } from './app/dynamicResScaler.js';
@@ -13,7 +15,7 @@ import { createProfilerProvider } from './app/profilerProvider.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
-import { createGroundTruthRecorder } from './app/groundTruthRecorder.js';
+import { createReplayRecorder } from './app/replayRecorder.js';
 import { createDebugApi } from './app/debugApi.js';
 import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
@@ -414,8 +416,41 @@ async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell
   if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
+async function launchReplayMode({
+  replay,
+  replayRecorder,
+  replayUrl,
+  loopRef,
+  splash,
+  captureMode,
+  exposeDebugApi,
+}) {
+  splash.dismissImmediate();
+  exposeDebugApi();
+  if (replayUrl === 'last') {
+    let started = false;
+    try {
+      const res = await replayRecorder?.replayLastRun?.({ fixedVisualStep: false });
+      started = Boolean(res?.ok);
+      if (!started) console.warn('No saved local replay found yet. Play a run with `task play` first.');
+    } catch (err) {
+      console.error('Last replay bootstrap failed:', err);
+    }
+    if (!captureMode) loopRef.start();
+    if (!started) splash.revealStartMenu();
+    return;
+  }
+  try {
+    await replay.loadReplayFromUrl(replayUrl);
+  } catch (err) {
+    console.error('Replay bootstrap failed:', err);
+  }
+  if (!captureMode) loopRef.start();
+}
+
 async function launchInitialMode({
   replay,
+  replayRecorder,
   loopRef,
   splash,
   urlParams,
@@ -440,14 +475,7 @@ async function launchInitialMode({
   }
 
   if (replayUrl) {
-    splash.dismissImmediate();
-    exposeDebugApi();
-    try {
-      await replay.loadReplayFromUrl(replayUrl);
-    } catch (err) {
-      console.error('Replay bootstrap failed:', err);
-    }
-    if (!captureMode) loopRef.start();
+    await launchReplayMode({ replay, replayRecorder, replayUrl, loopRef, splash, captureMode, exposeDebugApi });
     return;
   }
 
@@ -614,6 +642,8 @@ async function boot() {
 
   const { state, kin, keys } = createGameState();
   const outbox = createOutbox(256);
+  const tickInputQueue = createTickInputQueue();
+  const clearInputs = (k, s) => clearTransientInputs(k, s, tickInputQueue);
 
   const sim = createSimulation({
     state,
@@ -626,19 +656,27 @@ async function boot() {
     settings,
   });
 
-  let replayRef = { isAttractMode: () => false, stopReplay: () => {} };
+  let replayRef = { isAttractMode: () => false, isActive: () => false, stopReplay: () => {} };
+  let replayRecorderRef = null;
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
     if (replayRef.isAttractMode()) replayRef.stopReplay();
     staticShadows?.resetState?.();
-    telemetryRef?.noteRunStart?.({ retry: false, isTouch: Boolean(touchRef.isEnabled?.()) });
+    const isTouch = Boolean(touchRef.isEnabled?.());
+    telemetryRef?.noteRunStart?.({ retry: false, isTouch });
+    const inputDevice = isTouch ? 'touch' : gamepadRef.isActive() ? 'gamepad' : 'kb_mouse';
+    replayRecorderRef?.beginHumanRun?.(opts, { inputDevice });
     return rawStartMission(opts);
   };
   const rawRetrySector = sim.retrySector;
   if (typeof rawRetrySector === 'function') {
     sim.retrySector = () => {
-      telemetryRef?.noteRunStart?.({ retry: true, isTouch: Boolean(touchRef.isEnabled?.()) });
-      return rawRetrySector();
+      if (!replayRecorderRef?.isReplaying?.()) {
+        telemetryRef?.noteRunStart?.({ retry: true, isTouch: Boolean(touchRef.isEnabled?.()) });
+      }
+      const res = rawRetrySector();
+      replayRecorderRef?.noteRetrySector?.();
+      return res;
     };
   }
 
@@ -691,7 +729,10 @@ async function boot() {
     onRingCollect: (x, y, z, isUpgrade, repairedCount) =>
       gfx.triggerRingCollect?.(x, y, z, isUpgrade, repairedCount),
     onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
-    onMissionEnd: (info) => uiShell.startScreen?.recordMissionEnd?.(info),
+    onMissionEnd: (info) => {
+      if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay().catch(() => {});
+      uiShell.startScreen?.recordMissionEnd?.(info);
+    },
     onMissionStart: () => {
       waterVfx?.reset?.();
       waterPenetration?.reset?.();
@@ -788,7 +829,7 @@ async function boot() {
     orbitControls,
     onResumeFlush: () => loopRef.flushResumeClock(),
     onBeforePhotoEnter: () => {
-      clearTransientInputs(keys, state);
+      clearInputs(keys, state);
       audio.silenceEngine();
       dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
     },
@@ -811,6 +852,7 @@ async function boot() {
     photo,
     ui: uiShell,
     commandBus,
+    tickInputQueue,
     settings,
     haptics,
     onTouchWake: () => gamepadRef.resetInputNotified(),
@@ -824,6 +866,7 @@ async function boot() {
     photo,
     ui: uiShell,
     commandBus,
+    tickInputQueue,
     haptics,
     onActivityChange: ({ active: padAct, family, hasInput }) => {
       if (hasInput) touch.setGamepadOverride(true);
@@ -868,7 +911,7 @@ async function boot() {
     photo,
     uiShell,
     dbg,
-    clearTransientInputs,
+    clearTransientInputs: clearInputs,
   });
 
   const shipPreview = createShipPreview({
@@ -881,17 +924,23 @@ async function boot() {
   const pauseMenu = createPauseMenuController({
     state,
     sound: audio,
-    onPauseEnter: () => clearTransientInputs(keys, state),
+    onPauseEnter: () => {
+      if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay().catch(() => {});
+      clearInputs(keys, state);
+    },
     onPauseExit: () => {
-      clearTransientInputs(keys, state);
+      clearInputs(keys, state);
       loopRef.flushResumeClock();
     },
     onRestartSector: () => {
-      clearTransientInputs(keys, state);
+      clearInputs(keys, state);
       sim.retrySector ? sim.retrySector() : sim.startMission({ startLevel: state.level || 1 });
       loopRef.flushResumeClock();
     },
-    onAbortMission: appController.returnToMissionSelect,
+    onAbortMission: () => {
+      if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay({ syncOnly: true });
+      appController.returnToMissionSelect();
+    },
     onToggleFullscreen: () => mobileShell.toggleFullscreen(),
     onOpenSettings: () => telemetryRef?.noteUiOpen?.('settings'),
     onTabChange: (isOpen, tab) => shipPreview.setActive(isOpen && tab === 'ship'),
@@ -961,6 +1010,7 @@ async function boot() {
     photo,
     ui: uiShell,
     commandBus,
+    tickInputQueue,
     haptics,
   });
 
@@ -982,6 +1032,7 @@ async function boot() {
     },
     setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
     onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
+      if (repActive) replayRecorderRef?.stop?.();
       dbg.refs.analysis?.reset();
       if (dbg.refs.analysis?.isEnabled() && repActive && repUrl) {
         dbg.refs.analysis.loadTraceForReplayUrl(repUrl);
@@ -989,17 +1040,30 @@ async function boot() {
     },
   });
   replayRef = replay;
-  const groundTruth = createGroundTruthRecorder({
+  const replayRecorder = createReplayRecorder({
     state,
-    kin,
     keys,
     sim,
     rawStartMission,
-    ...world,
-    sound: audio.sound,
-    waterVfx,
+    tickInputQueue,
     getLoopRef: () => loopRef,
+    isExternalReplayActive: () => replayRef.isActive(),
+    resolveDefaultDebrisMode: () => {
+      const p = settings?.preset;
+      return isCoarsePointer() || p === 'MOBILE' || p === 'PERF' || p === 'PERFORMANCE' ? 'mobile' : 'desktop';
+    },
+    getVersionInfo: () => versionInfo,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
+  });
+  replayRecorderRef = replayRecorder;
+  replayRecorder.attachLoop();
+  window.addEventListener('pagehide', () => {
+    if (replayRecorder.isRecording()) replayRecorder.saveLastReplay({ syncOnly: true });
+  });
+  window.document?.addEventListener?.('visibilitychange', () => {
+    if (window.document.visibilityState === 'hidden' && replayRecorder.isRecording()) {
+      replayRecorder.saveLastReplay({ syncOnly: true });
+    }
   });
   await preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell);
 
@@ -1060,7 +1124,7 @@ async function boot() {
       appController,
       getLoopRef: () => loopRef,
       replay,
-      groundTruth,
+      replayRecorder,
       getVersionInfo: () => versionInfo,
       flushOutbox: () => outboxConsumer.flush(sim.outbox),
     });
@@ -1069,6 +1133,7 @@ async function boot() {
 
   await launchInitialMode({
     replay,
+    replayRecorder,
     loopRef,
     splash,
     urlParams,

@@ -172,6 +172,22 @@ tasks:
     cmds:
       - node ./scripts/verify_replay_webgl.mjs {{.CLI_ARGS}}
 
+  replay:verify:live:
+    desc: Prouver en WebGL2 live (et ADB Brave 120Hz si connecté) l'enregistrement humain -> binaire IBR2+gzip -> reload -> 0 divergence (MODE=all|human|campaign|cross-device)
+    vars:
+      MODE: '{{.MODE | default "all"}}'
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-live-replay"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_live_replay.mjs --mode "{{.MODE}}" --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:last:
+    aliases: [play:last]
+    desc: Rejouer dans le navigateur la dernière partie humaine enregistrée localement (?replay=last)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=last"
+
   replay:adb:
     desc: Jouer et vérifier les replays 100% en direct sur smartphone Android connecté via ADB (CLI_ARGS="--only sector1 --live")
     cmds:
