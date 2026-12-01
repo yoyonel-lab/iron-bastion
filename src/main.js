@@ -617,7 +617,10 @@ async function boot() {
   });
   const audio = createAudioEngine(settings);
   const comms = createComms(audio);
-  const haptics = createHaptics(settings);
+  const noHapticsParam = urlParams.get('noHaptics') === '1';
+  const haptics = createHaptics(settings, globalThis.navigator, {
+    isSuppressed: () => Boolean(noHapticsParam || replayRef?.isActive?.()),
+  });
 
   let settingsPanel = { isProfilerOpen: () => false };
   let touchRef = { applySettings: () => {}, isEnabled: () => false };

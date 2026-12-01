@@ -50,10 +50,10 @@ function rumblePads(nav, fx) {
   }
 }
 
-export function createHaptics(settings, nav = globalThis.navigator) {
+export function createHaptics(settings, nav = globalThis.navigator, { isSuppressed = null } = {}) {
   const supported = typeof nav?.vibrate === 'function';
   const pulse = (key) => {
-    if (!settings.haptics) return;
+    if (!settings.haptics || isSuppressed?.()) return;
     const fx = HAPTIC_EFFECTS[key];
     if (supported && nav.userActivation?.hasBeenActive !== false) nav.vibrate(fx.vibe);
     rumblePads(nav, fx);
