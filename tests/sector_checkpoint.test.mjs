@@ -650,9 +650,10 @@ test('replayBar: timeline scrubber, S1/S2/S3 sector jumps, and IBR2 export/impor
   const bar = createReplayBar({ state, audio, controller, doc });
   const byId = (id) => doc.created.find((e) => e.id === id);
 
-  assert.equal(byId('replay-time-label').textContent, '01:08 / 04:14');
+  assert.equal(byId('replay-time-label').textContent, '01:08');
+  assert.equal(byId('replay-time-total').textContent, '04:14');
   assert.equal(byId('replay-scrubber').value, '4100');
-  assert.equal(byId('replay-btn-export').style.display, '');
+  assert.equal(byId('replay-btn-export').style.display, 'inline-flex');
 
   // Sector jump button
   byId('replay-btn-s3').click();
@@ -662,7 +663,8 @@ test('replayBar: timeline scrubber, S1/S2/S3 sector jumps, and IBR2 export/impor
   const scrubber = byId('replay-scrubber');
   scrubber.value = '9000';
   scrubber.trigger('input');
-  assert.equal(byId('replay-time-label').textContent, '02:30 / 04:14');
+  assert.equal(byId('replay-time-label').textContent, '02:30');
+  assert.equal(byId('replay-time-total').textContent, '04:14');
   scrubber.trigger('change');
   assert.deepEqual(calls.seekTicks, [9000]);
 

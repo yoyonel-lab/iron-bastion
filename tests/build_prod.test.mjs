@@ -135,6 +135,10 @@ describe('buildProd end-to-end', () => {
     assert.ok(manifest.entries.bgmJs.startsWith('assets/bgm-'));
     assert.ok(manifest.entries.css.startsWith('assets/app-'));
     assert.ok(manifest.entries.mainPreloads.some((f) => f.includes('vendor-three-')));
+    const replayBarChunk = manifest.chunks.find((c) => c.name === 'replayBar');
+    assert.ok(replayBarChunk, 'replayBar must emit a dedicated lazy chunk');
+    assert.equal(replayBarChunk.isDynamicEntry, true);
+    assert.equal(manifest.entries.mainPreloads.includes(replayBarChunk.file), false);
 
     const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
     assert.ok(!indexHtml.includes('importmap'));
