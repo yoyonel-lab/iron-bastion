@@ -208,6 +208,7 @@ function createLazyDebugTools({
   sim,
   settings,
   settingsStore,
+  audio,
   outboxConsumer,
   getLoopRef,
   getReplayRef,
@@ -280,6 +281,12 @@ function createLazyDebugTools({
           getLoopRef,
           staticShadows,
           onTimelineSeek: () => refs.giInspector?.invalidate?.(),
+          onAudioSpeedChange: (mul) => audio?.setSimSpeed?.(mul),
+          onAudioPauseChange: (paused) => {
+            if (paused) audio?.flushBgmVoices?.();
+            else audio?.resyncBgm?.(state.simTime);
+          },
+          onAudioResync: (t) => audio?.resyncBgm?.(t),
           flushOutbox: () => outboxConsumer.flush(sim.outbox),
         });
         refs.shadowDebugger = createShadowDebugger({
@@ -423,10 +430,13 @@ async function launchReplayMode({
   loopRef,
   splash,
   captureMode,
+  audio,
+  mountReplayBar,
   exposeDebugApi,
 }) {
   splash.dismissImmediate();
   exposeDebugApi();
+  await audio?.ensureLevel2Scores?.();
   if (replayUrl === 'last') {
     let started = false;
     try {
@@ -436,12 +446,15 @@ async function launchReplayMode({
     } catch (err) {
       console.error('Last replay bootstrap failed:', err);
     }
+    if (started && !captureMode)
+      await mountReplayBar(() => replayRecorder.replayLastRun({ fixedVisualStep: false }));
     if (!captureMode) loopRef.start();
     if (!started) splash.revealStartMenu();
     return;
   }
   try {
     await replay.loadReplayFromUrl(replayUrl);
+    if (!captureMode) await mountReplayBar(() => replay.loadReplayFromUrl(replayUrl));
   } catch (err) {
     console.error('Replay bootstrap failed:', err);
   }
@@ -458,6 +471,7 @@ async function launchInitialMode({
   world,
   settings,
   audio,
+  mountReplayBar,
   exposeDebugApi,
   startRevealMode,
 }) {
@@ -475,7 +489,17 @@ async function launchInitialMode({
   }
 
   if (replayUrl) {
-    await launchReplayMode({ replay, replayRecorder, replayUrl, loopRef, splash, captureMode, exposeDebugApi });
+    await launchReplayMode({
+      replay,
+      replayRecorder,
+      replayUrl,
+      loopRef,
+      splash,
+      captureMode,
+      audio,
+      mountReplayBar,
+      exposeDebugApi,
+    });
     return;
   }
 
@@ -748,6 +772,19 @@ async function boot() {
   });
 
   let loopRef = { flushResumeClock: () => {} };
+  let replayBarRef = null;
+  const mountReplayBar = async (onRestart) => {
+    replayBarRef?.dispose?.();
+    const { createReplayBar } = await import('./ui/replayBar.js');
+    replayBarRef = createReplayBar({
+      state,
+      audio,
+      getLoopRef: () => loopRef,
+      onRestart,
+      doc: window.document,
+    });
+    return replayBarRef;
+  };
   dbg = createLazyDebugTools({
     gfx,
     world,
@@ -757,6 +794,7 @@ async function boot() {
     sim,
     settings,
     settingsStore,
+    audio,
     outboxConsumer,
     getLoopRef: () => loopRef,
     getReplayRef: () => replayRef,
@@ -827,10 +865,14 @@ async function boot() {
     jungleSceneryList: world.jungleSceneryList,
     camera,
     orbitControls,
-    onResumeFlush: () => loopRef.flushResumeClock(),
+    onResumeFlush: () => {
+      audio.resyncBgm(state.simTime);
+      loopRef.flushResumeClock();
+    },
     onBeforePhotoEnter: () => {
       clearInputs(keys, state);
       audio.silenceEngine();
+      audio.flushBgmVoices();
       dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
     },
     onPhotoEnter: () => {
@@ -990,6 +1032,7 @@ async function boot() {
       dbg.refs.giInspectorPanel?.renderTelemetry();
       dbg.refs.analysis?.render();
       dbg.refs.reveal?.render();
+      replayBarRef?.render();
     },
     onPostRender: (rend) => {
       dbg.refs.shadowDebugger?.renderOverlay(rend);
@@ -1021,7 +1064,11 @@ async function boot() {
     startMissionImpl: rawStartMission,
     scene,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
     clearOutbox: () => sim.outbox?.clear?.(),
+    preloadAudioScores: () => audio.ensureLevel2Scores(),
+    setSilentSeek: (active) => audio.setSilentSeek(active),
+    onAudioResync: (t) => audio.resyncBgm(t),
     onCutSeeked: () => {
       sectorBanner.setTransitionVeil(0, '#ffffff');
       sectorBanner.hideBanner();
@@ -1054,6 +1101,8 @@ async function boot() {
     },
     getVersionInfo: () => versionInfo,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    preloadAudioScores: () => audio.ensureLevel2Scores(),
+    onAudioResync: (t) => audio.resyncBgm(t),
   });
   replayRecorderRef = replayRecorder;
   replayRecorder.attachLoop();
@@ -1141,6 +1190,7 @@ async function boot() {
     world,
     settings,
     audio,
+    mountReplayBar,
     exposeDebugApi,
     startRevealMode: dbg.startRevealMode,
   });
