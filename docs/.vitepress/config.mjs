@@ -110,6 +110,7 @@ export default withMermaid(
             { text: 'Placement Sondes GI (Ω & Métriques)', link: '/explanation/placement-sondes-gi-omega' },
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
             { text: 'Machine à États (FSM SSOT)', link: '/explanation/machine-a-etats-fsm' },
+            { text: 'Audit Modes & FSM de Session', link: '/explanation/architecture-modes-et-fsm-session' },
             { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
             { text: 'Pilote Humain & Solveur IA', link: '/explanation/pilote-humain-et-solveur' },
             { text: 'Replays 100 % & Démarrage', link: '/explanation/replays-et-demarrage-progressif' },
