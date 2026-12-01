@@ -86,6 +86,8 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     setSilentSeek: (active) => sound?.setSilentSeek?.(Boolean(active)) ?? false,
     flushBgmVoices: (opts) => sound?.flushBgmVoices?.(opts) ?? 0,
     resyncBgm: (simTimeSec = null) => sound?.resyncBgm?.(simTimeSec),
+    getBgmLogicalSnapshot: () => sound?.getBgmLogicalSnapshot?.() ?? null,
+    restoreBgmLogicalSnapshot: (snap, simTimeSec = null) => sound?.restoreBgmLogicalSnapshot?.(snap, simTimeSec),
     getBgmState: () => sound?.getBgmState?.() ?? null,
     silenceEngine: () => sound?.silenceEngine?.(),
     playUiClick: (freq) => sound?.playUiClick?.(freq),

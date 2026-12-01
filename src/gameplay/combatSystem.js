@@ -1509,8 +1509,18 @@ export function createCombatSystem({
     bossGenProxy.gen = null;
   }
 
+  function getDamageVfxTimer() {
+    return damageVfxTimer;
+  }
+
+  function setDamageVfxTimer(val) {
+    damageVfxTimer = Number.isFinite(val) ? val : 0;
+  }
+
   return {
     resetInternalState,
+    getDamageVfxTimer,
+    setDamageVfxTimer,
     bindCollisionHooks,
     spawnFireball,
     spawnRicochet,

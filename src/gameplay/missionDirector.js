@@ -222,6 +222,7 @@ export function createMissionDirector({
     b.subPhase = 'A';
     b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;
     b.coreHp = b.coreMaxHp;
+    b.coreFireTimer = b.isSerpentine ? 1.2 : b.isAerial ? 0 : 1.5;
     b.coreSphere.visible = false;
     b.shutterL.position.x = -1.2;
     b.shutterR.position.x = 1.2;
