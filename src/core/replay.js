@@ -96,6 +96,25 @@ export function createReplayPlayer(replayData) {
     done = events.length === 0 || totalTicks <= 0;
   }
 
+  function seekCursor(nextTick, nextPrevLock = false) {
+    const clamped = Math.max(0, Math.min(nextTick | 0, totalTicks));
+    tick = clamped;
+    prevLock = Boolean(nextPrevLock);
+    done = events.length === 0 || tick >= totalTicks;
+    if (events.length === 0 || tick <= events[0][0]) {
+      idx = 0;
+      return;
+    }
+    let lo = 0;
+    let hi = events.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (events[mid][0] <= tick) lo = mid;
+      else hi = mid - 1;
+    }
+    idx = lo;
+  }
+
   function applyTick(keys, state, sim) {
     if (done) return false;
     if (keys && keys.size > 0) keys.clear();
@@ -149,7 +168,7 @@ export function createReplayPlayer(replayData) {
     };
   }
 
-  return { applyTick, reset, getStatus };
+  return { applyTick, reset, seekCursor, getPrevLock: () => prevLock, getStatus };
 }
 
 function validateStructure(replayData, violations) {
