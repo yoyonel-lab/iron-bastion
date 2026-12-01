@@ -157,6 +157,10 @@ export default withMermaid(
               text: 'ADR-0010 · Sécurité & SQLite Télémétrie',
               link: '/adr/0010-telemetry-server-security-and-sqlite-architecture',
             },
+            {
+              text: 'ADR-0011 · Replay Live & Binaire IBR2',
+              link: '/adr/0011-live-replay-tick-queue-and-ibr2-binary-format',
+            },
           ],
         },
         {
