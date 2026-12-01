@@ -557,6 +557,7 @@ export function createSessionTelemetry({
 
   return {
     sessionId,
+    getWriteKey: () => writeKey,
     isEnabled: isActive,
     recordFrame,
     noteBootReady,

@@ -1,5 +1,6 @@
 import { NOOP_HAPTICS } from './haptics.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { REPLAY_FLAG } from '../core/replay.js';
 
 /**
  * Input-source agnostic gameplay actions shared by keyboard, mouse, touch and gamepad.
@@ -32,6 +33,7 @@ export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTIC
   state.rollTimer = rollDuration;
   state.rollCooldown = rollCooldown;
   kin.shipVel.x += -state.rollDir * rollImpulse;
+  state.replayPulseMask = (state.replayPulseMask || 0) | (dir >= 0 ? REPLAY_FLAG.ROLL_L : REPLAY_FLAG.ROLL_R);
   sound.playBarrelRoll();
   haptics.roll();
 }

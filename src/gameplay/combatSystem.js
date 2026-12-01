@@ -5,6 +5,7 @@ import { nextGameplayRandom, nextVfxRandom } from '../core/rng.js';
 import { LIFE_STATE } from '../core/arena.js';
 import { SIM_EVENT } from '../core/outbox.js';
 import { GAME_EVENT, getStateCaps } from '../core/gameFsm.js';
+import { REPLAY_FLAG } from '../core/replay.js';
 import { computeSplashProfile, isOverWater } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { computeEnemyWingFlap, computeOobAabbExtents, forEachEnemyHitbox } from '../physics/geometry.js';
@@ -856,6 +857,7 @@ export function createCombatSystem({
     const caps = getStateCaps(state.fsm.current);
     if (state.bombs <= 0 || !caps.canBomb) return;
     state.bombs--;
+    state.replayPulseMask = (state.replayPulseMask || 0) | REPLAY_FLAG.BOMB;
     if (state.runStats) state.runStats.bombsUsed++;
     outbox.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
     outbox.emit(SIM_EVENT.HAPTIC_BOMB);

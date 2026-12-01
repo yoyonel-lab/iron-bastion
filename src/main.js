@@ -14,6 +14,7 @@ import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
 import { createDebugApi } from './app/debugApi.js';
+import { createSessionReplayRecorder } from './app/sessionReplayUploader.js';
 import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
@@ -625,18 +626,21 @@ async function boot() {
     settings,
   });
 
-  let replayRef = { isAttractMode: () => false, stopReplay: () => {} };
+  let replayRef = { isActive: () => false, isAttractMode: () => false, stopReplay: () => {} };
+  let replayRecorderRef = null;
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
     if (replayRef.isAttractMode()) replayRef.stopReplay();
     staticShadows?.resetState?.();
     telemetryRef?.noteRunStart?.({ retry: false, isTouch: Boolean(touchRef.isEnabled?.()) });
+    replayRecorderRef?.onRunStart?.({ startLevel: opts?.startLevel || 1, retry: false });
     return rawStartMission(opts);
   };
   const rawRetrySector = sim.retrySector;
   if (typeof rawRetrySector === 'function') {
     sim.retrySector = () => {
       telemetryRef?.noteRunStart?.({ retry: true, isTouch: Boolean(touchRef.isEnabled?.()) });
+      replayRecorderRef?.onRunStart?.({ startLevel: state.level || 1, retry: true });
       return rawRetrySector();
     };
   }
@@ -649,6 +653,14 @@ async function boot() {
     sound: audio.sound,
     splash,
     urlParams,
+    getVersionInfo: () => versionInfo,
+  });
+  replayRecorderRef = createSessionReplayRecorder({
+    state,
+    keys,
+    settings,
+    telemetry: telemetryRef,
+    isReplayActive: () => Boolean(replayRef.isActive?.()),
     getVersionInfo: () => versionInfo,
   });
 
@@ -912,6 +924,7 @@ async function boot() {
       photo.stepKeyboardOrbit(keys, dt);
     },
     onPhysicsTick: () => {
+      replayRecorderRef?.recordPhysicsTick?.();
       dbg.refs.analysis?.recordTick();
       dbg.refs.debugClock?.recordFrame();
     },
