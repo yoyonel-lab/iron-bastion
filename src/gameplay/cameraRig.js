@@ -40,6 +40,14 @@ function resolveThrustParams(perf) {
   return _thrustParams;
 }
 
+function resolveThrustControl(keys, state) {
+  if (state.tickInput?.active) return { boost: state.tickInput.boost, brake: state.tickInput.brake };
+  return {
+    boost: keys.has('Space') ? 1 : state.padBoost || 0,
+    brake: keys.has('KeyC') ? 1 : state.padBrake || 0,
+  };
+}
+
 const _brakeOut = { dist: 0, speed: 0 };
 
 /**
@@ -148,10 +156,10 @@ export function createCameraRig({
       return stepAnchoredApproachThrust(dt, baseCruise);
     }
 
-    const rawBoost = keys.has('Space') ? 1 : state.padBoost || 0;
-    const boostAmt = state.boost > 2 ? clamp(rawBoost, 0, 1) : 0;
+    const ctrl = resolveThrustControl(keys, state);
+    const boostAmt = state.boost > 2 ? clamp(ctrl.boost, 0, 1) : 0;
     const boosting = boostAmt > 0.05;
-    const brakeAmt = boosting ? 0 : clamp(keys.has('KeyC') ? 1 : state.padBrake || 0, 0, 1);
+    const brakeAmt = boosting ? 0 : clamp(ctrl.brake, 0, 1);
     const braking = brakeAmt > 0.05;
     if (boosting && !state.wasBoosting) outbox.emit(SIM_EVENT.AUDIO_BOOST);
     if (braking && !state.wasBraking) outbox.emit(SIM_EVENT.AUDIO_BRAKE);

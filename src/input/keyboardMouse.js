@@ -1,6 +1,7 @@
 import { blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CMD } from '../core/commandBus.js';
+import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
 import {
   pressBankButton,
@@ -224,18 +225,22 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus) {
   return false;
 }
 
-function handleCombatKey(e, ctx, isFreshPress = true) {
-  const { state, kin, sound, sim, ui, commandBus, haptics } = ctx;
-  const caps = getStateCaps(state.fsm.current);
-  if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
-  if (caps.canSkipTransition && e.code === 'Space') {
-    dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
-    return;
+function dispatchCombatKeyQueued(e, tickInputQueue, isFreshPress) {
+  if (e.code === 'KeyQ' || e.code === 'KeyE') {
+    if (isFreshPress) tickInputQueue.queueBankTap(e.code === 'KeyQ' ? 1 : -1);
+  } else if (e.code === 'KeyB' && e.shiftKey) {
+    tickInputQueue.queueBossDebugJump();
+  } else if ((e.code === 'KeyB' && !e.shiftKey) || e.code === 'KeyL') {
+    tickInputQueue.queueNovaBomb();
+  } else if (e.code === 'KeyJ' || e.code === 'KeyF') {
+    tickInputQueue.setFire(INPUT_SOURCE.KB, true);
+  } else if (e.code === 'KeyK' || e.code === 'KeyG') {
+    tickInputQueue.beginLock(INPUT_SOURCE.KB);
   }
-  if (e.code === 'KeyX' && isFreshPress) {
-    dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.());
-    return;
-  }
+}
+
+function dispatchCombatKeyDirect(e, ctx, isFreshPress) {
+  const { state, kin, sound, sim, haptics } = ctx;
   if (e.code === 'KeyQ' || e.code === 'KeyE') {
     if (isFreshPress) pressBankButton(e.code, state, kin, sound, haptics);
   } else if (e.code === 'KeyB' && e.shiftKey) {
@@ -249,9 +254,35 @@ function handleCombatKey(e, ctx, isFreshPress = true) {
   }
 }
 
+function handleCombatKey(e, ctx, isFreshPress = true) {
+  const { state, sim, ui, commandBus, tickInputQueue } = ctx;
+  const caps = getStateCaps(state.fsm.current);
+  if (!caps.started || caps.ended || caps.simFrozen || state.attractMode) return;
+  if (caps.canSkipTransition && e.code === 'Space') {
+    if (tickInputQueue) tickInputQueue.queueSkipTransition();
+    else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
+    return;
+  }
+  if (e.code === 'KeyX' && isFreshPress) {
+    dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.());
+    return;
+  }
+  if (tickInputQueue) dispatchCombatKeyQueued(e, tickInputQueue, isFreshPress);
+  else dispatchCombatKeyDirect(e, ctx, isFreshPress);
+}
+
 /** Clears held keyboard, pointer, touch, and gamepad combat inputs on pause/photo/focus loss. */
-export function clearTransientInputs(keys, state) {
+export function clearTransientInputs(keys, state, tickInputQueue = null) {
   keys.clear();
+  tickInputQueue?.clear?.({ recordCancel: true });
+  if (state.tickInput) {
+    state.tickInput.active = false;
+    state.tickInput.sx = 0;
+    state.tickInput.sy = 0;
+    state.tickInput.bank = 0;
+    state.tickInput.boost = 0;
+    state.tickInput.brake = 0;
+  }
   state.fireHeld = false;
   state.fireHoldTime = 0;
   state.rmbHeld = false;
@@ -276,6 +307,49 @@ export function clearTransientInputs(keys, state) {
   state.padOrbitZoom = 0;
 }
 
+function handleMouseDownButton(e, state, sim, tickInputQueue) {
+  if (e.button === 0) {
+    if (tickInputQueue) tickInputQueue.setFire(INPUT_SOURCE.MOUSE, true);
+    else state.fireHeld = true;
+  } else if (e.button === 2) {
+    if (tickInputQueue) tickInputQueue.beginLock(INPUT_SOURCE.MOUSE);
+    else {
+      state.rmbHeld = true;
+      state.rmbHoldTime = 0;
+    }
+  } else if (e.button === 1) {
+    e.preventDefault();
+    if (tickInputQueue) tickInputQueue.queueNovaBomb();
+    else sim.triggerNovaBomb();
+  }
+}
+
+function handleMouseUpButton(e, state, sim, tickInputQueue) {
+  if (e.button === 0) {
+    if (tickInputQueue) tickInputQueue.setFire(INPUT_SOURCE.MOUSE, false);
+    else {
+      state.fireHeld = false;
+      state.fireHoldTime = 0;
+    }
+    return;
+  }
+  if (e.button !== 2) return;
+  if (tickInputQueue) {
+    tickInputQueue.releaseLock(INPUT_SOURCE.MOUSE, { bombOnShortTap: true });
+    return;
+  }
+  if (!state.rmbHeld) return;
+  const lockThreshold = Math.min(0.22, state.shipDamage?.perf?.lockChargeSec ?? 0.22);
+  if (state.rmbHoldTime >= lockThreshold || state.lockedTarget) releaseHomingLock(state, sim);
+  else {
+    sim.triggerNovaBomb();
+    state.rmbHeld = false;
+    state.rmbHoldTime = 0;
+    state.lockedTarget = null;
+    state.lockedTargetGen = 0;
+  }
+}
+
 /**
  * Pure keyboard & pointer input adapter (zero DOM button ownership).
  * Dispatches discrete UI/system commands via `commandBus` and writes flight axes to `state`/`keys`.
@@ -290,10 +364,11 @@ export function bindInputHandlers({
   photo,
   ui = null,
   commandBus = null,
+  tickInputQueue = null,
   haptics = NOOP_HAPTICS,
   win = globalThis.window,
 }) {
-  const ctx = { state, kin, sound, sim, ui, commandBus, haptics };
+  const ctx = { state, kin, sound, sim, ui, commandBus, haptics, tickInputQueue };
 
   win.addEventListener('keydown', (e) => {
     const wasDown = keys.has(e.code);
@@ -310,10 +385,14 @@ export function bindInputHandlers({
   win.addEventListener('keyup', (e) => {
     keys.delete(e.code);
     if ((e.code === 'KeyJ' || e.code === 'KeyF') && !keys.has('KeyJ') && !keys.has('KeyF')) {
-      state.fireHeld = false;
-      state.fireHoldTime = 0;
+      if (tickInputQueue) tickInputQueue.setFire(INPUT_SOURCE.KB, false);
+      else {
+        state.fireHeld = false;
+        state.fireHoldTime = 0;
+      }
     } else if ((e.code === 'KeyK' || e.code === 'KeyG') && !keys.has('KeyK') && !keys.has('KeyG')) {
-      releaseHomingLock(state, sim);
+      if (tickInputQueue) tickInputQueue.releaseLock(INPUT_SOURCE.KB);
+      else releaseHomingLock(state, sim);
     }
   });
 
@@ -336,36 +415,14 @@ export function bindInputHandlers({
     }
     sound.init();
     blurActiveControl();
-    if (e.button === 0) state.fireHeld = true;
-    else if (e.button === 2) {
-      state.rmbHeld = true;
-      state.rmbHoldTime = 0;
-    } else if (e.button === 1) {
-      e.preventDefault();
-      sim.triggerNovaBomb();
-    }
+    handleMouseDownButton(e, state, sim, tickInputQueue);
   });
 
-  win.addEventListener('mouseup', (e) => {
-    if (e.button === 0) {
-      state.fireHeld = false;
-      state.fireHoldTime = 0;
-    } else if (e.button === 2 && state.rmbHeld) {
-      const lockThreshold = Math.min(0.22, state.shipDamage?.perf?.lockChargeSec ?? 0.22);
-      if (state.rmbHoldTime >= lockThreshold || state.lockedTarget) releaseHomingLock(state, sim);
-      else {
-        sim.triggerNovaBomb();
-        state.rmbHeld = false;
-        state.rmbHoldTime = 0;
-        state.lockedTarget = null;
-        state.lockedTargetGen = 0;
-      }
-    }
-  });
+  win.addEventListener('mouseup', (e) => handleMouseUpButton(e, state, sim, tickInputQueue));
 
-  win.addEventListener('blur', () => clearTransientInputs(keys, state));
+  win.addEventListener('blur', () => clearTransientInputs(keys, state, tickInputQueue));
   win.document?.addEventListener?.('visibilitychange', () => {
-    if (win.document.visibilityState === 'hidden') clearTransientInputs(keys, state);
+    if (win.document.visibilityState === 'hidden') clearTransientInputs(keys, state, tickInputQueue);
   });
   win.addEventListener('contextmenu', (e) => e.preventDefault());
 }

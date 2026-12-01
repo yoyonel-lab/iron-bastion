@@ -3,6 +3,7 @@ import { clamp } from '../core/math.js';
 import { isTouchPreferred } from '../core/device.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { CMD } from '../core/commandBus.js';
+import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import {
   triggerBarrelRoll,
   pressBankButton,
@@ -43,6 +44,7 @@ export function createTouchControls({
   photo,
   ui = null,
   commandBus = null,
+  tickInputQueue = null,
   settings,
   haptics = NOOP_HAPTICS,
   onTouchWake = null,
@@ -119,12 +121,14 @@ export function createTouchControls({
   steerZone.addEventListener('pointercancel', onStickUp);
 
   function doRoll(code) {
-    triggerBarrelRoll(code, state, kin, sound, haptics);
+    if (tickInputQueue) tickInputQueue.queueBarrelRoll(code === 'KeyQ' ? 1 : -1);
+    else triggerBarrelRoll(code, state, kin, sound, haptics);
   }
 
   function trySkipTransition() {
     if (!getStateCaps(state.fsm.current).canSkipTransition) return false;
-    dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
+    if (tickInputQueue) tickInputQueue.queueSkipTransition();
+    else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
     return true;
   }
 
@@ -194,12 +198,22 @@ export function createTouchControls({
   bindHold(
     'touch-btn-fire',
     () => {
-      beginLock(state);
-      setFire(state, true);
+      if (tickInputQueue) {
+        tickInputQueue.beginLock(INPUT_SOURCE.TOUCH);
+        tickInputQueue.setFire(INPUT_SOURCE.TOUCH, true);
+      } else {
+        beginLock(state);
+        setFire(state, true);
+      }
     },
     () => {
-      releaseHomingLock(state, sim);
-      setFire(state, false);
+      if (tickInputQueue) {
+        tickInputQueue.releaseLock(INPUT_SOURCE.TOUCH);
+        tickInputQueue.setFire(INPUT_SOURCE.TOUCH, false);
+      } else {
+        releaseHomingLock(state, sim);
+        setFire(state, false);
+      }
     }
   );
   bindHold(
@@ -220,7 +234,8 @@ export function createTouchControls({
     () => {
       bankLHeld = true;
       syncTouchBank();
-      pressBankButton('KeyQ', state, kin, sound, haptics);
+      if (tickInputQueue) tickInputQueue.queueBankTap(1);
+      else pressBankButton('KeyQ', state, kin, sound, haptics);
     },
     () => {
       bankLHeld = false;
@@ -232,14 +247,15 @@ export function createTouchControls({
     () => {
       bankRHeld = true;
       syncTouchBank();
-      pressBankButton('KeyE', state, kin, sound, haptics);
+      if (tickInputQueue) tickInputQueue.queueBankTap(-1);
+      else pressBankButton('KeyE', state, kin, sound, haptics);
     },
     () => {
       bankRHeld = false;
       syncTouchBank();
     }
   );
-  bindTap('touch-btn-bomb', () => sim.triggerNovaBomb());
+  bindTap('touch-btn-bomb', () => (tickInputQueue ? tickInputQueue.queueNovaBomb() : sim.triggerNovaBomb()));
   bindTap('touch-btn-photo', () =>
     dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode())
   );

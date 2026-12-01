@@ -34,7 +34,7 @@ const bankAxis = (k) => (k.has('KeyQ') ? 1 : 0) - (k.has('KeyE') ? 1 : 0);
  * Arbitrates wing-bank tilt sources (`+1` = bank left / `KeyQ` / `LB`, `-1` = bank right / `KeyE` / `RB`)
  * with strict priority: keyboard > touch > gamepad. Returns `-1 | 0 | 1`.
  */
-export function resolveBankInput(keys, state) {
+export function resolveRawBankInput(keys, state) {
   const k = bankAxis(keys);
   if (k !== 0) return k;
   if (state.touchBank) return state.touchBank > 0 ? 1 : -1;
@@ -42,11 +42,16 @@ export function resolveBankInput(keys, state) {
   return 0;
 }
 
+export function resolveBankInput(keys, state) {
+  if (state.tickInput?.active) return state.tickInput.bank;
+  return resolveRawBankInput(keys, state);
+}
+
 /**
  * Arbitrates steering sources with a strict priority: keyboard > touch stick > gamepad > mouse aim.
  * Returns a shared scratch object { x, y } in [-1, 1].
  */
-export function resolveSteerInput(keys, state) {
+export function resolveRawSteerInput(keys, state) {
   let x = axisX(keys);
   let y = axisY(keys);
   if (x === 0 && y === 0) {
@@ -64,4 +69,13 @@ export function resolveSteerInput(keys, state) {
   _steer.x = x;
   _steer.y = y;
   return _steer;
+}
+
+export function resolveSteerInput(keys, state) {
+  if (state.tickInput?.active) {
+    _steer.x = state.tickInput.sx;
+    _steer.y = state.tickInput.sy;
+    return _steer;
+  }
+  return resolveRawSteerInput(keys, state);
 }

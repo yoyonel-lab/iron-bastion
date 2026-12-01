@@ -1,6 +1,7 @@
 import { computeStick } from './steer.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CMD } from '../core/commandBus.js';
+import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import { PAD, PAD_BUTTON_COUNT, detectGamepadFamily } from '../core/gamepadProfile.js';
 import {
   pressBankButton,
@@ -121,6 +122,7 @@ export function createGamepadController({
   photo,
   ui = null,
   commandBus = null,
+  tickInputQueue = null,
   haptics = NOOP_HAPTICS,
   onActivityChange = null,
   getPads = () => globalThis.navigator?.getGamepads?.() ?? null,
@@ -185,6 +187,10 @@ export function createGamepadController({
 
   function release() {
     resetFlightOutputs();
+    if (tickInputQueue) {
+      tickInputQueue.setFire(INPUT_SOURCE.PAD, false);
+      tickInputQueue.releaseLock(INPUT_SOURCE.PAD);
+    }
     state.bankTapTimer = 0;
     state.bankTapDir = 0;
     repeater.reset();
@@ -220,6 +226,14 @@ export function createGamepadController({
   }
 
   function handleWeapons() {
+    if (tickInputQueue) {
+      if (rising(PAD.A)) tickInputQueue.setFire(INPUT_SOURCE.PAD, true);
+      else if (falling(PAD.A)) tickInputQueue.setFire(INPUT_SOURCE.PAD, false);
+      if (rising(PAD.X)) tickInputQueue.beginLock(INPUT_SOURCE.PAD);
+      else if (falling(PAD.X)) tickInputQueue.releaseLock(INPUT_SOURCE.PAD);
+      if (rising(PAD.B)) tickInputQueue.queueNovaBomb();
+      return;
+    }
     if (rising(PAD.A)) setFire(state, true);
     else if (falling(PAD.A)) setFire(state, false);
     if (rising(PAD.X)) beginLock(state);
@@ -232,6 +246,11 @@ export function createGamepadController({
     state.padBoost = readTriggerValue(btns[PAD.RT]);
     state.padBrake = readTriggerValue(btns[PAD.LT]);
     state.padBank = cur[PAD.LB] - cur[PAD.RB];
+    if (tickInputQueue) {
+      if (rising(PAD.LB)) tickInputQueue.queueBankTap(1);
+      if (rising(PAD.RB)) tickInputQueue.queueBankTap(-1);
+      return;
+    }
     if (rising(PAD.LB)) pressBankButton('KeyQ', state, kin, sound, haptics);
     if (rising(PAD.RB)) pressBankButton('KeyE', state, kin, sound, haptics);
   }
@@ -426,7 +445,8 @@ export function createGamepadController({
     state.padOrbitZoom = 0;
     readSteer(pad);
     if (caps.canSkipTransition && rising(PAD.A)) {
-      dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
+      if (tickInputQueue) tickInputQueue.queueSkipTransition();
+      else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
     } else {
       handleWeapons();
     }

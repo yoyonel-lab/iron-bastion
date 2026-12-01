@@ -3,6 +3,18 @@
  * Zero allocation per draw; opt-in via `state.rng` / `state.vfxRng` so normal play keeps native `Math.random()`.
  */
 
+const _seedScratch = new Uint32Array(1);
+
+/** Generates a non-zero uint32 seed for live human runs (CSPRNG when available). */
+export function generateRunSeed(cryptoObj = globalThis.crypto) {
+  if (typeof cryptoObj?.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(_seedScratch);
+    return _seedScratch[0] || 1;
+  }
+  const fallback = ((Date.now() >>> 0) ^ ((Math.random() * 0x100000000) >>> 0)) >>> 0;
+  return fallback || 1;
+}
+
 export function createPrng(seed = 0xc0ffee) {
   let s = seed >>> 0;
   return () => {
@@ -24,6 +36,7 @@ export function nextVfxRandom(state) {
 
 export function installDeterministicRng(state, seed = 0xc0ffee) {
   const norm = seed >>> 0;
+  state.runSeed = norm;
   state.rng = createPrng(norm);
   state.vfxRng = createPrng((norm ^ 0x9e3779b9) >>> 0);
   return norm;
