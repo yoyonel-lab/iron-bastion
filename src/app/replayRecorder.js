@@ -155,6 +155,8 @@ export function createReplayRecorder({
   resolveDefaultDebrisMode = () => 'desktop',
   getVersionInfo = () => null,
   flushOutbox = () => {},
+  preloadAudioScores = null,
+  onAudioResync = null,
   onAfterTick = null,
   initialCapacity = INITIAL_CAPACITY,
 }) {
@@ -423,6 +425,7 @@ export function createReplayRecorder({
 
   /** Async playback entry accepting raw IBR2 or gzip-compressed IBR2 bytes. */
   async function startReplayFromBytes(bytes, opts = {}) {
+    if (preloadAudioScores) await preloadAudioScores();
     const decoded = await decompressReplayBinary(bytes);
     return startReplay(decoded, opts);
   }
@@ -434,6 +437,7 @@ export function createReplayRecorder({
   function resumeFromPause() {
     pendingPauseTick = null;
     state.debugClockPaused = false;
+    onAudioResync?.(state.simTime);
     getLoopRef?.()?.flushResumeClock?.();
   }
 
@@ -449,6 +453,7 @@ export function createReplayRecorder({
     state.debrisBudgetMode = null;
     tickInputQueue.clear();
     clearTickInputOverride();
+    onAudioResync?.(state.simTime);
   }
 
   function exportRecording() {

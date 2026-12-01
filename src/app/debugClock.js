@@ -200,6 +200,9 @@ export function createDebugClock({
   getLoopRef,
   staticShadows = null,
   onTimelineSeek = null,
+  onAudioSpeedChange = null,
+  onAudioPauseChange = null,
+  onAudioResync = null,
   flushOutbox = () => {},
 }) {
   const lists = { sceneryList, canyonSceneryList, jungleSceneryList };
@@ -284,6 +287,7 @@ export function createDebugClock({
     restoreScenerySnapshot(getSceneryForLevel(snap.level, lists), snap.scenery);
     restoreBossSnapshot(getBossForLevel(snap.level, bosses), snap.bossSnap);
     staticShadows?.invalidate?.();
+    onAudioResync?.(state.simTime);
     onTimelineSeek?.();
     getLoopRef?.()?.renderCurrentFrame?.();
   }
@@ -291,6 +295,7 @@ export function createDebugClock({
   function setPaused(next) {
     paused = Boolean(next);
     state.debugClockPaused = paused;
+    onAudioPauseChange?.(paused);
     if (!paused) getLoopRef?.()?.flushResumeClock?.();
     return paused;
   }
@@ -299,6 +304,7 @@ export function createDebugClock({
     const v = Number(mul);
     speedMul = Number.isFinite(v) ? clamp(v, 0.05, 4) : 1;
     state.debugSpeedMul = speedMul;
+    onAudioSpeedChange?.(speedMul);
     return speedMul;
   }
 

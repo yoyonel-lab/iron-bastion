@@ -12,6 +12,12 @@ const ATTRACT_VISUAL_EVENTS = new Set([
   SIM_EVENT.VFX_RING_COLLECT,
 ]);
 
+const SILENT_SEEK_BGM_EVENTS = new Set([
+  SIM_EVENT.AUDIO_RESET_BGM,
+  SIM_EVENT.AUDIO_UPDATE_BGM,
+  SIM_EVENT.AUDIO_CROSSFADE_BGM,
+]);
+
 function resolveUiScreens(uiScreens, doc) {
   if (uiScreens) return uiScreens;
   if (doc === null) return { endScreen: null, sectorBanner: null };
@@ -124,9 +130,21 @@ export function createOutboxConsumer({
     handlers[slot.type]?.(slot);
   }
 
+  function handleSilentBgm(slot) {
+    if (!SILENT_SEEK_BGM_EVENTS.has(slot.type)) return;
+    audio?.processOutboxEvent(slot, state?.simTime ?? null);
+  }
+
   function flush(outbox) {
+    if (state && Number.isFinite(state.debugSpeedMul)) {
+      audio?.setSimSpeed?.(state.debugSpeedMul);
+    }
     outbox?.drain(handle);
   }
 
-  return { flush, handle };
+  function flushSilentBgm(outbox) {
+    outbox?.drain(handleSilentBgm);
+  }
+
+  return { flush, flushSilentBgm, handle };
 }

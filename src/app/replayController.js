@@ -23,7 +23,11 @@ export function createReplayController({
   startMissionImpl = null,
   scene = null,
   flushOutbox = () => {},
+  flushSilentBgm = null,
   clearOutbox = () => sim?.outbox?.clear?.(),
+  preloadAudioScores = null,
+  setSilentSeek = () => {},
+  onAudioResync = () => {},
   onCutSeeked = () => {},
   setBeforePhysicsStep = () => {},
   onReplayChange = () => {},
@@ -60,20 +64,31 @@ export function createReplayController({
     }
   }
 
+  function drainSilentSeekTick() {
+    if (flushSilentBgm) flushSilentBgm();
+    else clearOutbox();
+  }
+
   function fastForwardSilent(targetTick) {
     if (!player || targetTick <= 0) return;
     const limit = Math.min(targetTick | 0, replayData?.totalTicks || targetTick);
-    for (let i = 0; i < limit; i++) {
-      if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
-      const ok = player.applyTick(keys, state, sim);
-      syncedTicks++;
-      sim.savePrevState?.();
-      sim.stepPhysics(FIXED_DT);
-      clearOutbox();
-      if (!ok) break;
+    setSilentSeek(true);
+    try {
+      for (let i = 0; i < limit; i++) {
+        if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+        const ok = player.applyTick(keys, state, sim);
+        syncedTicks++;
+        sim.savePrevState?.();
+        sim.stepPhysics(FIXED_DT);
+        drainSilentSeekTick();
+        if (!ok) break;
+      }
+    } finally {
+      setSilentSeek(false);
     }
     sim.savePrevState?.();
     if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    onAudioResync(state.simTime);
     onCutSeeked();
   }
 
@@ -149,7 +164,9 @@ export function createReplayController({
     state.mouseAim = false;
     if (state.tickInput) state.tickInput.active = false;
     if (cutStartTick > 0) {
-      clearOutbox();
+      setSilentSeek(true);
+      drainSilentSeekTick();
+      setSilentSeek(false);
       if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
       fastForwardSilent(cutStartTick);
     } else {
@@ -209,11 +226,13 @@ export function createReplayController({
   }
 
   async function loadReplayFromUrl(urlPath, opts = {}) {
+    if (preloadAudioScores) await preloadAudioScores();
     const data = await fetchReplayCached(urlPath, false);
     return loadReplay(data, { ...opts, replayUrl: urlPath });
   }
 
   async function playReplayCut(urlPath, { startTick = 0, endTick = 0, loop = true, attractMode = false } = {}) {
+    if (preloadAudioScores) await preloadAudioScores();
     const data = await fetchReplayCached(urlPath, true);
     return loadReplay(data, { replayUrl: urlPath, startTick, endTick, loop, attractMode });
   }
