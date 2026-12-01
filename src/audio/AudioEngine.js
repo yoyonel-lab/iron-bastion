@@ -15,7 +15,7 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     [SIM_EVENT.AUDIO_THRUST]: (e) => sound?.setThrust?.(e.a, Boolean(e.b)),
     [SIM_EVENT.AUDIO_BOOST]: () => sound?.playBoost?.(),
     [SIM_EVENT.AUDIO_BRAKE]: () => sound?.playBrake?.(),
-    [SIM_EVENT.AUDIO_UPDATE_BGM]: (e) => sound?.updateBGM?.(Boolean(e.a), Boolean(e.b), e.c),
+    [SIM_EVENT.AUDIO_UPDATE_BGM]: (e, simTime) => sound?.updateBGM?.(Boolean(e.a), Boolean(e.b), e.c, simTime),
     [SIM_EVENT.AUDIO_LASER]: (e) => sound?.playLaser?.(e.a, e.b),
     [SIM_EVENT.AUDIO_HOMING]: () => sound?.playHomingRelease?.(),
     [SIM_EVENT.AUDIO_ENEMY_FIRE]: (e) => sound?.playEnemyFire?.(e.a, e.b),
@@ -30,7 +30,7 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     [SIM_EVENT.AUDIO_RING_CHIME]: (e) => sound?.playRingChime?.(Boolean(e.a)),
     [SIM_EVENT.AUDIO_FLYBY]: (e) => sound?.playDopplerFlyby?.(e.a, Boolean(e.b)),
     [SIM_EVENT.AUDIO_FANFARE]: (e) => sound?.playFanfare?.(Boolean(e.a)),
-    [SIM_EVENT.AUDIO_CROSSFADE_BGM]: (e) => sound?.crossfadeBgm?.(e.a),
+    [SIM_EVENT.AUDIO_CROSSFADE_BGM]: (e, simTime) => sound?.crossfadeBgm?.(e.a, simTime),
     [SIM_EVENT.AUDIO_STINGER]: (e) => sound?.playStinger?.(e.s1),
     [SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE]: () => sound?.playBossBeamCharge?.(),
     [SIM_EVENT.AUDIO_BOSS_BEAM_FIRE]: () => sound?.playBossBeamFire?.(),
@@ -41,10 +41,10 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     [SIM_EVENT.AUDIO_WATER_SPLASH]: (e) => sound?.playWaterSplash?.(e.a, e.b, e.c),
   };
 
-  function processOutboxEvent(slot) {
+  function processOutboxEvent(slot, simTime = null) {
     const handler = outboxHandlers[slot.type];
     if (!handler) return false;
-    handler(slot);
+    handler(slot, simTime);
     return true;
   }
 
