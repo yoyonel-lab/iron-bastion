@@ -53,7 +53,7 @@ function createBarbetteTurret(mats, shared, x, y) {
     muzzle: muzzleBeacon,
     alive: true,
     hp: 90,
-    fireCooldown: 1.0 + Math.random() * 0.8,
+    fireCooldown: 1.4,
     recoil: 0,
   };
 }

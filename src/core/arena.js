@@ -76,4 +76,19 @@ export class ArenaPool {
       this.releaseSlotIndex(this.activeIndices[this.activeCount - 1]);
     }
   }
+
+  resetDeterministic() {
+    this.activeCount = 0;
+    this.freeTop = this.capacity;
+    for (let i = 0; i < this.capacity; i++) {
+      const slot = this.slots[i];
+      slot.genId = 0;
+      slot.lifeState = LIFE_STATE.FREE;
+      slot.alive = false;
+      if (slot.mesh) slot.mesh.visible = false;
+      if (slot.group) slot.group.visible = false;
+      this.freeStack[i] = this.capacity - 1 - i;
+      this.slotToActivePos[i] = -1;
+    }
+  }
 }
