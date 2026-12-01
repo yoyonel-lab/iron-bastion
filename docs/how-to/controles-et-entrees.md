@@ -71,8 +71,11 @@ Détection automatique à chaud ou dès le premier input sur une manette déjà 
 
 En mode replay (`?replay=last` après une partie `task play`, ou `?replay=replays/<cible>.replay.json`), une barre compacte (`#replay-playback-bar`, `0` empreinte en jeu normal) apparaît en bas d'écran sur desktop et mobile :
 
+- **Timeline & Scrubber (`#replay-scrubber`)** : glisser le curseur pour prévisualiser l'horodatage (`mm:ss / mm:ss`) puis relâcher pour exécuter un seek silencieux avant/arrière chunké (`0` gel UI, `0` divergence bit-à-bit, ré-ancrage WebAudio immédiat).
+- **Saut secteur (`S1` · `S2` · `S3`)** : saute directement à l'entrée du secteur ciblé. Les secteurs dotés d'un mini-checkpoint `192 o` en cache s'affichent avec une bordure vert émeraude (restauration instantanée `< 7 ms`, `0` tick simulé).
 - **Audio** : déverrouille `AudioContext` en 1 clic/tap si l'autoplay navigateur l'a suspendu (se masque automatiquement dès que l'audio tourne).
 - **Pause / Play** : fige la simulation, coupe proprement les voix MIDI actives (`0` note résiduelle) et ré-ancre la musique sur `simTime` à la reprise (`Δ < 20 ms`).
 - **Vitesse (`0.5×`, `1×`, `2×`, `4×`)** : `0.5×` (demi-tempo) et `2×` (double tempo) jouent le MIDI sans distorsion de pitch ; `4×` passe en mode `FF-MUTE` (`0` voix, `0` drop) puis ré-ancre instantanément le morceau au retour `<= 2×`.
 - **Restart** : relance le replay depuis le tick `0` à `1×` avec `ensureLevel2Scores()` préchargé.
+- **Export / Import `.ibr2` (`Exp` · `Imp`)** : télécharge le replay courant au format `IBR2+gzip` (incluant ses mini-checkpoints secteur) ou importe un fichier `.ibr2` local directement sans ouvrir de console debug.
 - **Badge live** : affiche la piste active, `sim`, `ctx`, l'écart `Δ ms` et le compteur de resynchronisations `R<n>`.
