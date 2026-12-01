@@ -200,6 +200,15 @@ tasks:
     cmds:
       - node ./scripts/verify_seek_checkpoints.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
 
+  replay:verify:prod:
+    desc: Prouver le bundle prod Rolldown (dist/), le chunk lazy replayBar, le player VLC et l'UI menus/export/import (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-prod-replay"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_prod.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
   replay:last:
     aliases: [play:last]
     desc: Rejouer dans le navigateur la dernière partie humaine enregistrée localement (?replay=last)
@@ -528,6 +537,12 @@ tasks:
     cmds:
       - task: build:prod
       - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}" "dist"
+
+  play:prod:
+    desc: Construire, servir dist/ et ouvrir le jeu production dans le navigateur
+    cmds:
+      - task: build:prod
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html" "dist"
 
   o2switch:dry-run:
     desc: Simuler la synchronisation statique vers o2switch (sans modifier le serveur)

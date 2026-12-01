@@ -1,0 +1,507 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { CMD, createCommandBus } from '../src/core/commandBus.js';
+import {
+  LAST_REPLAY_STORAGE_KEY,
+  encodeReplayBinary,
+  hasSavedLocalReplay,
+  decodeReplayBinary,
+} from '../src/core/replayFormat.js';
+import { createGameState } from '../src/gameplay/state.js';
+import { createAppController } from '../src/app/appController.js';
+import { createReplayRecorder } from '../src/app/replayRecorder.js';
+import { createReplayBar } from '../src/ui/replayBar.js';
+import { bindReplayFileInput, triggerBinaryDownload } from '../src/ui/replayFileIo.js';
+import { createStartScreenController } from '../src/ui/startScreen.js';
+import { createEndScreenController } from '../src/ui/endScreen.js';
+import { createUiShell } from '../src/ui/uiShell.js';
+import { navigateStartGrid } from '../src/ui/menuNav.js';
+import { computeMissionReport } from '../src/ui/statusStrings.js';
+
+function makeClassList(initial = []) {
+  const set = new Set(initial);
+  return {
+    add: (...c) => c.forEach((x) => set.add(x)),
+    remove: (...c) => c.forEach((x) => set.delete(x)),
+    toggle: (c, force) => {
+      const on = typeof force === 'boolean' ? force : !set.has(c);
+      if (on) set.add(c);
+      else set.delete(c);
+      return on;
+    },
+    contains: (c) => set.has(c),
+  };
+}
+
+function makeRichDoc() {
+  const byId = new Map();
+  const created = [];
+  const makeNode = (tag, id = '') => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id,
+      style: {},
+      dataset: {},
+      classList: makeClassList(),
+      children: [],
+      textContent: '',
+      value: '',
+      files: [],
+      clicked: 0,
+      removed: false,
+      addEventListener(type, fn) {
+        const list = listeners.get(type) || [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      removeEventListener(type, fn) {
+        const list = listeners.get(type) || [];
+        listeners.set(
+          type,
+          list.filter((f) => f !== fn)
+        );
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      getAttribute(k) {
+        return attrs.get(k) ?? null;
+      },
+      appendChild(child) {
+        this.children.push(child);
+        if (child?.id) byId.set(child.id, child);
+        return child;
+      },
+      replaceChildren(...nodes) {
+        this.children = [...nodes];
+      },
+      remove() {
+        this.removed = true;
+      },
+      focus() {
+        doc.activeElement = this;
+      },
+      blur() {
+        if (doc.activeElement === this) doc.activeElement = null;
+      },
+      click() {
+        this.clicked++;
+        for (const fn of listeners.get('click') || []) fn({ target: this });
+      },
+      trigger(type) {
+        for (const fn of listeners.get(type) || []) fn({ target: this });
+      },
+    };
+    if (id) byId.set(id, el);
+    return el;
+  };
+  const body = makeNode('body');
+  const doc = {
+    body,
+    activeElement: null,
+    created,
+    createElement(tag) {
+      const el = makeNode(tag);
+      created.push(el);
+      return el;
+    },
+    createElementNS(_ns, tag) {
+      const el = makeNode(tag);
+      created.push(el);
+      return el;
+    },
+    createTextNode(t) {
+      return { nodeType: 3, textContent: String(t) };
+    },
+    getElementById(id) {
+      return byId.get(id) || null;
+    },
+    register(id, tag = 'button', classes = []) {
+      const el = makeNode(tag, id);
+      el.classList = makeClassList(classes);
+      return el;
+    },
+  };
+  return doc;
+}
+
+function makeMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+test('hasSavedLocalReplay & replayFileIo handle normal, empty, and error paths safely', async () => {
+  const storage = makeMemoryStorage();
+  assert.equal(hasSavedLocalReplay(storage), false);
+  storage.setItem(LAST_REPLAY_STORAGE_KEY, 'AQID');
+  assert.equal(hasSavedLocalReplay(storage), true);
+  assert.equal(
+    hasSavedLocalReplay({
+      getItem() {
+        throw new Error('denied');
+      },
+    }),
+    false
+  );
+
+  const doc = makeRichDoc();
+  assert.equal(triggerBinaryDownload(null, new Uint8Array([1])), false);
+  const ok = triggerBinaryDownload(doc, new Uint8Array([1, 2, 3]), 'run.ibr2');
+  assert.equal(ok, true);
+  const anchor = doc.created.find((el) => el.tagName === 'A');
+  assert.equal(anchor.download, 'run.ibr2');
+  assert.equal(anchor.clicked, 1);
+  assert.equal(anchor.removed, true);
+
+  const input = doc.register('file-in', 'input');
+  let received = null;
+  let errCount = 0;
+  const unbind = bindReplayFileInput(input, {
+    onBytes: (b, name) => {
+      received = { len: b.byteLength, name };
+    },
+    onError: () => {
+      errCount++;
+    },
+  });
+  input.files = [];
+  input.trigger('change');
+  assert.equal(received, null);
+
+  input.files = [{ name: 'test.ibr2', arrayBuffer: async () => new Uint8Array([9, 8, 7]).buffer }];
+  input.trigger('change');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(received, { len: 3, name: 'test.ibr2' });
+
+  input.files = [
+    {
+      name: 'bad.ibr2',
+      arrayBuffer: async () => {
+        throw new Error('io');
+      },
+    },
+  ];
+  input.trigger('change');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(errCount, 1);
+  unbind();
+  assert.equal(typeof bindReplayFileInput(null), 'function');
+});
+
+test('VLC replayBar: SVG icons, Prev/Next sector, Stop/Exit, Speaker mute/unmute, and error notices', async () => {
+  const doc = makeRichDoc();
+  const state = { userPaused: false, debugClockPaused: false, debugSpeedMul: 1 };
+  let muted = false;
+  let bgmEnabled = true;
+  let exitCalls = 0;
+  const calls = { ticks: [], sectors: [] };
+
+  const audio = {
+    init() {},
+    silenceEngine() {},
+    setPauseDuck() {},
+    setSimSpeed() {},
+    isMuted: () => muted,
+    isBgmEnabled: () => bgmEnabled,
+    toggleMute: () => {
+      muted = !muted;
+      return !muted;
+    },
+    toggleBgm: () => {
+      bgmEnabled = !bgmEnabled;
+      return bgmEnabled;
+    },
+    getBgmState: () => ({
+      trackKey: 'level2',
+      songTimeSec: 5.5,
+      audioCtxState: 'running',
+      audioCtxSongTimeSec: 5.5,
+      driftMs: 0,
+      speedMul: 1,
+      fastForwardMuted: false,
+      resyncCount: 0,
+    }),
+  };
+
+  const timelineState = {
+    tick: 4100,
+    totalTicks: 15288,
+    level: 2,
+    startLevel: 1,
+    maxLevel: 3,
+    seeking: false,
+    canExportIbr2: true,
+    checkpoints: [{ level: 2, tick: 3935, bytes: 192 }],
+  };
+
+  let failImport = false;
+  let failExport = false;
+  const controller = {
+    getTimelineState: () => timelineState,
+    seekToTick: async (t) => calls.ticks.push(t),
+    seekToSector: async (lvl) => calls.sectors.push(lvl),
+    exportIbr2: async () => {
+      if (failExport) throw new Error('export err');
+      return { bytes: new Uint8Array([1, 2]), filename: 'demo.ibr2' };
+    },
+    importIbr2: async () => {
+      if (failImport) throw new Error('bad ibr2');
+    },
+  };
+
+  const bar = createReplayBar({
+    state,
+    audio,
+    controller,
+    onExit: () => {
+      exitCalls++;
+    },
+    doc,
+  });
+
+  const pauseBtn = doc.getElementById('replay-btn-pause');
+  const prevBtn = doc.getElementById('replay-btn-prev-sector');
+  const nextBtn = doc.getElementById('replay-btn-next-sector');
+  const exitBtn = doc.getElementById('replay-btn-exit');
+  const audioBtn = doc.getElementById('replay-btn-audio');
+  const badge = doc.getElementById('replay-audio-badge');
+
+  assert.equal(pauseBtn.children[0].tagName, 'SVG');
+  assert.equal(pauseBtn.dataset.icon, 'pause');
+  assert.equal(exitBtn.dataset.icon, 'stop');
+  assert.equal(audioBtn.dataset.audioState, 'running');
+
+  // Prev / Next sector navigation (from S2 -> S1, S2 -> S3, and from S1 prev -> tick 0)
+  prevBtn.click();
+  nextBtn.click();
+  assert.deepEqual(calls.sectors, [1, 3]);
+  timelineState.level = 1;
+  prevBtn.click();
+  assert.deepEqual(calls.ticks, [0]);
+
+  // Speaker mute/unmute toggle when running
+  audioBtn.click();
+  assert.equal(muted, true);
+  assert.equal(bgmEnabled, false);
+  assert.equal(audioBtn.dataset.audioState, 'muted');
+  audioBtn.click();
+  assert.equal(muted, false);
+  assert.equal(bgmEnabled, true);
+  assert.equal(audioBtn.dataset.audioState, 'running');
+
+  // Export/Import error feedback notice
+  failExport = true;
+  doc.getElementById('replay-btn-export').click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(badge.textContent, 'Export failed');
+
+  failImport = true;
+  const fileIn = doc.getElementById('replay-file-import');
+  fileIn.files = [{ name: 'corrupt.ibr2', arrayBuffer: async () => new Uint8Array([0, 0]).buffer }];
+  fileIn.trigger('change');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(badge.textContent, 'Invalid .ibr2 file');
+
+  // Stop & Exit button
+  exitBtn.click();
+  assert.equal(exitCalls, 1);
+  bar.dispose();
+});
+
+test('Start/End screens, menuNav, uiShell, and appController wire product replay controls', async () => {
+  const doc = makeRichDoc();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const storage = makeMemoryStorage();
+    const commandBus = createCommandBus();
+
+    // Register Start & End screen replay DOM elements
+    for (const id of [
+      'btn-play',
+      'btn-start-level1',
+      'btn-start-level2',
+      'btn-start-level3',
+      'btn-start-boss2',
+      'btn-start-boss3',
+      'btn-start-boss',
+      'btn-import-replay',
+      'btn-replay',
+      'btn-mission-select',
+      'btn-end-import-ibr2',
+    ]) {
+      doc.register(id, 'button');
+    }
+    doc.register('btn-watch-last-replay', 'button', ['is-hidden']);
+    doc.register('btn-end-watch-replay', 'button', ['is-hidden']);
+    doc.register('btn-end-save-ibr2', 'button', ['is-hidden']);
+    doc.register('btn-retry-sector', 'button', ['is-hidden']);
+    doc.register('btn-next-sector', 'button', ['is-hidden']);
+    doc.register('input-import-replay', 'input', ['is-hidden']);
+    doc.register('last-run-note', 'span');
+    doc.register('end-screen', 'div');
+    doc.register('end-report-card', 'div');
+    doc.register('end-victory-body', 'div');
+    doc.register('end-defeat-body', 'div');
+
+    let hasReplayFlag = false;
+    const startScreen = createStartScreenController({
+      doc,
+      storage,
+      commandBus,
+      hasSavedReplay: () => hasReplayFlag,
+    });
+    const endScreen = createEndScreenController({
+      doc,
+      storage,
+      hasSavedReplay: () => hasReplayFlag,
+    });
+    const uiShell = createUiShell({ commandBus, startScreen, endScreen, doc });
+
+    // Zero-footprint when no replay exists
+    assert.equal(doc.getElementById('btn-watch-last-replay').classList.contains('is-hidden'), true);
+    assert.equal(doc.getElementById('btn-import-replay').classList.contains('is-hidden'), false);
+    const report = computeMissionReport({ victory: true, level: 1, score: 5000, runStats: { kills: 5 } });
+    endScreen.show({ victory: true, showRetry: false, report });
+    assert.equal(doc.getElementById('btn-end-watch-replay').classList.contains('is-hidden'), true);
+    assert.equal(doc.getElementById('btn-end-save-ibr2').classList.contains('is-hidden'), true);
+
+    // Saved replay unlocks start + end buttons and 2D keyboard navigation
+    hasReplayFlag = true;
+    uiShell.syncReplayButtons();
+    assert.equal(doc.getElementById('btn-watch-last-replay').classList.contains('is-hidden'), false);
+    assert.equal(doc.getElementById('btn-end-watch-replay').classList.contains('is-hidden'), false);
+    assert.equal(doc.getElementById('btn-end-save-ibr2').classList.contains('is-hidden'), false);
+
+    doc.getElementById('btn-start-boss2').focus();
+    assert.equal(navigateStartGrid(doc, 'ArrowDown').id, 'btn-watch-last-replay');
+    assert.equal(navigateStartGrid(doc, 'ArrowRight').id, 'btn-import-replay');
+
+    // Notice helper updates #last-run-note
+    uiShell.showReplayNotice('INVALID .IBR2 REPLAY FILE');
+    assert.equal(doc.getElementById('last-run-note').textContent, 'INVALID .IBR2 REPLAY FILE');
+
+    // Wire appController replayActions and verify all 4 commands + cleanupOnTitleReturn
+    const events = [];
+    const { state, keys } = createGameState();
+    const app = createAppController({
+      commandBus,
+      state,
+      keys,
+      sim: { startMission() {} },
+      world: {},
+      audio: { silenceEngine() {}, setSimSpeed() {}, setPauseDuck() {}, setSilentSeek() {} },
+      photo: {},
+      uiShell,
+      replayActions: {
+        watchLastReplay: () => events.push('watch'),
+        saveReplayIbr2: () => events.push('save'),
+        importReplayBytes: (p) => events.push(`import:${p.bytes.byteLength}`),
+        exitReplay: () => events.push('exit'),
+        cleanupOnTitleReturn: () => events.push('cleanup'),
+      },
+    });
+
+    doc.getElementById('btn-watch-last-replay').click();
+    doc.getElementById('btn-end-watch-replay').click();
+    doc.getElementById('btn-end-save-ibr2').click();
+    doc.getElementById('btn-import-replay').click();
+    assert.equal(doc.getElementById('input-import-replay').clicked, 1);
+
+    const fileIn = doc.getElementById('input-import-replay');
+    fileIn.files = [{ name: 'run.ibr2', arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5]).buffer }];
+    fileIn.trigger('change');
+    await new Promise((r) => setTimeout(r, 10));
+
+    commandBus.dispatch(CMD.REPLAY_EXIT);
+    app.returnToMissionSelect();
+    assert.deepEqual(events, ['watch', 'watch', 'save', 'import:5', 'exit', 'cleanup']);
+    assert.equal(uiShell.downloadReplayFile(new Uint8Array([1, 2]), 'x.ibr2'), true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('replayRecorder: hasRecordedRun, hasLastReplay, replayCurrentOrLastRun, and exportLastReplayBytes', async () => {
+  const { state, keys } = createGameState();
+  const storage = makeMemoryStorage();
+  let tickInputFn = null;
+  let afterTickFn = null;
+  const mockLoop = {
+    setTickInputHandler: (fn) => {
+      tickInputFn = fn;
+    },
+    setAfterPhysicsTick: (fn) => {
+      afterTickFn = fn;
+    },
+  };
+  const sim = {
+    outbox: { clear() {} },
+    startMission() {},
+    stepPhysics() {},
+  };
+  const rec = createReplayRecorder({
+    state,
+    keys,
+    sim,
+    rawStartMission: () => {},
+    getLoopRef: () => mockLoop,
+  });
+
+  assert.equal(rec.hasRecordedRun(), false);
+  assert.equal(rec.hasLastReplay(storage), false);
+  assert.equal(await rec.exportLastReplayBytes({ storage }), null);
+
+  // Record 5 ticks in memory -> immediately replayable & exportable even before storage write
+  rec.beginHumanRun({ seed: 42, startLevel: 1 });
+  for (let i = 0; i < 5; i++) {
+    tickInputFn();
+    afterTickFn();
+  }
+  assert.equal(rec.hasRecordedRun(), true);
+  assert.equal(rec.hasLastReplay(storage), true);
+
+  const liveExport = await rec.exportLastReplayBytes({ storage });
+  assert.ok(liveExport.bytes.byteLength > 0);
+  assert.match(liveExport.filename, /^iron-bastion-42-5t\.ibr2$/);
+
+  const replayRes = await rec.replayCurrentOrLastRun({ storage });
+  assert.equal(replayRes.ok, true);
+  assert.equal(replayRes.totalTargetTicks, 5);
+
+  const replayExport = await rec.exportLastReplayBytes({ storage });
+  assert.match(replayExport.filename, /^iron-bastion-42-5t\.ibr2$/);
+
+  // Persist raw IBR2 to storage and export from fresh idle recorder via storage fallback
+  const savedBin = encodeReplayBinary({
+    seed: 99,
+    startLevel: 1,
+    totalTicks: 3,
+    sx: new Int16Array(3),
+    sy: new Int16Array(3),
+    boost: new Uint8Array(3),
+    brake: new Uint8Array(3),
+    flags: new Uint16Array(3),
+  });
+  storage.setItem(LAST_REPLAY_STORAGE_KEY, Buffer.from(savedBin).toString('base64'));
+  rec.stop();
+  const freshRec = createReplayRecorder({
+    state,
+    keys,
+    sim,
+    rawStartMission: () => {},
+    getLoopRef: () => mockLoop,
+  });
+  assert.equal(freshRec.hasRecordedRun(), false);
+  assert.equal(freshRec.hasLastReplay(storage), true);
+  const storedExport = await freshRec.exportLastReplayBytes({ storage });
+  assert.equal(storedExport.filename, 'iron-bastion-99-3t.ibr2');
+  assert.equal(decodeReplayBinary(storedExport.bytes).seed, 99);
+});

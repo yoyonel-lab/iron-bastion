@@ -504,7 +504,8 @@ test('Suite 3: Replay playback bar UI controls Pause, 0.5x/1x/2x/4x, Audio unloc
     doc: barDoc,
   });
 
-  const children = bar.element.children.flatMap((c) => (c.children?.length ? c.children : [c]));
+  const walk = (node) => [node, ...(node?.children || []).flatMap(walk)];
+  const children = walk(bar.element);
   const unlockBtn = children.find((c) => c.id === 'replay-btn-audio');
   const pauseBtn = children.find((c) => c.id === 'replay-btn-pause');
   const restartBtn = children.find((c) => c.id === 'replay-btn-restart');
@@ -512,25 +513,26 @@ test('Suite 3: Replay playback bar UI controls Pause, 0.5x/1x/2x/4x, Audio unloc
   const btnFast = children.find((c) => c.dataset?.speed === '4');
   const badge = children.find((c) => c.id === 'replay-audio-badge');
 
-  assert.equal(unlockBtn.style.display, '');
+  assert.equal(unlockBtn.dataset.audioState, 'locked');
   assert.match(badge.textContent, /AUDIO LOCKED/);
 
-  // Simulate audio unlock
+  // Simulate audio unlock on click while suspended
+  unlockBtn.click();
   sfx.ctx.state = 'running';
   sfx.ctx.currentTime = 2.0;
   sfx.updateBGM(true, false, 1, 1.0);
-  unlockBtn.click();
-  assert.equal(unlockBtn.style.display, 'none');
+  bar.syncControls();
+  assert.equal(unlockBtn.dataset.audioState, 'running');
 
-  // Pause & Resume buttons
+  // Pause & Resume buttons (VLC play/pause icon toggle)
   pauseBtn.click();
   assert.equal(state.userPaused, true);
-  assert.equal(pauseBtn.textContent, 'Play');
+  assert.equal(pauseBtn.dataset.icon, 'play');
   assert.match(badge.textContent, /PAUSED/);
 
   pauseBtn.click();
   assert.equal(state.userPaused, false);
-  assert.equal(pauseBtn.textContent, 'Pause');
+  assert.equal(pauseBtn.dataset.icon, 'pause');
   assert.equal(flushCalls, 1);
 
   // Speed buttons 0.5x & 4x
