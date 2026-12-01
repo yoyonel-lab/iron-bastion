@@ -1,6 +1,7 @@
 import { createReplayPlayer } from '../core/replay.js';
 import {
   IBR2_BYTES_PER_TICK,
+  LAST_REPLAY_STORAGE_KEY,
   LIVE_FLAG,
   compressReplayBinary,
   decodeReplayBinary,
@@ -8,6 +9,7 @@ import {
   dequantizeAxis,
   dequantizeUnit,
   encodeReplayBinary,
+  hasSavedLocalReplay,
   quantizeAxis,
   quantizeUnit,
 } from '../core/replayFormat.js';
@@ -16,9 +18,10 @@ import { applyCanonicalReplayFrame, createTickInputQueue } from '../core/tickInp
 import { resolveRawBankInput, resolveRawSteerInput } from '../input/steer.js';
 import { createCheckpointStore, createChunkedSeeker } from './replaySeek.js';
 
+export { LAST_REPLAY_STORAGE_KEY };
+
 const FIXED_DT = 1 / 60;
 const INITIAL_CAPACITY = 7200; // 2 minutes @ 60Hz (~57.6 KB)
-export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
 
 function bytesToBase64(bytes) {
   let bin = '';
@@ -714,6 +717,40 @@ export function createReplayRecorder({
     return startReplayFromBytes(base64ToBytes(b64), opts);
   }
 
+  /** Plays back the current in-memory recorded run if available, else the last stored `.ibr2` run. */
+  async function replayCurrentOrLastRun({ storage = globalThis.localStorage, ...opts } = {}) {
+    if (store.getLength() > 0 && mode !== 'replay' && mode !== 'replay_done') {
+      if (preloadAudioScores) await preloadAudioScores();
+      return startReplay(exportBinary(), opts);
+    }
+    return replayLastRun({ storage, ...opts });
+  }
+
+  /** Exports compressed `.ibr2` bytes + filename from current run or saved `localStorage` fallback. */
+  async function exportLastReplayBytes({ storage = globalThis.localStorage } = {}) {
+    if (replayData && (mode === 'replay' || mode === 'replay_done')) {
+      const bytes = await exportCompressed().catch(() => exportBinary());
+      return { bytes, filename: `iron-bastion-${seed || 0}-${replayData.totalTicks || 0}t.ibr2` };
+    }
+    if (store.getLength() > 0) {
+      const bytes = await exportCompressed().catch(() => exportBinary());
+      return { bytes, filename: `iron-bastion-${seed || 0}-${store.getLength()}t.ibr2` };
+    }
+    const b64 = storage?.getItem?.(LAST_REPLAY_STORAGE_KEY);
+    if (!b64) return null;
+    const rawBytes = base64ToBytes(b64);
+    const decoded = await decompressReplayBinary(rawBytes);
+    return { bytes: rawBytes, filename: `iron-bastion-${decoded.seed || 0}-${decoded.totalTicks || 0}t.ibr2` };
+  }
+
+  function hasRecordedRun() {
+    return store.getLength() > 0 || Boolean(replayData && (mode === 'replay' || mode === 'replay_done'));
+  }
+
+  function hasLastReplay(storage = globalThis.localStorage) {
+    return hasRecordedRun() || hasSavedLocalReplay(storage);
+  }
+
   function setAfterTickCallback(fn) {
     afterTickCb = typeof fn === 'function' ? fn : null;
   }
@@ -764,8 +801,12 @@ export function createReplayRecorder({
     exportRecording,
     exportBinary,
     exportCompressed,
+    exportLastReplayBytes,
     saveLastReplay,
     replayLastRun,
+    replayCurrentOrLastRun,
+    hasRecordedRun,
+    hasLastReplay,
     setAfterTickCallback,
     getStatus,
     isRecording: () => mode === 'record',

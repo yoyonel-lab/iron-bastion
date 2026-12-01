@@ -16,11 +16,18 @@ export function createAppController({
   photo,
   uiShell,
   dbg = null,
+  replayActions = null,
   clearTransientInputs = () => {},
 }) {
   function returnToMissionSelect() {
+    replayActions?.cleanupOnTitleReturn?.();
     state.userPaused = false;
+    state.debugClockPaused = false;
+    state.debugSpeedMul = 1;
     clearTransientInputs(keys, state);
+    audio?.setSilentSeek?.(false);
+    audio?.setPauseDuck?.(false);
+    audio?.setSimSpeed?.(1);
     audio?.silenceEngine?.();
     uiShell?.comms?.dismissComms?.();
     world?.arenas?.releaseAll?.();
@@ -138,6 +145,10 @@ export function createAppController({
   commandBus.handle(CMD.UI_DIALOG_KEY, (e) => Boolean(uiShell?.handleDialogKeydown?.(e)));
   commandBus.handle(CMD.UI_START_NAV_KEY, (e) => Boolean(uiShell?.handleStartNavKey?.(e)));
   commandBus.handle(CMD.TRANSITION_SKIP, () => sim.skipTransition?.());
+  commandBus.handle(CMD.REPLAY_WATCH_LAST, () => replayActions?.watchLastReplay?.());
+  commandBus.handle(CMD.REPLAY_SAVE_IBR2, () => replayActions?.saveReplayIbr2?.());
+  commandBus.handle(CMD.REPLAY_IMPORT_BYTES, (payload) => replayActions?.importReplayBytes?.(payload));
+  commandBus.handle(CMD.REPLAY_EXIT, () => replayActions?.exitReplay?.());
 
   return {
     returnToMissionSelect,

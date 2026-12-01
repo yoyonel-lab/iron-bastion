@@ -275,9 +275,21 @@ export function createDebugApi({
     loadReplay: (data, opts) => replay?.loadReplay?.(data, opts) ?? null,
     loadReplayFromUrl: (url, opts) => replay?.loadReplayFromUrl?.(url, opts) ?? null,
     playReplayCut: (url, opts) => replay?.playReplayCut?.(url, opts) ?? null,
-    seekReplayToTick: (tick, opts) => replay?.seekToTick?.(tick, opts) ?? null,
-    seekReplayToSector: (lvl, opts) => replay?.seekToSector?.(lvl, opts) ?? null,
-    getReplayCheckpoints: () => replay?.getSectorCheckpoints?.() ?? [],
+    seekReplayToTick: (tick, opts) => {
+      const recMode = replayRecorder?.getStatus?.().mode;
+      if (recMode === 'replay' || recMode === 'replay_done') return replayRecorder.seekToTick(tick, opts);
+      return replay?.seekToTick?.(tick, opts) ?? null;
+    },
+    seekReplayToSector: (lvl, opts) => {
+      const recMode = replayRecorder?.getStatus?.().mode;
+      if (recMode === 'replay' || recMode === 'replay_done') return replayRecorder.seekToSector(lvl, opts);
+      return replay?.seekToSector?.(lvl, opts) ?? null;
+    },
+    getReplayCheckpoints: () => {
+      const recMode = replayRecorder?.getStatus?.().mode;
+      if (recMode === 'replay' || recMode === 'replay_done') return replayRecorder.getSectorCheckpoints();
+      return replay?.getSectorCheckpoints?.() ?? [];
+    },
     stopReplay: () => replay?.stopReplay?.(),
     getReplayStatus: () => replay?.getStatus?.() ?? null,
     replayRecorder,
