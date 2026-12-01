@@ -191,6 +191,15 @@ tasks:
     cmds:
       - node ./scripts/verify_audio_sync.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
 
+  replay:verify:seek:
+    desc: Prouver les mini-checkpoints secteur (<200o), le seek chunké bit-à-bit, la timeline UI et les gains A/B (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-seek-proof"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_seek_checkpoints.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
   replay:last:
     aliases: [play:last]
     desc: Rejouer dans le navigateur la dernière partie humaine enregistrée localement (?replay=last)

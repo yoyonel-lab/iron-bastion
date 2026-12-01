@@ -504,7 +504,7 @@ test('Suite 3: Replay playback bar UI controls Pause, 0.5x/1x/2x/4x, Audio unloc
     doc: barDoc,
   });
 
-  const children = bar.element.children;
+  const children = bar.element.children.flatMap((c) => (c.children?.length ? c.children : [c]));
   const unlockBtn = children.find((c) => c.id === 'replay-btn-audio');
   const pauseBtn = children.find((c) => c.id === 'replay-btn-pause');
   const restartBtn = children.find((c) => c.id === 'replay-btn-restart');
