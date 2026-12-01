@@ -14,7 +14,9 @@ import {
 import { generateRunSeed, installDeterministicRng } from '../core/rng.js';
 import { applyCanonicalReplayFrame, createTickInputQueue } from '../core/tickInputQueue.js';
 import { resolveRawBankInput, resolveRawSteerInput } from '../input/steer.js';
+import { createCheckpointStore, createChunkedSeeker } from './replaySeek.js';
 
+const FIXED_DT = 1 / 60;
 const INITIAL_CAPACITY = 7200; // 2 minutes @ 60Hz (~57.6 KB)
 export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
 
@@ -154,13 +156,30 @@ export function createReplayRecorder({
   isExternalReplayActive = () => false,
   resolveDefaultDebrisMode = () => 'desktop',
   getVersionInfo = () => null,
+  scene = null,
   flushOutbox = () => {},
+  flushSilentBgm = null,
+  clearOutbox = () => sim?.outbox?.clear?.(),
   preloadAudioScores = null,
+  setSilentSeek = () => {},
   onAudioResync = null,
+  getBgmLogicalSnapshot = null,
+  restoreBgmLogicalSnapshot = null,
+  onCutSeeked = () => {},
   onAfterTick = null,
   initialCapacity = INITIAL_CAPACITY,
 }) {
   const store = createSoaStore(initialCapacity);
+  const checkpoints = createCheckpointStore();
+  const seeker = createChunkedSeeker({
+    state,
+    sim,
+    scene,
+    setSilentSeek,
+    onAudioResync,
+    onCutSeeked,
+    getLoopRef,
+  });
   const _sample = { sxQ: 0, syQ: 0, boostQ: 0, brakeQ: 0, flags: 0 };
 
   let mode = 'idle'; // 'idle' | 'record' | 'record_done' | 'replay' | 'replay_done'
@@ -174,6 +193,7 @@ export function createReplayRecorder({
   let recordedMeta = {};
   let replayData = null;
   let replayPrevLock = false;
+  let lastTrackedLevel = 1;
   let driver = null;
   let pauseAtTicks = null;
   let pendingPauseTick = null;
@@ -270,8 +290,75 @@ export function createReplayRecorder({
     );
   }
 
+  function drainSilentSeekTick() {
+    if (flushSilentBgm) flushSilentBgm();
+    else clearOutbox();
+  }
+
+  function maybeCaptureSectorBoundary(completedTicks) {
+    const curLvl = state.level || 1;
+    if (curLvl <= lastTrackedLevel) return;
+    lastTrackedLevel = curLvl;
+    if (!sim?.captureSectorCheckpoint || checkpoints.has(curLvl)) return;
+    const bytes = sim.captureSectorCheckpoint({
+      tick: completedTicks,
+      replayPrevLock: mode === 'replay' ? replayPrevLock : Boolean(state.rmbHeld),
+      bgm: getBgmLogicalSnapshot?.() ?? null,
+    });
+    checkpoints.set(curLvl, bytes);
+  }
+
+  function resetReplayToTickZero() {
+    tick = 0;
+    replayPrevLock = false;
+    lastTrackedLevel = startLevel;
+    pendingPauseTick = null;
+    tickInputQueue.clear();
+    clearTickInputOverride();
+    state.attractMode = false;
+    state.debrisBudgetMode = debrisBudgetMode;
+    state.fixedVisualStep = fixedVisualStep;
+    installDeterministicRng(state, seed);
+    rawStartMission({ startLevel, jumpToBoss });
+    state.autoFire = false;
+    drainSilentSeekTick();
+    if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+  }
+
+  function restoreCheckpointEntry(entry) {
+    const restored = sim.restoreSectorCheckpoint(entry.bytes);
+    tick = restored.tick;
+    replayPrevLock = restored.replayPrevLock;
+    lastTrackedLevel = restored.level;
+    pendingPauseTick = null;
+    tickInputQueue.clear();
+    clearTickInputOverride();
+    state.attractMode = false;
+    state.debrisBudgetMode = debrisBudgetMode;
+    state.fixedVisualStep = fixedVisualStep;
+    state.autoFire = false;
+    if (restored.bgm && restoreBgmLogicalSnapshot) {
+      restoreBgmLogicalSnapshot(restored.bgm, state.simTime);
+    }
+    if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+  }
+
+  function stepOneSilentReplayTick() {
+    if (!replayData || tick >= replayData.totalTicks) return false;
+    if (tick > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    applyReplayTick();
+    sim.savePrevState?.();
+    sim.stepPhysics(FIXED_DT);
+    drainSilentSeekTick();
+    tick++;
+    maybeCaptureSectorBoundary(tick);
+    return tick < replayData.totalTicks;
+  }
+
   function onTickInput() {
+    if (seeker.isSeeking()) return;
     if (mode === 'replay') {
+      maybeCaptureSectorBoundary(tick);
       applyReplayTick();
       return;
     }
@@ -280,6 +367,7 @@ export function createReplayRecorder({
       return;
     }
     if (mode === 'record') {
+      maybeCaptureSectorBoundary(tick);
       const t0 = performance.now();
       if (driver) recordDriverTick();
       else commitHumanLiveTick(true);
@@ -297,7 +385,7 @@ export function createReplayRecorder({
   }
 
   function onAfterPhysicsTick() {
-    if (mode !== 'record' && mode !== 'replay') return;
+    if (seeker.isSeeking() || (mode !== 'record' && mode !== 'replay')) return;
     const t = tick;
     if (afterTickCb) afterTickCb(t, mode);
     tick++;
@@ -323,6 +411,8 @@ export function createReplayRecorder({
    */
   function beginHumanRun(opts = false, extraMeta = {}) {
     const norm = normalizeStartOpts(opts);
+    seeker.cancel();
+    checkpoints.clear();
     store.reset();
     resetPerf();
     tickInputQueue.clear();
@@ -338,6 +428,7 @@ export function createReplayRecorder({
 
     seed = opts?.seed !== undefined ? opts.seed >>> 0 : generateRunSeed();
     startLevel = norm.startLevel;
+    lastTrackedLevel = startLevel;
     jumpToBoss = norm.jumpToBoss;
     debrisBudgetMode = opts?.debrisBudgetMode || resolveDefaultDebrisMode();
     fixedVisualStep = Boolean(opts?.fixedVisualStep ?? false);
@@ -355,6 +446,8 @@ export function createReplayRecorder({
    * Starts an explicit deterministic recording (human or driven from an ST4D replay).
    */
   function startRecording(opts = {}) {
+    seeker.cancel();
+    checkpoints.clear();
     store.reset();
     resetPerf();
     tickInputQueue.clear();
@@ -370,6 +463,7 @@ export function createReplayRecorder({
     driver = drvData ? createReplayPlayer(drvData) : null;
     seed = (opts.seed ?? drvData?.seed ?? generateRunSeed()) >>> 0;
     startLevel = opts.startLevel ?? drvData?.startLevel ?? 1;
+    lastTrackedLevel = startLevel;
     jumpToBoss = Boolean(opts.jumpToBoss ?? false);
     debrisBudgetMode = opts.debrisBudgetMode ?? resolveDefaultDebrisMode();
     fixedVisualStep = opts.fixedVisualStep ?? Boolean(drvData);
@@ -393,6 +487,9 @@ export function createReplayRecorder({
    */
   function startReplay(payload, opts = {}) {
     const decoded = decodeSyncOrDecoded(payload);
+    seeker.cancel();
+    checkpoints.clear();
+    checkpoints.importBase64Map(decoded.meta?.sectorCheckpoints);
     resetPerf();
     tickInputQueue.clear();
     clearTickInputOverride();
@@ -406,6 +503,7 @@ export function createReplayRecorder({
 
     seed = decoded.seed;
     startLevel = decoded.startLevel;
+    lastTrackedLevel = startLevel;
     jumpToBoss = decoded.jumpToBoss;
     debrisBudgetMode = opts.debrisBudgetMode ?? decoded.debrisBudgetMode;
     fixedVisualStep = opts.fixedVisualStep ?? decoded.fixedVisualStep;
@@ -441,7 +539,95 @@ export function createReplayRecorder({
     getLoopRef?.()?.flushResumeClock?.();
   }
 
+  async function seekToTick(targetTick, opts = {}) {
+    if (!replayData || (mode !== 'replay' && mode !== 'replay_done')) {
+      return { ok: false, reason: 'not_replaying' };
+    }
+    const maxTicks =
+      totalTargetTicks > 0 ? Math.min(totalTargetTicks, replayData.totalTicks) : replayData.totalTicks;
+    const clamped = Math.max(0, Math.min(targetTick | 0, maxTicks));
+    const useCheckpoints = opts.useCheckpoints !== false && typeof sim.restoreSectorCheckpoint === 'function';
+    const plan = useCheckpoints ? checkpoints.findBestForTick(clamped, tick) : { kind: 'restart', tick: 0 };
+    const wasDone = mode === 'replay_done';
+    if (clamped < maxTicks) {
+      mode = 'replay';
+      attachLoop();
+    }
+    const res = await seeker.run({
+      targetTick: clamped,
+      getCurrentTick: () => tick,
+      stepOneTick: stepOneSilentReplayTick,
+      prepareStart: () => {
+        if (plan.kind === 'checkpoint') {
+          restoreCheckpointEntry(plan.entry);
+          return { usedCheckpointLevel: plan.entry.level };
+        }
+        if (plan.kind === 'restart') {
+          resetReplayToTickZero();
+          return { usedCheckpointLevel: null };
+        }
+        return { usedCheckpointLevel: null };
+      },
+      onProgress: opts.onProgress || null,
+      budgetMs: opts.budgetMs,
+      maxTicksPerChunk: opts.maxTicksPerChunk,
+      yieldFrame: opts.yieldFrame,
+      resumeIfEnded: wasDone && !state.userPaused,
+    });
+    if (res.ok && tick >= maxTicks) {
+      mode = 'replay_done';
+      state.debugClockPaused = true;
+    }
+    return res;
+  }
+
+  async function seekToSector(targetLevel, opts = {}) {
+    if (!replayData || (mode !== 'replay' && mode !== 'replay_done')) {
+      return { ok: false, reason: 'not_replaying' };
+    }
+    const lvl = Math.max(1, Math.min(3, targetLevel | 0));
+    if (lvl <= startLevel) return seekToTick(0, opts);
+    const useCheckpoints = opts.useCheckpoints !== false && typeof sim.restoreSectorCheckpoint === 'function';
+    if (useCheckpoints && checkpoints.has(lvl)) {
+      return seekToTick(checkpoints.get(lvl).tick, opts);
+    }
+    const maxTicks =
+      totalTargetTicks > 0 ? Math.min(totalTargetTicks, replayData.totalTicks) : replayData.totalTicks;
+    const wasDone = mode === 'replay_done';
+    mode = 'replay';
+    attachLoop();
+    return seeker.run({
+      targetTick: maxTicks,
+      stopWhen: () => (state.level || 1) >= lvl,
+      getCurrentTick: () => tick,
+      stepOneTick: stepOneSilentReplayTick,
+      prepareStart: () => {
+        if (useCheckpoints) {
+          for (let l = lvl - 1; l > startLevel; l--) {
+            if (checkpoints.has(l)) {
+              const cp = checkpoints.get(l);
+              if ((state.level || 1) >= lvl || tick < cp.tick) {
+                restoreCheckpointEntry(cp);
+                return { usedCheckpointLevel: cp.level };
+              }
+              return { usedCheckpointLevel: null };
+            }
+          }
+        }
+        if ((state.level || 1) >= lvl) resetReplayToTickZero();
+        return { usedCheckpointLevel: null };
+      },
+      onProgress: opts.onProgress || null,
+      budgetMs: opts.budgetMs,
+      maxTicksPerChunk: opts.maxTicksPerChunk,
+      yieldFrame: opts.yieldFrame,
+      resumeIfEnded: wasDone && !state.userPaused,
+    });
+  }
+
   function stop() {
+    seeker.cancel();
+    checkpoints.clear();
     mode = 'idle';
     driver = null;
     replayData = null;
@@ -457,7 +643,9 @@ export function createReplayRecorder({
   }
 
   function exportRecording() {
+    if (mode === 'record') maybeCaptureSectorBoundary(tick);
     const views = store.snapshotViews();
+    const sectorCheckpoints = checkpoints.exportBase64Map();
     return {
       format: 'IBR2',
       seed,
@@ -470,17 +658,32 @@ export function createReplayRecorder({
         ...recordedMeta,
         finalScore: state.score,
         endFsm: state.fsm?.current || null,
+        ...(sectorCheckpoints ? { sectorCheckpoints } : {}),
       },
       ...views,
     };
   }
 
+  function exportCurrentPayload() {
+    if (replayData && (mode === 'replay' || mode === 'replay_done')) {
+      const sectorCheckpoints = checkpoints.exportBase64Map();
+      return {
+        ...replayData,
+        meta: {
+          ...(replayData.meta || {}),
+          ...(sectorCheckpoints ? { sectorCheckpoints } : {}),
+        },
+      };
+    }
+    return exportRecording();
+  }
+
   function exportBinary() {
-    return encodeReplayBinary(exportRecording());
+    return encodeReplayBinary(exportCurrentPayload());
   }
 
   function exportCompressed() {
-    return compressReplayBinary(exportRecording());
+    return compressReplayBinary(exportCurrentPayload());
   }
 
   function writeStorageBytes(storage, bytes) {
@@ -522,6 +725,9 @@ export function createReplayRecorder({
       mode,
       tick,
       totalTargetTicks,
+      totalTicks: replayData?.totalTicks ?? recordedTicks,
+      seeking: seeker.isSeeking(),
+      checkpoints: checkpoints.list(),
       pendingPauseTick,
       seed,
       startLevel,
@@ -548,6 +754,10 @@ export function createReplayRecorder({
     startRecording,
     startReplay,
     startReplayFromBytes,
+    seekToTick,
+    seekToSector,
+    getSectorCheckpoints: () => checkpoints.list(),
+    isSeeking: () => seeker.isSeeking(),
     noteRetrySector,
     resumeFromPause,
     stop,
