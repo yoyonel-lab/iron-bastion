@@ -31,9 +31,9 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Iron Bastion — Telemetry</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111114'/%3E%3Cpath d='M16 5l9 19-9-4-9 4z' fill='%23e4e4e7'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="../vendor/webawesome/styles/webawesome.css">
-  <link rel="stylesheet" href="assets/dashboard.css">
-  <script type="module" src="assets/dashboard.js"></script>
+  <link rel="stylesheet" href="<?= ib_h($waCssUrl ?? '../vendor/webawesome/styles/webawesome.css') ?>">
+  <link rel="stylesheet" href="<?= ib_h($dashCssUrl ?? 'assets/dashboard.css') ?>">
+  <script type="module" src="<?= ib_h($dashJsUrl ?? 'assets/dashboard.js') ?>"></script>
 </head>
 <body>
 <div class="wrap">
@@ -55,6 +55,7 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
         <wa-button size="s" variant="neutral" appearance="outlined" href="?<?= ib_h($qsBase) ?>&amp;format=json">JSON</wa-button>
         <form method="post" class="logout-form">
           <input type="hidden" name="action" value="logout">
+          <input type="hidden" name="csrf" value="<?= ib_h($csrfToken) ?>">
           <wa-button type="submit" size="s" variant="neutral" appearance="outlined">Lock</wa-button>
         </form>
       </div>
@@ -65,7 +66,7 @@ $hasSecondaryFilters = $refFilter !== '' || $commitFilter !== '' || $presetFilte
     <div class="kpi-cell">
       <div class="kpi-lbl">Sessions</div>
       <div class="kpi-val mono"><?= (int) $kpis['totalSessions'] ?></div>
-      <div class="kpi-sub"><?= (int) $kpis['playSessions'] ?> played &middot; <?= (int) $kpis['mobileCount'] ?> mob / <?= (int) $kpis['desktopCount'] ?> desk</div>
+      <div class="kpi-sub"><?= (int) $kpis['playSessions'] ?> played &middot; <?= (int) $kpis['mobileCount'] ?> mob<?php if ((int) ($kpis['tabletCount'] ?? 0) > 0): ?> / <?= (int) $kpis['tabletCount'] ?> tab<?php endif; ?> / <?= (int) $kpis['desktopCount'] ?> desk</div>
     </div>
     <div class="kpi-cell">
       <div class="kpi-lbl">Median FPS</div>

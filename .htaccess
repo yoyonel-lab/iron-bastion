@@ -68,6 +68,7 @@ RewriteRule ^(.+?)/?$ $1.html [L]
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
 
   <FilesMatch "\.(br|gz)$">
     Header append Vary "Accept-Encoding"

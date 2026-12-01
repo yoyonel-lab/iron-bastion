@@ -48,20 +48,29 @@ case "${ACTION}" in
     echo "Pulled telemetry snapshot -> .telemetry/telemetry.sqlite ($(wc -c < "${LOCAL_DB_PATH}") bytes)"
     ;;
   init-token)
-    ROTATE="${2:-}"
-    TOKEN="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
+    FLAG="${2:-}"
+    RESULT="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
+      umask 077
       mkdir -p \"\$HOME/iron-bastion-data\"
       chmod 700 \"\$HOME/iron-bastion-data\"
       TOK_FILE=\"\$HOME/iron-bastion-data/dashboard.token\"
-      if [ ! -f \"\${TOK_FILE}\" ] || [ \"${ROTATE}\" = \"--rotate\" ]; then
+      CREATED=0
+      if [ ! -f \"\${TOK_FILE}\" ] || [ \"${FLAG}\" = \"--rotate\" ]; then
         php -r 'echo bin2hex(random_bytes(24));' > \"\${TOK_FILE}\"
         chmod 600 \"\${TOK_FILE}\"
+        CREATED=1
       fi
-      cat \"\${TOK_FILE}\"
+      echo \"\${CREATED}:\$(cat \"\${TOK_FILE}\")\"
     ")"
+    CREATED="${RESULT%%:*}"
+    TOKEN="${RESULT#*:}"
     echo "Dashboard URL : ${O2SWITCH_URL}api/dashboard.php"
-    echo "Access Token  : ${TOKEN}"
+    if [[ "${CREATED}" == "1" || "${FLAG}" == "--show" ]]; then
+      echo "Access Token  : ${TOKEN}"
+    else
+      echo "Access Token  : ${TOKEN:0:6}…${TOKEN: -4} (hidden; pass --show to print or --rotate to regenerate)"
+    fi
     echo "(Stored remotely in \$HOME/iron-bastion-data/dashboard.token, chmod 600)"
     ;;
   migrate-status)

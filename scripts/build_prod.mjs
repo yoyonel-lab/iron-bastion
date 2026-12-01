@@ -175,7 +175,12 @@ function precompressDist(minBytes = 1024) {
 
   for (const file of files) {
     const rel = path.relative(DIST_DIR, file);
-    if (rel.startsWith(`api${path.sep}`) || rel === 'manifest.json') continue;
+    if (
+      (rel.startsWith(`api${path.sep}`) && !rel.startsWith(`api${path.sep}assets${path.sep}`)) ||
+      rel === 'manifest.json'
+    ) {
+      continue;
+    }
     if (!isCompressiblePath(file)) continue;
     const buf = fs.readFileSync(file);
     if (buf.length < minBytes) continue;

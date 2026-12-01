@@ -13,14 +13,29 @@ export function contentHash(buf, len = 8) {
 }
 
 export function minifyCss(css) {
-  return css
-    .replace(/\/\*[\s\S]*?\*\//g, '')
+  const preserved = [];
+  const stash = (match) => {
+    const idx = preserved.length;
+    preserved.push(match);
+    return `__CSS_STR_${idx}__`;
+  };
+  // Single-pass lexical scan: strip comments before quotes (so apostrophes like `doesn't` in comments
+  // never start a string literal) while protecting url(...) and quoted strings from whitespace rules.
+  const safe = css.replace(
+    /\/\*[\s\S]*?\*\/|url\(\s*(?:'[^']*'|"[^"]*"|[^)'"]*)\s*\)|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,
+    (match) => (match.startsWith('/*') ? '' : stash(match))
+  );
+
+  const minified = safe
     .replace(/\s+/g, ' ')
-    .replace(/\s*([{}:;,>~])\s*/g, '$1')
+    .replace(/\s*([{};,>~])\s*/g, '$1')
+    .replace(/:\s+/g, ':')
     .replace(/;}/g, '}')
     .replace(/@media\s*\(/g, '@media (')
     .replace(/and\(/g, 'and (')
     .trim();
+
+  return minified.replace(/__CSS_STR_(\d+)__/g, (_m, i) => preserved[Number(i)]);
 }
 
 export function rewriteIndexHtml(html, { mainFile, preloadFiles = [], cssFile }) {

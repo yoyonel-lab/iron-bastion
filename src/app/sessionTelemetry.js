@@ -21,11 +21,23 @@ function truncate(val, maxLen) {
     .slice(0, maxLen);
 }
 
+function randomHexToken(byteLen, cryptoObj = globalThis.crypto) {
+  if (typeof cryptoObj?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(byteLen);
+    cryptoObj.getRandomValues(bytes);
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
+    return out;
+  }
+  const ts = Date.now().toString(36);
+  const r1 = Math.floor(Math.random() * 1e12).toString(36);
+  const r2 = Math.floor(Math.random() * 1e12).toString(36);
+  return `ib_${ts}_${r1}${r2}`.slice(0, Math.max(16, byteLen * 2));
+}
+
 function generateSessionId(cryptoObj = globalThis.crypto) {
   if (typeof cryptoObj?.randomUUID === 'function') return cryptoObj.randomUUID();
-  const ts = Date.now().toString(36);
-  const rnd = Math.floor(Math.random() * 1e12).toString(36);
-  return `ib_${ts}_${rnd}`.slice(0, 32);
+  return `ib_${randomHexToken(12, cryptoObj)}`.slice(0, 32);
 }
 
 /** Sanitizes the optional `?ref=<tag>` URL parameter used to label test cohorts. */
@@ -252,7 +264,9 @@ export function createSessionTelemetry({
   fetchFn = globalThis.fetch,
 } = {}) {
   const allowedByEnv = shouldEnableTelemetry({ settings, win, nav, urlParams });
-  const sessionId = generateSessionId(win?.crypto || globalThis.crypto);
+  const cryptoObj = win?.crypto || globalThis.crypto;
+  const sessionId = generateSessionId(cryptoObj);
+  const writeKey = randomHexToken(16, cryptoObj);
   const ref = sanitizeRefTag(urlParams?.get?.('ref') || '');
   const startedAtMs = perf?.now ? perf.now() : Date.now();
   const hardware = detectHardwareProfile({ renderer, postfx, win, nav });
@@ -416,6 +430,7 @@ export function createSessionTelemetry({
     return {
       v: 1,
       sessionId,
+      writeKey,
       reason: truncate(String(reason), 24),
       ref,
       build: {

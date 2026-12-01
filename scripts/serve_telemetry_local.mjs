@@ -13,7 +13,7 @@ import { collectBuildVersion } from './lib/build_version.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.1-apache';
-const DEV_TOKEN = 'local-dev-token-iron-bastion';
+const DEV_TOKEN = 'local-dev-token-iron-bastion-0000001';
 
 function parseArgs(argv) {
   const opts = { port: 8088, pull: false, seed: false };

@@ -726,6 +726,7 @@ test('telemetry captures GPU profile and AA/bloom/GI/water config fields and mig
     urlParams: new URLSearchParams('ref=qa'),
   });
   const payload = tel.buildPayload('test');
+  assert.match(payload.writeKey, /^[a-zA-Z0-9_-]{16,64}$/, 'Session payload must include a valid writeKey');
   assert.equal(payload.hardware.gpuProfileId, 'TBDR_MOBILE');
   assert.equal(payload.hardware.gpuProfileArch, 'tbdr');
   assert.equal(payload.hardware.gpuProfileSource, 'renderer');
@@ -765,8 +766,30 @@ test('telemetry captures GPU profile and AA/bloom/GI/water config fields and mig
     'aniso_active',
     'gi_mode',
     'water_refl_mode',
+    'write_key_hash',
   ]) {
-    assert.ok(cols.includes(col), `Expected migration 005 column ${col}`);
+    assert.ok(cols.includes(col), `Expected migration column ${col}`);
   }
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all()
+    .map((r) => r.name);
+  assert.ok(tables.includes('dash_sessions'), 'Expected migration 006 dash_sessions table');
+  const rateCols = db
+    .prepare('PRAGMA table_info(rate_limit)')
+    .all()
+    .map((r) => r.name);
+  assert.ok(rateCols.includes('expires_at'), 'Expected migration 006 rate_limit.expires_at column');
+
+  // Invariant: IB_LATEST_SCHEMA_VERSION in api/src/migrator.php MUST match max migration file number
+  const maxMigVer = Math.max(...files.map((f) => Number.parseInt(f.slice(0, 3), 10)));
+  const migratorSrc = fs.readFileSync(path.resolve(process.cwd(), 'api/src/migrator.php'), 'utf8');
+  const mConst = migratorSrc.match(/const\s+IB_LATEST_SCHEMA_VERSION\s*=\s*(\d+)\s*;/);
+  assert.ok(mConst, 'IB_LATEST_SCHEMA_VERSION constant missing in api/src/migrator.php');
+  assert.equal(
+    Number.parseInt(mConst[1], 10),
+    maxMigVer,
+    `IB_LATEST_SCHEMA_VERSION (${mConst[1]}) must match highest migration (${maxMigVer})`
+  );
   db.close();
 });

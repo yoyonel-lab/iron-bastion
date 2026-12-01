@@ -8,7 +8,7 @@ export default [
   },
   js.configs.recommended,
   {
-    files: ['src/**/*.js'],
+    files: ['src/**/*.js', 'api/assets/**/*.js'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',

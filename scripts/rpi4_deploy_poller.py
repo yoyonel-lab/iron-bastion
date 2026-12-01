@@ -121,7 +121,12 @@ def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="st
         "docs": (f"{BASE_URL}docs/", 200),
         "version": (f"{BASE_URL}version.json", 200),
         "api": (f"{BASE_URL}api/telemetry.php", 405),
+        "dash": (f"{BASE_URL}api/dashboard.php", 401),
+        "dash.js": (f"{BASE_URL}api/assets/dashboard.js", 200),
+        "dash.css": (f"{BASE_URL}api/assets/dashboard.css", 200),
+        "wa.css": (f"{BASE_URL}vendor/webawesome/styles/webawesome.css", 200),
         "src": (f"{BASE_URL}api/src/db.php", 403),
+        "views": (f"{BASE_URL}api/views/dashboard.php", 403),
         "mig": (f"{BASE_URL}api/migrations/001_initial_schema.sql", 403),
         "runner": (f"{BASE_URL}api/migrate.php", 403),
     }
@@ -195,10 +200,16 @@ def deploy_run(run_info):
         ])
 
     switch_cmd = (
-        f"set -e; "
+        f"set -euo pipefail; "
+        f"if [ -f {shlex.quote(remote_release + '/api/migrate.php')} ]; then "
+        f"php {shlex.quote(remote_release + '/api/migrate.php')} up; "
+        f"fi; "
+        f"touch {shlex.quote(remote_release)}; "
         f"ln -sfn {shlex.quote(rel_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
-        f"ls -1dt {shlex.quote(REMOTE_RELEASES_DIR)}/* 2>/dev/null | tail -n +{KEEP_RELEASES + 1} | xargs -r rm -rf"
+        f"pkill -USR1 -u \"${{USER}}\" lsphp >/dev/null 2>&1 || pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true; "
+        f"(ls -1dr {shlex.quote(REMOTE_RELEASES_DIR)}/* 2>/dev/null | grep -vxF {shlex.quote(remote_release)} || true) "
+        f"| tail -n +{KEEP_RELEASES} | xargs -r rm -rf"
     )
     run(["ssh", "-o", "BatchMode=yes", SSH_HOST, switch_cmd])
     verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
