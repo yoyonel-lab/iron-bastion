@@ -67,15 +67,17 @@ Détection automatique à chaud ou dès le premier input sur une manette déjà 
 - **Barre d'actions cliquable & tactile (`#touch-photo-bar`)** : disponible sur **desktop et mobile** (même lorsque `HIDE UI` masque `#hud`) avec `TARGET`, `RESET`, `HIDE UI` et `RESUME`.
 - `Tab` / `△` (`TARGET`) alterne entre `Arwing MK-IV`, ennemi le plus proche, point de repère secteur et boss actif ; `R` / `□` / `R3` (`RESET`) recadre ; `H` / `SHARE` / `L3` masque le HUD ; `P` / `Échap` / `○` / `OPTIONS` reprend le vol.
 
-## Barre de Lecture Replay (`task replay:last` · `task replay:watch`)
+## Replays & Lecteur Transport Style VLC (`task play` · `task play:prod` · `task replay:last` · `task replay:watch`)
 
-En mode replay (`?replay=last` après une partie `task play`, ou `?replay=replays/<cible>.replay.json`), une barre compacte (`#replay-playback-bar`, `0` empreinte en jeu normal) apparaît en bas d'écran sur desktop et mobile :
+Les replays sont accessibles directement depuis les menus du jeu sans URL ni console, ainsi que via les commandes Taskfile :
 
-- **Timeline & Scrubber (`#replay-scrubber`)** : glisser le curseur pour prévisualiser l'horodatage (`mm:ss / mm:ss`) puis relâcher pour exécuter un seek silencieux avant/arrière chunké (`0` gel UI, `0` divergence bit-à-bit, ré-ancrage WebAudio immédiat).
-- **Saut secteur (`S1` · `S2` · `S3`)** : saute directement à l'entrée du secteur ciblé. Les secteurs dotés d'un mini-checkpoint `192 o` en cache s'affichent avec une bordure vert émeraude (restauration instantanée `< 7 ms`, `0` tick simulé).
-- **Audio** : déverrouille `AudioContext` en 1 clic/tap si l'autoplay navigateur l'a suspendu (se masque automatiquement dès que l'audio tourne).
-- **Pause / Play** : fige la simulation, coupe proprement les voix MIDI actives (`0` note résiduelle) et ré-ancre la musique sur `simTime` à la reprise (`Δ < 20 ms`).
-- **Vitesse (`0.5×`, `1×`, `2×`, `4×`)** : `0.5×` (demi-tempo) et `2×` (double tempo) jouent le MIDI sans distorsion de pitch ; `4×` passe en mode `FF-MUTE` (`0` voix, `0` drop) puis ré-ancre instantanément le morceau au retour `<= 2×`.
-- **Restart** : relance le replay depuis le tick `0` à `1×` avec `ensureLevel2Scores()` préchargé.
-- **Export / Import `.ibr2` (`Exp` · `Imp`)** : télécharge le replay courant au format `IBR2+gzip` (incluant ses mini-checkpoints secteur) ou importe un fichier `.ibr2` local directement sans ouvrir de console debug.
-- **Badge live** : affiche la piste active, `sim`, `ctx`, l'écart `Δ ms` et le compteur de resynchronisations `R<n>`.
+- **Écran Titre (`#start-screen`)** :
+  - `▶ WATCH LAST REPLAY` : affiché uniquement lorsqu'une partie précédente est enregistrée dans `localStorage` (`0` empreinte visuelle avant la première sortie).
+  - `📂 IMPORT .IBR2` : ouvre directement un fichier `.ibr2` exporté localement.
+- **Écran de Fin (`#end-screen`, Victoire / Défaite)** : `▶ WATCH REPLAY` (rejoue instantanément la sortie qui vient de se terminer), `⬇ SAVE .IBR2` (télécharge le fichier compressé `IBR2+gzip` avec ses mini-checkpoints secteur) et `📂 IMPORT .IBR2`.
+- **Lecteur Replay (`#replay-playback-bar`, style VLC, chargé en lazy)** : masque automatiquement les contrôles tactiles de vol sur mobile (`body.replay-deck-open`) et expose :
+  - **Barre de seek pleine largeur** : horodatage courant à gauche (`00:00`), curseur `#replay-scrubber` (prévisualisation au glisser, seek silencieux chunké au relâcher, `0` gel UI, `0` divergence bit-à-bit) et durée totale à droite (`04:14`).
+  - **Commandes de transport** : `▶ / ⏸` (Play/Pause avec flush MIDI sans clic), `⏮` (Secteur précédent / Retour `00:00`), `■` (Stop & Exit Replay — retour immédiat au menu titre sans recharger la page), `⏭` (Secteur suivant) et `↺` (Restart à `1×`).
+  - **Chapitres secteur (`S1` · `S2` · `S3`)** : saut direct à l'entrée du secteur ; bordure vert émeraude lorsqu'un mini-checkpoint `192 o` est en cache (restauration `< 7 ms`, `0` tick simulé).
+  - **Vitesse (`0.5×`, `1×`, `2×`, `4×`)** : `0.5×` et `2×` jouent le MIDI sans altérer la hauteur ; `4×` passe en `FF-MUTE` puis ré-ancre instantanément la piste au retour `<= 2×`.
+  - **Fichiers & Audio (à droite)** : `⬇` (sauvegarder `.ibr2`), `📂` (ouvrir `.ibr2`), `🔊 / 🔇` (déverrouiller `AudioContext` ou couper/réactiver le son) et bandeau de télémétrie live (`BGM`, `sim`, `ctx`, `Δ ms`, `R<n>`).
