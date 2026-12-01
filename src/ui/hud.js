@@ -496,6 +496,7 @@ export function createHudController({
     const isCritical =
       caps.started && !caps.ended && !inTransition && isCriticalVitals(Math.round(state.shield), airframePct);
     const bossCtx = updateBossHud(clockStr, shieldPulsing, isCritical);
+    if (nowMs < prevHudMs) prevHudMs = Math.max(0, nowMs - 16.6667);
     const visualDt = caps.simFrozen ? 0 : Math.min(0.06, Math.max(0, (nowMs - prevHudMs) / 1000));
     prevHudMs = nowMs;
     overlays.update({

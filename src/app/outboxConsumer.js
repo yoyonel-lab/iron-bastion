@@ -43,6 +43,7 @@ export function createOutboxConsumer({
   onRingCollect = null,
   onScorePop = null,
   onMissionEnd = null,
+  onMissionStart = null,
 } = {}) {
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
   const { endScreen, sectorBanner } = resolveUiScreens(uiScreens, doc);
@@ -92,6 +93,7 @@ export function createOutboxConsumer({
       tracker.shotsHit = 0;
       endScreen?.hide?.();
       sectorBanner?.showMissionHud?.();
+      onMissionStart?.();
     },
     [SIM_EVENT.MISSION_UI_END]: (e) => {
       const report = buildEndReport(e);
@@ -118,7 +120,7 @@ export function createOutboxConsumer({
       return;
     }
     trackCombatTelemetry(slot);
-    if (audio?.processOutboxEvent(slot)) return;
+    if (audio?.processOutboxEvent(slot, state?.simTime ?? null)) return;
     handlers[slot.type]?.(slot);
   }
 

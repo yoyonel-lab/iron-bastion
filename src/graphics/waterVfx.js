@@ -1004,13 +1004,18 @@ export function createWaterVfx(scene, textures, settings = null) {
     emitAccumL = 0;
     emitAccumR = 0;
     enemySprayAccum = 0;
+    mistCursor = 0;
+    splashCursor = 0;
+    prng = 0x9e3779b9;
     lastLevel = -1;
+    lastScrollZ = 0;
     stats.intensityL = 0;
     stats.intensityR = 0;
     stats.wakeVisible = false;
     stats.enemyWakeActive = 0;
     stats.mistActive = 0;
     stats.splashActive = 0;
+    stats.splashTotal = 0;
   }
 
   function emitWingSpray(side, tip, intensity, waterY, forwardSpeed, speedProf, biomeMix, dt) {

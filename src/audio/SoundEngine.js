@@ -238,6 +238,16 @@ export class SoundEngine {
     this._onVisibilityChange = null;
     this._onDeviceChange = null;
     this._loadLevel2Module = () => import('./level2BgmData.js');
+    this._bgmLogical = {
+      trackKey: null,
+      level: 1,
+      isBoss: false,
+      playing: false,
+      trackStartSimTime: 0,
+      songTimeSec: 0,
+      loopDurSec: 0,
+      xfadeUntilSimTime: 0,
+    };
   }
 
   _buildPeriodicWaves() {
@@ -856,6 +866,14 @@ export class SoundEngine {
     this.activeScoreState = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
+    if (this._bgmLogical) {
+      this._bgmLogical.trackKey = null;
+      this._bgmLogical.playing = false;
+      this._bgmLogical.trackStartSimTime = 0;
+      this._bgmLogical.songTimeSec = 0;
+      this._bgmLogical.loopDurSec = 0;
+      this._bgmLogical.xfadeUntilSimTime = 0;
+    }
     if (this.bgmXfadeGain?.gain && this.ctx) {
       this.bgmXfadeGain.gain.cancelScheduledValues?.(this.ctx.currentTime);
       this.bgmXfadeGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
@@ -2612,7 +2630,10 @@ export class SoundEngine {
     this._duckMix(0.62, 0.12, 0.55);
   }
 
-  crossfadeBgm(durSec = 0.8) {
+  crossfadeBgm(durSec = 0.8, simTimeSec = null) {
+    if (this._bgmLogical && Number.isFinite(simTimeSec)) {
+      this._bgmLogical.xfadeUntilSimTime = simTimeSec + Math.max(0.12, durSec * 0.45);
+    }
     if (!this.ctx || !this.bgmXfadeGain) return;
     const now = this.ctx.currentTime;
     const half = Math.max(0.12, durSec * 0.45);
@@ -2683,7 +2704,58 @@ export class SoundEngine {
     return this._level2ScoresPromise;
   }
 
-  updateBGM(isPlaying, isBoss = false, level = 1) {
+  _resolveBgmTrackKey(isBoss, level) {
+    if (level === 3) return isBoss ? 'boss3' : 'level3';
+    if (level === 2) return isBoss ? 'boss2' : 'level2';
+    return isBoss ? 'boss1' : 'phase1';
+  }
+
+  _updateLogicalBgm(isPlaying, isBoss, level, simTimeSec) {
+    const lg = this._bgmLogical;
+    if (!lg) return;
+    lg.playing = Boolean(isPlaying);
+    if (!isPlaying) return;
+    const t = Number.isFinite(simTimeSec) ? simTimeSec : lg.songTimeSec;
+    const nextKey = this._resolveBgmTrackKey(isBoss, level);
+    const switching = lg.xfadeUntilSimTime > 0 && t < lg.xfadeUntilSimTime && lg.trackKey !== null;
+    if (!switching && lg.trackKey !== nextKey) {
+      lg.trackKey = nextKey;
+      lg.level = level;
+      lg.isBoss = Boolean(isBoss);
+      lg.trackStartSimTime = t;
+      lg.xfadeUntilSimTime = 0;
+    }
+    const st = this.getScoreState(lg.trackKey || nextKey);
+    const sc = st?.score;
+    const loopDur = sc && sc.bpm > 0 && sc.ppq > 0 ? (sc.totalTicks * 60) / (sc.bpm * sc.ppq) : 0;
+    lg.loopDurSec = loopDur;
+    const elapsed = Math.max(0, t - lg.trackStartSimTime);
+    lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
+  }
+
+  getBgmState() {
+    const lg = this._bgmLogical;
+    const st = this.activeScoreState;
+    let audioCtxSongTimeSec = null;
+    if (this.ctx && st && st.loopStart > 0 && st.score?.bpm > 0 && st.score?.ppq > 0) {
+      const loopDur = (st.score.totalTicks * 60) / (st.score.bpm * st.score.ppq);
+      const raw = Math.max(0, this.ctx.currentTime - st.loopStart);
+      audioCtxSongTimeSec = loopDur > 0 ? raw % loopDur : raw;
+    }
+    return {
+      trackKey: lg?.trackKey ?? null,
+      level: lg?.level ?? 1,
+      isBoss: Boolean(lg?.isBoss),
+      playing: Boolean(lg?.playing),
+      songTimeSec: lg?.songTimeSec ?? 0,
+      loopDurSec: lg?.loopDurSec ?? 0,
+      audioCtxState: this.ctx?.state ?? 'uninitialized',
+      audioCtxSongTimeSec,
+    };
+  }
+
+  updateBGM(isPlaying, isBoss = false, level = 1, simTimeSec = null) {
+    this._updateLogicalBgm(isPlaying, isBoss, level, simTimeSec);
     if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
     if (level === 2 && !this._level2ScoresLoaded) {

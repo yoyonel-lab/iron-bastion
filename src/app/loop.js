@@ -60,6 +60,7 @@ export function createGameLoop({
   let rafId = null;
   let running = false;
   let beforePhysicsStep = null;
+  let afterPhysicsTick = null;
 
   const loopStats = {
     frameHistoryMs,
@@ -78,53 +79,22 @@ export function createGameLoop({
     beforePhysicsStep = typeof fn === 'function' ? fn : null;
   }
 
-  function onVisibilityChange() {
-    if (document.visibilityState === 'visible') flushResumeClock();
+  function setAfterPhysicsTick(fn) {
+    afterPhysicsTick = typeof fn === 'function' ? fn : null;
   }
 
-  function isSimFrozen() {
-    return Boolean(
-      getStateCaps(state.fsm.current).simFrozen || state.debugClockPaused || state.userPaused || isPaused()
-    );
+  function syncActiveBossMatrices() {
+    const activeBoss = state.level === 3 ? boaBoss : state.level === 2 ? canyonBoss : boss;
+    if (activeBoss?.root?.visible) activeBoss.root.updateMatrixWorld(true);
   }
 
-  function stepSimulation(realDt) {
-    const simStart = performance.now();
-    pollInputs(Math.min(realDt, 0.05));
-    const userPaused = Boolean(state.userPaused || isPaused());
-    if (!isSimFrozen()) {
-      const speedMul = state.debugSpeedMul ?? 1;
-      accumulator += Math.min(realDt, 0.1) * speedMul;
-      if (accumulator >= FIXED_DT) restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
-      while (accumulator >= FIXED_DT) {
-        if (beforePhysicsStep) beforePhysicsStep();
-        sim.savePrevState();
-        sim.stepPhysics(FIXED_DT);
-        onPhysicsTick();
-        accumulator -= FIXED_DT;
-      }
-      frozenAlpha = accumulator / FIXED_DT;
-    }
-    if (!state.debugClockPaused && !userPaused) onAfterPhysics(realDt);
-    loopStats.lastSimCpuMs = performance.now() - simStart;
-  }
-
-  function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT, rawDtMs = renderDt * 1000) {
-    const prepStart = performance.now();
-    const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, alpha);
-    skyUniforms.uTime.value = shaderTime;
-    skyUniforms.uScrollZ.value = renderScrollZ;
-    oceanUniforms.uTime.value = shaderTime;
-    oceanUniforms.uScrollZ.value = renderScrollZ;
-    const biomeMix = state.biomeMix || 0;
-    const jungleMix = state.jungleMix || 0;
-    updateBiome(biomeMix, jungleMix, state.plateauY || 0);
-    const cinematicPass = postfx.getCinematicPass();
-    if (cinematicPass) cinematicPass.uniforms.uTime.value = shaderTime;
+  function stepFixedVisualsForTick() {
+    const t = state.simTime || 0;
+    const scrollZ = state.worldScrollZ || 0;
     const activeCamera = postfx.getCamera?.() || camera;
     applyInterpolatedTransforms({
-      alpha,
-      liveTime: shaderTime,
+      alpha: 1.0,
+      liveTime: t,
       state,
       kin,
       arwing,
@@ -140,18 +110,114 @@ export function createGameLoop({
       speedLines,
       arenas,
       ringCollectVfx,
-      renderDt,
+      renderDt: FIXED_DT,
     });
-    waterVfx?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ });
-    waterPenetration?.update?.({ dt: renderDt, state, arwing, arenas, renderScrollZ, waterVfx });
+    waterVfx?.update?.({ dt: FIXED_DT, state, arwing, arenas, renderScrollZ: scrollZ });
+    waterPenetration?.update?.({ dt: FIXED_DT, state, arwing, arenas, renderScrollZ: scrollZ, waterVfx });
+    postfx.updateSunFlare?.({ dt: FIXED_DT, biomeMix: state.biomeMix || 0, jungleMix: state.jungleMix || 0 });
+    if (getStateCaps(state.fsm.current).started && !state.attractMode) {
+      loopStats.frameCount = frameCount;
+      hud.updateHud(t * 1000, loopStats);
+    }
+  }
+
+  function onVisibilityChange() {
+    if (document.visibilityState === 'visible') flushResumeClock();
+  }
+
+  function isSimFrozen() {
+    return Boolean(
+      getStateCaps(state.fsm.current).simFrozen || state.debugClockPaused || state.userPaused || isPaused()
+    );
+  }
+
+  function executeSingleTick(alwaysAfterPhysics) {
+    restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
+    if (beforePhysicsStep) beforePhysicsStep();
+    syncActiveBossMatrices();
+    sim.savePrevState();
+    sim.stepPhysics(FIXED_DT);
+    onPhysicsTick();
+    if (alwaysAfterPhysics || state.fixedVisualStep) onAfterPhysics(FIXED_DT);
+    if (state.fixedVisualStep) stepFixedVisualsForTick();
+    if (afterPhysicsTick) afterPhysicsTick();
+  }
+
+  function stepSimulation(realDt) {
+    const simStart = performance.now();
+    pollInputs(Math.min(realDt, 0.05));
+    const userPaused = Boolean(state.userPaused || isPaused());
+    if (!isSimFrozen()) {
+      const speedMul = state.debugSpeedMul ?? 1;
+      accumulator += Math.min(realDt, 0.1) * speedMul;
+      if (accumulator >= FIXED_DT) restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
+      while (accumulator >= FIXED_DT && !isSimFrozen()) {
+        executeSingleTick(false);
+        accumulator -= FIXED_DT;
+      }
+      frozenAlpha = state.fixedVisualStep ? 1.0 : accumulator / FIXED_DT;
+    }
+    if (!state.fixedVisualStep && !state.debugClockPaused && !userPaused) onAfterPhysics(realDt);
+    loopStats.lastSimCpuMs = performance.now() - simStart;
+  }
+
+  function resolveFrameParams(alpha, shaderTime, nowMs, renderDt) {
+    if (!state.fixedVisualStep) {
+      return { effAlpha: alpha, effShaderTime: shaderTime, effRenderDt: renderDt, effNowMs: nowMs };
+    }
+    const t = state.simTime || 0;
+    return { effAlpha: 1.0, effShaderTime: t, effRenderDt: 0, effNowMs: t * 1000 };
+  }
+
+  function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT, rawDtMs = renderDt * 1000) {
+    const prepStart = performance.now();
+    const { effAlpha, effShaderTime, effRenderDt, effNowMs } = resolveFrameParams(
+      alpha,
+      shaderTime,
+      nowMs,
+      renderDt
+    );
+    const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, effAlpha);
+    skyUniforms.uTime.value = effShaderTime;
+    skyUniforms.uScrollZ.value = renderScrollZ;
+    oceanUniforms.uTime.value = effShaderTime;
+    oceanUniforms.uScrollZ.value = renderScrollZ;
+    const biomeMix = state.biomeMix || 0;
+    const jungleMix = state.jungleMix || 0;
+    updateBiome(biomeMix, jungleMix, state.plateauY || 0);
+    const cinematicPass = postfx.getCinematicPass();
+    if (cinematicPass) cinematicPass.uniforms.uTime.value = effShaderTime;
+    const activeCamera = postfx.getCamera?.() || camera;
+    applyInterpolatedTransforms({
+      alpha: effAlpha,
+      liveTime: effShaderTime,
+      state,
+      kin,
+      arwing,
+      boss,
+      canyonBoss,
+      boaBoss,
+      camera,
+      renderCamera: activeCamera,
+      orbitControls,
+      sceneryList,
+      canyonSceneryList,
+      jungleSceneryList,
+      speedLines,
+      arenas,
+      ringCollectVfx,
+      renderDt: effRenderDt,
+    });
+    waterVfx?.update?.({ dt: effRenderDt, state, arwing, arenas, renderScrollZ });
+    waterPenetration?.update?.({ dt: effRenderDt, state, arwing, arenas, renderScrollZ, waterVfx });
     contactAo?.update?.({
       arwing,
       arenas,
       state,
       shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
     });
-    staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha });
-    precomputedGi?.update?.({ state, alpha });
+    staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha: effAlpha });
+    precomputedGi?.update?.({ state, alpha: effAlpha });
     waterReflections?.update?.({
       camera: activeCamera,
       state,
@@ -165,7 +231,7 @@ export function createGameLoop({
     });
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state);
-    postfx.updateSunFlare?.({ dt: renderDt, biomeMix, jungleMix });
+    postfx.updateSunFlare?.({ dt: effRenderDt, biomeMix, jungleMix });
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
     const subStart = performance.now();
@@ -178,7 +244,7 @@ export function createGameLoop({
 
     if (getStateCaps(state.fsm.current).started && !state.attractMode) {
       loopStats.frameCount = frameCount;
-      hud.updateHud(nowMs, loopStats);
+      hud.updateHud(effNowMs, loopStats);
     }
   }
 
@@ -188,11 +254,7 @@ export function createGameLoop({
     restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
     for (let i = 0; i < n; i++) {
       if (!forceStep && getStateCaps(state.fsm.current).simFrozen) break;
-      if (beforePhysicsStep) beforePhysicsStep();
-      sim.savePrevState();
-      sim.stepPhysics(FIXED_DT);
-      onPhysicsTick();
-      onAfterPhysics(FIXED_DT);
+      executeSingleTick(true);
     }
     loopStats.lastSimCpuMs = performance.now() - simStart;
     liveShaderTime = state.simTime;
@@ -250,6 +312,7 @@ export function createGameLoop({
     stop,
     flushResumeClock,
     setBeforePhysicsStep,
+    setAfterPhysicsTick,
     stepDeterministicFrame,
     renderCurrentFrame,
     getStats: () => loopStats,
