@@ -30,6 +30,13 @@ La faisabilité Phase 0 avait démontré qu'un replay 60 Hz piloté par entrées
 - **RAM live** : stockage Structure-of-Arrays (SoA) pré-alloué (`Int16Array`/`Uint8Array`/`Uint16Array`, `8 o/tick`, `~144 Ko` pour 5 min, zéro allocation par tick, croissance ×2 amortie).
 - **Stockage / Export (`IBR2`)** : en-tête fixe `32 o` LE (`magic='IBR2'`, `version=2`, `headerFlags`, `startLevel`, `tickHz=60`, `seed`, `totalTicks`, `buildHash` FNV-1a, `metaLen`, `crc32` IEEE-802.3) + métadonnées JSON UTF-8 + colonnes SoA (`sx`/`sy` encodés en delta 16-bit split `hi`/`lo`, `boost`, `brake`, `flags` split `hi`/`lo`), compressées nativement via `CompressionStream('gzip')` (auto-détection `0x1f 0x8b` et garde anti-zip-bomb `16 Mo` au décodage).
 
+### 2.4 Synchronisation WebAudio MIDI sur `simTime` (`src/audio/SoundEngine.js`, `src/ui/replayBar.js`)
+
+- **Ancrage & curseurs dérivés de `simTime` / `_bgmLogical`** : lorsque `simTimeSec` est fourni, `_updateSyncedMidiScore()` ancre `st.loopStart = now - songTimeSec / speedMul` (supporte `loopStart < 0` après déverrouillage tardif ou seek) et repositionne les curseurs MIDI par recherche binaire `O(log N)` (`lowerBoundMidiTick`) sur changement de piste, changement de vitesse, reprise de pause ou dérive circulaire `> 45 ms`. En absence de `simTimeSec` (`bgm.html`), le mode libre `ctx.currentTime` reste 100 % rétrocompatible.
+- **Flush sans clic & Fast-Forward silencieux** : chaque enveloppe active de note BGM est suivie sans allouer de `GainNode` supplémentaire et coupée proprement (`cancelScheduledValues` + ramp `12 ms`) sur `flushBgmVoices()` (pause, seek, changement de piste ou `speedMul > 2`). À `0.5×` et `2×`, le tempo et les durées MIDI s'adaptent sans altérer la hauteur ; au-delà (`4×`, `fastForwardMuted`) et en seek silencieux (`setSilentSeek` + `outboxConsumer.flushSilentBgm`), l'audio est coupé (`0` voix active, `0` drop) tandis que `_bgmLogical` suit exactement `simTime`, puis se ré-ancre instantanément au retour `<= 2×`.
+- **Préchargement Secteur 2 zéro dérive** : `ensureLevel2Scores()` est attendu avant le tick `0` sur tout replay (`launchReplayMode`, `replayController`, `replayRecorder`) et déclenché en arrière-plan dès l'entrée Boss S1 en jeu live, avec recalcul exact dans `_hydrateScoreState()` en filet de sécurité.
+- **Barre de contrôle Replay 0-console (`src/ui/replayBar.js`)** : montée uniquement en mode `?replay=...` (0 empreinte en `task play`), exposant déverrouillage Audio, Pause/Play, vitesses `0.5×`/`1×`/`2×`/`4×`, Restart et télémétrie live `Δ ms` / `FF-MUTE`.
+
 ## 3. Conséquences & Mesures Empiriques
 
 - **Volume campagne 6 phases (`15 288` ticks / `254.8 s`)** : `122.5 Ko` brut `IBR2` → **`17.44 Ko` gzip** (`6.86×` ; extrapolation 5 min = **`20.54 Ko`** vs `343 Ko` Phase 0, soit **`16.7×` plus compact**).
@@ -37,5 +44,7 @@ La faisabilité Phase 0 avait démontré qu'un replay 60 Hz piloté par entrées
 - **Parité prouvée (`task replay:verify:live`)** :
   - Partie humaine live DOM (clavier/souris + double-tap + lock + pause pendant lock + RMB bombe) → `IBR2+gzip` → session Chromium neuve : **`112/112` ticks (`0` divergence)**.
   - Campagne 6 phases `IBR2+gzip` → session Chromium neuve : **`15 288/15 288` ticks (`0` divergence)**.
-  - Cross-device Redmi Note 13 Pro+ 5G ARM64 (`com.brave.browser` 120 Hz, preset ISO `HIGH`) → `IBR2+gzip` → Desktop x86_64 Vulkan (preset ISO `HIGH`) : **`112/112` ticks (`0` divergence)**.
-- **Couverture QA** : `src/app/loop.js` porté à `99.4 %` lignes / `91.4 %` branches / `100 %` fonctions ; `replayFormat.js`, `tickInputQueue.js`, `replayRecorder.js` tous `>= 80 %` lignes/branches/fonctions ; `replays/*.replay.json` ST4D inchangés (`4/4 PASS`).
+  - Cross-device Redmi Note 13 Pro+ 5G ARM64 (`com.brave.browser` 120 Hz, preset ISO `HIGH`) → `IBR2+gzip` → Desktop x86_64 Vulkan (preset ISO `HIGH`) : **`113/113` ticks (`0` divergence)**.
+- **Synchro WebAudio prouvée (`task replay:verify:audio`)** :
+  - Desktop Vulkan (`HIGH`, `AudioContext` réel `running`) & Redmi Note 13 Pro+ 5G (`com.brave.browser` 120 Hz, ISO `HIGH`) : `11/11` checks PASS sur les 2 plateformes (`Δ ≤ 18 ms` en `1×`/`0.5×`/reprise pause/retour `4×→1×`, `0` voix active & `0` drop en pause/`2×`/`4×`, `level2ScoresLoaded = true` avant tick `0` sur `boss2` cut seek `startTick=3120`, `?replay=last` `0` erreur).
+- **Couverture QA** : `src/app/loop.js`, `src/audio/SoundEngine.js`, `src/audio/AudioEngine.js`, `src/ui/replayBar.js`, `replayFormat.js`, `tickInputQueue.js`, `replayRecorder.js` tous `>= 80 %` lignes/branches/fonctions ; `replays/*.replay.json` ST4D inchangés (`4/4 PASS`).

@@ -66,3 +66,13 @@ Détection automatique à chaud ou dès le premier input sur une manette déjà 
 - **Orbite & Zoom** : `WASD`/`ZQSD`/`Flèches`, glisser souris/tactile, ou Stick L/R manette ; `+`/`-`, `Q`/`E`, `PageUp`/`PageDown`, molette, pincement ou `L2`/`R2` (`L1`/`R1`) manette pour le zoom (`3.5 m – 95 m`).
 - **Barre d'actions cliquable & tactile (`#touch-photo-bar`)** : disponible sur **desktop et mobile** (même lorsque `HIDE UI` masque `#hud`) avec `TARGET`, `RESET`, `HIDE UI` et `RESUME`.
 - `Tab` / `△` (`TARGET`) alterne entre `Arwing MK-IV`, ennemi le plus proche, point de repère secteur et boss actif ; `R` / `□` / `R3` (`RESET`) recadre ; `H` / `SHARE` / `L3` masque le HUD ; `P` / `Échap` / `○` / `OPTIONS` reprend le vol.
+
+## Barre de Lecture Replay (`task replay:last` · `task replay:watch`)
+
+En mode replay (`?replay=last` après une partie `task play`, ou `?replay=replays/<cible>.replay.json`), une barre compacte (`#replay-playback-bar`, `0` empreinte en jeu normal) apparaît en bas d'écran sur desktop et mobile :
+
+- **Audio** : déverrouille `AudioContext` en 1 clic/tap si l'autoplay navigateur l'a suspendu (se masque automatiquement dès que l'audio tourne).
+- **Pause / Play** : fige la simulation, coupe proprement les voix MIDI actives (`0` note résiduelle) et ré-ancre la musique sur `simTime` à la reprise (`Δ < 20 ms`).
+- **Vitesse (`0.5×`, `1×`, `2×`, `4×`)** : `0.5×` (demi-tempo) et `2×` (double tempo) jouent le MIDI sans distorsion de pitch ; `4×` passe en mode `FF-MUTE` (`0` voix, `0` drop) puis ré-ancre instantanément le morceau au retour `<= 2×`.
+- **Restart** : relance le replay depuis le tick `0` à `1×` avec `ensureLevel2Scores()` préchargé.
+- **Badge live** : affiche la piste active, `sim`, `ctx`, l'écart `Δ ms` et le compteur de resynchronisations `R<n>`.

@@ -43,6 +43,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:check` | Vérifier en headless la conformité humaine et la parité 100 % des replays versionnés |
 | `task replay:verify` | Vérifier la parité bit-à-bit Headless ↔ WebGL2 live dans Chromium (`0` diff, `0` erreur) |
 | `task replay:verify:live` | Prouver en WebGL2 live (+ Redmi ADB Brave 120 Hz ISO `HIGH` si connecté) l'enregistrement humain → binaire `IBR2+gzip` → reload → `0` divergence (`MODE=all\|human\|campaign\|cross-device`) |
+| `task replay:verify:audio` | Prouver en WebAudio réel (Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH` si connecté) la synchro MIDI `simTime` (pause/reprise, `0.5×`/`1×`/`2×`/`4×`, preload S2, `?replay=last`) |
 | `task replay:last` | Rejouer dans le navigateur la dernière partie humaine enregistrée localement (`?replay=last`, alias `play:last`) |
 | `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
 | `task obs:check` | Vérifier les prérequis d'enregistrement OBS Studio (`obs`, `obs-websocket`, VA-API, X11, PipeWire, `ffmpeg`/`ffprobe`) |
