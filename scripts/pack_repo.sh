@@ -17,7 +17,11 @@ TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
 echo "Generating core repository bundle for branch '${BRANCH}' (${COMMIT})..."
 
-FILES_TO_PACK="$(git ls-files --cached --others --exclude-standard | filter_core_files)"
+FILES_TO_PACK="$(
+  git ls-files --cached --others --exclude-standard |
+    filter_core_files |
+    grep -v -E '^(scripts/|docs/\.vitepress/|docs/public/|docs/design/.*\.html$|src/audio/.*BgmData\.js$)'
+)"
 
 if [[ -z "${FILES_TO_PACK}" ]]; then
   echo "⚠️ No core project files found to pack." >&2
@@ -35,15 +39,16 @@ cat <<EOF >"${TMP_HEADER}"
 - **Total Core Files**: ${TOTAL_FILES}
 
 ## Included Core Categories
-- Engine & Gameplay Modules: \`src/\` (\`core/\`, \`entities/\`, \`gameplay/\`, \`graphics/\`, \`audio/\`, \`input/\`, \`ui/\`)
+- Engine & Gameplay Modules: \`src/\` (\`core/\`, \`entities/\`, \`gameplay/\`, \`graphics/\`, \`audio/\` excl. \`*BgmData.js\`, \`input/\`, \`ui/\`, \`app/\`)
 - Application Entrypoints & Styles: \`index.html\`, \`bgm.html\`, \`styles/\`
-- Documentation & Interactive Viewers: \`README.md\`, \`docs/\` (excluding \`docs/data/\` & VitePress caches)
-- Operational Scripts & Test Suite: \`scripts/\`, \`tests/\`
+- Documentation: \`README.md\`, \`docs/**/*.md\` (excluding \`docs/data/\`, \`docs/public/\`, \`docs/.vitepress/\`)
+- Test Suite: \`tests/\`
 - Orchestration & Tooling Configs: \`Taskfile.yml\`, \`package.json\`, \`eslint.config.mjs\`, \`.prettierrc.json\`
 
 ## Excluded Payloads
 - Dependencies & Locks: \`node_modules/\`, \`vendor/\`, \`package-lock.json\`
-- Data, Telemetry, Media & Caches: \`benchmarks/\`, \`docs/data/\`, \`coverage/\`, \`docs/.vitepress/dist/\`, \`docs/.vitepress/cache/\`, images, SQLite files, \`session.md\`
+- Tooling Scripts & Docs Site Runtime: \`scripts/\`, \`docs/.vitepress/\`
+- Data, Telemetry, Media & Caches: \`benchmarks/\`, \`docs/data/\`, \`docs/public/\`, \`src/audio/*BgmData.js\`, \`replays/\`, \`assets/\`, \`coverage/\`, images, SQLite files, \`session.md\`
 
 ---
 
