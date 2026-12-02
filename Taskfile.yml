@@ -227,6 +227,65 @@ tasks:
     cmds:
       - node ./scripts/inspect_ibr2.mjs --source "{{.SOURCE}}" --view "{{.VIEW}}" --out-dir "{{.INSPECT_DIR}}" {{if .FILE}}--file "{{.FILE}}"{{end}} {{if .SECTOR}}--sector "{{.SECTOR}}"{{end}} {{.CLI_ARGS}}
 
+  replay:reference:build:
+    desc: Générer l'étalon binaire déterministe replays/campaign.reference.ibr2 (15 288 ticks, S1–S3, checkpoints 192 o S2/S3) depuis replays/campaign.replay.json
+    cmds:
+      - node --no-warnings=ExperimentalWarning ./scripts/build_reference_ibr2.mjs {{.CLI_ARGS}}
+
+  replay:inspect:demo:
+    desc: Ouvrir l'inspecteur TUI IBR2 directement sur l'étalon campagne 3 secteurs (replays/campaign.reference.ibr2)
+    interactive: true
+    vars:
+      VIEW: '{{.VIEW | default "auto"}}'
+    cmds:
+      - task: replay:inspect
+        vars:
+          FILE: "replays/campaign.reference.ibr2"
+          VIEW: "{{.VIEW}}"
+
+  replay:demo:cast:
+    desc: Enregistrer de façon reproductible la démo asciinema v2 (.cast) du TUI IBR2 (4 onglets + pivot live ksv) sur l'étalon campagne
+    vars:
+      CAST_OUT: '{{.CAST_OUT | default "docs/public/demos/ibr2-inspector-demo.cast"}}'
+      COLS: '{{.COLS | default "118"}}'
+      ROWS: '{{.ROWS | default "32"}}'
+    cmds:
+      - python3 ./scripts/record_tui_cast.py --out "{{.CAST_OUT}}" --file replays/campaign.reference.ibr2 --cols "{{.COLS}}" --rows "{{.ROWS}}" {{.CLI_ARGS}}
+
+  replay:demo:play:
+    desc: Rejouer dans le terminal la capture asciinema v2 de l'inspecteur TUI IBR2 (SPEED=1)
+    interactive: true
+    vars:
+      CAST_FILE: '{{.CAST_FILE | default "docs/public/demos/ibr2-inspector-demo.cast"}}'
+      SPEED: '{{.SPEED | default "1"}}'
+    cmds:
+      - |
+        if ! command -v asciinema >/dev/null 2>&1; then
+          echo "Outil 'asciinema' introuvable -> Installation : brew install asciinema" >&2
+          exit 1
+        fi
+        asciinema play -s "{{.SPEED}}" "{{.CAST_FILE}}" {{.CLI_ARGS}}
+
+  replay:demo:gif:
+    desc: Générer la capture .cast asciinema v2 puis convertir en GIF animé net via agg (docs/public/demos/ibr2-inspector-demo.gif)
+    vars:
+      CAST_OUT: '{{.CAST_OUT | default "docs/public/demos/ibr2-inspector-demo.cast"}}'
+      GIF_OUT: '{{.GIF_OUT | default "docs/public/demos/ibr2-inspector-demo.gif"}}'
+      COLS: '{{.COLS | default "118"}}'
+      ROWS: '{{.ROWS | default "32"}}'
+    cmds:
+      - |
+        if ! command -v agg >/dev/null 2>&1; then
+          echo "Outil 'agg' introuvable -> Installation : brew install agg" >&2
+          exit 1
+        fi
+      - task: replay:demo:cast
+        vars:
+          CAST_OUT: "{{.CAST_OUT}}"
+          COLS: "{{.COLS}}"
+          ROWS: "{{.ROWS}}"
+      - agg --cols "{{.COLS}}" --rows "{{.ROWS}}" --font-size 14 --theme monokai --idle-time-limit 2.5 "{{.CAST_OUT}}" "{{.GIF_OUT}}"
+
   replay:adb:
     desc: Jouer et vérifier les replays 100% en direct sur smartphone Android connecté via ADB (CLI_ARGS="--only sector1 --live")
     cmds:
