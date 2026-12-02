@@ -1,5 +1,6 @@
 import { CMD } from '../core/commandBus.js';
 import { GAME_STATE, forceGameState } from '../core/gameFsm.js';
+import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 
 /**
  * Centralized Application Controller subscribing to `AppCommandBus` (`CMD.*`) and routing
@@ -15,13 +16,22 @@ export function createAppController({
   audio,
   photo,
   uiShell,
+  sessionFsm = null,
+  gfx = null,
   dbg = null,
   replayActions = null,
   clearTransientInputs = () => {},
 }) {
   function returnToMissionSelect() {
+    photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+    uiShell?.pauseMenu?.closeModal?.({ restoreFocus: false });
     replayActions?.cleanupOnTitleReturn?.();
-    state.userPaused = false;
+    sim?.outbox?.clear?.();
+    if (sessionFsm) {
+      sessionFsm.dispatch(SESSION_EVENT.ABORT_TO_TITLE);
+    } else {
+      syncLegacySessionFlags(state, { userPaused: false, attractMode: false });
+    }
     state.debugClockPaused = false;
     state.debugSpeedMul = 1;
     clearTransientInputs(keys, state);
@@ -29,6 +39,9 @@ export function createAppController({
     audio?.setPauseDuck?.(false);
     audio?.setSimSpeed?.(1);
     audio?.silenceEngine?.();
+    gfx?.setDesaturate?.(0);
+    gfx?.setExposurePulse?.(0);
+    gfx?.setFogNear?.(95);
     uiShell?.comms?.dismissComms?.();
     world?.arenas?.releaseAll?.();
     if (world?.boss?.root) world.boss.root.visible = false;
@@ -36,6 +49,9 @@ export function createAppController({
     if (world?.boaBoss?.root) world.boaBoss.root.visible = false;
     forceGameState(state, GAME_STATE.TITLE);
     uiShell?.endScreen?.hide?.();
+    uiShell?.sectorBanner?.setTransitionVeil?.(0, '#ffffff');
+    uiShell?.sectorBanner?.setDamageVignette?.(0);
+    uiShell?.sectorBanner?.hideBanner?.();
     uiShell?.sectorBanner?.showTitleScreen?.();
     uiShell?.syncStartScreen?.();
   }

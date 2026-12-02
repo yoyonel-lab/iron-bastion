@@ -38,6 +38,8 @@ export function resetRunStats(stats) {
 export function createGameState() {
   const state = {
     fsm: createFsmState(),
+    session: null,
+    sessionFrozen: false,
     rng: null,
     vfxRng: null,
     runSeed: 0,

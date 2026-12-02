@@ -5,6 +5,7 @@ import { isCoarsePointer } from './core/device.js';
 import { parseAaUrlOverride } from './core/gpuProfile.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus, CMD } from './core/commandBus.js';
+import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from './core/sessionFsm.js';
 import { createOutbox } from './core/outbox.js';
 import { createTickInputQueue } from './core/tickInputQueue.js';
 import { hasSavedLocalReplay } from './core/replayFormat.js';
@@ -17,6 +18,7 @@ import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
 import { createReplayRecorder } from './app/replayRecorder.js';
+import { createReplayBarAdapter, createReplaySessionActions } from './app/replaySession.js';
 import { createDebugApi } from './app/debugApi.js';
 import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
@@ -424,144 +426,12 @@ async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell
   if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
-function createReplayBarController({ initialKind, replay, replayRecorder, state }) {
-  let kind = initialKind;
-  return {
-    getTimelineState: () => {
-      if (kind === 'ibr2') {
-        const st = replayRecorder.getStatus();
-        const cps = st.checkpoints || [];
-        const startLvl = st.startLevel || 1;
-        const maxCpLvl = cps.reduce((m, c) => (c.level > m ? c.level : m), startLvl);
-        const maxLevel = st.totalTicks >= 3600 ? 3 : Math.max(maxCpLvl, state.level || startLvl);
-        return {
-          tick: st.tick || 0,
-          totalTicks: st.totalTicks || 0,
-          level: state.level || startLvl,
-          startLevel: startLvl,
-          maxLevel,
-          seeking: Boolean(st.seeking),
-          canExportIbr2: Boolean(st.totalTicks > 0),
-          checkpoints: cps,
-        };
-      }
-      const st = replay.getStatus();
-      const startLvl = st.startLevel || 1;
-      const maxLevel = st.stopAfterLevel || (st.mode === 'campaign' ? 3 : startLvl);
-      return {
-        tick: st.tick || 0,
-        totalTicks: st.totalTicks || 0,
-        level: state.level || startLvl,
-        startLevel: startLvl,
-        maxLevel,
-        seeking: Boolean(st.seeking),
-        canExportIbr2: false,
-        checkpoints: st.checkpoints || [],
-      };
-    },
-    seekToTick: (tick) => (kind === 'ibr2' ? replayRecorder.seekToTick(tick) : replay.seekToTick(tick)),
-    seekToSector: (lvl) => (kind === 'ibr2' ? replayRecorder.seekToSector(lvl) : replay.seekToSector(lvl)),
-    exportIbr2: async () => {
-      if (kind !== 'ibr2') return null;
-      const st = replayRecorder.getStatus();
-      const bytes = await replayRecorder.exportCompressed().catch(() => replayRecorder.exportBinary());
-      return { bytes, filename: `iron-bastion-${st.seed || 0}-${st.totalTicks || 0}t.ibr2` };
-    },
-    importIbr2: async (bytes) => {
-      if (replay.isActive()) replay.stopReplay();
-      await replayRecorder.startReplayFromBytes(bytes, { fixedVisualStep: false });
-      kind = 'ibr2';
-    },
-  };
-}
-
-function createReplayMenuActions({
-  state,
-  audio,
-  uiShell,
-  getReplay,
-  getReplayRecorder,
-  getAppController,
-  getLoopRef,
-  mountReplayBar,
-  disposeReplayBar,
-}) {
-  const startBarForRecorder = async () => {
-    const replay = getReplay();
-    const replayRecorder = getReplayRecorder();
-    const controller = createReplayBarController({ initialKind: 'ibr2', replay, replayRecorder, state });
-    await mountReplayBar(() => replayRecorder.seekToTick(0), controller);
-    getLoopRef()?.flushResumeClock?.();
-  };
-
-  const watchLastReplay = async () => {
-    const replay = getReplay();
-    const replayRecorder = getReplayRecorder();
-    if (!replayRecorder) return { ok: false };
-    audio?.init?.();
-    await audio?.ensureLevel2Scores?.();
-    if (replay?.isActive?.()) replay.stopReplay();
-    uiShell?.endScreen?.hide?.();
-    const res = await replayRecorder.replayCurrentOrLastRun({ fixedVisualStep: false });
-    if (!res?.ok) {
-      uiShell?.showReplayNotice?.('NO SAVED REPLAY FOUND — COMPLETE A SORTIE FIRST');
-      return res || { ok: false };
-    }
-    await startBarForRecorder();
-    return res;
-  };
-
-  const saveReplayIbr2 = async () => {
-    const replayRecorder = getReplayRecorder();
-    if (!replayRecorder) return { ok: false };
-    const res = await replayRecorder.exportLastReplayBytes();
-    if (!res?.bytes) return { ok: false };
-    uiShell?.downloadReplayFile?.(res.bytes, res.filename);
-    return { ok: true, filename: res.filename, bytes: res.bytes.byteLength };
-  };
-
-  const importReplayBytes = async (payload) => {
-    const bytes = payload?.bytes || payload;
-    const replay = getReplay();
-    const replayRecorder = getReplayRecorder();
-    if (!bytes || !replayRecorder) return { ok: false };
-    audio?.init?.();
-    await audio?.ensureLevel2Scores?.();
-    if (replay?.isActive?.()) replay.stopReplay();
-    try {
-      uiShell?.endScreen?.hide?.();
-      const res = await replayRecorder.startReplayFromBytes(bytes, { fixedVisualStep: false });
-      await startBarForRecorder();
-      return res;
-    } catch {
-      uiShell?.showReplayNotice?.('INVALID .IBR2 REPLAY FILE');
-      return { ok: false };
-    }
-  };
-
-  const cleanupOnTitleReturn = () => {
-    const replay = getReplay();
-    const replayRecorder = getReplayRecorder();
-    if (replay?.isActive?.()) replay.stopReplay();
-    if (replayRecorder?.isReplaying?.() || replayRecorder?.getStatus?.().mode === 'replay_done') {
-      replayRecorder.stop();
-    }
-    disposeReplayBar();
-  };
-
-  const exitReplay = () => {
-    cleanupOnTitleReturn();
-    getAppController()?.returnToMissionSelect?.();
-    uiShell?.syncReplayButtons?.();
-  };
-
-  return { watchLastReplay, saveReplayIbr2, importReplayBytes, exitReplay, cleanupOnTitleReturn };
-}
-
 async function launchReplayMode({
   replay,
   replayRecorder,
   state,
+  sessionFsm,
+  photo,
   replayUrl,
   loopRef,
   splash,
@@ -583,8 +453,15 @@ async function launchReplayMode({
       console.error('Last replay bootstrap failed:', err);
     }
     if (started && !captureMode) {
-      const controller = createReplayBarController({ initialKind: 'ibr2', replay, replayRecorder, state });
-      await mountReplayBar(() => replayRecorder.seekToTick(0), controller);
+      const controller = createReplayBarAdapter({
+        initialKind: 'ibr2',
+        replay,
+        replayRecorder,
+        state,
+        sessionFsm,
+        photo,
+      });
+      await mountReplayBar(() => controller.restart(), controller);
     }
     if (!captureMode) loopRef.start();
     if (!started) splash.revealStartMenu();
@@ -593,8 +470,15 @@ async function launchReplayMode({
   try {
     await replay.loadReplayFromUrl(replayUrl);
     if (!captureMode) {
-      const controller = createReplayBarController({ initialKind: 'json', replay, replayRecorder, state });
-      await mountReplayBar(() => controller.seekToTick(0), controller);
+      const controller = createReplayBarAdapter({
+        initialKind: 'json',
+        replay,
+        replayRecorder,
+        state,
+        sessionFsm,
+        photo,
+      });
+      await mountReplayBar(() => controller.restart(), controller);
     }
   } catch (err) {
     console.error('Replay bootstrap failed:', err);
@@ -606,6 +490,8 @@ async function launchInitialMode({
   replay,
   replayRecorder,
   state,
+  sessionFsm,
+  photo,
   loopRef,
   splash,
   urlParams,
@@ -625,6 +511,7 @@ async function launchInitialMode({
   if (revealParam) {
     splash.dismissImmediate();
     exposeDebugApi();
+    sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
     await startRevealMode(Number.parseInt(revealParam, 10) || 1);
     if (!captureMode) loopRef.start();
     return;
@@ -635,6 +522,8 @@ async function launchInitialMode({
       replay,
       replayRecorder,
       state,
+      sessionFsm,
+      photo,
       replayUrl,
       loopRef,
       splash,
@@ -812,6 +701,34 @@ async function boot() {
   const tickInputQueue = createTickInputQueue();
   const clearInputs = (k, s) => clearTransientInputs(k, s, tickInputQueue);
 
+  let photoRef = null;
+  let pauseMenuRef = null;
+  let sectorBannerRef = null;
+  const sessionFsm = createSessionFsm({
+    state,
+    initial: SESSION_STATE.TITLE_IDLE,
+    onExit: (from, to) => {
+      if (from === SESSION_STATE.PHOTO_INSPECT && to !== SESSION_STATE.PHOTO_INSPECT) {
+        photoRef?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+      }
+      if (from === SESSION_STATE.LIVE_PAUSED && to !== SESSION_STATE.LIVE_PAUSED) {
+        pauseMenuRef?.closeModal?.({ restoreFocus: false });
+      }
+    },
+    onEnter: (to) => {
+      if (to === SESSION_STATE.PHOTO_INSPECT) {
+        sectorBannerRef?.setTransitionVeil?.(0, '#ffffff');
+        sectorBannerRef?.hideBanner?.();
+      } else if (to === SESSION_STATE.TITLE_IDLE) {
+        gfx.setDesaturate(0);
+        gfx.setExposurePulse(0);
+        gfx.setFogNear(95);
+        sectorBannerRef?.setTransitionVeil?.(0, '#ffffff');
+        sectorBannerRef?.setDamageVignette?.(0);
+      }
+    },
+  });
+
   const sim = createSimulation({
     state,
     kin,
@@ -830,11 +747,22 @@ async function boot() {
     replayBarRef?.dispose?.();
     replayBarRef = null;
   };
+  const resetLiveMissionControls = () => {
+    photoRef?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+    pauseMenuRef?.closeModal?.({ restoreFocus: false });
+    state.debugClockPaused = false;
+    state.debugSpeedMul = 1;
+    audio.setSilentSeek(false);
+    audio.setPauseDuck(false);
+    audio.setSimSpeed(1);
+  };
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
+    resetLiveMissionControls();
     disposeReplayBar();
-    if (replayRef.isActive()) replayRef.stopReplay();
+    if (replayRef.isActive()) replayRef.stopReplay({ preserveSession: true });
     staticShadows?.resetState?.();
+    sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
     const isTouch = Boolean(touchRef.isEnabled?.());
     telemetryRef?.noteRunStart?.({ retry: false, isTouch });
     const inputDevice = isTouch ? 'touch' : gamepadRef.isActive() ? 'gamepad' : 'kb_mouse';
@@ -844,11 +772,30 @@ async function boot() {
   const rawRetrySector = sim.retrySector;
   if (typeof rawRetrySector === 'function') {
     sim.retrySector = () => {
-      if (!replayRecorderRef?.isReplaying?.()) {
-        telemetryRef?.noteRunStart?.({ retry: true, isTouch: Boolean(touchRef.isEnabled?.()) });
+      const wasReplaying = Boolean(
+        replayBarRef ||
+        replayRef.isActive() ||
+        replayRecorderRef?.isReplaying?.() ||
+        replayRecorderRef?.getStatus?.().mode === 'replay_done'
+      );
+      resetLiveMissionControls();
+      if (wasReplaying) {
+        disposeReplayBar();
+        if (replayRef.isActive()) replayRef.stopReplay({ preserveSession: true });
+        replayRecorderRef?.stop?.();
+      }
+      sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
+      const isTouch = Boolean(touchRef.isEnabled?.());
+      telemetryRef?.noteRunStart?.({ retry: !wasReplaying, isTouch });
+      if (wasReplaying) {
+        const inputDevice = isTouch ? 'touch' : gamepadRef.isActive() ? 'gamepad' : 'kb_mouse';
+        replayRecorderRef?.beginHumanRun?.(
+          { startLevel: state.checkpoint?.level || state.level || 1 },
+          { inputDevice }
+        );
       }
       const res = rawRetrySector();
-      replayRecorderRef?.noteRetrySector?.();
+      if (!wasReplaying) replayRecorderRef?.noteRetrySector?.();
       return res;
     };
   }
@@ -867,6 +814,7 @@ async function boot() {
   const hasAvailableReplay = () => (replayRecorderRef ? replayRecorderRef.hasLastReplay() : hasSavedLocalReplay());
   const endScreen = createEndScreenController({ hasSavedReplay: hasAvailableReplay });
   const sectorBanner = createSectorBannerController();
+  sectorBannerRef = sectorBanner;
   const photoOverlay = createPhotoOverlay();
   const uiScreens = { endScreen, sectorBanner };
 
@@ -912,7 +860,13 @@ async function boot() {
           })
           .catch(() => {});
       }
-      uiShell.startScreen?.recordMissionEnd?.(info);
+      const isReplayMode = Boolean(
+        sessionFsm.isReplaySession() ||
+        replayRef.isActive() ||
+        replayRecorderRef?.isReplaying?.() ||
+        replayRecorderRef?.getStatus?.().mode === 'replay_done'
+      );
+      if (!isReplayMode) uiShell.startScreen?.recordMissionEnd?.(info);
       uiShell.syncReplayButtons?.();
     },
     onMissionStart: () => {
@@ -1014,6 +968,7 @@ async function boot() {
     state,
     kin,
     fsm: sim.fsm,
+    sessionFsm,
     arwing: world.arwing,
     boss: world.boss,
     canyonBoss: world.canyonBoss,
@@ -1030,6 +985,8 @@ async function boot() {
     },
     onBeforePhotoEnter: () => {
       clearInputs(keys, state);
+      sectorBanner.setTransitionVeil(0, '#ffffff');
+      sectorBanner.hideBanner();
       audio.silenceEngine();
       audio.flushBgmVoices();
       dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
@@ -1043,6 +1000,7 @@ async function boot() {
     onChromeToggle: (hidden) => photoOverlay.setChromeHidden(hidden),
     onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
   });
+  photoRef = photo;
 
   const touch = createTouchControls({
     state,
@@ -1106,10 +1064,12 @@ async function boot() {
   mobileShell.bindFullscreenButton('btn-fullscreen');
 
   let appController = null;
-  const replayMenuActions = createReplayMenuActions({
+  const replayMenuActions = createReplaySessionActions({
     state,
+    sessionFsm,
     audio,
     uiShell,
+    photo,
     getReplay: () => replayRef,
     getReplayRecorder: () => replayRecorderRef,
     getAppController: () => appController,
@@ -1126,6 +1086,8 @@ async function boot() {
     audio,
     photo,
     uiShell,
+    sessionFsm,
+    gfx,
     dbg,
     replayActions: replayMenuActions,
     clearTransientInputs: clearInputs,
@@ -1140,6 +1102,7 @@ async function boot() {
 
   const pauseMenu = createPauseMenuController({
     state,
+    sessionFsm,
     sound: audio,
     onPauseEnter: () => {
       if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay().catch(() => {});
@@ -1166,6 +1129,7 @@ async function boot() {
     onOpenSettings: () => telemetryRef?.noteUiOpen?.('settings'),
     onTabChange: (isOpen, tab) => shipPreview.setActive(isOpen && tab === 'ship'),
   });
+  pauseMenuRef = pauseMenu;
   uiShell.attachPauseMenu(pauseMenu);
 
   loopRef = createGameLoop({
@@ -1246,12 +1210,22 @@ async function boot() {
     loopRef.renderCurrentFrame?.();
   };
 
+  const onBeforeSeek = () => {
+    photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
+  };
+  const onReplayEnded = () => {
+    replayBarRef?.syncControls?.();
+  };
+
   const replay = createReplayController({
     state,
     keys,
     sim,
     startMissionImpl: rawStartMission,
     scene,
+    sessionFsm,
+    onBeforeSeek,
+    onReplayEnded,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
     flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
     clearOutbox: () => sim.outbox?.clear?.(),
@@ -1286,6 +1260,9 @@ async function boot() {
     },
     getVersionInfo: () => versionInfo,
     scene,
+    sessionFsm,
+    onBeforeSeek,
+    onReplayEnded,
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
     flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
     clearOutbox: () => sim.outbox?.clear?.(),
@@ -1366,6 +1343,7 @@ async function boot() {
       getLoopRef: () => loopRef,
       replay,
       replayRecorder,
+      sessionFsm,
       getVersionInfo: () => versionInfo,
       flushOutbox: () => outboxConsumer.flush(sim.outbox),
     });
@@ -1376,6 +1354,8 @@ async function boot() {
     replay,
     replayRecorder,
     state,
+    sessionFsm,
+    photo,
     loopRef,
     splash,
     urlParams,

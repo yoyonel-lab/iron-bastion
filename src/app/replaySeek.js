@@ -4,6 +4,7 @@ import {
   checkpointBytesToBase64,
   decodeSectorCheckpoint,
 } from '../core/sectorCheckpoint.js';
+import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 
 const DEFAULT_CHUNK_BUDGET_MS = 10;
 const DEFAULT_MAX_TICKS_PER_CHUNK = 360;
@@ -117,6 +118,8 @@ export function createChunkedSeeker({
   state,
   sim,
   scene = null,
+  sessionFsm = null,
+  onBeforeSeek = null,
   setSilentSeek = () => {},
   onAudioResync = () => {},
   onCutSeeked = () => {},
@@ -127,22 +130,29 @@ export function createChunkedSeeker({
   let savedUserPaused = null;
   let savedDebugPaused = null;
 
-  function beginSeekLock() {
+  function beginSeekLock(keepPaused = false) {
+    onBeforeSeek?.();
     if (!seeking) {
       savedUserPaused = Boolean(state.userPaused);
       savedDebugPaused = Boolean(state.debugClockPaused);
     }
     seeking = true;
+    sessionFsm?.dispatch?.(SESSION_EVENT.BEGIN_SEEK, { keepPaused });
     state.debugClockPaused = true;
     setSilentSeek(true);
   }
 
-  function finishSeekLock(restorePaused, forcePlay) {
+  function finishSeekLock(restorePaused, forcePlay, atEnd = false) {
     setSilentSeek(false);
     seeking = false;
-    if (restorePaused && savedUserPaused !== null) {
-      state.userPaused = forcePlay ? false : savedUserPaused;
-      state.debugClockPaused = forcePlay ? false : savedDebugPaused;
+    const nextUserPaused = forcePlay ? false : Boolean(savedUserPaused);
+    if (sessionFsm) {
+      sessionFsm.dispatch(SESSION_EVENT.SEEK_DONE, { atEnd: Boolean(atEnd), paused: nextUserPaused });
+    } else if (restorePaused && savedUserPaused !== null) {
+      syncLegacySessionFlags(state, { userPaused: nextUserPaused });
+    }
+    if (restorePaused && savedDebugPaused !== null) {
+      state.debugClockPaused = atEnd ? true : forcePlay ? false : savedDebugPaused;
     }
     savedUserPaused = null;
     savedDebugPaused = null;
@@ -150,7 +160,38 @@ export function createChunkedSeeker({
 
   function cancel() {
     activeJobId++;
-    if (seeking) finishSeekLock(true, false);
+    if (seeking) finishSeekLock(true, false, false);
+  }
+
+  function buildCanceledResult(tick, targetTick, usedCheckpointLevel, ticksSimulated) {
+    return { ok: false, canceled: true, tick, targetTick, usedCheckpointLevel, ticksSimulated };
+  }
+
+  function finalizeCompletedSeek(
+    getCurrentTick,
+    isAtEnd,
+    resumeIfEnded,
+    targetTick,
+    usedCheckpointLevel,
+    ticksSimulated,
+    startMs
+  ) {
+    sim.savePrevState?.();
+    if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    const curTick = getCurrentTick();
+    finishSeekLock(true, resumeIfEnded, Boolean(isAtEnd?.(curTick)));
+    onAudioResync?.(state.simTime);
+    onCutSeeked?.();
+    getLoopRef?.()?.flushResumeClock?.();
+    return {
+      ok: true,
+      canceled: false,
+      tick: curTick,
+      targetTick,
+      usedCheckpointLevel,
+      ticksSimulated,
+      elapsedMs: +(performance.now() - startMs).toFixed(2),
+    };
   }
 
   async function run({
@@ -159,6 +200,7 @@ export function createChunkedSeeker({
     getCurrentTick,
     stepOneTick,
     prepareStart,
+    isAtEnd = null,
     onProgress = null,
     budgetMs = DEFAULT_CHUNK_BUDGET_MS,
     maxTicksPerChunk = DEFAULT_MAX_TICKS_PER_CHUNK,
@@ -171,22 +213,15 @@ export function createChunkedSeeker({
     let ticksSimulated = 0;
     let usedCheckpointLevel = null;
 
-    beginSeekLock();
+    beginSeekLock(!resumeIfEnded && Boolean(state.userPaused));
     try {
       const startInfo = prepareStart?.() || {};
       usedCheckpointLevel = startInfo.usedCheckpointLevel ?? null;
       while (getCurrentTick() < targetTick) {
         if (jobId !== activeJobId) {
-          return {
-            ok: false,
-            canceled: true,
-            tick: getCurrentTick(),
-            targetTick,
-            usedCheckpointLevel,
-            ticksSimulated,
-          };
+          return buildCanceledResult(getCurrentTick(), targetTick, usedCheckpointLevel, ticksSimulated);
         }
-        if (stopWhen && stopWhen()) break;
+        if (stopWhen?.()) break;
         const stepped = runChunkSlice({
           targetTick,
           stopWhen,
@@ -197,36 +232,23 @@ export function createChunkedSeeker({
         });
         ticksSimulated += stepped;
         onProgress?.({ tick: getCurrentTick(), targetTick, ticksSimulated });
-        if (stepped === 0 || getCurrentTick() >= targetTick || (stopWhen && stopWhen())) break;
+        if (stepped === 0 || getCurrentTick() >= targetTick || stopWhen?.()) break;
         await yieldFn();
       }
       if (jobId !== activeJobId) {
-        return {
-          ok: false,
-          canceled: true,
-          tick: getCurrentTick(),
-          targetTick,
-          usedCheckpointLevel,
-          ticksSimulated,
-        };
+        return buildCanceledResult(getCurrentTick(), targetTick, usedCheckpointLevel, ticksSimulated);
       }
-      sim.savePrevState?.();
-      if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
-      finishSeekLock(true, resumeIfEnded);
-      onAudioResync?.(state.simTime);
-      onCutSeeked?.();
-      getLoopRef?.()?.flushResumeClock?.();
-      return {
-        ok: true,
-        canceled: false,
-        tick: getCurrentTick(),
+      return finalizeCompletedSeek(
+        getCurrentTick,
+        isAtEnd,
+        resumeIfEnded,
         targetTick,
         usedCheckpointLevel,
         ticksSimulated,
-        elapsedMs: +(performance.now() - startMs).toFixed(2),
-      };
+        startMs
+      );
     } catch (err) {
-      if (jobId === activeJobId) finishSeekLock(true, false);
+      if (jobId === activeJobId) finishSeekLock(true, false, false);
       throw err;
     }
   }

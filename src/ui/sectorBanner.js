@@ -58,17 +58,17 @@ export function createSectorBannerController({ doc = typeof document !== 'undefi
   function setTransitionVeil(alpha, bg = '#ffffff') {
     const nextBg = bg || '#ffffff';
     const nextOp = alpha <= 0.002 ? '0' : alpha.toFixed(3);
-    if (nextBg === lastVeilBg && nextOp === lastVeilOpacity) return;
     const veilEl = doc?.getElementById?.('transition-veil');
     if (!veilEl) return;
+    if (nextBg === lastVeilBg && nextOp === lastVeilOpacity && (nextOp !== '0' || veilEl.style.opacity === '0')) {
+      return;
+    }
     if (nextBg !== lastVeilBg) {
       lastVeilBg = nextBg;
       veilEl.style.background = nextBg;
     }
-    if (nextOp !== lastVeilOpacity) {
-      lastVeilOpacity = nextOp;
-      veilEl.style.opacity = nextOp;
-    }
+    lastVeilOpacity = nextOp;
+    veilEl.style.opacity = nextOp;
   }
 
   function showMissionHud() {
@@ -90,6 +90,8 @@ export function createSectorBannerController({ doc = typeof document !== 'undefi
     if (!doc) return;
     hideMissionHud();
     hideBanner();
+    setTransitionVeil(0, '#ffffff');
+    setDamageVignette(0);
     doc.getElementById('start-screen')?.classList?.add('active');
     doc.getElementById('btn-play')?.focus?.();
   }

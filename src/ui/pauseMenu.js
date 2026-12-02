@@ -1,5 +1,6 @@
 import { blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { SESSION_EVENT, SESSION_STATE, getSessionCaps, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { isAzertyLocale, detectAzertyLayout } from '../core/keyboardLayout.js';
 import { formatPauseStatusChip } from './statusStrings.js';
 import {
@@ -19,6 +20,7 @@ export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'ship'
  */
 export function createPauseMenuController({
   state,
+  sessionFsm = null,
   sound = null,
   doc = globalThis.document,
   win = globalThis.window,
@@ -32,6 +34,7 @@ export function createPauseMenuController({
 } = {}) {
   let open = false;
   let mode = 'pause';
+  let pausedByModal = false;
   let activeTab = 'graphics';
   let abortConfirm = false;
   let debugUnlocked = Boolean(new URLSearchParams(win?.location?.search || '').get('debug') === '1');
@@ -125,10 +128,25 @@ export function createPauseMenuController({
   }
 
   function canPauseCurrentState() {
+    if (state.session && !getSessionCaps(state.session.current).canOpenPause) return false;
     const cur = state.fsm.current;
     if (state.attractMode || cur === GAME_STATE.TITLE || cur === GAME_STATE.PAUSED_PHOTO) return false;
     const caps = getStateCaps(cur);
     return Boolean(caps.started && !caps.ended);
+  }
+
+  function applyPauseState(paused) {
+    if (sessionFsm) {
+      if (paused) {
+        pausedByModal = sessionFsm.dispatch(SESSION_EVENT.PAUSE);
+      } else if (pausedByModal || sessionFsm.getState() === SESSION_STATE.LIVE_PAUSED) {
+        sessionFsm.dispatch(SESSION_EVENT.RESUME);
+        pausedByModal = false;
+      }
+      return;
+    }
+    pausedByModal = paused;
+    syncLegacySessionFlags(state, { userPaused: paused });
   }
 
   function openModal(nextMode) {
@@ -143,7 +161,7 @@ export function createPauseMenuController({
     if (!wasOpen) {
       returnFocusEl = doc.activeElement;
       if (mode === 'pause') {
-        state.userPaused = true;
+        applyPauseState(true);
         sound?.silenceEngine?.();
         sound?.setPauseDuck?.(true);
         onPauseEnter();
@@ -169,7 +187,7 @@ export function createPauseMenuController({
     doc.body.classList.remove('game-paused');
     onTabChange(false, activeTab);
     if (wasPause) {
-      state.userPaused = false;
+      applyPauseState(false);
       sound?.setPauseDuck?.(false);
       onPauseExit();
     }

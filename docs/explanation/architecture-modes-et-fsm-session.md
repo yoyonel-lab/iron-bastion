@@ -1,10 +1,10 @@
-# Audit d'Architecture : Modes Applicatifs, Replays & FSM de Session
+# Audit & Architecture Prouvable : Modes Applicatifs, Replays & FSM de Session
 
 Cette page documente **de manière factuelle et sans vernis** :
 
-1. La progression complète des **Suites Replay** exécutées sur la branche `spike/replay-ground-truth` (Phase 0 → Suites 1, 3, 2A et 4) et leur ancrage dans les 4 quadrants Diátaxis.
-2. L'audit structurel de l'orchestration actuelle entre **Jeu Live, Pause, Mode Photo, Replay, Seek, Écran Titre et Écran de Fin** — et pourquoi cette couche **n'est pas mathématiquement prouvable** en l'état (deadlocks et écrans figés observés en test réel).
-3. La spécification cible **prouvable par model-checking** (`MissionFSM` orthogonale à `AppSessionFSM`).
+1. La progression complète des **Suites Replay** exécutées sur la branche `spike/replay-ground-truth` (Phase 0 → Suites 1, 3, 2A, 4 et durcissement `AppSessionFSM`) et leur ancrage dans les 4 quadrants Diátaxis.
+2. Le **post-mortem de l'ancienne orchestration** (6 machines concurrentes, `15 600` états implicites, 5 deadlocks / écrans figés identifiés en test réel).
+3. L'**architecture implémentée et prouvée par model-checking BFS** (`src/core/sessionFsm.js` + `src/app/replaySession.js`, vérifiée en CI par `tests/session_fsm.test.mjs` et `tests/session_deadlocks.test.mjs`).
 
 ---
 
@@ -18,7 +18,8 @@ Le chantier Replay a été construit en 5 étapes incrémentales documentées à
 | **Suite 1 (T1 + T4)** | Enregistrement humain live, file tick-boundary (`quantize-on-ingest`), format binaire compact `IBR2+gzip` + auto-save `localStorage` (`?replay=last`) | `0` divergence live → reload (`112/112` humain, `15 288/15 288` campagne, `113/113` cross-CPU Redmi ARM64 ↔ Desktop x86_64), `17.44 Ko` gzip (`16.7×` plus compact) | `src/core/tickInputQueue.js`, `src/core/replayFormat.js`, `src/app/replayRecorder.js`, `src/app/loop.js` |
 | **Suite 3 (T3)** | Synchro WebAudio MIDI sur `simTime` (`0.5×`/`1×`/`2×` audibles sans altérer la hauteur, `4×` & seek `FF-MUTE`, préchargement S2 `ensureLevel2Scores`) | `11/11` checks PASS Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH` (`Δ ≤ 18 ms`, `0` voix/drop en pause/`4×`) | `src/audio/SoundEngine.js`, `src/audio/AudioEngine.js`, `src/ui/replayBar.js` |
 | **Suite 2A (T2)** | Mini-checkpoints binaires frontières de secteur (`192 o < 200 o`), seek silencieux chunké avant/arrière (`seekToTick` / `seekToSector`), correctif `b.coreFireTimer` dans `initBossCombatState` | `0` diff bit-à-bit vs lecture linéaire sur `15 288` ticks ; seek arrière S3 `14000 → 9000` accéléré `16.1×` PC / `12.1×` Redmi (`S3 → S2` `301×–306×`), dérive audio post-seek `≤ 7 ms` | `src/core/sectorCheckpoint.js`, `src/gameplay/sectorCheckpointRuntime.js`, `src/app/replaySeek.js` |
-| **Suite 4 (WIP)** | Accès menus produit (`#start-screen` & `#end-screen`), lecteur style VLC icônes SVG en chunk lazy `replayBar-*.js` (`4.3 KiB` brotli), validation bundle prod Rolldown `dist/` | `task replay:verify:prod` `7/7 PASS` Desktop + Redmi (`0` requête boot ajoutée), `task probe:ui` WCAG PASS, `task verify` 100 % PASS | `src/ui/replayBar.js`, `src/ui/replayFileIo.js`, `src/ui/startScreen.js`, `src/ui/endScreen.js`, `src/ui/uiShell.js`, `src/app/appController.js`, `src/main.js` |
+| **Suite 4 (Livrée)** | Accès menus produit (`#start-screen` & `#end-screen`), lecteur style VLC icônes SVG en chunk lazy `replayBar-*.js` (`4.3 KiB` brotli), validation bundle prod Rolldown `dist/` | `task replay:verify:prod` `7/7 PASS` Desktop + Redmi (`0` requête boot ajoutée), `task probe:ui` WCAG PASS | `src/ui/replayBar.js`, `src/ui/replayFileIo.js`, `src/ui/startScreen.js`, `src/ui/endScreen.js`, `src/ui/uiShell.js`, `src/app/appController.js`, `src/main.js` |
+| **Durcissement Session (`AppSessionFSM`)** | FSM de session 9 états mutuellement exclusifs, adaptateur unifié JSON/IBR2 (`replaySession.js`), résolution des 5 deadlocks (voile Photo, `replay_done` + Play, teardown Photo/Pause/Visuels, empilement `z-index: 29` < Pause `30`, `retrySector` post-replay), model-checker BFS CI | BFS exhaustif `< 5 ms` (`100 %` atteignabilité, sûreté, vivacité `≤ 2` sauts vers `TITLE_IDLE`, `0` deadlock), `0` écriture directe hors `src/core/sessionFsm.js`, 6/6 checks WebGL2 live + PNG inspectés | `src/core/sessionFsm.js`, `src/app/replaySession.js`, `src/gameplay/photoMode.js`, `src/ui/pauseMenu.js`, `src/ui/replayBar.js`, `src/ui/sectorBanner.js`, `src/app/appController.js`, `src/app/outboxConsumer.js`, `src/app/replaySeek.js` |
 
 ---
 
@@ -76,7 +77,8 @@ flowchart TD
 ### 2.3 Pourquoi c'est mathématiquement improuvable en l'état
 
 1. **Explosion combinatoire non contrainte** :
-   `13 (fsm) × 2 (attract) × 2 (replay.active) × 5 (recorder.mode) × 2 (seeking) × 2 (userPaused) × 2 (debugClockPaused) × 3 (pauseMenu)` = **`15 600` états implicites**. Seule une quinzaine de combinaisons sont légitimes ; le reste constitue des états zombies atteignables dès qu'un joueur combine plusieurs modes.
+   - Sur les 8 axes cœur : `13 (fsm) × 2 (attract) × 2 (replay.active) × 5 (recorder.mode) × 2 (seeking) × 2 (userPaused) × 2 (debugClockPaused) × 3 (pauseMenu)` = **`6 240` états implicites**.
+   - Sur le périmètre complet UI + double moteur (12 axes incluant deck VLC, voile, écran de fin, vitesse et double seeker) : **`199 680` combinaisons implicites**. Seules quelques dizaines de combinaisons sont légitimes ; le reste constitue des états zombies atteignables dès qu'un joueur combine plusieurs modes.
 2. **Propriété partagée sur les verrous d'horloge** :
    - `state.userPaused` est écrit par `pauseMenu`, `replayBar` et `appController`.
    - `state.debugClockPaused` est écrit par `debugClock` (`F6`), `replayRecorder` (`replay_done`) et `replaySeek`.
@@ -98,15 +100,14 @@ flowchart TD
 
 ---
 
-## 3. Architecture Cible Prouvable (`AppSessionFSM` + Model-Checking)
+## 3. Architecture Prouvable Implémentée (`AppSessionFSM` + Model-Checking)
 
-Au lieu d'empiler des patchs sur les `15 600` états implicites, la refonte cible réduit l'espace d'états par construction :
+Au lieu d'empiler des patchs sur les `6 240` (périmètre 8 axes) / `199 680` (périmètre 12 axes) états implicites, la couche modes est désormais gouvernée par construction via [`src/core/sessionFsm.js`](../../src/core/sessionFsm.js) (**9 états de session / 12 configurations étendues atteignables** sur 108 théoriques, prouvées fermées par BFS) et l'adaptateur unifié [`src/app/replaySession.js`](../../src/app/replaySession.js) :
 
 ### 3.1 Séparation stricte en 2 FSM orthogonales (SSOT)
 
 1. **`MissionFSM` (`src/core/gameFsm.js`)** — *domaine simulation pur* :
-   - Conserve uniquement le cycle de mission (`TITLE`, `STAGE_INTRO`, `CORRIDOR_PLAY`, `BOSS_*`, `STAGE_WARP`, `DYING_*`, `GAME_OVER`, `VICTORY`).
-   - **Retire `PAUSED_PHOTO`** de la simulation : la physique ne connaît ni Pause, ni Photo, ni Replay ; elle reçoit ou non des ticks `stepPhysics(FIXED_DT)`.
+   - Gouverne le cycle de mission (`TITLE`, `STAGE_INTRO`, `CORRIDOR_PLAY`, `BOSS_*`, `STAGE_WARP`, `DYING_*`, `GAME_OVER`, `VICTORY`), avec `PAUSED_PHOTO` strictement synchronisé comme projection miroir lors de l'entrée/sortie de `PHOTO_INSPECT` pour préserver 100 % de compatibilité des sondes E2E et benchmarks (`window.__IRON_BASTION__`).
 2. **`AppSessionFSM` (`src/core/sessionFsm.js`)** — *module pur `src/core/`, zéro DOM, zéro Three.js* :
    - **9 états mutuellement exclusifs** régissant l'intégralité de l'application :
      - `TITLE_IDLE`
@@ -160,25 +161,27 @@ stateDiagram-v2
     PHOTO_INSPECT --> TITLE_IDLE : "ABORT_TO_TITLE / EXIT_REPLAY"
 ```
 
-### 3.2 Projection déclarative unique (`SESSION_SPEC`)
+### 3.2 Projection déclarative unique (`SESSION_SPEC`) & Résolution des 5 Deadlocks
 
-- Suppression des booléens concurrents (`state.userPaused`, `state.debugClockPaused` hors `F6`, `state.attractMode`).
-- Une table déclarative `SESSION_SPEC[sessionState]` dicte en O(1) :
+- **Point d'écriture unique (`syncStateFromSession`)** : `src/core/sessionFsm.js` est l'unique écrivain des 3 drapeaux de mode (`state.attractMode`, `state.userPaused`, `state.sessionFrozen`, verrouillé par invariant statique CI). `state.debugClockPaused` reste volontairement un drapeau d'horloge dédié (`F6` `debugClock` + crochets de fin/seek replay, systématiquement remis à `false` à chaque transition vers `simClock === 'RUN'`), et `loop.js:isSimFrozen()` conserve le `OR` de compatibilité pour `F6` et les tests isolés sans FSM.
+- **Table déclarative `SESSION_SPEC[sessionState]`** en O(1) :
   - `simClock`: `'RUN' | 'FROZEN'`
   - `inputOwner`: `'MENU' | 'FLIGHT' | 'PAUSE' | 'PHOTO' | 'REPLAY_DECK' | 'NONE'`
-  - `showReplayDeck`: `boolean`
-  - `showPauseModal`: `boolean`
-  - `showTouchFlight`: `boolean`
-  - `allowTransitionVeil`: `boolean`
-- Une seule fonction `applySessionTransition(from, to)` applique systématiquement `onExit(from)` puis `onEnter(to)` (garantissant qu'entrer en `TITLE_IDLE` nettoie toujours `desaturate`, `exposurePulse`, `transitionVeil`, `damageVignette`, `orbitControls`, `#pause-screen`, `#end-screen` et `#replay-playback-bar`).
+  - `showReplayDeck`, `showPauseModal`, `showTouchFlight`, `allowTransitionVeil`, `canOpenPause`, `canEnterPhoto`
+- **Corrections structurelles des 5 deadlocks** :
+  1. **Voile Photo (`#transition-veil`)** : `outboxConsumer.js` borne `TRANSITION_VEIL` à `0` lorsque `allowTransitionVeil === false`, `onEnter(PHOTO_INSPECT)` + `onBeforePhotoEnter` vident le voile (`sectorBanner.js` sans faux cache-hit sur `0`), et CSS `body.photo-mode #transition-veil { opacity: 0 !important }` garantit zéro occlusion.
+  2. **`REPLAY_ENDED` + `▶ Play`** : `replayRecorder.js` et `replayController.js` émettent `SESSION_EVENT.REACH_END` ; cliquer `▶` dans `replayBar.js` déclenche atomiquement `RESTART_REPLAY` (`REPLAY_ENDED → REPLAY_PLAY` depuis tick `0`, `debugClockPaused = false`).
+  3. **Teardown Photo universel** : `photoMode.exitPhotoMode()` est invoqué sur `onExit(PHOTO_INSPECT)`, `onBeforeSeek`, `exitReplay`, `startMission`, `retrySector` et `returnToMissionSelect`.
+  4. **Nettoyage complet retour Titre** : `returnToMissionSelect()` + `onEnter(TITLE_IDLE)` purgent `sim.outbox`, ferment `pauseMenu`, quittent Photo, démontent tout replay et réinitialisent `desaturate`, `exposurePulse`, `fogNear`, `#transition-veil` et `#damage-vignette`.
+  5. **Empilement Pause/Deck & Retry post-replay** : `#replay-playback-bar` passe à `z-index: 29` (au-dessus de `#end-screen` `28`, sous `#pause-screen` `30`) et est masqué sous `body.game-paused` / `body.photo-mode` ; `pauseMenu` interdit l'ouverture pendant `REPLAY_SEEKING` et préserve `REPLAY_PAUSED` à la fermeture si le deck était déjà en pause ; `sim.retrySector` démonte proprement tout replay actif et réinitialise les drapeaux d'horloge/vitesse.
 
 ### 3.3 Preuve formelle exécutée en CI (`task test:unit`, `< 5 ms`)
 
-Sur un automate à `9` états et ~`15` événements, un **model-checker BFS exhaustif** dans `tests/session_fsm.test.mjs` prouve mathématiquement sur **100 % de l'espace atteignable** :
+Sur l'automate à `9` états et `15` événements, le **model-checker BFS exhaustif** dans `tests/session_fsm.test.mjs` (complété par les tests de régression des 5 deadlocks dans `tests/session_deadlocks.test.mjs`) prouve mathématiquement sur **100 % de l'espace atteignable** :
 
-1. **Sûreté (*Safety*)** : aucun état atteignable ne viole les invariants d'exclusion mutuelle (jamais `Pause + Photo`, jamais `Replay + Capture`, jamais `TITLE + simClock=RUN`, jamais `PHOTO_INSPECT + allowTransitionVeil=true`).
+1. **Sûreté (*Safety*)** : aucun état atteignable ne viole les invariants d'exclusion mutuelle (jamais `Pause + Photo`, jamais `Replay + Flight`, jamais `TITLE_IDLE + simClock=RUN`, jamais `PHOTO_INSPECT + allowTransitionVeil=true`, jamais `REPLAY_SEEKING + canOpenPause/canEnterPhoto`).
 2. **Vivacité / Absence de deadlock (*Liveness*)** :
    - Depuis **tout état atteignable** `s`, il existe un chemin de longueur `≤ 2` vers `TITLE_IDLE` (aucun état puits).
    - Depuis **tout état figé** (`LIVE_PAUSED`, `REPLAY_PAUSED`, `REPLAY_ENDED`, `PHOTO_INSPECT`), une action utilisateur explicite (`RESUME` / `PLAY` / `EXIT_PHOTO`) ramène dans un état actif (`simClock === 'RUN'`).
 3. **Déterminisme & Fermeture** : toute paire `(s, ev)` hors table est un no-op strict prouvé (ex. `PAUSE` ou `ENTER_PHOTO` pendant `REPLAY_SEEKING`).
-4. **Invariant statique (comme `game_fsm.test.mjs`)** : test AST/grep garantissant **0 écriture directe** des drapeaux d'état de session hors `src/core/sessionFsm.js`.
+4. **Invariant statique (comme `game_fsm.test.mjs`)** : test statique garantissant **0 écriture directe** sur `state.attractMode`, `state.userPaused` et `state.sessionFrozen` hors `src/core/sessionFsm.js`.

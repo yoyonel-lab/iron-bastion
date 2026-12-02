@@ -1,5 +1,6 @@
 import { FIXED_DT, lerp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
+import { getSessionCaps } from '../core/sessionFsm.js';
 import {
   applyInterpolatedTransforms,
   restoreBossIngressVisuals,
@@ -131,8 +132,13 @@ export function createGameLoop({
   }
 
   function isSimFrozen() {
+    const sessionFrozen = state.session ? getSessionCaps(state.session.current).simClock === 'FROZEN' : false;
     return Boolean(
-      getStateCaps(state.fsm.current).simFrozen || state.debugClockPaused || state.userPaused || isPaused()
+      sessionFrozen ||
+      getStateCaps(state.fsm.current).simFrozen ||
+      state.debugClockPaused ||
+      state.userPaused ||
+      isPaused()
     );
   }
 
