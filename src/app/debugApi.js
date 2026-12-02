@@ -1,4 +1,5 @@
 import { restoreBossIngressVisuals } from '../graphics/GraphicEngine.js';
+import { SESSION_EVENT, SESSION_STATE } from '../core/sessionFsm.js';
 
 /**
  * SSOT high-action 12-15s human replay cuts used by all profiling/benchmark suites
@@ -133,10 +134,16 @@ export function createDebugApi({
   getLoopRef,
   replay = null,
   replayRecorder = null,
+  sessionFsm = null,
   getVersionInfo = () => null,
   flushOutbox = () => {},
 }) {
   const ctl = appController || uiPanelRef || {};
+  const ensureLiveSession = () => {
+    if (sessionFsm && sessionFsm.getState() !== SESSION_STATE.LIVE_PLAY) {
+      sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
+    }
+  };
   return Object.freeze({
     state,
     kin,
@@ -215,18 +222,22 @@ export function createDebugApi({
     toggleGiInspector: (...args) => ctl.toggleGiInspector?.(...args),
     getAnalysisSnapshot: () => ctl.getAnalysisSnapshot?.() ?? null,
     enterLevel2: (...args) => {
+      ensureLiveSession();
       sim.enterLevel2(...args);
       flushOutbox();
     },
     enterLevel3: (...args) => {
+      ensureLiveSession();
       sim.enterLevel3(...args);
       flushOutbox();
     },
     enterPhase2Boss: (...args) => {
+      ensureLiveSession();
       sim.enterPhase2Boss(...args);
       flushOutbox();
     },
     startBossReveal: (...args) => {
+      ensureLiveSession();
       sim.startBossReveal?.(...args);
       flushOutbox();
     },
@@ -302,9 +313,12 @@ export function createDebugApi({
     startLoop: () => getLoopRef().start?.(),
     getBenchmarkStages: () => BENCHMARK_STAGES,
     fsm: sim.fsm || null,
+    sessionFsm,
     physicsEngine: sim.physicsEngine || null,
     getFsmState: () => state.fsm?.current || null,
     getFsmHistory: () => sim.fsm?.getHistory?.() || [],
+    getSessionState: () => state.session?.current || null,
+    getSessionHistory: () => sessionFsm?.getHistory?.() || [],
     getGpuProfile: () => postfx?.getGpuProfile?.() ?? null,
     getEffectiveMsaa: () => postfx?.getEffectiveMsaa?.() ?? 0,
     resetToGpuOptimal: () => settingsStore?.applyGpuProfileDefaults?.(postfx?.getGpuProfile?.()) ?? false,

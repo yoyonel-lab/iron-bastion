@@ -14,6 +14,7 @@ import {
   quantizeUnit,
 } from '../core/replayFormat.js';
 import { generateRunSeed, installDeterministicRng } from '../core/rng.js';
+import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { applyCanonicalReplayFrame, createTickInputQueue } from '../core/tickInputQueue.js';
 import { resolveRawBankInput, resolveRawSteerInput } from '../input/steer.js';
 import { createCheckpointStore, createChunkedSeeker } from './replaySeek.js';
@@ -160,6 +161,9 @@ export function createReplayRecorder({
   resolveDefaultDebrisMode = () => 'desktop',
   getVersionInfo = () => null,
   scene = null,
+  sessionFsm = null,
+  onBeforeSeek = null,
+  onReplayEnded = null,
   flushOutbox = () => {},
   flushSilentBgm = null,
   clearOutbox = () => sim?.outbox?.clear?.(),
@@ -178,6 +182,8 @@ export function createReplayRecorder({
     state,
     sim,
     scene,
+    sessionFsm,
+    onBeforeSeek,
     setSilentSeek,
     onAudioResync,
     onCutSeeked,
@@ -274,10 +280,16 @@ export function createReplayRecorder({
     }
   }
 
+  function markReplayDone() {
+    mode = 'replay_done';
+    state.debugClockPaused = true;
+    sessionFsm?.dispatch?.(SESSION_EVENT.REACH_END);
+    onReplayEnded?.();
+  }
+
   function applyReplayTick() {
     if (!replayData || tick >= replayData.totalTicks) {
-      mode = 'replay_done';
-      state.debugClockPaused = true;
+      markReplayDone();
       return;
     }
     if (keys?.size > 0) keys.clear();
@@ -311,6 +323,10 @@ export function createReplayRecorder({
     checkpoints.set(curLvl, bytes);
   }
 
+  function clearAttractFlag() {
+    if (!sessionFsm) syncLegacySessionFlags(state, { attractMode: false });
+  }
+
   function resetReplayToTickZero() {
     tick = 0;
     replayPrevLock = false;
@@ -318,7 +334,7 @@ export function createReplayRecorder({
     pendingPauseTick = null;
     tickInputQueue.clear();
     clearTickInputOverride();
-    state.attractMode = false;
+    clearAttractFlag();
     state.debrisBudgetMode = debrisBudgetMode;
     state.fixedVisualStep = fixedVisualStep;
     installDeterministicRng(state, seed);
@@ -336,7 +352,7 @@ export function createReplayRecorder({
     pendingPauseTick = null;
     tickInputQueue.clear();
     clearTickInputOverride();
-    state.attractMode = false;
+    clearAttractFlag();
     state.debrisBudgetMode = debrisBudgetMode;
     state.fixedVisualStep = fixedVisualStep;
     state.autoFire = false;
@@ -397,8 +413,12 @@ export function createReplayRecorder({
       state.debugClockPaused = true;
     }
     if (totalTargetTicks > 0 && tick >= totalTargetTicks) {
-      state.debugClockPaused = true;
-      mode = mode === 'record' ? 'record_done' : 'replay_done';
+      if (mode === 'replay') {
+        markReplayDone();
+      } else {
+        state.debugClockPaused = true;
+        mode = 'record_done';
+      }
     }
   }
 
@@ -473,7 +493,8 @@ export function createReplayRecorder({
     totalTargetTicks = opts.totalTicks ?? drvData?.totalTicks ?? 0;
     recordedMeta = buildMeta(opts.meta);
 
-    state.attractMode = false;
+    if (sessionFsm) sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
+    else clearAttractFlag();
     state.debrisBudgetMode = debrisBudgetMode;
     state.fixedVisualStep = fixedVisualStep;
     state.debugClockPaused = false;
@@ -512,7 +533,8 @@ export function createReplayRecorder({
     fixedVisualStep = opts.fixedVisualStep ?? decoded.fixedVisualStep;
     totalTargetTicks = opts.totalTicks ?? decoded.totalTicks;
 
-    state.attractMode = false;
+    if (sessionFsm) sessionFsm.dispatch(SESSION_EVENT.START_REPLAY);
+    else clearAttractFlag();
     state.debrisBudgetMode = debrisBudgetMode;
     state.fixedVisualStep = fixedVisualStep;
     state.debugClockPaused = false;
@@ -560,6 +582,7 @@ export function createReplayRecorder({
       targetTick: clamped,
       getCurrentTick: () => tick,
       stepOneTick: stepOneSilentReplayTick,
+      isAtEnd: (curTick) => curTick >= maxTicks,
       prepareStart: () => {
         if (plan.kind === 'checkpoint') {
           restoreCheckpointEntry(plan.entry);
@@ -578,8 +601,7 @@ export function createReplayRecorder({
       resumeIfEnded: wasDone && !state.userPaused,
     });
     if (res.ok && tick >= maxTicks) {
-      mode = 'replay_done';
-      state.debugClockPaused = true;
+      markReplayDone();
     }
     return res;
   }
@@ -764,6 +786,7 @@ export function createReplayRecorder({
       totalTargetTicks,
       totalTicks: replayData?.totalTicks ?? recordedTicks,
       seeking: seeker.isSeeking(),
+      ended: mode === 'replay_done',
       checkpoints: checkpoints.list(),
       pendingPauseTick,
       seed,

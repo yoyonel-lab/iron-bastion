@@ -1,3 +1,4 @@
+import { SESSION_STATE, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -160,6 +161,8 @@ function setButtonIcon(doc, btn, iconKey, size = 14) {
 function makeDeckBtn(doc, { label = '', icon = null, title = '', primary = false, size = 14 }, onClick) {
   const btn = doc.createElement('button');
   btn.type = 'button';
+  btn.classList?.add?.('replay-deck-btn');
+  if (primary) btn.classList?.add?.('is-primary');
   if (title) {
     btn.title = title;
     btn.setAttribute?.('aria-label', title);
@@ -167,7 +170,7 @@ function makeDeckBtn(doc, { label = '', icon = null, title = '', primary = false
   const minW = primary ? '32px' : icon ? '26px' : 'auto';
   const pad = primary ? '4px 7px' : icon ? '4px 5px' : '3px 6px';
   const height = primary ? '26px' : '24px';
-  btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:${minW};height:${height};background:rgba(15,25,38,0.92);color:#d7eeff;border:1px solid rgba(87,230,255,0.36);border-radius:5px;padding:${pad};font:600 10.5px/1 monospace;cursor:pointer;touch-action:manipulation;white-space:nowrap;`;
+  btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:${minW};height:${height};background:var(--hud-badge-bg,rgba(15,25,38,0.92));color:var(--ink,#d7eeff);border:1px solid rgba(87,230,255,0.36);border-radius:5px;padding:${pad};font:600 10.5px/1 monospace;cursor:pointer;touch-action:manipulation;white-space:nowrap;`;
   if (icon) setButtonIcon(doc, btn, icon, size);
   else btn.textContent = label;
   btn.addEventListener('click', () => {
@@ -454,7 +457,7 @@ export function createReplayBar({
   bar.setAttribute?.('role', 'region');
   bar.setAttribute?.('aria-label', 'Replay Media Player');
   bar.style.cssText =
-    'position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:920;display:flex;flex-direction:column;align-items:stretch;gap:4px;width:min(540px,94vw);padding:6px 10px 5px;background:rgba(6,13,22,0.93);border:1px solid rgba(87,230,255,0.48);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,0.52);font:11px/1.2 monospace;color:#d7eeff;backdrop-filter:blur(8px);pointer-events:auto;';
+    'position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:29;display:flex;flex-direction:column;align-items:stretch;gap:4px;width:min(540px,94vw);padding:6px 10px 5px;background:rgba(6,13,22,0.93);border:1px solid rgba(87,230,255,0.48);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,0.52);font:11px/1.2 monospace;color:#d7eeff;backdrop-filter:blur(8px);pointer-events:auto;';
 
   const showNotice = (msg, ms = 3200) => {
     statusNotice = msg;
@@ -467,10 +470,32 @@ export function createReplayBar({
     if (audio?.sound?.ctx?.state === 'suspended') audio.sound.ctx.resume?.().catch?.(() => {});
   };
 
+  const isReplayEnded = () => {
+    const tl = controller?.getTimelineState?.();
+    if (tl?.seeking) return false;
+    return Boolean(
+      tl?.ended ||
+      state.session?.current === SESSION_STATE.REPLAY_ENDED ||
+      (!state.userPaused && state.debugClockPaused)
+    );
+  };
+
+  const applyPauseState = (paused) => {
+    if (typeof controller?.setPaused === 'function') {
+      controller.setPaused(paused);
+    } else {
+      syncLegacySessionFlags(state, { userPaused: paused });
+    }
+  };
+
   const setPaused = (nextPaused) => {
     unlockAudio();
     const paused = Boolean(nextPaused);
-    state.userPaused = paused;
+    if (!paused && isReplayEnded()) {
+      restartFromStart({ resetSpeed: false });
+      return;
+    }
+    applyPauseState(paused);
     if (paused) {
       audio?.silenceEngine?.();
       audio?.setPauseDuck?.(true);
@@ -488,15 +513,39 @@ export function createReplayBar({
     syncControls();
   };
 
-  const triggerRestart = () => {
+  const restartFromStart = ({ resetSpeed = true } = {}) => {
     unlockAudio();
-    state.userPaused = false;
-    state.debugSpeedMul = 1;
+    state.debugClockPaused = false;
+    applyPauseState(false);
+    if (resetSpeed) {
+      state.debugSpeedMul = 1;
+      audio?.setSimSpeed?.(1);
+    }
     audio?.setPauseDuck?.(false);
-    audio?.setSimSpeed?.(1);
-    Promise.resolve(onRestart?.()).catch(() => {});
+    const prom =
+      typeof controller?.restart === 'function'
+        ? controller.restart()
+        : typeof onRestart === 'function'
+          ? onRestart()
+          : controller?.seekToTick?.(0);
+    Promise.resolve(prom)
+      .catch(() => {})
+      .finally(() => {
+        getLoopRef?.()?.flushResumeClock?.();
+        syncControls();
+      });
     getLoopRef?.()?.flushResumeClock?.();
     syncControls();
+  };
+
+  const triggerRestart = () => restartFromStart({ resetSpeed: true });
+
+  const handleTogglePlayPause = () => {
+    if (isReplayEnded()) {
+      restartFromStart({ resetSpeed: false });
+      return;
+    }
+    setPaused(!state.userPaused);
   };
 
   const jumpSectorDelta = (delta) => {
@@ -547,7 +596,7 @@ export function createReplayBar({
 
   const transport = createTransportGroup(doc, {
     controller,
-    onTogglePause: () => setPaused(!state.userPaused),
+    onTogglePause: handleTogglePlayPause,
     onJumpSector: jumpSectorDelta,
     onExit,
     onRestart: triggerRestart,
@@ -580,12 +629,13 @@ export function createReplayBar({
     if (disposed) return;
     const bgm = audio?.getBgmState?.() ?? null;
     const timeline = controller?.getTimelineState?.() ?? null;
-    const paused = Boolean(state.userPaused || state.debugClockPaused) && !timeline?.seeking;
+    const ended = Boolean(timeline?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED);
+    const paused = Boolean(ended || state.userPaused || state.debugClockPaused) && !timeline?.seeking;
     const speed = state.debugSpeedMul ?? 1;
 
     const pauseIcon = paused ? 'play' : 'pause';
     if (transport.pauseBtn.dataset?.icon !== pauseIcon) setButtonIcon(doc, transport.pauseBtn, pauseIcon, 15);
-    const pauseTitle = paused ? 'Play replay' : 'Pause replay';
+    const pauseTitle = ended ? 'Play replay from 00:00' : paused ? 'Play replay' : 'Pause replay';
     transport.pauseBtn.title = pauseTitle;
     transport.pauseBtn.setAttribute?.('aria-label', pauseTitle);
     styleBtnActive(transport.pauseBtn, !paused);

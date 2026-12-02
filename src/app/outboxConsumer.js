@@ -1,4 +1,6 @@
 import { SIM_EVENT } from '../core/outbox.js';
+import { GAME_STATE } from '../core/gameFsm.js';
+import { getSessionCaps } from '../core/sessionFsm.js';
 import { createAudioEngine } from '../audio/AudioEngine.js';
 import { computeMissionReport } from '../ui/statusStrings.js';
 import { createEndScreenController } from '../ui/endScreen.js';
@@ -107,7 +109,12 @@ export function createOutboxConsumer({
       endScreen?.show?.({ victory: Boolean(e.a), showRetry: Boolean(e.b), report });
       onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0, report });
     },
-    [SIM_EVENT.TRANSITION_VEIL]: (e) => sectorBanner?.setTransitionVeil?.(e.a, e.s1),
+    [SIM_EVENT.TRANSITION_VEIL]: (e) => {
+      const veilBlocked =
+        state?.fsm?.current === GAME_STATE.PAUSED_PHOTO ||
+        (state?.session && !getSessionCaps(state.session.current).allowTransitionVeil);
+      sectorBanner?.setTransitionVeil?.(veilBlocked ? 0 : e.a, veilBlocked ? '#ffffff' : e.s1);
+    },
     [SIM_EVENT.SECTOR_BANNER]: (e) => {
       if (e.a) sectorBanner?.showBanner?.(e.s1, e.s2, state?.score || 0);
       else sectorBanner?.hideBanner?.();

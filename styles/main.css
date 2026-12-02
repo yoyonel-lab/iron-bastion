@@ -1105,6 +1105,10 @@ body.touch-mode #comms-box.comms.active {
 #transition-veil.in-sector-banner {
   visibility: hidden;
 }
+body.photo-mode #transition-veil {
+  opacity: 0 !important;
+  pointer-events: none;
+}
 
 #sector-banner.sector-transition {
   position: fixed;
@@ -2223,6 +2227,29 @@ body.touch-mode .pause-backdrop {
 }
 body.replay-deck-open #touch-controls .flight-ui {
   display: none !important;
+}
+body.game-paused #replay-playback-bar,
+body.photo-mode #replay-playback-bar {
+  visibility: hidden;
+  pointer-events: none;
+}
+#replay-playback-bar .replay-deck-btn:focus-visible {
+  outline: 2px solid var(--c-cyan, #57e6ff);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  #replay-playback-bar {
+    width: min(720px, 96vw) !important;
+  }
+  #replay-playback-bar .replay-deck-btn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    height: auto !important;
+    padding: 6px 8px !important;
+  }
+  #replay-playback-bar #replay-scrubber {
+    min-height: 30px;
+  }
 }
 
 /* F2 Profiler & Icon Button */

@@ -1,5 +1,6 @@
 import { REPLAY_SCHEMA, createReplayPlayer } from '../core/replay.js';
 import { clearDeterministicRng, installDeterministicRng } from '../core/rng.js';
+import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { createCheckpointStore, createChunkedSeeker } from './replaySeek.js';
 
 const SAFE_REPLAY_PATH = /^[a-zA-Z0-9_./-]+\.json$/;
@@ -23,6 +24,9 @@ export function createReplayController({
   sim,
   startMissionImpl = null,
   scene = null,
+  sessionFsm = null,
+  onBeforeSeek = null,
+  onReplayEnded = null,
   flushOutbox = () => {},
   flushSilentBgm = null,
   clearOutbox = () => sim?.outbox?.clear?.(),
@@ -43,6 +47,8 @@ export function createReplayController({
     state,
     sim,
     scene,
+    sessionFsm,
+    onBeforeSeek,
     setSilentSeek,
     onAudioResync,
     onCutSeeked,
@@ -186,6 +192,7 @@ export function createReplayController({
       targetTick: clamped,
       getCurrentTick: () => player?.getStatus?.().tick ?? 0,
       stepOneTick: stepOneSilentTick,
+      isAtEnd: (curTick) => Boolean(replayData && curTick >= replayData.totalTicks),
       prepareStart: () => {
         if (plan.kind === 'checkpoint') {
           restoreCheckpointEntry(plan.entry);
@@ -255,40 +262,44 @@ export function createReplayController({
     });
   }
 
+  function completePendingEnd() {
+    finalActual = snapshotActual();
+    pendingSnapshot = false;
+    active = false;
+    setBeforePhysicsStep(null);
+    restoreAutoFire();
+    if (!attract) {
+      sessionFsm?.dispatch?.(SESSION_EVENT.REACH_END);
+      onReplayEnded?.();
+    }
+  }
+
+  function handlePlaybackBoundary() {
+    if (loopReplay && replayData) {
+      reloadCurrentCut();
+      return;
+    }
+    active = false;
+    pendingSnapshot = true;
+    restoreAutoFire();
+  }
+
   function onBeforePhysicsStep() {
     if (seeker.isSeeking()) return;
     if (pendingSnapshot) {
-      finalActual = snapshotActual();
-      pendingSnapshot = false;
-      active = false;
-      setBeforePhysicsStep(null);
-      restoreAutoFire();
+      completePendingEnd();
       return;
     }
     if (!active || !player) return;
     maybeCaptureSectorBoundary(player.getStatus().tick);
     if (cutEndTick > 0 && player.getStatus().tick >= cutEndTick) {
-      if (loopReplay && replayData) {
-        reloadCurrentCut();
-        return;
-      }
-      active = false;
-      pendingSnapshot = true;
-      restoreAutoFire();
+      handlePlaybackBoundary();
       return;
     }
     if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
     const keepGoing = player.applyTick(keys, state, sim);
     syncedTicks++;
-    if (!keepGoing) {
-      if (loopReplay && replayData) {
-        reloadCurrentCut();
-        return;
-      }
-      active = false;
-      pendingSnapshot = true;
-      restoreAutoFire();
-    }
+    if (!keepGoing) handlePlaybackBoundary();
   }
 
   function loadReplay(
@@ -310,7 +321,11 @@ export function createReplayController({
     loopReplay = Boolean(loop);
     cutStartTick = Math.max(0, startTick | 0);
     cutEndTick = endTick > cutStartTick ? endTick | 0 : 0;
-    state.attractMode = attract;
+    if (sessionFsm) {
+      sessionFsm.dispatch(attract ? SESSION_EVENT.START_ATTRACT : SESSION_EVENT.START_REPLAY);
+    } else {
+      syncLegacySessionFlags(state, { attractMode: attract });
+    }
     pendingSnapshot = false;
     finalActual = null;
     installDeterministicRng(state, data.seed ?? 0xc0ffee);
@@ -341,7 +356,8 @@ export function createReplayController({
     };
   }
 
-  function stopReplay() {
+  function stopReplay({ preserveSession = false } = {}) {
+    const wasAttract = attract;
     seeker.cancel();
     checkpoints.clear();
     active = false;
@@ -349,7 +365,14 @@ export function createReplayController({
     loopReplay = false;
     cutStartTick = 0;
     cutEndTick = 0;
-    state.attractMode = false;
+    if (sessionFsm) {
+      if (!preserveSession) {
+        if (wasAttract) sessionFsm.dispatch(SESSION_EVENT.STOP_ATTRACT);
+        else if (sessionFsm.isReplaySession()) sessionFsm.dispatch(SESSION_EVENT.EXIT_REPLAY);
+      }
+    } else {
+      syncLegacySessionFlags(state, { attractMode: false });
+    }
     state.padX = 0;
     state.padY = 0;
     state.padBoost = 0;
@@ -405,6 +428,7 @@ export function createReplayController({
       cutStartTick,
       cutEndTick,
       seeking: seeker.isSeeking(),
+      ended: Boolean(replayData && !active && (pStatus.done || pendingSnapshot || finalActual !== null)),
       checkpoints: checkpoints.list(),
       startLevel: replayData?.startLevel || 1,
       stopAfterLevel: replayData?.stopAfterLevel || null,
