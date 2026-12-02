@@ -222,6 +222,7 @@ export function createMissionDirector({
     b.subPhase = 'A';
     b.coreMaxHp = lvl === 3 ? 320 : lvl === 2 ? 280 : 220;
     b.coreHp = b.coreMaxHp;
+    b.coreFireTimer = b.isSerpentine ? 1.2 : b.isAerial ? 0 : 1.5;
     b.coreSphere.visible = false;
     b.shutterL.position.x = -1.2;
     b.shutterR.position.x = 1.2;
@@ -414,6 +415,16 @@ export function createMissionDirector({
     outbox.emit(SIM_EVENT.AUDIO_RESET_BGM);
     outbox.emit(SIM_EVENT.AUDIO_UI_CLICK, 880);
     sector.applyBiomeTargets(startLvl, true);
+    state.simTime = 0;
+    state.traumaTime = 0;
+    state.fireCooldown = 0;
+    state.fireHoldTime = 0;
+    state.reticleHitTimer = 0;
+    state.reticleHitKind = '';
+    if (state.fsm) {
+      state.fsm.transitionCount = 0;
+      state.fsm.historyHead = 0;
+    }
     state.phaseTimer = 0;
     state.worldSpeed = 72;
     state.worldScrollZ = 0;
@@ -441,7 +452,9 @@ export function createMissionDirector({
     state.checkpoint = { level: startLvl, score: 0, weaponTier: 1, bombs: 3 };
     orbitControls.enabled = false;
 
-    arenas.releaseAll();
+    if (arenas.resetDeterministic) arenas.resetDeterministic();
+    else arenas.releaseAll();
+    combat.resetInternalState?.();
     sector.resetAllCorridorScenery?.();
     if (startLvl === 3 && !jumpToBoss) {
       sector.resetJungleCorridor(14.0);

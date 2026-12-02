@@ -707,6 +707,45 @@
                 IRON BASTION <kbd>6</kbd>
               </button>
             </div>
+
+            <div class="replay-row" role="group" aria-label="Mission Replays">
+              <span class="cap">REPLAYS :</span>
+              <button
+                id="btn-watch-last-replay"
+                type="button"
+                class="chip cy bf-replay-chip is-hidden"
+                title="Watch last recorded run"
+              >
+                <svg class="replay-ico" viewBox="0 0 16 16" aria-hidden="true">
+                  <polygon points="4,2.5 13.5,8 4,13.5" fill="currentColor" />
+                </svg>
+                WATCH LAST REPLAY
+              </button>
+              <button
+                id="btn-import-replay"
+                type="button"
+                class="chip bf-replay-chip"
+                title="Open a saved .ibr2 replay file"
+              >
+                <svg class="replay-ico" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M2.2 4.2h4.2l1.3 1.5h6.1v6.9H2.2z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                IMPORT .IBR2
+              </button>
+              <input
+                id="input-import-replay"
+                type="file"
+                accept=".ibr2,.bin,.gz"
+                class="is-hidden"
+                tabindex="-1"
+              />
+            </div>
           </div>
 
           <aside class="ctl-panel cut strong" aria-label="Control Scheme">
@@ -1974,6 +2013,55 @@
             <button id="btn-mission-select" type="button" class="btn ghost">MISSION SELECT</button>
             <button id="btn-next-sector" type="button" class="btn ghost rep-next-btn is-hidden">
               NEXT : SECTOR 02 &mdash; RED CANYON
+            </button>
+          </div>
+          <div class="rep-replay-row" role="group" aria-label="Replay Actions">
+            <span class="cap">REPLAY :</span>
+            <button
+              id="btn-end-watch-replay"
+              type="button"
+              class="chip cy bf-replay-chip is-hidden"
+              title="Watch replay of this mission"
+            >
+              <svg class="replay-ico" viewBox="0 0 16 16" aria-hidden="true">
+                <polygon points="4,2.5 13.5,8 4,13.5" fill="currentColor" />
+              </svg>
+              WATCH REPLAY
+            </button>
+            <button
+              id="btn-end-save-ibr2"
+              type="button"
+              class="chip cy bf-replay-chip is-hidden"
+              title="Save mission replay as .ibr2"
+            >
+              <svg class="replay-ico" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M8 2.2v7.2M5 6.8L8 10l3-3.2M2.8 12.6h10.4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              SAVE .IBR2
+            </button>
+            <button
+              id="btn-end-import-ibr2"
+              type="button"
+              class="chip bf-replay-chip"
+              title="Open a saved .ibr2 replay file"
+            >
+              <svg class="replay-ico" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M2.2 4.2h4.2l1.3 1.5h6.1v6.9H2.2z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              IMPORT .IBR2
             </button>
           </div>
         </div>

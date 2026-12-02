@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { GAME_STATE, GAME_EVENT, createGameFsm } from '../core/gameFsm.js';
+import { SESSION_EVENT } from '../core/sessionFsm.js';
 
 const _orbitOffset = new THREE.Vector3();
 const _orbitSpherical = new THREE.Spherical();
@@ -66,6 +67,7 @@ export function createPhotoController({
   state,
   kin,
   fsm = null,
+  sessionFsm = null,
   arwing,
   boss,
   canyonBoss = null,
@@ -156,40 +158,56 @@ export function createPhotoController({
     return state.photoUiHidden;
   }
 
-  function togglePhotoMode() {
-    const isPaused = state.fsm.current === GAME_STATE.PAUSED_PHOTO;
-    const transitioned = activeFsm.dispatch(isPaused ? GAME_EVENT.RESUME_PHOTO : GAME_EVENT.PAUSE_PHOTO);
-    if (!transitioned) return;
-    const nowPaused = state.fsm.current === GAME_STATE.PAUSED_PHOTO;
+  function exitPhotoMode({ restoreCamera = true, flushResume = true, syncSession = true } = {}) {
+    const wasInPhoto = state.fsm.current === GAME_STATE.PAUSED_PHOTO || Boolean(orbitControls.enabled);
+    if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
+      activeFsm.dispatch(GAME_EVENT.RESUME_PHOTO);
+    }
+    if (syncSession && sessionFsm?.canDispatch?.(SESSION_EVENT.EXIT_PHOTO)) {
+      sessionFsm.dispatch(SESSION_EVENT.EXIT_PHOTO);
+    }
+    orbitControls.enabled = false;
+    state.photoUiHidden = false;
+    state.padOrbitX = 0;
+    state.padOrbitY = 0;
+    state.padOrbitZoom = 0;
+    if (!wasInPhoto) return false;
 
-    if (nowPaused) {
-      onBeforePhotoEnter?.();
-      state.savedCamPos.copy(camera.position);
-      state.savedCamQuat.copy(camera.quaternion);
-      state.savedFocal = kin.focal;
-
-      camera.setFocalLength(40);
-      if (camera.userData) camera.userData._appliedFocal = 40;
-      camera.rotation.z = 0;
-      orbitControls.enabled = true;
-      state.photoTargetIndex = 0;
-      focusPhotoSubject(false);
-      onPhotoEnter?.(currentSubjectLabel);
-    } else {
-      orbitControls.enabled = false;
-      state.photoUiHidden = false;
-      state.padOrbitX = 0;
-      state.padOrbitY = 0;
-      state.padOrbitZoom = 0;
-
+    if (restoreCamera) {
       camera.position.copy(state.savedCamPos);
       camera.quaternion.copy(state.savedCamQuat);
       camera.setFocalLength(state.savedFocal);
       if (camera.userData) camera.userData._appliedFocal = state.savedFocal;
-      onPhotoExit?.();
-      onAfterPhotoExit?.();
-      onResumeFlush?.();
     }
+    onPhotoExit?.();
+    onAfterPhotoExit?.();
+    if (flushResume) onResumeFlush?.();
+    return true;
+  }
+
+  function togglePhotoMode() {
+    if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
+      exitPhotoMode({ restoreCamera: true, flushResume: true, syncSession: true });
+      return false;
+    }
+    if (sessionFsm && !sessionFsm.canDispatch(SESSION_EVENT.ENTER_PHOTO)) return false;
+    const transitioned = activeFsm.dispatch(GAME_EVENT.PAUSE_PHOTO);
+    if (!transitioned) return false;
+    sessionFsm?.dispatch?.(SESSION_EVENT.ENTER_PHOTO);
+
+    onBeforePhotoEnter?.();
+    state.savedCamPos.copy(camera.position);
+    state.savedCamQuat.copy(camera.quaternion);
+    state.savedFocal = kin.focal;
+
+    camera.setFocalLength(40);
+    if (camera.userData) camera.userData._appliedFocal = 40;
+    camera.rotation.z = 0;
+    orbitControls.enabled = true;
+    state.photoTargetIndex = 0;
+    focusPhotoSubject(false);
+    onPhotoEnter?.(currentSubjectLabel);
+    return true;
   }
 
   const _orbitAxes = { yaw: 0, pitch: 0, zoom: 0 };
@@ -232,9 +250,11 @@ export function createPhotoController({
 
   return {
     togglePhotoMode,
+    exitPhotoMode,
     focusPhotoSubject,
     togglePhotoUi,
     stepKeyboardOrbit,
+    isActive: () => state.fsm.current === GAME_STATE.PAUSED_PHOTO,
     getCurrentSubjectLabel: () => currentSubjectLabel,
   };
 }

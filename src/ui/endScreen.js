@@ -1,3 +1,5 @@
+import { hasSavedLocalReplay } from '../core/replayFormat.js';
+
 function setElText(doc, id, text) {
   const el = doc?.getElementById?.(id);
   if (el) el.textContent = text;
@@ -76,7 +78,18 @@ function populateDefeatReportDom(doc, report) {
 /**
  * Exclusive DOM owner for Screens 07 & 08 (Mission Victory / Defeat Reports).
  */
-export function createEndScreenController({ doc = typeof document !== 'undefined' ? document : null } = {}) {
+export function createEndScreenController({
+  doc = typeof document !== 'undefined' ? document : null,
+  storage = globalThis.localStorage,
+  hasSavedReplay = () => hasSavedLocalReplay(storage),
+} = {}) {
+  function syncReplayButtons(forceHasReplay) {
+    if (!doc) return;
+    const available = typeof forceHasReplay === 'boolean' ? forceHasReplay : Boolean(hasSavedReplay());
+    doc.getElementById('btn-end-watch-replay')?.classList?.toggle?.('is-hidden', !available);
+    doc.getElementById('btn-end-save-ibr2')?.classList?.toggle?.('is-hidden', !available);
+  }
+
   function show({ victory, showRetry, report }) {
     if (!doc) return;
     setElText(doc, 'end-eyebrow', report.eyebrow);
@@ -94,6 +107,7 @@ export function createEndScreenController({ doc = typeof document !== 'undefined
     else populateDefeatReportDom(doc, report);
 
     updateEndScreenButtons(doc, showRetry, report);
+    syncReplayButtons();
     const endEl = doc.getElementById('end-screen');
     if (endEl) {
       endEl.classList.toggle('defeat', !victory);
@@ -113,5 +127,5 @@ export function createEndScreenController({ doc = typeof document !== 'undefined
     doc.getElementById('btn-retry-sector')?.classList?.add('is-hidden');
   }
 
-  return { show, hide };
+  return { show, hide, syncReplayButtons };
 }

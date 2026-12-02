@@ -1105,6 +1105,10 @@ body.touch-mode #comms-box.comms.active {
 #transition-veil.in-sector-banner {
   visibility: hidden;
 }
+body.photo-mode #transition-veil {
+  opacity: 0 !important;
+  pointer-events: none;
+}
 
 #sector-banner.sector-transition {
   position: fixed;
@@ -1645,6 +1649,50 @@ body.touch-mode #start-screen.bf-screen {
   color: var(--ink);
 }
 
+.replay-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.replay-row .cap,
+.rep-replay-row .cap {
+  font: 600 10px/1.2 var(--fd);
+  letter-spacing: 0.22em;
+  color: var(--mut);
+  text-transform: uppercase;
+  margin-right: 4px;
+}
+
+.bf-replay-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--ui-panel-bg);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    transform 0.15s ease-out,
+    border-color 0.15s ease-out,
+    background-color 0.15s ease-out;
+}
+
+.bf-replay-chip:hover,
+.bf-replay-chip:focus-visible {
+  transform: translateY(-1px);
+  border-color: var(--cyan);
+  background: rgba(18, 42, 62, 0.94);
+  color: #ffffff;
+}
+
+.replay-ico {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  display: block;
+}
+
 .ctl-panel {
   padding: 20px 22px;
   --cut: 14px;
@@ -1781,7 +1829,8 @@ body.touch-mode .ctl-panel .ctl-list.keyboard-only {
   .mission-card {
     min-height: 64px;
   }
-  .bf-boss-chip {
+  .bf-boss-chip,
+  .bf-replay-chip {
     min-height: 44px;
   }
   .bf-chip-btn {
@@ -1875,6 +1924,7 @@ body.touch-mode .ctl-panel .ctl-list.keyboard-only {
 @media (prefers-reduced-motion: reduce) {
   .mission-card,
   .bf-boss-chip,
+  .bf-replay-chip,
   .bf-chip-btn {
     transition-duration: 0.01ms;
   }
@@ -2164,6 +2214,42 @@ body.touch-mode .pause-backdrop {
 .rep-next-btn {
   color: var(--cyan2);
   border-color: rgba(56, 214, 255, 0.45);
+}
+.rep-replay-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(110, 180, 255, 0.16);
+}
+body.replay-deck-open #touch-controls .flight-ui {
+  display: none !important;
+}
+body.game-paused #replay-playback-bar,
+body.photo-mode #replay-playback-bar {
+  visibility: hidden;
+  pointer-events: none;
+}
+#replay-playback-bar .replay-deck-btn:focus-visible {
+  outline: 2px solid var(--c-cyan, #57e6ff);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  #replay-playback-bar {
+    width: min(720px, 96vw) !important;
+  }
+  #replay-playback-bar .replay-deck-btn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    height: auto !important;
+    padding: 6px 8px !important;
+  }
+  #replay-playback-bar #replay-scrubber {
+    min-height: 30px;
+  }
 }
 
 /* F2 Profiler & Icon Button */
@@ -3106,6 +3192,11 @@ body.photo-mode #touch-photo-bar {
   .rep-foot .btn {
     width: 100%;
     min-height: 44px;
+  }
+  .rep-replay-row {
+    margin-top: 8px;
+    padding-top: 8px;
+    gap: 8px;
   }
 }
 

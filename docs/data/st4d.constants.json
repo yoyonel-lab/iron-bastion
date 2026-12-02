@@ -1619,7 +1619,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 1291,
+          "line": 1293,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1648,7 +1648,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1456,
+            "line": 1458,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 951,
+        "line": 955,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 952,
+        "line": 956,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2702,7 +2702,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 272,
+          "line": 280,
           "expr": "velAlpha = 1 - Math.exp(-9.5 * dampingMul * dt)"
         },
         "value": 9.5
@@ -2711,7 +2711,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/cameraRig.js",
-          "line": 291,
+          "line": 299,
           "expr": "kin.aimYaw = lerp( kin.aimYaw, clamp(-steer.x * 0.34 - kin.shipVel.x * 0.004 + jitterYaw, -0.46, 0.46)"
         },
         "steerGain": 0.34,
@@ -2817,7 +2817,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1359,
+        "line": 1361,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2827,7 +2827,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1359,
+        "line": 1361,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2846,7 +2846,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1370,
+        "line": 1372,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
@@ -2871,7 +2871,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1223,
+        "line": 1225,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2888,7 +2888,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 846,
+        "line": 848,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2897,7 +2897,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 872,
+        "line": 874,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2906,7 +2906,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 862,
+        "line": 864,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42

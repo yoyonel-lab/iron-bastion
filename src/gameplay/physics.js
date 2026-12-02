@@ -10,6 +10,7 @@ import { createCollisionSystem } from './collisions.js';
 import { createSectorController } from './sector.js';
 import { createBossSystem } from './bossSystem.js';
 import { createMissionDirector } from './missionDirector.js';
+import { createSectorCheckpointRuntime } from './sectorCheckpointRuntime.js';
 
 const _vA = new THREE.Vector3();
 
@@ -257,6 +258,22 @@ export function createSimulation({
     getBossBackdrop,
   });
 
+  const sectorCheckpoints = createSectorCheckpointRuntime({
+    state,
+    kin,
+    boss,
+    canyonBoss,
+    boaBoss,
+    arenas,
+    jungleSceneryList,
+    outbox,
+    physicsEngine,
+    director: directorApi,
+    sector,
+    combat,
+    savePrevState: cameraRig.savePrevState,
+  });
+
   function stepDyingWorld(dt) {
     const simDt = dt * (state.timeScale ?? 1);
     if (state.fsm.current === GAME_STATE.DYING_DETONATE) {
@@ -379,5 +396,7 @@ export function createSimulation({
     repairShipParts: combat.repairShipPartsAction,
     damageEnemyPart: combat.damageEnemyPart,
     shatterEnemy: combat.shatterEnemy,
+    captureSectorCheckpoint: sectorCheckpoints.capture,
+    restoreSectorCheckpoint: sectorCheckpoints.restore,
   };
 }

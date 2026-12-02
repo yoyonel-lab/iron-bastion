@@ -413,16 +413,20 @@ function updateArwingReticles(arwing, kin, state, showReticles) {
   updateReticleFeedback(arwing.reticleNear, state);
 }
 
-function updateArwingPlume(arwing, state, thrustNorm, plumeVisible, liveTime) {
+function updateArwingPlume(arwing, state, thrustNorm, plumeVisible, liveTime, renderDt = FIXED_DT) {
   arwing.plumeGroup.visible = plumeVisible;
   if (!plumeVisible) return;
   const tu = arwing.triPlumeUniforms;
   if (tu) {
     tu.uTime.value = liveTime;
     tu.uThrust.value = clamp(thrustNorm, 0.15, 1.35);
-    tu.uBoostMix.value += ((state.wasBoosting ? 1 : 0) - tu.uBoostMix.value) * 0.22;
-    tu.uBrakeMix.value += ((state.wasBraking ? 1 : 0) - tu.uBrakeMix.value) * 0.22;
-    tu.uHoverMix.value += ((state.fsm?.activePhase === 2 ? 1 : 0) - tu.uHoverMix.value) * 0.12;
+    if (renderDt > 0) {
+      const fastA = 1 - Math.exp(-15.0 * renderDt);
+      const slowA = 1 - Math.exp(-7.6 * renderDt);
+      tu.uBoostMix.value += ((state.wasBoosting ? 1 : 0) - tu.uBoostMix.value) * fastA;
+      tu.uBrakeMix.value += ((state.wasBraking ? 1 : 0) - tu.uBrakeMix.value) * fastA;
+      tu.uHoverMix.value += ((state.fsm?.activePhase === 2 ? 1 : 0) - tu.uHoverMix.value) * slowA;
+    }
     return;
   }
   const pulse = 1.0 + Math.sin(liveTime * 42) * 0.09;
@@ -434,7 +438,7 @@ function updateArwingPlume(arwing, state, thrustNorm, plumeVisible, liveTime) {
   arwing.shockDiamond.position.z = 0.55 + Math.sin(liveTime * 55) * 0.08;
 }
 
-function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
+function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime, renderDt = FIXED_DT) {
   const caps = getStateCaps(state.fsm.current);
   const dying = caps.dying;
   arwing.shipRoot.visible = caps.shipVisible;
@@ -459,7 +463,7 @@ function updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime) {
     arwing.rudders[i].rotation.y = yawRate;
   }
 
-  updateArwingPlume(arwing, state, thrustNorm, caps.plumeVisible, liveTime);
+  updateArwingPlume(arwing, state, thrustNorm, caps.plumeVisible, liveTime, renderDt);
   updatePhaseShieldVisual(arwing, state, dying, liveTime);
   updateWingRcsVisuals(arwing, kin, state, dying, liveTime);
   updateArwingContrails(arwing, thrustNorm, dying, state);
@@ -781,7 +785,7 @@ export function applyInterpolatedTransforms({
   renderDt = 0,
 }) {
   const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
-  updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime);
+  updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime, renderDt);
   if (ringCollectVfx) {
     const infusion = ringCollectVfx.update(renderDt, arwing.shipRoot.position);
     applyRingInfusionToShip(arwing, infusion, state, liveTime);

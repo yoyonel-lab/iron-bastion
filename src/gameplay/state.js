@@ -38,8 +38,14 @@ export function resetRunStats(stats) {
 export function createGameState() {
   const state = {
     fsm: createFsmState(),
+    session: null,
+    sessionFrozen: false,
     rng: null,
     vfxRng: null,
+    runSeed: 0,
+    debrisBudgetMode: null,
+    fixedVisualStep: false,
+    tickInput: { active: false, sx: 0, sy: 0, bank: 0, boost: 0, brake: 0 },
     attractMode: false,
     runStats: createRunStats(),
     started: false,

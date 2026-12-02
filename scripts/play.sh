@@ -4,8 +4,9 @@ set -euo pipefail
 HOST="${1:-127.0.0.1}"
 PORT="${2:-8080}"
 PAGE="${3:-index.html}"
+ROOT_DIR="${4:-.}"
 
-./scripts/serve.sh "${HOST}" "${PORT}" >/dev/null 2>&1 &
+./scripts/serve.sh "${HOST}" "${PORT}" "${ROOT_DIR}" >/dev/null 2>&1 &
 SRV_PID=$!
 
 trap 'kill "$SRV_PID" 2>/dev/null || true' EXIT

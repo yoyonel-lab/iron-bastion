@@ -77,6 +77,7 @@ export default withMermaid(
             { text: 'Design System & UI (Deep Flight)', link: '/reference/design-system-et-ui' },
             { text: 'Arwing V2 — Design & Géométrie', link: '/reference/arwing-v2-design-et-geometrie' },
             { text: 'Presets, Pools & Modèles', link: '/reference/presets-et-telemetrie' },
+            { text: 'Format Binaire IBR2 (RFC & Kaitai)', link: '/reference/format-binaire-ibr2' },
             { text: 'Benchmarks Multi-Plateformes', link: '/reference/benchmarks-mobiles' },
           ],
         },
@@ -110,6 +111,7 @@ export default withMermaid(
             { text: 'Placement Sondes GI (Ω & Métriques)', link: '/explanation/placement-sondes-gi-omega' },
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
             { text: 'Machine à États (FSM SSOT)', link: '/explanation/machine-a-etats-fsm' },
+            { text: 'Audit Modes & FSM de Session', link: '/explanation/architecture-modes-et-fsm-session' },
             { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
             { text: 'Pilote Humain & Solveur IA', link: '/explanation/pilote-humain-et-solveur' },
             { text: 'Replays 100 % & Démarrage', link: '/explanation/replays-et-demarrage-progressif' },
@@ -156,6 +158,10 @@ export default withMermaid(
             {
               text: 'ADR-0010 · Sécurité & SQLite Télémétrie',
               link: '/adr/0010-telemetry-server-security-and-sqlite-architecture',
+            },
+            {
+              text: 'ADR-0011 · Replay Live & Binaire IBR2',
+              link: '/adr/0011-live-replay-tick-queue-and-ibr2-binary-format',
             },
           ],
         },

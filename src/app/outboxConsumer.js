@@ -1,4 +1,6 @@
 import { SIM_EVENT } from '../core/outbox.js';
+import { GAME_STATE } from '../core/gameFsm.js';
+import { getSessionCaps } from '../core/sessionFsm.js';
 import { createAudioEngine } from '../audio/AudioEngine.js';
 import { computeMissionReport } from '../ui/statusStrings.js';
 import { createEndScreenController } from '../ui/endScreen.js';
@@ -10,6 +12,12 @@ const ATTRACT_VISUAL_EVENTS = new Set([
   SIM_EVENT.FOG_NEAR,
   SIM_EVENT.VFX_WATER_SPLASH,
   SIM_EVENT.VFX_RING_COLLECT,
+]);
+
+const SILENT_SEEK_BGM_EVENTS = new Set([
+  SIM_EVENT.AUDIO_RESET_BGM,
+  SIM_EVENT.AUDIO_UPDATE_BGM,
+  SIM_EVENT.AUDIO_CROSSFADE_BGM,
 ]);
 
 function resolveUiScreens(uiScreens, doc) {
@@ -43,6 +51,7 @@ export function createOutboxConsumer({
   onRingCollect = null,
   onScorePop = null,
   onMissionEnd = null,
+  onMissionStart = null,
 } = {}) {
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
   const { endScreen, sectorBanner } = resolveUiScreens(uiScreens, doc);
@@ -92,6 +101,7 @@ export function createOutboxConsumer({
       tracker.shotsHit = 0;
       endScreen?.hide?.();
       sectorBanner?.showMissionHud?.();
+      onMissionStart?.();
     },
     [SIM_EVENT.MISSION_UI_END]: (e) => {
       const report = buildEndReport(e);
@@ -99,7 +109,12 @@ export function createOutboxConsumer({
       endScreen?.show?.({ victory: Boolean(e.a), showRetry: Boolean(e.b), report });
       onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0, report });
     },
-    [SIM_EVENT.TRANSITION_VEIL]: (e) => sectorBanner?.setTransitionVeil?.(e.a, e.s1),
+    [SIM_EVENT.TRANSITION_VEIL]: (e) => {
+      const veilBlocked =
+        state?.fsm?.current === GAME_STATE.PAUSED_PHOTO ||
+        (state?.session && !getSessionCaps(state.session.current).allowTransitionVeil);
+      sectorBanner?.setTransitionVeil?.(veilBlocked ? 0 : e.a, veilBlocked ? '#ffffff' : e.s1);
+    },
     [SIM_EVENT.SECTOR_BANNER]: (e) => {
       if (e.a) sectorBanner?.showBanner?.(e.s1, e.s2, state?.score || 0);
       else sectorBanner?.hideBanner?.();
@@ -118,13 +133,25 @@ export function createOutboxConsumer({
       return;
     }
     trackCombatTelemetry(slot);
-    if (audio?.processOutboxEvent(slot)) return;
+    if (audio?.processOutboxEvent(slot, state?.simTime ?? null)) return;
     handlers[slot.type]?.(slot);
   }
 
+  function handleSilentBgm(slot) {
+    if (!SILENT_SEEK_BGM_EVENTS.has(slot.type)) return;
+    audio?.processOutboxEvent(slot, state?.simTime ?? null);
+  }
+
   function flush(outbox) {
+    if (state && Number.isFinite(state.debugSpeedMul)) {
+      audio?.setSimSpeed?.(state.debugSpeedMul);
+    }
     outbox?.drain(handle);
   }
 
-  return { flush, handle };
+  function flushSilentBgm(outbox) {
+    outbox?.drain(handleSilentBgm);
+  }
+
+  return { flush, flushSilentBgm, handle };
 }

@@ -172,6 +172,61 @@ tasks:
     cmds:
       - node ./scripts/verify_replay_webgl.mjs {{.CLI_ARGS}}
 
+  replay:verify:live:
+    desc: Prouver en WebGL2 live (et ADB Brave 120Hz si connecté) l'enregistrement humain -> binaire IBR2+gzip -> reload -> 0 divergence (MODE=all|human|campaign|cross-device)
+    vars:
+      MODE: '{{.MODE | default "all"}}'
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-live-replay"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_live_replay.mjs --mode "{{.MODE}}" --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:audio:
+    desc: Prouver en WebAudio réel (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH si connecté) la synchro MIDI simTime (pause/reprise, 0.5x/1x/2x/4x, preload S2, ?replay=last)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-audio-sync"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_audio_sync.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:seek:
+    desc: Prouver les mini-checkpoints secteur (<200o), le seek chunké bit-à-bit, la timeline UI et les gains A/B (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-seek-proof"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_seek_checkpoints.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:prod:
+    desc: Prouver le bundle prod Rolldown (dist/), le chunk lazy replayBar, le player VLC et l'UI menus/export/import (Desktop Vulkan + Redmi Brave 120Hz ISO HIGH)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-prod-replay"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_prod.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:last:
+    aliases: [play:last]
+    desc: Rejouer dans le navigateur la dernière partie humaine enregistrée localement (?replay=last)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=last"
+
+  replay:inspect:
+    desc: Extraire le dernier replay IBR2 du navigateur (Local Storage LevelDB ou FILE=...), le décompresser et l'inspecter via ksv/ksdump + docs/specs/ibr2.ksy (VIEW=auto|ksv|dump|json|checkpoint|none, SOURCE=auto|browser|downloads, FILE="", SECTOR="")
+    interactive: true
+    vars:
+      SOURCE: '{{.SOURCE | default "auto"}}'
+      VIEW: '{{.VIEW | default "auto"}}'
+      FILE: '{{.FILE | default ""}}'
+      SECTOR: '{{.SECTOR | default ""}}'
+      INSPECT_DIR: '{{.INSPECT_DIR | default "/tmp/iron-bastion-inspect"}}'
+    cmds:
+      - node ./scripts/inspect_ibr2.mjs --source "{{.SOURCE}}" --view "{{.VIEW}}" --out-dir "{{.INSPECT_DIR}}" {{if .FILE}}--file "{{.FILE}}"{{end}} {{if .SECTOR}}--sector "{{.SECTOR}}"{{end}} {{.CLI_ARGS}}
+
   replay:adb:
     desc: Jouer et vérifier les replays 100% en direct sur smartphone Android connecté via ADB (CLI_ARGS="--only sector1 --live")
     cmds:
@@ -494,6 +549,12 @@ tasks:
     cmds:
       - task: build:prod
       - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}" "dist"
+
+  play:prod:
+    desc: Construire, servir dist/ et ouvrir le jeu production dans le navigateur
+    cmds:
+      - task: build:prod
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html" "dist"
 
   o2switch:dry-run:
     desc: Simuler la synchronisation statique vers o2switch (sans modifier le serveur)

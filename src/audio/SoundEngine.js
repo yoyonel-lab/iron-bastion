@@ -5,6 +5,28 @@ import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
 import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from './level3BgmData.js';
 
 const EMPTY_BGM_SCORE = Object.freeze({ ppq: 480, bpm: 120, totalTicks: 1, totalNotes: 0, tracks: [] });
+const BGM_DRIFT_RESYNC_SEC = 0.045;
+const BGM_LOOKAHEAD_SEC = 0.12;
+const BGM_FLUSH_FADE_SEC = 0.012;
+const BGM_FF_MUTE_SPEED = 2.001;
+
+function lowerBoundMidiTick(events, targetTick) {
+  let lo = 0;
+  let hi = events.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (events[mid][0] < targetTick) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function wrapCircularDrift(delta, loopDur) {
+  if (!(loopDur > 0)) return delta;
+  let d = ((delta % loopDur) + loopDur) % loopDur;
+  if (d > loopDur * 0.5) d -= loopDur;
+  return d;
+}
 
 const BOSS_KIND_BY_IDX = ['snare', 'snare_ghost', 'strings', 'strings', 'bass', 'lead_strings', 'lead_strings'];
 const BOSS_PAN_BY_IDX = [0, 0, 0.58, -0.58, 0, 0.36, -0.36];
@@ -159,9 +181,17 @@ export class SoundEngine {
     this.sfxGain = null;
     this.bgmGain = null;
     this.bgmDuckGain = null;
+    this.bgmSyncGain = null;
     this.bgmXfadeGain = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
+    this._bgmActiveGains = [];
+    this._inBgmSchedule = false;
+    this._simSpeed = 1;
+    this._fastForwardMuted = false;
+    this._silentSeek = false;
+    this._bgmResyncPending = false;
+    this.bgmResyncCount = 0;
     this._connectedScoreState = null;
     this._graphPreset = null;
     this._voiceMeta = [];
@@ -238,6 +268,18 @@ export class SoundEngine {
     this._onVisibilityChange = null;
     this._onDeviceChange = null;
     this._loadLevel2Module = () => import('./level2BgmData.js');
+    this._bgmLogical = {
+      trackKey: null,
+      level: 1,
+      isBoss: false,
+      playing: false,
+      trackStartSimTime: 0,
+      lastSimTime: null,
+      songTimeSec: 0,
+      loopDurSec: 0,
+      xfadeUntilSimTime: 0,
+      xfadeDurSec: 0,
+    };
   }
 
   _buildPeriodicWaves() {
@@ -363,6 +405,8 @@ export class SoundEngine {
     this.sfxGain = this.ctx.createGain();
     this.bgmGain = this.ctx.createGain();
     this.bgmDuckGain = this.ctx.createGain();
+    this.bgmSyncGain = this.ctx.createGain();
+    this.bgmSyncGain.gain.value = this._fastForwardMuted || this._silentSeek ? 0.0 : 1.0;
     this.bgmXfadeGain = this.ctx.createGain();
     this.commsGain = this.ctx.createGain();
     this.subGain = this.ctx.createGain();
@@ -383,7 +427,8 @@ export class SoundEngine {
     this.bgmEqHigh.type = 'highshelf';
     this.bgmEqHigh.frequency.value = 4800;
 
-    this.bgmDuckGain.connect(this.bgmXfadeGain);
+    this.bgmDuckGain.connect(this.bgmSyncGain);
+    this.bgmSyncGain.connect(this.bgmXfadeGain);
     this.bgmXfadeGain.connect(this.bgmGain);
     this.bgmGain.connect(this.bgmEqLow);
     this.bgmEqLow.connect(this.bgmEqMid);
@@ -687,6 +732,7 @@ export class SoundEngine {
     this.sfxGain = null;
     this.bgmGain = null;
     this.bgmDuckGain = null;
+    this.bgmSyncGain = null;
     this.bgmXfadeGain = null;
     this.bgmEqLow = null;
     this.bgmEqMid = null;
@@ -723,8 +769,9 @@ export class SoundEngine {
       this._reverbAttachTimer = null;
     }
     for (const st of this._getScoreStates()) {
-      st.loopStart = 0;
+      st.loopStart = null;
       st.lastTickTime = 0;
+      st.syncedSpeed = 1;
       st.cursors.fill(0);
       st._busesReady = false;
       for (const tr of st.trackMix) {
@@ -732,6 +779,10 @@ export class SoundEngine {
         tr.panNode = null;
       }
     }
+    for (let i = 0; i < this._bgmActiveGains.length; i++) {
+      disconnectSafe(this._bgmActiveGains[i]?.gainNode);
+    }
+    this._bgmActiveGains.length = 0;
     for (let i = 0; i < this._voiceMeta.length; i++) {
       disconnectSafe(this._voiceMeta[i]?.gainNode);
     }
@@ -815,8 +866,9 @@ export class SoundEngine {
   _makeScoreState(score) {
     return {
       score,
-      loopStart: 0,
+      loopStart: null,
       lastTickTime: 0,
+      syncedSpeed: 1,
       cursors: new Array(score.tracks.length).fill(0),
       trackMix: score.tracks.map((t) => ({
         name: t.name,
@@ -848,6 +900,7 @@ export class SoundEngine {
   }
 
   resetBgm() {
+    this.flushBgmVoices({ keepMuted: this._fastForwardMuted || this._silentSeek, fadeSec: 0 });
     if (this._connectedScoreState) {
       this._setScoreBusConnected(this._connectedScoreState, false);
       this._connectedScoreState = null;
@@ -856,13 +909,25 @@ export class SoundEngine {
     this.activeScoreState = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
+    this._bgmResyncPending = false;
+    if (this._bgmLogical) {
+      this._bgmLogical.trackKey = null;
+      this._bgmLogical.playing = false;
+      this._bgmLogical.trackStartSimTime = 0;
+      this._bgmLogical.lastSimTime = null;
+      this._bgmLogical.songTimeSec = 0;
+      this._bgmLogical.loopDurSec = 0;
+      this._bgmLogical.xfadeUntilSimTime = 0;
+      this._bgmLogical.xfadeDurSec = 0;
+    }
     if (this.bgmXfadeGain?.gain && this.ctx) {
       this.bgmXfadeGain.gain.cancelScheduledValues?.(this.ctx.currentTime);
       this.bgmXfadeGain.gain.setValueAtTime(1.0, this.ctx.currentTime);
     }
     for (const st of this._getScoreStates()) {
-      st.loopStart = 0;
+      st.loopStart = null;
       st.lastTickTime = 0;
+      st.syncedSpeed = 1;
       st.cursors.fill(0);
     }
   }
@@ -1166,6 +1231,7 @@ export class SoundEngine {
     bp.connect(g);
     g.connect(dest);
     bindEndedDisconnect(ns, autoDiscNode || g, autoDiscExtra);
+    if (this._inBgmSchedule) this._trackBgmGain(g, t + dur + 0.01);
     ns.start(t);
     ns.stop(t + dur + 0.01);
     return ns;
@@ -1250,8 +1316,128 @@ export class SoundEngine {
     const gainParam = this.bgmDuckGain?.gain;
     if (!this.ctx || !gainParam) return false;
     const now = this.ctx.currentTime || 0;
-    setParamTargetSafe(gainParam, active ? 0.3 : 1.0, now, active ? 0.14 : 0.12);
+    const isPaused = Boolean(active);
+    setParamTargetSafe(gainParam, isPaused ? 0.3 : 1.0, now, isPaused ? 0.14 : 0.12);
+    if (isPaused) {
+      this.flushBgmVoices({ keepMuted: this._fastForwardMuted || this._silentSeek });
+      this._bgmResyncPending = true;
+    } else {
+      this._bgmResyncPending = true;
+    }
     return true;
+  }
+
+  _trackBgmGain(gainNode, endAt) {
+    if (!gainNode) return;
+    this._bgmActiveGains.push({ gainNode, endAt });
+  }
+
+  _pruneBgmActiveGains(now) {
+    let write = 0;
+    for (let i = 0; i < this._bgmActiveGains.length; i++) {
+      const entry = this._bgmActiveGains[i];
+      if (entry.endAt > now) this._bgmActiveGains[write++] = entry;
+    }
+    this._bgmActiveGains.length = write;
+  }
+
+  _setBgmSyncGate(target, rampSec = BGM_FLUSH_FADE_SEC) {
+    const g = this.bgmSyncGain?.gain;
+    if (!this.ctx || !g) return;
+    const now = this.ctx.currentTime || 0;
+    g.cancelScheduledValues?.(now);
+    g.setValueAtTime?.(g.value, now);
+    if (rampSec > 0 && g.linearRampToValueAtTime) g.linearRampToValueAtTime(target, now + rampSec);
+    else g.setValueAtTime?.(target, now);
+  }
+
+  _silenceBgmGain(gainNode, now, fade, stopAt) {
+    const param = gainNode.gain;
+    if (param) {
+      param.cancelScheduledValues?.(now);
+      param.setValueAtTime?.(param.value, now);
+      if (fade > 0 && param.linearRampToValueAtTime) param.linearRampToValueAtTime(0.0001, stopAt);
+      else param.setValueAtTime?.(0, stopAt);
+    }
+    if (fade > 0) {
+      const timer = setTimeout(() => disconnectSafe(gainNode), Math.ceil(fade * 1000) + 18);
+      timer?.unref?.();
+    } else {
+      disconnectSafe(gainNode);
+    }
+  }
+
+  /** Smoothly silences & detaches all currently active/scheduled BGM note envelopes (zero clicks). */
+  flushBgmVoices({ keepMuted = false, fadeSec = BGM_FLUSH_FADE_SEC } = {}) {
+    if (!this.ctx) {
+      this._bgmActiveGains.length = 0;
+      this.bgmVoiceEndTimes.length = 0;
+      return 0;
+    }
+    const now = this.ctx.currentTime || 0;
+    const fade = Math.max(0, fadeSec);
+    const stopAt = now + fade;
+    let flushed = 0;
+    for (let i = 0; i < this._bgmActiveGains.length; i++) {
+      const { gainNode, endAt } = this._bgmActiveGains[i];
+      if (!gainNode || endAt <= now) continue;
+      this._silenceBgmGain(gainNode, now, fade, stopAt);
+      flushed++;
+    }
+    this._bgmActiveGains.length = 0;
+    this.bgmVoiceEndTimes.length = 0;
+    this._setBgmSyncGate(keepMuted ? 0 : 1.0, fade > 0 ? fade : 0);
+    return flushed;
+  }
+
+  /** Updates simulation playback speed (`0.5x`, `1x`, `2x` audible; `> 2x` e.g. `4x` muted & flushed cleanly). */
+  setSimSpeed(speedMul = 1) {
+    const raw = Number(speedMul);
+    const next = Number.isFinite(raw) ? clamp(raw, 0.05, 8) : 1;
+    const prev = this._simSpeed;
+    const wantFfMute = next > BGM_FF_MUTE_SPEED;
+    const changed = Math.abs(next - prev) > 1e-4;
+    this._simSpeed = next;
+    if (wantFfMute && !this._fastForwardMuted) {
+      this._fastForwardMuted = true;
+      this.silenceEngine();
+      this.flushBgmVoices({ keepMuted: true });
+      this._bgmResyncPending = true;
+    } else if (!wantFfMute && this._fastForwardMuted) {
+      this._fastForwardMuted = false;
+      this._bgmResyncPending = true;
+      if (!this._silentSeek) this._setBgmSyncGate(1.0, 0.02);
+    } else if (changed && !wantFfMute) {
+      this._bgmResyncPending = true;
+    }
+    return next;
+  }
+
+  /** Suppresses WebAudio output during silent fast-forward seeks while keeping `_bgmLogical` exact. */
+  setSilentSeek(active) {
+    const next = Boolean(active);
+    if (next === this._silentSeek) return next;
+    this._silentSeek = next;
+    if (next) {
+      this.silenceEngine();
+      this.flushBgmVoices({ keepMuted: true, fadeSec: 0 });
+      this._bgmResyncPending = true;
+    } else {
+      this._bgmResyncPending = true;
+      if (!this._fastForwardMuted) this._setBgmSyncGate(1.0, 0.02);
+    }
+    return next;
+  }
+
+  /** Requests an immediate cursor/anchor resync on the next synced `updateBGM` tick (or now if running). */
+  resyncBgm(simTimeSec = null) {
+    this._bgmResyncPending = true;
+    if (Number.isFinite(simTimeSec) && this._bgmLogical?.playing && this._bgmLogical.trackKey) {
+      this._updateLogicalBgm(true, this._bgmLogical.isBoss, this._bgmLogical.level, simTimeSec);
+    }
+    if (this.ctx && !this._silentSeek && !this._fastForwardMuted) {
+      this.flushBgmVoices({ keepMuted: false });
+    }
   }
 
   _isThrustUnchanged(boostAmt, paused, ducked, t) {
@@ -2196,6 +2382,7 @@ export class SoundEngine {
     src.connect(g);
     g.connect(dest);
     bindEndedDisconnect(src, g);
+    this._trackBgmGain(g, t + dur + 0.01);
     src.start(t);
     src.stop(t + dur + 0.01);
   }
@@ -2239,6 +2426,7 @@ export class SoundEngine {
 
     lp.connect(g);
     g.connect(dest);
+    this._trackBgmGain(g, t + totalDur + 0.015);
 
     const vibG = this._createSustainedVibrato(t, durSec, hz, 0.0055);
     const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0019, 0.0019];
@@ -2284,6 +2472,7 @@ export class SoundEngine {
 
     lp.connect(g);
     g.connect(dest);
+    this._trackBgmGain(g, t + totalDur + 0.015);
 
     const vibG = this._createSustainedVibrato(t, durSec, hz, 0.0065);
     const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0022, 0.0022];
@@ -2331,6 +2520,7 @@ export class SoundEngine {
       mOsc.connect(mg);
       mg.connect(dest);
       bindEndedDisconnect(mOsc, mg);
+      this._trackBgmGain(mg, t + d * decMul + 0.02);
       mOsc.start(t);
       mOsc.stop(t + d * decMul + 0.02);
     });
@@ -2345,6 +2535,7 @@ export class SoundEngine {
     sub.connect(sg);
     sg.connect(this.subGain || dest);
     bindEndedDisconnect(sub, sg);
+    this._trackBgmGain(sg, t + d + 0.02);
     sub.start(t);
     sub.stop(t + d + 0.02);
   }
@@ -2367,6 +2558,7 @@ export class SoundEngine {
     pg.gain.exponentialRampToValueAtTime(0.001, t + totalDur);
     lp.connect(pg);
     pg.connect(dest);
+    this._trackBgmGain(pg, t + totalDur + 0.015);
 
     const bassMuls = this.settings.preset === 'MOBILE' ? [1] : [1, 2];
     bassMuls.forEach((mul, idx) => {
@@ -2388,6 +2580,7 @@ export class SoundEngine {
     sub.connect(sg);
     sg.connect(this.subGain || dest);
     bindEndedDisconnect(sub, sg);
+    this._trackBgmGain(sg, t + totalDur + 0.015);
     sub.start(t);
     sub.stop(t + totalDur + 0.015);
   }
@@ -2407,6 +2600,7 @@ export class SoundEngine {
     osc.connect(g);
     g.connect(dest);
     bindEndedDisconnect(osc, g);
+    this._trackBgmGain(g, t + d + 0.015);
     osc.start(t);
     osc.stop(t + d + 0.015);
 
@@ -2420,6 +2614,7 @@ export class SoundEngine {
     h4.connect(hg);
     hg.connect(dest);
     bindEndedDisconnect(h4, hg);
+    this._trackBgmGain(hg, t + 0.08);
     h4.start(t);
     h4.stop(t + 0.08);
   }
@@ -2443,6 +2638,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + totalDur);
     lp.connect(g);
     g.connect(dest);
+    this._trackBgmGain(g, t + totalDur + 0.02);
 
     const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0036, 0.0036];
     detunes.forEach((det, idx) => {
@@ -2475,6 +2671,7 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, t + totalDur);
     lp.connect(g);
     g.connect(dest);
+    this._trackBgmGain(g, t + totalDur + 0.015);
 
     const vibG = this._createSustainedVibrato(t, durSec, hz, 0.007);
     const osc = this.ctx.createOscillator();
@@ -2503,6 +2700,7 @@ export class SoundEngine {
     osc.connect(g);
     g.connect(dest);
     bindEndedDisconnect(osc, g);
+    this._trackBgmGain(g, t + d + 0.015);
     osc.start(t);
     osc.stop(t + d + 0.015);
   }
@@ -2523,6 +2721,7 @@ export class SoundEngine {
     hp.connect(g);
     g.connect(dest);
     bindEndedDisconnect(src, g);
+    this._trackBgmGain(g, t + 0.065);
     src.start(t);
     src.stop(t + 0.065);
   }
@@ -2542,6 +2741,7 @@ export class SoundEngine {
     if (tr.mute || tr.gain <= 0 || vel <= 0.001) return;
     const now = this.ctx.currentTime;
     this._pruneList(this.bgmVoiceEndTimes, now);
+    this._pruneBgmActiveGains(now);
     const bgmCap = this.settings.preset === 'MOBILE' ? 16 : 30;
     if (this.bgmVoiceEndTimes.length >= bgmCap) {
       this.droppedBgmVoices++;
@@ -2554,13 +2754,18 @@ export class SoundEngine {
 
     const v = tr.gainNode ? vel : vel * tr.gain;
     const dest = this._resolveTrackDest(tr);
-    if (this._scheduleDkcInstrument(tr, dest, t, midi, durSec, v)) return;
-    if (tr.kind === 'snare') return this._scheduleBgmSnare(dest, t, v * 1.65, false);
-    if (tr.kind === 'snare_ghost') return this._scheduleBgmSnare(dest, t, v * 1.25, true);
-    if (tr.kind === 'timpani') return this._scheduleMidiTimpani(dest, t, midi, durSec, v);
-    if (tr.kind === 'trumpet') return this._scheduleMidiTrumpet(dest, t, midi, durSec, v);
-    if (tr.kind === 'bass') return this._scheduleBossBass(dest, t, midi, durSec, v);
-    return this._scheduleBossStrings(dest, tr, t, midi, durSec, v, tr.kind === 'lead_strings');
+    this._inBgmSchedule = true;
+    try {
+      if (this._scheduleDkcInstrument(tr, dest, t, midi, durSec, v)) return;
+      if (tr.kind === 'snare') return this._scheduleBgmSnare(dest, t, v * 1.65, false);
+      if (tr.kind === 'snare_ghost') return this._scheduleBgmSnare(dest, t, v * 1.25, true);
+      if (tr.kind === 'timpani') return this._scheduleMidiTimpani(dest, t, midi, durSec, v);
+      if (tr.kind === 'trumpet') return this._scheduleMidiTrumpet(dest, t, midi, durSec, v);
+      if (tr.kind === 'bass') return this._scheduleBossBass(dest, t, midi, durSec, v);
+      return this._scheduleBossStrings(dest, tr, t, midi, durSec, v, tr.kind === 'lead_strings');
+    } finally {
+      this._inBgmSchedule = false;
+    }
   }
 
   _scheduleScoreWindow(st, now, secPerTick, winEndTick) {
@@ -2584,21 +2789,68 @@ export class SoundEngine {
     }
   }
 
+  _resyncMidiScoreToSongTime(st, now, secPerTick, songTimeSec, speedMul, flushExisting) {
+    if (flushExisting) this.flushBgmVoices({ keepMuted: false });
+    const targetTick = secPerTick > 0 ? songTimeSec / secPerTick : 0;
+    for (let ti = 0; ti < st.score.tracks.length; ti++) {
+      st.cursors[ti] = lowerBoundMidiTick(st.score.tracks[ti].events, targetTick);
+    }
+    st.loopStart = now - songTimeSec / speedMul;
+    st.syncedSpeed = speedMul;
+    st.lastTickTime = now;
+    this._bgmResyncPending = false;
+    this.bgmResyncCount++;
+  }
+
+  _updateSyncedMidiScore(st) {
+    const now = this.ctx.currentTime;
+    const { score, cursors } = st;
+    const secPerTick = 60 / (score.bpm * score.ppq);
+    const loopDur = score.totalTicks * secPerTick;
+    if (!(loopDur > 0)) return;
+    const speedMul = this._simSpeed || 1;
+    const wallSecPerTick = secPerTick / speedMul;
+    const wallLoopDur = loopDur / speedMul;
+    const songTimeSec = this._bgmLogical?.songTimeSec ?? 0;
+
+    let needResync = this._bgmResyncPending || st.loopStart === null || st.syncedSpeed !== speedMul;
+    if (!needResync) {
+      const rawAudioSong = ((((now - st.loopStart) * speedMul) % loopDur) + loopDur) % loopDur;
+      const driftWallSec = Math.abs(wrapCircularDrift(rawAudioSong - songTimeSec, loopDur)) / speedMul;
+      if (driftWallSec > BGM_DRIFT_RESYNC_SEC) needResync = true;
+    }
+    if (needResync) {
+      this._resyncMidiScoreToSongTime(st, now, secPerTick, songTimeSec, speedMul, st.loopStart !== null);
+    } else {
+      st.lastTickTime = now;
+    }
+
+    const lookAhead = now + BGM_LOOKAHEAD_SEC;
+    if (lookAhead >= st.loopStart + wallLoopDur) {
+      this._scheduleScoreWindow(st, now, wallSecPerTick, score.totalTicks);
+      st.loopStart += wallLoopDur;
+      cursors.fill(0);
+    }
+    const winEndTick = (lookAhead - st.loopStart) / wallSecPerTick;
+    this._scheduleScoreWindow(st, now, wallSecPerTick, winEndTick);
+  }
+
   _updateMidiScore(st) {
     const now = this.ctx.currentTime;
     const { score, cursors } = st;
     const secPerTick = 60 / (score.bpm * score.ppq);
     const loopDur = score.totalTicks * secPerTick;
-    if (st.loopStart === 0 || now - st.loopStart > loopDur + 0.5) {
+    if (st.loopStart === null || now - st.loopStart > loopDur + 0.5) {
       st.loopStart = now + 0.04;
       st.lastTickTime = now;
+      st.syncedSpeed = 1;
       cursors.fill(0);
     } else if (st.lastTickTime > 0 && now - st.lastTickTime > 0.25) {
       st.loopStart += now - st.lastTickTime;
     }
     st.lastTickTime = now;
 
-    const lookAhead = now + 0.12;
+    const lookAhead = now + BGM_LOOKAHEAD_SEC;
     if (lookAhead >= st.loopStart + loopDur) {
       this._scheduleScoreWindow(st, now, secPerTick, score.totalTicks);
       st.loopStart += loopDur;
@@ -2612,16 +2864,29 @@ export class SoundEngine {
     this._duckMix(0.62, 0.12, 0.55);
   }
 
-  crossfadeBgm(durSec = 0.8) {
-    if (!this.ctx || !this.bgmXfadeGain) return;
-    const now = this.ctx.currentTime;
+  crossfadeBgm(durSec = 0.8, simTimeSec = null) {
     const half = Math.max(0.12, durSec * 0.45);
+    const total = Math.max(0.25, durSec);
+    const synced = Number.isFinite(simTimeSec);
+    if (this._bgmLogical && synced) {
+      this._bgmLogical.xfadeUntilSimTime = simTimeSec + half;
+      this._bgmLogical.xfadeDurSec = total;
+    }
+    if (!this.ctx || !this.bgmXfadeGain) return;
+    if (this._fastForwardMuted || this._silentSeek) {
+      this._bgmSwitchAt = 0;
+      this._bgmXfadeEnd = 0;
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const rate = synced ? this._simSpeed || 1 : 1;
+    const wallHalf = half / rate;
     const g = this.bgmXfadeGain.gain;
     g.cancelScheduledValues?.(now);
     g.setValueAtTime(clamp(g.value, 0.04, 1.0), now);
-    g.linearRampToValueAtTime(0.04, now + half);
-    this._bgmSwitchAt = now + half;
-    this._bgmXfadeEnd = now + Math.max(0.25, durSec);
+    g.linearRampToValueAtTime(0.04, now + wallHalf);
+    this._bgmSwitchAt = now + wallHalf;
+    this._bgmXfadeEnd = now + total / rate;
   }
 
   playStinger(kind = 'approach') {
@@ -2656,11 +2921,26 @@ export class SoundEngine {
     target.score = fresh.score;
     target.cursors = fresh.cursors;
     target.trackMix = fresh.trackMix;
-    target.loopStart = 0;
+    target.loopStart = null;
     target.lastTickTime = 0;
+    target.syncedSpeed = 1;
     target._busesReady = false;
     if (this.ctx && this._connectedScoreState === target) {
       this._setScoreBusConnected(target, true);
+    }
+    const lg = this._bgmLogical;
+    if (
+      lg &&
+      (lg.trackKey === 'level2' || lg.trackKey === 'boss2') &&
+      this.getScoreState(lg.trackKey) === target
+    ) {
+      const loopDur = score.bpm > 0 && score.ppq > 0 ? (score.totalTicks * 60) / (score.bpm * score.ppq) : 0;
+      lg.loopDurSec = loopDur;
+      if (Number.isFinite(lg.lastSimTime)) {
+        const elapsed = Math.max(0, lg.lastSimTime - lg.trackStartSimTime);
+        lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
+      }
+      this._bgmResyncPending = true;
     }
   }
 
@@ -2683,13 +2963,166 @@ export class SoundEngine {
     return this._level2ScoresPromise;
   }
 
-  updateBGM(isPlaying, isBoss = false, level = 1) {
-    if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
-    if (this.ctx.state && this.ctx.state !== 'running') return;
-    if (level === 2 && !this._level2ScoresLoaded) {
-      this.ensureLevel2Scores();
+  _resolveBgmTrackKey(isBoss, level) {
+    if (typeof isBoss === 'string') return isBoss;
+    if (level === 3) return isBoss ? 'boss3' : 'level3';
+    if (level === 2) return isBoss ? 'boss2' : 'level2';
+    return isBoss ? 'boss1' : 'phase1';
+  }
+
+  _updateLogicalBgm(isPlaying, isBoss, level, simTimeSec) {
+    const lg = this._bgmLogical;
+    if (!lg) return;
+    lg.playing = Boolean(isPlaying);
+    if (!isPlaying) return;
+    const synced = Number.isFinite(simTimeSec);
+    const t = synced ? simTimeSec : lg.songTimeSec;
+    if (synced) lg.lastSimTime = t;
+    const nextKey = this._resolveBgmTrackKey(isBoss, level);
+    const switching = lg.xfadeUntilSimTime > 0 && t < lg.xfadeUntilSimTime && lg.trackKey !== null;
+    if (!switching && lg.trackKey !== nextKey) {
+      lg.trackKey = nextKey;
+      lg.level = level;
+      lg.isBoss = Boolean(isBoss);
+      lg.trackStartSimTime = t;
+      lg.xfadeUntilSimTime = 0;
+    }
+    const st = this.getScoreState(lg.trackKey || nextKey);
+    const sc = st?.score;
+    const loopDur = sc && sc.bpm > 0 && sc.ppq > 0 ? (sc.totalTicks * 60) / (sc.bpm * sc.ppq) : 0;
+    lg.loopDurSec = loopDur;
+    const elapsed = Math.max(0, t - lg.trackStartSimTime);
+    lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
+  }
+
+  _computeAudioCtxSongTime(st) {
+    if (
+      !this.ctx ||
+      !st ||
+      st.loopStart === null ||
+      !Number.isFinite(st.loopStart) ||
+      this._fastForwardMuted ||
+      this._silentSeek ||
+      !(st.score?.bpm > 0) ||
+      !(st.score?.ppq > 0)
+    ) {
+      return { audioCtxSongTimeSec: null, driftMs: null };
+    }
+    const loopDur = (st.score.totalTicks * 60) / (st.score.bpm * st.score.ppq);
+    const rate = st.syncedSpeed || this._simSpeed || 1;
+    const raw = (this.ctx.currentTime - st.loopStart) * rate;
+    const audioCtxSongTimeSec = loopDur > 0 ? ((raw % loopDur) + loopDur) % loopDur : Math.max(0, raw);
+    const lg = this._bgmLogical;
+    const driftMs =
+      lg && loopDur > 0
+        ? +(wrapCircularDrift(audioCtxSongTimeSec - lg.songTimeSec, loopDur) * 1000).toFixed(2)
+        : null;
+    return { audioCtxSongTimeSec, driftMs };
+  }
+
+  getBgmLogicalSnapshot() {
+    const lg = this._bgmLogical;
+    if (!lg) return null;
+    return {
+      trackKey: lg.trackKey,
+      level: lg.level,
+      isBoss: Boolean(lg.isBoss),
+      playing: Boolean(lg.playing),
+      trackStartSimTime: lg.trackStartSimTime || 0,
+      xfadeUntilSimTime: lg.xfadeUntilSimTime || 0,
+      xfadeDurSec: lg.xfadeDurSec || 0,
+    };
+  }
+
+  restoreBgmLogicalSnapshot(snap, simTimeSec = null) {
+    const lg = this._bgmLogical;
+    if (!lg || !snap) return;
+    lg.trackKey = snap.trackKey ?? null;
+    lg.level = snap.level || 1;
+    lg.isBoss = Boolean(snap.isBoss);
+    lg.playing = Boolean(snap.playing);
+    lg.trackStartSimTime = Number.isFinite(snap.trackStartSimTime) ? snap.trackStartSimTime : 0;
+    lg.xfadeUntilSimTime = Number.isFinite(snap.xfadeUntilSimTime) ? snap.xfadeUntilSimTime : 0;
+    lg.xfadeDurSec = Number.isFinite(snap.xfadeDurSec) ? snap.xfadeDurSec : 0;
+    const t = Number.isFinite(simTimeSec) ? simTimeSec : lg.trackStartSimTime;
+    lg.lastSimTime = t;
+    const st = lg.trackKey ? this.getScoreState(lg.trackKey) : null;
+    const sc = st?.score;
+    const loopDur = sc && sc.bpm > 0 && sc.ppq > 0 ? (sc.totalTicks * 60) / (sc.bpm * sc.ppq) : 0;
+    lg.loopDurSec = loopDur;
+    const elapsed = Math.max(0, t - lg.trackStartSimTime);
+    lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
+    this._bgmSwitchAt = 0;
+    this._bgmXfadeEnd = 0;
+    this._bgmResyncPending = true;
+    this.flushBgmVoices({ keepMuted: false });
+  }
+
+  getBgmState() {
+    const lg = this._bgmLogical;
+    const { audioCtxSongTimeSec, driftMs } = this._computeAudioCtxSongTime(this.activeScoreState);
+    return {
+      trackKey: lg?.trackKey ?? null,
+      level: lg?.level ?? 1,
+      isBoss: Boolean(lg?.isBoss),
+      playing: Boolean(lg?.playing),
+      songTimeSec: lg?.songTimeSec ?? 0,
+      loopDurSec: lg?.loopDurSec ?? 0,
+      audioCtxState: this.ctx?.state ?? 'uninitialized',
+      audioCtxSongTimeSec,
+      driftMs,
+      speedMul: this._simSpeed || 1,
+      fastForwardMuted: Boolean(this._fastForwardMuted),
+      silentSeek: Boolean(this._silentSeek),
+      resyncCount: this.bgmResyncCount,
+      level2ScoresLoaded: Boolean(this._level2ScoresLoaded),
+    };
+  }
+
+  _finishXfadeRamp(now, fadeInSec = 0.12) {
+    this._bgmSwitchAt = 0;
+    const g = this.bgmXfadeGain?.gain;
+    if (!g) return;
+    g.cancelScheduledValues?.(now);
+    g.setValueAtTime(0.04, now);
+    g.linearRampToValueAtTime(1.0, Math.max(now + fadeInSec, this._bgmXfadeEnd));
+  }
+
+  _activateScoreState(nextSt, isBoss, synced) {
+    if (this.activeScoreState === nextSt) return;
+    if (this.activeScoreState) this.flushBgmVoices({ keepMuted: false });
+    if (this._connectedScoreState) this._setScoreBusConnected(this._connectedScoreState, false);
+    this.activeScoreState = nextSt;
+    this._setScoreBusConnected(nextSt, true);
+    this._connectedScoreState = nextSt;
+    this.activeBgmBoss = Boolean(isBoss);
+    nextSt.loopStart = null;
+    nextSt.lastTickTime = 0;
+    nextSt.syncedSpeed = this._simSpeed || 1;
+    nextSt.cursors.fill(0);
+    if (synced) this._bgmResyncPending = true;
+  }
+
+  _stepSyncedBgm(isBoss, level, simTimeSec) {
+    const lg = this._bgmLogical;
+    const now = this.ctx.currentTime;
+    const xfadeHolding = lg.xfadeUntilSimTime > 0 && simTimeSec < lg.xfadeUntilSimTime && this.activeScoreState;
+    if (xfadeHolding) {
+      this._updateSyncedMidiScore(this.activeScoreState);
       return;
     }
+    if (this._bgmSwitchAt > 0) {
+      const rate = this._simSpeed || 1;
+      this._bgmXfadeEnd = now + Math.max(0.12, (lg.xfadeDurSec * 0.55) / rate);
+      this._finishXfadeRamp(now, 0.12);
+    }
+    const targetKey = lg.trackKey || this._resolveBgmTrackKey(isBoss, level);
+    const nextSt = this.getScoreState(targetKey);
+    this._activateScoreState(nextSt, lg.isBoss, true);
+    this._updateSyncedMidiScore(nextSt);
+  }
+
+  _stepFreeRunningBgm(isBoss, level) {
     const nextSt = this.getScoreState(isBoss, level);
     const now = this.ctx.currentTime;
     if (this._bgmSwitchAt > 0) {
@@ -2697,24 +3130,29 @@ export class SoundEngine {
         this._updateMidiScore(this.activeScoreState);
         return;
       }
-      this._bgmSwitchAt = 0;
-      const g = this.bgmXfadeGain?.gain;
-      if (g) {
-        g.cancelScheduledValues?.(now);
-        g.setValueAtTime(0.04, now);
-        g.linearRampToValueAtTime(1.0, Math.max(now + 0.12, this._bgmXfadeEnd));
-      }
+      this._finishXfadeRamp(now, 0.12);
     }
-    if (this.activeScoreState !== nextSt) {
-      if (this._connectedScoreState) this._setScoreBusConnected(this._connectedScoreState, false);
-      this.activeScoreState = nextSt;
-      this._setScoreBusConnected(nextSt, true);
-      this._connectedScoreState = nextSt;
-      this.activeBgmBoss = Boolean(isBoss);
-      nextSt.loopStart = 0;
-      nextSt.lastTickTime = 0;
-      nextSt.cursors.fill(0);
-    }
+    this._activateScoreState(nextSt, isBoss, false);
     this._updateMidiScore(nextSt);
+  }
+
+  updateBGM(isPlaying, isBoss = false, level = 1, simTimeSec = null) {
+    this._updateLogicalBgm(isPlaying, isBoss, level, simTimeSec);
+    // Proactive off-critical-path preload of Sector 2 scores during Sector 1 Boss fight (30-60s lead time).
+    if (isPlaying && level === 1 && isBoss === true && !this._level2ScoresLoaded) {
+      this.ensureLevel2Scores();
+    }
+    if (this._silentSeek || this._fastForwardMuted) return;
+    if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
+    if (this.ctx.state && this.ctx.state !== 'running') {
+      this._bgmResyncPending = true;
+      return;
+    }
+    if ((level === 2 || isBoss === 'level2' || isBoss === 'boss2') && !this._level2ScoresLoaded) {
+      this.ensureLevel2Scores();
+      return;
+    }
+    if (Number.isFinite(simTimeSec)) this._stepSyncedBgm(isBoss, level, simTimeSec);
+    else this._stepFreeRunningBgm(isBoss, level);
   }
 }

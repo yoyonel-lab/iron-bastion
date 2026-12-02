@@ -1,6 +1,6 @@
 # Comment configurer contrôles, tactile et manette
 
-Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** (Clavier AZERTY/QWERTY, Souris, Tactile et Manette DualShock 4 / DualSense / Xbox / W3C Standard) et leurs priorités d'arbitrage temps réel (`Clavier > Tactile > Manette > Souris`).
+Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** (Clavier AZERTY/QWERTY, Souris, Tactile et Manette DualShock 4 / DualSense / Xbox / W3C Standard) et leurs priorités d'arbitrage temps réel (`Clavier > Tactile > Manette > Souris`). Toutes les actions combat discrètes transitent par la file tick-boundary `src/core/tickInputQueue.js`, consommée de manière déterministe en frontière de tick `60 Hz` indépendamment du taux de rafraîchissement (`60 / 120 / 240 Hz`).
 
 ## Clavier & Souris (Desktop / AZERTY & QWERTY)
 
@@ -66,3 +66,24 @@ Détection automatique à chaud ou dès le premier input sur une manette déjà 
 - **Orbite & Zoom** : `WASD`/`ZQSD`/`Flèches`, glisser souris/tactile, ou Stick L/R manette ; `+`/`-`, `Q`/`E`, `PageUp`/`PageDown`, molette, pincement ou `L2`/`R2` (`L1`/`R1`) manette pour le zoom (`3.5 m – 95 m`).
 - **Barre d'actions cliquable & tactile (`#touch-photo-bar`)** : disponible sur **desktop et mobile** (même lorsque `HIDE UI` masque `#hud`) avec `TARGET`, `RESET`, `HIDE UI` et `RESUME`.
 - `Tab` / `△` (`TARGET`) alterne entre `Arwing MK-IV`, ennemi le plus proche, point de repère secteur et boss actif ; `R` / `□` / `R3` (`RESET`) recadre ; `H` / `SHARE` / `L3` masque le HUD ; `P` / `Échap` / `○` / `OPTIONS` reprend le vol.
+
+## Replays & Lecteur Transport Style VLC (`task play` · `task play:prod` · `task replay:last` · `task replay:watch`)
+
+Les replays sont accessibles directement depuis les menus du jeu sans URL ni console, ainsi que via les commandes Taskfile :
+
+- **Écran Titre (`#start-screen`)** :
+  - `▶ WATCH LAST REPLAY` : affiché uniquement lorsqu'une partie précédente est enregistrée dans `localStorage` (`0` empreinte visuelle avant la première sortie).
+  - `📂 IMPORT .IBR2` : ouvre directement un fichier `.ibr2` exporté localement.
+- **Écran de Fin (`#end-screen`, Victoire / Défaite)** : `▶ WATCH REPLAY` (rejoue instantanément la sortie qui vient de se terminer), `⬇ SAVE .IBR2` (télécharge le fichier compressé `IBR2+gzip` avec ses mini-checkpoints secteur) et `📂 IMPORT .IBR2`.
+- **Lecteur Replay (`#replay-playback-bar`, style VLC, chargé en lazy)** : masque automatiquement les contrôles tactiles de vol sur mobile (`body.replay-deck-open`) et expose :
+  - **Barre de seek pleine largeur** : horodatage courant à gauche (`00:00`), curseur `#replay-scrubber` (prévisualisation au glisser, seek silencieux chunké au relâcher, `0` gel UI, `0` divergence bit-à-bit) et durée totale à droite (`04:14`).
+  - **Commandes de transport** : `▶ / ⏸` (Play/Pause avec flush MIDI sans clic), `⏮` (Secteur précédent / Retour `00:00`), `■` (Stop & Exit Replay — retour immédiat au menu titre sans recharger la page), `⏭` (Secteur suivant) et `↺` (Restart à `1×`).
+  - **Chapitres secteur (`S1` · `S2` · `S3`)** : saut direct à l'entrée du secteur ; bordure vert émeraude lorsqu'un mini-checkpoint `192 o` est en cache (restauration `< 7 ms`, `0` tick simulé).
+  - **Vitesse (`0.5×`, `1×`, `2×`, `4×`)** : `0.5×` et `2×` jouent le MIDI sans altérer la hauteur ; `4×` passe en `FF-MUTE` puis ré-ancre instantanément la piste au retour `<= 2×`.
+  - **Fichiers & Audio (à droite)** : `⬇` (sauvegarder `.ibr2`), `📂` (ouvrir `.ibr2`), `🔊 / 🔇` (déverrouiller `AudioContext` ou couper/réactiver le son) et bandeau de télémétrie live (`BGM`, `sim`, `ctx`, `Δ ms`, `R<n>`).
+
+### Stockage local, vie privée & partage `.ibr2`
+
+- **100 % local au navigateur** : votre dernière sortie est sauvegardée automatiquement dans `localStorage` (`iron_bastion_last_replay_ibr2`, ~`20 Ko` compressés) — **aucun replay n'est envoyé ni mutualisé sur le serveur**.
+- **Un seul slot automatique (`last`)** : chaque nouvelle partie remplacera la précédente en mémoire locale ; cliquez `⬇ SAVE .IBR2` sur l'écran de fin ou dans le lecteur pour archiver définitivement un run ou le partager à un autre joueur (compatible PC ↔ mobile via `📂 IMPORT .IBR2`).
+- **Navigation privée** : le slot `last` reste disponible tant que la fenêtre privée est ouverte, puis est effacé automatiquement par le navigateur à la fermeture.

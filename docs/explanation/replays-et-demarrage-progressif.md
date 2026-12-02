@@ -8,12 +8,55 @@ Cette page explique l'architecture du pipeline **déterministe 60 Hz** (replays 
 
 ## 1. Déterminisme 60 Hz & PRNG Isolé (`src/core/rng.js`)
 
-Une partie normale laisse `state.rng = null` et `state.vfxRng = null` (fallback `Math.random()`, `+0` comportement modifié hors replay). En mode replay ou test déterministe, deux générateurs `mulberry32` indépendants sont installés :
+Au lancement d'une partie humaine (`startMission()`), `generateRunSeed()` génère un `uint32` CSPRNG non nul (`state.runSeed`) et installe deux générateurs `mulberry32` indépendants (les tests isolés sans seed conservent le fallback `Math.random()`) :
 
 - **`state.rng` (gameplay uniquement)** : cadence de tir des ennemis (`e.fireTimer`) et rechargement des barbettes boss.
 - **`state.vfxRng` (cosmétique uniquement)** : vitesses/rotations de débris, fumées d'explosions, ricochets.
 
-Pourquoi isoler les deux flux ? Parce que le budget de débris 3D varie selon le preset (`MOBILE` vs `ULTRA`). Sans isolation, une différence de nombre d'appels aléatoires cosmétiques décalerait les tirs ennemis et casserait la parité bit-à-bit entre un smartphone en `MOBILE` et un PC en `ULTRA`.
+Pourquoi isoler les deux flux ? Parce que le budget de débris 3D varie selon le preset (`MOBILE` vs `ULTRA`). Sans isolation — et sans enregistrer `debrisBudgetMode` dans l'en-tête binaire `IBR2` — une différence de budget cosmétique décalerait les tirs ennemis entre plateformes.
+
+### Enregistrement Humain Live & Format Binaire `IBR2` ([ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md) · [Spec RFC & Kaitai](../reference/format-binaire-ibr2.md))
+
+- **File d'actions tick-boundary (`src/core/tickInputQueue.js`)** : clavier/souris, tactile et manette tamponnent toutes les actions combat asynchrones et les consomment exclusivement en tête de `executeSingleTick()` (`loop.setTickInputHandler`) avec **quantification à l'ingestion** (`Int16` `steerX/Y`, `Uint8` `boost`/`brake`, `Uint16` `LIVE_FLAG` incluant `CANCEL_INPUTS` sur pause/photo/blur).
+- **Enregistreur zéro-alloc (`src/app/replayRecorder.js`)** : buffers SoA `8 o/tick` en RAM (`~144 Ko` / 5 min, `~10.3 µs/tick`), persistance locale navigateur automatique (pause, fin de mission, abort, `pagehide`/`visibilitychange`) rejouable en 1 commande via **`task replay:last`** (`?replay=last`), export binaire `IBR2` (en-tête `32 o` + CRC32 + delta 16-bit byte-planes) compressé via `CompressionStream('gzip')` natif (`17.44 Ko` pour les `15 288` ticks de campagne complète, `~20.5 Ko` / 5 min) et vérifié en WebGL2 + cross-device via `task replay:verify:live`.
+- **Synchronisation WebAudio MIDI sur `simTime` (`src/audio/SoundEngine.js`, `src/ui/replayBar.js`)** : la position MIDI réelle (`_updateSyncedMidiScore`, `crossfadeBgm`) est dérivée de `simTime` / `_bgmLogical` avec flush sans clic (`12 ms`) sur pause/seek/fast-forward, mise à l'échelle de tempo sans distorsion de pitch à `0.5×` et `2×`, coupure propre `FF-MUTE` (`0` voix, `0` drop) à `4×` et en seek silencieux (`outboxConsumer.flushSilentBgm`), et préchargement `ensureLevel2Scores()` avant le tick `0` (vérifié en WebAudio réel Desktop Vulkan + Redmi Brave 120 Hz via `task replay:verify:audio`).
+- **Mini-checkpoints secteur (`192 o < 200 o`) & Seek chunké (`src/core/sectorCheckpoint.js`, `src/gameplay/sectorCheckpointRuntime.js`, `src/app/replaySeek.js`)** : capture légère des seuls scalaires de report aux frontières S1/S2/S3 (PRNG `rng`/`vfxRng`, cinématique Float64, `shipDamage`, `runStats`, `_bgmLogical`, persistés dans `IBR2.meta.sectorCheckpoints`), associée à un seek avant/arrière silencieux par tranches `<= 10 ms` (zéro gel UI, `0` divergence bit-à-bit, `12×–16×` plus rapide en scrub arrière S3 et `300×` sur saut `S3 → S2`, vérifié Desktop Vulkan + Redmi Brave 120 Hz via `task replay:verify:seek`).
+
+### Expérience Joueur, Personas & Isolation Multi-Joueurs (Production)
+
+En production (hébergement statique + télémétrie o2switch), l'enregistrement et la lecture des replays sont **100 % côté client** : **aucun octet de replay** n'est envoyé, stocké ni mutualisé sur le serveur `api/`.
+
+```mermaid
+flowchart LR
+  subgraph SRV["Serveur statique o2switch (cache immutable 1 an)"]
+    ASSETS["dist/ (index.html, main-*.js, replayBar-*.js lazy)\n0 stockage replay côté serveur"]
+  end
+
+  subgraph PA["Navigateur Joueur A (PC / Mobile)"]
+    RUNA["Run 60 Hz -> SoA RAM\n-> localStorage (slot unique 'last')"]
+    EXPA["SAVE .IBR2 (~17-20 Ko)"]
+    RUNA --> EXPA
+  end
+
+  subgraph PB["Navigateur Joueur B (autre appareil)"]
+    RUNB["localStorage isolé\n(ne voit jamais Joueur A)"]
+    IMPB["IMPORT .IBR2 -> Lecteur VLC\n(parité cross-CPU 0 diff)"]
+    RUNB -.-> IMPB
+  end
+
+  ASSETS -->|téléchargement initial| PA
+  ASSETS -->|téléchargement initial| PB
+  EXPA -.->|"partage volontaire (Discord / mail / fichier)"| IMPB
+```
+
+| Persona / Scénario réel | Ce que vit le joueur | Stockage & isolation |
+| :--- | :--- | :--- |
+| **1. Nouveau visiteur (1re visite)** | Boot vierge identique à avant : `WATCH LAST REPLAY` masqué, chunk `replayBar-*.js` (`4.6 KiB` brotli) **non téléchargé** (`0` requête boot), seul `IMPORT .IBR2` apparaît discrètement dans la rangée `REPLAYS`. | `localStorage` vide (`0` écriture avant la 1re sortie). |
+| **2. Joueur en fin de sortie (`#end-screen`)** | Victoire ou défaite : `WATCH REPLAY` relance sa partie instantanément dans le lecteur style VLC (`0.5×–4×`, seek, Mode Photo `P`, audio MIDI synchro) ; `SAVE .IBR2` télécharge le fichier binaire compressé. | Sauvegarde automatique sous la clé `iron_bastion_last_replay_ibr2` (`IBR2+gzip` base64, ~`23 Ko` pour 5 min) déclenchée sur fin de mission, Pause, Abort et `pagehide`/`visibilitychange`. |
+| **3. Joueur récurrent (plusieurs runs)** | `WATCH LAST REPLAY` (et `?replay=last`) est disponible dès le menu titre. Lancer et terminer/pauser une nouvelle partie **remplace** le slot unique `last`. | 1 seul slot auto par navigateur : utiliser `SAVE .IBR2` pour archiver durablement un run S+ ou un duel de boss. |
+| **4. Partage entre amis / cross-device** | Le joueur A clique `SAVE .IBR2` et envoie le fichier (`~17–20 Ko`) au joueur B ; le joueur B clique `IMPORT .IBR2` (PC ou smartphone) et rejoue la sortie au pixel/tick près (`0` divergence ARM64 ↔ x86_64). | Partage **exclusivement volontaire** par fichier `.ibr2` ; aucun lien automatique entre joueurs. |
+| **5. `N` joueurs simultanés sur le même domaine** | Aucune interférence, aucune collision de replay et **zéro charge serveur supplémentaire** : chaque navigateur enregistre, compresse et rejoue localement. | Isolation stricte par origine + profil navigateur (`localStorage` privé à l'appareil). |
+| **6. Navigation privée / poste partagé** | En navigation privée, `WATCH LAST REPLAY` fonctionne durant la session puis s'efface à la fermeture de la fenêtre. Sur un même PC + même profil navigateur non séparé, le dernier utilisateur partage le slot `localStorage` local. | Respecte la politique standard `window.localStorage` du navigateur ; le mode privé n'altère pas le jeu. |
 
 ---
 
@@ -169,6 +212,8 @@ flowchart LR
 | **Redmi Note 13 Pro+ 5G (`MOBILE`) — TTI (`firstFrameReadyMs`)** |             `5 780.4 ms` _(cold launcher: `7 661 ms`)_             |       `2 987.9 – 3 811.5 ms`       |                                  **`3 057.0 ms`**                                   |        **`-47.1 %` à `-60.1 %`**        |
 | **Redmi Note 13 Pro+ 5G (`MOBILE`) — Wave 2 max spike**          |           **`667.3 – 792.8 ms`** (`12` spikes `≥ 50 ms`)           | `77.7 – 85.7 ms` (`4–6` `≥ 50 ms`) | **`38.7 ms`** en Wave 2 (**`0` spike Wave 2 `≥ 50 ms`** ! `f106: 90 ms` = CDP stop) |       **`-94.2 %` à `-95.1 %`!!**       |
 | **Redmi Note 13 Pro+ 5G (`MOBILE`) — GPU VRAM (`auditVram`)**    |                `28.69 MB` (`Tex 16.85 / Geo 8.30`)                 |             `28.69 MB`             |                       **`19.01 MB`** (`Tex 10.98 / Geo 4.49`)                       |       **`-9.68 MB` (`-33.7 %`)**        |
+
+- **Lazy chunking production (`dist/`)** : le lecteur replay style VLC (`src/ui/replayBar.js`) est chargé exclusivement par `import()` dynamique à l'ouverture d'un replay (`assets/replayBar-*.js`, `4.3 KiB` brotli, absent de `mainPreloads` → `0` requête ajoutée au boot). L'accès produit depuis `#start-screen` (`WATCH LAST REPLAY`, `IMPORT .IBR2`) et `#end-screen` (`WATCH REPLAY`, `SAVE .IBR2`, `IMPORT .IBR2`) est vérifié bout-en-bout sur le bundle prod Rolldown via `task replay:verify:prod`.
 
 ### Étape `B5` — Bundle Production Rolldown, Cache `immutable` & Pré-Compression `.br`/`.gz` ([ADR-0008](../adr/0008-prod-bundle-rolldown-immutable-cache-o2switch.md))
 

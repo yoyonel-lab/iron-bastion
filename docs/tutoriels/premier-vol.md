@@ -40,4 +40,10 @@ Sur l'écran titre, utilisez les touches numérotées ou les boutons pour démar
 2. Orbitez librement avec `WASD` / souris et changez de sujet avec `Tab`.
 3. Appuyez sur `P` ou `Échap` pour reprendre le vol sans saut temporel.
 
-> Pour le détail complet des raccourcis et du tactile/manette, consultez [Configurer contrôles et entrées](../how-to/controles-et-entrees.md).
+## 6. Revoir et partager votre première sortie (Replay `.ibr2`)
+
+1. Dès la fin de votre sortie (victoire ou défaite), cliquez **`▶ WATCH REPLAY`** sur l'écran de rapport pour revoir votre vol avec le lecteur style VLC (`0.5×` à `4×`, barre de seek, chapitres `S1/S2/S3` et Mode Photo `P`).
+2. Cliquez **`⬇ SAVE .IBR2`** pour enregistrer le fichier compact (`~17–20 Ko`) sur votre appareil et le partager à un ami (qui pourra l'ouvrir sur PC ou mobile via **`📂 IMPORT .IBR2`**).
+3. De retour sur l'écran titre, **`▶ WATCH LAST REPLAY`** permet à tout moment de revoir votre dernière partie stockée localement dans votre navigateur (100 % privé, jamais mutualisé sur serveur).
+
+> Pour le détail complet des raccourcis, du lecteur replay et du tactile/manette, consultez [Configurer contrôles et entrées](../how-to/controles-et-entrees.md).

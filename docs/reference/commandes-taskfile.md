@@ -42,6 +42,12 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task replay:solve` | Résoudre et générer les replays humains 100 % (`replays/*.replay.json` + `replays/SUMMARY.md`) |
 | `task replay:check` | Vérifier en headless la conformité humaine et la parité 100 % des replays versionnés |
 | `task replay:verify` | Vérifier la parité bit-à-bit Headless ↔ WebGL2 live dans Chromium (`0` diff, `0` erreur) |
+| `task replay:verify:live` | Prouver en WebGL2 live (+ Redmi ADB Brave 120 Hz ISO `HIGH` si connecté) l'enregistrement humain → binaire `IBR2+gzip` → reload → `0` divergence (`MODE=all\|human\|campaign\|cross-device`) |
+| `task replay:verify:audio` | Prouver en WebAudio réel (Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH` si connecté) la synchro MIDI `simTime` (pause/reprise, `0.5×`/`1×`/`2×`/`4×`, preload S2, `?replay=last`) |
+| `task replay:verify:seek` | Prouver les mini-checkpoints secteur (`192 o < 200 o`), le seek chunké bit-à-bit, la timeline UI (`S1/S2/S3`, scrubber, `.ibr2`) et les gains A/B (Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH`) |
+| `task replay:verify:prod` | Prouver le bundle prod Rolldown (`dist/`), le chunk lazy `replayBar`, le lecteur VLC et l'UI menus/export/import (Desktop Vulkan + Redmi Brave 120 Hz ISO `HIGH`) |
+| `task replay:last` | Rejouer dans le navigateur la dernière partie humaine enregistrée localement (`?replay=last`, alias `play:last`) |
+| `task replay:inspect` | Extraire automatiquement le dernier replay `.ibr2` depuis `localStorage` du navigateur (Brave/Chrome/Chromium LevelDB, lecture seule) ou `FILE=...`, le décompresser et l'inspecter avec `ksv`/`ksdump` + `docs/specs/ibr2.ksy` (`VIEW=auto\|ksv\|dump\|json\|checkpoint\|none`, `SOURCE=auto\|browser\|downloads`, `SECTOR=2\|3`) |
 | `task replay:adb` | Jouer et vérifier les replays 100 % sur smartphone Android via ADB (`--only sector1 --live` pour temps réel à l'écran) |
 | `task obs:check` | Vérifier les prérequis d'enregistrement OBS Studio (`obs`, `obs-websocket`, VA-API, X11, PipeWire, `ffmpeg`/`ffprobe`) |
 | `task replay:video` | Enregistrer une vidéo `1080p60` + audio stéréo isolé via OBS Studio d'un replay 100 % (`TARGET`, `WIDTH=1920`, `HEIGHT=1080`, `FPS=60`, `FORMAT=mp4\|mkv`, `ENCODER=vaapi\|hevc_vaapi\|x264`, `RATE_CONTROL=cqp\|vbr`, `QP=24`, `FULLSCREEN=0\|1`, `SNAPSHOTS=0\|1`, `AUDIO=isolated\|desktop\|off`, `ANALYSIS=0\|1`, `BACKGROUND=1\|0`, `VIDEO_OUT`) |
@@ -114,6 +120,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task release:bump`      | Mettre à jour `package.json` et `CHANGELOG.md` sans auto-commit ni auto-tag (`TYPE=auto\|patch\|minor\|major`)               |
 | `task build:prod`        | Construire le bundle de production `dist/` (Rolldown minifié/tree-shaké + vendor split + CSS minifié + `.br`/`.gz`)          |
 | `task serve:prod`        | Construire et servir `dist/` localement pour validation pré-déploiement (`PORT=8080`)                                        |
+| `task play:prod`         | Construire, servir `dist/` et ouvrir le bundle de production directement dans le navigateur (`PORT=8080`)                    |
 | `task o2switch:dry-run`  | Préparer/auditer (`gitleaks` repo + dist + `build:prod`) et simuler `rsync` vers o2switch                                    |
 | `task o2switch:deploy`   | `check` + `build:prod` + génération `version.json` immuable + déploiement atomique `releases/<ts>` + symlink + HTTP `200`    |
 | `task o2switch:rollback` | Basculer atomiquement le symlink o2switch vers la release précédente (restaure aussi son `version.json`)                     |

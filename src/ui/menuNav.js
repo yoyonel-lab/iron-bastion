@@ -9,6 +9,7 @@ export const START_NAV_ROWS = Object.freeze([
   ['btn-play'],
   ['btn-start-level1', 'btn-start-level2', 'btn-start-level3'],
   ['btn-start-boss2', 'btn-start-boss3', 'btn-start-boss'],
+  ['btn-watch-last-replay', 'btn-import-replay'],
 ]);
 
 export const START_ALL_IDS = Object.freeze(START_NAV_ROWS.flat());
