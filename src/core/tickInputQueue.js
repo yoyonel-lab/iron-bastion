@@ -1,5 +1,12 @@
 import { getStateCaps } from './gameFsm.js';
-import { LIVE_FLAG, dequantizeAxis, dequantizeUnit, quantizeAxis, quantizeUnit } from './replayFormat.js';
+import {
+  LIVE_FLAG,
+  LIVE_FLAG_MASK,
+  dequantizeAxis,
+  dequantizeUnit,
+  quantizeAxis,
+  quantizeUnit,
+} from './replayFormat.js';
 
 export const INPUT_SOURCE = Object.freeze({
   KB: 1 << 0,
@@ -29,7 +36,7 @@ function applyReplayLifecycleFlags(flags, state, sim, prevLock) {
     nextPrevLock = false;
   }
   if ((flags & LIVE_FLAG.RETRY_SECTOR) !== 0) {
-    sim.retrySector?.();
+    sim.retrySector?.({ fromReplay: true });
     nextPrevLock = false;
   }
   if ((flags & LIVE_FLAG.BOSS_DEBUG_JUMP) !== 0) {
@@ -46,7 +53,8 @@ function applyReplayLifecycleFlags(flags, state, sim, prevLock) {
  * Applies a canonical quantized tick frame to `state` and `sim` in a single shared order
  * used identically by binary replay playback.
  */
-export function applyCanonicalReplayFrame(sxQ, syQ, boostQ, brakeQ, flags, state, sim, prevLock) {
+export function applyCanonicalReplayFrame(sxQ, syQ, boostQ, brakeQ, rawFlags, state, sim, prevLock) {
+  const flags = (rawFlags | 0) & LIVE_FLAG_MASK;
   const bank = (flags & LIVE_FLAG.BANK_L) !== 0 ? 1 : (flags & LIVE_FLAG.BANK_R) !== 0 ? -1 : 0;
   if (state.tickInput) {
     state.tickInput.active = true;

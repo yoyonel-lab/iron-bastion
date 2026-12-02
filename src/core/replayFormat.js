@@ -26,11 +26,15 @@
 
 export const IBR2_MAGIC = 0x32524249; // 'IBR2' in little-endian Uint32
 export const IBR2_VERSION = 2;
+export const IBR2_TICK_HZ = 60;
 export const IBR2_HEADER_BYTES = 32;
 export const IBR2_BYTES_PER_TICK = 8;
 export const IBR2_MAX_META_BYTES = 16384;
 export const IBR2_MAX_TICKS = 60 * 60 * 60 * 2; // 2h @ 60Hz (432,000 ticks)
 export const IBR2_MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024; // 16 MiB anti-zip-bomb guard
+export const IBR2_MAX_IMPORT_BYTES = 4 * 1024 * 1024; // 4 MiB (> max legal 3.31 MiB raw IBR2)
+export const IBR2_MAX_META_DEPTH = 6;
+export const IBR2_MAX_META_KEYS = 64;
 export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
 
 /** Safely checks whether a saved local `.ibr2` replay exists in browser storage. */
@@ -48,6 +52,8 @@ export const IBR2_HEADER_FLAG = Object.freeze({
   FIXED_VISUAL_STEP: 1 << 2,
 });
 
+export const IBR2_HEADER_FLAG_MASK = Object.values(IBR2_HEADER_FLAG).reduce((acc, bit) => acc | bit, 0);
+
 export const LIVE_FLAG = Object.freeze({
   FIRE: 1 << 0,
   LOCK: 1 << 1,
@@ -63,11 +69,14 @@ export const LIVE_FLAG = Object.freeze({
   CANCEL_INPUTS: 1 << 11,
 });
 
+export const LIVE_FLAG_MASK = Object.values(LIVE_FLAG).reduce((acc, bit) => acc | bit, 0);
+
 export const AXIS_SCALE = 32767;
 export const UNIT_SCALE = 255;
 
+const DANGEROUS_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const _textEncoder = new TextEncoder();
-const _textDecoder = new TextDecoder();
+const _textDecoder = new TextDecoder('utf-8', { fatal: true });
 
 const CRC32_TABLE = (() => {
   const tbl = new Uint32Array(256);
@@ -265,11 +274,32 @@ export function encodeReplayBinary(recording) {
   return out;
 }
 
+function sanitizeMetaValue(val, depth) {
+  if (depth > IBR2_MAX_META_DEPTH) throw new Error('IBR2 metadata nesting depth exceeded');
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    if (val.length > IBR2_MAX_META_KEYS) throw new Error('IBR2 metadata array too large');
+    return val.map((item) => sanitizeMetaValue(item, depth + 1));
+  }
+  const entries = Object.entries(val);
+  if (entries.length > IBR2_MAX_META_KEYS) throw new Error('IBR2 metadata object has too many keys');
+  const clean = {};
+  for (let i = 0; i < entries.length; i++) {
+    const [k, v] = entries[i];
+    if (DANGEROUS_META_KEYS.has(k)) continue;
+    clean[k] = sanitizeMetaValue(v, depth + 1);
+  }
+  return clean;
+}
+
 function parseMetaSlice(bytes, metaLen) {
   if (metaLen === 0) return {};
   const text = _textDecoder.decode(bytes.subarray(IBR2_HEADER_BYTES, IBR2_HEADER_BYTES + metaLen));
   const parsed = JSON.parse(text);
-  return parsed && typeof parsed === 'object' ? parsed : {};
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid IBR2 metadata: expected JSON object');
+  }
+  return sanitizeMetaValue(parsed, 0);
 }
 
 /**
@@ -277,6 +307,9 @@ function parseMetaSlice(bytes, metaLen) {
  */
 export function decodeReplayBinary(input) {
   const bytes = toUint8View(input);
+  if (bytes.byteLength > IBR2_MAX_DECOMPRESSED_BYTES) {
+    throw new Error(`IBR2 payload exceeds safety limit (${IBR2_MAX_DECOMPRESSED_BYTES} bytes)`);
+  }
   if (bytes.byteLength < IBR2_HEADER_BYTES) throw new Error('IBR2 payload truncated (header)');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(0, true) !== IBR2_MAGIC) throw new Error('Invalid IBR2 magic');
@@ -291,9 +324,14 @@ export function decodeReplayBinary(input) {
   const buildHash = view.getUint32(16, true);
   const metaLen = view.getUint32(20, true);
   const expectedCrc = view.getUint32(24, true);
+  const reserved = view.getUint32(28, true);
 
+  if ((headerFlags & ~IBR2_HEADER_FLAG_MASK) !== 0) {
+    throw new Error(`Invalid IBR2 headerFlags: 0x${headerFlags.toString(16)}`);
+  }
+  if (reserved !== 0) throw new Error(`Invalid IBR2 reserved field: ${reserved}`);
   if (startLevel < 1 || startLevel > 3) throw new Error(`Invalid IBR2 startLevel: ${startLevel}`);
-  if (tickHz === 0) throw new Error('Invalid IBR2 tickHz: 0');
+  if (tickHz !== IBR2_TICK_HZ) throw new Error(`Invalid IBR2 tickHz: ${tickHz}`);
   if (metaLen > IBR2_MAX_META_BYTES) throw new Error(`IBR2 metadata too large: ${metaLen}`);
   if (totalTicks > IBR2_MAX_TICKS) throw new Error(`IBR2 totalTicks out of bounds: ${totalTicks}`);
 
@@ -396,6 +434,9 @@ export async function decompressReplayBinary(
   { DecompressionStreamCtor = globalThis.DecompressionStream, maxBytes = IBR2_MAX_DECOMPRESSED_BYTES } = {}
 ) {
   const bytes = toUint8View(input);
+  if (bytes.byteLength > maxBytes) {
+    throw new Error(`IBR2 compressed payload exceeds safety limit (${maxBytes} bytes)`);
+  }
   if (!isGzipBytes(bytes)) return decodeReplayBinary(bytes);
   if (typeof DecompressionStreamCtor !== 'function') {
     throw new Error('DecompressionStream("gzip") unavailable in current runtime');

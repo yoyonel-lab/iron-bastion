@@ -1,6 +1,7 @@
 import { createReplayPlayer } from '../core/replay.js';
 import {
   IBR2_BYTES_PER_TICK,
+  IBR2_MAX_IMPORT_BYTES,
   LAST_REPLAY_STORAGE_KEY,
   LIVE_FLAG,
   compressReplayBinary,
@@ -33,7 +34,12 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
+const MAX_STORAGE_B64_CHARS = Math.ceil((IBR2_MAX_IMPORT_BYTES * 4) / 3) + 16;
+
 function base64ToBytes(b64) {
+  if (typeof b64 !== 'string' || b64.length === 0 || b64.length > MAX_STORAGE_B64_CHARS) {
+    throw new Error('Stored IBR2 base64 payload missing or exceeds safety limit');
+  }
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -513,7 +519,10 @@ export function createReplayRecorder({
     const decoded = decodeSyncOrDecoded(payload);
     seeker.cancel();
     checkpoints.clear();
-    checkpoints.importBase64Map(decoded.meta?.sectorCheckpoints);
+    checkpoints.importBase64Map(decoded.meta?.sectorCheckpoints, {
+      maxTick: decoded.totalTicks,
+      minLevel: decoded.startLevel,
+    });
     resetPerf();
     tickInputQueue.clear();
     clearTickInputOverride();
@@ -546,10 +555,16 @@ export function createReplayRecorder({
     return { ok: true, mode, seed, startLevel, jumpToBoss, totalTargetTicks, debrisBudgetMode, fixedVisualStep };
   }
 
-  /** Async playback entry accepting raw IBR2 or gzip-compressed IBR2 bytes. */
+  /** Pure side-effect-free validation & decompression of raw or gzip IBR2 bytes. */
+  async function decodeReplayBytes(bytes) {
+    if (bytes?.format === 'IBR2' && bytes.sx && bytes.sy && bytes.flags) return bytes;
+    return decompressReplayBinary(bytes);
+  }
+
+  /** Async playback entry accepting raw IBR2, gzip-compressed IBR2 bytes, or pre-decoded IBR2. */
   async function startReplayFromBytes(bytes, opts = {}) {
+    const decoded = await decodeReplayBytes(bytes);
     if (preloadAudioScores) await preloadAudioScores();
-    const decoded = await decompressReplayBinary(bytes);
     return startReplay(decoded, opts);
   }
 
@@ -813,6 +828,7 @@ export function createReplayRecorder({
     beginHumanRun,
     startRecording,
     startReplay,
+    decodeReplayBytes,
     startReplayFromBytes,
     seekToTick,
     seekToSector,
