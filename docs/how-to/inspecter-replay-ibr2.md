@@ -1,0 +1,127 @@
+# Guide d'utilisation : Inspecteur CLI/TUI `IBR2` (`task replay:inspect`)
+
+> **Objectif** : inspecter n'importe quel replay binaire `.ibr2` (issu du `localStorage` navigateur ou exporté en fichier) sans quitter le terminal, comprendre chaque écran et ses raccourcis, et basculer instantanément au niveau hexadécimal Kaitai (`ksv`).
+> **Référence wire format** : [Spécification binaire `IBR2`](../reference/format-binaire-ibr2.md) · **Commandes** : [Taskfile](../reference/commandes-taskfile.md)
+
+---
+
+## 1. Démarrage rapide
+
+```bash
+# Terminal interactif (TTY) : ouvre le TUI sur le dernier replay navigateur (Brave/Chrome/Chromium)
+task replay:inspect
+
+# Inspecter un fichier .ibr2 exporté précis
+task replay:inspect FILE=~/Downloads/iron-bastion-run.ibr2
+
+# Sortie pipable / scripts / CI (couleurs coupées automatiquement hors TTY ou avec NO_COLOR=1)
+task replay:inspect VIEW=domain
+```
+
+### Navigation globale (valable sur tous les écrans)
+
+| Touche | Action |
+| :---: | :--- |
+| `←` / `→` (`Tab` / `Shift+Tab`) | Changer d'onglet (`1 Synthèse` ↔ `2 Timeline` ↔ `3 Checkpoints` ↔ `4 Anatomie Binaire`) |
+| `1` / `2` / `3` / `4` | Accès direct à un onglet |
+| `↑` / `↓` | Déplacer le curseur sur les éléments actifs / défiler |
+| `PgUp` / `PgDn` (`b` / `Space`) | Sauter par page dans toutes les vues et listes |
+| `Home` / `End` (`g` / `G`) | Aller au tout début / toute fin |
+| `Enter` | Action contextuelle sur l'élément sélectionné (indiquée dans le bandeau `▸` en bas) |
+| `k` | Pivot immédiat vers `ksv` Hex/Kaitai (`docs/specs/ibr2.ksy`), puis retour automatique au TUI |
+| `c` | Pivot immédiat vers `ksv` sur le checkpoint secteur actif (`docs/specs/ibr2_sector_checkpoint.ksy`) |
+| `q` / `Ctrl+C` | Quitter proprement en restaurant le terminal (`rawMode` + curseur) |
+
+---
+
+## 2. Onglet `1 Synthèse` — Fiche d'identité & points d'entrée rapides
+
+### Rôle
+L'onglet **Synthèse** est l'équivalent d'un `ffprobe` métier pour Iron Bastion : en un coup d'œil, il valide l'intégrité binaire du fichier, résume le contexte de la partie et offre des raccourcis directs vers les vues détaillées ou l'hexadécimal `ksv`, **sans dupliquer** les courbes détaillées de l'onglet 2.
+
+### Blocs affichés
+1. **Conteneur & Intégrité** : source (`browser-leveldb` ou `file`), taille compressée `gzip` vs brute + ratio `×`, densité en `o/tick` (`32 o` en-tête + `meta` + colonnes SoA), statut **`CRC32 ✓`** et `buildHash`.
+2. **Session & Déterminisme** : `seed` PRNG, secteur de départ, durée (`ticks` + `mm:ss.cc @ 60Hz`), score final, état FSM de fin, build/commit, périphérique (`kb_mouse` / `gamepad` / `touch`) et drapeaux de déterminisme (`debris`, `jumpBoss`, `fixedStep`).
+3. **Profil Combat & Télémétrie** : pourcentages d'utilisation (`FIRE`, `LOCK`, `BOOST`, `BRAKE`, `AUTO`), compteurs d'actions (`ROLL L/R`, `BOMB`, `LOCK_REL`, `RETRY`, `SKIP`) et pic de vitesse stick (`u/s` + RMS `X/Y`).
+4. **Jalons Majeurs** : uniquement les événements structurants du run (**franchissements de secteurs `S1 -> S2` / `S2 -> S3`**, **Nova Bombs**, **Retry secteur**, **Boss debug jump**) pour éviter le bruit des dizaines de tonneaux/locks.
+5. **Checkpoints Secteur `192 o`** : résumé sur une ligne de chaque frontière capturée (`S2 Canyon`, `S3 Amazon` : score, shield/minShield, tier, bombes, kills, piste BGM, intégrité des pièces).
+
+### Interactions dans `1 Synthèse`
+- Le curseur **`▶`** saute **uniquement sur les lignes actionnables** (repérées par un point `·` à gauche — jamais de ligne morte).
+- Le bandeau jaune `▸ Enter → ...` au-dessus du pied de page indique toujours l'action exacte avant appui :
+  - Sur **Conteneur / Intégrité / Raw IBR2** + `Enter` → ouvre **`ksv`** directement sur le binaire `IBR2`.
+  - Sur **Profil Combat / Jalons / Voir Timeline** + `Enter` → bascule vers **`2 Timeline & Sparklines`**.
+  - Sur un jalon **`S1 -> S2`** / **`S2 -> S3`** ou un **Checkpoint `S2`/`S3`** + `Enter` → bascule vers **`3 Checkpoints`** pré-positionné sur ce secteur.
+
+---
+
+## 3. Onglet `2 Timeline & Sparklines` — Oscilloscope synchronisé & Hex par tick
+
+### Rôle
+L'onglet **Timeline & Sparklines** corrèle en temps réel les **6 canaux d'inputs** sur toute la durée du run avec le **journal chronologique des événements** et permet d'inspecter les **octets bruts SoA** de n'importe quel tick sans quitter le TUI.
+
+### Éléments affichés
+1. **Sparklines synchronisées (`48` buckets)** : `steerX`, `steerY`, `boost`, `brake`, `FIRE`, `LOCK`. Une **colonne curseur inversée** traverse verticalement les 6 courbes en suivant l'événement sélectionné.
+2. **Règle temporelle (`temps [00→fin]`)** : marqueurs de franchissement secteur (`2`, `3`) + curseur jaune **`▲`** + horodatage exact et `%` de progression du run.
+3. **Barre de filtres `[f]`** : compteurs en direct pour `Tous`, `Secteurs`, `Bomb/Roll`, `Lock`.
+4. **Inspecteur d'octets bruts par tick (`Enter` ou `h`)** : affiche pour le tick courant :
+   - **Décodé** : `steerX`/`steerY` en `[-1..+1]` + delta 16-bit `Δ0x....`, `boost`/`brake` en `[0..1]`.
+   - **ΔStick & Actions** : valeur hexadécimale et **offset exact (`@0x....`)** dans `last_replay.raw.ibr2` pour chacun des **8 plans SoA** (`X hi/lo`, `Y hi/lo`, `boost`, `brake`, `flags hi/lo`) + décodage `LIVE_FLAG` (`→ ROLL_L | BANK_L`).
+   > **Pourquoi les 8 octets d'un même tick ont des adresses éloignées (`@0x052a`, `@0x2675`, ..., `@0xee37`) ?**
+   > Parce que `IBR2` range les données par **colonnes homogènes (Structure-of-Arrays / SoA)** afin d'atteindre `~23×` en gzip : les 8 plans sont espacés exactement de `N = totalTicks` octets. L'adresse `@0x....` permet de sauter directement au bon octet dans `ksv` (`[k]`).
+5. **Timeline Chronologique paginée** : tous les événements discrets (`mm:ss.cc`, `tick`, badge action).
+
+### Interactions dans `2 Timeline & Sparklines`
+- `↑` / `↓` · `PgUp` / `PgDn` · `Home` / `End` : défile la timeline et déplace **en direct** le curseur `▲` dans les sparklines (ainsi que le panneau Hex SoA s'il est ouvert).
+- `Enter` : sur un événement d'input (`ROLL`, `BOMB`, `LOCK_RELEASE`, etc.) → ouvre/ferme l'**Inspecteur Hex SoA** du tick ; sur une frontière secteur (`[SECTOR_BOUNDARY]`) → saute vers l'onglet **`3 Checkpoints`** sur ce secteur.
+- `h` : ouvre/ferme l'**Inspecteur Hex SoA** sur *n'importe quel* événement (y compris une frontière secteur) ; `Esc` le referme.
+- `f` : change le filtre actif (`Tous` → `Secteurs` → `Bomb/Roll` → `Lock`).
+- `k` : descend directement dans `ksv` sur le fichier complet `IBR2`.
+
+---
+
+## 4. Onglet `3 Checkpoints 192 o` — Instantané d'état moteur & Diff inter-secteurs
+
+### Pourquoi un onglet dédié en plus de Tab 2 (`Secteurs`) ?
+
+| Dimension | Onglet `2 Timeline` (filtre `Secteurs`) | Onglet `3 Checkpoints 192 o` |
+| :--- | :--- | :--- |
+| **Source binaire** | Colonnes SoA `ibr2.ksy` (`8 o/tick`, commandes joueur) | Blobs `192 o` `ibr2_sector_checkpoint.ksy` (`0xC1`, état moteur) |
+| **Contenu** | Horodatage du passage (`01:11.11`, `t=4267`) + inputs à cet instant | **Photographie complète de l'état moteur** : jauges `Shield`/`Boost`, PV des **7 segments Arwing** + pièces détachées, **`runStats`** (`kills`, `rings`, `barbettes`, `gens`, `bosses`, `deaths`), **BGM logique** (`track`, `xfade`, `simTime`), **PRNG** (`rng`/`vfxRng`) + `scrollZ`/`speed` `Float64` |
+| **Utilité** | Comprendre **ce que le joueur a saisi** à l'instant `t` | Auditer la progression entre secteurs (**`Δ S2 → S3`**) et diagnostiquer toute dérive **seek / PRNG / BGM** |
+| **Pivot `ksv`** | `k` → ouvre `ibr2.ksy` | `Enter` / `c` → ouvre **`ibr2_sector_checkpoint.ksy`** |
+
+### Éléments affichés
+1. **Jauges visuelles** (`█░`) : `Shield` (vert/jaune/rouge + `minShield` le plus bas atteint) et `Boost`.
+2. **Bilan Delta inter-secteurs (`Δ S2 → S3`)** : écart exact de score, shield, kills/spawned, rings, bombes et temps écoulé entre deux frontières consécutives.
+3. **Intégrité structurelle Arwing (7 segments)** : `core`, `L/R-inner`, `L/R-outer`, `L/R-tip` + masque `shipDetachedMask`.
+4. **Télémétrie moteur** : `runStats`, séquenceur `BGM` logique (`track`, `xfadeDurMs`, `simTime`), et états `PRNG` (`rng`, `vfxRng`).
+5. **Hexdump `192 o` inline (`h`)** : découpe les `192` octets bruts du checkpoint sélectionné en **4 blocs normatifs** (`Header & PRNG [0x00..0x17]`, `Float64 Bit-Exact [0x18..0x57]`, `Float32 & BGM [0x58..0x9f]`, `HP, Stats & Timers [0xa0..0xbf]`).
+
+### Interactions dans `3 Checkpoints 192 o`
+- `↑` / `↓` (ou `s`) : bascule entre `S2 Canyon` et `S3 Amazon` (ou fait défiler le hexdump quand `[h]` est actif).
+- `PgUp` / `PgDn` · `Home` / `End` : défilement rapide.
+- `h` : affiche/masque le **hexdump `192 o` par blocs** du checkpoint actif (`Esc` pour refermer).
+- `Enter` (ou `c`) : ouvre **`ksv`** sur les `192 o` bruts avec `docs/specs/ibr2_sector_checkpoint.ksy`, puis revient au TUI.
+
+---
+
+## 5. Onglet `4 Anatomie Binaire` — Compression, Entropie & Marges SSOT
+
+### Rôle
+L'onglet **Anatomie Binaire** audite l'efficacité réelle du format `IBR2` sur le fichier chargé (hors-TTY : `task replay:inspect VIEW=anatomy`).
+
+### Métriques affichées
+1. **Tableau par bloc & plan SoA** (`header`, `meta`, `sx_hi/lo`, `sy_hi/lo`, `boost`, `brake`, `flg_hi/lo`) :
+   - **Brut → Defl. (`o`) + Ratio (`×`) + Part DEFLATE (`█░`)** : contribution réelle de chaque plan après DEFLATE brut (sans surcoût d'en-tête gzip 18 o par colonne).
+   - **Entropie de Shannon `H` (`0..8` bits/o)** : `0` = constant, `8` = bruit incompressible ; le profil détaillé compare `DEFLATE` au plancher théorique `N×H/8` pour isoler le gain LZ77.
+   - **`0x00%` & `RLE`** : taux de zéros et longueur moyenne des plages identiques consécutives (valide le choix delta + plans `hi`/`lo`).
+   - **`Uniq / 256`** : nombre d'octets distincts utilisés par le plan.
+2. **Preuve A/B live (`IBR2 SoA+Delta` vs `AoS Naïf sans delta`)** : re-compresse en mémoire les mêmes `N` ticks en AoS entrelacé `8 o/tick` sans delta pour mesurer le gain net exact sur *ce* replay (fichier complet + colonnes seules).
+3. **Marges normatives SSOT & `localStorage`** : jauges `%` par rapport aux plafonds `replayFormat.js` (`metaLen / 16 Ko`, `totalTicks / 432 000`, `raw / 16 Mio` anti-zip-bomb, `packed / 4 Mio` OOM, `localStorage base64 / 5 Mio`).
+
+### Interactions dans `4 Anatomie Binaire`
+- `↑` / `↓` : sélectionne un bloc/plan (`header`, `meta`, `sx_hi`…`flg_lo`).
+- `PgUp` / `PgDn` · `Home` / `End` : fait défiler la vue si le terminal est compact.
+- `Enter` / `h` : déplie/replie le **profil du plan** (`@offset..@end`, comparaison Shannon/LZ77, **Top-5 octets fréquents**, 16 premiers octets hex).
+- `k` : pivote dans `ksv` sur le binaire complet.
