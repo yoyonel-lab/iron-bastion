@@ -289,7 +289,7 @@ test('Suite 3: Silent seek (fastForwardSilent) preserves _bgmLogical across tran
     seed: 123,
     startLevel: 2,
     totalTicks: 120,
-    events: [{ tick: 0, steerX: 0, steerY: 0, flags: 0 }],
+    events: [[0, 0, 0, 0]],
   };
   const controller = createReplayController({
     state,
