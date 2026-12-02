@@ -22,6 +22,42 @@ Pourquoi isoler les deux flux ? Parce que le budget de débris 3D varie selon le
 - **Synchronisation WebAudio MIDI sur `simTime` (`src/audio/SoundEngine.js`, `src/ui/replayBar.js`)** : la position MIDI réelle (`_updateSyncedMidiScore`, `crossfadeBgm`) est dérivée de `simTime` / `_bgmLogical` avec flush sans clic (`12 ms`) sur pause/seek/fast-forward, mise à l'échelle de tempo sans distorsion de pitch à `0.5×` et `2×`, coupure propre `FF-MUTE` (`0` voix, `0` drop) à `4×` et en seek silencieux (`outboxConsumer.flushSilentBgm`), et préchargement `ensureLevel2Scores()` avant le tick `0` (vérifié en WebAudio réel Desktop Vulkan + Redmi Brave 120 Hz via `task replay:verify:audio`).
 - **Mini-checkpoints secteur (`192 o < 200 o`) & Seek chunké (`src/core/sectorCheckpoint.js`, `src/gameplay/sectorCheckpointRuntime.js`, `src/app/replaySeek.js`)** : capture légère des seuls scalaires de report aux frontières S1/S2/S3 (PRNG `rng`/`vfxRng`, cinématique Float64, `shipDamage`, `runStats`, `_bgmLogical`, persistés dans `IBR2.meta.sectorCheckpoints`), associée à un seek avant/arrière silencieux par tranches `<= 10 ms` (zéro gel UI, `0` divergence bit-à-bit, `12×–16×` plus rapide en scrub arrière S3 et `300×` sur saut `S3 → S2`, vérifié Desktop Vulkan + Redmi Brave 120 Hz via `task replay:verify:seek`).
 
+### Expérience Joueur, Personas & Isolation Multi-Joueurs (Production)
+
+En production (hébergement statique + télémétrie o2switch), l'enregistrement et la lecture des replays sont **100 % côté client** : **aucun octet de replay** n'est envoyé, stocké ni mutualisé sur le serveur `api/`.
+
+```mermaid
+flowchart LR
+  subgraph SRV["Serveur statique o2switch (cache immutable 1 an)"]
+    ASSETS["dist/ (index.html, main-*.js, replayBar-*.js lazy)\n0 stockage replay côté serveur"]
+  end
+
+  subgraph PA["Navigateur Joueur A (PC / Mobile)"]
+    RUNA["Run 60 Hz -> SoA RAM\n-> localStorage (slot unique 'last')"]
+    EXPA["SAVE .IBR2 (~17-20 Ko)"]
+    RUNA --> EXPA
+  end
+
+  subgraph PB["Navigateur Joueur B (autre appareil)"]
+    RUNB["localStorage isolé\n(ne voit jamais Joueur A)"]
+    IMPB["IMPORT .IBR2 -> Lecteur VLC\n(parité cross-CPU 0 diff)"]
+    RUNB -.-> IMPB
+  end
+
+  ASSETS -->|téléchargement initial| PA
+  ASSETS -->|téléchargement initial| PB
+  EXPA -.->|"partage volontaire (Discord / mail / fichier)"| IMPB
+```
+
+| Persona / Scénario réel | Ce que vit le joueur | Stockage & isolation |
+| :--- | :--- | :--- |
+| **1. Nouveau visiteur (1re visite)** | Boot vierge identique à avant : `WATCH LAST REPLAY` masqué, chunk `replayBar-*.js` (`4.6 KiB` brotli) **non téléchargé** (`0` requête boot), seul `IMPORT .IBR2` apparaît discrètement dans la rangée `REPLAYS`. | `localStorage` vide (`0` écriture avant la 1re sortie). |
+| **2. Joueur en fin de sortie (`#end-screen`)** | Victoire ou défaite : `WATCH REPLAY` relance sa partie instantanément dans le lecteur style VLC (`0.5×–4×`, seek, Mode Photo `P`, audio MIDI synchro) ; `SAVE .IBR2` télécharge le fichier binaire compressé. | Sauvegarde automatique sous la clé `iron_bastion_last_replay_ibr2` (`IBR2+gzip` base64, ~`23 Ko` pour 5 min) déclenchée sur fin de mission, Pause, Abort et `pagehide`/`visibilitychange`. |
+| **3. Joueur récurrent (plusieurs runs)** | `WATCH LAST REPLAY` (et `?replay=last`) est disponible dès le menu titre. Lancer et terminer/pauser une nouvelle partie **remplace** le slot unique `last`. | 1 seul slot auto par navigateur : utiliser `SAVE .IBR2` pour archiver durablement un run S+ ou un duel de boss. |
+| **4. Partage entre amis / cross-device** | Le joueur A clique `SAVE .IBR2` et envoie le fichier (`~17–20 Ko`) au joueur B ; le joueur B clique `IMPORT .IBR2` (PC ou smartphone) et rejoue la sortie au pixel/tick près (`0` divergence ARM64 ↔ x86_64). | Partage **exclusivement volontaire** par fichier `.ibr2` ; aucun lien automatique entre joueurs. |
+| **5. `N` joueurs simultanés sur le même domaine** | Aucune interférence, aucune collision de replay et **zéro charge serveur supplémentaire** : chaque navigateur enregistre, compresse et rejoue localement. | Isolation stricte par origine + profil navigateur (`localStorage` privé à l'appareil). |
+| **6. Navigation privée / poste partagé** | En navigation privée, `WATCH LAST REPLAY` fonctionne durant la session puis s'efface à la fermeture de la fenêtre. Sur un même PC + même profil navigateur non séparé, le dernier utilisateur partage le slot `localStorage` local. | Respecte la politique standard `window.localStorage` du navigateur ; le mode privé n'altère pas le jeu. |
+
 ---
 
 ## 2. Pipeline Replay 100 % Humain (`iron-bastion.replay.v1`)
