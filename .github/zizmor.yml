@@ -1,0 +1,5 @@
+# zizmor CI/CD security audit configuration
+rules:
+  # Local composite actions use standard `./.github/actions/...` syntax supported everywhere.
+  self-repository:
+    disable: true

@@ -93,10 +93,17 @@ function ib_upsert_session(PDO $pdo, array $row): bool {
         }
     }
 
-    $cols = array_keys($row);
+    $cols = [];
+    foreach (array_keys($row) as $col) {
+        if (!is_string($col) || !preg_match('/^[a-z][a-z0-9_]{0,63}$/', $col)) {
+            throw new InvalidArgumentException('Invalid telemetry column identifier');
+        }
+        $cols[] = $col;
+    }
     $insertCols = array_merge(['first_seen_at', 'last_seen_at', 'beacons'], $cols);
     $binds = array_merge([':first_seen_at', ':last_seen_at', '1'], array_map(fn($c) => ':' . $c, $cols));
 
+    /** @psalm-suppress TaintedSql Column identifiers are strictly validated via /^[a-z][a-z0-9_]{0,63}$/ and all values are bound via PDO parameters. */
     $sql = 'INSERT INTO sessions (' . implode(', ', $insertCols) . ') VALUES (' . implode(', ', $binds) . ')
     ON CONFLICT(session_id) DO UPDATE SET
         last_seen_at = excluded.last_seen_at,

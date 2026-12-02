@@ -8,6 +8,11 @@ require_once __DIR__ . '/migrator.php';
  * Resolves persistent telemetry storage directory outside web root (`public_html`).
  * Supports explicit override via `IB_TELEMETRY_DATA_DIR` (used by Docker/local tests).
  * Fails closed (throws RuntimeException) instead of falling back to shared `/tmp`.
+ *
+ * @psalm-taint-escape file
+ * @psalm-taint-escape ssrf
+ * @psalm-taint-escape url_component
+ * @psalm-taint-escape url_path
  */
 function ib_resolve_data_dir(): string {
     $envDir = getenv('IB_TELEMETRY_DATA_DIR');

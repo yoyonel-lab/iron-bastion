@@ -23,3 +23,9 @@ repos:
         entry: ./scripts/lint.sh
         language: system
         pass_filenames: false
+      - id: shellcheck
+        name: ShellCheck Bash security & quoting audit
+        entry: ./scripts/security_shell.sh
+        language: system
+        pass_filenames: false
+        files: ^scripts/.*\.sh$

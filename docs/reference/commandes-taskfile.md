@@ -125,6 +125,16 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task telemetry:migrate` | Appliquer les migrations SQLite en attente sur o2switch avec backup auto (`telemetry:migrate:status` pour l'état)            |
 | `task test:e2e:telemetry` | Suite E2E Docker `php:8.1-apache` + Chrome (lint PHP, `.htaccess` HTTPS, auth/CSRF/rate-limit, migrations, dashboard)       |
 | `task test:e2e:telemetry:prod` | Construire `dist/` (`build:prod`) et exécuter la suite E2E Docker complète sur le bundle production avant déploiement  |
+| `task security:shell`    | Audit statique Bash de tous les `scripts/**/*.sh` via ShellCheck (`-x`, seuil `warning`)                                     |
+| `task security:ci`       | Audit sécurité des workflows GitHub Actions (`.github/`) via `zizmor` (injections, SHA pinning, tokens)                      |
+| `task security:sast`     | Audit SAST multi-langage JS + PHP (`src/`, `scripts/`, `api/`) via `Opengrep` (open-source, 0 login/télémétrie)              |
+| `task security:osv`      | Audit SCA complet de `package-lock.json` et répertoires `vendor/` contre Google OSV via `osv-scanner`                        |
 | `task security:audit:php` | Audit SAST Semgrep Docker sur `api/` (`p/php`, `p/security-audit`, `p/owasp-top-ten`)                                       |
+| `task security:taint:php` | Analyse taint inter-procédurale PHP 8.1 sur `api/` (SQLi, XSS, Redirect, File) via `Psalm --taint-analysis` (Docker)        |
+| `task security:fuzz:js`  | Fuzzing property-based JS (`fast-check`) sur `IBGI v2`, `localStorage` settings et replays (`FUZZ_RUNS=300`)                 |
+| `task security:fuzz:http` | Fuzzing HTTP/`.htaccess`/params en local Docker `php:8.1-apache` via `ffuf` + `SecLists` (JAMAIS sur o2switch)              |
+| `task security:api:audit` | Audit défensif headers, CSP, cookies, CSRF, limites HTTP, intégrité SQLite & CSV de `api/` (Docker local)                   |
+| `task security:prod:tls` | Audit passif lecture seule TLS 1.2/1.3, certificat, HSTS et headers sur `O2SWITCH_URL` via `testssl.sh` (Docker)             |
+| `task security:all`      | Exécuter toute la suite sécurité locale (`shell`, `ci`, `sast`, `osv`, `taint:php`, `fuzz:js`, `fuzz:http`, `api:audit`)     |
 | `task review:pack`       | Empaqueter les diffs de branche via Repomix (`pack_review.sh`)                                                               |
 | `task repo:pack`         | Empaqueter le dépôt complet via Repomix (`pack_repo.sh`, alias `review:pack-all`)                                            |

@@ -237,15 +237,17 @@ function migrateLegacyUiTheme(settings, parsed, win) {
 
 function sanitizeShipLiverySettings(settings) {
   const def = ARWING_LIVERIES.CORNERIA;
-  const key = settings.shipLivery;
-  if (key !== 'CUSTOM' && !ARWING_LIVERIES[key]) settings.shipLivery = 'CORNERIA';
-  const base = ARWING_LIVERIES[settings.shipLivery] || def;
+  const key = typeof settings.shipLivery === 'string' ? settings.shipLivery : '';
+  if (key !== 'CUSTOM' && !Object.hasOwn(ARWING_LIVERIES, key)) settings.shipLivery = 'CORNERIA';
+  const base = Object.hasOwn(ARWING_LIVERIES, settings.shipLivery) ? ARWING_LIVERIES[settings.shipLivery] : def;
   settings.shipPrimary = normalizeHexColor(settings.shipPrimary, base.shipPrimary);
   settings.shipSecondary = normalizeHexColor(settings.shipSecondary, base.shipSecondary);
   settings.shipAccent = normalizeHexColor(settings.shipAccent, base.shipAccent);
   settings.shipTrim = normalizeHexColor(settings.shipTrim, base.shipTrim);
   settings.shipCanopy = normalizeHexColor(settings.shipCanopy, base.shipCanopy);
-  if (!ARWING_FINISHES[settings.shipFinish]) settings.shipFinish = base.shipFinish;
+  if (typeof settings.shipFinish !== 'string' || !Object.hasOwn(ARWING_FINISHES, settings.shipFinish)) {
+    settings.shipFinish = base.shipFinish;
+  }
   return settings;
 }
 
@@ -284,8 +286,10 @@ export function loadSettings(win = globalThis.window) {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      const presetBase = PRESETS[parsed?.preset] || {};
-      settings = migrateLegacyUiTheme({ ...defaultSettings, ...presetBase, ...parsed }, parsed, win);
+      const safeParsed = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      const presetKey = typeof safeParsed.preset === 'string' ? safeParsed.preset : '';
+      const presetBase = Object.hasOwn(PRESETS, presetKey) ? PRESETS[presetKey] : {};
+      settings = migrateLegacyUiTheme({ ...defaultSettings, ...presetBase, ...safeParsed }, safeParsed, win);
     } else if (isCoarsePointer(win)) {
       settings = {
         ...defaultSettings,

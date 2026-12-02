@@ -2,19 +2,20 @@
 
 Ce guide explique comment configurer le dépôt GitHub distant et activer le pipeline [.github/workflows/ci.yml](../../.github/workflows/ci.yml) pour exécuter automatiquement la QA, la sécurité, VitePress et le déploiement atomique sur o2switch.
 
-## 1. Architecture du workflow (`.github/workflows/ci.yml` — 18 jobs cloud)
+## 1. Architecture du workflow (`.github/workflows/ci.yml` — 19 jobs cloud)
 
-Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`, `x64`/`arm64`), Node `24`, cache `npm` et cache VitePress.
+Toolchain mutualisé via `.github/actions/setup-toolchain` : actions GitHub épinglées par commit SHA immuable (`persist-credentials: false`, audité par `zizmor`), binaires épinglés `Task` `3.54.0` + `gitleaks` `8.30.1` mis en cache (`~/.local/ci-bin`, `x64`/`arm64`), Node `24`, cache `npm` et cache VitePress.
 
-1. **`qa-static`** _(t=0)_ : `task check` (`gitleaks`, `sanitize_docs`, `node --check`, CDN), `task format:check`, `task lint`, `task cognitive` (`<= 15`), `task cve`, `task test:world:invariants`, `task test:gameplay:feasibility`, `task replay:check` (parité headless), parité `docs/data/st4d.constants.json` et **`task gi:bake:check`** (empreinte SSOT `assets/gi/sectors.gi.bin`).
-2. **`qa-unit`** _(t=0)_ : `task test:unit` avec verrou de couverture `c8 >= 80 %` par fichier (lignes, branches, fonctions).
-3. **`build-docs`** _(t=0)_ : `DOCS_BASE=/iron-bastion/docs/ task doc:check` (privacy, `gitleaks` + build VitePress + scan `dist`), `task build:prod` (bundle Rolldown minifié/tree-shaké + split `vendor-three` + CSS minifié + bundle dashboard Web Awesome + pré-compression statique `.br`/`.gz` dans `dist/`), et publication des artifacts **`docs-dist`** et **`game-dist`** (`retention-days: 3`), consommés sans rebuild par `e2e-docs` et par le poller CD du Raspberry Pi 4.
-4. **`e2e-desktop` (`7` shards : `1/7` à `7/7`), `e2e-touch` & `e2e-controls`** _(t=0)_ : `task test:e2e` shardé par secteur/boss/transitions, `task test:e2e:touch` (multi-touch paysage/portrait/photo) et `task test:e2e:controls` (parité ISO DualShock 4 / Xbox / AZERTY / souris / coexistence BT Android) dans Chrome headless.
-5. **`replay-webgl-parity` (`4` shards : `sector1`, `sector2`, `sector3`, `campaign`)** _(t=0)_ : `task replay:verify -- --only <target>` verrouillant la parité bit-à-bit Headless ↔ WebGL2.
-6. **`qa-telemetry`** _(t=0)_ : `task build:prod` + `task test:e2e:telemetry` (Docker `php:8.1-apache` + `.htaccess` HTTPS/isolation + lint PHP + sécurité auth/sessions révocables/CSRF/rate-limit/writeKey + migrations SQLite `v1→v6`/`v4→v6`/rollback + Chrome E2E dashboard 0 erreur CSP).
-7. **`e2e-docs`** _(`needs: build-docs`)_ : télécharge `docs-dist` et exécute `DOCS_BASE=/iron-bastion/docs/ task test:e2e:docs` (`dev` + `preview` en parallèle sur 22 routes).
-8. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
-   - Sur `main`, dès que les 18 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET/Node, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère les artifacts `docs-dist` et `game-dist` déjà audités, génère `version.json`, synchronise par `rsync`, exécute `php api/migrate.php up`, bascule atomiquement le symlink, recharge l'OPcache LiteSpeed (`pkill -USR1 lsphp`), vérifie les 17 codes HTTP (`200`/`401`/`403`/`405` incl. bundles hashés, dashboard et assets Web Awesome) et publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
+1. **`qa-static`** _(t=0)_ : `task check` (`gitleaks`, `sanitize_docs`, `node --check`, CDN), `task format:check`, `task lint`, `task cognitive` (`<= 15`), **`task security:shell`** (ShellCheck), `task cve`, `task test:world:invariants`, `task test:gameplay:feasibility`, `task replay:check` (parité headless), parité `docs/data/st4d.constants.json` et **`task gi:bake:check`** (empreinte SSOT `assets/gi/sectors.gi.bin`).
+2. **`qa-security`** _(t=0, parallèle sans `npm ci`, cache `~/.cache/iron-bastion-security`)_ : **`task security:ci`** (`zizmor`), **`task security:sast`** (`Opengrep` JS+PHP), **`task security:osv`** (`osv-scanner` 422 packages) et **`task security:taint:php`** (`Psalm --taint-analysis` PHP 8.1) — masqué sous le chemin critique `qa-unit`.
+3. **`qa-unit`** _(t=0)_ : `task test:unit` (inclut le fuzzing property-based `fast-check` dans `tests/security_fuzz.test.mjs`) avec verrou de couverture `c8 >= 80 %` par fichier (lignes, branches, fonctions).
+4. **`build-docs`** _(t=0)_ : `DOCS_BASE=/iron-bastion/docs/ task doc:check` (privacy, `gitleaks` + build VitePress + scan `dist`), `task build:prod` (bundle Rolldown minifié/tree-shaké + split `vendor-three` + CSS minifié + bundle dashboard Web Awesome + pré-compression statique `.br`/`.gz` dans `dist/`), et publication des artifacts **`docs-dist`** et **`game-dist`** (`retention-days: 3`), consommés sans rebuild par `e2e-docs` et par le poller CD du Raspberry Pi 4.
+5. **`e2e-desktop` (`7` shards : `1/7` à `7/7`), `e2e-touch` & `e2e-controls`** _(t=0)_ : `task test:e2e` shardé par secteur/boss/transitions, `task test:e2e:touch` (multi-touch paysage/portrait/photo) et `task test:e2e:controls` (parité ISO DualShock 4 / Xbox / AZERTY / souris / coexistence BT Android) dans Chrome headless.
+6. **`replay-webgl-parity` (`4` shards : `sector1`, `sector2`, `sector3`, `campaign`)** _(t=0)_ : `task replay:verify -- --only <target>` verrouillant la parité bit-à-bit Headless ↔ WebGL2.
+7. **`qa-telemetry`** _(t=0)_ : `task build:prod` + `task test:e2e:telemetry` (Docker `php:8.1-apache` + `.htaccess` HTTPS/isolation + lint PHP + sécurité auth/sessions révocables/CSRF/rate-limit/writeKey + migrations SQLite `v1→v6`/`v4→v6`/rollback + Chrome E2E dashboard 0 erreur CSP) + **`task security:fuzz:http`** (`ffuf` + `SecLists`) + **`task security:api:audit`** (14 contrôles défensifs HTTP/headers/SQLite).
+8. **`e2e-docs`** _(`needs: build-docs`)_ : télécharge `docs-dist` et exécute `DOCS_BASE=/iron-bastion/docs/ task test:e2e:docs` (`dev` + `preview` en parallèle sur 22 routes).
+9. **CD atomique o2switch (`iron-bastion-deploy.timer` sur Raspberry Pi 4)** :
+   - Sur `main`, dès que les 19 jobs cloud passent au vert, le timer `systemd --user` du Raspberry Pi 4 whitelisté (**`0 Mo` RAM au repos**, zéro Docker/.NET/Node, tick `60 s`) détecte le nouveau SHA via `gh api`, récupère les artifacts `docs-dist` et `game-dist` déjà audités, génère `version.json`, synchronise par `rsync`, exécute `php api/migrate.php up`, bascule atomiquement le symlink, recharge l'OPcache LiteSpeed (`pkill -USR1 lsphp`), vérifie les 17 codes HTTP (`200`/`401`/`403`/`405` incl. bundles hashés, dashboard et assets Web Awesome) et publie le commit status GitHub **`o2switch-deploy (RPi4)`**.
 
 ## 2. Préparation avant un `git push`
 
@@ -23,13 +24,16 @@ Toolchain mutualisé via `.github/actions/setup-toolchain` : binaires épinglés
 ```sh
 task check
 task qa:fast
-task test:e2e:telemetry:prod   # Parité production dist/ + sécurité PHP/SQLite/Chrome
+task security:all               # Suite sécurité locale complète (8 outils, ~30 s)
+task test:e2e:telemetry:prod    # Parité production dist/ + sécurité PHP/SQLite/Chrome
 task verify
+# Post-MEP o2switch (lecture seule TLS/HSTS) :
+task security:prod:tls
 ```
 
 ## 3. Prérequis CD sur le Raspberry Pi 4 (0 secret GitHub Actions requis)
 
-Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`18/18` jobs) et le déploiement piloté en _pull_ depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
+Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`19/19` jobs) et le déploiement piloté en _pull_ depuis le Raspberry Pi 4 whitelisté (`o2switch-ssh-whitelist`), **aucun secret SSH GitHub Actions n'est requis** :
 
 | Prérequis RPi4                                | Rôle                                                                                                                       |
 | :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |

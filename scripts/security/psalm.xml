@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<psalm
+    phpVersion="8.1"
+    errorLevel="4"
+    findUnusedBaselineEntry="false"
+    findUnusedCode="false"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns="https://getpsalm.org/schema/config"
+    xsi:schemaLocation="https://getpsalm.org/schema/config https://getpsalm.org/schema/config"
+>
+    <projectFiles>
+        <directory name="../../api" />
+        <ignoreFiles>
+            <directory name="../../api/assets" />
+            <directory name="../../api/migrations" />
+        </ignoreFiles>
+    </projectFiles>
+    <issueHandlers>
+        <!-- analytics.php only writes non-HTML exports (application/json + JSON_HEX_* and text/csv attachment via ib_csv_cell). -->
+        <TaintedHtml>
+            <errorLevel type="suppress">
+                <file name="../../api/src/analytics.php" />
+            </errorLevel>
+        </TaintedHtml>
+        <TaintedTextWithQuotes>
+            <errorLevel type="suppress">
+                <file name="../../api/src/analytics.php" />
+            </errorLevel>
+        </TaintedTextWithQuotes>
+        <!-- db.php reads server-side IB_TELEMETRY_DATA_DIR env var (never HTTP user input). -->
+        <TaintedFile>
+            <errorLevel type="suppress">
+                <file name="../../api/src/db.php" />
+            </errorLevel>
+        </TaintedFile>
+        <!-- dashboard.php enforces same-origin relative path guard (/... and not //...) + http_build_query(). -->
+        <TaintedRedirect>
+            <errorLevel type="suppress">
+                <file name="../../api/dashboard.php" />
+            </errorLevel>
+        </TaintedRedirect>
+    </issueHandlers>
+</psalm>
