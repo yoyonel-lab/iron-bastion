@@ -30,6 +30,7 @@ const DOC_CHECKS = [
   { path: 'labo/cartographie-spatiotemporelle-3d', canvases: 1, st4dRuns: 3 },
   { path: 'labo/cinematiques-cameras-3d', canvases: 1 },
   { path: 'reference/benchmarks-mobiles', textMatch: 'Benchmarks' },
+  { path: 'reference/format-binaire-ibr2', mermaidCards: 2, textMatch: 'IBR2' },
   { path: 'reference/presets-et-telemetrie', minRefRows: 45 },
 ];
 

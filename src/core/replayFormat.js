@@ -16,12 +16,12 @@
  *     24..27 payloadCrc32 (Uint32 LE, IEEE 802.3 CRC32 over [meta + SoA payload])
  *     28..31 reserved (Uint32 LE = 0)
  *   [32 .. 32+metaLen-1]   Optional UTF-8 JSON metadata
- *   [32+metaLen .. end]    SoA columns (8 bytes/tick):
- *     sx    Int16Array(N)   [-32767..32767] -> steerX in [-1, 1]
- *     sy    Int16Array(N)   [-32767..32767] -> steerY in [-1, 1]
- *     boost Uint8Array(N)   [0..255]        -> boost  in [0, 1]
- *     brake Uint8Array(N)   [0..255]        -> brake  in [0, 1]
- *     flags Uint16Array(N)  LIVE_FLAG bitmask
+ *   [32+metaLen .. end]    SoA byte-plane columns (8 bytes/tick, see docs/specs/ibr2.ksy):
+ *     sx_delta_hi/lo  2x Uint8Array(N)  16-bit mod delta of Int16 [-32767..32767] -> steerX in [-1, 1]
+ *     sy_delta_hi/lo  2x Uint8Array(N)  16-bit mod delta of Int16 [-32767..32767] -> steerY in [-1, 1]
+ *     boost           Uint8Array(N)     [0..255] -> boost in [0, 1]
+ *     brake           Uint8Array(N)     [0..255] -> brake in [0, 1]
+ *     flags_hi/lo     2x Uint8Array(N)  raw 16-bit LIVE_FLAG bitmask split hi/lo (non-delta)
  */
 
 export const IBR2_MAGIC = 0x32524249; // 'IBR2' in little-endian Uint32

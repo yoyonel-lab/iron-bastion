@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yoyonel-lab.github.io/iron-bastion/specs/ibr2-meta.schema.json",
+  "title": "IBR2 Embedded Metadata JSON",
+  "description": "Optional UTF-8 JSON object stored at byte offsets [32 .. 32 + metaLen - 1] inside an Iron Bastion Replay v2 (.ibr2) binary payload. Maximum encoded size: 16,384 bytes (IBR2_MAX_META_BYTES).",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "buildVersion": {
+      "type": "string",
+      "description": "Application semantic version or 'dev' when recorded (e.g. '0.1.0')."
+    },
+    "commitShort": {
+      "type": "string",
+      "description": "Short Git commit SHA used to derive the 32-bit FNV-1a header buildHash (empty string if unknown)."
+    },
+    "recordedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 UTC timestamp captured when the run started."
+    },
+    "inputDevice": {
+      "type": "string",
+      "description": "Primary input modality detected at run start (e.g. 'kb_mouse', 'touch', 'gamepad')."
+    },
+    "finalScore": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Player score at the moment the replay was exported."
+    },
+    "endFsm": {
+      "type": ["string", "null"],
+      "description": "Gameplay FSM state active at export time (e.g. 'VICTORY', 'GAME_OVER', 'CORRIDOR_PLAY', or null)."
+    },
+    "sectorCheckpoints": {
+      "type": "object",
+      "description": "Map from sector index ('1', '2', '3') to base64-encoded 192-byte binary sector-boundary mini-checkpoints (see docs/specs/ibr2_sector_checkpoint.ksy).",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[1-3]$": {
+          "type": "string",
+          "minLength": 256,
+          "maxLength": 256,
+          "pattern": "^[A-Za-z0-9+/]{256}$",
+          "description": "Exact 256-char base64 representation of a 192-byte 0xC1 sector checkpoint (192 / 3 * 4 = 256, no '=' padding)."
+        }
+      }
+    }
+  }
+}
