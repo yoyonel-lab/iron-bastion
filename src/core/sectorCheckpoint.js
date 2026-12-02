@@ -62,6 +62,26 @@ import { GAME_STATE } from './gameFsm.js';
 
 export const SECTOR_CHECKPOINT_MAGIC = 0xc1;
 export const SECTOR_CHECKPOINT_BYTES = 192;
+export const SECTOR_CHECKPOINT_B64_LEN = (SECTOR_CHECKPOINT_BYTES / 3) * 4;
+const CHECKPOINT_B64_RE = /^[A-Za-z0-9+/]{256}$/;
+const MAX_CHECKPOINT_TICK = 60 * 60 * 60 * 2; // 2h @ 60Hz (matches IBR2_MAX_TICKS)
+const MAX_CHECKPOINT_XFADE_MS = 60000;
+
+function readFiniteF64(view, offset, min, max, label) {
+  const val = view.getFloat64(offset, true);
+  if (!Number.isFinite(val) || val < min || val > max) {
+    throw new Error(`Invalid sector checkpoint ${label}: ${val}`);
+  }
+  return val;
+}
+
+function readFiniteF32(view, offset, min, max, label) {
+  const val = view.getFloat32(offset, true);
+  if (!Number.isFinite(val) || val < min || val > max) {
+    throw new Error(`Invalid sector checkpoint ${label}: ${val}`);
+  }
+  return val;
+}
 
 export const CHECKPOINT_FSM_STATES = Object.freeze([
   GAME_STATE.STAGE_INTRO,
@@ -229,7 +249,47 @@ function readTailStats(bytes, view) {
   };
 }
 
-/** Decodes and validates a 192-byte sector-boundary mini-checkpoint. */
+function readValidatedF64Scalars(view) {
+  return {
+    simTime: readFiniteF64(view, 24, 0, 86400, 'simTime'),
+    worldScrollZ: readFiniteF64(view, 32, -1e7, 1e7, 'worldScrollZ'),
+    worldSpeed: readFiniteF64(view, 40, 0, 1000, 'worldSpeed'),
+    shipPosX: readFiniteF64(view, 48, -200, 200, 'shipPosX'),
+    shipPosY: readFiniteF64(view, 56, -200, 200, 'shipPosY'),
+    shipVelX: readFiniteF64(view, 64, -500, 500, 'shipVelX'),
+    shipVelY: readFiniteF64(view, 72, -500, 500, 'shipVelY'),
+    trackStartSimTime: readFiniteF64(view, 80, 0, 86400, 'bgmTrackStartSimTime'),
+  };
+}
+
+function readValidatedF32Scalars(view) {
+  const xfadeDurMs = view.getUint32(156, true);
+  if (xfadeDurMs > MAX_CHECKPOINT_XFADE_MS) {
+    throw new Error(`Invalid sector checkpoint bgmXfadeDurMs: ${xfadeDurMs}`);
+  }
+  return {
+    shield: readFiniteF32(view, 88, 0, 200, 'shield'),
+    boost: readFiniteF32(view, 92, 0, 200, 'boost'),
+    biomeMix: readFiniteF32(view, 96, 0, 1, 'biomeMix'),
+    jungleMix: readFiniteF32(view, 100, 0, 1, 'jungleMix'),
+    pitch: readFiniteF32(view, 104, -6.3, 6.3, 'pitch'),
+    pitchVel: readFiniteF32(view, 108, -100, 100, 'pitchVel'),
+    yaw: readFiniteF32(view, 112, -6.3, 6.3, 'yaw'),
+    yawVel: readFiniteF32(view, 116, -100, 100, 'yawVel'),
+    bank: readFiniteF32(view, 120, -6.3, 6.3, 'bank'),
+    bankVel: readFiniteF32(view, 124, -100, 100, 'bankVel'),
+    rollAngle: readFiniteF32(view, 128, -100, 100, 'rollAngle'),
+    rollTimer: readFiniteF32(view, 132, -5, 60, 'rollTimer'),
+    rollCooldown: readFiniteF32(view, 136, -5, 60, 'rollCooldown'),
+    fireCooldown: readFiniteF32(view, 140, -5, 60, 'fireCooldown'),
+    trauma: readFiniteF32(view, 144, 0, 10, 'trauma'),
+    traumaTime: readFiniteF32(view, 148, 0, 86400, 'traumaTime'),
+    xfadeRem: readFiniteF32(view, 152, 0, 60, 'bgmXfadeRemSec'),
+    xfadeDurSec: xfadeDurMs / 1000,
+  };
+}
+
+/** Decodes and strictly validates a 192-byte sector-boundary mini-checkpoint (zero NaN/Infinity). */
 export function decodeSectorCheckpoint(input) {
   const bytes =
     input instanceof Uint8Array
@@ -250,48 +310,35 @@ export function decodeSectorCheckpoint(input) {
   if (level < 1 || level > 3 || !fsmState) {
     throw new Error(`Invalid sector checkpoint header (level=${level}, fsmIdx=${bytes[2]})`);
   }
+  const weaponTier = bytes[4];
+  if (weaponTier < 1 || weaponTier > 3) {
+    throw new Error(`Invalid sector checkpoint weaponTier: ${weaponTier}`);
+  }
   const trackKey = CHECKPOINT_BGM_TRACKS[bytes[6]];
   if (bytes[6] >= CHECKPOINT_BGM_TRACKS.length) {
     throw new Error(`Invalid sector checkpoint BGM track index: ${bytes[6]}`);
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tick = view.getUint32(8, true);
+  if (tick > MAX_CHECKPOINT_TICK) {
+    throw new Error(`Invalid sector checkpoint tick: ${tick}`);
+  }
   const flags = bytes[5];
-  const simTime = view.getFloat64(24, true);
-  const xfadeRem = view.getFloat32(152, true);
+  const { trackStartSimTime, ...f64 } = readValidatedF64Scalars(view);
+  const { xfadeRem, xfadeDurSec, ...f32 } = readValidatedF32Scalars(view);
   const tail = readTailStats(bytes, view);
 
   return {
-    tick: view.getUint32(8, true),
+    tick,
     level,
     fsmState,
     bombs: bytes[3],
-    weaponTier: Math.max(1, Math.min(3, bytes[4] || 1)),
+    weaponTier,
     score: view.getUint32(12, true),
     rngState: view.getUint32(16, true),
     vfxRngState: view.getUint32(20, true),
-    simTime,
-    worldScrollZ: view.getFloat64(32, true),
-    worldSpeed: view.getFloat64(40, true),
-    shipPosX: view.getFloat64(48, true),
-    shipPosY: view.getFloat64(56, true),
-    shipVelX: view.getFloat64(64, true),
-    shipVelY: view.getFloat64(72, true),
-    shield: view.getFloat32(88, true),
-    boost: view.getFloat32(92, true),
-    biomeMix: view.getFloat32(96, true),
-    jungleMix: view.getFloat32(100, true),
-    pitch: view.getFloat32(104, true),
-    pitchVel: view.getFloat32(108, true),
-    yaw: view.getFloat32(112, true),
-    yawVel: view.getFloat32(116, true),
-    bank: view.getFloat32(120, true),
-    bankVel: view.getFloat32(124, true),
-    rollAngle: view.getFloat32(128, true),
-    rollTimer: view.getFloat32(132, true),
-    rollCooldown: view.getFloat32(136, true),
-    fireCooldown: view.getFloat32(140, true),
-    trauma: view.getFloat32(144, true),
-    traumaTime: view.getFloat32(148, true),
+    ...f64,
+    ...f32,
     wasBoosting: (flags & CHECKPOINT_FLAG.WAS_BOOSTING) !== 0,
     wasBraking: (flags & CHECKPOINT_FLAG.WAS_BRAKING) !== 0,
     rmbHeld: (flags & CHECKPOINT_FLAG.RMB_HELD) !== 0,
@@ -304,9 +351,9 @@ export function decodeSectorCheckpoint(input) {
       level,
       isBoss: (flags & CHECKPOINT_FLAG.BGM_IS_BOSS) !== 0,
       playing: (flags & CHECKPOINT_FLAG.BGM_PLAYING) !== 0,
-      trackStartSimTime: view.getFloat64(80, true),
-      xfadeUntilSimTime: xfadeRem > 0 ? simTime + xfadeRem : 0,
-      xfadeDurSec: view.getUint32(156, true) / 1000,
+      trackStartSimTime,
+      xfadeUntilSimTime: xfadeRem > 0 ? f64.simTime + xfadeRem : 0,
+      xfadeDurSec,
     },
     ...tail,
   };
@@ -319,8 +366,11 @@ export function checkpointBytesToBase64(bytes) {
   return btoa(bin);
 }
 
-/** Decodes a base64-encoded 192-byte checkpoint string back into a Uint8Array. */
+/** Decodes a strict 256-char base64-encoded 192-byte checkpoint string back into a Uint8Array. */
 export function base64ToCheckpointBytes(b64) {
+  if (typeof b64 !== 'string' || !CHECKPOINT_B64_RE.test(b64)) {
+    throw new Error(`Invalid sector checkpoint base64 payload (expected ${SECTOR_CHECKPOINT_B64_LEN} chars)`);
+  }
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

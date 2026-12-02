@@ -20,10 +20,13 @@ export function createCheckpointStore() {
     byLevel.clear();
   }
 
-  function set(level, bytes) {
+  function set(level, bytes, { maxTick = Infinity, minLevel = 1 } = {}) {
     if (!bytes || bytes.byteLength !== SECTOR_CHECKPOINT_BYTES) return null;
     const snap = decodeSectorCheckpoint(bytes);
     const lvl = level || snap.level;
+    if (lvl < 1 || lvl > 3 || lvl !== snap.level || lvl < minLevel || snap.tick > maxTick) {
+      return null;
+    }
     const copy = new Uint8Array(bytes);
     const entry = { level: lvl, tick: snap.tick, bytes: copy };
     byLevel.set(lvl, entry);
@@ -62,15 +65,16 @@ export function createCheckpointStore() {
     return out;
   }
 
-  function importBase64Map(map) {
-    if (!map || typeof map !== 'object') return 0;
+  function importBase64Map(map, opts = {}) {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return 0;
     let count = 0;
-    for (const [k, b64] of Object.entries(map)) {
+    for (const k of Object.keys(map)) {
+      if (!/^[1-3]$/.test(k)) continue;
+      const b64 = map[k];
       if (typeof b64 !== 'string' || b64.length === 0) continue;
       try {
         const bytes = base64ToCheckpointBytes(b64);
-        const lvl = Number(k) || 0;
-        if (set(lvl, bytes)) count++;
+        if (set(Number(k), bytes, opts)) count++;
       } catch {
         // Ignore corrupt/incompatible checkpoint entries gracefully; will recapture on demand.
       }

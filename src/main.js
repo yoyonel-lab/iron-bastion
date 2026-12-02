@@ -482,6 +482,7 @@ async function launchReplayMode({
     }
   } catch (err) {
     console.error('Replay bootstrap failed:', err);
+    splash.revealStartMenu();
   }
   if (!captureMode) loopRef.start();
 }
@@ -771,7 +772,8 @@ async function boot() {
   };
   const rawRetrySector = sim.retrySector;
   if (typeof rawRetrySector === 'function') {
-    sim.retrySector = () => {
+    sim.retrySector = (opts = null) => {
+      if (opts?.fromReplay) return rawRetrySector();
       const wasReplaying = Boolean(
         replayBarRef ||
         replayRef.isActive() ||

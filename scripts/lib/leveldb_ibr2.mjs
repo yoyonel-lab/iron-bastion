@@ -27,8 +27,10 @@ function readSnappyLiteralLen(src, tag, pos) {
   const extra = len - 60;
   if (pos + extra > src.length) return null;
   len = 0;
-  for (let i = 0; i < extra; i++) len |= src[pos + i] << (i * 8);
-  return { len: len + 1, pos: pos + extra };
+  for (let i = 0; i < extra; i++) len = (len | (src[pos + i] << (i * 8))) >>> 0;
+  len += 1;
+  if (len <= 0 || len > MAX_SNAPPY_OUT) return null;
+  return { len, pos: pos + extra };
 }
 
 function readSnappyCopy(src, tag, pos) {

@@ -101,9 +101,11 @@ export function createReplayBarAdapter({
       return { bytes, filename: `iron-bastion-${st.seed || 0}-${st.totalTicks || 0}t.ibr2` };
     },
     importIbr2: async (bytes) => {
+      // Transactional validate-before-mutate: never exit Photo or stop active replay on corrupt bytes.
+      const validated = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
       ensurePhotoExited();
       if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
-      await replayRecorder.startReplayFromBytes(bytes, { fixedVisualStep: false });
+      await replayRecorder.startReplayFromBytes(validated, { fixedVisualStep: false });
       kind = 'ibr2';
     },
   };
@@ -156,18 +158,23 @@ export function createReplaySessionActions({
     const replay = getReplay();
     const replayRecorder = getReplayRecorder();
     if (!replayRecorder) return { ok: false };
-    prepareForReplayLaunch();
-    audio?.init?.();
-    await audio?.ensureLevel2Scores?.();
-    if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
-    uiShell?.endScreen?.hide?.();
-    const res = await replayRecorder.replayCurrentOrLastRun({ fixedVisualStep: false });
-    if (!res?.ok) {
-      uiShell?.showReplayNotice?.('NO SAVED REPLAY FOUND — COMPLETE A SORTIE FIRST');
-      return res || { ok: false };
+    try {
+      prepareForReplayLaunch();
+      audio?.init?.();
+      await audio?.ensureLevel2Scores?.();
+      if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
+      uiShell?.endScreen?.hide?.();
+      const res = await replayRecorder.replayCurrentOrLastRun({ fixedVisualStep: false });
+      if (!res?.ok) {
+        uiShell?.showReplayNotice?.('NO SAVED REPLAY FOUND — COMPLETE A SORTIE FIRST');
+        return res || { ok: false };
+      }
+      await startBarForKind('ibr2');
+      return res;
+    } catch {
+      uiShell?.showReplayNotice?.('SAVED REPLAY CORRUPTED — PLAY A NEW SORTIE');
+      return { ok: false };
     }
-    await startBarForKind('ibr2');
-    return res;
   };
 
   const saveReplayIbr2 = async () => {
@@ -184,13 +191,15 @@ export function createReplaySessionActions({
     const replay = getReplay();
     const replayRecorder = getReplayRecorder();
     if (!bytes || !replayRecorder) return { ok: false };
-    prepareForReplayLaunch();
-    audio?.init?.();
-    await audio?.ensureLevel2Scores?.();
-    if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
     try {
+      // Transactional validate-before-mutate: corrupt/hostile files never tear down current UI or replay.
+      const validated = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
+      prepareForReplayLaunch();
+      audio?.init?.();
+      await audio?.ensureLevel2Scores?.();
+      if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
       uiShell?.endScreen?.hide?.();
-      const res = await replayRecorder.startReplayFromBytes(bytes, { fixedVisualStep: false });
+      const res = await replayRecorder.startReplayFromBytes(validated, { fixedVisualStep: false });
       await startBarForKind('ibr2');
       return res;
     } catch {

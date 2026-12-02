@@ -1,15 +1,38 @@
 import { REPLAY_SCHEMA, createReplayPlayer } from '../core/replay.js';
+import { IBR2_MAX_TICKS } from '../core/replayFormat.js';
 import { clearDeterministicRng, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { createCheckpointStore, createChunkedSeeker } from './replaySeek.js';
 
-const SAFE_REPLAY_PATH = /^[a-zA-Z0-9_./-]+\.json$/;
+const SAFE_REPLAY_PATH = /^[a-zA-Z0-9][a-zA-Z0-9_./-]*\.json$/;
+const MAX_REPLAY_PATH_LEN = 256;
 const FIXED_DT = 1 / 60;
 
 export function isSafeReplayPath(urlPath) {
-  if (typeof urlPath !== 'string' || urlPath.length === 0) return false;
-  if (urlPath.includes('..') || urlPath.startsWith('/') || urlPath.includes('://')) return false;
+  if (typeof urlPath !== 'string' || urlPath.length === 0 || urlPath.length > MAX_REPLAY_PATH_LEN) {
+    return false;
+  }
+  if (urlPath.includes('..') || urlPath.includes('//') || urlPath.includes('://')) return false;
   return SAFE_REPLAY_PATH.test(urlPath);
+}
+
+function validateJsonReplayPayload(data) {
+  if (!data || data.schema !== REPLAY_SCHEMA || !Array.isArray(data.events) || data.events.length === 0) {
+    throw new Error('Invalid iron-bastion replay payload');
+  }
+  if (!Number.isInteger(data.totalTicks) || data.totalTicks < 0 || data.totalTicks > IBR2_MAX_TICKS) {
+    throw new Error(`Invalid replay totalTicks: ${data.totalTicks}`);
+  }
+  const lvl = data.startLevel ?? 1;
+  if (!Number.isInteger(lvl) || lvl < 1 || lvl > 3) {
+    throw new Error(`Invalid replay startLevel: ${lvl}`);
+  }
+  for (let i = 0; i < data.events.length; i++) {
+    const ev = data.events[i];
+    if (!Array.isArray(ev) || ev.length < 4 || !ev.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+      throw new Error(`Invalid replay event tuple at index ${i}`);
+    }
+  }
 }
 
 /**
@@ -306,9 +329,7 @@ export function createReplayController({
     data,
     { attractMode = false, loop = false, replayUrl = null, startTick = 0, endTick = 0 } = {}
   ) {
-    if (!data || data.schema !== REPLAY_SCHEMA || !Array.isArray(data.events) || data.events.length === 0) {
-      throw new Error('Invalid iron-bastion replay payload');
-    }
+    validateJsonReplayPayload(data);
     if (savedAutoFire === null) savedAutoFire = Boolean(state.autoFire);
     seeker.cancel();
     if (replayData !== data) checkpoints.clear();
