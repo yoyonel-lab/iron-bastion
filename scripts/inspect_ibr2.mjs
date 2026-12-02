@@ -76,15 +76,39 @@ function printSummary(candidate, rawPath, cpFiles) {
   }
 }
 
-function resolveViewerTarget(opts, rawPath, cpFiles) {
+function formatMissingCheckpointHint(candidate, cpFiles, requestedSector) {
+  const avail = Object.keys(cpFiles);
+  const d = candidate.decoded;
+  const dur = (d.totalTicks / d.tickHz).toFixed(1);
+  if (avail.length > 0) {
+    return [
+      `Checkpoint S${requestedSector} absent de ce replay (disponibles : S${avail.join(', S')}).`,
+      `-> Essaie : task replay:inspect VIEW=checkpoint SECTOR=${avail[0]}`,
+    ].join('\n');
+  }
+  const lines = [
+    `Aucun mini-checkpoint secteur (192 o) dans ce replay (S${d.startLevel}, ${dur}s, ${d.meta?.endFsm || 'en cours'}).`,
+    'Raison : les checkpoints sont capturés uniquement aux franchissements de frontière S1 -> S2 et S2 -> S3.',
+    '-> Pour inspecter ce replay complet : task replay:inspect',
+  ];
+  const dl = findLatestDownloadedReplay();
+  const dlCps = Object.keys(dl?.decoded?.meta?.sectorCheckpoints || {});
+  if (dl && dlCps.length > 0) {
+    lines.push(
+      `-> Un replay exporté avec checkpoints (S${dlCps.join(', S')}) est disponible : task replay:inspect FILE="${dl.sourcePath}" VIEW=checkpoint SECTOR=${dlCps[0]}`
+    );
+  }
+  return lines.join('\n');
+}
+
+function resolveViewerTarget(opts, candidate, rawPath, cpFiles) {
   const mode = opts.view === 'auto' ? (process.stdout.isTTY ? 'ksv' : 'dump') : opts.view;
   if (mode === 'none') return null;
   if (mode === 'checkpoint') {
     const sector = opts.sector || Object.keys(cpFiles)[0];
     if (!sector || !cpFiles[sector]) {
-      throw new Error(
-        `No embedded sector checkpoint found in replay (available: ${Object.keys(cpFiles).join(', ') || 'none'})`
-      );
+      console.error(`\n${formatMissingCheckpointHint(candidate, cpFiles, opts.sector || '?')}`);
+      process.exit(1);
     }
     return { bin: process.stdout.isTTY ? 'ksv' : 'ksdump', args: [cpFiles[sector], CP_KSY] };
   }
@@ -97,22 +121,22 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
   const candidate = loadReplayCandidate(opts);
   if (!candidate) {
-    console.error('Aucun replay IBR2 trouve (ni dans le navigateur Local Storage, ni dans ~/Downloads).');
+    console.error('Aucun replay IBR2 trouvé (ni dans le navigateur Local Storage, ni dans ~/Downloads).');
     console.error(
-      'Astuce: lance une partie via `task play`, mets en pause ou termine la sortie, puis relance `task replay:inspect`.'
+      '-> Lance une partie via `task play`, mets en pause ou termine la sortie, puis relance `task replay:inspect`.'
     );
     process.exit(1);
   }
   const { rawPath, cpFiles } = writeUnpackedArtifacts(candidate, opts.outDir);
   printSummary(candidate, rawPath, cpFiles);
 
-  const target = resolveViewerTarget(opts, rawPath, cpFiles);
+  const target = resolveViewerTarget(opts, candidate, rawPath, cpFiles);
   if (!target) return;
   const check = spawnSync('which', [target.bin], { stdio: 'ignore' });
   if (check.status !== 0) {
     console.error(`\nOutil CLI '${target.bin}' introuvable dans PATH.`);
     console.error(
-      'Installation : brew install kaitai-struct-compiler && gem install --user-install kaitai-struct-visualizer'
+      '-> Installation : brew install kaitai-struct-compiler && gem install --user-install kaitai-struct-visualizer'
     );
     process.exit(1);
   }
@@ -120,4 +144,9 @@ function main() {
   process.exit(res.status ?? 0);
 }
 
-main();
+try {
+  main();
+} catch (err) {
+  console.error(`\nErreur IBR2 Inspector : ${err?.message || String(err)}`);
+  process.exit(1);
+}
