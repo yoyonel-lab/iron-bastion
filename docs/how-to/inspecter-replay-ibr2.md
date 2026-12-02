@@ -5,9 +5,17 @@
 
 ---
 
-## 1. Démarrage rapide
+## 1. Démarrage rapide & Démo sur l'étalon 3 secteurs
+
+![Démo TUI IBR2 — 4 onglets métier & pivot live ksv](/demos/ibr2-inspector-demo.gif)
+
+> **Replay étalon inclus** : `replays/campaign.reference.ibr2` (`15 288` ticks, `04:14.80`, campagne 3 secteurs `100 %` générée depuis `replays/campaign.replay.json`, `17.6 Ko` gzip ← `120.2 Ko` brut, `2.04×` / `-51.1 %` vs AoS naïf, checkpoints `192 o` `S2` & `S3`).
+> **Rejouer la capture terminale en local** : `task replay:demo:play` (vitesse réglable `SPEED=2`, régénérable en ~4 s via `task replay:demo:cast` / `task replay:demo:gif`).
 
 ```bash
+# Ouvrir directement le TUI sur l'étalon canonique 3 secteurs (zéro prérequis)
+task replay:inspect:demo
+
 # Terminal interactif (TTY) : ouvre le TUI sur le dernier replay navigateur (Brave/Chrome/Chromium)
 task replay:inspect
 
@@ -16,6 +24,11 @@ task replay:inspect FILE=~/Downloads/iron-bastion-run.ibr2
 
 # Sortie pipable / scripts / CI (couleurs coupées automatiquement hors TTY ou avec NO_COLOR=1)
 task replay:inspect VIEW=domain
+task replay:inspect:demo VIEW=anatomy
+
+# Régénérer l'étalon binaire ou la capture Asciinema (.cast + .gif agg)
+task replay:reference:build
+task replay:demo:gif
 ```
 
 ### Navigation globale (valable sur tous les écrans)
