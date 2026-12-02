@@ -81,3 +81,9 @@ Les replays sont accessibles directement depuis les menus du jeu sans URL ni con
   - **Chapitres secteur (`S1` · `S2` · `S3`)** : saut direct à l'entrée du secteur ; bordure vert émeraude lorsqu'un mini-checkpoint `192 o` est en cache (restauration `< 7 ms`, `0` tick simulé).
   - **Vitesse (`0.5×`, `1×`, `2×`, `4×`)** : `0.5×` et `2×` jouent le MIDI sans altérer la hauteur ; `4×` passe en `FF-MUTE` puis ré-ancre instantanément la piste au retour `<= 2×`.
   - **Fichiers & Audio (à droite)** : `⬇` (sauvegarder `.ibr2`), `📂` (ouvrir `.ibr2`), `🔊 / 🔇` (déverrouiller `AudioContext` ou couper/réactiver le son) et bandeau de télémétrie live (`BGM`, `sim`, `ctx`, `Δ ms`, `R<n>`).
+
+### Stockage local, vie privée & partage `.ibr2`
+
+- **100 % local au navigateur** : votre dernière sortie est sauvegardée automatiquement dans `localStorage` (`iron_bastion_last_replay_ibr2`, ~`20 Ko` compressés) — **aucun replay n'est envoyé ni mutualisé sur le serveur**.
+- **Un seul slot automatique (`last`)** : chaque nouvelle partie remplacera la précédente en mémoire locale ; cliquez `⬇ SAVE .IBR2` sur l'écran de fin ou dans le lecteur pour archiver définitivement un run ou le partager à un autre joueur (compatible PC ↔ mobile via `📂 IMPORT .IBR2`).
+- **Navigation privée** : le slot `last` reste disponible tant que la fenêtre privée est ouverte, puis est effacé automatiquement par le navigateur à la fermeture.
