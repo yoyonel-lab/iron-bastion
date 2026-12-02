@@ -216,7 +216,7 @@ tasks:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=last"
 
   replay:inspect:
-    desc: Extraire le dernier replay IBR2 du navigateur (Local Storage LevelDB ou FILE=...), le décompresser et l'inspecter via ksv/ksdump + docs/specs/ibr2.ksy (VIEW=auto|ksv|dump|json|checkpoint|none, SOURCE=auto|browser|downloads, FILE="", SECTOR="")
+    desc: "Inspecteur CLI/TUI métier IBR2 (0 dep, 4 onglets : synthèse, timeline/sparklines, checkpoints 192 o, anatomie binaire/compression) + pivot ksv/ksdump (VIEW=auto|tui|domain|summary|timeline|checkpoints|anatomy|ksv|dump|json|checkpoint|none, SOURCE=auto|browser|downloads, FILE='', SECTOR='')"
     interactive: true
     vars:
       SOURCE: '{{.SOURCE | default "auto"}}'
