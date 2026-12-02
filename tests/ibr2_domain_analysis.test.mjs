@@ -29,6 +29,7 @@ import {
   renderTuiFrame,
   runInteractiveTui,
   shouldUseColor,
+  truncateAnsi,
 } from '../scripts/lib/ibr2_tui.mjs';
 import { formatMissingCheckpointHint, parseArgs, resolveViewMode } from '../scripts/inspect_ibr2.mjs';
 
@@ -406,6 +407,34 @@ test('ibr2_tui: renders ANSI and NO_COLOR domain tree, timeline, checkpoints, an
   assert.ok(tab4Frame.split('\n').length <= 28, 'Tab 4 frame must never exceed terminal rows');
   assert.ok(tab4Frame.includes('Profil plan "sx_hi"'));
   assert.ok(renderAnatomyView(analysis, { color: false }).includes('Preuve A/B Live'));
+
+  assert.equal(truncateAnsi('abcdef', 10), 'abcdef');
+  assert.equal(truncateAnsi('abcdefghij', 5), 'abcd…');
+  assert.equal(truncateAnsi('\x1b[32mabcdefghij\x1b[0m', 5), '\x1b[32mabcd…\x1b[0m');
+});
+
+test('replays/campaign.reference.ibr2: canonical 3-sector reference decodes cleanly with S2/S3 CPs and SoA gain', () => {
+  const refPath = path.resolve('replays/campaign.reference.ibr2');
+  assert.ok(fs.existsSync(refPath), 'Missing canonical reference replays/campaign.reference.ibr2');
+  const packed = fs.readFileSync(refPath);
+  const cand = {
+    ...unpackIbr2Bytes(packed),
+    packedBytes: packed.byteLength,
+    source: 'file',
+    sourcePath: 'replays/campaign.reference.ibr2',
+  };
+  const a = analyzeIbr2Replay(cand);
+  assert.equal(a.header.totalTicks, 15288);
+  assert.equal(a.meta.finalScore, 92900);
+  assert.equal(a.meta.endFsm, 'VICTORY');
+  assert.equal(a.checkpoints.length, 2);
+  assert.equal(a.checkpoints[0].sector, 2);
+  assert.equal(a.checkpoints[1].sector, 3);
+  const anat = a.getBinaryAnatomy();
+  assert.ok(
+    anat.soaVsAos.fileGainRatio > 1.8,
+    `Expected SoA+Delta > 1.8x vs AoS, got ${anat.soaVsAos.fileGainRatio}`
+  );
 });
 
 test('ibr2_tui: parseKeyTokens + runInteractiveTui cover arrows, PgUp/PgDn, Home/End, Enter drill-down, filters, pivots & Ctrl+C', async () => {
