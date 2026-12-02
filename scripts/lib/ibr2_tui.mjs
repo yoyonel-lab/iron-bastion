@@ -239,13 +239,13 @@ function renderTickHexPanel(analysis, ev, p) {
   const pl = info.planes;
   const flagList = info.flagNames.length > 0 ? info.flagNames.join(' | ') : 'NONE';
   const sign = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(3)}`;
-  const hv = (entry) => `${p.bold(p.cyan(entry.hex))} ${p.dim(`(@${entry.offsetHex})`)}`;
+  const hv = (entry) => `${p.bold(p.cyan(entry.hex))}${p.dim(`@${entry.offsetHex}`)}`;
   const n = analysis.header.totalTicks;
   return [
     `${p.yellow('┌─')} ${p.bold(`Octets bruts Tick t=${info.tick}`)} ${p.dim(`(${info.timestamp} · 8 plans SoA espacés de ${n} o dans .raw.ibr2)`)}`,
     `${p.yellow('│')}  Décodé : steerX=${sign(info.steerX)} (Δ${info.sxDeltaHex}) | steerY=${sign(info.steerY)} (Δ${info.syDeltaHex}) | boost=${info.boost.toFixed(2)} | brake=${info.brake.toFixed(2)}`,
-    `${p.yellow('│')}  ΔStick : X hi=${hv(pl[0])} lo=${hv(pl[1])}  |  Y hi=${hv(pl[2])} lo=${hv(pl[3])}`,
-    `${p.yellow('└')}  Actions: boost=${hv(pl[4])} brake=${hv(pl[5])} | flags=${p.bold(p.cyan(`${pl[6].hex} ${pl[7].hex}`))} ${p.dim(`(@${pl[6].offsetHex}/@${pl[7].offsetHex})`)} ${p.magenta(`→ ${flagList}`)}`,
+    `${p.yellow('│')}  ΔStick : X hi=${hv(pl[0])} lo=${hv(pl[1])} | Y hi=${hv(pl[2])} lo=${hv(pl[3])}`,
+    `${p.yellow('└')}  Actions: boost=${hv(pl[4])} brake=${hv(pl[5])} | flags=${p.bold(p.cyan(`${pl[6].hex} ${pl[7].hex}`))}${p.dim(`@${pl[6].offsetHex}/${pl[7].offsetHex}`)} ${p.magenta(`→ ${flagList}`)}`,
   ];
 }
 
@@ -738,11 +738,36 @@ function fitFooterText(cpLabel, cols) {
   return `[←/→] Onglets [↑/↓/Pg] [Enter] [k/c] ksv [q] Quit`;
 }
 
+function skipAnsiSeq(str, start) {
+  let j = start + 2;
+  while (j < str.length && (str.charCodeAt(j) < 0x40 || str.charCodeAt(j) > 0x7e)) j++;
+  return j < str.length ? j + 1 : str.length;
+}
+
+/** Truncates an ANSI-styled line to at most `maxCols` visible columns (zero terminal wrap). */
+export function truncateAnsi(line, maxCols) {
+  let vis = 0;
+  let i = 0;
+  let hasAnsi = false;
+  while (i < line.length) {
+    if (line.charCodeAt(i) === 0x1b && line[i + 1] === '[') {
+      hasAnsi = true;
+      i = skipAnsiSeq(line, i);
+      continue;
+    }
+    const step = line.codePointAt(i) > 0xffff ? 2 : 1;
+    if (vis + 1 >= maxCols) return `${line.slice(0, i)}…${hasAnsi ? ANSI.reset : ''}`;
+    vis++;
+    i += step;
+  }
+  return line;
+}
+
 /** Renders a full TUI frame (pinned header tabs + exact viewport-fitted body + hint + footer, 0 scroll-off). */
 export function renderTuiFrame(analysis, state, { color = true, rawPath = '', cpFiles = {} } = {}) {
   const p = createPalette(color);
   const cols = Math.max(60, state.cols || 80);
-  const width = Math.min(110, cols);
+  const width = Math.min(120, cols);
   const rows = Math.max(16, state.rows || 28);
   const chromeLines = 5; // tabBar + topSep + statusLine + botSep + footer (no trailing \n!)
   const viewportLines = Math.max(8, rows - chromeLines);
@@ -752,10 +777,12 @@ export function renderTuiFrame(analysis, state, { color = true, rawPath = '', cp
     { id: 3, label: `3 Checkpoints (${analysis.checkpoints.length})` },
     { id: 4, label: '4 Anatomie Binaire' },
   ];
-  const tabBar =
+  const tabBar = truncateAnsi(
     `${p.dim('◀')} ` +
-    tabs.map((t) => (t.id === state.tab ? p.inverse(p.bold(` ${t.label} `)) : p.dim(` ${t.label} `))).join(' ') +
-    ` ${p.dim('▶')}`;
+      tabs.map((t) => (t.id === state.tab ? p.inverse(p.bold(` ${t.label} `)) : p.dim(` ${t.label} `))).join(' ') +
+      ` ${p.dim('▶')}`,
+    cols
+  );
 
   let body = '';
   let contextHint = '';
@@ -800,11 +827,15 @@ export function renderTuiFrame(analysis, state, { color = true, rawPath = '', cp
     contextHint = res.focusedRow?.action?.hint || '';
   }
 
-  const bodyFitted = body.split('\n').slice(0, viewportLines).join('\n');
+  const bodyFitted = body
+    .split('\n')
+    .slice(0, viewportLines)
+    .map((l) => truncateAnsi(l, cols))
+    .join('\n');
   const cpLabel = state.selectedSector ? `S${state.selectedSector}` : '—';
   const sep = p.dim('─'.repeat(width));
-  const statusLine = p.yellow(`▸ ${state.status || contextHint || 'Prêt'}`);
-  const footer = p.dim(fitFooterText(cpLabel, cols));
+  const statusLine = truncateAnsi(p.yellow(`▸ ${state.status || contextHint || 'Prêt'}`), cols);
+  const footer = truncateAnsi(p.dim(fitFooterText(cpLabel, cols)), cols);
   return `${tabBar}\n${sep}\n${bodyFitted}\n${statusLine}\n${sep}\n${footer}`;
 }
 

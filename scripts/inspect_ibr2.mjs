@@ -63,11 +63,21 @@ export function resolveViewMode(requestedView, { isInteractiveTty }) {
   return view;
 }
 
+function formatDisplayPath(absPath) {
+  const rel = path.relative(process.cwd(), absPath);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : absPath;
+}
+
 function loadReplayCandidate(opts) {
   if (opts.file) {
     const abs = path.resolve(opts.file);
     const packed = fs.readFileSync(abs);
-    return { ...unpackIbr2Bytes(packed), packedBytes: packed.byteLength, source: 'file', sourcePath: abs };
+    return {
+      ...unpackIbr2Bytes(packed),
+      packedBytes: packed.byteLength,
+      source: 'file',
+      sourcePath: formatDisplayPath(abs),
+    };
   }
   if (opts.source === 'downloads') return findLatestDownloadedReplay();
   const fromBrowser = findLatestBrowserReplay();
