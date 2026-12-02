@@ -305,24 +305,53 @@ Le pipeline d'import (`src/ui/replayFileIo.js` → `src/app/replaySession.js` �
 
 ---
 
-## 8. Inspection humaine avec Kaitai Struct
+## 8. Inspection humaine : CLI/TUI Métier Iron Bastion & Pivot Kaitai Struct
+
+L'inspecteur `task replay:inspect` (`scripts/inspect_ibr2.mjs`, zéro dépendance npm) combine une **couche d'analyse métier pure** (`scripts/lib/ibr2_domain_analysis.mjs`) et un **rendu Arbre ANSI / TUI interactif** (`scripts/lib/ibr2_tui.mjs`) avec un **pivot instantané vers `ksv` / `ksdump`** pour descendre au niveau hexadécimal et Kaitai brut.
 
 ### 8.1 En une commande Taskfile (extraction auto depuis le navigateur)
 
 ```bash
-# Extrait le dernier replay localStorage (Brave/Chrome/Chromium), décompresse et ouvre ksv
+# Terminal interactif (TTY) : ouvre le TUI métier Iron Bastion avec pivot clavier ksv
+# Hors TTY / pipe / CI      : affiche l'arbre métier complet (respecte NO_COLOR=1)
 task replay:inspect
 
-# Dump YAML / JSON non-interactif ou inspection d'un checkpoint 192 o embarqué
+# Vues métier non-interactives (scriptables / pipables)
+task replay:inspect VIEW=domain        # Arbre complet (conteneur, CRC32, télémétrie, sparklines, timeline, CPs)
+task replay:inspect VIEW=summary       # Alias de VIEW=domain
+task replay:inspect VIEW=timeline      # Sparklines multi-buckets + timeline chronologique complète
+task replay:inspect VIEW=checkpoints   # Décodage inline des checkpoints 192 o (jauges, Δ inter-secteurs, 7 segments, BGM, PRNG)
+task replay:inspect VIEW=anatomy       # Audit compression DEFLATE/Shannon par plan SoA, preuve A/B SoA vs AoS, marges SSOT
+
+# Pivot direct Kaitai Struct (hexadécimal / YAML / JSON / checkpoint binaire)
+task replay:inspect VIEW=ksv
 task replay:inspect VIEW=dump
 task replay:inspect VIEW=json
 task replay:inspect VIEW=checkpoint SECTOR=2
+
+# Ouvrir immédiatement la démo sur l'étalon 3 secteurs (15 288 ticks, S1–S3 + checkpoints S2/S3)
+task replay:inspect:demo
 
 # Inspecter un fichier .ibr2 précis exporté depuis le jeu
 task replay:inspect FILE=~/Downloads/iron-bastion-run.ibr2
 ```
 
-### 8.2 Inspection manuelle (Kaitai Web IDE ou `ksc`)
+### 8.2 Raccourcis clavier du TUI interactif (`VIEW=auto` sur TTY / `VIEW=tui`)
+
+> Guide complet écran par écran (rôle, métriques SoA, lecture des offsets et workflow) : [Guide Inspecteur CLI/TUI `IBR2`](../how-to/inspecter-replay-ibr2.md).
+
+| Touche | Action |
+| :---: | :--- |
+| `←` / `→` (`Tab` / `1..4`) | Basculer entre les 4 onglets : **`1 Synthèse`**, **`2 Timeline`**, **`3 Checkpoints (192 o)`**, **`4 Anatomie Binaire`** |
+| `↑` / `↓` · `PgUp` / `PgDn` · `Home` / `End` | Naviguer / défiler par ligne, par page ou aux extrémités sur tous les onglets (synchronise le curseur `▲` des sparklines en Tab 2) |
+| `Enter` | Action contextuelle (drill-down vers `ksv` / onglet cible, ou panneau Hex SoA / profil plan) |
+| `h` / `Esc` | Afficher / masquer le panneau **Hex inline** (8 plans SoA en Tab 2, 4 blocs `192 o` en Tab 3, profil Top-5 octets en Tab 4) |
+| `f` | Filtrer la timeline en Tab 2 (`Tous` / `Secteurs` / `Bomb/Roll` / `Lock`) |
+| `k` | **Pivot instantané `ksv` (`IBR2`)** : suspend proprement le TUI (`rawMode`), ouvre `ksv` sur `last_replay.raw.ibr2` + `docs/specs/ibr2.ksy`, puis revient au TUI |
+| `c` (`s` cycle secteur) | **Pivot instantané `ksv` (Checkpoint)** : ouvre `ksv` sur le checkpoint actif (`S2`/`S3`) + `docs/specs/ibr2_sector_checkpoint.ksy`, puis revient au TUI |
+| `q` / `Ctrl+C` | Quitter proprement en restaurant le terminal (`rawMode` + curseur) |
+
+### 8.3 Inspection manuelle (Kaitai Web IDE ou `ksc`)
 
 Pour ouvrir et inspecter n'importe quel fichier `.ibr2` octet par octet dans **Kaitai Web IDE** (`https://ide.kaitai.io/`) ou générer un parser (Python, Rust, Go, C++, JS) via `kaitai-struct-compiler` :
 

@@ -66,6 +66,7 @@ export default withMermaid(
             { text: 'Personnaliser & Auditer l’UI', link: '/how-to/personnaliser-et-auditer-ui' },
             { text: 'Profiler, QA & Déploiement', link: '/how-to/profiler-en-local' },
             { text: 'Synchroniser les Multi-OBB 3D', link: '/how-to/synchroniser-hitboxes-obb' },
+            { text: 'Inspecteur CLI/TUI IBR2', link: '/how-to/inspecter-replay-ibr2' },
             { text: 'Capture OBS & Upload YouTube', link: '/how-to/capture-obs-et-upload-youtube' },
             { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
           ],
