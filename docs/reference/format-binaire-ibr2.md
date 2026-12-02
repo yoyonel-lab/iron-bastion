@@ -329,6 +329,9 @@ task replay:inspect VIEW=dump
 task replay:inspect VIEW=json
 task replay:inspect VIEW=checkpoint SECTOR=2
 
+# Ouvrir immédiatement la démo sur l'étalon 3 secteurs (15 288 ticks, S1–S3 + checkpoints S2/S3)
+task replay:inspect:demo
+
 # Inspecter un fichier .ibr2 précis exporté depuis le jeu
 task replay:inspect FILE=~/Downloads/iron-bastion-run.ibr2
 ```
