@@ -149,7 +149,11 @@ try {
             $returnParams['page'] = (string) $page;
         }
         $returnQs = http_build_query($returnParams);
-        header('Location: ' . $selfPath . ($returnQs !== '' ? ('?' . $returnQs) : ''));
+        $safeTarget = $selfPath . ($returnQs !== '' ? ('?' . $returnQs) : '');
+        if (!str_starts_with($safeTarget, '/') || str_starts_with($safeTarget, '//')) {
+            $safeTarget = '/api/dashboard.php';
+        }
+        header('Location: ' . $safeTarget);
         exit;
     }
 
