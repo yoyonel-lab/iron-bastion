@@ -32,14 +32,20 @@ runs:
   steps:
     - name: Cache Task & Gitleaks binaries
       id: cache-tools
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.local/ci-bin
         key: ${{ runner.os }}-${{ runner.arch }}-ci-bin-task-${{ inputs.task-version }}-gitleaks-${{ inputs.gitleaks-version }}
 
     - name: Install pinned Task & Gitleaks binaries
       shell: bash
-      run: |
+      env:
+        TASK_VERSION: ${{ inputs.task-version }}
+        GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
+      run: | # zizmor: ignore[github-env] BIN_DIR is a static constant path under $HOME
+        set -euo pipefail
+        [[ "${TASK_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid TASK_VERSION" >&2; exit 1; }
+        [[ "${GITLEAKS_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid GITLEAKS_VERSION" >&2; exit 1; }
         BIN_DIR="${HOME}/.local/ci-bin"
         mkdir -p "${BIN_DIR}"
         case "$(uname -m)" in
@@ -48,29 +54,29 @@ runs:
           *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
         esac
         if [[ ! -x "${BIN_DIR}/task" ]] && ! command -v task >/dev/null 2>&1; then
-          curl -fsSL "https://github.com/go-task/task/releases/download/v${{ inputs.task-version }}/task_linux_${TASK_ARCH}.tar.gz" \
+          curl -fsSL "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_${TASK_ARCH}.tar.gz" \
             | tar -xz -C "${BIN_DIR}" task &
         fi
         if [[ ! -x "${BIN_DIR}/gitleaks" ]] && ! command -v gitleaks >/dev/null 2>&1; then
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${{ inputs.gitleaks-version }}/gitleaks_${{ inputs.gitleaks-version }}_linux_${GL_ARCH}.tar.gz" \
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz" \
             | tar -xz -C "${BIN_DIR}" gitleaks &
         fi
         wait
-        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+        printf '%s\n' "${BIN_DIR}" >> "${GITHUB_PATH}"
         export PATH="${BIN_DIR}:${PATH}"
         task --version
         gitleaks version
 
     - name: Set up Node.js (with npm cache)
       if: inputs.with-node == 'true' && inputs.with-npm-ci == 'true'
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: ${{ inputs.node-version }}
         cache: npm
 
     - name: Set up Node.js (runtime only)
       if: inputs.with-node == 'true' && inputs.with-npm-ci != 'true'
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
       with:
         node-version: ${{ inputs.node-version }}
 
@@ -81,7 +87,7 @@ runs:
 
     - name: Cache VitePress build cache
       if: inputs.with-vitepress-cache == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: docs/.vitepress/cache
         key: ${{ runner.os }}-vitepress-${{ hashFiles('package-lock.json', 'docs/.vitepress/**') }}

@@ -33,7 +33,9 @@ jobs:
       OFFLINE_AUDIT: ${{ inputs.offline_audit && '1' || '0' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain
         uses: ./.github/actions/setup-toolchain
@@ -45,11 +47,12 @@ jobs:
       - name: Run static security, privacy & syntax checks
         run: task check
 
-      - name: Run format, lint, cognitive complexity & CVE audit
+      - name: Run format, lint, cognitive complexity, ShellCheck & CVE audit
         run: |
           task format:check
           task lint
           task cognitive
+          task security:shell
           task cve
 
       - name: Verify 3D world invariants, gameplay feasibility & headless replay parity
@@ -70,7 +73,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain
         uses: ./.github/actions/setup-toolchain
@@ -90,7 +95,9 @@ jobs:
       DOCS_BASE: /iron-bastion/docs/
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain
         uses: ./.github/actions/setup-toolchain
@@ -107,7 +114,7 @@ jobs:
         run: task build:prod
 
       - name: Upload built docs artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: docs-dist
           path: docs/.vitepress/dist
@@ -115,7 +122,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload built production game artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: game-dist
           path: dist
@@ -147,7 +154,9 @@ jobs:
             label: 'Transitions'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain (runtime only, zero npm ci)
         uses: ./.github/actions/setup-toolchain
@@ -168,7 +177,7 @@ jobs:
 
       - name: Upload E2E screenshots on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: e2e-desktop-screenshots-${{ strategy.job-index }}
           path: /tmp/iron-bastion-e2e
@@ -180,7 +189,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain (runtime only, zero npm ci)
         uses: ./.github/actions/setup-toolchain
@@ -198,7 +209,7 @@ jobs:
 
       - name: Upload E2E screenshots on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: e2e-touch-screenshots
           path: /tmp/iron-bastion-e2e
@@ -210,7 +221,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain (runtime only, zero npm ci)
         uses: ./.github/actions/setup-toolchain
@@ -228,7 +241,7 @@ jobs:
 
       - name: Upload E2E screenshots on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: e2e-controls-screenshots
           path: /tmp/iron-bastion-e2e
@@ -241,7 +254,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain
         uses: ./.github/actions/setup-toolchain
@@ -252,7 +267,7 @@ jobs:
           with-vitepress-cache: 'true'
 
       - name: Download built docs artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: docs-dist
           path: docs/.vitepress/dist
@@ -275,7 +290,9 @@ jobs:
         target: [sector1, sector2, sector3, campaign]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain (runtime only, zero npm ci)
         uses: ./.github/actions/setup-toolchain
@@ -297,7 +314,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup cached toolchain
         uses: ./.github/actions/setup-toolchain
@@ -306,8 +325,52 @@ jobs:
           gitleaks-version: ${{ env.GITLEAKS_VERSION }}
           node-version: ${{ env.NODE_VERSION }}
 
+      - name: Cache security CLI tools (ffuf + SecLists)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/iron-bastion-security
+          key: ${{ runner.os }}-${{ runner.arch }}-sec-tools-v1
+
       - name: Build production bundle for telemetry parity check
         run: task build:prod
 
       - name: Run full-stack Docker PHP 8.1 + SQLite + Chrome telemetry & security E2E
         run: task test:e2e:telemetry
+
+      - name: Run local Docker HTTP/.htaccess/params fuzzing (ffuf + SecLists) & defensive API audit
+        run: |
+          task security:fuzz:http
+          task security:api:audit
+
+  qa-security:
+    name: Security Suite (zizmor, Opengrep JS+PHP, OSV, Psalm Taint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OFFLINE_AUDIT: ${{ inputs.offline_audit && '1' || '0' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup cached toolchain (runtime only, zero npm ci)
+        uses: ./.github/actions/setup-toolchain
+        with:
+          task-version: ${{ env.TASK_VERSION }}
+          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
+          node-version: ${{ env.NODE_VERSION }}
+          with-npm-ci: 'false'
+
+      - name: Cache security CLI tools (Opengrep + rules)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/iron-bastion-security
+          key: ${{ runner.os }}-${{ runner.arch }}-sec-sast-v2.1.0
+
+      - name: Run CI/CD, SAST (JS+PHP), OSV SCA & PHP taint security suite
+        run: |
+          task security:ci
+          task security:sast
+          task security:osv
+          task security:taint:php
