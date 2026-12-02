@@ -215,6 +215,18 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=last"
 
+  replay:inspect:
+    desc: Extraire le dernier replay IBR2 du navigateur (Local Storage LevelDB ou FILE=...), le décompresser et l'inspecter via ksv/ksdump + docs/specs/ibr2.ksy (VIEW=auto|ksv|dump|json|checkpoint|none, SOURCE=auto|browser|downloads, FILE="", SECTOR="")
+    interactive: true
+    vars:
+      SOURCE: '{{.SOURCE | default "auto"}}'
+      VIEW: '{{.VIEW | default "auto"}}'
+      FILE: '{{.FILE | default ""}}'
+      SECTOR: '{{.SECTOR | default ""}}'
+      INSPECT_DIR: '{{.INSPECT_DIR | default "/tmp/iron-bastion-inspect"}}'
+    cmds:
+      - node ./scripts/inspect_ibr2.mjs --source "{{.SOURCE}}" --view "{{.VIEW}}" --out-dir "{{.INSPECT_DIR}}" {{if .FILE}}--file "{{.FILE}}"{{end}} {{if .SECTOR}}--sector "{{.SECTOR}}"{{end}} {{.CLI_ARGS}}
+
   replay:adb:
     desc: Jouer et vérifier les replays 100% en direct sur smartphone Android connecté via ADB (CLI_ARGS="--only sector1 --live")
     cmds:

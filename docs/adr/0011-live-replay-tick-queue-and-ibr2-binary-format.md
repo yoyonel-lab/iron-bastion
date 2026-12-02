@@ -27,6 +27,8 @@ La faisabilité Phase 0 avait démontré qu'un replay 60 Hz piloté par entrées
 
 ### 2.3 Format Binaire Compact Versionné `IBR2` + `CompressionStream('gzip')` (`src/core/replayFormat.js`)
 
+> **Spécification normative complète (RFC & Kaitai Struct)** : voir [Format Binaire IBR2](../reference/format-binaire-ibr2.md), `docs/specs/ibr2.ksy`, `docs/specs/ibr2_sector_checkpoint.ksy` et `docs/specs/ibr2-meta.schema.json`.
+
 - **RAM live** : stockage Structure-of-Arrays (SoA) pré-alloué (`Int16Array`/`Uint8Array`/`Uint16Array`, `8 o/tick`, `~144 Ko` pour 5 min, zéro allocation par tick, croissance ×2 amortie).
 - **Stockage / Export (`IBR2`)** : en-tête fixe `32 o` LE (`magic='IBR2'`, `version=2`, `headerFlags`, `startLevel`, `tickHz=60`, `seed`, `totalTicks`, `buildHash` FNV-1a, `metaLen`, `crc32` IEEE-802.3) + métadonnées JSON UTF-8 + colonnes SoA (`sx`/`sy` encodés en delta 16-bit split `hi`/`lo`, `boost`, `brake`, `flags` split `hi`/`lo`), compressées nativement via `CompressionStream('gzip')` (auto-détection `0x1f 0x8b` et garde anti-zip-bomb `16 Mo` au décodage).
 
@@ -69,3 +71,38 @@ La faisabilité Phase 0 avait démontré qu'un replay 60 Hz piloté par entrées
   - `mainPreloads` inchangé (`2` chunks : `vendor-three` + `SoundEngine`), `replayBar-*.js` émis en chunk dynamique lazy (`isDynamicEntry = true`, `12.6 KiB` brut / `4.3 KiB` brotli, `0` chargement au boot). Delta `main-*.js` total vs `main` (`61f9c67`) : `+13.5 KiB` brotli (`204.0 → 217.5 KiB`) pour l'intégralité des Suites 1–4 ; CSS `+124 o` brotli.
   - Parcours complet sur `dist/` (`7/7` checks PASS, `0` erreur console, validé le `2026-12-02` post-durcissement `AppSessionFSM` + `R8`/`R9`) sur **Desktop Vulkan (`1280×720` `HIGH`)** et **Redmi Note 13 Pro+ 5G (`com.brave.browser` 120 Hz ISO `HIGH`, deck `44×44 px` 1 ligne)** : boot vierge, fin de run → `SAVE .IBR2` → `WATCH REPLAY` (chargement lazy VLC deck) → seek → Stop `■` retour titre sans reload → `IMPORT .IBR2` depuis le titre → `?replay=last`.
 - **Couverture QA** : `sessionFsm.js`, `replaySession.js`, `sectorCheckpoint.js`, `sectorCheckpointRuntime.js`, `replaySeek.js`, `replayController.js`, `replayRecorder.js`, `replayBar.js`, `replayFileIo.js`, `pauseMenu.js`, `photoMode.js`, `sectorBanner.js`, `appController.js`, `startScreen.js`, `endScreen.js`, `uiShell.js`, `SoundEngine.js`, `AudioEngine.js`, `loop.js`, `replayFormat.js`, `tickInputQueue.js` tous `>= 80 %` lignes/branches/fonctions ; `replays/*.replay.json` ST4D inchangés (`4/4 PASS`).
+
+## 4. Alternatives Étudiées : `IBR2` + Kaitai Struct vs Protocol Buffers / gRPC
+
+### 4.1 Pourquoi `IBR2` + Kaitai Struct a été retenu pour la v2
+
+| Critère | `IBR2` + Kaitai `.ksy` (retenu) | Protocol Buffers (`.proto`) / gRPC |
+| :--- | :--- | :--- |
+| **Empreinte runtime navigateur** | `0` dépendance npm, `~3.5 Ko` brotli en JS pur (`DataView` / `TypedArray`) | Runtime JS externe (`protobufjs` `~15–25 Ko` br ou `google-protobuf` `> 40 Ko`) + étape de génération `protoc` |
+| **Compacité flux 60 Hz (`15 288` ticks)** | `Int16`/`Uint8` natifs, delta 16-bit + plans `hi`/`lo` → **`17.44 Ko`** gzip, **0 alloc GC** | Pas d'`int16`/`uint8` natifs (minimum `sint32` varint), pas de byte-plane split → **+30–60 %** plus lourd + allocations JS (sauf encapsuler un blob `bytes` opaque = réinventer `IBR2` dedans) |
+| **Sécurité fichier autonome (`.ibr2`)** | Magic `"IBR2"`, longueur exacte stricte, CRC32 IEEE-802.3 et anti-zip-bomb `16 MiB` natifs | Aucun magic number, aucun CRC32, pas de cadrage longueur (un fichier tronqué peut décoder des champs par défaut `0`) |
+| **Compatibilité hébergement actuel** | 100 % client-side (`localStorage` + fichier `.ibr2`), compatible hébergement statique o2switch | gRPC impose HTTP/2 bidirectionnel non disponible en PHP/Apache mutualisé o2switch |
+| **Évolutivité de schéma** | Binaire fixe versionné (`v2` → `v3`), complété par le bloc JSON `meta` extensible (`docs/specs/ibr2-meta.schema.json`) | **Supérieur** sur les schémas riches à dizaines de champs optionnels/numérotés rétro et pro-compatibles |
+| **Outillage d'inspection & multi-langages** | `ksv` / `ksdump` / `ide.kaitai.io` (hex viewer couplé champ par champ), `ksc` génère décodeurs Python/PHP/Rust/Go/C++ | `protoc` génère **encodeur + décodeur** dans 10+ langages (très mature en RPC/backend) |
+
+### 4.2 Scénarios concrets où transiter vers Protobuf / gRPC (Architecture Hybride)
+
+La décision `IBR2` + Kaitai **ne ferme pas la porte** à Protobuf/gRPC ; elle est réévaluée si l'un des déclencheurs suivants apparaît :
+
+1. **Leaderboard en ligne avec validation anti-triche serveur** : soumission de replays signés, profils pilotes, saisons, médailles, pagination et webhooks → un contrat `.proto` (REST/Protobuf ou gRPC sur serveur dédié/VPS) devient supérieur au JSON ad-hoc pour faire évoluer les messages API sans rupture.
+2. **Multijoueur / Ghosts asynchrones ou temps réel (streaming 60 Hz)** : diffusion temps réel de trajectoires ou de sessions spectateur sur réseau (gRPC streaming ou WebTransport/WebSocket binaire) avec négociation de capacités client/serveur.
+3. **Unification d'une API télémétrie riche (v2+)** : si l'API `api/` dépasse quelques endpoints SQLite pour devenir un bus d'événements multi-clients (Web, mobile natif, outils CLI/analytics Python/Rust) nécessitant des encodeurs/décodeurs générés symétriquement.
+
+> **Pattern hybride recommandé en cas de transition** : **conserver `IBR2` comme charge utile binaire compacte** des ticks 60 Hz (`bytes ibr2_payload = 5;`) à l'intérieur d'une enveloppe Protobuf gérant l'authentification, les métadonnées évolutives, les signatures et le transport réseau :
+>
+> ```protobuf
+> message ReplaySubmission {
+>   string player_id = 1;
+>   string season_id = 2;
+>   uint32 claimed_score = 3;
+>   string build_commit = 4;
+>   bytes ibr2_payload = 5; // Flux IBR2+gzip intact (magic + CRC32 + byte-planes)
+> }
+> ```
+>
+> Ce découplage cumule le meilleur des deux mondes : **zéro régression sur la compacité/intégrité 60 Hz** (`IBR2` + `.ksy`) et **évolutivité RPC/API industrielle** (`Protobuf` / `gRPC`).

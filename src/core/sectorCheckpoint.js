@@ -45,14 +45,14 @@ import { GAME_STATE } from './gameFsm.js';
  *     140..143 fireCooldown
  *     144..147 trauma
  *     148..151 traumaTime
- *     152..155 bgmXfadeRemSec
- *     156..159 bgmXfadeDurSec
- *   [160..191] Ship part HP, runStats & phase timers (32 B):
+ *     152..155 bgmXfadeRemSec (Float32 LE, s)
+ *     156..159 bgmXfadeDurMs (Uint32 LE, ms; decoded / 1000)
+ *   [160..191] Ship part HP, runStats & phase timers (32 B, see docs/specs/ibr2_sector_checkpoint.ksy):
  *     160..166 shipPartHp[0..6] (7 x Uint8)
  *     167      minShield (Uint8)
  *     168..175 enemiesSpawned, enemiesKilled, ringsSpawned, ringsCollected (4 x Uint16 LE)
  *     176..180 barbettesDestroyed, gensDestroyed, bossesDefeated, bombsUsed, deaths (5 x Uint8)
- *     181      reserved (Uint8 = 0)
+ *     181      damageVfxTimerTicks (Uint8 = round(sec * 60); decoded / 60)
  *     182..183 rollDurationMs (Uint16 LE)
  *     184..185 rollBufferTimerMs (Uint16 LE)
  *     186..187 fireHoldTimeMs (Uint16 LE)

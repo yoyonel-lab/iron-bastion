@@ -15,7 +15,7 @@ Au lancement d'une partie humaine (`startMission()`), `generateRunSeed()` génè
 
 Pourquoi isoler les deux flux ? Parce que le budget de débris 3D varie selon le preset (`MOBILE` vs `ULTRA`). Sans isolation — et sans enregistrer `debrisBudgetMode` dans l'en-tête binaire `IBR2` — une différence de budget cosmétique décalerait les tirs ennemis entre plateformes.
 
-### Enregistrement Humain Live & Format Binaire `IBR2` ([ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md))
+### Enregistrement Humain Live & Format Binaire `IBR2` ([ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md) · [Spec RFC & Kaitai](../reference/format-binaire-ibr2.md))
 
 - **File d'actions tick-boundary (`src/core/tickInputQueue.js`)** : clavier/souris, tactile et manette tamponnent toutes les actions combat asynchrones et les consomment exclusivement en tête de `executeSingleTick()` (`loop.setTickInputHandler`) avec **quantification à l'ingestion** (`Int16` `steerX/Y`, `Uint8` `boost`/`brake`, `Uint16` `LIVE_FLAG` incluant `CANCEL_INPUTS` sur pause/photo/blur).
 - **Enregistreur zéro-alloc (`src/app/replayRecorder.js`)** : buffers SoA `8 o/tick` en RAM (`~144 Ko` / 5 min, `~10.3 µs/tick`), persistance locale navigateur automatique (pause, fin de mission, abort, `pagehide`/`visibilitychange`) rejouable en 1 commande via **`task replay:last`** (`?replay=last`), export binaire `IBR2` (en-tête `32 o` + CRC32 + delta 16-bit byte-planes) compressé via `CompressionStream('gzip')` natif (`17.44 Ko` pour les `15 288` ticks de campagne complète, `~20.5 Ko` / 5 min) et vérifié en WebGL2 + cross-device via `task replay:verify:live`.
