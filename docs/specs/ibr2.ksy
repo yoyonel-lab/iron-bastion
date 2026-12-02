@@ -87,9 +87,8 @@ types:
         doc: Starting campaign sector (`1` = S1 Orbital, `2` = S2 Canyon, `3` = S3 Amazon).
       - id: tick_hz
         type: u1
-        valid:
-          min: 1
-        doc: Fixed simulation tick rate in Hz (`60` for Iron Bastion).
+        valid: 60
+        doc: Fixed simulation tick rate in Hz (`60` mandatory in Iron Bastion v2).
       - id: seed
         type: u4
         doc: 32-bit unsigned CSPRNG run seed driving deterministic `rng` and `vfxRng`.
@@ -111,7 +110,8 @@ types:
         doc: IEEE 802.3 CRC32 (poly `0xEDB88320`) computed over bytes `[32 .. EOF]`.
       - id: reserved
         type: u4
-        doc: Reserved for future v2 extensions (written as `0`).
+        valid: 0
+        doc: Reserved for future v2 extensions (must be `0`).
 
   ibr2_header_flags:
     doc: Bitfield packed in header offset 5 (`IBR2_HEADER_FLAG`).

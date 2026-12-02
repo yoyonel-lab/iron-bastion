@@ -282,16 +282,20 @@ flowchart LR
 
 ## 7. Règles de Validation, Sécurité & Politique de Versioning
 
-Le décodeur (`decodeReplayBinary` / `decompressReplayBinary` dans `src/core/replayFormat.js`) applique une validation stricte **fail-fast** avant toute exécution de simulation :
+Le pipeline d'import (`src/ui/replayFileIo.js` → `src/app/replaySession.js` → `src/core/replayFormat.js` → `src/core/sectorCheckpoint.js` → `src/app/replaySeek.js`) applique une défense en profondeur **fail-fast et transactionnelle** (zéro mutation d'état jeu/UI tant que le payload n'est pas intégralement validé) :
 
-| Vérification | Seuil normatif | Erreur levée en cas d'échec |
+| Couche / Vérification | Seuil normatif | Erreur / Comportement en cas d'échec |
 | :--- | :--- | :--- |
-| **Garde anti-zip-bomb** | `≤ 16 MiB` (`16 777 216 o`) en streaming | `IBR2 stream exceeded safety limit` (flux annulé immédiatement) |
-| **Taille en-tête** | `bytes.byteLength ≥ 32` | `IBR2 payload truncated (header)` |
-| **Magic & Version** | `"IBR2"` et `version === 2` | `Invalid IBR2 magic` / `Unsupported IBR2 version` |
-| **Bornes domaine** | `startLevel ∈ [1..3]`, `tickHz > 0`, `metaLen ≤ 16 384`, `totalTicks ≤ 432 000` | Erreur explicite par champ |
-| **Longueur exacte** | `byteLength === 32 + metaLen + totalTicks × 8` | `IBR2 length mismatch` |
-| **Intégrité CRC32** | `computeCrc32(bytes, 32, EOF) === payloadCrc32` | `IBR2 CRC32 mismatch` |
+| **Garde OOM pré-lecture (`File.size`)** | `1 o ≤ file.size ≤ 4 MiB` (`IBR2_MAX_IMPORT_BYTES`) | Rejet avant `file.arrayBuffer()` (zéro allocation RAM sur fichier géant) + sanitisation nom export |
+| **Garde anti-zip-bomb (`gzip`)** | Entrée `≤ 16 MiB` et flux décompressé `≤ 16 MiB` en streaming | `IBR2 stream exceeded safety limit` (annulation immédiate du stream sur bombe `18 MiB` compressée en `~18 Ko`) |
+| **En-tête, Magic & Réservés** | `≥ 32 o`, `"IBR2"`, `version === 2`, `headerFlags & ~0x07 === 0`, `reserved === 0` | Rejet immédiat par champ |
+| **Bornes domaine** | `startLevel ∈ [1..3]`, `tickHz === 60`, `metaLen ≤ 16 384`, `totalTicks ≤ 432 000` | Erreur explicite par champ |
+| **Longueur & Intégrité CRC32** | `byteLength === 32 + metaLen + totalTicks × 8` + `CRC32([32..EOF]) === payloadCrc32` | `IBR2 length mismatch` / `IBR2 CRC32 mismatch` *(en `.ibr2` gzippé, le CRC32 RFC 1952 couvre en plus les 32 o d'en-tête `[0..EOF]`)* |
+| **Hygiène `meta` UTF-8 & JSON** | `TextDecoder('utf-8', { fatal: true })`, racine objet non-tableau, profondeur `≤ 6`, `≤ 64` clés/éléments | Rejet UTF-8 invalide / stack DoS ; suppression récursive de `__proto__`, `constructor`, `prototype` |
+| **Checkpoints `192 o` (`0xC1`)** | Base64 strict `256 chars` avant `atob()`, `weaponTier ∈ [1..3]`, `tick ≤ totalTicks`, `level === clé`, **25 flottants finis & bornés** | Zéro empoisonnement `NaN`/`±Infinity`/coordonnées extrêmes dans Three.js ou WebAudio ; checkpoint invalide ignoré proprement |
+| **Couplage moteur & Import transactionnel** | Pré-décodage avant teardown UI/Photo/Replay, masquage `LIVE_FLAG_MASK`, `RETRY_SECTOR` `{ fromReplay: true }` | Un `.ibr2` hostile ne détruit jamais la session active, ne détourne pas `AppSessionFSM` en `LIVE_PLAY`, et garde `0` coordonnée `NaN` |
+
+> **Couverture fuzzing & tests adversariaux CI** : `tests/replay_security_fuzz.test.mjs` exécute à chaque CI **1 200 mutations/buffers aléatoires** (raw & gzip), une **vraie zip-bomb gzip `18 MiB`**, un test OOM `File.size = 2 GiB`, **100 injections `NaN`/`±Infinity`/OOB** sur les 25 flottants de checkpoint + **300 buffers `192 o`**, des attaques **prototype pollution / UTF-8 / `tickHz` à CRC32 valide**, un **replay hostile `0xFFFF` / `-32768`** exécuté 180 ticks dans le moteur réel, et **250 buffers fuzzés** sur le décompresseur Snappy/WAL (`scripts/lib/leveldb_ibr2.mjs`).
 
 ### Politique d'évolution (`v2` → `v3`)
 
