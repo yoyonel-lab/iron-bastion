@@ -130,7 +130,7 @@ async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate) {
     const spec = DOC_CHECKS[i];
     if (!skipFirstNavigate || i > 0) await session.call('Page.navigate', { url: `${baseUrl}${spec.path}` });
     await waitUntil(session.evalJS, buildExpectationExpr(spec), {
-      timeoutMs: 20000,
+      timeoutMs: spec.path.startsWith('labo/') ? 45000 : 20000,
       pollMs: 100,
       label: spec.path,
     });

@@ -95,7 +95,10 @@ function isExternalGoogleFontUrl(url) {
 }
 
 function isTransientFontCertReload(errorText, url) {
-  return Boolean(errorText?.includes('ERR_CERT_VERIFIER_CHANGED') && isExternalGoogleFontUrl(url));
+  if (!errorText?.includes('ERR_CERT_VERIFIER_CHANGED')) return false;
+  // Local test servers run over plain HTTP; ERR_CERT_VERIFIER_CHANGED only occurs on external
+  // HTTPS requests (e.g. Google Fonts / preconnect where requestWillBeSent may not supply a URL).
+  return !url || isExternalGoogleFontUrl(url);
 }
 
 function onNetworkRequestWillBeSent(params, _errors, requestUrls) {
