@@ -1,17 +1,42 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { base64ToCheckpointBytes } from '../src/core/sectorCheckpoint.js';
 import { findLatestBrowserReplay, findLatestDownloadedReplay, unpackIbr2Bytes } from './lib/leveldb_ibr2.mjs';
+import { analyzeIbr2Replay } from './lib/ibr2_domain_analysis.mjs';
+import {
+  renderAnatomyView,
+  renderCheckpointsView,
+  renderDomainTree,
+  renderTimelineView,
+  runInteractiveTui,
+  shouldUseColor,
+} from './lib/ibr2_tui.mjs';
 
 const IBR2_KSY = path.resolve('docs/specs/ibr2.ksy');
 const CP_KSY = path.resolve('docs/specs/ibr2_sector_checkpoint.ksy');
 
-function parseArgs(argv) {
+const VALID_VIEWS = new Set([
+  'auto',
+  'tui',
+  'domain',
+  'summary',
+  'timeline',
+  'checkpoints',
+  'anatomy',
+  'ksv',
+  'dump',
+  'json',
+  'checkpoint',
+  'none',
+]);
+
+export function parseArgs(argv) {
   const opts = {
     file: '',
     source: 'auto', // 'auto' | 'browser' | 'downloads'
-    view: 'auto', // 'auto' | 'ksv' | 'dump' | 'json' | 'checkpoint' | 'none'
+    view: 'auto', // 'auto' | 'tui' | 'domain' | 'summary' | 'timeline' | 'checkpoints' | 'ksv' | 'dump' | 'json' | 'checkpoint' | 'none'
     outDir: '/tmp/iron-bastion-inspect',
     sector: '',
   };
@@ -27,6 +52,17 @@ function parseArgs(argv) {
   return opts;
 }
 
+export function resolveViewMode(requestedView, { isInteractiveTty }) {
+  const view = String(requestedView || 'auto').toLowerCase();
+  if (!VALID_VIEWS.has(view)) {
+    throw new Error(`VIEW inconnu "${requestedView}". Valeurs valides : ${[...VALID_VIEWS].join(', ')}`);
+  }
+  if (view === 'auto') return isInteractiveTty ? 'tui' : 'domain';
+  if (view === 'summary') return 'domain';
+  if (view === 'tui' && !isInteractiveTty) return 'domain';
+  return view;
+}
+
 function loadReplayCandidate(opts) {
   if (opts.file) {
     const abs = path.resolve(opts.file);
@@ -39,7 +75,7 @@ function loadReplayCandidate(opts) {
   return findLatestDownloadedReplay();
 }
 
-function writeUnpackedArtifacts(candidate, outDir) {
+export function writeUnpackedArtifacts(candidate, outDir) {
   fs.mkdirSync(outDir, { recursive: true });
   const rawPath = path.join(outDir, 'last_replay.raw.ibr2');
   fs.writeFileSync(rawPath, candidate.raw);
@@ -76,7 +112,7 @@ function printSummary(candidate, rawPath, cpFiles) {
   }
 }
 
-function formatMissingCheckpointHint(candidate, cpFiles, requestedSector) {
+export function formatMissingCheckpointHint(candidate, cpFiles, requestedSector) {
   const avail = Object.keys(cpFiles);
   const d = candidate.decoded;
   const dur = (d.totalTicks / d.tickHz).toFixed(1);
@@ -101,9 +137,24 @@ function formatMissingCheckpointHint(candidate, cpFiles, requestedSector) {
   return lines.join('\n');
 }
 
-function resolveViewerTarget(opts, candidate, rawPath, cpFiles) {
-  const mode = opts.view === 'auto' ? (process.stdout.isTTY ? 'ksv' : 'dump') : opts.view;
-  if (mode === 'none') return null;
+function hasBinary(bin) {
+  return spawnSync('which', [bin], { stdio: 'ignore' }).status === 0;
+}
+
+function runExternalKaitai(bin, args) {
+  if (!hasBinary(bin)) {
+    return {
+      ok: false,
+      status: 1,
+      message: `Outil CLI '${bin}' introuvable (brew install kaitai-struct-compiler && gem install --user-install kaitai-struct-visualizer).`,
+    };
+  }
+  const res = spawnSync(bin, args, { stdio: 'inherit' });
+  const code = res.status ?? 0;
+  return { ok: code === 0, status: code, message: `Retour depuis ${bin} (exit ${code})` };
+}
+
+function resolveKaitaiTarget(mode, opts, candidate, rawPath, cpFiles) {
   if (mode === 'checkpoint') {
     const sector = opts.sector || Object.keys(cpFiles)[0];
     if (!sector || !cpFiles[sector]) {
@@ -117,8 +168,27 @@ function resolveViewerTarget(opts, candidate, rawPath, cpFiles) {
   return { bin: 'ksv', args: [rawPath, IBR2_KSY] };
 }
 
-function main() {
+function renderNonInteractiveDomainMode(mode, analysis, { color, rawPath, cpFiles }) {
+  if (mode === 'timeline') {
+    const pageSize = Math.max(20, analysis.timeline.length);
+    console.log(renderTimelineView(analysis, { color, pageSize }));
+    return;
+  }
+  if (mode === 'checkpoints') {
+    console.log(renderCheckpointsView(analysis, { color }));
+    return;
+  }
+  if (mode === 'anatomy') {
+    console.log(renderAnatomyView(analysis, { color }));
+    return;
+  }
+  console.log(renderDomainTree(analysis, { color, rawPath, cpFiles }));
+}
+
+async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const isInteractiveTty = Boolean(process.stdout.isTTY && process.stdin.isTTY);
+  const mode = resolveViewMode(opts.view, { isInteractiveTty });
   const candidate = loadReplayCandidate(opts);
   if (!candidate) {
     console.error('Aucun replay IBR2 trouvé (ni dans le navigateur Local Storage, ni dans ~/Downloads).');
@@ -128,25 +198,48 @@ function main() {
     process.exit(1);
   }
   const { rawPath, cpFiles } = writeUnpackedArtifacts(candidate, opts.outDir);
-  printSummary(candidate, rawPath, cpFiles);
 
-  const target = resolveViewerTarget(opts, candidate, rawPath, cpFiles);
-  if (!target) return;
-  const check = spawnSync('which', [target.bin], { stdio: 'ignore' });
-  if (check.status !== 0) {
-    console.error(`\nOutil CLI '${target.bin}' introuvable dans PATH.`);
-    console.error(
-      '-> Installation : brew install kaitai-struct-compiler && gem install --user-install kaitai-struct-visualizer'
-    );
-    process.exit(1);
+  if (mode === 'none') {
+    printSummary(candidate, rawPath, cpFiles);
+    return;
   }
-  const res = spawnSync(target.bin, target.args, { stdio: 'inherit' });
-  process.exit(res.status ?? 0);
+
+  if (mode === 'domain' || mode === 'timeline' || mode === 'checkpoints' || mode === 'anatomy') {
+    const analysis = analyzeIbr2Replay(candidate);
+    const color = shouldUseColor({ isTTY: Boolean(process.stdout.isTTY), env: process.env });
+    renderNonInteractiveDomainMode(mode, analysis, { color, rawPath, cpFiles });
+    return;
+  }
+
+  if (mode === 'tui') {
+    const analysis = analyzeIbr2Replay(candidate);
+    await runInteractiveTui(analysis, {
+      rawPath,
+      cpFiles,
+      initialSector: opts.sector,
+      onPivotKsv: () => runExternalKaitai('ksv', [rawPath, IBR2_KSY]),
+      onPivotCheckpoint: (sector) =>
+        cpFiles[sector]
+          ? runExternalKaitai('ksv', [cpFiles[sector], CP_KSY])
+          : { ok: false, message: `Checkpoint S${sector} introuvable.` },
+    });
+    return;
+  }
+
+  printSummary(candidate, rawPath, cpFiles);
+  const target = resolveKaitaiTarget(mode, opts, candidate, rawPath, cpFiles);
+  const res = runExternalKaitai(target.bin, target.args);
+  if (!res.ok && res.message && !hasBinary(target.bin)) {
+    console.error(`\n${res.message}`);
+  }
+  process.exit(res.status);
 }
 
-try {
-  main();
-} catch (err) {
-  console.error(`\nErreur IBR2 Inspector : ${err?.message || String(err)}`);
-  process.exit(1);
+const isDirectEntry = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectEntry) {
+  main().catch((err) => {
+    console.error(`\nErreur IBR2 Inspector : ${err?.message || String(err)}`);
+    process.exit(1);
+  });
 }
