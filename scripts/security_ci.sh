@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Audit GitHub Actions workflows & composite actions via zizmor (Rust SAST).
+# Uses local `zizmor` binary when available, else falls back to pinned Docker image.
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ZIZMOR_IMAGE="${ZIZMOR_IMAGE:-ghcr.io/zizmorcore/zizmor:1.33.1}"
+
+echo "zizmor: audit sécurité CI/CD (.github/)..."
+
+if command -v zizmor >/dev/null 2>&1; then
+  (cd "$ROOT_DIR" && zizmor --no-online-audits "$@" .github/)
+elif command -v docker >/dev/null 2>&1; then
+  docker run --rm -v "${ROOT_DIR}:/work:ro" -w /work "${ZIZMOR_IMAGE}" \
+    --no-online-audits "$@" .github/
+else
+  echo "ERREUR: ni zizmor ni docker disponible." >&2
+  exit 1
+fi

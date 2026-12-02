@@ -589,10 +589,67 @@ tasks:
       - task: build:prod
       - TELEMETRY_DOCROOT="{{.ROOT_DIR}}/dist" node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
 
+  security:shell:
+    desc: Auditer tous les scripts Bash (scripts/**/*.sh) avec ShellCheck (injection, quoting, bugs déploiement)
+    cmds:
+      - ./scripts/security_shell.sh {{.CLI_ARGS}}
+
+  security:ci:
+    desc: Auditer la sécurité des workflows GitHub Actions (.github/) avec zizmor (injections, SHA pinning, tokens)
+    cmds:
+      - ./scripts/security_ci.sh {{.CLI_ARGS}}
+
   security:audit:php:
     desc: Auditer le backend api/ en SAST via Semgrep Docker (p/php + p/security-audit + p/owasp-top-ten)
     cmds:
       - docker run --rm -v "{{.ROOT_DIR}}/api:/src:ro" semgrep/semgrep semgrep scan --config p/php --config p/security-audit --config p/owasp-top-ten --error /src
+
+  security:taint:php:
+    desc: Tracer les flux de données hostiles dans api/ (SQLi, XSS, Redirect, File) via Psalm --taint-analysis (Docker)
+    cmds:
+      - ./scripts/security_php_taint.sh
+
+  security:sast:
+    desc: Auditer JS + PHP (src/, scripts/, api/) en SAST via Opengrep (open-source, 0 login/télémétrie)
+    cmds:
+      - ./scripts/security_sast.sh {{.CLI_ARGS}}
+
+  security:osv:
+    desc: Auditer tout package-lock.json (et GitHub Actions) contre la base Google OSV via osv-scanner
+    cmds:
+      - ./scripts/security_osv.sh {{.CLI_ARGS}}
+
+  security:fuzz:js:
+    desc: Fuzzer les parsers JS (IBGI v2, localStorage settings, replays) via fast-check (FUZZ_RUNS=300)
+    cmds:
+      - node --test tests/security_fuzz.test.mjs
+
+  security:fuzz:http:
+    desc: Fuzzer HTTP/.htaccess/params de api/ en local Docker via ffuf + SecLists (JAMAIS sur o2switch)
+    cmds:
+      - node ./scripts/security_ffuf.mjs
+
+  security:api:audit:
+    desc: Auditer défensivement headers, CSP, cookies, CSRF, limites HTTP et intégrité SQLite de api/ (Docker local)
+    cmds:
+      - node ./scripts/security_api_audit.mjs
+
+  security:prod:tls:
+    desc: Auditer passivement TLS 1.2/1.3, certificat, HSTS et headers HTTP en production via testssl.sh (Docker)
+    cmds:
+      - ./scripts/security_prod_tls.sh {{.CLI_ARGS}}
+
+  security:all:
+    desc: Exécuter toute la suite sécurité locale (ShellCheck, zizmor, Opengrep, OSV, Psalm taint, fast-check, ffuf, API audit)
+    cmds:
+      - task: security:shell
+      - task: security:ci
+      - task: security:sast
+      - task: security:osv
+      - task: security:taint:php
+      - task: security:fuzz:js
+      - task: security:fuzz:http
+      - task: security:api:audit
 
   hooks:install:
     desc: Installer le hook Git pre-commit (gitleaks staged, privacy docs, format, lint)
