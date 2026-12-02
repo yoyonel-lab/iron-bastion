@@ -24,6 +24,7 @@ const DOC_CHECKS = [
   { path: 'explanation/replays-et-demarrage-progressif', mermaidCards: 2 },
   { path: 'explanation/encodage-video-obs-et-youtube', mermaidCards: 1 },
   { path: 'how-to/capture-obs-et-upload-youtube', textMatch: 'OBS Studio' },
+  { path: 'how-to/inspecter-replay-ibr2', textMatch: 'Anatomie Binaire' },
   { path: 'labo/inspecteur-arwing-et-modeles', canvases: 1 },
   { path: 'labo/biomes-et-shaders', canvases: 1 },
   { path: 'labo/scene-acoustique-3d', canvases: 1 },
