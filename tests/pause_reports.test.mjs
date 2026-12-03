@@ -981,4 +981,52 @@ test('Universal Escape unwinds replay popover, pause sub-states, all debug inspe
   assert.equal(menu.isOpen(), true);
   assert.equal(menu.handleEscape(), true); // closes modal
   assert.equal(menu.isOpen(), false);
+
+  // Direct UI fallback paths (without commandBus) keep keyboardMouse.js fallback closures covered
+  createDomMock();
+  const fbState = createGameState().state;
+  const fbCalls = [];
+  let fbAnalysis = true;
+  let fbSt4d = true;
+  let fbSettings = false;
+  bindInputHandlers({
+    state: fbState,
+    kin,
+    keys: new Set(),
+    renderer: { domElement: document.createElement('canvas') },
+    sound: { init() {}, playUiClick() {} },
+    sim: { startMission() {} },
+    photo: { togglePhotoMode() {} },
+    ui: {
+      isAnalysisOpen: () => fbAnalysis,
+      toggleAnalysis: (f) => {
+        fbAnalysis = Boolean(f);
+        fbCalls.push('analysis');
+      },
+      isSt4dOpen: () => fbSt4d,
+      toggleSt4dDebug: (f) => {
+        fbSt4d = Boolean(f);
+        fbCalls.push('st4d');
+      },
+      isSettingsOpen: () => fbSettings,
+      toggleSettings: (f) => {
+        fbSettings = Boolean(f);
+        fbCalls.push(`settings:${fbSettings}`);
+      },
+      exitReplay: () => fbCalls.push('exitReplay'),
+      returnToMissionSelect: () => fbCalls.push('title'),
+    },
+  });
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  forceSessionState(fbState, SESSION_STATE.REPLAY_ENDED);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  forceSessionState(fbState, SESSION_STATE.LIVE_PLAY);
+  forceGameState(fbState, GAME_STATE.GAME_OVER);
+  fbState.endScreenGuardTimer = 0;
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  forceSessionState(fbState, SESSION_STATE.TITLE_IDLE);
+  forceGameState(fbState, GAME_STATE.TITLE);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.deepEqual(fbCalls, ['analysis', 'st4d', 'exitReplay', 'title', 'settings:true']);
 });

@@ -215,4 +215,30 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
   assert.equal(loadSettings(fineWin).replayBgOpacity, 0);
   saveSettings({ ...defaultSettings, hudStyle: 'MINIMAL', replayBgOpacity: undefined });
   assert.equal(loadSettings(coarseWin).replayBgOpacity, 0.2);
+
+  // Pre-v3 SOLID & CUSTOM preserve user opacities across v2->v3 migration
+  saveSettings({
+    preset: 'HIGH',
+    uiThemeVersion: 2,
+    hudStyle: 'SOLID',
+    hudBgOpacity: 0.9,
+    uiModalOpacity: 0.96,
+  });
+  const solidMigrated = loadSettings(coarseWin);
+  assert.equal(solidMigrated.hudStyle, 'SOLID');
+  assert.equal(solidMigrated.hudBgOpacity, 0.9);
+  assert.equal(solidMigrated.replayBgOpacity, UI_THEME_PRESETS.SOLID.replayBgOpacity);
+
+  saveSettings({
+    preset: 'HIGH',
+    uiThemeVersion: 2,
+    hudStyle: 'CUSTOM',
+    hudBgOpacity: 0.4,
+    uiModalOpacity: 0.7,
+    replayBgOpacity: 0.35,
+  });
+  const customMigrated = loadSettings(coarseWin);
+  assert.equal(customMigrated.hudStyle, 'CUSTOM');
+  assert.equal(customMigrated.hudBgOpacity, 0.4);
+  assert.equal(customMigrated.replayBgOpacity, 0.35);
 });
