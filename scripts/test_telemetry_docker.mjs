@@ -520,8 +520,8 @@ PHP
     echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT"
   `;
   const out = execDocker(['exec', containerName, 'bash', '-lc', migScript]);
-  assert.match(out, /V4=7/, `Expected v4->v7 auto-migration, got: ${out}`);
-  assert.match(out, /V1=7:2:LegacyGPU:1:0/, `Expected v1->v7 + auto_vacuum=2, got: ${out}`);
+  assert.match(out, /V4=8/, `Expected v4->v8 auto-migration, got: ${out}`);
+  assert.match(out, /V1=8:2:LegacyGPU:1:0/, `Expected v1->v8 + auto_vacuum=2, got: ${out}`);
   assert.match(out, /RB=ROLLED_BACK/, `Expected broken migration rollback, got: ${out}`);
   assert.match(out, /VAC=SHRUNK/, `Expected incremental_vacuum shrink, got: ${out}`);
   assert.match(out, /FC=FAIL_CLOSED:CSV_OK/, `Expected fail-closed data dir + CSV guard, got: ${out}`);

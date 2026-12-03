@@ -9,6 +9,7 @@ import {
   compressReplayBinary,
   decompressReplayBinary,
   LIVE_FLAG,
+  SIM_COMPAT_VERSION,
 } from '../src/core/replayFormat.js';
 import { startLocalApiSandbox } from '../scripts/lib/docker_api_sandbox.mjs';
 
@@ -674,6 +675,296 @@ test('replays API quota pruning (per-player, global, TTL) & rate-limit 429 (Dock
     const rlRes = await uploadReplay(baseUrl, { bytes: gz9, playerToken: p2, runId: 'quota_rl_009' });
     assert.equal(rlRes.status, 429, 'Exceeding upload rate limit must return HTTP 429');
     assert.ok(Number(rlRes.headers.get('retry-after')) > 0, '429 response must include Retry-After header');
+  } finally {
+    sandbox.close();
+  }
+});
+
+test('admin dashboard Replays view: filters, sim_version mismatch, download, CSRF delete & SSR latency (Docker PHP 8.1)', async () => {
+  const sandbox = await startLocalApiSandbox({
+    label: 'replays-admin-dash',
+    env: { IB_REPLAY_UPLOAD_RATE_MAX: '50' },
+  });
+
+  try {
+    const { baseUrl, token: adminToken, cookie: adminCookie, containerName } = sandbox;
+
+    // 0. SSOT parity: PHP IB_REPLAY_CURRENT_SIM_VERSION === JS SIM_COMPAT_VERSION
+    const phpSimVer = Number(
+      execFileSync(
+        'docker',
+        [
+          'exec',
+          containerName,
+          'php',
+          '-r',
+          'require "/var/www/html/api/src/replay_validator.php"; echo IB_REPLAY_CURRENT_SIM_VERSION;',
+        ],
+        { encoding: 'utf8' }
+      ).trim()
+    );
+    assert.equal(
+      phpSimVer,
+      SIM_COMPAT_VERSION,
+      'PHP IB_REPLAY_CURRENT_SIM_VERSION must equal JS SIM_COMPAT_VERSION'
+    );
+
+    const playerAlpha = crypto.randomBytes(32).toString('hex');
+    const playerBeta = crypto.randomBytes(32).toString('hex');
+    const alphaHash = crypto.createHash('sha256').update(`ib-player-v1|${playerAlpha}`).digest('hex');
+
+    const recS1High = await compressReplayBinary(
+      buildSyntheticRecording({
+        seed: 7101,
+        startLevel: 1,
+        totalTicks: 3600,
+        simVersion: SIM_COMPAT_VERSION,
+        buildVersion: '0.5.1',
+        commitShort: 'aaa1111',
+        finalScore: 88200,
+        endFsm: 'VICTORY',
+        gpuProfile: 'DGPU_DESKTOP',
+      })
+    );
+    const recS2Mismatch = await compressReplayBinary(
+      buildSyntheticRecording({
+        seed: 7202,
+        startLevel: 2,
+        totalTicks: 1800,
+        simVersion: SIM_COMPAT_VERSION + 1,
+        buildVersion: '0.4.9',
+        commitShort: 'bbb2222',
+        finalScore: 14500,
+        endFsm: 'GAME_OVER',
+        gpuProfile: 'TBDR_MOBILE',
+      })
+    );
+    const recS3Mid = await compressReplayBinary(
+      buildSyntheticRecording({
+        seed: 7303,
+        startLevel: 3,
+        totalTicks: 2400,
+        simVersion: SIM_COMPAT_VERSION,
+        buildVersion: '0.5.1',
+        commitShort: 'ccc3333',
+        finalScore: 52000,
+        endFsm: 'VICTORY',
+        gpuProfile: 'IGPU_DESKTOP',
+      })
+    );
+
+    const up1 = await (
+      await uploadReplay(baseUrl, {
+        bytes: recS1High,
+        playerToken: playerAlpha,
+        runId: 'admin_dash_run_s1',
+        deviceType: 'desktop',
+        gpuProfile: 'DGPU_DESKTOP',
+      })
+    ).json();
+    const up2 = await (
+      await uploadReplay(baseUrl, {
+        bytes: recS2Mismatch,
+        playerToken: playerBeta,
+        runId: 'admin_dash_run_s2',
+        deviceType: 'mobile',
+        gpuProfile: 'TBDR_MOBILE',
+      })
+    ).json();
+    const up3 = await (
+      await uploadReplay(baseUrl, {
+        bytes: recS3Mid,
+        playerToken: playerAlpha,
+        runId: 'admin_dash_run_s3',
+        deviceType: 'desktop',
+        gpuProfile: 'IGPU_DESKTOP',
+      })
+    ).json();
+    assert.equal(up1.ok, true);
+    assert.equal(up2.ok, true);
+    assert.equal(up3.ok, true);
+
+    // 1. API min_score + sort parity
+    const apiFiltered = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin&min_score=50000&sort=score_desc`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(apiFiltered.ok, true);
+    assert.equal(apiFiltered.total, 2);
+    assert.equal(apiFiltered.replays[0].id, up1.replay.id);
+    assert.equal(apiFiltered.replays[1].id, up3.replay.id);
+
+    // 2. Unauthenticated dashboard access -> 401 + strict CSP (zero unsafe-inline)
+    const anonDash = await fetch(`${baseUrl}/api/dashboard.php?tab=replays`, { redirect: 'manual' });
+    assert.equal(anonDash.status, 401);
+    const csp = anonDash.headers.get('content-security-policy') || '';
+    assert.match(csp, /script-src 'self'/);
+    assert.ok(!csp.includes('unsafe-inline'), `Strict CSP violated: ${csp}`);
+
+    // 3. Authenticated dashboard renders Replays Joueurs with Watch/Download/simVersion badges & zero secret leaks
+    const dashRes = await fetch(`${baseUrl}/api/dashboard.php?tab=replays`, { headers: { Cookie: adminCookie } });
+    assert.equal(dashRes.status, 200);
+    const html = await dashRes.text();
+    assert.match(html, /Replays Joueurs \(\.ibr2\)/);
+    assert.match(html, new RegExp(`data-replay-watch="${up1.replay.id}"`));
+    assert.match(html, new RegExp(`data-replay-download="${up2.replay.id}"`));
+    assert.match(html, new RegExp(`\\.\\./index\\.html\\?replay=cloud:${up1.replay.id}&amp;scope=admin`));
+    assert.match(html, new RegExp(`replays\\.php\\?action=download&amp;id=${up1.replay.id}`));
+    assert.match(html, new RegExp(`SIM v${SIM_COMPAT_VERSION + 1} ⚠`));
+    assert.ok(!html.includes(alphaHash), 'Full 64-char player_hash must never leak in dashboard HTML');
+    assert.ok(!html.includes('write_key_hash'), 'Internal write_key_hash must never leak in dashboard HTML');
+
+    // 4. Dashboard filters: sector, min_score, app_version, sim_version, gpu_profile, player_hash prefix
+    const fSector = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_sector=2`, { headers: { Cookie: adminCookie } })
+    ).text();
+    assert.match(fSector, new RegExp(`data-replay-row="${up2.replay.id}"`));
+    assert.ok(!fSector.includes(`data-replay-row="${up1.replay.id}"`));
+
+    const fScore = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_min_score=60000`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fScore, new RegExp(`data-replay-row="${up1.replay.id}"`));
+    assert.ok(!fScore.includes(`data-replay-row="${up2.replay.id}"`));
+    assert.ok(!fScore.includes(`data-replay-row="${up3.replay.id}"`));
+
+    const fSim = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_sim=${SIM_COMPAT_VERSION + 1}`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fSim, new RegExp(`data-replay-row="${up2.replay.id}"`));
+    assert.ok(!fSim.includes(`data-replay-row="${up1.replay.id}"`));
+
+    const fGpu = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_gpu=IGPU_DESKTOP`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fGpu, new RegExp(`data-replay-row="${up3.replay.id}"`));
+    assert.ok(!fGpu.includes(`data-replay-row="${up1.replay.id}"`));
+
+    const fPlayer = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_player=${alphaHash.slice(0, 10)}`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fPlayer, new RegExp(`data-replay-row="${up1.replay.id}"`));
+    assert.match(fPlayer, new RegExp(`data-replay-row="${up3.replay.id}"`));
+    assert.ok(!fPlayer.includes(`data-replay-row="${up2.replay.id}"`));
+
+    // 5. Player soft-delete: hides replay from player view while preserving SQLite row + disk blob for Admin
+    const badOriginSoft = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-IB-Player-Token': playerAlpha },
+      body: `action=player_delete&id=${up1.replay.id}`,
+    });
+    assert.equal(badOriginSoft.status, 403, 'player_delete without Origin must return 403');
+
+    const crossPlayerSoft = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: baseUrl,
+        'X-IB-Player-Token': playerBeta,
+      },
+      body: `action=player_delete&id=${up1.replay.id}`,
+    });
+    assert.equal(crossPlayerSoft.status, 403, 'Cross-player soft-delete IDOR must return 403');
+
+    const softDelRes = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: baseUrl,
+        'X-IB-Player-Token': playerAlpha,
+      },
+      body: `action=player_delete&id=${up1.replay.id}`,
+    });
+    assert.equal(softDelRes.status, 200);
+    const softDelJson = await softDelRes.json();
+    assert.equal(softDelJson.ok, true);
+    assert.equal(softDelJson.soft_deleted, true);
+    assert.ok(softDelJson.player_deleted_at, 'Soft-delete must stamp player_deleted_at');
+
+    // Player list & download now hide up1, while up3 remains visible
+    const alphaListAfter = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list`, { headers: { 'X-IB-Player-Token': playerAlpha } })
+    ).json();
+    assert.equal(alphaListAfter.total, 1, 'Soft-deleted replay must be hidden from player list');
+    assert.equal(alphaListAfter.replays[0].id, up3.replay.id);
+    const alphaDlHidden = await fetch(`${baseUrl}/api/replays.php?action=download&id=${up1.replay.id}`, {
+      headers: { 'X-IB-Player-Token': playerAlpha },
+    });
+    assert.equal(alphaDlHidden.status, 404, 'Soft-deleted replay must return 404 for player download');
+
+    // Admin still sees, downloads, and filters the preserved soft-deleted replay + blob intact on disk
+    assert.equal(listContainerBlobs(containerName).length, 3, 'Soft-delete must NEVER unlink blob on disk');
+    const adminHiddenList = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin&visibility=hidden`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(adminHiddenList.total, 1);
+    assert.equal(adminHiddenList.replays[0].id, up1.replay.id);
+    assert.ok(adminHiddenList.replays[0].player_deleted_at);
+    const adminDlPreserved = await fetch(`${baseUrl}/api/replays.php?action=download&id=${up1.replay.id}`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(adminDlPreserved.status, 200, 'Admin must still download player-soft-deleted replay');
+
+    const dashHiddenHtml = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_vis=hidden`, { headers: { Cookie: adminCookie } })
+    ).text();
+    assert.match(dashHiddenHtml, new RegExp(`data-replay-row="${up1.replay.id}"`));
+    assert.match(dashHiddenHtml, /data-player-hidden="1"/);
+    assert.ok(!dashHiddenHtml.includes(`data-replay-row="${up2.replay.id}"`));
+
+    // 6. CSRF-protected admin hard delete_replay from dashboard (bad CSRF -> 403, valid CSRF -> 302 + blob unlinked)
+    const badDel = await fetch(`${baseUrl}/api/dashboard.php?tab=replays`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+      body: `action=delete_replay&csrf=badcsrf&replay_id=${up3.replay.id}`,
+      redirect: 'manual',
+    });
+    assert.equal(badDel.status, 403);
+
+    const csrfMatch = html.match(/name="csrf" value="([a-f0-9]+)"/);
+    assert.ok(csrfMatch, 'Missing CSRF token in dashboard HTML');
+    const okDel = await fetch(`${baseUrl}/api/dashboard.php?days=7&tab=replays`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+      body: `action=delete_replay&csrf=${csrfMatch[1]}&replay_id=${up3.replay.id}`,
+      redirect: 'manual',
+    });
+    assert.equal(okDel.status, 302);
+    assert.equal(okDel.headers.get('location'), '/api/dashboard.php?days=7&tab=replays#replays');
+    assert.equal(listContainerBlobs(containerName).length, 2, 'Deleted replay blob must be unlinked');
+
+    // 6. SSR Latency benchmark (sessions vs replays filtered)
+    const ssrSessions = [];
+    const ssrReplays = [];
+    for (let i = 0; i < 15; i++) {
+      const t0 = performance.now();
+      const r0 = await fetch(`${baseUrl}/api/dashboard.php`, { headers: { Cookie: adminCookie } });
+      await r0.text();
+      ssrSessions.push(performance.now() - t0);
+
+      const t1 = performance.now();
+      const r1 = await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_min_score=1000&r_sort=score_desc`, {
+        headers: { Cookie: adminCookie },
+      });
+      await r1.text();
+      ssrReplays.push(performance.now() - t1);
+    }
+    const p50 = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    console.log(
+      `BENCHMARK_LOT3_SSR sessionsP50Ms=${p50(ssrSessions).toFixed(2)} sessionsAvgMs=${avg(ssrSessions).toFixed(2)} replaysP50Ms=${p50(ssrReplays).toFixed(2)} replaysAvgMs=${avg(ssrReplays).toFixed(2)}`
+    );
   } finally {
     sandbox.close();
   }

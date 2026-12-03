@@ -222,6 +222,26 @@ tasks:
     cmds:
       - node ./scripts/verify_replay_cloud_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" {{.CLI_ARGS}}
 
+  replay:verify:admin:
+    desc: Prouver le Dashboard Admin Replays + screencast MP4 Desktop (login cookie, filtres, Watch tiers WebGL2 1600x900, mismatch sim_version, download .ibr2 + CLI inspect, CSP/401 ; -- --adb pour Redmi Brave 120Hz + screenrecord MP4)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-admin-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_admin_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" {{.CLI_ARGS}}
+
+  replay:verify:admin:adb:
+    desc: Prouver le Dashboard Admin Replays sur Desktop Vulkan + Redmi Note 13 Pro+ 5G ADB (Brave 120Hz) avec screencasts MP4 Desktop + Android
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-admin-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_admin_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" --adb {{.CLI_ARGS}}
+
   replay:last:
     aliases: [play:last]
     desc: Rejouer dans le navigateur la dernière partie humaine enregistrée localement (?replay=last)

@@ -547,11 +547,9 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   const listEl = doc.register('my-replays-list', 'div');
   const statusChip = doc.register('my-replays-status-chip', 'span');
   const emptyEl = doc.register('my-replays-empty', 'div', ['is-hidden']);
-  const syncBtn = doc.register('btn-my-replays-sync', 'button', ['is-hidden']);
   const refreshBtn = doc.register('btn-my-replays-refresh', 'button');
   const importBtn = doc.register('btn-my-replays-import', 'button');
   const closeBtn = doc.register('btn-my-replays-close', 'button');
-  overlay.appendChild(syncBtn);
   overlay.appendChild(refreshBtn);
   overlay.appendChild(importBtn);
   overlay.appendChild(closeBtn);
@@ -559,6 +557,7 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
 
   const played = [];
   const downloaded = [];
+  const deleted = [];
   let importOpened = 0;
   let flushCalls = 0;
   let serverPayload = {
@@ -610,11 +609,18 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
     listReplays: async () => serverPayload,
     flushOutbox: async () => {
       flushCalls++;
-      return { ok: true, flushed: 1, remaining: 0 };
+      return { ok: true, flushed: 0, remaining: 1 };
     },
     isCloudEnabled: () => true,
     onPlayReplay: (r) => played.push(r.id),
     onDownloadReplay: (r) => downloaded.push(r.id),
+    onDeleteReplay: async (r) => {
+      deleted.push(r.id);
+      serverPayload = {
+        ...serverPayload,
+        replays: serverPayload.replays.filter((x) => x.id !== r.id),
+      };
+    },
     onOpenImport: () => importOpened++,
   });
 
@@ -623,23 +629,24 @@ test('createReplayHistoryModal renders server & queued runs, plays 1-click, hono
   assert.equal(modal.isOpen(), true);
   assert.equal(overlay.classList.contains('active'), true);
 
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(flushCalls, 1, 'Pending outbox must flush transparently when opening modal');
   assert.equal(listEl.children.length, 3);
   assert.match(statusChip.textContent, /CLOUD · 2 \/ 20 · 1 QUEUED/);
-  assert.equal(syncBtn.classList.contains('is-hidden'), false);
 
-  // Click Play & Download on first server row (index 1)
+  // Click Play, Download & Delete on first server row (index 1)
   const rowButtons = listEl.children[1].querySelectorAll('button');
-  assert.equal(rowButtons.length, 2);
+  assert.equal(rowButtons.length, 3, 'Each row must expose Play, Download, and Delete (no manual Sync)');
   rowButtons[0].click();
   rowButtons[1].click();
   assert.deepEqual(played, ['abcdef0123456789abcdef01']);
   assert.deepEqual(downloaded, ['abcdef0123456789abcdef01']);
 
-  // Click Retry Sync & Import
-  syncBtn.click();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(flushCalls, 1);
+  rowButtons[2].click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(deleted, ['abcdef0123456789abcdef01']);
+  assert.equal(listEl.children.length, 2, 'Deleted row must disappear from player list');
+
   importBtn.click();
   assert.equal(importOpened, 1);
 
@@ -1069,18 +1076,17 @@ test('createReplayHistoryModal covers cloud-off, server error, empty ok, refresh
   qCloud.dispose();
 });
 
-test('My Replays modal surfaces saved local replay when cloud list is empty, deduplicates once synced, and supports play/download/sync', async () => {
+test('My Replays modal transparently auto-syncs local replay when cloud is online (zero manual Sync button) and supports delete', async () => {
   const doc = makeMockDoc();
   doc.register('my-replays-modal', 'div');
   const listEl = doc.register('my-replays-list', 'div');
   const statusEl = doc.register('my-replays-status-chip', 'span');
   const emptyEl = doc.register('my-replays-empty', 'div', ['is-hidden']);
-  doc.register('btn-my-replays-sync', 'button', ['is-hidden']);
   doc.register('btn-my-replays-refresh', 'button');
   doc.register('btn-my-replays-import', 'button');
   doc.register('btn-my-replays-close', 'button');
 
-  const localRow = {
+  let localRow = {
     id: 'local:last',
     run_id: '',
     local: true,
@@ -1098,7 +1104,8 @@ test('My Replays modal surfaces saved local replay when cloud list is empty, ded
   let serverReplays = [];
   let played = null;
   let downloaded = null;
-  let uploaded = null;
+  let autoSynced = null;
+  let deleted = null;
   let badgeCount = -1;
 
   const modal = createReplayHistoryModal({
@@ -1118,8 +1125,8 @@ test('My Replays modal surfaces saved local replay when cloud list is empty, ded
     onDownloadReplay: (r) => {
       downloaded = r;
     },
-    onUploadLocal: async (r) => {
-      uploaded = r;
+    onAutoSyncLocal: async (r) => {
+      autoSynced = r;
       serverReplays = [
         {
           id: 'abcdef0123456789abcdef01',
@@ -1137,40 +1144,56 @@ test('My Replays modal surfaces saved local replay when cloud list is empty, ded
       ];
       return { ok: true };
     },
+    onDeleteReplay: async (r) => {
+      deleted = r;
+      serverReplays = [];
+      localRow = null;
+    },
     onCountChange: (n) => {
       badgeCount = n;
     },
   });
 
+  // Transparent auto-sync: opening/refreshing uploads local replay automatically with zero manual Sync button
   await modal.refresh();
-  assert.equal(
-    listEl.children.length,
-    1,
-    'Saved local replay must appear in My Replays even when cloud list is empty'
-  );
+  assert.equal(autoSynced?.local, true, 'Unsynced local replay must auto-sync transparently');
+  assert.equal(listEl.children.length, 1, 'After auto-sync, server replay must deduplicate against local replay');
+  assert.equal(listEl.children[0].dataset.replayId, 'abcdef0123456789abcdef01');
   assert.equal(emptyEl.classList.contains('is-hidden'), true);
-  assert.match(statusEl.textContent, /1 LOCAL/);
+  assert.equal(statusEl.textContent, 'CLOUD · 1 / 20');
   assert.equal(badgeCount, 1);
 
   const rowButtons = listEl.children[0].querySelectorAll('button');
-  assert.equal(rowButtons.length, 3, 'Local row with online cloud should expose Play, Sync, and Download buttons');
+  assert.equal(rowButtons.length, 3, 'Row should expose Play, Download, and Delete (zero manual Sync button)');
   rowButtons[0].click();
-  assert.equal(played?.local, true);
-  rowButtons[2].click();
-  assert.equal(downloaded?.local, true);
-
-  // Clicking Sync uploads local replay and refreshes list; fingerprint deduplication prevents duplicate row
+  assert.equal(played?.id, 'abcdef0123456789abcdef01');
   rowButtons[1].click();
+  assert.equal(downloaded?.id, 'abcdef0123456789abcdef01');
+
+  // Clicking Delete removes from player view
+  rowButtons[2].click();
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(uploaded?.local, true);
-  assert.equal(listEl.children.length, 1, 'After sync, server replay must deduplicate against local replay');
-  assert.equal(listEl.children[0].dataset.replayId, 'abcdef0123456789abcdef01');
-  assert.equal(statusEl.textContent, 'CLOUD · 1 / 20');
+  assert.equal(deleted?.id, 'abcdef0123456789abcdef01');
+  assert.equal(listEl.children.length, 0);
+  assert.equal(statusEl.textContent, 'CLOUD · 0 / 20');
 
   // Offline / cloud-off / run_id dedup branches
   let cloudFlag = false;
   let offlineFlag = true;
-  const localWithRunId = { ...localRow, id: 'run_same_id', run_id: 'run_same_id' };
+  const localWithRunId = {
+    id: 'run_same_id',
+    run_id: 'run_same_id',
+    local: true,
+    seed: 123456,
+    sector_id: 1,
+    total_ticks: 180,
+    duration_ms: 3000,
+    score: 500,
+    outcome: 'PLAYING',
+    sim_version: SIM_COMPAT_VERSION,
+    app_version: '0.5.0',
+    created_at: '2026-12-03T11:30:00.000Z',
+  };
   const modalOffline = createReplayHistoryModal({
     doc,
     listReplays: async () => ({
@@ -1273,4 +1296,53 @@ test('replayRecorder.readLastReplaySummary & readLastReplayForUpload cover stora
   const memUpload = await liveRec.readLastReplayForUpload({ storage: emptyStorage });
   assert.equal(memUpload.compressedBytes, null);
   assert.equal(memUpload.recording.totalTicks, 2);
+
+  // clearLastReplay removes both localStorage slot and idle in-memory recording
+  liveRec.stop();
+  liveRec.clearLastReplay({ storage: gzStorage });
+  assert.equal(gzStorage.getItem(LAST_REPLAY_STORAGE_KEY), null);
+  assert.equal(await liveRec.readLastReplaySummary({ storage: gzStorage }), null);
+});
+
+test('replayCloud.deleteReplay soft-deletes server replay and removes local outbox entries safely', async () => {
+  const storage = makeStorage();
+  const seenCalls = [];
+  const cloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: { location: { protocol: 'https:', hostname: 'game.example' } },
+    nav: { onLine: true, webdriver: false },
+    storage,
+    fetchFn: async (url, opts) => {
+      seenCalls.push({ url, method: opts.method, body: opts.body, headers: opts.headers });
+      if (String(opts.body).includes('deadbeef00000000')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, soft_deleted: true, player_deleted_at: '2026-12-03T15:00:00Z' }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false, error: 'not_found' }) };
+    },
+  });
+
+  const badId = await cloud.deleteReplay('../evil');
+  assert.equal(badId.ok, false);
+  assert.equal(badId.status, 400);
+
+  const okDel = await cloud.deleteReplay('deadbeef0000000011223344');
+  assert.equal(okDel.ok, true);
+  assert.equal(okDel.softDeleted, true);
+  assert.equal(okDel.playerDeletedAt, '2026-12-03T15:00:00Z');
+  assert.match(seenCalls[0].body, /action=player_delete/);
+  assert.ok(seenCalls[0].headers['X-IB-Player-Token']);
+
+  const missDel = await cloud.deleteReplay('000000000000000011223344');
+  assert.equal(missDel.ok, false);
+  assert.equal(missDel.status, 404);
+
+  // Pending outbox deletion (local-only)
+  const localOut = await cloud.deleteReplay('', { pendingRunId: 'run_local_pending_1' });
+  assert.equal(localOut.ok, true);
+  assert.equal(localOut.localOnly, true);
+  cloud.dispose();
 });

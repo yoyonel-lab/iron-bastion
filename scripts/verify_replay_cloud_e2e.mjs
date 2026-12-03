@@ -102,25 +102,36 @@ async function runPreexistingLocalConsistencyFlow(baseUrl, outDir, gpu) {
       `(async () => {
       const watchVisible = !document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden');
       document.getElementById('btn-my-replays').click();
-      await new Promise((r) => setTimeout(r, 350));
+      const deadline = performance.now() + 6000;
+      while (performance.now() < deadline) {
+        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
+        if (st === 'CLOUD · 1 / 20') break;
+        await new Promise((r) => setTimeout(r, 60));
+      }
       const rows = [...document.querySelectorAll('#my-replays-list .my-rep-row')];
-      const statusBefore = document.getElementById('my-replays-status-chip')?.textContent || '';
-      const hasLocalChip = Boolean(document.querySelector('#my-replays-list .my-rep-local-chip'));
-      const hasSyncBtn = Boolean(document.querySelector('#my-replays-list .my-rep-sync-btn'));
+      const badgeEl = document.getElementById('my-replays-badge');
       return {
         watchVisible,
-        rowCountBefore: rows.length,
-        statusBefore,
-        hasLocalChip,
-        hasSyncBtn,
+        rowCount: rows.length,
+        status: document.getElementById('my-replays-status-chip')?.textContent || '',
+        hasLocalChip: Boolean(document.querySelector('#my-replays-list .my-rep-local-chip')),
+        hasSyncBtn: Boolean(document.querySelector('#my-replays-list .my-rep-sync-btn')),
+        hasRetryBtn: Boolean(document.getElementById('btn-my-replays-sync')),
+        hasDelBtn: Boolean(document.querySelector('#my-replays-list .my-rep-del-btn')),
+        badgeVisible: Boolean(badgeEl && !badgeEl.classList.contains('is-hidden')),
+        badgeText: badgeEl?.textContent || '',
       };
     })()`
     );
     assert.equal(check.watchVisible, true, 'WATCH LAST REPLAY must be visible when local replay exists');
-    assert.equal(check.rowCountBefore, 1, 'MY REPLAYS must show the local replay instead of empty state');
-    assert.equal(check.hasLocalChip, true, 'Local replay row must display LOCAL chip');
-    assert.equal(check.hasSyncBtn, true, 'Local replay row must expose Sync button when cloud online');
-    assert.match(check.statusBefore, /CLOUD · 0 \/ 20 · 1 LOCAL/);
+    assert.equal(check.rowCount, 1, 'MY REPLAYS must transparently auto-sync & deduplicate local replay');
+    assert.equal(check.status, 'CLOUD · 1 / 20', 'Local replay must auto-sync silently with zero manual click');
+    assert.equal(check.hasLocalChip, false, 'LOCAL chip must clear automatically after transparent sync');
+    assert.equal(check.hasSyncBtn, false, 'Manual row Sync button must NOT exist');
+    assert.equal(check.hasRetryBtn, false, 'Manual RETRY SYNC button must NOT exist');
+    assert.equal(check.hasDelBtn, true, 'Row must expose player Delete button');
+    assert.equal(check.badgeVisible, true, '#my-replays-badge must be visible after transparent auto-sync');
+    assert.equal(check.badgeText, '1', '#my-replays-badge must show synced count');
     await savePng(sess, outDir, '00_desktop_local_replay_in_modal.png');
 
     // Verify keyboard shortcuts (Digit2) do NOT start a mission behind the open modal
@@ -134,34 +145,33 @@ async function runPreexistingLocalConsistencyFlow(baseUrl, outDir, gpu) {
     assert.equal(keyGuard.fsm, 'TITLE', 'Digit2 behind My Replays modal must NOT launch a mission');
     assert.equal(keyGuard.modalOpen, true, 'Modal must stay open after swallowed menu shortcut');
 
-    // Click Sync -> uploads local replay to cloud & deduplicates to 1 server row + updates badge
-    const afterSync = await evalAsync(
+    // Click player Delete (✕) -> hidden from player list + local slot cleared, while server preserves soft-deleted binary
+    const afterDelete = await evalAsync(
       sess,
       `(async () => {
-      document.querySelector('#my-replays-list .my-rep-sync-btn').click();
+      document.querySelector('#my-replays-list .my-rep-del-btn').click();
       const deadline = performance.now() + 6000;
       while (performance.now() < deadline) {
         const st = document.getElementById('my-replays-status-chip')?.textContent || '';
-        if (st === 'CLOUD · 1 / 20') break;
+        if (st === 'CLOUD · 0 / 20') break;
         await new Promise((r) => setTimeout(r, 60));
       }
-      const badgeEl = document.getElementById('my-replays-badge');
       return {
-        statusAfter: document.getElementById('my-replays-status-chip')?.textContent || '',
-        rowCountAfter: document.querySelectorAll('#my-replays-list .my-rep-row').length,
-        hasLocalChipAfter: Boolean(document.querySelector('#my-replays-list .my-rep-local-chip')),
-        badgeVisible: Boolean(badgeEl && !badgeEl.classList.contains('is-hidden')),
-        badgeText: badgeEl?.textContent || '',
+        statusAfterDelete: document.getElementById('my-replays-status-chip')?.textContent || '',
+        rowCountAfterDelete: document.querySelectorAll('#my-replays-list .my-rep-row').length,
+        watchHiddenAfterDelete: Boolean(document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden')),
       };
     })()`
     );
-    assert.equal(afterSync.statusAfter, 'CLOUD · 1 / 20');
-    assert.equal(afterSync.rowCountAfter, 1, 'Synced local replay must deduplicate against server row');
-    assert.equal(afterSync.hasLocalChipAfter, false, 'LOCAL chip must clear once archived in cloud');
-    assert.equal(afterSync.badgeVisible, true, '#my-replays-badge must be visible after sync');
-    assert.equal(afterSync.badgeText, '1', '#my-replays-badge must show synced count');
+    assert.equal(afterDelete.statusAfterDelete, 'CLOUD · 0 / 20');
+    assert.equal(afterDelete.rowCountAfterDelete, 0, 'Deleted replay must disappear from player My Replays');
+    assert.equal(
+      afterDelete.watchHiddenAfterDelete,
+      true,
+      'Deleting local replay must also clear WATCH LAST REPLAY'
+    );
     assert.equal(sess.errors.length, 0, `Local consistency errors: ${sess.errors.join('; ')}`);
-    return { ...check, ...afterSync };
+    return { ...check, ...afterDelete };
   } finally {
     await sess.close();
   }
@@ -602,14 +612,23 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
       `(async () => {
       const watchVisible = !document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden');
       document.getElementById('btn-my-replays').click();
-      await new Promise((r) => setTimeout(r, 450));
+      const deadline = performance.now() + 8000;
+      while (performance.now() < deadline) {
+        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
+        if (st === 'CLOUD · 1 / 20') break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
       const card = document.querySelector('.my-rep-card')?.getBoundingClientRect();
+      const badgeEl = document.getElementById('my-replays-badge');
       return {
         watchVisible,
-        rowCountBefore: document.querySelectorAll('#my-replays-list .my-rep-row').length,
-        statusBefore: document.getElementById('my-replays-status-chip')?.textContent || '',
+        rowCount: document.querySelectorAll('#my-replays-list .my-rep-row').length,
+        status: document.getElementById('my-replays-status-chip')?.textContent || '',
         hasLocalChip: Boolean(document.querySelector('#my-replays-list .my-rep-local-chip')),
         hasSyncBtn: Boolean(document.querySelector('#my-replays-list .my-rep-sync-btn')),
+        hasDelBtn: Boolean(document.querySelector('#my-replays-list .my-rep-del-btn')),
+        badgeVisible: Boolean(badgeEl && !badgeEl.classList.contains('is-hidden')),
+        badgeText: badgeEl?.textContent || '',
         overflowX: document.documentElement.scrollWidth > window.innerWidth,
         fitsViewport: Boolean(card && card.bottom <= window.innerHeight + 2 && card.right <= window.innerWidth + 2),
         viewportW: window.innerWidth,
@@ -621,39 +640,29 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
     })()`
     );
     assert.equal(localCheck.watchVisible, true, 'Redmi WATCH LAST REPLAY must be visible');
-    assert.equal(localCheck.rowCountBefore, 1, 'Redmi MY REPLAYS must show local replay');
-    assert.equal(localCheck.hasLocalChip, true, 'Redmi local row must show LOCAL chip');
-    assert.equal(localCheck.hasSyncBtn, true, 'Redmi local row must show Sync button');
+    assert.equal(localCheck.rowCount, 1, 'Redmi MY REPLAYS must transparently auto-sync local replay');
+    assert.equal(localCheck.status, 'CLOUD · 1 / 20');
+    assert.equal(localCheck.hasLocalChip, false);
+    assert.equal(localCheck.hasSyncBtn, false, 'Redmi must NOT expose manual Sync button');
+    assert.equal(localCheck.hasDelBtn, true, 'Redmi row must expose Delete button');
+    assert.equal(localCheck.badgeVisible, true);
+    assert.equal(localCheck.badgeText, '1');
     assert.equal(localCheck.overflowX, false, 'Redmi MY REPLAYS must have zero horizontal overflow');
     assert.equal(localCheck.fitsViewport, true, `Redmi modal must fit viewport: ${JSON.stringify(localCheck)}`);
     await savePng(sess, outDir, '12_redmi_my_replays_local.png');
-
-    // Click Sync on Redmi -> HTTP 201 -> deduplicates to CLOUD · 1 / 20
-    const syncCheck = await evalAsync(
+    await evalAsync(
       sess,
       `(async () => {
-      document.querySelector('#my-replays-list .my-rep-sync-btn').click();
-      const deadline = performance.now() + 8000;
-      while (performance.now() < deadline) {
-        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
-        if (st === 'CLOUD · 1 / 20') break;
-        await new Promise((r) => setTimeout(r, 80));
-      }
-      const badgeEl = document.getElementById('my-replays-badge');
       document.getElementById('btn-my-replays-close')?.click();
       await new Promise((r) => setTimeout(r, 150));
-      return {
-        statusAfter: document.getElementById('my-replays-status-chip')?.textContent || '',
-        rowCountAfter: document.querySelectorAll('#my-replays-list .my-rep-row').length,
-        badgeVisible: Boolean(badgeEl && !badgeEl.classList.contains('is-hidden')),
-        badgeText: badgeEl?.textContent || '',
-      };
     })()`
     );
-    assert.equal(syncCheck.statusAfter, 'CLOUD · 1 / 20');
-    assert.equal(syncCheck.rowCountAfter, 1);
-    assert.equal(syncCheck.badgeVisible, true);
-    assert.equal(syncCheck.badgeText, '1');
+    const syncCheck = {
+      statusAfter: localCheck.status,
+      rowCountAfter: localCheck.rowCount,
+      badgeVisible: localCheck.badgeVisible,
+      badgeText: localCheck.badgeText,
+    };
 
     // 2) Live gameplay run -> GAME_OVER -> non-blocking auto-upload + ARM64 A/B latency
     const runInfo = await evalAsync(
