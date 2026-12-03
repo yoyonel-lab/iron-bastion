@@ -38,6 +38,49 @@ function ib_fps_variant(float $fps): string {
     return 'danger';
 }
 
+function ib_format_bytes(int $bytes): string {
+    $b = max(0, $bytes);
+    if ($b >= 1048576) {
+        return number_format($b / 1048576.0, 2) . ' MB';
+    }
+    if ($b >= 1024) {
+        return number_format($b / 1024.0, 1) . ' KB';
+    }
+    return $b . ' B';
+}
+
+function ib_format_duration_ms(int $ms): string {
+    $totalSec = max(0.0, $ms / 1000.0);
+    $mins = (int) floor($totalSec / 60.0);
+    $secs = $totalSec - ($mins * 60.0);
+    return sprintf('%02d:%04.1f', $mins, $secs);
+}
+
+function ib_replay_sector_label(int $sectorId): string {
+    return match ($sectorId) {
+        1 => 'S1 · Orbital',
+        2 => 'S2 · Canyon',
+        3 => 'S3 · Amazon',
+        default => 'S' . max(1, $sectorId),
+    };
+}
+
+/**
+ * Mirrors JS `checkSimVersionCompat()` (src/core/replayFormat.js) for Admin Dashboard badges.
+ */
+function ib_replay_sim_compat(int $simVersion, int $currentSimVersion = 1): array {
+    $cur = $currentSimVersion > 0 ? $currentSimVersion : 1;
+    $ver = $simVersion > 0 ? $simVersion : 1;
+    $compatible = $ver === $cur;
+    return [
+        'compatible' => $compatible,
+        'replaySimVersion' => $ver,
+        'currentSimVersion' => $cur,
+        'badge' => $compatible ? ('SIM v' . $ver) : ('SIM v' . $ver . ' ⚠'),
+        'warning' => $compatible ? '' : ('SIM v' . $ver . ' ≠ v' . $cur . ' — DESYNC POSSIBLE'),
+    ];
+}
+
 function ib_aggregate_dashboard(array $sessions): array {
     $mobileCount = 0;
     $tabletCount = 0;

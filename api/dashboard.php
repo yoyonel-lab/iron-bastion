@@ -5,6 +5,8 @@ require_once __DIR__ . '/src/bootstrap.php';
 require_once __DIR__ . '/src/db.php';
 require_once __DIR__ . '/src/validator.php';
 require_once __DIR__ . '/src/repository.php';
+require_once __DIR__ . '/src/replay_validator.php';
+require_once __DIR__ . '/src/replay_repository.php';
 require_once __DIR__ . '/src/analytics.php';
 require_once __DIR__ . '/src/auth.php';
 
@@ -117,6 +119,31 @@ try {
     $page = ib_clamp_int($_GET['page'] ?? 1, 1, 500, 1);
     $format = ib_clean_str($_GET['format'] ?? 'html', 10);
 
+    $allowedTabs = ['sessions', 'replays', 'builds', 'hardware'];
+    $rawTab = strtolower(ib_clean_str($_GET['tab'] ?? '', 16));
+    $activeTab = in_array($rawTab, $allowedTabs, true) ? $rawTab : '';
+
+    $rSector = ib_clamp_int($_GET['r_sector'] ?? 0, 0, 3, 0);
+    $rMinScore = ib_clamp_int($_GET['r_min_score'] ?? 0, 0, 99999999, 0);
+    $rAppVer = ib_clean_str($_GET['r_ver'] ?? '', 32);
+    $rSimVer = ib_clamp_int($_GET['r_sim'] ?? 0, 0, 999, 0);
+    $rGpu = ib_clean_str($_GET['r_gpu'] ?? '', 24);
+    $rPlayerRaw = strtolower(trim((string) ($_GET['r_player'] ?? '')));
+    $rPlayer = substr(preg_replace('/[^a-f0-9]/', '', $rPlayerRaw) ?? '', 0, 64);
+    $rOutcome = strtoupper(ib_clean_str($_GET['r_outcome'] ?? '', 24));
+    if (!preg_match('/^[A-Z0-9_]{1,24}$/', $rOutcome)) {
+        $rOutcome = '';
+    }
+    $rVisRaw = strtolower(ib_clean_str($_GET['r_vis'] ?? '', 12));
+    $rVis = in_array($rVisRaw, ['active', 'hidden'], true) ? $rVisRaw : '';
+    $rQuery = ib_clean_str($_GET['r_q'] ?? '', 64);
+    $allowedRSorts = ['newest', 'score_desc', 'duration_desc', 'size_desc', 'oldest'];
+    $rSortRaw = strtolower(ib_clean_str($_GET['r_sort'] ?? 'newest', 24));
+    $rSort = in_array($rSortRaw, $allowedRSorts, true) ? $rSortRaw : 'newest';
+    $rPerPageRaw = ib_clamp_int($_GET['r_per_page'] ?? 20, 10, 100, 20);
+    $rPerPage = in_array($rPerPageRaw, $allowedPerPage, true) ? $rPerPageRaw : 20;
+    $rPage = ib_clamp_int($_GET['r_page'] ?? 1, 1, 500, 1);
+
     $filterParams = array_filter([
         'days' => (string) $days,
         'device' => $deviceFilter,
@@ -131,6 +158,22 @@ try {
         'per_page' => $perPage !== 20 ? (string) $perPage : '',
     ], static fn($v) => $v !== '');
     $qsBase = http_build_query($filterParams);
+
+    $replayFilterParams = array_filter([
+        'days' => (string) $days,
+        'tab' => 'replays',
+        'r_sector' => $rSector > 0 ? (string) $rSector : '',
+        'r_min_score' => $rMinScore > 0 ? (string) $rMinScore : '',
+        'r_ver' => $rAppVer,
+        'r_sim' => $rSimVer > 0 ? (string) $rSimVer : '',
+        'r_gpu' => $rGpu,
+        'r_player' => $rPlayer,
+        'r_outcome' => $rOutcome,
+        'r_vis' => $rVis,
+        'r_q' => $rQuery,
+        'r_sort' => $rSort !== 'newest' ? $rSort : '',
+        'r_per_page' => $rPerPage !== 20 ? (string) $rPerPage : '',
+    ], static fn($v) => $v !== '');
 
     if ($method === 'POST' && $action === 'delete') {
         $postedCsrf = (string) ($_POST['csrf'] ?? '');
@@ -152,6 +195,31 @@ try {
         $safeTarget = $selfPath . ($returnQs !== '' ? ('?' . $returnQs) : '');
         if (!str_starts_with($safeTarget, '/') || str_starts_with($safeTarget, '//')) {
             $safeTarget = '/api/dashboard.php';
+        }
+        header('Location: ' . $safeTarget);
+        exit;
+    }
+
+    if ($method === 'POST' && $action === 'delete_replay') {
+        $postedCsrf = (string) ($_POST['csrf'] ?? '');
+        if (!hash_equals($csrfToken, $postedCsrf)) {
+            http_response_code(403);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo "Forbidden (invalid CSRF token).\n";
+            exit;
+        }
+        $delReplayId = ib_normalize_replay_id(is_string($_POST['replay_id'] ?? null) ? $_POST['replay_id'] : null);
+        if ($delReplayId !== null) {
+            ib_delete_replay($pdo, $dataDir, $delReplayId);
+        }
+        $returnParams = $replayFilterParams;
+        if ($rPage > 1) {
+            $returnParams['r_page'] = (string) $rPage;
+        }
+        $returnQs = http_build_query($returnParams);
+        $safeTarget = $selfPath . ($returnQs !== '' ? ('?' . $returnQs) : '') . '#replays';
+        if (!str_starts_with($safeTarget, '/') || str_starts_with($safeTarget, '//')) {
+            $safeTarget = '/api/dashboard.php?tab=replays#replays';
         }
         header('Location: ' . $safeTarget);
         exit;
@@ -212,6 +280,48 @@ try {
         || $errorsFilter !== ''
         || $searchQuery !== ''
         || $sortKey !== 'newest';
+
+    $replayQuotas = ib_replay_quotas();
+    $replayStats = ib_replay_storage_stats($pdo);
+    $replayOptions = ib_list_replay_filter_options($pdo);
+    $replayFilters = [
+        'days' => $days > 0 ? $days : null,
+        'sector_id' => $rSector > 0 ? $rSector : null,
+        'min_score' => $rMinScore > 0 ? $rMinScore : null,
+        'app_version' => $rAppVer,
+        'sim_version' => $rSimVer > 0 ? $rSimVer : null,
+        'gpu_profile' => $rGpu,
+        'player_prefix' => $rPlayer,
+        'outcome' => $rOutcome,
+        'visibility' => $rVis,
+        'q' => $rQuery,
+        'sort' => $rSort,
+    ];
+    $replayOffset = ($rPage - 1) * $rPerPage;
+    $replayListRes = ib_list_replays($pdo, $replayFilters, $rPerPage, $replayOffset, true);
+    $totalReplays = (int) $replayListRes['total'];
+    $rTotalPages = max(1, (int) ceil($totalReplays / $rPerPage));
+    if ($rPage > $rTotalPages) {
+        $rPage = $rTotalPages;
+        $replayOffset = ($rPage - 1) * $rPerPage;
+        $replayListRes = ib_list_replays($pdo, $replayFilters, $rPerPage, $replayOffset, true);
+    }
+    $pagedReplays = $replayListRes['replays'];
+    $hasActiveReplayFilters = $rSector > 0
+        || $rMinScore > 0
+        || $rAppVer !== ''
+        || $rSimVer > 0
+        || $rGpu !== ''
+        || $rPlayer !== ''
+        || $rOutcome !== ''
+        || $rVis !== ''
+        || $rQuery !== ''
+        || $rSort !== 'newest'
+        || $rPerPage !== 20;
+
+    if ($activeTab === '' && $hasActiveReplayFilters) {
+        $activeTab = 'replays';
+    }
 
     header('Content-Type: text/html; charset=utf-8');
     require __DIR__ . '/views/dashboard.php';

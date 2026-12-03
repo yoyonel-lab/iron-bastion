@@ -220,12 +220,12 @@ function ib_prune_replays_in_tx(PDO $pdo, string $dataDir, array $quotas, string
         }
     }
 
-    // 2. Per-player FIFO cap (default 20 runs/player)
+    // 2. Per-player FIFO cap (default 20 visible runs/player; soft-deleted runs remain preserved for Admin)
     $maxPerPlayer = max(1, (int) ($quotas['maxPerPlayer'] ?? IB_REPLAY_DEFAULT_MAX_PER_PLAYER));
     if ($playerHash !== '') {
         $pSel = $pdo->prepare(
             'SELECT id, sha256 FROM replays
-             WHERE player_hash = ?
+             WHERE player_hash = ? AND player_deleted_at IS NULL
              ORDER BY created_at DESC, id DESC
              LIMIT -1 OFFSET ?'
         );
@@ -475,6 +475,9 @@ function ib_format_replay_row(array $row, bool $isAdmin): array {
     if ($isAdmin) {
         $out['player_id_short'] = substr((string) ($row['player_hash'] ?? ''), 0, 10);
         $out['file_relpath'] = (string) ($row['file_relpath'] ?? '');
+        $out['player_deleted_at'] = isset($row['player_deleted_at']) && $row['player_deleted_at'] !== null && $row['player_deleted_at'] !== ''
+            ? (string) $row['player_deleted_at']
+            : null;
     }
     return $out;
 }
@@ -500,12 +503,20 @@ function ib_list_replays(
         }
         $where[] = 'player_hash = ?';
         $params[] = $pHash;
+        $where[] = 'player_deleted_at IS NULL';
         $cap = max(1, min(IB_REPLAY_DEFAULT_MAX_PER_PLAYER, $limit));
     } else {
         $cap = max(1, min(200, $limit));
-        if (isset($filters['player_prefix']) && preg_match('/^[a-f0-9]{4,64}$/', (string) $filters['player_prefix'])) {
+        $rawPlayerPrefix = strtolower(trim((string) ($filters['player_prefix'] ?? '')));
+        if ($rawPlayerPrefix !== '' && preg_match('/^[a-f0-9]{2,64}$/', $rawPlayerPrefix)) {
             $where[] = "player_hash LIKE ? ESCAPE '\\'";
-            $params[] = ib_escape_like((string) $filters['player_prefix']) . '%';
+            $params[] = ib_escape_like($rawPlayerPrefix) . '%';
+        }
+        $vis = strtolower(trim((string) ($filters['visibility'] ?? '')));
+        if ($vis === 'active') {
+            $where[] = 'player_deleted_at IS NULL';
+        } elseif ($vis === 'hidden') {
+            $where[] = 'player_deleted_at IS NOT NULL';
         }
     }
 
@@ -546,6 +557,13 @@ function ib_list_replays(
             $params[] = $sec;
         }
     }
+    if (isset($filters['min_score']) && is_numeric($filters['min_score'])) {
+        $minScore = (int) $filters['min_score'];
+        if ($minScore > 0) {
+            $where[] = 'score >= ?';
+            $params[] = $minScore;
+        }
+    }
     if (isset($filters['days']) && is_numeric($filters['days']) && (int) $filters['days'] > 0) {
         $days = min(365, (int) $filters['days']);
         $where[] = 'created_at >= ?';
@@ -553,18 +571,27 @@ function ib_list_replays(
     }
     if (!empty($filters['q'])) {
         $like = '%' . ib_escape_like(ib_clean_str((string) $filters['q'], 64)) . '%';
-        $where[] = "(id LIKE ? ESCAPE '\\' OR run_id LIKE ? ESCAPE '\\' OR session_id LIKE ? ESCAPE '\\' OR git_sha LIKE ? ESCAPE '\\' OR gpu_profile LIKE ? ESCAPE '\\')";
-        array_push($params, $like, $like, $like, $like, $like);
+        $where[] = "(id LIKE ? ESCAPE '\\' OR run_id LIKE ? ESCAPE '\\' OR session_id LIKE ? ESCAPE '\\' OR git_sha LIKE ? ESCAPE '\\' OR gpu_profile LIKE ? ESCAPE '\\' OR app_version LIKE ? ESCAPE '\\')";
+        array_push($params, $like, $like, $like, $like, $like, $like);
     }
 
     $whereSql = ' WHERE ' . implode(' AND ', $where);
     $safeOffset = max(0, $offset);
 
+    $sortKey = strtolower(trim((string) ($filters['sort'] ?? 'newest')));
+    $orderSql = match ($sortKey) {
+        'oldest' => 'created_at ASC, id ASC',
+        'score_desc' => 'score DESC, created_at DESC, id DESC',
+        'duration_desc' => 'duration_ms DESC, created_at DESC, id DESC',
+        'size_desc' => 'size_bytes DESC, created_at DESC, id DESC',
+        default => 'created_at DESC, id DESC',
+    };
+
     $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM replays' . $whereSql);
     $cntStmt->execute($params);
     $total = (int) $cntStmt->fetchColumn();
 
-    $sql = 'SELECT * FROM replays' . $whereSql . ' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?';
+    $sql = 'SELECT * FROM replays' . $whereSql . ' ORDER BY ' . $orderSql . ' LIMIT ? OFFSET ?';
     $stmt = $pdo->prepare($sql);
     $idx = 1;
     foreach ($params as $p) {
@@ -587,6 +614,37 @@ function ib_list_replays(
     ];
 }
 
+/**
+ * Returns distinct non-expired replay filter option values for the Admin Dashboard.
+ */
+function ib_list_replay_filter_options(PDO $pdo): array {
+    $now = time();
+
+    $verStmt = $pdo->prepare('SELECT DISTINCT app_version FROM replays WHERE expires_at > ? AND app_version != ""');
+    $verStmt->execute([$now]);
+    $appVersions = array_values(array_map('strval', $verStmt->fetchAll(PDO::FETCH_COLUMN)));
+    usort($appVersions, static fn(string $a, string $b): int => version_compare($b, $a));
+
+    $simStmt = $pdo->prepare('SELECT DISTINCT sim_version FROM replays WHERE expires_at > ? ORDER BY sim_version DESC');
+    $simStmt->execute([$now]);
+    $simVersions = array_values(array_map('intval', $simStmt->fetchAll(PDO::FETCH_COLUMN)));
+
+    $gpuStmt = $pdo->prepare('SELECT DISTINCT gpu_profile FROM replays WHERE expires_at > ? AND gpu_profile != "" ORDER BY gpu_profile ASC');
+    $gpuStmt->execute([$now]);
+    $gpuProfiles = array_values(array_map('strval', $gpuStmt->fetchAll(PDO::FETCH_COLUMN)));
+
+    $outStmt = $pdo->prepare('SELECT DISTINCT outcome FROM replays WHERE expires_at > ? AND outcome != "" ORDER BY outcome ASC');
+    $outStmt->execute([$now]);
+    $outcomes = array_values(array_map('strval', $outStmt->fetchAll(PDO::FETCH_COLUMN)));
+
+    return [
+        'app_versions' => $appVersions,
+        'sim_versions' => $simVersions,
+        'gpu_profiles' => $gpuProfiles,
+        'outcomes' => $outcomes,
+    ];
+}
+
 function ib_get_replay_by_id(PDO $pdo, string $id): ?array {
     if (!preg_match('/^[a-f0-9]{16,32}$/', $id)) {
         return null;
@@ -595,6 +653,31 @@ function ib_get_replay_by_id(PDO $pdo, string $id): ?array {
     $stmt->execute([$id]);
     $row = $stmt->fetch();
     return is_array($row) ? $row : null;
+}
+
+/**
+ * Soft-deletes a replay from the owning player's view (`player_deleted_at = UTC ISO`),
+ * preserving both the SQLite row and the off-webroot `.ibr2` blob for Admin observability.
+ */
+function ib_soft_delete_replay_for_player(PDO $pdo, string $id, string $playerHash): array {
+    if (!preg_match('/^[a-f0-9]{16,32}$/', $id) || !preg_match('/^[a-f0-9]{64}$/', $playerHash)) {
+        return ['ok' => false, 'status' => 400, 'error' => 'invalid_id'];
+    }
+    $row = ib_get_replay_by_id($pdo, $id);
+    if ($row === null) {
+        return ['ok' => false, 'status' => 404, 'error' => 'not_found'];
+    }
+    if (!hash_equals((string) $row['player_hash'], $playerHash)) {
+        return ['ok' => false, 'status' => 403, 'error' => 'forbidden'];
+    }
+    $existingDel = $row['player_deleted_at'] ?? null;
+    if (is_string($existingDel) && $existingDel !== '') {
+        return ['ok' => true, 'status' => 200, 'id' => $id, 'player_deleted_at' => $existingDel];
+    }
+    $nowIso = gmdate('Y-m-d\TH:i:s\Z');
+    $stmt = $pdo->prepare('UPDATE replays SET player_deleted_at = ? WHERE id = ? AND player_hash = ?');
+    $stmt->execute([$nowIso, $id, $playerHash]);
+    return ['ok' => true, 'status' => 200, 'id' => $id, 'player_deleted_at' => $nowIso];
 }
 
 /**

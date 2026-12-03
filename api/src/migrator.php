@@ -8,7 +8,7 @@ declare(strict_types=1);
  * and caches the latest version in `PRAGMA user_version` for O(1) fast-path checks on hot HTTP requests.
  */
 
-const IB_LATEST_SCHEMA_VERSION = 7;
+const IB_LATEST_SCHEMA_VERSION = 8;
 
 function ib_migrations_dir(): string {
     return dirname(__DIR__) . '/migrations';
@@ -107,6 +107,12 @@ function ib_bootstrap_legacy_migrations(PDO $pdo, array $migrations): void {
     }
     if (isset($byVer[7]) && ib_table_exists($pdo, 'replays')) {
         $ins->execute([7, $byVer[7], $now]);
+    }
+    if (isset($byVer[8]) && ib_table_exists($pdo, 'replays')) {
+        $rCols = ib_table_columns($pdo, 'replays');
+        if (isset($rCols['player_deleted_at'])) {
+            $ins->execute([8, $byVer[8], $now]);
+        }
     }
 }
 

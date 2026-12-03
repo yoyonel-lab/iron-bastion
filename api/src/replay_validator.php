@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 const IB_REPLAY_MAGIC = 0x32524249; // 'IBR2' little-endian uint32
 const IB_REPLAY_VERSION = 2;
+const IB_REPLAY_CURRENT_SIM_VERSION = 1; // SSOT parity with SIM_COMPAT_VERSION in src/core/replayFormat.js
 const IB_REPLAY_TICK_HZ = 60;
 const IB_REPLAY_HEADER_BYTES = 32;
 const IB_REPLAY_BYTES_PER_TICK = 8;

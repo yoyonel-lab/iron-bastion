@@ -188,6 +188,36 @@ function ib_handle_replay_delete(PDO $pdo, string $dataDir): void {
     ib_replay_json(200, ['ok' => true, 'deleted' => true, 'id' => $id]);
 }
 
+function ib_handle_replay_player_delete(PDO $pdo, string $dataDir): void {
+    if (!ib_is_same_origin_request()) {
+        ib_replay_json(403, ['ok' => false, 'error' => 'forbidden_origin']);
+    }
+    if (!ib_check_rate_limit($pdo, $dataDir . '|replay_read', 120, 600)) {
+        header('Retry-After: 600');
+        ib_replay_json(429, ['ok' => false, 'error' => 'rate_limited']);
+    }
+    $playerToken = ib_read_player_token_header()
+        ?? ib_normalize_player_token(is_string($_POST['player_token'] ?? null) ? $_POST['player_token'] : null);
+    if ($playerToken === null) {
+        ib_replay_json(401, ['ok' => false, 'error' => 'missing_player_token']);
+    }
+    $id = ib_normalize_replay_id(is_string($_POST['id'] ?? null) ? $_POST['id'] : null);
+    if ($id === null) {
+        ib_replay_json(400, ['ok' => false, 'error' => 'invalid_id']);
+    }
+    $res = ib_soft_delete_replay_for_player($pdo, $id, ib_hash_player_token($playerToken));
+    if (!$res['ok']) {
+        ib_replay_json((int) $res['status'], ['ok' => false, 'error' => $res['error']]);
+    }
+    ib_replay_json(200, [
+        'ok' => true,
+        'deleted' => true,
+        'soft_deleted' => true,
+        'id' => $id,
+        'player_deleted_at' => $res['player_deleted_at'],
+    ]);
+}
+
 function ib_handle_replay_list(PDO $pdo, string $dataDir): void {
     $scope = strtolower(trim((string) ($_GET['scope'] ?? 'player')));
     $auth = ib_resolve_admin_auth($pdo, $dataDir);
@@ -204,9 +234,12 @@ function ib_handle_replay_list(PDO $pdo, string $dataDir): void {
             'gpu_profile' => $_GET['gpu_profile'] ?? '',
             'session_id' => $_GET['session_id'] ?? '',
             'sector_id' => $_GET['sector_id'] ?? null,
+            'min_score' => $_GET['min_score'] ?? null,
             'days' => $_GET['days'] ?? null,
             'q' => $_GET['q'] ?? '',
             'player_prefix' => $_GET['player'] ?? '',
+            'visibility' => $_GET['visibility'] ?? '',
+            'sort' => $_GET['sort'] ?? 'newest',
         ];
         $limit = ib_clamp_int($_GET['limit'] ?? 50, 1, 200, 50);
         $offset = ib_clamp_int($_GET['offset'] ?? 0, 0, 100000, 0);
@@ -246,6 +279,9 @@ function ib_handle_replay_download(PDO $pdo, string $dataDir): void {
         $callerHash = ib_hash_player_token((string) $playerToken);
         if (!hash_equals((string) $row['player_hash'], $callerHash)) {
             ib_replay_json(403, ['ok' => false, 'error' => 'forbidden']);
+        }
+        if (!empty($row['player_deleted_at'])) {
+            ib_replay_json(404, ['ok' => false, 'error' => 'not_found']);
         }
     }
 
@@ -289,6 +325,9 @@ try {
         $postAction = strtolower(trim((string) ($_POST['action'] ?? 'upload')));
         if ($postAction === 'delete') {
             ib_handle_replay_delete($pdo, $dataDir);
+        }
+        if ($postAction === 'player_delete') {
+            ib_handle_replay_player_delete($pdo, $dataDir);
         }
         ib_handle_replay_upload($pdo, $dataDir, $quotas);
     }
