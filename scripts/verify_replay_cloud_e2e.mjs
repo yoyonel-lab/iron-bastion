@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Live WebGL2 E2E verification for ADR-0012 Lot 2 (Client Auto-Upload + My Replays):
- * - Spins up the real Apache/PHP 8.1 + SQLite Docker API sandbox (same-origin) AND static `./scripts/serve.sh` offline check.
+ * - Spins up the real Apache/PHP 8.3 + SQLite Docker API sandbox (same-origin) AND static `./scripts/serve.sh` offline check.
  * - Desktop Vulkan 1600x900:
  *   1. Start Screen with `MY REPLAYS` + `IMPORT .IBR2` (0 errors)
  *   2. Real gameplay run -> VICTORY -> non-blocking auto-upload HTTP 201 + live main-thread A/B ms measurement

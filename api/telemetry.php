@@ -37,7 +37,12 @@ if (strlen($raw) > 8192) {
     exit;
 }
 
-$decoded = json_decode($raw, true);
+if (function_exists('json_validate') && !json_validate($raw, 16)) {
+    http_response_code(400);
+    exit;
+}
+
+$decoded = json_decode($raw, true, 16);
 if (!is_array($decoded)) {
     http_response_code(400);
     exit;

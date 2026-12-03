@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Full-stack Security, Integration & E2E test for Iron Bastion telemetry using an ephemeral
- * Docker `php:8.1-apache` container (o2switch stack parity: Apache + .htaccess + PHP 8.1 + PDO SQLite)
+ * Docker `php:8.3-apache` container (o2switch stack parity: Apache + .htaccess + PHP 8.3 + PDO SQLite)
  * paired with real headless Chrome WebGL2 + local CLI report verification.
  */
 import assert from 'node:assert/strict';
@@ -18,7 +18,7 @@ import { buildApacheVhostConf } from './serve_telemetry_local.mjs';
 import { queryTelemetrySessions, summarizeTelemetrySessions, formatTelemetryReport } from './telemetry_report.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.1-apache';
+const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
 const SCREENSHOT_DIR = process.env.TELEMETRY_SHOT_DIR || '';
 const SAMPLE_WRITE_KEY = crypto.randomBytes(16).toString('hex');
 
@@ -181,7 +181,7 @@ function assertPhpLintInContainer(containerName) {
     const out = execDocker(['exec', containerName, 'php', '-l', `/var/www/html/${f}`]);
     assert.match(out, /No syntax errors detected/, `PHP lint failed for ${f}: ${out}`);
   }
-  console.log(`✔ PHP 8.1 syntax lint PASS (${files.length} files)`);
+  console.log(`✔ PHP 8.3 syntax lint PASS (${files.length} files)`);
 }
 
 async function assertHtaccessSecurity(baseUrl, containerName) {
@@ -517,11 +517,11 @@ try {
 PHP
 )
 
-    # 6. ib_resolve_data_dir() resolves off-webroot iron-bastion-releases/<TS>/api/src -> ../iron-bastion-data
+    # 6. ib_resolve_data_dir() resolves off-webroot iron-bastion-releases/<TS>/api/src -> ../iron-bastion-data & PHP 8.3 json_validate
     rm -rf /tmp/mig_offweb
     mkdir -p /tmp/mig_offweb/iron-bastion-releases/20261203T180507Z/api
     cp -r /var/www/html/api/src /tmp/mig_offweb/iron-bastion-releases/20261203T180507Z/api/src
-    OFFWEB_OUT=$(IB_TELEMETRY_DATA_DIR="" php -r 'require "/tmp/mig_offweb/iron-bastion-releases/20261203T180507Z/api/src/db.php"; echo ib_resolve_data_dir();')
+    OFFWEB_OUT=$(IB_TELEMETRY_DATA_DIR="" php -r 'require "/tmp/mig_offweb/iron-bastion-releases/20261203T180507Z/api/src/db.php"; echo ib_resolve_data_dir() . ":JV=" . (function_exists("json_validate") && json_validate("{\"ok\":true}") && !json_validate("{bad}") ? "OK" : "NO");')
 
     echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT|OFFWEB=$OFFWEB_OUT"
   `;
@@ -533,11 +533,11 @@ PHP
   assert.match(out, /FC=FAIL_CLOSED:CSV_OK/, `Expected fail-closed data dir + CSV guard, got: ${out}`);
   assert.match(
     out,
-    /OFFWEB=\/tmp\/mig_offweb\/iron-bastion-data/,
-    `Expected off-webroot releases data dir resolution, got: ${out}`
+    /OFFWEB=\/tmp\/mig_offweb\/iron-bastion-data:JV=OK/,
+    `Expected off-webroot releases data dir resolution + PHP 8.3 json_validate, got: ${out}`
   );
   console.log(
-    '✔ Migrations (v1->v7, v4->v7, rollback), incremental_vacuum, off-webroot & fail-closed data dir PASS'
+    '✔ Migrations (v1->v7, v4->v7, rollback), incremental_vacuum, off-webroot, json_validate & fail-closed PASS'
   );
 }
 
@@ -662,7 +662,7 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
     await captureScreenshot(dash.call, SCREENSHOT_DIR, 'dashboard_wa_hist_open.png');
   }
   await dash.close();
-  console.log('✔ Full E2E Chrome WebGL2 -> Apache/PHP 8.1 -> SQLite -> Dashboard (0 CSP/console errors) PASS');
+  console.log('✔ Full E2E Chrome WebGL2 -> Apache/PHP 8.3 -> SQLite -> Dashboard (0 CSP/console errors) PASS');
 }
 
 async function main() {

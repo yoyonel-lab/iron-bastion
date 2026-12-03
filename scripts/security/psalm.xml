@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <psalm
-    phpVersion="8.1"
+    phpVersion="8.3"
     errorLevel="4"
     findUnusedBaselineEntry="false"
     findUnusedCode="false"

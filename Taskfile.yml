@@ -33,7 +33,7 @@ tasks:
       - node --env-file-if-exists=.env ./scripts/qr_urls.mjs --prod {{.QR_ARGS}}
 
   play:
-    desc: Lancer le jeu en local ISO prod (Docker PHP 8.1 + SQLite + Replays Cloud + Télémétrie, fallback statique si Docker off)
+    desc: Lancer le jeu en local ISO prod (Docker PHP 8.3 + SQLite + Replays Cloud + Télémétrie, fallback statique si Docker off)
     cmds:
       - node ./scripts/serve_telemetry_local.mjs --host "{{.HOST}}" --port "{{.PORT}}" --open --fallback-static {{.CLI_ARGS}}
 
@@ -656,7 +656,7 @@ tasks:
       - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}" "dist"
 
   play:prod:
-    desc: Construire dist/, lancer le serveur ISO prod (Docker PHP 8.1 + SQLite + Replays) et ouvrir dans le navigateur
+    desc: Construire dist/, lancer le serveur ISO prod (Docker PHP 8.3 + SQLite + Replays) et ouvrir dans le navigateur
     cmds:
       - task: build:prod
       - node ./scripts/serve_telemetry_local.mjs --host "{{.HOST}}" --port "{{.PORT}}" --docroot "dist" --open --fallback-static {{.CLI_ARGS}}
@@ -740,23 +740,23 @@ tasks:
       - ./scripts/telemetry_o2switch.sh migrate
 
   telemetry:serve:
-    desc: Lancer le dashboard télémétrie + jeu en local via Docker php:8.1-apache (live reload sur http://127.0.0.1:8088)
+    desc: Lancer le dashboard télémétrie + jeu en local via Docker php:8.3-apache (live reload sur http://127.0.0.1:8088)
     cmds:
       - node ./scripts/serve_telemetry_local.mjs {{.CLI_ARGS}}
 
   test:e2e:telemetry:
-    desc: Tester E2E la chaîne télémétrie complète (Chrome WebGL2 + Docker Apache/PHP 8.1 + SQLite + Dashboard CSP + CLI)
+    desc: Tester E2E la chaîne télémétrie complète (Chrome WebGL2 + Docker Apache/PHP 8.3 + SQLite + Dashboard CSP + CLI)
     cmds:
       - node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
 
   test:e2e:telemetry:prod:
-    desc: Tester E2E le bundle production dist/ complet (Rolldown + .br + Apache/PHP 8.1 + sécurité + Chrome) avant déploiement
+    desc: Tester E2E le bundle production dist/ complet (Rolldown + .br + Apache/PHP 8.3 + sécurité + Chrome) avant déploiement
     cmds:
       - task: build:prod
       - TELEMETRY_DOCROOT="{{.ROOT_DIR}}/dist" node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
 
   test:e2e:replays:
-    desc: Tester en Docker PHP 8.1 l'API Replays IBR2 (validation binaire, dédup SHA-256, isolation joueur, admin, quotas, rate-limit)
+    desc: Tester en Docker PHP 8.3 l'API Replays IBR2 (validation binaire, dédup SHA-256, isolation joueur, admin, quotas, rate-limit)
     cmds:
       - node --test tests/replays_api.test.mjs {{.CLI_ARGS}}
 

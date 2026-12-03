@@ -10,7 +10,7 @@ import { collectBuildVersion } from './build_version.mjs';
 import { buildApacheVhostConf } from '../serve_telemetry_local.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.1-apache';
+const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
 
 function execDocker(args) {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -90,7 +90,7 @@ async function loginDashboard(baseUrl, token) {
 }
 
 /**
- * Starts an ephemeral, loopback-only Docker `php:8.1-apache` container matching o2switch
+ * Starts an ephemeral, loopback-only Docker `php:8.3-apache` container matching o2switch
  * (.htaccess + mod_rewrite + mod_headers + PDO SQLite), seeded with sample sessions and
  * returning an authenticated dashboard cookie. Always call `sandbox.close()` in `finally`.
  */
