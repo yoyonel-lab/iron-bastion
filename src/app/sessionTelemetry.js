@@ -234,7 +234,7 @@ function sendJsonPayload(endpoint, jsonStr, nav, fetchFn) {
         headers: { 'Content-Type': 'application/json' },
         body: jsonStr,
         keepalive: true,
-        credentials: 'omit',
+        credentials: 'same-origin',
       }).catch(() => {});
       return true;
     } catch {}

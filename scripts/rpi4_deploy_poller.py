@@ -4,6 +4,7 @@ import datetime
 import fcntl
 import json
 import os
+import posixpath
 import shlex
 import subprocess
 import sys
@@ -16,7 +17,7 @@ REPO = os.environ.get("IB_CD_REPO", "yoyonel-lab/iron-bastion")
 WORKFLOW_NAME = os.environ.get("IB_CD_WORKFLOW", "ci-cd")
 SSH_HOST = os.environ.get("IB_CD_SSH_HOST", "o2switch")
 REMOTE_PUBLIC_HTML = os.environ.get("IB_CD_REMOTE_PUBLIC_HTML", "public_html/iron-bastion")
-REMOTE_RELEASES_DIR = f"{REMOTE_PUBLIC_HTML}.releases"
+REMOTE_RELEASES_DIR = os.environ.get("IB_CD_REMOTE_RELEASES_DIR", "iron-bastion-releases")
 BASE_URL = os.environ.get("IB_CD_BASE_URL", "https://2026-pydbsrt.fr/iron-bastion/")
 KEEP_RELEASES = int(os.environ.get("IB_CD_KEEP_RELEASES", "5"))
 RSYNC_BWLIMIT_KBPS = os.environ.get("IB_CD_RSYNC_BWLIMIT_KBPS", "20000")
@@ -24,16 +25,24 @@ RSYNC_BWLIMIT_KBPS = os.environ.get("IB_CD_RSYNC_BWLIMIT_KBPS", "20000")
 HOME = Path.home()
 BASE_DIR = HOME / "iron-bastion-cd"
 REPO_DIR = BASE_DIR / "repo"
-STATE_FILE = HOME / ".local/state/iron-bastion-cd/last_sha.txt"
-LOCK_FILE = Path("/tmp/iron-bastion-deploy.lock")
+STATE_DIR = HOME / ".local/state/iron-bastion-cd"
+STATE_FILE = STATE_DIR / "last_sha.txt"
+_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "")
+LOCK_FILE = (
+    Path(_RUNTIME_DIR) / "iron-bastion-deploy.lock"
+    if _RUNTIME_DIR and Path(_RUNTIME_DIR).is_dir()
+    else STATE_DIR / "deploy.lock"
+)
+CMD_TIMEOUT_SEC = int(os.environ.get("IB_CD_CMD_TIMEOUT_SEC", "300"))
 
 
-def run(cmd, cwd=None, check=True, capture=False):
+def run(cmd, cwd=None, check=True, capture=False, timeout=CMD_TIMEOUT_SEC):
     return subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
         check=check,
         text=True,
+        timeout=timeout,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
@@ -62,7 +71,7 @@ def post_commit_status(sha, state, description):
 
 
 def find_latest_green_main_run():
-    data = gh_json(f"repos/{REPO}/actions/runs?branch=main&status=completed&per_page=10")
+    data = gh_json(f"repos/{REPO}/actions/runs?branch=main&status=completed&per_page=30")
     for r in data.get("workflow_runs", []):
         if r.get("name") == WORKFLOW_NAME and r.get("conclusion") == "success":
             return r
@@ -151,7 +160,8 @@ def deploy_run(run_info):
     release_id = now.strftime("%Y%m%dT%H%M%SZ")
     deployed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     remote_release = f"{REMOTE_RELEASES_DIR}/{release_id}"
-    rel_target = f"{Path(REMOTE_RELEASES_DIR).name}/{release_id}"
+    rel_target = posixpath.relpath(remote_release, posixpath.dirname(REMOTE_PUBLIC_HTML) or ".")
+    legacy_webroot_releases = f"{REMOTE_PUBLIC_HTML}.releases"
 
     print(f"Deploying main@{sha[:7]} (CI run {run_id}) -> {remote_release}", flush=True)
     ensure_repo_at_sha(sha)
@@ -200,6 +210,14 @@ def deploy_run(run_info):
             str(version_file), f"{SSH_HOST}:{remote_release}/version.json",
         ])
 
+    prev_link_target = run(
+        [
+            "ssh", "-o", "BatchMode=yes", SSH_HOST,
+            f"if [ -L {shlex.quote(REMOTE_PUBLIC_HTML)} ]; then readlink {shlex.quote(REMOTE_PUBLIC_HTML)}; fi",
+        ],
+        capture=True,
+    ).stdout.strip()
+
     switch_cmd = (
         f"set -euo pipefail; "
         f"DATA_PARENT=$(dirname \"$(readlink -f public_html 2>/dev/null || echo \"${{HOME}}/public_html\")\"); "
@@ -209,14 +227,48 @@ def deploy_run(run_info):
         f"php {shlex.quote(remote_release + '/api/migrate.php')} up; "
         f"fi; "
         f"touch {shlex.quote(remote_release)}; "
+        f"rm -rf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"ln -sfn {shlex.quote(rel_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
-        f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true; "
-        f"(ls -1dr {shlex.quote(REMOTE_RELEASES_DIR)}/* 2>/dev/null | grep -vxF {shlex.quote(remote_release)} || true) "
-        f"| tail -n +{KEEP_RELEASES} | xargs -r rm -rf"
+        f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true"
     )
     run(["ssh", "-o", "BatchMode=yes", SSH_HOST, switch_cmd])
-    verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
+    try:
+        verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
+    except Exception:
+        if prev_link_target and prev_link_target != rel_target:
+            print(
+                f"Post-swap HTTP check failed — rolling back {rel_target} -> {prev_link_target}",
+                file=sys.stderr,
+                flush=True,
+            )
+            rollback_cmd = (
+                f"set -euo pipefail; "
+                f"rm -rf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
+                f"ln -sfn {shlex.quote(prev_link_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
+                f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
+                f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true"
+            )
+            run(["ssh", "-o", "BatchMode=yes", SSH_HOST, rollback_cmd], check=False)
+        raise
+    cleanup_legacy = (
+        f"; if [ -d {shlex.quote(legacy_webroot_releases)} ]; then rm -rf {shlex.quote(legacy_webroot_releases)}; fi"
+        if REMOTE_RELEASES_DIR != legacy_webroot_releases
+        else ""
+    )
+    prune_cmd = (
+        f"set -euo pipefail; "
+        f"(ls -1dr {shlex.quote(REMOTE_RELEASES_DIR)}/* 2>/dev/null | grep -vxF {shlex.quote(remote_release)} || true) "
+        f"| tail -n +{KEEP_RELEASES} | xargs -r rm -rf"
+        f"{cleanup_legacy}"
+    )
+    run(["ssh", "-o", "BatchMode=yes", SSH_HOST, prune_cmd])
+    if REMOTE_RELEASES_DIR != legacy_webroot_releases:
+        legacy_url = f"{BASE_URL.rstrip('/')}.releases/"
+        legacy_code, _ = http_status(legacy_url)
+        print(f"Off-webroot check -> {legacy_url} (HTTP {legacy_code})", flush=True)
+        if legacy_code not in (403, 404):
+            raise RuntimeError(f"Legacy webroot releases URL still exposed: {legacy_url} returned HTTP {legacy_code}")
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(sha + "\n", encoding="utf-8")
     post_commit_status(sha, "success", f"Atomic deploy {release_id} verified HTTP 200")
@@ -225,6 +277,7 @@ def deploy_run(run_info):
 
 def main():
     force = "--force" in sys.argv
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(LOCK_FILE, "w") as lf:
         try:
             fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)

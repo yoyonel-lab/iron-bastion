@@ -1,5 +1,7 @@
 # IRON BASTION — Star Fox Inspired 3D Rail-Shooter
 
+[![ci-cd](https://github.com/yoyonel-lab/iron-bastion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yoyonel-lab/iron-bastion/actions/workflows/ci.yml)
+
 Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (sans bundler), architecture **3 moteurs découplés** (`PhysicsEngine` déterministe `60 Hz` sans Three.js, `GraphicEngine` WebGL2 haute fréquence débloqué, `AudioEngine` Web Audio 100 % procédural) pilotée par une **FSM SSOT** (13 états) et contrôles multi-plateformes (Clavier/Souris, Tactile multi-touch mobile, Manette Gamepad + rumble).
 
 > Toutes les opérations du projet passent par [Taskfile.yml](Taskfile.yml) (`task <cible>`).

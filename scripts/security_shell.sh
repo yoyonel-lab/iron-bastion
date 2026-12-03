@@ -29,10 +29,12 @@ fi
 
 echo "ShellCheck: audit de ${#SH_FILES[@]} scripts (severity=${SEVERITY})..."
 
+SHELLCHECK_IMAGE="${SHELLCHECK_IMAGE:-koalaman/shellcheck-alpine@sha256:267bcb337f0fc1ff95b8670ee44fe9bfcb0306a922fadbdf5d54df94a0060ac}"
+
 if command -v shellcheck >/dev/null 2>&1; then
   (cd "$ROOT_DIR" && shellcheck -x -P SCRIPTDIR --severity="${SEVERITY}" "${SH_FILES[@]}")
 elif command -v docker >/dev/null 2>&1; then
-  docker run --rm -v "${ROOT_DIR}:/mnt:ro" -w /mnt koalaman/shellcheck-alpine:stable \
+  docker run --rm -v "${ROOT_DIR}:/mnt:ro" -w /mnt "${SHELLCHECK_IMAGE}" \
     shellcheck -x -P SCRIPTDIR --severity="${SEVERITY}" "${SH_FILES[@]}"
 else
   echo "ERREUR: ni shellcheck ni docker disponible." >&2

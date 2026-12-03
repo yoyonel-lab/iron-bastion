@@ -372,9 +372,24 @@ test('scripts/release.mjs covers SemVer, prototype safety, BREAKING-CHANGE, chan
   // Real repo helpers run cleanly
   assert.equal(typeof findLatestSemverTag(process.cwd()), 'string');
   assert.ok(readGitCommitsSince(process.cwd(), '').length > 0);
-  assert.deepEqual(parseReleaseArgs(['--type', 'minor', '--dry-run']), { type: 'minor', dryRun: true });
+  assert.deepEqual(parseReleaseArgs([]), { type: 'auto', dryRun: true, help: false });
+  assert.deepEqual(parseReleaseArgs(['--type', 'minor', '--dry-run']), {
+    type: 'minor',
+    dryRun: true,
+    help: false,
+  });
+  assert.deepEqual(parseReleaseArgs(['--type', 'patch', '--write']), {
+    type: 'patch',
+    dryRun: false,
+    help: false,
+  });
+  assert.deepEqual(parseReleaseArgs(['--help']), { type: 'auto', dryRun: true, help: true });
+  assert.deepEqual(parseReleaseArgs(['-h']), { type: 'auto', dryRun: true, help: true });
+  assert.throws(() => parseReleaseArgs(['--unknown-flag']), /Unknown option/);
+  assert.throws(() => parseReleaseArgs(['--type']), /Invalid or missing --type/);
+  assert.throws(() => parseReleaseArgs(['--type', 'bogus']), /Invalid or missing --type/);
 
-  // Isolated temp repo dir for prependChangelog & runReleaseCli (skip, dry-run, write)
+  // Isolated temp repo dir for prependChangelog & runReleaseCli (help, skip, default dry-run, write)
   const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-release-test-'));
   try {
     fs.writeFileSync(
@@ -384,6 +399,17 @@ test('scripts/release.mjs covers SemVer, prototype safety, BREAKING-CHANGE, chan
     const logs = [];
     const logger = { log: (m) => logs.push(m) };
 
+    const helpRes = runReleaseCli(['--help'], {
+      repoRoot: tmpRepo,
+      readCommits: () => [{ sha: 'aaaaaaa', subject: 'feat(core): should not write', body: '' }],
+      findLastTag: () => 'v0.5.0',
+      logger,
+    });
+    assert.equal(helpRes.help, true);
+    assert.equal(helpRes.skipped, true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmpRepo, 'package.json'), 'utf8')).version, '0.5.0');
+    assert.equal(fs.existsSync(path.join(tmpRepo, 'CHANGELOG.md')), false);
+
     const skipped = runReleaseCli(['--type', 'auto'], {
       repoRoot: tmpRepo,
       readCommits: () => [],
@@ -392,18 +418,18 @@ test('scripts/release.mjs covers SemVer, prototype safety, BREAKING-CHANGE, chan
     });
     assert.equal(skipped.skipped, true);
 
-    const dry = runReleaseCli(['--type', 'auto', '--dry-run'], {
+    const defaultDry = runReleaseCli(['--type', 'auto'], {
       repoRoot: tmpRepo,
       readCommits: () => [{ sha: 'aaaaaaa', subject: 'feat(core): demo feature', body: '' }],
       findLastTag: () => 'v0.5.0',
       logger,
       dateIso: '2026-11-26',
     });
-    assert.equal(dry.dryRun, true);
-    assert.equal(dry.nextVersion, '0.6.0');
+    assert.equal(defaultDry.dryRun, true);
+    assert.equal(defaultDry.nextVersion, '0.6.0');
     assert.equal(JSON.parse(fs.readFileSync(path.join(tmpRepo, 'package.json'), 'utf8')).version, '0.5.0');
 
-    const written = runReleaseCli(['--type', 'auto'], {
+    const written = runReleaseCli(['--type', 'auto', '--write'], {
       repoRoot: tmpRepo,
       readCommits: () => [{ sha: 'aaaaaaa', subject: 'feat(core): demo feature', body: '' }],
       findLastTag: () => 'v0.5.0',

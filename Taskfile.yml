@@ -706,7 +706,7 @@ tasks:
     vars:
       TYPE: '{{.TYPE | default "auto"}}'
     cmds:
-      - node ./scripts/release.mjs --type "{{.TYPE}}"
+      - node ./scripts/release.mjs --type "{{.TYPE}}" --write
 
   telemetry:init-token:
     desc: Générer (ou afficher) le token privé du dashboard télémétrie sur o2switch

@@ -26,7 +26,7 @@ Un audit sécurité/stabilité de la stack télémétrie (`PHP 8.1 + SQLite + We
    - `IB_LATEST_SCHEMA_VERSION = 6` verrouillé contre la migration maximale en test unitaire + suivi booléen explicite `$txOpen` pour rollback garanti.
 4. **UI résiliente, build sûr & parité CI/CD (`api/views/login.php`, `scripts/build_prod.mjs`, `scripts/rpi4_deploy_poller.py`, `.github/workflows/ci.yml`)** :
    - Formulaire login 100 % HTML natif (zéro dépendance JS, suppression du blackout `:not(:defined)`), cache-busting `?v=<hash>` sur assets dashboard, pré-compression `.br`/`.gz` de `api/assets/dashboard.{js,css}`, tokenizer CSS single-pass sûr.
-   - Parité complète `scripts/rpi4_deploy_poller.py` ↔ `scripts/deploy_o2switch.sh` (`migrate.php up`, `pkill -USR1 lsphp`, 17 vérifications HTTP).
+   - Parité complète `scripts/rpi4_deploy_poller.py` ↔ `scripts/deploy_o2switch.sh` (`migrate.php up`, recyclage `lsphp` — `pkill -USR1` à l'époque, remplacé depuis par `pkill -TERM -u "$USER" lsphp` dans l'[ADR-0012](./0012-centralized-ibr2-replay-storage-and-admin-playback.md), et vérifications HTTP post-MEP).
    - Nouveau job CI **`qa-telemetry`** (`task build:prod` + `task test:e2e:telemetry`) + cible locale `task test:e2e:telemetry:prod` + ESLint étendu à `api/assets/**/*.js`.
 
 ## 3. Conséquences mesurées (Docker `php:8.1-apache`, 2 000 sessions SQLite)

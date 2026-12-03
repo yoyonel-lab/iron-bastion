@@ -482,11 +482,12 @@ test('createSessionTelemetry records gameplay lifecycle, flushes beacons, handle
   // Throttled non-forced flush returns false
   assert.equal(tel.flush('throttled'), false);
 
-  // Fallback to fetch when sendBeacon returns false
+  // Fallback to fetch when sendBeacon returns false (same-origin for WAF cookie parity)
   env.nav.sendBeacon = () => false;
   env.advanceMs(3000);
   assert.equal(tel.flush('fallback_fetch'), true);
   assert.equal(env.fetched.length, 1);
+  assert.equal(env.fetched[0].init.credentials, 'same-origin');
 
   // Fallback sessionId without crypto.randomUUID + disabled env path
   const noCryptoEnv = makeEnv({ host: 'localhost', coarse: false });

@@ -177,13 +177,19 @@ function ib_run_migrations(PDO $pdo, ?string $dir = null): array {
             throw new RuntimeException('Empty migration file: ' . $m['name']);
         }
         $txOpen = false;
+        $appliedNow = false;
         try {
             $pdo->exec('BEGIN IMMEDIATE');
             $txOpen = true;
-            $pdo->exec($sql);
-            $stmt = $pdo->prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)');
-            $stmt->execute([$v, $m['name'], gmdate('Y-m-d\TH:i:s\Z')]);
-            $pdo->exec('PRAGMA user_version = ' . $v);
+            $checkStmt = $pdo->prepare('SELECT 1 FROM schema_migrations WHERE version = ? LIMIT 1');
+            $checkStmt->execute([$v]);
+            if ($checkStmt->fetchColumn() === false) {
+                $pdo->exec($sql);
+                $stmt = $pdo->prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)');
+                $stmt->execute([$v, $m['name'], gmdate('Y-m-d\TH:i:s\Z')]);
+                $pdo->exec('PRAGMA user_version = ' . $v);
+                $appliedNow = true;
+            }
             $pdo->exec('COMMIT');
             $txOpen = false;
         } catch (Throwable $e) {
@@ -197,7 +203,9 @@ function ib_run_migrations(PDO $pdo, ?string $dir = null): array {
             throw $e;
         }
         $highestApplied = $v;
-        $newlyApplied[] = $m['name'];
+        if ($appliedNow) {
+            $newlyApplied[] = $m['name'];
+        }
     }
 
     if ($highestApplied > 0 && (int) $pdo->query('PRAGMA user_version')->fetchColumn() < $highestApplied) {
