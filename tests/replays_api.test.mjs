@@ -969,3 +969,83 @@ test('admin dashboard Replays view: filters, sim_version mismatch, download, CSR
     sandbox.close();
   }
 });
+
+test('migration 008 recovers cleanly when superseded 007_session_replays occupied version 7 (prod parity)', async () => {
+  const sandbox = await startLocalApiSandbox({ label: 'replays-legacy-v7-collision' });
+  try {
+    const { baseUrl, containerName } = sandbox;
+
+    // Seed exact o2switch prod state: migrations 001..006 + superseded 007_session_replays.sql (no `replays` table)
+    const seedPhp = `
+      unlink('/data/telemetry.sqlite');
+      @unlink('/data/telemetry.sqlite-wal');
+      @unlink('/data/telemetry.sqlite-shm');
+      $pdo = new PDO('sqlite:/data/telemetry.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+      $pdo->exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL;');
+      $pdo->exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)');
+      $migs = [
+        [1, '001_initial_schema.sql'],
+        [2, '002_hardware_enrichment.sql'],
+        [3, '003_drop_raw_json.sql'],
+        [4, '004_app_version.sql'],
+        [5, '005_gpu_profile_and_aa.sql'],
+        [6, '006_security_sessions_and_write_key.sql'],
+      ];
+      foreach ($migs as [$v, $name]) {
+        $pdo->exec(file_get_contents('/var/www/html/api/migrations/' . $name));
+        $pdo->prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')->execute([$v, $name, '2026-12-01T10:00:00Z']);
+      }
+      $pdo->exec('CREATE TABLE session_replays (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL)');
+      $pdo->exec("INSERT INTO session_replays (session_id) VALUES ('legacy-1'), ('legacy-2'), ('legacy-3')");
+      $pdo->exec("INSERT INTO schema_migrations (version, name, applied_at) VALUES (7, '007_session_replays.sql', '2026-12-01T11:24:45Z')");
+      $pdo->exec('PRAGMA user_version = 7');
+    `;
+    execFileSync('docker', ['exec', containerName, 'php', '-r', seedPhp], { encoding: 'utf8' });
+
+    // Status surfaces historical name drift on 007 and pending 008
+    const statusOut = execFileSync(
+      'docker',
+      ['exec', containerName, 'php', '/var/www/html/api/migrate.php', 'status'],
+      { encoding: 'utf8' }
+    );
+    assert.match(statusOut, /007\s+007_replays_store\.sql\s+\[APPLIED as 007_session_replays\.sql\]/);
+    assert.match(statusOut, /008\s+008_replays_soft_delete\.sql\s+\[PENDING\]/);
+
+    // Migrate up cleanly to v8 without touching legacy session_replays rows
+    const upOut = execFileSync(
+      'docker',
+      ['exec', containerName, 'php', '/var/www/html/api/migrate.php', 'up', '--no-backup'],
+      { encoding: 'utf8' }
+    );
+    assert.match(upOut, /Applied 1 migration\(s\): 008_replays_soft_delete\.sql/);
+
+    const verifyPhp = `
+      $p = new PDO('sqlite:/data/telemetry.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+      $ver = (int) $p->query('PRAGMA user_version')->fetchColumn();
+      $legacy = (int) $p->query('SELECT COUNT(*) FROM session_replays')->fetchColumn();
+      $cols = array_column($p->query('PRAGMA table_info(replays)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+      $idxs = $p->query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='replays'")->fetchAll(PDO::FETCH_COLUMN);
+      echo json_encode(['ver' => $ver, 'legacy' => $legacy, 'hasSoftDelete' => in_array('player_deleted_at', $cols, true), 'indexCount' => count($idxs)]);
+    `;
+    const state = JSON.parse(
+      execFileSync('docker', ['exec', containerName, 'php', '-r', verifyPhp], { encoding: 'utf8' })
+    );
+    assert.equal(state.ver, 8);
+    assert.equal(state.legacy, 3, 'Legacy session_replays rows must remain untouched');
+    assert.equal(state.hasSoftDelete, true, 'replays.player_deleted_at column must exist');
+    assert.ok(state.indexCount >= 8, `Expected >= 8 indexes on replays, got ${state.indexCount}`);
+
+    // Endpoints respond fail-closed (401) rather than 500 and accept live replay upload
+    assert.equal((await fetch(`${baseUrl}/api/dashboard.php`)).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/replays.php?action=list`)).status, 401);
+
+    const player = crypto.randomBytes(24).toString('hex');
+    const gz = await compressReplayBinary(
+      buildSyntheticRecording({ seed: 7777, totalTicks: 600, finalScore: 12345 })
+    );
+    const up = await uploadReplay(baseUrl, { bytes: gz, playerToken: player, runId: 'legacy_v7_recovery_run' });
+    assert.equal(up.status, 201);
+  } finally {
+    sandbox.close();
+  }
+});
