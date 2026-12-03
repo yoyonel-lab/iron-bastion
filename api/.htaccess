@@ -10,7 +10,7 @@ Options -Indexes
   RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
-  RewriteRule ^(src|views|migrations)(/|$) - [F,L]
+  RewriteRule ^(src|views|migrations|replays)(/|$) - [F,L]
   RewriteRule ^migrate\.php$ - [F,L]
 
   RewriteCond %{HTTP:Authorization} .
@@ -29,7 +29,7 @@ Options -Indexes
   RewriteRule ^(assets/.+\.(?:js|css))$ $1.gz [L,E=no-gzip:1,E=no-brotli:1]
 </IfModule>
 
-<FilesMatch "\.(sql|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite-journal|db|db-wal|db-shm|token|log|bak|env)$">
+<FilesMatch "\.(sql|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite-journal|db|db-wal|db-shm|token|log|bak|env|ibr2|salt)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
