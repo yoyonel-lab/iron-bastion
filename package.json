@@ -28,7 +28,7 @@
     "mermaid": "^12.3.0",
     "prettier": "^3.5.0",
     "qrcode": "^1.5.4",
-    "three": "0.170.0",
+    "three": "0.187.0",
     "vitepress": "^2.0.0-alpha.21",
     "vitepress-plugin-mermaid": "^2.0.17"
   }
