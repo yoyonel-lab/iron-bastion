@@ -139,6 +139,7 @@ function ib_migration_status(PDO $pdo, ?string $dir = null): array {
             'version' => $v,
             'name' => $m['name'],
             'applied' => isset($applied[$v]),
+            'applied_name' => $applied[$v]['name'] ?? null,
             'applied_at' => $applied[$v]['applied_at'] ?? null,
         ];
     }

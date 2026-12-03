@@ -26,7 +26,13 @@ if ($cmd === 'status') {
     $autoVac = (int) $pdo->query('PRAGMA auto_vacuum')->fetchColumn();
     echo "SQLite {$status['sqlite_version']} | user_version={$status['user_version']} | auto_vacuum={$autoVac} | db={$dbPath}\n";
     foreach ($status['migrations'] as $m) {
-        $mark = $m['applied'] ? '[APPLIED] ' . $m['applied_at'] : '[PENDING]';
+        if ($m['applied']) {
+            $appliedName = (string) ($m['applied_name'] ?? $m['name']);
+            $label = $appliedName !== $m['name'] ? '[APPLIED as ' . $appliedName . ']' : '[APPLIED]';
+            $mark = $label . ' ' . $m['applied_at'];
+        } else {
+            $mark = '[PENDING]';
+        }
         echo sprintf("  %03d  %-38s  %s\n", $m['version'], $m['name'], $mark);
     }
     exit(0);
