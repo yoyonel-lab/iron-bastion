@@ -187,7 +187,7 @@ async function runCasesConcurrent(selected, concurrency) {
         results[idx] = await selected[idx].run(workerProfileDir);
       }
     } finally {
-      fs.rmSync(workerProfileDir, { recursive: true, force: true });
+      fs.rmSync(workerProfileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
   await Promise.all(Array.from({ length: concurrency }, () => worker()));

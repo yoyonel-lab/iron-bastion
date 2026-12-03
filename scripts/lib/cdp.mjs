@@ -94,11 +94,18 @@ function isExternalGoogleFontUrl(url) {
   return typeof url === 'string' && /^https:\/\/fonts\.(googleapis|gstatic)\.com\//.test(url);
 }
 
-function isTransientFontCertReload(errorText, url) {
-  if (!errorText?.includes('ERR_CERT_VERIFIER_CHANGED')) return false;
-  // Local test servers run over plain HTTP; ERR_CERT_VERIFIER_CHANGED only occurs on external
-  // HTTPS requests (e.g. Google Fonts / preconnect where requestWillBeSent may not supply a URL).
-  return !url || isExternalGoogleFontUrl(url);
+function isTransientExternalFontError(errorText, url) {
+  if (!errorText) return false;
+  if (errorText.includes('ERR_CERT_VERIFIER_CHANGED')) {
+    // Local test servers run over plain HTTP; ERR_CERT_VERIFIER_CHANGED only occurs on external
+    // HTTPS requests (e.g. Google Fonts / preconnect where requestWillBeSent may not supply a URL).
+    return !url || isExternalGoogleFontUrl(url);
+  }
+  const isTransientNetDrop =
+    errorText.includes('ERR_CONNECTION_CLOSED') ||
+    errorText.includes('ERR_CONNECTION_RESET') ||
+    errorText.includes('ERR_TIMED_OUT');
+  return isTransientNetDrop && (!url || isExternalGoogleFontUrl(url));
 }
 
 function onNetworkRequestWillBeSent(params, _errors, requestUrls) {
@@ -117,7 +124,7 @@ function onNetworkResponseReceived(params, errors) {
 function onNetworkLoadingFailed(params, errors, requestUrls) {
   const reqUrl = params?.requestId ? requestUrls.get(params.requestId) : '';
   if (params?.requestId) requestUrls.delete(params.requestId);
-  if (!params?.canceled && !isTransientFontCertReload(params?.errorText, reqUrl)) {
+  if (!params?.canceled && !isTransientExternalFontError(params?.errorText, reqUrl)) {
     errors.push(`NET_FAIL: ${params?.errorText || 'unknown'} (${params?.type || ''})`);
   }
 }
@@ -150,7 +157,7 @@ function recordCdpError(msg, onConsole, errors, requestUrls) {
     return;
   }
   if (method === 'Log.entryAdded' && params?.entry?.level === 'error' && !isIgnoredAssetUrl(params.entry.url)) {
-    if (isTransientFontCertReload(params.entry.text, params.entry.url)) return;
+    if (isTransientExternalFontError(params.entry.text, params.entry.url)) return;
     errors.push(`LOG_ERROR: ${params.entry.text} (${params.entry.url || ''})`);
   }
 }
@@ -215,7 +222,7 @@ function cleanupChrome(chrome, userDataDir, ws, removeUserDataDir = true) {
   }
   if (removeUserDataDir) {
     try {
-      fs.rmSync(userDataDir, { recursive: true, force: true });
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {
       // ignore temp dir cleanup error
     }
