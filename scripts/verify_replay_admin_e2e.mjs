@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Full-stack Live E2E Verification for ADR-0012 Lot 3 (Admin Dashboard — Player Replays):
- * - Spins up ephemeral Docker `php:8.1-apache` + SQLite sandbox (o2switch parity + `.htaccess`).
+ * - Spins up ephemeral Docker `php:8.3-apache` + SQLite sandbox (o2switch parity + `.htaccess`).
  * - Seeds 3 third-party player `.ibr2` replays (real 3-sector `campaign.reference.ibr2` + `sim_version` mismatch).
  * - Proves fail-closed security: anonymous 401 on dashboard/download/browser deep-link + strict CSP.
  * - Desktop (`1600x900` Vulkan WebGL2) + continuous H.264 MP4 screencast (`desktop_admin_e2e.mp4`):

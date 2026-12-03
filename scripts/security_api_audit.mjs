@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Defensive HTTP, Security Headers, Auth/CSRF, Method/Limit, and SQLite Integrity Audit
- * running against an ephemeral local Docker `php:8.1-apache` sandbox (o2switch parity).
+ * running against an ephemeral local Docker `php:8.3-apache` sandbox (o2switch parity).
  */
 import assert from 'node:assert/strict';
 

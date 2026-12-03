@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Local live dev server for Iron Bastion Telemetry (Game + PHP 8.1 Apache + SQLite + Web Awesome Dashboard).
- * Bind-mounts the working tree live into an ephemeral `php:8.1-apache` Docker container so edits to
+ * Local live dev server for Iron Bastion Telemetry (Game + PHP 8.3 Apache + SQLite + Web Awesome Dashboard).
+ * Bind-mounts the working tree live into an ephemeral `php:8.3-apache` Docker container so edits to
  * `api/` or `src/` take effect immediately on browser refresh (no deploy needed).
  */
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { collectBuildVersion } from './lib/build_version.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.1-apache';
+const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
 const DEV_TOKEN = 'local-dev-token-iron-bastion-0000001';
 
 function parseArgs(argv) {
@@ -299,7 +299,7 @@ async function main() {
     await waitReady(baseUrl);
     ensureLocalDevSchemaCompat(containerName, hostUid, hostGid);
     if (opts.seed || !fs.existsSync(dbFile)) seedDemoSessions(containerName, hostUid, hostGid);
-    console.log('\n=== IRON BASTION LOCAL SERVER (ISO PROD: PHP 8.1 + SQLITE + REPLAYS) ===');
+    console.log('\n=== IRON BASTION LOCAL SERVER (ISO PROD: PHP 8.3 + SQLITE + REPLAYS) ===');
     console.log(`Game      : ${gameUrl}`);
     console.log(`Dashboard : ${baseUrl}/api/dashboard.php`);
     console.log(`Dev Token : ${DEV_TOKEN}`);

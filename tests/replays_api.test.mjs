@@ -124,7 +124,7 @@ function statContainerBlob(containerName, sha256) {
   return JSON.parse(out);
 }
 
-test('replays API full security, isolation, dedup, admin access & latency benchmark (Docker PHP 8.1)', async () => {
+test('replays API full security, isolation, dedup, admin access & latency benchmark (Docker PHP 8.3)', async () => {
   // Rate-limit counts all POSTs (including validation rejects); 80 leaves ample headroom for ~26 functional/bench POSTs.
   const sandbox = await startLocalApiSandbox({
     label: 'replays-main',
@@ -592,7 +592,7 @@ test('replays API full security, isolation, dedup, admin access & latency benchm
   }
 });
 
-test('replays API quota pruning (per-player, global, TTL) & rate-limit 429 (Docker PHP 8.1)', async () => {
+test('replays API quota pruning (per-player, global, TTL) & rate-limit 429 (Docker PHP 8.3)', async () => {
   const sandbox = await startLocalApiSandbox({
     label: 'replays-quotas',
     env: {
@@ -680,7 +680,7 @@ test('replays API quota pruning (per-player, global, TTL) & rate-limit 429 (Dock
   }
 });
 
-test('admin dashboard Replays view: filters, sim_version mismatch, download, CSRF delete & SSR latency (Docker PHP 8.1)', async () => {
+test('admin dashboard Replays view: filters, sim_version mismatch, download, CSRF delete & SSR latency (Docker PHP 8.3)', async () => {
   const sandbox = await startLocalApiSandbox({
     label: 'replays-admin-dash',
     env: { IB_REPLAY_UPLOAD_RATE_MAX: '50' },

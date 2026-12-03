@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run Psalm inter-procedural taint analysis on api/ (target PHP 8.1) via Docker.
+# Run Psalm inter-procedural taint analysis on api/ (target PHP 8.3) via Docker.
 # Reports only security taint flows (TaintedSql, TaintedHtml, TaintedShell, TaintedFile, etc.).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +12,7 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Psalm: analyse taint sécurité sur api/ (PHP 8.1)..."
+echo "Psalm: analyse taint sécurité sur api/ (PHP 8.3)..."
 
 RAW_JSON="$(docker run --rm -v "${ROOT_DIR}:/app:ro" -w /app "${PSALM_IMAGE}" \
   psalm --config=scripts/security/psalm.xml --taint-analysis --no-cache --output-format=json 2>/dev/null || true)"

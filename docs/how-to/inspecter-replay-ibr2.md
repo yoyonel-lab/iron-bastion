@@ -144,7 +144,7 @@ L'onglet **Anatomie Binaire** audite l'efficacité réelle du format `IBR2` sur 
 ## 6. Utiliser `MY REPLAYS` & la synchro Cloud locale ([ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md))
 
 ```bash
-# Lancer le jeu en local ISO prod (Docker PHP 8.1 + SQLite + ?replayCloud=1&telemetry=1)
+# Lancer le jeu en local ISO prod (Docker PHP 8.3 + SQLite + ?replayCloud=1&telemetry=1)
 task play
 
 # Lancer sans Docker (serveur statique pur : MY REPLAYS reste utilisable en mode LOCAL / OFFLINE)
@@ -175,7 +175,7 @@ L'onglet **`Replays`** du dashboard d'administration (`api/dashboard.php`, authe
 # Inspecter un replay téléchargé depuis le dashboard admin (commande prête à copier dans le panneau JSON de la ligne)
 task replay:inspect FILE=~/Downloads/iron-bastion-<id>.ibr2
 
-# Valider bout-en-bout en Docker PHP 8.1 + Chromium WebGL2 (401 anonyme, login admin, filtres, Watch tiers, mismatch sim_version, download + CLI inspect)
+# Valider bout-en-bout en Docker PHP 8.3 + Chromium WebGL2 (401 anonyme, login admin, filtres, Watch tiers, mismatch sim_version, download + CLI inspect)
 task replay:verify:admin
 ```
 

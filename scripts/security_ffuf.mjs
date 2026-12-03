@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local-only HTTP fuzzing of Iron Bastion (.htaccess + Apache/PHP 8.1 api/) using ffuf + SecLists.
+ * Local-only HTTP fuzzing of Iron Bastion (.htaccess + Apache/PHP 8.3 api/) using ffuf + SecLists.
  * NEVER targets production or external hosts — exclusively hits an ephemeral 127.0.0.1 Docker sandbox.
  */
 import fs from 'node:fs';
