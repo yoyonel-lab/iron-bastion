@@ -211,7 +211,7 @@ def deploy_run(run_info):
         f"touch {shlex.quote(remote_release)}; "
         f"ln -sfn {shlex.quote(rel_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
-        f"pkill -USR1 -u \"${{USER}}\" lsphp >/dev/null 2>&1 || pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true; "
+        f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true; "
         f"(ls -1dr {shlex.quote(REMOTE_RELEASES_DIR)}/* 2>/dev/null | grep -vxF {shlex.quote(remote_release)} || true) "
         f"| tail -n +{KEEP_RELEASES} | xargs -r rm -rf"
     )

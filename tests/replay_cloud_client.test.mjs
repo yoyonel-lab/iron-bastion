@@ -398,8 +398,12 @@ test('replayCloud identity token, eligibility rules, upload, offline outbox retr
   assert.equal(dlPlayer.ok, true);
   assert.equal(dlPlayer.simVersion, 1);
   const lastPlayerReq = requests[requests.length - 1];
-  assert.equal(lastPlayerReq.credentials, 'omit');
+  assert.equal(lastPlayerReq.credentials, 'same-origin');
   assert.equal(lastPlayerReq.headers['X-IB-Player-Token'], cloud.getPlayerToken());
+  assert.ok(
+    requests.every((r) => r.credentials === 'same-origin'),
+    'All same-origin replay API requests must use credentials: same-origin for host WAF challenge cookies'
+  );
 
   const dlAdmin = await cloud.downloadReplay('abcdef0123456789abcdef01', { scope: 'admin' });
   assert.equal(dlAdmin.ok, true);
