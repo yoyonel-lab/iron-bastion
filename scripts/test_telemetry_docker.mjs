@@ -517,7 +517,13 @@ try {
 PHP
 )
 
-    echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT"
+    # 6. ib_resolve_data_dir() resolves off-webroot iron-bastion-releases/<TS>/api/src -> ../iron-bastion-data
+    rm -rf /tmp/mig_offweb
+    mkdir -p /tmp/mig_offweb/iron-bastion-releases/20261203T180507Z/api
+    cp -r /var/www/html/api/src /tmp/mig_offweb/iron-bastion-releases/20261203T180507Z/api/src
+    OFFWEB_OUT=$(IB_TELEMETRY_DATA_DIR="" php -r 'require "/tmp/mig_offweb/iron-bastion-releases/20261203T180507Z/api/src/db.php"; echo ib_resolve_data_dir();')
+
+    echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT|OFFWEB=$OFFWEB_OUT"
   `;
   const out = execDocker(['exec', containerName, 'bash', '-lc', migScript]);
   assert.match(out, /V4=8/, `Expected v4->v8 auto-migration, got: ${out}`);
@@ -525,7 +531,14 @@ PHP
   assert.match(out, /RB=ROLLED_BACK/, `Expected broken migration rollback, got: ${out}`);
   assert.match(out, /VAC=SHRUNK/, `Expected incremental_vacuum shrink, got: ${out}`);
   assert.match(out, /FC=FAIL_CLOSED:CSV_OK/, `Expected fail-closed data dir + CSV guard, got: ${out}`);
-  console.log('✔ Migrations (v1->v7, v4->v7, rollback), incremental_vacuum & fail-closed data dir PASS');
+  assert.match(
+    out,
+    /OFFWEB=\/tmp\/mig_offweb\/iron-bastion-data/,
+    `Expected off-webroot releases data dir resolution, got: ${out}`
+  );
+  console.log(
+    '✔ Migrations (v1->v7, v4->v7, rollback), incremental_vacuum, off-webroot & fail-closed data dir PASS'
+  );
 }
 
 async function assertBearerRateLimit(baseUrl) {

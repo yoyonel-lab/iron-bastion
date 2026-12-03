@@ -5,7 +5,7 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/migrator.php';
 
 /**
- * Resolves persistent telemetry storage directory outside web root (`public_html`).
+ * Resolves persistent telemetry storage directory outside web root (`public_html` or `iron-bastion-releases`).
  * Supports explicit override via `IB_TELEMETRY_DATA_DIR` (used by Docker/local tests).
  * Fails closed (throws RuntimeException) instead of falling back to shared `/tmp`.
  *
@@ -22,7 +22,8 @@ function ib_resolve_data_dir(): string {
         $cursor = realpath(__DIR__) ?: __DIR__;
         $foundParent = null;
         for ($i = 0; $i < 8; $i++) {
-            if (basename($cursor) === 'public_html') {
+            $base = basename($cursor);
+            if ($base === 'public_html' || $base === 'iron-bastion-releases') {
                 $foundParent = dirname($cursor);
                 break;
             }
@@ -33,7 +34,7 @@ function ib_resolve_data_dir(): string {
             $cursor = $next;
         }
         if ($foundParent === null) {
-            throw new RuntimeException('Cannot resolve telemetry data dir: set IB_TELEMETRY_DATA_DIR or deploy under public_html');
+            throw new RuntimeException('Cannot resolve telemetry data dir: set IB_TELEMETRY_DATA_DIR or deploy under public_html / iron-bastion-releases');
         }
         $dir = rtrim($foundParent, '/') . '/iron-bastion-data';
     }

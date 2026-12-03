@@ -14,7 +14,7 @@ fi
 
 O2SWITCH_HOST="${O2SWITCH_HOST:-o2switch}"
 REMOTE_PUBLIC_HTML="${REMOTE_PUBLIC_HTML:-public_html/iron-bastion}"
-REMOTE_RELEASES_DIR="${REMOTE_RELEASES_DIR:-${REMOTE_PUBLIC_HTML}.releases}"
+REMOTE_RELEASES_DIR="${REMOTE_RELEASES_DIR:-iron-bastion-releases}"
 O2SWITCH_URL="${O2SWITCH_URL:-https://2026-pydbsrt.fr/iron-bastion/}"
 RSYNC_BWLIMIT_KBPS="${RSYNC_BWLIMIT_KBPS:-20000}"
 KEEP_RELEASES="${KEEP_RELEASES:-5}"
@@ -39,6 +39,10 @@ check_ssh() {
 
 curl_http_code() {
   curl -s --connect-timeout 5 --max-time "${CURL_MAX_TIME}" -o /dev/null -w '%{http_code}' "$1" || echo "000"
+}
+
+compute_rel_target() {
+  node -e "const p=require('path'); console.log(p.posix.relative(p.posix.dirname(process.argv[1]), process.argv[2]));" "$1" "$2"
 }
 
 prepare_prod_bundle() {
@@ -154,7 +158,8 @@ case "${ACTION}" in
     TS="$(date -u +%Y%m%dT%H%M%SZ)"
     DEPLOYED_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     RELEASE_DIR="${REMOTE_RELEASES_DIR}/${TS}"
-    REL_BASE="$(basename "${REMOTE_RELEASES_DIR}")"
+    REL_TARGET="$(compute_rel_target "${REMOTE_PUBLIC_HTML}" "${RELEASE_DIR}")"
+    LEGACY_WEBROOT_RELEASES="${REMOTE_PUBLIC_HTML}.releases"
     TMP_VERSION_FILE="$(mktemp)"
     trap 'rm -f "${TMP_VERSION_FILE}"' EXIT
     node "${REPO_ROOT}/scripts/lib/build_version.mjs" \
@@ -169,11 +174,11 @@ case "${ACTION}" in
     rsync -avz --chmod=F644 --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" \
       "${TMP_VERSION_FILE}" "${O2SWITCH_HOST}:${RELEASE_DIR}/version.json"
     # shellcheck disable=SC2029
-    PREV_RELEASE="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
+    PREV_LINK_TARGET="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
       TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
       if [ -L \"\${TARGET}\" ]; then
-        basename \"\$(readlink -f \"\${TARGET}\")\" || true
+        readlink \"\${TARGET}\" || true
       fi
     ")"
     # shellcheck disable=SC2029
@@ -194,38 +199,50 @@ case "${ACTION}" in
       fi
       touch \"\${RELEASES}/${TS}\"
       rm -rf \"\${TARGET}.next\"
-      ln -sfn $(printf '%q' "${REL_BASE}/${TS}") \"\${TARGET}.next\"
+      ln -sfn $(printf '%q' "${REL_TARGET}") \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
       # Terminate LiteSpeed lsphp workers so PHP OPcache + realpath_cache pick up the new symlink target immediately
       # (SIGUSR1 exits 0 without recycling lsphp on o2switch/CloudLinux)
       pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
     "
     if ! verify_remote_http; then
-      if [[ -n "${PREV_RELEASE}" && "${PREV_RELEASE}" != "${TS}" ]]; then
-        echo "ERROR: Post-swap HTTP verification failed — rolling back ${TS} -> ${PREV_RELEASE}..." >&2
+      if [[ -n "${PREV_LINK_TARGET}" && "${PREV_LINK_TARGET}" != "${REL_TARGET}" ]]; then
+        echo "ERROR: Post-swap HTTP verification failed — rolling back ${REL_TARGET} -> ${PREV_LINK_TARGET}..." >&2
         # shellcheck disable=SC2029
         "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
           set -euo pipefail
           TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
           rm -rf \"\${TARGET}.next\"
-          ln -sfn $(printf '%q' "${REL_BASE}/${PREV_RELEASE}") \"\${TARGET}.next\"
+          ln -sfn $(printf '%q' "${PREV_LINK_TARGET}") \"\${TARGET}.next\"
           mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
           pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
         "
       fi
       exit 1
     fi
-    # Prune old releases only after post-swap HTTP verification succeeds
+    # Prune old releases & remove legacy webroot releases dir only after post-swap HTTP verification succeeds
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
       RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
+      LEGACY=$(printf '%q' "${LEGACY_WEBROOT_RELEASES}")
       (ls -1dr \"\${RELEASES}\"/* 2>/dev/null | grep -vxF \"\${RELEASES}/${TS}\" || true) | tail -n +${KEEP_RELEASES} | xargs -r rm -rf
+      if [ \"\${RELEASES}\" != \"\${LEGACY}\" ] && [ -d \"\${LEGACY}\" ]; then
+        rm -rf \"\${LEGACY}\"
+      fi
     "
+    if [[ -n "${O2SWITCH_URL}" && "${REMOTE_RELEASES_DIR}" != "${LEGACY_WEBROOT_RELEASES}" ]]; then
+      LEGACY_RELEASES_CODE="$(curl_http_code "${O2SWITCH_URL%/}.releases/")"
+      echo "Off-webroot check -> ${O2SWITCH_URL%/}.releases/ (HTTP ${LEGACY_RELEASES_CODE})"
+      [[ "${LEGACY_RELEASES_CODE}" == "404" || "${LEGACY_RELEASES_CODE}" == "403" ]] || {
+        echo "ERROR: Legacy webroot releases URL still exposed (HTTP ${LEGACY_RELEASES_CODE})" >&2
+        exit 1
+      }
+    fi
     ;;
   rollback)
     check_ssh
-    REL_BASE="$(basename "${REMOTE_RELEASES_DIR}")"
+    REL_PREFIX="$(compute_rel_target "${REMOTE_PUBLIC_HTML}" "${REMOTE_RELEASES_DIR}")"
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
@@ -238,7 +255,7 @@ case "${ACTION}" in
         exit 1
       fi
       rm -rf \"\${TARGET}.next\"
-      ln -sfn \"${REL_BASE}/\${PREV}\" \"\${TARGET}.next\"
+      ln -sfn \"${REL_PREFIX}/\${PREV}\" \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
       pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
       echo \"Rolled back \${CURR} -> \${PREV}\"
