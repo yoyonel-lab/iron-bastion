@@ -29,6 +29,8 @@ export const CMD = Object.freeze({
   REPLAY_SAVE_IBR2: 25,
   REPLAY_IMPORT_BYTES: 26,
   REPLAY_EXIT: 27,
+  REPLAY_OPEN_HISTORY: 28,
+  REPLAY_PLAY_CLOUD: 29,
 });
 
 /**

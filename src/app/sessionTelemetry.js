@@ -555,9 +555,20 @@ export function createSessionTelemetry({
     renderer?.domElement?.removeEventListener?.('webglcontextlost', onContextLost);
   }
 
+  function getUploadContext() {
+    return {
+      sessionId,
+      writeKey,
+      deviceType: hardware.deviceType || '',
+      gpuProfile: hardware.gpuProfileId || '',
+      telemetryActive: isActive(),
+    };
+  }
+
   return {
     sessionId,
     isEnabled: isActive,
+    getUploadContext,
     recordFrame,
     noteBootReady,
     noteRunStart,

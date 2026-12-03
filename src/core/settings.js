@@ -184,6 +184,7 @@ export const defaultSettings = {
   shipFinish: ARWING_LIVERIES.CORNERIA.shipFinish,
   showFps: true,
   telemetry: true,
+  replayCloud: true,
 };
 
 export function resolveSunMode(settings) {
@@ -230,6 +231,7 @@ function sanitizeUiThemeSettings(settings) {
   settings.replayBgOpacity = Number.isFinite(repOp) ? Math.max(0, Math.min(0.95, repOp)) : repFallback;
   settings.uiBlur = settings.uiBlur !== false;
   settings.showFps = settings.showFps !== false;
+  settings.replayCloud = settings.replayCloud !== false;
   settings.uiThemeVersion = UI_THEME_VERSION;
   return settings;
 }

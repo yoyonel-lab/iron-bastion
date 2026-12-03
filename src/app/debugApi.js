@@ -134,6 +134,7 @@ export function createDebugApi({
   getLoopRef,
   replay = null,
   replayRecorder = null,
+  replayCloud = null,
   sessionFsm = null,
   getVersionInfo = () => null,
   flushOutbox = () => {},
@@ -304,6 +305,7 @@ export function createDebugApi({
     stopReplay: () => replay?.stopReplay?.(),
     getReplayStatus: () => replay?.getStatus?.() ?? null,
     replayRecorder,
+    replayCloud,
     getVersionInfo: () => getVersionInfo?.() ?? null,
     getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS,
     stepDeterministicFrame: (ticks = 1, shouldRender = true, forceStep = false) =>
