@@ -1,8 +1,14 @@
 import { SESSION_STATE, syncLegacySessionFlags } from '../core/sessionFsm.js';
+import { deriveReplaySurfaceAlphas } from '../core/settings.js';
 import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
+import {
+  clampReplayOpacity,
+  clampReplaySpeed,
+  createReplaySettingsMenu,
+  formatReplaySpeedBadge,
+} from './replaySettingsMenu.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const REPLAY_SPEEDS = Object.freeze([0.5, 1, 2, 4]);
 const SECTOR_LEVELS = Object.freeze([1, 2, 3]);
 
 const ICON_SPECS = Object.freeze({
@@ -116,6 +122,23 @@ const ICON_SPECS = Object.freeze({
       ],
     ]),
   }),
+  settings: Object.freeze({
+    glyph: '⚙',
+    shapes: Object.freeze([
+      ['circle', { cx: '8', cy: '8', r: '2.3', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5' }],
+      [
+        'path',
+        {
+          d: 'M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1',
+          fill: 'none',
+          stroke: 'currentColor',
+          'stroke-width': '1.7',
+          'stroke-linecap': 'round',
+        },
+      ],
+      ['circle', { cx: '8', cy: '8', r: '4.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.3' }],
+    ]),
+  }),
 });
 
 const AUDIO_BTN_STYLES = Object.freeze({
@@ -170,7 +193,7 @@ function makeDeckBtn(doc, { label = '', icon = null, title = '', primary = false
   const minW = primary ? '32px' : icon ? '26px' : 'auto';
   const pad = primary ? '4px 7px' : icon ? '4px 5px' : '3px 6px';
   const height = primary ? '26px' : '24px';
-  btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:${minW};height:${height};background:var(--hud-badge-bg,rgba(15,25,38,0.92));color:var(--ink,#d7eeff);border:1px solid rgba(87,230,255,0.36);border-radius:5px;padding:${pad};font:600 10.5px/1 monospace;cursor:pointer;touch-action:manipulation;white-space:nowrap;`;
+  btn.style.cssText = `display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:${minW};height:${height};background:rgba(12,24,38,var(--replay-btn-alpha,0.32));color:var(--ink,#eaf4ff);border:1px solid rgba(87,230,255,0.36);border-radius:5px;padding:${pad};font:600 10.5px/1 monospace;cursor:pointer;touch-action:manipulation;white-space:nowrap;text-shadow:var(--hud-text-shadow,0 1px 3px rgba(4,7,13,0.95));`;
   if (icon) setButtonIcon(doc, btn, icon, size);
   else btn.textContent = label;
   btn.addEventListener('click', () => {
@@ -190,8 +213,8 @@ function makeDivider(doc) {
 function styleBtnActive(btn, active, warmAccent = false) {
   const inactiveBorder = warmAccent ? 'rgba(68,245,154,0.68)' : 'rgba(87,230,255,0.28)';
   btn.style.borderColor = active ? '#57e6ff' : inactiveBorder;
-  btn.style.background = active ? 'rgba(26,74,98,0.96)' : 'rgba(15,25,38,0.9)';
-  btn.style.color = active ? '#ffffff' : warmAccent ? '#9ffad0' : '#cfe8ff';
+  btn.style.background = active ? 'rgba(26,74,98,0.72)' : 'rgba(12,24,38,var(--replay-btn-alpha,0.32))';
+  btn.style.color = active ? '#ffffff' : warmAccent ? '#9ffad0' : '#eaf4ff';
 }
 
 export function formatReplayTime(ticks, tickHz = 60) {
@@ -313,10 +336,7 @@ function syncAudioButton(doc, audioBtn, bgm, audio) {
   audioBtn.style.color = style.color;
 }
 
-function createTransportGroup(
-  doc,
-  { controller, onTogglePause, onJumpSector, onExit, onRestart, onSpeed, onSync }
-) {
+function createTransportGroup(doc, { controller, onTogglePause, onJumpSector, onExit, onRestart, onSync }) {
   const group = doc.createElement('div');
   group.style.cssText = 'display:flex;align-items:center;gap:4px;flex-wrap:wrap;';
 
@@ -369,23 +389,33 @@ function createTransportGroup(
     for (const sb of sectorBtns) group.appendChild(sb);
   }
 
-  group.appendChild(makeDivider(doc));
-  const speedBtns = REPLAY_SPEEDS.map((spd) => {
-    const b = makeDeckBtn(doc, { label: `${spd}x`, title: `Playback speed ${spd}x` }, () => onSpeed(spd));
-    b.dataset.speed = String(spd);
-    group.appendChild(b);
-    return b;
-  });
-
-  return { group, pauseBtn, prevSectorBtn, exitBtn, nextSectorBtn, restartBtn, sectorBtns, speedBtns };
+  return { group, pauseBtn, prevSectorBtn, exitBtn, nextSectorBtn, restartBtn, sectorBtns };
 }
 
-function createRightUtilityGroup(doc, { controller, unlockAudio, onAudioClick, showNotice, onSync }) {
+function createRightUtilityGroup(
+  doc,
+  { controller, unlockAudio, onAudioClick, onSpeedPillClick, onSettingsClick, showNotice, onSync }
+) {
   const group = doc.createElement('div');
   group.style.cssText = 'display:flex;align-items:center;gap:4px;margin-left:auto;';
 
+  const speedPillBtn = makeDeckBtn(doc, { label: '1x', title: 'Playback speed settings' }, onSpeedPillClick);
+  speedPillBtn.id = 'replay-btn-speed';
+  group.appendChild(speedPillBtn);
+
+  const settingsBtn = makeDeckBtn(
+    doc,
+    { icon: 'settings', title: 'Replay settings (Speed & Opacity)' },
+    onSettingsClick
+  );
+  settingsBtn.id = 'replay-btn-settings';
+  settingsBtn.setAttribute?.('aria-haspopup', 'menu');
+  settingsBtn.setAttribute?.('aria-expanded', 'false');
+  group.appendChild(settingsBtn);
+
   let exportBtn = null;
   if (controller) {
+    group.appendChild(makeDivider(doc));
     exportBtn = makeDeckBtn(doc, { icon: 'save', title: 'Save replay (.ibr2)' }, () => {
       Promise.resolve(controller.exportIbr2?.())
         .then((res) => {
@@ -427,18 +457,28 @@ function createRightUtilityGroup(doc, { controller, unlockAudio, onAudioClick, s
   audioBtn.id = 'replay-btn-audio';
   group.appendChild(audioBtn);
 
-  return { group, exportBtn, audioBtn };
+  return { group, speedPillBtn, settingsBtn, exportBtn, audioBtn };
+}
+
+function applyReplayOpacityVars(doc, opacity) {
+  const rootStyle = doc?.documentElement?.style;
+  if (!rootStyle?.setProperty) return;
+  const alphas = deriveReplaySurfaceAlphas(clampReplayOpacity(opacity));
+  rootStyle.setProperty('--replay-bg-alpha', alphas.bg);
+  rootStyle.setProperty('--replay-btn-alpha', alphas.btn);
+  rootStyle.setProperty('--replay-popover-alpha', alphas.popover);
 }
 
 /**
- * VLC-inspired media transport deck mounted lazily during replay playback.
- * Full-width top seek bar (current time + scrubber + total duration), classic transport icons
- * (Play/Pause, Prev Sector, Stop/Exit, Next Sector, Restart), S1/S2/S3 chapter pills,
- * 0.5x/1x/2x/4x speed controls, Save/Load `.ibr2` icons, Speaker control, and BGM drift badge.
+ * YouTube-inspired translucent media transport deck mounted lazily during replay playback.
+ * Full-width top seek bar, classic transport icons, S1/S2/S3 chapter pills, Save/Load `.ibr2`,
+ * Speaker control, and floating Settings Popover (presets + fine `0.25x..4.00x` speed slider
+ * & live background opacity control with high default transparency for mobile visibility).
  */
 export function createReplayBar({
   state,
   audio,
+  settingsStore = null,
   getLoopRef = () => null,
   onRestart = null,
   onExit = null,
@@ -451,13 +491,14 @@ export function createReplayBar({
   let scrubPreviewTick = 0;
   let statusNotice = '';
   let statusNoticeUntil = 0;
+  let localOpacity = clampReplayOpacity(settingsStore?.get?.()?.replayBgOpacity ?? 0.25);
 
   const bar = doc.createElement('div');
   bar.id = 'replay-playback-bar';
   bar.setAttribute?.('role', 'region');
   bar.setAttribute?.('aria-label', 'Replay Media Player');
   bar.style.cssText =
-    'position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:29;display:flex;flex-direction:column;align-items:stretch;gap:4px;width:min(540px,94vw);padding:6px 10px 5px;background:rgba(6,13,22,0.93);border:1px solid rgba(87,230,255,0.48);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,0.52);font:11px/1.2 monospace;color:#d7eeff;backdrop-filter:blur(8px);pointer-events:auto;';
+    'position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:29;display:flex;flex-direction:column;align-items:stretch;gap:4px;width:min(520px,94vw);padding:6px 10px 5px;background:rgba(6,13,22,var(--replay-bg-alpha,0.25));border:1px solid rgba(87,230,255,0.36);border-radius:10px;box-shadow:0 6px 22px rgba(0,0,0,0.32);font:11px/1.2 monospace;color:#eaf4ff;text-shadow:var(--hud-text-shadow,0 1px 3px rgba(4,7,13,0.95));backdrop-filter:blur(var(--replay-blur,5px));-webkit-backdrop-filter:blur(var(--replay-blur,5px));pointer-events:auto;';
 
   const showNotice = (msg, ms = 3200) => {
     statusNotice = msg;
@@ -506,11 +547,27 @@ export function createReplayBar({
     syncControls();
   };
 
+  const getOpacity = () => clampReplayOpacity(settingsStore?.get?.()?.replayBgOpacity ?? localOpacity);
+
+  const setOpacity = (next) => {
+    const op = clampReplayOpacity(next, localOpacity);
+    localOpacity = op;
+    if (settingsStore?.patch) {
+      settingsStore.patch({ replayBgOpacity: op }, { markThemeCustom: true });
+    } else {
+      applyReplayOpacityVars(doc, op);
+    }
+    syncControls();
+    return op;
+  };
+
   const setSpeed = (mul) => {
     unlockAudio();
-    state.debugSpeedMul = mul;
-    audio?.setSimSpeed?.(mul);
+    const clamped = clampReplaySpeed(mul);
+    state.debugSpeedMul = clamped;
+    audio?.setSimSpeed?.(clamped);
     syncControls();
+    return clamped;
   };
 
   const restartFromStart = ({ resetSpeed = true } = {}) => {
@@ -594,21 +651,48 @@ export function createReplayBar({
   controlsRow.style.cssText =
     'display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;';
 
+  let settingsMenu = null;
+
   const transport = createTransportGroup(doc, {
     controller,
     onTogglePause: handleTogglePlayPause,
     onJumpSector: jumpSectorDelta,
     onExit,
     onRestart: triggerRestart,
-    onSpeed: setSpeed,
     onSync: () => syncControls(),
   });
   const rightUtils = createRightUtilityGroup(doc, {
     controller,
     unlockAudio,
     onAudioClick: handleAudioClick,
+    onSpeedPillClick: () => settingsMenu?.toggle('speed'),
+    onSettingsClick: () => settingsMenu?.toggle('main'),
     showNotice,
     onSync: () => syncControls(),
+  });
+
+  settingsMenu = createReplaySettingsMenu({
+    doc,
+    getSpeed: () => state.debugSpeedMul ?? 1,
+    onSpeedChange: setSpeed,
+    getOpacity,
+    onOpacityChange: setOpacity,
+    onOpenChange: (isOpen) => {
+      rightUtils.settingsBtn.setAttribute?.('aria-expanded', String(isOpen));
+      styleBtnActive(rightUtils.settingsBtn, isOpen);
+    },
+  });
+
+  const onDocPointerDown = (e) => {
+    if (!settingsMenu?.isOpen()) return;
+    if (typeof bar.contains === 'function' && bar.contains(e.target)) return;
+    settingsMenu.close();
+  };
+  doc.addEventListener?.('pointerdown', onDocPointerDown);
+
+  const unsubTheme = settingsStore?.subscribe?.('ui', () => {
+    localOpacity = clampReplayOpacity(settingsStore.get().replayBgOpacity, localOpacity);
+    syncControls();
   });
 
   controlsRow.appendChild(transport.group);
@@ -617,13 +701,15 @@ export function createReplayBar({
   const badgeEl = doc.createElement('div');
   badgeEl.id = 'replay-audio-badge';
   badgeEl.style.cssText =
-    'color:#7de3ff;font-size:10px;line-height:1.2;text-align:center;opacity:0.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    'color:#7de3ff;font-size:10px;line-height:1.2;text-align:center;opacity:0.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:var(--hud-text-shadow,0 1px 3px rgba(4,7,13,0.95));';
 
+  bar.appendChild(settingsMenu.element);
   if (timelineUi) bar.appendChild(timelineUi.row);
   bar.appendChild(controlsRow);
   bar.appendChild(badgeEl);
   doc.body?.appendChild?.(bar);
   doc.body?.classList?.add?.('replay-deck-open');
+  if (!settingsStore) applyReplayOpacityVars(doc, localOpacity);
 
   function syncControls() {
     if (disposed) return;
@@ -631,7 +717,7 @@ export function createReplayBar({
     const timeline = controller?.getTimelineState?.() ?? null;
     const ended = Boolean(timeline?.ended || state.session?.current === SESSION_STATE.REPLAY_ENDED);
     const paused = Boolean(ended || state.userPaused || state.debugClockPaused) && !timeline?.seeking;
-    const speed = state.debugSpeedMul ?? 1;
+    const speed = clampReplaySpeed(state.debugSpeedMul ?? 1);
 
     const pauseIcon = paused ? 'play' : 'pause';
     if (transport.pauseBtn.dataset?.icon !== pauseIcon) setButtonIcon(doc, transport.pauseBtn, pauseIcon, 15);
@@ -640,9 +726,11 @@ export function createReplayBar({
     transport.pauseBtn.setAttribute?.('aria-label', pauseTitle);
     styleBtnActive(transport.pauseBtn, !paused);
 
-    for (let i = 0; i < REPLAY_SPEEDS.length; i++) {
-      styleBtnActive(transport.speedBtns[i], Math.abs(speed - REPLAY_SPEEDS[i]) < 0.01);
-    }
+    rightUtils.speedPillBtn.textContent = formatReplaySpeedBadge(speed);
+    styleBtnActive(rightUtils.speedPillBtn, Math.abs(speed - 1) >= 0.005);
+    styleBtnActive(rightUtils.settingsBtn, Boolean(settingsMenu?.isOpen()));
+    settingsMenu?.sync?.();
+
     if (rightUtils.exportBtn)
       rightUtils.exportBtn.style.display = timeline?.canExportIbr2 ? 'inline-flex' : 'none';
     syncAudioButton(doc, rightUtils.audioBtn, bgm, audio);
@@ -674,6 +762,9 @@ export function createReplayBar({
   function dispose() {
     if (disposed) return;
     disposed = true;
+    unsubTheme?.();
+    doc.removeEventListener?.('pointerdown', onDocPointerDown);
+    settingsMenu?.close?.();
     doc.body?.classList?.remove?.('replay-deck-open');
     bar.remove?.();
   }
@@ -685,6 +776,13 @@ export function createReplayBar({
     syncControls,
     setPaused,
     setSpeed,
+    setOpacity,
+    getOpacity,
+    openSettings: (view = 'main') => settingsMenu?.open?.(view),
+    closeSettings: () => settingsMenu?.close?.(),
+    isSettingsOpen: () => Boolean(settingsMenu?.isOpen?.()),
+    getSettingsView: () => settingsMenu?.getView?.() ?? 'main',
+    handleEscape: () => Boolean(settingsMenu?.handleEscape?.()),
     restart: triggerRestart,
     dispose,
   };

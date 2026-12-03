@@ -87,11 +87,16 @@ export function createUiShell({
   comms = null,
   isShadowInspectorOpen = () => false,
   isGiInspectorOpen = () => false,
+  isAnalysisOpen = () => false,
+  isSt4dOpen = () => false,
+  isRevealOpen = () => false,
+  exitReveal = () => {},
   doc = typeof document !== 'undefined' ? document : null,
   nav = globalThis.navigator,
 } = {}) {
   let boundStartScreen = startScreen;
   let boundPauseMenu = pauseMenu;
+  let boundReplayBar = null;
 
   function cycleFocus(scope, dir) {
     const ids = SCOPE_BTNS[scope];
@@ -198,6 +203,9 @@ export function createUiShell({
       boundPauseMenu = menu;
       settingsPanel?.attachPauseMenu?.(menu);
     },
+    attachReplayBar: (bar) => {
+      boundReplayBar = bar || null;
+    },
     get startScreen() {
       return boundStartScreen;
     },
@@ -224,6 +232,12 @@ export function createUiShell({
     isModalOpen: () => Boolean(settingsPanel?.isSettingsOpen?.() || boundPauseMenu?.isOpen?.()),
     isShadowInspectorOpen: () => Boolean(isShadowInspectorOpen()),
     isGiInspectorOpen: () => Boolean(isGiInspectorOpen()),
+    isAnalysisOpen: () => Boolean(isAnalysisOpen()),
+    isSt4dOpen: () => Boolean(isSt4dOpen()),
+    isRevealOpen: () => Boolean(isRevealOpen()),
+    exitReveal: () => exitReveal(),
+    handlePauseEscape: () => Boolean(boundPauseMenu?.handleEscape?.()),
+    handleReplayEscape: () => Boolean(boundReplayBar?.handleEscape?.()),
     getSelectedMissionOpts: () => boundStartScreen?.getSelectedLaunchOpts?.() ?? false,
     handleDialogKeydown: (e) => Boolean(boundPauseMenu?.handleDialogKeydown?.(e)),
     handleStartNavKey: (e) => Boolean(boundStartScreen?.handleStartNavKey?.(e)),

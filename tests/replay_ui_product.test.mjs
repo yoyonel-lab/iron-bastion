@@ -12,6 +12,15 @@ import { createGameState } from '../src/gameplay/state.js';
 import { createAppController } from '../src/app/appController.js';
 import { createReplayRecorder } from '../src/app/replayRecorder.js';
 import { createReplayBar } from '../src/ui/replayBar.js';
+import {
+  clampReplayOpacity,
+  clampReplaySpeed,
+  formatReplaySpeedBadge,
+  formatReplaySpeedReadout,
+  formatReplaySpeedSummary,
+} from '../src/ui/replaySettingsMenu.js';
+import { createSettingsStore } from '../src/core/settingsStore.js';
+import { defaultSettings } from '../src/core/settings.js';
 import { bindReplayFileInput, triggerBinaryDownload } from '../src/ui/replayFileIo.js';
 import { createStartScreenController } from '../src/ui/startScreen.js';
 import { createEndScreenController } from '../src/ui/endScreen.js';
@@ -504,4 +513,149 @@ test('replayRecorder: hasRecordedRun, hasLastReplay, replayCurrentOrLastRun, and
   const storedExport = await freshRec.exportLastReplayBytes({ storage });
   assert.equal(storedExport.filename, 'iron-bastion-99-3t.ibr2');
   assert.equal(decodeReplayBinary(storedExport.bytes).seed, 99);
+});
+
+test('YouTube replayBar settings popover: fine speed slider, +/- steppers, presets, live opacity & Escape unwind', () => {
+  const doc = makeRichDoc();
+  const docListeners = new Map();
+  const cssProps = new Map();
+  doc.documentElement = {
+    style: {
+      setProperty: (k, v) => cssProps.set(k, v),
+    },
+  };
+  doc.addEventListener = (type, fn) => {
+    const list = docListeners.get(type) || [];
+    list.push(fn);
+    docListeners.set(type, list);
+  };
+  doc.removeEventListener = (type, fn) => {
+    docListeners.set(
+      type,
+      (docListeners.get(type) || []).filter((f) => f !== fn)
+    );
+  };
+
+  assert.equal(clampReplaySpeed(NaN), 1);
+  assert.equal(clampReplaySpeed(0.1), 0.25);
+  assert.equal(clampReplaySpeed(9), 4);
+  assert.equal(clampReplaySpeed(1.23), 1.25);
+  assert.equal(formatReplaySpeedReadout(1), '1.00x');
+  assert.equal(formatReplaySpeedSummary(1), 'Normal');
+  assert.equal(formatReplaySpeedSummary(1.25), '1.25x');
+  assert.equal(formatReplaySpeedBadge(2), '2x');
+  assert.equal(clampReplayOpacity(NaN, 0.2), 0.2);
+  assert.equal(clampReplayOpacity(-1), 0);
+  assert.equal(clampReplayOpacity(2), 0.95);
+
+  const settings = { ...defaultSettings, replayBgOpacity: 0.2 };
+  const settingsStore = createSettingsStore(settings, { persist: () => {} });
+  const state = { userPaused: false, debugClockPaused: false, debugSpeedMul: 1 };
+  const speedCalls = [];
+  const audio = {
+    init() {},
+    silenceEngine() {},
+    setPauseDuck() {},
+    setSimSpeed: (m) => speedCalls.push(m),
+    isMuted: () => false,
+    isBgmEnabled: () => true,
+    getBgmState: () => ({
+      trackKey: 'level1',
+      songTimeSec: 2,
+      audioCtxState: 'running',
+      audioCtxSongTimeSec: 2,
+      driftMs: 0,
+      speedMul: state.debugSpeedMul,
+      fastForwardMuted: state.debugSpeedMul > 2,
+      resyncCount: 0,
+    }),
+  };
+
+  const bar = createReplayBar({ state, audio, settingsStore, doc });
+  const gearBtn = doc.getElementById('replay-btn-settings');
+  const speedPillBtn = doc.getElementById('replay-btn-speed');
+  const popover = doc.getElementById('replay-settings-popover');
+  const speedRowBtn = doc.getElementById('replay-menu-speed');
+  const opacityRowBtn = doc.getElementById('replay-menu-opacity');
+  const speedBack = doc.getElementById('replay-speed-back');
+  const opacityBack = doc.getElementById('replay-opacity-back');
+  const speedSlider = doc.getElementById('replay-speed-slider');
+  const speedDec = doc.getElementById('replay-speed-dec');
+  const speedInc = doc.getElementById('replay-speed-inc');
+  const speedReadout = doc.getElementById('replay-speed-readout');
+  const opacitySlider = doc.getElementById('replay-opacity-slider');
+  const opacityDec = doc.getElementById('replay-opacity-dec');
+  const opacityInc = doc.getElementById('replay-opacity-inc');
+  const opacityReadout = doc.getElementById('replay-opacity-readout');
+
+  assert.equal(bar.isSettingsOpen(), false);
+  assert.equal(popover.classList.contains('is-hidden'), true);
+  assert.equal(bar.handleEscape(), false);
+
+  // Gear opens root menu -> click Playback speed -> sub-panel -> fine slider & +/- steppers
+  gearBtn.click();
+  assert.equal(bar.isSettingsOpen(), true);
+  assert.equal(bar.getSettingsView(), 'main');
+  assert.equal(doc.getElementById('replay-menu-speed-val').textContent, 'Normal');
+  assert.equal(doc.getElementById('replay-menu-opacity-val').textContent, '20%');
+
+  speedRowBtn.click();
+  assert.equal(bar.getSettingsView(), 'speed');
+  speedSlider.value = '1.25';
+  speedSlider.trigger('input');
+  assert.equal(state.debugSpeedMul, 1.25);
+  assert.equal(speedReadout.textContent, '1.25x');
+  assert.equal(speedPillBtn.textContent, '1.25x');
+
+  speedInc.click();
+  assert.equal(state.debugSpeedMul, 1.3);
+  speedDec.click();
+  speedDec.click();
+  assert.equal(state.debugSpeedMul, 1.2);
+  assert.ok(speedCalls.includes(1.25));
+
+  // Escape unwinds speed sub-panel -> main -> closed
+  assert.equal(bar.handleEscape(), true);
+  assert.equal(bar.isSettingsOpen(), true);
+  assert.equal(bar.getSettingsView(), 'main');
+  assert.equal(bar.handleEscape(), true);
+  assert.equal(bar.isSettingsOpen(), false);
+  assert.equal(bar.handleEscape(), false);
+
+  // Speed pill opens speed sub-panel directly; back button returns to main; opacity sub-panel updates store
+  speedPillBtn.click();
+  assert.equal(bar.getSettingsView(), 'speed');
+  speedBack.click();
+  assert.equal(bar.getSettingsView(), 'main');
+
+  opacityRowBtn.click();
+  assert.equal(bar.getSettingsView(), 'opacity');
+  opacitySlider.value = '0.45';
+  opacitySlider.trigger('input');
+  assert.equal(settings.replayBgOpacity, 0.45);
+  assert.equal(opacityReadout.textContent, '45%');
+  opacityInc.click();
+  assert.equal(settings.replayBgOpacity, 0.5);
+  opacityDec.click();
+  assert.equal(settings.replayBgOpacity, 0.45);
+  const clearPreset = doc.created.find((el) => el.dataset?.opacity === '0.1');
+  clearPreset.click();
+  assert.equal(settings.replayBgOpacity, 0.1);
+  opacityBack.click();
+  assert.equal(bar.getSettingsView(), 'main');
+
+  // Outside click closes popover
+  bar.element.contains = () => false;
+  for (const fn of docListeners.get('pointerdown') || []) fn({ target: {} });
+  assert.equal(bar.isSettingsOpen(), false);
+
+  // Fallback without settingsStore updates CSS vars directly
+  bar.dispose();
+  const standalone = createReplayBar({ state, audio, doc });
+  standalone.setOpacity(0.15);
+  assert.equal(cssProps.get('--replay-bg-alpha'), '0.15');
+  assert.equal(standalone.getOpacity(), 0.15);
+  standalone.openSettings('speed');
+  standalone.closeSettings();
+  standalone.dispose();
 });

@@ -1,5 +1,6 @@
 import { blurActiveControl } from '../core/settings.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { SESSION_STATE } from '../core/sessionFsm.js';
 import { CMD } from '../core/commandBus.js';
 import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import { NOOP_HAPTICS } from '../input/haptics.js';
@@ -120,7 +121,7 @@ function handleMenuKey(e, state, sim, ui, commandBus) {
   return false;
 }
 
-function handleEscapeKey(state, photo, ui, commandBus) {
+function closeOpenInspectorOnEscape(ui, commandBus) {
   if (ui?.isGiInspectorOpen?.()) {
     dispatchOr(commandBus, CMD.DEBUG_TOGGLE_GI, false, () => ui.toggleGiInspector?.(false));
     return true;
@@ -129,19 +130,50 @@ function handleEscapeKey(state, photo, ui, commandBus) {
     dispatchOr(commandBus, CMD.DEBUG_TOGGLE_SHADOWS, false, () => ui.toggleShadowInspector?.(false));
     return true;
   }
-  if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) {
-    dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui.toggleSettings?.(false));
+  if (ui?.isAnalysisOpen?.()) {
+    dispatchOr(commandBus, CMD.DEBUG_TOGGLE_ANALYSIS, false, () => ui.toggleAnalysis?.(false));
+    return true;
+  }
+  if (ui?.isSt4dOpen?.()) {
+    dispatchOr(commandBus, CMD.DEBUG_TOGGLE_ST4D, false, () => ui.toggleSt4dDebug?.(false));
     return true;
   }
   if (ui?.isProfilerOpen?.()) {
     dispatchOr(commandBus, CMD.DEBUG_TOGGLE_PROFILER, false, () => ui.toggleProfiler?.(false));
     return true;
   }
+  if (ui?.isRevealOpen?.()) {
+    ui.exitReveal?.();
+    return true;
+  }
+  return false;
+}
+
+function handleEscapeKey(state, photo, ui, commandBus) {
+  if (ui?.handleReplayEscape?.()) return true;
+  if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) {
+    if (ui?.handlePauseEscape?.()) return true;
+    dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui.toggleSettings?.(false));
+    return true;
+  }
+  if (closeOpenInspectorOnEscape(ui, commandBus)) return true;
   if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
     photo.togglePhotoMode();
     return true;
   }
-  const caps = getStateCaps(state.fsm.current);
+  const sessionCur = state.session?.current;
+  if (sessionCur === SESSION_STATE.REPLAY_ENDED || sessionCur === SESSION_STATE.REPLAY_SEEKING) {
+    dispatchOr(commandBus, CMD.REPLAY_EXIT, undefined, () => ui?.exitReplay?.());
+    return true;
+  }
+  const cur = state.fsm.current;
+  if (cur === GAME_STATE.GAME_OVER || cur === GAME_STATE.VICTORY) {
+    if ((state.endScreenGuardTimer || 0) <= 0) {
+      dispatchOr(commandBus, CMD.MISSION_ABORT, undefined, () => ui?.returnToMissionSelect?.());
+    }
+    return true;
+  }
+  const caps = getStateCaps(cur);
   if (
     (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE) || ui?.togglePause) &&
     caps.started &&
@@ -152,6 +184,13 @@ function handleEscapeKey(state, photo, ui, commandBus) {
     return true;
   }
   if (dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.())) {
+    return true;
+  }
+  if (
+    (cur === GAME_STATE.TITLE || state.attractMode) &&
+    (commandBus?.hasHandler?.(CMD.SETTINGS_TOGGLE) || ui?.toggleSettings)
+  ) {
+    dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, true, () => ui.toggleSettings(true));
     return true;
   }
   return false;

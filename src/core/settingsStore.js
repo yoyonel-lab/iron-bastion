@@ -46,7 +46,9 @@ export const SETTING_DOMAINS = Object.freeze({
     ])
   ),
   controls: Object.freeze(new Set(['touchScale', 'touchOpacity', 'touchLeftHanded', 'haptics', 'autoFire'])),
-  ui: Object.freeze(new Set(['hudStyle', 'hudBgOpacity', 'uiModalOpacity', 'uiBlur', 'showFps', 'telemetry'])),
+  ui: Object.freeze(
+    new Set(['hudStyle', 'hudBgOpacity', 'uiModalOpacity', 'replayBgOpacity', 'uiBlur', 'showFps', 'telemetry'])
+  ),
   ship: Object.freeze(
     new Set(['shipLivery', 'shipPrimary', 'shipSecondary', 'shipAccent', 'shipTrim', 'shipCanopy', 'shipFinish'])
   ),

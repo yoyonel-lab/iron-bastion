@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createDomMock } from './helpers/mocks.mjs';
 import { createGameState } from '../src/gameplay/state.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
+import { SESSION_STATE, createSessionFsm, forceSessionState } from '../src/core/sessionFsm.js';
 import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
 import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
 import { createPauseMenuController, PAUSE_TABS } from '../src/ui/pauseMenu.js';
@@ -527,13 +528,23 @@ test('settingsPanel syncs D1 sliders, declarative segmented selectors, toggle sw
   document.documentElement = { style: { setProperty: (k, v) => cssVars.set(k, v) } };
   themeMin.click();
   assert.equal(fastSettings.hudStyle, 'MINIMAL');
-  assert.equal(fastSettings.hudBgOpacity, 0.28);
+  assert.equal(fastSettings.hudBgOpacity, 0.15);
   assert.equal(fastSettings.uiModalOpacity, 0.68);
   assert.equal(fastSettings.uiBlur, false);
-  assert.equal(cssVars.get('--hud-vitals-alpha'), '0.28');
+  assert.equal(cssVars.get('--hud-vitals-alpha'), '0.15');
+  assert.equal(cssVars.get('--touch-btn-bg-alpha'), '0.14');
+  assert.equal(cssVars.get('--touch-fire-bg-alpha'), '0.13');
+  assert.equal(cssVars.get('--hud-inset-alpha'), '0.07');
   assert.equal(cssVars.get('--ui-panel-alpha'), '0.58');
   assert.equal(cssVars.get('--hud-blur'), '0px');
   assert.ok(cssVars.get('--hud-text-shadow').includes('rgba'));
+
+  document.getElementById('set-hud-opacity').dispatchEvent({ type: 'input', target: { value: '0' } });
+  assert.equal(cssVars.get('--hud-vitals-alpha'), '0.00');
+  assert.equal(cssVars.get('--hud-alert-alpha'), '0.00');
+  assert.equal(cssVars.get('--touch-btn-bg-alpha'), '0.00');
+  assert.equal(cssVars.get('--touch-fire-bg-alpha'), '0.00');
+  assert.equal(cssVars.get('--hud-inset-alpha'), '0.00');
 
   document.getElementById('set-hud-opacity').dispatchEvent({ type: 'input', target: { value: '0.9' } });
   assert.equal(fastSettings.hudStyle, 'CUSTOM');
@@ -788,4 +799,234 @@ test('Keyboard Escape and Gamepad START toggle pause, cycle tabs, and navigate e
   forceGameState(state, GAME_STATE.VICTORY);
   window.dispatchEvent({ type: 'keydown', code: 'KeyR', preventDefault() {} });
   assert.ok(starts >= 2);
+});
+
+test('Universal Escape unwinds replay popover, pause sub-states, all debug inspectors, reveal, end screens & title', () => {
+  createDomMock();
+  const { state, kin, keys } = createGameState();
+  const sessionFsm = createSessionFsm({ state, initial: SESSION_STATE.TITLE_IDLE });
+  const commandBus = createCommandBus();
+  const events = [];
+
+  let replayEscHandled = true;
+  let pauseEscHandled = true;
+  let settingsOpen = false;
+  let giOpen = true;
+  let shadowOpen = true;
+  let analysisOpen = true;
+  let st4dOpen = true;
+  let profOpen = true;
+  let revealOpen = true;
+  let commsActive = true;
+
+  commandBus.handle(CMD.DEBUG_TOGGLE_GI, (f) => {
+    giOpen = Boolean(f);
+    events.push(`gi:${giOpen}`);
+  });
+  commandBus.handle(CMD.DEBUG_TOGGLE_SHADOWS, (f) => {
+    shadowOpen = Boolean(f);
+    events.push(`shadow:${shadowOpen}`);
+  });
+  commandBus.handle(CMD.DEBUG_TOGGLE_ANALYSIS, (f) => {
+    analysisOpen = Boolean(f);
+    events.push(`analysis:${analysisOpen}`);
+  });
+  commandBus.handle(CMD.DEBUG_TOGGLE_ST4D, (f) => {
+    st4dOpen = Boolean(f);
+    events.push(`st4d:${st4dOpen}`);
+  });
+  commandBus.handle(CMD.DEBUG_TOGGLE_PROFILER, (f) => {
+    profOpen = Boolean(f);
+    events.push(`prof:${profOpen}`);
+  });
+  commandBus.handle(CMD.SETTINGS_TOGGLE, (f) => {
+    settingsOpen = typeof f === 'boolean' ? f : !settingsOpen;
+    events.push(`settings:${settingsOpen}`);
+  });
+  commandBus.handle(CMD.PAUSE_TOGGLE, (f) => {
+    settingsOpen = Boolean(f);
+    events.push(`pause:${settingsOpen}`);
+  });
+  commandBus.handle(CMD.MISSION_ABORT, () => events.push('abort'));
+  commandBus.handle(CMD.REPLAY_EXIT, () => events.push('replayExit'));
+  commandBus.handle(CMD.COMMS_DISMISS, () => {
+    if (!commsActive) return false;
+    commsActive = false;
+    events.push('comms');
+    return true;
+  });
+
+  const ui = {
+    handleReplayEscape: () => {
+      if (!replayEscHandled) return false;
+      replayEscHandled = false;
+      events.push('replayMenu');
+      return true;
+    },
+    handlePauseEscape: () => {
+      if (!pauseEscHandled) return false;
+      pauseEscHandled = false;
+      settingsOpen = false;
+      events.push('pauseEsc');
+      return true;
+    },
+    isSettingsOpen: () => settingsOpen,
+    isPauseOpen: () => settingsOpen,
+    isGiInspectorOpen: () => giOpen,
+    isShadowInspectorOpen: () => shadowOpen,
+    isAnalysisOpen: () => analysisOpen,
+    isSt4dOpen: () => st4dOpen,
+    isProfilerOpen: () => profOpen,
+    isRevealOpen: () => revealOpen,
+    exitReveal: () => {
+      revealOpen = false;
+      events.push('revealExit');
+    },
+  };
+
+  let photoToggles = 0;
+  bindInputHandlers({
+    state,
+    kin,
+    keys,
+    renderer: { domElement: document.createElement('canvas') },
+    sound: { init() {}, playUiClick() {} },
+    sim: { startMission() {} },
+    photo: { togglePhotoMode: () => photoToggles++ },
+    ui,
+    commandBus,
+  });
+
+  // 1. Replay popover -> 2. Pause modal -> 3..8. All debug inspectors + reveal
+  settingsOpen = true;
+  for (let i = 0; i < 8; i++) window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.deepEqual(events.slice(0, 8), [
+    'replayMenu',
+    'pauseEsc',
+    'gi:false',
+    'shadow:false',
+    'analysis:false',
+    'st4d:false',
+    'prof:false',
+    'revealExit',
+  ]);
+
+  // 9. Photo mode exit
+  forceGameState(state, GAME_STATE.PAUSED_PHOTO);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(photoToggles, 1);
+
+  // 10. REPLAY_ENDED -> REPLAY_EXIT
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  forceSessionState(state, SESSION_STATE.REPLAY_ENDED);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(events.at(-1), 'replayExit');
+
+  // 11. End screen (VICTORY / GAME_OVER) respects guard timer then returns to Mission Select
+  forceSessionState(state, SESSION_STATE.LIVE_PLAY);
+  forceGameState(state, GAME_STATE.VICTORY);
+  state.endScreenGuardTimer = 0.4;
+  const beforeGuard = events.length;
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(events.length, beforeGuard);
+  state.endScreenGuardTimer = 0;
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(events.at(-1), 'abort');
+
+  // 12. Start screen: dismisses comms first, then opens Settings modal on Escape
+  forceSessionState(state, SESSION_STATE.TITLE_IDLE);
+  forceGameState(state, GAME_STATE.TITLE);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(events.at(-1), 'comms');
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.equal(events.at(-1), 'settings:true');
+
+  // PauseMenu handleEscape unwinds abortConfirm -> open <details> -> closeModal, and shows EXIT REPLAY in replay session
+  const ids = [
+    'pause-screen',
+    'settings-drawer',
+    'pause-title',
+    'pause-mission-chip',
+    'pause-esc-hint',
+    'btn-pause-resume',
+    'btn-pause-restart',
+    'btn-pause-abort',
+    'btn-pause-abort-cancel',
+    'btn-pause-fullscreen',
+    'sys-debug-hint',
+    'pause-tab-graphics',
+    'pause-tab-controls',
+    'pause-tab-audio',
+    'pause-tab-ship',
+    'pause-tab-system',
+  ];
+  for (const id of ids) attachAttrs(document.getElementById(id));
+  const openDetails = { open: true, querySelector: () => ({ focus() {} }) };
+  document.getElementById('pause-tab-graphics').querySelector = (sel) =>
+    sel.includes('details') && openDetails.open ? openDetails : null;
+  forceSessionState(state, SESSION_STATE.REPLAY_PLAY);
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const menu = createPauseMenuController({ state, sessionFsm, doc: document, win: window });
+  assert.equal(menu.togglePause(true), true);
+  assert.equal(document.getElementById('pause-title').textContent, 'REPLAY PAUSED');
+  assert.equal(document.getElementById('btn-pause-abort').textContent, 'EXIT REPLAY');
+
+  document.getElementById('btn-pause-abort').click();
+  assert.equal(menu.isAbortConfirming(), true);
+  assert.equal(menu.handleEscape(), true); // cancels abort confirm first
+  assert.equal(menu.isAbortConfirming(), false);
+  assert.equal(menu.isOpen(), true);
+  assert.equal(menu.handleEscape(), true); // collapses open <details>
+  assert.equal(openDetails.open, false);
+  assert.equal(menu.isOpen(), true);
+  assert.equal(menu.handleEscape(), true); // closes modal
+  assert.equal(menu.isOpen(), false);
+
+  // Direct UI fallback paths (without commandBus) keep keyboardMouse.js fallback closures covered
+  createDomMock();
+  const fbState = createGameState().state;
+  const fbCalls = [];
+  let fbAnalysis = true;
+  let fbSt4d = true;
+  let fbSettings = false;
+  bindInputHandlers({
+    state: fbState,
+    kin,
+    keys: new Set(),
+    renderer: { domElement: document.createElement('canvas') },
+    sound: { init() {}, playUiClick() {} },
+    sim: { startMission() {} },
+    photo: { togglePhotoMode() {} },
+    ui: {
+      isAnalysisOpen: () => fbAnalysis,
+      toggleAnalysis: (f) => {
+        fbAnalysis = Boolean(f);
+        fbCalls.push('analysis');
+      },
+      isSt4dOpen: () => fbSt4d,
+      toggleSt4dDebug: (f) => {
+        fbSt4d = Boolean(f);
+        fbCalls.push('st4d');
+      },
+      isSettingsOpen: () => fbSettings,
+      toggleSettings: (f) => {
+        fbSettings = Boolean(f);
+        fbCalls.push(`settings:${fbSettings}`);
+      },
+      exitReplay: () => fbCalls.push('exitReplay'),
+      returnToMissionSelect: () => fbCalls.push('title'),
+    },
+  });
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  forceSessionState(fbState, SESSION_STATE.REPLAY_ENDED);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  forceSessionState(fbState, SESSION_STATE.LIVE_PLAY);
+  forceGameState(fbState, GAME_STATE.GAME_OVER);
+  fbState.endScreenGuardTimer = 0;
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  forceSessionState(fbState, SESSION_STATE.TITLE_IDLE);
+  forceGameState(fbState, GAME_STATE.TITLE);
+  window.dispatchEvent({ type: 'keydown', code: 'Escape' });
+  assert.deepEqual(fbCalls, ['analysis', 'st4d', 'exitReplay', 'title', 'settings:true']);
 });

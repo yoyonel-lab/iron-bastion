@@ -204,4 +204,41 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
   );
   assert.equal(shouldUseFastBloom({ preset: 'BALANCED', bloomDiv: 8, bloomStr: 0.18 }, fineWin), true);
   assert.equal(shouldUseFastBloom({ preset: 'HIGH', bloomDiv: 4, bloomStr: 0.26 }, coarseWin), false);
+
+  // Replay player background transparency defaults (translucent by default) & clamping [0, 0.95]
+  assert.equal(UI_THEME_PRESETS.MINIMAL.replayBgOpacity, 0.2);
+  assert.equal(UI_THEME_PRESETS.GLASS.replayBgOpacity, 0.25);
+  assert.equal(UI_THEME_PRESETS.SOLID.replayBgOpacity, 0.75);
+  saveSettings({ ...defaultSettings, replayBgOpacity: 99 });
+  assert.equal(loadSettings(fineWin).replayBgOpacity, 0.95);
+  saveSettings({ ...defaultSettings, replayBgOpacity: -3 });
+  assert.equal(loadSettings(fineWin).replayBgOpacity, 0);
+  saveSettings({ ...defaultSettings, hudStyle: 'MINIMAL', replayBgOpacity: undefined });
+  assert.equal(loadSettings(coarseWin).replayBgOpacity, 0.2);
+
+  // Pre-v3 SOLID & CUSTOM preserve user opacities across v2->v3 migration
+  saveSettings({
+    preset: 'HIGH',
+    uiThemeVersion: 2,
+    hudStyle: 'SOLID',
+    hudBgOpacity: 0.9,
+    uiModalOpacity: 0.96,
+  });
+  const solidMigrated = loadSettings(coarseWin);
+  assert.equal(solidMigrated.hudStyle, 'SOLID');
+  assert.equal(solidMigrated.hudBgOpacity, 0.9);
+  assert.equal(solidMigrated.replayBgOpacity, UI_THEME_PRESETS.SOLID.replayBgOpacity);
+
+  saveSettings({
+    preset: 'HIGH',
+    uiThemeVersion: 2,
+    hudStyle: 'CUSTOM',
+    hudBgOpacity: 0.4,
+    uiModalOpacity: 0.7,
+    replayBgOpacity: 0.35,
+  });
+  const customMigrated = loadSettings(coarseWin);
+  assert.equal(customMigrated.hudStyle, 'CUSTOM');
+  assert.equal(customMigrated.hudBgOpacity, 0.4);
+  assert.equal(customMigrated.replayBgOpacity, 0.35);
 });

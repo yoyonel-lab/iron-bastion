@@ -68,20 +68,24 @@ export function createPauseMenuController({
     return debugUnlocked;
   }
 
+  function getAbortLabel(confirming) {
+    const isReplay = Boolean(sessionFsm?.isReplaySession?.());
+    if (!confirming) return isReplay ? 'EXIT REPLAY' : 'ABORT MISSION';
+    const keyHint = isAzerty ? '[A]' : '[Q]';
+    return isReplay ? `CONFIRM EXIT? ${keyHint}` : `CONFIRM ABORT? ${keyHint}`;
+  }
+
   function setAbortConfirm(next) {
     abortConfirm = Boolean(next);
     elBtnAbort.classList.toggle('is-confirming', abortConfirm);
-    elBtnAbort.textContent = abortConfirm
-      ? isAzerty
-        ? 'CONFIRM ABORT? [A]'
-        : 'CONFIRM ABORT? [Q]'
-      : 'ABORT MISSION';
+    elBtnAbort.textContent = getAbortLabel(abortConfirm);
     elBtnAbortCancel.classList.toggle('is-hidden', !abortConfirm);
   }
 
   function syncStatusHeader() {
     const isPauseMode = mode === 'pause';
-    elTitle.textContent = isPauseMode ? 'PAUSED' : 'SETTINGS';
+    const isReplay = Boolean(sessionFsm?.isReplaySession?.());
+    elTitle.textContent = isPauseMode ? (isReplay ? 'REPLAY PAUSED' : 'PAUSED') : 'SETTINGS';
     elEscHint.textContent = isPauseMode ? 'ESC = RESUME' : 'ESC = CLOSE';
     elChip.textContent = isPauseMode
       ? formatPauseStatusChip({
@@ -101,6 +105,7 @@ export function createPauseMenuController({
     elBtnRestart.classList.toggle('is-hidden', !isPauseMode);
     elBtnAbort.classList.toggle('is-hidden', !isPauseMode);
     if (!isPauseMode) setAbortConfirm(false);
+    else elBtnAbort.textContent = getAbortLabel(abortConfirm);
   }
 
   function selectTab(tabId) {
@@ -292,8 +297,20 @@ export function createPauseMenuController({
       sound?.playUiClick?.(620);
       return true;
     }
+    const tabPane = doc.getElementById?.(`pause-tab-${activeTab}`);
+    const openDetails = tabPane?.querySelector?.('details.adv-details[open]');
+    if (openDetails) {
+      openDetails.open = false;
+      openDetails.querySelector?.('summary')?.focus?.();
+      sound?.playUiClick?.(620);
+      return true;
+    }
     closeModal();
     return true;
+  }
+
+  function handleEscape() {
+    return backGamepad();
   }
 
   bindEvents();
@@ -307,6 +324,7 @@ export function createPauseMenuController({
     cycleTab,
     setDebugUnlocked,
     handleDialogKeydown,
+    handleEscape,
     navigateGamepad,
     activateGamepad,
     backGamepad,

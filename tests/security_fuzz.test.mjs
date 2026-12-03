@@ -115,6 +115,7 @@ describe('fast-check property-based security fuzzing', () => {
           shipCanopy: hostileValue,
           hudBgOpacity: hostileValue,
           uiModalOpacity: hostileValue,
+          replayBgOpacity: hostileValue,
           giMode: hostileValue,
           giQuality: hostileValue,
           giIntensity: hostileValue,
@@ -143,6 +144,7 @@ describe('fast-check property-based security fuzzing', () => {
           }
           assert.ok(Number.isFinite(s.hudBgOpacity) && s.hudBgOpacity >= 0 && s.hudBgOpacity <= 1);
           assert.ok(Number.isFinite(s.uiModalOpacity) && s.uiModalOpacity >= 0.35 && s.uiModalOpacity <= 1);
+          assert.ok(Number.isFinite(s.replayBgOpacity) && s.replayBgOpacity >= 0 && s.replayBgOpacity <= 0.95);
           assert.ok(['MINIMAL', 'GLASS', 'SOLID', 'CUSTOM'].includes(s.hudStyle));
         }),
         { numRuns: NUM_RUNS, seed: 20260403 }
