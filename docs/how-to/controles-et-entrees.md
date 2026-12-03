@@ -38,19 +38,19 @@ Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** 
 
 Détection automatique à chaud ou dès le premier input sur une manette déjà branchée, avec profil de glyphes dynamiques (`src/core/gamepadProfile.js`) : **PlayStation** (`× ○ □ △ / L1 R1 L2 R2 / SHARE / OPTIONS`, badge `DUALSHOCK`) ou **Xbox / Générique** (`A B X Y / LB RB LT RT / VIEW / MENU`, badge `GAMEPAD`).
 
-| Contrôle DualShock 4 (Xbox) | Vol & Combat | Transitions | Mode Photo | Écran Titre | Pause / Réglages |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Stick L / D-Pad** | Steer X/Y (DZ `18 %`, `x^1.25`) | Steer X/Y | Orbit caméra (Yaw/Pitch) | Navigation grille **2D** (incl. BGM/SFX/⚙/Aim) | Navigation lignes + **sliders & selects** (`←/→`) |
-| **Stick R** | — | — | Orbit caméra prioritaire | — | — |
-| **`×` (`A`)** | Tir laser (hold) | **Passer transition** | — | Activer / Lancer briefing | Activer bouton / toggle / `<details>` / `<select>` |
-| **`○` (`B`)** | Nova Bomb | — | **Quitter Mode Photo** | — | Annuler confirmation Abort ou **Fermer / Reprendre** |
-| **`□` (`X`)** | Verrouillage Homing (hold → relâcher) | — | **Reset vue (`R`)** | — | — |
-| **`△` (`Y`)** | **Fermer comms radio** | — | **Cible suivante (`Tab`)** | **Ouvrir Réglages (`⚙`)** | — |
-| **`L1` / `R1` (`LB` / `RB`)** | Wing Bank (`Hold`) & Barrel Roll (`2× <= 280 ms`, buffer `120 ms`) | Roll (`2×`) | Zoom Out / Zoom In | — | Onglet précédent / suivant |
-| **`L2` / `R2` (`LT` / `RT`)** | Aérofrein / Boost **analogiques purs** (`0..1`, DZ `8 %`) | — | Zoom Out / Zoom In progressif | — | — |
-| **`SHARE` (`VIEW`) / `Touchpad`** | **Entrer en Mode Photo** | — | **Masquer / Afficher HUD (`H`)** | Ouvrir Réglages | — |
-| **`OPTIONS` (`MENU`)** | **Menu Pause** | Menu Pause | **Quitter Mode Photo** | Lancer mission | **Fermer / Reprendre** |
-| **`L3` / `R3` (`LS` / `RS`)** | — | — | `L3` Masquer HUD · `R3` Reset vue | — | — |
+| Contrôle DualShock 4 (Xbox)       | Vol & Combat                                                       | Transitions           | Mode Photo                        | Écran Titre                                    | Pause / Réglages                                     |
+| :-------------------------------- | :----------------------------------------------------------------- | :-------------------- | :-------------------------------- | :--------------------------------------------- | :--------------------------------------------------- |
+| **Stick L / D-Pad**               | Steer X/Y (DZ `18 %`, `x^1.25`)                                    | Steer X/Y             | Orbit caméra (Yaw/Pitch)          | Navigation grille **2D** (incl. BGM/SFX/⚙/Aim) | Navigation lignes + **sliders & selects** (`←/→`)    |
+| **Stick R**                       | —                                                                  | —                     | Orbit caméra prioritaire          | —                                              | —                                                    |
+| **`×` (`A`)**                     | Tir laser (hold)                                                   | **Passer transition** | —                                 | Activer / Lancer briefing                      | Activer bouton / toggle / `<details>` / `<select>`   |
+| **`○` (`B`)**                     | Nova Bomb                                                          | —                     | **Quitter Mode Photo**            | —                                              | Annuler confirmation Abort ou **Fermer / Reprendre** |
+| **`□` (`X`)**                     | Verrouillage Homing (hold → relâcher)                              | —                     | **Reset vue (`R`)**               | —                                              | —                                                    |
+| **`△` (`Y`)**                     | **Fermer comms radio**                                             | —                     | **Cible suivante (`Tab`)**        | **Ouvrir Réglages (`⚙`)**                      | —                                                    |
+| **`L1` / `R1` (`LB` / `RB`)**     | Wing Bank (`Hold`) & Barrel Roll (`2× <= 280 ms`, buffer `120 ms`) | Roll (`2×`)           | Zoom Out / Zoom In                | —                                              | Onglet précédent / suivant                           |
+| **`L2` / `R2` (`LT` / `RT`)**     | Aérofrein / Boost **analogiques purs** (`0..1`, DZ `8 %`)          | —                     | Zoom Out / Zoom In progressif     | —                                              | —                                                    |
+| **`SHARE` (`VIEW`) / `Touchpad`** | **Entrer en Mode Photo**                                           | —                     | **Masquer / Afficher HUD (`H`)**  | Ouvrir Réglages                                | —                                                    |
+| **`OPTIONS` (`MENU`)**            | **Menu Pause**                                                     | Menu Pause            | **Quitter Mode Photo**            | Lancer mission                                 | **Fermer / Reprendre**                               |
+| **`L3` / `R3` (`LS` / `RS`)**     | —                                                                  | —                     | `L3` Masquer HUD · `R3` Reset vue | —                                              | —                                                    |
 
 - **Vibrations** : retour `dual-rumble` manette (`vibrationActuator.playEffect`, avec fallback Firefox `hapticActuators[0].pulse`) et vibrations mobiles (`navigator.vibrate`) différenciant arrachements structuraux (`shear`), chocs physiques (`impact`), impacts projectiles (`damage`) et actions (`roll`, `lock`, `bomb`), activables/désactivables dans `PAUSED → CONTROLS`.
 
@@ -67,20 +67,27 @@ Détection automatique à chaud ou dès le premier input sur une manette déjà 
 - **Barre d'actions cliquable & tactile (`#touch-photo-bar`)** : disponible sur **desktop et mobile** (même lorsque `HIDE UI` masque `#hud`) avec `TARGET`, `RESET`, `HIDE UI` et `RESUME`.
 - `Tab` / `△` (`TARGET`) alterne entre `Arwing MK-IV`, ennemi le plus proche, point de repère secteur et boss actif ; `R` / `□` / `R3` (`RESET`) recadre ; `H` / `SHARE` / `L3` masque le HUD ; `P` / `Échap` / `○` / `OPTIONS` reprend le vol.
 
-## Replays & Lecteur Transport Style VLC (`task play` · `task play:prod` · `task replay:last` · `task replay:watch`)
+## Replays & Lecteur Transport Style YouTube (`task play` · `task play:prod` · `task replay:last` · `task replay:watch`)
 
 Les replays sont accessibles directement depuis les menus du jeu sans URL ni console, ainsi que via les commandes Taskfile :
 
 - **Écran Titre (`#start-screen`)** :
   - `▶ WATCH LAST REPLAY` : affiché uniquement lorsqu'une partie précédente est enregistrée dans `localStorage` (`0` empreinte visuelle avant la première sortie).
   - `📂 IMPORT .IBR2` : ouvre directement un fichier `.ibr2` exporté localement.
-- **Écran de Fin (`#end-screen`, Victoire / Défaite)** : `▶ WATCH REPLAY` (rejoue instantanément la sortie qui vient de se terminer), `⬇ SAVE .IBR2` (télécharge le fichier compressé `IBR2+gzip` avec ses mini-checkpoints secteur) et `📂 IMPORT .IBR2`.
-- **Lecteur Replay (`#replay-playback-bar`, style VLC, chargé en lazy)** : masque automatiquement les contrôles tactiles de vol sur mobile (`body.replay-deck-open`) et expose :
+- **Écran de Fin (`#end-screen`, Victoire / Défaite)** : `▶ WATCH REPLAY` (rejoue instantanément la sortie qui vient de se terminer), `⬇ SAVE .IBR2` (télécharge le fichier compressé `IBR2+gzip` avec ses mini-checkpoints secteur), `📂 IMPORT .IBR2` et `MISSION SELECT [ESC]` (`Échap` ramène au menu titre).
+- **Lecteur Replay (`#replay-playback-bar`, style YouTube translucide, chargé en lazy)** : masque automatiquement les contrôles tactiles de vol sur mobile (`body.replay-deck-open`), applique par défaut un fond translucide (`20 %` mobile / `25 %` desktop) pour garder la scène lisible, et expose :
   - **Barre de seek pleine largeur** : horodatage courant à gauche (`00:00`), curseur `#replay-scrubber` (prévisualisation au glisser, seek silencieux chunké au relâcher, `0` gel UI, `0` divergence bit-à-bit) et durée totale à droite (`04:14`).
   - **Commandes de transport** : `▶ / ⏸` (Play/Pause avec flush MIDI sans clic), `⏮` (Secteur précédent / Retour `00:00`), `■` (Stop & Exit Replay — retour immédiat au menu titre sans recharger la page), `⏭` (Secteur suivant) et `↺` (Restart à `1×`).
   - **Chapitres secteur (`S1` · `S2` · `S3`)** : saut direct à l'entrée du secteur ; bordure vert émeraude lorsqu'un mini-checkpoint `192 o` est en cache (restauration `< 7 ms`, `0` tick simulé).
-  - **Vitesse (`0.5×`, `1×`, `2×`, `4×`)** : `0.5×` et `2×` jouent le MIDI sans altérer la hauteur ; `4×` passe en `FF-MUTE` puis ré-ancre instantanément la piste au retour `<= 2×`.
+  - **Réglages style YouTube (`1x` · `⚙`, `src/ui/replaySettingsMenu.js`)** : popover flottant au-dessus du lecteur avec deux sous-menus :
+    - **Playback speed** : affichage live (`1.00x`), boutons `−` / `+` + curseur fin (`0.25×` à `4.00×`, pas `0.05×`) et pilules presets (`0.25`, `0.5`, `1.0 Normal`, `1.5`, `2`, `4`). `≤ 2×` joue le MIDI sans altérer la hauteur ; `> 2×` passe en `FF-MUTE` puis ré-ancre instantanément la piste au retour `≤ 2×`.
+    - **Background opacity** : réglage live de l'opacité du fond (`0 %` à `95 %`, pas `5 %`, presets `10 % Clear` / `20 % Glass` / `45 % Mid` / `80 % Solid`), synchronisé avec `PAUSED → SYSTEM → REPLAY PLAYER BACKGROUND`.
   - **Fichiers & Audio (à droite)** : `⬇` (sauvegarder `.ibr2`), `📂` (ouvrir `.ibr2`), `🔊 / 🔇` (déverrouiller `AudioContext` ou couper/réactiver le son) et bandeau de télémétrie live (`BGM`, `sim`, `ctx`, `Δ ms`, `R<n>`).
+- **Touche `Échap` universelle (tous niveaux & sous-menus)** : dépile proprement du plus interne au plus externe : sous-menu Réglages Replay → popover Replay → annulation confirmation Abort → section avancée `<details>` ouverte → fermeture modale Pause/Réglages → inspecteurs debug (`F7`/`F6`/`F5`/`F4`/`F2`/`?reveal=`) → Mode Photo → sortie Replay terminé (`REPLAY_ENDED`/`REPLAY_SEEKING`) → retour Menu Titre depuis Victoire/Défaite → Pause en vol/replay (avec `EXIT REPLAY` / `ABORT MISSION`) → fermeture Comms → ouverture/fermeture Réglages sur Écran Titre.
+
+|                    Lecteur Replay mobile translucide (`20 %`)                    |               Popover YouTube Vitesse (`1.25×` fin + presets)                |
+| :------------------------------------------------------------------------------: | :--------------------------------------------------------------------------: |
+| ![Replay mobile translucide 20%](/images/ui/redmi-replay-translucent-20pct.webp) | ![Popover YouTube Vitesse 1.25x](/images/ui/redmi-replay-youtube-speed.webp) |
 
 ### Stockage local, vie privée & partage `.ibr2`
 
