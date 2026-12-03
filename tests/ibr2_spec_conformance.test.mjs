@@ -3,13 +3,21 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
   LIVE_FLAG,
+  SIM_COMPAT_VERSION,
+  checkSimVersionCompat,
   computeCrc32,
   decodeReplayBinary,
+  decompressReplayBinary,
   encodeReplayBinary,
   hashBuildTag,
+  parseCloudReplayParam,
   quantizeAxis,
   quantizeUnit,
 } from '../src/core/replayFormat.js';
+import { createReplayCloudClient } from '../src/app/replayCloud.js';
+import { createReplayRecorder } from '../src/app/replayRecorder.js';
+import { INPUT_SOURCE } from '../src/core/tickInputQueue.js';
+import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 import {
   CHECKPOINT_BGM_TRACKS,
   CHECKPOINT_FSM_STATES,
@@ -403,6 +411,9 @@ test('Executable Spec Conformance: docs/specs/ibr2.ksy + ibr2-meta.schema.json d
     fixedVisualStep: false,
     totalTicks: allFlagBits.length,
     meta: {
+      simVersion: SIM_COMPAT_VERSION,
+      runId: 'run_spec_conformance_01',
+      gpuProfile: 'DESKTOP_HIGH',
       buildVersion: '0.1.0',
       commitShort: '65a9af5',
       recordedAt: '2026-12-02T10:30:00.000Z',
@@ -453,4 +464,134 @@ test('Executable Spec Conformance: docs/specs/ibr2.ksy + ibr2-meta.schema.json d
   assert.deepEqual([...ksy.columns.boost], [...jsDecoded.boost]);
   assert.deepEqual([...ksy.columns.brake], [...jsDecoded.brake]);
   assert.deepEqual([...flagsDecoded], [...jsDecoded.flags]);
+});
+
+test('Deterministic parity: .ibr2 uploaded via multipart FormData then redownloaded replays bit-for-bit identical', async () => {
+  assert.equal(parseCloudReplayParam('cloud:abcdef0123456789abcdef01'), 'abcdef0123456789abcdef01');
+  assert.equal(parseCloudReplayParam('cloud:../etc/passwd'), null);
+  assert.equal(checkSimVersionCompat(SIM_COMPAT_VERSION).compatible, true);
+  assert.equal(checkSimVersionCompat(SIM_COMPAT_VERSION + 1).compatible, false);
+
+  const runDeterministicSim = (replayBytes = null) => {
+    const { state, kin, keys, sim, scene } = createHeadlessGame({ seed: 1 });
+    let tickHook = null;
+    let afterHook = null;
+    const loopRef = {
+      setTickInputHandler: (fn) => (tickHook = fn),
+      setAfterPhysicsTick: (fn) => (afterHook = fn),
+      flushResumeClock: () => {},
+    };
+    const rec = createReplayRecorder({
+      state,
+      keys,
+      sim,
+      scene,
+      rawStartMission: sim.startMission,
+      getLoopRef: () => loopRef,
+      getVersionInfo: () => ({ version: '0.5.0', commitShort: 'abc1234' }),
+      getGpuProfile: () => 'DESKTOP_HIGH',
+    });
+
+    const snapshotState = () => ({
+      score: state.score,
+      shield: state.shield,
+      shipX: kin.shipPos.x,
+      shipY: kin.shipPos.y,
+      shipVelX: kin.shipVel.x,
+      shipVelY: kin.shipVel.y,
+      scrollZ: state.worldScrollZ,
+      fsm: state.fsm.current,
+      simTime: state.simTime,
+    });
+
+    const step = () => {
+      scene.updateMatrixWorld(true);
+      tickHook?.();
+      sim.stepPhysics(1 / 60);
+      afterHook?.();
+    };
+
+    if (replayBytes) {
+      rec.startReplay(replayBytes, { fixedVisualStep: true });
+      for (let i = 0; i < 180; i++) step();
+      return snapshotState();
+    }
+
+    rec.startRecording({ seed: 0x13579bdf, startLevel: 1, fixedVisualStep: true });
+    state.autoFire = false;
+    const queue = rec.getTickInputQueue();
+    for (let i = 0; i < 180; i++) {
+      keys.clear();
+      if (i % 30 < 15) keys.add('KeyD');
+      else keys.add('KeyA');
+      if (i % 45 < 10) keys.add('Space');
+      queue.setFire(INPUT_SOURCE.KB, i % 12 < 6);
+      step();
+    }
+    const snapshot = rec.snapshotRecordingCopy();
+    return {
+      snapshot,
+      finalState: snapshotState(),
+    };
+  };
+
+  const live = runDeterministicSim(null);
+  assert.equal(live.snapshot.totalTicks, 180);
+  assert.equal(live.snapshot.meta.simVersion, SIM_COMPAT_VERSION);
+
+  // Simulate multipart upload & binary download transport through createReplayCloudClient
+  let storedBlobBytes = null;
+  const cloudId = 'deadbeef0123456789abcdef';
+  const memStorage = new Map();
+  const storage = {
+    getItem: (k) => memStorage.get(k) ?? null,
+    setItem: (k, v) => memStorage.set(k, String(v)),
+    removeItem: (k) => memStorage.delete(k),
+  };
+  const fakeFetch = async (url, init) => {
+    if (init.method === 'POST') {
+      const file = init.body.get('replay');
+      storedBlobBytes = new Uint8Array(await file.arrayBuffer());
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, created: true, replay: { id: cloudId, run_id: init.body.get('run_id') } }),
+      };
+    }
+    if (String(url).includes('action=download')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'X-IB-Replay-Sim-Version': String(SIM_COMPAT_VERSION) }),
+        arrayBuffer: async () =>
+          storedBlobBytes.buffer.slice(
+            storedBlobBytes.byteOffset,
+            storedBlobBytes.byteOffset + storedBlobBytes.byteLength
+          ),
+      };
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  const cloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    urlParams: new URLSearchParams('replayCloud=1'),
+    win: { location: { protocol: 'https:', hostname: 'example.com' } },
+    nav: { onLine: true },
+    storage,
+    fetchFn: fakeFetch,
+  });
+
+  const up = await cloud.uploadNow({ recording: live.snapshot });
+  assert.equal(up.ok, true);
+  assert.ok(storedBlobBytes && storedBlobBytes.byteLength > 32);
+
+  const dl = await cloud.downloadReplay(cloudId);
+  assert.equal(dl.ok, true);
+  assert.deepEqual([...dl.bytes], [...storedBlobBytes]);
+
+  const decoded = await decompressReplayBinary(dl.bytes);
+  const replayed = runDeterministicSim(decoded);
+  assert.deepEqual(replayed, live.finalState);
+  cloud.dispose();
 });

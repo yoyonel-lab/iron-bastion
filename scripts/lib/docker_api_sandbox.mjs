@@ -94,7 +94,7 @@ async function loginDashboard(baseUrl, token) {
  * (.htaccess + mod_rewrite + mod_headers + PDO SQLite), seeded with sample sessions and
  * returning an authenticated dashboard cookie. Always call `sandbox.close()` in `finally`.
  */
-export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast' } = {}) {
+export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast', env = {} } = {}) {
   const chk = spawnSync('docker', ['info'], { stdio: 'ignore' });
   if (chk.status !== 0) {
     throw new Error('Docker daemon is required for local API security sandbox');
@@ -119,6 +119,11 @@ export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast'
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
+    const extraEnvArgs = [];
+    for (const [k, v] of Object.entries(env || {})) {
+      extraEnvArgs.push('-e', `${k}=${String(v)}`);
+    }
+
     execDocker([
       'run',
       '-d',
@@ -135,6 +140,7 @@ export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast'
       `APACHE_RUN_USER=#${hostUid}`,
       '-e',
       `APACHE_RUN_GROUP=#${hostGid}`,
+      ...extraEnvArgs,
       '-v',
       `${docRoot}:/var/www/html:ro`,
       '-v',
@@ -162,6 +168,11 @@ export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast'
       tmpDir,
       dataDir,
       close() {
+        try {
+          execDocker(['exec', containerName, 'rm', '-rf', '/data/replays']);
+        } catch {
+          // Best-effort cleanup of 0700 subdirs created by Apache worker UID
+        }
         try {
           execDocker(['rm', '-f', containerName]);
         } catch {

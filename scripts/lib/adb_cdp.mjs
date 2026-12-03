@@ -176,7 +176,14 @@ export async function wakeAndroidDisplay120Hz(call) {
   }
 }
 
-export async function openAndroidSession({ serial, browser, httpPort, query = 'noattract=1&shaderDebug=1' }) {
+export async function openAndroidSession({
+  serial,
+  browser,
+  httpPort,
+  query = 'noattract=1&shaderDebug=1',
+  urlPath = null,
+  wakeDisplay = true,
+}) {
   const cdpPort = await getFreePort();
   adbCmd(serial, ['reverse', `tcp:${httpPort}`, `tcp:${httpPort}`]);
   try {
@@ -184,7 +191,9 @@ export async function openAndroidSession({ serial, browser, httpPort, query = 'n
   } catch {
     // ignore if rotation lock unavailable
   }
-  const url = `http://127.0.0.1:${httpPort}/index.html?${query}`;
+  const url = urlPath
+    ? `http://127.0.0.1:${httpPort}${urlPath}`
+    : `http://127.0.0.1:${httpPort}/index.html?${query}`;
   const activity = resolveBrowserActivity(serial, browser);
   adbCmd(serial, ['shell', `am start -a android.intent.action.VIEW -d "${url}" -n "${activity}"`]);
   await sleep(1800);
@@ -205,11 +214,13 @@ export async function openAndroidSession({ serial, browser, httpPort, query = 'n
   const { call, evalJS, errors } = attachCdpSocket(ws);
   await call('Runtime.enable');
   await call('Page.enable');
-  await wakeAndroidDisplay120Hz(call);
+  if (wakeDisplay) await wakeAndroidDisplay120Hz(call);
   return {
     call,
     evalJS,
     errors,
+    cdpPort,
+    targetId: target.id,
     close: async () => {
       try {
         ws.close();

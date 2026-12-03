@@ -24,6 +24,7 @@ export function createAppController({
 }) {
   function returnToMissionSelect() {
     photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+    uiShell?.closeReplaysModal?.({ restoreFocus: false });
     uiShell?.pauseMenu?.closeModal?.({ restoreFocus: false });
     replayActions?.cleanupOnTitleReturn?.();
     sim?.outbox?.clear?.();
@@ -169,6 +170,8 @@ export function createAppController({
   commandBus.handle(CMD.REPLAY_SAVE_IBR2, () => replayActions?.saveReplayIbr2?.());
   commandBus.handle(CMD.REPLAY_IMPORT_BYTES, (payload) => replayActions?.importReplayBytes?.(payload));
   commandBus.handle(CMD.REPLAY_EXIT, () => replayActions?.exitReplay?.());
+  commandBus.handle(CMD.REPLAY_OPEN_HISTORY, () => uiShell?.openReplaysModal?.());
+  commandBus.handle(CMD.REPLAY_PLAY_CLOUD, (payload) => replayActions?.playCloudReplay?.(payload));
 
   return {
     returnToMissionSelect,

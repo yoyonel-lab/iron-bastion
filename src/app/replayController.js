@@ -1,5 +1,5 @@
 import { REPLAY_SCHEMA, createReplayPlayer } from '../core/replay.js';
-import { IBR2_MAX_TICKS } from '../core/replayFormat.js';
+import { IBR2_MAX_TICKS, checkSimVersionCompat } from '../core/replayFormat.js';
 import { clearDeterministicRng, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { createCheckpointStore, createChunkedSeeker } from './replaySeek.js';
@@ -459,9 +459,34 @@ export function createReplayController({
     };
   }
 
+  async function loadCloudReplay(
+    cloudId,
+    { replayCloud, replayRecorder, scope = 'player', fixedVisualStep = false, bytesOverride = null } = {}
+  ) {
+    if (!replayRecorder) return { ok: false, error: 'missing_recorder' };
+    let bytes = bytesOverride;
+    let headerSimVersion = null;
+    if (!bytes) {
+      if (!replayCloud?.downloadReplay) return { ok: false, error: 'missing_cloud_client' };
+      const dl = await replayCloud.downloadReplay(cloudId, { scope });
+      if (!dl?.ok || !dl.bytes) return dl || { ok: false, error: 'download_failed' };
+      bytes = dl.bytes;
+      headerSimVersion = dl.simVersion;
+    }
+    const decoded = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
+    if (decoded?.meta && headerSimVersion && !decoded.meta.simVersion) {
+      decoded.meta.simVersion = headerSimVersion;
+    }
+    if (active) stopReplay({ preserveSession: true });
+    const started = await replayRecorder.startReplayFromBytes(decoded, { fixedVisualStep });
+    const simCompat = checkSimVersionCompat(decoded?.meta?.simVersion ?? headerSimVersion ?? 1);
+    return { ...started, cloudId, simCompat, decoded };
+  }
+
   return {
     loadReplay,
     loadReplayFromUrl,
+    loadCloudReplay,
     playReplayCut,
     seekToTick,
     seekToSector,

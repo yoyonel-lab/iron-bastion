@@ -1,0 +1,841 @@
+#!/usr/bin/env node
+/**
+ * Live WebGL2 E2E verification for ADR-0012 Lot 2 (Client Auto-Upload + My Replays):
+ * - Spins up the real Apache/PHP 8.1 + SQLite Docker API sandbox (same-origin) AND static `./scripts/serve.sh` offline check.
+ * - Desktop Vulkan 1600x900:
+ *   1. Start Screen with `MY REPLAYS` + `IMPORT .IBR2` (0 errors)
+ *   2. Real gameplay run -> VICTORY -> non-blocking auto-upload HTTP 201 + live main-thread A/B ms measurement
+ *   3. End Screen with `CLOUD SYNCED` pill + `MY REPLAYS`
+ *   4. My Replays modal across all 3 HUD transparency modes (`GLASS`, `MINIMAL`, `SOLID`) with compatible + simVersion-mismatch badges
+ *   5. Escape unwind hierarchy (`my-replays-modal` closes without dismissing `#end-screen`)
+ *   6. 1-click cloud replay playback via `replayController.loadCloudReplay` + `#replay-playback-bar`
+ *   7. Deep-link `?replay=cloud:<mismatchId>` showing amber `SIM v2 != v1 — DESYNC POSSIBLE` warning banner
+ * - Mobile landscape 800x360 (touch mode):
+ *   8. Start Screen, My Replays modal (zero overflow/clipping), and 1-click cloud playback
+ * - Static `./scripts/serve.sh` offline tolerance:
+ *   9. Verifies graceful offline/queued state when `/api/replays.php` is absent.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import {
+  LAST_REPLAY_STORAGE_KEY,
+  LIVE_FLAG,
+  SIM_COMPAT_VERSION,
+  compressReplayBinary,
+} from '../src/core/replayFormat.js';
+import { getFreePort, openSession, sleep, startStaticServer, waitForGame } from './lib/cdp.mjs';
+import { detectAdbSerial, openAndroidSession, readAndroidTelemetry } from './lib/adb_cdp.mjs';
+import { startLocalApiSandbox } from './lib/docker_api_sandbox.mjs';
+
+function readFlag(argv, flag, fallback) {
+  const idx = argv.indexOf(flag);
+  return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : fallback;
+}
+
+async function evalAsync(sess, expression) {
+  const res = await sess.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (res?.exceptionDetails) {
+    throw new Error(`Browser exception: ${JSON.stringify(res.exceptionDetails)}`);
+  }
+  return res?.result?.value;
+}
+
+async function savePng(sess, outDir, name) {
+  const shot = await sess.call('Page.captureScreenshot', { format: 'png' });
+  const filePath = path.join(outDir, name);
+  fs.writeFileSync(filePath, Buffer.from(shot.data, 'base64'));
+  return filePath;
+}
+
+async function makePreexistingLocalReplayBase64() {
+  const ticks = 120;
+  const rec = {
+    seed: 0x13572468,
+    startLevel: 1,
+    tickHz: 60,
+    debrisBudgetMode: 'desktop',
+    totalTicks: ticks,
+    sx: new Int16Array(ticks),
+    sy: new Int16Array(ticks),
+    boost: new Uint8Array(ticks),
+    brake: new Uint8Array(ticks),
+    flags: new Uint16Array(ticks).fill(LIVE_FLAG.FIRE),
+    meta: {
+      simVersion: SIM_COMPAT_VERSION,
+      buildVersion: '0.5.0',
+      commitShort: 'local01',
+      finalScore: 500,
+      endFsm: 'PLAYING',
+      gpuProfile: 'DESKTOP_HIGH',
+      recordedAt: '2026-12-03T11:30:00.000Z',
+    },
+  };
+  const gz = await compressReplayBinary(rec);
+  return Buffer.from(gz).toString('base64');
+}
+
+async function runPreexistingLocalConsistencyFlow(baseUrl, outDir, gpu) {
+  const vp = { width: 1600, height: 900, mobile: false, touch: false };
+  const localB64 = await makePreexistingLocalReplayBase64();
+  const sess = await openSession(
+    `${baseUrl}/index.html?replayCloud=1&noattract=1`,
+    'desktop-local-consistency',
+    vp,
+    {
+      gpu,
+    }
+  );
+  try {
+    await waitForGame(sess.evalJS);
+    await sess.evalJS(`(() => {
+      localStorage.setItem(${JSON.stringify(LAST_REPLAY_STORAGE_KEY)}, ${JSON.stringify(localB64)});
+    })()`);
+    await sess.call('Page.reload', { ignoreCache: true });
+    await sleep(500);
+    await waitForGame(sess.evalJS);
+    await sleep(250);
+
+    const check = await evalAsync(
+      sess,
+      `(async () => {
+      const watchVisible = !document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden');
+      document.getElementById('btn-my-replays').click();
+      const deadline = performance.now() + 6000;
+      while (performance.now() < deadline) {
+        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
+        if (st === 'CLOUD · 1 / 20') break;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const rows = [...document.querySelectorAll('#my-replays-list .my-rep-row')];
+      const badgeEl = document.getElementById('my-replays-badge');
+      return {
+        watchVisible,
+        rowCount: rows.length,
+        status: document.getElementById('my-replays-status-chip')?.textContent || '',
+        hasLocalChip: Boolean(document.querySelector('#my-replays-list .my-rep-local-chip')),
+        hasSyncBtn: Boolean(document.querySelector('#my-replays-list .my-rep-sync-btn')),
+        hasRetryBtn: Boolean(document.getElementById('btn-my-replays-sync')),
+        hasDelBtn: Boolean(document.querySelector('#my-replays-list .my-rep-del-btn')),
+        badgeVisible: Boolean(badgeEl && !badgeEl.classList.contains('is-hidden')),
+        badgeText: badgeEl?.textContent || '',
+      };
+    })()`
+    );
+    assert.equal(check.watchVisible, true, 'WATCH LAST REPLAY must be visible when local replay exists');
+    assert.equal(check.rowCount, 1, 'MY REPLAYS must transparently auto-sync & deduplicate local replay');
+    assert.equal(check.status, 'CLOUD · 1 / 20', 'Local replay must auto-sync silently with zero manual click');
+    assert.equal(check.hasLocalChip, false, 'LOCAL chip must clear automatically after transparent sync');
+    assert.equal(check.hasSyncBtn, false, 'Manual row Sync button must NOT exist');
+    assert.equal(check.hasRetryBtn, false, 'Manual RETRY SYNC button must NOT exist');
+    assert.equal(check.hasDelBtn, true, 'Row must expose player Delete button');
+    assert.equal(check.badgeVisible, true, '#my-replays-badge must be visible after transparent auto-sync');
+    assert.equal(check.badgeText, '1', '#my-replays-badge must show synced count');
+    await savePng(sess, outDir, '00_desktop_local_replay_in_modal.png');
+
+    // Verify keyboard shortcuts (Digit2) do NOT start a mission behind the open modal
+    await sess.call('Input.dispatchKeyEvent', { type: 'keyDown', key: '2', code: 'Digit2' });
+    await sess.call('Input.dispatchKeyEvent', { type: 'keyUp', key: '2', code: 'Digit2' });
+    await sleep(120);
+    const keyGuard = await sess.evalJS(`(() => ({
+      fsm: window.__IRON_BASTION__.state.fsm.current,
+      modalOpen: document.getElementById('my-replays-modal')?.classList.contains('active'),
+    }))()`);
+    assert.equal(keyGuard.fsm, 'TITLE', 'Digit2 behind My Replays modal must NOT launch a mission');
+    assert.equal(keyGuard.modalOpen, true, 'Modal must stay open after swallowed menu shortcut');
+
+    // Click player Delete (✕) -> hidden from player list + local slot cleared, while server preserves soft-deleted binary
+    const afterDelete = await evalAsync(
+      sess,
+      `(async () => {
+      document.querySelector('#my-replays-list .my-rep-del-btn').click();
+      const deadline = performance.now() + 6000;
+      while (performance.now() < deadline) {
+        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
+        if (st === 'CLOUD · 0 / 20') break;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      return {
+        statusAfterDelete: document.getElementById('my-replays-status-chip')?.textContent || '',
+        rowCountAfterDelete: document.querySelectorAll('#my-replays-list .my-rep-row').length,
+        watchHiddenAfterDelete: Boolean(document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden')),
+      };
+    })()`
+    );
+    assert.equal(afterDelete.statusAfterDelete, 'CLOUD · 0 / 20');
+    assert.equal(afterDelete.rowCountAfterDelete, 0, 'Deleted replay must disappear from player My Replays');
+    assert.equal(
+      afterDelete.watchHiddenAfterDelete,
+      true,
+      'Deleting local replay must also clear WATCH LAST REPLAY'
+    );
+    assert.equal(sess.errors.length, 0, `Local consistency errors: ${sess.errors.join('; ')}`);
+    return { ...check, ...afterDelete };
+  } finally {
+    await sess.close();
+  }
+}
+
+async function seedMismatchReplay(baseUrl, playerToken) {
+  const ticks = 240;
+  const rec = {
+    seed: 0x55aa1234,
+    startLevel: 2,
+    tickHz: 60,
+    debrisBudgetMode: 'desktop',
+    totalTicks: ticks,
+    sx: new Int16Array(ticks),
+    sy: new Int16Array(ticks),
+    boost: new Uint8Array(ticks),
+    brake: new Uint8Array(ticks),
+    flags: new Uint16Array(ticks).fill(LIVE_FLAG.FIRE),
+    meta: {
+      simVersion: SIM_COMPAT_VERSION + 1,
+      buildVersion: '0.4.9',
+      commitShort: 'old0001',
+      finalScore: 18420,
+      endFsm: 'GAME_OVER',
+      gpuProfile: 'DESKTOP_HIGH',
+      recordedAt: '2026-12-01T14:20:00.000Z',
+    },
+  };
+  const gz = await compressReplayBinary(rec);
+  const form = new FormData();
+  form.set('player_token', playerToken);
+  form.set('run_id', 'run_seed_mismatch_01');
+  form.set('device_type', 'desktop');
+  form.set('gpu_profile', 'DESKTOP_HIGH');
+  form.set('replay', new Blob([gz], { type: 'application/octet-stream' }), 'seed_mismatch.ibr2');
+  const res = await fetch(`${baseUrl}/api/replays.php`, {
+    method: 'POST',
+    headers: { Origin: baseUrl },
+    body: form,
+  });
+  const json = await res.json();
+  assert.equal(res.status, 201, `Seed mismatch replay failed: ${JSON.stringify(json)}`);
+  return json.replay.id;
+}
+
+async function runDesktopFlow(baseUrl, outDir, gpu) {
+  const vp = { width: 1600, height: 900, mobile: false, touch: false };
+  const sess = await openSession(`${baseUrl}/index.html?replayCloud=1&noattract=1`, 'desktop-cloud', vp, {
+    gpu,
+  });
+  try {
+    const pre = await waitForGame(sess.evalJS);
+    if (!pre?.gameLoaded) {
+      throw new Error(`Game did not load: pre=${JSON.stringify(pre)}, errors=${JSON.stringify(sess.errors)}`);
+    }
+    await sleep(350);
+
+    // 1) Start Screen
+    const startCheck = await evalAsync(
+      sess,
+      `(() => {
+      const btn = document.getElementById('btn-my-replays');
+      const imp = document.getElementById('btn-import-replay');
+      const rect = btn?.getBoundingClientRect();
+      return {
+        hasBtn: Boolean(btn && !btn.classList.contains('is-hidden')),
+        hasImport: Boolean(imp && !imp.classList.contains('is-hidden')),
+        width: rect?.width || 0,
+        token: window.__IRON_BASTION__.replayCloud.getPlayerToken(),
+      };
+    })()`
+    );
+    assert.equal(startCheck.hasBtn, true, 'MY REPLAYS button must be visible on Start Screen');
+    assert.equal(startCheck.hasImport, true, 'IMPORT .IBR2 must remain visible on Start Screen');
+    await savePng(sess, outDir, '01_desktop_start_screen.png');
+
+    // Seed a mismatched simVersion replay for the same player token
+    const mismatchId = await seedMismatchReplay(baseUrl, startCheck.token);
+
+    // 2) Run a real mission, record ~120 live frames, trigger real lethal hit -> GAME_OVER + live main-thread A/B ms
+    const runInfo = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      document.getElementById('btn-play')?.click();
+      for (let i = 0; i < 120; i++) {
+        g.state.padX = Math.sin(i * 0.08) * 0.65;
+        g.state.padY = Math.cos(i * 0.06) * 0.4;
+        g.state.fireHeld = i % 3 === 0;
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      g.state.padX = 0;
+      g.state.padY = 0;
+      g.state.fireHeld = false;
+
+      // Measure A/B main-thread sync latency (50 iterations on live recorded buffer)
+      const tSnap0 = performance.now();
+      for (let k = 0; k < 50; k++) g.replayRecorder.snapshotRecordingCopy();
+      const liveSnapshotMs = (performance.now() - tSnap0) / 50;
+
+      const tBin0 = performance.now();
+      for (let k = 0; k < 50; k++) g.replayRecorder.exportBinary();
+      const liveSyncEncodeMs = (performance.now() - tBin0) / 50;
+
+      // Trigger real mission defeat through engine lethal projectile hit -> fires onMissionEnd + saveLastReplay + cloud upload
+      g.state.phaseInvulnTimer = 0;
+      g.state.invulnTimer = 0;
+      g.state.shield = 5;
+      const bolt = g.arenas.projectilePool.acquire();
+      bolt.fromPlayer = false;
+      bolt.damage = 25;
+      bolt.life = 2;
+      bolt.vel.set(0, 0, 50);
+      bolt.prevPos.copy(g.kin.shipPos);
+      bolt.currPos.copy(g.kin.shipPos);
+      let maxEndStepMs = 0;
+      for (let i = 0; i < 165; i++) {
+        const s0 = performance.now();
+        g.stepPhysics(1 / 60);
+        const dt = performance.now() - s0;
+        if (dt > maxEndStepMs) maxEndStepMs = dt;
+      }
+      g.flushOutbox?.();
+      for (let i = 0; i < 15; i++) await new Promise((r) => requestAnimationFrame(r));
+
+      // Wait for deferred cloud upload to complete
+      const deadline = performance.now() + 8000;
+      while (performance.now() < deadline) {
+        const st = g.replayCloud.getSyncState();
+        if (st.status === 'synced' || st.status === 'rejected' || st.status === 'queued') break;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return {
+        syncState: g.replayCloud.getSyncState(),
+        pillText: document.getElementById('end-replay-sync-status')?.textContent || '',
+        endActive: document.getElementById('end-screen')?.classList.contains('active'),
+        recordedTicks: g.replayRecorder.getStatus().recordedTicks,
+        liveSnapshotMs: +liveSnapshotMs.toFixed(4),
+        liveSyncEncodeMs: +liveSyncEncodeMs.toFixed(4),
+        maxEndStepMs: +maxEndStepMs.toFixed(3),
+      };
+    })()`
+    );
+    assert.equal(runInfo.endActive, true, 'End screen must be active');
+    assert.equal(
+      runInfo.syncState.status,
+      'synced',
+      `Expected synced cloud state, got ${JSON.stringify(runInfo.syncState)}`
+    );
+    assert.equal(runInfo.pillText, 'CLOUD SYNCED', 'End screen must display CLOUD SYNCED pill');
+    await sleep(150);
+    await savePng(sess, outDir, '02_desktop_end_screen.png');
+
+    // 3) Open My Replays modal from End Screen & inspect GLASS / MINIMAL / SOLID
+    const modalCheck = await evalAsync(
+      sess,
+      `(async () => {
+      document.getElementById('btn-end-my-replays').click();
+      await new Promise((r) => setTimeout(r, 350));
+      const rows = [...document.querySelectorAll('#my-replays-list .my-rep-row')];
+      const mismatchBadges = [...document.querySelectorAll('#my-replays-list [data-sim-mismatch="1"]')];
+      return {
+        open: document.getElementById('my-replays-modal')?.classList.contains('active'),
+        status: document.getElementById('my-replays-status-chip')?.textContent,
+        rowCount: rows.length,
+        mismatchCount: mismatchBadges.length,
+        texts: rows.map((r) => r.textContent.replace(/\\s+/g, ' ').trim()),
+      };
+    })()`
+    );
+    assert.equal(modalCheck.open, true);
+    assert.equal(modalCheck.rowCount, 2, `Expected 2 server replays, got ${modalCheck.rowCount}`);
+    assert.equal(modalCheck.mismatchCount, 1, 'Expected 1 simVersion mismatch warning badge');
+    await savePng(sess, outDir, '03_desktop_my_replays_glass.png');
+
+    // Switch HUD transparency via real Settings System segmented buttons (MINIMAL / SOLID / GLASS)
+    const themeCheck = await evalAsync(
+      sess,
+      `(async () => {
+      const readVars = () => {
+        const s = getComputedStyle(document.documentElement);
+        return {
+          modalAlpha: s.getPropertyValue('--ui-modal-alpha').trim(),
+          backdropAlpha: s.getPropertyValue('--ui-backdrop-alpha').trim(),
+          blur: s.getPropertyValue('--ui-blur').trim(),
+        };
+      };
+      const glassVars = readVars();
+      document.querySelector('[data-setting="hudStyle"] [data-val="MINIMAL"]')?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const minimalVars = readVars();
+      return { glassVars, minimalVars };
+    })()`
+    );
+    assert.equal(themeCheck.minimalVars.modalAlpha, '0.68', 'MINIMAL preset must apply --ui-modal-alpha=0.68');
+    await savePng(sess, outDir, '04_desktop_my_replays_minimal.png');
+
+    const solidVars = await evalAsync(
+      sess,
+      `(async () => {
+      document.querySelector('[data-setting="hudStyle"] [data-val="SOLID"]')?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const s = getComputedStyle(document.documentElement);
+      return {
+        modalAlpha: s.getPropertyValue('--ui-modal-alpha').trim(),
+        backdropAlpha: s.getPropertyValue('--ui-backdrop-alpha').trim(),
+        blur: s.getPropertyValue('--ui-blur').trim(),
+      };
+    })()`
+    );
+    assert.equal(solidVars.modalAlpha, '0.96', 'SOLID preset must apply --ui-modal-alpha=0.96');
+    await savePng(sess, outDir, '05_desktop_my_replays_solid.png');
+
+    // Restore GLASS via real settings button & verify Escape unwind closes modal WITHOUT dismissing end-screen
+    await evalAsync(
+      sess,
+      `(() => {
+      document.querySelector('[data-setting="hudStyle"] [data-val="GLASS"]')?.click();
+    })()`
+    );
+    await sess.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await sess.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+    await sleep(120);
+    const escState = await sess.evalJS(`(() => ({
+      modalOpen: document.getElementById('my-replays-modal')?.classList.contains('active'),
+      endActive: document.getElementById('end-screen')?.classList.contains('active'),
+    }))()`);
+    assert.equal(escState.modalOpen, false, 'Escape must close my-replays-modal');
+    assert.equal(escState.endActive, true, 'Escape from my-replays-modal must NOT dismiss end-screen');
+
+    // 4) Re-open My Replays & click 1-click PLAY on latest run
+    const playCheck = await evalAsync(
+      sess,
+      `(async () => {
+      document.getElementById('btn-end-my-replays').click();
+      await new Promise((r) => setTimeout(r, 300));
+      const playBtn = document.querySelector('#my-replays-list .my-rep-play-btn');
+      playBtn.click();
+      const deadline = performance.now() + 6000;
+      while (performance.now() < deadline) {
+        if (document.getElementById('replay-playback-bar')) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const g = window.__IRON_BASTION__;
+      g.startLoop();
+      await new Promise((r) => setTimeout(r, 300));
+      return {
+        hasBar: Boolean(document.getElementById('replay-playback-bar')),
+        modalOpen: document.getElementById('my-replays-modal')?.classList.contains('active'),
+        recMode: g.replayRecorder.getStatus().mode,
+        badge: document.getElementById('replay-audio-badge')?.textContent || '',
+      };
+    })()`
+    );
+    assert.equal(playCheck.hasBar, true, '1-click PLAY must mount #replay-playback-bar');
+    assert.equal(playCheck.modalOpen, false, '1-click PLAY must close my-replays-modal');
+    await savePng(sess, outDir, '06_desktop_cloud_playback.png');
+
+    assert.equal(sess.errors.length, 0, `Desktop console/network errors: ${sess.errors.join('; ')}`);
+
+    return { playerToken: startCheck.token, mismatchId, runInfo, modalCheck };
+  } finally {
+    await sess.close();
+  }
+}
+
+async function runDesktopMismatchDeepLink(baseUrl, playerToken, mismatchId, outDir, gpu) {
+  const vp = { width: 1600, height: 900, mobile: false, touch: false };
+  const sess = await openSession(`${baseUrl}/index.html?noattract=1`, 'desktop-deeplink', vp, {
+    gpu,
+  });
+  try {
+    await waitForGame(sess.evalJS);
+    await sess.evalJS(`localStorage.setItem('ib_player_token', ${JSON.stringify(playerToken)})`);
+    await sess.call('Page.navigate', { url: `${baseUrl}/index.html?replay=cloud:${mismatchId}&replayCloud=1` });
+    await sleep(600);
+    await waitForGame(sess.evalJS);
+    const info = await evalAsync(
+      sess,
+      `(async () => {
+      const deadline = performance.now() + 6000;
+      while (performance.now() < deadline) {
+        const b = document.getElementById('replay-audio-badge');
+        if (b && b.textContent.includes('DESYNC')) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const b = document.getElementById('replay-audio-badge');
+      return {
+        hasBar: Boolean(document.getElementById('replay-playback-bar')),
+        badgeText: b?.textContent || '',
+        badgeColor: b?.style?.color || '',
+      };
+    })()`
+    );
+    assert.equal(info.hasBar, true, 'Deep-link ?replay=cloud:<id> must mount replayBar');
+    assert.match(info.badgeText, /DESYNC POSSIBLE/, `Expected mismatch warning banner, got: ${info.badgeText}`);
+    await savePng(sess, outDir, '07_desktop_sim_mismatch_banner.png');
+    assert.equal(sess.errors.length, 0, `Deep-link errors: ${sess.errors.join('; ')}`);
+    return info;
+  } finally {
+    await sess.close();
+  }
+}
+
+async function runMobileLandscapeFlow(baseUrl, playerToken, outDir, gpu) {
+  const vp = { width: 800, height: 360, mobile: true, touch: true };
+  const sess = await openSession(`${baseUrl}/index.html?replayCloud=1&noattract=1`, 'mobile-cloud', vp, {
+    gpu,
+  });
+  try {
+    await waitForGame(sess.evalJS);
+    await sess.evalJS(`localStorage.setItem('ib_player_token', ${JSON.stringify(playerToken)})`);
+    await sleep(250);
+    await savePng(sess, outDir, '08_mobile_start_screen.png');
+
+    const mobModal = await evalAsync(
+      sess,
+      `(async () => {
+      document.getElementById('btn-my-replays').click();
+      await new Promise((r) => setTimeout(r, 400));
+      const card = document.querySelector('.my-rep-card')?.getBoundingClientRect();
+      const rows = [...document.querySelectorAll('#my-replays-list .my-rep-row')];
+      return {
+        open: document.getElementById('my-replays-modal')?.classList.contains('active'),
+        rowCount: rows.length,
+        cardW: Math.round(card?.width || 0),
+        cardH: Math.round(card?.height || 0),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        fitsViewport: Boolean(card && card.bottom <= window.innerHeight + 2 && card.right <= window.innerWidth + 2),
+      };
+    })()`
+    );
+    assert.equal(mobModal.open, true);
+    assert.equal(mobModal.rowCount, 2);
+    assert.equal(mobModal.overflowX, false, 'Mobile landscape must have zero horizontal overflow');
+    assert.equal(
+      mobModal.fitsViewport,
+      true,
+      `Mobile modal must fit 800x360 viewport: ${JSON.stringify(mobModal)}`
+    );
+    await savePng(sess, outDir, '09_mobile_my_replays.png');
+
+    // 1-click play on mobile landscape
+    const mobPlay = await evalAsync(
+      sess,
+      `(async () => {
+      document.querySelector('#my-replays-list .my-rep-play-btn').click();
+      const deadline = performance.now() + 6000;
+      while (performance.now() < deadline) {
+        if (document.getElementById('replay-playback-bar')) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      return { hasBar: Boolean(document.getElementById('replay-playback-bar')) };
+    })()`
+    );
+    assert.equal(mobPlay.hasBar, true, 'Mobile 1-click cloud replay must mount replayBar');
+    await savePng(sess, outDir, '10_mobile_cloud_playback.png');
+    assert.equal(sess.errors.length, 0, `Mobile console/network errors: ${sess.errors.join('; ')}`);
+    return mobModal;
+  } finally {
+    await sess.close();
+  }
+}
+
+async function runStaticOfflineResilienceCheck(gpu) {
+  const port = await getFreePort();
+  const server = startStaticServer(port);
+  await sleep(600);
+  const sess = await openSession(
+    `http://127.0.0.1:${port}/index.html?noattract=1`,
+    'static-offline',
+    {
+      width: 1280,
+      height: 720,
+      mobile: false,
+      touch: false,
+    },
+    { gpu }
+  );
+  try {
+    await waitForGame(sess.evalJS);
+    // Open My Replays against static serve.sh (no PHP backend) -> graceful offline/empty handling
+    const res = await evalAsync(
+      sess,
+      `(async () => {
+      document.getElementById('btn-my-replays').click();
+      await new Promise((r) => setTimeout(r, 350));
+      return {
+        open: document.getElementById('my-replays-modal')?.classList.contains('active'),
+        status: document.getElementById('my-replays-status-chip')?.textContent || '',
+        emptyVisible: !document.getElementById('my-replays-empty')?.classList.contains('is-hidden'),
+      };
+    })()`
+    );
+    assert.equal(res.open, true);
+    assert.equal(res.emptyVisible, true);
+    return res;
+  } finally {
+    await sess.close();
+    server.kill();
+  }
+}
+
+async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
+  const targetSerial = detectAdbSerial(serial);
+  const deviceInfo = readAndroidTelemetry(targetSerial);
+  const localB64 = await makePreexistingLocalReplayBase64();
+  const sess = await openAndroidSession({
+    serial: targetSerial,
+    browser,
+    httpPort: sandbox.port,
+    query: 'replayCloud=1&noattract=1',
+  });
+  try {
+    const pre = await waitForGame(sess.evalJS, 30000);
+    if (!pre?.gameLoaded) {
+      throw new Error(
+        `Redmi game did not load: pre=${JSON.stringify(pre)}, errors=${JSON.stringify(sess.errors)}`
+      );
+    }
+    await sleep(400);
+    await savePng(sess, outDir, '11_redmi_start_screen.png');
+
+    // 1) Pre-existing local replay consistency + 1-click Sync on real Redmi
+    await sess.evalJS(`(() => {
+      localStorage.removeItem('ib_player_token');
+      localStorage.removeItem('ib_replay_outbox_v1');
+      localStorage.setItem(${JSON.stringify(LAST_REPLAY_STORAGE_KEY)}, ${JSON.stringify(localB64)});
+    })()`);
+    await sess.call('Page.reload', { ignoreCache: true });
+    await sleep(1200);
+    await waitForGame(sess.evalJS, 30000);
+    await sleep(350);
+
+    const localCheck = await evalAsync(
+      sess,
+      `(async () => {
+      const watchVisible = !document.getElementById('btn-watch-last-replay')?.classList.contains('is-hidden');
+      document.getElementById('btn-my-replays').click();
+      const deadline = performance.now() + 8000;
+      while (performance.now() < deadline) {
+        const st = document.getElementById('my-replays-status-chip')?.textContent || '';
+        if (st === 'CLOUD · 1 / 20') break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const card = document.querySelector('.my-rep-card')?.getBoundingClientRect();
+      const badgeEl = document.getElementById('my-replays-badge');
+      return {
+        watchVisible,
+        rowCount: document.querySelectorAll('#my-replays-list .my-rep-row').length,
+        status: document.getElementById('my-replays-status-chip')?.textContent || '',
+        hasLocalChip: Boolean(document.querySelector('#my-replays-list .my-rep-local-chip')),
+        hasSyncBtn: Boolean(document.querySelector('#my-replays-list .my-rep-sync-btn')),
+        hasDelBtn: Boolean(document.querySelector('#my-replays-list .my-rep-del-btn')),
+        badgeVisible: Boolean(badgeEl && !badgeEl.classList.contains('is-hidden')),
+        badgeText: badgeEl?.textContent || '',
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        fitsViewport: Boolean(card && card.bottom <= window.innerHeight + 2 && card.right <= window.innerWidth + 2),
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+        dpr: window.devicePixelRatio,
+        gpuProfile: window.__IRON_BASTION__.settings?.gpuProfileId || '',
+        hudStyle: window.__IRON_BASTION__.settings?.hudStyle || '',
+      };
+    })()`
+    );
+    assert.equal(localCheck.watchVisible, true, 'Redmi WATCH LAST REPLAY must be visible');
+    assert.equal(localCheck.rowCount, 1, 'Redmi MY REPLAYS must transparently auto-sync local replay');
+    assert.equal(localCheck.status, 'CLOUD · 1 / 20');
+    assert.equal(localCheck.hasLocalChip, false);
+    assert.equal(localCheck.hasSyncBtn, false, 'Redmi must NOT expose manual Sync button');
+    assert.equal(localCheck.hasDelBtn, true, 'Redmi row must expose Delete button');
+    assert.equal(localCheck.badgeVisible, true);
+    assert.equal(localCheck.badgeText, '1');
+    assert.equal(localCheck.overflowX, false, 'Redmi MY REPLAYS must have zero horizontal overflow');
+    assert.equal(localCheck.fitsViewport, true, `Redmi modal must fit viewport: ${JSON.stringify(localCheck)}`);
+    await savePng(sess, outDir, '12_redmi_my_replays_local.png');
+    await evalAsync(
+      sess,
+      `(async () => {
+      document.getElementById('btn-my-replays-close')?.click();
+      await new Promise((r) => setTimeout(r, 150));
+    })()`
+    );
+    const syncCheck = {
+      statusAfter: localCheck.status,
+      rowCountAfter: localCheck.rowCount,
+      badgeVisible: localCheck.badgeVisible,
+      badgeText: localCheck.badgeText,
+    };
+
+    // 2) Live gameplay run -> GAME_OVER -> non-blocking auto-upload + ARM64 A/B latency
+    const runInfo = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      document.getElementById('btn-play')?.click();
+      for (let i = 0; i < 90; i++) {
+        g.state.padX = Math.sin(i * 0.08) * 0.65;
+        g.state.padY = Math.cos(i * 0.06) * 0.4;
+        g.state.fireHeld = i % 3 === 0;
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      g.state.padX = 0;
+      g.state.padY = 0;
+      g.state.fireHeld = false;
+
+      const tSnap0 = performance.now();
+      for (let k = 0; k < 50; k++) g.replayRecorder.snapshotRecordingCopy();
+      const liveSnapshotMs = (performance.now() - tSnap0) / 50;
+
+      const tBin0 = performance.now();
+      for (let k = 0; k < 50; k++) g.replayRecorder.exportBinary();
+      const liveSyncEncodeMs = (performance.now() - tBin0) / 50;
+
+      g.state.phaseInvulnTimer = 0;
+      g.state.invulnTimer = 0;
+      g.state.shield = 5;
+      const bolt = g.arenas.projectilePool.acquire();
+      bolt.fromPlayer = false;
+      bolt.damage = 25;
+      bolt.life = 2;
+      bolt.vel.set(0, 0, 50);
+      bolt.prevPos.copy(g.kin.shipPos);
+      bolt.currPos.copy(g.kin.shipPos);
+      let maxEndStepMs = 0;
+      for (let i = 0; i < 165; i++) {
+        const s0 = performance.now();
+        g.stepPhysics(1 / 60);
+        const dt = performance.now() - s0;
+        if (dt > maxEndStepMs) maxEndStepMs = dt;
+      }
+      g.flushOutbox?.();
+      for (let i = 0; i < 15; i++) await new Promise((r) => requestAnimationFrame(r));
+
+      const deadline = performance.now() + 10000;
+      while (performance.now() < deadline) {
+        const st = g.replayCloud.getSyncState();
+        if (st.status === 'synced' || st.status === 'rejected' || st.status === 'queued') break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return {
+        syncStatus: g.replayCloud.getSyncState().status,
+        pillText: document.getElementById('end-replay-sync-status')?.textContent || '',
+        endActive: document.getElementById('end-screen')?.classList.contains('active'),
+        recordedTicks: g.replayRecorder.getStatus().recordedTicks,
+        liveSnapshotMs: +liveSnapshotMs.toFixed(4),
+        liveSyncEncodeMs: +liveSyncEncodeMs.toFixed(4),
+        maxEndStepMs: +maxEndStepMs.toFixed(3),
+      };
+    })()`
+    );
+    assert.equal(runInfo.endActive, true, 'Redmi end screen must be active');
+    assert.equal(runInfo.syncStatus, 'synced', `Redmi expected synced, got ${JSON.stringify(runInfo)}`);
+    assert.equal(runInfo.pillText, 'CLOUD SYNCED');
+    await sleep(200);
+    await savePng(sess, outDir, '13_redmi_end_screen.png');
+
+    // 3) Open My Replays from End Screen -> 2 cloud rows -> 1-click playback + real FPS probe
+    const cloudModal = await evalAsync(
+      sess,
+      `(async () => {
+      document.getElementById('btn-end-my-replays').click();
+      await new Promise((r) => setTimeout(r, 450));
+      return {
+        open: document.getElementById('my-replays-modal')?.classList.contains('active'),
+        status: document.getElementById('my-replays-status-chip')?.textContent || '',
+        rowCount: document.querySelectorAll('#my-replays-list .my-rep-row').length,
+      };
+    })()`
+    );
+    assert.equal(cloudModal.open, true);
+    assert.equal(cloudModal.rowCount, 2, `Redmi expected 2 cloud rows, got ${JSON.stringify(cloudModal)}`);
+    await savePng(sess, outDir, '14_redmi_my_replays_cloud.png');
+
+    const playback = await evalAsync(
+      sess,
+      `(async () => {
+      document.querySelector('#my-replays-list .my-rep-play-btn').click();
+      const deadline = performance.now() + 8000;
+      while (performance.now() < deadline) {
+        if (document.getElementById('replay-playback-bar')) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const frames = [];
+      let prev = performance.now();
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = performance.now();
+        frames.push(now - prev);
+        prev = now;
+      }
+      const avgDt = frames.reduce((a, b) => a + b, 0) / frames.length;
+      return {
+        hasBar: Boolean(document.getElementById('replay-playback-bar')),
+        modalOpen: document.getElementById('my-replays-modal')?.classList.contains('active'),
+        avgFps: +(1000 / Math.max(1, avgDt)).toFixed(1),
+      };
+    })()`
+    );
+    assert.equal(playback.hasBar, true, 'Redmi 1-click cloud replay must mount replayBar');
+    assert.equal(playback.modalOpen, false);
+    await savePng(sess, outDir, '15_redmi_cloud_playback.png');
+    assert.equal(sess.errors.length, 0, `Redmi runtime exceptions: ${sess.errors.join('; ')}`);
+    return { deviceInfo, localCheck, syncCheck, runInfo, cloudModal, playback };
+  } finally {
+    await sess.close();
+  }
+}
+
+async function main() {
+  const outDir = path.resolve(readFlag(process.argv, '--out-dir', '/tmp/iron-bastion-replay-cloud-e2e'));
+  const gpu = readFlag(process.argv, '--gpu', 'vulkan');
+  const adbEnabled = process.argv.includes('--adb');
+  const adbSerial = readFlag(process.argv, '--serial', '');
+  const adbBrowser = readFlag(process.argv, '--browser', process.env.ANDROID_BROWSER || 'com.brave.browser');
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const sandbox = await startLocalApiSandbox({
+    label: 'replay-cloud-e2e',
+    env: { IB_REPLAY_UPLOAD_RATE_MAX: '60' },
+  });
+  // Allow Linux Docker veth IPv6 DAD RTM_NEWADDR to settle before opening Chromium sessions
+  await sleep(2000);
+  try {
+    const desktop = await runDesktopFlow(sandbox.baseUrl, outDir, gpu);
+    const localConsistency = await runPreexistingLocalConsistencyFlow(sandbox.baseUrl, outDir, gpu);
+    const deeplink = await runDesktopMismatchDeepLink(
+      sandbox.baseUrl,
+      desktop.playerToken,
+      desktop.mismatchId,
+      outDir,
+      gpu
+    );
+    const mobile = await runMobileLandscapeFlow(sandbox.baseUrl, desktop.playerToken, outDir, gpu);
+    const redmiAdb = adbEnabled
+      ? await runRedmiAdbFlow(sandbox, outDir, { serial: adbSerial, browser: adbBrowser })
+      : null;
+    const offline = await runStaticOfflineResilienceCheck(gpu);
+
+    const summary = {
+      ok: true,
+      outDir,
+      gpu,
+      localConsistency,
+      desktop: desktop.runInfo,
+      deeplink,
+      mobile,
+      redmiAdb,
+      offline,
+      screenshots: fs
+        .readdirSync(outDir)
+        .filter((f) => f.endsWith('.png'))
+        .sort(),
+    };
+    fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+    console.log(JSON.stringify(summary, null, 2));
+  } finally {
+    sandbox.close();
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

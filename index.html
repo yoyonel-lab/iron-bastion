@@ -738,6 +738,24 @@
                 </svg>
                 IMPORT .IBR2
               </button>
+              <button
+                id="btn-my-replays"
+                type="button"
+                class="chip cy bf-replay-chip"
+                title="Browse your cloud replay history"
+              >
+                <svg class="replay-ico" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d="M3 4.2h10M3 8h10M3 11.8h6.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                MY REPLAYS
+                <span id="my-replays-badge" class="mono my-rep-count is-hidden"></span>
+              </button>
               <input
                 id="input-import-replay"
                 type="file"
@@ -1809,6 +1827,21 @@
 
               <div class="p-row">
                 <div class="p-k">
+                  <span class="lbl">CLOUD REPLAY HISTORY</span>
+                  <p>Auto-archive .ibr2 runs for My Replays &mdash; opaque local token, zero IP stored</p>
+                </div>
+                <button
+                  type="button"
+                  class="toggle on"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Cloud Replay History"
+                  data-setting-bool="replayCloud"
+                ></button>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
                   <span class="lbl">BUILD &amp; VERSION</span>
                   <p id="settings-version-text" class="mono p-ver-line">--</p>
                 </div>
@@ -2079,8 +2112,73 @@
               </svg>
               IMPORT .IBR2
             </button>
+            <button
+              id="btn-end-my-replays"
+              type="button"
+              class="chip cy bf-replay-chip"
+              title="Browse your cloud replay history"
+            >
+              <svg class="replay-ico" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M3 4.2h10M3 8h10M3 11.8h6.5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                />
+              </svg>
+              MY REPLAYS
+            </button>
+            <span id="end-replay-sync-status" class="chip mono rep-sync-pill is-hidden" aria-live="polite"></span>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div
+      id="my-replays-modal"
+      class="overlay my-rep-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="my-replays-title"
+      aria-hidden="true"
+    >
+      <div class="my-rep-backdrop" aria-hidden="true"></div>
+      <div class="my-rep-wrap">
+        <section class="my-rep-card cut strong" aria-label="My Replays History">
+          <header class="my-rep-head">
+            <div class="my-rep-title-group">
+              <span class="eyebrow">FLIGHT ARCHIVE // IBR2</span>
+              <h2 id="my-replays-title">MY REPLAYS</h2>
+            </div>
+            <div class="my-rep-head-actions">
+              <span id="my-replays-status-chip" class="chip mono">READY</span>
+              <button
+                id="btn-my-replays-refresh"
+                type="button"
+                class="chip bf-replay-chip"
+                title="Refresh server replay list"
+              >
+                REFRESH
+              </button>
+              <button
+                id="btn-my-replays-import"
+                type="button"
+                class="chip bf-replay-chip"
+                title="Import a local .ibr2 replay file"
+              >
+                IMPORT .IBR2
+              </button>
+              <button id="btn-my-replays-close" type="button" class="btn ghost my-rep-close-btn">
+                CLOSE <kbd>ESC</kbd>
+              </button>
+            </div>
+          </header>
+          <div class="my-rep-body">
+            <div id="my-replays-empty" class="my-rep-empty is-hidden"></div>
+            <div id="my-replays-list" class="my-rep-list" role="list" aria-label="Recorded mission replays"></div>
+          </div>
+        </section>
       </div>
     </div>
 

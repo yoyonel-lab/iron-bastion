@@ -4164,3 +4164,271 @@ body.analysis-open #comms-box {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ============================================================
+   My Replays Cloud History Modal (ADR-0012 Lot 2)
+   Honors MINIMAL / GLASS / SOLID HUD opacity & blur tokens
+   ============================================================ */
+.my-rep-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(56, 214, 255, 0.22);
+  border: 1px solid rgba(56, 214, 255, 0.48);
+  color: var(--cyan2);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.rep-sync-pill {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--mut);
+  background: var(--ui-panel-bg);
+}
+.rep-sync-pill.is-ok {
+  color: var(--green);
+  border-color: rgba(59, 232, 168, 0.45);
+}
+.rep-sync-pill.is-warn {
+  color: var(--amber);
+  border-color: rgba(255, 176, 32, 0.48);
+}
+
+.my-rep-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.my-rep-overlay.active {
+  display: flex;
+}
+.my-rep-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--ui-backdrop-bg);
+  backdrop-filter: blur(var(--hud-blur));
+  -webkit-backdrop-filter: blur(var(--hud-blur));
+}
+body.touch-mode .my-rep-backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.my-rep-wrap {
+  position: relative;
+  z-index: 1;
+  width: min(820px, 100%);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+}
+.my-rep-card {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  padding: 20px 22px;
+  --cut: 14px;
+  gap: 14px;
+  overflow: hidden;
+}
+.my-rep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.my-rep-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.my-rep-title-group h2 {
+  margin: 0;
+  font: 700 22px/1.1 var(--fd);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  text-shadow: var(--hud-text-shadow);
+}
+.my-rep-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.my-rep-close-btn {
+  padding: 6px 12px;
+  font-size: 11px;
+}
+.my-rep-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.my-rep-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font: 500 13px/1.5 var(--fb);
+  color: var(--mut);
+  background: var(--ui-panel-bg);
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+}
+.my-rep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.my-rep-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--ui-panel-bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  transition:
+    border-color 0.14s ease-out,
+    background-color 0.14s ease-out;
+}
+.my-rep-row:hover,
+.my-rep-row:focus-within {
+  border-color: var(--line2);
+  background: rgba(18, 36, 56, var(--ui-modal-alpha, 0.78));
+}
+.my-rep-row.is-pending {
+  border-color: rgba(255, 176, 32, 0.45);
+}
+.my-rep-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.my-rep-top,
+.my-rep-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.my-rep-date {
+  font-size: 11px;
+  color: var(--mut);
+}
+.my-rep-sector {
+  font: 700 12px/1.1 var(--fd);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+.my-rep-outcome {
+  font: 700 10px/1 var(--fd);
+  letter-spacing: 0.14em;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(140, 200, 255, 0.14);
+  color: var(--mut);
+}
+.my-rep-outcome.is-win {
+  background: rgba(59, 232, 168, 0.16);
+  color: var(--green);
+}
+.my-rep-outcome.is-fail {
+  background: rgba(255, 77, 94, 0.16);
+  color: var(--red);
+}
+.my-rep-score {
+  font-size: 12px;
+  color: var(--cyan2);
+}
+.my-rep-dur {
+  font-size: 12px;
+  color: var(--ink);
+}
+.my-rep-ver {
+  font-size: 10px;
+  padding: 2px 7px;
+}
+.my-rep-ver.is-warn,
+#my-replays-status-chip.is-warn,
+.my-rep-pending-chip {
+  color: var(--amber);
+  border-color: rgba(255, 176, 32, 0.55);
+  background: rgba(52, 34, 8, 0.52);
+}
+.my-rep-local-chip {
+  font-size: 10px;
+  padding: 2px 7px;
+  color: var(--cyan2);
+  border-color: rgba(68, 226, 255, 0.45);
+  background: rgba(8, 38, 52, 0.52);
+}
+.my-rep-del-btn {
+  padding: 6px 9px;
+  color: var(--mut);
+}
+.my-rep-del-btn:hover,
+.my-rep-del-btn:focus-visible {
+  color: var(--red);
+  border-color: rgba(255, 77, 94, 0.55);
+  background: rgba(64, 12, 18, 0.52);
+}
+.my-rep-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.my-rep-play-btn {
+  padding: 6px 12px;
+  font-weight: 700;
+}
+.my-rep-dl-btn {
+  padding: 6px 9px;
+}
+
+@media (max-height: 460px), (max-width: 840px) {
+  .my-rep-overlay {
+    padding: 8px;
+  }
+  .my-rep-wrap,
+  .my-rep-card {
+    max-height: calc(100dvh - 16px);
+  }
+  .my-rep-card {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+  .my-rep-head {
+    padding-bottom: 8px;
+    gap: 8px;
+  }
+  .my-rep-title-group h2 {
+    font-size: 16px;
+  }
+  .my-rep-row {
+    padding: 7px 10px;
+    gap: 8px;
+  }
+  .my-rep-top,
+  .my-rep-meta {
+    gap: 7px;
+  }
+  .my-rep-play-btn {
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+}

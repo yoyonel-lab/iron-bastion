@@ -162,6 +162,7 @@ function makeSamplePayload(overrides = {}) {
 function assertPhpLintInContainer(containerName) {
   const files = [
     'api/telemetry.php',
+    'api/replays.php',
     'api/dashboard.php',
     'api/migrate.php',
     'api/src/bootstrap.php',
@@ -169,6 +170,8 @@ function assertPhpLintInContainer(containerName) {
     'api/src/migrator.php',
     'api/src/validator.php',
     'api/src/repository.php',
+    'api/src/replay_validator.php',
+    'api/src/replay_repository.php',
     'api/src/analytics.php',
     'api/src/auth.php',
     'api/views/login.php',
@@ -189,6 +192,10 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
     '/api/migrate.php',
     '/api/telemetry.sqlite-wal',
     '/api/telemetry.sqlite-shm',
+    '/api/replays/test.ibr2',
+    '/api/test.ibr2',
+    '/iron-bastion-data/replays/test.ibr2',
+    '/test.ibr2',
   ]) {
     const res = await fetch(`${baseUrl}${blocked}`, { redirect: 'manual' });
     assert.equal(res.status, 403, `Expected 403 for ${blocked}, got ${res.status}`);
@@ -513,12 +520,12 @@ PHP
     echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT"
   `;
   const out = execDocker(['exec', containerName, 'bash', '-lc', migScript]);
-  assert.match(out, /V4=6/, `Expected v4->v6 auto-migration, got: ${out}`);
-  assert.match(out, /V1=6:2:LegacyGPU:1:0/, `Expected v1->v6 + auto_vacuum=2, got: ${out}`);
+  assert.match(out, /V4=8/, `Expected v4->v8 auto-migration, got: ${out}`);
+  assert.match(out, /V1=8:2:LegacyGPU:1:0/, `Expected v1->v8 + auto_vacuum=2, got: ${out}`);
   assert.match(out, /RB=ROLLED_BACK/, `Expected broken migration rollback, got: ${out}`);
   assert.match(out, /VAC=SHRUNK/, `Expected incremental_vacuum shrink, got: ${out}`);
   assert.match(out, /FC=FAIL_CLOSED:CSV_OK/, `Expected fail-closed data dir + CSV guard, got: ${out}`);
-  console.log('✔ Migrations (v1->v6, v4->v6, rollback), incremental_vacuum & fail-closed data dir PASS');
+  console.log('✔ Migrations (v1->v7, v4->v7, rollback), incremental_vacuum & fail-closed data dir PASS');
 }
 
 async function assertBearerRateLimit(baseUrl) {

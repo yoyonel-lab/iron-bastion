@@ -6,6 +6,19 @@
   "type": "object",
   "additionalProperties": true,
   "properties": {
+    "simVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Explicit simulation compatibility version (SIM_COMPAT_VERSION, ADR-0012 Option 4B)."
+    },
+    "runId": {
+      "type": "string",
+      "description": "Client-generated idempotency identifier for centralized replay upload deduplication."
+    },
+    "gpuProfile": {
+      "type": "string",
+      "description": "Detected GPU profile identifier at recording time (e.g. 'TBDR_MOBILE', 'DESKTOP_HIGH')."
+    },
     "buildVersion": {
       "type": "string",
       "description": "Application semantic version or 'dev' when recorded (e.g. '0.1.0')."

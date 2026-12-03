@@ -1,0 +1,971 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
+
+import {
+  encodeReplayBinary,
+  compressReplayBinary,
+  decompressReplayBinary,
+  LIVE_FLAG,
+  SIM_COMPAT_VERSION,
+} from '../src/core/replayFormat.js';
+import { startLocalApiSandbox } from '../scripts/lib/docker_api_sandbox.mjs';
+
+function buildSyntheticRecording({
+  seed = 1337,
+  startLevel = 1,
+  totalTicks = 3600,
+  simVersion = 1,
+  buildVersion = '0.5.0',
+  commitShort = 'abc1234',
+  finalScore = 42500,
+  endFsm = 'VICTORY',
+  gpuProfile = 'TBDR_MOBILE',
+  debrisBudgetMode = 'desktop',
+} = {}) {
+  const sx = new Int16Array(totalTicks);
+  const sy = new Int16Array(totalTicks);
+  const boost = new Uint8Array(totalTicks);
+  const brake = new Uint8Array(totalTicks);
+  const flags = new Uint16Array(totalTicks);
+  for (let i = 0; i < totalTicks; i++) {
+    sx[i] = Math.round(Math.sin(i * 0.03 + seed) * 16000);
+    sy[i] = Math.round(Math.cos(i * 0.02 + seed) * 12000);
+    boost[i] = i % 180 < 30 ? 255 : 0;
+    brake[i] = i % 240 < 15 ? 180 : 0;
+    flags[i] = LIVE_FLAG.FIRE | (i % 90 === 0 ? LIVE_FLAG.ROLL_L : 0);
+  }
+  return {
+    seed,
+    startLevel,
+    tickHz: 60,
+    debrisBudgetMode,
+    totalTicks,
+    sx,
+    sy,
+    boost,
+    brake,
+    flags,
+    meta: {
+      simVersion,
+      buildVersion,
+      commitShort,
+      finalScore,
+      endFsm,
+      gpuProfile,
+      recordedAt: '2026-12-03T10:00:00.000Z',
+    },
+  };
+}
+
+async function uploadReplay(
+  baseUrl,
+  {
+    bytes,
+    playerToken,
+    runId,
+    sessionId = '',
+    writeKey = '',
+    deviceType = 'desktop',
+    gpuProfile = '',
+    origin = baseUrl,
+    filename = 'run.ibr2',
+  }
+) {
+  const form = new FormData();
+  form.set('player_token', playerToken);
+  form.set('run_id', runId);
+  if (sessionId) form.set('session_id', sessionId);
+  if (writeKey) form.set('write_key', writeKey);
+  if (deviceType) form.set('device_type', deviceType);
+  if (gpuProfile) form.set('gpu_profile', gpuProfile);
+  form.set('replay', new Blob([bytes], { type: 'application/octet-stream' }), filename);
+
+  const headers = {};
+  if (origin !== null) headers.Origin = origin;
+
+  return fetch(`${baseUrl}/api/replays.php`, {
+    method: 'POST',
+    headers,
+    body: form,
+  });
+}
+
+function listContainerBlobs(containerName) {
+  const out = execFileSync(
+    'docker',
+    [
+      'exec',
+      containerName,
+      'php',
+      '-r',
+      '$files = glob("/data/replays/*/*.ibr2") ?: []; sort($files); echo json_encode($files);',
+    ],
+    { encoding: 'utf8' }
+  ).trim();
+  return JSON.parse(out || '[]');
+}
+
+function statContainerBlob(containerName, sha256) {
+  const out = execFileSync(
+    'docker',
+    [
+      'exec',
+      containerName,
+      'php',
+      '-r',
+      `$p = "/data/replays/" . substr($argv[1], 0, 2) . "/" . $argv[1] . ".ibr2"; echo json_encode(["exists" => is_file($p), "mode" => is_file($p) ? (fileperms($p) & 0777) : 0]);`,
+      sha256,
+    ],
+    { encoding: 'utf8' }
+  ).trim();
+  return JSON.parse(out);
+}
+
+test('replays API full security, isolation, dedup, admin access & latency benchmark (Docker PHP 8.1)', async () => {
+  // Rate-limit counts all POSTs (including validation rejects); 80 leaves ample headroom for ~26 functional/bench POSTs.
+  const sandbox = await startLocalApiSandbox({
+    label: 'replays-main',
+    env: { IB_REPLAY_UPLOAD_RATE_MAX: '80' },
+  });
+
+  try {
+    const { baseUrl, token: adminToken, cookie: adminCookie, containerName } = sandbox;
+    const playerA = crypto.randomBytes(32).toString('hex');
+    const playerB = crypto.randomBytes(32).toString('hex');
+
+    // 0. Unauthenticated probes & .htaccess isolation
+    assert.equal((await fetch(`${baseUrl}/api/replays.php`)).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/replays.php?action=list`)).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin`)).status, 401);
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin`, {
+          headers: { Authorization: 'Bearer invalid_admin_token_0000000000000000' },
+        })
+      ).status,
+      401
+    );
+    for (const blocked of ['/api/replays/test.ibr2', '/test.ibr2', '/iron-bastion-data/replays/test.ibr2']) {
+      const r = await fetch(`${baseUrl}${blocked}`, { redirect: 'manual' });
+      assert.equal(r.status, 403, `Expected 403 for ${blocked}, got ${r.status}`);
+    }
+
+    // Seed a write-key-protected telemetry session to test cross-session write_key guard
+    const protectedSessId = 'replay_wk_sess_001';
+    const protectedWriteKey = crypto.randomBytes(16).toString('hex');
+    const telRes = await fetch(`${baseUrl}/api/telemetry.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+      body: JSON.stringify({
+        v: 1,
+        sessionId: protectedSessId,
+        writeKey: protectedWriteKey,
+        reason: 'victory',
+        build: { appVersion: '0.5.0', gitSha: 'abc1234' },
+        hardware: { deviceType: 'mobile', gpuProfileId: 'TBDR_MOBILE' },
+      }),
+    });
+    assert.equal(telRes.status, 204);
+
+    // Build realistic 60-second IBR2 gzip payload
+    const recA = buildSyntheticRecording({
+      seed: 1001,
+      startLevel: 1,
+      totalTicks: 3600,
+      simVersion: 1,
+      finalScore: 55100,
+      endFsm: 'VICTORY',
+      gpuProfile: 'TBDR_MOBILE',
+    });
+    const rawA = encodeReplayBinary(recA);
+    const gzA = await compressReplayBinary(recA);
+    const shaA = crypto.createHash('sha256').update(gzA).digest('hex');
+
+    // 1. Validation negatives: missing Origin, corrupted magic, bad CRC32, oversize, zip-bomb, bad write_key
+    assert.equal(
+      (await uploadReplay(baseUrl, { bytes: gzA, playerToken: playerA, runId: 'run_no_origin_1', origin: null }))
+        .status,
+      403
+    );
+    assert.equal(
+      (
+        await uploadReplay(baseUrl, {
+          bytes: gzA,
+          playerToken: playerA,
+          runId: 'run_evil_origin_1',
+          origin: 'https://evil.example',
+        })
+      ).status,
+      403
+    );
+
+    const badMagic = new Uint8Array(rawA);
+    badMagic[0] = 0x58; // 'XBR2'
+    assert.equal(
+      (await uploadReplay(baseUrl, { bytes: badMagic, playerToken: playerA, runId: 'run_bad_magic_1' })).status,
+      422
+    );
+
+    const badCrc = new Uint8Array(rawA);
+    badCrc[badCrc.length - 1] ^= 0xff;
+    assert.equal(
+      (await uploadReplay(baseUrl, { bytes: badCrc, playerToken: playerA, runId: 'run_bad_crc_1' })).status,
+      422
+    );
+
+    // Exact size boundary: 512 KiB + 1 -> 413; exact 512 KiB valid raw IBR2 (32 + 65532*8 = 524288) -> 201
+    const overByOne = Buffer.alloc(512 * 1024 + 1, 0x41);
+    assert.equal(
+      (await uploadReplay(baseUrl, { bytes: overByOne, playerToken: playerA, runId: 'run_oversize_1' })).status,
+      413
+    );
+
+    const exactTicks = (512 * 1024 - 32) / 8; // 65532 ticks -> 524288 bytes exact with empty meta
+    const exactBoundaryRaw = encodeReplayBinary({
+      seed: 7777,
+      startLevel: 1,
+      tickHz: 60,
+      totalTicks: exactTicks,
+      sx: new Int16Array(exactTicks),
+      sy: new Int16Array(exactTicks),
+      boost: new Uint8Array(exactTicks),
+      brake: new Uint8Array(exactTicks),
+      flags: new Uint16Array(exactTicks),
+      meta: null,
+    });
+    assert.equal(exactBoundaryRaw.byteLength, 512 * 1024, 'Exact boundary payload must be 524288 bytes');
+    const boundaryRes = await uploadReplay(baseUrl, {
+      bytes: exactBoundaryRaw,
+      playerToken: playerB,
+      runId: 'run_exact_512kib',
+      deviceType: 'desktop',
+    });
+    assert.equal(boundaryRes.status, 201, 'Exact 512 KiB valid IBR2 payload must succeed (<= boundary)');
+    const boundaryJson = await boundaryRes.json();
+    assert.equal(boundaryJson.replay.is_gzip, false, 'Raw uncompressed IBR2 must record is_gzip=false');
+    assert.equal(boundaryJson.replay.size_bytes, 512 * 1024);
+
+    // Raw uncompressed download round-trip
+    const boundaryDl = await fetch(`${baseUrl}/api/replays.php?action=download&id=${boundaryJson.replay.id}`, {
+      headers: { 'X-IB-Player-Token': playerB },
+    });
+    assert.equal(boundaryDl.status, 200);
+    const boundaryDecoded = await decompressReplayBinary(new Uint8Array(await boundaryDl.arrayBuffer()));
+    assert.equal(boundaryDecoded.totalTicks, exactTicks);
+    assert.equal(boundaryDecoded.seed, 7777);
+
+    // Clean up boundary fixture via admin CSRF later? Delete via Bearer + CSRF now so subsequent counts stay exact
+    const dashHtmlPre = await (
+      await fetch(`${baseUrl}/api/dashboard.php`, { headers: { Cookie: adminCookie } })
+    ).text();
+    const csrfPre = dashHtmlPre.match(/name="csrf" value="([a-f0-9]+)"/)[1];
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/replays.php`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+          body: `action=delete&csrf=${csrfPre}&id=${boundaryJson.replay.id}`,
+        })
+      ).status,
+      200
+    );
+
+    // Zip-bomb (6 MiB zeros compresses to ~6 KiB gzip, exceeds 4 MiB raw anti-zip-bomb limit)
+    const zipBomb = zlib.gzipSync(Buffer.alloc(6 * 1024 * 1024, 0));
+    assert.ok(zipBomb.length < 32 * 1024, 'Zip-bomb sample must fit under upload cap');
+    assert.equal(
+      (await uploadReplay(baseUrl, { bytes: zipBomb, playerToken: playerA, runId: 'run_zipbomb_1' })).status,
+      413,
+      'Zip-bomb exceeding 4 MiB decompressed must return 413'
+    );
+
+    // Write-key mismatch on protected session -> 403
+    assert.equal(
+      (
+        await uploadReplay(baseUrl, {
+          bytes: gzA,
+          playerToken: playerA,
+          runId: 'run_bad_wk_1',
+          sessionId: protectedSessId,
+          writeKey: 'wrong_write_key_0000000000000000',
+        })
+      ).status,
+      403
+    );
+
+    // 2. Valid upload for Player A (gzip, linked to protected session with valid write_key)
+    const tPost0 = performance.now();
+    const upARes = await uploadReplay(baseUrl, {
+      bytes: gzA,
+      playerToken: playerA,
+      runId: 'run_playerA_001',
+      sessionId: protectedSessId,
+      writeKey: protectedWriteKey,
+      deviceType: 'mobile',
+      gpuProfile: 'TBDR_MOBILE',
+    });
+    const firstPostMs = performance.now() - tPost0;
+    assert.equal(upARes.status, 201);
+    const upAJson = await upARes.json();
+    assert.equal(upAJson.ok, true);
+    assert.equal(upAJson.created, true);
+    assert.equal(upAJson.deduped_blob, false);
+    assert.equal(upAJson.replay.sha256, shaA);
+    assert.equal(upAJson.replay.score, 55100);
+    assert.equal(upAJson.replay.sim_version, 1);
+    assert.equal(upAJson.replay.sector_id, 1);
+    assert.equal(upAJson.replay.duration_ms, 60000);
+    assert.equal(upAJson.replay.gpu_profile, 'TBDR_MOBILE');
+    assert.equal('player_hash' in upAJson.replay, false, 'player_hash must never be leaked');
+
+    // Verify off-webroot file exists with 0600 permissions
+    const statA = statContainerBlob(containerName, shaA);
+    assert.equal(statA.exists, true, 'Blob must exist outside webroot under /data/replays/<aa>/<sha256>.ibr2');
+    assert.equal(statA.mode, 0o600, 'Blob file permissions must be 0600');
+
+    // 3. Idempotent retry same run_id + same player -> 200; cross-player same run_id -> 403
+    const retryRes = await uploadReplay(baseUrl, {
+      bytes: gzA,
+      playerToken: playerA,
+      runId: 'run_playerA_001',
+    });
+    assert.equal(retryRes.status, 200);
+    const retryJson = await retryRes.json();
+    assert.equal(retryJson.created, false);
+    assert.equal(retryJson.replay.id, upAJson.replay.id);
+
+    const hijackRes = await uploadReplay(baseUrl, {
+      bytes: gzA,
+      playerToken: playerB,
+      runId: 'run_playerA_001',
+    });
+    assert.equal(hijackRes.status, 403, 'Cross-player run_id overwrite must return 403');
+
+    // Parallel idempotency race: 2 simultaneous POSTs on the same run_id must resolve cleanly (201 + 200, 0 SQLite lock error)
+    const [race1, race2] = await Promise.all([
+      uploadReplay(baseUrl, { bytes: gzA, playerToken: playerA, runId: 'run_parallel_idem_01' }),
+      uploadReplay(baseUrl, { bytes: gzA, playerToken: playerA, runId: 'run_parallel_idem_01' }),
+    ]);
+    const raceStatuses = [race1.status, race2.status].sort((a, b) => a - b);
+    assert.deepEqual(
+      raceStatuses,
+      [200, 201],
+      `Parallel idempotency race expected [200, 201], got ${raceStatuses}`
+    );
+    const [raceJ1, raceJ2] = await Promise.all([race1.json(), race2.json()]);
+    assert.equal(raceJ1.replay.id, raceJ2.replay.id, 'Parallel idempotent uploads must return the same replay id');
+    // Remove race fixture before list counts
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/replays.php`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+          body: `action=delete&csrf=${csrfPre}&id=${raceJ1.replay.id}`,
+        })
+      ).status,
+      200
+    );
+
+    // 4. SHA-256 deduplication across distinct run_ids (same binary uploaded by player B)
+    const dedupRes = await uploadReplay(baseUrl, {
+      bytes: gzA,
+      playerToken: playerB,
+      runId: 'run_playerB_dedup',
+      deviceType: 'desktop',
+      gpuProfile: 'DGPU_DESKTOP',
+    });
+    assert.equal(dedupRes.status, 201);
+    const dedupJson = await dedupRes.json();
+    assert.equal(dedupJson.deduped_blob, true, 'Identical SHA-256 binary must deduplicate on disk');
+    assert.equal(
+      listContainerBlobs(containerName).length,
+      1,
+      'Only 1 physical .ibr2 blob must exist for deduplicated runs'
+    );
+
+    // Distinct replay for Player B (simVersion=2, Sector 2, GAME_OVER)
+    const recB = buildSyntheticRecording({
+      seed: 2002,
+      startLevel: 2,
+      totalTicks: 1800,
+      simVersion: 2,
+      buildVersion: '0.6.0',
+      commitShort: 'def5678',
+      finalScore: 19200,
+      endFsm: 'GAME_OVER',
+      gpuProfile: 'IGPU_DESKTOP',
+    });
+    const gzB = await compressReplayBinary(recB);
+    const upBRes = await uploadReplay(baseUrl, {
+      bytes: gzB,
+      playerToken: playerB,
+      runId: 'run_playerB_002',
+      deviceType: 'desktop',
+      gpuProfile: 'IGPU_DESKTOP',
+    });
+    assert.equal(upBRes.status, 201);
+    const upBJson = await upBRes.json();
+    assert.equal(listContainerBlobs(containerName).length, 2);
+
+    // 5. Strict player isolation (A != B)
+    const listA = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list`, {
+        headers: { 'X-IB-Player-Token': playerA },
+      })
+    ).json();
+    assert.equal(listA.total, 1);
+    assert.equal(listA.replays[0].id, upAJson.replay.id);
+
+    const listB = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list`, {
+        headers: { 'X-IB-Player-Token': playerB },
+      })
+    ).json();
+    assert.equal(listB.total, 2);
+    assert.ok(listB.replays.every((r) => r.id !== upAJson.replay.id));
+
+    // Owner download -> 200 & round-trip decode bit-for-bit
+    const dlARes = await fetch(`${baseUrl}/api/replays.php?action=download&id=${upAJson.replay.id}`, {
+      headers: { 'X-IB-Player-Token': playerA },
+    });
+    assert.equal(dlARes.status, 200);
+    assert.equal(dlARes.headers.get('x-ib-replay-sha256'), shaA);
+    assert.equal(dlARes.headers.get('x-ib-replay-sim-version'), '1');
+    const dlABytes = new Uint8Array(await dlARes.arrayBuffer());
+    assert.equal(Buffer.compare(Buffer.from(dlABytes), Buffer.from(gzA)), 0);
+    const decodedA = await decompressReplayBinary(dlABytes);
+    assert.equal(decodedA.seed, 1001);
+    assert.equal(decodedA.totalTicks, 3600);
+    assert.equal(decodedA.meta.finalScore, 55100);
+
+    // Cross-player IDOR download -> 403; unauthenticated -> 401
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/replays.php?action=download&id=${upAJson.replay.id}`, {
+          headers: { 'X-IB-Player-Token': playerB },
+        })
+      ).status,
+      403,
+      'Player B must not download Player A replay'
+    );
+    assert.equal((await fetch(`${baseUrl}/api/replays.php?action=download&id=${upAJson.replay.id}`)).status, 401);
+
+    // 6. Admin full visibility (cookie + Bearer) & filters + download of ANY player
+    const adminListAll = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).json();
+    assert.equal(adminListAll.ok, true);
+    assert.equal(adminListAll.total, 3);
+    assert.ok(
+      adminListAll.replays.every((r) => typeof r.player_id_short === 'string' && r.player_id_short.length === 10)
+    );
+
+    const adminFiltered = await (
+      await fetch(
+        `${baseUrl}/api/replays.php?action=list&scope=admin&sim_version=2&outcome=GAME_OVER&sector_id=2`,
+        {
+          headers: { Authorization: `Bearer ${adminToken}` },
+        }
+      )
+    ).json();
+    assert.equal(adminFiltered.total, 1);
+    assert.equal(adminFiltered.replays[0].id, upBJson.replay.id);
+
+    // Admin downloads both Player A and Player B replays via session cookie
+    for (const id of [upAJson.replay.id, upBJson.replay.id]) {
+      const r = await fetch(`${baseUrl}/api/replays.php?action=download&id=${id}`, {
+        headers: { Cookie: adminCookie },
+      });
+      assert.equal(r.status, 200);
+    }
+
+    // Admin stats endpoint
+    const statsRes = await (
+      await fetch(`${baseUrl}/api/replays.php?action=stats`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).json();
+    assert.equal(statsRes.stats.total_replays, 3);
+    assert.equal(statsRes.stats.unique_blobs, 2);
+
+    // 7. Admin CSRF-protected delete + dedup refcount blob preservation
+    const dashHtml = await (
+      await fetch(`${baseUrl}/api/dashboard.php`, { headers: { Cookie: adminCookie } })
+    ).text();
+    const csrfMatch = dashHtml.match(/name="csrf" value="([a-f0-9]+)"/);
+    assert.ok(csrfMatch, 'CSRF token missing from dashboard HTML');
+    const csrf = csrfMatch[1];
+
+    const badCsrfDel = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+      body: `action=delete&csrf=invalid&id=${dedupJson.replay.id}`,
+    });
+    assert.equal(badCsrfDel.status, 403);
+
+    // Delete player B's deduped row: blob MUST remain because Player A still references shaA
+    const delDedup = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+      body: `action=delete&csrf=${csrf}&id=${dedupJson.replay.id}`,
+    });
+    assert.equal(delDedup.status, 200);
+    assert.equal(
+      statContainerBlob(containerName, shaA).exists,
+      true,
+      'Deduplicated blob must remain while another row still references it'
+    );
+
+    // Delete player A's row: refcount drops to 0 -> blob MUST be unlinked
+    const delA = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+      body: `action=delete&csrf=${csrf}&id=${upAJson.replay.id}`,
+    });
+    assert.equal(delA.status, 200);
+    assert.equal(
+      statContainerBlob(containerName, shaA).exists,
+      false,
+      'Blob must be unlinked when refcount reaches 0'
+    );
+
+    // 8. Verify zero raw IP column in `replays` schema
+    const schemaDump = execFileSync(
+      'docker',
+      [
+        'exec',
+        containerName,
+        'php',
+        '-r',
+        '$p=new PDO("sqlite:/data/telemetry.sqlite"); echo implode(",", array_column($p->query("PRAGMA table_info(replays)")->fetchAll(PDO::FETCH_ASSOC), "name"));',
+      ],
+      { encoding: 'utf8' }
+    ).trim();
+    assert.ok(!schemaDump.includes('ip_'), `replays table must not persist IP columns: ${schemaDump}`);
+
+    // 9. Microbenchmark: 10 sequential POST uploads + 10 GET downloads on 5-min realistic campaign (~18 000 ticks)
+    const benchRec = buildSyntheticRecording({ seed: 9000, totalTicks: 18000, finalScore: 91000 });
+    const benchRaw = encodeReplayBinary(benchRec);
+    const benchGz = await compressReplayBinary(benchRec);
+    const postLat = [];
+    const getLat = [];
+    const benchIds = [];
+    for (let i = 0; i < 10; i++) {
+      const rObj = buildSyntheticRecording({ seed: 9100 + i, totalTicks: 18000, finalScore: 80000 + i * 100 });
+      const gz = await compressReplayBinary(rObj);
+      const t0 = performance.now();
+      const res = await uploadReplay(baseUrl, {
+        bytes: gz,
+        playerToken: playerA,
+        runId: `bench_run_${i}_${Date.now()}`,
+      });
+      postLat.push(performance.now() - t0);
+      assert.equal(res.status, 201);
+      const j = await res.json();
+      benchIds.push(j.replay.id);
+    }
+    for (const id of benchIds) {
+      const t0 = performance.now();
+      const res = await fetch(`${baseUrl}/api/replays.php?action=download&id=${id}`, {
+        headers: { 'X-IB-Player-Token': playerA },
+      });
+      assert.equal(res.status, 200);
+      await res.arrayBuffer();
+      getLat.push(performance.now() - t0);
+    }
+    const avg = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+    const p50 = (arr) => [...arr].sort((a, b) => a - b)[Math.floor(arr.length / 2)];
+    console.log(
+      `BENCHMARK_LOT1 rawBytes=${benchRaw.byteLength} gzBytes=${benchGz.byteLength} ratio=${(
+        benchRaw.byteLength / benchGz.byteLength
+      ).toFixed(2)}x firstPostMs=${firstPostMs.toFixed(2)} postAvgMs=${avg(postLat).toFixed(2)} postP50Ms=${p50(
+        postLat
+      ).toFixed(2)} getAvgMs=${avg(getLat).toFixed(2)} getP50Ms=${p50(getLat).toFixed(2)}`
+    );
+  } finally {
+    sandbox.close();
+  }
+});
+
+test('replays API quota pruning (per-player, global, TTL) & rate-limit 429 (Docker PHP 8.1)', async () => {
+  const sandbox = await startLocalApiSandbox({
+    label: 'replays-quotas',
+    env: {
+      IB_REPLAY_MAX_PER_PLAYER: '3',
+      IB_REPLAY_MAX_FILES: '4',
+      IB_REPLAY_MAX_TOTAL_BYTES: '65536',
+      IB_REPLAY_UPLOAD_RATE_MAX: '8',
+      IB_REPLAY_UPLOAD_RATE_WINDOW: '600',
+    },
+  });
+
+  try {
+    const { baseUrl, token: adminToken, containerName } = sandbox;
+    const p1 = crypto.randomBytes(32).toString('hex');
+    const p2 = crypto.randomBytes(32).toString('hex');
+
+    // Upload 4 distinct runs for Player 1 -> per-player cap (3) must prune oldest + unlink blob
+    const p1Ids = [];
+    for (let i = 0; i < 4; i++) {
+      const gz = await compressReplayBinary(buildSyntheticRecording({ seed: 3000 + i, totalTicks: 600 }));
+      const res = await uploadReplay(baseUrl, { bytes: gz, playerToken: p1, runId: `quota_p1_00${i}` });
+      assert.equal(res.status, 201);
+      p1Ids.push((await res.json()).replay.id);
+    }
+    const listP1 = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list`, { headers: { 'X-IB-Player-Token': p1 } })
+    ).json();
+    assert.equal(listP1.total, 3, 'Per-player quota must keep at most 3 runs');
+    assert.equal(listContainerBlobs(containerName).length, 3, 'Pruned per-player blob must be unlinked from disk');
+
+    // Upload 2 distinct runs for Player 2 -> global maxFiles (4) must prune oldest across players
+    for (let i = 0; i < 2; i++) {
+      const gz = await compressReplayBinary(buildSyntheticRecording({ seed: 4000 + i, totalTicks: 600 }));
+      const res = await uploadReplay(baseUrl, { bytes: gz, playerToken: p2, runId: `quota_p2_00${i}` });
+      assert.equal(res.status, 201);
+    }
+    const adminAll = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(adminAll.total, 4, 'Global maxFiles quota must keep at most 4 runs');
+    assert.equal(listContainerBlobs(containerName).length, 4);
+
+    // TTL expiry: expire 1 row in SQLite, next upload must prune it and unlink its blob
+    execFileSync('docker', [
+      'exec',
+      containerName,
+      'php',
+      '-r',
+      '$p=new PDO("sqlite:/data/telemetry.sqlite"); $id=$p->query("SELECT id FROM replays ORDER BY created_at ASC LIMIT 1")->fetchColumn(); $p->prepare("UPDATE replays SET expires_at = 1 WHERE id = ?")->execute([$id]);',
+    ]);
+    const gzTtl = await compressReplayBinary(buildSyntheticRecording({ seed: 5000, totalTicks: 600 }));
+    const resTtl = await uploadReplay(baseUrl, { bytes: gzTtl, playerToken: p2, runId: 'quota_p2_ttl_trigger' });
+    assert.equal(resTtl.status, 201);
+    const expiredCount = Number(
+      execFileSync(
+        'docker',
+        [
+          'exec',
+          containerName,
+          'php',
+          '-r',
+          '$p=new PDO("sqlite:/data/telemetry.sqlite"); echo $p->query("SELECT COUNT(*) FROM replays WHERE expires_at <= 1")->fetchColumn();',
+        ],
+        { encoding: 'utf8' }
+      ).trim()
+    );
+    assert.equal(expiredCount, 0, 'Expired TTL rows must be purged on write');
+    assert.equal(listContainerBlobs(containerName).length, 4);
+
+    // Rate-limit: 7 uploads already consumed (4 + 2 + 1); 8th succeeds, 9th MUST return 429 + Retry-After
+    const gz8 = await compressReplayBinary(buildSyntheticRecording({ seed: 6001, totalTicks: 300 }));
+    assert.equal(
+      (await uploadReplay(baseUrl, { bytes: gz8, playerToken: p2, runId: 'quota_rl_008' })).status,
+      201
+    );
+
+    const gz9 = await compressReplayBinary(buildSyntheticRecording({ seed: 6002, totalTicks: 300 }));
+    const rlRes = await uploadReplay(baseUrl, { bytes: gz9, playerToken: p2, runId: 'quota_rl_009' });
+    assert.equal(rlRes.status, 429, 'Exceeding upload rate limit must return HTTP 429');
+    assert.ok(Number(rlRes.headers.get('retry-after')) > 0, '429 response must include Retry-After header');
+  } finally {
+    sandbox.close();
+  }
+});
+
+test('admin dashboard Replays view: filters, sim_version mismatch, download, CSRF delete & SSR latency (Docker PHP 8.1)', async () => {
+  const sandbox = await startLocalApiSandbox({
+    label: 'replays-admin-dash',
+    env: { IB_REPLAY_UPLOAD_RATE_MAX: '50' },
+  });
+
+  try {
+    const { baseUrl, token: adminToken, cookie: adminCookie, containerName } = sandbox;
+
+    // 0. SSOT parity: PHP IB_REPLAY_CURRENT_SIM_VERSION === JS SIM_COMPAT_VERSION
+    const phpSimVer = Number(
+      execFileSync(
+        'docker',
+        [
+          'exec',
+          containerName,
+          'php',
+          '-r',
+          'require "/var/www/html/api/src/replay_validator.php"; echo IB_REPLAY_CURRENT_SIM_VERSION;',
+        ],
+        { encoding: 'utf8' }
+      ).trim()
+    );
+    assert.equal(
+      phpSimVer,
+      SIM_COMPAT_VERSION,
+      'PHP IB_REPLAY_CURRENT_SIM_VERSION must equal JS SIM_COMPAT_VERSION'
+    );
+
+    const playerAlpha = crypto.randomBytes(32).toString('hex');
+    const playerBeta = crypto.randomBytes(32).toString('hex');
+    const alphaHash = crypto.createHash('sha256').update(`ib-player-v1|${playerAlpha}`).digest('hex');
+
+    const recS1High = await compressReplayBinary(
+      buildSyntheticRecording({
+        seed: 7101,
+        startLevel: 1,
+        totalTicks: 3600,
+        simVersion: SIM_COMPAT_VERSION,
+        buildVersion: '0.5.1',
+        commitShort: 'aaa1111',
+        finalScore: 88200,
+        endFsm: 'VICTORY',
+        gpuProfile: 'DGPU_DESKTOP',
+      })
+    );
+    const recS2Mismatch = await compressReplayBinary(
+      buildSyntheticRecording({
+        seed: 7202,
+        startLevel: 2,
+        totalTicks: 1800,
+        simVersion: SIM_COMPAT_VERSION + 1,
+        buildVersion: '0.4.9',
+        commitShort: 'bbb2222',
+        finalScore: 14500,
+        endFsm: 'GAME_OVER',
+        gpuProfile: 'TBDR_MOBILE',
+      })
+    );
+    const recS3Mid = await compressReplayBinary(
+      buildSyntheticRecording({
+        seed: 7303,
+        startLevel: 3,
+        totalTicks: 2400,
+        simVersion: SIM_COMPAT_VERSION,
+        buildVersion: '0.5.1',
+        commitShort: 'ccc3333',
+        finalScore: 52000,
+        endFsm: 'VICTORY',
+        gpuProfile: 'IGPU_DESKTOP',
+      })
+    );
+
+    const up1 = await (
+      await uploadReplay(baseUrl, {
+        bytes: recS1High,
+        playerToken: playerAlpha,
+        runId: 'admin_dash_run_s1',
+        deviceType: 'desktop',
+        gpuProfile: 'DGPU_DESKTOP',
+      })
+    ).json();
+    const up2 = await (
+      await uploadReplay(baseUrl, {
+        bytes: recS2Mismatch,
+        playerToken: playerBeta,
+        runId: 'admin_dash_run_s2',
+        deviceType: 'mobile',
+        gpuProfile: 'TBDR_MOBILE',
+      })
+    ).json();
+    const up3 = await (
+      await uploadReplay(baseUrl, {
+        bytes: recS3Mid,
+        playerToken: playerAlpha,
+        runId: 'admin_dash_run_s3',
+        deviceType: 'desktop',
+        gpuProfile: 'IGPU_DESKTOP',
+      })
+    ).json();
+    assert.equal(up1.ok, true);
+    assert.equal(up2.ok, true);
+    assert.equal(up3.ok, true);
+
+    // 1. API min_score + sort parity
+    const apiFiltered = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin&min_score=50000&sort=score_desc`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(apiFiltered.ok, true);
+    assert.equal(apiFiltered.total, 2);
+    assert.equal(apiFiltered.replays[0].id, up1.replay.id);
+    assert.equal(apiFiltered.replays[1].id, up3.replay.id);
+
+    // 2. Unauthenticated dashboard access -> 401 + strict CSP (zero unsafe-inline)
+    const anonDash = await fetch(`${baseUrl}/api/dashboard.php?tab=replays`, { redirect: 'manual' });
+    assert.equal(anonDash.status, 401);
+    const csp = anonDash.headers.get('content-security-policy') || '';
+    assert.match(csp, /script-src 'self'/);
+    assert.ok(!csp.includes('unsafe-inline'), `Strict CSP violated: ${csp}`);
+
+    // 3. Authenticated dashboard renders Replays Joueurs with Watch/Download/simVersion badges & zero secret leaks
+    const dashRes = await fetch(`${baseUrl}/api/dashboard.php?tab=replays`, { headers: { Cookie: adminCookie } });
+    assert.equal(dashRes.status, 200);
+    const html = await dashRes.text();
+    assert.match(html, /Replays Joueurs \(\.ibr2\)/);
+    assert.match(html, new RegExp(`data-replay-watch="${up1.replay.id}"`));
+    assert.match(html, new RegExp(`data-replay-download="${up2.replay.id}"`));
+    assert.match(html, new RegExp(`\\.\\./index\\.html\\?replay=cloud:${up1.replay.id}&amp;scope=admin`));
+    assert.match(html, new RegExp(`replays\\.php\\?action=download&amp;id=${up1.replay.id}`));
+    assert.match(html, new RegExp(`SIM v${SIM_COMPAT_VERSION + 1} ⚠`));
+    assert.ok(!html.includes(alphaHash), 'Full 64-char player_hash must never leak in dashboard HTML');
+    assert.ok(!html.includes('write_key_hash'), 'Internal write_key_hash must never leak in dashboard HTML');
+
+    // 4. Dashboard filters: sector, min_score, app_version, sim_version, gpu_profile, player_hash prefix
+    const fSector = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_sector=2`, { headers: { Cookie: adminCookie } })
+    ).text();
+    assert.match(fSector, new RegExp(`data-replay-row="${up2.replay.id}"`));
+    assert.ok(!fSector.includes(`data-replay-row="${up1.replay.id}"`));
+
+    const fScore = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_min_score=60000`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fScore, new RegExp(`data-replay-row="${up1.replay.id}"`));
+    assert.ok(!fScore.includes(`data-replay-row="${up2.replay.id}"`));
+    assert.ok(!fScore.includes(`data-replay-row="${up3.replay.id}"`));
+
+    const fSim = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_sim=${SIM_COMPAT_VERSION + 1}`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fSim, new RegExp(`data-replay-row="${up2.replay.id}"`));
+    assert.ok(!fSim.includes(`data-replay-row="${up1.replay.id}"`));
+
+    const fGpu = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_gpu=IGPU_DESKTOP`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fGpu, new RegExp(`data-replay-row="${up3.replay.id}"`));
+    assert.ok(!fGpu.includes(`data-replay-row="${up1.replay.id}"`));
+
+    const fPlayer = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_player=${alphaHash.slice(0, 10)}`, {
+        headers: { Cookie: adminCookie },
+      })
+    ).text();
+    assert.match(fPlayer, new RegExp(`data-replay-row="${up1.replay.id}"`));
+    assert.match(fPlayer, new RegExp(`data-replay-row="${up3.replay.id}"`));
+    assert.ok(!fPlayer.includes(`data-replay-row="${up2.replay.id}"`));
+
+    // 5. Player soft-delete: hides replay from player view while preserving SQLite row + disk blob for Admin
+    const badOriginSoft = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-IB-Player-Token': playerAlpha },
+      body: `action=player_delete&id=${up1.replay.id}`,
+    });
+    assert.equal(badOriginSoft.status, 403, 'player_delete without Origin must return 403');
+
+    const crossPlayerSoft = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: baseUrl,
+        'X-IB-Player-Token': playerBeta,
+      },
+      body: `action=player_delete&id=${up1.replay.id}`,
+    });
+    assert.equal(crossPlayerSoft.status, 403, 'Cross-player soft-delete IDOR must return 403');
+
+    const softDelRes = await fetch(`${baseUrl}/api/replays.php`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: baseUrl,
+        'X-IB-Player-Token': playerAlpha,
+      },
+      body: `action=player_delete&id=${up1.replay.id}`,
+    });
+    assert.equal(softDelRes.status, 200);
+    const softDelJson = await softDelRes.json();
+    assert.equal(softDelJson.ok, true);
+    assert.equal(softDelJson.soft_deleted, true);
+    assert.ok(softDelJson.player_deleted_at, 'Soft-delete must stamp player_deleted_at');
+
+    // Player list & download now hide up1, while up3 remains visible
+    const alphaListAfter = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list`, { headers: { 'X-IB-Player-Token': playerAlpha } })
+    ).json();
+    assert.equal(alphaListAfter.total, 1, 'Soft-deleted replay must be hidden from player list');
+    assert.equal(alphaListAfter.replays[0].id, up3.replay.id);
+    const alphaDlHidden = await fetch(`${baseUrl}/api/replays.php?action=download&id=${up1.replay.id}`, {
+      headers: { 'X-IB-Player-Token': playerAlpha },
+    });
+    assert.equal(alphaDlHidden.status, 404, 'Soft-deleted replay must return 404 for player download');
+
+    // Admin still sees, downloads, and filters the preserved soft-deleted replay + blob intact on disk
+    assert.equal(listContainerBlobs(containerName).length, 3, 'Soft-delete must NEVER unlink blob on disk');
+    const adminHiddenList = await (
+      await fetch(`${baseUrl}/api/replays.php?action=list&scope=admin&visibility=hidden`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      })
+    ).json();
+    assert.equal(adminHiddenList.total, 1);
+    assert.equal(adminHiddenList.replays[0].id, up1.replay.id);
+    assert.ok(adminHiddenList.replays[0].player_deleted_at);
+    const adminDlPreserved = await fetch(`${baseUrl}/api/replays.php?action=download&id=${up1.replay.id}`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(adminDlPreserved.status, 200, 'Admin must still download player-soft-deleted replay');
+
+    const dashHiddenHtml = await (
+      await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_vis=hidden`, { headers: { Cookie: adminCookie } })
+    ).text();
+    assert.match(dashHiddenHtml, new RegExp(`data-replay-row="${up1.replay.id}"`));
+    assert.match(dashHiddenHtml, /data-player-hidden="1"/);
+    assert.ok(!dashHiddenHtml.includes(`data-replay-row="${up2.replay.id}"`));
+
+    // 6. CSRF-protected admin hard delete_replay from dashboard (bad CSRF -> 403, valid CSRF -> 302 + blob unlinked)
+    const badDel = await fetch(`${baseUrl}/api/dashboard.php?tab=replays`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+      body: `action=delete_replay&csrf=badcsrf&replay_id=${up3.replay.id}`,
+      redirect: 'manual',
+    });
+    assert.equal(badDel.status, 403);
+
+    const csrfMatch = html.match(/name="csrf" value="([a-f0-9]+)"/);
+    assert.ok(csrfMatch, 'Missing CSRF token in dashboard HTML');
+    const okDel = await fetch(`${baseUrl}/api/dashboard.php?days=7&tab=replays`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+      body: `action=delete_replay&csrf=${csrfMatch[1]}&replay_id=${up3.replay.id}`,
+      redirect: 'manual',
+    });
+    assert.equal(okDel.status, 302);
+    assert.equal(okDel.headers.get('location'), '/api/dashboard.php?days=7&tab=replays#replays');
+    assert.equal(listContainerBlobs(containerName).length, 2, 'Deleted replay blob must be unlinked');
+
+    // 6. SSR Latency benchmark (sessions vs replays filtered)
+    const ssrSessions = [];
+    const ssrReplays = [];
+    for (let i = 0; i < 15; i++) {
+      const t0 = performance.now();
+      const r0 = await fetch(`${baseUrl}/api/dashboard.php`, { headers: { Cookie: adminCookie } });
+      await r0.text();
+      ssrSessions.push(performance.now() - t0);
+
+      const t1 = performance.now();
+      const r1 = await fetch(`${baseUrl}/api/dashboard.php?tab=replays&r_min_score=1000&r_sort=score_desc`, {
+        headers: { Cookie: adminCookie },
+      });
+      await r1.text();
+      ssrReplays.push(performance.now() - t1);
+    }
+    const p50 = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    console.log(
+      `BENCHMARK_LOT3_SSR sessionsP50Ms=${p50(ssrSessions).toFixed(2)} sessionsAvgMs=${avg(ssrSessions).toFixed(2)} replaysP50Ms=${p50(ssrReplays).toFixed(2)} replaysAvgMs=${avg(ssrReplays).toFixed(2)}`
+    );
+  } finally {
+    sandbox.close();
+  }
+});

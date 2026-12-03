@@ -33,7 +33,12 @@ tasks:
       - node --env-file-if-exists=.env ./scripts/qr_urls.mjs --prod {{.QR_ARGS}}
 
   play:
-    desc: Lancer le serveur HTTP et ouvrir le jeu dans le navigateur
+    desc: Lancer le jeu en local ISO prod (Docker PHP 8.1 + SQLite + Replays Cloud + Télémétrie, fallback statique si Docker off)
+    cmds:
+      - node ./scripts/serve_telemetry_local.mjs --host "{{.HOST}}" --port "{{.PORT}}" --open --fallback-static {{.CLI_ARGS}}
+
+  play:static:
+    desc: Lancer le serveur HTTP statique léger sans Docker (sans API PHP/SQLite) et ouvrir le jeu
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}"
 
@@ -208,6 +213,34 @@ tasks:
       ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
     cmds:
       - node ./scripts/verify_replay_prod.mjs --out-dir "{{.OUT_DIR}}" {{.CLI_ARGS}}
+
+  replay:verify:cloud:
+    desc: Prouver l'auto-upload IBR2, Mes Replays, HUD MINIMAL/GLASS/SOLID, Escape unwind et deep-link cloud (WebGL2 Desktop 1600x900 + Mobile 800x360 + Docker API PHP/SQLite)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-cloud-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    cmds:
+      - node ./scripts/verify_replay_cloud_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" {{.CLI_ARGS}}
+
+  replay:verify:admin:
+    desc: Prouver le Dashboard Admin Replays + screencast MP4 Desktop (login cookie, filtres, Watch tiers WebGL2 1600x900, mismatch sim_version, download .ibr2 + CLI inspect, CSP/401 ; -- --adb pour Redmi Brave 120Hz + screenrecord MP4)
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-admin-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_admin_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" {{.CLI_ARGS}}
+
+  replay:verify:admin:adb:
+    desc: Prouver le Dashboard Admin Replays sur Desktop Vulkan + Redmi Note 13 Pro+ 5G ADB (Brave 120Hz) avec screencasts MP4 Desktop + Android
+    vars:
+      OUT_DIR: '{{.OUT_DIR | default "/tmp/iron-bastion-replay-admin-e2e"}}'
+      GPU: '{{.GPU | default "vulkan"}}'
+    env:
+      ANDROID_BROWSER: '{{.ANDROID_BROWSER | default "com.brave.browser"}}'
+    cmds:
+      - node ./scripts/verify_replay_admin_e2e.mjs --out-dir "{{.OUT_DIR}}" --gpu "{{.GPU}}" --adb {{.CLI_ARGS}}
 
   replay:last:
     aliases: [play:last]
@@ -610,10 +643,10 @@ tasks:
       - ./scripts/serve.sh "{{.HOST}}" "{{.PORT}}" "dist"
 
   play:prod:
-    desc: Construire, servir dist/ et ouvrir le jeu production dans le navigateur
+    desc: Construire dist/, lancer le serveur ISO prod (Docker PHP 8.1 + SQLite + Replays) et ouvrir dans le navigateur
     cmds:
       - task: build:prod
-      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html" "dist"
+      - node ./scripts/serve_telemetry_local.mjs --host "{{.HOST}}" --port "{{.PORT}}" --docroot "dist" --open --fallback-static {{.CLI_ARGS}}
 
   o2switch:dry-run:
     desc: Simuler la synchronisation statique vers o2switch (sans modifier le serveur)
@@ -708,6 +741,11 @@ tasks:
     cmds:
       - task: build:prod
       - TELEMETRY_DOCROOT="{{.ROOT_DIR}}/dist" node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
+
+  test:e2e:replays:
+    desc: Tester en Docker PHP 8.1 l'API Replays IBR2 (validation binaire, dédup SHA-256, isolation joueur, admin, quotas, rate-limit)
+    cmds:
+      - node --test tests/replays_api.test.mjs {{.CLI_ARGS}}
 
   security:shell:
     desc: Auditer tous les scripts Bash (scripts/**/*.sh) avec ShellCheck (injection, quoting, bugs déploiement)

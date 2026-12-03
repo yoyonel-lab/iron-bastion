@@ -26,6 +26,7 @@
 
 export const IBR2_MAGIC = 0x32524249; // 'IBR2' in little-endian Uint32
 export const IBR2_VERSION = 2;
+export const SIM_COMPAT_VERSION = 1;
 export const IBR2_TICK_HZ = 60;
 export const IBR2_HEADER_BYTES = 32;
 export const IBR2_BYTES_PER_TICK = 8;
@@ -33,9 +34,36 @@ export const IBR2_MAX_META_BYTES = 16384;
 export const IBR2_MAX_TICKS = 60 * 60 * 60 * 2; // 2h @ 60Hz (432,000 ticks)
 export const IBR2_MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024; // 16 MiB anti-zip-bomb guard
 export const IBR2_MAX_IMPORT_BYTES = 4 * 1024 * 1024; // 4 MiB (> max legal 3.31 MiB raw IBR2)
+export const IBR2_MAX_CLOUD_UPLOAD_BYTES = 512 * 1024; // 512 KiB server upload cap (ADR-0012)
 export const IBR2_MAX_META_DEPTH = 6;
 export const IBR2_MAX_META_KEYS = 64;
 export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
+
+const CLOUD_REPLAY_ID_RE = /^[a-f0-9]{16,32}$/;
+
+/** Parses `?replay=cloud:<hex_id>` strictly without accepting traversal or arbitrary URLs. */
+export function parseCloudReplayParam(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.toLowerCase().startsWith('cloud:')) return null;
+  const id = trimmed.slice(6).trim().toLowerCase();
+  return CLOUD_REPLAY_ID_RE.test(id) ? id : null;
+}
+
+/** Compares a replay's `simVersion` against current `SIM_COMPAT_VERSION` (ADR-0012 Option 4B). */
+export function checkSimVersionCompat(simVersion, current = SIM_COMPAT_VERSION) {
+  const cur = Number.isInteger(current) && current > 0 ? current : SIM_COMPAT_VERSION;
+  const parsed = Number.parseInt(simVersion, 10);
+  const replayVer = Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+  const compatible = replayVer === cur;
+  return {
+    compatible,
+    replaySimVersion: replayVer,
+    currentSimVersion: cur,
+    badge: compatible ? `SIM v${replayVer}` : `SIM v${replayVer} ⚠`,
+    warning: compatible ? '' : `SIM v${replayVer} ≠ v${cur} — DESYNC POSSIBLE`,
+  };
+}
 
 /** Safely checks whether a saved local `.ibr2` replay exists in browser storage. */
 export function hasSavedLocalReplay(storage = globalThis.localStorage) {

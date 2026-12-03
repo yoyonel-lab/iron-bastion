@@ -86,7 +86,7 @@ verify_remote_http() {
   entry_pair="$(resolve_manifest_assets)"
   main_js_path="${entry_pair%%|*}"
   main_css_path="${entry_pair##*|}"
-  local code_html code_bgm code_js code_css code_replay code_gi code_docs code_ver code_api code_dash code_dash_js code_dash_css code_wa_css code_src code_views code_mig code_runner
+  local code_html code_bgm code_js code_css code_replay code_gi code_docs code_ver code_api code_replays code_dash code_dash_js code_dash_css code_wa_css code_src code_views code_mig code_runner
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
   code_bgm="$(curl_http_code "${O2SWITCH_URL}bgm.html")"
   code_js="$(curl_http_code "${O2SWITCH_URL}${main_js_path}")"
@@ -96,6 +96,7 @@ verify_remote_http() {
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
   code_ver="$(curl_http_code "${O2SWITCH_URL}version.json")"
   code_api="$(curl_http_code "${O2SWITCH_URL}api/telemetry.php")"
+  code_replays="$(curl_http_code "${O2SWITCH_URL}api/replays.php")"
   code_dash="$(curl_http_code "${O2SWITCH_URL}api/dashboard.php")"
   code_dash_js="$(curl_http_code "${O2SWITCH_URL}api/assets/dashboard.js")"
   code_dash_css="$(curl_http_code "${O2SWITCH_URL}api/assets/dashboard.css")"
@@ -104,14 +105,14 @@ verify_remote_http() {
   code_views="$(curl_http_code "${O2SWITCH_URL}api/views/dashboard.php")"
   code_mig="$(curl_http_code "${O2SWITCH_URL}api/migrations/001_initial_schema.sql")"
   code_runner="$(curl_http_code "${O2SWITCH_URL}api/migrate.php")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, js=${code_js} [${main_js_path}], css=${code_css} [${main_css_path}], replay=${code_replay}, gi=${code_gi}, docs=${code_docs}, version=${code_ver}, api=${code_api}, dash=${code_dash}, dash_js=${code_dash_js}, dash_css=${code_dash_css}, wa_css=${code_wa_css}, src=${code_src}, views=${code_views}, mig=${code_mig}, runner=${code_runner})"
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, js=${code_js} [${main_js_path}], css=${code_css} [${main_css_path}], replay=${code_replay}, gi=${code_gi}, docs=${code_docs}, version=${code_ver}, api=${code_api}, replays=${code_replays}, dash=${code_dash}, dash_js=${code_dash_js}, dash_css=${code_dash_css}, wa_css=${code_wa_css}, src=${code_src}, views=${code_views}, mig=${code_mig}, runner=${code_runner})"
   [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_gi}" == "200" && "${code_docs}" == "200" ]] || return 1
   if [[ "${ACTION}" != "rollback" ]]; then
     [[ "${code_ver}" == "200" ]] || return 1
     node "${REPO_ROOT}/scripts/lib/build_version.mjs" --compare-url "${O2SWITCH_URL}"
   fi
   if [[ "${ACTION}" != "rollback" && -f "${REPO_ROOT}/api/telemetry.php" ]]; then
-    [[ "${code_api}" == "405" && "${code_dash}" == "401" && "${code_dash_js}" == "200" && "${code_dash_css}" == "200" && "${code_wa_css}" == "200" && "${code_src}" == "403" && "${code_views}" == "403" && "${code_mig}" == "403" && "${code_runner}" == "403" ]] || return 1
+    [[ "${code_api}" == "405" && "${code_replays}" == "401" && "${code_dash}" == "401" && "${code_dash_js}" == "200" && "${code_dash_css}" == "200" && "${code_wa_css}" == "200" && "${code_src}" == "403" && "${code_views}" == "403" && "${code_mig}" == "403" && "${code_runner}" == "403" ]] || return 1
   fi
 }
 
@@ -170,6 +171,11 @@ case "${ACTION}" in
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
+      # Persistent off-webroot data dir (SQLite + IBR2 replays) lives in parent of public_html (ADR-0012):
+      # ensure directory & 0700 permissions exist and remain untouched across atomic symlink swaps and release pruning.
+      DATA_PARENT=\$(dirname \"\$(readlink -f public_html 2>/dev/null || echo \"\${HOME}/public_html\")\")
+      (umask 077 && mkdir -p \"\${DATA_PARENT}/iron-bastion-data/replays\")
+      chmod 700 \"\${DATA_PARENT}/iron-bastion-data\" \"\${DATA_PARENT}/iron-bastion-data/replays\" || true
       if [ -f $(printf '%q' "${RELEASE_DIR}/api/migrate.php") ]; then
         php $(printf '%q' "${RELEASE_DIR}/api/migrate.php") up
       fi

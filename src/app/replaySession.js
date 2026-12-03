@@ -16,6 +16,7 @@ function readIbr2Timeline(replayRecorder, state) {
     ended: Boolean(st.ended || st.mode === 'replay_done'),
     canExportIbr2: Boolean(st.totalTicks > 0),
     checkpoints: cps,
+    simCompat: st.simCompat || null,
   };
 }
 
@@ -123,6 +124,7 @@ export function createReplaySessionActions({
   photo = null,
   getReplay,
   getReplayRecorder,
+  getReplayCloud = () => null,
   getAppController,
   getLoopRef,
   mountReplayBar,
@@ -225,11 +227,60 @@ export function createReplaySessionActions({
     uiShell?.syncReplayButtons?.();
   };
 
+  const playCloudReplay = async (payload) => {
+    const id = typeof payload === 'string' ? payload : payload?.id;
+    const scope = typeof payload === 'object' && payload?.scope === 'admin' ? 'admin' : 'player';
+    const pendingBytes = typeof payload === 'object' ? payload?.pendingBytes || null : null;
+    const replay = getReplay();
+    const replayRecorder = getReplayRecorder();
+    const replayCloud = getReplayCloud?.();
+    if (!replay || !replayRecorder) return { ok: false, error: 'unavailable' };
+    try {
+      prepareForReplayLaunch();
+      audio?.init?.();
+      await audio?.ensureLevel2Scores?.();
+      const res = await replay.loadCloudReplay(id, {
+        replayCloud,
+        replayRecorder,
+        scope,
+        fixedVisualStep: false,
+        bytesOverride: pendingBytes,
+      });
+      if (!res?.ok) {
+        uiShell?.showReplayNotice?.('CLOUD REPLAY UNAVAILABLE OR ACCESS DENIED');
+        return res || { ok: false };
+      }
+      uiShell?.closeReplaysModal?.({ restoreFocus: false });
+      uiShell?.endScreen?.hide?.();
+      await startBarForKind('ibr2');
+      return res;
+    } catch {
+      uiShell?.showReplayNotice?.('CLOUD REPLAY CORRUPTED OR UNREADABLE');
+      return { ok: false };
+    }
+  };
+
+  const downloadCloudReplay = async (id, { scope = 'player', pendingBytes = null, filename = null } = {}) => {
+    const outName = filename || `iron-bastion-${id}.ibr2`;
+    if (pendingBytes) {
+      uiShell?.downloadReplayFile?.(pendingBytes, outName);
+      return { ok: true };
+    }
+    const replayCloud = getReplayCloud?.();
+    if (!replayCloud?.downloadReplay) return { ok: false };
+    const dl = await replayCloud.downloadReplay(id, { scope });
+    if (!dl?.ok || !dl.bytes) return dl || { ok: false };
+    uiShell?.downloadReplayFile?.(dl.bytes, filename || `iron-bastion-${dl.id || id}.ibr2`);
+    return { ok: true, bytes: dl.bytes.byteLength };
+  };
+
   return {
     startBarForKind,
     watchLastReplay,
     saveReplayIbr2,
     importReplayBytes,
+    playCloudReplay,
+    downloadCloudReplay,
     exitReplay,
     cleanupOnTitleReturn,
   };

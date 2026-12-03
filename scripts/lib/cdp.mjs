@@ -291,8 +291,9 @@ export async function openSession(
   });
 
   let target;
+  let cdpPort;
   try {
-    const cdpPort = await waitDevToolsPort(chrome, label, stderrChunks);
+    cdpPort = await waitDevToolsPort(chrome, label, stderrChunks);
     target = await waitForPageTarget(cdpPort, label, urlMatch);
   } catch (err) {
     cleanupChrome(chrome, userDataDir, null, ownsUserDataDir);
@@ -319,7 +320,7 @@ export async function openSession(
   }
 
   const close = () => cleanupChrome(chrome, userDataDir, ws, ownsUserDataDir);
-  return { ...client, ws, close, chrome };
+  return { ...client, ws, close, chrome, cdpPort };
 }
 
 export async function waitForGame(evalJS) {

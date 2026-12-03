@@ -58,6 +58,9 @@ task replay:check
 # 4. Vérifier la parité bit-à-bit 0-diff dans Chromium WebGL2
 task replay:verify
 
+# 4b. Vérifier le pipeline cloud ADR-0012 (auto-upload, MY REPLAYS, LOCAL + SYNC, deep-link, mobile 800x360)
+task replay:verify:cloud
+
 # 5. Vérifier sur smartphone Android connecté en ADB (rapide ou temps réel à l'écran)
 task replay:adb
 task replay:adb -- --only sector1 --live
@@ -85,6 +88,9 @@ Options utiles de `task replay:video` et `task record:run` :
 
 Paramètres URL disponibles en direct après `task play` :
 - `?replay=replays/sector1.replay.json` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
+- `?replay=last` : rejoue directement le dernier run humain sauvegardé en `localStorage` (`task replay:last`).
+- `?replay=cloud:<id>` : charge et lance un replay archivé sur `api/replays.php` (ajouter `&scope=admin` depuis une session dashboard authentifiée).
+- `?replayCloud=1` / `?noReplayCloud=1` : force ou désactive l'auto-upload cloud sur `localhost` (`task play` active `?replayCloud=1` automatiquement).
 - `?replay=replays/sector1.replay.json&capture=1` : charge en mode stepping déterministe (`stepDeterministicFrame`).
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).

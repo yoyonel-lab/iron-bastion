@@ -12,7 +12,19 @@ AddType application/wasm .wasm
 AddEncoding br .br
 AddEncoding gzip .gz
 
+# Defense-in-depth: block direct HTTP access to off-webroot replay blobs, SQLite files, or secrets if misplaced
+<FilesMatch "\.(ibr2|salt|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite-journal|token|env)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
 RewriteEngine On
+RewriteRule ^iron-bastion-data(/|$) - [F,L]
 RewriteCond %{HTTPS} off
 RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]

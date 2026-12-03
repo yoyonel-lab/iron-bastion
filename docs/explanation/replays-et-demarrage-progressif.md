@@ -22,41 +22,44 @@ Pourquoi isoler les deux flux ? Parce que le budget de débris 3D varie selon le
 - **Synchronisation WebAudio MIDI sur `simTime` (`src/audio/SoundEngine.js`, `src/ui/replayBar.js`)** : la position MIDI réelle (`_updateSyncedMidiScore`, `crossfadeBgm`) est dérivée de `simTime` / `_bgmLogical` avec flush sans clic (`12 ms`) sur pause/seek/fast-forward, mise à l'échelle de tempo sans distorsion de pitch à `0.5×` et `2×`, coupure propre `FF-MUTE` (`0` voix, `0` drop) à `4×` et en seek silencieux (`outboxConsumer.flushSilentBgm`), et préchargement `ensureLevel2Scores()` avant le tick `0` (vérifié en WebAudio réel Desktop Vulkan + Redmi Brave 120 Hz via `task replay:verify:audio`).
 - **Mini-checkpoints secteur (`192 o < 200 o`) & Seek chunké (`src/core/sectorCheckpoint.js`, `src/gameplay/sectorCheckpointRuntime.js`, `src/app/replaySeek.js`)** : capture légère des seuls scalaires de report aux frontières S1/S2/S3 (PRNG `rng`/`vfxRng`, cinématique Float64, `shipDamage`, `runStats`, `_bgmLogical`, persistés dans `IBR2.meta.sectorCheckpoints`), associée à un seek avant/arrière silencieux par tranches `<= 10 ms` (zéro gel UI, `0` divergence bit-à-bit, `12×–16×` plus rapide en scrub arrière S3 et `300×` sur saut `S3 → S2`, vérifié Desktop Vulkan + Redmi Brave 120 Hz via `task replay:verify:seek`).
 
-### Expérience Joueur, Personas & Isolation Multi-Joueurs (Production)
+### Expérience Joueur, Historique Cloud (`MY REPLAYS`) & Isolation Multi-Joueurs ([ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md))
 
-En production (hébergement statique + télémétrie o2switch), l'enregistrement et la lecture des replays sont **100 % côté client** : **aucun octet de replay** n'est envoyé, stocké ni mutualisé sur le serveur `api/`.
+Depuis **ADR-0012 (Lots 1–2)**, chaque navigateur combine un **slot local instantané** (`iron_bastion_last_replay_ibr2`) et un **historique cloud isolé** (`<= 20` runs / joueur, rétention `90 j`, désactivable dans `F3 → SYSTEM` via `settings.replayCloud`, indépendant de `settings.telemetry`). L'identité repose uniquement sur un token opaque 256-bit stocké dans `localStorage` (`ib_player_token`), hashé côté serveur en `SHA-256` (`player_hash`) sans compte ni IP persistée :
 
 ```mermaid
 flowchart LR
-  subgraph SRV["Serveur statique o2switch (cache immutable 1 an)"]
-    ASSETS["dist/ (index.html, main-*.js, replayBar-*.js lazy)\n0 stockage replay côté serveur"]
+  subgraph PA["Navigateur Joueur A (PC / Mobile)"]
+    RUNA["Run 60 Hz -> SoA RAM\n-> localStorage (slot 'last')"]
+    OUTA["Outbox offline (ib_replay_outbox_v1)\nmax 6 runs / 900 Ko · retry boot + online"]
+    MODA["Modale MY REPLAYS\n(Cloud + QUEUED + LOCAL + SYNC)"]
+    RUNA -->|"snapshot ~0.03 ms + gzip différé"| OUTA
+    RUNA -.->|"fusion dédupliquée"| MODA
   end
 
-  subgraph PA["Navigateur Joueur A (PC / Mobile)"]
-    RUNA["Run 60 Hz -> SoA RAM\n-> localStorage (slot unique 'last')"]
-    EXPA["SAVE .IBR2 (~17-20 Ko)"]
-    RUNA --> EXPA
+  subgraph SRV["Serveur o2switch (PHP 8.1 + SQLite + SHA-256)"]
+    API["api/replays.php (same-origin, CRC32, anti-zip-bomb)\nblobs hors webroot 0700/0600 · quotas FIFO"]
   end
 
   subgraph PB["Navigateur Joueur B (autre appareil)"]
-    RUNB["localStorage isolé\n(ne voit jamais Joueur A)"]
+    TOK["ib_player_token distinct\n(403 IDOR sur runs Joueur A)"]
     IMPB["IMPORT .IBR2 -> Lecteur VLC\n(parité cross-CPU 0 diff)"]
-    RUNB -.-> IMPB
   end
 
-  ASSETS -->|téléchargement initial| PA
-  ASSETS -->|téléchargement initial| PB
-  EXPA -.->|"partage volontaire (Discord / mail / fichier)"| IMPB
+  OUTA -->|"POST multipart/form-data (X-IB-Player-Token)"| API
+  API -->|"GET list/download (owner only)"| MODA
+  PA -.->|"export volontaire SAVE .IBR2 (~17-20 Ko)"| IMPB
+  API -.->|"isolation stricte player_hash"| TOK
 ```
 
 | Persona / Scénario réel | Ce que vit le joueur | Stockage & isolation |
 | :--- | :--- | :--- |
-| **1. Nouveau visiteur (1re visite)** | Boot vierge identique à avant : `WATCH LAST REPLAY` masqué, chunk `replayBar-*.js` (`4.6 KiB` brotli) **non téléchargé** (`0` requête boot), seul `IMPORT .IBR2` apparaît discrètement dans la rangée `REPLAYS`. | `localStorage` vide (`0` écriture avant la 1re sortie). |
-| **2. Joueur en fin de sortie (`#end-screen`)** | Victoire ou défaite : `WATCH REPLAY` relance sa partie instantanément dans le lecteur style VLC (`0.5×–4×`, seek, Mode Photo `P`, audio MIDI synchro) ; `SAVE .IBR2` télécharge le fichier binaire compressé. | Sauvegarde automatique sous la clé `iron_bastion_last_replay_ibr2` (`IBR2+gzip` base64, ~`23 Ko` pour 5 min) déclenchée sur fin de mission, Pause, Abort et `pagehide`/`visibilitychange`. |
-| **3. Joueur récurrent (plusieurs runs)** | `WATCH LAST REPLAY` (et `?replay=last`) est disponible dès le menu titre. Lancer et terminer/pauser une nouvelle partie **remplace** le slot unique `last`. | 1 seul slot auto par navigateur : utiliser `SAVE .IBR2` pour archiver durablement un run S+ ou un duel de boss. |
-| **4. Partage entre amis / cross-device** | Le joueur A clique `SAVE .IBR2` et envoie le fichier (`~17–20 Ko`) au joueur B ; le joueur B clique `IMPORT .IBR2` (PC ou smartphone) et rejoue la sortie au pixel/tick près (`0` divergence ARM64 ↔ x86_64). | Partage **exclusivement volontaire** par fichier `.ibr2` ; aucun lien automatique entre joueurs. |
-| **5. `N` joueurs simultanés sur le même domaine** | Aucune interférence, aucune collision de replay et **zéro charge serveur supplémentaire** : chaque navigateur enregistre, compresse et rejoue localement. | Isolation stricte par origine + profil navigateur (`localStorage` privé à l'appareil). |
-| **6. Navigation privée / poste partagé** | En navigation privée, `WATCH LAST REPLAY` fonctionne durant la session puis s'efface à la fermeture de la fenêtre. Sur un même PC + même profil navigateur non séparé, le dernier utilisateur partage le slot `localStorage` local. | Respecte la politique standard `window.localStorage` du navigateur ; le mode privé n'altère pas le jeu. |
+| **1. Nouveau visiteur (1re visite)** | Boot vierge inchangé : `WATCH LAST REPLAY` masqué, chunk `replayBar-*.js` (`4.6 KiB` brotli) **non téléchargé** (`0` requête boot), `MY REPLAYS` et `IMPORT .IBR2` disponibles dans la rangée `REPLAYS`. | `localStorage` vide (`0` écriture avant la 1re sortie ou ouverture `MY REPLAYS`). |
+| **2. Fin de sortie (`#end-screen`, `VICTORY` / `GAME_OVER`)** | `WATCH REPLAY` relance la sortie dans le lecteur VLC (`0.5×–4×`, seek, Mode Photo `P`, audio MIDI synchro) ; `SAVE .IBR2` télécharge le binaire. En parallèle, `replayCloud.scheduleRunUpload()` prend un snapshot SoA (`~0.03 ms`) puis compresse/envoie en différé (`CLOUD SYNCED` ou `OFFLINE · QUEUED`). | Slot local `iron_bastion_last_replay_ibr2` + archivage serveur `api/replays.php` (idempotent par `run_id`, dédupliqué SHA-256). |
+| **3. Run local pré-existant, mis en pause, abandonné ou hors-ligne** | `WATCH LAST REPLAY` est visible **et** la même sortie est **auto-synchronisée en toute transparence** dès que le serveur est joignable (y compris sur abandon vers le menu ou à l'ouverture de `MY REPLAYS`, **zéro bouton manuel `SYNC`**) puis dédupliquée (`run_id` ou empreinte `(seed, total_ticks, score, sector_id)`). Hors-ligne ou `replayCloud = false`, elle reste jouable avec le badge `LOCAL` / `QUEUED`. | Cohérence garantie entre `WATCH LAST REPLAY` et `MY REPLAYS` sans friction utilisateur (`CLOUD OFF · 1 LOCAL` ou `OFFLINE · 1 LOCAL`). |
+| **4. Suppression côté joueur (`✕`) & observabilité Admin** | Le joueur clique **`✕`** dans `MY REPLAYS` : la ligne disparaît immédiatement de son interface et le slot local correspondant est vidé. Côté serveur o2switch, l'endpoint `POST action=player_delete` applique un **soft-delete (`player_deleted_at`, migration `008`)** : la ligne SQLite et le binaire `.ibr2` restent **100 % conservés** pour le Dashboard Admin (`api/dashboard.php`, onglet **Replays**, badge `HIDDEN`, lecture WebGL2 **Watch** via cookie `ib_dash_auth` + export `.ibr2`). | Isolation totale côté joueur (`404` sur download + exclu de `action=list`) ; traçabilité complète préservée côté Admin. |
+| **5. Évolution de la simulation (`sim_version`)** | Un replay archivé sur une ancienne version de simulation reste lisible et téléchargeable, signalé par un badge ambre `V0.x · SIM vX ⚠` dans `MY REPLAYS` / Dashboard Admin et un bandeau `⚠ SIM vX ≠ vY — DESYNC POSSIBLE` dans `#replay-playback-bar`. | Contrôlé par l'entier explicite `SIM_COMPAT_VERSION` (`src/core/replayFormat.js`) aligné avec `IB_REPLAY_CURRENT_SIM_VERSION` côté PHP. |
+| **6. Partage entre amis / cross-device** | Aucun replay cloud n'est exposé publiquement (`401`/`403` sur `player_token` tiers). Le joueur A clique `⬇` / `SAVE .IBR2` (`~17–20 Ko`) et envoie le fichier au joueur B qui l'ouvre via `IMPORT .IBR2` (`0` divergence ARM64 ↔ x86_64). | Isolation stricte par `player_hash` côté serveur ; partage uniquement par fichier `.ibr2` volontaire. |
+| **7. Navigation privée / opt-out `replayCloud`** | Désactiver `Cloud Replays` dans `F3 → SYSTEM` coupe tout upload automatique tout en conservant `WATCH LAST REPLAY`, `LOCAL` dans `MY REPLAYS`, `SAVE .IBR2` et `IMPORT .IBR2`. | Respecte le choix utilisateur (`settings.replayCloud`) et la politique `localStorage` du navigateur. |
 
 ---
 

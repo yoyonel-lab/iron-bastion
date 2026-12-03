@@ -4,6 +4,8 @@ import {
   IBR2_MAX_IMPORT_BYTES,
   LAST_REPLAY_STORAGE_KEY,
   LIVE_FLAG,
+  SIM_COMPAT_VERSION,
+  checkSimVersionCompat,
   compressReplayBinary,
   decodeReplayBinary,
   decompressReplayBinary,
@@ -14,6 +16,7 @@ import {
   quantizeAxis,
   quantizeUnit,
 } from '../core/replayFormat.js';
+import { generateRunId } from './replayCloud.js';
 import { generateRunSeed, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { applyCanonicalReplayFrame, createTickInputQueue } from '../core/tickInputQueue.js';
@@ -166,6 +169,7 @@ export function createReplayRecorder({
   isExternalReplayActive = () => false,
   resolveDefaultDebrisMode = () => 'desktop',
   getVersionInfo = () => null,
+  getGpuProfile = () => '',
   scene = null,
   sessionFsm = null,
   onBeforeSeek = null,
@@ -206,6 +210,7 @@ export function createReplayRecorder({
   let debrisBudgetMode = 'desktop';
   let fixedVisualStep = false;
   let recordedMeta = {};
+  let currentRunId = '';
   let replayData = null;
   let replayPrevLock = false;
   let lastTrackedLevel = 1;
@@ -235,9 +240,13 @@ export function createReplayRecorder({
 
   function buildMeta(extra = {}) {
     const v = getVersionInfo?.();
+    const gp = typeof getGpuProfile === 'function' ? String(getGpuProfile() || '') : '';
     return {
+      simVersion: SIM_COMPAT_VERSION,
       buildVersion: v?.version || 'dev',
       commitShort: v?.commitShort || '',
+      ...(gp ? { gpuProfile: gp } : {}),
+      ...(currentRunId ? { runId: currentRunId } : {}),
       recordedAt: new Date().toISOString(),
       ...extra,
     };
@@ -461,6 +470,7 @@ export function createReplayRecorder({
     jumpToBoss = norm.jumpToBoss;
     debrisBudgetMode = opts?.debrisBudgetMode || resolveDefaultDebrisMode();
     fixedVisualStep = Boolean(opts?.fixedVisualStep ?? false);
+    currentRunId = generateRunId();
     recordedMeta = buildMeta(extraMeta);
 
     state.debrisBudgetMode = debrisBudgetMode;
@@ -497,6 +507,7 @@ export function createReplayRecorder({
     debrisBudgetMode = opts.debrisBudgetMode ?? resolveDefaultDebrisMode();
     fixedVisualStep = opts.fixedVisualStep ?? Boolean(drvData);
     totalTargetTicks = opts.totalTicks ?? drvData?.totalTicks ?? 0;
+    currentRunId = opts.runId || generateRunId();
     recordedMeta = buildMeta(opts.meta);
 
     if (sessionFsm) sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
@@ -696,11 +707,30 @@ export function createReplayRecorder({
       tickHz: 60,
       meta: {
         ...recordedMeta,
+        simVersion: recordedMeta.simVersion ?? SIM_COMPAT_VERSION,
+        ...(currentRunId ? { runId: currentRunId } : {}),
         finalScore: state.score,
         endFsm: state.fsm?.current || null,
         ...(sectorCheckpoints ? { sectorCheckpoints } : {}),
       },
       ...views,
+    };
+  }
+
+  /**
+   * Produces an immutable TypedArray copy of the current recorded run in O(N) memcpy (<0.05ms)
+   * so deferred async compression & cloud upload cannot race with a subsequent run reset.
+   */
+  function snapshotRecordingCopy() {
+    const rec = exportRecording();
+    return {
+      ...rec,
+      meta: { ...rec.meta },
+      sx: rec.sx.slice(),
+      sy: rec.sy.slice(),
+      boost: rec.boost.slice(),
+      brake: rec.brake.slice(),
+      flags: rec.flags.slice(),
     };
   }
 
@@ -780,6 +810,83 @@ export function createReplayRecorder({
     return { bytes: rawBytes, filename: `iron-bastion-${decoded.seed || 0}-${decoded.totalTicks || 0}t.ibr2` };
   }
 
+  function buildLocalSummary(payload) {
+    if (!payload || (payload.totalTicks ?? 0) <= 0) return null;
+    const meta = payload.meta || {};
+    const totalTicks = payload.totalTicks || 0;
+    const tickHz = payload.tickHz || 60;
+    const runId = typeof meta.runId === 'string' ? meta.runId : '';
+    return {
+      id: runId || 'local:last',
+      run_id: runId,
+      local: true,
+      seed: payload.seed || 0,
+      sector_id: payload.startLevel || 1,
+      total_ticks: totalTicks,
+      duration_ms: Math.round((totalTicks * 1000) / tickHz),
+      score: Number(meta.finalScore) || 0,
+      outcome: String(meta.endFsm || 'LOCAL').toUpperCase(),
+      sim_version: Number(meta.simVersion) || 1,
+      app_version: String(meta.buildVersion || ''),
+      git_sha: String(meta.commitShort || ''),
+      created_at: meta.recordedAt || '',
+    };
+  }
+
+  /** Reads lightweight metadata of the current in-memory or `localStorage` last replay for My Replays listing. */
+  async function readLastReplaySummary({ storage = globalThis.localStorage } = {}) {
+    if (store.getLength() > 0 && mode !== 'replay' && mode !== 'replay_done') {
+      return buildLocalSummary(exportRecording());
+    }
+    const b64 = storage?.getItem?.(LAST_REPLAY_STORAGE_KEY);
+    if (b64) {
+      try {
+        const decoded = await decompressReplayBinary(base64ToBytes(b64));
+        const summary = buildLocalSummary(decoded);
+        if (summary) return summary;
+      } catch {}
+    }
+    if (replayData && (mode === 'replay' || mode === 'replay_done')) {
+      return buildLocalSummary(replayData);
+    }
+    return null;
+  }
+
+  /** Extracts recording/bytes payload from the local replay slot for manual cloud sync. */
+  async function readLastReplayForUpload({ storage = globalThis.localStorage } = {}) {
+    if (store.getLength() > 0 && mode !== 'replay' && mode !== 'replay_done') {
+      return { recording: snapshotRecordingCopy(), compressedBytes: null, runId: currentRunId || null };
+    }
+    const b64 = storage?.getItem?.(LAST_REPLAY_STORAGE_KEY);
+    if (!b64) return null;
+    try {
+      const rawBytes = base64ToBytes(b64);
+      const decoded = await decompressReplayBinary(rawBytes);
+      const isGzip = rawBytes.byteLength >= 2 && rawBytes[0] === 0x1f && rawBytes[1] === 0x8b;
+      return {
+        recording: decoded,
+        compressedBytes: isGzip ? rawBytes : null,
+        runId: decoded?.meta?.runId || null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function clearLastReplay({ storage = globalThis.localStorage } = {}) {
+    try {
+      storage?.removeItem?.(LAST_REPLAY_STORAGE_KEY);
+    } catch {}
+    if (mode !== 'recording' && mode !== 'replay') {
+      store.reset();
+      currentRunId = null;
+      if (mode === 'replay_done') {
+        replayData = null;
+        mode = 'idle';
+      }
+    }
+  }
+
   function hasRecordedRun() {
     return store.getLength() > 0 || Boolean(replayData && (mode === 'replay' || mode === 'replay_done'));
   }
@@ -795,8 +902,15 @@ export function createReplayRecorder({
   function getStatus() {
     const mem = globalThis.performance?.memory;
     const recordedTicks = store.getLength();
+    const activeSimVer =
+      replayData && (mode === 'replay' || mode === 'replay_done')
+        ? (replayData.meta?.simVersion ?? 1)
+        : SIM_COMPAT_VERSION;
     return {
       mode,
+      runId: currentRunId,
+      simVersion: activeSimVer,
+      simCompat: checkSimVersionCompat(activeSimVer),
       tick,
       totalTargetTicks,
       totalTicks: replayData?.totalTicks ?? recordedTicks,
@@ -838,9 +952,13 @@ export function createReplayRecorder({
     resumeFromPause,
     stop,
     exportRecording,
+    snapshotRecordingCopy,
     exportBinary,
     exportCompressed,
     exportLastReplayBytes,
+    readLastReplaySummary,
+    readLastReplayForUpload,
+    clearLastReplay,
     saveLastReplay,
     replayLastRun,
     replayCurrentOrLastRun,

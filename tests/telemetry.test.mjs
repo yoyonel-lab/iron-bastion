@@ -775,6 +775,30 @@ test('telemetry captures GPU profile and AA/bloom/GI/water config fields and mig
     .all()
     .map((r) => r.name);
   assert.ok(tables.includes('dash_sessions'), 'Expected migration 006 dash_sessions table');
+  assert.ok(tables.includes('replays'), 'Expected migration 007 replays table');
+  const replayCols = db
+    .prepare('PRAGMA table_info(replays)')
+    .all()
+    .map((r) => r.name);
+  for (const col of [
+    'id',
+    'run_id',
+    'session_id',
+    'player_hash',
+    'sha256',
+    'file_relpath',
+    'size_bytes',
+    'app_version',
+    'sim_version',
+    'sector_id',
+    'score',
+    'duration_ms',
+    'gpu_profile',
+    'created_at',
+    'expires_at',
+  ]) {
+    assert.ok(replayCols.includes(col), `Expected migration 007 replays.${col} column`);
+  }
   const rateCols = db
     .prepare('PRAGMA table_info(rate_limit)')
     .all()

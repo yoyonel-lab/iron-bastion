@@ -9,6 +9,14 @@ function sanitizeDownloadFilename(filename) {
   return cleaned.length > 0 ? cleaned.slice(0, 128) : 'iron-bastion.ibr2';
 }
 
+/** Builds a safe, descriptive `.ibr2` filename from a cloud replay row. */
+export function formatCloudReplayFilename(row) {
+  const sec = Number(row?.sector_id) || 1;
+  const id = String(row?.id || row?.run_id || 'replay').slice(0, 16);
+  const score = Math.max(0, Math.floor(Number(row?.score) || 0));
+  return sanitizeDownloadFilename(`iron-bastion-s${sec}-${score}-${id}.ibr2`);
+}
+
 export function triggerBinaryDownload(doc, bytes, filename = 'iron-bastion.ibr2') {
   if (!doc || !bytes || typeof Blob !== 'function' || typeof URL?.createObjectURL !== 'function') {
     return false;

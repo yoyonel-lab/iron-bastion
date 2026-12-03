@@ -43,10 +43,7 @@ function renderHistogramSvg(container, scaleMode = 'linear') {
     buckets = JSON.parse(container.dataset.histBuckets || '[]');
   } catch {}
   const vals = BUCKET_META.map((_, i) => Math.max(0, Number(buckets[i]) || 0));
-  const total = Math.max(
-    1,
-    Number(container.dataset.histFrames) || vals.reduce((a, b) => a + b, 0)
-  );
+  const total = Math.max(1, Number(container.dataset.histFrames) || vals.reduce((a, b) => a + b, 0));
   const maxVal = Math.max(1, ...vals);
   const isLog = scaleMode === 'log';
   const maxLog = Math.log10(maxVal + 1);
@@ -69,9 +66,17 @@ function renderHistogramSvg(container, scaleMode = 'linear') {
   for (let t = 0; t <= ticks; t++) {
     const frac = t / ticks;
     const y = padT + plotH * (1 - frac);
-    svg.appendChild(svgEl('line', { x1: padL, x2: W - padR, y1: y.toFixed(1), y2: y.toFixed(1), class: 'hist-grid' }));
+    svg.appendChild(
+      svgEl('line', { x1: padL, x2: W - padR, y1: y.toFixed(1), y2: y.toFixed(1), class: 'hist-grid' })
+    );
     const rawTick = isLog ? Math.round(Math.pow(10, frac * maxLog) - 1) : Math.round(frac * maxVal);
-    svg.appendChild(svgEl('text', { x: padL - 6, y: (y + 4).toFixed(1), 'text-anchor': 'end', class: 'hist-axis' }, String(rawTick)));
+    svg.appendChild(
+      svgEl(
+        'text',
+        { x: padL - 6, y: (y + 4).toFixed(1), 'text-anchor': 'end', class: 'hist-axis' },
+        String(rawTick)
+      )
+    );
   }
 
   // 12 histogram bars + value labels + ms/FPS axis labels
@@ -105,10 +110,18 @@ function renderHistogramSvg(container, scaleMode = 'linear') {
     }
 
     svg.appendChild(
-      svgEl('text', { x: cx.toFixed(1), y: H - 22, 'text-anchor': 'middle', class: 'hist-axis' }, `${BUCKET_META[i].ms}ms`)
+      svgEl(
+        'text',
+        { x: cx.toFixed(1), y: H - 22, 'text-anchor': 'middle', class: 'hist-axis' },
+        `${BUCKET_META[i].ms}ms`
+      )
     );
     svg.appendChild(
-      svgEl('text', { x: cx.toFixed(1), y: H - 8, 'text-anchor': 'middle', class: 'hist-axis-sub' }, BUCKET_META[i].fps)
+      svgEl(
+        'text',
+        { x: cx.toFixed(1), y: H - 8, 'text-anchor': 'middle', class: 'hist-axis-sub' },
+        BUCKET_META[i].fps
+      )
     );
   }
 
@@ -166,7 +179,7 @@ async function submitFilterForm(el) {
     } catch {}
   }
   await new Promise((resolve) => queueMicrotask(resolve));
-  const pageInput = form.querySelector('#filter-page-input');
+  const pageInput = form.querySelector('#filter-page-input, #replay-page-input');
   if (pageInput) pageInput.value = '1';
   if (typeof form.requestSubmit === 'function') {
     form.requestSubmit();
@@ -187,20 +200,52 @@ document.querySelectorAll('wa-input[data-auto-clear-submit]').forEach((el) => {
   });
 });
 
+const VALID_TABS = ['sessions', 'replays', 'builds', 'hardware'];
 const tabGroup = document.getElementById('dash-tabs');
 if (tabGroup) {
-  const saved = window.location.hash.slice(1) || window.sessionStorage?.getItem('ib_dash_tab') || '';
-  if (saved && ['sessions', 'builds', 'hardware'].includes(saved)) {
+  const urlTab = new URLSearchParams(window.location.search).get('tab') || '';
+  const attrTab = tabGroup.getAttribute('active') || '';
+  const saved =
+    (VALID_TABS.includes(urlTab) && urlTab) ||
+    (VALID_TABS.includes(attrTab) && attrTab) ||
+    window.location.hash.slice(1) ||
+    window.sessionStorage?.getItem('ib_dash_tab') ||
+    '';
+  if (saved && VALID_TABS.includes(saved)) {
     customElements.whenDefined('wa-tab-group').then(() => {
       tabGroup.active = saved;
     });
   }
+  const sessionsFilterBar = document.getElementById('sessions-filter-bar');
+  const syncWindowLinksForTab = (name) => {
+    if (sessionsFilterBar) {
+      sessionsFilterBar.hidden = name === 'replays';
+    }
+    document.querySelectorAll('.seg-group a.seg-btn').forEach((link) => {
+      try {
+        const u = new URL(link.getAttribute('href') || '', window.location.href);
+        if (name === 'replays') {
+          u.searchParams.set('tab', 'replays');
+          u.searchParams.set('r_page', '1');
+          u.hash = '#replays';
+        } else {
+          u.searchParams.delete('tab');
+          u.hash = `#${name}`;
+        }
+        link.setAttribute('href', `${u.search}${u.hash}`);
+      } catch {}
+    });
+  };
+  if (saved && VALID_TABS.includes(saved)) {
+    syncWindowLinksForTab(saved);
+  }
   tabGroup.addEventListener('wa-tab-show', (ev) => {
     const name = ev.detail?.name;
-    if (!name) return;
+    if (!name || !VALID_TABS.includes(name)) return;
     try {
       window.sessionStorage?.setItem('ib_dash_tab', name);
     } catch {}
+    syncWindowLinksForTab(name);
     if (window.history?.replaceState) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${name}`);
     }
@@ -254,3 +299,5 @@ document.querySelectorAll('form[data-confirm]').forEach((form) => {
     if (!window.confirm(msg)) ev.preventDefault();
   });
 });
+
+document.documentElement.dataset.dashReady = '1';
