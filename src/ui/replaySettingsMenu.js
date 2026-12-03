@@ -265,6 +265,8 @@ export function createReplaySettingsMenu({
 }) {
   let open = false;
   let view = 'main';
+  let lastSyncedSpeed = Number.NaN;
+  let lastSyncedOpacity = Number.NaN;
 
   const popover = doc.createElement('div');
   popover.id = 'replay-settings-popover';
@@ -365,6 +367,9 @@ export function createReplaySettingsMenu({
   function sync() {
     const spd = clampReplaySpeed(getSpeed());
     const op = clampReplayOpacity(getOpacity());
+    if (spd === lastSyncedSpeed && op === lastSyncedOpacity) return;
+    lastSyncedSpeed = spd;
+    lastSyncedOpacity = op;
     speedRow.valEl.textContent = formatReplaySpeedSummary(spd);
     opacityRow.valEl.textContent = `${Math.round(op * 100)}%`;
 

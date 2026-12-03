@@ -2229,14 +2229,16 @@ body.replay-deck-open #touch-controls .flight-ui,
 body.replay-deck-open #hud-hints {
   display: none !important;
 }
-body.replay-deck-open #comms-box.comms {
-  bottom: 96px !important;
-  left: 16px !important;
-  right: auto !important;
-  transform: translate3d(0, 14px, 0) !important;
-}
-body.replay-deck-open #comms-box.comms.active {
-  transform: translate3d(0, 0, 0) !important;
+@media (pointer: coarse), (max-width: 1240px) {
+  body.replay-deck-open #comms-box.comms {
+    bottom: 96px !important;
+    left: 16px !important;
+    right: auto !important;
+    transform: translate3d(0, 14px, 0) !important;
+  }
+  body.replay-deck-open #comms-box.comms.active {
+    transform: translate3d(0, 0, 0) !important;
+  }
 }
 body.game-paused #replay-playback-bar,
 body.photo-mode #replay-playback-bar {

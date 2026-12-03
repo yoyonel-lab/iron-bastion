@@ -1,4 +1,4 @@
-import { blurActiveControl, resolveSunMode } from '../core/settings.js';
+import { blurActiveControl, deriveReplaySurfaceAlphas, resolveSunMode } from '../core/settings.js';
 import { CMD } from '../core/commandBus.js';
 import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
 
@@ -156,9 +156,10 @@ function syncUiThemeVars(settings) {
     rootStyle.setProperty('--ui-modal-alpha', modalOp.toFixed(2));
     rootStyle.setProperty('--ui-panel-alpha', Math.min(0.96, modalOp * 0.85).toFixed(2));
     rootStyle.setProperty('--ui-backdrop-alpha', Math.min(0.86, modalOp * 0.66).toFixed(2));
-    rootStyle.setProperty('--replay-bg-alpha', repOp.toFixed(2));
-    rootStyle.setProperty('--replay-btn-alpha', Math.min(0.86, Math.max(0.14, repOp * 1.15)).toFixed(2));
-    rootStyle.setProperty('--replay-popover-alpha', Math.min(0.92, Math.max(0.54, repOp + 0.34)).toFixed(2));
+    const repAlphas = deriveReplaySurfaceAlphas(repOp);
+    rootStyle.setProperty('--replay-bg-alpha', repAlphas.bg);
+    rootStyle.setProperty('--replay-btn-alpha', repAlphas.btn);
+    rootStyle.setProperty('--replay-popover-alpha', repAlphas.popover);
     rootStyle.setProperty('--replay-blur', blurOn && repOp > 0.05 ? '5px' : '0px');
     rootStyle.setProperty('--hud-blur', blurOn && hudOp > 0.04 ? '5px' : '0px');
     rootStyle.setProperty('--ui-blur', blurOn ? '10px' : '0px');

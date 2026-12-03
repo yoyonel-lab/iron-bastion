@@ -1,4 +1,5 @@
 import { SESSION_STATE, syncLegacySessionFlags } from '../core/sessionFsm.js';
+import { deriveReplaySurfaceAlphas } from '../core/settings.js';
 import { bindReplayFileInput, triggerBinaryDownload } from './replayFileIo.js';
 import {
   clampReplayOpacity,
@@ -462,10 +463,10 @@ function createRightUtilityGroup(
 function applyReplayOpacityVars(doc, opacity) {
   const rootStyle = doc?.documentElement?.style;
   if (!rootStyle?.setProperty) return;
-  const op = clampReplayOpacity(opacity);
-  rootStyle.setProperty('--replay-bg-alpha', op.toFixed(2));
-  rootStyle.setProperty('--replay-btn-alpha', Math.min(0.86, Math.max(0.14, op * 1.15)).toFixed(2));
-  rootStyle.setProperty('--replay-popover-alpha', Math.min(0.92, Math.max(0.54, op + 0.34)).toFixed(2));
+  const alphas = deriveReplaySurfaceAlphas(clampReplayOpacity(opacity));
+  rootStyle.setProperty('--replay-bg-alpha', alphas.bg);
+  rootStyle.setProperty('--replay-btn-alpha', alphas.btn);
+  rootStyle.setProperty('--replay-popover-alpha', alphas.popover);
 }
 
 /**

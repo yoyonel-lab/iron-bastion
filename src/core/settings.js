@@ -144,6 +144,16 @@ export const UI_THEME_PRESETS = Object.freeze({
   SOLID: { hudBgOpacity: 0.9, uiModalOpacity: 0.96, replayBgOpacity: 0.75, uiBlur: true },
 });
 
+/** Single-source derivation of replay deck surface alphas from `replayBgOpacity`. */
+export function deriveReplaySurfaceAlphas(opacity) {
+  const bg = Math.max(0, Math.min(0.95, Number.isFinite(Number(opacity)) ? Number(opacity) : 0.25));
+  return {
+    bg: bg.toFixed(2),
+    btn: Math.min(0.86, Math.max(0.14, bg * 1.15)).toFixed(2),
+    popover: Math.min(0.92, Math.max(0.54, bg + 0.34)).toFixed(2),
+  };
+}
+
 export const defaultSettings = {
   preset: 'HIGH',
   ...PRESETS.HIGH,
