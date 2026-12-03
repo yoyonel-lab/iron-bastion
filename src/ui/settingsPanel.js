@@ -32,7 +32,7 @@ const SLIDER_SPECS = Object.freeze([
     key: 'hudBgOpacity',
     fmt: fmtPct,
     markThemeCustom: true,
-    def: 0.58,
+    def: 0.25,
   },
   {
     id: 'set-ui-modal-opacity',
@@ -41,6 +41,14 @@ const SLIDER_SPECS = Object.freeze([
     fmt: fmtPct,
     markThemeCustom: true,
     def: 0.78,
+  },
+  {
+    id: 'set-replay-opacity',
+    valId: 'val-replay-opacity',
+    key: 'replayBgOpacity',
+    fmt: fmtPct,
+    markThemeCustom: true,
+    def: 0.25,
   },
 ]);
 
@@ -132,18 +140,27 @@ function setControlPair(ctrlId, valId, value, label) {
 
 function syncUiThemeVars(settings) {
   const rootStyle = document.documentElement?.style;
-  const hudOp = Math.max(0, Math.min(1, Number(settings.hudBgOpacity ?? 0.58)));
+  const hudOp = Math.max(0, Math.min(1, Number(settings.hudBgOpacity ?? 0.25)));
   const modalOp = Math.max(0.35, Math.min(1, Number(settings.uiModalOpacity ?? 0.78)));
+  const repOp = Math.max(0, Math.min(0.95, Number(settings.replayBgOpacity ?? 0.25)));
   const blurOn = settings.uiBlur !== false;
   if (rootStyle?.setProperty) {
     rootStyle.setProperty('--hud-vitals-alpha', hudOp.toFixed(2));
-    rootStyle.setProperty('--hud-alert-alpha', Math.min(0.98, Math.max(hudOp, hudOp * 0.92 + 0.12)).toFixed(2));
+    rootStyle.setProperty('--hud-alert-alpha', hudOp <= 0.01 ? '0.00' : Math.min(0.96, hudOp * 1.15).toFixed(2));
     rootStyle.setProperty('--hud-bg-alpha', Math.min(0.96, hudOp * 0.86).toFixed(2));
     rootStyle.setProperty('--hud-badge-alpha', Math.min(0.92, hudOp * 0.72).toFixed(2));
+    rootStyle.setProperty('--hud-inset-alpha', (hudOp * 0.45).toFixed(2));
+    rootStyle.setProperty('--touch-btn-bg-alpha', Math.min(0.75, hudOp * 0.9).toFixed(2));
+    rootStyle.setProperty('--touch-fire-bg-alpha', Math.min(0.55, hudOp * 0.85).toFixed(2));
+    rootStyle.setProperty('--touch-stick-bg-alpha', Math.min(0.45, hudOp * 0.75).toFixed(2));
     rootStyle.setProperty('--ui-modal-alpha', modalOp.toFixed(2));
     rootStyle.setProperty('--ui-panel-alpha', Math.min(0.96, modalOp * 0.85).toFixed(2));
     rootStyle.setProperty('--ui-backdrop-alpha', Math.min(0.86, modalOp * 0.66).toFixed(2));
-    rootStyle.setProperty('--hud-blur', blurOn ? '6px' : '0px');
+    rootStyle.setProperty('--replay-bg-alpha', repOp.toFixed(2));
+    rootStyle.setProperty('--replay-btn-alpha', Math.min(0.86, Math.max(0.14, repOp * 1.15)).toFixed(2));
+    rootStyle.setProperty('--replay-popover-alpha', Math.min(0.92, Math.max(0.54, repOp + 0.34)).toFixed(2));
+    rootStyle.setProperty('--replay-blur', blurOn && repOp > 0.05 ? '5px' : '0px');
+    rootStyle.setProperty('--hud-blur', blurOn && hudOp > 0.04 ? '5px' : '0px');
     rootStyle.setProperty('--ui-blur', blurOn ? '10px' : '0px');
     rootStyle.setProperty('--hud-text-shadow', hudOp < 0.78 ? HUD_TRANSLUCENT_SHADOW : 'none');
   }

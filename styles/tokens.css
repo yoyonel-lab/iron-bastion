@@ -45,10 +45,14 @@
   /* Configurable UI & HUD surface variables (live-tuned via PAUSED -> SYSTEM) */
   --hud-bg-rgb: 6, 13, 26;
   --hud-panel-rgb: 9, 18, 32;
-  --hud-bg-alpha: 0.5;
-  --hud-vitals-alpha: 0.58;
-  --hud-alert-alpha: 0.66;
-  --hud-badge-alpha: 0.42;
+  --hud-bg-alpha: 0.22;
+  --hud-vitals-alpha: 0.25;
+  --hud-alert-alpha: 0.29;
+  --hud-badge-alpha: 0.18;
+  --hud-inset-alpha: 0.11;
+  --touch-btn-bg-alpha: 0.22;
+  --touch-fire-bg-alpha: 0.21;
+  --touch-stick-bg-alpha: 0.19;
   --hud-bg: rgba(var(--hud-bg-rgb), var(--hud-bg-alpha));
   --hud-chip-bg: rgba(var(--hud-panel-rgb), var(--hud-bg-alpha));
   --hud-vitals-bg: rgba(var(--hud-bg-rgb), var(--hud-vitals-alpha));
@@ -60,7 +64,11 @@
   --ui-panel-bg: rgba(var(--hud-panel-rgb), var(--ui-panel-alpha));
   --ui-modal-bg: rgba(var(--hud-bg-rgb), var(--ui-modal-alpha));
   --ui-backdrop-bg: rgba(4, 7, 13, var(--ui-backdrop-alpha));
-  --hud-blur: 6px;
+  --replay-bg-alpha: 0.25;
+  --replay-btn-alpha: 0.29;
+  --replay-popover-alpha: 0.59;
+  --replay-blur: 5px;
+  --hud-blur: 5px;
   --ui-blur: 10px;
   --hud-text-shadow: 0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72);
 

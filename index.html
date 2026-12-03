@@ -1719,15 +1719,17 @@
 
               <div class="p-row">
                 <div class="p-k">
-                  <label class="lbl" for="set-hud-opacity">HUD BACKGROUND</label>
-                  <p>In-game HUD panel opacity &mdash; lower for maximum visibility</p>
+                  <label class="lbl" for="set-hud-opacity">HUD &amp; TOUCH BACKGROUND</label>
+                  <p>
+                    Background opacity of all in-game HUD panels, comms &amp; touch buttons (0% = clear outline)
+                  </p>
                 </div>
                 <div class="d1-slider" data-slider="set-hud-opacity">
                   <span class="track" aria-hidden="true"></span>
                   <span class="fill" aria-hidden="true"></span>
                   <span class="knob" aria-hidden="true"></span>
-                  <input id="set-hud-opacity" type="range" min="0" max="1" step="0.05" value="0.58" />
-                  <span id="val-hud-opacity" class="pct mono">58%</span>
+                  <input id="set-hud-opacity" type="range" min="0" max="1" step="0.05" value="0.25" />
+                  <span id="val-hud-opacity" class="pct mono">25%</span>
                 </div>
               </div>
 
@@ -1742,6 +1744,20 @@
                   <span class="knob" aria-hidden="true"></span>
                   <input id="set-ui-modal-opacity" type="range" min="0.35" max="1" step="0.05" value="0.78" />
                   <span id="val-ui-modal-opacity" class="pct mono">78%</span>
+                </div>
+              </div>
+
+              <div class="p-row">
+                <div class="p-k">
+                  <label class="lbl" for="set-replay-opacity">REPLAY PLAYER BACKGROUND</label>
+                  <p>Replay bar opacity &mdash; translucent by default to keep scene visible on mobile</p>
+                </div>
+                <div class="d1-slider" data-slider="set-replay-opacity">
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="fill" aria-hidden="true"></span>
+                  <span class="knob" aria-hidden="true"></span>
+                  <input id="set-replay-opacity" type="range" min="0" max="0.95" step="0.05" value="0.25" />
+                  <span id="val-replay-opacity" class="pct mono">25%</span>
                 </div>
               </div>
 
@@ -2010,7 +2026,7 @@
               RETRY SECTOR 01 <kbd>ENTER</kbd>
             </button>
             <button id="btn-replay" type="button" class="btn">FLY AGAIN <kbd>ENTER</kbd><kbd>R</kbd></button>
-            <button id="btn-mission-select" type="button" class="btn ghost">MISSION SELECT</button>
+            <button id="btn-mission-select" type="button" class="btn ghost">MISSION SELECT <kbd>ESC</kbd></button>
             <button id="btn-next-sector" type="button" class="btn ghost rep-next-btn is-hidden">
               NEXT : SECTOR 02 &mdash; RED CANYON
             </button>

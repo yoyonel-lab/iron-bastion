@@ -136,12 +136,12 @@ export const PRESETS = {
   },
 };
 
-export const UI_THEME_VERSION = 2;
+export const UI_THEME_VERSION = 3;
 
 export const UI_THEME_PRESETS = Object.freeze({
-  MINIMAL: { hudBgOpacity: 0.28, uiModalOpacity: 0.68, uiBlur: false },
-  GLASS: { hudBgOpacity: 0.58, uiModalOpacity: 0.78, uiBlur: true },
-  SOLID: { hudBgOpacity: 0.9, uiModalOpacity: 0.96, uiBlur: true },
+  MINIMAL: { hudBgOpacity: 0.15, uiModalOpacity: 0.68, replayBgOpacity: 0.2, uiBlur: false },
+  GLASS: { hudBgOpacity: 0.25, uiModalOpacity: 0.78, replayBgOpacity: 0.25, uiBlur: true },
+  SOLID: { hudBgOpacity: 0.9, uiModalOpacity: 0.96, replayBgOpacity: 0.75, uiBlur: true },
 });
 
 export const defaultSettings = {
@@ -206,18 +206,21 @@ function sanitizeGiSettings(settings) {
 }
 
 function sanitizeUiThemeSettings(settings) {
+  if (!['MINIMAL', 'GLASS', 'SOLID', 'CUSTOM'].includes(settings.hudStyle)) {
+    settings.hudStyle = defaultSettings.hudStyle;
+  }
   const hudOp = Number(settings.hudBgOpacity);
   settings.hudBgOpacity = Number.isFinite(hudOp) ? Math.max(0, Math.min(1, hudOp)) : defaultSettings.hudBgOpacity;
   const modOp = Number(settings.uiModalOpacity);
   settings.uiModalOpacity = Number.isFinite(modOp)
     ? Math.max(0.35, Math.min(1, modOp))
     : defaultSettings.uiModalOpacity;
+  const repFallback = UI_THEME_PRESETS[settings.hudStyle]?.replayBgOpacity ?? defaultSettings.replayBgOpacity;
+  const repOp = Number(settings.replayBgOpacity);
+  settings.replayBgOpacity = Number.isFinite(repOp) ? Math.max(0, Math.min(0.95, repOp)) : repFallback;
   settings.uiBlur = settings.uiBlur !== false;
   settings.showFps = settings.showFps !== false;
   settings.uiThemeVersion = UI_THEME_VERSION;
-  if (!['MINIMAL', 'GLASS', 'SOLID', 'CUSTOM'].includes(settings.hudStyle)) {
-    settings.hudStyle = defaultSettings.hudStyle;
-  }
   return settings;
 }
 
@@ -290,6 +293,9 @@ export function loadSettings(win = globalThis.window) {
       const presetKey = typeof safeParsed.preset === 'string' ? safeParsed.preset : '';
       const presetBase = Object.hasOwn(PRESETS, presetKey) ? PRESETS[presetKey] : {};
       settings = migrateLegacyUiTheme({ ...defaultSettings, ...presetBase, ...safeParsed }, safeParsed, win);
+      if (safeParsed.replayBgOpacity === undefined && UI_THEME_PRESETS[settings.hudStyle]) {
+        settings.replayBgOpacity = UI_THEME_PRESETS[settings.hudStyle].replayBgOpacity;
+      }
     } else if (isCoarsePointer(win)) {
       settings = {
         ...defaultSettings,
