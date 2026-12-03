@@ -1340,9 +1340,222 @@ test('replayCloud.deleteReplay soft-deletes server replay and removes local outb
   assert.equal(missDel.ok, false);
   assert.equal(missDel.status, 404);
 
-  // Pending outbox deletion (local-only)
+  // Pending outbox deletion (local-only + combined server id), network throw, file: unavailable, removePendingOutbox & bootTimer dispose
+  storage.setItem(
+    REPLAY_OUTBOX_STORAGE_KEY,
+    JSON.stringify([
+      { runId: 'run_local_pending_1', bytesB64: 'AAAA' },
+      { runId: 'run_local_pending_2', bytesB64: 'BBBB' },
+    ])
+  );
   const localOut = await cloud.deleteReplay('', { pendingRunId: 'run_local_pending_1' });
   assert.equal(localOut.ok, true);
   assert.equal(localOut.localOnly, true);
+  const bothOut = await cloud.deleteReplay('deadbeef0000000011223344', { pendingRunId: 'run_local_pending_2' });
+  assert.equal(bothOut.ok, true);
+  cloud.removePendingOutbox('');
+  cloud.removePendingOutbox('run_local_pending_1');
+
+  // Trim outbox by total base64 bytes (>900k) + dispose while bootTimer pending
+  const bigStorage = makeStorage({
+    [REPLAY_OUTBOX_STORAGE_KEY]: JSON.stringify([
+      { runId: 'run_big_01', bytesB64: 'A'.repeat(500_000) },
+      { runId: 'run_big_02', bytesB64: 'B'.repeat(500_000) },
+    ]),
+  });
+  const timerCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: { location: { protocol: 'https:', hostname: 'game.example' } },
+    nav: { onLine: true, webdriver: false },
+    storage: bigStorage,
+    bootDelayMs: 60000,
+    fetchFn: async () => ({ ok: false, status: 503, json: async () => null }),
+  });
+  timerCloud.noteBootReady();
+  timerCloud.removePendingOutbox('run_nonexistent_trim');
+  timerCloud.dispose();
+
+  // Oversized upload (>512 KiB) -> 413 rejected
+  const oversizeRes = await cloud.uploadNow({
+    recording: makeFakeRecording({ ticks: 30 }),
+    compressedBytes: new Uint8Array(600_000),
+    runId: 'run_oversize_01',
+  });
+  assert.equal(oversizeRes.ok, false);
+  assert.equal(oversizeRes.status, 413);
+
+  const throwingCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: { location: { protocol: 'https:', hostname: 'game.example' } },
+    nav: { onLine: true, webdriver: false },
+    storage: makeStorage(),
+    fetchFn: async () => {
+      throw new Error('offline_boom');
+    },
+  });
+  const netErr = await throwingCloud.deleteReplay('deadbeef0000000011223344');
+  assert.equal(netErr.ok, false);
+  assert.equal(netErr.error, 'network_error');
+
+  const fileCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: { location: { protocol: 'file:', hostname: '' } },
+    nav: { onLine: true, webdriver: false },
+    storage: makeStorage(),
+  });
+  const unavail = await fileCloud.deleteReplay('deadbeef0000000011223344');
+  assert.equal(unavail.ok, false);
+  assert.equal(unavail.error, 'unavailable');
+
+  // Empty arrayBuffer on downloadReplay -> 413 payload_size_out_of_bounds
+  const emptyDlCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: { location: { protocol: 'https:', hostname: 'game.example' } },
+    nav: { onLine: true, webdriver: false },
+    storage: makeStorage(),
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      arrayBuffer: async () => new ArrayBuffer(0),
+    }),
+  });
+  const emptyDl = await emptyDlCloud.downloadReplay('deadbeef0000000011223344');
+  assert.equal(emptyDl.ok, false);
+  assert.equal(emptyDl.status, 413);
+
   cloud.dispose();
+  throwingCloud.dispose();
+  fileCloud.dispose();
+  emptyDlCloud.dispose();
+});
+
+test('replayController.loadCloudReplay & replaySession cloud play/download cover all error, fallback & scope branches', async () => {
+  const state = { fsm: { current: 'TITLE' }, score: 0, level: 1, phase: 0 };
+  const ctrl = createReplayController({
+    state,
+    keys: new Set(),
+    launch: () => {},
+    sim: { stepPhysics: () => {}, startMission: () => {}, savePrevState: () => {} },
+  });
+
+  // Guard branches on loadCloudReplay
+  assert.equal((await ctrl.loadCloudReplay('abcdef0123456789')).error, 'missing_recorder');
+  assert.equal(
+    (
+      await ctrl.loadCloudReplay('abcdef0123456789', {
+        replayRecorder: { startReplayFromBytes: async () => ({}) },
+      })
+    ).error,
+    'missing_cloud_client'
+  );
+  const dlFail = await ctrl.loadCloudReplay('abcdef0123456789', {
+    replayRecorder: { startReplayFromBytes: async () => ({}) },
+    replayCloud: { downloadReplay: async () => ({ ok: false, status: 403, error: 'forbidden' }) },
+  });
+  assert.equal(dlFail.ok, false);
+  assert.equal(dlFail.error, 'forbidden');
+
+  // Header simVersion fallback into decoded.meta when meta.simVersion is absent + bytesOverride path
+  const decodedNoVer = { meta: {} };
+  const headerFallback = await ctrl.loadCloudReplay('abcdef0123456789', {
+    replayCloud: {
+      downloadReplay: async () => ({ ok: true, bytes: new Uint8Array([1, 2, 3]), simVersion: 3 }),
+    },
+    replayRecorder: {
+      decodeReplayBytes: async () => decodedNoVer,
+      startReplayFromBytes: async (d) => ({ ok: true, startedMeta: d.meta }),
+    },
+  });
+  assert.equal(headerFallback.ok, true);
+  assert.equal(decodedNoVer.meta.simVersion, 3);
+  assert.equal(headerFallback.simCompat.compatible, false);
+
+  const overrideRes = await ctrl.loadCloudReplay('abcdef0123456789', {
+    bytesOverride: new Uint8Array([9, 8, 7]),
+    replayRecorder: {
+      startReplayFromBytes: async () => ({ ok: true }),
+    },
+  });
+  assert.equal(overrideRes.ok, true);
+
+  // replaySession playCloudReplay & downloadCloudReplay branches
+  const notices = [];
+  const downloads = [];
+  let replayObj = {
+    loadCloudReplay: async () => ({ ok: false, error: 'denied' }),
+    isActive: () => false,
+    stopReplay: () => {},
+    getStatus: () => ({}),
+  };
+  let recorderObj = { getStatus: () => ({ totalTicks: 0 }), isReplaying: () => false };
+  let cloudObj = null;
+
+  const actions = createReplaySessionActions({
+    state,
+    audio: {
+      init: () => {},
+      ensureLevel2Scores: async () => {},
+      setSilentSeek: () => {},
+      setPauseDuck: () => {},
+      setSimSpeed: () => {},
+    },
+    uiShell: {
+      showReplayNotice: (m) => notices.push(m),
+      downloadReplayFile: (b, n) => downloads.push({ len: b.byteLength, name: n }),
+      closeReplaysModal: () => {},
+      endScreen: { hide: () => {} },
+    },
+    getReplay: () => replayObj,
+    getReplayRecorder: () => recorderObj,
+    getReplayCloud: () => cloudObj,
+    getAppController: () => null,
+    getLoopRef: () => null,
+    mountReplayBar: async () => {},
+    disposeReplayBar: () => {},
+  });
+
+  // Denied -> notice
+  const deniedRes = await actions.playCloudReplay('abcdef0123456789');
+  assert.equal(deniedRes.ok, false);
+  assert.match(notices[0], /ACCESS DENIED/);
+
+  // Throwing loadCloudReplay -> corrupted notice
+  replayObj = {
+    ...replayObj,
+    loadCloudReplay: async () => {
+      throw new Error('bad_crc');
+    },
+  };
+  const errRes = await actions.playCloudReplay({
+    id: 'abcdef0123456789',
+    scope: 'admin',
+    pendingBytes: new Uint8Array([1]),
+  });
+  assert.equal(errRes.ok, false);
+  assert.match(notices[1], /CORRUPTED/);
+
+  // Missing recorder -> unavailable
+  const savedRec = recorderObj;
+  recorderObj = null;
+  assert.equal((await actions.playCloudReplay('abcdef0123456789')).error, 'unavailable');
+  recorderObj = savedRec;
+
+  // downloadCloudReplay: pendingBytes, missing cloud, failed download, successful download
+  const dlPending = await actions.downloadCloudReplay('abcdef0123456789', {
+    pendingBytes: new Uint8Array([1, 2, 3, 4]),
+  });
+  assert.equal(dlPending.ok, true);
+  assert.equal(downloads[0].len, 4);
+
+  assert.equal((await actions.downloadCloudReplay('abcdef0123456789')).ok, false);
+
+  cloudObj = { downloadReplay: async () => ({ ok: false, error: 'not_found' }) };
+  assert.equal((await actions.downloadCloudReplay('abcdef0123456789')).ok, false);
+
+  cloudObj = { downloadReplay: async () => ({ ok: true, id: 'abcdef0123456789', bytes: new Uint8Array([5, 6]) }) };
+  const dlOk = await actions.downloadCloudReplay('abcdef0123456789', { scope: 'admin' });
+  assert.equal(dlOk.ok, true);
+  assert.equal(dlOk.bytes, 2);
+  assert.equal(downloads[1].name, 'iron-bastion-abcdef0123456789.ibr2');
 });
