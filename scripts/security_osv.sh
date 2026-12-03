@@ -5,7 +5,7 @@ set -euo pipefail
 # Uses local `osv-scanner` when available, else falls back to official Docker image.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OSV_IMAGE="${OSV_IMAGE:-ghcr.io/google/osv-scanner:latest}"
+OSV_IMAGE="${OSV_IMAGE:-ghcr.io/google/osv-scanner@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde}"
 
 if [[ "${OFFLINE_AUDIT:-0}" == "1" ]]; then
   echo "OFFLINE_AUDIT=1: skip osv-scanner." >&2

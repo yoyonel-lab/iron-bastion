@@ -32,7 +32,7 @@ runs:
   steps:
     - name: Cache Task & Gitleaks binaries
       id: cache-tools
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/ci-bin
         key: ${{ runner.os }}-${{ runner.arch }}-ci-bin-task-${{ inputs.task-version }}-gitleaks-${{ inputs.gitleaks-version }}
@@ -49,19 +49,38 @@ runs:
         BIN_DIR="${HOME}/.local/ci-bin"
         mkdir -p "${BIN_DIR}"
         case "$(uname -m)" in
-          x86_64) TASK_ARCH=amd64; GL_ARCH=x64 ;;
-          aarch64|arm64) TASK_ARCH=arm64; GL_ARCH=arm64 ;;
+          x86_64)
+            TASK_ARCH=amd64
+            TASK_SHA256="680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb"
+            GL_ARCH=x64
+            GL_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+            ;;
+          aarch64|arm64)
+            TASK_ARCH=arm64
+            TASK_SHA256="d7189d439d4a6058e39e1b2acd7c8b27acd4856691b408f23b242e4294e1df5b"
+            GL_ARCH=arm64
+            GL_SHA256="e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+            ;;
           *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
         esac
+        TMP_DL="$(mktemp -d)"
+        trap 'rm -rf "${TMP_DL}"' EXIT
         if [[ ! -x "${BIN_DIR}/task" ]] && ! command -v task >/dev/null 2>&1; then
-          curl -fsSL "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_${TASK_ARCH}.tar.gz" \
-            | tar -xz -C "${BIN_DIR}" task &
+          TASK_TGZ="${TMP_DL}/task.tar.gz"
+          curl -fsSL "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_${TASK_ARCH}.tar.gz" -o "${TASK_TGZ}"
+          if [[ "${TASK_VERSION}" == "3.54.0" ]]; then
+            printf '%s  %s\n' "${TASK_SHA256}" "${TASK_TGZ}" | sha256sum -c -
+          fi
+          tar -xz -f "${TASK_TGZ}" -C "${BIN_DIR}" task
         fi
         if [[ ! -x "${BIN_DIR}/gitleaks" ]] && ! command -v gitleaks >/dev/null 2>&1; then
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz" \
-            | tar -xz -C "${BIN_DIR}" gitleaks &
+          GL_TGZ="${TMP_DL}/gitleaks.tar.gz"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GL_ARCH}.tar.gz" -o "${GL_TGZ}"
+          if [[ "${GITLEAKS_VERSION}" == "8.30.1" ]]; then
+            printf '%s  %s\n' "${GL_SHA256}" "${GL_TGZ}" | sha256sum -c -
+          fi
+          tar -xz -f "${GL_TGZ}" -C "${BIN_DIR}" gitleaks
         fi
-        wait
         printf '%s\n' "${BIN_DIR}" >> "${GITHUB_PATH}"
         export PATH="${BIN_DIR}:${PATH}"
         task --version
@@ -69,14 +88,14 @@ runs:
 
     - name: Set up Node.js (with npm cache)
       if: inputs.with-node == 'true' && inputs.with-npm-ci == 'true'
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
         cache: npm
 
     - name: Set up Node.js (runtime only)
       if: inputs.with-node == 'true' && inputs.with-npm-ci != 'true'
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
 
@@ -87,7 +106,7 @@ runs:
 
     - name: Cache VitePress build cache
       if: inputs.with-vitepress-cache == 'true'
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: docs/.vitepress/cache
         key: ${{ runner.os }}-vitepress-${{ hashFiles('package-lock.json', 'docs/.vitepress/**') }}

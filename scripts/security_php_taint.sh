@@ -5,7 +5,7 @@ set -euo pipefail
 # Reports only security taint flows (TaintedSql, TaintedHtml, TaintedShell, TaintedFile, etc.).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PSALM_IMAGE="${PSALM_IMAGE:-ghcr.io/psalm/psalm:latest}"
+PSALM_IMAGE="${PSALM_IMAGE:-ghcr.io/psalm/psalm@sha256:ad4abca53a9ca653a6a6e1fb85c19a376a9f115dd535b1c63bb0c03265b2f94f}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERREUR: docker requis pour Psalm taint-analysis." >&2
