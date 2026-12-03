@@ -251,7 +251,7 @@ export function createReplayCloudClient({
       const res = await fetchFn(endpoint, {
         method: 'POST',
         body: form,
-        credentials: 'omit',
+        credentials: 'same-origin',
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.ok) {
@@ -438,7 +438,7 @@ export function createReplayCloudClient({
       const res = await fetchFn(url, {
         method: 'GET',
         headers: { 'X-IB-Player-Token': resolveToken() },
-        credentials: 'omit',
+        credentials: 'same-origin',
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.ok && Array.isArray(json.replays)) {
@@ -473,7 +473,7 @@ export function createReplayCloudClient({
     const url = `${endpoint}?action=download&id=${encodeURIComponent(cleanId)}`;
     const fetchOpts = isAdmin
       ? { method: 'GET', credentials: 'same-origin' }
-      : { method: 'GET', headers: { 'X-IB-Player-Token': resolveToken() }, credentials: 'omit' };
+      : { method: 'GET', headers: { 'X-IB-Player-Token': resolveToken() }, credentials: 'same-origin' };
     try {
       const res = await fetchFn(url, fetchOpts);
       if (!res.ok) {
@@ -518,7 +518,7 @@ export function createReplayCloudClient({
           'X-IB-Player-Token': resolveToken(),
         },
         body: body.toString(),
-        credentials: 'omit',
+        credentials: 'same-origin',
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.ok) {

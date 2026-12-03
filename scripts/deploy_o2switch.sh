@@ -187,8 +187,9 @@ case "${ACTION}" in
       touch \"\${RELEASES}/${TS}\"
       ln -sfn $(printf '%q' "${REL_BASE}/${TS}") \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
-      # Reload LiteSpeed lsphp workers so PHP OPcache picks up the new symlink target immediately (avoid -x: process is lsphp8x/lsphp:...)
-      pkill -USR1 -u \"\${USER}\" lsphp >/dev/null 2>&1 || pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
+      # Terminate LiteSpeed lsphp workers so PHP OPcache + realpath_cache pick up the new symlink target immediately
+      # (SIGUSR1 exits 0 without recycling lsphp on o2switch/CloudLinux)
+      pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
       (ls -1dr \"\${RELEASES}\"/* 2>/dev/null | grep -vxF \"\${RELEASES}/${TS}\" || true) | tail -n +${KEEP_RELEASES} | xargs -r rm -rf
     "
     verify_remote_http
@@ -209,7 +210,7 @@ case "${ACTION}" in
       fi
       ln -sfn \"${REL_BASE}/\${PREV}\" \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
-      pkill -USR1 -u \"\${USER}\" lsphp >/dev/null 2>&1 || pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
+      pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
       echo \"Rolled back \${CURR} -> \${PREV}\"
     "
     verify_remote_http
