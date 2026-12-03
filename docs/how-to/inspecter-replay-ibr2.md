@@ -155,9 +155,28 @@ task replay:verify:cloud
 ```
 
 - **Depuis le menu titre ou `#end-screen`** : cliquer **`MY REPLAYS`** ouvre `#my-replays-modal` (fermable via `Esc` sans fermer `#end-screen`).
-- **Badges de provenance** :
-  - *(aucun badge supplémentaire)* : replay archivé sur le serveur (`CLOUD · N / 20`, lecture 1-clic `▶ PLAY`, export `⬇`).
-  - **`QUEUED`** (ambre) : upload en attente dans l'outbox locale `ib_replay_outbox_v1` (reprise automatique au boot / reconnexion, ou manuelle via `RETRY SYNC`).
-  - **`LOCAL`** (cyan) : replay présent localement (`iron_bastion_last_replay_ibr2` ou run en RAM, ex. sortie interrompue ou pré-existante) non encore archivé côté serveur — jouable immédiatement via `▶ PLAY`, téléchargeable via `⬇`, ou archivable en 1 clic via **`⬆ SYNC`** (dédupliqué automatiquement une fois sur le serveur).
+- **Synchronisation transparente (zéro bouton manuel `SYNC`)** : chaque partie terminée (`VICTORY`/`GAME_OVER`), interrompue (`TITLE`) ou pré-existante en local est synchronisée automatiquement en arrière-plan dès que le serveur est joignable (`CLOUD · N / 20`, lecture 1-clic `▶ PLAY`, export `⬇`). En mode hors-ligne, l'outbox `QUEUED` (`ib_replay_outbox_v1`) et le slot `LOCAL` restent jouables puis se résorbent silencieusement à la reconnexion.
+- **Suppression côté joueur (`✕`, soft-delete serveur)** : cliquer **`✕`** retire immédiatement le replay de la liste du joueur (et vide le slot local s'il correspond), tandis que le backend o2switch marque uniquement `player_deleted_at` (soft-delete, migration `008`) sans supprimer la ligne SQLite ni le binaire `.ibr2` sur disque — tout ce qui a été uploadé reste consultable et rejouable côté Admin.
 - **Deep-links & compatibilité** : `?replay=last` rejoue le slot local ; `?replay=cloud:<id>` télécharge et lance directement un replay cloud autorisé (avec bandeau ambre `⚠ SIM vX ≠ vY — DESYNC POSSIBLE` si `simVersion` diffère du build courant).
 - **Opt-out** : désactiver **`Cloud Replays`** dans `F3 → SYSTEM` (`settings.replayCloud = false`) coupe l'auto-upload sans affecter les replays locaux ni `IMPORT .IBR2`.
+
+---
+
+## 7. Dashboard Admin : Observer, filtrer & télécharger les Replays Joueurs
+
+L'onglet **`Replays`** du dashboard d'administration (`api/dashboard.php`, authentification obligatoire par cookie révocable `ib_dash_auth` `HttpOnly` / `SameSite=Strict` + CSP stricte sans `unsafe-inline`) permet d'inspecter les runs `.ibr2` de tous les joueurs sans exposer d'URL publique :
+
+- **Observabilité & quotas** : bandeau temps réel affichant le nombre de replays stockés (`N / 5 000`), les blobs uniques dédupliqués SHA-256, l'occupation disque hors webroot (`0600`) et la baseline `SIM v1` (`IB_REPLAY_CURRENT_SIM_VERSION` alignée sur `SIM_COMPAT_VERSION`).
+- **Filtres combinables** : période globale (`24h`, `7d`, `30d`, `All`), secteur (`S1..S3`), score minimum, `app_version`, `sim_version`, profil GPU (`DGPU_DESKTOP`, `IGPU_DESKTOP`, `TBDR_MOBILE`, etc.), préfixe `player_hash` (cliquable directement sur chaque ligne sans jamais exposer le hash complet `64` hex), issue (`VICTORY`/`GAME_OVER`), visibilité joueur (`All visibility` / `Visible to player` / `Hidden by user` — les runs supprimés côté joueur restent conservés et identifiés par le badge **`HIDDEN`**), recherche texte, tri (`Newest`, `Highest score`, `Longest run`, `Largest file`, `Oldest`) et pagination SQL.
+- **Action `Watch`** : ouvre un nouvel onglet `../index.html?replay=cloud:<id>&scope=admin` qui télécharge le binaire via `fetch('./api/replays.php?action=download&id=...', { credentials: 'same-origin' })` (cookie `ib_dash_auth`) et lance le lecteur WebGL2 VLC (`src/app/replayController.js` + `src/ui/replayBar.js`). En cas de divergence `sim_version`, un badge `SIM vX ⚠` apparaît dans le tableau et le bandeau ambre `⚠ SIM vX ≠ vY — DESYNC POSSIBLE` s'affiche dans la barre de lecture.
+- **Action `.ibr2` & inspection CLI locale** : télécharge `iron-bastion-<id>.ibr2` (session admin requise, `401` pour tout anonyme) pour analyse hors-ligne dans l'inspecteur TUI/Kaitai :
+
+```bash
+# Inspecter un replay téléchargé depuis le dashboard admin (commande prête à copier dans le panneau JSON de la ligne)
+task replay:inspect FILE=~/Downloads/iron-bastion-<id>.ibr2
+
+# Valider bout-en-bout en Docker PHP 8.1 + Chromium WebGL2 (401 anonyme, login admin, filtres, Watch tiers, mismatch sim_version, download + CLI inspect)
+task replay:verify:admin
+```
+
+- **Suppression modération** : le panneau dépliable **`JSON`** de chaque ligne expose les métadonnées complètes (sans `player_hash` brut) et un bouton **`Delete replay`** protégé par jeton CSRF (supprime la ligne SQLite et délie le blob `.ibr2` sur disque dès que sa référence SHA-256 tombe à `0`).
