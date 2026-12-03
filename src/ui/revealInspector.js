@@ -38,6 +38,7 @@ export function createRevealInspector({
   canyonBoss,
   boaBoss,
   initialLevel = 1,
+  onExit = null,
   doc = globalThis.document,
   win = globalThis.window,
 }) {
@@ -95,14 +96,28 @@ export function createRevealInspector({
     styleToggle(modeBtn, !state.debugBossIngressOff);
   }
 
-  const allButtons = [...lvlBtns, replayBtn, loopBtn, modeBtn, ...speedBtns];
+  const exitBtn = onExit
+    ? makeBtn(doc, 'Exit (ESC)', () => {
+        destroy();
+        onExit();
+      })
+    : null;
+  if (exitBtn) {
+    exitBtn.style.borderColor = 'rgba(255,107,107,0.52)';
+    exitBtn.style.color = '#ffb0b8';
+  }
+
+  const allButtons = [...lvlBtns, replayBtn, loopBtn, modeBtn, ...speedBtns, ...(exitBtn ? [exitBtn] : [])];
   for (const el of [...allButtons, infoEl]) bar.appendChild?.(el);
   doc.body?.appendChild?.(bar);
   syncButtons();
 
   const onKeyDown = (e) => {
     if (state.fsm?.current === GAME_STATE.PAUSED_PHOTO) return;
-    if (e.code === 'KeyR') triggerLevel(activeLevel);
+    if (e.code === 'Escape' && onExit) {
+      destroy();
+      onExit();
+    } else if (e.code === 'KeyR') triggerLevel(activeLevel);
     else if (e.code === 'KeyT') {
       state.debugBossIngressOff = !state.debugBossIngressOff;
       triggerLevel(activeLevel);
