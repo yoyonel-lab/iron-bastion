@@ -61,6 +61,15 @@ flowchart LR
 | **6. Partage entre amis / cross-device** | Aucun replay cloud n'est exposé publiquement (`401`/`403` sur `player_token` tiers). Le joueur A clique `⬇` / `SAVE .IBR2` (`~17–20 Ko`) et envoie le fichier au joueur B qui l'ouvre via `IMPORT .IBR2` (`0` divergence ARM64 ↔ x86_64). | Isolation stricte par `player_hash` côté serveur ; partage uniquement par fichier `.ibr2` volontaire. |
 | **7. Navigation privée / opt-out `replayCloud`** | Désactiver `Cloud Replays` dans `F3 → SYSTEM` coupe tout upload automatique tout en conservant `WATCH LAST REPLAY`, `LOCAL` dans `MY REPLAYS`, `SAVE .IBR2` et `IMPORT .IBR2`. | Respecte le choix utilisateur (`settings.replayCloud`) et la politique `localStorage` du navigateur. |
 
+### Stockage content-addressed hors webroot (`replays/<aa>/<sha256>.ibr2`)
+
+Sur o2switch, les binaires `.ibr2` sont stockés hors `public_html` (dossier parent `iron-bastion-data/replays/`, permissions `0700`/`0600`) selon un partitionnement content-addressed identique à `.git/objects/` :
+
+- **Pourquoi un sous-dossier `<aa>` (`00..ff`, 256 dossiers)** : `<aa>` correspond aux **2 premiers caractères hexadécimaux** du hash SHA-256 du binaire (ex. `replays/88/88cf5ccb…960f6.ibr2`). Au quota maximal de `5 000` replays, chaque sous-dossier ne contient qu'~`20` fichiers au lieu de tout empiler dans un répertoire plat (perf ext4/inodes sur hébergement mutualisé).
+- **Zéro risque de collision** : le sous-dossier ne tronque jamais l'identifiant — le nom de fichier conserve l'empreinte SHA-256 complète sur **64 caractères hexadécimaux (256 bits)** (probabilité de collision `~1 / 2^128`), et le chemin est 100 % dérivé du hash validé (zéro path-traversal possible).
+- **Déduplication & refcount SQLite** : si deux joueurs envoient exactement les mêmes octets, chacun dispose de sa propre ligne SQLite (`id`, `run_id`, `player_hash`, `player_deleted_at` indépendants) pointant vers le même blob physique ; le fichier n'est supprimé (`unlink`) que lorsque `COUNT(*) WHERE sha256 = ?` tombe à `0`.
+- **Transport WAF o2switch & OPcache** : tous les appels `fetch()` same-origin vers `./api/replays.php` passent `credentials: 'same-origin'` afin que le navigateur accepte le cookie challenge anti-bot `o2s-chl` (`307`) d'o2switch Tiger Protect sans boucle `ERR_TOO_MANY_REDIRECTS`, et les scripts CD (`scripts/deploy_o2switch.sh`, `scripts/rpi4_deploy_poller.py`) recyclent les workers LiteSpeed par `pkill -TERM -u "$USER" lsphp` pour vider OPcache et `realpath_cache` à chaque MEP.
+
 ---
 
 ## 2. Pipeline Replay 100 % Humain (`iron-bastion.replay.v1`)
