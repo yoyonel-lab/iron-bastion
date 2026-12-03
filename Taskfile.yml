@@ -709,6 +709,11 @@ tasks:
       - task: build:prod
       - TELEMETRY_DOCROOT="{{.ROOT_DIR}}/dist" node ./scripts/test_telemetry_docker.mjs {{.CLI_ARGS}}
 
+  test:e2e:replays:
+    desc: Tester en Docker PHP 8.1 l'API Replays IBR2 (validation binaire, dédup SHA-256, isolation joueur, admin, quotas, rate-limit)
+    cmds:
+      - node --test tests/replays_api.test.mjs {{.CLI_ARGS}}
+
   security:shell:
     desc: Auditer tous les scripts Bash (scripts/**/*.sh) avec ShellCheck (injection, quoting, bugs déploiement)
     cmds:

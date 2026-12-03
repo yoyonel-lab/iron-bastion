@@ -40,7 +40,7 @@ cat <<EOF >"${TMP_HEADER}"
 # Code Review Bundle: ${TARGET_BRANCH}..working-tree
 
 - **Modified Core Files**: ${#SOURCE_FILES_ARRAY[@]}
-- **Scope**: \`src/\`, \`docs/\` (excl. \`docs/data/\`), \`scripts/\`, \`tests/\`, \`styles/\`, root entrypoints/configs (zero \`vendor/\`, \`node_modules/\`, \`benchmarks/\`, \`package-lock.json\`)
+- **Scope**: \`src/\`, \`api/\` (excl. \`api/assets/vendor/\`), \`docs/\` (excl. \`docs/data/\`), \`scripts/\`, \`tests/\`, \`styles/\`, \`.github/\`, root entrypoints/configs/\`.htaccess\` (zero \`vendor/\`, \`node_modules/\`, \`benchmarks/\`, \`package-lock.json\`)
 
 ## Commits in Range
 \`\`\`text

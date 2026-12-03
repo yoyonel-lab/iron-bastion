@@ -121,6 +121,7 @@ def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="st
         "docs": (f"{BASE_URL}docs/", 200),
         "version": (f"{BASE_URL}version.json", 200),
         "api": (f"{BASE_URL}api/telemetry.php", 405),
+        "replays": (f"{BASE_URL}api/replays.php", 401),
         "dash": (f"{BASE_URL}api/dashboard.php", 401),
         "dash.js": (f"{BASE_URL}api/assets/dashboard.js", 200),
         "dash.css": (f"{BASE_URL}api/assets/dashboard.css", 200),
@@ -201,6 +202,9 @@ def deploy_run(run_info):
 
     switch_cmd = (
         f"set -euo pipefail; "
+        f"DATA_PARENT=$(dirname \"$(readlink -f public_html 2>/dev/null || echo \"${{HOME}}/public_html\")\"); "
+        f"(umask 077 && mkdir -p \"${{DATA_PARENT}}/iron-bastion-data/replays\"); "
+        f"chmod 700 \"${{DATA_PARENT}}/iron-bastion-data\" \"${{DATA_PARENT}}/iron-bastion-data/replays\" || true; "
         f"if [ -f {shlex.quote(remote_release + '/api/migrate.php')} ]; then "
         f"php {shlex.quote(remote_release + '/api/migrate.php')} up; "
         f"fi; "

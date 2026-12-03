@@ -4,9 +4,9 @@
 filter_core_files() {
   local f
   sed '/^$/d' |
-    grep -E '^(src/|scripts/|tests/|styles/|docs/|index\.html$|bgm\.html$|README\.md$|Taskfile\.yml$|eslint\.config\.mjs$|package\.json$|\.prettierrc\.json$)' |
-    grep -E '\.(js|mjs|ts|css|html|sh|md|vue|ya?ml|json)$' |
-    grep -v -E '^(vendor/|node_modules/|benchmarks/|coverage/|docs/data/|docs/\.vitepress/(dist|cache)/|package-lock\.json$|session\.md$|repomix-.*\.md$|\.git/)' |
+    grep -E '^(src/|api/|scripts/|tests/|styles/|docs/|\.github/|index\.html$|bgm\.html$|README\.md$|Taskfile\.yml$|eslint\.config\.mjs$|package\.json$|\.prettierrc\.json$|\.htaccess$)' |
+    grep -E '(\.(js|mjs|ts|css|html|sh|md|vue|ya?ml|json|php|sql|py)|(^|/)\.htaccess)$' |
+    grep -v -E '^(vendor/|api/assets/vendor/|node_modules/|benchmarks/|coverage/|docs/data/|docs/\.vitepress/(dist|cache)/|package-lock\.json$|session\.md$|repomix-.*\.md$|\.git/)' |
     sort -u |
     while IFS= read -r f; do
       [[ -f "$f" ]] && printf '%s\n' "$f"

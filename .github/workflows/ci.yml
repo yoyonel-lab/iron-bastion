@@ -334,7 +334,9 @@ jobs:
         run: task build:prod
 
       - name: Run full-stack Docker PHP 8.1 + SQLite + Chrome telemetry & security E2E
-        run: task test:e2e:telemetry
+        run: |
+          task test:e2e:telemetry
+          task test:e2e:replays
 
       - name: Run local Docker HTTP/.htaccess/params fuzzing (ffuf + SecLists) & defensive API audit
         run: |

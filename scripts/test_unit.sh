@@ -7,9 +7,9 @@ trap 'rm -f "$TMP_OUT"' EXIT
 if [[ $# -gt 0 ]]; then
   TEST_FILES=("$@")
 elif [[ "${SKIP_ST4D:-0}" == "1" ]]; then
-  mapfile -t TEST_FILES < <(printf '%s\n' tests/*.test.mjs | grep -v '/st4d\.test\.mjs$')
+  mapfile -t TEST_FILES < <(printf '%s\n' tests/*.test.mjs | grep -Ev '/(st4d|replays_api)\.test\.mjs$')
 else
-  TEST_FILES=(tests/*.test.mjs)
+  mapfile -t TEST_FILES < <(printf '%s\n' tests/*.test.mjs | grep -v '/replays_api\.test\.mjs$')
 fi
 
 set +e
