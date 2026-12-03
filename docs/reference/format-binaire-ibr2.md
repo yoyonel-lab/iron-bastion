@@ -21,7 +21,7 @@
 | **Coût brut par tick** | `8 octets / tick` (`IBR2_BYTES_PER_TICK = 8`, soit `144 Ko` brut / 5 min @ 60 Hz) |
 | **Taille typique gzip** | `~17.4 Ko` pour `15 288 ticks` (campagne complète 3 secteurs, ratio `~7×`) |
 | **Intégrité** | `CRC32` IEEE 802.3 (polynôme `0xEDB88320`) sur `[meta + colonnes SoA]` |
-| **Clé `localStorage`** | `iron_bastion_last_replay_ibr2` (encodé base64, 100 % côté client) |
+| **Clé `localStorage`** | `iron_bastion_last_replay_ibr2` (dernier run local base64) · `ib_player_token` (identité opaque 256-bit) · `ib_replay_outbox_v1` (file d'attente cloud offline, voir [ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md)) |
 
 ### Vue d'ensemble du conteneur
 
@@ -202,12 +202,15 @@ Le bloc optionnel `[32 .. 32 + metaLen − 1]` contient un objet JSON encodé en
 
 | Clé JSON | Type | Rôle |
 | :--- | :--- | :--- |
-| `buildVersion` | `string` | Version sémantique de l'application (`"0.1.0"` ou `"dev"`) |
+| `simVersion` | `integer ≥ 1` | Version explicite de compatibilité simulation (`SIM_COMPAT_VERSION = 1`, [ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md)). Un écart avec le build courant déclenche un bandeau non bloquant `⚠ SIM vX ≠ vY — DESYNC POSSIBLE` dans `MY REPLAYS` et `#replay-playback-bar`. |
+| `runId` | `string` (`^[a-zA-Z0-9_-]{8,64}$`) | Identifiant unique de sortie utilisé pour l'idempotence serveur (`UNIQUE(run_id)`) et la déduplication local ↔ outbox ↔ cloud. |
+| `buildVersion` | `string` | Version sémantique de l'application (`"0.5.0"` ou `"dev"`) |
 | `commitShort` | `string` | SHA court Git source de `header.buildHash` |
+| `gpuProfile` | `string` | Profil GPU détecté à l'enregistrement (`TBDR_MOBILE`, `IGPU_DESKTOP`, `DGPU_DESKTOP`, `SOFTWARE`, …) |
 | `recordedAt` | `string` (ISO-8601) | Horodatage UTC de début d'enregistrement |
 | `inputDevice` | `string` | Modalité d'entrée active au lancement (`"kb_mouse"`, `"touch"`, `"gamepad"`) |
 | `finalScore` | `integer ≥ 0` | Score joueur au moment de l'export |
-| `endFsm` | `string \| null` | État FSM gameplay à l'export (`"VICTORY"`, `"GAME_OVER"`, etc.) |
+| `endFsm` | `string \| null` | État FSM gameplay à l'export (`"VICTORY"`, `"GAME_OVER"`, `"PLAYING"`, etc.) |
 | `sectorCheckpoints` | `Record<"1"\|"2"\|"3", string>` | Mini-checkpoints binaires `192 o` encodés en **256 caractères base64** exacts (sans padding `=`) |
 
 ---

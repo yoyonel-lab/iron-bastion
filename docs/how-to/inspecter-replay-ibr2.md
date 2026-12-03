@@ -138,3 +138,26 @@ L'onglet **Anatomie Binaire** audite l'efficacité réelle du format `IBR2` sur 
 - `PgUp` / `PgDn` · `Home` / `End` : fait défiler la vue si le terminal est compact.
 - `Enter` / `h` : déplie/replie le **profil du plan** (`@offset..@end`, comparaison Shannon/LZ77, **Top-5 octets fréquents**, 16 premiers octets hex).
 - `k` : pivote dans `ksv` sur le binaire complet.
+
+---
+
+## 6. Utiliser `MY REPLAYS` & la synchro Cloud locale ([ADR-0012](../adr/0012-centralized-ibr2-replay-storage-and-admin-playback.md))
+
+```bash
+# Lancer le jeu en local ISO prod (Docker PHP 8.1 + SQLite + ?replayCloud=1&telemetry=1)
+task play
+
+# Lancer sans Docker (serveur statique pur : MY REPLAYS reste utilisable en mode LOCAL / OFFLINE)
+task play:static
+
+# Valider bout-en-bout l'auto-upload, MY REPLAYS (LOCAL + SYNC), MINIMAL/GLASS/SOLID et deep-links cloud
+task replay:verify:cloud
+```
+
+- **Depuis le menu titre ou `#end-screen`** : cliquer **`MY REPLAYS`** ouvre `#my-replays-modal` (fermable via `Esc` sans fermer `#end-screen`).
+- **Badges de provenance** :
+  - *(aucun badge supplémentaire)* : replay archivé sur le serveur (`CLOUD · N / 20`, lecture 1-clic `▶ PLAY`, export `⬇`).
+  - **`QUEUED`** (ambre) : upload en attente dans l'outbox locale `ib_replay_outbox_v1` (reprise automatique au boot / reconnexion, ou manuelle via `RETRY SYNC`).
+  - **`LOCAL`** (cyan) : replay présent localement (`iron_bastion_last_replay_ibr2` ou run en RAM, ex. sortie interrompue ou pré-existante) non encore archivé côté serveur — jouable immédiatement via `▶ PLAY`, téléchargeable via `⬇`, ou archivable en 1 clic via **`⬆ SYNC`** (dédupliqué automatiquement une fois sur le serveur).
+- **Deep-links & compatibilité** : `?replay=last` rejoue le slot local ; `?replay=cloud:<id>` télécharge et lance directement un replay cloud autorisé (avec bandeau ambre `⚠ SIM vX ≠ vY — DESYNC POSSIBLE` si `simVersion` diffère du build courant).
+- **Opt-out** : désactiver **`Cloud Replays`** dans `F3 → SYSTEM` (`settings.replayCloud = false`) coupe l'auto-upload sans affecter les replays locaux ni `IMPORT .IBR2`.
