@@ -127,17 +127,44 @@ async function verifyLightboxInteraction(evalJS) {
   await waitUntil(evalJS, `!document.querySelector('.doc-lightbox.is-open')`, { label: 'lightbox close' });
 }
 
-async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate) {
+function isViteOutdatedDepError(entry) {
+  return (
+    typeof entry === 'string' &&
+    entry.includes('/.vitepress/cache/deps/') &&
+    (entry.startsWith('HTTP 504:') || entry.includes('504 (Outdated Optimize Dep)'))
+  );
+}
+
+async function checkRouteOnce(session, spec) {
+  await waitUntil(session.evalJS, buildExpectationExpr(spec), {
+    timeoutMs: spec.path.startsWith('labo/') ? 45000 : 20000,
+    pollMs: 100,
+    label: spec.path,
+  });
+  if (spec.interactive) await verifyMermaidInteraction(session.evalJS);
+  if (spec.lightbox) await verifyLightboxInteraction(session.evalJS);
+}
+
+async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate, mode) {
   for (let i = 0; i < DOC_CHECKS.length; i++) {
     const spec = DOC_CHECKS[i];
     if (!skipFirstNavigate || i > 0) await session.call('Page.navigate', { url: `${baseUrl}${spec.path}` });
-    await waitUntil(session.evalJS, buildExpectationExpr(spec), {
-      timeoutMs: spec.path.startsWith('labo/') ? 45000 : 20000,
-      pollMs: 100,
-      label: spec.path,
-    });
-    if (spec.interactive) await verifyMermaidInteraction(session.evalJS);
-    if (spec.lightbox) await verifyLightboxInteraction(session.evalJS);
+    let needsDevReload = false;
+    try {
+      await checkRouteOnce(session, spec);
+      needsDevReload = mode === 'dev' && session.errors.length > 0 && session.errors.every(isViteOutdatedDepError);
+    } catch (err) {
+      if (mode === 'dev' && session.errors.length > 0 && session.errors.every(isViteOutdatedDepError)) {
+        needsDevReload = true;
+      } else {
+        throw err;
+      }
+    }
+    if (needsDevReload) {
+      session.errors.length = 0;
+      await session.call('Page.reload', { ignoreCache: true });
+      await checkRouteOnce(session, spec);
+    }
     if (session.errors.length > 0) {
       throw new Error(`Console/Vue errors on ${spec.path}:\n${session.errors.join('\n')}`);
     }
@@ -155,7 +182,7 @@ async function runSuiteInSession(mode, baseUrl) {
     }
   );
   try {
-    await verifySuiteRoutes(session, baseUrl, true);
+    await verifySuiteRoutes(session, baseUrl, true, mode);
     return { mode, routesChecked: DOC_CHECKS.length, issues: 0 };
   } finally {
     session.close();
