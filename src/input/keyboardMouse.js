@@ -149,14 +149,19 @@ function closeOpenInspectorOnEscape(ui, commandBus) {
   return false;
 }
 
-function handleEscapeKey(state, photo, ui, commandBus) {
+function handleModalEscape(ui, commandBus) {
   if (ui?.handleReplayEscape?.()) return true;
+  if (ui?.handleReplaysEscape?.()) return true;
   if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) {
     if (ui?.handlePauseEscape?.()) return true;
     dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui.toggleSettings?.(false));
     return true;
   }
-  if (closeOpenInspectorOnEscape(ui, commandBus)) return true;
+  return closeOpenInspectorOnEscape(ui, commandBus);
+}
+
+function handleEscapeKey(state, photo, ui, commandBus) {
+  if (handleModalEscape(ui, commandBus)) return true;
   if (state.fsm.current === GAME_STATE.PAUSED_PHOTO) {
     photo.togglePhotoMode();
     return true;
@@ -252,7 +257,7 @@ function handleGlobalShortcut(e, state, sound, photo, ui, commandBus) {
     dispatchOr(commandBus, fEntry[0], undefined, () => ui?.[fEntry[1]]?.());
     return true;
   }
-  if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) return false;
+  if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.() || ui?.isReplaysModalOpen?.()) return false;
   if (handleToggleShortcut(e, state, sound, ui, commandBus)) return true;
   if (e.code === 'KeyP') {
     dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => {
@@ -414,7 +419,7 @@ export function bindInputHandlers({
     keys.add(e.code);
     if (!wasDown) sound?.init?.();
     if (handleGlobalShortcut(e, state, sound, photo, ui, commandBus)) return;
-    if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.()) return;
+    if (ui?.isSettingsOpen?.() || ui?.isPauseOpen?.() || ui?.isReplaysModalOpen?.()) return;
     if (ui?.isShadowInspectorOpen?.() && SHADOW_INSPECTOR_KEYS.has(e.code)) return;
     if (handleMenuKey(e, state, sim, ui, commandBus)) return;
     if (handlePhotoKey(e, state, photo, sound, commandBus)) return;

@@ -14,6 +14,7 @@ export const START_BTNS = Object.freeze([
   'btn-start-boss',
   'btn-watch-last-replay',
   'btn-import-replay',
+  'btn-my-replays',
 ]);
 
 export const END_BTNS = Object.freeze([
@@ -24,6 +25,7 @@ export const END_BTNS = Object.freeze([
   'btn-end-watch-replay',
   'btn-end-save-ibr2',
   'btn-end-import-ibr2',
+  'btn-end-my-replays',
 ]);
 export const PAUSE_BTNS = Object.freeze([
   'btn-pause-resume',
@@ -97,6 +99,7 @@ export function createUiShell({
   let boundStartScreen = startScreen;
   let boundPauseMenu = pauseMenu;
   let boundReplayBar = null;
+  let boundReplaysModal = null;
 
   function cycleFocus(scope, dir) {
     const ids = SCOPE_BTNS[scope];
@@ -177,6 +180,8 @@ export function createUiShell({
     bindClick('btn-watch-last-replay', () => commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
     bindClick('btn-end-watch-replay', () => commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
     bindClick('btn-end-save-ibr2', () => commandBus.dispatch(CMD.REPLAY_SAVE_IBR2));
+    bindClick('btn-my-replays', () => commandBus.dispatch(CMD.REPLAY_OPEN_HISTORY));
+    bindClick('btn-end-my-replays', () => commandBus.dispatch(CMD.REPLAY_OPEN_HISTORY));
 
     const openImportPicker = () => doc.getElementById('input-import-replay')?.click?.();
     bindClick('btn-import-replay', openImportPicker);
@@ -206,6 +211,17 @@ export function createUiShell({
     attachReplayBar: (bar) => {
       boundReplayBar = bar || null;
     },
+    attachReplaysModal: (modal) => {
+      boundReplaysModal = modal || null;
+    },
+    openReplaysModal: () => Boolean(boundReplaysModal?.open?.()),
+    closeReplaysModal: (opts) => Boolean(boundReplaysModal?.close?.(opts)),
+    syncCloudStatus: (syncState) => {
+      endScreen?.syncCloudStatus?.(syncState);
+    },
+    syncCloudBadge: (count) => {
+      boundStartScreen?.syncCloudBadge?.(count);
+    },
     get startScreen() {
       return boundStartScreen;
     },
@@ -223,13 +239,16 @@ export function createUiShell({
       endScreen?.syncReplayButtons?.(forceHasReplay);
     },
     showReplayNotice: (text) => boundStartScreen?.showReplayNotice?.(text),
+    openImportPicker: () => doc?.getElementById?.('input-import-replay')?.click?.(),
     downloadReplayFile: (bytes, filename) => triggerBinaryDownload(doc, bytes, filename),
     setSt4dOpen,
     isProfilerOpen: () => Boolean(settingsPanel?.isProfilerOpen?.()),
     isSettingsOpen: () => Boolean(settingsPanel?.isSettingsOpen?.()),
     isPauseOpen: () => Boolean(boundPauseMenu?.isOpen?.()),
+    isReplaysModalOpen: () => Boolean(boundReplaysModal?.isOpen?.()),
     isGamePaused: () => Boolean(boundPauseMenu?.isPaused?.()),
-    isModalOpen: () => Boolean(settingsPanel?.isSettingsOpen?.() || boundPauseMenu?.isOpen?.()),
+    isModalOpen: () =>
+      Boolean(settingsPanel?.isSettingsOpen?.() || boundPauseMenu?.isOpen?.() || boundReplaysModal?.isOpen?.()),
     isShadowInspectorOpen: () => Boolean(isShadowInspectorOpen()),
     isGiInspectorOpen: () => Boolean(isGiInspectorOpen()),
     isAnalysisOpen: () => Boolean(isAnalysisOpen()),
@@ -238,11 +257,21 @@ export function createUiShell({
     exitReveal: () => exitReveal(),
     handlePauseEscape: () => Boolean(boundPauseMenu?.handleEscape?.()),
     handleReplayEscape: () => Boolean(boundReplayBar?.handleEscape?.()),
+    handleReplaysEscape: () => Boolean(boundReplaysModal?.handleEscape?.()),
     getSelectedMissionOpts: () => boundStartScreen?.getSelectedLaunchOpts?.() ?? false,
-    handleDialogKeydown: (e) => Boolean(boundPauseMenu?.handleDialogKeydown?.(e)),
+    handleDialogKeydown: (e) => {
+      if (e?.code === 'Escape' && boundReplayBar?.handleEscape?.()) {
+        e.preventDefault?.();
+        return true;
+      }
+      if (boundReplaysModal?.isOpen?.()) return Boolean(boundReplaysModal.handleKeydown(e));
+      return Boolean(boundPauseMenu?.handleDialogKeydown?.(e));
+    },
     handleStartNavKey: (e) => Boolean(boundStartScreen?.handleStartNavKey?.(e)),
-    navigateStartGamepad: (dx, dy) => boundStartScreen?.navigateGamepad?.(dx, dy) ?? null,
-    activateStartGamepad: () => Boolean(boundStartScreen?.activateGamepad?.()),
+    navigateStartGamepad: (dx, dy) =>
+      boundReplaysModal?.isOpen?.() ? null : (boundStartScreen?.navigateGamepad?.(dx, dy) ?? null),
+    activateStartGamepad: () =>
+      boundReplaysModal?.isOpen?.() ? false : Boolean(boundStartScreen?.activateGamepad?.()),
     navigatePauseGamepad: (dx, dy) => Boolean(boundPauseMenu?.navigateGamepad?.(dx, dy)),
     activatePauseGamepad: () => Boolean(boundPauseMenu?.activateGamepad?.()),
     backPauseGamepad: () => Boolean(boundPauseMenu?.backGamepad?.()),

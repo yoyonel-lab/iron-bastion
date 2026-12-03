@@ -372,6 +372,14 @@ export function createStartScreenController({
     if (watchBtn) watchBtn.classList?.toggle?.('is-hidden', !hasSavedReplay());
   }
 
+  function syncCloudBadge(count) {
+    const badge = doc?.getElementById?.('my-replays-badge');
+    if (!badge) return;
+    const n = Number.isFinite(count) ? Math.max(0, count | 0) : 0;
+    badge.textContent = n > 0 ? String(n) : '';
+    badge.classList?.toggle?.('is-hidden', n <= 0);
+  }
+
   function showReplayNotice(text) {
     const noteEl = doc?.getElementById?.('last-run-note');
     if (!noteEl) return;
@@ -525,6 +533,7 @@ export function createStartScreenController({
     syncAudioChips,
     syncInputChip,
     syncReplayButtons,
+    syncCloudBadge,
     showReplayNotice,
     renderProgress,
     recordMissionEnd,

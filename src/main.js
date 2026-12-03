@@ -8,7 +8,7 @@ import { createCommandBus, CMD } from './core/commandBus.js';
 import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from './core/sessionFsm.js';
 import { createOutbox } from './core/outbox.js';
 import { createTickInputQueue } from './core/tickInputQueue.js';
-import { hasSavedLocalReplay } from './core/replayFormat.js';
+import { hasSavedLocalReplay, parseCloudReplayParam } from './core/replayFormat.js';
 import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createDynamicResScaler } from './app/dynamicResScaler.js';
@@ -17,6 +17,7 @@ import { createProfilerProvider } from './app/profilerProvider.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
+import { createReplayCloudClient } from './app/replayCloud.js';
 import { createReplayRecorder } from './app/replayRecorder.js';
 import { createReplayBarAdapter, createReplaySessionActions } from './app/replaySession.js';
 import { createDebugApi } from './app/debugApi.js';
@@ -50,6 +51,8 @@ import { createShipPreview } from './graphics/shipPreview.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { createStartScreenController } from './ui/startScreen.js';
+import { createReplayHistoryModal } from './ui/replayHistoryModal.js';
+import { formatCloudReplayFilename } from './ui/replayFileIo.js';
 import { mountVersionUi } from './ui/versionBadge.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -430,47 +433,84 @@ async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell
   if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
-async function launchReplayMode({
+async function mountIbr2ReplayBarIfInteractive({
+  started,
+  captureMode,
   replay,
   replayRecorder,
   state,
   sessionFsm,
   photo,
-  replayUrl,
+  mountReplayBar,
   loopRef,
   splash,
-  captureMode,
-  audio,
-  mountReplayBar,
-  exposeDebugApi,
 }) {
+  if (started && !captureMode) {
+    const controller = createReplayBarAdapter({
+      initialKind: 'ibr2',
+      replay,
+      replayRecorder,
+      state,
+      sessionFsm,
+      photo,
+    });
+    await mountReplayBar(() => controller.restart(), controller);
+  }
+  if (!captureMode) loopRef.start();
+  if (!started) splash.revealStartMenu();
+}
+
+async function launchCloudReplayBootstrap(ctx, cloudId) {
+  let started = false;
+  try {
+    const scope = ctx.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'player';
+    const res = await ctx.replay.loadCloudReplay(cloudId, {
+      replayCloud: ctx.replayCloud,
+      replayRecorder: ctx.replayRecorder,
+      scope,
+      fixedVisualStep: false,
+    });
+    started = Boolean(res?.ok);
+    if (!started) console.warn('Cloud replay unavailable or unauthorized:', res?.error || 'unknown');
+  } catch (err) {
+    console.error('Cloud replay bootstrap failed:', err);
+  }
+  await mountIbr2ReplayBarIfInteractive({ ...ctx, started });
+}
+
+async function launchLastReplayBootstrap(ctx) {
+  let started = false;
+  try {
+    const res = await ctx.replayRecorder?.replayLastRun?.({ fixedVisualStep: false });
+    started = Boolean(res?.ok);
+    if (!started) console.warn('No saved local replay found yet. Play a run with `task play` first.');
+  } catch (err) {
+    console.error('Last replay bootstrap failed:', err);
+  }
+  await mountIbr2ReplayBarIfInteractive({ ...ctx, started });
+}
+
+async function launchReplayMode(ctx) {
+  const {
+    replay,
+    replayRecorder,
+    state,
+    sessionFsm,
+    photo,
+    replayUrl,
+    loopRef,
+    splash,
+    captureMode,
+    audio,
+    mountReplayBar,
+    exposeDebugApi,
+  } = ctx;
   splash.dismissImmediate();
   exposeDebugApi();
   await audio?.ensureLevel2Scores?.();
-  if (replayUrl === 'last') {
-    let started = false;
-    try {
-      const res = await replayRecorder?.replayLastRun?.({ fixedVisualStep: false });
-      started = Boolean(res?.ok);
-      if (!started) console.warn('No saved local replay found yet. Play a run with `task play` first.');
-    } catch (err) {
-      console.error('Last replay bootstrap failed:', err);
-    }
-    if (started && !captureMode) {
-      const controller = createReplayBarAdapter({
-        initialKind: 'ibr2',
-        replay,
-        replayRecorder,
-        state,
-        sessionFsm,
-        photo,
-      });
-      await mountReplayBar(() => controller.restart(), controller);
-    }
-    if (!captureMode) loopRef.start();
-    if (!started) splash.revealStartMenu();
-    return;
-  }
+  const cloudId = parseCloudReplayParam(replayUrl);
+  if (cloudId) return launchCloudReplayBootstrap(ctx, cloudId);
+  if (replayUrl === 'last') return launchLastReplayBootstrap(ctx);
   try {
     await replay.loadReplayFromUrl(replayUrl);
     if (!captureMode) {
@@ -494,6 +534,7 @@ async function launchReplayMode({
 async function launchInitialMode({
   replay,
   replayRecorder,
+  replayCloud,
   state,
   sessionFsm,
   photo,
@@ -526,10 +567,12 @@ async function launchInitialMode({
     await launchReplayMode({
       replay,
       replayRecorder,
+      replayCloud,
       state,
       sessionFsm,
       photo,
       replayUrl,
+      urlParams,
       loopRef,
       splash,
       captureMode,
@@ -819,6 +862,27 @@ async function boot() {
     getVersionInfo: () => versionInfo,
   });
 
+  const replayCloud = createReplayCloudClient({
+    settings,
+    getUploadContext: () => telemetryRef?.getUploadContext?.() ?? null,
+    urlParams,
+    onSyncStatusChange: (syncState) => {
+      uiShellRef?.syncCloudStatus?.(syncState);
+      if (syncState.status === 'synced' || syncState.status === 'queued') {
+        replayCloud
+          .listMyReplays({ limit: 1 })
+          .then((res) => {
+            if (res?.ok) uiShellRef?.syncCloudBadge?.(Math.max(res.total || 0, res.pending?.length || 0));
+            else if (syncState.pending > 0) uiShellRef?.syncCloudBadge?.(syncState.pending);
+          })
+          .catch(() => {});
+      }
+    },
+  });
+  settingsStore.subscribe('ui', (cfg) => {
+    if (cfg.replayCloud !== false) replayCloud.flushOutbox().catch(() => {});
+  });
+
   const hasAvailableReplay = () => (replayRecorderRef ? replayRecorderRef.hasLastReplay() : hasSavedLocalReplay());
   const endScreen = createEndScreenController({ hasSavedReplay: hasAvailableReplay });
   const sectorBanner = createSectorBannerController();
@@ -871,12 +935,14 @@ async function boot() {
     onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
     onMissionEnd: (info) => {
       if (replayRecorderRef?.isRecording?.()) {
+        const snapshot = replayRecorderRef.snapshotRecordingCopy();
         replayRecorderRef
           .saveLastReplay()
           .then((res) => {
             if (res?.ok) uiShell.syncReplayButtons?.(true);
           })
           .catch(() => {});
+        replayCloud.scheduleRunUpload({ recording: snapshot }).catch(() => {});
       }
       const isReplayMode = Boolean(
         sessionFsm.isReplaySession() ||
@@ -1092,11 +1158,49 @@ async function boot() {
     photo,
     getReplay: () => replayRef,
     getReplayRecorder: () => replayRecorderRef,
+    getReplayCloud: () => replayCloud,
     getAppController: () => appController,
     getLoopRef: () => loopRef,
     mountReplayBar,
     disposeReplayBar,
   });
+  const replaysModal = createReplayHistoryModal({
+    sound: audio,
+    listReplays: (opts) => replayCloud.listMyReplays(opts),
+    getLocalReplay: () => replayRecorderRef?.readLastReplaySummary?.() ?? null,
+    flushOutbox: (opts) => replayCloud.flushOutbox(opts),
+    isCloudEnabled: () => settings.replayCloud !== false,
+    onPlayReplay: (row) => {
+      if (row.local) {
+        replaysModal.close({ restoreFocus: false });
+        commandBus.dispatch(CMD.REPLAY_WATCH_LAST);
+        return;
+      }
+      const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
+      commandBus.dispatch(CMD.REPLAY_PLAY_CLOUD, { id: row.id, pendingBytes });
+    },
+    onDownloadReplay: (row) => {
+      if (row.local) {
+        commandBus.dispatch(CMD.REPLAY_SAVE_IBR2);
+        return;
+      }
+      const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
+      replayMenuActions
+        .downloadCloudReplay(row.id, { pendingBytes, filename: formatCloudReplayFilename(row) })
+        .catch(() => {});
+    },
+    onUploadLocal: async () => {
+      const payload = await replayRecorderRef?.readLastReplayForUpload?.();
+      if (!payload) return { ok: false };
+      return replayCloud.uploadNow({ ...payload, bypassAutoCheck: true });
+    },
+    onOpenImport: () => {
+      replaysModal.close({ restoreFocus: false });
+      uiShell.openImportPicker?.();
+    },
+    onCountChange: (count) => uiShell.syncCloudBadge?.(count),
+  });
+  uiShell.attachReplaysModal(replaysModal);
   appController = createAppController({
     commandBus,
     state,
@@ -1280,6 +1384,7 @@ async function boot() {
       return isCoarsePointer() || p === 'MOBILE' || p === 'PERF' || p === 'PERFORMANCE' ? 'mobile' : 'desktop';
     },
     getVersionInfo: () => versionInfo,
+    getGpuProfile: () => gfx.getGpuProfile?.()?.id || '',
     scene,
     sessionFsm,
     onBeforeSeek,
@@ -1364,6 +1469,7 @@ async function boot() {
       getLoopRef: () => loopRef,
       replay,
       replayRecorder,
+      replayCloud,
       sessionFsm,
       getVersionInfo: () => versionInfo,
       flushOutbox: () => outboxConsumer.flush(sim.outbox),
@@ -1374,6 +1480,7 @@ async function boot() {
   await launchInitialMode({
     replay,
     replayRecorder,
+    replayCloud,
     state,
     sessionFsm,
     photo,
@@ -1389,6 +1496,7 @@ async function boot() {
     startRevealMode: (lvl) => dbg.startRevealMode(lvl, () => appController?.returnToMissionSelect?.()),
   });
   telemetryRef?.noteBootReady?.();
+  replayCloud.noteBootReady();
 }
 
 boot().catch((err) => console.error('Iron Bastion boot failed:', err));

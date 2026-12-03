@@ -744,11 +744,19 @@ export function createReplayBar({
       scrubPreviewTick
     );
 
+    const compat = timeline?.simCompat;
+    const hasMismatch = Boolean(compat && compat.compatible === false && compat.warning);
     if (statusNotice && performance.now() < statusNoticeUntil) {
       badgeEl.textContent = statusNotice;
+      badgeEl.style.color = '#7de3ff';
+    } else if (hasMismatch) {
+      statusNotice = '';
+      badgeEl.textContent = `⚠ ${compat.warning} · ${formatReplayAudioBadge(bgm, paused)}`;
+      badgeEl.style.color = '#ffb020';
     } else {
       statusNotice = '';
       badgeEl.textContent = formatReplayAudioBadge(bgm, paused);
+      badgeEl.style.color = '#7de3ff';
     }
   }
 

@@ -90,6 +90,28 @@ export function createEndScreenController({
     doc.getElementById('btn-end-save-ibr2')?.classList?.toggle?.('is-hidden', !available);
   }
 
+  function syncCloudStatus(syncState) {
+    const el = doc?.getElementById?.('end-replay-sync-status');
+    if (!el) return;
+    const status = syncState?.status || 'idle';
+    const map = {
+      uploading: { text: 'CLOUD SYNCING…', cls: '' },
+      synced: { text: 'CLOUD SYNCED', cls: 'is-ok' },
+      queued: { text: syncState?.offline === false ? 'CLOUD RETRY QUEUED' : 'OFFLINE · QUEUED', cls: 'is-warn' },
+      rejected: { text: 'CLOUD SKIPPED', cls: 'is-warn' },
+    };
+    const info = map[status];
+    if (!info) {
+      el.textContent = '';
+      el.classList?.add?.('is-hidden');
+      return;
+    }
+    el.textContent = info.text;
+    el.classList?.remove?.('is-hidden');
+    el.classList?.toggle?.('is-ok', info.cls === 'is-ok');
+    el.classList?.toggle?.('is-warn', info.cls === 'is-warn');
+  }
+
   function show({ victory, showRetry, report }) {
     if (!doc) return;
     setElText(doc, 'end-eyebrow', report.eyebrow);
@@ -127,5 +149,5 @@ export function createEndScreenController({
     doc.getElementById('btn-retry-sector')?.classList?.add('is-hidden');
   }
 
-  return { show, hide, syncReplayButtons };
+  return { show, hide, syncReplayButtons, syncCloudStatus };
 }

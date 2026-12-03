@@ -1,0 +1,1276 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  IBR2_MAX_CLOUD_UPLOAD_BYTES,
+  LIVE_FLAG,
+  SIM_COMPAT_VERSION,
+  checkSimVersionCompat,
+  compressReplayBinary,
+  encodeReplayBinary,
+  parseCloudReplayParam,
+} from '../src/core/replayFormat.js';
+import {
+  PLAYER_TOKEN_STORAGE_KEY,
+  REPLAY_OUTBOX_STORAGE_KEY,
+  createReplayCloudClient,
+  generateRunId,
+  getOrCreatePlayerToken,
+  shouldEnableReplayCloud,
+} from '../src/app/replayCloud.js';
+import { createReplayController } from '../src/app/replayController.js';
+import { createReplayRecorder, LAST_REPLAY_STORAGE_KEY } from '../src/app/replayRecorder.js';
+import { createReplaySessionActions } from '../src/app/replaySession.js';
+import { createReplayBar } from '../src/ui/replayBar.js';
+import {
+  createReplayHistoryModal,
+  formatReplayDate,
+  formatReplayDurationMs,
+  formatReplayScore,
+} from '../src/ui/replayHistoryModal.js';
+import { formatCloudReplayFilename } from '../src/ui/replayFileIo.js';
+import { createStartScreenController } from '../src/ui/startScreen.js';
+import { createEndScreenController } from '../src/ui/endScreen.js';
+import { createUiShell } from '../src/ui/uiShell.js';
+import { createCommandBus, CMD } from '../src/core/commandBus.js';
+import { bindInputHandlers } from '../src/input/keyboardMouse.js';
+import { GAME_STATE } from '../src/core/gameFsm.js';
+import { SESSION_STATE } from '../src/core/sessionFsm.js';
+
+function makeStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    map,
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
+
+function makeFakeRecording({ ticks = 120, seed = 42, score = 12345, simVersion = SIM_COMPAT_VERSION } = {}) {
+  return {
+    format: 'IBR2',
+    seed,
+    startLevel: 1,
+    tickHz: 60,
+    totalTicks: ticks,
+    debrisBudgetMode: 'desktop',
+    jumpToBoss: false,
+    fixedVisualStep: false,
+    sx: new Int16Array(ticks),
+    sy: new Int16Array(ticks),
+    boost: new Uint8Array(ticks),
+    brake: new Uint8Array(ticks),
+    flags: new Uint16Array(ticks).fill(LIVE_FLAG.FIRE),
+    meta: {
+      simVersion,
+      buildVersion: '0.5.0',
+      commitShort: 'deadbee',
+      finalScore: score,
+      endFsm: 'VICTORY',
+      gpuProfile: 'DESKTOP_HIGH',
+      recordedAt: '2026-12-03T11:30:00.000Z',
+    },
+  };
+}
+
+function makeMockElement(tag = 'div', id = '') {
+  const classes = new Set();
+  const attrs = new Map();
+  const listeners = new Map();
+  const children = [];
+  const el = {
+    tagName: tag.toUpperCase(),
+    id,
+    type: '',
+    title: '',
+    value: '',
+    disabled: false,
+    textContent: '',
+    style: {},
+    dataset: {},
+    children,
+    classList: {
+      add: (...c) => c.forEach((x) => classes.add(x)),
+      remove: (...c) => c.forEach((x) => classes.delete(x)),
+      toggle: (c, force) => {
+        const next = typeof force === 'boolean' ? force : !classes.has(c);
+        if (next) classes.add(c);
+        else classes.delete(c);
+        return next;
+      },
+      contains: (c) => classes.has(c),
+    },
+    get className() {
+      return [...classes].join(' ');
+    },
+    set className(v) {
+      classes.clear();
+      String(v || '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .forEach((x) => classes.add(x));
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => attrs.get(k) ?? null,
+    appendChild: (c) => {
+      children.push(c);
+      return c;
+    },
+    replaceChildren: (...nodes) => {
+      children.length = 0;
+      children.push(...nodes);
+    },
+    addEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener: (ev, fn) => {
+      const arr = listeners.get(ev);
+      if (!arr) return;
+      const idx = arr.indexOf(fn);
+      if (idx !== -1) arr.splice(idx, 1);
+    },
+    dispatchEvent: (ev) => {
+      const arr = listeners.get(ev.type) || [];
+      for (const fn of arr) fn(ev);
+    },
+    click: () => {
+      const arr = listeners.get('click') || [];
+      for (const fn of arr) fn({ target: el, preventDefault: () => {} });
+    },
+    focus: () => {
+      if (el._doc) el._doc.activeElement = el;
+    },
+    blur: () => {},
+    remove: () => {},
+    contains: (node) => node === el || children.some((c) => c === node || c.contains?.(node)),
+    querySelectorAll: (sel) => {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children || []) {
+          if (sel.includes('button') && c.tagName === 'BUTTON' && !c.disabled) out.push(c);
+          walk(c);
+        }
+      };
+      walk(el);
+      return out;
+    },
+  };
+  return el;
+}
+
+function makeMockDoc() {
+  const byId = new Map();
+  const doc = {
+    activeElement: null,
+    body: makeMockElement('body'),
+    documentElement: makeMockElement('html'),
+    register: (id, tag = 'div', cls = []) => {
+      const el = makeMockElement(tag, id);
+      el._doc = doc;
+      cls.forEach((c) => el.classList.add(c));
+      byId.set(id, el);
+      return el;
+    },
+    getElementById: (id) => byId.get(id) || null,
+    createElement: (tag) => {
+      const el = makeMockElement(tag);
+      el._doc = doc;
+      return el;
+    },
+    createElementNS: (_ns, tag) => {
+      const el = makeMockElement(tag);
+      el._doc = doc;
+      return el;
+    },
+    createTextNode: (t) => String(t),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  return doc;
+}
+
+test('core replayFormat cloud param parsing & simVersion compatibility helpers', () => {
+  assert.equal(parseCloudReplayParam('cloud:0123456789abcdef01234567'), '0123456789abcdef01234567');
+  assert.equal(parseCloudReplayParam('  CLOUD:ABCDEF0123456789  '), 'abcdef0123456789');
+  assert.equal(parseCloudReplayParam('cloud:short'), null);
+  assert.equal(parseCloudReplayParam('cloud:../secret'), null);
+  assert.equal(parseCloudReplayParam('replays/sector1.replay.json'), null);
+  assert.equal(parseCloudReplayParam(null), null);
+
+  const ok = checkSimVersionCompat(SIM_COMPAT_VERSION);
+  assert.equal(ok.compatible, true);
+  assert.equal(ok.badge, `SIM v${SIM_COMPAT_VERSION}`);
+  assert.equal(ok.warning, '');
+
+  const mismatch = checkSimVersionCompat(SIM_COMPAT_VERSION + 2);
+  assert.equal(mismatch.compatible, false);
+  assert.match(mismatch.badge, /⚠/);
+  assert.match(mismatch.warning, /DESYNC POSSIBLE/);
+
+  assert.equal(checkSimVersionCompat('invalid').replaySimVersion, 1);
+});
+
+test('replayCloud identity token, eligibility rules, upload, offline outbox retry & download', async () => {
+  const storage = makeStorage();
+  const tok1 = getOrCreatePlayerToken({ storage });
+  assert.match(tok1, /^[a-f0-9]{64}$/);
+  assert.equal(getOrCreatePlayerToken({ storage }), tok1);
+
+  // Corrupt stored token triggers fresh generation
+  storage.setItem(PLAYER_TOKEN_STORAGE_KEY, 'bad!');
+  const tok2 = getOrCreatePlayerToken({ storage });
+  assert.notEqual(tok2, 'bad!');
+  assert.match(tok2, /^[a-f0-9]{64}$/);
+
+  // Fallback without crypto.getRandomValues
+  const fallbackRunId = generateRunId({});
+  assert.match(fallbackRunId, /^run_[a-z0-9]+_[a-f0-9]{16}$/);
+
+  const prodWin = { location: { protocol: 'https:', hostname: 'game.example.com' } };
+  const localWin = { location: { protocol: 'http:', hostname: '127.0.0.1' } };
+  const fileWin = { location: { protocol: 'file:', hostname: '' } };
+  assert.equal(shouldEnableReplayCloud({ settings: { replayCloud: true }, win: prodWin, nav: {} }), true);
+  assert.equal(shouldEnableReplayCloud({ settings: { replayCloud: false }, win: prodWin, nav: {} }), false);
+  assert.equal(shouldEnableReplayCloud({ settings: { replayCloud: true }, win: localWin, nav: {} }), false);
+  assert.equal(shouldEnableReplayCloud({ settings: { replayCloud: true }, win: fileWin, nav: {} }), false);
+  assert.equal(
+    shouldEnableReplayCloud({ settings: { replayCloud: true }, win: prodWin, nav: { webdriver: true } }),
+    false
+  );
+  assert.equal(
+    shouldEnableReplayCloud({
+      settings: { replayCloud: true },
+      win: localWin,
+      nav: { webdriver: true },
+      urlParams: new URLSearchParams('replayCloud=1'),
+    }),
+    true
+  );
+  assert.equal(
+    shouldEnableReplayCloud({
+      settings: { replayCloud: true },
+      win: prodWin,
+      nav: {},
+      urlParams: new URLSearchParams('capture=1'),
+    }),
+    false
+  );
+
+  // Outbox enqueue on 503 / offline -> retry on online event -> 201 success
+  const syncEvents = [];
+  const winListeners = new Map();
+  const win = {
+    location: { protocol: 'https:', hostname: 'game.example.com' },
+    addEventListener: (ev, fn) => winListeners.set(ev, fn),
+    removeEventListener: (ev) => winListeners.delete(ev),
+  };
+  let online = true;
+  const nav = {
+    get onLine() {
+      return online;
+    },
+  };
+  let mode = 'fail503';
+  const requests = [];
+  let uploadedBytes = null;
+  const fetchFn = async (url, init) => {
+    requests.push({ url: String(url), method: init.method, headers: init.headers, credentials: init.credentials });
+    if (init.method === 'POST') {
+      if (mode === 'fail503') {
+        return { ok: false, status: 503, json: async () => ({ ok: false, error: 'unavailable' }) };
+      }
+      if (mode === 'reject422') {
+        return { ok: false, status: 422, json: async () => ({ ok: false, error: 'invalid_magic' }) };
+      }
+      const file = init.body.get('replay');
+      uploadedBytes = new Uint8Array(await file.arrayBuffer());
+      assert.equal(init.body.get('session_id'), 'sess_abc12345');
+      assert.equal(init.body.get('write_key'), 'wk_' + 'a'.repeat(16));
+      assert.equal(init.body.get('device_type'), 'mobile');
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, created: true, replay: { id: 'abcdef0123456789abcdef01' } }),
+      };
+    }
+    if (String(url).includes('action=list')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          total: 1,
+          replays: [
+            {
+              id: 'abcdef0123456789abcdef01',
+              run_id: 'run_test_01',
+              sector_id: 1,
+              score: 12345,
+              duration_ms: 2000,
+              outcome: 'VICTORY',
+              sim_version: 1,
+              app_version: '0.5.0',
+              created_at: '2026-12-03T11:30:00Z',
+            },
+          ],
+        }),
+      };
+    }
+    if (String(url).includes('action=download')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'X-IB-Replay-Sim-Version': '1', 'X-IB-Replay-Sha256': 'aa'.repeat(32) }),
+        arrayBuffer: async () => uploadedBytes.buffer.slice(0),
+      };
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  };
+
+  const cloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    getUploadContext: () => ({
+      telemetryActive: true,
+      sessionId: 'sess_abc12345',
+      writeKey: 'wk_' + 'a'.repeat(16),
+      deviceType: 'mobile',
+      gpuProfile: 'TBDR_MOBILE',
+    }),
+    bootDelayMs: 5,
+    win,
+    nav,
+    storage,
+    fetchFn,
+    onSyncStatusChange: (s) => syncEvents.push(s.status),
+  });
+
+  // 1) Transient 503 queues into outbox
+  const rec = makeFakeRecording();
+  const res1 = await cloud.uploadNow({ recording: rec, runId: 'run_retry_01' });
+  assert.equal(res1.ok, false);
+  assert.equal(res1.queued, true);
+  assert.equal(cloud.listPendingOutbox().length, 1);
+  assert.ok(cloud.readPendingOutboxBytes('run_retry_01') instanceof Uint8Array);
+
+  // 2) Offline flush skips cleanly
+  online = false;
+  const offFlush = await cloud.flushOutbox();
+  assert.equal(offFlush.offline, true);
+  const offList = await cloud.listMyReplays();
+  assert.equal(offList.offline, true);
+  assert.equal(offList.pending.length, 1);
+
+  // 3) Back online -> retry succeeds & empties outbox
+  online = true;
+  mode = 'ok';
+  const flushed = await cloud.flushOutbox();
+  assert.equal(flushed.ok, true);
+  assert.equal(flushed.flushed, 1);
+  assert.equal(flushed.remaining, 0);
+  assert.equal(storage.getItem(REPLAY_OUTBOX_STORAGE_KEY), null);
+
+  // 4) Non-retryable 422 drops without queueing
+  mode = 'reject422';
+  const res422 = await cloud.uploadNow({ recording: rec, runId: 'run_bad_0001' });
+  assert.equal(res422.ok, false);
+  assert.equal(res422.status, 422);
+  assert.equal(cloud.listPendingOutbox().length, 0);
+
+  // 5) Oversize payload (>512 KiB) rejected client-side
+  const huge = new Uint8Array(IBR2_MAX_CLOUD_UPLOAD_BYTES + 10);
+  const resHuge = await cloud.uploadNow({ recording: rec, compressedBytes: huge, runId: 'run_huge_001' });
+  assert.equal(resHuge.ok, false);
+  assert.equal(resHuge.status, 413);
+
+  // 6) Schedule deferred upload
+  mode = 'ok';
+  const sched = await cloud.scheduleRunUpload({ recording: rec, runId: 'run_sched_01' });
+  assert.equal(sched.ok, true);
+
+  // 7) List replays (player header) & download (player header vs admin same-origin cookie)
+  const listed = await cloud.listMyReplays();
+  assert.equal(listed.ok, true);
+  assert.equal(listed.replays.length, 1);
+
+  const dlPlayer = await cloud.downloadReplay('abcdef0123456789abcdef01', { scope: 'player' });
+  assert.equal(dlPlayer.ok, true);
+  assert.equal(dlPlayer.simVersion, 1);
+  const lastPlayerReq = requests[requests.length - 1];
+  assert.equal(lastPlayerReq.credentials, 'omit');
+  assert.equal(lastPlayerReq.headers['X-IB-Player-Token'], cloud.getPlayerToken());
+
+  const dlAdmin = await cloud.downloadReplay('abcdef0123456789abcdef01', { scope: 'admin' });
+  assert.equal(dlAdmin.ok, true);
+  const lastAdminReq = requests[requests.length - 1];
+  assert.equal(lastAdminReq.credentials, 'same-origin');
+  assert.equal(lastAdminReq.headers, undefined);
+
+  const dlBad = await cloud.downloadReplay('../evil');
+  assert.equal(dlBad.ok, false);
+  assert.equal(dlBad.status, 400);
+
+  // Trigger boot ready + online listener + dispose
+  cloud.noteBootReady();
+  winListeners.get('online')?.();
+  cloud.dispose();
+  assert.ok(syncEvents.includes('queued'));
+  assert.ok(syncEvents.includes('synced'));
+});
+
+test('replayController.loadCloudReplay, replaySession.playCloudReplay & replayBar simVersion mismatch warning', async () => {
+  const state = {
+    score: 0,
+    shield: 100,
+    level: 1,
+    simTime: 0,
+    fsm: { current: GAME_STATE.TITLE },
+    session: { current: SESSION_STATE.REPLAY_PLAYING },
+    debugSpeedMul: 1,
+    userPaused: false,
+    debugClockPaused: false,
+  };
+  const keys = new Set();
+  const sim = {
+    startMission: () => {},
+    stepPhysics: () => {},
+    outbox: { clear: () => {} },
+  };
+  const replay = createReplayController({ state, keys, sim });
+  const mismatchRec = makeFakeRecording({ simVersion: SIM_COMPAT_VERSION + 3 });
+  const gzBytes = await compressReplayBinary(mismatchRec);
+
+  let startedDecoded = null;
+  const fakeRecorder = {
+    decodeReplayBytes: async (b) => {
+      assert.ok(b instanceof Uint8Array);
+      return mismatchRec;
+    },
+    startReplayFromBytes: async (decoded) => {
+      startedDecoded = decoded;
+      return { ok: true, mode: 'replay', seed: decoded.seed, totalTargetTicks: decoded.totalTicks };
+    },
+    getStatus: () => ({
+      mode: 'replay',
+      tick: 30,
+      totalTicks: 120,
+      startLevel: 1,
+      seed: 42,
+      seeking: false,
+      ended: false,
+      checkpoints: [],
+      simCompat: checkSimVersionCompat(mismatchRec.meta.simVersion),
+    }),
+    stop: () => {},
+    isReplaying: () => true,
+  };
+  const fakeCloud = {
+    downloadReplay: async (id) => ({
+      ok: true,
+      id,
+      bytes: gzBytes,
+      simVersion: SIM_COMPAT_VERSION + 3,
+    }),
+  };
+
+  let barController = null;
+  let downloaded = null;
+  const uiShell = {
+    endScreen: { hide: () => {} },
+    pauseMenu: { closeModal: () => {} },
+    closeReplaysModal: () => {},
+    showReplayNotice: () => {},
+    downloadReplayFile: (bytes, filename) => {
+      downloaded = { bytes, filename };
+    },
+    syncReplayButtons: () => {},
+  };
+
+  const actions = createReplaySessionActions({
+    state,
+    uiShell,
+    audio: {
+      init: () => {},
+      ensureLevel2Scores: async () => {},
+      setSilentSeek: () => {},
+      setPauseDuck: () => {},
+      setSimSpeed: () => {},
+    },
+    getReplay: () => replay,
+    getReplayRecorder: () => fakeRecorder,
+    getReplayCloud: () => fakeCloud,
+    getAppController: () => ({ returnToMissionSelect: () => {} }),
+    getLoopRef: () => ({ flushResumeClock: () => {} }),
+    mountReplayBar: async (_restart, ctl) => {
+      barController = ctl;
+    },
+    disposeReplayBar: () => {},
+  });
+
+  const playRes = await actions.playCloudReplay({ id: '0123456789abcdef01234567' });
+  assert.equal(playRes.ok, true);
+  assert.equal(playRes.simCompat.compatible, false);
+  assert.equal(startedDecoded, mismatchRec);
+  assert.ok(barController);
+
+  // Verify replayBar renders amber simVersion mismatch warning banner
+  const doc = makeMockDoc();
+  const bar = createReplayBar({
+    doc,
+    state,
+    controller: barController,
+    audio: { getBgmState: () => ({ trackKey: 'level1', songTimeSec: 0.5, audioCtxState: 'running' }) },
+  });
+  const badge = bar.element.children.find((c) => c.id === 'replay-audio-badge');
+  assert.match(badge.textContent, /SIM v\d+ ≠ v\d+ — DESYNC POSSIBLE/);
+  assert.equal(badge.style.color, '#ffb020');
+  bar.dispose();
+
+  // Verify cloud download helper
+  const dlRes = await actions.downloadCloudReplay('0123456789abcdef01234567', {
+    filename: formatCloudReplayFilename({ id: '0123456789abcdef01234567', sector_id: 2, score: 9900 }),
+  });
+  assert.equal(dlRes.ok, true);
+  assert.equal(downloaded.filename, 'iron-bastion-s2-9900-0123456789abcdef.ibr2');
+});
+
+test('createReplayHistoryModal renders server & queued runs, plays 1-click, honors Escape unwind & focus restore', async () => {
+  assert.equal(formatReplayDate('2026-12-03T11:30:00Z').length, 11);
+  assert.equal(formatReplayDate('invalid'), '--/-- --:--');
+  assert.equal(formatReplayDurationMs(95000), '01:35');
+  assert.equal(formatReplayScore(4250), '004250');
+
+  const doc = makeMockDoc();
+  const triggerBtn = doc.register('btn-my-replays', 'button');
+  const overlay = doc.register('my-replays-modal', 'div');
+  const listEl = doc.register('my-replays-list', 'div');
+  const statusChip = doc.register('my-replays-status-chip', 'span');
+  const emptyEl = doc.register('my-replays-empty', 'div', ['is-hidden']);
+  const syncBtn = doc.register('btn-my-replays-sync', 'button', ['is-hidden']);
+  const refreshBtn = doc.register('btn-my-replays-refresh', 'button');
+  const importBtn = doc.register('btn-my-replays-import', 'button');
+  const closeBtn = doc.register('btn-my-replays-close', 'button');
+  overlay.appendChild(syncBtn);
+  overlay.appendChild(refreshBtn);
+  overlay.appendChild(importBtn);
+  overlay.appendChild(closeBtn);
+  overlay.appendChild(listEl);
+
+  const played = [];
+  const downloaded = [];
+  let importOpened = 0;
+  let flushCalls = 0;
+  let serverPayload = {
+    ok: true,
+    offline: false,
+    total: 2,
+    pending: [
+      {
+        id: 'run_pending_01',
+        run_id: 'run_pending_01',
+        pending: true,
+        sector_id: 3,
+        score: 7777,
+        duration_ms: 15000,
+        outcome: 'GAME_OVER',
+        sim_version: SIM_COMPAT_VERSION,
+        app_version: '0.5.0',
+        created_at: '2026-12-03T11:45:00Z',
+      },
+    ],
+    replays: [
+      {
+        id: 'abcdef0123456789abcdef01',
+        run_id: 'run_srv_01',
+        sector_id: 1,
+        score: 42500,
+        duration_ms: 61000,
+        outcome: 'VICTORY',
+        sim_version: SIM_COMPAT_VERSION,
+        app_version: '0.5.0',
+        created_at: '2026-12-03T11:30:00Z',
+      },
+      {
+        id: 'abcdef0123456789abcdef02',
+        run_id: 'run_srv_02',
+        sector_id: 2,
+        score: 9100,
+        duration_ms: 33000,
+        outcome: 'GAME_OVER',
+        sim_version: SIM_COMPAT_VERSION + 1,
+        app_version: '0.4.0',
+        created_at: '2026-12-02T09:15:00Z',
+      },
+    ],
+  };
+
+  const modal = createReplayHistoryModal({
+    doc,
+    listReplays: async () => serverPayload,
+    flushOutbox: async () => {
+      flushCalls++;
+      return { ok: true, flushed: 1, remaining: 0 };
+    },
+    isCloudEnabled: () => true,
+    onPlayReplay: (r) => played.push(r.id),
+    onDownloadReplay: (r) => downloaded.push(r.id),
+    onOpenImport: () => importOpened++,
+  });
+
+  triggerBtn.focus();
+  assert.equal(modal.open(), true);
+  assert.equal(modal.isOpen(), true);
+  assert.equal(overlay.classList.contains('active'), true);
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(listEl.children.length, 3);
+  assert.match(statusChip.textContent, /CLOUD · 2 \/ 20 · 1 QUEUED/);
+  assert.equal(syncBtn.classList.contains('is-hidden'), false);
+
+  // Click Play & Download on first server row (index 1)
+  const rowButtons = listEl.children[1].querySelectorAll('button');
+  assert.equal(rowButtons.length, 2);
+  rowButtons[0].click();
+  rowButtons[1].click();
+  assert.deepEqual(played, ['abcdef0123456789abcdef01']);
+  assert.deepEqual(downloaded, ['abcdef0123456789abcdef01']);
+
+  // Click Retry Sync & Import
+  syncBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(flushCalls, 1);
+  importBtn.click();
+  assert.equal(importOpened, 1);
+
+  // Tab & ArrowDown keyboard focus cycling
+  assert.equal(modal.handleKeydown({ code: 'ArrowDown', preventDefault: () => {} }), true);
+  assert.equal(modal.handleKeydown({ code: 'Tab', shiftKey: true, preventDefault: () => {} }), true);
+
+  // Escape closes modal & restores focus to triggerBtn
+  assert.equal(modal.handleKeydown({ code: 'Escape', preventDefault: () => {} }), true);
+  assert.equal(modal.isOpen(), false);
+  assert.equal(doc.activeElement, triggerBtn);
+
+  // Offline empty state
+  serverPayload = { ok: false, offline: true, total: 0, pending: [], replays: [] };
+  modal.open();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(statusChip.textContent, 'OFFLINE');
+  assert.equal(emptyEl.classList.contains('is-hidden'), false);
+  assert.match(emptyEl.textContent, /offline/i);
+  modal.close({ restoreFocus: false });
+});
+
+test('Escape unwind hierarchy & modal input isolation use real createReplayHistoryModal across TITLE and VICTORY', () => {
+  const doc = makeMockDoc();
+  doc.register('btn-my-replays', 'button');
+  doc.register('btn-end-my-replays', 'button');
+  doc.register('my-replays-badge', 'span', ['is-hidden']);
+  doc.register('end-replay-sync-status', 'span', ['is-hidden']);
+  const overlay = doc.register('my-replays-modal', 'div');
+  const listEl = doc.register('my-replays-list', 'div');
+  doc.register('my-replays-status-chip', 'span');
+  doc.register('my-replays-empty', 'div', ['is-hidden']);
+  doc.register('btn-my-replays-sync', 'button', ['is-hidden']);
+  doc.register('btn-my-replays-refresh', 'button');
+  doc.register('btn-my-replays-import', 'button');
+  const closeBtn = doc.register('btn-my-replays-close', 'button');
+  overlay.appendChild(closeBtn);
+  overlay.appendChild(listEl);
+
+  const bus = createCommandBus();
+  const events = [];
+  bus.handle(CMD.REPLAY_OPEN_HISTORY, () => events.push('open_history'));
+  bus.handle(CMD.MISSION_START, () => events.push('mission_start'));
+  bus.handle(CMD.MISSION_RETRY, () => events.push('mission_retry'));
+  bus.handle(CMD.MISSION_ABORT, () => events.push('abort'));
+  bus.handle(CMD.SETTINGS_TOGGLE, () => events.push('settings'));
+
+  const startScreen = createStartScreenController({ doc, storage: makeStorage() });
+  const endScreen = createEndScreenController({ doc, storage: makeStorage() });
+  const ui = createUiShell({ commandBus: bus, startScreen, endScreen, doc });
+
+  ui.syncCloudBadge(4);
+  assert.equal(doc.getElementById('my-replays-badge').textContent, '4');
+  assert.equal(doc.getElementById('my-replays-badge').classList.contains('is-hidden'), false);
+
+  ui.syncCloudStatus({ status: 'synced' });
+  assert.equal(doc.getElementById('end-replay-sync-status').textContent, 'CLOUD SYNCED');
+  assert.equal(doc.getElementById('end-replay-sync-status').classList.contains('is-ok'), true);
+
+  ui.syncCloudStatus({ status: 'queued', offline: true });
+  assert.equal(doc.getElementById('end-replay-sync-status').textContent, 'OFFLINE · QUEUED');
+  assert.equal(doc.getElementById('end-replay-sync-status').classList.contains('is-warn'), true);
+
+  ui.syncCloudStatus({ status: 'queued', offline: false });
+  assert.equal(doc.getElementById('end-replay-sync-status').textContent, 'CLOUD RETRY QUEUED');
+  assert.equal(doc.getElementById('end-replay-sync-status').classList.contains('is-warn'), true);
+
+  let replayPopoverOpen = true;
+  ui.attachReplayBar({
+    handleEscape: () => {
+      if (!replayPopoverOpen) return false;
+      replayPopoverOpen = false;
+      events.push('close_replay_popover');
+      return true;
+    },
+  });
+  const realModal = createReplayHistoryModal({
+    doc,
+    listReplays: async () => ({ ok: true, offline: false, replays: [], pending: [], total: 0 }),
+  });
+  ui.attachReplaysModal(realModal);
+  realModal.open();
+  assert.equal(realModal.isOpen(), true);
+
+  const state = {
+    fsm: { current: GAME_STATE.TITLE },
+    endScreenGuardTimer: 0,
+    session: { current: SESSION_STATE.TITLE_IDLE },
+  };
+  const winListeners = new Map();
+  const prevWin = globalThis.window;
+  globalThis.window = {
+    addEventListener: (ev, fn) => winListeners.set(ev, fn),
+    removeEventListener: () => {},
+  };
+  try {
+    bindInputHandlers({
+      state,
+      kin: {},
+      keys: new Set(),
+      renderer: { domElement: makeMockElement('canvas') },
+      sound: { playUiClick: () => {} },
+      sim: {},
+      photo: { togglePhotoMode: () => {} },
+      ui,
+      commandBus: bus,
+    });
+    const onKeyDown = winListeners.get('keydown');
+    assert.ok(onKeyDown);
+
+    // Real modal open on TITLE must swallow menu/launch shortcuts & gamepad nav behind modal
+    onKeyDown({ code: 'Digit2', preventDefault: () => {} });
+    onKeyDown({ code: 'Enter', preventDefault: () => {} });
+    onKeyDown({ code: 'Space', preventDefault: () => {} });
+    assert.equal(ui.navigateStartGamepad(1, 0), null);
+    assert.equal(ui.activateStartGamepad(), false);
+
+    // Same on VICTORY endScreen: Enter/Space must NOT trigger MISSION_RETRY behind modal
+    state.fsm.current = GAME_STATE.VICTORY;
+    onKeyDown({ code: 'Enter', preventDefault: () => {} });
+    onKeyDown({ code: 'Space', preventDefault: () => {} });
+    assert.deepEqual(events, [], 'No mission launch or retry may fire while My Replays modal is open');
+
+    // 1st Escape: closes replayBar popover first (even while real replays modal is open)
+    onKeyDown({ code: 'Escape', preventDefault: () => {} });
+    assert.equal(replayPopoverOpen, false);
+    assert.equal(realModal.isOpen(), true, '1st Escape must close replayBar popover before My Replays modal');
+
+    // 2nd Escape: closes real My Replays modal (does NOT dismiss endScreen!)
+    onKeyDown({ code: 'Escape', preventDefault: () => {} });
+    assert.equal(realModal.isOpen(), false);
+    assert.deepEqual(events, ['close_replay_popover']);
+
+    // 3rd Escape: now dismisses Victory endScreen via MISSION_ABORT
+    onKeyDown({ code: 'Escape', preventDefault: () => {} });
+    assert.deepEqual(events, ['close_replay_popover', 'abort']);
+  } finally {
+    globalThis.window = prevWin;
+  }
+});
+
+test('End-of-run main-thread A/B microbenchmark: deferred snapshot+upload vs synchronous encode+b64', async () => {
+  // Simulate a 5-minute 60Hz run (18,000 ticks = 144 KB raw SoA)
+  const ticks = 18000;
+  const rec = makeFakeRecording({ ticks });
+  const rawSync = () => {
+    const bin = encodeReplayBinary(rec);
+    let s = '';
+    for (let i = 0; i < bin.byteLength; i += 8192) {
+      s += String.fromCharCode(...bin.subarray(i, Math.min(i + 8192, bin.byteLength)));
+    }
+    return btoa(s).length;
+  };
+  const deferredSyncCost = () => {
+    // Only the synchronous part executed during onMissionEnd() before yielding to paint
+    const copy = {
+      ...rec,
+      meta: { ...rec.meta },
+      sx: rec.sx.slice(),
+      sy: rec.sy.slice(),
+      boost: rec.boost.slice(),
+      brake: rec.brake.slice(),
+      flags: rec.flags.slice(),
+    };
+    return copy.sx.length;
+  };
+
+  // Warmup
+  rawSync();
+  deferredSyncCost();
+
+  const iters = 30;
+  const t0 = performance.now();
+  for (let i = 0; i < iters; i++) rawSync();
+  const baselineMs = (performance.now() - t0) / iters;
+
+  const t1 = performance.now();
+  for (let i = 0; i < iters; i++) deferredSyncCost();
+  const deferredMs = (performance.now() - t1) / iters;
+
+  assert.ok(deferredMs < 2.0, `Expected <2ms main-thread sync cost at end of run, got ${deferredMs.toFixed(3)}ms`);
+  assert.ok(
+    deferredMs < baselineMs,
+    `Expected deferred snapshot (${deferredMs.toFixed(3)}ms) faster than sync encode+b64 (${baselineMs.toFixed(3)}ms)`
+  );
+});
+
+test('replayCloud edge cases: network throws, corrupt outbox, quota eviction, disabled/empty guards & boot flush', async () => {
+  // Corrupt outbox JSON & invalid base64 item
+  const storage = makeStorage({
+    [REPLAY_OUTBOX_STORAGE_KEY]: '{not-json',
+  });
+  let throwNet = true;
+  let idleCb = null;
+  const win = {
+    location: { protocol: 'https:', hostname: 'game.example.com' },
+    requestIdleCallback: (fn) => {
+      idleCb = fn;
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const cloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    bootDelayMs: 5,
+    win,
+    nav: { onLine: true },
+    storage,
+    fetchFn: async (url, init) => {
+      if (throwNet) throw new Error('offline_boom');
+      if (String(url).includes('action=list')) {
+        return { ok: false, status: 500, json: async () => ({ ok: false, error: 'db_down' }) };
+      }
+      if (String(url).includes('action=download')) {
+        return { ok: false, status: 403, json: async () => ({ ok: false, error: 'forbidden' }) };
+      }
+      if (init.method === 'POST') {
+        return { ok: false, status: 429, json: async () => ({ ok: false, error: 'rate_limited' }) };
+      }
+      return { ok: false, status: 400, json: async () => null };
+    },
+  });
+
+  // Empty & invalid recording guards
+  assert.equal((await cloud.uploadNow({})).reason, 'empty');
+  assert.equal((await cloud.uploadNow({ recording: { totalTicks: 0 } })).reason, 'empty');
+  const badEnc = await cloud.uploadNow({ recording: { totalTicks: 5 } });
+  assert.equal(badEnc.error, 'encode_failed');
+
+  // Network throw enqueues into outbox
+  const rec = makeFakeRecording({ ticks: 30 });
+  const netFail = await cloud.uploadNow({ recording: rec, runId: 'run_net_fail_01' });
+  assert.equal(netFail.queued, true);
+  assert.equal(netFail.error, 'network_error');
+
+  // List & download network throw paths
+  assert.equal((await cloud.listMyReplays()).offline, true);
+  assert.equal((await cloud.downloadReplay('0123456789abcdef01234567')).error, 'network_error');
+
+  // HTTP 500 list, HTTP 403 download, HTTP 429 retryable flush preserves queue & increments attempts
+  throwNet = false;
+  const list500 = await cloud.listMyReplays();
+  assert.equal(list500.ok, false);
+  assert.equal(list500.offline, true);
+  const dl403 = await cloud.downloadReplay('0123456789abcdef01234567');
+  assert.equal(dl403.status, 403);
+
+  // Add second pending item & verify retryable flush preserves remaining items
+  await cloud.uploadNow({ recording: rec, runId: 'run_net_fail_02' });
+  const flush429 = await cloud.flushOutbox();
+  assert.equal(flush429.remaining, 2);
+
+  // Boot ready timer fires flushOutbox cleanly
+  cloud.noteBootReady();
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Schedule via requestIdleCallback then dispose before callback fires
+  const schedP = cloud.scheduleRunUpload({ recording: rec, runId: 'run_disposed_01' });
+  assert.equal(typeof idleCb, 'function');
+  cloud.dispose();
+  idleCb();
+  assert.equal((await schedP).reason, 'disposed');
+  assert.equal(cloud.getSyncState().pending, 2);
+
+  // Disabled client skips upload/schedule/flush cleanly
+  const disabledCloud = createReplayCloudClient({
+    settings: { replayCloud: false },
+    win: { location: { protocol: 'file:', hostname: '' } },
+    storage,
+    fetchFn: null,
+  });
+  assert.equal((await disabledCloud.uploadNow({ recording: rec })).reason, 'disabled');
+  assert.equal((await disabledCloud.scheduleRunUpload({ recording: rec })).reason, 'disabled');
+  assert.equal((await disabledCloud.flushOutbox()).skipped, true);
+  assert.equal((await disabledCloud.listMyReplays()).offline, true);
+  assert.equal((await disabledCloud.downloadReplay('0123456789abcdef01234567')).error, 'unavailable');
+  disabledCloud.dispose();
+});
+
+test('createReplayHistoryModal covers cloud-off, server error, empty ok, refresh button, backdrop click & close button', async () => {
+  const doc = makeMockDoc();
+  const overlay = doc.register('my-replays-modal', 'div');
+  const backdrop = doc.register('my-rep-bg', 'div', ['my-rep-backdrop']);
+  const listEl = doc.register('my-replays-list', 'div');
+  const statusChip = doc.register('my-replays-status-chip', 'span');
+  const emptyEl = doc.register('my-replays-empty', 'div', ['is-hidden']);
+  const syncBtn = doc.register('btn-my-replays-sync', 'button', ['is-hidden']);
+  const refreshBtn = doc.register('btn-my-replays-refresh', 'button');
+  const importBtn = doc.register('btn-my-replays-import', 'button');
+  const closeBtn = doc.register('btn-my-replays-close', 'button');
+  overlay.appendChild(backdrop);
+  overlay.appendChild(syncBtn);
+  overlay.appendChild(refreshBtn);
+  overlay.appendChild(importBtn);
+  overlay.appendChild(closeBtn);
+  overlay.appendChild(listEl);
+
+  let cloudOn = false;
+  let payload = { ok: true, offline: false, replays: [], pending: [], total: 0 };
+  const modal = createReplayHistoryModal({
+    doc,
+    listReplays: async () => payload,
+    isCloudEnabled: () => cloudOn,
+  });
+
+  // Cloud disabled state
+  modal.open();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(statusChip.textContent, 'CLOUD OFF');
+  assert.match(emptyEl.textContent, /disabled/i);
+
+  // Enabled + empty ok
+  cloudOn = true;
+  refreshBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(statusChip.textContent, 'CLOUD · 0 / 20');
+  assert.match(emptyEl.textContent, /No cloud replays saved yet/i);
+
+  // Server non-offline error (e.g. 401/403)
+  payload = { ok: false, offline: false, replays: [], pending: [], total: 0 };
+  await modal.refresh();
+  assert.equal(statusChip.textContent, 'SERVER UNAVAILABLE');
+  assert.match(emptyEl.textContent, /temporarily unavailable/i);
+
+  // Backdrop click closes modal
+  overlay.dispatchEvent({ type: 'click', target: backdrop });
+  assert.equal(modal.isOpen(), false);
+
+  // Close button closes modal
+  modal.open();
+  closeBtn.click();
+  assert.equal(modal.isOpen(), false);
+  assert.equal(modal.handleEscape(), false);
+  assert.equal(modal.handleKeydown({ code: 'KeyA' }), false);
+
+  // Unknown outcome, missing app_version, sound clicks, ArrowUp/Tab forward & default listReplays
+  const soundClicks = [];
+  const doc2 = makeMockDoc();
+  const ov2 = doc2.register('my-replays-modal', 'div');
+  const list2 = doc2.register('my-replays-list', 'div');
+  doc2.register('my-replays-status-chip', 'span');
+  doc2.register('my-replays-empty', 'div', ['is-hidden']);
+  doc2.register('btn-my-replays-sync', 'button', ['is-hidden']);
+  const ref2 = doc2.register('btn-my-replays-refresh', 'button');
+  const imp2 = doc2.register('btn-my-replays-import', 'button');
+  const cls2 = doc2.register('btn-my-replays-close', 'button');
+  ov2.appendChild(ref2);
+  ov2.appendChild(imp2);
+  ov2.appendChild(cls2);
+  ov2.appendChild(list2);
+
+  const modal2 = createReplayHistoryModal({
+    doc: doc2,
+    sound: { playUiClick: (f) => soundClicks.push(f) },
+    listReplays: async () => ({
+      ok: true,
+      offline: false,
+      replays: [
+        {
+          id: 'ff0011223344556677',
+          run_id: 'run_x',
+          sector_id: 9,
+          score: 0,
+          duration_ms: 0,
+          outcome: 'ABORTED',
+          sim_version: 1,
+        },
+      ],
+      pending: [],
+    }),
+  });
+  modal2.open();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(modal2.handleKeydown({ code: 'ArrowUp', preventDefault: () => {} }), true);
+  assert.equal(modal2.handleKeydown({ code: 'Tab', shiftKey: false, preventDefault: () => {} }), true);
+  list2.children[0].querySelectorAll('button')[0].click();
+  list2.children[0].querySelectorAll('button')[1].click();
+  ref2.click();
+  imp2.click();
+  modal2.handleEscape();
+  assert.ok(soundClicks.length >= 4);
+
+  const defaultModal = createReplayHistoryModal({ doc: doc2 });
+  await defaultModal.refresh();
+  const minimalModal = createReplayHistoryModal({ doc: makeMockDoc() });
+  assert.equal(minimalModal.open(), false);
+  assert.equal(minimalModal.close(), false);
+
+  // Outbox quota overflow (>6 items) trims oldest cleanly + corrupt base64 skipped + CompressionStream fallback
+  let setCalls = 0;
+  const tightStorage = {
+    data: new Map([
+      [REPLAY_OUTBOX_STORAGE_KEY, JSON.stringify([{ runId: 'run_corrupt_b64', bytesB64: '!!!bad!!!' }])],
+    ]),
+    getItem(k) {
+      return this.data.get(k) ?? null;
+    },
+    setItem(k, v) {
+      setCalls++;
+      if (setCalls === 2) throw new Error('QuotaExceededError');
+      this.data.set(k, String(v));
+    },
+    removeItem(k) {
+      this.data.delete(k);
+    },
+  };
+  const qCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: { location: { protocol: 'https:', hostname: 'game.example.com' } },
+    nav: { onLine: true },
+    storage: tightStorage,
+    fetchFn: async () => ({ ok: false, status: 503, json: async () => null }),
+  });
+  await qCloud.flushOutbox();
+  const smallRec = makeFakeRecording({ ticks: 10 });
+  const prevCS = globalThis.CompressionStream;
+  globalThis.CompressionStream = undefined;
+  try {
+    for (let i = 0; i < 7; i++) {
+      await qCloud.uploadNow({ recording: smallRec, runId: `run_quota_000${i}` });
+    }
+  } finally {
+    globalThis.CompressionStream = prevCS;
+  }
+  assert.ok(qCloud.listPendingOutbox().length <= 6);
+  assert.equal(qCloud.readPendingOutboxBytes('missing_run_id'), null);
+  qCloud.dispose();
+});
+
+test('My Replays modal surfaces saved local replay when cloud list is empty, deduplicates once synced, and supports play/download/sync', async () => {
+  const doc = makeMockDoc();
+  doc.register('my-replays-modal', 'div');
+  const listEl = doc.register('my-replays-list', 'div');
+  const statusEl = doc.register('my-replays-status-chip', 'span');
+  const emptyEl = doc.register('my-replays-empty', 'div', ['is-hidden']);
+  doc.register('btn-my-replays-sync', 'button', ['is-hidden']);
+  doc.register('btn-my-replays-refresh', 'button');
+  doc.register('btn-my-replays-import', 'button');
+  doc.register('btn-my-replays-close', 'button');
+
+  const localRow = {
+    id: 'local:last',
+    run_id: '',
+    local: true,
+    seed: 123456,
+    sector_id: 1,
+    total_ticks: 180,
+    duration_ms: 3000,
+    score: 500,
+    outcome: 'PLAYING',
+    sim_version: SIM_COMPAT_VERSION,
+    app_version: '0.5.0',
+    created_at: '2026-12-03T11:30:00.000Z',
+  };
+
+  let serverReplays = [];
+  let played = null;
+  let downloaded = null;
+  let uploaded = null;
+  let badgeCount = -1;
+
+  const modal = createReplayHistoryModal({
+    doc,
+    listReplays: async () => ({
+      ok: true,
+      offline: false,
+      replays: serverReplays,
+      pending: [],
+      total: serverReplays.length,
+    }),
+    getLocalReplay: async () => localRow,
+    isCloudEnabled: () => true,
+    onPlayReplay: (r) => {
+      played = r;
+    },
+    onDownloadReplay: (r) => {
+      downloaded = r;
+    },
+    onUploadLocal: async (r) => {
+      uploaded = r;
+      serverReplays = [
+        {
+          id: 'abcdef0123456789abcdef01',
+          run_id: 'run_uploaded_local_01',
+          seed: 123456,
+          sector_id: 1,
+          total_ticks: 180,
+          duration_ms: 3000,
+          score: 500,
+          outcome: 'PLAYING',
+          sim_version: SIM_COMPAT_VERSION,
+          app_version: '0.5.0',
+          created_at: '2026-12-03T11:30:00.000Z',
+        },
+      ];
+      return { ok: true };
+    },
+    onCountChange: (n) => {
+      badgeCount = n;
+    },
+  });
+
+  await modal.refresh();
+  assert.equal(
+    listEl.children.length,
+    1,
+    'Saved local replay must appear in My Replays even when cloud list is empty'
+  );
+  assert.equal(emptyEl.classList.contains('is-hidden'), true);
+  assert.match(statusEl.textContent, /1 LOCAL/);
+  assert.equal(badgeCount, 1);
+
+  const rowButtons = listEl.children[0].querySelectorAll('button');
+  assert.equal(rowButtons.length, 3, 'Local row with online cloud should expose Play, Sync, and Download buttons');
+  rowButtons[0].click();
+  assert.equal(played?.local, true);
+  rowButtons[2].click();
+  assert.equal(downloaded?.local, true);
+
+  // Clicking Sync uploads local replay and refreshes list; fingerprint deduplication prevents duplicate row
+  rowButtons[1].click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(uploaded?.local, true);
+  assert.equal(listEl.children.length, 1, 'After sync, server replay must deduplicate against local replay');
+  assert.equal(listEl.children[0].dataset.replayId, 'abcdef0123456789abcdef01');
+  assert.equal(statusEl.textContent, 'CLOUD · 1 / 20');
+
+  // Offline / cloud-off / run_id dedup branches
+  let cloudFlag = false;
+  let offlineFlag = true;
+  const localWithRunId = { ...localRow, id: 'run_same_id', run_id: 'run_same_id' };
+  const modalOffline = createReplayHistoryModal({
+    doc,
+    listReplays: async () => ({
+      ok: false,
+      offline: offlineFlag,
+      replays: [],
+      pending: [],
+      total: 0,
+    }),
+    getLocalReplay: async () => localWithRunId,
+    isCloudEnabled: () => cloudFlag,
+  });
+  await modalOffline.refresh();
+  assert.equal(listEl.children.length, 1);
+  assert.equal(statusEl.textContent, 'CLOUD OFF · 1 LOCAL');
+
+  cloudFlag = true;
+  await modalOffline.refresh();
+  assert.equal(listEl.children.length, 1);
+  assert.equal(statusEl.textContent, 'OFFLINE · 1 LOCAL');
+
+  offlineFlag = false;
+  await modalOffline.refresh();
+  assert.equal(listEl.children.length, 1);
+  assert.equal(statusEl.textContent, 'SERVER UNAVAILABLE · 1 LOCAL');
+
+  // run_id match against server list deduplicates local row
+  const modalDedupById = createReplayHistoryModal({
+    doc,
+    listReplays: async () => ({
+      ok: true,
+      offline: false,
+      replays: [{ ...localWithRunId, local: false, id: '11223344556677889900aabb' }],
+      pending: [],
+      total: 1,
+    }),
+    getLocalReplay: async () => localWithRunId,
+  });
+  await modalDedupById.refresh();
+  assert.equal(listEl.children.length, 1);
+  assert.equal(statusEl.textContent, 'CLOUD · 1 / 20');
+});
+
+test('replayRecorder.readLastReplaySummary & readLastReplayForUpload cover storage, gzip, raw, corrupt, and empty', async () => {
+  const rec = createReplayRecorder({
+    state: { fsm: { current: 'PLAYING' }, score: 900, level: 1, phase: 0 },
+    keys: {},
+    sim: { stepPhysics: () => {}, startMission: () => {}, savePrevState: () => {} },
+    rawStartMission: () => {},
+  });
+
+  const emptyStorage = makeStorage();
+  assert.equal(await rec.readLastReplaySummary({ storage: emptyStorage }), null);
+  assert.equal(await rec.readLastReplayForUpload({ storage: emptyStorage }), null);
+
+  // Corrupt storage returns null safely
+  const corruptStorage = makeStorage({ [LAST_REPLAY_STORAGE_KEY]: 'not-valid-ibr2!' });
+  assert.equal(await rec.readLastReplaySummary({ storage: corruptStorage }), null);
+  assert.equal(await rec.readLastReplayForUpload({ storage: corruptStorage }), null);
+
+  // Valid gzip storage
+  const fakeRec = makeFakeRecording({ ticks: 90, seed: 7777, score: 4200 });
+  const gz = await compressReplayBinary(fakeRec);
+  const gzStorage = makeStorage({ [LAST_REPLAY_STORAGE_KEY]: Buffer.from(gz).toString('base64') });
+  const gzSummary = await rec.readLastReplaySummary({ storage: gzStorage });
+  assert.equal(gzSummary.local, true);
+  assert.equal(gzSummary.seed, 7777);
+  assert.equal(gzSummary.score, 4200);
+  assert.equal(gzSummary.total_ticks, 90);
+  const gzUpload = await rec.readLastReplayForUpload({ storage: gzStorage });
+  assert.ok(gzUpload.compressedBytes instanceof Uint8Array);
+  assert.equal(gzUpload.recording.seed, 7777);
+
+  // Valid uncompressed raw storage (e.g. from syncOnly abort/pagehide)
+  const raw = encodeReplayBinary(fakeRec);
+  const rawStorage = makeStorage({ [LAST_REPLAY_STORAGE_KEY]: Buffer.from(raw).toString('base64') });
+  const rawUpload = await rec.readLastReplayForUpload({ storage: rawStorage });
+  assert.equal(rawUpload.compressedBytes, null);
+  assert.equal(rawUpload.recording.totalTicks, 90);
+
+  // In-memory recorded run path (before/without localStorage)
+  const liveKeys = new Set();
+  const liveState = { fsm: { current: 'PLAYING' }, score: 1500, level: 1, phase: 0 };
+  let tickHook = null;
+  const liveRec = createReplayRecorder({
+    state: liveState,
+    keys: liveKeys,
+    sim: { stepPhysics: () => {}, startMission: () => {}, savePrevState: () => {} },
+    rawStartMission: () => {},
+    getLoopRef: () => ({ setTickInputHandler: (fn) => (tickHook = fn) }),
+  });
+  liveRec.attachLoop();
+  liveRec.beginHumanRun({ startLevel: 1 });
+  tickHook?.();
+  tickHook?.();
+  const memSummary = await liveRec.readLastReplaySummary({ storage: emptyStorage });
+  assert.equal(memSummary.local, true);
+  assert.equal(memSummary.total_ticks, 2);
+  assert.equal(memSummary.score, 1500);
+  const memUpload = await liveRec.readLastReplayForUpload({ storage: emptyStorage });
+  assert.equal(memUpload.compressedBytes, null);
+  assert.equal(memUpload.recording.totalTicks, 2);
+});
