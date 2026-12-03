@@ -204,4 +204,15 @@ test('loadSettings clamps corrupted or out-of-range GI values from localStorage'
   );
   assert.equal(shouldUseFastBloom({ preset: 'BALANCED', bloomDiv: 8, bloomStr: 0.18 }, fineWin), true);
   assert.equal(shouldUseFastBloom({ preset: 'HIGH', bloomDiv: 4, bloomStr: 0.26 }, coarseWin), false);
+
+  // Replay player background transparency defaults (translucent by default) & clamping [0, 0.95]
+  assert.equal(UI_THEME_PRESETS.MINIMAL.replayBgOpacity, 0.2);
+  assert.equal(UI_THEME_PRESETS.GLASS.replayBgOpacity, 0.25);
+  assert.equal(UI_THEME_PRESETS.SOLID.replayBgOpacity, 0.75);
+  saveSettings({ ...defaultSettings, replayBgOpacity: 99 });
+  assert.equal(loadSettings(fineWin).replayBgOpacity, 0.95);
+  saveSettings({ ...defaultSettings, replayBgOpacity: -3 });
+  assert.equal(loadSettings(fineWin).replayBgOpacity, 0);
+  saveSettings({ ...defaultSettings, hudStyle: 'MINIMAL', replayBgOpacity: undefined });
+  assert.equal(loadSettings(coarseWin).replayBgOpacity, 0.2);
 });
