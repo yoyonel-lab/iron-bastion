@@ -69,6 +69,8 @@ export default withMermaid(
             { text: 'Inspecteur CLI/TUI IBR2', link: '/how-to/inspecter-replay-ibr2' },
             { text: 'Capture OBS & Upload YouTube', link: '/how-to/capture-obs-et-upload-youtube' },
             { text: 'GitHub Actions & CD o2switch', link: '/how-to/ci-cd-et-github' },
+            { text: 'Post-Mortem Efficacité Agent', link: '/how-to/postmortem-efficacite-agent' },
+            { text: 'Prompter efficacement par domaine', link: '/how-to/prompter-efficacement-par-domaine' },
           ],
         },
         {

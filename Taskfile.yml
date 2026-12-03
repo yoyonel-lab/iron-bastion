@@ -868,3 +868,13 @@ tasks:
     aliases: [review:pack-all]
     cmds:
       - ./scripts/pack_repo.sh {{.CLI_ARGS}}
+
+  postmortem:
+    desc: Analyser l'efficacité agent de la dernière session AGY (TTFF, TTFE par domaine, démarrage, MTTR, score prompts)
+    cmds:
+      - node ./scripts/postmortem.mjs {{.CLI_ARGS}}
+
+  postmortem:history:
+    desc: Agréger les post-mortems multi-sessions Iron Bastion par domaine métier (UI/UX, CORE, RENDERER, GAMEPLAY, ADB)
+    cmds:
+      - node ./scripts/postmortem.mjs --history {{.CLI_ARGS}}
