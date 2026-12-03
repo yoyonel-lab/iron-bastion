@@ -103,18 +103,28 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "presentation.html"
 
+  deps:sync:
+    desc: Synchroniser automatiquement node_modules avec package-lock.json (no-op si déjà aligné)
+    status:
+      - node ./scripts/check_deps_sync.mjs
+    cmds:
+      - npm ci
+
   format:
     desc: Formater le code (Prettier)
+    deps: [deps:sync]
     cmds:
       - ./scripts/format.sh write
 
   format:check:
     desc: Vérifier le formatage (Prettier)
+    deps: [deps:sync]
     cmds:
       - ./scripts/format.sh check
 
   lint:
     desc: Exécuter ESLint + SonarJS sur src, scripts et tests
+    deps: [deps:sync]
     cmds:
       - ./scripts/lint.sh
 
@@ -130,11 +140,13 @@ tasks:
 
   test:unit:
     desc: Exécuter les tests unitaires avec couverture de code (node --test)
+    deps: [deps:sync]
     cmds:
       - ./scripts/test_unit.sh
 
   test:unit:fast:
     desc: Exécuter les tests unitaires rapides (hors st4d.test.mjs, couverture >= 80%)
+    deps: [deps:sync]
     env:
       SKIP_ST4D: "1"
     cmds:
@@ -633,6 +645,7 @@ tasks:
 
   build:prod:
     desc: Construire le bundle de production minifié/tree-shaké + .br/.gz dans dist/ (Rolldown)
+    deps: [deps:sync]
     cmds:
       - node ./scripts/build_prod.mjs
 
@@ -779,6 +792,7 @@ tasks:
 
   security:fuzz:js:
     desc: Fuzzer les parsers JS (IBGI v2, localStorage settings, replays) via fast-check (FUZZ_RUNS=300)
+    deps: [deps:sync]
     cmds:
       - node --test tests/security_fuzz.test.mjs
 
@@ -835,11 +849,13 @@ tasks:
 
   doc:serve:
     desc: Démarrer VitePress dev server sur docs/
+    deps: [deps:sync]
     cmds:
       - ./node_modules/.bin/vitepress dev docs --host "{{.HOST}}"
 
   doc:build:
     desc: Compiler le site statique VitePress dans docs/.vitepress/dist
+    deps: [deps:sync]
     cmds:
       - ./node_modules/.bin/vitepress build docs
 
