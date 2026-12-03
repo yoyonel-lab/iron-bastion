@@ -24,16 +24,24 @@ RSYNC_BWLIMIT_KBPS = os.environ.get("IB_CD_RSYNC_BWLIMIT_KBPS", "20000")
 HOME = Path.home()
 BASE_DIR = HOME / "iron-bastion-cd"
 REPO_DIR = BASE_DIR / "repo"
-STATE_FILE = HOME / ".local/state/iron-bastion-cd/last_sha.txt"
-LOCK_FILE = Path("/tmp/iron-bastion-deploy.lock")
+STATE_DIR = HOME / ".local/state/iron-bastion-cd"
+STATE_FILE = STATE_DIR / "last_sha.txt"
+_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "")
+LOCK_FILE = (
+    Path(_RUNTIME_DIR) / "iron-bastion-deploy.lock"
+    if _RUNTIME_DIR and Path(_RUNTIME_DIR).is_dir()
+    else STATE_DIR / "deploy.lock"
+)
+CMD_TIMEOUT_SEC = int(os.environ.get("IB_CD_CMD_TIMEOUT_SEC", "300"))
 
 
-def run(cmd, cwd=None, check=True, capture=False):
+def run(cmd, cwd=None, check=True, capture=False, timeout=CMD_TIMEOUT_SEC):
     return subprocess.run(
         cmd,
         cwd=str(cwd) if cwd else None,
         check=check,
         text=True,
+        timeout=timeout,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
@@ -62,7 +70,7 @@ def post_commit_status(sha, state, description):
 
 
 def find_latest_green_main_run():
-    data = gh_json(f"repos/{REPO}/actions/runs?branch=main&status=completed&per_page=10")
+    data = gh_json(f"repos/{REPO}/actions/runs?branch=main&status=completed&per_page=30")
     for r in data.get("workflow_runs", []):
         if r.get("name") == WORKFLOW_NAME and r.get("conclusion") == "success":
             return r
@@ -200,6 +208,14 @@ def deploy_run(run_info):
             str(version_file), f"{SSH_HOST}:{remote_release}/version.json",
         ])
 
+    prev_release = run(
+        [
+            "ssh", "-o", "BatchMode=yes", SSH_HOST,
+            f"if [ -L {shlex.quote(REMOTE_PUBLIC_HTML)} ]; then basename \"$(readlink -f {shlex.quote(REMOTE_PUBLIC_HTML)})\"; fi",
+        ],
+        capture=True,
+    ).stdout.strip()
+
     switch_cmd = (
         f"set -euo pipefail; "
         f"DATA_PARENT=$(dirname \"$(readlink -f public_html 2>/dev/null || echo \"${{HOME}}/public_html\")\"); "
@@ -209,14 +225,33 @@ def deploy_run(run_info):
         f"php {shlex.quote(remote_release + '/api/migrate.php')} up; "
         f"fi; "
         f"touch {shlex.quote(remote_release)}; "
+        f"rm -rf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"ln -sfn {shlex.quote(rel_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
-        f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true; "
+        f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true"
+    )
+    run(["ssh", "-o", "BatchMode=yes", SSH_HOST, switch_cmd])
+    try:
+        verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
+    except Exception:
+        if prev_release and prev_release != release_id:
+            prev_target = f"{Path(REMOTE_RELEASES_DIR).name}/{prev_release}"
+            print(f"Post-swap HTTP check failed — rolling back {release_id} -> {prev_release}", file=sys.stderr, flush=True)
+            rollback_cmd = (
+                f"set -euo pipefail; "
+                f"rm -rf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
+                f"ln -sfn {shlex.quote(prev_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
+                f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
+                f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true"
+            )
+            run(["ssh", "-o", "BatchMode=yes", SSH_HOST, rollback_cmd], check=False)
+        raise
+    prune_cmd = (
+        f"set -euo pipefail; "
         f"(ls -1dr {shlex.quote(REMOTE_RELEASES_DIR)}/* 2>/dev/null | grep -vxF {shlex.quote(remote_release)} || true) "
         f"| tail -n +{KEEP_RELEASES} | xargs -r rm -rf"
     )
-    run(["ssh", "-o", "BatchMode=yes", SSH_HOST, switch_cmd])
-    verify_live_http(sha, main_js_path=main_js_path, main_css_path=main_css_path)
+    run(["ssh", "-o", "BatchMode=yes", SSH_HOST, prune_cmd])
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(sha + "\n", encoding="utf-8")
     post_commit_status(sha, "success", f"Atomic deploy {release_id} verified HTTP 200")
@@ -225,6 +260,7 @@ def deploy_run(run_info):
 
 def main():
     force = "--force" in sys.argv
+    LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(LOCK_FILE, "w") as lf:
         try:
             fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)

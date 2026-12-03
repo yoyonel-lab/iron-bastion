@@ -5,6 +5,12 @@ find src -name '*.js' -print0 | xargs -0 -P4 -n1 node --check
 find scripts tests -name '*.mjs' -print0 | xargs -0 -P4 -n1 node --check
 
 test -f vendor/three/build/three.module.js
+if [[ -f node_modules/three/build/three.module.js ]]; then
+  cmp -s vendor/three/build/three.module.js node_modules/three/build/three.module.js || {
+    echo "ERREUR: vendor/three/build/three.module.js diverge de node_modules/three/build/three.module.js" >&2
+    exit 1
+  }
+fi
 grep -q 'href="styles/main.css"' index.html
 grep -q 'src/main.js' index.html
 

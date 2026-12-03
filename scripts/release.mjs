@@ -165,13 +165,38 @@ export function prependChangelog(repoRoot, section) {
   fs.writeFileSync(changelogPath, `${existing.trimEnd()}\n\n${section}`, 'utf8');
 }
 
-/** Parses CLI flags for `scripts/release.mjs`. */
+const VALID_BUMP_TYPES = new Set(['auto', 'patch', 'minor', 'major']);
+
+export const RELEASE_HELP_TEXT = [
+  'Usage: node scripts/release.mjs [--type auto|patch|minor|major] [--write] [--dry-run] [--help]',
+  '',
+  'Options:',
+  '  --type <level>  SemVer bump level (default: auto)',
+  '  --write         Write updated package.json and CHANGELOG.md (default: dry-run)',
+  '  --dry-run       Preview only without modifying files (default)',
+  '  -h, --help      Print this help text and exit',
+].join('\n');
+
+/** Parses CLI flags for `scripts/release.mjs` (safe dry-run by default; rejects unknown flags). */
 export function parseReleaseArgs(argv) {
-  const opts = { type: 'auto', dryRun: false };
+  const opts = { type: 'auto', dryRun: true, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--type' && argv[i + 1]) opts.type = argv[++i];
-    else if (a === '--dry-run') opts.dryRun = true;
+    if (a === '-h' || a === '--help') {
+      opts.help = true;
+    } else if (a === '--dry-run') {
+      opts.dryRun = true;
+    } else if (a === '--write') {
+      opts.dryRun = false;
+    } else if (a === '--type') {
+      const next = argv[++i];
+      if (!next || !VALID_BUMP_TYPES.has(next)) {
+        throw new Error(`Invalid or missing --type value: '${next || ''}' (expected auto|patch|minor|major)`);
+      }
+      opts.type = next;
+    } else {
+      throw new Error(`Unknown option: '${a}'. Run with --help for usage.`);
+    }
   }
   return opts;
 }
@@ -188,6 +213,10 @@ export function runReleaseCli(
   } = {}
 ) {
   const opts = parseReleaseArgs(argv);
+  if (opts.help) {
+    logger.log(RELEASE_HELP_TEXT);
+    return { help: true, skipped: true };
+  }
   const pkgPath = path.join(repoRoot, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   const currentVersion = pkg.version || '0.5.0';

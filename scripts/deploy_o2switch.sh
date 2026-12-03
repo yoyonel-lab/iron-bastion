@@ -169,6 +169,14 @@ case "${ACTION}" in
     rsync -avz --chmod=F644 --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" \
       "${TMP_VERSION_FILE}" "${O2SWITCH_HOST}:${RELEASE_DIR}/version.json"
     # shellcheck disable=SC2029
+    PREV_RELEASE="$("${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
+      set -euo pipefail
+      TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
+      if [ -L \"\${TARGET}\" ]; then
+        basename \"\$(readlink -f \"\${TARGET}\")\" || true
+      fi
+    ")"
+    # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
       set -euo pipefail
       # Persistent off-webroot data dir (SQLite + IBR2 replays) lives in parent of public_html (ADR-0012):
@@ -185,14 +193,35 @@ case "${ACTION}" in
         mv \"\${TARGET}\" \"\${TARGET}.pre-atomic-${TS}\"
       fi
       touch \"\${RELEASES}/${TS}\"
+      rm -rf \"\${TARGET}.next\"
       ln -sfn $(printf '%q' "${REL_BASE}/${TS}") \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
       # Terminate LiteSpeed lsphp workers so PHP OPcache + realpath_cache pick up the new symlink target immediately
       # (SIGUSR1 exits 0 without recycling lsphp on o2switch/CloudLinux)
       pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
+    "
+    if ! verify_remote_http; then
+      if [[ -n "${PREV_RELEASE}" && "${PREV_RELEASE}" != "${TS}" ]]; then
+        echo "ERROR: Post-swap HTTP verification failed — rolling back ${TS} -> ${PREV_RELEASE}..." >&2
+        # shellcheck disable=SC2029
+        "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
+          set -euo pipefail
+          TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
+          rm -rf \"\${TARGET}.next\"
+          ln -sfn $(printf '%q' "${REL_BASE}/${PREV_RELEASE}") \"\${TARGET}.next\"
+          mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
+          pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
+        "
+      fi
+      exit 1
+    fi
+    # Prune old releases only after post-swap HTTP verification succeeds
+    # shellcheck disable=SC2029
+    "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
+      set -euo pipefail
+      RELEASES=$(printf '%q' "${REMOTE_RELEASES_DIR}")
       (ls -1dr \"\${RELEASES}\"/* 2>/dev/null | grep -vxF \"\${RELEASES}/${TS}\" || true) | tail -n +${KEEP_RELEASES} | xargs -r rm -rf
     "
-    verify_remote_http
     ;;
   rollback)
     check_ssh
@@ -208,6 +237,7 @@ case "${ACTION}" in
         echo 'ERROR: No previous release available for rollback.' >&2
         exit 1
       fi
+      rm -rf \"\${TARGET}.next\"
       ln -sfn \"${REL_BASE}/\${PREV}\" \"\${TARGET}.next\"
       mv -Tf \"\${TARGET}.next\" \"\${TARGET}\"
       pkill -TERM -u \"\${USER}\" lsphp >/dev/null 2>&1 || true
