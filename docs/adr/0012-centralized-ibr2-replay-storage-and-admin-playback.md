@@ -1,0 +1,74 @@
+# ADR-0012 · Stockage Centralisé des Replays Binaires `IBR2`, Quotas & Lecture Admin Sécurisée
+
+- **Statut** : Accepté (Lot 1 livré ; Lots 2–3 planifiés)
+- **Date** : 2026-12-03
+- **Portée** : `api/migrations/007_replays_store.sql`, `api/src/migrator.php`, `api/src/replay_validator.php`, `api/src/replay_repository.php`, `api/replays.php`, `api/.htaccess`, `.htaccess`, `scripts/deploy_o2switch.sh`, `scripts/rpi4_deploy_poller.py`, `scripts/lib/docker_api_sandbox.mjs`, `scripts/test_telemetry_docker.mjs`, `tests/telemetry.test.mjs`, `tests/replays_api.test.mjs`, puis Lots 2–3 (`src/core/replayFormat.js`, module client `replayCloud`, `api/dashboard.php`, `api/views/`, `api/assets/dashboard.js`)
+
+## 1. Contexte & Objectifs
+
+[ADR-0010](./0010-telemetry-server-security-and-sqlite-architecture.md) a durci le serveur télémétrie PHP 8.1 / SQLite sur o2switch, et [ADR-0011](./0011-live-replay-tick-queue-and-ibr2-binary-format.md) a livré le format déterministe compact `IBR2+gzip` (`17.44 Ko` gzip pour une campagne 6 phases de `254.8 s`, parité `100 %` cross-device) stocké jusque-là uniquement dans `localStorage` (un seul dernier run).
+
+Deux besoins produit et observabilité motivent une persistance serveur historisée sur o2switch :
+
+1. **Historique joueur** : chaque joueur retrouve et rejoue ses runs récents depuis le même navigateur/poste, sans création de compte ni collecte d'adresse IP en base.
+2. **Observabilité admin (`api/dashboard.php`)** : l'administrateur authentifié liste, filtre et rejoue les runs de tous les joueurs dans le vrai lecteur WebGL2 VLC, sans exposer publiquement les binaires de tiers.
+
+## 2. Décisions d'Architecture Arbitrées
+
+| Axe | Décision retenue | Justification |
+| :--- | :--- | :--- |
+| **1. Identité joueur** | **Option 1B — Token opaque 256-bit `localStorage`** (`ib_player_token`) hashé serveur en `SHA-256` (`player_hash`, préfixe domaine `ib-player-v1\|`) | **Zéro fuite CGNAT / réseau d'entreprise**, **zéro IP persistée** en table `replays` (RGPD), survit aux transitions 4G↔Wi-Fi. L'IP n'intervient que dans `rate_limit` éphémère (`10 min`). |
+| **2. Transport & Stockage** | **Option 2A — `POST multipart/form-data`** + stockage hors webroot `~/iron-bastion-data/replays/<aa>/<sha256>.ibr2` | Compatibilité maximale avec ModSecurity OWASP CRS sur o2switch (évite le risque de blocage CRS `920420` sur `application/octet-stream`). Déduplication SHA-256, fan-out 256 dossiers, permissions `0700`/`0600` (`umask 0077`), écriture atomique `tmp + rename`, préservé nativement lors du swap atomique `scripts/deploy_o2switch.sh` (dossier parent de `public_html`). |
+| **3. Fiabilité upload mobile** | **Option 3B — Upload `fetch()` dès `VICTORY`/`GAME_OVER` + Outbox locale & retry au boot/`online`** (Lot 2) | Évite le plafond navigateur `64 KiB` de `sendBeacon`/`fetch keepalive` (bloquant sur longs runs `> 15 min` ou raw) et le caractère asynchrone de `CompressionStream('gzip')` sur `pagehide`. Idempotence garantie côté serveur par `UNIQUE(run_id)`. |
+| **4. Compatibilité `sim_version`** | **Option 4B — Entier explicite `SIM_COMPAT_VERSION` (`meta.simVersion`)** + `app_version` + `git_sha` | Évite les faux positifs d'incompatibilité sur les MEP purement UI/CSS/docs. Un replay enregistré sur une ancienne `sim_version` reste téléchargeable et lisible avec bandeau d'avertissement de désync possible. |
+| **5. Lecture Admin** | **Option 5A — Deep-link nouvel onglet** `../index.html?replay=cloud:<id>&scope=admin` | Conserve `ib_dash_auth` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/iron-bastion/api`) intact : `index.html` charge le binaire via `fetch('api/replays.php?action=download&id=...', { credentials: 'same-origin' })`. Zéro token en URL, zéro exposition publique (`401`/`403` fail-closed), WebGL2 + WebAudio plein écran sans contention iframe. |
+| **6. Opt-out utilisateur** | **Toggle séparé (`settings.replayCloud`)** indépendant de `settings.telemetry` (Lot 2) | Permet à un joueur de désactiver la télémétrie analytique tout en conservant son historique de replays cloud (ou l'inverse). |
+
+## 3. Quotas, Limites & Variables de Configuration (Contrat Explicite)
+
+Toutes les limites ci-dessous sont appliquées **côté serveur (fail-closed)** dans `api/src/replay_validator.php`, `api/src/replay_repository.php` et `api/replays.php`. Les valeurs par défaut sont dimensionnées pour l'hébergement mutualisé o2switch et surchageables par variables d'environnement :
+
+| Paramètre | Défaut prod | Variable d'environnement | Borne sécurité | Comportement au dépassement |
+| :--- | :---: | :--- | :---: | :--- |
+| **Taille max fichier uploadé (`.ibr2` gzip)** | **`512 KiB`** (`524 288 o`) | `IB_REPLAY_MAX_UPLOAD_BYTES` | `16 KiB .. 4 MiB` | Rejet HTTP **`413 Payload Too Large`** avant toute écriture disque. Couvre ~`2 h` de gameplay compressé (`~20.5 Ko` / 5 min mesuré). |
+| **Taille max décompressée (anti-zip-bomb)** | **`4 MiB`** (`4 194 304 o`) | — (constante fixe) | `4 MiB` | Inflation gzip bornée côté PHP (`@gzdecode(..., max + 1)`). Rejet HTTP **`413`** (parité `IBR2_MAX_IMPORT_BYTES`). |
+| **Métadonnées JSON `IBR2`** | **`16 KiB`**, profondeur `<= 8` | — (spec `IBR2`) | `16 384 o` | Rejet HTTP **`422 Unprocessable Entity`**. |
+| **Durée run (`totalTicks` @ 60 Hz)** | **`1 .. 432 000`** (`0.02 s .. 2 h`) | — (spec `IBR2`) | `1 .. 432 000` | Runs vides (`0` tick) ou hors borne rejetés en **`422`**. |
+| **Quota global disque replays** | **`250 MiB`** (`262 144 000 o`) | `IB_REPLAY_MAX_TOTAL_BYTES` | `1 MiB .. 2 GiB` | Pruning FIFO automatique des runs les plus anciens (lignes SQLite + suppression physique des blobs `.ibr2` non référencés). |
+| **Nombre max de fichiers/entrées global** | **`5 000` runs** | `IB_REPLAY_MAX_FILES` | `10 .. 50 000` | Pruning FIFO automatique des entrées les plus anciennes + `PRAGMA incremental_vacuum`. |
+| **Historique max par joueur** | **`20` runs / joueur** | `IB_REPLAY_MAX_PER_PLAYER` | `1 .. 200` | Pruning FIFO automatique des anciens runs du même `player_hash` lors d'un nouvel upload. |
+| **Rétention (TTL)** | **`90 jours`** | `IB_REPLAY_TTL_DAYS` | `1 .. 365 j` | Colonne `expires_at` indexée ; purge automatique opportuniste et à l'insertion + GC des blobs orphelins. |
+| **Rate-limit upload** | **`15` uploads / `10 min` / IP** | — (scope `replay_upload`) | Atomique SQLite | Rejet HTTP **`429 Too Many Requests`** + header `Retry-After: 600`. |
+| **Rate-limit téléchargement / liste** | **`120` req / `10 min` / IP** | — (scope `replay_read`) | Atomique SQLite | Rejet HTTP **`429`** ; tentatives admin invalides comptées dans le scope `auth` (`15` / `15 min`). |
+
+### Limitations connues & documentées
+
+1. **Navigation privée / effacement `localStorage`** : le `player_token` étant stocké uniquement côté navigateur (`1B`), un effacement du stockage local crée une nouvelle identité ; l'historique précédent reste consultable côté Admin (jusqu'à expiration TTL `90 j`) et le joueur peut toujours exporter localement ses `.ibr2`.
+2. **Contrôle ModSecurity o2switch (à confirmer au post-MEP)** : `multipart/form-data` est la voie la plus sûre vis-à-vis d'OWASP CRS, mais le déploiement en prod doit valider empiriquement un upload réel `.ibr2` (`post_max_size`, `upload_max_filesize`, règles WAF actives).
+3. **Validation serveur ≠ re-simulation physique complète** : le serveur PHP vérifie strictement le format binaire `IBR2` (magic, version, flags, longueur exacte, CRC32 IEEE-802.3, JSON `meta` UTF-8) et extrait les métadonnées depuis le binaire lui-même (jamais depuis les champs POST déclaratifs), mais ne ré-exécute pas la simulation 60 Hz côté PHP (anti-triche leaderboard hors portée, voir [ADR-0011 §4.2](./0011-live-replay-tick-queue-and-ibr2-binary-format.md)).
+4. **Déduplication SHA-256** : deux runs identiques bit-à-bit partagent le même blob `.ibr2` sur disque ; le fichier n'est supprimé (`unlink`) que lorsque le nombre de lignes SQLite référençant son `sha256` tombe à `0`.
+
+## 4. Contrat API & Schéma SQLite (`Migration 007`)
+
+### Table `replays` (`api/migrations/007_replays_store.sql`)
+
+Colonnes principales : `id` (PK hex 24 chars), `run_id` (`UNIQUE`), `session_id`, `player_hash` (SHA-256 hex 64), `sha256` (hex 64), `file_relpath` (`replays/<aa>/<sha256>.ibr2`), `size_bytes`, `raw_bytes`, `is_gzip`, `app_version`, `git_sha`, `sim_version`, `build_hash`, `seed`, `sector_id` (`1..3`), `tick_hz`, `total_ticks`, `duration_ms`, `score`, `outcome`, `debris_mode`, `device_type`, `gpu_profile`, `checkpoint_count`, `created_at` (ISO-8601 UTC), `expires_at` (Unix epoch).
+
+Garde `write_key` cross-session : si `session_id` référence une session existante dans `sessions` protégée par `write_key_hash`, l'upload exige `write_key` correspondant (`403` sinon), empêchant d'attacher un replay forgé à la session d'un tiers.
+
+Index : `(player_hash, created_at DESC)`, `(created_at DESC)`, `(expires_at ASC)`, `(sha256)`, `(session_id)`, `(sim_version, created_at DESC)`, `(outcome, created_at DESC)`.
+
+### Endpoints `api/replays.php`
+
+| Méthode & Action | Auth requise | Réponses |
+| :--- | :--- | :--- |
+| `POST /api/replays.php` (`multipart/form-data`, fichier `replay` + `player_token` + `run_id`) | Same-origin strict (`Origin` / `Sec-Fetch-Site`) + rate-limit | `201` créé, `200` idempotent (`run_id` + même joueur), `403` origine invalide ou collision `run_id` cross-player, `413` taille/zip-bomb, `422` binaire/CRC/token invalide, `429` rate-limit |
+| `GET /api/replays.php?action=list` | Header `X-IB-Player-Token` (scope joueur, `<= 20`) **ou** session Admin (`ib_dash_auth` / `Bearer`, `scope=admin`) | `200` JSON paginé, `401` non authentifié, `429` rate-limit |
+| `GET /api/replays.php?action=download&id=<hex>` | Propriétaire (`X-IB-Player-Token`) **ou** session Admin (`ib_dash_auth` / `Bearer`) | `200` `application/octet-stream` (`Content-Disposition: attachment`, `no-store`, `nosniff`), `401` unauth, `403` IDOR cross-player, `404` absent |
+| `POST /api/replays.php` (`action=delete`, `id=<hex>`, `csrf=<token>`) | Session Admin (`ib_dash_auth` / `Bearer`) + CSRF valide | `200` JSON `{ ok: true, deleted }`, `401` unauth, `403` CSRF invalide, `404` absent |
+
+## 5. Découpage en 3 Lots / PRs
+
+1. **Lot 1 (présent) — Backend & Sécurité** : ADR-0012, migration `007_replays_store.sql` (`IB_LATEST_SCHEMA_VERSION = 7`), validateur binaire PHP `IBR2` + anti-zip-bomb + CRC32 + garde `write_key`, repository stockage atomique SHA-256 + quotas/TTL/pruning, endpoint `api/replays.php`, durcissement `api/.htaccess` & `.htaccess`, vérifs `deploy_o2switch.sh` / `rpi4_deploy_poller.py`, tests Docker `tests/replays_api.test.mjs` + SAST Semgrep/Psalm/Opengrep.
+2. **Lot 2 — Client Upload, Outbox Mobile & Historique Joueur** : `SIM_COMPAT_VERSION`, toggle `settings.replayCloud`, module client `replayCloud` (`ib_player_token`, upload fin de run, outbox retry boot/`online`), UI « Mes runs récents » & chargement `?replay=cloud:<id>(&scope=admin)`.
+3. **Lot 3 — Dashboard Admin Replays & Docs Diátaxis** : onglet Replays paginé/filtré dans `api/dashboard.php`, badges `sim_version`, deep-link lecture sécurisée, téléchargement/suppression CSRF, synchronisation Diátaxis complète et smoke-test ModSecurity post-MEP.

@@ -166,6 +166,10 @@ export default withMermaid(
               text: 'ADR-0011 · Replay Live & Binaire IBR2',
               link: '/adr/0011-live-replay-tick-queue-and-ibr2-binary-format',
             },
+            {
+              text: 'ADR-0012 · Stockage Replays Cloud & Admin',
+              link: '/adr/0012-centralized-ibr2-replay-storage-and-admin-playback',
+            },
           ],
         },
         {
