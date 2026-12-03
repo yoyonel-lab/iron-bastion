@@ -380,7 +380,7 @@ function createLazyDebugTools({
     return pending.vram;
   };
 
-  const startRevealMode = async (lvl) => {
+  const startRevealMode = async (lvl, onExit = null) => {
     const { createRevealInspector } = await import('./ui/revealInspector.js');
     refs.reveal = createRevealInspector({
       state,
@@ -389,6 +389,10 @@ function createLazyDebugTools({
       canyonBoss: world.canyonBoss,
       boaBoss: world.boaBoss,
       initialLevel: lvl,
+      onExit: () => {
+        refs.reveal = null;
+        onExit?.();
+      },
     });
     outboxConsumer.flush(sim.outbox);
   };
@@ -744,9 +748,11 @@ async function boot() {
   let replayRef = { isAttractMode: () => false, isActive: () => false, stopReplay: () => {} };
   let replayRecorderRef = null;
   let replayBarRef = null;
+  let uiShellRef = null;
   const disposeReplayBar = () => {
     replayBarRef?.dispose?.();
     replayBarRef = null;
+    uiShellRef?.attachReplayBar?.(null);
   };
   const resetLiveMissionControls = () => {
     photoRef?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
@@ -822,6 +828,7 @@ async function boot() {
 
   let dbg = null;
   let hudRef = null;
+  let appControllerRef = null;
   const uiShell = createUiShell({
     commandBus,
     settingsPanel,
@@ -831,7 +838,16 @@ async function boot() {
     comms,
     isShadowInspectorOpen: () => dbg?.refs?.shadowInspector?.isOpen?.() ?? false,
     isGiInspectorOpen: () => dbg?.refs?.giInspectorPanel?.isOpen?.() ?? false,
+    isAnalysisOpen: () => dbg?.refs?.analysis?.isEnabled?.() ?? false,
+    isSt4dOpen: () => dbg?.refs?.st4d?.isEnabled?.() ?? false,
+    isRevealOpen: () => Boolean(dbg?.refs?.reveal),
+    exitReveal: () => {
+      dbg?.refs?.reveal?.destroy?.();
+      if (dbg?.refs) dbg.refs.reveal = null;
+      appControllerRef?.returnToMissionSelect?.();
+    },
   });
+  uiShellRef = uiShell;
 
   const outboxConsumer = createOutboxConsumer({
     audioEngine: audio,
@@ -892,12 +908,14 @@ async function boot() {
     replayBarRef = createReplayBar({
       state,
       audio,
+      settingsStore,
       getLoopRef: () => loopRef,
       onRestart,
       onExit: () => commandBus.dispatch(CMD.REPLAY_EXIT),
       controller,
       doc: window.document,
     });
+    uiShell.attachReplayBar?.(replayBarRef);
     return replayBarRef;
   };
   dbg = createLazyDebugTools({
@@ -1094,6 +1112,7 @@ async function boot() {
     replayActions: replayMenuActions,
     clearTransientInputs: clearInputs,
   });
+  appControllerRef = appController;
 
   const shipPreview = createShipPreview({
     ...settingsPanel.getShipPreviewElements(),
@@ -1367,7 +1386,7 @@ async function boot() {
     audio,
     mountReplayBar,
     exposeDebugApi,
-    startRevealMode: dbg.startRevealMode,
+    startRevealMode: (lvl) => dbg.startRevealMode(lvl, () => appController?.returnToMissionSelect?.()),
   });
   telemetryRef?.noteBootReady?.();
 }
