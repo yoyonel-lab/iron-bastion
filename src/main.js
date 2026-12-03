@@ -1189,10 +1189,34 @@ async function boot() {
         .downloadCloudReplay(row.id, { pendingBytes, filename: formatCloudReplayFilename(row) })
         .catch(() => {});
     },
-    onUploadLocal: async () => {
+    onAutoSyncLocal: async () => {
       const payload = await replayRecorderRef?.readLastReplayForUpload?.();
       if (!payload) return { ok: false };
       return replayCloud.uploadNow({ ...payload, bypassAutoCheck: true });
+    },
+    onDeleteReplay: async (row) => {
+      const localSummary = await replayRecorderRef?.readLastReplaySummary?.().catch(() => null);
+      const matchesLocal =
+        Boolean(row.local) ||
+        Boolean(
+          localSummary &&
+          ((row.run_id && localSummary.run_id === row.run_id) ||
+            (localSummary.seed > 0 &&
+              localSummary.seed === row.seed &&
+              localSummary.total_ticks === row.total_ticks &&
+              localSummary.score === row.score &&
+              localSummary.sector_id === row.sector_id))
+        );
+      if (matchesLocal) {
+        replayRecorderRef?.clearLastReplay?.();
+        uiShell.syncReplayButtons?.();
+      }
+      if (row.pending) {
+        replayCloud.removePendingOutbox(row.run_id);
+        return { ok: true, localOnly: true };
+      }
+      if (row.local) return { ok: true, localOnly: true };
+      return replayCloud.deleteReplay(row.id);
     },
     onOpenImport: () => {
       replaysModal.close({ restoreFocus: false });
@@ -1243,7 +1267,13 @@ async function boot() {
       loopRef.flushResumeClock();
     },
     onAbortMission: () => {
-      if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay({ syncOnly: true });
+      if (replayRecorderRef?.isRecording?.()) {
+        const snapshot = replayRecorderRef.snapshotRecordingCopy?.();
+        replayRecorderRef.saveLastReplay({ syncOnly: true });
+        if (snapshot?.totalTicks > 0) {
+          replayCloud.scheduleRunUpload({ recording: snapshot }).catch(() => {});
+        }
+      }
       if (replayBarRef || replayRef.isActive() || replayRecorderRef?.isReplaying?.()) {
         replayMenuActions.exitReplay();
         return;

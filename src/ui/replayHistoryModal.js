@@ -89,7 +89,7 @@ function formatExtraCounts(pendingCount, localCount) {
   return parts.join(' · ');
 }
 
-function buildRowActions(doc, row, { onPlay, onDownload, onUploadLocal, canSyncLocal }) {
+function buildRowActions(doc, row, { onPlay, onDownload, onDelete }) {
   const actions = makeEl(doc, 'div', 'my-rep-actions');
   const sectorLabel = SECTOR_SHORT[row.sector_id] || `SEC-0${row.sector_id || 1}`;
   const playBtn = makeEl(doc, 'button', 'chip cy bf-replay-chip my-rep-play-btn', '▶ PLAY');
@@ -101,25 +101,6 @@ function buildRowActions(doc, row, { onPlay, onDownload, onUploadLocal, canSyncL
   });
   actions.appendChild(playBtn);
 
-  if (row.local && canSyncLocal && onUploadLocal) {
-    const syncBtn = makeEl(doc, 'button', 'chip bf-replay-chip my-rep-sync-btn', '⬆ SYNC');
-    syncBtn.type = 'button';
-    syncBtn.title = 'Upload local replay to cloud history';
-    syncBtn.setAttribute('aria-label', 'Sync local replay to cloud');
-    syncBtn.addEventListener('click', () => {
-      blurSafe(doc);
-      syncBtn.disabled = true;
-      syncBtn.textContent = 'SYNCING…';
-      Promise.resolve(onUploadLocal(row))
-        .catch(() => {})
-        .finally(() => {
-          syncBtn.disabled = false;
-          syncBtn.textContent = '⬆ SYNC';
-        });
-    });
-    actions.appendChild(syncBtn);
-  }
-
   const dlBtn = makeEl(doc, 'button', 'chip bf-replay-chip my-rep-dl-btn', '⬇');
   dlBtn.type = 'button';
   dlBtn.title = 'Save .ibr2 file';
@@ -129,6 +110,23 @@ function buildRowActions(doc, row, { onPlay, onDownload, onUploadLocal, canSyncL
     onDownload(row);
   });
   actions.appendChild(dlBtn);
+
+  if (onDelete) {
+    const delBtn = makeEl(doc, 'button', 'chip bf-replay-chip my-rep-del-btn', '✕');
+    delBtn.type = 'button';
+    delBtn.title = 'Remove replay from your list';
+    delBtn.setAttribute('aria-label', `Delete replay ${sectorLabel}`);
+    delBtn.addEventListener('click', () => {
+      blurSafe(doc);
+      delBtn.disabled = true;
+      Promise.resolve(onDelete(row))
+        .catch(() => {})
+        .finally(() => {
+          delBtn.disabled = false;
+        });
+    });
+    actions.appendChild(delBtn);
+  }
   return actions;
 }
 
@@ -184,7 +182,8 @@ export function createReplayHistoryModal({
   isCloudEnabled = null,
   onPlayReplay = null,
   onDownloadReplay = null,
-  onUploadLocal = null,
+  onAutoSyncLocal = null,
+  onDeleteReplay = null,
   onOpenImport = null,
   onCountChange = null,
 } = {}) {
@@ -196,7 +195,6 @@ export function createReplayHistoryModal({
   const listEl = doc?.getElementById('my-replays-list') || null;
   const statusChip = doc?.getElementById('my-replays-status-chip') || null;
   const emptyEl = doc?.getElementById('my-replays-empty') || null;
-  const retryBtn = doc?.getElementById('btn-my-replays-sync') || null;
   const refreshBtn = doc?.getElementById('btn-my-replays-refresh') || null;
   const importBtn = doc?.getElementById('btn-my-replays-import') || null;
   const closeBtn = doc?.getElementById('btn-my-replays-close') || null;
@@ -216,20 +214,19 @@ export function createReplayHistoryModal({
     }
   }
 
-  function renderRows(rows, canSyncLocal) {
+  function renderRows(rows) {
     if (!listEl || rows.length === 0) return;
     emptyEl?.classList.add('is-hidden');
-    const handleUpload = onUploadLocal
+    const handleDelete = onDeleteReplay
       ? async (r) => {
-          sound?.playUiClick(760);
-          await onUploadLocal(r);
-          await refresh();
+          sound?.playUiClick(640);
+          await onDeleteReplay(r);
+          await refresh({ skipAutoSync: true });
         }
       : null;
     const nodes = rows.map((row) =>
       buildReplayRow(doc, row, {
-        canSyncLocal,
-        onUploadLocal: handleUpload,
+        onDelete: handleDelete,
         onPlay: (r) => {
           sound?.playUiClick(840);
           onPlayReplay?.(r);
@@ -275,39 +272,58 @@ export function createReplayHistoryModal({
     };
   }
 
-  async function refresh() {
+  async function fetchMergedSnapshot() {
+    const [res, localRow] = await Promise.all([
+      listReplays
+        ? Promise.resolve(listReplays({ limit: 20, offset: 0 }))
+        : Promise.resolve({ ok: false, offline: true, replays: [], pending: [], total: 0 }),
+      getLocalReplay ? Promise.resolve(getLocalReplay()).catch(() => null) : Promise.resolve(null),
+    ]);
+    const pending = Array.isArray(res?.pending) ? res.pending : [];
+    const serverRows = Array.isArray(res?.replays) ? res.replays : [];
+    const serverRunIds = new Set(serverRows.map((r) => r.run_id));
+    const uniquePending = pending.filter((p) => !serverRunIds.has(p.run_id));
+    const existing = [...uniquePending, ...serverRows];
+    const uniqueLocal = localRow && !isLocalAlreadyListed(localRow, existing) ? [localRow] : [];
+    return { res, serverRows, uniquePending, uniqueLocal, combined: [...uniqueLocal, ...existing] };
+  }
+
+  async function tryTransparentAutoSync(snap) {
+    const cloudOn = isCloudEnabled ? isCloudEnabled() : true;
+    if (!cloudOn || !snap.res?.ok) return false;
+    let syncedAny = false;
+    if (snap.uniquePending.length > 0 && flushOutbox) {
+      const f = await Promise.resolve(flushOutbox({ force: true })).catch(() => null);
+      if (f?.flushed > 0) syncedAny = true;
+    }
+    if (snap.uniqueLocal.length > 0 && onAutoSyncLocal) {
+      const u = await Promise.resolve(onAutoSyncLocal(snap.uniqueLocal[0])).catch(() => null);
+      if (u?.ok) syncedAny = true;
+    }
+    return syncedAny;
+  }
+
+  async function refresh({ skipAutoSync = false } = {}) {
     if (!overlay || loading) return null;
     loading = true;
-    setStatus('SYNCING…', '');
+    setStatus('LOADING…', '');
     try {
-      const [res, localRow] = await Promise.all([
-        listReplays
-          ? Promise.resolve(listReplays({ limit: 20, offset: 0 }))
-          : Promise.resolve({ ok: false, offline: true, replays: [], pending: [], total: 0 }),
-        getLocalReplay ? Promise.resolve(getLocalReplay()).catch(() => null) : Promise.resolve(null),
-      ]);
-      const pending = Array.isArray(res?.pending) ? res.pending : [];
-      const serverRows = Array.isArray(res?.replays) ? res.replays : [];
-      const serverRunIds = new Set(serverRows.map((r) => r.run_id));
-      const uniquePending = pending.filter((p) => !serverRunIds.has(p.run_id));
-      const existing = [...uniquePending, ...serverRows];
-      const uniqueLocal = localRow && !isLocalAlreadyListed(localRow, existing) ? [localRow] : [];
-      const combined = [...uniqueLocal, ...existing];
-
-      retryBtn?.classList.toggle('is-hidden', uniquePending.length === 0);
+      let snap = await fetchMergedSnapshot();
+      if (!skipAutoSync && (await tryTransparentAutoSync(snap))) {
+        snap = await fetchMergedSnapshot();
+      }
       const { label, tone, emptyMsg } = resolveStatusAndEmpty(
-        res,
-        serverRows.length,
-        uniquePending.length,
-        uniqueLocal.length
+        snap.res,
+        snap.serverRows.length,
+        snap.uniquePending.length,
+        snap.uniqueLocal.length
       );
       setStatus(label, tone);
-      onCountChange?.(combined.length);
+      onCountChange?.(snap.combined.length);
 
-      const canSyncLocal = Boolean(res?.ok && (isCloudEnabled ? isCloudEnabled() : true));
-      if (combined.length === 0) showEmpty(emptyMsg);
-      else renderRows(combined, canSyncLocal);
-      return res;
+      if (snap.combined.length === 0) showEmpty(emptyMsg);
+      else renderRows(snap.combined);
+      return snap.res;
     } finally {
       loading = false;
     }
@@ -379,13 +395,6 @@ export function createReplayHistoryModal({
     importBtn?.addEventListener('click', () => {
       blurSafe(doc);
       onOpenImport?.();
-    });
-    retryBtn?.addEventListener('click', () => {
-      blurSafe(doc);
-      sound?.playUiClick(760);
-      Promise.resolve(flushOutbox?.({ force: true }))
-        .then(() => refresh())
-        .catch(() => {});
     });
     overlay?.addEventListener('click', (e) => {
       if (e.target === overlay || e.target?.classList?.contains('my-rep-backdrop')) {

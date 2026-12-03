@@ -498,6 +498,44 @@ export function createReplayCloudClient({
     }
   }
 
+  async function deleteReplay(id, { pendingRunId = null } = {}) {
+    if (pendingRunId) {
+      removeEntry(pendingRunId);
+      emitSync(readOutbox(storage).length === 0 ? 'idle' : 'queued');
+      if (!id || !REPLAY_ID_RE.test(String(id).trim().toLowerCase())) {
+        return { ok: true, localOnly: true, runId: pendingRunId };
+      }
+    }
+    const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
+    if (!REPLAY_ID_RE.test(cleanId)) return { ok: false, status: 400, error: 'invalid_id' };
+    if (!isApiAllowed()) return { ok: false, status: 0, error: 'unavailable' };
+    try {
+      const body = new URLSearchParams({ action: 'player_delete', id: cleanId });
+      const res = await fetchFn(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-IB-Player-Token': resolveToken(),
+        },
+        body: body.toString(),
+        credentials: 'omit',
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.ok) {
+        return {
+          ok: true,
+          status: res.status,
+          id: cleanId,
+          softDeleted: Boolean(json.soft_deleted),
+          playerDeletedAt: json.player_deleted_at || null,
+        };
+      }
+      return { ok: false, status: res.status, error: json?.error || `http_${res.status}` };
+    } catch {
+      return { ok: false, status: 0, error: 'network_error' };
+    }
+  }
+
   const onOnline = () => {
     flushOutbox().catch(() => {});
   };
@@ -531,8 +569,14 @@ export function createReplayCloudClient({
     flushOutbox,
     listPendingOutbox,
     readPendingOutboxBytes,
+    removePendingOutbox: (runId) => {
+      if (!runId) return;
+      removeEntry(runId);
+      emitSync(readOutbox(storage).length === 0 ? 'idle' : 'queued');
+    },
     listMyReplays,
     downloadReplay,
+    deleteReplay,
     noteBootReady,
     dispose,
   };

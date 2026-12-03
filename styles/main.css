@@ -4376,8 +4376,15 @@ body.touch-mode .my-rep-backdrop {
   border-color: rgba(68, 226, 255, 0.45);
   background: rgba(8, 38, 52, 0.52);
 }
-.my-rep-sync-btn {
+.my-rep-del-btn {
   padding: 6px 9px;
+  color: var(--mut);
+}
+.my-rep-del-btn:hover,
+.my-rep-del-btn:focus-visible {
+  color: var(--red);
+  border-color: rgba(255, 77, 94, 0.55);
+  background: rgba(64, 12, 18, 0.52);
 }
 .my-rep-actions {
   display: flex;

@@ -873,6 +873,20 @@ export function createReplayRecorder({
     }
   }
 
+  function clearLastReplay({ storage = globalThis.localStorage } = {}) {
+    try {
+      storage?.removeItem?.(LAST_REPLAY_STORAGE_KEY);
+    } catch {}
+    if (mode !== 'recording' && mode !== 'replay') {
+      store.reset();
+      currentRunId = null;
+      if (mode === 'replay_done') {
+        replayData = null;
+        mode = 'idle';
+      }
+    }
+  }
+
   function hasRecordedRun() {
     return store.getLength() > 0 || Boolean(replayData && (mode === 'replay' || mode === 'replay_done'));
   }
@@ -944,6 +958,7 @@ export function createReplayRecorder({
     exportLastReplayBytes,
     readLastReplaySummary,
     readLastReplayForUpload,
+    clearLastReplay,
     saveLastReplay,
     replayLastRun,
     replayCurrentOrLastRun,
