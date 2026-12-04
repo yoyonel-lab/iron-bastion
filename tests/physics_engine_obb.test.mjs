@@ -969,3 +969,52 @@ test('Armor ricochet audio throttling + GraphicEngine reticle feedback (hit vs a
   applyInterpolatedTransforms(baseArgs);
   assert.equal(g.arwing.reticleNear.scale.x, 1);
 });
+
+test('Lot B (P1): syncBossMatrices / invalidateBossMatrices deduplicate per-tick boss updates without stale external reads', async () => {
+  const { createHeadlessGame } = await import('../scripts/st4d/bootstrap.mjs');
+  const { forEachBossHitbox, syncBossMatrices, invalidateBossMatrices } =
+    await import('../src/physics/entityHitboxes.js');
+  assert.equal(syncBossMatrices(null), false);
+  invalidateBossMatrices(null);
+
+  const g = createHeadlessGame({ seed: 77 });
+  g.sim.enterPhase2Boss(3);
+  let calls = 0;
+  const origUpdate = g.boaBoss.root.updateMatrixWorld.bind(g.boaBoss.root);
+  g.boaBoss.root.updateMatrixWorld = (force) => {
+    calls++;
+    return origUpdate(force);
+  };
+
+  // Outside stepPhysics: repeated forEachBossHitbox always syncs so manual caller mutations never read stale matrices
+  invalidateBossMatrices(g.boaBoss);
+  forEachBossHitbox(g.boaBoss, () => false);
+  forEachBossHitbox(g.boaBoss, () => false);
+  assert.equal(calls, 2, 'external forEachBossHitbox calls must always refresh world matrices');
+
+  // Inside an active tick cache: first sync populates cache, subsequent queries reuse matrices until invalidated
+  calls = 0;
+  g.boaBoss._matrixCacheTickActive = true;
+  assert.equal(syncBossMatrices(g.boaBoss), true);
+  assert.equal(syncBossMatrices(g.boaBoss), false, 'second syncBossMatrices while clean must be a no-op');
+  for (let i = 0; i < 15; i++) forEachBossHitbox(g.boaBoss, () => false);
+  assert.equal(calls, 1, '15 boss hitbox queries during a clean tick must trigger only 1 updateMatrixWorld');
+
+  invalidateBossMatrices(g.boaBoss);
+  forEachBossHitbox(g.boaBoss, () => false);
+  forEachBossHitbox(g.boaBoss, () => false);
+  assert.equal(calls, 2, 'invalidation must trigger exactly 1 lazy refresh cached for subsequent queries');
+  g.boaBoss._matrixCacheTickActive = false;
+  invalidateBossMatrices(g.boaBoss);
+
+  // Real stepPhysics tick on S3 Boa firing multiple bolts: <= 2 matrix updates per tick and cache flag cleared on exit
+  calls = 0;
+  g.keys.Space = true;
+  for (let t = 0; t < 20; t++) {
+    g.sim.syncActiveBossMatrices();
+    g.sim.stepPhysics(1 / 60);
+    g.sim.outbox.clear?.();
+  }
+  assert.equal(g.boaBoss._matrixCacheTickActive, false, 'tick cache guard must reset on stepPhysics exit');
+  assert.ok(calls <= 40, `expected <= 2 updateMatrixWorld/tick over 20 S3 Boa combat ticks, got ${calls}`);
+});

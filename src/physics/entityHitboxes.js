@@ -1390,12 +1390,33 @@ function emitAutoBossHitboxes(b, emit) {
 }
 
 /**
+ * Synchronizes a boss's world-matrix hierarchy at most once while its per-tick
+ * matrix cache is clean. Returns true when an actual `updateMatrixWorld(true)`
+ * traversal ran, false on cache hit or missing root.
+ */
+export function syncBossMatrices(b, force = false) {
+  if (!b?.root) return false;
+  if (!force && b._matricesSynced) return false;
+  b.root.updateMatrixWorld(true);
+  b._matricesSynced = true;
+  return true;
+}
+
+/** Marks a boss's cached world matrices dirty after any transform mutation. */
+export function invalidateBossMatrices(b) {
+  if (b) b._matricesSynced = false;
+}
+
+/**
  * Unified declarative SSOT boss hitbox emitter (zero allocations) covering
  * Iron Bastion (S1), Canyon Goliath (S2), and Amazon Mecha-Boa (S3):
  * uses dynamically geometry-derived `b.autoHitboxes` when attached, with static fallback.
  */
 export function forEachBossHitbox(b, emit) {
   if (!b?.root || !b.autoHitboxes) return;
-  b.root.updateMatrixWorld(true);
+  if (!b._matricesSynced) {
+    b.root.updateMatrixWorld(true);
+    if (b._matrixCacheTickActive) b._matricesSynced = true;
+  }
   emitAutoBossHitboxes(b, emit);
 }
