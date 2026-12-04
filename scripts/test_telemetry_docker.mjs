@@ -201,10 +201,15 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
     const res = await fetch(`${baseUrl}${blocked}`, { redirect: 'manual' });
     assert.equal(res.status, 403, `Expected 403 for ${blocked}, got ${res.status}`);
   }
-  for (const pub of ['/api/assets/dashboard.css', '/api/assets/dashboard.js', '/replays/campaign.ibr2']) {
+  for (const pub of [
+    '/api/assets/dashboard.css',
+    '/api/assets/dashboard.js',
+    '/replays/campaign.ibr2',
+    '/replays/campaign.replay.json',
+  ]) {
     const res = await fetch(`${baseUrl}${pub}`);
     assert.equal(res.status, 200, `Expected 200 for ${pub}, got ${res.status}`);
-    if (pub.endsWith('.ibr2')) {
+    if (pub.endsWith('.ibr2') || pub.endsWith('campaign.replay.json')) {
       const ct = res.headers.get('content-type') || '';
       assert.match(ct, /application\/octet-stream/i, `Expected octet-stream for ${pub}, got ${ct}`);
       const bytes = new Uint8Array(await res.arrayBuffer());

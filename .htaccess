@@ -33,6 +33,9 @@ RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 RewriteRule ^replays/[a-z0-9_-]+\.ibr2$ - [L,E=no-gzip:1,E=no-brotli:1]
 RewriteRule \.ibr2(?:/|$) - [F,L,NC]
 
+# Zero-touch RPi4 CD poller compatibility: serve legacy campaign.replay.json healthcheck from campaign.ibr2 (0 JSON in repo/dist)
+RewriteRule ^replays/campaign\.replay\.json$ replays/campaign.ibr2 [L,E=no-gzip:1,E=no-brotli:1]
+
 # Already-gzipped docs binary datasets: skip dynamic re-compression on Apache/LiteSpeed
 RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history)\.bin$ - [L,E=no-gzip:1,E=no-brotli:1]
 

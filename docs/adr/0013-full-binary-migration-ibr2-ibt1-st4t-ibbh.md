@@ -99,6 +99,9 @@ Une comparaison naïve `JSON.parse(chaîne déjà décompressée)` vs `Decompres
 
 ---
 
-## 4. Contrainte Opérationnelle (Pré-MEP)
+## 4. Compatibilité Zero-Touch RPi4 (Aucune Intervention Pré-MEP Requise)
 
-Avant de déployer cette bascule sur o2switch, recopier `scripts/rpi4_deploy_poller.py` sur le Raspberry Pi 4 (`~/iron-bastion-cd/deploy_poller.py`) afin que son smoke check post-déploiement vérifie `replays/campaign.ibr2 = 200` + `api/forbidden.ibr2 = 403` (sinon l'ancien poller recevra `404` sur l'ancien `campaign.replay.json` et déclenchera un rollback automatique).
+Le poller CD RPi4 existant sonde encore l'ancienne URL `campaign.replay.json` en attendant `HTTP 200` (sans parser le corps). Pour **éviter toute intervention manuelle sur le RPi4** avant merge/MEP tout en gardant `0` fichier `.replay.json` dans le dépôt et `dist/`, `.htaccess` réécrit en interne `^replays/campaign\.replay\.json$` vers `replays/campaign.ibr2` (`[L,E=no-gzip:1,E=no-brotli:1]`) :
+- Si `replays/campaign.ibr2` est présent et autorisé par l'allowlist `.htaccess` → `HTTP 200` (le vieux poller RPi4 valide automatiquement la MEP **et** prouve que `campaign.ibr2` est servi !).
+- Si `replays/campaign.ibr2` est absent ou bloqué `403` par LiteSpeed → `404`/`403` → rollback atomique immédiat.
+- Dès que le RPi4 sera ponctuellement mis à jour avec `scripts/rpi4_deploy_poller.py`, il sondera en plus directement `replays/campaign.ibr2 = 200`, `api/forbidden.ibr2 = 403`, `docs/data/st4d.telemetry.bin = 200` et `docs/data/benchmarks-history.bin = 200`.
