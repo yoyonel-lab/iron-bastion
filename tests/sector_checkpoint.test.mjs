@@ -690,3 +690,79 @@ test('replayBar: timeline scrubber, S1/S2/S3 sector jumps, and IBR2 export/impor
 
   bar.dispose();
 });
+
+test('Lot B (P3): replayController seek uses boss-only syncActiveBossMatrices instead of per-tick scene.updateMatrixWorld', async () => {
+  const g = createHeadlessGame({ seed: CAMPAIGN_DATA.seed });
+  let sceneMatrixCalls = 0;
+  const origSceneUpdate = g.scene.updateMatrixWorld.bind(g.scene);
+  g.scene.updateMatrixWorld = (force) => {
+    sceneMatrixCalls++;
+    return origSceneUpdate(force);
+  };
+  let bossSyncCalls = 0;
+  const origBossSync = g.sim.syncActiveBossMatrices;
+  g.sim.syncActiveBossMatrices = () => {
+    bossSyncCalls++;
+    return origBossSync();
+  };
+
+  const a = createSilentAudioStack();
+  const o = createOutboxConsumer({ audioEngine: a.audio, state: g.state });
+  const ctrl = createReplayController({
+    state: g.state,
+    keys: g.keys,
+    sim: g.sim,
+    scene: g.scene,
+    flushOutbox: () => o.flush(g.sim.outbox),
+    flushSilentBgm: () => o.flushSilentBgm(g.sim.outbox),
+    setSilentSeek: (v) => a.audio.setSilentSeek(v),
+    onAudioResync: (t) => a.audio.resyncBgm(t),
+    getBgmLogicalSnapshot: () => a.audio.getBgmLogicalSnapshot(),
+    restoreBgmLogicalSnapshot: (s, t) => a.audio.restoreBgmLogicalSnapshot(s, t),
+  });
+  ctrl.loadReplay(CAMPAIGN_DATA);
+  sceneMatrixCalls = 0;
+  bossSyncCalls = 0;
+
+  const res = await ctrl.seekToTick(600, {
+    budgetMs: 2000,
+    maxTicksPerChunk: 2000,
+    yieldFrame: () => Promise.resolve(),
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.ticksSimulated, 600);
+  assert.ok(
+    sceneMatrixCalls <= 3,
+    `seekToTick(600) must only update full scene at boundaries, got ${sceneMatrixCalls} calls`
+  );
+  assert.ok(bossSyncCalls >= 599, `seekToTick(600) must route per-tick sync via sim.syncActiveBossMatrices`);
+
+  // Fallback path: mock sim without syncActiveBossMatrices still falls back to scene.updateMatrixWorld(true)
+  let fallbackSceneCalls = 0;
+  let beforeStepCb = null;
+  const mockCtrl = createReplayController({
+    state: { fsm: { current: 'CORRIDOR_PLAY' }, simTime: 0, autoFire: false, level: 1 },
+    keys: {},
+    sim: {
+      outbox: { clear() {} },
+      startMission() {},
+      savePrevState() {},
+      stepPhysics() {},
+    },
+    scene: {
+      updateMatrixWorld() {
+        fallbackSceneCalls++;
+      },
+    },
+    setBeforePhysicsStep: (fn) => {
+      beforeStepCb = fn;
+    },
+    flushOutbox() {},
+    flushSilentBgm() {},
+  });
+  mockCtrl.loadReplay(CAMPAIGN_DATA);
+  fallbackSceneCalls = 0;
+  beforeStepCb();
+  beforeStepCb();
+  assert.equal(fallbackSceneCalls, 1, 'mock sim without syncActiveBossMatrices must fall back to scene update');
+});

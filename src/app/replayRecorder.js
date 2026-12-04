@@ -382,7 +382,10 @@ export function createReplayRecorder({
 
   function stepOneSilentReplayTick() {
     if (!replayData || tick >= replayData.totalTicks) return false;
-    if (tick > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    if (tick > 0) {
+      if (typeof sim.syncActiveBossMatrices === 'function') sim.syncActiveBossMatrices();
+      else if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    }
     applyReplayTick();
     sim.savePrevState?.();
     sim.stepPhysics(FIXED_DT);
