@@ -3,26 +3,69 @@
 [![version](https://img.shields.io/github/v/tag/yoyonel-lab/iron-bastion?label=version&sort=semver&color=38bdf8)](CHANGELOG.md)
 [![license](https://img.shields.io/github/license/yoyonel-lab/iron-bastion?color=34d399)](LICENSE)
 [![ci-cd](https://github.com/yoyonel-lab/iron-bastion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yoyonel-lab/iron-bastion/actions/workflows/ci.yml)
+[![docs-pages](https://github.com/yoyonel-lab/iron-bastion/actions/workflows/docs-pages.yml/badge.svg?branch=main)](https://yoyonel-lab.github.io/iron-bastion/)
 [![prod o2switch](https://img.shields.io/website?url=https%3A%2F%2F2026-pydbsrt.fr%2Firon-bastion%2F&up_message=online&down_message=offline&label=prod%20o2switch)](https://2026-pydbsrt.fr/iron-bastion/)
 [![deployed](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2F2026-pydbsrt.fr%2Firon-bastion%2Fversion.json&query=%24.version&prefix=v&label=deployed&color=22c55e)](https://2026-pydbsrt.fr/iron-bastion/version.json)
 
-Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (sans bundler), architecture **3 moteurs découplés** (`PhysicsEngine` déterministe `60 Hz` sans Three.js, `GraphicEngine` WebGL2 haute fréquence débloqué, `AudioEngine` Web Audio 100 % procédural) pilotée par une **FSM SSOT** (13 états) et contrôles multi-plateformes (Clavier/Souris, Tactile multi-touch mobile, Manette Gamepad + rumble).
+Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (zéro bundler en dev, bundle Rolldown immuable en prod), architecture **3 moteurs découplés** (`PhysicsEngine` déterministe `60 Hz` sans Three.js, `GraphicEngine` WebGL2 haute fréquence débloqué, `AudioEngine` Web Audio 100 % procédural) pilotée par une **FSM SSOT** (`13` états) et contrôles multi-plateformes (Clavier/Souris, Tactile multi-touch mobile, Manette Gamepad + rumble).
+
+**Accès en ligne** : **[Jouer (WebGL2)](https://2026-pydbsrt.fr/iron-bastion/)** · **[Documentation & Labo 3D (GitHub Pages)](https://yoyonel-lab.github.io/iron-bastion/)** · **[Miroir Docs o2switch](https://2026-pydbsrt.fr/iron-bastion/docs/)** · **[SoundEngine / BGM](https://2026-pydbsrt.fr/iron-bastion/bgm.html)**
+
+|             Sector 01 — Ocean Oil-Rig & G-Ring             |                Sector 02 — Red Canyon & Goliath                 |                 Sector 03 — Guiana Amazon                  |
+| :--------------------------------------------------------: | :-------------------------------------------------------------: | :--------------------------------------------------------: |
+| ![Sector 01](docs/public/images/shadows/s1-oilrig-on.webp) | ![Boss Goliath](docs/public/images/shadows/boss2-arena-on.webp) | ![Sector 03](docs/public/images/shadows/s3-jungle-on.webp) |
 
 > Toutes les opérations du projet passent par [Taskfile.yml](Taskfile.yml) (`task <cible>`).
 
 ---
 
-## Points clés techniques
+## Architecture & points clés
 
-- **Rendu WebGL2, GI & Post-FX** : pipeline fusionné `AgX + CinematicLens`, **soleil HDR régulé & optique atmosphérique** (`sky-dome-360-v2` GLSL3, limb darkening Eddington/Hestroffer-Magnan, Mie double-lobe HG, transmittance nuages Beer-Lambert, lens flare anamorphique par occlusion WebGL2 single-pass TBDR `ANY_SAMPLES_PASSED_CONSERVATIVE`, réglage `Sun Optics` en `F3`, `task perf:sun`), **GI précalculée curviligne `IBGI` v1** (`5×4×32` Ambient Cubes sur BVH triangles réels, `uGiSliceLut` `32 Ko`/secteur, `0` bake runtime / `0` DC, *GI Inspector `F7`* lazy, verrou SSOT `task gi:bake:check`), **Ambient Occlusion PBR 3 couches** (ORMH + vertex baker + UV métriques pont S2 + contact), **ombres statiques périodiques 355 m** + *Light Frustum OBB* + *Shadow Inspector `F6`* (*Micro-Patchs Atty 2006*), précompilation shaders HDR & gouvernance GPU/VRAM (`0` doublon GLSL, strip VBO morts, `task audit:gpu`).
-- **Eau & Hydrodynamique S1–S3** : océan/fleuves GGX multi-biomes, **réflexions planaires paresseuses** avec **pyramide de flou optique anisotrope 3 passes par loi de Thalès** (`+84 Ko` HIGH, `0 Ko` MOBILE), **pénétration eau zéro-FBO** (stencil 1-bit + *Rooster-Tail* + rides), bande mouillée capillaire `5a` et sillages/éclaboussures 1:1.
-- **Arwing V2, Livrées PBR & Réticule SVG** : géométrie swept-arrow haute définition (`ArwingRig.js`), **livrées PBR personnalisables** (`6` presets + `CUSTOM`, finitions `MATTE`/`SATIN`/`METALLIC`, aperçu 3D temps réel hangar `shipPreview.js`, `0` draw-call delta), et **réticule vectoriel SVG 1:1** projeté depuis le rayon laser 3D (`reticleOverlay.js`).
-- **Simulation Multi-OBB, Replays 100 % & ST4D** : **Multi-OBB auto-dérivés depuis les meshes 3D** (`obbFitter.js` : `14` OBB Arwing V2 + `10` ennemis + `3` boss + `12` décors, verrou CI `task hitboxes:check`, `ADR-0007`), solveur pilote humain + 4 replays 100 % déterministes `0`-bombe bit-à-bit verrouillés en CI (`task replay:check` headless + `task replay:verify` parité WebGL2 shardée, invariance rendu→physique), cartographie spatio-temporelle `Ω` (calques sondes GI & BVH), démembrement et balistique lourde des débris Boss, enregistrement OBS 1080p60 (`task replay:video`).
-- **Audio & Perf Multi-Plateformes** : synthèse Web Audio procédurale 3 secteurs + 3 boss (`latencyHint: 'balanced'` sur Android, `-73 %` latence), télémétrie anonyme zéro-alloc (`PHP 8.3 + SQLite + Web Awesome 3.15`) et campagnes matérielles **Redmi Note 13 Pro+ 5G (Mali-G610)** & **Workstation Vulkan** archivées (`46` runs).
+| Domaine                      | Résumé                                                                                                                                                                                                                                         |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Rendu WebGL2, GI & AA**    | Pipeline fusionné `AgX + FXAA perceptuel / Specular AA`, ciel/soleil HDR physique (`sky-dome-360-v2`), GI curviligne précalculée `IBGI` v1 (`0` bake runtime), AO PBR 3 couches, ombres statiques périodiques `355 m` et bundle prod Rolldown. |
+| **Eau & Hydrodynamique**     | Océan et fleuves GGX S1–S3, réflexions planaires paresseuses avec flou anisotrope 3 passes (loi de Thalès), pénétration eau zéro-FBO (stencil 1-bit + _Rooster-Tail_ + sillages 1:1).                                                          |
+| **Arwing V2 & Visuels**      | Géométrie swept-arrow haute définition (`ArwingRig.js`), livrées PBR personnalisables (`6` presets + `CUSTOM`, aperçu hangar 3D `0` DC delta) et réticule vectoriel SVG 1:1.                                                                   |
+| **Physique, Binaire & ST4D** | Multi-OBB auto-dérivés des meshes 3D (`39` volumes, verrou CI), 4 replays binaires **`IBR2`** 100 % déterministes `0`-bombe (checkpoints `192 o`, lecteur YouTube), traces **`IBT1`**, datasets **`ST4T`/`IBBH`** et cartographie `Ω`.         |
+| **Audio & Perf Matérielle**  | Synthèse Web Audio procédurale 3 secteurs + 3 boss (`-73 %` latence Android), télémétrie anonyme `PHP 8.3 + SQLite` et **`56` runs** matériels archivés (**Redmi Note 13 Pro+ 5G Mali-G610** & **Workstation Vulkan**).                        |
+
+<details>
+<summary>Spécifications techniques détaillées (shaders, inspecteurs F2–F7, pipeline binaire, benchmarks)</summary>
+
+- **Optique & GI** : limb darkening Eddington/Hestroffer-Magnan, Mie double-lobe HG, transmittance nuages Beer-Lambert, lens flare anamorphique WebGL2 single-pass TBDR (`ANY_SAMPLES_PASSED_CONSERVATIVE`), `IBGI` v1 `5×4×32` Ambient Cubes sur BVH triangles réels (`uGiSliceLut` `32 Ko`/secteur, verrou `task gi:bake:check`), _Shadow Inspector `F6`_ (_Micro-Patchs Atty 2006_), _GI Inspector `F7`_ lazy, audit VRAM `task audit:gpu` (`ADR-0001`, `ADR-0005`, `ADR-0008`).
+- **Hydrodynamique** : pyramide de flou optique (`+84 Ko` HIGH, `0 Ko` MOBILE), bande mouillée capillaire `5a`, éclaboussures/rides 1:1.
+- **Simulation & Replays** : `14` OBB Arwing V2 + `10` ennemis + `3` boss + `12` décors (`task hitboxes:check`, `ADR-0007`), parité bit-à-bit Headless ↔ WebGL2 (`task replay:check` + `task replay:verify`), formats binaires `IBR2` / `IBT1` / `ST4T` / `IBBH` (`ADR-0011`–`0013`), enregistrement OBS 1080p60 (`task replay:video`).
+- **Télémétrie & CI** : dashboard Web Awesome 3.15 (`ADR-0010`), `19` jobs GitHub Actions (`zizmor`, `Opengrep`, `osv-scanner`, `Psalm`, `ffuf`, `gitleaks`, couverture `>= 80 %` par fichier).
+
+</details>
+
+---
+
+## Contrôles & mappings visuels
+
+![Mapping Clavier AZERTY/QWERTY et Souris](docs/public/images/controls/layout-keyboard-mouse.svg)
+
+<details>
+<summary><strong>Manette PlayStation (DualShock / DualSense) &amp; Xbox</strong> — afficher le schéma complet</summary>
+
+![Mapping Manette PlayStation DualShock et Xbox](docs/public/images/controls/layout-gamepad.svg)
+
+</details>
+
+<details>
+<summary><strong>Tactile Mobile Paysage (Android / iOS)</strong> — afficher le schéma complet</summary>
+
+![Mapping Tactile Mobile Paysage](docs/public/images/controls/layout-mobile-touch.svg)
+
+</details>
+
+Guide complet (navigation menus, cellule endommagée, lecteur replay YouTube, `?touch=1`) : **[Contrôles, Tactile & Manette](https://yoyonel-lab.github.io/iron-bastion/how-to/controles-et-entrees)**.
 
 ---
 
 ## Démarrage rapide
+
+**Prérequis** : `Node.js >= 24`, [`go-task`](https://taskfile.dev/) (`task`), optionnel `Docker` (télémétrie & replays PHP 8.3 locaux).
 
 ```sh
 task play        # Lancer le jeu en local dans le navigateur
@@ -30,18 +73,21 @@ task doc         # Démarrer le portail documentaire VitePress (MathJax SVG + La
 task verify      # Audit sécurité, QA statique, tests unitaires (>= 80 %) et E2E
 ```
 
-La liste complète des commandes et variables (`PORT`, `HOST`, `OUT_DIR`, `QR_ARGS`) est centralisée en source unique dans [docs/reference/commandes-taskfile.md](docs/reference/commandes-taskfile.md) (`task --list` en terminal).
+Référence complète des cibles et variables (`PORT`, `HOST`, `OUT_DIR`, `QR_ARGS`) : **[Commandes Taskfile](https://yoyonel-lab.github.io/iron-bastion/reference/commandes-taskfile)** (`task --list` en terminal).
 
 ---
 
-## Documentation Diátaxis (`docs/`)
+## Documentation (Portail VitePress)
 
-- **Portail documentaire** : [docs/index.md](docs/index.md)
-- **Tutoriels** : [Premier vol & combat](docs/tutoriels/premier-vol.md) · [Campagne benchmark ADB](docs/tutoriels/campagne-benchmark-adb.md)
-- **How-To** : [Contrôles & entrées](docs/how-to/controles-et-entrees.md) · [Synchroniser Hitboxes OBB](docs/how-to/synchroniser-hitboxes-obb.md) · [Personnaliser & auditer l'UI](docs/how-to/personnaliser-et-auditer-ui.md) · [Profiler, QA & déploiement](docs/how-to/profiler-en-local.md) · [Capture OBS & Upload YouTube](docs/how-to/capture-obs-et-upload-youtube.md) · [CI/CD GitHub Actions](docs/how-to/ci-cd-et-github.md)
-- **Référence** : [Commandes Taskfile](docs/reference/commandes-taskfile.md) · [Arwing V2 Design & Géométrie](docs/reference/arwing-v2-design-et-geometrie.md) · [Presets & télémétrie](docs/reference/presets-et-telemetrie.md) · [Benchmarks Multi-Plateformes](docs/reference/benchmarks-mobiles.md)
-- **Explications** :
-  - *Rendu, GI, Ombres & Eau* : [Boucle & rendu WebGL2](docs/explanation/boucle-et-rendu-webgl2.md) · [Soleil HDR & Optique Atmosphérique](docs/explanation/soleil-hdr-et-optique-atmospherique.md) · [Placement Sondes GI (Ω & Métriques)](docs/explanation/placement-sondes-gi-omega.md) · [Ambient Occlusion PBR](docs/explanation/ambient-occlusion-pbr.md) · [Ombres Portées & Shadow Inspector F6](docs/explanation/static-shadows.md) · [Cache Texture GPU & Méthodologie Bench](docs/explanation/gpu-cache-texture-et-methodologie-bench.md) · [Eau, Sillages & Éclaboussures](docs/explanation/hydrodynamique-eau-sillages-splashes.md) · [Contact-Hardening & Contact Eau (A/B)](docs/explanation/reflexions-eau-clapotis-contact.md) · [Optimisation Réflexions Eau S3 (A/B)](docs/explanation/reflexions-eau-s3-optimisation.md)
-  - *Simulation, ST4D, Audio & Perf* : [Machine à États (FSM)](docs/explanation/machine-a-etats-fsm.md) · [Mort, Transitions & Combat](docs/explanation/mort-transitions-et-combat.md) · [Collisions SAT/MTV & Debug ST4D](docs/explanation/collisions-et-debug-st4d.md) · [Cartographie ST4D (Ω)](docs/explanation/cartographie-spatiotemporelle.md) · [Pilote Humain & Solveur IA](docs/explanation/pilote-humain-et-solveur.md) · [Replays 100 % & Démarrage](docs/explanation/replays-et-demarrage-progressif.md) · [Mémoire & pools](docs/explanation/memoire-et-pools.md) · [Moteur Audio](docs/explanation/moteur-audio-procedural.md) · [Architecture Perf Mobile](docs/explanation/architecture-perf-mobile.md) · [OBS, Encodage & YouTube](docs/explanation/encodage-video-obs-et-youtube.md)
-- **Labo 3D Interactif** : [Inspecteur 3D (29 modèles)](docs/labo/inspecteur-arwing-et-modeles.md) · [Biomes & Océan GGX](docs/labo/biomes-et-shaders.md) · [Scène acoustique 3D](docs/labo/scene-acoustique-3d.md) · [Cartographie Spatio-Temporelle 3D](docs/labo/cartographie-spatiotemporelle-3d.md)
-- **Suivi Projet** : [Plan d’action technique](docs/roadmap/action-plan.md)
+La documentation complète (MathJax vectoriel, diagrammes Mermaid, **Labo 3D Three.js** et **Dashboard Benchmarks interactif**) est hébergée sur **[GitHub Pages](https://yoyonel-lab.github.io/iron-bastion/)** _(miroir live : [o2switch](https://2026-pydbsrt.fr/iron-bastion/docs/))_ :
+
+| Section Diátaxis                                                                                       | Contenu clé                                                                                                                                                                                                 |
+| :----------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **[Tutoriels](https://yoyonel-lab.github.io/iron-bastion/tutoriels/premier-vol)**                      | Premier vol & combat · Campagne benchmark ADB sur smartphone réel                                                                                                                                           |
+| **[How-To (Guides)](https://yoyonel-lab.github.io/iron-bastion/how-to/controles-et-entrees)**          | Contrôles · Inspecteur CLI/TUI `IBR2` · Hitboxes OBB · Audit UI · Profiling · OBS/YouTube · CI/CD & GitHub Pages                                                                                            |
+| **[Référence](https://yoyonel-lab.github.io/iron-bastion/reference/commandes-taskfile)**               | Commandes Taskfile · Format binaire `IBR2` · Arwing V2 · Design System · Presets & télémétrie · **[Benchmarks Multi-Plateformes](https://yoyonel-lab.github.io/iron-bastion/reference/benchmarks-mobiles)** |
+| **[Explications](https://yoyonel-lab.github.io/iron-bastion/explanation/boucle-et-rendu-webgl2)**      | WebGL2 · FXAA/Specular AA · Soleil HDR · GI `IBGI` · AO PBR · Ombres `F6` · Eau S1–S3 · FSM · ST4D (`Ω`) · Audio · Perf mobile                                                                              |
+| **[ADR (`13` décisions)](https://yoyonel-lab.github.io/iron-bastion/adr/)**                            | Décisions d'architecture `ADR-0001` à `ADR-0013` (GI, caméras, Design System, FXAA, OBB, Rolldown, SQLite, migration binaire)                                                                               |
+| **[Labo 3D Interactif](https://yoyonel-lab.github.io/iron-bastion/labo/inspecteur-arwing-et-modeles)** | Inspecteur 3D (`29` modèles Three.js) · Caméras & cinématiques 3D · Biomes GGX · Scène acoustique 3D · Cartographie ST4D 3D                                                                                 |
+
+**Suivi & gouvernance (dépôt)** : [Plan d’action technique](docs/roadmap/action-plan.md) · [Changelog](CHANGELOG.md) · [Politique de sécurité](SECURITY.md) · [Sources VitePress (`docs/`)](docs/index.md)

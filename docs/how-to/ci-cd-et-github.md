@@ -103,11 +103,11 @@ Iron Bastion fonctionne en **ESM natif sans bundler en développement local** (`
 
 ### Politique de montée de version (SemVer 2.0.0)
 
-| Type | Transition | Quand l'appliquer | Commits associés |
-| :--- | :---: | :--- | :--- |
-| **`patch`** | `0.X.Y → 0.X.(Y+1)` | Correctifs bugs/sécu, durcissement CI/déploiement, optimisations perf internes sans nouvelle fonctionnalité ni changement de contrat | `fix:`, `perf:`, `ci:`, `docs:` |
+| Type        |     Transition      | Quand l'appliquer                                                                                                                                                  | Commits associés                       |
+| :---------- | :-----------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------- |
+| **`patch`** | `0.X.Y → 0.X.(Y+1)` | Correctifs bugs/sécu, durcissement CI/déploiement, optimisations perf internes sans nouvelle fonctionnalité ni changement de contrat                               | `fix:`, `perf:`, `ci:`, `docs:`        |
 | **`minor`** | `0.X.Y → 0.(X+1).0` | Nouvelle capacité utilisateur/UI/API, migration SQLite, montée de stack runtime (ex. PHP 8.1 → 8.3), ou changement cassant de format/contrat tant que `MAJOR == 0` | `feat:`, `BREAKING CHANGE:` sous `0.x` |
-| **`major`** | `0.X.Y → 1.0.0+` | Jalon stable `1.0.0`, puis tout changement cassant du format binaire `IBR2` ou des contrats API publics | `BREAKING CHANGE:` dès `MAJOR >= 1` |
+| **`major`** |  `0.X.Y → 1.0.0+`   | Jalon stable `1.0.0`, puis tout changement cassant du format binaire `IBR2` ou des contrats API publics                                                            | `BREAKING CHANGE:` dès `MAJOR >= 1`    |
 
 Pour préparer et publier une nouvelle release SemVer :
 
@@ -119,3 +119,11 @@ git commit -m "chore(release): vX.Y.Z"
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push --follow-tags               # Aligne version.json (gitDescribe) et les futures plages release:preview
 ```
+
+## 6. Portail documentaire GitHub Pages (`.github/workflows/docs-pages.yml`)
+
+En complément du miroir o2switch (`/iron-bastion/docs/`), le workflow [.github/workflows/docs-pages.yml](../../.github/workflows/docs-pages.yml) publie automatiquement le portail **VitePress** (Labo 3D Three.js, Dashboard Benchmarks `IBBH`, MathJax SVG, Mermaid) sur **GitHub Pages** (`https://yoyonel-lab.github.io/iron-bastion/`) à chaque push sur `main` ou via `workflow_dispatch` :
+
+- **Zéro secret requis** : authentification OIDC native (`permissions: pages: write, id-token: write`), actions épinglées par SHA immuable (`configure-pages`, `upload-pages-artifact`, `deploy-pages`).
+- **Base path dynamique** : la sortie `steps.pages.outputs.base_path` de `actions/configure-pages` alimente `DOCS_BASE` (`/iron-bastion/` par défaut ou `/` sur domaine custom) lors de `task doc:check` (privacy + `gitleaks` + build VitePress + audit `dist/`), puis crée `.nojekyll`.
+- **Activation initiale (1 fois)** : dans GitHub `Settings → Pages → Build and deployment → Source`, sélectionner **`GitHub Actions`** (ou `gh api -X POST repos/yoyonel-lab/iron-bastion/pages -f build_type=workflow`).
