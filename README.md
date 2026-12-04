@@ -3,6 +3,8 @@
 [![version](https://img.shields.io/github/v/tag/yoyonel-lab/iron-bastion?label=version&sort=semver&color=38bdf8)](CHANGELOG.md)
 [![license](https://img.shields.io/github/license/yoyonel-lab/iron-bastion?color=34d399)](LICENSE)
 [![ci-cd](https://github.com/yoyonel-lab/iron-bastion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yoyonel-lab/iron-bastion/actions/workflows/ci.yml)
+[![prod o2switch](https://img.shields.io/website?url=https%3A%2F%2F2026-pydbsrt.fr%2Firon-bastion%2F&up_message=online&down_message=offline&label=prod%20o2switch)](https://2026-pydbsrt.fr/iron-bastion/)
+[![deployed](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2F2026-pydbsrt.fr%2Firon-bastion%2Fversion.json&query=%24.version&prefix=v&label=deployed&color=22c55e)](https://2026-pydbsrt.fr/iron-bastion/version.json)
 
 Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (sans bundler), architecture **3 moteurs découplés** (`PhysicsEngine` déterministe `60 Hz` sans Three.js, `GraphicEngine` WebGL2 haute fréquence débloqué, `AudioEngine` Web Audio 100 % procédural) pilotée par une **FSM SSOT** (13 états) et contrôles multi-plateformes (Clavier/Souris, Tactile multi-touch mobile, Manette Gamepad + rumble).
 
