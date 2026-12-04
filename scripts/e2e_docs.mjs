@@ -17,6 +17,12 @@ const DOC_CHECKS = [
   { path: 'explanation/memoire-et-pools', mermaidCards: 1 },
   { path: 'explanation/cartographie-spatiotemporelle', mermaidCards: 2 },
   { path: 'explanation/placement-sondes-gi-omega', mermaidCards: 2 },
+  {
+    path: 'explanation/gi-ambient-cube-calcul-et-stockage',
+    mermaidCards: 1,
+    images: 18,
+    textMatch: 'Ambient Cube',
+  },
   { path: 'adr/0001-ibgi-v2-dual-regime-boss-gi-and-f7-bvh', textMatch: 'ADR-0001' },
   { path: 'explanation/machine-a-etats-fsm', images: 4 },
   { path: 'explanation/mort-transitions-et-combat', images: 6 },
