@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
 import { PRESETS } from '../src/core/settings.js';
+import { detectGpuProfile } from '../src/core/gpuProfile.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
 import {
   WATER_OPTICS_SPECS,
@@ -371,4 +372,39 @@ test('waterline wetness uniforms sync across S1/S2/S3 water planes and isolate s
     if (m?.userData?.wetnessWeightUniform?.value > 0) arwingWetFound = true;
   });
   assert.equal(arwingWetFound, false);
+});
+
+test('R2: resolveWaterReflectionSpec applies half-rate interval on TBDR/iGPU non-ULTRA while preserving ULTRA and dGPU full-rate', () => {
+  const mali = detectGpuProfile({ renderer: 'Mali-G610 MC4' });
+  const iris = detectGpuProfile({ renderer: 'Intel Iris Xe' });
+  const dgpu = detectGpuProfile({ renderer: 'NVIDIA RTX 4070' });
+
+  const maliHigh = resolveWaterReflectionSpec({ ...PRESETS.HIGH, preset: 'HIGH' }, mali);
+  const irisHigh = resolveWaterReflectionSpec({ ...PRESETS.HIGH, preset: 'HIGH' }, iris);
+  const dgpuHigh = resolveWaterReflectionSpec({ ...PRESETS.HIGH, preset: 'HIGH' }, dgpu);
+  const maliUltra = resolveWaterReflectionSpec({ ...PRESETS.ULTRA, preset: 'ULTRA' }, mali);
+
+  assert.equal(maliHigh.interval, 2);
+  assert.equal(irisHigh.interval, 2);
+  assert.equal(dgpuHigh.interval, 1);
+  assert.equal(maliUltra.interval, 1);
+  assert.equal(maliUltra.width, 384);
+
+  const renderer = makeMockRenderer();
+  const sys = createWaterReflectionSystem({
+    renderer,
+    settings: { ...PRESETS.HIGH, preset: 'HIGH' },
+    gpuProfile: mali,
+  });
+  assert.equal(sys.getStats().interval, 2);
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 600);
+  cam.position.set(0, 8, 12);
+  const state = { level: 3, plateauY: 0, fsm: createFsmState() };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  const before = renderer.getRenderCount();
+  for (let i = 0; i < 6; i++) sys.update({ camera: cam, state });
+  const renders = renderer.getRenderCount() - before;
+  // Half-rate renders 3 of 6 frames (each planar pass = 1 scene + 3 blur draws = 4 renderer.render calls -> 12 total)
+  assert.equal(renders, 12);
+  sys.dispose();
 });

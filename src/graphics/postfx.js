@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode, resolveBloomMode } from '../core/settings.js';
-import { resolveSupportedMsaaSamples } from '../core/gpuProfile.js';
+import { resolveEffectiveMsaaSamples, shouldFallbackFxaaForMsaa } from '../core/gpuProfile.js';
 import { KawaseBloomPass } from './kawaseBloom.js';
 
 function isSunFlareTier(settings) {
@@ -661,11 +661,11 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     if (aaDebugMode === 1) return 2.0; // FXAA edges overlay
     if (aaDebugMode === 2) return 3.0; // Split A/B (left ON | right OFF)
     if (aaDebugMode === 3) return 0.0; // Raw Specular AA variance heatmap (unblurred)
-    return settings.fxaa ? 1.0 : 0.0;
+    return settings.fxaa || shouldFallbackFxaaForMsaa(settings, gpuProfile) ? 1.0 : 0.0;
   }
 
   function isMsaaActive() {
-    return (parseInt(settings.msaa, 10) || 0) > 0;
+    return resolveEffectiveMsaaSamples(settings, gpuProfile) > 0;
   }
 
   function getCeilingScalePct() {
@@ -861,7 +861,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
       stencilBuffer: true,
-      samples: resolveSupportedMsaaSamples(settings.msaa, gpuProfile),
+      samples: resolveEffectiveMsaaSamples(settings, gpuProfile),
     });
 
     composer = new EffectComposer(renderer, hdrRenderTarget);

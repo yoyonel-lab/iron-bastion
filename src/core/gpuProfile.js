@@ -39,6 +39,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     maxAnisotropy: 1,
     pmremSize: 64,
     allowHdrMsaaWithoutRTT: false,
+    waterReflectionHalfRateNonUltra: true,
     preferredHighAa: Object.freeze({ msaa: 0, fxaa: true, specularAA: true }),
   }),
   [GPU_PROFILE.IGPU_DESKTOP]: Object.freeze({
@@ -50,6 +51,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     maxAnisotropy: 8,
     pmremSize: 256,
     allowHdrMsaaWithoutRTT: true,
+    waterReflectionHalfRateNonUltra: true,
     preferredHighAa: Object.freeze({ msaa: 0, fxaa: true, specularAA: true }),
   }),
   [GPU_PROFILE.DGPU_DESKTOP]: Object.freeze({
@@ -61,6 +63,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     maxAnisotropy: 16,
     pmremSize: 256,
     allowHdrMsaaWithoutRTT: true,
+    waterReflectionHalfRateNonUltra: false,
     preferredHighAa: Object.freeze({ msaa: 4, fxaa: false, specularAA: true }),
   }),
   [GPU_PROFILE.SOFTWARE]: Object.freeze({
@@ -72,6 +75,7 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     maxAnisotropy: 1,
     pmremSize: 64,
     allowHdrMsaaWithoutRTT: false,
+    waterReflectionHalfRateNonUltra: false,
     preferredHighAa: Object.freeze({ msaa: 0, fxaa: false, specularAA: true }),
   }),
 });
@@ -231,6 +235,26 @@ export function resolveSupportedMsaaSamples(requestedSamples, gpuProfile = null)
   if (!Array.isArray(list) || list.length === 0 || list.includes(req)) return req;
   const ascending = [...list].sort((a, b) => a - b);
   return ascending.find((s) => s >= req) ?? ascending[ascending.length - 1];
+}
+
+/**
+ * Resolves effective HDR MSAA samples after GPU architecture policy enforcement:
+ * coerces off-tile MSAA to 0 on TBDR/Software GPUs lacking `WEBGL_multisampled_render_to_texture`
+ * so ULTRA presets stay zero-reallocation DRS and avoid mobile bandwidth collapse.
+ */
+export function resolveEffectiveMsaaSamples(settings, gpuProfile = null) {
+  const req = Math.max(0, Number.parseInt(settings?.msaa, 10) || 0);
+  if (req <= 0) return 0;
+  if (gpuProfile?.policy?.allowHdrMsaaWithoutRTT === false && !gpuProfile.hasMultisampledRTT) {
+    return 0;
+  }
+  return resolveSupportedMsaaSamples(req, gpuProfile);
+}
+
+/** Returns true when requested MSAA was coerced to 0 by GPU policy and FXAA should automatically compensate. */
+export function shouldFallbackFxaaForMsaa(settings, gpuProfile = null) {
+  const req = Math.max(0, Number.parseInt(settings?.msaa, 10) || 0);
+  return req > 0 && resolveEffectiveMsaaSamples(settings, gpuProfile) === 0;
 }
 
 /** Resolves the effective texture anisotropy cap for the active GPU profile and hardware limit. */

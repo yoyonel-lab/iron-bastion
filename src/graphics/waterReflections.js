@@ -285,7 +285,7 @@ vec3 evalWaterWaveSss(vec3 wn, vec3 viewDir, vec3 sunDir, float biomeMix, float 
 `;
 
 /** Resolves preset & user setting into concrete planar RT size and update cadence (0 = Off, 1 = Half-Rate, 2 = Full). */
-export function resolveWaterReflectionSpec(settings) {
+export function resolveWaterReflectionSpec(settings, gpuProfile = null) {
   const mode = clamp(Number.parseInt(settings?.waterReflectionMode ?? 2, 10) || 0, 0, 2);
   if (mode <= 0) {
     return { mode: 0, planar: false, width: 0, height: 0, interval: 0 };
@@ -294,12 +294,13 @@ export function resolveWaterReflectionSpec(settings) {
     return { mode: 1, planar: true, width: 256, height: 144, interval: 2 };
   }
   const isUltra = settings?.preset === 'ULTRA';
+  const halfRateNonUltra = !isUltra && Boolean(gpuProfile?.policy?.waterReflectionHalfRateNonUltra);
   return {
     mode: 2,
     planar: true,
     width: isUltra ? 384 : 320,
     height: isUltra ? 216 : 180,
-    interval: 1,
+    interval: halfRateNonUltra ? 2 : 1,
   };
 }
 
@@ -779,7 +780,7 @@ function syncEnemyReflInstances(arenas, enemyInst, waterY) {
  *   attenuation (S1 choppy ocean vs S2 silt canyon rapids vs S3 dark tannin Amazon), and 3-tap
  *   capillary-wave slope blur. 100% compatible with 360-deg Photo Orbit & ULTRA MSAA 4x.
  */
-export function createWaterReflectionSystem({ renderer, skyMat = null, settings = null }) {
+export function createWaterReflectionSystem({ renderer, skyMat = null, settings = null, gpuProfile = null }) {
   const fallbackTex = createFallbackReflTexture();
   SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = fallbackTex;
   SHARED_WATER_REFL_UNIFORMS.uWaterReflMidMap.value = fallbackTex;
@@ -854,7 +855,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
 
   const sectorRecords = new Map();
   let activeLevelAttached = 0;
-  let activeSpec = resolveWaterReflectionSpec(settings);
+  let activeSpec = resolveWaterReflectionSpec(settings, gpuProfile);
   let renderTarget = null;
   let blurMidRT = null;
   let blurFarTmpRT = null;
@@ -927,7 +928,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   }
 
   function syncSettings(nextSettings) {
-    activeSpec = resolveWaterReflectionSpec(nextSettings);
+    activeSpec = resolveWaterReflectionSpec(nextSettings, gpuProfile);
     ensureRenderTarget(activeSpec);
     stats.mode = activeSpec.mode;
     stats.width = activeSpec.width;
