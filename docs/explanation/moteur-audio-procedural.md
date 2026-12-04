@@ -61,7 +61,7 @@ flowchart LR
 - **Percussions pré-calculées (`_buildNoiseAndPercussionBuffers`)** : caisse claire 4 couches (`snareMainBuf` `145 ms`, `snareGhostBuf` `95 ms`) réduite à 2 nœuds/coup ; timbales via modes de Bessel (`1.00 : 1.504 : 1.984`).
 - **Spatialisation 3D & Pinna Shadowing (`_createSpatialSink`)** : loi inverse-carré douce, absorption haute fréquence ISO (`18 kHz → 1.7 kHz`), ombrage auriculaire selon `panX`, et réflexions précoces (`11, 19, 29, 43 ms`).
 - **SFX Structuraux Arwing (`playPartShear` & `playPartRepair`)** : arrachement métallique spatialisé gauche/droite (`panX = ±0.72`) couplant transitoire titane, impact sub-basse, résonance modale (`3–4` modes), crépitement d'arc électrique et bruit filtré balayé (`heavy` applique un sidechain léger `0.72` lors d'un arrachement G-Diffuser ou en cascade) ; réparation G-Ring par double verrouillage servo ascendant + triade cristalline (`AUDIO_PART_SHEAR`, `AUDIO_PART_REPAIR`, doublé par `HAPTIC_SHEAR`).
-- **SFX Impacts Eau (`playWaterSplash`)** : éclaboussure hydro-acoustique 3 couches spatialisée (`AUDIO_WATER_SPLASH`, throttling `80 ms` anti-saturation sous pluie de débris) combinant cavité sub-basse (`96 → 42 Hz`), claque de surface transitoire (`1850 Hz`) et gerbe de bruit rose passe-bande balayée (`1450 → 260 Hz`) respectant `audioMaxVoices` et `bindEndedDisconnect` *(architecture complète dans [Eau, Sillages & Éclaboussures](./hydrodynamique-eau-sillages-splashes.md))*.
+- **SFX Impacts Eau (`playWaterSplash`)** : éclaboussure hydro-acoustique 3 couches spatialisée (`AUDIO_WATER_SPLASH`, throttling `80 ms` anti-saturation sous pluie de débris) combinant cavité sub-basse (`96 → 42 Hz`), claque de surface transitoire (`1850 Hz`) et gerbe de bruit rose passe-bande balayée (`1450 → 260 Hz`) respectant `audioMaxVoices` et `bindEndedDisconnect` _(architecture complète dans [Eau, Sillages & Éclaboussures](./hydrodynamique-eau-sillages-splashes.md))_.
 
 ## 3. Hygiène du Graphe & Ordonnanceur MIDI
 
@@ -94,24 +94,24 @@ L'audit d'allocations audio a confirmé l'absence de code dispersé (100 % isol�
   - Switch live **`MOBILE → HIGH → MOBILE`** après horloges simulées à `120 s` : `rebuiltHigh = true`, `highConvolverBuf = true`, `pcmBufferBytes = 852 476 B`, **`prebakedBytes = 0`**, **`5/5` SFX throttled + `9` voix BGM** déclenchés immédiatement (`0` deadlock), retour `MOBILE` à `410 876 B` + `2/2` SFX, `ensureLevel2Scores() = true`, **`0` exception JS**.
 - **Matrice complète `5 presets × 6 stages × 10 s` (A/B vs Lot 3 `7bface9`)** :
 
-| Métrique (Redmi `23090RA98G`, 30 cellules) | Lot 3 (`7bface9`) | Audio Hardening | Delta |
-| :--- | :---: | :---: | :--- |
-| **`AudioContext` `running`** | `30 / 30` | **`30 / 30`** | `0` régression |
-| **`audioDropped` cumulé (30 cellules)** | `28` | **`10`** | **`-64.3 %`** |
-| **Latence audio moyenne (`base + output`)** | `406.9 ms` | `412.7 ms` | iso (`+5.8 ms`) |
-| **Trace `webaudioRenderMs/s` (`2.500 s`)** | `519.7 ms/s` | `536.6 ms/s` | iso (`+3.2 %`) |
-| **Trace `gpuWebGLMs/s` / `animationFrameMs/s`** | `508.0` / `506.8` | **`484.2`** / **`483.0`** | **`-4.7 %`** |
-| **FPS `MOBILE` (6 stages)** | `109.3–119.1` | `106.0–118.8` *(S1 `116.9`)* | iso |
-| **RSS Brave fin de campagne** | `381.9 MB` | **`378.6 MB`** | `-3.3 MB` |
+| Métrique (Redmi `23090RA98G`, 30 cellules)      | Lot 3 (`7bface9`) |       Audio Hardening        | Delta           |
+| :---------------------------------------------- | :---------------: | :--------------------------: | :-------------- |
+| **`AudioContext` `running`**                    |     `30 / 30`     |        **`30 / 30`**         | `0` régression  |
+| **`audioDropped` cumulé (30 cellules)**         |       `28`        |           **`10`**           | **`-64.3 %`**   |
+| **Latence audio moyenne (`base + output`)**     |    `406.9 ms`     |          `412.7 ms`          | iso (`+5.8 ms`) |
+| **Trace `webaudioRenderMs/s` (`2.500 s`)**      |   `519.7 ms/s`    |         `536.6 ms/s`         | iso (`+3.2 %`)  |
+| **Trace `gpuWebGLMs/s` / `animationFrameMs/s`** | `508.0` / `506.8` |  **`484.2`** / **`483.0`**   | **`-4.7 %`**    |
+| **FPS `MOBILE` (6 stages)**                     |   `109.3–119.1`   | `106.0–118.8` _(S1 `116.9`)_ | iso             |
+| **RSS Brave fin de campagne**                   |    `381.9 MB`     |        **`378.6 MB`**        | `-3.3 MB`       |
 
 ### Arbitrage Latence Android A/B/C (`'playback'` vs `'balanced'` vs `'interactive'` — Redmi Note 13 Pro+ 5G)
 
-| Mode (`48 kHz`, haut-parleur) | `baseLatency` | `outputLatency` | **Latence totale** | `Render` `avg / p99 / max` | Dépassements `> base` |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `MOBILE` `'playback'` *(ancien)* | `21.33 ms` | `400–408 ms` *(deep-buffer)* | `421–429 ms` | `4.44–4.53` / `11.3–14.6` / `12.4–15.1 ms` | `0 / 192` |
-| **`MOBILE` `'balanced'` *(retenu)*** | **`20.00 ms`** | **`96 ms`** | **`116.0 ms` (`-73 %`)** | `6.61–6.77` / `13.5–15.2` / `14.3–16.1 ms` | **`0 / 255`** *(S3 & Boss 3)* |
-| **`HIGH` (`Convolver 0.65 s`) `'balanced'` *(retenu)*** | **`20.00 ms`** | **`96 ms`** | **`116.0 ms` (`-73 %`)** | `8.96–9.29` / `15.8–18.1` / `17.0–20.8 ms` | **`0 / 253`** *(Boss 3)* · `1 / 258` *(S3)* |
-| `MOBILE` `'interactive'` | `5.33 ms` | `64 ms` | `69.3 ms` | `1.82–2.06` / `4.80–5.10` / `6.22–6.82 ms` | `4–5 / 760` (`0.6 %`) |
+| Mode (`48 kHz`, haut-parleur)                           | `baseLatency`  |       `outputLatency`        |    **Latence totale**    |         `Render` `avg / p99 / max`         |            Dépassements `> base`            |
+| :------------------------------------------------------ | :------------: | :--------------------------: | :----------------------: | :----------------------------------------: | :-----------------------------------------: |
+| `MOBILE` `'playback'` _(ancien)_                        |   `21.33 ms`   | `400–408 ms` _(deep-buffer)_ |       `421–429 ms`       | `4.44–4.53` / `11.3–14.6` / `12.4–15.1 ms` |                  `0 / 192`                  |
+| **`MOBILE` `'balanced'` _(retenu)_**                    | **`20.00 ms`** |         **`96 ms`**          | **`116.0 ms` (`-73 %`)** | `6.61–6.77` / `13.5–15.2` / `14.3–16.1 ms` |        **`0 / 255`** _(S3 & Boss 3)_        |
+| **`HIGH` (`Convolver 0.65 s`) `'balanced'` _(retenu)_** | **`20.00 ms`** |         **`96 ms`**          | **`116.0 ms` (`-73 %`)** | `8.96–9.29` / `15.8–18.1` / `17.0–20.8 ms` | **`0 / 253`** _(Boss 3)_ · `1 / 258` _(S3)_ |
+| `MOBILE` `'interactive'`                                |   `5.33 ms`    |           `64 ms`            |        `69.3 ms`         | `1.82–2.06` / `4.80–5.10` / `6.22–6.82 ms` |            `4–5 / 760` (`0.6 %`)            |
 
 ## 6. Quick Wins WebAudio & Protection Master (`Lot C`, `2026-12-04`)
 
@@ -124,11 +124,27 @@ Six optimisations à risque nul (toutes verrouillées par [tests/audio_budget.te
 5. **`A12` — Lazy-loading `bossBgmData.js` (`72 Ko`)** : suppression de l'import statique au boot au profit de `ensureBoss1Score()` (même patron résilient que `ensureLevel2Scores()`, préchargé proactivement dès le Secteur 1 et avant tout replay, isolé automatiquement dans un chunk Rolldown dédié).
 6. **`A13` — Limiteur soft-knee `WaveShaper` sur le bus master** : `this.masterLimiter` inséré entre `comp` et `this.master` (linéaire pour `|x| <= 0.85`, courbe `tanh` douce `< 1.0` au-delà), éliminant le hard-clip numérique lors des pics cumulés Nova Bomb + rayon boss + BGM + Comms.
 
-| Métrique (Microbench Node `--expose-gc`) | Direction | Avant | Après | Delta | Verdict |
-|---|---:|---:|---:|---:|---|
-| `A1` `getScoreState` 200k — heap / temps | `↓` | `5955.4 KB` / `6.99 ms` | **`15.2 KB` / `3.73 ms`** | `-99.7 %` / `-46.7 %` | **Progression (+)** |
-| `A2` Lookahead à 100 ms latence / notes tardives tracées | `↑` | `0.12 s` / `0` | **`0.20 s` / `1`** | `+66.7 %` / tracé | **Progression (+)** |
-| `A5` Offsets uniques bruit (16 hits) | `↑` | `1` | **`16`** | `×16` | **Progression (+)** |
-| `A10` Timers `setTimeout` (flush 24 voix) | `↓` | `24` | **`1`** | `-95.8 %` | **Progression (+)** |
-| `A12` Pistes `boss1` chargées au boot | `↓` | `7` | **`0`** *(lazy)* | `-100 %` | **Progression (+)** |
-| `A13` `masterLimiter` actif (`comp → master`) | `↑` | `false` | **`true`** | actif | **Progression (+)** |
+| Métrique (Microbench Node `--expose-gc`)                 | Direction |                   Avant |                     Après |                 Delta | Verdict             |
+| -------------------------------------------------------- | --------: | ----------------------: | ------------------------: | --------------------: | ------------------- |
+| `A1` `getScoreState` 200k — heap / temps                 |       `↓` | `5955.4 KB` / `6.99 ms` | **`15.2 KB` / `3.73 ms`** | `-99.7 %` / `-46.7 %` | **Progression (+)** |
+| `A2` Lookahead à 100 ms latence / notes tardives tracées |       `↑` |          `0.12 s` / `0` |        **`0.20 s` / `1`** |     `+66.7 %` / tracé | **Progression (+)** |
+| `A5` Offsets uniques bruit (16 hits)                     |       `↑` |                     `1` |                  **`16`** |                 `×16` | **Progression (+)** |
+| `A10` Timers `setTimeout` (flush 24 voix)                |       `↓` |                    `24` |                   **`1`** |             `-95.8 %` | **Progression (+)** |
+| `A12` Pistes `boss1` chargées au boot                    |       `↓` |                     `7` |          **`0`** _(lazy)_ |              `-100 %` | **Progression (+)** |
+| `A13` `masterLimiter` actif (`comp → master`)            |       `↑` |                 `false` |                **`true`** |                 actif | **Progression (+)** |
+
+## 7. Stabilité WebAudio Gecko / Firefox / Floorp (`2026-12-04`)
+
+Sous moteur **Gecko** (Firefox ESR, Floorp, LibreWolf, Zen), quatre spécificités du pipeline `MediaTrackGraph` / `cubeb` provoquaient des clics, resets de filtres IIR et risques de xruns :
+
+1. **Verrouillage explicite des canaux (`lockNodeChannels`, `45/45` `BiquadFilterNode` + bus persistants)** : par défaut (`channelCountMode: 'max'`), chaque connexion/déconnexion d'une voix mono (`OscillatorNode` / `AudioBufferSourceNode`) ou stéréo (`StereoPannerNode`) faisait basculer les bus (`bgmEq*`, `reverbSend`/`rev*`, `delay*`, `commsFilter`, `sub*`, `formant`) entre `0`, `1` et `2` canaux — déclenchant sur Gecko la réinitialisation à zéro de l'état mémoire IIR et le warning console `BiquadFilterNode channel count changes may produce audio glitches`. Tous les nœuds persistants et filtres de voix sont désormais verrouillés en `channelCountMode = 'explicit'` (`2` ch stéréo sur le mix/EQ/reverb/master, `1` ch mono sur les bus/filtres mono et l'entrée delay).
+2. **`setParamTargetSafe` sûr à `t = 0`** : Firefox n'implémentant pas `AudioParam.cancelAndHoldAtTime()`, un appel `cancelScheduledValues(0)` avant `setTargetAtTime()` réinitialisait la valeur implicite `0.0` du gain moteur à `1.0` (pic plein niveau au démarrage). `setParamTargetSafe` utilise désormais `cancelAndHoldAtTime(t)` s'il existe et ne déclenche `cancelScheduledValues(t)` qu'à `t > 0`.
+3. **Profil Gecko (`isGeckoEngine()` dans [src/core/device.js](../../src/core/device.js))** : `latencyHint: 'balanced'` (évite les xruns `cubeb` sous charge WebGL2), réverbération `ConvolverNode` calibrée à **`0.65 s`** (`-48 %` d'échantillons FFT stéréo sur le thread `MediaTrackGraph`) et lookahead BGM minimal relevé à **`0.16 s`** (`+33 %` de marge).
+
+| Métrique empirique (`Mozilla Firefox 153.8.0esr` réel, WebDriver BiDi) | Direction |                   Avant |                     Après |               Delta | Verdict             |
+| ---------------------------------------------------------------------- | --------: | ----------------------: | ------------------------: | ------------------: | ------------------- |
+| Filtres `BiquadFilterNode` verrouillés `explicit` (`SoundEngine`)      |       `↑` |                `0 / 45` |             **`45 / 45`** |               `+45` | **Progression (+)** |
+| `setParamTargetSafe` à `t = 0` (`OfflineAudioContext` `sample[0]`)     |       `↓` |        `1.0000` _(pic)_ |              **`0.0000`** |            `-100 %` | **Progression (+)** |
+| `latencyHint` Desktop Gecko                                            |         — |         `'interactive'` |          **`'balanced'`** |           anti-xrun | **Progression (+)** |
+| Longueur IR `ConvolverNode` Gecko / `pcmBufferBytes`                   |       `↓` | `1.25 s` / `1 082.9 Ko` | **`0.65 s` / `852.5 Ko`** | `-48 %` / `-21.3 %` | **Progression (+)** |
+| Lookahead BGM minimal Gecko                                            |       `↑` |               `0.120 s` |             **`0.160 s`** |           `+33.3 %` | **Progression (+)** |

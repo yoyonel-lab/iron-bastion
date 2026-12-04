@@ -139,6 +139,9 @@ export function createAudioContextMock() {
     },
   });
   const makeNode = (extra = {}) => ({
+    channelCount: 2,
+    channelCountMode: 'max',
+    channelInterpretation: 'speakers',
     connect() {
       return this;
     },

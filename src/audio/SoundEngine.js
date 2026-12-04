@@ -1,11 +1,12 @@
 import { clamp } from '../core/math.js';
-import { isCoarsePointer } from '../core/device.js';
+import { isCoarsePointer, isGeckoEngine } from '../core/device.js';
 import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
 import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from './level3BgmData.js';
 
 const EMPTY_BGM_SCORE = Object.freeze({ ppq: 480, bpm: 120, totalTicks: 1, totalNotes: 0, tracks: [] });
 const BGM_DRIFT_RESYNC_SEC = 0.045;
 const BGM_LOOKAHEAD_SEC = 0.12;
+const BGM_LOOKAHEAD_GECKO_SEC = 0.16;
 const BGM_LOOKAHEAD_MAX_SEC = 0.25;
 const BGM_FLUSH_FADE_SEC = 0.012;
 const BGM_FF_MUTE_SPEED = 2.001;
@@ -103,9 +104,21 @@ function bindEndedDisconnect(src, outNode, extraNode = null, extraNode2 = null, 
   };
 }
 
+function lockNodeChannels(node, channels = 1) {
+  if (!node) return node;
+  node.channelCount = channels;
+  node.channelCountMode = 'explicit';
+  node.channelInterpretation = 'speakers';
+  return node;
+}
+
 function setParamTargetSafe(param, val, t, timeConstant) {
   if (!param) return;
-  param.cancelScheduledValues?.(t);
+  if (param.cancelAndHoldAtTime) {
+    param.cancelAndHoldAtTime(t);
+  } else if (t > 0) {
+    param.cancelScheduledValues?.(t);
+  }
   param.setTargetAtTime(val, t, timeConstant);
 }
 
@@ -309,6 +322,7 @@ export class SoundEngine {
     this.droppedBgmVoices = 0;
     this.lateSkippedBgmNotes = 0;
     this._visBound = false;
+    this._isGecko = false;
     this._onVisibilityChange = null;
     this._onDeviceChange = null;
     this._loadBoss1Module = () => import('./bossBgmData.js');
@@ -380,8 +394,12 @@ export class SoundEngine {
 
   _resolveReverbDurationSec() {
     const isCoarse = isCoarsePointer(globalThis.window);
-    if (!isCoarse) return 1.25;
+    if (!isCoarse) return isGeckoEngine(globalThis.window) ? 0.65 : 1.25;
     return this.settings?.preset === 'PERFORMANCE' ? 0.42 : 0.65;
+  }
+
+  _createFilter(channels = 1) {
+    return lockNodeChannels(this.ctx.createBiquadFilter(), channels);
   }
 
   /**
@@ -438,7 +456,7 @@ export class SoundEngine {
   }
 
   _buildCoreBuses(ratio = 3.4, attack = 0.004, release = 0.16) {
-    const comp = this.ctx.createDynamicsCompressor();
+    const comp = lockNodeChannels(this.ctx.createDynamicsCompressor(), 2);
     comp.threshold.value = -14;
     comp.knee.value = 18;
     comp.ratio.value = ratio;
@@ -446,29 +464,29 @@ export class SoundEngine {
     comp.release.value = release;
     this.comp = comp;
 
-    this.master = this.ctx.createGain();
-    this.sfxGain = this.ctx.createGain();
-    this.bgmGain = this.ctx.createGain();
-    this.bgmDuckGain = this.ctx.createGain();
-    this.bgmSyncGain = this.ctx.createGain();
+    this.master = lockNodeChannels(this.ctx.createGain(), 2);
+    this.sfxGain = lockNodeChannels(this.ctx.createGain(), 2);
+    this.bgmGain = lockNodeChannels(this.ctx.createGain(), 2);
+    this.bgmDuckGain = lockNodeChannels(this.ctx.createGain(), 2);
+    this.bgmSyncGain = lockNodeChannels(this.ctx.createGain(), 2);
     this.bgmSyncGain.gain.value = this._fastForwardMuted || this._silentSeek ? 0.0 : 1.0;
-    this.bgmXfadeGain = this.ctx.createGain();
-    this.commsGain = this.ctx.createGain();
-    this.subGain = this.ctx.createGain();
+    this.bgmXfadeGain = lockNodeChannels(this.ctx.createGain(), 2);
+    this.commsGain = lockNodeChannels(this.ctx.createGain(), 1);
+    this.subGain = lockNodeChannels(this.ctx.createGain(), 1);
 
-    this.commsFilter = this.ctx.createBiquadFilter();
+    this.commsFilter = this._createFilter(1);
     this.commsFilter.type = 'bandpass';
     this.commsFilter.frequency.value = 1280;
     this.commsFilter.Q.value = 0.95;
 
-    this.bgmEqLow = this.ctx.createBiquadFilter();
+    this.bgmEqLow = this._createFilter(2);
     this.bgmEqLow.type = 'lowshelf';
     this.bgmEqLow.frequency.value = 120;
-    this.bgmEqMid = this.ctx.createBiquadFilter();
+    this.bgmEqMid = this._createFilter(2);
     this.bgmEqMid.type = 'peaking';
     this.bgmEqMid.frequency.value = 1200;
     this.bgmEqMid.Q.value = 0.8;
-    this.bgmEqHigh = this.ctx.createBiquadFilter();
+    this.bgmEqHigh = this._createFilter(2);
     this.bgmEqHigh.type = 'highshelf';
     this.bgmEqHigh.frequency.value = 4800;
 
@@ -482,7 +500,7 @@ export class SoundEngine {
     this.commsGain.connect(this.commsFilter);
     this.commsFilter.connect(comp);
     if (typeof this.ctx.createWaveShaper === 'function') {
-      this.masterLimiter = this.ctx.createWaveShaper();
+      this.masterLimiter = lockNodeChannels(this.ctx.createWaveShaper(), 2);
       this.masterLimiter.curve = getMasterLimiterCurve();
       comp.connect(this.masterLimiter);
       this.masterLimiter.connect(this.master);
@@ -498,7 +516,7 @@ export class SoundEngine {
       gainNode.connect(panNode);
       return;
     }
-    const formant = this.ctx.createBiquadFilter();
+    const formant = this._createFilter(1);
     formant.type = 'peaking';
     const isTrumpet = tr.kind === 'trumpet';
     const isViola = tr.name?.toLowerCase().includes('viola');
@@ -512,7 +530,7 @@ export class SoundEngine {
   _initTrackBusesForState(st) {
     for (let i = 0; i < st.trackMix.length; i++) {
       const tr = st.trackMix[i];
-      const gainNode = this.ctx.createGain();
+      const gainNode = lockNodeChannels(this.ctx.createGain(), 1);
       const panNode = this.ctx.createStereoPanner();
       gainNode.gain.value = tr.mute ? 0 : tr.gain;
       panNode.pan.value = clamp(tr.pan, -0.95, 0.95);
@@ -574,8 +592,8 @@ export class SoundEngine {
     this.applyVolumes();
 
     this.engineOsc = this.ctx.createOscillator();
-    this.engineFilter = this.ctx.createBiquadFilter();
-    this.engineGain = this.ctx.createGain();
+    this.engineFilter = this._createFilter(1);
+    this.engineGain = lockNodeChannels(this.ctx.createGain(), 1);
     applyWave(this.engineOsc, this.waves?.turbine, 'triangle');
     this.engineOsc.frequency.value = 82;
     this.engineFilter.type = 'lowpass';
@@ -590,21 +608,21 @@ export class SoundEngine {
   }
 
   _initDesktopSubAndShaper() {
-    this.shaper = this.ctx.createWaveShaper();
+    this.shaper = lockNodeChannels(this.ctx.createWaveShaper(), 2);
     const curve = new Float32Array(1024);
     for (let i = 0; i < 1024; i++) curve[i] = Math.tanh(((i * 2) / 1024 - 1) * 1.15);
     this.shaper.curve = curve;
     this.sfxGain.connect(this.shaper);
     this.shaper.connect(this.comp);
 
-    const subHpf = this.ctx.createBiquadFilter();
+    const subHpf = this._createFilter(1);
     subHpf.type = 'highpass';
     subHpf.frequency.value = 34;
-    const subSat = this.ctx.createWaveShaper();
+    const subSat = lockNodeChannels(this.ctx.createWaveShaper(), 1);
     const subCurve = new Float32Array(1024);
     for (let i = 0; i < 1024; i++) subCurve[i] = Math.tanh(((i * 2) / 1024 - 1) * 1.55);
     subSat.curve = subCurve;
-    const subLpf = this.ctx.createBiquadFilter();
+    const subLpf = this._createFilter(1);
     subLpf.type = 'lowpass';
     subLpf.frequency.value = 185;
     this.subGain.connect(subHpf);
@@ -627,29 +645,29 @@ export class SoundEngine {
   _initDesktopReverbAndDelay() {
     const sr = this.ctx.sampleRate || 48000;
     const irSec = this._resolveReverbDurationSec();
-    const convolver = this.ctx.createConvolver();
-    const revPre = this.ctx.createDelay(0.05);
+    const convolver = lockNodeChannels(this.ctx.createConvolver(), 2);
+    const revPre = lockNodeChannels(this.ctx.createDelay(0.05), 2);
     revPre.delayTime.value = 0.016;
-    const revHpf = this.ctx.createBiquadFilter();
+    const revHpf = this._createFilter(2);
     revHpf.type = 'highpass';
     revHpf.frequency.value = 240;
-    const revLpf = this.ctx.createBiquadFilter();
+    const revLpf = this._createFilter(2);
     revLpf.type = 'lowpass';
     revLpf.frequency.value = 4600;
-    this.reverbSend = this.ctx.createGain();
+    this.reverbSend = lockNodeChannels(this.ctx.createGain(), 2);
     this.reverbSend.gain.value = 0.22;
 
-    const delayL = this.ctx.createDelay(0.5);
-    const delayR = this.ctx.createDelay(0.5);
+    const delayL = lockNodeChannels(this.ctx.createDelay(0.5), 1);
+    const delayR = lockNodeChannels(this.ctx.createDelay(0.5), 1);
     delayL.delayTime.value = 0.115;
     delayR.delayTime.value = 0.175;
-    const delayFilt = this.ctx.createBiquadFilter();
+    const delayFilt = this._createFilter(2);
     delayFilt.type = 'lowpass';
     delayFilt.frequency.value = 2500;
-    const delayFb = this.ctx.createGain();
+    const delayFb = lockNodeChannels(this.ctx.createGain(), 1);
     delayFb.gain.value = 0.2;
     const delayMerger = this.ctx.createChannelMerger(2);
-    this.delaySend = this.ctx.createGain();
+    this.delaySend = lockNodeChannels(this.ctx.createGain(), 1);
     this.delaySend.gain.value = 0.14;
 
     this.delaySend.connect(delayL);
@@ -690,8 +708,8 @@ export class SoundEngine {
     this.engineLfo.frequency.value = 5.4;
     this.engineLfo.connect(lfoGain);
 
-    this.engineFilter = this.ctx.createBiquadFilter();
-    this.engineGain = this.ctx.createGain();
+    this.engineFilter = this._createFilter(1);
+    this.engineGain = lockNodeChannels(this.ctx.createGain(), 1);
     applyWave(this.engineOsc, this.waves?.turbine, 'sawtooth');
     applyWave(this.engineOsc2, this.waves?.turbine, 'sawtooth');
     this.engineSub.type = 'triangle';
@@ -716,11 +734,11 @@ export class SoundEngine {
     this.jetNoiseSrc = this.ctx.createBufferSource();
     this.jetNoiseSrc.buffer = this.noiseBuffer;
     this.jetNoiseSrc.loop = true;
-    this.jetFilter = this.ctx.createBiquadFilter();
+    this.jetFilter = this._createFilter(1);
     this.jetFilter.type = 'bandpass';
     this.jetFilter.frequency.value = 340;
     this.jetFilter.Q.value = 0.9;
-    this.jetGain = this.ctx.createGain();
+    this.jetGain = lockNodeChannels(this.ctx.createGain(), 1);
     this.jetGain.gain.value = 0.0;
     this.jetNoiseSrc.connect(this.jetFilter);
     this.jetFilter.connect(this.jetGain);
@@ -865,6 +883,7 @@ export class SoundEngine {
       document.removeEventListener?.('visibilitychange', this._onVisibilityChange);
     }
     this._visBound = false;
+    this._isGecko = false;
     this._onVisibilityChange = null;
     if (this._deviceChangeBound && this._onDeviceChange) {
       globalThis.navigator?.mediaDevices?.removeEventListener?.('devicechange', this._onDeviceChange);
@@ -891,9 +910,11 @@ export class SoundEngine {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try {
-      const lowLatencyDesktop = this.settings.preset !== 'MOBILE' && !isCoarsePointer(globalThis.window);
-      // Use 'balanced' on mobile/coarse-pointer: keeps ~20ms DSP quantum while avoiding Android's
-      // AUDIO_OUTPUT_FLAG_DEEP_BUFFER (~400ms outputLatency triggered by 'playback').
+      this._isGecko = isGeckoEngine(globalThis.window);
+      const lowLatencyDesktop =
+        this.settings.preset !== 'MOBILE' && !isCoarsePointer(globalThis.window) && !this._isGecko;
+      // Use 'balanced' on mobile/coarse-pointer (avoids Android ~400ms deep-buffer) and Gecko
+      // (avoids tight cubeb callback underruns on Firefox/Floorp under WebGL2 load).
       this.ctx = new AC({ latencyHint: lowLatencyDesktop ? 'interactive' : 'balanced' });
       this._graphPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
       this._bindVisibilityLifecycle();
@@ -1256,7 +1277,7 @@ export class SoundEngine {
     // Azimuthal pinna shadowing + distance air absorption
     const pinnaShadow = 1 - Math.abs(clampedPan) * 0.22;
     const airFreq = clamp((18000 * pinnaShadow) / (1 + d * 0.048), 980, 18000);
-    const airLpf = this.ctx.createBiquadFilter();
+    const airLpf = this._createFilter(1);
     airLpf.type = 'lowpass';
     airLpf.frequency.value = airFreq;
     airLpf.Q.value = 0.75;
@@ -1282,7 +1303,7 @@ export class SoundEngine {
     if (!this.noiseBuffer) return null;
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
+    const bp = this._createFilter(1);
     bp.type = 'bandpass';
     bp.frequency.value = clamp(freq, 80, 16000);
     bp.Q.value = clamp(q, 0.4, 6.0);
@@ -1566,7 +1587,7 @@ export class SoundEngine {
 
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
+    const bp = this._createFilter(1);
     bp.type = 'bandpass';
     bp.Q.value = 1.8;
     bp.frequency.setValueAtTime(220, t);
@@ -1590,7 +1611,7 @@ export class SoundEngine {
     this._playTransient(this._sfxOut(), t, 1400, 2.2, 0.12, 0.014);
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
-    const hp = this.ctx.createBiquadFilter();
+    const hp = this._createFilter(1);
     hp.type = 'bandpass';
     hp.Q.value = 2.1;
     hp.frequency.setValueAtTime(2400, t);
@@ -1629,7 +1650,7 @@ export class SoundEngine {
       osc.frequency.exponentialRampToValueAtTime(155 * pitchJit, st + 0.115);
 
       const filtJit = 0.93 + Math.random() * 0.14;
-      const filt = this.ctx.createBiquadFilter();
+      const filt = this._createFilter(1);
       filt.type = 'lowpass';
       filt.Q.value = Math.min(4.4, 2.9 + this.burstHeat * 0.15);
       filt.frequency.setValueAtTime(clamp(5200 * pitchJit * filtJit, 500, 15000), st);
@@ -1696,7 +1717,7 @@ export class SoundEngine {
     applyWave(osc, this.waves?.plasma, 'sawtooth');
     osc.frequency.setValueAtTime(720 * jit, t);
     osc.frequency.exponentialRampToValueAtTime(195 * jit, t + 0.095);
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.Q.value = 2.2;
     lp.frequency.setValueAtTime(2200 * jit, t);
@@ -1741,7 +1762,7 @@ export class SoundEngine {
     applyWave(osc, this.waves?.plasma, 'sawtooth');
     osc.frequency.setValueAtTime(135, t);
     osc.frequency.exponentialRampToValueAtTime(960, t + 1.4);
-    const bp = this.ctx.createBiquadFilter();
+    const bp = this._createFilter(1);
     bp.type = 'bandpass';
     bp.Q.value = 3.4;
     bp.frequency.setValueAtTime(280, t);
@@ -1770,7 +1791,7 @@ export class SoundEngine {
     if (this.noiseBuffer) {
       const ns = this.ctx.createBufferSource();
       ns.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
+      const bp = this._createFilter(1);
       bp.type = 'bandpass';
       bp.Q.value = 1.5;
       bp.frequency.setValueAtTime(2100, t);
@@ -1796,7 +1817,7 @@ export class SoundEngine {
     applyWave(osc, this.waves?.plasma, 'sawtooth');
     osc.frequency.setValueAtTime(480, t);
     osc.frequency.exponentialRampToValueAtTime(1960, t + 0.17);
-    const bp = this.ctx.createBiquadFilter();
+    const bp = this._createFilter(1);
     bp.type = 'bandpass';
     bp.frequency.value = 1500;
     bp.Q.value = 2.0;
@@ -1812,7 +1833,7 @@ export class SoundEngine {
     if (this.noiseBuffer) {
       const ns = this.ctx.createBufferSource();
       ns.buffer = this.noiseBuffer;
-      const hp = this.ctx.createBiquadFilter();
+      const hp = this._createFilter(1);
       hp.type = 'bandpass';
       hp.Q.value = 1.8;
       hp.frequency.setValueAtTime(950, t);
@@ -1855,7 +1876,7 @@ export class SoundEngine {
     if (this.noiseBuffer) {
       const ns = this.ctx.createBufferSource();
       ns.buffer = this.noiseBuffer;
-      const lp = this.ctx.createBiquadFilter();
+      const lp = this._createFilter(1);
       lp.type = 'lowpass';
       lp.Q.value = 1.6;
       lp.frequency.setValueAtTime(4200, t + 0.12);
@@ -1881,7 +1902,7 @@ export class SoundEngine {
     osc.frequency.setValueAtTime(260, t);
     osc.frequency.exponentialRampToValueAtTime(760, t + 0.16);
     osc.frequency.exponentialRampToValueAtTime(210, t + 0.4);
-    const f = this.ctx.createBiquadFilter();
+    const f = this._createFilter(1);
     f.type = 'bandpass';
     f.Q.value = 3.8;
     f.frequency.setValueAtTime(460, t);
@@ -1901,7 +1922,7 @@ export class SoundEngine {
     if (this.noiseBuffer) {
       const ns = this.ctx.createBufferSource();
       ns.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
+      const bp = this._createFilter(1);
       bp.type = 'bandpass';
       bp.Q.value = 2.4;
       bp.frequency.setValueAtTime(750, t);
@@ -1948,7 +1969,7 @@ export class SoundEngine {
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const filt = this.ctx.createBiquadFilter();
+    const filt = this._createFilter(1);
     filt.type = 'bandpass';
     filt.Q.value = 2.4;
     filt.frequency.setValueAtTime(1950, t);
@@ -1973,7 +1994,7 @@ export class SoundEngine {
       applyWave(res, this.waves?.turbine, 'sawtooth');
       res.frequency.setValueAtTime(340, t);
       res.frequency.exponentialRampToValueAtTime(96, t + 0.3);
-      const lp = this.ctx.createBiquadFilter();
+      const lp = this._createFilter(1);
       lp.type = 'lowpass';
       lp.frequency.value = 1050;
       const rg = this.ctx.createGain();
@@ -1992,7 +2013,7 @@ export class SoundEngine {
     const st = t + delay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.Q.value = 1.45;
     lp.frequency.setValueAtTime(freq, st);
@@ -2067,7 +2088,7 @@ export class SoundEngine {
 
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
+    const bp = this._createFilter(1);
     bp.type = 'bandpass';
     bp.Q.value = 1.25;
     bp.frequency.setValueAtTime(1450, t);
@@ -2124,7 +2145,7 @@ export class SoundEngine {
     applyWave(osc, this.waves?.plasma, 'sawtooth');
     osc.frequency.setValueAtTime(220, t);
     osc.frequency.linearRampToValueAtTime(74, t + 0.24);
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.frequency.value = 960;
     g.gain.setValueAtTime(0.28, t);
@@ -2139,7 +2160,7 @@ export class SoundEngine {
     if (this.noiseBuffer) {
       const ns = this.ctx.createBufferSource();
       ns.buffer = this.noiseBuffer;
-      const bp = this.ctx.createBiquadFilter();
+      const bp = this._createFilter(1);
       bp.type = 'bandpass';
       bp.frequency.value = 1150;
       bp.Q.value = 1.4;
@@ -2159,7 +2180,7 @@ export class SoundEngine {
     if (!this.noiseBuffer) return;
     const ns = this.ctx.createBufferSource();
     ns.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
+    const bp = this._createFilter(1);
     bp.type = 'bandpass';
     bp.Q.value = 2.1;
     bp.frequency.setValueAtTime(heavy ? 2400 : 3100, t);
@@ -2238,7 +2259,7 @@ export class SoundEngine {
       const f0 = i === 0 ? 340 : 510;
       osc.frequency.setValueAtTime(f0, st);
       osc.frequency.exponentialRampToValueAtTime(f0 * 1.95, st + 0.065);
-      const bp = this.ctx.createBiquadFilter();
+      const bp = this._createFilter(1);
       bp.type = 'bandpass';
       bp.frequency.value = 1450;
       bp.Q.value = 2.0;
@@ -2327,7 +2348,7 @@ export class SoundEngine {
         const osc = this.ctx.createOscillator();
         applyWave(osc, this.waves?.trumpet, 'sawtooth');
         osc.frequency.setValueAtTime(freq * (1 + det), st);
-        const lp = this.ctx.createBiquadFilter();
+        const lp = this._createFilter(1);
         lp.type = 'lowpass';
         lp.frequency.setValueAtTime(850, st);
         lp.frequency.linearRampToValueAtTime(3200, st + 0.035);
@@ -2386,11 +2407,11 @@ export class SoundEngine {
       const osc = this.ctx.createOscillator();
       applyWave(osc, this.waves?.violin, 'sawtooth');
       osc.frequency.setValueAtTime(p.f0 * mul, st);
-      const bp1 = this.ctx.createBiquadFilter();
+      const bp1 = this._createFilter(1);
       bp1.type = 'bandpass';
       bp1.frequency.value = p.f1;
       bp1.Q.value = 4.2;
-      const bp2 = this.ctx.createBiquadFilter();
+      const bp2 = this._createFilter(1);
       bp2.type = 'bandpass';
       bp2.frequency.value = p.f2;
       bp2.Q.value = 5.0;
@@ -2420,7 +2441,7 @@ export class SoundEngine {
     const f = pitchBase * 0.62 + (Math.random() - 0.5) * 90;
     osc.frequency.setValueAtTime(f, t);
     osc.frequency.setValueAtTime(f * 1.16, t + 0.022);
-    const bp = this.ctx.createBiquadFilter();
+    const bp = this._createFilter(1);
     bp.type = 'bandpass';
     bp.frequency.value = 1100 + (Math.random() - 0.5) * 450;
     bp.Q.value = 2.8;
@@ -2484,7 +2505,7 @@ export class SoundEngine {
     const releaseTail = Math.min(0.055, durSec * 0.35);
     const totalDur = durSec + releaseTail;
 
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.Q.value = leadLayer ? 1.35 : 0.95;
     const brightPeak = clamp((leadLayer ? 4800 : 3400) * (0.65 + 0.55 * vel), 1400, 7200);
@@ -2526,7 +2547,7 @@ export class SoundEngine {
   _scheduleMidiTrumpet(dest, t, midi, durSec, vel) {
     const hz = this._midiToHz(midi);
     const totalDur = durSec + 0.035;
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.Q.value = 1.9;
     const bellPeak = clamp(1800 + vel * 3200, 1800, 5200);
@@ -2623,7 +2644,7 @@ export class SoundEngine {
   _scheduleBossBass(dest, t, midi, durSec, vel) {
     const hz = this._midiToHz(midi);
     const totalDur = durSec + 0.025;
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.Q.value = 2.85;
     const envPeak = clamp(1100 + vel * 1200, 1100, 2400);
@@ -2698,7 +2719,7 @@ export class SoundEngine {
   _scheduleDkcPad(dest, t, midi, durSec, vel) {
     const hz = this._midiToHz(midi);
     const totalDur = durSec + 0.18;
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.Q.value = 0.85;
     lp.frequency.setValueAtTime(1150, t);
@@ -2733,7 +2754,7 @@ export class SoundEngine {
     const totalDur = durSec + 0.09;
     this._playTransient(dest, t, 2300, 1.35, 0.07 * vel, 0.036);
 
-    const lp = this.ctx.createBiquadFilter();
+    const lp = this._createFilter(1);
     lp.type = 'lowpass';
     lp.Q.value = 1.1;
     lp.frequency.setValueAtTime(2800, t);
@@ -2785,7 +2806,7 @@ export class SoundEngine {
     if (!this.noiseBuffer) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const hp = this.ctx.createBiquadFilter();
+    const hp = this._createFilter(1);
     hp.type = 'highpass';
     hp.frequency.setValueAtTime(5400, t);
     hp.Q.value = 0.9;
@@ -2846,7 +2867,8 @@ export class SoundEngine {
 
   _resolveBgmLookaheadSec() {
     const lat = (this.ctx?.baseLatency || 0) + (this.ctx?.outputLatency || 0);
-    return clamp(lat * 2, BGM_LOOKAHEAD_SEC, BGM_LOOKAHEAD_MAX_SEC);
+    const minLookahead = this._isGecko ? BGM_LOOKAHEAD_GECKO_SEC : BGM_LOOKAHEAD_SEC;
+    return clamp(lat * 2, minLookahead, BGM_LOOKAHEAD_MAX_SEC);
   }
 
   _scheduleScoreWindow(st, now, secPerTick, winEndTick) {
@@ -2983,7 +3005,7 @@ export class SoundEngine {
       const osc = this.ctx.createOscillator();
       applyWave(osc, this.waves?.trumpet, 'sawtooth');
       osc.frequency.setValueAtTime(freqs[i], t);
-      const lp = this.ctx.createBiquadFilter();
+      const lp = this._createFilter(1);
       lp.type = 'lowpass';
       lp.frequency.setValueAtTime(kind === 'victory' ? 2400 : 720, t);
       lp.frequency.linearRampToValueAtTime(kind === 'victory' ? 3600 : 1450, t + dur * 0.45);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
+import { isGeckoEngine } from '../src/core/device.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createAudioEngine } from '../src/audio/AudioEngine.js';
 
@@ -393,6 +394,92 @@ test('Lot C Audio quick wins: A1 zero-alloc getScoreState, A2 adaptive lookahead
     sfx.playHit(false, 0, 10);
   }
   assert.ok(offsets.size >= 4, `expected varied noise start offsets, got ${offsets.size}`);
+
+  sfx.dispose();
+});
+
+test('Audio Budget Lock #6: Gecko/Floorp explicit BiquadFilterNode channels, balanced latency, 0.65s IR & t=0 setTarget safety', () => {
+  // 1. isGeckoEngine detection across Firefox/Floorp, Chromium/Brave, and missing UA
+  assert.equal(
+    isGeckoEngine({
+      navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0' },
+    }),
+    true
+  );
+  assert.equal(
+    isGeckoEngine({
+      navigator: {
+        userAgent:
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+    }),
+    false
+  );
+  assert.equal(isGeckoEngine({}), false);
+  assert.equal(isGeckoEngine(null), false);
+
+  // 2. Instrument createBiquadFilter() so EVERY allocated filter is captured
+  createDomMock();
+  globalThis.window.navigator = {
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0',
+  };
+  const biquads = [];
+  const Base = makeInstrumentedAudioContext({ sampleRate: 48000 });
+  globalThis.window.AudioContext = class GeckoInstrumentedAC extends Base {
+    createBiquadFilter() {
+      const f = super.createBiquadFilter();
+      biquads.push(f);
+      return f;
+    }
+  };
+
+  const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
+  assert.equal(sfx._resolveReverbDurationSec(), 0.65, 'Gecko desktop must use lighter 0.65s reverb IR');
+  sfx.init();
+  assert.equal(sfx.ctx.options.latencyHint, 'balanced', 'Gecko desktop must use balanced latencyHint');
+  assert.equal(sfx._resolveBgmLookaheadSec(), 0.16, 'Gecko desktop min BGM lookahead must be 0.16s');
+
+  // At t = 0, setThrust must NOT call cancelScheduledValues(0) (avoids Gecko wiping initial gain 0 -> 1.0)
+  let cancelAtZero = 0;
+  const origCancel = sfx.engineGain.gain.cancelScheduledValues.bind(sfx.engineGain.gain);
+  sfx.engineGain.gain.cancelScheduledValues = (when) => {
+    if (when === 0) cancelAtZero++;
+    return origCancel(when);
+  };
+  sfx.ctx.currentTime = 0;
+  sfx.setThrust(0.2, false);
+  assert.equal(
+    cancelAtZero,
+    0,
+    'setParamTargetSafe must not call cancelScheduledValues(0) without cancelAndHoldAtTime'
+  );
+
+  // Exercise BGM + spatial/mono SFX allocating per-voice BiquadFilterNodes
+  sfx.ctx.currentTime = 1.0;
+  sfx.updateBGM(true, false, 1);
+  sfx.playLaser(1, 0.4);
+  sfx.playExplosion('big', -0.5, 18);
+  sfx.playCommsChirp('FOX');
+  sfx.playBarrelRoll();
+  sfx.playWaterSplash(0.2, 12, 0.9);
+  sfx.playHit(false, 0.3, 14);
+  sfx.playEnemyFire(-0.3, 25);
+
+  assert.ok(biquads.length >= 20, `expected >= 20 BiquadFilterNodes exercised, got ${biquads.length}`);
+  for (const f of biquads) {
+    assert.equal(f.channelCountMode, 'explicit', 'Every BiquadFilterNode must lock channelCountMode=explicit');
+    assert.ok(f.channelCount === 1 || f.channelCount === 2, `Invalid locked channelCount: ${f.channelCount}`);
+  }
+  assert.equal(sfx.bgmEqLow.channelCount, 2);
+  assert.equal(sfx.bgmEqMid.channelCount, 2);
+  assert.equal(sfx.bgmEqHigh.channelCount, 2);
+  assert.equal(sfx.commsFilter.channelCount, 1);
+  assert.equal(sfx.engineFilter.channelCount, 1);
+  assert.equal(sfx.jetFilter.channelCount, 1);
+  assert.equal(sfx.reverbSend.channelCount, 2);
+  assert.equal(sfx.reverbSend.channelCountMode, 'explicit');
+  assert.equal(sfx.delaySend.channelCount, 1);
+  assert.equal(sfx.delaySend.channelCountMode, 'explicit');
 
   sfx.dispose();
 });
