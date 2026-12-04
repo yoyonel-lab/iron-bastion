@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 470" width="1080" height="470" role="img" aria-label="Stockage GPU WebGL2 : Data3DTexture 5x4x198 avec tranche de garde périodique par face et uGiSliceLut 258x1 déroulée">
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .card { fill: #111827; stroke: #334155; stroke-width: 1.2; }
+      .title { font: 700 16px system-ui, -apple-system, sans-serif; fill: #f8fafc; }
+      .h2 { font: 700 13px system-ui, -apple-system, sans-serif; fill: #e2e8f0; }
+      .txt { font: 500 11px ui-monospace, SFMono-Regular, monospace; fill: #cbd5e1; }
+      .small { font: 600 10px ui-monospace, SFMono-Regular, monospace; fill: #94a3b8; }
+      .formula { font: 700 11.2px ui-monospace, SFMono-Regular, monospace; fill: #38bdf8; }
+    </style>
+  </defs>
+
+  <rect class="bg" width="1080" height="470" rx="12"/>
+  <text class="title" x="24" y="32">Layout GPU WebGL2 : Data3DTexture 5×4×198 &amp; uGiSliceLut 258×1 → 4 fetches matériels, zéro couture</text>
+
+  <!-- TOP CARD: uGiSliceLut 258x1 -->
+  <rect class="card" x="24" y="50" width="1032" height="136" rx="10"/>
+  <text class="h2" x="42" y="74" fill="#38bdf8">1. Fetch #1 : uGiSliceLut (DataTexture 258 × 1 · RGBA16F · 2.02 KiB) — Filtrage linéaire matériel sans branche</text>
+  <text class="small" x="42" y="92">packLinearSliceLutHalf() déroule .r (uZ) de façon monotone et ajoute 2 texels de garde aux bords (remplace 2 texelFetch + modulo)</text>
+
+  <!-- LUT bar -->
+  <rect x="42" y="106" width="108" height="38" rx="4" fill="#431407" stroke="#f97316" stroke-width="1.6"/>
+  <text class="small" x="96" y="122" text-anchor="middle" fill="#fdba74">Garde G [0]</text>
+  <text class="small" x="96" y="136" text-anchor="middle" fill="#fed7aa">uZ[255] - 1.0</text>
+
+  <rect x="154" y="106" width="738" height="38" rx="4" fill="#082f49" stroke="#38bdf8" stroke-width="1.6"/>
+  <text class="formula" x="523" y="123" text-anchor="middle" fill="#e0f2fe">256 bins périodiques [1 .. 256] couvrant sCanon ∈ [0, 1)  ↔  z ∈ [-310 m, +45 m) (période 355 m)</text>
+  <text class="small" x="523" y="138" text-anchor="middle" fill="#7dd3fc">.r = uZ déroulé   ·   .g = centerX(s) pincé   ·   .b = deckY(s)   ·   .a = halfW(s) pincé</text>
+
+  <rect x="896" y="106" width="142" height="38" rx="4" fill="#431407" stroke="#f97316" stroke-width="1.6"/>
+  <text class="small" x="967" y="122" text-anchor="middle" fill="#fdba74">Garde D [257]</text>
+  <text class="small" x="967" y="136" text-anchor="middle" fill="#fed7aa">uZ[0] + 1.0</text>
+
+  <text class="small" x="42" y="170" fill="#86efac">GLSL : vec4 sl = textureLod( uGiSliceLut, vec2( (sCanon * 256.0 + 1.0) / 258.0, 0.5 ), 0.0 );   float uZ = fract( sl.r );</text>
+
+  <!-- BOTTOM CARD: Data3DTexture 5x4x198 -->
+  <rect class="card" x="24" y="202" width="1032" height="248" rx="10"/>
+  <text class="h2" x="42" y="226" fill="#4ade80">2. Fetches #2, #3, #4 : uGiVolume (Data3DTexture 5 × 4 × 198 · RGBA16F · 30.94 KiB) — 6 blocs de 33 tranches</text>
+  <text class="small" x="42" y="244">packGiVolume3dWithWrap() repack 6×32 (=192) en 6×33 (=198) : chaque face duplique sa tranche 0 en position 32 → trilinéaire matériel sans fuite inter-faces</text>
+
+  <!-- 6 Face slabs -->
+  <g transform="translate(40, 260)">
+    <rect x="0" y="0" width="136" height="72" rx="4" fill="#451a03" stroke="#f59e0b" stroke-width="1.5"/>
+    <rect x="136" y="0" width="24" height="72" rx="3" fill="#7c2d12" stroke="#fb923c" stroke-width="1.5"/>
+    <text class="formula" x="68" y="22" text-anchor="middle" fill="#fcd34d">+X (f=0)</text>
+    <text class="small" x="68" y="39" text-anchor="middle" fill="#fde68a">slices 0..31</text>
+    <text class="small" x="68" y="56" text-anchor="middle" fill="#f59e0b">base = 0.5</text>
+    <text class="small" x="148" y="34" text-anchor="middle" fill="#fed7aa" transform="rotate(-90 148 36)">copy 0</text>
+    <text class="small" x="80" y="88" text-anchor="middle">z ∈ [0 .. 32]</text>
+  </g>
+  <g transform="translate(208, 260)">
+    <rect x="0" y="0" width="136" height="72" rx="4" fill="#1e293b" stroke="#94a3b8" stroke-width="1.5"/>
+    <rect x="136" y="0" width="24" height="72" rx="3" fill="#7c2d12" stroke="#fb923c" stroke-width="1.5"/>
+    <text class="formula" x="68" y="22" text-anchor="middle" fill="#e2e8f0">-X (f=1)</text>
+    <text class="small" x="68" y="39" text-anchor="middle" fill="#cbd5e1">slices 0..31</text>
+    <text class="small" x="68" y="56" text-anchor="middle" fill="#94a3b8">base = 33.5</text>
+    <text class="small" x="148" y="34" text-anchor="middle" fill="#fed7aa" transform="rotate(-90 148 36)">copy 0</text>
+    <text class="small" x="80" y="88" text-anchor="middle">z ∈ [33 .. 65]</text>
+  </g>
+  <g transform="translate(376, 260)">
+    <rect x="0" y="0" width="136" height="72" rx="4" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1.5"/>
+    <rect x="136" y="0" width="24" height="72" rx="3" fill="#7c2d12" stroke="#fb923c" stroke-width="1.5"/>
+    <text class="formula" x="68" y="22" text-anchor="middle" fill="#7dd3fc">+Y (f=2)</text>
+    <text class="small" x="68" y="39" text-anchor="middle" fill="#bae6fd">slices 0..31</text>
+    <text class="small" x="68" y="56" text-anchor="middle" fill="#38bdf8">base = 66.5</text>
+    <text class="small" x="148" y="34" text-anchor="middle" fill="#fed7aa" transform="rotate(-90 148 36)">copy 0</text>
+    <text class="small" x="80" y="88" text-anchor="middle">z ∈ [66 .. 98]</text>
+  </g>
+  <g transform="translate(544, 260)">
+    <rect x="0" y="0" width="136" height="72" rx="4" fill="#042f2e" stroke="#14b8a6" stroke-width="1.5"/>
+    <rect x="136" y="0" width="24" height="72" rx="3" fill="#7c2d12" stroke="#fb923c" stroke-width="1.5"/>
+    <text class="formula" x="68" y="22" text-anchor="middle" fill="#5eead4">-Y (f=3)</text>
+    <text class="small" x="68" y="39" text-anchor="middle" fill="#99f6e4">slices 0..31</text>
+    <text class="small" x="68" y="56" text-anchor="middle" fill="#2dd4bf">base = 99.5</text>
+    <text class="small" x="148" y="34" text-anchor="middle" fill="#fed7aa" transform="rotate(-90 148 36)">copy 0</text>
+    <text class="small" x="80" y="88" text-anchor="middle">z ∈ [99 .. 131]</text>
+  </g>
+  <g transform="translate(712, 260)">
+    <rect x="0" y="0" width="136" height="72" rx="4" fill="#1e1b4b" stroke="#818cf8" stroke-width="1.5"/>
+    <rect x="136" y="0" width="24" height="72" rx="3" fill="#7c2d12" stroke="#fb923c" stroke-width="1.5"/>
+    <text class="formula" x="68" y="22" text-anchor="middle" fill="#a5b4fc">+Z (f=4)</text>
+    <text class="small" x="68" y="39" text-anchor="middle" fill="#c7d2fe">slices 0..31</text>
+    <text class="small" x="68" y="56" text-anchor="middle" fill="#818cf8">base = 132.5</text>
+    <text class="small" x="148" y="34" text-anchor="middle" fill="#fed7aa" transform="rotate(-90 148 36)">copy 0</text>
+    <text class="small" x="80" y="88" text-anchor="middle">z ∈ [132 .. 164]</text>
+  </g>
+  <g transform="translate(880, 260)">
+    <rect x="0" y="0" width="136" height="72" rx="4" fill="#3b0764" stroke="#c084fc" stroke-width="1.5"/>
+    <rect x="136" y="0" width="24" height="72" rx="3" fill="#7c2d12" stroke="#fb923c" stroke-width="1.5"/>
+    <text class="formula" x="68" y="22" text-anchor="middle" fill="#e9d5ff">-Z (f=5)</text>
+    <text class="small" x="68" y="39" text-anchor="middle" fill="#d8b4fe">slices 0..31</text>
+    <text class="small" x="68" y="56" text-anchor="middle" fill="#c084fc">base = 165.5</text>
+    <text class="small" x="148" y="34" text-anchor="middle" fill="#fed7aa" transform="rotate(-90 148 36)">copy 0</text>
+    <text class="small" x="80" y="88" text-anchor="middle">z ∈ [165 .. 197]</text>
+  </g>
+
+  <!-- Safe UV coordinate proof box -->
+  <rect x="42" y="366" width="996" height="68" rx="7" fill="#0b1220" stroke="#22c55e" stroke-width="1.1"/>
+  <text class="formula" x="58" y="388" fill="#86efac">Preuve anti-bleed inter-faces :  izF = mod(uZ * 32.0 + 31.5, 32.0) ∈ [0, 32)  →  coord R = (base + izF) / 198.0</text>
+  <text class="small" x="58" y="407" fill="#cbd5e1">• Pour une face d'offset B ∈ {0,33,66,99,132,165}, le centre texel reste dans [B+0.5, B+32.5) → 0 fuite entre B+32 et B+33</text>
+  <text class="small" x="58" y="423" fill="#cbd5e1">• Couture 355 m : izF ∈ [31, 32) interpole tranche 31 ↔ tranche 32 (= copie exacte de tranche 0) en 1 seul fetch matériel</text>
+</svg>

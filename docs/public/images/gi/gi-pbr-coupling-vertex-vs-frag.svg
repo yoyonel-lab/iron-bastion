@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430" role="img" aria-label="Couplage PBR Three.js dans aomap_fragment : séparation direct/spéculaire PMREM/diffus IBGI, AO 3 couches et tiers Vertex vs Fragment">
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .card { fill: #111827; stroke: #334155; stroke-width: 1.2; }
+      .title { font: 700 16px system-ui, -apple-system, sans-serif; fill: #f8fafc; }
+      .h2 { font: 700 12.5px system-ui, -apple-system, sans-serif; fill: #e2e8f0; }
+      .txt { font: 500 10.2px ui-monospace, SFMono-Regular, monospace; fill: #cbd5e1; }
+      .small { font: 600 9.6px ui-monospace, SFMono-Regular, monospace; fill: #94a3b8; }
+      .formula { font: 700 10.8px ui-monospace, SFMono-Regular, monospace; fill: #38bdf8; }
+    </style>
+    <marker id="ar-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="ar-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4ade80"/>
+    </marker>
+    <marker id="ar-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1120" height="430" rx="12"/>
+  <text class="title" x="24" y="32">Couplage PBR (#include &lt;aomap_fragment&gt;) : Séparation Énergétique &amp; Tiers Compilés Vertex vs Fragment</text>
+
+  <!-- LEFT: 4 COMPILE-TIME TIERS -->
+  <rect class="card" x="24" y="50" width="380" height="358" rx="10"/>
+  <text class="h2" x="42" y="75" fill="#38bdf8">1. Compilation conditionnelle (#ifdef)</text>
+  <text class="small" x="42" y="93">Zéro coût registre / texture hors du tier actif</text>
+
+  <rect x="40" y="108" width="348" height="58" rx="7" fill="#1e293b" stroke="#64748b"/>
+  <text class="formula" x="54" y="128" fill="#cbd5e1">GI Off (giMode = 0)</text>
+  <text class="small" x="54" y="145">Aucun sampler GI dans le GLSL compilé</text>
+  <text class="small" x="54" y="159" fill="#94a3b8">Occupation Mali Valhall restaurée (+12 FPS)</text>
+
+  <rect x="40" y="176" width="348" height="66" rx="7" fill="#052e16" stroke="#22c55e" stroke-width="1.4"/>
+  <text class="formula" x="54" y="196" fill="#4ade80">USE_GI_VERTEX (giQuality = 1 · Défaut MOBILE..HIGH)</text>
+  <text class="small" x="54" y="213" fill="#dcfce7">evalPrecomputedGi() au Vertex Shader → vGiIrrad</text>
+  <text class="small" x="54" y="229" fill="#86efac">0 fetch texture fragment · -35% burst Mali S3</text>
+
+  <rect x="40" y="252" width="348" height="66" rx="7" fill="#082f49" stroke="#38bdf8" stroke-width="1.4"/>
+  <text class="formula" x="54" y="272" fill="#7dd3fc">USE_GI_FRAG (giQuality = 2 · Défaut ULTRA)</text>
+  <text class="small" x="54" y="289" fill="#e0f2fe">4 fetches hardware par pixel (1 LUT + 3 tex3D)</text>
+  <text class="small" x="54" y="305" fill="#7dd3fc">Précision maximale sur grands triangles plats</text>
+
+  <rect x="40" y="328" width="348" height="66" rx="7" fill="#3b0764" stroke="#c084fc"/>
+  <text class="formula" x="54" y="348" fill="#e9d5ff">USE_GI_DEBUG (F7 Debug View actif)</text>
+  <text class="small" x="54" y="365" fill="#d8b4fe">Compile evalGiDebugColor() uniquement en debug</text>
+  <text class="small" x="54" y="381" fill="#c084fc">4 vues : Irradiance, GI×AO, Slice Grid, Δ vs Hemi</text>
+
+  <!-- RIGHT: PBR ENERGY ROUTING IN aomap_fragment -->
+  <rect class="card" x="422" y="50" width="674" height="358" rx="10"/>
+  <text class="h2" x="440" y="75" fill="#4ade80">2. Bilan énergétique PBR dans applyAmbientOcclusion() (materials.js)</text>
+  <text class="small" x="440" y="93">L'IBGI v2 remplace 78 % du diffus indirect plat SANS toucher au soleil direct ni au spéculaire PMREM</text>
+
+  <!-- Channel 1: Direct Light -->
+  <rect x="438" y="110" width="314" height="62" rx="7" fill="#451a03" fill-opacity="0.7" stroke="#f59e0b"/>
+  <text class="formula" x="450" y="129" fill="#fcd34d">Éclairage Direct (Soleil DirectionalLight)</text>
+  <text class="small" x="450" y="146" fill="#fde68a">directDiffuse × _staticShadow × mix(1,AO,0.34)</text>
+  <text class="small" x="450" y="161" fill="#fed7aa">directSpecular × _staticShadow  (0 impact GI)</text>
+
+  <!-- Channel 2: Indirect Diffuse (IBGI v2) -->
+  <rect x="438" y="186" width="314" height="106" rx="7" fill="#052e16" fill-opacity="0.75" stroke="#4ade80" stroke-width="1.6"/>
+  <text class="formula" x="450" y="206" fill="#4ade80">Diffus Indirect (Injection IBGI v2)</text>
+  <text class="txt" x="450" y="226">giDiff = giIrrad · material.diffuseColor</text>
+  <text class="txt" x="450" y="244">         · uGiParams.x (intensity)</text>
+  <text class="formula" x="450" y="264" fill="#86efac">indirectDiffuse = mix(hemi, giDiff, 0.78)</text>
+  <text class="small" x="450" y="281" fill="#bbf7d0">puis × ambientOcclusion (L1 ORMH × L2 Vertex)</text>
+
+  <!-- Channel 3: Indirect Specular (PMREM IBL) -->
+  <rect x="438" y="306" width="314" height="62" rx="7" fill="#082f49" fill-opacity="0.75" stroke="#38bdf8"/>
+  <text class="formula" x="450" y="325" fill="#7dd3fc">Spéculaire Indirect (PMREM scene.env)</text>
+  <text class="small" x="450" y="342" fill="#e0f2fe">indirectSpecular × computeSpecularOcclusion()</text>
+  <text class="small" x="450" y="357" fill="#bae6fd">Préservé à 100 % : reflets métal / verrière</text>
+
+  <!-- Arrows to PBR sum -->
+  <line x1="752" y1="141" x2="794" y2="212" stroke="#f59e0b" stroke-width="2" marker-end="url(#ar-amber)"/>
+  <line x1="752" y1="239" x2="794" y2="239" stroke="#4ade80" stroke-width="2.4" marker-end="url(#ar-green)"/>
+  <line x1="752" y1="337" x2="794" y2="264" stroke="#38bdf8" stroke-width="2" marker-end="url(#ar-blue)"/>
+
+  <!-- Output Sum Box -->
+  <rect x="802" y="136" width="278" height="206" rx="9" fill="#0b1220" stroke="#64748b" stroke-width="1.4"/>
+  <text class="h2" x="816" y="160" fill="#f8fafc">outgoingLight (HDR RGBA16F)</text>
+  <text class="txt" x="816" y="184" fill="#fcd34d">+ directDiffuse + directSpecular</text>
+  <text class="txt" x="816" y="204" fill="#4ade80">+ indirectDiffuse (78% IBGI · AO)</text>
+  <text class="txt" x="816" y="224" fill="#7dd3fc">+ indirectSpecular (PMREM · SO)</text>
+  <text class="txt" x="816" y="244" fill="#f97316">+ totalEmissiveRadiance (HDR)</text>
+  <line x1="816" y1="260" x2="1066" y2="260" stroke="#334155"/>
+  <text class="small" x="816" y="280" fill="#94a3b8">Pourquoi garder 22 % du hemi/IBL ?</text>
+  <text class="small" x="816" y="296" fill="#cbd5e1">• Plancher anti-noir sous tablier</text>
+  <text class="small" x="816" y="312" fill="#cbd5e1">• Lisse les transitions crossfade</text>
+  <text class="small" x="816" y="328" fill="#cbd5e1">  entre biomes (biomeMix/jungle)</text>
+
+  <text class="small" x="438" y="392" fill="#94a3b8">Convention : uGiVolume stocke L_avg = E / π → multiplication directe par diffuseColor (pas de / π double)</text>
+</svg>

@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 484" width="1120" height="484" role="img" aria-label="Pipeline radiométrique offline Option A : 64 rayons Fibonacci sur BVH triangles, 2-Bounce et Next-Event Estimation HDR">
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .card { fill: #111827; stroke: #334155; stroke-width: 1.2; }
+      .title { font: 700 16px system-ui, -apple-system, sans-serif; fill: #f8fafc; }
+      .h2 { font: 700 12.5px system-ui, -apple-system, sans-serif; fill: #e2e8f0; }
+      .txt { font: 500 10.2px ui-monospace, SFMono-Regular, monospace; fill: #cbd5e1; }
+      .small { font: 600 9.6px ui-monospace, SFMono-Regular, monospace; fill: #94a3b8; }
+      .formula { font: 700 10.8px ui-monospace, SFMono-Regular, monospace; fill: #38bdf8; }
+    </style>
+    <marker id="a-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="a-sun" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#facc15"/>
+    </marker>
+    <marker id="a-hit" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4ade80"/>
+    </marker>
+    <marker id="a-nee" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316"/>
+    </marker>
+    <marker id="a-water" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2dd4bf"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1120" height="484" rx="12"/>
+  <text class="title" x="24" y="32">Calcul radiométrique offline (giProbeBaker.js) : 64 rayons BVH + 2-Bounce + NEE Émetteurs HDR</text>
+
+  <!-- SCENE DIAGRAM (LEFT) -->
+  <rect class="card" x="24" y="50" width="606" height="412" rx="10"/>
+  <text class="h2" x="42" y="75" fill="#38bdf8">Coupe sonde sous portique (maxT = 75 m · primarySolidOnly = true)</text>
+
+  <!-- Sky band -->
+  <rect x="42" y="90" width="570" height="58" rx="6" fill="#0c4a6e" fill-opacity="0.45" stroke="#0284c7" stroke-dasharray="4 3"/>
+  <text class="small" x="56" y="110" fill="#7dd3fc">Ciel Rayleigh/Mie SSOT (evalSkyRadiance)</text>
+  <text class="small" x="56" y="127" fill="#bae6fd">zenith / mid / horizon + halo Mie (pow 12 &amp; 140, clamp ≤ 0.96)</text>
+
+  <!-- Sun icon -->
+  <circle cx="576" cy="117" r="15" fill="#facc15" fill-opacity="0.9"/>
+  <circle cx="576" cy="117" r="22" fill="#facc15" fill-opacity="0.22"/>
+  <text class="small" x="502" y="120" fill="#fde047">SUN_DIR</text>
+
+  <!-- Portal Deck & Pillar (BVH solid triangles) -->
+  <rect x="218" y="168" width="206" height="30" rx="3" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/>
+  <text class="small" x="321" y="187" text-anchor="middle" fill="#e2e8f0">Tablier Portique (Triangles BVH)</text>
+  <rect x="218" y="198" width="24" height="170" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/>
+  <rect x="400" y="198" width="24" height="170" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/>
+
+  <!-- HDR Beacon emitter -->
+  <circle cx="444" cy="215" r="9" fill="#f97316"/>
+  <circle cx="444" cy="215" r="16" fill="#f97316" fill-opacity="0.25" stroke="#fb923c" stroke-dasharray="2 2"/>
+  <text class="small" x="466" y="212" fill="#fdba74">Balise HDR</text>
+  <text class="small" x="466" y="226" fill="#fed7aa">(hdrFlare / Strobe)</text>
+
+  <!-- Ocean / River floor -->
+  <rect x="42" y="368" width="570" height="76" rx="6" fill="#042f2e" fill-opacity="0.7" stroke="#14b8a6"/>
+  <text class="small" x="56" y="390" fill="#5eead4">Plan Sol / Océan / Rivière + Berges S3 (y = 0 · evalFloorRadiance)</text>
+  <text class="small" x="56" y="408" fill="#99f6e4">Shadow-ray soleil → waterLit vs waterShadow (S3 : landLit/Shadow)</text>
+  <text class="small" x="56" y="426" fill="#5eead4">Masque rivière S3 interpolé par getAmazonRiverBounds(z)</text>
+  <rect x="218" y="368" width="206" height="10" fill="#020617" fill-opacity="0.7"/>
+
+  <!-- Probe point P -->
+  <circle cx="321" cy="285" r="8" fill="#fde047" stroke="#0f172a" stroke-width="2"/>
+  <text class="formula" x="321" y="310" text-anchor="middle" fill="#fde047">Sonde P (x, y, z)</text>
+
+  <!-- Ray 1: Miss -> Sky -->
+  <line x1="321" y1="285" x2="128" y2="146" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#a-sky)"/>
+  <rect x="44" y="198" width="160" height="38" rx="5" fill="#082f49" stroke="#38bdf8"/>
+  <text class="small" x="54" y="214" fill="#7dd3fc">① Rayon libre (miss)</text>
+  <text class="small" x="54" y="228" fill="#e0f2fe">→ evalSkyRadiance()</text>
+
+  <!-- Ray 2: Hit BVH surface + Sun Shadow Ray -->
+  <line x1="321" y1="285" x2="246" y2="235" stroke="#4ade80" stroke-width="2.2" marker-end="url(#a-hit)"/>
+  <circle cx="243" cy="233" r="4" fill="#4ade80"/>
+  <line x1="245" y1="233" x2="554" y2="123" stroke="#facc15" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#a-sun)"/>
+  <rect x="44" y="264" width="162" height="52" rx="5" fill="#052e16" stroke="#4ade80"/>
+  <text class="small" x="54" y="280" fill="#86efac">② Hit Triangle BVH</text>
+  <text class="small" x="54" y="294" fill="#dcfce7">• shadow-ray (64 m)</text>
+  <text class="small" x="54" y="308" fill="#dcfce7">• fill Hemi / 2-Bounce</text>
+
+  <!-- Ray 3: Floor / Ocean hit -->
+  <line x1="321" y1="285" x2="500" y2="364" stroke="#2dd4bf" stroke-width="2.2" marker-end="url(#a-water)"/>
+  <circle cx="503" cy="367" r="4" fill="#2dd4bf"/>
+  <line x1="503" y1="365" x2="570" y2="140" stroke="#facc15" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#a-sun)"/>
+  <rect x="436" y="302" width="174" height="40" rx="5" fill="#042f2e" stroke="#2dd4bf"/>
+  <text class="small" x="446" y="318" fill="#5eead4">③ Hit Plan Eau / Sol</text>
+  <text class="small" x="446" y="332" fill="#ccfbf1">dy &lt; -0.02, tg &lt; maxT</text>
+
+  <!-- Ray 4: NEE Emissive -->
+  <line x1="328" y1="281" x2="432" y2="222" stroke="#f97316" stroke-width="2.4" stroke-dasharray="6 3" marker-end="url(#a-nee)"/>
+  <rect x="436" y="246" width="174" height="44" rx="5" fill="#431407" stroke="#f97316"/>
+  <text class="small" x="446" y="262" fill="#fdba74">④ NEE HDR (déterministe)</text>
+  <text class="small" x="446" y="276" fill="#ffedd5">anyHit + Ω ≤ 0.65 × 2.2</text>
+
+  <!-- RIGHT PANEL: EQUATIONS & 2-BOUNCE LOOP -->
+  <rect class="card" x="646" y="50" width="450" height="412" rx="10"/>
+  <text class="h2" x="664" y="75" fill="#4ade80">Équations SSOT &amp; Boucle 1-Bounce → 2-Bounce</text>
+
+  <!-- Step 1: Surface Hit Shading -->
+  <rect x="662" y="90" width="418" height="114" rx="8" fill="#0b1220" stroke="#334155"/>
+  <text class="small" x="676" y="108" fill="#86efac">② Éclairage d'un impact solide (shadeBvhSurfaceHit)</text>
+  <text class="txt" x="676" y="128">sunVis  = vis ? max(0, N·L) · 2.4 / π : 0</text>
+  <text class="txt" x="676" y="146">diffMul = 1.0 - 0.5 · metalness</text>
+  <text class="txt" x="676" y="164">albedo' = albedo · diffMul</text>
+  <text class="formula" x="676" y="186" fill="#4ade80">L_hit = E_em + albedo' · (C_sun·sunVis + 0.55·fill)</text>
+
+  <!-- Step 2: 1B vs 2B Fill -->
+  <rect x="662" y="216" width="418" height="112" rx="8" fill="#0b1220" stroke="#38bdf8"/>
+  <text class="small" x="676" y="234" fill="#7dd3fc">Passe 1 (1-Bounce) vs Passe 2 (2-Bounce · runBakePass)</text>
+  <text class="txt" x="676" y="254">• Passe 1 : fill = lerp(hemiGround, hemiSky, 0.5+0.5·N.y)</text>
+  <text class="txt" x="676" y="272">• Passe 2 : b2 = sampleBounceVolume(cubes_1B, H, N)</text>
+  <text class="formula" x="676" y="292">  fill_2B = 0.35 · fill_hemi + 0.65 · b2</text>
+  <text class="small" x="676" y="312" fill="#94a3b8">Trilinéaire sur les 8 sondes voisines de H (+0.12·N)</text>
+
+  <!-- Step 3: NEE HDR -->
+  <rect x="662" y="340" width="418" height="108" rx="8" fill="#431407" fill-opacity="0.55" stroke="#f97316"/>
+  <text class="small" x="676" y="358" fill="#fdba74">④ Next-Event Estimation HDR (addEmissiveNee)</text>
+  <text class="txt" x="676" y="378">• Rayons primaires ignorent TRI_FLAG_EMISSIVE (0 firefly)</text>
+  <text class="txt" x="676" y="396">• Si d ≤ 34 m et !anyHitBvh(P → émetteur) :</text>
+  <text class="formula" x="676" y="416" fill="#fb923c">  Ω = min(0.65, area / (4π·(d² + r²)))</text>
+  <text class="txt" x="676" y="434" fill="#fed7aa">  cube[fx,fy,fz] += L_em · Ω · 2.2 · (dx², dy², dz²)</text>
+</svg>

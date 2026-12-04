@@ -117,7 +117,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task hitboxes:check`         | Vérifier en CI la parité zéro-dérive entre les géométries 3D réelles et les multi-OBB SSOT (`scripts/sync_hitboxes.mjs --check`)                                                                            |
 | `task gi:bench:placement`     | Évaluer et optimiser en headless le placement des sondes GI dans $\Omega$ (`C0 → C8_ZERO_BLOCK`, scores `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$ sur S1/S2/S3 ; `-- --json` pour export JSON) |
 | `task gi:bench:bvh`           | Auditer les pénétrations sous-pièces fines et exécuter le baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT + 1/2 rebonds ; `-- --json` pour export JSON)                                 |
-| `task gi:bake`                | Pré-baker offline le binaire GI `IBGI` v1 (`assets/gi/sectors.gi.bin`, `186.3 KiB`, S1/S2/S3 1B+2B + `uGiSliceLut` + ancres canoniques) pour un coût CPU runtime de `0 ms`                                  |
+| `task gi:bake`                | Pré-baker offline le binaire GI `IBGI v2` (`assets/gi/sectors.gi.bin`, `372.5 KiB`, 6 variantes S1/S2/S3 `corridor`/`arena` × 1B+2B + `uGiSliceLut` + ancres canoniques) pour un coût CPU runtime de `0 ms` |
 | `task gi:bake:check`          | Vérifier en CI la fraîcheur et parité hash SSOT de `assets/gi/sectors.gi.bin` (0 dérive géométrie)                                                                                                          |
 
 ## Versioning, Déploiement & Bundles IA
