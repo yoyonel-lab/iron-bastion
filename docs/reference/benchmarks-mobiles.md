@@ -72,5 +72,6 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 ## Stockage résilient & reconstruction
 
 - **Brut immuable** : `benchmarks/runs/<runId>/` (`profile.v1.json`, `matrix_flat.csv`, `summary.md`, `scenario.resolved.json`, `traces/*.trace.json.gz`).
+- **Archive Docs binaire `IBBH` v1 (`docs/public/data/benchmarks-history.bin`)** : remplace l'ancien JSON de `2 282,9 Ko` (jadis inliné dans le JS VitePress) par un conteneur binaire gzippé + CRC32 de **`140,9 Ko` (`-93,8 %`)** chargé paresseusement côté client (`PerfBenchmarkDashboard.vue`, chunk JS réduit de `~1 430 Ko` à **`23,9 Ko`**, **`-98,3 %`**, anonymisé et vérifié par `scripts/sanitize_docs.mjs`, voir [ADR-0013](../adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh.md)).
 - **Index SQLite local** (`benchmarks/benchmarks.sqlite`, hors Git) reconstructible via `task perf:db:rebuild` et consultable via `task perf:db:status`.
 - Pour comprendre *pourquoi* ces goulots apparaissent sur GPU mobile TBDR, lire [Architecture Performance Mobile](../explanation/architecture-perf-mobile.md).
