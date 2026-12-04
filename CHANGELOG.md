@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.7.0] - 2026-12-04
+
+### Features
+
+- **binary**: migrate replays, AI traces & heavy docs datasets to binary (IBR2/IBT1/ST4T/IBBH) (#44) (`7ddf1c5`)
+
 ## [0.6.0] - 2026-12-03
 
 ### Features

@@ -101,9 +101,21 @@ Iron Bastion fonctionne en **ESM natif sans bundler en développement local** (`
 - **Production o2switch (`task o2switch:deploy`)** : `scripts/deploy_o2switch.sh` injecte un `version.json` immuable dans `releases/<TS>/version.json` (`releaseId`, `deployedAt`, `commitSha`, `commitDate`). Un `task o2switch:rollback` restaure automatiquement le `version.json` de la release précédente.
 - **Surfaces exposées** : badge discret `#start-screen` / `#splash-screen`, section `Build Info` dans `F2` Profiler, footer + bouton copie dans `F3` Settings, `bgm.html`, navbar VitePress, `window.__IRON_BASTION__.getVersionInfo()`, `console.info`, télémétrie SQLite (`app_version`, `git_sha`, `release_id`) et CLI `task version` / `task version:prod`.
 
-Pour préparer une nouvelle release SemVer :
+### Politique de montée de version (SemVer 2.0.0)
+
+| Type | Transition | Quand l'appliquer | Commits associés |
+| :--- | :---: | :--- | :--- |
+| **`patch`** | `0.X.Y → 0.X.(Y+1)` | Correctifs bugs/sécu, durcissement CI/déploiement, optimisations perf internes sans nouvelle fonctionnalité ni changement de contrat | `fix:`, `perf:`, `ci:`, `docs:` |
+| **`minor`** | `0.X.Y → 0.(X+1).0` | Nouvelle capacité utilisateur/UI/API, migration SQLite, montée de stack runtime (ex. PHP 8.1 → 8.3), ou changement cassant de format/contrat tant que `MAJOR == 0` | `feat:`, `BREAKING CHANGE:` sous `0.x` |
+| **`major`** | `0.X.Y → 1.0.0+` | Jalon stable `1.0.0`, puis tout changement cassant du format binaire `IBR2` ou des contrats API publics | `BREAKING CHANGE:` dès `MAJOR >= 1` |
+
+Pour préparer et publier une nouvelle release SemVer :
 
 ```sh
 task release:preview                 # Simule le bump auto + aperçu CHANGELOG.md
 task release:bump TYPE=minor         # Met à jour package.json + CHANGELOG.md (0 auto-commit)
+# Après validation humaine :
+git commit -m "chore(release): vX.Y.Z"
+git tag -a vX.Y.Z -m "Release vX.Y.Z"
+git push --follow-tags               # Aligne version.json (gitDescribe) et les futures plages release:preview
 ```
