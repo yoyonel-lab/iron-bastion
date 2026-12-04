@@ -284,3 +284,115 @@ test('Audio Budget Lock #5: ensureLevel2Scores retries after transient failure &
     else delete globalThis.navigator;
   }
 });
+
+test('Lot C Audio quick wins: A1 zero-alloc getScoreState, A2 adaptive lookahead & late-note counter, A5 noise offsets, A10 batched flush timer, A12 lazy boss1, A13 masterLimiter', async () => {
+  createDomMock();
+  globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
+  const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
+
+  // A12: boss1 starts unloaded (EMPTY_BGM_SCORE) until ensureBoss1Score()
+  assert.equal(sfx.bossState.score.tracks.length, 0);
+  assert.equal(sfx.getBgmState().boss1ScoreLoaded, false);
+
+  // Retry after transient failure
+  const realBoss1Loader = sfx._loadBoss1Module;
+  let attempts = 0;
+  sfx._loadBoss1Module = () => {
+    attempts++;
+    if (attempts === 1) return Promise.reject(new Error('transient'));
+    return realBoss1Loader();
+  };
+  assert.equal(await sfx.ensureBoss1Score(), false);
+  assert.equal(await sfx.ensureBoss1Score(), true);
+  assert.equal(sfx.getBgmState().boss1ScoreLoaded, true);
+  assert.ok(sfx.bossState.score.tracks.length >= 7);
+
+  // A1: getScoreState resolves all 6 string keys + fallback
+  assert.equal(sfx.getScoreState('phase1'), sfx.phase1State);
+  assert.equal(sfx.getScoreState('boss1'), sfx.bossState);
+  assert.equal(sfx.getScoreState('level2'), sfx.level2State);
+  assert.equal(sfx.getScoreState('boss2'), sfx.boss2State);
+  assert.equal(sfx.getScoreState('level3'), sfx.level3State);
+  assert.equal(sfx.getScoreState('boss3'), sfx.boss3State);
+  assert.equal(sfx.getScoreState('unknown', 3), sfx.boss3State);
+
+  // A13: masterLimiter WaveShaper created & wired comp -> masterLimiter -> master
+  sfx.init();
+  assert.ok(sfx.masterLimiter, 'masterLimiter WaveShaper must be created');
+  const curve = sfx.masterLimiter.curve;
+  assert.ok(curve && curve.length >= 1024);
+  assert.ok(Math.abs(curve[Math.floor(curve.length / 2)]) < 0.01, 'center passes through 0');
+  assert.ok(curve[curve.length - 1] < 1.0 && curve[curve.length - 1] > 0.9, 'soft-clips extremes below 1.0');
+
+  // A2: adaptive lookahead clamped in [0.12, 0.25] + lateSkippedBgmNotes counter
+  sfx.ctx.baseLatency = 0.01;
+  sfx.ctx.outputLatency = 0.01;
+  assert.equal(sfx._resolveBgmLookaheadSec(), 0.12);
+  sfx.ctx.baseLatency = 0.06;
+  sfx.ctx.outputLatency = 0.04;
+  assert.ok(Math.abs(sfx._resolveBgmLookaheadSec() - 0.2) < 1e-6);
+  sfx.ctx.baseLatency = 0.2;
+  sfx.ctx.outputLatency = 0.1;
+  assert.equal(sfx._resolveBgmLookaheadSec(), 0.25);
+
+  const lateBefore = sfx.getStats().lateSkippedBgmNotes;
+  sfx._scheduleScoreWindow(
+    {
+      score: { tracks: [{ events: [[0, 60, 100, 100]] }] },
+      cursors: [0],
+      trackMix: [{ kind: 'bass', gain: 0.5, pan: 0 }],
+      loopStart: 0,
+    },
+    5.0,
+    0.001,
+    10
+  );
+  assert.equal(sfx.getStats().lateSkippedBgmNotes, lateBefore + 1);
+
+  // A10: flushBgmVoices schedules a single batched timer for all flushed voices
+  let timersScheduled = 0;
+  const origSetTimeout = globalThis.setTimeout;
+  const pendingCbs = [];
+  globalThis.setTimeout = (fn, ms) => {
+    timersScheduled++;
+    pendingCbs.push(fn);
+    return origSetTimeout(fn, ms);
+  };
+  try {
+    sfx.ctx.currentTime = 10.0;
+    const gains = [];
+    for (let i = 0; i < 12; i++) {
+      const g = sfx.ctx.createGain();
+      gains.push(g);
+      sfx._bgmActiveGains.push({ gainNode: g, endAt: 15.0 });
+    }
+    assert.equal(sfx.flushBgmVoices({ keepMuted: false, fadeSec: 0.012 }), 12);
+    assert.equal(timersScheduled, 1, 'flushBgmVoices must batch all disconnects into 1 timer');
+    pendingCbs.forEach((cb) => cb());
+    for (const g of gains) assert.equal(sfx.ctx._disconnected.has(g), true);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+  }
+
+  // A5: random noise start offsets vary across consecutive hits
+  const offsets = new Set();
+  const origCreateBufSrc = sfx.ctx.createBufferSource.bind(sfx.ctx);
+  sfx.ctx.createBufferSource = () => {
+    const src = origCreateBufSrc();
+    const origStart = src.start.bind(src);
+    src.start = (when, offset = 0, dur) => {
+      if (src.buffer === sfx.noiseBuffer || src.buffer === sfx.crackleBuffer) {
+        offsets.add(Number(offset.toFixed(4)));
+      }
+      return origStart(when, offset, dur);
+    };
+    return src;
+  };
+  for (let i = 0; i < 8; i++) {
+    sfx.ctx.currentTime = 20 + i * 0.2;
+    sfx.playHit(false, 0, 10);
+  }
+  assert.ok(offsets.size >= 4, `expected varied noise start offsets, got ${offsets.size}`);
+
+  sfx.dispose();
+});
