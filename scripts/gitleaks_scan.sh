@@ -39,7 +39,7 @@ case "${MODE}" in
       [[ -f "${f}" ]] || continue
       # Skip ignored artifact/vendor/binary/dist paths early before copying
       case "${f}" in
-        node_modules/*|.git/*|dist/*|coverage/*|artifacts/*|vendor/three/*|docs/.vitepress/cache/*|docs/.vitepress/dist/*|benchmarks/benchmarks.sqlite|docs/public/data/st4d.telemetry.json|replays/*.replay.json|package-lock.json|repomix-*.md)
+        node_modules/*|.git/*|dist/*|coverage/*|artifacts/*|vendor/three/*|docs/.vitepress/cache/*|docs/.vitepress/dist/*|benchmarks/benchmarks.sqlite|docs/public/data/*.bin|replays/*.ibr2|replays/*.trace.bin|package-lock.json|repomix-*.md)
           continue
           ;;
         *.png|*.webp|*.jpg|*.jpeg|*.gif|*.ico|*.woff|*.woff2|*.sqlite|*.gz|*.mp4|*.webm)

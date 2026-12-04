@@ -179,7 +179,7 @@ La fonction `optimizeCurvilinear5x4` (`scripts/bench_gi_placement.mjs`) exécute
 
 ### 5.2 Évolution complète des scores A/B (`task gi:bench:placement`)
 
-Tous les chiffres ci-dessous proviennent de l'exécution directe de `task gi:bench:placement` sur `docs/public/data/st4d.telemetry.json` et `docs/data/st4d.constants.json` :
+Tous les chiffres ci-dessous proviennent de l'exécution directe de `task gi:bench:placement` sur `docs/public/data/st4d.telemetry.bin` et `docs/data/st4d.constants.json` :
 
 #### Sector 01 — Iron Bastion (`boxes = 19`, `portals = 4`)
 

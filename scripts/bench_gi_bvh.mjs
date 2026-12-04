@@ -10,6 +10,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { decodeSt4dTelemetryBinary } from '../docs/.vitepress/theme/utils/st4dTelemetryCodec.js';
 import * as THREE from 'three';
 import { anyHitBvh, nearestTriangleBvh } from '../src/core/triangleBvh.js';
 import { createMaterialLibrary } from '../src/graphics/materials.js';
@@ -314,7 +316,9 @@ function buildSectorScenery(level, mats) {
 function main() {
   const jsonOut = process.argv.includes('--json');
   const mats = createMaterialLibrary(createHeadlessNullTextures(), { value: 0 });
-  const tData = JSON.parse(fs.readFileSync(path.resolve('docs/public/data/st4d.telemetry.json'), 'utf8'));
+  const tData = decodeSt4dTelemetryBinary(
+    gunzipSync(fs.readFileSync(path.resolve('docs/public/data/st4d.telemetry.bin')))
+  );
   const report = [];
 
   for (const run of tData.runs) {

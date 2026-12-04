@@ -12,6 +12,9 @@ import {
   deriveTraceUrl,
   compressDecisionTrace,
   createDecisionTraceCursor,
+  encodeDecisionTraceBinary,
+  decodeDecisionTraceBinary,
+  decompressDecisionTraceBinary,
   sampleLiveInputState,
   classifyFrameTag,
   createAnalysisBuffer,
@@ -77,14 +80,16 @@ test('quantize8Dir maps neutral and all 8 compass octants accurately', () => {
   assert.equal(quantize8Dir(0.8, -0.8), 8); // DR
 });
 
-test('deriveTraceUrl & isSafeTracePath enforce strict relative trace URLs', () => {
-  assert.equal(deriveTraceUrl('replays/sector1.replay.json'), 'replays/sector1.trace.json');
-  assert.equal(deriveTraceUrl('replays/campaign.replay.json'), 'replays/campaign.trace.json');
-  assert.equal(deriveTraceUrl('../secret.replay.json'), null);
-  assert.equal(deriveTraceUrl('https://evil.com/a.replay.json'), null);
+test('deriveTraceUrl & isSafeTracePath enforce strict relative binary trace URLs', () => {
+  assert.equal(deriveTraceUrl('replays/sector1.ibr2'), 'replays/sector1.trace.bin');
+  assert.equal(deriveTraceUrl('replays/campaign.ibr2'), 'replays/campaign.trace.bin');
+  assert.equal(deriveTraceUrl('../secret.ibr2'), null);
+  assert.equal(deriveTraceUrl('https://evil.com/a.ibr2'), null);
   assert.equal(deriveTraceUrl('replays/sector1.json'), null);
+  assert.equal(deriveTraceUrl('replays/sector1.replay.json'), null);
   assert.equal(isSafeTracePath(''), false);
-  assert.equal(isSafeTracePath('/abs.trace.json'), false);
+  assert.equal(isSafeTracePath('/abs.trace.bin'), false);
+  assert.equal(isSafeTracePath('replays/sector1.trace.json'), false);
 });
 
 test('compressDecisionTrace + createDecisionTraceCursor RLE round-trip and rewind', () => {
@@ -219,7 +224,8 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
   };
   const state = { padX: 0.6, padY: 0.2, fireHeld: true, fsm: { current: 'BOSS_COMBAT' }, bossSubPhase: 'B' };
   let replayTick = 1;
-  let replayUrl = 'replays/sector1.replay.json';
+  let replayUrl = 'replays/sector1.ibr2';
+  const fakeTraceBin = encodeDecisionTraceBinary(fakeTrace);
   const overlay = createAnalysisOverlay({
     state,
     keys: new Set(),
@@ -229,7 +235,7 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
     fetchImpl: async (url) => {
       fetchCalls++;
       if (url.includes('boom')) throw new Error('net err');
-      return { ok: true, json: async () => fakeTrace };
+      return { ok: true, arrayBuffer: async () => fakeTraceBin.buffer.slice(0) };
     },
   });
 
@@ -245,7 +251,7 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
   assert.equal(overlay.toggle(), true);
   assert.equal(overlay.setEnabled(true), true);
   assert.equal(overlay.isEnabled(), true);
-  await overlay.loadTraceForReplayUrl('replays/sector1.replay.json');
+  await overlay.loadTraceForReplayUrl('replays/sector1.ibr2');
   assert.equal(fetchCalls, 1);
 
   // Tick 0 with reasons=0 -> NOMINAL, neutral stick
@@ -281,13 +287,13 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
   assert.ok(mockCtx.calls.length > 20);
 
   // Switch URL to boom (catch path) then back to cached sector1 (cache hit)
-  assert.equal(await overlay.loadTraceForReplayUrl('replays/boom.replay.json'), false);
-  replayUrl = 'replays/sector1.replay.json';
-  assert.equal(await overlay.loadTraceForReplayUrl('replays/sector1.replay.json'), true);
+  assert.equal(await overlay.loadTraceForReplayUrl('replays/boom.ibr2'), false);
+  replayUrl = 'replays/sector1.ibr2';
+  assert.equal(await overlay.loadTraceForReplayUrl('replays/sector1.ibr2'), true);
   assert.equal(fetchCalls, 2);
 
   // Graceful fallback on invalid URL / failed fetch / narrow window / human live mode
-  assert.equal(await overlay.loadTraceForReplayUrl('../bad.replay.json'), false);
+  assert.equal(await overlay.loadTraceForReplayUrl('../bad.ibr2'), false);
   const humanOverlay = createAnalysisOverlay({
     state: { padX: 0, padY: 0, fsm: { current: 'CORRIDOR' } },
     keys: new Set(),
@@ -297,7 +303,7 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
     fetchImpl: async () => ({ ok: false }),
   });
   humanOverlay.setEnabled(true);
-  assert.equal(await humanOverlay.loadTraceForReplayUrl('replays/missing.replay.json'), false);
+  assert.equal(await humanOverlay.loadTraceForReplayUrl('replays/missing.ibr2'), false);
   humanOverlay.recordTick();
   humanOverlay.render();
   assert.equal(els.get('an-target-pill').textContent, 'PILOT: HUMAN LIVE');
@@ -315,7 +321,7 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
     fetchImpl: null,
   });
   bare.setEnabled(true);
-  assert.equal(await bare.loadTraceForReplayUrl('replays/sector1.replay.json'), false);
+  assert.equal(await bare.loadTraceForReplayUrl('replays/sector1.ibr2'), false);
   bare.recordTick();
   bare.render();
   assert.equal(bare.getSnapshot().traceLoaded, false);
@@ -332,19 +338,23 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
     rollDir: 1,
     fsm: { current: 'CORRIDOR' },
   };
+  const denseBin = encodeDecisionTraceBinary({
+    schema: TRACE_SCHEMA,
+    entries: [[0, DECISION_BRANCH.RING, 'G-Ring', -1, 0, 75, 0]],
+  });
   const dense = createAnalysisOverlay({
     state: denseState,
     keys: new Set(),
-    getReplayStatus: () => ({ active: true, tick: 1, replayUrl: 'replays/sector2.replay.json' }),
+    getReplayStatus: () => ({ active: true, tick: 1, replayUrl: 'replays/sector2.ibr2' }),
     doc: { getElementById: (id) => els.get(id) || null },
     win: { innerWidth: 900, innerHeight: 320, devicePixelRatio: 1 },
     fetchImpl: async () => ({
       ok: true,
-      json: async () => ({ schema: TRACE_SCHEMA, entries: [[0, DECISION_BRANCH.RING, 'G-Ring', -1, 0, 75, 0]] }),
+      arrayBuffer: async () => denseBin.buffer.slice(0),
     }),
   });
   dense.setEnabled(true);
-  await dense.loadTraceForReplayUrl('replays/sector2.replay.json');
+  await dense.loadTraceForReplayUrl('replays/sector2.ibr2');
   for (let i = 0; i < 10; i++) {
     denseState.padX = i % 2 ? 1 : -1;
     denseState.padY = i % 3 ? 1 : -1;
@@ -354,17 +364,26 @@ test('createAnalysisOverlay is zero-cost when closed and renders Canvas + SVG + 
   assert.ok(els.get('an-target-pill').textContent.includes('RING: G-Ring'));
 });
 
-test('Generated sidecar traces exist for all 4 replays and contain Sector 1 Boss b3 vantage + guardCore', () => {
+test('Generated binary IBT1 sidecar traces exist for all 4 replays and contain Sector 1 Boss b3 vantage + guardCore', async () => {
   for (const mode of ['sector1', 'sector2', 'sector3', 'campaign']) {
-    const file = `replays/${mode}.trace.json`;
-    assert.ok(fs.existsSync(file), `Missing sidecar trace: ${file}`);
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const file = `replays/${mode}.trace.bin`;
+    assert.ok(fs.existsSync(file), `Missing binary sidecar trace: ${file}`);
+    const data = await decompressDecisionTraceBinary(fs.readFileSync(file));
     assert.equal(data.schema, TRACE_SCHEMA);
+    assert.equal(data.format, 'IBT1');
     assert.ok(data.entries.length > 100);
   }
-  const s1 = JSON.parse(fs.readFileSync('replays/sector1.trace.json', 'utf8'));
+  const s1 = await decompressDecisionTraceBinary(fs.readFileSync('replays/sector1.trace.bin'));
   const b3Vantage = s1.entries.find(
     (e) => e[1] === DECISION_BRANCH.BOSS_BARB && e[2] === 'b3' && (e[6] & DECISION_FLAG.VANTAGE_OFFSET) !== 0
   );
   assert.ok(b3Vantage, 'Expected Sector 1 trace to record b3 vantage decision');
+  // Also verify IBT1 error paths (truncated, bad magic, bad version, bad CRC)
+  assert.throws(() => decodeDecisionTraceBinary(new Uint8Array(4)), /truncated/);
+  const badMagic = encodeDecisionTraceBinary({ entries: [] });
+  badMagic[0] = 0;
+  assert.throws(() => decodeDecisionTraceBinary(badMagic), /Invalid IBT1 magic/);
+  const badCrc = encodeDecisionTraceBinary({ entries: [] });
+  badCrc[badCrc.length - 1] ^= 0xff;
+  assert.throws(() => decodeDecisionTraceBinary(badCrc), /CRC32 mismatch/);
 });

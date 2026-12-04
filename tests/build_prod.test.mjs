@@ -120,7 +120,7 @@ describe('build_prod_helpers', () => {
 
     assert.equal(isCompressiblePath('assets/main-12345678.js'), true);
     assert.equal(isCompressiblePath('assets/gi/sectors.gi.bin'), true);
-    assert.equal(isCompressiblePath('replays/campaign.replay.json'), true);
+    assert.equal(isCompressiblePath('replays/campaign.ibr2'), false);
     assert.equal(isCompressiblePath('assets/icon.png'), false);
     assert.equal(isCompressiblePath('api/telemetry.php'), false);
   });
@@ -151,16 +151,17 @@ describe('buildProd end-to-end', () => {
     assert.ok(!bgmHtml.includes('importmap'));
     assert.ok(bgmHtml.includes(manifest.entries.bgmJs));
 
-    for (const rel of [
-      manifest.entries.mainJs,
-      manifest.entries.css,
-      'assets/gi/sectors.gi.bin',
-      'replays/campaign.replay.json',
-    ]) {
+    for (const rel of [manifest.entries.mainJs, manifest.entries.css, 'assets/gi/sectors.gi.bin']) {
       assert.ok(fs.existsSync(path.join(distDir, rel)), `Missing ${rel}`);
       assert.ok(fs.existsSync(path.join(distDir, `${rel}.br`)), `Missing ${rel}.br`);
       assert.ok(fs.existsSync(path.join(distDir, `${rel}.gz`)), `Missing ${rel}.gz`);
     }
+    assert.ok(fs.existsSync(path.join(distDir, 'replays/campaign.ibr2')), 'Missing replays/campaign.ibr2');
+    assert.equal(
+      fs.existsSync(path.join(distDir, 'replays/campaign.ibr2.gz')),
+      false,
+      'Already-gzipped .ibr2 must not be double-compressed'
+    );
 
     for (const rel of [
       'api/dashboard.php',
@@ -179,8 +180,9 @@ describe('buildProd end-to-end', () => {
     assert.ok(!bundledWaCss.includes('@import'), 'webawesome.css must inline @import stylesheets');
 
     const replayFiles = fs.readdirSync(path.join(distDir, 'replays'));
-    assert.ok(replayFiles.some((f) => f.endsWith('.replay.json')));
-    assert.ok(!replayFiles.some((f) => f.endsWith('.trace.json')));
+    assert.ok(replayFiles.some((f) => f.endsWith('.ibr2')));
+    assert.ok(!replayFiles.some((f) => f.endsWith('.replay.json')));
+    assert.ok(!replayFiles.some((f) => f.endsWith('.trace.json') || f.endsWith('.trace.bin')));
 
     const htaccess = fs.readFileSync(path.join(distDir, '.htaccess'), 'utf8');
     assert.ok(htaccess.includes('max-age=31536000, immutable'));

@@ -442,16 +442,38 @@ async function pipeThroughCapped(stream, bytes, maxBytes) {
   return out;
 }
 
+/** Compresses arbitrary raw bytes with native Web `CompressionStream('gzip')`. */
+export async function gzipBytes(raw, { CompressionStreamCtor = globalThis.CompressionStream } = {}) {
+  const bytes = toUint8View(raw);
+  if (typeof CompressionStreamCtor !== 'function') {
+    throw new Error('CompressionStream("gzip") unavailable in current runtime');
+  }
+  return pipeThroughCapped(new CompressionStreamCtor('gzip'), bytes, Math.max(bytes.byteLength + 4096, 65536));
+}
+
+/** Decompresses gzip bytes with capped anti-zip-bomb streaming (pass-through if not gzipped). */
+export async function gunzipBytes(
+  input,
+  { DecompressionStreamCtor = globalThis.DecompressionStream, maxBytes = IBR2_MAX_DECOMPRESSED_BYTES } = {}
+) {
+  const bytes = toUint8View(input);
+  if (bytes.byteLength > maxBytes) {
+    throw new Error(`IBR2 compressed payload exceeds safety limit (${maxBytes} bytes)`);
+  }
+  if (!isGzipBytes(bytes)) return bytes;
+  if (typeof DecompressionStreamCtor !== 'function') {
+    throw new Error('DecompressionStream("gzip") unavailable in current runtime');
+  }
+  return pipeThroughCapped(new DecompressionStreamCtor('gzip'), bytes, maxBytes);
+}
+
 /** Encodes a recording to IBR2 binary and compresses it with native Web `CompressionStream('gzip')`. */
 export async function compressReplayBinary(
   recording,
   { CompressionStreamCtor = globalThis.CompressionStream } = {}
 ) {
   const raw = encodeReplayBinary(recording);
-  if (typeof CompressionStreamCtor !== 'function') {
-    throw new Error('CompressionStream("gzip") unavailable in current runtime');
-  }
-  return pipeThroughCapped(new CompressionStreamCtor('gzip'), raw, Math.max(raw.byteLength + 4096, 65536));
+  return gzipBytes(raw, { CompressionStreamCtor });
 }
 
 /**
@@ -461,14 +483,6 @@ export async function decompressReplayBinary(
   input,
   { DecompressionStreamCtor = globalThis.DecompressionStream, maxBytes = IBR2_MAX_DECOMPRESSED_BYTES } = {}
 ) {
-  const bytes = toUint8View(input);
-  if (bytes.byteLength > maxBytes) {
-    throw new Error(`IBR2 compressed payload exceeds safety limit (${maxBytes} bytes)`);
-  }
-  if (!isGzipBytes(bytes)) return decodeReplayBinary(bytes);
-  if (typeof DecompressionStreamCtor !== 'function') {
-    throw new Error('DecompressionStream("gzip") unavailable in current runtime');
-  }
-  const raw = await pipeThroughCapped(new DecompressionStreamCtor('gzip'), bytes, maxBytes);
+  const raw = await gunzipBytes(input, { DecompressionStreamCtor, maxBytes });
   return decodeReplayBinary(raw);
 }

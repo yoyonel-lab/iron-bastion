@@ -174,6 +174,10 @@ export default withMermaid(
               text: 'ADR-0012 · Stockage Replays Cloud & Admin',
               link: '/adr/0012-centralized-ibr2-replay-storage-and-admin-playback',
             },
+            {
+              text: 'ADR-0013 · Migration 100 % Binaire (IBR2/IBT1/ST4T/IBBH)',
+              link: '/adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh',
+            },
           ],
         },
         {

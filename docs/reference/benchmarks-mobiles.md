@@ -15,12 +15,12 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 
 | Stage | Source Replay | Fenêtre (`ticks @ 60 Hz`) | Contenu gameplay mesuré |
 | :--- | :--- | :---: | :--- |
-| **`1_sector1_corridor`** | `replays/sector1.replay.json` | `6 s → 21 s` (`360–1260`) | `12` kills, `2` G-Rings, `~7.2` explosions, `~4.5` débris actifs |
-| **`2_boss1_iron_bastion`** | `replays/sector1.replay.json` | `52 s → 64 s` (`3120–3840`) | `7` barbettes/générateurs détruits, `~6.6` explosions, `~15.4` tirs |
-| **`3_sector2_canyon`** | `replays/sector2.replay.json` | `6 s → 21 s` (`360–1260`) | `17` kills, `2` G-Rings, `~9.5` explosions, `~6.2` débris actifs |
-| **`4_boss2_goliath`** | `replays/sector2.replay.json` | `52 s → 67 s` (`3120–4020`) | `8` barbettes/générateurs détruits, `~6.4` explosions, ombre dynamique Goliath |
-| **`5_sector3_amazon`** | `replays/sector3.replay.json` | `6 s → 21 s` (`360–1260`) | `18` kills, `2` G-Rings, `~10.4` explosions, `~7.3` débris actifs |
-| **`6_boss3_mecha_boa`** | `replays/sector3.replay.json` | `52 s → 67 s` (`3120–4020`) | `4` sous-systèmes détruits, `~22.8` tirs, Mecha-Boa `17` segments + éclaboussures |
+| **`1_sector1_corridor`** | `replays/sector1.ibr2` | `6 s → 21 s` (`360–1260`) | `12` kills, `2` G-Rings, `~7.2` explosions, `~4.5` débris actifs |
+| **`2_boss1_iron_bastion`** | `replays/sector1.ibr2` | `52 s → 64 s` (`3120–3840`) | `7` barbettes/générateurs détruits, `~6.6` explosions, `~15.4` tirs |
+| **`3_sector2_canyon`** | `replays/sector2.ibr2` | `6 s → 21 s` (`360–1260`) | `17` kills, `2` G-Rings, `~9.5` explosions, `~6.2` débris actifs |
+| **`4_boss2_goliath`** | `replays/sector2.ibr2` | `52 s → 67 s` (`3120–4020`) | `8` barbettes/générateurs détruits, `~6.4` explosions, ombre dynamique Goliath |
+| **`5_sector3_amazon`** | `replays/sector3.ibr2` | `6 s → 21 s` (`360–1260`) | `18` kills, `2` G-Rings, `~10.4` explosions, `~7.3` débris actifs |
+| **`6_boss3_mecha_boa`** | `replays/sector3.ibr2` | `52 s → 67 s` (`3120–4020`) | `4` sous-systèmes détruits, `~22.8` tirs, Mecha-Boa `17` segments + éclaboussures |
 
 <PerfBenchmarkDashboard />
 
@@ -72,5 +72,6 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 ## Stockage résilient & reconstruction
 
 - **Brut immuable** : `benchmarks/runs/<runId>/` (`profile.v1.json`, `matrix_flat.csv`, `summary.md`, `scenario.resolved.json`, `traces/*.trace.json.gz`).
+- **Archive Docs binaire `IBBH` v1 (`docs/public/data/benchmarks-history.bin`)** : remplace l'ancien JSON de `2 282,9 Ko` (jadis inliné dans le JS VitePress) par un conteneur binaire gzippé + CRC32 de **`140,9 Ko` (`-93,8 %`)** chargé paresseusement côté client (`PerfBenchmarkDashboard.vue`, chunk JS réduit de `~1 430 Ko` à **`23,9 Ko`**, **`-98,3 %`**, anonymisé et vérifié par `scripts/sanitize_docs.mjs`, voir [ADR-0013](../adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh.md)).
 - **Index SQLite local** (`benchmarks/benchmarks.sqlite`, hors Git) reconstructible via `task perf:db:rebuild` et consultable via `task perf:db:status`.
 - Pour comprendre *pourquoi* ces goulots apparaissent sur GPU mobile TBDR, lire [Architecture Performance Mobile](../explanation/architecture-perf-mobile.md).

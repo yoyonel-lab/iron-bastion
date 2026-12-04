@@ -3,25 +3,31 @@
  * 100% Human-Constrained Input Solver for Iron Bastion (Sectors 1, 2, 3 & Full Campaign S1->S3).
  *
  * Searches legal human-motor trajectories (No-Bomb first; legal <= 3 Nova Bombs only if needed),
- * compresses winning timelines into `iron-bastion.replay.v1`, re-verifies from scratch through
- * `createReplayPlayer` + `validateHumanReplay`, and writes `replays/*.replay.json` + `replays/SUMMARY.md`.
+ * encodes winning timelines into binary `IBR2` (with 192 B sector checkpoints), re-verifies from
+ * scratch through `createIbr2Player` + `validateHumanReplay`, and writes `replays/*.ibr2` + `replays/SUMMARY.md`.
  *
  * Usage: node scripts/st4d/solve_100pct.mjs [--only sector1|sector2|sector3|campaign]
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { FIXED_DT } from '../../src/core/math.js';
 import {
-  REPLAY_SCHEMA,
   REPLAY_FLAG,
   DEFAULT_HUMAN_PROFILE,
+  createIbr2Player,
   createReplayPlayer,
+  replayFramesToIbr2Columns,
   validateHumanReplay,
-  compressStickTimeline,
   formatReplaySummary,
 } from '../../src/core/replay.js';
-import { TRACE_SCHEMA, compressDecisionTrace } from '../../src/core/analysisTrace.js';
+import { SIM_COMPAT_VERSION, decodeReplayBinary, encodeReplayBinary } from '../../src/core/replayFormat.js';
+import { TRACE_SCHEMA, compressDecisionTrace, encodeDecisionTraceBinary } from '../../src/core/analysisTrace.js';
+import { SoundEngine } from '../../src/audio/SoundEngine.js';
+import { createAudioEngine } from '../../src/audio/AudioEngine.js';
+import { createOutboxConsumer } from '../../src/app/outboxConsumer.js';
+import { createReplayRecorder } from '../../src/app/replayRecorder.js';
 import { createHeadlessGame } from './bootstrap.mjs';
 import { createHumanPilot } from './human_pilot.mjs';
 
@@ -243,11 +249,11 @@ function runPilotAttempt(spec, seed, cfg) {
   };
 }
 
-/** Replays a compressed `iron-bastion.replay.v1` payload from scratch in a clean headless engine. */
+/** Replays a decoded `IBR2` (or legacy v1) payload from scratch in a clean headless engine. */
 export function verifyReplayHeadless(replayData) {
   const g = createHeadlessGame({ seed: replayData.seed });
   g.sim.startMission({ startLevel: replayData.startLevel });
-  const player = createReplayPlayer(replayData);
+  const player = replayData.format === 'IBR2' ? createIbr2Player(replayData) : createReplayPlayer(replayData);
 
   for (let tick = 0; tick < replayData.totalTicks; tick++) {
     player.applyTick(g.keys, g.state, g.sim);
@@ -265,21 +271,91 @@ export function verifyReplayHeadless(replayData) {
   return { actual, audit };
 }
 
-function buildReplayPayload(spec, seed, strategyName, frames, verified) {
-  const events = compressStickTimeline(frames, 1);
-  return {
-    schema: REPLAY_SCHEMA,
-    mode: spec.mode,
-    startLevel: spec.startLevel,
-    stopAfterLevel: spec.stopAfterLevel,
-    seed,
-    strategy: strategyName,
-    fixedDt: FIXED_DT,
-    totalTicks: frames.length,
-    humanProfile: DEFAULT_HUMAN_PROFILE,
-    expected: verified.actual,
-    events,
+function buildIbr2Payload(spec, seed, strategyName, frames) {
+  const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const cols = replayFramesToIbr2Columns(frames);
+  const initialDecoded = decodeReplayBinary(
+    encodeReplayBinary({
+      seed,
+      startLevel: spec.startLevel,
+      tickHz: 60,
+      debrisBudgetMode: 'desktop',
+      fixedVisualStep: true,
+      meta: {
+        simVersion: SIM_COMPAT_VERSION,
+        runId: `st4d_ref_${spec.mode}`,
+        mode: spec.mode,
+        stopAfterLevel: spec.stopAfterLevel,
+        strategy: strategyName,
+        humanProfile: DEFAULT_HUMAN_PROFILE,
+        buildVersion: pkg.version || '0.6.0',
+        commitShort: 'st4d-ref',
+        recordedAt: '2026-01-01T00:00:00.000Z',
+        inputDevice: 'human_bot',
+      },
+      ...cols,
+    })
+  );
+
+  // Re-simulate through createReplayRecorder to capture exact 192 B sector checkpoints (S2/S3)
+  const g = createHeadlessGame({ seed });
+  const sound = new SoundEngine({});
+  sound.init = () => {};
+  const audio = createAudioEngine({}, sound);
+  const outbox = createOutboxConsumer({ audioEngine: audio, state: g.state });
+  let onTickInput = () => {};
+  let onAfterPhysicsTick = () => {};
+  const fakeLoop = {
+    setTickInputHandler: (fn) => {
+      onTickInput = fn || (() => {});
+    },
+    setAfterPhysicsTick: (fn) => {
+      onAfterPhysicsTick = fn || (() => {});
+    },
   };
+  const recorder = createReplayRecorder({
+    state: g.state,
+    keys: g.keys,
+    sim: g.sim,
+    scene: g.scene,
+    rawStartMission: (opts) => g.sim.startMission(opts),
+    getLoopRef: () => fakeLoop,
+    getVersionInfo: () => ({ version: pkg.version || '0.6.0', commitShort: 'st4d-ref' }),
+    flushOutbox: () => outbox.flush(g.sim.outbox),
+    flushSilentBgm: () => outbox.flushSilentBgm(g.sim.outbox),
+    setSilentSeek: (active) => audio.setSilentSeek(active),
+    onAudioResync: (simTime) => audio.resyncBgm(simTime),
+    getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
+    restoreBgmLogicalSnapshot: (snap, simTime) => audio.restoreBgmLogicalSnapshot(snap, simTime),
+    initialCapacity: Math.max(4096, frames.length + 64),
+  });
+  recorder.startRecording({
+    driveFromReplayData: initialDecoded,
+    runId: `st4d_ref_${spec.mode}`,
+    debrisBudgetMode: 'desktop',
+    fixedVisualStep: true,
+    meta: initialDecoded.meta,
+  });
+  let steps = 0;
+  while (recorder.getStatus().mode === 'record' && steps < frames.length + 120) {
+    onTickInput();
+    g.sim.savePrevState?.();
+    g.sim.stepPhysics(FIXED_DT);
+    outbox.flush(g.sim.outbox);
+    onAfterPhysicsTick();
+    steps++;
+  }
+  const captured = decodeReplayBinary(recorder.exportBinary());
+  const verified = verifyReplayHeadless(captured);
+  const raw = encodeReplayBinary({
+    ...captured,
+    meta: {
+      ...captured.meta,
+      expected: verified.actual,
+    },
+  });
+  const payload = decodeReplayBinary(raw);
+  return { payload, raw, gzipped: gzipSync(raw, { level: 9 }), verified };
 }
 
 function solveTarget(spec, baseSeed = 1337) {
@@ -305,39 +381,14 @@ function solveTarget(spec, baseSeed = 1337) {
     entries: compressDecisionTrace(best.decisions),
   });
 
-  // Build compressed payload and re-verify from scratch (tighten tolQ=0 if compression shifts any hit)
-  for (const tolQ of [1, 0]) {
-    const events = compressStickTimeline(best.frames, tolQ);
-    const payload = {
-      schema: REPLAY_SCHEMA,
-      mode: spec.mode,
-      startLevel: spec.startLevel,
-      stopAfterLevel: spec.stopAfterLevel,
-      seed: best.seed,
-      strategy: best.strategy,
-      fixedDt: FIXED_DT,
-      totalTicks: best.frames.length,
-      humanProfile: DEFAULT_HUMAN_PROFILE,
-      expected: null,
-      events,
-    };
-    const verified = verifyReplayHeadless(payload);
-    payload.expected = verified.actual;
-    const check = evaluateRunStats(verified.actual, spec, verified.actual.score);
-    if ((check.perfect || tolQ === 0) && verified.audit.ok) {
-      return { payload, trace: buildTrace(), verified, perfect: check.perfect };
-    }
-  }
-  const fallback = buildReplayPayload(spec, best.seed, best.strategy, best.frames, {
-    actual: { score: best.score, shield: best.shield, fsm: best.fsm, ...best.stats },
-  });
-  const verified = verifyReplayHeadless(fallback);
-  fallback.expected = verified.actual;
+  const built = buildIbr2Payload(spec, best.seed, best.strategy, best.frames);
+  const check = evaluateRunStats(built.verified.actual, spec, built.verified.actual.score);
   return {
-    payload: fallback,
+    payload: built.payload,
+    gzipped: built.gzipped,
     trace: buildTrace(),
-    verified,
-    perfect: evaluateRunStats(verified.actual, spec, verified.actual.score).perfect,
+    verified: built.verified,
+    perfect: check.perfect,
   };
 }
 
@@ -353,15 +404,16 @@ function runCli() {
 
   for (const spec of targets) {
     console.log(`\n=== Solving ${spec.mode} ===`);
-    const { payload, trace, verified, perfect } = solveTarget(spec);
-    const outFile = path.join(REPLAY_DIR, `${spec.mode}.replay.json`);
-    const traceFile = path.join(REPLAY_DIR, `${spec.mode}.trace.json`);
-    writeFileSync(outFile, JSON.stringify(payload));
-    writeFileSync(traceFile, JSON.stringify(trace));
+    const { payload, gzipped, trace, verified, perfect } = solveTarget(spec);
+    const outFile = path.join(REPLAY_DIR, `${spec.mode}.ibr2`);
+    const traceFile = path.join(REPLAY_DIR, `${spec.mode}.trace.bin`);
+    const traceGz = gzipSync(encodeDecisionTraceBinary(trace), { level: 9 });
+    writeFileSync(outFile, gzipped);
+    writeFileSync(traceFile, traceGz);
     summaries.push(formatReplaySummary(payload, verified.audit));
     if (!perfect || !verified.audit.ok) allPerfect = false;
     console.log(
-      `-> Saved ${path.relative(ROOT, outFile)} (${payload.events.length} keyframes, ${trace.entries.length} trace spans, audit=${verified.audit.ok ? 'PASS' : 'FAIL'}, perfect=${perfect})`
+      `-> Saved ${path.relative(ROOT, outFile)} (${gzipped.byteLength} B IBR2, ${traceGz.byteLength} B IBT1 / ${trace.entries.length} spans, audit=${verified.audit.ok ? 'PASS' : 'FAIL'}, perfect=${perfect})`
     );
   }
 

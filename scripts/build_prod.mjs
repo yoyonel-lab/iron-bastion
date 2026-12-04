@@ -4,7 +4,7 @@
  * - Bundles + tree-shakes + minifies JS via Rolldown (main + bgm + vendor-three + lazy chunks)
  * - Concatenates + minifies CSS into a single content-hashed bundle
  * - Rewrites index.html and bgm.html to use hashed assets (zero importmap / ESM waterfall)
- * - Copies runtime assets (assets/gi, replays/*.replay.json, api, .htaccess)
+ * - Copies runtime assets (assets/gi, replays/*.ibr2, api, .htaccess)
  * - Generates pre-compressed .br (Brotli q11) & .gz (Gzip 9) siblings for static negotiation
  */
 import fs from 'node:fs';
@@ -223,7 +223,7 @@ export async function buildProd({ silent = false } = {}) {
 
   copyDirRecursive(path.join(REPO_ROOT, 'assets'), path.join(DIST_DIR, 'assets'));
   copyDirRecursive(path.join(REPO_ROOT, 'replays'), path.join(DIST_DIR, 'replays'), (_p, name) =>
-    name.endsWith('.replay.json')
+    name.endsWith('.ibr2')
   );
   copyDirRecursive(path.join(REPO_ROOT, 'api'), path.join(DIST_DIR, 'api'));
   await bundleDashboardAssets();

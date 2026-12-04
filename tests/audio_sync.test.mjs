@@ -9,7 +9,6 @@ import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
 import { createReplayController } from '../src/app/replayController.js';
 import { createReplayRecorder } from '../src/app/replayRecorder.js';
 import { encodeReplayBinary } from '../src/core/replayFormat.js';
-import { REPLAY_SCHEMA } from '../src/core/replay.js';
 import { createReplayBar, formatReplayAudioBadge } from '../src/ui/replayBar.js';
 import { createDebugClock } from '../src/app/debugClock.js';
 import { createGameState } from '../src/gameplay/state.js';
@@ -283,14 +282,18 @@ test('Suite 3: Silent seek (fastForwardSilent) preserves _bgmLogical across tran
   };
 
   let preloadCalls = 0;
-  const replayData = {
-    schema: REPLAY_SCHEMA,
-    mode: 'sector2',
+  const n = 120;
+  const replayBin = encodeReplayBinary({
     seed: 123,
     startLevel: 2,
-    totalTicks: 120,
-    events: [[0, 0, 0, 0]],
-  };
+    totalTicks: n,
+    meta: { mode: 'sector2' },
+    sx: new Int16Array(n),
+    sy: new Int16Array(n),
+    boost: new Uint8Array(n),
+    brake: new Uint8Array(n),
+    flags: new Uint16Array(n),
+  });
   const controller = createReplayController({
     state,
     keys: new Set(),
@@ -303,10 +306,10 @@ test('Suite 3: Silent seek (fastForwardSilent) preserves _bgmLogical across tran
     },
     setSilentSeek: (active) => audio.setSilentSeek(active),
     onAudioResync: (t) => audio.resyncBgm(t),
-    fetchImpl: async () => ({ ok: true, json: async () => replayData }),
+    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => replayBin.buffer.slice(0) }),
   });
 
-  await controller.playReplayCut('replays/sector2.replay.json', { startTick: 60, endTick: 100, loop: false });
+  await controller.playReplayCut('replays/sector2.ibr2', { startTick: 60, endTick: 100, loop: false });
   assert.equal(preloadCalls, 1);
   assert.equal(audio.getBgmState().level2ScoresLoaded, true);
   assert.equal(sfxTriggered, 0, 'Silent seek must not play transient SFX');

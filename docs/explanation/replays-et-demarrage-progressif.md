@@ -77,7 +77,7 @@ Sur o2switch, les binaires `.ibr2` sont stockés hors `public_html` (dossier par
 ```mermaid
 flowchart LR
   A["Audit Atteignabilité\n(audit_100pct.mjs)"] --> B["Solver Humain\n(human_pilot.mjs + solve_100pct.mjs)"]
-  B --> C["replays/*.replay.json\n(keyframes compressés 0.01)"]
+  B --> C["replays/*.ibr2\n(keyframes compressés 0.01)"]
   C --> D["Auditeur Humain + Headless\n(task replay:check)"]
   C --> E["Lecteur Ingame WebGL2\n(replayController.js)"]
   E --> F["Parité Desktop / Redmi ADB\n(replay:verify / replay:adb)"]
@@ -86,7 +86,7 @@ flowchart LR
 
 ### Contrat de Contraintes Humaines (`src/core/replay.js`)
 
-Un auditeur indépendant (`validateHumanReplay`) vérifie chaque fichier `replays/*.replay.json` sans aucune triche ni god-mode :
+Un auditeur indépendant (`validateHumanReplay`) vérifie chaque fichier `replays/*.ibr2` sans aucune triche ni god-mode :
 
 | Contrainte                                 |    Seuil appliqué    | Raison                                             |
 | :----------------------------------------- | :------------------: | :------------------------------------------------- |
@@ -131,10 +131,10 @@ L'ancien enregistreur custom CDP (`Page.captureScreenshot` → `ffmpeg image2pip
 
 ```mermaid
 flowchart TD
-  H["HTML + CSS inline #splash-screen\n(< 170ms Desktop / < 380ms Redmi)"] --> P["importmap statique + modulepreload\n+ prefetch replays/campaign.replay.json"]
+  H["HTML + CSS inline #splash-screen\n(< 170ms Desktop / < 380ms Redmi)"] --> P["importmap statique + modulepreload\n+ prefetch replays/campaign.ibr2"]
   P --> G["createGraphicEngine()\nLUT nuages / bruit / horizon 360°"]
   G --> W["buildWorldEntities()\nS2/S3 & Boss masqués par défaut"]
-  W --> A["Attract-Mode silencieux\n(campaign.replay.json en boucle)"]
+  W --> A["Attract-Mode silencieux\n(campaign.ibr2 en boucle)"]
   A --> F["1ère Frame WebGL2 (33-43 shaders)\n+ #start-screen actif (TTI)"]
   F --> B["Vague 2 asynchrone (+250ms)\nPrécompilation S2/S3/Boss en lots"]
 ```
@@ -143,7 +143,7 @@ flowchart TD
 
 Le profiling initial (`task perf:boot`) a mis en évidence 4 goulots synchrones avant la 1ère frame :
 
-1. **Waterfall ES Modules (`index.html`)** : remplacement du `await fetch(HEAD)` bloquant par un `<script type="importmap">` statique, `10` `<link rel="modulepreload">` sur les branches profondes et un `fetch('replays/campaign.replay.json')` lancé dès le `<head>`.
+1. **Waterfall ES Modules (`index.html`)** : remplacement du `await fetch(HEAD)` bloquant par un `<script type="importmap">` statique, `10` `<link rel="modulepreload">` sur les branches profondes et un `fetch('replays/campaign.ibr2')` lancé dès le `<head>`.
 2. **Nuages procéduraux (`src/graphics/environment.js`)** : `buildCloudNoiseTexture(512)` appelait `Math.sin/cos` et allouait `[x, y]` `7.34M` fois pour seulement `6,164` sommets uniques. Remplacé par des tables `Float32Array(period * period * 2)` bit-à-bit identiques (**`-500 à -545 ms`**).
 3. **Textures PBR & Panorama 360° (`src/core/math.js`, `src/graphics/backdrop.js`)** : cache LUT par période dans `tileNoise2D` et inversion de boucle (colonne `az` externe + tuples RGB statiques zéro-alloc) dans `buildHorizonPanoramaTexture` (**`-250 à -450 ms`**).
 4. **Compilation GPU en 2 vagues (`src/graphics/GraphicEngine.js`, `src/main.js`)** : `renderer.compile(scene, camera)` compilait tous les objets cachés de la scène (`95` shaders sur Frame 1). La Vague 1 ne compile désormais que les `33–43` shaders visibles de la 1ère frame Secteur 1, puis la Vague 2 précompile par sous-graphes (`compileAsync` par lots de `16` si `KHR_parallel_shader_compile` est présent, sinon tranches synchrones bornées à un budget temps de `6 ms` suivies d'un yield `16 ms` afin d'éviter les gels de frame sur Firefox/GPU sans compilation parallèle) `250 ms` après l'affichage du menu.
@@ -229,7 +229,7 @@ flowchart LR
 
 ### Étape `B5` — Bundle Production Rolldown, Cache `immutable` & Pré-Compression `.br`/`.gz` ([ADR-0008](../adr/0008-prod-bundle-rolldown-immutable-cache-o2switch.md))
 
-Pour éliminer le coût résiduel du waterfall ESM (~120 requêtes JS) et des assets non compressés sur o2switch tout en préservant `task play` en ESM natif zéro-build en local, `task build:prod` génère `dist/` via Rolldown (tree-shaking Three.js, minification JS/CSS, split `vendor-three` + `SoundEngine`, `11` chunks lazy, pré-compression Brotli q11 / Gzip 9 incl. `sectors.gi.bin` et `campaign.replay.json`, cache `immutable` 1 an).
+Pour éliminer le coût résiduel du waterfall ESM (~120 requêtes JS) et des assets non compressés sur o2switch tout en préservant `task play` en ESM natif zéro-build en local, `task build:prod` génère `dist/` via Rolldown (tree-shaking Three.js, minification JS/CSS, split `vendor-three` + `SoundEngine`, `11` chunks lazy, pré-compression Brotli q11 / Gzip 9 incl. `sectors.gi.bin`, copie directe des `replays/*.ibr2` déjà gzippés sans double compression, cache `immutable` 1 an).
 
 | Métrique (Chrome Headless Vulkan live, localhost Cold) | Direction opt. | Avant (Dev ESM natif) | Après (Prod `dist/`) |                 Gain                  |     Verdict     |
 | :----------------------------------------------------- | :------------: | :-------------------: | :------------------: | :-----------------------------------: | :-------------: |
@@ -237,3 +237,16 @@ Pour éliminer le coût résiduel du waterfall ESM (~120 requêtes JS) et des as
 | **`firstFrameReadyMs`**                                |      `↓`       |     `1 896.3 ms`      |    **`888.6 ms`**    |     **`-53.1 %` (`-1 007.7 ms`)**     | Progression (+) |
 | **Requêtes HTTP boot (total / JS / CSS)**              |      `↓`       |    `131 / 123 / 3`    |   **`9 / 3 / 1`**    | **`-93.1 %` / `-97.6 %` / `-66.7 %`** | Progression (+) |
 | **Payload brut transféré boot**                        |      `↓`       |     `3 712.8 KB`      |   **`2 056.9 KB`**   |             **`-44.6 %`**             | Progression (+) |
+
+### Étape `B6` — Migration 100 % Binaire `IBR2` / `IBT1` & Élimination des JSON Replays ([ADR-0013](../adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh.md))
+
+Le dernier reliquat JSON chargé au boot (l'ancien `campaign.replay.json`, `143,9 Ko` brut / `41,4 Ko` gzip) ainsi que les 3 replays sectoriels et les traces `F5` (`*.trace.json`) ont été unifiés sur `IBR2` (`replays/*.ibr2`) et `IBT1` (`replays/*.trace.bin`) avec whitelist `.htaccess` stricte (`^replays/[a-z0-9_-]+\.ibr2$` = `200`, tout autre `*.ibr2` = `403`).
+
+| Métrique (A/B `main @ v0.6.0` → `IBR2/IBT1`) | Sens | Avant (JSON) | Après (Binaire) | Gain | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Boot Attract `campaign` (brut / wire gzip)** | `↓` | `143,9 Ko` / `41,4 Ko` | **`17,9 Ko`** `.ibr2` | **`-87,6 %` brut / `-56,8 %` wire** | Progression (+) |
+| **Total `dist/replays/` (4 étalons)** | `↓` | `260,1 Ko` (+ `.br`/`.gz`) | **`36,5 Ko`** (0 double-gzip) | **`-86,0 %`** | Progression (+) |
+| **Sidecars IA `F5` (`replays/*.trace.*`)** | `↓` | `186,8 Ko` JSON | **`19,3 Ko`** (`IBT1`) | **`-89,7 %`** | Progression (+) |
+| **Décodage `campaign` (`gunzip+decode`, sync)** | `↓` | `1,02 ms` (`JSON.parse`) | **`0,57 ms`** (`IBR2`) | **`-44,1 %`** | Progression (+) |
+| **Seek froid S3 (`t=8314`) sur Redmi Brave** | `↓` | Simulation `8 314` ticks | **`39,7 ms` (`0` tick, CP 192 o)** | **`-99 %` CPU** | Progression (+) |
+| **Parité WebGL2 live (`task replay:verify`)** | `↑` | `4/4` PASS | **`4/4` PASS (`0` diff, `0` err)** | `=` | Neutre (=) |

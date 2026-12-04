@@ -1,5 +1,10 @@
 <template>
-  <div class="perf-dash-card" @dragover.prevent="dragOver = true" @dragleave="dragOver = false" @drop.prevent="onDropFile">
+  <div
+    class="perf-dash-card"
+    @dragover.prevent="dragOver = true"
+    @dragleave="dragOver = false"
+    @drop.prevent="onDropFile"
+  >
     <div class="dash-toolbar">
       <div class="toolbar-group">
         <span class="toolbar-label">Plateforme :</span>
@@ -44,7 +49,9 @@
     <div v-if="activeRun" class="dash-body">
       <!-- Multi-platform comparison matrix (auto-displayed when >= 2 platforms exist) -->
       <div v-if="platformSnapshots.length >= 2" class="chart-box">
-        <div class="chart-title">Comparaison Multi-Plateformes (Dernier run par plateforme · {{ stageFilterTitle }})</div>
+        <div class="chart-title">
+          Comparaison Multi-Plateformes (Dernier run par plateforme · {{ stageFilterTitle }})
+        </div>
         <div class="table-wrap">
           <table class="perf-table">
             <thead>
@@ -58,7 +65,9 @@
               <tr v-for="snap in platformSnapshots" :key="snap.platformId">
                 <td>
                   <strong>{{ snap.label }}</strong>
-                  <div class="sub-meta gpu-trunc" :title="snap.glRenderer || snap.os">{{ snap.glRenderer || snap.os }}</div>
+                  <div class="sub-meta gpu-trunc" :title="snap.glRenderer || snap.os">
+                    {{ snap.glRenderer || snap.os }}
+                  </div>
                 </td>
                 <td>
                   <code>{{ snap.commit }}</code>
@@ -84,7 +93,8 @@
       <div v-if="evolutionRuns.length > 0" class="chart-box trend-box">
         <div class="evo-header">
           <div class="chart-title" style="margin-bottom: 0">
-            Évolution Historique ({{ evolutionRuns.length }} runs · {{ activeMetricMeta.label }} · {{ stageFilterTitle }})
+            Évolution Historique ({{ evolutionRuns.length }} runs · {{ activeMetricMeta.label }} ·
+            {{ stageFilterTitle }})
           </div>
           <div class="evo-controls">
             <span class="toolbar-label">Métrique :</span>
@@ -116,7 +126,9 @@
           <span class="sub-inline">{{ hoveredPoint.platformLabel }}</span>
           <span class="tooltip-vals">
             <span v-for="sv in hoveredPoint.values" :key="sv.key" class="tooltip-chip">
-              <i class="dot" :style="{ background: sv.color }" />{{ sv.key }}: <strong>{{ sv.val }}</strong>{{ activeMetricMeta.unit }}
+              <i class="dot" :style="{ background: sv.color }" />{{ sv.key }}: <strong>{{ sv.val }}</strong>{{
+                activeMetricMeta.unit
+              }}
             </span>
           </span>
           <span class="sub-meta">(cliquer pour charger ce run)</span>
@@ -209,12 +221,15 @@
       <div class="kpi-strip">
         <div class="kpi-chip">
           <span class="kpi-k">Appareil / Plateforme</span>
-          <strong class="kpi-v">{{ activeRun.device?.marketName || activeRun.device?.model }} ({{ activeRun.device?.soc }})</strong>
+          <strong class="kpi-v"
+            >{{ activeRun.device?.marketName || activeRun.device?.model }} ({{ activeRun.device?.soc }})</strong
+          >
         </div>
         <div class="kpi-chip">
           <span class="kpi-k">OS / GPU</span>
           <strong class="kpi-v">
-            {{ formatOsLabel(activeRun) }} · {{ activeRun.browser?.glRenderer || activeRun.browser?.package || '-' }}
+            {{ formatOsLabel(activeRun) }} ·
+            {{ activeRun.browser?.glRenderer || activeRun.browser?.package || '-' }}
           </strong>
         </div>
         <div class="kpi-chip">
@@ -225,8 +240,8 @@
           <span class="kpi-k">Thermique CPU HAL</span>
           <strong class="kpi-v">
             {{ activeRun.hardwareSummary?.before?.halTempsC?.cpu ?? '-' }}°C →
-            {{ activeRun.hardwareSummary?.after?.halTempsC?.cpu ?? '-' }}°C
-            (St {{ activeRun.hardwareSummary?.after?.thermalStatus ?? '-' }})
+            {{ activeRun.hardwareSummary?.after?.halTempsC?.cpu ?? '-' }}°C (St
+            {{ activeRun.hardwareSummary?.after?.thermalStatus ?? '-' }})
           </strong>
         </div>
         <div class="kpi-chip">
@@ -340,10 +355,20 @@
                 :x="92 + idx * 172"
                 :y="cpuY(item.cpuSimMs + item.cpuPrepMs + item.cpuSubMs)"
                 width="50"
-                :height="Math.max(1, cpuY(item.cpuSimMs + item.cpuPrepMs) - cpuY(item.cpuSimMs + item.cpuPrepMs + item.cpuSubMs))"
+                :height="
+                  Math.max(
+                    1,
+                    cpuY(item.cpuSimMs + item.cpuPrepMs) - cpuY(item.cpuSimMs + item.cpuPrepMs + item.cpuSubMs)
+                  )
+                "
                 fill="#f472b6"
               />
-              <text :x="117 + idx * 172" :y="Math.max(18, cpuY(item.cpuTotalMs) - 7)" class="bar-val" text-anchor="middle">
+              <text
+                :x="117 + idx * 172"
+                :y="Math.max(18, cpuY(item.cpuTotalMs) - 7)"
+                class="bar-val"
+                text-anchor="middle"
+              >
                 {{ item.cpuTotalMs.toFixed(1) }} ms
               </text>
               <rect
@@ -412,7 +437,9 @@
           </thead>
           <tbody>
             <tr v-for="row in filteredRows" :key="row.preset + '-' + row.stageId">
-              <td><strong>{{ row.preset }}</strong></td>
+              <td>
+                <strong>{{ row.preset }}</strong>
+              </td>
               <td>{{ row.stageId }}</td>
               <td>{{ row.fpsAvg }} ({{ row.fps1Low }})</td>
               <td v-if="baselineRun" :class="deltaClass(rowDeltaFps(row))">{{ fmtDelta(rowDeltaFps(row)) }}</td>
@@ -423,7 +450,11 @@
                 {{ row.gpuSceneAvgMs ?? '-' }} / {{ row.gpuBloomAvgMs ?? '-' }} / {{ row.gpuGradeAvgMs ?? '-' }} ms
               </td>
               <td>{{ row.callsAvg }} / {{ row.trisAvg }}</td>
-              <td>{{ row.audioLatencyMs ?? '-' }} ms ({{ row.audioBaseLatencyMs ?? '-' }}/{{ row.audioOutputLatencyMs ?? '-' }})</td>
+              <td>
+                {{ row.audioLatencyMs ?? '-' }} ms ({{ row.audioBaseLatencyMs ?? '-' }}/{{
+                  row.audioOutputLatencyMs ?? '-'
+                }})
+              </td>
               <td>{{ row.blinkLayoutCount ?? '-' }}</td>
               <td>{{ row.jsHeapUsedMB ?? '-' }} MB</td>
             </tr>
@@ -432,15 +463,21 @@
       </div>
     </div>
 
+    <div v-else-if="loadingHistory" class="dash-empty">Chargement de l’historique binaire des benchmarks…</div>
     <div v-else class="dash-empty">
-      Aucun run archivé trouvé. Lancez <code>task perf:matrix</code> ou <code>task perf:matrix:desktop</code>, ou importez un fichier <code>profile.v1.json</code>.
+      Aucun run archivé trouvé. Lancez <code>task perf:matrix</code> ou <code>task perf:matrix:desktop</code>, ou
+      importez un fichier <code>profile.v1.json</code>.
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
-import initialHistory from '../../../data/benchmarks-history.json';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { withBase } from 'vitepress';
+import { decompressBenchmarksHistoryBinary } from '../utils/benchmarksHistoryCodec.js';
+
+const initialHistory = ref({ runs: [] });
+const loadingHistory = ref(true);
 
 const PRESET_ORDER = ['MOBILE', 'PERFORMANCE', 'BALANCED', 'HIGH', 'ULTRA'];
 const PRESET_COLORS = {
@@ -499,7 +536,7 @@ function formatOsLabel(run) {
 }
 
 const allRuns = computed(() => {
-  const base = Array.isArray(initialHistory?.runs) ? initialHistory.runs : [];
+  const base = Array.isArray(initialHistory.value?.runs) ? initialHistory.value.runs : [];
   const merged = [...importedRuns.value, ...base];
   const seen = new Set();
   return merged
@@ -530,13 +567,30 @@ const scenarioOptions = computed(() => {
   return [...set];
 });
 
-const primaryPlatformId = [...platformOptions.value].sort((a, b) => b.count - a.count)[0]?.id || 'ALL';
-const selectedPlatform = ref(primaryPlatformId);
-const selectedScenario = ref(
-  scenarioOptions.value.includes('iron-bastion-matrix-auto') ? 'iron-bastion-matrix-auto' : 'ALL'
-);
+const selectedPlatform = ref('ALL');
+const selectedScenario = ref('ALL');
 const selectedStageFilter = ref('ALL');
 const selectedEvolutionMetric = ref('fpsAvg');
+
+onMounted(async () => {
+  try {
+    const url = withBase('/data/benchmarks-history.bin');
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await decompressBenchmarksHistoryBinary(await res.arrayBuffer());
+    initialHistory.value = data || { runs: [] };
+    const topPlatform = [...platformOptions.value].sort((a, b) => b.count - a.count)[0]?.id || 'ALL';
+    selectedPlatform.value = topPlatform;
+    selectedScenario.value = scenarioOptions.value.includes('iron-bastion-matrix-auto')
+      ? 'iron-bastion-matrix-auto'
+      : 'ALL';
+    selectedRunId.value = filteredRuns.value[0]?.runId || allRuns.value[0]?.runId || '';
+  } catch (err) {
+    importError.value = `Chargement benchmarks-history.bin échoué : ${err?.message || err}`;
+  } finally {
+    loadingHistory.value = false;
+  }
+});
 
 const filteredRuns = computed(() => {
   return allRuns.value.filter((r) => {
@@ -556,7 +610,11 @@ watch(filteredRuns, (list) => {
 });
 
 const activeRun = computed(
-  () => filteredRuns.value.find((r) => r.runId === selectedRunId.value) || filteredRuns.value[0] || allRuns.value[0] || null
+  () =>
+    filteredRuns.value.find((r) => r.runId === selectedRunId.value) ||
+    filteredRuns.value[0] ||
+    allRuns.value[0] ||
+    null
 );
 const baselineRun = computed(() =>
   baselineRunId.value ? allRuns.value.find((r) => r.runId === baselineRunId.value) || null : null
@@ -588,9 +646,7 @@ const filteredRows = computed(() => {
   return rows.filter((r) => r.stageId === selectedStageFilter.value);
 });
 
-const hasGpuTimers = computed(() =>
-  filteredRows.value.some((r) => typeof r.gpuSceneAvgMs === 'number')
-);
+const hasGpuTimers = computed(() => filteredRows.value.some((r) => typeof r.gpuSceneAvgMs === 'number'));
 
 function avgNum(arr) {
   const nums = arr.filter((v) => typeof v === 'number' && Number.isFinite(v));
@@ -648,7 +704,11 @@ const presetSummaries = computed(() => {
   }
   const avgField = (arr, k) => avgNum(arr.map((x) => x[k])) ?? 0;
   return [...grouped.entries()]
-    .sort((a, b) => (PRESET_ORDER.indexOf(a[0]) === -1 ? 99 : PRESET_ORDER.indexOf(a[0])) - (PRESET_ORDER.indexOf(b[0]) === -1 ? 99 : PRESET_ORDER.indexOf(b[0])))
+    .sort(
+      (a, b) =>
+        (PRESET_ORDER.indexOf(a[0]) === -1 ? 99 : PRESET_ORDER.indexOf(a[0])) -
+        (PRESET_ORDER.indexOf(b[0]) === -1 ? 99 : PRESET_ORDER.indexOf(b[0]))
+    )
     .map(([preset, list]) => {
       const cpuSimMs = Number(avgField(list, 'cpuSimAvgMs').toFixed(2));
       const cpuPrepMs = Number(avgField(list, 'cpuPrepAvgMs').toFixed(2));
@@ -918,7 +978,9 @@ function formatRunOption(r) {
 
 function rowDeltaFps(row) {
   if (!baselineRun.value) return null;
-  const baseRow = (baselineRun.value.flatRows || []).find((x) => x.preset === row.preset && x.stageId === row.stageId);
+  const baseRow = (baselineRun.value.flatRows || []).find(
+    (x) => x.preset === row.preset && x.stageId === row.stageId
+  );
   if (!baseRow) return null;
   return Number((row.fpsAvg - baseRow.fpsAvg).toFixed(1));
 }

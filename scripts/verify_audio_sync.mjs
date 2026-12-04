@@ -171,7 +171,7 @@ async function runCoreAudioScenarios(call, outDir, prefix) {
     call,
     `(async () => {
       const g = window.__IRON_BASTION__;
-      await g.playReplayCut('replays/sector2.replay.json', { startTick: 3120, endTick: 3420, loop: false });
+      await g.playReplayCut('replays/sector2.ibr2', { startTick: 3120, endTick: 3420, loop: false });
       return true;
     })()`
   );
@@ -419,7 +419,7 @@ async function runAndroidBraveAudio(outDir, httpPort) {
     serial,
     browser: pkg,
     httpPort,
-    query: 'replay=replays/sector1.replay.json',
+    query: 'replay=replays/sector1.ibr2',
   });
   try {
     await waitForGame(sess.evalJS);
@@ -442,7 +442,7 @@ async function main() {
   const server = startNoCacheServer(port);
   try {
     await waitServerReady(port);
-    const url = `http://127.0.0.1:${port}/index.html?replay=replays/sector1.replay.json`;
+    const url = `http://127.0.0.1:${port}/index.html?replay=replays/sector1.ibr2`;
     const sess = await openSession(url, 'audio-sync-desktop', VIEWPORT, {
       gpu: 'vulkan',
       extraFlags: ['--autoplay-policy=no-user-gesture-required'],

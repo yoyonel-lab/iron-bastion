@@ -9,7 +9,7 @@
 
 ![Démo TUI IBR2 — 4 onglets métier & pivot live ksv](/demos/ibr2-inspector-demo.gif)
 
-> **Replay étalon inclus** : `replays/campaign.reference.ibr2` (`15 288` ticks, `04:14.80`, campagne 3 secteurs `100 %` générée depuis `replays/campaign.replay.json`, `17.6 Ko` gzip ← `120.2 Ko` brut, `2.04×` / `-51.1 %` vs AoS naïf, checkpoints `192 o` `S2` & `S3`).
+> **Replay étalon inclus** : `replays/campaign.ibr2` (`15 288` ticks, `04:14.80`, campagne 3 secteurs `100 %` binaire SSOT, `17.9 Ko` gzip ← `120.6 Ko` brut, `-87.5 %` vs ancien JSON `144 Ko`, checkpoints `192 o` `S2` & `S3`).
 > **Rejouer la capture terminale en local** : `task replay:demo:play` (vitesse réglable `SPEED=2`, régénérable en ~4 s via `task replay:demo:cast` / `task replay:demo:gif`).
 
 ```bash

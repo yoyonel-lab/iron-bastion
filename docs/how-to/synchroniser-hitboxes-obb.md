@@ -36,7 +36,7 @@ task st4d:sync
 ```
 
 - `task hitboxes:sync` exécute [scripts/sync_hitboxes.mjs](../../scripts/sync_hitboxes.mjs) (`~160 ms`) et réécrit proprement les tables gelées `SHIP_HITBOX_PARTS`, `SHIP_HITBOX`, `ENEMY_HITBOXES`, `SCENERY_HITBOX_PROFILES` et `SCENERY_BROADPHASE` dans [src/physics/entityHitboxes.js](../../src/physics/entityHitboxes.js).
-- `task st4d:sync` met à jour `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.json` si les dimensions ou trajectoires de test ont changé.
+- `task st4d:sync` met à jour `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.bin` si les dimensions ou trajectoires de test ont changé.
 
 ### Étape 3 — Vérifier zéro-dérive, tests & couverture
 

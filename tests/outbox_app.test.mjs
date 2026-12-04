@@ -220,7 +220,7 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   api.triggerNovaBomb();
   api.stepPhysics(1 / 60);
   assert.deepEqual(api.loadReplay({}), { ok: true });
-  assert.ok(api.loadReplayFromUrl('replays/sector1.replay.json'));
+  assert.ok(api.loadReplayFromUrl('replays/sector1.ibr2'));
   api.stopReplay();
   assert.deepEqual(api.getReplayStatus(), { active: false });
   assert.deepEqual(api.getVersionInfo(), { version: '0.5.0', commitShort: '3cb47f7' });

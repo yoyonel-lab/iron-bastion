@@ -5,8 +5,16 @@
  * - 90-frame Frame Meter ring-buffer (FSM / combat / dodge / guard telemetry)
  */
 import { REPLAY_FLAG } from './replay.js';
+import { computeCrc32, gunzipBytes, gzipBytes, toUint8View } from './replayFormat.js';
 
 export const TRACE_SCHEMA = 'iron-bastion.trace.v1';
+export const IBT1_MAGIC = 0x31544249; // 'IBT1' in little-endian Uint32
+export const IBT1_VERSION = 1;
+export const IBT1_HEADER_BYTES = 24;
+export const IBT1_MAX_ENTRIES = 500000;
+export const IBT1_MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024;
+const _txtEnc = new TextEncoder();
+const _txtDec = new TextDecoder('utf-8', { fatal: true });
 
 /** Canonical bot / live decision branch IDs (matches SVG graph node IDs). */
 export const DECISION_BRANCH = Object.freeze({
@@ -66,7 +74,7 @@ export function quantize8Dir(sx, sy, deadzone = 0.16) {
   return norm + 1;
 }
 
-const SAFE_TRACE_PATH = /^[a-zA-Z0-9_./-]+\.trace\.json$/;
+const SAFE_TRACE_PATH = /^[a-zA-Z0-9_./-]+\.trace\.bin$/;
 
 export function isSafeTracePath(urlPath) {
   if (typeof urlPath !== 'string' || urlPath.length === 0) return false;
@@ -74,11 +82,173 @@ export function isSafeTracePath(urlPath) {
   return SAFE_TRACE_PATH.test(urlPath);
 }
 
-/** Derives sidecar trace path from a replay URL (`foo.replay.json` -> `foo.trace.json`). */
+/** Derives sidecar binary trace path from a replay URL (`foo.ibr2` -> `foo.trace.bin`). */
 export function deriveTraceUrl(replayUrl) {
-  if (typeof replayUrl !== 'string' || !replayUrl.endsWith('.replay.json')) return null;
-  const candidate = replayUrl.slice(0, -'.replay.json'.length) + '.trace.json';
+  if (typeof replayUrl !== 'string' || !replayUrl.endsWith('.ibr2')) return null;
+  const candidate = replayUrl.slice(0, -'.ibr2'.length) + '.trace.bin';
   return isSafeTracePath(candidate) ? candidate : null;
+}
+
+function buildTargetStringTable(entries) {
+  const map = new Map();
+  const list = [];
+  const indices = new Uint16Array(entries.length);
+  for (let i = 0; i < entries.length; i++) {
+    const label = String(entries[i]?.[2] ?? '');
+    let idx = map.get(label);
+    if (idx === undefined) {
+      idx = list.length;
+      map.set(label, idx);
+      list.push(_txtEnc.encode(label));
+    }
+    indices[i] = idx;
+  }
+  return { list, indices };
+}
+
+/** Encodes a compressed decision trace (`iron-bastion.trace.v1`) into compact binary `IBT1`. */
+export function encodeDecisionTraceBinary(trace) {
+  const entries = Array.isArray(trace?.entries) ? trace.entries : [];
+  const n = entries.length;
+  if (n > IBT1_MAX_ENTRIES) throw new Error(`IBT1 entry count exceeds limit: ${n}`);
+
+  const metaBytes = _txtEnc.encode(JSON.stringify({ mode: trace?.mode || '', strategy: trace?.strategy || '' }));
+  const { list: strList, indices: targetIdx } = buildTargetStringTable(entries);
+  let strSectionBytes = 2;
+  for (let i = 0; i < strList.length; i++) strSectionBytes += 1 + Math.min(255, strList[i].byteLength);
+
+  const colBytes = n * 14;
+  const totalBytes = IBT1_HEADER_BYTES + 2 + metaBytes.byteLength + strSectionBytes + colBytes;
+  const out = new Uint8Array(totalBytes);
+  const view = new DataView(out.buffer);
+  let off = IBT1_HEADER_BYTES;
+
+  view.setUint16(off, metaBytes.byteLength, true);
+  off += 2;
+  out.set(metaBytes, off);
+  off += metaBytes.byteLength;
+
+  view.setUint16(off, strList.length, true);
+  off += 2;
+  for (let i = 0; i < strList.length; i++) {
+    const b = strList[i];
+    const len = Math.min(255, b.byteLength);
+    out[off++] = len;
+    out.set(b.subarray(0, len), off);
+    off += len;
+  }
+
+  let prevTick = 0;
+  for (let i = 0; i < n; i++) {
+    const t = Math.max(prevTick, entries[i][0] | 0);
+    view.setUint32(off + i * 4, (t - prevTick) >>> 0, true);
+    prevTick = t;
+  }
+  off += n * 4;
+  for (let i = 0; i < n; i++) out[off + i] = entries[i][1] & 0xff;
+  off += n;
+  for (let i = 0; i < n; i++) view.setUint16(off + i * 2, targetIdx[i], true);
+  off += n * 2;
+  for (let i = 0; i < n; i++) view.setInt16(off + i * 2, entries[i][3] | 0, true);
+  off += n * 2;
+  for (let i = 0; i < n; i++) view.setInt16(off + i * 2, entries[i][4] | 0, true);
+  off += n * 2;
+  for (let i = 0; i < n; i++) view.setInt16(off + i * 2, entries[i][5] | 0, true);
+  off += n * 2;
+  for (let i = 0; i < n; i++) out[off + i] = entries[i][6] & 0xff;
+
+  const crc = computeCrc32(out, IBT1_HEADER_BYTES, totalBytes);
+  view.setUint32(0, IBT1_MAGIC, true);
+  view.setUint8(4, IBT1_VERSION);
+  view.setUint8(5, 0);
+  view.setUint16(6, 0, true);
+  view.setUint32(8, (trace?.seed ?? 0) >>> 0, true);
+  view.setUint32(12, (trace?.totalTicks ?? 0) >>> 0, true);
+  view.setUint32(16, n >>> 0, true);
+  view.setUint32(20, crc, true);
+  return out;
+}
+
+/** Decodes and validates an uncompressed `IBT1` binary trace into `iron-bastion.trace.v1` shape. */
+export function decodeDecisionTraceBinary(input) {
+  const bytes = toUint8View(input);
+  if (bytes.byteLength < IBT1_HEADER_BYTES) throw new Error('IBT1 payload truncated (header)');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== IBT1_MAGIC) throw new Error('Invalid IBT1 magic');
+  const version = view.getUint8(4);
+  if (version !== IBT1_VERSION) throw new Error(`Unsupported IBT1 version: ${version}`);
+
+  const seed = view.getUint32(8, true);
+  const totalTicks = view.getUint32(12, true);
+  const n = view.getUint32(16, true);
+  const expectedCrc = view.getUint32(20, true);
+  if (n > IBT1_MAX_ENTRIES) throw new Error(`IBT1 entry count exceeds limit: ${n}`);
+  const actualCrc = computeCrc32(bytes, IBT1_HEADER_BYTES, bytes.byteLength);
+  if (actualCrc !== expectedCrc) throw new Error('IBT1 CRC32 mismatch');
+
+  let off = IBT1_HEADER_BYTES;
+  const metaLen = view.getUint16(off, true);
+  off += 2;
+  const meta = metaLen > 0 ? JSON.parse(_txtDec.decode(bytes.subarray(off, off + metaLen))) : {};
+  off += metaLen;
+
+  const strCount = view.getUint16(off, true);
+  off += 2;
+  const strings = new Array(strCount);
+  for (let i = 0; i < strCount; i++) {
+    const len = bytes[off++];
+    strings[i] = _txtDec.decode(bytes.subarray(off, off + len));
+    off += len;
+  }
+
+  const colStart = off;
+  const expectedLen = colStart + n * 14;
+  if (bytes.byteLength !== expectedLen) throw new Error('IBT1 length mismatch');
+
+  const tickOff = colStart;
+  const branchOff = tickOff + n * 4;
+  const targetOff = branchOff + n;
+  const hpOff = targetOff + n * 2;
+  const aimXOff = hpOff + n * 2;
+  const aimYOff = aimXOff + n * 2;
+  const reasonOff = aimYOff + n * 2;
+
+  const entries = new Array(n);
+  let curTick = 0;
+  for (let i = 0; i < n; i++) {
+    curTick += view.getUint32(tickOff + i * 4, true);
+    const tIdx = view.getUint16(targetOff + i * 2, true);
+    entries[i] = [
+      curTick,
+      bytes[branchOff + i],
+      strings[tIdx] ?? '',
+      view.getInt16(hpOff + i * 2, true),
+      view.getInt16(aimXOff + i * 2, true),
+      view.getInt16(aimYOff + i * 2, true),
+      bytes[reasonOff + i],
+    ];
+  }
+
+  return {
+    schema: TRACE_SCHEMA,
+    format: 'IBT1',
+    mode: meta.mode || '',
+    seed,
+    strategy: meta.strategy || '',
+    totalTicks,
+    entries,
+  };
+}
+
+/** Encodes and gzip-compresses a decision trace to binary `.trace.bin`. */
+export async function compressDecisionTraceBinary(trace, opts) {
+  return gzipBytes(encodeDecisionTraceBinary(trace), opts);
+}
+
+/** Auto-decompresses (gzip or raw) and decodes a binary `.trace.bin` payload. */
+export async function decompressDecisionTraceBinary(input, opts = {}) {
+  const raw = await gunzipBytes(input, { maxBytes: IBT1_MAX_DECOMPRESSED_BYTES, ...opts });
+  return decodeDecisionTraceBinary(raw);
 }
 
 function quantizeCoord(v) {

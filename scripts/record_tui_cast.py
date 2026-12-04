@@ -2,7 +2,7 @@
 """
 Deterministic headless PTY recorder that captures an asciinema v2 `.cast` walkthrough
 of `scripts/inspect_ibr2.mjs` (all 4 tabs + live `ksv` Kaitai pivot) on the canonical
-reference replay (`replays/campaign.reference.ibr2`).
+reference replay (`replays/campaign.ibr2`).
 
 Uses virtual playback pacing by default (~3s wall-clock -> crisp 36s `.cast` playback)
 with live step-by-step terminal progress. Pass `--realtime` for wall-clock recording.
@@ -203,7 +203,7 @@ def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="docs/public/demos/ibr2-inspector-demo.cast")
-    ap.add_argument("--file", default="replays/campaign.reference.ibr2")
+    ap.add_argument("--file", default="replays/campaign.ibr2")
     ap.add_argument("--cols", type=int, default=118)
     ap.add_argument("--rows", type=int, default=32)
     ap.add_argument("--realtime", action="store_true", help="Record in real wall-clock time instead of fast virtual clock")

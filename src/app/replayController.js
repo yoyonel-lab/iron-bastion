@@ -1,10 +1,15 @@
-import { REPLAY_SCHEMA, createReplayPlayer } from '../core/replay.js';
-import { IBR2_MAX_TICKS, checkSimVersionCompat } from '../core/replayFormat.js';
+import { createIbr2Player } from '../core/replay.js';
+import {
+  IBR2_MAX_TICKS,
+  checkSimVersionCompat,
+  decodeReplayBinary,
+  decompressReplayBinary,
+} from '../core/replayFormat.js';
 import { clearDeterministicRng, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { createCheckpointStore, createChunkedSeeker } from './replaySeek.js';
 
-const SAFE_REPLAY_PATH = /^[a-zA-Z0-9][a-zA-Z0-9_./-]*\.json$/;
+const SAFE_REPLAY_PATH = /^[a-zA-Z0-9][a-zA-Z0-9_./-]*\.ibr2$/;
 const MAX_REPLAY_PATH_LEN = 256;
 const FIXED_DT = 1 / 60;
 
@@ -16,9 +21,12 @@ export function isSafeReplayPath(urlPath) {
   return SAFE_REPLAY_PATH.test(urlPath);
 }
 
-function validateJsonReplayPayload(data) {
-  if (!data || data.schema !== REPLAY_SCHEMA || !Array.isArray(data.events) || data.events.length === 0) {
-    throw new Error('Invalid iron-bastion replay payload');
+function resolveIbr2Payload(payload) {
+  if (!payload) throw new Error('Invalid iron-bastion IBR2 replay payload');
+  const data =
+    payload instanceof ArrayBuffer || ArrayBuffer.isView(payload) ? decodeReplayBinary(payload) : payload;
+  if (data.format !== 'IBR2' || !data.sx || !data.sy || !data.boost || !data.brake || !data.flags) {
+    throw new Error('Invalid iron-bastion IBR2 replay payload');
   }
   if (!Number.isInteger(data.totalTicks) || data.totalTicks < 0 || data.totalTicks > IBR2_MAX_TICKS) {
     throw new Error(`Invalid replay totalTicks: ${data.totalTicks}`);
@@ -27,12 +35,7 @@ function validateJsonReplayPayload(data) {
   if (!Number.isInteger(lvl) || lvl < 1 || lvl > 3) {
     throw new Error(`Invalid replay startLevel: ${lvl}`);
   }
-  for (let i = 0; i < data.events.length; i++) {
-    const ev = data.events[i];
-    if (!Array.isArray(ev) || ev.length < 4 || !ev.every((n) => typeof n === 'number' && Number.isFinite(n))) {
-      throw new Error(`Invalid replay event tuple at index ${i}`);
-    }
-  }
+  return data;
 }
 
 /**
@@ -326,16 +329,23 @@ export function createReplayController({
   }
 
   function loadReplay(
-    data,
+    payload,
     { attractMode = false, loop = false, replayUrl = null, startTick = 0, endTick = 0 } = {}
   ) {
-    validateJsonReplayPayload(data);
+    const data = resolveIbr2Payload(payload);
     if (savedAutoFire === null) savedAutoFire = Boolean(state.autoFire);
     seeker.cancel();
-    if (replayData !== data) checkpoints.clear();
+    if (replayData !== data) {
+      checkpoints.clear();
+      checkpoints.importBase64Map(data.meta?.sectorCheckpoints, {
+        maxTick: data.totalTicks,
+        minLevel: data.startLevel || 1,
+      });
+    }
     replayData = data;
-    currentReplayUrl = replayUrl ?? (data.mode ? `replays/${data.mode}.replay.json` : null);
-    player = createReplayPlayer(data);
+    const mode = data.meta?.mode || data.mode || null;
+    currentReplayUrl = replayUrl ?? (mode ? `replays/${mode}.ibr2` : null);
+    player = createIbr2Player(data);
     syncedTicks = 0;
     lastTrackedLevel = data.startLevel || 1;
     attract = Boolean(attractMode);
@@ -368,7 +378,7 @@ export function createReplayController({
     onReplayChange({ active: true, replayUrl: currentReplayUrl, attractMode: attract });
     return {
       ok: true,
-      mode: data.mode || 'custom',
+      mode: mode || 'custom',
       seed: data.seed ?? 0xc0ffee,
       totalTicks: data.totalTicks,
       startTick: cutStartTick,
@@ -398,6 +408,14 @@ export function createReplayController({
     state.padY = 0;
     state.padBoost = 0;
     state.padBrake = 0;
+    if (state.tickInput) {
+      state.tickInput.active = false;
+      state.tickInput.sx = 0;
+      state.tickInput.sy = 0;
+      state.tickInput.bank = 0;
+      state.tickInput.boost = 0;
+      state.tickInput.brake = 0;
+    }
     state.fireHeld = false;
     state.fireHoldTime = 0;
     state.rmbHeld = false;
@@ -420,7 +438,8 @@ export function createReplayController({
     if (!fetchImpl) throw new Error('Fetch unavailable in current environment');
     const res = await fetchImpl(urlPath, { cache: 'no-store' });
     if (!res.ok) throw new Error(`Failed to fetch replay ${urlPath} (HTTP ${res.status})`);
-    const data = await res.json();
+    const buf = await res.arrayBuffer();
+    const data = await decompressReplayBinary(buf);
     if (useCache) replayCache.set(urlPath, data);
     return data;
   }
@@ -444,7 +463,7 @@ export function createReplayController({
       attractMode: attract,
       loaded: Boolean(replayData),
       replayUrl: currentReplayUrl,
-      mode: replayData?.mode || null,
+      mode: replayData?.meta?.mode || replayData?.mode || null,
       seed: replayData?.seed ?? null,
       cutStartTick,
       cutEndTick,
@@ -452,10 +471,11 @@ export function createReplayController({
       ended: Boolean(replayData && !active && (pStatus.done || pendingSnapshot || finalActual !== null)),
       checkpoints: checkpoints.list(),
       startLevel: replayData?.startLevel || 1,
-      stopAfterLevel: replayData?.stopAfterLevel || null,
+      stopAfterLevel: replayData?.meta?.stopAfterLevel || replayData?.stopAfterLevel || null,
       ...pStatus,
-      expected: replayData?.expected || null,
+      expected: replayData?.meta?.expected || replayData?.expected || null,
       actual: finalActual || snapshotActual(),
+      simCompat: replayData ? checkSimVersionCompat(replayData.meta?.simVersion ?? 1) : null,
     };
   }
 

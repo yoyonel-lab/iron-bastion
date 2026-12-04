@@ -242,7 +242,7 @@ test('sanitizeRefTag & shouldEnableTelemetry respect env, webdriver, query flags
       settings: { telemetry: true },
       win: prodWin,
       nav: okNav,
-      urlParams: new URLSearchParams('replay=replays/campaign.replay.json'),
+      urlParams: new URLSearchParams('replay=replays/campaign.ibr2'),
     }),
     false
   );

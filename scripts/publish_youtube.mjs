@@ -20,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { probeRecordedVideo, resolveBin, resolveFfmpegBin } from './lib/obs_env.mjs';
+import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -348,9 +349,9 @@ async function main() {
   if (!ffmpegBin) throw new Error('ffmpeg is required');
   if (!yutuBin) throw new Error('yutu CLI is required (install via brew install yutu)');
 
-  const replayPath = path.join(REPLAY_DIR, `${opts.target}.replay.json`);
+  const replayPath = path.join(REPLAY_DIR, `${opts.target}.ibr2`);
   if (!fs.existsSync(replayPath)) throw new Error(`Replay not found: ${replayPath}`);
-  const replayData = JSON.parse(fs.readFileSync(replayPath, 'utf8'));
+  const replayData = readIbr2FileSync(replayPath);
 
   const yutuEnv = buildYutuAuthEnv(opts.yutuDir);
   const channel = verifyYutuChannel(yutuBin, yutuEnv);

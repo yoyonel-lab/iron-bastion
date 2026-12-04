@@ -4,7 +4,7 @@
  * - Zero cost when closed (`0` fetch, `0` canvas draw, `0` DOM touch).
  * - Zero Blink reflow when open: 1 pre-allocated Canvas 2D (Input History + Virtual Stick +
  *   90-frame Frame Meter) + 1 static SVG decision graph toggled solely via CSS classes.
- * - Lazy-loads Option A sidecar `replays/*.trace.json` only when enabled during a replay.
+ * - Lazy-loads Option A binary sidecar `replays/*.trace.bin` (IBT1) only when enabled during a replay.
  */
 import { REPLAY_FLAG } from '../core/replay.js';
 import {
@@ -15,6 +15,7 @@ import {
   classifyFrameTag,
   createAnalysisBuffer,
   createDecisionTraceCursor,
+  decompressDecisionTraceBinary,
   deriveTraceUrl,
   sampleLiveInputState,
 } from '../core/analysisTrace.js';
@@ -366,7 +367,8 @@ export function createAnalysisOverlay({
       try {
         const res = await fetchImpl(traceUrl, { cache: 'no-store' });
         if (!res.ok) return false;
-        const data = await res.json();
+        const buf = await res.arrayBuffer();
+        const data = await decompressDecisionTraceBinary(buf);
         traceCache.set(traceUrl, data);
         if (activeTraceUrl === traceUrl) activeCursor = createDecisionTraceCursor(data);
         return true;

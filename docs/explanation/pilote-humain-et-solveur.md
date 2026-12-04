@@ -1,6 +1,6 @@
 # Pilote Humain & Solveur 100 % (`human_pilot.mjs` & `solve_100pct.mjs`)
 
-Cette page détaille **sans boîte noire** comment est conçu le bot qui génère les replays 100 % (`replays/*.replay.json`) : son arbre de décision à chaque tick `60 Hz`, son contrat moteur, ses limites réelles (**perception vs actuation**), l'analyse d'un cas concret observé en jeu (Boss Secteur 1) et la méthode d'exploration des solutions.
+Cette page détaille **sans boîte noire** comment est conçu le bot qui génère les replays 100 % (`replays/*.ibr2`) : son arbre de décision à chaque tick `60 Hz`, son contrat moteur, ses limites réelles (**perception vs actuation**), l'analyse d'un cas concret observé en jeu (Boss Secteur 1) et la méthode d'exploration des solutions.
 
 > Pour la parité bit-à-bit, le PRNG isolé et le démarrage progressif / Attract-Mode, consulter [Replays 100 % & Démarrage Progressif](replays-et-demarrage-progressif.md).
 
@@ -61,7 +61,7 @@ flowchart LR
 
 ## 3. Étude de cas : pourquoi l'Arwing reste à droite sur le Boss Secteur 1 (`t = 57 s → 65 s`)
 
-En observant le replay `replays/sector1.replay.json` en dernière phase du Boss *Iron Bastion*, le vaisseau se cale à fond à droite (`x ≈ 21..25`) pendant ~8 secondes alors que le Core central est déjà ouvert, avant de piquer brusquement vers le centre et de détruire le Boss en `2.5 s`. **Il n'y a aucun aléatoire ni timeout derrière ce changement** — voici la trace exacte mesurée tick par tick :
+En observant le replay `replays/sector1.ibr2` en dernière phase du Boss *Iron Bastion*, le vaisseau se cale à fond à droite (`x ≈ 21..25`) pendant ~8 secondes alors que le Core central est déjà ouvert, avant de piquer brusquement vers le centre et de détruire le Boss en `2.5 s`. **Il n'y a aucun aléatoire ni timeout derrière ce changement** — voici la trace exacte mesurée tick par tick :
 
 | Instant | État Boss | Position Arwing | Cause déterministe exacte |
 | :--- | :--- | :---: | :--- |
@@ -82,20 +82,22 @@ Pour chacune des 4 cibles (`sector1`, `sector2`, `sector3`, `campaign`), le solv
    - `nobomb_campaign` (`maxBombs: 0`, surcharges `perLevel[2]` et `perLevel[3]` adaptées au canyon Tier 3 et au Mecha-Boa)
    - `bomb1_fallback` (`maxBombs: 1`, filet de sécurité uniquement si aucune stratégie No-Bomb n'atteint `PERFECT`)
 2. **Critère d'arrêt strict (`evaluateRunStats`)** : un run est `PERFECT` si et seulement si `deaths === 0`, `bossesDefeated`, `enemiesKilled === enemiesSpawned`, `ringsCollected === ringsSpawned`, `barbettesDestroyed` et `gensDestroyed` sont tous à `100 %`. Dès qu'une stratégie atteint `PERFECT`, la recherche s'arrête. *(Les 4 replays versionnés passent tous en `0` Nova Bomb.)*
-3. **Compression & Double Vérification** :
-   - La timeline 60 Hz brute (`[{ sx, sy, flags }]`) est quantifiée à `0.01` puis compressée par **Ramer-Douglas-Peucker** (`compressStickTimeline` dans `src/core/replay.js`, préservant verbatim chaque front montant/descendant de bouton et impulsion `ROLL`/`BOMB`).
-   - Le payload compressé est rejoué **de zéro** dans un moteur headless vierge (`verifyReplayHeadless`) ; si la tolérance `tolQ = 1` décale un seul tir, le solveur bascule automatiquement en compression sans perte `tolQ = 0`.
-   - L'auditeur indépendant `validateHumanReplay` contrôle a posteriori toute la timeline échantillonnée tick par tick (`peakStickRate`, `peakReversalHz`, `minLockHoldSec`, `minRollGapSec`) avant d'écrire `replays/<mode>.replay.json`.
+3. **Encodage Binaire `IBR2` & Double Vérification** :
+   - La timeline 60 Hz brute (`[{ sx, sy, flags }]`) est quantifiée en colonnes SoA `IBR2` (`Int16` delta-encodés `[-32767, +32767]`, `Uint8` boost/brake, `Uint16` `LIVE_FLAG`) via `replayFramesToIbr2Columns`, puis rejouée dans `createReplayRecorder` pour capturer les mini-checkpoints secteur `192 o` (`S2`/`S3`) et l'empreinte `meta.expected`.
+   - Le binaire `IBR2` (gzip niveau 9 + CRC32) est rejoué **de zéro** dans un moteur headless vierge (`verifyReplayHeadless` via `createIbr2Player`).
+   - L'auditeur indépendant `validateHumanReplay` contrôle a posteriori toute la timeline échantillonnée tick par tick (`peakStickRate`, `peakReversalHz`, `minLockHoldSec`, `minRollGapSec`) avant d'écrire `replays/<mode>.ibr2` et la trace compagnon binaire `replays/<mode>.trace.bin` (`IBT1`).
 
 ---
 
-## 5. Que représente un fichier `replays/*.replay.json` ?
+## 5. Que représente un fichier `replays/*.ibr2` ?
 
-Un replay (`iron-bastion.replay.v1`) ne stocke **aucune position ni état du monde** — uniquement la graine PRNG, le profil moteur, les métriques de parité attendues et les keyframes d'inputs `[tick, sxQ, syQ, flags]` :
+Un replay binaire `IBR2` (voir [Format Binaire IBR2](../reference/format-binaire-ibr2.md) et [ADR-0013](../adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh.md)) ne stocke **aucune position ni état du monde** — uniquement un en-tête `32 o` (magic `IBR2`, graine PRNG, `totalTicks`, `buildHash`, CRC32), un bloc `meta` JSON compact (`<= 16 KiB` incluant `mode`, `humanProfile`, `expected`, `sectorCheckpoints` `192 o`) et les colonnes SoA 60 Hz (`8 o/tick` brut, `~1,2 o/tick` gzippé) :
 
-- `sxQ`, `syQ` : axes stick analogique entiers dans `[-100, +100]` (interpolés linéairement entre deux keyframes).
-- `flags` : masque binaire des boutons légaux (`FIRE=1`, `BOOST=2`, `BRAKE=4`, `LOCK=8`, `ROLL_L=16`, `ROLL_R=32`, `BOMB=64`).
-- `expected` : empreinte de contrôle (score, kills, rings, barbettes, générateurs, boss, bouclier, état FSM final) vérifiée en CI par `task replay:check` et en navigateur WebGL2 par `task replay:verify` / `task replay:adb`.
+- `sx`, `sy` : axes stick analogique `Int16` (`[-32767, +32767]`, delta-encodés en plans d'octets hi/lo).
+- `boost`, `brake` : gâchettes `Uint8` (`[0..255]`).
+- `flags` : masque binaire `Uint16` `LIVE_FLAG` (`FIRE`, `LOCK`, `ROLL_L`, `ROLL_R`, `BOMB`, `AUTO_FIRE`, `BANK_L`, `BANK_R`, etc.).
+- `meta.expected` : empreinte de contrôle (score, kills, rings, barbettes, générateurs, boss, bouclier, état FSM final) vérifiée en CI par `task replay:check` et en navigateur WebGL2 par `task replay:verify` / `task replay:adb`.
+- `meta.sectorCheckpoints` : mini-checkpoints binaires `192 o` (S2/S3 dans `campaign.ibr2`) permettant un saut secteur à froid en **`~40 ms` (`0` tick simulé)** sur mobile.
 
 ---
 
@@ -106,4 +108,4 @@ Pour observer en direct pendant un replay (ou en vol humain) **les commandes exa
 - **Bande *Input History* (gauche, Canvas 2D)** : historique vertical 60 Hz (`frames | flèche 8-way / N | boutons FIRE / LOCK / BST / BRK / RL / RR / NOVA`) fonctionnant aussi bien sur les replays que sur les entrées joueur en direct.
 - **Contrôleur virtuel + *Frame Meter* `90 F` (`1.5 s`, bas-centre, Canvas 2D)** : gate analogique `(padX, padY)`, pastilles boutons lumineuses et ruban couleur frame par frame (`CORR`, `BOSS-A`, `BOSS-B`, `LOCK`, `ROLL`, `AVOID`, `GUARD`).
 - **Graphe Décision Bot & FSM (droite, SVG statique 0-reflow)** : illumine par commutation de classe CSS le nœud actif (`HUMAN`, `TRANS`, `RING`, `ENEMY`, `CRUISE`, `BARB`, `GEN`, `CORE`) et affiche la cible, ses HP, le point visé et les modificateurs actifs (`VANTAGE`, `GUARD CORE`, `AVOID OBS`, `DODGE BEAM/BOA/BOLT`, `MOTOR CAP`).
-- **Architecture Option A (zéro impact boot/mobile)** : `scripts/st4d/solve_100pct.mjs` génère les fichiers sidecar RLE `replays/*.trace.json` (`iron-bastion.trace.v1`, `17–87 Ko`), chargés **en lazy-fetch uniquement lorsque `F5` est ouvert** (`src/core/analysisTrace.js` + `src/ui/analysisOverlay.js`). Quand l'overlay est fermé : `0` fetch, `0` dessin Canvas, `0` reflow DOM.
+- **Architecture Option A (zéro impact boot/mobile)** : `scripts/st4d/solve_100pct.mjs` génère les fichiers sidecar RLE `replays/*.trace.bin` (`IBT1` binaire gzippé, `2–10 Ko`, `-90 %` vs JSON), chargés **en lazy-fetch uniquement lorsque `F5` est ouvert** (`src/core/analysisTrace.js` + `src/ui/analysisOverlay.js`). Quand l'overlay est fermé : `0` fetch, `0` dessin Canvas, `0` reflow DOM.
