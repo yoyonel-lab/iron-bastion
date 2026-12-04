@@ -182,6 +182,24 @@ test('probes a mocked WebGL2 context and URL override safely', () => {
 
   const pNull = probeWebGLGpuProfile(null, desktopWin, {});
   assert.equal(pNull.id, GPU_PROFILE.IGPU_DESKTOP);
+
+  // Gecko/Firefox/Floorp: read gl.RENDERER directly without touching deprecated WEBGL_debug_renderer_info
+  let debugExtQueried = false;
+  const geckoGl = {
+    RENDERER: 0x1f01,
+    MAX_SAMPLES: 0x8d57,
+    getExtension: (name) => {
+      if (name === 'WEBGL_debug_renderer_info') debugExtQueried = true;
+      return null;
+    },
+    getParameter: (p) => (p === 0x1f01 ? 'Intel HD Graphics, or similar' : 4),
+  };
+  const pGecko = probeWebGLGpuProfile(geckoGl, desktopWin, {
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:153.0) Gecko/20100101 Firefox/153.0',
+  });
+  assert.equal(debugExtQueried, false, 'Gecko must not query deprecated WEBGL_debug_renderer_info');
+  assert.equal(pGecko.renderer, 'Intel HD Graphics, or similar');
+  assert.equal(pGecko.id, GPU_PROFILE.IGPU_DESKTOP);
 });
 
 test('resolveBloomMode honors gpuProfile bloomPolicy', () => {

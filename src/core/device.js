@@ -17,3 +17,8 @@ export function isTouchPreferred(win = globalThis.window) {
 export function isPortrait(win = globalThis.window) {
   return Boolean(win) && win.innerHeight > win.innerWidth;
 }
+
+export function isGeckoEngine(win = globalThis.window) {
+  const ua = win?.navigator?.userAgent ?? '';
+  return /Gecko\/\d/i.test(ua) && !/KHTML|like Gecko/i.test(ua);
+}

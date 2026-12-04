@@ -1,4 +1,4 @@
-import { isCoarsePointer } from './device.js';
+import { isCoarsePointer, isGeckoEngine } from './device.js';
 
 /**
  * Pure GPU architecture classifier & runtime policy table (zero Three.js, zero DOM mutation).
@@ -278,7 +278,10 @@ function safeCall(fn, fallback) {
   }
 }
 
-function readRendererString(gl) {
+function readRendererString(gl, nav) {
+  if (isGeckoEngine({ navigator: nav })) {
+    return String(gl.getParameter?.(gl.RENDERER) || '');
+  }
   const dbg = gl.getExtension?.('WEBGL_debug_renderer_info');
   return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '' : gl.getParameter?.(gl.RENDERER) || '');
 }
@@ -389,7 +392,7 @@ export function evaluateGpuSettingsAdvice(settings, gpuProfile, { effectiveMsaa 
 /** Probes live WebGL2 capabilities from a context without throwing in headless/mocked environments. */
 export function probeWebGLGpuProfile(gl, win = globalThis.window, nav = globalThis.navigator) {
   return detectGpuProfile({
-    renderer: gl ? safeCall(() => readRendererString(gl), '') : '',
+    renderer: gl ? safeCall(() => readRendererString(gl, nav), '') : '',
     maxSamples: gl ? safeCall(() => Number(gl.getParameter?.(gl.MAX_SAMPLES)) || 0, 0) : 0,
     samplesRGBA16F: gl ? safeCall(() => readRgba16fSamples(gl), []) : [],
     hasMultisampledRTT: gl
