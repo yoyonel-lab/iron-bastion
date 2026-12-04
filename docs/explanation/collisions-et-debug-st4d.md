@@ -39,13 +39,13 @@ flowchart TD
   CLS -->|"foliage_canopy"| FC["Feuillage (couronne palmier islet)<br/>Rebond 0.22× · Sévérité aile 0.05 · Sway léger"]
 ```
 
-| Classe (`OBSTACLE_CLASS`) | Décors couverts (S1 / S2 / S3) | Rebond MTV | Trauma / Jolt | Sévérité aile (`partDamageSeverity`) | Réaction dynamique décor | Couleur F4 |
-| :--- | :--- | :---: | :---: | :---: | :--- | :--- |
-| **`heavy_structure`** | `oilrig`, `bridge` (+pylônes), `bastion` | `1.00×` | `1.00×` | `1.00` | `static` | `#fb923c` orange |
-| **`rock_terrain`** | `seastack`, `butte` (3 niveaux), `boulder`, `canyoncliff`, `junglearch`, `islet` (butte), `waterfall` (parois) | `0.95×` | `0.95×` | `0.90` | `static` | `#ea580c` terracotta |
-| **`timber_structure`** | `carbet` (hutte + ponton OBB pivotés), `snag` (2 troncs pivotés), `islet` (tronc) | `0.68×` | `0.72×` | `0.55` | `sway` (inclinaison amortie) | `#facc15` or |
-| **`floating_vessel`** | `raft`, `pirogue` (OBB pivotée) | `0.45×` | `0.50×` | `0.25` | `buoyant_push` (dérive X + tangage/roulis sur eau) | `#38bdf8` bleu ciel |
-| **`foliage_canopy`** | `islet` (couronne palmier) | `0.22×` | `0.30×` | `0.05` | `sway` (frémissement léger) | `#4ade80` vert |
+| Classe (`OBSTACLE_CLASS`) | Décors couverts (S1 / S2 / S3)                                                                                 | Rebond MTV | Trauma / Jolt | Sévérité aile (`partDamageSeverity`) | Réaction dynamique décor                           | Couleur F4           |
+| :------------------------ | :------------------------------------------------------------------------------------------------------------- | :--------: | :-----------: | :----------------------------------: | :------------------------------------------------- | :------------------- |
+| **`heavy_structure`**     | `oilrig`, `bridge` (+pylônes), `bastion`                                                                       |  `1.00×`   |    `1.00×`    |                `1.00`                | `static`                                           | `#fb923c` orange     |
+| **`rock_terrain`**        | `seastack`, `butte` (3 niveaux), `boulder`, `canyoncliff`, `junglearch`, `islet` (butte), `waterfall` (parois) |  `0.95×`   |    `0.95×`    |                `0.90`                | `static`                                           | `#ea580c` terracotta |
+| **`timber_structure`**    | `carbet` (hutte + ponton OBB pivotés), `snag` (2 troncs pivotés), `islet` (tronc)                              |  `0.68×`   |    `0.72×`    |                `0.55`                | `sway` (inclinaison amortie)                       | `#facc15` or         |
+| **`floating_vessel`**     | `raft`, `pirogue` (OBB pivotée)                                                                                |  `0.45×`   |    `0.50×`    |                `0.25`                | `buoyant_push` (dérive X + tangage/roulis sur eau) | `#38bdf8` bleu ciel  |
+| **`foliage_canopy`**      | `islet` (couronne palmier)                                                                                     |  `0.22×`   |    `0.30×`    |                `0.05`                | `sway` (frémissement léger)                        | `#4ade80` vert       |
 
 ### Décomposition Multi-OBB de l'Arwing joueur (14 OBBs auto-dérivées + Broadphase `O(1)`)
 
@@ -74,18 +74,18 @@ flowchart LR
   WR --> TR["wing_tip_r (22 HP)<br/>Pointe jaune D + Contrail D"]
 ```
 
-| Source (`impactType` / `obsClass`) | Multiplicateur structurel | Boost bouclier `< 40%` | Splash `core → gdiff` |
-| :--- | :---: | :---: | :---: |
-| `terrain` · `heavy_structure` (`oilrig`, `bridge`) | `1.80 × 1.00 × speedMul` | `×1.00` | `35 %` |
-| `terrain` · `rock_terrain` (`butte`, `boulder`, `waterfall`) | `1.80 × 0.90 × speedMul` | `×1.00` | `35 %` |
-| `terrain` · `timber_structure` (`carbet`, `snag`, tronc) | `1.80 × 0.55 × speedMul` | `×1.00` | `35 %` |
-| `terrain` · `floating_vessel` (`raft`, `pirogue`) | `1.80 × 0.25 × speedMul` | `×1.00` | `35 %` |
-| `terrain` · `foliage_canopy` (palmier) | `1.80 × 0.05 × speedMul` | `×1.00` | `35 %` |
-| `boss_physical` (Mecha-Boa tête/anneaux) | `1.65` | `×1.00` | `40 %` |
-| `enemy` (abordage vaisseau) | `1.25` | `×1.00` | `25 %` |
-| `boss_beam` (rayon plasma) | `0.95` | `×1.15` | `20 %` |
-| `boss_bolt` (tourelles boss) | `0.55` | `×1.35` | `0 %` |
-| `projectile` (tirs couloir) | `0.35` | `×1.40` | `0 %` |
+| Source (`impactType` / `obsClass`)                           | Multiplicateur structurel | Boost bouclier `< 40%` | Splash `core → gdiff` |
+| :----------------------------------------------------------- | :-----------------------: | :--------------------: | :-------------------: |
+| `terrain` · `heavy_structure` (`oilrig`, `bridge`)           | `1.80 × 1.00 × speedMul`  |        `×1.00`         |        `35 %`         |
+| `terrain` · `rock_terrain` (`butte`, `boulder`, `waterfall`) | `1.80 × 0.90 × speedMul`  |        `×1.00`         |        `35 %`         |
+| `terrain` · `timber_structure` (`carbet`, `snag`, tronc)     | `1.80 × 0.55 × speedMul`  |        `×1.00`         |        `35 %`         |
+| `terrain` · `floating_vessel` (`raft`, `pirogue`)            | `1.80 × 0.25 × speedMul`  |        `×1.00`         |        `35 %`         |
+| `terrain` · `foliage_canopy` (palmier)                       | `1.80 × 0.05 × speedMul`  |        `×1.00`         |        `35 %`         |
+| `boss_physical` (Mecha-Boa tête/anneaux)                     |          `1.65`           |        `×1.00`         |        `40 %`         |
+| `enemy` (abordage vaisseau)                                  |          `1.25`           |        `×1.00`         |        `25 %`         |
+| `boss_beam` (rayon plasma)                                   |          `0.95`           |        `×1.15`         |        `20 %`         |
+| `boss_bolt` (tourelles boss)                                 |          `0.55`           |        `×1.35`         |         `0 %`         |
+| `projectile` (tirs couloir)                                  |          `0.35`           |        `×1.40`         |         `0 %`         |
 
 ### Hitboxes & Hurtboxes Multi-Zones des 9 Classes Ennemies (`ENEMY_HITBOXES`)
 
@@ -102,17 +102,17 @@ flowchart TD
   NP -->|"Air vide entre pattes / sillages"| PASS["Passe à travers (0 dégât fantôme)"]
 ```
 
-| Classe ennemie | Échelle `baseScale` | Point faible (`×1.5` or) | Corps (`×1.0`) | Membres / Ailes (`×0.65` gris) | Exclusions / Spécificités |
-| :--- | :---: | :--- | :--- | :--- | :--- |
-| **`cayman` (Mecha-Mygale)** | `1.22×` | `core` (dôme plasma dorsal) | `chassis`, `mandibles` | `leg_upper_0..3` + `leg_lower_0..3` (8 OBBs coudées) | **Arche sous le ventre & espaces entre pattes traversables**, `spiderLift` synchronisé |
-| **`xfoil`** | `1.00×` | `eye` | `core` | `foil_diag_a/b` (±35.5°) | Encoches V vides non-solides |
-| **`skimmer`** | `1.00×` | `canopy` | `bridge`, `pontoon_l/r` | — | **Sillage d'eau (`z > 2`) exclu** |
-| **`frigate`** | `1.00×` | `dorsal_fin` | `hull` | `ventral_fin`, `pod_l/r` | Silhouette plate + ailerons dédiés |
-| **`crawler`** | `1.00×` | `visor` | `turret`, `hull` | — | **Sillage exclu** |
-| **`gunship`** | `1.00×` | `cockpit` | `hull` | `wing_l/r`, `rotor_l/r` | Rotors larges latéraux (`×0.65`) |
-| **`interceptor`** | `1.00×` | `eye` | `core` | `wing_l/r` (flèche inversée ±42°) | Ailes en flèche avant orientées |
-| **`wasp` (Toucan / Ara)** | `1.26×` / `1.24×` | `beak_head` / `head` | `body` | `wing_l/r` (profil dédié par `variant`, **suivi live du battement `wingFlap`**) | Correction `rig.rotation.y = π` |
-| **`piranha` (Mecha-Caïman)** | `1.24×` | `jaw_head` (mâchoire) | `torso` | `fin_l/r` | **Sillage d'eau exclu** |
+| Classe ennemie               | Échelle `baseScale` | Point faible (`×1.5` or)    | Corps (`×1.0`)          | Membres / Ailes (`×0.65` gris)                                                  | Exclusions / Spécificités                                                              |
+| :--------------------------- | :-----------------: | :-------------------------- | :---------------------- | :------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------- |
+| **`cayman` (Mecha-Mygale)**  |       `1.22×`       | `core` (dôme plasma dorsal) | `chassis`, `mandibles`  | `leg_upper_0..3` + `leg_lower_0..3` (8 OBBs coudées)                            | **Arche sous le ventre & espaces entre pattes traversables**, `spiderLift` synchronisé |
+| **`xfoil`**                  |       `1.00×`       | `eye`                       | `core`                  | `foil_diag_a/b` (±35.5°)                                                        | Encoches V vides non-solides                                                           |
+| **`skimmer`**                |       `1.00×`       | `canopy`                    | `bridge`, `pontoon_l/r` | —                                                                               | **Sillage d'eau (`z > 2`) exclu**                                                      |
+| **`frigate`**                |       `1.00×`       | `dorsal_fin`                | `hull`                  | `ventral_fin`, `pod_l/r`                                                        | Silhouette plate + ailerons dédiés                                                     |
+| **`crawler`**                |       `1.00×`       | `visor`                     | `turret`, `hull`        | —                                                                               | **Sillage exclu**                                                                      |
+| **`gunship`**                |       `1.00×`       | `cockpit`                   | `hull`                  | `wing_l/r`, `rotor_l/r`                                                         | Rotors larges latéraux (`×0.65`)                                                       |
+| **`interceptor`**            |       `1.00×`       | `eye`                       | `core`                  | `wing_l/r` (flèche inversée ±42°)                                               | Ailes en flèche avant orientées                                                        |
+| **`wasp` (Toucan / Ara)**    |  `1.26×` / `1.24×`  | `beak_head` / `head`        | `body`                  | `wing_l/r` (profil dédié par `variant`, **suivi live du battement `wingFlap`**) | Correction `rig.rotation.y = π`                                                        |
+| **`piranha` (Mecha-Caïman)** |       `1.24×`       | `jaw_head` (mâchoire)       | `torso`                 | `fin_l/r`                                                                       | **Sillage d'eau exclu**                                                                |
 
 #### Décomposition Structurale, Agonie & Défragmentation 3D des Ennemis (`enemyDamage.js` + `enemyDebris.js`)
 
@@ -137,7 +137,7 @@ flowchart TD
 
 ### Hitboxes Boss SSOT Unifiées Auto-Dérivées & Ricochet Blindage (`bossHitboxes.js` → `forEachBossHitbox`)
 
-Les 3 boss (*Iron Bastion* `14` OBBs, *Canyon Goliath* `19` OBBs, *Mecha-Boa* `27` OBBs) dérivent automatiquement toutes leurs boîtes orientées à la construction via `attachBossAutoHitboxes(boss)` ([bossHitboxes.js](../../src/entities/bossHitboxes.js)) — incluant un filtre par cône diagonal `45°` sur les 4 lames fines du Goliath, l'exclusion des VFX/objets `!visible` et le scellement des volets `shutterL/R` (`pad: 0.22`) — puis les exposent via l'émetteur unique `forEachBossHitbox(b, emit)` dans [entityHitboxes.js](../../src/physics/entityHitboxes.js), lu directement par le raycast laser (`raycastPlayerBoltBoss`), les collisions physiques Boa (`intersectsBoaPhysicalPlayer`), la vue debug `F4` et l'inspecteur docs 3D :
+Les 3 boss (_Iron Bastion_ `14` OBBs, _Canyon Goliath_ `19` OBBs, _Mecha-Boa_ `27` OBBs) dérivent automatiquement toutes leurs boîtes orientées à la construction via `attachBossAutoHitboxes(boss)` ([bossHitboxes.js](../../src/entities/bossHitboxes.js)) — incluant un filtre par cône diagonal `45°` sur les 4 lames fines du Goliath, l'exclusion des VFX/objets `!visible` et le scellement des volets `shutterL/R` (`pad: 0.22`) — puis les exposent via l'émetteur unique `forEachBossHitbox(b, emit)` dans [entityHitboxes.js](../../src/physics/entityHitboxes.js), lu directement par le raycast laser (`raycastPlayerBoltBoss`), les collisions physiques Boa (`intersectsBoaPhysicalPlayer`), la vue debug `F4` et l'inspecteur docs 3D. Depuis le **Lot B (`P1`)**, un cache de matrices monde borné au tick physique (`syncBossMatrices` / `invalidateBossMatrices` activé pendant `stepPhysics` et remis à zéro en sortie, avec mise à jour locale `bar.group.updateMatrixWorld(true)` par barbette) évite les traversées redondantes du graphe boss lors des salves laser (`91 827 → 7 946` appels sur `Mecha-Boa` en campagne, `-91,3 %`, `0` ULP de divergence et rafraîchissement systématique hors tick pour les outils/tests externes) :
 
 ```mermaid
 flowchart TD
@@ -149,38 +149,38 @@ flowchart TD
   EMIT -->|"physical: true (tête + mâchoires + 16 anneaux Boa)"| PHYS["intersectsBoaPhysicalPlayer<br/>14 OBBs Arwing vs OBBs orientées Boa"]
 ```
 
-| Boss (Secteur) | Cibles vulnérables | Blindage solide & Occlusion (`AUDIO_DEFLECT`, `0` dégât) | Spécificités & Correctifs |
-| :--- | :--- | :--- | :--- |
-| **Iron Bastion (S1)** | 3 `shield_gen` (dôme + rotor), 4 `barbette`, `bridge_core` (Phase B) | `shutter_l/r` mobiles, `hull_main`, `hull_bow`, `bridge_tower` (tous orientés à `22°` yaw) | Suppression du hack `+2.0 Y` ; volets fermés bloquent réellement le noyau |
-| **Canyon Goliath (S2)** | 4 `shield_gen` (dômes frontaux `z = -2.0`), 4 `barbette`, `bridge_core` (Phase B) | `shutter_l/r` (`z = -1.75` devant le noyau), `core_hull` (derrière le noyau), croix `arm_l/r/top/bot`, 4 lames diagonales `±45°/±135°` | Rig interne `hullRig` pivoté à **`180°` Y** (`rotation.y = Math.PI`) face au joueur (`+Z`) ; volets, dômes et noyau enfin visibles et dégagés ; rayons affichés en tube `F4` (`CHARGE` ambre / `FIRE` cramoisi) |
-| **Mecha-Boa (S3)** | 4 `shield_gen` dorsales rehaussées sur anneaux `[2,5,8,11]` (`105 HP`), 4 `barbette` sur `[1,4,7,10]`, `bridge_core` | `shutter_l/r` (Phase B), `boa_skull`, `boa_upper_jaw`, `boa_lower_jaw`, **16 OBBs orientées `boa_spine_0..15`** | Suppression bug `+4.6 Z` monde non tourné ; bobines dorsales dégagées au-dessus de l'échine (`y ≥ 3.75`) pour garantir la battabilité Tier 1 ; collisions physiques Arwing 100 % SSOT |
+| Boss (Secteur)          | Cibles vulnérables                                                                                                   | Blindage solide & Occlusion (`AUDIO_DEFLECT`, `0` dégât)                                                                               | Spécificités & Correctifs                                                                                                                                                                                       |
+| :---------------------- | :------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Iron Bastion (S1)**   | 3 `shield_gen` (dôme + rotor), 4 `barbette`, `bridge_core` (Phase B)                                                 | `shutter_l/r` mobiles, `hull_main`, `hull_bow`, `bridge_tower` (tous orientés à `22°` yaw)                                             | Suppression du hack `+2.0 Y` ; volets fermés bloquent réellement le noyau                                                                                                                                       |
+| **Canyon Goliath (S2)** | 4 `shield_gen` (dômes frontaux `z = -2.0`), 4 `barbette`, `bridge_core` (Phase B)                                    | `shutter_l/r` (`z = -1.75` devant le noyau), `core_hull` (derrière le noyau), croix `arm_l/r/top/bot`, 4 lames diagonales `±45°/±135°` | Rig interne `hullRig` pivoté à **`180°` Y** (`rotation.y = Math.PI`) face au joueur (`+Z`) ; volets, dômes et noyau enfin visibles et dégagés ; rayons affichés en tube `F4` (`CHARGE` ambre / `FIRE` cramoisi) |
+| **Mecha-Boa (S3)**      | 4 `shield_gen` dorsales rehaussées sur anneaux `[2,5,8,11]` (`105 HP`), 4 `barbette` sur `[1,4,7,10]`, `bridge_core` | `shutter_l/r` (Phase B), `boa_skull`, `boa_upper_jaw`, `boa_lower_jaw`, **16 OBBs orientées `boa_spine_0..15`**                        | Suppression bug `+4.6 Z` monde non tourné ; bobines dorsales dégagées au-dessus de l'échine (`y ≥ 3.75`) pour garantir la battabilité Tier 1 ; collisions physiques Arwing 100 % SSOT                           |
 
 ### Descripteurs et primitives unifiés
 
-| Cible | Forme & Primitive | Règles / Réponse | Source |
-| :--- | :--- | :--- | :--- |
-| **Vaisseau joueur** (`SHIP_HITBOX_PARTS`) | **14 `OOBBox` orientées auto-dérivées** (`nose`, `fuselage`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`, `99.4 %` containment) + broadphase `O(1)` (`SHIP_HITBOX`) | Orientées par `currAttitudeQuat × currRollQuat × localQuat`, remontée `getLastHitPart()`, hooks `setShipPartActive` | [arwingHitboxes.js](../../src/entities/arwingHitboxes.js), [entityHitboxes.js](../../src/physics/entityHitboxes.js), [geometry.js](../../src/physics/geometry.js) |
-| **Décors solides S1/S2/S3** (12 prototypes couloir) | `OOBBox` vaisseau vs `SCENERY_HITBOX_PROFILES` (`AABox` / `YawBox` auto-dérivés `100 %` containment), balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]` | `damagePlayer(dmg, true, 'terrain', pos, traumaScale)` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), **MTV** (`MAX_MTV_PASSES = 3`) modulé par `reboundScale` + réaction `buoyant_push`/`sway` | [sceneryHitboxes.js](../../src/entities/sceneryHitboxes.js), [entityHitboxes.js](../../src/physics/entityHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
-| **Tirs ennemis → Joueur** | `obbIntersectsSegment(shipObb, prevPos, currPos, 0.45)` | `damagePlayer(11)` (`projectile` ou `boss_bolt` si phase boss ; `invulnTimer = 0.65 s`, dévié avec `AUDIO_DEFLECT`, ricochet visuel, flash vortex `rollDeflectFlash = 0.18 s` et micro-shake `0.18` si `rollTimer > 0`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
-| **Ennemis → Joueur** (abordage) | Broadphase sphère `O(1)` → 14 OBBs Arwing vs multi-OBB ennemi auto-dérivé (`forEachEnemyHitbox`) | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` ; arche sous les pattes Mygale traversable | [enemyHitboxes.js](../../src/entities/enemyHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [combatSystem.js](../../src/gameplay/combatSystem.js) |
-| **G-Rings → Joueur** | `obbIntersectsSphere(shipObb, r.currPos, 2.0)` | `+500` score, `+28` shield, upgrade laser optionnel | [combatSystem.js](../../src/gameplay/combatSystem.js) |
-| **Tirs joueur → Ennemis / Boss** | Ennemis : `raycastPlayerBoltEnemy` (`obbIntersectsSegmentT`, plus proche `t`) ; Boss : `raycastPlayerBoltBoss` (`forEachBossHitbox`) | Ennemis : `weakpoint ×1.5`, `body ×1.0`, `limb ×0.65` ; Boss : cibles vulnérables vs blindage/volets fermés (`AUDIO_DEFLECT`, `0` dégât) — zéro tunneling à `198 u/s` | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [collisions.js](../../src/gameplay/collisions.js) |
-| **Rayon / Corps Boss → Joueur** | `obbIntersectsSegment` (rayon `3.0` ou `2.74` Boa, visualisé en tube `F4`) ; `intersectsBoaPhysicalPlayer` (14 OBBs Arwing vs tête/mâchoires/16 anneaux Boa) | `damagePlayer(16)` (`boss_beam`, cooldown `0.35 s`) ; `applyBoaBodyImpact` `damagePlayer(14..20)` (`boss_physical`, cooldown `0.55 s`, knockback `±24 X / ±16 Y u/s`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [bossSystem.js](../../src/gameplay/bossSystem.js) |
+| Cible                                               | Forme & Primitive                                                                                                                                                     | Règles / Réponse                                                                                                                                                                                                        | Source                                                                                                                                                                        |
+| :-------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Vaisseau joueur** (`SHIP_HITBOX_PARTS`)           | **14 `OOBBox` orientées auto-dérivées** (`nose`, `fuselage`, `gdiff_l/r`, `wing_inner_l/r`, `wing_tip_l/r`, `99.4 %` containment) + broadphase `O(1)` (`SHIP_HITBOX`) | Orientées par `currAttitudeQuat × currRollQuat × localQuat`, remontée `getLastHitPart()`, hooks `setShipPartActive`                                                                                                     | [arwingHitboxes.js](../../src/entities/arwingHitboxes.js), [entityHitboxes.js](../../src/physics/entityHitboxes.js), [geometry.js](../../src/physics/geometry.js)             |
+| **Décors solides S1/S2/S3** (12 prototypes couloir) | `OOBBox` vaisseau vs `SCENERY_HITBOX_PROFILES` (`AABox` / `YawBox` auto-dérivés `100 %` containment), balayage sous-ticks `[0.25, 0.5, 0.75, 1.0]`                    | `damagePlayer(dmg, true, 'terrain', pos, traumaScale)` (`terrainInvulnTimer = 0.22 s`, non bloqué par `rollTimer`), **MTV** (`MAX_MTV_PASSES = 3`) modulé par `reboundScale` + réaction `buoyant_push`/`sway`           | [sceneryHitboxes.js](../../src/entities/sceneryHitboxes.js), [entityHitboxes.js](../../src/physics/entityHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js) |
+| **Tirs ennemis → Joueur**                           | `obbIntersectsSegment(shipObb, prevPos, currPos, 0.45)`                                                                                                               | `damagePlayer(11)` (`projectile` ou `boss_bolt` si phase boss ; `invulnTimer = 0.65 s`, dévié avec `AUDIO_DEFLECT`, ricochet visuel, flash vortex `rollDeflectFlash = 0.18 s` et micro-shake `0.18` si `rollTimer > 0`) | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js)                                                                                                                        |
+| **Ennemis → Joueur** (abordage)                     | Broadphase sphère `O(1)` → 14 OBBs Arwing vs multi-OBB ennemi auto-dérivé (`forEachEnemyHitbox`)                                                                      | `damagePlayer(18, false, 'enemy')`, destruction instantanée + shake/haptique `enemy` ; arche sous les pattes Mygale traversable                                                                                         | [enemyHitboxes.js](../../src/entities/enemyHitboxes.js), [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [combatSystem.js](../../src/gameplay/combatSystem.js)        |
+| **G-Rings → Joueur**                                | `obbIntersectsSphere(shipObb, r.currPos, 2.0)`                                                                                                                        | `+500` score, `+28` shield, upgrade laser optionnel                                                                                                                                                                     | [combatSystem.js](../../src/gameplay/combatSystem.js)                                                                                                                         |
+| **Tirs joueur → Ennemis / Boss**                    | Ennemis : `raycastPlayerBoltEnemy` (`obbIntersectsSegmentT`, plus proche `t`) ; Boss : `raycastPlayerBoltBoss` (`forEachBossHitbox`)                                  | Ennemis : `weakpoint ×1.5`, `body ×1.0`, `limb ×0.65` ; Boss : cibles vulnérables vs blindage/volets fermés (`AUDIO_DEFLECT`, `0` dégât) — zéro tunneling à `198 u/s`                                                   | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [collisions.js](../../src/gameplay/collisions.js)                                                                     |
+| **Rayon / Corps Boss → Joueur**                     | `obbIntersectsSegment` (rayon `3.0` ou `2.74` Boa, visualisé en tube `F4`) ; `intersectsBoaPhysicalPlayer` (14 OBBs Arwing vs tête/mâchoires/16 anneaux Boa)          | `damagePlayer(16)` (`boss_beam`, cooldown `0.35 s`) ; `applyBoaBodyImpact` `damagePlayer(14..20)` (`boss_physical`, cooldown `0.55 s`, knockback `±24 X / ±16 Y u/s`)                                                   | [PhysicsEngine.js](../../src/physics/PhysicsEngine.js), [bossSystem.js](../../src/gameplay/bossSystem.js)                                                                     |
 
 ### Réponse multi-axes aux impacts (`IMPACT_SPEC` & trauma zéro-latence)
 
 Tout contact joueur alimente de façon uniforme le tremblement caméra, le sursaut de cellule (`shipJolt`) et l'haptique via `IMPACT_SPEC` ([combatSystem.js](../../src/gameplay/combatSystem.js)) :
 
-| Type d'impact | Trauma | Sursaut cellule (`shipJolt`) | Événement haptique (`outbox`) | Déclencheur principal |
-| :--- | :--- | :--- | :--- | :--- |
-| `terrain` | `0.82` | `0.28 u` | `HAPTIC_IMPACT` | Portiques `oilrig` / `bridge` / `junglearch` ([sector.js](../../src/gameplay/sector.js)) |
-| `enemy` | `0.76` | `0.25 u` | `HAPTIC_IMPACT` | Abordage vaisseau ennemi ([combatSystem.js](../../src/gameplay/combatSystem.js)) |
-| `boss_physical` | `0.88` | `0.34 u` | `HAPTIC_IMPACT` | Tête / anneaux Mecha-Boa + recul vélocité ([bossSystem.js](../../src/gameplay/bossSystem.js)) |
-| `boss_beam` | `0.80` | `0.26 u` | `HAPTIC_IMPACT` | Rayon central boss ([bossSystem.js](../../src/gameplay/bossSystem.js)) |
-| `boss_bolt` | `0.68` | `0.22 u` | `HAPTIC_DAMAGE` | Projectile émis en phase boss (`fromBoss`) |
-| `projectile` | `0.58` | `0.18 u` | `HAPTIC_DAMAGE` | Tir ennemi corridor |
+| Type d'impact   | Trauma | Sursaut cellule (`shipJolt`) | Événement haptique (`outbox`) | Déclencheur principal                                                                         |
+| :-------------- | :----- | :--------------------------- | :---------------------------- | :-------------------------------------------------------------------------------------------- |
+| `terrain`       | `0.82` | `0.28 u`                     | `HAPTIC_IMPACT`               | Portiques `oilrig` / `bridge` / `junglearch` ([sector.js](../../src/gameplay/sector.js))      |
+| `enemy`         | `0.76` | `0.25 u`                     | `HAPTIC_IMPACT`               | Abordage vaisseau ennemi ([combatSystem.js](../../src/gameplay/combatSystem.js))              |
+| `boss_physical` | `0.88` | `0.34 u`                     | `HAPTIC_IMPACT`               | Tête / anneaux Mecha-Boa + recul vélocité ([bossSystem.js](../../src/gameplay/bossSystem.js)) |
+| `boss_beam`     | `0.80` | `0.26 u`                     | `HAPTIC_IMPACT`               | Rayon central boss ([bossSystem.js](../../src/gameplay/bossSystem.js))                        |
+| `boss_bolt`     | `0.68` | `0.22 u`                     | `HAPTIC_DAMAGE`               | Projectile émis en phase boss (`fromBoss`)                                                    |
+| `projectile`    | `0.58` | `0.18 u`                     | `HAPTIC_DAMAGE`               | Tir ennemi corridor                                                                           |
 
-- **Latence 0-tick** : [physics.js](../../src/gameplay/physics.js) exécute `cameraRig.stepCorridorCamera` *après* `sector.stepScenery`, `bossSystem` et `combatSystem` pour intégrer immédiatement le `trauma` du tick courant.
+- **Latence 0-tick** : [physics.js](../../src/gameplay/physics.js) exécute `cameraRig.stepCorridorCamera` _après_ `sector.stepScenery`, `bossSystem` et `combatSystem` pour intégrer immédiatement le `trauma` du tick courant.
 - **Oscillation quadratique & vecteurs pré-alloués** : `stepCameraShake` ([cameraRig.js](../../src/gameplay/cameraRig.js)) échantillonne `perlin1D` à `26 Hz` (`tAmp = min(1, trauma * 1.45)`, carré `tSq`), produit une rotation (`maxRad = 0.031416 rad`), un décalage caméra `kin.camShake` (`(0.85, 0.70, 0.45) u` max) et un sursaut opposé à `hitPos` sur `kin.shipJolt` amorti exponentiellement (`-16/s` sous trauma, `-18/s` au repos). [GraphicEngine.js](../../src/graphics/GraphicEngine.js) interpole `camPrevShake → camShake` et `shipPrevJolt → shipJolt` à chaque frame rendue sans allocation GC.
 - **Continuité pendant l'invulnérabilité et le tonneau** : `handleInvulnOrDeflect` préserve les rebonds et impacts sans double perte de bouclier — rebond décor sous `terrainInvulnTimer` (`×0.35`), choc ennemi/boss sous `invulnTimer` (`×0.50`), et déviation fidèle Star Fox des projectiles (`projectile` / `boss_bolt`) sous `rollTimer` (`spawnRicochet`, `rollDeflectFlash = 0.18 s`, `trauma +0.18`, `HAPTIC_LOCK`), tandis que `boss_beam`, `terrain` et les collisions physiques restent non déviés. De plus, l'inclinaison sur la tranche (`BANK_TILT_ANGLE = 1.42 rad`, `Hold A/E` ou `LB/RB`) pivote réellement les 14 sous-OBB et réduit l'envergure horizontale de `7.13 u` à `1.82 u` (`-74.5 %`).
 
@@ -234,7 +234,7 @@ xychart-beta
 ```
 
 - **Obstacles & OBB Joueur** : `updateObstacles` lit `forEachObstacleHitbox` sur `s.mesh.position` (interpolée à `alpha`), colore chaque boîte selon sa classe `OBSTACLE_CLASS` (`orange`, `terracotta`, `or`, `bleu ciel`, `vert`), et passe la boîte orientée `shipBoxMesh` en rouge vif (`#ff2e4c`) dès qu'un chevauchement `obbIntersectsYawBox` ou `damageFlashTimer > 0` est actif.
-- **Empreintes d'entrée dans l'eau & jauge de splash (`F4`)** : [waterFootprintDebug.js](../../src/graphics/waterFootprintDebug.js) trace sans allocation (`24` slots circulaires, `+0` draw call) les boîtes filaires ambre des débris en chute et, à chaque impact eau (`SIM_EVENT.VFX_WATER_SPLASH`), l'empreinte horizontale réelle 1:1 de l'objet en **magenta** (`2·objHx × 2·objHz` + ellipse inscrite), la largeur & hauteur pic temps réel de la gerbe d'eau en **cyan** (`evalSplashLiveEnvelope` SSOT partagé avec `waterVfx.js`), et le rayon temps réel de l'anneau d'écume cellulaire en **jaune** (coaxial au sub-frame via `renderScrollZ`), avec lecture numérique dans la pilule `#st4d-debug-pill` *(voir aussi [Eau, Sillages & Éclaboussures](./hydrodynamique-eau-sillages-splashes.md))*.
+- **Empreintes d'entrée dans l'eau & jauge de splash (`F4`)** : [waterFootprintDebug.js](../../src/graphics/waterFootprintDebug.js) trace sans allocation (`24` slots circulaires, `+0` draw call) les boîtes filaires ambre des débris en chute et, à chaque impact eau (`SIM_EVENT.VFX_WATER_SPLASH`), l'empreinte horizontale réelle 1:1 de l'objet en **magenta** (`2·objHx × 2·objHz` + ellipse inscrite), la largeur & hauteur pic temps réel de la gerbe d'eau en **cyan** (`evalSplashLiveEnvelope` SSOT partagé avec `waterVfx.js`), et le rayon temps réel de l'anneau d'écume cellulaire en **jaune** (coaxial au sub-frame via `renderScrollZ`), avec lecture numérique dans la pilule `#st4d-debug-pill` _(voir aussi [Eau, Sillages & Éclaboussures](./hydrodynamique-eau-sillages-splashes.md))_.
 - **Culling zéro-gaspillage hors couloir `Ω` & Verrou CI** : séparation stricte entre **décors de rive** purement visuels (`bastion`, `seastack`, `canyoncliff`, `junglebank`, et tout prop centré à `|x| > CORRIDOR_BOUND_X = 26 u` ⇒ **0 hitbox / 0 CPU / 0 télémétrie**) et **obstacles navigables du couloir** (`oilrig` S1 ; `bridge`, `butte` à `|x| ≤ 26`, `boulder` S2 ; `carbet`, `raft`, `islet`, `snag`, `junglearch`, `waterfall` S3, boîtes plafonnées à `≤ 21.3 u`). Le Labo 3D ([st4dSceneBuilder.js](../.vitepress/theme/utils/st4dSceneBuilder.js)) conserve volontairement un rendu **100 % brut non-clippé** comme garde-fou visuel humain. Deux verrous formels CI bloquent toute régression : `auditCorridorObstacleEfficiency` dans `task test:world:invariants` ([verify_world.mjs](../../scripts/verify_world.mjs)) et la suite ST4D ([tests/st4d.test.mjs](../../tests/st4d.test.mjs)).
 
 ---
@@ -278,22 +278,22 @@ xychart-beta
 > [!NOTE]
 > Sur le graphique ci-dessus, la 1re barre représente le TTK **avant** correctifs (`B3 T1* = 75 s` plafonné = échec timeout) et la 2e barre le TTK **après** correctifs (`task test:gameplay:feasibility`, `exit 0`).
 
-| Boss | Arme | Phase A | Phase B | TTK Avant | **TTK Après** | Seuil max | Ricochets (Avant → Après) | Statut |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Iron Bastion (S1)** | T1 Single | `10.5 s` | `6.3 s` | `17.4 s` | **`16.8 s`** | `45 s` | `62` | **PASS** |
-| **Iron Bastion (S1)** | T2 Twin | `7.7 s` | `4.5 s` | `12.1 s` | **`12.2 s`** | `30 s` | `113` | **PASS** |
-| **Iron Bastion (S1)** | T3 Hyper | `4.4 s` | `2.2 s` | `6.4 s` | **`6.6 s`** | `18 s` | `83` | **PASS** |
-| **Canyon Goliath (S2)** | T1 Single | `11.9 s` | `6.5 s` | `23.8 s` *(dos)* | **`18.4 s`** | `45 s` | `79 → 33` (`-58 %`) | **PASS** |
-| **Canyon Goliath (S2)** | T2 Twin | `9.5 s` | `5.4 s` | `15.8 s` *(dos)* | **`14.9 s`** | `30 s` | `107 → 57` (`-47 %`) | **PASS** |
-| **Canyon Goliath (S2)** | T3 Hyper | `7.0 s` | `2.5 s` | `10.4 s` *(dos)* | **`9.6 s`** | `18 s` | `78 → 40` (`-49 %`) | **PASS** |
-| **Mecha-Boa (S3)** | T1 Single | `42.9 s` | `18.3 s` | **FAIL (`>75 s`)** | **`61.2 s`** | `68 s` | `122 → 130` *(kill complet)* | **PASS** |
-| **Mecha-Boa (S3)** | T2 Twin | `24.1 s` | `4.4 s` | `71.6 s` | **`28.5 s`** | `55 s` | `250 → 76` (`-70 %`) | **PASS** |
-| **Mecha-Boa (S3)** | T3 Hyper | `13.4 s` | `5.6 s` | `45.9 s` | **`19.1 s`** | `40 s` | `249 → 105` (`-58 %`) | **PASS** |
+| Boss                    | Arme      | Phase A  | Phase B  |     TTK Avant      | **TTK Après** | Seuil max |  Ricochets (Avant → Après)   |  Statut  |
+| :---------------------- | :-------- | :------: | :------: | :----------------: | :-----------: | :-------: | :--------------------------: | :------: |
+| **Iron Bastion (S1)**   | T1 Single | `10.5 s` | `6.3 s`  |      `17.4 s`      | **`16.8 s`**  |  `45 s`   |             `62`             | **PASS** |
+| **Iron Bastion (S1)**   | T2 Twin   | `7.7 s`  | `4.5 s`  |      `12.1 s`      | **`12.2 s`**  |  `30 s`   |            `113`             | **PASS** |
+| **Iron Bastion (S1)**   | T3 Hyper  | `4.4 s`  | `2.2 s`  |      `6.4 s`       |  **`6.6 s`**  |  `18 s`   |             `83`             | **PASS** |
+| **Canyon Goliath (S2)** | T1 Single | `11.9 s` | `6.5 s`  |  `23.8 s` _(dos)_  | **`18.4 s`**  |  `45 s`   |     `79 → 33` (`-58 %`)      | **PASS** |
+| **Canyon Goliath (S2)** | T2 Twin   | `9.5 s`  | `5.4 s`  |  `15.8 s` _(dos)_  | **`14.9 s`**  |  `30 s`   |     `107 → 57` (`-47 %`)     | **PASS** |
+| **Canyon Goliath (S2)** | T3 Hyper  | `7.0 s`  | `2.5 s`  |  `10.4 s` _(dos)_  |  **`9.6 s`**  |  `18 s`   |     `78 → 40` (`-49 %`)      | **PASS** |
+| **Mecha-Boa (S3)**      | T1 Single | `42.9 s` | `18.3 s` | **FAIL (`>75 s`)** | **`61.2 s`**  |  `68 s`   | `122 → 130` _(kill complet)_ | **PASS** |
+| **Mecha-Boa (S3)**      | T2 Twin   | `24.1 s` | `4.4 s`  |      `71.6 s`      | **`28.5 s`**  |  `55 s`   |     `250 → 76` (`-70 %`)     | **PASS** |
+| **Mecha-Boa (S3)**      | T3 Hyper  | `13.4 s` | `5.6 s`  |      `45.9 s`      | **`19.1 s`**  |  `40 s`   |    `249 → 105` (`-58 %`)     | **PASS** |
 
 **Corridors (48 s, Twin T2, latence `220 ms`)** :
 
-| Secteur | Ennemis apparus | Kills bot humain | Exposition moyenne | Score | Statut |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Secteur 01 (Océan)** | `35` | `8` | `3.24 s` | `2 550` | **PASS** |
-| **Secteur 02 (Canyon)** | `47` | `5` | `3.55 s` | `1 820` | **PASS** |
-| **Secteur 03 (Amazone)** | `49` | `7` | `3.50 s` | `2 480` | **PASS** |
+| Secteur                  | Ennemis apparus | Kills bot humain | Exposition moyenne |  Score  |  Statut  |
+| :----------------------- | :-------------: | :--------------: | :----------------: | :-----: | :------: |
+| **Secteur 01 (Océan)**   |      `35`       |       `8`        |      `3.24 s`      | `2 550` | **PASS** |
+| **Secteur 02 (Canyon)**  |      `47`       |       `5`        |      `3.55 s`      | `1 820` | **PASS** |
+| **Secteur 03 (Amazone)** |      `49`       |       `7`        |      `3.50 s`      | `2 480` | **PASS** |
