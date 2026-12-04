@@ -129,6 +129,8 @@ def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="st
         "replay_deny": (f"{BASE_URL}api/forbidden.ibr2", 403),
         "gi": (f"{BASE_URL}assets/gi/sectors.gi.bin", 200),
         "docs": (f"{BASE_URL}docs/", 200),
+        "docs_st4d": (f"{BASE_URL}docs/data/st4d.telemetry.bin", 200),
+        "docs_bench": (f"{BASE_URL}docs/data/benchmarks-history.bin", 200),
         "version": (f"{BASE_URL}version.json", 200),
         "api": (f"{BASE_URL}api/telemetry.php", 405),
         "replays": (f"{BASE_URL}api/replays.php", 401),

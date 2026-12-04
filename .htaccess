@@ -25,12 +25,16 @@ AddEncoding gzip .gz
 
 RewriteEngine On
 RewriteRule ^iron-bastion-data(/|$) - [F,L]
-# Defense-in-depth: block all *.ibr2 HTTP access EXCEPT the strict static replays/<name>.ibr2 whitelist
-RewriteCond %{REQUEST_URI} \.ibr2(?:/|$) [NC]
-RewriteRule !^replays/[a-z0-9_-]+\.ibr2$ - [F,L]
 RewriteCond %{HTTPS} off
 RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# Defense-in-depth: allow ONLY static replays/<name>.ibr2 (already gzipped, skip re-compression), 403 all other *.ibr2
+RewriteRule ^replays/[a-z0-9_-]+\.ibr2$ - [L,E=no-gzip:1,E=no-brotli:1]
+RewriteRule \.ibr2(?:/|$) - [F,L,NC]
+
+# Already-gzipped docs binary datasets: skip dynamic re-compression on Apache/LiteSpeed
+RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history)\.bin$ - [L,E=no-gzip:1,E=no-brotli:1]
 
 # Pre-compressed Brotli (.br) static assets (0 CPU overhead on LiteSpeed/Apache)
 RewriteCond %{HTTP:Accept-Encoding} br
