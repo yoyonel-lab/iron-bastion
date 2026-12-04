@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410" role="img" aria-label="Iron Bastion — Mapping Tactile Mobile Paysage Android et iOS">
+  <defs>
+    <linearGradient id="bg-mob" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <linearGradient id="screen-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#102036"/>
+      <stop offset="55%" stop-color="#0d192b"/>
+      <stop offset="100%" stop-color="#0a2538"/>
+    </linearGradient>
+    <style>
+      text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .title { fill: #f1f5f9; font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+      .sub { fill: #94a3b8; font-size: 11px; }
+      .hud-lbl { fill: #94a3b8; font-size: 9px; font-weight: 700; letter-spacing: 0.5px; }
+      .btn-txt { fill: #f8fafc; font-size: 10.5px; font-weight: 700; text-anchor: middle; }
+      .btn-sub { fill: #cbd5e1; font-size: 8.5px; text-anchor: middle; }
+      .callout { fill: #131e33; stroke-width: 1.4; rx: 7; }
+      .c-head { font-size: 11px; font-weight: 700; }
+      .c-body { fill: #cbd5e1; font-size: 10px; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="406" rx="14" fill="url(#bg-mob)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="title">TACTILE MOBILE — HUD MULTI-TOUCH PAYSAGE (ANDROID / iOS)</text>
+  <text x="24" y="47" class="sub">Détection auto (pointer: coarse) · Forçage ?touch=1 · Mode gaucher/droitier · Plein écran &amp; WakeLock</text>
+
+  <!-- Landscape Phone Bezel -->
+  <rect x="176" y="64" width="608" height="278" rx="28" fill="#0f172a" stroke="#475569" stroke-width="2.5"/>
+  <!-- Camera cutout left bezel -->
+  <circle cx="192" cy="203" r="4" fill="#334155"/>
+  <!-- Screen -->
+  <rect x="206" y="76" width="548" height="254" rx="16" fill="url(#screen-bg)" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Subtle Horizon & Arwing silhouette -->
+  <line x1="208" y1="192" x2="752" y2="192" stroke="#38bdf8" stroke-opacity="0.18" stroke-width="1"/>
+  <polygon points="480,198 446,232 470,226 480,234 490,226 514,232" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.2"/>
+  <!-- Reticle -->
+  <rect x="470" y="160" width="20" height="20" fill="none" stroke="#34d399" stroke-opacity="0.65" stroke-width="1.2"/>
+
+  <!-- Top-Left HUD Status -->
+  <rect x="218" y="86" width="134" height="42" rx="6" fill="#0b1220" fill-opacity="0.78" stroke="#334155"/>
+  <text x="226" y="99" class="hud-lbl">SHIELD // BOOST</text>
+  <rect x="226" y="105" width="114" height="5" rx="2.5" fill="#38bdf8"/>
+  <rect x="226" y="115" width="92" height="5" rx="2.5" fill="#34d399"/>
+
+  <!-- Top-Right Touch System Pills -->
+  <g transform="translate(566, 86)">
+    <rect x="0" y="0" width="58" height="28" rx="7" fill="#22183b" fill-opacity="0.9" stroke="#a78bfa" stroke-width="1.4"/>
+    <text x="29" y="18" class="btn-txt" font-size="9.5">PHOTO</text>
+
+    <rect x="64" y="0" width="44" height="28" rx="7" fill="#22183b" fill-opacity="0.9" stroke="#a78bfa" stroke-width="1.4"/>
+    <text x="86" y="18" class="btn-txt mono">II</text>
+
+    <rect x="114" y="0" width="60" height="28" rx="7" fill="#162238" fill-opacity="0.9" stroke="#64748b" stroke-width="1.4"/>
+    <text x="144" y="18" class="btn-txt">⛶ FULL</text>
+  </g>
+
+  <!-- Bottom-Left Floating Virtual Joystick -->
+  <g transform="translate(292, 248)">
+    <circle cx="0" cy="0" r="56" fill="#0c2a42" fill-opacity="0.55" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 4"/>
+    <circle cx="0" cy="0" r="24" fill="#0e3a5c" stroke="#7dd3fc" stroke-width="2"/>
+    <text x="0" y="4" class="btn-txt">VOL</text>
+    <text x="0" y="-36" class="btn-sub" fill="#7dd3fc">▲</text>
+    <text x="0" y="44" class="btn-sub" fill="#7dd3fc">▼</text>
+    <text x="-40" y="4" class="btn-sub" fill="#7dd3fc">◀</text>
+    <text x="40" y="4" class="btn-sub" fill="#7dd3fc">▶</text>
+  </g>
+
+  <!-- Swipe Roll Gesture Indicator (Right Action Zone) -->
+  <g transform="translate(566, 134)">
+    <rect x="0" y="0" width="174" height="30" rx="8" fill="#0a2e26" fill-opacity="0.65" stroke="#34d399" stroke-dasharray="4 3"/>
+    <text x="87" y="19" class="btn-txt" fill="#6ee7b7" font-size="9.5">◀ SWIPE LATÉRAL = ROLL ▶</text>
+  </g>
+
+  <!-- Bottom-Right Action Buttons -->
+  <!-- BANK L / BANK R -->
+  <rect x="556" y="178" width="84" height="34" rx="8" fill="#0a2e26" fill-opacity="0.88" stroke="#34d399" stroke-width="1.6"/>
+  <text x="598" y="199" class="btn-txt">◀ BANK</text>
+
+  <rect x="648" y="178" width="84" height="34" rx="8" fill="#0a2e26" fill-opacity="0.88" stroke="#34d399" stroke-width="1.6"/>
+  <text x="690" y="199" class="btn-txt">BANK ▶</text>
+
+  <!-- BOMB -->
+  <rect x="524" y="224" width="66" height="36" rx="10" fill="#351422" fill-opacity="0.88" stroke="#fb7185" stroke-width="1.6"/>
+  <text x="557" y="246" class="btn-txt">BOMB</text>
+
+  <!-- BOOST & BRAKE -->
+  <rect x="524" y="272" width="66" height="36" rx="10" fill="#33220a" fill-opacity="0.88" stroke="#f59e0b" stroke-width="1.6"/>
+  <text x="557" y="294" class="btn-txt">BRAKE</text>
+
+  <rect x="600" y="272" width="66" height="36" rx="10" fill="#33220a" fill-opacity="0.92" stroke="#f59e0b" stroke-width="1.8"/>
+  <text x="633" y="294" class="btn-txt">BOOST</text>
+
+  <!-- FIRE (Primary Circle) -->
+  <circle cx="702" cy="268" r="38" fill="#351422" fill-opacity="0.92" stroke="#fb7185" stroke-width="2.2"/>
+  <text x="702" y="264" class="btn-txt" font-size="12">FIRE</text>
+  <text x="702" y="280" class="btn-sub" fill="#fda4af">Hold Homing</text>
+
+  <!-- Side Annotations -->
+  <rect x="14" y="200" width="152" height="94" class="callout" stroke="#38bdf8"/>
+  <text x="24" y="220" class="c-head" fill="#7dd3fc">Joystick flottant</text>
+  <text x="24" y="238" class="c-body">Zone morte 14 %</text>
+  <text x="24" y="254" class="c-body">Courbe x^1.25</text>
+  <text x="24" y="270" class="c-body">Gauche ou droite</text>
+  <text x="24" y="285" class="sub">(PAUSED → CONTROLS)</text>
+
+  <rect x="794" y="160" width="152" height="142" class="callout" stroke="#34d399"/>
+  <text x="804" y="180" class="c-head" fill="#6ee7b7">Actions ISO 1:1</text>
+  <text x="804" y="198" class="c-body"><tspan fill="#6ee7b7" font-weight="700">BANK</tspan> : Hold ±81°</text>
+  <text x="804" y="214" class="c-body"><tspan fill="#6ee7b7" font-weight="700">2× / Swipe</tspan> : Roll</text>
+  <text x="804" y="232" class="c-body"><tspan fill="#fda4af" font-weight="700">FIRE</tspan> : Auto + Lock</text>
+  <text x="804" y="250" class="c-body"><tspan fill="#fcd34d" font-weight="700">BOOST</tspan> : Skip intro</text>
+  <text x="804" y="268" class="c-body"><tspan fill="#c4b5fd" font-weight="700">Replay</tspan> : masquage</text>
+  <text x="804" y="282" class="c-body">auto du HUD vol</text>
+
+  <!-- Footer Strip -->
+  <rect x="176" y="356" width="608" height="36" rx="8" fill="#131e33" stroke="#334155"/>
+  <text x="480" y="378" class="sub" text-anchor="middle" fill="#cbd5e1">Manette Bluetooth détectée → masquage instantané de l'overlay tactile · Vibrations haptiques configurables</text>
+</svg>

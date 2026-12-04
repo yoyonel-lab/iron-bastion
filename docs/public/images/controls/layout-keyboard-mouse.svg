@@ -1,0 +1,224 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410" role="img" aria-label="Iron Bastion — Mapping Clavier AZERTY/QWERTY et Souris">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <style>
+      text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .title { fill: #f1f5f9; font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+      .sub { fill: #94a3b8; font-size: 11px; }
+      .leg { fill: #cbd5e1; font-size: 11px; font-weight: 600; }
+      .key-bg { fill: #162238; stroke: #334155; stroke-width: 1.4; rx: 7; }
+      .key-flight { fill: #0c2a42; stroke: #38bdf8; stroke-width: 1.8; rx: 7; }
+      .key-bank { fill: #0a2e26; stroke: #34d399; stroke-width: 1.8; rx: 7; }
+      .key-combat { fill: #351422; stroke: #fb7185; stroke-width: 1.8; rx: 7; }
+      .key-thrust { fill: #33220a; stroke: #f59e0b; stroke-width: 1.8; rx: 7; }
+      .key-sys { fill: #22183b; stroke: #a78bfa; stroke-width: 1.6; rx: 7; }
+      .k-main { fill: #f8fafc; font-size: 13px; font-weight: 700; text-anchor: middle; }
+      .k-sub { fill: #94a3b8; font-size: 9px; text-anchor: middle; }
+      .k-alt { fill: #64748b; font-size: 8.5px; text-anchor: end; }
+      .k-tag { font-size: 8.5px; font-weight: 700; text-anchor: middle; }
+      .lbl { fill: #e2e8f0; font-size: 11.5px; font-weight: 600; }
+      .lbl-dim { fill: #94a3b8; font-size: 10.5px; }
+    </style>
+  </defs>
+
+  <!-- Frame -->
+  <rect x="2" y="2" width="956" height="406" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="title">CLAVIER &amp; SOURIS — AZERTY (QWERTY)</text>
+  <text x="24" y="47" class="sub">Priorité temps réel : Clavier &gt; Tactile &gt; Manette &gt; Souris · Raccourcis menus : 1–6 secteurs/boss</text>
+
+  <!-- Legend -->
+  <g transform="translate(472, 18)">
+    <rect x="0" y="0" width="12" height="12" rx="3" fill="#0c2a42" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="17" y="10" class="leg">Vol</text>
+    <rect x="52" y="0" width="12" height="12" rx="3" fill="#0a2e26" stroke="#34d399" stroke-width="1.5"/>
+    <text x="69" y="10" class="leg">Bank / Roll</text>
+    <rect x="148" y="0" width="12" height="12" rx="3" fill="#351422" stroke="#fb7185" stroke-width="1.5"/>
+    <text x="165" y="10" class="leg">Combat</text>
+    <rect x="224" y="0" width="12" height="12" rx="3" fill="#33220a" stroke="#f59e0b" stroke-width="1.5"/>
+    <text x="241" y="10" class="leg">Boost / Frein</text>
+    <rect x="330" y="0" width="12" height="12" rx="3" fill="#22183b" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="347" y="10" class="leg">Photo / Inspecteurs</text>
+  </g>
+
+  <!-- Function & System Row -->
+  <g transform="translate(24, 68)">
+    <rect x="0" y="0" width="66" height="44" class="key-sys"/>
+    <text x="33" y="19" class="k-main mono">Échap</text>
+    <text x="33" y="34" class="k-tag" fill="#c4b5fd">Pause</text>
+
+    <rect x="86" y="0" width="76" height="44" class="key-sys"/>
+    <text x="124" y="19" class="k-main mono">F2</text>
+    <text x="124" y="34" class="k-tag" fill="#c4b5fd">Profiler</text>
+
+    <rect x="170" y="0" width="76" height="44" class="key-sys"/>
+    <text x="208" y="19" class="k-main mono">F3</text>
+    <text x="208" y="34" class="k-tag" fill="#c4b5fd">Réglages</text>
+
+    <rect x="254" y="0" width="76" height="44" class="key-sys"/>
+    <text x="292" y="19" class="k-main mono">F4</text>
+    <text x="292" y="34" class="k-tag" fill="#c4b5fd">ST4D</text>
+
+    <rect x="338" y="0" width="76" height="44" class="key-sys"/>
+    <text x="376" y="19" class="k-main mono">F5</text>
+    <text x="376" y="34" class="k-tag" fill="#c4b5fd">SF6 Analyse</text>
+
+    <rect x="422" y="0" width="76" height="44" class="key-sys"/>
+    <text x="460" y="19" class="k-main mono">F6</text>
+    <text x="460" y="34" class="k-tag" fill="#c4b5fd">Shadows</text>
+
+    <rect x="506" y="0" width="76" height="44" class="key-sys"/>
+    <text x="544" y="19" class="k-main mono">F7</text>
+    <text x="544" y="34" class="k-tag" fill="#c4b5fd">GI Probes</text>
+
+    <rect x="598" y="0" width="66" height="44" class="key-sys"/>
+    <text x="631" y="19" class="k-main mono">P</text>
+    <text x="631" y="34" class="k-tag" fill="#c4b5fd">Photo</text>
+  </g>
+
+  <!-- Main Keyboard Rows -->
+  <g transform="translate(24, 128)">
+    <!-- Row 1: A Z E ... -->
+    <rect x="0" y="0" width="66" height="54" class="key-bank"/>
+    <text x="60" y="13" class="k-alt mono">Q</text>
+    <text x="33" y="25" class="k-main mono">A</text>
+    <text x="33" y="42" class="k-tag" fill="#6ee7b7">Bank/Roll L</text>
+
+    <rect x="74" y="0" width="66" height="54" class="key-flight"/>
+    <text x="134" y="13" class="k-alt mono">W</text>
+    <text x="107" y="25" class="k-main mono">Z</text>
+    <text x="107" y="42" class="k-tag" fill="#7dd3fc">Haut</text>
+
+    <rect x="148" y="0" width="66" height="54" class="key-bank"/>
+    <text x="181" y="25" class="k-main mono">E</text>
+    <text x="181" y="42" class="k-tag" fill="#6ee7b7">Bank/Roll R</text>
+
+    <rect x="222" y="0" width="48" height="54" class="key-bg"/>
+    <text x="246" y="31" class="k-sub mono">R</text>
+
+    <!-- Row 2: Q S D F G ... J K L -->
+    <rect x="18" y="62" width="66" height="54" class="key-flight"/>
+    <text x="78" y="75" class="k-alt mono">A</text>
+    <text x="51" y="87" class="k-main mono">Q</text>
+    <text x="51" y="104" class="k-tag" fill="#7dd3fc">Gauche</text>
+
+    <rect x="92" y="62" width="66" height="54" class="key-flight"/>
+    <text x="125" y="87" class="k-main mono">S</text>
+    <text x="125" y="104" class="k-tag" fill="#7dd3fc">Bas</text>
+
+    <rect x="166" y="62" width="66" height="54" class="key-flight"/>
+    <text x="199" y="87" class="k-main mono">D</text>
+    <text x="199" y="104" class="k-tag" fill="#7dd3fc">Droite</text>
+
+    <rect x="240" y="62" width="60" height="54" class="key-combat"/>
+    <text x="270" y="87" class="k-main mono">F</text>
+    <text x="270" y="104" class="k-tag" fill="#fda4af">Tir</text>
+
+    <rect x="308" y="62" width="60" height="54" class="key-combat"/>
+    <text x="338" y="87" class="k-main mono">G</text>
+    <text x="338" y="104" class="k-tag" fill="#fda4af">Homing</text>
+
+    <rect x="386" y="62" width="60" height="54" class="key-combat"/>
+    <text x="416" y="87" class="k-main mono">J</text>
+    <text x="416" y="104" class="k-tag" fill="#fda4af">Tir</text>
+
+    <rect x="454" y="62" width="60" height="54" class="key-combat"/>
+    <text x="484" y="87" class="k-main mono">K</text>
+    <text x="484" y="104" class="k-tag" fill="#fda4af">Homing</text>
+
+    <rect x="522" y="62" width="60" height="54" class="key-combat"/>
+    <text x="552" y="87" class="k-main mono">L</text>
+    <text x="552" y="104" class="k-tag" fill="#fda4af">Bombe</text>
+
+    <!-- Row 3: X C V B N M -->
+    <rect x="48" y="124" width="54" height="48" class="key-bg"/>
+    <text x="75" y="144" class="k-main mono">X</text>
+    <text x="75" y="160" class="k-sub">Radio</text>
+
+    <rect x="110" y="124" width="68" height="48" class="key-thrust"/>
+    <text x="144" y="144" class="k-main mono">C</text>
+    <text x="144" y="160" class="k-tag" fill="#fcd34d">Aérofrein</text>
+
+    <rect x="186" y="124" width="54" height="48" class="key-bg"/>
+    <text x="213" y="144" class="k-main mono">V</text>
+    <text x="213" y="160" class="k-sub">Mute</text>
+
+    <rect x="248" y="124" width="66" height="48" class="key-combat"/>
+    <text x="281" y="144" class="k-main mono">B</text>
+    <text x="281" y="160" class="k-tag" fill="#fda4af">Bombe</text>
+
+    <rect x="322" y="124" width="54" height="48" class="key-bg"/>
+    <text x="349" y="144" class="k-main mono">N</text>
+    <text x="349" y="160" class="k-sub">BGM</text>
+
+    <rect x="384" y="124" width="76" height="48" class="key-flight"/>
+    <text x="422" y="144" class="k-main mono">M</text>
+    <text x="422" y="160" class="k-tag" fill="#7dd3fc">Visée Souris</text>
+
+    <!-- Spacebar -->
+    <rect x="74" y="182" width="386" height="44" class="key-thrust"/>
+    <text x="267" y="201" class="k-main mono">ESPACE</text>
+    <text x="267" y="216" class="k-tag" fill="#fcd34d">Turbo Boost · Passer cinématique</text>
+
+    <!-- Arrows -->
+    <g transform="translate(500, 128)">
+      <rect x="48" y="0" width="44" height="44" class="key-flight"/>
+      <text x="70" y="27" class="k-main">↑</text>
+      <rect x="0" y="50" width="44" height="44" class="key-flight"/>
+      <text x="22" y="77" class="k-main">←</text>
+      <rect x="48" y="50" width="44" height="44" class="key-flight"/>
+      <text x="70" y="77" class="k-main">↓</text>
+      <rect x="96" y="50" width="44" height="44" class="key-flight"/>
+      <text x="118" y="77" class="k-main">→</text>
+      <text x="70" y="109" class="k-sub">Vol alternatif</text>
+    </g>
+
+    <!-- Bank / Roll hint pill -->
+    <rect x="284" y="4" width="380" height="46" rx="8" fill="#091f1b" stroke="#10b981" stroke-opacity="0.5"/>
+    <text x="298" y="22" class="lbl" fill="#6ee7b7">Wing Bank &amp; Barrel Roll (A / E ou Q / E)</text>
+    <text x="298" y="39" class="lbl-dim">Maintien : inclin. ±81° (OBB -74 %) · Double appui ×2 : Roll</text>
+  </g>
+
+  <!-- Vertical Divider -->
+  <line x1="706" y1="74" x2="706" y2="386" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+  <!-- Mouse Panel -->
+  <g transform="translate(718, 76)">
+    <text x="112" y="14" class="lbl" text-anchor="middle" fill="#f1f5f9">SOURIS</text>
+    <text x="112" y="30" class="lbl-dim" text-anchor="middle">Mode Visée activé via M</text>
+
+    <!-- Mouse Body -->
+    <g transform="translate(62, 54)">
+      <rect x="0" y="0" width="100" height="146" rx="46" fill="#162238" stroke="#475569" stroke-width="2"/>
+      <!-- LMB -->
+      <path d="M 48 2 L 46 2 A 44 44 0 0 0 2 46 L 2 64 L 48 64 Z" fill="#351422" stroke="#fb7185" stroke-width="1.6"/>
+      <!-- RMB -->
+      <path d="M 52 2 L 54 2 A 44 44 0 0 1 98 46 L 98 64 L 52 64 Z" fill="#351422" stroke="#fb7185" stroke-width="1.6"/>
+      <!-- Wheel -->
+      <rect x="43" y="22" width="14" height="30" rx="7" fill="#33220a" stroke="#f59e0b" stroke-width="1.6"/>
+      <line x1="2" y1="64" x2="98" y2="64" stroke="#475569" stroke-width="1.4"/>
+      <text x="25" y="46" class="k-tag mono" fill="#fda4af">LMB</text>
+      <text x="75" y="46" class="k-tag mono" fill="#fda4af">RMB</text>
+      <!-- Center badge -->
+      <text x="50" y="106" class="k-sub">Visée libre</text>
+      <text x="50" y="121" class="k-sub">+ Orbite Photo</text>
+    </g>
+
+    <!-- Mouse Callouts -->
+    <g transform="translate(0, 218)">
+      <rect x="0" y="0" width="224" height="24" rx="5" fill="#162238" stroke="#fb7185" stroke-opacity="0.6"/>
+      <text x="10" y="16" class="lbl-dim"><tspan fill="#fda4af" font-weight="700">LMB</tspan> · Tir laser continu</text>
+
+      <rect x="0" y="30" width="224" height="24" rx="5" fill="#162238" stroke="#fb7185" stroke-opacity="0.6"/>
+      <text x="10" y="46" class="lbl-dim"><tspan fill="#fda4af" font-weight="700">RMB</tspan> · Hold Homing / Bref Bombe</text>
+
+      <rect x="0" y="60" width="224" height="24" rx="5" fill="#162238" stroke="#f59e0b" stroke-opacity="0.6"/>
+      <text x="10" y="76" class="lbl-dim"><tspan fill="#fcd34d" font-weight="700">Molette</tspan> · Bombe / Zoom Photo</text>
+    </g>
+  </g>
+</svg>

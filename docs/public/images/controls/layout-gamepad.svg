@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 410" width="960" height="410" role="img" aria-label="Iron Bastion — Mapping Manette PlayStation DualShock et Xbox">
+  <defs>
+    <linearGradient id="bg-gp" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <style>
+      text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .title { fill: #f1f5f9; font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+      .sub { fill: #94a3b8; font-size: 11px; }
+      .card { fill: #131e33; stroke-width: 1.4; rx: 7; }
+      .c-head { font-size: 11.5px; font-weight: 700; }
+      .c-body { fill: #cbd5e1; font-size: 10.5px; }
+      .wire { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      .btn-lbl { fill: #f8fafc; font-size: 11px; font-weight: 700; text-anchor: middle; }
+      .btn-sm { fill: #94a3b8; font-size: 8.5px; font-weight: 700; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="956" height="406" rx="14" fill="url(#bg-gp)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="title">MANETTE — PLAYSTATION (DUALSHOCK / DUALSENSE) &amp; XBOX</text>
+  <text x="24" y="47" class="sub">Détection à chaud W3C Gamepad API · Glyphes dynamiques PS / Xbox · Retour haptique dual-rumble</text>
+
+  <!-- Controller Silhouette (centered at x=480, y=225) -->
+  <g transform="translate(310, 108)">
+    <!-- Triggers L2 / R2 -->
+    <rect x="46" y="0" width="58" height="16" rx="6" fill="#33220a" stroke="#f59e0b" stroke-width="1.6"/>
+    <text x="75" y="12" class="btn-sm mono" fill="#fcd34d">L2 / LT</text>
+    <rect x="236" y="0" width="58" height="16" rx="6" fill="#33220a" stroke="#f59e0b" stroke-width="1.6"/>
+    <text x="265" y="12" class="btn-sm mono" fill="#fcd34d">R2 / RT</text>
+
+    <!-- Bumpers L1 / R1 -->
+    <rect x="38" y="20" width="74" height="18" rx="7" fill="#0a2e26" stroke="#34d399" stroke-width="1.6"/>
+    <text x="75" y="33" class="btn-sm mono" fill="#6ee7b7">L1 / LB</text>
+    <rect x="228" y="20" width="74" height="18" rx="7" fill="#0a2e26" stroke="#34d399" stroke-width="1.6"/>
+    <text x="265" y="33" class="btn-sm mono" fill="#6ee7b7">R1 / RB</text>
+
+    <!-- Main Body -->
+    <path d="M 68 42 L 272 42 C 308 42 328 74 332 116 L 338 184 C 340 212 318 228 294 220 C 276 214 264 186 248 164 L 92 164 C 76 186 64 214 46 220 C 22 228 0 212 2 184 L 8 116 C 12 74 32 42 68 42 Z"
+          fill="url(#shell)" stroke="#475569" stroke-width="2"/>
+
+    <!-- Touchpad -->
+    <rect x="128" y="50" width="84" height="44" rx="7" fill="#162238" stroke="#a78bfa" stroke-width="1.4"/>
+    <text x="170" y="75" class="btn-sm" fill="#c4b5fd">TOUCHPAD</text>
+
+    <!-- SHARE & OPTIONS -->
+    <rect x="106" y="56" width="14" height="22" rx="5" fill="#22183b" stroke="#a78bfa" stroke-width="1.4"/>
+    <rect x="220" y="56" width="14" height="22" rx="5" fill="#22183b" stroke="#a78bfa" stroke-width="1.4"/>
+
+    <!-- D-Pad -->
+    <g transform="translate(50, 74)">
+      <path d="M 16 0 H 32 V 16 H 48 V 32 H 32 V 48 H 16 V 32 H 0 V 16 H 16 Z" fill="#0c2a42" stroke="#38bdf8" stroke-width="1.6"/>
+    </g>
+
+    <!-- Left Stick -->
+    <circle cx="118" cy="136" r="24" fill="#0c2a42" stroke="#38bdf8" stroke-width="2"/>
+    <circle cx="118" cy="136" r="14" fill="#163c5c" stroke="#7dd3fc" stroke-width="1.2"/>
+    <text x="118" y="140" class="btn-lbl mono">L</text>
+
+    <!-- Right Stick -->
+    <circle cx="222" cy="136" r="24" fill="#22183b" stroke="#a78bfa" stroke-width="2"/>
+    <circle cx="222" cy="136" r="14" fill="#312254" stroke="#c4b5fd" stroke-width="1.2"/>
+    <text x="222" y="140" class="btn-lbl mono">R</text>
+
+    <!-- Face Buttons -->
+    <!-- Triangle / Y -->
+    <circle cx="268" cy="74" r="13" fill="#22183b" stroke="#a78bfa" stroke-width="1.8"/>
+    <text x="268" y="78" class="btn-lbl">△</text>
+    <!-- Circle / B -->
+    <circle cx="294" cy="98" r="13" fill="#351422" stroke="#fb7185" stroke-width="1.8"/>
+    <text x="294" y="102" class="btn-lbl">○</text>
+    <!-- Cross / A -->
+    <circle cx="268" cy="122" r="13" fill="#351422" stroke="#fb7185" stroke-width="1.8"/>
+    <text x="268" y="126" class="btn-lbl">×</text>
+    <!-- Square / X -->
+    <circle cx="242" cy="98" r="13" fill="#351422" stroke="#fb7185" stroke-width="1.8"/>
+    <text x="242" y="102" class="btn-lbl">□</text>
+  </g>
+
+  <!-- LEFT CALLOUTS -->
+  <!-- L2 / LT -->
+  <polyline points="266,94 334,94 356,116" class="wire" stroke="#f59e0b"/>
+  <rect x="24" y="70" width="242" height="48" class="card" stroke="#f59e0b"/>
+  <text x="36" y="89" class="c-head mono" fill="#fcd34d">L2 / LT — Aérofrein analogique</text>
+  <text x="36" y="106" class="c-body">Progressif 0..1 (DZ 8 %) · Zoom - Photo</text>
+
+  <!-- L1 / LB -->
+  <polyline points="266,154 328,154 348,137" class="wire" stroke="#34d399"/>
+  <rect x="24" y="130" width="242" height="48" class="card" stroke="#34d399"/>
+  <text x="36" y="149" class="c-head mono" fill="#6ee7b7">L1 / LB — Bank &amp; Roll Gauche</text>
+  <text x="36" y="166" class="c-body">Maintien : Bank ±81° · 2× : Barrel Roll</text>
+
+  <!-- SHARE / VIEW -->
+  <polyline points="266,204 316,204 342,160 416,170" class="wire" stroke="#a78bfa"/>
+  <rect x="24" y="190" width="242" height="48" class="card" stroke="#a78bfa"/>
+  <text x="36" y="209" class="c-head mono" fill="#c4b5fd">SHARE (VIEW) / Touchpad</text>
+  <text x="36" y="226" class="c-body">Mode Photo · Masquer HUD (Photo)</text>
+
+  <!-- Stick L / D-Pad -->
+  <polyline points="266,282 360,282 404,254" class="wire" stroke="#38bdf8"/>
+  <rect x="24" y="256" width="242" height="54" class="card" stroke="#38bdf8"/>
+  <text x="36" y="275" class="c-head mono" fill="#7dd3fc">Stick L / D-Pad — Vol &amp; Menus</text>
+  <text x="36" y="292" class="c-body">Steer X/Y (DZ 18 %, x^1.25)</text>
+  <text x="36" y="305" class="sub">Grille 2D écran titre &amp; sliders réglages</text>
+
+  <!-- RIGHT CALLOUTS -->
+  <!-- R2 / RT -->
+  <polyline points="694,94 626,94 604,116" class="wire" stroke="#f59e0b"/>
+  <rect x="694" y="70" width="242" height="48" class="card" stroke="#f59e0b"/>
+  <text x="706" y="89" class="c-head mono" fill="#fcd34d">R2 / RT — Turbo Boost analog.</text>
+  <text x="706" y="106" class="c-body">Progressif 0..1 · Zoom + Mode Photo</text>
+
+  <!-- R1 / RB -->
+  <polyline points="694,154 632,154 612,137" class="wire" stroke="#34d399"/>
+  <rect x="694" y="130" width="242" height="48" class="card" stroke="#34d399"/>
+  <text x="706" y="149" class="c-head mono" fill="#6ee7b7">R1 / RB — Bank &amp; Roll Droit</text>
+  <text x="706" y="166" class="c-body">Maintien : Bank ±81° · 2× : Barrel Roll</text>
+
+  <!-- OPTIONS / MENU -->
+  <polyline points="694,200 644,200 618,160 544,170" class="wire" stroke="#a78bfa"/>
+  <rect x="694" y="186" width="242" height="42" class="card" stroke="#a78bfa"/>
+  <text x="706" y="204" class="c-head mono" fill="#c4b5fd">OPTIONS (MENU) — Pause</text>
+  <text x="706" y="220" class="c-body">Menu Pause / Reprendre / Quitter Photo</text>
+
+  <!-- Face Buttons Card -->
+  <polyline points="694,280 622,280 612,216" class="wire" stroke="#fb7185"/>
+  <rect x="694" y="236" width="242" height="104" class="card" stroke="#fb7185"/>
+  <text x="706" y="255" class="c-head mono" fill="#fda4af">BOUTONS D'ACTION (PS / Xbox)</text>
+  <text x="706" y="274" class="c-body"><tspan fill="#fda4af" font-weight="700">× (A)</tspan> · Tir laser (hold) / Skip ciném.</text>
+  <text x="706" y="292" class="c-body"><tspan fill="#fda4af" font-weight="700">□ (X)</tspan> · Homing (hold → relâcher)</text>
+  <text x="706" y="310" class="c-body"><tspan fill="#fda4af" font-weight="700">○ (B)</tspan> · Nova Bomb / Retour menu</text>
+  <text x="706" y="328" class="c-body"><tspan fill="#c4b5fd" font-weight="700">△ (Y)</tspan> · Fermer radio / Réglages</text>
+
+  <!-- Bottom center Stick R & Rumble -->
+  <polyline points="532,268 532,350" class="wire" stroke="#a78bfa"/>
+  <rect x="236" y="350" width="488" height="44" class="card" stroke="#475569"/>
+  <text x="480" y="369" class="c-head" text-anchor="middle" fill="#e2e8f0">Stick R (Orbite Photo) · L3/R3 (HUD / Reset) · Dual-Rumble</text>
+  <text x="480" y="385" class="sub" text-anchor="middle">Vibrations différenciées : arrachement, choc, dégât, roll, lock, bombe</text>
+</svg>

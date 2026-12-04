@@ -4,6 +4,8 @@ Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** 
 
 ## Clavier & Souris (Desktop / AZERTY & QWERTY)
 
+![Mapping Clavier AZERTY/QWERTY et Souris](/images/controls/layout-keyboard-mouse.svg)
+
 ### Navigation menus (écran titre, pause/réglages et fin de mission)
 
 - `1` à `6` : lancement direct des secteurs (`1` Sector 01 Corridor, `2` Red Canyon, `3` Guiana Amazon) ou des boss (`4` Canyon Goliath, `5` Mecha-Boa, `6` Iron Bastion).
@@ -25,6 +27,8 @@ Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** 
 
 ## Contrôles Tactiles (Android / iOS)
 
+![Mapping Tactile Mobile Paysage](/images/controls/layout-mobile-touch.svg)
+
 - **Détection automatique** via `(pointer: coarse)` ou au premier événement tactile ; forçage possible via `?touch=1`. Lorsqu'une manette Bluetooth active envoie une commande sur mobile, l'overlay tactile se masque automatiquement (`autoFire` coupé) et réapparaît instantanément au premier toucher d'écran.
 - **Joystick virtuel flottant** : zone morte radiale `14 %`, courbe `x^1.25`, configurable côté gauche ou droit (mode gaucher dans `PAUSED → CONTROLS`).
 - **Boutons & gestes ISO** :
@@ -35,6 +39,8 @@ Ce guide décrit les méthodes de pilotage ISO supportées par **Iron Bastion** 
 - **Shell immersif** : passage automatique en plein écran, verrouillage paysage (`screen.orientation.lock('landscape')`) et `navigator.wakeLock`.
 
 ## Manette Standard — DualShock 4 (PS4) / DualSense / Xbox (Gamepad API)
+
+![Mapping Manette PlayStation DualShock et Xbox](/images/controls/layout-gamepad.svg)
 
 Détection automatique à chaud ou dès le premier input sur une manette déjà branchée, avec profil de glyphes dynamiques (`src/core/gamepadProfile.js`) : **PlayStation** (`× ○ □ △ / L1 R1 L2 R2 / SHARE / OPTIONS`, badge `DUALSHOCK`) ou **Xbox / Générique** (`A B X Y / LB RB LT RT / VIEW / MENU`, badge `GAMEPAD`).
 
