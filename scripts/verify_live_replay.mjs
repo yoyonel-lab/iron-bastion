@@ -395,8 +395,8 @@ async function runCampaignProof(url) {
       call,
       `(async () => {
       const g = window.__IRON_BASTION__;
-      const res = await fetch('replays/campaign.replay.json', { cache: 'no-store' });
-      const data = await res.json();
+      const res = await fetch('replays/campaign.ibr2', { cache: 'no-store' });
+      const data = await g.replayRecorder.decodeReplayBytes(await res.arrayBuffer());
       g.replayRecorder.startRecording({
         driveFromReplayData: data,
         debrisBudgetMode: 'desktop',

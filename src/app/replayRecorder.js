@@ -1,4 +1,4 @@
-import { createReplayPlayer } from '../core/replay.js';
+import { createIbr2Player, createReplayPlayer } from '../core/replay.js';
 import {
   IBR2_BYTES_PER_TICK,
   IBR2_MAX_IMPORT_BYTES,
@@ -215,6 +215,7 @@ export function createReplayRecorder({
   let replayPrevLock = false;
   let lastTrackedLevel = 1;
   let driver = null;
+  let driverIsIbr2 = false;
   let pauseAtTicks = null;
   let pendingPauseTick = null;
   let afterTickCb = typeof onAfterTick === 'function' ? onAfterTick : null;
@@ -260,10 +261,11 @@ export function createReplayRecorder({
     const bombPulse = state.bombs < beforeBombs;
     if (!keep && totalTargetTicks === 0) totalTargetTicks = tick + 1;
 
-    const steer = resolveRawSteerInput(keys, state);
-    const bank = resolveRawBankInput(keys, state);
-    const boost = keys.has('Space') ? 1 : state.padBoost || 0;
-    const brake = keys.has('KeyC') ? 1 : state.padBrake || 0;
+    const useTick = driverIsIbr2 && Boolean(state.tickInput?.active);
+    const steer = useTick ? { x: state.tickInput.sx, y: state.tickInput.sy } : resolveRawSteerInput(keys, state);
+    const bank = useTick ? state.tickInput.bank || 0 : resolveRawBankInput(keys, state);
+    const boost = useTick ? state.tickInput.boost || 0 : keys.has('Space') ? 1 : state.padBoost || 0;
+    const brake = useTick ? state.tickInput.brake || 0 : keys.has('KeyC') ? 1 : state.padBrake || 0;
 
     const sxQ = quantizeAxis(steer.x);
     const syQ = quantizeAxis(steer.y);
@@ -276,10 +278,11 @@ export function createReplayRecorder({
   }
 
   function commitHumanLiveTick(shouldRecord) {
-    const steer = resolveRawSteerInput(keys, state);
-    const bank = resolveRawBankInput(keys, state);
-    const boost = keys.has('Space') ? 1 : state.padBoost || 0;
-    const brake = keys.has('KeyC') ? 1 : state.padBrake || 0;
+    const useTick = driverIsIbr2 && Boolean(state.tickInput?.active);
+    const steer = useTick ? { x: state.tickInput.sx, y: state.tickInput.sy } : resolveRawSteerInput(keys, state);
+    const bank = useTick ? state.tickInput.bank || 0 : resolveRawBankInput(keys, state);
+    const boost = useTick ? state.tickInput.boost || 0 : keys.has('Space') ? 1 : state.padBoost || 0;
+    const brake = useTick ? state.tickInput.brake || 0 : keys.has('KeyC') ? 1 : state.padBrake || 0;
     tickInputQueue.commitLiveTick({
       steerX: steer.x,
       steerY: steer.y,
@@ -499,7 +502,8 @@ export function createReplayRecorder({
     pauseAtTicks = opts.pauseAtTicks?.length ? new Set(opts.pauseAtTicks) : null;
 
     const drvData = opts.driveFromReplayData || null;
-    driver = drvData ? createReplayPlayer(drvData) : null;
+    driverIsIbr2 = Boolean(drvData && drvData.format === 'IBR2');
+    driver = drvData ? (driverIsIbr2 ? createIbr2Player(drvData) : createReplayPlayer(drvData)) : null;
     seed = (opts.seed ?? drvData?.seed ?? generateRunSeed()) >>> 0;
     startLevel = opts.startLevel ?? drvData?.startLevel ?? 1;
     lastTrackedLevel = startLevel;

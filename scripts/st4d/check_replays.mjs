@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
- * Fast headless verification of committed `replays/*.replay.json` files:
- *  - Validates human motor compliance (`validateHumanReplay`)
- *  - Replays each file from scratch on the real 60Hz engine (`createReplayPlayer`)
+ * Fast headless verification of committed `replays/*.ibr2` files:
+ *  - Validates binary CRC32 + human motor compliance (`validateHumanReplay`)
+ *  - Replays each file from scratch on the real 60Hz engine (`createIbr2Player`)
  *  - Asserts exact 0-diff parity against `expected` stats and 100% All-Kill + All-Bonus + 0 deaths
  *
  * Usage: node scripts/st4d/check_replays.mjs
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readIbr2FileSync } from '../lib/read_ibr2.mjs';
 import { verifyReplayHeadless } from './solve_100pct.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -19,13 +20,13 @@ const REPLAY_DIR = path.join(ROOT, 'replays');
 export function checkAllReplays() {
   if (!existsSync(REPLAY_DIR)) return { ok: false, results: [], error: 'replays_dir_missing' };
   const files = readdirSync(REPLAY_DIR)
-    .filter((f) => f.endsWith('.replay.json'))
+    .filter((f) => f.endsWith('.ibr2'))
     .sort();
   if (files.length === 0) return { ok: false, results: [], error: 'no_replay_files' };
 
   const results = [];
   for (const f of files) {
-    const data = JSON.parse(readFileSync(path.join(REPLAY_DIR, f), 'utf8'));
+    const data = readIbr2FileSync(path.join(REPLAY_DIR, f));
     const { actual, audit } = verifyReplayHeadless(data);
     const exp = data.expected || {};
     const parityOk =

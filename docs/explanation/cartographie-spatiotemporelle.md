@@ -7,7 +7,7 @@ Modélisation volumique de la frame de manœuvre extrudée le long du temps pour
 
 ## 1. Principe directeur : zéro constante statique
 
-Toute grandeur quantitative est produite par l'exécution du code réel du jeu (`src/`) et consommée dynamiquement depuis `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.json` :
+Toute grandeur quantitative est produite par l'exécution du code réel du jeu (`src/`) et consommée dynamiquement depuis `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.bin` :
 
 | Provenance | Définition | Garantie |
 | :--- | :--- | :--- |
@@ -19,7 +19,7 @@ Toute grandeur quantitative est produite par l'exécution du code réel du jeu (
 ```mermaid
 flowchart LR
   SRC["src/ (moteur réel)"] -->|"probes + scans"| C["docs/data/st4d.constants.json"]
-  BOOT["scripts/st4d/bootstrap.mjs<br/>simulation headless 3 secteurs"] -->|"stepPhysics(FIXED_DT)"| T["docs/public/data/st4d.telemetry.json"]
+  BOOT["scripts/st4d/bootstrap.mjs<br/>simulation headless 3 secteurs"] -->|"stepPhysics(FIXED_DT)"| T["docs/public/data/st4d.telemetry.bin"]
   C --> V["ThreeSt4dViewer.vue &amp; St4dConstantsPanel.vue"]
   T --> V
   V --> M["Diagnostics : Pacing, Zones mortes, Murs"]
@@ -53,7 +53,7 @@ flowchart TD
 
 ## 3. Valeurs extraites en direct du moteur
 
-Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.json` :
+Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/public/data/st4d.telemetry.bin` :
 
 <St4dConstantsPanel />
 
@@ -67,13 +67,13 @@ Le tableau ci-dessous lit directement `docs/data/st4d.constants.json` et `docs/p
 - **Zones mortes** : enveloppe des poches continues libres `>= τ_safe` (`8 s` par défaut) sur `collOcc`, dilatée par la vraie OOBBox vaisseau (`SHIP_HITBOX` `hx=3.59, hy=0.80, cy=+0.41`) contre les AABox exactes des obstacles, extraite en isosurface Surface Nets avec isolignes (`Δt = 2 s`, `Δy = 3 u`) et contour Fresnel.
 - **Murs d'injustice** : occupation sur `collOcc` dilatée par `SHIP_HITBOX`, puis flood-fill 4-connexe de la plus grande région libre (alerte si `< 15 %`).
 - **Isolation GPU d'intervalle `[t..B]` (`applyAbDimming`)** : les matériaux WebGL2 injectent la position monde `vSt4dWorldPos` via `onBeforeCompile` (`uRangeMinZ`, `uRangeMaxZ`, `uOutFactor = 0.08`, `uContours`). En sélection `2 slices` (`[A..B]`), le passage de lecture fait glisser `uRangeMinZ` avec `playhead` (`max(A, t)`) et place un quad de borne orange à `B` afin d'isoler dynamiquement la fenêtre active à coût CPU nul.
-- **Limites connues du modèle** : la sonde de télémétrie vole à plat (roulis/tangage nuls, sans arme ni nova) et `st4d.telemetry.json` n'encode pas les 10 anneaux du corps du `Mecha-Boa` (Secteur 03, Phase 2 — seule sa tête `fr.boss` est tamponnée).
+- **Limites connues du modèle** : la sonde de télémétrie vole à plat (roulis/tangage nuls, sans arme ni nova) et `st4d.telemetry.bin` n'encode pas les 10 anneaux du corps du `Mecha-Boa` (Secteur 03, Phase 2 — seule sa tête `fr.boss` est tamponnée).
 
 ## 5. Régénération & CI (Taskfile)
 
 ```bash
 task st4d:extract   # Probes + scans -> docs/data/st4d.constants.json
-task st4d:replay    # Ré-simulation 3 secteurs -> docs/public/data/st4d.telemetry.json
+task st4d:replay    # Ré-simulation 3 secteurs -> docs/public/data/st4d.telemetry.bin
 task st4d:sync      # Chaîne complète extract + replay
 ```
 

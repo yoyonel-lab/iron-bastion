@@ -175,7 +175,7 @@ tasks:
       - node ./scripts/st4d/audit_100pct.mjs
 
   replay:solve:
-    desc: Résoudre et générer les séquences d'inputs humains 100% (replays/*.replay.json + replays/SUMMARY.md)
+    desc: Résoudre et générer les séquences d'inputs humains 100% (replays/*.ibr2 + replays/*.trace.bin + replays/SUMMARY.md)
     cmds:
       - node ./scripts/st4d/solve_100pct.mjs {{.CLI_ARGS}}
 
@@ -273,19 +273,19 @@ tasks:
       - node ./scripts/inspect_ibr2.mjs --source "{{.SOURCE}}" --view "{{.VIEW}}" --out-dir "{{.INSPECT_DIR}}" {{if .FILE}}--file "{{.FILE}}"{{end}} {{if .SECTOR}}--sector "{{.SECTOR}}"{{end}} {{.CLI_ARGS}}
 
   replay:reference:build:
-    desc: Générer l'étalon binaire déterministe replays/campaign.reference.ibr2 (15 288 ticks, S1–S3, checkpoints 192 o S2/S3) depuis replays/campaign.replay.json
+    desc: Régénérer/vérifier l'étalon binaire déterministe replays/campaign.ibr2 (15 288 ticks, S1–S3, checkpoints 192 o S2/S3)
     cmds:
       - node --no-warnings=ExperimentalWarning ./scripts/build_reference_ibr2.mjs {{.CLI_ARGS}}
 
   replay:inspect:demo:
-    desc: Ouvrir l'inspecteur TUI IBR2 directement sur l'étalon campagne 3 secteurs (replays/campaign.reference.ibr2)
+    desc: Ouvrir l'inspecteur TUI IBR2 directement sur l'étalon campagne 3 secteurs (replays/campaign.ibr2)
     interactive: true
     vars:
       VIEW: '{{.VIEW | default "auto"}}'
     cmds:
       - task: replay:inspect
         vars:
-          FILE: "replays/campaign.reference.ibr2"
+          FILE: "replays/campaign.ibr2"
           VIEW: "{{.VIEW}}"
 
   replay:demo:cast:
@@ -295,7 +295,7 @@ tasks:
       COLS: '{{.COLS | default "118"}}'
       ROWS: '{{.ROWS | default "32"}}'
     cmds:
-      - python3 ./scripts/record_tui_cast.py --out "{{.CAST_OUT}}" --file replays/campaign.reference.ibr2 --cols "{{.COLS}}" --rows "{{.ROWS}}" {{.CLI_ARGS}}
+      - python3 ./scripts/record_tui_cast.py --out "{{.CAST_OUT}}" --file replays/campaign.ibr2 --cols "{{.COLS}}" --rows "{{.ROWS}}" {{.CLI_ARGS}}
 
   replay:demo:play:
     desc: Rejouer dans le terminal la capture asciinema v2 de l'inspecteur TUI IBR2 (SPEED=1)
@@ -411,7 +411,7 @@ tasks:
       TARGET: '{{.TARGET | default "sector1"}}'
       ANALYSIS: '{{.ANALYSIS | default "1"}}'
     cmds:
-      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.replay.json&analysis={{.ANALYSIS}}"
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.ibr2&analysis={{.ANALYSIS}}"
 
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
@@ -589,7 +589,7 @@ tasks:
       - node ./scripts/sanitize_docs.mjs --fix
 
   perf:db:rebuild:
-    desc: Reconstruire benchmarks/benchmarks.sqlite et docs/data/benchmarks-history.json depuis les JSON archivés
+    desc: Reconstruire benchmarks/benchmarks.sqlite et docs/public/data/benchmarks-history.bin depuis les JSON archivés
     vars:
       SKILL_DIR: '{{.ANDROID_PROFILER_DIR | default "$HOME/.gemini/config/skills/android-game-profiler"}}'
     cmds:
@@ -872,7 +872,7 @@ tasks:
       - node ./scripts/st4d/extract_constants.mjs
 
   st4d:replay:
-    desc: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/public/data/st4d.telemetry.json
+    desc: Exécuter la ré-simulation headless déterministe (Secteurs 1, 2, 3) vers docs/public/data/st4d.telemetry.bin
     cmds:
       - node ./scripts/st4d/headless_replay.mjs
 

@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 import { GAME_STATE } from '../src/core/gameFsm.js';
-import { createReplayPlayer } from '../src/core/replay.js';
+import { createIbr2Player } from '../src/core/replay.js';
 import { createPrng, getRngStates, installDeterministicRng, restoreRngStates } from '../src/core/rng.js';
 import {
   SECTOR_CHECKPOINT_BYTES,
@@ -19,8 +18,9 @@ import { createCheckpointStore, createChunkedSeeker } from '../src/app/replaySee
 import { createReplayController } from '../src/app/replayController.js';
 import { createReplayRecorder } from '../src/app/replayRecorder.js';
 import { createReplayBar, formatReplayTime } from '../src/ui/replayBar.js';
+import { readIbr2FileSync } from '../scripts/lib/read_ibr2.mjs';
 
-const CAMPAIGN_DATA = JSON.parse(fs.readFileSync('replays/campaign.replay.json', 'utf8'));
+const CAMPAIGN_DATA = readIbr2FileSync('replays/campaign.ibr2');
 
 function makeMockElement(tag) {
   const listeners = new Map();
@@ -246,8 +246,8 @@ test('rng & bgmLogical & replayPlayer.seekCursor: deterministic state save/resto
   assert.equal(afterBgm.trackKey, 'phase1');
   assert.ok(Math.abs(afterBgm.songTimeSec - 0.5) < 1e-6);
 
-  // createReplayPlayer.seekCursor
-  const p = createReplayPlayer(CAMPAIGN_DATA);
+  // createIbr2Player.seekCursor
+  const p = createIbr2Player(CAMPAIGN_DATA);
   p.seekCursor(0, false);
   assert.equal(p.getStatus().tick, 0);
   p.seekCursor(5000, true);

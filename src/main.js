@@ -8,7 +8,7 @@ import { createCommandBus, CMD } from './core/commandBus.js';
 import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from './core/sessionFsm.js';
 import { createOutbox } from './core/outbox.js';
 import { createTickInputQueue } from './core/tickInputQueue.js';
-import { hasSavedLocalReplay, parseCloudReplayParam } from './core/replayFormat.js';
+import { decompressReplayBinary, hasSavedLocalReplay, parseCloudReplayParam } from './core/replayFormat.js';
 import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createDynamicResScaler } from './app/dynamicResScaler.js';
@@ -59,7 +59,7 @@ import { createHaptics } from './input/haptics.js';
 import { createTouchControls } from './input/touchControls.js';
 import { createGamepadController } from './input/gamepad.js';
 
-const ATTRACT_REPLAY_URL = 'replays/campaign.replay.json';
+const ATTRACT_REPLAY_URL = 'replays/campaign.ibr2';
 
 function tagSceneryOwner(gpuManager, list, owner, scope) {
   if (!gpuManager || !list) return;
@@ -166,11 +166,14 @@ function buildWorldEntities(gfx) {
 
 async function resolveAttractReplayData() {
   try {
+    let raw = null;
     if (window.__CAMPAIGN_REPLAY_PROMISE__) {
-      return await window.__CAMPAIGN_REPLAY_PROMISE__;
+      raw = await window.__CAMPAIGN_REPLAY_PROMISE__;
+    } else {
+      const res = await fetch(ATTRACT_REPLAY_URL);
+      raw = res.ok ? await res.arrayBuffer() : null;
     }
-    const res = await fetch(ATTRACT_REPLAY_URL);
-    return res.ok ? await res.json() : null;
+    return raw ? await decompressReplayBinary(raw) : null;
   } catch {
     return null;
   }

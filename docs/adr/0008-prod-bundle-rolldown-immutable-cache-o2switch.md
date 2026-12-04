@@ -9,8 +9,8 @@ Jusqu'à cette décision, Iron Bastion déployait directement les sources ESM br
 
 - `131` fichiers `src/**/*.js` (`2 147.6 KB` raw) + `vendor/three/build/three.module.js` non minifié et non tree-shaké (`1 283.9 KB` raw), entraînant `123` requêtes HTTP JS au démarrage et un waterfall ESM résiduel (~80 modules non préchargés).
 - `.htaccess` appliquait `Cache-Control: public, max-age=60, must-revalidate` sur `.js`/`.css`, provoquant ~120 requêtes conditionnelles `304` après 60 s faute de noms de fichiers hashés.
-- En production live, `assets/gi/sectors.gi.bin` (`372.5 KB` local) et `replays/campaign.replay.json` (`126.0 KB` local) étaient servis **sans compression** (`content-encoding` absent) et sans `Cache-Control`.
-- Les fichiers de debug `replays/*.trace.json` (`177 KB`) étaient synchronisés inutilement en production.
+- En production live, `assets/gi/sectors.gi.bin` (`372.5 KB` local) et le replay embarqué (historiquement JSON `126.0 KB`, migré en `replays/campaign.ibr2` `17.9 KB` binaire gzippé) étaient servis **sans compression** (`content-encoding` absent) et sans `Cache-Control`.
+- Les fichiers de debug `replays/*.trace.bin` (historiquement `*.trace.json` `177 KB`) étaient synchronisés inutilement en production.
 
 ## 2. Options évaluées
 
@@ -24,7 +24,7 @@ Jusqu'à cette décision, Iron Bastion déployait directement les sources ESM br
   - Bundle multi-entry Rolldown (`src/main.js` + module inline extrait de `bgm.html`) avec tree-shaking, minification ES, split `vendor-three-[hash].js` + chunk partagé `SoundEngine-[hash].js` et conservation des `11` chunks dynamiques lazy (`level2BgmData`, `shadowDebugger`, `giInspector`, `st4dDebugOverlay`, `vramAudit`, etc.).
   - Concaténation + minification CSS (`tokens.css` + `components.css` + `main.css` → `assets/app-[hash].css`).
   - Réécriture de `dist/index.html` et `dist/bgm.html` (suppression `importmap` et preloads dev, injection `modulepreload` ciblés, préservation des prefetch `__GI_PREBAKED_PROMISE__` et `__CAMPAIGN_REPLAY_PROMISE__`).
-  - Copie des assets runtime uniquement (`assets/gi/**`, `replays/*.replay.json`, `api/**`, `.htaccess`) — exclusion de `replays/*.trace.json` — plus bundling Rolldown de `api/assets/dashboard.js` et inlining de `vendor/webawesome/styles/webawesome.css` (voir [ADR-0010](./0010-telemetry-server-security-and-sqlite-architecture.md)).
+  - Copie des assets runtime uniquement (`assets/gi/**`, `replays/*.ibr2`, `api/**`, `.htaccess`) — exclusion de `replays/*.trace.bin` — plus bundling Rolldown de `api/assets/dashboard.js` et inlining de `vendor/webawesome/styles/webawesome.css` (voir [ADR-0010](./0010-telemetry-server-security-and-sqlite-architecture.md)).
   - Pré-compression statique Brotli q11 (`.br`) et Gzip 9 (`.gz`) sur tous les fichiers compressibles `>= 1 KB` (incluant `api/assets/dashboard.{js,css}`), plus génération de `dist/manifest.json`.
 - **`.htaccess` o2switch** : négociation statique `.br` puis `.gz` (`AddEncoding` + `ForceType` + `Vary: Accept-Encoding`), filet `mod_deflate`, `Cache-Control: public, max-age=31536000, immutable` sur les bundles hashés (`-[A-Za-z0-9_-]{8}.(js|css)`), `no-cache` sur `.html` et `no-store` sur `version.json`/`manifest.json`.
 - **CI/CD** : GitHub Actions publie l'artifact `game-dist` (`include-hidden-files: true`), consommé sans Node.js par `scripts/rpi4_deploy_poller.py` ; `scripts/deploy_o2switch.sh` synchronise `dist/` et vérifie les URLs hashées issues de `manifest.json`.
@@ -42,5 +42,5 @@ Jusqu'à cette décision, Iron Bastion déployait directement les sources ESM br
 
 ## 5. Invariants verrouillés en CI
 
-- Tests unitaires `tests/build_prod.test.mjs` (helpers + build E2E `dist/`, `.br`/`.gz`, absence `*.trace.json` et `importmap`) et `tests/replay.test.mjs` (contrat de déploiement `dist/`).
+- Tests unitaires `tests/build_prod.test.mjs` (helpers + build E2E `dist/`, `.br`/`.gz`, absence `*.trace.bin` et `importmap`) et `tests/replay.test.mjs` (contrat de déploiement `dist/`).
 - `task play` / `task serve` restent 100 % ESM natif sans étape de build ; `task serve:prod` permet de vérifier `dist/` localement avant déploiement.

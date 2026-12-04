@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Builds the canonical deterministic reference binary replay (`replays/campaign.reference.ibr2`)
- * by driving the real 60 Hz headless simulation with `replays/campaign.replay.json` (human-bot
- * 100% 3-sector campaign) and capturing exact 192 B sector-boundary checkpoints (S2 & S3).
+ * Builds or verifies the canonical deterministic binary campaign replay (`replays/campaign.ibr2`)
+ * by driving the real 60 Hz headless simulation and capturing exact 192 B sector-boundary
+ * checkpoints (S2 & S3).
  *
  * Usage:
- *   node ./scripts/build_reference_ibr2.mjs [--out replays/campaign.reference.ibr2] [--check]
+ *   node ./scripts/build_reference_ibr2.mjs [--out replays/campaign.ibr2] [--check]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { createHeadlessGame } from './st4d/bootstrap.mjs';
+import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createAudioEngine } from '../src/audio/AudioEngine.js';
 import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
@@ -22,8 +23,8 @@ import { base64ToCheckpointBytes, decodeSectorCheckpoint } from '../src/core/sec
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const DEFAULT_SRC = path.join(ROOT, 'replays/campaign.replay.json');
-const DEFAULT_OUT = path.join(ROOT, 'replays/campaign.reference.ibr2');
+const DEFAULT_SRC = path.join(ROOT, 'replays/campaign.ibr2');
+const DEFAULT_OUT = path.join(ROOT, 'replays/campaign.ibr2');
 const FIXED_DT = 1 / 60;
 
 function parseArgs(argv) {
@@ -40,7 +41,7 @@ function parseArgs(argv) {
 export function buildCampaignReferenceIbr2(srcPath = DEFAULT_SRC, { onProgress = null } = {}) {
   const t0 = performance.now();
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  const campaign = JSON.parse(fs.readFileSync(srcPath, 'utf8'));
+  const campaign = readIbr2FileSync(srcPath);
   onProgress?.(`Simulation headless (${campaign.totalTicks} ticks, S1→S2→S3)...`);
   const g = createHeadlessGame({ seed: campaign.seed });
   const sound = new SoundEngine({});
@@ -78,10 +79,13 @@ export function buildCampaignReferenceIbr2(srcPath = DEFAULT_SRC, { onProgress =
 
   recorder.startRecording({
     driveFromReplayData: campaign,
+    runId: 'st4d_ref_campaign',
     debrisBudgetMode: 'desktop',
     fixedVisualStep: true,
     meta: {
-      buildVersion: pkg.version || '0.5.0',
+      ...(campaign.meta || {}),
+      runId: 'st4d_ref_campaign',
+      buildVersion: pkg.version || '0.6.0',
       commitShort: 'st4d-ref',
       recordedAt: '2026-01-01T00:00:00.000Z',
       inputDevice: 'human_bot',

@@ -196,7 +196,7 @@ test('core replayFormat cloud param parsing & simVersion compatibility helpers',
   assert.equal(parseCloudReplayParam('  CLOUD:ABCDEF0123456789  '), 'abcdef0123456789');
   assert.equal(parseCloudReplayParam('cloud:short'), null);
   assert.equal(parseCloudReplayParam('cloud:../secret'), null);
-  assert.equal(parseCloudReplayParam('replays/sector1.replay.json'), null);
+  assert.equal(parseCloudReplayParam('replays/sector1.ibr2'), null);
   assert.equal(parseCloudReplayParam(null), null);
 
   const ok = checkSimVersionCompat(SIM_COMPAT_VERSION);

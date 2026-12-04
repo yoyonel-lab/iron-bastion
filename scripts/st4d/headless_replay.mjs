@@ -5,15 +5,17 @@
  * Runs the real 60Hz simulation loop without renderer or audio, using a neutral
  * immortal probe ship (player weapons/roll/nova disabled) and seeded mulberry32 PRNG.
  *
- * Usage: node scripts/st4d/headless_replay.mjs [--stride 3] [--out docs/public/data/st4d.telemetry.json]
+ * Usage: node scripts/st4d/headless_replay.mjs [--stride 3] [--out docs/public/data/st4d.telemetry.bin]
  */
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
 import { isObstacleReachable } from '../../src/core/hitboxes.js';
 import { SIM_EVENT } from '../../src/core/outbox.js';
+import { encodeSt4dTelemetryBinary } from '../../docs/.vitepress/theme/utils/st4dTelemetryCodec.js';
 import { createHeadlessGame, installProbeShip, seedMathRandom } from './bootstrap.mjs';
 
 const _bossPos = new THREE.Vector3();
@@ -21,7 +23,7 @@ const _bossPos = new THREE.Vector3();
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
 const DEFAULT_CONSTANTS = path.join(ROOT, 'docs/data/st4d.constants.json');
-const DEFAULT_OUT = path.join(ROOT, 'docs/public/data/st4d.telemetry.json');
+const DEFAULT_OUT = path.join(ROOT, 'docs/public/data/st4d.telemetry.bin');
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const EVENT_NAMES = Object.fromEntries(Object.entries(SIM_EVENT).map(([k, v]) => [v, k]));
@@ -277,7 +279,11 @@ export function runHeadlessReplay({
 
   if (write) {
     mkdirSync(path.dirname(outPath), { recursive: true });
-    writeFileSync(outPath, JSON.stringify(telemetry));
+    if (outPath.endsWith('.json')) {
+      writeFileSync(outPath, JSON.stringify(telemetry));
+    } else {
+      writeFileSync(outPath, gzipSync(encodeSt4dTelemetryBinary(telemetry), { level: 9 }));
+    }
   }
 
   return {

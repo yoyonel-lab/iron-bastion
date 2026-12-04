@@ -69,8 +69,8 @@
           .catch(() => null);
         const params = new URLSearchParams(window.location.search);
         if (!params.get('replay') && params.get('capture') !== '1' && params.get('noattract') !== '1') {
-          window.__CAMPAIGN_REPLAY_PROMISE__ = fetch('replays/campaign.replay.json')
-            .then((r) => (r.ok ? r.json() : null))
+          window.__CAMPAIGN_REPLAY_PROMISE__ = fetch('replays/campaign.ibr2')
+            .then((r) => (r.ok ? r.arrayBuffer() : null))
             .catch(() => null);
         }
       })();

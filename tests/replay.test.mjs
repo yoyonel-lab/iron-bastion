@@ -13,10 +13,13 @@ import {
   REPLAY_FLAG,
   DEFAULT_HUMAN_PROFILE,
   createReplayPlayer,
+  createIbr2Player,
+  replayFramesToIbr2Columns,
   validateHumanReplay,
   compressStickTimeline,
   formatReplaySummary,
 } from '../src/core/replay.js';
+import { LIVE_FLAG, decodeReplayBinary, encodeReplayBinary } from '../src/core/replayFormat.js';
 import { createReplayController, isSafeReplayPath } from '../src/app/replayController.js';
 import { createBootSplash } from '../src/app/bootSplash.js';
 import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
@@ -241,11 +244,12 @@ test('Boss barbettes and shield generators track runStats and reset fireCooldown
   assert.ok(g1.state.rollBufferTimer > 0);
 });
 
-test('createReplayController validates paths, loads replays, drives loop.stepDeterministicFrame, and resets cleanly', async () => {
-  assert.equal(isSafeReplayPath('replays/sector1.replay.json'), true);
-  assert.equal(isSafeReplayPath('../secret.json'), false);
-  assert.equal(isSafeReplayPath('/etc/passwd.json'), false);
-  assert.equal(isSafeReplayPath('https://evil.test/x.json'), false);
+test('createReplayController validates paths, loads IBR2 replays, drives loop.stepDeterministicFrame, and resets cleanly', async () => {
+  assert.equal(isSafeReplayPath('replays/sector1.ibr2'), true);
+  assert.equal(isSafeReplayPath('replays/sector1.replay.json'), false);
+  assert.equal(isSafeReplayPath('../secret.ibr2'), false);
+  assert.equal(isSafeReplayPath('/etc/passwd.ibr2'), false);
+  assert.equal(isSafeReplayPath('https://evil.test/x.ibr2'), false);
   assert.equal(isSafeReplayPath(''), false);
 
   const g = createHeadlessGame({ seed: 777 });
@@ -274,19 +278,15 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
     hud: { updateHud: () => hudUpdates++ },
   });
 
-  const payload = {
-    schema: REPLAY_SCHEMA,
-    mode: 'unit_mini',
-    startLevel: 1,
+  const miniCols = replayFramesToIbr2Columns(
+    Array.from({ length: 10 }, (_, i) => ({ sx: (i / 9) * 0.2, sy: 0, flags: REPLAY_FLAG.FIRE }))
+  );
+  const payloadBin = encodeReplayBinary({
     seed: 1234,
-    fixedDt: FIXED_DT,
-    totalTicks: 10,
-    expected: { score: 0 },
-    events: [
-      [0, 0, 0, REPLAY_FLAG.FIRE],
-      [9, 20, 0, REPLAY_FLAG.FIRE],
-    ],
-  };
+    startLevel: 1,
+    meta: { mode: 'unit_mini', expected: { score: 0 } },
+    ...miniCols,
+  });
 
   let fetchedUrl = null;
   const ctrl = createReplayController({
@@ -297,19 +297,19 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
     setBeforePhysicsStep: (fn) => loop.setBeforePhysicsStep(fn),
     fetchImpl: async (u) => {
       fetchedUrl = u;
-      return { ok: true, status: 200, json: async () => payload };
+      return { ok: true, status: 200, arrayBuffer: async () => payloadBin.buffer.slice(0) };
     },
   });
 
   assert.equal(ctrl.getStatus().loaded, false);
   assert.equal(ctrl.isActive(), false);
   assert.throws(() => ctrl.loadReplay(null));
-  await assert.rejects(() => ctrl.loadReplayFromUrl('../bad.json'));
+  await assert.rejects(() => ctrl.loadReplayFromUrl('../bad.ibr2'));
 
   g.state.autoFire = true;
   g.state.touchX = 0.75;
-  const res = await ctrl.loadReplayFromUrl('replays/mini.replay.json');
-  assert.equal(fetchedUrl, 'replays/mini.replay.json');
+  const res = await ctrl.loadReplayFromUrl('replays/mini.ibr2');
+  assert.equal(fetchedUrl, 'replays/mini.ibr2');
   assert.equal(res.ok, true);
   assert.equal(ctrl.isActive(), true);
   assert.equal(g.state.autoFire, false);
@@ -334,8 +334,16 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
   ctrl.onBeforePhysicsStep();
   assert.equal(g.state.rng, null);
   const noFetchCtrl = createReplayController({ state: g.state, keys: g.keys, sim: g.sim, fetchImpl: null });
-  await assert.rejects(() => noFetchCtrl.loadReplayFromUrl('replays/mini.replay.json'));
-  const minimal = noFetchCtrl.loadReplay({ schema: REPLAY_SCHEMA, totalTicks: 2, events: [[0, 0, 0, 0]] });
+  await assert.rejects(() => noFetchCtrl.loadReplayFromUrl('replays/mini.ibr2'));
+  const minimalBin = encodeReplayBinary({
+    seed: 1,
+    startLevel: 1,
+    ...replayFramesToIbr2Columns([
+      { sx: 0, sy: 0, flags: 0 },
+      { sx: 0, sy: 0, flags: 0 },
+    ]),
+  });
+  const minimal = noFetchCtrl.loadReplay(minimalBin);
   assert.equal(minimal.mode, 'custom');
   noFetchCtrl.stopReplay();
   const badFetchCtrl = createReplayController({
@@ -344,9 +352,9 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
     sim: g.sim,
     fetchImpl: async () => ({ ok: false, status: 404 }),
   });
-  await assert.rejects(() => badFetchCtrl.loadReplayFromUrl('replays/missing.replay.json'));
+  await assert.rejects(() => badFetchCtrl.loadReplayFromUrl('replays/missing.ibr2'));
 
-  // playReplayCut: caches fetched replay JSON, silently fast-forwards startTick with clearOutbox, and loops on endTick
+  // playReplayCut: caches fetched binary IBR2, silently fast-forwards startTick with clearOutbox, and loops on endTick
   let fetchCount = 0;
   let clearCount = 0;
   let seekedCount = 0;
@@ -365,10 +373,10 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
     setBeforePhysicsStep: (fn) => loop.setBeforePhysicsStep(fn),
     fetchImpl: async () => {
       fetchCount++;
-      return { ok: true, status: 200, json: async () => payload };
+      return { ok: true, status: 200, arrayBuffer: async () => payloadBin.buffer.slice(0) };
     },
   });
-  const cut1 = await cutCtrl.playReplayCut('replays/cut.replay.json', { startTick: 3, endTick: 6, loop: true });
+  const cut1 = await cutCtrl.playReplayCut('replays/cut.ibr2', { startTick: 3, endTick: 6, loop: true });
   assert.equal(cut1.startTick, 3);
   assert.equal(cut1.endTick, 6);
   assert.equal(fetchCount, 1);
@@ -381,7 +389,7 @@ test('createReplayController validates paths, loads replays, drives loop.stepDet
   assert.equal(cutCtrl.getStatus().tick, 3);
   assert.equal(seekedCount, 2);
   // Second cut on same URL reuses cache (fetchCount stays 1) and stops cleanly when loop=false
-  await cutCtrl.playReplayCut('replays/cut.replay.json', { startTick: 2, endTick: 4, loop: false });
+  await cutCtrl.playReplayCut('replays/cut.ibr2', { startTick: 2, endTick: 4, loop: false });
   assert.equal(fetchCount, 1);
   loop.stepDeterministicFrame(3, false);
   assert.equal(cutCtrl.isActive(), false);
@@ -496,17 +504,17 @@ test('Attract-mode replay loops silently, filters UI/audio outbox events, and st
     setBeforePhysicsStep: (fn) => (beforeStep = fn),
   });
 
-  const mini = {
-    schema: REPLAY_SCHEMA,
-    mode: 'attract_mini',
-    startLevel: 1,
-    seed: 123,
-    totalTicks: 2,
-    events: [
-      [0, 85, -65, REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.LOCK],
-      [1, 85, -65, REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.LOCK],
-    ],
-  };
+  const mini = decodeReplayBinary(
+    encodeReplayBinary({
+      seed: 123,
+      startLevel: 1,
+      meta: { mode: 'attract_mini' },
+      ...replayFramesToIbr2Columns([
+        { sx: 0.85, sy: -0.65, flags: REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.LOCK },
+        { sx: 0.85, sy: -0.65, flags: REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.LOCK },
+      ]),
+    })
+  );
   const loaded = ctrl.loadReplay(mini, { attractMode: true, loop: true });
   assert.equal(loaded.attractMode, true);
   assert.equal(ctrl.isAttractMode(), true);
@@ -523,11 +531,11 @@ test('Attract-mode replay loops silently, filters UI/audio outbox events, and st
   assert.equal(uiStartHidden, false);
   assert.equal(exposureCalls, 1);
 
-  // Step 1 tick mid-maneuver -> verify non-zero stick/boost/fire/lock injected
+  // Step 1 tick mid-maneuver -> verify non-zero stick/boost/fire/lock injected into tickInput
   beforeStep();
-  assert.equal(g.state.padX, 0.85);
-  assert.equal(g.state.padY, -0.65);
-  assert.equal(g.state.padBoost, 1);
+  assert.ok(Math.abs(g.state.tickInput.sx - 0.85) < 1e-4);
+  assert.ok(Math.abs(g.state.tickInput.sy - -0.65) < 1e-4);
+  assert.equal(g.state.tickInput.boost, 1);
   assert.equal(g.state.fireHeld, true);
   assert.equal(g.state.rmbHeld, true);
 
@@ -538,10 +546,12 @@ test('Attract-mode replay loops silently, filters UI/audio outbox events, and st
 
   // Step 1 tick into new loop so stick is non-zero again, then stopReplay must zero ALL inputs
   beforeStep();
-  assert.equal(g.state.padX, 0.85);
+  assert.ok(Math.abs(g.state.tickInput.sx - 0.85) < 1e-4);
   ctrl.stopReplay();
   assert.equal(ctrl.isAttractMode(), false);
   assert.equal(g.state.attractMode, false);
+  assert.equal(g.state.tickInput.active, false);
+  assert.equal(g.state.tickInput.sx, 0);
   assert.equal(g.state.padX, 0);
   assert.equal(g.state.padY, 0);
   assert.equal(g.state.padBoost, 0);
@@ -550,19 +560,45 @@ test('Attract-mode replay loops silently, filters UI/audio outbox events, and st
   assert.equal(g.state.rmbHeld, false);
 });
 
-test('Deploy script ships production dist/ bundle (incl. replays/*.replay.json) and gitleaks ignores artifacts/', async () => {
+test('createIbr2Player + validateHumanReplay cover IBR2 binary playback, empty guard, and summary formatting', () => {
+  const cols = replayFramesToIbr2Columns([
+    { sx: 0, sy: 0, flags: REPLAY_FLAG.FIRE | REPLAY_FLAG.LOCK },
+    { sx: 0.05, sy: 0, flags: REPLAY_FLAG.FIRE | REPLAY_FLAG.LOCK },
+    { sx: 0.1, sy: 0, flags: REPLAY_FLAG.FIRE | REPLAY_FLAG.ROLL_L },
+    { sx: 0.15, sy: 0, flags: REPLAY_FLAG.FIRE | REPLAY_FLAG.BOMB },
+  ]);
+  const decoded = decodeReplayBinary(
+    encodeReplayBinary({
+      seed: 42,
+      startLevel: 1,
+      meta: { mode: 'unit_ibr2', expected: { score: 100, enemiesKilled: 1, enemiesSpawned: 1 } },
+      ...cols,
+    })
+  );
+  assert.equal(decoded.flags[0] & LIVE_FLAG.LOCK, LIVE_FLAG.LOCK);
+  const audit = validateHumanReplay(decoded, { minLockHoldSec: 0.01 });
+  assert.equal(audit.ok, true);
+  assert.ok(formatReplaySummary(decoded, audit).includes('IBR2 binaire'));
+  assert.equal(validateHumanReplay({ format: 'IBR2', totalTicks: 0 }).ok, false);
+  assert.equal(validateHumanReplay({ format: 'IBR2', totalTicks: 2 }).ok, false);
+  const emptyPl = createIbr2Player({ totalTicks: 0 });
+  assert.equal(emptyPl.getStatus().done, true);
+  assert.equal(emptyPl.applyTick(new Set(), {}, {}), false);
+});
+
+test('Deploy script ships production dist/ bundle (incl. replays/*.ibr2) and gitleaks ignores artifacts/', async () => {
   const { readFileSync } = await import('node:fs');
   const deploySh = readFileSync(new URL('../scripts/deploy_o2switch.sh', import.meta.url), 'utf8');
   for (const required of [
     'scripts/build_prod.mjs',
     '"${REPO_ROOT}/dist/"',
-    'replays/campaign.replay.json',
+    'replays/campaign.ibr2',
     'assets/gi/sectors.gi.bin',
   ]) {
     assert.ok(deploySh.includes(required), `deploy_o2switch.sh missing required prod bundle rule: ${required}`);
   }
   const buildProdJs = readFileSync(new URL('../scripts/build_prod.mjs', import.meta.url), 'utf8');
-  for (const required of ["'index.html'", "'bgm.html'", "'.htaccess'", "'.replay.json'", "'assets'", "'api'"]) {
+  for (const required of ["'index.html'", "'bgm.html'", "'.htaccess'", "'.ibr2'", "'assets'", "'api'"]) {
     assert.ok(buildProdJs.includes(required), `build_prod.mjs missing required runtime asset copy: ${required}`);
   }
   const gitleaks = readFileSync(new URL('../.gitleaks.toml', import.meta.url), 'utf8');

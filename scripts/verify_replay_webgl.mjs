@@ -3,7 +3,7 @@
  * Live WebGL2 Parity Verifier (Headless Node <-> Real Browser WebGL2 Engine).
  *
  * Serves the workspace via `./scripts/serve.sh` (`Cache-Control: no-store`, ISO `task play`),
- * opens Chromium WebGL2, loads each committed `replays/*.replay.json` through the real
+ * opens Chromium WebGL2, loads each committed `replays/*.ibr2` through the real
  * ingame replay controller (`?replay=...&capture=1`), steps the real 60Hz loop + WebGL2 renderer
  * + HUD, and asserts ZERO divergence on score, kills, rings, barbettes, shield gens, bosses,
  * shield, deaths, and zero console errors.
@@ -11,10 +11,11 @@
  * Usage: node scripts/verify_replay_webgl.mjs [--only sector1|sector2|sector3|campaign]
  */
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getFreePort, openSession, waitForGame, waitUntil, sleep } from './lib/cdp.mjs';
+import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -60,7 +61,7 @@ function diffParity(expected, actual) {
 }
 
 async function verifySingleReplay(port, fileName) {
-  const data = JSON.parse(readFileSync(path.join(REPLAY_DIR, fileName), 'utf8'));
+  const data = readIbr2FileSync(path.join(REPLAY_DIR, fileName));
   const url = `http://127.0.0.1:${port}/index.html?replay=replays/${fileName}&capture=1`;
   const session = await openSession(url, `REPLAY-${data.mode}`, VIEWPORT);
   try {
@@ -103,9 +104,9 @@ async function main() {
   const onlyIdx = process.argv.indexOf('--only');
   const only = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : null;
   let files = readdirSync(REPLAY_DIR)
-    .filter((f) => f.endsWith('.replay.json'))
+    .filter((f) => f.endsWith('.ibr2'))
     .sort();
-  if (only) files = files.filter((f) => f === `${only}.replay.json`);
+  if (only) files = files.filter((f) => f === `${only}.ibr2`);
   if (files.length === 0) throw new Error('No replay files selected');
 
   const port = await getFreePort();

@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import {
+  decodeBenchmarksHistoryBinary,
+  encodeBenchmarksHistoryBinary,
+} from '../docs/.vitepress/theme/utils/benchmarksHistoryCodec.js';
 
 const SKIP_DIRS = new Set(['.vitepress/cache', '.vitepress/dist', 'node_modules', '.git']);
 const TEXT_EXTS = new Set(['.md', '.vue', '.js', '.mjs', '.json', '.html', '.css', '.yml', '.yaml']);
@@ -58,6 +63,25 @@ function collectFiles(dir, rootDir, out) {
   }
 }
 
+function scanBinaryHistoryPrivacy(repoRoot, violations) {
+  const binHistPath = path.join(repoRoot, 'docs/public/data/benchmarks-history.bin');
+  if (!fs.existsSync(binHistPath)) return;
+  const report = decodeBenchmarksHistoryBinary(gunzipSync(fs.readFileSync(binHistPath)));
+  const text = JSON.stringify(report);
+  for (const rule of PRIVACY_RULES) {
+    rule.re.lastIndex = 0;
+    const m = rule.re.exec(text);
+    if (m) {
+      violations.push({
+        file: 'docs/public/data/benchmarks-history.bin',
+        line: 1,
+        rule: rule.name,
+        match: m[0],
+      });
+    }
+  }
+}
+
 /** Scans docs/ and root public pages for IPs, local paths, credentials, and keys. */
 export function scanDocsPrivacy(repoRoot) {
   const targets = [];
@@ -80,20 +104,30 @@ export function scanDocsPrivacy(repoRoot) {
       }
     }
   }
+  scanBinaryHistoryPrivacy(repoRoot, violations);
   return violations;
 }
 
 function runCli() {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const fix = process.argv.includes('--fix');
-  const histPath = path.join(repoRoot, 'docs/data/benchmarks-history.json');
+  const histJsonPath = path.join(repoRoot, 'docs/data/benchmarks-history.json');
+  const histBinPath = path.join(repoRoot, 'docs/public/data/benchmarks-history.bin');
 
-  if (fix && fs.existsSync(histPath)) {
-    const raw = fs.readFileSync(histPath, 'utf8');
-    const sanitized = JSON.stringify(sanitizeBenchmarksHistory(JSON.parse(raw)), null, 2) + '\n';
-    if (sanitized !== raw) {
-      fs.writeFileSync(histPath, sanitized);
-      console.log('Sanitized docs/data/benchmarks-history.json (redacted LAN serials)');
+  if (fix && fs.existsSync(histJsonPath)) {
+    const parsed = sanitizeBenchmarksHistory(JSON.parse(fs.readFileSync(histJsonPath, 'utf8')));
+    fs.mkdirSync(path.dirname(histBinPath), { recursive: true });
+    fs.writeFileSync(histBinPath, gzipSync(encodeBenchmarksHistoryBinary(parsed), { level: 9 }));
+    fs.unlinkSync(histJsonPath);
+    console.log('Sanitized & packed docs/public/data/benchmarks-history.bin (removed raw JSON)');
+  } else if (fix && fs.existsSync(histBinPath)) {
+    const curBytes = fs.readFileSync(histBinPath);
+    const parsed = decodeBenchmarksHistoryBinary(gunzipSync(curBytes));
+    const sanitized = sanitizeBenchmarksHistory(parsed);
+    const nextBytes = gzipSync(encodeBenchmarksHistoryBinary(sanitized), { level: 9 });
+    if (!curBytes.equals(nextBytes)) {
+      fs.writeFileSync(histBinPath, nextBytes);
+      console.log('Sanitized docs/public/data/benchmarks-history.bin (redacted LAN serials)');
     }
   }
 

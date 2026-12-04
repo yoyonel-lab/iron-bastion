@@ -413,15 +413,15 @@ test('ibr2_tui: renders ANSI and NO_COLOR domain tree, timeline, checkpoints, an
   assert.equal(truncateAnsi('\x1b[32mabcdefghij\x1b[0m', 5), '\x1b[32mabcd…\x1b[0m');
 });
 
-test('replays/campaign.reference.ibr2: canonical 3-sector reference decodes cleanly with S2/S3 CPs and SoA gain', () => {
-  const refPath = path.resolve('replays/campaign.reference.ibr2');
-  assert.ok(fs.existsSync(refPath), 'Missing canonical reference replays/campaign.reference.ibr2');
+test('replays/campaign.ibr2: canonical 3-sector reference decodes cleanly with S2/S3 CPs and SoA gain', () => {
+  const refPath = path.resolve('replays/campaign.ibr2');
+  assert.ok(fs.existsSync(refPath), 'Missing canonical reference replays/campaign.ibr2');
   const packed = fs.readFileSync(refPath);
   const cand = {
     ...unpackIbr2Bytes(packed),
     packedBytes: packed.byteLength,
     source: 'file',
-    sourcePath: 'replays/campaign.reference.ibr2',
+    sourcePath: 'replays/campaign.ibr2',
   };
   const a = analyzeIbr2Replay(cand);
   assert.equal(a.header.totalTicks, 15288);

@@ -23,7 +23,7 @@ CPU_RATE=4 SAMPLE_MS=2200 SWIFTSHADER=1 task perf:mobile
 > [!NOTE]
 > `task perf:mobile` mesure le CPU throttlé, le DOM Blink, les draw calls et la GPU workstation (beaucoup plus rapide qu'un Mali-G610). Pour mesurer les vrais FPS et le comportement thermique SoC, appliquez le **workflow dual** :
 > 1. **Boucle interne rapide (10 s)** : sonde ciblée sur 1 preset/stage (`HIGH` S1 ou `task perf:aa:adb`) pour itérer vite sur un shader, le DRS ou un bloom.
-> 2. **Validation fin de cycle (`task perf:matrix`)** : matrice officielle `5` presets × `6` stages (`iron-bastion-matrix-auto.json`) archivée dans `benchmarks/` + `docs/data/benchmarks-history.json` (seule garantie pour détecter les effets croisés inter-presets, ex. bande passante `ULTRA` `msaa = 4` vs `msaa = 0`). Voir [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
+> 2. **Validation fin de cycle (`task perf:matrix`)** : matrice officielle `5` presets × `6` stages (`iron-bastion-matrix-auto.json`) archivée dans `benchmarks/` + `docs/public/data/benchmarks-history.bin` (seule garantie pour détecter les effets croisés inter-presets, ex. bande passante `ULTRA` `msaa = 4` vs `msaa = 0`). Voir [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
 >
 > En jeu (`F2`), le Profiler affiche le **`1% Low` honnête** (moyenne exacte des `ceil(n × 0.01)` pires frames), le pic **`max Xms`** sur la ligne CPU, et le suffixe **`(DRS/<allocW>)`** sur la résolution interne dès que le DRS sub-viewport abaisse l'échelle sans réallouer de RenderTarget.
 
@@ -43,13 +43,13 @@ task perf:boot:adb -- --warm
 
 ## 3. Replays 100 % humains, validation mobile & capture vidéo
 
-Tous les replays versionnés (`replays/*.replay.json`) sont pilotés via `Taskfile.yml`. Après toute modification de mécanique gameplay (ex. barrel roll, hitboxes, vitesses), re-générer et re-valider avec :
+Tous les replays versionnés (`replays/*.ibr2`) sont pilotés via `Taskfile.yml`. Après toute modification de mécanique gameplay (ex. barrel roll, hitboxes, vitesses), re-générer et re-valider avec :
 
 ```sh
 # 1. Auditer l'atteignabilité 100 % sur S1, S2, S3
 task replay:audit
 
-# 2. Re-résoudre et regénérer replays/*.replay.json + replays/SUMMARY.md
+# 2. Re-résoudre et regénérer replays/*.ibr2 + replays/*.trace.bin + replays/SUMMARY.md
 task replay:solve
 
 # 3. Vérifier conformité humaine & 100 % en headless (inclus dans task verify)
@@ -87,11 +87,11 @@ Options utiles de `task replay:video` et `task record:run` :
 > Pour le guide complet **OBS Studio + préparation master YouTube (`hqdn3d`/`libx264`) + configuration Google OAuth2 & `yutu`**, voir [Capture OBS & Upload YouTube](capture-obs-et-upload-youtube.md).
 
 Paramètres URL disponibles en direct après `task play` :
-- `?replay=replays/sector1.replay.json` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
+- `?replay=replays/sector1.ibr2` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
 - `?replay=last` : rejoue directement le dernier run humain sauvegardé en `localStorage` (`task replay:last`).
 - `?replay=cloud:<id>` : charge et lance un replay archivé sur `api/replays.php` (ajouter `&scope=admin` depuis une session dashboard authentifiée).
 - `?replayCloud=1` / `?noReplayCloud=1` : force ou désactive l'auto-upload cloud sur `localhost` (`task play` active `?replayCloud=1` automatiquement).
-- `?replay=replays/sector1.replay.json&capture=1` : charge en mode stepping déterministe (`stepDeterministicFrame`).
+- `?replay=replays/sector1.ibr2&capture=1` : charge en mode stepping déterministe (`stepDeterministicFrame`).
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
 - `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).

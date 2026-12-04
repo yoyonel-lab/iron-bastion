@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import {
+  decodeSt4dTelemetryBinary,
+  decompressSt4dTelemetryBinary,
+  encodeSt4dTelemetryBinary,
+} from '../docs/.vitepress/theme/utils/st4dTelemetryCodec.js';
+import {
+  decodeBenchmarksHistoryBinary,
+  decompressBenchmarksHistoryBinary,
+  encodeBenchmarksHistoryBinary,
+} from '../docs/.vitepress/theme/utils/benchmarksHistoryCodec.js';
 import { extractConstants } from '../scripts/st4d/extract_constants.mjs';
 import { runHeadlessReplay } from '../scripts/st4d/headless_replay.mjs';
 import {
@@ -162,17 +173,29 @@ function auditTelemetryRunObstacles(frames, bindings) {
   return stats;
 }
 
-test('CI Lock: ST4D telemetry contains zero bank scenery or out-of-corridor obstacle boxes', () => {
+test('CI Lock: ST4D binary telemetry contains zero bank scenery or out-of-corridor obstacle boxes', async () => {
   const constants = JSON.parse(fs.readFileSync('docs/data/st4d.constants.json', 'utf8'));
-  const telemetry = JSON.parse(fs.readFileSync('docs/public/data/st4d.telemetry.json', 'utf8'));
+  const rawBin = fs.readFileSync('docs/public/data/st4d.telemetry.bin');
+  const telemetry = decodeSt4dTelemetryBinary(gunzipSync(rawBin));
+  const asyncDecoded = await decompressSt4dTelemetryBinary(rawBin);
+  assert.equal(asyncDecoded.runs.length, telemetry.runs.length);
   const bindings = extractBindings(constants);
 
   for (const run of telemetry.runs) {
     const frames = decodeTelemetryRun(run, telemetry.kindList, telemetry.obsKindList);
     const { totalObs, emptyObs, bankProps, badBoxes } = auditTelemetryRunObstacles(frames, bindings);
     assert.ok(totalObs > 0, `${run.label}: expected reachable corridor obstacles`);
-    assert.equal(bankProps, 0, `${run.label}: bank prop (|x| > 26) leaked into st4d.telemetry.json`);
-    assert.equal(emptyObs, 0, `${run.label}: unreachable obstacle leaked into st4d.telemetry.json`);
+    assert.equal(bankProps, 0, `${run.label}: bank prop (|x| > 26) leaked into st4d.telemetry.bin`);
+    assert.equal(emptyObs, 0, `${run.label}: unreachable obstacle leaked into st4d.telemetry.bin`);
     assert.equal(badBoxes, 0, `${run.label}: out-of-corridor or above-ceiling obstacle box leaked into ST4D`);
   }
+
+  // Also verify ST4T & IBBH codec integrity + committed benchmarks-history.bin
+  const reEncoded = encodeSt4dTelemetryBinary(telemetry);
+  assert.equal(decodeSt4dTelemetryBinary(reEncoded).runs[0].frames.length, telemetry.runs[0].frames.length);
+  const histBin = fs.readFileSync('docs/public/data/benchmarks-history.bin');
+  const hist = await decompressBenchmarksHistoryBinary(histBin);
+  assert.ok(Array.isArray(hist.runs) && hist.runs.length > 0);
+  const histRe = encodeBenchmarksHistoryBinary({ runs: hist.runs.slice(0, 1) });
+  assert.equal(decodeBenchmarksHistoryBinary(histRe).runs[0].runId, hist.runs[0].runId);
 });

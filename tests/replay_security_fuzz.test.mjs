@@ -526,18 +526,19 @@ test('Security #6: hostile all-bits-set (0xFFFF) & -32768 replay runs 180 ticks 
   assert.equal(sessionFsm.getState(), SESSION_STATE.TITLE_IDLE);
 });
 
-test('Security #7: JSON v1 path/schema guards and 250 LevelDB Snappy/WAL fuzz buffers never crash', () => {
+test('Security #7: IBR2 path/payload guards and 250 LevelDB Snappy/WAL fuzz buffers never crash', () => {
   for (const badPath of [
     '',
-    '../a.json',
-    '/etc/passwd.json',
-    '//evil.com/a.json',
-    'https://evil.com/a.json',
-    '.hidden.json',
-    './a.json',
-    'replays/a.json?x=1',
-    'replays\\a.json',
-    'a'.repeat(260) + '.json',
+    'replays/a.replay.json',
+    '../a.ibr2',
+    '/etc/passwd.ibr2',
+    '//evil.com/a.ibr2',
+    'https://evil.com/a.ibr2',
+    '.hidden.ibr2',
+    './a.ibr2',
+    'replays/a.ibr2?x=1',
+    'replays\\a.ibr2',
+    'a'.repeat(260) + '.ibr2',
   ]) {
     assert.equal(isSafeReplayPath(badPath), false, `Unsafe path must be rejected: ${badPath}`);
   }
@@ -547,17 +548,24 @@ test('Security #7: JSON v1 path/schema guards and 250 LevelDB Snappy/WAL fuzz bu
     keys: new Set(),
     sim: { startMission() {}, outbox: { clear() {} } },
   });
+  const emptyCols = {
+    sx: new Int16Array(1),
+    sy: new Int16Array(1),
+    boost: new Uint8Array(1),
+    brake: new Uint8Array(1),
+    flags: new Uint16Array(1),
+  };
   assert.throws(
-    () => ctrl.loadReplay({ schema: REPLAY_SCHEMA, totalTicks: -1, events: [[0, 0, 0, 0]] }),
+    () => ctrl.loadReplay({ schema: REPLAY_SCHEMA, totalTicks: 10, events: [[0, 0, 0, 0]] }),
+    /Invalid iron-bastion IBR2 replay payload/
+  );
+  assert.throws(
+    () => ctrl.loadReplay({ format: 'IBR2', totalTicks: -1, ...emptyCols }),
     /Invalid replay totalTicks/
   );
   assert.throws(
-    () => ctrl.loadReplay({ schema: REPLAY_SCHEMA, totalTicks: 10, startLevel: 9, events: [[0, 0, 0, 0]] }),
+    () => ctrl.loadReplay({ format: 'IBR2', totalTicks: 1, startLevel: 9, ...emptyCols }),
     /Invalid replay startLevel/
-  );
-  assert.throws(
-    () => ctrl.loadReplay({ schema: REPLAY_SCHEMA, totalTicks: 10, events: [[0, Number.NaN, 0, 0]] }),
-    /Invalid replay event tuple/
   );
 
   // Explicit regression for Snappy signed-int32 literal length overflow (extra=4, high bit 0x80 set)

@@ -195,14 +195,21 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
     '/api/replays/test.ibr2',
     '/api/test.ibr2',
     '/iron-bastion-data/replays/test.ibr2',
+    '/replays/sub/evil.ibr2',
     '/test.ibr2',
   ]) {
     const res = await fetch(`${baseUrl}${blocked}`, { redirect: 'manual' });
     assert.equal(res.status, 403, `Expected 403 for ${blocked}, got ${res.status}`);
   }
-  for (const pub of ['/api/assets/dashboard.css', '/api/assets/dashboard.js']) {
+  for (const pub of ['/api/assets/dashboard.css', '/api/assets/dashboard.js', '/replays/campaign.ibr2']) {
     const res = await fetch(`${baseUrl}${pub}`);
     assert.equal(res.status, 200, `Expected 200 for ${pub}, got ${res.status}`);
+    if (pub.endsWith('.ibr2')) {
+      const ct = res.headers.get('content-type') || '';
+      assert.match(ct, /application\/octet-stream/i, `Expected octet-stream for ${pub}, got ${ct}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      assert.ok(bytes.byteLength > 1000 && bytes[0] === 0x1f && bytes[1] === 0x8b, 'Expected gzipped IBR2 bytes');
+    }
   }
   // Verify HTTP -> HTTPS 301 redirect is enforced inside /api/ too (non-localhost Host)
   const httpsCheck = execDocker([

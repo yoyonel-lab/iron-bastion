@@ -36,6 +36,7 @@ import {
   spawnIsolatedObs,
 } from './lib/obs_env.mjs';
 import { connectObsWs } from './lib/obs_ws.mjs';
+import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -149,10 +150,10 @@ async function waitServerReady(port) {
 function resolveTargetFiles(target) {
   const files = fs
     .readdirSync(REPLAY_DIR)
-    .filter((f) => f.endsWith('.replay.json'))
+    .filter((f) => f.endsWith('.ibr2'))
     .sort();
   if (target === 'all') return files;
-  const wanted = `${target}.replay.json`;
+  const wanted = `${target}.ibr2`;
   if (!files.includes(wanted)) {
     throw new Error(`Replay not found: ${wanted} (available: ${files.join(', ')})`);
   }
@@ -486,8 +487,8 @@ function buildReplayResult({
 
 async function recordReplayTarget(port, fileName, opts, envCheck) {
   const t0 = Date.now();
-  const data = JSON.parse(fs.readFileSync(path.join(REPLAY_DIR, fileName), 'utf8'));
-  const targetName = fileName.replace(/\.replay\.json$/, '');
+  const data = readIbr2FileSync(path.join(REPLAY_DIR, fileName));
+  const targetName = fileName.replace(/\.ibr2$/, '');
   fs.mkdirSync(opts.outDir, { recursive: true });
   const finalOutPath = path.join(opts.outDir, `${targetName}.${opts.format}`);
   const snapDir = path.join(opts.outDir, 'frames');

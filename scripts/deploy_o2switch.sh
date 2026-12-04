@@ -90,12 +90,13 @@ verify_remote_http() {
   entry_pair="$(resolve_manifest_assets)"
   main_js_path="${entry_pair%%|*}"
   main_css_path="${entry_pair##*|}"
-  local code_html code_bgm code_js code_css code_replay code_gi code_docs code_ver code_api code_replays code_dash code_dash_js code_dash_css code_wa_css code_src code_views code_mig code_runner
+  local code_html code_bgm code_js code_css code_replay code_replay_deny code_gi code_docs code_ver code_api code_replays code_dash code_dash_js code_dash_css code_wa_css code_src code_views code_mig code_runner
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
   code_bgm="$(curl_http_code "${O2SWITCH_URL}bgm.html")"
   code_js="$(curl_http_code "${O2SWITCH_URL}${main_js_path}")"
   code_css="$(curl_http_code "${O2SWITCH_URL}${main_css_path}")"
-  code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.replay.json")"
+  code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.ibr2")"
+  code_replay_deny="$(curl_http_code "${O2SWITCH_URL}api/forbidden.ibr2")"
   code_gi="$(curl_http_code "${O2SWITCH_URL}assets/gi/sectors.gi.bin")"
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
   code_ver="$(curl_http_code "${O2SWITCH_URL}version.json")"
@@ -109,8 +110,8 @@ verify_remote_http() {
   code_views="$(curl_http_code "${O2SWITCH_URL}api/views/dashboard.php")"
   code_mig="$(curl_http_code "${O2SWITCH_URL}api/migrations/001_initial_schema.sql")"
   code_runner="$(curl_http_code "${O2SWITCH_URL}api/migrate.php")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, js=${code_js} [${main_js_path}], css=${code_css} [${main_css_path}], replay=${code_replay}, gi=${code_gi}, docs=${code_docs}, version=${code_ver}, api=${code_api}, replays=${code_replays}, dash=${code_dash}, dash_js=${code_dash_js}, dash_css=${code_dash_css}, wa_css=${code_wa_css}, src=${code_src}, views=${code_views}, mig=${code_mig}, runner=${code_runner})"
-  [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_gi}" == "200" && "${code_docs}" == "200" ]] || return 1
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, js=${code_js} [${main_js_path}], css=${code_css} [${main_css_path}], replay=${code_replay}, replay_deny=${code_replay_deny}, gi=${code_gi}, docs=${code_docs}, version=${code_ver}, api=${code_api}, replays=${code_replays}, dash=${code_dash}, dash_js=${code_dash_js}, dash_css=${code_dash_css}, wa_css=${code_wa_css}, src=${code_src}, views=${code_views}, mig=${code_mig}, runner=${code_runner})"
+  [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_replay_deny}" == "403" && "${code_gi}" == "200" && "${code_docs}" == "200" ]] || return 1
   if [[ "${ACTION}" != "rollback" ]]; then
     [[ "${code_ver}" == "200" ]] || return 1
     node "${REPO_ROOT}/scripts/lib/build_version.mjs" --compare-url "${O2SWITCH_URL}"

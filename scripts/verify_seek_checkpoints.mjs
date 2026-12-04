@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { getFreePort, openSession, sleep, waitForGame } from './lib/cdp.mjs';
 import { adbCmd, detectAdbSerial, openAndroidSession, wakeAndroidDisplay120Hz } from './lib/adb_cdp.mjs';
 import { createHeadlessGame } from './st4d/bootstrap.mjs';
+import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 import { getRngStates } from '../src/core/rng.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { createAudioEngine } from '../src/audio/AudioEngine.js';
@@ -125,7 +126,7 @@ async function ensureAudioUnlocked(call) {
 }
 
 async function runLocalHeadlessAb() {
-  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'replays/campaign.replay.json'), 'utf8'));
+  const data = readIbr2FileSync(path.join(ROOT, 'replays/campaign.ibr2'));
   const g = createHeadlessGame({ seed: data.seed });
   const sound = new SoundEngine({});
   sound.init = () => {};
@@ -410,7 +411,7 @@ async function main() {
   try {
     console.log(`[2/4] Desktop Vulkan (1280x720 HIGH) live seek & timeline verification on :${port}...`);
     const sess = await openSession(
-      `http://127.0.0.1:${port}/index.html?replay=replays/campaign.replay.json&analysis=0`,
+      `http://127.0.0.1:${port}/index.html?replay=replays/campaign.ibr2&analysis=0`,
       'seek-desktop',
       VIEWPORT,
       { gpu: 'vulkan', extraFlags: ['--autoplay-policy=no-user-gesture-required'] }
@@ -434,7 +435,7 @@ async function main() {
         serial: dev.serial,
         browser: dev.pkg,
         httpPort: port,
-        query: 'replay=replays/campaign.replay.json&analysis=0',
+        query: 'replay=replays/campaign.ibr2&analysis=0',
       });
       try {
         await waitForGame(aSess.evalJS);

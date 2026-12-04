@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 import { FIXED_DT } from '../src/core/math.js';
 import { GAME_STATE } from '../src/core/gameFsm.js';
-import { createReplayPlayer } from '../src/core/replay.js';
+import { createIbr2Player } from '../src/core/replay.js';
 import { applyInterpolatedTransforms, restoreBossIngressVisuals } from '../src/graphics/GraphicEngine.js';
 import { createDebugApi } from '../src/app/debugApi.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
+import { readIbr2FileSync } from '../scripts/lib/read_ibr2.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPLAY_DIR = path.resolve(HERE, '..', 'replays');
@@ -46,7 +46,7 @@ function runSectorReplay(replayData, { interleaveRender = false } = {}) {
   const g = createHeadlessGame({ seed: replayData.seed });
   g.sim.startMission({ startLevel: replayData.startLevel });
   g.state.autoFire = false;
-  const player = createReplayPlayer(replayData);
+  const player = createIbr2Player(replayData);
   const orbitControls = { update() {} };
 
   let renderCalls = 0;
@@ -156,9 +156,9 @@ test('debugApi.stepPhysics restores render-only boss ingress visuals before step
 });
 
 test('Render-Cadence Invariance Lock: S1/S2/S3 replays stay bit-for-bit identical under adversarial fractional alpha rendering', () => {
-  const files = ['sector1.replay.json', 'sector2.replay.json', 'sector3.replay.json'];
+  const files = ['sector1.ibr2', 'sector2.ibr2', 'sector3.ibr2'];
   for (const file of files) {
-    const data = JSON.parse(readFileSync(path.join(REPLAY_DIR, file), 'utf8'));
+    const data = readIbr2FileSync(path.join(REPLAY_DIR, file));
     const pureHeadless = runSectorReplay(data, { interleaveRender: false });
     const adversarialRender = runSectorReplay(data, { interleaveRender: true });
 

@@ -13,6 +13,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { decodeSt4dTelemetryBinary } from '../docs/.vitepress/theme/utils/st4dTelemetryCodec.js';
 import {
   extractBindings,
   decodeTelemetryRun,
@@ -884,7 +886,9 @@ function optimizeCurvilinear5x4(portals, boxes, pal, testPts, flightGT) {
 function main() {
   const jsonOut = process.argv.includes('--json');
   const cData = JSON.parse(fs.readFileSync(path.resolve('docs/data/st4d.constants.json'), 'utf8'));
-  const tData = JSON.parse(fs.readFileSync(path.resolve('docs/public/data/st4d.telemetry.json'), 'utf8'));
+  const tData = decodeSt4dTelemetryBinary(
+    gunzipSync(fs.readFileSync(path.resolve('docs/public/data/st4d.telemetry.bin')))
+  );
   const bindings = extractBindings(cData);
   const report = [];
 

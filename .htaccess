@@ -6,14 +6,14 @@ RedirectMatch 404 /\.(?!well-known)
 AddType application/javascript .js .mjs
 AddType text/css .css
 AddType application/json .json
-AddType application/octet-stream .bin
+AddType application/octet-stream .bin .ibr2
 AddType application/wasm .wasm
 
 AddEncoding br .br
 AddEncoding gzip .gz
 
-# Defense-in-depth: block direct HTTP access to off-webroot replay blobs, SQLite files, or secrets if misplaced
-<FilesMatch "\.(ibr2|salt|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite-journal|token|env)$">
+# Defense-in-depth: block direct HTTP access to SQLite files or secrets if misplaced (IBR2 scoped below)
+<FilesMatch "\.(salt|sqlite|sqlite3|sqlite-wal|sqlite-shm|sqlite-journal|token|env)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -25,6 +25,9 @@ AddEncoding gzip .gz
 
 RewriteEngine On
 RewriteRule ^iron-bastion-data(/|$) - [F,L]
+# Defense-in-depth: block all *.ibr2 HTTP access EXCEPT the strict static replays/<name>.ibr2 whitelist
+RewriteCond %{REQUEST_URI} \.ibr2(?:/|$) [NC]
+RewriteRule !^replays/[a-z0-9_-]+\.ibr2$ - [F,L]
 RewriteCond %{HTTPS} off
 RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:[0-9]+)?$ [NC]
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
@@ -70,7 +73,10 @@ RewriteRule ^(.+?)/?$ $1.html [L]
   ForceType image/svg+xml
 </FilesMatch>
 
-# Dynamic compression safety net (when static .br/.gz is absent)
+# Dynamic compression safety net (when static .br/.gz is absent; skip already-gzipped .ibr2)
+<IfModule mod_setenvif.c>
+  SetEnvIfNoCase Request_URI \.ibr2$ no-gzip dont-vary
+</IfModule>
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json application/octet-stream image/svg+xml application/wasm
 </IfModule>
@@ -102,7 +108,7 @@ RewriteRule ^(.+?)/?$ $1.html [L]
   </FilesMatch>
 
   # Runtime binary & replay assets
-  <FilesMatch "\.(bin|json|webp|png|woff2)(\.(br|gz))?$">
+  <FilesMatch "\.(bin|ibr2|json|webp|png|woff2)(\.(br|gz))?$">
     Header set Cache-Control "public, max-age=3600, stale-while-revalidate=86400"
   </FilesMatch>
 

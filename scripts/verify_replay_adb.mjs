@@ -13,9 +13,10 @@
  *   node scripts/verify_replay_adb.mjs [--only sector1|sector2|sector3|campaign] [--live] [--browser com.brave.browser]
  */
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readIbr2FileSync } from './lib/read_ibr2.mjs';
 import { getFreePort, waitForGame, waitUntil, sleep } from './lib/cdp.mjs';
 import {
   adb,
@@ -166,7 +167,7 @@ async function runCaptureReplay(evalJS, totalTicks) {
 }
 
 async function runSingleAdbReplay(ctx, fileName) {
-  const data = JSON.parse(readFileSync(path.join(REPLAY_DIR, fileName), 'utf8'));
+  const data = readIbr2FileSync(path.join(REPLAY_DIR, fileName));
   const capParam = ctx.live ? '' : '&capture=1';
   const url = `http://127.0.0.1:${ctx.httpPort}/index.html?replay=replays/${fileName}${capParam}`;
   const tab = await connectAndroidTab(ctx.serial, ctx.cdpPort, ctx.browserPkg, url);
@@ -213,9 +214,9 @@ async function cleanupAdbTunnels(serial, httpPort, cdpPort, socket, srv) {
 
 function selectReplayFiles(only) {
   let files = readdirSync(REPLAY_DIR)
-    .filter((f) => f.endsWith('.replay.json'))
+    .filter((f) => f.endsWith('.ibr2'))
     .sort();
-  if (only) files = files.filter((f) => f === `${only}.replay.json`);
+  if (only) files = files.filter((f) => f === `${only}.ibr2`);
   if (files.length === 0) throw new Error(`No replay matched --only ${only}`);
   return files;
 }
