@@ -2,6 +2,22 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.7.1] - 2026-12-04
+
+### Performance
+
+- **physics,replay**: deduplicate boss matrix updates and boss-only replay seek (Lot B P1+P3) (#47) (`7145234`)
+- **graphics,audio**: zero-risk rendering, GC, and WebAudio quick wins (Lot A + C) (#45) (`f1f1b55`)
+
+### Bug Fixes
+
+- **audio,gpu**: harden Gecko/Floorp WebAudio channel layout, latency and WebGL renderer probe (#48) (`17889c9`)
+
+### Documentation
+
+- **readme,ci**: add visual control SVG layouts, scannable README and GitHub Pages VitePress deploy (#46) (`1ef4be4`)
+- **readme**: add live o2switch prod status and deployed version badges (`750ff6a`)
+
 ## [0.7.0] - 2026-12-04
 
 ### Features
