@@ -29,7 +29,7 @@ import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { createCanyonBridge, spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
 import { mergeStaticGeometry } from '../src/entities/loft.js';
-import { GAME_STATE } from '../src/core/gameFsm.js';
+import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
 
 createDomMock();
 
@@ -464,4 +464,45 @@ test('S2 Canyon Bridge deck has isotropic non-degenerate UVs (no stretched AO se
     nearPierAvg > midSpanAvg + 0.04,
     `pier junction AO (${nearPierAvg.toFixed(3)}) must exceed open midspan (${midSpanAvg.toFixed(3)})`
   );
+});
+
+test('R6 contactAo: skips redundant GPU uploads while simFrozen (PAUSED_PHOTO) and invalidates on pose or setting change', () => {
+  const scene = new THREE.Scene();
+  const textures = buildTextures({ size: 64 });
+  const settings = { aoMode: 2, aoIntensity: 1.0 };
+  const ao = createContactAoSystem(scene, textures.contactAoMap, settings);
+  const arwing = createArwingRig(textures);
+  const arenas = createWorldArenas(scene, textures);
+  arwing.shipRoot.position.set(0, 3.0, 0);
+  arwing.shipRoot.updateMatrixWorld(true);
+
+  const state = { level: 1, plateauY: 0, fsm: createFsmState() };
+  forceGameState(state, GAME_STATE.PAUSED_PHOTO);
+
+  let uploads = 0;
+  const origClear = ao.mesh.instanceMatrix.clearUpdateRanges.bind(ao.mesh.instanceMatrix);
+  ao.mesh.instanceMatrix.clearUpdateRanges = () => {
+    uploads++;
+    return origClear();
+  };
+
+  ao.update({ arwing, arenas, state, shadowsEnabled: false });
+  assert.equal(uploads, 1, 'initial frozen frame uploads once');
+
+  for (let i = 0; i < 10; i++) ao.update({ arwing, arenas, state, shadowsEnabled: false });
+  assert.equal(uploads, 1, 'steady frozen frames must skip redundant uploads');
+
+  settings.aoIntensity = 0.6;
+  ao.update({ arwing, arenas, state, shadowsEnabled: false });
+  assert.equal(uploads, 2, 'changing aoIntensity invalidates frozen cache');
+
+  arwing.shipRoot.position.x = 5.0;
+  ao.update({ arwing, arenas, state, shadowsEnabled: false });
+  assert.equal(uploads, 3, 'moving Arwing invalidates frozen cache');
+
+  ao.update({ arwing: null, arenas, state: { plateauY: 2, fsm: state.fsm }, shadowsEnabled: true });
+
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  ao.update({ arwing, arenas, state, shadowsEnabled: false });
+  assert.equal(uploads, 4, 'unfreezing resumes per-frame updates');
 });

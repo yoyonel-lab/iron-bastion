@@ -58,3 +58,12 @@ Au-delà des pools CPU/JS, chaque `WebGLRenderTarget`, `Texture` et `BufferGeome
 | **`BALANCED`** | **`42.54 Mo`** | `<= 55 Mo` | `17.43 Mo` (`4` RTs) | `16.85 Mo` / `8.26 Mo` | **`0 Ko` / `0`** |
 | **`HIGH`** | **`53.85 Mo`** | `<= 72 Mo` | `28.73 Mo` (`15` RTs) | `16.85 Mo` / `8.26 Mo` | **`0 Ko` / `0`** |
 | **`ULTRA`** | **`126.28 Mo`** | `<= 130 Mo` | `101.16 Mo` (`15` RTs) | `16.85 Mo` / `8.26 Mo` | **`0 Ko` / `0`** |
+
+## 5. Purge des Micro-Allocations Par Frame (`R6`, `2026-12-04`)
+
+Quatre sources de pression GC en régime établi ont été éliminées sans aucun impact sur la simulation déterministe :
+
+1. **VFX Eau ([waterVfx.js](../../src/graphics/waterVfx.js))** : remplacement de 13 appels `Number(x.toFixed(2/3))` par frame par des arrondis arithmétiques (`Math.round(x * 1000) / 1000`) — zéro string allouée (`-56.4 %` heap, `-21.9 %` CPU sur `5 000` frames).
+2. **HUD ([hud.js](../../src/ui/hud.js) & [statusStrings.js](../../src/ui/statusStrings.js))** : objets de statut bouclier/cellule gelés (`Object.freeze`), cache des entiers avant formatage (`shPctInt`, `boPctInt`, `afPctInt`, `scoreInt`, `clockSec`, `setBarScale` quantifié `q`) et objet scratch `overlayArgs` réutilisé (`-42.3 %` heap, `-29.1 %` CPU sur `5 000` frames).
+3. **Boucle rendu ([loop.js](../../src/app/loop.js))** : pré-allocation des 9 sacs d'arguments (`frameParams`, `interpArgs`, `waterVfxArgs`, `waterPenArgs`, `contactAoArgs`, `staticShadowArgs`, `precomputedGiArgs`, `waterReflArgs`, `sunFlareArgs`) mutés en place dans `renderFrame()`.
+4. **Contact AO gelé ([contactAo.js](../../src/graphics/contactAo.js))** : saut complet du rebuild et des uploads GPU `InstancedMesh` tant que `simFrozen` (`PAUSED_PHOTO`) et l'état/pose/réglages sont inchangés (`5 000 → 0` uploads GPU, `-100 %`).

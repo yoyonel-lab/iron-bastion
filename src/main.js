@@ -510,7 +510,7 @@ async function launchReplayMode(ctx) {
   } = ctx;
   splash.dismissImmediate();
   exposeDebugApi();
-  await audio?.ensureLevel2Scores?.();
+  await Promise.all([audio?.ensureBoss1Score?.(), audio?.ensureLevel2Scores?.()]);
   const cloudId = parseCloudReplayParam(replayUrl);
   if (cloudId) return launchCloudReplayBootstrap(ctx, cloudId);
   if (replayUrl === 'last') return launchLastReplayBootstrap(ctx);
@@ -1387,7 +1387,7 @@ async function boot() {
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
     flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
     clearOutbox: () => sim.outbox?.clear?.(),
-    preloadAudioScores: () => audio.ensureLevel2Scores(),
+    preloadAudioScores: () => Promise.all([audio.ensureBoss1Score(), audio.ensureLevel2Scores()]),
     setSilentSeek: (active) => audio.setSilentSeek(active),
     onAudioResync: (t) => audio.resyncBgm(t),
     getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
@@ -1425,7 +1425,7 @@ async function boot() {
     flushOutbox: () => outboxConsumer.flush(sim.outbox),
     flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
     clearOutbox: () => sim.outbox?.clear?.(),
-    preloadAudioScores: () => audio.ensureLevel2Scores(),
+    preloadAudioScores: () => Promise.all([audio.ensureBoss1Score(), audio.ensureLevel2Scores()]),
     setSilentSeek: (active) => audio.setSilentSeek(active),
     onAudioResync: (t) => audio.resyncBgm(t),
     getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),

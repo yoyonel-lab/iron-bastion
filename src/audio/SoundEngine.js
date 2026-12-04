@@ -1,12 +1,12 @@
 import { clamp } from '../core/math.js';
 import { isCoarsePointer } from '../core/device.js';
-import { BOSS_BGM_BPM, BOSS_BGM_PPQ, BOSS_BGM_TOTAL_TICKS, BOSS_BGM_TRACKS } from './bossBgmData.js';
 import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
 import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from './level3BgmData.js';
 
 const EMPTY_BGM_SCORE = Object.freeze({ ppq: 480, bpm: 120, totalTicks: 1, totalNotes: 0, tracks: [] });
 const BGM_DRIFT_RESYNC_SEC = 0.045;
 const BGM_LOOKAHEAD_SEC = 0.12;
+const BGM_LOOKAHEAD_MAX_SEC = 0.25;
 const BGM_FLUSH_FADE_SEC = 0.012;
 const BGM_FF_MUTE_SPEED = 2.001;
 
@@ -30,17 +30,57 @@ function wrapCircularDrift(delta, loopDur) {
 
 const BOSS_KIND_BY_IDX = ['snare', 'snare_ghost', 'strings', 'strings', 'bass', 'lead_strings', 'lead_strings'];
 const BOSS_PAN_BY_IDX = [0, 0, 0.58, -0.58, 0, 0.36, -0.36];
-const BOSS_BGM_SCORE = {
-  ppq: BOSS_BGM_PPQ,
-  bpm: BOSS_BGM_BPM,
-  totalTicks: BOSS_BGM_TOTAL_TICKS,
-  totalNotes: BOSS_BGM_TRACKS.reduce((s, t) => s + t.events.length, 0),
-  tracks: BOSS_BGM_TRACKS.map((t, i) => ({
-    ...t,
-    kind: BOSS_KIND_BY_IDX[i] || 'strings',
-    pan: BOSS_PAN_BY_IDX[i] ?? 0,
-  })),
-};
+
+function buildBoss1BgmScore(mod) {
+  const tracks = mod.BOSS_BGM_TRACKS || [];
+  return {
+    ppq: mod.BOSS_BGM_PPQ,
+    bpm: mod.BOSS_BGM_BPM,
+    totalTicks: mod.BOSS_BGM_TOTAL_TICKS,
+    totalNotes: tracks.reduce((s, t) => s + t.events.length, 0),
+    tracks: tracks.map((t, i) => ({
+      ...t,
+      kind: BOSS_KIND_BY_IDX[i] || 'strings',
+      pan: BOSS_PAN_BY_IDX[i] ?? 0,
+    })),
+  };
+}
+
+let cachedMasterLimiterCurve = null;
+function getMasterLimiterCurve() {
+  if (cachedMasterLimiterCurve) return cachedMasterLimiterCurve;
+  const n = 2048;
+  const curve = new Float32Array(n);
+  const knee = 0.85;
+  const headroom = 1.0 - knee;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / (n - 1) - 1;
+    const ax = Math.abs(x);
+    if (ax <= knee) {
+      curve[i] = x;
+    } else {
+      const over = (ax - knee) / headroom;
+      curve[i] = Math.sign(x) * (knee + headroom * Math.tanh(over));
+    }
+  }
+  cachedMasterLimiterCurve = curve;
+  return curve;
+}
+
+function startNoiseWithRandomOffset(src, startTime, durSec = 0) {
+  const buf = src?.buffer;
+  const bufDur = Number.isFinite(buf?.duration)
+    ? buf.duration
+    : buf?.length && buf?.sampleRate
+      ? buf.length / buf.sampleRate
+      : 0;
+  const maxOffset = bufDur > 0 ? bufDur - Math.max(0, durSec) - 0.05 : 0;
+  if (maxOffset > 0.02) {
+    src.start(startTime, Math.random() * maxOffset);
+  } else {
+    src.start(startTime);
+  }
+}
 
 function disconnectSafe(nodeA, nodeB = null, nodeC = null) {
   try {
@@ -206,6 +246,7 @@ export class SoundEngine {
     this.commsGain = null;
     this.commsFilter = null;
     this.shaper = null;
+    this.masterLimiter = null;
     this.subGain = null;
     this.reverbSend = null;
     this.delaySend = null;
@@ -245,7 +286,9 @@ export class SoundEngine {
     this.activeBgmBoss = null;
     this.activeScoreState = null;
     this.phase1State = this._makeScoreState(PHASE1_BGM_SCORE);
-    this.bossState = this._makeScoreState(BOSS_BGM_SCORE);
+    this.bossState = this._makeScoreState(EMPTY_BGM_SCORE);
+    this._boss1ScorePromise = null;
+    this._boss1ScoreLoaded = false;
     this.level2State = this._makeScoreState(EMPTY_BGM_SCORE);
     this.boss2State = this._makeScoreState(EMPTY_BGM_SCORE);
     this._level2ScoresPromise = null;
@@ -264,9 +307,11 @@ export class SoundEngine {
     this.droppedVoices = 0;
     this.peakBgmVoices = 0;
     this.droppedBgmVoices = 0;
+    this.lateSkippedBgmNotes = 0;
     this._visBound = false;
     this._onVisibilityChange = null;
     this._onDeviceChange = null;
+    this._loadBoss1Module = () => import('./bossBgmData.js');
     this._loadLevel2Module = () => import('./level2BgmData.js');
     this._bgmLogical = {
       trackKey: null,
@@ -436,7 +481,15 @@ export class SoundEngine {
     this.bgmEqHigh.connect(comp);
     this.commsGain.connect(this.commsFilter);
     this.commsFilter.connect(comp);
-    comp.connect(this.master);
+    if (typeof this.ctx.createWaveShaper === 'function') {
+      this.masterLimiter = this.ctx.createWaveShaper();
+      this.masterLimiter.curve = getMasterLimiterCurve();
+      comp.connect(this.masterLimiter);
+      this.masterLimiter.connect(this.master);
+    } else {
+      this.masterLimiter = null;
+      comp.connect(this.master);
+    }
     this.master.connect(this.ctx.destination);
   }
 
@@ -740,6 +793,7 @@ export class SoundEngine {
     this.commsGain = null;
     this.commsFilter = null;
     this.shaper = null;
+    this.masterLimiter = null;
     this.subGain = null;
     this.reverbSend = null;
     this.delaySend = null;
@@ -884,15 +938,22 @@ export class SoundEngine {
 
   getScoreState(isBoss = false, level = 1) {
     if (typeof isBoss === 'string') {
-      const byKey = {
-        phase1: this.phase1State,
-        boss1: this.bossState,
-        level2: this.level2State,
-        boss2: this.boss2State,
-        level3: this.level3State,
-        boss3: this.boss3State,
-      };
-      if (byKey[isBoss]) return byKey[isBoss];
+      switch (isBoss) {
+        case 'phase1':
+          return this.phase1State;
+        case 'boss1':
+          return this.bossState;
+        case 'level2':
+          return this.level2State;
+        case 'boss2':
+          return this.boss2State;
+        case 'level3':
+          return this.level3State;
+        case 'boss3':
+          return this.boss3State;
+        default:
+          break;
+      }
     }
     if (level === 3) return isBoss ? this.boss3State : this.level3State;
     if (level === 2) return isBoss ? this.boss2State : this.level2State;
@@ -1141,6 +1202,7 @@ export class SoundEngine {
       activeBgmVoices: this.bgmVoiceEndTimes.length,
       peakBgmVoices: this.peakBgmVoices,
       droppedBgmVoices: this.droppedBgmVoices,
+      lateSkippedBgmNotes: this.lateSkippedBgmNotes,
       pcmBufferBytes,
       prebakedBytes,
       convolverConnected: Boolean(this.convolverConnected),
@@ -1232,7 +1294,7 @@ export class SoundEngine {
     g.connect(dest);
     bindEndedDisconnect(ns, autoDiscNode || g, autoDiscExtra);
     if (this._inBgmSchedule) this._trackBgmGain(g, t + dur + 0.01);
-    ns.start(t);
+    startNoiseWithRandomOffset(ns, t, dur + 0.01);
     ns.stop(t + dur + 0.01);
     return ns;
   }
@@ -1251,7 +1313,7 @@ export class SoundEngine {
     src.connect(g);
     g.connect(dest);
     bindEndedDisconnect(src, g);
-    src.start(st);
+    startNoiseWithRandomOffset(src, st, (dur + 0.015) * Math.max(1, rate));
     src.stop(st + dur + 0.015);
   }
 
@@ -1351,7 +1413,7 @@ export class SoundEngine {
     else g.setValueAtTime?.(target, now);
   }
 
-  _silenceBgmGain(gainNode, now, fade, stopAt) {
+  _silenceBgmGain(gainNode, now, fade, stopAt, pendingDisconnects = null) {
     const param = gainNode.gain;
     if (param) {
       param.cancelScheduledValues?.(now);
@@ -1360,8 +1422,12 @@ export class SoundEngine {
       else param.setValueAtTime?.(0, stopAt);
     }
     if (fade > 0) {
-      const timer = setTimeout(() => disconnectSafe(gainNode), Math.ceil(fade * 1000) + 18);
-      timer?.unref?.();
+      if (pendingDisconnects) {
+        pendingDisconnects.push(gainNode);
+      } else {
+        const timer = setTimeout(() => disconnectSafe(gainNode), Math.ceil(fade * 1000) + 18);
+        timer?.unref?.();
+      }
     } else {
       disconnectSafe(gainNode);
     }
@@ -1377,15 +1443,25 @@ export class SoundEngine {
     const now = this.ctx.currentTime || 0;
     const fade = Math.max(0, fadeSec);
     const stopAt = now + fade;
+    const pendingDisconnects = fade > 0 ? [] : null;
     let flushed = 0;
     for (let i = 0; i < this._bgmActiveGains.length; i++) {
       const { gainNode, endAt } = this._bgmActiveGains[i];
       if (!gainNode || endAt <= now) continue;
-      this._silenceBgmGain(gainNode, now, fade, stopAt);
+      this._silenceBgmGain(gainNode, now, fade, stopAt, pendingDisconnects);
       flushed++;
     }
     this._bgmActiveGains.length = 0;
     this.bgmVoiceEndTimes.length = 0;
+    if (pendingDisconnects && pendingDisconnects.length > 0) {
+      const timer = setTimeout(
+        () => {
+          for (let i = 0; i < pendingDisconnects.length; i++) disconnectSafe(pendingDisconnects[i]);
+        },
+        Math.ceil(fade * 1000) + 18
+      );
+      timer?.unref?.();
+    }
     this._setBgmSyncGate(keepMuted ? 0 : 1.0, fade > 0 ? fade : 0);
     return flushed;
   }
@@ -1503,7 +1579,7 @@ export class SoundEngine {
     bp.connect(ng);
     ng.connect(this._sfxOut());
     bindEndedDisconnect(ns, ng);
-    ns.start(t);
+    startNoiseWithRandomOffset(ns, t, 0.36);
     ns.stop(t + 0.36);
   }
 
@@ -1526,7 +1602,7 @@ export class SoundEngine {
     hp.connect(ng);
     ng.connect(this._sfxOut());
     bindEndedDisconnect(ns, ng);
-    ns.start(t);
+    startNoiseWithRandomOffset(ns, t, 0.26);
     ns.stop(t + 0.26);
   }
 
@@ -1706,7 +1782,7 @@ export class SoundEngine {
       bp.connect(ng);
       ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
-      ns.start(t);
+      startNoiseWithRandomOffset(ns, t, 1.1);
       ns.stop(t + 1.1);
     }
   }
@@ -1748,7 +1824,7 @@ export class SoundEngine {
       hp.connect(ng);
       ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
-      ns.start(t);
+      startNoiseWithRandomOffset(ns, t, 0.25);
       ns.stop(t + 0.25);
     }
   }
@@ -1791,7 +1867,7 @@ export class SoundEngine {
       lp.connect(ng);
       ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
-      ns.start(t + 0.12);
+      startNoiseWithRandomOffset(ns, t + 0.12, 1.28);
       ns.stop(t + 1.4);
     }
   }
@@ -1838,7 +1914,7 @@ export class SoundEngine {
       bp.connect(ng);
       ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
-      ns.start(t);
+      startNoiseWithRandomOffset(ns, t, 0.41);
       ns.stop(t + 0.41);
     }
   }
@@ -1890,7 +1966,7 @@ export class SoundEngine {
     g.connect(pan);
     pan.connect(this._sfxOut());
     bindEndedDisconnect(src, pan);
-    src.start(t);
+    startNoiseWithRandomOffset(src, t, 0.46);
     src.stop(t + 0.46);
     if (metallic) {
       const res = this.ctx.createOscillator();
@@ -1929,7 +2005,7 @@ export class SoundEngine {
     g.connect(sink);
     if (rootOut) bindEndedDisconnect(src, rootOut, wetOut);
     else bindEndedDisconnect(src, g);
-    src.start(st);
+    startNoiseWithRandomOffset(src, st, dSec + 0.02);
     src.stop(st + dSec + 0.02);
   }
 
@@ -2006,7 +2082,7 @@ export class SoundEngine {
     bp.connect(ng);
     ng.connect(sink);
     bindEndedDisconnect(ns, rootOut, wetOut);
-    ns.start(t);
+    startNoiseWithRandomOffset(ns, t, dur + 0.02);
     ns.stop(t + dur + 0.02);
   }
 
@@ -2074,7 +2150,7 @@ export class SoundEngine {
       bp.connect(ng);
       ng.connect(this._sfxOut());
       bindEndedDisconnect(ns, ng);
-      ns.start(t);
+      startNoiseWithRandomOffset(ns, t, 0.17);
       ns.stop(t + 0.17);
     }
   }
@@ -2095,7 +2171,7 @@ export class SoundEngine {
     bp.connect(ng);
     ng.connect(sink);
     bindEndedDisconnect(ns, rootOut || ng, wetOut);
-    ns.start(t);
+    startNoiseWithRandomOffset(ns, t, dur);
     ns.stop(t + dur);
   }
 
@@ -2284,7 +2360,7 @@ export class SoundEngine {
       sq.connect(sg);
       sg.connect(commsOut);
       bindEndedDisconnect(sq, sg);
-      sq.start(t);
+      startNoiseWithRandomOffset(sq, t, 0.038);
       sq.stop(t + 0.038);
     }
 
@@ -2722,7 +2798,7 @@ export class SoundEngine {
     g.connect(dest);
     bindEndedDisconnect(src, g);
     this._trackBgmGain(g, t + 0.065);
-    src.start(t);
+    startNoiseWithRandomOffset(src, t, 0.065);
     src.stop(t + 0.065);
   }
 
@@ -2768,6 +2844,11 @@ export class SoundEngine {
     }
   }
 
+  _resolveBgmLookaheadSec() {
+    const lat = (this.ctx?.baseLatency || 0) + (this.ctx?.outputLatency || 0);
+    return clamp(lat * 2, BGM_LOOKAHEAD_SEC, BGM_LOOKAHEAD_MAX_SEC);
+  }
+
   _scheduleScoreWindow(st, now, secPerTick, winEndTick) {
     const { score, cursors, trackMix } = st;
     for (let ti = 0; ti < score.tracks.length; ti++) {
@@ -2776,7 +2857,10 @@ export class SoundEngine {
       while (cur < evs.length && evs[cur][0] <= winEndTick) {
         const [tk, midi, durTk, velRaw] = evs[cur++];
         const noteTime = st.loopStart + tk * secPerTick;
-        if (noteTime < now - 0.05) continue;
+        if (noteTime < now - 0.05) {
+          this.lateSkippedBgmNotes++;
+          continue;
+        }
         this._scheduleMidiEvent(
           trackMix[ti],
           Math.max(now, noteTime),
@@ -2825,7 +2909,7 @@ export class SoundEngine {
       st.lastTickTime = now;
     }
 
-    const lookAhead = now + BGM_LOOKAHEAD_SEC;
+    const lookAhead = now + this._resolveBgmLookaheadSec();
     if (lookAhead >= st.loopStart + wallLoopDur) {
       this._scheduleScoreWindow(st, now, wallSecPerTick, score.totalTicks);
       st.loopStart += wallLoopDur;
@@ -2850,7 +2934,7 @@ export class SoundEngine {
     }
     st.lastTickTime = now;
 
-    const lookAhead = now + BGM_LOOKAHEAD_SEC;
+    const lookAhead = now + this._resolveBgmLookaheadSec();
     if (lookAhead >= st.loopStart + loopDur) {
       this._scheduleScoreWindow(st, now, secPerTick, score.totalTicks);
       st.loopStart += loopDur;
@@ -2942,6 +3026,24 @@ export class SoundEngine {
       }
       this._bgmResyncPending = true;
     }
+  }
+
+  /** Lazily loads Sector 1 Boss BGM score (`bossBgmData.js`, 72 KB) off the critical boot path. */
+  ensureBoss1Score() {
+    if (this._boss1ScoreLoaded) return Promise.resolve(true);
+    if (!this._boss1ScorePromise) {
+      this._boss1ScorePromise = this._loadBoss1Module()
+        .then((mod) => {
+          this._hydrateScoreState(this.bossState, buildBoss1BgmScore(mod));
+          this._boss1ScoreLoaded = true;
+          return true;
+        })
+        .catch(() => {
+          this._boss1ScorePromise = null;
+          return false;
+        });
+    }
+    return this._boss1ScorePromise;
   }
 
   /** Lazily loads Sector 2 BGM scores (`level2BgmData.js`, 224 KB) off the critical boot path. */
@@ -3075,6 +3177,7 @@ export class SoundEngine {
       fastForwardMuted: Boolean(this._fastForwardMuted),
       silentSeek: Boolean(this._silentSeek),
       resyncCount: this.bgmResyncCount,
+      boss1ScoreLoaded: Boolean(this._boss1ScoreLoaded),
       level2ScoresLoaded: Boolean(this._level2ScoresLoaded),
     };
   }
@@ -3138,6 +3241,10 @@ export class SoundEngine {
 
   updateBGM(isPlaying, isBoss = false, level = 1, simTimeSec = null) {
     this._updateLogicalBgm(isPlaying, isBoss, level, simTimeSec);
+    // Proactive off-critical-path preload of Sector 1 Boss score during Sector 1 play (and on direct boss1 play).
+    if (isPlaying && (level === 1 || isBoss === 'boss1') && !this._boss1ScoreLoaded) {
+      this.ensureBoss1Score();
+    }
     // Proactive off-critical-path preload of Sector 2 scores during Sector 1 Boss fight (30-60s lead time).
     if (isPlaying && level === 1 && isBoss === true && !this._level2ScoresLoaded) {
       this.ensureLevel2Scores();

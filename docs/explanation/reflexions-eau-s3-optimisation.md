@@ -99,3 +99,18 @@ Cliquez sur n'importe quelle image pour ouvrir le **Lightbox `1:1`**.
 | Orbit Ras-de-l'Eau — AVANT (`81 542` refl tris) | Orbit Ras-de-l'Eau — APRÈS (`17 394` refl tris) |
 | :---: | :---: |
 | ![Orbit Beauty AVANT](/images/water/s3-refl-orbit-before.webp) | ![Orbit Beauty APRÈS](/images/water/s3-refl-orbit-after.webp) |
+
+---
+
+## 6. Cadence Half-Rate Pilotée par Profil GPU (`R2`, `2026-12-04`)
+
+En complément de la réduction géométrique (`81.5k → 17.4k` tris), `resolveWaterReflectionSpec(settings, gpuProfile)` ([waterReflections.js](../../src/graphics/waterReflections.js)) exploite désormais la politique `waterReflectionHalfRateNonUltra` définie dans [gpuProfile.js](../../src/core/gpuProfile.js) :
+
+- **`TBDR_MOBILE` & `IGPU_DESKTOP` hors `ULTRA`** (`mode: 2`, preset `HIGH`) : cadence résolue à **`interval: 2`** (réutilisation directe de la mécanique half-rate existante du `mode: 1`, flou capillaire masquant le délai d'une frame).
+- **`ULTRA` & `DGPU_DESKTOP`** : cadence conservée à **`interval: 1`** (full-rate).
+
+| Plateforme (`HIGH`) | Métrique | Direction | Avant (`interval: 1`) | Après (`interval: 2`) | Delta | Verdict |
+|---|---|---:|---:|---:|---:|---|
+| **Intel Iris Xe Vulkan** (`S1/S2/S3/B3`) | `reflDc` (draws/frame) | `↓` | `10 / 13 / 14 / 7` | **`4.9 / 6.5 / 7.1 / 3.5`** | **`-50.0 %`** | **Progression (+)** |
+| **Redmi Note 13 Pro+ 5G** (`S3 HIGH`) | `reflDc` / `reflMs` | `↓` | `14.0` / `0.80 ms` | **`7.0` / `0.42 ms`** | **`-50.0 %` / `-47.5 %`** | **Progression (+)** |
+| **Redmi Note 13 Pro+ 5G** (`S2 Boss HIGH`) | `reflDc` / `reflMs` | `↓` | `9.0` / `0.55 ms` | **`4.52` / `0.28 ms`** | **`-49.8 %` / `-49.1 %`** | **Progression (+)** |

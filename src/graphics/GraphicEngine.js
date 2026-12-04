@@ -998,6 +998,7 @@ export function createGraphicEngine({
     renderer,
     skyMat,
     settings,
+    gpuProfile,
   });
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
   const staticShadows = createStaticShadowSystem(renderer, settings);

@@ -23,6 +23,7 @@ import {
   buildGoliathShadowProxyGeometry,
   buildBoaShadowProxyGeometry,
   computeBossHorizonFade,
+  createBossShadowPass,
 } from '../src/graphics/bossShadows.js';
 import {
   CORRIDOR_SHADOW_MIN_Z,
@@ -565,4 +566,59 @@ test('Dynamic 1-DC low-poly boss shadows: S1 approach proxy, S2 Goliath horizon 
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams.value.x, 0.0);
 
   sys.dispose();
+});
+
+test('R9 bossShadows: caches depth pass when S2 Goliath is stationary and invalidates on transform change', () => {
+  const textures = buildTextures({ size: 64 });
+  const mats = createMaterialLibrary(textures);
+  const goliath = createCanyonGoliathBoss(mats);
+  goliath.root.visible = true;
+  goliath.root.position.set(0, 12, -85);
+  goliath.root.updateMatrixWorld(true);
+
+  let renderCalls = 0;
+  const mockRenderer = {
+    autoClear: true,
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    clear: () => {},
+    render: () => {
+      renderCalls++;
+    },
+  };
+  const uniforms = {
+    uBossShadowMap: { value: null },
+    uBossShadowMatrix: { value: new THREE.Matrix4() },
+    uBossShadowTexelSize: { value: new THREE.Vector2() },
+    uBossShadowParams: { value: new THREE.Vector3() },
+  };
+  const pass = createBossShadowPass({
+    renderer: mockRenderer,
+    depthMat: new THREE.MeshDepthMaterial(),
+    basis: buildCorridorLightBasis(computeShadowSunDirection()),
+    fallbackTex: new THREE.DataTexture(new Uint8Array(4), 1, 1),
+    uniforms,
+    createRenderTarget: (w, h) => new THREE.WebGLRenderTarget(w, h),
+  });
+
+  const first = pass.update({ enabled: true, mapSize: 512, level: 2, isScrolling: false, canyonBoss: goliath });
+  assert.equal(first.active, true);
+  assert.equal(first.cached, false);
+  assert.equal(first.drawCalls, 1);
+  assert.equal(renderCalls, 1);
+
+  const second = pass.update({ enabled: true, mapSize: 512, level: 2, isScrolling: false, canyonBoss: goliath });
+  assert.equal(second.active, true);
+  assert.equal(second.cached, true);
+  assert.equal(second.drawCalls, 0);
+  assert.equal(renderCalls, 1, 'stationary Goliath must reuse cached depth RT');
+
+  goliath.root.position.x = 6.0;
+  goliath.root.updateMatrixWorld(true);
+  const moved = pass.update({ enabled: true, mapSize: 512, level: 2, isScrolling: false, canyonBoss: goliath });
+  assert.equal(moved.cached, false);
+  assert.equal(moved.drawCalls, 1);
+  assert.equal(renderCalls, 2, 'moving Goliath must invalidate depth cache');
+
+  pass.dispose();
 });

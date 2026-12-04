@@ -325,6 +325,16 @@ function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
   return { count: boaInst.count, aboveWaterCount, minWorldZ, uMin, uMax, vMin, vMax, zMin, zMax, maxY };
 }
 
+function quantizeMat4Key(mat4) {
+  const e = mat4.elements;
+  return `${Math.round(e[0] * 100)},${Math.round(e[1] * 100)},${Math.round(e[2] * 100)},${Math.round(e[4] * 100)},${Math.round(e[5] * 100)},${Math.round(e[6] * 100)},${Math.round(e[8] * 100)},${Math.round(e[9] * 100)},${Math.round(e[10] * 100)},${Math.round(e[12] * 100)},${Math.round(e[13] * 100)},${Math.round(e[14] * 100)}`;
+}
+
+function buildBossShadowCacheKey(level, targetSize, plateauY, fit, matWorld) {
+  if (!matWorld || !fit) return null;
+  return `${level}|${targetSize}|${Math.round(plateauY * 100)}|${Math.round(fit.texelU * 1000)}|${Math.round(fit.texelV * 1000)}|${quantizeMat4Key(matWorld)}`;
+}
+
 /**
  * Dynamic 1-draw-call low-poly shadow caster pass for mobile/approaching bosses:
  * - S1 Iron Bastion: active ONLY during 5s approach/reveal (`isScrolling`), 0 DC in `BOSS_COMBAT`
@@ -360,6 +370,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     slot.tris = Math.round((autoGeo.index ? autoGeo.index.count : autoGeo.attributes.position.count) / 3);
     slot.span = Math.ceil(autoGeo.boundingSphere.radius * 2 + 2.0);
     slot.sourceRef = boss.autoHitboxes;
+    lastRenderKey = '';
   }
 
   const ironSlot = makeProxySlot(buildIronBastionShadowProxyGeometry());
@@ -378,8 +389,10 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
 
   let renderTarget = null;
   let targetSize = 0;
+  let lastRenderKey = '';
 
   function deactivate() {
+    lastRenderKey = '';
     uniforms.uBossShadowParams.value.x = 0.0;
     uniforms.uBossShadowMap.value = fallbackTex;
     ironMesh.visible = false;
@@ -396,6 +409,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
         renderTarget = null;
       }
       targetSize = 0;
+      lastRenderKey = '';
       return null;
     }
     if (renderTarget && targetSize === size) return renderTarget;
@@ -405,6 +419,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     }
     renderTarget = createRenderTarget(size, size, false);
     targetSize = size;
+    lastRenderKey = '';
     return renderTarget;
   }
 
@@ -451,7 +466,13 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
         spanV: ironSlot.span,
         mapSize: targetSize,
       });
-      return { fit, triangles: ironSlot.tris, objects: 1, fade };
+      return {
+        fit,
+        triangles: ironSlot.tris,
+        objects: 1,
+        fade,
+        cacheKey: buildBossShadowCacheKey(level, targetSize, plateauY, fit, boss.carrierHull.matrixWorld),
+      };
     }
 
     if (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) {
@@ -475,7 +496,13 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
         spanV: goliathSlot.span,
         mapSize: targetSize,
       });
-      return { fit, triangles: goliathSlot.tris, objects: 1, fade };
+      return {
+        fit,
+        triangles: goliathSlot.tris,
+        objects: 1,
+        fade,
+        cacheKey: buildBossShadowCacheKey(level, targetSize, plateauY, fit, canyonBoss.hullRig.matrixWorld),
+      };
     }
 
     if (level === 3 && boaBoss?.root?.visible) {
@@ -526,10 +553,26 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     const prepared = prepareActiveBoss({ level, isScrolling, boss, canyonBoss, boaBoss, plateauY });
     if (!prepared) return deactivate();
 
+    if (prepared.cacheKey && prepared.cacheKey === lastRenderKey) {
+      uniforms.uBossShadowMap.value = rt.depthTexture;
+      uniforms.uBossShadowParams.value.x = prepared.fade;
+      return {
+        active: true,
+        cached: true,
+        drawCalls: 0,
+        triangles: 0,
+        objects: prepared.objects,
+        mapSize: targetSize,
+        ms: 0,
+      };
+    }
+
     renderBossDepth(rt, prepared.fit, prepared.fade);
+    lastRenderKey = prepared.cacheKey || '';
     const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
     return {
       active: true,
+      cached: false,
       drawCalls: 1,
       triangles: prepared.triangles,
       objects: prepared.objects,

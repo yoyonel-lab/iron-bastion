@@ -284,6 +284,7 @@ L'observation en `3rd Cam: Light Eye` à `> 306 m` a mis en évidence une désyn
   - **`BALANCED` (`1017×457`, 4-taps IGN + PCF adaptatif `> 125 m`)** : S3 Amazon `82.9 → 99.1 FPS` (**`+16.2 FPS`**, pic max `124.7 → 58.2 ms`), Boss 3 Mecha-Boa `86.5 → 99.7 FPS` (**`+13.2 FPS`**), moyenne 6 stages **`108.1 FPS`** (`+0.25 ms` vs `111.2 FPS` pré-ombres).
   - **`HIGH` (`1220×548`, `DEPTH16` + 4-taps IGN mobile)** : S1 Corridor `87.1 → 98.5 FPS` (`+11.4 FPS` en pleine résolution `1220×548`, pic `116.4 → 49.9 ms`), S2 Canyon `92.9 → 96.7 FPS`, Boss 2 `100.8 → 103.0 FPS`, pic S3 Amazon `199.5 → 99.8 ms` (**`-99.7 ms`**).
   - **Trace Chrome GPU (`2500 ms` matrice 5×6)** : `gpuTotalMs` `13 451 → 12 318 ms` (**`-8.4 %`**), `gpuWebGLMs` `1 649 → 1 419 ms` (**`-13.9 %`**).
+- **Cache d'ombre boss ancré (`R9`, `2026-12-04`)** : [bossShadows.js](../../src/graphics/bossShadows.js) calcule désormais une clé quantifiée `buildBossShadowCacheKey(level, targetSize, plateauY, fit, matWorld)` pour les boss rigides (S1 approche / S2 *Goliath*). Lorsque la matrice monde ne change pas, la passe GPU `renderBossDepth()` est sautée (`drawCalls: 0`, `cached: true`, seul l'uniform de fondu horizon `uBossShadowParams.x` est actualisé — microbench S2 fixe `500` frames : **`500 → 1` draw call**, `-99.8 %`), tandis que le *Mecha-Boa* articulé (S3) reste en rendu continu. Cache invalidé sur mouvement, redimensionnement RT, changement de géométrie proxy ou `deactivate()`.
 
 ---
 

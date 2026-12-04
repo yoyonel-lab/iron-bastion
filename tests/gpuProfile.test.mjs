@@ -6,6 +6,8 @@ import {
   detectGpuProfile,
   normalizeGpuProfileOverride,
   resolveSupportedMsaaSamples,
+  resolveEffectiveMsaaSamples,
+  shouldFallbackFxaaForMsaa,
   resolveAnisotropyForProfile,
   parseAaUrlOverride,
   probeWebGLGpuProfile,
@@ -276,4 +278,35 @@ test('formatGpuRendererShort and evaluateGpuSettingsAdvice produce clear GPU dia
   assert.equal(maliOk.level, 'ok');
   assert.equal(maliOk.recommendedPreset, 'MOBILE');
   assert.match(maliOk.summary, /Kawase 2-RT/);
+});
+
+test('R4/R2 policy: coerces off-tile TBDR MSAA to 0 with FXAA fallback and exposes half-rate water policy', () => {
+  const maliNoRtt = detectGpuProfile({
+    renderer: 'ANGLE (ARM, Mali-G610 MC4, OpenGL ES 3.2)',
+    samplesRGBA16F: [4],
+    hasMultisampledRTT: false,
+  });
+  const maliWithRtt = detectGpuProfile({
+    renderer: 'ANGLE (ARM, Mali-G610 MC4, OpenGL ES 3.2)',
+    samplesRGBA16F: [4],
+    hasMultisampledRTT: true,
+  });
+  const iris = detectGpuProfile({ renderer: 'Intel Iris Xe', samplesRGBA16F: [16, 8, 4, 2] });
+  const rtx = detectGpuProfile({ renderer: 'NVIDIA RTX 4070', samplesRGBA16F: [8, 4, 2] });
+  const sw = detectGpuProfile({ renderer: 'SwiftShader', samplesRGBA16F: [4] });
+
+  assert.equal(resolveEffectiveMsaaSamples(PRESETS.ULTRA, maliNoRtt), 0);
+  assert.equal(shouldFallbackFxaaForMsaa(PRESETS.ULTRA, maliNoRtt), true);
+  assert.equal(resolveEffectiveMsaaSamples(PRESETS.ULTRA, maliWithRtt), 4);
+  assert.equal(shouldFallbackFxaaForMsaa(PRESETS.ULTRA, maliWithRtt), false);
+  assert.equal(resolveEffectiveMsaaSamples(PRESETS.ULTRA, rtx), 4);
+  assert.equal(shouldFallbackFxaaForMsaa(PRESETS.ULTRA, rtx), false);
+  assert.equal(resolveEffectiveMsaaSamples(PRESETS.ULTRA, sw), 0);
+  assert.equal(shouldFallbackFxaaForMsaa(PRESETS.HIGH, maliNoRtt), false);
+  assert.equal(resolveEffectiveMsaaSamples(PRESETS.HIGH, maliNoRtt), 0);
+
+  assert.equal(maliNoRtt.policy.waterReflectionHalfRateNonUltra, true);
+  assert.equal(iris.policy.waterReflectionHalfRateNonUltra, true);
+  assert.equal(rtx.policy.waterReflectionHalfRateNonUltra, false);
+  assert.equal(sw.policy.waterReflectionHalfRateNonUltra, false);
 });

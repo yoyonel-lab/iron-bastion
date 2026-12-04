@@ -67,3 +67,26 @@ Introduire un module fondationnel pur [src/core/gpuProfile.js](../../src/core/gp
   - **Hardware** : `gpu_profile_id`, `gpu_profile_arch`, `gpu_profile_source`, `has_multisampled_rtt`.
   - **Config active** : `effective_msaa`, `fxaa`, `specular_aa`, `bloom_mode`, `aniso_active`, `gi_mode`, `water_refl_mode`.
   - Exposés en badge profil + ligne AA/Bloom dans le tableau *Recent Sessions* et dans l'export CSV.
+
+---
+
+## 6. Durcissement Politique TBDR/iGPU (`2026-12-04` — Lot A : `R4` & `R2`)
+
+L'audit des moteurs (`2026-12-04`) a confirmé deux leviers structurels à risque nul sur les profils `TBDR_MOBILE` et `IGPU_DESKTOP` :
+
+1. **Coercition MSAA hors-tuile (`R4` — `resolveEffectiveMsaaSamples` + `shouldFallbackFxaaForMsaa`)** :
+   - Sur `TBDR_MOBILE` et `SOFTWARE` dépourvus de `WEBGL_multisampled_render_to_texture` (`allowHdrMsaaWithoutRTT: false && !hasMultisampledRTT`), tout `msaa > 0` (notamment `PRESETS.ULTRA.msaa = 4`) est désormais forcé à `0` dans [postfx.js](../../src/graphics/postfx.js) avec activation automatique de `FXAA` (`uFxaaMode = 1.0`, complété par `Specular AA`).
+   - `resolveSupportedMsaaSamples` conserve son contrat matériel pur (`RGBA16F` sample snapping), tandis que `isMsaaActive()` suit la valeur effective : le preset `ULTRA` sur Mali-G610 reste ainsi en **DRS zéro-réallocation** (`applyDynamicViewport`) et évite le coût VRAM/bande passante `+40–80 Mo` du MSAA hors-tuile.
+2. **Réflexions planaires half-rate non-ULTRA (`R2` — `waterReflectionHalfRateNonUltra`)** :
+   - `GPU_PROFILE_POLICIES.TBDR_MOBILE` et `GPU_PROFILE_POLICIES.IGPU_DESKTOP` exposent `waterReflectionHalfRateNonUltra: true` (`false` sur `DGPU_DESKTOP` et `SOFTWARE`).
+   - `resolveWaterReflectionSpec(settings, gpuProfile)` applique `interval: 2` en `mode: 2` hors `ULTRA` (`HIGH` mobile & iGPU), réduisant exactement de **`-50 %`** les draw calls de la passe planaire tout en conservant `interval: 1` en `ULTRA` et sur GPU discret.
+
+### Vérification A/B Empirique (`Redmi Note 13 Pro+ 5G`, `com.brave.browser` 120 Hz)
+
+| Scénario | Métrique | Direction | Avant (`12d0eff`) | Après (`Lot A`) | Delta | Verdict |
+|---|---|---:|---:|---:|---:|---|
+| **`s1_ultra`** (`R4`) | `effMsaa` / `FPS` / `1% Low` | `↓` / `↑` / `↑` | `4` / `16.5` / `3.0` | **`0` / `38.0` / `10.9`** | `+130 % FPS` / `+263 % 1%L` | **Progression (+)** |
+| **`s1_ultra`** (`R4`) | `p95` / `subMs` | `↓` / `↓` | `291.0` / `16.42 ms` | **`58.2` / `6.29 ms`** | `-80.0 %` / `-61.7 %` | **Progression (+)** |
+| **`s3_ultra`** (`R4`) | `FPS` / `1% Low` / `p95` | `↑` / `↑` / `↓` | `13.7` / `2.9` / `299.3 ms` | **`30.4` / `8.0` / `66.5 ms`** | `+122 % FPS` / `-77.8 % p95` | **Progression (+)** |
+| **`s3_ultra`** (`R4`) | `VRAM F2` (`1978×888`) | `↓` | `> 100 Mo` *(MSAA×4)* | **`53.7 Mo`** (`RT: 43.3`) | `~-50 %` | **Progression (+)** |
+| **`s3_high`** (`R2`) | `reflDc` / `reflMs` | `↓` / `↓` | `14.0` / `0.80 ms` | **`7.0` / `0.42 ms`** | `-50.0 %` / `-47.5 %` | **Progression (+)** |

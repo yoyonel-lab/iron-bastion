@@ -72,6 +72,36 @@ export function createGameLoop({
     lastSubCpuMs: 0,
   };
 
+  // Pre-allocated render-frame arg scratch bags (zero per-frame object literal GC pressure)
+  const frameParams = { effAlpha: 1.0, effShaderTime: 0, effRenderDt: FIXED_DT, effNowMs: 0 };
+  const interpArgs = {
+    alpha: 1.0,
+    liveTime: 0,
+    state,
+    kin,
+    arwing,
+    boss,
+    canyonBoss,
+    boaBoss,
+    camera,
+    renderCamera: camera,
+    orbitControls,
+    sceneryList,
+    canyonSceneryList,
+    jungleSceneryList,
+    speedLines,
+    arenas,
+    ringCollectVfx,
+    renderDt: FIXED_DT,
+  };
+  const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };
+  const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx };
+  const contactAoArgs = { arwing, arenas, state, shadowsEnabled: false };
+  const staticShadowArgs = { state, boss, canyonBoss, boaBoss, alpha: 1.0 };
+  const precomputedGiArgs = { state, alpha: 1.0 };
+  const waterReflArgs = { camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight };
+  const sunFlareArgs = { dt: FIXED_DT, biomeMix: 0, jungleMix: 0 };
+
   function flushResumeClock() {
     lastFrameTime = performance.now();
     accumulator = 0;
@@ -175,10 +205,18 @@ export function createGameLoop({
 
   function resolveFrameParams(alpha, shaderTime, nowMs, renderDt) {
     if (!state.fixedVisualStep) {
-      return { effAlpha: alpha, effShaderTime: shaderTime, effRenderDt: renderDt, effNowMs: nowMs };
+      frameParams.effAlpha = alpha;
+      frameParams.effShaderTime = shaderTime;
+      frameParams.effRenderDt = renderDt;
+      frameParams.effNowMs = nowMs;
+      return frameParams;
     }
     const t = state.simTime || 0;
-    return { effAlpha: 1.0, effShaderTime: t, effRenderDt: 0, effNowMs: t * 1000 };
+    frameParams.effAlpha = 1.0;
+    frameParams.effShaderTime = t;
+    frameParams.effRenderDt = 0;
+    frameParams.effNowMs = t * 1000;
+    return frameParams;
   }
 
   function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT, rawDtMs = renderDt * 1000) {
@@ -200,50 +238,45 @@ export function createGameLoop({
     const cinematicPass = postfx.getCinematicPass();
     if (cinematicPass) cinematicPass.uniforms.uTime.value = effShaderTime;
     const activeCamera = postfx.getCamera?.() || camera;
-    applyInterpolatedTransforms({
-      alpha: effAlpha,
-      liveTime: effShaderTime,
-      state,
-      kin,
-      arwing,
-      boss,
-      canyonBoss,
-      boaBoss,
-      camera,
-      renderCamera: activeCamera,
-      orbitControls,
-      sceneryList,
-      canyonSceneryList,
-      jungleSceneryList,
-      speedLines,
-      arenas,
-      ringCollectVfx,
-      renderDt: effRenderDt,
-    });
-    waterVfx?.update?.({ dt: effRenderDt, state, arwing, arenas, renderScrollZ });
-    waterPenetration?.update?.({ dt: effRenderDt, state, arwing, arenas, renderScrollZ, waterVfx });
-    contactAo?.update?.({
-      arwing,
-      arenas,
-      state,
-      shadowsEnabled: Boolean(renderer?.shadowMap?.enabled),
-    });
-    staticShadows?.update?.({ state, boss, canyonBoss, boaBoss, alpha: effAlpha });
-    precomputedGi?.update?.({ state, alpha: effAlpha });
-    waterReflections?.update?.({
-      camera: activeCamera,
-      state,
-      arwing,
-      arenas,
-      boss,
-      canyonBoss,
-      boaBoss,
-      sunLight,
-      hemiLight,
-    });
+    interpArgs.alpha = effAlpha;
+    interpArgs.liveTime = effShaderTime;
+    interpArgs.renderCamera = activeCamera;
+    interpArgs.renderDt = effRenderDt;
+    applyInterpolatedTransforms(interpArgs);
+    if (waterVfx?.update) {
+      waterVfxArgs.dt = effRenderDt;
+      waterVfxArgs.renderScrollZ = renderScrollZ;
+      waterVfx.update(waterVfxArgs);
+    }
+    if (waterPenetration?.update) {
+      waterPenArgs.dt = effRenderDt;
+      waterPenArgs.renderScrollZ = renderScrollZ;
+      waterPenetration.update(waterPenArgs);
+    }
+    if (contactAo?.update) {
+      contactAoArgs.shadowsEnabled = Boolean(renderer?.shadowMap?.enabled);
+      contactAo.update(contactAoArgs);
+    }
+    if (staticShadows?.update) {
+      staticShadowArgs.alpha = effAlpha;
+      staticShadows.update(staticShadowArgs);
+    }
+    if (precomputedGi?.update) {
+      precomputedGiArgs.alpha = effAlpha;
+      precomputedGi.update(precomputedGiArgs);
+    }
+    if (waterReflections?.update) {
+      waterReflArgs.camera = activeCamera;
+      waterReflections.update(waterReflArgs);
+    }
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state);
-    postfx.updateSunFlare?.({ dt: effRenderDt, biomeMix, jungleMix });
+    if (postfx.updateSunFlare) {
+      sunFlareArgs.dt = effRenderDt;
+      sunFlareArgs.biomeMix = biomeMix;
+      sunFlareArgs.jungleMix = jungleMix;
+      postfx.updateSunFlare(sunFlareArgs);
+    }
     loopStats.lastPrepCpuMs = performance.now() - prepStart;
 
     const subStart = performance.now();
