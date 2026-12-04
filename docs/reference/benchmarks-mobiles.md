@@ -50,6 +50,7 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 | Post-Camera Director SSOT & Cinématiques Boss C² (`cameraSpecs`, `0` alloc, garde `updateProjectionMatrix`) (`2026-11-28`) | **99.1–118.9** (`40.0–119.0`) | `8.41–10.09 ms` | `0.59–0.88 / 0.38–0.60 / 2.22–3.62` | `50–130` / `10k–59k` | `588×264` (`MOBILE 1%L 63.2 (+30.3 %)`, `PERF 104.1 (+3.1 %)`, `HIGH 78.8 (+9.6 %)`, `ULTRA 46.5 (+3.1 %)`, `gpuTotal -4.6 %/s`, `Heap -2.7 %`) |
 | Post-Design System Deep Flight (D1–D7) & Zero-Layout-Churn Blink (`domFast`, `contain: layout style`, `MINIMAL 28 %`) (`2026-11-28`) | **115.7–119.3** (`59.9–119.0`) | `8.38–8.65 ms` | `0.50–0.76 / 0.36–0.53 / 2.05–3.07` | `50–130` / `10k–59k` | `588×264` (`MOBILE 1%L 79.6 (+40.6 % vs D6)`, `PERF 116.1`, `BALANCED 109.7`, `HIGH 85.3`, `Layouts 22141→2863 (-87.1 %)`, `Jank>16.7 -27.3 %`) |
 | Post-FXAA 3.11 + Specular AA + Dual-Kawase 2-Mip Bloom + Zero-Realloc DRS + Honest `1% Low` ([ADR-0006](../adr/0006-zero-realloc-drs-kawase-bloom-honest-1pct.md), `2026-11-29`) | **97.9–115.0** `PERF` · **79.8–106.7** `BAL` · **65.2–87.0** `HIGH` (`1%L 30–59.9`) | `8.70–15.3 ms` | `0.71–1.41 / 0.42–1.48 / 2.32–4.49` | `49–134` / `10k–59k` | `678×305` → `1220×548` (`4` RTs Dual-Kawase vs `13`, `BAL 99.0 FPS / 1%L 53.2 / jank>50 -88 %`, `HIGH 79.9–82.0 / 1%L 35–36.7 / jank>50 -40 à -80 %`, `ULTRA 43.7` à `38.2 °C`, `0` realloc DRS `msaa=0`) |
+| Post-Quick Wins Moteurs Lot A+C (`R4` TBDR MSAA→FXAA, `R2` eau half-rate, `R6` GC, `R9` cache boss, Audio `A1/A2/A5/A10/A12/A13`, `2026-12-04`) | **113.0** `MOB` · **92.7** `HIGH S2` · **38.0 / 30.4** `ULTRA S1/S3` | `8.8–32.9 ms` | `0.60–3.52 / 0.48–2.17 / 2.40–6.64` | `76–140` / `10k–66k` | `ULTRA 1978×888` (`FPS ×2.2–2.3`, `p95 291→58 ms` / `299→66 ms`, `VRAM 53.7 MB`), `HIGH reflDc -50 %` (`14→7`, `9→4.5`) |
 
 ## Relevés Empiriques Workstation (`Linux` — `Intel Iris Xe Vulkan`, `1280×720`, VSync `60 Hz`)
 
@@ -67,7 +68,22 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 - **`PERFORMANCE`** (`678×305`, `207k px`) : `116.3–119.9 FPS` (`Sim CPU 0.24–0.41 ms`, CPU audio `-60.8 %` en secteur 01, `0` underrun).
 - **`BALANCED`** (`1017×457`, `bloomDiv: 8`, scaler `fpsFloor: 60`) : `104.1–119.9 FPS` (`Sim CPU 0.26–0.48 ms`, `0` underrun).
 - **`HIGH`** (`1220×548`) : `82.5–115.7 FPS` (`HIGH/sector1`: `67.8 → 111.4 FPS`, `0` underrun).
-- **`ULTRA`** (`1582×711` / `1028×462`, `MSAA 4×`) : saturé par la bande passante TBDR (`24.6–57.8 FPS` selon scène), CPU audio `-35.9 %` en trace finale, réservé au desktop.
+- **`ULTRA`** (`1978×888`, `FXAA + Specular AA` forcé sans `WEBGL_multisampled_render_to_texture` depuis Lot A `R4`) : `30.4–38.0 FPS` (`p95 58–66 ms`, VRAM `53.7 MB`) au lieu de `13.7–16.5 FPS` (`p95 291–299 ms`, `MSAA 4×` hors-tuile) ; reste un preset vitrine Desktop/dGPU.
+
+### Campagne A/B ciblée Lot A + Lot C (`2026-12-04` — Avant `12d0eff` vs Après)
+
+| Plateforme & Scénario | Métrique | Direction | Avant | Après | Delta | Verdict |
+|---|---|---:|---:|---:|---:|---|
+| **Redmi Brave 120 Hz** · `s1_ultra` (`R4`+`R6`) | `FPS` / `1% Low` / `p95` | `↑` / `↑` / `↓` | `16.5` / `3.0` / `291.0 ms` | **`38.0` / `10.9` / `58.2 ms`** | `+130 %` / `+263 %` / `-80.0 %` | **Progression (+)** |
+| **Redmi Brave 120 Hz** · `s3_ultra` (`R4`+`R6`) | `FPS` / `1% Low` / `p95` | `↑` / `↑` / `↓` | `13.7` / `2.9` / `299.3 ms` | **`30.4` / `8.0` / `66.5 ms`** | `+122 %` / `+176 %` / `-77.8 %` | **Progression (+)** |
+| **Redmi Brave 120 Hz** · `s3_high` (`R2`+`R6`) | `reflDc` / `reflMs` / `prepMs` | `↓` | `14.0` / `0.80` / `1.60 ms` | **`7.0` / `0.42` / `1.29 ms`** | `-50.0 %` / `-47.5 %` / `-19.4 %` | **Progression (+)** |
+| **Redmi Brave 120 Hz** · `s3_high` (`2.2 s`) | `FPS` / `1% Low` / `p95` | `↑` / `↑` / `↓` | `57.4` / `26.7` / `24.9 ms` | `54.5` / `14.1` / `33.3 ms` | `-5.1 %` / `-47 %` / `+34 %` | **Régression (-)** *(variance thermique 1 frame post-`ULTRA` ×2.3 FPS)* |
+| **Redmi Brave 120 Hz** · `s2_boss_high` (`R9`+`R2`) | `reflDc` / `reflMs` / `prepMs` | `↓` | `9.0` / `0.55` / `1.27 ms` | **`4.52` / `0.28` / `0.92 ms`** | `-49.8 %` / `-49.1 %` / `-27.6 %` | **Progression (+)** |
+| **Redmi Brave 120 Hz** · `s1_mobile` (`R6`) | `prepMs` / `subMs` | `↓` | `0.62` / `3.51 ms` | **`0.48` / `2.62 ms`** | `-22.6 %` / `-25.4 %` | **Progression (+)** |
+| **Iris Xe Vulkan** · `HIGH` 4 stages (`R2`) | `reflDc` (`S1/S2/S3/B3`) | `↓` | `10 / 13 / 14 / 7` | **`4.9 / 6.5 / 7.1 / 3.5`** | `-50.0 %` | **Progression (+)** |
+| **Node microbench** · `R6` (`waterVfx` / `hud` / `contactAo`) | Heap KB / uploads frozen | `↓` | `4576` / `7353 KB` / `5000` | **`1995` / `4239 KB` / `0`** | `-56 %` / `-42 %` / `-100 %` | **Progression (+)** |
+| **Node microbench** · `R9` (`bossShadows` S2 fixe 500f) | Draw calls | `↓` | `500` | **`1`** | `-99.8 %` | **Progression (+)** |
+| **Node microbench** · Lot C (`A1` / `A10` / `A12` / `A5`) | Heap / timers / boot / offsets | `↓` / `↓` / `↓` / `↑` | `5955 KB` / `24` / `7` / `1` | **`15.2 KB` / `1` / `0` / `16`** | `-99.7 %` / `-95.8 %` / `-100 %` / `×16` | **Progression (+)** |
 
 ## Stockage résilient & reconstruction
 

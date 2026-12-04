@@ -74,7 +74,7 @@ flowchart LR
 [src/audio/AudioEngine.js](../../src/audio/AudioEngine.js) (`createAudioEngine`) encapsule `SoundEngine` afin qu'aucun module `gameplay/`, `ui/`, `input/` ou `app/` n'accède directement au graphe WebAudio :
 
 - **`processOutboxEvent(slot)`** : table de routage unique traduisant les événements `SIM_EVENT.AUDIO_*` consommés par [src/app/outboxConsumer.js](../../src/app/outboxConsumer.js).
-- **API unifiée** : expose `init`, `prewarmBuffers`, `ensureLevel2Scores`, `syncSettings`, `playUiClick`, `playBarrelRoll`, `duckForComms`, `playCommsChirp`, `playVoiceBleep`, `silenceEngine`, `toggleBgm`, `toggleMute`, `getStats` et `dispose`.
+- **API unifiée** : expose `init`, `prewarmBuffers`, `ensureBoss1Score`, `ensureLevel2Scores`, `syncSettings`, `playUiClick`, `playBarrelRoll`, `duckForComms`, `playCommsChirp`, `playVoiceBleep`, `silenceEngine`, `toggleBgm`, `toggleMute`, `getStats` et `dispose`.
 - **Frontière ESLint** : `src/audio/**` interdit tout import vers `physics`, `graphics`, `gameplay`, `entities`, `ui` ou `app`.
 
 ## 5. Durcissement Cycle de Vie, Gouvernance RAM & Validation Matérielle (`2026-11-26`)
@@ -112,3 +112,23 @@ L'audit d'allocations audio a confirmé l'absence de code dispersé (100 % isol�
 | **`MOBILE` `'balanced'` *(retenu)*** | **`20.00 ms`** | **`96 ms`** | **`116.0 ms` (`-73 %`)** | `6.61–6.77` / `13.5–15.2` / `14.3–16.1 ms` | **`0 / 255`** *(S3 & Boss 3)* |
 | **`HIGH` (`Convolver 0.65 s`) `'balanced'` *(retenu)*** | **`20.00 ms`** | **`96 ms`** | **`116.0 ms` (`-73 %`)** | `8.96–9.29` / `15.8–18.1` / `17.0–20.8 ms` | **`0 / 253`** *(Boss 3)* · `1 / 258` *(S3)* |
 | `MOBILE` `'interactive'` | `5.33 ms` | `64 ms` | `69.3 ms` | `1.82–2.06` / `4.80–5.10` / `6.22–6.82 ms` | `4–5 / 760` (`0.6 %`) |
+
+## 6. Quick Wins WebAudio & Protection Master (`Lot C`, `2026-12-04`)
+
+Six optimisations à risque nul (toutes verrouillées par [tests/audio_budget.test.mjs](../../tests/audio_budget.test.mjs)) réduisent la pression GC, le poids du boot et protègent le bus master contre le hard-clip :
+
+1. **`A1` — `getScoreState(string)` zéro allocation** : remplacement du littéral `{ phase1, boss1, ... }` recréé à chaque tick par un `switch` pur (`-99.7 %` heap, `-46.7 %` CPU sur `200k` appels).
+2. **`A2` — Lookahead BGM adaptatif & télémétrie honnête** : `_resolveBgmLookaheadSec()` borne dynamiquement la fenêtre à `clamp(2 × (baseLatency + outputLatency), 0.12, 0.25)` (`0.12 s` sur faible latence, jusqu'à `0.25 s` sur Bluetooth/Android), et les notes dépassées (`noteTime < now - 0.05`) incrémentent le compteur dédié `lateSkippedBgmNotes` exposé dans `getStats()` (distinct de `droppedBgmVoices`, réservé au plafond de voix).
+3. **`A5` — Offset aléatoire sur les buffers de bruit** : `startNoiseWithRandomOffset()` démarre chaque source de bruit/crépitement non-loopée à un offset aléatoire sûr (`1 → 16` offsets uniques sur `16` impacts consécutifs), avec repli automatique à `0` si la durée du buffer est courte.
+4. **`A10` — Batching des timers de flush BGM** : `flushBgmVoices()` regroupe toutes les déconnexions post-fade dans **un seul `setTimeout`** (`24 → 1` timer par resync/seek, `-95.8 %`).
+5. **`A12` — Lazy-loading `bossBgmData.js` (`72 Ko`)** : suppression de l'import statique au boot au profit de `ensureBoss1Score()` (même patron résilient que `ensureLevel2Scores()`, préchargé proactivement dès le Secteur 1 et avant tout replay, isolé automatiquement dans un chunk Rolldown dédié).
+6. **`A13` — Limiteur soft-knee `WaveShaper` sur le bus master** : `this.masterLimiter` inséré entre `comp` et `this.master` (linéaire pour `|x| <= 0.85`, courbe `tanh` douce `< 1.0` au-delà), éliminant le hard-clip numérique lors des pics cumulés Nova Bomb + rayon boss + BGM + Comms.
+
+| Métrique (Microbench Node `--expose-gc`) | Direction | Avant | Après | Delta | Verdict |
+|---|---:|---:|---:|---:|---|
+| `A1` `getScoreState` 200k — heap / temps | `↓` | `5955.4 KB` / `6.99 ms` | **`15.2 KB` / `3.73 ms`** | `-99.7 %` / `-46.7 %` | **Progression (+)** |
+| `A2` Lookahead à 100 ms latence / notes tardives tracées | `↑` | `0.12 s` / `0` | **`0.20 s` / `1`** | `+66.7 %` / tracé | **Progression (+)** |
+| `A5` Offsets uniques bruit (16 hits) | `↑` | `1` | **`16`** | `×16` | **Progression (+)** |
+| `A10` Timers `setTimeout` (flush 24 voix) | `↓` | `24` | **`1`** | `-95.8 %` | **Progression (+)** |
+| `A12` Pistes `boss1` chargées au boot | `↓` | `7` | **`0`** *(lazy)* | `-100 %` | **Progression (+)** |
+| `A13` `masterLimiter` actif (`comp → master`) | `↑` | `false` | **`true`** | actif | **Progression (+)** |
