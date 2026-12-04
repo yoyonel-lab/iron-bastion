@@ -63,12 +63,17 @@ export function formatMissionClock(seconds) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const SHIELD_STATUS_SAFE = Object.freeze({ level: 'safe', label: 'SAFE', visible: true });
+const SHIELD_STATUS_CRIT = Object.freeze({ level: 'crit', label: 'CRITICAL', visible: true });
+const SHIELD_STATUS_WARN = Object.freeze({ level: 'warn', label: 'CAUTION', visible: true });
+const SHIELD_STATUS_NOMINAL = Object.freeze({ level: 'nominal', label: '', visible: false });
+
 /** Classifies shield severity; nominal (>=70% without phase invuln) hides state chip. */
 export function classifyShieldStatus(shieldPct, phaseSafe = false) {
-  if (phaseSafe) return { level: 'safe', label: 'SAFE', visible: true };
-  if (shieldPct <= 30) return { level: 'crit', label: 'CRITICAL', visible: true };
-  if (shieldPct < 70) return { level: 'warn', label: 'CAUTION', visible: true };
-  return { level: 'nominal', label: '', visible: false };
+  if (phaseSafe) return SHIELD_STATUS_SAFE;
+  if (shieldPct <= 30) return SHIELD_STATUS_CRIT;
+  if (shieldPct < 70) return SHIELD_STATUS_WARN;
+  return SHIELD_STATUS_NOMINAL;
 }
 
 /** Returns true when D4 critical alert state should activate (shield <= 30% or airframe <= 40%). */

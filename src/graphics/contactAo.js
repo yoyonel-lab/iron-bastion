@@ -226,10 +226,31 @@ export function createContactAoSystem(scene, contactAoMap, settings) {
     }
   }
 
+  let frozenCacheValid = false;
+  let lastFrozenKey = '';
+
+  function buildFrozenCacheKey(mode, intensity, shadowsEnabled, state, arwing) {
+    const pos = arwing?.shipRoot?.position;
+    const posKey = pos
+      ? `${Math.round(pos.x * 100)},${Math.round(pos.y * 100)},${Math.round(pos.z * 100)}`
+      : 'none';
+    return `${mode}|${Math.round(intensity * 1000)}|${Number(shadowsEnabled)}|${state.level || 1}|${Math.round((state.plateauY || 0) * 100)}|${posKey}`;
+  }
+
   function update({ arwing, arenas, state, shadowsEnabled = false }) {
     const mode = Number.parseInt(settings?.aoMode ?? 2, 10);
     const intensity = Number.isFinite(settings?.aoIntensity) ? settings.aoIntensity : 1.0;
     const enabled = mode >= 2 && intensity > 0.01;
+    const simFrozen = Boolean(state?.fsm && getStateCaps(state.fsm.current).simFrozen);
+    if (enabled && simFrozen) {
+      const fKey = buildFrozenCacheKey(mode, intensity, shadowsEnabled, state, arwing);
+      if (frozenCacheValid && fKey === lastFrozenKey) return;
+      lastFrozenKey = fKey;
+      frozenCacheValid = true;
+    } else {
+      frozenCacheValid = false;
+      lastFrozenKey = '';
+    }
     inst.count = 0;
     stats.activeCount = 0;
     stats.arwingActive = false;

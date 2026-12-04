@@ -44,9 +44,11 @@ function classifyAirframeFallback(perf, parts) {
   return 'HULL WORN';
 }
 
+const AIRFRAME_NOMINAL_STATUS = Object.freeze({ text: 'NOMINAL', sev: 'af-ok', nominal: true });
+
 function formatAirframeStatus(perf, parts) {
   if (perf.detachedCount === 0 && perf.integrityPct >= 85) {
-    return { text: 'NOMINAL', sev: 'af-ok', nominal: true };
+    return AIRFRAME_NOMINAL_STATUS;
   }
   const tags = [];
   if (Math.abs(perf.driftX) >= 0.5) tags.push(perf.driftX > 0 ? 'DRIFT R' : 'DRIFT L');
@@ -108,6 +110,18 @@ export function createHudController({
   let prevHudMs = lastTelUpdate;
   const sortScratch = new Float64Array(120);
   const domCache = Object.create(null);
+  const overlayArgs = {
+    state,
+    arenas,
+    activeBoss: null,
+    camera,
+    sectorTagKey: '',
+    isBossUi: false,
+    isBossCombat: false,
+    isCoreExposed: false,
+    isCritical: false,
+    visualDt: 0,
+  };
 
   const overlays = createHudOverlays({ isGamepadActive, getGamepadFamily, onCriticalAlert, onCriticalChange });
   const reticleOverlay = createReticleOverlay();
@@ -126,7 +140,17 @@ export function createHudController({
 
   function setBarScale(el, key, ratio) {
     const clamped = Math.max(0, Math.min(1, ratio));
-    setStyle(el, 'transform', key, `scaleX(${clamped.toFixed(3)})`);
+    const q = Math.round(clamped * 1000);
+    const qKey = `${key}_q`;
+    if (domCache[qKey] === q) return;
+    domCache[qKey] = q;
+    setStyle(el, 'transform', key, `scaleX(${(q / 1000).toFixed(3)})`);
+  }
+
+  function setIntPctText(el, key, intKey, val) {
+    if (domCache[intKey] === val) return;
+    domCache[intKey] = val;
+    setText(el, key, `${val}%`);
   }
 
   function swapClass(el, cacheKey, nextCls, group) {
@@ -206,7 +230,7 @@ export function createHudController({
     const sh = Math.round(state.shield);
     const phaseSafe = (state.phaseInvulnTimer || 0) > 0;
     const st = classifyShieldStatus(sh, phaseSafe);
-    setText(elShieldPct, 'shPct', `${sh}%`);
+    setIntPctText(elShieldPct, 'shPct', 'shPctInt', sh);
     swapClass(elShieldPct, 'shValSev', sh <= 30 ? 'is-crit' : sh < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
     setBarScale(elShieldBar, 'shW', sh / 100);
     setClass(elShieldBar, 'shBarFuel', 'fuel', st.level === 'warn');
@@ -236,7 +260,7 @@ export function createHudController({
     updateAirframeParts(parts);
     const pct = perf.integrityPct;
     const hideSchematic = perf.detachedCount === 0 && pct >= 100;
-    setText(elAirframePct, 'afPct', `${pct}%`);
+    setIntPctText(elAirframePct, 'afPct', 'afPctInt', pct);
     swapClass(elAirframePct, 'afValSev', pct <= 40 ? 'is-crit' : pct < 70 ? 'is-warn' : '', VAL_SEV_CLASSES);
     setBarScale(elAirframeBar, 'afW', pct / 100);
     setClass(elAirframeBar, 'afBarHp', 'hp', pct >= 70);
@@ -460,10 +484,25 @@ export function createHudController({
     lastTelUpdate = nowMs;
   }
 
+  function getCachedClockAndScore() {
+    const clockSec = Math.max(0, Math.floor(Number.isFinite(state.simTime) ? state.simTime : 0));
+    if (domCache.clockSec !== clockSec) {
+      domCache.clockSec = clockSec;
+      domCache.clockStr = formatMissionClock(clockSec);
+      setText(elMissionClock, 'mClock', domCache.clockStr);
+    }
+    const scoreInt = state.score | 0;
+    if (domCache.scoreInt !== scoreInt) {
+      domCache.scoreInt = scoreInt;
+      domCache.scoreStr = String(state.score).padStart(6, '0');
+      setText(elScoreVal, 'score', domCache.scoreStr);
+    }
+  }
+
   function updateHud(nowMs, loopStats) {
     const shieldPulsing = updateShieldVitals();
     const bo = Math.round(state.boost);
-    setText(elBoostPct, 'boPct', `${bo}%`);
+    setIntPctText(elBoostPct, 'boPct', 'boPctInt', bo);
     setBarScale(elBoostBar, 'boW', bo / 100);
 
     const weaponsHeld = !getStateCaps(state.fsm.current).canFire;
@@ -475,10 +514,9 @@ export function createHudController({
       syncPipStrip(elBombPips, Math.max(0, state.bombs | 0), 3);
     }
 
-    const clockStr = formatMissionClock(state.simTime);
-    const scoreStr = String(state.score).padStart(6, '0');
-    setText(elScoreVal, 'score', scoreStr);
-    setText(elMissionClock, 'mClock', clockStr);
+    getCachedClockAndScore();
+    const clockStr = domCache.clockStr || '00:00';
+    const scoreStr = domCache.scoreStr || '000000';
 
     const fsmCur = state.fsm.current;
     const caps = getStateCaps(fsmCur);
@@ -499,18 +537,14 @@ export function createHudController({
     if (nowMs < prevHudMs) prevHudMs = Math.max(0, nowMs - 16.6667);
     const visualDt = caps.simFrozen ? 0 : Math.min(0.06, Math.max(0, (nowMs - prevHudMs) / 1000));
     prevHudMs = nowMs;
-    overlays.update({
-      state,
-      arenas,
-      activeBoss: bossCtx.activeBoss,
-      camera,
-      sectorTagKey: bossCtx.sectorTagKey,
-      isBossUi: bossCtx.isBossUi,
-      isBossCombat: bossCtx.isBossCombat,
-      isCoreExposed: bossCtx.isCoreExposed,
-      isCritical,
-      visualDt,
-    });
+    overlayArgs.activeBoss = bossCtx.activeBoss;
+    overlayArgs.sectorTagKey = bossCtx.sectorTagKey;
+    overlayArgs.isBossUi = bossCtx.isBossUi;
+    overlayArgs.isBossCombat = bossCtx.isBossCombat;
+    overlayArgs.isCoreExposed = bossCtx.isCoreExposed;
+    overlayArgs.isCritical = isCritical;
+    overlayArgs.visualDt = visualDt;
+    overlays.update(overlayArgs);
     updateTelemetryHud(nowMs, loopStats);
   }
 

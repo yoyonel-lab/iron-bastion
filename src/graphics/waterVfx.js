@@ -1316,19 +1316,19 @@ export function createWaterVfx(scene, textures, settings = null) {
     stepSplashPool(simDt, renderScrollZ);
     stepMistPool(simDt, waterY);
 
-    stats.intensityL = Number(cL.intensity.toFixed(3));
-    stats.intensityR = Number(cR.intensity.toFixed(3));
-    stats.speedRatio = Number(speedProf.ratio.toFixed(3));
-    stats.wakeWidthMul = Number(speedProf.widthMul.toFixed(3));
-    stats.wakeHeightMul = Number(speedProf.heightMul.toFixed(3));
-    stats.altL = Number(cL.alt.toFixed(2));
-    stats.altR = Number(cR.alt.toFixed(2));
-    stats.tipL[0] = Number(_tipL.x.toFixed(2));
-    stats.tipL[1] = Number(_tipL.y.toFixed(2));
-    stats.tipL[2] = Number(_tipL.z.toFixed(2));
-    stats.tipR[0] = Number(_tipR.x.toFixed(2));
-    stats.tipR[1] = Number(_tipR.y.toFixed(2));
-    stats.tipR[2] = Number(_tipR.z.toFixed(2));
+    stats.intensityL = Math.round(cL.intensity * 1000) / 1000;
+    stats.intensityR = Math.round(cR.intensity * 1000) / 1000;
+    stats.speedRatio = Math.round(speedProf.ratio * 1000) / 1000;
+    stats.wakeWidthMul = Math.round(speedProf.widthMul * 1000) / 1000;
+    stats.wakeHeightMul = Math.round(speedProf.heightMul * 1000) / 1000;
+    stats.altL = Math.round(cL.alt * 100) / 100;
+    stats.altR = Math.round(cR.alt * 100) / 100;
+    stats.tipL[0] = Math.round(_tipL.x * 100) / 100;
+    stats.tipL[1] = Math.round(_tipL.y * 100) / 100;
+    stats.tipL[2] = Math.round(_tipL.z * 100) / 100;
+    stats.tipR[0] = Math.round(_tipR.x * 100) / 100;
+    stats.tipR[1] = Math.round(_tipR.y * 100) / 100;
+    stats.tipR[2] = Math.round(_tipR.z * 100) / 100;
     stats.wakeVisible = wakeMesh.visible;
   }
 
