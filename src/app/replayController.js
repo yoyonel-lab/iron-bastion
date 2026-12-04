@@ -169,8 +169,16 @@ export function createReplayController({
     if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
   }
 
+  function syncReplayTickMatrices() {
+    if (typeof sim.syncActiveBossMatrices === 'function') {
+      sim.syncActiveBossMatrices();
+    } else if (scene?.updateMatrixWorld) {
+      scene.updateMatrixWorld(true);
+    }
+  }
+
   function stepOneSilentTick() {
-    if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    if (syncedTicks > 0) syncReplayTickMatrices();
     const ok = player.applyTick(keys, state, sim);
     syncedTicks++;
     sim.savePrevState?.();
@@ -322,7 +330,7 @@ export function createReplayController({
       handlePlaybackBoundary();
       return;
     }
-    if (syncedTicks > 0 && scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
+    if (syncedTicks > 0) syncReplayTickMatrices();
     const keepGoing = player.applyTick(keys, state, sim);
     syncedTicks++;
     if (!keepGoing) handlePlaybackBoundary();

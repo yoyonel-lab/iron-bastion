@@ -6,6 +6,7 @@ import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { BOA_REVEAL_OFFSET } from '../core/bossApproach.js';
 import { computeSplashProfile } from '../core/waterSurface.js';
 import { resetBoaDeathState, stepBoaDeathCollapse, stepBoaKinematics } from '../physics/boaKinematics.js';
+import { invalidateBossMatrices, syncBossMatrices } from '../physics/entityHitboxes.js';
 
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
@@ -126,6 +127,7 @@ export function createBossSystem({
     bar.group.lookAt(kin.shipPos);
     bar.recoil = Math.max(0, bar.recoil - 3.5 * dt);
     bar.barrelPivot.position.z = bar.recoil * 0.55;
+    if (b._matricesSynced) bar.group.updateMatrixWorld(true);
     bar.fireCooldown -= dt;
     if (bar.muzzle) {
       const showTele = b.subPhase !== 'SINKING' && bar.fireCooldown > 0 && bar.fireCooldown <= 0.55;
@@ -165,6 +167,7 @@ export function createBossSystem({
   function stepBastionSink(b, dt, prevT) {
     b.carrierHull.position.y -= 3.2 * dt;
     b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, 0.31, 1 - Math.exp(-1.5 * dt));
+    invalidateBossMatrices(b);
     const expHz = b.sinkTimer > 1.5 ? 12 : 6;
     if (Math.floor(b.sinkTimer * expHz) !== Math.floor(prevT * expHz)) {
       _vA.set(
@@ -188,7 +191,7 @@ export function createBossSystem({
     b.carrierHull.position.y -= sinkVy * dt;
     b.carrierHull.rotation.z = lerp(b.carrierHull.rotation.z, 0.95, 1 - Math.exp(-1.6 * dt));
     b.carrierHull.rotation.x = lerp(b.carrierHull.rotation.x, 0.42, 1 - Math.exp(-1.4 * dt));
-    b.root.updateMatrixWorld(true);
+    syncBossMatrices(b, true);
 
     b.carrierHull.getWorldPosition(_vB);
     const expHz = b.sinkTimer > 1.3 ? 11 : 6;
@@ -240,7 +243,7 @@ export function createBossSystem({
 
   function stepBoaSink(b, dt, prevT) {
     stepBoaDeathCollapse(b, dt);
-    b.root.updateMatrixWorld(true);
+    syncBossMatrices(b, true);
     const st = b._deathCollapse;
     const hitFlags =
       b._boaDeathSplashed ||
@@ -482,9 +485,11 @@ export function createBossSystem({
       b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
       b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
       b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+      invalidateBossMatrices(b);
       stepGoliathWaterInteraction(b, dt);
     } else {
       applyBastionSwell(b, 1);
+      invalidateBossMatrices(b);
     }
     stepBossRotors(b, dt);
   }
@@ -551,7 +556,7 @@ export function createBossSystem({
 
   function stepBoaWaterBreach(b, dt) {
     if (!b.headGroup || dt <= 0) return;
-    b.root.updateMatrixWorld(true);
+    syncBossMatrices(b);
     const track =
       b._waterTrack ||
       (b._waterTrack = Array.from({ length: 1 + BOA_BREACH_SEG_INDICES.length }, () => ({
@@ -637,7 +642,7 @@ export function createBossSystem({
   function stepGoliathWaterInteraction(b, dt) {
     if (!b?.isAerial || b.isSerpentine || b.subPhase === 'SINKING' || dt <= 0) return;
     if (b.root.position.z < -240) return;
-    b.root.updateMatrixWorld(true);
+    syncBossMatrices(b);
     b.carrierHull.getWorldPosition(_vB);
     const tips = b.finTips || [];
     const track =
@@ -656,19 +661,23 @@ export function createBossSystem({
     state.phaseTimer += dt;
     const revealReady = getStateCaps(state.fsm.current).bossAiActive;
     syncPhase2BossPose(b, revealReady);
+    invalidateBossMatrices(b);
     if (b.isSerpentine && b.subPhase !== 'SINKING') {
       stepBoaCombatAI(b, dt);
       stepBoaKinematics(b, state.phaseTimer, kin.shipPos, dt);
+      invalidateBossMatrices(b);
       stepBoaWaterBreach(b, dt);
       if (revealReady) checkBoaPhysicalHits(b, dt);
     } else if (b.isAerial && b.subPhase !== 'SINKING') {
       b.carrierHull.position.x = Math.sin(state.phaseTimer * 0.85) * 4.5;
       b.carrierHull.position.y = 9.8 + Math.cos(state.phaseTimer * 1.1) * 1.0;
       b.carrierHull.rotation.z = Math.sin(state.phaseTimer * 0.45) * 0.16;
+      invalidateBossMatrices(b);
       stepGoliathWaterInteraction(b, dt);
     }
     stepBossRotors(b, dt);
     if (revealReady) {
+      if (b.barbettes?.length) syncBossMatrices(b);
       stepBossBarbettes(b, dt);
       stepBossCentralBeam(b, dt);
     }

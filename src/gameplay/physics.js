@@ -3,6 +3,7 @@ import { SIM_EVENT, createOutbox } from '../core/outbox.js';
 import { GAME_STATE, createGameFsm, getStateCaps } from '../core/gameFsm.js';
 import { hasAnchoredApproach } from '../core/bossApproach.js';
 import { createPhysicsEngine } from '../physics/PhysicsEngine.js';
+import { invalidateBossMatrices, syncBossMatrices } from '../physics/entityHitboxes.js';
 import { createTransitionDirector } from './transitionDirector.js';
 import { createCameraRig } from './cameraRig.js';
 import { createCombatSystem } from './combatSystem.js';
@@ -359,6 +360,13 @@ export function createSimulation({
     combat.stepWeaponsAndLock(simDt);
     sector.stepScenery(simDt, scrollDelta);
 
+    const activeBoss = getActiveBoss();
+    const cacheBossMatrices = Boolean(activeBoss?.root?.visible);
+    if (cacheBossMatrices) {
+      activeBoss._matrixCacheTickActive = true;
+      invalidateBossMatrices(activeBoss);
+    }
+
     if (caps.phase === 1) {
       sector.stepPhase1Director(simDt);
       if (state.bossApproachActive) bossSysApi.stepAnchoredBossApproach(simDt);
@@ -369,10 +377,20 @@ export function createSimulation({
     combat.stepEnemies(simDt);
     combat.stepRings(simDt);
     combat.stepProjectiles(simDt);
+
+    if (cacheBossMatrices) {
+      activeBoss._matrixCacheTickActive = false;
+      invalidateBossMatrices(activeBoss);
+    }
     combat.stepFireballs(simDt);
     combat.stepDebris(simDt);
     combat.stepAirframeDamageVfx(simDt);
     cameraRig.stepCorridorCamera(simDt, boostOffsetZ, targetFocal);
+  }
+
+  function syncActiveBossMatrices() {
+    const b = getActiveBoss();
+    if (b?.root?.visible) syncBossMatrices(b);
   }
 
   return {
@@ -381,6 +399,7 @@ export function createSimulation({
     physicsEngine,
     savePrevState: cameraRig.savePrevState,
     stepPhysics,
+    syncActiveBossMatrices,
     startMission: missionApi.startMission,
     retrySector: missionApi.retrySector,
     enterLevel2: missionApi.enterLevel2,

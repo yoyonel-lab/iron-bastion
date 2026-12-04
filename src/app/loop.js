@@ -120,6 +120,10 @@ export function createGameLoop({
   }
 
   function syncActiveBossMatrices() {
+    if (typeof sim.syncActiveBossMatrices === 'function') {
+      sim.syncActiveBossMatrices();
+      return;
+    }
     const activeBoss = state.level === 3 ? boaBoss : state.level === 2 ? canyonBoss : boss;
     if (activeBoss?.root?.visible) activeBoss.root.updateMatrixWorld(true);
   }
