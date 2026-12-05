@@ -297,12 +297,31 @@ export function createCombatSystem({
     });
   }
 
-  function spawnFireball(pos, scale = 1.0, big = false, silent = false, inheritVel = null) {
+  function emitLowAltitudeBlastSplash(pos, scale, big) {
+    const waterY = state.plateauY || 0;
+    if (pos.y >= waterY + 6.5) return;
+    if (!isOverWater(pos.x, pos.z - (state.worldScrollZ || 0), state.level || 1, state.jungleMix || 0)) return;
+    const prox = clamp(1 - Math.max(0, pos.y - waterY) / 6.5, 0.25, 1.0);
+    const footprint = clamp(scale * (big ? 2.1 : 1.4), 1.0, 5.2);
+    emitWaterSplash(
+      pos.x,
+      waterY,
+      pos.z,
+      clamp(0.85 + prox * 0.45, 0.9, 1.3),
+      16 + scale * 4,
+      footprint,
+      footprint,
+      'explosion'
+    );
+  }
+
+  function spawnFireball(pos, scale = 1.0, big = false, silent = false, inheritVel = null, palette = 0) {
     const f = fireballPool.acquire();
     f.group.position.copy(pos);
     f.group.scale.setScalar(scale);
     f.group.visible = true;
     f.isRicochet = false;
+    f.palette = palette;
     f.noShock = silent;
     f.age = 0;
     f.life = big ? 1.35 : silent ? 0.32 : 0.88;
@@ -318,6 +337,7 @@ export function createCombatSystem({
     f.shockQuat.setFromRotationMatrix(_mat4);
     initFireballPuffs(f, inheritVel, big, silent);
     emitFireballSparks(pos, scale, big, silent, inheritVel);
+    if (!silent) emitLowAltitudeBlastSplash(pos, scale, big);
 
     if (silent) return;
     const tier = big ? (scale >= 3.2 ? 'boss' : 'medium') : 'small';
@@ -959,7 +979,7 @@ export function createCombatSystem({
     outbox.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
     outbox.emit(SIM_EVENT.HAPTIC_BOMB);
     _vC.copy(kin.shipPos).add(_vA.set(0, 0, -42));
-    spawnFireball(_vC, 4.8, true);
+    spawnFireball(_vC, 4.8, true, false, null, 1);
 
     for (let i = projectilePool.activeCount - 1; i >= 0; i--) {
       const p = projectilePool.slots[projectilePool.activeIndices[i]];

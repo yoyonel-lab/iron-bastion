@@ -28,6 +28,7 @@ import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './stati
 import { createPrecomputedGiSystem, resolveGiShaderMode } from './giSystem.js';
 import { createEnvironment } from './environment.js';
 import { createWaterVfx } from './waterVfx.js';
+import { SHARED_BLAST_WAVE_STATE } from './pyroVfx.js';
 import { createRingCollectVfx } from './ringCollectVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
 import { createWaterPenetrationSystem } from './waterPenetration.js';
@@ -165,6 +166,23 @@ function updateRcsRefractionUniforms(cinematicPass, arwing, camera, state) {
   uDir.set(_rcsDirScratch[0], _rcsDirScratch[1], _rcsDirScratch[2], _rcsDirScratch[3]);
 }
 
+function updateBlastWaveUniform(cinematicPass, camera) {
+  const uBw = cinematicPass?.uniforms?.uBlastWave?.value;
+  if (!uBw) return;
+  if (!SHARED_BLAST_WAVE_STATE.active || !camera) {
+    uBw.w = 0;
+    return;
+  }
+  _warpProj.set(SHARED_BLAST_WAVE_STATE.x, SHARED_BLAST_WAVE_STATE.y, SHARED_BLAST_WAVE_STATE.z);
+  _warpProj.project(camera);
+  if (_warpProj.z > 1 || _warpProj.z < -1) {
+    uBw.w = 0;
+    return;
+  }
+  const rad = 0.06 + Math.pow(SHARED_BLAST_WAVE_STATE.progress, 0.65) * 0.85;
+  uBw.set((_warpProj.x + 1) * 0.5, (_warpProj.y + 1) * 0.5, rad, SHARED_BLAST_WAVE_STATE.strength);
+}
+
 /**
  * Projects the Arwing's barrel-roll energy field and wing RCS air-jets into normalized screen space
  * to drive `CinematicLensPass`'s zero-extra-draw-call refraction & chromatic diffraction uniforms.
@@ -175,6 +193,7 @@ export function updateRollRefractionUniforms(cinematicPass, arwing, camera, stat
   if (!uWarp || !uMeta) return;
   uMeta.z = camera?.aspect || 16 / 9;
   updateRcsRefractionUniforms(cinematicPass, arwing, camera, state);
+  updateBlastWaveUniform(cinematicPass, camera);
   const caps = getStateCaps(state.fsm.current);
   if (caps.dying || !caps.shipVisible || state.rollTimer <= 0 || !arwing?.shipRoot || !camera) {
     uWarp.w = 0;

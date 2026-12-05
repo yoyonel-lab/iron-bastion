@@ -273,6 +273,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       // Async WebGL2 occlusion-queried anamorphic sun flare + optical ghosts (HIGH/ULTRA only, 0 extra FBOs)
       uSunFlare: { value: new THREE.Vector4(0.5, 0.5, 16 / 9, 0.0) },
       uSunFlareCol: { value: new THREE.Vector3(1.0, 0.78, 0.48) },
+      // Lot Pyro-3C: radial shockwave lens distortion for Nova Bomb & Boss death (0 extra passes / 0 FBOs)
+      uBlastWave: { value: new THREE.Vector4(0.5, 0.5, 0.0, 0.0) },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -302,6 +304,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform vec4 uRcsDir;
       uniform vec4 uSunFlare;
       uniform vec3 uSunFlareCol;
+      uniform vec4 uBlastWave;
       varying vec2 vUv;
 
       vec3 evalSunLensFlare(vec2 uv, vec4 sunFlare, vec3 sunCol) {
@@ -547,6 +550,20 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
           evalRcsAirWarp(vUv, uRcsJet1, uRcsDir.zw, rcsAspect, uTime, rcsDisp, rcsDiff, warpEdgeGlow);
           sampleUv = clamp(sampleUv + vec2(rcsDisp.x / rcsAspect, rcsDisp.y), 0.0, 1.0);
           prismOff += vec2(rcsDiff.x / rcsAspect, rcsDiff.y);
+        }
+
+        if (uBlastWave.w > 0.001) {
+          float bwAspect = max(uRollWarpMeta.z, 0.5);
+          vec2 bwDelta = vUv - uBlastWave.xy;
+          vec2 bwAsp = vec2(bwDelta.x * bwAspect, bwDelta.y);
+          float bwDist = length(bwAsp);
+          float bwDiff = bwDist - uBlastWave.z;
+          float bwRing = exp(-(bwDiff * bwDiff) / 0.0042) * uBlastWave.w;
+          if (bwRing > 0.002) {
+            vec2 bwDir = bwDist > 0.0001 ? (bwAsp / bwDist) : vec2(0.0);
+            sampleUv = clamp(sampleUv + vec2((bwDir.x * bwRing * 0.022) / bwAspect, bwDir.y * bwRing * 0.022), 0.0, 1.0);
+            prismOff += vec2((bwDir.x * bwRing * 0.0045) / bwAspect, bwDir.y * bwRing * 0.0045);
+          }
         }
 
         vec2 caOff = vec2(0.0);

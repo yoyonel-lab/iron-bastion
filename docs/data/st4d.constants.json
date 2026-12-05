@@ -1610,7 +1610,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 478,
+          "line": 498,
           "expr": "p.vel.copy(_vDir).multiplyScalar(198)"
         },
         "value": 198
@@ -1619,7 +1619,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 1423,
+          "line": 1443,
           "expr": "state.fireCooldown = 0.105;"
         },
         "value": 0.105
@@ -1628,7 +1628,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 532,
+          "line": 552,
           "expr": "function spawnEnemyBolt(fromPos, dirVec, speed = 58, silent = false)"
         },
         "value": 58
@@ -1637,7 +1637,7 @@
         "provenance": "scan",
         "src": {
           "file": "src/gameplay/combatSystem.js",
-          "line": 549,
+          "line": 569,
           "expr": "p.damage = 11; p.life = 3.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; if (!silent)"
         },
         "damage": 11,
@@ -1648,7 +1648,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 1599,
+            "line": 1619,
             "expr": ".normalize().multiplyScalar(145);"
           },
           "value": 145
@@ -1657,7 +1657,7 @@
           "provenance": "scan",
           "src": {
             "file": "src/gameplay/combatSystem.js",
-            "line": 509,
+            "line": 529,
             "expr": "p.damage = 48; p.life = 2.2; p.inScreen = true; p.lifeState = LIFE_STATE.ACTIVE_IN_SCREEN; outbox.emit(SIM_EVENT.AUDIO_HOMING)"
           },
           "damage": 48,
@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 1090,
+        "line": 1109,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 1091,
+        "line": 1110,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -2817,7 +2817,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1502,
+        "line": 1522,
         "expr": "const inScr = e.currPos.z >= -155 && e.currPos.z <= -2"
       },
       "zMin": -155,
@@ -2827,7 +2827,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1502,
+        "line": 1522,
         "expr": "Math.abs(e.currPos.x) <= 30"
       },
       "value": 30
@@ -2846,7 +2846,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1513,
+        "line": 1533,
         "expr": "damagePlayer(18); detonateEnemy(pool, e, 'ram');"
       },
       "value": 18
@@ -2871,7 +2871,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 1355,
+        "line": 1375,
         "expr": "state.invulnTimer = 0.65;"
       },
       "value": 0.65
@@ -2888,7 +2888,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 945,
+        "line": 965,
         "expr": "e.hp -= 120;"
       },
       "value": 120
@@ -2897,7 +2897,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 971,
+        "line": 991,
         "expr": "damageBossArea(55);"
       },
       "value": 55
@@ -2906,7 +2906,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 961,
+        "line": 981,
         "expr": "_vC.copy(kin.shipPos).add(_vA.set(0, 0, -42))"
       },
       "value": -42
@@ -2915,7 +2915,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/gameplay/combatSystem.js",
-        "line": 308,
+        "line": 327,
         "expr": "f.life = big ? 1.35 : silent ? 0.32 : 0.88"
       },
       "big": 1.35,

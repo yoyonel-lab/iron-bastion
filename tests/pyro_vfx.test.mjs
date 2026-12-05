@@ -5,6 +5,10 @@ import * as THREE from 'three';
 import { ArenaPool } from '../src/core/arena.js';
 import {
   PYRO_OCTAGON_RADIUS,
+  PYRO_PALETTE,
+  SHARED_BLAST_WAVE_STATE,
+  SHARED_EXPLO_LIGHT_UNIFORMS,
+  bindExploLightUniforms,
   createPyroOctagonGeometry,
   createPyroCloudTexture,
   createPyroFlowTexture,
@@ -340,4 +344,67 @@ test('Lot Pyro-2 continuous sparks, smoke trails & procedural flames run 0-GC wi
   assert.ok(Math.abs(pyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.52) < 1e-5);
   syncPyroBatches(pyro, emptyPool, colors, null, 0, 'HIGH', Number.NaN);
   assert.ok(Math.abs(pyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.4) < 1e-5);
+});
+
+test('Lot Pyro-3 palettes, ocean dynamic lights & Nova/Boss blast-wave distortion sync cleanly', () => {
+  const group = new THREE.Group();
+  const pyro = createPyroBatches(group, { maxFireballs: 4, maxPuffsPerFireball: 4 });
+  const targetUniforms = {};
+  bindExploLightUniforms(targetUniforms);
+  bindExploLightUniforms(null);
+  assert.equal(targetUniforms.uExploLightPosRad, SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad);
+
+  const pool = new ArenaPool(4, () => ({
+    group: new THREE.Object3D(),
+    puffs: Array.from({ length: 4 }, () => ({ visible: true, position: new THREE.Vector3(), scale: 1 })),
+    isRicochet: false,
+    palette: 0,
+    noShock: false,
+    coreScale: 1,
+    shockScale: 1,
+    coreOpacity: 0.9,
+    shockOpacity: 0.85,
+    puffOpacity: 0.9,
+    puffCount: 2,
+    age: 0.1,
+    life: 1.35,
+  }));
+  const colors = {
+    fbCore: new THREE.Color(3.6, 2.2, 0.65),
+    fbShock: new THREE.Color(3.2, 1.4, 0.35),
+    ricCore: new THREE.Color(2.6, 3.1, 3.8),
+    ricShock: new THREE.Color(1.1, 1.9, 3.0),
+  };
+
+  // Nova Bomb (scale 4.8, palette NOVA_CYAN) + Boss S3 (scale 2.2, palette BOSS_CRIMSON)
+  const fNova = pool.acquire();
+  fNova.group.visible = true;
+  fNova.group.position.set(0, 5, -40);
+  fNova.group.scale.setScalar(4.8);
+  fNova.palette = PYRO_PALETTE.NOVA_CYAN;
+  fNova.age = 0.12;
+
+  const fBoa = pool.acquire();
+  fBoa.group.visible = true;
+  fBoa.group.position.set(6, 4, -22);
+  fBoa.group.scale.setScalar(2.2);
+  fBoa.palette = PYRO_PALETTE.BOSS_CRIMSON;
+  fBoa.age = 0.18;
+
+  syncPyroBatches(pyro, pool, colors, { position: new THREE.Vector3(0, 8, 12) }, 0, 'HIGH');
+  // Nova is brighter (scale 4.8) -> slot 0 cyan ocean light + active blast wave
+  assert.ok(SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad.value[0].w > 0);
+  assert.ok(
+    SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value[0].z > SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value[0].x,
+    'Nova cyan light dominates blue channel'
+  );
+  assert.ok(
+    SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value[1].x > SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value[1].y,
+    'Boss S3 crimson light dominates red/magenta channels'
+  );
+  assert.equal(SHARED_BLAST_WAVE_STATE.active, true, 'Nova Bomb activates radial PostFX blast wave');
+  assert.ok(SHARED_BLAST_WAVE_STATE.strength > 0.3);
+  // Check modeFlag encoding in puff styleArr (2.0 = Nova Cyan, 3.0 = Boss Crimson)
+  const flags = [0, 1, 2, 3].map((i) => pyro.fbPuffBatch.styleArr[i * 4 + 3]);
+  assert.ok(flags.includes(2.0) && flags.includes(3.0));
 });

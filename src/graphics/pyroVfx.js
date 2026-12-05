@@ -19,6 +19,79 @@ import {
 export const PYRO_OCTAGON_RADIUS = 1.082392;
 export const PYRO_MAX_LIGHTS = 2;
 
+/** Explosion signature palettes (Lot Pyro-3C): kerosene fire, Nova cyan plasma, Boss S3 crimson plasma. */
+export const PYRO_PALETTE = Object.freeze({
+  KEROSENE: 0,
+  NOVA_CYAN: 1,
+  BOSS_CRIMSON: 2,
+});
+
+const PALETTE_COLORS = Object.freeze({
+  core: [new THREE.Color(3.6, 2.2, 0.65), new THREE.Color(1.4, 3.2, 4.2), new THREE.Color(3.6, 0.9, 2.4)],
+  shock: [new THREE.Color(3.2, 1.4, 0.35), new THREE.Color(0.55, 2.4, 3.8), new THREE.Color(3.1, 0.45, 1.85)],
+  lightRgb: [
+    [2.4, 0.85, 0.18],
+    [0.45, 1.95, 2.85],
+    [2.5, 0.35, 1.35],
+  ],
+});
+
+/** Shared active blast-wave shock state for zero-extra-pass PostFX radial distortion (Nova Bomb & Boss death). */
+export const SHARED_BLAST_WAVE_STATE = {
+  active: false,
+  x: 0,
+  y: 0,
+  z: 0,
+  progress: 0,
+  strength: 0,
+};
+
+/**
+ * Shared global explosion dynamic light uniforms (Lot Pyro-3A, 0 Three.js PointLights, 0 GC).
+ * Updated each frame by `syncPyroBatches` with the top-2 strongest active explosions and bound
+ * into water (`environment.js`) and scene shaders for live specular reflections & diffuse bounce.
+ */
+export const SHARED_EXPLO_LIGHT_UNIFORMS = {
+  uExploLightPosRad: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] },
+  uExploLightCol: { value: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)] },
+};
+
+/** Binds the 2 shared dynamic explosion light uniforms into any Three.js ShaderMaterial / onBeforeCompile. */
+export function bindExploLightUniforms(uniforms) {
+  if (!uniforms) return;
+  uniforms.uExploLightPosRad = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad;
+  uniforms.uExploLightCol = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol;
+}
+
+/** GLSL fragment snippet evaluating top-2 dynamic explosion light diffuse + water GGX-like sheen (early-outs at 0 cost when inactive). */
+export const EXPLO_LIGHT_FRAG_PARS = /* glsl */ `
+uniform vec4 uExploLightPosRad[2];
+uniform vec3 uExploLightCol[2];
+
+vec3 evalExploSurfaceLight(vec3 worldPos, vec3 surfN, vec3 viewDir, float landMask) {
+  if (uExploLightPosRad[0].w <= 0.01) return vec3(0.0);
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    float rad = uExploLightPosRad[i].w;
+    if (rad <= 0.01) continue;
+    vec3 toL = uExploLightPosRad[i].xyz - worldPos;
+    float d2 = dot(toL, toL);
+    float r2 = rad * rad;
+    if (d2 >= r2) continue;
+    float invD = inversesqrt(max(0.001, d2));
+    float d = d2 * invD;
+    vec3 L = toL * invD;
+    float att = clamp(1.0 - d / rad, 0.0, 1.0);
+    att = att * att;
+    float ndl = max(dot(surfN, L), 0.0);
+    vec3 H = normalize(L + viewDir);
+    float spec = pow(max(dot(surfN, H), 0.0), mix(36.0, 12.0, landMask)) * mix(1.15, 0.14, landMask);
+    acc += uExploLightCol[i] * att * (ndl * 0.28 + spec * 0.65);
+  }
+  return acc;
+}
+`;
+
 /** Resolves fillrate, puff, spark, trail & flame budgets for the active graphics preset (SSOT `gpuBudgets.js`). */
 export function resolvePyroQuality(presetName = 'HIGH') {
   return resolvePyroBudget(presetName);
@@ -370,6 +443,28 @@ vec3 blackbody(float t) {
   return col;
 }
 
+vec3 evalPyroPalette(float t, float modeFlag) {
+  if (modeFlag < 1.5) return blackbody(t);
+  if (modeFlag < 2.5) {
+    // Plasma Cyan-White (Nova Bomb)
+    vec3 c0 = vec3(0.08, 0.12, 0.18);
+    vec3 c1 = vec3(0.08, 0.45, 1.05);
+    vec3 c2 = vec3(0.32, 1.65, 2.85);
+    vec3 c3 = vec3(2.2, 3.5, 4.2);
+    vec3 col = mix(c0, c1, smoothstep(0.08, 0.34, t));
+    col = mix(col, c2, smoothstep(0.30, 0.68, t));
+    return mix(col, c3, smoothstep(0.64, 1.00, t));
+  }
+  // Plasma Crimson-Magenta (Boss S3 Mecha Boa)
+  vec3 c0 = vec3(0.11, 0.06, 0.10);
+  vec3 c1 = vec3(0.72, 0.08, 0.30);
+  vec3 c2 = vec3(2.25, 0.24, 0.85);
+  vec3 c3 = vec3(3.6, 1.85, 2.75);
+  vec3 col = mix(c0, c1, smoothstep(0.08, 0.34, t));
+  col = mix(col, c2, smoothstep(0.30, 0.68, t));
+  return mix(col, c3, smoothstep(0.64, 1.00, t));
+}
+
 void main() {
   // Pass 4: Procedural Multi-Tongue Flame (Additive, anchored bottom -> top, 0 extra shader program)
   if (uPassMode >= 3.5) {
@@ -451,7 +546,7 @@ void main() {
   float seedOff = vStyle.z;
   float modeFlag = vStyle.w;
 
-  if (modeFlag > 0.5) {
+  if (modeFlag > 0.5 && modeFlag < 1.5) {
     float radialDist = sqrt(distSq);
     float sparkCore = exp(-distSq * 6.5) * smoothstep(1.0, 0.55, radialDist);
     float sparkAlpha = sparkCore * alphaMul * (1.0 - age);
@@ -531,11 +626,12 @@ void main() {
 
   float coolCurve = pow(clamp(1.0 - age * 1.48, 0.0, 1.0), 1.38);
   float coreHeat = clamp(heatBase * coolCurve * (0.40 + zNorm * 0.62 + (1.0 - noiseVal) * 0.38), 0.0, 1.0);
-  vec3 fireColor = blackbody(coreHeat);
+  vec3 fireColor = evalPyroPalette(coreHeat, modeFlag);
   vec3 finalColor = mix(smokeColor, fireColor, smoothstep(0.15, 0.45, coreHeat));
 
   float emberBoost = smoothstep(0.55, 0.18, age) * heatBase * (1.0 - erosionFeather) * smokeTex.a;
-  finalColor += vec3(1.6, 0.42, 0.06) * emberBoost * 0.55;
+  vec3 emberCol = modeFlag > 2.5 ? vec3(1.8, 0.25, 0.85) : modeFlag > 1.5 ? vec3(0.28, 1.35, 2.2) : vec3(1.6, 0.42, 0.06);
+  finalColor += emberCol * emberBoost * 0.55;
 
   gl_FragColor = vec4(finalColor, finalAlpha);
 }
@@ -738,19 +834,34 @@ function insertionSortPuffsBackToFront(list, count) {
 }
 
 const _topLights = [
-  { str: 0, x: 0, y: 0, z: 0, rad: 0 },
-  { str: 0, x: 0, y: 0, z: 0, rad: 0 },
+  { str: 0, x: 0, y: 0, z: 0, rad: 0, pal: 0 },
+  { str: 0, x: 0, y: 0, z: 0, rad: 0, pal: 0 },
 ];
 
 function resetTopLights() {
   _topLights[0].str = 0;
   _topLights[1].str = 0;
+  SHARED_BLAST_WAVE_STATE.active = false;
+  SHARED_BLAST_WAVE_STATE.strength = 0;
 }
 
 function considerExplosionLight(f, gs, u) {
+  const pal = f.palette === 1 || f.palette === 2 ? f.palette : 0;
   const str = Math.exp(-u * 4.2) * Math.min(2.6, 0.75 + gs * 0.65);
   const rad = Math.max(8, gs * 10.5);
   const p = f.group.position;
+  if (gs >= 3.2 && (f.age || 0) < 0.55) {
+    const bwProg = clamp((f.age || 0) / 0.55, 0, 1);
+    const bwStr = Math.pow(1 - bwProg, 1.45) * clamp((gs - 2.6) / 2.2, 0.55, 1.15);
+    if (bwStr > SHARED_BLAST_WAVE_STATE.strength) {
+      SHARED_BLAST_WAVE_STATE.active = true;
+      SHARED_BLAST_WAVE_STATE.x = p.x;
+      SHARED_BLAST_WAVE_STATE.y = p.y;
+      SHARED_BLAST_WAVE_STATE.z = p.z;
+      SHARED_BLAST_WAVE_STATE.progress = bwProg;
+      SHARED_BLAST_WAVE_STATE.strength = bwStr;
+    }
+  }
   if (str > _topLights[0].str) {
     Object.assign(_topLights[1], _topLights[0]);
     _topLights[0].str = str;
@@ -758,22 +869,33 @@ function considerExplosionLight(f, gs, u) {
     _topLights[0].y = p.y;
     _topLights[0].z = p.z;
     _topLights[0].rad = rad;
+    _topLights[0].pal = pal;
   } else if (str > _topLights[1].str) {
     _topLights[1].str = str;
     _topLights[1].x = p.x;
     _topLights[1].y = p.y;
     _topLights[1].z = p.z;
     _topLights[1].rad = rad;
+    _topLights[1].pal = pal;
   }
 }
 
 function commitTopExplosionLights(uniforms) {
   const posArr = uniforms.uLightPosRad.value;
   const colArr = uniforms.uLightCol.value;
+  const sharedPos = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad.value;
+  const sharedCol = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value;
   for (let i = 0; i < PYRO_MAX_LIGHTS; i++) {
     const l = _topLights[i];
-    posArr[i].set(l.x, l.y, l.z, l.str > 0.02 ? l.rad : 0);
-    colArr[i].set(2.4 * l.str, 0.85 * l.str, 0.18 * l.str);
+    const activeRad = l.str > 0.02 ? l.rad : 0;
+    const rgb = PALETTE_COLORS.lightRgb[l.pal] || PALETTE_COLORS.lightRgb[0];
+    const r = rgb[0] * l.str;
+    const g = rgb[1] * l.str;
+    const b = rgb[2] * l.str;
+    posArr[i].set(l.x, l.y, l.z, activeRad);
+    colArr[i].set(r, g, b);
+    sharedPos[i].set(l.x, l.y, l.z, activeRad * 1.45);
+    sharedCol[i].set(r * 0.55, g * 0.55, b * 0.55);
   }
 }
 
@@ -818,7 +940,7 @@ function writePuffSortEntry(dst, f, pf, pi, gs, ric, u, life, camPos, puffSizeMu
   dst.alphaMul = ric ? f.puffOpacity : (pf.alphaMul ?? 0.86);
   dst.erosionScale = pf.erosionScale ?? 0.92;
   dst.seed = pf.seed ?? (pi * 0.137) % 1;
-  dst.modeFlag = ric ? 1.0 : 0.0;
+  dst.modeFlag = ric ? 1.0 : f.palette === 1 ? 2.0 : f.palette === 2 ? 3.0 : 0.0;
   dst.distSq = dx * dx + dy * dy + dz * dz;
 }
 
@@ -834,10 +956,16 @@ function appendFireballPuffs(f, gs, ric, u, camPos, sortScratch, startIdx, maxPu
   return count;
 }
 
+function resolveBatchColor(ric, pal, fallback, palList) {
+  if (ric) return fallback;
+  return pal === 1 || pal === 2 ? palList[pal] : fallback;
+}
+
 function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
   const { fbCoreBatch, fbShockBatch, sortScratch, maxPuffs, quality } = pyro;
   const gs = f.group.scale.x;
   const ric = Boolean(f.isRicochet);
+  const pal = f.palette || 0;
   const u = clamp((f.age || 0) / Math.max(0.001, f.life || 0.85), 0, 1);
   if ((f.coreOpacity || 0) > 0.004) {
     writeUnifiedInstance(
@@ -846,7 +974,7 @@ function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
       gs * (f.coreScale || 1) * 1.28,
       u,
       f.coreOpacity,
-      ric ? colors.ricCore : colors.fbCore
+      resolveBatchColor(ric, pal, ric ? colors.ricCore : colors.fbCore, PALETTE_COLORS.core)
     );
   }
   if (!f.noShock && (f.shockOpacity || 0) > 0.004) {
@@ -857,7 +985,7 @@ function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
       gs * (f.shockScale || 1) * 1.26,
       shockU,
       f.shockOpacity,
-      ric ? colors.ricShock : colors.fbShock
+      resolveBatchColor(ric, pal, ric ? colors.ricShock : colors.fbShock, PALETTE_COLORS.shock)
     );
   }
   if (!ric) considerExplosionLight(f, gs, u);
