@@ -28,7 +28,7 @@ stateDiagram-v2
 ```
 
 - **Simulation découplée (`src/gameplay/physics.js`, `src/gameplay/transitionDirector.js`, `src/gameplay/cameraRig.js`)** :
-  - `state.dying` maintient une boucle réduite `stepDyingWorld()` en ralenti réel (`timeScale: 0.45 → 0.82`) : défilement décor, ennemis, projectiles, explosions (`fireballPool`) et caméra dédiée `stepDeathCamera()` visant directement `kin.shipPos`.
+  - `state.dying` maintient une boucle réduite `stepDyingWorld()` en ralenti réel (`timeScale: 0.45 → 0.82`) : défilement décor, ennemis, projectiles, explosions volumétriques PBR (`fireballPool` + étincelles/traînées `pyroVfx.js` / `pyroContinuous.js`, voir [ADR-0014](../adr/0014-pyrotechnie-volumetrique-pbr-lots-1-a-3.md) et le [Labo 3D Pyrotechnie](../labo/pyrotechnie-3d.md)) et caméra dédiée `stepDeathCamera()` visant directement `kin.shipPos`.
   - Trajectoire balistique de piqué (`stepDeathDiveKinematics()`) : gravité `-20 u/s²`, avancée `shipPos.z -= 14 * simDt`, tangage nez vers le bas jusqu'à `-1.05 rad` (`-60°`), roulis/lacet couplés et traînée de micro-explosions (`scale = 0.22`) décalées derrière les ailes pour garder la silhouette de l'Arwing lisible.
   - Impact surface (`floorY = plateauY + 0.5`) ou `t = 1.65s` : détonation finale (`scale = 2.6, big = true`), masquage du mesh (`state.shipDestroyed = true` → `arwing.shipRoot.visible = false`) et montée progressive de la désaturation PostFX (`SIM_EVENT.DESATURATE` → uniform `uDesaturate` dans `src/graphics/postfx.js`).
   - Après `t = 2.25s` : `stepEndedAmbient()` garde la scène 3D vivante derrière l'écran de fin (océan/décor au ralenti, dissipation des explosions, balancement lent `stepEndedCamera()`) tout en décrémentant `state.endScreenGuardTimer` (`0.45s`).

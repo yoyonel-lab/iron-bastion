@@ -179,6 +179,10 @@ export default withMermaid(
               text: 'ADR-0013 · Migration 100 % Binaire (IBR2/IBT1/ST4T/IBBH)',
               link: '/adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh',
             },
+            {
+              text: 'ADR-0014 · Pyrotechnie Volumétrique PBR (Lots 1..3)',
+              link: '/adr/0014-pyrotechnie-volumetrique-pbr-lots-1-a-3',
+            },
           ],
         },
         {
