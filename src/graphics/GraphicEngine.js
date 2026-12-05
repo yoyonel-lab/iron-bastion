@@ -654,7 +654,7 @@ function applyRingRenderPose(r, alpha, shipPos) {
   }
 }
 
-function interpolateArenas(arenas, alpha, liveTime, shipPos = null) {
+function interpolateArenas(arenas, alpha, liveTime, shipPos = null, camera = null, waterY = 0, preset = null) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
     const pool = enemyPoolList[pi];
@@ -669,7 +669,7 @@ function interpolateArenas(arenas, alpha, liveTime, shipPos = null) {
     p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
   }
   if (arenas.syncProjectileInstances) arenas.syncProjectileInstances();
-  if (arenas.syncFireballInstances) arenas.syncFireballInstances();
+  if (arenas.syncFireballInstances) arenas.syncFireballInstances(camera, waterY, preset);
 
   updateGRingAnimations(liveTime);
   const rPools = arenas.ringPoolList;
@@ -783,6 +783,7 @@ export function applyInterpolatedTransforms({
   arenas,
   ringCollectVfx = null,
   renderDt = 0,
+  preset = null,
 }) {
   const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
   updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime, renderDt);
@@ -815,7 +816,15 @@ export function applyInterpolatedTransforms({
         : sceneryList;
   updateSceneryVisuals(activeScenery, alpha, liveTime, renderCamera || camera, state);
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
-  interpolateArenas(arenas, alpha, liveTime, arwing?.shipRoot?.position || null);
+  interpolateArenas(
+    arenas,
+    alpha,
+    liveTime,
+    arwing?.shipRoot?.position || null,
+    renderCamera || camera,
+    state.plateauY || 0,
+    preset
+  );
   return activeScenery;
 }
 
@@ -1381,7 +1390,8 @@ export function createGraphicEngine({
     postfx,
     gpuManager,
     enableMeshShadows,
-    applyInterpolatedTransforms,
+    applyInterpolatedTransforms: (args) =>
+      applyInterpolatedTransforms({ preset: settings?.preset || 'HIGH', ...args }),
     applySettings,
     applyDynamicResScale,
     setExposurePulse,

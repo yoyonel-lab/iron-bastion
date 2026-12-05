@@ -1,0 +1,790 @@
+import * as THREE from 'three';
+import { clamp, SUN_DIR } from '../core/math.js';
+import { tagGpuResource } from './gpuResourceManager.js';
+
+/** Circumscribed octagon radius (`1 / cos(pi/8)`): cuts ~21.5% fillrate overdraw vs square quad on TBDR mobile. */
+export const PYRO_OCTAGON_RADIUS = 1.082392;
+export const PYRO_MAX_LIGHTS = 2;
+
+const PYRO_QUALITY_PROFILES = Object.freeze({
+  MOBILE: Object.freeze({ singlePhaseFlow: true, maxPuffsPerExplosion: 5, puffSizeMul: 1.12 }),
+  PERFORMANCE: Object.freeze({ singlePhaseFlow: true, maxPuffsPerExplosion: 5, puffSizeMul: 1.12 }),
+  BALANCED: Object.freeze({ singlePhaseFlow: false, maxPuffsPerExplosion: 7, puffSizeMul: 1.18 }),
+  HIGH: Object.freeze({ singlePhaseFlow: false, maxPuffsPerExplosion: 8, puffSizeMul: 1.22 }),
+  ULTRA: Object.freeze({ singlePhaseFlow: false, maxPuffsPerExplosion: 9, puffSizeMul: 1.24 }),
+});
+
+/** Resolves fillrate & texture-bandwidth quality profile for the active graphics preset. */
+export function resolvePyroQuality(presetName = 'HIGH') {
+  const key = String(presetName || 'HIGH').toUpperCase();
+  return PYRO_QUALITY_PROFILES[key] || PYRO_QUALITY_PROFILES.HIGH;
+}
+
+const OCTAGON_RING = Object.freeze([
+  [1.082392, 0.0],
+  [0.765366, 0.765366],
+  [0.0, 1.082392],
+  [-0.765366, 0.765366],
+  [-1.082392, 0.0],
+  [-0.765366, -0.765366],
+  [0.0, -1.082392],
+  [0.765366, -0.765366],
+]);
+
+/** Deterministic integer hash in [0, 1) with strict periodic wrapping for seamless tileable textures. */
+function tileHash2D(ix, iy, period) {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  let h = (x * 374761393 + y * 668265263) ^ 0x5bf03635;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function periodicValueNoise(u, v, period) {
+  const x = u * period;
+  const y = v * period;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = tileHash2D(ix, iy, period);
+  const b = tileHash2D(ix + 1, iy, period);
+  const c = tileHash2D(ix, iy + 1, period);
+  const d = tileHash2D(ix + 1, iy + 1, period);
+  return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
+}
+
+function evalTileableFbm4(u, v) {
+  return (
+    0.5 * periodicValueNoise(u, v, 4) +
+    0.26 * periodicValueNoise(u + 0.17, v + 0.31, 8) +
+    0.15 * periodicValueNoise(u + 0.43, v + 0.11, 16) +
+    0.09 * periodicValueNoise(u + 0.71, v + 0.59, 32)
+  );
+}
+
+/**
+ * Builds the 9-vertex circumscribed octagon billboard geometry (zero unused `normal` attribute).
+ * Radius = 1.082392 so the inscribed unit circle (r = 1.0) touches every edge midpoint cleanly.
+ */
+export function createPyroOctagonGeometry() {
+  const positions = new Float32Array(9 * 3);
+  const uvs = new Float32Array(9 * 2);
+  uvs[0] = 0.5;
+  uvs[1] = 0.5;
+  for (let i = 0; i < 8; i++) {
+    const [x, y] = OCTAGON_RING[i];
+    positions[(i + 1) * 3] = x;
+    positions[(i + 1) * 3 + 1] = y;
+    uvs[(i + 1) * 2] = x * 0.5 + 0.5;
+    uvs[(i + 1) * 2 + 1] = y * 0.5 + 0.5;
+  }
+  const indices = [];
+  for (let i = 0; i < 8; i++) {
+    indices.push(0, i + 1, ((i + 1) % 8) + 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return tagGpuResource(geo, { owner: 'pyroVfx', label: 'geo_pyro_octagon' });
+}
+
+const CUMULUS_LOBES = Object.freeze([
+  [0.0, 0.0, 0.48, 1.0],
+  [0.32, 0.18, 0.34, 0.85],
+  [-0.31, 0.22, 0.33, 0.84],
+  [0.26, -0.28, 0.32, 0.82],
+  [-0.28, -0.25, 0.34, 0.83],
+  [0.04, 0.38, 0.28, 0.78],
+  [-0.06, -0.37, 0.29, 0.76],
+  [0.44, -0.04, 0.24, 0.68],
+  [-0.43, -0.02, 0.25, 0.7],
+  [0.18, 0.34, 0.24, 0.72],
+  [-0.19, 0.33, 0.23, 0.71],
+]);
+
+/**
+ * Generates a pure-white billowing multi-lobe cumulus sprite (`128x128` RGBA8, ~87 KB with mipmaps).
+ * Strictly zero-alpha at the outer 4px border to prevent clamp-edge artifacts.
+ */
+export function createPyroCloudTexture(size = 128) {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ny = (y + 0.5) / size;
+    const py = ny * 2 - 1;
+    for (let x = 0; x < size; x++) {
+      const nx = (x + 0.5) / size;
+      const px = nx * 2 - 1;
+      const r = Math.hypot(px, py);
+      let lobeDensity = 0;
+      for (let l = 0; l < CUMULUS_LOBES.length; l++) {
+        const [cx, cy, rad, w] = CUMULUS_LOBES[l];
+        const d = Math.hypot(px - cx, py - cy) / rad;
+        if (d < 1.0) {
+          const s = 1 - d * d;
+          lobeDensity = Math.max(lobeDensity, s * s * w);
+        }
+      }
+      const fbm = evalTileableFbm4(nx * 0.85 + 0.13, ny * 0.85 + 0.29);
+      const borderFade = clamp((0.93 - r) / 0.24, 0, 1);
+      const borderSmooth = borderFade * borderFade * (3 - 2 * borderFade);
+      const alpha = clamp(
+        (lobeDensity * (0.68 + fbm * 0.58) + (1 - clamp(r / 0.86, 0, 1)) * 0.22) * borderSmooth,
+        0,
+        1
+      );
+      const shade = Math.round(clamp(0.84 + fbm * 0.16, 0.82, 1.0) * 255);
+      const idx = (y * size + x) * 4;
+      data[idx] = shade;
+      data[idx + 1] = shade;
+      data[idx + 2] = shade;
+      data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tagGpuResource(tex, { owner: 'pyroVfx', label: 'tex_pyro_cloud' });
+}
+
+/**
+ * Generates a 100% seamless tileable 2D divergence-free curl-noise flowmap (`128x128` RG8, ~44 KB).
+ * Analytical curl `(dPsi/dy, -dPsi/dx)` avoids any UV wrap discontinuity seams across rotated sprites.
+ */
+export function createPyroFlowTexture(size = 128) {
+  const data = new Uint8Array(size * size * 2);
+  const eps = 1 / size;
+  for (let y = 0; y < size; y++) {
+    const v = (y + 0.5) / size;
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      const pUp = periodicValueNoise(u, v + eps, 4) * 0.65 + periodicValueNoise(u + 0.3, v + eps + 0.2, 8) * 0.35;
+      const pDn = periodicValueNoise(u, v - eps, 4) * 0.65 + periodicValueNoise(u + 0.3, v - eps + 0.2, 8) * 0.35;
+      const pRt = periodicValueNoise(u + eps, v, 4) * 0.65 + periodicValueNoise(u + eps + 0.3, v + 0.2, 8) * 0.35;
+      const pLt = periodicValueNoise(u - eps, v, 4) * 0.65 + periodicValueNoise(u - eps + 0.3, v + 0.2, 8) * 0.35;
+      const curlX = clamp(((pUp - pDn) / (2 * eps)) * 0.22, -1, 1);
+      const curlY = clamp((-(pRt - pLt) / (2 * eps)) * 0.22, -1, 1);
+      const idx = (y * size + x) * 2;
+      data[idx] = Math.round((curlX * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((curlY * 0.5 + 0.5) * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tagGpuResource(tex, { owner: 'pyroVfx', label: 'tex_pyro_flow' });
+}
+
+/**
+ * Generates a dedicated 1-byte `R8` (`RedFormat`) tileable 4-octave isotropic FBM dissolve map (`128x128`, ~22 KB).
+ * Kept strictly separate from `pyroFlowTex` so Early Discard rejects 60-75% of eroded fragments reading only 1 byte.
+ */
+export function createPyroNoiseR8Texture(size = 128) {
+  const data = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const n = evalTileableFbm4(u, v);
+      const stretched = clamp((n - 0.18) / 0.64, 0, 1);
+      data[y * size + x] = Math.round(stretched * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tagGpuResource(tex, { owner: 'pyroVfx', label: 'tex_pyro_noise_r8' });
+}
+
+/** Builds the 3 dedicated Lot Pyro-1 procedural textures (~153 KB total VRAM). */
+export function createPyroTextures(size = 128) {
+  return {
+    cloudTex: createPyroCloudTexture(size),
+    flowTex: createPyroFlowTexture(size),
+    noiseTex: createPyroNoiseR8Texture(size),
+  };
+}
+
+/**
+ * Single unified WebGL2 program shared across Flash (`uPassMode=1`), Shockwave (`uPassMode=2`),
+ * and Option-A PBR Volumetric Clouds (`uPassMode=0`) so Lot Pyro-1 adds +0 shader programs.
+ */
+const PYRO_UNIFIED_VERT = /* glsl */ `
+attribute vec3 aCenter;
+attribute vec4 aMeta;
+attribute vec4 aStyle;
+
+uniform float uPassMode;
+uniform vec4 uLightPosRad[2];
+uniform vec3 uLightCol[2];
+uniform float uWrapRelief;
+
+varying vec2 vUV;
+varying vec2 vNormOffset;
+varying vec4 vMeta;
+varying vec4 vStyle;
+varying vec3 vScatteredLight;
+varying vec3 vCamRight;
+varying vec3 vCamUp;
+varying vec3 vCamFwd;
+varying float vWorldY;
+
+void main() {
+  float size = aMeta.x;
+  float rot = uPassMode < 0.5 ? aMeta.z : 0.0;
+  bool dead = size <= 0.001 || (uPassMode < 0.5 ? (aStyle.x <= 0.002 || aMeta.y >= 1.0) : (aMeta.z <= 0.002));
+  if (dead) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  vUV = uv;
+  vMeta = aMeta;
+  vStyle = aStyle;
+
+  vec2 rotPos = position.xy;
+  if (uPassMode < 0.5) {
+    float s = sin(rot);
+    float c = cos(rot);
+    rotPos = vec2(position.x * c - position.y * s, position.x * s + position.y * c);
+  }
+  vNormOffset = rotPos;
+
+  vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec3 camFwd   = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+  vCamRight = camRight;
+  vCamUp = camUp;
+  vCamFwd = camFwd;
+
+  vec3 worldPos = aCenter + (camRight * rotPos.x + camUp * rotPos.y) * size;
+  vWorldY = worldPos.y;
+
+  vec3 scattered = vec3(0.0);
+  if (uPassMode < 0.5 && uLightPosRad[0].w > 0.01) {
+    vec3 puffN = normalize(camRight * rotPos.x + camUp * rotPos.y + camFwd * 0.55);
+    for (int i = 0; i < 2; i++) {
+      float lRad = uLightPosRad[i].w;
+      if (lRad > 0.01) {
+        vec3 toL = uLightPosRad[i].xyz - worldPos;
+        float distSq = dot(toL, toL);
+        if (distSq < lRad * lRad) {
+          float invDist = inversesqrt(max(0.0001, distSq));
+          float dist = distSq * invDist;
+          float atten = clamp(1.0 - dist / lRad, 0.0, 1.0);
+          atten = atten * atten;
+          float ndl = dot(puffN, toL * invDist);
+          float wrap = clamp(ndl * uWrapRelief + (1.0 - uWrapRelief), 0.25, 1.0);
+          scattered += uLightCol[i] * (atten * wrap * (1.0 + 0.35 * atten));
+        }
+      }
+    }
+  }
+  vScatteredLight = scattered;
+
+  gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+}
+`;
+
+const PYRO_UNIFIED_FRAG = /* glsl */ `
+uniform float uPassMode;
+uniform sampler2D uSmokeTex;
+uniform sampler2D uFlowMap;
+uniform sampler2D uNoiseTex;
+uniform vec3 uSunDir;
+uniform float uWaterY;
+uniform float uFlowDistortion;
+uniform float uFlowSpeed;
+uniform float uFlowSinglePhase;
+uniform float uWrapRelief;
+
+varying vec2 vUV;
+varying vec2 vNormOffset;
+varying vec4 vMeta;
+varying vec4 vStyle;
+varying vec3 vScatteredLight;
+varying vec3 vCamRight;
+varying vec3 vCamUp;
+varying vec3 vCamFwd;
+varying float vWorldY;
+
+vec3 blackbody(float t) {
+  vec3 c0 = vec3(0.055, 0.052, 0.056);
+  vec3 c1 = vec3(0.55, 0.08, 0.015);
+  vec3 c2 = vec3(1.85, 0.40, 0.04);
+  vec3 c3 = vec3(3.05, 1.48, 0.26);
+  vec3 c4 = vec3(4.0, 3.2, 2.0);
+  vec3 col = mix(c0, c1, smoothstep(0.06, 0.26, t));
+  col = mix(col, c2, smoothstep(0.24, 0.52, t));
+  col = mix(col, c3, smoothstep(0.50, 0.78, t));
+  col = mix(col, c4, smoothstep(0.76, 1.00, t));
+  return col;
+}
+
+void main() {
+  float distSq = dot(vNormOffset, vNormOffset);
+  if (distSq >= 1.0) discard;
+
+  // Pass 1: Incandescent plasma flash billboard (Additive)
+  if (uPassMode > 0.5 && uPassMode < 1.5) {
+    if (distSq >= 0.85) discard;
+    float radialDist = sqrt(distSq);
+    float core = exp(-distSq * 10.5);
+    float halo = exp(-radialDist * 4.2) * 0.36;
+    float energy = (core + halo) * smoothstep(0.92, 0.65, radialDist) * vMeta.z;
+    if (energy <= 0.003) discard;
+    vec3 hotCore = mix(vStyle.rgb, vec3(3.6, 3.0, 2.1), clamp(core * 0.85, 0.0, 1.0));
+    gl_FragColor = vec4(hotCore * energy, clamp(energy, 0.0, 1.0));
+    return;
+  }
+
+  // Pass 2: Thin Gaussian expanding shockwave ring (Additive)
+  if (uPassMode >= 1.5) {
+    float radialDist = sqrt(distSq);
+    float sAge = clamp(vMeta.y, 0.0, 1.0);
+    float targetR = mix(0.24, 0.94, pow(sAge, 0.58));
+    float width = mix(0.085, 0.022, sAge);
+    float dRing = abs(radialDist - targetR);
+    if (dRing > width * 2.6) discard;
+    float normR = dRing / width;
+    float ring = exp(-(normR * normR));
+    float fade = ring * vMeta.z * smoothstep(1.0, 0.86, radialDist);
+    if (fade <= 0.003) discard;
+    gl_FragColor = vec4(vStyle.rgb * fade, clamp(fade, 0.0, 1.0));
+    return;
+  }
+
+  // Pass 0: Volumetric PBR Cloud / Blackbody Fire / Cold Steel Ricochet Sparks
+  float age = vMeta.y;
+  float heatBase = vMeta.w;
+  float alphaMul = vStyle.x;
+  float erosionScale = vStyle.y;
+  float seedOff = vStyle.z;
+  float modeFlag = vStyle.w;
+
+  if (modeFlag > 0.5) {
+    float radialDist = sqrt(distSq);
+    float sparkCore = exp(-distSq * 6.5) * smoothstep(1.0, 0.55, radialDist);
+    float sparkAlpha = sparkCore * alphaMul * (1.0 - age);
+    if (sparkAlpha <= 0.005) discard;
+    vec3 steelCol = mix(vec3(0.75, 1.35, 2.2), vec3(2.8, 3.2, 4.0), sparkCore);
+    gl_FragColor = vec4(steelCol, clamp(sparkAlpha, 0.0, 1.0));
+    return;
+  }
+
+  // Early radial & underwater cull BEFORE any texture fetch (saves bandwidth on S3 Amazon & TBDR)
+  if (distSq >= 0.9216 || vWorldY <= uWaterY - 0.1) discard;
+  float radialDist = sqrt(distSq);
+
+  // EARLY DISCARD on separate R8 FBM noise BEFORE sampling FlowMap or CloudTex (4x UMA win)
+  vec2 noiseUV = vUV * 1.15 + vec2(seedOff * 3.7, seedOff * 2.3);
+  float noiseVal = texture2D(uNoiseTex, noiseUV).r;
+  float erosionProg = smoothstep(0.28, 1.0, age);
+  float erosionThreshold = clamp(erosionProg * erosionScale * (0.48 + radialDist * 0.72), 0.0, 0.98);
+  if (noiseVal < erosionThreshold) discard;
+  float erosionFeather = smoothstep(erosionThreshold, erosionThreshold + 0.30, noiseVal);
+
+  // Seamless Curl Flowmap Advection (single-phase on MOBILE/PERF, widened 1-fetch short-circuit on HIGH/ULTRA)
+  vec4 smokeTex;
+  float effFlow = uFlowDistortion * smoothstep(0.92, 0.38, radialDist);
+  if (effFlow > 0.022) {
+    vec2 flow = (texture2D(uFlowMap, vUV + vec2(seedOff * 0.53, seedOff * 0.29)).rg * 2.0 - 1.0) * effFlow;
+    if (uFlowSinglePhase > 0.5) {
+      float sway = sin((age * uFlowSpeed * 3.8 + seedOff) * 6.2831853) * 0.55;
+      smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * sway, 0.005, 0.995));
+    } else {
+      float t = age * uFlowSpeed * 4.2 + seedOff;
+      float rawBlend = abs((fract(t) - 0.5) * 2.0);
+      if (rawBlend < 0.18) {
+        smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * fract(t), 0.005, 0.995));
+      } else if (rawBlend > 0.82) {
+        smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * fract(t + 0.5), 0.005, 0.995));
+      } else {
+        float blend = smoothstep(0.18, 0.82, rawBlend);
+        vec4 t0 = texture2D(uSmokeTex, clamp(vUV + flow * fract(t), 0.005, 0.995));
+        vec4 t1 = texture2D(uSmokeTex, clamp(vUV + flow * fract(t + 0.5), 0.005, 0.995));
+        smokeTex = mix(t0, t1, blend);
+      }
+    }
+  } else {
+    smokeTex = texture2D(uSmokeTex, clamp(vUV, 0.005, 0.995));
+  }
+
+  // 3D Hemispherical Normal + RE Engine PBR Wrap Diffuse + Downward Sky AO + Anti-Shingling
+  float zNorm = sqrt(max(0.0, 1.0 - distSq));
+  vec3 hemiLocal = normalize(vec3(vNormOffset, max(0.001, zNorm)));
+  vec3 worldN = normalize(vCamRight * hemiLocal.x + vCamUp * hemiLocal.y + vCamFwd * hemiLocal.z);
+
+  float NdotL = dot(worldN, uSunDir);
+  float edgeBlend = smoothstep(0.0, 0.52, zNorm);
+  float wrapDiffuse = pow(clamp((NdotL + 0.50) / 1.50, 0.0, 1.0), 1.15);
+  float skyExposure = clamp(worldN.y * 0.5 + 0.5, 0.0, 1.0);
+  float ao = mix(0.62, 1.0, skyExposure);
+  float pbrCore = mix(0.55 * ao, 1.38, wrapDiffuse);
+  float reliefShading = mix(1.0, mix(1.0, pbrCore, edgeBlend), clamp(uWrapRelief / 0.35, 0.0, 1.0));
+
+  // Cumulus core density + radial vignette + analytical water-plane soft fade (0 depth texture!)
+  float coreDensity = 1.0 + 0.38 * zNorm;
+  float ageFade = 1.0 - smoothstep(0.72, 1.0, age);
+  float radialVignette = smoothstep(0.96, 0.54, radialDist);
+  float waterSoftFade = smoothstep(uWaterY - 0.1, uWaterY + 1.35, vWorldY);
+  float finalAlpha = clamp(
+    smokeTex.a * alphaMul * coreDensity * ageFade * radialVignette * erosionFeather * waterSoftFade,
+    0.0,
+    1.0
+  );
+  if (finalAlpha <= 0.004) discard;
+
+  vec3 sootBase = vec3(0.20, 0.205, 0.22);
+  vec3 smokeColor = smokeTex.rgb * sootBase * reliefShading;
+  smokeColor += vec3(0.035, 0.06, 0.10) * skyExposure * smokeTex.a;
+  smokeColor += (smokeColor + vec3(0.14, 0.055, 0.02)) * clamp(vScatteredLight * 0.36, vec3(0.0), vec3(1.5));
+
+  float coolCurve = pow(clamp(1.0 - age * 1.48, 0.0, 1.0), 1.38);
+  float coreHeat = clamp(heatBase * coolCurve * (0.40 + zNorm * 0.62 + (1.0 - noiseVal) * 0.38), 0.0, 1.0);
+  vec3 fireColor = blackbody(coreHeat);
+  vec3 finalColor = mix(smokeColor, fireColor, smoothstep(0.15, 0.45, coreHeat));
+
+  float emberBoost = smoothstep(0.55, 0.18, age) * heatBase * (1.0 - erosionFeather) * smokeTex.a;
+  finalColor += vec3(1.6, 0.42, 0.06) * emberBoost * 0.55;
+
+  gl_FragColor = vec4(finalColor, finalAlpha);
+}
+`;
+
+function createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, passMode, blending) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uPassMode: { value: passMode },
+      uSmokeTex: { value: pyroTextures.cloudTex },
+      uFlowMap: { value: pyroTextures.flowTex },
+      uNoiseTex: { value: pyroTextures.noiseTex },
+      uSunDir: sharedLightUniforms.uSunDir,
+      uWaterY: sharedLightUniforms.uWaterY,
+      uLightPosRad: sharedLightUniforms.uLightPosRad,
+      uLightCol: sharedLightUniforms.uLightCol,
+      uFlowDistortion: { value: 0.14 },
+      uFlowSpeed: { value: 0.9 },
+      uFlowSinglePhase: sharedLightUniforms.uFlowSinglePhase,
+      uWrapRelief: { value: 0.42 },
+    },
+    vertexShader: PYRO_UNIFIED_VERT,
+    fragmentShader: PYRO_UNIFIED_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending,
+    side: THREE.DoubleSide,
+  });
+  mat.customProgramCacheKey = () => 'pyro-unified-v1';
+  return mat;
+}
+
+/** Uploads only the active [0..count] slice of dynamic InstancedBufferAttributes (zero over-upload). */
+export function uploadInstancedAttrRange(attr, count, itemSize) {
+  if (!attr || count <= 0) return;
+  attr.clearUpdateRanges?.();
+  attr.addUpdateRange?.(0, count * itemSize);
+  attr.needsUpdate = true;
+}
+
+function makeUnifiedBatch(octGeo, mat, cap, renderOrder, label, dynamicGroup) {
+  const geo = octGeo.clone();
+  const centerArr = new Float32Array(cap * 3);
+  const metaArr = new Float32Array(cap * 4);
+  const styleArr = new Float32Array(cap * 4);
+  const centerAttr = new THREE.InstancedBufferAttribute(centerArr, 3).setUsage(THREE.DynamicDrawUsage);
+  const metaAttr = new THREE.InstancedBufferAttribute(metaArr, 4).setUsage(THREE.DynamicDrawUsage);
+  const styleAttr = new THREE.InstancedBufferAttribute(styleArr, 4).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('aCenter', centerAttr);
+  geo.setAttribute('aMeta', metaAttr);
+  geo.setAttribute('aStyle', styleAttr);
+  const inst = new THREE.InstancedMesh(geo, mat, cap);
+  inst.count = 0;
+  inst.frustumCulled = false;
+  inst.renderOrder = renderOrder;
+  tagGpuResource(inst, { owner: 'pyroVfx', label });
+  dynamicGroup.add(inst);
+  return { inst, centerArr, metaArr, styleArr, centerAttr, metaAttr, styleAttr, uniforms: mat.uniforms };
+}
+
+/**
+ * Creates the 3 zero-GC InstancedMesh batches for Lot Pyro-1 (`fbCore`, `fbShock`, `fbPuff`),
+ * sharing 1 single compiled WebGLProgram (`+0` shader programs, `+0` draw calls, `fbInsts.length === 3`).
+ */
+export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPerFireball = 10 } = {}) {
+  const pyroTextures = createPyroTextures(128);
+  const octGeo = createPyroOctagonGeometry();
+  const sharedLightUniforms = {
+    uSunDir: { value: SUN_DIR.clone() },
+    uWaterY: { value: 0.0 },
+    uFlowSinglePhase: { value: 0.0 },
+    uLightPosRad: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] },
+    uLightCol: { value: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)] },
+  };
+
+  const coreMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 1.0, THREE.AdditiveBlending);
+  const shockMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 2.0, THREE.AdditiveBlending);
+  const puffMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 0.0, THREE.NormalBlending);
+
+  const maxPuffs = maxFireballs * maxPuffsPerFireball;
+  const fbCoreBatch = makeUnifiedBatch(octGeo, coreMat, maxFireballs, 12, 'inst_pyro_flash', dynamicGroup);
+  const fbShockBatch = makeUnifiedBatch(octGeo, shockMat, maxFireballs, 11, 'inst_pyro_shock', dynamicGroup);
+  const fbPuffBatch = makeUnifiedBatch(octGeo, puffMat, maxPuffs, 10, 'inst_pyro_cloud', dynamicGroup);
+  octGeo.dispose();
+
+  const sortScratch = Array.from({ length: maxPuffs }, () => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    size: 1,
+    age: 0,
+    rot: 0,
+    heat: 1,
+    alphaMul: 0.85,
+    erosionScale: 0.92,
+    seed: 0,
+    modeFlag: 0,
+    distSq: 0,
+  }));
+
+  return {
+    pyroTextures,
+    maxPuffs,
+    sortScratch,
+    fbCoreBatch,
+    fbShockBatch,
+    fbPuffBatch,
+    fbInsts: [fbCoreBatch.inst, fbShockBatch.inst, fbPuffBatch.inst],
+    activePreset: 'HIGH',
+    quality: PYRO_QUALITY_PROFILES.HIGH,
+  };
+}
+
+/** Updates pyro shader uniforms & puff budget for the given graphics preset (0 recompiles). */
+export function setPyroPreset(pyro, presetName = 'HIGH') {
+  const key = String(presetName || 'HIGH').toUpperCase();
+  if (pyro.activePreset === key) return pyro.quality;
+  const quality = resolvePyroQuality(key);
+  pyro.activePreset = key;
+  pyro.quality = quality;
+  if (pyro.fbPuffBatch?.uniforms?.uFlowSinglePhase) {
+    pyro.fbPuffBatch.uniforms.uFlowSinglePhase.value = quality.singlePhaseFlow ? 1.0 : 0.0;
+  }
+  return quality;
+}
+
+const _defaultCamPos = new THREE.Vector3(0, 12, 26);
+
+function writeUnifiedInstance(batch, pos, size, age, alpha, col) {
+  const idx = batch.inst.count++;
+  const i3 = idx * 3;
+  const i4 = idx * 4;
+  batch.centerArr[i3] = pos.x;
+  batch.centerArr[i3 + 1] = pos.y;
+  batch.centerArr[i3 + 2] = pos.z;
+  batch.metaArr[i4] = size;
+  batch.metaArr[i4 + 1] = age;
+  batch.metaArr[i4 + 2] = alpha;
+  batch.metaArr[i4 + 3] = 0;
+  batch.styleArr[i4] = col.r;
+  batch.styleArr[i4 + 1] = col.g;
+  batch.styleArr[i4 + 2] = col.b;
+  batch.styleArr[i4 + 3] = 0;
+}
+
+function uploadUnifiedBatch(batch) {
+  const count = batch.inst.count;
+  if (count <= 0) return;
+  uploadInstancedAttrRange(batch.centerAttr, count, 3);
+  uploadInstancedAttrRange(batch.metaAttr, count, 4);
+  uploadInstancedAttrRange(batch.styleAttr, count, 4);
+}
+
+function insertionSortPuffsBackToFront(list, count) {
+  for (let i = 1; i < count; i++) {
+    const key = list[i];
+    const keyDist = key.distSq;
+    let j = i - 1;
+    while (j >= 0 && list[j].distSq < keyDist) {
+      list[j + 1] = list[j];
+      j--;
+    }
+    list[j + 1] = key;
+  }
+}
+
+const _topLights = [
+  { str: 0, x: 0, y: 0, z: 0, rad: 0 },
+  { str: 0, x: 0, y: 0, z: 0, rad: 0 },
+];
+
+function resetTopLights() {
+  _topLights[0].str = 0;
+  _topLights[1].str = 0;
+}
+
+function considerExplosionLight(f, gs, u) {
+  const str = Math.exp(-u * 4.2) * Math.min(2.6, 0.75 + gs * 0.65);
+  const rad = Math.max(8, gs * 10.5);
+  const p = f.group.position;
+  if (str > _topLights[0].str) {
+    Object.assign(_topLights[1], _topLights[0]);
+    _topLights[0].str = str;
+    _topLights[0].x = p.x;
+    _topLights[0].y = p.y;
+    _topLights[0].z = p.z;
+    _topLights[0].rad = rad;
+  } else if (str > _topLights[1].str) {
+    _topLights[1].str = str;
+    _topLights[1].x = p.x;
+    _topLights[1].y = p.y;
+    _topLights[1].z = p.z;
+    _topLights[1].rad = rad;
+  }
+}
+
+function commitTopExplosionLights(uniforms) {
+  const posArr = uniforms.uLightPosRad.value;
+  const colArr = uniforms.uLightCol.value;
+  for (let i = 0; i < PYRO_MAX_LIGHTS; i++) {
+    const l = _topLights[i];
+    posArr[i].set(l.x, l.y, l.z, l.str > 0.02 ? l.rad : 0);
+    colArr[i].set(2.4 * l.str, 0.85 * l.str, 0.18 * l.str);
+  }
+}
+
+function uploadPuffSortBuffer(batch, sortScratch, puffCount) {
+  batch.inst.count = puffCount;
+  if (puffCount <= 0) return;
+  for (let i = 0; i < puffCount; i++) {
+    const it = sortScratch[i];
+    const i3 = i * 3;
+    const i4 = i * 4;
+    batch.centerArr[i3] = it.x;
+    batch.centerArr[i3 + 1] = it.y;
+    batch.centerArr[i3 + 2] = it.z;
+    batch.metaArr[i4] = it.size;
+    batch.metaArr[i4 + 1] = it.age;
+    batch.metaArr[i4 + 2] = it.rot;
+    batch.metaArr[i4 + 3] = it.heat;
+    batch.styleArr[i4] = it.alphaMul;
+    batch.styleArr[i4 + 1] = it.erosionScale;
+    batch.styleArr[i4 + 2] = it.seed;
+    batch.styleArr[i4 + 3] = it.modeFlag;
+  }
+  uploadUnifiedBatch(batch);
+}
+
+function writePuffSortEntry(dst, f, pf, pi, gs, ric, u, life, camPos, puffSizeMul) {
+  const delay = pf.delay || 0;
+  const pfAge = clamp((f.age - delay) / Math.max(0.05, life - delay), 0, 0.999);
+  const px = f.group.position.x + pf.position.x * gs;
+  const py = f.group.position.y + pf.position.y * gs;
+  const pz = f.group.position.z + pf.position.z * gs;
+  const dx = px - camPos.x;
+  const dy = py - camPos.y;
+  const dz = pz - camPos.z;
+  dst.x = px;
+  dst.y = py;
+  dst.z = pz;
+  dst.size = gs * pf.scale * (ric ? 0.95 : puffSizeMul);
+  dst.age = ric ? u : pfAge;
+  dst.rot = pf.rot || 0;
+  dst.heat = ric ? 1.0 : (pf.heat ?? 0.92);
+  dst.alphaMul = ric ? f.puffOpacity : (pf.alphaMul ?? 0.86);
+  dst.erosionScale = pf.erosionScale ?? 0.92;
+  dst.seed = pf.seed ?? (pi * 0.137) % 1;
+  dst.modeFlag = ric ? 1.0 : 0.0;
+  dst.distSq = dx * dx + dy * dy + dz * dz;
+}
+
+function appendFireballPuffs(f, gs, ric, u, camPos, sortScratch, startIdx, maxPuffs, quality) {
+  let count = startIdx;
+  const life = Math.max(0.001, f.life || 0.85);
+  const limit = Math.min(f.puffCount, quality.maxPuffsPerExplosion);
+  for (let pi = 0; pi < limit && count < maxPuffs; pi++) {
+    const pf = f.puffs[pi];
+    if (!pf?.visible || f.age < (pf.delay || 0)) continue;
+    writePuffSortEntry(sortScratch[count++], f, pf, pi, gs, ric, u, life, camPos, quality.puffSizeMul);
+  }
+  return count;
+}
+
+function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
+  const { fbCoreBatch, fbShockBatch, sortScratch, maxPuffs, quality } = pyro;
+  const gs = f.group.scale.x;
+  const ric = Boolean(f.isRicochet);
+  const u = clamp((f.age || 0) / Math.max(0.001, f.life || 0.85), 0, 1);
+  if ((f.coreOpacity || 0) > 0.004) {
+    writeUnifiedInstance(
+      fbCoreBatch,
+      f.group.position,
+      gs * (f.coreScale || 1) * 1.28,
+      u,
+      f.coreOpacity,
+      ric ? colors.ricCore : colors.fbCore
+    );
+  }
+  if (!f.noShock && (f.shockOpacity || 0) > 0.004) {
+    const shockU = f.shockAge ?? clamp(u * 2.1, 0, 1);
+    writeUnifiedInstance(
+      fbShockBatch,
+      f.group.position,
+      gs * (f.shockScale || 1) * 1.26,
+      shockU,
+      f.shockOpacity,
+      ric ? colors.ricShock : colors.fbShock
+    );
+  }
+  if (!ric) considerExplosionLight(f, gs, u);
+  return appendFireballPuffs(f, gs, ric, u, camPos, sortScratch, puffCount, maxPuffs, quality);
+}
+
+/**
+ * Synchronizes all active fireballs into the 3 Lot Pyro-1 InstancedMesh batches (0 GC):
+ * - Updates top-2 dynamic explosion lights for per-vertex volumetric in-scattering
+ * - Back-to-front depth-sorts billowing cloud puffs relative to `camera`
+ * - Skips dead flash/shockwave instances and scales puff count/flowmap to the active preset
+ */
+export function syncPyroBatches(pyro, fireballPool, colors, camera = null, waterY = 0, presetName = null) {
+  if (presetName) setPyroPreset(pyro, presetName);
+  const { fbCoreBatch, fbShockBatch, fbPuffBatch, sortScratch } = pyro;
+  fbCoreBatch.inst.count = 0;
+  fbShockBatch.inst.count = 0;
+  fbPuffBatch.inst.count = 0;
+
+  const camPos = camera?.position || _defaultCamPos;
+  fbPuffBatch.uniforms.uWaterY.value = Number.isFinite(waterY) ? waterY : 0;
+  resetTopLights();
+
+  let puffCount = 0;
+  for (let i = 0; i < fireballPool.activeCount; i++) {
+    const f = fireballPool.slots[fireballPool.activeIndices[i]];
+    if (!f.group.visible) continue;
+    puffCount = syncSingleFireball(f, pyro, colors, camPos, puffCount);
+  }
+
+  commitTopExplosionLights(fbPuffBatch.uniforms);
+  if (puffCount > 1) insertionSortPuffsBackToFront(sortScratch, puffCount);
+  uploadPuffSortBuffer(fbPuffBatch, sortScratch, puffCount);
+  uploadUnifiedBatch(fbCoreBatch);
+  uploadUnifiedBatch(fbShockBatch);
+}

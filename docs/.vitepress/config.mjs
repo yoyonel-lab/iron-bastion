@@ -189,6 +189,7 @@ export default withMermaid(
             { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
             { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },
             { text: 'Caméras & Cinématiques Boss 3D', link: '/labo/cinematiques-cameras-3d' },
+            { text: 'Pyrotechnie 3D (Explosions & Fumées)', link: '/labo/pyrotechnie-3d' },
           ],
         },
         {
