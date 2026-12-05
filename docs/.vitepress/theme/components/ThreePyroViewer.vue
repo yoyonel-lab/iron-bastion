@@ -17,6 +17,7 @@ const SCENES = [
 ];
 
 const effectKind = ref('big');
+const paletteId = ref(0); // 0 = Kérosène | 1 = Plasma Cyan (Nova) | 2 = Plasma Crimson (Boss S3)
 const viewLayout = ref('split'); // 'split' | 'after'
 const playing = ref(true);
 const scrubT = ref(0.0);
@@ -515,6 +516,7 @@ onMounted(async () => {
     f.group.position.set(0, 4.2, 0);
     f.group.scale.setScalar(spec.scale);
     f.isRicochet = spec.ricochet;
+    f.palette = spec.ricochet ? 0 : paletteId.value;
     f.life = spec.life;
     f.puffCount = spec.puffs;
     const innerStart = Math.max(0, spec.puffs - (spec.big ? 3 : 1));
@@ -557,6 +559,10 @@ onMounted(async () => {
     curSpec = hydrateRealSlot(k);
     simClock = 0;
     scrubT.value = 0;
+  });
+  watch(paletteId, () => {
+    const f = fireballPool.slots[fireballPool.activeIndices[0]];
+    if (f && curSpec.mode === 'burst') f.palette = curSpec.ricochet ? 0 : paletteId.value;
   });
   watch(smokeBrightness, syncLayerVisibility);
 
@@ -825,6 +831,16 @@ onBeforeUnmount(() => {
 
       <div class="pv-row">
         <div class="pv-group">
+          <span class="pv-lbl">Palette</span>
+          <button type="button" :class="['pv-btn', { active: paletteId === 0 }]" @click="paletteId = 0">Kérosène</button>
+          <button type="button" :class="['pv-btn', { active: paletteId === 1 }]" @click="paletteId = 1">
+            Plasma Cyan (Nova)
+          </button>
+          <button type="button" :class="['pv-btn', { active: paletteId === 2 }]" @click="paletteId = 2">
+            Plasma Crimson (Boss S3)
+          </button>
+        </div>
+        <div class="pv-group">
           <button type="button" :class="['pv-btn', { active: viewLayout === 'split' }]" @click="viewLayout = 'split'">
             Split A/B
           </button>
@@ -849,7 +865,7 @@ onBeforeUnmount(() => {
       <div ref="containerRef" class="pyro-poc-canvas"></div>
       <div v-if="viewLayout === 'split'" class="poc-divider"></div>
       <div v-if="viewLayout === 'split'" class="poc-badge poc-left">{{ getLeftBadgeLabel(effectKind) }}</div>
-      <div class="poc-badge poc-right">APRÈS — Moteur réel Lots Pyro-1 & 2 (pyroVfx.js)</div>
+      <div class="poc-badge poc-right">APRÈS — Moteur réel Lots Pyro-1..3 (pyroVfx.js)</div>
     </div>
   </div>
 </template>

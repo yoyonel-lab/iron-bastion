@@ -16,5 +16,4 @@ Inspecteur **100 % ISO au moteur réel** (`src/graphics/pyroVfx.js` + `src/graph
 | Textures procédurales | `cloudTex` (`RGBA8 128²`) + `flowTex` curl tileable (`RG8 128²`) + `noiseTex` séparée (`R8 128²`, Early Discard) · **~153 Ko VRAM** |
 | Lot Pyro-1 (Explosions) | Normale hémisphérique 3D + RE Engine anti-shingling + corps noir + in-scattering vertex (2 lumières) + soft-fade eau (`uWaterY`) |
 | Lot Pyro-2 (Étincelles & Feux) | `sparkBatch` velocity-stretched (braises chaudes & ricochets acier froid, gravité + extinction eau), `flameBatch` multi-langues (Oil Rigs S1, générateurs Boss détruits) & traînées fumée PBR continues (agonie, débris, ailes brisées), budgets `GPU_PYRO_BUDGETS` par preset (`0 GC`) |
-
-> **Lot suivant à venir** : **Lot Pyro-3** (lumière dynamique d'explosion sur l'eau/falaises/coques + couplage splash `waterVfx.js` + distorsion radiale PostFX Nova/Boss).
+| Lot Pyro-3 (Scène, Eau & PostFX) | Lumières dynamiques top-2 `SHARED_EXPLO_LIGHT_UNIFORMS` sur océan GGX (`0` `PointLight`, `+0` DC), couplage splash/geyser eau sur explosions basse altitude, distorsion radiale `uBlastWave` dans `cinematicPass` (Nova Bomb & mort Boss) + 3 palettes (`Kérosène`, `Plasma Cyan Nova`, `Plasma Crimson Boss S3`) |
