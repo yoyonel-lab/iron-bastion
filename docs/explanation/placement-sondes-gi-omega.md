@@ -4,6 +4,8 @@ Conception, formalisation mathématique et validation empirique du maillage volu
 
 > [!TIP]
 > Inspectez ce maillage `5 × 4 × 32` en 3D temps réel (avec code couleur par rôle, vecteurs de relocalisation et dénombrement canonique des `640` sondes par période de `355 m`) dans le [Labo 3D : Cartographie Spatio-Temporelle ($\Omega$)](../labo/cartographie-spatiotemporelle-3d.md) en activant la couche **`Probes GI (5×4×32 · C8 BVH)`**.
+>
+> Pour le **calcul radiométrique détaillé** (64 rayons BVH, 2-Bounce, NEE HDR), l'encodage **Valve Ambient Cube (*Half-Life 2*)**, la spécification octet-par-octet **`IBGI v2`**, le layout GPU **`Data3DTexture 5×4×198`** et le couplage PBR avec captures comparatives WebGL2, voir l'article compagnon : [GI Précalculée : Calcul Radiométrique, Valve Ambient Cube & Stockage `IBGI v2`](./gi-ambient-cube-calcul-et-stockage.md).
 
 ---
 
@@ -394,7 +396,7 @@ Afin de maintenir une séparation stricte entre faits mesurés et travaux à ven
 | Périmètre | Statut | Preuve / Commande |
 | :--- | :--- | :--- |
 | **Placement `C8_ZERO_BLOCK` dans $\Omega$** sur hitboxes ST4D (`C0 → C8`, `SMAPE_Y/C`, `LeakP`, `BF_Bloq`, `Pop95/Max`, $J_{v2}$) | **Empiriquement prouvé** | `task gi:bench:placement` + inspection 3D visuelle dans le [Labo 3D ST4D](../labo/cartographie-spatiotemporelle-3d.md). |
-| **Bake GI Option A offline sur vraie géométrie triangles Three.js (BVH) & export `IBGI` v1 (`assets/gi/sectors.gi.bin`)** (`0` pénétration sous-pièces fines, 1 & 2 rebonds, NEE HDR, verrou hash SSOT) | **Empiriquement prouvé** | `task gi:bake`, `task gi:bake:check`, `task gi:bench:bvh` + tests unitaires `tests/triangleBvh.test.mjs`, `tests/giOptionABaker.test.mjs`, `tests/giSystem.test.mjs` (`c8 ≥ 80 %`). |
+| **Bake GI Option A offline sur vraie géométrie triangles Three.js (BVH) & export `IBGI` v2 (`assets/gi/sectors.gi.bin`)** (`0` pénétration sous-pièces fines, 6 variantes `corridor`/`arena`, 1 & 2 rebonds, NEE HDR, verrou hash SSOT) | **Empiriquement prouvé** | `task gi:bake`, `task gi:bake:check`, `task gi:bench:bvh` + tests unitaires `tests/triangleBvh.test.mjs`, `tests/giOptionABaker.test.mjs`, `tests/giSystem.test.mjs` (`c8 ≥ 80 %`). |
 | **Shader WebGL2 curviligne `uGiSliceLut` + verrouillage phase double-ancre (`0.000 m`) + Inspecteur GI `F7` lazy (probes + BVH + `ΔE`) + `SSIM`/`FLIP` + Boot/Runtime Desktop Vulkan A/B** | **Empiriquement prouvé (Desktop)** | `task probe:gi`, `task perf:gi`, `task perf:boot`, `task audit:vram` (`TTI -25.1 %`, `f0 -59.1 %`, `0` bake runtime, `0` leak F7) + inspection visuelle PNG S1/S2/S3 & `F7`. |
 | **Validation Boot + Runtime matériel cible mobile TBDR (Redmi Note 13 Pro+ 5G · Mali-G610 MC4 via ADB)** | **Empiriquement prouvé (Mobile)** | `task perf:boot:adb` (`TTI -24.2 %`, `f0 -38.4 %`, `0 ms` hotspot GI) + `task perf:gi:adb` (`0 ms` transition S3) + `task perf:matrix` (`2026-11-27T16-03-28-667Z` puis Phase G `2026-11-27T20-50-34-298Z`). |
 | **Mitigation coût fragment GI mobile TBDR (`Phase G · G1–G4`)** | **Empiriquement prouvé (Desktop + Mobile)** | `Data3DTexture` (`5×4×198`) + LUT linéaire dépliée (`258×1`, `8 → 4` fetches), chemin **Vertex GI** (`0` fetch fragment, `giQuality` par preset + `F3`/`F7`), compile-out `#ifdef USE_GI_VERTEX / USE_GI_FRAG / USE_GI_DEBUG` (`75/95` progs, `0` doublon). A/B dos-à-dos Redmi (`24–25.6 °C`) : `GI_OFF` `+11.8..+13.9 FPS` (occupation Valhall restaurée), `MOBILE S3 89.2 → 101.4 FPS` (`1%L 40 → 59.9`, `burst -35 %`), `BALANCED S3 61.2 → 69.5 FPS` (`burst -20 %`), `HIGH S2 62.9 → 75.2 FPS`, `HIGH S3 55.4 → 61.2 FPS` (`1%L 13.4 → 29.9`, `+41 %` pixels) ; Desktop Vulkan `gpuSceneMs` S3 `-37 %` à `-47 %`, `SSIM = 0.9886–0.9995`. |
@@ -402,7 +404,7 @@ Afin de maintenir une séparation stricte entre faits mesurés et travaux à ven
 Pour régénérer l'asset binaire et reproduire les benchmarks complets :
 
 ```bash
-task gi:bake                     # Générer assets/gi/sectors.gi.bin (IBGI v1, 186.3 KiB, S1/S2/S3 1B+2B)
+task gi:bake                     # Générer assets/gi/sectors.gi.bin (IBGI v2, 372.5 KiB, 6 variantes S1-S3 corridor/arena)
 task gi:bake:check               # Vérifier en CI la parité hash SSOT de assets/gi/sectors.gi.bin
 task gi:bench:placement          # Tableaux S1 / S2 / S3 (hitboxes ST4D, C0 → C8_ZERO_BLOCK)
 task gi:bench:bvh                # Audit BVH triangles réels Three.js + bake Option A + émissifs SSOT
@@ -413,4 +415,4 @@ task perf:boot:adb               # Profiler Boot Cold No-Cache A/B sur Desktop V
 task play:gi-debug               # Lancer le jeu avec l'Inspecteur GI F7 ouvert
 ```
 
-> Voir aussi : [Référence : Commandes Taskfile](../reference/commandes-taskfile.md) · [Cartographie spatio-temporelle (ST4D v2)](./cartographie-spatiotemporelle.md) · [Labo 3D : Cartographie Spatio-Temporelle ($\Omega$)](../labo/cartographie-spatiotemporelle-3d.md).
+> Voir aussi : [GI : Calcul Ambient Cube & Stockage `IBGI v2`](./gi-ambient-cube-calcul-et-stockage.md) · [Référence : Commandes Taskfile](../reference/commandes-taskfile.md) · [Cartographie spatio-temporelle (ST4D v2)](./cartographie-spatiotemporelle.md) · [Labo 3D : Cartographie Spatio-Temporelle ($\Omega$)](../labo/cartographie-spatiotemporelle-3d.md).

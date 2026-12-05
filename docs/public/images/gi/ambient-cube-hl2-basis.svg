@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 468" width="1120" height="468" role="img" aria-label="Base directionnelle Valve Ambient Cube (Half-Life 2) : projection cos2 sur 6 faces axiales et reconstruction sans ringing">
+  <defs>
+    <style>
+      .bg { fill: #0f172a; }
+      .card { fill: #111827; stroke: #334155; stroke-width: 1.2; }
+      .title { font: 700 16px system-ui, -apple-system, sans-serif; fill: #f8fafc; }
+      .h2 { font: 700 13px system-ui, -apple-system, sans-serif; fill: #e2e8f0; }
+      .txt { font: 500 10.5px ui-monospace, SFMono-Regular, monospace; fill: #cbd5e1; }
+      .small { font: 600 9.8px ui-monospace, SFMono-Regular, monospace; fill: #94a3b8; }
+      .formula { font: 700 11px ui-monospace, SFMono-Regular, monospace; fill: #38bdf8; }
+    </style>
+    <marker id="arr-warm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4ade80"/>
+    </marker>
+    <radialGradient id="lobeGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02"/>
+    </radialGradient>
+  </defs>
+
+  <rect class="bg" width="1120" height="468" rx="12"/>
+  <text class="title" x="24" y="32">Base directionnelle Valve Ambient Cube (Half-Life 2 / McTaggart 2004) — 6 faces axiales en L_avg = E / π</text>
+
+  <!-- LEFT PANEL: 6-FACE CUBE PROJECTION -->
+  <rect class="card" x="24" y="50" width="526" height="396" rx="10"/>
+  <text class="h2" x="42" y="75" fill="#38bdf8">1. Encodage Offline : 64 rayons Fibonacci → 6 faces (±X, ±Y, ±Z)</text>
+  <text class="small" x="42" y="93">Chaque rayon d = (dx, dy, dz) nourrit 3 faces (selon signes) avec poids cos²</text>
+
+  <!-- Isometric Cube Center (278, 224) -->
+  <circle cx="278" cy="224" r="102" fill="url(#lobeGlow)" stroke="#1e3a5f" stroke-dasharray="4 4"/>
+
+  <!-- Back faces hints (-X, -Y, -Z) -->
+  <line x1="278" y1="224" x2="198" y2="264" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <line x1="278" y1="224" x2="278" y2="309" stroke="#0f766e" stroke-width="2" stroke-dasharray="4 3"/>
+  <line x1="278" y1="224" x2="358" y2="184" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 3"/>
+
+  <!-- Top face (+Y Sky) -->
+  <polygon points="278,144 348,179 278,214 208,179" fill="#0c4a6e" fill-opacity="0.88" stroke="#38bdf8" stroke-width="1.8"/>
+  <!-- Left-front face (+Z) -->
+  <polygon points="208,179 278,214 278,289 208,254" fill="#1e293b" fill-opacity="0.88" stroke="#818cf8" stroke-width="1.8"/>
+  <!-- Right-front face (+X Sun bounce) -->
+  <polygon points="278,214 348,179 348,254 278,289" fill="#451a03" fill-opacity="0.85" stroke="#f59e0b" stroke-width="1.8"/>
+
+  <!-- Face labels inside cube -->
+  <text class="formula" x="278" y="180" text-anchor="middle" fill="#7dd3fc">+Y (f=2)</text>
+  <text class="small" x="278" y="194" text-anchor="middle" fill="#bae6fd">Ciel / Tablier</text>
+
+  <text class="formula" x="242" y="236" text-anchor="middle" fill="#a5b4fc">+Z (f=4)</text>
+  <text class="small" x="242" y="250" text-anchor="middle" fill="#c7d2fe">Avant</text>
+
+  <text class="formula" x="314" y="236" text-anchor="middle" fill="#fcd34d">+X (f=0)</text>
+  <text class="small" x="314" y="250" text-anchor="middle" fill="#fde68a">Soleil</text>
+
+  <!-- Hidden/opposite face callout badges -->
+  <rect x="42" y="144" width="136" height="40" rx="6" fill="#1e293b" stroke="#64748b"/>
+  <text class="txt" x="110" y="160" text-anchor="middle" fill="#cbd5e1">-X (f=1)</text>
+  <text class="small" x="110" y="175" text-anchor="middle">Flanc ombré</text>
+  <line x1="178" y1="164" x2="208" y2="179" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 2"/>
+
+  <rect x="380" y="144" width="146" height="40" rx="6" fill="#1e293b" stroke="#64748b"/>
+  <text class="txt" x="453" y="160" text-anchor="middle" fill="#cbd5e1">-Z (f=5)</text>
+  <text class="small" x="453" y="175" text-anchor="middle">Couloir arrière</text>
+  <line x1="380" y1="164" x2="348" y2="179" stroke="#64748b" stroke-width="1.2" stroke-dasharray="3 2"/>
+
+  <rect x="202" y="313" width="152" height="40" rx="6" fill="#042f2e" stroke="#14b8a6"/>
+  <text class="txt" x="278" y="329" text-anchor="middle" fill="#5eead4">-Y (f=3)</text>
+  <text class="small" x="278" y="344" text-anchor="middle" fill="#99f6e4">Rebond Océan / Sol</text>
+  <line x1="278" y1="289" x2="278" y2="313" stroke="#14b8a6" stroke-width="1.4"/>
+
+  <!-- Sample Fibonacci ray d -->
+  <line x1="278" y1="214" x2="394" y2="118" stroke="#f59e0b" stroke-width="2.4" marker-end="url(#arr-warm)"/>
+  <circle cx="278" cy="214" r="4.5" fill="#f8fafc"/>
+  <text class="formula" x="400" y="116" fill="#fcd34d">rayon d (L_i)</text>
+  <text class="small" x="400" y="130" fill="#fde68a">w = (dx², dy², dz²)</text>
+
+  <!-- Projection formula box -->
+  <rect x="42" y="370" width="490" height="60" rx="7" fill="#0b1220" stroke="#334155"/>
+  <text class="formula" x="56" y="393">C[face] = Σ ( L_i · w_axis ) / Σ w_axis</text>
+  <text class="small" x="56" y="414">faceX = (dx ≥ 0 ? 0 : 1), w_x = dx² · 6 × RGB = 18 floats / sonde</text>
+
+  <!-- RIGHT PANEL: RECONSTRUCTION & COMPARISON -->
+  <rect class="card" x="568" y="50" width="528" height="396" rx="10"/>
+  <text class="h2" x="586" y="75" fill="#4ade80">2. Reconstruction GPU (Runtime) &amp; Propriétés Mathématiques</text>
+  <text class="small" x="586" y="93">3 faces sélectionnées par signe de la normale monde n → 3 fetches sampler3D</text>
+
+  <!-- Lobe diagram (2D polar cross-section) -->
+  <g transform="translate(684, 206)">
+    <line x1="-84" y1="0" x2="84" y2="0" stroke="#475569" stroke-width="1.2"/>
+    <line x1="0" y1="-82" x2="0" y2="82" stroke="#475569" stroke-width="1.2"/>
+    <circle cx="0" cy="0" r="62" fill="none" stroke="#334155" stroke-dasharray="4 3"/>
+    <path d="M 0,0 C -33,-19 -27,-62 0,-62 C 27,-62 33,-19 0,0 Z" fill="#38bdf8" fill-opacity="0.28" stroke="#38bdf8" stroke-width="1.8"/>
+    <path d="M 0,0 C 19,-33 62,-27 62,0 C 62,27 19,33 0,0 Z" fill="#f59e0b" fill-opacity="0.28" stroke="#f59e0b" stroke-width="1.8"/>
+    <path d="M 0,0 C -33,19 -27,62 0,62 C 27,62 33,19 0,0 Z" fill="#14b8a6" fill-opacity="0.22" stroke="#14b8a6" stroke-width="1.4"/>
+    <path d="M 0,0 C -19,-33 -62,-27 -62,0 C -62,27 -19,33 0,0 Z" fill="#818cf8" fill-opacity="0.22" stroke="#818cf8" stroke-width="1.4"/>
+    <line x1="0" y1="0" x2="45" y2="-42" stroke="#4ade80" stroke-width="2.6" marker-end="url(#arr-green)"/>
+    <circle cx="0" cy="0" r="3.5" fill="#f8fafc"/>
+    <text class="formula" x="52" y="-45" fill="#4ade80">n</text>
+    <text class="small" x="0" y="-68" text-anchor="middle" fill="#7dd3fc">+Y (n.y²)</text>
+    <text class="small" x="66" y="42" text-anchor="middle" fill="#fcd34d">+X (n.x²)</text>
+    <text class="small" x="0" y="78" text-anchor="middle" fill="#5eead4">-Y</text>
+    <text class="small" x="-74" y="15" text-anchor="middle" fill="#a5b4fc">-X</text>
+  </g>
+
+  <!-- Shader code snippet card -->
+  <rect x="816" y="114" width="262" height="178" rx="8" fill="#0b1220" stroke="#334155"/>
+  <text class="small" x="830" y="134" fill="#38bdf8">GLSL (src/graphics/giSystem.js)</text>
+  <text class="txt" x="830" y="155">vec3 n  = normalize(worldN);</text>
+  <text class="txt" x="830" y="173">vec3 n2 = n * n;</text>
+  <text class="small" x="830" y="195" fill="#94a3b8">// 3 fetches Data3DTexture</text>
+  <text class="txt" x="830" y="213" fill="#fcd34d">cX = tex3D(n.x &gt;= 0 ? +X : -X)</text>
+  <text class="txt" x="830" y="231" fill="#7dd3fc">cY = tex3D(n.y &gt;= 0 ? +Y : -Y)</text>
+  <text class="txt" x="830" y="249" fill="#a5b4fc">cZ = tex3D(n.z &gt;= 0 ? +Z : -Z)</text>
+  <text class="formula" x="830" y="274" fill="#4ade80">cX*n2.x + cY*n2.y + cZ*n2.z;</text>
+
+  <!-- Key invariants comparison box -->
+  <rect x="586" y="310" width="492" height="120" rx="8" fill="#052e16" fill-opacity="0.45" stroke="#22c55e" stroke-width="1.1"/>
+  <text class="h2" x="600" y="332" fill="#86efac">Pourquoi Ambient Cube (HL2) plutôt que SH L2 sur Mali TBDR ?</text>
+  <text class="small" x="600" y="354" fill="#dcfce7">• Partition de l'unité : n.x² + n.y² + n.z² = 1  → énergie exacte</text>
+  <text class="small" x="600" y="373" fill="#dcfce7">• Positivité stricte (C ≥ 0) : ZÉRO ringing négatif (balises HDR)</text>
+  <text class="small" x="600" y="392" fill="#dcfce7">• Budget GPU mobile : 3 fetches + 3 MAD (vs 7–9 fetches en SH L2)</text>
+  <text class="small" x="600" y="411" fill="#dcfce7">• Convention L_avg = E / π : L_o = ρ · L_avg direct dans Three.js</text>
+</svg>

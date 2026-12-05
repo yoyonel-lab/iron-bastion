@@ -2,7 +2,7 @@
 
 - **Statut** : Accepté & déployé (`assets/gi/sectors.gi.bin` v2)
 - **Date** : 2026-11-28
-- **Quadrants liés** : [Explications — Placement Sondes GI & `IBGI v2`](../explanation/placement-sondes-gi-omega.md) · [How-To — Profiler & F7](../how-to/profiler-en-local.md) · [Référence — Benchmarks Multi-Plateformes](../reference/benchmarks-mobiles.md)
+- **Quadrants liés** : [Explications — GI Ambient Cube & Stockage `IBGI v2`](../explanation/gi-ambient-cube-calcul-et-stockage.md) · [Explications — Placement Sondes GI & `IBGI v2`](../explanation/placement-sondes-gi-omega.md) · [How-To — Profiler & F7](../how-to/profiler-en-local.md) · [Référence — Benchmarks Multi-Plateformes](../reference/benchmarks-mobiles.md)
 
 ---
 

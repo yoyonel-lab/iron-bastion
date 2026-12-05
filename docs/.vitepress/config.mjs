@@ -116,6 +116,7 @@ export default withMermaid(
             { text: 'Architecture UI & Perf Blink', link: '/explanation/architecture-ui-et-perf-blink' },
             { text: 'Cartographie ST4D (Ω)', link: '/explanation/cartographie-spatiotemporelle' },
             { text: 'Placement Sondes GI (Ω & Métriques)', link: '/explanation/placement-sondes-gi-omega' },
+            { text: 'GI : Calcul Ambient Cube & Stockage IBGI v2', link: '/explanation/gi-ambient-cube-calcul-et-stockage' },
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
             { text: 'Machine à États (FSM SSOT)', link: '/explanation/machine-a-etats-fsm' },
             { text: 'Audit Modes & FSM de Session', link: '/explanation/architecture-modes-et-fsm-session' },
