@@ -554,9 +554,9 @@ function emitOilRigPyro(s, liveTime, arenas, renderDt, simFrozen) {
   if (ud.flareFlame) ud.flareFlame.visible = false;
   if (ud.puffs?.[0]?.parent) ud.puffs[0].parent.visible = false;
   if (!arenas?.pushPyroFlame || !ud.flareFlame || s.mesh.position.z < -260 || s.mesh.position.z > 18) return;
-  // Use exact world transform of `flareFlame` (respects Oil Rig rotation.y + scale) and anchor at boom nozzle
-  s.mesh.updateMatrixWorld(true);
-  ud.flareFlame.getWorldPosition(_pyroEmitPos);
+  // O(1) world-space nozzle transform without recursive child matrix traversal every frame
+  s.mesh.updateMatrix();
+  _pyroEmitPos.copy(ud.flareFlame.position).applyMatrix4(s.mesh.matrix);
   _pyroEmitPos.y -= 1.85 * sc;
   arenas.pushPyroFlame(_pyroEmitPos, {
     width: 1.85 * sc,

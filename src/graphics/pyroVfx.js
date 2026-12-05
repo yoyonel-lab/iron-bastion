@@ -63,17 +63,18 @@ export function bindExploLightUniforms(uniforms) {
   uniforms.uExploLightCol = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol;
 }
 
-/** GLSL fragment snippet evaluating top-2 dynamic explosion light diffuse + water GGX-like sheen (early-outs at 0 cost when inactive). */
+/** GLSL fragment snippet evaluating top-2 dynamic explosion light diffuse + water sheen (0-pow fast path, early-outs on dry land or idle). */
 export const EXPLO_LIGHT_FRAG_PARS = /* glsl */ `
 uniform vec4 uExploLightPosRad[2];
 uniform vec3 uExploLightCol[2];
 
 vec3 evalExploSurfaceLight(vec3 worldPos, vec3 surfN, vec3 viewDir, float landMask) {
-  if (uExploLightPosRad[0].w <= 0.01) return vec3(0.0);
+  if (uExploLightPosRad[0].w <= 0.01 || landMask > 0.88) return vec3(0.0);
   vec3 acc = vec3(0.0);
+  float waterWeight = 1.0 - landMask;
   for (int i = 0; i < 2; i++) {
     float rad = uExploLightPosRad[i].w;
-    if (rad <= 0.01) continue;
+    if (rad <= 0.01) break;
     vec3 toL = uExploLightPosRad[i].xyz - worldPos;
     float d2 = dot(toL, toL);
     float r2 = rad * rad;
@@ -82,11 +83,14 @@ vec3 evalExploSurfaceLight(vec3 worldPos, vec3 surfN, vec3 viewDir, float landMa
     float d = d2 * invD;
     vec3 L = toL * invD;
     float att = clamp(1.0 - d / rad, 0.0, 1.0);
-    att = att * att;
+    att *= att;
     float ndl = max(dot(surfN, L), 0.0);
     vec3 H = normalize(L + viewDir);
-    float spec = pow(max(dot(surfN, H), 0.0), mix(36.0, 12.0, landMask)) * mix(1.15, 0.14, landMask);
-    acc += uExploLightCol[i] * att * (ndl * 0.28 + spec * 0.65);
+    float nh = max(dot(surfN, H), 0.0);
+    float nh2 = nh * nh;
+    float nh4 = nh2 * nh2;
+    float spec = nh4 * nh4 * nh4 * waterWeight;
+    acc += uExploLightCol[i] * att * (ndl * 0.28 + spec * 0.85);
   }
   return acc;
 }
@@ -880,7 +884,7 @@ function considerExplosionLight(f, gs, u) {
   }
 }
 
-function commitTopExplosionLights(uniforms) {
+function commitTopExplosionLights(uniforms, singleLightOcean = false) {
   const posArr = uniforms.uLightPosRad.value;
   const colArr = uniforms.uLightCol.value;
   const sharedPos = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad.value;
@@ -894,7 +898,8 @@ function commitTopExplosionLights(uniforms) {
     const b = rgb[2] * l.str;
     posArr[i].set(l.x, l.y, l.z, activeRad);
     colArr[i].set(r, g, b);
-    sharedPos[i].set(l.x, l.y, l.z, activeRad * 1.45);
+    const oceanRad = singleLightOcean && i > 0 ? 0 : Math.min(24, activeRad * 1.25);
+    sharedPos[i].set(l.x, l.y, l.z, oceanRad);
     sharedCol[i].set(r * 0.55, g * 0.55, b * 0.55);
   }
 }
@@ -1085,7 +1090,7 @@ export function syncPyroBatches(
   }
   puffCount = appendTrailPuffsToSort(continuous, camPos, sortScratch, puffCount, maxPuffs, quality.puffSizeMul);
 
-  commitTopExplosionLights(fbPuffBatch.uniforms);
+  commitTopExplosionLights(fbPuffBatch.uniforms, Boolean(quality.singlePhaseFlow));
   if (puffCount > 1) insertionSortPuffsBackToFront(sortScratch, puffCount);
   uploadPuffSortBuffer(fbPuffBatch, sortScratch, puffCount);
   uploadUnifiedBatch(fbCoreBatch);

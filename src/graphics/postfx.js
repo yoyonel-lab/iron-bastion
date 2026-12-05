@@ -562,7 +562,9 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
           if (bwRing > 0.002) {
             vec2 bwDir = bwDist > 0.0001 ? (bwAsp / bwDist) : vec2(0.0);
             sampleUv = clamp(sampleUv + vec2((bwDir.x * bwRing * 0.022) / bwAspect, bwDir.y * bwRing * 0.022), 0.0, 1.0);
-            prismOff += vec2((bwDir.x * bwRing * 0.0045) / bwAspect, bwDir.y * bwRing * 0.0045);
+            if (uChromaticAberration > 0.0001) {
+              prismOff += vec2((bwDir.x * bwRing * 0.0045) / bwAspect, bwDir.y * bwRing * 0.0045);
+            }
           }
         }
 

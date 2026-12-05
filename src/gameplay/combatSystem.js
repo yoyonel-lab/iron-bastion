@@ -111,6 +111,7 @@ export function createCombatSystem({
   } = arenas;
   let damageVfxTimer = 0;
   let lastSplashAudioAt = -10;
+  let lastBlastSplashAt = -10;
   const bossGenProxy = { isBossGen: true, gen: null, currPos: new THREE.Vector3(), alive: true, genId: 1 };
   const bossCoreProxy = { isBossCore: true, currPos: new THREE.Vector3(), alive: true, genId: 1 };
 
@@ -300,7 +301,9 @@ export function createCombatSystem({
   function emitLowAltitudeBlastSplash(pos, scale, big) {
     const waterY = state.plateauY || 0;
     if (pos.y >= waterY + 6.5) return;
+    if (!big && state.simTime - lastBlastSplashAt < 0.08) return;
     if (!isOverWater(pos.x, pos.z - (state.worldScrollZ || 0), state.level || 1, state.jungleMix || 0)) return;
+    lastBlastSplashAt = state.simTime;
     const prox = clamp(1 - Math.max(0, pos.y - waterY) / 6.5, 0.25, 1.0);
     const footprint = clamp(scale * (big ? 2.1 : 1.4), 1.0, 5.2);
     emitWaterSplash(
