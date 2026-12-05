@@ -63,11 +63,13 @@ async function checkRemoteRegistries(offline) {
   const devMeta = devAudit?.metadata?.vulnerabilities || {};
   console.log('Full npm audit (incl. devDeps):', JSON.stringify(devMeta));
 
+  const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  const threeVer = String(pkg?.devDependencies?.three || '0.187.0').replace(/^[^0-9]*/, '');
   let threeVulns = [];
   let osvOk = true;
   try {
-    threeVulns = await queryOsv('three', '0.170.0');
-    console.log(`OSV.dev three@0.170.0 CVEs: ${threeVulns.length}`);
+    threeVulns = await queryOsv('three', threeVer);
+    console.log(`OSV.dev three@${threeVer} CVEs: ${threeVulns.length}`);
     for (const v of threeVulns) {
       console.log(`  - ${v.id}: ${v.summary || '(no summary)'}`);
     }

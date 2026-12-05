@@ -1,6 +1,6 @@
 # Iron Bastion — Documentation Technique
 
-Portail d'architecture et d'inspection 3D du rail-shooter **Iron Bastion** (**Three.js `0.170.0`** en ES Modules natifs sans bundler, simulation découplée à `60Hz`, rendu haute fréquence débloqué et synthèse **Web Audio API** 100 % procédurale).
+Portail d'architecture et d'inspection 3D du rail-shooter **Iron Bastion** (**Three.js `0.187.0`** en ES Modules natifs sans bundler, simulation découplée à `60Hz`, rendu haute fréquence débloqué et synthèse **Web Audio API** 100 % procédurale).
 
 ---
 

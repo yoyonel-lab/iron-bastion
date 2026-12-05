@@ -266,7 +266,7 @@ function composeBoaSpineLocalMatrix(spineSpec, gRad) {
 }
 
 function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
-  boaBoss.root.updateWorldMatrix(true, false);
+  boaBoss.root.updateWorldMatrix(true, false, true);
   const segs = boaBoss.spineSegments || [];
   const maxCount = boaInst.instanceMatrix.count;
 
@@ -297,7 +297,7 @@ function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
   };
 
   if (boaBoss.headGroup && count < maxCount) {
-    boaBoss.headGroup.updateWorldMatrix(true, false);
+    boaBoss.headGroup.updateWorldMatrix(true, false, true);
     const pad = composeBoaHeadLocalMatrix(boaBoss.autoHitboxes?.boaParts);
     _tmpMat4.multiplyMatrices(boaBoss.headGroup.matrixWorld, _localMat4);
     boaInst.setMatrixAt(count++, _tmpMat4);
@@ -308,7 +308,7 @@ function updateBoaProxyInstances(boaBoss, boaInst, basis, plateauY = 0) {
   for (let i = 0; i < segs.length && count < maxCount; i++) {
     const seg = segs[i];
     if (!seg?.group) continue;
-    seg.group.updateWorldMatrix(true, false);
+    seg.group.updateWorldMatrix(true, false, true);
     const pad = composeBoaSpineLocalMatrix(spineSpec, Math.max(0.46, seg.girth ?? 0.85));
     _tmpMat4.multiplyMatrices(seg.group.matrixWorld, _localMat4);
     boaInst.setMatrixAt(count++, _tmpMat4);
@@ -447,7 +447,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
 
     if (level === 1 && isScrolling && boss?.root?.visible && boss?.carrierHull) {
       syncProxyFromAuto(ironSlot, boss, 'carrierHull');
-      boss.carrierHull.updateWorldMatrix(true, false);
+      boss.carrierHull.updateWorldMatrix(true, false, true);
       _posVec.setFromMatrixPosition(boss.carrierHull.matrixWorld);
       const fade = computeBossHorizonFade(_posVec.z + 25);
       if (fade <= 0.005) return null;
@@ -477,7 +477,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
 
     if (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) {
       syncProxyFromAuto(goliathSlot, canyonBoss, 'hullRig');
-      canyonBoss.hullRig.updateWorldMatrix(true, false);
+      canyonBoss.hullRig.updateWorldMatrix(true, false, true);
       _posVec.setFromMatrixPosition(canyonBoss.hullRig.matrixWorld);
       const fade = computeBossHorizonFade(_posVec.z + 12);
       if (fade <= 0.005) return null;

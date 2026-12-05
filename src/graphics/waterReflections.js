@@ -706,11 +706,11 @@ function syncBoaReflInstances(boaBoss, boaInst, waterY) {
     boaInst.visible = false;
     return 0;
   }
-  boaBoss.root.updateWorldMatrix(true, false);
+  boaBoss.root.updateWorldMatrix(true, false, true);
   const segs = boaBoss.spineSegments || [];
   let count = 0;
   if (boaBoss.headGroup && count < MAX_BOA_REFL_SLOTS) {
-    boaBoss.headGroup.updateWorldMatrix(true, false);
+    boaBoss.headGroup.updateWorldMatrix(true, false, true);
     _tmpPos.set(0, 0.2, 1.45);
     _tmpQuat.identity();
     _tmpScale.set(2.55, 1.65, 7.2);
@@ -721,7 +721,7 @@ function syncBoaReflInstances(boaBoss, boaInst, waterY) {
   for (let i = 0; i < segs.length && count < MAX_BOA_REFL_SLOTS; i++) {
     const seg = segs[i];
     if (!seg?.group) continue;
-    seg.group.updateWorldMatrix(true, false);
+    seg.group.updateWorldMatrix(true, false, true);
     _tmpPos.setFromMatrixPosition(seg.group.matrixWorld);
     if (_tmpPos.y < waterY - 2.5) continue;
     const gRad = Math.max(0.46, seg.girth ?? 0.85);
@@ -1049,14 +1049,14 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     boaInst.visible = false;
 
     if (level === 1 && boss?.root?.visible && boss?.carrierHull) {
-      boss.carrierHull.updateWorldMatrix(true, false);
+      boss.carrierHull.updateWorldMatrix(true, false, true);
       ironMesh.matrix.copy(boss.carrierHull.matrixWorld);
       ironMesh.matrixWorld.copy(boss.carrierHull.matrixWorld);
       ironMesh.visible = true;
       drawCalls++;
       triangles += ironTris;
     } else if (level === 2 && canyonBoss?.root?.visible && canyonBoss?.hullRig) {
-      canyonBoss.hullRig.updateWorldMatrix(true, false);
+      canyonBoss.hullRig.updateWorldMatrix(true, false, true);
       goliathMesh.matrix.copy(canyonBoss.hullRig.matrixWorld);
       goliathMesh.matrixWorld.copy(canyonBoss.hullRig.matrixWorld);
       goliathMesh.visible = true;

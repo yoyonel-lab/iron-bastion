@@ -215,12 +215,11 @@ export function createChunkedSeeker({
     const startMs = performance.now();
     const yieldFn = typeof yieldFrame === 'function' ? yieldFrame : defaultYieldFrame;
     let ticksSimulated = 0;
-    let usedCheckpointLevel = null;
 
     beginSeekLock(!resumeIfEnded && Boolean(state.userPaused));
     try {
       const startInfo = prepareStart?.() || {};
-      usedCheckpointLevel = startInfo.usedCheckpointLevel ?? null;
+      const usedCheckpointLevel = startInfo.usedCheckpointLevel ?? null;
       while (getCurrentTick() < targetTick) {
         if (jobId !== activeJobId) {
           return buildCanceledResult(getCurrentTick(), targetTick, usedCheckpointLevel, ticksSimulated);

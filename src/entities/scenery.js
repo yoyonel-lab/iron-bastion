@@ -307,7 +307,7 @@ export function computeRingProximity(ringPos, shipPos) {
   return Math.max(0, Math.min(1, distFactor * alignFactor));
 }
 
-function makeGRingCoreMat(baseRgb, hotRgb, key, proximityUniform) {
+function makeGRingCoreMat(baseRgb, hotRgb, proximityUniform) {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: gRingTimeUniform,
@@ -318,11 +318,11 @@ function makeGRingCoreMat(baseRgb, hotRgb, key, proximityUniform) {
     vertexShader: GRING_CORE_VERT,
     fragmentShader: GRING_CORE_FRAG,
   });
-  mat.customProgramCacheKey = () => key;
+  mat.customProgramCacheKey = () => 'g-ring-core-v2';
   return mat;
 }
 
-function makeGRingFieldMat(innerRgb, rimRgb, key, proximityUniform) {
+function makeGRingFieldMat(innerRgb, rimRgb, proximityUniform) {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: gRingTimeUniform,
@@ -337,7 +337,7 @@ function makeGRingFieldMat(innerRgb, rimRgb, key, proximityUniform) {
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-  mat.customProgramCacheKey = () => key;
+  mat.customProgramCacheKey = () => 'g-ring-field-v2';
   return mat;
 }
 
@@ -382,11 +382,11 @@ export function createGRing(isUpgrade = false) {
   if (!gRingShared) gRingShared = buildGRingShared();
   const proximityUniform = { value: 0 };
   const coreMat = isUpgrade
-    ? makeGRingCoreMat([0.42, 2.2, 3.45], [1.4, 3.45, 4.35], 'g-ring-core-upg-v2', proximityUniform)
-    : makeGRingCoreMat([2.4, 1.6, 0.24], [3.9, 2.95, 1.0], 'g-ring-core-std-v2', proximityUniform);
+    ? makeGRingCoreMat([0.42, 2.2, 3.45], [1.4, 3.45, 4.35], proximityUniform)
+    : makeGRingCoreMat([2.4, 1.6, 0.24], [3.9, 2.95, 1.0], proximityUniform);
   const fieldMat = isUpgrade
-    ? makeGRingFieldMat([0.22, 1.15, 1.9], [0.65, 2.55, 3.6], 'g-ring-field-upg-v2', proximityUniform)
-    : makeGRingFieldMat([1.1, 0.72, 0.14], [2.4, 1.8, 0.45], 'g-ring-field-std-v2', proximityUniform);
+    ? makeGRingFieldMat([0.22, 1.15, 1.9], [0.65, 2.55, 3.6], proximityUniform)
+    : makeGRingFieldMat([1.1, 0.72, 0.14], [2.4, 1.8, 0.45], proximityUniform);
 
   const g = new THREE.Group();
   const torus = new THREE.Mesh(gRingShared.torusGeo, isUpgrade ? gRingShared.upgMat : gRingShared.stdMat);

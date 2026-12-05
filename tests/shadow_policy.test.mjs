@@ -27,6 +27,7 @@ createDomMock();
 
 function makeMockRenderer() {
   return {
+    coordinateSystem: THREE.WebGLCoordinateSystem,
     autoClear: true,
     toneMapping: 0,
     outputColorSpace: THREE.SRGBColorSpace,

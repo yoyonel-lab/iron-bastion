@@ -10,6 +10,12 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore(deps)
+    ignore:
+      # VitePress 2.0.0-alpha.21 declares peerOptional markdown-it-mathjax3@^4 and patches /^<mjx-container /;
+      # v5 (mathxyjax3) wraps output in <span id="mjx-<rand>"><style> causing Vue SSR hydration mismatches.
+      - dependency-name: markdown-it-mathjax3
+        update-types:
+          - version-update:semver-major
   - package-ecosystem: github-actions
     directory: /
     schedule:

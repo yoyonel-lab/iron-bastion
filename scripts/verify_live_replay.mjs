@@ -445,7 +445,7 @@ async function runCampaignProof(url) {
 }
 
 async function runCrossDeviceProof(port, outDir) {
-  let serial = null;
+  let serial;
   try {
     serial = detectAdbSerial();
   } catch {
