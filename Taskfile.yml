@@ -134,7 +134,7 @@ tasks:
       - node ./scripts/check_cognitive.mjs
 
   cve:
-    desc: Auditer les CVE (npm audit prod/dev + OSV.dev three@0.170.0 + sécurité statique)
+    desc: Auditer les CVE (npm audit prod/dev + OSV.dev three + sécurité statique)
     cmds:
       - node ./scripts/check_cve.mjs
 

@@ -155,7 +155,7 @@ async function verifySuiteRoutes(session, baseUrl, skipFirstNavigate, mode) {
   for (let i = 0; i < DOC_CHECKS.length; i++) {
     const spec = DOC_CHECKS[i];
     if (!skipFirstNavigate || i > 0) await session.call('Page.navigate', { url: `${baseUrl}${spec.path}` });
-    let needsDevReload = false;
+    let needsDevReload;
     try {
       await checkRouteOnce(session, spec);
       needsDevReload = mode === 'dev' && session.errors.length > 0 && session.errors.every(isViteOutdatedDepError);

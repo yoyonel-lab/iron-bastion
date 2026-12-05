@@ -404,9 +404,9 @@ async function main() {
   const server = startNoCacheServer(port);
   await waitServerReady(port);
 
-  let desktop = null;
-  let ibr2Flow = null;
-  let android = null;
+  let desktop;
+  let ibr2Flow;
+  let android;
 
   try {
     console.log(`[2/4] Desktop Vulkan (1280x720 HIGH) live seek & timeline verification on :${port}...`);

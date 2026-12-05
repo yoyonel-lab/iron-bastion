@@ -784,8 +784,8 @@ export function renderTuiFrame(analysis, state, { color = true, rawPath = '', cp
     cols
   );
 
-  let body = '';
-  let contextHint = '';
+  let body;
+  let contextHint;
   if (state.tab === 2) {
     // Sparklines header(1) + 6 rows + ruler(1) + filterBar(1) + timelineHeader(1) + pageLine(1) = 11 fixed rows
     const listPage = Math.max(3, viewportLines - 11);
@@ -1132,7 +1132,7 @@ export function runInteractiveTui(
     const runPivot = (fn, label) => {
       stdin.off?.('data', onData);
       leaveTuiMode();
-      let result = null;
+      let result;
       try {
         result = fn();
       } catch (err) {

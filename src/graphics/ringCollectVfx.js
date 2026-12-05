@@ -54,7 +54,7 @@ const AURA_FRAG = /* glsl */ `
   }
 `;
 
-function createAuraMaterial(key) {
+function createAuraMaterial() {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
@@ -68,21 +68,21 @@ function createAuraMaterial(key) {
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-  mat.customProgramCacheKey = () => key;
+  mat.customProgramCacheKey = () => 'gring-aura-v1';
   return mat;
 }
 
-function createVfxSlot(flashGeo, loopGeo, rootGroup, slotIdx) {
+function createVfxSlot(flashGeo, loopGeo, rootGroup) {
   const group = new THREE.Group();
   group.visible = false;
 
-  const flashMat = createAuraMaterial(`gring-flash-v1-${slotIdx}`);
+  const flashMat = createAuraMaterial();
   const flashMesh = new THREE.Mesh(flashGeo, flashMat);
   group.add(flashMesh);
 
   const loops = [];
   for (let i = 0; i < LOOP_COUNT; i++) {
-    const mat = createAuraMaterial(`gring-loop-v1-${slotIdx}-${i}`);
+    const mat = createAuraMaterial();
     const mesh = new THREE.Mesh(loopGeo, mat);
     group.add(mesh);
     loops.push({
@@ -178,7 +178,7 @@ export function createRingCollectVfx(parentGroup) {
 
   const slots = [];
   for (let i = 0; i < POOL_SIZE; i++) {
-    slots.push(createVfxSlot(flashGeo, loopGeo, rootGroup, i));
+    slots.push(createVfxSlot(flashGeo, loopGeo, rootGroup));
   }
   let nextSlot = 0;
 

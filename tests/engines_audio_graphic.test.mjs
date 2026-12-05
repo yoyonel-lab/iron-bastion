@@ -87,6 +87,7 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   class MockRenderer {
     constructor() {
       this.domElement = mockCanvas;
+      this.coordinateSystem = THREE.WebGLCoordinateSystem;
       this.info = { autoReset: true, render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } };
       this.capabilities = { isWebGL2: true, maxTextureSize: 4096, getMaxAnisotropy: () => 8 };
       this.extensions = { has: () => true, get: () => ({}) };
@@ -228,6 +229,7 @@ test('precompileSceneShadersAsync uses time-budgeted sync slicing without KHR_pa
     class MockRenderer {
       constructor() {
         this.domElement = document.createElement('canvas');
+        this.coordinateSystem = THREE.WebGLCoordinateSystem;
         this.info = { autoReset: true, reset() {}, render: { calls: 0, triangles: 0 } };
         this.shadowMap = { enabled: false, type: 0 };
         this.xr = { enabled: false };
@@ -396,6 +398,7 @@ test('precompileSceneShadersAsync uses time-budgeted sync slicing without KHR_pa
         const r = new (class {
           constructor() {
             this.domElement = document.createElement('canvas');
+            this.coordinateSystem = THREE.WebGLCoordinateSystem;
             this.debug = dbgTarget.debug;
             this.info = { autoReset: true, reset() {}, render: { calls: 0, triangles: 0 } };
             this.shadowMap = { enabled: false, type: 0 };

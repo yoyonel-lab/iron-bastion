@@ -271,10 +271,10 @@ test('createTickInputQueue resolves multi-source fire/lock, RMB short-tap bomb, 
   assert.equal((flags & LIVE_FLAG.FIRE) !== 0, true);
   assert.equal((flags & LIVE_FLAG.BANK_R) !== 0, true);
   q.setFire(INPUT_SOURCE.KB, false);
-  flags = q.commitLiveTick({ state, sim, out });
+  q.commitLiveTick({ state, sim, out });
   assert.equal(state.fireHeld, true);
   q.setFire(INPUT_SOURCE.MOUSE, false);
-  flags = q.commitLiveTick({ state, sim, out });
+  q.commitLiveTick({ state, sim, out });
   assert.equal(state.fireHeld, false);
 
   // RMB short-tap -> promotes to Nova Bomb
@@ -291,7 +291,7 @@ test('createTickInputQueue resolves multi-source fire/lock, RMB short-tap bomb, 
   assert.equal((flags & LIVE_FLAG.LOCK) !== 0, true);
   state.rmbHoldTime = 0.3;
   q.releaseLock(INPUT_SOURCE.MOUSE, { bombOnShortTap: true });
-  flags = q.commitLiveTick({ state, sim, out });
+  q.commitLiveTick({ state, sim, out });
   assert.equal(calls.lockReleases, 1);
   assert.equal(calls.bombs, 1);
 
@@ -299,7 +299,7 @@ test('createTickInputQueue resolves multi-source fire/lock, RMB short-tap bomb, 
   q.queueBankTap(1);
   q.queueBankTap(1);
   q.queueBankTap(-1); // 3rd tap updates 2nd slot
-  flags = q.commitLiveTick({ state, sim, out });
+  q.commitLiveTick({ state, sim, out });
   assert.equal(calls.rolls.length, 0); // +1 then -1 cancels double-tap, arms -1
   q.queueBankTap(-1);
   flags = q.commitLiveTick({ state, sim, out });

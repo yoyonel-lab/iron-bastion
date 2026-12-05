@@ -7,7 +7,7 @@
 [![prod o2switch](https://img.shields.io/website?url=https%3A%2F%2F2026-pydbsrt.fr%2Firon-bastion%2F&up_message=online&down_message=offline&label=prod%20o2switch)](https://2026-pydbsrt.fr/iron-bastion/)
 [![deployed](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2F2026-pydbsrt.fr%2Firon-bastion%2Fversion.json&query=%24.version&prefix=v&label=deployed&color=22c55e)](https://2026-pydbsrt.fr/iron-bastion/version.json)
 
-Rail-shooter 3D **Three.js `0.170.0`** en ES Modules natifs (zéro bundler en dev, bundle Rolldown immuable en prod), architecture **3 moteurs découplés** (`PhysicsEngine` déterministe `60 Hz` sans Three.js, `GraphicEngine` WebGL2 haute fréquence débloqué, `AudioEngine` Web Audio 100 % procédural) pilotée par une **FSM SSOT** (`13` états) et contrôles multi-plateformes (Clavier/Souris, Tactile multi-touch mobile, Manette Gamepad + rumble).
+Rail-shooter 3D **Three.js `0.187.0`** en ES Modules natifs (zéro bundler en dev, bundle Rolldown immuable en prod), architecture **3 moteurs découplés** (`PhysicsEngine` déterministe `60 Hz` sans Three.js, `GraphicEngine` WebGL2 haute fréquence débloqué, `AudioEngine` Web Audio 100 % procédural) pilotée par une **FSM SSOT** (`13` états) et contrôles multi-plateformes (Clavier/Souris, Tactile multi-touch mobile, Manette Gamepad + rumble).
 
 **Accès en ligne** : **[Jouer (WebGL2)](https://2026-pydbsrt.fr/iron-bastion/)** · **[Documentation & Labo 3D (GitHub Pages)](https://yoyonel-lab.github.io/iron-bastion/)** · **[Miroir Docs o2switch](https://2026-pydbsrt.fr/iron-bastion/docs/)** · **[SoundEngine / BGM](https://2026-pydbsrt.fr/iron-bastion/bgm.html)**
 
