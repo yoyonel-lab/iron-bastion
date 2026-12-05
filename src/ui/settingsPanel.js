@@ -14,6 +14,7 @@ const SLIDER_SPECS = Object.freeze([
   { id: 'set-shadow-str', valId: 'val-shadow-str', key: 'staticShadowStrength', fmt: fmtFixed2, markCustom: true },
   { id: 'set-bloom-str', valId: 'val-bloom-str', key: 'bloomStr', fmt: fmtFixed2, markCustom: true },
   { id: 'set-exposure', valId: 'val-exposure', key: 'exposure', fmt: fmtFixed2, markCustom: true },
+  { id: 'set-smoke-bright', valId: 'val-smoke-bright', key: 'smokeBrightness', fmt: fmtFixed2, def: 0.4 },
   { id: 'set-grain', valId: 'val-grain', key: 'grain', fmt: (v) => Number(v).toFixed(3), markCustom: true },
   { id: 'set-ca', valId: 'val-ca', key: 'ca', fmt: (v) => Number(v).toFixed(4), markCustom: true },
   { id: 'set-ibl', valId: 'val-ibl', key: 'ibl', fmt: fmtFixed2, markCustom: true },

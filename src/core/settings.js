@@ -157,6 +157,7 @@ export function deriveReplaySurfaceAlphas(opacity) {
 export const defaultSettings = {
   preset: 'HIGH',
   ...PRESETS.HIGH,
+  smokeBrightness: 0.4,
   volMaster: 0.8,
   volSfx: 0.85,
   volBgm: 0.65,
