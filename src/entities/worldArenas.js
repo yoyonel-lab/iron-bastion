@@ -18,7 +18,16 @@ import {
 import { createGRing } from './scenery.js';
 import { createArwingDebrisGeometries } from './ArwingRig.js';
 import { createEnemyDebrisGeometries } from './enemyDebris.js';
-import { createPyroBatches, setPyroPreset, syncPyroBatches } from '../graphics/pyroVfx.js';
+import {
+  createPyroBatches,
+  emitPyroSmoke,
+  emitPyroSparks,
+  pushPyroFlame,
+  resetPyroContinuous,
+  setPyroPreset,
+  stepPyroContinuous,
+  syncPyroBatches,
+} from '../graphics/pyroVfx.js';
 
 /**
  * Pre-allocates ALL gameplay entities (projectiles, enemies, G-rings, fireballs)
@@ -285,6 +294,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     ringPools.upgrade.releaseAll();
     fireballPool.releaseAll();
     debrisPool.releaseAll();
+    resetPyroContinuous(pyroBatches);
   }
 
   function resetDeterministic() {
@@ -294,6 +304,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     ringPools.upgrade.resetDeterministic();
     fireballPool.resetDeterministic();
     debrisPool.resetDeterministic();
+    resetPyroContinuous(pyroBatches);
   }
 
   function getStats() {
@@ -347,8 +358,8 @@ export function createWorldArenas(dynamicGroup, textures) {
     }
   }
 
-  function syncFireballInstances(camera = null, waterY = 0, presetName = null) {
-    syncPyroBatches(pyroBatches, fireballPool, pyroColors, camera, waterY, presetName);
+  function syncFireballInstances(camera = null, waterY = 0, presetName = null, smokeBrightness = null) {
+    syncPyroBatches(pyroBatches, fireballPool, pyroColors, camera, waterY, presetName, smokeBrightness);
   }
 
   function applyPyroPreset(presetName) {
@@ -358,6 +369,7 @@ export function createWorldArenas(dynamicGroup, textures) {
   return {
     boltVariants,
     fbInsts,
+    pyroExtraInsts: pyroBatches.pyroExtraInsts,
     projectilePool,
     enemyPools,
     enemyPoolList,
@@ -376,5 +388,10 @@ export function createWorldArenas(dynamicGroup, textures) {
     syncProjectileInstances,
     syncFireballInstances,
     setPyroPreset: applyPyroPreset,
+    emitPyroSparks: (pos, count, opts) => emitPyroSparks(pyroBatches, pos, count, opts),
+    emitPyroSmoke: (pos, opts) => emitPyroSmoke(pyroBatches, pos, opts),
+    pushPyroFlame: (pos, opts) => pushPyroFlame(pyroBatches, pos, opts),
+    stepPyroContinuous: (dt, worldSpeed, waterY) => stepPyroContinuous(pyroBatches, dt, worldSpeed, waterY),
+    resetPyroContinuous: () => resetPyroContinuous(pyroBatches),
   };
 }

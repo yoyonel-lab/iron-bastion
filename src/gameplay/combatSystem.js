@@ -106,6 +106,8 @@ export function createCombatSystem({
     boltVariants,
     enemyPoolList,
     ringPoolList,
+    emitPyroSparks = null,
+    emitPyroSmoke = null,
   } = arenas;
   let damageVfxTimer = 0;
   let lastSplashAudioAt = -10;
@@ -277,6 +279,24 @@ export function createCombatSystem({
     }
   }
 
+  function emitFireballSparks(pos, scale, big, silent, inheritVel) {
+    if (!emitPyroSparks) return;
+    const sparkCount = big ? 18 : silent ? 4 : 10;
+    const speed = big ? 28 * Math.min(1.6, scale * 0.55) : silent ? 12 : 20;
+    const life = big ? 0.8 : silent ? 0.34 : 0.55;
+    const length = big ? 1.05 : silent ? 0.45 : 0.72;
+    emitPyroSparks(pos, sparkCount, {
+      speed,
+      upward: big ? 10 : 5,
+      life,
+      length,
+      width: big ? 0.16 : 0.11,
+      jitter: scale * 0.35,
+      hot: true,
+      inheritVel,
+    });
+  }
+
   function spawnFireball(pos, scale = 1.0, big = false, silent = false, inheritVel = null) {
     const f = fireballPool.acquire();
     f.group.position.copy(pos);
@@ -297,6 +317,7 @@ export function createCombatSystem({
     _mat4.lookAt(kin.camPos, pos, _up);
     f.shockQuat.setFromRotationMatrix(_mat4);
     initFireballPuffs(f, inheritVel, big, silent);
+    emitFireballSparks(pos, scale, big, silent, inheritVel);
 
     if (silent) return;
     const tier = big ? (scale >= 3.2 ? 'boss' : 'medium') : 'small';
@@ -334,6 +355,15 @@ export function createCombatSystem({
     f.shockScale = 0.9;
     _mat4.lookAt(kin.camPos, pos, _up);
     f.shockQuat.setFromRotationMatrix(_mat4);
+    emitPyroSparks?.(pos, 14, {
+      speed: 26,
+      upward: 6,
+      life: 0.38,
+      length: 0.85,
+      width: 0.09,
+      jitter: 0.15,
+      hot: false,
+    });
     for (let i = 0; i < f.puffs.length; i++) {
       const pf = f.puffs[i];
       if (i < f.puffCount) {
@@ -1140,6 +1170,20 @@ export function createCombatSystem({
     d.angVel.multiplyScalar(heavy ? 0.48 : 0.36);
   }
 
+  function emitDebrisTrailVfx(d) {
+    d.sparkTimer = d.sparkInterval || 0.14;
+    spawnFireball(d.currPos, 0.14, false, true);
+    emitPyroSmoke?.(d.currPos, {
+      size: d.isBossDebris ? 1.15 : 0.65,
+      growRate: 1.85,
+      life: 0.95,
+      heat: 0.32,
+      alphaMul: 0.66,
+      vy: 2.6,
+      spread: 1.4,
+    });
+  }
+
   function stepSingleDebris(d, dt, waterY, floorY, scrollZ, level, jMix) {
     d.age += dt;
     const overWater = isOverWater(d.currPos.x, d.currPos.z - scrollZ, level, jMix);
@@ -1166,10 +1210,7 @@ export function createCombatSystem({
       applyDebrisWaterEntry(d, waterY);
     }
     d.sparkTimer -= dt;
-    if (!inWater && d.sparkTimer <= 0 && d.age < 1.1) {
-      d.sparkTimer = d.sparkInterval || 0.14;
-      spawnFireball(d.currPos, 0.14, false, true);
-    }
+    if (!inWater && d.sparkTimer <= 0 && d.age < 1.1) emitDebrisTrailVfx(d);
     const rem = d.life - d.age;
     if (!inWater && rem > 0 && rem < 0.25) {
       d.scale = (d.baseScale || 1) * clamp(rem / 0.25, 0.02, 1);
@@ -1191,6 +1232,29 @@ export function createCombatSystem({
     }
   }
 
+  function emitDamagedPartVfx(id, isBrokenSeam) {
+    computePartWorldPos(id, _vA);
+    spawnFireball(_vA, isBrokenSeam ? 0.15 : 0.11, false, true);
+    emitPyroSmoke?.(_vA, {
+      size: isBrokenSeam ? 0.62 : 0.44,
+      growRate: 1.9,
+      life: 0.72,
+      heat: isBrokenSeam ? 0.42 : 0.18,
+      alphaMul: 0.62,
+      vy: 1.4,
+      vz: 8.5,
+      spread: 0.9,
+    });
+    emitPyroSparks?.(_vA, isBrokenSeam ? 6 : 3, {
+      speed: 14,
+      upward: 2,
+      life: 0.32,
+      length: 0.52,
+      width: 0.08,
+      hot: true,
+    });
+  }
+
   function stepAirframeDamageVfx(dt) {
     const ds = state.shipDamage;
     if (!ds || (ds.perf.detachedCount === 0 && ds.perf.integrityPct > 65)) return;
@@ -1205,8 +1269,7 @@ export function createCombatSystem({
       const isBrokenSeam = rec.detached && (!parent || !parts[parent]?.detached);
       const isCritAttached = !rec.detached && rec.hp / rec.maxHp < 0.4;
       if (isBrokenSeam || isCritAttached) {
-        computePartWorldPos(id, _vA);
-        spawnFireball(_vA, isBrokenSeam ? 0.15 : 0.11, false, true);
+        emitDamagedPartVfx(id, isBrokenSeam);
         return;
       }
     }
@@ -1386,7 +1449,18 @@ export function createCombatSystem({
     const res = stepEnemyAgony(e, dt, e.floorY || 0);
     _euler.set(e.agonyPitch, 0, e.agonyRoll, 'YXZ');
     e.currQuat.setFromEuler(_euler);
-    if (res.spark) spawnFireball(e.currPos, 0.24, false, true);
+    if (res.spark) {
+      spawnFireball(e.currPos, 0.24, false, true);
+      emitPyroSmoke?.(e.currPos, {
+        size: (e.baseScale || 1) * 0.9,
+        growRate: 2.0,
+        life: 1.05,
+        heat: 0.45,
+        alphaMul: 0.72,
+        vy: 3.4,
+        spread: 1.8,
+      });
+    }
     if (res.midShed) spawnShearedEnemyParts(e, shedOneAgonyPart(e));
     if (res.detonate) detonateEnemy(pool, e, 'agony_end');
   }

@@ -48,7 +48,67 @@ export const GPU_STAGE_BUDGETS = Object.freeze({
   S3_BOSS: Object.freeze({ maxDrawCalls: 200, maxTris: 50000 }),
 });
 
+/** Preset-scaled pyrotechnics budgets (Lots Pyro-1 & Pyro-2): fillrate, puffs, sparks, smoke trails & flames. */
+export const GPU_PYRO_BUDGETS = Object.freeze({
+  MOBILE: Object.freeze({
+    singlePhaseFlow: true,
+    maxPuffsPerExplosion: 5,
+    puffSizeMul: 1.12,
+    maxSparks: 64,
+    maxTrailPuffs: 48,
+    maxFlames: 24,
+    sparkBurstMul: 0.55,
+    trailRateMul: 0.6,
+  }),
+  PERFORMANCE: Object.freeze({
+    singlePhaseFlow: true,
+    maxPuffsPerExplosion: 5,
+    puffSizeMul: 1.12,
+    maxSparks: 64,
+    maxTrailPuffs: 48,
+    maxFlames: 24,
+    sparkBurstMul: 0.55,
+    trailRateMul: 0.6,
+  }),
+  BALANCED: Object.freeze({
+    singlePhaseFlow: false,
+    maxPuffsPerExplosion: 7,
+    puffSizeMul: 1.18,
+    maxSparks: 128,
+    maxTrailPuffs: 96,
+    maxFlames: 40,
+    sparkBurstMul: 0.8,
+    trailRateMul: 0.85,
+  }),
+  HIGH: Object.freeze({
+    singlePhaseFlow: false,
+    maxPuffsPerExplosion: 8,
+    puffSizeMul: 1.22,
+    maxSparks: 160,
+    maxTrailPuffs: 128,
+    maxFlames: 56,
+    sparkBurstMul: 1.0,
+    trailRateMul: 1.0,
+  }),
+  ULTRA: Object.freeze({
+    singlePhaseFlow: false,
+    maxPuffsPerExplosion: 9,
+    puffSizeMul: 1.24,
+    maxSparks: 192,
+    maxTrailPuffs: 160,
+    maxFlames: 64,
+    sparkBurstMul: 1.15,
+    trailRateMul: 1.15,
+  }),
+});
+
 /** Resolves the VRAM ceiling (MB) for a preset name, falling back cleanly to HIGH. */
 export function resolveVramBudgetMB(presetName) {
   return GPU_VRAM_BUDGET_MB[presetName] ?? GPU_VRAM_BUDGET_MB.HIGH;
+}
+
+/** Resolves pyrotechnics budgets for a preset name, falling back cleanly to HIGH. */
+export function resolvePyroBudget(presetName = 'HIGH') {
+  const key = String(presetName || 'HIGH').toUpperCase();
+  return GPU_PYRO_BUDGETS[key] || GPU_PYRO_BUDGETS.HIGH;
 }

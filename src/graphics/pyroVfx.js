@@ -1,23 +1,27 @@
 import * as THREE from 'three';
 import { clamp, SUN_DIR } from '../core/math.js';
+import { resolvePyroBudget } from '../core/gpuBudgets.js';
 import { tagGpuResource } from './gpuResourceManager.js';
+import {
+  PYRO_MAX_FLAMES,
+  PYRO_MAX_SPARKS,
+  PYRO_MAX_TRAIL_PUFFS,
+  appendTrailPuffsToSort,
+  createPyroContinuousState,
+  emitSmokeTrailPuff,
+  emitSparkBurst,
+  pushContinuousFlame,
+  resetPyroContinuousState,
+  stepPyroContinuousState,
+} from './pyroContinuous.js';
 
 /** Circumscribed octagon radius (`1 / cos(pi/8)`): cuts ~21.5% fillrate overdraw vs square quad on TBDR mobile. */
 export const PYRO_OCTAGON_RADIUS = 1.082392;
 export const PYRO_MAX_LIGHTS = 2;
 
-const PYRO_QUALITY_PROFILES = Object.freeze({
-  MOBILE: Object.freeze({ singlePhaseFlow: true, maxPuffsPerExplosion: 5, puffSizeMul: 1.12 }),
-  PERFORMANCE: Object.freeze({ singlePhaseFlow: true, maxPuffsPerExplosion: 5, puffSizeMul: 1.12 }),
-  BALANCED: Object.freeze({ singlePhaseFlow: false, maxPuffsPerExplosion: 7, puffSizeMul: 1.18 }),
-  HIGH: Object.freeze({ singlePhaseFlow: false, maxPuffsPerExplosion: 8, puffSizeMul: 1.22 }),
-  ULTRA: Object.freeze({ singlePhaseFlow: false, maxPuffsPerExplosion: 9, puffSizeMul: 1.24 }),
-});
-
-/** Resolves fillrate & texture-bandwidth quality profile for the active graphics preset. */
+/** Resolves fillrate, puff, spark, trail & flame budgets for the active graphics preset (SSOT `gpuBudgets.js`). */
 export function resolvePyroQuality(presetName = 'HIGH') {
-  const key = String(presetName || 'HIGH').toUpperCase();
-  return PYRO_QUALITY_PROFILES[key] || PYRO_QUALITY_PROFILES.HIGH;
+  return resolvePyroBudget(presetName);
 }
 
 const OCTAGON_RING = Object.freeze([
@@ -93,17 +97,13 @@ export function createPyroOctagonGeometry() {
 }
 
 const CUMULUS_LOBES = Object.freeze([
-  [0.0, 0.0, 0.48, 1.0],
-  [0.32, 0.18, 0.34, 0.85],
-  [-0.31, 0.22, 0.33, 0.84],
-  [0.26, -0.28, 0.32, 0.82],
-  [-0.28, -0.25, 0.34, 0.83],
-  [0.04, 0.38, 0.28, 0.78],
-  [-0.06, -0.37, 0.29, 0.76],
-  [0.44, -0.04, 0.24, 0.68],
-  [-0.43, -0.02, 0.25, 0.7],
-  [0.18, 0.34, 0.24, 0.72],
-  [-0.19, 0.33, 0.23, 0.71],
+  [0.0, 0.0, 0.62, 1.0],
+  [0.24, 0.14, 0.44, 0.82],
+  [-0.26, 0.16, 0.42, 0.8],
+  [0.18, -0.22, 0.43, 0.78],
+  [-0.22, -0.18, 0.45, 0.8],
+  [0.05, 0.28, 0.36, 0.72],
+  [-0.08, -0.26, 0.38, 0.7],
 ]);
 
 /**
@@ -128,11 +128,12 @@ export function createPyroCloudTexture(size = 128) {
           lobeDensity = Math.max(lobeDensity, s * s * w);
         }
       }
-      const fbm = evalTileableFbm4(nx * 0.85 + 0.13, ny * 0.85 + 0.29);
-      const borderFade = clamp((0.93 - r) / 0.24, 0, 1);
+      const fbm = evalTileableFbm4(nx * 1.15 + 0.13, ny * 1.15 + 0.29);
+      const borderFade = clamp((0.92 - r) / 0.32, 0, 1);
       const borderSmooth = borderFade * borderFade * (3 - 2 * borderFade);
+      const radialSoft = Math.max(0, 1 - r * r * 1.15);
       const alpha = clamp(
-        (lobeDensity * (0.68 + fbm * 0.58) + (1 - clamp(r / 0.86, 0, 1)) * 0.22) * borderSmooth,
+        (lobeDensity * (0.55 + fbm * 0.58) + radialSoft * (0.38 + fbm * 0.25)) * borderSmooth,
         0,
         1
       );
@@ -250,7 +251,16 @@ varying float vWorldY;
 void main() {
   float size = aMeta.x;
   float rot = uPassMode < 0.5 ? aMeta.z : 0.0;
-  bool dead = size <= 0.001 || (uPassMode < 0.5 ? (aStyle.x <= 0.002 || aMeta.y >= 1.0) : (aMeta.z <= 0.002));
+  bool dead = false;
+  if (uPassMode < 0.5) {
+    dead = size <= 0.001 || aStyle.x <= 0.002 || aMeta.y >= 1.0;
+  } else if (uPassMode < 2.5) {
+    dead = size <= 0.001 || aMeta.z <= 0.002;
+  } else if (uPassMode < 3.5) {
+    dead = size <= 0.001 || aMeta.y >= 1.0;
+  } else {
+    dead = size <= 0.001 || aMeta.y <= 0.001 || aMeta.w <= 0.002;
+  }
   if (dead) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
@@ -260,14 +270,6 @@ void main() {
   vMeta = aMeta;
   vStyle = aStyle;
 
-  vec2 rotPos = position.xy;
-  if (uPassMode < 0.5) {
-    float s = sin(rot);
-    float c = cos(rot);
-    rotPos = vec2(position.x * c - position.y * s, position.x * s + position.y * c);
-  }
-  vNormOffset = rotPos;
-
   vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   vec3 camFwd   = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
@@ -275,7 +277,35 @@ void main() {
   vCamUp = camUp;
   vCamFwd = camFwd;
 
-  vec3 worldPos = aCenter + (camRight * rotPos.x + camUp * rotPos.y) * size;
+  vec3 worldPos;
+  vec2 rotPos = position.xy;
+  if (uPassMode >= 3.5) {
+    // Pass 4: Procedural multi-tongue flame anchored at base (y in [0..height])
+    float hNorm = clamp((position.y / 1.082392) * 0.5 + 0.5, 0.0, 1.0);
+    worldPos =
+      aCenter +
+      camRight * (position.x * aMeta.x) +
+      vec3(aStyle.x * hNorm * hNorm, hNorm * aMeta.y, aStyle.y * hNorm * hNorm);
+    vNormOffset = vec2(position.x, hNorm);
+  } else if (uPassMode >= 2.5) {
+    // Pass 3: Velocity-stretched spark / ember streak oriented along projected 3D velocity
+    vec2 sv = vec2(dot(aStyle.xyz, camRight), dot(aStyle.xyz, camUp));
+    float svLen = length(sv);
+    vec2 dir = svLen > 0.01 ? sv / svLen : vec2(0.0, 1.0);
+    vec2 perp = vec2(-dir.y, dir.x);
+    float dynLen = aMeta.x * (0.45 + clamp(svLen * 0.055, 0.0, 2.2));
+    vec2 stretched = dir * (position.x * dynLen) + perp * (position.y * aMeta.z);
+    worldPos = aCenter + camRight * stretched.x + camUp * stretched.y;
+    vNormOffset = position.xy;
+  } else {
+    if (uPassMode < 0.5) {
+      float s = sin(rot);
+      float c = cos(rot);
+      rotPos = vec2(position.x * c - position.y * s, position.x * s + position.y * c);
+    }
+    vNormOffset = rotPos;
+    worldPos = aCenter + (camRight * rotPos.x + camUp * rotPos.y) * size;
+  }
   vWorldY = worldPos.y;
 
   vec3 scattered = vec3(0.0);
@@ -315,6 +345,7 @@ uniform float uFlowDistortion;
 uniform float uFlowSpeed;
 uniform float uFlowSinglePhase;
 uniform float uWrapRelief;
+uniform vec3 uSmokeTint;
 
 varying vec2 vUV;
 varying vec2 vNormOffset;
@@ -340,8 +371,48 @@ vec3 blackbody(float t) {
 }
 
 void main() {
+  // Pass 4: Procedural Multi-Tongue Flame (Additive, anchored bottom -> top, 0 extra shader program)
+  if (uPassMode >= 3.5) {
+    float x = vNormOffset.x;
+    float h = vNormOffset.y;
+    if (h <= 0.01 || h >= 0.99 || abs(x) >= 1.0) discard;
+    float phase = vMeta.z;
+    vec2 fUV = vec2(x * 0.45 + 0.5, h * 0.78 - phase * 1.55);
+    float n1 = texture2D(uNoiseTex, fUV).r;
+    float n2 = texture2D(uNoiseTex, fUV * 2.15 + vec2(0.37, -phase * 1.1)).r;
+    vec2 curl = texture2D(uFlowMap, vec2(x * 0.38 + 0.5, h * 0.72 - phase * 1.05)).rg * 2.0 - 1.0;
+    float swayX = x + curl.x * (0.46 * h + 0.08) + sin(h * 7.5 - phase * 6.5) * 0.12 * h;
+    float widthAtH = max(0.14, mix(0.76, 0.18, pow(h, 0.72)) * (0.78 + n1 * 0.48));
+    float dAxis = abs(swayX) / widthAtH;
+    float tongues = (1.0 - dAxis) + (n1 * 0.52 + n2 * 0.48 - 0.52) * mix(0.32, 0.95, h);
+    float mask = smoothstep(0.05, 0.48, tongues) * smoothstep(0.0, 0.16, h) * smoothstep(1.0, 0.38, h);
+    if (mask <= 0.008) discard;
+    float coreHeat = clamp((1.0 - h * 0.82) * 0.58 + (1.0 - dAxis) * 0.36 + n2 * 0.16, 0.0, 1.0) * vStyle.z;
+    vec3 col = mix(vec3(0.95, 0.13, 0.015), vec3(1.95, 0.52, 0.05), smoothstep(0.18, 0.58, coreHeat));
+    col = mix(col, vec3(2.45, 1.62, 0.34), smoothstep(0.62, 0.96, coreHeat));
+    float alpha = clamp(mask * vStyle.w * vMeta.w, 0.0, 1.0);
+    gl_FragColor = vec4(col * alpha, alpha);
+    return;
+  }
+
   float distSq = dot(vNormOffset, vNormOffset);
   if (distSq >= 1.0) discard;
+
+  // Pass 3: Velocity-Stretched Sparks / Hot Embers & Cold Steel Ricochets (Additive)
+  if (uPassMode >= 2.5) {
+    if (distSq >= 0.92) discard;
+    float radialDist = sqrt(distSq);
+    float along = vNormOffset.x;
+    float across = vNormOffset.y;
+    float core = exp(-(across * across) * 9.0) * exp(-(along * along) * 2.8) * smoothstep(1.0, 0.52, radialDist);
+    float fade = core * (1.0 - smoothstep(0.55, 1.0, vMeta.y));
+    if (fade <= 0.004) discard;
+    vec3 sparkCol = vMeta.w > 0.5
+      ? mix(vec3(0.65, 1.3, 2.5), vec3(2.9, 3.3, 4.0), core)
+      : blackbody(clamp((1.0 - vMeta.y * 0.82) * (0.52 + core * 0.65), 0.18, 1.0));
+    gl_FragColor = vec4(sparkCol * fade, clamp(fade, 0.0, 1.0));
+    return;
+  }
 
   // Pass 1: Incandescent plasma flash billboard (Additive)
   if (uPassMode > 0.5 && uPassMode < 1.5) {
@@ -453,7 +524,7 @@ void main() {
   );
   if (finalAlpha <= 0.004) discard;
 
-  vec3 sootBase = vec3(0.20, 0.205, 0.22);
+  vec3 sootBase = uSmokeTint;
   vec3 smokeColor = smokeTex.rgb * sootBase * reliefShading;
   smokeColor += vec3(0.035, 0.06, 0.10) * skyExposure * smokeTex.a;
   smokeColor += (smokeColor + vec3(0.14, 0.055, 0.02)) * clamp(vScatteredLight * 0.36, vec3(0.0), vec3(1.5));
@@ -485,6 +556,7 @@ function createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, passMode, 
       uFlowSpeed: { value: 0.9 },
       uFlowSinglePhase: sharedLightUniforms.uFlowSinglePhase,
       uWrapRelief: { value: 0.42 },
+      uSmokeTint: sharedLightUniforms.uSmokeTint,
     },
     vertexShader: PYRO_UNIFIED_VERT,
     fragmentShader: PYRO_UNIFIED_FRAG,
@@ -526,8 +598,10 @@ function makeUnifiedBatch(octGeo, mat, cap, renderOrder, label, dynamicGroup) {
 }
 
 /**
- * Creates the 3 zero-GC InstancedMesh batches for Lot Pyro-1 (`fbCore`, `fbShock`, `fbPuff`),
- * sharing 1 single compiled WebGLProgram (`+0` shader programs, `+0` draw calls, `fbInsts.length === 3`).
+ * Creates the zero-GC InstancedMesh batches for Lots Pyro-1 & Pyro-2:
+ * - Lot Pyro-1 (`fbInsts` length === 3): `fbCore`, `fbShock`, `fbPuff` (unified with continuous smoke trails)
+ * - Lot Pyro-2 (`pyroExtraInsts` length === 2): `fbSpark` (velocity-stretched) & `fbFlame` (procedural flames)
+ * All 5 batches share 1 single compiled WebGLProgram (`pyro-unified-v1`, `+0` shader programs).
  */
 export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPerFireball = 10 } = {}) {
   const pyroTextures = createPyroTextures(128);
@@ -536,6 +610,7 @@ export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPer
     uSunDir: { value: SUN_DIR.clone() },
     uWaterY: { value: 0.0 },
     uFlowSinglePhase: { value: 0.0 },
+    uSmokeTint: { value: new THREE.Vector3(0.4, 0.41, 0.44) },
     uLightPosRad: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] },
     uLightCol: { value: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)] },
   };
@@ -543,11 +618,15 @@ export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPer
   const coreMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 1.0, THREE.AdditiveBlending);
   const shockMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 2.0, THREE.AdditiveBlending);
   const puffMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 0.0, THREE.NormalBlending);
+  const sparkMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 3.0, THREE.AdditiveBlending);
+  const flameMat = createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, 4.0, THREE.AdditiveBlending);
 
-  const maxPuffs = maxFireballs * maxPuffsPerFireball;
+  const maxPuffs = maxFireballs * maxPuffsPerFireball + PYRO_MAX_TRAIL_PUFFS;
   const fbCoreBatch = makeUnifiedBatch(octGeo, coreMat, maxFireballs, 12, 'inst_pyro_flash', dynamicGroup);
   const fbShockBatch = makeUnifiedBatch(octGeo, shockMat, maxFireballs, 11, 'inst_pyro_shock', dynamicGroup);
   const fbPuffBatch = makeUnifiedBatch(octGeo, puffMat, maxPuffs, 10, 'inst_pyro_cloud', dynamicGroup);
+  const fbSparkBatch = makeUnifiedBatch(octGeo, sparkMat, PYRO_MAX_SPARKS, 13, 'inst_pyro_sparks', dynamicGroup);
+  const fbFlameBatch = makeUnifiedBatch(octGeo, flameMat, PYRO_MAX_FLAMES, 11, 'inst_pyro_flames', dynamicGroup);
   octGeo.dispose();
 
   const sortScratch = Array.from({ length: maxPuffs }, () => ({
@@ -565,30 +644,57 @@ export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPer
     distSq: 0,
   }));
 
+  const continuous = createPyroContinuousState();
+  const initialQuality = resolvePyroBudget('HIGH');
+
   return {
     pyroTextures,
     maxPuffs,
     sortScratch,
+    continuous,
     fbCoreBatch,
     fbShockBatch,
     fbPuffBatch,
+    fbSparkBatch,
+    fbFlameBatch,
     fbInsts: [fbCoreBatch.inst, fbShockBatch.inst, fbPuffBatch.inst],
+    pyroExtraInsts: [fbSparkBatch.inst, fbFlameBatch.inst],
     activePreset: 'HIGH',
-    quality: PYRO_QUALITY_PROFILES.HIGH,
+    quality: initialQuality,
   };
 }
 
-/** Updates pyro shader uniforms & puff budget for the given graphics preset (0 recompiles). */
+/** Updates pyro shader uniforms & preset-scaled budgets (0 shader recompiles). */
 export function setPyroPreset(pyro, presetName = 'HIGH') {
   const key = String(presetName || 'HIGH').toUpperCase();
   if (pyro.activePreset === key) return pyro.quality;
-  const quality = resolvePyroQuality(key);
+  const quality = resolvePyroBudget(key);
   pyro.activePreset = key;
   pyro.quality = quality;
   if (pyro.fbPuffBatch?.uniforms?.uFlowSinglePhase) {
     pyro.fbPuffBatch.uniforms.uFlowSinglePhase.value = quality.singlePhaseFlow ? 1.0 : 0.0;
   }
   return quality;
+}
+
+export function emitPyroSparks(pyro, pos, count, opts = {}) {
+  emitSparkBurst(pyro?.continuous, pos, count, opts, pyro?.quality);
+}
+
+export function emitPyroSmoke(pyro, pos, opts = {}) {
+  emitSmokeTrailPuff(pyro?.continuous, pos, opts, pyro?.quality);
+}
+
+export function pushPyroFlame(pyro, pos, opts = {}) {
+  pushContinuousFlame(pyro?.continuous, pos, opts, pyro?.quality);
+}
+
+export function stepPyroContinuous(pyro, dt, worldSpeed = 30, waterY = 0) {
+  stepPyroContinuousState(pyro?.continuous, dt, worldSpeed, waterY);
+}
+
+export function resetPyroContinuous(pyro) {
+  resetPyroContinuousState(pyro?.continuous);
 }
 
 const _defaultCamPos = new THREE.Vector3(0, 12, 26);
@@ -758,15 +864,83 @@ function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
   return appendFireballPuffs(f, gs, ric, u, camPos, sortScratch, puffCount, maxPuffs, quality);
 }
 
+function uploadSparkBatch(batch, sys, cap) {
+  batch.inst.count = 0;
+  if (!sys || sys.activeSparkCount <= 0) return;
+  let count = 0;
+  const limit = Math.min(sys.maxSparks, cap);
+  for (let i = 0; i < sys.maxSparks && count < limit; i++) {
+    const s = sys.sparks[i];
+    if (!s.active) continue;
+    const i3 = count * 3;
+    const i4 = count * 4;
+    batch.centerArr[i3] = s.x;
+    batch.centerArr[i3 + 1] = s.y;
+    batch.centerArr[i3 + 2] = s.z;
+    batch.metaArr[i4] = s.length;
+    batch.metaArr[i4 + 1] = clamp(s.age / Math.max(0.05, s.life), 0, 0.999);
+    batch.metaArr[i4 + 2] = s.width;
+    batch.metaArr[i4 + 3] = s.tempType;
+    batch.styleArr[i4] = s.vx;
+    batch.styleArr[i4 + 1] = s.vy;
+    batch.styleArr[i4 + 2] = s.vz;
+    batch.styleArr[i4 + 3] = 0;
+    count++;
+  }
+  batch.inst.count = count;
+  uploadUnifiedBatch(batch);
+}
+
+function uploadFlameBatch(batch, sys, cap) {
+  const count = sys ? Math.min(sys.flameCount, cap) : 0;
+  batch.inst.count = count;
+  if (count <= 0) return;
+  for (let i = 0; i < count; i++) {
+    const fl = sys.flames[i];
+    const i3 = i * 3;
+    const i4 = i * 4;
+    batch.centerArr[i3] = fl.x;
+    batch.centerArr[i3 + 1] = fl.y;
+    batch.centerArr[i3 + 2] = fl.z;
+    batch.metaArr[i4] = fl.width;
+    batch.metaArr[i4 + 1] = fl.height;
+    batch.metaArr[i4 + 2] = fl.phase;
+    batch.metaArr[i4 + 3] = fl.intensity;
+    batch.styleArr[i4] = fl.tiltX;
+    batch.styleArr[i4 + 1] = fl.tiltZ;
+    batch.styleArr[i4 + 2] = fl.heatTint;
+    batch.styleArr[i4 + 3] = fl.alphaMul;
+  }
+  sys.flameCount = 0;
+  uploadUnifiedBatch(batch);
+}
+
+/** Updates pyro smoke brightness live (0 shader recompiles). */
+export function setPyroSmokeBrightness(pyro, brightness = 0.4) {
+  const b = clamp(Number.isFinite(Number(brightness)) ? Number(brightness) : 0.4, 0.12, 0.85);
+  pyro?.fbPuffBatch?.uniforms?.uSmokeTint?.value?.set(b, b * 1.025, b * 1.1);
+}
+
 /**
- * Synchronizes all active fireballs into the 3 Lot Pyro-1 InstancedMesh batches (0 GC):
+ * Synchronizes all active fireballs, continuous smoke trails, sparks & flames into the unified batches (0 GC):
  * - Updates top-2 dynamic explosion lights for per-vertex volumetric in-scattering
- * - Back-to-front depth-sorts billowing cloud puffs relative to `camera`
- * - Skips dead flash/shockwave instances and scales puff count/flowmap to the active preset
+ * - Back-to-front depth-sorts explosion + continuous smoke puffs together (`+0` extra smoke draw call)
+ * - Uploads active ranges only for flash, shockwave, cloud, spark & flame batches
  */
-export function syncPyroBatches(pyro, fireballPool, colors, camera = null, waterY = 0, presetName = null) {
+export function syncPyroBatches(
+  pyro,
+  fireballPool,
+  colors,
+  camera = null,
+  waterY = 0,
+  presetName = null,
+  smokeBrightness = null
+) {
   if (presetName) setPyroPreset(pyro, presetName);
-  const { fbCoreBatch, fbShockBatch, fbPuffBatch, sortScratch } = pyro;
+  if (smokeBrightness !== null && smokeBrightness !== undefined) setPyroSmokeBrightness(pyro, smokeBrightness);
+  const { fbCoreBatch, fbShockBatch, fbPuffBatch, fbSparkBatch, fbFlameBatch, sortScratch, maxPuffs, continuous } =
+    pyro;
+  const quality = pyro.quality || resolvePyroBudget('HIGH');
   fbCoreBatch.inst.count = 0;
   fbShockBatch.inst.count = 0;
   fbPuffBatch.inst.count = 0;
@@ -781,10 +955,13 @@ export function syncPyroBatches(pyro, fireballPool, colors, camera = null, water
     if (!f.group.visible) continue;
     puffCount = syncSingleFireball(f, pyro, colors, camPos, puffCount);
   }
+  puffCount = appendTrailPuffsToSort(continuous, camPos, sortScratch, puffCount, maxPuffs, quality.puffSizeMul);
 
   commitTopExplosionLights(fbPuffBatch.uniforms);
   if (puffCount > 1) insertionSortPuffsBackToFront(sortScratch, puffCount);
   uploadPuffSortBuffer(fbPuffBatch, sortScratch, puffCount);
   uploadUnifiedBatch(fbCoreBatch);
   uploadUnifiedBatch(fbShockBatch);
+  if (fbSparkBatch) uploadSparkBatch(fbSparkBatch, continuous, quality.maxSparks);
+  if (fbFlameBatch) uploadFlameBatch(fbFlameBatch, continuous, quality.maxFlames);
 }

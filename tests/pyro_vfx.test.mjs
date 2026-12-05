@@ -11,11 +11,17 @@ import {
   createPyroNoiseR8Texture,
   createPyroTextures,
   createPyroBatches,
+  emitPyroSmoke,
+  emitPyroSparks,
+  pushPyroFlame,
+  resetPyroContinuous,
   resolvePyroQuality,
   setPyroPreset,
+  stepPyroContinuous,
   syncPyroBatches,
   uploadInstancedAttrRange,
 } from '../src/graphics/pyroVfx.js';
+import { GPU_PYRO_BUDGETS, resolvePyroBudget } from '../src/core/gpuBudgets.js';
 import { estimateTextureBytes } from '../src/graphics/vramAudit.js';
 
 test('createPyroOctagonGeometry produces 9-vertex circumscribed octagon with zero wasted normal attr', () => {
@@ -234,4 +240,104 @@ test('resolvePyroQuality and setPyroPreset toggle single-phase flowmap and puff 
   syncPyroBatches(pyro, pool, colors, null, 0, 'HIGH');
   assert.equal(pyro.fbPuffBatch.uniforms.uFlowSinglePhase.value, 0.0);
   assert.equal(pyro.fbInsts[2].count, 8, 'HIGH caps puffs per explosion to 8');
+});
+
+test('Lot Pyro-2 continuous sparks, smoke trails & procedural flames run 0-GC within preset budgets', () => {
+  assert.equal(resolvePyroBudget('ULTRA'), GPU_PYRO_BUDGETS.ULTRA);
+  assert.equal(resolvePyroBudget('MOBILE').maxSparks, 64);
+
+  const group = new THREE.Group();
+  const pyro = createPyroBatches(group, { maxFireballs: 4, maxPuffsPerFireball: 6 });
+  assert.equal(pyro.fbInsts.length, 3, 'fbInsts stays length 3 for backward contract');
+  assert.equal(pyro.pyroExtraInsts.length, 2, 'spark + flame batches exposed cleanly');
+  assert.equal(pyro.fbSparkBatch.inst.material.customProgramCacheKey(), 'pyro-unified-v1');
+  assert.equal(pyro.fbFlameBatch.inst.material.customProgramCacheKey(), 'pyro-unified-v1');
+
+  const emptyPool = new ArenaPool(4, () => ({ group: new THREE.Object3D(), puffs: [] }));
+  const colors = {
+    fbCore: new THREE.Color(1, 1, 1),
+    fbShock: new THREE.Color(1, 1, 1),
+    ricCore: new THREE.Color(1, 1, 1),
+    ricShock: new THREE.Color(1, 1, 1),
+  };
+
+  // Emit hot sparks, cold steel sparks, continuous smoke trails, and procedural flames
+  emitPyroSparks(pyro, new THREE.Vector3(0, 6, -12), 10, { hot: true, speed: 18, life: 0.5 });
+  emitPyroSparks(pyro, new THREE.Vector3(1, 6, -12), 6, { hot: false, speed: 24, life: 0.4 });
+  emitPyroSmoke(pyro, new THREE.Vector3(-2, 5, -18), { size: 1.4, life: 1.2, heat: 0.25 });
+  emitPyroSmoke(pyro, new THREE.Vector3(-2, 7, -14), { size: 1.2, life: 1.2, heat: 0.15 });
+  pushPyroFlame(pyro, new THREE.Vector3(-9, 14, -20), { width: 1.5, height: 4.2, phase: 1.1 });
+
+  stepPyroContinuous(pyro, 0.04, 40, 0);
+  assert.equal(pyro.continuous.activeSparkCount, 16);
+  assert.equal(pyro.continuous.activeTrailCount, 2);
+
+  syncPyroBatches(pyro, emptyPool, colors, { position: new THREE.Vector3(0, 8, 12) }, 0, 'HIGH');
+  assert.equal(pyro.fbSparkBatch.inst.count, 16, 'all active sparks uploaded');
+  assert.equal(pyro.fbFlameBatch.inst.count, 1, 'per-frame flame uploaded');
+  assert.equal(pyro.continuous.flameCount, 0, 'per-frame flame buffer resets after upload');
+  assert.equal(pyro.fbPuffBatch.inst.count, 2, 'continuous smoke merges into fbPuffBatch (+0 DC)');
+
+  // Sparks submerged below waterY extinguish immediately
+  emitPyroSparks(pyro, new THREE.Vector3(0, -1, -10), 4, { hot: true, life: 1.0, jitter: 0 });
+  stepPyroContinuous(pyro, 0.016, 30, 0);
+  assert.equal(pyro.continuous.activeSparkCount, 16, 'underwater sparks extinguished');
+
+  // Reset clears all active Lot Pyro-2 state
+  resetPyroContinuous(pyro);
+  assert.equal(pyro.continuous.activeSparkCount, 0);
+  assert.equal(pyro.continuous.activeTrailCount, 0);
+  syncPyroBatches(pyro, emptyPool, colors, null, 0, 'MOBILE');
+  assert.equal(pyro.fbSparkBatch.inst.count, 0);
+  assert.equal(pyro.fbFlameBatch.inst.count, 0);
+
+  // Edge branches: null guards, dt <= 0, inheritVel, smoke expiry, flame cap enforcement
+  resetPyroContinuous(null);
+  emitPyroSparks(pyro, null, 5);
+  emitPyroSparks(pyro, new THREE.Vector3(), 0);
+  emitPyroSmoke(pyro, null);
+  pushPyroFlame(pyro, null);
+  stepPyroContinuous(pyro, 0, 30, 0);
+  emitPyroSparks(pyro, new THREE.Vector3(0, 8, -10), 4, {
+    inheritVel: new THREE.Vector3(2, 1, -5),
+    jitter: 0.2,
+    spread: 0.8,
+  });
+  emitPyroSmoke(pyro, new THREE.Vector3(0, 6, -12), {
+    vx: 1,
+    vy: 2,
+    vz: -1,
+    life: 0.08,
+    jitter: 0.2,
+    spread: 1.0,
+    growRate: 1.5,
+    alphaMul: 0.5,
+    erosionScale: 0.88,
+  });
+  // Step past smoke life so trail expiry branch runs
+  stepPyroContinuous(pyro, 0.05, 30, 0);
+  stepPyroContinuous(pyro, 0.05, 30, 0);
+  assert.equal(pyro.continuous.activeTrailCount, 0, 'expired trail puffs deactivated cleanly');
+  // Fill flames past MOBILE cap (24) to exercise cap guard
+  for (let i = 0; i < 30; i++) {
+    pushPyroFlame(pyro, new THREE.Vector3(i, 4, -15), {
+      width: 1.2,
+      height: 3.0,
+      phase: i * 0.2,
+      intensity: 1.1,
+      tiltX: 0.2,
+      tiltZ: 0.1,
+      heatTint: 0.9,
+      alphaMul: 0.85,
+    });
+  }
+  assert.equal(pyro.continuous.flameCount, 24, 'MOBILE caps per-frame flames to 24');
+  // Test default options fallback paths & live smokeBrightness override
+  emitPyroSparks(pyro, new THREE.Vector3(0, 5, -10), 2);
+  emitPyroSmoke(pyro, new THREE.Vector3(0, 5, -10));
+  pushPyroFlame(pyro, new THREE.Vector3(0, 5, -10));
+  syncPyroBatches(pyro, emptyPool, colors, null, 0, 'HIGH', 0.52);
+  assert.ok(Math.abs(pyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.52) < 1e-5);
+  syncPyroBatches(pyro, emptyPool, colors, null, 0, 'HIGH', Number.NaN);
+  assert.ok(Math.abs(pyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.4) < 1e-5);
 });

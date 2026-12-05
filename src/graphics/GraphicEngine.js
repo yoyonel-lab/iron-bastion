@@ -527,11 +527,66 @@ function updateWaterfallVisuals(ud, liveTime) {
   ud.mistInst.instanceMatrix.needsUpdate = true;
 }
 
-function updateOilRigVisuals(s, liveTime) {
+const _pyroEmitPos = new THREE.Vector3();
+
+function emitOilRigPyro(s, liveTime, arenas, renderDt, simFrozen) {
   const ud = s.mesh.userData;
+  const sc = s.mesh.scale.x || 1;
+  if (ud.flareFlame) ud.flareFlame.visible = false;
+  if (ud.puffs?.[0]?.parent) ud.puffs[0].parent.visible = false;
+  if (!arenas?.pushPyroFlame || !ud.flareFlame || s.mesh.position.z < -260 || s.mesh.position.z > 18) return;
+  // Use exact world transform of `flareFlame` (respects Oil Rig rotation.y + scale) and anchor at boom nozzle
+  s.mesh.updateMatrixWorld(true);
+  ud.flareFlame.getWorldPosition(_pyroEmitPos);
+  _pyroEmitPos.y -= 1.85 * sc;
+  arenas.pushPyroFlame(_pyroEmitPos, {
+    width: 1.85 * sc,
+    height: 4.8 * sc,
+    phase: liveTime + s.mesh.position.x * 0.13,
+    intensity: 1.05,
+    tiltX: 0.75 * sc,
+    tiltZ: 0.3 * sc,
+    heatTint: 0.92,
+    alphaMul: 0.92,
+  });
+  if (simFrozen || renderDt <= 0) return;
+  ud._pyroSmokeAcc = (ud._pyroSmokeAcc || 0) + renderDt;
+  if (ud._pyroSmokeAcc >= 0.085) {
+    ud._pyroSmokeAcc = 0;
+    _pyroEmitPos.y += 2.8 * sc;
+    arenas.emitPyroSmoke?.(_pyroEmitPos, {
+      size: 1.45 * sc,
+      growRate: 1.7,
+      life: 1.35,
+      heat: 0.14,
+      alphaMul: 0.56,
+      vx: 2.0,
+      vy: 4.4,
+      spread: 0.9,
+      jitter: 0.35 * sc,
+      scrollMul: 0.92,
+    });
+    arenas.emitPyroSparks?.(_pyroEmitPos, 1, {
+      speed: 6.5,
+      upward: 9.5,
+      life: 0.45,
+      length: 0.38,
+      width: 0.075,
+      jitter: 0.35 * sc,
+      hot: true,
+    });
+  }
+}
+
+function updateOilRigVisuals(s, liveTime, arenas = null, renderDt = 0, simFrozen = false) {
+  const ud = s.mesh.userData;
+  ud.strobe.visible = Math.sin(liveTime * 4.5 + s.mesh.position.x) > 0.35;
+  if (arenas?.pushPyroFlame) {
+    emitOilRigPyro(s, liveTime, arenas, renderDt, simFrozen);
+    return;
+  }
   const flick = 0.82 + Math.sin(liveTime * 27 + s.mesh.position.x) * 0.24 + Math.cos(liveTime * 43) * 0.14;
   ud.flareFlame.scale.set(0.9 + flick * 0.2, flick * 1.18, 0.9 + flick * 0.2);
-  ud.strobe.visible = Math.sin(liveTime * 4.5 + s.mesh.position.x) > 0.35;
   for (let pi = 0; pi < ud.puffs.length; pi++) {
     const pf = ud.puffs[pi];
     const cyc = (liveTime * 0.45 + pi * 0.25) % 1;
@@ -541,9 +596,9 @@ function updateOilRigVisuals(s, liveTime) {
   }
 }
 
-function animateSceneryProp(s, liveTime) {
+function animateSceneryProp(s, liveTime, arenas = null, renderDt = 0, simFrozen = false) {
   const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
-  if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, liveTime);
+  if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, liveTime, arenas, renderDt, simFrozen);
   else if (s.kind === 'bastion' && lod0Vis) s.mesh.userData.radarDish.rotation.y = liveTime * 1.3;
   else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, liveTime);
   else if (s.kind === 'raft') {
@@ -559,7 +614,16 @@ function animateSceneryProp(s, liveTime) {
   }
 }
 
-function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
+function updateSceneryVisuals(
+  sceneryList,
+  alpha,
+  liveTime,
+  camera,
+  state,
+  arenas = null,
+  renderDt = 0,
+  simFrozen = false
+) {
   const phase = state?.fsm?.activePhase ?? 1;
   const scrolling = Boolean(state?.bossApproachActive);
   const thirdCam = Boolean(state?.debugThirdCamActive);
@@ -574,7 +638,7 @@ function updateSceneryVisuals(sceneryList, alpha, liveTime, camera, state) {
       s.currPos.z < maxZ;
     if (!s.mesh.visible && !inExtendedHorizon) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
-    animateSceneryProp(s, liveTime);
+    animateSceneryProp(s, liveTime, arenas, renderDt, simFrozen);
   }
   if (sceneryList.bossBackdrop?.visible) {
     const bd = sceneryList.bossBackdrop;
@@ -654,7 +718,16 @@ function applyRingRenderPose(r, alpha, shipPos) {
   }
 }
 
-function interpolateArenas(arenas, alpha, liveTime, shipPos = null, camera = null, waterY = 0, preset = null) {
+function interpolateArenas(
+  arenas,
+  alpha,
+  liveTime,
+  shipPos = null,
+  camera = null,
+  waterY = 0,
+  preset = null,
+  smokeBrightness = null
+) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
     const pool = enemyPoolList[pi];
@@ -669,7 +742,7 @@ function interpolateArenas(arenas, alpha, liveTime, shipPos = null, camera = nul
     p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
   }
   if (arenas.syncProjectileInstances) arenas.syncProjectileInstances();
-  if (arenas.syncFireballInstances) arenas.syncFireballInstances(camera, waterY, preset);
+  if (arenas.syncFireballInstances) arenas.syncFireballInstances(camera, waterY, preset, smokeBrightness);
 
   updateGRingAnimations(liveTime);
   const rPools = arenas.ringPoolList;
@@ -734,6 +807,52 @@ export function restoreBossIngressVisuals(boss = null, canyonBoss = null, boaBos
   restoreSingleBossIngress(boaBoss);
 }
 
+function emitBossDamagedPyro(bosses, liveTime, renderDt, simFrozen, arenas) {
+  if (!arenas?.pushPyroFlame) return;
+  for (let bi = 0; bi < bosses.length; bi++) {
+    const b = bosses[bi];
+    if (!b?.root?.visible || !b.generators?.length) continue;
+    for (let gi = 0; gi < b.generators.length; gi++) {
+      const gen = b.generators[gi];
+      if (gen.alive || !gen.group) continue;
+      gen.group.getWorldPosition(_pyroEmitPos);
+      arenas.pushPyroFlame(_pyroEmitPos, {
+        width: 1.65,
+        height: 4.2,
+        phase: liveTime + gi * 1.7,
+        intensity: 1.12,
+        tiltX: 0.4,
+        tiltZ: 0.8,
+        heatTint: 1.0,
+        alphaMul: 0.9,
+      });
+      if (simFrozen || renderDt <= 0) continue;
+      gen._pyroAcc = (gen._pyroAcc || 0) + renderDt;
+      if (gen._pyroAcc >= 0.18) {
+        gen._pyroAcc = 0;
+        _pyroEmitPos.y += 2.2;
+        arenas.emitPyroSmoke?.(_pyroEmitPos, {
+          size: 1.55,
+          growRate: 2.0,
+          life: 1.45,
+          heat: 0.34,
+          alphaMul: 0.72,
+          vy: 4.2,
+          spread: 2.0,
+        });
+        arenas.emitPyroSparks?.(_pyroEmitPos, 3, {
+          speed: 14,
+          upward: 11,
+          life: 0.55,
+          length: 0.6,
+          width: 0.1,
+          hot: true,
+        });
+      }
+    }
+  }
+}
+
 function updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss) {
   const anchored = Boolean(state.bossApproachActive);
   syncAnchoredBossInterp(boss, anchored && state.level === 1, alpha);
@@ -784,6 +903,7 @@ export function applyInterpolatedTransforms({
   ringCollectVfx = null,
   renderDt = 0,
   preset = null,
+  smokeBrightness = null,
 }) {
   const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
   updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime, renderDt);
@@ -814,8 +934,13 @@ export function applyInterpolatedTransforms({
       : state.level === 2 && canyonSceneryList.length > 0
         ? canyonSceneryList
         : sceneryList;
-  updateSceneryVisuals(activeScenery, alpha, liveTime, renderCamera || camera, state);
+  const simFrozen = getStateCaps(state.fsm.current).simFrozen;
+  updateSceneryVisuals(activeScenery, alpha, liveTime, renderCamera || camera, state, arenas, renderDt, simFrozen);
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
+  emitBossDamagedPyro([boss, canyonBoss, boaBoss], liveTime, renderDt, simFrozen, arenas);
+  if (!simFrozen && renderDt > 0 && arenas.stepPyroContinuous) {
+    arenas.stepPyroContinuous(renderDt, state.worldSpeed || 30, state.plateauY || 0);
+  }
   interpolateArenas(
     arenas,
     alpha,
@@ -823,7 +948,8 @@ export function applyInterpolatedTransforms({
     arwing?.shipRoot?.position || null,
     renderCamera || camera,
     state.plateauY || 0,
-    preset
+    preset,
+    smokeBrightness
   );
   return activeScenery;
 }
@@ -1144,6 +1270,7 @@ export function createGraphicEngine({
       showTemp(arenas.debrisPool?.slots[0]?.mesh);
       Object.values(arenas.boltVariants).forEach((b) => showInstTemp(b.inst));
       arenas.fbInsts?.forEach(showInstTemp);
+      arenas.pyroExtraInsts?.forEach(showInstTemp);
     }
     return () => {
       for (const [inst, count] of savedCounts) inst.count = count;
@@ -1155,6 +1282,7 @@ export function createGraphicEngine({
     if (!arenas) return;
     Object.values(arenas.boltVariants).forEach((b) => add(b.inst));
     arenas.fbInsts?.forEach(add);
+    arenas.pyroExtraInsts?.forEach(add);
     arenas.ringPoolList.forEach((p) => add(p.slots[0]?.mesh));
     arenas.debrisPool?.slots?.forEach((s) => add(s?.mesh));
     const pools = enemyPoolSlice
@@ -1391,7 +1519,11 @@ export function createGraphicEngine({
     gpuManager,
     enableMeshShadows,
     applyInterpolatedTransforms: (args) =>
-      applyInterpolatedTransforms({ preset: settings?.preset || 'HIGH', ...args }),
+      applyInterpolatedTransforms({
+        preset: settings?.preset || 'HIGH',
+        smokeBrightness: settings?.smokeBrightness ?? 0.4,
+        ...args,
+      }),
     applySettings,
     applyDynamicResScale,
     setExposurePulse,
