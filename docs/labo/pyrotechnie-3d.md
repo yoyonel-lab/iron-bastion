@@ -1,19 +1,20 @@
 # Labo 3D : Pyrotechnie (Explosions, Feux & Fumées)
 
-Inspecteur **100 % ISO au moteur réel** (`src/graphics/pyroVfx.js` : `createPyroBatches` + `syncPyroBatches`, **Lot Pyro-1 · Option A PBR Volumétrique Lisse**). Comparez en temps réel **AVANT (icosaèdres flat)** vs **APRÈS (shader unifié `pyro-unified-v1`)** avec caméra orbitale libre, lecture/pause et timeline `T` :
+Inspecteur **100 % ISO au moteur réel** (`src/graphics/pyroVfx.js` + `src/graphics/pyroContinuous.js` : **Lots Pyro-1 & Pyro-2**). Comparez en temps réel **AVANT (icosaèdres flat & cône Oil Rig)** vs **APRÈS (shader unifié `pyro-unified-v1`)** avec caméra orbitale libre, lecture/pause et timeline `T` :
 
 <ClientOnly>
   <ThreePyroViewer :height="480" />
 </ClientOnly>
 
-## Brique moteur active (`Lot Pyro-1` · `src/graphics/pyroVfx.js`)
+## Briques moteur actives (`Lots Pyro-1 & Pyro-2` · `src/graphics/pyroVfx.js`)
 
-| Contrat | Valeur Lot Pyro-1 |
+| Contrat | Valeur Lots Pyro-1 & Pyro-2 |
 |---|---|
-| Draw calls pyrotechnie | **3** (`fbCore`, `fbShock`, `fbPuff` — `+0` vs baseline) |
-| Programmes shader | **1 unifié** (`pyro-unified-v1` — `+0` programme GPU vs baseline) |
+| Draw calls pyrotechnie | **3** (`fbCore`, `fbShock`, `fbPuff` unifié avec fumées continues) + **2** (`fbSpark`, `fbFlame`) — **gain net de DC en S1** grâce au remplacement des 5 meshes par Oil Rig |
+| Programmes shader | **1 seul unifié** (`pyro-unified-v1`, `uPassMode 0..4` — `+0` programme GPU vs baseline) |
 | Géométrie | Octogone circonscrit (`r = 1.082392`, `-21.5 %` overdraw TBDR) |
 | Textures procédurales | `cloudTex` (`RGBA8 128²`) + `flowTex` curl tileable (`RG8 128²`) + `noiseTex` séparée (`R8 128²`, Early Discard) · **~153 Ko VRAM** |
-| Shading & Couplage | Normale hémisphérique 3D + RE Engine anti-shingling + corps noir + in-scattering vertex (2 lumières) + soft-fade eau (`uWaterY`) |
+| Lot Pyro-1 (Explosions) | Normale hémisphérique 3D + RE Engine anti-shingling + corps noir + in-scattering vertex (2 lumières) + soft-fade eau (`uWaterY`) |
+| Lot Pyro-2 (Étincelles & Feux) | `sparkBatch` velocity-stretched (braises chaudes & ricochets acier froid, gravité + extinction eau), `flameBatch` multi-langues (Oil Rigs S1, générateurs Boss détruits) & traînées fumée PBR continues (agonie, débris, ailes brisées), budgets `GPU_PYRO_BUDGETS` par preset (`0 GC`) |
 
-> **Lots suivants à venir** : **Lot Pyro-2** (étincelles velocity-stretched `sparkBatch` + traînées fumée/feux continus Oil Rig, avaries Arwing, agonie) et **Lot Pyro-3** (lumière dynamique d'explosion sur l'eau/falaises + splash + distorsion Nova/Boss).
+> **Lot suivant à venir** : **Lot Pyro-3** (lumière dynamique d'explosion sur l'eau/falaises/coques + couplage splash `waterVfx.js` + distorsion radiale PostFX Nova/Boss).
