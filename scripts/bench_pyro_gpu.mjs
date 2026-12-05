@@ -191,21 +191,23 @@ function buildStageEvalExpr(stageId, sampleMs, burstFrames) {
       const s = [...a].sort((x, y) => x - y);
       return s[Math.floor(s.length / 2)];
     };
-    const measureMedianBurst = (frames) => {
-      for (let w = 0; w < 8; w++) g.renderCurrentFrame();
+    const measureStableBurst = (frames) => {
+      for (let w = 0; w < 10; w++) g.renderCurrentFrame();
       gl.finish();
       const samples = [];
-      for (let r = 0; r < 3; r++) {
+      for (let r = 0; r < 5; r++) {
         gl.finish();
         const b0 = performance.now();
         for (let i = 0; i < frames; i++) g.renderCurrentFrame();
         gl.finish();
         samples.push((performance.now() - b0) / frames);
       }
-      return med(samples);
+      samples.sort((x, y) => x - y);
+      // 2nd fastest of 5 bursts filters transient OS/DVFS spikes while staying deterministic
+      return samples[1];
     };
 
-    const gpuBurstMs = measureMedianBurst(${burstFrames});
+    const gpuBurstMs = measureStableBurst(${burstFrames});
     const dcWith = g.getDrawCalls();
     const trisWith = g.renderer.info.render.triangles;
     const progsWith = g.renderer.info.programs?.length ?? 0;
@@ -218,7 +220,7 @@ function buildStageEvalExpr(stageId, sampleMs, burstFrames) {
 
     // Baseline scene cost without active explosions (same frame/camera/GPU clock -> exact marginal pyro cost)
     g.arenas.fireballPool.releaseAll();
-    const noPyroMs = measureMedianBurst(${burstFrames});
+    const noPyroMs = measureStableBurst(${burstFrames});
     const pyroDeltaMs = Math.max(0, gpuBurstMs - noPyroMs);
 
     const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 16.7);
