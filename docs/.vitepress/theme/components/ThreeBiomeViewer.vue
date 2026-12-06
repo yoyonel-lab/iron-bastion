@@ -1,6 +1,8 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import { startViewportLoop, disposeThreeViewer } from '../utils/threeViewerLifecycle.js';
+import skyCloudsPanoUrl from '../../../../assets/clouds/sky-clouds-pano.webp?url';
+import skyCloudsPanoLiteUrl from '../../../../assets/clouds/sky-clouds-pano-lite.webp?url';
 
 const props = defineProps({
   height: { type: Number, default: 380 },
@@ -12,6 +14,7 @@ const scrollSpeed = ref(72);
 const shipAlt = ref(3.0);
 const shadowView = ref('on'); // 'off' | 'on' | 'debug'
 const shadowStrength = ref(0.72);
+const cloudMode = ref(2); // 0 = Legacy 2D, 2 = Pano 2.5D, 3 = Ultra
 const containerRef = ref(null);
 
 let renderer = null;
@@ -19,6 +22,7 @@ let scene = null;
 let camera = null;
 let controls = null;
 let envRef = null;
+let volumetricClouds = null;
 let waterVfx = null;
 let arwing = null;
 let textures = null;
@@ -26,6 +30,11 @@ let staticShadows = null;
 let shadowSettings = null;
 let viewerLoop = null;
 let resizeObs = null;
+
+function syncCloudControls() {
+  if (!volumetricClouds) return;
+  volumetricClouds.syncSettings({ preset: cloudMode.value >= 3 ? 'ULTRA' : 'HIGH', cloudMode: Number(cloudMode.value) });
+}
 
 function syncShadowControls() {
   if (!staticShadows || !shadowSettings) return;
@@ -39,6 +48,7 @@ watch([biomeMix, jungleMix], ([c, j]) => {
   if (envRef) envRef.updateBiome(Number(c), Number(j));
 });
 watch([shadowView, shadowStrength], syncShadowControls);
+watch(cloudMode, syncCloudControls);
 
 onMounted(async () => {
   const el = containerRef.value;
@@ -50,6 +60,7 @@ onMounted(async () => {
     { buildTextures },
     { createMaterialLibrary, syncAoUniforms },
     { createEnvironment },
+    { createVolumetricCloudSystem },
     { createWaterVfx },
     { createStaticShadowSystem, CORRIDOR_SHADOW_MAX_Z, CORRIDOR_SHADOW_SPAN },
     { createArwingRig },
@@ -63,6 +74,7 @@ onMounted(async () => {
     import('../../../../src/graphics/textures.js'),
     import('../../../../src/graphics/materials.js'),
     import('../../../../src/graphics/environment.js'),
+    import('../../../../src/graphics/cloudSky.js'),
     import('../../../../src/graphics/waterVfx.js'),
     import('../../../../src/graphics/staticShadows.js'),
     import('../../../../src/entities/ArwingRig.js'),
@@ -93,6 +105,11 @@ onMounted(async () => {
   syncAoUniforms({ aoMode: 2, aoIntensity: 1.0 }, false);
   const mats = createMaterialLibrary(textures, { value: 0.0 });
   envRef = createEnvironment(scene, renderer, textures, { ibl: 0.62 });
+  volumetricClouds = createVolumetricCloudSystem({
+    settings: { preset: 'HIGH', cloudMode: Number(cloudMode.value) },
+    maxAnisotropy: renderer.capabilities?.getMaxAnisotropy?.() || 1,
+    resolvePanoUrl: (u) => (u.includes('lite') ? skyCloudsPanoLiteUrl : skyCloudsPanoUrl),
+  });
   envRef.updateBiome(Number(biomeMix.value), Number(jungleMix.value));
   waterVfx = createWaterVfx(scene, textures, { preset: 'HIGH' });
 
@@ -276,6 +293,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  volumetricClouds?.dispose?.();
+  volumetricClouds = null;
   staticShadows?.dispose?.();
   staticShadows = null;
   disposeThreeViewer({ loop: viewerLoop, resizeObserver: resizeObs, controls, scene, textures, renderer });
@@ -301,6 +320,18 @@ onBeforeUnmount(() => {
         <span>Altitude Arwing : <b>{{ Number(shipAlt).toFixed(1) }} m</b></span>
         <input v-model="shipAlt" type="range" min="2.2" max="12" step="0.2" />
       </label>
+      <div class="tv-group">
+        <span>Nuages 360° :</span>
+        <button type="button" :class="['tv-btn', { active: cloudMode === 0 }]" @click="cloudMode = 0">
+          Legacy 2D
+        </button>
+        <button type="button" :class="['tv-btn', { active: cloudMode === 2 }]" @click="cloudMode = 2">
+          Pano 2.5D
+        </button>
+        <button type="button" :class="['tv-btn', { active: cloudMode === 3 }]" @click="cloudMode = 3">
+          Ultra (4×)
+        </button>
+      </div>
       <div class="tv-group">
         <span>Ombres Statiques :</span>
         <button type="button" :class="['tv-btn', { active: shadowView === 'off' }]" @click="shadowView = 'off'">
