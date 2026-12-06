@@ -139,7 +139,11 @@ task perf:shadow-cache:adb -- --serial <DEVICE_IP:PORT> --browser com.android.ch
 
 # Benchmark A/B Anti-Aliasing Fusionné (FXAA 3.11 + Specular AA vs OFF vs MSAA4, Desktop Vulkan + Redmi ADB)
 task perf:aa
-task perf:aa:adb -- --serial <DEVICE_IP:PORT> --browser com.android.chrome
+task perf:aa:adb -- --serial <DEVICE_IP:PORT> --browser com.brave.browser
+
+# Benchmark A/B Pyrotechnie Volumétrique Lots Pyro-1..3 (6 stages S1–Boss 3, gl.finish() VSync-free, Desktop Vulkan + Redmi ADB Brave 120 Hz)
+task perf:pyro -- --compare-ref main --presets HIGH,MOBILE
+task perf:pyro:adb -- --serial <DEVICE_IP:PORT> --browser com.brave.browser --presets MOBILE,HIGH
 
 # Lancer le jeu directement en vues debug (Shadow Inspector F6, GI Inspector F7, GI Debug, AO, AA, Réflexions / Pénétration Eau)
 task play:shadow-debug

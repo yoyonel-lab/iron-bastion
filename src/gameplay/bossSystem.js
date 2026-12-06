@@ -238,7 +238,7 @@ export function createBossSystem({
     node.getWorldPosition(_vA);
     if (_vA.y < -1.5) return;
     _vA.y = Math.max(0.8, _vA.y);
-    spawnFireball(_vA, b.sinkTimer > 1.4 ? 2.1 : 1.65, false);
+    spawnFireball(_vA, b.sinkTimer > 1.4 ? 2.1 : 1.65, false, false, null, 2);
   }
 
   function stepBoaSink(b, dt, prevT) {

@@ -518,6 +518,16 @@ tasks:
     cmds:
       - node ./scripts/bench_aa_gpu.mjs --adb {{.CLI_ARGS}}
 
+  perf:pyro:
+    desc: Benchmark Vulkan Desktop 6 niveaux (S1..Boss3) de la pyrotechnie volumétrique Lot Pyro-1 (VSync-free gl.finish() + option --compare-ref)
+    cmds:
+      - node ./scripts/bench_pyro_gpu.mjs {{.CLI_ARGS}}
+
+  perf:pyro:adb:
+    desc: Benchmark Mali-G610 Android ADB 6 niveaux (Brave 120 Hz) de la pyrotechnie volumétrique Lot Pyro-1 (FPS + VSync-free gl.finish() + thermique)
+    cmds:
+      - node ./scripts/bench_pyro_gpu.mjs --adb {{.CLI_ARGS}}
+
   audit:vram:
     desc: Auditer en WebGL2 les budgets GPU/VRAM (RenderTargets, Textures, Géométries, Shaders, Passes, 0 gaspillage, 0 leak F6) par preset
     cmds:
