@@ -41,6 +41,7 @@ export function createGameLoop({
   postfx,
   sim,
   hud,
+  settings = null,
   pollInputs = () => {},
   onPhysicsTick = () => {},
   onAfterPhysics = () => {},
@@ -93,6 +94,8 @@ export function createGameLoop({
     arenas,
     ringCollectVfx,
     renderDt: FIXED_DT,
+    preset: settings?.preset || 'HIGH',
+    smokeBrightness: settings?.smokeBrightness ?? 0.4,
   };
   const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };
   const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx };
@@ -151,6 +154,8 @@ export function createGameLoop({
       arenas,
       ringCollectVfx,
       renderDt: FIXED_DT,
+      preset: settings?.preset || 'HIGH',
+      smokeBrightness: settings?.smokeBrightness ?? 0.4,
     });
     waterVfx?.update?.({ dt: FIXED_DT, state, arwing, arenas, renderScrollZ: scrollZ });
     waterPenetration?.update?.({ dt: FIXED_DT, state, arwing, arenas, renderScrollZ: scrollZ, waterVfx });
@@ -246,6 +251,8 @@ export function createGameLoop({
     interpArgs.liveTime = effShaderTime;
     interpArgs.renderCamera = activeCamera;
     interpArgs.renderDt = effRenderDt;
+    interpArgs.preset = settings?.preset || 'HIGH';
+    interpArgs.smokeBrightness = settings?.smokeBrightness ?? 0.4;
     applyInterpolatedTransforms(interpArgs);
     if (waterVfx?.update) {
       waterVfxArgs.dt = effRenderDt;

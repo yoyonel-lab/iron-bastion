@@ -179,6 +179,10 @@ export default withMermaid(
               text: 'ADR-0013 · Migration 100 % Binaire (IBR2/IBT1/ST4T/IBBH)',
               link: '/adr/0013-full-binary-migration-ibr2-ibt1-st4t-ibbh',
             },
+            {
+              text: 'ADR-0014 · Pyrotechnie Volumétrique PBR (Lots 1..3)',
+              link: '/adr/0014-pyrotechnie-volumetrique-pbr-lots-1-a-3',
+            },
           ],
         },
         {
@@ -189,6 +193,7 @@ export default withMermaid(
             { text: 'Scène Acoustique 3D', link: '/labo/scene-acoustique-3d' },
             { text: 'Cartographie Spatio-Temporelle 3D', link: '/labo/cartographie-spatiotemporelle-3d' },
             { text: 'Caméras & Cinématiques Boss 3D', link: '/labo/cinematiques-cameras-3d' },
+            { text: 'Pyrotechnie 3D (Explosions & Fumées)', link: '/labo/pyrotechnie-3d' },
           ],
         },
         {

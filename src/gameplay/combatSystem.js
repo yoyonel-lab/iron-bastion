@@ -30,6 +30,7 @@ import {
 const _vA = new THREE.Vector3();
 const _vC = new THREE.Vector3();
 const _vDir = new THREE.Vector3();
+const _vVel = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _qShip = new THREE.Quaternion();
 const _qStep = new THREE.Quaternion();
@@ -105,9 +106,12 @@ export function createCombatSystem({
     boltVariants,
     enemyPoolList,
     ringPoolList,
+    emitPyroSparks = null,
+    emitPyroSmoke = null,
   } = arenas;
   let damageVfxTimer = 0;
   let lastSplashAudioAt = -10;
+  let lastBlastSplashAt = -10;
   const bossGenProxy = { isBossGen: true, gen: null, currPos: new THREE.Vector3(), alive: true, genId: 1 };
   const bossCoreProxy = { isBossCore: true, currPos: new THREE.Vector3(), alive: true, genId: 1 };
 
@@ -203,42 +207,140 @@ export function createCombatSystem({
     onBossVictory = triggerBossVictory;
   }
 
-  function initFireballPuffs(f) {
-    for (let i = 0; i < 7; i++) {
+  function detFrac(seed) {
+    const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  }
+
+  function assignPuffVelocity(p, isInnerHot, inheritVel, invScale, rx, ry, rz, rSpd) {
+    const yBias = isInnerHot ? 0.05 : 0.22;
+    _vDir.set(rx - 0.5, (ry - 0.35) * 0.9 + yBias, rz - 0.5);
+    if (_vDir.lengthSq() < 1e-4) _vDir.set(0, 1, 0);
+    const spd = isInnerHot ? 1.8 + rSpd * 2.6 : 5.2 + rSpd * 7.8;
+    _vDir.normalize().multiplyScalar(spd);
+    if (inheritVel) _vDir.addScaledVector(inheritVel, 0.32 * invScale);
+    p.userData.vel.copy(_vDir);
+  }
+
+  function initSingleFireballPuff(p, isInnerHot, silent, big, inheritVel, invScale, rx, ry, rz, rSpd, idx) {
+    const h0 = detFrac(rx * 13.7 + ry * 29.3 + idx * 1.13);
+    const h1 = detFrac(rz * 17.9 + rSpd * 31.1 + idx * 2.71);
+    const h2 = detFrac(rx * 23.3 + rSpd * 19.7 + idx * 3.37);
+    p.visible = true;
+    p.position.set(0, 0, 0);
+    p.scale = p.userData.baseScale * (isInnerHot ? 0.92 : 0.78);
+    p.rot = h0 * Math.PI * 2;
+    p.rotVel = (h1 - 0.5) * (big ? 1.5 : 2.1);
+    p.seed = h2;
+    p.heat = silent ? 0.72 : isInnerHot ? 1.28 : 0.78 + h0 * 0.25;
+    p.drag = isInnerHot ? 3.4 : 2.25 + h1 * 1.1;
+    p.buoyancy = silent ? 1.1 : isInnerHot ? 1.2 : 1.7 + h2 * 1.6;
+    p.delay = silent || isInnerHot ? 0 : h0 * 0.06;
+    p.alphaMul = isInnerHot ? 0.92 : 0.84;
+    p.erosionScale = isInnerHot ? 0.85 : 0.96;
+    assignPuffVelocity(p, isInnerHot, inheritVel, invScale, rx, ry, rz, rSpd);
+  }
+
+  function drawPuffRand(useRng, seedAcc, salt) {
+    return useRng ? nextVfxRandom(state) : detFrac(seedAcc + salt);
+  }
+
+  function initFireballPuffs(f, inheritVel = null, big = false, silent = false) {
+    const cap = f.puffs.length;
+    // Preserve exact canonical nextVfxRandom draw budget (big:7, normal:4, silent:2) for 100% IBR2 checkpoint parity
+    const rngBudget = big ? 7 : silent ? 2 : 4;
+    const innerHotStart = Math.max(0, f.puffCount - (big ? 3 : 1));
+    const invScale = 1 / Math.max(0.25, f.scale || 1);
+    let seedAcc = f.poolIdx * 0.37 + 0.19;
+    for (let i = 0; i < cap; i++) {
       const p = f.puffs[i];
-      if (i < f.puffCount) {
-        p.visible = true;
-        p.position.set(0, 0, 0);
-        p.scale = p.userData.baseScale;
-        _vDir.set(nextVfxRandom(state) - 0.5, nextVfxRandom(state) - 0.3, nextVfxRandom(state) - 0.5);
-        if (_vDir.lengthSq() < 1e-4) _vDir.set(0, 1, 0);
-        _vDir.normalize().multiplyScalar(5 + nextVfxRandom(state) * 8);
-        p.userData.vel.copy(_vDir);
-      } else {
+      if (i >= f.puffCount) {
         p.visible = false;
+        continue;
       }
+      const useRng = i < rngBudget;
+      const rx = drawPuffRand(useRng, seedAcc, i * 4.1);
+      const ry = drawPuffRand(useRng, seedAcc, i * 7.3);
+      const rz = drawPuffRand(useRng, seedAcc, i * 11.7);
+      const rSpd = drawPuffRand(useRng, seedAcc, i * 15.9);
+      seedAcc += rx + ry * 0.5;
+      initSingleFireballPuff(
+        p,
+        !silent && i >= innerHotStart,
+        silent,
+        big,
+        inheritVel,
+        invScale,
+        rx,
+        ry,
+        rz,
+        rSpd,
+        i
+      );
     }
   }
 
-  function spawnFireball(pos, scale = 1.0, big = false, silent = false) {
+  function emitFireballSparks(pos, scale, big, silent, inheritVel) {
+    if (!emitPyroSparks) return;
+    const sparkCount = big ? 18 : silent ? 4 : 10;
+    const speed = big ? 28 * Math.min(1.6, scale * 0.55) : silent ? 12 : 20;
+    const life = big ? 0.8 : silent ? 0.34 : 0.55;
+    const length = big ? 1.05 : silent ? 0.45 : 0.72;
+    emitPyroSparks(pos, sparkCount, {
+      speed,
+      upward: big ? 10 : 5,
+      life,
+      length,
+      width: big ? 0.16 : 0.11,
+      jitter: scale * 0.35,
+      hot: true,
+      inheritVel,
+    });
+  }
+
+  function emitLowAltitudeBlastSplash(pos, scale, big) {
+    const waterY = state.plateauY || 0;
+    if (pos.y >= waterY + 6.5) return;
+    if (!big && state.simTime - lastBlastSplashAt < 0.08) return;
+    if (!isOverWater(pos.x, pos.z - (state.worldScrollZ || 0), state.level || 1, state.jungleMix || 0)) return;
+    lastBlastSplashAt = state.simTime;
+    const prox = clamp(1 - Math.max(0, pos.y - waterY) / 6.5, 0.25, 1.0);
+    const footprint = clamp(scale * (big ? 2.1 : 1.4), 1.0, 5.2);
+    emitWaterSplash(
+      pos.x,
+      waterY,
+      pos.z,
+      clamp(0.85 + prox * 0.45, 0.9, 1.3),
+      16 + scale * 4,
+      footprint,
+      footprint,
+      'explosion'
+    );
+  }
+
+  function spawnFireball(pos, scale = 1.0, big = false, silent = false, inheritVel = null, palette = 0) {
     const f = fireballPool.acquire();
     f.group.position.copy(pos);
     f.group.scale.setScalar(scale);
     f.group.visible = true;
     f.isRicochet = false;
+    f.palette = palette;
     f.noShock = silent;
     f.age = 0;
-    f.life = big ? 1.15 : silent ? 0.28 : 0.65;
+    f.life = big ? 1.35 : silent ? 0.32 : 0.88;
     f.scale = scale;
-    f.puffCount = big ? 7 : silent ? 2 : 4;
-    f.coreOpacity = silent ? 0.85 : 1;
-    f.shockOpacity = silent ? 0 : 0.9;
-    f.puffOpacity = 0.85;
+    f.puffCount = Math.min(f.puffs.length, big ? 10 : silent ? 2 : 6);
+    f.coreOpacity = silent ? 0.72 : 1;
+    f.shockOpacity = silent ? 0 : 0.92;
+    f.shockAge = 0;
+    f.puffOpacity = 0.86;
     f.coreScale = 1;
     f.shockScale = 1;
     _mat4.lookAt(kin.camPos, pos, _up);
     f.shockQuat.setFromRotationMatrix(_mat4);
-    initFireballPuffs(f);
+    initFireballPuffs(f, inheritVel, big, silent);
+    emitFireballSparks(pos, scale, big, silent, inheritVel);
+    if (!silent) emitLowAltitudeBlastSplash(pos, scale, big);
 
     if (silent) return;
     const tier = big ? (scale >= 3.2 ? 'boss' : 'medium') : 'small';
@@ -263,23 +365,40 @@ export function createCombatSystem({
     f.group.scale.setScalar(0.32);
     f.group.visible = true;
     f.isRicochet = true;
+    f.noShock = false;
     f.age = 0;
     f.life = 0.24;
     f.scale = 0.32;
     f.puffCount = 3;
     f.coreOpacity = 0.95;
     f.shockOpacity = 0.85;
+    f.shockAge = 0;
     f.puffOpacity = 0.9;
     f.coreScale = 0.85;
     f.shockScale = 0.9;
     _mat4.lookAt(kin.camPos, pos, _up);
     f.shockQuat.setFromRotationMatrix(_mat4);
-    for (let i = 0; i < 7; i++) {
+    emitPyroSparks?.(pos, 14, {
+      speed: 26,
+      upward: 6,
+      life: 0.38,
+      length: 0.85,
+      width: 0.09,
+      jitter: 0.15,
+      hot: false,
+    });
+    for (let i = 0; i < f.puffs.length; i++) {
       const pf = f.puffs[i];
       if (i < f.puffCount) {
         pf.visible = true;
         pf.position.set(0, 0, 0);
         pf.scale = pf.userData.baseScale * 0.55;
+        pf.rot = detFrac(f.poolIdx * 2.3 + i * 5.7) * Math.PI * 2;
+        pf.rotVel = 0;
+        pf.delay = 0;
+        pf.drag = 1.6;
+        pf.buoyancy = 0;
+        pf.heat = 1.0;
         _vDir
           .set(nextVfxRandom(state) - 0.5, nextVfxRandom(state) * 0.8 + 0.1, nextVfxRandom(state) * 0.9 + 0.2)
           .normalize();
@@ -805,12 +924,13 @@ export function createCombatSystem({
       );
     }
     _vA.copy(e.currPos);
+    _vVel.subVectors(e.currPos, e.prevPos).multiplyScalar(60);
     const isHeavy = e.kind === 'frigate' || e.kind === 'gunship' || e.kind === 'cayman';
     const fbScale = e.kind === 'frigate' ? 2.2 : isHeavy ? 1.55 : cause === 'nova' ? 1.45 : 1.15;
     emitEnemyDetonationSplash(e, _vA, isHeavy);
     resetEnemyDamageState(e, e.maxHp);
     pool.releaseSlotIndex(e.poolIdx);
-    spawnFireball(_vA, fbScale, e.kind === 'frigate');
+    spawnFireball(_vA, fbScale, e.kind === 'frigate', false, _vVel);
   }
 
   function findEnemyPool(e) {
@@ -862,7 +982,7 @@ export function createCombatSystem({
     outbox.emit(SIM_EVENT.AUDIO_NOVA_BOMB);
     outbox.emit(SIM_EVENT.HAPTIC_BOMB);
     _vC.copy(kin.shipPos).add(_vA.set(0, 0, -42));
-    spawnFireball(_vC, 4.8, true);
+    spawnFireball(_vC, 4.8, true, false, null, 1);
 
     for (let i = projectilePool.activeCount - 1; i >= 0; i--) {
       const p = projectilePool.slots[projectilePool.activeIndices[i]];
@@ -1073,6 +1193,20 @@ export function createCombatSystem({
     d.angVel.multiplyScalar(heavy ? 0.48 : 0.36);
   }
 
+  function emitDebrisTrailVfx(d) {
+    d.sparkTimer = d.sparkInterval || 0.14;
+    spawnFireball(d.currPos, 0.14, false, true);
+    emitPyroSmoke?.(d.currPos, {
+      size: d.isBossDebris ? 1.15 : 0.65,
+      growRate: 1.85,
+      life: 0.95,
+      heat: 0.32,
+      alphaMul: 0.66,
+      vy: 2.6,
+      spread: 1.4,
+    });
+  }
+
   function stepSingleDebris(d, dt, waterY, floorY, scrollZ, level, jMix) {
     d.age += dt;
     const overWater = isOverWater(d.currPos.x, d.currPos.z - scrollZ, level, jMix);
@@ -1099,10 +1233,7 @@ export function createCombatSystem({
       applyDebrisWaterEntry(d, waterY);
     }
     d.sparkTimer -= dt;
-    if (!inWater && d.sparkTimer <= 0 && d.age < 1.1) {
-      d.sparkTimer = d.sparkInterval || 0.14;
-      spawnFireball(d.currPos, 0.14, false, true);
-    }
+    if (!inWater && d.sparkTimer <= 0 && d.age < 1.1) emitDebrisTrailVfx(d);
     const rem = d.life - d.age;
     if (!inWater && rem > 0 && rem < 0.25) {
       d.scale = (d.baseScale || 1) * clamp(rem / 0.25, 0.02, 1);
@@ -1124,6 +1255,29 @@ export function createCombatSystem({
     }
   }
 
+  function emitDamagedPartVfx(id, isBrokenSeam) {
+    computePartWorldPos(id, _vA);
+    spawnFireball(_vA, isBrokenSeam ? 0.15 : 0.11, false, true);
+    emitPyroSmoke?.(_vA, {
+      size: isBrokenSeam ? 0.62 : 0.44,
+      growRate: 1.9,
+      life: 0.72,
+      heat: isBrokenSeam ? 0.42 : 0.18,
+      alphaMul: 0.62,
+      vy: 1.4,
+      vz: 8.5,
+      spread: 0.9,
+    });
+    emitPyroSparks?.(_vA, isBrokenSeam ? 6 : 3, {
+      speed: 14,
+      upward: 2,
+      life: 0.32,
+      length: 0.52,
+      width: 0.08,
+      hot: true,
+    });
+  }
+
   function stepAirframeDamageVfx(dt) {
     const ds = state.shipDamage;
     if (!ds || (ds.perf.detachedCount === 0 && ds.perf.integrityPct > 65)) return;
@@ -1138,8 +1292,7 @@ export function createCombatSystem({
       const isBrokenSeam = rec.detached && (!parent || !parts[parent]?.detached);
       const isCritAttached = !rec.detached && rec.hp / rec.maxHp < 0.4;
       if (isBrokenSeam || isCritAttached) {
-        computePartWorldPos(id, _vA);
-        spawnFireball(_vA, isBrokenSeam ? 0.15 : 0.11, false, true);
+        emitDamagedPartVfx(id, isBrokenSeam);
         return;
       }
     }
@@ -1319,7 +1472,18 @@ export function createCombatSystem({
     const res = stepEnemyAgony(e, dt, e.floorY || 0);
     _euler.set(e.agonyPitch, 0, e.agonyRoll, 'YXZ');
     e.currQuat.setFromEuler(_euler);
-    if (res.spark) spawnFireball(e.currPos, 0.24, false, true);
+    if (res.spark) {
+      spawnFireball(e.currPos, 0.24, false, true);
+      emitPyroSmoke?.(e.currPos, {
+        size: (e.baseScale || 1) * 0.9,
+        growRate: 2.0,
+        life: 1.05,
+        heat: 0.45,
+        alphaMul: 0.72,
+        vy: 3.4,
+        spread: 1.8,
+      });
+    }
     if (res.midShed) spawnShearedEnemyParts(e, shedOneAgonyPart(e));
     if (res.detonate) detonateEnemy(pool, e, 'agony_end');
   }
@@ -1480,21 +1644,45 @@ export function createCombatSystem({
     }
   }
 
+  function stepFireballPuffs(f, u, dt) {
+    const life = Math.max(0.001, f.life || 0.85);
+    const ric = Boolean(f.isRicochet);
+    for (let pi = 0; pi < f.puffCount; pi++) {
+      const pf = f.puffs[pi];
+      if (!pf.visible) continue;
+      const delay = pf.delay || 0;
+      if (f.age < delay) continue;
+      const vel = pf.userData.vel;
+      const drag = pf.drag || 2.5;
+      vel.multiplyScalar(Math.exp(-drag * dt));
+      if (!ric) vel.y += (pf.buoyancy || 1.6) * dt;
+      pf.position.addScaledVector(vel, dt);
+      pf.rot = (pf.rot || 0) + (pf.rotVel || 0) * dt;
+      const pfU = clamp((f.age - delay) / Math.max(0.05, life - delay), 0, 1);
+      pf.scale = ric
+        ? pf.userData.baseScale * 0.55 * (1 + u * 0.9)
+        : pf.userData.baseScale * (0.62 + Math.pow(pfU, 0.52) * 1.95);
+    }
+  }
+
   function stepFireballs(dt) {
+    const scrollDriftZ = (state.worldSpeed || 0) * dt * 0.22;
     for (let i = fireballPool.activeCount - 1; i >= 0; i--) {
       const f = fireballPool.slots[fireballPool.activeIndices[i]];
       f.age += dt;
       const u = clamp(f.age / f.life, 0, 1);
-      f.coreScale = 1 + u * (f.noShock ? 0.45 : 2.2);
-      f.coreOpacity = 1 - u;
-      f.shockScale = 1 + u * 4.5;
-      f.shockOpacity = f.noShock ? 0 : (1 - u) * 0.85;
-      f.puffOpacity = (1 - u) * 0.85;
-      for (let pi = 0; pi < f.puffCount; pi++) {
-        const pf = f.puffs[pi];
-        pf.position.addScaledVector(pf.userData.vel, dt);
-        pf.scale = pf.userData.baseScale * (1 + u * 1.9);
+      if (!f.isRicochet && scrollDriftZ > 0) {
+        f.group.position.z += scrollDriftZ;
       }
+      // Sharp punchy initial flash (peaks 0..140ms) + thin expanding Gaussian shockwave
+      f.coreScale = 0.72 + Math.pow(u, 0.45) * (f.noShock ? 0.65 : 1.75);
+      f.coreOpacity = f.isRicochet ? 1 - u : Math.exp(-u * 6.8) * (f.noShock ? 0.72 : 1.0);
+      const shockU = clamp(u / 0.45, 0, 1);
+      f.shockAge = shockU;
+      f.shockScale = 1.2 + Math.pow(shockU, 0.58) * 3.8;
+      f.shockOpacity = f.noShock ? 0 : Math.pow(1 - shockU, 1.85) * 0.9;
+      f.puffOpacity = (1 - u) * 0.9;
+      stepFireballPuffs(f, u, dt);
       if (u >= 1) fireballPool.releaseSlotIndex(f.poolIdx);
     }
   }
@@ -1502,6 +1690,7 @@ export function createCombatSystem({
   function resetInternalState() {
     damageVfxTimer = 0;
     lastSplashAudioAt = -10;
+    lastBlastSplashAt = -10;
     nextImpactKind = null;
     nextImpactPartId = null;
     nextImpactObsClass = null;

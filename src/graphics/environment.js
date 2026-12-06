@@ -9,6 +9,7 @@ import { SHARED_SPECULAR_AA_UNIFORMS, syncWaterlineUniforms } from './materials.
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
 import { WATER_RIPPLE_FRAG_PARS, bindWaterRippleUniforms } from './waterPenetration.js';
+import { EXPLO_LIGHT_FRAG_PARS, bindExploLightUniforms } from './pyroVfx.js';
 
 function buildPeriodicGradTable(period) {
   const lut = new Float32Array(period * period * 2);
@@ -395,6 +396,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     bindStaticShadowUniforms(shader.uniforms);
     bindWaterReflectionUniforms(shader.uniforms);
     bindWaterRippleUniforms(shader.uniforms);
+    bindExploLightUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vOceanWorldPos;\n${WATER_REFL_VERT_PARS}`)
@@ -424,6 +426,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         ${STATIC_SHADOW_FRAG_PARS}
         ${WATER_REFL_FRAG_PARS}
         ${WATER_RIPPLE_FRAG_PARS}
+        ${EXPLO_LIGHT_FRAG_PARS}
         vec3 getOceanWorldNormal() {
           float zWorld = vOceanWorldPos.z - uScrollZ;
           vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, zWorld * 0.042 - uTime * 0.055);
@@ -565,6 +568,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
         glintCol = mix(glintCol, vec3(1.0, 0.94, 0.76), uJungleMix);
         gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanStaticShadowCached);
+        gl_FragColor.rgb += evalExploSurfaceLight(vOceanWorldPos, wnGlint, Vg, jungleLandMask);
         if (uWaterReflMeta.y > 0.5) {
           gl_FragColor.rgb = mix(planarRefl.rgb, gl_FragColor.rgb, jungleLandMask);
         } else if (uWaterPenDebug > 0.5) {

@@ -48,7 +48,72 @@ export const GPU_STAGE_BUDGETS = Object.freeze({
   S3_BOSS: Object.freeze({ maxDrawCalls: 200, maxTris: 50000 }),
 });
 
+/** Preset-scaled pyrotechnics budgets (Lots Pyro-1 & Pyro-2): fillrate, puffs, sparks, smoke trails & flames. */
+export const GPU_PYRO_BUDGETS = Object.freeze({
+  MOBILE: Object.freeze({
+    singlePhaseFlow: true,
+    maxPuffsPerExplosion: 5,
+    maxRenderedPuffs: 160,
+    puffSizeMul: 1.12,
+    maxSparks: 72,
+    maxTrailPuffs: 72,
+    maxFlames: 24,
+    maxOceanLights: 1,
+    sparkBurstMul: 0.55,
+  }),
+  PERFORMANCE: Object.freeze({
+    singlePhaseFlow: true,
+    maxPuffsPerExplosion: 5,
+    maxRenderedPuffs: 160,
+    puffSizeMul: 1.12,
+    maxSparks: 72,
+    maxTrailPuffs: 72,
+    maxFlames: 24,
+    maxOceanLights: 1,
+    sparkBurstMul: 0.55,
+  }),
+  BALANCED: Object.freeze({
+    singlePhaseFlow: false,
+    maxPuffsPerExplosion: 7,
+    maxRenderedPuffs: 240,
+    puffSizeMul: 1.18,
+    maxSparks: 128,
+    maxTrailPuffs: 112,
+    maxFlames: 40,
+    maxOceanLights: 2,
+    sparkBurstMul: 0.8,
+  }),
+  HIGH: Object.freeze({
+    singlePhaseFlow: false,
+    maxPuffsPerExplosion: 8,
+    maxRenderedPuffs: 320,
+    puffSizeMul: 1.22,
+    maxSparks: 160,
+    maxTrailPuffs: 144,
+    maxFlames: 56,
+    maxOceanLights: 2,
+    sparkBurstMul: 1.0,
+  }),
+  ULTRA: Object.freeze({
+    singlePhaseFlow: false,
+    maxPuffsPerExplosion: 9,
+    maxRenderedPuffs: 400,
+    puffSizeMul: 1.24,
+    maxSparks: 192,
+    maxTrailPuffs: 160,
+    maxFlames: 64,
+    maxOceanLights: 2,
+    sparkBurstMul: 1.15,
+  }),
+});
+
 /** Resolves the VRAM ceiling (MB) for a preset name, falling back cleanly to HIGH. */
 export function resolveVramBudgetMB(presetName) {
   return GPU_VRAM_BUDGET_MB[presetName] ?? GPU_VRAM_BUDGET_MB.HIGH;
+}
+
+/** Resolves pyrotechnics budgets for a preset name, falling back cleanly to HIGH. */
+export function resolvePyroBudget(presetName = 'HIGH') {
+  const key = String(presetName || 'HIGH').toUpperCase();
+  return GPU_PYRO_BUDGETS[key] || GPU_PYRO_BUDGETS.HIGH;
 }
