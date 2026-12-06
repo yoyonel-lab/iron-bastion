@@ -90,12 +90,15 @@ function evalArwingWhitePanelHeight(x, y) {
 function buildArwingWhiteOrmhMap(sz = 256) {
   const hField = new Float32Array(sz * sz);
   const rField = new Float32Array(sz * sz);
+  const panelBiases = [0.8, 0.9, 0.85, 0.94];
   for (let y = 0; y < sz; y++) {
+    const py = (y >> 6) & 1;
     for (let x = 0; x < sz; x++) {
       const h = evalArwingWhitePanelHeight(x, y);
       const idx = y * sz + x;
       hField[idx] = h;
-      rField[idx] = clamp(0.24 + (1 - h) * 0.34, 0.22, 0.68);
+      const panelBias = panelBiases[((x >> 7) & 1) | (py << 1)];
+      rField[idx] = clamp(panelBias + (1 - h) * 0.34, 0.78, 1.0);
     }
   }
   const aoField = computeHeightFieldAO(hField, sz, {
@@ -210,7 +213,8 @@ function buildArwingBlueMaps() {
       const h = clamp(seam * rib, 0, 1);
       const idx = y * sz + x;
       hField[idx] = h;
-      rField[idx] = clamp(0.36 + (1 - h) * 0.36, 0.3, 0.84);
+      const bandBias = px64 >= 8 && px64 < 32 ? 0.76 : 0.92;
+      rField[idx] = clamp(bandBias + (1 - h) * 0.36, 0.74, 1.0);
     }
   }
   const aoField = computeHeightFieldAO(hField, sz, {

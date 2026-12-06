@@ -31,6 +31,7 @@ import { createWaterVfx } from './waterVfx.js';
 import { SHARED_BLAST_WAVE_STATE } from './pyroVfx.js';
 import { createRingCollectVfx } from './ringCollectVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
+import { createShipReflectionSystem } from './shipReflections.js';
 import { createWaterPenetrationSystem } from './waterPenetration.js';
 import { createPostFX } from './postfx.js';
 import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
@@ -1055,6 +1056,7 @@ export function applyGraphicSettings({
   syncPrecomputedGi = null,
   syncStaticShadows = null,
   syncWaterReflections = null,
+  syncShipReflections = null,
   rebuildTarget = false,
 }) {
   if (renderer) renderer.toneMappingExposure = settings.exposure;
@@ -1066,6 +1068,7 @@ export function applyGraphicSettings({
   syncPrecomputedGi?.(settings);
   syncStaticShadows?.(settings);
   syncWaterReflections?.(settings);
+  syncShipReflections?.(settings);
   if (skyUniforms?.uSunDiscScale) {
     skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
   }
@@ -1160,6 +1163,11 @@ export function createGraphicEngine({
     settings,
     gpuProfile,
   });
+  const shipReflections = createShipReflectionSystem({
+    renderer,
+    waterReflections,
+    settings,
+  });
   const contactAo = createContactAoSystem(scene, textures.contactAoMap, settings);
   const staticShadows = createStaticShadowSystem(renderer, settings);
 
@@ -1194,6 +1202,10 @@ export function createGraphicEngine({
   gpuManager.registerRenderTargetProvider('waterReflections', () => waterReflections.getRenderTargets(), {
     owner: 'waterReflections',
     scope: 'water-refl',
+  });
+  gpuManager.registerRenderTargetProvider('shipReflections', () => shipReflections.getRenderTargets(), {
+    owner: 'shipReflections',
+    scope: 'ship-refl',
   });
   gpuManager.registerRenderTargetProvider(
     'staticShadows',
@@ -1508,6 +1520,7 @@ export function createGraphicEngine({
       syncPrecomputedGi,
       syncStaticShadows: (c) => staticShadows.syncSettings(c),
       syncWaterReflections: (c) => waterReflections.syncSettings(c),
+      syncShipReflections: (c) => shipReflections.syncSettings(c),
       rebuildTarget,
     });
 
@@ -1534,6 +1547,7 @@ export function createGraphicEngine({
       ringCollectVfx.trigger(x, y, z, isUpgrade, repairedCount),
     waterPenetration,
     waterReflections,
+    shipReflections,
     contactAo,
     staticShadows,
     precomputedGi,
@@ -1569,6 +1583,10 @@ export function createGraphicEngine({
     syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),
     setWaterReflDebug: (enabled) => waterReflections.setDebug(enabled),
     getWaterReflectionStats: () => waterReflections.getStats(),
+    syncShipReflections: (cfg) => shipReflections.syncSettings(cfg),
+    setShipReflDebug: (mode) => shipReflections.setDebug(mode),
+    getShipReflDebug: () => shipReflections.getDebugMode(),
+    getShipReflectionStats: () => shipReflections.getStats(),
     setWaterPenDebug: (enabled) => waterPenetration.setDebug(enabled),
     getWaterPenetrationStats: () => waterPenetration.getStats(),
     setWaterDebugMode,

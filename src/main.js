@@ -71,7 +71,17 @@ function tagSceneryOwner(gpuManager, list, owner, scope) {
 }
 
 function buildWorldEntities(gfx) {
-  const { scene, textures, materials, oceanMat, staticShadows, precomputedGi, waterReflections, gpuManager } = gfx;
+  const {
+    scene,
+    textures,
+    materials,
+    oceanMat,
+    staticShadows,
+    precomputedGi,
+    waterReflections,
+    shipReflections,
+    gpuManager,
+  } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(ARWING_SCALE);
   arwing.hitboxParts = computeArwingHitboxParts(arwing, ARWING_SCALE);
@@ -131,6 +141,7 @@ function buildWorldEntities(gfx) {
     skipMaterials: oceanMat ? new Set([oceanMat]) : null,
   });
   waterReflections?.registerArwingProxy?.(arwing);
+  shipReflections?.bindArwing?.(arwing);
   waterReflections?.registerSectorProxies?.({ level: 1, sceneryList });
   waterReflections?.registerSectorProxies?.({ level: 2, sceneryList: canyonSceneryList });
   waterReflections?.registerSectorProxies?.({
@@ -623,6 +634,40 @@ function syncBootGpuProfileSettings(settings, settingsStore, gpuProfile, hadSave
   }
 }
 
+function applyUrlGraphicOverrides(urlParams, settings, gfx) {
+  if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
+  if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
+  const giModeParam = urlParams.get('giMode');
+  if (giModeParam !== null) {
+    settings.giMode = Math.max(0, Math.min(2, Number.parseInt(giModeParam, 10) || 0));
+    gfx.syncPrecomputedGi(settings);
+  }
+  const giDebugParam = urlParams.get('giDebug');
+  if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
+  if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
+  if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+  const shipReflParam = urlParams.get('shipRefl');
+  if (shipReflParam !== null) {
+    settings.shipReflectionMode = Math.max(0, Math.min(4, Number.parseInt(shipReflParam, 10) || 0));
+    gfx.syncShipReflections(settings);
+  }
+  const shipReflDebugParam = urlParams.get('shipReflDebug');
+  if (shipReflDebugParam !== null) {
+    gfx.setShipReflDebug(Math.max(0, Math.min(2, Number.parseInt(shipReflDebugParam, 10) || 1)));
+  }
+  const aaOverride = parseAaUrlOverride(urlParams.get('aa'));
+  if (aaOverride) {
+    const prevMsaa = Number(settings.msaa) || 0;
+    Object.assign(settings, aaOverride);
+    gfx.applySettings(settings, { rebuildTarget: prevMsaa !== aaOverride.msaa });
+  }
+  const aaDebugRaw = (urlParams.get('aaDebug') || '').toLowerCase();
+  const aaDebugMap = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
+  if (aaDebugMap[aaDebugRaw]) gfx.setAaDebugMode(aaDebugMap[aaDebugRaw]);
+  else if (urlParams.get('fxaaDebug') === '1') gfx.setAaDebugMode(1);
+  else if (urlParams.get('specAaDebug') === '1') gfx.setAaDebugMode(3);
+}
+
 async function boot() {
   let versionInfo = DEFAULT_VERSION_INFO;
   const versionPromise = fetchVersionInfo().then((info) => {
@@ -679,6 +724,7 @@ async function boot() {
     ringCollectVfx,
     waterPenetration,
     waterReflections,
+    shipReflections,
     contactAo,
     staticShadows,
     precomputedGi,
@@ -687,33 +733,11 @@ async function boot() {
   } = gfx;
   const { updateBiome, postfx } = gfx;
   dynamicScaleHandler = gfx.applyDynamicResScale;
-  if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
-  if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
-  const giModeParam = urlParams.get('giMode');
-  if (giModeParam !== null) {
-    settings.giMode = Math.max(0, Math.min(2, Number.parseInt(giModeParam, 10) || 0));
-    gfx.syncPrecomputedGi(settings);
-  }
-  const giDebugParam = urlParams.get('giDebug');
-  if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
-  if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
-  if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
   settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
   settingsStore.subscribe('audio', () => audio.applySettings());
   settingsStore.subscribe('controls', () => touchRef.applySettings());
   syncBootGpuProfileSettings(settings, settingsStore, gfx.gpuProfile, hadSavedSettings);
-
-  const aaOverride = parseAaUrlOverride(urlParams.get('aa'));
-  if (aaOverride) {
-    const prevMsaa = Number(settings.msaa) || 0;
-    Object.assign(settings, aaOverride);
-    gfx.applySettings(settings, { rebuildTarget: prevMsaa !== aaOverride.msaa });
-  }
-  const aaDebugRaw = (urlParams.get('aaDebug') || '').toLowerCase();
-  const aaDebugMap = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
-  if (aaDebugMap[aaDebugRaw]) gfx.setAaDebugMode(aaDebugMap[aaDebugRaw]);
-  else if (urlParams.get('fxaaDebug') === '1') gfx.setAaDebugMode(1);
-  else if (urlParams.get('specAaDebug') === '1') gfx.setAaDebugMode(3);
+  applyUrlGraphicOverrides(urlParams, settings, gfx);
 
   settingsPanel = initSettingsAndProfiler({
     settingsStore,
@@ -722,6 +746,8 @@ async function boot() {
     getAoDebug: gfx.getAoDebug,
     setWaterDebug: gfx.setWaterDebugMode,
     getWaterDebug: gfx.getWaterDebugMode,
+    setShipReflDebug: gfx.setShipReflDebug,
+    getShipReflDebug: gfx.getShipReflDebug,
     setAaDebug: gfx.setAaDebugMode,
     getAaDebug: gfx.getAaDebugMode,
     getGpuProfile: gfx.getGpuProfile,
@@ -1012,6 +1038,7 @@ async function boot() {
     sound: audio,
     staticShadows,
     waterReflections,
+    shipReflections,
     waterPenetration,
     auditVram: () => dbg.auditVram(),
   });
@@ -1304,6 +1331,7 @@ async function boot() {
     ringCollectVfx,
     waterPenetration,
     waterReflections,
+    shipReflections,
     contactAo,
     staticShadows,
     precomputedGi,
@@ -1340,6 +1368,7 @@ async function boot() {
     },
     onPostRender: (rend) => {
       dbg.refs.shadowDebugger?.renderOverlay(rend);
+      shipReflections?.renderDebugOverlay?.(rend);
     },
     onFrameTelemetry: (rawDtMs, stats) => {
       telemetryRef?.recordFrame(rawDtMs, stats);
@@ -1472,6 +1501,7 @@ async function boot() {
       waterVfx,
       waterPenetration,
       waterReflections,
+      shipReflections,
       contactAo,
       staticShadows,
       precomputedGi,
@@ -1485,6 +1515,9 @@ async function boot() {
       getStaticShadowStats: gfx.getStaticShadowStats,
       setWaterReflDebug: gfx.setWaterReflDebug,
       getWaterReflectionStats: gfx.getWaterReflectionStats,
+      setShipReflDebug: gfx.setShipReflDebug,
+      getShipReflDebug: gfx.getShipReflDebug,
+      getShipReflectionStats: gfx.getShipReflectionStats,
       setWaterPenDebug: gfx.setWaterPenDebug,
       getDebugClock: () => dbg.refs.debugClock,
       getShadowDebugger: () => dbg.refs.shadowDebugger,

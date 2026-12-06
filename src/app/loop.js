@@ -31,6 +31,7 @@ export function createGameLoop({
   ringCollectVfx = null,
   waterPenetration = null,
   waterReflections = null,
+  shipReflections = null,
   contactAo = null,
   staticShadows = null,
   precomputedGi = null,
@@ -282,6 +283,9 @@ export function createGameLoop({
     if (waterReflections?.update) {
       waterReflArgs.camera = activeCamera;
       waterReflections.update(waterReflArgs);
+    }
+    if (shipReflections?.update) {
+      shipReflections.update(waterReflArgs);
     }
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state);

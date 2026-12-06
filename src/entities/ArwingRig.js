@@ -84,10 +84,11 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         color: 0xeef3fa,
         map: textures.arwingWhiteMap || null,
         aoMap: whiteOrmh,
+        roughnessMap: whiteOrmh,
         aoMapIntensity: 0.72,
         roughness: 0.24,
         metalness: 0.22,
-        envMapIntensity: 0.9,
+        envMapIntensity: 1.05,
       }),
       'white'
     ),
@@ -96,11 +97,12 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         color: 0x1640c4,
         map: textures.arwingBlueMap || null,
         aoMap: blueOrmh,
+        roughnessMap: blueOrmh,
         aoMapIntensity: 0.85,
         emissive: 0x05144a,
         roughness: 0.26,
         metalness: 0.78,
-        envMapIntensity: 0.85,
+        envMapIntensity: 1.0,
       }),
       'blue'
     ),
@@ -152,11 +154,12 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         color: SURFACE_HEX.arwingCobalt,
         map: textures.arwingBlueMap || null,
         aoMap: blueOrmh,
+        roughnessMap: blueOrmh,
         aoMapIntensity: 0.9,
         emissive: SURFACE_HEX.arwingCobaltEmissive,
         roughness: 0.42,
         metalness: 0.72,
-        envMapIntensity: 0.42,
+        envMapIntensity: 0.56,
       })
     ),
     plainRedMat: applyAmbientOcclusion(
@@ -1701,19 +1704,19 @@ export function createArwingRig(textures = {}) {
     mats.whiteMat.color.set(liv.primary);
     mats.whiteMat.roughness = f.whiteRoughness;
     mats.whiteMat.metalness = f.whiteMetalness;
-    mats.whiteMat.envMapIntensity = f.envMul;
+    mats.whiteMat.envMapIntensity = f.envMul * 1.15;
 
     mats.blueMat.color.set(liv.secondary);
     mats.blueMat.emissive.set(liv.secondary).multiplyScalar(0.18);
     mats.blueMat.roughness = f.blueRoughness;
     mats.blueMat.metalness = f.blueMetalness;
-    mats.blueMat.envMapIntensity = f.envMul * 0.94;
+    mats.blueMat.envMapIntensity = f.envMul * 1.08;
 
     mats.plainBlueMat.color.set(liv.secondary);
     mats.plainBlueMat.emissive.set(liv.secondary).multiplyScalar(0.18);
     mats.plainBlueMat.roughness = Math.min(0.85, f.blueRoughness + 0.12);
     mats.plainBlueMat.metalness = f.blueMetalness * 0.92;
-    mats.plainBlueMat.envMapIntensity = f.envMul * 0.48;
+    mats.plainBlueMat.envMapIntensity = f.envMul * 0.62;
 
     mats.yellowTipMat.color.set(liv.accent);
     mats.yellowTipMat.emissive.set(liv.accent).multiplyScalar(0.26);
@@ -1727,6 +1730,116 @@ export function createArwingRig(textures = {}) {
 
     mats.glassMat.color.set(liv.canopy);
     mats.glassMat.emissive.set(liv.canopy).multiplyScalar(0.35);
+    return liv;
+  }
+
+  const reflPbrMats = [
+    mats.whiteMat,
+    mats.blueMat,
+    mats.slateMat,
+    mats.yellowTipMat,
+    mats.redTrimMat,
+    mats.frameMat,
+    mats.plainSlateMat,
+    mats.plainBlueMat,
+    mats.plainRedMat,
+    mats.charredStubMat,
+    mats.glassMat,
+  ];
+  let currentEnvMap = null;
+  let currentEnvMaxLod = -1;
+  let reflDebugActive = false;
+  let savedPbrStates = null;
+
+  function capturePbrStates() {
+    return reflPbrMats.map((m) => ({
+      color: m.color.getHex(),
+      emissive: m.emissive ? m.emissive.getHex() : 0,
+      roughness: m.roughness,
+      metalness: m.metalness,
+      envMapIntensity: m.envMapIntensity,
+      aoMapIntensity: m.aoMapIntensity,
+      map: m.map,
+      roughnessMap: m.roughnessMap,
+      transparent: m.transparent,
+      opacity: m.opacity,
+    }));
+  }
+
+  function applyChromeOverride() {
+    for (let i = 0; i < reflPbrMats.length; i++) {
+      const m = reflPbrMats[i];
+      const mapChanged = Boolean(m.map) || Boolean(m.roughnessMap);
+      m.color.setHex(0xffffff);
+      if (m.emissive) m.emissive.setHex(0x000000);
+      m.roughness = 0.0;
+      m.metalness = 1.0;
+      m.envMapIntensity = 1.45;
+      m.aoMapIntensity = 0.0;
+      m.map = null;
+      m.roughnessMap = null;
+      m.transparent = false;
+      m.opacity = 1.0;
+      if (mapChanged) m.needsUpdate = true;
+    }
+  }
+
+  function restorePbrStates() {
+    if (!savedPbrStates) return;
+    for (let i = 0; i < reflPbrMats.length; i++) {
+      const m = reflPbrMats[i];
+      const s = savedPbrStates[i];
+      const mapChanged = m.map !== s.map || m.roughnessMap !== s.roughnessMap;
+      m.color.setHex(s.color);
+      if (m.emissive) m.emissive.setHex(s.emissive);
+      m.roughness = s.roughness;
+      m.metalness = s.metalness;
+      m.envMapIntensity = s.envMapIntensity;
+      m.aoMapIntensity = s.aoMapIntensity;
+      m.map = s.map;
+      m.roughnessMap = s.roughnessMap;
+      m.transparent = s.transparent;
+      m.opacity = s.opacity;
+      if (mapChanged) m.needsUpdate = true;
+    }
+    savedPbrStates = null;
+  }
+
+  /** Toggles pure mirror-chrome reflection isolation debug mode across all Arwing PBR materials. */
+  function setReflectionDebug(enabled) {
+    const want = Boolean(enabled);
+    if (want === reflDebugActive) return;
+    reflDebugActive = want;
+    if (want) {
+      savedPbrStates = capturePbrStates();
+      applyChromeOverride();
+    } else {
+      restorePbrStates();
+    }
+  }
+
+  /** Binds or clears a per-craft dynamic environment cubemap without redundant shader recompiles. */
+  function setEnvMap(envTex, maxLod = 0) {
+    const nextTex = envTex || null;
+    const nextLod = nextTex ? maxLod : -1;
+    if (nextTex === currentEnvMap && nextLod === currentEnvMaxLod) return;
+    const structuralChange = Boolean(nextTex) !== Boolean(currentEnvMap) || nextLod !== currentEnvMaxLod;
+    currentEnvMap = nextTex;
+    currentEnvMaxLod = nextLod;
+    for (let i = 0; i < reflPbrMats.length; i++) {
+      const m = reflPbrMats[i];
+      m.envMap = nextTex;
+      if (structuralChange) m.needsUpdate = true;
+    }
+  }
+
+  function applyLiverySafe(liveryOrSettings) {
+    if (reflDebugActive) restorePbrStates();
+    const liv = applyLivery(liveryOrSettings);
+    if (reflDebugActive) {
+      savedPbrStates = capturePbrStates();
+      applyChromeOverride();
+    }
     return liv;
   }
 
@@ -1751,6 +1864,8 @@ export function createArwingRig(textures = {}) {
     partHealthArr,
     fractureStubs,
     syncDamageVisuals,
-    applyLivery,
+    applyLivery: applyLiverySafe,
+    setEnvMap,
+    setReflectionDebug,
   };
 }

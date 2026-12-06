@@ -106,6 +106,14 @@ const SELECT_SPECS = Object.freeze([
     fmt: (v) => ['Off', 'Planar 1/2', 'Planar Full'][v] || 'Planar Full',
   },
   {
+    id: 'set-ship-refl',
+    valId: 'val-ship-refl',
+    key: 'shipReflectionMode',
+    isInt: true,
+    markCustom: true,
+    fmt: (v) => ['Off', 'Cube 32px', 'Cube 64px 1/2', 'Cube 64px Full', 'Cube 128px'][v] || 'Cube 64px Full',
+  },
+  {
     id: 'set-sun-mode',
     valId: 'val-sun-mode',
     key: 'sunMode',
@@ -215,12 +223,15 @@ function syncToggleSwitches(settings) {
   }
 }
 
-function syncDebugSelects(getAoDebug, getWaterDebug, getAaDebug) {
+function syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getAaDebug) {
   const aoDebugOn = Boolean(getAoDebug());
   setControlPair('set-ao-debug', 'val-ao-debug', aoDebugOn ? '1' : '0', aoDebugOn ? 'Debug' : 'Off');
   const wdLabels = ['Off', 'Planar', 'Penetration'];
   const wdVal = Number(getWaterDebug()) || 0;
   setControlPair('set-water-debug', 'val-water-debug', String(wdVal), wdLabels[wdVal] || 'Off');
+  const srLabels = ['Off', 'Chrome', 'Chrome + Cube'];
+  const srVal = Number(getShipReflDebug()) || 0;
+  setControlPair('set-ship-refl-debug', 'val-ship-refl-debug', String(srVal), srLabels[srVal] || 'Off');
   const aaLabels = ['Off', 'Edges', 'Split A/B', 'Spec Var'];
   const aaVal = Number(getAaDebug()) || 0;
   setControlPair('set-aa-debug', 'val-aa-debug', String(aaVal), aaLabels[aaVal] || 'Off');
@@ -337,6 +348,8 @@ export function initSettingsAndProfiler({
   getAoDebug = () => false,
   setWaterDebug = null,
   getWaterDebug = () => 0,
+  setShipReflDebug = null,
+  getShipReflDebug = () => 0,
   setAaDebug = null,
   getAaDebug = () => 0,
   getGpuProfile = () => null,
@@ -382,7 +395,7 @@ export function initSettingsAndProfiler({
       const raw = spec.read ? spec.read(settings) : (settings[spec.key] ?? spec.def ?? 0);
       setControlPair(spec.id, spec.valId, String(raw), spec.fmt(raw));
     }
-    syncDebugSelects(getAoDebug, getWaterDebug, getAaDebug);
+    syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getAaDebug);
     syncUiThemeVars(settings);
     const gpuProfile = getGpuProfile?.() ?? null;
     const advice = syncGpuProfileBanner(
@@ -446,6 +459,11 @@ export function initSettingsAndProfiler({
   });
   document.getElementById('set-water-debug')?.addEventListener('change', (e) => {
     setWaterDebug?.(Number.parseInt(e.target.value, 10) || 0);
+    syncSettingsUI();
+    blurActiveControl();
+  });
+  document.getElementById('set-ship-refl-debug')?.addEventListener('change', (e) => {
+    setShipReflDebug?.(Number.parseInt(e.target.value, 10) || 0);
     syncSettingsUI();
     blurActiveControl();
   });

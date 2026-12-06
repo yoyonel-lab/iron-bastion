@@ -114,3 +114,16 @@ flowchart LR
 
 > [!TIP]
 > **Règle d'or de chaînage** : chaque helper (`applyReliefMapping`, `applyAmbientOcclusion`, `applyHorizonDissolve`, `attachEnemyDamageShader`) capture `prevCompile` avant d'assigner `material.onBeforeCompile` et expose un `customProgramCacheKey` déterministe. `task audit:gpu` inspecte `gl.getShaderSource` en WebGL2 réel et échoue dès qu'un programme GLSL est dupliqué (`maxDuplicatePrograms: 0`).
+
+---
+
+## 7. Reflets Dynamiques 360° Arwing (`shipReflections.js` · [ADR-0015](../adr/0015-reflets-dynamiques-360-arwing-cubemap-mipmaps.md))
+
+Exécuté immédiatement après `waterReflections.update()` dans `src/app/loop.js`, `createShipReflectionSystem()` capture en temps réel le **ciel biome**, l'**eau sous la coque**, les **décors**, les **3 boss** et jusqu'à **32 ennemis** centrés sur `arwing.rollSpinPivot` :
+
+- **Zéro duplication de scène** : appelle `waterReflections.prepareExternalProxyScene()` qui partage `reflectionScene` (sans re-synchroniser les matrices si la passe planaire eau a déjà tourné sur la même frame), masque `arwingMesh` (zéro auto-occlusion) et active le plan d'eau `shipReflWaterFloor` (`2` tris, attribut `position` seul, conforme `GPU_PASS_CONTRACTS.waterRefl`) uniquement le temps du rendu cubemap.
+- **Time-slicing + mipmaps matériels WebGL2 (`0` `PMREMGenerator` runtime)** :
+  - Capture complète `6` faces uniquement au boot, changement de secteur/preset ou à l'entrée en Photo Orbit (`0` passe ensuite tant que `simFrozen`).
+  - En vol : **1 face par pas** (`nextFace = 0..5`), avec `mipmapsAutoUpdate = (face === 5)` → **1 seul `gl.generateMipmap(GL_TEXTURE_CUBE_MAP)` matériel** par cycle.
+  - Après initialisation GPU (`setupRenderTarget`), la texture est balisée `isPMREMTexture = true` + descripteurs `mipmaps` (`buildCubeMipDescriptors(size)`), ce qui permet au shader standard Three.js `0.187.0` (`ENVMAP_TYPE_PMREM`) d'échantillonner `textureLod(envMap, reflectVec, roughnessToMip(roughness))` directement sans déclencher l'allocation `8.4 Mo` de `PMREMGenerator` (`56 Ko` en `32 px` Eco sur `MOBILE`, `352 Ko` en `64 px` HalfFloat sur `HIGH`, `1.4 Mo` en `128 px` sur `ULTRA`).
+- **Vue Debug dédiée (`onPostRender`, `0` coût au repos)** : `?shipReflDebug=1` isole les reflets en **chrome miroir pur** sur les `11` matériaux PBR de l'Arwing ; `?shipReflDebug=2` (`task play:ship-reflections`) ajoute un overlay lazy `1` DC (`ship-refl-debug-cross-v1`) affichant la croix dépliée 4×3 des 6 faces brutes du cubemap.
