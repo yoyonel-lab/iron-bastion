@@ -44,6 +44,7 @@ let leftScene = null;
 let rightScene = null;
 let pyro = null;
 let pyroColors = null;
+let setPyroSmokeBrightnessFn = null;
 let fireballPool = null;
 let viewerLoop = null;
 let resizeObs = null;
@@ -84,8 +85,7 @@ function syncLayerVisibility() {
   pyro.fbPuffBatch.inst.visible = layers.value.smoke;
   if (pyro.fbSparkBatch) pyro.fbSparkBatch.inst.visible = layers.value.sparks;
   if (pyro.fbFlameBatch) pyro.fbFlameBatch.inst.visible = layers.value.flames;
-  const b = Number(smokeBrightness.value);
-  pyro.fbPuffBatch.uniforms.uSmokeTint.value.set(b, b * 1.02, b * 1.08);
+  setPyroSmokeBrightnessFn?.(pyro, Number(smokeBrightness.value));
 }
 
 function toggleLayer(key) {
@@ -124,6 +124,7 @@ onMounted(async () => {
       emitPyroSparks,
       pushPyroFlame,
       resetPyroContinuous,
+      setPyroSmokeBrightness,
       stepPyroContinuous,
       syncPyroBatches,
     },
@@ -140,6 +141,7 @@ onMounted(async () => {
     import('../../../../src/graphics/pyroVfx.js'),
   ]);
   THREE = threeMod;
+  setPyroSmokeBrightnessFn = setPyroSmokeBrightness;
 
   const w = el.clientWidth || 760;
   const h = props.height;

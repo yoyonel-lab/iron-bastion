@@ -1,14 +1,14 @@
 # Labo 3D : Pyrotechnie (Explosions, Feux & Fumées)
 
-Inspecteur **100 % ISO au moteur réel** (`src/graphics/pyroVfx.js` + `src/graphics/pyroContinuous.js` : **Lots Pyro-1 & Pyro-2**). Comparez en temps réel **AVANT (icosaèdres flat & cône Oil Rig)** vs **APRÈS (shader unifié `pyro-unified-v1`)** avec caméra orbitale libre, lecture/pause et timeline `T` :
+Inspecteur **100 % ISO au moteur réel** (`src/graphics/pyroVfx.js` + `src/graphics/pyroContinuous.js` : **Lots Pyro-1..3**). Comparez en temps réel **AVANT (icosaèdres flat & cône Oil Rig)** vs **APRÈS (shader unifié `pyro-unified-v1`)** avec caméra orbitale libre, lecture/pause et timeline `T` :
 
 <ClientOnly>
   <ThreePyroViewer :height="480" />
 </ClientOnly>
 
-## Briques moteur actives (`Lots Pyro-1 & Pyro-2` · `src/graphics/pyroVfx.js`)
+## Briques moteur actives (`Lots Pyro-1..3` · `src/graphics/pyroVfx.js`)
 
-| Contrat | Valeur Lots Pyro-1 & Pyro-2 |
+| Contrat | Valeur Lots Pyro-1..3 |
 |---|---|
 | Draw calls pyrotechnie | **3** (`fbCore`, `fbShock`, `fbPuff` unifié avec fumées continues) + **2** (`fbSpark`, `fbFlame`) — **gain net de DC en S1** grâce au remplacement des 5 meshes par Oil Rig |
 | Programmes shader | **1 seul unifié** (`pyro-unified-v1`, `uPassMode 0..4` — `+0` programme GPU vs baseline) |
