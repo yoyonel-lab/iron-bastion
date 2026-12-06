@@ -65,9 +65,11 @@ tasks:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?waterReflDebug=1"
 
   play:ship-reflections:
-    desc: Lancer le jeu en vue debug Reflets Vaisseau (Chrome miroir + croix 6 faces cubemap ?shipReflDebug=2)
+    desc: Lancer le jeu en vue debug Reflets Vaisseau (MODE=1 Chrome, 2 +Croix 2D, 3 +Cube 3D englobant)
+    vars:
+      MODE: '{{.MODE | default "3"}}'
     cmds:
-      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shipReflDebug=2"
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shipReflDebug={{.MODE}}"
 
   play:water-penetration:
     desc: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)

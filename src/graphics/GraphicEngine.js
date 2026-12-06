@@ -1165,6 +1165,7 @@ export function createGraphicEngine({
   });
   const shipReflections = createShipReflectionSystem({
     renderer,
+    scene,
     waterReflections,
     settings,
   });

@@ -229,7 +229,7 @@ function syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getAaDebu
   const wdLabels = ['Off', 'Planar', 'Penetration'];
   const wdVal = Number(getWaterDebug()) || 0;
   setControlPair('set-water-debug', 'val-water-debug', String(wdVal), wdLabels[wdVal] || 'Off');
-  const srLabels = ['Off', 'Chrome', 'Chrome + Cube'];
+  const srLabels = ['Off', 'Chrome', 'Chrome + Cube', '3D Cube Cage'];
   const srVal = Number(getShipReflDebug()) || 0;
   setControlPair('set-ship-refl-debug', 'val-ship-refl-debug', String(srVal), srLabels[srVal] || 'Off');
   const aaLabels = ['Off', 'Edges', 'Split A/B', 'Spec Var'];

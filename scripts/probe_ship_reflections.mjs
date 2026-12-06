@@ -151,7 +151,69 @@ async function main() {
       '03b_s1_debug_chrome_cubecross.png'
     );
     report.checks.s1_debug = await evalJS('window.__IRON_BASTION__.getShipReflDebug()');
-    await evalJS('window.__IRON_BASTION__.setShipReflDebug(0); window.__IRON_BASTION__.renderCurrentFrame();');
+
+    // 2b-bis. Mode 3: 3D Enclosing Cubemap Cage around Chrome Arwing in 3D World Space
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.setShipReflDebug(3);
+      g.camera.position.set(-4.5, 11.0, 12.2);
+      g.orbitControls.target.set(6.5, 4.7, 0.0);
+      g.orbitControls.update();
+      g.renderCurrentFrame();
+    })()`);
+    await waitFrames(call, 3);
+    report.shots.s1_debug_3d_cubecage = await captureScreenshot(call, outDir, '03e_s1_debug_3d_cubecage.png');
+
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.setShipReflDebug(0);
+      g.camera.position.set(11.3, 6.7, -5.6);
+      g.orbitControls.target.set(6.5, 4.3, 0.2);
+      g.orbitControls.update();
+      g.renderCurrentFrame();
+    })()`);
+
+    // 2c. Part 2: Live Pyro Explosion Reflections on Arwing Hull & Canopy (Kerosene Orange + Nova Cyan)
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      g.arenas.fireballPool.releaseAll();
+      const fb = g.arenas.fireballPool.acquire();
+      fb.group.position.set(11.8, 6.2, 4.4);
+      fb.group.scale.setScalar(2.6);
+      fb.group.visible = true;
+      fb.isRicochet = false;
+      fb.noShock = false;
+      fb.palette = 0;
+      fb.age = 0.06;
+      fb.life = 1.25;
+      fb.coreScale = 1.3;
+      fb.coreOpacity = 0.92;
+      fb.shockScale = 2.2;
+      fb.shockAge = 0.14;
+      fb.shockOpacity = 0.45;
+      fb.puffOpacity = 0.88;
+      fb.puffCount = Math.min(fb.puffs.length, 6);
+      for (let p = 0; p < fb.puffCount; p++) {
+        fb.puffs[p].visible = true;
+        fb.puffs[p].position.set(((p % 3) - 1) * 0.9, (p % 2) * 0.7, ((p % 2) - 0.5) * 0.5);
+        fb.puffs[p].scale = 1.05;
+      }
+      g.renderCurrentFrame();
+    })()`);
+    await waitFrames(call, 3);
+    report.shots.s1_pyro_orange = await captureScreenshot(call, outDir, '03c_s1_pyro_kerosene_hull_refl.png');
+
+    await evalJS(`(() => {
+      const g = window.__IRON_BASTION__;
+      const fb = g.arenas.fireballPool.slots[g.arenas.fireballPool.activeIndices[0]];
+      if (fb) fb.palette = 1;
+      g.renderCurrentFrame();
+    })()`);
+    await waitFrames(call, 3);
+    report.shots.s1_pyro_cyan = await captureScreenshot(call, outDir, '03d_s1_pyro_nova_cyan_hull_refl.png');
+    await evalJS(
+      'window.__IRON_BASTION__.arenas.fireballPool.releaseAll(); window.__IRON_BASTION__.renderCurrentFrame();'
+    );
 
     // 3. S3 Amazon Jungle Front-3/4 Hero Close-up (emerald canopy + river + turquoise sky)
     await evalJS(`(() => {
