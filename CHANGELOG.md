@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.9.0] - 2026-12-06
+
+### Features
+
+- **graphics**: Part 2 pyro hull/canopy PBR reflections & 3D cubemap debug cage (ADR-0015) (#56) (`e6e4d7e`)
+- **graphics**: dynamic 360° Arwing hull/canopy reflections, debug view, calibrated roughnessMap & Hangar IBL (ADR-0015) (#54) (`97e4daa`)
 ## [0.8.0] - 2026-12-06
 
 ### Features
