@@ -358,8 +358,23 @@ export function createWorldArenas(dynamicGroup, textures) {
     }
   }
 
-  function syncFireballInstances(camera = null, waterY = 0, presetName = null, smokeBrightness = null) {
-    syncPyroBatches(pyroBatches, fireballPool, pyroColors, camera, waterY, presetName, smokeBrightness);
+  function syncFireballInstances(
+    camera = null,
+    waterY = 0,
+    presetName = null,
+    smokeBrightness = null,
+    smokeOpacity = null
+  ) {
+    syncPyroBatches(
+      pyroBatches,
+      fireballPool,
+      pyroColors,
+      camera,
+      waterY,
+      presetName,
+      smokeBrightness,
+      smokeOpacity
+    );
   }
 
   function applyPyroPreset(presetName) {

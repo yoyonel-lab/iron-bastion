@@ -158,6 +158,7 @@ export const defaultSettings = {
   preset: 'HIGH',
   ...PRESETS.HIGH,
   smokeBrightness: 0.4,
+  smokeOpacity: 1.0,
   volMaster: 0.8,
   volSfx: 0.85,
   volBgm: 0.65,

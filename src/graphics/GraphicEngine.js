@@ -745,7 +745,8 @@ function interpolateArenas(
   camera = null,
   waterY = 0,
   preset = null,
-  smokeBrightness = null
+  smokeBrightness = null,
+  smokeOpacity = null
 ) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
@@ -761,7 +762,9 @@ function interpolateArenas(
     p.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
   }
   if (arenas.syncProjectileInstances) arenas.syncProjectileInstances();
-  if (arenas.syncFireballInstances) arenas.syncFireballInstances(camera, waterY, preset, smokeBrightness);
+  if (arenas.syncFireballInstances) {
+    arenas.syncFireballInstances(camera, waterY, preset, smokeBrightness, smokeOpacity);
+  }
 
   updateGRingAnimations(liveTime);
   const rPools = arenas.ringPoolList;
@@ -924,6 +927,7 @@ export function applyInterpolatedTransforms({
   renderDt = 0,
   preset = null,
   smokeBrightness = null,
+  smokeOpacity = null,
 }) {
   const thrustNorm = clamp((state.worldSpeed - 30) / 72, 0.2, 1.5);
   updateArwingVisuals(arwing, kin, state, thrustNorm, alpha, liveTime, renderDt);
@@ -969,7 +973,8 @@ export function applyInterpolatedTransforms({
     renderCamera || camera,
     state.plateauY || 0,
     preset,
-    smokeBrightness
+    smokeBrightness,
+    smokeOpacity
   );
   return activeScenery;
 }
@@ -1542,6 +1547,7 @@ export function createGraphicEngine({
       applyInterpolatedTransforms({
         preset: settings?.preset || 'HIGH',
         smokeBrightness: settings?.smokeBrightness ?? 0.4,
+        smokeOpacity: settings?.smokeOpacity ?? 1.0,
         ...args,
       }),
     applySettings,

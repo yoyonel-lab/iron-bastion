@@ -21,6 +21,8 @@ import {
   resetPyroContinuous,
   resolvePyroQuality,
   setPyroPreset,
+  setPyroSmokeBrightness,
+  setPyroSmokeOpacity,
   stepPyroContinuous,
   syncPyroBatches,
   uploadInstancedAttrRange,
@@ -580,4 +582,40 @@ test('PR #53 audit regressions: boss shieldGens fire, zero worldSpeed arena drif
   combat.resetInternalState();
   combat.spawnFireball(new THREE.Vector3(0, 2.0, -25), 1.0, false, false);
   assert.equal(countSplashes(), 1, 'resetInternalState clears lastBlastSplashAt so post-rewind splash fires');
+
+  // Verify widened smokeBrightness (0.05 black -> 0.95 white) & live smokeOpacity (0.25 translucent -> 1.40 dense)
+  const smokePyro = createPyroBatches(new THREE.Group(), { maxFireballs: 2, maxPuffsPerFireball: 4 });
+  setPyroSmokeBrightness(smokePyro, 0.01);
+  assert.ok(
+    Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.05) < 1e-6,
+    'brightness clamps at 0.05'
+  );
+  setPyroSmokeBrightness(smokePyro, 1.5);
+  assert.ok(
+    Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.95) < 1e-6,
+    'brightness clamps at 0.95'
+  );
+  setPyroSmokeOpacity(smokePyro, 0.1);
+  assert.ok(Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeOpacity.value - 0.25) < 1e-6, 'opacity clamps at 0.25');
+  setPyroSmokeOpacity(smokePyro, 2.5);
+  assert.ok(Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeOpacity.value - 1.4) < 1e-6, 'opacity clamps at 1.40');
+  setPyroSmokeOpacity(smokePyro, Number.NaN);
+  assert.equal(smokePyro.fbPuffBatch.uniforms.uSmokeOpacity.value, 1.0, 'NaN opacity falls back to 1.0');
+  syncPyroBatches(
+    smokePyro,
+    arenas.fireballPool,
+    {
+      fbCore: new THREE.Color(),
+      fbShock: new THREE.Color(),
+      ricCore: new THREE.Color(),
+      ricShock: new THREE.Color(),
+    },
+    camera,
+    0,
+    'HIGH',
+    0.88,
+    0.45
+  );
+  assert.ok(Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.88) < 1e-6);
+  assert.ok(Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeOpacity.value - 0.45) < 1e-6);
 });

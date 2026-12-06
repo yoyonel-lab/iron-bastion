@@ -423,6 +423,7 @@ uniform float uFlowSpeed;
 uniform float uFlowSinglePhase;
 uniform float uWrapRelief;
 uniform vec3 uSmokeTint;
+uniform float uSmokeOpacity;
 
 varying vec2 vUV;
 varying vec2 vNormOffset;
@@ -614,13 +615,16 @@ void main() {
   float reliefShading = mix(1.0, mix(1.0, pbrCore, edgeBlend), clamp(uWrapRelief / 0.35, 0.0, 1.0));
 
   // Cumulus core density + smooth spawn fade-in (zero smoke pop-in) + radial vignette + water soft fade
+  float coolCurve = pow(clamp(1.0 - age * 1.48, 0.0, 1.0), 1.38);
+  float coreHeat = clamp(heatBase * coolCurve * (0.40 + zNorm * 0.62 + (1.0 - noiseVal) * 0.38), 0.0, 1.0);
+  float smokeAlphaScale = mix(uSmokeOpacity, max(uSmokeOpacity, 0.85), smoothstep(0.35, 0.78, coreHeat));
   float coreDensity = 1.0 + 0.38 * zNorm;
   float fadeInEnd = mix(0.16, 0.04, smoothstep(0.25, 0.75, heatBase));
   float ageFade = smoothstep(0.0, fadeInEnd, age) * (1.0 - smoothstep(0.68, 1.0, age));
   float radialVignette = smoothstep(0.96, 0.54, radialDist);
   float waterSoftFade = smoothstep(uWaterY - 0.1, uWaterY + 1.35, vWorldY);
   float finalAlpha = clamp(
-    smokeTex.a * alphaMul * coreDensity * ageFade * radialVignette * erosionFeather * waterSoftFade,
+    smokeTex.a * alphaMul * smokeAlphaScale * coreDensity * ageFade * radialVignette * erosionFeather * waterSoftFade,
     0.0,
     1.0
   );
@@ -631,8 +635,6 @@ void main() {
   smokeColor += vec3(0.035, 0.06, 0.10) * skyExposure * smokeTex.a;
   smokeColor += (smokeColor + vec3(0.14, 0.055, 0.02)) * clamp(vScatteredLight * 0.36, vec3(0.0), vec3(1.5));
 
-  float coolCurve = pow(clamp(1.0 - age * 1.48, 0.0, 1.0), 1.38);
-  float coreHeat = clamp(heatBase * coolCurve * (0.40 + zNorm * 0.62 + (1.0 - noiseVal) * 0.38), 0.0, 1.0);
   vec3 fireColor = evalPyroPalette(coreHeat, modeFlag);
   vec3 finalColor = mix(smokeColor, fireColor, smoothstep(0.15, 0.45, coreHeat));
 
@@ -660,6 +662,7 @@ function createUnifiedPyroMaterial(pyroTextures, sharedLightUniforms, passMode, 
       uFlowSinglePhase: sharedLightUniforms.uFlowSinglePhase,
       uWrapRelief: { value: 0.42 },
       uSmokeTint: sharedLightUniforms.uSmokeTint,
+      uSmokeOpacity: sharedLightUniforms.uSmokeOpacity,
     },
     vertexShader: PYRO_UNIFIED_VERT,
     fragmentShader: PYRO_UNIFIED_FRAG,
@@ -714,6 +717,7 @@ export function createPyroBatches(dynamicGroup, { maxFireballs = 40, maxPuffsPer
     uWaterY: { value: 0.0 },
     uFlowSinglePhase: { value: 0.0 },
     uSmokeTint: { value: new THREE.Vector3(0.4, 0.41, 0.44) },
+    uSmokeOpacity: { value: 1.0 },
     uLightPosRad: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] },
     uLightCol: { value: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)] },
   };
@@ -1061,10 +1065,18 @@ function uploadFlameBatch(batch, sys, cap) {
   uploadUnifiedBatch(batch);
 }
 
-/** Updates pyro smoke brightness live (0 shader recompiles). */
+/** Updates pyro smoke brightness live (0.05 black soot -> 0.95 white vapor, 0 shader recompiles). */
 export function setPyroSmokeBrightness(pyro, brightness = 0.4) {
-  const b = clamp(Number.isFinite(Number(brightness)) ? Number(brightness) : 0.4, 0.12, 0.85);
+  const b = clamp(Number.isFinite(Number(brightness)) ? Number(brightness) : 0.4, 0.05, 0.95);
   pyro?.fbPuffBatch?.uniforms?.uSmokeTint?.value?.set(b, b * 1.025, b * 1.1);
+}
+
+/** Updates pyro smoke opacity multiplier live (0.25 translucent -> 1.40 dense/opaque, 0 shader recompiles). */
+export function setPyroSmokeOpacity(pyro, opacity = 1.0) {
+  const o = clamp(Number.isFinite(Number(opacity)) ? Number(opacity) : 1.0, 0.25, 1.4);
+  if (pyro?.fbPuffBatch?.uniforms?.uSmokeOpacity) {
+    pyro.fbPuffBatch.uniforms.uSmokeOpacity.value = o;
+  }
 }
 
 /**
@@ -1080,10 +1092,12 @@ export function syncPyroBatches(
   camera = null,
   waterY = 0,
   presetName = null,
-  smokeBrightness = null
+  smokeBrightness = null,
+  smokeOpacity = null
 ) {
   if (presetName) setPyroPreset(pyro, presetName);
   if (smokeBrightness !== null && smokeBrightness !== undefined) setPyroSmokeBrightness(pyro, smokeBrightness);
+  if (smokeOpacity !== null && smokeOpacity !== undefined) setPyroSmokeOpacity(pyro, smokeOpacity);
   const { fbCoreBatch, fbShockBatch, fbPuffBatch, fbSparkBatch, fbFlameBatch, sortScratch, maxPuffs, continuous } =
     pyro;
   const quality = pyro.quality || resolvePyroBudget('HIGH');

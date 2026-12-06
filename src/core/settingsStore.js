@@ -25,6 +25,7 @@ export const SETTING_DOMAINS = Object.freeze({
       'bloomDiv',
       'exposure',
       'smokeBrightness',
+      'smokeOpacity',
       'grain',
       'ca',
       'ibl',

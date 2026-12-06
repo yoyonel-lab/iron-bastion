@@ -96,6 +96,7 @@ export function createGameLoop({
     renderDt: FIXED_DT,
     preset: settings?.preset || 'HIGH',
     smokeBrightness: settings?.smokeBrightness ?? 0.4,
+    smokeOpacity: settings?.smokeOpacity ?? 1.0,
   };
   const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };
   const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx };
@@ -156,6 +157,7 @@ export function createGameLoop({
       renderDt: FIXED_DT,
       preset: settings?.preset || 'HIGH',
       smokeBrightness: settings?.smokeBrightness ?? 0.4,
+      smokeOpacity: settings?.smokeOpacity ?? 1.0,
     });
     waterVfx?.update?.({ dt: FIXED_DT, state, arwing, arenas, renderScrollZ: scrollZ });
     waterPenetration?.update?.({ dt: FIXED_DT, state, arwing, arenas, renderScrollZ: scrollZ, waterVfx });
@@ -253,6 +255,7 @@ export function createGameLoop({
     interpArgs.renderDt = effRenderDt;
     interpArgs.preset = settings?.preset || 'HIGH';
     interpArgs.smokeBrightness = settings?.smokeBrightness ?? 0.4;
+    interpArgs.smokeOpacity = settings?.smokeOpacity ?? 1.0;
     applyInterpolatedTransforms(interpArgs);
     if (waterVfx?.update) {
       waterVfxArgs.dt = effRenderDt;
