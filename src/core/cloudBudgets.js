@@ -11,6 +11,9 @@ export const CLOUD_MODE = Object.freeze({
   PANO_ULTRA: 3,
 });
 
+const PANO_LITE_VRAM_BYTES = Math.round(1024 * 256 * 4 * (4 / 3)); // 1.33 MiB RGBA8 mipmapped
+const PANO_FULL_VRAM_BYTES = Math.round(2048 * 512 * 4 * (4 / 3)); // 5.33 MiB RGBA8 mipmapped
+
 export const CLOUD_MODE_SPECS = Object.freeze({
   [CLOUD_MODE.LEGACY_2D]: Object.freeze({
     mode: CLOUD_MODE.LEGACY_2D,
@@ -19,7 +22,11 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     panoUrl: '',
     midLayer: false,
     cirrusLayer: false,
+    fineCirrus: false,
     oceanShadows: false,
+    anisotropy: 1,
+    silverLiningBoost: 1.0,
+    vramEstimateBytes: 0,
   }),
   [CLOUD_MODE.PANO_LITE]: Object.freeze({
     mode: CLOUD_MODE.PANO_LITE,
@@ -28,7 +35,11 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     panoUrl: 'assets/clouds/sky-clouds-pano-lite.webp',
     midLayer: true,
     cirrusLayer: false,
+    fineCirrus: false,
     oceanShadows: false,
+    anisotropy: 1,
+    silverLiningBoost: 1.0,
+    vramEstimateBytes: PANO_LITE_VRAM_BYTES,
   }),
   [CLOUD_MODE.PANO_HIGH]: Object.freeze({
     mode: CLOUD_MODE.PANO_HIGH,
@@ -37,7 +48,11 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     panoUrl: 'assets/clouds/sky-clouds-pano.webp',
     midLayer: true,
     cirrusLayer: true,
+    fineCirrus: false,
     oceanShadows: true,
+    anisotropy: 2,
+    silverLiningBoost: 1.0,
+    vramEstimateBytes: PANO_FULL_VRAM_BYTES,
   }),
   [CLOUD_MODE.PANO_ULTRA]: Object.freeze({
     mode: CLOUD_MODE.PANO_ULTRA,
@@ -46,7 +61,11 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     panoUrl: 'assets/clouds/sky-clouds-pano.webp',
     midLayer: true,
     cirrusLayer: true,
+    fineCirrus: true,
     oceanShadows: true,
+    anisotropy: 4,
+    silverLiningBoost: 1.28,
+    vramEstimateBytes: PANO_FULL_VRAM_BYTES,
   }),
 });
 

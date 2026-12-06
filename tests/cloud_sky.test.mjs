@@ -39,6 +39,16 @@ test('cloudBudgets: resolveCloudBudget enforces TBDR mobile lite tier and respec
   const high = resolveCloudBudget({ preset: 'HIGH', cloudMode: 2 }, { architecture: 'imr', id: 'DGPU_DESKTOP' });
   assert.equal(high, CLOUD_MODE_SPECS[CLOUD_MODE.PANO_HIGH]);
   assert.equal(high.panoUrl, 'assets/clouds/sky-clouds-pano.webp');
+  assert.equal(high.anisotropy, 2);
+  assert.equal(high.fineCirrus, false);
+  assert.equal(high.silverLiningBoost, 1.0);
+  assert.ok(high.vramEstimateBytes > 5_000_000);
+
+  const ultra = resolveCloudBudget({ preset: 'ULTRA', cloudMode: 3 }, { architecture: 'imr', id: 'DGPU_DESKTOP' });
+  assert.equal(ultra, CLOUD_MODE_SPECS[CLOUD_MODE.PANO_ULTRA]);
+  assert.equal(ultra.anisotropy, 4);
+  assert.equal(ultra.fineCirrus, true);
+  assert.equal(ultra.silverLiningBoost, 1.28);
 
   const tbdrMobile = resolveCloudBudget(
     { preset: 'MOBILE', cloudMode: 2 },
@@ -46,6 +56,8 @@ test('cloudBudgets: resolveCloudBudget enforces TBDR mobile lite tier and respec
   );
   assert.equal(tbdrMobile, CLOUD_MODE_SPECS[CLOUD_MODE.PANO_LITE]);
   assert.equal(tbdrMobile.panoUrl, 'assets/clouds/sky-clouds-pano-lite.webp');
+  assert.equal(tbdrMobile.anisotropy, 1);
+  assert.ok(tbdrMobile.vramEstimateBytes > 1_000_000 && tbdrMobile.vramEstimateBytes < 2_000_000);
 });
 
 test('cloudSky: GLSL snippets and ocean shadow uniform binding expose exact shader contracts', () => {
@@ -57,6 +69,7 @@ test('cloudSky: GLSL snippets and ocean shadow uniform binding expose exact shad
   assert.match(CLOUD_PANO_SKY_GLSL, /textureGrad\(/);
   assert.match(CLOUD_PANO_SKY_GLSL, /gradeCloudPanoRgb/);
   assert.match(CLOUD_PANO_SKY_GLSL, /evalHighCirrusCeiling/);
+  assert.match(CLOUD_PANO_SKY_GLSL, /uCloudMode > 2\.5/);
 });
 
 test('cloudSky: createVolumetricCloudSystem handles headless Node boot, TextureLoader lifecycle, races, errors, and dispose', async () => {
@@ -88,7 +101,7 @@ test('cloudSky: createVolumetricCloudSystem handles headless Node boot, TextureL
   };
 
   try {
-    const sys = createVolumetricCloudSystem({ settings: { preset: 'HIGH', cloudMode: 2 } });
+    const sys = createVolumetricCloudSystem({ settings: { preset: 'HIGH', cloudMode: 2 }, maxAnisotropy: 8 });
     assert.equal(pendingLoads.length, 1);
     assert.equal(pendingLoads[0].url, 'assets/clouds/sky-clouds-pano.webp');
 
@@ -100,11 +113,16 @@ test('cloudSky: createVolumetricCloudSystem handles headless Node boot, TextureL
     assert.equal(pendingLoads[0].tex.name, 'sky_clouds_pano_2048');
     assert.equal(pendingLoads[0].tex.wrapS, THREE.RepeatWrapping);
     assert.equal(pendingLoads[0].tex.wrapT, THREE.ClampToEdgeWrapping);
+    assert.equal(pendingLoads[0].tex.anisotropy, 2);
     assert.equal(sys.getStats().panoReady, true);
+    assert.equal(sys.getStats().anisotropy, 2);
+    assert.ok(sys.getStats().vramEstimateBytes > 5_000_000);
 
-    // Re-syncing identical URL is a no-op (no duplicate TextureLoader fetch)
+    // Re-syncing identical URL to ULTRA updates anisotropy live (2 -> 4) without reloading texture
     sys.syncSettings({ preset: 'ULTRA', cloudMode: 3 });
     assert.equal(pendingLoads.length, 1);
+    assert.equal(pendingLoads[0].tex.anisotropy, 4);
+    assert.equal(sys.getStats().anisotropy, 4);
 
     // Switch to MOBILE lite URL -> disposes previous texture and loads lite WebP
     sys.syncSettings({ preset: 'MOBILE', cloudMode: 1 });

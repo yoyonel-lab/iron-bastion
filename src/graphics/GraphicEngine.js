@@ -1157,7 +1157,11 @@ export function createGraphicEngine({
     vistaRings,
     updateBiome,
   } = createEnvironment(scene, renderer, textures, settings, gpuProfile);
-  const volumetricClouds = createVolumetricCloudSystem({ settings, gpuProfile });
+  const volumetricClouds = createVolumetricCloudSystem({
+    settings,
+    gpuProfile,
+    maxAnisotropy: renderer?.capabilities?.getMaxAnisotropy?.() || 1,
+  });
   const waterVfx = createWaterVfx(scene, textures, settings);
   const ringCollectVfx = createRingCollectVfx(scene);
   const waterPenetration = createWaterPenetrationSystem(scene, textures, settings, oceanMat);

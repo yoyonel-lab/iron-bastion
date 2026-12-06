@@ -95,10 +95,11 @@ vec3 gradeCloudPanoRgb(vec3 rawRgb, float alpha, float sunDot, float yElev, floa
   // Keep 22% of original photographic micro-hue warmth for natural realism
   col = mix(col, rawRgb * sunCol, 0.22);
 
-  // Subtle sunlit silver-lining on thin cloud edges near SUN_DIR
+  // Subtle sunlit silver-lining on thin cloud edges near SUN_DIR (enhanced in PANO_ULTRA mode > 2.5)
   if (uSunDiscScale > 0.001 && sunDot > 0.35) {
     float rim = clamp((1.0 - alpha * 0.62) * (0.45 + 0.55 * clamp(yElev * 3.0, 0.0, 1.0)), 0.0, 1.0);
-    float silver = (hgPhase(sunDot, 0.84) * 0.38 + hgPhase(sunDot, 0.52) * 0.14) * rim * uSunDiscScale;
+    float rimBoost = uCloudMode > 2.5 ? 1.28 : 1.0;
+    float silver = (hgPhase(sunDot, 0.84) * 0.38 + hgPhase(sunDot, 0.52) * 0.14) * rim * rimBoost * uSunDiscScale;
     vec3 rimTint = mix(
       mix(vec3(1.00, 0.92, 0.74), vec3(1.00, 0.78, 0.46), uBiomeMix),
       vec3(1.00, 0.96, 0.84),
@@ -129,6 +130,11 @@ vec4 evalHighCirrusCeiling(vec3 dir, float sunDot) {
   vec2 uvA = vec2(hit.x * 0.00050, hit.y * 0.00095) + vec2(0.17, 0.33);
   vec2 uvB = vec2(hit.x * 0.00095 - hit.y * 0.00045, hit.y * 0.00085 + hit.x * 0.00040) + vec2(0.41, 0.11);
   float w = texture(uCloudTex, uvA).g * 0.62 + texture(uCloudTex, uvB).g * 0.38;
+  // PANO_ULTRA (> 2.5): add 3rd high-frequency filament octave for finer overhead cirrus structure
+  if (uCloudMode > 2.5) {
+    vec2 uvC = vec2(hit.x * 0.0019 + hit.y * 0.0008, hit.y * 0.0017 - hit.x * 0.0007) + vec2(0.73, 0.29);
+    w = mix(w, texture(uCloudTex, uvC).g, 0.24);
+  }
   float d = smoothstep(0.60, 0.92, w);
   float fade = smoothstep(0.14, 0.42, dir.y) * exp(-t * 0.00045);
   float a = d * fade * mix(mix(0.34, 0.40, uBiomeMix), 0.28, uJungleMix);
@@ -144,12 +150,15 @@ vec4 evalHighCirrusCeiling(vec3 dir, float sunDot) {
 /**
  * Manages the seamless 2.5D Cloud Sky Panorama texture lifecycle (zero extra meshes, zero RTs).
  */
-export function createVolumetricCloudSystem({ settings, gpuProfile = null } = {}) {
+export function createVolumetricCloudSystem({ settings, gpuProfile = null, maxAnisotropy = 1 } = {}) {
+  const maxAniso = Math.max(1, Number(maxAnisotropy) || 1);
   let activeBudget = resolveCloudBudget(settings, gpuProfile);
   let loadedUrl = '';
   let panoTex = null;
   let readyPromise = Promise.resolve(false);
   const loader = typeof Image !== 'undefined' ? new THREE.TextureLoader() : null;
+
+  const resolveAniso = (budget) => Math.min(budget.anisotropy || 1, maxAniso);
 
   const stats = {
     mode: activeBudget.mode,
@@ -157,6 +166,8 @@ export function createVolumetricCloudSystem({ settings, gpuProfile = null } = {}
     enabled: activeBudget.enabled,
     panoUrl: activeBudget.panoUrl,
     panoReady: false,
+    anisotropy: resolveAniso(activeBudget),
+    vramEstimateBytes: activeBudget.vramEstimateBytes || 0,
     sunCloudTransmittance: 1.0,
   };
 
@@ -171,13 +182,25 @@ export function createVolumetricCloudSystem({ settings, gpuProfile = null } = {}
     stats.panoReady = false;
   }
 
+  function applyAnisotropy(tex, budget) {
+    const aniso = resolveAniso(budget);
+    if (tex && tex.anisotropy !== aniso) {
+      tex.anisotropy = aniso;
+      tex.needsUpdate = true;
+    }
+    stats.anisotropy = aniso;
+  }
+
   function ensurePanoTexture(url) {
     if (!url || !loader) {
       disposeTexture();
       readyPromise = Promise.resolve(false);
       return;
     }
-    if (loadedUrl === url && panoTex) return;
+    if (loadedUrl === url && panoTex) {
+      applyAnisotropy(panoTex, activeBudget);
+      return;
+    }
     disposeTexture();
     loadedUrl = url;
 
@@ -196,12 +219,14 @@ export function createVolumetricCloudSystem({ settings, gpuProfile = null } = {}
           loaded.minFilter = THREE.LinearMipmapLinearFilter;
           loaded.magFilter = THREE.LinearFilter;
           loaded.generateMipmaps = true;
+          loaded.anisotropy = resolveAniso(activeBudget);
           loaded.name = url.includes('lite') ? 'sky_clouds_pano_1024' : 'sky_clouds_pano_2048';
           loaded.userData.gpuOwner = 'clouds';
           loaded.needsUpdate = true;
           SHARED_CLOUD_UNIFORMS.uCloudPano.value = loaded;
           SHARED_CLOUD_UNIFORMS.uCloudPanoReady.value = 1.0;
           stats.panoReady = true;
+          stats.anisotropy = loaded.anisotropy;
           resolve(true);
         },
         undefined,
@@ -219,6 +244,8 @@ export function createVolumetricCloudSystem({ settings, gpuProfile = null } = {}
     stats.label = activeBudget.label;
     stats.enabled = activeBudget.enabled;
     stats.panoUrl = activeBudget.panoUrl;
+    stats.anisotropy = resolveAniso(activeBudget);
+    stats.vramEstimateBytes = activeBudget.vramEstimateBytes || 0;
     if (activeBudget.enabled) {
       ensurePanoTexture(activeBudget.panoUrl);
     } else {
