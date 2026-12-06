@@ -108,7 +108,7 @@ L'onglet **`SHIP`** du menu Pause/Réglages (`#pause-tab-ship`) embarque un view
 - **Budget zéro au repos** : `visible = false` (`+0` draw call) hors collecte ; activée (`+1` draw call) uniquement durant les `0.68 s` d'infusion d'un G-Ring (`SIM_EVENT.VFX_RING_COLLECT`).
 - **Rendu & masquage structurel** : inflation normale anti-z-fighting, Fresnel de silhouette, balayage longitudinal nez → queue et filaments électromagnétiques HDR (Or = bouclier, Cyan = upgrade laser, Émeraude = réparation d'aile), avec respect strict de `aPartId` / `uPartHealth[7]`.
 
-### 4.4 Reflets Dynamiques 360° Temps Réel (`shipReflections.js` · [ADR-0015](../adr/0015-reflets-dynamiques-360-arwing-cubemap-mipmaps.md))
+### 4.4 Reflets Dynamiques 360° Temps Réel (`shipReflections.js` · [ADR-0015](../adr/0015-reflets-dynamiques-360-arwing-cubemap-mipmaps.md) · [Explication & Vues Debug](../explanation/reflexions-vaisseau-360.md))
 
 - **Couverture totale de la cellule (`11` matériaux PBR)** : `rig.setEnvMap(tex, maxLod)` lie le cubemap live sur la coque (`whiteMat`), les G-Diffusers (`blueMat`, `plainBlueMat`), le châssis (`frameMat`, `slateMat`, `plainSlateMat`), les liserés (`yellowTipMat`, `redTrimMat`, `plainRedMat`), les moignons (`charredStubMat`) et la verrière clearcoat (`glassMat`) — seuls les émissifs purs `MeshBasicMaterial` restent exclus.
 - **Scène proxy partagée (`0` géométrie dupliquée)** : réutilise `reflectionScene` de `waterReflections.js` (`skyMat` S1–S3, décors instanciés, 3 boss, 32 ennemis, `arwingMesh` masqué anti auto-occlusion) enrichie d'un plan d'eau biome `2` tris (`shipReflWaterFloor`, actif uniquement pendant la passe cubemap).

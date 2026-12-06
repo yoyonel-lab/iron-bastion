@@ -45,7 +45,7 @@ Autonomie :
 ### B. `[RENDERER]` — Moteur WebGL2, Shaders GLSL, Ombres, GI, AO, Eau, Bloom
 
 **Quand l'utiliser** : pipeline graphique, shaders, post-processing, VRAM, artefacts visuels, optimisations GPU Mali-G610 / Vulkan.
-**Ce qui divise le temps par 2** : indiquer le **secteur + instant exact** (ou URL debug `?giDebug=1`, `?aoDebug=1`, `?shadowDebug=1`, `?waterReflDebug=1`, `?shipReflDebug=2`), le **preset** (`MOBILE`/`HIGH`/`ULTRA`) et si tu veux un **A/B FPS/VRAM**.
+**Ce qui divise le temps par 2** : indiquer le **secteur + instant exact** (ou URL debug `?giDebug=1`, `?aoDebug=1`, `?shadowDebug=1`, `?waterReflDebug=1`, `?shipReflDebug=1|2|3`), le **preset** (`MOBILE`/`HIGH`/`ULTRA`) et si tu veux un **A/B FPS/VRAM**.
 
 ```text
 [RENDERER]

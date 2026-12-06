@@ -110,6 +110,8 @@ export default withMermaid(
               link: '/explanation/reflexions-eau-clapotis-contact',
             },
             { text: 'Optimisation Réflexions Eau S3 (A/B)', link: '/explanation/reflexions-eau-s3-optimisation' },
+            { text: 'Reflets 360° Arwing & Vues Debug', link: '/explanation/reflexions-vaisseau-360' },
+            { text: 'Comparaison : Réflexions Eau vs Vaisseau', link: '/explanation/comparaison-reflexions-eau-vs-vaisseau' },
             { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
             { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },

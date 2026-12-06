@@ -53,7 +53,7 @@ Avant cette décision, `scene.environment` (`src/graphics/environment.js`) étai
 
 _\* Repli automatique en `RGBA8` (`UnsignedByteType`) si `EXT_color_buffer_float` est indisponible._
 
-- Contrôle live dans `F3 → GRAPHICS` (`#set-ship-refl`, domaine `SETTING_DOMAINS.graphics`), override URL `?shipRefl=0..4`, vue debug dédiée `F3 → SYSTEM` (`#set-ship-refl-debug` / `?shipReflDebug=1` Chrome miroir isolé / `?shipReflDebug=2` Chrome + croix 6 faces cubemap / `task play:ship-reflections`), télémétrie `shipReflMode`, suivi VRAM 6 faces dans `estimateRenderTargetBytes()` (`vramAudit.js`), enregistrement `gpuManager` (`owner: 'shipReflections'`).
+- Contrôle live dans `F3 → GRAPHICS` (`#set-ship-refl`, domaine `SETTING_DOMAINS.graphics`), override URL `?shipRefl=0..4`, vues debug dédiées `F3 → SYSTEM` (`#set-ship-refl-debug` / `?shipReflDebug=1` Chrome miroir isolé / `?shipReflDebug=2` Chrome + croix 2D 6 faces / `?shipReflDebug=3` défaut `task play:ship-reflections` + **cube 3D englobant `7.4 m`** dans le monde 3D ; voir [Reflets 360° Arwing & Vues Debug](../explanation/reflexions-vaisseau-360.md)), télémétrie `shipReflMode`, suivi VRAM 6 faces dans `estimateRenderTargetBytes()` (`vramAudit.js`), enregistrement `gpuManager` (`owner: 'shipReflections'`).
 
 ### 3.4 Qualité de surface & Hangar Preview
 
@@ -65,22 +65,22 @@ _\* Repli automatique en `RGBA8` (`UnsignedByteType`) si `EXT_color_buffer_float
 - **`SHARED_SHIP_EXPLO_LIGHT_UNIFORMS` (`src/graphics/pyroVfx.js`)** : 2 slots analytiques pré-alloués (`uShipExploPosRad[2]`, `uShipExploCol[2]`) mis à jour dans `commitTopExplosionLights` à portée étendue (`<= 48 m`, 1 slot sur `MOBILE`/`PERFORMANCE`, 2 slots sur `BALANCED`/`HIGH`/`ULTRA`) couvrant les 3 palettes pyro (Kérosène ambre-or, Nova Cyan, Boss Crimson).
 - **Évaluateur PBR dédié `evalShipExploPbrLight()` (`SHIP_EXPLO_LIGHT_FRAG_PARS`)** : early-out immédiat au repos (`uShipExploPosRad[0].w <= 0.01`), Fresnel Schlick `F0 = mix(0.04, albedo, metalness)`, exposant spéculaire modulé par `material.roughness` (respecte `MATTE` / `SATIN` / `METALLIC` / `Clearcoat`) et rebond diffus modulé par `ambientOcclusion`.
 - **Injection ciblée (`src/entities/ArwingRig.js`)** :
-  - `10` matériaux PBR coque (`applyShipHullExploReflection`) : réutilise directement `vStaticShadowPos` & `vStaticShadowNorm` émis par `applyAmbientOcclusion` (`0` varying ajouté ; clés explicites `arwing-part-dmg-v2-explo-v1` et `arwing-plain-ao-explo-v1`).
-  - Verrière clearcoat (`applyCanopyExploReflection`, clé `arwing-canopy-explo-v1`) : spéculaire rasant serré (`roughness 0.06`).
+  - `10` matériaux PBR coque (`applyShipHullExploReflection`) : réutilise directement `vStaticShadowPos` & `vStaticShadowNorm` émis par `applyAmbientOcclusion` (`0` varying ajouté ; programme unifié `arwing-part-dmg-v2-explo-v1` partagé avec `plainSlateMat`/`plainBlueMat`/`plainRedMat` pour rester strictement sous le budget `<= 95` programmes compilés).
+  - Verrière clearcoat (`applyCanopyExploReflection`, programme `arwing-canopy-explo-v1`) : spéculaire rasant serré (`roughness 0.06`).
   - `hdrCyanMat` (`MeshBasicMaterial`, sans normales) reste intouché (`arwing-part-dmg-v1`).
 
 ---
 
 ## 4. Résultats Empiriques A/B (Desktop Vulkan — Intel Iris Xe, `1280×720`)
 
-Mesurés via `task perf:ship-reflections` (`scripts/bench_ship_reflections.mjs`, `2400 ms` par palier, `serve.sh` ISO) et vérifiés visuellement via `task probe:ship-reflections` (`8` PNG + screencast H.264 `6.63 s` + `0` erreur WebGL/VRAM) :
+Mesurés via `task perf:ship-reflections` (`scripts/bench_ship_reflections.mjs`, `2400 ms` par palier, `serve.sh` ISO, Parties 1+2 actives) et vérifiés visuellement via `task probe:ship-reflections` (`12` PNG + screencast H.264 + `0` erreur WebGL/VRAM) :
 
 | Preset (`OFF` → `ON`) | FPS (`↑`) | 1% Low (`↑`) | Pass Ship Refl (`↓`) | DC amortis (`↓`) | VRAM Ship Refl (`↓`) | Verdict |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `MOBILE` (`0` → `1` Eco `32 px` 1/2) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.256 ms` | `0.0 → 3.4` | `0 → 56 Ko` (`27.31 Mo` total / `42 Mo` max) | **Neutre (=) FPS / Gain visuel (+)** |
-| `BALANCED` (`0` → `2` `64 px` 1/2) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.101 ms` | `0.0 → 3.4` | `0 → 224 Ko` | **Neutre (=) FPS / Gain visuel (+)** |
-| `HIGH` (`0` → `3` `64 px` Full) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.334 ms` | `0.0 → 6.9` | `0 → 352 Ko` | **Neutre (=) FPS / Gain visuel (+)** |
-| `ULTRA` (`0` → `4` `128 px` Full) | `56.3 → 59.6` | `20.0 → 59.5` | `0.000 → 0.181 ms` | `0.0 → 6.9` | `0 → 1408 Ko` | **Progression (+) / Gain visuel (+)** |
+| `MOBILE` (`0` → `1` Eco `32 px` 1/2) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.250 ms` | `0.0 → 3.4` | `0 → 56 Ko` (`27.31 Mo` total / `42 Mo` max) | **Neutre (=) FPS / Gain visuel (+)** |
+| `BALANCED` (`0` → `2` `64 px` 1/2) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.086 ms` | `0.0 → 3.4` | `0 → 224 Ko` | **Neutre (=) FPS / Gain visuel (+)** |
+| `HIGH` (`0` → `3` `64 px` Full) | `60.0 → 60.0` | `59.5 → 59.5` | `0.000 → 0.336 ms` | `0.0 → 6.9` | `0 → 352 Ko` | **Neutre (=) FPS / Gain visuel (+)** |
+| `ULTRA` (`0` → `4` `128 px` Full) | `56.3 → 60.0` | `20.0 → 59.5` | `0.000 → 0.202 ms` | `0.0 → 6.9` | `0 → 1408 Ko` | **Progression (+) / Gain visuel (+)** |
 
 > **Statut matériel Android (Redmi Note 13 Pro+ 5G / Mali-G610)** : appareil ADB non connecté lors de cette validation — le palier `MOBILE` (`32 px` Eco, `56 Ko`, `1/2-rate`) reste **à valider sur cible réelle** via `com.brave.browser` (`120 Hz`).
 
