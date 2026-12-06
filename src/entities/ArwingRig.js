@@ -3,6 +3,7 @@ import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from '../graphics/palette.js';
 import { resolveArwingLivery } from '../core/arwingLiveries.js';
 import { applyAmbientOcclusion } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
+import { SHIP_EXPLO_LIGHT_FRAG_PARS, bindShipExploLightUniforms } from '../graphics/pyroVfx.js';
 import {
   buildLoftedHull,
   buildSweptAirfoil,
@@ -59,6 +60,72 @@ function applyArwingDamageShader(mat, uPartHealth) {
   return mat;
 }
 
+/**
+ * Injects PBR-aware dynamic pyrotechnic explosion reflections onto AO-wrapped Arwing hull materials.
+ * Reuses `vStaticShadowPos` and `vStaticShadowNorm` already emitted by `applyAmbientOcclusion` (0 extra varyings).
+ */
+function applyShipHullExploReflection(mat, cacheKey) {
+  const prevCompile = Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile') ? mat.onBeforeCompile : null;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) prevCompile.call(mat, shader, renderer);
+    bindShipExploLightUniforms(shader.uniforms);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${SHIP_EXPLO_LIGHT_FRAG_PARS}`)
+      .replace(
+        'vec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;',
+        `reflectedLight.directSpecular += evalShipExploPbrLight(
+          vStaticShadowPos,
+          normalize(vStaticShadowNorm),
+          normalize(cameraPosition - vStaticShadowPos),
+          material.diffuseColor,
+          material.metalness,
+          material.roughness,
+          ambientOcclusion
+        );
+        vec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;`
+      );
+  };
+  mat.customProgramCacheKey = () => cacheKey;
+  return mat;
+}
+
+/** Injects clearcoat specular pyrotechnic reflections onto the Arwing canopy (`glassMat`). */
+function applyCanopyExploReflection(mat) {
+  mat.onBeforeCompile = (shader) => {
+    bindShipExploLightUniforms(shader.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCanopyWPos;\nvarying vec3 vCanopyWN;')
+      .replace(
+        '#include <beginnormal_vertex>',
+        '#include <beginnormal_vertex>\nvCanopyWN = normalize(mat3(modelMatrix) * objectNormal);'
+      )
+      .replace(
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvCanopyWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nvarying vec3 vCanopyWPos;\nvarying vec3 vCanopyWN;\n${SHIP_EXPLO_LIGHT_FRAG_PARS}`
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `outgoingLight += evalShipExploPbrLight(
+          vCanopyWPos,
+          normalize(vCanopyWN),
+          normalize(cameraPosition - vCanopyWPos),
+          vec3(0.06),
+          0.18,
+          0.06,
+          1.0
+        ) * 1.15;
+        #include <opaque_fragment>`
+      );
+  };
+  mat.customProgramCacheKey = () => 'arwing-canopy-explo-v1';
+  return mat;
+}
+
 function createArwingDepthMaterial(uPartHealth) {
   const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   depthMat.onBeforeCompile = (shader) => {
@@ -77,7 +144,11 @@ function createArwingDepthMaterial(uPartHealth) {
 function createArwingMaterials(textures = {}, uPartHealth) {
   const whiteOrmh = textures.arwingWhiteOrmhMap || null;
   const blueOrmh = textures.arwingBlueOrmhMap || null;
-  const wrapDmg = (mat, suffix) => applyAmbientOcclusion(applyArwingDamageShader(mat, uPartHealth, suffix));
+  const wrapDmg = (mat, suffix) =>
+    applyShipHullExploReflection(
+      applyAmbientOcclusion(applyArwingDamageShader(mat, uPartHealth, suffix)),
+      'arwing-part-dmg-v2-explo-v1'
+    );
   return {
     whiteMat: wrapDmg(
       new THREE.MeshStandardMaterial({
@@ -142,14 +213,15 @@ function createArwingMaterials(textures = {}, uPartHealth) {
       }),
       'frame'
     ),
-    plainSlateMat: applyAmbientOcclusion(
+    plainSlateMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingSlate,
         roughness: 0.36,
         metalness: 0.42,
-      })
+      }),
+      'plainSlate'
     ),
-    plainBlueMat: applyAmbientOcclusion(
+    plainBlueMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingCobalt,
         map: textures.arwingBlueMap || null,
@@ -160,15 +232,17 @@ function createArwingMaterials(textures = {}, uPartHealth) {
         roughness: 0.42,
         metalness: 0.72,
         envMapIntensity: 0.56,
-      })
+      }),
+      'plainBlue'
     ),
-    plainRedMat: applyAmbientOcclusion(
+    plainRedMat: wrapDmg(
       new THREE.MeshStandardMaterial({
         color: SURFACE_HEX.arwingRed,
         emissive: SURFACE_HEX.arwingRedEmissive,
         roughness: 0.3,
         metalness: 0.14,
-      })
+      }),
+      'plainRed'
     ),
     charredStubMat: applyAmbientOcclusion(
       new THREE.MeshStandardMaterial({
@@ -179,17 +253,19 @@ function createArwingMaterials(textures = {}, uPartHealth) {
       })
     ),
     stubEmberMat: new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.fbCore) }),
-    glassMat: new THREE.MeshPhysicalMaterial({
-      color: SURFACE_HEX.arwingGlass,
-      roughness: 0.06,
-      metalness: 0.14,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      envMapIntensity: 1.6,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-    }),
+    glassMat: applyCanopyExploReflection(
+      new THREE.MeshPhysicalMaterial({
+        color: SURFACE_HEX.arwingGlass,
+        roughness: 0.06,
+        metalness: 0.14,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.6,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      })
+    ),
     hdrCyanMat: applyArwingDamageShader(
       new THREE.MeshBasicMaterial({ color: hdrColor(FACTION_ENERGY.arwingEngine) }),
       uPartHealth,

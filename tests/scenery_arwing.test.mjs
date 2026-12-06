@@ -33,7 +33,8 @@ test('createArwingRig builds 3-tier hierarchy, GPU part masking, fracture stubs,
     m.material.onBeforeCompile(sh);
     assert.ok(sh.vertexShader.includes('uPartHealth'));
     assert.ok(sh.fragmentShader.includes('vPartHealth'));
-    assert.equal(m.material.customProgramCacheKey(), 'arwing-part-dmg-v1');
+    const expectedKey = m.material.isMeshBasicMaterial ? 'arwing-part-dmg-v1' : 'arwing-part-dmg-v2-explo-v1';
+    assert.equal(m.material.customProgramCacheKey(), expectedKey);
   }
   const depthSh = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>' };
   rig.rollSpinPivot.children[0].customDepthMaterial.onBeforeCompile(depthSh);

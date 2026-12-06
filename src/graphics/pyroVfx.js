@@ -49,11 +49,17 @@ export const SHARED_BLAST_WAVE_STATE = {
 /**
  * Shared global explosion dynamic light uniforms (Lot Pyro-3A, 0 Three.js PointLights, 0 GC).
  * Updated each frame by `syncPyroBatches` with the top-2 strongest active explosions and bound
- * into water (`environment.js`) and scene shaders for live specular reflections & diffuse bounce.
+ * into water (`environment.js`) and Arwing hull/canopy (`ArwingRig.js`) for live reflections.
  */
 export const SHARED_EXPLO_LIGHT_UNIFORMS = {
   uExploLightPosRad: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] },
   uExploLightCol: { value: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)] },
+};
+
+/** Extended-range top-2 explosion light uniforms dedicated to Arwing PBR hull & canopy reflections (0 GC). */
+export const SHARED_SHIP_EXPLO_LIGHT_UNIFORMS = {
+  uShipExploPosRad: { value: [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] },
+  uShipExploCol: { value: [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)] },
 };
 
 /** Binds the 2 shared dynamic explosion light uniforms into any Three.js ShaderMaterial / onBeforeCompile. */
@@ -62,6 +68,54 @@ export function bindExploLightUniforms(uniforms) {
   uniforms.uExploLightPosRad = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad;
   uniforms.uExploLightCol = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol;
 }
+
+/** Binds the 2 shared Arwing hull/canopy explosion reflection uniforms (0 GC). */
+export function bindShipExploLightUniforms(uniforms) {
+  if (!uniforms) return;
+  uniforms.uShipExploPosRad = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad;
+  uniforms.uShipExploCol = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploCol;
+}
+
+/** PBR-aware GLSL fragment evaluator for top-2 dynamic pyro reflections on Arwing hull & clearcoat canopy (early-outs when idle). */
+export const SHIP_EXPLO_LIGHT_FRAG_PARS = /* glsl */ `
+uniform vec4 uShipExploPosRad[2];
+uniform vec3 uShipExploCol[2];
+
+vec3 evalShipExploPbrLight(vec3 worldPos, vec3 surfN, vec3 viewDir, vec3 albedo, float metalness, float roughness, float ao) {
+  if (uShipExploPosRad[0].w <= 0.01) return vec3(0.0);
+  vec3 acc = vec3(0.0);
+  float r = clamp(roughness, 0.06, 1.0);
+  float shininess = mix(96.0, 6.0, r * r);
+  float specNorm = mix(1.55, 0.24, r);
+  vec3 diffCol = albedo * (1.0 - metalness);
+  vec3 specF0 = mix(vec3(0.04), albedo, metalness);
+  for (int i = 0; i < 2; i++) {
+    float rad = uShipExploPosRad[i].w;
+    if (rad <= 0.01) break;
+    vec3 toL = uShipExploPosRad[i].xyz - worldPos;
+    float d2 = dot(toL, toL);
+    float r2 = rad * rad;
+    if (d2 >= r2) continue;
+    float invD = inversesqrt(max(0.001, d2));
+    float d = d2 * invD;
+    vec3 L = toL * invD;
+    float att = clamp(1.0 - d / rad, 0.0, 1.0);
+    att *= att;
+    float ndl = max(dot(surfN, L), 0.0);
+    float wrapNdl = clamp((dot(surfN, L) + 0.18) / 1.18, 0.0, 1.0);
+    if (wrapNdl <= 0.001) continue;
+    vec3 H = normalize(L + viewDir);
+    float nh = max(dot(surfN, H), 0.0);
+    float vh = max(dot(viewDir, H), 0.0);
+    float fPow = 1.0 - vh;
+    float fPow2 = fPow * fPow;
+    vec3 F = specF0 + (1.0 - specF0) * (fPow2 * fPow2 * fPow);
+    float spec = pow(nh, shininess) * specNorm * ndl;
+    acc += uShipExploCol[i] * att * (diffCol * (0.62 * ao * wrapNdl) + F * spec);
+  }
+  return acc;
+}
+`;
 
 /** GLSL fragment snippet evaluating top-2 dynamic explosion light diffuse + water sheen (0-pow fast path, early-outs on dry land or idle). */
 export const EXPLO_LIGHT_FRAG_PARS = /* glsl */ `
@@ -903,6 +957,8 @@ function commitTopExplosionLights(uniforms, singleLightOcean = false) {
   const colArr = uniforms.uLightCol.value;
   const sharedPos = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad.value;
   const sharedCol = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value;
+  const shipPos = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad.value;
+  const shipCol = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploCol.value;
   for (let i = 0; i < PYRO_MAX_LIGHTS; i++) {
     const l = _topLights[i];
     const activeRad = l.str > 0.02 ? l.rad : 0;
@@ -915,6 +971,9 @@ function commitTopExplosionLights(uniforms, singleLightOcean = false) {
     const oceanRad = singleLightOcean && i > 0 ? 0 : Math.min(24, activeRad * 1.25);
     sharedPos[i].set(l.x, l.y, l.z, oceanRad);
     sharedCol[i].set(r * 0.55, g * 0.55, b * 0.55);
+    const shipRad = singleLightOcean && i > 0 ? 0 : Math.min(48, activeRad * 2.1);
+    shipPos[i].set(l.x, l.y, l.z, shipRad);
+    shipCol[i].set(r * 1.25, g * 1.25, b * 1.25);
   }
 }
 
