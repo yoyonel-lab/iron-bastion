@@ -98,6 +98,10 @@ export default withMermaid(
               text: 'Soleil HDR & Optique Atmosphérique (AAA)',
               link: '/explanation/soleil-hdr-et-optique-atmospherique',
             },
+            {
+              text: 'Ciel & Nuages Panoramiques 2.5D (360°)',
+              link: '/explanation/ciel-et-nuages-panoramiques-2-5d',
+            },
             { text: 'Ambient Occlusion PBR (3 Couches)', link: '/explanation/ambient-occlusion-pbr' },
             { text: 'Ombres Portées (Static & Boss Shadows)', link: '/explanation/static-shadows' },
             {
@@ -118,7 +122,10 @@ export default withMermaid(
             { text: 'Architecture UI & Perf Blink', link: '/explanation/architecture-ui-et-perf-blink' },
             { text: 'Cartographie ST4D (Ω)', link: '/explanation/cartographie-spatiotemporelle' },
             { text: 'Placement Sondes GI (Ω & Métriques)', link: '/explanation/placement-sondes-gi-omega' },
-            { text: 'GI : Calcul Ambient Cube & Stockage IBGI v2', link: '/explanation/gi-ambient-cube-calcul-et-stockage' },
+            {
+              text: 'GI : Calcul Ambient Cube & Stockage IBGI v2',
+              link: '/explanation/gi-ambient-cube-calcul-et-stockage',
+            },
             { text: 'Collisions & Debug ST4D', link: '/explanation/collisions-et-debug-st4d' },
             { text: 'Machine à États (FSM SSOT)', link: '/explanation/machine-a-etats-fsm' },
             { text: 'Audit Modes & FSM de Session', link: '/explanation/architecture-modes-et-fsm-session' },
@@ -188,6 +195,10 @@ export default withMermaid(
             {
               text: 'ADR-0015 · Reflets Dynamiques 360° Arwing',
               link: '/adr/0015-reflets-dynamiques-360-arwing-cubemap-mipmaps',
+            },
+            {
+              text: 'ADR-0016 · Ciel & Nuages Panoramiques 2.5D',
+              link: '/adr/0016-ciel-nuages-panoramiques-2-5d',
             },
           ],
         },
