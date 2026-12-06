@@ -2,6 +2,19 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.8.0] - 2026-12-06
+
+### Features
+
+- **vfx**: volumetric PBR pyrotechnics pipeline (Lots Pyro-1..3) (#53) (`40c7fb8`)
+
+### Documentation
+
+- **gi**: document Ambient Cube (HL2) lighting, IBGI v2 binary format, and 4-fetch GPU storage (#49) (`6eb013b`)
+
+### Other Changes
+
+- **deps**: upgrade Three.js to 0.187.0, ESLint stack, and patch minimatch CVE (#50) (`d57369d`)
 ## [0.7.1] - 2026-12-04
 
 ### Performance
