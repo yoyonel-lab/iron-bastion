@@ -9,6 +9,13 @@ import { createWaterReflectionSystem } from '../src/graphics/waterReflections.js
 import { buildCubeMipDescriptors, createShipReflectionSystem } from '../src/graphics/shipReflections.js';
 import { estimateRenderTargetBytes, auditGpuResources } from '../src/graphics/vramAudit.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
+import {
+  SHARED_SHIP_EXPLO_LIGHT_UNIFORMS,
+  bindShipExploLightUniforms,
+  SHIP_EXPLO_LIGHT_FRAG_PARS,
+  createPyroBatches,
+  syncPyroBatches,
+} from '../src/graphics/pyroVfx.js';
 
 function createMockRenderer({ halfFloat = true } = {}) {
   let currentRT = null;
@@ -124,8 +131,10 @@ test('createShipReflectionSystem initializes full 6-face capture, time-slices 1 
   arwing.shipRoot.updateMatrixWorld(true);
   waterRefl.registerArwingProxy(arwing);
 
+  const debugScene = new THREE.Scene();
   const shipRefl = createShipReflectionSystem({
     renderer,
+    scene: debugScene,
     waterReflections: waterRefl,
     settings: { shipReflectionMode: 3 },
   });
@@ -288,8 +297,10 @@ test('Ship reflection debug view toggles Mirror Chrome Isolate (mode 1) and Cube
   const origMetal = sampleMat.metalness;
   const origColor = sampleMat.color.getHex();
 
+  const debugScene = new THREE.Scene();
   const shipRefl = createShipReflectionSystem({
     renderer,
+    scene: debugScene,
     waterReflections: waterRefl,
     settings: { shipReflectionMode: 3 },
   });
@@ -316,8 +327,16 @@ test('Ship reflection debug view toggles Mirror Chrome Isolate (mode 1) and Cube
   shipRefl.renderDebugOverlay(renderer);
   assert.equal(renderer.renderCalls.length, 1);
 
-  // Mode 0: lossless restore of latest livery (STAR_WOLF METALLIC)
+  // Mode 3: Chrome + 3D World Enclosing Cube Cage + Cross
+  shipRefl.setDebug(3);
+  assert.equal(shipRefl.getDebugMode(), 3);
+  const cubeCage = debugScene.getObjectByName('shipReflDebugWorldCube');
+  assert.ok(cubeCage, 'Expected lazy 3D enclosing cubemap cube in scene');
+  assert.equal(cubeCage.visible, true);
+
+  // Mode 0: lossless restore of latest livery (STAR_WOLF METALLIC) and hide 3D cube
   shipRefl.setDebug(0);
+  assert.equal(cubeCage.visible, false);
   assert.equal(shipRefl.getDebugMode(), 0);
   assert.notEqual(sampleMat.roughness, 0.0);
   assert.notEqual(sampleMat.color.getHex(), 0xffffff);
@@ -401,4 +420,109 @@ test('createShipReflectionSystem covers edge branches: shipRoot-only rig, coordi
 
   shipRefl.dispose();
   waterRefl.dispose();
+});
+
+test('Part 2: Arwing hull + canopy bind SHARED_SHIP_EXPLO_LIGHT_UNIFORMS cleanly without breaking hdrCyanMat', () => {
+  const uniforms = {};
+  bindShipExploLightUniforms(uniforms);
+  assert.equal(uniforms.uShipExploPosRad, SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad);
+  assert.equal(uniforms.uShipExploCol, SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploCol);
+  assert.doesNotThrow(() => bindShipExploLightUniforms(null));
+  assert.ok(SHIP_EXPLO_LIGHT_FRAG_PARS.includes('evalShipExploPbrLight'));
+
+  const scene = new THREE.Scene();
+  const batchSet = createPyroBatches(scene, {});
+  const colors = {
+    fbCore: new THREE.Color(0xffaa33),
+    ricCore: new THREE.Color(0xffeeaa),
+    fbShock: new THREE.Color(0xffcc66),
+    ricShock: new THREE.Color(0xffffff),
+  };
+  const cam = { position: new THREE.Vector3(0, 6, 10) };
+  const mkFb = (x, y, z, scale, age, palette) => ({
+    group: { visible: true, position: new THREE.Vector3(x, y, z), scale: new THREE.Vector3(scale, scale, scale) },
+    age,
+    life: 1.2,
+    isRicochet: false,
+    noShock: false,
+    palette,
+    coreScale: 1.2,
+    coreOpacity: 0.9,
+    coreColor: new THREE.Color(0xffaa33),
+    shockScale: 2.0,
+    shockAge: 0.1,
+    shockOpacity: 0.5,
+    shockColor: new THREE.Color(0xffcc66),
+    puffOpacity: 0.9,
+    puffCount: 0,
+    puffs: [],
+  });
+  const pool = {
+    activeCount: 2,
+    activeIndices: [0, 1],
+    slots: [mkFb(6, 5, -4, 3.0, 0.06, 0), mkFb(-8, 6, -12, 2.2, 0.08, 1)],
+  };
+  syncPyroBatches(batchSet, pool, colors, cam, 0, 'HIGH');
+  const posArr = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad.value;
+  const colArr = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploCol.value;
+  assert.ok(posArr[0].w > 24 && posArr[0].w <= 48, `Expected extended ship radius >24m, got ${posArr[0].w}`);
+  assert.ok(posArr[1].w > 0, 'Expected 2nd ship explosion light active on HIGH');
+  assert.ok(colArr[0].x > colArr[0].z, 'Expected warm orange Kerosene palette on slot 0');
+  assert.ok(colArr[1].z > colArr[1].x, 'Expected cool Nova Cyan palette on slot 1');
+
+  syncPyroBatches(batchSet, pool, colors, cam, 0, 'MOBILE');
+  assert.ok(posArr[0].w > 0);
+  assert.equal(posArr[1].w, 0);
+
+  syncPyroBatches(batchSet, { activeCount: 0, activeIndices: [], slots: [] }, colors, cam, 0, 'HIGH');
+  assert.equal(posArr[0].w, 0);
+  assert.equal(posArr[1].w, 0);
+
+  const arwing = createArwingRig({});
+  let dmgCompiled = false;
+  let canopyCompiled = false;
+  let basicHasNoExplo = true;
+
+  arwing.shipRoot.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mat = obj.material;
+    const progId = mat.customProgramCacheKey?.() || '';
+    if (progId === 'arwing-part-dmg-v2-explo-v1' && !dmgCompiled) {
+      const sh = {
+        uniforms: {},
+        vertexShader:
+          '#include <common>\n#include <begin_vertex>\n#include <project_vertex>\n#include <fog_vertex>',
+        fragmentShader:
+          '#include <common>\n#include <metalnessmap_fragment>\n#include <lights_physical_fragment>\n#include <aomap_fragment>\nvec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;\n#include <opaque_fragment>',
+      };
+      mat.onBeforeCompile(sh, null);
+      assert.equal(sh.uniforms.uShipExploPosRad, SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad);
+      assert.ok(sh.fragmentShader.includes('evalShipExploPbrLight'));
+      dmgCompiled = true;
+    } else if (progId === 'arwing-canopy-explo-v1' && !canopyCompiled) {
+      const sh = {
+        uniforms: {},
+        vertexShader: '#include <common>\n#include <beginnormal_vertex>\n#include <project_vertex>',
+        fragmentShader: '#include <common>\n#include <opaque_fragment>',
+      };
+      mat.onBeforeCompile(sh, null);
+      assert.equal(sh.uniforms.uShipExploPosRad, SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad);
+      assert.ok(sh.vertexShader.includes('vCanopyWPos'));
+      assert.ok(sh.fragmentShader.includes('evalShipExploPbrLight'));
+      canopyCompiled = true;
+    } else if (mat.isMeshBasicMaterial && progId === 'arwing-part-dmg-v1') {
+      const sh = {
+        uniforms: {},
+        vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>',
+        fragmentShader: '#include <common>\n#include <opaque_fragment>',
+      };
+      mat.onBeforeCompile(sh, null);
+      if (sh.fragmentShader.includes('evalShipExploPbrLight') || sh.vertexShader.includes('objectNormal')) {
+        basicHasNoExplo = false;
+      }
+    }
+  });
+  assert.equal(dmgCompiled, true);
+  assert.equal(canopyCompiled, true);
+  assert.equal(basicHasNoExplo, true);
 });

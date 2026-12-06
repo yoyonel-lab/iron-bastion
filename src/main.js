@@ -653,7 +653,7 @@ function applyUrlGraphicOverrides(urlParams, settings, gfx) {
   }
   const shipReflDebugParam = urlParams.get('shipReflDebug');
   if (shipReflDebugParam !== null) {
-    gfx.setShipReflDebug(Math.max(0, Math.min(2, Number.parseInt(shipReflDebugParam, 10) || 1)));
+    gfx.setShipReflDebug(Math.max(0, Math.min(3, Number.parseInt(shipReflDebugParam, 10) || 1)));
   }
   const aaOverride = parseAaUrlOverride(urlParams.get('aa'));
   if (aaOverride) {

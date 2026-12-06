@@ -2,7 +2,7 @@
 
 - **Statut** : Accepté
 - **Date** : 2026-12-06
-- **Portée** : `src/graphics/shipReflections.js`, `src/graphics/waterReflections.js`, `src/entities/ArwingRig.js`, `src/graphics/textures.js`, `src/graphics/shipPreview.js`, `src/graphics/GraphicEngine.js`, `src/graphics/vramAudit.js`, `src/core/gpuBudgets.js`, `src/core/settings.js`, `src/core/settingsStore.js`, `src/ui/settingsPanel.js`, `index.html`, `scripts/probe_ship_reflections.mjs`, `scripts/bench_ship_reflections.mjs`
+- **Portée** : `src/graphics/shipReflections.js`, `src/graphics/waterReflections.js`, `src/graphics/pyroVfx.js`, `src/entities/ArwingRig.js`, `src/graphics/textures.js`, `src/graphics/shipPreview.js`, `src/graphics/GraphicEngine.js`, `src/graphics/vramAudit.js`, `src/core/gpuBudgets.js`, `src/core/settings.js`, `src/core/settingsStore.js`, `src/ui/settingsPanel.js`, `index.html`, `scripts/probe_ship_reflections.mjs`, `scripts/bench_ship_reflections.mjs`
 
 ---
 
@@ -60,6 +60,15 @@ _\* Repli automatique en `RGBA8` (`UnsignedByteType`) si `EXT_color_buffer_float
 - **RoughnessMap calibrée** (`src/graphics/textures.js` + `src/entities/ArwingRig.js`) : canal G de `arwingWhiteOrmhMap` (`[0.78..1.0]`) et `arwingBlueOrmhMap` (`[0.74..1.0]`) recalibré en facteur multiplicatif à variations inter-panneaux + joints mats (`1.0`) puis branché sur `whiteMat`, `blueMat`, `plainBlueMat` (`+0 Ko` VRAM) sans dénaturer `MATTE` / `SATIN` / `METALLIC`.
 - **Hangar Studio IBL** (`src/graphics/shipPreview.js`) : PMREM studio 64 px (2 softboxes + sol hangar) généré paresseusement à l'ouverture de l'onglet `SHIP`.
 
+### 3.5 Partie 2 — Reflets & Éclairage Dynamique Pyrotechnique sur Coque & Verrière (`0` FBO, `0` DC, `0` VRAM, `0` GC)
+
+- **`SHARED_SHIP_EXPLO_LIGHT_UNIFORMS` (`src/graphics/pyroVfx.js`)** : 2 slots analytiques pré-alloués (`uShipExploPosRad[2]`, `uShipExploCol[2]`) mis à jour dans `commitTopExplosionLights` à portée étendue (`<= 48 m`, 1 slot sur `MOBILE`/`PERFORMANCE`, 2 slots sur `BALANCED`/`HIGH`/`ULTRA`) couvrant les 3 palettes pyro (Kérosène ambre-or, Nova Cyan, Boss Crimson).
+- **Évaluateur PBR dédié `evalShipExploPbrLight()` (`SHIP_EXPLO_LIGHT_FRAG_PARS`)** : early-out immédiat au repos (`uShipExploPosRad[0].w <= 0.01`), Fresnel Schlick `F0 = mix(0.04, albedo, metalness)`, exposant spéculaire modulé par `material.roughness` (respecte `MATTE` / `SATIN` / `METALLIC` / `Clearcoat`) et rebond diffus modulé par `ambientOcclusion`.
+- **Injection ciblée (`src/entities/ArwingRig.js`)** :
+  - `10` matériaux PBR coque (`applyShipHullExploReflection`) : réutilise directement `vStaticShadowPos` & `vStaticShadowNorm` émis par `applyAmbientOcclusion` (`0` varying ajouté ; clés explicites `arwing-part-dmg-v2-explo-v1` et `arwing-plain-ao-explo-v1`).
+  - Verrière clearcoat (`applyCanopyExploReflection`, clé `arwing-canopy-explo-v1`) : spéculaire rasant serré (`roughness 0.06`).
+  - `hdrCyanMat` (`MeshBasicMaterial`, sans normales) reste intouché (`arwing-part-dmg-v1`).
+
 ---
 
 ## 4. Résultats Empiriques A/B (Desktop Vulkan — Intel Iris Xe, `1280×720`)
@@ -79,5 +88,4 @@ Mesurés via `task perf:ship-reflections` (`scripts/bench_ship_reflections.mjs`,
 
 ## 5. Invariants & Suivi
 
-- **Tests unitaires** (`tests/ship_reflections.test.mjs`) : verrouillage des 5 paliers `GPU_SHIP_REFL_BUDGETS`, `buildCubeMipDescriptors`, estimation VRAM 6 faces, cycle initial 6 faces + time-slicing 1 face/frame + mipmap sur face 5, masquage auto-occlusion, pause Photo Orbit, fallback `UnsignedByteType` et zéro warning `PASS_GEO_EXTRA_ATTRS`.
-- **Étape ultérieure (hors périmètre ADR-0015)** : intégration des flashs/explosions pyro analytiques sur la coque & verrière en lot séparé.
+- **Tests unitaires** (`tests/ship_reflections.test.mjs`) : verrouillage des 5 paliers `GPU_SHIP_REFL_BUDGETS`, `buildCubeMipDescriptors`, estimation VRAM 6 faces, cycle initial 6 faces + time-slicing 1 face/frame + mipmap sur face 5, masquage auto-occlusion, pause Photo Orbit, fallback `UnsignedByteType`, zéro warning `PASS_GEO_EXTRA_ATTRS`, liaison 0-GC `SHARED_SHIP_EXPLO_LIGHT_UNIFORMS` (`<= 48 m`, cap 1 slot `MOBILE`) et compilation sûre coque + verrière sans toucher `hdrCyanMat`.

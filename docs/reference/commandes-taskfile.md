@@ -13,7 +13,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task play:aa`                | Lancer le jeu en vue Debug Anti-Aliasing (`MODE=split\|edges\|spec`, défaut `split`, `?aaDebug=...`)                                          |
 | `task play:shadows`           | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur)                                               |
 | `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`)                                                              |
-| `task play:ship-reflections`  | Lancer le jeu en vue Debug Reflets Vaisseau (`?shipReflDebug=2` : Chrome miroir isolé + croix 6 faces cubemap)                                |
+| `task play:ship-reflections`  | Lancer le jeu en vue Debug Reflets Vaisseau (`MODE=1` Chrome, `2` +Croix 2D 6 faces, `3` défaut +Cube 3D englobant dans le monde)              |
 | `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`)                                                           |
 | `task play:shadow-debug`      | Ouvrir le Shadow Inspector in-game `F6` (`?shadowInspector=1&noattract=1`, horloge, 3e caméra, frustums, Depth PiP & Micro-Patchs fullscreen) |
 | `task play:gi`                | Lancer le jeu directement en vue Debug GI Irradiance RGB (`?giDebug=1`)                                                                       |

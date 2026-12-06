@@ -82,6 +82,81 @@ function createDebugCrossOverlay() {
   return { scene, camera, geo, mat, uniforms };
 }
 
+const CUBE_3D_VERT = `
+  varying vec3 vCubeDir;
+  void main() {
+    vCubeDir = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const CUBE_3D_FRAG = `
+  uniform samplerCube uCubeMap;
+  uniform float uHasCube;
+  varying vec3 vCubeDir;
+  void main() {
+    vec3 a = abs(vCubeDir);
+    float m = max(a.x, max(a.y, a.z));
+    vec3 n = a / max(0.0001, m);
+    float edge2 = a.x >= m - 0.001 ? max(n.y, n.z) : (a.y >= m - 0.001 ? max(n.x, n.z) : max(n.x, n.y));
+    if (edge2 > 0.965) {
+      vec3 axisCol = a.x >= m - 0.001 ? vec3(1.0, 0.38, 0.32) : (a.y >= m - 0.001 ? vec3(0.32, 0.96, 0.56) : vec3(0.28, 0.78, 1.0));
+      gl_FragColor = vec4(axisCol, 0.95);
+      return;
+    }
+    vec3 dir = normalize(vCubeDir);
+    vec3 colRgb = uHasCube > 0.5 ? textureLod(uCubeMap, dir, 0.0).rgb : vec3(0.08, 0.12, 0.18);
+    colRgb = colRgb / (vec3(1.0) + colRgb);
+    colRgb = pow(clamp(colRgb, 0.0, 1.0), vec3(1.0 / 2.2));
+    gl_FragColor = vec4(colRgb, 0.84);
+  }
+`;
+
+function createDebugWorldCube(targetScene) {
+  const size = 7.4;
+  const geo = new THREE.BoxGeometry(size, size, size);
+  const edgeGeo = new THREE.EdgesGeometry(geo);
+  geo.deleteAttribute('normal');
+  geo.deleteAttribute('uv');
+  const uniforms = {
+    uCubeMap: { value: null },
+    uHasCube: { value: 0.0 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: CUBE_3D_VERT,
+    fragmentShader: CUBE_3D_FRAG,
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+  });
+  mat.customProgramCacheKey = () => 'ship-refl-debug-3dcube-v1';
+
+  const group = new THREE.Group();
+  group.name = 'shipReflDebugWorldCube';
+  group.visible = false;
+  group.userData.gpuOwner = 'shipReflections';
+
+  const boxMesh = new THREE.Mesh(geo, mat);
+  boxMesh.frustumCulled = false;
+  boxMesh.renderOrder = 55;
+  group.add(boxMesh);
+
+  const wireMat = new THREE.LineBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const wire = new THREE.LineSegments(edgeGeo, wireMat);
+  wire.frustumCulled = false;
+  wire.renderOrder = 56;
+  group.add(wire);
+
+  targetScene?.add?.(group);
+  return { group, geo, mat, edgeGeo, wireMat, uniforms };
+}
+
 /**
  * Builds mipmap dimension descriptors for a hardware-mipmapped WebGL2 CubeTexture so
  * Three.js r187 treats it as a native `ENVMAP_TYPE_PMREM` cube sampler (`textureLod`)
@@ -120,7 +195,7 @@ function estimateCubeVramKB(size, halfFloat) {
  *   only on face 5 completion) into a compact WebGLCubeRenderTarget (`32px`/`64px`/`128px`).
  * - Applies exclusively to Arwing PBR hull & canopy materials via `arwing.setEnvMap(tex)`.
  */
-export function createShipReflectionSystem({ renderer, waterReflections = null, settings = null }) {
+export function createShipReflectionSystem({ renderer, scene = null, waterReflections = null, settings = null }) {
   let activeSpec = resolveShipReflectionBudget(settings);
   let cubeRT = null;
   let cubeCam = null;
@@ -136,6 +211,7 @@ export function createShipReflectionSystem({ renderer, waterReflections = null, 
   let activeMaxLod = 0;
   let debugMode = 0;
   let debugOverlay = null;
+  let debugWorldCube = null;
 
   const stats = {
     enabled: false,
@@ -227,11 +303,27 @@ export function createShipReflectionSystem({ renderer, waterReflections = null, 
     return true;
   }
 
+  function syncDebugWorldCube(arwing) {
+    if (debugMode < 3) {
+      if (debugWorldCube) debugWorldCube.group.visible = false;
+      return;
+    }
+    if (!scene) return;
+    if (!debugWorldCube) debugWorldCube = createDebugWorldCube(scene);
+    const hasPos = resolveProbePosition(arwing || boundArwing);
+    debugWorldCube.group.visible = Boolean(hasPos);
+    if (!hasPos) return;
+    debugWorldCube.group.position.copy(_probePos);
+    debugWorldCube.uniforms.uCubeMap.value = rtInitialized && cubeRT ? cubeRT.texture : null;
+    debugWorldCube.uniforms.uHasCube.value = rtInitialized && cubeRT ? 1.0 : 0.0;
+  }
+
   function setDebug(mode) {
-    const next = Math.max(0, Math.min(2, Number.parseInt(mode, 10) || 0));
+    const next = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
     debugMode = next;
     stats.debug = next;
     boundArwing?.setReflectionDebug?.(next >= 1);
+    syncDebugWorldCube(boundArwing);
   }
 
   function renderDebugOverlay(rend = renderer) {
@@ -270,6 +362,14 @@ export function createShipReflectionSystem({ renderer, waterReflections = null, 
       debugOverlay.geo.dispose();
       debugOverlay.mat.dispose();
       debugOverlay = null;
+    }
+    if (debugWorldCube) {
+      scene?.remove?.(debugWorldCube.group);
+      debugWorldCube.geo.dispose();
+      debugWorldCube.mat.dispose();
+      debugWorldCube.edgeGeo.dispose();
+      debugWorldCube.wireMat.dispose();
+      debugWorldCube = null;
     }
   }
 
@@ -382,6 +482,7 @@ export function createShipReflectionSystem({ renderer, waterReflections = null, 
     const plan = decideCaptureMode(state, forceFull);
     if (plan.skip) {
       resetIdleStats(rtInitialized);
+      syncDebugWorldCube(targetArwing);
       return;
     }
 
@@ -426,6 +527,7 @@ export function createShipReflectionSystem({ renderer, waterReflections = null, 
     proxyHandle.restore();
     stats.active = rtInitialized;
     stats.lastPassMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
+    syncDebugWorldCube(targetArwing);
   }
 
   ensureTarget();
