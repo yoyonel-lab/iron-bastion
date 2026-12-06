@@ -55,23 +55,24 @@ Adopter une architecture **Panoramique Photographique 2.5D Double-Couche Seamles
 1. **Atlas panoramiques 360° pré-composités sans halo (`assets/clouds/`)** :
    - **Full (`2048×512`, `189.9 Ko` WebP, `5.33 Mo` VRAM RGBA8 mipmappé)** : utilisé en `BALANCED` / `HIGH` / `ULTRA`.
    - **Lite (`1024×256`, `75.9 Ko` WebP, `1.33 Mo` VRAM RGBA8 mipmappé)** : utilisé en `MOBILE` / `PERFORMANCE` (et garde `TBDR_MOBILE`).
-   - Pipeline offline de préparation : détourage par différence chromatique + décontamination du bleu de ciel résiduel + recadrage serré (`getbbox()`) supprimant toute bande vide à la base (éliminant la coupure horizontale au-dessus du pont S2 Red Canyon) + composition cyclique 360° + **dilatation RGB périodique 6 passes** dans les pixels `alpha = 0` garantissant des mipmaps 100 % exempts de franges sombres ou bleutées.
-2. **Échantillonnage `textureGrad` anti-couture `±π` (`sampleCloudPanoBand`)** :
-   - La coordonnée azimutale `u = atan(dir.z, dir.x) / 2π + 0.5` présente une discontinuité de `-1` à `+1` à `x < 0, z = 0`. Sans garde, les dérivées matérielles `dFdx/dFdy` sélectionnent le niveau mip maximal (`1×1`), créant une ligne verticale visible.
-   - `sampleCloudPanoBand` calcule analytiquement les dérivées continues via la coordonnée vectorielle continue `dir.xz` (`du = vec2(dFdx(u_cont), dFdy(u_cont))` corrigées par wrap `fract(du + 0.5) - 0.5`) et appelle `textureGrad(uCloudPanoTex, uv, ddx, ddy)` : **0 couture sur 360°**, y compris en Mode Photo et réflexions `CubeCamera`.
+   - Pipeline offline reproductible (`scripts/build_cloud_pano.py`) : détourage par différence chromatique + décontamination du bleu de ciel résiduel + recadrage serré (`getbbox()`) supprimant toute bande vide à la base (éliminant la coupure horizontale au-dessus du pont S2 Red Canyon) + composition cyclique 360° + **dilatation RGB périodique 6 passes** dans les pixels `alpha = 0` garantissant des mipmaps 100 % exempts de franges sombres ou bleutées.
+2. **Échantillonnage `textureGrad` anti-couture `±π` (`sampleCloudPanoBand`) & filtrage anisotrope** :
+   - La coordonnée azimutale `uRaw = atan(dir.x, -dir.z) / 2π + 0.5 + drift` subit une discontinuité de `1.0` à la couture `±π` (et lors du wrap `fract`). Sans garde, les dérivées matérielles `dFdx/dFdy` sélectionnent le niveau mip maximal (`1×1`), créant une ligne verticale visible.
+   - `sampleCloudPanoBand` sélectionne la **dérivée horizontale de moindre amplitude entre `uRaw` et sa version déphasée d'un demi-tour `fract(uRaw + 0.5)`** (`dudx = abs(dFdx(uRaw)) < abs(dFdx(fract(uRaw + 0.5))) ? dFdx(uRaw) : dFdx(fract(uRaw + 0.5))`, idem en `Y`) puis appelle `textureGrad(uCloudPano, vec2(u, v), vec2(dudx, dFdx(v)), vec2(dudy, dFdy(v)))` : **0 couture sur 360°**, y compris en Mode Photo et réflexions `CubeCamera`.
+   - Filtrage anisotrope matériel calibré par palier (`anisotropy`: `1×` en `LITE`, `2×` en `HIGH`, `4×` en `ULTRA`, borné à `renderer.capabilities.getMaxAnisotropy()`) pour préserver la netteté du mur cumulus sous incidence rasante à l'horizon.
 3. **Deux bandes 2.5D en parallaxe + voile cirrus zénithal** :
    - **Bande 0 (Mur cumulus lointain)** : ancrée bas sur l'horizon (`lvFar = (y + 0.015) / 0.41`) afin que les bases nuageuses reposent organiquement derrière les falaises, piliers et mesas S1/S2/S3, dérive lente.
-   - **Bande 1 (Cumulus médians/hauts)** : décalage azimutal + vitesse de dérive `2.5×` supérieure, donnant une profondeur 2.5D continue sans aucun popping, sans wrap de géométrie et sans tri alpha.
-   - **Plafond Cirrus (`evalHighCirrusCeiling`)** : voiles de haute altitude doux au zénith (`y > 0.28`), complétant le dôme au-dessus du vaisseau.
+   - **Bande 1 (Cumulus médians/hauts)** : décalage azimutal (`+0.37`) + vitesse de dérive `2.5×` supérieure, donnant une profondeur 2.5D continue sans aucun popping, sans wrap de géométrie et sans tri alpha.
+   - **Plafond Cirrus (`evalHighCirrusCeiling`)** : voiles de haute altitude doux au-dessus de `dir.y > 0.14` (fondu `smoothstep(0.14, 0.42, dir.y)`, actif à partir de `uCloudMode > 1.5`), enrichis d'une **3e octave haute fréquence** en `ULTRA` (`uCloudMode > 2.5`).
 4. **Éclairage solaire dynamique, palettes S1/S2/S3 & couplage Océan/Soleil** :
-   - `gradeCloudPanoRgb` module la luminance pré-sculptée des photos par le produit scalaire directionnel avec `SUN_DIR` (liséré argenté / forward scattering HG côté soleil, ombres bleutées/chaudes cohérentes par biome S1 Océan, S2 Red Canyon, S3 Amazonie).
+   - `gradeCloudPanoRgb` module la luminance pré-sculptée des photos par le produit scalaire directionnel avec `SUN_DIR` (liséré argenté / forward scattering HG côté soleil, boosté `1.28×` en `ULTRA` via `uCloudMode > 2.5`, ombres bleutées/chaudes cohérentes par biome S1 Océan, S2 Red Canyon, S3 Amazonie).
    - **Atténuation Beer-Lambert du disque solaire** : la densité cumulée des deux bandes atténue physiquement le disque HDR (`sky-dome-360-v3`) lorsqu'un cumulus passe devant le soleil.
-   - **Ombres nuageuses analytiques sur l'océan** (`OCEAN_CLOUD_SHADOW_FRAG_PARS`, `bindOceanCloudShadowUniforms`) : projections mobiles douces sur la surface d'eau synchronisées avec la dérive du vent (`+0` RT, `+0` texture supplémentaire).
+   - **Ombres nuageuses analytiques sur l'océan** (`OCEAN_CLOUD_SHADOW_FRAG_PARS`, `bindOceanCloudShadowUniforms`) : projections mobiles douces sur la surface d'eau synchronisées avec la dérive du vent (`+0` RT, `+0` texture supplémentaire, actives en `HIGH`/`ULTRA`).
 5. **Modes & Budgets SSOT (`src/core/cloudBudgets.js`)** :
    - `CLOUD_MODE.LEGACY_2D (0)` : repli procédural legacy (`?cloudMode=0` pour A/B strict).
-   - `CLOUD_MODE.LITE (1)` : défaut `MOBILE` / `PERFORMANCE` (panorama `1024×256` `1.33 Mo` VRAM, 1 couche cumulus optimisée).
-   - `CLOUD_MODE.STANDARD (2)` : défaut `BALANCED` / `HIGH` (panorama `2048×512`, double bande parallaxe + cirrus + ombres océan).
-   - `CLOUD_MODE.ULTRA (3)` : défaut `ULTRA` (panorama `2048×512`, double bande + cirrus haute finesse + couplage complet).
+   - `CLOUD_MODE.PANO_LITE (1)` : défaut `MOBILE` / `PERFORMANCE` (panorama `1024×256` `1.33 Mo` VRAM, Bandes 0 + 1, aniso `1×`, sans cirrus ni ombres océan).
+   - `CLOUD_MODE.PANO_HIGH (2)` : défaut `BALANCED` / `HIGH` (panorama `2048×512` `5.33 Mo` VRAM, Bandes 0 + 1, cirrus 2-taps, ombres océan, aniso `2×`).
+   - `CLOUD_MODE.PANO_ULTRA (3)` : défaut `ULTRA` (panorama `2048×512` `5.33 Mo` VRAM, Bandes 0 + 1, **cirrus fin 3-taps `uCloudMode > 2.5`**, **silver lining `1.28×`**, ombres océan, **aniso `4×`**).
 
 ---
 
@@ -119,11 +120,11 @@ Adopter une architecture **Panoramique Photographique 2.5D Double-Couche Seamles
 
 | Preset | VRAM mesurée | Budget max | Sens optimal | Programmes | RTs | Verdict |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`MOBILE`** (`pano-lite 1024×256`) | `28.35 MB` | `42.0 MB` | `↓` | `58` (`<= 95`) | `4` | **Neutre (=) · PASS** (`+1.33 MB` tex) |
-| **`BALANCED`** (`pano 2048×512`) | `41.38 MB` | `55.0 MB` | `↓` | `64` (`<= 95`) | `8` | **Neutre (=) · PASS** (`+5.33 MB` tex) |
-| **`HIGH`** (`pano 2048×512`) | `52.87 MB` | `72.0 MB` | `↓` | `73` (`<= 95`) | `19` | **Neutre (=) · PASS** (`+5.33 MB` tex) |
-| **`ULTRA`** (`pano 2048×512`) | `125.53 MB` | `130.0 MB` | `↓` | `80` (`<= 95`) | `19` | **Neutre (=) · PASS** (`+5.33 MB` tex) |
-| **6 Stages `S1..S3 Boss`** | `0` dups · `0` leaks | `maxProgs 82 / 95` | `↓` | `0` unkeyed | `0` wastedKB | **Neutre (=) · 6/6 PASS** |
+| **`MOBILE`** (`pano-lite 1024×256`) | `28.79 MB` | `42.0 MB` | `↓` | `64` (`<= 95`) | `5` | **Neutre (=) · PASS** (`+1.33 MB` tex) |
+| **`BALANCED`** (`pano 2048×512`) | `41.60 MB` | `55.0 MB` | `↓` | `71` (`<= 95`) | `9` | **Neutre (=) · PASS** (`+5.33 MB` tex) |
+| **`HIGH`** (`pano 2048×512`) | `53.22 MB` | `72.0 MB` | `↓` | `80` (`<= 95`) | `20` | **Neutre (=) · PASS** (`+5.33 MB` tex) |
+| **`ULTRA`** (`pano 2048×512`) | `126.91 MB` | `130.0 MB` | `↓` | `86` (`<= 95`) | `20` | **Neutre (=) · PASS** (`+5.33 MB` tex) |
+| **6 Stages `S1..S3 Boss`** | `0` dups · `0` leaks | `maxProgs 88 / 95` | `↓` | `0` unkeyed | `0` wastedKB | **Neutre (=) · 6/6 PASS** |
 
 ---
 
@@ -135,8 +136,9 @@ Adopter une architecture **Panoramique Photographique 2.5D Double-Couche Seamles
   - Poids réseau minime (`75.9 Ko` lite / `189.9 Ko` full WebP, servis avec cache HTTP `.htaccess` et copiés automatiquement dans `dist/assets/clouds/` par `build_prod.mjs`).
 - **Compromis assumé** :
   - Les nuages sont projetés sur le dôme infini (parallaxe angulaire 2.5D entre deux bandes), donc le joueur ne peut pas traverser physiquement un nuage. Ce compromis est optimal pour les secteurs S1–S3 de rail-shooter à basse altitude. Si un futur Secteur 4 haute altitude / dogfight dans les nuages voit le jour, des volumes localisés ou un raymarcher couplé à un vrai TAA pourront compléter ce socle.
-- **Suivi matériel** :
+- **Suivi matériel & Pistes Lot 2** :
   - Exécuter `task perf:matrix` sur **Redmi Note 13 Pro+ 5G (`com.brave.browser` 120 Hz)** dès reconnexion ADB pour archiver la confirmation matérielle mobile dans `benchmarks/`.
+  - **Lot 2 (améliorations visuelles ultérieures)** : ré-auteuring de la Bande 1 (deck médian à cœurs cumulus opaques plus sculptés), rééquilibrage de densité azimutale sur 360° (pour le Mode Photo) et couplage direct des ombres océan par échantillonnage alpha du panorama projeté selon `SUN_DIR`.
 
 ---
 
