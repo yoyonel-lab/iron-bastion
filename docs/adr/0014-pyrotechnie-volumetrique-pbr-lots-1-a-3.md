@@ -37,7 +37,7 @@ Avant ce chantier, toutes les explosions (`fbCore`, `fbShock`, `fbPuff`), les to
   - `uPassMode = 3.0` (`fbSparkBatch`) : étincelles/braises étirées selon la projection écran de leur vitesse 3D, gravité, drag, extinction sous `waterY` (chaudes corps noir pour explosions/débris/avaries, acier bleu-blanc pour ricochets).
   - `uPassMode = 4.0` (`fbFlameBatch`) : flammes multi-langues (curl-noise `RG8` + 2 octaves `R8` scrollantes) ancrées en O(1) sur les torchères Oil Rigs S1 (remplaçant le cône + 4 icosaèdres = `-5` DC par plateforme) et sur les générateurs Boss détruits.
   - **Fumées continues fusionnées dans `fbPuffBatch`** (`+0` draw call fumée, tri back-to-front unifié) avec `scrollMul` dédié par émetteur.
-- **Réglage runtime `SMOKE BRIGHTNESS`** (`0.14 → 0.72`, défaut `0.40`) dans le menu Graphics (`settings.js`, `settingsStore.js`, `settingsPanel.js`, `index.html`) + **Labo 3D isolateur 7 scènes & 5 toggles de couches** (`docs/labo/pyrotechnie-3d.md`).
+- **Réglages runtime `SMOKE BRIGHTNESS` (`0.05` noir suie → `0.95` blanc vapeur, défaut `0.40`) & `SMOKE OPACITY` (`25 %` transparent → `140 %` opaque, défaut `100 %`)** dans le menu Graphics (`settings.js`, `settingsStore.js`, `settingsPanel.js`, `index.html`) + **Labo 3D isolateur 7 scènes & 5 toggles de couches** (`docs/labo/pyrotechnie-3d.md`).
 
 ### Lot Pyro-3 — Intégration Scène, Eau & PostFX (`0` `PointLight`, `+0` pass PostFX, `+0` FBO)
 - **Lumière dynamique sur l'océan (`SHARED_EXPLO_LIGHT_UNIFORMS`)** : les 2 plus fortes explosions actives sont injectées dans `environment.js` (`evalExploSurfaceLight`, chemin rapide 0-`pow()`, early-out sol sec `landMask > 0.88`, 1 seule lumière sur `MOBILE`/`PERFORMANCE`).

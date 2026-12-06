@@ -22,7 +22,8 @@ const viewLayout = ref('split'); // 'split' | 'after'
 const playing = ref(true);
 const scrubT = ref(0.0);
 const maxT = ref(1.35);
-const smokeBrightness = ref(0.4); // 0.14 (charbon) -> 0.72 (gris clair)
+const smokeBrightness = ref(0.4); // 0.05 (noir suie) -> 0.95 (blanc vapeur)
+const smokeOpacity = ref(1.0); // 0.25 (transparent) -> 1.40 (opaque/dense)
 
 const layers = ref({
   flash: true,
@@ -45,6 +46,7 @@ let rightScene = null;
 let pyro = null;
 let pyroColors = null;
 let setPyroSmokeBrightnessFn = null;
+let setPyroSmokeOpacityFn = null;
 let fireballPool = null;
 let viewerLoop = null;
 let resizeObs = null;
@@ -86,6 +88,7 @@ function syncLayerVisibility() {
   if (pyro.fbSparkBatch) pyro.fbSparkBatch.inst.visible = layers.value.sparks;
   if (pyro.fbFlameBatch) pyro.fbFlameBatch.inst.visible = layers.value.flames;
   setPyroSmokeBrightnessFn?.(pyro, Number(smokeBrightness.value));
+  setPyroSmokeOpacityFn?.(pyro, Number(smokeOpacity.value));
 }
 
 function toggleLayer(key) {
@@ -125,6 +128,7 @@ onMounted(async () => {
       pushPyroFlame,
       resetPyroContinuous,
       setPyroSmokeBrightness,
+      setPyroSmokeOpacity,
       stepPyroContinuous,
       syncPyroBatches,
     },
@@ -142,6 +146,7 @@ onMounted(async () => {
   ]);
   THREE = threeMod;
   setPyroSmokeBrightnessFn = setPyroSmokeBrightness;
+  setPyroSmokeOpacityFn = setPyroSmokeOpacity;
 
   const w = el.clientWidth || 760;
   const h = props.height;
@@ -567,6 +572,7 @@ onMounted(async () => {
     if (f && curSpec.mode === 'burst') f.palette = curSpec.ricochet ? 0 : paletteId.value;
   });
   watch(smokeBrightness, syncLayerVisibility);
+  watch(smokeOpacity, syncLayerVisibility);
 
   // Camera + Controls + Dual Composers
   camera = new THREE.PerspectiveCamera(44, w / 2 / h, 0.1, 450);
@@ -825,10 +831,16 @@ onBeforeUnmount(() => {
             Flammes
           </button>
         </div>
-        <label class="pv-slider">
-          <span>Clarté fumée <b>{{ Number(smokeBrightness).toFixed(2) }}</b></span>
-          <input v-model="smokeBrightness" type="range" min="0.14" max="0.72" step="0.02" />
-        </label>
+        <div class="pv-group">
+          <label class="pv-slider">
+            <span>Clarté fumée <b>{{ Number(smokeBrightness).toFixed(2) }}</b></span>
+            <input v-model="smokeBrightness" type="range" min="0.05" max="0.95" step="0.01" />
+          </label>
+          <label class="pv-slider">
+            <span>Opacité <b>{{ Math.round(Number(smokeOpacity) * 100) }}%</b></span>
+            <input v-model="smokeOpacity" type="range" min="0.25" max="1.40" step="0.05" />
+          </label>
+        </div>
       </div>
 
       <div class="pv-row">
