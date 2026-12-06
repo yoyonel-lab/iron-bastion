@@ -578,19 +578,21 @@ void main() {
   if (effFlow > 0.022) {
     vec2 flow = (texture2D(uFlowMap, vUV + vec2(seedOff * 0.53, seedOff * 0.29)).rg * 2.0 - 1.0) * effFlow;
     if (uFlowSinglePhase > 0.5) {
-      float sway = sin((age * uFlowSpeed * 3.8 + seedOff) * 6.2831853) * 0.55;
-      smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * sway, 0.005, 0.995));
+      float drift = (age - 0.35) * 0.65;
+      smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * drift, 0.005, 0.995));
     } else {
-      float t = age * uFlowSpeed * 4.2 + seedOff;
-      float rawBlend = abs((fract(t) - 0.5) * 2.0);
-      if (rawBlend < 0.18) {
-        smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * fract(t), 0.005, 0.995));
-      } else if (rawBlend > 0.82) {
-        smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * fract(t + 0.5), 0.005, 0.995));
+      float t = age * uFlowSpeed * 1.15 + seedOff;
+      float ph0 = fract(t);
+      float ph1 = fract(t + 0.5);
+      float rawBlend = abs((ph0 - 0.5) * 2.0);
+      if (rawBlend < 0.08) {
+        smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * (ph0 - 0.5), 0.005, 0.995));
+      } else if (rawBlend > 0.92) {
+        smokeTex = texture2D(uSmokeTex, clamp(vUV + flow * (ph1 - 0.5), 0.005, 0.995));
       } else {
-        float blend = smoothstep(0.18, 0.82, rawBlend);
-        vec4 t0 = texture2D(uSmokeTex, clamp(vUV + flow * fract(t), 0.005, 0.995));
-        vec4 t1 = texture2D(uSmokeTex, clamp(vUV + flow * fract(t + 0.5), 0.005, 0.995));
+        float blend = smoothstep(0.08, 0.92, rawBlend);
+        vec4 t0 = texture2D(uSmokeTex, clamp(vUV + flow * (ph0 - 0.5), 0.005, 0.995));
+        vec4 t1 = texture2D(uSmokeTex, clamp(vUV + flow * (ph1 - 0.5), 0.005, 0.995));
         smokeTex = mix(t0, t1, blend);
       }
     }
@@ -611,9 +613,10 @@ void main() {
   float pbrCore = mix(0.55 * ao, 1.38, wrapDiffuse);
   float reliefShading = mix(1.0, mix(1.0, pbrCore, edgeBlend), clamp(uWrapRelief / 0.35, 0.0, 1.0));
 
-  // Cumulus core density + radial vignette + analytical water-plane soft fade (0 depth texture!)
+  // Cumulus core density + smooth spawn fade-in (zero smoke pop-in) + radial vignette + water soft fade
   float coreDensity = 1.0 + 0.38 * zNorm;
-  float ageFade = 1.0 - smoothstep(0.72, 1.0, age);
+  float fadeInEnd = mix(0.16, 0.04, smoothstep(0.25, 0.75, heatBase));
+  float ageFade = smoothstep(0.0, fadeInEnd, age) * (1.0 - smoothstep(0.68, 1.0, age));
   float radialVignette = smoothstep(0.96, 0.54, radialDist);
   float waterSoftFade = smoothstep(uWaterY - 0.1, uWaterY + 1.35, vWorldY);
   float finalAlpha = clamp(
@@ -938,7 +941,9 @@ function writePuffSortEntry(dst, f, pf, pi, gs, ric, u, life, camPos, puffSizeMu
   dst.x = px;
   dst.y = py;
   dst.z = pz;
-  dst.size = gs * pf.scale * (ric ? 0.95 : puffSizeMul);
+  // Soft-clamp giant blast puff radius (e.g. Nova Bomb gs=4.8) without shrinking standard explosions (gs <= 2.8)
+  const effGs = gs > 2.8 ? 2.8 + (gs - 2.8) * 0.52 : gs;
+  dst.size = effGs * pf.scale * (ric ? 0.95 : puffSizeMul);
   dst.age = ric ? u : pfAge;
   dst.rot = pf.rot || 0;
   dst.heat = ric ? 1.0 : (pf.heat ?? 0.92);
@@ -994,7 +999,8 @@ function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
     );
   }
   if (!ric) considerExplosionLight(f, gs, u);
-  return appendFireballPuffs(f, gs, ric, u, camPos, sortScratch, puffCount, maxPuffs, quality);
+  const renderPuffCap = Math.min(maxPuffs, quality.maxRenderedPuffs ?? maxPuffs);
+  return appendFireballPuffs(f, gs, ric, u, camPos, sortScratch, puffCount, renderPuffCap, quality);
 }
 
 function uploadSparkBatch(batch, sys, cap) {
@@ -1082,13 +1088,21 @@ export function syncPyroBatches(
   fbPuffBatch.uniforms.uWaterY.value = Number.isFinite(waterY) ? waterY : 0;
   resetTopLights();
 
+  const renderPuffCap = Math.min(maxPuffs, quality.maxRenderedPuffs ?? maxPuffs);
   let puffCount = 0;
   for (let i = 0; i < fireballPool.activeCount; i++) {
     const f = fireballPool.slots[fireballPool.activeIndices[i]];
     if (!f.group.visible) continue;
     puffCount = syncSingleFireball(f, pyro, colors, camPos, puffCount);
   }
-  puffCount = appendTrailPuffsToSort(continuous, camPos, sortScratch, puffCount, maxPuffs, quality.puffSizeMul);
+  puffCount = appendTrailPuffsToSort(
+    continuous,
+    camPos,
+    sortScratch,
+    puffCount,
+    renderPuffCap,
+    quality.puffSizeMul
+  );
 
   commitTopExplosionLights(fbPuffBatch.uniforms, Boolean(quality.singlePhaseFlow));
   if (puffCount > 1) insertionSortPuffsBackToFront(sortScratch, puffCount);

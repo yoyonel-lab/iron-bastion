@@ -218,8 +218,9 @@ function buildStageEvalExpr(stageId, sampleMs, burstFrames) {
     }
     const syncUs = ((performance.now() - tSync0) * 1000) / 200;
 
-    // Baseline scene cost without active explosions (same frame/camera/GPU clock -> exact marginal pyro cost)
+    // Baseline scene cost without active explosions/trails (same frame/camera/GPU clock -> exact marginal pyro cost)
     g.arenas.fireballPool.releaseAll();
+    g.arenas.resetPyroContinuous?.();
     const noPyroMs = measureStableBurst(${burstFrames});
     const pyroDeltaMs = Math.max(0, gpuBurstMs - noPyroMs);
 

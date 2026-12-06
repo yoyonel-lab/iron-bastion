@@ -742,6 +742,8 @@ async function boot() {
   }
 
   const world = buildWorldEntities(gfx);
+  world.arenas?.setPyroPreset?.(settings.preset);
+  settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));
   world.arwing.applyLivery(settings);
   settingsStore.subscribe('ship', (cfg) => world.arwing.applyLivery(cfg));
   stripUnusedBasicAttributes(scene);
@@ -1312,6 +1314,7 @@ async function boot() {
     postfx,
     sim,
     hud,
+    settings,
     pollInputs: (dt) => {
       gamepad.poll(dt);
       photo.stepKeyboardOrbit(keys, dt);
@@ -1365,6 +1368,7 @@ async function boot() {
     sectorBanner.setDamageVignette(0);
     gfx.setExposurePulse(0);
     gfx.setDesaturate(0);
+    world.arenas?.resetPyroContinuous?.();
     loopRef.renderCurrentFrame?.();
   };
 

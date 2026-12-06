@@ -248,7 +248,9 @@ test('resolvePyroQuality and setPyroPreset toggle single-phase flowmap and puff 
 
 test('Lot Pyro-2 continuous sparks, smoke trails & procedural flames run 0-GC within preset budgets', () => {
   assert.equal(resolvePyroBudget('ULTRA'), GPU_PYRO_BUDGETS.ULTRA);
-  assert.equal(resolvePyroBudget('MOBILE').maxSparks, 64);
+  assert.equal(resolvePyroBudget('MOBILE').maxSparks, 72);
+  assert.equal(resolvePyroBudget('MOBILE').maxRenderedPuffs, 160);
+  assert.equal(resolvePyroBudget('HIGH').maxRenderedPuffs, 320);
 
   const group = new THREE.Group();
   const pyro = createPyroBatches(group, { maxFireballs: 4, maxPuffsPerFireball: 6 });
@@ -407,4 +409,38 @@ test('Lot Pyro-3 palettes, ocean dynamic lights & Nova/Boss blast-wave distortio
   // Check modeFlag encoding in puff styleArr (2.0 = Nova Cyan, 3.0 = Boss Crimson)
   const flags = [0, 1, 2, 3].map((i) => pyro.fbPuffBatch.styleArr[i * 4 + 3]);
   assert.ok(flags.includes(2.0) && flags.includes(3.0));
+  // Nova Bomb giant scale (4.8) is softly clamped so puff radius stays well below raw 4.8 * 1.22 (~5.86)
+  const novaIdx = flags.indexOf(2.0);
+  const novaRadius = pyro.fbPuffBatch.metaArr[novaIdx * 4];
+  assert.ok(novaRadius > 4.2 && novaRadius < 5.2, `expected soft-clamped Nova radius, got ${novaRadius}`);
+
+  // Dense multi-explosion bursts keep 2-phase flowmap stable on HIGH (zero mid-animation pop) & 1-phase on MOBILE
+  const denseGroup = new THREE.Group();
+  const densePyro = createPyroBatches(denseGroup, { maxFireballs: 24, maxPuffsPerFireball: 8 });
+  const densePool = new ArenaPool(24, () => ({
+    group: new THREE.Object3D(),
+    puffs: Array.from({ length: 8 }, () => ({ visible: true, position: new THREE.Vector3(), scale: 1 })),
+    isRicochet: false,
+    palette: 0,
+    noShock: true,
+    coreScale: 1,
+    shockScale: 1,
+    coreOpacity: 0.5,
+    shockOpacity: 0,
+    puffOpacity: 0.9,
+    puffCount: 8,
+    age: 0.1,
+    life: 1.0,
+  }));
+  for (let i = 0; i < 12; i++) {
+    const item = densePool.acquire();
+    item.group.visible = true;
+    item.group.position.set(i * 2, 5, -20 - i);
+  }
+  syncPyroBatches(densePyro, densePool, colors, { position: new THREE.Vector3(0, 8, 12) }, 0, 'HIGH');
+  assert.equal(densePyro.fbPuffBatch.inst.count, 96, 'HIGH renders full 12x8=96 burst puffs without truncation');
+  assert.equal(densePyro.fbPuffBatch.uniforms.uFlowSinglePhase.value, 0.0, 'HIGH keeps stable 2-phase flowmap');
+  syncPyroBatches(densePyro, densePool, colors, { position: new THREE.Vector3(0, 8, 12) }, 0, 'MOBILE');
+  assert.equal(densePyro.fbPuffBatch.inst.count, 60, 'MOBILE scales per-explosion puffs (12x5=60)');
+  assert.equal(densePyro.fbPuffBatch.uniforms.uFlowSinglePhase.value, 1.0, 'MOBILE uses 1-phase flowmap');
 });

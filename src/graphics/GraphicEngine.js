@@ -553,7 +553,7 @@ function emitOilRigPyro(s, liveTime, arenas, renderDt, simFrozen) {
   const sc = s.mesh.scale.x || 1;
   if (ud.flareFlame) ud.flareFlame.visible = false;
   if (ud.puffs?.[0]?.parent) ud.puffs[0].parent.visible = false;
-  if (!arenas?.pushPyroFlame || !ud.flareFlame || s.mesh.position.z < -260 || s.mesh.position.z > 18) return;
+  if (!arenas?.pushPyroFlame || !ud.flareFlame || s.mesh.position.z < -260 || s.mesh.position.z > 34) return;
   // O(1) world-space nozzle transform without recursive child matrix traversal every frame
   s.mesh.updateMatrix();
   _pyroEmitPos.copy(ud.flareFlame.position).applyMatrix4(s.mesh.matrix);
@@ -572,18 +572,18 @@ function emitOilRigPyro(s, liveTime, arenas, renderDt, simFrozen) {
   ud._pyroSmokeAcc = (ud._pyroSmokeAcc || 0) + renderDt;
   if (ud._pyroSmokeAcc >= 0.085) {
     ud._pyroSmokeAcc = 0;
-    _pyroEmitPos.y += 2.8 * sc;
+    _pyroEmitPos.y += 2.15 * sc;
     arenas.emitPyroSmoke?.(_pyroEmitPos, {
       size: 1.45 * sc,
-      growRate: 1.7,
-      life: 1.35,
+      growRate: 1.85,
+      life: 1.55,
       heat: 0.14,
-      alphaMul: 0.56,
-      vx: 2.0,
-      vy: 4.4,
-      spread: 0.9,
-      jitter: 0.35 * sc,
-      scrollMul: 0.92,
+      alphaMul: 0.62,
+      vx: 2.2,
+      vy: 5.4,
+      spread: 0.85,
+      jitter: 0.32 * sc,
+      scrollMul: 0.94,
     });
     arenas.emitPyroSparks?.(_pyroEmitPos, 1, {
       speed: 6.5,
