@@ -10,6 +10,12 @@ import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShado
 import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
 import { WATER_RIPPLE_FRAG_PARS, bindWaterRippleUniforms } from './waterPenetration.js';
 import { EXPLO_LIGHT_FRAG_PARS, bindExploLightUniforms } from './pyroVfx.js';
+import {
+  SHARED_CLOUD_UNIFORMS,
+  CLOUD_PANO_SKY_GLSL,
+  OCEAN_CLOUD_SHADOW_FRAG_PARS,
+  bindOceanCloudShadowUniforms,
+} from './cloudSky.js';
 
 function buildPeriodicGradTable(period) {
   const lut = new Float32Array(period * period * 2);
@@ -133,6 +139,9 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     uSunDir: { value: SUN_DIR.clone() },
     uSunDiscScale: { value: 0 },
     uCloudTex: { value: cloudTex },
+    uCloudPano: SHARED_CLOUD_UNIFORMS.uCloudPano,
+    uCloudPanoReady: SHARED_CLOUD_UNIFORMS.uCloudPanoReady,
+    uCloudMode: SHARED_CLOUD_UNIFORMS.uCloudMode,
     uHorizonTex: { value: horizonTex },
     uBiomeMix: { value: 0 },
     uJungleMix: { value: 0 },
@@ -165,6 +174,9 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
       uniform vec3 uSunDir;
       uniform float uSunDiscScale;
       uniform sampler2D uCloudTex;
+      uniform sampler2D uCloudPano;
+      uniform float uCloudPanoReady;
+      uniform float uCloudMode;
       uniform sampler2D uHorizonTex;
       uniform float uBiomeMix;
       uniform float uJungleMix;
@@ -220,37 +232,98 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         return vec4(col, density * 0.94);
       }
 
+      ${CLOUD_PANO_SKY_GLSL}
+
       void main() {
         vec3 dir = normalize(vWorldDir);
         float y = clamp(dir.y, -0.2, 1.0);
-
-        vec3 zenith = mix(vec3(0.09, 0.29, 0.58), vec3(0.06, 0.25, 0.57), uBiomeMix);
-        zenith = mix(zenith, vec3(0.03, 0.26, 0.76), uJungleMix);
-        vec3 midSky = mix(vec3(0.30, 0.54, 0.78), vec3(0.32, 0.53, 0.79), uBiomeMix);
-        midSky = mix(midSky, vec3(0.11, 0.49, 0.92), uJungleMix);
-        vec3 horizon = mix(vec3(0.58, 0.66, 0.77), vec3(0.84, 0.63, 0.46), uBiomeMix);
-        horizon = mix(horizon, vec3(0.44, 0.77, 0.98), uJungleMix);
-        vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(y, 0.0)));
-        sky = mix(sky, zenith, smoothstep(0.20, 0.85, max(y, 0.0)));
-
-        // Double-lobe Henyey-Greenstein atmospheric Mie (dustier S2 canyon, clearer S3 jungle), clamped <= 0.96.
         float sunDot = max(dot(dir, uSunDir), 0.0);
-        float gWide = mix(mix(0.72, 0.77, uBiomeMix), 0.67, uJungleMix);
-        float wideAmp = mix(mix(0.32, 0.42, uBiomeMix), 0.26, uJungleMix);
-        float aureoleAmp = mix(mix(0.36, 0.44, uBiomeMix), 0.30, uJungleMix);
-        float mieHalo = hgPhase(sunDot, gWide) * wideAmp + hgPhase(sunDot, 0.935) * aureoleAmp;
-        vec3 haloTint = mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.65, 0.34), uBiomeMix);
-        haloTint = mix(haloTint, vec3(1.0, 0.92, 0.72), uJungleMix);
-        sky += haloTint * mieHalo;
-        sky = min(sky, vec3(0.96));
+        vec3 sky;
+        vec3 horizon;
+
+        if (uCloudMode > 0.5) {
+          // Star Fox Switch 2 vibrant cerulean sky palette (S1 bright azure, S2 warm canyon, S3 deep tropical)
+          vec3 zenith = mix(vec3(0.04, 0.32, 0.76), vec3(0.06, 0.27, 0.62), uBiomeMix);
+          zenith = mix(zenith, vec3(0.03, 0.29, 0.80), uJungleMix);
+          vec3 midSky = mix(vec3(0.18, 0.58, 0.92), vec3(0.30, 0.54, 0.80), uBiomeMix);
+          midSky = mix(midSky, vec3(0.11, 0.53, 0.95), uJungleMix);
+          horizon = mix(vec3(0.56, 0.81, 0.95), vec3(0.86, 0.65, 0.47), uBiomeMix);
+          horizon = mix(horizon, vec3(0.46, 0.80, 0.98), uJungleMix);
+          sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(y, 0.0)));
+          sky = mix(sky, zenith, smoothstep(0.20, 0.85, max(y, 0.0)));
+
+          float gWide = mix(mix(0.72, 0.77, uBiomeMix), 0.67, uJungleMix);
+          float wideAmp = mix(mix(0.28, 0.40, uBiomeMix), 0.24, uJungleMix);
+          float aureoleAmp = mix(mix(0.34, 0.42, uBiomeMix), 0.28, uJungleMix);
+          float mieHalo = hgPhase(sunDot, gWide) * wideAmp + hgPhase(sunDot, 0.935) * aureoleAmp;
+          vec3 haloTint = mix(vec3(1.0, 0.78, 0.48), vec3(1.0, 0.66, 0.34), uBiomeMix);
+          haloTint = mix(haloTint, vec3(1.0, 0.92, 0.72), uJungleMix);
+          sky += haloTint * mieHalo;
+          sky = min(sky, vec3(0.96));
+        } else {
+          vec3 zenith = mix(vec3(0.09, 0.29, 0.58), vec3(0.06, 0.25, 0.57), uBiomeMix);
+          zenith = mix(zenith, vec3(0.03, 0.26, 0.76), uJungleMix);
+          vec3 midSky = mix(vec3(0.30, 0.54, 0.78), vec3(0.32, 0.53, 0.79), uBiomeMix);
+          midSky = mix(midSky, vec3(0.11, 0.49, 0.92), uJungleMix);
+          horizon = mix(vec3(0.58, 0.66, 0.77), vec3(0.84, 0.63, 0.46), uBiomeMix);
+          horizon = mix(horizon, vec3(0.44, 0.77, 0.98), uJungleMix);
+          sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(y, 0.0)));
+          sky = mix(sky, zenith, smoothstep(0.20, 0.85, max(y, 0.0)));
+
+          // Double-lobe Henyey-Greenstein atmospheric Mie (dustier S2 canyon, clearer S3 jungle), clamped <= 0.96.
+          float gWide = mix(mix(0.72, 0.77, uBiomeMix), 0.67, uJungleMix);
+          float wideAmp = mix(mix(0.32, 0.42, uBiomeMix), 0.26, uJungleMix);
+          float aureoleAmp = mix(mix(0.36, 0.44, uBiomeMix), 0.30, uJungleMix);
+          float mieHalo = hgPhase(sunDot, gWide) * wideAmp + hgPhase(sunDot, 0.935) * aureoleAmp;
+          vec3 haloTint = mix(vec3(1.0, 0.74, 0.42), vec3(1.0, 0.65, 0.34), uBiomeMix);
+          haloTint = mix(haloTint, vec3(1.0, 0.92, 0.72), uJungleMix);
+          sky += haloTint * mieHalo;
+          sky = min(sky, vec3(0.96));
+        }
 
         float cloudTau = 0.0;
-        if (y > 0.01) {
-          vec4 cHigh = evalCloudLayer(dir, sunDot, 78.0, 0.00135, 0.36, 0.17);
-          vec4 cLow  = evalCloudLayer(dir, sunDot, 42.0, 0.00210, 0.75, 0.53);
-          sky = mix(sky, cHigh.rgb, cHigh.a);
-          sky = mix(sky, cLow.rgb, cLow.a);
-          cloudTau = cHigh.a * 1.15 + cLow.a * 1.45;
+        if (y > 0.005) {
+          if (uCloudMode > 0.5 && uCloudPanoReady > 0.5) {
+            // High wispy cirrus ceiling overhead (gives crisp forward flight parallax when looking up)
+            if (uCloudMode > 1.5) {
+              vec4 cir = evalHighCirrusCeiling(dir, sunDot);
+              sky = mix(sky, cir.rgb, cir.a);
+              cloudTau += cir.a * 0.45;
+            }
+            // Seamless 360-deg azimuth coordinate (continuous, 0 pop, 0 vibration, 0 seam via textureGrad!)
+            float azNorm = atan(dir.x, -dir.z) / 6.2831853 + 0.5;
+
+            // Band 0 (Top): Hero Far Cumulus Horizon Wall resting directly behind horizon cliffs/mesas (0 floating gap!)
+            if (y < 0.42) {
+              float lvFar = (y + 0.015) / 0.41;
+              vec4 farRaw = sampleCloudPanoBand(azNorm + uTime * 0.0009, lvFar, 1.0);
+              float farA = farRaw.a * smoothstep(-0.01, 0.03, y) * (1.0 - smoothstep(0.36, 0.415, y));
+              if (farA > 0.004) {
+                vec3 farCol = gradeCloudPanoRgb(farRaw.rgb, farA, sunDot, y, 0.0);
+                sky = mix(sky, farCol, farA * 0.95);
+                cloudTau += farA * 1.45;
+              }
+            }
+
+            // Band 1 (Bottom): Mid/High Floating Cumulus Deck (y in [0.06 .. 0.60], 2.5x parallax drift)
+            if (y > 0.05 && y < 0.62) {
+              float lvMid = (y - 0.06) / 0.52;
+              float midDrift = uTime * 0.0023 + uScrollZ * 0.000035;
+              vec4 midRaw = sampleCloudPanoBand(azNorm + midDrift + 0.37, lvMid, 0.0);
+              float midA = midRaw.a * smoothstep(0.06, 0.14, y) * (1.0 - smoothstep(0.52, 0.60, y));
+              if (midA > 0.004) {
+                vec3 midCol = gradeCloudPanoRgb(midRaw.rgb, midA, sunDot, y, 1.0);
+                sky = mix(sky, midCol, midA * 0.92);
+                cloudTau += midA * 1.15;
+              }
+            }
+          } else {
+            vec4 cHigh = evalCloudLayer(dir, sunDot, 78.0, 0.00135, 0.36, 0.17);
+            vec4 cLow  = evalCloudLayer(dir, sunDot, 42.0, 0.00210, 0.75, 0.53);
+            sky = mix(sky, cHigh.rgb, cHigh.a);
+            sky = mix(sky, cLow.rgb, cLow.a);
+            cloudTau = cHigh.a * 1.15 + cLow.a * 1.45;
+          }
         } else {
           vec3 abyss = mix(vec3(0.11, 0.24, 0.36), vec3(0.34, 0.23, 0.14), uBiomeMix);
           abyss = mix(abyss, vec3(0.07, 0.22, 0.24), uJungleMix);
@@ -306,7 +379,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
       }
     `,
   });
-  skyMat.customProgramCacheKey = () => 'sky-dome-360-v2';
+  skyMat.customProgramCacheKey = () => 'sky-dome-360-v3';
 
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(520, 24, 16), skyMat);
   skyDome.renderOrder = 50;
@@ -315,7 +388,9 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
   scene.add(skyDome);
 
   // Pre-bake IBL Environment once at startup via PMREMGenerator and dispose temporary bake geometry.
-  // On MOBILE, bake from a 64x64 CubeCamera cubemap (~0.38 MB PMREM atlas vs 6.0 MB default 256x256).
+  // Neutralize both solar disc and cloud mode during bake so IBL stays 100% invariant.
+  const prevCloudMode = SHARED_CLOUD_UNIFORMS.uCloudMode.value;
+  SHARED_CLOUD_UNIFORMS.uCloudMode.value = 0.0;
   const pmremGen = new THREE.PMREMGenerator(renderer);
   {
     const envScene = new THREE.Scene();
@@ -345,6 +420,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     envSeaMat.dispose();
     pmremGen.dispose();
   }
+  SHARED_CLOUD_UNIFORMS.uCloudMode.value = prevCloudMode;
   // Enable visible regulated HDR solar disc after PMREM IBL bake so IBL stays 100% ring-free & invariant.
   skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
 
@@ -397,6 +473,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     bindWaterReflectionUniforms(shader.uniforms);
     bindWaterRippleUniforms(shader.uniforms);
     bindExploLightUniforms(shader.uniforms);
+    bindOceanCloudShadowUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vOceanWorldPos;\n${WATER_REFL_VERT_PARS}`)
@@ -427,6 +504,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         ${WATER_REFL_FRAG_PARS}
         ${WATER_RIPPLE_FRAG_PARS}
         ${EXPLO_LIGHT_FRAG_PARS}
+        ${OCEAN_CLOUD_SHADOW_FRAG_PARS}
         vec3 getOceanWorldNormal() {
           float zWorld = vOceanWorldPos.z - uScrollZ;
           vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, zWorld * 0.042 - uTime * 0.055);
@@ -460,6 +538,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         '#include <aomap_fragment>',
         `float _oceanFragDist = length(cameraPosition - vOceanWorldPos);
         oceanStaticShadowCached = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
+        oceanStaticShadowCached *= evalOceanCloudShadow(vOceanWorldPos, uScrollZ, uTime, uSunDir, uBiomeMix, uJungleMix);
         reflectedLight.directDiffuse *= oceanStaticShadowCached;
         reflectedLight.directSpecular *= oceanStaticShadowCached;
         #include <aomap_fragment>`

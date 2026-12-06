@@ -32,6 +32,7 @@ export function createGameLoop({
   waterPenetration = null,
   waterReflections = null,
   shipReflections = null,
+  volumetricClouds = null,
   contactAo = null,
   staticShadows = null,
   precomputedGi = null,
@@ -105,6 +106,15 @@ export function createGameLoop({
   const staticShadowArgs = { state, boss, canyonBoss, boaBoss, alpha: 1.0 };
   const precomputedGiArgs = { state, alpha: 1.0 };
   const waterReflArgs = { camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight };
+  const cloudArgs = {
+    time: 0,
+    scrollZ: 0,
+    biomeMix: 0,
+    jungleMix: 0,
+    plateauY: 0,
+    camera: null,
+    sunDiscScale: 1.0,
+  };
   const sunFlareArgs = { dt: FIXED_DT, biomeMix: 0, jungleMix: 0 };
 
   function flushResumeClock() {
@@ -279,6 +289,16 @@ export function createGameLoop({
     if (precomputedGi?.update) {
       precomputedGiArgs.alpha = effAlpha;
       precomputedGi.update(precomputedGiArgs);
+    }
+    if (volumetricClouds?.update) {
+      cloudArgs.time = effShaderTime;
+      cloudArgs.scrollZ = renderScrollZ;
+      cloudArgs.biomeMix = biomeMix;
+      cloudArgs.jungleMix = jungleMix;
+      cloudArgs.plateauY = state.plateauY || 0;
+      cloudArgs.camera = activeCamera;
+      cloudArgs.sunDiscScale = skyUniforms?.uSunDiscScale?.value ?? 1.0;
+      volumetricClouds.update(cloudArgs);
     }
     if (waterReflections?.update) {
       waterReflArgs.camera = activeCamera;

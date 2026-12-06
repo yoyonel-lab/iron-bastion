@@ -32,6 +32,7 @@ import { SHARED_BLAST_WAVE_STATE } from './pyroVfx.js';
 import { createRingCollectVfx } from './ringCollectVfx.js';
 import { createWaterReflectionSystem } from './waterReflections.js';
 import { createShipReflectionSystem } from './shipReflections.js';
+import { createVolumetricCloudSystem } from './cloudSky.js';
 import { createWaterPenetrationSystem } from './waterPenetration.js';
 import { createPostFX } from './postfx.js';
 import { computeBossIngress, computeEnemyIngress, computeRingIngress } from './spawnIngress.js';
@@ -1057,6 +1058,7 @@ export function applyGraphicSettings({
   syncStaticShadows = null,
   syncWaterReflections = null,
   syncShipReflections = null,
+  syncVolumetricClouds = null,
   rebuildTarget = false,
 }) {
   if (renderer) renderer.toneMappingExposure = settings.exposure;
@@ -1069,6 +1071,7 @@ export function applyGraphicSettings({
   syncStaticShadows?.(settings);
   syncWaterReflections?.(settings);
   syncShipReflections?.(settings);
+  syncVolumetricClouds?.(settings);
   if (skyUniforms?.uSunDiscScale) {
     skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
   }
@@ -1154,6 +1157,7 @@ export function createGraphicEngine({
     vistaRings,
     updateBiome,
   } = createEnvironment(scene, renderer, textures, settings, gpuProfile);
+  const volumetricClouds = createVolumetricCloudSystem({ settings, gpuProfile });
   const waterVfx = createWaterVfx(scene, textures, settings);
   const ringCollectVfx = createRingCollectVfx(scene);
   const waterPenetration = createWaterPenetrationSystem(scene, textures, settings, oceanMat);
@@ -1522,6 +1526,7 @@ export function createGraphicEngine({
       syncStaticShadows: (c) => staticShadows.syncSettings(c),
       syncWaterReflections: (c) => waterReflections.syncSettings(c),
       syncShipReflections: (c) => shipReflections.syncSettings(c),
+      syncVolumetricClouds: (c) => volumetricClouds.syncSettings(c),
       rebuildTarget,
     });
 
@@ -1549,6 +1554,8 @@ export function createGraphicEngine({
     waterPenetration,
     waterReflections,
     shipReflections,
+    volumetricClouds,
+    getCloudStats: () => volumetricClouds.getStats(),
     contactAo,
     staticShadows,
     precomputedGi,
