@@ -1690,6 +1690,7 @@ export function createCombatSystem({
   function resetInternalState() {
     damageVfxTimer = 0;
     lastSplashAudioAt = -10;
+    lastBlastSplashAt = -10;
     nextImpactKind = null;
     nextImpactPartId = null;
     nextImpactObsClass = null;

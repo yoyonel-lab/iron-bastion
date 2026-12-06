@@ -27,6 +27,13 @@ import {
 } from '../src/graphics/pyroVfx.js';
 import { GPU_PYRO_BUDGETS, resolvePyroBudget } from '../src/core/gpuBudgets.js';
 import { estimateTextureBytes } from '../src/graphics/vramAudit.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
+import { createGameState } from '../src/gameplay/state.js';
+import { createArwingRig } from '../src/entities/ArwingRig.js';
+import { createWorldArenas } from '../src/entities/worldArenas.js';
+import { createCombatSystem } from '../src/gameplay/combatSystem.js';
+import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
+import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 
 test('createPyroOctagonGeometry produces 9-vertex circumscribed octagon with zero wasted normal attr', () => {
   const geo = createPyroOctagonGeometry();
@@ -443,4 +450,134 @@ test('Lot Pyro-3 palettes, ocean dynamic lights & Nova/Boss blast-wave distortio
   syncPyroBatches(densePyro, densePool, colors, { position: new THREE.Vector3(0, 8, 12) }, 0, 'MOBILE');
   assert.equal(densePyro.fbPuffBatch.inst.count, 60, 'MOBILE scales per-explosion puffs (12x5=60)');
   assert.equal(densePyro.fbPuffBatch.uniforms.uFlowSinglePhase.value, 1.0, 'MOBILE uses 1-phase flowmap');
+});
+
+test('PR #53 audit regressions: boss shieldGens fire, zero worldSpeed arena drift & blast splash cooldown reset', () => {
+  const { state, kin } = createGameState();
+  forceGameState(state, GAME_STATE.BOSS_PLAY);
+  state.worldSpeed = 0;
+  state.plateauY = 0;
+  const arwing = createArwingRig();
+  const group = new THREE.Group();
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const arenas = createWorldArenas(group, { venomMap: tex, armorMap: tex });
+
+  let steppedSpeed = -1;
+  let pushedFlames = 0;
+  let emittedSmoke = 0;
+  let emittedSparks = 0;
+  const origStep = arenas.stepPyroContinuous;
+  const origFlame = arenas.pushPyroFlame;
+  const origSmoke = arenas.emitPyroSmoke;
+  const origSparks = arenas.emitPyroSparks;
+  arenas.stepPyroContinuous = (dt, spd, wy) => {
+    steppedSpeed = spd;
+    origStep(dt, spd, wy);
+  };
+  arenas.pushPyroFlame = (pos, opts) => {
+    pushedFlames++;
+    origFlame(pos, opts);
+  };
+  arenas.emitPyroSmoke = (pos, opts) => {
+    emittedSmoke++;
+    origSmoke(pos, opts);
+  };
+  arenas.emitPyroSparks = (pos, cnt, opts) => {
+    emittedSparks += cnt;
+    origSparks(pos, cnt, opts);
+  };
+
+  const bossRoot = new THREE.Group();
+  bossRoot.visible = true;
+  const genGroup = new THREE.Group();
+  genGroup.position.set(4, 9, -40);
+  bossRoot.add(genGroup);
+  bossRoot.updateMatrixWorld(true);
+  const mockBoss = { root: bossRoot, shieldGens: [{ alive: false, group: genGroup }] };
+
+  const camera = new THREE.PerspectiveCamera();
+  camera.setFocalLength(20);
+  applyInterpolatedTransforms({
+    alpha: 1,
+    liveTime: 2.0,
+    state,
+    kin,
+    arwing,
+    boss: mockBoss,
+    camera,
+    orbitControls: { enabled: false, update() {} },
+    sceneryList: [],
+    speedLines: null,
+    arenas,
+    renderDt: 0.2,
+  });
+
+  assert.equal(steppedSpeed, 0, 'Boss arena worldSpeed=0 must not fallback to 30 u/s ghost drift');
+  assert.equal(pushedFlames, 1, 'Destroyed boss shieldGen must emit continuous flame');
+  assert.equal(emittedSmoke, 1, 'Destroyed boss shieldGen must emit continuous smoke');
+  assert.ok(emittedSparks >= 3, 'Destroyed boss shieldGen must emit sparks');
+  assert.equal(resolvePyroBudget('MOBILE').maxOceanLights, 1, 'MOBILE caps ocean lights to 1');
+  assert.equal(resolvePyroBudget('HIGH').maxOceanLights, 2, 'HIGH allows 2 ocean lights');
+
+  // Verify Oil Rig flame cull boundary (z=30 emitted vs z=35 culled behind camera)
+  const makeRig = (z) => {
+    const mesh = new THREE.Group();
+    mesh.position.set(0, 0, z);
+    const flareFlame = new THREE.Object3D();
+    flareFlame.position.set(0, 8, 0);
+    const strobe = new THREE.Object3D();
+    mesh.add(flareFlame, strobe);
+    mesh.userData = { flareFlame, strobe, puffs: [] };
+    return {
+      kind: 'oilrig',
+      mesh,
+      prevPos: new THREE.Vector3(0, 0, z),
+      currPos: new THREE.Vector3(0, 0, z),
+      active: true,
+    };
+  };
+  const flamesBeforeRig = pushedFlames;
+  applyInterpolatedTransforms({
+    alpha: 1,
+    liveTime: 2.1,
+    state,
+    kin,
+    arwing,
+    camera,
+    orbitControls: { enabled: false, update() {} },
+    sceneryList: [makeRig(30), makeRig(35)],
+    speedLines: null,
+    arenas,
+    renderDt: 0.016,
+  });
+  assert.equal(pushedFlames - flamesBeforeRig, 1, 'Oil Rig emits flame at z=30 and culls behind camera at z=35');
+
+  // Verify lastBlastSplashAt resets cleanly in resetInternalState() after simTime rewind (Retry / replay seek)
+  const outbox = createOutbox(64);
+  const countSplashes = () => {
+    let n = 0;
+    outbox.drain((ev) => {
+      if (ev.type === SIM_EVENT.VFX_WATER_SPLASH) n++;
+    });
+    return n;
+  };
+  const combat = createCombatSystem({
+    state,
+    kin,
+    fsm: state.fsm,
+    arenas,
+    outbox,
+    physicsEngine: {},
+    getActiveBoss: () => mockBoss,
+  });
+  state.level = 1;
+  state.simTime = 42.0;
+  combat.spawnFireball(new THREE.Vector3(0, 2.0, -25), 1.0, false, false);
+  assert.equal(countSplashes(), 1, 'Initial low-altitude explosion emits water splash');
+
+  // Rewind simTime to 0 as on Retry Sector / replay seek -> resetInternalState must clear cooldown
+  state.simTime = 0.05;
+  combat.resetInternalState();
+  combat.spawnFireball(new THREE.Vector3(0, 2.0, -25), 1.0, false, false);
+  assert.equal(countSplashes(), 1, 'resetInternalState clears lastBlastSplashAt so post-rewind splash fires');
 });

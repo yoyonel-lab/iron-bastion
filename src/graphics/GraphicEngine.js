@@ -830,9 +830,10 @@ function emitBossDamagedPyro(bosses, liveTime, renderDt, simFrozen, arenas) {
   if (!arenas?.pushPyroFlame) return;
   for (let bi = 0; bi < bosses.length; bi++) {
     const b = bosses[bi];
-    if (!b?.root?.visible || !b.generators?.length) continue;
-    for (let gi = 0; gi < b.generators.length; gi++) {
-      const gen = b.generators[gi];
+    const gens = b?.shieldGens || b?.generators;
+    if (!b?.root?.visible || !gens?.length) continue;
+    for (let gi = 0; gi < gens.length; gi++) {
+      const gen = gens[gi];
       if (gen.alive || !gen.group) continue;
       gen.group.getWorldPosition(_pyroEmitPos);
       arenas.pushPyroFlame(_pyroEmitPos, {
@@ -958,7 +959,7 @@ export function applyInterpolatedTransforms({
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
   emitBossDamagedPyro([boss, canyonBoss, boaBoss], liveTime, renderDt, simFrozen, arenas);
   if (!simFrozen && renderDt > 0 && arenas.stepPyroContinuous) {
-    arenas.stepPyroContinuous(renderDt, state.worldSpeed || 30, state.plateauY || 0);
+    arenas.stepPyroContinuous(renderDt, state.worldSpeed ?? 0, state.plateauY || 0);
   }
   interpolateArenas(
     arenas,

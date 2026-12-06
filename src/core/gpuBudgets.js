@@ -58,8 +58,8 @@ export const GPU_PYRO_BUDGETS = Object.freeze({
     maxSparks: 72,
     maxTrailPuffs: 72,
     maxFlames: 24,
+    maxOceanLights: 1,
     sparkBurstMul: 0.55,
-    trailRateMul: 0.65,
   }),
   PERFORMANCE: Object.freeze({
     singlePhaseFlow: true,
@@ -69,8 +69,8 @@ export const GPU_PYRO_BUDGETS = Object.freeze({
     maxSparks: 72,
     maxTrailPuffs: 72,
     maxFlames: 24,
+    maxOceanLights: 1,
     sparkBurstMul: 0.55,
-    trailRateMul: 0.65,
   }),
   BALANCED: Object.freeze({
     singlePhaseFlow: false,
@@ -80,8 +80,8 @@ export const GPU_PYRO_BUDGETS = Object.freeze({
     maxSparks: 128,
     maxTrailPuffs: 112,
     maxFlames: 40,
+    maxOceanLights: 2,
     sparkBurstMul: 0.8,
-    trailRateMul: 0.85,
   }),
   HIGH: Object.freeze({
     singlePhaseFlow: false,
@@ -91,8 +91,8 @@ export const GPU_PYRO_BUDGETS = Object.freeze({
     maxSparks: 160,
     maxTrailPuffs: 144,
     maxFlames: 56,
+    maxOceanLights: 2,
     sparkBurstMul: 1.0,
-    trailRateMul: 1.0,
   }),
   ULTRA: Object.freeze({
     singlePhaseFlow: false,
@@ -102,8 +102,8 @@ export const GPU_PYRO_BUDGETS = Object.freeze({
     maxSparks: 192,
     maxTrailPuffs: 160,
     maxFlames: 64,
+    maxOceanLights: 2,
     sparkBurstMul: 1.15,
-    trailRateMul: 1.15,
   }),
 });
 
