@@ -90,7 +90,7 @@ La refonte **Arwing V2** s'inspire de la silhouette flèche du blueprint classiq
 
 ### 4.1 Architecture zéro-rebuild (`+0 DC`, `5.97 µs/appel`)
 
-- **Textures neutres en niveaux de gris** (`buildArwingWhiteMaps`, `buildArwingBlueMaps` dans `src/graphics/textures.js`) : les coutures de panneaux, trappes et bandes anodisées sont encodées en luminance neutre afin que `material.color` teinte fidèlement toute couleur sans dérive RGB.
+- **Textures neutres & `roughnessMap` ORMH calibrée** (`buildArwingWhiteMaps`, `buildArwingBlueMaps` dans `src/graphics/textures.js`) : les coutures de panneaux, trappes et bandes anodisées sont encodées en luminance neutre, et le canal G (`roughness`) des maps ORMH (`arwingWhiteOrmhMap` `[0.78..1.0]`, `arwingBlueOrmhMap` `[0.74..1.0]`) est branché en `roughnessMap` sur `whiteMat`, `blueMat` et `plainBlueMat` (`+0 Ko` VRAM) pour briser les reflets le long des tôles sans dénaturer `MATTE` / `SATIN` / `METALLIC`.
 - **Mutation in-place (`rig.applyLivery(settings)`)** : met à jour `color`, `emissive`, `roughness`, `metalness` et `envMapIntensity` sur les 6 matériaux de carlingue (`whiteMat`, `blueMat`, `plainBlueMat`, `yellowTipMat`, `redTrimMat`, `glassMat`) sans aucune allocation géométrique ni draw call supplémentaire.
 - **6 Presets intégrés (`ARWING_LIVERIES`)** : `CORNERIA` (défaut), `STAR_WOLF`, `STEALTH`, `VALKYRIE`, `CRIMSON_ACE`, `EMERALD_VIPER`, plus le mode `CUSTOM` activé automatiquement dès modification d'un des 5 sélecteurs couleur (`shipPrimary`, `shipSecondary`, `shipAccent`, `shipTrim`, `shipCanopy`).
 - **3 Finis matériaux PBR (`ARWING_FINISHES`)** : `MATTE` (`roughness 0.50–0.54`, `envMul 0.55`), `SATIN` (`roughness 0.24–0.26`, `envMul 0.90`), `METALLIC` (`roughness 0.14–0.16`, `metalness 0.62–0.92`, `envMul 1.25`).
@@ -100,12 +100,19 @@ La refonte **Arwing V2** s'inspire de la silhouette flèche du blueprint classiq
 L'onglet **`SHIP`** du menu Pause/Réglages (`#pause-tab-ship`) embarque un viewport WebGL2 interactif isolé :
 - **Initialisation paresseuse (lazy)** : `0` contexte WebGL, `0` VRAM et `0` tick rAF au boot ou en vol ; la boucle de rendu ne tourne que lorsque la modale Pause est ouverte **et** sur l'onglet `SHIP` (`onTabChange(open, tab)`).
 - **Contrôles 360°** : drag souris/tactile pour l'orbite (`yaw`/`pitch`), molette souris (`wheel`, `passive: false`, scroll modal isolé) et pinch-to-zoom 2 doigts (`dist ∈ [3.8, 15.0]`), plus 3 presets caméra (`3/4`, `TOP`, `REAR`).
-- **Éclairage studio 3 points** (`HemisphereLight` + key/fill/rim `DirectionalLight`) pour rendre immédiatement lisibles les écarts `Matte / Satin / Metallic` et les livrées sombres.
+- **Éclairage studio 3 points + IBL Hangar `64 px`** (`HemisphereLight` + key/fill/rim `DirectionalLight` + `buildStudioEnvironment()` PMREM procédural `64 px` à 2 softboxes + sol sombre) pour rendre immédiatement lisibles les reflets `Matte / Satin / Metallic`, la verrière clearcoat et les livrées sombres.
 
 ### 4.3 Coque Électrique/Magnétique d'Infusion (`energyShell`, `arwing-energy-shell-v1`)
 
 - **Géométrie conforme fusionnée** (`1 136` tris, `3 408` sommets) issue des buckets fuselage + ailes + G-Diffusers (`buildArwingEnergyShell` dans `src/entities/ArwingRig.js`), attachée à `rollSpinPivot` avec `castShadow = false` / `receiveShadow = false`.
 - **Budget zéro au repos** : `visible = false` (`+0` draw call) hors collecte ; activée (`+1` draw call) uniquement durant les `0.68 s` d'infusion d'un G-Ring (`SIM_EVENT.VFX_RING_COLLECT`).
 - **Rendu & masquage structurel** : inflation normale anti-z-fighting, Fresnel de silhouette, balayage longitudinal nez → queue et filaments électromagnétiques HDR (Or = bouclier, Cyan = upgrade laser, Émeraude = réparation d'aile), avec respect strict de `aPartId` / `uPartHealth[7]`.
+
+### 4.4 Reflets Dynamiques 360° Temps Réel (`shipReflections.js` · [ADR-0015](../adr/0015-reflets-dynamiques-360-arwing-cubemap-mipmaps.md))
+
+- **Couverture totale de la cellule (`11` matériaux PBR)** : `rig.setEnvMap(tex, maxLod)` lie le cubemap live sur la coque (`whiteMat`), les G-Diffusers (`blueMat`, `plainBlueMat`), le châssis (`frameMat`, `slateMat`, `plainSlateMat`), les liserés (`yellowTipMat`, `redTrimMat`, `plainRedMat`), les moignons (`charredStubMat`) et la verrière clearcoat (`glassMat`) — seuls les émissifs purs `MeshBasicMaterial` restent exclus.
+- **Scène proxy partagée (`0` géométrie dupliquée)** : réutilise `reflectionScene` de `waterReflections.js` (`skyMat` S1–S3, décors instanciés, 3 boss, 32 ennemis, `arwingMesh` masqué anti auto-occlusion) enrichie d'un plan d'eau biome `2` tris (`shipReflWaterFloor`, actif uniquement pendant la passe cubemap).
+- **Paliers `GPU_SHIP_REFL_BUDGETS` (`shipReflectionMode` `0..4`, `F3 → GRAPHICS` `#set-ship-refl`, `?shipRefl=0..4`)** : `0` Off (Static IBL), `1` `MOBILE`/`PERFORMANCE` (`32 px` RGBA8, 1 face / 2 frames, `56 Ko`), `2` `BALANCED` (`64 px` RGBA8, 1 face / 2 frames, `224 Ko`), `3` `HIGH` (`64 px` HalfFloat, 1 face / frame, `352 Ko`), `4` `ULTRA` (`128 px` HalfFloat, 1 face / frame, `1408 Ko`).
+- **Vue Debug dédiée (`F3 → SYSTEM` `#set-ship-refl-debug`, `?shipReflDebug=1|2`, `task play:ship-reflections`)** : Mode `1` bascule les `11` matériaux PBR en **chrome miroir pur** (`metalness 1.0`, `roughness 0.0`, restauration 1:1 sans perte) ; Mode `2` ajoute la **croix dépliée 4×3 des 6 faces cubemap** en temps réel en bas à droite (`0` coût / `0` VRAM quand désactivée).
 
 

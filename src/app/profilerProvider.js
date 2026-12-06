@@ -35,6 +35,7 @@ export function createProfilerProvider({
   sound = null,
   staticShadows = null,
   waterReflections = null,
+  shipReflections = null,
   waterPenetration = null,
   auditVram = null,
 }) {
@@ -95,12 +96,17 @@ export function createProfilerProvider({
     snap.shVram = formatShadowVramSummary(s);
   }
 
+  function formatReflSummary(r, s) {
+    const wStr = r?.planarActive
+      ? `${r.lastDrawCalls || 0} DC / ${(r.lastPassMs || 0).toFixed(2)} ms · ${r.width}x${r.height}${r.interval > 1 ? ' 1/2' : ''}`
+      : 'OFF';
+    const sStr = s?.active ? ` · Ship ${s.size}px${s.interval > 1 ? ' 1/2' : ''}` : '';
+    return `${wStr}${sStr}`;
+  }
+
   function sampleWater() {
-    if (waterReflections?.getStats) {
-      const r = waterReflections.getStats();
-      snap.wRefl = r.planarActive
-        ? `${r.lastDrawCalls || 0} DC / ${(r.lastPassMs || 0).toFixed(2)} ms · ${r.width}x${r.height}${r.interval > 1 ? ' 1/2' : ''}`
-        : 'OFF';
+    if (waterReflections?.getStats || shipReflections?.getStats) {
+      snap.wRefl = formatReflSummary(waterReflections?.getStats?.(), shipReflections?.getStats?.());
     } else {
       snap.wRefl = null;
     }

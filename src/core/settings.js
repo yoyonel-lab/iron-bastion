@@ -19,6 +19,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.74,
     waterReflectionMode: 2,
+    shipReflectionMode: 4,
     sunMode: 2,
     bloomStr: 0.28,
     bloomDiv: 2,
@@ -45,6 +46,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 2,
+    shipReflectionMode: 3,
     sunMode: 2,
     bloomStr: 0.26,
     bloomDiv: 4,
@@ -71,6 +73,7 @@ export const PRESETS = {
     staticShadowMode: 2,
     staticShadowStrength: 0.72,
     waterReflectionMode: 1,
+    shipReflectionMode: 2,
     sunMode: 1,
     bloomStr: 0.22,
     bloomDiv: 8,
@@ -97,6 +100,7 @@ export const PRESETS = {
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
+    shipReflectionMode: 1,
     sunMode: 1,
     bloomStr: 0.16,
     bloomDiv: 4,
@@ -123,6 +127,7 @@ export const PRESETS = {
     staticShadowMode: 1,
     staticShadowStrength: 0.68,
     waterReflectionMode: 0,
+    shipReflectionMode: 1,
     sunMode: 1,
     bloomStr: 0.16,
     bloomDiv: 8,
@@ -212,6 +217,10 @@ function sanitizeGiSettings(settings) {
     : defaultSettings.giIntensity;
   settings.sunMode = resolveSunMode(settings);
   const presetAa = PRESETS[settings.preset] || defaultSettings;
+  const rawShipRefl = Number.parseInt(settings.shipReflectionMode, 10);
+  settings.shipReflectionMode = Number.isFinite(rawShipRefl)
+    ? Math.max(0, Math.min(4, rawShipRefl))
+    : (presetAa.shipReflectionMode ?? defaultSettings.shipReflectionMode);
   settings.fxaa = typeof settings.fxaa === 'boolean' ? settings.fxaa : Boolean(presetAa.fxaa);
   settings.specularAA =
     typeof settings.specularAA === 'boolean' ? settings.specularAA : presetAa.specularAA !== false;

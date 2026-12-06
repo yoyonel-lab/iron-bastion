@@ -183,6 +183,10 @@ export default withMermaid(
               text: 'ADR-0014 · Pyrotechnie Volumétrique PBR (Lots 1..3)',
               link: '/adr/0014-pyrotechnie-volumetrique-pbr-lots-1-a-3',
             },
+            {
+              text: 'ADR-0015 · Reflets Dynamiques 360° Arwing',
+              link: '/adr/0015-reflets-dynamiques-360-arwing-cubemap-mipmaps',
+            },
           ],
         },
         {

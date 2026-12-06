@@ -64,6 +64,11 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?waterReflDebug=1"
 
+  play:ship-reflections:
+    desc: Lancer le jeu en vue debug Reflets Vaisseau (Chrome miroir + croix 6 faces cubemap ?shipReflDebug=2)
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shipReflDebug=2"
+
   play:water-penetration:
     desc: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)
     cmds:
@@ -452,6 +457,16 @@ tasks:
     desc: Benchmark Vulkan Desktop A/B des réflexions eau sur coupes replay 100% (MOBILE/BALANCED/HIGH/ULTRA)
     cmds:
       - node ./scripts/bench_water_reflections.mjs {{.CLI_ARGS}}
+
+  probe:ship-reflections:
+    desc: Sonde formelle WebGL2 + screencast H.264 des reflets dynamiques 360° vaisseau (Ciel/Eau/Décor/Ennemis S1/S2/S3, MOBILE 32px, UI & Hangar IBL)
+    cmds:
+      - OUT_DIR="{{.OUT_DIR}}" node ./scripts/probe_ship_reflections.mjs {{.CLI_ARGS}}
+
+  perf:ship-reflections:
+    desc: Benchmark Vulkan Desktop A/B des reflets dynamiques 360° vaisseau (OFF vs Eco32/64-1/2/64-Full/128-Ultra)
+    cmds:
+      - node ./scripts/bench_ship_reflections.mjs {{.CLI_ARGS}}
 
   probe:ao:
     desc: Sonde formelle WebGL2 (serve.sh ISO) sur Ambient Occlusion 3 couches (Off/Full/Debug) + captures PNG

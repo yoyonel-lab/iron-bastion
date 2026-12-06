@@ -1204,6 +1204,19 @@
                     </div>
                   </div>
                   <div class="p-row">
+                    <div class="p-k"><label class="lbl" for="set-ship-refl">SHIP REFLECTIONS</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-ship-refl" class="d1-select">
+                        <option value="0">Off (Static IBL)</option>
+                        <option value="1">Cube 32px (Eco)</option>
+                        <option value="2">Cube 64px (1/2-Rate)</option>
+                        <option value="3" selected>Cube 64px (Full)</option>
+                        <option value="4">Cube 128px (Ultra)</option>
+                      </select>
+                      <span id="val-ship-refl" class="mono p-val">Cube 64px (Full)</span>
+                    </div>
+                  </div>
+                  <div class="p-row">
                     <div class="p-k"><label class="lbl" for="set-sun-mode">SUN OPTICS</label></div>
                     <div class="p-ctrl-inline">
                       <select id="set-sun-mode" class="d1-select">
@@ -1933,6 +1946,17 @@
                       <option value="2">Penetration &amp; Ripples</option>
                     </select>
                     <span id="val-water-debug" class="mono p-val">Off</span>
+                  </div>
+                </div>
+                <div class="p-row">
+                  <div class="p-k"><label class="lbl" for="set-ship-refl-debug">SHIP REFL DEBUG VIEW</label></div>
+                  <div class="p-ctrl-inline">
+                    <select id="set-ship-refl-debug" class="d1-select">
+                      <option value="0" selected>Off (PBR Final)</option>
+                      <option value="1">Mirror Chrome Isolate</option>
+                      <option value="2">Chrome + Cube Cross (6 Faces)</option>
+                    </select>
+                    <span id="val-ship-refl-debug" class="mono p-val">Off</span>
                   </div>
                 </div>
                 <div class="p-row p-row-last">

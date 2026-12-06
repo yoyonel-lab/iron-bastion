@@ -65,6 +65,7 @@ function makeLoopFixture(overrides = {}) {
     waterVfx: { update: ({ dt }) => log.waterDts.push(dt) },
     waterPenetration: { update: ({ dt }) => log.penDts.push(dt) },
     waterReflections: { update() {} },
+    shipReflections: { update() {} },
     contactAo: { update() {} },
     staticShadows: { update() {} },
     precomputedGi: { update() {} },

@@ -10,8 +10,57 @@ const CAMERA_PRESETS = Object.freeze({
   rear: Object.freeze({ yaw: 0.62, pitch: 0.28, dist: 8.0, lookY: 0.25 }),
 });
 
-function buildStudioScene(arwing) {
+function buildStudioEnvironment(renderer) {
+  if (!renderer?.render || typeof THREE.PMREMGenerator !== 'function') return null;
+  const envScene = new THREE.Scene();
+  const domeGeo = new THREE.SphereGeometry(24, 16, 10);
+  const domeMat = new THREE.MeshBasicMaterial({ color: 0x0b1628, side: THREE.BackSide });
+  envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+  const panelGeo = new THREE.PlaneGeometry(14, 4.5);
+  const keyMat = new THREE.MeshBasicMaterial({ color: 0xfff3e0, side: THREE.DoubleSide });
+  const keyPanel = new THREE.Mesh(panelGeo, keyMat);
+  keyPanel.position.set(5, 8.5, 6);
+  keyPanel.lookAt(0, 0, 0);
+  envScene.add(keyPanel);
+
+  const rimMat = new THREE.MeshBasicMaterial({ color: 0x52c8ff, side: THREE.DoubleSide });
+  const rimPanel = new THREE.Mesh(panelGeo, rimMat);
+  rimPanel.position.set(-7, 4.5, -6);
+  rimPanel.lookAt(0, 0, 0);
+  envScene.add(rimPanel);
+
+  const floorGeo = new THREE.PlaneGeometry(32, 32);
+  const floorMat = new THREE.MeshBasicMaterial({ color: 0x10243a });
+  const floor = new THREE.Mesh(floorGeo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -4;
+  envScene.add(floor);
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const cubeRT = new THREE.WebGLCubeRenderTarget(64, { type: THREE.UnsignedByteType });
+  const cubeCam = new THREE.CubeCamera(0.1, 40, cubeRT);
+  cubeCam.update(renderer, envScene);
+  const envRT = pmrem.fromCubemap(cubeRT.texture);
+  cubeRT.dispose();
+  pmrem.dispose();
+  domeGeo.dispose();
+  domeMat.dispose();
+  panelGeo.dispose();
+  keyMat.dispose();
+  rimMat.dispose();
+  floorGeo.dispose();
+  floorMat.dispose();
+  return envRT;
+}
+
+function buildStudioScene(arwing, renderer = null) {
   const scene = new THREE.Scene();
+  const envRT = buildStudioEnvironment(renderer);
+  if (envRT?.texture) {
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.85;
+  }
 
   // Studio 3-point hangar lighting so Matte/Satin/Metallic and dark/light liveries read crisply
   const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x1b2c44, 1.35);
@@ -102,7 +151,7 @@ export function createShipPreview({ canvas, container = null, getSettings }) {
     camera = new THREE.PerspectiveCamera(34, 560 / 176, 0.2, 60);
     arwing = createArwingRig({});
     arwing.applyLivery(getSettings());
-    scene = buildStudioScene(arwing);
+    scene = buildStudioScene(arwing, renderer);
     resize();
     return true;
   }

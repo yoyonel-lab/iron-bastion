@@ -771,6 +771,83 @@ function syncEnemyReflInstances(arenas, enemyInst, waterY) {
   return count;
 }
 
+const SHIP_WATER_FLOOR_VERT = `
+  varying vec3 vFloorWPos;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vFloorWPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const SHIP_WATER_FLOOR_FRAG = `
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uHemiSky;
+  uniform vec3 uFogColor;
+  uniform float uFogNear;
+  uniform float uFogFar;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
+  uniform float uTime;
+  uniform float uScrollZ;
+  varying vec3 vFloorWPos;
+  void main() {
+    vec3 V = normalize(cameraPosition - vFloorWPos);
+    float dist = length(cameraPosition - vFloorWPos);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - max(V.y, 0.0), 4.0);
+    vec3 s1Deep = vec3(0.06, 0.24, 0.42);
+    vec3 s2Deep = vec3(0.36, 0.20, 0.13);
+    vec3 s3Deep = vec3(0.05, 0.22, 0.20);
+    vec3 baseCol = mix(s1Deep, s2Deep, uBiomeMix);
+    baseCol = mix(baseCol, s3Deep, uJungleMix);
+    float wz = vFloorWPos.z - uScrollZ;
+    float wave = sin(vFloorWPos.x * 0.22 + wz * 0.18 + uTime * 1.4) * 0.5
+               + cos(vFloorWPos.x * 0.37 - wz * 0.29 + uTime * 0.9) * 0.5;
+    vec3 N = normalize(vec3(wave * 0.08, 1.0, wave * 0.06));
+    vec3 H = normalize(uSunDir + V);
+    float nh = max(dot(N, H), 0.0);
+    float nh2 = nh * nh;
+    float nh4 = nh2 * nh2;
+    float spec = nh4 * nh4 * nh4 * 1.35;
+    vec3 col = mix(baseCol * (0.9 + wave * 0.12), uHemiSky * 0.95, fresnel * 0.72) + uSunColor * spec;
+    float fogF = smoothstep(uFogNear, uFogFar, dist);
+    col = mix(col, uFogColor, clamp(fogF, 0.0, 1.0));
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function createShipWaterFloorMesh(skyMat, proxyUniforms) {
+  const geo = new THREE.PlaneGeometry(920, 920);
+  geo.rotateX(-Math.PI / 2);
+  geo.deleteAttribute('uv');
+  geo.deleteAttribute('normal');
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: proxyUniforms.uSunDir,
+      uSunColor: proxyUniforms.uSunColor,
+      uHemiSky: proxyUniforms.uHemiSky,
+      uFogColor: proxyUniforms.uFogColor,
+      uFogNear: proxyUniforms.uFogNear,
+      uFogFar: proxyUniforms.uFogFar,
+      uBiomeMix: skyMat?.uniforms?.uBiomeMix || { value: 0 },
+      uJungleMix: skyMat?.uniforms?.uJungleMix || { value: 0 },
+      uTime: SHARED_WATER_UNIFORMS.uTime,
+      uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    },
+    vertexShader: SHIP_WATER_FLOOR_VERT,
+    fragmentShader: SHIP_WATER_FLOOR_FRAG,
+    side: THREE.FrontSide,
+  });
+  mat.customProgramCacheKey = () => 'ship-refl-water-floor-v1';
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'shipReflWaterFloor';
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -5;
+  return { mesh, geo, mat };
+}
+
 /**
  * Physically Based Planar Water Reflection System for Iron Bastion:
  * - Renders sky dome, merged vertex-color scenery/obstacles, Arwing, Bosses, and nearby enemies
@@ -819,6 +896,14 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     reflSkyMesh.renderOrder = -10;
     reflectionScene.add(reflSkyMesh);
   }
+
+  const waterFloor = createShipWaterFloorMesh(skyMat, proxyUniforms);
+  reflectionScene.add(waterFloor.mesh);
+  let lastSyncedSimTime = -1;
+  let lastSyncedLevel = 0;
+  let lastSyncedWaterY = -999;
+  let lastSyncedSecCounts = { drawCalls: 0, triangles: 0 };
+  let lastSyncedDynCounts = { drawCalls: 0, triangles: 0 };
 
   const ironGeo = decorateLowPolyProxyGeometry(buildIronBastionShadowProxyGeometry(), 0x5c6876);
   const ironMesh = new THREE.Mesh(ironGeo, proxyMat);
@@ -1168,6 +1253,12 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
 
     const secCounts = syncSectorProxies(sectorRecords.get(level), state);
     const dynCounts = syncDynamicProxies({ level, arwing, arenas, boss, canyonBoss, boaBoss, waterY });
+    lastSyncedSimTime = state?.simTime ?? -1;
+    lastSyncedLevel = level;
+    lastSyncedWaterY = waterY;
+    lastSyncedSecCounts = secCounts;
+    lastSyncedDynCounts = dynCounts;
+    waterFloor.mesh.visible = false;
 
     const prevTarget = renderer.getRenderTarget?.() ?? null;
     const prevAutoClear = renderer.autoClear;
@@ -1237,11 +1328,103 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     renderPlanarPass({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight, waterY });
   }
 
+  function syncExternalProxyData({
+    level,
+    state,
+    arwing,
+    arenas,
+    boss,
+    canyonBoss,
+    boaBoss,
+    sunLight,
+    hemiLight,
+    waterY,
+  }) {
+    const simTime = state?.simTime ?? -1;
+    const fresh =
+      simTime >= 0 && simTime === lastSyncedSimTime && level === lastSyncedLevel && waterY === lastSyncedWaterY;
+    if (fresh) return { secCounts: lastSyncedSecCounts, dynCounts: lastSyncedDynCounts };
+
+    proxyUniforms.uWaterY.value = waterY;
+    if (sunLight?.color) proxyUniforms.uSunColor.value.copy(sunLight.color);
+    if (hemiLight?.color) proxyUniforms.uHemiSky.value.copy(hemiLight.color);
+    if (hemiLight?.groundColor) proxyUniforms.uHemiGnd.value.copy(hemiLight.groundColor);
+    const secCounts = syncSectorProxies(sectorRecords.get(level), state);
+    const dynCounts = syncDynamicProxies({ level, arwing, arenas, boss, canyonBoss, boaBoss, waterY });
+    lastSyncedSimTime = simTime;
+    lastSyncedLevel = level;
+    lastSyncedWaterY = waterY;
+    lastSyncedSecCounts = secCounts;
+    lastSyncedDynCounts = dynCounts;
+    return { secCounts, dynCounts };
+  }
+
+  function prepareExternalProxyScene({
+    state,
+    arwing = null,
+    arenas = null,
+    boss = null,
+    canyonBoss = null,
+    boaBoss = null,
+    sunLight = null,
+    hemiLight = null,
+    waterY = 0,
+    includeArwing = false,
+    showWaterFloor = true,
+    centerPos = null,
+  }) {
+    const level = state?.level || 1;
+    attachSectorToScene(level);
+    const { secCounts, dynCounts } = syncExternalProxyData({
+      level,
+      state,
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      sunLight,
+      hemiLight,
+      waterY,
+    });
+
+    const prevArwingVis = Boolean(arwingMesh?.visible);
+    if (arwingMesh) arwingMesh.visible = Boolean(includeArwing && arwing?.shipRoot?.visible);
+
+    const cx = centerPos?.x || 0;
+    const cz = centerPos?.z || 0;
+    if (reflSkyMesh) {
+      reflSkyMesh.position.set(cx, waterY, cz);
+      reflSkyMesh.updateMatrixWorld(true);
+    }
+    waterFloor.mesh.visible = Boolean(showWaterFloor);
+    if (showWaterFloor) {
+      waterFloor.mesh.position.set(cx, waterY, cz);
+      waterFloor.mesh.updateMatrixWorld(true);
+    }
+
+    const hidArwing = prevArwingVis && !arwingMesh?.visible;
+    const floorDc = showWaterFloor ? 1 : 0;
+    const floorTri = showWaterFloor ? 2 : 0;
+
+    return {
+      scene: reflectionScene,
+      drawCalls: Math.max(0, secCounts.drawCalls + dynCounts.drawCalls - (hidArwing ? 1 : 0) + floorDc),
+      triangles: Math.max(0, secCounts.triangles + dynCounts.triangles - (hidArwing ? arwingTris : 0) + floorTri),
+      restore() {
+        waterFloor.mesh.visible = false;
+        if (arwingMesh) arwingMesh.visible = prevArwingVis;
+      },
+    };
+  }
+
   function dispose() {
     disposeRenderTargets();
     bindRenderTargetUniforms();
     fallbackTex.dispose();
     proxyMat.dispose();
+    waterFloor.geo.dispose();
+    waterFloor.mat.dispose();
     blurPass.blurGeo.dispose();
     blurPass.blurMat.dispose();
     reflSkyMesh?.geometry?.dispose?.();
@@ -1260,6 +1443,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   return {
     registerSectorProxies,
     registerArwingProxy,
+    prepareExternalProxyScene,
     syncSettings,
     setDebug,
     update,

@@ -107,6 +107,22 @@ export const GPU_PYRO_BUDGETS = Object.freeze({
   }),
 });
 
+/** Preset-scaled dynamic 360° Arwing hull/canopy reflection cubemap budgets (time-sliced 1 face/step, native WebGL2 mipmaps). */
+export const GPU_SHIP_REFL_BUDGETS = Object.freeze({
+  0: Object.freeze({ mode: 0, label: 'Off', enabled: false, size: 0, interval: 0, halfFloat: false }),
+  1: Object.freeze({ mode: 1, label: 'Cube 32px (Eco)', enabled: true, size: 32, interval: 2, halfFloat: false }),
+  2: Object.freeze({ mode: 2, label: 'Cube 64px (1/2)', enabled: true, size: 64, interval: 2, halfFloat: false }),
+  3: Object.freeze({ mode: 3, label: 'Cube 64px (Full)', enabled: true, size: 64, interval: 1, halfFloat: true }),
+  4: Object.freeze({
+    mode: 4,
+    label: 'Cube 128px (Ultra)',
+    enabled: true,
+    size: 128,
+    interval: 1,
+    halfFloat: true,
+  }),
+});
+
 /** Resolves the VRAM ceiling (MB) for a preset name, falling back cleanly to HIGH. */
 export function resolveVramBudgetMB(presetName) {
   return GPU_VRAM_BUDGET_MB[presetName] ?? GPU_VRAM_BUDGET_MB.HIGH;
@@ -116,4 +132,12 @@ export function resolveVramBudgetMB(presetName) {
 export function resolvePyroBudget(presetName = 'HIGH') {
   const key = String(presetName || 'HIGH').toUpperCase();
   return GPU_PYRO_BUDGETS[key] || GPU_PYRO_BUDGETS.HIGH;
+}
+
+/** Resolves dynamic Arwing cubemap reflection tier from settings (`shipReflectionMode` 0..4). */
+export function resolveShipReflectionBudget(settingsOrMode) {
+  const raw =
+    typeof settingsOrMode === 'number' ? settingsOrMode : Number.parseInt(settingsOrMode?.shipReflectionMode, 10);
+  const mode = Number.isFinite(raw) ? Math.max(0, Math.min(4, raw)) : 3;
+  return GPU_SHIP_REFL_BUDGETS[mode] || GPU_SHIP_REFL_BUDGETS[3];
 }

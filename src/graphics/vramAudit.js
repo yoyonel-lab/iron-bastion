@@ -41,17 +41,18 @@ export function estimateTextureBytes(tex) {
   return Math.round(w * h * depth * bpp * faces * mipMul);
 }
 
-/** Estimates exact GPU memory bytes for a WebGLRenderTarget (color + depth + MSAA backing). */
+/** Estimates exact GPU memory bytes for a WebGLRenderTarget (2D or Cube, color + depth + MSAA backing). */
 export function estimateRenderTargetBytes(rt) {
   if (!rt || rt.width <= 0 || rt.height <= 0) return { total: 0, color: 0, depth: 0 };
   const px = rt.width * rt.height;
+  const faces = rt.isWebGLCubeRenderTarget ? 6 : 1;
   const msaa = Math.max(1, rt.samples || 0);
   const tex = rt.texture;
   const colorBpp = tex ? channelCount(tex.format) * bytesPerChannel(tex.type) : 0;
   const mipMul = tex?.generateMipmaps ? 4 / 3 : 1;
-  const color = Math.round(px * colorBpp * (msaa > 1 ? msaa + 1 : 1) * mipMul);
+  const color = Math.round(px * faces * colorBpp * (msaa > 1 ? msaa + 1 : 1) * mipMul);
   const dBpp = depthBytesPerPixel(rt.depthTexture, Boolean(rt.depthBuffer));
-  const depth = Math.round(px * dBpp * msaa);
+  const depth = Math.round(px * faces * dBpp * msaa);
   return { total: color + depth, color, depth };
 }
 

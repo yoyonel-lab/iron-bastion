@@ -83,6 +83,7 @@ $$\frac{D_2}{D_1 + D_2} = \frac{h}{h + H_c} \qquad\Longrightarrow\qquad \operato
   - `1` — **Planar Half-Rate** (256×144, 1 frame/2, full-rate en Photo Mode) : `BALANCED`.
   - `2` — **Planar Full-Rate** : `HIGH` (320×180), `ULTRA` (384×216).
 - **Validation dédiée** : `task play:water-reflections`, `task probe:water-reflections`, `task perf:water-reflections`, rapport visuel [Contact-Hardening & Contact Eau (A/B)](./reflexions-eau-clapotis-contact), sélecteur `F3` `#set-water-debug` et section *Water Passes* dans le Profiler `F2`.
+- **Réutilisation 0-duplication pour les Reflets Vaisseau ([ADR-0015](../adr/0015-reflets-dynamiques-360-arwing-cubemap-mipmaps.md))** : `waterReflections.prepareExternalProxyScene()` partage cette même `reflectionScene` (plus un plan d'eau biome `2` tris `shipReflWaterFloor` masqué durant la passe planaire) avec `src/graphics/shipReflections.js` pour capturer le cubemap 360° temps réel de l'Arwing sans dupliquer de géométrie ni re-synchroniser les instances deux fois par frame.
 
 ### 3.2 Arbitrage CGX : Zéro Réfraction Globale & Micro-Pénétration `waterPenetration.js` (`0` FBO)
 

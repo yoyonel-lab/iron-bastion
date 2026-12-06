@@ -455,6 +455,7 @@ export function createSessionTelemetry({
         anisoActive: postfx?.getGpuProfile?.()?.policy?.maxAnisotropy ?? 1,
         giMode: Number(settings.giMode) || 0,
         waterReflMode: Number(settings.waterReflectionMode) || 0,
+        shipReflMode: Number(settings.shipReflectionMode) || 0,
         staticShadowMode: Number(settings.staticShadowMode) || 0,
         fpsFloor: Number(settings.fpsFloor) || 0,
         autoFire: Boolean(settings.autoFire),
