@@ -101,9 +101,13 @@ test('cloudSky: createVolumetricCloudSystem handles headless Node boot, TextureL
   };
 
   try {
-    const sys = createVolumetricCloudSystem({ settings: { preset: 'HIGH', cloudMode: 2 }, maxAnisotropy: 8 });
+    const sys = createVolumetricCloudSystem({
+      settings: { preset: 'HIGH', cloudMode: 2 },
+      maxAnisotropy: 8,
+      resolvePanoUrl: (u) => `/base/${u}`,
+    });
     assert.equal(pendingLoads.length, 1);
-    assert.equal(pendingLoads[0].url, 'assets/clouds/sky-clouds-pano.webp');
+    assert.equal(pendingLoads[0].url, '/base/assets/clouds/sky-clouds-pano.webp');
 
     // Trigger normal load completion
     pendingLoads[0].onLoad(pendingLoads[0].tex);
@@ -127,7 +131,7 @@ test('cloudSky: createVolumetricCloudSystem handles headless Node boot, TextureL
     // Switch to MOBILE lite URL -> disposes previous texture and loads lite WebP
     sys.syncSettings({ preset: 'MOBILE', cloudMode: 1 });
     assert.equal(pendingLoads.length, 2);
-    assert.equal(pendingLoads[1].url, 'assets/clouds/sky-clouds-pano-lite.webp');
+    assert.equal(pendingLoads[1].url, '/base/assets/clouds/sky-clouds-pano-lite.webp');
     const staleLoad = pendingLoads[1];
 
     // Switch to Legacy 2D (off) BEFORE lite finishes loading -> stale callback must dispose & return false

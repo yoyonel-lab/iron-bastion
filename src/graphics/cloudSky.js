@@ -150,8 +150,14 @@ vec4 evalHighCirrusCeiling(vec3 dir, float sunDot) {
 /**
  * Manages the seamless 2.5D Cloud Sky Panorama texture lifecycle (zero extra meshes, zero RTs).
  */
-export function createVolumetricCloudSystem({ settings, gpuProfile = null, maxAnisotropy = 1 } = {}) {
+export function createVolumetricCloudSystem({
+  settings,
+  gpuProfile = null,
+  maxAnisotropy = 1,
+  resolvePanoUrl = null,
+} = {}) {
   const maxAniso = Math.max(1, Number(maxAnisotropy) || 1);
+  const mapUrl = typeof resolvePanoUrl === 'function' ? resolvePanoUrl : (u) => u;
   let activeBudget = resolveCloudBudget(settings, gpuProfile);
   let loadedUrl = '';
   let panoTex = null;
@@ -192,23 +198,24 @@ export function createVolumetricCloudSystem({ settings, gpuProfile = null, maxAn
   }
 
   function ensurePanoTexture(url) {
-    if (!url || !loader) {
+    const fetchUrl = url ? mapUrl(url) : '';
+    if (!fetchUrl || !loader) {
       disposeTexture();
       readyPromise = Promise.resolve(false);
       return;
     }
-    if (loadedUrl === url && panoTex) {
+    if (loadedUrl === fetchUrl && panoTex) {
       applyAnisotropy(panoTex, activeBudget);
       return;
     }
     disposeTexture();
-    loadedUrl = url;
+    loadedUrl = fetchUrl;
 
     readyPromise = new Promise((resolve) => {
       const tex = loader.load(
-        url,
+        fetchUrl,
         (loaded) => {
-          if (loadedUrl !== url) {
+          if (loadedUrl !== fetchUrl) {
             loaded.dispose();
             resolve(false);
             return;
