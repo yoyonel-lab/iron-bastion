@@ -402,13 +402,18 @@ export class SoundEngine {
     return lockNodeChannels(this.ctx.createBiquadFilter(), channels);
   }
 
+  _isCompactPreset() {
+    const p = this.settings?.preset;
+    return p === 'MOBILE' || p === 'LEGACY';
+  }
+
   /**
    * Precomputes pure-JS Float32Array PCM buffers (noise, crackle, snares, stereo reverb IR)
    * without creating an AudioContext, so the first user-gesture `init()` runs in < 5 ms.
    */
   prewarmBuffers(sampleRate = 48000) {
     if (this._prebaked?.sr === sampleRate) return;
-    const isMobile = this.settings?.preset === 'MOBILE';
+    const isMobile = this._isCompactPreset();
     const noiseDurSec = isMobile ? 1.0 : 2.0;
     const irSec = isMobile ? 0 : this._resolveReverbDurationSec();
     this._prebaked = {
@@ -895,7 +900,7 @@ export class SoundEngine {
   }
 
   syncPresetGraph() {
-    const nextPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
+    const nextPreset = this._isCompactPreset() ? 'MOBILE' : 'DESKTOP';
     if (!this.ctx || this._graphPreset === nextPreset) return false;
     this._teardownContext();
     this.init();
@@ -911,15 +916,15 @@ export class SoundEngine {
     if (!AC) return;
     try {
       this._isGecko = isGeckoEngine(globalThis.window);
-      const lowLatencyDesktop =
-        this.settings.preset !== 'MOBILE' && !isCoarsePointer(globalThis.window) && !this._isGecko;
+      const compact = this._isCompactPreset();
+      const lowLatencyDesktop = !compact && !isCoarsePointer(globalThis.window) && !this._isGecko;
       // Use 'balanced' on mobile/coarse-pointer (avoids Android ~400ms deep-buffer) and Gecko
       // (avoids tight cubeb callback underruns on Firefox/Floorp under WebGL2 load).
       this.ctx = new AC({ latencyHint: lowLatencyDesktop ? 'interactive' : 'balanced' });
-      this._graphPreset = this.settings.preset === 'MOBILE' ? 'MOBILE' : 'DESKTOP';
+      this._graphPreset = compact ? 'MOBILE' : 'DESKTOP';
       this._bindVisibilityLifecycle();
       this._bindDeviceChange();
-      if (this.settings.preset === 'MOBILE') {
+      if (compact) {
         this._initMobileGraph();
         return;
       }
@@ -1261,7 +1266,7 @@ export class SoundEngine {
    * - Distance-scaled wet Reverb & Early-Reflection slapback send
    */
   _createSpatialSink(panX = 0, dist = 0) {
-    const spatialOn = this.settings.audioSpatial !== false && this.settings.preset !== 'MOBILE';
+    const spatialOn = this.settings.audioSpatial !== false && !this._isCompactPreset();
     const d = spatialOn ? Math.max(0, dist) : 0;
     const clampedPan = clamp(panX, -0.92, 0.92);
     const atten = d > 0 ? clamp(1 / (1 + d * 0.014 + d * d * 0.0001), 0.12, 1.0) : 1.0;
@@ -2485,7 +2490,7 @@ export class SoundEngine {
   }
 
   _createSustainedVibrato(t, durSec, hz, depthRatio) {
-    if (this.settings.preset === 'MOBILE' || durSec <= 0.28 || !this.sharedVibLfo) return null;
+    if (this._isCompactPreset() || durSec <= 0.28 || !this.sharedVibLfo) return null;
     const vibG = this.ctx.createGain();
     vibG.gain.setValueAtTime(0, t);
     vibG.gain.linearRampToValueAtTime(hz * depthRatio, t + 0.14);
@@ -2526,7 +2531,7 @@ export class SoundEngine {
     this._trackBgmGain(g, t + totalDur + 0.015);
 
     const vibG = this._createSustainedVibrato(t, durSec, hz, 0.0055);
-    const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0019, 0.0019];
+    const detunes = this._isCompactPreset() ? [0] : [-0.0019, 0.0019];
     detunes.forEach((det, idx) => {
       const osc = this.ctx.createOscillator();
       applyWave(osc, wave, 'sawtooth');
@@ -2556,7 +2561,7 @@ export class SoundEngine {
     lp.frequency.exponentialRampToValueAtTime(clamp(bellPeak * 0.48, 1200, 2400), t + totalDur);
 
     // Subtle tongue/lip-buzz articulation transient on attack
-    if (vel > 0.45 && this.settings.preset !== 'MOBILE') {
+    if (vel > 0.45 && !this._isCompactPreset()) {
       this._playTransient(dest, t, 2400, 2.2, 0.028 * vel, 0.012);
     }
 
@@ -2572,7 +2577,7 @@ export class SoundEngine {
     this._trackBgmGain(g, t + totalDur + 0.015);
 
     const vibG = this._createSustainedVibrato(t, durSec, hz, 0.0065);
-    const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0022, 0.0022];
+    const detunes = this._isCompactPreset() ? [0] : [-0.0022, 0.0022];
     detunes.forEach((det, idx) => {
       const osc = this.ctx.createOscillator();
       applyWave(osc, this.waves?.trumpet, 'sawtooth');
@@ -2597,14 +2602,13 @@ export class SoundEngine {
     this._playTransient(dest, t, 380, 1.4, 0.2 * vel, 0.024);
 
     // Bessel membrane modes: [ratio, relativeGain, decayRatio]
-    const modes =
-      this.settings.preset === 'MOBILE'
-        ? [[1.0, 0.34, 1.0]]
-        : [
-            [1.0, 0.32, 1.0],
-            [1.504, 0.15, 0.58],
-            [1.984, 0.075, 0.36],
-          ];
+    const modes = this._isCompactPreset()
+      ? [[1.0, 0.34, 1.0]]
+      : [
+          [1.0, 0.32, 1.0],
+          [1.504, 0.15, 0.58],
+          [1.984, 0.075, 0.36],
+        ];
     modes.forEach(([ratio, amp, decMul], idx) => {
       const mOsc = this.ctx.createOscillator();
       mOsc.type = idx === 0 ? 'triangle' : 'sine';
@@ -2657,7 +2661,7 @@ export class SoundEngine {
     pg.connect(dest);
     this._trackBgmGain(pg, t + totalDur + 0.015);
 
-    const bassMuls = this.settings.preset === 'MOBILE' ? [1] : [1, 2];
+    const bassMuls = this._isCompactPreset() ? [1] : [1, 2];
     bassMuls.forEach((mul, idx) => {
       const osc = this.ctx.createOscillator();
       applyWave(osc, this.waves?.bass, idx === 0 ? 'sawtooth' : 'square');
@@ -2701,7 +2705,7 @@ export class SoundEngine {
     osc.start(t);
     osc.stop(t + d + 0.015);
 
-    if (this.settings.preset === 'MOBILE') return;
+    if (this._isCompactPreset()) return;
     const h4 = this.ctx.createOscillator();
     h4.type = 'sine';
     h4.frequency.setValueAtTime(hz * 3.98, t);
@@ -2737,7 +2741,7 @@ export class SoundEngine {
     g.connect(dest);
     this._trackBgmGain(g, t + totalDur + 0.02);
 
-    const detunes = this.settings.preset === 'MOBILE' ? [0] : [-0.0036, 0.0036];
+    const detunes = this._isCompactPreset() ? [0] : [-0.0036, 0.0036];
     detunes.forEach((det, idx) => {
       const osc = this.ctx.createOscillator();
       osc.type = 'triangle';
@@ -2839,7 +2843,7 @@ export class SoundEngine {
     const now = this.ctx.currentTime;
     this._pruneList(this.bgmVoiceEndTimes, now);
     this._pruneBgmActiveGains(now);
-    const bgmCap = this.settings.preset === 'MOBILE' ? 16 : 30;
+    const bgmCap = this._isCompactPreset() ? 16 : 30;
     if (this.bgmVoiceEndTimes.length >= bgmCap) {
       this.droppedBgmVoices++;
       return;

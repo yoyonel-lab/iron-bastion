@@ -20,14 +20,24 @@ test('PRESETS and loadSettings / saveSettings round-trip', () => {
   assert.equal(PRESETS.BALANCED.bloomDiv, 8);
   assert.equal(defaultSettings.preset, 'HIGH');
   assert.equal(defaultSettings.fpsFloor, 60);
-  for (const p of Object.values(PRESETS)) {
-    assert.equal(p.fpsFloor, 60);
+  for (const [name, p] of Object.entries(PRESETS)) {
+    assert.equal(p.fpsFloor, name === 'LEGACY' ? 40 : 60);
+    assert.equal(p.directBackbuffer, false);
     assert.ok(p.staticShadowMode >= 1);
     assert.ok(p.staticShadowStrength > 0.5 && p.staticShadowStrength <= 1);
     assert.ok(p.giMode >= 1 && p.giMode <= 2);
     assert.ok(p.giQuality >= 1 && p.giQuality <= 2);
     assert.equal(p.giIntensity, 1.0);
   }
+  assert.equal(PRESETS.LEGACY.resScale, 70);
+  assert.equal(PRESETS.LEGACY.drsMinScale, 55);
+  assert.equal(PRESETS.LEGACY.fpsFloor, 40);
+  assert.equal(PRESETS.LEGACY.aoMode, 2);
+  assert.equal(PRESETS.LEGACY.waterReflectionMode, 1);
+  assert.equal(PRESETS.LEGACY.shipReflectionMode, 1);
+  assert.equal(PRESETS.LEGACY.cloudMode, 1);
+  assert.equal(PRESETS.LEGACY.bloomStr, 0.22);
+  assert.equal(resolveBloomMode({ ...PRESETS.LEGACY, preset: 'LEGACY' }), 'kawase');
   assert.equal(PRESETS.MOBILE.giQuality, 1);
   assert.equal(PRESETS.BALANCED.giQuality, 1);
   assert.equal(PRESETS.HIGH.giQuality, 1);

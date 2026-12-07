@@ -288,10 +288,15 @@ vec3 evalWaterWaveSss(vec3 wn, vec3 viewDir, vec3 sunDir, float biomeMix, float 
 export function resolveWaterReflectionSpec(settings, gpuProfile = null) {
   const mode = clamp(Number.parseInt(settings?.waterReflectionMode ?? 2, 10) || 0, 0, 2);
   if (mode <= 0) {
-    return { mode: 0, planar: false, width: 0, height: 0, interval: 0 };
+    return { mode: 0, planar: false, width: 0, height: 0, interval: 0, skipBlurPyramid: false };
+  }
+  if (settings?.preset === 'LEGACY') {
+    // Eco-Legacy single-RT 192x108 planar reflection (0 blur pyramid passes, 1 bilinear fetch/px,
+    // ~121 KB VRAM, alternating frames with shipReflections for flat 1% Low on Gen6-8 iGPUs).
+    return { mode: 1, planar: true, width: 192, height: 108, interval: 2, skipBlurPyramid: true };
   }
   if (mode === 1) {
-    return { mode: 1, planar: true, width: 256, height: 144, interval: 2 };
+    return { mode: 1, planar: true, width: 256, height: 144, interval: 2, skipBlurPyramid: false };
   }
   const isUltra = settings?.preset === 'ULTRA';
   const halfRateNonUltra = !isUltra && Boolean(gpuProfile?.policy?.waterReflectionHalfRateNonUltra);
@@ -301,6 +306,7 @@ export function resolveWaterReflectionSpec(settings, gpuProfile = null) {
     width: isUltra ? 384 : 320,
     height: isUltra ? 216 : 180,
     interval: halfRateNonUltra ? 2 : 1,
+    skipBlurPyramid: false,
   };
 }
 
@@ -890,7 +896,14 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     const reflSkyGeo = new THREE.SphereGeometry(460, 16, 10);
     reflSkyGeo.deleteAttribute('uv');
     reflSkyGeo.deleteAttribute('normal');
-    reflSkyMesh = new THREE.Mesh(reflSkyGeo, skyMat);
+    // Clone material shell sharing identical live uniforms so rendering skyMat in reflectionScene
+    // (fog=null) never invalidates Three.js's main-scene program cache every frame.
+    const reflSkyMat = typeof skyMat.clone === 'function' ? skyMat.clone() : skyMat;
+    if (reflSkyMat !== skyMat) {
+      reflSkyMat.uniforms = skyMat.uniforms;
+      reflSkyMat.customProgramCacheKey = skyMat.customProgramCacheKey;
+    }
+    reflSkyMesh = new THREE.Mesh(reflSkyGeo, reflSkyMat);
     reflSkyMesh.name = 'waterReflSky';
     reflSkyMesh.frustumCulled = false;
     reflSkyMesh.renderOrder = -10;
@@ -974,9 +987,10 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   }
 
   function bindRenderTargetUniforms() {
-    SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = renderTarget ? renderTarget.texture : fallbackTex;
-    SHARED_WATER_REFL_UNIFORMS.uWaterReflMidMap.value = blurMidRT ? blurMidRT.texture : fallbackTex;
-    SHARED_WATER_REFL_UNIFORMS.uWaterReflFarMap.value = blurFarRT ? blurFarRT.texture : fallbackTex;
+    const mainTex = renderTarget ? renderTarget.texture : fallbackTex;
+    SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value = mainTex;
+    SHARED_WATER_REFL_UNIFORMS.uWaterReflMidMap.value = blurMidRT ? blurMidRT.texture : mainTex;
+    SHARED_WATER_REFL_UNIFORMS.uWaterReflFarMap.value = blurFarRT ? blurFarRT.texture : mainTex;
   }
 
   function ensureRenderTarget(spec) {
@@ -991,23 +1005,33 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       stats.vramKB = 0;
       return;
     }
-    if (renderTarget && renderTarget.width === spec.width && renderTarget.height === spec.height) {
+    const wantPyramid = !spec.skipBlurPyramid;
+    const hasPyramid = Boolean(blurMidRT);
+    if (
+      renderTarget &&
+      renderTarget.width === spec.width &&
+      renderTarget.height === spec.height &&
+      hasPyramid === wantPyramid
+    ) {
       bindRenderTargetUniforms();
       SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel.value.set(1 / spec.width, 1 / spec.height);
       return;
     }
     disposeRenderTargets();
-    const midW = Math.max(32, spec.width >> 1);
-    const midH = Math.max(18, spec.height >> 1);
-    const farW = Math.max(16, spec.width >> 2);
-    const farH = Math.max(9, spec.height >> 2);
     renderTarget = createPlanarRenderTarget(spec.width, spec.height, true);
-    blurMidRT = createPlanarRenderTarget(midW, midH, false);
-    blurFarTmpRT = createPlanarRenderTarget(farW, farH, false);
-    blurFarRT = createPlanarRenderTarget(farW, farH, false);
+    let totalBytes = spec.width * spec.height * 6;
+    if (wantPyramid) {
+      const midW = Math.max(32, spec.width >> 1);
+      const midH = Math.max(18, spec.height >> 1);
+      const farW = Math.max(16, spec.width >> 2);
+      const farH = Math.max(9, spec.height >> 2);
+      blurMidRT = createPlanarRenderTarget(midW, midH, false);
+      blurFarTmpRT = createPlanarRenderTarget(farW, farH, false);
+      blurFarRT = createPlanarRenderTarget(farW, farH, false);
+      totalBytes += midW * midH * 4 + farW * farH * 8;
+    }
     bindRenderTargetUniforms();
     SHARED_WATER_REFL_UNIFORMS.uWaterReflTexel.value.set(1 / spec.width, 1 / spec.height);
-    const totalBytes = spec.width * spec.height * 6 + midW * midH * 4 + farW * farH * 8;
     stats.vramKB = Math.round(totalBytes / 1024);
     needsInitialRender = true;
   }
@@ -1266,7 +1290,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     renderer.setRenderTarget?.(renderTarget);
     renderer.clear?.(true, true, false);
     renderer.render?.(reflectionScene, reflCamera);
-    runBlurPyramid();
+    if (!activeSpec.skipBlurPyramid) runBlurPyramid();
     renderer.setRenderTarget?.(prevTarget);
     renderer.autoClear = prevAutoClear;
 
@@ -1276,9 +1300,11 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     );
     SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.y = 1.0;
 
+    const blurDcs = activeSpec.skipBlurPyramid ? 0 : 3;
+    const blurTris = activeSpec.skipBlurPyramid ? 0 : 6;
     stats.planarActive = true;
-    stats.lastDrawCalls = secCounts.drawCalls + dynCounts.drawCalls + 3;
-    stats.lastTriangles = secCounts.triangles + dynCounts.triangles + 6;
+    stats.lastDrawCalls = secCounts.drawCalls + dynCounts.drawCalls + blurDcs;
+    stats.lastTriangles = secCounts.triangles + dynCounts.triangles + blurTris;
     stats.lastPassMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
     needsInitialRender = false;
   }

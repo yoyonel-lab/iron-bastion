@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CORRIDOR_SHADOW_MIN_Z, CORRIDOR_SHADOW_MAX_Z, SHARED_STATIC_SHADOW_UNIFORMS } from './staticShadows.js';
-import { SHARED_HORIZON_UNIFORMS } from './materials.js';
+import { SHARED_HORIZON_UNIFORMS, syncLegacyShadowFastDefines } from './materials.js';
 import { createMicroPatchOverlay, createDepthPipOverlay } from './shadowLixelViz.js';
 import { createShadowRoleVisualizer, ROLE_VIEW_MODE_UNIFORM } from './shadowRoleViz.js';
 
@@ -397,9 +397,13 @@ export function createShadowDebugger({
       }
       postfx?.setCamera?.(playerCamera);
       staticShadows?.setDebug?.(false);
+      staticShadows?.setHwPcfSuspended?.(false);
+      syncLegacyShadowFastDefines(scene, Boolean(staticShadows?.getStats?.()?.hwPcf));
       return;
     }
     ensureAllocated();
+    staticShadows?.setHwPcfSuspended?.(true);
+    syncLegacyShadowFastDefines(scene, false);
     const effectiveThirdCam = Boolean(opts.useThirdCam && !photoSuspended);
     rootGroup.visible = true;
     uOpt.x = opts.lixelSurfaceMode;

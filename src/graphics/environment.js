@@ -129,10 +129,10 @@ function buildCloudNoiseTexture(size = 512) {
  * GGX sun-glitter cerulean ocean.
  */
 export function createEnvironment(scene, renderer, textures, settings, gpuProfile = null) {
-  const isMobile = settings?.preset === 'MOBILE';
-  const useCompactPmrem = isMobile || (gpuProfile?.policy?.pmremSize ?? 256) <= 64;
-  const cloudTex = buildCloudNoiseTexture(isMobile ? 256 : 512);
-  const horizonTex = buildHorizonPanoramaTexture(isMobile ? 512 : 1024, isMobile ? 64 : 128);
+  const isCompact = settings?.preset === 'MOBILE' || settings?.preset === 'LEGACY';
+  const useCompactPmrem = isCompact || (gpuProfile?.policy?.pmremSize ?? 256) <= 64;
+  const cloudTex = buildCloudNoiseTexture(isCompact ? 256 : 512);
+  const horizonTex = buildHorizonPanoramaTexture(isCompact ? 512 : 1024, isCompact ? 64 : 128);
   const skyUniforms = {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
@@ -459,6 +459,13 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     stencilFunc: THREE.AlwaysStencilFunc,
     stencilZPass: THREE.ReplaceStencilOp,
   });
+  oceanMat.defines = oceanMat.defines || {};
+  oceanMat.userData = oceanMat.userData || {};
+  oceanMat.userData.legacyShadowFastManaged = true;
+  if (settings?.preset === 'LEGACY') {
+    oceanMat.defines.USE_LEGACY_WATER = 1;
+    oceanMat.defines.USE_LEGACY_SHADOW_FAST = 1;
+  }
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
     shader.uniforms.uScrollZ = oceanUniforms.uScrollZ;
@@ -508,12 +515,16 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         vec3 getOceanWorldNormal() {
           float zWorld = vOceanWorldPos.z - uScrollZ;
           vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, zWorld * 0.042 - uTime * 0.055);
-          vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, zWorld * 0.068 + uTime * 0.042);
           vec3 nA = texture2D(uWaveNorm, uvA).xyz * 2.0 - 1.0;
-          vec3 nB = texture2D(uWaveNorm, uvB).xyz * 2.0 - 1.0;
           float waveAmp = mix(0.48, 0.20, uJungleMix);
-          vec2 rpSlope = evalWaterRipplesSlope(vOceanWorldPos.x, zWorld);
-          return normalize(vec3((nA.x + nB.x) * waveAmp + rpSlope.x, 1.0, (nA.y + nB.y) * waveAmp + rpSlope.y));
+          #ifdef USE_LEGACY_WATER
+            return normalize(vec3(nA.x * waveAmp, 1.0, nA.y * waveAmp));
+          #else
+            vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, zWorld * 0.068 + uTime * 0.042);
+            vec3 nB = texture2D(uWaveNorm, uvB).xyz * 2.0 - 1.0;
+            vec2 rpSlope = evalWaterRipplesSlope(vOceanWorldPos.x, zWorld);
+            return normalize(vec3((nA.x + nB.x) * waveAmp + rpSlope.x, 1.0, (nA.y + nB.y) * waveAmp + rpSlope.y));
+          #endif
         }`
       )
       .replace(
@@ -524,15 +535,17 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
       .replace(
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
-        bool _oSaaAllowed = (uSpecularAaDebug > 1.5)
-          ? (gl_FragCoord.x < uSpecularAaSplitPx)
-          : (uSpecularAA > 0.5 || uSpecularAaDebug > 0.5);
-        if (_oSaaAllowed) {
-          vec3 _oNdX = dFdx(normal);
-          vec3 _oNdY = dFdy(normal);
-          float _oNVar = min(max(dot(_oNdX, _oNdX), dot(_oNdY, _oNdY)) * 0.35, 0.18);
-          material.roughness = clamp(sqrt(material.roughness * material.roughness + _oNVar), 0.0525, 1.0);
-        }`
+        #ifndef USE_LEGACY_WATER
+          bool _oSaaAllowed = (uSpecularAaDebug > 1.5)
+            ? (gl_FragCoord.x < uSpecularAaSplitPx)
+            : (uSpecularAA > 0.5 || uSpecularAaDebug > 0.5);
+          if (_oSaaAllowed) {
+            vec3 _oNdX = dFdx(normal);
+            vec3 _oNdY = dFdy(normal);
+            float _oNVar = min(max(dot(_oNdX, _oNdX), dot(_oNdY, _oNdY)) * 0.35, 0.18);
+            material.roughness = clamp(sqrt(material.roughness * material.roughness + _oNVar), 0.0525, 1.0);
+          }
+        #endif`
       )
       .replace(
         '#include <aomap_fragment>',
@@ -545,7 +558,68 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
       )
       .replace(
         '#include <dithering_fragment>',
-        `vec3 wnGlint = wnCachedOcean;
+        `#ifdef USE_LEGACY_WATER
+          vec3 wnGlint = wnCachedOcean;
+          vec3 Vg = normalize(cameraPosition - vOceanWorldPos);
+          vec3 Lg = normalize(uSunDir);
+          vec3 Hg = normalize(Lg + Vg);
+          float NdotHg = max(dot(wnGlint, Hg), 0.0);
+          float sparkle = clamp(pow(NdotHg, 48.0) * 0.55, 0.0, 0.72) * oceanStaticShadowCached;
+          float ndotv = max(dot(wnGlint, Vg), 0.0);
+          float waterRough = mix(0.42, 0.64, uBiomeMix);
+          float physFresnel = evalWaterFresnel(ndotv, waterRough);
+          // Eco-Legacy 1-fetch hardware-bilinear planar reflection (0 blur pyramid passes)
+          vec3 ecoReflRgb = vec3(0.0);
+          float ecoReflEdge = 0.0;
+          float ecoObjMask = 0.0;
+          if (uWaterReflParams.y > 0.5 && vOceanReflClip.w > 0.001) {
+            vec2 rawUv = (vOceanReflClip.xy / vOceanReflClip.w) * 0.5 + 0.5;
+            if (rawUv.x > 0.0 && rawUv.x < 1.0 && rawUv.y > 0.0 && rawUv.y < 1.0) {
+              vec2 distUv = clamp(rawUv + wnGlint.xz * (uWaterReflParams.z * mix(1.0, 0.72, uJungleMix)), vec2(0.006), vec2(0.994));
+              ecoReflEdge = smoothstep(0.0, 0.06, distUv.x) * smoothstep(0.0, 0.06, 1.0 - distUv.x)
+                * smoothstep(0.0, 0.06, distUv.y) * smoothstep(0.0, 0.06, 1.0 - distUv.y);
+              vec4 reflTap = texture2D(uWaterReflMap, distUv);
+              ecoReflRgb = reflTap.rgb;
+              ecoObjMask = smoothstep(0.99, 0.86, reflTap.a);
+            }
+          }
+          vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
+          vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.64, 1.0, oceanStaticShadowCached);
+          vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
+          if (ecoReflEdge > 0.001) {
+            float skyW = clamp(physFresnel * mix(0.72, 0.62, uBiomeMix) * uWaterReflParams.x, 0.0, mix(0.42, 0.24, uBiomeMix));
+            float objW = clamp(max(physFresnel * mix(1.10, 0.90, uBiomeMix), mix(0.32, 0.24, uBiomeMix)) * uWaterReflParams.x, 0.0, mix(0.54, 0.38, uBiomeMix));
+            float reflW = mix(skyW, objW, ecoObjMask) * ecoReflEdge;
+            vec3 reflTinted = ecoReflRgb * mix(vec3(0.84, 0.93, 1.00), vec3(0.86, 0.76, 0.64), uBiomeMix);
+            baseWater = mix(baseWater, reflTinted, reflW);
+          }
+          float jungleLandMask = 0.0;
+          if (uJungleMix > 0.001) {
+            float zWorld = vOceanWorldPos.z - uScrollZ;
+            float riverCenter = sin(zWorld * ${AMAZON_RIVER_SPEC.sinFreq}) * ${AMAZON_RIVER_SPEC.sinAmp.toFixed(1)} + cos(zWorld * ${AMAZON_RIVER_SPEC.cosFreq}) * ${AMAZON_RIVER_SPEC.cosAmp.toFixed(1)};
+            float riverHalfW = ${AMAZON_RIVER_SPEC.baseHalfW.toFixed(1)} + ${AMAZON_RIVER_SPEC.widthAmp.toFixed(1)} * sin(zWorld * ${AMAZON_RIVER_SPEC.widthFreq});
+            float bankDist = abs(vOceanWorldPos.x - riverCenter);
+            float landMask = smoothstep(riverHalfW - 1.1, riverHalfW + 2.2, bankDist);
+            jungleLandMask = landMask * uJungleMix;
+            vec3 riverBase = vec3(0.06, 0.16, 0.13);
+            vec3 riverRefl = ecoReflEdge > 0.001
+              ? ecoReflRgb * vec3(0.86, 0.92, 0.84)
+              : mix(vec3(0.18, 0.44, 0.56), vec3(0.10, 0.34, 0.14), smoothstep(2.0, 14.0, bankDist));
+            float jFres = clamp(max(evalWaterFresnel(ndotv, 0.50) * 0.82 + 0.05, ecoObjMask * ecoReflEdge * 0.30), 0.05, 0.46);
+            vec3 riverCol = mix(riverBase, riverRefl, jFres);
+            vec3 landCol = mix(vec3(0.11, 0.31, 0.11), vec3(0.32, 0.56, 0.16), clamp(0.5 + wnGlint.x * 1.4, 0.0, 1.0));
+            // Wet-shore capillary darkening & damp optical sheen along Amazon riverbanks
+            float wetShore = (1.0 - smoothstep(riverHalfW + 0.1, riverHalfW + 3.0, bankDist)) * smoothstep(riverHalfW - 1.2, riverHalfW + 0.3, bankDist);
+            landCol = mix(landCol * mix(1.0, 0.64, wetShore), riverRefl * 0.90, wetShore * 0.22);
+            vec3 jungleSurface = mix(riverCol, landCol, landMask) * mix(0.46, 1.0, oceanStaticShadowCached);
+            baseWater = mix(baseWater, jungleSurface, uJungleMix);
+            sparkle *= (1.0 - jungleLandMask);
+          }
+          vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
+          vec3 glintCol = mix(vec3(1.0, 0.74, 0.36), vec3(1.0, 0.90, 0.72), uJungleMix);
+          gl_FragColor.rgb = baseWater + waveSss * (1.0 - jungleLandMask) + glintCol * sparkle;
+        #else
+        vec3 wnGlint = wnCachedOcean;
         vec3 Vg = normalize(cameraPosition - vOceanWorldPos);
         vec3 Lg = normalize(uSunDir);
         vec3 Hg = normalize(Lg + Vg);
@@ -672,10 +746,12 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         } else if (uStaticShadowDebugOpt.w > 0.5) {
           gl_FragColor.rgb = evalWaterRoleDebugColor(gl_FragColor.rgb, oceanStaticShadowCached);
         }
+        #endif
         #include <dithering_fragment>`
       );
   };
-  oceanMat.customProgramCacheKey = () => 'ocean-ggx-v4-refl';
+  oceanMat.customProgramCacheKey = () =>
+    oceanMat.defines?.USE_LEGACY_WATER ? 'ocean-legacy-v1' : 'ocean-ggx-v4-refl';
 
   const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(920, 920, 1, 1), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;

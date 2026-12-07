@@ -80,9 +80,10 @@ const KAWASE_UP_FRAG = `
   }
 `;
 
-function createBloomRT(w, h) {
+function createBloomRT(w, h, packedHdr = false) {
   return new THREE.WebGLRenderTarget(w, h, {
-    type: THREE.HalfFloatType,
+    format: packedHdr ? THREE.RGBFormat : THREE.RGBAFormat,
+    type: packedHdr ? THREE.UnsignedInt101111Type : THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     wrapS: THREE.ClampToEdgeWrapping,
@@ -113,10 +114,11 @@ function createKawaseMaterial(fragmentShader, uniforms, cacheKey, extra = {}) {
  * Output (`kawase_mip1`) is composited directly inside CinematicLensPass (+0 extra blend pass).
  */
 export class KawaseBloomPass extends Pass {
-  constructor(width, height, strength = 0.64, threshold = 1.05) {
+  constructor(width, height, strength = 0.64, threshold = 1.05, { packedHdr = false } = {}) {
     super();
     this.strength = strength;
     this.threshold = threshold;
+    this.packedHdr = Boolean(packedHdr);
     this.needsSwap = false;
     this.renderToScreen = false;
 
@@ -125,8 +127,8 @@ export class KawaseBloomPass extends Pass {
     const w2 = Math.max(2, Math.floor(width / 8));
     const h2 = Math.max(2, Math.floor(height / 8));
 
-    this.mip1 = createBloomRT(w1, h1);
-    this.mip2 = createBloomRT(w2, h2);
+    this.mip1 = createBloomRT(w1, h1, this.packedHdr);
+    this.mip2 = createBloomRT(w2, h2, this.packedHdr);
 
     this.down1Mat = createKawaseMaterial(
       KAWASE_DOWN1_FRAG,

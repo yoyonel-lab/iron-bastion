@@ -328,3 +328,45 @@ test('R4/R2 policy: coerces off-tile TBDR MSAA to 0 with FXAA fallback and expos
   assert.equal(rtx.policy.waterReflectionHalfRateNonUltra, false);
   assert.equal(sw.policy.waterReflectionHalfRateNonUltra, false);
 });
+
+test('classifies legacy Intel HD 2000-5600 / SNB-BDW iGPUs as IGPU_LEGACY with Direct RGBA8 policy', () => {
+  const hd3000 = detectGpuProfile({
+    renderer: 'ANGLE (Intel, Mesa Intel(R) HD Graphics 3000 (SNB GT2), OpenGL 3.3)',
+    samplesRGBA16F: [4],
+    hasTimerQuery: true,
+  });
+  const hd4000 = detectGpuProfile({ renderer: 'Mesa Intel(R) HD Graphics 4000 (IVB GT2)' });
+  const hd5500 = detectGpuProfile({ renderer: 'Intel(R) HD Graphics 5500' });
+  const uhd620 = detectGpuProfile({ renderer: 'Intel(R) UHD Graphics 620' });
+  const hd630 = detectGpuProfile({ renderer: 'Intel(R) HD Graphics 630' });
+
+  assert.equal(hd3000.id, GPU_PROFILE.IGPU_LEGACY);
+  assert.equal(hd4000.id, GPU_PROFILE.IGPU_LEGACY);
+  assert.equal(hd5500.id, GPU_PROFILE.IGPU_LEGACY);
+  assert.equal(uhd620.id, GPU_PROFILE.IGPU_DESKTOP);
+  assert.equal(hd630.id, GPU_PROFILE.IGPU_DESKTOP);
+  assert.equal(normalizeGpuProfileOverride('legacy'), GPU_PROFILE.IGPU_LEGACY);
+  assert.equal(normalizeGpuProfileOverride('hd3000'), GPU_PROFILE.IGPU_LEGACY);
+
+  assert.equal(hd3000.policy.defaultPreset, 'LEGACY');
+  assert.equal(hd3000.policy.directBackbuffer, false);
+  assert.equal(hd3000.policy.bloomPolicy, 'kawase-non-ultra');
+  assert.equal(hd3000.policy.minDrsScale, 55);
+  assert.equal(hd3000.policy.maxAnisotropy, 1);
+
+  const opt = buildOptimalSettingsForGpuProfile(hd3000);
+  assert.equal(opt.preset, 'LEGACY');
+  assert.equal(opt.directBackbuffer, false);
+  assert.equal(opt.bloomStr, 0.22);
+  assert.equal(opt.hudStyle, 'MINIMAL');
+  assert.equal(opt.uiBlur, false);
+
+  assert.equal(resolveBloomMode({ ...PRESETS.LEGACY, preset: 'LEGACY' }, null, hd3000), 'kawase');
+  assert.equal(resolveBloomMode({ ...PRESETS.HIGH, preset: 'HIGH' }, null, hd3000), 'kawase');
+  const legacyOk = evaluateGpuSettingsAdvice(PRESETS.LEGACY, hd3000, { effectiveMsaa: 0, bloomMode: 'kawase' });
+  assert.equal(legacyOk.level, 'ok');
+  assert.equal(legacyOk.recommendedPreset, 'LEGACY');
+  const legacyWarn = evaluateGpuSettingsAdvice(PRESETS.HIGH, hd3000, { effectiveMsaa: 0, bloomMode: 'unreal' });
+  assert.equal(legacyWarn.level, 'warn');
+  assert.match(legacyWarn.message, /LEGACY/i);
+});

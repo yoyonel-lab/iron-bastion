@@ -30,7 +30,7 @@ export const ENEMY_DEBRIS_BUDGET = Object.freeze({
 
 /** Resolves mobile vs desktop debris budget from quality preset name or coarse-pointer flag. */
 export function resolveEnemyDebrisBudget(preset = 'HIGH', isMobile = false) {
-  if (isMobile || preset === 'MOBILE' || preset === 'PERF' || preset === 'PERFORMANCE') {
+  if (isMobile || preset === 'LEGACY' || preset === 'MOBILE' || preset === 'PERF' || preset === 'PERFORMANCE') {
     return ENEMY_DEBRIS_BUDGET.mobile;
   }
   return ENEMY_DEBRIS_BUDGET.desktop;

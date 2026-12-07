@@ -67,6 +67,7 @@ test('WATER_OPTICS_SPECS and resolveWaterReflectionSpec encode physical water op
     width: 0,
     height: 0,
     interval: 0,
+    skipBlurPyramid: false,
   });
   assert.deepEqual(resolveWaterReflectionSpec(PRESETS.MOBILE), {
     mode: 0,
@@ -74,6 +75,15 @@ test('WATER_OPTICS_SPECS and resolveWaterReflectionSpec encode physical water op
     width: 0,
     height: 0,
     interval: 0,
+    skipBlurPyramid: false,
+  });
+  assert.deepEqual(resolveWaterReflectionSpec({ ...PRESETS.LEGACY, preset: 'LEGACY' }), {
+    mode: 1,
+    planar: true,
+    width: 192,
+    height: 108,
+    interval: 2,
+    skipBlurPyramid: true,
   });
   assert.deepEqual(resolveWaterReflectionSpec(PRESETS.BALANCED), {
     mode: 1,
@@ -81,6 +91,7 @@ test('WATER_OPTICS_SPECS and resolveWaterReflectionSpec encode physical water op
     width: 256,
     height: 144,
     interval: 2,
+    skipBlurPyramid: false,
   });
   assert.deepEqual(resolveWaterReflectionSpec({ ...PRESETS.HIGH, preset: 'HIGH' }), {
     mode: 2,
@@ -88,6 +99,7 @@ test('WATER_OPTICS_SPECS and resolveWaterReflectionSpec encode physical water op
     width: 320,
     height: 180,
     interval: 1,
+    skipBlurPyramid: false,
   });
   assert.deepEqual(resolveWaterReflectionSpec({ ...PRESETS.ULTRA, preset: 'ULTRA' }), {
     mode: 2,
@@ -95,6 +107,7 @@ test('WATER_OPTICS_SPECS and resolveWaterReflectionSpec encode physical water op
     width: 384,
     height: 216,
     interval: 1,
+    skipBlurPyramid: false,
   });
 });
 
@@ -406,5 +419,41 @@ test('R2: resolveWaterReflectionSpec applies half-rate interval on TBDR/iGPU non
   const renders = renderer.getRenderCount() - before;
   // Half-rate renders 3 of 6 frames (each planar pass = 1 scene + 3 blur draws = 4 renderer.render calls -> 12 total)
   assert.equal(renders, 12);
+  sys.dispose();
+});
+
+test('Eco-Legacy planar water reflections allocate 1 RT (192x108, 0 blur passes) and switch cleanly across presets', () => {
+  const renderer = makeMockRenderer();
+  const sys = createWaterReflectionSystem({
+    renderer,
+    settings: { ...PRESETS.LEGACY, preset: 'LEGACY' },
+  });
+
+  assert.equal(sys.getRenderTargets().length, 1);
+  assert.equal(sys.getStats().width, 192);
+  assert.equal(sys.getStats().height, 108);
+  assert.equal(sys.getStats().interval, 2);
+  assert.equal(sys.getStats().vramKB, 122);
+  assert.equal(SHARED_WATER_REFL_UNIFORMS.uWaterReflMidMap.value, SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value);
+  assert.equal(SHARED_WATER_REFL_UNIFORMS.uWaterReflFarMap.value, SHARED_WATER_REFL_UNIFORMS.uWaterReflMap.value);
+
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.3, 600);
+  cam.position.set(0, 8, 12);
+  const state = { level: 3, plateauY: 0, fsm: createFsmState() };
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  const before = renderer.getRenderCount();
+  for (let i = 0; i < 6; i++) sys.update({ camera: cam, state });
+  // Half-rate (3 active frames) × 1 scene draw (0 blur pyramid passes) = 3 total renders
+  assert.equal(renderer.getRenderCount() - before, 3);
+  assert.equal(sys.getStats().planarActive, true);
+
+  // Switching to HIGH allocates blur pyramid (4 RTs: main + ping + mid + far), switching back to LEGACY frees blur RTs cleanly
+  sys.syncSettings({ ...PRESETS.HIGH, preset: 'HIGH' });
+  assert.equal(sys.getRenderTargets().length, 4);
+  sys.syncSettings({ ...PRESETS.LEGACY, preset: 'LEGACY' });
+  assert.equal(sys.getRenderTargets().length, 1);
+  assert.equal(sys.getStats().vramKB, 122);
+
   sys.dispose();
 });

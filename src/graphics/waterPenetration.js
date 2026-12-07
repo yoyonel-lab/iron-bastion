@@ -760,7 +760,7 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
 
     const activeRipples = stepRipples(wingRes.sliceCut, renderScrollZ, simDt);
     SHARED_WATER_PENETRATION_UNIFORMS.uWaterRippleEnabled.value =
-      settings?.preset !== 'MOBILE' && activeRipples > 0 ? 1.0 : 0.0;
+      settings?.preset !== 'MOBILE' && settings?.preset !== 'LEGACY' && activeRipples > 0 ? 1.0 : 0.0;
 
     stepDebrisSubmerged(arenas, waterY, level, bMix, jMix, renderScrollZ, simDt, waterVfx);
     if (oceanMat) {

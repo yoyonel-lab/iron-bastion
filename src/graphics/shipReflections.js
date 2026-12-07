@@ -202,7 +202,8 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
   let rtInitialized = false;
   let boundArwing = null;
   let nextFace = 0;
-  let framesSinceFace = 0;
+  // Offset initial phase on LEGACY so 1-face cube updates alternate frames with 192x108 waterReflections
+  let framesSinceFace = settings?.preset === 'LEGACY' ? 1 : 0;
   let needsFullCapture = true;
   let lastLevel = 0;
   let lastWaterY = 0;

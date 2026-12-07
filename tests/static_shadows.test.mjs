@@ -161,7 +161,15 @@ test('resolveStaticShadowSpec maps presets to exact VRAM/PCF budgets', () => {
     { w: 512, h: 1024, d24: false, pcf: 0 }
   );
   const fast = resolveStaticShadowSpec({ preset: 'HIGH', staticShadowMode: 1 });
-  assert.deepEqual({ w: fast.width, h: fast.height, pcf: fast.pcf }, { w: 512, h: 1024, pcf: 0 });
+  assert.deepEqual(
+    { w: fast.width, h: fast.height, pcf: fast.pcf, hwPcf: fast.hwPcf },
+    { w: 512, h: 1024, pcf: 0, hwPcf: false }
+  );
+  const leg = resolveStaticShadowSpec({ preset: 'LEGACY', staticShadowMode: 1 });
+  assert.deepEqual(
+    { w: leg.width, h: leg.height, d24: leg.depth24, pcf: leg.pcf, hwPcf: leg.hwPcf, boss: leg.bossMapSize },
+    { w: 1024, h: 2048, d24: false, pcf: 0, hwPcf: true, boss: 256 }
+  );
   const bal = resolveStaticShadowSpec({ preset: 'BALANCED', staticShadowMode: 2 });
   assert.deepEqual(
     { w: bal.width, h: bal.height, d24: bal.depth24, pcf: bal.pcf },
@@ -621,4 +629,33 @@ test('R9 bossShadows: caches depth pass when S2 Goliath is stationary and invali
   assert.equal(renderCalls, 2, 'moving Goliath must invalidate depth cache');
 
   pass.dispose();
+});
+
+test('LEGACY shadow system enables WebGL2 Hardware 2x2 PCF (LinearFilter + LessEqualCompare) and suspends cleanly for debug', () => {
+  const mockRenderer = {
+    autoClear: true,
+    getRenderTarget: () => null,
+    setRenderTarget: () => {},
+    clear: () => {},
+    render: () => {},
+  };
+  const cfg = { preset: 'LEGACY', staticShadowMode: 1, staticShadowStrength: 0.68 };
+  const sys = createStaticShadowSystem(mockRenderer, cfg);
+  const dbgRt = sys.getDebugState().renderTarget;
+  assert.equal(dbgRt.width, 1024);
+  assert.equal(dbgRt.height, 2048);
+  assert.equal(dbgRt.depthTexture.minFilter, THREE.LinearFilter);
+  assert.equal(dbgRt.depthTexture.magFilter, THREE.LinearFilter);
+  assert.equal(dbgRt.depthTexture.compareFunction, THREE.LessEqualCompare);
+
+  sys.setHwPcfSuspended(true);
+  const suspendedRt = sys.getDebugState().renderTarget;
+  assert.equal(suspendedRt.depthTexture.minFilter, THREE.NearestFilter);
+  assert.equal(suspendedRt.depthTexture.compareFunction, null);
+
+  sys.setHwPcfSuspended(false);
+  const restoredRt = sys.getDebugState().renderTarget;
+  assert.equal(restoredRt.depthTexture.minFilter, THREE.LinearFilter);
+  assert.equal(restoredRt.depthTexture.compareFunction, THREE.LessEqualCompare);
+  sys.dispose();
 });

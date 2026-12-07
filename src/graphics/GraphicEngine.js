@@ -7,7 +7,12 @@ import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
 import { shouldEnableShadows, resolveSunMode, resolveBloomMode } from '../core/settings.js';
 import { probeWebGLGpuProfile, resolveAnisotropyForProfile } from '../core/gpuProfile.js';
 import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
-import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
+import {
+  EXTENDED_SCENERY_MIN_Z,
+  LEGACY_SCENERY_MIN_Z,
+  EXTENDED_SCENERY_MAX_Z,
+  DEBUG_THIRD_CAM_MAX_Z,
+} from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { computeRingProximity, updateGRingAnimations } from '../entities/scenery.js';
 import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
@@ -21,6 +26,10 @@ import {
   syncSpecularAaUniforms,
   setActiveGiShaderMode,
   syncGiMaterialDefines,
+  setActiveHorizonDissolve,
+  syncHorizonDissolveDefines,
+  setActiveLegacyShadowFast,
+  syncLegacyShadowFastDefines,
 } from './materials.js';
 import { getAoBakeStats } from './aoBaker.js';
 import { createContactAoSystem } from './contactAo.js';
@@ -643,20 +652,19 @@ function updateSceneryVisuals(
   state,
   arenas = null,
   renderDt = 0,
-  simFrozen = false
+  simFrozen = false,
+  preset = null
 ) {
   const phase = state?.fsm?.activePhase ?? 1;
   const scrolling = Boolean(state?.bossApproachActive);
   const thirdCam = Boolean(state?.debugThirdCamActive);
   const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
+  const minZ = !thirdCam && preset === 'LEGACY' ? LEGACY_SCENERY_MIN_Z : EXTENDED_SCENERY_MIN_Z;
   for (let i = 0; i < sceneryList.length; i++) {
     const s = sceneryList[i];
     if (s.approachCleared) continue;
     const inExtendedHorizon =
-      (phase === 1 || scrolling) &&
-      s.kind !== 'waterfall' &&
-      s.currPos.z > EXTENDED_SCENERY_MIN_Z &&
-      s.currPos.z < maxZ;
+      (phase === 1 || scrolling) && s.kind !== 'waterfall' && s.currPos.z > minZ && s.currPos.z < maxZ;
     if (!s.mesh.visible && !inExtendedHorizon) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
     animateSceneryProp(s, liveTime, arenas, renderDt, simFrozen);
@@ -668,7 +676,7 @@ function updateSceneryVisuals(
     }
     updateWaterfallVisuals(bd.userData, liveTime);
   }
-  sceneryList.syncInstances?.({ camera, phase, scrolling, thirdCam });
+  sceneryList.syncInstances?.({ camera, phase, scrolling, thirdCam, minZ });
 }
 
 function animateAmazonEnemy(e, liveTime, alpha = 1) {
@@ -908,6 +916,22 @@ function syncCameraFocal(camera, nextFocal) {
   }
 }
 
+function syncHiddenMatrixSkip(sceneryLists, bosses) {
+  for (let i = 0; i < bosses.length; i++) {
+    const root = bosses[i]?.root;
+    if (root) root.matrixWorldAutoUpdate = Boolean(root.visible);
+  }
+  for (let li = 0; li < sceneryLists.length; li++) {
+    const list = sceneryLists[li];
+    if (!list) continue;
+    if (list.bossBackdrop) list.bossBackdrop.matrixWorldAutoUpdate = Boolean(list.bossBackdrop.visible);
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]?.mesh;
+      if (m) m.matrixWorldAutoUpdate = Boolean(m.visible);
+    }
+  }
+}
+
 export function applyInterpolatedTransforms({
   alpha,
   liveTime,
@@ -961,8 +985,19 @@ export function applyInterpolatedTransforms({
         ? canyonSceneryList
         : sceneryList;
   const simFrozen = getStateCaps(state.fsm.current).simFrozen;
-  updateSceneryVisuals(activeScenery, alpha, liveTime, renderCamera || camera, state, arenas, renderDt, simFrozen);
+  updateSceneryVisuals(
+    activeScenery,
+    alpha,
+    liveTime,
+    renderCamera || camera,
+    state,
+    arenas,
+    renderDt,
+    simFrozen,
+    preset
+  );
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
+  syncHiddenMatrixSkip([sceneryList, canyonSceneryList, jungleSceneryList], [boss, canyonBoss, boaBoss]);
   emitBossDamagedPyro([boss, canyonBoss, boaBoss], liveTime, renderDt, simFrozen, arenas);
   if (!simFrozen && renderDt > 0 && arenas.stepPyroContinuous) {
     arenas.stepPyroContinuous(renderDt, state.worldSpeed ?? 0, state.plateauY || 0);
@@ -1035,9 +1070,54 @@ function syncPostfxUniforms(postfx, cfg) {
   if (u.uGrainIntensity) u.uGrainIntensity.value = cfg.grain;
   if (u.uChromaticAberration) u.uChromaticAberration.value = cfg.ca;
   if (u.uFxaaMode) {
-    const dbg = postfx?.getAaDebugMode?.() || 0;
-    u.uFxaaMode.value = AA_DEBUG_FXAA_MAP[dbg] ?? (cfg.fxaa ? 1.0 : 0.0);
+    if (typeof postfx?.resolveFxaaModeValue === 'function') {
+      u.uFxaaMode.value = postfx.resolveFxaaModeValue();
+    } else {
+      const dbg = postfx?.getAaDebugMode?.() || 0;
+      u.uFxaaMode.value = AA_DEBUG_FXAA_MAP[dbg] ?? (cfg.fxaa ? 1.0 : 0.0);
+    }
   }
+}
+
+function syncLegacyWaterDefine(oceanMat, isLegacy) {
+  if (!oceanMat) return;
+  oceanMat.defines = oceanMat.defines || {};
+  const had = Boolean(oceanMat.defines.USE_LEGACY_WATER);
+  if (isLegacy) oceanMat.defines.USE_LEGACY_WATER = 1;
+  else delete oceanMat.defines.USE_LEGACY_WATER;
+  if (had !== isLegacy) oceanMat.needsUpdate = true;
+}
+
+function syncSceneEnvironmentUniforms({
+  settings,
+  renderer,
+  scene,
+  skyUniforms,
+  oceanUniforms,
+  oceanMat,
+  sunLight,
+}) {
+  const isLegacy = settings.preset === 'LEGACY';
+  if (renderer) renderer.toneMappingExposure = settings.exposure;
+  if (scene) {
+    scene.environmentIntensity = settings.ibl;
+    if (scene.fog) scene.fog.far = isLegacy ? 205 : 315;
+  }
+  syncLegacyWaterDefine(oceanMat, isLegacy);
+  syncHorizonDissolveDefines(scene, !isLegacy);
+  syncLegacyShadowFastDefines(scene, isLegacy);
+  if (skyUniforms?.uSunDiscScale) {
+    skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
+  }
+  if (oceanUniforms?.uWaterQuality) {
+    oceanUniforms.uWaterQuality.value =
+      settings.preset === 'LEGACY' || settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE'
+        ? 0.0
+        : 1.0;
+  }
+  const shadowsOn = shouldEnableShadows(settings);
+  if (sunLight) sunLight.castShadow = shadowsOn;
+  if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
 }
 
 /**
@@ -1051,6 +1131,7 @@ export function applyGraphicSettings({
   reliefSharedScale,
   skyUniforms = null,
   oceanUniforms = null,
+  oceanMat = null,
   postfx,
   sunLight = null,
   syncAo = null,
@@ -1061,8 +1142,7 @@ export function applyGraphicSettings({
   syncVolumetricClouds = null,
   rebuildTarget = false,
 }) {
-  if (renderer) renderer.toneMappingExposure = settings.exposure;
-  if (scene) scene.environmentIntensity = settings.ibl;
+  syncSceneEnvironmentUniforms({ settings, renderer, scene, skyUniforms, oceanUniforms, oceanMat, sunLight });
   const pomEnabled = Number.parseInt(settings.pomMode, 10) !== 0;
   if (reliefSharedScale) reliefSharedScale.value = pomEnabled ? 0.016 : 0.0;
   syncReliefDefines(scene, pomEnabled);
@@ -1072,17 +1152,7 @@ export function applyGraphicSettings({
   syncWaterReflections?.(settings);
   syncShipReflections?.(settings);
   syncVolumetricClouds?.(settings);
-  if (skyUniforms?.uSunDiscScale) {
-    skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
-  }
-  if (oceanUniforms?.uWaterQuality) {
-    oceanUniforms.uWaterQuality.value =
-      settings.preset === 'MOBILE' || settings.preset === 'PERFORMANCE' ? 0.0 : 1.0;
-  }
   syncPostfxUniforms(postfx, settings);
-  const shadowsOn = shouldEnableShadows(settings);
-  if (sunLight) sunLight.castShadow = shadowsOn;
-  if (renderer?.shadowMap) renderer.shadowMap.enabled = shadowsOn;
   if (rebuildTarget) postfx?.buildComposer?.();
   else postfx?.resizeRenderer?.();
   syncPostfxAa(postfx, settings);
@@ -1093,16 +1163,35 @@ export function applyGraphicSettings({
  * - Owns WebGLRenderer, Scene, PerspectiveCamera, OrbitControls, Textures, Materials, Environment, and PostFX
  * - Centralizes shader uniform syncing, interpolated transform updates, and GPU rendering
  */
+function createOpaqueWebGLRenderer(opts) {
+  let canvas = null;
+  let context = null;
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    canvas = document.createElement('canvas');
+    // Three.js r187 hardcodes `alpha: true` on internal WebGL2 context creation; creating the
+    // context explicitly with `alpha: false` enables Chromium's opaque canvas compositor fast-path.
+    context = canvas.getContext?.('webgl2', {
+      alpha: false,
+      antialias: Boolean(opts?.antialias),
+      depth: true,
+      stencil: false,
+      powerPreference: opts?.powerPreference || 'high-performance',
+    });
+  }
+  return context ? new THREE.WebGLRenderer({ ...opts, canvas, context }) : new THREE.WebGLRenderer(opts);
+}
+
 export function createGraphicEngine({
   settings,
   fitCanvas = () => {},
   isProfilerOpen = () => false,
   checkShaderErrors = false,
-  createRenderer = (opts) => new THREE.WebGLRenderer(opts),
+  createRenderer = createOpaqueWebGLRenderer,
   createControls = (cam, dom) => new OrbitControls(cam, dom),
 }) {
   const renderer = createRenderer({
     antialias: false,
+    alpha: false,
     powerPreference: 'high-performance',
   });
   if (renderer.debug) renderer.debug.checkShaderErrors = Boolean(checkShaderErrors);
@@ -1132,7 +1221,9 @@ export function createGraphicEngine({
   orbitControls.enabled = false;
 
   const gpuProfile = probeWebGLGpuProfile(renderer.getContext());
-  const textures = buildTextures({ size: settings?.preset === 'MOBILE' ? 128 : 256 });
+  const textures = buildTextures({
+    size: settings?.preset === 'MOBILE' || settings?.preset === 'LEGACY' ? 128 : 256,
+  });
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
 
@@ -1144,6 +1235,8 @@ export function createGraphicEngine({
   syncAoUniforms(settings, false);
   syncSpecularAaUniforms(settings);
   setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
+  setActiveHorizonDissolve(settings?.preset !== 'LEGACY');
+  setActiveLegacyShadowFast(settings?.preset === 'LEGACY');
   const materials = createMaterialLibrary(textures, reliefSharedScale);
   const {
     skyUniforms,
@@ -1244,6 +1337,7 @@ export function createGraphicEngine({
   function setExposurePulse(delta) {
     const pass = postfx.getCinematicPass();
     if (pass?.uniforms?.uExposure) pass.uniforms.uExposure.value = settings.exposure + delta;
+    else if (renderer) renderer.toneMappingExposure = settings.exposure + delta;
   }
 
   function setDesaturate(amount) {
@@ -1500,11 +1594,22 @@ export function createGraphicEngine({
     waterPenetration.setDebug(mode === 2);
   };
 
+  const syncDebugHwPcfState = () => {
+    const anyDebug =
+      SHARED_AO_UNIFORMS.uAoDebug.value > 0.5 ||
+      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w > 0.5 ||
+      (precomputedGi.getStats?.()?.debugMode ?? 0) > 0 ||
+      postfx.getAaDebugMode() > 0;
+    staticShadows.setHwPcfSuspended?.(anyDebug);
+    syncLegacyShadowFastDefines(scene, !anyDebug && Boolean(staticShadows.getStats?.()?.hwPcf));
+  };
+
   const setAaDebugMode = (mode) => {
     const m = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
     postfx.setAaDebugMode(m);
     const sz = postfx.getInternalSize();
     syncSpecularAaUniforms(settings, m, sz.width * 0.5);
+    syncDebugHwPcfState();
   };
 
   const getAaDebugMode = () => postfx.getAaDebugMode();
@@ -1523,6 +1628,7 @@ export function createGraphicEngine({
       reliefSharedScale,
       skyUniforms,
       oceanUniforms,
+      oceanMat,
       postfx,
       sunLight,
       syncAo: syncAoUniforms,
@@ -1540,6 +1646,7 @@ export function createGraphicEngine({
     syncPostfxAa(postfx, settings);
   };
 
+  syncLegacyShadowFastDefines(scene, settings?.preset === 'LEGACY');
   return {
     renderer,
     scene,
@@ -1577,19 +1684,31 @@ export function createGraphicEngine({
         ...args,
       }),
     applySettings,
+    syncSceneShaderDefines: (cfg = settings) => {
+      const isLegacy = cfg?.preset === 'LEGACY';
+      syncHorizonDissolveDefines(scene, !isLegacy);
+      syncLegacyShadowFastDefines(scene, isLegacy);
+    },
     applyDynamicResScale,
     setExposurePulse,
     setDesaturate,
     setFogNear,
     syncAoUniforms: (cfg) => syncAoUniforms(cfg),
-    setAoDebug: (enabled) => syncAoUniforms(settings, Boolean(enabled)),
+    setAoDebug: (enabled) => {
+      syncAoUniforms(settings, Boolean(enabled));
+      syncDebugHwPcfState();
+    },
     getAoDebug: () => SHARED_AO_UNIFORMS.uAoDebug.value > 0.5,
     syncStaticShadows: (cfg) => staticShadows.syncSettings(cfg),
-    setShadowDebug: (enabled) => staticShadows.setDebug(enabled),
+    setShadowDebug: (enabled) => {
+      staticShadows.setDebug(enabled);
+      syncDebugHwPcfState();
+    },
     syncPrecomputedGi,
     setGiDebug: (mode) => {
       precomputedGi.setDebugMode(mode);
       syncGiMaterialDefines(scene, precomputedGi.getShaderMode());
+      syncDebugHwPcfState();
     },
     getGiStats: () => precomputedGi.getStats(),
     syncWaterReflections: (cfg) => waterReflections.syncSettings(cfg),

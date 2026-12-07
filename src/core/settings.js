@@ -8,6 +8,7 @@ export const PRESETS = {
   ULTRA: {
     resScale: 125,
     dprCap: '1.75',
+    directBackbuffer: false,
     msaa: 4,
     fxaa: false,
     specularAA: true,
@@ -36,6 +37,7 @@ export const PRESETS = {
   HIGH: {
     resScale: 100,
     dprCap: '1.35',
+    directBackbuffer: false,
     msaa: 0,
     fxaa: true,
     specularAA: true,
@@ -64,6 +66,7 @@ export const PRESETS = {
   BALANCED: {
     resScale: 90,
     dprCap: '1.25',
+    directBackbuffer: false,
     msaa: 0,
     fxaa: true,
     specularAA: true,
@@ -92,6 +95,7 @@ export const PRESETS = {
   PERFORMANCE: {
     resScale: 75,
     dprCap: '1.0',
+    directBackbuffer: false,
     msaa: 0,
     fxaa: true,
     specularAA: true,
@@ -120,6 +124,7 @@ export const PRESETS = {
   MOBILE: {
     resScale: 65,
     dprCap: '1.0',
+    directBackbuffer: false,
     msaa: 0,
     fxaa: false,
     specularAA: true,
@@ -143,6 +148,37 @@ export const PRESETS = {
     ibl: 0.45,
     fpsFloor: 60,
     sfxReverbMix: 0,
+    audioMaxVoices: 16,
+  },
+  LEGACY: {
+    resScale: 70,
+    drsMinScale: 55,
+    dprCap: '1.0',
+    directBackbuffer: false,
+    msaa: 0,
+    fxaa: true,
+    specularAA: true,
+    pomMode: 0,
+    aoMode: 2,
+    aoIntensity: 1.0,
+    giMode: 1,
+    giQuality: 1,
+    giIntensity: 1.0,
+    staticShadowMode: 1,
+    staticShadowStrength: 0.68,
+    waterReflectionMode: 1,
+    shipReflectionMode: 1,
+    sunMode: 1,
+    cloudMode: 1,
+    bloomStr: 0.22,
+    bloomDiv: 4,
+    exposure: 1.0,
+    grain: 0,
+    ca: 0,
+    ibl: 0.45,
+    fpsFloor: 40,
+    sfxReverbMix: 0,
+    sfxDelayMix: 0,
     audioMaxVoices: 16,
   },
 };
@@ -228,6 +264,10 @@ function sanitizeGiSettings(settings) {
   settings.shipReflectionMode = Number.isFinite(rawShipRefl)
     ? Math.max(0, Math.min(4, rawShipRefl))
     : (presetAa.shipReflectionMode ?? defaultSettings.shipReflectionMode);
+  settings.directBackbuffer =
+    typeof settings.directBackbuffer === 'boolean'
+      ? settings.directBackbuffer
+      : Boolean(presetAa.directBackbuffer);
   settings.fxaa = typeof settings.fxaa === 'boolean' ? settings.fxaa : Boolean(presetAa.fxaa);
   settings.specularAA =
     typeof settings.specularAA === 'boolean' ? settings.specularAA : presetAa.specularAA !== false;
@@ -308,7 +348,7 @@ export function buildOptimalSettingsForGpuProfile(gpuProfile) {
   if (gpuProfile?.id === 'SOFTWARE' && gpuProfile.policy?.preferredHighAa) {
     Object.assign(out, gpuProfile.policy.preferredHighAa);
   }
-  if (gpuProfile?.id === 'TBDR_MOBILE') {
+  if (gpuProfile?.id === 'TBDR_MOBILE' || gpuProfile?.id === 'IGPU_LEGACY') {
     Object.assign(out, UI_THEME_PRESETS.MINIMAL, { hudStyle: 'MINIMAL' });
   }
   return out;
@@ -363,7 +403,9 @@ export function resolveBloomMode(settings, win = globalThis.window, gpuProfile =
   if (forced === 'unreal' || forced === 'kawase' || forced === 'fast' || forced === 'off') return forced;
   const bDiv = Number.parseInt(settings.bloomDiv, 10) || 2;
   if (bDiv >= 8) return 'fast';
+  if (settings.preset === 'LEGACY') return 'kawase';
   const policy = gpuProfile?.policy?.bloomPolicy;
+  if (policy === 'off') return 'off';
   if (policy === 'fast') return 'fast';
   if (policy === 'kawase-non-ultra') return settings.preset === 'ULTRA' ? 'unreal' : 'kawase';
   if (policy === 'unreal') return 'unreal';

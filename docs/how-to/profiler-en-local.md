@@ -88,6 +88,7 @@ Options utiles de `task replay:video` et `task record:run` :
 
 Paramètres URL disponibles en direct après `task play` :
 - `?replay=replays/sector1.ibr2` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
+- Sur anciens iGPU Intel Gen6–Gen8 sans Vulkan matériel (ex. ThinkPad T420 / Intel HD 3000), utiliser `task play:legacy` ou `task replay:watch:legacy TARGET=replays/sector3.ibr2 FULLSCREEN=1` (lance Brave/Chrome dans un profil isolé avec `--ignore-gpu-blocklist --use-angle=gl` + plafond interne `504p`, voir [ADR-0009](../adr/0009-gpu-architecture-profiles.md)).
 - `?replay=last` : rejoue directement le dernier run humain sauvegardé en `localStorage` (`task replay:last`).
 - `?replay=cloud:<id>` : charge et lance un replay archivé sur `api/replays.php` (ajouter `&scope=admin` depuis une session dashboard authentifiée).
 - `?replayCloud=1` / `?noReplayCloud=1` : force ou désactive l'auto-upload cloud sur `localhost` (`task play` active `?replayCloud=1` automatiquement).

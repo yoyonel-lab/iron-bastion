@@ -153,19 +153,22 @@ export function createReticleOverlay() {
   const root = document.createElement('div');
   root.id = 'hud-reticle-layer';
   root.setAttribute?.('aria-hidden', 'true');
-  if (root.style) root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:11;overflow:hidden;';
+  if (root.style) {
+    root.style.cssText =
+      'position:fixed;inset:0;pointer-events:none;z-index:11;overflow:hidden;contain:layout style paint;';
+  }
 
   const nearEl = document.createElement('div');
   if (nearEl.style) {
     nearEl.style.cssText =
-      'position:absolute;left:0;top:0;width:184px;height:184px;margin-left:-92px;margin-top:-92px;will-change:transform,opacity;opacity:0.52;display:none;';
+      'position:absolute;left:0;top:0;width:184px;height:184px;margin-left:-92px;margin-top:-92px;will-change:transform,opacity;contain:layout style;opacity:0.52;display:none;';
   }
   mountSvgMarkup(nearEl, buildNearReticleMarkup());
 
   const farEl = document.createElement('div');
   if (farEl.style) {
     farEl.style.cssText =
-      'position:absolute;left:0;top:0;width:24px;height:24px;margin-left:-12px;margin-top:-12px;will-change:transform;display:none;opacity:0.38;';
+      'position:absolute;left:0;top:0;width:24px;height:24px;margin-left:-12px;margin-top:-12px;will-change:transform;contain:layout style;display:none;opacity:0.38;';
   }
   mountSvgMarkup(
     farEl,
@@ -179,6 +182,21 @@ export function createReticleOverlay() {
   const amberSegEls = [...(nearEl.querySelectorAll?.('#ret-amber-segs path') || [])];
   let lastBoostLit = -1;
   let visible = false;
+  let lastNearTf = '';
+  let lastNearOp = '';
+  let lastFarTf = '';
+  let cachedW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  let cachedH = typeof window !== 'undefined' ? window.innerHeight : 720;
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener(
+      'resize',
+      () => {
+        cachedW = window.innerWidth;
+        cachedH = window.innerHeight;
+      },
+      { passive: true }
+    );
+  }
 
   function setVisible(show) {
     if (visible === show) return;
@@ -186,6 +204,45 @@ export function createReticleOverlay() {
     const d = show ? 'block' : 'none';
     nearEl.style.display = d;
     farEl.style.display = d;
+  }
+
+  function syncNearStyle(nx, ny, state) {
+    const hitT = state.reticleHitTimer || 0;
+    const hitU = Math.min(1, Math.max(0, hitT / 0.12));
+    const hasLock = Boolean(state.lockedTarget && state.lockedTarget.alive);
+    const scale = hitU > 0 ? (state.reticleHitKind === 'armor' ? 1 - 0.1 * hitU : 1 + 0.1 * hitU) : 1;
+    const nearTf = `translate3d(${nx.toFixed(1)}px, ${ny.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+    if (nearTf !== lastNearTf) {
+      lastNearTf = nearTf;
+      nearEl.style.transform = nearTf;
+    }
+    const nearOp = Math.min(0.88, 0.5 + hitU * 0.36 + (hasLock ? 0.24 : 0)).toFixed(2);
+    if (nearOp !== lastNearOp) {
+      lastNearOp = nearOp;
+      nearEl.style.opacity = nearOp;
+    }
+  }
+
+  function syncFarStyle(arwing, camera, w, h) {
+    if (!arwing.reticleFar) return;
+    arwing.reticleFar.getWorldPosition(_farWorld);
+    _farWorld.project(camera);
+    const fx = (_farWorld.x * 0.5 + 0.5) * w;
+    const fy = (-_farWorld.y * 0.5 + 0.5) * h;
+    const farTf = `translate3d(${fx.toFixed(1)}px, ${fy.toFixed(1)}px, 0)`;
+    if (farTf !== lastFarTf) {
+      lastFarTf = farTf;
+      farEl.style.transform = farTf;
+    }
+  }
+
+  function syncBoostSegments(boost) {
+    const boostLit = Math.max(1, Math.ceil(((boost ?? 100) / 100) * amberSegEls.length));
+    if (boostLit === lastBoostLit) return;
+    lastBoostLit = boostLit;
+    for (let i = 0; i < amberSegEls.length; i++) {
+      amberSegEls[i].style.opacity = i < boostLit ? '0.96' : '0.2';
+    }
   }
 
   function update(arwing, camera, state) {
@@ -208,35 +265,11 @@ export function createReticleOverlay() {
       return;
     }
 
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const nx = (_nearWorld.x * 0.5 + 0.5) * w;
-    const ny = (-_nearWorld.y * 0.5 + 0.5) * h;
-
-    const hitT = state.reticleHitTimer || 0;
-    const hitU = Math.min(1, Math.max(0, hitT / 0.12));
-    const hasLock = Boolean(state.lockedTarget && state.lockedTarget.alive);
-    const scale = hitU > 0 ? (state.reticleHitKind === 'armor' ? 1 - 0.1 * hitU : 1 + 0.1 * hitU) : 1;
-    nearEl.style.transform = `translate3d(${nx.toFixed(1)}px, ${ny.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
-    const targetOp = Math.min(0.88, 0.5 + hitU * 0.36 + (hasLock ? 0.24 : 0));
-    nearEl.style.opacity = targetOp.toFixed(2);
-
-    if (arwing.reticleFar) {
-      arwing.reticleFar.getWorldPosition(_farWorld);
-      _farWorld.project(camera);
-      const fx = (_farWorld.x * 0.5 + 0.5) * w;
-      const fy = (-_farWorld.y * 0.5 + 0.5) * h;
-      farEl.style.transform = `translate3d(${fx.toFixed(1)}px, ${fy.toFixed(1)}px, 0)`;
-    }
-
-    const boostLit = Math.max(1, Math.ceil(((state.boost ?? 100) / 100) * amberSegEls.length));
-    if (boostLit !== lastBoostLit) {
-      lastBoostLit = boostLit;
-      for (let i = 0; i < amberSegEls.length; i++) {
-        amberSegEls[i].style.opacity = i < boostLit ? '0.96' : '0.2';
-      }
-    }
-
+    const w = cachedW || window.innerWidth;
+    const h = cachedH || window.innerHeight;
+    syncNearStyle((_nearWorld.x * 0.5 + 0.5) * w, (-_nearWorld.y * 0.5 + 0.5) * h, state);
+    syncFarStyle(arwing, camera, w, h);
+    syncBoostSegments(state.boost);
     setVisible(true);
   }
 

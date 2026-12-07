@@ -5,6 +5,82 @@ import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShado
 import { PRECOMPUTED_GI_SAMPLE_PARS, PRECOMPUTED_GI_DEBUG_PARS, bindGiUniforms } from './giSystem.js';
 
 let activeGiShaderMode = 'frag';
+let activeHorizonDissolve = true;
+let activeLegacyShadowFast = false;
+
+/** Sets initial compile-time lean 1-tap shadow & no-debug PBR state for LEGACY (0 boot recompile). */
+export function setActiveLegacyShadowFast(enabled = false) {
+  activeLegacyShadowFast = Boolean(enabled);
+}
+
+/**
+ * Synchronizes `#ifdef USE_LEGACY_SHADOW_FAST` across all PBR materials and ocean material so
+ * LEGACY compiles out unused 8-tap Poisson PCF, IGN trig, and debug overlay branches (lower GRF pressure).
+ */
+export function syncLegacyShadowFastDefines(scene, enabled = false) {
+  activeLegacyShadowFast = Boolean(enabled);
+  if (typeof scene?.traverse !== 'function') return 0;
+  let updated = 0;
+  const seen = new Set();
+  scene.traverse((obj) => {
+    if (!obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m || seen.has(m)) continue;
+      const managesShadow =
+        Boolean(m.userData?.giManaged) ||
+        Boolean(m.userData?.legacyShadowFastManaged) ||
+        Boolean(m.uniforms?.uStaticShadowMap);
+      if (!managesShadow) continue;
+      seen.add(m);
+      m.defines = m.defines || {};
+      const had = Boolean(m.defines.USE_LEGACY_SHADOW_FAST);
+      if (activeLegacyShadowFast) m.defines.USE_LEGACY_SHADOW_FAST = 1;
+      else delete m.defines.USE_LEGACY_SHADOW_FAST;
+      if (had !== activeLegacyShadowFast) {
+        m.needsUpdate = true;
+        updated++;
+      }
+    }
+  });
+  return updated;
+}
+
+/** Sets initial compile-time horizon dissolve state (false on LEGACY restores Hardware Early-Z). */
+export function setActiveHorizonDissolve(enabled = true) {
+  activeHorizonDissolve = Boolean(enabled);
+}
+
+/**
+ * Synchronizes `#ifdef USE_HORIZON_DISSOLVE` across all scenery/enemy/boss materials.
+ * On LEGACY (`fog.far = 205 m`, `sceneryMinZ = -210 m`), `vHorizonDist > 240 m` is dead code;
+ * compiling out `discard` re-enables Hardware Early-Z / HiZ on 100% of opaque geometry.
+ */
+export function syncHorizonDissolveDefines(scene, enabled = true) {
+  activeHorizonDissolve = Boolean(enabled);
+  if (typeof scene?.traverse !== 'function') return 0;
+  let updated = 0;
+  const seen = new Set();
+  scene.traverse((obj) => {
+    if (!obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (!m || seen.has(m) || !m.userData?.horizonDissolveManaged) continue;
+      seen.add(m);
+      m.defines = m.defines || {};
+      const had = Boolean(m.defines.USE_HORIZON_DISSOLVE);
+      if (activeHorizonDissolve) m.defines.USE_HORIZON_DISSOLVE = 1;
+      else delete m.defines.USE_HORIZON_DISSOLVE;
+      if (had !== activeHorizonDissolve) {
+        m.needsUpdate = true;
+        updated++;
+      }
+    }
+  });
+  return updated;
+}
 
 function applyGiDefinesToMaterial(mat, shaderMode) {
   if (!mat?.userData?.giManaged) return false;
@@ -282,11 +358,15 @@ export function applyAmbientOcclusion(
   const hasCustomCompile = Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile');
   const prevCompile = hasCustomCompile ? material.onBeforeCompile : null;
   const wLit = vertWeight.toFixed(2);
+  const hasWetness = wetnessWeight > 0.001;
   const wetWeightUniform = { value: wetnessWeight };
   material.userData.wetnessWeightUniform = wetWeightUniform;
   material.userData.giManaged = true;
   material.userData.giPreferVertex = Boolean(giPreferVertex);
   applyGiDefinesToMaterial(material, activeGiShaderMode);
+  material.defines = material.defines || {};
+  if (activeLegacyShadowFast) material.defines.USE_LEGACY_SHADOW_FAST = 1;
+  else delete material.defines.USE_LEGACY_SHADOW_FAST;
 
   material.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile.call(material, shader, renderer);
@@ -365,7 +445,8 @@ export function applyAmbientOcclusion(
       )
       .replace(
         '#include <metalnessmap_fragment>',
-        `#include <metalnessmap_fragment>
+        hasWetness
+          ? `#include <metalnessmap_fragment>
         if ( uWetnessWeight > 0.01 ) {
           float _wZ = vStaticShadowPos.z - uWaterScrollZ;
           float _wNoise = sin( vStaticShadowPos.x * 1.15 + _wZ * 0.92 ) * 0.16
@@ -375,10 +456,19 @@ export function applyAmbientOcclusion(
           diffuseColor.rgb *= mix( 1.0, uWaterlineParams.z, _wetMask );
           roughnessFactor = mix( roughnessFactor, min( roughnessFactor, uWaterlineParams.w ), _wetMask * 0.85 );
         }`
+          : '#include <metalnessmap_fragment>'
       )
       .replace(
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
+        #ifdef USE_LEGACY_SHADOW_FAST
+        if ( uSpecularAA > 0.5 ) {
+          vec3 _saaDx = dFdx( normal );
+          vec3 _saaDy = dFdy( normal );
+          float _saaVar = min( max( dot( _saaDx, _saaDx ), dot( _saaDy, _saaDy ) ) * 0.35, 0.18 );
+          material.roughness = clamp( sqrt( material.roughness * material.roughness + _saaVar ), 0.0525, 1.0 );
+        }
+        #else
         float _saaVarDbg = 0.0;
         bool _saaAllowed = ( uSpecularAaDebug > 1.5 )
           ? ( gl_FragCoord.x < uSpecularAaSplitPx )
@@ -388,7 +478,8 @@ export function applyAmbientOcclusion(
           vec3 _saaDy = dFdy( normal );
           _saaVarDbg = min( max( dot( _saaDx, _saaDx ), dot( _saaDy, _saaDy ) ) * 0.35, 0.18 );
           material.roughness = clamp( sqrt( material.roughness * material.roughness + _saaVarDbg ), 0.0525, 1.0 );
-        }`
+        }
+        #endif`
       )
       .replace(
         '#include <aomap_fragment>',
@@ -443,7 +534,8 @@ export function applyAmbientOcclusion(
       )
       .replace(
         '#include <opaque_fragment>',
-        `if ( uSpecularAaDebug > 0.5 && uSpecularAaDebug < 1.5 ) {
+        `#ifndef USE_LEGACY_SHADOW_FAST
+        if ( uSpecularAaDebug > 0.5 && uSpecularAaDebug < 1.5 ) {
           float _sv = clamp( _saaVarDbg / 0.18, 0.0, 1.0 );
           vec3 _svLo = mix( vec3( 0.04, 0.07, 0.14 ), vec3( 0.06, 0.78, 0.94 ), clamp( _sv * 2.0, 0.0, 1.0 ) );
           vec3 _svHi = mix( vec3( 0.98, 0.84, 0.12 ), vec3( 1.0, 0.18, 0.12 ), clamp( ( _sv - 0.5 ) * 2.0, 0.0, 1.0 ) );
@@ -457,12 +549,13 @@ export function applyAmbientOcclusion(
           outgoingLight = evalGiDebugColor( vStaticShadowPos, _giIrrad, ambientOcclusion, _flatIndirect, material.diffuseColor );
         #endif
         }
+        #endif
         #include <opaque_fragment>`
       );
   };
 
   if (!hasCustomCompile) {
-    material.customProgramCacheKey = () => `pbr-ao-v1-${wLit}`;
+    material.customProgramCacheKey = () => `pbr-ao-v1-${wLit}${hasWetness ? '-wet' : ''}`;
   }
   return material;
 }
@@ -477,29 +570,44 @@ export function applyHorizonDissolve(material, fadeStart = 240, fadeEnd = 306) {
   const prevCompile = hasCustomCompile ? material.onBeforeCompile : null;
   const startLit = fadeStart.toFixed(1);
   const endLit = fadeEnd.toFixed(1);
+  material.userData = material.userData || {};
+  material.userData.horizonDissolveManaged = true;
+  material.defines = material.defines || {};
+  if (activeHorizonDissolve) material.defines.USE_HORIZON_DISSOLVE = 1;
+  else delete material.defines.USE_HORIZON_DISSOLVE;
   material.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile.call(material, shader, renderer);
     shader.uniforms.uHorizonDissolveDisable = SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying float vHorizonDist;')
-      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvHorizonDist = length(mvPosition.xyz);');
+      .replace(
+        '#include <common>',
+        '#include <common>\n#ifdef USE_HORIZON_DISSOLVE\nvarying float vHorizonDist;\n#endif'
+      )
+      .replace(
+        '#include <fog_vertex>',
+        '#include <fog_vertex>\n#ifdef USE_HORIZON_DISSOLVE\nvHorizonDist = length(mvPosition.xyz);\n#endif'
+      );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+        #ifdef USE_HORIZON_DISSOLVE
         uniform float uHorizonDissolveDisable;
         varying float vHorizonDist;
         float horizonIgn(vec2 p) {
           return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-        }`
+        }
+        #endif`
       )
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
+        #ifdef USE_HORIZON_DISSOLVE
         if (uHorizonDissolveDisable < 0.5 && vHorizonDist > ${startLit}) {
           float hFade = 1.0 - smoothstep(${startLit}, ${endLit}, vHorizonDist);
           if (hFade <= horizonIgn(gl_FragCoord.xy)) discard;
-        }`
+        }
+        #endif`
       );
   };
   if (!hasCustomCompile) {

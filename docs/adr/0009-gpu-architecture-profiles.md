@@ -1,4 +1,4 @@
-# ADR-0009 : Profils d'Architecture GPU & Chemins de Rendu Runtime (`TBDR_MOBILE` / `IGPU_DESKTOP` / `DGPU_DESKTOP` / `SOFTWARE`)
+# ADR-0009 : Profils d'Architecture GPU & Chemins de Rendu Runtime (`TBDR_MOBILE` / `IGPU_LEGACY` / `IGPU_DESKTOP` / `DGPU_DESKTOP` / `SOFTWARE`)
 
 - **Statut :** Accepté
 - **Date :** 2026-11-30
@@ -24,9 +24,10 @@ Une sonde WebGL2 en conditions réelles sur **Redmi Note 13 Pro+ 5G** (`ANGLE (A
 
 Introduire un module fondationnel pur [src/core/gpuProfile.js](../../src/core/gpuProfile.js) (zéro Three.js, zéro mutation DOM) exposant :
 
-- **4 profils runtime** (`GPU_PROFILE`) :
+- **5 profils runtime** (`GPU_PROFILE`) :
   - `TBDR_MOBILE` (Mali, Adreno, PowerVR, iOS Apple GPU, Brave Android masqué) : `bloomPolicy: 'kawase-non-ultra'`, `maxAnisotropy: 1`, `pmremSize: 64`, `preferredHighAa: FXAA + Specular AA`.
-  - `IGPU_DESKTOP` (Intel Iris Xe/UHD, Radeon iGPU, Apple M base) : `bloomPolicy: 'unreal'`, `maxAnisotropy: 8`, `pmremSize: 256`, `preferredHighAa: FXAA + Specular AA` (avec `MSAA 2×` natif disponible à la demande).
+  - `IGPU_LEGACY` (Intel HD Graphics 2000–5600 / Gen6–Gen8 `SNB|IVB|HSW|BDW|BYT|CHV`, Intel GMA) : `defaultPreset: 'LEGACY'`, `bloomPolicy: 'kawase-non-ultra'` (`R11F_G11F_B10F` `32 bpp` + `Dual-Kawase 2-RT` + `USE_LEGACY_LENS` + **FXAA 3.11 Console** `uFxaaMode = 4.0` 0-boucle, `directBackbuffer` disponible en option), `resScale: 70`, `drsMinScale: 55`, `fpsFloor: 40`, `maxInternalHeight: 504`, `maxAnisotropy: 1`, `pmremSize: 64`, `body.no-ui-blur` (`backdrop-filter: none`), canvas WebGL2 opaque (`alpha: false`), ombres **Hardware 2×2 Bilinear PCF** (`sampler2DShadow` `1024×2048 DEPTH16`, 1 instruction `sample_c`), **réflexions eau planaires Eco-Legacy** (`waterReflectionMode: 1`, `192×108`, `1` RT `122 Ko`, `0` passes blur, 1 fetch bilinéaire + Fresnel Schlick + SSS crêtes + berges humides S3, alternées 1 frame/2 avec `shipReflections` `32 px`), Early-Z décor (`USE_HORIZON_DISSOLVE` compilé hors), culling horizon `-210 m` / fog `205 m` et graphe audio compact `MOBILE`.
+  - `IGPU_DESKTOP` (Intel Iris Xe/UHD/HD 6xx, Radeon iGPU, Apple M base) : `bloomPolicy: 'unreal'`, `maxAnisotropy: 8`, `pmremSize: 256`, `preferredHighAa: FXAA + Specular AA` (avec `MSAA 2×` natif disponible à la demande).
   - `DGPU_DESKTOP` (NVIDIA GeForce/RTX/GTX, AMD RX, Intel Arc discret, Apple M Pro/Max/Ultra) : `bloomPolicy: 'unreal'`, `maxAnisotropy: 16`, `pmremSize: 256`, `preferredHighAa: MSAA 4× + Specular AA`.
   - `SOFTWARE` (SwiftShader, llvmpipe) : `bloomPolicy: 'fast'`, `maxAnisotropy: 1`, `pmremSize: 64`.
 - **Snapping MSAA natif (`resolveSupportedMsaaSamples`)** : aligne tout `samples` demandé sur `getInternalformatParameter(RENDERBUFFER, RGBA16F, SAMPLES)` (`2×` → `4×` sur Mali `[4]`, `2×` conservé sur Iris Xe `[16,8,4,2]`, `0` erreur GL).
@@ -90,3 +91,42 @@ L'audit des moteurs (`2026-12-04`) a confirmé deux leviers structurels à risqu
 | **`s3_ultra`** (`R4`) | `FPS` / `1% Low` / `p95` | `↑` / `↑` / `↓` | `13.7` / `2.9` / `299.3 ms` | **`30.4` / `8.0` / `66.5 ms`** | `+122 % FPS` / `-77.8 % p95` | **Progression (+)** |
 | **`s3_ultra`** (`R4`) | `VRAM F2` (`1978×888`) | `↓` | `> 100 Mo` *(MSAA×4)* | **`53.7 Mo`** (`RT: 43.3`) | `~-50 %` | **Progression (+)** |
 | **`s3_high`** (`R2`) | `reflDc` / `reflMs` | `↓` / `↓` | `14.0` / `0.80 ms` | **`7.0` / `0.42 ms`** | `-50.0 %` / `-47.5 %` | **Progression (+)** |
+
+---
+
+## 7. Profil `IGPU_LEGACY` & Optimisations Zéro-Régression Visuelle (`2026-12-07` — Intel HD Graphics 3000)
+
+Les anciens iGPU Intel Gen6–Gen8 (ex. **ThinkPad T420**, `Intel HD Graphics 3000 SNB GT2`, Mesa `22.3.6` OpenGL 3.3, sans Vulkan matériel) étaient classés à tort en `IGPU_DESKTOP` (`HIGH`, `~15,3 FPS` en `1600×900` natif et `20,0 FPS` en `1280×720`).
+
+L'ajout du profil `IGPU_LEGACY` + preset `LEGACY` (`resScale: 70`, `drsMinScale: 55`, `fpsFloor: 40`, `directBackbuffer: false`, mode Direct `RGBA8` optionnel via `MODE=2`) cumule 7 optimisations **100 % sans dégradation visuelle** :
+
+1. **Compositor `body.no-ui-blur` (`backdrop-filter: none !important`)** ([settingsPanel.js](../../src/ui/settingsPanel.js), [components.css](../../styles/components.css), [main.css](../../styles/main.css)) : supprime les 4 passes offscreen Skia (`DirectRenderer::DrawRenderPass` `5,49` → `1,00`/frame) déclenchées inutilement par `backdrop-filter: blur(0px)`.
+2. **Canvas WebGL2 opaque explicite (`alpha: false`)** ([GraphicEngine.js](../../src/graphics/GraphicEngine.js)) : contourne le `alpha: true` codé en dur par Three.js r187 pour activer le fast-path opaque du compositeur Chromium.
+3. **RenderTargets HDR `R11F_G11F_B10F` (`32 bpp` vs `RGBA16F` `64 bpp`)** ([postfx.js](../../src/graphics/postfx.js), [kawaseBloom.js](../../src/graphics/kawaseBloom.js), [vramAudit.js](../../src/graphics/vramAudit.js)) : divise par 2 la bande passante couleur HDR sur `hdr_main` + `kawase_mip1/2` (`bloomGpu` `-34 %`).
+4. **Spécialisations compile-time `USE_LEGACY_LENS` + `USE_LEGACY_SHADOW_FAST` (Hardware 2×2 Bilinear PCF `sampler2DShadow` `1024×2048 DEPTH16`) + `USE_HORIZON_DISSOLVE`** ([postfx.js](../../src/graphics/postfx.js), [staticShadows.js](../../src/graphics/staticShadows.js), [bossShadows.js](../../src/graphics/bossShadows.js), [materials.js](../../src/graphics/materials.js)) : élimine les boucles FXAA Quality/lens flare/grain/PCF8/debug/discard morts sur `LEGACY`, pré-multiplie `srgbToAgxInset` (`gradeGpu` `3,56 ms` → `2,76–3,01 ms`), active le **2×2 Bilinear PCF matériel** (`GL_COMPARE_REF_TO_TEXTURE` + `GL_LINEAR`, 1 seule instruction `sample_c`) sur ombres statiques `1024×2048 DEPTH16` + boss `256²` (`0` coût par frame, bords doux sans crénelage nearest), et réactive le Hardware Early-Z sur 100 % du décor.
+5. **CPU & scène** ([GraphicEngine.js](../../src/graphics/GraphicEngine.js), [reticleOverlay.js](../../src/ui/reticleOverlay.js), [waterReflections.js](../../src/graphics/waterReflections.js), [SoundEngine.js](../../src/audio/SoundEngine.js)) : `matrixWorldAutoUpdate = visible` sur boss/décors inactifs, clone léger `skyMat` pour `reflectionScene`, cache DOM + `contain: layout style paint` sur le réticule SVG (`FireAnimationFrame` `-38 %`), et graphe synthé compact `MOBILE` (`-60 %` CPU audio).
+6. **Réflexions eau planaires Eco-Legacy (`192×108`, `1` RT `122 Ko`, `0` passes blur) & alternance temporelle** ([waterReflections.js](../../src/graphics/waterReflections.js), [environment.js](../../src/graphics/environment.js), [shipReflections.js](../../src/graphics/shipReflections.js), [settings.js](../../src/core/settings.js)) : `resolveWaterReflectionSpec()` active `skipBlurPyramid: true` sur `LEGACY` (`1` RT au lieu de `4`, `0` passe `runBlurPyramid()`), le shader `USE_LEGACY_WATER` sample `uWaterReflMap` en **1 seul fetch bilinéaire matériel** combiné au Fresnel de Schlick (`evalWaterFresnel`), SSS rétro-éclairé des crêtes (`evalWaterWaveSss`) et assombrissement/brillance des berges S3 ; `shipReflections` démarre déphasé (`framesSinceFace = 1`) pour alterner les frames RTT eau (paires) et vaisseau `32 px` (impaires).
+7. **Outillage CDP & Lanceur plein écran HD 3000** ([cdp.mjs](../../scripts/lib/cdp.mjs), `scripts/play.sh`, [postfx.js](../../src/graphics/postfx.js)) : détection auto `google-chrome` / `chromium` / `brave`, repli `vulkan` → `gl`, profil isolé `--ignore-gpu-blocklist --use-gl=angle --use-angle=gl` (`LEGACY_GPU_FLAGS=1`, évite le repli compositeur Skia software qui chutait S3 plein écran à `26 FPS` / `1% 3`), et plafond interne `maxInternalHeight: 504` (`896×504` / `955×504`) pour préserver la fluidité en plein écran `1600×900` et `1080p`.
+
+### Vérification A/B Empirique (`ThinkPad T420`, Intel HD 3000 OpenGL 3.3, fenêtre `1280×720` & plein écran `1600×900` + WebAudio)
+
+| Scénario | Avant (`MODE=1` non optimisé) | Après (`LEGACY` + HW 2×2 PCF + Eco-Legacy Water Refl `192×108`) | Delta |
+|---|---:|---:|---:|
+| **S1 Ocean** (`1280×720` fenêtre, replay réel) | `42,1 FPS` (`23,8 ms`, `gap 11,5 ms`) | **`58,8–59,9 FPS`** (`16,7–17,0 ms`, `gap 4,5 ms`) | **`+42 %` FPS (60 Hz lock)** |
+| **S2 Canyon** (`1280×720` fenêtre, replay réel) | `40,5 FPS` (`24,7 ms`, `gap 11,7 ms`) | **`52,2–58,8 FPS`** (`17,0–19,2 ms`, `1% Low 42,6`) | **`+29 % à +45 %` FPS** |
+| **S3 Amazon** (`1280×720`, pire secteur `50k` tris) | `35,0 FPS` (`28,6 ms`, `gradeGpu 3,5 ms`) | **`49,4 FPS`** (`20,2 ms`, `gradeGpu 2,76 ms`, `gap 4,4 ms`) | **`+41 %` FPS (`1% Low +37 %`)** |
+| **S1 Ocean** (plein écran `1600×900` + WebAudio) | `~28 FPS` *(avant bypass blocklist / `504p`)* | **`53,1 FPS`** (`955×504`, `122 Ko` water RT, `0` err GL) | **+HW 2×2 PCF + Reflets eau** |
+| **S2 Canyon** (plein écran `1600×900` + WebAudio) | `~27 FPS` | **`55,8 FPS`** (**`1% Low 43,1`**, `955×504`, `0` err GL) | **+HW 2×2 PCF + Reflets eau** |
+| **S3 Amazon** (plein écran `1600×900` + WebAudio) | `26,0 FPS` (`1% Low 3,0`, Skia SW) | **`46,9 FPS`** (**`1% Low 35,3`**, `wrPass 0,7 ms`, `0` err GL) | **`+80 %` FPS (`1% Low ×11,8`)** |
+| **Nuages 2.5D `PANO_LITE` (`cloudMode=1`, `1,33 Mo`)** | `S1 52,0` / `S3 44,7 FPS` *(Legacy 2D v2)* | **`S1 53,6` (`1%L 43,1`) / `S2 54,6` / `S3 45,1 FPS`** (`0` err GL) | **`+1,6 FPS` S1 (`+6,5` `1%L`) & reflets ciel/eau 2.5D** |
+| **Compositor Skia (`DrawRenderPass`/frame)** | `5,49` passes/frame (`blur(0px)` actif) | **`1,00` passe/frame** (`backdrop-filter: none`) | **`-82 %` passes Skia** |
+
+### Captures live WebGL2 (`Intel HD Graphics 3000`, plein écran `1600×900` + WebAudio)
+
+| S1 Océan (`53,6 FPS` · HW 2×2 PCF + Reflets `192×108` + Nuages 2.5D) | S2 Canyon (`54,6 FPS` · Pyro + Reflets rivière + Nuages 2.5D) |
+| :---: | :---: |
+| ![S1 Océan IGPU_LEGACY](/images/legacy/s1-ocean-legacy.webp) | ![S2 Canyon IGPU_LEGACY](/images/legacy/s2-canyon-legacy.webp) |
+
+| S3 Amazone (`45,1 FPS` · Canopée + Pont + Nuages 2.5D `PANO_LITE`) | S3 Amazone — Détail Reflets Eco-Legacy `192×108` & Berges humides (`46,9 FPS`) |
+| :---: | :---: |
+| ![S3 Amazone IGPU_LEGACY](/images/legacy/s3-amazon-legacy.webp) | ![S3 Amazone Reflets Eco-Legacy](/images/legacy/s3-amazon-water-refl-legacy.webp) |
