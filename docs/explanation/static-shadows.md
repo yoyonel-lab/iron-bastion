@@ -108,6 +108,7 @@ Toutes les captures ci-dessous proviennent de la sonde formelle WebGL2 `task pro
 | Preset | Map Statique (VRAM `R8` + Depth) | Map Boss S2/S3 (VRAM lazy) | Filtrage PCF (`<= 125 m` / `> 125 m`) | Draw calls (Phase 1 / Boss S2-S3) |
 | :--- | :---: | :---: | :---: | :---: |
 | **`MOBILE` / `PERFORMANCE`** | `512 × 1024 DEPTH16` (**`1.5 Mo`**) | `256 × 256 DEPTH16` (**`192 Ko`**) | `1`-tap / `1`-tap | **`0` / `+1`** |
+| **`LEGACY`** (`IGPU_LEGACY`) | `1024 × 2048 DEPTH16` (**`6.0 Mo`**) | `256 × 256 DEPTH16` (**`192 Ko`**) | **HW 2×2 Bilinear PCF (`sampler2DShadow`)** *(1 instruction `sample_c`)* | **`0` / `+1`** |
 | **`BALANCED`** | `512 × 2048 DEPTH16` (**`3.0 Mo`**) | `256 × 256 DEPTH16` (**`192 Ko`**) | **4-taps Vogel + IGN** / `1`-tap | **`0` / `+1`** |
 | **`HIGH` (Mobile / Desktop)** | `1024 × 2048` `D16` (**`6.0 Mo`**) / `D24` (**`10.0 Mo`**) | `256²` (`192 Ko`) / `512²` (`768 Ko`) | **4-taps** (Mob) / **8-taps** (PC) / `1`-tap | **`0` / `+1`** |
 | **`ULTRA`** | `1024 × 2048` `D16` (Mob) / `D24` (PC) | `512 × 512 DEPTH16` (**`768 Ko`**) | **8-taps Vogel + IGN** / `1`-tap | **`0` / `+1`** |
