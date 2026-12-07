@@ -22,6 +22,12 @@ function depthBytesPerPixel(depthTexture, hasDepthBuffer) {
   return hasDepthBuffer ? 4 : 0;
 }
 
+function colorBytesPerPixel(tex) {
+  if (!tex) return 0;
+  if (tex.type === THREE.UnsignedInt101111Type || tex.type === THREE.UnsignedInt5999Type) return 4;
+  return channelCount(tex.format) * bytesPerChannel(tex.type);
+}
+
 /** Estimates exact GPU memory bytes for a Three.js Texture (2D, Data, Canvas, Depth, Cube). */
 export function estimateTextureBytes(tex) {
   if (!tex) return 0;
@@ -32,11 +38,7 @@ export function estimateTextureBytes(tex) {
   const depth = Math.max(1, img?.depth || 1);
   const faces = tex.isCubeTexture ? 6 : 1;
   const bpp =
-    tex.format === THREE.DepthFormat
-      ? tex.type === THREE.UnsignedShortType
-        ? 2
-        : 4
-      : channelCount(tex.format) * bytesPerChannel(tex.type);
+    tex.format === THREE.DepthFormat ? (tex.type === THREE.UnsignedShortType ? 2 : 4) : colorBytesPerPixel(tex);
   const mipMul = tex.generateMipmaps ? 4 / 3 : 1;
   return Math.round(w * h * depth * bpp * faces * mipMul);
 }
@@ -48,7 +50,7 @@ export function estimateRenderTargetBytes(rt) {
   const faces = rt.isWebGLCubeRenderTarget ? 6 : 1;
   const msaa = Math.max(1, rt.samples || 0);
   const tex = rt.texture;
-  const colorBpp = tex ? channelCount(tex.format) * bytesPerChannel(tex.type) : 0;
+  const colorBpp = colorBytesPerPixel(tex);
   const mipMul = tex?.generateMipmaps ? 4 / 3 : 1;
   const color = Math.round(px * faces * colorBpp * (msaa > 1 ? msaa + 1 : 1) * mipMul);
   const dBpp = depthBytesPerPixel(rt.depthTexture, Boolean(rt.depthBuffer));

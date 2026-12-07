@@ -2246,7 +2246,24 @@ body.photo-mode #replay-playback-bar {
   pointer-events: none;
 }
 body.touch-mode #replay-playback-bar,
-body.touch-mode .replay-settings-popover {
+body.touch-mode .replay-settings-popover,
+body.no-ui-blur .glass-panel,
+body.no-ui-blur .sector-chip .main,
+body.no-ui-blur #hud-hints.hint-bar,
+body.no-ui-blur #telemetry-badge,
+body.no-ui-blur #comms-box,
+body.no-ui-blur #analysis-graph-panel,
+body.no-ui-blur .sect-backdrop,
+body.no-ui-blur #start-screen.bf-screen,
+body.no-ui-blur .overlay,
+body.no-ui-blur .rep-backdrop,
+body.no-ui-blur .pause-backdrop,
+body.no-ui-blur .my-rep-backdrop,
+body.no-ui-blur .icon-btn,
+body.no-ui-blur .touch-stick-base,
+body.no-ui-blur .touch-btn,
+body.no-ui-blur #replay-playback-bar,
+body.no-ui-blur .replay-settings-popover {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }

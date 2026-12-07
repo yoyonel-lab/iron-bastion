@@ -72,9 +72,11 @@ kbd {
 }
 
 body.touch-mode .cut,
-body.touch-mode .cut.strong {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+body.touch-mode .cut.strong,
+body.no-ui-blur .cut,
+body.no-ui-blur .cut.strong {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* Typography helpers */

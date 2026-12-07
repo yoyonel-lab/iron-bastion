@@ -8,6 +8,47 @@ import { resolveSunMode, resolveBloomMode } from '../core/settings.js';
 import { resolveEffectiveMsaaSamples, shouldFallbackFxaaForMsaa } from '../core/gpuProfile.js';
 import { KawaseBloomPass } from './kawaseBloom.js';
 
+const _packedHdrSupportCache = new WeakMap();
+
+/**
+ * Probes WebGL2 `R11F_G11F_B10F` (32-bpp packed HDR float) renderability once per GL context.
+ * Halves HDR framebuffer & texture bandwidth (-50% vs RGBA16F 64-bpp) on legacy ROP/DDR3-bound iGPUs
+ * with zero visual loss (full HDR range, alpha unused in post-FX).
+ */
+function canUsePackedHdrRgb11(gl) {
+  if (!gl || typeof gl !== 'object') return false;
+  if (_packedHdrSupportCache.has(gl)) return _packedHdrSupportCache.get(gl);
+  let supported = false;
+  try {
+    if (
+      gl.R11F_G11F_B10F &&
+      gl.texStorage2D &&
+      gl.createFramebuffer &&
+      gl.createTexture &&
+      gl.checkFramebufferStatus &&
+      gl.getExtension?.('EXT_color_buffer_float')
+    ) {
+      const fb = gl.createFramebuffer();
+      const tex = gl.createTexture();
+      const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D);
+      const prevFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R11F_G11F_B10F, 4, 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      supported = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, prevFb);
+      gl.bindTexture(gl.TEXTURE_2D, prevTex);
+      gl.deleteFramebuffer(fb);
+      gl.deleteTexture(tex);
+    }
+  } catch {
+    supported = false;
+  }
+  _packedHdrSupportCache.set(gl, supported);
+  return supported;
+}
+
 function isSunFlareTier(settings) {
   return Boolean(settings) && resolveSunMode(settings) >= 2;
 }
@@ -307,6 +348,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       uniform vec4 uBlastWave;
       varying vec2 vUv;
 
+      #ifndef USE_LEGACY_LENS
       vec3 evalSunLensFlare(vec2 uv, vec4 sunFlare, vec3 sunCol) {
         float vis = sunFlare.w;
         if (vis <= 0.001) return vec3(0.0);
@@ -335,6 +377,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         flare += g1Tint * ghost1 + g2Tint * ghost2;
         return flare * vis;
       }
+      #endif
 
       void evalRcsAirWarp(
         vec2 uv,
@@ -368,11 +411,13 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         glow += env * (0.52 + 0.48 * wave) * 0.22;
       }
 
+      #ifndef USE_LEGACY_LENS
       float hash12(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
         p3 += dot(p3, p3.yzx + 33.33);
         return fract((p3.x + p3.y) * p3.z);
       }
+      #endif
 
       vec3 agxContrastApprox(vec3 x) {
         vec3 x2 = x * x;
@@ -381,15 +426,11 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       }
 
       vec3 applyAgXToneMap(vec3 color, float exposure) {
-        const mat3 srgbToRec2020 = mat3(
-          vec3(0.6274, 0.0691, 0.0164),
-          vec3(0.3293, 0.9195, 0.0880),
-          vec3(0.0433, 0.0113, 0.8956)
-        );
-        const mat3 agxInset = mat3(
-          vec3(0.856627153315983, 0.137318972929847, 0.11189821299995),
-          vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
-          vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859)
+        // Pre-multiplied column-major agxInset * srgbToRec2020 (saves 1 full 3x3 matmul / 9 dot products per pixel)
+        const mat3 srgbToAgxInset = mat3(
+          vec3(0.54481208, 0.14041935, 0.08881714),
+          vec3(0.37379744, 0.75410778, 0.17885976),
+          vec3(0.08138096, 0.10539675, 0.73231543)
         );
         const mat3 agxOutset = mat3(
           vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
@@ -402,8 +443,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
           vec3(-0.0728, -0.0083, 1.1187)
         );
         color *= exposure;
-        color = agxInset * (srgbToRec2020 * color);
-        color = clamp((log2(max(color, 1e-10)) - (-12.47393)) / (4.026069 - (-12.47393)), 0.0, 1.0);
+        color = srgbToAgxInset * color;
+        color = clamp((log2(max(color, 1e-10)) + 12.47393) * (1.0 / 16.499999), 0.0, 1.0);
         color = agxOutset * agxContrastApprox(color);
         color = rec2020ToSrgb * pow(max(vec3(0.0), color), vec3(2.2));
         return clamp(color, 0.0, 1.0);
@@ -416,6 +457,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         return sqrt(linLum / (1.0 + linLum));
       }
 
+      #ifndef USE_LEGACY_LENS
       // Fused FXAA 3.11 Quality (PS=5: 1.0, 1.5, 2.0, 4.0, 8.0) returning sub-pixel UV offset
       // so Chromatic Aberration & Roll/RCS warp compose cleanly without overwriting AA or adding an FBO.
       vec2 evalFxaaOffset(vec2 uv, vec2 px, vec2 maxUv, out vec3 rgbCenter, out float edgeWeight) {
@@ -505,6 +547,41 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         edgeWeight = finalOff;
         return isHorz ? vec2(0.0, finalOff * stepLen) : vec2(finalOff * stepLen, 0.0);
       }
+      #endif
+
+      // FXAA 3.11 Console (Lottes 2011, HDR-safe perceptual luma): 0 loops, 5 taps non-edge / 9 taps edge
+      // using hardware bilinear half-texel corners — ideal for legacy Gen6-8 iGPUs (Intel HD 3000) & low-res DRS.
+      vec3 evalFxaaConsoleColor(vec2 uv, vec2 px, vec2 maxUv, vec3 rgbCenter) {
+        vec2 halfPx = px * 0.5;
+        float lumaM = fxaaPerceptualLuma(rgbCenter);
+        float lumaNw = fxaaPerceptualLuma(texture2D(tDiffuse, clamp(uv + vec2(-halfPx.x, -halfPx.y), vec2(0.0), maxUv)).rgb);
+        float lumaNe = fxaaPerceptualLuma(texture2D(tDiffuse, clamp(uv + vec2( halfPx.x, -halfPx.y), vec2(0.0), maxUv)).rgb);
+        float lumaSw = fxaaPerceptualLuma(texture2D(tDiffuse, clamp(uv + vec2(-halfPx.x,  halfPx.y), vec2(0.0), maxUv)).rgb);
+        float lumaSe = fxaaPerceptualLuma(texture2D(tDiffuse, clamp(uv + vec2( halfPx.x,  halfPx.y), vec2(0.0), maxUv)).rgb);
+
+        float rangeMin = min(lumaM, min(min(lumaNw, lumaNe), min(lumaSw, lumaSe)));
+        float rangeMax = max(lumaM, max(max(lumaNw, lumaNe), max(lumaSw, lumaSe)));
+        float range = rangeMax - rangeMin;
+        if (range < max(0.05, rangeMax * 0.125)) return rgbCenter;
+
+        vec2 dir;
+        dir.x = -((lumaNw + lumaNe) - (lumaSw + lumaSe));
+        dir.y =  ((lumaNw + lumaSw) - (lumaNe + lumaSe));
+        float dirReduce = max((lumaNw + lumaNe + lumaSw + lumaSe) * 0.03125, 0.0078125);
+        float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+        dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * px;
+
+        vec3 rgbA = 0.5 * (
+          texture2D(tDiffuse, clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2(0.0), maxUv)).rgb +
+          texture2D(tDiffuse, clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2(0.0), maxUv)).rgb
+        );
+        vec3 rgbB = rgbA * 0.5 + 0.25 * (
+          texture2D(tDiffuse, clamp(uv - dir * 0.5, vec2(0.0), maxUv)).rgb +
+          texture2D(tDiffuse, clamp(uv + dir * 0.5, vec2(0.0), maxUv)).rgb
+        );
+        float lumaB = fxaaPerceptualLuma(rgbB);
+        return (lumaB < rangeMin || lumaB > rangeMax) ? rgbA : rgbB;
+      }
 
       void main() {
         vec2 center = vUv - 0.5;
@@ -569,41 +646,64 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         }
 
         vec2 caOff = vec2(0.0);
+        #ifndef USE_LEGACY_LENS
         if (uChromaticAberration > 0.00001) {
           float r2 = dot(center, center) * 2.0;
           vec2 dir = length(center) > 0.0001 ? normalize(center) : vec2(0.0);
           caOff = dir * (r2 * uChromaticAberration);
         }
+        #endif
         vec2 totalSplit = caOff + prismOff;
         vec2 maxHdrUv = max(uViewportUvScale - uTexelSize * 0.5, vec2(0.0));
         vec2 hdrSampleUv = clamp(sampleUv * uViewportUvScale, vec2(0.0), maxHdrUv);
-        vec3 rgbCenter;
-        float fxaaEdgeWeight;
-        vec2 fxaaOff = evalFxaaOffset(hdrSampleUv, uTexelSize, maxHdrUv, rgbCenter, fxaaEdgeWeight);
-        if (uFxaaMode > 1.5 && uFxaaMode < 2.5) {
-          float baseLum = fxaaPerceptualLuma(rgbCenter) * 0.42;
-          vec3 dbg = fxaaEdgeWeight > 0.001
-            ? mix(vec3(0.05, 0.88, 0.96), vec3(1.0, 0.24, 0.16), clamp(fxaaEdgeWeight * 1.4, 0.0, 1.0))
-            : vec3(baseLum);
-          gl_FragColor = vec4(dbg, 1.0);
-          return;
-        }
-        vec2 aaUv = clamp(hdrSampleUv + fxaaOff, vec2(0.0), maxHdrUv);
-        bool didAaShift = dot(fxaaOff, fxaaOff) > 1e-12;
         vec3 col;
-        if (dot(totalSplit, totalSplit) > 1e-10) {
-          vec2 splitHdr = totalSplit * uViewportUvScale;
-          float cr = texture2D(tDiffuse, clamp(aaUv + splitHdr, vec2(0.0), maxHdrUv)).r;
-          float cg = didAaShift ? texture2D(tDiffuse, aaUv).g : rgbCenter.g;
-          float cb = texture2D(tDiffuse, clamp(aaUv - splitHdr, vec2(0.0), maxHdrUv)).b;
-          col = vec3(cr, cg, cb);
+        #ifdef USE_LEGACY_LENS
+          vec3 rgbCenter = texture2D(tDiffuse, hdrSampleUv).rgb;
+          col = evalFxaaConsoleColor(hdrSampleUv, uTexelSize, maxHdrUv, rgbCenter);
+          if (dot(totalSplit, totalSplit) > 1e-10) {
+            vec2 splitHdr = totalSplit * uViewportUvScale;
+            col.r = texture2D(tDiffuse, clamp(hdrSampleUv + splitHdr, vec2(0.0), maxHdrUv)).r;
+            col.b = texture2D(tDiffuse, clamp(hdrSampleUv - splitHdr, vec2(0.0), maxHdrUv)).b;
+          }
+        #else
+        if (uFxaaMode > 3.5) {
+          vec3 rgbCenter = texture2D(tDiffuse, hdrSampleUv).rgb;
+          col = evalFxaaConsoleColor(hdrSampleUv, uTexelSize, maxHdrUv, rgbCenter);
+          if (dot(totalSplit, totalSplit) > 1e-10) {
+            vec2 splitHdr = totalSplit * uViewportUvScale;
+            col.r = texture2D(tDiffuse, clamp(hdrSampleUv + splitHdr, vec2(0.0), maxHdrUv)).r;
+            col.b = texture2D(tDiffuse, clamp(hdrSampleUv - splitHdr, vec2(0.0), maxHdrUv)).b;
+          }
         } else {
-          col = didAaShift ? texture2D(tDiffuse, aaUv).rgb : rgbCenter;
+          vec3 rgbCenter;
+          float fxaaEdgeWeight;
+          vec2 fxaaOff = evalFxaaOffset(hdrSampleUv, uTexelSize, maxHdrUv, rgbCenter, fxaaEdgeWeight);
+          if (uFxaaMode > 1.5 && uFxaaMode < 2.5) {
+            float baseLum = fxaaPerceptualLuma(rgbCenter) * 0.42;
+            vec3 dbg = fxaaEdgeWeight > 0.001
+              ? mix(vec3(0.05, 0.88, 0.96), vec3(1.0, 0.24, 0.16), clamp(fxaaEdgeWeight * 1.4, 0.0, 1.0))
+              : vec3(baseLum);
+            gl_FragColor = vec4(dbg, 1.0);
+            return;
+          }
+          vec2 aaUv = clamp(hdrSampleUv + fxaaOff, vec2(0.0), maxHdrUv);
+          bool didAaShift = dot(fxaaOff, fxaaOff) > 1e-12;
+          if (dot(totalSplit, totalSplit) > 1e-10) {
+            vec2 splitHdr = totalSplit * uViewportUvScale;
+            float cr = texture2D(tDiffuse, clamp(aaUv + splitHdr, vec2(0.0), maxHdrUv)).r;
+            float cg = didAaShift ? texture2D(tDiffuse, aaUv).g : rgbCenter.g;
+            float cb = texture2D(tDiffuse, clamp(aaUv - splitHdr, vec2(0.0), maxHdrUv)).b;
+            col = vec3(cr, cg, cb);
+          } else {
+            col = didAaShift ? texture2D(tDiffuse, aaUv).rgb : rgbCenter;
+          }
         }
+        #endif
         if (warpEdgeGlow > 0.001) {
           col += vec3(0.04, 0.11, 0.16) * warpEdgeGlow;
         }
 
+        #ifndef USE_LEGACY_LENS
         if (uFastBloom > 0.001) {
           vec2 d1 = uTexelSize * 4.0;
           vec3 glow = max(vec3(0.0), texture2D(tDiffuse, clamp(hdrSampleUv + d1, vec2(0.0), maxHdrUv)).rgb - 1.05)
@@ -612,14 +712,17 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
             + max(vec3(0.0), texture2D(tDiffuse, clamp(hdrSampleUv + vec2(-d1.x, d1.y), vec2(0.0), maxHdrUv)).rgb - 1.05);
           col += glow * (0.38 * uFastBloom);
         }
+        #endif
 
         if (uKawaseBloomStr > 0.001) {
           col += texture2D(tBloom, sampleUv).rgb * uKawaseBloomStr;
         }
 
+        #ifndef USE_LEGACY_LENS
         if (uSunFlare.w > 0.001) {
           col += evalSunLensFlare(vUv, uSunFlare, uSunFlareCol);
         }
+        #endif
 
         col = applyAgXToneMap(col, uExposure);
         col = sRGBTransferOETF(vec4(col, 1.0)).rgb;
@@ -640,6 +743,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
         float vig = mix(1.0, cosA * cosA * cosA * cosA, (uVignette + uDesaturate * 0.24) * 2.2);
         col *= vig;
 
+        #ifndef USE_LEGACY_LENS
         if (uGrainIntensity > 0.001) {
           float tSeed = fract(uTime * 24.0) * 113.7;
           float fine = hash12(gl_FragCoord.xy + tSeed) - 0.5;
@@ -649,9 +753,10 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
           col += grain * uGrainIntensity * midShadowWeight;
         }
 
-        if (uFxaaMode > 2.5 && abs(vUv.x - 0.5) < uTexelSize.x * 1.25) {
+        if (uFxaaMode > 2.5 && uFxaaMode < 3.5 && abs(vUv.x - 0.5) < uTexelSize.x * 1.25) {
           col = vec3(0.12, 0.92, 1.0);
         }
+        #endif
 
         gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       }
@@ -680,10 +785,18 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     if (aaDebugMode === 1) return 2.0; // FXAA edges overlay
     if (aaDebugMode === 2) return 3.0; // Split A/B (left ON | right OFF)
     if (aaDebugMode === 3) return 0.0; // Raw Specular AA variance heatmap (unblurred)
-    return settings.fxaa || shouldFallbackFxaaForMsaa(settings, gpuProfile) ? 1.0 : 0.0;
+    const fxaaOn = settings.fxaa || shouldFallbackFxaaForMsaa(settings, gpuProfile);
+    if (!fxaaOn) return 0.0;
+    const useConsoleFxaa = settings.preset === 'LEGACY' || gpuProfile?.id === 'IGPU_LEGACY';
+    return useConsoleFxaa ? 4.0 : 1.0;
+  }
+
+  function isDirectBackbuffer() {
+    return Boolean(settings?.directBackbuffer) && aaDebugMode === 0;
   }
 
   function isMsaaActive() {
+    if (isDirectBackbuffer()) return false;
     return resolveEffectiveMsaaSamples(settings, gpuProfile) > 0;
   }
 
@@ -750,12 +863,21 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     bloomPass = wrapTimedPass(rawBloom, 'bloom');
   }
 
+  function shouldUsePackedHdr(samples = resolveEffectiveMsaaSamples(settings, gpuProfile)) {
+    if (samples > 0) return false;
+    if (settings?.preset !== 'LEGACY') return false;
+    return canUsePackedHdrRgb11(gl);
+  }
+
   function ensureBloomPassForMode(mode, cfg) {
     if (mode !== 'unreal') disposeUnrealBloomPass();
     if (mode !== 'kawase') disposeKawaseBloomPass();
     if (mode === 'unreal' && !bloomPass) allocateUnrealBloomPass(cfg);
     if (mode === 'kawase' && !kawaseBloom) {
-      kawaseBloom = wrapTimedPass(new KawaseBloomPass(activeMaxW, activeMaxH, cfg.bloomStr, 1.05), 'bloom');
+      kawaseBloom = wrapTimedPass(
+        new KawaseBloomPass(activeMaxW, activeMaxH, cfg.bloomStr, 1.05, { packedHdr: shouldUsePackedHdr() }),
+        'bloom'
+      );
     }
   }
 
@@ -777,17 +899,51 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     u.uKawaseBloomStr.value = mode === 'kawase' ? cfg.bloomStr * KAWASE_BLOOM_GAIN : 0;
   }
 
+  function shouldUseLegacyLens(cfg = settings) {
+    return Boolean(
+      (cfg?.preset === 'LEGACY' || gpuProfile?.id === 'IGPU_LEGACY') &&
+      aaDebugMode === 0 &&
+      !isSunFlareTier(cfg) &&
+      activeBloomMode !== 'fast' &&
+      !(Number(cfg?.grain) > 0.001) &&
+      !(Number(cfg?.ca) > 0.00001) &&
+      resolveFxaaModeValue() > 3.5
+    );
+  }
+
+  function syncLegacyLensDefine(cfg = settings) {
+    const mat = cinematicPass?.material;
+    if (!mat) return;
+    mat.defines = mat.defines || {};
+    const want = shouldUseLegacyLens(cfg);
+    const had = Boolean(mat.defines.USE_LEGACY_LENS);
+    if (want) mat.defines.USE_LEGACY_LENS = 1;
+    else delete mat.defines.USE_LEGACY_LENS;
+    if (had !== want) mat.needsUpdate = true;
+  }
+
   function syncBloomMode(cfg = settings) {
+    if (isDirectBackbuffer()) {
+      activeBloomMode = 'off';
+      disposeUnrealBloomPass();
+      disposeKawaseBloomPass();
+      gpuTimesMs.bloom = null;
+      gpuTimesMs.grade = null;
+      applyDynamicViewport(cfg.resScale);
+      return;
+    }
     const mode = resolveBloomMode(cfg, window, gpuProfile);
     activeBloomMode = mode;
     ensureBloomPassForMode(mode, cfg);
     applyBloomUniformsAndOrder(mode, cfg);
+    syncLegacyLensDefine(cfg);
     applyDynamicViewport(cfg.resScale);
   }
 
   /**
    * Zero-reallocation Dynamic Resolution Scaling (viewport + UV scaling inside pre-allocated RTs).
-   * Avoids `WebGLRenderTarget.dispose()` & EGL swapchain reallocation stutters on mobile TBDR.
+   * In Direct RGBA8 Backbuffer mode (IGPU_LEGACY), sizes the default framebuffer directly so the
+   * browser compositor upscales at 0 WebGL post-FX cost and 0 HalfFloat FBO bandwidth.
    */
   function applyDynamicViewport(resScale = settings.resScale) {
     const ceilingPct = getCeilingScalePct();
@@ -795,6 +951,13 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     const ratio = curPct / ceilingPct;
     activeInternalW = Math.min(activeMaxW, Math.max(320, Math.round(activeMaxW * ratio)));
     activeInternalH = Math.min(activeMaxH, Math.max(180, Math.round(activeMaxH * ratio)));
+    if (isDirectBackbuffer()) {
+      if (renderer.domElement?.width !== activeInternalW || renderer.domElement?.height !== activeInternalH) {
+        renderer.setPixelRatio(1);
+        renderer.setSize(activeInternalW, activeInternalH, false);
+      }
+      return;
+    }
     const uvX = activeInternalW / Math.max(1, activeMaxW);
     const uvY = activeInternalH / Math.max(1, activeMaxH);
 
@@ -814,10 +977,23 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     }
   }
 
-  function resizeRenderer() {
+  function computeAllocatedDims() {
     const ceilDpr = getCeilingDpr();
-    activeMaxW = Math.max(320, Math.round(window.innerWidth * ceilDpr));
-    activeMaxH = Math.max(180, Math.round(window.innerHeight * ceilDpr));
+    let w = Math.max(320, Math.round(window.innerWidth * ceilDpr));
+    let h = Math.max(180, Math.round(window.innerHeight * ceilDpr));
+    const maxH = settings?.preset === 'LEGACY' ? (gpuProfile?.policy?.maxInternalHeight ?? 504) : 0;
+    if (maxH > 0 && h > maxH) {
+      const scale = maxH / h;
+      w = Math.max(320, Math.round(w * scale));
+      h = maxH;
+    }
+    return { w, h };
+  }
+
+  function resizeRenderer() {
+    const dims = computeAllocatedDims();
+    activeMaxW = dims.w;
+    activeMaxH = dims.h;
 
     camera.aspect = window.innerWidth / window.innerHeight;
     if (camera.userData?._appliedFocal !== undefined && typeof camera.setFocalLength === 'function') {
@@ -827,10 +1003,15 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       camera.updateProjectionMatrix();
     }
 
+    if (isDirectBackbuffer()) {
+      applyDynamicViewport(settings.resScale);
+      return;
+    }
+
     renderer.setPixelRatio(1);
     renderer.setSize(activeMaxW, activeMaxH, false);
 
-    composer.setSize(activeMaxW, activeMaxH);
+    composer?.setSize(activeMaxW, activeMaxH);
     const bDiv = parseInt(settings.bloomDiv, 10) || 2;
     if (bloomPass && bloomOrigSetSize) {
       bloomOrigSetSize(Math.max(2, Math.floor(activeMaxW / bDiv)), Math.max(2, Math.floor(activeMaxH / bDiv)));
@@ -866,21 +1047,35 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   function buildComposer() {
-    const ceilDpr = getCeilingDpr();
-    activeMaxW = Math.max(320, Math.round(window.innerWidth * ceilDpr));
-    activeMaxH = Math.max(180, Math.round(window.innerHeight * ceilDpr));
+    const dims = computeAllocatedDims();
+    activeMaxW = dims.w;
+    activeMaxH = dims.h;
     activeInternalW = activeMaxW;
     activeInternalH = activeMaxH;
 
     disposeComposerPasses();
 
+    if (isDirectBackbuffer()) {
+      activeBloomMode = 'off';
+      gpuTimesMs.bloom = null;
+      gpuTimesMs.grade = null;
+      resizeRenderer();
+      return;
+    }
+
+    const samples = resolveEffectiveMsaaSamples(settings, gpuProfile);
+    const packedHdr = shouldUsePackedHdr(samples);
+    const hdrFormat = packedHdr ? THREE.RGBFormat : THREE.RGBAFormat;
+    const hdrType = packedHdr ? THREE.UnsignedInt101111Type : THREE.HalfFloatType;
+
     hdrRenderTarget = new THREE.WebGLRenderTarget(activeMaxW, activeMaxH, {
-      type: THREE.HalfFloatType,
+      format: hdrFormat,
+      type: hdrType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
       stencilBuffer: true,
-      samples: resolveEffectiveMsaaSamples(settings, gpuProfile),
+      samples,
     });
 
     composer = new EffectComposer(renderer, hdrRenderTarget);
@@ -888,7 +1083,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
       composer.renderTarget2.dispose();
       // 2D post-FX ping-pong target needs neither MSAA nor a 24-bit depth/stencil attachment
       composer.renderTarget2 = new THREE.WebGLRenderTarget(activeMaxW, activeMaxH, {
-        type: THREE.HalfFloatType,
+        format: hdrFormat,
+        type: hdrType,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         depthBuffer: false,
@@ -921,8 +1117,24 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
   buildComposer();
 
+  function renderDirectBackbuffer() {
+    gpuTimesMs.bloom = null;
+    gpuTimesMs.grade = null;
+    const tok = beginGpuQuery('scene');
+    try {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, activeCamera);
+    } finally {
+      endGpuQuery(tok);
+    }
+  }
+
   return {
     render: () => {
+      if (isDirectBackbuffer() || !composer) {
+        renderDirectBackbuffer();
+        return;
+      }
       const activePass = bloomPass || kawaseBloom;
       if (!activePass || !activePass.enabled) gpuTimesMs.bloom = null;
       if (kawaseBloom && cinematicPass?.uniforms?.uKawaseBloomStr) {
@@ -953,18 +1165,24 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     getBloomPass: () => kawaseBloom || bloomPass || noopBloomStub,
     getCinematicPass: () => cinematicPass,
     setAaDebugMode: (mode) => {
+      const prevDirect = isDirectBackbuffer();
       aaDebugMode = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
+      if (prevDirect !== isDirectBackbuffer()) buildComposer();
       if (cinematicPass?.uniforms?.uFxaaMode) {
         cinematicPass.uniforms.uFxaaMode.value = resolveFxaaModeValue();
       }
+      syncLegacyLensDefine(settings);
     },
     getAaDebugMode: () => aaDebugMode,
+    resolveFxaaModeValue,
     getGpuProfile: () => gpuProfile,
-    getEffectiveMsaa: () => hdrRenderTarget?.samples ?? 0,
-    getHdrRenderTarget: () => hdrRenderTarget,
+    isDirectBackbuffer,
+    getEffectiveMsaa: () => (isDirectBackbuffer() ? 0 : (hdrRenderTarget?.samples ?? 0)),
+    getHdrRenderTarget: () => (isDirectBackbuffer() ? null : hdrRenderTarget),
     getInternalSize: () => ({ width: activeInternalW, height: activeInternalH }),
     getAllocatedSize: () => ({ width: activeMaxW, height: activeMaxH }),
     getRenderTargets: () => {
+      if (isDirectBackbuffer() || !hdrRenderTarget || !composer) return [];
       const list = [
         { name: 'hdr_main', rt: hdrRenderTarget, role: 'scene_3d', usesStencil: true },
         { name: 'hdr_pingpong', rt: composer.renderTarget2, role: 'postfx_2d' },

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
-import { createSceneryLodSystem } from '../src/entities/sceneryLod.js';
+import { createSceneryLodSystem, LEGACY_SCENERY_MIN_Z } from '../src/entities/sceneryLod.js';
 import { spawnCorridorScenery } from '../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../src/entities/jungleScenery.js';
@@ -46,6 +46,13 @@ test('createSceneryLodSystem renders full-quality instanced meshes across Phase 
   assert.equal(st.active, 1);
   assert.equal(st.horizonLead, 1);
   assert.equal(st.drawCalls, 2);
+
+  // Legacy tighter horizon culling (LEGACY_SCENERY_MIN_Z) drops far-distant slots cleanly
+  sys.sync({ phase: 1, minZ: LEGACY_SCENERY_MIN_Z });
+  st = sys.getLodStats();
+  assert.equal(st.active, 0);
+  assert.equal(st.horizonLead, 0);
+  assert.equal(st.drawCalls, 0);
 
   // Hero enters normal sim window (mesh.visible=true): hero horizon-lead clone turns off
   hero.position.set(0, 0, -120);

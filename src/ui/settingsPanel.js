@@ -175,6 +175,7 @@ function syncUiThemeVars(settings) {
     rootStyle.setProperty('--ui-blur', blurOn ? '10px' : '0px');
     rootStyle.setProperty('--hud-text-shadow', hudOp < 0.78 ? HUD_TRANSLUCENT_SHADOW : 'none');
   }
+  document.body?.classList?.toggle('no-ui-blur', !blurOn);
   document.body?.classList?.toggle('show-fps', settings.showFps !== false);
 }
 

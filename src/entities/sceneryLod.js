@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export const EXTENDED_SCENERY_MIN_Z = -314;
+export const LEGACY_SCENERY_MIN_Z = -210;
 export const EXTENDED_SCENERY_MAX_Z = 30;
 export const DEBUG_THIRD_CAM_MAX_Z = 46;
 
@@ -16,22 +17,22 @@ function flushInstancedMesh(inst) {
   return 1;
 }
 
-function isInstancedSlotActive(slot, phase, scrolling = false, thirdCam = false) {
+function isInstancedSlotActive(slot, phase, scrolling = false, thirdCam = false, minZ = EXTENDED_SCENERY_MIN_Z) {
   if (slot.approachCleared) return false;
   if (phase === 1 || scrolling) {
     const z = slot.currPos.z;
     const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
-    return z > EXTENDED_SCENERY_MIN_Z && z < maxZ;
+    return z > minZ && z < maxZ;
   }
   return Boolean(slot.mesh.visible);
 }
 
-function syncInstancedBatch(batch, phase, scrolling, thirdCam, stats) {
+function syncInstancedBatch(batch, phase, scrolling, thirdCam, minZ, stats) {
   for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
 
   for (let i = 0; i < batch.slots.length; i++) {
     const slot = batch.slots[i];
-    if (!isInstancedSlotActive(slot, phase, scrolling, thirdCam)) {
+    if (!isInstancedSlotActive(slot, phase, scrolling, thirdCam, minZ)) {
       stats.hidden++;
       continue;
     }
@@ -50,7 +51,7 @@ function syncInstancedBatch(batch, phase, scrolling, thirdCam, stats) {
   }
 }
 
-function syncHeroHorizonBatch(batch, phase, scrolling, thirdCam, stats) {
+function syncHeroHorizonBatch(batch, phase, scrolling, thirdCam, minZ, stats) {
   for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
 
   for (let i = 0; i < batch.slots.length; i++) {
@@ -65,9 +66,7 @@ function syncHeroHorizonBatch(batch, phase, scrolling, thirdCam, stats) {
     }
     const z = slot.currPos.z;
     const inHorizonLead =
-      (phase === 1 || scrolling) &&
-      z > EXTENDED_SCENERY_MIN_Z &&
-      (z <= -250 || (thirdCam && z < DEBUG_THIRD_CAM_MAX_Z));
+      (phase === 1 || scrolling) && z > minZ && (z <= -250 || (thirdCam && z < DEBUG_THIRD_CAM_MAX_Z));
     if (!inHorizonLead) {
       stats.hidden++;
       continue;
@@ -143,6 +142,7 @@ export function createSceneryLodSystem(worldPropsGroup) {
     const phase = ctx?.phase || 0;
     const scrolling = Boolean(ctx?.scrolling);
     const thirdCam = Boolean(ctx?.thirdCam);
+    const minZ = Number.isFinite(ctx?.minZ) ? ctx.minZ : EXTENDED_SCENERY_MIN_Z;
     stats.active = 0;
     stats.horizonLead = 0;
     stats.hidden = 0;
@@ -150,8 +150,8 @@ export function createSceneryLodSystem(worldPropsGroup) {
 
     for (let i = 0; i < batches.length; i++) {
       const b = batches[i];
-      if (b.mode === 'heroHorizon') syncHeroHorizonBatch(b, phase, scrolling, thirdCam, stats);
-      else syncInstancedBatch(b, phase, scrolling, thirdCam, stats);
+      if (b.mode === 'heroHorizon') syncHeroHorizonBatch(b, phase, scrolling, thirdCam, minZ, stats);
+      else syncInstancedBatch(b, phase, scrolling, thirdCam, minZ, stats);
     }
   }
 

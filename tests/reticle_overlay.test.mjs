@@ -52,7 +52,14 @@ test('createReticleOverlay mounts SVG reticle, projects 3D aim, reacts to hits/l
     createElement: (tag) => makeMockEl(tag),
     body: { classList: { contains: (c) => bodyClasses.has(c) } },
   };
-  globalThis.window = { innerWidth: 1280, innerHeight: 720 };
+  let resizeCb = null;
+  globalThis.window = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    addEventListener: (ev, fn) => {
+      if (ev === 'resize') resizeCb = fn;
+    },
+  };
 
   try {
     const overlay = createReticleOverlay();
@@ -87,12 +94,19 @@ test('createReticleOverlay mounts SVG reticle, projects 3D aim, reacts to hits/l
     assert.ok(nearEl.style.transform.includes('scale(1.0'));
     assert.ok(farEl.style.transform.includes('translate3d('));
 
-    // Armor hit shrinks scale; boost=100 updates gauge
+    // Armor hit shrinks scale; boost=100 updates gauge; repeat frame hits transform/opacity caches
     state.reticleHitKind = 'armor';
     state.lockedTarget = null;
     state.boost = 100;
     overlay.update(arwing, camera, state);
     assert.ok(nearEl.style.transform.includes('scale(0.9'));
+    overlay.update(arwing, camera, state);
+    if (resizeCb) {
+      globalThis.window.innerWidth = 1600;
+      globalThis.window.innerHeight = 900;
+      resizeCb();
+    }
+    overlay.update({ reticleNear }, camera, { ...state, reticleHitTimer: 0, boost: undefined });
 
     // Behind camera hides reticle
     reticleNear.position.set(0, 8, 40);
