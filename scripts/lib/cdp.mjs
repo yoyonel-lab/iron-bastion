@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -230,16 +230,82 @@ function cleanupChrome(chrome, userDataDir, ws, removeUserDataDir = true) {
   return waitExit;
 }
 
+let cachedChromiumBin = null;
+let cachedHardwareVulkan = null;
+
+function commandExists(bin) {
+  if (bin.startsWith('/')) return fs.existsSync(bin);
+  try {
+    execFileSync('which', [bin], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveChromiumBinary() {
+  if (cachedChromiumBin) return cachedChromiumBin;
+  const candidates = [
+    process.env.CHROME_BIN,
+    'google-chrome',
+    'chromium',
+    'chromium-browser',
+    '/opt/brave.com/brave/brave',
+    'brave-browser-stable',
+    'brave-browser',
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    if (commandExists(bin)) {
+      cachedChromiumBin = bin;
+      return bin;
+    }
+  }
+  return 'google-chrome';
+}
+
+function hasHardwareVulkanGpu() {
+  if (cachedHardwareVulkan !== null) return cachedHardwareVulkan;
+  try {
+    const out = execFileSync('vulkaninfo', ['--summary'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    cachedHardwareVulkan = /deviceType\s*=\s*PHYSICAL_DEVICE_TYPE_(?:DISCRETE|INTEGRATED)_GPU/.test(out);
+  } catch {
+    cachedHardwareVulkan = false;
+  }
+  return cachedHardwareVulkan;
+}
+
+export function resolveEffectiveGpuMode(requestedGpu = 'swiftshader') {
+  const mode = String(process.env.CDP_GPU || requestedGpu || 'swiftshader').toLowerCase();
+  if (mode === 'swiftshader' || mode === 'gl') return mode;
+  if (mode === 'vulkan' || mode === 'auto') {
+    if (hasHardwareVulkanGpu()) return 'vulkan';
+    if (fs.existsSync('/dev/dri/renderD128')) return 'gl';
+    return mode === 'auto' ? 'swiftshader' : 'vulkan';
+  }
+  return 'swiftshader';
+}
+
+function resolveGpuFlags(gpu) {
+  const eff = resolveEffectiveGpuMode(gpu);
+  if (eff === 'vulkan') {
+    return ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan'];
+  }
+  if (eff === 'gl') {
+    return ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl'];
+  }
+  return ['--use-gl=angle', '--use-angle=swiftshader'];
+}
+
 function buildChromeArgs(
   url,
   viewport,
   userDataDir,
   { gpu, headless, fullscreen, appMode, windowClass, extraFlags }
 ) {
-  const gpuFlags =
-    gpu === 'vulkan'
-      ? ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan']
-      : ['--use-gl=angle', '--use-angle=swiftshader'];
+  const gpuFlags = resolveGpuFlags(gpu);
   const sandboxFlags = headless ? ['--headless=new', '--no-sandbox', '--disable-gpu-sandbox'] : [];
   const args = [
     ...sandboxFlags,
@@ -292,7 +358,7 @@ export async function openSession(
     windowClass,
     extraFlags,
   });
-  const chrome = spawn('google-chrome', chromeArgs, {
+  const chrome = spawn(resolveChromiumBinary(), chromeArgs, {
     stdio: ['ignore', 'ignore', 'pipe'],
     env: env ? { ...process.env, ...env } : process.env,
   });

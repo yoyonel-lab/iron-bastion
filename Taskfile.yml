@@ -42,6 +42,20 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}"
 
+  play:legacy:
+    desc: Lancer le jeu en mode Legacy (MODE=1 Net+Kawase+FXAA 504p, MODE=2 Direct RGBA8, MODE=3 Max FPS ; FULLSCREEN=0|1, WINDOW_SIZE=1280x720)
+    vars:
+      MODE: '{{.MODE | default "1"}}'
+      WINDOW_SIZE: '{{.WINDOW_SIZE | default "1280x720"}}'
+      FULLSCREEN: '{{.FULLSCREEN | default "0"}}'
+      LEGACY_QUERY: '{{if eq .MODE "2"}}resScale=65&drsMin=55&fpsFloor=50&direct=1{{else if eq .MODE "3"}}resScale=55&drsMin=50&fpsFloor=60&direct=0{{else}}resScale=70&drsMin=55&fpsFloor=40&direct=0{{end}}'
+    env:
+      WINDOW_SIZE: "{{.WINDOW_SIZE}}"
+      FULLSCREEN: "{{.FULLSCREEN}}"
+      LEGACY_GPU_FLAGS: "1"
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?gpuProfile=legacy&preset=LEGACY&{{.LEGACY_QUERY}}"
+
   play:ao:
     desc: Lancer le jeu avec le buffer Ambient Occlusion en niveaux de gris (?aoDebug=1)
     cmds:
@@ -419,6 +433,23 @@ tasks:
       ANALYSIS: '{{.ANALYSIS | default "1"}}'
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.ibr2&analysis={{.ANALYSIS}}"
+
+  replay:watch:legacy:
+    aliases: [play:replay:legacy]
+    desc: Lancer le replay 100% bot-humain en mode Legacy (MODE=1 Net+Kawase+FXAA 504p, MODE=2 Direct RGBA8, MODE=3 Max FPS ; FULLSCREEN=0|1, TARGET=campaign|sector1|sector2|sector3, ANALYSIS=0|1)
+    vars:
+      MODE: '{{.MODE | default "1"}}'
+      TARGET: '{{.TARGET | default "campaign"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+      WINDOW_SIZE: '{{.WINDOW_SIZE | default "1280x720"}}'
+      FULLSCREEN: '{{.FULLSCREEN | default "0"}}'
+      LEGACY_QUERY: '{{if eq .MODE "2"}}resScale=65&drsMin=55&fpsFloor=50&direct=1{{else if eq .MODE "3"}}resScale=55&drsMin=50&fpsFloor=60&direct=0{{else}}resScale=70&drsMin=55&fpsFloor=40&direct=0{{end}}'
+    env:
+      WINDOW_SIZE: "{{.WINDOW_SIZE}}"
+      FULLSCREEN: "{{.FULLSCREEN}}"
+      LEGACY_GPU_FLAGS: "1"
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.ibr2&analysis={{.ANALYSIS}}&gpuProfile=legacy&preset=LEGACY&{{.LEGACY_QUERY}}"
 
   test:e2e:
     desc: Exécuter le test E2E WebGL + captures PNG Phase 1 & Phase 2 Boss dans Chrome headless
