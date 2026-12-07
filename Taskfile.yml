@@ -939,6 +939,19 @@ tasks:
     cmds:
       - node ./scripts/bake_gi_assets.mjs --check
 
+  clouds:build:
+    desc: Régénérer offline les panoramas WebP 360° (full 2048x512 & lite 1024x256) depuis 6 sources cumulus (INPUTS_DIR=..., OUT_DIR=assets/clouds ; requis Python 3 + Pillow + cwebp)
+    vars:
+      INPUTS_DIR: '{{.INPUTS_DIR | default ""}}'
+      OUT_DIR: '{{.OUT_DIR | default "assets/clouds"}}'
+    preconditions:
+      - sh: test -n "{{.INPUTS_DIR}}"
+        msg: 'INPUTS_DIR requis : task clouds:build INPUTS_DIR=<dossier-6-sources>'
+      - sh: command -v cwebp >/dev/null 2>&1
+        msg: 'cwebp introuvable (installer libwebp / webp)'
+    cmds:
+      - python3 ./scripts/build_cloud_pano.py --inputs-dir "{{.INPUTS_DIR}}" --out-dir "{{.OUT_DIR}}"
+
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
     cmds:

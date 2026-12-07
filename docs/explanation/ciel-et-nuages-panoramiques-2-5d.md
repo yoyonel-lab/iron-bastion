@@ -63,7 +63,7 @@ flowchart LR
 ## 3. Détails Techniques Clés
 
 ### 3.1 Pipeline de fabrication de l'atlas 360° sans halo ni coupure horizon
-Les textures `sky-clouds-pano.webp` (`2048×512`) et `sky-clouds-pano-lite.webp` (`1024×256`) sont assemblées via `scripts/build_cloud_pano.py` à partir de 6 captures cumulus haute définition :
+Les textures `sky-clouds-pano.webp` (`2048×512`) et `sky-clouds-pano-lite.webp` (`1024×256`) sont assemblées via `task clouds:build INPUTS_DIR=<dir>` (`scripts/build_cloud_pano.py`, requis Python 3 + Pillow + `cwebp`) à partir de 6 captures cumulus haute définition générées par IA (sources brutes conservées hors dépôt pour ne pas alourdir Git ; le pipeline de compositing/dilatation reste reproductible sur tout lot de 6 cumulus) :
 1. **Détourage par différence chromatique & décontamination ciel** : extraction douce de la densité alpha en retirant la dominante bleue résiduelle des bords nuageux.
 2. **Recadrage serré (`getbbox()`)** : supprime intégralement les pixels transparents en bas d'image qui provoquaient une bande vide horizontale visible au-dessus du pont en Secteur 2 (Red Canyon).
 3. **Ancrage horizon bas (`lvFar = (y + 0.015) / 0.41`)** : fait plonger les bases nuageuses derrière les falaises, îlots et mesas, garantissant une jonction continue avec la brume d'horizon.

@@ -124,6 +124,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task gi:bench:bvh`           | Auditer les pénétrations sous-pièces fines et exécuter le baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT + 1/2 rebonds ; `-- --json` pour export JSON)                                 |
 | `task gi:bake`                | Pré-baker offline le binaire GI `IBGI v2` (`assets/gi/sectors.gi.bin`, `372.5 KiB`, 6 variantes S1/S2/S3 `corridor`/`arena` × 1B+2B + `uGiSliceLut` + ancres canoniques) pour un coût CPU runtime de `0 ms` |
 | `task gi:bake:check`          | Vérifier en CI la fraîcheur et parité hash SSOT de `assets/gi/sectors.gi.bin` (0 dérive géométrie)                                                                                                          |
+| `task clouds:build`           | Régénérer offline les panoramas WebP 360° (`sky-clouds-pano.webp` `2048×512` & `lite` `1024×256`) depuis 6 sources cumulus (`INPUTS_DIR=<dir>`, `OUT_DIR=assets/clouds` ; requis Python 3 + Pillow + `cwebp`) |
 
 ## Versioning, Déploiement & Bundles IA
 
