@@ -58,30 +58,46 @@ export function bindStaticShadowUniforms(uniforms) {
 
 /** Portable WebGL2 (Desktop + Mali-G610) fragment shader helper for static periodic/arena + boss shadows. */
 export const STATIC_SHADOW_FRAG_PARS = `
+#ifndef USE_LEGACY_SHADOW_FAST
 ${ANALYTICAL_GRID_FRAG_PARS}
+#endif
+#ifdef USE_LEGACY_SHADOW_FAST
+uniform highp sampler2DShadow uStaticShadowMap;
+uniform highp sampler2DShadow uBossShadowMap;
+#else
 uniform sampler2D uStaticShadowMap;
+uniform sampler2D uBossShadowMap;
+#endif
 uniform mat4 uStaticShadowMatrix;
 uniform vec2 uStaticShadowTexelSize;
 uniform float uStaticShadowScrollZ;
 uniform vec4 uStaticShadowParams;
 uniform vec2 uStaticShadowBias;
 uniform vec3 uStaticShadowSunDir;
-uniform sampler2D uBossShadowMap;
 uniform mat4 uBossShadowMatrix;
 uniform vec2 uBossShadowTexelSize;
 uniform vec3 uBossShadowParams;
 uniform vec4 uStaticShadowDebugOpt;
 
 float _tapStaticShadowDepth(vec2 uv, float cmpDepth) {
+  #ifdef USE_LEGACY_SHADOW_FAST
+  return texture(uStaticShadowMap, vec3(uv, cmpDepth));
+  #else
   float mapDepth = texture2D(uStaticShadowMap, uv).r;
   return cmpDepth <= mapDepth ? 1.0 : 0.0;
+  #endif
 }
 
 float _tapBossShadowDepth(vec2 uv, float cmpDepth) {
+  #ifdef USE_LEGACY_SHADOW_FAST
+  return texture(uBossShadowMap, vec3(uv, cmpDepth));
+  #else
   float mapDepth = texture2D(uBossShadowMap, uv).r;
   return cmpDepth <= mapDepth ? 1.0 : 0.0;
+  #endif
 }
 
+#ifndef USE_LEGACY_SHADOW_FAST
 // Per-pixel Interleaved Gradient Noise (IGN) rotation for Stratified Vogel / Poisson Disk PCF.
 mat2 _shadowIgnRot(vec2 fc) {
   float ang = 6.2831853 * fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715))));
@@ -118,6 +134,7 @@ float _sampleBossShadowPCF(vec2 uv, float cmpDepth, vec2 radius, float pcfMode, 
   s += _tapBossShadowDepth(uv + (rot * vec2( 0.569,  0.742)) * radius, cmpDepth);
   return s * 0.25;
 }
+#endif
 
 float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
   float strength = uStaticShadowParams.x;
@@ -133,11 +150,13 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
   if (distFade <= 0.001) return 1.0;
 
   float slopeFactor = 1.0 - clamp(ndl, 0.0, 1.0);
+  #ifndef USE_LEGACY_SHADOW_FAST
   float rMul = max(0.15, uStaticShadowDebugOpt.y);
   // Distance-adaptive PCF LOD: beyond 125m one shadow texel is sub-pixel, so 1-tap is visually identical
   // while cutting distant canopy/ocean fragment bandwidth by 4x-8x on mobile tile GPUs (Mali-G610).
   float effPcf = horizonDist > 125.0 ? 0.0 : uStaticShadowParams.z;
   mat2 rot = effPcf >= 0.5 ? _shadowIgnRot(gl_FragCoord.xy) : mat2(1.0);
+  #endif
   float factor = 1.0;
 
   vec3 sPos = worldPos + nW * (uStaticShadowBias.x * (1.0 - clamp(ndl, 0.0, 1.0) * 0.45));
@@ -155,7 +174,11 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
     if (proj.x > 0.0 && proj.x < 1.0 && proj.y > 0.0 && proj.y < 1.0 && proj.z > 0.0 && proj.z < 1.0) {
       float slopeBias = uStaticShadowBias.y * (1.0 + slopeFactor * 2.2);
       float cmpDepth = proj.z - slopeBias;
+      #ifdef USE_LEGACY_SHADOW_FAST
+      float lit = _tapStaticShadowDepth(proj.xy, cmpDepth);
+      #else
       float lit = _sampleStaticShadowPCF(proj.xy, cmpDepth, uStaticShadowTexelSize * (2.35 * rMul), effPcf, rot);
+      #endif
 
       float edgeU = smoothstep(0.0, 0.035, proj.x) * smoothstep(0.0, 0.035, 1.0 - proj.x);
       float edgeV = smoothstep(0.0, 0.025, proj.y) * smoothstep(0.0, 0.025, 1.0 - proj.y);
@@ -170,7 +193,11 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
     if (bProj.x > 0.0 && bProj.x < 1.0 && bProj.y > 0.0 && bProj.y < 1.0 && bProj.z > 0.0 && bProj.z < 1.0) {
       float bSlopeBias = uBossShadowParams.z * (1.0 + slopeFactor * 2.2);
       float bCmp = bProj.z - bSlopeBias;
+      #ifdef USE_LEGACY_SHADOW_FAST
+      float bLit = _tapBossShadowDepth(bProj.xy, bCmp);
+      #else
       float bLit = _sampleBossShadowPCF(bProj.xy, bCmp, uBossShadowTexelSize * (2.55 * rMul), effPcf, rot);
+      #endif
       float bEdgeU = smoothstep(0.0, 0.04, bProj.x) * smoothstep(0.0, 0.04, 1.0 - bProj.x);
       float bEdgeV = smoothstep(0.0, 0.04, bProj.y) * smoothstep(0.0, 0.04, 1.0 - bProj.y);
       float bFactor = mix(1.0, bLit, clamp(strength * uBossShadowParams.x * bEdgeU * bEdgeV * distFade, 0.0, 1.0));
@@ -181,6 +208,10 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
   return factor;
 }
 
+#ifdef USE_LEGACY_SHADOW_FAST
+vec3 evalStaticShadowDebugColor(vec3 worldPos, float shadowFactor) { return vec3(shadowFactor); }
+vec3 evalWaterRoleDebugColor(vec3 baseCol, float shadowFactor) { return baseCol; }
+#else
 vec3 evalStaticShadowDebugColor(vec3 worldPos, float shadowFactor) {
   if (uStaticShadowDebugOpt.x < 0.5) return vec3(shadowFactor);
   bool useBoss = uStaticShadowDebugOpt.x > 1.5;
@@ -221,30 +252,99 @@ vec3 evalWaterRoleDebugColor(vec3 baseCol, float shadowFactor) {
   }
   return vec3(0.02, 0.72, 0.84) * (0.45 + 0.55 * shadowFactor);
 }
+#endif
 `;
 
 /** Preset-to-shadow configuration map (VRAM + Stratified Vogel/Poisson PCF + dynamic low-poly boss RT). */
 export function resolveStaticShadowSpec(settings, win = globalThis.window) {
   const mode = Number.parseInt(settings?.staticShadowMode ?? 2, 10);
   if (mode <= 0) {
-    return { enabled: false, width: 512, height: 1024, depth24: false, pcf: 0, mode: 0, bossMapSize: 0 };
+    return {
+      enabled: false,
+      width: 512,
+      height: 1024,
+      depth24: false,
+      pcf: 0,
+      mode: 0,
+      bossMapSize: 0,
+      hwPcf: false,
+    };
   }
   const preset = settings?.preset || 'HIGH';
+  if (preset === 'LEGACY') {
+    // Hardware 2x2 bilinear shadow PCF (WebGL2 sampler2DShadow / sample_c) in DEPTH16:
+    // smooth bilinear edges in 1 single hardware texture fetch with 0 per-frame bake cost.
+    return {
+      enabled: true,
+      width: 1024,
+      height: 2048,
+      depth24: false,
+      pcf: 0,
+      mode: 1,
+      bossMapSize: 256,
+      hwPcf: true,
+    };
+  }
   if (mode === 1 || preset === 'MOBILE' || preset === 'PERFORMANCE') {
-    return { enabled: true, width: 512, height: 1024, depth24: false, pcf: 0, mode: 1, bossMapSize: 256 };
+    return {
+      enabled: true,
+      width: 512,
+      height: 1024,
+      depth24: false,
+      pcf: 0,
+      mode: 1,
+      bossMapSize: 256,
+      hwPcf: false,
+    };
   }
   if (preset === 'BALANCED') {
-    return { enabled: true, width: 512, height: 2048, depth24: false, pcf: 1, mode: 2, bossMapSize: 256 };
+    return {
+      enabled: true,
+      width: 512,
+      height: 2048,
+      depth24: false,
+      pcf: 1,
+      mode: 2,
+      bossMapSize: 256,
+      hwPcf: false,
+    };
   }
   const mobile = isCoarsePointer(win);
   if (mobile && preset === 'HIGH') {
     // Mobile HIGH keeps full 1024x2048 sharpness in DEPTH16 + 4-tap IGN Vogel (4x less Mali-G610 bandwidth)
-    return { enabled: true, width: 1024, height: 2048, depth24: false, pcf: 1, mode: 2, bossMapSize: 256 };
+    return {
+      enabled: true,
+      width: 1024,
+      height: 2048,
+      depth24: false,
+      pcf: 1,
+      mode: 2,
+      bossMapSize: 256,
+      hwPcf: false,
+    };
   }
   if (mobile) {
-    return { enabled: true, width: 1024, height: 2048, depth24: false, pcf: 2, mode: 2, bossMapSize: 512 };
+    return {
+      enabled: true,
+      width: 1024,
+      height: 2048,
+      depth24: false,
+      pcf: 2,
+      mode: 2,
+      bossMapSize: 512,
+      hwPcf: false,
+    };
   }
-  return { enabled: true, width: 1024, height: 2048, depth24: true, pcf: 2, mode: 2, bossMapSize: 512 };
+  return {
+    enabled: true,
+    width: 1024,
+    height: 2048,
+    depth24: true,
+    pcf: 2,
+    mode: 2,
+    bossMapSize: 512,
+    hwPcf: false,
+  };
 }
 
 /**
@@ -493,12 +593,13 @@ function createDepthOnlyMaterial() {
   return mat;
 }
 
-function createShadowRenderTarget(width, height, depth24) {
+function createShadowRenderTarget(width, height, depth24, hwPcf = false) {
   const depthTexture = new THREE.DepthTexture(width, height);
   depthTexture.type = depth24 ? THREE.UnsignedIntType : THREE.UnsignedShortType;
   depthTexture.format = THREE.DepthFormat;
-  depthTexture.minFilter = THREE.NearestFilter;
-  depthTexture.magFilter = THREE.NearestFilter;
+  depthTexture.minFilter = hwPcf ? THREE.LinearFilter : THREE.NearestFilter;
+  depthTexture.magFilter = hwPcf ? THREE.LinearFilter : THREE.NearestFilter;
+  depthTexture.compareFunction = hwPcf ? THREE.LessEqualCompare : null;
   depthTexture.generateMipmaps = false;
 
   const rt = new THREE.WebGLRenderTarget(width, height, {
@@ -689,20 +790,46 @@ export function createStaticShadowSystem(renderer, settings) {
   const shadowCamera = new THREE.OrthographicCamera(-50, 50, 150, -150, 1, 300);
 
   const fallbackTex = createFallbackDepthTexture();
-  SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = fallbackTex;
-  SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap.value = fallbackTex;
+  let fallbackCompareRt = null;
+  let hwPcfSuspended = false;
+
+  function isHwPcfActive(spec = activeSpec) {
+    return Boolean(spec?.hwPcf) && !hwPcfSuspended;
+  }
+
+  function ensureFallbackCompareTex() {
+    if (!fallbackCompareRt) {
+      fallbackCompareRt = createShadowRenderTarget(1, 1, false, true);
+      if (typeof renderer?.setRenderTarget === 'function' && typeof renderer?.clear === 'function') {
+        const prevRt = renderer.getRenderTarget?.() ?? null;
+        renderer.setRenderTarget(fallbackCompareRt);
+        renderer.clear(false, true, false);
+        renderer.setRenderTarget(prevRt);
+      }
+    }
+    return fallbackCompareRt.depthTexture;
+  }
+
+  function getActiveFallbackTex(hwPcf = isHwPcfActive()) {
+    return hwPcf ? ensureFallbackCompareTex() : fallbackTex;
+  }
+
+  let renderTarget = null;
+  let activeSpec = resolveStaticShadowSpec(settings);
+  const initFallback = getActiveFallbackTex(isHwPcfActive(activeSpec));
+  SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = initFallback;
+  SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap.value = initFallback;
 
   const bossPass = createBossShadowPass({
     renderer,
     depthMat,
     basis,
     fallbackTex,
+    getFallbackTex: (hwPcf) => getActiveFallbackTex(hwPcf === undefined ? isHwPcfActive() : Boolean(hwPcf)),
     uniforms: SHARED_STATIC_SHADOW_UNIFORMS,
     createRenderTarget: createShadowRenderTarget,
   });
-
-  let renderTarget = null;
-  let activeSpec = resolveStaticShadowSpec(settings);
+  bossPass.syncSize(activeSpec.bossMapSize, isHwPcfActive(activeSpec));
   const sectorRecords = new Map();
 
   let bakedKey = null;
@@ -750,15 +877,17 @@ export function createStaticShadowSystem(renderer, settings) {
   };
 
   function ensureRenderTarget(spec) {
+    const hwPcf = isHwPcfActive(spec);
     if (!spec.enabled) {
-      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = fallbackTex;
+      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = getActiveFallbackTex(hwPcf);
       return;
     }
     const needsRebuild =
       !renderTarget ||
       renderTarget.width !== spec.width ||
       renderTarget.height !== spec.height ||
-      Boolean(renderTarget.depthTexture?.type === THREE.UnsignedIntType) !== Boolean(spec.depth24);
+      Boolean(renderTarget.depthTexture?.type === THREE.UnsignedIntType) !== Boolean(spec.depth24) ||
+      Boolean(renderTarget.depthTexture?.compareFunction) !== hwPcf;
     if (!needsRebuild) {
       SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = renderTarget.depthTexture;
       SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowTexelSize.value.set(1 / spec.width, 1 / spec.height);
@@ -768,7 +897,7 @@ export function createStaticShadowSystem(renderer, settings) {
       renderTarget.depthTexture?.dispose?.();
       renderTarget.dispose();
     }
-    renderTarget = createShadowRenderTarget(spec.width, spec.height, spec.depth24);
+    renderTarget = createShadowRenderTarget(spec.width, spec.height, spec.depth24, hwPcf);
     SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = renderTarget.depthTexture;
     SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowTexelSize.value.set(1 / spec.width, 1 / spec.height);
     bakedKey = null;
@@ -971,17 +1100,36 @@ export function createStaticShadowSystem(renderer, settings) {
 
   function syncSettings(cfg = settings) {
     activeSpec = syncStaticShadowUniforms(cfg);
+    const hwPcf = isHwPcfActive(activeSpec);
     ensureRenderTarget(activeSpec);
-    bossPass.syncSize(activeSpec.bossMapSize);
+    bossPass.syncSize(activeSpec.bossMapSize, hwPcf);
+    if (!stats.bossShadowActive) {
+      SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap.value = getActiveFallbackTex(hwPcf);
+    }
     stats.enabled = activeSpec.enabled;
     stats.width = activeSpec.width;
     stats.height = activeSpec.height;
     stats.depth24 = activeSpec.depth24;
     stats.pcf = activeSpec.pcf;
+    stats.hwPcf = hwPcf;
     stats.bossShadowMapSize = activeSpec.bossMapSize;
   }
 
+  function setHwPcfSuspended(suspended) {
+    const next = Boolean(suspended);
+    if (next === hwPcfSuspended) return;
+    hwPcfSuspended = next;
+    const hwPcf = isHwPcfActive(activeSpec);
+    ensureRenderTarget(activeSpec);
+    bossPass.syncSize(activeSpec.bossMapSize, hwPcf);
+    if (!stats.bossShadowActive) {
+      SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap.value = getActiveFallbackTex(hwPcf);
+    }
+    stats.hwPcf = hwPcf;
+  }
+
   function setDebug(enabled) {
+    if (enabled) setHwPcfSuspended(true);
     syncStaticShadowUniforms(settings, Boolean(enabled));
   }
 
@@ -1152,6 +1300,7 @@ export function createStaticShadowSystem(renderer, settings) {
       bossPass.update({
         enabled: activeSpec.enabled && wfFade > 0.01,
         mapSize: activeSpec.bossMapSize,
+        hwPcf: isHwPcfActive(activeSpec),
         level,
         isScrolling,
         boss,
@@ -1179,6 +1328,11 @@ export function createStaticShadowSystem(renderer, settings) {
       renderTarget.dispose();
       renderTarget = null;
     }
+    if (fallbackCompareRt) {
+      fallbackCompareRt.depthTexture?.dispose?.();
+      fallbackCompareRt.dispose();
+      fallbackCompareRt = null;
+    }
     fallbackTex.dispose();
   }
 
@@ -1186,6 +1340,7 @@ export function createStaticShadowSystem(renderer, settings) {
     registerSectorCasters,
     syncSettings,
     setDebug,
+    setHwPcfSuspended,
     invalidate,
     resetState,
     setTuning,

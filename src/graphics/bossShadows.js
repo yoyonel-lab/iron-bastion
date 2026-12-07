@@ -341,7 +341,15 @@ function buildBossShadowCacheKey(level, targetSize, plateauY, fit, matWorld) {
  * - S2 Canyon Goliath: active during `BOSS_APPROACH`, `BOSS_REVEAL`, and `BOSS_COMBAT` with horizon fade
  * - S3 Amazon Mecha-Boa: active during `BOSS_REVEAL` (above-water clamp) and `BOSS_COMBAT` with continuous tail
  */
-export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, uniforms, createRenderTarget }) {
+export function createBossShadowPass({
+  renderer,
+  depthMat,
+  basis,
+  fallbackTex,
+  getFallbackTex = null,
+  uniforms,
+  createRenderTarget,
+}) {
   const bossScene = new THREE.Scene();
   bossScene.overrideMaterial = depthMat;
   const bossCamera = new THREE.OrthographicCamera(-30, 30, 30, -30, 1, 100);
@@ -389,19 +397,21 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
 
   let renderTarget = null;
   let targetSize = 0;
+  let targetHwPcf = false;
   let lastRenderKey = '';
 
-  function deactivate() {
+  function deactivate(hwPcf = targetHwPcf) {
     lastRenderKey = '';
     uniforms.uBossShadowParams.value.x = 0.0;
-    uniforms.uBossShadowMap.value = fallbackTex;
+    uniforms.uBossShadowMap.value = typeof getFallbackTex === 'function' ? getFallbackTex(hwPcf) : fallbackTex;
     ironMesh.visible = false;
     goliathMesh.visible = false;
     boaInst.visible = false;
     return { active: false, drawCalls: 0, triangles: 0, objects: 0, mapSize: targetSize, ms: 0 };
   }
 
-  function ensureTarget(size) {
+  function ensureTarget(size, hwPcf = false) {
+    const wantHwPcf = Boolean(hwPcf);
     if (size <= 0) {
       if (renderTarget) {
         renderTarget.depthTexture?.dispose?.();
@@ -409,16 +419,18 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
         renderTarget = null;
       }
       targetSize = 0;
+      targetHwPcf = wantHwPcf;
       lastRenderKey = '';
       return null;
     }
-    if (renderTarget && targetSize === size) return renderTarget;
+    if (renderTarget && targetSize === size && targetHwPcf === wantHwPcf) return renderTarget;
     if (renderTarget) {
       renderTarget.depthTexture?.dispose?.();
       renderTarget.dispose();
     }
-    renderTarget = createRenderTarget(size, size, false);
+    renderTarget = createRenderTarget(size, size, false, wantHwPcf);
     targetSize = size;
+    targetHwPcf = wantHwPcf;
     lastRenderKey = '';
     return renderTarget;
   }
@@ -532,6 +544,7 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
   function update({
     enabled,
     mapSize,
+    hwPcf = targetHwPcf,
     level,
     isScrolling = false,
     boss = null,
@@ -539,15 +552,15 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     boaBoss = null,
     plateauY = 0,
   }) {
-    if (!enabled || mapSize <= 0) return deactivate();
+    if (!enabled || mapSize <= 0) return deactivate(hwPcf);
     const canActivate =
       (level === 1 && isScrolling && Boolean(boss?.root?.visible) && Boolean(boss?.carrierHull)) ||
       (level === 2 && Boolean(canyonBoss?.root?.visible) && Boolean(canyonBoss?.hullRig)) ||
       (level === 3 && Boolean(boaBoss?.root?.visible));
-    if (!canActivate) return deactivate();
+    if (!canActivate) return deactivate(hwPcf);
 
-    const rt = ensureTarget(mapSize);
-    if (!rt) return deactivate();
+    const rt = ensureTarget(mapSize, hwPcf);
+    if (!rt) return deactivate(hwPcf);
 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const prepared = prepareActiveBoss({ level, isScrolling, boss, canyonBoss, boaBoss, plateauY });
@@ -599,12 +612,14 @@ export function createBossShadowPass({ renderer, depthMat, basis, fallbackTex, u
     update,
     deactivate,
     dispose,
-    syncSize: (size) => {
+    syncSize: (size, hwPcf = targetHwPcf) => {
       if (size <= 0) {
-        ensureTarget(0);
-        deactivate();
-      } else if (renderTarget && targetSize !== size) {
-        ensureTarget(size);
+        ensureTarget(0, hwPcf);
+        deactivate(hwPcf);
+      } else if (renderTarget && (targetSize !== size || targetHwPcf !== Boolean(hwPcf))) {
+        ensureTarget(size, hwPcf);
+      } else {
+        targetHwPcf = Boolean(hwPcf);
       }
     },
     getDebugState: () => ({ bossScene, bossCamera, renderTarget, ironMesh, goliathMesh, boaInst }),

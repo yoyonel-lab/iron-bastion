@@ -965,7 +965,8 @@ export function createWaterVfx(scene, textures, settings = null) {
     s.biome = biomeMix;
     stats.splashTotal++;
 
-    const isLowPreset = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
+    const isLowPreset =
+      settings?.preset === 'LEGACY' || settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
     const droplets = isLowPreset ? 3 : clamp(Math.round(3 + Math.sqrt(wSc) * 1.6), 3, 7);
     for (let i = 0; i < droplets; i++) {
       const ang = (i / droplets) * Math.PI * 2 + nextRand() * 0.72;
@@ -1020,7 +1021,8 @@ export function createWaterVfx(scene, textures, settings = null) {
 
   function emitWingSpray(side, tip, intensity, waterY, forwardSpeed, speedProf, biomeMix, dt) {
     if (intensity <= 0.04 || speedProf.intensity <= 0.02 || dt <= 0) return 0;
-    const isLowPreset = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
+    const isLowPreset =
+      settings?.preset === 'LEGACY' || settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
     const rate = (isLowPreset ? 30 : 52) * intensity * (0.65 + 0.35 * speedProf.intensity);
     let accum = (side < 0 ? emitAccumL : emitAccumR) + rate * dt;
     let emitted = 0;
@@ -1247,7 +1249,8 @@ export function createWaterVfx(scene, textures, settings = null) {
       uploadInstancedMeta(enemyWakeInst, enemyWakeMetaAttr, 0);
       return;
     }
-    const isLowPreset = settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
+    const isLowPreset =
+      settings?.preset === 'LEGACY' || settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE';
     const ctx = _enemyWakeCtx;
     ctx.count = 0;
     ctx.sprayCap = isLowPreset ? 1 : 2;
