@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-import { loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
+import { PRESETS, UI_THEME_PRESETS, loadSettings, hasSavedSettings, saveSettings } from './core/settings.js';
 import { isCoarsePointer } from './core/device.js';
 import { parseAaUrlOverride } from './core/gpuProfile.js';
 import { createSettingsStore } from './core/settingsStore.js';
@@ -642,7 +642,60 @@ function syncBootGpuProfileSettings(settings, settingsStore, gpuProfile, hadSave
   }
 }
 
+function applyUrlPresetOverride(urlParams, settings, gfx) {
+  const presetRaw = (urlParams.get('preset') || '').trim().toUpperCase();
+  if (!presetRaw || !Object.hasOwn(PRESETS, presetRaw)) return;
+  const presetCfg = PRESETS[presetRaw];
+  const prevPreset = settings.preset;
+  const prevMsaa = Number(settings.msaa) || 0;
+  const prevDirect = Boolean(settings.directBackbuffer);
+  Object.assign(settings, presetCfg, { preset: presetRaw, resCeiling: presetCfg.resScale });
+  if (presetRaw === 'LEGACY' || presetRaw === 'MOBILE') {
+    Object.assign(settings, UI_THEME_PRESETS.MINIMAL, { hudStyle: 'MINIMAL' });
+  }
+  const legacyToggled = (prevPreset === 'LEGACY') !== (settings.preset === 'LEGACY');
+  const rebuildTarget =
+    prevMsaa !== (Number(settings.msaa) || 0) ||
+    prevDirect !== Boolean(settings.directBackbuffer) ||
+    legacyToggled;
+  gfx.applySettings(settings, { rebuildTarget });
+}
+
+function applyUrlLegacyTuningOverrides(urlParams, settings, gfx) {
+  let changed = false;
+  let rebuildTarget = false;
+  const resRaw = Number.parseInt(urlParams.get('resScale') || '', 10);
+  if (Number.isFinite(resRaw)) {
+    const clamped = Math.max(40, Math.min(150, resRaw));
+    settings.resScale = clamped;
+    settings.resCeiling = clamped;
+    changed = true;
+  }
+  const drsMinRaw = Number.parseInt(urlParams.get('drsMin') || '', 10);
+  if (Number.isFinite(drsMinRaw)) {
+    settings.drsMinScale = Math.max(25, Math.min(100, drsMinRaw));
+  }
+  const fpsFloorRaw = Number.parseInt(urlParams.get('fpsFloor') || '', 10);
+  if (Number.isFinite(fpsFloorRaw)) {
+    settings.fpsFloor = Math.max(0, Math.min(120, fpsFloorRaw));
+  }
+  const directRaw = urlParams.get('direct');
+  if (directRaw === '1' || directRaw === '0') {
+    const wantDirect = directRaw === '1';
+    if (Boolean(settings.directBackbuffer) !== wantDirect) rebuildTarget = true;
+    settings.directBackbuffer = wantDirect;
+    if (wantDirect) {
+      settings.bloomStr = 0;
+      settings.fxaa = false;
+    }
+    changed = true;
+  }
+  if (changed) gfx.applySettings(settings, { rebuildTarget });
+}
+
 function applyUrlGraphicOverrides(urlParams, settings, gfx) {
+  applyUrlPresetOverride(urlParams, settings, gfx);
+  applyUrlLegacyTuningOverrides(urlParams, settings, gfx);
   if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
   if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
   const giModeParam = urlParams.get('giMode');
@@ -783,6 +836,7 @@ async function boot() {
   world.arwing.applyLivery(settings);
   settingsStore.subscribe('ship', (cfg) => world.arwing.applyLivery(cfg));
   stripUnusedBasicAttributes(scene);
+  gfx.syncSceneShaderDefines?.(settings);
   splash.mark('worldEndMs');
 
   const { state, kin, keys } = createGameState();

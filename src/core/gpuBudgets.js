@@ -5,6 +5,7 @@
  */
 
 export const GPU_VRAM_BUDGET_MB = Object.freeze({
+  LEGACY: 38,
   MOBILE: 42,
   PERFORMANCE: 48,
   BALANCED: 55,
@@ -50,6 +51,17 @@ export const GPU_STAGE_BUDGETS = Object.freeze({
 
 /** Preset-scaled pyrotechnics budgets (Lots Pyro-1 & Pyro-2): fillrate, puffs, sparks, smoke trails & flames. */
 export const GPU_PYRO_BUDGETS = Object.freeze({
+  LEGACY: Object.freeze({
+    singlePhaseFlow: true,
+    maxPuffsPerExplosion: 4,
+    maxRenderedPuffs: 96,
+    puffSizeMul: 1.08,
+    maxSparks: 48,
+    maxTrailPuffs: 40,
+    maxFlames: 16,
+    maxOceanLights: 0,
+    sparkBurstMul: 0.45,
+  }),
   MOBILE: Object.freeze({
     singlePhaseFlow: true,
     maxPuffsPerExplosion: 5,

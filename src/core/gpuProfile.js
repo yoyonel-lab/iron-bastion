@@ -9,6 +9,7 @@ import { isCoarsePointer, isGeckoEngine } from './device.js';
 
 export const GPU_PROFILE = Object.freeze({
   TBDR_MOBILE: 'TBDR_MOBILE',
+  IGPU_LEGACY: 'IGPU_LEGACY',
   IGPU_DESKTOP: 'IGPU_DESKTOP',
   DGPU_DESKTOP: 'DGPU_DESKTOP',
   SOFTWARE: 'SOFTWARE',
@@ -19,6 +20,10 @@ const OVERRIDE_ALIASES = Object.freeze({
   tbdr_mobile: GPU_PROFILE.TBDR_MOBILE,
   mobile: GPU_PROFILE.TBDR_MOBILE,
   mali: GPU_PROFILE.TBDR_MOBILE,
+  legacy: GPU_PROFILE.IGPU_LEGACY,
+  igpu_legacy: GPU_PROFILE.IGPU_LEGACY,
+  hd3000: GPU_PROFILE.IGPU_LEGACY,
+  retro: GPU_PROFILE.IGPU_LEGACY,
   igpu: GPU_PROFILE.IGPU_DESKTOP,
   igpu_desktop: GPU_PROFILE.IGPU_DESKTOP,
   iris: GPU_PROFILE.IGPU_DESKTOP,
@@ -36,6 +41,21 @@ export const GPU_PROFILE_POLICIES = Object.freeze({
     label: 'Mobile TBDR',
     defaultPreset: 'MOBILE',
     bloomPolicy: 'kawase-non-ultra',
+    maxAnisotropy: 1,
+    pmremSize: 64,
+    allowHdrMsaaWithoutRTT: false,
+    waterReflectionHalfRateNonUltra: true,
+    preferredHighAa: Object.freeze({ msaa: 0, fxaa: true, specularAA: true }),
+  }),
+  [GPU_PROFILE.IGPU_LEGACY]: Object.freeze({
+    id: GPU_PROFILE.IGPU_LEGACY,
+    architecture: 'imr',
+    label: 'Legacy iGPU',
+    defaultPreset: 'LEGACY',
+    bloomPolicy: 'kawase-non-ultra',
+    directBackbuffer: false,
+    minDrsScale: 55,
+    maxInternalHeight: 504,
     maxAnisotropy: 1,
     pmremSize: 64,
     allowHdrMsaaWithoutRTT: false,
@@ -120,6 +140,12 @@ const RENDERER_RULES = Object.freeze([
     id: GPU_PROFILE.DGPU_DESKTOP,
     architecture: 'imr',
     family: 'amd-dgpu',
+  },
+  {
+    re: /\b(?:intel(?:\(r\))?\s+hd\s+graphics\b.*\b(?:snb|ivb|hsw|bdw|byt|chv)\b|intel(?:\(r\))?\s+hd\s+graphics\s+(?:2000|2500|3000|4000|4200|4400|4600|5000|5100|5200|5300|5500|5600|p3000|p4000|p4600)\b|intel(?:\(r\))?\s+gma\b)/i,
+    id: GPU_PROFILE.IGPU_LEGACY,
+    architecture: 'imr',
+    family: 'intel-legacy-igpu',
   },
   {
     re: /\b(intel|iris|uhd|hd\s+graphics)\b/i,
@@ -351,6 +377,12 @@ function pickGpuWarning(settings, gpuProfile, effMsaa, bloomMode) {
   const reqMsaa = Math.max(0, Number.parseInt(settings?.msaa, 10) || 0);
   if (gpuProfile.id === GPU_PROFILE.TBDR_MOBILE && reqMsaa > 0 && !gpuProfile.hasMultisampledRTT) {
     return 'MSAA HDR hors-tuile sur TBDR (+40–80 Mo VRAM) — FXAA + Specular AA recommandé';
+  }
+  if (gpuProfile.id === GPU_PROFILE.IGPU_LEGACY) {
+    if (reqMsaa > 0 || bloomMode === 'unreal' || settings?.preset === 'HIGH' || settings?.preset === 'ULTRA') {
+      return 'iGPU Legacy détecté (Gen6–8) — preset LEGACY (Kawase 2-RT + DRS 40%) recommandé';
+    }
+    return null;
   }
   if (gpuProfile.id === GPU_PROFILE.IGPU_DESKTOP && reqMsaa > 0) {
     return 'MSAA HDR coûteux sur iGPU (-30% FPS mesuré) — FXAA + Specular AA recommandé';

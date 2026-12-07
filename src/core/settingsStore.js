@@ -8,6 +8,7 @@ export const SETTING_DOMAINS = Object.freeze({
       'resScale',
       'resCeiling',
       'dprCap',
+      'directBackbuffer',
       'msaa',
       'fxaa',
       'specularAA',
@@ -137,6 +138,7 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     const keys = Object.keys(partial);
     if (keys.length === 0) return settings;
     const prevMsaa = settings.msaa;
+    const prevDirect = Boolean(settings.directBackbuffer);
     Object.assign(settings, partial);
     if (!preserveCeiling && Object.prototype.hasOwnProperty.call(partial, 'resScale')) {
       settings.resCeiling = settings.resScale;
@@ -149,17 +151,22 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
     if (markCustom) domains.add('graphics');
     if (markThemeCustom) domains.add('ui');
     if (markShipCustom) domains.add('ship');
-    const needRebuild = Boolean(rebuildTarget) || settings.msaa !== prevMsaa;
+    const needRebuild =
+      Boolean(rebuildTarget) || settings.msaa !== prevMsaa || Boolean(settings.directBackbuffer) !== prevDirect;
     return commit({ rebuildTarget: needRebuild, domains, changedKeys: keys });
   }
 
   function applyPreset(presetName) {
     const p = PRESETS[presetName];
     if (!p) return false;
+    const prevPreset = settings.preset;
     const prevMsaa = settings.msaa;
+    const prevDirect = Boolean(settings.directBackbuffer);
     Object.assign(settings, p, { preset: presetName, resCeiling: p.resScale });
+    const legacyToggled = (prevPreset === 'LEGACY') !== (settings.preset === 'LEGACY');
     commit({
-      rebuildTarget: settings.msaa !== prevMsaa,
+      rebuildTarget:
+        settings.msaa !== prevMsaa || Boolean(settings.directBackbuffer) !== prevDirect || legacyToggled,
       domains: ['graphics', 'audio'],
       changedKeys: ['preset', ...Object.keys(p)],
     });
@@ -169,10 +176,14 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
   function applyGpuProfileDefaults(gpuProfile) {
     if (!gpuProfile) return false;
     const opt = buildOptimalSettingsForGpuProfile(gpuProfile);
+    const prevPreset = settings.preset;
     const prevMsaa = settings.msaa;
+    const prevDirect = Boolean(settings.directBackbuffer);
     Object.assign(settings, opt);
+    const legacyToggled = (prevPreset === 'LEGACY') !== (settings.preset === 'LEGACY');
     commit({
-      rebuildTarget: settings.msaa !== prevMsaa,
+      rebuildTarget:
+        settings.msaa !== prevMsaa || Boolean(settings.directBackbuffer) !== prevDirect || legacyToggled,
       domains: ['graphics', 'audio', 'ui'],
       changedKeys: Object.keys(opt),
     });

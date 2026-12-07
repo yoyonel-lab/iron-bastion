@@ -144,6 +144,30 @@ test('createDynamicResScaler scales down under fpsFloor and recovers up to resCe
   assert.equal(zeroScaler.step(60, true, 52), true);
   assert.equal(zeroSettings.resScale, 100);
   assert.equal(persistHits, 0);
+
+  // LEGACY / directBackbuffer unlocks DRS floor down to 40% while standard presets stay clamped at 65%
+  const legSettings = {
+    ...defaultSettings,
+    preset: 'LEGACY',
+    directBackbuffer: true,
+    fpsFloor: 60,
+    resScale: 45,
+    resCeiling: 50,
+  };
+  const legStore = createSettingsStore(legSettings, { persist: () => {} });
+  const legScaler = createDynamicResScaler({ settingsStore: legStore, onDynamicScale: () => {} });
+  assert.equal(legScaler.step(40, true, 25), true);
+  assert.equal(legSettings.resScale, 40);
+  legScaler.reset();
+  assert.equal(legScaler.step(30, true, 20), false);
+  assert.equal(legSettings.resScale, 40);
+
+  // Explicit drsMinScale overrides default floor cleanly (e.g. MODE=1/2/3 comparison presets)
+  legSettings.resScale = 55;
+  legSettings.drsMinScale = 55;
+  legScaler.reset();
+  assert.equal(legScaler.step(30, true, 20), false);
+  assert.equal(legSettings.resScale, 55);
 });
 
 test('applyGraphicSettings applies exposure, POM relief defines, uniforms, fast bloom, and composer rebuilds', () => {
