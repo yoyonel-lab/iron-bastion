@@ -13,6 +13,8 @@ import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
 import { createEnvironment } from '../src/graphics/environment.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from '../src/graphics/backdrop.js';
 import { createPostFX } from '../src/graphics/postfx.js';
+import { KawaseBloomPass } from '../src/graphics/kawaseBloom.js';
+import { estimateRenderTargetBytes } from '../src/graphics/vramAudit.js';
 
 createDomMock();
 
@@ -258,6 +260,66 @@ test('createPostFX sizes WebGL drawing buffer, times passes via timer query ext,
   postfx.render();
   postfx.pollGpuQueries();
   assert.equal(postfx.gpuTimesMs.grade, null);
+
+  // Direct RGBA8 Backbuffer mode (IGPU_LEGACY): 0 postfx RTs, direct render + GPU Scene timing + DRS resize
+  let directRenders = 0;
+  renderer.render = () => {
+    directRenders++;
+  };
+  renderer.setRenderTarget = () => {};
+  settings.directBackbuffer = true;
+  settings.resScale = 50;
+  settings.resCeiling = 50;
+  settings.dprCap = '1.0';
+  queryAvail = true;
+  profOpen = true;
+  postfx.buildComposer();
+  assert.equal(postfx.isDirectBackbuffer(), true);
+  assert.deepEqual(postfx.getRenderTargets(), []);
+  assert.equal(postfx.getHdrRenderTarget(), null);
+  assert.equal(postfx.getEffectiveMsaa(), 0);
+  postfx.syncBloomMode(settings);
+  assert.equal(postfx.getBloomMode(), 'off');
+  postfx.setDynamicScale(40);
+  assert.equal(postfx.getInternalSize().width, 362);
+  postfx.render();
+  postfx.pollGpuQueries();
+  assert.equal(directRenders, 1);
+  assert.equal(postfx.gpuTimesMs.scene, 2.5);
+  assert.equal(postfx.gpuTimesMs.grade, null);
+  assert.equal(postfx.gpuTimesMs.bloom, null);
+  // Toggling AA debug forces composer temporarily, then restoring returns to direct backbuffer
+  postfx.setAaDebugMode(1);
+  assert.equal(postfx.isDirectBackbuffer(), false);
+  postfx.setAaDebugMode(0);
+  assert.equal(postfx.isDirectBackbuffer(), true);
+  // Restore composer for remaining assertions and verify FXAA 3.11 Console (4.0) + 504p fullscreen cap on LEGACY
+  settings.directBackbuffer = false;
+  settings.preset = 'LEGACY';
+  settings.fxaa = true;
+  settings.resScale = 70;
+  settings.resCeiling = 70;
+  globalThis.window.innerWidth = 1600;
+  globalThis.window.innerHeight = 900;
+  postfx.buildComposer();
+  assert.equal(postfx.resolveFxaaModeValue(), 4.0);
+  assert.deepEqual(postfx.getAllocatedSize(), { width: 896, height: 504 });
+  globalThis.window.innerWidth = 800;
+  globalThis.window.innerHeight = 360;
+  const packedKawase = new KawaseBloomPass(640, 360, 0.22, 1.05, { packedHdr: true });
+  assert.equal(packedKawase.mip1.texture.format, THREE.RGBFormat);
+  assert.equal(packedKawase.mip1.texture.type, THREE.UnsignedInt101111Type);
+  assert.equal(
+    estimateRenderTargetBytes(packedKawase.mip1).color,
+    packedKawase.mip1.width * packedKawase.mip1.height * 4
+  );
+  packedKawase.setSize(640, 360);
+  packedKawase.setSize(800, 450);
+  packedKawase.dispose();
+  settings.preset = 'HIGH';
+  assert.equal(postfx.resolveFxaaModeValue(), 1.0);
+  settings.fxaa = false;
+  postfx.buildComposer();
   assert.ok(postfx.getBloomPass());
 
   // AA debug mode persistence across resize & composer rebuild
@@ -546,6 +608,27 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(oceanUniforms.uBiomeMix.value, 0.0);
   assert.equal(vistaRings[0].visible, true);
   assert.ok(scene.fog.color.r < 0.4);
+
+  // LEGACY preset enables compact 64x64 PMREM + USE_LEGACY_WATER + USE_LEGACY_SHADOW_FAST
+  const legacyScene = new THREE.Scene();
+  legacyScene.fog = new THREE.Fog(0x98a6be, 95, 205);
+  const legacyEnv = createEnvironment(legacyScene, makeMockRenderer(), textures, {
+    preset: 'LEGACY',
+    ibl: 0.45,
+    sunMode: 1,
+  });
+  assert.equal(legacyEnv.oceanMat.defines.USE_LEGACY_WATER, 1);
+  assert.equal(legacyEnv.oceanMat.defines.USE_LEGACY_SHADOW_FAST, 1);
+  assert.equal(legacyEnv.oceanMat.customProgramCacheKey(), 'ocean-legacy-v1');
+  const legacyShader = {
+    uniforms: {},
+    vertexShader: '#include <common>\n#include <worldpos_vertex>',
+    fragmentShader: '#include <common>\n#include <normal_fragment_maps>\n#include <dithering_fragment>',
+  };
+  legacyEnv.oceanMat.onBeforeCompile(legacyShader);
+  assert.ok(legacyShader.fragmentShader.includes('USE_LEGACY_WATER'));
+  assert.ok(legacyShader.fragmentShader.includes('evalWaterFresnel'));
+  assert.ok(legacyShader.fragmentShader.includes('evalWaterWaveSss'));
 });
 
 test('buildHorizonPanoramaTexture and createBiomeVistaRings populate 360° 3-biome backdrop', () => {
