@@ -120,3 +120,13 @@ L'ajout du profil `IGPU_LEGACY` + preset `LEGACY` (`resScale: 70`, `drsMinScale:
 | **S3 Amazon** (plein écran `1600×900` + WebAudio) | `26,0 FPS` (`1% Low 3,0`, Skia SW) | **`46,9 FPS`** (**`1% Low 35,3`**, `wrPass 0,7 ms`, `0` err GL) | **`+80 %` FPS (`1% Low ×11,8`)** |
 | **Nuages 2.5D `PANO_LITE` (`cloudMode=1`, `1,33 Mo`)** | `S1 52,0` / `S3 44,7 FPS` *(Legacy 2D v2)* | **`S1 53,6` (`1%L 43,1`) / `S2 54,6` / `S3 45,1 FPS`** (`0` err GL) | **`+1,6 FPS` S1 (`+6,5` `1%L`) & reflets ciel/eau 2.5D** |
 | **Compositor Skia (`DrawRenderPass`/frame)** | `5,49` passes/frame (`blur(0px)` actif) | **`1,00` passe/frame** (`backdrop-filter: none`) | **`-82 %` passes Skia** |
+
+### Captures live WebGL2 (`Intel HD Graphics 3000`, plein écran `1600×900` + WebAudio)
+
+| S1 Océan (`53,6 FPS` · HW 2×2 PCF + Reflets `192×108` + Nuages 2.5D) | S2 Canyon (`54,6 FPS` · Pyro + Reflets rivière + Nuages 2.5D) |
+| :---: | :---: |
+| ![S1 Océan IGPU_LEGACY](/images/legacy/s1-ocean-legacy.webp) | ![S2 Canyon IGPU_LEGACY](/images/legacy/s2-canyon-legacy.webp) |
+
+| S3 Amazone (`45,1 FPS` · Canopée + Pont + Nuages 2.5D `PANO_LITE`) | S3 Amazone — Détail Reflets Eco-Legacy `192×108` & Berges humides (`46,9 FPS`) |
+| :---: | :---: |
+| ![S3 Amazone IGPU_LEGACY](/images/legacy/s3-amazon-legacy.webp) | ![S3 Amazone Reflets Eco-Legacy](/images/legacy/s3-amazon-water-refl-legacy.webp) |
