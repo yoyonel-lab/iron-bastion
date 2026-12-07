@@ -169,6 +169,7 @@ export const PRESETS = {
     waterReflectionMode: 1,
     shipReflectionMode: 1,
     sunMode: 1,
+    cloudMode: 1,
     bloomStr: 0.22,
     bloomDiv: 4,
     exposure: 1.0,

@@ -35,6 +35,7 @@ test('PRESETS and loadSettings / saveSettings round-trip', () => {
   assert.equal(PRESETS.LEGACY.aoMode, 2);
   assert.equal(PRESETS.LEGACY.waterReflectionMode, 1);
   assert.equal(PRESETS.LEGACY.shipReflectionMode, 1);
+  assert.equal(PRESETS.LEGACY.cloudMode, 1);
   assert.equal(PRESETS.LEGACY.bloomStr, 0.22);
   assert.equal(resolveBloomMode({ ...PRESETS.LEGACY, preset: 'LEGACY' }), 'kawase');
   assert.equal(PRESETS.MOBILE.giQuality, 1);

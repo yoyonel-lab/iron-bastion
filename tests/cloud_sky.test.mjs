@@ -23,6 +23,7 @@ test('cloudBudgets: resolveCloudMode clamps explicit modes and falls back to pre
   assert.equal(resolveCloudMode({ cloudMode: 99 }), CLOUD_MODE.PANO_ULTRA);
   assert.equal(resolveCloudMode({ cloudMode: -5 }), CLOUD_MODE.LEGACY_2D);
   assert.equal(resolveCloudMode({ preset: 'MOBILE' }), PRESET_DEFAULT_CLOUD_MODE.MOBILE);
+  assert.equal(resolveCloudMode({ preset: 'LEGACY' }), CLOUD_MODE.PANO_LITE);
   assert.equal(resolveCloudMode({ preset: 'PERFORMANCE' }), PRESET_DEFAULT_CLOUD_MODE.PERFORMANCE);
   assert.equal(resolveCloudMode({ preset: 'BALANCED' }), PRESET_DEFAULT_CLOUD_MODE.BALANCED);
   assert.equal(resolveCloudMode({ preset: 'HIGH' }), PRESET_DEFAULT_CLOUD_MODE.HIGH);

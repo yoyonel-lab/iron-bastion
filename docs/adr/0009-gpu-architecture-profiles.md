@@ -118,4 +118,5 @@ L'ajout du profil `IGPU_LEGACY` + preset `LEGACY` (`resScale: 70`, `drsMinScale:
 | **S1 Ocean** (plein écran `1600×900` + WebAudio) | `~28 FPS` *(avant bypass blocklist / `504p`)* | **`53,1 FPS`** (`955×504`, `122 Ko` water RT, `0` err GL) | **+HW 2×2 PCF + Reflets eau** |
 | **S2 Canyon** (plein écran `1600×900` + WebAudio) | `~27 FPS` | **`55,8 FPS`** (**`1% Low 43,1`**, `955×504`, `0` err GL) | **+HW 2×2 PCF + Reflets eau** |
 | **S3 Amazon** (plein écran `1600×900` + WebAudio) | `26,0 FPS` (`1% Low 3,0`, Skia SW) | **`46,9 FPS`** (**`1% Low 35,3`**, `wrPass 0,7 ms`, `0` err GL) | **`+80 %` FPS (`1% Low ×11,8`)** |
+| **Nuages 2.5D `PANO_LITE` (`cloudMode=1`, `1,33 Mo`)** | `S1 52,0` / `S3 44,7 FPS` *(Legacy 2D v2)* | **`S1 53,6` (`1%L 43,1`) / `S2 54,6` / `S3 45,1 FPS`** (`0` err GL) | **`+1,6 FPS` S1 (`+6,5` `1%L`) & reflets ciel/eau 2.5D** |
 | **Compositor Skia (`DrawRenderPass`/frame)** | `5,49` passes/frame (`blur(0px)` actif) | **`1,00` passe/frame** (`backdrop-filter: none`) | **`-82 %` passes Skia** |
