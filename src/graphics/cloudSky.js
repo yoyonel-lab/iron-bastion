@@ -16,30 +16,49 @@ export const SHARED_CLOUD_UNIFORMS = {
   uCloudPano: { value: null },
   uCloudPanoReady: { value: 0.0 },
   uCloudMode: { value: 2.0 },
-  uCloudShadowStrength: { value: 0.22 },
+  uCloudShadowStrength: { value: 0.56 },
+  uCloudDebug: { value: 0.0 },
+  uCloudDebugSplitPx: { value: 640.0 },
 };
 
-/** Attaches lightweight analytic cloud shadow uniform to `oceanMat` (0 extra textures). */
+/** Attaches lightweight analytic cloud shadow + debug uniforms to `oceanMat` (0 extra textures). */
 export function bindOceanCloudShadowUniforms(uniforms) {
   uniforms.uCloudShadowStrength = SHARED_CLOUD_UNIFORMS.uCloudShadowStrength;
+  uniforms.uCloudDebug = SHARED_CLOUD_UNIFORMS.uCloudDebug;
+  uniforms.uCloudDebugSplitPx = SHARED_CLOUD_UNIFORMS.uCloudDebugSplitPx;
 }
 
-/** GLSL analytic drifting cloud shadow helper for `oceanMat` (0 extra textures, 0 extra RTs). */
+/** GLSL analytic drifting cloud shadow + debug helper for `oceanMat` (0 extra textures, 0 extra RTs). */
 export const OCEAN_CLOUD_SHADOW_FRAG_PARS = `
 uniform float uCloudShadowStrength;
+uniform float uCloudDebug;
+uniform float uCloudDebugSplitPx;
 
-float evalOceanCloudShadow(vec3 worldPos, float scrollZ, float time, vec3 sunDir, float biomeMix, float jungleMix) {
-  if (uCloudShadowStrength <= 0.001) return 1.0;
+float evalOceanCloudShadowCoverage(vec3 worldPos, float scrollZ, float time, vec3 sunDir, float biomeMix, float jungleMix) {
   float alt = mix(mix(95.0, 120.0, biomeMix), 85.0, jungleMix);
   float tHit = (alt - worldPos.y) / max(sunDir.y, 0.16);
   vec2 p = worldPos.xz + sunDir.xz * tHit;
   p.y -= scrollZ * 0.42;
-  p.x += time * 2.4;
-  float n1 = sin(p.x * 0.011 + sin(p.y * 0.009) * 1.4) * cos(p.y * 0.012 - p.x * 0.006);
-  float n2 = sin(p.x * 0.023 - p.y * 0.019 + 1.7) * 0.5;
-  float cov = n1 * 0.65 + n2 * 0.35;
-  float sh = smoothstep(0.18, 0.72, cov);
+  p.x += time * 4.5;
+  float w1 = sin(p.x * 0.032 + sin(p.y * 0.024) * 1.65) * cos(p.y * 0.029 - cos(p.x * 0.021) * 1.35);
+  float w2 = sin(p.x * 0.064 - p.y * 0.052 + 1.7) * 0.42;
+  float cov = w1 * 0.70 + w2 * 0.30;
+  return smoothstep(0.08, 0.56, cov);
+}
+
+float evalOceanCloudShadow(vec3 worldPos, float scrollZ, float time, vec3 sunDir, float biomeMix, float jungleMix) {
+  if (uCloudShadowStrength <= 0.001) return 1.0;
+  if (uCloudDebug > 2.5 && gl_FragCoord.x < uCloudDebugSplitPx) return 1.0;
+  float sh = evalOceanCloudShadowCoverage(worldPos, scrollZ, time, sunDir, biomeMix, jungleMix);
   return 1.0 - sh * uCloudShadowStrength;
+}
+
+vec3 evalOceanCloudShadowDebugColor(float sh, float activeStrength) {
+  vec3 litCol = vec3(0.84, 0.94, 1.00);
+  vec3 shCol = activeStrength > 0.001 ? vec3(0.05, 0.14, 0.30) : vec3(0.28, 0.36, 0.48);
+  vec3 col = mix(litCol, shCol, sh);
+  float rim = 1.0 - smoothstep(0.03, 0.09, abs(sh - 0.5));
+  return mix(col, vec3(0.98, 0.74, 0.14), rim * 0.85);
 }
 `;
 
@@ -65,35 +84,36 @@ vec4 sampleCloudPanoBand(float uRaw, float lv, float isTopBand) {
 }
 
 vec3 gradeCloudPanoRgb(vec3 rawRgb, float alpha, float sunDot, float yElev, float isMidLayer) {
-  // Preserve every crisp photographic cauliflower highlight & deep storm-blue base
-  float lum = dot(rawRgb, vec3(0.299, 0.587, 0.114));
-  float shadowT = smoothstep(0.08, 0.58, lum);
-  float highT = smoothstep(0.38, 0.92, lum);
+  // Texture is decoded sRGB->linear by GPU; map back to perceptual luminance to preserve full cauliflower self-shadow range
+  float linLum = clamp(dot(rawRgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+  float pLum = pow(linLum, 0.45);
+  float shadowT = smoothstep(0.32, 0.72, pLum);
+  float highT = smoothstep(0.60, 0.94, pLum);
 
-  // Vibrant Star Fox Switch 2 biome palettes:
-  // S1 Ocean: gleaming white sunlit crowns + rich cool storm-slate undersides
-  // S2 Red Canyon: warm golden-apricot tops + dusty rose-terracotta undersides
-  // S3 Guiana Amazon: brilliant tropical white tops + cool azure-teal undersides
+  // True linear-space biome palettes (calibrated for AgX + sRGB OETF without washing out self-shadows):
+  // S1 Ocean: gleaming sunlit crowns + deep cool storm-slate undersides
+  // S2 Red Canyon: warm golden-apricot tops + rich terracotta undersides
+  // S3 Guiana Amazon: brilliant tropical white tops + deep azure-teal undersides
   vec3 shadowCol = mix(
-    mix(vec3(0.28, 0.42, 0.60), vec3(0.56, 0.39, 0.33), uBiomeMix),
-    vec3(0.28, 0.48, 0.64),
+    mix(vec3(0.06, 0.13, 0.28), vec3(0.20, 0.08, 0.06), uBiomeMix),
+    vec3(0.05, 0.15, 0.30),
     uJungleMix
   );
   vec3 midCol = mix(
-    mix(vec3(0.72, 0.80, 0.88), vec3(0.90, 0.72, 0.56), uBiomeMix),
-    vec3(0.72, 0.87, 0.95),
+    mix(vec3(0.35, 0.46, 0.62), vec3(0.60, 0.30, 0.17), uBiomeMix),
+    vec3(0.32, 0.54, 0.72),
     uJungleMix
   );
   vec3 sunCol = mix(
-    mix(vec3(1.02, 0.99, 0.94), vec3(1.02, 0.89, 0.72), uBiomeMix),
-    vec3(1.02, 1.01, 0.98),
+    mix(vec3(1.12, 1.08, 1.01), vec3(1.14, 0.94, 0.72), uBiomeMix),
+    vec3(1.12, 1.11, 1.06),
     uJungleMix
   );
 
   vec3 col = mix(shadowCol, midCol, shadowT);
   col = mix(col, sunCol, highT);
-  // Keep 22% of original photographic micro-hue warmth for natural realism
-  col = mix(col, rawRgb * sunCol, 0.22);
+  // Keep 42% of original linear photographic micro-contrast & warmth for sculptural cauliflower depth
+  col = mix(col, rawRgb * sunCol, 0.42);
 
   // Subtle sunlit silver-lining on thin cloud edges near SUN_DIR (enhanced in PANO_ULTRA mode > 2.5)
   if (uSunDiscScale > 0.001 && sunDot > 0.35) {
@@ -101,23 +121,23 @@ vec3 gradeCloudPanoRgb(vec3 rawRgb, float alpha, float sunDot, float yElev, floa
     float rimBoost = uCloudMode > 2.5 ? 1.28 : 1.0;
     float silver = (hgPhase(sunDot, 0.84) * 0.38 + hgPhase(sunDot, 0.52) * 0.14) * rim * rimBoost * uSunDiscScale;
     vec3 rimTint = mix(
-      mix(vec3(1.00, 0.92, 0.74), vec3(1.00, 0.78, 0.46), uBiomeMix),
-      vec3(1.00, 0.96, 0.84),
+      mix(vec3(1.00, 0.90, 0.68), vec3(1.00, 0.72, 0.38), uBiomeMix),
+      vec3(1.00, 0.95, 0.80),
       uJungleMix
     );
     col += rimTint * silver;
   }
 
-  // Gentle horizon mist integration strictly near y -> 0 (never washes out bright cumulus towers!)
+  // Linear-calibrated horizon mist strictly near y -> 0 (preserves deep shadowed cumulus bases)
   vec3 hazeCol = mix(
-    mix(vec3(0.56, 0.80, 0.94), vec3(0.86, 0.65, 0.47), uBiomeMix),
-    vec3(0.46, 0.79, 0.98),
+    mix(vec3(0.28, 0.56, 0.82), vec3(0.68, 0.38, 0.20), uBiomeMix),
+    vec3(0.22, 0.56, 0.88),
     uJungleMix
   );
-  float baseHaze = (1.0 - smoothstep(0.01, 0.16, yElev)) * mix(0.32, 0.14, isMidLayer);
+  float baseHaze = (1.0 - smoothstep(0.01, 0.14, yElev)) * mix(0.20, 0.08, isMidLayer);
   col = mix(col, hazeCol, baseHaze);
 
-  float hdrCap = mix(1.03, 1.12, smoothstep(0.90, 0.99, sunDot));
+  float hdrCap = mix(1.12, 1.22, smoothstep(0.90, 0.99, sunDot));
   return min(col, vec3(hdrCap));
 }
 
@@ -166,6 +186,8 @@ export function createVolumetricCloudSystem({
 
   const resolveAniso = (budget) => Math.min(budget.anisotropy || 1, maxAniso);
 
+  let debugMode = 0;
+
   const stats = {
     mode: activeBudget.mode,
     label: activeBudget.label,
@@ -175,6 +197,8 @@ export function createVolumetricCloudSystem({
     anisotropy: resolveAniso(activeBudget),
     vramEstimateBytes: activeBudget.vramEstimateBytes || 0,
     sunCloudTransmittance: 1.0,
+    oceanShadowStrength: activeBudget.oceanShadows ? 0.56 : 0.0,
+    debugMode: 0,
   };
 
   function disposeTexture() {
@@ -243,16 +267,30 @@ export function createVolumetricCloudSystem({
     });
   }
 
+  function setDebugMode(mode) {
+    debugMode = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
+    SHARED_CLOUD_UNIFORMS.uCloudDebug.value = debugMode;
+    stats.debugMode = debugMode;
+  }
+
+  function setDebugSplitPx(px) {
+    if (Number.isFinite(px) && px > 0) {
+      SHARED_CLOUD_UNIFORMS.uCloudDebugSplitPx.value = px;
+    }
+  }
+
   function syncSettings(cfg = settings) {
     activeBudget = resolveCloudBudget(cfg, gpuProfile);
     SHARED_CLOUD_UNIFORMS.uCloudMode.value = activeBudget.mode;
-    SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value = activeBudget.oceanShadows ? 0.22 : 0.0;
+    const shadowStrength = activeBudget.oceanShadows ? 0.56 : 0.0;
+    SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value = shadowStrength;
     stats.mode = activeBudget.mode;
     stats.label = activeBudget.label;
     stats.enabled = activeBudget.enabled;
     stats.panoUrl = activeBudget.panoUrl;
     stats.anisotropy = resolveAniso(activeBudget);
     stats.vramEstimateBytes = activeBudget.vramEstimateBytes || 0;
+    stats.oceanShadowStrength = shadowStrength;
     if (activeBudget.enabled) {
       ensurePanoTexture(activeBudget.panoUrl);
     } else {
@@ -264,6 +302,9 @@ export function createVolumetricCloudSystem({
 
   return {
     syncSettings,
+    setDebugMode,
+    getDebugMode: () => debugMode,
+    setDebugSplitPx,
     update: () => {},
     resetHistory: () => {},
     waitReady: () => readyPromise,

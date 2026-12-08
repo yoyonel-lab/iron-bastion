@@ -630,6 +630,9 @@ function applyCloudModeUrlOverride(urlParams, settings, gfx) {
     settings.cloudMode = Math.max(0, Math.min(3, Number.parseInt(cloudModeParam, 10) || 0));
     gfx.volumetricClouds?.syncSettings?.(settings);
   }
+  const cloudDebugRaw = (urlParams.get('cloudDebug') || '').toLowerCase();
+  const cloudDebugMap = { 1: 1, sky: 1, bands: 1, 2: 2, shadows: 2, ocean: 2, 3: 3, split: 3, ab: 3 };
+  if (cloudDebugMap[cloudDebugRaw]) gfx.setCloudDebug(cloudDebugMap[cloudDebugRaw]);
 }
 
 function syncBootGpuProfileSettings(settings, settingsStore, gpuProfile, hadSavedSettings) {
@@ -758,6 +761,8 @@ async function boot() {
     getWaterDebug: gfx.getWaterDebugMode,
     setShipReflDebug: gfx.setShipReflDebug,
     getShipReflDebug: gfx.getShipReflDebug,
+    setCloudDebug: gfx.setCloudDebug,
+    getCloudDebug: gfx.getCloudDebug,
     setAaDebug: gfx.setAaDebugMode,
     getAaDebug: gfx.getAaDebugMode,
     getGpuProfile: gfx.getGpuProfile,
@@ -1530,6 +1535,8 @@ async function boot() {
       setShipReflDebug: gfx.setShipReflDebug,
       getShipReflDebug: gfx.getShipReflDebug,
       getShipReflectionStats: gfx.getShipReflectionStats,
+      setCloudDebug: gfx.setCloudDebug,
+      getCloudDebug: gfx.getCloudDebug,
       setWaterPenDebug: gfx.setWaterPenDebug,
       getDebugClock: () => dbg.refs.debugClock,
       getShadowDebugger: () => dbg.refs.shadowDebugger,

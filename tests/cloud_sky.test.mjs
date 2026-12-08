@@ -164,3 +164,34 @@ test('cloudSky: createVolumetricCloudSystem handles headless Node boot, TextureL
     else globalThis.Image = origImage;
   }
 });
+
+test('cloudSky debug view modes (0..3), splitPx, and recalibrated ocean shadow strength', () => {
+  const sys = createVolumetricCloudSystem({ settings: { preset: 'HIGH', cloudMode: 2 } });
+  try {
+    assert.equal(sys.getDebugMode(), 0);
+    assert.equal(SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value, 0.56);
+    assert.equal(sys.getStats().oceanShadowStrength, 0.56);
+
+    sys.setDebugMode(2);
+    assert.equal(sys.getDebugMode(), 2);
+    assert.equal(SHARED_CLOUD_UNIFORMS.uCloudDebug.value, 2);
+    assert.equal(sys.getStats().debugMode, 2);
+
+    sys.setDebugMode(99);
+    assert.equal(sys.getDebugMode(), 3);
+    sys.setDebugMode(-5);
+    assert.equal(sys.getDebugMode(), 0);
+
+    sys.setDebugSplitPx(960);
+    assert.equal(SHARED_CLOUD_UNIFORMS.uCloudDebugSplitPx.value, 960);
+    sys.setDebugSplitPx(0);
+    assert.equal(SHARED_CLOUD_UNIFORMS.uCloudDebugSplitPx.value, 960);
+
+    sys.syncSettings({ preset: 'MOBILE', cloudMode: 1 });
+    assert.equal(SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value, 0.0);
+    assert.equal(sys.getStats().oceanShadowStrength, 0.0);
+  } finally {
+    sys.setDebugMode(0);
+    sys.dispose();
+  }
+});

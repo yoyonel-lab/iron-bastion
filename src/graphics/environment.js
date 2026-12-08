@@ -142,6 +142,8 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     uCloudPano: SHARED_CLOUD_UNIFORMS.uCloudPano,
     uCloudPanoReady: SHARED_CLOUD_UNIFORMS.uCloudPanoReady,
     uCloudMode: SHARED_CLOUD_UNIFORMS.uCloudMode,
+    uCloudDebug: SHARED_CLOUD_UNIFORMS.uCloudDebug,
+    uCloudDebugSplitPx: SHARED_CLOUD_UNIFORMS.uCloudDebugSplitPx,
     uHorizonTex: { value: horizonTex },
     uBiomeMix: { value: 0 },
     uJungleMix: { value: 0 },
@@ -177,6 +179,8 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
       uniform sampler2D uCloudPano;
       uniform float uCloudPanoReady;
       uniform float uCloudMode;
+      uniform float uCloudDebug;
+      uniform float uCloudDebugSplitPx;
       uniform sampler2D uHorizonTex;
       uniform float uBiomeMix;
       uniform float uJungleMix;
@@ -241,23 +245,25 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         vec3 sky;
         vec3 horizon;
 
-        if (uCloudMode > 0.5) {
-          // Star Fox Switch 2 vibrant cerulean sky palette (S1 bright azure, S2 warm canyon, S3 deep tropical)
-          vec3 zenith = mix(vec3(0.04, 0.32, 0.76), vec3(0.06, 0.27, 0.62), uBiomeMix);
-          zenith = mix(zenith, vec3(0.03, 0.29, 0.80), uJungleMix);
-          vec3 midSky = mix(vec3(0.18, 0.58, 0.92), vec3(0.30, 0.54, 0.80), uBiomeMix);
-          midSky = mix(midSky, vec3(0.11, 0.53, 0.95), uJungleMix);
-          horizon = mix(vec3(0.56, 0.81, 0.95), vec3(0.86, 0.65, 0.47), uBiomeMix);
-          horizon = mix(horizon, vec3(0.46, 0.80, 0.98), uJungleMix);
+        float effCloudMode = (uCloudDebug > 2.5 && gl_FragCoord.x < uCloudDebugSplitPx) ? 0.0 : uCloudMode;
+
+        if (effCloudMode > 0.5) {
+          // True linear-space Star Fox Switch 2 sky palette calibrated for EffectComposer AgX + sRGB OETF
+          vec3 zenith = mix(vec3(0.008, 0.085, 0.38), vec3(0.015, 0.075, 0.28), uBiomeMix);
+          zenith = mix(zenith, vec3(0.005, 0.075, 0.44), uJungleMix);
+          vec3 midSky = mix(vec3(0.035, 0.24, 0.64), vec3(0.08, 0.22, 0.46), uBiomeMix);
+          midSky = mix(midSky, vec3(0.02, 0.22, 0.72), uJungleMix);
+          horizon = mix(vec3(0.24, 0.50, 0.74), vec3(0.62, 0.34, 0.17), uBiomeMix);
+          horizon = mix(horizon, vec3(0.18, 0.52, 0.82), uJungleMix);
           sky = mix(horizon, midSky, smoothstep(0.0, 0.26, max(y, 0.0)));
           sky = mix(sky, zenith, smoothstep(0.20, 0.85, max(y, 0.0)));
 
-          float gWide = mix(mix(0.72, 0.77, uBiomeMix), 0.67, uJungleMix);
-          float wideAmp = mix(mix(0.28, 0.40, uBiomeMix), 0.24, uJungleMix);
-          float aureoleAmp = mix(mix(0.34, 0.42, uBiomeMix), 0.28, uJungleMix);
+          float gWide = mix(mix(0.74, 0.78, uBiomeMix), 0.70, uJungleMix);
+          float wideAmp = mix(mix(0.20, 0.30, uBiomeMix), 0.17, uJungleMix);
+          float aureoleAmp = mix(mix(0.32, 0.40, uBiomeMix), 0.26, uJungleMix);
           float mieHalo = hgPhase(sunDot, gWide) * wideAmp + hgPhase(sunDot, 0.935) * aureoleAmp;
-          vec3 haloTint = mix(vec3(1.0, 0.78, 0.48), vec3(1.0, 0.66, 0.34), uBiomeMix);
-          haloTint = mix(haloTint, vec3(1.0, 0.92, 0.72), uJungleMix);
+          vec3 haloTint = mix(vec3(1.0, 0.76, 0.42), vec3(1.0, 0.62, 0.28), uBiomeMix);
+          haloTint = mix(haloTint, vec3(1.0, 0.90, 0.66), uJungleMix);
           sky += haloTint * mieHalo;
           sky = min(sky, vec3(0.96));
         } else {
@@ -282,16 +288,21 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         }
 
         float cloudTau = 0.0;
+        float dbgFarA = 0.0;
+        float dbgMidA = 0.0;
+        float dbgCirA = 0.0;
+        float azNormDbg = atan(dir.x, -dir.z) / 6.2831853 + 0.5;
         if (y > 0.005) {
-          if (uCloudMode > 0.5 && uCloudPanoReady > 0.5) {
+          if (effCloudMode > 0.5 && uCloudPanoReady > 0.5) {
             // High wispy cirrus ceiling overhead (gives crisp forward flight parallax when looking up)
-            if (uCloudMode > 1.5) {
+            if (effCloudMode > 1.5) {
               vec4 cir = evalHighCirrusCeiling(dir, sunDot);
               sky = mix(sky, cir.rgb, cir.a);
               cloudTau += cir.a * 0.45;
+              dbgCirA = cir.a;
             }
             // Seamless 360-deg azimuth coordinate (continuous, 0 pop, 0 vibration, 0 seam via textureGrad!)
-            float azNorm = atan(dir.x, -dir.z) / 6.2831853 + 0.5;
+            float azNorm = azNormDbg;
 
             // Band 0 (Top): Hero Far Cumulus Horizon Wall resting directly behind horizon cliffs/mesas (0 floating gap!)
             if (y < 0.42) {
@@ -302,6 +313,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
                 vec3 farCol = gradeCloudPanoRgb(farRaw.rgb, farA, sunDot, y, 0.0);
                 sky = mix(sky, farCol, farA * 0.95);
                 cloudTau += farA * 1.45;
+                dbgFarA = farA;
               }
             }
 
@@ -315,6 +327,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
                 vec3 midCol = gradeCloudPanoRgb(midRaw.rgb, midA, sunDot, y, 1.0);
                 sky = mix(sky, midCol, midA * 0.92);
                 cloudTau += midA * 1.15;
+                dbgMidA = midA;
               }
             }
           } else {
@@ -373,6 +386,26 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
             pano = uJungleMix > 0.001 ? mix(pBase, sampleHorizonStrip(uPano, lv, 2.0), uJungleMix) : pBase;
           }
           sky = mix(sky, pano.rgb, pano.a);
+        }
+
+        if (uCloudDebug > 0.5 && uCloudDebug < 1.5) {
+          vec3 dbgBg = mix(vec3(0.04, 0.07, 0.14), vec3(0.09, 0.15, 0.26), smoothstep(0.0, 0.6, max(y, 0.0)));
+          vec3 dbgCol = mix(dbgBg, vec3(0.68, 0.45, 0.98), dbgCirA * 0.9);
+          dbgCol = mix(dbgCol, vec3(0.22, 0.78, 0.98), dbgFarA * 0.92);
+          dbgCol = mix(dbgCol, vec3(0.98, 0.76, 0.24), dbgMidA * 0.92);
+          float seamDist = min(azNormDbg, 1.0 - azNormDbg);
+          float seamFw = max(fwidth(seamDist), 0.00025);
+          float seamDash = step(0.42, fract(y * 32.0));
+          float seamLine = (1.0 - smoothstep(seamFw * 0.55, seamFw * 1.55, seamDist)) * seamDash;
+          float yFw = max(fwidth(y), 0.0005);
+          float bandDash = step(0.42, fract(azNormDbg * 96.0));
+          float horLine = (1.0 - smoothstep(yFw * 0.55, yFw * 1.55, abs(y))) * bandDash;
+          float bandTop = (1.0 - smoothstep(yFw * 0.55, yFw * 1.55, abs(y - 0.41))) * bandDash;
+          dbgCol = mix(dbgCol, vec3(0.20, 0.96, 0.58), seamLine * 0.55);
+          dbgCol = mix(dbgCol, vec3(0.95, 0.98, 1.00), max(horLine * 0.50, bandTop * 0.38));
+          sky = dbgCol;
+        } else if (uCloudDebug > 2.5 && abs(gl_FragCoord.x - uCloudDebugSplitPx) < 1.5) {
+          sky = vec3(0.22, 0.85, 1.00);
         }
 
         outColor = vec4(sky, 1.0);
@@ -500,6 +533,8 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         varying vec3 vOceanWorldPos;
         vec3 wnCachedOcean;
         float oceanStaticShadowCached;
+        float oceanCloudCovCached;
+        float oceanCloudShadowCached;
         ${STATIC_SHADOW_FRAG_PARS}
         ${WATER_REFL_FRAG_PARS}
         ${WATER_RIPPLE_FRAG_PARS}
@@ -538,7 +573,11 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         '#include <aomap_fragment>',
         `float _oceanFragDist = length(cameraPosition - vOceanWorldPos);
         oceanStaticShadowCached = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
-        oceanStaticShadowCached *= evalOceanCloudShadow(vOceanWorldPos, uScrollZ, uTime, uSunDir, uBiomeMix, uJungleMix);
+        oceanCloudCovCached = evalOceanCloudShadowCoverage(vOceanWorldPos, uScrollZ, uTime, uSunDir, uBiomeMix, uJungleMix);
+        oceanCloudShadowCached = (uCloudShadowStrength <= 0.001 || (uCloudDebug > 2.5 && gl_FragCoord.x < uCloudDebugSplitPx))
+          ? 1.0
+          : (1.0 - oceanCloudCovCached * uCloudShadowStrength);
+        oceanStaticShadowCached *= oceanCloudShadowCached;
         reflectedLight.directDiffuse *= oceanStaticShadowCached;
         reflectedLight.directSpecular *= oceanStaticShadowCached;
         #include <aomap_fragment>`
@@ -575,13 +614,15 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         WaterPlanarSample planarRefl = evalWaterPlanarReflection(wnGlint, camHeightAboveWater, uBiomeMix, uJungleMix);
         vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
         vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
-        vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.64, 1.0, oceanStaticShadowCached);
+        vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.56, 1.0, oceanStaticShadowCached);
         vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
         if (planarRefl.edge > 0.001) {
           float oceanReflW = evalWaterPlanarWeight(physFresnel, waterCoherence, wnGlint, uBiomeMix, planarRefl);
-          vec3 reflTinted = planarRefl.rgb * mix(vec3(0.84, 0.93, 1.00), vec3(0.86, 0.76, 0.64), uBiomeMix);
+          vec3 reflTinted = planarRefl.rgb * mix(vec3(0.84, 0.93, 1.00), vec3(0.86, 0.76, 0.64), uBiomeMix)
+            * mix(0.68, 1.0, oceanCloudShadowCached);
           baseWater = mix(baseWater, reflTinted, oceanReflW);
         }
+        baseWater *= mix(0.62, 1.0, oceanCloudShadowCached);
         float jungleLandMask = 0.0;
         if (uJungleMix > 0.001) {
           float zWorld = vOceanWorldPos.z - uScrollZ;
@@ -671,6 +712,14 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
           gl_FragColor.rgb = evalStaticShadowDebugColor(vOceanWorldPos, oceanStaticShadowCached);
         } else if (uStaticShadowDebugOpt.w > 0.5) {
           gl_FragColor.rgb = evalWaterRoleDebugColor(gl_FragColor.rgb, oceanStaticShadowCached);
+        }
+        if (uCloudDebug > 0.5 && uCloudDebug < 1.5) {
+          gl_FragColor.rgb *= 0.35;
+        } else if (uCloudDebug > 1.5 && uCloudDebug < 2.5) {
+          vec3 _cldShDbg = evalOceanCloudShadowDebugColor(oceanCloudCovCached, uCloudShadowStrength);
+          gl_FragColor.rgb = mix(_cldShDbg, gl_FragColor.rgb, jungleLandMask);
+        } else if (uCloudDebug > 2.5 && abs(gl_FragCoord.x - uCloudDebugSplitPx) < 1.5) {
+          gl_FragColor.rgb = vec3(0.22, 0.85, 1.00);
         }
         #include <dithering_fragment>`
       );

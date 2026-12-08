@@ -223,7 +223,7 @@ function syncToggleSwitches(settings) {
   }
 }
 
-function syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getAaDebug) {
+function syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getCloudDebug, getAaDebug) {
   const aoDebugOn = Boolean(getAoDebug());
   setControlPair('set-ao-debug', 'val-ao-debug', aoDebugOn ? '1' : '0', aoDebugOn ? 'Debug' : 'Off');
   const wdLabels = ['Off', 'Planar', 'Penetration'];
@@ -232,6 +232,9 @@ function syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getAaDebu
   const srLabels = ['Off', 'Chrome', 'Chrome + Cube', '3D Cube Cage'];
   const srVal = Number(getShipReflDebug()) || 0;
   setControlPair('set-ship-refl-debug', 'val-ship-refl-debug', String(srVal), srLabels[srVal] || 'Off');
+  const cldLabels = ['Off', 'Sky & Bands', 'Ocean Shadows', 'Split A/B'];
+  const cldVal = Number(getCloudDebug()) || 0;
+  setControlPair('set-cloud-debug', 'val-cloud-debug', String(cldVal), cldLabels[cldVal] || 'Off');
   const aaLabels = ['Off', 'Edges', 'Split A/B', 'Spec Var'];
   const aaVal = Number(getAaDebug()) || 0;
   setControlPair('set-aa-debug', 'val-aa-debug', String(aaVal), aaLabels[aaVal] || 'Off');
@@ -350,6 +353,8 @@ export function initSettingsAndProfiler({
   getWaterDebug = () => 0,
   setShipReflDebug = null,
   getShipReflDebug = () => 0,
+  setCloudDebug = null,
+  getCloudDebug = () => 0,
   setAaDebug = null,
   getAaDebug = () => 0,
   getGpuProfile = () => null,
@@ -395,7 +400,7 @@ export function initSettingsAndProfiler({
       const raw = spec.read ? spec.read(settings) : (settings[spec.key] ?? spec.def ?? 0);
       setControlPair(spec.id, spec.valId, String(raw), spec.fmt(raw));
     }
-    syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getAaDebug);
+    syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getCloudDebug, getAaDebug);
     syncUiThemeVars(settings);
     const gpuProfile = getGpuProfile?.() ?? null;
     const advice = syncGpuProfileBanner(
@@ -464,6 +469,11 @@ export function initSettingsAndProfiler({
   });
   document.getElementById('set-ship-refl-debug')?.addEventListener('change', (e) => {
     setShipReflDebug?.(Number.parseInt(e.target.value, 10) || 0);
+    syncSettingsUI();
+    blurActiveControl();
+  });
+  document.getElementById('set-cloud-debug')?.addEventListener('change', (e) => {
+    setCloudDebug?.(Number.parseInt(e.target.value, 10) || 0);
     syncSettingsUI();
     blurActiveControl();
   });

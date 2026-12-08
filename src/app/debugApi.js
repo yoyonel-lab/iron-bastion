@@ -110,6 +110,8 @@ export function createDebugApi({
   setShipReflDebug = null,
   getShipReflDebug = null,
   getShipReflectionStats = null,
+  setCloudDebug = null,
+  getCloudDebug = null,
   setWaterPenDebug = null,
   debugClock = null,
   shadowDebugger = null,
@@ -190,6 +192,8 @@ export function createDebugApi({
     setShipReflDebug: (mode) => setShipReflDebug?.(mode),
     getShipReflDebug: () => getShipReflDebug?.() ?? 0,
     getShipReflectionStats: () => getShipReflectionStats?.() ?? null,
+    setCloudDebug: (mode) => setCloudDebug?.(mode),
+    getCloudDebug: () => getCloudDebug?.() ?? 0,
     setWaterPenDebug: (on) => setWaterPenDebug?.(on),
     getWaterPenetrationStats: () => waterPenetration?.getStats?.() ?? null,
     get debugClock() {

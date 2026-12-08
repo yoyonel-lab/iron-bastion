@@ -1505,7 +1505,17 @@ export function createGraphicEngine({
     postfx.setAaDebugMode(m);
     const sz = postfx.getInternalSize();
     syncSpecularAaUniforms(settings, m, sz.width * 0.5);
+    volumetricClouds.setDebugSplitPx(sz.width * 0.5);
   };
+
+  const setCloudDebug = (mode) => {
+    const m = Math.max(0, Math.min(3, Number.parseInt(mode, 10) || 0));
+    volumetricClouds.setDebugMode(m);
+    const sz = postfx.getInternalSize();
+    volumetricClouds.setDebugSplitPx(sz.width * 0.5);
+  };
+
+  const getCloudDebug = () => volumetricClouds.getDebugMode();
 
   const getAaDebugMode = () => postfx.getAaDebugMode();
 
@@ -1599,6 +1609,8 @@ export function createGraphicEngine({
     setShipReflDebug: (mode) => shipReflections.setDebug(mode),
     getShipReflDebug: () => shipReflections.getDebugMode(),
     getShipReflectionStats: () => shipReflections.getStats(),
+    setCloudDebug,
+    getCloudDebug,
     setWaterPenDebug: (enabled) => waterPenetration.setDebug(enabled),
     getWaterPenetrationStats: () => waterPenetration.getStats(),
     setWaterDebugMode,
