@@ -3,7 +3,7 @@ import { clamp } from '../core/math.js';
 import { getStateCaps } from '../core/gameFsm.js';
 import { getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
-import { SHARED_WATER_UNIFORMS } from './waterShaders.js';
+import { SHARED_WATER_UNIFORMS, WATER_SWELL_GLSL } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 
@@ -78,17 +78,25 @@ const SUBMERGED_VERT = `
   attribute vec3 color;
   uniform float uTime;
   uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
   uniform float uWaterY;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   varying vec3 vColor;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
   varying float vHorizonDist;
+  ${WATER_SWELL_GLSL}
 
   void main() {
     vColor = color;
     vec4 worldPos4 = modelMatrix * vec4(position, 1.0);
     vec3 wp = worldPos4.xyz;
-    float depth = max(0.0, uWaterY - wp.y);
+    float localWaterY = uWaterY + (uWaterY < 7.0
+      ? evalWaterSwellHeight(wp.x, wp.z, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight)
+      : 0.0);
+    float depth = max(0.0, localWaterY - wp.y);
     // Snell wave refraction wobble + apparent optical shallowing (zero offset at depth=0 seam)
     float depthRamp = smoothstep(0.0, 0.55, depth);
     float wobbleAmp = depthRamp * min(depth, 2.2) * 0.14;
@@ -106,6 +114,8 @@ const SUBMERGED_VERT = `
 const SUBMERGED_FRAG = `
   uniform float uTime;
   uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
   uniform float uWaterY;
   uniform float uBiomeMix;
   uniform float uJungleMix;
@@ -120,10 +130,14 @@ const SUBMERGED_FRAG = `
   varying vec3 vWorldNormal;
   varying float vHorizonDist;
   ${STATIC_SHADOW_FRAG_PARS}
+  ${WATER_SWELL_GLSL}
 
   void main() {
-    if (vWorldPos.y >= uWaterY + 0.03) discard;
-    float depth = max(0.0, uWaterY - vWorldPos.y);
+    float localWaterY = uWaterY + (uWaterY < 7.0
+      ? evalWaterSwellHeight(vWorldPos.x, vWorldPos.z, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight)
+      : 0.0);
+    if (vWorldPos.y >= localWaterY + 0.03) discard;
+    float depth = max(0.0, localWaterY - vWorldPos.y);
     float maxDepth = mix(mix(4.2, 2.1, uBiomeMix), 2.4, uJungleMix);
     if (depth > maxDepth) discard;
 
@@ -221,9 +235,15 @@ const ROOSTER_VERT = `
   uniform float uPenetration;
   uniform float uSpeedMul;
   uniform float uTime;
+  uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${WATER_SWELL_GLSL}
 
   void main() {
     vUv = uv;
@@ -238,10 +258,15 @@ const ROOSTER_VERT = `
     float curlY = u * peakH - pow(max(0.0, u - 0.65), 2.0) * peakH * 0.55;
     float flutter = sin(v * 14.0 - uTime * 28.0 + u * 5.0) * 0.09 * u * (0.35 + pen * 0.5);
 
+    float wx = uCutOrigin.x + flareX + uSide * flutter;
+    float wz = uCutOrigin.z - 0.35 + v * sheetLen;
+    float swellY = uCutOrigin.y < 7.0
+      ? evalWaterSwellHeight(wx, wz, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight)
+      : 0.0;
     vec3 wp = vec3(
-      uCutOrigin.x + flareX + uSide * flutter,
-      uCutOrigin.y + 0.04 + max(0.0, curlY),
-      uCutOrigin.z - 0.35 + v * sheetLen
+      wx,
+      uCutOrigin.y + swellY + 0.04 + max(0.0, curlY),
+      wz
     );
     vWorldPos = wp;
     vec4 mvPos = viewMatrix * vec4(wp, 1.0);
@@ -386,6 +411,9 @@ function computeWingTipPos(arwing, parts, side, out) {
 function createRoosterMesh(geo, foamTex, side) {
   const uniforms = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
+    uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
     uBiomeMix: { value: 0 },
     uJungleMix: { value: 0 },
     uCutOrigin: { value: new THREE.Vector3() },
@@ -428,6 +456,8 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
   const submergedUniforms = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
     uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
     uWaterY: { value: 0 },
     uBiomeMix: { value: 0 },
     uJungleMix: { value: 0 },

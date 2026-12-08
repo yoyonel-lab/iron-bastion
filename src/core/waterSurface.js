@@ -1,5 +1,147 @@
 import { clamp } from './math.js';
 
+const TWO_PI = Math.PI * 2;
+
+/**
+ * Canonical SSOT 4-component Gerstner swell spectrum shared between JS surface-craft buoyancy
+ * (`GraphicEngine.js`) and GLSL water shaders (`environment.js`, `waterShaders.js`, `waterVfx.js`,
+ * `waterPenetration.js`). Active in S1 Ocean (`biomeMix = 0`) and S2 Red Canyon rapids
+ * (`biomeMix = 1`); strictly zeroed in S3 Guiana Amazon (`jungleMix = 1`).
+ *
+ * CRITICAL INVARIANT: wave directions `(dx, dz)`, wavenumbers `k`, and angular speeds `speed`
+ * are strictly CONSTANT across biomes (only amplitudes blend with `biomeMix`) so `d(phase)/d(biomeMix) == 0`,
+ * eliminating high-frequency phase-whipping vibrations during S1 -> S2 transitions at large `scrollZ`/`t`.
+ */
+export const WATER_SWELL_SPEC = Object.freeze({
+  fadeStartMeters: 145.0,
+  fadeEndMeters: 275.0,
+  focusZ: -25.0,
+  crestNorm: 0.125,
+  waves: Object.freeze([
+    Object.freeze({
+      dx: 0.34,
+      dz: 0.9404,
+      k: 0.142,
+      amp1: 0.24,
+      amp2: 0.08,
+      speed: 1.85,
+      horizRatio: 1.25,
+    }),
+    Object.freeze({
+      dx: -0.72,
+      dz: 0.694,
+      k: 0.235,
+      amp1: 0.14,
+      amp2: 0.055,
+      speed: 2.35,
+      horizRatio: 1.22,
+    }),
+    Object.freeze({
+      dx: 0.24,
+      dz: 0.9708,
+      k: 0.425,
+      amp1: 0.07,
+      amp2: 0.085,
+      speed: 3.25,
+      horizRatio: 1.15,
+    }),
+    Object.freeze({
+      dx: -0.52,
+      dz: 0.8542,
+      k: 0.67,
+      amp1: 0.04,
+      amp2: 0.05,
+      speed: 3.95,
+      horizRatio: 1.08,
+    }),
+  ]),
+});
+
+const _swellScratch = { dx: 0, dy: 0, dz: 0, slopeX: 0, slopeZ: 0, crest: 0 };
+
+/** Smooth distance & biome attenuation mask (`0` in S3 Amazon or beyond horizon fade). */
+export function evalWaterSwellFade(wx, wzLocal = 0, jungleMix = 0) {
+  const jMask = clamp(1 - (jungleMix || 0), 0, 1);
+  if (jMask <= 0.0001) return 0;
+  const dist = Math.hypot(wx, wzLocal - WATER_SWELL_SPEC.focusZ);
+  const t = clamp(
+    (dist - WATER_SWELL_SPEC.fadeStartMeters) /
+      (WATER_SWELL_SPEC.fadeEndMeters - WATER_SWELL_SPEC.fadeStartMeters),
+    0,
+    1
+  );
+  return jMask * (1 - t * t * (3 - 2 * t));
+}
+
+function wrapPhaseRad(v) {
+  const r = v % TWO_PI;
+  return r < 0 ? r + TWO_PI : r;
+}
+
+/**
+ * Evaluates exact 3D Gerstner swell offset `(dx, dy, dz)`, analytical height slope
+ * `(slopeX = dH/dx, slopeZ = dH/dz)`, and constructive crest steepness `crest [0..1]`
+ * with zero heap allocation when `out` is reused.
+ */
+export function sampleWaterSwell(
+  wx,
+  wzWorld,
+  swellTime = 0,
+  biomeMix = 0,
+  jungleMix = 0,
+  wzLocal = 0,
+  out = _swellScratch,
+  heightScale = 1.0
+) {
+  const hScale = clamp(Number.isFinite(heightScale) ? heightScale : 1.0, 0, 2.5);
+  const fade = evalWaterSwellFade(wx, wzLocal, jungleMix) * hScale;
+  if (fade <= 0.0001) {
+    out.dx = 0;
+    out.dy = 0;
+    out.dz = 0;
+    out.slopeX = 0;
+    out.slopeZ = 0;
+    out.crest = 0;
+    return out;
+  }
+
+  const bMix = clamp(biomeMix || 0, 0, 1);
+  const scrollZ = wzLocal - wzWorld;
+  let dx = 0;
+  let dy = 0;
+  let dz = 0;
+  let slopeX = 0;
+  let slopeZ = 0;
+  let crestRaw = 0;
+  const waves = WATER_SWELL_SPEC.waves;
+
+  for (let i = 0; i < waves.length; i++) {
+    const w = waves[i];
+    const amp = (w.amp1 + (w.amp2 - w.amp1) * bMix) * fade;
+    const scrollPhase = wrapPhaseRad(w.k * w.dz * scrollZ);
+    const timePhase = wrapPhaseRad(w.speed * swellTime);
+    const phase = w.k * (w.dx * wx + w.dz * wzLocal) - scrollPhase - timePhase;
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+    const hAmp = amp * w.horizRatio;
+    dx += w.dx * hAmp * c;
+    dy += amp * s;
+    dz += w.dz * hAmp * c;
+    const ka = w.k * amp;
+    slopeX += w.dx * ka * c;
+    slopeZ += w.dz * ka * c;
+    crestRaw += s * ka;
+  }
+
+  out.dx = dx;
+  out.dy = dy;
+  out.dz = dz;
+  out.slopeX = slopeX;
+  out.slopeZ = slopeZ;
+  out.crest = clamp((crestRaw / WATER_SWELL_SPEC.crestNorm - 0.16) / 0.58, 0, 1);
+  return out;
+}
+
 const _boundsScratch = { center: 0, halfWidth: 15.5 };
 
 /** Canonical Amazonian river meander & width coefficients (SSOT for JS physics, GI baker, and ocean GLSL). */

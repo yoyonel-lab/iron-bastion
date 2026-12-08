@@ -4,7 +4,7 @@ import { getStateCaps } from '../core/gameFsm.js';
 import { computeWakeSpeedProfile, getWaterSurfaceFactor } from '../core/waterSurface.js';
 import { ARWING_ANCHORS, ARWING_SCALE } from '../core/worldSpecs.js';
 import { ENEMY_HITBOXES } from '../core/hitboxes.js';
-import { SHARED_WATER_UNIFORMS, createRadialCollarGeometry } from './waterShaders.js';
+import { SHARED_WATER_UNIFORMS, WATER_SWELL_GLSL, createRadialCollarGeometry } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 
 const MAX_MIST_SLOTS = 96;
@@ -92,6 +92,11 @@ function buildTwinWakeGeometry(segsZ = 10) {
 
 const VWAKE_VERT = `
   attribute float aSide;
+  uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   uniform vec3 uOriginL;
   uniform vec3 uOriginR;
   uniform float uIntensityL;
@@ -104,6 +109,7 @@ const VWAKE_VERT = `
   varying float vIntensity;
   varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${WATER_SWELL_GLSL}
 
   void main() {
     vUv = uv;
@@ -121,7 +127,12 @@ const VWAKE_VERT = `
     float zOff = -2.6 + v * uLength * uSpeedLength * mix(0.68, 1.06, inten);
     float ridgeLift = sin(u * 3.1415926) * (1.0 - v * 0.55) * 0.65 * inten * uSpeedHeight;
 
-    vec3 worldPos = vec3(origin.x + xOff, origin.y + 0.14 + ridgeLift, origin.z + zOff);
+    float wx = origin.x + xOff;
+    float wz = origin.z + zOff;
+    float swellY = origin.y < 7.0
+      ? evalWaterSwellHeight(wx, wz, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight)
+      : 0.0;
+    vec3 worldPos = vec3(wx, origin.y + swellY + 0.14 + ridgeLift, wz);
     vWorldPos = worldPos;
     vec4 mvPos = viewMatrix * vec4(worldPos, 1.0);
     vHorizonDist = length(mvPos.xyz);
@@ -193,11 +204,17 @@ const VWAKE_FRAG = `
 const ENEMY_WAKE_VERT = `
   attribute float aSide;
   attribute vec4 aEnemyWakeMeta;
+  uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   varying vec2 vUv;
   varying float vIntensity;
   varying float vBiome;
   varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${WATER_SWELL_GLSL}
 
   void main() {
     vUv = uv;
@@ -218,6 +235,9 @@ const ENEMY_WAKE_VERT = `
 
     vec3 localPos = vec3(xOff, 0.14 + ridgeLift, zOff);
     vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
+    if (worldPos.y < 7.0) {
+      worldPos.y += evalWaterSwellHeight(worldPos.x, worldPos.z, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight);
+    }
     vWorldPos = worldPos.xyz;
     vec4 mvPos = viewMatrix * worldPos;
     vHorizonDist = length(mvPos.xyz);
@@ -433,11 +453,17 @@ function buildSplashColumnGeometry(segsU = 2, segsV = 5) {
 const SPLASH_COL_VERT = `
   attribute vec4 aSplashMeta;
   attribute vec2 aSheetMeta;
+  uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   varying vec2 vUv;
   varying float vLife;
   varying float vSeed;
   varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${WATER_SWELL_GLSL}
 
   void main() {
     vUv = uv;
@@ -468,6 +494,10 @@ const SPLASH_COL_VERT = `
     vec3 p = vec3(rotXZ.x * spreadMul, max(0.0, position.y * heightMul - tipSag), rotXZ.y * spreadMul);
 
     vec4 worldPos = modelMatrix * instanceMatrix * vec4(p, 1.0);
+    vec3 basePos = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    if (basePos.y < 7.0) {
+      worldPos.y += evalWaterSwellHeight(basePos.x, basePos.z, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight);
+    }
     vWorldPos = worldPos.xyz;
     vec4 mvPos = viewMatrix * worldPos;
     vHorizonDist = length(mvPos.xyz);
@@ -546,12 +576,18 @@ const SPLASH_COL_FRAG = `
 
 const SPLASH_RING_VERT = `
   attribute vec4 aRingMeta;
+  uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   varying vec2 vUv;
   varying float vLife;
   varying float vSeed;
   varying float vBiome;
   varying vec3 vWorldPos;
   varying float vHorizonDist;
+  ${WATER_SWELL_GLSL}
 
   void main() {
     vUv = uv;
@@ -565,6 +601,9 @@ const SPLASH_RING_VERT = `
     float expand = (0.78 + pow(u, 0.58) * 1.42) * sc;
     vec3 p = vec3(position.x * expand, 0.0, -position.y * expand);
     vec4 worldPos = modelMatrix * instanceMatrix * vec4(p, 1.0);
+    if (worldPos.y < 7.0) {
+      worldPos.y += evalWaterSwellHeight(worldPos.x, worldPos.z, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight);
+    }
     worldPos.y += 0.14;
     vWorldPos = worldPos.xyz;
     vec4 mvPos = viewMatrix * worldPos;
@@ -668,6 +707,10 @@ export function createWaterVfx(scene, textures, settings = null) {
   const wakeUniforms = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
     uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
+    uBiomeMix: SHARED_WATER_UNIFORMS.uBiomeMix,
+    uJungleMix: SHARED_WATER_UNIFORMS.uJungleMix,
     uFoamTex: { value: foamTex },
     uOriginL: { value: new THREE.Vector3(-3.5, 0, 1.5) },
     uOriginR: { value: new THREE.Vector3(3.5, 0, 1.5) },
@@ -710,6 +753,10 @@ export function createWaterVfx(scene, textures, settings = null) {
   const enemyWakeUniforms = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
     uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
+    uBiomeMix: SHARED_WATER_UNIFORMS.uBiomeMix,
+    uJungleMix: SHARED_WATER_UNIFORMS.uJungleMix,
     uFoamTex: { value: foamTex },
     uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
     uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
@@ -774,7 +821,11 @@ export function createWaterVfx(scene, textures, settings = null) {
   const splashBiomeUniform = { value: 0 };
   const splashColUniforms = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
+    uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
     uBiomeMix: splashBiomeUniform,
+    uJungleMix: SHARED_WATER_UNIFORMS.uJungleMix,
     uFoamTex: { value: foamTex },
     uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
     uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
@@ -805,6 +856,11 @@ export function createWaterVfx(scene, textures, settings = null) {
 
   const splashRingUniforms = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
+    uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
+    uBiomeMix: SHARED_WATER_UNIFORMS.uBiomeMix,
+    uJungleMix: SHARED_WATER_UNIFORMS.uJungleMix,
     uFoamTex: { value: foamTex },
     uFogColor: SHARED_WATER_UNIFORMS.uFogColor,
     uFogNear: SHARED_WATER_UNIFORMS.uFogNear,
