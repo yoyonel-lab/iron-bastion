@@ -69,7 +69,7 @@
 
 .vp-doc th,
 .vp-doc td {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 /* Reader layout controls in navbar + floating fullscreen toolbar */
