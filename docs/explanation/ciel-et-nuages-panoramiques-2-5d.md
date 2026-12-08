@@ -100,19 +100,19 @@ Dans `sampleCloudPanoBand` ([src/graphics/cloudSky.js](../../src/graphics/cloudS
 
 ---
 
-## 5. Benchmarks Empiriques (Desktop Vulkan & Audit VRAM)
+## 5. Benchmarks Empiriques (Desktop Vulkan, Redmi Mali-G610 120 Hz & Audit VRAM)
 
 > [!NOTE]
-> **Statut matériel** : benchmarks exécutés sur **Desktop Vulkan (`1280×720`, 60 Hz)** et validés par `node ./scripts/audit_vram.mjs` (6 stages `S1..S3 Boss` + 4 presets VRAM). Le périphérique **Redmi Note 13 Pro+ 5G (`Mali-G610 MC4`, Brave 120 Hz)** n'étant pas connecté en ADB lors de cette campagne, la matrice Android reste à confirmer via `task perf:matrix`.
+> **Couverture matérielle complète** : benchmarks validés sur **Desktop Vulkan (`1280×720`, 60 Hz)**, via `node ./scripts/audit_vram.mjs` (6 stages + 4 presets), ET sur **Redmi Note 13 Pro+ 5G (`ARM Mali-G610 MC4`, Brave `120 Hz`, `0` erreur GL)** en A/B isolé nuages (`27.2→27.6 °C`) ainsi qu'en matrice complète `5×6` archivée (`2026-12-08T12-38-45-820Z`).
 
-| Scène & Preset | Métrique | Sens optimal | `Legacy 2D v2` (`0`) | `Pano 2.5D` (`1/2/3`) | Delta | Verdict |
+| Plateforme & Preset | Métrique | Sens optimal | `Legacy 2D v2` (`0`) | `Pano 2.5D` (`1/2/3`) | Delta | Verdict |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **S1 Corridor · `MOBILE`** | FPS / `1% Low` | `↑` | `60.0` / `58.5` | `60.0` / `58.5` | `0.0` / `0.0` | **Neutre (=)** |
-| **S1 Corridor · `MOBILE`** | Render Burst | `↓` | `4.62 ms` | `2.12 ms` | `-2.50 ms` | **Progression (+)** |
-| **S1 Corridor · `HIGH`** | Render Burst | `↓` | `6.76 ms` | `3.49 ms` | `-3.27 ms` | **Progression (+)** |
-| **S1 Corridor · `ULTRA`** | `1% Low` / Burst | `↑` / `↓` | `46.5` / `15.86 ms` | `58.5` / `3.06 ms` | `+12.0` / `-12.80 ms` | **Progression (+)** |
-| **S3 Amazon · `MOBILE`** | Render Burst | `↓` | `3.11 ms` | `2.53 ms` | `-0.58 ms` | **Progression (+)** |
-| **S3 Amazon · `HIGH`** | Render Burst | `↓` | `3.43 ms` | `3.38 ms` | `-0.05 ms` | **Neutre (=)** |
-| **S3 Amazon · `ULTRA`** | Render Burst | `↓` | `5.06 ms` | `3.02 ms` | `-2.04 ms` | **Progression (+)** |
+| **Desktop · S1 `MOBILE`** | FPS / Burst | `↑` / `↓` | `60.0` / `4.62 ms` | `60.0` / `2.12 ms` | `0.0` / `-2.50 ms` | **Progression (+)** |
+| **Desktop · S1 `HIGH` (`2×`)** | Render Burst | `↓` | `6.76 ms` | `2.88 ms` | `-3.88 ms` | **Progression (+)** |
+| **Desktop · S1 `ULTRA` (`4×`)** | `1% Low` / Burst | `↑` / `↓` | `46.5` / `15.86 ms` | `58.5` / `1.93 ms` | `+12.0` / `-13.93 ms` | **Progression (+)** |
+| **Redmi 120 Hz · S1 `MOBILE` (`1×`)** | FPS / `1%L` / Burst | `↑` / `↑` / `↓` | `92.7` / `23.5` / `3.42 ms` | **`109.7` / `48.8` / `2.42 ms`** | `+17.0` / `-1.00 ms` | **Progression (+)** |
+| **Redmi 120 Hz · S1/S2/S3 `HIGH` (`2×`)** | FPS (`p50` S1) | `↑` | `87.3 / 83.7 / 69.1` | `84.6 / 79.9 / 66.2` (`-0.4 ms`) | `-2.7..-3.8` | **Légère baisse (-)** *(+aniso 2× + cirrus + ombres eau)* |
+| **Redmi 120 Hz · S2/S3 `ULTRA` (`4×`)** | FPS / Burst S3 | `↑` / `↓` | `41.1 / 34.3` (`5.88 ms`) | `40.7 / 34.7` (`5.82 ms`) | `-0.4` / `+0.4` | **Neutre (=)** |
+| **Redmi Matrice `5×6`** (`2026-12-08` vs `2026-11-30`) | `MOBILE / BAL / HIGH / ULTRA` FPS | `↑` | `114.5 / 91.4 / 78.6 / 44.7` | `107.8 / 91.7 / 80.0 / 55.0` | `-6.7 / +0.3 / +1.5 / +10.4` | **Progression (+)** sur `HIGH`/`ULTRA`, `-30.1 %` `mainThread/s` |
 | **Tous presets / 6 stages** | Draw Calls / Progs / RTs / GL Err | `↓` | Baseline | `+0` / `+0` / `+0` / `0` | `0` | **Neutre (=)** |
 | **Audit VRAM (`audit_vram.mjs`)** | `MOBILE` / `BAL` / `HIGH` / `ULTRA` | `↓` | Budgets `42 / 55 / 72 / 130 MB` | `28.79 / 41.60 / 53.22 / 126.91 MB` | Sous plafond | **Neutre (=) · PASS** |

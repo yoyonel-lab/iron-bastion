@@ -88,7 +88,7 @@ Adopter une architecture **Panoramique Photographique 2.5D Double-Couche Seamles
 ## 5. Benchmarks Empiriques A/B & Audit VRAM
 
 > [!IMPORTANT]
-> **Transparence matérielle** : les mesures ci-dessous sont **empiriquement prouvées** sur **Desktop Vulkan (`1280×720`, Chromium headless VSync 60 Hz)** et via l'audit officiel `node ./scripts/audit_vram.mjs`. Le smartphone **Redmi Note 13 Pro+ 5G (`Mali-G610 MC4`, Brave 120 Hz)** n'était **pas connecté en ADB** durant cette session : les mesures terrain Android restent **non testées** et à valider dès reconnexion via `task perf:matrix`.
+> **Couverture matérielle complète** : les mesures ci-dessous sont **empiriquement prouvées** à la fois sur **Desktop Vulkan (`1280×720`, 60 Hz)**, via `node ./scripts/audit_vram.mjs`, ET sur smartphone réel **Redmi Note 13 Pro+ 5G (`ARM Mali-G610 MC4`, `com.brave.browser` `120 Hz`, `0` erreur GL)** en A/B isolé nuages et en matrice complète `5×6` (`2026-12-08T12-38-45-820Z`).
 
 ### 5.1 A/B Rendu Temps Réel (`Legacy 2D v2` `?cloudMode=0` vs `Sky Panorama 2.5D` `?cloudMode=1/2/3`, Desktop Vulkan)
 
@@ -126,6 +126,28 @@ Adopter une architecture **Panoramique Photographique 2.5D Double-Couche Seamles
 | **`ULTRA`** (`pano 2048×512`) | `126.91 MB` | `130.0 MB` | `↓` | `86` (`<= 95`) | `20` | **Neutre (=) · PASS** (`+5.33 MB` tex) |
 | **6 Stages `S1..S3 Boss`** | `0` dups · `0` leaks | `maxProgs 88 / 95` | `↓` | `0` unkeyed | `0` wastedKB | **Neutre (=) · 6/6 PASS** |
 
+### 5.3 Validation Terrain Redmi Note 13 Pro+ 5G (`ARM Mali-G610 MC4`, Brave `120 Hz`, `0` erreur GL)
+
+**A/B isolé nuages (`LEGACY_2D (0)` vs `PANO 2.5D`, `27.2 → 27.6 °C`, VSync-free `gl.finish()` burst)** :
+
+| Preset & Scène | Métrique | Sens | `Legacy 2D (0)` | `Pano 2.5D` | Delta | Verdict |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **`MOBILE` S1 (`588×264`, aniso `1×`)** | FPS / `1%L` / Burst | `↑` / `↑` / `↓` | `92.7` / `23.5` / `3.42 ms` | **`109.7` / `48.8` / `2.42 ms`** | `+17.0` / `-1.00 ms` | **Progression (+)** |
+| **`MOBILE` S2 / S3** | FPS / Burst S3 | `↑` / `↓` | `116.9` / `115.6` (`3.03 ms`) | `115.6` / `113.6` (`2.73 ms`) | `-1.3..-2.0` / `-0.30 ms` | **Neutre (=)** |
+| **`HIGH` S1 / S2 / S3 (`aniso 2×`)** | FPS / `p50` | `↑` / `↓` | `87.3` / `83.7` / `69.1` | `84.6` / `79.9` / `66.2` | `-2.7..-3.8` (`p50 -0.4 ms` S1) | **Légère baisse (-)** *(+aniso 2× + cirrus + ombres eau)* |
+| **`ULTRA` S2 / S3 (`aniso 4×`, 3-taps)** | FPS / Burst S3 | `↑` / `↓` | `41.1` / `34.3` (`5.88 ms`) | `40.7` / `34.7` (`5.82 ms`) | `-0.4` / `+0.4` | **Neutre (=)** |
+
+**Matrice complète `5×6` (`task perf:matrix`, `2026-12-08T12-38-45-820Z` `11d2d52` vs baseline `2026-11-30T20-31-13-107Z` `b54cb33` — cumul Lot A/B/C + Three.js `0.187` + Pyro PBR + Reflets 360° + Nuages 2.5D, trace `2500 ms` identiques)** :
+
+| Preset (`6` stages moy.) | Métrique | Sens | Avant (`b54cb33`) | Après (`11d2d52`) | Delta | Verdict |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **`MOBILE`** | FPS / `1%L` / Sim ms | `↑` / `↑` / `↓` | `114.5` / `60.0` / `0.71 ms` | `107.8` / `47.4` / `0.53 ms` | `-6.7` / `-12.6` / `-0.18 ms` | **Légère baisse (-)** *(pic B2 `88.3` à `37.3 °C`, S1/S2/B3 `113–116 FPS`)* |
+| **`PERFORMANCE`** | FPS / `1%L` | `↑` | `109.3` / `50.0` | `105.8` / **`53.2`** | `-3.5` / `+3.2` | **Légère baisse (-)** FPS / **Progression (+)** `1%L` |
+| **`BALANCED`** | FPS / Sim ms | `↑` / `↓` | `91.4` / `0.84 ms` | **`91.7`** / **`0.71 ms`** | `+0.3` / `-0.13 ms` | **Neutre (=)** |
+| **`HIGH`** | FPS / `1%L` / Sim ms | `↑` / `↑` / `↓` | `78.6` / `31.9` / `1.17 ms` | **`80.0`** / **`38.3`** / **`0.77 ms`** | `+1.5` / `+6.4` / `-0.40 ms` | **Progression (+)** |
+| **`ULTRA`** | FPS / `1%L` / Sim ms | `↑` / `↑` / `↓` | `44.7` / `17.4` / `2.20 ms` | **`55.0`** / **`23.1`** / **`1.06 ms`** | **`+10.4`** / `+5.7` / `-1.14 ms` | **Progression (+)** |
+| **Trace Chrome (`/s`)** | `mainThreadTimelineMs/s` / `gpuRasterMs/s` | `↓` | `1497.9` / `74.0 ms/s` | **`1047.0`** / **`15.1 ms/s`** | `-30.1 %` / `-79.6 %` | **Progression (+)** |
+
 ---
 
 ## 6. Conséquences & Limites Connues
@@ -137,7 +159,7 @@ Adopter une architecture **Panoramique Photographique 2.5D Double-Couche Seamles
 - **Compromis assumé** :
   - Les nuages sont projetés sur le dôme infini (parallaxe angulaire 2.5D entre deux bandes), donc le joueur ne peut pas traverser physiquement un nuage. Ce compromis est optimal pour les secteurs S1–S3 de rail-shooter à basse altitude. Si un futur Secteur 4 haute altitude / dogfight dans les nuages voit le jour, des volumes localisés ou un raymarcher couplé à un vrai TAA pourront compléter ce socle.
 - **Suivi matériel & Pistes Lot 2** :
-  - Exécuter `task perf:matrix` sur **Redmi Note 13 Pro+ 5G (`com.brave.browser` 120 Hz)** dès reconnexion ADB pour archiver la confirmation matérielle mobile dans `benchmarks/`.
+  - Validation mobile terrain **archivée** (`benchmarks/runs/2026-12-08T12-38-45-820Z_23090RA98G_iron-bastion-matrix-auto/`) sur **Redmi Note 13 Pro+ 5G (`com.brave.browser` `120 Hz`)**, avec vérification visuelle des nuages 2.5D dans les 6 faces du cubemap `shipReflections` (`?shipReflDebug=2`).
   - **Lot 2 (améliorations visuelles ultérieures)** : ré-auteuring de la Bande 1 (deck médian à cœurs cumulus opaques plus sculptés), rééquilibrage de densité azimutale sur 360° (pour le Mode Photo) et couplage direct des ombres océan par échantillonnage alpha du panorama projeté selon `SUN_DIR`.
 
 ---
