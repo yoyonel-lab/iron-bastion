@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.10.1] - 2026-12-08
+
+### Performance
+
+- **boot,ci**: precompute boss/arwing SSOT hitboxes, accelerate procedural textures, time-slice audio prewarm, and add CI boot regression gates (#59) (`d11d61d`)
 ## [0.10.0] - 2026-12-08
 
 ### Features
