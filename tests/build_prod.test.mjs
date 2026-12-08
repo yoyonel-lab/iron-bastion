@@ -13,6 +13,7 @@ import {
   rewriteIndexHtml,
 } from '../scripts/lib/build_prod_helpers.mjs';
 import { buildProd } from '../scripts/build_prod.mjs';
+import { auditBootBudgets } from '../scripts/check_boot_budgets.mjs';
 
 describe('build_prod_helpers', () => {
   it('computes deterministic short SHA-256 content hashes', () => {
@@ -187,5 +188,8 @@ describe('buildProd end-to-end', () => {
     const htaccess = fs.readFileSync(path.join(distDir, '.htaccess'), 'utf8');
     assert.ok(htaccess.includes('max-age=31536000, immutable'));
     assert.ok(htaccess.includes('AddEncoding br .br'));
+
+    const budgetAudit = auditBootBudgets({ checkDist: true });
+    assert.equal(budgetAudit.ok, true, `Boot budget gate failed: ${budgetAudit.failures.join('; ')}`);
   });
 });

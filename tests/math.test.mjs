@@ -11,6 +11,7 @@ import {
   perlin1D,
   tileNoise2D,
   tileFbm2D,
+  buildTileFbm2DField,
 } from '../src/core/math.js';
 
 test('FIXED_DT and SUN_DIR invariants', () => {
@@ -57,4 +58,13 @@ test('perlin1D, tileNoise2D, and tileFbm2D are periodic and bounded', () => {
   assert.ok(Math.abs(tileNoise2D(0.3, 0.7, 4) - tileNoise2D(4.3, 4.7, 4)) < 1e-9);
   const fbm = tileFbm2D(0.25, 0.5, 4, 4);
   assert.ok(fbm >= 0 && fbm <= 1);
+
+  const grid = buildTileFbm2DField(32, 6, 3, 0.19, 0.31);
+  assert.equal(grid.length, 32 * 32);
+  for (let y = 0; y < 32; y += 5) {
+    for (let x = 0; x < 32; x += 5) {
+      const ref = tileFbm2D(x / 32 + 0.19, y / 32 + 0.31, 6, 3);
+      assert.ok(Math.abs(grid[y * 32 + x] - ref) < 1e-6);
+    }
+  }
 });

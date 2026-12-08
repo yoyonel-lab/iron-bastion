@@ -5,9 +5,131 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { getFreePort, sleep } from './cdp.mjs';
 
+const DEFAULT_TEST_URL_PATTERNS = ['127.0.0.1:', 'index.html', 'bootprof=', 'replay='];
+
 export function adbCmd(serial, args) {
   const full = serial ? ['-s', serial, ...args] : args;
   return execFileSync('adb', full, { encoding: 'utf8', timeout: 20000 }).trim();
+}
+
+export const adb = adbCmd;
+
+export async function fetchWithTimeout(url, timeoutMs = 4000) {
+  return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+}
+
+export async function fetchJsonTimeout(url, timeoutMs = 4000) {
+  const res = await fetchWithTimeout(url, timeoutMs);
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+  return res.json();
+}
+
+export function discoverDevToolsSockets(serial, preferredSocket = 'chrome_devtools_remote') {
+  const sockets = new Set();
+  if (preferredSocket) sockets.add(preferredSocket);
+  try {
+    const raw = adbCmd(serial, ['shell', 'cat /proc/net/unix']);
+    for (const m of raw.matchAll(/@(chrome_devtools_remote[^\s]*)/g)) {
+      if (m[1]) sockets.add(m[1]);
+    }
+  } catch {
+    // Fallback to preferredSocket only
+  }
+  return [...sockets];
+}
+
+export function isTestTabUrl(url, extraPatterns = []) {
+  if (!url) return false;
+  const patterns = extraPatterns.length
+    ? [...DEFAULT_TEST_URL_PATTERNS, ...extraPatterns]
+    : DEFAULT_TEST_URL_PATTERNS;
+  return patterns.some((p) => p && url.includes(p));
+}
+
+export async function closeStaleTabsOnPort(cdpPort, extraPatterns = []) {
+  let closed = 0;
+  try {
+    const pages = await fetchJsonTimeout(`http://127.0.0.1:${cdpPort}/json`, 3000);
+    for (const p of pages) {
+      if (p.type === 'page' && isTestTabUrl(p.url, extraPatterns)) {
+        await fetchWithTimeout(`http://127.0.0.1:${cdpPort}/json/close/${p.id}`, 2500).catch(() => {});
+        closed++;
+      }
+    }
+    if (closed > 0) await sleep(200);
+  } catch {
+    // Socket may be closed or inactive
+  }
+  return closed;
+}
+
+export async function closeAllStaleAndroidTabs(
+  serial,
+  { extraPatterns = [], preferredSocket = 'chrome_devtools_remote' } = {}
+) {
+  const sockets = discoverDevToolsSockets(serial, preferredSocket);
+  let totalClosed = 0;
+  for (const sock of sockets) {
+    const tmpPort = await getFreePort();
+    try {
+      adbCmd(serial, ['forward', `tcp:${tmpPort}`, `localabstract:${sock}`]);
+      totalClosed += await closeStaleTabsOnPort(tmpPort, extraPatterns);
+    } catch {
+      // Ignore unreachable sockets
+    } finally {
+      try {
+        adbCmd(serial, ['forward', '--remove', `tcp:${tmpPort}`]);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+  return totalClosed;
+}
+
+export function launchAndroidBrowser(serial, browserPkg, url) {
+  const quotedUrl = `'${url.replace(/'/g, "'\\''")}'`;
+  let comp = '';
+  try {
+    comp = resolveBrowserActivity(serial, browserPkg);
+  } catch {
+    // Fallback to package name
+  }
+  const args = ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', quotedUrl];
+  if (comp.startsWith(`${browserPkg}/`)) args.push('-n', comp);
+  else args.push(browserPkg);
+  adbCmd(serial, args);
+}
+
+export function cleanupAdbTunnels(serial, { forwardPorts = [], reversePorts = [] } = {}) {
+  for (const p of reversePorts) {
+    if (!p) continue;
+    try {
+      adbCmd(serial, ['reverse', '--remove', `tcp:${p}`]);
+    } catch {
+      // Ignore already removed
+    }
+  }
+  for (const p of forwardPorts) {
+    if (!p) continue;
+    try {
+      adbCmd(serial, ['forward', '--remove', `tcp:${p}`]);
+    } catch {
+      // Ignore already removed
+    }
+  }
+}
+
+export function restoreAndroidRotation(serial) {
+  try {
+    adbCmd(serial, ['shell', 'wm', 'user-rotation', 'free']);
+  } catch {
+    try {
+      adbCmd(serial, ['shell', 'wm', 'set-user-rotation', 'free']);
+    } catch {
+      // Ignore
+    }
+  }
 }
 
 export function detectAdbSerial(explicit) {

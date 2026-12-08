@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { attachBossAutoHitboxes } from './bossHitboxes.js';
+import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
@@ -244,7 +244,7 @@ export function createIronBastionBoss(mats) {
     coreMaxHp: 260,
     coreFireTimer: 1.5,
     sinkTimer: 0,
+    autoHitboxes: BOSS_AUTO_HITBOXES.ironBastion,
   };
-  attachBossAutoHitboxes(boss);
   return boss;
 }

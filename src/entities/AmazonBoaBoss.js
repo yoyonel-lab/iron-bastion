@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
-import { attachBossAutoHitboxes } from './bossHitboxes.js';
+import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeAssemblyVertexAO, bakeGroupVertexAO } from '../graphics/aoBaker.js';
@@ -469,6 +469,6 @@ export function createAmazonBoaBoss(mats) {
   };
 
   stepBoaKinematics(boa, 0, null, 0);
-  attachBossAutoHitboxes(boa);
+  boa.autoHitboxes = BOSS_AUTO_HITBOXES.amazonBoa;
   return boa;
 }

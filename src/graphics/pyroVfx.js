@@ -167,12 +167,23 @@ const OCTAGON_RING = Object.freeze([
 ]);
 
 /** Deterministic integer hash in [0, 1) with strict periodic wrapping for seamless tileable textures. */
-function tileHash2D(ix, iy, period) {
-  const x = ((ix % period) + period) % period;
-  const y = ((iy % period) + period) % period;
-  let h = (x * 374761393 + y * 668265263) ^ 0x5bf03635;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+const _pyroHashLuts = [];
+
+function getPyroHashLut(period) {
+  let lut = _pyroHashLuts[period];
+  if (lut) return lut;
+  lut = new Float32Array(period * period);
+  for (let y = 0; y < period; y++) {
+    const row = y * period;
+    const hy = y * 668265263;
+    for (let x = 0; x < period; x++) {
+      let h = (x * 374761393 + hy) ^ 0x5bf03635;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      lut[row + x] = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    }
+  }
+  _pyroHashLuts[period] = lut;
+  return lut;
 }
 
 function periodicValueNoise(u, v, period) {
@@ -184,10 +195,18 @@ function periodicValueNoise(u, v, period) {
   const fy = y - iy;
   const sx = fx * fx * (3 - 2 * fx);
   const sy = fy * fy * (3 - 2 * fy);
-  const a = tileHash2D(ix, iy, period);
-  const b = tileHash2D(ix + 1, iy, period);
-  const c = tileHash2D(ix, iy + 1, period);
-  const d = tileHash2D(ix + 1, iy + 1, period);
+  const mask = period - 1;
+  const x0 = ix & mask;
+  const y0 = iy & mask;
+  const x1 = (x0 + 1) & mask;
+  const y1 = (y0 + 1) & mask;
+  const lut = getPyroHashLut(period);
+  const row0 = y0 * period;
+  const row1 = y1 * period;
+  const a = lut[row0 + x0];
+  const b = lut[row0 + x1];
+  const c = lut[row1 + x0];
+  const d = lut[row1 + x1];
   return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
 }
 
@@ -228,13 +247,13 @@ export function createPyroOctagonGeometry() {
 }
 
 const CUMULUS_LOBES = Object.freeze([
-  [0.0, 0.0, 0.62, 1.0],
-  [0.24, 0.14, 0.44, 0.82],
-  [-0.26, 0.16, 0.42, 0.8],
-  [0.18, -0.22, 0.43, 0.78],
-  [-0.22, -0.18, 0.45, 0.8],
-  [0.05, 0.28, 0.36, 0.72],
-  [-0.08, -0.26, 0.38, 0.7],
+  [0.0, 0.0, 0.62 * 0.62, 1 / (0.62 * 0.62), 1.0],
+  [0.24, 0.14, 0.44 * 0.44, 1 / (0.44 * 0.44), 0.82],
+  [-0.26, 0.16, 0.42 * 0.42, 1 / (0.42 * 0.42), 0.8],
+  [0.18, -0.22, 0.43 * 0.43, 1 / (0.43 * 0.43), 0.78],
+  [-0.22, -0.18, 0.45 * 0.45, 1 / (0.45 * 0.45), 0.8],
+  [0.05, 0.28, 0.36 * 0.36, 1 / (0.36 * 0.36), 0.72],
+  [-0.08, -0.26, 0.38 * 0.38, 1 / (0.38 * 0.38), 0.7],
 ]);
 
 /**
@@ -243,33 +262,41 @@ const CUMULUS_LOBES = Object.freeze([
  */
 export function createPyroCloudTexture(size = 128) {
   const data = new Uint8Array(size * size * 4);
+  const invSize = 1 / size;
   for (let y = 0; y < size; y++) {
-    const ny = (y + 0.5) / size;
+    const ny = (y + 0.5) * invSize;
     const py = ny * 2 - 1;
+    const py2 = py * py;
+    const fbmV = ny * 1.15 + 0.29;
+    const rowOff = y * size * 4;
     for (let x = 0; x < size; x++) {
-      const nx = (x + 0.5) / size;
+      const nx = (x + 0.5) * invSize;
       const px = nx * 2 - 1;
-      const r = Math.hypot(px, py);
+      const r2 = px * px + py2;
+      const r = Math.sqrt(r2);
       let lobeDensity = 0;
       for (let l = 0; l < CUMULUS_LOBES.length; l++) {
-        const [cx, cy, rad, w] = CUMULUS_LOBES[l];
-        const d = Math.hypot(px - cx, py - cy) / rad;
-        if (d < 1.0) {
-          const s = 1 - d * d;
-          lobeDensity = Math.max(lobeDensity, s * s * w);
+        const lobe = CUMULUS_LOBES[l];
+        const dx = px - lobe[0];
+        const dy = py - lobe[1];
+        const d2 = dx * dx + dy * dy;
+        if (d2 < lobe[2]) {
+          const s = 1 - d2 * lobe[3];
+          const val = s * s * lobe[4];
+          if (val > lobeDensity) lobeDensity = val;
         }
       }
-      const fbm = evalTileableFbm4(nx * 1.15 + 0.13, ny * 1.15 + 0.29);
+      const fbm = evalTileableFbm4(nx * 1.15 + 0.13, fbmV);
       const borderFade = clamp((0.92 - r) / 0.32, 0, 1);
       const borderSmooth = borderFade * borderFade * (3 - 2 * borderFade);
-      const radialSoft = Math.max(0, 1 - r * r * 1.15);
+      const radialSoft = Math.max(0, 1 - r2 * 1.15);
       const alpha = clamp(
         (lobeDensity * (0.55 + fbm * 0.58) + radialSoft * (0.38 + fbm * 0.25)) * borderSmooth,
         0,
         1
       );
       const shade = Math.round(clamp(0.84 + fbm * 0.16, 0.82, 1.0) * 255);
-      const idx = (y * size + x) * 4;
+      const idx = rowOff + x * 4;
       data[idx] = shade;
       data[idx + 1] = shade;
       data[idx + 2] = shade;
