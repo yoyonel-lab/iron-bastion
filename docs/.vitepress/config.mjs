@@ -1,9 +1,58 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
 import { collectBuildVersion } from '../../scripts/lib/build_version.mjs';
 
+const DOCS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = path.resolve(DOCS_ROOT, '..');
+const GITHUB_REPO_URL = 'https://github.com/yoyonel-lab/iron-bastion';
+
 const buildVer = collectBuildVersion({ env: process.env.CI ? 'ci' : 'local' });
 const navVersionLabel = `v${buildVer.version}${buildVer.commitShort ? ` · ${buildVer.commitShort}` : ''}`;
+const githubRef =
+  process.env.DOCS_GITHUB_REF ||
+  process.env.GITHUB_HEAD_REF ||
+  (process.env.GITHUB_REF_NAME && !process.env.GITHUB_REF_NAME.endsWith('/merge')
+    ? process.env.GITHUB_REF_NAME
+    : '') ||
+  (buildVer.branch && buildVer.branch !== 'HEAD' ? buildVer.branch : 'main');
+
+/**
+ * Rewrites relative Markdown links that escape `docs/` (e.g. `../../src/...`, `../../scripts/...`)
+ * into valid GitHub blob/tree URLs so VitePress never serves 404s for repository source links
+ * while Markdown files keep clean IDE/GitHub relative paths.
+ */
+function rewriteRepoSourceLinks(md) {
+  const rewriteTokens = (tokens, docDir) => {
+    for (const token of tokens) {
+      if (token.children) rewriteTokens(token.children, docDir);
+      if (token.type !== 'link_open') continue;
+      const href = token.attrGet('href');
+      if (!href || /^(https?:|mailto:|tel:|#|\/)/i.test(href)) continue;
+      const [rawPath, ...hashParts] = href.split('#');
+      const cleanPath = rawPath.split('?')[0];
+      if (!cleanPath || !cleanPath.startsWith('..')) continue;
+      const resolved = path.resolve(docDir, cleanPath);
+      const relToDocs = path.relative(DOCS_ROOT, resolved);
+      if (!relToDocs.startsWith('..')) continue;
+      const relToRepo = path.relative(REPO_ROOT, resolved);
+      if (!relToRepo || relToRepo.startsWith('..')) continue;
+      const isDir = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory();
+      const kind = isDir ? 'tree' : 'blob';
+      const suffix = hashParts.length ? `#${hashParts.join('#')}` : '';
+      const webPath = relToRepo.split(path.sep).join('/');
+      token.attrSet('href', `${GITHUB_REPO_URL}/${kind}/${githubRef}/${webPath}${suffix}`);
+    }
+  };
+
+  md.core.ruler.after('inline', 'rewrite_repo_source_links', (state) => {
+    const filePath = state.env?.realPath || state.env?.path;
+    if (!filePath) return;
+    rewriteTokens(state.tokens, path.dirname(filePath));
+  });
+}
 
 export default withMermaid(
   defineConfig({
@@ -14,6 +63,9 @@ export default withMermaid(
     cleanUrls: true,
     markdown: {
       math: true,
+      config(md) {
+        rewriteRepoSourceLinks(md);
+      },
     },
     head: [
       [
@@ -115,7 +167,10 @@ export default withMermaid(
             },
             { text: 'Optimisation Réflexions Eau S3 (A/B)', link: '/explanation/reflexions-eau-s3-optimisation' },
             { text: 'Reflets 360° Arwing & Vues Debug', link: '/explanation/reflexions-vaisseau-360' },
-            { text: 'Comparaison : Réflexions Eau vs Vaisseau', link: '/explanation/comparaison-reflexions-eau-vs-vaisseau' },
+            {
+              text: 'Comparaison : Réflexions Eau vs Vaisseau',
+              link: '/explanation/comparaison-reflexions-eau-vs-vaisseau',
+            },
             { text: 'Mémoire, Batching & Pools', link: '/explanation/memoire-et-pools' },
             { text: 'Moteur Audio Procédural', link: '/explanation/moteur-audio-procedural' },
             { text: 'Architecture Perf Mobile', link: '/explanation/architecture-perf-mobile' },
