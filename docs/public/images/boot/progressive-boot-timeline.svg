@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 430" width="1100" height="430" role="img" aria-labelledby="t5 d5">
+  <title id="t5">Démarrage Progressif, Compilation Shaders en 2 Vagues et Isolation Attract-Mode</title>
+  <desc id="d5">Frise horizontale du démarrage progressif d'Iron Bastion : splash screen inline HTML/CSS et 42 modulepreload, génération LUT zéro-alloc de createGraphicEngine, 1ère frame WebGL2 TTI avec 33 à 43 shaders visibles et Attract-Mode silencieux, puis précompilation asynchrone Vague 2 à +250 ms et interruption joueur à 0 ms.</desc>
+  <defs>
+    <linearGradient id="bg5" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="b-cy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="b-vi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#a855f7"/>
+    </marker>
+    <marker id="b-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#34d399"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif; }
+      .mono { font-family: DejaVu Sans Mono, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="2" y="2" width="1096" height="426" rx="16" fill="url(#bg5)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="28" y="36" class="sans" font-size="18" font-weight="700" fill="#f1f5f9">Démarrage Progressif — Splash Inline, Compilation 2 Vagues &amp; Attract-Mode</text>
+  <text x="28" y="56" class="sans" font-size="12.5" fill="#94a3b8">Zéro changement visuel · 145 modulepreload auto-sync · -55 % à -65 % CPU boot · Interruption joueur propre à 0 ms</text>
+
+  <!-- ==================== PHASE 1 : SPLASH & PRELOAD ==================== -->
+  <rect x="24" y="74" width="246" height="214" rx="14" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="38" y="88" width="218" height="26" rx="7" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="147" y="105" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#7dd3fc">1. SPLASH &amp; PRELOAD</text>
+
+  <rect x="38" y="124" width="218" height="46" rx="8" fill="#0c2438" stroke="#38bdf8" stroke-opacity="0.7"/>
+  <text x="50" y="142" class="mono" font-size="10.5" font-weight="700" fill="#7dd3fc">#splash-screen inline</text>
+  <text x="50" y="159" class="mono" font-size="10" fill="#cbd5e1">&lt; 170 ms PC · &lt; 380 ms Redmi</text>
+
+  <rect x="38" y="180" width="218" height="94" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="50" y="198" class="mono" font-size="10" font-weight="700" fill="#f1f5f9">index.html (&lt;head&gt;)</text>
+  <text x="50" y="216" class="sans" font-size="10" fill="#cbd5e1">• importmap statique (0 HEAD)</text>
+  <text x="50" y="233" class="sans" font-size="10" fill="#cbd5e1">• 145 &lt;link rel="modulepreload"&gt;</text>
+  <text x="50" y="250" class="sans" font-size="10" fill="#6ee7b7">• Prefetch campaign.ibr2</text>
+  <text x="50" y="264" class="mono" font-size="9.5" fill="#94a3b8">  (17,9 KiB gzip natif)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="270" y1="181" x2="290" y2="181" stroke="#38bdf8" stroke-width="2" marker-end="url(#b-cy)"/>
+
+  <!-- ==================== PHASE 2 : ENGINE & LUT ==================== -->
+  <rect x="292" y="74" width="246" height="214" rx="14" fill="#111b2e" stroke="#a855f7" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="306" y="88" width="218" height="26" rx="7" fill="#09111f" stroke="#a855f7" stroke-opacity="0.45"/>
+  <text x="415" y="105" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#d8b4fe">2. ENGINE &amp; LUT</text>
+
+  <rect x="306" y="124" width="218" height="46" rx="8" fill="#1e1535" stroke="#a855f7" stroke-opacity="0.65"/>
+  <text x="318" y="142" class="mono" font-size="10.5" font-weight="700" fill="#e9d5ff">createGraphicEngine()</text>
+  <text x="318" y="159" class="mono" font-size="10" fill="#6ee7b7">-64.8 % PC · -48.5 % Redmi</text>
+
+  <rect x="306" y="180" width="218" height="94" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="318" y="198" class="sans" font-size="10.5" font-weight="700" fill="#f1f5f9">Tables Float32 Zéro-Alloc</text>
+  <text x="318" y="216" class="sans" font-size="10" fill="#cbd5e1">• Nuages LUT (512 PC / 256 MOB)</text>
+  <text x="318" y="232" class="mono" font-size="9.5" fill="#6ee7b7">  -500 à -545 ms (ISO bit-à-bit)</text>
+  <text x="318" y="249" class="sans" font-size="10" fill="#cbd5e1">• tileNoise2D + Horizon 360°</text>
+  <text x="318" y="264" class="mono" font-size="9.5" fill="#6ee7b7">  -250 à -450 ms (0 alloc RGB)</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="538" y1="181" x2="558" y2="181" stroke="#a855f7" stroke-width="2" marker-end="url(#b-vi)"/>
+
+  <!-- ==================== PHASE 3 : FRAME 1 / TTI ==================== -->
+  <rect x="560" y="74" width="246" height="214" rx="14" fill="#111b2e" stroke="#34d399" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="574" y="88" width="218" height="26" rx="7" fill="#09111f" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="683" y="105" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#6ee7b7">3. FRAME 1 (TTI)</text>
+
+  <rect x="574" y="124" width="218" height="46" rx="8" fill="#064e3b" stroke="#34d399"/>
+  <text x="586" y="142" class="mono" font-size="10.5" font-weight="700" fill="#ecfdf5">Vague 1 : 33–43 shaders</text>
+  <text x="586" y="159" class="mono" font-size="10" fill="#a7f3d0">vs 95 avant (-54.7 % à -61.2 %)</text>
+
+  <rect x="574" y="180" width="218" height="94" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="586" y="198" class="mono" font-size="10" font-weight="700" fill="#f1f5f9">buildWorldEntities()</text>
+  <text x="586" y="216" class="sans" font-size="10" fill="#cbd5e1">• S2/S3 &amp; Boss masqués au boot</text>
+  <text x="586" y="233" class="sans" font-size="10" fill="#cbd5e1">• 1ère Frame WebGL2 + Menu</text>
+  <text x="586" y="250" class="sans" font-size="10" fill="#7dd3fc">• Attract-Mode campaign.ibr2</text>
+  <text x="586" y="264" class="mono" font-size="9.5" fill="#94a3b8">  en boucle derrière le blur</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="806" y1="181" x2="826" y2="181" stroke="#34d399" stroke-width="2" marker-end="url(#b-em)"/>
+
+  <!-- ==================== PHASE 4 : WAVE 2 ASYNC ==================== -->
+  <rect x="828" y="74" width="248" height="214" rx="14" fill="#111b2e" stroke="#f59e0b" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="842" y="88" width="220" height="26" rx="7" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.45"/>
+  <text x="952" y="105" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#fde68a">4. VAGUE 2 (+250 ms)</text>
+
+  <rect x="842" y="124" width="220" height="46" rx="8" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.6"/>
+  <text x="854" y="142" class="mono" font-size="10" font-weight="700" fill="#fde68a">expandUniqueMaterialTargets</text>
+  <text x="854" y="159" class="sans" font-size="10" fill="#cbd5e1">Feuilles dédupliquées (S2/S3/Boss)</text>
+
+  <rect x="842" y="180" width="220" height="94" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="854" y="198" class="sans" font-size="10.5" font-weight="700" fill="#f1f5f9">Pacing rAF Anti-Stutter</text>
+  <text x="854" y="216" class="sans" font-size="10" fill="#cbd5e1">• KHR_parallel : compileAsync</text>
+  <text x="854" y="233" class="sans" font-size="10" fill="#cbd5e1">• Fallback : 2/frame PC · 1/2f MOB</text>
+  <text x="854" y="250" class="sans" font-size="10" fill="#6ee7b7">• Pré-chauffe S2/S3 en fond</text>
+  <text x="854" y="264" class="mono" font-size="9.5" fill="#94a3b8">  (détails B1→B4 en §2)</text>
+
+  <!-- ==================== BOTTOM STRIP : ATTRACT ISOLATION & 0ms CUT ==================== -->
+  <rect x="24" y="304" width="514" height="104" rx="12" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="40" y="325" class="sans" font-size="11.5" font-weight="700" fill="#7dd3fc">Isolation Attract-Mode Silencieux (state.attractMode = true)</text>
+  <text x="40" y="345" class="sans" font-size="10.5" fill="#cbd5e1">• outboxConsumer.js filtre audio, haptique, comms, HUD, vignette et voiles de transition</text>
+  <text x="40" y="363" class="sans" font-size="10.5" fill="#cbd5e1">• loop.js saute hud.updateHud() ; seuls PostFX 3D et brouillard restent actifs</text>
+  <text x="40" y="381" class="mono" font-size="10" fill="#94a3b8">Résultat : fond animé 60 FPS derrière le menu blurré sans fuite sonore ni UI</text>
+
+  <rect x="560" y="304" width="516" height="104" rx="12" fill="#09111f" stroke="#34d399" stroke-opacity="0.5"/>
+  <text x="576" y="325" class="sans" font-size="11.5" font-weight="700" fill="#6ee7b7">Interruption Joueur Propre à 0 ms (#btn-play · 1–6 · Enter · Start)</text>
+  <text x="576" y="345" class="sans" font-size="10.5" fill="#cbd5e1">• replay.stopReplay() avant rawStartMission() : reset padX/Y/boost/brake/fire/keys</text>
+  <text x="576" y="363" class="sans" font-size="10.5" fill="#cbd5e1">• Restaure state.rng = null &amp; autoFire (zéro drift résiduel sur le manche)</text>
+  <text x="576" y="381" class="mono" font-size="10" fill="#a7f3d0">• sector.resetAllCorridorScenery() replace S1/S2/S3 à l'origine exacte</text>
+</svg>

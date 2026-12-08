@@ -2,7 +2,7 @@
 
 Cette page détaille **sans boîte noire** comment est conçu le bot qui génère les replays 100 % (`replays/*.ibr2`) : son arbre de décision à chaque tick `60 Hz`, son contrat moteur, ses limites réelles (**perception vs actuation**), l'analyse d'un cas concret observé en jeu (Boss Secteur 1) et la méthode d'exploration des solutions.
 
-> Pour la parité bit-à-bit, le PRNG isolé et le démarrage progressif / Attract-Mode, consulter [Replays 100 % & Démarrage Progressif](replays-et-demarrage-progressif.md).
+> Pour la parité bit-à-bit, le PRNG isolé et le cloud `MY REPLAYS`, consulter [Replays 100 % Humains & Cloud](replays-100-humains.md) ; pour le démarrage progressif et l'Attract-Mode, voir [Démarrage Progressif & Audit Boot](demarrage-progressif-et-boot.md).
 
 ---
 

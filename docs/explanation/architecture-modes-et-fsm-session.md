@@ -10,7 +10,7 @@ Cette page documente **de manière factuelle et sans vernis** :
 
 ## 1. Synthèse des Suites Replay Réalisées (Diátaxis)
 
-Le chantier Replay a été construit en 5 étapes incrémentales documentées à travers les 4 quadrants Diátaxis ([ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md), [Contrôles & Lecteur](../how-to/controles-et-entrees.md), [Commandes Taskfile](../reference/commandes-taskfile.md), [Replays 100 % & Démarrage](./replays-et-demarrage-progressif.md)) :
+Le chantier Replay a été construit en 5 étapes incrémentales documentées à travers les 4 quadrants Diátaxis ([ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md), [Contrôles & Lecteur](../how-to/controles-et-entrees.md), [Commandes Taskfile](../reference/commandes-taskfile.md), [Replays 100 % Humains & Cloud](./replays-100-humains.md)) :
 
 | Étape | Portée livrée | Preuve empirique obtenue | Modules clés |
 | :--- | :--- | :--- | :--- |
