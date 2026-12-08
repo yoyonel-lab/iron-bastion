@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.10.0] - 2026-12-08
+
+### Features
+
+- **graphics**: 2.5D dual-layer seamless 360° panoramic sky clouds (sky-dome-360-v3) + ADR-0016 (#57) (`6e42da2`)
 ## [0.9.0] - 2026-12-06
 
 ### Features
