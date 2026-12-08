@@ -52,6 +52,7 @@ export function setupImageLightbox() {
 
   let dragging = false;
   let dragMoved = false;
+  let userInteracted = false;
   let dragStartX = 0;
   let dragStartY = 0;
   let dragOrigTx = 0;
@@ -77,6 +78,7 @@ export function setupImageLightbox() {
 
   function zoomAroundPoint(nextScale, clientX, clientY) {
     if (!viewportEl) return;
+    userInteracted = true;
     const rect = viewportEl.getBoundingClientRect();
     const clamped = clamp(nextScale, MIN_SCALE, MAX_SCALE);
     const px = clientX - rect.left;
@@ -247,14 +249,16 @@ export function setupImageLightbox() {
     const item = gallery[activeIdx];
     if (!item || !imgEl) return;
     const src = item.currentSrc || item.src;
-    imgEl.onload = () => {
+    userInteracted = false;
+    const syncDimensionsAndFit = () => {
       const dim = resolveIntrinsicSize(imgEl, item);
       natW = dim.w;
       natH = dim.h;
       imgEl.style.width = `${natW}px`;
       imgEl.style.height = `${natH}px`;
-      resetFit();
+      if (!userInteracted) resetFit();
     };
+    imgEl.onload = syncDimensionsAndFit;
     imgEl.src = src;
     imgEl.alt = item.alt || '';
     captionEl.textContent = item.alt || item.title || '';
@@ -262,14 +266,7 @@ export function setupImageLightbox() {
     const multi = gallery.length > 1;
     prevBtn.style.display = multi ? '' : 'none';
     nextBtn.style.display = multi ? '' : 'none';
-    if (imgEl.complete) {
-      const dim = resolveIntrinsicSize(imgEl, item);
-      natW = dim.w;
-      natH = dim.h;
-      imgEl.style.width = `${natW}px`;
-      imgEl.style.height = `${natH}px`;
-      window.requestAnimationFrame(resetFit);
-    }
+    syncDimensionsAndFit();
   }
 
   function open(targetImg) {
