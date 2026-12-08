@@ -63,10 +63,12 @@ jobs:
           task test:gameplay:feasibility
           task replay:check
 
-      - name: Verify ST4D dynamic constants manifest & prebaked GI SSOT hash sync
+      - name: Verify ST4D dynamic constants manifest, SSOT hitboxes, modulepreload & prebaked GI sync
         run: |
           task st4d:extract
           git diff --exit-code docs/data/st4d.constants.json
+          task hitboxes:check
+          task boot:preload:check
           task gi:bake:check
 
   qa-unit:
@@ -112,8 +114,10 @@ jobs:
       - name: Build & audit VitePress documentation bundle
         run: task doc:check
 
-      - name: Build production game bundle (Rolldown + pre-compressed .br/.gz)
-        run: task build:prod
+      - name: Build production game bundle (Rolldown + pre-compressed .br/.gz) & check boot budgets
+        run: |
+          task build:prod
+          task boot:budget
 
       - name: Upload built docs artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

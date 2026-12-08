@@ -26,7 +26,7 @@ import {
   createShipCompoundObb,
   setShipCompoundSpecs,
 } from '../src/core/hitboxes.js';
-import { SCENERY_HITBOX_PROFILES, SCENERY_BROADPHASE } from '../src/physics/entityHitboxes.js';
+import { BOSS_AUTO_HITBOXES, SCENERY_HITBOX_PROFILES, SCENERY_BROADPHASE } from '../src/physics/entityHitboxes.js';
 import { createHeadlessGame } from '../scripts/st4d/bootstrap.mjs';
 
 test('obbFitter: convexHull2D, polygonArea2D, and Rotating Calipers minAreaRect2D recover rotated rectangle', () => {
@@ -231,13 +231,24 @@ test('enemyHitboxes & sceneryHitboxes & bossHitboxes: zero drift vs SSOT and ful
     'SCENERY_BROADPHASE drifted from 3D prototypes — run `task hitboxes:sync`'
   );
 
-  // Boss auto-hitboxes cover all 3 bosses dynamically with zero errors
+  // Boss auto-hitboxes cover all 3 bosses dynamically with zero drift vs precomputed SSOT
   assert.equal(attachBossAutoHitboxes(null), null);
   const g = createHeadlessGame({ seed: 0x42 });
-  for (const b of [g.boss, g.canyonBoss, g.boaBoss]) {
+  const bossEntries = [
+    ['ironBastion', g.boss],
+    ['canyonGoliath', g.canyonBoss],
+    ['amazonBoa', g.boaBoss],
+  ];
+  for (const [key, b] of bossEntries) {
+    assert.equal(b.autoHitboxes, BOSS_AUTO_HITBOXES[key], `${key} should attach precomputed BOSS_AUTO_HITBOXES`);
     const ah = attachBossAutoHitboxes(b);
     assert.ok(ah && ah.core && ah.shutterL && ah.shutterR);
     assert.ok(ah.shieldGens.length >= 3 && ah.barbettes.length >= 4);
+    assert.deepEqual(
+      ah,
+      BOSS_AUTO_HITBOXES[key],
+      `BOSS_AUTO_HITBOXES.${key} drifted — run \`task hitboxes:sync\``
+    );
   }
   assert.ok(g.boss.autoHitboxes.armor.length >= 4);
   assert.ok(g.canyonBoss.autoHitboxes.armor.length >= 9);

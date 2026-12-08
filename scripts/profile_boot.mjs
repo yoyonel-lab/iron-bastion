@@ -33,8 +33,8 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 
-function startNoCacheServer(port) {
-  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port)], { cwd: ROOT, stdio: 'ignore' });
+function startNoCacheServer(port, serveDir = ROOT) {
+  return spawn('./scripts/serve.sh', ['127.0.0.1', String(port), serveDir], { cwd: ROOT, stdio: 'ignore' });
 }
 
 async function waitServerReady(port) {
@@ -174,6 +174,15 @@ const COLLECT_METRICS_EXPR = `(async () => {
       debugRequests: res.filter((r) => r.isDebug).length,
       debugKB: Number((res.filter((r) => r.isDebug).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
       lastResourceEndMs: round(Math.max(0, ...res.map((r) => r.end))),
+      lastPreTtiResourceEndMs: round(
+        Math.max(
+          0,
+          ...res
+            .filter((r) => typeof p.ttiPlayableMs !== 'number' || r.start <= p.ttiPlayableMs)
+            .map((r) => r.end)
+        )
+      ),
+      resources: res,
     },
     engine: {
       drawCalls: g?.renderer?.info?.render?.calls ?? null,
@@ -241,7 +250,9 @@ function summarizeFrames(frames, playClickedAtFrame) {
   const playF = typeof playClickedAtFrame === 'number' ? playClickedAtFrame : frames.length;
   const f0 = frames[0] || null;
   const prePlay = frames.filter((x) => x.f > 0 && x.f < playF);
+  const prePlayNoCdp = prePlay.filter((x) => x.f < playF - 1);
   const preSpikes = prePlay.filter((x) => x.dt >= 22);
+  const preSpikesNoCdp = prePlayNoCdp.filter((x) => x.dt >= 22);
   const playWindow = frames.filter((x) => x.f >= playF && x.f < playF + 4);
   const steady = frames.filter((x) => x.f >= playF + 4);
   const maxOf = (arr) => (arr.length ? Number(Math.max(...arr.map((x) => x.dt)).toFixed(1)) : 0);
@@ -253,7 +264,9 @@ function summarizeFrames(frames, playClickedAtFrame) {
     prePlayCount: prePlay.length,
     prePlaySpikes22: preSpikes.length,
     prePlaySpikes50: prePlay.filter((x) => x.dt >= 50).length,
+    prePlaySpikes50NoCdp: preSpikesNoCdp.filter((x) => x.dt >= 50).length,
     prePlayMaxDtMs: maxOf(prePlay),
+    prePlayMaxDtNoCdpMs: maxOf(prePlayNoCdp),
     playClickMaxDtMs: maxOf(playWindow),
     playClickProgsDelta:
       playWindow.length && playF > 0 ? playWindow[playWindow.length - 1].progs - frames[playF - 1].progs : 0,
@@ -344,7 +357,8 @@ async function runProfileFlow({ call, evalJS, target, warm, url, isReload, sampl
     warm,
     metrics,
     frameSummary: summarizeFrames(metrics.frames, metrics.probe.playClickedAtFrame),
-    hotspots: summarizeProfile(profRes.profile, false, 12),
+    hotspots: summarizeProfile(profRes.profile, false, 20),
+    hotspotsWithThree: summarizeProfile(profRes.profile, true, 16),
     playHotspots,
   };
 }
@@ -481,13 +495,13 @@ function printSummary(rep) {
     `GPU: ${m.gpu.renderer} | KHR_parallel=${m.gpu.kParallel} | preset=${m.gpu.preset} | canvas=${m.gpu.canvas?.join('x')} (dpr=${m.gpu.dpr})`
   );
   console.log(
-    `FCP=${m.paints['first-contentful-paint'] ?? '?'}ms | Splash=${m.probe.splashVisibleMs ?? '?'}ms | NetEnd=${m.network.lastResourceEndMs}ms (${m.network.totalRequests} req / ${m.network.preloadedCount} pre, ${m.network.totalKB} KB | three=${m.network.threeKB} bgm=${m.network.bgmDataKB} dbg=${m.network.debugKB}KB/${m.network.debugRequests}f)`
+    `FCP=${m.paints['first-contentful-paint'] ?? '?'}ms | Splash=${m.probe.splashVisibleMs ?? '?'}ms | NetEnd(preTTI)=${m.network.lastPreTtiResourceEndMs ?? '?'}ms / total=${m.network.lastResourceEndMs}ms (${m.network.totalRequests} req / ${m.network.preloadedCount} pre, ${m.network.totalKB} KB | three=${m.network.threeKB} bgm=${m.network.bgmDataKB} dbg=${m.network.debugKB}KB/${m.network.debugRequests}f)`
   );
   console.log(
     `Phases: gfx=${((bm.gfxEndMs ?? 0) - (bm.gfxStartMs ?? 0)).toFixed(1)}ms | world=${((bm.worldEndMs ?? 0) - (bm.worldStartMs ?? 0)).toFixed(1)}ms | TTI=${m.probe.ttiPlayableMs}ms | Wave2End=${bm.wave2CompileEndMs ?? '?'}ms`
   );
   console.log(
-    `Frames: f0=${fsSum.f0DtMs}ms (${fsSum.f0Progs}p, bake=${fsSum.f0BakeMs}ms) | PrePlay spikes>=22ms: ${fsSum.prePlaySpikes22} (>=50ms: ${fsSum.prePlaySpikes50}, max=${fsSum.prePlayMaxDtMs}ms) | PlayClick max=${fsSum.playClickMaxDtMs}ms (+${fsSum.playClickProgsDelta}p) | Steady avg=${fsSum.steadyAvgDtMs}ms max=${fsSum.steadyMaxDtMs}ms`
+    `Frames: f0=${fsSum.f0DtMs}ms (${fsSum.f0Progs}p, bake=${fsSum.f0BakeMs}ms) | PrePlay spikes>=22ms: ${fsSum.prePlaySpikes22} (>=50ms no-CDP: ${fsSum.prePlaySpikes50NoCdp}, max no-CDP=${fsSum.prePlayMaxDtNoCdpMs}ms) | PlayClick max=${fsSum.playClickMaxDtMs}ms (+${fsSum.playClickProgsDelta}p) | Steady avg=${fsSum.steadyAvgDtMs}ms max=${fsSum.steadyMaxDtMs}ms`
   );
   console.log(
     `GPU/VRAM: calls=${m.engine.drawCalls} progs=${m.engine.programs} geos=${m.engine.geometries} tex=${m.engine.textures} | VRAM(afterPlay)=${m.vram.afterPlay ? `${m.vram.afterPlay.totalMB}MB (RT ${m.vram.afterPlay.rtMB} + Tex ${m.vram.afterPlay.texMB} + Geo ${m.vram.afterPlay.geoMB})` : 'n/a'}`
@@ -508,6 +522,37 @@ function printSummary(rep) {
   }
 }
 
+function evaluateBootBudgets(rep, { isDist }) {
+  const { metrics: m, frameSummary: fsSum } = rep;
+  const bm = m.bootMarks || {};
+  const gfxMs = (bm.gfxEndMs ?? 0) - (bm.gfxStartMs ?? 0);
+  const worldMs = (bm.worldEndMs ?? 0) - (bm.worldStartMs ?? 0);
+  const isSwift = rep.target.includes('swiftshader');
+  const checks = [
+    ['debugRequests === 0', m.network.debugRequests === 0, `${m.network.debugRequests} debug reqs`],
+    ['playClickProgsDelta === 0', fsSum.playClickProgsDelta === 0, `+${fsSum.playClickProgsDelta}p on #btn-play`],
+    ['f0Progs <= 45', (fsSum.f0Progs ?? 999) <= 45, `f0Progs=${fsSum.f0Progs}`],
+  ];
+  if (!isSwift && rep.target.startsWith('desktop-')) {
+    const ttiCap = isDist ? 1200 : 2250;
+    const gfxCap = rep.warm ? 290 : 370;
+    const worldCap = rep.warm ? 175 : 210;
+    checks.push(
+      [`gfxMs <= ${gfxCap}`, gfxMs <= gfxCap, `gfx=${gfxMs.toFixed(1)}ms`],
+      [`worldMs <= ${worldCap}`, worldMs <= worldCap, `world=${worldMs.toFixed(1)}ms`],
+      [`TTI <= ${ttiCap}`, (m.probe.ttiPlayableMs ?? 9999) <= ttiCap, `TTI=${m.probe.ttiPlayableMs}ms`]
+    );
+    if (rep.warm) {
+      checks.push([
+        'prePlaySpikes50NoCdp === 0',
+        fsSum.prePlaySpikes50NoCdp === 0,
+        `spikes>=50ms(no-CDP)=${fsSum.prePlaySpikes50NoCdp}`,
+      ]);
+    }
+  }
+  return checks.filter(([, ok]) => !ok).map(([name, , detail]) => `${name} (${detail})`);
+}
+
 function parseCliArgs(argv) {
   const getVal = (flag) => {
     const idx = argv.indexOf(flag);
@@ -517,6 +562,8 @@ function parseCliArgs(argv) {
     useAdb: argv.includes('--adb') || argv.includes('--adb-only'),
     adbOnly: argv.includes('--adb-only'),
     warm: argv.includes('--warm'),
+    dist: argv.includes('--dist'),
+    checkBudgets: argv.includes('--check-budgets'),
     browser: getVal('--browser'),
     jsonOut: getVal('--json'),
   };
@@ -524,8 +571,12 @@ function parseCliArgs(argv) {
 
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
+  const serveDir = opts.dist ? path.join(ROOT, 'dist') : ROOT;
+  if (opts.dist && !fs.existsSync(path.join(serveDir, 'index.html'))) {
+    throw new Error('dist/index.html missing. Run `task build:prod` first.');
+  }
   const port = await getFreePort();
-  const srv = startNoCacheServer(port);
+  const srv = startNoCacheServer(port, serveDir);
   try {
     await waitServerReady(port);
     const reports = [];
@@ -533,6 +584,15 @@ async function main() {
     if (opts.useAdb) reports.push(await runAndroidProfile(port, opts.warm, opts.browser));
     for (const r of reports) printSummary(r);
     if (opts.jsonOut) fs.writeFileSync(opts.jsonOut, JSON.stringify(reports, null, 2));
+    if (opts.checkBudgets) {
+      const failures = reports.flatMap((r) => evaluateBootBudgets(r, { isDist: opts.dist }));
+      if (failures.length) {
+        console.error('\n[boot:budget] FAIL:', failures.join(' | '));
+        process.exitCode = 1;
+      } else {
+        console.log('\n[boot:budget] PASS (all live boot budgets met).');
+      }
+    }
   } finally {
     srv.kill();
   }

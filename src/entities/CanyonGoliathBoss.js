@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BOSS_BEAM_SPEC } from '../core/worldSpecs.js';
-import { attachBossAutoHitboxes } from './bossHitboxes.js';
+import { BOSS_AUTO_HITBOXES } from '../physics/entityHitboxes.js';
 import { FACTION_ENERGY, hdrColor } from '../graphics/palette.js';
 import { applyHorizonDissolve } from '../graphics/materials.js';
 import { bakeGroupVertexAO } from '../graphics/aoBaker.js';
@@ -321,7 +321,7 @@ export function createCanyonGoliathBoss(mats) {
     coreMaxHp: 280,
     coreFireTimer: 0,
     sinkTimer: 0,
+    autoHitboxes: BOSS_AUTO_HITBOXES.canyonGoliath,
   };
-  attachBossAutoHitboxes(boss);
   return boss;
 }

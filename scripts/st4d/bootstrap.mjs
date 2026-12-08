@@ -9,7 +9,7 @@ import { installDeterministicRng } from '../../src/core/rng.js';
 import { createWorldArenas } from '../../src/entities/worldArenas.js';
 import { createGameState } from '../../src/gameplay/state.js';
 import { createArwingRig } from '../../src/entities/ArwingRig.js';
-import { computeArwingHitboxParts } from '../../src/entities/arwingHitboxes.js';
+import { SHIP_HITBOX_PARTS } from '../../src/physics/entityHitboxes.js';
 import { spawnCorridorScenery, createSpeedLines } from '../../src/entities/scenery.js';
 import { spawnCanyonScenery } from '../../src/entities/canyonScenery.js';
 import { spawnJungleScenery } from '../../src/entities/jungleScenery.js';
@@ -69,7 +69,7 @@ export function createHeadlessGame({ aspect = 16 / 9, seed = 0xc0ffee, settings 
   const textures = { venomMap: dummyTexture(), armorMap: dummyTexture() };
 
   const arwing = createArwingRig({ arwingWhiteMap: dummyTexture(), arwingBlueMap: dummyTexture() });
-  arwing.hitboxParts = computeArwingHitboxParts(arwing, 0.68);
+  arwing.hitboxParts = SHIP_HITBOX_PARTS;
   const arwingRoot = arwing.shipRoot || arwing.root || arwing.group;
   if (arwingRoot) scene.add(arwingRoot);
 

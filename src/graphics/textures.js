@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, tileFbm2D } from '../core/math.js';
+import { clamp, buildTileFbm2DField } from '../core/math.js';
 import { computeHeightFieldAO, packOrmhTexture, buildRadialContactAoTexture } from './aoTextures.js';
 
 export function createSobelTextures(heightField, size, strength = 2.4, { includeHeight = true } = {}) {
@@ -67,6 +67,20 @@ function makeCanvasTexture(canvas, srgb = true, repeat = 1) {
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   if (repeat !== 1) tex.repeat.set(repeat, repeat);
+  return tex;
+}
+
+/** Builds a mipmapped RGBA8 DataTexture with `flipY = true` to match CanvasTexture UV orientation 1:1. */
+function makePixelDataTexture(data, sz, srgb = true, repeat = 1) {
+  const tex = new THREE.DataTexture(data, sz, sz, THREE.RGBAFormat);
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.flipY = true;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  if (repeat !== 1) tex.repeat.set(repeat, repeat);
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -231,40 +245,41 @@ function buildArwingBlueMaps() {
   };
 }
 
-function writeArmorTexel(x, y, sz, armorHeight, armorRough, armData) {
-  const n = tileFbm2D(x / sz, y / sz, 8, 4);
-  const px = x % 64;
-  const py = y % 64;
-  const seam = px < 2 || py < 2 ? 0.0 : 1.0;
-  const bevel = px < 5 || py < 5 ? 0.85 : 1.0;
-  const rivet = (px === 9 || px === 55) && (py === 9 || py === 55) ? 1.18 : 1.0;
-  const h = clamp(seam * bevel * (0.58 + 0.34 * n) * rivet, 0, 1);
-  const tIdx = y * sz + x;
-  armorHeight[tIdx] = h;
-  armorRough[tIdx] = clamp(0.46 + (1 - h) * 0.42, 80 / 255, 240 / 255);
+function writeArmorRow(y, sz, fbm8_4, armorHeight, armorRough, armData) {
+  const py = y & 63;
+  const rowOff = y * sz;
+  const pySeam = py < 2;
+  const pyBevel = py < 5;
+  const pyRivet = py === 9 || py === 55;
+  for (let x = 0; x < sz; x++) {
+    const tIdx = rowOff + x;
+    const n = fbm8_4[tIdx];
+    const px = x & 63;
+    const seam = px < 2 || pySeam ? 0.0 : 1.0;
+    const bevel = px < 5 || pyBevel ? 0.85 : 1.0;
+    const isRivet = (px === 9 || px === 55) && pyRivet;
+    const h = clamp(seam * bevel * (0.58 + 0.34 * n) * (isRivet ? 1.18 : 1.0), 0, 1);
+    armorHeight[tIdx] = h;
+    armorRough[tIdx] = clamp(0.46 + (1 - h) * 0.42, 80 / 255, 240 / 255);
 
-  const cVal = clamp(Math.round((74 + n * 38) * (0.45 + 0.55 * seam) * (rivet > 1 ? 1.15 : 1)), 0, 225);
-  const idx = tIdx * 4;
-  armData[idx] = cVal;
-  armData[idx + 1] = Math.round(cVal * 1.04);
-  armData[idx + 2] = Math.round(cVal * 1.12);
-  armData[idx + 3] = 255;
+    const cVal = clamp(Math.round((74 + n * 38) * (0.45 + 0.55 * seam) * (isRivet ? 1.15 : 1)), 0, 225);
+    const idx = tIdx * 4;
+    armData[idx] = cVal;
+    armData[idx + 1] = Math.round(cVal * 1.04);
+    armData[idx + 2] = Math.round(cVal * 1.12);
+    armData[idx + 3] = 255;
+  }
 }
 
 function buildArmorMaps(sz) {
   const armorHeight = new Float32Array(sz * sz);
   const armorRough = new Float32Array(sz * sz);
-  const armC = document.createElement('canvas');
-  armC.width = armC.height = sz;
-  const armCtx = armC.getContext('2d');
-  const armImg = armCtx.createImageData(sz, sz);
+  const armData = new Uint8Array(sz * sz * 4);
+  const fbm8_4 = buildTileFbm2DField(sz, 8, 4);
 
   for (let y = 0; y < sz; y++) {
-    for (let x = 0; x < sz; x++) {
-      writeArmorTexel(x, y, sz, armorHeight, armorRough, armImg.data);
-    }
+    writeArmorRow(y, sz, fbm8_4, armorHeight, armorRough, armData);
   }
-  armCtx.putImageData(armImg, 0, 0);
   const armorSobel = createSobelTextures(armorHeight, sz, 2.8, { includeHeight: false });
   armorSobel.normalMap.repeat.set(2, 2);
 
@@ -277,7 +292,7 @@ function buildArmorMaps(sz) {
   const armorOrmhMap = packOrmhTexture(armorAo, armorRough, armorHeight, sz, { repeat: 2 });
 
   return {
-    armorMap: makeCanvasTexture(armC, true, 2),
+    armorMap: makePixelDataTexture(armData, sz, true, 2),
     armorOrmhMap,
     armorRoughMap: armorOrmhMap,
     armorNormalMap: armorSobel.normalMap,
@@ -285,30 +300,28 @@ function buildArmorMaps(sz) {
   };
 }
 
-function buildRockMaps(sz) {
+function buildRockMaps(sz, fbm6_3) {
   const rockHeight = new Float32Array(sz * sz);
   const rockRough = new Float32Array(sz * sz);
-  const rkC = document.createElement('canvas');
-  rkC.width = rkC.height = sz;
-  const rkCtx = rkC.getContext('2d');
-  const rkImg = rkCtx.createImageData(sz, sz);
+  const rkData = new Uint8Array(sz * sz * 4);
+  const fbm10_4 = buildTileFbm2DField(sz, 10, 4);
+  const invSz = 1 / sz;
   for (let y = 0; y < sz; y++) {
+    const vPhase = y * invSz * Math.PI * 16;
+    const rowOff = y * sz;
     for (let x = 0; x < sz; x++) {
-      const u = x / sz;
-      const v = y / sz;
-      const strata = Math.sin(v * Math.PI * 16 + tileFbm2D(u, v, 6, 3) * 3.5) * 0.5 + 0.5;
-      const h = clamp(0.38 * strata + 0.62 * tileFbm2D(u, v, 10, 4), 0, 1);
-      const tIdx = y * sz + x;
+      const tIdx = rowOff + x;
+      const strata = Math.sin(vPhase + fbm6_3[tIdx] * 3.5) * 0.5 + 0.5;
+      const h = clamp(0.38 * strata + 0.62 * fbm10_4[tIdx], 0, 1);
       rockHeight[tIdx] = h;
       rockRough[tIdx] = clamp(0.78 + (1 - h) * 0.2, 0.72, 0.98);
       const idx = tIdx * 4;
-      rkImg.data[idx] = Math.round(72 + h * 68);
-      rkImg.data[idx + 1] = Math.round(78 + h * 64);
-      rkImg.data[idx + 2] = Math.round(86 + h * 58);
-      rkImg.data[idx + 3] = 255;
+      rkData[idx] = Math.round(72 + h * 68);
+      rkData[idx + 1] = Math.round(78 + h * 64);
+      rkData[idx + 2] = Math.round(86 + h * 58);
+      rkData[idx + 3] = 255;
     }
   }
-  rkCtx.putImageData(rkImg, 0, 0);
   const rockSobel = createSobelTextures(rockHeight, sz, 3.2, { includeHeight: false });
   const rockAo = computeHeightFieldAO(rockHeight, sz, {
     innerRadius: 2,
@@ -318,7 +331,7 @@ function buildRockMaps(sz) {
   });
   const rockOrmhMap = packOrmhTexture(rockAo, rockRough, rockHeight, sz);
   return {
-    rockMap: makeCanvasTexture(rkC, true),
+    rockMap: makePixelDataTexture(rkData, sz, true),
     rockNormalMap: rockSobel.normalMap,
     rockOrmhMap,
     rockHeightMap: rockOrmhMap,
@@ -327,14 +340,17 @@ function buildRockMaps(sz) {
 
 function buildOceanNormalMap(sz) {
   const waveHeight = new Float32Array(sz * sz);
+  const chopField = buildTileFbm2DField(sz, 12, 4);
+  const invSz = 1 / sz;
+  const twoPi = Math.PI * 2;
   for (let y = 0; y < sz; y++) {
+    const v = y * invSz;
+    const rowOff = y * sz;
     for (let x = 0; x < sz; x++) {
-      const u = x / sz;
-      const v = y / sz;
-      const swell =
-        Math.sin((u * 4 + v * 2) * Math.PI * 2) * 0.25 + Math.sin((u * 2 - v * 6) * Math.PI * 2) * 0.22;
-      const chop = tileFbm2D(u, v, 12, 4);
-      waveHeight[y * sz + x] = clamp(0.5 + swell * 0.35 + (chop - 0.5) * 0.85, 0, 1);
+      const u = x * invSz;
+      const tIdx = rowOff + x;
+      const swell = Math.sin((u * 4 + v * 2) * twoPi) * 0.25 + Math.sin((u * 2 - v * 6) * twoPi) * 0.22;
+      waveHeight[tIdx] = clamp(0.5 + swell * 0.35 + (chopField[tIdx] - 0.5) * 0.85, 0, 1);
     }
   }
   return createSobelTextures(waveHeight, sz, 2.2, { includeHeight: false }).normalMap;
@@ -394,32 +410,35 @@ function sampleTileableWorleyEdge(u, v, cells, pts) {
  * B = broad swell crest mask for open-sea whitecaps
  * A = soft radial FBM mist/spray puff alpha (reused by wake & splash billboards)
  */
-function buildOceanFoamMap(sz) {
+function buildOceanFoamMap(sz, fbm6_2, fbm6_3) {
   const data = new Uint8Array(sz * sz * 4);
   const ptsCoarse = buildPeriodicCellPoints(10, 1.3);
   const ptsFine = buildPeriodicCellPoints(20, 4.7);
+  const fbm16_4 = buildTileFbm2DField(sz, 16, 4);
+  const fbmPuff = buildTileFbm2DField(sz, 6, 3, 0.19, 0.31);
+  const invSz = 1 / sz;
+  const twoPi = Math.PI * 2;
   for (let y = 0; y < sz; y++) {
-    const v = y / sz;
+    const v = y * invSz;
     const dy = (v - 0.5) * 2;
+    const dy2 = dy * dy;
+    const rowOff = y * sz;
     for (let x = 0; x < sz; x++) {
-      const u = x / sz;
+      const u = x * invSz;
       const dx = (u - 0.5) * 2;
-      const warp = (tileFbm2D(u, v, 6, 2) - 0.5) * 0.055;
+      const tIdx = rowOff + x;
+      const warp = (fbm6_2[tIdx] - 0.5) * 0.055;
       const cellA = sampleTileableWorleyEdge((u + warp + 1) % 1, (v - warp + 1) % 1, 10, ptsCoarse);
       const cellB = sampleTileableWorleyEdge((u - warp * 0.8 + 1) % 1, (v + warp * 0.8 + 1) % 1, 20, ptsFine);
       const lace = clamp(Math.pow(cellA * 0.68 + cellB * 0.42, 1.35), 0, 1);
-      const froth = clamp(tileFbm2D(u, v, 16, 4) * 0.72 + cellB * 0.38, 0, 1);
-      const swell = clamp(
-        tileFbm2D(u, v, 6, 3) * 0.68 + (Math.sin((u * 2 + v * 3) * Math.PI * 2) * 0.5 + 0.5) * 0.32,
-        0,
-        1
-      );
-      const r2 = dx * dx + dy * dy;
+      const froth = clamp(fbm16_4[tIdx] * 0.72 + cellB * 0.38, 0, 1);
+      const swell = clamp(fbm6_3[tIdx] * 0.68 + (Math.sin((u * 2 + v * 3) * twoPi) * 0.5 + 0.5) * 0.32, 0, 1);
+      const r2 = dx * dx + dy2;
       const radial = clamp(1.0 - r2, 0, 1);
-      const puffNoise = 0.58 + 0.42 * tileFbm2D(u + 0.19, v + 0.31, 6, 3);
+      const puffNoise = 0.58 + 0.42 * fbmPuff[tIdx];
       const mist = clamp(radial * radial * puffNoise * 1.25, 0, 1);
 
-      const idx = (y * sz + x) * 4;
+      const idx = tIdx * 4;
       data[idx] = Math.round(lace * 255);
       data[idx + 1] = Math.round(froth * 255);
       data[idx + 2] = Math.round(swell * 255);
@@ -474,34 +493,32 @@ function buildVenomMaps() {
   };
 }
 
-function buildFoliageMaps(sz) {
+function buildFoliageMaps(sz, fbm6_3) {
   const foliageHeight = new Float32Array(sz * sz);
   const foliageRough = new Float32Array(sz * sz);
-  const c = document.createElement('canvas');
-  c.width = c.height = sz;
-  const ctx = c.getContext('2d');
-  const img = ctx.createImageData(sz, sz);
+  const data = new Uint8Array(sz * sz * 4);
+  const invSz = 1 / sz;
 
   for (let y = 0; y < sz; y++) {
-    const v = y / sz;
+    const v = y * invSz;
+    const rowOff = y * sz;
     for (let x = 0; x < sz; x++) {
-      const u = x / sz;
-      const macro = tileFbm2D(u, v, 6, 3);
+      const u = x * invSz;
+      const tIdx = rowOff + x;
+      const macro = fbm6_3[tIdx];
       const leafA = Math.abs(Math.sin(u * Math.PI * 14 + macro * 2.4) * Math.cos(v * Math.PI * 14 - macro * 2.1));
       const leafB = Math.abs(Math.sin((u + v) * Math.PI * 18) * Math.cos((u - v) * Math.PI * 18));
       const h = clamp(0.45 * macro + 0.35 * leafA + 0.2 * leafB, 0, 1);
-      const tIdx = y * sz + x;
       foliageHeight[tIdx] = h;
       foliageRough[tIdx] = clamp(0.74 + (1 - h) * 0.24, 0.68, 0.96);
 
       const idx = tIdx * 4;
-      img.data[idx] = clamp(Math.round(132 + h * 92 + leafB * 28), 0, 255);
-      img.data[idx + 1] = clamp(Math.round(158 + h * 88 + macro * 20), 0, 255);
-      img.data[idx + 2] = clamp(Math.round(118 + h * 76), 0, 255);
-      img.data[idx + 3] = 255;
+      data[idx] = clamp(Math.round(132 + h * 92 + leafB * 28), 0, 255);
+      data[idx + 1] = clamp(Math.round(158 + h * 88 + macro * 20), 0, 255);
+      data[idx + 2] = clamp(Math.round(118 + h * 76), 0, 255);
+      data[idx + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
   const sobel = createSobelTextures(foliageHeight, sz, 3.0, { includeHeight: false });
   const foliageAo = computeHeightFieldAO(foliageHeight, sz, {
     innerRadius: 2,
@@ -511,7 +528,7 @@ function buildFoliageMaps(sz) {
   });
   const foliageOrmhMap = packOrmhTexture(foliageAo, foliageRough, foliageHeight, sz, { repeat: 2 });
   return {
-    foliageMap: makeCanvasTexture(c, true, 2),
+    foliageMap: makePixelDataTexture(data, sz, true, 2),
     foliageNormalMap: sobel.normalMap,
     foliageOrmhMap,
     foliageHeightMap: foliageOrmhMap,
@@ -521,29 +538,27 @@ function buildFoliageMaps(sz) {
 function buildBarkMaps(sz) {
   const barkHeight = new Float32Array(sz * sz);
   const barkRough = new Float32Array(sz * sz);
-  const c = document.createElement('canvas');
-  c.width = c.height = sz;
-  const ctx = c.getContext('2d');
-  const img = ctx.createImageData(sz, sz);
+  const data = new Uint8Array(sz * sz * 4);
+  const fbm8_3 = buildTileFbm2DField(sz, 8, 3);
+  const invSz = 1 / sz;
 
   for (let y = 0; y < sz; y++) {
-    const v = y / sz;
+    const rowOff = y * sz;
     for (let x = 0; x < sz; x++) {
-      const u = x / sz;
-      const n = tileFbm2D(u, v, 8, 3);
+      const u = x * invSz;
+      const tIdx = rowOff + x;
+      const n = fbm8_3[tIdx];
       const fiber = Math.sin(u * Math.PI * 32 + n * 4.2) * 0.5 + 0.5;
       const h = clamp(0.55 * fiber + 0.45 * n, 0, 1);
-      const tIdx = y * sz + x;
       barkHeight[tIdx] = h;
       barkRough[tIdx] = clamp(0.82 + (1 - h) * 0.16, 0.78, 0.98);
       const idx = tIdx * 4;
-      img.data[idx] = clamp(Math.round(126 + h * 78), 0, 255);
-      img.data[idx + 1] = clamp(Math.round(118 + h * 72), 0, 255);
-      img.data[idx + 2] = clamp(Math.round(104 + h * 66), 0, 255);
-      img.data[idx + 3] = 255;
+      data[idx] = clamp(Math.round(126 + h * 78), 0, 255);
+      data[idx + 1] = clamp(Math.round(118 + h * 72), 0, 255);
+      data[idx + 2] = clamp(Math.round(104 + h * 66), 0, 255);
+      data[idx + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
   const barkAo = computeHeightFieldAO(barkHeight, sz, {
     innerRadius: 2,
     outerRadius: 5,
@@ -551,46 +566,43 @@ function buildBarkMaps(sz) {
     minAo: 0.3,
   });
   return {
-    barkMap: makeCanvasTexture(c, true),
+    barkMap: makePixelDataTexture(data, sz, true),
     barkOrmhMap: packOrmhTexture(barkAo, barkRough, barkHeight, sz),
   };
 }
 
-function buildBoaScaleMaps(sz) {
+function buildBoaScaleMaps(sz, fbm6_2) {
   const scaleHeight = new Float32Array(sz * sz);
   const scaleRough = new Float32Array(sz * sz);
-  const c = document.createElement('canvas');
-  c.width = c.height = sz;
-  const ctx = c.getContext('2d');
-  const img = ctx.createImageData(sz, sz);
+  const data = new Uint8Array(sz * sz * 4);
+  const invSz = 1 / sz;
 
   for (let y = 0; y < sz; y++) {
-    const v = y / sz;
+    const v = y * invSz;
     const row = Math.floor(v * 12);
     const fv = v * 12 - row;
+    const dy = Math.abs(fv - 0.5) * 2.0;
+    const shift = (row % 2) * 0.5;
+    const rowOff = y * sz;
     for (let x = 0; x < sz; x++) {
-      const u = x / sz;
-      const shift = (row % 2) * 0.5;
+      const u = x * invSz;
       const su = u * 12 + shift;
       const fu = su - Math.floor(su);
       const dx = Math.abs(fu - 0.5) * 2.0;
-      const dy = Math.abs(fv - 0.5) * 2.0;
       const edge = clamp(1.0 - (dx * 0.85 + dy * 0.72), 0, 1);
       const seam = dx > 0.86 || dy > 0.86 ? 0.35 : 1.0;
-      const n = tileFbm2D(u, v, 6, 2);
-      const h = clamp(seam * (0.35 + 0.55 * Math.sqrt(edge) + 0.1 * n), 0, 1);
-      const tIdx = y * sz + x;
+      const tIdx = rowOff + x;
+      const h = clamp(seam * (0.35 + 0.55 * Math.sqrt(edge) + 0.1 * fbm6_2[tIdx]), 0, 1);
       scaleHeight[tIdx] = h;
       scaleRough[tIdx] = clamp(0.28 + (1 - h) * 0.45, 0.24, 0.84);
 
       const idx = tIdx * 4;
-      img.data[idx] = clamp(Math.round(135 + h * 115), 0, 255);
-      img.data[idx + 1] = clamp(Math.round(148 + h * 105), 0, 255);
-      img.data[idx + 2] = clamp(Math.round(125 + h * 95), 0, 255);
-      img.data[idx + 3] = 255;
+      data[idx] = clamp(Math.round(135 + h * 115), 0, 255);
+      data[idx + 1] = clamp(Math.round(148 + h * 105), 0, 255);
+      data[idx + 2] = clamp(Math.round(125 + h * 95), 0, 255);
+      data[idx + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
   const sobel = createSobelTextures(scaleHeight, sz, 2.8, { includeHeight: false });
   sobel.normalMap.repeat.set(2, 2);
   const boaAo = computeHeightFieldAO(scaleHeight, sz, {
@@ -601,7 +613,7 @@ function buildBoaScaleMaps(sz) {
   });
   const boaScaleOrmhMap = packOrmhTexture(boaAo, scaleRough, scaleHeight, sz, { repeat: 2 });
   return {
-    boaScaleMap: makeCanvasTexture(c, true, 2),
+    boaScaleMap: makePixelDataTexture(data, sz, true, 2),
     boaScaleNormalMap: sobel.normalMap,
     boaScaleOrmhMap,
     boaScaleHeightMap: boaScaleOrmhMap,
@@ -619,20 +631,22 @@ export function applyTextureAnisotropy(textures, anisotropy = 1) {
   }
 }
 
-/** Procedural Canvas2D PBR textures + Sobel normal maps + channel-packed ORMH (AO/Rough/Mask/Height) maps. */
+/** Procedural PBR textures + Sobel normal maps + channel-packed ORMH (AO/Rough/Mask/Height) maps. */
 export function buildTextures({ size = 256 } = {}) {
   const sz = size;
+  const fbm6_2 = buildTileFbm2DField(sz, 6, 2);
+  const fbm6_3 = buildTileFbm2DField(sz, 6, 3);
   return {
     ...buildArwingWhiteMaps(),
     ...buildArwingBlueMaps(),
     ...buildArmorMaps(sz),
-    ...buildRockMaps(sz),
+    ...buildRockMaps(sz, fbm6_3),
     oceanNormalMap: buildOceanNormalMap(sz),
-    oceanFoamMap: buildOceanFoamMap(sz),
+    oceanFoamMap: buildOceanFoamMap(sz, fbm6_2, fbm6_3),
     ...buildVenomMaps(),
-    ...buildFoliageMaps(sz),
+    ...buildFoliageMaps(sz, fbm6_3),
     ...buildBarkMaps(sz),
-    ...buildBoaScaleMaps(sz),
+    ...buildBoaScaleMaps(sz, fbm6_2),
     contactAoMap: buildRadialContactAoTexture(64),
   };
 }

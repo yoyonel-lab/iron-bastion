@@ -3,6 +3,7 @@ set -euo pipefail
 
 find src -name '*.js' -print0 | xargs -0 -P4 -n1 node --check
 find scripts tests -name '*.mjs' -print0 | xargs -0 -P4 -n1 node --check
+node ./scripts/check_script_imports.mjs
 find scripts -name '*.py' -print0 | xargs -0 -r python3 -B -c 'import pathlib, sys; [compile(pathlib.Path(p).read_text(encoding="utf-8"), p, "exec") for p in sys.argv[1:]]'
 
 for f in build/three.module.js build/three.core.js; do

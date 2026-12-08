@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+/**
+ * CI Boot Performance & Bundle Regression Gate (static + `dist/manifest.json`).
+ *
+ * Enforces:
+ *  1. `index.html` `<link rel="modulepreload">` is 100% synced with `src/main.js` static imports.
+ *  2. Heavy offline hitbox fitters (`obbFitter.js`, `arwingHitboxes.js`, `bossHitboxes.js`) never re-enter
+ *     the runtime boot module graph.
+ *  3. Google Fonts stylesheet in `index.html` is non-render-blocking (only inside `<noscript>` or injected).
+ *  4. Production bundle (`dist/manifest.json`) stays within chunk size ceilings and keeps all lazy
+ *     debug/replay/BGM chunks strictly `isDynamicEntry: true`.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { collectStaticBootModules, extractExistingPreloads } from './sync_modulepreload.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export const BOOT_BUDGETS = Object.freeze({
+  mainChunkMaxKB: 950,
+  vendorThreeMaxKB: 640,
+  soundEngineMaxKB: 165,
+  totalBrotliMaxKB: 820,
+  forbiddenStaticBootModules: Object.freeze([
+    'src/core/obbFitter.js',
+    'src/entities/arwingHitboxes.js',
+    'src/entities/bossHitboxes.js',
+    'src/graphics/shadowDebugger.js',
+    'src/graphics/giInspector.js',
+    'src/graphics/st4dDebugOverlay.js',
+    'src/graphics/analysisOverlay.js',
+    'src/graphics/vramAudit.js',
+    'src/audio/bossBgmData.js',
+    'src/audio/level2BgmData.js',
+    'src/ui/replayBar.js',
+  ]),
+  requiredDynamicChunks: Object.freeze([
+    'level2BgmData',
+    'bossBgmData',
+    'shadowDebugger',
+    'giInspector',
+    'replayBar',
+    'st4dDebugOverlay',
+    'analysisOverlay',
+    'shadowInspectorPanel',
+    'vramAudit',
+    'debugClock',
+    'giInspectorPanel',
+    'revealInspector',
+  ]),
+});
+
+function hasRenderBlockingGoogleFonts(html) {
+  const withoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/gi, '');
+  return /<link\b[^>]*rel=["']stylesheet["'][^>]*fonts\.googleapis\.com/i.test(withoutNoscript);
+}
+
+function checkStaticBootGraph(failures) {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const expectedModules = collectStaticBootModules('src/main.js');
+  const expectedSet = new Set(expectedModules);
+  const actualPreloads = extractExistingPreloads(html);
+  const actualSet = new Set(actualPreloads);
+
+  const missingPreloads = expectedModules.filter((m) => !actualSet.has(m));
+  const extraPreloads = actualPreloads.filter((m) => !expectedSet.has(m));
+  if (missingPreloads.length || extraPreloads.length) {
+    failures.push(
+      `modulepreload drift (missing=${missingPreloads.length}, extra=${extraPreloads.length}) — run \`task boot:preload:sync\``
+    );
+  }
+  for (const mod of BOOT_BUDGETS.forbiddenStaticBootModules) {
+    if (expectedSet.has(mod)) failures.push(`forbidden heavy/lazy module statically imported at boot: ${mod}`);
+  }
+  if (hasRenderBlockingGoogleFonts(html)) {
+    failures.push('render-blocking Google Fonts <link rel="stylesheet"> detected outside <noscript>');
+  }
+  return expectedModules.length;
+}
+
+function checkDistManifestBudgets(failures) {
+  const manifestPath = path.join(ROOT, 'dist/manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    failures.push('dist/manifest.json missing — run `task build:prod` before `task boot:budget`');
+    return {};
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const byName = new Map(manifest.chunks.map((c) => [c.name, c]));
+  const kb = (c) => (c ? Number((c.bytes / 1024).toFixed(1)) : 0);
+  const mainKB = kb(byName.get('main'));
+  const threeKB = kb(byName.get('vendor-three'));
+  const soundKB = kb(byName.get('SoundEngine'));
+  const totalBrKB = Number(((manifest.precompressed?.totalBr || 0) / 1024).toFixed(1));
+
+  const ceilings = [
+    ['dist main chunk', mainKB, BOOT_BUDGETS.mainChunkMaxKB],
+    ['dist vendor-three chunk', threeKB, BOOT_BUDGETS.vendorThreeMaxKB],
+    ['dist SoundEngine chunk', soundKB, BOOT_BUDGETS.soundEngineMaxKB],
+    ['dist total Brotli', totalBrKB, BOOT_BUDGETS.totalBrotliMaxKB],
+  ];
+  for (const [label, actual, limit] of ceilings) {
+    if (actual > limit) failures.push(`${label} ${actual} KB > budget ${limit} KB`);
+  }
+  for (const dynName of BOOT_BUDGETS.requiredDynamicChunks) {
+    const chunk = byName.get(dynName);
+    if (!chunk || !chunk.isDynamicEntry) {
+      failures.push(`lazy chunk '${dynName}' missing or statically merged into main bundle`);
+    }
+  }
+  return { mainKB, threeKB, soundKB, totalBrKB, chunks: manifest.chunks.length };
+}
+
+export function auditBootBudgets({ checkDist = true } = {}) {
+  const failures = [];
+  const staticBootModules = checkStaticBootGraph(failures);
+  const distStats = checkDist ? checkDistManifestBudgets(failures) : {};
+  return { ok: failures.length === 0, failures, summary: { staticBootModules, ...distStats } };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const skipDist = process.argv.includes('--static-only');
+  const res = auditBootBudgets({ checkDist: !skipDist });
+  if (!res.ok) {
+    console.error('[boot:budget] FAIL:');
+    for (const f of res.failures) console.error(`  - ${f}`);
+    process.exit(1);
+  }
+  const s = res.summary;
+  const distStr = s.mainKB
+    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
+    : '';
+  console.log(`[boot:budget] OK (staticBootModules=${s.staticBootModules}${distStr}).`);
+}

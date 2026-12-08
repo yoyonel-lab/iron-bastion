@@ -4,8 +4,7 @@
  * - Arwing MK-IV (`SHIP_HITBOX_PARTS`, `SHIP_HITBOX`)
  * - All 10 enemy classes (`ENEMY_HITBOXES`)
  * - All 12 collidable scenery prototypes (`SCENERY_HITBOX_PROFILES`, `SCENERY_BROADPHASE`)
- *
- * Boss OBBs are computed dynamically on each boss rig at boot via `attachBossAutoHitboxes()`.
+ * - All 3 bosses (`BOSS_AUTO_HITBOXES`: Iron Bastion, Canyon Goliath, Amazon Boa)
  *
  * Usage:
  *   node scripts/sync_hitboxes.mjs          # regenerate files
@@ -14,10 +13,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { computeArwingHitboxParts, computeBroadphaseFromParts } from '../src/entities/arwingHitboxes.js';
 import { computeAllEnemyHitboxProfiles } from '../src/entities/enemyHitboxes.js';
 import { computeAllSceneryHitboxProfiles } from '../src/entities/sceneryHitboxes.js';
+import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
+import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
+import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
+import { attachBossAutoHitboxes } from '../src/entities/bossHitboxes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENTITY_HITBOXES_PATH = path.join(ROOT, 'src/physics/entityHitboxes.js');
@@ -124,6 +128,39 @@ function formatEnemyHitboxesBlock(profiles) {
   return `export const ENEMY_HITBOXES = Object.freeze({\n${entries.join('\n')}\n});`;
 }
 
+function formatFrozenValue(val, indent = '  ') {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  const nextIndent = `${indent}  `;
+  if (Array.isArray(val)) {
+    if (val.length === 0) return 'Object.freeze([])';
+    const items = val.map((v) => `${nextIndent}${formatFrozenValue(v, nextIndent)},`);
+    return `Object.freeze([\n${items.join('\n')}\n${indent}])`;
+  }
+  const entries = Object.entries(val);
+  if (entries.length === 0) return 'Object.freeze({})';
+  const inline = entries.every(([, v]) => v === null || typeof v !== 'object');
+  if (inline) {
+    const props = entries.map(([k, v]) => `${k}: ${typeof v === 'string' ? `'${v}'` : JSON.stringify(v)}`);
+    return `Object.freeze({ ${props.join(', ')} })`;
+  }
+  const props = entries.map(([k, v]) => `${nextIndent}${k}: ${formatFrozenValue(v, nextIndent)},`);
+  return `Object.freeze({\n${props.join('\n')}\n${indent}})`;
+}
+
+function formatBossAutoHitboxesBlock(bossMap) {
+  return `export const BOSS_AUTO_HITBOXES = ${formatFrozenValue(bossMap, '')};`;
+}
+
+function computeAllBossAutoHitboxes() {
+  const dummyMat = new THREE.MeshStandardMaterial();
+  const mats = new Proxy({}, { get: () => dummyMat });
+  return {
+    ironBastion: attachBossAutoHitboxes(createIronBastionBoss(mats)),
+    canyonGoliath: attachBossAutoHitboxes(createCanyonGoliathBoss(mats)),
+    amazonBoa: attachBossAutoHitboxes(createAmazonBoaBoss(mats)),
+  };
+}
+
 function replaceBlock(src, regex, replacement, label) {
   if (!regex.test(src)) throw new Error(`Failed to locate ${label}`);
   return src.replace(regex, replacement);
@@ -135,6 +172,7 @@ const arwingParts = computeArwingHitboxParts(rig, 0.68);
 const arwingBroad = computeBroadphaseFromParts(arwingParts);
 const enemyProfiles = computeAllEnemyHitboxProfiles();
 const sceneryRes = computeAllSceneryHitboxProfiles();
+const bossProfiles = computeAllBossAutoHitboxes();
 const elapsedMs = (performance.now() - t0).toFixed(1);
 
 let entitySrc = fs.readFileSync(ENTITY_HITBOXES_PATH, 'utf8');
@@ -163,6 +201,12 @@ entitySrc = replaceBlock(
   formatEnemyHitboxesBlock(enemyProfiles),
   'ENEMY_HITBOXES'
 );
+entitySrc = replaceBlock(
+  entitySrc,
+  /export const BOSS_AUTO_HITBOXES = Object\.freeze\(\{[\s\S]*?\n\}\);/,
+  formatBossAutoHitboxesBlock(bossProfiles),
+  'BOSS_AUTO_HITBOXES'
+);
 
 const geoSrc = fs.readFileSync(GEOMETRY_PATH, 'utf8');
 const nextGeoSrc = replaceBlock(
@@ -178,6 +222,7 @@ if (CHECK_ONLY) {
     ENEMY_HITBOXES: liveEnemies,
     SCENERY_HITBOX_PROFILES: liveScenery,
     SCENERY_BROADPHASE: liveSceneryBroad,
+    BOSS_AUTO_HITBOXES: liveBosses,
   } = await import('../src/physics/entityHitboxes.js');
   const { SHIP_HITBOX: liveShipBroad } = await import('../src/physics/geometry.js');
   const stripEnemy = (obj) =>
@@ -214,13 +259,14 @@ if (CHECK_ONLY) {
     eq(liveShipBroad, arwingBroad) &&
     eq(stripEnemy(liveEnemies), stripEnemy(enemyProfiles)) &&
     eq(liveScenery, sceneryRes.profiles) &&
-    eq(liveSceneryBroad, sceneryRes.broadphase);
+    eq(liveSceneryBroad, sceneryRes.broadphase) &&
+    eq(liveBosses, bossProfiles);
   if (!ok) {
     console.error('[hitboxes:sync] DRIFT DETECTED — run `task hitboxes:sync` to resync OBBs from 3D rigs.');
     process.exit(1);
   }
   console.log(
-    `[hitboxes:sync] OK (${arwingParts.length} Arwing + ${Object.keys(enemyProfiles).length} enemy + ${Object.keys(sceneryRes.profiles).length} scenery profiles in sync, ${elapsedMs} ms).`
+    `[hitboxes:sync] OK (${arwingParts.length} Arwing + ${Object.keys(enemyProfiles).length} enemy + ${Object.keys(sceneryRes.profiles).length} scenery + ${Object.keys(bossProfiles).length} boss profiles in sync, ${elapsedMs} ms).`
   );
   process.exit(0);
 }
@@ -228,5 +274,5 @@ if (CHECK_ONLY) {
 if (entitySrc !== origEntitySrc) fs.writeFileSync(ENTITY_HITBOXES_PATH, entitySrc, 'utf8');
 if (nextGeoSrc !== geoSrc) fs.writeFileSync(GEOMETRY_PATH, nextGeoSrc, 'utf8');
 console.log(
-  `[hitboxes:sync] Synced ${arwingParts.length} Arwing + ${Object.keys(enemyProfiles).length} enemy + ${Object.keys(sceneryRes.profiles).length} scenery multi-OBB profiles in ${elapsedMs} ms.`
+  `[hitboxes:sync] Synced ${arwingParts.length} Arwing + ${Object.keys(enemyProfiles).length} enemy + ${Object.keys(sceneryRes.profiles).length} scenery + ${Object.keys(bossProfiles).length} boss multi-OBB profiles in ${elapsedMs} ms.`
 );

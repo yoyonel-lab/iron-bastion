@@ -26,7 +26,7 @@ import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
 import { createArwingRig } from './entities/ArwingRig.js';
-import { computeArwingHitboxParts } from './entities/arwingHitboxes.js';
+import { SHIP_HITBOX_PARTS } from './physics/entityHitboxes.js';
 import { ARWING_SCALE } from './core/worldSpecs.js';
 import { createWorldArenas } from './entities/worldArenas.js';
 import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
@@ -84,7 +84,7 @@ function buildWorldEntities(gfx) {
   } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(ARWING_SCALE);
-  arwing.hitboxParts = computeArwingHitboxParts(arwing, ARWING_SCALE);
+  arwing.hitboxParts = SHIP_HITBOX_PARTS;
   gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
   scene.add(arwing.shipRoot);
   arwing.shipRoot.position.set(0, 6.5, 0);
@@ -193,7 +193,7 @@ async function resolveAttractReplayData() {
 function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) {
   const isMobile = settings?.preset === 'MOBILE';
   setTimeout(() => {
-    audio?.prewarmBuffers?.();
+    audio?.prewarmBuffersAsync?.();
   }, 120);
   setTimeout(() => {
     gfx

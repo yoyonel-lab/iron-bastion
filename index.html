@@ -12,6 +12,9 @@
     <meta name="theme-color" content="#09121e" />
     <link rel="icon" href="data:," />
     <title>IRON BASTION // Star Fox Rail-Shooter</title>
+    <link rel="stylesheet" href="styles/tokens.css" />
+    <link rel="stylesheet" href="styles/components.css" />
+    <link rel="stylesheet" href="styles/main.css" />
     <script type="importmap">
       {
         "imports": {
@@ -20,48 +23,151 @@
         }
       }
     </script>
-    <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
     <link rel="modulepreload" href="./vendor/three/build/three.core.js" />
+    <link rel="modulepreload" href="./vendor/three/build/three.module.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/controls/OrbitControls.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/EffectComposer.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/MaskPass.js" />
+    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/Pass.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/RenderPass.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/ShaderPass.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js" />
-    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/Pass.js" />
-    <link rel="modulepreload" href="./vendor/three/examples/jsm/postprocessing/MaskPass.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/CopyShader.js" />
     <link rel="modulepreload" href="./vendor/three/examples/jsm/shaders/LuminosityHighPassShader.js" />
-    <link rel="modulepreload" href="./src/main.js" />
+    <link rel="modulepreload" href="./src/app/appController.js" />
+    <link rel="modulepreload" href="./src/app/bootSplash.js" />
+    <link rel="modulepreload" href="./src/app/debugApi.js" />
+    <link rel="modulepreload" href="./src/app/dynamicResScaler.js" />
+    <link rel="modulepreload" href="./src/app/loop.js" />
+    <link rel="modulepreload" href="./src/app/outboxConsumer.js" />
+    <link rel="modulepreload" href="./src/app/profilerProvider.js" />
+    <link rel="modulepreload" href="./src/app/replayCloud.js" />
+    <link rel="modulepreload" href="./src/app/replayController.js" />
+    <link rel="modulepreload" href="./src/app/replayRecorder.js" />
+    <link rel="modulepreload" href="./src/app/replaySeek.js" />
+    <link rel="modulepreload" href="./src/app/replaySession.js" />
+    <link rel="modulepreload" href="./src/app/sessionTelemetry.js" />
+    <link rel="modulepreload" href="./src/audio/AudioEngine.js" />
+    <link rel="modulepreload" href="./src/audio/SoundEngine.js" />
+    <link rel="modulepreload" href="./src/audio/level3BgmData.js" />
+    <link rel="modulepreload" href="./src/audio/phase1BgmData.js" />
+    <link rel="modulepreload" href="./src/core/arena.js" />
+    <link rel="modulepreload" href="./src/core/arwingLiveries.js" />
+    <link rel="modulepreload" href="./src/core/bossApproach.js" />
     <link rel="modulepreload" href="./src/core/buildVersion.js" />
-    <link rel="modulepreload" href="./src/ui/versionBadge.js" />
-    <link rel="modulepreload" href="./src/core/math.js" />
-    <link rel="modulepreload" href="./src/core/waterSurface.js" />
-    <link rel="modulepreload" href="./src/core/shadowPolicy.js" />
-    <link rel="modulepreload" href="./src/core/shadowFrustumObb.js" />
+    <link rel="modulepreload" href="./src/core/cameraSpecs.js" />
+    <link rel="modulepreload" href="./src/core/cloudBudgets.js" />
+    <link rel="modulepreload" href="./src/core/commandBus.js" />
+    <link rel="modulepreload" href="./src/core/device.js" />
+    <link rel="modulepreload" href="./src/core/gameFsm.js" />
+    <link rel="modulepreload" href="./src/core/gamepadProfile.js" />
+    <link rel="modulepreload" href="./src/core/gpuBudgets.js" />
+    <link rel="modulepreload" href="./src/core/gpuProfile.js" />
+    <link rel="modulepreload" href="./src/core/hardwareHints.js" />
     <link rel="modulepreload" href="./src/core/hitboxes.js" />
-    <link rel="modulepreload" href="./src/graphics/GraphicEngine.js" />
-    <link rel="modulepreload" href="./src/graphics/environment.js" />
-    <link rel="modulepreload" href="./src/graphics/textures.js" />
-    <link rel="modulepreload" href="./src/graphics/materials.js" />
-    <link rel="modulepreload" href="./src/graphics/postfx.js" />
-    <link rel="modulepreload" href="./src/graphics/giBinary.js" />
-    <link rel="modulepreload" href="./src/graphics/giSystem.js" />
-    <link rel="modulepreload" href="./src/graphics/staticShadows.js" />
-    <link rel="modulepreload" href="./src/graphics/bossShadows.js" />
-    <link rel="modulepreload" href="./src/graphics/waterVfx.js" />
-    <link rel="modulepreload" href="./src/entities/worldArenas.js" />
+    <link rel="modulepreload" href="./src/core/keyboardLayout.js" />
+    <link rel="modulepreload" href="./src/core/math.js" />
+    <link rel="modulepreload" href="./src/core/outbox.js" />
+    <link rel="modulepreload" href="./src/core/replay.js" />
+    <link rel="modulepreload" href="./src/core/replayFormat.js" />
+    <link rel="modulepreload" href="./src/core/rng.js" />
+    <link rel="modulepreload" href="./src/core/sectorCheckpoint.js" />
+    <link rel="modulepreload" href="./src/core/sessionFsm.js" />
+    <link rel="modulepreload" href="./src/core/settings.js" />
+    <link rel="modulepreload" href="./src/core/settingsStore.js" />
+    <link rel="modulepreload" href="./src/core/shadowFrustumObb.js" />
+    <link rel="modulepreload" href="./src/core/shadowPolicy.js" />
+    <link rel="modulepreload" href="./src/core/telemetryHistogram.js" />
+    <link rel="modulepreload" href="./src/core/tickInputQueue.js" />
+    <link rel="modulepreload" href="./src/core/waterSurface.js" />
+    <link rel="modulepreload" href="./src/core/worldSpecs.js" />
+    <link rel="modulepreload" href="./src/entities/AmazonBoaBoss.js" />
     <link rel="modulepreload" href="./src/entities/ArwingRig.js" />
-    <link rel="modulepreload" href="./src/entities/scenery.js" />
-    <link rel="modulepreload" href="./src/entities/canyonScenery.js" />
-    <link rel="modulepreload" href="./src/entities/jungleScenery.js" />
+    <link rel="modulepreload" href="./src/entities/CanyonGoliathBoss.js" />
+    <link rel="modulepreload" href="./src/entities/IronBastionBoss.js" />
     <link rel="modulepreload" href="./src/entities/amazonEnemies.js" />
+    <link rel="modulepreload" href="./src/entities/canyonScenery.js" />
+    <link rel="modulepreload" href="./src/entities/enemies.js" />
     <link rel="modulepreload" href="./src/entities/enemyDebris.js" />
-    <link rel="modulepreload" href="./src/gameplay/physics.js" />
+    <link rel="modulepreload" href="./src/entities/jungleScenery.js" />
+    <link rel="modulepreload" href="./src/entities/loft.js" />
+    <link rel="modulepreload" href="./src/entities/scenery.js" />
+    <link rel="modulepreload" href="./src/entities/sceneryLod.js" />
+    <link rel="modulepreload" href="./src/entities/worldArenas.js" />
+    <link rel="modulepreload" href="./src/gameplay/bossSystem.js" />
+    <link rel="modulepreload" href="./src/gameplay/cameraDirector.js" />
+    <link rel="modulepreload" href="./src/gameplay/cameraRig.js" />
+    <link rel="modulepreload" href="./src/gameplay/collisions.js" />
     <link rel="modulepreload" href="./src/gameplay/combatSystem.js" />
     <link rel="modulepreload" href="./src/gameplay/enemyDamage.js" />
-    <link rel="modulepreload" href="./src/gameplay/bossSystem.js" />
+    <link rel="modulepreload" href="./src/gameplay/missionDirector.js" />
+    <link rel="modulepreload" href="./src/gameplay/patterns.js" />
+    <link rel="modulepreload" href="./src/gameplay/photoMode.js" />
+    <link rel="modulepreload" href="./src/gameplay/physics.js" />
+    <link rel="modulepreload" href="./src/gameplay/sector.js" />
+    <link rel="modulepreload" href="./src/gameplay/sectorCheckpointRuntime.js" />
+    <link rel="modulepreload" href="./src/gameplay/shipDamage.js" />
+    <link rel="modulepreload" href="./src/gameplay/state.js" />
+    <link rel="modulepreload" href="./src/gameplay/transitionDirector.js" />
+    <link rel="modulepreload" href="./src/graphics/GraphicEngine.js" />
+    <link rel="modulepreload" href="./src/graphics/analyticalGrid.js" />
+    <link rel="modulepreload" href="./src/graphics/aoBaker.js" />
+    <link rel="modulepreload" href="./src/graphics/aoTextures.js" />
+    <link rel="modulepreload" href="./src/graphics/backdrop.js" />
+    <link rel="modulepreload" href="./src/graphics/bossShadows.js" />
+    <link rel="modulepreload" href="./src/graphics/cloudSky.js" />
+    <link rel="modulepreload" href="./src/graphics/contactAo.js" />
+    <link rel="modulepreload" href="./src/graphics/environment.js" />
+    <link rel="modulepreload" href="./src/graphics/giBinary.js" />
+    <link rel="modulepreload" href="./src/graphics/giSystem.js" />
+    <link rel="modulepreload" href="./src/graphics/gpuResourceManager.js" />
+    <link rel="modulepreload" href="./src/graphics/kawaseBloom.js" />
+    <link rel="modulepreload" href="./src/graphics/materials.js" />
+    <link rel="modulepreload" href="./src/graphics/palette.js" />
+    <link rel="modulepreload" href="./src/graphics/postfx.js" />
+    <link rel="modulepreload" href="./src/graphics/pyroContinuous.js" />
+    <link rel="modulepreload" href="./src/graphics/pyroVfx.js" />
+    <link rel="modulepreload" href="./src/graphics/ringCollectVfx.js" />
+    <link rel="modulepreload" href="./src/graphics/shipPreview.js" />
+    <link rel="modulepreload" href="./src/graphics/shipReflections.js" />
+    <link rel="modulepreload" href="./src/graphics/spawnIngress.js" />
+    <link rel="modulepreload" href="./src/graphics/staticShadows.js" />
+    <link rel="modulepreload" href="./src/graphics/textures.js" />
+    <link rel="modulepreload" href="./src/graphics/waterPenetration.js" />
+    <link rel="modulepreload" href="./src/graphics/waterReflections.js" />
+    <link rel="modulepreload" href="./src/graphics/waterShaders.js" />
+    <link rel="modulepreload" href="./src/graphics/waterVfx.js" />
+    <link rel="modulepreload" href="./src/input/actions.js" />
+    <link rel="modulepreload" href="./src/input/gamepad.js" />
+    <link rel="modulepreload" href="./src/input/haptics.js" />
+    <link rel="modulepreload" href="./src/input/keyboardMouse.js" />
+    <link rel="modulepreload" href="./src/input/steer.js" />
+    <link rel="modulepreload" href="./src/input/touchControls.js" />
+    <link rel="modulepreload" href="./src/main.js" />
+    <link rel="modulepreload" href="./src/physics/PhysicsEngine.js" />
+    <link rel="modulepreload" href="./src/physics/boaKinematics.js" />
     <link rel="modulepreload" href="./src/physics/entityHitboxes.js" />
-    <link rel="modulepreload" href="./src/audio/SoundEngine.js" />
+    <link rel="modulepreload" href="./src/physics/geometry.js" />
+    <link rel="modulepreload" href="./src/ui/comms.js" />
+    <link rel="modulepreload" href="./src/ui/domFast.js" />
+    <link rel="modulepreload" href="./src/ui/endScreen.js" />
+    <link rel="modulepreload" href="./src/ui/hud.js" />
+    <link rel="modulepreload" href="./src/ui/hudOverlays.js" />
+    <link rel="modulepreload" href="./src/ui/menuNav.js" />
+    <link rel="modulepreload" href="./src/ui/mobileShell.js" />
+    <link rel="modulepreload" href="./src/ui/pauseMenu.js" />
+    <link rel="modulepreload" href="./src/ui/photoOverlay.js" />
+    <link rel="modulepreload" href="./src/ui/replayFileIo.js" />
+    <link rel="modulepreload" href="./src/ui/replayHistoryModal.js" />
+    <link rel="modulepreload" href="./src/ui/reticleOverlay.js" />
+    <link rel="modulepreload" href="./src/ui/scorePopFlight.js" />
+    <link rel="modulepreload" href="./src/ui/sectorBanner.js" />
+    <link rel="modulepreload" href="./src/ui/settingsPanel.js" />
+    <link rel="modulepreload" href="./src/ui/startScreen.js" />
+    <link rel="modulepreload" href="./src/ui/statusStrings.js" />
+    <link rel="modulepreload" href="./src/ui/uiShell.js" />
+    <link rel="modulepreload" href="./src/ui/versionBadge.js" />
+    <link rel="modulepreload" href="./src/ui/viewport.js" />
     <script>
       window.__THREE_SOURCE__ = './vendor/three/';
       (function prefetchBootAssets() {
@@ -74,6 +180,11 @@
             .then((r) => (r.ok ? r.arrayBuffer() : null))
             .catch(() => null);
         }
+        const gf = document.createElement('link');
+        gf.rel = 'stylesheet';
+        gf.href =
+          'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap';
+        document.head.appendChild(gf);
       })();
     </script>
     <style>
@@ -167,13 +278,12 @@
     </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap"
-    />
-    <link rel="stylesheet" href="styles/tokens.css" />
-    <link rel="stylesheet" href="styles/components.css" />
-    <link rel="stylesheet" href="styles/main.css" />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap"
+      />
+    </noscript>
   </head>
   <body>
     <div id="splash-screen" role="status" aria-live="polite">
@@ -658,6 +768,8 @@
                     id="brief-preview-img"
                     src="assets/previews/sector-01-corridor.webp"
                     alt="Sector 01 Offshore Corridor preview"
+                    loading="lazy"
+                    decoding="async"
                     width="640"
                     height="400"
                     decoding="async"

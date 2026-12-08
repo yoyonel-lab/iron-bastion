@@ -250,3 +250,23 @@ Le dernier reliquat JSON chargé au boot (l'ancien `campaign.replay.json`, `143,
 | **Décodage `campaign` (`gunzip+decode`, sync)** | `↓`  |  `1,02 ms` (`JSON.parse`)  |       **`0,57 ms`** (`IBR2`)       |            **`-44,1 %`**            | Progression (+) |
 | **Seek froid S3 (`t=8314`) sur Redmi Brave**    | `↓`  |  Simulation `8 314` ticks  | **`39,7 ms` (`0` tick, CP 192 o)** |           **`-99 %` CPU**           | Progression (+) |
 | **Parité WebGL2 live (`task replay:verify`)**   | `↑`  |         `4/4` PASS         | **`4/4` PASS (`0` diff, `0` err)** |                 `=`                 |   Neutre (=)    |
+
+### Étape `B7` — Optimisation Boot `v0.10.0` (`O0 → O6`) & Garde-Fous CI Anti-Régression
+
+Suite à l'ajout des systèmes visuels `v0.7 → v0.10` (IBGI v2, Pyrotechnie PBR volumétrique, Reflets 360° Arwing, Panorama nuages 360° et Three.js r187), le boot avait régressé (`buildWorldEntities` doublé à `289–294 ms`, `createGraphicEngine` à `390–397 ms`, `107` modules JS non préchargés, spike JS `57.2 ms` de `prewarmBuffers()`). Six lots sans régression visuelle ont ramené CPU/TTI sous contrôle et verrouillé la CI :
+
+- **`O0`** : restauration des exports compat de `scripts/lib/adb_cdp.mjs` + mode `--dist`, séparation `NetEnd(preTTI)` et `--check-budgets` dans `scripts/profile_boot.mjs` (`task perf:boot:dist`).
+- **`O1`** : réutilisation directe de `SHIP_HITBOX_PARTS` et précalcul SSOT `BOSS_AUTO_HITBOXES` (3 boss) via `task hitboxes:sync` (`-110 à -138 ms` dans `buildWorldEntities`, suppression de `obbFitter`/`arwingHitboxes`/`bossHitboxes` du graphe boot).
+- **`O2` & `O3`** : LUT pow2 + `d² < r²` sur les 3 textures pyro (`pyroVfx.js`), tables d'axes `buildCloudNoiseTexture` (`environment.js`), boucle scalaire `buildHorizonPanoramaTexture` (`backdrop.js`), `buildTileFbm2DField` partagé + hoisting `computeHeightFieldAO` + `DataTexture` (`flipY=true`) dans `textures.js` (`-92 à -168 ms` dans `createGraphicEngine`, parité pixel ISO).
+- **`O4`** : `SoundEngine.prewarmBuffersAsync()` time-slicé (`< 3 ms`/tranche, tolérant au clic `#btn-play` immédiat) supprimant les `57.2 ms` bloquants sur le thread principal. Note : en profil Chrome vierge (`Cold`), le processus GPU peut encore bloquer `f2/f3` sur la barrière swapchain (`RasterImplementation::Finish`) pendant la compilation initiale des 43 pipelines Vulkan (`0` spike en `Warm`).
+- **`O5`** : synchronisation automatisée des `145` `<link rel="modulepreload">` dans `index.html` (`task boot:preload:sync`), Google Fonts non-bloquant (CSP-safe), `loading="lazy"` sur `#brief-preview-img`.
+- **`O6`** : garde-fous CI bloquants : vérificateur d'imports ESM sur tous les `scripts/*.mjs` (`scripts/check_script_imports.mjs` dans `task check`), `task hitboxes:check` + `task boot:preload:check` dans `qa-static`, et `task boot:budget` (`scripts/check_boot_budgets.mjs`) dans `build-docs` après `task build:prod`.
+
+| Métrique (Desktop Vulkan `HIGH`, `v0.10.0`) | Sens | Avant Cold (`dist/`) | Après Cold (`dist/`) | Avant Warm (`dist/`) | Après Warm (`dist/`) | Verdict |
+| :------------------------------------------ | :--: | :------------------: | :------------------: | :------------------: | :------------------: | :-----: |
+| **FCP / Splash**                            | `↓`  |   `288 / 189.8 ms`   |   **`240 / 168.3 ms`** |    `68 / 49.4 ms`    |    **`56 / 42.1 ms`** | Progression (+) |
+| **CPU `createGraphicEngine`**               | `↓`  |      `396.6 ms`      |    **`298.0 ms`**    |      `393.0 ms`      |    **`225.0 ms`**    | Progression (+) |
+| **CPU `buildWorldEntities`**                | `↓`  |      `294.0 ms`      |    **`155.5 ms`**    |      `242.3 ms`      |    **`131.5 ms`**    | Progression (+) |
+| **TTI (`firstFrameReadyMs`)**               | `↓`  |     `1 356.1 ms`     |   **`1 122.3 ms`**   |      `923.2 ms`      |    **`569.7 ms`**    | Progression (+) |
+| **Dev ESM `TTI` (Cold / Warm)**             | `↓`  | `2 259.7 / 1 948.5 ms` | **`1 988.3 / 1 759.8 ms`** | — | — | Progression (+) |
+| **Spikes Pre-Play ≥ 50 ms no-CDP (Warm)**   | `↓`  |          —           |          —           |         `0`          |  **`0` (`max 26.2 ms`)** | Neutre (=) |

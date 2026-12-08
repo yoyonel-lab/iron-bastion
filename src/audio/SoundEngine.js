@@ -196,23 +196,34 @@ const REVERB_ER_TAPS = [
   [0.043, -0.22, -0.26],
 ];
 
-function synthesizeReverbIrChannels(sr, irSec) {
-  const irLen = Math.floor(sr * irSec);
-  const channels = [new Float32Array(irLen), new Float32Array(irLen)];
+function fillReverbIrChunk(ch, c, start, end, irLen, lpInit) {
+  let lp = lpInit;
+  for (let i = start; i < end; i++) {
+    const u = i / irLen;
+    const w = Math.random() * 2 - 1;
+    lp = lp * (0.35 + u * 0.45) + w * (0.65 - u * 0.45);
+    ch[i] = lp * Math.pow(1 - u, 2.8) * 0.34;
+  }
+  return lp;
+}
+
+function applyReverbEarlyTaps(channels, sr, irLen) {
   for (let c = 0; c < 2; c++) {
     const d = channels[c];
-    let lp = 0;
-    for (let i = 0; i < irLen; i++) {
-      const u = i / irLen;
-      const w = Math.random() * 2 - 1;
-      lp = lp * (0.35 + u * 0.45) + w * (0.65 - u * 0.45);
-      d[i] = lp * Math.pow(1 - u, 2.8) * 0.34;
-    }
     for (const [sec, gainL, gainR] of REVERB_ER_TAPS) {
       const idx = Math.min(irLen - 1, Math.floor(sec * sr));
       d[idx] += c === 0 ? gainL : gainR;
     }
   }
+}
+
+function synthesizeReverbIrChannels(sr, irSec) {
+  const irLen = Math.floor(sr * irSec);
+  const channels = [new Float32Array(irLen), new Float32Array(irLen)];
+  for (let c = 0; c < 2; c++) {
+    fillReverbIrChunk(channels[c], c, 0, irLen, irLen, 0);
+  }
+  applyReverbEarlyTaps(channels, sr, irLen);
   return channels;
 }
 
@@ -407,7 +418,7 @@ export class SoundEngine {
    * without creating an AudioContext, so the first user-gesture `init()` runs in < 5 ms.
    */
   prewarmBuffers(sampleRate = 48000) {
-    if (this._prebaked?.sr === sampleRate) return;
+    if (this._prebaked?.sr === sampleRate && this._prebaked.complete) return;
     const isMobile = this.settings?.preset === 'MOBILE';
     const noiseDurSec = isMobile ? 1.0 : 2.0;
     const irSec = isMobile ? 0 : this._resolveReverbDurationSec();
@@ -420,7 +431,66 @@ export class SoundEngine {
       snareGhost: synthesizeSnareData(sampleRate, 0.095, 208, 0.48, 0.22),
       irSec,
       irChannels: irSec > 0 ? synthesizeReverbIrChannels(sampleRate, irSec) : null,
+      complete: true,
     };
+  }
+
+  async _prewarmReverbIrAsync(sampleRate, irSec, irChunkSamples, pause, aborted) {
+    const irLen = Math.floor(sampleRate * irSec);
+    const channels = [new Float32Array(irLen), new Float32Array(irLen)];
+    for (let c = 0; c < 2; c++) {
+      let lp = 0;
+      for (let off = 0; off < irLen; off += irChunkSamples) {
+        await pause();
+        if (aborted()) return null;
+        lp = fillReverbIrChunk(channels[c], c, off, Math.min(irLen, off + irChunkSamples), irLen, lp);
+      }
+    }
+    applyReverbEarlyTaps(channels, sampleRate, irLen);
+    return channels;
+  }
+
+  /**
+   * Time-sliced async variant of `prewarmBuffers()` that yields between small `< 3 ms` PCM chunks
+   * so post-TTI prewarming never causes a main-thread frame jank spike.
+   */
+  async prewarmBuffersAsync(sampleRate = 48000, { yieldMs = 16, irChunkSamples = 16384 } = {}) {
+    if (this.ctx || (this._prebaked?.sr === sampleRate && this._prebaked.complete)) return false;
+    const isMobile = this.settings?.preset === 'MOBILE';
+    const noiseDurSec = isMobile ? 1.0 : 2.0;
+    const irSec = isMobile ? 0 : this._resolveReverbDurationSec();
+    const pre = {
+      sr: sampleRate,
+      noiseDurSec,
+      noise: null,
+      crackle: null,
+      snareMain: null,
+      snareGhost: null,
+      irSec,
+      irChannels: null,
+      complete: false,
+    };
+    this._prebaked = pre;
+    const pause = () => new Promise((resolve) => setTimeout(resolve, yieldMs));
+    const aborted = () => Boolean(this.ctx) || this._prebaked !== pre;
+
+    pre.noise = synthesizeNoiseData(sampleRate, noiseDurSec);
+    await pause();
+    if (aborted()) return false;
+
+    pre.crackle = synthesizeCrackleData(sampleRate);
+    await pause();
+    if (aborted()) return false;
+
+    pre.snareMain = synthesizeSnareData(sampleRate, 0.145, 184, 0.68, 0.42);
+    pre.snareGhost = synthesizeSnareData(sampleRate, 0.095, 208, 0.48, 0.22);
+    if (irSec > 0) {
+      const channels = await this._prewarmReverbIrAsync(sampleRate, irSec, irChunkSamples, pause, aborted);
+      if (!channels) return false;
+      pre.irChannels = channels;
+    }
+    pre.complete = true;
+    return true;
   }
 
   _makeAudioBufferFromFloat32(data, sr) {
@@ -432,10 +502,11 @@ export class SoundEngine {
   _buildNoiseAndPercussionBuffers(durationSec) {
     const sr = this.ctx.sampleRate || 48000;
     const pre = this._prebaked?.sr === sr ? this._prebaked : null;
-    const noiseData = pre && pre.noiseDurSec === durationSec ? pre.noise : synthesizeNoiseData(sr, durationSec);
-    const crackleData = pre ? pre.crackle : synthesizeCrackleData(sr);
-    const snareMainData = pre ? pre.snareMain : synthesizeSnareData(sr, 0.145, 184, 0.68, 0.42);
-    const snareGhostData = pre ? pre.snareGhost : synthesizeSnareData(sr, 0.095, 208, 0.48, 0.22);
+    const noiseData =
+      pre && pre.noiseDurSec === durationSec && pre.noise ? pre.noise : synthesizeNoiseData(sr, durationSec);
+    const crackleData = pre?.crackle || synthesizeCrackleData(sr);
+    const snareMainData = pre?.snareMain || synthesizeSnareData(sr, 0.145, 184, 0.68, 0.42);
+    const snareGhostData = pre?.snareGhost || synthesizeSnareData(sr, 0.095, 208, 0.48, 0.22);
 
     this.noiseBuffer = this._makeAudioBufferFromFloat32(noiseData, sr);
     this.crackleBuffer = this._makeAudioBufferFromFloat32(crackleData, sr);

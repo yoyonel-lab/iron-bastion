@@ -483,3 +483,24 @@ test('Audio Budget Lock #6: Gecko/Floorp explicit BiquadFilterNode channels, bal
 
   sfx.dispose();
 });
+
+test('Audio Budget Lock #7: prewarmBuffersAsync time-slices PCM synthesis and safely tolerates mid-flight init()', async () => {
+  const desk = new SoundEngine({ preset: 'HIGH', audioMode: 'FULL', muted: false });
+  const completed = await desk.prewarmBuffersAsync(48000, { yieldMs: 0, irChunkSamples: 8192 });
+  assert.equal(completed, true);
+  assert.equal(desk.ctx, null, 'prewarmBuffersAsync must not create AudioContext');
+  assert.ok(desk._prebaked?.complete && desk._prebaked.noise && desk._prebaked.irChannels);
+  assert.equal(await desk.prewarmBuffersAsync(48000, { yieldMs: 0 }), false, 'second call is idempotent no-op');
+  desk.dispose();
+
+  const race = new SoundEngine({ preset: 'HIGH', audioMode: 'FULL', muted: false });
+  const pending = race.prewarmBuffersAsync(48000, { yieldMs: 10, irChunkSamples: 8192 });
+  await new Promise((r) => setTimeout(r, 1));
+  createDomMock();
+  globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
+  race.init();
+  const res = await pending;
+  assert.equal(res, false, 'prewarmBuffersAsync must abort once AudioContext is created');
+  assert.ok(race.noiseBuffer && race.crackleBuffer && race.snareMainBuf && race.snareGhostBuf);
+  race.dispose();
+});

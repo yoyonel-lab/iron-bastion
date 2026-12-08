@@ -32,30 +32,41 @@ function buildPeriodicGradTable(period) {
   return lut;
 }
 
-function samplePerlinPeriodic(x, y, period, lut) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-
+function buildAxisTable(size, period, offset = 0) {
+  const i0 = new Int32Array(size);
+  const i1 = new Int32Array(size);
+  const f = new Float32Array(size);
+  const u = new Float32Array(size);
   const isPow2 = (period & (period - 1)) === 0;
-  const px0 = isPow2 ? ix & (period - 1) : ((ix % period) + period) % period;
-  const py0 = isPow2 ? iy & (period - 1) : ((iy % period) + period) % period;
-  const px1 = px0 + 1 === period ? 0 : px0 + 1;
-  const py1 = py0 + 1 === period ? 0 : py0 + 1;
+  const mask = period - 1;
+  const invSize = 1 / size;
+  for (let k = 0; k < size; k++) {
+    const coord = k * invSize * period + offset;
+    const ic = Math.floor(coord);
+    const fc = coord - ic;
+    const p0 = isPow2 ? ic & mask : ((ic % period) + period) % period;
+    i0[k] = p0 * 2;
+    i1[k] = (p0 + 1 === period ? 0 : p0 + 1) * 2;
+    f[k] = fc;
+    u[k] = fc * fc * (3 - 2 * fc);
+  }
+  return { i0, i1, f, u };
+}
 
-  const o00 = (py0 * period + px0) * 2;
-  const o10 = (py0 * period + px1) * 2;
-  const o01 = (py1 * period + px0) * 2;
-  const o11 = (py1 * period + px1) * 2;
-
+function samplePerlinRowVal(lut, row0, row1, xTab, x, fy, fy1, uy) {
+  const fx = xTab.f[x];
+  const ux = xTab.u[x];
+  const x0 = xTab.i0[x];
+  const x1 = xTab.i1[x];
+  const fx1 = fx - 1;
+  const o00 = row0 + x0;
+  const o10 = row0 + x1;
+  const o01 = row1 + x0;
+  const o11 = row1 + x1;
   const d00 = lut[o00] * fx + lut[o00 + 1] * fy;
-  const d10 = lut[o10] * (fx - 1) + lut[o10 + 1] * fy;
-  const d01 = lut[o01] * fx + lut[o01 + 1] * (fy - 1);
-  const d11 = lut[o11] * (fx - 1) + lut[o11 + 1] * (fy - 1);
-
+  const d10 = lut[o10] * fx1 + lut[o10 + 1] * fy;
+  const d01 = lut[o01] * fx + lut[o01 + 1] * fy1;
+  const d11 = lut[o11] * fx1 + lut[o11 + 1] * fy1;
   const nx0 = d00 + (d10 - d00) * ux;
   const nx1 = d01 + (d11 - d01) * ux;
   const val = (nx0 + (nx1 - nx0) * uy) * 1.35 + 0.5;
@@ -63,6 +74,7 @@ function samplePerlinPeriodic(x, y, period, lut) {
 }
 
 const CLOUD_OCTAVE_FREQS = [4, 8, 16, 32, 64];
+const CLOUD_OCTAVE_AMPS = [0.52, 0.52 * 0.49, 0.52 * 0.49 ** 2, 0.52 * 0.49 ** 3, 0.52 * 0.49 ** 4];
 
 function clampByte(v) {
   const n = Math.round(v * 255);
@@ -70,43 +82,67 @@ function clampByte(v) {
   return n > 255 ? 255 : n;
 }
 
-function evalCloudDensity(u, v, octaveLuts) {
-  let sum = 0;
-  let amp = 0.52;
-  for (let o = 0; o < 5; o++) {
-    const freq = CLOUD_OCTAVE_FREQS[o];
-    const pn = samplePerlinPeriodic(u * freq, v * freq, freq, octaveLuts[o]);
-    const billow = 1.0 - Math.abs(pn * 2.0 - 1.0);
-    sum += amp * (pn * 0.55 + billow * 0.45);
-    amp *= 0.49;
+function accumulateCloudOctave(sumField, size, period, amp, lut) {
+  const xTab = buildAxisTable(size, period, 0);
+  const yTab = buildAxisTable(size, period, 0);
+  const rowStride = period * 2;
+  for (let y = 0; y < size; y++) {
+    const row0 = (yTab.i0[y] >> 1) * rowStride;
+    const row1 = (yTab.i1[y] >> 1) * rowStride;
+    const fy = yTab.f[y];
+    const fy1 = fy - 1;
+    const uy = yTab.u[y];
+    const outRow = y * size;
+    for (let x = 0; x < size; x++) {
+      const pn = samplePerlinRowVal(lut, row0, row1, xTab, x, fy, fy1, uy);
+      const billow = 1.0 - Math.abs(pn * 2.0 - 1.0);
+      sumField[outRow + x] += amp * (pn * 0.55 + billow * 0.45);
+    }
   }
-  return sum;
 }
 
 /**
  * Builds a seamless tileable 512x512 RGBA8 cloud FBM DataTexture once at startup
  * (R = 5-octave Perlin-Billow density, G = fine wisp detail) using precomputed
- * per-octave gradient tables (zero per-pixel allocations, bit-for-bit ISO output).
+ * per-octave gradient + axis tables (zero per-pixel allocations, bit-for-bit ISO output).
  */
 function buildCloudNoiseTexture(size = 512) {
-  const data = new Uint8Array(size * size * 4);
-  const octaveLuts = CLOUD_OCTAVE_FREQS.map(buildPeriodicGradTable);
+  const count = size * size;
+  const sumField = new Float32Array(count);
+  for (let o = 0; o < CLOUD_OCTAVE_FREQS.length; o++) {
+    const freq = CLOUD_OCTAVE_FREQS[o];
+    accumulateCloudOctave(sumField, size, freq, CLOUD_OCTAVE_AMPS[o], buildPeriodicGradTable(freq));
+  }
+
   const wispLut12 = buildPeriodicGradTable(12);
   const wispLut24 = buildPeriodicGradTable(24);
-  const invSize = 1 / size;
+  const x12 = buildAxisTable(size, 12, 0);
+  const y12 = buildAxisTable(size, 12, 0);
+  const x24 = buildAxisTable(size, 24, 0.3);
+  const y24 = buildAxisTable(size, 24, 0.7);
+  const data = new Uint8Array(count * 4);
 
   for (let y = 0; y < size; y++) {
-    const v = y * invSize;
-    const rowOff = y * size * 4;
-    for (let x = 0; x < size; x++) {
-      const u = x * invSize;
-      const sum = evalCloudDensity(u, v, octaveLuts);
-      const wispA = samplePerlinPeriodic(u * 12, v * 12, 12, wispLut12);
-      const wispB = samplePerlinPeriodic(u * 24 + 0.3, v * 24 + 0.7, 24, wispLut24);
-      const wisp = wispA * 0.65 + (1.0 - Math.abs(wispB * 2.0 - 1.0)) * 0.35;
+    const r0a = (y12.i0[y] >> 1) * 24;
+    const r1a = (y12.i1[y] >> 1) * 24;
+    const fya = y12.f[y];
+    const fy1a = fya - 1;
+    const uya = y12.u[y];
 
-      const idx = rowOff + x * 4;
-      data[idx] = clampByte(sum);
+    const r0b = (y24.i0[y] >> 1) * 48;
+    const r1b = (y24.i1[y] >> 1) * 48;
+    const fyb = y24.f[y];
+    const fy1b = fyb - 1;
+    const uyb = y24.u[y];
+
+    const srcRow = y * size;
+    const dstRow = srcRow * 4;
+    for (let x = 0; x < size; x++) {
+      const wispA = samplePerlinRowVal(wispLut12, r0a, r1a, x12, x, fya, fy1a, uya);
+      const wispB = samplePerlinRowVal(wispLut24, r0b, r1b, x24, x, fyb, fy1b, uyb);
+      const wisp = wispA * 0.65 + (1.0 - Math.abs(wispB * 2.0 - 1.0)) * 0.35;
+      const idx = dstRow + x * 4;
+      data[idx] = clampByte(sumField[srcRow + x]);
       data[idx + 1] = clampByte(wisp);
       data[idx + 2] = 255;
       data[idx + 3] = 255;

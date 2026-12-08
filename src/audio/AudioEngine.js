@@ -70,6 +70,7 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     sound,
     init: () => sound?.init?.(),
     prewarmBuffers: (sampleRate) => sound?.prewarmBuffers?.(sampleRate),
+    prewarmBuffersAsync: (sampleRate, opts) => sound?.prewarmBuffersAsync?.(sampleRate, opts),
     ensureBoss1Score: () => sound?.ensureBoss1Score?.() ?? Promise.resolve(false),
     ensureLevel2Scores: () => sound?.ensureLevel2Scores?.() ?? Promise.resolve(false),
     processOutboxEvent,

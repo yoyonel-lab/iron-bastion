@@ -26,23 +26,26 @@ function buildFlatTapOffsets(radius) {
   return { dx, dy };
 }
 
-function sampleRingPow2(heightField, size, mask, x, y, centerH, dx, dy) {
+function fillRingRowOffsets(rows, y, dy, size, mask, isPow2) {
+  for (let i = 0; i < 8; i++) {
+    const sy = isPow2 ? (y + dy[i]) & mask : (y + dy[i] + size) % size;
+    rows[i] = sy * size;
+  }
+}
+
+function sampleRingPow2Row(heightField, mask, x, centerH, dx, rows) {
   let sum = 0;
   for (let i = 0; i < 8; i++) {
-    const sx = (x + dx[i]) & mask;
-    const sy = (y + dy[i]) & mask;
-    const dh = heightField[sy * size + sx] - centerH;
+    const dh = heightField[rows[i] + ((x + dx[i]) & mask)] - centerH;
     if (dh > 0) sum += dh;
   }
   return sum * 0.125;
 }
 
-function sampleRingMod(heightField, size, x, y, centerH, dx, dy) {
+function sampleRingModRow(heightField, size, x, centerH, dx, rows) {
   let sum = 0;
   for (let i = 0; i < 8; i++) {
-    const sx = (x + dx[i] + size) % size;
-    const sy = (y + dy[i] + size) % size;
-    const dh = heightField[sy * size + sx] - centerH;
+    const dh = heightField[rows[i] + ((x + dx[i] + size) % size)] - centerH;
     if (dh > 0) sum += dh;
   }
   return sum * 0.125;
@@ -60,20 +63,24 @@ export function computeHeightFieldAO(
   const ao = new Float32Array(size * size);
   const { dx: inDx, dy: inDy } = buildFlatTapOffsets(innerRadius);
   const { dx: outDx, dy: outDy } = buildFlatTapOffsets(outerRadius);
+  const inRows = new Int32Array(8);
+  const outRows = new Int32Array(8);
   const isPow2 = (size & (size - 1)) === 0;
   const mask = size - 1;
 
   for (let y = 0; y < size; y++) {
     const row = y * size;
+    fillRingRowOffsets(inRows, y, inDy, size, mask, isPow2);
+    fillRingRowOffsets(outRows, y, outDy, size, mask, isPow2);
     for (let x = 0; x < size; x++) {
       const idx = row + x;
       const h = heightField[idx];
       const occInner = isPow2
-        ? sampleRingPow2(heightField, size, mask, x, y, h, inDx, inDy)
-        : sampleRingMod(heightField, size, x, y, h, inDx, inDy);
+        ? sampleRingPow2Row(heightField, mask, x, h, inDx, inRows)
+        : sampleRingModRow(heightField, size, x, h, inDx, inRows);
       const occOuter = isPow2
-        ? sampleRingPow2(heightField, size, mask, x, y, h, outDx, outDy)
-        : sampleRingMod(heightField, size, x, y, h, outDx, outDy);
+        ? sampleRingPow2Row(heightField, mask, x, h, outDx, outRows)
+        : sampleRingModRow(heightField, size, x, h, outDx, outRows);
       const rawOcc = occInner * 0.62 + occOuter * 0.38 - bias;
       ao[idx] = rawOcc > 0 ? clamp(1.0 - rawOcc * strength, minAo, 1.0) : 1.0;
     }
