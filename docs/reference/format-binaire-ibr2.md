@@ -373,4 +373,4 @@ Pour inspecter un mini-checkpoint extrait de `meta.sectorCheckpoints["2"]` :
 printf '%s' "<BASE64_256_CHARS>" | base64 -d > checkpoint_s2.bin
 ```
 
-> **Couverture transversale Diátaxis** : pour l'architecture d'exécution, les personas et l'isolation multi-joueurs, voir [Replays 100 % & Démarrage](../explanation/replays-et-demarrage-progressif.md) et [ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md).
+> **Couverture transversale Diátaxis** : pour l'architecture d'exécution, les personas et l'isolation multi-joueurs, voir [Replays 100 % Humains & Cloud](../explanation/replays-100-humains.md) et [ADR-0011](../adr/0011-live-replay-tick-queue-and-ibr2-binary-format.md).

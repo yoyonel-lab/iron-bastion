@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 440" width="1100" height="440" role="img" aria-labelledby="t4 d4">
+  <title id="t4">Pipeline Replay 100 % Humain — Solveur ST4D, Étalons IBR2, Parité Multi-Plateformes et Capture OBS 1080p60</title>
+  <desc id="d4">Quatre étapes du pipeline replay 100 pourcent humain d'Iron Bastion : audit et solveur sous scripts/st4d/, génération des 4 étalons binaires IBR2+gzip, double validation humaine et parité bit-à-bit Desktop/Redmi, puis capture vidéo zero-copy OBS Studio VA-API 1080p60 avec audio PipeWire isolé.</desc>
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="ar-cy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="ar-vi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#a855f7"/>
+    </marker>
+    <marker id="ar-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#34d399"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif; }
+      .mono { font-family: DejaVu Sans Mono, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="2" y="2" width="1096" height="436" rx="16" fill="url(#bg4)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="28" y="38" class="sans" font-size="18" font-weight="700" fill="#f1f5f9">Pipeline Replay 100 % Humain — Solveur ST4D, Parité Cross-CPU &amp; Capture OBS 1080p60</text>
+  <text x="28" y="58" class="sans" font-size="12.5" fill="#94a3b8">Zéro triche ni god-mode · 4 étalons binaires IBR2+gzip (36,5 KiB total) · Parité 0 diff Headless / Vulkan / Redmi 120 Hz</text>
+
+  <!-- ==================== STAGE 1 : AUDIT & SOLVEUR ==================== -->
+  <rect x="24" y="76" width="246" height="292" rx="14" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="38" y="90" width="218" height="26" rx="7" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="147" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#7dd3fc">1. AUDIT &amp; SOLVEUR</text>
+  <text x="147" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">scripts/st4d/</text>
+
+  <rect x="38" y="144" width="218" height="44" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="50" y="162" class="mono" font-size="10.5" font-weight="700" fill="#f1f5f9">audit_100pct.mjs</text>
+  <text x="50" y="179" class="sans" font-size="10" fill="#94a3b8">Vérifie atteignabilité 100 % cibles</text>
+
+  <rect x="38" y="198" width="218" height="50" rx="8" fill="#0c2438" stroke="#38bdf8" stroke-opacity="0.7"/>
+  <text x="50" y="216" class="mono" font-size="10.5" font-weight="700" fill="#7dd3fc">human_pilot.mjs</text>
+  <text x="50" y="231" class="mono" font-size="10" fill="#cbd5e1">+ solve_100pct.mjs</text>
+  <text x="50" y="243" class="sans" font-size="9.5" fill="#94a3b8">Contraintes motrices par construction</text>
+
+  <!-- Motor constraints pills -->
+  <text x="40" y="268" class="sans" font-size="10.5" font-weight="600" fill="#94a3b8">Enveloppe humaine bornée :</text>
+  <rect x="38" y="276" width="218" height="24" rx="5" fill="#09111f"/>
+  <text x="48" y="292" class="mono" font-size="10" fill="#7dd3fc">reactionMs</text>
+  <text x="246" y="292" text-anchor="end" class="mono" font-size="10" fill="#cbd5e1">≥ 200 ms</text>
+
+  <rect x="38" y="305" width="218" height="24" rx="5" fill="#09111f"/>
+  <text x="48" y="321" class="mono" font-size="10" fill="#7dd3fc">stick / rev</text>
+  <text x="246" y="321" text-anchor="end" class="mono" font-size="10" fill="#cbd5e1">≤ 6.0/s · ≤ 3.5 Hz</text>
+
+  <rect x="38" y="334" width="218" height="24" rx="5" fill="#09111f"/>
+  <text x="48" y="350" class="mono" font-size="10" fill="#6ee7b7">Nova Bombs</text>
+  <text x="246" y="350" text-anchor="end" class="mono" font-size="10" fill="#6ee7b7">0 (No-Bomb 100 %)</text>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="270" y1="222" x2="290" y2="222" stroke="#38bdf8" stroke-width="2" marker-end="url(#ar-cy)"/>
+
+  <!-- ==================== STAGE 2 : ETALONS IBR2 ==================== -->
+  <rect x="292" y="76" width="246" height="292" rx="14" fill="#111b2e" stroke="#a855f7" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="306" y="90" width="218" height="26" rx="7" fill="#09111f" stroke="#a855f7" stroke-opacity="0.45"/>
+  <text x="415" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#d8b4fe">2. ÉTALONS IBR2</text>
+  <text x="415" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">replays/*.ibr2 · 8 o/tick</text>
+
+  <!-- 4 benchmark runs -->
+  <rect x="306" y="144" width="218" height="36" rx="6" fill="#09111f" stroke="#334155"/>
+  <text x="316" y="160" class="mono" font-size="10.5" font-weight="700" fill="#f1f5f9">sector1.ibr2</text>
+  <text x="514" y="160" text-anchor="end" class="mono" font-size="10" fill="#6ee7b7">5,2 KiB</text>
+  <text x="316" y="174" class="mono" font-size="9.5" fill="#94a3b8">3 926 t · 35/35 · 25 200 pts</text>
+
+  <rect x="306" y="186" width="218" height="36" rx="6" fill="#09111f" stroke="#334155"/>
+  <text x="316" y="202" class="mono" font-size="10.5" font-weight="700" fill="#f1f5f9">sector2.ibr2</text>
+  <text x="514" y="202" text-anchor="end" class="mono" font-size="10" fill="#6ee7b7">5,5 KiB</text>
+  <text x="316" y="216" class="mono" font-size="9.5" fill="#94a3b8">4 000 t · 47/47 · 32 980 pts</text>
+
+  <rect x="306" y="228" width="218" height="36" rx="6" fill="#09111f" stroke="#334155"/>
+  <text x="316" y="244" class="mono" font-size="10.5" font-weight="700" fill="#f1f5f9">sector3.ibr2</text>
+  <text x="514" y="244" text-anchor="end" class="mono" font-size="10" fill="#6ee7b7">7,9 KiB</text>
+  <text x="316" y="258" class="mono" font-size="9.5" fill="#94a3b8">6 408 t · 49/49 · 34 720 pts</text>
+
+  <rect x="306" y="270" width="218" height="44" rx="6" fill="#1e1535" stroke="#a855f7" stroke-opacity="0.75"/>
+  <text x="316" y="287" class="mono" font-size="10.5" font-weight="700" fill="#e9d5ff">campaign.ibr2</text>
+  <text x="514" y="287" text-anchor="end" class="mono" font-size="10" font-weight="700" fill="#d8b4fe">17,9 KiB</text>
+  <text x="316" y="303" class="mono" font-size="9.5" fill="#cbd5e1">15 288 t · 131/131 · CP S2/S3</text>
+
+  <rect x="306" y="324" width="218" height="34" rx="6" fill="#09111f" stroke="#1e293b"/>
+  <text x="415" y="340" text-anchor="middle" class="mono" font-size="10" fill="#cbd5e1">+ Sidecars IA F5 (*.trace.bin)</text>
+  <text x="415" y="353" text-anchor="middle" class="mono" font-size="9.5" fill="#94a3b8">Format IBT1 · 19,3 KiB total</text>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="538" y1="222" x2="558" y2="222" stroke="#a855f7" stroke-width="2" marker-end="url(#ar-vi)"/>
+
+  <!-- ==================== STAGE 3 : PARITE & QA ==================== -->
+  <rect x="560" y="76" width="246" height="292" rx="14" fill="#111b2e" stroke="#34d399" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="574" y="90" width="218" height="26" rx="7" fill="#09111f" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="683" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#6ee7b7">3. PARITÉ &amp; QA</text>
+  <text x="683" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">replayController.js</text>
+
+  <!-- Auditor box -->
+  <rect x="574" y="144" width="218" height="58" rx="8" fill="#09111f" stroke="#34d399" stroke-opacity="0.6"/>
+  <text x="586" y="162" class="mono" font-size="10.5" font-weight="700" fill="#6ee7b7">validateHumanReplay()</text>
+  <text x="586" y="179" class="sans" font-size="10" fill="#cbd5e1">• Auditeur indépendant (6 seuils)</text>
+  <text x="586" y="193" class="sans" font-size="10" fill="#cbd5e1">• CRC32 + Headless (replay:check)</text>
+
+  <!-- Cross-platform parity box -->
+  <rect x="574" y="212" width="218" height="84" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="586" y="230" class="sans" font-size="11" font-weight="700" fill="#f1f5f9">Parité 12 Métriques (0 diff)</text>
+  <text x="586" y="248" class="sans" font-size="10" fill="#cbd5e1">• Node Headless (CI)</text>
+  <text x="586" y="264" class="sans" font-size="10" fill="#cbd5e1">• Desktop WebGL2 Vulkan</text>
+  <text x="586" y="280" class="sans" font-size="10" fill="#6ee7b7">• Redmi Brave 120 Hz (--live)</text>
+
+  <!-- P3 Boss-only sync pill -->
+  <rect x="574" y="306" width="218" height="52" rx="8" fill="#064e3b" stroke="#34d399" stroke-opacity="0.75"/>
+  <text x="586" y="324" class="mono" font-size="10" font-weight="700" fill="#a7f3d0">P3 syncActiveBossMatrices()</text>
+  <text x="586" y="340" class="sans" font-size="10" fill="#ecfdf5">0 nœud couloir · 49–101 boss</text>
+  <text x="586" y="352" class="mono" font-size="9.5" fill="#6ee7b7">-67 % à -85 % latence scrub</text>
+
+  <!-- Connector 3 -> 4 -->
+  <line x1="806" y1="222" x2="826" y2="222" stroke="#34d399" stroke-width="2" marker-end="url(#ar-em)"/>
+
+  <!-- ==================== STAGE 4 : CAPTURE OBS ==================== -->
+  <rect x="828" y="76" width="248" height="292" rx="14" fill="#111b2e" stroke="#f59e0b" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="842" y="90" width="220" height="26" rx="7" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.45"/>
+  <text x="952" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#fde68a">4. CAPTURE OBS 1080p60</text>
+  <text x="952" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">scripts/record_obs.mjs</text>
+
+  <rect x="842" y="144" width="220" height="56" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="854" y="162" class="sans" font-size="11" font-weight="700" fill="#f1f5f9">Sandbox OBS Éphémère</text>
+  <text x="854" y="179" class="mono" font-size="9.5" fill="#cbd5e1">XDG_CONFIG_HOME · obs-ws v5</text>
+  <text x="854" y="193" class="sans" font-size="9.5" fill="#94a3b8">0 dep npm · auth SHA-256</text>
+
+  <rect x="842" y="208" width="220" height="72" rx="8" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.6"/>
+  <text x="854" y="226" class="sans" font-size="11" font-weight="700" fill="#fde68a">GPU Zero-Copy VA-API</text>
+  <text x="854" y="243" class="mono" font-size="9.5" fill="#cbd5e1">xcomposite · 1920×1080@60 CFR</text>
+  <text x="854" y="258" class="mono" font-size="9.5" fill="#7dd3fc">CQP 24 · 1:1 · BACKGROUND=1</text>
+  <text x="854" y="272" class="mono" font-size="9.5" fill="#6ee7b7">rSkip=0, oSkip=0 · CPU 1.5–3 %</text>
+
+  <rect x="842" y="288" width="220" height="70" rx="8" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.5"/>
+  <text x="854" y="306" class="sans" font-size="11" font-weight="700" fill="#7dd3fc">Audio PipeWire Isolé</text>
+  <text x="854" y="323" class="mono" font-size="9.5" fill="#cbd5e1">Sink null IronBastionRec</text>
+  <text x="854" y="338" class="sans" font-size="9.5" fill="#cbd5e1">AAC 48 kHz · 0 micro / notif</text>
+  <text x="854" y="352" class="mono" font-size="9.5" fill="#94a3b8">.mkv → .mp4 +faststart</text>
+
+  <!-- Bottom summary ribbon -->
+  <rect x="24" y="384" width="1052" height="36" rx="10" fill="#09111f" stroke="#1e293b"/>
+  <text x="44" y="406" class="mono" font-size="11" fill="#7dd3fc">task replay:check</text>
+  <text x="184" y="406" class="sans" font-size="11" fill="#94a3b8">Audit + Headless CI</text>
+  <line x1="322" y1="393" x2="322" y2="411" stroke="#334155"/>
+  <text x="342" y="406" class="mono" font-size="11" fill="#6ee7b7">4/4 PASS · 92 900 pts</text>
+  <text x="518" y="406" class="sans" font-size="11" fill="#94a3b8">0 mort · 0 Nova Bomb · 0 diff sur 12 métriques</text>
+  <line x1="844" y1="393" x2="844" y2="411" stroke="#334155"/>
+  <text x="1056" y="406" text-anchor="end" class="mono" font-size="10.5" fill="#fde68a">task replay:video · verify</text>
+</svg>

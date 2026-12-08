@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 420" width="1100" height="420" role="img" aria-labelledby="t3 d3">
+  <title id="t3">Stockage Content-Addressed Hors Webroot, Refcount SQLite et WAF o2switch</title>
+  <desc id="d3">Trois panneaux illustrant le stockage des replays IBR2 sur o2switch : cloisonnement hors webroot avec partitionnement SHA-256 sur 256 sous-dossiers 00..ff en 0700/0600, déduplication par refcount SQLite, et transport WAF Tiger Protect o2s-chl avec recyclage lsphp.</desc>
+  <defs>
+    <linearGradient id="bg3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="m-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#34d399"/>
+    </marker>
+    <marker id="m-cy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="m-vi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#a855f7"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif; }
+      .mono { font-family: DejaVu Sans Mono, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="2" y="2" width="1096" height="416" rx="16" fill="url(#bg3)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="28" y="36" class="sans" font-size="18" font-weight="700" fill="#f1f5f9">Stockage Content-Addressed Hors Webroot, Refcount SQLite &amp; WAF o2switch</text>
+  <text x="28" y="56" class="sans" font-size="12.5" fill="#94a3b8">Partitionnement façon .git/objects/ (0700/0600) · Déduplication physique sans perte Admin · Transport same-origin &amp; flush OPcache</text>
+
+  <!-- ==================== PANEL 1 : WEBROOT & SHARDING ==================== -->
+  <rect x="24" y="74" width="386" height="322" rx="14" fill="#111b2e" stroke="#34d399" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="38" y="88" width="358" height="26" rx="7" fill="#09111f" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="217" y="105" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#6ee7b7">1. HORS WEBROOT &amp; SHARDING 00..ff</text>
+
+  <!-- Public webroot box -->
+  <rect x="38" y="124" width="358" height="54" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="50" y="142" class="mono" font-size="10.5" font-weight="700" fill="#7dd3fc">public_html/iron-bastion/</text>
+  <text x="384" y="142" text-anchor="end" class="sans" font-size="9.5" font-weight="700" fill="#38bdf8">WEBROOT</text>
+  <text x="50" y="160" class="mono" font-size="9.5" fill="#cbd5e1">index.html · api/replays.php · api/.htaccess</text>
+  <text x="50" y="172" class="sans" font-size="9.5" fill="#94a3b8">api/src/, api/views/, migrations/ → HTTP 403</text>
+
+  <!-- Security barrier -->
+  <line x1="38" y1="192" x2="396" y2="192" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <rect x="106" y="183" width="222" height="18" rx="5" fill="#4c0519" stroke="#f43f5e" stroke-opacity="0.8"/>
+  <text x="217" y="195" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#fda4af">HORS WEBROOT · 0 URL PUBLIQUE</text>
+
+  <!-- Off-webroot box -->
+  <rect x="38" y="208" width="358" height="174" rx="8" fill="#09111f" stroke="#34d399" stroke-opacity="0.6"/>
+  <text x="50" y="226" class="mono" font-size="10.5" font-weight="700" fill="#6ee7b7">../iron-bastion-data/replays/</text>
+  <text x="384" y="226" text-anchor="end" class="mono" font-size="9.5" fill="#6ee7b7">chmod 0700</text>
+
+  <!-- Path anatomy pills -->
+  <rect x="50" y="238" width="334" height="32" rx="6" fill="#0f172a" stroke="#1e293b"/>
+  <text x="60" y="258" class="mono" font-size="10.5" fill="#94a3b8">replays/</text>
+  <rect x="116" y="244" width="28" height="20" rx="4" fill="#0c2438" stroke="#38bdf8"/>
+  <text x="130" y="258" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#7dd3fc">88</text>
+  <text x="148" y="258" class="mono" font-size="10.5" fill="#94a3b8">/</text>
+  <rect x="158" y="244" width="218" height="20" rx="4" fill="#064e3b" stroke="#34d399"/>
+  <text x="267" y="258" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#a7f3d0">88cf5ccb…960f6.ibr2 (0600)</text>
+
+  <!-- Annotations below path -->
+  <text x="50" y="287" class="sans" font-size="10" fill="#7dd3fc">▲ 2 hex = 256 dossiers (00..ff)</text>
+  <text x="384" y="287" text-anchor="end" class="sans" font-size="10" fill="#6ee7b7">▲ 64 hex complets (256-bit)</text>
+
+  <!-- Directory tree mini visual -->
+  <rect x="50" y="298" width="334" height="48" rx="6" fill="#0b1324" stroke="#1e293b"/>
+  <text x="62" y="315" class="mono" font-size="9.5" fill="#94a3b8">├── 00/   … (~20 fichiers / dossier)</text>
+  <text x="62" y="329" class="mono" font-size="9.5" fill="#6ee7b7">├── 88/88cf5ccb…960f6.ibr2   [blob atomique]</text>
+  <text x="62" y="342" class="mono" font-size="9.5" fill="#94a3b8">└── ff/   … (max 5 000 runs global)</text>
+
+  <!-- Security footer inside panel 1 -->
+  <text x="217" y="370" text-anchor="middle" class="mono" font-size="9.5" fill="#cbd5e1">0 troncature · 0 collision (~1/2¹²⁸) · 0 path-traversal</text>
+
+  <!-- ==================== PANEL 2 : DEDUP & REFCOUNT ==================== -->
+  <rect x="426" y="74" width="334" height="322" rx="14" fill="#111b2e" stroke="#a855f7" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="440" y="88" width="306" height="26" rx="7" fill="#09111f" stroke="#a855f7" stroke-opacity="0.45"/>
+  <text x="593" y="105" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#d8b4fe">2. DÉDUP &amp; REFCOUNT SQLITE</text>
+
+  <!-- Row A -->
+  <rect x="440" y="124" width="306" height="50" rx="8" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.6"/>
+  <text x="452" y="142" class="mono" font-size="10.5" font-weight="700" fill="#fde68a">SQLite #412 · Joueur A</text>
+  <rect x="668" y="130" width="68" height="17" rx="4" fill="#4c0519" stroke="#f43f5e" stroke-opacity="0.7"/>
+  <text x="702" y="142" text-anchor="middle" class="mono" font-size="9" font-weight="700" fill="#fda4af">HIDDEN</text>
+  <text x="452" y="162" class="mono" font-size="9.5" fill="#94a3b8">player_deleted_at ≠ NULL · sha256=88cf…</text>
+
+  <!-- Row B -->
+  <rect x="440" y="184" width="306" height="50" rx="8" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.6"/>
+  <text x="452" y="202" class="mono" font-size="10.5" font-weight="700" fill="#7dd3fc">SQLite #419 · Joueur B</text>
+  <rect x="678" y="190" width="58" height="17" rx="4" fill="#064e3b" stroke="#34d399" stroke-opacity="0.7"/>
+  <text x="707" y="202" text-anchor="middle" class="mono" font-size="9" font-weight="700" fill="#6ee7b7">ACTIF</text>
+  <text x="452" y="222" class="mono" font-size="9.5" fill="#94a3b8">player_deleted_at = NULL · sha256=88cf…</text>
+
+  <!-- Converging arrows to shared blob -->
+  <path d="M 520 234 L 560 264" fill="none" stroke="#a855f7" stroke-width="1.8" marker-end="url(#m-vi)"/>
+  <path d="M 666 234 L 626 264" fill="none" stroke="#a855f7" stroke-width="1.8" marker-end="url(#m-vi)"/>
+  <text x="593" y="255" text-anchor="middle" class="mono" font-size="9.5" fill="#d8b4fe">1 seul blob</text>
+
+  <!-- Shared physical blob -->
+  <rect x="440" y="268" width="306" height="44" rx="8" fill="#064e3b" stroke="#34d399"/>
+  <text x="593" y="287" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#ecfdf5">88/88cf5ccb…960f6.ibr2</text>
+  <text x="593" y="303" text-anchor="middle" class="sans" font-size="10" fill="#a7f3d0">Écriture atomique : tmp → chmod 0600 → rename</text>
+
+  <!-- Refcount logic -->
+  <rect x="440" y="324" width="148" height="58" rx="8" fill="#09111f" stroke="#34d399" stroke-opacity="0.55"/>
+  <text x="514" y="343" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#6ee7b7">COUNT(*) &gt; 0</text>
+  <text x="514" y="360" text-anchor="middle" class="sans" font-size="10" fill="#cbd5e1">Blob conservé</text>
+  <text x="514" y="373" text-anchor="middle" class="sans" font-size="9.5" fill="#94a3b8">(incl. soft-delete)</text>
+
+  <rect x="598" y="324" width="148" height="58" rx="8" fill="#09111f" stroke="#f43f5e" stroke-opacity="0.6"/>
+  <text x="672" y="343" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#fda4af">COUNT(*) = 0</text>
+  <text x="672" y="360" text-anchor="middle" class="sans" font-size="10" fill="#cbd5e1">unlink() sécurisé</text>
+  <text x="672" y="373" text-anchor="middle" class="sans" font-size="9.5" fill="#94a3b8">(purge FIFO / Admin)</text>
+
+  <!-- ==================== PANEL 3 : WAF & OPCACHE ==================== -->
+  <rect x="776" y="74" width="300" height="322" rx="14" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5"/>
+  <rect x="790" y="88" width="272" height="26" rx="7" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="926" y="105" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#7dd3fc">3. WAF O2SWITCH &amp; OPCACHE</text>
+
+  <!-- Step 3A : Client fetch -->
+  <rect x="790" y="124" width="272" height="54" rx="8" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.55"/>
+  <text x="802" y="143" class="mono" font-size="10.5" font-weight="700" fill="#7dd3fc">fetch('./api/replays.php')</text>
+  <text x="802" y="160" class="mono" font-size="9.5" fill="#cbd5e1">credentials: 'same-origin'</text>
+  <text x="802" y="172" class="sans" font-size="9.5" fill="#94a3b8">Envoie / accepte les cookies même origine</text>
+
+  <!-- Down arrow -->
+  <line x1="926" y1="178" x2="926" y2="198" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#m-cy)"/>
+
+  <!-- Step 3B : Tiger Protect WAF -->
+  <rect x="790" y="201" width="272" height="72" rx="8" fill="#09111f" stroke="#34d399" stroke-opacity="0.55"/>
+  <text x="802" y="220" class="sans" font-size="11" font-weight="700" fill="#f1f5f9">Tiger Protect WAF (o2switch)</text>
+  <text x="802" y="238" class="mono" font-size="9.5" fill="#6ee7b7">307 → cookie o2s-chl → 200 OK</text>
+  <text x="802" y="254" class="sans" font-size="10" fill="#cbd5e1">• Évite ERR_TOO_MANY_REDIRECTS</text>
+  <text x="802" y="267" class="sans" font-size="9.5" fill="#94a3b8">• Zéro contournement WAF</text>
+
+  <!-- Divider -->
+  <line x1="790" y1="286" x2="1062" y2="286" stroke="#1e293b"/>
+
+  <!-- Step 3C : CD OPcache flush -->
+  <rect x="790" y="298" width="272" height="84" rx="8" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.6"/>
+  <text x="802" y="317" class="sans" font-size="11" font-weight="700" fill="#fde68a">CD MEP · Recyclage LiteSpeed</text>
+  <text x="802" y="335" class="mono" font-size="9.5" fill="#cbd5e1">scripts/deploy_o2switch.sh</text>
+  <rect x="802" y="343" width="248" height="20" rx="4" fill="#1e1b10" stroke="#f59e0b" stroke-opacity="0.5"/>
+  <text x="926" y="357" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#fde68a">pkill -TERM -u "$USER" lsphp</text>
+  <text x="802" y="376" class="sans" font-size="9.5" fill="#94a3b8">Vide OPcache + realpath_cache sur symlink</text>
+</svg>

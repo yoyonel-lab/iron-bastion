@@ -13,10 +13,10 @@ Avant d'instrumenter OBS Studio, 4 approches custom ont été évaluées et mesu
 | Approche testée | Résolution / Cadence obtenue | Audio | Cause technique d'échec | Verdict |
 | :--- | :---: | :---: | :--- | :---: |
 | **1. CDP `Page.captureScreenshot` → `ffmpeg image2pipe`** *(ancien `record_replay_video.mjs`)* | `1280×720 @ 60 fps` (`~5×` plus lent que temps réel : `~21 min` pour 4m15s) | Aucun | Readback synchrone JPEG/Base64 frame par frame sur le thread principal ; incompatible avec une capture audio temps réel | **Supprimé** |
-| **2. CDP `Page.startScreencast` + VA-API** | `1920×1080 @ 20.6 fps` *(saccadé)* | Hack WebAudio | Compression JPEG + encodage Base64 + transit WebSocket par frame + contention iGPU → effondrement à 20 fps en 1080p | **Abandonné** |
+| **2. CDP `Page.startScreencast` + VA-API** | `1920×1080 @ 20.6 fps` *(saccadé, `685 Mo` / `22.3 Mb/s`)* | Hack WebAudio | Compression JPEG + encodage Base64 + transit WebSocket par frame + contention iGPU → effondrement à 20 fps en 1080p | **Abandonné** |
 | **3. Chrome headless `tabCapture` + `MediaRecorder`** | `1280×718 @ 58–60 fps` (~`40 fps` en 1080p) | WebAudio | Fenêtre headless rogne 2 px (`718`), flux VFR `16000/1` cassant les filtres `h264_vaapi` (`code 218`), flags Chrome fragiles, hacks CORS/DataURL | **Abandonné** |
 | **4. OBS offscreen dans `Xvfb :99` + `xshm_input`** | `1920×1080 @ 36.4 fps`, **`rSkip=99`**, CPU `28.9 %` | Isolé OK | `Xvfb` ne fournit pas de compositeur OpenGL matériel → le compositeur OBS retombe sur `llvmpipe` (CPU), saccades garanties | **Écarté** |
-| **5. OBS Studio sur `:0.0` + `Xcomposite` + `BACKGROUND=1` + VA-API** | **`1920×1080 @ 60.0 fps CFR`**, **`rSkip=0, oSkip=0`**, CPU `1.3–3.1 %` | **`AAC 48 kHz 2ch` isolé** | Pipeline C++ natif zero-copy GPU (`texture-from-pixmap`), encodage matériel dédié, zéro fenêtre au premier plan | **Retenu** |
+| **5. OBS Studio sur `:0.0` + `Xcomposite` + `BACKGROUND=1` + VA-API** | **`1920×1080 @ 60.0 fps CFR`**, **`rSkip=0, oSkip=0`**, CPU `1.3–3.1 %` | **`AAC 48 kHz 2ch` isolé** | Pipeline C++ natif zero-copy GPU (`texture-from-pixmap`), encodage matériel dédié, zéro fenêtre au premier plan, parité **`0` diff / 12 métriques** (`campaign` `92 900`) | **Retenu** |
 
 **Leçon d'ingénierie** : réinventer un enregistreur vidéo temps réel dans Node.js + Chrome accumule des bugs de conteneur, de VFR et de readback GPU qu'OBS Studio résout nativement en C++. Les sondes CDP headless restent idéales pour les **tests E2E / captures PNG CI** (`e2e_verify.mjs`, `probe_ao.mjs`, `probe_water_vfx.mjs`), mais pas pour la production vidéo temps réel.
 
@@ -40,7 +40,7 @@ flowchart TD
 
 ### Détails critiques résolus empiriquement
 
-1. **Isolation totale (`XDG_CONFIG_HOME` éphémère)** (`scripts/lib/obs_env.mjs`) :
+1. **Isolation totale (`XDG_CONFIG_HOME` éphémère)** (`scripts/lib/obs_env.mjs`, `scripts/lib/obs_ws.mjs`, `0` dépendance npm) :
    - OBS génère un profil `IronBastion`, une scène `Game` et une configuration `obs-websocket` (port libre + secret aléatoire 24 octets) dans un répertoire temporaire détruit en `finally`.
    - Piège OBS Qt résolu : dans `global.ini`, **`FirstRun=true`** (et non `false`) + `LastVersion=503447555` empêchent la fenêtre modale *Auto-Configuration Wizard* de bloquer `StartRecord` ; `SysTrayEnabled=true` + `SysTrayWhenStarted=true` avec `--minimize-to-tray` empêchent la fenêtre OBS de voler le focus.
    - Attente active `waitObsReady()` sur `GetRecordStatus` pour éviter l'erreur WebSocket `207 (OBS is not ready)` au démarrage.

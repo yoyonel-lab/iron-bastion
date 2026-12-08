@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 440" width="1100" height="440" role="img" aria-labelledby="t1 d1">
+  <title id="t1">Pipeline Déterministe 60 Hz — Isolation PRNG, Format IBR2 et Synchro MIDI</title>
+  <desc id="d1">Quatre étapes du déterminisme 60 Hz d'Iron Bastion : file d'entrées tick-boundary, double PRNG isolé gameplay/VFX, enregistreur SoA vers IBR2+gzip avec checkpoints 192 octets, et lecture chunkée synchronisée sur le synthétiseur MIDI.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arr-vio" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#a855f7"/>
+    </marker>
+    <marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#34d399"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, system-ui, -apple-system, Segoe UI, sans-serif; }
+      .mono { font-family: DejaVu Sans Mono, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="2" y="2" width="1096" height="436" rx="16" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="28" y="38" class="sans" font-size="18" font-weight="700" fill="#f1f5f9">Pipeline Déterministe 60 Hz — Isolation PRNG, Enregistreur IBR2 &amp; Synchro MIDI</text>
+  <text x="28" y="58" class="sans" font-size="12.5" fill="#94a3b8">Capture zéro-alloc sur frontière de tick · Parité bit-à-bit ARM64 ↔ x86_64 · 17,9 KiB gzip pour 15 288 ticks de campagne</text>
+
+  <!-- ==================== STAGE 1 : TICK QUEUE ==================== -->
+  <rect x="24" y="76" width="246" height="292" rx="14" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="38" y="90" width="218" height="26" rx="7" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.4"/>
+  <text x="147" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#7dd3fc">1. TICK QUEUE 60 Hz</text>
+  <text x="147" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">src/core/tickInputQueue.js</text>
+
+  <!-- Async inputs -->
+  <rect x="38" y="144" width="68" height="28" rx="6" fill="#09111f" stroke="#334155"/>
+  <text x="72" y="162" text-anchor="middle" class="sans" font-size="10.5" fill="#cbd5e1">Clavier</text>
+  <rect x="113" y="144" width="68" height="28" rx="6" fill="#09111f" stroke="#334155"/>
+  <text x="147" y="162" text-anchor="middle" class="sans" font-size="10.5" fill="#cbd5e1">Tactile</text>
+  <rect x="188" y="144" width="68" height="28" rx="6" fill="#09111f" stroke="#334155"/>
+  <text x="222" y="162" text-anchor="middle" class="sans" font-size="10.5" fill="#cbd5e1">Gamepad</text>
+
+  <!-- Funnel lines -->
+  <line x1="72" y1="172" x2="147" y2="196" stroke="#38bdf8" stroke-width="1.4" stroke-opacity="0.7"/>
+  <line x1="147" y1="172" x2="147" y2="196" stroke="#38bdf8" stroke-width="1.4" stroke-opacity="0.7"/>
+  <line x1="222" y1="172" x2="147" y2="196" stroke="#38bdf8" stroke-width="1.4" stroke-opacity="0.7"/>
+
+  <!-- Tick boundary box -->
+  <rect x="38" y="198" width="218" height="44" rx="8" fill="#0c2438" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="147" y="216" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#7dd3fc">executeSingleTick()</text>
+  <text x="147" y="233" text-anchor="middle" class="sans" font-size="10.5" fill="#cbd5e1">Consommation stricte en tête de tick</text>
+
+  <!-- Quantization rows -->
+  <text x="40" y="264" class="sans" font-size="11" font-weight="600" fill="#94a3b8">Quantification à l'ingestion :</text>
+  <rect x="38" y="272" width="218" height="24" rx="5" fill="#09111f"/>
+  <text x="48" y="288" class="mono" font-size="10.5" fill="#7dd3fc">Int16</text>
+  <text x="246" y="288" text-anchor="end" class="mono" font-size="10.5" fill="#cbd5e1">steerX / steerY</text>
+
+  <rect x="38" y="301" width="218" height="24" rx="5" fill="#09111f"/>
+  <text x="48" y="317" class="mono" font-size="10.5" fill="#7dd3fc">Uint8</text>
+  <text x="246" y="317" text-anchor="end" class="mono" font-size="10.5" fill="#cbd5e1">boost / brake</text>
+
+  <rect x="38" y="330" width="218" height="24" rx="5" fill="#09111f"/>
+  <text x="48" y="346" class="mono" font-size="10.5" fill="#7dd3fc">Uint16</text>
+  <text x="246" y="346" text-anchor="end" class="mono" font-size="10.5" fill="#cbd5e1">LIVE_FLAG + CANCEL</text>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="270" y1="222" x2="290" y2="222" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-cyan)"/>
+
+  <!-- ==================== STAGE 2 : DUAL PRNG ==================== -->
+  <rect x="292" y="76" width="246" height="292" rx="14" fill="#111b2e" stroke="#a855f7" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="306" y="90" width="218" height="26" rx="7" fill="#09111f" stroke="#a855f7" stroke-opacity="0.45"/>
+  <text x="415" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#d8b4fe">2. DUAL PRNG ISOLÉ</text>
+  <text x="415" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">src/core/rng.js · mulberry32</text>
+
+  <!-- Seed badge -->
+  <rect x="306" y="144" width="218" height="28" rx="6" fill="#1e1535" stroke="#a855f7" stroke-opacity="0.6"/>
+  <text x="415" y="162" text-anchor="middle" class="mono" font-size="10.5" fill="#e9d5ff">CSPRNG uint32 runSeed ≠ 0</text>
+
+  <!-- Gameplay RNG -->
+  <rect x="306" y="182" width="218" height="62" rx="8" fill="#09111f" stroke="#38bdf8" stroke-opacity="0.7"/>
+  <text x="318" y="200" class="mono" font-size="11" font-weight="700" fill="#7dd3fc">state.rng</text>
+  <text x="512" y="200" text-anchor="end" class="sans" font-size="10" font-weight="700" fill="#38bdf8">GAMEPLAY</text>
+  <text x="318" y="218" class="sans" font-size="10.5" fill="#cbd5e1">• Cadence tirs ennemis (fireTimer)</text>
+  <text x="318" y="234" class="sans" font-size="10.5" fill="#cbd5e1">• Rechargement barbettes boss</text>
+
+  <!-- Isolation barrier -->
+  <line x1="306" y1="255" x2="524" y2="255" stroke="#f43f5e" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <rect x="355" y="246" width="120" height="17" rx="4" fill="#4c0519" stroke="#f43f5e" stroke-opacity="0.7"/>
+  <text x="415" y="258" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#fda4af">FLUX ÉTANCHES</text>
+
+  <!-- VFX RNG -->
+  <rect x="306" y="268" width="218" height="58" rx="8" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.65"/>
+  <text x="318" y="286" class="mono" font-size="11" font-weight="700" fill="#fde68a">state.vfxRng</text>
+  <text x="512" y="286" text-anchor="end" class="sans" font-size="10" font-weight="700" fill="#f59e0b">COSMÉTIQUE</text>
+  <text x="318" y="303" class="sans" font-size="10.5" fill="#cbd5e1">• Débris, fumées, ricochets</text>
+  <text x="318" y="318" class="mono" font-size="9.5" fill="#94a3b8">seed ^ 0x9e3779b9</text>
+
+  <!-- Debris budget footer -->
+  <rect x="306" y="333" width="218" height="22" rx="5" fill="#09111f"/>
+  <text x="415" y="348" text-anchor="middle" class="mono" font-size="10" fill="#cbd5e1">debrisBudgetMode → header IBR2</text>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="538" y1="222" x2="558" y2="222" stroke="#a855f7" stroke-width="2" marker-end="url(#arr-vio)"/>
+
+  <!-- ==================== STAGE 3 : SoA & IBR2 ==================== -->
+  <rect x="560" y="76" width="246" height="292" rx="14" fill="#111b2e" stroke="#34d399" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="574" y="90" width="218" height="26" rx="7" fill="#09111f" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="683" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#6ee7b7">3. SoA RAM &amp; IBR2</text>
+  <text x="683" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">src/app/replayRecorder.js</text>
+
+  <!-- RAM SoA box -->
+  <rect x="574" y="144" width="218" height="54" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="586" y="162" class="sans" font-size="11" font-weight="700" fill="#f1f5f9">Buffers SoA Zéro-Alloc</text>
+  <text x="586" y="179" class="mono" font-size="10.5" fill="#6ee7b7">8 o/tick · ~144 Ko / 5 min</text>
+  <text x="586" y="193" class="mono" font-size="9.5" fill="#94a3b8">~10.3 µs/tick · autosave pagehide</text>
+
+  <!-- Binary layout stack -->
+  <text x="576" y="216" class="sans" font-size="11" font-weight="600" fill="#94a3b8">Conteneur binaire gzip natif :</text>
+
+  <rect x="574" y="224" width="218" height="27" rx="5" fill="#064e3b" stroke="#34d399" stroke-opacity="0.6"/>
+  <text x="586" y="241" class="mono" font-size="10.5" font-weight="700" fill="#a7f3d0">Header 32 o + CRC32</text>
+  <text x="782" y="241" text-anchor="end" class="mono" font-size="9.5" fill="#6ee7b7">IBR2 v2</text>
+
+  <rect x="574" y="256" width="218" height="27" rx="5" fill="#09111f" stroke="#34d399" stroke-opacity="0.45"/>
+  <text x="586" y="273" class="mono" font-size="10.5" fill="#cbd5e1">Delta 16-bit (8 plans)</text>
+  <text x="782" y="273" text-anchor="end" class="mono" font-size="9.5" fill="#94a3b8">15 288 t</text>
+
+  <rect x="574" y="288" width="218" height="27" rx="5" fill="#09111f" stroke="#a855f7" stroke-opacity="0.5"/>
+  <text x="586" y="305" class="mono" font-size="10.5" fill="#d8b4fe">Meta + CP S2/S3</text>
+  <text x="782" y="305" text-anchor="end" class="mono" font-size="9.5" fill="#c084fc">192 o/CP</text>
+
+  <!-- Final gzip pill -->
+  <rect x="574" y="324" width="218" height="31" rx="7" fill="#064e3b" stroke="#34d399"/>
+  <text x="683" y="344" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#ecfdf5">17,9 KiB gzip (18 321 o)</text>
+
+  <!-- Connector 3 -> 4 -->
+  <line x1="806" y1="222" x2="826" y2="222" stroke="#34d399" stroke-width="2" marker-end="url(#arr-em)"/>
+
+  <!-- ==================== STAGE 4 : SEEK & MIDI ==================== -->
+  <rect x="828" y="76" width="248" height="292" rx="14" fill="#111b2e" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1.5"/>
+  <rect x="842" y="90" width="220" height="26" rx="7" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.45"/>
+  <text x="952" y="107" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#fde68a">4. SEEK &amp; MIDI SYNC</text>
+  <text x="952" y="132" text-anchor="middle" class="mono" font-size="10.5" fill="#94a3b8">replaySeek.js · SoundEngine</text>
+
+  <!-- Seek box -->
+  <rect x="842" y="144" width="220" height="84" rx="8" fill="#09111f" stroke="#334155"/>
+  <text x="854" y="163" class="sans" font-size="11" font-weight="700" fill="#f1f5f9">Seek Chunké Silencieux</text>
+  <text x="854" y="181" class="sans" font-size="10.5" fill="#cbd5e1">• Tranches ≤ 10 ms (0 gel UI)</text>
+  <text x="854" y="198" class="sans" font-size="10.5" fill="#cbd5e1">• Scrub arrière S3 : 12×–16×</text>
+  <text x="854" y="215" class="sans" font-size="10.5" fill="#6ee7b7">• Saut S3 → S2 : 300× (CP 192 o)</text>
+
+  <!-- Audio MIDI box -->
+  <rect x="842" y="238" width="220" height="117" rx="8" fill="#09111f" stroke="#f59e0b" stroke-opacity="0.55"/>
+  <text x="854" y="257" class="sans" font-size="11" font-weight="700" fill="#fde68a">WebAudio MIDI sur simTime</text>
+  <text x="854" y="276" class="mono" font-size="10.5" fill="#7dd3fc">0.5× · 1× · 2×</text>
+  <text x="1050" y="276" text-anchor="end" class="sans" font-size="10" fill="#cbd5e1">tempo pur, pitch =</text>
+  <text x="854" y="296" class="mono" font-size="10.5" fill="#f43f5e">4× · Seek</text>
+  <text x="1050" y="296" text-anchor="end" class="mono" font-size="10" fill="#fda4af">FF-MUTE (0 voix)</text>
+  <line x1="854" y1="310" x2="1050" y2="310" stroke="#1e293b"/>
+  <text x="854" y="327" class="sans" font-size="10.5" fill="#cbd5e1">• Flush sans clic (12 ms)</text>
+  <text x="854" y="344" class="sans" font-size="10.5" fill="#cbd5e1">• Preload S2 avant tick 0</text>
+
+  <!-- Bottom verification ribbon -->
+  <rect x="24" y="384" width="1052" height="36" rx="10" fill="#09111f" stroke="#1e293b"/>
+  <text x="44" y="406" class="mono" font-size="11" fill="#7dd3fc">?replay=last</text>
+  <text x="148" y="406" class="sans" font-size="11" fill="#94a3b8">Rejoue le dernier run local (task replay:last)</text>
+  <line x1="436" y1="393" x2="436" y2="411" stroke="#334155"/>
+  <text x="454" y="406" class="mono" font-size="11" fill="#6ee7b7">0 diff bit-à-bit</text>
+  <text x="582" y="406" class="sans" font-size="11" fill="#94a3b8">WebGL2 Desktop Vulkan + Redmi Brave 120 Hz</text>
+  <line x1="868" y1="393" x2="868" y2="411" stroke="#334155"/>
+  <text x="1056" y="406" text-anchor="end" class="mono" font-size="10.5" fill="#fde68a">verify:live · audio · seek</text>
+</svg>
