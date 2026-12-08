@@ -14,6 +14,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task play:shadows`           | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur)                                               |
 | `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`)                                                              |
 | `task play:ship-reflections`  | Lancer le jeu en vue Debug Reflets Vaisseau (`MODE=1` Chrome, `2` +Croix 2D 6 faces, `3` défaut +Cube 3D englobant dans le monde)              |
+| `task play:clouds`            | Lancer le jeu en vue Debug Ciel & Ombres Nuages Océan (`MODE=1` Bandes+`±π`, `2` défaut Masque Ombres Océan, `3` Split A/B Legacy\|2.5D)       |
 | `task play:water-penetration` | Lancer le jeu en vue Debug Pénétration Eau & Rides analytiques (`?waterPenDebug=1`)                                                           |
 | `task play:shadow-debug`      | Ouvrir le Shadow Inspector in-game `F6` (`?shadowInspector=1&noattract=1`, horloge, 3e caméra, frustums, Depth PiP & Micro-Patchs fullscreen) |
 | `task play:gi`                | Lancer le jeu directement en vue Debug GI Irradiance RGB (`?giDebug=1`)                                                                       |
@@ -124,7 +125,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task gi:bench:bvh`           | Auditer les pénétrations sous-pièces fines et exécuter le baker GI Option A sur vrais triangles Three.js (BVH + émissifs SSOT + 1/2 rebonds ; `-- --json` pour export JSON)                                 |
 | `task gi:bake`                | Pré-baker offline le binaire GI `IBGI v2` (`assets/gi/sectors.gi.bin`, `372.5 KiB`, 6 variantes S1/S2/S3 `corridor`/`arena` × 1B+2B + `uGiSliceLut` + ancres canoniques) pour un coût CPU runtime de `0 ms` |
 | `task gi:bake:check`          | Vérifier en CI la fraîcheur et parité hash SSOT de `assets/gi/sectors.gi.bin` (0 dérive géométrie)                                                                                                          |
-| `task clouds:build`           | Régénérer offline les panoramas WebP 360° (`sky-clouds-pano.webp` `2048×512` & `lite` `1024×256`) depuis 6 sources cumulus (`INPUTS_DIR=<dir>`, `OUT_DIR=assets/clouds` ; requis Python 3 + Pillow + `cwebp`) |
+| `task clouds:build`           | Régénérer bit-à-bit (pré-calcul build-time) les panoramas WebP 360° (`assets/clouds/sky-clouds-pano.webp` `2048×512` & `lite` `1024×256`) depuis les 6 sources versionnées dans `assets-src/clouds/` (`INPUTS_DIR=assets-src/clouds`, `CLOUDS_OUT_DIR=assets/clouds` ; requis Python 3 + Pillow + `cwebp`) |
 
 ## Versioning, Déploiement & Bundles IA
 

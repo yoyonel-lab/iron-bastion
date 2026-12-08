@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">Coupe verticale : enveloppe de vol basse altitude (8–54 m) vs Dôme 360° 2.5D</title>
+  <desc id="desc">Schéma expliquant pourquoi le joueur ne traverse jamais les nuages en rail-shooter et comment 3 couches sur le dôme 360° suffisent pour 4 caméras sans raymarching.</desc>
+  <defs>
+    <linearGradient id="bgSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b2859"/>
+      <stop offset="52%" stop-color="#1d5da8"/>
+      <stop offset="80%" stop-color="#6eb4df"/>
+      <stop offset="100%" stop-color="#0f2942"/>
+    </linearGradient>
+    <linearGradient id="waterGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#194d78"/>
+      <stop offset="100%" stop-color="#0a1f36"/>
+    </linearGradient>
+    <linearGradient id="flightZone" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="cloudHero" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96"/>
+      <stop offset="68%" stop-color="#dbeafe" stop-opacity="0.90"/>
+      <stop offset="100%" stop-color="#6486b0" stop-opacity="0.82"/>
+    </linearGradient>
+    <linearGradient id="cloudMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff8eb" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#93b4d8" stop-opacity="0.72"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fff9db" stop-opacity="1"/>
+      <stop offset="32%" stop-color="#fde68a" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="cardClip">
+      <rect x="8" y="8" width="944" height="344" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer card frame -->
+  <rect x="8" y="8" width="944" height="344" rx="14" fill="#0b1220" stroke="#334155" stroke-width="1.5"/>
+
+  <g clip-path="url(#cardClip)">
+    <!-- Sky & Ocean backdrop -->
+    <rect x="8" y="8" width="944" height="270" fill="url(#bgSky)"/>
+    <rect x="8" y="274" width="944" height="78" fill="url(#waterGrad)"/>
+
+    <!-- Sun HDR disc & glow -->
+    <circle cx="775" cy="96" r="58" fill="url(#sunGlow)"/>
+    <circle cx="775" cy="96" r="14" fill="#fffbeb"/>
+
+    <!-- Sky Dome 360° arc -->
+    <path d="M 38 274 A 455 246 0 0 1 922 274" fill="none" stroke="#bae6fd" stroke-width="2" stroke-dasharray="7 6" opacity="0.65"/>
+
+    <!-- Cirrus ceiling wisps (dir.y > 0.14) -->
+    <g opacity="0.58" stroke="#e0f2fe" stroke-linecap="round" fill="none">
+      <path d="M 210 66 Q 310 52 430 62" stroke-width="3.5"/>
+      <path d="M 260 76 Q 360 66 470 72" stroke-width="2"/>
+      <path d="M 520 56 Q 635 46 735 58" stroke-width="3"/>
+      <path d="M 575 68 Q 665 60 755 68" stroke-width="1.8"/>
+    </g>
+
+    <!-- Band 0: Far Hero Cumulus Horizon Wall (anchored behind horizon cliffs) -->
+    <g fill="url(#cloudHero)">
+      <path d="M 340 274 C 344 236, 372 216, 405 220 C 420 184, 464 166, 502 184 C 524 150, 578 144, 608 176 C 638 164, 676 184, 686 218 C 718 214, 748 238, 756 274 Z"/>
+      <path d="M 678 274 C 686 244, 718 228, 746 234 C 768 198, 822 192, 852 222 C 882 220, 908 242, 916 274 Z" opacity="0.92"/>
+      <path d="M 76 274 C 86 248, 112 232, 144 238 C 166 206, 214 202, 240 232 C 266 228, 290 246, 298 274 Z" opacity="0.88"/>
+    </g>
+
+    <!-- Band 1: Mid/High Floating Cumulus Deck (2.5x parallax drift) -->
+    <g fill="url(#cloudMid)">
+      <path d="M 420 148 C 426 130, 448 122, 468 126 C 482 110, 514 108, 532 122 C 552 120, 570 132, 574 148 Z"/>
+      <path d="M 628 134 C 634 118, 656 112, 674 118 C 688 104, 714 106, 728 120 C 744 120, 758 130, 760 142 Z" opacity="0.88"/>
+    </g>
+
+    <!-- Horizon cliffs / sea stacks silhouette in FRONT of Band 0 clouds -->
+    <g fill="#1e293b" stroke="#334155" stroke-width="1">
+      <polygon points="365,274 388,216 410,216 432,274"/>
+      <polygon points="565,274 584,230 618,224 646,274"/>
+      <polygon points="820,274 846,232 886,232 910,274"/>
+    </g>
+
+    <!-- Water horizon line -->
+    <line x1="8" y1="274" x2="952" y2="274" stroke="#7dd3fc" stroke-width="1.5" opacity="0.75"/>
+
+    <!-- Subtle water reflection shimmer -->
+    <g opacity="0.24" fill="#e0f2fe">
+      <ellipse cx="535" cy="296" rx="110" ry="7"/>
+      <ellipse cx="775" cy="290" rx="44" ry="5" fill="#fde68a" opacity="0.75"/>
+      <ellipse cx="775" cy="308" rx="68" ry="6" fill="#fde68a" opacity="0.5"/>
+    </g>
+
+    <!-- Flight Envelope Band (8m - 54m) -->
+    <rect x="44" y="216" width="300" height="58" rx="6" fill="url(#flightZone)" stroke="#38bdf8" stroke-width="1.4" stroke-dasharray="5 4"/>
+
+    <!-- Stylized Arwing icon inside flight envelope (clear of text pill!) -->
+    <g transform="translate(288,246)">
+      <polygon points="34,0 -18,-10 -10,0 -18,10" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1.4"/>
+      <polygon points="10,-2 -12,-14 -6,-2" fill="#3b82f6"/>
+      <polygon points="10,2 -12,14 -6,2" fill="#3b82f6"/>
+      <circle cx="-18" cy="0" r="3.5" fill="#38bdf8"/>
+      <line x1="-22" y1="0" x2="-46" y2="0" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+    </g>
+
+    <!-- Parallax drift arrows -->
+    <g stroke="#fbbf24" stroke-width="1.6" fill="none" stroke-linecap="round">
+      <line x1="584" y1="136" x2="618" y2="136"/>
+      <polyline points="611,131 618,136 611,141"/>
+    </g>
+    <g stroke="#bae6fd" stroke-width="1.5" fill="none" stroke-linecap="round">
+      <line x1="696" y1="196" x2="720" y2="196"/>
+      <polyline points="714,192 720,196 714,200"/>
+    </g>
+
+    <!-- Altitude dimension bracket -->
+    <g stroke="#38bdf8" stroke-width="1.4">
+      <line x1="56" y1="218" x2="56" y2="272"/>
+      <line x1="51" y1="218" x2="61" y2="218"/>
+      <line x1="51" y1="272" x2="61" y2="272"/>
+    </g>
+
+    <!-- Callout Labels -->
+    <g font-family="ui-sans-serif, system-ui, -apple-system, sans-serif">
+      <!-- Top Left Header Badge -->
+      <rect x="24" y="22" width="356" height="46" rx="8" fill="#0f172a" fill-opacity="0.88" stroke="#38bdf8" stroke-opacity="0.55"/>
+      <text x="38" y="40" fill="#38bdf8" font-size="11.5" font-weight="700" letter-spacing="0.6">POURQUOI 2.5D SUR DÔME 360° ?</text>
+      <text x="38" y="57" fill="#e2e8f0" font-size="11.5">Le joueur ne traverse jamais les nuages (+0 DC / +0 RT)</text>
+
+      <!-- Cirrus label -->
+      <rect x="206" y="84" width="198" height="24" rx="6" fill="#0f172a" fill-opacity="0.82" stroke="#7dd3fc" stroke-opacity="0.5"/>
+      <text x="216" y="100" fill="#e0f2fe" font-size="11" font-weight="600">Cirrus zénith (dir.y &gt; 0.14)</text>
+
+      <!-- Band 1 label -->
+      <rect x="424" y="80" width="212" height="24" rx="6" fill="#0f172a" fill-opacity="0.82" stroke="#fbbf24" stroke-opacity="0.55"/>
+      <text x="434" y="96" fill="#fde68a" font-size="11" font-weight="600">Bande 1 · Deck médian (2.5×)</text>
+
+      <!-- Band 0 label -->
+      <rect x="462" y="232" width="268" height="24" rx="6" fill="#0f172a" fill-opacity="0.86" stroke="#93c5fd" stroke-opacity="0.6"/>
+      <text x="472" y="248" fill="#dbeafe" font-size="11" font-weight="600">Bande 0 · Mur horizon (derrière décors)</text>
+
+      <!-- Sun label -->
+      <text x="775" y="124" text-anchor="middle" fill="#fef08a" font-size="11" font-weight="700">Soleil HDR</text>
+      <text x="775" y="137" text-anchor="middle" fill="#fde68a" font-size="10">Beer-Lambert</text>
+
+      <!-- Flight Envelope label (high-contrast pill left of Arwing) -->
+      <rect x="64" y="222" width="174" height="46" rx="6" fill="#0b1220" fill-opacity="0.86" stroke="#38bdf8" stroke-opacity="0.45"/>
+      <text x="73" y="236" fill="#38bdf8" font-size="10.5" font-weight="700">VOL ARWING · y = 8–54 m</text>
+      <text x="73" y="250" fill="#e0f2fe" font-size="10" font-weight="600">S1 Océan · S2 Canyon</text>
+      <text x="73" y="262" fill="#94a3b8" font-size="10">S3 Plateau Amazonie</text>
+
+      <!-- Dome distance label -->
+      <text x="908" y="182" text-anchor="end" fill="#bae6fd" font-size="11" font-weight="600">Dôme skyMat</text>
+      <text x="908" y="196" text-anchor="end" fill="#7dd3fc" font-size="10.5">r = 520 m → ∞</text>
+
+      <!-- Bottom bar: 4 shared cameras -->
+      <rect x="24" y="308" width="912" height="32" rx="7" fill="#0b1220" fill-opacity="0.90" stroke="#334155"/>
+      <text x="38" y="328" fill="#94a3b8" font-size="11.5" font-weight="600">1 shader · 4 caméras :</text>
+      <text x="200" y="328" fill="#38bdf8" font-size="11.5" font-weight="700">1. Main (60–120 Hz)</text>
+      <text x="372" y="328" fill="#67e8f9" font-size="11.5" font-weight="700">2. WaterRefl (Miroir)</text>
+      <text x="550" y="328" fill="#c4b5fd" font-size="11.5" font-weight="700">3. ShipCube (6 faces 360°)</text>
+      <text x="758" y="328" fill="#cbd5e1" font-size="11.5" font-weight="600">4. PMREM (mode=0 IBL)</text>
+    </g>
+  </g>
+</svg>
