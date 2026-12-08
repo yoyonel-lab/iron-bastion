@@ -11,9 +11,20 @@ import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { collectBuildVersion } from './lib/build_version.mjs';
+import {
+  APACHE_NONROOT_PORT,
+  DEFAULT_PHP_APACHE_IMAGE,
+  buildApachePortsConf,
+  buildApacheVhostConf,
+  buildNonRootApacheRunArgs,
+  buildNonRootExecArgs,
+  getHostUserSpec,
+} from './lib/docker_apache.mjs';
+
+export { buildApacheVhostConf };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
+const DOCKER_IMAGE = DEFAULT_PHP_APACHE_IMAGE;
 const DEV_TOKEN = 'local-dev-token-iron-bastion-0000001';
 
 function parseArgs(argv) {
@@ -47,25 +58,6 @@ function openBrowserUrl(url) {
   opener.unref();
 }
 
-export function buildApacheVhostConf({ listenAddr = null } = {}) {
-  const listenLine = listenAddr ? `Listen ${listenAddr}\n` : '';
-  const vhostBind = listenAddr || '*:80';
-  return `${listenLine}ServerName localhost
-<VirtualHost ${vhostBind}>
-  DocumentRoot /var/www/html
-  Alias /version.json /run/ib-version/version.json
-  <Directory /run/ib-version>
-    Require all granted
-    Header set Cache-Control "no-store, no-cache, must-revalidate"
-  </Directory>
-  <Directory /var/www/html>
-    AllowOverride All
-    Require all granted
-  </Directory>
-</VirtualHost>
-`;
-}
-
 function isPortBusy(host, port) {
   const probeHost = host === '0.0.0.0' ? '127.0.0.1' : host;
   return new Promise((resolve) => {
@@ -85,14 +77,10 @@ function isPortBusy(host, port) {
   });
 }
 
-function ensureLocalDevSchemaCompat(containerName, uid, gid) {
+function ensureLocalDevSchemaCompat(containerName) {
   execFileSync(
     'docker',
-    [
-      'exec',
-      '-u',
-      `${uid}:${gid}`,
-      containerName,
+    buildNonRootExecArgs(containerName, [
       'php',
       '-r',
       `
@@ -116,19 +104,15 @@ function ensureLocalDevSchemaCompat(containerName, uid, gid) {
       }
       ib_ensure_migrated($pdo);
       `,
-    ],
+    ]),
     { stdio: 'inherit' }
   );
 }
 
-function seedDemoSessions(containerName, uid, gid) {
+function seedDemoSessions(containerName) {
   execFileSync(
     'docker',
-    [
-      'exec',
-      '-u',
-      `${uid}:${gid}`,
-      containerName,
+    buildNonRootExecArgs(containerName, [
       'php',
       '-r',
       `
@@ -164,7 +148,7 @@ function seedDemoSessions(containerName, uid, gid) {
       foreach ($samples as $s) ib_upsert_session($pdo, ib_validate_and_normalize_payload($s));
       echo "Seeded 2 demo sessions.\n";
       `,
-    ],
+    ]),
     { stdio: 'inherit' }
   );
 }
@@ -211,17 +195,20 @@ async function main() {
     if (pullRes.status !== 0) console.warn('Remote pull skipped/failed; continuing with local DB.');
   }
   const dbFile = path.join(dataDir, 'telemetry.sqlite');
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : 1000;
-  const hostGid = typeof process.getgid === 'function' ? process.getgid() : 1000;
+  getHostUserSpec();
 
   const useHostNet = process.platform === 'linux';
+  if (useHostNet && opts.port < 1024) {
+    console.error(`Port ${opts.port} < 1024 requires root; pass PORT >= 1024 for non-root Docker execution.`);
+    process.exit(2);
+  }
   const listenAddr = useHostNet ? `${opts.host}:${opts.port}` : null;
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-tel-dev-'));
   const vhostPath = path.join(tmpDir, '000-default.conf');
   const portsPath = path.join(tmpDir, 'ports.conf');
   const versionPath = path.join(tmpDir, 'version.json');
   fs.writeFileSync(vhostPath, buildApacheVhostConf({ listenAddr }));
-  fs.writeFileSync(portsPath, useHostNet ? '# Managed by 000-default.conf\n' : 'Listen 80\n');
+  fs.writeFileSync(portsPath, buildApachePortsConf({ managedByVhost: useHostNet }));
   fs.writeFileSync(
     versionPath,
     JSON.stringify(collectBuildVersion({ repoRoot: REPO_ROOT, env: 'local-docker' }), null, 2) + '\n'
@@ -257,38 +244,21 @@ async function main() {
   // On Linux, --network host avoids creating/destroying a Docker veth bridge interface,
   // which triggers IPv6 DAD RTM_NEWADDR ~1s after start and makes Chromium/Brave abort
   // in-flight ES module fetches with net::ERR_NETWORK_CHANGED.
-  const netArgs = useHostNet ? ['--network', 'host'] : ['-p', `${opts.host}:${opts.port}:80`];
+  const netArgs = useHostNet ? ['--network', 'host'] : ['-p', `${opts.host}:${opts.port}:${APACHE_NONROOT_PORT}`];
   const child = spawn(
     'docker',
-    [
-      'run',
-      '--rm',
-      '--name',
+    buildNonRootApacheRunArgs({
       containerName,
-      ...netArgs,
-      '-e',
-      'IB_TELEMETRY_DATA_DIR=/data',
-      '-e',
-      `IB_DASHBOARD_TOKEN=${DEV_TOKEN}`,
-      '-e',
-      `APACHE_RUN_USER=#${hostUid}`,
-      '-e',
-      `APACHE_RUN_GROUP=#${hostGid}`,
-      '-v',
-      `${opts.docroot}:/var/www/html:ro`,
-      '-v',
-      `${versionPath}:/run/ib-version/version.json:ro`,
-      '-v',
-      `${dataDir}:/data`,
-      '-v',
-      `${portsPath}:/etc/apache2/ports.conf:ro`,
-      '-v',
-      `${vhostPath}:/etc/apache2/sites-available/000-default.conf:ro`,
-      DOCKER_IMAGE,
-      'bash',
-      '-lc',
-      'a2enmod rewrite headers >/dev/null && exec apache2-foreground',
-    ],
+      detached: false,
+      netArgs,
+      docRoot: opts.docroot,
+      versionPath,
+      dataDir,
+      portsPath,
+      vhostPath,
+      token: DEV_TOKEN,
+      image: DOCKER_IMAGE,
+    }),
     { stdio: 'ignore' }
   );
 
@@ -297,8 +267,8 @@ async function main() {
   const gameUrl = `${baseUrl}/${opts.page.replace(/^\/+/, '')}`;
   try {
     await waitReady(baseUrl);
-    ensureLocalDevSchemaCompat(containerName, hostUid, hostGid);
-    if (opts.seed || !fs.existsSync(dbFile)) seedDemoSessions(containerName, hostUid, hostGid);
+    ensureLocalDevSchemaCompat(containerName);
+    if (opts.seed || !fs.existsSync(dbFile)) seedDemoSessions(containerName);
     console.log('\n=== IRON BASTION LOCAL SERVER (ISO PROD: PHP 8.3 + SQLITE + REPLAYS) ===');
     console.log(`Game      : ${gameUrl}`);
     console.log(`Dashboard : ${baseUrl}/api/dashboard.php`);

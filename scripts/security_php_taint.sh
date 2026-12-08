@@ -14,7 +14,7 @@ fi
 
 echo "Psalm: analyse taint sécurité sur api/ (PHP 8.3)..."
 
-RAW_JSON="$(docker run --rm -v "${ROOT_DIR}:/app:ro" -w /app "${PSALM_IMAGE}" \
+RAW_JSON="$(docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges -e HOME=/tmp -v "${ROOT_DIR}:/app:ro" -w /app "${PSALM_IMAGE}" \
   psalm --config=scripts/security/psalm.xml --taint-analysis --no-cache --output-format=json 2>/dev/null || true)"
 
 if [[ -z "${RAW_JSON}" ]]; then

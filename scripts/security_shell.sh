@@ -34,7 +34,7 @@ SHELLCHECK_IMAGE="${SHELLCHECK_IMAGE:-koalaman/shellcheck-alpine@sha256:267bcb33
 if command -v shellcheck >/dev/null 2>&1; then
   (cd "$ROOT_DIR" && shellcheck -x -P SCRIPTDIR --severity="${SEVERITY}" "${SH_FILES[@]}")
 elif command -v docker >/dev/null 2>&1; then
-  docker run --rm -v "${ROOT_DIR}:/mnt:ro" -w /mnt "${SHELLCHECK_IMAGE}" \
+  docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges -e HOME=/tmp -v "${ROOT_DIR}:/mnt:ro" -w /mnt "${SHELLCHECK_IMAGE}" \
     shellcheck -x -P SCRIPTDIR --severity="${SEVERITY}" "${SH_FILES[@]}"
 else
   echo "ERREUR: ni shellcheck ni docker disponible." >&2

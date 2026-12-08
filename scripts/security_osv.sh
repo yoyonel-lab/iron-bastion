@@ -17,7 +17,7 @@ echo "osv-scanner: audit SCA complet (package-lock.json + .github/)..." >&2
 if command -v osv-scanner >/dev/null 2>&1; then
   (cd "${ROOT_DIR}" && osv-scanner scan source -r . "$@")
 elif command -v docker >/dev/null 2>&1; then
-  docker run --rm -v "${ROOT_DIR}:/src:ro" -w /src "${OSV_IMAGE}" \
+  docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges -e HOME=/tmp -v "${ROOT_DIR}:/src:ro" -w /src "${OSV_IMAGE}" \
     scan source -r /src "$@"
 else
   echo "ERREUR: ni osv-scanner ni docker disponible." >&2

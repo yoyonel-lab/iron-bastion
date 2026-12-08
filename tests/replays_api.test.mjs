@@ -11,7 +11,14 @@ import {
   LIVE_FLAG,
   SIM_COMPAT_VERSION,
 } from '../src/core/replayFormat.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import { startLocalApiSandbox } from '../scripts/lib/docker_api_sandbox.mjs';
+import { buildNonRootExecArgs } from '../scripts/lib/docker_apache.mjs';
+
+function execSandboxDocker(containerName, cmdArgs) {
+  return execFileSync('docker', buildNonRootExecArgs(containerName, cmdArgs), { encoding: 'utf8' });
+}
 
 function buildSyntheticRecording({
   seed = 1337,
@@ -94,33 +101,21 @@ async function uploadReplay(
 }
 
 function listContainerBlobs(containerName) {
-  const out = execFileSync(
-    'docker',
-    [
-      'exec',
-      containerName,
-      'php',
-      '-r',
-      '$files = glob("/data/replays/*/*.ibr2") ?: []; sort($files); echo json_encode($files);',
-    ],
-    { encoding: 'utf8' }
-  ).trim();
+  const out = execSandboxDocker(containerName, [
+    'php',
+    '-r',
+    '$files = glob("/data/replays/*/*.ibr2") ?: []; sort($files); echo json_encode($files);',
+  ]).trim();
   return JSON.parse(out || '[]');
 }
 
 function statContainerBlob(containerName, sha256) {
-  const out = execFileSync(
-    'docker',
-    [
-      'exec',
-      containerName,
-      'php',
-      '-r',
-      `$p = "/data/replays/" . substr($argv[1], 0, 2) . "/" . $argv[1] . ".ibr2"; echo json_encode(["exists" => is_file($p), "mode" => is_file($p) ? (fileperms($p) & 0777) : 0]);`,
-      sha256,
-    ],
-    { encoding: 'utf8' }
-  ).trim();
+  const out = execSandboxDocker(containerName, [
+    'php',
+    '-r',
+    `$p = "/data/replays/" . substr($argv[1], 0, 2) . "/" . $argv[1] . ".ibr2"; echo json_encode(["exists" => is_file($p), "mode" => is_file($p) ? (fileperms($p) & 0777) : 0]);`,
+    sha256,
+  ]).trim();
   return JSON.parse(out);
 }
 
@@ -534,19 +529,21 @@ test('replays API full security, isolation, dedup, admin access & latency benchm
       'Blob must be unlinked when refcount reaches 0'
     );
 
-    // 8. Verify zero raw IP column in `replays` schema
-    const schemaDump = execFileSync(
-      'docker',
-      [
-        'exec',
-        containerName,
-        'php',
-        '-r',
-        '$p=new PDO("sqlite:/data/telemetry.sqlite"); echo implode(",", array_column($p->query("PRAGMA table_info(replays)")->fetchAll(PDO::FETCH_ASSOC), "name"));',
-      ],
-      { encoding: 'utf8' }
-    ).trim();
+    // 8. Verify zero raw IP column in `replays` schema & non-root host UID ownership on replays dir
+    const schemaDump = execSandboxDocker(containerName, [
+      'php',
+      '-r',
+      '$p=new PDO("sqlite:/data/telemetry.sqlite"); echo implode(",", array_column($p->query("PRAGMA table_info(replays)")->fetchAll(PDO::FETCH_ASSOC), "name"));',
+    ]).trim();
     assert.ok(!schemaDump.includes('ip_'), `replays table must not persist IP columns: ${schemaDump}`);
+    if (typeof process.getuid === 'function') {
+      const replaysDir = path.join(sandbox.dataDir, 'replays');
+      assert.equal(
+        fs.statSync(replaysDir).uid,
+        process.getuid(),
+        'Docker sandbox must create replays/ under host UID (never root)'
+      );
+    }
 
     // 9. Microbenchmark: 10 sequential POST uploads + 10 GET downloads on 5-min realistic campaign (~18 000 ticks)
     const benchRec = buildSyntheticRecording({ seed: 9000, totalTicks: 18000, finalScore: 91000 });
@@ -638,9 +635,7 @@ test('replays API quota pruning (per-player, global, TTL) & rate-limit 429 (Dock
     assert.equal(listContainerBlobs(containerName).length, 4);
 
     // TTL expiry: expire 1 row in SQLite, next upload must prune it and unlink its blob
-    execFileSync('docker', [
-      'exec',
-      containerName,
+    execSandboxDocker(containerName, [
       'php',
       '-r',
       '$p=new PDO("sqlite:/data/telemetry.sqlite"); $id=$p->query("SELECT id FROM replays ORDER BY created_at ASC LIMIT 1")->fetchColumn(); $p->prepare("UPDATE replays SET expires_at = 1 WHERE id = ?")->execute([$id]);',
@@ -649,17 +644,11 @@ test('replays API quota pruning (per-player, global, TTL) & rate-limit 429 (Dock
     const resTtl = await uploadReplay(baseUrl, { bytes: gzTtl, playerToken: p2, runId: 'quota_p2_ttl_trigger' });
     assert.equal(resTtl.status, 201);
     const expiredCount = Number(
-      execFileSync(
-        'docker',
-        [
-          'exec',
-          containerName,
-          'php',
-          '-r',
-          '$p=new PDO("sqlite:/data/telemetry.sqlite"); echo $p->query("SELECT COUNT(*) FROM replays WHERE expires_at <= 1")->fetchColumn();',
-        ],
-        { encoding: 'utf8' }
-      ).trim()
+      execSandboxDocker(containerName, [
+        'php',
+        '-r',
+        '$p=new PDO("sqlite:/data/telemetry.sqlite"); echo $p->query("SELECT COUNT(*) FROM replays WHERE expires_at <= 1")->fetchColumn();',
+      ]).trim()
     );
     assert.equal(expiredCount, 0, 'Expired TTL rows must be purged on write');
     assert.equal(listContainerBlobs(containerName).length, 4);
@@ -691,17 +680,11 @@ test('admin dashboard Replays view: filters, sim_version mismatch, download, CSR
 
     // 0. SSOT parity: PHP IB_REPLAY_CURRENT_SIM_VERSION === JS SIM_COMPAT_VERSION
     const phpSimVer = Number(
-      execFileSync(
-        'docker',
-        [
-          'exec',
-          containerName,
-          'php',
-          '-r',
-          'require "/var/www/html/api/src/replay_validator.php"; echo IB_REPLAY_CURRENT_SIM_VERSION;',
-        ],
-        { encoding: 'utf8' }
-      ).trim()
+      execSandboxDocker(containerName, [
+        'php',
+        '-r',
+        'require "/var/www/html/api/src/replay_validator.php"; echo IB_REPLAY_CURRENT_SIM_VERSION;',
+      ]).trim()
     );
     assert.equal(
       phpSimVer,
@@ -1000,23 +983,15 @@ test('migration 008 recovers cleanly when superseded 007_session_replays occupie
       $pdo->exec("INSERT INTO schema_migrations (version, name, applied_at) VALUES (7, '007_session_replays.sql', '2026-12-01T11:24:45Z')");
       $pdo->exec('PRAGMA user_version = 7');
     `;
-    execFileSync('docker', ['exec', containerName, 'php', '-r', seedPhp], { encoding: 'utf8' });
+    execSandboxDocker(containerName, ['php', '-r', seedPhp]);
 
     // Status surfaces historical name drift on 007 and pending 008
-    const statusOut = execFileSync(
-      'docker',
-      ['exec', containerName, 'php', '/var/www/html/api/migrate.php', 'status'],
-      { encoding: 'utf8' }
-    );
+    const statusOut = execSandboxDocker(containerName, ['php', '/var/www/html/api/migrate.php', 'status']);
     assert.match(statusOut, /007\s+007_replays_store\.sql\s+\[APPLIED as 007_session_replays\.sql\]/);
     assert.match(statusOut, /008\s+008_replays_soft_delete\.sql\s+\[PENDING\]/);
 
     // Migrate up cleanly to v8 without touching legacy session_replays rows
-    const upOut = execFileSync(
-      'docker',
-      ['exec', containerName, 'php', '/var/www/html/api/migrate.php', 'up', '--no-backup'],
-      { encoding: 'utf8' }
-    );
+    const upOut = execSandboxDocker(containerName, ['php', '/var/www/html/api/migrate.php', 'up', '--no-backup']);
     assert.match(upOut, /Applied 1 migration\(s\): 008_replays_soft_delete\.sql/);
 
     const verifyPhp = `
@@ -1027,9 +1002,7 @@ test('migration 008 recovers cleanly when superseded 007_session_replays occupie
       $idxs = $p->query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='replays'")->fetchAll(PDO::FETCH_COLUMN);
       echo json_encode(['ver' => $ver, 'legacy' => $legacy, 'hasSoftDelete' => in_array('player_deleted_at', $cols, true), 'indexCount' => count($idxs)]);
     `;
-    const state = JSON.parse(
-      execFileSync('docker', ['exec', containerName, 'php', '-r', verifyPhp], { encoding: 'utf8' })
-    );
+    const state = JSON.parse(execSandboxDocker(containerName, ['php', '-r', verifyPhp]));
     assert.equal(state.ver, 8);
     assert.equal(state.legacy, 3, 'Legacy session_replays rows must remain untouched');
     assert.equal(state.hasSoftDelete, true, 'replays.player_deleted_at column must exist');

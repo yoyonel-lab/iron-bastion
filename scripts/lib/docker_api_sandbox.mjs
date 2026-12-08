@@ -7,10 +7,16 @@ import { fileURLToPath } from 'node:url';
 
 import { getFreePort } from './cdp.mjs';
 import { collectBuildVersion } from './build_version.mjs';
-import { buildApacheVhostConf } from '../serve_telemetry_local.mjs';
+import {
+  APACHE_NONROOT_PORT,
+  DEFAULT_PHP_APACHE_IMAGE,
+  buildApachePortsConf,
+  buildApacheVhostConf,
+  buildNonRootApacheRunArgs,
+} from './docker_apache.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
+const DOCKER_IMAGE = DEFAULT_PHP_APACHE_IMAGE;
 
 function execDocker(args) {
   return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -103,57 +109,37 @@ export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast'
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `ib-${label}-`));
   const dataDir = path.join(tmpDir, 'data');
   const vhostPath = path.join(tmpDir, '000-default.conf');
+  const portsPath = path.join(tmpDir, 'ports.conf');
   const versionPath = path.join(tmpDir, 'version.json');
   fs.mkdirSync(dataDir, { mode: 0o700 });
   fs.writeFileSync(vhostPath, buildApacheVhostConf());
+  fs.writeFileSync(portsPath, buildApachePortsConf());
   fs.writeFileSync(
     versionPath,
     JSON.stringify(collectBuildVersion({ repoRoot: REPO_ROOT, env: 'local-dast' }), null, 2) + '\n'
   );
 
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : 1000;
-  const hostGid = typeof process.getgid === 'function' ? process.getgid() : 1000;
   const token = crypto.randomBytes(24).toString('hex');
   const port = await getFreePort();
   const containerName = `ib-${label}-${process.pid}-${Date.now()}`;
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    const extraEnvArgs = [];
-    for (const [k, v] of Object.entries(env || {})) {
-      extraEnvArgs.push('-e', `${k}=${String(v)}`);
-    }
-
-    execDocker([
-      'run',
-      '-d',
-      '--rm',
-      '--name',
-      containerName,
-      '-p',
-      `127.0.0.1:${port}:80`,
-      '-e',
-      'IB_TELEMETRY_DATA_DIR=/data',
-      '-e',
-      `IB_DASHBOARD_TOKEN=${token}`,
-      '-e',
-      `APACHE_RUN_USER=#${hostUid}`,
-      '-e',
-      `APACHE_RUN_GROUP=#${hostGid}`,
-      ...extraEnvArgs,
-      '-v',
-      `${docRoot}:/var/www/html:ro`,
-      '-v',
-      `${versionPath}:/run/ib-version/version.json:ro`,
-      '-v',
-      `${dataDir}:/data`,
-      '-v',
-      `${vhostPath}:/etc/apache2/sites-available/000-default.conf:ro`,
-      DOCKER_IMAGE,
-      'bash',
-      '-lc',
-      'a2enmod rewrite headers >/dev/null && exec apache2-foreground',
-    ]);
+    execDocker(
+      buildNonRootApacheRunArgs({
+        containerName,
+        detached: true,
+        netArgs: ['-p', `127.0.0.1:${port}:${APACHE_NONROOT_PORT}`],
+        docRoot,
+        versionPath,
+        dataDir,
+        portsPath,
+        vhostPath,
+        token,
+        extraEnv: env,
+        image: DOCKER_IMAGE,
+      })
+    );
 
     await waitForHttpReady(baseUrl);
     await seedSampleSessions(baseUrl);
@@ -168,11 +154,6 @@ export async function startLocalApiSandbox({ docRoot = REPO_ROOT, label = 'dast'
       tmpDir,
       dataDir,
       close() {
-        try {
-          execDocker(['exec', containerName, 'rm', '-rf', '/data/replays']);
-        } catch {
-          // Best-effort cleanup of 0700 subdirs created by Apache worker UID
-        }
         try {
           execDocker(['rm', '-f', containerName]);
         } catch {
