@@ -1,6 +1,6 @@
 # Soleil HDR Régulé, Optique Atmosphérique & Lens Flare (Audit AAA)
 
-Architecture du rendu solaire dans **Iron Bastion** : réactivation et régulation HDR du disque solaire dans le shader de ciel (`sky-dome-360-v2`, [src/graphics/environment.js](../../src/graphics/environment.js)) couplé à un lens flare anamorphique piloté par **occlusion 3D WebGL2 asynchrone** dans `CinematicLensPass` ([src/graphics/postfx.js](../../src/graphics/postfx.js)), calibré pour préserver `0` saturation d'écran, `100 %` d'invariance IBL/GI et un coût GPU nul sur mobile TBDR (`Mali-G610 MC4`).
+Architecture du rendu solaire dans **Iron Bastion** : réactivation et régulation HDR du disque solaire dans le shader de ciel (`sky-dome-360-v3`, évolution de `sky-dome-360-v2` avec [nuages panoramiques 2.5D 360°](./ciel-et-nuages-panoramiques-2-5d.md) — voir [ADR-0016](../adr/0016-ciel-nuages-panoramiques-2-5d.md), [src/graphics/environment.js](../../src/graphics/environment.js)) couplé à un lens flare anamorphique piloté par **occlusion 3D WebGL2 asynchrone** dans `CinematicLensPass` ([src/graphics/postfx.js](../../src/graphics/postfx.js)), calibré pour préserver `0` saturation d'écran, `100 %` d'invariance IBL/GI et un coût GPU nul sur mobile TBDR (`Mali-G610 MC4`).
 
 > [!TIP]
 > Pour tester le ciel Rayleigh/Mie, les transitions S1/S2/S3 et le disque solaire en direct, ouvrez le [Labo : Biomes, Ciel & Océan GGX](../labo/biomes-et-shaders.md).

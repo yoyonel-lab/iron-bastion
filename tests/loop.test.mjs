@@ -40,6 +40,7 @@ function makeLoopFixture(overrides = {}) {
     waterDts: [],
     penDts: [],
     flareDts: [],
+    cloudUpdates: [],
     hudCalls: [],
     renders: 0,
     queries: 0,
@@ -69,6 +70,7 @@ function makeLoopFixture(overrides = {}) {
     contactAo: { update() {} },
     staticShadows: { update() {} },
     precomputedGi: { update() {} },
+    volumetricClouds: { update: (args) => log.cloudUpdates.push({ ...args }) },
     renderer: { info: { reset() {} }, shadowMap: { enabled: true } },
     postfx: {
       getCamera: () => camera,
@@ -184,12 +186,16 @@ test('createGameLoop stepDeterministicFrame respects simFrozen, forceStep, attra
   state.fixedVisualStep = false;
   state.attractMode = false;
   forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  state.plateauY = 54;
   loop.renderCurrentFrame();
   assert.equal(log.renders, 2);
   assert.equal(log.hudCalls.length, 1);
+  assert.ok(log.cloudUpdates.some((u) => u.plateauY === 54 && u.sunDiscScale === 1.0));
 
   state.simTime = 0;
+  state.plateauY = 0;
   loop.renderCurrentFrame();
   assert.equal(log.renders, 3);
   assert.ok(loop.getStats().frameCount >= 2);
+  assert.ok(log.cloudUpdates.some((u) => u.plateauY === 0));
 });

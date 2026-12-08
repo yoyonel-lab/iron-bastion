@@ -10,6 +10,10 @@ inputs:
     description: Pinned Gitleaks version
     required: false
     default: '8.30.1'
+  ruff-version:
+    description: Pinned Ruff version
+    required: false
+    default: '0.17.6'
   node-version:
     description: Node.js major version
     required: false
@@ -30,22 +34,24 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Cache Task & Gitleaks binaries
+    - name: Cache Task, Gitleaks & Ruff binaries
       id: cache-tools
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/ci-bin
-        key: ${{ runner.os }}-${{ runner.arch }}-ci-bin-task-${{ inputs.task-version }}-gitleaks-${{ inputs.gitleaks-version }}
+        key: ${{ runner.os }}-${{ runner.arch }}-ci-bin-task-${{ inputs.task-version }}-gitleaks-${{ inputs.gitleaks-version }}-ruff-${{ inputs.ruff-version }}
 
-    - name: Install pinned Task & Gitleaks binaries
+    - name: Install pinned Task, Gitleaks & Ruff binaries
       shell: bash
       env:
         TASK_VERSION: ${{ inputs.task-version }}
         GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
+        RUFF_VERSION: ${{ inputs.ruff-version }}
       run: | # zizmor: ignore[github-env] BIN_DIR is a static constant path under $HOME
         set -euo pipefail
         [[ "${TASK_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid TASK_VERSION" >&2; exit 1; }
         [[ "${GITLEAKS_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid GITLEAKS_VERSION" >&2; exit 1; }
+        [[ "${RUFF_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid RUFF_VERSION" >&2; exit 1; }
         BIN_DIR="${HOME}/.local/ci-bin"
         mkdir -p "${BIN_DIR}"
         case "$(uname -m)" in
@@ -54,12 +60,16 @@ runs:
             TASK_SHA256="680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb"
             GL_ARCH=x64
             GL_SHA256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+            RUFF_ARCH=x86_64
+            RUFF_SHA256="94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3"
             ;;
           aarch64|arm64)
             TASK_ARCH=arm64
             TASK_SHA256="d7189d439d4a6058e39e1b2acd7c8b27acd4856691b408f23b242e4294e1df5b"
             GL_ARCH=arm64
             GL_SHA256="e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+            RUFF_ARCH=aarch64
+            RUFF_SHA256="d4eea36ee6228f6c6bbcf0aea4ebf66fe0e595eedc6cffe628d7b8ba3623390f"
             ;;
           *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
         esac
@@ -81,10 +91,19 @@ runs:
           fi
           tar -xz -f "${GL_TGZ}" -C "${BIN_DIR}" gitleaks
         fi
+        if [[ ! -x "${BIN_DIR}/ruff" ]] && ! command -v ruff >/dev/null 2>&1; then
+          RUFF_TGZ="${TMP_DL}/ruff.tar.gz"
+          curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-${RUFF_ARCH}-unknown-linux-gnu.tar.gz" -o "${RUFF_TGZ}"
+          if [[ "${RUFF_VERSION}" == "0.17.6" ]]; then
+            printf '%s  %s\n' "${RUFF_SHA256}" "${RUFF_TGZ}" | sha256sum -c -
+          fi
+          tar -xz -f "${RUFF_TGZ}" --strip-components=1 -C "${BIN_DIR}" "ruff-${RUFF_ARCH}-unknown-linux-gnu/ruff"
+        fi
         printf '%s\n' "${BIN_DIR}" >> "${GITHUB_PATH}"
         export PATH="${BIN_DIR}:${PATH}"
         task --version
         gitleaks version
+        ruff --version
 
     - name: Set up Node.js (with npm cache)
       if: inputs.with-node == 'true' && inputs.with-npm-ci == 'true'

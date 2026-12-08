@@ -8,6 +8,7 @@ Uses virtual playback pacing by default (~3s wall-clock -> crisp 36s `.cast` pla
 with live step-by-step terminal progress. Pass `--realtime` for wall-clock recording.
 Zero external Python dependencies (uses stdlib `pty`, `select`, `termios`, `json`).
 """
+
 import argparse
 import fcntl
 import json
@@ -115,7 +116,9 @@ def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime:
 
     cmd = ["node", "./scripts/inspect_ibr2.mjs", "--file", replay_file, "--view", "tui"]
     wall_t0 = time.monotonic()
-    print(f"Capture PTY asciinema v2 ({cols}x{rows}, {'temps réel' if realtime else 'horloge virtuelle rapide'})...")
+    print(
+        f"Capture PTY asciinema v2 ({cols}x{rows}, {'temps réel' if realtime else 'horloge virtuelle rapide'})..."
+    )
     proc = subprocess.Popen(
         cmd,
         stdin=slave_fd,
@@ -186,8 +189,7 @@ def record_cast(out_path: str, replay_file: str, cols: int, rows: int, realtime:
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(header, ensure_ascii=False) + "\n")
-        for ev in events:
-            fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        fh.writelines(json.dumps(ev, ensure_ascii=False) + "\n" for ev in events)
 
     wall_s = time.monotonic() - wall_t0
     dur = events[-1][0] if events else 0.0
@@ -206,7 +208,9 @@ def main() -> None:
     ap.add_argument("--file", default="replays/campaign.ibr2")
     ap.add_argument("--cols", type=int, default=118)
     ap.add_argument("--rows", type=int, default=32)
-    ap.add_argument("--realtime", action="store_true", help="Record in real wall-clock time instead of fast virtual clock")
+    ap.add_argument(
+        "--realtime", action="store_true", help="Record in real wall-clock time instead of fast virtual clock"
+    )
     args = ap.parse_args()
     res = record_cast(args.out, args.file, args.cols, args.rows, realtime=args.realtime)
     print(

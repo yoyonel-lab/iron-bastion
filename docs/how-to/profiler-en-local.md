@@ -101,6 +101,7 @@ Paramètres URL disponibles en direct après `task play` :
 - `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
 - `?waterReflDebug=1` : affiche le buffer brut des réflexions eau planaires (**`task play:water-reflections`**, commutable via **`F3`** *Water Debug*).
 - `?shipRefl=0..4` / `?shipReflDebug=1|2|3` : force le palier de reflets 360° Arwing (`0` Off, `1` Eco `32 px`, `2` `64 px 1/2`, `3` `64 px Full`, `4` `128 px Ultra`) ou ouvre la vue debug dédiée (**`task play:ship-reflections`**, commutable via **`F3 → SYSTEM`** *Ship Refl Debug View* : `1` Chrome miroir isolé, `2` Chrome + croix 2D 6 faces cubemap, `3` défaut + **cube 3D englobant `7.4 m` dans le monde 3D** ; guide détaillé : [Reflets 360° Arwing & Vues Debug](../explanation/reflexions-vaisseau-360.md)).
+- `?cloudMode=0|1|2|3` / `?cloudDebug=1|2|3` : force le mode de ciel/nuages panoramiques 2.5D (`0` Legacy 2D `v2`, `1` `PANO_LITE` `1024×256` aniso `1×`, `2` `PANO_HIGH` `2048×512` aniso `2×` + cirrus + ombres océan `0.56`, `3` `PANO_ULTRA` aniso `4×` + cirrus 3-taps + silver lining `1.28×`) ou ouvre la vue debug dédiée (**`task play:clouds MODE=1|2|3`**, commutable dans **`F3 → SYSTEM`** *Cloud Debug View* : `1` Bandes B0/B1/Cirrus + repère couture `±π`, `2` Masque Ombres Nuages Océan + contour pénombre, `3` Split-screen A/B `Legacy 2D | Pano 2.5D` ; inspection runtime via `window.__IRON_BASTION__.getCloudStats()` et régénération build-time bit-à-bit depuis `assets-src/clouds/` via `task clouds:build` — voir [Ciel & Nuages Panoramiques 2.5D](../explanation/ciel-et-nuages-panoramiques-2-5d.md) et [ADR-0016](../adr/0016-ciel-nuages-panoramiques-2-5d.md)).
 - `?waterPenDebug=1` : affiche la vue debug pénétration eau & rides analytiques sur grille `4 m` anti-aliasée analytiquement (**`task play:water-penetration`**, commutable via **`F3`** *Water Debug*).
 - `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, **vue color-codée Rôles Ombres (`Tous / Occluders / Receivers`) + recensement live des passes**, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*, grilles lixels anti-aliasées analytiquement).
 
@@ -216,3 +217,18 @@ task o2switch:rollback
 # 4. Vérifier le symlink actif et les codes HTTP publics
 task o2switch:status
 ```
+
+## 7. Régénérer les atlas nuages 360° (build-time, *from scratch*)
+
+Les 6 cumulus sources bruts (`cloud_raw_01.jpg .. cloud_raw_06.jpg`, `2.5 Mo`) sont versionnés dans [assets-src/clouds/](../../assets-src/clouds) — **volontairement hors de `assets/`** afin de ne jamais être copiés dans le bundle de production `dist/` par [build_prod.mjs](../../scripts/build_prod.mjs).
+
+```sh
+# Prérequis : Python 3 + Pillow + cwebp (libwebp)
+# Régénère bit-à-bit assets/clouds/sky-clouds-pano.webp (2048×512) & -lite.webp (1024×256)
+task clouds:build
+
+# Optionnel : tester un autre lot de 6 photos cumulus sans écraser les sources
+task clouds:build INPUTS_DIR=/chemin/lot-6-cumulus CLOUDS_OUT_DIR=/tmp/test-clouds
+```
+
+Voir [Ciel & Nuages Panoramiques 2.5D](../explanation/ciel-et-nuages-panoramiques-2-5d.md) et [ADR-0016](../adr/0016-ciel-nuages-panoramiques-2-5d.md).

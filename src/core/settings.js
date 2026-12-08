@@ -1,5 +1,6 @@
 import { isCoarsePointer } from './device.js';
 import { ARWING_LIVERIES, ARWING_FINISHES, normalizeHexColor } from './arwingLiveries.js';
+import { resolveCloudMode } from './cloudBudgets.js';
 
 export const STORAGE_KEY = 'iron_bastion_v6_settings';
 
@@ -21,6 +22,7 @@ export const PRESETS = {
     waterReflectionMode: 2,
     shipReflectionMode: 4,
     sunMode: 2,
+    cloudMode: 3,
     bloomStr: 0.28,
     bloomDiv: 2,
     exposure: 1.0,
@@ -48,6 +50,7 @@ export const PRESETS = {
     waterReflectionMode: 2,
     shipReflectionMode: 3,
     sunMode: 2,
+    cloudMode: 2,
     bloomStr: 0.26,
     bloomDiv: 4,
     exposure: 1.0,
@@ -75,6 +78,7 @@ export const PRESETS = {
     waterReflectionMode: 1,
     shipReflectionMode: 2,
     sunMode: 1,
+    cloudMode: 2,
     bloomStr: 0.22,
     bloomDiv: 8,
     exposure: 1.0,
@@ -102,6 +106,7 @@ export const PRESETS = {
     waterReflectionMode: 0,
     shipReflectionMode: 1,
     sunMode: 1,
+    cloudMode: 1,
     bloomStr: 0.16,
     bloomDiv: 4,
     exposure: 1.0,
@@ -129,6 +134,7 @@ export const PRESETS = {
     waterReflectionMode: 0,
     shipReflectionMode: 1,
     sunMode: 1,
+    cloudMode: 1,
     bloomStr: 0.16,
     bloomDiv: 8,
     exposure: 1.0,
@@ -216,6 +222,7 @@ function sanitizeGiSettings(settings) {
     ? Math.max(0, Math.min(2.0, rawInt))
     : defaultSettings.giIntensity;
   settings.sunMode = resolveSunMode(settings);
+  settings.cloudMode = resolveCloudMode(settings);
   const presetAa = PRESETS[settings.preset] || defaultSettings;
   const rawShipRefl = Number.parseInt(settings.shipReflectionMode, 10);
   settings.shipReflectionMode = Number.isFinite(rawShipRefl)

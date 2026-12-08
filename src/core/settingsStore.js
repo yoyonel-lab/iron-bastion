@@ -22,6 +22,7 @@ export const SETTING_DOMAINS = Object.freeze({
       'waterReflectionMode',
       'shipReflectionMode',
       'sunMode',
+      'cloudMode',
       'bloomStr',
       'bloomDiv',
       'exposure',

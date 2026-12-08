@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="430" viewBox="0 0 1140 430" font-family="Inter, system-ui, -apple-system, Segoe UI, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="barGreen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="barViolet" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="barAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1140" height="430" rx="16" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Main Header -->
+  <text x="570" y="34" fill="#7dd3fc" font-size="13" font-weight="800" text-anchor="middle" letter-spacing="1.3">BENCHMARKS EMPIRIQUES · DESKTOP VULKAN · REDMI 120 HZ (MALI-G610) · AUDIT VRAM</text>
+
+  <!-- ==================== PANEL 1: DESKTOP VULKAN BURST ==================== -->
+  <rect x="24" y="52" width="352" height="354" rx="14" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="42" y="78" fill="#38bdf8" font-size="13" font-weight="800">1. Desktop Vulkan · GPU Burst (↓)</text>
+  <text x="42" y="96" fill="#94a3b8" font-size="11">1280×720 · Temps de rendu brut (plus bas = mieux)</text>
+
+  <!-- Legend -->
+  <rect x="42" y="108" width="12" height="8" rx="2" fill="#64748b"/>
+  <text x="60" y="116" fill="#94a3b8" font-size="10.5">Legacy 2D (0)</text>
+  <rect x="150" y="108" width="12" height="8" rx="2" fill="#34d399"/>
+  <text x="168" y="116" fill="#6ee7b7" font-size="10.5" font-weight="700">Pano 2.5D (1/2/3)</text>
+
+  <!-- Scale max = 16ms -> 236px (14.75 px/ms) -->
+  <!-- MOBILE: 4.62 -> 2.12 -->
+  <text x="42" y="148" fill="#f1f5f9" font-size="12" font-weight="700">S1 MOBILE (1×)</text>
+  <rect x="296" y="133" width="62" height="20" rx="10" fill="#064e3b" stroke="#34d399"/>
+  <text x="327" y="147" fill="#6ee7b7" font-size="10.5" font-weight="800" text-anchor="middle">-54 %</text>
+  <rect x="42" y="156" width="68" height="12" rx="4" fill="#475569"/>
+  <text x="116" y="166" fill="#94a3b8" font-size="10.5" font-family="DejaVu Sans Mono, monospace">4.62 ms</text>
+  <rect x="42" y="172" width="31" height="14" rx="4" fill="url(#barGreen)"/>
+  <text x="80" y="183" fill="#6ee7b7" font-size="11" font-weight="700" font-family="DejaVu Sans Mono, monospace">2.12 ms</text>
+
+  <!-- HIGH: 6.76 -> 2.88 -->
+  <text x="42" y="218" fill="#f1f5f9" font-size="12" font-weight="700">S1 HIGH (2×)</text>
+  <rect x="296" y="203" width="62" height="20" rx="10" fill="#064e3b" stroke="#34d399"/>
+  <text x="327" y="217" fill="#6ee7b7" font-size="10.5" font-weight="800" text-anchor="middle">-57 %</text>
+  <rect x="42" y="226" width="100" height="12" rx="4" fill="#475569"/>
+  <text x="148" y="236" fill="#94a3b8" font-size="10.5" font-family="DejaVu Sans Mono, monospace">6.76 ms</text>
+  <rect x="42" y="242" width="43" height="14" rx="4" fill="url(#barCyan)"/>
+  <text x="92" y="253" fill="#7dd3fc" font-size="11" font-weight="700" font-family="DejaVu Sans Mono, monospace">2.88 ms</text>
+
+  <!-- ULTRA: 15.86 -> 1.93 -->
+  <text x="42" y="288" fill="#f1f5f9" font-size="12" font-weight="700">S1 ULTRA (4×)</text>
+  <rect x="296" y="273" width="62" height="20" rx="10" fill="#064e3b" stroke="#34d399"/>
+  <text x="327" y="287" fill="#6ee7b7" font-size="10.5" font-weight="800" text-anchor="middle">-88 %</text>
+  <rect x="42" y="296" width="234" height="12" rx="4" fill="#475569"/>
+  <text x="282" y="306" fill="#94a3b8" font-size="10.5" font-family="DejaVu Sans Mono, monospace">15.86 ms</text>
+  <rect x="42" y="312" width="29" height="14" rx="4" fill="url(#barViolet)"/>
+  <text x="78" y="323" fill="#d8b4fe" font-size="11" font-weight="700" font-family="DejaVu Sans Mono, monospace">1.93 ms (1%L +12 FPS)</text>
+
+  <!-- Footer Pill 1 -->
+  <rect x="42" y="362" width="316" height="28" rx="7" fill="#0c2a44" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="200" y="380" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="middle">1 seul lookup textureGrad vs 2 couches fBm</text>
+
+  <!-- ==================== PANEL 2: REDMI 120 HZ MALI-G610 ==================== -->
+  <rect x="394" y="52" width="368" height="354" rx="14" fill="#111b2e" stroke="#34d399" stroke-opacity="0.6" stroke-width="1.5"/>
+  <text x="412" y="78" fill="#34d399" font-size="13" font-weight="800">2. Redmi Note 13 Pro+ · Brave 120 Hz (↑)</text>
+  <text x="412" y="96" fill="#94a3b8" font-size="11">ARM Mali-G610 MC4 · Run 2026-12-08T14-45 (ombres 0.56)</text>
+
+  <!-- Highlight Box: Isolated A/B S1 MOBILE -->
+  <rect x="412" y="108" width="332" height="54" rx="9" fill="#064e3b" fill-opacity="0.45" stroke="#10b981" stroke-opacity="0.7"/>
+  <text x="424" y="126" fill="#a7f3d0" font-size="11" font-weight="800">A/B ISOLÉ S1 MOBILE (1×)</text>
+  <text x="732" y="126" fill="#6ee7b7" font-size="11.5" font-weight="800" text-anchor="end">+17.0 FPS (+18 %)</text>
+  <text x="424" y="148" fill="#e2e8f0" font-size="11.5" font-family="DejaVu Sans Mono, monospace">Legacy 92.7 → <tspan fill="#6ee7b7" font-weight="700">Pano 109.7 FPS</tspan> · burst -1.0 ms</text>
+
+  <!-- Full 5x6 Matrix Bars (scale max 120 FPS -> 174px = 1.45 px/fps, values right-aligned at x=744 cleanly right of 120 Hz tick) -->
+  <text x="412" y="182" fill="#cbd5e1" font-size="11" font-weight="700">MATRICE 5×6 COMPLÈTE (MOY. 6 STAGES) :</text>
+
+  <!-- 120 Hz reference vertical tick at x = 486 + 174 = 660 -->
+  <line x1="660" y1="190" x2="660" y2="338" stroke="#475569" stroke-dasharray="4,3"/>
+  <text x="660" y="352" fill="#94a3b8" font-size="9.5" text-anchor="middle" font-family="DejaVu Sans Mono, monospace">120 Hz</text>
+
+  <!-- MOBILE: 112.3 -> 163px -->
+  <text x="412" y="206" fill="#e2e8f0" font-size="11" font-weight="700">MOBILE</text>
+  <rect x="486" y="195" width="163" height="14" rx="4" fill="url(#barGreen)"/>
+  <text x="744" y="206" fill="#6ee7b7" font-size="11" font-weight="800" text-anchor="end" font-family="DejaVu Sans Mono, monospace">112.3 FPS</text>
+
+  <!-- PERF: 104.6 -> 152px -->
+  <text x="412" y="236" fill="#e2e8f0" font-size="11" font-weight="700">PERF</text>
+  <rect x="486" y="225" width="152" height="14" rx="4" fill="url(#barGreen)"/>
+  <text x="744" y="236" fill="#6ee7b7" font-size="11" font-weight="800" text-anchor="end" font-family="DejaVu Sans Mono, monospace">104.6 FPS</text>
+
+  <!-- BALANCED: 94.3 -> 137px -->
+  <text x="412" y="266" fill="#e2e8f0" font-size="11" font-weight="700">BALANCED</text>
+  <rect x="486" y="255" width="137" height="14" rx="4" fill="url(#barCyan)"/>
+  <text x="744" y="266" fill="#7dd3fc" font-size="11" font-weight="800" text-anchor="end" font-family="DejaVu Sans Mono, monospace">94.3 FPS</text>
+
+  <!-- HIGH: 79.1 -> 115px -->
+  <text x="412" y="296" fill="#e2e8f0" font-size="11" font-weight="700">HIGH</text>
+  <rect x="486" y="285" width="115" height="14" rx="4" fill="url(#barCyan)"/>
+  <text x="744" y="296" fill="#7dd3fc" font-size="11" font-weight="800" text-anchor="end" font-family="DejaVu Sans Mono, monospace">79.1 FPS</text>
+
+  <!-- ULTRA: 57.3 -> 83px (+14.2 vs 11-30) -->
+  <text x="412" y="326" fill="#e2e8f0" font-size="11" font-weight="700">ULTRA</text>
+  <rect x="486" y="315" width="83" height="14" rx="4" fill="url(#barViolet)"/>
+  <text x="744" y="326" fill="#d8b4fe" font-size="11" font-weight="800" text-anchor="end" font-family="DejaVu Sans Mono, monospace">57.3 (+14.2)</text>
+
+  <!-- Footer Pill 2 -->
+  <rect x="412" y="362" width="332" height="28" rx="7" fill="#064e3b" fill-opacity="0.65" stroke="#10b981" stroke-opacity="0.5"/>
+  <text x="578" y="380" fill="#6ee7b7" font-size="11" font-weight="700" text-anchor="middle">0 régression ombres 0.56 · mainThread -19.8 %</text>
+
+  <!-- ==================== PANEL 3: VRAM GOVERNANCE ==================== -->
+  <rect x="780" y="52" width="336" height="354" rx="14" fill="#111b2e" stroke="#a855f7" stroke-opacity="0.55" stroke-width="1.5"/>
+  <text x="798" y="78" fill="#d8b4fe" font-size="13" font-weight="800">3. Gouvernance VRAM (↓ · PASS)</text>
+  <text x="798" y="96" fill="#94a3b8" font-size="11">audit_vram.mjs · 6 stages + 4 presets vs plafond CI</text>
+
+  <!-- Gauge track width = 298px (x=798..1096) -->
+  <!-- MOBILE: 28.79 / 42 = 68.5% -> 204px -->
+  <text x="798" y="132" fill="#f1f5f9" font-size="11.5" font-weight="700">MOBILE <tspan fill="#94a3b8" font-weight="400">(atlas 1.33 Mo)</tspan></text>
+  <text x="1096" y="132" fill="#6ee7b7" font-size="11" font-weight="700" text-anchor="end" font-family="DejaVu Sans Mono, monospace">28.8 / 42 Mo</text>
+  <rect x="798" y="140" width="298" height="14" rx="5" fill="#1e293b"/>
+  <rect x="798" y="140" width="204" height="14" rx="5" fill="url(#barGreen)"/>
+
+  <!-- BALANCED: 41.60 / 55 = 75.6% -> 225px -->
+  <text x="798" y="186" fill="#f1f5f9" font-size="11.5" font-weight="700">BALANCED <tspan fill="#94a3b8" font-weight="400">(atlas 5.33 Mo)</tspan></text>
+  <text x="1096" y="186" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="end" font-family="DejaVu Sans Mono, monospace">41.6 / 55 Mo</text>
+  <rect x="798" y="194" width="298" height="14" rx="5" fill="#1e293b"/>
+  <rect x="798" y="194" width="225" height="14" rx="5" fill="url(#barCyan)"/>
+
+  <!-- HIGH: 53.22 / 72 = 73.9% -> 220px -->
+  <text x="798" y="240" fill="#f1f5f9" font-size="11.5" font-weight="700">HIGH <tspan fill="#94a3b8" font-weight="400">(atlas 5.33 Mo)</tspan></text>
+  <text x="1096" y="240" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="end" font-family="DejaVu Sans Mono, monospace">53.2 / 72 Mo</text>
+  <rect x="798" y="248" width="298" height="14" rx="5" fill="#1e293b"/>
+  <rect x="798" y="248" width="220" height="14" rx="5" fill="url(#barCyan)"/>
+
+  <!-- ULTRA: 126.91 / 130 = 97.6% -> 291px -->
+  <text x="798" y="294" fill="#f1f5f9" font-size="11.5" font-weight="700">ULTRA <tspan fill="#94a3b8" font-weight="400">(atlas 5.33 Mo)</tspan></text>
+  <text x="1096" y="294" fill="#fde68a" font-size="11" font-weight="700" text-anchor="end" font-family="DejaVu Sans Mono, monospace">126.9 / 130 Mo</text>
+  <rect x="798" y="302" width="298" height="14" rx="5" fill="#1e293b"/>
+  <rect x="798" y="302" width="291" height="14" rx="5" fill="url(#barAmber)"/>
+
+  <!-- Ceiling tick cleanly aligned at right edge of bars (x=1098) -->
+  <line x1="1098" y1="140" x2="1098" y2="322" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <text x="1098" y="336" fill="#fda4af" font-size="9.5" text-anchor="end">Plafond CI (100 %)</text>
+
+  <!-- Footer Pill 3 -->
+  <rect x="798" y="362" width="298" height="28" rx="7" fill="#2e1065" stroke="#a855f7" stroke-opacity="0.55"/>
+  <text x="947" y="380" fill="#e9d5ff" font-size="11" font-weight="700" text-anchor="middle">+0 DC · +0 RT · +0 prog · 0 GL err</text>
+</svg>

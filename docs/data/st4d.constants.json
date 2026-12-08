@@ -2565,7 +2565,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 1118,
+        "line": 1121,
         "expr": "new THREE.PerspectiveCamera(61.9, window.innerWidth / window.innerHeight, 0.3, 620)"
       },
       "bootFovDeg": 61.9,
@@ -2576,7 +2576,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/graphics/GraphicEngine.js",
-        "line": 1119,
+        "line": 1122,
         "expr": "camera.setFocalLength(20)"
       },
       "value": 20
@@ -3240,6 +3240,7 @@
       "waterReflectionMode": 2,
       "shipReflectionMode": 4,
       "sunMode": 2,
+      "cloudMode": 3,
       "bloomStr": 0.28,
       "bloomDiv": 2,
       "exposure": 1,
@@ -3267,6 +3268,7 @@
       "waterReflectionMode": 2,
       "shipReflectionMode": 3,
       "sunMode": 2,
+      "cloudMode": 2,
       "bloomStr": 0.26,
       "bloomDiv": 4,
       "exposure": 1,
@@ -3294,6 +3296,7 @@
       "waterReflectionMode": 1,
       "shipReflectionMode": 2,
       "sunMode": 1,
+      "cloudMode": 2,
       "bloomStr": 0.22,
       "bloomDiv": 8,
       "exposure": 1,
@@ -3321,6 +3324,7 @@
       "waterReflectionMode": 0,
       "shipReflectionMode": 1,
       "sunMode": 1,
+      "cloudMode": 1,
       "bloomStr": 0.16,
       "bloomDiv": 4,
       "exposure": 1,
@@ -3348,6 +3352,7 @@
       "waterReflectionMode": 0,
       "shipReflectionMode": 1,
       "sunMode": 1,
+      "cloudMode": 1,
       "bloomStr": 0.16,
       "bloomDiv": 8,
       "exposure": 1,

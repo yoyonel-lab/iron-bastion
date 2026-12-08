@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="440" viewBox="0 0 1100 440" font-family="Inter, system-ui, -apple-system, Segoe UI, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="sky1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0f3a75"/>
+      <stop offset="100%" stop-color="#60b4e8"/>
+    </linearGradient>
+    <linearGradient id="skySun" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.45"/>
+      <stop offset="40%" stop-color="#1d5fa3"/>
+      <stop offset="100%" stop-color="#173862"/>
+    </linearGradient>
+    <linearGradient id="oceanGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d4a7a"/>
+      <stop offset="100%" stop-color="#07223e"/>
+    </linearGradient>
+    <radialGradient id="sunGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fffbeb" stop-opacity="1"/>
+      <stop offset="35%" stop-color="#fde047" stop-opacity="0.85"/>
+      <stop offset="70%" stop-color="#f59e0b" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="swS1" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#476b99"/>
+      <stop offset="55%" stop-color="#b8cce0"/>
+      <stop offset="100%" stop-color="#fffcf0"/>
+    </linearGradient>
+    <linearGradient id="swS2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8f6354"/>
+      <stop offset="55%" stop-color="#e5b88f"/>
+      <stop offset="100%" stop-color="#ffe3b8"/>
+    </linearGradient>
+    <linearGradient id="swS3" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#477aa3"/>
+      <stop offset="55%" stop-color="#b8def2"/>
+      <stop offset="100%" stop-color="#fffffa"/>
+    </linearGradient>
+    <clipPath id="clipV1"><rect x="38" y="68" width="224" height="148" rx="10"/></clipPath>
+    <clipPath id="clipV2"><rect x="302" y="68" width="224" height="148" rx="10"/></clipPath>
+    <clipPath id="clipV3"><rect x="566" y="68" width="224" height="148" rx="10"/></clipPath>
+    <clipPath id="clipV4"><rect x="830" y="68" width="224" height="148" rx="10"/></clipPath>
+  </defs>
+
+  <rect width="1100" height="440" rx="16" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Top Header -->
+  <text x="550" y="34" fill="#7dd3fc" font-size="13" font-weight="800" text-anchor="middle" letter-spacing="1.4">EMPILEMENT OPTIQUE 2.5D · GRADING BIOMES · COUPLAGE SOLEIL HDR &amp; OCÉAN</text>
+
+  <!-- ==================== CARD 1: PARALLAX 2.5D ==================== -->
+  <rect x="24" y="52" width="252" height="366" rx="14" fill="#111b2e" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1.5"/>
+  <g clip-path="url(#clipV1)">
+    <rect x="38" y="68" width="224" height="148" fill="url(#sky1)"/>
+    <!-- Cirrus wisps top -->
+    <path d="M52,92 Q95,84 148,92 Q192,98 242,88" fill="none" stroke="#f8fafc" stroke-width="3" stroke-linecap="round" stroke-opacity="0.65"/>
+    <path d="M74,104 Q130,98 188,105" fill="none" stroke="#e0f2fe" stroke-width="2" stroke-linecap="round" stroke-opacity="0.5"/>
+    <!-- Band 0 Far Horizon Wall -->
+    <path d="M38,216 L38,168 Q68,142 104,162 Q144,126 190,156 Q226,138 262,160 L262,216 Z" fill="#cbd5e1" fill-opacity="0.88"/>
+    <!-- Band 1 Mid Cumulus drifting faster -->
+    <path d="M64,196 Q84,174 114,182 Q132,168 156,184 Q172,188 176,198 Z" fill="#ffffff"/>
+    <!-- Motion arrows -->
+    <line x1="176" y1="186" x2="218" y2="186" stroke="#38bdf8" stroke-width="2.2"/>
+    <polygon points="224,186 215,181 215,191" fill="#38bdf8"/>
+    <line x1="196" y1="150" x2="216" y2="150" stroke="#94a3b8" stroke-width="1.8"/>
+    <polygon points="221,150 214,146 214,154" fill="#94a3b8"/>
+    <!-- Labels inside vignette -->
+    <rect x="46" y="74" width="100" height="18" rx="4" fill="#09111f" fill-opacity="0.8"/>
+    <text x="96" y="86" fill="#bae6fd" font-size="9.5" font-weight="700" text-anchor="middle">Cirrus (y &gt; 0.14)</text>
+    <rect x="46" y="194" width="84" height="18" rx="4" fill="#09111f" fill-opacity="0.85"/>
+    <text x="88" y="206" fill="#7dd3fc" font-size="9.5" font-weight="700" text-anchor="middle">Bande 1 · 2.5×</text>
+  </g>
+  <rect x="38" y="68" width="224" height="148" rx="10" fill="none" stroke="#38bdf8" stroke-opacity="0.45"/>
+
+  <text x="40" y="244" fill="#38bdf8" font-size="14" font-weight="800">1. Parallaxe 3 strates</text>
+  <text x="40" y="268" fill="#e2e8f0" font-size="11.5"><tspan fill="#7dd3fc" font-weight="700">Bande 0 :</tspan> mur horizon (1.0×)</text>
+  <text x="40" y="286" fill="#94a3b8" font-size="10.8" font-family="DejaVu Sans Mono, monospace">y ∈ [-0.015, 0.395]</text>
+  <text x="40" y="310" fill="#e2e8f0" font-size="11.5"><tspan fill="#c4b5fd" font-weight="700">Bande 1 :</tspan> médians (+0.37 · 2.5×)</text>
+  <text x="40" y="334" fill="#e2e8f0" font-size="11.5"><tspan fill="#93c5fd" font-weight="700">Cirrus :</tspan> 2-taps (HIGH) / 3 (ULTRA)</text>
+  <rect x="40" y="378" width="220" height="26" rx="6" fill="#0c2a44" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="150" y="395" fill="#7dd3fc" font-size="11" font-weight="700" text-anchor="middle">0 géométrie mobile · 0 pop</text>
+
+  <!-- ==================== CARD 2: SOLAR GRADING & BIOMES ==================== -->
+  <rect x="288" y="52" width="252" height="366" rx="14" fill="#111b2e" stroke="#a855f7" stroke-opacity="0.6" stroke-width="1.5"/>
+  <g clip-path="url(#clipV2)">
+    <rect x="302" y="68" width="224" height="148" fill="url(#skySun)"/>
+    <!-- Sun glow top-right -->
+    <circle cx="486" cy="100" r="46" fill="url(#sunGlow)"/>
+    <circle cx="486" cy="100" r="11" fill="#fffbeb"/>
+    <!-- Cloud with bright silver-lining rim facing sun -->
+    <path d="M302,216 L302,174 Q338,140 382,152 Q414,116 456,144 Q488,154 526,184 L526,216 Z" fill="#476b99"/>
+    <path d="M302,216 L302,182 Q342,148 386,158 Q418,124 454,148 Q484,160 526,192 L526,216 Z" fill="#dbeafe" fill-opacity="0.65"/>
+    <!-- Bright Golden Silver-Lining Rim -->
+    <path d="M398,136 Q426,118 456,144 Q478,154 492,174" fill="none" stroke="#fef08a" stroke-width="4.5" stroke-linecap="round"/>
+    <rect x="310" y="74" width="134" height="18" rx="4" fill="#09111f" fill-opacity="0.82"/>
+    <text x="377" y="86" fill="#fde68a" font-size="9.5" font-weight="700" text-anchor="middle">Silver Lining · 1.28× ULTRA</text>
+  </g>
+  <rect x="302" y="68" width="224" height="148" rx="10" fill="none" stroke="#a855f7" stroke-opacity="0.45"/>
+
+  <text x="304" y="244" fill="#d8b4fe" font-size="14" font-weight="800">2. Grading SUN_DIR &amp; Biomes</text>
+  <!-- 3 Real Swatch Bars from cloudSky.js -->
+  <text x="304" y="268" fill="#cbd5e1" font-size="11" font-weight="700">S1 Océan</text>
+  <rect x="380" y="257" width="144" height="14" rx="4" fill="url(#swS1)" stroke="#475569"/>
+  <text x="304" y="294" fill="#fdba74" font-size="11" font-weight="700">S2 Canyon</text>
+  <rect x="380" y="283" width="144" height="14" rx="4" fill="url(#swS2)" stroke="#475569"/>
+  <text x="304" y="320" fill="#67e8f9" font-size="11" font-weight="700">S3 Amazonie</text>
+  <rect x="380" y="309" width="144" height="14" rx="4" fill="url(#swS3)" stroke="#475569"/>
+  <text x="304" y="348" fill="#94a3b8" font-size="11">Phase HG (<tspan fill="#e2e8f0" font-family="DejaVu Sans Mono, monospace">sunDot &gt; 0.35</tspan>) + 42% photo</text>
+  <rect x="304" y="378" width="220" height="26" rx="6" fill="#2e1065" stroke="#a855f7" stroke-opacity="0.5"/>
+  <text x="414" y="395" fill="#e9d5ff" font-size="11" font-weight="700" text-anchor="middle">gradeCloudPanoRgb() temps réel</text>
+
+  <!-- ==================== CARD 3: BEER-LAMBERT SUN HDR ==================== -->
+  <rect x="552" y="52" width="252" height="366" rx="14" fill="#111b2e" stroke="#f59e0b" stroke-opacity="0.65" stroke-width="1.5"/>
+  <g clip-path="url(#clipV3)">
+    <rect x="566" y="68" width="224" height="148" fill="url(#skySun)"/>
+    <!-- HDR Sun Disc partially occluded by cumulus -->
+    <circle cx="678" cy="134" r="56" fill="url(#sunGlow)"/>
+    <circle cx="678" cy="134" r="18" fill="#fffbeb"/>
+    <!-- Occluding cloud silhouette -->
+    <path d="M566,216 L566,166 Q604,138 648,150 Q678,128 712,148 Q752,142 790,164 L790,216 Z" fill="#1e3a5f" fill-opacity="0.88"/>
+    <path d="M642,148 Q678,128 714,148" fill="none" stroke="#fde047" stroke-width="3.2" stroke-opacity="0.9"/>
+    <!-- Attenuation arrow -->
+    <rect x="574" y="74" width="128" height="18" rx="4" fill="#09111f" fill-opacity="0.82"/>
+    <text x="638" y="86" fill="#fcd34d" font-size="9.5" font-weight="700" text-anchor="middle">Transmission exp(-τ)</text>
+    <rect x="614" y="188" width="128" height="20" rx="5" fill="#451a03" fill-opacity="0.9" stroke="#f59e0b"/>
+    <text x="678" y="202" fill="#fde68a" font-size="10" font-weight="700" text-anchor="middle">Disque HDR atténué</text>
+  </g>
+  <rect x="566" y="68" width="224" height="148" rx="10" fill="none" stroke="#f59e0b" stroke-opacity="0.5"/>
+
+  <text x="568" y="244" fill="#fbbf24" font-size="14" font-weight="800">3. Soleil HDR (Beer-Lambert)</text>
+  <text x="568" y="270" fill="#e2e8f0" font-size="11.5">Opacité cumulée (B0 + B1 + Cirrus)</text>
+  <text x="568" y="290" fill="#cbd5e1" font-size="11.5">atténue exponentiellement le disque</text>
+  <text x="568" y="310" fill="#cbd5e1" font-size="11.5">solaire HDR avant le Bloom.</text>
+  <text x="568" y="338" fill="#94a3b8" font-size="11">Plafond HDR nuages : <tspan fill="#fde68a" font-family="DejaVu Sans Mono, monospace">1.12 → 1.22</tspan></text>
+  <rect x="568" y="378" width="220" height="26" rx="6" fill="#451a03" stroke="#f59e0b" stroke-opacity="0.55"/>
+  <text x="678" y="395" fill="#fde68a" font-size="11" font-weight="700" text-anchor="middle">Régulation Bloom préservée</text>
+
+  <!-- ==================== CARD 4: OCEAN CLOUD SHADOWS ==================== -->
+  <rect x="816" y="52" width="252" height="366" rx="14" fill="#111b2e" stroke="#10b981" stroke-opacity="0.65" stroke-width="1.5"/>
+  <g clip-path="url(#clipV4)">
+    <!-- Split Sky top / Ocean bottom -->
+    <rect x="830" y="68" width="224" height="62" fill="url(#sky1)"/>
+    <rect x="830" y="130" width="224" height="86" fill="url(#oceanGrad)"/>
+    <!-- Sun & Cloud projecting diagonal rays onto water -->
+    <circle cx="1028" cy="88" r="9" fill="#fde047"/>
+    <path d="M916,118 Q930,98 954,104 Q972,94 988,108 Q998,112 1000,120 Z" fill="#f8fafc"/>
+    <!-- Projection rays -->
+    <line x1="924" y1="120" x2="876" y2="176" stroke="#fde047" stroke-width="1.3" stroke-dasharray="4,3" stroke-opacity="0.7"/>
+    <line x1="992" y1="120" x2="948" y2="176" stroke="#fde047" stroke-width="1.3" stroke-dasharray="4,3" stroke-opacity="0.7"/>
+    <!-- Cloud shadow patch on water -->
+    <ellipse cx="912" cy="178" rx="46" ry="14" fill="#020617" fill-opacity="0.65"/>
+    <ellipse cx="998" cy="196" rx="34" ry="10" fill="#020617" fill-opacity="0.5"/>
+    <!-- Water specular shimmer -->
+    <path d="M844,154 Q880,150 924,155 Q974,159 1036,152" fill="none" stroke="#38bdf8" stroke-width="1.4" stroke-opacity="0.45"/>
+    <path d="M852,196 Q910,192 978,198" fill="none" stroke="#38bdf8" stroke-width="1.2" stroke-opacity="0.35"/>
+    <rect x="838" y="74" width="118" height="18" rx="4" fill="#09111f" fill-opacity="0.82"/>
+    <text x="897" y="86" fill="#6ee7b7" font-size="9.5" font-weight="700" text-anchor="middle">Projection sunDir</text>
+  </g>
+  <rect x="830" y="68" width="224" height="148" rx="10" fill="none" stroke="#10b981" stroke-opacity="0.5"/>
+
+  <text x="832" y="244" fill="#34d399" font-size="14" font-weight="800">4. Ombres sur l'Océan</text>
+  <text x="832" y="270" fill="#e2e8f0" font-size="11.5">Projection analytique dans <tspan fill="#6ee7b7" font-family="DejaVu Sans Mono, monospace">oceanMat</tspan></text>
+  <text x="832" y="290" fill="#cbd5e1" font-size="11.5">en phase avec la dérive du ciel</text>
+  <text x="832" y="310" fill="#94a3b8" font-size="10.8" font-family="DejaVu Sans Mono, monospace">scrollZ·0.42 + time·4.5</text>
+  <text x="832" y="338" fill="#cbd5e1" font-size="11.5">Actif : <tspan fill="#7dd3fc" font-weight="700">BALANCED</tspan> · <tspan fill="#7dd3fc" font-weight="700">HIGH</tspan> · <tspan fill="#d8b4fe" font-weight="700">ULTRA</tspan></text>
+  <rect x="832" y="378" width="220" height="26" rx="6" fill="#064e3b" stroke="#10b981" stroke-opacity="0.55"/>
+  <text x="942" y="395" fill="#6ee7b7" font-size="11" font-weight="700" text-anchor="middle">+0 texture · +0 render target</text>
+</svg>

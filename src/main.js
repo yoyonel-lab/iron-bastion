@@ -624,6 +624,17 @@ async function launchInitialMode({
   scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio);
 }
 
+function applyCloudModeUrlOverride(urlParams, settings, gfx) {
+  const cloudModeParam = urlParams.get('cloudMode');
+  if (cloudModeParam !== null) {
+    settings.cloudMode = Math.max(0, Math.min(3, Number.parseInt(cloudModeParam, 10) || 0));
+    gfx.volumetricClouds?.syncSettings?.(settings);
+  }
+  const cloudDebugRaw = (urlParams.get('cloudDebug') || '').toLowerCase();
+  const cloudDebugMap = { 1: 1, sky: 1, bands: 1, 2: 2, shadows: 2, ocean: 2, 3: 3, split: 3, ab: 3 };
+  if (cloudDebugMap[cloudDebugRaw]) gfx.setCloudDebug(cloudDebugMap[cloudDebugRaw]);
+}
+
 function syncBootGpuProfileSettings(settings, settingsStore, gpuProfile, hadSavedSettings) {
   if (!gpuProfile) return;
   if (!hadSavedSettings || (settings.gpuProfileId && settings.gpuProfileId !== gpuProfile.id)) {
@@ -646,6 +657,7 @@ function applyUrlGraphicOverrides(urlParams, settings, gfx) {
   if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
   if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
   if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+  applyCloudModeUrlOverride(urlParams, settings, gfx);
   const shipReflParam = urlParams.get('shipRefl');
   if (shipReflParam !== null) {
     settings.shipReflectionMode = Math.max(0, Math.min(4, Number.parseInt(shipReflParam, 10) || 0));
@@ -725,6 +737,7 @@ async function boot() {
     waterPenetration,
     waterReflections,
     shipReflections,
+    volumetricClouds,
     contactAo,
     staticShadows,
     precomputedGi,
@@ -748,6 +761,8 @@ async function boot() {
     getWaterDebug: gfx.getWaterDebugMode,
     setShipReflDebug: gfx.setShipReflDebug,
     getShipReflDebug: gfx.getShipReflDebug,
+    setCloudDebug: gfx.setCloudDebug,
+    getCloudDebug: gfx.getCloudDebug,
     setAaDebug: gfx.setAaDebugMode,
     getAaDebug: gfx.getAaDebugMode,
     getGpuProfile: gfx.getGpuProfile,
@@ -1332,6 +1347,7 @@ async function boot() {
     waterPenetration,
     waterReflections,
     shipReflections,
+    volumetricClouds,
     contactAo,
     staticShadows,
     precomputedGi,
@@ -1502,6 +1518,7 @@ async function boot() {
       waterPenetration,
       waterReflections,
       shipReflections,
+      volumetricClouds,
       contactAo,
       staticShadows,
       precomputedGi,
@@ -1518,6 +1535,8 @@ async function boot() {
       setShipReflDebug: gfx.setShipReflDebug,
       getShipReflDebug: gfx.getShipReflDebug,
       getShipReflectionStats: gfx.getShipReflectionStats,
+      setCloudDebug: gfx.setCloudDebug,
+      getCloudDebug: gfx.getCloudDebug,
       setWaterPenDebug: gfx.setWaterPenDebug,
       getDebugClock: () => dbg.refs.debugClock,
       getShadowDebugger: () => dbg.refs.shadowDebugger,

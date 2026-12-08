@@ -71,6 +71,13 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shipReflDebug={{.MODE}}"
 
+  play:clouds:
+    desc: Lancer le jeu en vue debug Ciel & Ombres Nuages Océan (MODE=1 Bandes+±π, 2 Masque Ombres Océan, 3 Split A/B Legacy|2.5D)
+    vars:
+      MODE: '{{.MODE | default "2"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?cloudDebug={{.MODE}}"
+
   play:water-penetration:
     desc: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)
     cmds:
@@ -134,6 +141,16 @@ tasks:
     deps: [deps:sync]
     cmds:
       - ./scripts/lint.sh
+
+  lint:python:
+    desc: Auditer et vérifier le formatage de tous les scripts Python (py_compile + ruff check/format)
+    cmds:
+      - ./scripts/lint_python.sh check
+
+  format:python:
+    desc: Corriger et formater automatiquement tous les scripts Python via ruff
+    cmds:
+      - ./scripts/lint_python.sh fix
 
   cognitive:
     desc: Calculer le score de charge cognitive par fonction et vérifier le seuil
@@ -643,19 +660,21 @@ tasks:
       - ./scripts/check.sh
 
   qa:
-    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, cve, test:unit)
+    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, cve, test:unit)
     cmds:
       - task: format:check
       - task: lint
+      - task: lint:python
       - task: cve
       - task: test:unit
 
   qa:fast:
-    desc: Boucle rapide agent (check:fast, format:check, lint, test:unit:fast)
+    desc: Boucle rapide agent (check:fast, format:check, lint, lint:python, test:unit:fast)
     cmds:
       - task: check:fast
       - task: format:check
       - task: lint
+      - task: lint:python
       - task: test:unit:fast
 
   verify:
@@ -938,6 +957,19 @@ tasks:
     desc: Vérifier en CI la fraîcheur et parité hash SSOT de assets/gi/sectors.gi.bin (0 dérive géométrie)
     cmds:
       - node ./scripts/bake_gi_assets.mjs --check
+
+  clouds:build:
+    desc: Régénérer (pré-calcul build-time) les panoramas WebP 360° (full 2048x512 & lite 1024x256) depuis assets-src/clouds/ vers assets/clouds/ (requis Python 3 + Pillow + cwebp)
+    vars:
+      INPUTS_DIR: '{{.INPUTS_DIR | default "assets-src/clouds"}}'
+      CLOUDS_OUT_DIR: '{{.CLOUDS_OUT_DIR | default "assets/clouds"}}'
+    preconditions:
+      - sh: test -d "{{.INPUTS_DIR}}"
+        msg: 'Dossier sources introuvable ({{.INPUTS_DIR}}) : fournir 6 photos cumulus dans assets-src/clouds/ ou via INPUTS_DIR=...'
+      - sh: command -v cwebp >/dev/null 2>&1
+        msg: 'cwebp introuvable (installer libwebp / webp)'
+    cmds:
+      - python3 ./scripts/build_cloud_pano.py --inputs-dir "{{.INPUTS_DIR}}" --out-dir "{{.CLOUDS_OUT_DIR}}"
 
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix

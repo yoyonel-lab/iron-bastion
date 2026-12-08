@@ -199,6 +199,14 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   assert.equal(gfx.getAaDebugMode(), 3);
   gfx.setAaDebugMode(0);
   assert.equal(gfx.getAaDebugMode(), 0);
+  gfx.setCloudDebug(1);
+  assert.equal(gfx.getCloudDebug(), 1);
+  gfx.setCloudDebug(2);
+  assert.equal(gfx.getCloudDebug(), 2);
+  gfx.setCloudDebug(3);
+  assert.equal(gfx.getCloudDebug(), 3);
+  gfx.setCloudDebug(0);
+  assert.equal(gfx.getCloudDebug(), 0);
   gfx.applySettings({ ...defaultSettings, pomMode: 1, exposure: 1.15 }, { rebuildTarget: false });
   assert.equal(gfx.renderer.toneMappingExposure, 1.15);
   gfx.setExposurePulse(0.2);

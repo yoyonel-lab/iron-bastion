@@ -141,7 +141,7 @@ async function verifyMermaidInteraction(evalJS) {
 async function verifyLightboxInteraction(evalJS) {
   await evalJS(`document.querySelector('.vp-doc img.doc-zoomable-img')?.click()`);
   await waitUntil(evalJS, `!!document.querySelector('.doc-lightbox.is-open')`, { label: 'lightbox open' });
-  await evalJS(`document.querySelector('.doc-lb-zoom')?.click()`);
+  await evalJS(`document.querySelector('.doc-lb-zoom-in, .doc-lb-zoom')?.click()`);
   await waitUntil(evalJS, `!!document.querySelector('.doc-lightbox.is-zoomed')`, { label: 'lightbox zoom' });
   await evalJS(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
   await waitUntil(evalJS, `!document.querySelector('.doc-lightbox.is-open')`, { label: 'lightbox close' });
