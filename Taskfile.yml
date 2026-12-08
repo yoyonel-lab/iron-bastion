@@ -142,6 +142,16 @@ tasks:
     cmds:
       - ./scripts/lint.sh
 
+  lint:python:
+    desc: Auditer et vérifier le formatage de tous les scripts Python (py_compile + ruff check/format)
+    cmds:
+      - ./scripts/lint_python.sh check
+
+  format:python:
+    desc: Corriger et formater automatiquement tous les scripts Python via ruff
+    cmds:
+      - ./scripts/lint_python.sh fix
+
   cognitive:
     desc: Calculer le score de charge cognitive par fonction et vérifier le seuil
     cmds:
@@ -650,19 +660,21 @@ tasks:
       - ./scripts/check.sh
 
   qa:
-    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, cve, test:unit)
+    desc: Exécuter toute la chaîne qualité en séquentiel (format:check, lint, lint:python, cve, test:unit)
     cmds:
       - task: format:check
       - task: lint
+      - task: lint:python
       - task: cve
       - task: test:unit
 
   qa:fast:
-    desc: Boucle rapide agent (check:fast, format:check, lint, test:unit:fast)
+    desc: Boucle rapide agent (check:fast, format:check, lint, lint:python, test:unit:fast)
     cmds:
       - task: check:fast
       - task: format:check
       - task: lint
+      - task: lint:python
       - task: test:unit:fast
 
   verify:

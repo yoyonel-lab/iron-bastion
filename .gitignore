@@ -14,3 +14,5 @@ repomix-*.md
 artifacts/
 .telemetry/
 /version.json
+__pycache__/
+*.pyc

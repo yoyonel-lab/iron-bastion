@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Zero-RAM-idle atomic o2switch CD poller for Iron Bastion (Raspberry Pi 4 systemd --user timer)."""
+
 import datetime
 import fcntl
 import json
@@ -57,17 +58,25 @@ def post_commit_status(sha, state, description):
     try:
         run(
             [
-                "gh", "api", "-X", "POST", f"repos/{REPO}/statuses/{sha}",
-                "-f", f"state={state}",
-                "-f", "context=o2switch-deploy (RPi4)",
-                "-f", f"description={description[:135]}",
-                "-f", f"target_url={BASE_URL}",
+                "gh",
+                "api",
+                "-X",
+                "POST",
+                f"repos/{REPO}/statuses/{sha}",
+                "-f",
+                f"state={state}",
+                "-f",
+                "context=o2switch-deploy (RPi4)",
+                "-f",
+                f"description={description[:135]}",
+                "-f",
+                f"target_url={BASE_URL}",
             ],
             check=False,
             capture=True,
         )
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"WARN: unable to post commit status for {sha[:7]}: {exc}", file=sys.stderr, flush=True)
 
 
 def find_latest_green_main_run():
@@ -93,7 +102,7 @@ def build_version_payload(sha, release_id, deployed_at):
     commit_date = run(["git", "show", "-s", "--format=%cI", sha], cwd=REPO_DIR, capture=True).stdout.strip()
     try:
         desc = run(["git", "describe", "--tags", "--always"], cwd=REPO_DIR, capture=True).stdout.strip()
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         desc = sha[:7]
     return {
         "name": pkg.get("name", "iron-bastion"),
@@ -111,9 +120,11 @@ def build_version_payload(sha, release_id, deployed_at):
 
 
 def http_status(url):
-    req = urllib.request.Request(url, method="GET")
+    if not url.startswith(("https://", "http://")):
+        raise ValueError(f"Unsupported URL scheme: {url}")
+    req = urllib.request.Request(url, method="GET")  # noqa: S310 — scheme validated above
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 — scheme validated above
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, b""
@@ -159,7 +170,7 @@ def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="st
 def deploy_run(run_info):
     run_id = str(run_info["id"])
     sha = run_info["head_sha"]
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     release_id = now.strftime("%Y%m%dT%H%M%SZ")
     deployed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     remote_release = f"{REMOTE_RELEASES_DIR}/{release_id}"
@@ -199,23 +210,44 @@ def deploy_run(run_info):
 
         run(["ssh", "-o", "BatchMode=yes", SSH_HOST, f"mkdir -p {shlex.quote(remote_release + '/docs')}"])
 
-        run([
-            "rsync", "-az", "--delete", f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
-            "--exclude=/docs", "--exclude=/version.json",
-            f"{game_dir}/", f"{SSH_HOST}:{remote_release}/",
-        ])
-        run([
-            "rsync", "-az", "--delete", f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
-            f"{docs_dir}/", f"{SSH_HOST}:{remote_release}/docs/",
-        ])
-        run([
-            "rsync", "-az", f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
-            str(version_file), f"{SSH_HOST}:{remote_release}/version.json",
-        ])
+        run(
+            [
+                "rsync",
+                "-az",
+                "--delete",
+                f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
+                "--exclude=/docs",
+                "--exclude=/version.json",
+                f"{game_dir}/",
+                f"{SSH_HOST}:{remote_release}/",
+            ]
+        )
+        run(
+            [
+                "rsync",
+                "-az",
+                "--delete",
+                f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
+                f"{docs_dir}/",
+                f"{SSH_HOST}:{remote_release}/docs/",
+            ]
+        )
+        run(
+            [
+                "rsync",
+                "-az",
+                f"--bwlimit={RSYNC_BWLIMIT_KBPS}",
+                str(version_file),
+                f"{SSH_HOST}:{remote_release}/version.json",
+            ]
+        )
 
     prev_link_target = run(
         [
-            "ssh", "-o", "BatchMode=yes", SSH_HOST,
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            SSH_HOST,
             f"if [ -L {shlex.quote(REMOTE_PUBLIC_HTML)} ]; then readlink {shlex.quote(REMOTE_PUBLIC_HTML)}; fi",
         ],
         capture=True,
@@ -223,9 +255,9 @@ def deploy_run(run_info):
 
     switch_cmd = (
         f"set -euo pipefail; "
-        f"DATA_PARENT=$(dirname \"$(readlink -f public_html 2>/dev/null || echo \"${{HOME}}/public_html\")\"); "
-        f"(umask 077 && mkdir -p \"${{DATA_PARENT}}/iron-bastion-data/replays\"); "
-        f"chmod 700 \"${{DATA_PARENT}}/iron-bastion-data\" \"${{DATA_PARENT}}/iron-bastion-data/replays\" || true; "
+        f'DATA_PARENT=$(dirname "$(readlink -f public_html 2>/dev/null || echo "${{HOME}}/public_html")"); '
+        f'(umask 077 && mkdir -p "${{DATA_PARENT}}/iron-bastion-data/replays"); '
+        f'chmod 700 "${{DATA_PARENT}}/iron-bastion-data" "${{DATA_PARENT}}/iron-bastion-data/replays" || true; '
         f"if [ -f {shlex.quote(remote_release + '/api/migrate.php')} ]; then "
         f"php {shlex.quote(remote_release + '/api/migrate.php')} up; "
         f"fi; "
@@ -233,7 +265,7 @@ def deploy_run(run_info):
         f"rm -rf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"ln -sfn {shlex.quote(rel_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
         f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
-        f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true"
+        f'pkill -TERM -u "${{USER}}" lsphp >/dev/null 2>&1 || true'
     )
     run(["ssh", "-o", "BatchMode=yes", SSH_HOST, switch_cmd])
     try:
@@ -250,7 +282,7 @@ def deploy_run(run_info):
                 f"rm -rf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
                 f"ln -sfn {shlex.quote(prev_link_target)} {shlex.quote(REMOTE_PUBLIC_HTML + '.next')}; "
                 f"mv -Tf {shlex.quote(REMOTE_PUBLIC_HTML + '.next')} {shlex.quote(REMOTE_PUBLIC_HTML)}; "
-                f"pkill -TERM -u \"${{USER}}\" lsphp >/dev/null 2>&1 || true"
+                f'pkill -TERM -u "${{USER}}" lsphp >/dev/null 2>&1 || true'
             )
             run(["ssh", "-o", "BatchMode=yes", SSH_HOST, rollback_cmd], check=False)
         raise
@@ -271,7 +303,9 @@ def deploy_run(run_info):
         legacy_code, _ = http_status(legacy_url)
         print(f"Off-webroot check -> {legacy_url} (HTTP {legacy_code})", flush=True)
         if legacy_code not in (403, 404):
-            raise RuntimeError(f"Legacy webroot releases URL still exposed: {legacy_url} returned HTTP {legacy_code}")
+            raise RuntimeError(
+                f"Legacy webroot releases URL still exposed: {legacy_url} returned HTTP {legacy_code}"
+            )
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(sha + "\n", encoding="utf-8")
     post_commit_status(sha, "success", f"Atomic deploy {release_id} verified HTTP 200")
@@ -295,7 +329,7 @@ def main():
             return
         try:
             deploy_run(latest)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 — top-level poller boundary must report failure status
             print(f"DEPLOY ERROR for {sha[:7]}: {exc}", file=sys.stderr, flush=True)
             post_commit_status(sha, "failure", f"RPi4 deploy error: {exc}")
             sys.exit(1)

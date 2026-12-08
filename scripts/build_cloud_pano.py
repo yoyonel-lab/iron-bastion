@@ -25,11 +25,12 @@ import glob
 import os
 import subprocess
 import tempfile
+
 from PIL import Image
 
 
 def clamp01(v: float) -> float:
-    return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
+    return 0.0 if v < 0.0 else (min(v, 1.0))
 
 
 def extract_clean_cloud(img_path: str, target_w: int, target_h: int) -> Image.Image:
@@ -86,10 +87,10 @@ def extract_clean_cloud(img_path: str, target_w: int, target_h: int) -> Image.Im
                 fb = fb * (0.25 * a) + blue_cap * (1.0 - 0.25 * a)
 
             opx[x, y] = (
-                int(round(clamp01(fr) * 255)),
-                int(round(clamp01(fg) * 255)),
-                int(round(clamp01(fb) * 255)),
-                int(round(clamp01(a) * 255)),
+                round(clamp01(fr) * 255),
+                round(clamp01(fg) * 255),
+                round(clamp01(fb) * 255),
+                round(clamp01(a) * 255),
             )
 
     bbox = out.getbbox()
@@ -133,8 +134,8 @@ def paste_wrapped(
                     )
 
     sw, sh = sp.size
-    x0 = int(round(cx - sw * 0.5))
-    y0 = int(round(bottom_y - sh))
+    x0 = round(cx - sw * 0.5)
+    y0 = round(bottom_y - sh)
     for shift in (-cw, 0, cw):
         px = x0 + shift
         if px + sw <= 0 or px >= cw:
@@ -191,15 +192,13 @@ def apply_strip_vertical_guards(strip: Image.Image) -> Image.Image:
             continue
         for x in range(w):
             r, g, b, a = px[x, y]
-            px[x, y] = (r, g, b, int(round(a * f)))
+            px[x, y] = (r, g, b, round(a * f))
     return strip
 
 
 def resolve_source_images(inputs_dir: str) -> list[str]:
     candidates = sorted(
-        p
-        for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp")
-        for p in glob.glob(os.path.join(inputs_dir, ext))
+        p for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp") for p in glob.glob(os.path.join(inputs_dir, ext))
     )
     if len(candidates) < 6:
         raise SystemExit(
@@ -299,7 +298,9 @@ def main() -> None:
         default="assets-src/clouds",
         help="Directory containing 6 cumulus source photos (default: assets-src/clouds).",
     )
-    parser.add_argument("--out-dir", default="assets/clouds", help="Output directory (default: assets/clouds).")
+    parser.add_argument(
+        "--out-dir", default="assets/clouds", help="Output directory (default: assets/clouds)."
+    )
     args = parser.parse_args()
     build_panoramas(args.inputs_dir, args.out_dir)
 
