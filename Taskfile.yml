@@ -839,7 +839,7 @@ tasks:
   security:audit:php:
     desc: Auditer le backend api/ en SAST via Semgrep Docker (p/php + p/security-audit + p/owasp-top-ten)
     cmds:
-      - docker run --rm -v "{{.ROOT_DIR}}/api:/src:ro" semgrep/semgrep semgrep scan --config p/php --config p/security-audit --config p/owasp-top-ten --error /src
+      - docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges -e HOME=/tmp -v "{{.ROOT_DIR}}/api:/src:ro" semgrep/semgrep semgrep scan --config p/php --config p/security-audit --config p/owasp-top-ten --error /src
 
   security:taint:php:
     desc: Tracer les flux de données hostiles dans api/ (SQLi, XSS, Redirect, File) via Psalm --taint-analysis (Docker)

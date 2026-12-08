@@ -28,5 +28,5 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 echo "testssl.sh: audit TLS & headers passif sur ${TARGET_URL}..." >&2
-docker run --rm "${TESTSSL_IMAGE}" \
+docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges -e HOME=/tmp "${TESTSSL_IMAGE}" \
   --quiet --color 0 --protocols --server-defaults --headers "${TARGET_URL}"

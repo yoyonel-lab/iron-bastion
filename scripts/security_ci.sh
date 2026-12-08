@@ -12,7 +12,7 @@ echo "zizmor: audit sécurité CI/CD (.github/)..."
 if command -v zizmor >/dev/null 2>&1; then
   (cd "$ROOT_DIR" && zizmor --no-online-audits "$@" .github/)
 elif command -v docker >/dev/null 2>&1; then
-  docker run --rm -v "${ROOT_DIR}:/work:ro" -w /work "${ZIZMOR_IMAGE}" \
+  docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges -e HOME=/tmp -v "${ROOT_DIR}:/work:ro" -w /work "${ZIZMOR_IMAGE}" \
     --no-online-audits "$@" .github/
 else
   echo "ERREUR: ni zizmor ni docker disponible." >&2

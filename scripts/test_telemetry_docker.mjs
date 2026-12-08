@@ -15,10 +15,17 @@ import { fileURLToPath } from 'node:url';
 import { getFreePort, openSession, waitForGame, waitFrames, captureScreenshot, waitUntil } from './lib/cdp.mjs';
 import { collectBuildVersion } from './lib/build_version.mjs';
 import { buildApacheVhostConf } from './serve_telemetry_local.mjs';
+import {
+  APACHE_NONROOT_PORT,
+  DEFAULT_PHP_APACHE_IMAGE,
+  buildApachePortsConf,
+  buildNonRootApacheRunArgs,
+  buildNonRootExecArgs,
+} from './lib/docker_apache.mjs';
 import { queryTelemetrySessions, summarizeTelemetrySessions, formatTelemetryReport } from './telemetry_report.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || 'php:8.3-apache';
+const DOCKER_IMAGE = process.env.TELEMETRY_PHP_IMAGE || DEFAULT_PHP_APACHE_IMAGE;
 const SCREENSHOT_DIR = process.env.TELEMETRY_SHOT_DIR || '';
 const SAMPLE_WRITE_KEY = crypto.randomBytes(16).toString('hex');
 
@@ -178,7 +185,7 @@ function assertPhpLintInContainer(containerName) {
     'api/views/dashboard.php',
   ];
   for (const f of files) {
-    const out = execDocker(['exec', containerName, 'php', '-l', `/var/www/html/${f}`]);
+    const out = execDocker(buildNonRootExecArgs(containerName, ['php', '-l', `/var/www/html/${f}`]));
     assert.match(out, /No syntax errors detected/, `PHP lint failed for ${f}: ${out}`);
   }
   console.log(`✔ PHP 8.3 syntax lint PASS (${files.length} files)`);
@@ -217,13 +224,13 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
     }
   }
   // Verify HTTP -> HTTPS 301 redirect is enforced inside /api/ too (non-localhost Host)
-  const httpsCheck = execDocker([
-    'exec',
-    containerName,
-    'bash',
-    '-lc',
-    'curl -s -o /dev/null -w "%{http_code}|%{redirect_url}" -H "Host: 2026-pydbsrt.fr" http://127.0.0.1/api/dashboard.php',
-  ]);
+  const httpsCheck = execDocker(
+    buildNonRootExecArgs(containerName, [
+      'bash',
+      '-lc',
+      `curl -s -o /dev/null -w "%{http_code}|%{redirect_url}" -H "Host: 2026-pydbsrt.fr" http://127.0.0.1:${APACHE_NONROOT_PORT}/api/dashboard.php`,
+    ])
+  );
   assert.equal(
     httpsCheck,
     '301|https://2026-pydbsrt.fr/api/dashboard.php',
@@ -537,7 +544,7 @@ PHP
 
     echo "V1=$V1_OUT|V4=$V4_OUT|RB=$RB_OUT|VAC=$VAC_OUT|FC=$FC_OUT|OFFWEB=$OFFWEB_OUT"
   `;
-  const out = execDocker(['exec', containerName, 'bash', '-lc', migScript]);
+  const out = execDocker(buildNonRootExecArgs(containerName, ['bash', '-lc', migScript]));
   assert.match(out, /V4=8/, `Expected v4->v8 auto-migration, got: ${out}`);
   assert.match(out, /V1=8:2:LegacyGPU:1:0/, `Expected v1->v8 + auto_vacuum=2, got: ${out}`);
   assert.match(out, /RB=ROLLED_BACK/, `Expected broken migration rollback, got: ${out}`);
@@ -599,13 +606,13 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   assert.match(json.sessions[0].app_version, /^\d+\.\d+\.\d+$/);
   assert.match(json.sessions[0].git_sha, /^[0-9a-f]{7,}$/);
 
-  execDocker([
-    'exec',
-    containerName,
-    'php',
-    '-r',
-    '$p=new PDO("sqlite:/data/telemetry.sqlite"); $p->exec("VACUUM INTO \'/data/snap.sqlite\'"); chmod("/data/snap.sqlite", 0644);',
-  ]);
+  execDocker(
+    buildNonRootExecArgs(containerName, [
+      'php',
+      '-r',
+      '$p=new PDO("sqlite:/data/telemetry.sqlite"); $p->exec("VACUUM INTO \'/data/snap.sqlite\'"); chmod("/data/snap.sqlite", 0644);',
+    ])
+  );
   const rows = queryTelemetrySessions(snapPath, { days: 1, ref: 'docker_e2e' });
   assert.equal(rows.length, 1);
   const report = formatTelemetryReport(rows, summarizeTelemetrySessions(rows));
@@ -687,16 +694,16 @@ async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-tel-docker-'));
   const dataDir = path.join(tmpDir, 'data');
   const vhostPath = path.join(tmpDir, '000-default.conf');
+  const portsPath = path.join(tmpDir, 'ports.conf');
   const versionPath = path.join(tmpDir, 'version.json');
   fs.mkdirSync(dataDir, { mode: 0o700 });
   fs.writeFileSync(vhostPath, buildApacheVhostConf());
+  fs.writeFileSync(portsPath, buildApachePortsConf());
   fs.writeFileSync(
     versionPath,
     JSON.stringify(collectBuildVersion({ repoRoot: REPO_ROOT, env: 'local-docker' }), null, 2) + '\n'
   );
 
-  const hostUid = typeof process.getuid === 'function' ? process.getuid() : 1000;
-  const hostGid = typeof process.getgid === 'function' ? process.getgid() : 1000;
   const token = crypto.randomBytes(24).toString('hex');
   const port = await getFreePort();
   const containerName = `ib-tel-e2e-${process.pid}`;
@@ -704,35 +711,20 @@ async function main() {
   const docRoot = process.env.TELEMETRY_DOCROOT || REPO_ROOT;
 
   try {
-    execDocker([
-      'run',
-      '-d',
-      '--rm',
-      '--name',
-      containerName,
-      '-p',
-      `127.0.0.1:${port}:80`,
-      '-e',
-      'IB_TELEMETRY_DATA_DIR=/data',
-      '-e',
-      `IB_DASHBOARD_TOKEN=${token}`,
-      '-e',
-      `APACHE_RUN_USER=#${hostUid}`,
-      '-e',
-      `APACHE_RUN_GROUP=#${hostGid}`,
-      '-v',
-      `${docRoot}:/var/www/html:ro`,
-      '-v',
-      `${versionPath}:/run/ib-version/version.json:ro`,
-      '-v',
-      `${dataDir}:/data`,
-      '-v',
-      `${vhostPath}:/etc/apache2/sites-available/000-default.conf:ro`,
-      DOCKER_IMAGE,
-      'bash',
-      '-lc',
-      'a2enmod rewrite headers >/dev/null && exec apache2-foreground',
-    ]);
+    execDocker(
+      buildNonRootApacheRunArgs({
+        containerName,
+        detached: true,
+        netArgs: ['-p', `127.0.0.1:${port}:${APACHE_NONROOT_PORT}`],
+        docRoot,
+        versionPath,
+        dataDir,
+        portsPath,
+        vhostPath,
+        token,
+        image: DOCKER_IMAGE,
+      })
+    );
 
     await waitForHttpReady(baseUrl);
     assertPhpLintInContainer(containerName);
