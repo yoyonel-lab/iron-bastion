@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """
-Offline asset builder for Iron Bastion's seamless 360-degree dual-layer photographic cumulus panoramas:
-  - `assets/clouds/sky-clouds-pano.webp` (2048x512 RGBA8, BALANCED/HIGH/ULTRA)
-  - `assets/clouds/sky-clouds-pano-lite.webp` (1024x256 RGBA8, MOBILE/PERFORMANCE)
+Build-time (pre-computed, outside browser runtime) asset builder for Iron Bastion's
+seamless 360-degree dual-layer photographic cumulus panoramas:
+  - Inputs (versioned build-time sources, never shipped to prod `dist/`):
+      `assets-src/clouds/cloud_raw_01.jpg .. cloud_raw_06.jpg`
+  - Outputs (versioned runtime WebP atlases copied to `dist/assets/clouds/`):
+      `assets/clouds/sky-clouds-pano.webp` (2048x512 RGBA8, BALANCED/HIGH/ULTRA)
+      `assets/clouds/sky-clouds-pano-lite.webp` (1024x256 RGBA8, MOBILE/PERFORMANCE)
 
 Pipeline per source cumulus photo:
   1. Chroma-difference sky keying + residual blue sky decontamination.
@@ -12,7 +16,8 @@ Pipeline per source cumulus photo:
   5. WebP encoding via `cwebp` (`-q 90 -alpha_q 95` full / `-q 88 -alpha_q 94` lite).
 
 Usage:
-  python3 scripts/build_cloud_pano.py --inputs-dir <dir-with-6-cloud-sources> [--out-dir assets/clouds]
+  task clouds:build
+  python3 scripts/build_cloud_pano.py [--inputs-dir assets-src/clouds] [--out-dir assets/clouds]
 """
 
 import argparse
@@ -289,7 +294,11 @@ def build_panoramas(inputs_dir: str, out_dir: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build Iron Bastion 360-deg cloud panorama WebPs.")
-    parser.add_argument("--inputs-dir", required=True, help="Directory containing 6 cumulus source photos.")
+    parser.add_argument(
+        "--inputs-dir",
+        default="assets-src/clouds",
+        help="Directory containing 6 cumulus source photos (default: assets-src/clouds).",
+    )
     parser.add_argument("--out-dir", default="assets/clouds", help="Output directory (default: assets/clouds).")
     args = parser.parse_args()
     build_panoramas(args.inputs_dir, args.out_dir)

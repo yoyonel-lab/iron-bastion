@@ -71,6 +71,13 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?shipReflDebug={{.MODE}}"
 
+  play:clouds:
+    desc: Lancer le jeu en vue debug Ciel & Ombres Nuages Océan (MODE=1 Bandes+±π, 2 Masque Ombres Océan, 3 Split A/B Legacy|2.5D)
+    vars:
+      MODE: '{{.MODE | default "2"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?cloudDebug={{.MODE}}"
+
   play:water-penetration:
     desc: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)
     cmds:
@@ -940,17 +947,17 @@ tasks:
       - node ./scripts/bake_gi_assets.mjs --check
 
   clouds:build:
-    desc: Régénérer offline les panoramas WebP 360° (full 2048x512 & lite 1024x256) depuis 6 sources cumulus (INPUTS_DIR=..., OUT_DIR=assets/clouds ; requis Python 3 + Pillow + cwebp)
+    desc: Régénérer (pré-calcul build-time) les panoramas WebP 360° (full 2048x512 & lite 1024x256) depuis assets-src/clouds/ vers assets/clouds/ (requis Python 3 + Pillow + cwebp)
     vars:
-      INPUTS_DIR: '{{.INPUTS_DIR | default ""}}'
-      OUT_DIR: '{{.OUT_DIR | default "assets/clouds"}}'
+      INPUTS_DIR: '{{.INPUTS_DIR | default "assets-src/clouds"}}'
+      CLOUDS_OUT_DIR: '{{.CLOUDS_OUT_DIR | default "assets/clouds"}}'
     preconditions:
-      - sh: test -n "{{.INPUTS_DIR}}"
-        msg: 'INPUTS_DIR requis : task clouds:build INPUTS_DIR=<dossier-6-sources>'
+      - sh: test -d "{{.INPUTS_DIR}}"
+        msg: 'Dossier sources introuvable ({{.INPUTS_DIR}}) : fournir 6 photos cumulus dans assets-src/clouds/ ou via INPUTS_DIR=...'
       - sh: command -v cwebp >/dev/null 2>&1
         msg: 'cwebp introuvable (installer libwebp / webp)'
     cmds:
-      - python3 ./scripts/build_cloud_pano.py --inputs-dir "{{.INPUTS_DIR}}" --out-dir "{{.OUT_DIR}}"
+      - python3 ./scripts/build_cloud_pano.py --inputs-dir "{{.INPUTS_DIR}}" --out-dir "{{.CLOUDS_OUT_DIR}}"
 
   review:pack:
     desc: Pack branch diffs and modified core files into an AI-friendly markdown bundle via repomix
