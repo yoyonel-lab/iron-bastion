@@ -12,7 +12,12 @@ import {
 } from './waterShaders.js';
 import { SHARED_SPECULAR_AA_UNIFORMS, syncWaterlineUniforms } from './materials.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
-import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
+import {
+  WATER_REFL_VERT_PARS,
+  WATER_REFL_FRAG_PARS,
+  WATER_SPECULAR_OCCLUSION_SPEC,
+  bindWaterReflectionUniforms,
+} from './waterReflections.js';
 import { WATER_RIPPLE_FRAG_PARS, bindWaterRippleUniforms } from './waterPenetration.js';
 import { EXPLO_LIGHT_FRAG_PARS, bindExploLightUniforms } from './pyroVfx.js';
 import {
@@ -743,10 +748,12 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         varying vec2 vOceanSwellMeta;
         vec3 wnCachedOcean;
         float oceanStaticShadowCached;
+        float oceanSunSpecVisCached;
         float oceanCloudCovCached;
         float oceanCloudShadowCached;
         ${STATIC_SHADOW_FRAG_PARS}
         ${WATER_REFL_FRAG_PARS}
+        WaterPlanarSample planarReflCached;
         ${WATER_RIPPLE_FRAG_PARS}
         ${EXPLO_LIGHT_FRAG_PARS}
         ${OCEAN_CLOUD_SHADOW_FRAG_PARS}
@@ -785,14 +792,20 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
       .replace(
         '#include <aomap_fragment>',
         `float _oceanFragDist = length(cameraPosition - vOceanWorldPos);
-        oceanStaticShadowCached = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
+        float _oceanStaticRaw = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
+        float _oceanStaticSunVis = evalDirectSunVisibility(_oceanStaticRaw);
         oceanCloudCovCached = evalOceanCloudShadowCoverage(vOceanWorldPos, uScrollZ, uTime, uSunDir, uBiomeMix, uJungleMix);
         oceanCloudShadowCached = (uCloudShadowStrength <= 0.001 || (uCloudDebug > 2.5 && gl_FragCoord.x < uCloudDebugSplitPx))
           ? 1.0
           : (1.0 - oceanCloudCovCached * uCloudShadowStrength);
-        oceanStaticShadowCached *= oceanCloudShadowCached;
+        oceanStaticShadowCached = _oceanStaticRaw * oceanCloudShadowCached;
+        float _oceanCamH = max(cameraPosition.y - uWaterReflMeta.x, 0.0);
+        planarReflCached = evalWaterPlanarReflection(wnCachedOcean, _oceanCamH, uBiomeMix, uJungleMix);
+        float _oceanPlanarSunVis = evalWaterPlanarSunOcclusion(planarReflCached);
+        oceanSunSpecVisCached = _oceanStaticSunVis * oceanCloudShadowCached * _oceanPlanarSunVis;
         reflectedLight.directDiffuse *= oceanStaticShadowCached;
-        reflectedLight.directSpecular *= oceanStaticShadowCached;
+        reflectedLight.directSpecular *= oceanSunSpecVisCached;
+        reflectedLight.indirectSpecular *= mix(${WATER_SPECULAR_OCCLUSION_SPEC.shadowIndirectFloor.toFixed(2)}, 1.0, oceanSunSpecVisCached);
         #include <aomap_fragment>`
       )
       .replace(
@@ -814,9 +827,8 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         float a2 = 0.055 * 0.055 + _oceanSaaVar;
         float denom = (NdotHg * NdotHg * (a2 - 1.0) + 1.0);
         float ggx = a2 / (3.1415926 * denom * denom + 1e-5);
-        float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanStaticShadowCached;
+        float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanSunSpecVisCached;
         float ndotv = max(dot(wnGlint, Vg), 0.0);
-        float camHeightAboveWater = max(cameraPosition.y - uWaterReflMeta.x, 0.0);
         float fres = pow(1.0 - ndotv, 4.0);
         // Scientifically grounded terrestrial water optics (IOR 1.333 -> F0 = 0.0204):
         // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> sky Fresnel preserved, objects Thales-blurred
@@ -824,7 +836,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         float waterRough = mix(0.42, 0.64, uBiomeMix);
         float waterCoherence = mix(0.72, 0.62, uBiomeMix);
         float physFresnel = evalWaterFresnel(ndotv, waterRough);
-        WaterPlanarSample planarRefl = evalWaterPlanarReflection(wnGlint, camHeightAboveWater, uBiomeMix, uJungleMix);
+        WaterPlanarSample planarRefl = planarReflCached;
         vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
         float swellH = vOceanSwellMeta.x;
         float swellCrest = vOceanSwellMeta.y;
@@ -1069,7 +1081,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         gl_FragColor.rgb = baseWater + waveSss * (1.0 - jungleLandMask);
         vec3 glintCol = mix(vec3(1.0, 0.72, 0.32), vec3(1.0, 0.78, 0.46), uBiomeMix);
         glintCol = mix(glintCol, vec3(1.0, 0.94, 0.76), uJungleMix);
-        gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanStaticShadowCached);
+        gl_FragColor.rgb += glintCol * (sparkle + fres * pow(max(dot(Lg, -Vg), 0.0), 6.0) * 0.25 * oceanSunSpecVisCached);
         gl_FragColor.rgb += evalExploSurfaceLight(vOceanWorldPos, wnGlint, Vg, jungleLandMask);
         if (uWaterReflMeta.y > 0.5) {
           gl_FragColor.rgb = mix(planarRefl.rgb, gl_FragColor.rgb, jungleLandMask);

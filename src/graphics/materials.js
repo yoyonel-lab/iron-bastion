@@ -59,6 +59,22 @@ export function syncGiMaterialDefines(scene, shaderMode = 'frag') {
 }
 
 /**
+ * Canonical SSOT indirect-specular shadow occlusion parameters shared between PBR shaders
+ * (`applyAmbientOcclusion`: Arwing wings/canopy, scenery, bosses) and unit tests.
+ */
+export const SPECULAR_OCCLUSION_SPEC = Object.freeze({
+  shadowIndirectSpecFloor: 0.52,
+});
+
+/** Pure JS mirror of PBR shadow-coupled indirect-specular multiplier `[shadowIndirectSpecFloor..1.0]`. */
+export function evalShadowIndirectSpecularFactor(directSunVis) {
+  const v = Math.min(1, Math.max(0, Number.isFinite(directSunVis) ? directSunVis : 1));
+  return (
+    SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor + (1 - SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor) * v
+  );
+}
+
+/**
  * Shared runtime uniforms for 3-layer PBR Ambient Occlusion across all MeshStandardMaterials
  * (scenery, bosses, player Arwing, enemies) with O(1) toggle & zero shader recompile.
  */
@@ -393,8 +409,10 @@ export function applyAmbientOcclusion(
       .replace(
         '#include <aomap_fragment>',
         `float _staticShadow = evalStaticShadowFactor( vStaticShadowPos, vStaticShadowNorm, vStaticShadowDist );
+        float _directSunVis = evalDirectSunVisibility( _staticShadow );
+        float _indirectSpecShadowOcc = mix( ${SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor.toFixed(2)}, 1.0, _directSunVis );
         reflectedLight.directDiffuse *= _staticShadow;
-        reflectedLight.directSpecular *= _staticShadow;
+        reflectedLight.directSpecular *= _directSunVis;
         float ambientOcclusion = 1.0;
         #ifdef USE_AOMAP
           #ifdef USE_RELIEF
@@ -431,14 +449,15 @@ export function applyAmbientOcclusion(
         // Micro-shadowing coupling in deep crevices (UE-style multi-bounce cavity attenuation, preserves sun highlights)
         reflectedLight.directDiffuse *= mix( 1.0, ambientOcclusion, 0.34 );
         #if defined( USE_CLEARCOAT )
-          clearcoatSpecularIndirect *= ambientOcclusion;
+          clearcoatSpecularDirect *= _directSunVis;
+          clearcoatSpecularIndirect *= ambientOcclusion * _indirectSpecShadowOcc;
         #endif
         #if defined( USE_SHEEN )
           sheenSpecularIndirect *= ambientOcclusion;
         #endif
         #if defined( USE_ENVMAP ) && defined( STANDARD )
           float dotNV = saturate( dot( geometryNormal, geometryViewDir ) );
-          reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNV, ambientOcclusion, material.roughness );
+          reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNV, ambientOcclusion, material.roughness ) * _indirectSpecShadowOcc;
         #endif`
       )
       .replace(

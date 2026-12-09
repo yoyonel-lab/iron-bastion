@@ -12,8 +12,33 @@ export const CORRIDOR_SHADOW_MIN_Z = CORRIDOR_BOUNDS.minZ;
 export const CORRIDOR_SHADOW_MAX_Z = CORRIDOR_BOUNDS.maxZ;
 export const CORRIDOR_SHADOW_SPAN = CORRIDOR_BOUNDS.spanZ;
 
+/**
+ * Canonical SSOT physical & frustum thresholds for static corridor/arena shadows shared between
+ * JS bake, GLSL fragment sampling, and unit tests (`0` duplicated literals).
+ */
+export const STATIC_SHADOW_SPEC = Object.freeze({
+  elevationDeg: 26,
+  defaultStrength: 0.72,
+  backfaceCutoffNdl: -0.28,
+  distFadeStartM: 225.0,
+  distFadeEndM: 295.0,
+  pcfLodDistM: 125.0,
+  minStrengthEps: 0.001,
+});
+
+/**
+ * Pure JS mirror of GLSL `evalDirectSunVisibility`: strips the diffuse shadow floor (`1 - strength`)
+ * so direct sun specular highlights drop to `0.0` in full shadow instead of leaking `(1 - strength)`.
+ */
+export function evalDirectSunVisibility(shadowFactor, strength = STATIC_SHADOW_SPEC.defaultStrength) {
+  if (!Number.isFinite(strength) || strength <= STATIC_SHADOW_SPEC.minStrengthEps) return 1.0;
+  const s = clamp(strength, 0, 1);
+  const f = Number.isFinite(shadowFactor) ? shadowFactor : 1.0;
+  return clamp((f - (1.0 - s)) / s, 0.0, 1.0);
+}
+
 const GHOST_OVERHANG_Z = 100;
-const SHADOW_ELEVATION_RAD = (26 * Math.PI) / 180;
+const SHADOW_ELEVATION_RAD = (STATIC_SHADOW_SPEC.elevationDeg * Math.PI) / 180;
 const RIGHT_OUTER_SKIP_X = 48;
 
 const _tmpVec = new THREE.Vector3();
@@ -119,24 +144,30 @@ float _sampleBossShadowPCF(vec2 uv, float cmpDepth, vec2 radius, float pcfMode, 
   return s * 0.25;
 }
 
+float evalDirectSunVisibility(float shadowFactor) {
+  float s = uStaticShadowParams.x;
+  if (s <= ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}) return 1.0;
+  return clamp((shadowFactor - (1.0 - s)) / max(s, ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}), 0.0, 1.0);
+}
+
 float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
   float strength = uStaticShadowParams.x;
-  if (strength <= 0.001) return 1.0;
+  if (strength <= ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}) return 1.0;
 
   vec3 nW = normalize(worldNorm + vec3(0.0, 1e-5, 0.0));
   float ndl = dot(nW, uStaticShadowSunDir);
   // 15.05 deg elevation delta between SUN_DIR (11 deg) and shadow map (26 deg) -> sin(15.05 deg) = 0.26;
   // cutoff at -0.28 guarantees zero direct-sunlight leaks on bevels while still early-outing backfaces.
-  if (ndl <= -0.28) return 1.0;
+  if (ndl <= ${STATIC_SHADOW_SPEC.backfaceCutoffNdl.toFixed(2)}) return 1.0;
 
-  float distFade = uStaticShadowDebugOpt.z > 0.5 ? 1.0 : (1.0 - smoothstep(225.0, 295.0, horizonDist));
-  if (distFade <= 0.001) return 1.0;
+  float distFade = uStaticShadowDebugOpt.z > 0.5 ? 1.0 : (1.0 - smoothstep(${STATIC_SHADOW_SPEC.distFadeStartM.toFixed(1)}, ${STATIC_SHADOW_SPEC.distFadeEndM.toFixed(1)}, horizonDist));
+  if (distFade <= ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}) return 1.0;
 
   float slopeFactor = 1.0 - clamp(ndl, 0.0, 1.0);
   float rMul = max(0.15, uStaticShadowDebugOpt.y);
   // Distance-adaptive PCF LOD: beyond 125m one shadow texel is sub-pixel, so 1-tap is visually identical
   // while cutting distant canopy/ocean fragment bandwidth by 4x-8x on mobile tile GPUs (Mali-G610).
-  float effPcf = horizonDist > 125.0 ? 0.0 : uStaticShadowParams.z;
+  float effPcf = horizonDist > ${STATIC_SHADOW_SPEC.pcfLodDistM.toFixed(1)} ? 0.0 : uStaticShadowParams.z;
   mat2 rot = effPcf >= 0.5 ? _shadowIgnRot(gl_FragCoord.xy) : mat2(1.0);
   float factor = 1.0;
 
@@ -662,7 +693,9 @@ function buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, skipMate
  */
 export function syncStaticShadowUniforms(settings, shadowDebug = null) {
   const spec = resolveStaticShadowSpec(settings);
-  const strength = Number.isFinite(settings?.staticShadowStrength) ? settings.staticShadowStrength : 0.72;
+  const strength = Number.isFinite(settings?.staticShadowStrength)
+    ? settings.staticShadowStrength
+    : STATIC_SHADOW_SPEC.defaultStrength;
   SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x = spec.enabled ? clamp(strength, 0, 1) : 0.0;
   SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.z = spec.pcf;
   if (shadowDebug !== null) {
