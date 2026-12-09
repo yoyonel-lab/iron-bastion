@@ -477,6 +477,7 @@ export function createSessionTelemetry({
         shipReflMode: Number(settings.shipReflectionMode) || 0,
         staticShadowMode: Number(settings.staticShadowMode) || 0,
         fpsFloor: Number(settings.fpsFloor) || 0,
+        fpsCap: Number(settings.fpsCap) || 0,
         autoFire: Boolean(settings.autoFire),
       },
       boot,

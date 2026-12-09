@@ -159,6 +159,45 @@ export function resolveVramBudgetMB(presetName) {
   return GPU_VRAM_BUDGET_MB[presetName] ?? GPU_VRAM_BUDGET_MB.HIGH;
 }
 
+/**
+ * SSOT procedural PBR texture dimensions by preset & GPU profile (R10a).
+ * Keeps `128²` on MOBILE as well as PERFORMANCE/BALANCED on mobile TBDR / coarse-pointer
+ * devices (-75% map VRAM & texture fetch bandwidth vs `256²`).
+ */
+export const GPU_TEXTURE_SIZE_TIERS = Object.freeze({
+  compact: 128,
+  standard: 256,
+  mobileCompactPresets: Object.freeze(['MOBILE', 'PERFORMANCE', 'BALANCED']),
+});
+
+/** Resolves procedural texture resolution (`128` or `256`) for active preset and GPU profile. */
+export function resolveProceduralTextureSize(settings, gpuProfile = null, isCoarse = false) {
+  const preset = String(settings?.preset || 'HIGH').toUpperCase();
+  if (preset === 'MOBILE') return GPU_TEXTURE_SIZE_TIERS.compact;
+  const mobileLike = gpuProfile?.id === 'TBDR_MOBILE' || Boolean(isCoarse);
+  if (mobileLike && GPU_TEXTURE_SIZE_TIERS.mobileCompactPresets.includes(preset)) {
+    return GPU_TEXTURE_SIZE_TIERS.compact;
+  }
+  return GPU_TEXTURE_SIZE_TIERS.standard;
+}
+
+/**
+ * SSOT discrete DRS scale buckets used when hardware HDR MSAA > 0 (R4b).
+ * Quantizing scale steps prevents full `WebGLRenderTarget` + 11-RT bloom reallocations on every 5% DRS step.
+ */
+export const DRS_MSAA_SCALE_BUCKETS = Object.freeze([65, 80, 100, 125]);
+
+/** Quantizes a requested DRS percentage to the nearest discrete MSAA bucket (at or below requested, clamped). */
+export function quantizeMsaaDrsScale(resScale) {
+  const raw = Math.max(25, Number(resScale) || 100);
+  let chosen = DRS_MSAA_SCALE_BUCKETS[0];
+  for (let i = 0; i < DRS_MSAA_SCALE_BUCKETS.length; i++) {
+    const b = DRS_MSAA_SCALE_BUCKETS[i];
+    if (b <= raw) chosen = b;
+  }
+  return chosen;
+}
+
 /** Resolves pyrotechnics budgets for a preset name, falling back cleanly to HIGH. */
 export function resolvePyroBudget(presetName = 'HIGH') {
   const key = String(presetName || 'HIGH').toUpperCase();

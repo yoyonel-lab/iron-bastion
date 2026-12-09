@@ -54,11 +54,16 @@ export function createGameLoop({
   isPaused = () => false,
 }) {
   const FRAME_CAP = 120;
+  const FPS_CAP_EPSILON_MS = 1.5;
   const frameHistoryMs = new Float64Array(FRAME_CAP);
   let frameHead = 0;
   let frameCount = 0;
 
   let lastFrameTime = performance.now();
+  let lastRenderTimeMs = -Infinity;
+  let pendingRenderDt = 0;
+  let pendingRawDtMs = 0;
+  let renderMatrixFrameId = 0;
   let accumulator = 0;
   let frozenAlpha = 1.0;
   let liveShaderTime = 0;
@@ -102,11 +107,22 @@ export function createGameLoop({
     smokeOpacity: settings?.smokeOpacity ?? 1.0,
   };
   const waterVfxArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0 };
-  const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx };
+  const waterPenArgs = { dt: FIXED_DT, state, arwing, arenas, renderScrollZ: 0, waterVfx, matrixFrameId: 0 };
   const contactAoArgs = { arwing, arenas, state, shadowsEnabled: false };
   const staticShadowArgs = { state, boss, canyonBoss, boaBoss, alpha: 1.0 };
   const precomputedGiArgs = { state, alpha: 1.0 };
-  const waterReflArgs = { camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight };
+  const waterReflArgs = {
+    camera,
+    state,
+    arwing,
+    arenas,
+    boss,
+    canyonBoss,
+    boaBoss,
+    sunLight,
+    hemiLight,
+    matrixFrameId: 0,
+  };
   const cloudArgs = {
     time: 0,
     scrollZ: 0,
@@ -120,6 +136,9 @@ export function createGameLoop({
 
   function flushResumeClock() {
     lastFrameTime = performance.now();
+    lastRenderTimeMs = -Infinity;
+    pendingRenderDt = 0;
+    pendingRawDtMs = 0;
     accumulator = 0;
   }
 
@@ -243,6 +262,18 @@ export function createGameLoop({
     return frameParams;
   }
 
+  function syncRenderMatrices(activeCamera) {
+    renderMatrixFrameId++;
+    if (arwing?.shipRoot?.visible) {
+      arwing.shipRoot.updateMatrixWorld?.(true);
+      if (arwing.shipRoot.userData) arwing.shipRoot.userData._matrixFrameId = renderMatrixFrameId;
+    }
+    if (activeCamera?.updateMatrixWorld) {
+      activeCamera.updateMatrixWorld();
+      if (activeCamera.userData) activeCamera.userData._matrixFrameId = renderMatrixFrameId;
+    }
+  }
+
   function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT, rawDtMs = renderDt * 1000) {
     const prepStart = performance.now();
     const { effAlpha, effShaderTime, effRenderDt, effNowMs } = resolveFrameParams(
@@ -271,6 +302,7 @@ export function createGameLoop({
     interpArgs.smokeBrightness = settings?.smokeBrightness ?? 0.4;
     interpArgs.smokeOpacity = settings?.smokeOpacity ?? 1.0;
     applyInterpolatedTransforms(interpArgs);
+    syncRenderMatrices(activeCamera);
     if (waterVfx?.update) {
       waterVfxArgs.dt = effRenderDt;
       waterVfxArgs.renderScrollZ = renderScrollZ;
@@ -279,6 +311,7 @@ export function createGameLoop({
     if (waterPenetration?.update) {
       waterPenArgs.dt = effRenderDt;
       waterPenArgs.renderScrollZ = renderScrollZ;
+      waterPenArgs.matrixFrameId = renderMatrixFrameId;
       waterPenetration.update(waterPenArgs);
     }
     if (contactAo?.update) {
@@ -305,13 +338,15 @@ export function createGameLoop({
     }
     if (waterReflections?.update) {
       waterReflArgs.camera = activeCamera;
+      waterReflArgs.matrixFrameId = renderMatrixFrameId;
       waterReflections.update(waterReflArgs);
     }
     if (shipReflections?.update) {
+      waterReflArgs.matrixFrameId = renderMatrixFrameId;
       shipReflections.update(waterReflArgs);
     }
     onAfterInterpolate(renderScrollZ);
-    updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state);
+    updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state, renderMatrixFrameId);
     if (postfx.updateSunFlare) {
       sunFlareArgs.dt = effRenderDt;
       sunFlareArgs.biomeMix = biomeMix;
@@ -361,15 +396,28 @@ export function createGameLoop({
     const realDt = Math.max(0.0001, (now - lastFrameTime) / 1000);
     lastFrameTime = now;
 
-    frameHistoryMs[frameHead] = realDt * 1000;
-    frameHead = (frameHead + 1) % FRAME_CAP;
-    if (frameCount < FRAME_CAP) frameCount++;
-
     stepSimulation(realDt);
     const pausedNow = Boolean(state.userPaused || isPaused());
     const stepDt = pausedNow ? 0 : Math.min(realDt, 0.05);
     liveShaderTime += stepDt;
-    renderFrame(frozenAlpha, liveShaderTime, now, stepDt, realDt * 1000);
+
+    const fpsCap = Number.parseInt(settings?.fpsCap, 10) || 0;
+    pendingRenderDt += stepDt;
+    pendingRawDtMs += realDt * 1000;
+    if (fpsCap > 0 && now - lastRenderTimeMs < 1000 / fpsCap - FPS_CAP_EPSILON_MS) {
+      return;
+    }
+    lastRenderTimeMs = now;
+    const effRenderDt = Math.min(pendingRenderDt, 0.05);
+    const effRawDtMs = pendingRawDtMs;
+    pendingRenderDt = 0;
+    pendingRawDtMs = 0;
+
+    frameHistoryMs[frameHead] = effRawDtMs;
+    frameHead = (frameHead + 1) % FRAME_CAP;
+    if (frameCount < FRAME_CAP) frameCount++;
+
+    renderFrame(frozenAlpha, liveShaderTime, now, effRenderDt, effRawDtMs);
   }
 
   function start() {

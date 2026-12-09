@@ -6,6 +6,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode, resolveBloomMode } from '../core/settings.js';
 import { resolveEffectiveMsaaSamples, shouldFallbackFxaaForMsaa } from '../core/gpuProfile.js';
+import { quantizeMsaaDrsScale } from '../core/gpuBudgets.js';
 import { KawaseBloomPass } from './kawaseBloom.js';
 
 function isSunFlareTier(settings) {
@@ -672,6 +673,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   let activeMaxH = window.innerHeight;
   let activeInternalW = window.innerWidth;
   let activeInternalH = window.innerHeight;
+  let activeMsaaScaleBucket = null;
   let aaDebugMode = 0;
 
   const KAWASE_BLOOM_GAIN = 1.15;
@@ -689,8 +691,8 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
 
   function getCeilingScalePct() {
     // WebGL2 MSAA resolve (glBlitFramebuffer) & UnrealBloom always process the full allocated RT;
-    // when MSAA > 0 (ULTRA), DRS must resize the backing RT to reclaim 4x MSAA bandwidth.
-    if (isMsaaActive()) return Math.max(25, Number(settings.resScale) || 100);
+    // when MSAA > 0 (ULTRA), quantize DRS scale into discrete buckets (R4b) to avoid full RT realloc on every 5% step.
+    if (isMsaaActive()) return quantizeMsaaDrsScale(settings.resScale);
     return Math.max(25, Number(settings.resCeiling ?? settings.resScale) || 100);
   }
 
@@ -815,6 +817,7 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
   }
 
   function resizeRenderer() {
+    activeMsaaScaleBucket = isMsaaActive() ? quantizeMsaaDrsScale(settings.resScale) : null;
     const ceilDpr = getCeilingDpr();
     activeMaxW = Math.max(320, Math.round(window.innerWidth * ceilDpr));
     activeMaxH = Math.max(180, Math.round(window.innerHeight * ceilDpr));
@@ -942,8 +945,12 @@ export function createPostFX({ renderer, scene, camera, settings, isProfilerOpen
     resizeRenderer,
     syncBloomMode,
     setDynamicScale: (resScale) => {
-      if (isMsaaActive()) resizeRenderer();
-      else applyDynamicViewport(resScale);
+      if (isMsaaActive()) {
+        const nextBucket = quantizeMsaaDrsScale(resScale);
+        if (nextBucket !== activeMsaaScaleBucket) resizeRenderer();
+      } else {
+        applyDynamicViewport(resScale);
+      }
     },
     pollGpuQueries,
     updateSunFlare: (opts = {}) => sunProbe.update({ camera: activeCamera, settings, cinematicPass, ...opts }),

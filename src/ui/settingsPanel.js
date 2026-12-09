@@ -147,6 +147,13 @@ const SELECT_SPECS = Object.freeze([
     markCustom: true,
     fmt: (v) => (v == 0 ? 'Off' : `>=${v}`),
   },
+  {
+    id: 'set-fps-cap',
+    valId: 'val-fps-cap',
+    key: 'fpsCap',
+    isInt: true,
+    fmt: (v) => (v == 0 ? 'Native' : `${v} Hz`),
+  },
   { id: 'set-aud-voices', valId: 'val-aud-voices', key: 'audioMaxVoices', isInt: true, fmt: (v) => String(v) },
 ]);
 

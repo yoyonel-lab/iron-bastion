@@ -674,7 +674,8 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     forwardSpeed,
     speedMul,
     simDt,
-    waterVfx
+    waterVfx,
+    matrixFrameId = 0
   ) {
     const parts = state.shipDamage?.parts || null;
     computeWingTipPos(arwing, parts, -1, _tipL);
@@ -710,7 +711,9 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     }
     ensureArwingSubGeo(arwing);
     if (arwingSubGeo) {
-      arwing.rollSpinPivot.updateMatrixWorld(true);
+      if (!(matrixFrameId > 0 && arwing.shipRoot?.userData?._matrixFrameId === matrixFrameId)) {
+        arwing.rollSpinPivot.updateMatrixWorld(true);
+      }
       arwingSubMesh.matrixAutoUpdate = false;
       arwingSubMesh.matrix.copy(arwing.rollSpinPivot.matrixWorld);
       arwingSubMesh.matrixWorld.copy(arwing.rollSpinPivot.matrixWorld);
@@ -745,7 +748,15 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
     return activeRipples;
   }
 
-  function update({ dt = 0, state, arwing, arenas = null, renderScrollZ = 0, waterVfx = null }) {
+  function update({
+    dt = 0,
+    state,
+    arwing,
+    arenas = null,
+    renderScrollZ = 0,
+    waterVfx = null,
+    matrixFrameId = 0,
+  }) {
     if (!state || !arwing?.shipRoot) return;
     const level = state.level || 1;
     if (lastLevel !== -1 && (level !== lastLevel || Math.abs(renderScrollZ - lastScrollZ) > 60)) reset();
@@ -780,7 +791,8 @@ export function createWaterPenetrationSystem(scene, textures, settings = null, o
         forwardSpeed,
         speedMul,
         simDt,
-        waterVfx
+        waterVfx,
+        matrixFrameId
       );
     } else {
       arwingSubMesh.visible = false;

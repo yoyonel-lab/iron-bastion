@@ -103,6 +103,24 @@ Toutes les campagnes utilisent le même scénario standardisé [iron-bastion-mat
 | **Redmi Brave 120 Hz** · seek `0 → 13500` (CP S3 + Boa, `P1+P3`) | Latence scrub live                        |       `↓` |                    `5 044.8 ms` |                   **`2 130.0 ms`** |               `-57.8 %` (`2.37×`) | **Progression (+)**                                                                            |
 | **Redmi Brave 120 Hz** · `S3 Boa` live `HIGH` (`4.5 s`)          | `FPS` (`1% Low`)                          |       `↑` |         `118.1` (`60.2`, froid) |     `74.8` (`30.0`, 3e pass chaud) |                         `-36.7 %` | **Régression (-)** _(biais thermique GPU Mali-G610 sur 3e pass consécutif ; `HIGH` GPU-bound)_ |
 
+### Campagne A/B Lot P2 Perf Moteurs (`2026-12-09` — Avant `d7d7919` vs Après `R4b/R7/R8/R10a/R12` + `P4/P5` + `A3/A4/A6/A11`)
+
+Protocole strict même session sur **Redmi Note 13 Pro+ 5G** (`com.brave.browser` 120 Hz, `task perf:matrix` `5 presets × 6 stages × 10 s`, haptique coupée, idempotence exacte ; note : run candidat démarré `+2.8 °C` plus chaud batterie `32.9 °C` vs `30.1 °C`, pic CPU HAL `68.3 °C` vs `63.4 °C`) + microbenchs locaux :
+
+| Plateforme & Scénario | Métrique | Direction | Avant (`d7d7919`) | Après (`Lot P2`) | Delta | Verdict |
+| :--- | :--- | :---: | ---: | ---: | ---: | :--- |
+| **Redmi Brave 120 Hz** · `BALANCED` (`6` stages, `R10a`+`R8`+`P4/P5`) | `FPS` / `1% Low` / `p95` | `↑` / `↑` / `↓` | `75.52` / `29.17` / `26.33 ms` | **`82.37` / `34.02` / `20.82 ms`** | `+9.1 %` / `+16.6 %` / `-20.9 %` | **Progression (+)** |
+| **Redmi Brave 120 Hz** · `HIGH` (`6` stages) | `FPS` / `1% Low` / `CPU Sim` | `↑` / `↑` / `↓` | `67.18` / `26.93` / `0.97 ms` | **`68.97` / `29.00` / `0.82 ms`** | `+2.7 %` / `+7.7 %` / `-15.5 %` | **Progression (+)** |
+| **Redmi Brave 120 Hz** · `MOBILE` (`6` stages) | `1% Low` / `audDrop` / `FPS` | `↑` / `↓` / `↑` | `43.32` / `83` / `103.05` | **`46.63` / `73` / `102.12`** | `+7.6 %` / `-12.0 %` / `-0.9 %` | **Progression (+)** _(FPS neutre, +2.8 °C départ)_ |
+| **Redmi Brave 120 Hz** · `PERFORMANCE` (`6` stages) | `CPU Sim` / `Prep` / `FPS` | `↓` / `↓` / `↑` | `0.68` / `0.96 ms` / `93.80` | **`0.64` / `0.92 ms`** / `89.80` | `-5.9 %` / `-4.2 %` / `-4.3 %` | **Progression (+)** CPU / **Régression (-)** FPS _(biais thermique `boss2`)_ |
+| **Redmi Brave 120 Hz** · `ULTRA` (`6` stages) | `FPS` / `p95` / `CPU Sim` | `↑` / `↓` / `↓` | `49.53` / `38.80 ms` / `1.22 ms` | **`49.75` / `37.42 ms` / `1.18 ms`** | `+0.4 %` / `-3.6 %` / `-3.3 %` | **Progression (+)** |
+| **Redmi Trace Chrome** (`2 500 ms` iso) | `gpuTotalMs` / `gpuCommandBufferMs` | `↓` | `13 778.4` / `1 858.6 ms` | **`12 999.7` / `1 709.3 ms`** | `-5.7 %` / `-8.0 %` | **Progression (+)** |
+| **Redmi Trace Chrome** (`2 500 ms` iso) | `gpuWebGLMs` / `gpuRasterMs` | `↓` | `1 698.3` / `162.5 ms` | **`1 630.1` / `86.4 ms`** | `-4.0 %` / `-46.8 %` | **Progression (+)** |
+| **Redmi Trace Chrome** (`2 500 ms` iso) | `webaudioTotalMs` / `webaudioRenderMs` | `↓` | `2 544.8` / `854.4 ms` | **`2 513.6` / `844.5 ms`** | `-1.2 %` / `-1.2 %` | **Progression (+)** |
+| **Node microbench** · Audio `A4+A6` (`100` tirs laser Tier 1) | Nodes WebAudio / tir (`osc` / `biquad`) | `↓` | `10` (`2` / `2`) | **`3` (`0` / `0`)** | `-70.0 %` (`-100 %` osc/filt) | **Progression (+)** |
+| **Node microbench** · Physique `P5` (`35` syncs/tick × `4 000` t) | Latence `syncShipObb` / tick | `↓` | `70.75 µs/tick` | **`3.63 µs/tick`** | `-94.9 %` (`19.47×`, `0 ULP`) | **Progression (+)** |
+| **VitePress Build** · `DOCS_BASE=/iron-bastion/docs/ task doc:build` | Warnings `[INEFFECTIVE_DYNAMIC_IMPORT]` | `↓` | `3` | **`0`** | `-100 %` | **Progression (+)** |
+
 ## Stockage résilient & reconstruction
 
 - **Brut immuable** : `benchmarks/runs/<runId>/` (`profile.v1.json`, `matrix_flat.csv`, `summary.md`, `scenario.resolved.json`, `traces/*.trace.json.gz`).

@@ -1439,7 +1439,7 @@
                       <span id="val-ibl" class="pct mono">0.62</span>
                     </div>
                   </div>
-                  <div class="p-row p-row-last">
+                  <div class="p-row">
                     <div class="p-k"><label class="lbl" for="set-fps-floor">AUTO-FPS TARGET</label></div>
                     <div class="p-ctrl-inline">
                       <select id="set-fps-floor" class="d1-select">
@@ -1449,6 +1449,18 @@
                         <option value="120">&gt;= 120 FPS</option>
                       </select>
                       <span id="val-fps-floor" class="mono p-val">&gt;=60</span>
+                    </div>
+                  </div>
+                  <div class="p-row p-row-last">
+                    <div class="p-k"><label class="lbl" for="set-fps-cap">FPS CAP (THERMAL)</label></div>
+                    <div class="p-ctrl-inline">
+                      <select id="set-fps-cap" class="d1-select">
+                        <option value="0" selected>Native (rAF)</option>
+                        <option value="60">60 Hz (Eco)</option>
+                        <option value="90">90 Hz</option>
+                        <option value="120">120 Hz</option>
+                      </select>
+                      <span id="val-fps-cap" class="mono p-val">Native</span>
                     </div>
                   </div>
                 </div>

@@ -589,7 +589,7 @@ onMounted(async () => {
   const canvas = glCanvasRef.value;
   if (!canvas) return;
   const [threeMod, { OrbitControls }, constantsMod, tData, modelMod, builderMod] = await Promise.all([
-    import('three'),
+    import('../utils/viewerSharedDeps.js').then((m) => m.THREE),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../data/st4d.constants.json'),
     loadSt4dTelemetry(),

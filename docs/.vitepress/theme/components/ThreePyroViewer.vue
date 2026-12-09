@@ -133,14 +133,14 @@ onMounted(async () => {
       syncPyroBatches,
     },
   ] = await Promise.all([
-    import('three'),
+    import('../utils/viewerSharedDeps.js').then((m) => m.THREE),
     import('three/addons/controls/OrbitControls.js'),
     import('three/addons/postprocessing/EffectComposer.js'),
     import('three/addons/postprocessing/RenderPass.js'),
     import('three/addons/postprocessing/UnrealBloomPass.js'),
     import('three/addons/postprocessing/OutputPass.js'),
     import('../../../../src/core/arena.js'),
-    import('../../../../src/core/math.js'),
+    import('../utils/viewerSharedDeps.js').then((m) => m.MATH),
     import('../../../../src/graphics/palette.js'),
     import('../../../../src/graphics/pyroVfx.js'),
   ]);

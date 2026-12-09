@@ -17,10 +17,18 @@ import {
 import {
   PRESETS,
   STORAGE_KEY,
+  FPS_CAP_OPTIONS,
+  sanitizeFpsCap,
   resolveBloomMode,
   hasSavedSettings,
   buildOptimalSettingsForGpuProfile,
 } from '../src/core/settings.js';
+import {
+  GPU_TEXTURE_SIZE_TIERS,
+  resolveProceduralTextureSize,
+  DRS_MSAA_SCALE_BUCKETS,
+  quantizeMsaaDrsScale,
+} from '../src/core/gpuBudgets.js';
 import { createSettingsStore } from '../src/core/settingsStore.js';
 
 test('classifies ARM Mali-G610 MC4 as TBDR_MOBILE', () => {
@@ -327,4 +335,35 @@ test('R4/R2 policy: coerces off-tile TBDR MSAA to 0 with FXAA fallback and expos
   assert.equal(iris.policy.waterReflectionHalfRateNonUltra, true);
   assert.equal(rtx.policy.waterReflectionHalfRateNonUltra, false);
   assert.equal(sw.policy.waterReflectionHalfRateNonUltra, false);
+});
+
+test('Lot P2 Render SSOT: R10a procedural texture tiers, R4b MSAA DRS buckets & R12 fpsCap sanitizer', () => {
+  const mali = detectGpuProfile({ renderer: 'ANGLE (ARM, Mali-G610 MC4, OpenGL ES 3.2)' });
+  const iris = detectGpuProfile({ renderer: 'Intel Iris Xe' });
+
+  assert.equal(GPU_TEXTURE_SIZE_TIERS.compact, 128);
+  assert.equal(resolveProceduralTextureSize({ preset: 'MOBILE' }, iris, false), 128);
+  assert.equal(resolveProceduralTextureSize({ preset: 'PERFORMANCE' }, mali, false), 128);
+  assert.equal(resolveProceduralTextureSize({ preset: 'BALANCED' }, mali, false), 128);
+  assert.equal(resolveProceduralTextureSize({ preset: 'BALANCED' }, iris, true), 128);
+  assert.equal(resolveProceduralTextureSize({ preset: 'HIGH' }, mali, true), 256);
+  assert.equal(resolveProceduralTextureSize({ preset: 'ULTRA' }, mali, true), 256);
+  assert.equal(resolveProceduralTextureSize({ preset: 'BALANCED' }, iris, false), 256);
+
+  assert.deepEqual([...DRS_MSAA_SCALE_BUCKETS], [65, 80, 100, 125]);
+  assert.equal(quantizeMsaaDrsScale(50), 65);
+  assert.equal(quantizeMsaaDrsScale(75), 65);
+  assert.equal(quantizeMsaaDrsScale(80), 80);
+  assert.equal(quantizeMsaaDrsScale(95), 80);
+  assert.equal(quantizeMsaaDrsScale(100), 100);
+  assert.equal(quantizeMsaaDrsScale(120), 100);
+  assert.equal(quantizeMsaaDrsScale(125), 125);
+
+  assert.deepEqual([...FPS_CAP_OPTIONS], [0, 60, 90, 120]);
+  assert.equal(sanitizeFpsCap(0), 0);
+  assert.equal(sanitizeFpsCap('60'), 60);
+  assert.equal(sanitizeFpsCap(90), 90);
+  assert.equal(sanitizeFpsCap(120), 120);
+  assert.equal(sanitizeFpsCap(75), 0);
+  assert.equal(sanitizeFpsCap('bogus'), 0);
 });
