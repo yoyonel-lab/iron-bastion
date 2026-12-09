@@ -12,9 +12,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getFreePort, openSession, waitForGame, sleep } from './lib/cdp.mjs';
+import { MATRIX_CHECKPOINT_SPEC, writeFileAtomic, createMatrixCheckpointStore } from './lib/matrix_checkpoint.mjs';
 
-const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
-const PRESET_ORDER = ['MOBILE', 'PERFORMANCE', 'BALANCED', 'HIGH', 'ULTRA'];
+const DESKTOP_MATRIX_SPEC = Object.freeze({
+  viewport: Object.freeze({ width: 1280, height: 720, mobile: false, touch: false }),
+  presetOrder: Object.freeze(['MOBILE', 'PERFORMANCE', 'BALANCED', 'HIGH', 'ULTRA']),
+  defaultStageMs: 5000,
+  defaultWarmupMs: 800,
+  defaultTraceMs: 2500,
+  defaultOutDir: '/tmp/iron-bastion-desktop-v1-latest',
+  scenarioId: 'iron-bastion-matrix-auto',
+  signalExitCodes: Object.freeze({ SIGINT: 130, SIGTERM: 143 }),
+});
+
+const VIEWPORT = DESKTOP_MATRIX_SPEC.viewport;
+const PRESET_ORDER = DESKTOP_MATRIX_SPEC.presetOrder;
 
 function parseArgs(argv) {
   const opts = {};
@@ -184,8 +196,7 @@ async function captureChromeTrace(ws, call, durationMs, rawTracePath, rawTraceRe
   } finally {
     ws.removeEventListener('message', onMsg);
   }
-  fs.mkdirSync(path.dirname(rawTracePath), { recursive: true });
-  fs.writeFileSync(rawTracePath, JSON.stringify({ metadata: traceMeta, traceEvents: chunks }));
+  writeFileAtomic(rawTracePath, JSON.stringify({ metadata: traceMeta, traceEvents: chunks }));
   const { bucketsMs, categoriesMs, topEvents } = normalizeTraceBuckets(chunks);
   return {
     durationMs,
@@ -362,89 +373,6 @@ async function sampleStageInPage(evalJS, stage, durationMs) {
   })`);
 }
 
-function buildFlatRows(runs) {
-  const rows = [];
-  for (const r of runs) {
-    for (const s of r.stages) {
-      rows.push({
-        preset: r.preset,
-        stageId: s.id,
-        stageLabel: s.label,
-        frames: s.frames,
-        durationMs: s.durationMs,
-        fpsAvg: s.fpsAvg,
-        fps1Low: s.fps1Low,
-        fps5Low: s.fps5Low,
-        frameAvgMs: s.frameAvgMs,
-        frameP95Ms: s.frameP95Ms,
-        frameP99Ms: s.frameP99Ms,
-        frameMaxMs: s.frameMaxMs,
-        jankGt16_7ms: s.jankGt16_7ms,
-        jankGt33_3ms: s.jankGt33_3ms,
-        jankGt50ms: s.jankGt50ms,
-        internalRes: s.graphics.internalRes,
-        resScale: s.graphics.resScale,
-        msaa: s.graphics.msaa,
-        cpuSimAvgMs: s.cpu.simAvgMs,
-        cpuPrepAvgMs: s.cpu.prepAvgMs,
-        cpuSubAvgMs: s.cpu.subAvgMs,
-        gpuSceneAvgMs: s.gpu.sceneAvgMs,
-        gpuBloomAvgMs: s.gpu.bloomAvgMs,
-        gpuGradeAvgMs: s.gpu.gradeAvgMs,
-        callsAvg: s.graphics.callsAvg,
-        trisAvg: s.graphics.trisAvg,
-        geometries: s.graphics.geometries,
-        textures: s.graphics.textures,
-        programs: s.graphics.programs,
-        audioState: s.audio?.state ?? null,
-        audioSampleRate: s.audio?.sampleRate ?? null,
-        audioBaseLatencyMs: s.audio?.baseLatencyMs ?? null,
-        audioOutputLatencyMs: s.audio?.outputLatencyMs ?? null,
-        audioLatencyMs: s.audio?.latencyMs ?? null,
-        audioVoicesMax: s.audio?.voicesMaxSeen ?? null,
-        audioPeakTotal: s.audio?.peakVoicesTotal ?? null,
-        audioDropped: s.audio?.droppedVoicesTotal ?? null,
-        blinkScriptMs: s.blinkDelta?.scriptMs ?? null,
-        blinkTaskMs: s.blinkDelta?.taskMs ?? null,
-        blinkLayoutCount: s.blinkDelta?.layoutCount ?? null,
-        blinkRecalcStyleCount: s.blinkDelta?.recalcStyleCount ?? null,
-        jsHeapUsedMB: s.blinkDelta?.jsHeapUsedMB ?? null,
-        domNodes: s.blinkDelta?.domNodes ?? null,
-      });
-    }
-  }
-  return rows;
-}
-
-function toCsv(rows) {
-  if (!rows.length) return '';
-  const cols = Object.keys(rows[0]);
-  const esc = (v) => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
-}
-
-function buildSummaryMd(report) {
-  const lines = [
-    `# Desktop Vulkan Matrix Benchmark — ${report.runId}`,
-    '',
-    `- **Device**: ${report.device.marketName} (\`${report.device.model}\`, \`${report.device.soc}\`)`,
-    `- **GPU**: \`${report.runs[0]?.envProbe?.glRenderer || 'unknown'}\``,
-    `- **Git**: \`${report.git.commit || '-'}\` (\`${report.git.branch || '-'}\`)`,
-    '',
-    '| Preset | Stage | FPS (1%L) | Frame ms | Res | CPU S/P/Sub | GPU Sc/Bl/Gr | Calls / Tris | Heap |',
-    '| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |',
-  ];
-  for (const r of report.flatRows) {
-    lines.push(
-      `| **${r.preset}** | \`${r.stageId}\` | ${r.fpsAvg} (${r.fps1Low}) | ${r.frameAvgMs} | ${r.internalRes} | ${r.cpuSimAvgMs}/${r.cpuPrepAvgMs}/${r.cpuSubAvgMs} | ${r.gpuSceneAvgMs ?? '-'}/${r.gpuBloomAvgMs ?? '-'}/${r.gpuGradeAvgMs ?? '-'} | ${r.callsAvg} / ${r.trisAvg} | ${r.jsHeapUsedMB ?? '-'} MB |`
-    );
-  }
-  return lines.join('\n') + '\n';
-}
-
 async function runDesktopPreset({
   port,
   preset,
@@ -454,6 +382,9 @@ async function runDesktopPreset({
   captureFinalTrace,
   outDir,
   deviceMeta,
+  store,
+  resume,
+  shouldStop,
 }) {
   const url = `http://127.0.0.1:${port}/index.html?noattract=1`;
   const session = await openSession(url, `DESKTOP_MATRIX_${preset}`, VIEWPORT, {
@@ -497,46 +428,47 @@ async function runDesktopPreset({
     })()`);
 
     const stages = await evalAsync(`window.__IRON_BASTION__.getBenchmarkStages()`);
-    const stageReports = [];
-    let finalTrace = null;
+    let lastStageId = 'final';
 
     for (const stage of stages) {
+      if (shouldStop()) break;
+      lastStageId = stage.id;
+      if (resume && store.hasCompletedStage(preset, stage.id)) {
+        console.log(`[DESKTOP] [${preset}] '${stage.id}': RESUMED from checkpoint`);
+        continue;
+      }
       if (stage.setupJs) await evalAsync(stage.setupJs);
       await sleep(warmupMs);
+      if (shouldStop()) break;
       const m0 = metricsArrayToMap(await session.call('Performance.getMetrics'));
       const res = await sampleStageInPage(evalAsync, stage, stageMs);
       const m1 = metricsArrayToMap(await session.call('Performance.getMetrics'));
       res.blinkDelta = computePerfMetricsDelta(m0, m1);
       res.trace = null;
-      stageReports.push(res);
+      store.recordStage({ preset, envProbe, stageReport: res, stagesList: stages });
       console.log(
         `[DESKTOP] [${preset}] '${stage.id}': ${res.fpsAvg} FPS (1%L ${res.fps1Low}), Res ${res.graphics.internalRes}, CPU ${res.cpu.simAvgMs}/${res.cpu.prepAvgMs}/${res.cpu.subAvgMs}ms, GPU ${res.gpu.sceneAvgMs ?? '-'}/${res.gpu.bloomAvgMs ?? '-'}/${res.gpu.gradeAvgMs ?? '-'}ms, Calls ${res.graphics.callsAvg}`
       );
     }
 
-    if (captureFinalTrace && traceMs > 0) {
+    if (!shouldStop() && captureFinalTrace && traceMs > 0) {
       await evalAsync(`window.__IRON_BASTION__.toggleProfiler(false)`);
       await sleep(250);
       const relTrace = path.join('traces', 'final.trace.json');
-      finalTrace = await captureChromeTrace(
+      const finalTrace = await captureChromeTrace(
         session.ws,
         session.call,
         traceMs,
         path.join(outDir, relTrace),
         relTrace,
-        { device: deviceMeta, preset, stageId: stageReports[stageReports.length - 1]?.id || 'final' }
+        { device: deviceMeta, preset, stageId: lastStageId }
       );
-      if (stageReports.length > 0) stageReports[stageReports.length - 1].trace = finalTrace;
+      store.recordFinalTrace(preset, finalTrace);
     }
 
     if (session.errors.length > 0) {
       throw new Error(`Runtime errors during Desktop ${preset}:\n${session.errors.slice(0, 3).join('\n')}`);
     }
-    return {
-      run: { preset, envProbe, hardware: { before: {}, after: {} }, stages: stageReports },
-      finalTrace,
-      stages,
-    };
   } finally {
     await session.close();
   }
@@ -544,13 +476,14 @@ async function runDesktopPreset({
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const stageMs = Number(opts['stage-ms'] || 5000);
-  const warmupMs = Number(opts['warmup-ms'] || 800);
-  const traceMs = Number(opts['trace-ms'] || 2500);
-  const outDir = path.resolve(opts['out-dir'] || '/tmp/iron-bastion-desktop-v1-latest');
+  const stageMs = Number(opts['stage-ms'] ?? DESKTOP_MATRIX_SPEC.defaultStageMs);
+  const warmupMs = Number(opts['warmup-ms'] ?? DESKTOP_MATRIX_SPEC.defaultWarmupMs);
+  const traceMs = Number(opts['trace-ms'] ?? DESKTOP_MATRIX_SPEC.defaultTraceMs);
+  const resume = Boolean(opts.resume);
+  const outDir = path.resolve(opts['out-dir'] || DESKTOP_MATRIX_SPEC.defaultOutDir);
   const presets =
     !opts.presets || opts.presets === 'all'
-      ? PRESET_ORDER
+      ? [...PRESET_ORDER]
       : opts.presets
           .split(',')
           .map((s) => s.trim())
@@ -561,13 +494,50 @@ async function main() {
   const srv = await startServeSh(port);
   const deviceMeta = detectDesktopDevice();
   const gitMeta = readGitMetadata();
+  const timestampUtc = new Date().toISOString();
+  const runId = `${timestampUtc.replace(/[:.]/g, '-')}_${deviceMeta.model}_${DESKTOP_MATRIX_SPEC.scenarioId}`;
+
+  const store = createMatrixCheckpointStore({
+    outDir,
+    runId,
+    timestampUtc,
+    presets,
+    scenarioMeta: {
+      scenarioId: DESKTOP_MATRIX_SPEC.scenarioId,
+      browser: 'google-chrome-vulkan',
+      url: `http://127.0.0.1:${port}/index.html`,
+      stageDurationMs: stageMs,
+      warmupMs,
+      traceMs,
+      traceMode: 'final',
+      godMode: false,
+      playSelector: '#btn-play',
+    },
+    gitMeta,
+    deviceMeta,
+    resume,
+  });
+
+  if (resume && store.resumedStages > 0) {
+    console.log(
+      `[DESKTOP] Resuming run ${store.runId} (${store.resumedStages} stage(s) restored from checkpoints)`
+    );
+  }
+
+  let interruptedSignal = null;
+  const onSignal = (sig) => {
+    if (interruptedSignal) return;
+    interruptedSignal = sig;
+    store.finalize(MATRIX_CHECKPOINT_SPEC.statusInterrupted, { signal: sig });
+    console.warn(`\n[DESKTOP] Caught ${sig} — incremental checkpoint flushed to ${outDir}`);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
 
   try {
-    const runs = [];
-    let finalTrace = null;
-    let resolvedStages = [];
     for (let i = 0; i < presets.length; i++) {
-      const res = await runDesktopPreset({
+      if (interruptedSignal) break;
+      await runDesktopPreset({
         port,
         preset: presets[i],
         stageMs,
@@ -576,65 +546,31 @@ async function main() {
         captureFinalTrace: i === presets.length - 1,
         outDir,
         deviceMeta,
+        store,
+        resume,
+        shouldStop: () => Boolean(interruptedSignal),
       });
-      runs.push(res.run);
-      if (res.finalTrace) finalTrace = res.finalTrace;
-      resolvedStages = res.stages;
     }
 
-    const timestampUtc = new Date().toISOString();
-    const scenarioId = 'iron-bastion-matrix-auto';
-    const runId = `${timestampUtc.replace(/[:.]/g, '-')}_${deviceMeta.model}_${scenarioId}`;
-    const resolvedScenario = {
-      schemaVersion: '1.0.0',
-      scenarioId,
-      browser: 'google-chrome-vulkan',
-      url: `http://127.0.0.1:${port}/index.html`,
-      presets,
-      stageDurationMs: stageMs,
-      warmupMs,
-      traceMs,
-      traceMode: 'final',
-      godMode: false,
-      playSelector: '#btn-play',
-      stages: resolvedStages,
-    };
-    const flatRows = buildFlatRows(runs);
-    const report = {
-      schemaVersion: '1.0.0',
-      runId,
-      timestampUtc,
-      git: gitMeta,
-      device: deviceMeta,
-      browser: {
-        package: 'google-chrome-vulkan',
-        engineVersion: 'Chromium WebGL2 Vulkan',
-        userAgent: null,
-        protocolVersion: '1.3',
-      },
-      scenario: resolvedScenario,
-      hardwareSummary: { before: { sfVsyncHz: 60 }, after: { sfVsyncHz: 60 }, deltas: {} },
-      runs,
-      flatRows,
-      finalTrace,
-      artifacts: {
-        reportJson: 'profile.v1.json',
-        matrixCsv: 'matrix_flat.csv',
-        summaryMd: 'summary.md',
-        scenarioResolvedJson: 'scenario.resolved.json',
-        traceFiles: finalTrace ? [finalTrace.rawTraceRelPath] : [],
-        screenshots: [],
-      },
-    };
+    if (interruptedSignal) {
+      const report = store.finalize(MATRIX_CHECKPOINT_SPEC.statusInterrupted, { signal: interruptedSignal });
+      console.warn(
+        `[DESKTOP] Matrix interrupted (${interruptedSignal}): ${report.progress.completedStages} stage(s) preserved in ${outDir}`
+      );
+      process.exitCode = DESKTOP_MATRIX_SPEC.signalExitCodes[interruptedSignal] || 130;
+      return;
+    }
 
-    fs.writeFileSync(path.join(outDir, 'profile.v1.json'), JSON.stringify(report, null, 2));
-    fs.writeFileSync(path.join(outDir, 'matrix_flat.csv'), toCsv(flatRows));
-    fs.writeFileSync(path.join(outDir, 'summary.md'), buildSummaryMd(report));
-    fs.writeFileSync(path.join(outDir, 'scenario.resolved.json'), JSON.stringify(resolvedScenario, null, 2));
-    console.log(`\n=== DESKTOP VULKAN MATRIX COMPLETE: ${runId} ===`);
-    console.log(`GPU: ${runs[0]?.envProbe?.glRenderer}`);
+    const report = store.finalize(MATRIX_CHECKPOINT_SPEC.statusComplete);
+    console.log(`\n=== DESKTOP VULKAN MATRIX COMPLETE: ${report.runId} ===`);
+    console.log(`GPU: ${report.runs[0]?.envProbe?.glRenderer}`);
     console.log(`Output: ${outDir}`);
+  } catch (err) {
+    store.finalize(MATRIX_CHECKPOINT_SPEC.statusFailed, { error: err?.message || String(err) });
+    throw err;
   } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
     srv.kill();
   }
 }

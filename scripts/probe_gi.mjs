@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
+import { GI_AO_AUDIT_SPEC, analyzeGiAoQuad } from './lib/gi_ao_audit.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-gi-probe';
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
@@ -335,6 +336,168 @@ async function captureSectorSuite(session, name, setupJs) {
   };
 }
 
+async function setGiAoAndRender(evalJS, { giMode, giDebug = 0, aoMode = 2, aoDebug = false }) {
+  return evalJS(`(() => {
+    const g = window.__IRON_BASTION__;
+    g.settings.giMode = ${giMode};
+    g.settings.giQuality = 2;
+    g.settings.giIntensity = 1.0;
+    g.settings.aoMode = ${aoMode};
+    g.settings.aoIntensity = 1.0;
+    g.applySettings(false);
+    g.setGiDebug(${giDebug});
+    g.setAoDebug(${aoDebug ? 'true' : 'false'});
+    g.precomputedGi?.update?.({ state: g.state, alpha: 1.0 });
+    g.contactAo?.update?.({
+      arwing: g.arwing,
+      arenas: g.arenas,
+      state: g.state,
+      shadowsEnabled: Boolean(g.renderer?.shadowMap?.enabled),
+    });
+    g.postfx.updateSunFlare?.({ dt: 0, biomeMix: g.state.biomeMix, jungleMix: g.state.jungleMix });
+    g.renderer.info.reset();
+    g.postfx.render();
+    return g.getDrawCalls();
+  })()`);
+}
+
+async function captureGiAoSector(session, { key, name, setupPortalViewJs }) {
+  const { evalJS, call } = session;
+  const portalFound = await evalJS(setupPortalViewJs);
+  await waitFrames(call, 2);
+
+  await setGiAoAndRender(evalJS, { giMode: 0, aoMode: 0 });
+  await waitFrames(call, 2);
+  const shotOff = await captureScreenshot(call, outDir, `${name}_giao_00_off.png`);
+
+  await setGiAoAndRender(evalJS, { giMode: 0, aoMode: 2 });
+  await waitFrames(call, 2);
+  const shotAoOnly = await captureScreenshot(call, outDir, `${name}_giao_01_ao_only.png`);
+
+  await setGiAoAndRender(evalJS, { giMode: 2, aoMode: 0 });
+  await waitFrames(call, 2);
+  const shotGiOnly = await captureScreenshot(call, outDir, `${name}_giao_10_gi_only.png`);
+
+  await setGiAoAndRender(evalJS, { giMode: 2, aoMode: 2 });
+  await waitFrames(call, 2);
+  const shotGiAo = await captureScreenshot(call, outDir, `${name}_giao_11_gi_ao.png`);
+
+  await setGiAoAndRender(evalJS, { giMode: 2, aoMode: 2, aoDebug: true });
+  await waitFrames(call, 2);
+  const shotAoDbg = await captureScreenshot(call, outDir, `${name}_giao_ao_debug.png`);
+
+  await setGiAoAndRender(evalJS, { giMode: 2, giDebug: 2, aoMode: 2, aoDebug: false });
+  await waitFrames(call, 2);
+  const shotGiXAo = await captureScreenshot(call, outDir, `${name}_giao_debug_gixao.png`);
+
+  await setGiAoAndRender(evalJS, { giMode: 2, giDebug: 0, aoMode: 2, aoDebug: false });
+  await evalJS('window.__IRON_BASTION__.togglePhotoMode(false)');
+
+  const imgOff = decodePngDownsampled(shotOff, 4);
+  const imgAo = decodePngDownsampled(shotAoOnly, 4);
+  const imgGi = decodePngDownsampled(shotGiOnly, 4);
+  const imgGiAo = decodePngDownsampled(shotGiAo, 4);
+  const imgAoDbg = decodePngDownsampled(shotAoDbg, 4);
+  const metrics = analyzeGiAoQuad({
+    off: imgOff.rgba,
+    aoOnly: imgAo.rgba,
+    giOnly: imgGi.rgba,
+    giAo: imgGiAo.rgba,
+    aoDebug: imgAoDbg.rgba,
+    width: imgOff.width,
+    height: imgOff.height,
+  });
+
+  return {
+    sector: key,
+    portalFound,
+    ...metrics,
+    shots: {
+      off: shotOff,
+      aoOnly: shotAoOnly,
+      giOnly: shotGiOnly,
+      giAo: shotGiAo,
+      aoDebug: shotAoDbg,
+      giXAoDebug: shotGiXAo,
+    },
+  };
+}
+
+function buildUnderDeckSetupJs({ enterJs, listExpr, portalKind, camDx, camDy, camDz, targetDy }) {
+  return `(() => {
+    const g = window.__IRON_BASTION__;
+    g.giInspectorPanel?.setOpen?.(false);
+    g.setGiDebug(0);
+    g.setAoDebug(false);
+    ${enterJs}
+    g.state.invulnTimer = 9999;
+    g.state.phaseInvulnTimer = 0;
+    for (let i = 0; i < 60; i++) g.stepDeterministicFrame(1, false);
+    g.state.phaseInvulnTimer = 0;
+    g.stepDeterministicFrame(1, true);
+    const list = ${listExpr};
+    const portals = list.filter((s) => s && s.kind === '${portalKind}' && s.currPos);
+    const p = portals.reduce((best, cur) => {
+      const z = cur.currPos.z;
+      if (z > -15 || z < -220) return best;
+      if (!best || z > best.currPos.z) return cur;
+      return best;
+    }, null) || portals[0];
+    const floorY = g.state.plateauY || 0;
+    g.togglePhotoMode(true);
+    if (p) {
+      g.camera.position.set(p.currPos.x + ${camDx}, floorY + ${camDy}, p.currPos.z + ${camDz});
+      g.orbitControls.target.set(p.currPos.x, floorY + ${targetDy}, p.currPos.z);
+      g.orbitControls.update();
+    }
+    g.postfx.render();
+    return p ? { kind: p.kind, x: +p.currPos.x.toFixed(2), z: +p.currPos.z.toFixed(2), floorY } : null;
+  })()`;
+}
+
+async function captureGiAoCouplingSuite(session) {
+  const s1 = await captureGiAoSector(session, {
+    key: 's1',
+    name: '07_s1_underdeck',
+    setupPortalViewJs: buildUnderDeckSetupJs({
+      enterJs: 'g.startMission({ startLevel: 1, jumpToBoss: false });',
+      listExpr: 'g.sceneryList',
+      portalKind: 'oilrig',
+      camDx: 7.5,
+      camDy: 6.5,
+      camDz: 25.0,
+      targetDy: 13.0,
+    }),
+  });
+  const s2 = await captureGiAoSector(session, {
+    key: 's2',
+    name: '08_s2_underdeck',
+    setupPortalViewJs: buildUnderDeckSetupJs({
+      enterJs: 'g.enterLevel2(); g.state.biomeMix = 1.0; g.state.jungleMix = 0.0;',
+      listExpr: 'g.canyonSceneryList',
+      portalKind: 'bridge',
+      camDx: 6.5,
+      camDy: 6.0,
+      camDz: 22.0,
+      targetDy: 12.0,
+    }),
+  });
+  const s3 = await captureGiAoSector(session, {
+    key: 's3',
+    name: '09_s3_underdeck',
+    setupPortalViewJs: buildUnderDeckSetupJs({
+      enterJs: 'g.enterLevel3(); g.state.biomeMix = 0.0; g.state.jungleMix = 1.0;',
+      listExpr: 'g.jungleSceneryList',
+      portalKind: 'junglearch',
+      camDx: 6.0,
+      camDy: 5.5,
+      camDz: 22.0,
+      targetDy: 11.5,
+    }),
+  });
+  return { s1, s2, s3 };
+}
+
 async function runProbe(session) {
   const { evalJS, call } = session;
   const report = { sectors: {}, inspector: {}, invariants: {} };
@@ -557,6 +720,7 @@ async function runProbe(session) {
     };
   })()`);
 
+  report.giAoCoupling = await captureGiAoCouplingSuite(session);
   report.inspector = { shotS2Bvh, shotF7, s2PhaseCheck, bossCinematic, antiLeak };
   report.invariants = {
     zeroRuntimeBake:
@@ -595,6 +759,12 @@ async function runProbe(session) {
       report.sectors.s1.perceptualOffVs2B.meanDeltaE > 0.3 &&
       report.sectors.s2.perceptualOffVs2B.meanDeltaE > 0.3 &&
       report.sectors.s3.perceptualOffVs2B.meanDeltaE > 0.3,
+    giAoCouplingMeasured: ['s1', 's2', 's3'].every(
+      (k) =>
+        report.giAoCoupling[k].portalFound !== null &&
+        report.giAoCoupling[k].cavity.pixelCount >= GI_AO_AUDIT_SPEC.minMaskPixels
+    ),
+    giAoNoExcessiveCrush: ['s1', 's2', 's3'].every((k) => !report.giAoCoupling[k].excessDoubleOcclusion),
     f7ZeroLeak:
       antiLeak.openWarnings.length === 0 &&
       antiLeak.openWastedKB === 0 &&
