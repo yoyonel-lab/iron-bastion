@@ -87,6 +87,7 @@ Options utiles de `task replay:video` et `task record:run` :
 > Pour le guide complet **OBS Studio + préparation master YouTube (`hqdn3d`/`libx264`) + configuration Google OAuth2 & `yutu`**, voir [Capture OBS & Upload YouTube](capture-obs-et-upload-youtube.md).
 
 Paramètres URL disponibles en direct après `task play` :
+- **Gate production `window.__IRON_BASTION__` (`src/app/debugApi.js`)** : l'API mutable de diagnostic est exposée par défaut uniquement sur loopback (`localhost`, `127.0.0.1`, `::1`, `*.local`) et hôtes LAN privés RFC1918 (ADB Wi-Fi), ou explicitement déverrouillée sur domaine public HTTPS via un flag de diagnostic (`?debug=1`, `?capture=1`, `?giInspector=1`, `?shadowDebug=1`, `?shadowInspector=1`, `?shaderDebug=1`, `?aoDebug=1`, `?bootprof=1`, `?replay=...`) — gate client-side (non frontière serveur).
 - `?replay=replays/sector1.ibr2` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
 - `?replay=last` : rejoue directement le dernier run humain sauvegardé en `localStorage` (`task replay:last`).
 - `?replay=cloud:<id>` : charge et lance un replay archivé sur `api/replays.php` (ajouter `&scope=admin` depuis une session dashboard authentifiée).

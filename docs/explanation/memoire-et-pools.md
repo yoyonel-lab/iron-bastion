@@ -51,6 +51,7 @@ Au-delà des pools CPU/JS, chaque `WebGLRenderTarget`, `Texture` et `BufferGeome
   5. `SHADOW_GEO_EXTRA_ATTRS` : les géométries des scènes d'ombres (`shadowScene`, `bossScene`) doivent être strictement `position`-only (aucun `normal`, `uv`, `color`).
   6. `EAGER_DEBUG_ALLOC` : `F6` fermé = **`0` allocation GPU** (`texLeak = 0`, `geoLeak = 0` vérifiés sur 5 cycles ouverture/fermeture).
   7. `ZERO_SIZE_RT` : aucune cible dégénérée `0×0`.
+- **Budgets par stage & grille océan SSOT (`src/core/gpuBudgets.js`)** : `GPU_OCEAN_GRID_TIERS` (`MOBILE 56×72`, `MID 76×96`, `HIGH 96×120` = `23 040` tris) est partagé entre [src/graphics/environment.js](../../src/graphics/environment.js) et `GPU_STAGE_BUDGETS` (`S1/S2`: `48 040` tris, `S3_BOSS`: `63 040` tris, `S3_AMAZON`: `130 000` tris), validé sur les 6 stages par `task audit:gpu`.
 
 | Preset (`1280×720`) | VRAM Mesurée (`task audit:vram`) | Plafond CI | RenderTargets | Textures / Géo | Gaspillage / Alertes |
 | :--- | :---: | :---: | :---: | :---: | :---: |

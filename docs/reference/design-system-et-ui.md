@@ -92,7 +92,7 @@ Déclarés dans `src/core/settings.js` et synchronisés en temps réel sur `:roo
   - `#start-screen` : navigation spatiale 2D (`↑↓←→`, `Tab`/`Shift+Tab`, `Home`/`End`, `Enter`/`Space`) incluant la barre supérieure (`BGM`/`SFX`/`⚙`/`KEYBOARD`), le CTA, les 3 secteurs et les 3 boss ; raccourcis directs `1–6`.
   - `#pause-screen` & `#end-screen` : `role="dialog" aria-modal="true"`, piège de focus `Tab`/`Shift+Tab` ignorant les `<details>` fermés, navigation ligne par ligne (`↑↓` + auto-scroll), groupes segmentés/footer (`←→`), ajustement natif des sliders (`←→`), changement d'onglet rapide (`←→` sur onglets, `Q`/`E`/`PageUp`/`PageDown`/`[`/`]`), `Esc` pour fermer et restaurer le focus.
   - **Mobile portrait** : `#start-screen`, `#pause-screen` et `#end-screen` restent utilisables en portrait (`390×844` vérifié sans overflowX ni chevauchement, cibles `≥ 44 px`) ; `#rotate-overlay` n'apparaît qu'en vol actif (`#hud.visible` non pausé).
-  - `@media (prefers-reduced-motion: reduce)` désactive les pulsations (`.is-pulsing`, absorption `#score-val`), shimmers, trajectoires magnétiques (remplacées par fondu doux sur place) et transitions.
+  - `@media (prefers-reduced-motion: reduce)` désactive les pulsations (`.is-pulsing`, absorption `#score-val`), shimmers, trajectoires magnétiques (remplacées par fondu doux sur place), transitions HUD et transitions du splash critique (`#splash-screen`, `#splash-bar-fill` dans `index.html`).
 - **Porte développeur** : `.hud-dev-bar` et les inspecteurs `F2 / F4 / F5 / F6 / F7` sont masqués par défaut hors `body.debug-unlocked` (`Ctrl+Shift+D` ou `?debug=1`).
 
 ---
