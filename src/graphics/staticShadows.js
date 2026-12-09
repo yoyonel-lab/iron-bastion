@@ -156,7 +156,7 @@ float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
 
   vec3 nW = normalize(worldNorm + vec3(0.0, 1e-5, 0.0));
   float ndl = dot(nW, uStaticShadowSunDir);
-  // 15.05 deg elevation delta between SUN_DIR (11 deg) and shadow map (26 deg) -> sin(15.05 deg) = 0.26;
+  // 15.03 deg elevation delta between SUN_DIR (10.97 deg) and shadow map (26 deg) -> sin(15.03 deg) = 0.259;
   // cutoff at -0.28 guarantees zero direct-sunlight leaks on bevels while still early-outing backfaces.
   if (ndl <= ${STATIC_SHADOW_SPEC.backfaceCutoffNdl.toFixed(2)}) return 1.0;
 
@@ -749,7 +749,7 @@ export function createStaticShadowSystem(renderer, settings) {
     normalOffset: null,
     depthBias: null,
     pcfRadiusMul: 1.0,
-    sunElevationDeg: 26,
+    sunElevationDeg: STATIC_SHADOW_SPEC.elevationDeg,
   };
 
   const stats = {
@@ -1023,7 +1023,7 @@ export function createStaticShadowSystem(renderer, settings) {
   }
 
   function applySunElevation(deg) {
-    const clampedDeg = clamp(Number(deg) || 26, 8, 70);
+    const clampedDeg = clamp(Number(deg) || STATIC_SHADOW_SPEC.elevationDeg, 8, 70);
     if (Math.abs(clampedDeg - tuning.sunElevationDeg) < 0.01) return;
     tuning.sunElevationDeg = clampedDeg;
     const nextSun = computeShadowSunDirection(SUN_DIR, (clampedDeg * Math.PI) / 180);
@@ -1060,7 +1060,7 @@ export function createStaticShadowSystem(renderer, settings) {
     tuning.depthBias = null;
     tuning.pcfRadiusMul = 1.0;
     SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.y = 1.0;
-    applySunElevation(26);
+    applySunElevation(STATIC_SHADOW_SPEC.elevationDeg);
     bakedKey = null;
   }
 

@@ -271,7 +271,7 @@ WaterPlanarSample evalWaterPlanarReflection(vec3 wn, float camHeightAboveWater, 
     blended = mix(cMid, cFar, smoothstep(0.45, 1.0, blurT));
   }
 
-  float objMask = smoothstep(0.99, 0.86, blended.a);
+  float objMask = 1.0 - smoothstep(0.86, 0.99, blended.a);
   float sampleContactT = evalWaterContactT(min(rawA, blended.a), camHeightAboveWater);
   res.rgb = blended.rgb;
   res.edge = edge;

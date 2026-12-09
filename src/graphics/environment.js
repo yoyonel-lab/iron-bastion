@@ -803,9 +803,10 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         planarReflCached = evalWaterPlanarReflection(wnCachedOcean, _oceanCamH, uBiomeMix, uJungleMix);
         float _oceanPlanarSunVis = evalWaterPlanarSunOcclusion(planarReflCached);
         oceanSunSpecVisCached = _oceanStaticSunVis * oceanCloudShadowCached * _oceanPlanarSunVis;
+        float _oceanSkySpecOcc = _oceanStaticSunVis * _oceanPlanarSunVis;
         reflectedLight.directDiffuse *= oceanStaticShadowCached;
         reflectedLight.directSpecular *= oceanSunSpecVisCached;
-        reflectedLight.indirectSpecular *= mix(${WATER_SPECULAR_OCCLUSION_SPEC.shadowIndirectFloor.toFixed(2)}, 1.0, oceanSunSpecVisCached);
+        reflectedLight.indirectSpecular *= mix(${WATER_SPECULAR_OCCLUSION_SPEC.shadowIndirectFloor.toFixed(2)}, 1.0, _oceanSkySpecOcc);
         #include <aomap_fragment>`
       )
       .replace(

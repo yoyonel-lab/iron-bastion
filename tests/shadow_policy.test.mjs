@@ -295,10 +295,12 @@ test('Shadow Policy SSOT Lock: live scene entities, VFX, and scenery match SHADO
   );
 
   // 8. Specular sun-visibility normalization (0.0 in full shadow, 1.0 in sun or shadows off) & PBR indirect-spec coupling
+  for (const strength of [0.3, 0.5, STATIC_SHADOW_SPEC.defaultStrength, 0.9, 1.0]) {
+    assert.equal(evalDirectSunVisibility(1.0, strength), 1.0);
+    assert.ok(Math.abs(evalDirectSunVisibility(1.0 - strength, strength)) < 1e-6);
+    assert.ok(Math.abs(evalDirectSunVisibility(1.0 - 0.5 * strength, strength) - 0.5) < 1e-6);
+  }
   const s = STATIC_SHADOW_SPEC.defaultStrength;
-  assert.equal(evalDirectSunVisibility(1.0, s), 1.0);
-  assert.ok(Math.abs(evalDirectSunVisibility(1.0 - s, s)) < 1e-6);
-  assert.ok(Math.abs(evalDirectSunVisibility(1.0 - 0.5 * s, s) - 0.5) < 1e-6);
   assert.equal(evalDirectSunVisibility(0.2, 0.0), 1.0);
   assert.equal(evalDirectSunVisibility(Number.NaN, s), 1.0);
   assert.equal(evalDirectSunVisibility(0.5, Number.NaN), 1.0);
