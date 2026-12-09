@@ -76,7 +76,10 @@ export const GPU_STAGE_BUDGETS = Object.freeze({
   S3_BOSS: Object.freeze({ maxDrawCalls: 200, maxTris: 40000 + OCEAN_HIGH_TRIS }),
 });
 
-/** Preset-scaled pyrotechnics budgets (Lots Pyro-1 & Pyro-2): fillrate, puffs, sparks, smoke trails & flames. */
+/**
+ * Preset-scaled pyrotechnics budgets (Lots Pyro-1 & Pyro-2): fillrate, puffs, sparks, smoke trails & flames.
+ * Note: `maxOceanLights` caps shared dynamic explosion lights (`1 | 2`) for both ocean and Arwing hull shaders.
+ */
 export const GPU_PYRO_BUDGETS = Object.freeze({
   MOBILE: Object.freeze({
     singlePhaseFlow: true,

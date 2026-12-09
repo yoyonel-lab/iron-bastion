@@ -71,7 +71,8 @@ const BENCHMARK_STAGES = Object.freeze(
 /**
  * SSOT production gate for `window.__IRON_BASTION__` (`S-3 / C-3 / m12`).
  * Allows the mutable debug/benchmark API on localhost/loopback, private RFC1918 LAN hosts (ADB Wi-Fi),
- * or when an explicit diagnostic/replay query flag is set; keeps public production sessions locked down.
+ * or when an explicit diagnostic/replay query flag is set; keeps default public production sessions clean.
+ * Note: query-flag unlocking is a client-side diagnostic gate (knowledge-gated), never a server security boundary.
  */
 export const DEBUG_API_GATE_SPEC = Object.freeze({
   loopbackHosts: Object.freeze(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']),

@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 
+import { extractCspScriptSrc } from './lib/build_prod_helpers.mjs';
 import { startLocalApiSandbox } from './lib/docker_api_sandbox.mjs';
 
 const PHP_ERROR_RE = /\b(Fatal error|Parse error|Warning:|Notice:|SQLSTATE\[|Uncaught PDOException)/i;
@@ -26,8 +27,7 @@ function makeRecorder() {
 }
 
 function auditRootCsp(rootCsp, rec) {
-  const scriptSrcMatch = (rootCsp || '').match(/script-src\s+([^;]+)/i);
-  const scriptSrcVal = scriptSrcMatch ? scriptSrcMatch[1] : '';
+  const scriptSrcVal = extractCspScriptSrc(rootCsp);
   if (rootCsp && scriptSrcVal.includes("'self'") && !scriptSrcVal.includes('unsafe-inline')) {
     rec.pass('headers:root-csp', `CSP stricte sur /index.html (script-src sans unsafe-inline)`);
   } else if (rootCsp) {

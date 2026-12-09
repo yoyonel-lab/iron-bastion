@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { getFreePort, openSession, waitForGame, waitFrames, captureScreenshot, waitUntil } from './lib/cdp.mjs';
+import { extractCspScriptSrc } from './lib/build_prod_helpers.mjs';
 import { collectBuildVersion } from './lib/build_version.mjs';
 import { buildApacheVhostConf } from './serve_telemetry_local.mjs';
 import {
@@ -239,7 +240,7 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
   const indexRes = await fetch(`${baseUrl}/index.html`);
   assert.equal(indexRes.status, 200);
   const indexCsp = indexRes.headers.get('content-security-policy') || '';
-  const indexScriptSrc = indexCsp.match(/script-src\s+([^;]+)/i)?.[1] || '';
+  const indexScriptSrc = extractCspScriptSrc(indexCsp);
   assert.ok(indexScriptSrc.includes("'self'"), `Expected script-src 'self' on /index.html, got: ${indexCsp}`);
   assert.ok(
     !indexScriptSrc.includes('unsafe-inline'),

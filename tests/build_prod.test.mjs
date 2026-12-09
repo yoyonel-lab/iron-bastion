@@ -8,6 +8,7 @@ import {
   computeScriptSha256,
   contentHash,
   extractBgmInlineModule,
+  extractCspScriptSrc,
   extractHtaccessScriptSrc,
   hardenProdHtaccess,
   isCompressiblePath,
@@ -101,6 +102,19 @@ describe('build_prod_helpers', () => {
         ),
       /bootPrefetch\.js/
     );
+    assert.throws(
+      () =>
+        rewriteIndexHtml(
+          '<link rel="stylesheet" href="styles/tokens.css" /><link rel="stylesheet" href="styles/components.css" /><link rel="stylesheet" href="styles/main.css" /><script type="module" src="src/app/bootPrefetch.js"></script><script type="module" src="src/main.js"></script>',
+          { mainFile: 'a.js', cssFile: 'a.css' }
+        ),
+      /bootPrefetchFile was not provided/
+    );
+    assert.equal(
+      extractCspScriptSrc("default-src 'self'; script-src 'self' 'sha256-abc='; object-src 'none'"),
+      "'self' 'sha256-abc='"
+    );
+    assert.equal(extractCspScriptSrc(''), '');
   });
 
   it('strips dev importmap CSP hashes in dist/.htaccess while keeping dev hashes aligned with HTML', () => {

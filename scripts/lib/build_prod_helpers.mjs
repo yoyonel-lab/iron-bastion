@@ -16,10 +16,15 @@ export function computeScriptSha256(scriptBody) {
   return `sha256-${crypto.createHash('sha256').update(scriptBody, 'utf8').digest('base64')}`;
 }
 
+/** Extracts the `script-src` directive value from a raw `Content-Security-Policy` header string. */
+export function extractCspScriptSrc(cspPolicy) {
+  return (String(cspPolicy || '').match(SCRIPT_SRC_DIRECTIVE_RE)?.[1] || '').replace(/^script-src\s+/, '').trim();
+}
+
 /** Extracts the `script-src` directive value from an Apache `Content-Security-Policy` header block. */
 export function extractHtaccessScriptSrc(htaccess) {
   const cspHeader = htaccess.match(/Header\s+always\s+set\s+Content-Security-Policy\s+"([^"]+)"/)?.[1] || '';
-  return (cspHeader.match(SCRIPT_SRC_DIRECTIVE_RE)?.[1] || '').replace(/^script-src\s+/, '').trim();
+  return extractCspScriptSrc(cspHeader);
 }
 
 /** Strips dev-only importmap SHA-256 hashes from `script-src` for production `dist/.htaccess` (`script-src 'self'`). */
@@ -79,6 +84,8 @@ export function rewriteIndexHtml(html, { mainFile, preloadFiles = [], cssFile, b
       throw new Error('Could not locate <script type="module" src="src/app/bootPrefetch.js"> in index.html');
     }
     out = out.replace(BOOT_PREFETCH_SCRIPT_RE, `<script type="module" src="./${bootPrefetchFile}"></script>`);
+  } else if (BOOT_PREFETCH_SCRIPT_RE.test(out)) {
+    throw new Error('index.html references src/app/bootPrefetch.js but bootPrefetchFile was not provided');
   }
 
   if (!MAIN_SCRIPT_RE.test(out)) {
