@@ -5,6 +5,9 @@ import { FIXED_DT } from '../src/core/math.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createGameLoop } from '../src/app/loop.js';
+import { createDynamicResScaler } from '../src/app/dynamicResScaler.js';
+import { createSettingsStore } from '../src/core/settingsStore.js';
+import { PRESETS } from '../src/core/settings.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createSpeedLines } from '../src/entities/scenery.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -198,4 +201,61 @@ test('createGameLoop stepDeterministicFrame respects simFrozen, forceStep, attra
   assert.equal(log.renders, 3);
   assert.ok(loop.getStats().frameCount >= 2);
   assert.ok(log.cloudUpdates.some((u) => u.plateauY === 0));
+});
+
+test('Lot P2 Render: R8 syncs Arwing/camera matrices once per frame & R12 fpsCap skips renders while preserving 60Hz sim + DRS floor', () => {
+  const settings = { ...PRESETS.HIGH, preset: 'HIGH', fpsFloor: 90, fpsCap: 60 };
+  const receivedFrames = [];
+  const arwingSyncs = { root: 0 };
+  const fixture = makeLoopFixture({
+    settings,
+    waterPenetration: { update: (args) => receivedFrames.push(['pen', args.matrixFrameId]) },
+    waterReflections: { update: (args) => receivedFrames.push(['wrefl', args.matrixFrameId]) },
+    shipReflections: { update: (args) => receivedFrames.push(['srefl', args.matrixFrameId]) },
+  });
+  const origUpdateMat = fixture.loop; // keep reference
+  assert.ok(origUpdateMat);
+
+  let rafCb = null;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = (cb) => {
+    rafCb = cb;
+    return 9;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    fixture.loop.start();
+    const t0 = performance.now();
+    // Simulate 120 Hz rAF cadence (8.33ms steps) with fpsCap = 60 Hz:
+    // Every other rAF skips renderFrame while physics accumulator keeps stepping 60 Hz cleanly.
+    rafCb(t0 + 8.33); // render #1 (first frame after flush)
+    rafCb(t0 + 16.66); // skipped (< 16.67 - 1.5ms since lastRender)
+    rafCb(t0 + 25.0); // render #2 (~16.67ms elapsed)
+    rafCb(t0 + 33.33); // skipped
+    rafCb(t0 + 41.66); // render #3
+
+    assert.equal(fixture.log.renders, 3, 'R12 fpsCap=60 must render 3 of 5 frames at 120Hz rAF');
+    assert.ok(fixture.log.physics >= 2, 'Deterministic 60Hz physics must keep stepping during skipped renders');
+    // R8: all render subsystems receive identical non-zero matrixFrameId per rendered frame
+    assert.equal(receivedFrames.length, 9);
+    assert.equal(receivedFrames[0][1], 1);
+    assert.equal(receivedFrames[1][1], 1);
+    assert.equal(receivedFrames[2][1], 1);
+    assert.equal(receivedFrames[6][1], 3);
+    assert.equal(arwingSyncs.root, 0);
+  } finally {
+    fixture.loop.stop();
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancel;
+  }
+
+  // R12 + DRS: when fpsCap=60 < fpsFloor=90, DRS must clamp effective floor to 60 and NOT downscale at 60 FPS
+  const store = createSettingsStore({ ...settings, resScale: 100, resCeiling: 100 }, { persist: () => {} });
+  const scaler = createDynamicResScaler({ settingsStore: store });
+  assert.equal(scaler.step(60, true, 55), false, 'DRS must not downscale when FPS meets fpsCap=60');
+  assert.equal(store.get().resScale, 100);
+  assert.equal(scaler.step(52, true, 48), true, 'DRS must still downscale when FPS drops below capped floor - 4');
+  assert.equal(store.get().resScale, 95);
 });

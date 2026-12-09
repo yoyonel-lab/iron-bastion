@@ -35,6 +35,7 @@ export const SETTING_DOMAINS = Object.freeze({
       'ca',
       'ibl',
       'fpsFloor',
+      'fpsCap',
     ])
   ),
   audio: Object.freeze(

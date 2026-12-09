@@ -70,15 +70,15 @@ test('Audio Budget Lock #1: _prebaked Float32Arrays are freed post-init (MOBILE,
   createDomMock();
   globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
 
-  // MOBILE: prewarm -> init immediately releases _prebaked (0 Convolver/Delay/LFO)
+  // MOBILE: prewarm -> init immediately releases _prebaked (0 Convolver/Delay/LFO, includes 4x PCM laser variants)
   const mob = new SoundEngine({ ...defaultSettings, preset: 'MOBILE' });
   mob.prewarmBuffers(48000);
   const preMob = mob.getStats().prebakedBytes;
-  assert.ok(preMob > 350_000 && preMob <= 450_000, `MOBILE prebaked expected ~401 KiB, got ${preMob}`);
+  assert.ok(preMob > 460_000 && preMob <= 560_000, `MOBILE prebaked expected ~500 KiB, got ${preMob}`);
   mob.init();
   const mobStats = mob.getStats();
   assert.equal(mobStats.prebakedBytes, 0, 'MOBILE _prebaked must be 0 after init()');
-  assert.ok(mobStats.pcmBufferBytes > 350_000 && mobStats.pcmBufferBytes <= 450_000);
+  assert.ok(mobStats.pcmBufferBytes > 460_000 && mobStats.pcmBufferBytes <= 560_000);
   assert.equal(mob.ctx._created.convolver, 0, 'MOBILE must allocate 0 ConvolverNode');
   assert.equal(mob.ctx._created.delay, 0, 'MOBILE must allocate 0 DelayNode');
   assert.equal(mob.sharedVibLfo, null, 'MOBILE must allocate 0 sharedVibLfo');
@@ -167,12 +167,31 @@ test('Audio Budget Lock #3 & #4: _pruneVoices disconnects expired buses, comms r
   const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH' });
   sfx.init();
 
-  // #3a: Comms chirp & voice bleep must attach their voice bus to commsGain (zero orphan bus on sfxGain)
+  // #3a (A6): Below 60% voice cap, comms routes directly to commsGain without allocating an intermediate voice bus
+  const connBeforeChirp = sfx.ctx._connections.length;
+  sfx.playCommsChirp('FOX');
+  assert.equal(sfx._voiceMeta[sfx._voiceMeta.length - 1].gainNode, null, 'Low polyphony must skip voice bus');
+  assert.ok(
+    sfx.ctx._connections.slice(connBeforeChirp).some(([_src, dst]) => dst === sfx.commsGain),
+    'playCommsChirp must route directly to commsGain below 60% cap'
+  );
+  assert.equal(
+    sfx.ctx._connections.slice(connBeforeChirp).some(([_src, dst]) => dst === sfx.sfxGain),
+    false,
+    'playCommsChirp must not connect to sfxGain'
+  );
+
+  // #3b (A6): At >= 60% voice cap, voice bus is allocated on demand, attached to target bus, and pruned cleanly
+  for (let i = 0; i < 19; i++) {
+    sfx.voiceEndTimes.push(5.0);
+    sfx._voiceMeta.push({ endAt: 5.0, critical: false, gainNode: null });
+  }
   sfx.playCommsChirp('FOX');
   const chirpBus = sfx._voiceMeta[sfx._voiceMeta.length - 1].gainNode;
+  assert.ok(chirpBus, 'Voice bus must allocate on demand at >= 60% cap');
   assert.ok(
     sfx.ctx._connections.some(([src, dst]) => src === chirpBus && dst === sfx.commsGain),
-    'playCommsChirp voice bus must connect to commsGain'
+    'playCommsChirp voice bus must connect to commsGain at high polyphony'
   );
   assert.equal(
     sfx.ctx._connections.some(([src, dst]) => src === chirpBus && dst === sfx.sfxGain),
@@ -182,20 +201,21 @@ test('Audio Budget Lock #3 & #4: _pruneVoices disconnects expired buses, comms r
 
   sfx.playVoiceBleep(340);
   const bleepBus = sfx._voiceMeta[sfx._voiceMeta.length - 1].gainNode;
+  assert.ok(bleepBus);
   assert.ok(sfx.ctx._connections.some(([src, dst]) => src === bleepBus && dst === sfx.commsGain));
 
-  // #3b: _pruneVoices must disconnect every expired voice bus (both partial and full prune)
   sfx.ctx.currentTime = 0.1; // bleep expired (0.055), chirp still active (0.26)
   sfx._pruneVoices(0.1);
   assert.equal(sfx.ctx._disconnected.has(bleepBus), true, 'Partial prune must disconnect expired gainNode');
   assert.equal(sfx.ctx._disconnected.has(chirpBus), false);
-  sfx.ctx.currentTime = 1.0; // all expired
-  sfx._pruneVoices(1.0);
+  sfx.ctx.currentTime = 6.0; // all expired
+  sfx._pruneVoices(6.0);
   assert.equal(sfx.ctx._disconnected.has(chirpBus), true, 'Full prune must disconnect remaining expired gainNode');
 
   // #4: playPartShear(heavy) must keep spatial rootOut alive until shear noise ends (~0.54s), not modal hit (~0.32s)
-  sfx.ctx.currentTime = 2.0;
+  sfx.ctx.currentTime = 7.0;
   const sourcesBefore = sfx.ctx._sources.length;
+  const connsBeforeShear = sfx.ctx._connections.length;
   sfx.playPartShear(0.5, true);
   const shearSources = sfx.ctx._sources.slice(sourcesBefore);
   const modalOscs = shearSources.filter((s) => s.frequency);
@@ -203,7 +223,10 @@ test('Audio Budget Lock #3 & #4: _pruneVoices disconnects expired buses, comms r
   // Fire modal hit onended at t=0.335s -> panner/rootOut must NOT be disconnected yet!
   const discCountBeforeModal = sfx.ctx._disconnected.size;
   modalOscs.forEach((o) => o.onended?.());
-  const shearPanner = sfx.ctx._connections.find(([_s, d]) => d === sfx._voiceMeta[0].gainNode)?.[0];
+  const shearPanner = sfx.ctx._connections
+    .slice(connsBeforeShear)
+    .find(([src, d]) => d === sfx.sfxGain && src?.pan !== undefined)?.[0];
+  assert.ok(shearPanner, 'playPartShear spatial panner must connect directly to sfxGain');
   assert.equal(
     sfx.ctx._disconnected.has(shearPanner),
     false,
@@ -502,5 +525,93 @@ test('Audio Budget Lock #7: prewarmBuffersAsync time-slices PCM synthesis and sa
   const res = await pending;
   assert.equal(res, false, 'prewarmBuffersAsync must abort once AudioContext is created');
   assert.ok(race.noiseBuffer && race.crackleBuffer && race.snareMainBuf && race.snareGhostBuf);
+  assert.equal(race.laserPlasmaBufs?.length, 3);
+  assert.ok(race.laserSquareBuf);
   race.dispose();
+});
+
+test('Lot P2 Audio: A4 prebaked laser buffers (0 osc/bolt), A3 priority BGM voice stealing, A6 saturation stealing & A11 idle engine stop/resume', async () => {
+  createDomMock();
+  globalThis.window.AudioContext = makeInstrumentedAudioContext({ sampleRate: 48000 });
+  const sfx = new SoundEngine({ ...defaultSettings, preset: 'HIGH', audioMaxVoices: 10 });
+  sfx.init();
+
+  // A4: Prebaked laser variants allocate 0 OscillatorNodes (1 BufferSource + 1 Gain + 1 Panner per bolt)
+  const oscBefore = sfx.ctx._created.osc;
+  const bufBefore = sfx.ctx._created.bufferSrc;
+  const gainBefore = sfx.ctx._created.gain;
+  sfx.ctx.currentTime = 1.0;
+  sfx.playLaser(1, 0.25);
+  assert.equal(sfx.ctx._created.osc - oscBefore, 0, 'Tier 1 prebaked laser must allocate 0 OscillatorNodes');
+  assert.equal(sfx.ctx._created.bufferSrc - bufBefore, 1, 'Tier 1 prebaked laser must allocate 1 BufferSource');
+  assert.equal(
+    sfx.ctx._created.gain - gainBefore,
+    1,
+    'Tier 1 prebaked laser below 60% cap must allocate 1 GainNode'
+  );
+
+  const bufBeforeT3 = sfx.ctx._created.bufferSrc;
+  sfx.playLaser(3, -0.2);
+  assert.equal(sfx.ctx._created.osc - oscBefore, 0, 'Tier 3 prebaked laser must allocate 0 OscillatorNodes');
+  assert.equal(sfx.ctx._created.bufferSrc - bufBeforeT3, 3, 'Tier 3 prebaked laser must allocate 3 BufferSources');
+
+  // A6: Saturation voice stealing still fades & disconnects voices when cap is reached
+  sfx.ctx.currentTime = 2.0;
+  for (let i = 0; i < 12; i++) {
+    sfx.playLaser(1, 0);
+  }
+  assert.ok(sfx.stolenVoices >= 2, `Expected >= 2 stolen SFX voices on saturation, got ${sfx.stolenVoices}`);
+
+  // A3: Priority BGM voice stealing evicts lowest-priority voice (snare_ghost) instead of dropping lead_strings
+  sfx.ctx.currentTime = 5.0;
+  sfx._bgmActiveGains.length = 0;
+  sfx.bgmVoiceEndTimes.length = 0;
+  const ghostGain = sfx.ctx.createGain();
+  const leadGain = sfx.ctx.createGain();
+  sfx._bgmActiveGains.push({ gainNode: ghostGain, endAt: 6.5, priority: 0 });
+  sfx._bgmActiveGains.push({ gainNode: leadGain, endAt: 5.5, priority: 3 });
+  for (let i = 0; i < 30; i++) sfx.bgmVoiceEndTimes.push(6.0 + i * 0.01);
+  const stolenBefore = sfx.getStats().stolenBgmVoices;
+  const droppedBefore = sfx.getStats().droppedBgmVoices;
+  sfx._scheduleMidiEvent({ kind: 'lead_strings', gain: 0.7, pan: 0 }, 5.0, 69, 0.5, 0.8);
+  assert.equal(sfx.getStats().stolenBgmVoices, stolenBefore + 1, 'A3 must steal lowest-priority BGM voice at cap');
+  assert.equal(
+    sfx.getStats().droppedBgmVoices,
+    droppedBefore,
+    'A3 must not drop lead_strings when ghost snare is stealable'
+  );
+  assert.equal(
+    sfx._bgmActiveGains.some((e) => e.gainNode === ghostGain),
+    false,
+    'Lowest-priority ghost snare must be evicted first'
+  );
+  assert.equal(
+    sfx._bgmActiveGains.some((e) => e.gainNode === leadGain),
+    true,
+    'High-priority lead voice must survive when lower-priority voice exists'
+  );
+
+  // A11: silenceEngine() stops DSP sources after idle delay; paused setThrust keeps stopped; active setThrust resumes cleanly
+  assert.equal(sfx.getStats().engineGraphActive, true);
+  sfx.ctx.currentTime = 10.0;
+  sfx.silenceEngine();
+  await new Promise((r) => setTimeout(r, 420));
+  assert.equal(sfx.getStats().engineGraphActive, false, 'A11 must stop engine DSP sources after idle silence');
+  assert.equal(sfx.engineOsc, null);
+  assert.equal(sfx.jetNoiseSrc, null);
+
+  sfx.ctx.currentTime = 11.0;
+  sfx.setThrust(0.0, true);
+  assert.equal(
+    sfx.getStats().engineGraphActive,
+    false,
+    'Paused setThrust must not restart stopped engine sources'
+  );
+
+  const oscBeforeResume = sfx.ctx._created.osc;
+  sfx.setThrust(0.6, false);
+  assert.equal(sfx.getStats().engineGraphActive, true, 'Active setThrust must restart engine sources cleanly');
+  assert.ok(sfx.engineOsc && sfx.ctx._created.osc > oscBeforeResume);
+
+  sfx.dispose();
 });

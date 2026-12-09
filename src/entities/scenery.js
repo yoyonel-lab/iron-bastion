@@ -497,12 +497,34 @@ export function spawnCorridorScenery(worldPropsGroup, mats) {
   return sceneryList;
 }
 
+const SPEED_LINES_VERTEX_SHADER = /* glsl */ `
+  attribute vec2 aStreakMeta;
+  uniform float uScrollPhase;
+  uniform float uStreakLenScale;
+  uniform float uYOff;
+  void main() {
+    float zHead = mod(mod(position.z + uScrollPhase * 1.45, 135.0) + 135.0, 135.0) - 125.0;
+    float zPos = zHead - aStreakMeta.y * aStreakMeta.x * uStreakLenScale;
+    vec3 worldPos = vec3(position.x, position.y + uYOff, zPos);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
+  }
+`;
+
+const SPEED_LINES_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  void main() {
+    gl_FragColor = vec4(uColor, uOpacity);
+  }
+`;
+
 /**
- * Single-draw-call peripheral slipstream air streaks to convey high flight speed
- * without camera jitter.
+ * Single-draw-call peripheral slipstream air streaks animated 100% in the vertex shader (R7):
+ * static VBO seed attributes + 4 uniforms, zero per-frame CPU writes or bufferSubData uploads.
  */
 export function createSpeedLines(scene, count = 68) {
   const positions = new Float32Array(count * 6);
+  const streakMeta = new Float32Array(count * 4);
   const seeds = [];
   for (let i = 0; i < count; i++) {
     const angle = (i * 2.39996) % (Math.PI * 2);
@@ -511,17 +533,43 @@ export function createSpeedLines(scene, count = 68) {
     const x = Math.cos(angle) * radX;
     const y = Math.max(1.4, 8.2 + Math.sin(angle) * radY);
     const z = -((i * 19.3) % 135);
-    seeds.push({ x, y, z, len: 2.2 + (i % 5) * 0.65 });
+    const len = 2.2 + (i % 5) * 0.65;
+    seeds.push({ x, y, z, len });
+
+    const pBase = i * 6;
+    positions[pBase] = x;
+    positions[pBase + 1] = y;
+    positions[pBase + 2] = z;
+    positions[pBase + 3] = x;
+    positions[pBase + 4] = y;
+    positions[pBase + 5] = z;
+
+    const mBase = i * 4;
+    streakMeta[mBase] = len;
+    streakMeta[mBase + 1] = 0.0;
+    streakMeta[mBase + 2] = len;
+    streakMeta[mBase + 3] = 1.0;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const mat = new THREE.LineBasicMaterial({
-    color: 0xd8f1ff,
+  geo.setAttribute('aStreakMeta', new THREE.BufferAttribute(streakMeta, 2));
+  const uniforms = {
+    uScrollPhase: { value: 0 },
+    uStreakLenScale: { value: 1 },
+    uYOff: { value: 0 },
+    uColor: { value: new THREE.Color(0xd8f1ff) },
+    uOpacity: { value: 0.22 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: SPEED_LINES_VERTEX_SHADER,
+    fragmentShader: SPEED_LINES_FRAGMENT_SHADER,
     transparent: true,
-    opacity: 0.22,
     depthWrite: false,
   });
+  mat.opacity = 0.22;
+  mat.customProgramCacheKey = () => 'speed-lines-gpu-v1';
   const lines = new THREE.LineSegments(geo, mat);
   lines.frustumCulled = false;
   lines.visible = false;
@@ -530,6 +578,7 @@ export function createSpeedLines(scene, count = 68) {
   return {
     lines,
     mat,
+    uniforms,
     positions,
     seeds,
     lastScrollZ: 0,

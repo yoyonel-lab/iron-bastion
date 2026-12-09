@@ -56,7 +56,10 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
   });
   assert.equal(ctx.speedLines.lines.visible, true);
   assert.ok(ctx.speedLines.mat.opacity > 0.15);
-  assert.ok(ctx.speedLines.lines.geometry.attributes.position.version > 0);
+  assert.equal(ctx.speedLines.lines.geometry.attributes.position.version, 0, 'R7: zero per-frame VBO upload');
+  assert.equal(ctx.speedLines.uniforms.uOpacity.value, ctx.speedLines.mat.opacity);
+  assert.ok(ctx.speedLines.uniforms.uStreakLenScale.value > 1.0);
+  assert.equal(ctx.speedLines.mat.customProgramCacheKey?.(), 'speed-lines-gpu-v1');
   ctx.kin.camShake.set(0.3, 0.2, 0.1);
   ctx.kin.shipJolt.set(0.1, -0.1, 0);
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 1.28, ...ctx });
@@ -94,12 +97,16 @@ test('applyInterpolatedTransforms updates Arwing, camera, speedLines, scenery, a
   assert.equal(ctx.speedLines.lines.visible, false);
   assert.equal(ctx.speedLines.lines.geometry.attributes.position.version, verBeforeBoss);
 
-  // Stage warp re-enables speedLines even from activePhase === 2
+  // Stage warp re-enables speedLines even from activePhase === 2 (pure uniform update, still 0 VBO upload)
   forceGameState(ctx.state, GAME_STATE.STAGE_WARP);
   ctx.state.warpLinesBoost = 1;
+  ctx.state.plateauY = 14;
   applyInterpolatedTransforms({ alpha: 0.5, liveTime: 2.5, ...ctx });
   assert.equal(ctx.speedLines.lines.visible, true);
   assert.ok(ctx.speedLines.mat.opacity > 0.35);
+  assert.equal(ctx.speedLines.uniforms.uYOff.value, 14);
+  assert.ok(ctx.speedLines.uniforms.uScrollPhase.value > 200);
+  assert.equal(ctx.speedLines.lines.geometry.attributes.position.version, 0);
 
   // Corridor deceleration to approach speed (<= 14) fades speedLines out
   forceGameState(ctx.state, GAME_STATE.BOSS_APPROACH);

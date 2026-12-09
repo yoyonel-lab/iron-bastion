@@ -125,14 +125,41 @@ verify_remote_http() {
 
 sync_release_bundle() {
   local dest="$1"
+  local link_dest="${2:-}"
   shift
-  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
+  if [[ $# -gt 0 ]]; then shift; fi
+  local app_link_opt=()
+  local docs_link_opt=()
+  if [[ -n "${link_dest}" ]]; then
+    app_link_opt=(--link-dest="${link_dest}")
+    docs_link_opt=(--link-dest="${link_dest}/docs")
+  fi
+  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "${app_link_opt[@]}" "$@" \
     --exclude="/docs" \
     --exclude="/version.json" \
     "${REPO_ROOT}/dist/" "${dest}/"
 
-  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "$@" \
+  rsync -avz --delete --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" "${docs_link_opt[@]}" "$@" \
     "${REPO_ROOT}/docs/.vitepress/dist/" "${dest}/docs/"
+}
+
+resolve_prev_release_abs() {
+  # shellcheck disable=SC2029
+  "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "
+    set -euo pipefail
+    TARGET=$(printf '%q' "${REMOTE_PUBLIC_HTML}")
+    RELEASES_ABS=\$(readlink -f $(printf '%q' "${REMOTE_RELEASES_DIR}") 2>/dev/null || true)
+    if [ -L \"\${TARGET}\" ] && [ -n \"\${RELEASES_ABS}\" ]; then
+      CURR_ABS=\$(readlink -f \"\${TARGET}\" 2>/dev/null || true)
+      case \"\${CURR_ABS}\" in
+        \"\${RELEASES_ABS}\"/*)
+          if [ -d \"\${CURR_ABS}\" ]; then
+            printf '%s\n' \"\${CURR_ABS}\"
+          fi
+          ;;
+      esac
+    fi
+  "
 }
 
 case "${ACTION}" in
@@ -153,7 +180,7 @@ case "${ACTION}" in
   dry-run)
     prepare_docs_bundle
     check_ssh
-    sync_release_bundle "${O2SWITCH_HOST}:${REMOTE_PUBLIC_HTML}" --dry-run
+    sync_release_bundle "${O2SWITCH_HOST}:${REMOTE_PUBLIC_HTML}" "" --dry-run
     ;;
   deploy)
     prepare_docs_bundle
@@ -173,7 +200,11 @@ case "${ACTION}" in
     chmod 644 "${TMP_VERSION_FILE}"
     # shellcheck disable=SC2029
     "${SSH_CMD[@]}" "${O2SWITCH_HOST}" "mkdir -p $(printf '%q' "${RELEASE_DIR}/docs")"
-    sync_release_bundle "${O2SWITCH_HOST}:${RELEASE_DIR}"
+    PREV_RELEASE_ABS="$(resolve_prev_release_abs)"
+    if [[ -n "${PREV_RELEASE_ABS}" ]]; then
+      echo "Incremental deploy via --link-dest=${PREV_RELEASE_ABS}"
+    fi
+    sync_release_bundle "${O2SWITCH_HOST}:${RELEASE_DIR}" "${PREV_RELEASE_ABS}"
     rsync -avz --chmod=F644 --bwlimit="${RSYNC_BWLIMIT_KBPS}" "${RSYNC_RSH_OPT[@]}" \
       "${TMP_VERSION_FILE}" "${O2SWITCH_HOST}:${RELEASE_DIR}/version.json"
     # shellcheck disable=SC2029

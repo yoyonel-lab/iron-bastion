@@ -1018,3 +1018,39 @@ test('Lot B (P1): syncBossMatrices / invalidateBossMatrices deduplicate per-tick
   assert.equal(g.boaBoss._matrixCacheTickActive, false, 'tick cache guard must reset on stepPhysics exit');
   assert.ok(calls <= 40, `expected <= 2 updateMatrixWorld/tick over 20 S3 Boa combat ticks, got ${calls}`);
 });
+
+test('Lot P2 (P4/P5): scalar-keyed syncShipObb auto-invalidates on pose or part mutation with 0-ULP parity', () => {
+  const { state, kin } = createGameState();
+  const pe = createPhysicsEngine({ state, kin });
+
+  kin.shipPos.set(3.5, 8.2, 0);
+  kin.currAttitudeQuat.set(0, 0, 0, 1);
+  kin.currRollQuat.set(0, 0, 0, 1);
+  const first = pe.syncShipObb();
+  const expectedX = pe.shipObb.center.x;
+  const expectedY = pe.shipObb.center.y;
+
+  // Repeated sync with identical pose hits cache without altering OBB state
+  const second = pe.syncShipObb();
+  assert.equal(second, first);
+  assert.equal(second, pe.shipCompound);
+  assert.equal(pe.shipObb.center.x, expectedX);
+  assert.equal(pe.shipObb.center.y, expectedY);
+
+  // Any scalar mutation auto-invalidates cache immediately (zero manual dirty calls required)
+  kin.shipPos.x = -4.25;
+  pe.syncShipObb();
+  assert.ok(Math.abs(pe.shipObb.center.x - -4.25) < 1e-6);
+
+  const prevAxis0Y = pe.shipObb.axes[0].y;
+  kin.currRollQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI * 0.5);
+  pe.syncShipObb();
+  assert.notEqual(pe.shipObb.axes[0].y, prevAxis0Y, 'roll quaternion change must auto-invalidate ship compound');
+
+  // Part toggles / reset invalidate cache cleanly
+  const partId = pe.shipParts[0].id;
+  pe.setShipPartActive(partId, false);
+  assert.equal(pe.shipParts.find((p) => p.id === partId)?.active, false);
+  pe.resetShipParts();
+  assert.equal(pe.shipParts.find((p) => p.id === partId)?.active, true);
+});

@@ -224,7 +224,7 @@ function triggerSfx(kind) {
 }
 
 onMounted(async () => {
-  const THREE = await import('three');
+  const { THREE } = await import('../utils/viewerSharedDeps.js');
   const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
   const { buildTextures } = await import('../../../../src/graphics/textures.js');
   const { createArwingRig } = await import('../../../../src/entities/ArwingRig.js');

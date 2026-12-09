@@ -149,6 +149,15 @@ export const PRESETS = {
 
 export const UI_THEME_VERSION = 3;
 
+/** SSOT opt-in render FPS cap choices (`0` = uncapped native rAF; simulation remains 60 Hz deterministic). */
+export const FPS_CAP_OPTIONS = Object.freeze([0, 60, 90, 120]);
+
+/** Sanitizes an opt-in FPS cap to one of `FPS_CAP_OPTIONS` (default `0` = native rAF). */
+export function sanitizeFpsCap(raw) {
+  const parsed = Number.parseInt(raw, 10);
+  return FPS_CAP_OPTIONS.includes(parsed) ? parsed : 0;
+}
+
 export const UI_THEME_PRESETS = Object.freeze({
   MINIMAL: { hudBgOpacity: 0.15, uiModalOpacity: 0.68, replayBgOpacity: 0.2, uiBlur: false },
   GLASS: { hudBgOpacity: 0.25, uiModalOpacity: 0.78, replayBgOpacity: 0.25, uiBlur: true },
@@ -199,6 +208,7 @@ export const defaultSettings = {
   shipCanopy: ARWING_LIVERIES.CORNERIA.shipCanopy,
   shipFinish: ARWING_LIVERIES.CORNERIA.shipFinish,
   showFps: true,
+  fpsCap: 0,
   telemetry: true,
   replayCloud: true,
 };
@@ -252,6 +262,7 @@ function sanitizeUiThemeSettings(settings) {
   settings.replayBgOpacity = Number.isFinite(repOp) ? Math.max(0, Math.min(0.95, repOp)) : repFallback;
   settings.uiBlur = settings.uiBlur !== false;
   settings.showFps = settings.showFps !== false;
+  settings.fpsCap = sanitizeFpsCap(settings.fpsCap);
   settings.replayCloud = settings.replayCloud !== false;
   settings.uiThemeVersion = UI_THEME_VERSION;
   return settings;

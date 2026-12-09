@@ -60,13 +60,61 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     lastHitPart.damageScale = part.damageScale;
   }
 
+  let _shipSyncValid = false;
+  let _lastPx = NaN;
+  let _lastPy = NaN;
+  let _lastPz = NaN;
+  let _lastAx = NaN;
+  let _lastAy = NaN;
+  let _lastAz = NaN;
+  let _lastAw = NaN;
+  let _lastRx = NaN;
+  let _lastRy = NaN;
+  let _lastRz = NaN;
+  let _lastRw = NaN;
+
+  function isShipPoseCached(pos, attQuat, rollQuat) {
+    return (
+      _shipSyncValid &&
+      pos.x === _lastPx &&
+      pos.y === _lastPy &&
+      pos.z === _lastPz &&
+      attQuat.x === _lastAx &&
+      attQuat.y === _lastAy &&
+      attQuat.z === _lastAz &&
+      attQuat.w === _lastAw &&
+      rollQuat.x === _lastRx &&
+      rollQuat.y === _lastRy &&
+      rollQuat.z === _lastRz &&
+      rollQuat.w === _lastRw
+    );
+  }
+
   function syncShipObb(
     pos = kin.shipPos,
     attQuat = kin.currAttitudeQuat,
     rollQuat = kin.currRollQuat,
     out = shipCompound
   ) {
-    return updateShipCompoundFromQuats(out, pos, attQuat, rollQuat);
+    if (out === shipCompound && isShipPoseCached(pos, attQuat, rollQuat)) {
+      return shipCompound;
+    }
+    const res = updateShipCompoundFromQuats(out, pos, attQuat, rollQuat);
+    if (out === shipCompound) {
+      _shipSyncValid = true;
+      _lastPx = pos.x;
+      _lastPy = pos.y;
+      _lastPz = pos.z;
+      _lastAx = attQuat.x;
+      _lastAy = attQuat.y;
+      _lastAz = attQuat.z;
+      _lastAw = attQuat.w;
+      _lastRx = rollQuat.x;
+      _lastRy = rollQuat.y;
+      _lastRz = rollQuat.z;
+      _lastRw = rollQuat.w;
+    }
+    return res;
   }
 
   function testCompoundSegment(p0x, p0y, p0z, p1x, p1y, p1z, radius) {
@@ -97,42 +145,46 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     return false;
   }
 
-  function findDeepestObstacleHit(s, obsPos, compound, outHit) {
-    let hit = false;
+  const _obsCtx = { hit: false, compound: null, outHit: null };
+
+  function onObstacleHitbox(cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = OBSTACLE_CLASS.HEAVY_STRUCTURE) {
+    const compound = _obsCtx.compound;
+    const outHit = _obsCtx.outHit;
+    if (!obbIntersectsYawBox(compound.broad, cx, cy, cz, hx, hy, hz, rotY)) return;
     const parts = compound.parts;
-    forEachObstacleHitbox(
-      s,
-      (cx, cy, cz, hx, hy, hz, dmg, rotY = 0, obsClass = OBSTACLE_CLASS.HEAVY_STRUCTURE) => {
-        if (!obbIntersectsYawBox(compound.broad, cx, cy, cz, hx, hy, hz, rotY)) return;
-        for (let i = 0; i < parts.length; i++) {
-          const part = parts[i];
-          if (!part.active) continue;
-          if (!obbIntersectsYawBox(part.obb, cx, cy, cz, hx, hy, hz, rotY, _mtv)) continue;
-          if (!hit || dmg > outHit.dmg || (dmg === outHit.dmg && _mtv.pen > outHit.pen)) {
-            hit = true;
-            outHit.dmg = dmg;
-            outHit.obsClass = obsClass;
-            outHit.spec = getObstacleClassSpec(obsClass);
-            outHit.shipPartId = part.id;
-            outHit.shipPartGroup = part.group;
-            outHit.shipPartDamageScale = part.damageScale;
-            outHit.cx = cx;
-            outHit.cy = cy;
-            outHit.cz = cz;
-            outHit.hx = hx;
-            outHit.hy = hy;
-            outHit.hz = hz;
-            outHit.nx = _mtv.nx;
-            outHit.ny = _mtv.ny;
-            outHit.nz = _mtv.nz;
-            outHit.pen = _mtv.pen;
-            recordHitPart(part);
-          }
-        }
-      },
-      obsPos
-    );
-    return hit;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part.active) continue;
+      if (!obbIntersectsYawBox(part.obb, cx, cy, cz, hx, hy, hz, rotY, _mtv)) continue;
+      if (!_obsCtx.hit || dmg > outHit.dmg || (dmg === outHit.dmg && _mtv.pen > outHit.pen)) {
+        _obsCtx.hit = true;
+        outHit.dmg = dmg;
+        outHit.obsClass = obsClass;
+        outHit.spec = getObstacleClassSpec(obsClass);
+        outHit.shipPartId = part.id;
+        outHit.shipPartGroup = part.group;
+        outHit.shipPartDamageScale = part.damageScale;
+        outHit.cx = cx;
+        outHit.cy = cy;
+        outHit.cz = cz;
+        outHit.hx = hx;
+        outHit.hy = hy;
+        outHit.hz = hz;
+        outHit.nx = _mtv.nx;
+        outHit.ny = _mtv.ny;
+        outHit.nz = _mtv.nz;
+        outHit.pen = _mtv.pen;
+        recordHitPart(part);
+      }
+    }
+  }
+
+  function findDeepestObstacleHit(s, obsPos, compound, outHit) {
+    _obsCtx.hit = false;
+    _obsCtx.compound = compound;
+    _obsCtx.outHit = outHit;
+    forEachObstacleHitbox(s, onObstacleHitbox, obsPos);
+    return _obsCtx.hit;
   }
 
   function computeRailSeparation(hit, obb) {
@@ -288,7 +340,7 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
   }
 
   function testCompoundEnemyAt(e, pos, quat) {
-    return forEachEnemyHitbox(e, (eObb) => testCompoundObb(eObb), pos, quat);
+    return forEachEnemyHitbox(e, testCompoundObb, pos, quat);
   }
 
   /**
@@ -351,6 +403,39 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     outHit.hitZ = p.prevPos.z + (p.currPos.z - p.prevPos.z) * t;
   }
 
+  const _eRayCtx = {
+    p0x: 0,
+    p0y: 0,
+    p0z: 0,
+    p1x: 0,
+    p1y: 0,
+    p1z: 0,
+    bestT: Infinity,
+    bestPart: null,
+  };
+
+  function onEnemyRayHitbox(eObb, part) {
+    const t = obbIntersectsSegmentT(
+      eObb,
+      _eRayCtx.p0x,
+      _eRayCtx.p0y,
+      _eRayCtx.p0z,
+      _eRayCtx.p1x,
+      _eRayCtx.p1y,
+      _eRayCtx.p1z,
+      PLAYER_BOLT_ENEMY_PAD
+    );
+    if (t < 0) return false;
+    const isCloser = t < _eRayCtx.bestT - 0.04;
+    const isBetterTie =
+      Math.abs(t - _eRayCtx.bestT) <= 0.04 && (!_eRayCtx.bestPart || part.damageMul > _eRayCtx.bestPart.damageMul);
+    if (isCloser || isBetterTie) {
+      _eRayCtx.bestT = t;
+      _eRayCtx.bestPart = part;
+    }
+    return false;
+  }
+
   /**
    * Swept player bolt raycast against multi-zone enemy OBBs.
    * Picks the closest parametric hit `t` (with weakpoint priority on near-ties <= 0.04) and writes `outHit`.
@@ -377,22 +462,25 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
       return true;
     }
 
-    let bestT = Infinity;
-    let bestPart = null;
-    forEachEnemyHitbox(e, (eObb, part) => {
-      const t = obbIntersectsSegmentT(eObb, p0x, p0y, p0z, p1x, p1y, p1z, PLAYER_BOLT_ENEMY_PAD);
-      if (t < 0) return false;
-      const isCloser = t < bestT - 0.04;
-      const isBetterTie = Math.abs(t - bestT) <= 0.04 && (!bestPart || part.damageMul > bestPart.damageMul);
-      if (isCloser || isBetterTie) {
-        bestT = t;
-        bestPart = part;
-      }
-      return false;
-    });
+    _eRayCtx.p0x = p0x;
+    _eRayCtx.p0y = p0y;
+    _eRayCtx.p0z = p0z;
+    _eRayCtx.p1x = p1x;
+    _eRayCtx.p1y = p1y;
+    _eRayCtx.p1z = p1z;
+    _eRayCtx.bestT = Infinity;
+    _eRayCtx.bestPart = null;
+    forEachEnemyHitbox(e, onEnemyRayHitbox);
 
-    if (!bestPart) return false;
-    populateBoltHit(outHit, p, bestT, bestPart.id, bestPart.role, bestPart.damageMul);
+    if (!_eRayCtx.bestPart) return false;
+    populateBoltHit(
+      outHit,
+      p,
+      _eRayCtx.bestT,
+      _eRayCtx.bestPart.id,
+      _eRayCtx.bestPart.role,
+      _eRayCtx.bestPart.damageMul
+    );
     return true;
   }
 
@@ -437,6 +525,50 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     );
   }
 
+  const _bRayCtx = {
+    b: null,
+    p0x: 0,
+    p0y: 0,
+    p0z: 0,
+    p1x: 0,
+    p1y: 0,
+    p1z: 0,
+    bestT: Infinity,
+    bestId: null,
+    bestKind: null,
+    bestRole: HIT_ZONE_ROLE.ARMOR,
+    bestRef: null,
+    bestVuln: false,
+  };
+
+  function onBossRayHitbox(bObb, meta) {
+    if (meta.kind === 'core' && _bRayCtx.b.subPhase !== 'B') return false;
+    const isVuln = meta.role !== HIT_ZONE_ROLE.ARMOR;
+    const pad = isVuln ? BOSS_BOLT_VULN_PAD : BOSS_BOLT_ARMOR_PAD;
+    const t = obbIntersectsSegmentT(
+      bObb,
+      _bRayCtx.p0x,
+      _bRayCtx.p0y,
+      _bRayCtx.p0z,
+      _bRayCtx.p1x,
+      _bRayCtx.p1y,
+      _bRayCtx.p1z,
+      pad
+    );
+    if (t < 0) return false;
+    const isCloser = t < _bRayCtx.bestT - 0.008;
+    const isVulnTie = Math.abs(t - _bRayCtx.bestT) <= 0.008 && isVuln && !_bRayCtx.bestVuln;
+    if (isCloser || isVulnTie) {
+      _bRayCtx.bestT = t;
+      _bRayCtx.bestId = meta.id;
+      _bRayCtx.bestKind = meta.kind;
+      _bRayCtx.bestRole = meta.role;
+      _bRayCtx.bestRef = meta.targetRef;
+      _bRayCtx.bestVuln = isVuln;
+    }
+    return false;
+  }
+
   /**
    * Swept player bolt raycast against unified SSOT boss hitboxes (`forEachBossHitbox`).
    * Picks closest parametric `t` across weakpoints, barbettes, and solid armor (vulnerable wins ties <= 0.05).
@@ -451,45 +583,53 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     const p1y = p.currPos.y;
     const p1z = p.currPos.z;
 
-    let bestT = Infinity;
-    let bestId = null;
-    let bestKind = null;
-    let bestRole = HIT_ZONE_ROLE.ARMOR;
-    let bestRef = null;
-    let bestVuln = false;
+    _bRayCtx.b = b;
+    _bRayCtx.p0x = p0x;
+    _bRayCtx.p0y = p0y;
+    _bRayCtx.p0z = p0z;
+    _bRayCtx.p1x = p1x;
+    _bRayCtx.p1y = p1y;
+    _bRayCtx.p1z = p1z;
+    _bRayCtx.bestT = Infinity;
+    _bRayCtx.bestId = null;
+    _bRayCtx.bestKind = null;
+    _bRayCtx.bestRole = HIT_ZONE_ROLE.ARMOR;
+    _bRayCtx.bestRef = null;
+    _bRayCtx.bestVuln = false;
 
-    forEachBossHitbox(b, (bObb, meta) => {
-      if (meta.kind === 'core' && b.subPhase !== 'B') return false;
-      const isVuln = meta.role !== HIT_ZONE_ROLE.ARMOR;
-      const pad = isVuln ? BOSS_BOLT_VULN_PAD : BOSS_BOLT_ARMOR_PAD;
-      const t = obbIntersectsSegmentT(bObb, p0x, p0y, p0z, p1x, p1y, p1z, pad);
-      if (t < 0) return false;
-      const isCloser = t < bestT - 0.008;
-      const isVulnTie = Math.abs(t - bestT) <= 0.008 && isVuln && !bestVuln;
-      if (isCloser || isVulnTie) {
-        bestT = t;
-        bestId = meta.id;
-        bestKind = meta.kind;
-        bestRole = meta.role;
-        bestRef = meta.targetRef;
-        bestVuln = isVuln;
-      }
-      return false;
-    });
+    forEachBossHitbox(b, onBossRayHitbox);
+    _bRayCtx.b = null;
 
-    if (!bestKind) return false;
+    if (!_bRayCtx.bestKind) return false;
     if (outHit) {
       outHit.hit = true;
-      outHit.t = bestT;
-      outHit.id = bestId;
-      outHit.kind = bestKind;
-      outHit.role = bestRole;
-      outHit.targetRef = bestRef;
-      outHit.hitX = p0x + (p1x - p0x) * bestT;
-      outHit.hitY = p0y + (p1y - p0y) * bestT;
-      outHit.hitZ = p0z + (p1z - p0z) * bestT;
+      outHit.t = _bRayCtx.bestT;
+      outHit.id = _bRayCtx.bestId;
+      outHit.kind = _bRayCtx.bestKind;
+      outHit.role = _bRayCtx.bestRole;
+      outHit.targetRef = _bRayCtx.bestRef;
+      outHit.hitX = p0x + (p1x - p0x) * _bRayCtx.bestT;
+      outHit.hitY = p0y + (p1y - p0y) * _bRayCtx.bestT;
+      outHit.hitZ = p0z + (p1z - p0z) * _bRayCtx.bestT;
     }
     return true;
+  }
+
+  const _boaCtx = { matched: false, outHit: null };
+
+  function onBoaPhysicalHitbox(bObb, meta) {
+    if (_boaCtx.matched || !meta.physical || bObb.center.z < -16) return;
+    if (!testCompoundObb(bObb)) return;
+    _boaCtx.matched = true;
+    const outHit = _boaCtx.outHit;
+    if (outHit) {
+      outHit.hit = true;
+      outHit.id = meta.id;
+      outHit.kind = meta.kind;
+      outHit.cx = bObb.center.x;
+      outHit.cy = bObb.center.y;
+      outHit.cz = bObb.center.z;
+    }
   }
 
   /**
@@ -499,21 +639,11 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     if (outHit) outHit.hit = false;
     if (!b?.isSerpentine) return false;
     syncShipObb();
-    let matched = false;
-    forEachBossHitbox(b, (bObb, meta) => {
-      if (matched || !meta.physical || bObb.center.z < -16) return;
-      if (!testCompoundObb(bObb)) return;
-      matched = true;
-      if (outHit) {
-        outHit.hit = true;
-        outHit.id = meta.id;
-        outHit.kind = meta.kind;
-        outHit.cx = bObb.center.x;
-        outHit.cy = bObb.center.y;
-        outHit.cz = bObb.center.z;
-      }
-    });
-    return matched;
+    _boaCtx.matched = false;
+    _boaCtx.outHit = outHit;
+    forEachBossHitbox(b, onBoaPhysicalHitbox);
+    _boaCtx.outHit = null;
+    return _boaCtx.matched;
   }
 
   /** Sphere vs compound Arwing OBBs test (e.g. Mecha-Boa head/coils). */
@@ -523,14 +653,17 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
   }
 
   function setShipPartActive(idOrGroup, active) {
+    _shipSyncValid = false;
     return setShipCompoundPartActive(shipCompound, idOrGroup, active);
   }
 
   function resetShipParts() {
+    _shipSyncValid = false;
     return resetShipCompoundParts(shipCompound);
   }
 
   function setShipHitboxParts(specs) {
+    _shipSyncValid = false;
     return setShipCompoundSpecs(shipCompound, specs);
   }
 

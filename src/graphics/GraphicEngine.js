@@ -6,8 +6,9 @@ import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
 import { shouldEnableShadows, resolveSunMode, resolveBloomMode } from '../core/settings.js';
+import { isCoarsePointer } from '../core/device.js';
 import { probeWebGLGpuProfile, resolveAnisotropyForProfile } from '../core/gpuProfile.js';
-import { GPU_PASS_CONTRACTS } from '../core/gpuBudgets.js';
+import { GPU_PASS_CONTRACTS, resolveProceduralTextureSize } from '../core/gpuBudgets.js';
 import { EXTENDED_SCENERY_MIN_Z, EXTENDED_SCENERY_MAX_Z, DEBUG_THIRD_CAM_MAX_Z } from '../entities/sceneryLod.js';
 import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { computeRingProximity, updateGRingAnimations } from '../entities/scenery.js';
@@ -124,7 +125,7 @@ function pickTopTwoRcsJets(powerArr) {
   return { i0, p0, i1, p1 };
 }
 
-function updateRcsRefractionUniforms(cinematicPass, arwing, camera, state) {
+function updateRcsRefractionUniforms(cinematicPass, arwing, camera, state, matrixFrameId = 0) {
   const uJ0 = cinematicPass?.uniforms?.uRcsJet0?.value;
   const uJ1 = cinematicPass?.uniforms?.uRcsJet1?.value;
   const uDir = cinematicPass?.uniforms?.uRcsDir?.value;
@@ -138,8 +139,12 @@ function updateRcsRefractionUniforms(cinematicPass, arwing, camera, state) {
   }
   const pArr = rcs.uniforms.uJetPower.value;
   const { i0, p0, i1, p1 } = pickTopTwoRcsJets(pArr);
-  arwing.shipRoot.updateMatrixWorld(true);
-  camera.updateMatrixWorld?.();
+  if (!(matrixFrameId > 0 && arwing.shipRoot?.userData?._matrixFrameId === matrixFrameId)) {
+    arwing.shipRoot.updateMatrixWorld(true);
+  }
+  if (!(matrixFrameId > 0 && camera.userData?._matrixFrameId === matrixFrameId)) {
+    camera.updateMatrixWorld?.();
+  }
   const aspect = camera.aspect || 16 / 9;
   const halfFovTan = Math.tan((((camera.fov || 60) * Math.PI) / 180) * 0.5);
   const shipScale = arwing.shipRoot.scale?.x || 0.68;
@@ -196,12 +201,12 @@ function updateBlastWaveUniform(cinematicPass, camera) {
  * Projects the Arwing's barrel-roll energy field and wing RCS air-jets into normalized screen space
  * to drive `CinematicLensPass`'s zero-extra-draw-call refraction & chromatic diffraction uniforms.
  */
-export function updateRollRefractionUniforms(cinematicPass, arwing, camera, state) {
+export function updateRollRefractionUniforms(cinematicPass, arwing, camera, state, matrixFrameId = 0) {
   const uWarp = cinematicPass?.uniforms?.uRollWarp?.value;
   const uMeta = cinematicPass?.uniforms?.uRollWarpMeta?.value;
   if (!uWarp || !uMeta) return;
   uMeta.z = camera?.aspect || 16 / 9;
-  updateRcsRefractionUniforms(cinematicPass, arwing, camera, state);
+  updateRcsRefractionUniforms(cinematicPass, arwing, camera, state, matrixFrameId);
   updateBlastWaveUniform(cinematicPass, camera);
   const caps = getStateCaps(state.fsm.current);
   if (caps.dying || !caps.shipVisible || state.rollTimer <= 0 || !arwing?.shipRoot || !camera) {
@@ -211,7 +216,9 @@ export function updateRollRefractionUniforms(cinematicPass, arwing, camera, stat
   const rollDur = state.rollDuration || state.shipDamage?.perf?.rollDuration || 0.42;
   const progress = clamp(1 - state.rollTimer / rollDur, 0, 1);
   const env = Math.pow(Math.sin(progress * Math.PI), 0.55);
-  camera.updateMatrixWorld?.();
+  if (!(matrixFrameId > 0 && camera.userData?._matrixFrameId === matrixFrameId)) {
+    camera.updateMatrixWorld?.();
+  }
   _warpProj.copy(arwing.shipRoot.position);
   const camDist = camera.position.distanceTo(_warpProj);
   _warpProj.project(camera);
@@ -516,21 +523,13 @@ function updateSpeedLines(speedLines, state, liveTime, alpha = 1) {
   const streakLenScale = 0.75 + speedFactor * 1.11 + warp * 2.4;
   const yOff = state.plateauY || 0;
   speedLines.mat.opacity = opacity;
-  const pos = speedLines.positions;
-  const seeds = speedLines.seeds;
-  for (let i = 0; i < seeds.length; i++) {
-    const sd = seeds[i];
-    const zHead = ((((sd.z + scrollPhase * 1.45) % 135) + 135) % 135) - 125;
-    const zTail = zHead - sd.len * streakLenScale;
-    const base = i * 6;
-    pos[base] = sd.x;
-    pos[base + 1] = sd.y + yOff;
-    pos[base + 2] = zHead;
-    pos[base + 3] = sd.x;
-    pos[base + 4] = sd.y + yOff;
-    pos[base + 5] = zTail;
+  const u = speedLines.uniforms || speedLines.mat?.uniforms;
+  if (u) {
+    u.uScrollPhase.value = scrollPhase;
+    u.uStreakLenScale.value = streakLenScale;
+    u.uYOff.value = yOff;
+    u.uOpacity.value = opacity;
   }
-  speedLines.lines.geometry.attributes.position.needsUpdate = true;
 }
 
 const _wfMat4 = new THREE.Matrix4();
@@ -1212,7 +1211,8 @@ export function createGraphicEngine({
   orbitControls.enabled = false;
 
   const gpuProfile = probeWebGLGpuProfile(renderer.getContext());
-  const textures = buildTextures({ size: settings?.preset === 'MOBILE' ? 128 : 256 });
+  const texSize = resolveProceduralTextureSize(settings, gpuProfile, isCoarsePointer());
+  const textures = buildTextures({ size: texSize });
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
 

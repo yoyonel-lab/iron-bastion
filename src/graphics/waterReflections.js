@@ -339,9 +339,11 @@ export function resolveWaterReflectionSpec(settings, gpuProfile = null) {
  * reflection basis (`det = +1`), guaranteeing zero front/back-face winding flip across all
  * 6-DOF poses (banking, barrel roll, and 360-deg Photo Orbit).
  */
-export function computePlanarReflectionCamera(mainCamera, reflCamera, waterY = 0) {
+export function computePlanarReflectionCamera(mainCamera, reflCamera, waterY = 0, matrixFrameId = 0) {
   if (!mainCamera || !reflCamera) return false;
-  mainCamera.updateMatrixWorld?.();
+  if (!(matrixFrameId > 0 && mainCamera.userData?._matrixFrameId === matrixFrameId)) {
+    mainCamera.updateMatrixWorld?.();
+  }
   if (mainCamera.position.y <= waterY + 0.15) return false;
 
   mainCamera.matrixWorld.extractBasis(_camX, _camY, _camZ);
@@ -1142,21 +1144,27 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     needsInitialRender = true;
   }
 
-  function syncDynamicProxies({ level, arwing, arenas, boss, canyonBoss, boaBoss, waterY }) {
+  function syncArwingProxy(arwing, matrixFrameId) {
+    if (!arwingMesh) return false;
+    const showArwing = Boolean(arwing?.shipRoot?.visible);
+    arwingMesh.visible = showArwing;
+    if (!showArwing) return false;
+    if (!(matrixFrameId > 0 && arwing.shipRoot?.userData?._matrixFrameId === matrixFrameId)) {
+      arwing.rollSpinPivot.updateMatrixWorld(true);
+    }
+    arwingMesh.matrix.copy(arwing.rollSpinPivot.matrixWorld);
+    arwingMesh.matrixWorld.copy(arwing.rollSpinPivot.matrixWorld);
+    return true;
+  }
+
+  function syncDynamicProxies({ level, arwing, arenas, boss, canyonBoss, boaBoss, waterY, matrixFrameId = 0 }) {
     let drawCalls = reflSkyMesh ? 1 : 0;
     let triangles = reflSkyMesh ? 320 : 0;
 
     ensureArwingBuilt();
-    if (arwingMesh) {
-      const showArwing = Boolean(arwing?.shipRoot?.visible);
-      arwingMesh.visible = showArwing;
-      if (showArwing) {
-        arwing.rollSpinPivot.updateMatrixWorld(true);
-        arwingMesh.matrix.copy(arwing.rollSpinPivot.matrixWorld);
-        arwingMesh.matrixWorld.copy(arwing.rollSpinPivot.matrixWorld);
-        drawCalls++;
-        triangles += arwingTris;
-      }
+    if (syncArwingProxy(arwing, matrixFrameId)) {
+      drawCalls++;
+      triangles += arwingTris;
     }
 
     ironMesh.visible = false;
@@ -1258,12 +1266,13 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     sunLight,
     hemiLight,
     waterY,
+    matrixFrameId = 0,
   }) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const level = state?.level || 1;
     attachSectorToScene(level);
 
-    if (!computePlanarReflectionCamera(camera, reflCamera, waterY)) {
+    if (!computePlanarReflectionCamera(camera, reflCamera, waterY, matrixFrameId)) {
       SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.y = 0.0;
       stats.planarActive = false;
       stats.lastDrawCalls = 0;
@@ -1282,7 +1291,16 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     }
 
     const secCounts = syncSectorProxies(sectorRecords.get(level), state);
-    const dynCounts = syncDynamicProxies({ level, arwing, arenas, boss, canyonBoss, boaBoss, waterY });
+    const dynCounts = syncDynamicProxies({
+      level,
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      waterY,
+      matrixFrameId,
+    });
     lastSyncedSimTime = state?.simTime ?? -1;
     lastSyncedLevel = level;
     lastSyncedWaterY = waterY;
@@ -1324,6 +1342,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     sunLight = null,
     hemiLight = null,
     forceRender = false,
+    matrixFrameId = 0,
   }) {
     const waterY = (state?.plateauY || 0) >= 7 ? 14.0 : 0.0;
     SHARED_WATER_REFL_UNIFORMS.uWaterReflMeta.value.x = waterY;
@@ -1355,7 +1374,19 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       return;
     }
     framesSinceRender = 0;
-    renderPlanarPass({ camera, state, arwing, arenas, boss, canyonBoss, boaBoss, sunLight, hemiLight, waterY });
+    renderPlanarPass({
+      camera,
+      state,
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      sunLight,
+      hemiLight,
+      waterY,
+      matrixFrameId,
+    });
   }
 
   function syncExternalProxyData({
@@ -1369,6 +1400,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     sunLight,
     hemiLight,
     waterY,
+    matrixFrameId = 0,
   }) {
     const simTime = state?.simTime ?? -1;
     const fresh =
@@ -1380,7 +1412,16 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     if (hemiLight?.color) proxyUniforms.uHemiSky.value.copy(hemiLight.color);
     if (hemiLight?.groundColor) proxyUniforms.uHemiGnd.value.copy(hemiLight.groundColor);
     const secCounts = syncSectorProxies(sectorRecords.get(level), state);
-    const dynCounts = syncDynamicProxies({ level, arwing, arenas, boss, canyonBoss, boaBoss, waterY });
+    const dynCounts = syncDynamicProxies({
+      level,
+      arwing,
+      arenas,
+      boss,
+      canyonBoss,
+      boaBoss,
+      waterY,
+      matrixFrameId,
+    });
     lastSyncedSimTime = simTime;
     lastSyncedLevel = level;
     lastSyncedWaterY = waterY;

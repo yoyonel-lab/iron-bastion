@@ -10,6 +10,31 @@ const BGM_LOOKAHEAD_GECKO_SEC = 0.16;
 const BGM_LOOKAHEAD_MAX_SEC = 0.25;
 const BGM_FLUSH_FADE_SEC = 0.012;
 const BGM_FF_MUTE_SPEED = 2.001;
+const BGM_STEAL_FADE_SEC = 0.012;
+const BGM_VOICE_PRIORITY = Object.freeze({
+  snare_ghost: 0,
+  shaker: 0,
+  snare: 1,
+  bongo_lo: 1,
+  bongo_hi: 1,
+  timpani: 1,
+  dkc_pad: 1,
+  bass: 2,
+  strings: 2,
+  marimba: 2,
+  lead_strings: 3,
+  trumpet: 3,
+  pan_flute: 3,
+});
+const VOICE_BUS_STEAL_THRESHOLD_RATIO = 0.6;
+const LASER_PREBAKED_SPEC = Object.freeze({
+  durSec: 0.132,
+  baseHz: 1280,
+  filterJits: Object.freeze([0.94, 1.0, 1.07]),
+  qValues: Object.freeze([3.0, 3.3, 3.6]),
+});
+const ENGINE_IDLE_STOP_DELAY_MS = 350;
+const ENGINE_RESUME_RAMP_SEC = 0.05;
 
 function lowerBoundMidiTick(events, targetTick) {
   let lo = 0;
@@ -217,6 +242,86 @@ function applyReverbEarlyTaps(channels, sr, irLen) {
   }
 }
 
+function evalLaserWave(phase, usePlasmaWave) {
+  if (!usePlasmaWave) return Math.sin(phase) >= 0 ? 0.72 : -0.72;
+  return (
+    Math.sin(phase) * 0.62 +
+    Math.sin(phase * 2) * 0.24 +
+    Math.sin(phase * 3) * 0.18 +
+    Math.sin(phase * 4) * 0.08 +
+    Math.sin(phase * 5) * 0.06
+  );
+}
+
+function synthesizeLaserBoltData(sr, { baseHz, usePlasmaWave, filterJit, q, includePunch }) {
+  const len = Math.floor(sr * LASER_PREBAKED_SPEC.durSec);
+  const out = new Float32Array(len);
+  const twoPi = 2 * Math.PI;
+  const fStart = baseHz * 1.55;
+  const fMid = baseHz * 0.52;
+  const fEnd = 155;
+  const fCutStart = clamp(5200 * filterJit, 500, 15000);
+  const fCutEnd = 480;
+  const damp = 1 / Math.max(0.7, q);
+  let phase = 0;
+  let subPhase = 0;
+  let lp = 0;
+  let bp = 0;
+  let hpPrev = 0;
+  for (let i = 0; i < len; i++) {
+    const t = i / sr;
+    const hz =
+      t < 0.028
+        ? fStart * Math.pow(fMid / fStart, t / 0.028)
+        : fMid * Math.pow(fEnd / fMid, Math.min(1, (t - 0.028) / 0.087));
+    phase += (twoPi * hz) / sr;
+    const osc = evalLaserWave(phase, usePlasmaWave);
+    const cutHz = fCutStart * Math.pow(fCutEnd / fCutStart, Math.min(1, t / 0.115));
+    const fCoeff = Math.min(0.85, (twoPi * cutHz) / sr);
+    const hp = osc - lp - damp * bp;
+    bp += fCoeff * hp;
+    lp += fCoeff * bp;
+    const env =
+      t < 0.0025
+        ? 0.001 + (t / 0.0025) * 0.209
+        : 0.21 * Math.pow(0.001 / 0.21, Math.min(1, (t - 0.0025) / 0.1225));
+    let sample = lp * env;
+    if (includePunch && t < 0.072) {
+      const subHz = 210 * Math.pow(54 / 210, t / 0.07);
+      subPhase += (twoPi * subHz) / sr;
+      sample += Math.sin(subPhase) * 0.18 * Math.exp(-t * 42);
+      if (t < 0.012) {
+        const w = Math.sin(i * 12.9898 + filterJit * 78.233) * 43758.5453;
+        const noise = (w - Math.floor(w)) * 2 - 1;
+        sample += (noise - hpPrev * 0.75) * 0.11 * Math.exp(-t * 280);
+        hpPrev = noise;
+      }
+    }
+    out[i] = clamp(sample, -1, 1);
+  }
+  return out;
+}
+
+function synthesizeLaserVariantsData(sr) {
+  const plasma = LASER_PREBAKED_SPEC.filterJits.map((filterJit, idx) =>
+    synthesizeLaserBoltData(sr, {
+      baseHz: LASER_PREBAKED_SPEC.baseHz,
+      usePlasmaWave: true,
+      filterJit,
+      q: LASER_PREBAKED_SPEC.qValues[idx],
+      includePunch: true,
+    })
+  );
+  const square = synthesizeLaserBoltData(sr, {
+    baseHz: LASER_PREBAKED_SPEC.baseHz,
+    usePlasmaWave: false,
+    filterJit: 1.0,
+    q: 3.1,
+    includePunch: false,
+  });
+  return { plasma, square };
+}
+
 function synthesizeReverbIrChannels(sr, irSec) {
   const irLen = Math.floor(sr * irSec);
   const channels = [new Float32Array(irLen), new Float32Array(irLen)];
@@ -250,6 +355,7 @@ export class SoundEngine {
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
     this._bgmActiveGains = [];
+    this._currentBgmPriority = 1;
     this._inBgmSchedule = false;
     this._simSpeed = 1;
     this._fastForwardMuted = false;
@@ -260,6 +366,7 @@ export class SoundEngine {
     this._graphPreset = null;
     this._voiceMeta = [];
     this._currentVoiceBus = null;
+    this._currentVoiceDest = null;
     this._pendingVoiceCritical = false;
     this.stolenVoices = 0;
     this.audioDeviceChanges = 0;
@@ -284,6 +391,8 @@ export class SoundEngine {
     this.crackleBuffer = null;
     this.snareMainBuf = null;
     this.snareGhostBuf = null;
+    this.laserPlasmaBufs = null;
+    this.laserSquareBuf = null;
     this._prebaked = null;
     this._reverbAttachTimer = null;
 
@@ -291,11 +400,14 @@ export class SoundEngine {
     this.engineOsc2 = null;
     this.engineSub = null;
     this.engineLfo = null;
+    this._engineLfoGain = null;
     this.engineFilter = null;
     this.engineGain = null;
     this.jetNoiseSrc = null;
     this.jetFilter = null;
     this.jetGain = null;
+    this._engineRunning = false;
+    this._engineIdleTimer = null;
     this.duckUntil = 0;
 
     this._lastBoostAmt = null;
@@ -331,6 +443,7 @@ export class SoundEngine {
     this.droppedVoices = 0;
     this.peakBgmVoices = 0;
     this.droppedBgmVoices = 0;
+    this.stolenBgmVoices = 0;
     this.lateSkippedBgmNotes = 0;
     this._visBound = false;
     this._isGecko = false;
@@ -429,6 +542,7 @@ export class SoundEngine {
       crackle: synthesizeCrackleData(sampleRate),
       snareMain: synthesizeSnareData(sampleRate, 0.145, 184, 0.68, 0.42),
       snareGhost: synthesizeSnareData(sampleRate, 0.095, 208, 0.48, 0.22),
+      lasers: synthesizeLaserVariantsData(sampleRate),
       irSec,
       irChannels: irSec > 0 ? synthesizeReverbIrChannels(sampleRate, irSec) : null,
       complete: true,
@@ -466,6 +580,7 @@ export class SoundEngine {
       crackle: null,
       snareMain: null,
       snareGhost: null,
+      lasers: null,
       irSec,
       irChannels: null,
       complete: false,
@@ -484,6 +599,10 @@ export class SoundEngine {
 
     pre.snareMain = synthesizeSnareData(sampleRate, 0.145, 184, 0.68, 0.42);
     pre.snareGhost = synthesizeSnareData(sampleRate, 0.095, 208, 0.48, 0.22);
+    await pause();
+    if (aborted()) return false;
+
+    pre.lasers = synthesizeLaserVariantsData(sampleRate);
     if (irSec > 0) {
       const channels = await this._prewarmReverbIrAsync(sampleRate, irSec, irChunkSamples, pause, aborted);
       if (!channels) return false;
@@ -507,11 +626,14 @@ export class SoundEngine {
     const crackleData = pre?.crackle || synthesizeCrackleData(sr);
     const snareMainData = pre?.snareMain || synthesizeSnareData(sr, 0.145, 184, 0.68, 0.42);
     const snareGhostData = pre?.snareGhost || synthesizeSnareData(sr, 0.095, 208, 0.48, 0.22);
+    const lasersData = pre?.lasers || synthesizeLaserVariantsData(sr);
 
     this.noiseBuffer = this._makeAudioBufferFromFloat32(noiseData, sr);
     this.crackleBuffer = this._makeAudioBufferFromFloat32(crackleData, sr);
     this.snareMainBuf = this._makeAudioBufferFromFloat32(snareMainData, sr);
     this.snareGhostBuf = this._makeAudioBufferFromFloat32(snareGhostData, sr);
+    this.laserPlasmaBufs = lasersData.plasma.map((arr) => this._makeAudioBufferFromFloat32(arr, sr));
+    this.laserSquareBuf = this._makeAudioBufferFromFloat32(lasersData.square, sr);
 
     // Release pre-baked Float32Arrays once copied into WebAudio AudioBuffers (and purge on SR mismatch).
     if (this._prebaked) {
@@ -522,6 +644,7 @@ export class SoundEngine {
         this._prebaked.crackle = null;
         this._prebaked.snareMain = null;
         this._prebaked.snareGhost = null;
+        this._prebaked.lasers = null;
       }
     }
   }
@@ -662,19 +785,15 @@ export class SoundEngine {
     this._initAllTrackBuses();
     this.applyVolumes();
 
-    this.engineOsc = this.ctx.createOscillator();
     this.engineFilter = this._createFilter(1);
     this.engineGain = lockNodeChannels(this.ctx.createGain(), 1);
-    applyWave(this.engineOsc, this.waves?.turbine, 'triangle');
-    this.engineOsc.frequency.value = 82;
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 240;
     this.engineFilter.Q.value = 1.6;
     this.engineGain.gain.value = 0.0;
-    this.engineOsc.connect(this.engineFilter);
     this.engineFilter.connect(this.engineGain);
     this.engineGain.connect(this.sfxGain);
-    this.engineOsc.start();
+    this._startEngineSources();
     if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
@@ -769,52 +888,94 @@ export class SoundEngine {
   }
 
   _initDesktopEngine() {
-    this.engineOsc = this.ctx.createOscillator();
-    this.engineOsc2 = this.ctx.createOscillator();
-    this.engineSub = this.ctx.createOscillator();
-    this.engineLfo = this.ctx.createOscillator();
-    const lfoGain = this.ctx.createGain();
-    lfoGain.gain.value = 32;
-    this.engineLfo.type = 'sine';
-    this.engineLfo.frequency.value = 5.4;
-    this.engineLfo.connect(lfoGain);
-
     this.engineFilter = this._createFilter(1);
     this.engineGain = lockNodeChannels(this.ctx.createGain(), 1);
-    applyWave(this.engineOsc, this.waves?.turbine, 'sawtooth');
-    applyWave(this.engineOsc2, this.waves?.turbine, 'sawtooth');
-    this.engineSub.type = 'triangle';
-    this.engineOsc.frequency.value = 82;
-    this.engineOsc2.frequency.value = 82.65;
-    this.engineSub.frequency.value = 41;
     this.engineFilter.type = 'lowpass';
     this.engineFilter.frequency.value = 220;
     this.engineFilter.Q.value = 2.1;
-    lfoGain.connect(this.engineFilter.frequency);
     this.engineGain.gain.value = 0.0;
-    this.engineOsc.connect(this.engineFilter);
-    this.engineOsc2.connect(this.engineFilter);
-    this.engineSub.connect(this.engineFilter);
     this.engineFilter.connect(this.engineGain);
     this.engineGain.connect(this.sfxGain);
-    this.engineOsc.start();
-    this.engineOsc2.start();
-    this.engineSub.start();
-    this.engineLfo.start();
 
-    this.jetNoiseSrc = this.ctx.createBufferSource();
-    this.jetNoiseSrc.buffer = this.noiseBuffer;
-    this.jetNoiseSrc.loop = true;
     this.jetFilter = this._createFilter(1);
     this.jetFilter.type = 'bandpass';
     this.jetFilter.frequency.value = 340;
     this.jetFilter.Q.value = 0.9;
     this.jetGain = lockNodeChannels(this.ctx.createGain(), 1);
     this.jetGain.gain.value = 0.0;
-    this.jetNoiseSrc.connect(this.jetFilter);
     this.jetFilter.connect(this.jetGain);
     this.jetGain.connect(this.sfxGain);
-    this.jetNoiseSrc.start();
+    this._startEngineSources();
+  }
+
+  _startEngineSources() {
+    if (!this.ctx || !this.engineFilter || this._engineRunning) return;
+    if (this._graphPreset === 'MOBILE') {
+      this.engineOsc = this.ctx.createOscillator();
+      applyWave(this.engineOsc, this.waves?.turbine, 'triangle');
+      this.engineOsc.frequency.value = 82;
+      this.engineOsc.connect(this.engineFilter);
+      this.engineOsc.start();
+      this._engineRunning = true;
+      return;
+    }
+    this.engineOsc = this.ctx.createOscillator();
+    this.engineOsc2 = this.ctx.createOscillator();
+    this.engineSub = this.ctx.createOscillator();
+    this.engineLfo = this.ctx.createOscillator();
+    this._engineLfoGain = this.ctx.createGain();
+    this._engineLfoGain.gain.value = 32;
+    this.engineLfo.type = 'sine';
+    this.engineLfo.frequency.value = 5.4;
+    this.engineLfo.connect(this._engineLfoGain);
+    this._engineLfoGain.connect(this.engineFilter.frequency);
+
+    applyWave(this.engineOsc, this.waves?.turbine, 'sawtooth');
+    applyWave(this.engineOsc2, this.waves?.turbine, 'sawtooth');
+    this.engineSub.type = 'triangle';
+    this.engineOsc.frequency.value = 82;
+    this.engineOsc2.frequency.value = 82.65;
+    this.engineSub.frequency.value = 41;
+    this.engineOsc.connect(this.engineFilter);
+    this.engineOsc2.connect(this.engineFilter);
+    this.engineSub.connect(this.engineFilter);
+    this.engineOsc.start();
+    this.engineOsc2.start();
+    this.engineSub.start();
+    this.engineLfo.start();
+
+    if (this.jetFilter && this.noiseBuffer) {
+      this.jetNoiseSrc = this.ctx.createBufferSource();
+      this.jetNoiseSrc.buffer = this.noiseBuffer;
+      this.jetNoiseSrc.loop = true;
+      this.jetNoiseSrc.connect(this.jetFilter);
+      this.jetNoiseSrc.start();
+    }
+    this._engineRunning = true;
+  }
+
+  _stopEngineSources() {
+    if (this._engineIdleTimer) {
+      clearTimeout(this._engineIdleTimer);
+      this._engineIdleTimer = null;
+    }
+    const sources = [this.engineOsc, this.engineOsc2, this.engineSub, this.engineLfo, this.jetNoiseSrc];
+    for (let i = 0; i < sources.length; i++) {
+      const src = sources[i];
+      if (!src) continue;
+      try {
+        src.stop?.();
+      } catch (_) {}
+      disconnectSafe(src);
+    }
+    disconnectSafe(this._engineLfoGain);
+    this.engineOsc = null;
+    this.engineOsc2 = null;
+    this.engineSub = null;
+    this.engineLfo = null;
+    this._engineLfoGain = null;
+    this.jetNoiseSrc = null;
+    this._engineRunning = false;
   }
 
   _bindVisibilityLifecycle() {
@@ -894,19 +1055,24 @@ export class SoundEngine {
     this.crackleBuffer = null;
     this.snareMainBuf = null;
     this.snareGhostBuf = null;
+    this.laserPlasmaBufs = null;
+    this.laserSquareBuf = null;
     this.engineOsc = null;
     this.engineOsc2 = null;
     this.engineSub = null;
     this.engineLfo = null;
+    this._engineLfoGain = null;
     this.engineFilter = null;
     this.engineGain = null;
     this.jetNoiseSrc = null;
     this.jetFilter = null;
     this.jetGain = null;
+    this._engineRunning = false;
     this._graphPreset = null;
   }
 
   _teardownContext() {
+    this._stopEngineSources();
     if (this._reverbAttachTimer) {
       clearTimeout(this._reverbAttachTimer);
       this._reverbAttachTimer = null;
@@ -945,6 +1111,7 @@ export class SoundEngine {
     this.bgmVoiceEndTimes.length = 0;
     this._voiceMeta.length = 0;
     this._currentVoiceBus = null;
+    this._currentVoiceDest = null;
     this._resetContextClocksAndNodes();
   }
 
@@ -1159,7 +1326,9 @@ export class SoundEngine {
   }
 
   _tryStealOldestVoice(now, critical) {
-    let evictIdx = this._voiceMeta.findIndex((m) => !m.critical);
+    let evictIdx = this._voiceMeta.findIndex((m) => !m.critical && m.gainNode);
+    if (evictIdx < 0) evictIdx = this._voiceMeta.findIndex((m) => !m.critical);
+    if (evictIdx < 0 && critical) evictIdx = this._voiceMeta.findIndex((m) => m.gainNode);
     if (evictIdx < 0 && critical && this._voiceMeta.length > 0) evictIdx = 0;
     if (evictIdx < 0) return false;
     const [stolen] = this._voiceMeta.splice(evictIdx, 1);
@@ -1185,11 +1354,12 @@ export class SoundEngine {
   }
 
   _sfxOut() {
-    return this._currentVoiceBus || this.sfxGain;
+    return this._currentVoiceBus || this._currentVoiceDest || this.sfxGain;
   }
 
   _canSpawnVoice(critical = false) {
     this._currentVoiceBus = null;
+    this._currentVoiceDest = null;
     this._pendingVoiceCritical = Boolean(critical);
     if (!this.ctx) return false;
     if (this.ctx.state && this.ctx.state !== 'running') {
@@ -1210,9 +1380,13 @@ export class SoundEngine {
   _trackVoice(stopTime, dest = this.sfxGain) {
     if (!this.ctx) return;
     this._pruneVoices(this.ctx.currentTime);
-    const bus = this.ctx.createGain ? this.ctx.createGain() : null;
+    const cap = this.settings.audioMaxVoices ?? 32;
+    const stealThreshold = Math.floor(cap * VOICE_BUS_STEAL_THRESHOLD_RATIO);
+    const needBus = this.voiceEndTimes.length >= stealThreshold;
+    const bus = needBus && this.ctx.createGain ? this.ctx.createGain() : null;
     if (bus && dest) bus.connect?.(dest);
     this._currentVoiceBus = bus;
+    this._currentVoiceDest = dest;
     this.voiceEndTimes.push(stopTime);
     this._voiceMeta.push({
       endAt: stopTime,
@@ -1232,6 +1406,10 @@ export class SoundEngine {
     if (pre.crackle) total += pre.crackle.byteLength;
     if (pre.snareMain) total += pre.snareMain.byteLength;
     if (pre.snareGhost) total += pre.snareGhost.byteLength;
+    if (pre.lasers?.plasma) {
+      for (let i = 0; i < pre.lasers.plasma.length; i++) total += pre.lasers.plasma[i]?.byteLength || 0;
+    }
+    if (pre.lasers?.square) total += pre.lasers.square.byteLength;
     if (pre.irChannels) {
       for (let i = 0; i < pre.irChannels.length; i++) total += pre.irChannels[i]?.byteLength || 0;
     }
@@ -1244,6 +1422,8 @@ export class SoundEngine {
       this.crackleBuffer,
       this.snareMainBuf,
       this.snareGhostBuf,
+      ...(this.laserPlasmaBufs || []),
+      this.laserSquareBuf,
       this.convolver?.buffer,
     ];
     let total = 0;
@@ -1270,6 +1450,8 @@ export class SoundEngine {
         activeBgmVoices: 0,
         peakBgmVoices: this.peakBgmVoices,
         droppedBgmVoices: this.droppedBgmVoices,
+        stolenBgmVoices: this.stolenBgmVoices,
+        engineGraphActive: false,
         pcmBufferBytes,
         prebakedBytes,
         convolverConnected: false,
@@ -1294,7 +1476,9 @@ export class SoundEngine {
       activeBgmVoices: this.bgmVoiceEndTimes.length,
       peakBgmVoices: this.peakBgmVoices,
       droppedBgmVoices: this.droppedBgmVoices,
+      stolenBgmVoices: this.stolenBgmVoices,
       lateSkippedBgmNotes: this.lateSkippedBgmNotes,
+      engineGraphActive: Boolean(this._engineRunning),
       pcmBufferBytes,
       prebakedBytes,
       convolverConnected: Boolean(this.convolverConnected),
@@ -1464,6 +1648,13 @@ export class SoundEngine {
     if (this.jetGain) setParamTargetSafe(this.jetGain.gain, 0.0, t, 0.04);
     this._lastBoostAmt = null;
     this._lastPaused = true;
+    if (this._engineRunning && !this._engineIdleTimer) {
+      this._engineIdleTimer = setTimeout(() => {
+        this._engineIdleTimer = null;
+        this._stopEngineSources();
+      }, ENGINE_IDLE_STOP_DELAY_MS);
+      this._engineIdleTimer?.unref?.();
+    }
   }
 
   setPauseDuck(active) {
@@ -1483,7 +1674,36 @@ export class SoundEngine {
 
   _trackBgmGain(gainNode, endAt) {
     if (!gainNode) return;
-    this._bgmActiveGains.push({ gainNode, endAt });
+    this._bgmActiveGains.push({ gainNode, endAt, priority: this._currentBgmPriority });
+  }
+
+  _tryStealBgmVoice(now, incomingPriority) {
+    let victimIdx = -1;
+    let lowestPrio = Infinity;
+    let soonestEnd = Infinity;
+    for (let i = 0; i < this._bgmActiveGains.length; i++) {
+      const entry = this._bgmActiveGains[i];
+      if (!entry?.gainNode || entry.endAt <= now) continue;
+      const prio = entry.priority ?? 1;
+      if (prio > incomingPriority) continue;
+      if (prio < lowestPrio || (prio === lowestPrio && entry.endAt < soonestEnd)) {
+        lowestPrio = prio;
+        soonestEnd = entry.endAt;
+        victimIdx = i;
+      }
+    }
+    if (victimIdx < 0) return false;
+    const [victim] = this._bgmActiveGains.splice(victimIdx, 1);
+    this._silenceBgmGain(victim.gainNode, now, BGM_STEAL_FADE_SEC, now + BGM_STEAL_FADE_SEC);
+    if (this.bgmVoiceEndTimes.length > 0) {
+      let endIdx = 0;
+      for (let i = 1; i < this.bgmVoiceEndTimes.length; i++) {
+        if (this.bgmVoiceEndTimes[i] < this.bgmVoiceEndTimes[endIdx]) endIdx = i;
+      }
+      this.bgmVoiceEndTimes.splice(endIdx, 1);
+    }
+    this.stolenBgmVoices++;
+    return true;
   }
 
   _pruneBgmActiveGains(now) {
@@ -1618,26 +1838,49 @@ export class SoundEngine {
     );
   }
 
-  _applyEngineVoiceParams(pitch, ratio, targetEng, paused, t) {
+  _setGainWithResumeRamp(gainParam, target, t, timeConstant, resumed) {
+    if (resumed && gainParam?.linearRampToValueAtTime && t > 0) {
+      gainParam.cancelScheduledValues?.(t);
+      gainParam.setValueAtTime?.(0.0, t);
+      gainParam.linearRampToValueAtTime(target, t + ENGINE_RESUME_RAMP_SEC);
+      return;
+    }
+    setParamTargetSafe(gainParam, target, t, timeConstant);
+  }
+
+  _applyEngineVoiceParams(pitch, ratio, targetEng, paused, t, resumed = false) {
+    if (!this.engineOsc) return;
     setParamTargetSafe(this.engineOsc.frequency, pitch, t, 0.07);
     if (this.engineOsc2) setParamTargetSafe(this.engineOsc2.frequency, pitch * 1.008, t, 0.07);
     if (this.engineSub) setParamTargetSafe(this.engineSub.frequency, pitch * 0.5, t, 0.07);
     if (this.engineFilter) setParamTargetSafe(this.engineFilter.frequency, 190 + ratio * 480, t, 0.07);
     if (this.engineLfo) setParamTargetSafe(this.engineLfo.frequency, 4.8 + ratio * 4.5, t, 0.1);
-    setParamTargetSafe(this.engineGain.gain, targetEng, t, 0.07);
+    this._setGainWithResumeRamp(this.engineGain.gain, targetEng, t, 0.07, resumed);
     if (this.jetFilter && this.jetGain) {
       setParamTargetSafe(this.jetFilter.frequency, 280 + ratio * 1350, t, 0.08);
-      setParamTargetSafe(this.jetGain.gain, paused ? 0.002 : 0.022 + ratio * 0.068, t, 0.08);
+      const targetJet = paused ? 0.002 : 0.022 + ratio * 0.068;
+      this._setGainWithResumeRamp(this.jetGain.gain, targetJet, t, 0.08, resumed);
     }
   }
 
   setThrust(boostAmt, paused) {
-    if (!this.ctx || !this.engineOsc || !this.engineGain) return;
+    if (!this.ctx || !this.engineGain) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
     this.burstHeat = Math.max(0, this.burstHeat - 0.015);
+    if (paused && !this._engineRunning) return;
+    if (this._engineIdleTimer) {
+      clearTimeout(this._engineIdleTimer);
+      this._engineIdleTimer = null;
+    }
+    let resumed = false;
+    if (!this._engineRunning) {
+      this._startEngineSources();
+      resumed = true;
+    }
+    if (!this.engineOsc) return;
     const t = this.ctx.currentTime;
     const ducked = t < this.duckUntil;
-    if (this._isThrustUnchanged(boostAmt, paused, ducked, t)) return;
+    if (!resumed && this._isThrustUnchanged(boostAmt, paused, ducked, t)) return;
     this._lastBoostAmt = boostAmt;
     this._lastPaused = paused;
     this._lastDucked = ducked;
@@ -1646,7 +1889,7 @@ export class SoundEngine {
     const ratio = clamp((boostAmt + 0.4) / 1.4, 0, 1.15);
     const pitch = 72 + ratio * 76;
     const targetEng = ducked ? 0.01 : paused ? 0.003 : 0.032 + ratio * 0.038;
-    this._applyEngineVoiceParams(pitch, ratio, targetEng, paused, t);
+    this._applyEngineVoiceParams(pitch, ratio, targetEng, paused, t, resumed);
   }
 
   playBoost() {
@@ -1698,6 +1941,73 @@ export class SoundEngine {
     ns.stop(t + 0.26);
   }
 
+  _playPrebakedLaserBolt(
+    t,
+    delay,
+    panX,
+    panOffset,
+    baseFreq,
+    usePlasmaWave,
+    gainScale,
+    vIdx,
+    pitchJit,
+    heatShift
+  ) {
+    const buf = usePlasmaWave
+      ? this.laserPlasmaBufs?.[vIdx % this.laserPlasmaBufs.length]
+      : this.laserSquareBuf || this.laserPlasmaBufs?.[0];
+    if (!buf) return false;
+    const st = t + delay;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const rate = (baseFreq / LASER_PREBAKED_SPEC.baseHz) * pitchJit * heatShift;
+    if (src.playbackRate) src.playbackRate.value = clamp(rate, 0.45, 2.2);
+    const gain = this.ctx.createGain();
+    gain.gain.value = gainScale;
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.value = clamp(panX * 0.55 + panOffset, -0.88, 0.88);
+    src.connect(gain);
+    gain.connect(panner);
+    panner.connect(this._sfxOut());
+    bindEndedDisconnect(src, panner, gain);
+    src.start(st);
+    src.stop(st + LASER_PREBAKED_SPEC.durSec / Math.max(0.5, rate) + 0.01);
+    return true;
+  }
+
+  _playLiveLaserBolt(t, delay, panX, panOffset, baseFreq, usePlasmaWave, gainScale, pitchJit, heatShift) {
+    const st = t + delay;
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.value = clamp(panX * 0.55 + panOffset, -0.88, 0.88);
+    panner.connect(this._sfxOut());
+
+    const osc = this.ctx.createOscillator();
+    if (usePlasmaWave) applyWave(osc, this.waves?.plasma, 'sawtooth');
+    else osc.type = 'square';
+    osc.frequency.setValueAtTime(baseFreq * 1.55 * pitchJit * heatShift, st);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.52 * pitchJit, st + 0.028);
+    osc.frequency.exponentialRampToValueAtTime(155 * pitchJit, st + 0.115);
+
+    const filtJit = 0.93 + Math.random() * 0.14;
+    const filt = this._createFilter(1);
+    filt.type = 'lowpass';
+    filt.Q.value = Math.min(4.4, 2.9 + this.burstHeat * 0.15);
+    filt.frequency.setValueAtTime(clamp(5200 * pitchJit * filtJit, 500, 15000), st);
+    filt.frequency.exponentialRampToValueAtTime(480, st + 0.115);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.001, st);
+    env.gain.linearRampToValueAtTime(0.21 * gainScale, st + 0.0025);
+    env.gain.exponentialRampToValueAtTime(0.001, st + 0.125);
+
+    osc.connect(filt);
+    filt.connect(env);
+    env.connect(panner);
+    bindEndedDisconnect(osc, panner);
+    osc.start(st);
+    osc.stop(st + 0.13);
+  }
+
   playLaser(tier, panX = 0) {
     if (!this.ctx || this.muted || !this._canSpawnVoice(false)) return;
     const t = this.ctx.currentTime;
@@ -1707,51 +2017,40 @@ export class SoundEngine {
     const heatShift = 1.0 + Math.min(0.18, this.burstHeat * 0.024);
     this.burstHeat = Math.min(8, this.burstHeat + 1.0);
 
-    const fireBolt = (delay, panOffset, baseFreq, usePlasmaWave, gainScale = 1.0) => {
-      const st = t + delay;
-      const panner = this.ctx.createStereoPanner();
-      panner.pan.value = clamp(panX * 0.55 + panOffset, -0.88, 0.88);
-      panner.connect(this._sfxOut());
-
-      const osc = this.ctx.createOscillator();
-      if (usePlasmaWave) applyWave(osc, this.waves?.plasma, 'sawtooth');
-      else osc.type = 'square';
-      osc.frequency.setValueAtTime(baseFreq * 1.55 * pitchJit * heatShift, st);
-      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.52 * pitchJit, st + 0.028);
-      osc.frequency.exponentialRampToValueAtTime(155 * pitchJit, st + 0.115);
-
-      const filtJit = 0.93 + Math.random() * 0.14;
-      const filt = this._createFilter(1);
-      filt.type = 'lowpass';
-      filt.Q.value = Math.min(4.4, 2.9 + this.burstHeat * 0.15);
-      filt.frequency.setValueAtTime(clamp(5200 * pitchJit * filtJit, 500, 15000), st);
-      filt.frequency.exponentialRampToValueAtTime(480, st + 0.115);
-
-      const env = this.ctx.createGain();
-      env.gain.setValueAtTime(0.001, st);
-      env.gain.linearRampToValueAtTime(0.21 * gainScale, st + 0.0025);
-      env.gain.exponentialRampToValueAtTime(0.001, st + 0.125);
-
-      osc.connect(filt);
-      filt.connect(env);
-      env.connect(panner);
-      bindEndedDisconnect(osc, panner);
-      osc.start(st);
-      osc.stop(st + 0.13);
+    const hasPrebaked = Boolean(this.laserPlasmaBufs?.length);
+    const fireBolt = (delay, panOffset, baseFreq, usePlasmaWave, gainScale = 1.0, variantOffset = 0) => {
+      if (hasPrebaked) {
+        this._playPrebakedLaserBolt(
+          t,
+          delay,
+          panX,
+          panOffset,
+          baseFreq,
+          usePlasmaWave,
+          gainScale,
+          vIdx + variantOffset,
+          pitchJit,
+          heatShift
+        );
+        return;
+      }
+      this._playLiveLaserBolt(t, delay, panX, panOffset, baseFreq, usePlasmaWave, gainScale, pitchJit, heatShift);
     };
 
-    this._playSubPunch(t, 210 * pitchJit, 54, 0.22, 0.07);
-    this._playTransient(this._sfxOut(), t, 4200 * pitchJit, 2.4, 0.15, 0.01);
+    if (!hasPrebaked) {
+      this._playSubPunch(t, 210 * pitchJit, 54, 0.22, 0.07);
+      this._playTransient(this._sfxOut(), t, 4200 * pitchJit, 2.4, 0.15, 0.01);
+    }
 
     if (tier <= 1) {
-      fireBolt(0, 0, 1280, true, 1.0);
+      fireBolt(0, 0, 1280, true, 1.0, 0);
     } else if (tier === 2) {
-      fireBolt(0, -0.38, 1380, true, 0.85);
-      fireBolt(0.011, 0.38, 1380 * 1.24, true, 0.85);
+      fireBolt(0, -0.38, 1380, true, 0.85, 0);
+      fireBolt(0.011, 0.38, 1380 * 1.24, true, 0.85, 1);
     } else {
-      fireBolt(0, -0.44, 1620, true, 0.78);
-      fireBolt(0.005, 0.0, 810, false, 0.7);
-      fireBolt(0.011, 0.44, 1650, true, 0.78);
+      fireBolt(0, -0.44, 1620, true, 0.78, 0);
+      fireBolt(0.005, 0.0, 810, false, 0.7, 1);
+      fireBolt(0.011, 0.44, 1650, true, 0.78, 2);
     }
   }
 
@@ -2911,7 +3210,8 @@ export class SoundEngine {
     this._pruneList(this.bgmVoiceEndTimes, now);
     this._pruneBgmActiveGains(now);
     const bgmCap = this.settings.preset === 'MOBILE' ? 16 : 30;
-    if (this.bgmVoiceEndTimes.length >= bgmCap) {
+    const incomingPriority = BGM_VOICE_PRIORITY[tr.kind] ?? 1;
+    if (this.bgmVoiceEndTimes.length >= bgmCap && !this._tryStealBgmVoice(now, incomingPriority)) {
       this.droppedBgmVoices++;
       return;
     }
@@ -2923,6 +3223,7 @@ export class SoundEngine {
     const v = tr.gainNode ? vel : vel * tr.gain;
     const dest = this._resolveTrackDest(tr);
     this._inBgmSchedule = true;
+    this._currentBgmPriority = incomingPriority;
     try {
       if (this._scheduleDkcInstrument(tr, dest, t, midi, durSec, v)) return;
       if (tr.kind === 'snare') return this._scheduleBgmSnare(dest, t, v * 1.65, false);

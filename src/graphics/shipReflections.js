@@ -414,15 +414,16 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     if (renderer.xr && prevXr !== undefined) renderer.xr.enabled = prevXr;
   }
 
-  function resolveProbePosition(arwing) {
+  function resolveProbePosition(arwing, matrixFrameId = 0) {
+    const preSynced = matrixFrameId > 0 && arwing?.shipRoot?.userData?._matrixFrameId === matrixFrameId;
     if (arwing?.rollSpinPivot) {
-      arwing.rollSpinPivot.updateMatrixWorld(true);
+      if (!preSynced) arwing.rollSpinPivot.updateMatrixWorld(true);
       _probePos.setFromMatrixPosition(arwing.rollSpinPivot.matrixWorld);
       _probePos.y += 0.35;
       return true;
     }
     if (arwing?.shipRoot) {
-      arwing.shipRoot.updateMatrixWorld(true);
+      if (!preSynced) arwing.shipRoot.updateMatrixWorld(true);
       _probePos.setFromMatrixPosition(arwing.shipRoot.matrixWorld);
       _probePos.y += 0.35;
       return true;
@@ -467,6 +468,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     sunLight = null,
     hemiLight = null,
     forceFull = false,
+    matrixFrameId = 0,
   }) {
     const targetArwing = arwing || boundArwing;
     if (!activeSpec.enabled || !cubeRT || !waterReflections?.prepareExternalProxyScene || !targetArwing) {
@@ -474,7 +476,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
       return;
     }
     if (targetArwing !== boundArwing) bindArwing(targetArwing);
-    if (!targetArwing.shipRoot?.visible || !resolveProbePosition(targetArwing)) {
+    if (!targetArwing.shipRoot?.visible || !resolveProbePosition(targetArwing, matrixFrameId)) {
       resetIdleStats(false);
       return;
     }

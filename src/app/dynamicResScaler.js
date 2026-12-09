@@ -13,14 +13,16 @@ export function createDynamicResScaler({ settingsStore, onDynamicScale = null })
     const settings = settingsStore.get();
     cooldown = Math.max(0, cooldown - 0.2);
     if (settings.fpsFloor <= 0 || cooldown > 0) return false;
+    const cap = Number.parseInt(settings.fpsCap, 10) || 0;
+    const effFloor = cap > 0 ? Math.min(settings.fpsFloor, cap) : settings.fpsFloor;
 
     const ceiling = settings.resCeiling ?? PRESETS[settings.preset]?.resScale ?? settings.resScale;
     let nextScale = settings.resScale;
-    const lowHealthy = low1Fps === null || low1Fps >= settings.fpsFloor - 12;
-    if (fps < settings.fpsFloor - 4 && settings.resScale > 65) {
+    const lowHealthy = low1Fps === null || low1Fps >= effFloor - 12;
+    if (fps < effFloor - 4 && settings.resScale > 65) {
       nextScale = Math.max(65, settings.resScale - 5);
       cooldown = 2.0;
-    } else if (fps >= settings.fpsFloor - 1 && lowHealthy && settings.resScale < ceiling) {
+    } else if (fps >= effFloor - 1 && lowHealthy && settings.resScale < ceiling) {
       nextScale = Math.min(ceiling, settings.resScale + 5);
       cooldown = 4.0;
     }

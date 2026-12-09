@@ -69,7 +69,7 @@ onMounted(async () => {
     { createJungleArch, createJungleBank },
     { createSceneryLodSystem },
   ] = await Promise.all([
-    import('three'),
+    import('../utils/viewerSharedDeps.js').then((m) => m.THREE),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../../src/graphics/textures.js'),
     import('../../../../src/graphics/materials.js'),

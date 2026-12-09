@@ -485,7 +485,7 @@ onMounted(async () => {
   if (!el) return;
 
   const [THREE, { OrbitControls }, { buildTextures }, { syncAoUniforms }, arwingMod, shipDmgMod] = await Promise.all([
-    import('three'),
+    import('../utils/viewerSharedDeps.js').then((m) => m.THREE),
     import('three/addons/controls/OrbitControls.js'),
     import('../../../../src/graphics/textures.js'),
     import('../../../../src/graphics/materials.js'),
