@@ -192,6 +192,17 @@ test('SoundEngine C2: steal-oldest voice policy, devicechange listener, and MOBI
     assert.equal(sfx.stolenVoices, 1);
     assert.equal(stealableBus.gain.value, 0);
 
+    // Evicting a bus-less voice frees tracking slot + increments droppedVoices without counting an audible steal
+    sfx.voiceEndTimes.length = 0;
+    sfx._voiceMeta.length = 0;
+    sfx.droppedVoices = 0;
+    sfx.stolenVoices = 0;
+    sfx.voiceEndTimes.push(sfx.ctx.currentTime + 1, sfx.ctx.currentTime + 1);
+    sfx._voiceMeta.push({ critical: false, gainNode: null }, { critical: false, gainNode: null });
+    assert.equal(sfx._tryStealOldestVoice(sfx.ctx.currentTime, false), true);
+    assert.equal(sfx.stolenVoices, 0);
+    assert.equal(sfx.droppedVoices, 1);
+
     sfx.voiceEndTimes.length = 0;
     sfx._voiceMeta.length = 0;
     sfx.droppedVoices = 0;

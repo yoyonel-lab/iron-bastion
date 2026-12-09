@@ -408,7 +408,7 @@ export function createGameLoop({
       return;
     }
     lastRenderTimeMs = now;
-    const effRenderDt = pendingRenderDt;
+    const effRenderDt = Math.min(pendingRenderDt, 0.05);
     const effRawDtMs = pendingRawDtMs;
     pendingRenderDt = 0;
     pendingRawDtMs = 0;

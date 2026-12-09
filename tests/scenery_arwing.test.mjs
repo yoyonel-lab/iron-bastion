@@ -92,8 +92,10 @@ test('spawnCorridorScenery and createSpeedLines populate world props', () => {
   assert.equal(scenery.filter((s) => s.kind === 'bastion').length, 4);
 
   const speedLines = createSpeedLines(scene, 32);
-  assert.equal(speedLines.seeds.length, 32);
-  assert.equal(speedLines.positions.length, 32 * 6);
+  assert.equal(speedLines.lines.geometry.attributes.position.count, 32 * 2);
+  assert.equal(speedLines.lines.geometry.attributes.aStreakMeta.count, 32 * 2);
+  assert.equal('seeds' in speedLines, false);
+  assert.equal('lastScrollZ' in speedLines, false);
 });
 
 test('buildLoftedHull supports smooth (uncreased) mode', () => {

@@ -525,7 +525,6 @@ const SPEED_LINES_FRAGMENT_SHADER = /* glsl */ `
 export function createSpeedLines(scene, count = 68) {
   const positions = new Float32Array(count * 6);
   const streakMeta = new Float32Array(count * 4);
-  const seeds = [];
   for (let i = 0; i < count; i++) {
     const angle = (i * 2.39996) % (Math.PI * 2);
     const radX = 11.5 + ((i * 13) % 19);
@@ -534,7 +533,6 @@ export function createSpeedLines(scene, count = 68) {
     const y = Math.max(1.4, 8.2 + Math.sin(angle) * radY);
     const z = -((i * 19.3) % 135);
     const len = 2.2 + (i % 5) * 0.65;
-    seeds.push({ x, y, z, len });
 
     const pBase = i * 6;
     positions[pBase] = x;
@@ -579,8 +577,5 @@ export function createSpeedLines(scene, count = 68) {
     lines,
     mat,
     uniforms,
-    positions,
-    seeds,
-    lastScrollZ: 0,
   };
 }

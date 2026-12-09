@@ -1347,8 +1347,8 @@ export class SoundEngine {
         g?.setValueAtTime?.(0, now);
         disconnectSafe(stolen.gainNode);
       }
+      this.stolenVoices++;
     }
-    this.stolenVoices++;
     this.droppedVoices++;
     return true;
   }

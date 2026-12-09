@@ -206,10 +206,16 @@ test('createGameLoop stepDeterministicFrame respects simFrozen, forceStep, attra
 test('Lot P2 Render: R8 syncs Arwing/camera matrices once per frame & R12 fpsCap skips renders while preserving 60Hz sim + DRS floor', () => {
   const settings = { ...PRESETS.HIGH, preset: 'HIGH', fpsFloor: 90, fpsCap: 60 };
   const receivedFrames = [];
+  const receivedRenderDts = [];
   const arwingSyncs = { root: 0 };
   const fixture = makeLoopFixture({
     settings,
-    waterPenetration: { update: (args) => receivedFrames.push(['pen', args.matrixFrameId]) },
+    waterPenetration: {
+      update: (args) => {
+        receivedFrames.push(['pen', args.matrixFrameId]);
+        receivedRenderDts.push(args.dt);
+      },
+    },
     waterReflections: { update: (args) => receivedFrames.push(['wrefl', args.matrixFrameId]) },
     shipReflections: { update: (args) => receivedFrames.push(['srefl', args.matrixFrameId]) },
   });
@@ -244,6 +250,14 @@ test('Lot P2 Render: R8 syncs Arwing/camera matrices once per frame & R12 fpsCap
     assert.equal(receivedFrames[1][1], 1);
     assert.equal(receivedFrames[2][1], 1);
     assert.equal(receivedFrames[6][1], 3);
+    // Simulate accumulated stall under fpsCap=60: effRenderDt must stay clamped <= 0.05s
+    rafCb(t0 + 49.0); // skipped (7.34ms)
+    rafCb(t0 + 180.0); // stall > 100ms, renders frame #4
+    assert.equal(fixture.log.renders, 4);
+    assert.ok(
+      receivedRenderDts[receivedRenderDts.length - 1] <= 0.05,
+      'R12 effRenderDt must stay clamped <= 0.05s after skipped frames + stall'
+    );
     assert.equal(arwingSyncs.root, 0);
   } finally {
     fixture.loop.stop();

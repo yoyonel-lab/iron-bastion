@@ -60,6 +60,9 @@ export function createPhysicsEngine({ state, kin, shipHitboxParts = null }) {
     lastHitPart.damageScale = part.damageScale;
   }
 
+  // P5 cache invariant: shipCompound.parts[*] MUST only be mutated via setShipPartActive,
+  // resetShipParts, or setShipHitboxParts (each invalidates _shipSyncValid = false).
+  // Direct external mutation of part flags/specs would desync the 11-scalar IEEE-754 pose cache.
   let _shipSyncValid = false;
   let _lastPx = NaN;
   let _lastPy = NaN;
