@@ -105,8 +105,9 @@ RewriteRule ^(.+?)/?$ $1.html [L]
   </FilesMatch>
 
   # Scoped Content-Security-Policy on game HTML entrypoints (leaves docs/ VitePress & presentation.html untouched)
+  # Dev root allows only the exact SHA-256 hashes of index.html & bgm.html importmaps; build_prod.mjs strips hashes for dist/ (pure script-src 'self').
   <FilesMatch "^(index|bgm)\.html(\.(br|gz))?$">
-    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-SoYdL8Abref5dJ/W+hgMjydt6PWGEc0GFHALj16U/Sw=' 'sha256-Cmt1MLOc4tOKgj9oADd4pzpQEon12TU56NwL3BvCN5g='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
   </FilesMatch>
 
   # Content-hashed immutable JS/CSS bundles (1 year, zero 304 revalidation)

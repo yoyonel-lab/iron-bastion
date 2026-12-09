@@ -20,7 +20,7 @@ import { createReplayController } from './app/replayController.js';
 import { createReplayCloudClient } from './app/replayCloud.js';
 import { createReplayRecorder } from './app/replayRecorder.js';
 import { createReplayBarAdapter, createReplaySessionActions } from './app/replaySession.js';
-import { createDebugApi } from './app/debugApi.js';
+import { createDebugApi, shouldExposeDebugApi } from './app/debugApi.js';
 import { createSessionTelemetry } from './app/sessionTelemetry.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
@@ -1503,6 +1503,10 @@ async function boot() {
   }
 
   const exposeDebugApi = () => {
+    if (!shouldExposeDebugApi(window.location)) {
+      splash.mark('apiReadyMs');
+      return;
+    }
     window.__IRON_BASTION__ = createDebugApi({
       state,
       kin,

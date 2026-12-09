@@ -8,6 +8,7 @@ import {
   PYRO_PALETTE,
   SHARED_BLAST_WAVE_STATE,
   SHARED_EXPLO_LIGHT_UNIFORMS,
+  SHARED_SHIP_EXPLO_LIGHT_UNIFORMS,
   bindExploLightUniforms,
   createPyroOctagonGeometry,
   createPyroCloudTexture,
@@ -27,7 +28,13 @@ import {
   syncPyroBatches,
   uploadInstancedAttrRange,
 } from '../src/graphics/pyroVfx.js';
-import { GPU_PYRO_BUDGETS, resolvePyroBudget } from '../src/core/gpuBudgets.js';
+import {
+  GPU_OCEAN_GRID_TIERS,
+  GPU_PYRO_BUDGETS,
+  GPU_STAGE_BUDGETS,
+  resolveOceanGridTier,
+  resolvePyroBudget,
+} from '../src/core/gpuBudgets.js';
 import { estimateTextureBytes } from '../src/graphics/vramAudit.js';
 import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import { createGameState } from '../src/gameplay/state.js';
@@ -618,4 +625,83 @@ test('PR #53 audit regressions: boss shieldGens fire, zero worldSpeed arena drif
   );
   assert.ok(Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeTint.value.x - 0.88) < 1e-6);
   assert.ok(Math.abs(smokePyro.fbPuffBatch.uniforms.uSmokeOpacity.value - 0.45) < 1e-6);
+});
+
+test('C-06: maxOceanLights governs shared ocean/ship explosion lights independently of singlePhaseFlow', () => {
+  for (const [name, budget] of Object.entries(GPU_PYRO_BUDGETS)) {
+    assert.ok(
+      budget.maxOceanLights === 1 || budget.maxOceanLights === 2,
+      `${name} must declare maxOceanLights 1|2`
+    );
+  }
+
+  const group = new THREE.Group();
+  const pyro = createPyroBatches(group, { maxFireballs: 4, maxPuffsPerFireball: 4 });
+  const makeFb = (z, scale) => ({
+    group: Object.assign(new THREE.Object3D(), { visible: true }),
+    puffs: [{ visible: true, position: new THREE.Vector3(), scale: 1, delay: 0 }],
+    isRicochet: false,
+    noShock: false,
+    coreScale: scale,
+    shockScale: scale * 1.4,
+    coreOpacity: 0.9,
+    shockOpacity: 0.5,
+    puffOpacity: 0.8,
+    puffCount: 1,
+    age: 0.1,
+    life: 1.0,
+    zInit: z,
+  });
+  const pool = new ArenaPool(4, () => makeFb(-20, 2));
+  const f1 = pool.acquire();
+  f1.group.position.set(0, 4, -18);
+  f1.coreScale = 3.2;
+  const f2 = pool.acquire();
+  f2.group.position.set(6, 5, -34);
+  f2.coreScale = 2.4;
+
+  const colors = {
+    fbCore: new THREE.Color(1, 0.9, 0.6),
+    fbShock: new THREE.Color(1, 0.5, 0.2),
+    ricCore: new THREE.Color(1, 1, 1),
+    ricShock: new THREE.Color(1, 1, 1),
+  };
+  const cam = new THREE.PerspectiveCamera();
+
+  for (const preset of ['MOBILE', 'PERFORMANCE', 'BALANCED', 'HIGH', 'ULTRA']) {
+    const budget = resolvePyroBudget(preset);
+    syncPyroBatches(pyro, pool, colors, cam, 0, preset);
+    const puffLights = pyro.fbPuffBatch.uniforms.uLightPosRad.value;
+    const oceanLights = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad.value;
+    const shipLights = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad.value;
+
+    assert.ok(puffLights[0].w > 0 && puffLights[1].w > 0, `${preset}: puff lights keep top-2 explosions`);
+    assert.ok(oceanLights[0].w > 0 && shipLights[0].w > 0, `${preset}: slot 0 active on ocean and ship`);
+    if (budget.maxOceanLights === 1) {
+      assert.equal(oceanLights[1].w, 0, `${preset}: ocean slot 1 capped to 0`);
+      assert.equal(shipLights[1].w, 0, `${preset}: ship slot 1 capped to 0`);
+    } else {
+      assert.ok(oceanLights[1].w > 0, `${preset}: ocean slot 1 active`);
+      assert.ok(shipLights[1].w > 0, `${preset}: ship slot 1 active`);
+    }
+  }
+});
+
+test('GPU_OCEAN_GRID_TIERS and GPU_STAGE_BUDGETS share SSOT ocean triangle budget', () => {
+  assert.equal(GPU_OCEAN_GRID_TIERS.MOBILE.tris, 56 * 72 * 2);
+  assert.equal(GPU_OCEAN_GRID_TIERS.MID.tris, 76 * 96 * 2);
+  assert.equal(GPU_OCEAN_GRID_TIERS.HIGH.tris, 96 * 120 * 2);
+  assert.equal(resolveOceanGridTier('MOBILE'), GPU_OCEAN_GRID_TIERS.MOBILE);
+  assert.equal(resolveOceanGridTier('PERFORMANCE'), GPU_OCEAN_GRID_TIERS.MID);
+  assert.equal(resolveOceanGridTier('BALANCED'), GPU_OCEAN_GRID_TIERS.MID);
+  assert.equal(resolveOceanGridTier('HIGH', { id: 'TBDR_MOBILE' }), GPU_OCEAN_GRID_TIERS.MID);
+  assert.equal(resolveOceanGridTier('HIGH'), GPU_OCEAN_GRID_TIERS.HIGH);
+  assert.equal(resolveOceanGridTier('ULTRA'), GPU_OCEAN_GRID_TIERS.HIGH);
+  assert.equal(resolveOceanGridTier(''), GPU_OCEAN_GRID_TIERS.HIGH);
+
+  for (const stage of ['S1_CORRIDOR', 'S1_BOSS', 'S2_CANYON', 'S2_BOSS']) {
+    assert.equal(GPU_STAGE_BUDGETS[stage].maxTris, 25000 + GPU_OCEAN_GRID_TIERS.HIGH.tris);
+  }
+  assert.equal(GPU_STAGE_BUDGETS.S3_BOSS.maxTris, 40000 + GPU_OCEAN_GRID_TIERS.HIGH.tris);
+  assert.equal(GPU_STAGE_BUDGETS.S3_AMAZON.maxTris, 130000);
 });

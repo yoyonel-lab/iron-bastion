@@ -168,25 +168,7 @@
     <link rel="modulepreload" href="./src/ui/uiShell.js" />
     <link rel="modulepreload" href="./src/ui/versionBadge.js" />
     <link rel="modulepreload" href="./src/ui/viewport.js" />
-    <script>
-      window.__THREE_SOURCE__ = './vendor/three/';
-      (function prefetchBootAssets() {
-        window.__GI_PREBAKED_PROMISE__ = fetch('assets/gi/sectors.gi.bin')
-          .then((r) => (r.ok ? r.arrayBuffer() : null))
-          .catch(() => null);
-        const params = new URLSearchParams(window.location.search);
-        if (!params.get('replay') && params.get('capture') !== '1' && params.get('noattract') !== '1') {
-          window.__CAMPAIGN_REPLAY_PROMISE__ = fetch('replays/campaign.ibr2')
-            .then((r) => (r.ok ? r.arrayBuffer() : null))
-            .catch(() => null);
-        }
-        const gf = document.createElement('link');
-        gf.rel = 'stylesheet';
-        gf.href =
-          'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap';
-        document.head.appendChild(gf);
-      })();
-    </script>
+    <script type="module" src="src/app/bootPrefetch.js"></script>
     <style>
       #splash-screen {
         position: fixed;
@@ -274,6 +256,13 @@
         font-size: 10px;
         letter-spacing: 0.08em;
         color: rgba(146, 171, 201, 0.72);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #splash-screen,
+        #splash-bar-fill {
+          transition: none !important;
+          animation: none !important;
+        }
       }
     </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />

@@ -236,7 +236,16 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
     '301|https://2026-pydbsrt.fr/api/dashboard.php',
     `Expected HTTPS 301 redirect on /api/dashboard.php, got ${httpsCheck}`
   );
-  console.log('✔ Apache .htaccess isolation & /api/ HTTPS redirect PASS');
+  const indexRes = await fetch(`${baseUrl}/index.html`);
+  assert.equal(indexRes.status, 200);
+  const indexCsp = indexRes.headers.get('content-security-policy') || '';
+  const indexScriptSrc = indexCsp.match(/script-src\s+([^;]+)/i)?.[1] || '';
+  assert.ok(indexScriptSrc.includes("'self'"), `Expected script-src 'self' on /index.html, got: ${indexCsp}`);
+  assert.ok(
+    !indexScriptSrc.includes('unsafe-inline'),
+    `Game /index.html script-src must forbid unsafe-inline: ${indexCsp}`
+  );
+  console.log('✔ Apache .htaccess isolation, strict game CSP & /api/ HTTPS redirect PASS');
 }
 
 async function postTelemetry(baseUrl, body, headers = {}) {
@@ -590,7 +599,13 @@ async function assertLiveBrowserDockerSqliteE2E(baseUrl, token, containerName, s
   await waitFrames(s.call, 4);
   await s.evalJS('window.dispatchEvent(new Event("pagehide"))');
   await new Promise((r) => setTimeout(r, 450));
+  const gameErrors = [...s.errors];
   await s.close();
+  assert.equal(
+    gameErrors.length,
+    0,
+    `Expected 0 console/CSP errors on /index.html, got: ${gameErrors.join(' | ')}`
+  );
 
   const json = await (
     await fetch(`${baseUrl}/api/dashboard.php?format=json&ref=docker_e2e`, {

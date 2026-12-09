@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode } from '../core/settings.js';
+import { resolveOceanGridTier } from '../core/gpuBudgets.js';
 import { AMAZON_RIVER_SPEC } from '../core/waterSurface.js';
 import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
@@ -169,16 +170,6 @@ function buildCloudNoiseTexture(size = 512) {
   return tex;
 }
 
-function resolveOceanSwellTier(preset = 'HIGH', gpuProfile = null) {
-  const tier = String(preset || 'HIGH').toUpperCase();
-  if (tier === 'MOBILE') return { key: 'MOBILE', segX: 56, segZ: 72 };
-  const isTbdrMobile = gpuProfile?.id === 'TBDR_MOBILE';
-  if (isTbdrMobile || tier === 'PERFORMANCE' || tier === 'BALANCED') {
-    return { key: 'MID', segX: 76, segZ: 96 };
-  }
-  return { key: 'HIGH', segX: 96, segZ: 120 };
-}
-
 /**
  * Builds a corridor-dense non-uniform ocean BufferGeometry (`920 x 920 m`, XY plane rotated
  * `-PI/2` on X at `(0, 0, -60)` -> world `X in [-460..460]`, `Z in [-520..400]`).
@@ -187,7 +178,7 @@ function resolveOceanSwellTier(preset = 'HIGH', gpuProfile = null) {
  * Caps TBDR mobile GPUs (`gpuProfile.id === 'TBDR_MOBILE'`) to `76x96` (`-37%` ocean tris on HIGH/ULTRA).
  */
 export function buildOceanSurfaceGeometry(preset = 'HIGH', gpuProfile = null) {
-  const { key: tierKey, segX, segZ } = resolveOceanSwellTier(preset, gpuProfile);
+  const { key: tierKey, segX, segZ } = resolveOceanGridTier(preset, gpuProfile);
 
   const cols = segX + 1;
   const rows = segZ + 1;
@@ -264,7 +255,7 @@ export function buildOceanSurfaceGeometry(preset = 'HIGH', gpuProfile = null) {
 /** Swaps `oceanMesh.geometry` cleanly when quality preset tier changes (0 churn on same tier). */
 export function syncOceanMeshDetail(oceanMesh, preset = 'HIGH', gpuProfile = null) {
   if (!oceanMesh?.geometry) return false;
-  const { key: targetTier } = resolveOceanSwellTier(preset, gpuProfile);
+  const { key: targetTier } = resolveOceanGridTier(preset, gpuProfile);
   if (oceanMesh.geometry.userData?.swellTier === targetTier) return false;
   const prevGeo = oceanMesh.geometry;
   oceanMesh.geometry = buildOceanSurfaceGeometry(preset, gpuProfile);

@@ -6,7 +6,29 @@ const MODULEPRELOAD_RE = /\s*<link\s+rel="modulepreload"[^>]*\/>/g;
 const DEV_STYLES_RE =
   /[ \t]*<link\s+rel="stylesheet"\s+href="styles\/tokens\.css"\s*\/>\s*<link\s+rel="stylesheet"\s+href="styles\/components\.css"\s*\/>\s*<link\s+rel="stylesheet"\s+href="styles\/main\.css"\s*\/>/;
 const MAIN_SCRIPT_RE = /<script\s+type="module"\s+src="src\/main\.js"><\/script>/;
+const BOOT_PREFETCH_SCRIPT_RE = /<script\s+type="module"\s+src="src\/app\/bootPrefetch\.js"><\/script>/;
 const BGM_INLINE_MODULE_RE = /<script\s+type="module">([\s\S]*?)<\/script>/;
+const CSP_HEADER_RE = /(Header\s+always\s+set\s+Content-Security-Policy\s+")([^"]+)(")/g;
+const SCRIPT_SRC_DIRECTIVE_RE = /(script-src\s+[^;]+)/;
+const CSP_SHA256_TOKEN_RE = /\s+'sha256-[A-Za-z0-9+/=]+'/g;
+
+export function computeScriptSha256(scriptBody) {
+  return `sha256-${crypto.createHash('sha256').update(scriptBody, 'utf8').digest('base64')}`;
+}
+
+/** Extracts the `script-src` directive value from an Apache `Content-Security-Policy` header block. */
+export function extractHtaccessScriptSrc(htaccess) {
+  const cspHeader = htaccess.match(/Header\s+always\s+set\s+Content-Security-Policy\s+"([^"]+)"/)?.[1] || '';
+  return (cspHeader.match(SCRIPT_SRC_DIRECTIVE_RE)?.[1] || '').replace(/^script-src\s+/, '').trim();
+}
+
+/** Strips dev-only importmap SHA-256 hashes from `script-src` for production `dist/.htaccess` (`script-src 'self'`). */
+export function hardenProdHtaccess(htaccess) {
+  return htaccess.replace(CSP_HEADER_RE, (_m, pre, policy, post) => {
+    const hardened = policy.replace(SCRIPT_SRC_DIRECTIVE_RE, (dir) => dir.replace(CSP_SHA256_TOKEN_RE, ''));
+    return `${pre}${hardened}${post}`;
+  });
+}
 
 export function contentHash(buf, len = 8) {
   return crypto.createHash('sha256').update(buf).digest('hex').slice(0, len);
@@ -38,7 +60,7 @@ export function minifyCss(css) {
   return minified.replace(/__CSS_STR_(\d+)__/g, (_m, i) => preserved[Number(i)]);
 }
 
-export function rewriteIndexHtml(html, { mainFile, preloadFiles = [], cssFile }) {
+export function rewriteIndexHtml(html, { mainFile, preloadFiles = [], cssFile, bootPrefetchFile = null }) {
   let out = html.replace(IMPORTMAP_RE, '').replace(MODULEPRELOAD_RE, '');
 
   const preloadTags = preloadFiles.map((file) => `    <link rel="modulepreload" href="./${file}" />`).join('\n');
@@ -51,6 +73,13 @@ export function rewriteIndexHtml(html, { mainFile, preloadFiles = [], cssFile })
     throw new Error('Could not locate dev stylesheet links in index.html');
   }
   out = out.replace(DEV_STYLES_RE, `    <link rel="stylesheet" href="./${cssFile}" />`);
+
+  if (bootPrefetchFile) {
+    if (!BOOT_PREFETCH_SCRIPT_RE.test(out)) {
+      throw new Error('Could not locate <script type="module" src="src/app/bootPrefetch.js"> in index.html');
+    }
+    out = out.replace(BOOT_PREFETCH_SCRIPT_RE, `<script type="module" src="./${bootPrefetchFile}"></script>`);
+  }
 
   if (!MAIN_SCRIPT_RE.test(out)) {
     throw new Error('Could not locate <script type="module" src="src/main.js"> in index.html');
