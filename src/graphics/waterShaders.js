@@ -32,8 +32,14 @@ export function syncWaterSwellSettings(settings = null) {
 }
 
 /**
+ * Exact common period multiple of the 4 Gerstner angular speeds (`37, 47, 65, 79 * 0.05 rad/s` ->
+ * base period `40 * PI` s), preventing any surface phase jump on float32 wrap (~2h47 at 1x speed).
+ */
+export const WATER_SWELL_TIME_WRAP = 40 * Math.PI * 80;
+
+/**
  * Integrates smooth phase-continuous swell time (`dt * speedMul`), preventing phase jumps when
- * dragging the `WAVE SPEED` slider live and wrapping cleanly to preserve float32 precision.
+ * dragging the `WAVE SPEED` slider live and wrapping cleanly at an exact common wave period.
  */
 export function advanceWaterSwellTime(dt, speedOrSettings = 1.0) {
   const rawSpd =
@@ -41,7 +47,7 @@ export function advanceWaterSwellTime(dt, speedOrSettings = 1.0) {
   const spd = Number.isFinite(Number(rawSpd)) ? Math.max(0, Math.min(2.0, Number(rawSpd))) : 1.0;
   const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
   const next = SHARED_WATER_UNIFORMS.uSwellTime.value + safeDt * spd;
-  SHARED_WATER_UNIFORMS.uSwellTime.value = next > 10000 ? next % 10000 : next;
+  SHARED_WATER_UNIFORMS.uSwellTime.value = next >= WATER_SWELL_TIME_WRAP ? next % WATER_SWELL_TIME_WRAP : next;
   return SHARED_WATER_UNIFORMS.uSwellTime.value;
 }
 

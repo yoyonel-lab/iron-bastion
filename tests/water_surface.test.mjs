@@ -24,6 +24,7 @@ import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import {
   SHARED_WATER_UNIFORMS,
   WATER_SWELL_GLSL,
+  WATER_SWELL_TIME_WRAP,
   advanceWaterSwellTime,
   syncWaterShaderUniforms,
   syncWaterSwellSettings,
@@ -954,9 +955,23 @@ test('Gerstner water swell SSOT: S1 ocean & S2 rapids match analytical slopes, f
   syncWaterSwellSettings(null);
   assert.equal(SHARED_WATER_UNIFORMS.uSwellHeight.value, 1.0);
   assert.equal(SHARED_WATER_UNIFORMS.uSwellFoam.value, 1.0);
-  SHARED_WATER_UNIFORMS.uSwellTime.value = 9999.95;
+  SHARED_WATER_UNIFORMS.uSwellTime.value = WATER_SWELL_TIME_WRAP - 0.05;
   const wrapped = advanceWaterSwellTime(0.1, 1.5);
   assert.ok(wrapped >= 0 && wrapped < 1.0);
+  // Regression lock (audit F1): wrapping at WATER_SWELL_TIME_WRAP (exact 40*PI*k common period)
+  // must produce zero Gerstner phase discontinuity across S1 ocean & S2 canyon rapids
+  for (const bMix of [0, 1]) {
+    const beforeWrap = sampleWaterSwell(4.2, -31.5, WATER_SWELL_TIME_WRAP, bMix, 0, -10, {}, 1.0);
+    const afterWrap = sampleWaterSwell(4.2, -31.5, 0, bMix, 0, -10, {}, 1.0);
+    assert.ok(
+      Math.abs(beforeWrap.dy - afterWrap.dy) < 1e-4,
+      `Expected phase-continuous wrap (biomeMix=${bMix}), got dy delta ${Math.abs(beforeWrap.dy - afterWrap.dy)}`
+    );
+    assert.ok(Math.abs(beforeWrap.dx - afterWrap.dx) < 1e-4);
+    assert.ok(Math.abs(beforeWrap.dz - afterWrap.dz) < 1e-4);
+    assert.ok(Math.abs(beforeWrap.slopeX - afterWrap.slopeX) < 1e-4);
+    assert.ok(Math.abs(beforeWrap.slopeZ - afterWrap.slopeZ) < 1e-4);
+  }
   const frozen = advanceWaterSwellTime(0, 1.5);
   assert.equal(frozen, wrapped);
   SHARED_WATER_UNIFORMS.uSwellTime.value = 0;
