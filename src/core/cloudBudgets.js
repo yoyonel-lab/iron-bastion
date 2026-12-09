@@ -125,7 +125,7 @@ export function resolveCloudBudget(settings, gpuProfile = null) {
 /** Resolves clamped global water-shadow multiplier (`0..1`), unifying solid, cloud, and wave-trough darkening on water. */
 export function resolveWaterShadowStrength(settings) {
   const raw = settings?.waterShadowStrength;
-  if (raw !== undefined && raw !== null && Number.isFinite(Number(raw))) {
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '' && Number.isFinite(Number(raw))) {
     return Math.max(
       OCEAN_CLOUD_SHADOW_SPEC.waterShadowMin,
       Math.min(OCEAN_CLOUD_SHADOW_SPEC.waterShadowMax, Number(raw))

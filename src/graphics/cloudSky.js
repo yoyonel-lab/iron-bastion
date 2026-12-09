@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudBudget } from '../core/cloudBudgets.js';
+import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudBudget, resolveWaterShadowStrength } from '../core/cloudBudgets.js';
 
 /**
  * 2.5D Dual-Layer Seamless 360-deg Photographic Cloud Sky System (`+0` DC, `+0` RT, `0` pop, `0` vibration).
@@ -280,6 +280,7 @@ export function createVolumetricCloudSystem({
     SHARED_CLOUD_UNIFORMS.uCloudMode.value = activeBudget.mode;
     const shadowStrength = activeBudget.oceanShadowStrength ?? 0.0;
     SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value = shadowStrength;
+    const waterShadowStrength = resolveWaterShadowStrength(cfg);
     stats.mode = activeBudget.mode;
     stats.label = activeBudget.label;
     stats.enabled = activeBudget.enabled;
@@ -287,6 +288,8 @@ export function createVolumetricCloudSystem({
     stats.anisotropy = resolveAniso(activeBudget);
     stats.vramEstimateBytes = activeBudget.vramEstimateBytes || 0;
     stats.oceanShadowStrength = shadowStrength;
+    stats.waterShadowStrength = waterShadowStrength;
+    stats.effectiveOceanShadowStrength = +(shadowStrength * waterShadowStrength).toFixed(3);
     if (activeBudget.enabled) {
       ensurePanoTexture(activeBudget.panoUrl);
     } else {

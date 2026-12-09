@@ -216,6 +216,23 @@ test('cloudSky debug view modes (0..3), splitPx, and recalibrated ocean shadow s
       resolveWaterShadowStrength({ waterShadowStrength: 'bad' }),
       OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault
     );
+    assert.equal(
+      resolveWaterShadowStrength({ waterShadowStrength: '' }),
+      OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault
+    );
+    assert.equal(
+      resolveWaterShadowStrength({ waterShadowStrength: '  ' }),
+      OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault
+    );
+
+    sys.syncSettings({ preset: 'HIGH', cloudMode: 2, waterShadowStrength: 0.6 });
+    assert.equal(sys.getStats().waterShadowStrength, 0.6);
+    assert.equal(
+      sys.getStats().effectiveOceanShadowStrength,
+      +(OCEAN_CLOUD_SHADOW_SPEC.defaultStrength * 0.6).toFixed(3)
+    );
+    sys.syncSettings({ preset: 'HIGH', cloudMode: 2, waterShadowStrength: 0 });
+    assert.equal(sys.getStats().effectiveOceanShadowStrength, 0);
 
     syncWaterSwellSettings({ waterShadowStrength: 0.0 });
     assert.equal(SHARED_WATER_UNIFORMS.uWaterShadowStrength.value, 0.0);

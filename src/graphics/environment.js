@@ -791,7 +791,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         float _waterSh = clamp(uWaterShadowStrength, 0.0, 1.0);
         float _oceanStaticRaw = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
         oceanSolidShadowCached = mix(1.0, _oceanStaticRaw, _waterSh);
-        float _oceanStaticSunVis = mix(1.0, evalDirectSunVisibility(_oceanStaticRaw), _waterSh);
+        float _oceanStaticSunVis = evalDirectSunVisibility(_oceanStaticRaw);
         oceanCloudCovCached = evalOceanCloudShadowCoverage(vOceanWorldPos, uScrollZ, uTime, uSunDir, uBiomeMix, uJungleMix);
         float _effCloudSh = uCloudShadowStrength * _waterSh;
         oceanCloudShadowCached = (_effCloudSh <= 0.001 || (uCloudDebug > 2.5 && gl_FragCoord.x < uCloudDebugSplitPx))
@@ -846,7 +846,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
           vec3 macroN = normalize(vec3(-vOceanSwellSlope.x * 1.55, 1.0, -vOceanSwellSlope.y * 1.55));
           float faceLight = clamp(dot(macroN, Lg) * 0.55 + 0.55, 0.76, 1.18);
           float troughShadeRaw = mix(0.79, 1.14, smoothstep(-0.44, 0.44, swellH)) * mix(1.0, faceLight, 0.50);
-          float troughShade = troughShadeRaw < 1.0 ? mix(1.0, troughShadeRaw, clamp(uWaterShadowStrength, 0.0, 1.0)) : troughShadeRaw;
+          float troughShade = troughShadeRaw < 1.0 ? mix(1.0, troughShadeRaw, _waterSh) : troughShadeRaw;
           baseWater *= mix(1.0, troughShade, swellActive);
           vec3 crestBodyTint = mix(vec3(0.014, 0.088, 0.110), vec3(0.055, 0.048, 0.022), uBiomeMix);
           baseWater += crestBodyTint * smoothstep(0.09, 0.46, swellH) * swellActive * oceanStaticShadowCached;
@@ -1102,7 +1102,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         if (uCloudDebug > 0.5 && uCloudDebug < 1.5) {
           gl_FragColor.rgb *= 0.35;
         } else if (uCloudDebug > 1.5 && uCloudDebug < 2.5) {
-          vec3 _cldShDbg = evalOceanCloudShadowDebugColor(oceanCloudCovCached, uCloudShadowStrength);
+          vec3 _cldShDbg = evalOceanCloudShadowDebugColor(oceanCloudCovCached, uCloudShadowStrength * _waterSh);
           gl_FragColor.rgb = mix(_cldShDbg, gl_FragColor.rgb, jungleLandMask);
         } else if (uCloudDebug > 2.5 && abs(gl_FragCoord.x - uCloudDebugSplitPx) < 1.5) {
           gl_FragColor.rgb = vec3(0.22, 0.85, 1.00);
