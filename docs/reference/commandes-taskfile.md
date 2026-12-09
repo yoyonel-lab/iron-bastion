@@ -12,6 +12,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task play:ao`                | Lancer le jeu directement en vue Debug Ambient Occlusion (`?aoDebug=1`, niveaux de gris purs)                                                 |
 | `task play:aa`                | Lancer le jeu en vue Debug Anti-Aliasing (`MODE=split\|edges\|spec`, défaut `split`, `?aaDebug=...`)                                          |
 | `task play:shadows`           | Lancer le jeu directement en vue Debug Ombres Statiques (`?shadowDebug=1`, masque d'ombres pur)                                               |
+| `task play:water-shadows`     | Lancer le replay campagne directement en vue Debug Ombres sur l'Eau (`?replay=replays/campaign.ibr2&analysis=0&shadowDebug=1`, niveaux de gris) |
 | `task play:water-reflections` | Lancer le jeu en vue Debug Buffer Réflexions Eau Planaires (`?waterReflDebug=1`)                                                              |
 | `task play:ship-reflections`  | Lancer le jeu en vue Debug Reflets Vaisseau (`MODE=1` Chrome, `2` +Croix 2D 6 faces, `3` défaut +Cube 3D englobant dans le monde)              |
 | `task play:clouds`            | Lancer le jeu en vue Debug Ciel & Ombres Nuages Océan (`MODE=1` Bandes+`±π`, `2` défaut Masque Ombres Océan, `3` Split A/B Legacy\|2.5D)       |

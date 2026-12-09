@@ -4,7 +4,12 @@ import { resolveSunMode } from '../core/settings.js';
 import { AMAZON_RIVER_SPEC } from '../core/waterSurface.js';
 import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
-import { syncWaterShaderUniforms } from './waterShaders.js';
+import {
+  SHARED_WATER_UNIFORMS,
+  syncWaterShaderUniforms,
+  syncWaterSwellSettings,
+  WATER_SWELL_GLSL,
+} from './waterShaders.js';
 import { SHARED_SPECULAR_AA_UNIFORMS, syncWaterlineUniforms } from './materials.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
 import { WATER_REFL_VERT_PARS, WATER_REFL_FRAG_PARS, bindWaterReflectionUniforms } from './waterReflections.js';
@@ -158,6 +163,123 @@ function buildCloudNoiseTexture(size = 512) {
   tex.needsUpdate = true;
   return tex;
 }
+
+function resolveOceanSwellTier(preset = 'HIGH', gpuProfile = null) {
+  const tier = String(preset || 'HIGH').toUpperCase();
+  if (tier === 'MOBILE') return { key: 'MOBILE', segX: 56, segZ: 72 };
+  const isTbdrMobile = gpuProfile?.id === 'TBDR_MOBILE';
+  if (isTbdrMobile || tier === 'PERFORMANCE' || tier === 'BALANCED') {
+    return { key: 'MID', segX: 76, segZ: 96 };
+  }
+  return { key: 'HIGH', segX: 96, segZ: 120 };
+}
+
+/**
+ * Builds a corridor-dense non-uniform ocean BufferGeometry (`920 x 920 m`, XY plane rotated
+ * `-PI/2` on X at `(0, 0, -60)` -> world `X in [-460..460]`, `Z in [-520..400]`).
+ * Concentrates ~50% of vertices in the active flight corridor (`~1.0–2.2 m` spacing) for smooth
+ * 3D Gerstner swells while smoothly stretching toward the horizon to keep GPU vertex cost minimal.
+ * Caps TBDR mobile GPUs (`gpuProfile.id === 'TBDR_MOBILE'`) to `76x96` (`-37%` ocean tris on HIGH/ULTRA).
+ */
+export function buildOceanSurfaceGeometry(preset = 'HIGH', gpuProfile = null) {
+  const { key: tierKey, segX, segZ } = resolveOceanSwellTier(preset, gpuProfile);
+
+  const cols = segX + 1;
+  const rows = segZ + 1;
+  const vertCount = cols * rows;
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+
+  // Non-uniform X spacing: dense across corridor |x| <= 95m, stretching to +-460m
+  const xs = new Float32Array(cols);
+  for (let ix = 0; ix < cols; ix++) {
+    const u = (ix / segX) * 2 - 1;
+    const au = Math.abs(u);
+    xs[ix] = 460 * Math.sign(u) * (0.14 * au + 0.86 * Math.pow(au, 2.6));
+  }
+
+  // Non-uniform local Y spacing (worldZ = -60 - localY): dense near world z in [-160..+50]
+  // Focus at localY = -20 (worldZ = -40), spanning exact [-460..+460]
+  const ys = new Float32Array(rows);
+  const focusY = -20;
+  for (let iz = 0; iz < rows; iz++) {
+    const v = (iz / segZ) * 2 - 1;
+    const av = Math.abs(v);
+    const span = v < 0 ? 460 + focusY : 460 - focusY;
+    ys[iz] = focusY + span * Math.sign(v) * (0.16 * av + 0.84 * Math.pow(av, 2.5));
+  }
+
+  let vi = 0;
+  for (let iz = 0; iz < rows; iz++) {
+    const py = ys[iz];
+    const vUv = (py + 460) / 920;
+    for (let ix = 0; ix < cols; ix++) {
+      const px = xs[ix];
+      positions[vi * 3] = px;
+      positions[vi * 3 + 1] = py;
+      positions[vi * 3 + 2] = 0;
+      normals[vi * 3 + 2] = 1;
+      uvs[vi * 2] = (px + 460) / 920;
+      uvs[vi * 2 + 1] = vUv;
+      vi++;
+    }
+  }
+
+  const indexCount = segX * segZ * 6;
+  const indices = vertCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
+  let ii = 0;
+  for (let iz = 0; iz < segZ; iz++) {
+    const rowA = iz * cols;
+    const rowB = rowA + cols;
+    for (let ix = 0; ix < segX; ix++) {
+      const a = rowA + ix;
+      const b = a + 1;
+      const c = rowB + ix;
+      const d = c + 1;
+      indices[ii++] = a;
+      indices[ii++] = b;
+      indices[ii++] = c;
+      indices[ii++] = b;
+      indices[ii++] = d;
+      indices[ii++] = c;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  geo.userData.swellTier = tierKey;
+  return geo;
+}
+
+/** Swaps `oceanMesh.geometry` cleanly when quality preset tier changes (0 churn on same tier). */
+export function syncOceanMeshDetail(oceanMesh, preset = 'HIGH', gpuProfile = null) {
+  if (!oceanMesh?.geometry) return false;
+  const { key: targetTier } = resolveOceanSwellTier(preset, gpuProfile);
+  if (oceanMesh.geometry.userData?.swellTier === targetTier) return false;
+  const prevGeo = oceanMesh.geometry;
+  oceanMesh.geometry = buildOceanSurfaceGeometry(preset, gpuProfile);
+  prevGeo.dispose?.();
+  return true;
+}
+
+/**
+ * Canonical SSOT solar disc & corona optics thresholds shared between `skyMat` GLSL and unit tests.
+ * Invariant: `radiusRad + aaMax << sqrt(2 * (1 - coronaMinDot))` so `sunDisc` is strictly 0 at the branch edge.
+ */
+export const SUN_OPTICS_SPEC = Object.freeze({
+  radiusRad: 0.0215,
+  coronaMinDot: 0.94,
+  horizonMinY: -0.02,
+  aaScale: 1.25,
+  aaMin: 0.0011,
+  aaMax: 0.02,
+  hdrCap: 3.4,
+});
 
 /**
  * Sets up the procedural Rayleigh/Mie + pre-baked Perlin-Billow sky dome,
@@ -381,11 +503,13 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
 
         // Physically motivated solar disc: Eddington/Hestroffer-Magnan spectral limb darkening,
         // fwidth() angular AA, tight double-lobe HG corona, and Beer-Lambert cloud transmittance.
-        // Disabled (uSunDiscScale=0) during PMREM IBL bake; capped <= 3.40 linear HDR for incandescent AgX core + localized 1.08 bloom.
-        if (uSunDiscScale > 0.001 && sunDot > 0.94 && y > -0.02) {
-          const float SUN_RADIUS = 0.0215;
-          float alpha = length(dir - uSunDir);
-          float aa = max(fwidth(alpha) * 1.25, 0.0011);
+        // Disabled (uSunDiscScale=0) during PMREM IBL bake; capped <= ${SUN_OPTICS_SPEC.hdrCap.toFixed(2)} linear HDR for incandescent AgX core + localized 1.08 bloom.
+        // Evaluate angular distance & fwidth() in UNIFORM control flow BEFORE the sunDot branch
+        // to eliminate GLSL ES 3.00 2x2-quad derivative UB (intermittent reddish dotted arc at sunDot == ${SUN_OPTICS_SPEC.coronaMinDot.toFixed(2)}).
+        float alpha = length(dir - uSunDir);
+        float aa = clamp(fwidth(alpha) * ${SUN_OPTICS_SPEC.aaScale.toFixed(2)}, ${SUN_OPTICS_SPEC.aaMin.toFixed(4)}, ${SUN_OPTICS_SPEC.aaMax.toFixed(4)});
+        if (uSunDiscScale > 0.001 && sunDot > ${SUN_OPTICS_SPEC.coronaMinDot.toFixed(2)} && y > ${SUN_OPTICS_SPEC.horizonMinY.toFixed(2)}) {
+          const float SUN_RADIUS = ${SUN_OPTICS_SPEC.radiusRad.toFixed(4)};
           float sunDisc = 1.0 - smoothstep(SUN_RADIUS - aa, SUN_RADIUS + aa, alpha);
           float rNorm = clamp(alpha / SUN_RADIUS, 0.0, 1.0);
           float mu = sqrt(max(0.0, 1.0 - rNorm * rNorm));
@@ -402,7 +526,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
           float horizonVis = smoothstep(-0.02, 0.03, y);
           sky += (sunTint * limbDark * (sunDisc * 2.95) + coronaTint * (corona * 0.72))
             * cloudTrans * horizonVis * uSunDiscScale;
-          sky = min(sky, vec3(3.40));
+          sky = min(sky, vec3(${SUN_OPTICS_SPEC.hdrCap.toFixed(2)}));
         }
 
         if (y > -0.04 && y < 0.29) {
@@ -509,11 +633,17 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
   const hemiLight = new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.55);
   scene.add(hemiLight);
 
+  syncWaterSwellSettings(settings);
   const oceanUniforms = {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
+    uSwellFoam: SHARED_WATER_UNIFORMS.uSwellFoam,
     uSunDir: { value: SUN_DIR.clone() },
     uWaveNorm: { value: textures.oceanNormalMap },
+    uFoamTex: { value: textures?.oceanFoamMap || textures?.oceanNormalMap || null },
+    uWaterQuality: { value: settings?.preset === 'MOBILE' || settings?.preset === 'PERFORMANCE' ? 0.0 : 1.0 },
     uBiomeMix: { value: 0 },
     uJungleMix: { value: 0 },
   };
@@ -531,8 +661,13 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
     shader.uniforms.uScrollZ = oceanUniforms.uScrollZ;
+    shader.uniforms.uSwellTime = oceanUniforms.uSwellTime;
+    shader.uniforms.uSwellHeight = oceanUniforms.uSwellHeight;
+    shader.uniforms.uSwellFoam = oceanUniforms.uSwellFoam;
     shader.uniforms.uSunDir = oceanUniforms.uSunDir;
     shader.uniforms.uWaveNorm = oceanUniforms.uWaveNorm;
+    shader.uniforms.uFoamTex = oceanUniforms.uFoamTex;
+    shader.uniforms.uWaterQuality = oceanUniforms.uWaterQuality;
     shader.uniforms.uBiomeMix = oceanUniforms.uBiomeMix;
     shader.uniforms.uJungleMix = oceanUniforms.uJungleMix;
     shader.uniforms.uSpecularAA = SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA;
@@ -545,12 +680,44 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     bindOceanCloudShadowUniforms(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vOceanWorldPos;\n${WATER_REFL_VERT_PARS}`)
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uScrollZ;
+        uniform float uSwellTime;
+        uniform float uSwellHeight;
+        uniform float uBiomeMix;
+        uniform float uJungleMix;
+        varying vec3 vOceanWorldPos;
+        varying vec2 vOceanSwellSlope;
+        varying vec2 vOceanSwellMeta;
+        ${WATER_REFL_VERT_PARS}
+        ${WATER_SWELL_GLSL}`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec3 _oceanBaseWp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        WaterSwellSample _oceanSwell = evalWaterSwell(
+          _oceanBaseWp.x,
+          _oceanBaseWp.z,
+          uScrollZ,
+          uSwellTime,
+          uBiomeMix,
+          uJungleMix,
+          uSwellHeight
+        );
+        // oceanMesh lies in local XY rotated -PI/2 around X -> local (dx, -dz, dy) maps to world (dx, dy, dz)
+        transformed += vec3(_oceanSwell.offset.x, -_oceanSwell.offset.z, _oceanSwell.offset.y);
+        vOceanSwellSlope = _oceanSwell.slope;
+        vOceanSwellMeta = vec2(_oceanSwell.offset.y, _oceanSwell.crest);`
+      )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
         vOceanWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vOceanReflClip = uWaterReflMatrix * vec4(vOceanWorldPos, 1.0);`
+        // Anchor planar reflection projection softly to mean water plane to prevent obstacle-base tearing
+        vOceanReflClip = uWaterReflMatrix * vec4(_oceanBaseWp.x, _oceanBaseWp.y + _oceanSwell.offset.y * 0.25, _oceanBaseWp.z, 1.0);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -559,14 +726,21 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         `#include <common>
         uniform float uTime;
         uniform float uScrollZ;
+        uniform float uSwellTime;
+        uniform float uSwellHeight;
+        uniform float uSwellFoam;
         uniform vec3 uSunDir;
         uniform sampler2D uWaveNorm;
+        uniform sampler2D uFoamTex;
+        uniform float uWaterQuality;
         uniform float uBiomeMix;
         uniform float uJungleMix;
         uniform float uSpecularAA;
         uniform float uSpecularAaDebug;
         uniform float uSpecularAaSplitPx;
         varying vec3 vOceanWorldPos;
+        varying vec2 vOceanSwellSlope;
+        varying vec2 vOceanSwellMeta;
         vec3 wnCachedOcean;
         float oceanStaticShadowCached;
         float oceanCloudCovCached;
@@ -578,13 +752,16 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         ${OCEAN_CLOUD_SHADOW_FRAG_PARS}
         vec3 getOceanWorldNormal() {
           float zWorld = vOceanWorldPos.z - uScrollZ;
-          vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uTime * 0.035, zWorld * 0.042 - uTime * 0.055);
-          vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uTime * 0.028, zWorld * 0.068 + uTime * 0.042);
+          vec2 uvA = vec2(vOceanWorldPos.x * 0.042 + uSwellTime * 0.035, zWorld * 0.042 - uSwellTime * 0.055);
+          vec2 uvB = vec2(vOceanWorldPos.x * -0.068 - uSwellTime * 0.028, zWorld * 0.068 + uSwellTime * 0.042);
           vec3 nA = texture2D(uWaveNorm, uvA).xyz * 2.0 - 1.0;
           vec3 nB = texture2D(uWaveNorm, uvB).xyz * 2.0 - 1.0;
-          float waveAmp = mix(0.48, 0.20, uJungleMix);
+          float waveAmp = mix(0.46, 0.20, uJungleMix);
           vec2 rpSlope = evalWaterRipplesSlope(vOceanWorldPos.x, zWorld);
-          return normalize(vec3((nA.x + nB.x) * waveAmp + rpSlope.x, 1.0, (nA.y + nB.y) * waveAmp + rpSlope.y));
+          // Macro Gerstner surface normal (-dH/dx, 1, -dH/dz) layered with micro-capillary ripples
+          float macroGain = mix(1.55, 1.35, uBiomeMix) * (1.0 - uJungleMix);
+          vec2 macroSlope = -vOceanSwellSlope * macroGain;
+          return normalize(vec3((nA.x + nB.x) * waveAmp + macroSlope.x + rpSlope.x, 1.0, (nA.y + nB.y) * waveAmp + macroSlope.y + rpSlope.y));
         }`
       )
       .replace(
@@ -649,9 +826,23 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         float physFresnel = evalWaterFresnel(ndotv, waterRough);
         WaterPlanarSample planarRefl = evalWaterPlanarReflection(wnGlint, camHeightAboveWater, uBiomeMix, uJungleMix);
         vec3 waveSss = evalWaterWaveSss(wnGlint, Vg, Lg, uBiomeMix, uJungleMix, oceanStaticShadowCached);
+        float swellH = vOceanSwellMeta.x;
+        float swellCrest = vOceanSwellMeta.y;
+        float swellActive = clamp(1.0 - uJungleMix, 0.0, 1.0) * clamp(uSwellHeight, 0.0, 1.0);
+        // Amplify aquamarine crest translucency on physically elevated Gerstner ridges (S1/S2 only)
+        waveSss *= (1.0 + smoothstep(0.05, 0.42, swellH) * 0.82 * swellActive);
         vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
         vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.56, 1.0, oceanStaticShadowCached);
         vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
+        if (swellActive > 0.001) {
+          // Physically grounded trough darkening, wave-face directional relief & crest body scatter
+          vec3 macroN = normalize(vec3(-vOceanSwellSlope.x * 1.55, 1.0, -vOceanSwellSlope.y * 1.55));
+          float faceLight = clamp(dot(macroN, Lg) * 0.55 + 0.55, 0.76, 1.18);
+          float troughShade = mix(0.79, 1.14, smoothstep(-0.44, 0.44, swellH)) * mix(1.0, faceLight, 0.50);
+          baseWater *= mix(1.0, troughShade, swellActive);
+          vec3 crestBodyTint = mix(vec3(0.014, 0.088, 0.110), vec3(0.055, 0.048, 0.022), uBiomeMix);
+          baseWater += crestBodyTint * smoothstep(0.09, 0.46, swellH) * swellActive * oceanStaticShadowCached;
+        }
         if (planarRefl.edge > 0.001) {
           float oceanReflW = evalWaterPlanarWeight(physFresnel, waterCoherence, wnGlint, uBiomeMix, planarRefl);
           vec3 reflTinted = planarRefl.rgb * mix(vec3(0.84, 0.93, 1.00), vec3(0.86, 0.76, 0.64), uBiomeMix)
@@ -659,6 +850,161 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
           baseWater = mix(baseWater, reflTinted, oceanReflW);
         }
         baseWater *= mix(0.62, 1.0, oceanCloudShadowCached);
+        if (swellActive > 0.001 && uSwellFoam > 0.004) {
+          // Beaufort 4 Monahan Stage A/B marine whitecaps ("moutons") — 0 extra textures, 2 taps on uFoamTex:
+          // - Water-anchored in (x, zW) with gentle wind-current drift (~0.30 m/s), NEVER surfing wave phase speed.
+          // - Asynchronous per-site lifecycle (9-14s): abrupt Stage A breaking lip (~2.5-3.2s) -> lingering Stage B
+          //   surfactant-stabilized foam raft + localized turquoise bubble plume dissolving slowly (~5-7s).
+          // - Uniform-flow dFdx/dFdy + textureGrad (zero GLSL ES 3.0 UB), mod-1 UV scroll wrap (fp32-safe > 100km),
+          //   FMA hash42 (0 sin()), and per-site early-out skipping ~80-96% of fragment ALU on Mali-G610.
+          const float WC_TWO_PI = 6.2831853;
+          const float WC_FADE_NEAR = 75.0;
+          const float WC_FADE_FAR = 185.0;
+          const vec2 WC_WIND_DIR = vec2(0.24, 0.9708);
+          const vec2 WC_CREST_DIR = vec2(-WC_WIND_DIR.y, WC_WIND_DIR.x);
+          const float WC_DRIFT_SPEED = 0.30;
+          const vec2 WC_CELL_SIZE = vec2(11.0, 10.5);
+          const vec2 WC_LANG_SCALE = vec2(0.11, 0.018);
+          const vec2 WC_FROTH_SCALE = vec2(0.44, 0.52);
+          const vec2 WC_MEANDER_FREQ = vec2(0.022, 0.055);
+
+          float wcDist = 1.0 - smoothstep(WC_FADE_NEAR, WC_FADE_FAR, _oceanFragDist);
+          vec2 localWf = vec2(dot(vOceanWorldPos.xz, WC_CREST_DIR), dot(vOceanWorldPos.xz, WC_WIND_DIR));
+          vec2 dWfX = dFdx(localWf);
+          vec2 dWfY = dFdy(localWf);
+          if (wcDist > 0.004) {
+            float zW = vOceanWorldPos.z - uScrollZ;
+            // Water-body frame drifting gently with wind-driven surface current (WC_DRIFT_SPEED)
+            float pAlong = dot(vec2(vOceanWorldPos.x, zW), WC_WIND_DIR) - uSwellTime * WC_DRIFT_SPEED;
+            float pCross = dot(vec2(vOceanWorldPos.x, zW), WC_CREST_DIR);
+            float slopeAlong = dot(vOceanSwellSlope, WC_WIND_DIR);
+            float slopeCross = dot(vOceanSwellSlope, WC_CREST_DIR);
+
+            // Tap 1: sparse sweeping Langmuir ribbons + wrapped organic warp (mod-1 scroll prevents >100km quantization)
+            float meanderPh = mod(dot(localWf, WC_MEANDER_FREQ), WC_TWO_PI)
+              - mod(uScrollZ * dot(vec2(WC_CREST_DIR.y, WC_WIND_DIR.y), WC_MEANDER_FREQ) + uSwellTime * (WC_DRIFT_SPEED * WC_MEANDER_FREQ.y), WC_TWO_PI);
+            float meander = sin(meanderPh) * 0.24;
+            vec2 langScrollOff = vec2(
+              fract(uScrollZ * (WC_CREST_DIR.y * WC_LANG_SCALE.x)),
+              fract(uScrollZ * (WC_WIND_DIR.y * WC_LANG_SCALE.y) + uSwellTime * (WC_DRIFT_SPEED * WC_LANG_SCALE.y))
+            );
+            vec2 langUv = vec2(
+              localWf.x * WC_LANG_SCALE.x - langScrollOff.x + meander + slopeCross * 0.26,
+              localWf.y * WC_LANG_SCALE.y - langScrollOff.y + slopeAlong * 0.07
+            );
+            // Tap 2: crisp aerated froth & fine cellular lace hugging per-pixel ripples (mod-1 scroll wrap)
+            vec2 frothScrollOff = vec2(
+              fract(uScrollZ * (WC_CREST_DIR.y * WC_FROTH_SCALE.x)),
+              fract(uScrollZ * (WC_WIND_DIR.y * WC_FROTH_SCALE.y) + uSwellTime * (WC_DRIFT_SPEED * WC_FROTH_SCALE.y + 0.012))
+            );
+            vec2 frothUv = vec2(
+              localWf.x * WC_FROTH_SCALE.x - frothScrollOff.x + wnGlint.x * 0.14,
+              localWf.y * WC_FROTH_SCALE.y - frothScrollOff.y + wnGlint.z * 0.14
+            );
+            vec4 fLang = textureGrad(uFoamTex, langUv, dWfX * WC_LANG_SCALE, dWfY * WC_LANG_SCALE);
+            vec4 fFroth = textureGrad(uFoamTex, frothUv, dWfX * WC_FROTH_SCALE, dWfY * WC_FROTH_SCALE);
+
+            float foamQual = mix(0.78, 1.0, uWaterQuality) * uSwellFoam;
+
+            // Water-anchored sparse whitecap sites (WC_CELL_SIZE cells) — pure FMA hash42 (0 sin() SFU ops)
+            vec2 cellUv = vec2(pCross, pAlong) / WC_CELL_SIZE;
+            vec2 cid = floor(cellUv);
+            vec2 cf = fract(cellUv);
+            vec2 cidMod = mod(cid, 256.0);
+            vec4 p4 = fract(cidMod.xyxy * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+            p4 += dot(p4, p4.wzxy + 33.33);
+            vec4 h4v = fract((p4.xxyz + p4.yzzw) * p4.zywx);
+            float h1 = h4v.x;
+            float h2 = h4v.y;
+            float h3 = h4v.z;
+            float h4 = h4v.w;
+
+            // Sporadic Beaufort 4 site activation (~82% S1, ~92% S2 rapids) & asynchronous 9-14s lifecycle
+            float siteOn = step(mix(0.18, 0.08, uBiomeMix), h1);
+            float period = 9.0 + h3 * 5.0;
+            float cycle = fract(uSwellTime / period + h4);
+            // Stage A: crisp breaking crest burst (~2.5-3.2s) | Stage B: stationary surfactant foam decay (~5-7s)
+            float stageA = siteOn * smoothstep(0.0, 0.055, cycle) * (1.0 - smoothstep(0.14, 0.30, cycle));
+            float decayT = clamp(1.0 - smoothstep(0.14, 0.68, cycle), 0.0, 1.0);
+            float stageB = siteOn * smoothstep(0.03, 0.11, cycle) * decayT * (0.65 + 0.35 * decayT);
+
+            // Ragged windswept crescent ridge (elongated 4:1 along crest, NEVER a round oval/polka-dot)
+            vec2 center = vec2(0.26 + h1 * 0.48, 0.26 + h2 * 0.48);
+            vec2 dM = (cf - center) * WC_CELL_SIZE;
+            float ageSpread = 1.0 + smoothstep(0.10, 0.65, cycle) * 0.28;
+            float wRad = (1.85 + h3 * 1.15) * ageSpread;
+            float activeLip = 0.0;
+            float decayRaft = 0.0;
+            // Tight per-site early-out skips ~80% of ocean pixels before trig/sqrt/plume ALU
+            if ((stageA + stageB) > 0.004 && abs(dM.x) < (wRad * 1.35 + 1.1) && dM.y < 1.35 && dM.y > (-(1.85 + h4 * 1.1) * ageSpread - 1.1)) {
+              stageA *= mix(0.74, 1.22, smoothstep(-0.20, 0.30, swellH));
+              // Sinuous wave-ridge arch + strong per-pixel normal & FBM boundary carving
+              float ridgeArch = sin(dM.x * 0.75 + h2 * WC_TWO_PI) * 0.34 - (dM.x * dM.x) * 0.045;
+              float curveY = dM.y + ridgeArch + (fFroth.b - 0.5) * 1.15 + wnGlint.z * 0.55;
+              float warpX = dM.x + (fLang.b - 0.5) * 1.10 + wnGlint.x * 0.45;
+              // Razor-thin steep breaking front (curveY > 0), ragged wind-pulled foam tail behind (curveY < 0)
+              float lRad = ((curveY > 0.0) ? (0.28 + h4 * 0.16) : (1.10 + h4 * 0.72)) * ageSpread;
+              // Heavy organic FBM erosion destroys any elliptical silhouette completely
+              float organicCarve = (0.52 - fFroth.b) * 0.85 + (0.50 - fLang.b) * 0.62 + (0.50 - fFroth.g) * 0.42;
+              float shapeD = length(vec2(warpX / wRad, curveY / lRad)) + organicCarve;
+              // Smooth cell-edge fade guarantees zero hard seam at max spread/erosion
+              vec2 edgeDist = min(cf, 1.0 - cf);
+              float edgeGuard = smoothstep(0.0, 0.07, min(edgeDist.x, edgeDist.y));
+
+              // Narrow ragged Stage A breaking crest + wind-torn Stage B trailing foam wake & turquoise plume
+              float lipFoot = (1.0 - smoothstep(0.18, 0.78, shapeD + max(-curveY, 0.0) * 0.58)) * edgeGuard;
+              float raftFoot = (1.0 - smoothstep(0.24, 0.96, shapeD)) * edgeGuard;
+              float plumeFoot = (1.0 - smoothstep(0.18, 1.15, shapeD - 0.10)) * edgeGuard;
+
+              // Zone 1: organic sub-surface aerated turquoise bubble cloud trailing behind the breaking crest
+              float plumeMask = clamp(
+                (stageA * 0.80 + stageB * 0.96) * plumeFoot * smoothstep(0.18, 0.78, fFroth.b * 0.65 + fLang.b * 0.45)
+                * wcDist * swellActive * foamQual,
+                0.0,
+                0.74
+              );
+              vec3 aquaPlumeCol = mix(vec3(0.09, 0.50, 0.60), vec3(0.56, 0.43, 0.26), uBiomeMix)
+                * mix(0.52, 1.14, oceanStaticShadowCached)
+                * (0.88 + 0.32 * smoothstep(0.0, 0.40, swellH));
+              baseWater = mix(baseWater, aquaPlumeCol, plumeMask * mix(0.68, 0.46, uBiomeMix));
+
+              // Zone 2: Stage A dense bubbly breaking lip + Stage B thinning wind-stretched lacy foam raft
+              float lipTex = mix(smoothstep(0.24, 0.72, fFroth.g * 0.74 + fFroth.r * 0.34), 1.0, lipFoot * 0.34);
+              activeLip = stageA * lipFoot * lipTex * mix(0.95, 0.80, uBiomeMix);
+              // Stage B thins progressively into lacy wind-stretched foam filaments as it dissolves in place
+              float decayThin = mix(0.24, 0.52, smoothstep(0.12, 0.64, cycle));
+              float raftTex = smoothstep(decayThin, decayThin + 0.34, fFroth.g * 0.54 + fFroth.r * 0.46 + fLang.r * 0.22);
+              decayRaft = stageB * raftFoot * raftTex * mix(0.74, 0.68, uBiomeMix);
+            }
+
+            // Zone 3: subtle Beaufort 4 Langmuir windrow wisps (gentle curved wind filaments, never a carpet)
+            float wispBand = smoothstep(0.50, 0.84, fLang.b * 0.74 + fLang.g * 0.30);
+            float wispLace = smoothstep(0.40, 0.78, fLang.r * 0.62 + fFroth.r * 0.38);
+            float windrowFoam = wispBand * wispLace * mix(0.42, 1.0, smoothstep(-0.20, 0.32, swellH))
+              * mix(0.30, 0.32, uBiomeMix);
+
+            float wcMask = clamp((activeLip + decayRaft + windrowFoam) * wcDist * swellActive * foamQual, 0.0, 0.90);
+            if (wcMask > 0.004) {
+              // 3D volumetric sun/shadow foam lighting evaluated ONLY on foamy fragments (~2-5% of ocean)
+              vec3 foamN = normalize(vec3(
+                -vOceanSwellSlope.x * 1.4 + wnGlint.x * 0.45,
+                1.0,
+                -vOceanSwellSlope.y * 1.4 + wnGlint.z * 0.45
+              ));
+              float foamSun = clamp(dot(foamN, Lg) * 0.62 + 0.42 + (fFroth.g - 0.50) * 0.28, 0.24, 1.12);
+              vec3 foamShadowTint = mix(vec3(0.48, 0.66, 0.78), vec3(0.62, 0.54, 0.44), uBiomeMix);
+              vec3 foamLitTint = mix(vec3(0.98, 1.01, 1.03), vec3(0.96, 0.91, 0.81), uBiomeMix);
+              vec3 foamCol = mix(foamShadowTint, foamLitTint, smoothstep(0.32, 0.96, foamSun * oceanStaticShadowCached));
+              vec3 thinLaceTint = mix(vec3(0.70, 0.89, 0.96), vec3(0.84, 0.77, 0.66), uBiomeMix)
+                * mix(0.55, 1.0, oceanStaticShadowCached);
+              vec3 wcCol = mix(thinLaceTint, foamCol, clamp(activeLip * 1.5 + decayRaft * 0.65, 0.0, 1.0));
+
+              baseWater = mix(baseWater, wcCol, wcMask);
+              sparkle *= (1.0 - wcMask * 0.78);
+              fres *= (1.0 - wcMask * 0.62);
+            }
+          }
+        }
         float jungleLandMask = 0.0;
         if (uJungleMix > 0.001) {
           float zWorld = vOceanWorldPos.z - uScrollZ;
@@ -762,7 +1108,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
   };
   oceanMat.customProgramCacheKey = () => 'ocean-ggx-v4-refl';
 
-  const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(920, 920, 1, 1), oceanMat);
+  const oceanMesh = new THREE.Mesh(buildOceanSurfaceGeometry(settings?.preset, gpuProfile), oceanMat);
   oceanMesh.rotation.x = -Math.PI / 2;
   oceanMesh.position.set(0, 0, -60);
   oceanMesh.receiveShadow = true;
@@ -794,7 +1140,13 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     vistaBackdrop.update(canyonMix, jungleMix, plateauY);
     syncWaterlineUniforms(plateauY);
     if (scene.fog) scene.fog.color.copy(fogOcean).lerp(fogCanyon, canyonMix).lerp(fogJungle, jungleMix);
-    syncWaterShaderUniforms(oceanUniforms.uTime.value, oceanUniforms.uScrollZ.value, scene.fog);
+    syncWaterShaderUniforms(
+      oceanUniforms.uTime.value,
+      oceanUniforms.uScrollZ.value,
+      scene.fog,
+      canyonMix,
+      jungleMix
+    );
     sunLight.color.copy(sunOcean).lerp(sunCanyon, canyonMix).lerp(sunJungle, jungleMix);
     hemiLight.color.copy(hemiSkyOcean).lerp(hemiSkyCanyon, canyonMix).lerp(hemiSkyJungle, jungleMix);
     hemiLight.groundColor.copy(hemiGndOcean).lerp(hemiGndCanyon, canyonMix).lerp(hemiGndJungle, jungleMix);

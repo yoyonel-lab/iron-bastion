@@ -6,6 +6,7 @@ import {
   restoreBossIngressVisuals,
   updateRollRefractionUniforms,
 } from '../graphics/GraphicEngine.js';
+import { advanceWaterSwellTime } from '../graphics/waterShaders.js';
 
 /**
  * Decoupled uncapped requestAnimationFrame loop ("Fix Your Timestep" 60Hz accumulator)
@@ -146,6 +147,7 @@ export function createGameLoop({
   function stepFixedVisualsForTick() {
     const t = state.simTime || 0;
     const scrollZ = state.worldScrollZ || 0;
+    advanceWaterSwellTime(FIXED_DT, settings);
     const activeCamera = postfx.getCamera?.() || camera;
     applyInterpolatedTransforms({
       alpha: 1.0,
@@ -250,6 +252,7 @@ export function createGameLoop({
       renderDt
     );
     const renderScrollZ = lerp(state.prevWorldScrollZ ?? state.worldScrollZ, state.worldScrollZ, effAlpha);
+    advanceWaterSwellTime(effRenderDt, settings);
     skyUniforms.uTime.value = effShaderTime;
     skyUniforms.uScrollZ.value = renderScrollZ;
     oceanUniforms.uTime.value = effShaderTime;

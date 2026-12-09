@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FIXED_DT, clamp, lerp } from '../core/math.js';
+import { sampleWaterSwell } from '../core/waterSurface.js';
 import { computeEnemyWingFlap } from '../physics/geometry.js';
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
 import { CAMERA_LIMITS } from '../core/cameraSpecs.js';
@@ -26,7 +27,8 @@ import { getAoBakeStats } from './aoBaker.js';
 import { createContactAoSystem } from './contactAo.js';
 import { SHARED_STATIC_SHADOW_UNIFORMS, createStaticShadowSystem } from './staticShadows.js';
 import { createPrecomputedGiSystem, resolveGiShaderMode } from './giSystem.js';
-import { createEnvironment } from './environment.js';
+import { createEnvironment, syncOceanMeshDetail } from './environment.js';
+import { SHARED_WATER_UNIFORMS, syncWaterSwellSettings } from './waterShaders.js';
 import { createWaterVfx } from './waterVfx.js';
 import { SHARED_BLAST_WAVE_STATE } from './pyroVfx.js';
 import { createRingCollectVfx } from './ringCollectVfx.js';
@@ -44,6 +46,11 @@ const _retHitCol = new THREE.Color(SURFACE_HEX.reticleHit);
 const _retArmorCol = new THREE.Color(SURFACE_HEX.reticleArmor);
 const _ingress = { active: false, dx: 0, dy: 0, dz: 0, pitch: 0, scaleMul: 1 };
 const _ingressQuat = new THREE.Quaternion();
+const _swellSample = { dx: 0, dy: 0, dz: 0, slopeX: 0, slopeZ: 0, crest: 0 };
+const _swellEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const _swellQuat = new THREE.Quaternion();
+const _waterBuoyancyCtx = { scrollZ: 0, biomeMix: 0, jungleMix: 0, swellTime: 0, swellHeight: 1.0 };
+const SURFACE_CRAFT_KINDS = new Set(['skimmer', 'crawler', 'piranha']);
 const _xAxis = new THREE.Vector3(1, 0, 0);
 const _warpProj = new THREE.Vector3();
 const _rcsWorldOrig = new THREE.Vector3();
@@ -617,16 +624,38 @@ function updateOilRigVisuals(s, liveTime, arenas = null, renderDt = 0, simFrozen
   }
 }
 
-function animateSceneryProp(s, liveTime, arenas = null, renderDt = 0, simFrozen = false) {
+function animateRaftBuoyancy(s, liveTime, waterCtx) {
+  const jMix = waterCtx?.jungleMix ?? 0;
+  if (jMix < 0.999) {
+    const px = s.mesh.position.x;
+    const pz = s.mesh.position.z;
+    sampleWaterSwell(
+      px,
+      pz - (waterCtx?.scrollZ ?? 0),
+      waterCtx?.swellTime ?? liveTime,
+      waterCtx?.biomeMix ?? 0,
+      jMix,
+      pz,
+      _swellSample,
+      waterCtx?.swellHeight ?? 1.0
+    );
+    s.mesh.position.y += _swellSample.dy * 0.9;
+    s.mesh.rotation.x = clamp(-_swellSample.slopeZ * 0.55, -0.26, 0.26) + (s.physTiltX || 0);
+    s.mesh.rotation.z = clamp(_swellSample.slopeX * 0.55, -0.26, 0.26) + (s.physTiltZ || 0);
+    return;
+  }
+  s.mesh.position.y += Math.sin(liveTime * 2.5 + s.currPos.x) * 0.14;
+  s.mesh.rotation.x = s.physTiltX || 0;
+  s.mesh.rotation.z = Math.sin(liveTime * 1.9 + s.currPos.z * 0.05) * 0.055 + (s.physTiltZ || 0);
+}
+
+function animateSceneryProp(s, liveTime, arenas = null, renderDt = 0, simFrozen = false, waterCtx = null) {
   const lod0Vis = s.mesh.userData?.lod0Root ? s.mesh.userData.lod0Root.visible : true;
   if (s.kind === 'oilrig' && lod0Vis) updateOilRigVisuals(s, liveTime, arenas, renderDt, simFrozen);
   else if (s.kind === 'bastion' && lod0Vis) s.mesh.userData.radarDish.rotation.y = liveTime * 1.3;
   else if (s.kind === 'waterfall') updateWaterfallVisuals(s.mesh.userData, liveTime);
-  else if (s.kind === 'raft') {
-    s.mesh.position.y += Math.sin(liveTime * 2.5 + s.currPos.x) * 0.14;
-    s.mesh.rotation.x = s.physTiltX || 0;
-    s.mesh.rotation.z = Math.sin(liveTime * 1.9 + s.currPos.z * 0.05) * 0.055 + (s.physTiltZ || 0);
-  } else if (s.physActive) {
+  else if (s.kind === 'raft') animateRaftBuoyancy(s, liveTime, waterCtx);
+  else if (s.physActive) {
     s.mesh.rotation.x = s.physTiltX || 0;
     s.mesh.rotation.z = s.physTiltZ || 0;
   } else if (s.mesh.rotation.x !== 0 || s.mesh.rotation.z !== 0) {
@@ -643,7 +672,8 @@ function updateSceneryVisuals(
   state,
   arenas = null,
   renderDt = 0,
-  simFrozen = false
+  simFrozen = false,
+  waterCtx = null
 ) {
   const phase = state?.fsm?.activePhase ?? 1;
   const scrolling = Boolean(state?.bossApproachActive);
@@ -659,7 +689,7 @@ function updateSceneryVisuals(
       s.currPos.z < maxZ;
     if (!s.mesh.visible && !inExtendedHorizon) continue;
     s.mesh.position.lerpVectors(s.prevPos, s.currPos, alpha);
-    animateSceneryProp(s, liveTime, arenas, renderDt, simFrozen);
+    animateSceneryProp(s, liveTime, arenas, renderDt, simFrozen, waterCtx);
   }
   if (sceneryList.bossBackdrop?.visible) {
     const bd = sceneryList.bossBackdrop;
@@ -707,7 +737,32 @@ function interpolateDebrisPool(dPool, alpha) {
   }
 }
 
-function applyEnemyRenderPose(e, alpha, liveTime) {
+function applySurfaceCraftBuoyancy(e, liveTime, waterCtx) {
+  if (!waterCtx || waterCtx.jungleMix >= 0.999 || !SURFACE_CRAFT_KINDS.has(e.kind)) return;
+  if (_ingress.active) return;
+  const px = e.mesh.position.x;
+  const pz = e.mesh.position.z;
+  sampleWaterSwell(
+    px,
+    pz - waterCtx.scrollZ,
+    waterCtx.swellTime ?? liveTime,
+    waterCtx.biomeMix,
+    waterCtx.jungleMix,
+    pz,
+    _swellSample,
+    waterCtx.swellHeight ?? 1.0
+  );
+  e.mesh.position.y += _swellSample.dy * 0.85;
+  _swellEuler.set(
+    clamp(-_swellSample.slopeZ * 0.42, -0.22, 0.22),
+    0,
+    clamp(_swellSample.slopeX * 0.42, -0.22, 0.22)
+  );
+  _swellQuat.setFromEuler(_swellEuler);
+  e.mesh.quaternion.multiply(_swellQuat);
+}
+
+function applyEnemyRenderPose(e, alpha, liveTime, waterCtx = null) {
   if (e.dmgVisualDirty || e.hitFlash > 0 || e._hadHitFlash) syncEnemyDamageVisuals(e);
   e.mesh.position.lerpVectors(e.prevPos, e.currPos, alpha);
   e.mesh.quaternion.slerpQuaternions(e.prevQuat, e.currQuat, alpha);
@@ -722,6 +777,7 @@ function applyEnemyRenderPose(e, alpha, liveTime) {
       e.mesh.quaternion.multiply(_ingressQuat);
     }
   }
+  applySurfaceCraftBuoyancy(e, liveTime, waterCtx);
   const baseScale = e.baseScale || 1;
   const flashScale = e.hitFlash > 0 ? 1 + (e.hitFlash / 0.09) * 0.14 : 1;
   e.mesh.scale.setScalar(baseScale * _ingress.scaleMul * flashScale);
@@ -748,13 +804,14 @@ function interpolateArenas(
   waterY = 0,
   preset = null,
   smokeBrightness = null,
-  smokeOpacity = null
+  smokeOpacity = null,
+  waterCtx = null
 ) {
   const enemyPoolList = arenas.enemyPoolList;
   for (let pi = 0; pi < enemyPoolList.length; pi++) {
     const pool = enemyPoolList[pi];
     for (let i = 0; i < pool.activeCount; i++) {
-      applyEnemyRenderPose(pool.slots[pool.activeIndices[i]], alpha, liveTime);
+      applyEnemyRenderPose(pool.slots[pool.activeIndices[i]], alpha, liveTime, waterCtx);
     }
   }
 
@@ -961,7 +1018,26 @@ export function applyInterpolatedTransforms({
         ? canyonSceneryList
         : sceneryList;
   const simFrozen = getStateCaps(state.fsm.current).simFrozen;
-  updateSceneryVisuals(activeScenery, alpha, liveTime, renderCamera || camera, state, arenas, renderDt, simFrozen);
+  _waterBuoyancyCtx.scrollZ = lerp(
+    state.prevWorldScrollZ ?? state.worldScrollZ ?? 0,
+    state.worldScrollZ ?? 0,
+    alpha
+  );
+  _waterBuoyancyCtx.biomeMix = state.biomeMix || 0;
+  _waterBuoyancyCtx.jungleMix = state.jungleMix || 0;
+  _waterBuoyancyCtx.swellTime = SHARED_WATER_UNIFORMS.uSwellTime.value || liveTime;
+  _waterBuoyancyCtx.swellHeight = SHARED_WATER_UNIFORMS.uSwellHeight.value;
+  updateSceneryVisuals(
+    activeScenery,
+    alpha,
+    liveTime,
+    renderCamera || camera,
+    state,
+    arenas,
+    renderDt,
+    simFrozen,
+    _waterBuoyancyCtx
+  );
   updateBossIngressVisuals(state, alpha, boss, canyonBoss, boaBoss);
   emitBossDamagedPyro([boss, canyonBoss, boaBoss], liveTime, renderDt, simFrozen, arenas);
   if (!simFrozen && renderDt > 0 && arenas.stepPyroContinuous) {
@@ -976,7 +1052,8 @@ export function applyInterpolatedTransforms({
     state.plateauY || 0,
     preset,
     smokeBrightness,
-    smokeOpacity
+    smokeOpacity,
+    _waterBuoyancyCtx
   );
   return activeScenery;
 }
@@ -1059,6 +1136,7 @@ export function applyGraphicSettings({
   syncWaterReflections = null,
   syncShipReflections = null,
   syncVolumetricClouds = null,
+  syncOceanDetail = null,
   rebuildTarget = false,
 }) {
   if (renderer) renderer.toneMappingExposure = settings.exposure;
@@ -1072,6 +1150,8 @@ export function applyGraphicSettings({
   syncWaterReflections?.(settings);
   syncShipReflections?.(settings);
   syncVolumetricClouds?.(settings);
+  syncWaterSwellSettings(settings);
+  syncOceanDetail?.(settings);
   if (skyUniforms?.uSunDiscScale) {
     skyUniforms.uSunDiscScale.value = resolveSunMode(settings) >= 1 ? 1.0 : 0.0;
   }
@@ -1541,6 +1621,11 @@ export function createGraphicEngine({
       syncWaterReflections: (c) => waterReflections.syncSettings(c),
       syncShipReflections: (c) => shipReflections.syncSettings(c),
       syncVolumetricClouds: (c) => volumetricClouds.syncSettings(c),
+      syncOceanDetail: (c) => {
+        if (syncOceanMeshDetail(oceanMesh, c?.preset, gpuProfile)) {
+          gpuManager.tagResource(oceanMesh, { owner: 'environment', scope: 'global' });
+        }
+      },
       rebuildTarget,
     });
 

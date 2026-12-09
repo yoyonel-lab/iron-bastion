@@ -4,22 +4,30 @@ import * as THREE from 'three';
 
 import { createDomMock, createAudioContextMock } from './helpers/mocks.mjs';
 import {
+  WATER_SWELL_SPEC,
   computeSplashProfile,
   computeWakeSpeedProfile,
   evalSplashLiveEnvelope,
+  evalWaterSwellFade,
   getAmazonRiverBounds,
   getWaterSurfaceFactor,
   isOverWater,
+  sampleWaterSwell,
 } from '../src/core/waterSurface.js';
 import { createOutbox, SIM_EVENT } from '../src/core/outbox.js';
 import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
 import { createAudioEngine } from '../src/audio/AudioEngine.js';
 import { SoundEngine } from '../src/audio/SoundEngine.js';
 import { buildTextures } from '../src/graphics/textures.js';
-import { createEnvironment } from '../src/graphics/environment.js';
+import { createEnvironment, buildOceanSurfaceGeometry, syncOceanMeshDetail } from '../src/graphics/environment.js';
+import { applyInterpolatedTransforms } from '../src/graphics/GraphicEngine.js';
 import {
   SHARED_WATER_UNIFORMS,
+  WATER_SWELL_GLSL,
+  WATER_SWELL_TIME_WRAP,
+  advanceWaterSwellTime,
   syncWaterShaderUniforms,
+  syncWaterSwellSettings,
   createRadialCollarGeometry,
   createWaterCollarMaterial,
   createWakeRibbonMaterial,
@@ -883,4 +891,242 @@ test('S2 Canyon Goliath combat blade tips and bottom pod emit river splashes dur
     combatTags.filter((t) => t === 'goliath_blade').length >= 4,
     `Expected >=4 goliath_blade combat river splashes, got ${combatTags}`
   );
+});
+
+test('Gerstner water swell SSOT: S1 ocean & S2 rapids match analytical slopes, fade at horizon, and stay strictly zero in S3', () => {
+  assert.equal(WATER_SWELL_SPEC.waves.length, 4);
+  assert.equal(evalWaterSwellFade(0, -25, 0), 1);
+  assert.equal(evalWaterSwellFade(0, -25, 1), 0);
+  assert.equal(evalWaterSwellFade(300, -25, 0), 0);
+  const midFade = evalWaterSwellFade(210, -25, 0);
+  assert.ok(midFade > 0.2 && midFade < 0.8);
+
+  // S1 ocean swell: non-zero bounded relief, zero-alloc out reuse, and exact finite-difference slope parity
+  const out = { dx: 0, dy: 0, dz: 0, slopeX: 0, slopeZ: 0, crest: 0 };
+  const s1 = sampleWaterSwell(4.2, -31.5, 3.7, 0, 0, -10, out, 1.0);
+  assert.equal(s1, out);
+  assert.ok(Math.abs(s1.dy) <= 0.55);
+  const eps = 1e-4;
+  const hXp = sampleWaterSwell(4.2 + eps, -31.5, 3.7, 0, 0, -10, {}, 1.0).dy;
+  const hXm = sampleWaterSwell(4.2 - eps, -31.5, 3.7, 0, 0, -10, {}, 1.0).dy;
+  const hZp = sampleWaterSwell(4.2, -31.5 + eps, 3.7, 0, 0, -10, {}, 1.0).dy;
+  const hZm = sampleWaterSwell(4.2, -31.5 - eps, 3.7, 0, 0, -10, {}, 1.0).dy;
+  assert.ok(Math.abs(s1.slopeX - (hXp - hXm) / (2 * eps)) < 1e-3);
+  assert.ok(Math.abs(s1.slopeZ - (hZp - hZm) / (2 * eps)) < 1e-3);
+
+  // S1 peak amplitude is softer (~0.30..0.52m) and strictly higher than S2 canyon rapids (~0.12..0.30m)
+  let maxS1 = 0;
+  let maxS2 = 0;
+  let maxCrestS1 = 0;
+  for (let i = 0; i < 64; i++) {
+    const x = (i % 8) * 5 - 17;
+    const z = Math.floor(i / 8) * 5 - 40;
+    const a = sampleWaterSwell(x, z, 2.4, 0, 0, z, {}, 1.0);
+    const b = sampleWaterSwell(x, z, 2.4, 1, 0, z, {}, 1.0);
+    maxS1 = Math.max(maxS1, Math.abs(a.dy));
+    maxS2 = Math.max(maxS2, Math.abs(b.dy));
+    maxCrestS1 = Math.max(maxCrestS1, a.crest);
+  }
+  assert.ok(maxS1 > 0.25 && maxS1 <= 0.52, `Unexpected S1 max swell: ${maxS1}`);
+  assert.ok(maxS2 > 0.12 && maxS2 < maxS1, `Expected S2 rapids (${maxS2}) < S1 ocean (${maxS1})`);
+  assert.ok(maxCrestS1 > 0.35, `Expected constructive crest > 0.35, got ${maxCrestS1}`);
+
+  // Regression lock (S2 intro high-frequency vibration): ramping biomeMix 0 -> 1 at large scrollZ & time
+  // must stay monotonic/linear per step with zero phase whipping (d(phase)/d(biomeMix) === 0).
+  let prevH = sampleWaterSwell(6.5, -8020.0, 120.0, 0, 0, -20, {}, 1.0).dy;
+  let maxStepDelta = 0;
+  for (let step = 1; step <= 50; step++) {
+    const curH = sampleWaterSwell(6.5, -8020.0, 120.0, step / 50, 0, -20, {}, 1.0).dy;
+    maxStepDelta = Math.max(maxStepDelta, Math.abs(curH - prevH));
+    prevH = curH;
+  }
+  assert.ok(maxStepDelta < 0.015, `Expected smooth biomeMix ramp (<0.015m/step), got ${maxStepDelta}`);
+
+  // heightScale = 0 flattens surface; heightScale = 2 doubles displacement cleanly
+  const flat = sampleWaterSwell(4.2, -31.5, 3.7, 0, 0, -10, {}, 0);
+  assert.equal(flat.dy, 0);
+  const dbl = sampleWaterSwell(4.2, -31.5, 3.7, 0, 0, -10, {}, 2.0);
+  assert.ok(Math.abs(dbl.dy - s1.dy * 2) < 1e-6);
+
+  // syncWaterSwellSettings & advanceWaterSwellTime clamp cleanly and wrap smoothly
+  syncWaterSwellSettings({ waterSwellHeight: 1.4, waterSwellFoam: 0.6 });
+  assert.equal(SHARED_WATER_UNIFORMS.uSwellHeight.value, 1.4);
+  assert.equal(SHARED_WATER_UNIFORMS.uSwellFoam.value, 0.6);
+  syncWaterSwellSettings(null);
+  assert.equal(SHARED_WATER_UNIFORMS.uSwellHeight.value, 1.0);
+  assert.equal(SHARED_WATER_UNIFORMS.uSwellFoam.value, 1.0);
+  SHARED_WATER_UNIFORMS.uSwellTime.value = WATER_SWELL_TIME_WRAP - 0.05;
+  const wrapped = advanceWaterSwellTime(0.1, 1.5);
+  assert.ok(wrapped >= 0 && wrapped < 1.0);
+  // Regression lock (audit F1): wrapping at WATER_SWELL_TIME_WRAP (exact 40*PI*k common period)
+  // must produce zero Gerstner phase discontinuity across S1 ocean & S2 canyon rapids
+  for (const bMix of [0, 1]) {
+    const beforeWrap = sampleWaterSwell(4.2, -31.5, WATER_SWELL_TIME_WRAP, bMix, 0, -10, {}, 1.0);
+    const afterWrap = sampleWaterSwell(4.2, -31.5, 0, bMix, 0, -10, {}, 1.0);
+    assert.ok(
+      Math.abs(beforeWrap.dy - afterWrap.dy) < 1e-4,
+      `Expected phase-continuous wrap (biomeMix=${bMix}), got dy delta ${Math.abs(beforeWrap.dy - afterWrap.dy)}`
+    );
+    assert.ok(Math.abs(beforeWrap.dx - afterWrap.dx) < 1e-4);
+    assert.ok(Math.abs(beforeWrap.dz - afterWrap.dz) < 1e-4);
+    assert.ok(Math.abs(beforeWrap.slopeX - afterWrap.slopeX) < 1e-4);
+    assert.ok(Math.abs(beforeWrap.slopeZ - afterWrap.slopeZ) < 1e-4);
+  }
+  const frozen = advanceWaterSwellTime(0, 1.5);
+  assert.equal(frozen, wrapped);
+  SHARED_WATER_UNIFORMS.uSwellTime.value = 0;
+
+  // S3 Amazon (jungleMix = 1): strictly zero across all components
+  const s3 = sampleWaterSwell(4.2, -31.5, 3.7, 0, 1, -10, out, 1.0);
+  assert.equal(s3.dx, 0);
+  assert.equal(s3.dy, 0);
+  assert.equal(s3.dz, 0);
+  assert.equal(s3.slopeX, 0);
+  assert.equal(s3.slopeZ, 0);
+  assert.equal(s3.crest, 0);
+});
+
+test('buildOceanSurfaceGeometry creates corridor-dense graded grids across presets and syncOceanMeshDetail swaps cleanly', () => {
+  const geoMob = buildOceanSurfaceGeometry('MOBILE');
+  const geoBal = buildOceanSurfaceGeometry('BALANCED');
+  const geoHigh = buildOceanSurfaceGeometry('HIGH');
+  const geoTbdrUltra = buildOceanSurfaceGeometry('ULTRA', { id: 'TBDR_MOBILE' });
+  assert.equal(geoMob.userData.swellTier, 'MOBILE');
+  assert.equal(geoBal.userData.swellTier, 'MID');
+  assert.equal(geoHigh.userData.swellTier, 'HIGH');
+  assert.equal(geoTbdrUltra.userData.swellTier, 'MID');
+  assert.equal(geoMob.attributes.position.count, 57 * 73);
+  assert.equal(geoBal.attributes.position.count, 77 * 97);
+  assert.equal(geoHigh.attributes.position.count, 97 * 121);
+  assert.equal(geoTbdrUltra.attributes.position.count, 77 * 97);
+
+  // Corridor cell width near x=0 is much finer than outer horizon cell width near x=460
+  const pos = geoHigh.attributes.position;
+  const centerIdx = 48;
+  const centerStepX = Math.abs(pos.getX(centerIdx + 1) - pos.getX(centerIdx));
+  const outerStepX = Math.abs(pos.getX(96) - pos.getX(95));
+  assert.ok(centerStepX < 2.2, `Expected dense corridor cell < 2.2m, got ${centerStepX}`);
+  assert.ok(outerStepX > 15, `Expected stretched horizon cell > 15m, got ${outerStepX}`);
+
+  // syncOceanMeshDetail no-ops on same tier, swaps & disposes on tier change, and guards null
+  assert.equal(syncOceanMeshDetail(null, 'MOBILE'), false);
+  const mesh = new THREE.Mesh(geoHigh, new THREE.MeshBasicMaterial());
+  let disposed = false;
+  geoHigh.dispose = () => {
+    disposed = true;
+  };
+  assert.equal(syncOceanMeshDetail(mesh, 'ULTRA'), false);
+  assert.equal(disposed, false);
+  assert.equal(syncOceanMeshDetail(mesh, 'MOBILE'), true);
+  assert.equal(disposed, true);
+  assert.equal(mesh.geometry.userData.swellTier, 'MOBILE');
+
+  // Shared GLSL & uniform sync carry biomeMix/jungleMix cleanly
+  assert.ok(WATER_SWELL_GLSL.includes('evalWaterSwell('));
+  assert.ok(WATER_SWELL_GLSL.includes('evalWaterSwellHeight('));
+  syncWaterShaderUniforms(5.0, 120.0, null, 0.75, 0.25);
+  assert.equal(SHARED_WATER_UNIFORMS.uBiomeMix.value, 0.75);
+  assert.equal(SHARED_WATER_UNIFORMS.uJungleMix.value, 0.25);
+});
+
+test('applyInterpolatedTransforms applies visual Gerstner buoyancy to S1/S2 rafts and surface craft while leaving S3 untouched', () => {
+  const raft = {
+    kind: 'raft',
+    mesh: new THREE.Object3D(),
+    prevPos: new THREE.Vector3(3, 0, -18),
+    currPos: new THREE.Vector3(3, 0, -18),
+    physTiltX: 0,
+    physTiltZ: 0,
+    approachCleared: false,
+  };
+  const skimmer = {
+    kind: 'skimmer',
+    mesh: new THREE.Object3D(),
+    prevPos: new THREE.Vector3(-4, 0.8, -22),
+    currPos: new THREE.Vector3(-4, 0.8, -22),
+    prevQuat: new THREE.Quaternion(),
+    currQuat: new THREE.Quaternion(),
+    age: 5.0,
+    baseScale: 1,
+    hitFlash: 0,
+  };
+  const piranha = {
+    kind: 'piranha',
+    mesh: new THREE.Object3D(),
+    prevPos: new THREE.Vector3(2, 0.8, -20),
+    currPos: new THREE.Vector3(2, 0.8, -20),
+    prevQuat: new THREE.Quaternion(),
+    currQuat: new THREE.Quaternion(),
+    age: 5.0,
+    baseScale: 1,
+    hitFlash: 0,
+  };
+  const makeArgs = (level, biomeMix, jungleMix, enemySlot) => ({
+    alpha: 1,
+    liveTime: 4.2,
+    state: {
+      level,
+      biomeMix,
+      jungleMix,
+      worldSpeed: 72,
+      worldScrollZ: 120,
+      prevWorldScrollZ: 120,
+      plateauY: 0,
+      fsm: { current: GAME_STATE.GAME_OVER, activePhase: 1 },
+    },
+    kin: {
+      shipPos: new THREE.Vector3(0, 4, 0),
+      shipPrevPos: new THREE.Vector3(0, 4, 0),
+      shipVel: new THREE.Vector3(),
+      prevAttitudeQuat: new THREE.Quaternion(),
+      currAttitudeQuat: new THREE.Quaternion(),
+      prevRollQuat: new THREE.Quaternion(),
+      currRollQuat: new THREE.Quaternion(),
+      bank: 0,
+      bankVel: 0,
+      yaw: 0,
+      camPos: new THREE.Vector3(0, 7, 14),
+      camPrevPos: new THREE.Vector3(0, 7, 14),
+      camQuat: new THREE.Quaternion(),
+      camPrevQuat: new THREE.Quaternion(),
+      focal: 34,
+    },
+    arwing: {
+      shipRoot: new THREE.Object3D(),
+      attitudePivot: new THREE.Object3D(),
+      rollSpinPivot: new THREE.Object3D(),
+      ailerons: [new THREE.Object3D(), new THREE.Object3D()],
+      rudders: [],
+      visuals: {},
+    },
+    camera: new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 500),
+    orbitControls: { update() {} },
+    sceneryList: [raft],
+    jungleSceneryList: [raft],
+    speedLines: {
+      lines: { visible: false, geometry: { attributes: { position: { needsUpdate: false } } } },
+      mat: { opacity: 0 },
+      positions: new Float32Array(0),
+      seeds: [],
+    },
+    arenas: {
+      enemyPoolList: [{ activeCount: 1, activeIndices: [0], slots: [enemySlot] }],
+      projectilePool: { activeCount: 0, activeIndices: [], slots: [] },
+      ringPoolList: [],
+      debrisPool: { activeCount: 0, activeIndices: [], slots: [] },
+    },
+  });
+
+  // S1 Ocean: visual heave + slope tilt applied without mutating sim currPos
+  const expectedRaft = sampleWaterSwell(3, -18 - 120, 4.2, 0, 0, -18, {});
+  const expectedSkim = sampleWaterSwell(-4, -22 - 120, 4.2, 0, 0, -22, {});
+  applyInterpolatedTransforms(makeArgs(1, 0, 0, skimmer));
+  assert.ok(Math.abs(raft.mesh.position.y - expectedRaft.dy * 0.9) < 1e-4);
+  assert.equal(raft.currPos.y, 0);
+  assert.ok(Math.abs(skimmer.mesh.position.y - (0.8 + expectedSkim.dy * 0.85)) < 1e-4);
+  assert.equal(skimmer.currPos.y, 0.8);
+
+  // S3 Amazon (jungleMix = 1): piranha keeps exact flat render y=0.8 (untouched)
+  applyInterpolatedTransforms(makeArgs(3, 0, 1, piranha));
+  assert.equal(piranha.mesh.position.y, 0.8);
 });

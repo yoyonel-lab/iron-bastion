@@ -38,10 +38,15 @@ float evalOceanCloudShadowCoverage(vec3 worldPos, float scrollZ, float time, vec
   float alt = mix(mix(95.0, 120.0, biomeMix), 85.0, jungleMix);
   float tHit = (alt - worldPos.y) / max(sunDir.y, 0.16);
   vec2 p = worldPos.xz + sunDir.xz * tHit;
-  p.y -= scrollZ * 0.42;
-  p.x += time * 4.5;
-  float w1 = sin(p.x * 0.032 + sin(p.y * 0.024) * 1.65) * cos(p.y * 0.029 - cos(p.x * 0.021) * 1.35);
-  float w2 = sin(p.x * 0.064 - p.y * 0.052 + 1.7) * 0.42;
+  p.y -= scrollZ;
+  p.x += time * 1.8;
+  const float CLOUD_TWO_PI = 6.2831853;
+  float px1 = mod(p.x * 0.032, CLOUD_TWO_PI);
+  float py1 = mod(p.y * 0.024, CLOUD_TWO_PI);
+  float py2 = mod(p.y * 0.029, CLOUD_TWO_PI);
+  float px2 = mod(p.x * 0.021, CLOUD_TWO_PI);
+  float w1 = sin(px1 + sin(py1) * 1.65) * cos(py2 - cos(px2) * 1.35);
+  float w2 = sin(mod(p.x * 0.064, CLOUD_TWO_PI) - mod(p.y * 0.052, CLOUD_TWO_PI) + 1.7) * 0.42;
   float cov = w1 * 0.70 + w2 * 0.30;
   return smoothstep(0.08, 0.56, cov);
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WATER_SWELL_SPEC } from '../core/waterSurface.js';
 import {
   STATIC_SHADOW_FRAG_PARS,
   SHARED_STATIC_SHADOW_UNIFORMS,
@@ -6,27 +7,146 @@ import {
 } from './staticShadows.js';
 
 /**
- * Shared runtime uniforms for all animated water collars and surface-craft wake ribbons.
+ * Shared runtime uniforms for all animated water collars, swells, and surface-craft wake ribbons.
  * Synced once per render frame by `syncWaterShaderUniforms` (zero heap allocations).
  */
 export const SHARED_WATER_UNIFORMS = {
   uTime: { value: 0 },
   uScrollZ: { value: 0 },
+  uSwellTime: { value: 0 },
+  uSwellHeight: { value: 1.0 },
+  uSwellFoam: { value: 1.0 },
+  uBiomeMix: { value: 0 },
+  uJungleMix: { value: 0 },
   uFogColor: { value: new THREE.Color(0x98a6be) },
   uFogNear: { value: 95 },
   uFogFar: { value: 315 },
 };
 
-/** Synchronizes shared water shader time, scroll offset, and linear fog parameters each frame. */
-export function syncWaterShaderUniforms(time, scrollZ, fog = null) {
+/** Synchronizes user-tunable water swell height & crest whitecap multipliers (0..2). */
+export function syncWaterSwellSettings(settings = null) {
+  const rawH = Number(settings?.waterSwellHeight);
+  const rawF = Number(settings?.waterSwellFoam);
+  SHARED_WATER_UNIFORMS.uSwellHeight.value = Number.isFinite(rawH) ? Math.max(0, Math.min(2.0, rawH)) : 1.0;
+  SHARED_WATER_UNIFORMS.uSwellFoam.value = Number.isFinite(rawF) ? Math.max(0, Math.min(2.0, rawF)) : 1.0;
+}
+
+/**
+ * Exact common period multiple of the 4 Gerstner angular speeds (`37, 47, 65, 79 * 0.05 rad/s` ->
+ * base period `40 * PI` s), preventing any surface phase jump on float32 wrap (~2h47 at 1x speed).
+ */
+export const WATER_SWELL_TIME_WRAP = 40 * Math.PI * 80;
+
+/**
+ * Integrates smooth phase-continuous swell time (`dt * speedMul`), preventing phase jumps when
+ * dragging the `WAVE SPEED` slider live and wrapping cleanly at an exact common wave period.
+ */
+export function advanceWaterSwellTime(dt, speedOrSettings = 1.0) {
+  const rawSpd =
+    speedOrSettings && typeof speedOrSettings === 'object' ? speedOrSettings.waterSwellSpeed : speedOrSettings;
+  const spd = Number.isFinite(Number(rawSpd)) ? Math.max(0, Math.min(2.0, Number(rawSpd))) : 1.0;
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0;
+  const next = SHARED_WATER_UNIFORMS.uSwellTime.value + safeDt * spd;
+  SHARED_WATER_UNIFORMS.uSwellTime.value = next >= WATER_SWELL_TIME_WRAP ? next % WATER_SWELL_TIME_WRAP : next;
+  return SHARED_WATER_UNIFORMS.uSwellTime.value;
+}
+
+/** Synchronizes shared water shader time, scroll offset, biome blend, and linear fog parameters each frame. */
+export function syncWaterShaderUniforms(time, scrollZ, fog = null, biomeMix = null, jungleMix = null) {
   SHARED_WATER_UNIFORMS.uTime.value = time;
   SHARED_WATER_UNIFORMS.uScrollZ.value = scrollZ;
+  if (biomeMix !== null && biomeMix !== undefined) SHARED_WATER_UNIFORMS.uBiomeMix.value = biomeMix;
+  if (jungleMix !== null && jungleMix !== undefined) SHARED_WATER_UNIFORMS.uJungleMix.value = jungleMix;
   if (fog) {
     SHARED_WATER_UNIFORMS.uFogColor.value.copy(fog.color);
     SHARED_WATER_UNIFORMS.uFogNear.value = fog.near ?? 95;
     SHARED_WATER_UNIFORMS.uFogFar.value = fog.far ?? 315;
   }
 }
+
+function buildWaterSwellGlslChunk() {
+  const waveLines = WATER_SWELL_SPEC.waves
+    .map(
+      (w, idx) => `
+    {
+      const vec2 d = vec2(${w.dx.toFixed(4)}, ${w.dz.toFixed(4)});
+      const float k = ${w.k.toFixed(4)};
+      const float spd = ${w.speed.toFixed(4)};
+      float amp = mix(${w.amp1.toFixed(4)}, ${w.amp2.toFixed(4)}, bMix) * fade;
+      float scrollPh = mod(k * d.y * scrollZ, 6.2831853);
+      float timePh = mod(spd * swellT, 6.2831853);
+      float ph = k * (d.x * wx + d.y * wzLocal) - scrollPh - timePh;
+      float s = sin(ph);
+      float c = cos(ph);
+      float hAmp = amp * ${w.horizRatio.toFixed(4)};
+      res.offset.x += d.x * hAmp * c;
+      res.offset.y += amp * s;
+      res.offset.z += d.y * hAmp * c;
+      float ka = k * amp;
+      res.slope += d * (ka * c);
+      crestRaw += s * ka * ${(idx >= 2 ? 1.0 : 0.25).toFixed(2)};
+    } // wave ${idx}`
+    )
+    .join('\n');
+
+  const heightLines = WATER_SWELL_SPEC.waves
+    .map(
+      (w) => `
+    {
+      const vec2 d = vec2(${w.dx.toFixed(4)}, ${w.dz.toFixed(4)});
+      const float k = ${w.k.toFixed(4)};
+      const float spd = ${w.speed.toFixed(4)};
+      float amp = mix(${w.amp1.toFixed(4)}, ${w.amp2.toFixed(4)}, bMix) * fade;
+      float scrollPh = mod(k * d.y * scrollZ, 6.2831853);
+      float timePh = mod(spd * swellT, 6.2831853);
+      float ph = k * (d.x * wx + d.y * wzLocal) - scrollPh - timePh;
+      h += amp * sin(ph);
+    }`
+    )
+    .join('\n');
+
+  return `
+struct WaterSwellSample {
+  vec3 offset;
+  vec2 slope;
+  float crest;
+};
+
+float evalWaterSwellFade(float wx, float wzLocal, float jungleMix) {
+  float jMask = clamp(1.0 - jungleMix, 0.0, 1.0);
+  if (jMask <= 0.0001) return 0.0;
+  float dist = length(vec2(wx, wzLocal - (${WATER_SWELL_SPEC.focusZ.toFixed(1)})));
+  float distFade = 1.0 - smoothstep(${WATER_SWELL_SPEC.fadeStartMeters.toFixed(1)}, ${WATER_SWELL_SPEC.fadeEndMeters.toFixed(1)}, dist);
+  return jMask * distFade;
+}
+
+WaterSwellSample evalWaterSwell(float wx, float wzLocal, float scrollZ, float swellT, float biomeMix, float jungleMix, float heightScale) {
+  WaterSwellSample res;
+  res.offset = vec3(0.0);
+  res.slope = vec2(0.0);
+  res.crest = 0.0;
+  float fade = evalWaterSwellFade(wx, wzLocal, jungleMix) * max(heightScale, 0.0);
+  if (fade <= 0.0001) return res;
+  float bMix = clamp(biomeMix, 0.0, 1.0);
+  float crestRaw = 0.0;
+${waveLines}
+  res.crest = clamp((crestRaw / ${WATER_SWELL_SPEC.crestNorm.toFixed(4)} - 0.18) / 0.62, 0.0, 1.0);
+  return res;
+}
+
+float evalWaterSwellHeight(float wx, float wzLocal, float scrollZ, float swellT, float biomeMix, float jungleMix, float heightScale) {
+  float fade = evalWaterSwellFade(wx, wzLocal, jungleMix) * max(heightScale, 0.0);
+  if (fade <= 0.0001) return 0.0;
+  float bMix = clamp(biomeMix, 0.0, 1.0);
+  float h = 0.0;
+${heightLines}
+  return h;
+}
+`;
+}
+
+/** Shared GLSL Gerstner swell evaluator generated directly from `WATER_SWELL_SPEC` SSOT. */
+export const WATER_SWELL_GLSL = buildWaterSwellGlslChunk();
 
 /**
  * Builds an XY-plane annular collar geometry (drop-in replacement for `THREE.RingGeometry`)
@@ -80,10 +200,16 @@ export function createRadialCollarGeometry(innerR, outerR, radialSegs = 20, ring
 }
 
 const COLLAR_VERT = `
+  uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   varying vec2 vUv;
   varying vec3 vWorldPos;
   varying float vHorizonDist;
   varying float vDownstreamBias;
+  ${WATER_SWELL_GLSL}
   void main() {
     vUv = uv;
     vec4 localPos = vec4(position, 1.0);
@@ -94,10 +220,13 @@ const COLLAR_VERT = `
       vec4 worldPos = modelMatrix * localPos;
       vec3 centerPos = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     #endif
-    // Pin every collar vertex horizontally onto its water plane (0m or 14m plateau) so bobbing/rolling
-    // rafts, pirogues, physics-tilted obstacles, and sinking bosses never Z-clip linearly under water.
+    // Pin every collar vertex horizontally onto its live wave surface (0m + swell, or 14m S3 plateau)
+    // so bobbing rafts, pirogues, physics-tilted obstacles, and sinking bosses never Z-clip under crests.
     float waterLevelY = centerPos.y > 7.0 ? 14.0 : 0.0;
-    worldPos.y = waterLevelY + 0.09;
+    float swellY = waterLevelY < 7.0
+      ? evalWaterSwellHeight(worldPos.x, worldPos.z, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight)
+      : 0.0;
+    worldPos.y = waterLevelY + swellY + 0.11;
     vWorldPos = worldPos.xyz;
     vec2 relXZ = worldPos.xz - centerPos.xz;
     float rLen = length(relXZ) + 1e-4;
@@ -200,6 +329,10 @@ export function createWaterCollarMaterial({
   const uniforms = {
     uTime: SHARED_WATER_UNIFORMS.uTime,
     uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+    uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+    uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
+    uBiomeMix: SHARED_WATER_UNIFORMS.uBiomeMix,
+    uJungleMix: SHARED_WATER_UNIFORMS.uJungleMix,
     uFoamTex: { value: foamTex || null },
     uFoamColor: { value: new THREE.Color(foamColor) },
     uShallowColor: { value: new THREE.Color(shallowColor) },
@@ -228,11 +361,22 @@ export function createWaterCollarMaterial({
 }
 
 const WAKE_VERT = `
+  uniform float uScrollZ;
+  uniform float uSwellTime;
+  uniform float uSwellHeight;
+  uniform float uBiomeMix;
+  uniform float uJungleMix;
   varying vec2 vUv;
   varying float vHorizonDist;
+  ${WATER_SWELL_GLSL}
   void main() {
     vUv = uv;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    if (worldPos.y < 7.0) {
+      float swellY = evalWaterSwellHeight(worldPos.x, worldPos.z, uScrollZ, uSwellTime, uBiomeMix, uJungleMix, uSwellHeight);
+      worldPos.y = max(worldPos.y, swellY + 0.10);
+    }
+    vec4 mvPos = viewMatrix * worldPos;
     vHorizonDist = length(mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
   }
@@ -293,6 +437,11 @@ export function createWakeRibbonMaterial({
     polygonOffsetUnits: -1,
     uniforms: {
       uTime: SHARED_WATER_UNIFORMS.uTime,
+      uScrollZ: SHARED_WATER_UNIFORMS.uScrollZ,
+      uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
+      uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
+      uBiomeMix: SHARED_WATER_UNIFORMS.uBiomeMix,
+      uJungleMix: SHARED_WATER_UNIFORMS.uJungleMix,
       uFoamTex: { value: foamTex || null },
       uFoamColor: { value: new THREE.Color(foamColor) },
       uShallowColor: { value: new THREE.Color(shallowColor) },

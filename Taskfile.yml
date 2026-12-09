@@ -78,6 +78,14 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?cloudDebug={{.MODE}}"
 
+  play:water-shadows:
+    desc: Lancer le replay campagne avec le masque d'ombres statiques + nuages en niveaux de gris (?replay=replays/campaign.ibr2&shadowDebug=1)
+    vars:
+      TARGET: '{{.TARGET | default "campaign"}}'
+      ANALYSIS: '{{.ANALYSIS | default "0"}}'
+    cmds:
+      - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "index.html?replay=replays/{{.TARGET}}.ibr2&analysis={{.ANALYSIS}}&shadowDebug=1"
+
   play:water-penetration:
     desc: Lancer le jeu avec la vue debug pénétration eau & rides analytiques (?waterPenDebug=1)
     cmds:
