@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WATER_SWELL_SPEC } from '../core/waterSurface.js';
+import { OCEAN_CLOUD_SHADOW_SPEC, resolveWaterShadowStrength } from '../core/cloudBudgets.js';
 import {
   STATIC_SHADOW_FRAG_PARS,
   SHARED_STATIC_SHADOW_UNIFORMS,
@@ -16,6 +17,7 @@ export const SHARED_WATER_UNIFORMS = {
   uSwellTime: { value: 0 },
   uSwellHeight: { value: 1.0 },
   uSwellFoam: { value: 1.0 },
+  uWaterShadowStrength: { value: OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault },
   uBiomeMix: { value: 0 },
   uJungleMix: { value: 0 },
   uFogColor: { value: new THREE.Color(0x98a6be) },
@@ -23,12 +25,13 @@ export const SHARED_WATER_UNIFORMS = {
   uFogFar: { value: 315 },
 };
 
-/** Synchronizes user-tunable water swell height & crest whitecap multipliers (0..2). */
+/** Synchronizes user-tunable water swell height, crest whitecap (0..2), and global water-shadow multiplier (0..1). */
 export function syncWaterSwellSettings(settings = null) {
   const rawH = Number(settings?.waterSwellHeight);
   const rawF = Number(settings?.waterSwellFoam);
   SHARED_WATER_UNIFORMS.uSwellHeight.value = Number.isFinite(rawH) ? Math.max(0, Math.min(2.0, rawH)) : 1.0;
   SHARED_WATER_UNIFORMS.uSwellFoam.value = Number.isFinite(rawF) ? Math.max(0, Math.min(2.0, rawF)) : 1.0;
+  SHARED_WATER_UNIFORMS.uWaterShadowStrength.value = resolveWaterShadowStrength(settings);
 }
 
 /**

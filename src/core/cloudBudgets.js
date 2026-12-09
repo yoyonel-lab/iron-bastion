@@ -14,6 +14,26 @@ export const CLOUD_MODE = Object.freeze({
 const PANO_LITE_VRAM_BYTES = Math.round(1024 * 256 * 4 * (4 / 3)); // 1.33 MiB RGBA8 mipmapped
 const PANO_FULL_VRAM_BYTES = Math.round(2048 * 512 * 4 * (4 / 3)); // 5.33 MiB RGBA8 mipmapped
 
+/**
+ * Canonical SSOT ocean cloud-shadow optical calibration (`JS <-> GLSL <-> tests`).
+ * Decouples solid static shadows (platforms/piers/bridges/bosses) from soft altitude
+ * cloud veils so drifting clouds produce a subtle atmospheric shadow on S1/S2/S3 water
+ * instead of triple-attenuated ink-black patches.
+ */
+export const OCEAN_CLOUD_SHADOW_SPEC = Object.freeze({
+  waterShadowMin: 0.0,
+  waterShadowMax: 1.0,
+  waterShadowDefault: 0.6,
+  defaultStrength: 0.36,
+  baseTintFloor: 0.58,
+  planarReflFloor: 0.72,
+  solidShadowBaseFloor: 0.56,
+  solidRiverFloor: 0.44,
+  solidJungleFloor: 0.46,
+  covEdgeLow: 0.14,
+  covEdgeHigh: 0.68,
+});
+
 export const CLOUD_MODE_SPECS = Object.freeze({
   [CLOUD_MODE.LEGACY_2D]: Object.freeze({
     mode: CLOUD_MODE.LEGACY_2D,
@@ -24,6 +44,7 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     cirrusLayer: false,
     fineCirrus: false,
     oceanShadows: false,
+    oceanShadowStrength: 0.0,
     anisotropy: 1,
     silverLiningBoost: 1.0,
     vramEstimateBytes: 0,
@@ -37,6 +58,7 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     cirrusLayer: false,
     fineCirrus: false,
     oceanShadows: false,
+    oceanShadowStrength: 0.0,
     anisotropy: 1,
     silverLiningBoost: 1.0,
     vramEstimateBytes: PANO_LITE_VRAM_BYTES,
@@ -50,6 +72,7 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     cirrusLayer: true,
     fineCirrus: false,
     oceanShadows: true,
+    oceanShadowStrength: OCEAN_CLOUD_SHADOW_SPEC.defaultStrength,
     anisotropy: 2,
     silverLiningBoost: 1.0,
     vramEstimateBytes: PANO_FULL_VRAM_BYTES,
@@ -63,6 +86,7 @@ export const CLOUD_MODE_SPECS = Object.freeze({
     cirrusLayer: true,
     fineCirrus: true,
     oceanShadows: true,
+    oceanShadowStrength: OCEAN_CLOUD_SHADOW_SPEC.defaultStrength,
     anisotropy: 4,
     silverLiningBoost: 1.28,
     vramEstimateBytes: PANO_FULL_VRAM_BYTES,
@@ -96,4 +120,16 @@ export function resolveCloudBudget(settings, gpuProfile = null) {
     return CLOUD_MODE_SPECS[CLOUD_MODE.PANO_LITE];
   }
   return base;
+}
+
+/** Resolves clamped global water-shadow multiplier (`0..1`), unifying solid, cloud, and wave-trough darkening on water. */
+export function resolveWaterShadowStrength(settings) {
+  const raw = settings?.waterShadowStrength;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '' && Number.isFinite(Number(raw))) {
+    return Math.max(
+      OCEAN_CLOUD_SHADOW_SPEC.waterShadowMin,
+      Math.min(OCEAN_CLOUD_SHADOW_SPEC.waterShadowMax, Number(raw))
+    );
+  }
+  return OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault;
 }

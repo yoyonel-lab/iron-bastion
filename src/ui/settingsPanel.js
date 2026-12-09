@@ -1,4 +1,5 @@
 import { blurActiveControl, deriveReplaySurfaceAlphas, resolveSunMode } from '../core/settings.js';
+import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { CMD } from '../core/commandBus.js';
 import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
 
@@ -12,6 +13,13 @@ const SLIDER_SPECS = Object.freeze([
   { id: 'set-ao-int', valId: 'val-ao-int', key: 'aoIntensity', fmt: fmtFixed2, markCustom: true },
   { id: 'set-gi-int', valId: 'val-gi-int', key: 'giIntensity', fmt: fmtFixed2, markCustom: true, def: 1.0 },
   { id: 'set-shadow-str', valId: 'val-shadow-str', key: 'staticShadowStrength', fmt: fmtFixed2, markCustom: true },
+  {
+    id: 'set-water-shadow-str',
+    valId: 'val-water-shadow-str',
+    key: 'waterShadowStrength',
+    fmt: fmtPct,
+    def: OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault,
+  },
   { id: 'set-water-swell-h', valId: 'val-water-swell-h', key: 'waterSwellHeight', fmt: fmtPct, def: 1.0 },
   {
     id: 'set-water-swell-spd',

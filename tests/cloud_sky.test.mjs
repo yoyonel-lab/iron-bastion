@@ -4,10 +4,13 @@ import * as THREE from 'three';
 import {
   CLOUD_MODE,
   CLOUD_MODE_SPECS,
+  OCEAN_CLOUD_SHADOW_SPEC,
   PRESET_DEFAULT_CLOUD_MODE,
   resolveCloudMode,
   resolveCloudBudget,
+  resolveWaterShadowStrength,
 } from '../src/core/cloudBudgets.js';
+import { SHARED_WATER_UNIFORMS, syncWaterSwellSettings } from '../src/graphics/waterShaders.js';
 import {
   SHARED_CLOUD_UNIFORMS,
   OCEAN_CLOUD_SHADOW_FRAG_PARS,
@@ -173,8 +176,16 @@ test('cloudSky debug view modes (0..3), splitPx, and recalibrated ocean shadow s
   const sys = createVolumetricCloudSystem({ settings: { preset: 'HIGH', cloudMode: 2 } });
   try {
     assert.equal(sys.getDebugMode(), 0);
-    assert.equal(SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value, 0.56);
-    assert.equal(sys.getStats().oceanShadowStrength, 0.56);
+    assert.equal(SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value, OCEAN_CLOUD_SHADOW_SPEC.defaultStrength);
+    assert.equal(sys.getStats().oceanShadowStrength, OCEAN_CLOUD_SHADOW_SPEC.defaultStrength);
+    assert.ok(
+      OCEAN_CLOUD_SHADOW_SPEC.defaultStrength >= 0.2 && OCEAN_CLOUD_SHADOW_SPEC.defaultStrength <= 0.42,
+      'Cloud shadow base strength must stay balanced on open water'
+    );
+    assert.ok(
+      OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault >= 0.45 && OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault <= 0.75,
+      'Unified WATER SHADOWS default must avoid harsh ink-black water'
+    );
 
     sys.setDebugMode(2);
     assert.equal(sys.getDebugMode(), 2);
@@ -194,6 +205,41 @@ test('cloudSky debug view modes (0..3), splitPx, and recalibrated ocean shadow s
     sys.syncSettings({ preset: 'MOBILE', cloudMode: 1 });
     assert.equal(SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value, 0.0);
     assert.equal(sys.getStats().oceanShadowStrength, 0.0);
+
+    // Unified WATER SHADOWS global attenuator (0.00..1.00, default 0.60)
+    assert.equal(resolveWaterShadowStrength(null), OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault);
+    assert.equal(resolveWaterShadowStrength({ waterShadowStrength: 0 }), 0.0);
+    assert.equal(resolveWaterShadowStrength({ waterShadowStrength: 0.6 }), 0.6);
+    assert.equal(resolveWaterShadowStrength({ waterShadowStrength: 5.0 }), 1.0);
+    assert.equal(resolveWaterShadowStrength({ waterShadowStrength: -2.0 }), 0.0);
+    assert.equal(
+      resolveWaterShadowStrength({ waterShadowStrength: 'bad' }),
+      OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault
+    );
+    assert.equal(
+      resolveWaterShadowStrength({ waterShadowStrength: '' }),
+      OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault
+    );
+    assert.equal(
+      resolveWaterShadowStrength({ waterShadowStrength: '  ' }),
+      OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault
+    );
+
+    sys.syncSettings({ preset: 'HIGH', cloudMode: 2, waterShadowStrength: 0.6 });
+    assert.equal(sys.getStats().waterShadowStrength, 0.6);
+    assert.equal(
+      sys.getStats().effectiveOceanShadowStrength,
+      +(OCEAN_CLOUD_SHADOW_SPEC.defaultStrength * 0.6).toFixed(3)
+    );
+    sys.syncSettings({ preset: 'HIGH', cloudMode: 2, waterShadowStrength: 0 });
+    assert.equal(sys.getStats().effectiveOceanShadowStrength, 0);
+
+    syncWaterSwellSettings({ waterShadowStrength: 0.0 });
+    assert.equal(SHARED_WATER_UNIFORMS.uWaterShadowStrength.value, 0.0);
+    syncWaterSwellSettings({ waterShadowStrength: 1.0 });
+    assert.equal(SHARED_WATER_UNIFORMS.uWaterShadowStrength.value, 1.0);
+    syncWaterSwellSettings({});
+    assert.equal(SHARED_WATER_UNIFORMS.uWaterShadowStrength.value, OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault);
   } finally {
     sys.setDebugMode(0);
     sys.dispose();

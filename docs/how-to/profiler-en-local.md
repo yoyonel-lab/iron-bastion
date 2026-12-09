@@ -12,16 +12,17 @@ task perf:mobile
 CPU_RATE=4 SAMPLE_MS=2200 SWIFTSHADER=1 task perf:mobile
 ```
 
-| Paramètre émulé | Cible (`Redmi Note 13 Pro+ 5G`) | Mécanisme CDP |
-| :--- | :--- | :--- |
-| Modèle / UA | `23090RA98G` (Android 14 Mobile) | `Emulation.setUserAgentOverride` |
-| Résolution / DPR | `904×407` paysage, `deviceScaleFactor: 3` | `Emulation.setDeviceMetricsOverride` |
-| Tactile | Multi-touch `5` points, `(pointer: coarse)` | `Emulation.setTouchEmulationEnabled` |
-| CPU Main Thread | Throttling `4×` | `Emulation.setCPUThrottlingRate` |
-| GPU Workstation | Vulkan ANGLE + timer queries WebGL2 | `--use-gl=angle --use-angle=vulkan` |
+| Paramètre émulé  | Cible (`Redmi Note 13 Pro+ 5G`)             | Mécanisme CDP                        |
+| :--------------- | :------------------------------------------ | :----------------------------------- |
+| Modèle / UA      | `23090RA98G` (Android 14 Mobile)            | `Emulation.setUserAgentOverride`     |
+| Résolution / DPR | `904×407` paysage, `deviceScaleFactor: 3`   | `Emulation.setDeviceMetricsOverride` |
+| Tactile          | Multi-touch `5` points, `(pointer: coarse)` | `Emulation.setTouchEmulationEnabled` |
+| CPU Main Thread  | Throttling `4×`                             | `Emulation.setCPUThrottlingRate`     |
+| GPU Workstation  | Vulkan ANGLE + timer queries WebGL2         | `--use-gl=angle --use-angle=vulkan`  |
 
 > [!NOTE]
 > `task perf:mobile` mesure le CPU throttlé, le DOM Blink, les draw calls et la GPU workstation (beaucoup plus rapide qu'un Mali-G610). Pour mesurer les vrais FPS et le comportement thermique SoC, appliquez le **workflow dual** :
+>
 > 1. **Boucle interne rapide (10 s)** : sonde ciblée sur 1 preset/stage (`HIGH` S1 ou `task perf:aa:adb`) pour itérer vite sur un shader, le DRS ou un bloom.
 > 2. **Validation fin de cycle (`task perf:matrix`)** : matrice officielle `5` presets × `6` stages (`iron-bastion-matrix-auto.json`) archivée dans `benchmarks/` + `docs/public/data/benchmarks-history.bin` (seule garantie pour détecter les effets croisés inter-presets, ex. bande passante `ULTRA` `msaa = 4` vs `msaa = 0`). Voir [le tutoriel ADB réel](../tutoriels/campagne-benchmark-adb.md).
 >
@@ -78,6 +79,7 @@ task record:run NAME=boss-reveal QUERY="reveal=1"
 ```
 
 Options utiles de `task replay:video` et `task record:run` :
+
 - `WIDTH=1920 HEIGHT=1080 FPS=60` : résolution et cadence CFR OBS (plein écran sans bordure en `1080p`).
 - `ENCODER=vaapi|hevc_vaapi|x264` + `RATE_CONTROL=vbr|cqp` + `BITRATE=12000 MAXRATE=16000` : encodage matériel Intel VA-API H.264 calibré YouTube `1080p60 SDR` (`12 Mb/s`, ~`380 Mo` pour `4m17s` ; `CQP` ou `hevc_vaapi` / `x264` surchargeables).
 - `AUDIO=isolated|desktop|off` + `MONITOR_AUDIO=0|1` : sink virtuel PipeWire dédié (`PULSE_SINK` + `PULSE_PROP=application.name=IronBastionRec`, zéro micro/notification) ; `MONITOR_AUDIO=1` renvoie aussi l'audio dans le casque sans polluer la piste capturée.
@@ -87,6 +89,7 @@ Options utiles de `task replay:video` et `task record:run` :
 > Pour le guide complet **OBS Studio + préparation master YouTube (`hqdn3d`/`libx264`) + configuration Google OAuth2 & `yutu`**, voir [Capture OBS & Upload YouTube](capture-obs-et-upload-youtube.md).
 
 Paramètres URL disponibles en direct après `task play` :
+
 - **Gate production `window.__IRON_BASTION__` (`src/app/debugApi.js`)** : l'API mutable de diagnostic est exposée par défaut uniquement sur loopback (`localhost`, `127.0.0.1`, `::1`, `*.local`) et hôtes LAN privés RFC1918 (ADB Wi-Fi), ou explicitement déverrouillée sur domaine public HTTPS via un flag de diagnostic (`?debug=1`, `?capture=1`, `?giInspector=1`, `?shadowDebug=1`, `?shadowInspector=1`, `?shaderDebug=1`, `?aoDebug=1`, `?bootprof=1`, `?replay=...`) — gate client-side (non frontière serveur).
 - `?replay=replays/sector1.ibr2` : lance le replay en lecture visible temps réel (`&analysis=1` ouvre l'overlay SF6 `F5`).
 - `?replay=last` : rejoue directement le dernier run humain sauvegardé en `localStorage` (`task replay:last`).
@@ -95,16 +98,16 @@ Paramètres URL disponibles en direct après `task play` :
 - `?replay=replays/sector1.ibr2&capture=1` : charge en mode stepping déterministe (`stepDeterministicFrame`).
 - `?noattract=1` : désactive le replay de campagne en fond du menu.
 - `?reveal=1|2|3` : monte la barre d'inspection d'intro Boss ([src/ui/revealInspector.js](../../src/ui/revealInspector.js), coût zéro hors `?reveal=`).
-- `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** *AO Debug View*).
+- `?aoDebug=1` : affiche directement le buffer Ambient Occlusion en niveaux de gris purs (ou via **`task play:ao`**, et commutable en jeu dans **`F3`** _AO Debug View_).
 - `?aaDebug=edges|split|spec` : active les vues debug Anti-Aliasing (**`task play:aa MODE=split|edges|spec`**, ou dans **`F3 → SYSTEM`** après `Ctrl+Shift+D` / `?debug=1`) : arêtes FXAA cyan/rouge, écran scindé A/B (gauche ON / droite OFF) ou heatmap variance Specular AA.
-- `?giDebug=1` : affiche directement l'irradiance RGB de la Global Illumination curviligne `uGiSliceLut` (**`task play:gi`**, ou commutable en jeu dans **`F3`** *GI Debug View*).
+- `?giDebug=1` : affiche directement l'irradiance RGB de la Global Illumination curviligne `uGiSliceLut` (**`task play:gi`**, ou commutable en jeu dans **`F3`** _GI Debug View_).
 - `?giInspector=1&noattract=1` : ouvre directement le **GI Inspector (`F7`)** (**`task play:gi-debug`**) avec overlay 3D `640` sondes `5×4×32` (régime actif `[CORRIDOR|ARENA]` `IBGI` v2), BVH live `LineSegments` 1-DC sans diagonales (`Hidden | BVH Auto | BVH + Emit | All Leaves`, synchronisé cascade S3 et scrub `F6`), émetteurs HDR, bascule `Off / 1-Bounce / 2-Bounce`, 5 vues debug shader et mesure live `ΔE` contre vérité terrain BVH (`1B|2B`).
 - `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**, ou **`task play:water-shadows`** directement sur le replay campagne pour inspecter l'ancrage 1:1 des ombres nuages/piliers sur l'océan en niveaux de gris).
-- `?waterReflDebug=1` : affiche le buffer brut des réflexions eau planaires (**`task play:water-reflections`**, commutable via **`F3`** *Water Debug*).
-- `?shipRefl=0..4` / `?shipReflDebug=1|2|3` : force le palier de reflets 360° Arwing (`0` Off, `1` Eco `32 px`, `2` `64 px 1/2`, `3` `64 px Full`, `4` `128 px Ultra`) ou ouvre la vue debug dédiée (**`task play:ship-reflections`**, commutable via **`F3 → SYSTEM`** *Ship Refl Debug View* : `1` Chrome miroir isolé, `2` Chrome + croix 2D 6 faces cubemap, `3` défaut + **cube 3D englobant `7.4 m` dans le monde 3D** ; guide détaillé : [Reflets 360° Arwing & Vues Debug](../explanation/reflexions-vaisseau-360.md)).
-- `?cloudMode=0|1|2|3` / `?cloudDebug=1|2|3` : force le mode de ciel/nuages panoramiques 2.5D (`0` Legacy 2D `v2`, `1` `PANO_LITE` `1024×256` aniso `1×`, `2` `PANO_HIGH` `2048×512` aniso `2×` + cirrus + ombres océan `0.56`, `3` `PANO_ULTRA` aniso `4×` + cirrus 3-taps + silver lining `1.28×`) ou ouvre la vue debug dédiée (**`task play:clouds MODE=1|2|3`**, commutable dans **`F3 → SYSTEM`** *Cloud Debug View* : `1` Bandes B0/B1/Cirrus + repère couture `±π`, `2` Masque Ombres Nuages Océan + contour pénombre, `3` Split-screen A/B `Legacy 2D | Pano 2.5D` ; inspection runtime via `window.__IRON_BASTION__.getCloudStats()` et régénération build-time bit-à-bit depuis `assets-src/clouds/` via `task clouds:build` — voir [Ciel & Nuages Panoramiques 2.5D](../explanation/ciel-et-nuages-panoramiques-2-5d.md) et [ADR-0016](../adr/0016-ciel-nuages-panoramiques-2-5d.md)).
-- `?waterPenDebug=1` : affiche la vue debug pénétration eau & rides analytiques sur grille `4 m` anti-aliasée analytiquement (**`task play:water-penetration`**, commutable via **`F3`** *Water Debug*).
-- `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, **vue color-codée Rôles Ombres (`Tous / Occluders / Receivers`) + recensement live des passes**, Depth PiPs et passe fullscreen **Micro-Patchs** (*Projeté / Micro-Patchs / Patchs + Sol*, grilles lixels anti-aliasées analytiquement).
+- `?waterReflDebug=1` : affiche le buffer brut des réflexions eau planaires (**`task play:water-reflections`**, commutable via **`F3`** _Water Debug_).
+- `?shipRefl=0..4` / `?shipReflDebug=1|2|3` : force le palier de reflets 360° Arwing (`0` Off, `1` Eco `32 px`, `2` `64 px 1/2`, `3` `64 px Full`, `4` `128 px Ultra`) ou ouvre la vue debug dédiée (**`task play:ship-reflections`**, commutable via **`F3 → SYSTEM`** _Ship Refl Debug View_ : `1` Chrome miroir isolé, `2` Chrome + croix 2D 6 faces cubemap, `3` défaut + **cube 3D englobant `7.4 m` dans le monde 3D** ; guide détaillé : [Reflets 360° Arwing & Vues Debug](../explanation/reflexions-vaisseau-360.md)).
+- `?cloudMode=0|1|2|3` / `?cloudDebug=1|2|3` : force le mode de ciel/nuages panoramiques 2.5D (`0` Legacy 2D `v2`, `1` `PANO_LITE` `1024×256` aniso `1×`, `2` `PANO_HIGH` `2048×512` aniso `2×` + cirrus + ombres océan `0.36 × WATER SHADOWS`, `3` `PANO_ULTRA` aniso `4×` + cirrus 3-taps + silver lining `1.28×`) ou ouvre la vue debug dédiée (**`task play:clouds MODE=1|2|3`**, commutable dans **`F3 → SYSTEM`** _Cloud Debug View_ : `1` Bandes B0/B1/Cirrus + repère couture `±π`, `2` Masque Ombres Nuages Océan + contour pénombre, `3` Split-screen A/B `Legacy 2D | Pano 2.5D` ; inspection runtime via `window.__IRON_BASTION__.getCloudStats()` et régénération build-time bit-à-bit depuis `assets-src/clouds/` via `task clouds:build` — voir [Ciel & Nuages Panoramiques 2.5D](../explanation/ciel-et-nuages-panoramiques-2-5d.md) et [ADR-0016](../adr/0016-ciel-nuages-panoramiques-2-5d.md)).
+- `?waterPenDebug=1` : affiche la vue debug pénétration eau & rides analytiques sur grille `4 m` anti-aliasée analytiquement (**`task play:water-penetration`**, commutable via **`F3`** _Water Debug_).
+- `?shadowInspector=1&noattract=1` : ouvre directement le **Shadow Inspector (`F6`)** (**`task play:shadow-debug`**) avec horloge déterministe (`Space` Play/Pause, `[` / `]` step `±1f` / `Shift` `±5f`), 3e caméra + frustums + `Player PiP`, **vue color-codée Rôles Ombres (`Tous / Occluders / Receivers`) + recensement live des passes**, Depth PiPs et passe fullscreen **Micro-Patchs** (_Projeté / Micro-Patchs / Patchs + Sol_, grilles lixels anti-aliasées analytiquement).
 
 ### Sondes visuelles, audit VRAM & contrôles formels WebGL2 (`probe:*`, `audit:vram`)
 
@@ -164,7 +167,7 @@ task play:water-penetration
 ```
 
 > [!TIP]
-> En vol, combinez **`F2`** (*Hardware Profiler* : `Frame DC / Tris / Obj`, `Last Static Bake`, `Shadow Map / PCF`, `Shadow VRAM / CPU`, `GPU VRAM Est.`) et **`F6`** (*Shadow Inspector* : vue `Rôles Ombres`, recensement par passe, `Depth PiP`, `Micro-Patchs`). Pour le guide illustré complet des codes couleurs, des réglages `F6` et du rapprochement `F2` ↔ `F6`, consultez [Ombres Portées & Shadow Inspector](../explanation/static-shadows.md).
+> En vol, combinez **`F2`** (_Hardware Profiler_ : `Frame DC / Tris / Obj`, `Last Static Bake`, `Shadow Map / PCF`, `Shadow VRAM / CPU`, `GPU VRAM Est.`) et **`F6`** (_Shadow Inspector_ : vue `Rôles Ombres`, recensement par passe, `Depth PiP`, `Micro-Patchs`). Pour le guide illustré complet des codes couleurs, des réglages `F6` et du rapprochement `F2` ↔ `F6`, consultez [Ombres Portées & Shadow Inspector](../explanation/static-shadows.md).
 
 ### Inspecter en boucle les approches Boss (`task play:reveal`)
 
@@ -176,6 +179,7 @@ task play:reveal LEVEL=3
 ```
 
 Raccourcis actifs dans l'inspecteur :
+
 - **`1` / `2` / `3`** : basculer instantanément vers l'approche Boss S1, S2 ou S3.
 - **`R`** : relancer la séquence (`BOSS_APPROACH 3.0 s` → freinage Hermite C¹ `BOSS_REVEAL 2.0 s` → `BOSS_COMBAT`).
 - **`T`** : basculer en direct **A/B `INGRESS` vs `LEGACY`** (`state.debugBossIngressOff`).
@@ -220,7 +224,7 @@ task o2switch:rollback
 task o2switch:status
 ```
 
-## 7. Régénérer les atlas nuages 360° (build-time, *from scratch*)
+## 7. Régénérer les atlas nuages 360° (build-time, _from scratch_)
 
 Les 6 cumulus sources bruts (`cloud_raw_01.jpg .. cloud_raw_06.jpg`, `2.5 Mo`) sont versionnés dans [assets-src/clouds/](../../assets-src/clouds) — **volontairement hors de `assets/`** afin de ne jamais être copiés dans le bundle de production `dist/` par [build_prod.mjs](../../scripts/build_prod.mjs).
 

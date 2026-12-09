@@ -1,6 +1,6 @@
 import { isCoarsePointer } from './device.js';
 import { ARWING_LIVERIES, ARWING_FINISHES, normalizeHexColor } from './arwingLiveries.js';
-import { resolveCloudMode } from './cloudBudgets.js';
+import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudMode, resolveWaterShadowStrength } from './cloudBudgets.js';
 
 export const STORAGE_KEY = 'iron_bastion_v6_settings';
 
@@ -182,6 +182,7 @@ export const defaultSettings = {
   waterSwellHeight: 1.0,
   waterSwellSpeed: 1.0,
   waterSwellFoam: 1.0,
+  waterShadowStrength: OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault,
   volMaster: 0.8,
   volSfx: 0.85,
   volBgm: 0.65,
@@ -236,6 +237,7 @@ function sanitizeGiSettings(settings) {
     : defaultSettings.giIntensity;
   settings.sunMode = resolveSunMode(settings);
   settings.cloudMode = resolveCloudMode(settings);
+  settings.waterShadowStrength = resolveWaterShadowStrength(settings);
   const presetAa = PRESETS[settings.preset] || defaultSettings;
   const rawShipRefl = Number.parseInt(settings.shipReflectionMode, 10);
   settings.shipReflectionMode = Number.isFinite(rawShipRefl)
