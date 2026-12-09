@@ -256,6 +256,10 @@ export default withMermaid(
               text: 'ADR-0016 · Ciel & Nuages Panoramiques 2.5D',
               link: '/adr/0016-ciel-nuages-panoramiques-2-5d',
             },
+            {
+              text: 'ADR-0017 · Partitions BGM Standard MIDI (.mid)',
+              link: '/adr/0017-standard-midi-bgm-assets-and-smf-parser',
+            },
           ],
         },
         {

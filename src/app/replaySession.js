@@ -163,7 +163,7 @@ export function createReplaySessionActions({
     try {
       prepareForReplayLaunch();
       audio?.init?.();
-      await audio?.ensureLevel2Scores?.();
+      await audio?.ensureAllScores?.();
       if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
       uiShell?.endScreen?.hide?.();
       const res = await replayRecorder.replayCurrentOrLastRun({ fixedVisualStep: false });
@@ -198,7 +198,7 @@ export function createReplaySessionActions({
       const validated = replayRecorder.decodeReplayBytes ? await replayRecorder.decodeReplayBytes(bytes) : bytes;
       prepareForReplayLaunch();
       audio?.init?.();
-      await audio?.ensureLevel2Scores?.();
+      await audio?.ensureAllScores?.();
       if (replay?.isActive?.()) replay.stopReplay({ preserveSession: true });
       uiShell?.endScreen?.hide?.();
       const res = await replayRecorder.startReplayFromBytes(validated, { fixedVisualStep: false });
@@ -238,7 +238,7 @@ export function createReplaySessionActions({
     try {
       prepareForReplayLaunch();
       audio?.init?.();
-      await audio?.ensureLevel2Scores?.();
+      await audio?.ensureAllScores?.();
       const res = await replay.loadCloudReplay(id, {
         replayCloud,
         replayRecorder,

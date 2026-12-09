@@ -20,7 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const BOOT_BUDGETS = Object.freeze({
   mainChunkMaxKB: 950,
   vendorThreeMaxKB: 640,
-  soundEngineMaxKB: 165,
+  soundEngineMaxKB: 115,
   totalBrotliMaxKB: 820,
   forbiddenStaticBootModules: Object.freeze([
     'src/core/obbFitter.js',
@@ -31,13 +31,9 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/graphics/st4dDebugOverlay.js',
     'src/graphics/analysisOverlay.js',
     'src/graphics/vramAudit.js',
-    'src/audio/bossBgmData.js',
-    'src/audio/level2BgmData.js',
     'src/ui/replayBar.js',
   ]),
   requiredDynamicChunks: Object.freeze([
-    'level2BgmData',
-    'bossBgmData',
     'shadowDebugger',
     'giInspector',
     'replayBar',

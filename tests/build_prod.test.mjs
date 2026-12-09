@@ -159,8 +159,13 @@ describe('build_prod_helpers', () => {
     prefetchBootAssets(winNormal, fakeDoc, fakeFetch);
     assert.equal(winNormal.__THREE_SOURCE__, BOOT_PREFETCH_SPEC.threeSource);
     assert.equal(await winNormal.__GI_PREBAKED_PROMISE__, fakeBuf);
+    assert.equal(await winNormal.__PHASE1_MIDI_PROMISE__, null);
     assert.equal(await winNormal.__CAMPAIGN_REPLAY_PROMISE__, null);
-    assert.deepEqual(calls, [BOOT_PREFETCH_SPEC.giBinUrl, BOOT_PREFETCH_SPEC.campaignReplayUrl]);
+    assert.deepEqual(calls, [
+      BOOT_PREFETCH_SPEC.giBinUrl,
+      BOOT_PREFETCH_SPEC.phase1MidiUrl,
+      BOOT_PREFETCH_SPEC.campaignReplayUrl,
+    ]);
     assert.equal(appended.length, 1);
     assert.equal(appended[0].href, BOOT_PREFETCH_SPEC.googleFontsUrl);
 
@@ -172,8 +177,9 @@ describe('build_prod_helpers', () => {
     };
     prefetchBootAssets(winCapture, fakeDoc, failingFetch);
     assert.equal(await winCapture.__GI_PREBAKED_PROMISE__, null);
+    assert.equal(await winCapture.__PHASE1_MIDI_PROMISE__, null);
     assert.equal(winCapture.__CAMPAIGN_REPLAY_PROMISE__, undefined);
-    assert.deepEqual(calls, [BOOT_PREFETCH_SPEC.giBinUrl]);
+    assert.deepEqual(calls, [BOOT_PREFETCH_SPEC.giBinUrl, BOOT_PREFETCH_SPEC.phase1MidiUrl]);
 
     // Cover campaign replay ok + error branches and missing fetch/head gracefully
     const winOk = { location: {} };
@@ -223,6 +229,7 @@ describe('build_prod_helpers', () => {
 
     assert.equal(isCompressiblePath('assets/main-12345678.js'), true);
     assert.equal(isCompressiblePath('assets/gi/sectors.gi.bin'), true);
+    assert.equal(isCompressiblePath('assets/bgm/phase1.mid'), true);
     assert.equal(isCompressiblePath('replays/campaign.ibr2'), false);
     assert.equal(isCompressiblePath('assets/icon.png'), false);
     assert.equal(isCompressiblePath('api/telemetry.php'), false);
@@ -256,6 +263,7 @@ describe('buildProd end-to-end', () => {
     );
     const bootPrefetchBundle = fs.readFileSync(path.join(distDir, manifest.entries.bootPrefetchJs), 'utf8');
     assert.ok(bootPrefetchBundle.includes('__GI_PREBAKED_PROMISE__'));
+    assert.ok(bootPrefetchBundle.includes('__PHASE1_MIDI_PROMISE__'));
     assert.ok(bootPrefetchBundle.includes('__CAMPAIGN_REPLAY_PROMISE__'));
 
     const bgmHtml = fs.readFileSync(path.join(distDir, 'bgm.html'), 'utf8');
@@ -267,7 +275,17 @@ describe('buildProd end-to-end', () => {
       'Production dist/bgm.html must contain zero inline <script> tags'
     );
 
-    for (const rel of [manifest.entries.mainJs, manifest.entries.css, 'assets/gi/sectors.gi.bin']) {
+    for (const rel of [
+      manifest.entries.mainJs,
+      manifest.entries.css,
+      'assets/gi/sectors.gi.bin',
+      'assets/bgm/phase1.mid',
+      'assets/bgm/boss1.mid',
+      'assets/bgm/level2.mid',
+      'assets/bgm/boss2.mid',
+      'assets/bgm/level3.mid',
+      'assets/bgm/boss3.mid',
+    ]) {
       assert.ok(fs.existsSync(path.join(distDir, rel)), `Missing ${rel}`);
       assert.ok(fs.existsSync(path.join(distDir, `${rel}.br`)), `Missing ${rel}.br`);
       assert.ok(fs.existsSync(path.join(distDir, `${rel}.gz`)), `Missing ${rel}.gz`);

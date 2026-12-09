@@ -6,6 +6,7 @@
 export const BOOT_PREFETCH_SPEC = Object.freeze({
   threeSource: './vendor/three/',
   giBinUrl: 'assets/gi/sectors.gi.bin',
+  phase1MidiUrl: 'assets/bgm/phase1.mid',
   campaignReplayUrl: 'replays/campaign.ibr2',
   googleFontsUrl:
     'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap',
@@ -21,6 +22,10 @@ export function prefetchBootAssets(
 
   if (typeof fetchImpl === 'function') {
     win.__GI_PREBAKED_PROMISE__ = fetchImpl(BOOT_PREFETCH_SPEC.giBinUrl)
+      .then((r) => (r && r.ok ? r.arrayBuffer() : null))
+      .catch(() => null);
+
+    win.__PHASE1_MIDI_PROMISE__ = fetchImpl(BOOT_PREFETCH_SPEC.phase1MidiUrl)
       .then((r) => (r && r.ok ? r.arrayBuffer() : null))
       .catch(() => null);
 

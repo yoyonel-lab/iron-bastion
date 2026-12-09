@@ -269,15 +269,18 @@
 
       btnPlay.addEventListener('click', async () => {
         sound.init();
+        await sound.ensureScore(scoreKey);
+        renderTracks();
         if (sound.ctx?.state === 'suspended') await sound.ctx.resume().catch(() => {});
         playing = !playing;
         btnPlay.textContent = playing ? 'Pause BGM' : 'Play BGM';
       });
       scoreButtons.forEach(([btn, key]) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
           scoreKey = key;
-          sound.getScoreState(scoreKey).loopStart = 0;
           scoreButtons.forEach(([b]) => b.classList.toggle('active', b === btn));
+          await sound.ensureScore(scoreKey);
+          sound.getScoreState(scoreKey).loopStart = 0;
           renderTracks();
         });
       });
@@ -314,7 +317,7 @@
         sound.setBgmEq(vals[0], vals[1], vals[2]);
       };
       eqIds.forEach(([sid]) => document.getElementById(sid).addEventListener('input', updateEq));
-      renderTracks();
+      sound.ensureScore(scoreKey).then(() => renderTracks());
 
       function tick() {
         try {

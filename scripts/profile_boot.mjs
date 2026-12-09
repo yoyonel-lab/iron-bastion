@@ -49,6 +49,7 @@ async function waitServerReady(port) {
 }
 
 const BOOT_PROBE_SCRIPT = `
+  try { navigator.vibrate = () => false; } catch {}
   window.__BOOT_PROBE__ = {
     splashVisibleMs: null,
     gameLoadedMs: null,
@@ -73,6 +74,7 @@ const BOOT_PROBE_SCRIPT = `
     }
     const g = window.__IRON_BASTION__;
     if (g) {
+      if (g.settings) g.settings.haptics = false;
       if (p.gameLoadedMs === null) p.gameLoadedMs = now;
       if (p.firstRenderMs === null && g.renderer?.info?.render?.calls > 0) p.firstRenderMs = now;
       if (p.attractRunningMs === null && g.state?.attractMode && g.getReplayStatus?.()?.tick > 0) {
@@ -121,12 +123,13 @@ const COLLECT_METRICS_EXPR = `(async () => {
   );
   const debugRe = /(shadowDebugger|shadowLixelViz|shadowRoleViz|shadowInspectorPanel|st4dDebugOverlay|analysisOverlay|revealInspector|debugClock|vramAudit)/;
   const res = performance.getEntriesByType('resource').map((r) => {
-    const name = r.name.replace(/^http:\\/\\/[^/]+\\//, '').split('?')[0];
+    const name = r.name.replace(/^https?:\\/\\/[^/]+\\//, '').split('?')[0];
     return {
       name,
       start: +r.startTime.toFixed(1),
       end: +r.responseEnd.toFixed(1),
       bytes: r.decodedBodySize || r.transferSize || 0,
+      transferBytes: r.transferSize || 0,
       preloaded: preloads.has(name),
       isDebug: debugRe.test(name),
     };
@@ -149,9 +152,11 @@ const COLLECT_METRICS_EXPR = `(async () => {
       canvas: g?.renderer?.domElement ? [g.renderer.domElement.width, g.renderer.domElement.height] : null,
     },
     nav: {
+      ttfb: round(nav?.responseStart),
       responseEnd: round(nav?.responseEnd),
       dcl: round(nav?.domContentLoadedEventEnd),
       load: round(nav?.loadEventEnd),
+      transferBytes: nav?.transferSize || 0,
     },
     paints,
     probe: {
@@ -169,8 +174,9 @@ const COLLECT_METRICS_EXPR = `(async () => {
       jsRequests: res.filter((r) => r.name.endsWith('.js')).length,
       preloadedCount: preloads.size,
       totalKB: Number((res.reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
-      threeKB: Number((res.filter((r) => r.name.includes('vendor/three')).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
-      bgmDataKB: Number((res.filter((r) => r.name.includes('BgmData')).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
+      transferKB: Number(((res.reduce((a, r) => a + r.transferBytes, 0) + (nav?.transferSize || 0)) / 1024).toFixed(1)),
+      threeKB: Number((res.filter((r) => r.name.includes('vendor/three') || r.name.includes('vendor-three')).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
+      bgmDataKB: Number((res.filter((r) => r.name.includes('BgmData') || r.name.endsWith('.mid')).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
       debugRequests: res.filter((r) => r.isDebug).length,
       debugKB: Number((res.filter((r) => r.isDebug).reduce((a, r) => a + r.bytes, 0) / 1024).toFixed(1)),
       lastResourceEndMs: round(Math.max(0, ...res.map((r) => r.end))),
@@ -363,7 +369,13 @@ async function runProfileFlow({ call, evalJS, target, warm, url, isReload, sampl
   };
 }
 
-async function runDesktopProfile(port, warm) {
+function appendQueryParam(rawUrl, key, val) {
+  const u = new URL(rawUrl);
+  u.searchParams.set(key, val);
+  return u.toString();
+}
+
+async function runDesktopProfile(targetUrl, warm) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-boot-prof-'));
   const useSwift = process.env.SWIFTSHADER === '1';
   const gpuFlags = useSwift
@@ -403,8 +415,8 @@ async function runDesktopProfile(port, warm) {
     const { ws, call, evalJS } = await openCdpWs(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
     if (warm) {
       await call('Page.enable');
-      await call('Page.navigate', { url: `http://127.0.0.1:${port}/index.html` });
-      for (let i = 0; i < 120; i++) {
+      await call('Page.navigate', { url: targetUrl });
+      for (let i = 0; i < 160; i++) {
         if (await evalJS('Boolean(window.__BOOT_METRICS__?.firstFrameReadyMs)')) break;
         await sleep(50);
       }
@@ -416,7 +428,7 @@ async function runDesktopProfile(port, warm) {
       evalJS,
       target: `desktop-${useSwift ? 'swiftshader' : 'vulkan'}`,
       warm,
-      url: `http://127.0.0.1:${port}/index.html`,
+      url: targetUrl,
       isReload: false,
       sampleIntervalUs: 250,
     });
@@ -432,17 +444,17 @@ async function runDesktopProfile(port, warm) {
   }
 }
 
-async function runAndroidProfile(port, warm, browserPkg) {
+async function runAndroidProfile(targetUrl, localPort, warm, browserPkg) {
   const serial = detectAdbSerial();
   const cdpPort = await getFreePort();
   const socket = process.env.ANDROID_CDP_SOCKET || 'chrome_devtools_remote';
   const pkg = browserPkg || process.env.ANDROID_BROWSER || 'com.brave.browser';
-  const url = `http://127.0.0.1:${port}/index.html?bootprof=1`;
+  const url = appendQueryParam(targetUrl, 'bootprof', '1');
   let targetId = null;
   let ws = null;
   try {
     await closeAllStaleAndroidTabs(serial, { preferredSocket: socket });
-    adb(serial, ['reverse', `tcp:${port}`, `tcp:${port}`]);
+    if (localPort) adb(serial, ['reverse', `tcp:${localPort}`, `tcp:${localPort}`]);
     adb(serial, ['forward', `tcp:${cdpPort}`, `localabstract:${socket}`]);
     launchAndroidBrowser(serial, pkg, url);
 
@@ -483,7 +495,7 @@ async function runAndroidProfile(port, warm, browserPkg) {
     }
     await closeStaleTabsOnPort(cdpPort, ['bootprof=1']);
     await closeAllStaleAndroidTabs(serial, { extraPatterns: ['bootprof=1'], preferredSocket: socket });
-    cleanupAdbTunnels(serial, { forwardPorts: [cdpPort], reversePorts: [port] });
+    cleanupAdbTunnels(serial, { forwardPorts: [cdpPort], reversePorts: localPort ? [localPort] : [] });
   }
 }
 
@@ -495,7 +507,7 @@ function printSummary(rep) {
     `GPU: ${m.gpu.renderer} | KHR_parallel=${m.gpu.kParallel} | preset=${m.gpu.preset} | canvas=${m.gpu.canvas?.join('x')} (dpr=${m.gpu.dpr})`
   );
   console.log(
-    `FCP=${m.paints['first-contentful-paint'] ?? '?'}ms | Splash=${m.probe.splashVisibleMs ?? '?'}ms | NetEnd(preTTI)=${m.network.lastPreTtiResourceEndMs ?? '?'}ms / total=${m.network.lastResourceEndMs}ms (${m.network.totalRequests} req / ${m.network.preloadedCount} pre, ${m.network.totalKB} KB | three=${m.network.threeKB} bgm=${m.network.bgmDataKB} dbg=${m.network.debugKB}KB/${m.network.debugRequests}f)`
+    `TTFB=${m.nav.ttfb ?? '?'}ms | FCP=${m.paints['first-contentful-paint'] ?? '?'}ms | Splash=${m.probe.splashVisibleMs ?? '?'}ms | NetEnd(preTTI)=${m.network.lastPreTtiResourceEndMs ?? '?'}ms / total=${m.network.lastResourceEndMs}ms (${m.network.totalRequests} req / ${m.network.preloadedCount} pre, wire=${m.network.transferKB ?? '?'} KB / raw=${m.network.totalKB} KB | three=${m.network.threeKB} bgm=${m.network.bgmDataKB} dbg=${m.network.debugKB}KB/${m.network.debugRequests}f)`
   );
   console.log(
     `Phases: gfx=${((bm.gfxEndMs ?? 0) - (bm.gfxStartMs ?? 0)).toFixed(1)}ms | world=${((bm.worldEndMs ?? 0) - (bm.worldStartMs ?? 0)).toFixed(1)}ms | TTI=${m.probe.ttiPlayableMs}ms | Wave2End=${bm.wave2CompileEndMs ?? '?'}ms`
@@ -564,6 +576,7 @@ function parseCliArgs(argv) {
     warm: argv.includes('--warm'),
     dist: argv.includes('--dist'),
     checkBudgets: argv.includes('--check-budgets'),
+    url: getVal('--url'),
     browser: getVal('--browser'),
     jsonOut: getVal('--json'),
   };
@@ -571,21 +584,27 @@ function parseCliArgs(argv) {
 
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
-  const serveDir = opts.dist ? path.join(ROOT, 'dist') : ROOT;
-  if (opts.dist && !fs.existsSync(path.join(serveDir, 'index.html'))) {
-    throw new Error('dist/index.html missing. Run `task build:prod` first.');
+  let port = null;
+  let srv = null;
+  let targetUrl = opts.url;
+  if (!targetUrl) {
+    const serveDir = opts.dist ? path.join(ROOT, 'dist') : ROOT;
+    if (opts.dist && !fs.existsSync(path.join(serveDir, 'index.html'))) {
+      throw new Error('dist/index.html missing. Run `task build:prod` first.');
+    }
+    port = await getFreePort();
+    srv = startNoCacheServer(port, serveDir);
+    targetUrl = `http://127.0.0.1:${port}/index.html`;
   }
-  const port = await getFreePort();
-  const srv = startNoCacheServer(port, serveDir);
   try {
-    await waitServerReady(port);
+    if (srv) await waitServerReady(port);
     const reports = [];
-    if (!opts.adbOnly) reports.push(await runDesktopProfile(port, opts.warm));
-    if (opts.useAdb) reports.push(await runAndroidProfile(port, opts.warm, opts.browser));
+    if (!opts.adbOnly) reports.push(await runDesktopProfile(targetUrl, opts.warm));
+    if (opts.useAdb) reports.push(await runAndroidProfile(targetUrl, port, opts.warm, opts.browser));
     for (const r of reports) printSummary(r);
     if (opts.jsonOut) fs.writeFileSync(opts.jsonOut, JSON.stringify(reports, null, 2));
     if (opts.checkBudgets) {
-      const failures = reports.flatMap((r) => evaluateBootBudgets(r, { isDist: opts.dist }));
+      const failures = reports.flatMap((r) => evaluateBootBudgets(r, { isDist: opts.dist || Boolean(opts.url) }));
       if (failures.length) {
         console.error('\n[boot:budget] FAIL:', failures.join(' | '));
         process.exitCode = 1;
@@ -594,7 +613,7 @@ async function main() {
       }
     }
   } finally {
-    srv.kill();
+    srv?.kill();
   }
 }
 
