@@ -2,6 +2,16 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.11.3] - 2026-12-09
+
+### Bug Fixes
+
+- **telemetry,replays**: isolate replay playback telemetry & harden cloud replay outbox WAL + interrupted runs (#65) (`cd2ac84`)
+- **security,deploy**: exclude docs/ from root game CSP via env=!IS_DOCS and clarify off-webroot check log (`d7d7919`)
+
+### Other Changes
+
+- **security**: ignore local .ruff_cache and .telemetry in .gitleaks.toml allowlist (`c059349`)
 ## [0.11.2] - 2026-12-09
 
 ### Bug Fixes
