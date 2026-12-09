@@ -10,7 +10,7 @@ import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
 import { createCanyonGoliathBoss } from '../src/entities/CanyonGoliathBoss.js';
 import { createAmazonBoaBoss } from '../src/entities/AmazonBoaBoss.js';
-import { createEnvironment } from '../src/graphics/environment.js';
+import { SUN_OPTICS_SPEC, createEnvironment } from '../src/graphics/environment.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from '../src/graphics/backdrop.js';
 import { createPostFX } from '../src/graphics/postfx.js';
 
@@ -493,6 +493,18 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   assert.equal(skyMat.glslVersion, THREE.GLSL3);
   assert.ok(skyMat.fragmentShader.includes('hgPhase'));
   assert.ok(skyMat.fragmentShader.includes('fwidth(alpha)'));
+  const alphaFwIdx = skyMat.fragmentShader.indexOf('fwidth(alpha)');
+  const sunBranchIdx = skyMat.fragmentShader.indexOf(`sunDot > ${SUN_OPTICS_SPEC.coronaMinDot.toFixed(2)}`);
+  assert.ok(
+    alphaFwIdx > 0 && sunBranchIdx > 0 && alphaFwIdx < sunBranchIdx,
+    'fwidth(alpha) must execute in uniform control flow before sunDot corona branch (prevents 2x2-quad dotted arc UB)'
+  );
+  // Mathematical invariant: AA-expanded sun disc radius must stay strictly inside the corona branch boundary
+  const branchEdgeAlpha = Math.sqrt(2 * (1 - SUN_OPTICS_SPEC.coronaMinDot));
+  assert.ok(
+    SUN_OPTICS_SPEC.radiusRad + SUN_OPTICS_SPEC.aaMax < branchEdgeAlpha * 0.5,
+    'SUN_OPTICS_SPEC radius + aaMax must stay well below coronaMinDot angular edge'
+  );
   assert.ok(skyMat.fragmentShader.includes('limbDark'));
   assert.ok(skyMat.fragmentShader.includes('uSunDiscScale'));
   assert.ok(skyMat.fragmentShader.includes('sunDisc'));

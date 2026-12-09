@@ -268,6 +268,20 @@ export function syncOceanMeshDetail(oceanMesh, preset = 'HIGH', gpuProfile = nul
 }
 
 /**
+ * Canonical SSOT solar disc & corona optics thresholds shared between `skyMat` GLSL and unit tests.
+ * Invariant: `radiusRad + aaMax << sqrt(2 * (1 - coronaMinDot))` so `sunDisc` is strictly 0 at the branch edge.
+ */
+export const SUN_OPTICS_SPEC = Object.freeze({
+  radiusRad: 0.0215,
+  coronaMinDot: 0.94,
+  horizonMinY: -0.02,
+  aaScale: 1.25,
+  aaMin: 0.0011,
+  aaMax: 0.02,
+  hdrCap: 3.4,
+});
+
+/**
  * Sets up the procedural Rayleigh/Mie + pre-baked Perlin-Billow sky dome,
  * pre-baked PMREM IBL environment, directional/hemisphere lights, and
  * GGX sun-glitter cerulean ocean.
@@ -489,11 +503,13 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
 
         // Physically motivated solar disc: Eddington/Hestroffer-Magnan spectral limb darkening,
         // fwidth() angular AA, tight double-lobe HG corona, and Beer-Lambert cloud transmittance.
-        // Disabled (uSunDiscScale=0) during PMREM IBL bake; capped <= 3.40 linear HDR for incandescent AgX core + localized 1.08 bloom.
-        if (uSunDiscScale > 0.001 && sunDot > 0.94 && y > -0.02) {
-          const float SUN_RADIUS = 0.0215;
-          float alpha = length(dir - uSunDir);
-          float aa = max(fwidth(alpha) * 1.25, 0.0011);
+        // Disabled (uSunDiscScale=0) during PMREM IBL bake; capped <= ${SUN_OPTICS_SPEC.hdrCap.toFixed(2)} linear HDR for incandescent AgX core + localized 1.08 bloom.
+        // Evaluate angular distance & fwidth() in UNIFORM control flow BEFORE the sunDot branch
+        // to eliminate GLSL ES 3.00 2x2-quad derivative UB (intermittent reddish dotted arc at sunDot == ${SUN_OPTICS_SPEC.coronaMinDot.toFixed(2)}).
+        float alpha = length(dir - uSunDir);
+        float aa = clamp(fwidth(alpha) * ${SUN_OPTICS_SPEC.aaScale.toFixed(2)}, ${SUN_OPTICS_SPEC.aaMin.toFixed(4)}, ${SUN_OPTICS_SPEC.aaMax.toFixed(4)});
+        if (uSunDiscScale > 0.001 && sunDot > ${SUN_OPTICS_SPEC.coronaMinDot.toFixed(2)} && y > ${SUN_OPTICS_SPEC.horizonMinY.toFixed(2)}) {
+          const float SUN_RADIUS = ${SUN_OPTICS_SPEC.radiusRad.toFixed(4)};
           float sunDisc = 1.0 - smoothstep(SUN_RADIUS - aa, SUN_RADIUS + aa, alpha);
           float rNorm = clamp(alpha / SUN_RADIUS, 0.0, 1.0);
           float mu = sqrt(max(0.0, 1.0 - rNorm * rNorm));
@@ -510,7 +526,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
           float horizonVis = smoothstep(-0.02, 0.03, y);
           sky += (sunTint * limbDark * (sunDisc * 2.95) + coronaTint * (corona * 0.72))
             * cloudTrans * horizonVis * uSunDiscScale;
-          sky = min(sky, vec3(3.40));
+          sky = min(sky, vec3(${SUN_OPTICS_SPEC.hdrCap.toFixed(2)}));
         }
 
         if (y > -0.04 && y < 0.29) {
@@ -841,48 +857,57 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
           //   surfactant-stabilized foam raft + localized turquoise bubble plume dissolving slowly (~5-7s).
           // - Uniform-flow dFdx/dFdy + textureGrad (zero GLSL ES 3.0 UB), mod-1 UV scroll wrap (fp32-safe > 100km),
           //   FMA hash42 (0 sin()), and per-site early-out skipping ~80-96% of fragment ALU on Mali-G610.
-          float wcDist = 1.0 - smoothstep(75.0, 185.0, _oceanFragDist);
-          vec2 windDir = vec2(0.24, 0.9708);
-          vec2 crestDir = vec2(-0.9708, 0.24);
-          vec2 localWf = vec2(dot(vOceanWorldPos.xz, crestDir), dot(vOceanWorldPos.xz, windDir));
+          const float WC_TWO_PI = 6.2831853;
+          const float WC_FADE_NEAR = 75.0;
+          const float WC_FADE_FAR = 185.0;
+          const vec2 WC_WIND_DIR = vec2(0.24, 0.9708);
+          const vec2 WC_CREST_DIR = vec2(-WC_WIND_DIR.y, WC_WIND_DIR.x);
+          const float WC_DRIFT_SPEED = 0.30;
+          const vec2 WC_CELL_SIZE = vec2(11.0, 10.5);
+          const vec2 WC_LANG_SCALE = vec2(0.11, 0.018);
+          const vec2 WC_FROTH_SCALE = vec2(0.44, 0.52);
+          const vec2 WC_MEANDER_FREQ = vec2(0.022, 0.055);
+
+          float wcDist = 1.0 - smoothstep(WC_FADE_NEAR, WC_FADE_FAR, _oceanFragDist);
+          vec2 localWf = vec2(dot(vOceanWorldPos.xz, WC_CREST_DIR), dot(vOceanWorldPos.xz, WC_WIND_DIR));
           vec2 dWfX = dFdx(localWf);
           vec2 dWfY = dFdy(localWf);
           if (wcDist > 0.004) {
             float zW = vOceanWorldPos.z - uScrollZ;
-            // Water-body frame drifting gently with wind-driven surface current (~0.30 m/s)
-            float pAlong = dot(vec2(vOceanWorldPos.x, zW), windDir) - uSwellTime * 0.30;
-            float pCross = dot(vec2(vOceanWorldPos.x, zW), crestDir);
-            float slopeAlong = dot(vOceanSwellSlope, windDir);
-            float slopeCross = dot(vOceanSwellSlope, crestDir);
+            // Water-body frame drifting gently with wind-driven surface current (WC_DRIFT_SPEED)
+            float pAlong = dot(vec2(vOceanWorldPos.x, zW), WC_WIND_DIR) - uSwellTime * WC_DRIFT_SPEED;
+            float pCross = dot(vec2(vOceanWorldPos.x, zW), WC_CREST_DIR);
+            float slopeAlong = dot(vOceanSwellSlope, WC_WIND_DIR);
+            float slopeCross = dot(vOceanSwellSlope, WC_CREST_DIR);
 
             // Tap 1: sparse sweeping Langmuir ribbons + wrapped organic warp (mod-1 scroll prevents >100km quantization)
-            float meanderPh = mod(localWf.y * 0.055 + localWf.x * 0.022, 6.2831853)
-              - mod(uScrollZ * (0.9708 * 0.055 + 0.24 * 0.022) + uSwellTime * (0.30 * 0.055), 6.2831853);
+            float meanderPh = mod(dot(localWf, WC_MEANDER_FREQ), WC_TWO_PI)
+              - mod(uScrollZ * dot(vec2(WC_CREST_DIR.y, WC_WIND_DIR.y), WC_MEANDER_FREQ) + uSwellTime * (WC_DRIFT_SPEED * WC_MEANDER_FREQ.y), WC_TWO_PI);
             float meander = sin(meanderPh) * 0.24;
             vec2 langScrollOff = vec2(
-              fract(uScrollZ * (0.24 * 0.11)),
-              fract(uScrollZ * (0.9708 * 0.018) + uSwellTime * (0.30 * 0.018))
+              fract(uScrollZ * (WC_CREST_DIR.y * WC_LANG_SCALE.x)),
+              fract(uScrollZ * (WC_WIND_DIR.y * WC_LANG_SCALE.y) + uSwellTime * (WC_DRIFT_SPEED * WC_LANG_SCALE.y))
             );
             vec2 langUv = vec2(
-              localWf.x * 0.11 - langScrollOff.x + meander + slopeCross * 0.26,
-              localWf.y * 0.018 - langScrollOff.y + slopeAlong * 0.07
+              localWf.x * WC_LANG_SCALE.x - langScrollOff.x + meander + slopeCross * 0.26,
+              localWf.y * WC_LANG_SCALE.y - langScrollOff.y + slopeAlong * 0.07
             );
             // Tap 2: crisp aerated froth & fine cellular lace hugging per-pixel ripples (mod-1 scroll wrap)
             vec2 frothScrollOff = vec2(
-              fract(uScrollZ * (0.24 * 0.44)),
-              fract(uScrollZ * (0.9708 * 0.52) + uSwellTime * (0.30 * 0.52 + 0.012))
+              fract(uScrollZ * (WC_CREST_DIR.y * WC_FROTH_SCALE.x)),
+              fract(uScrollZ * (WC_WIND_DIR.y * WC_FROTH_SCALE.y) + uSwellTime * (WC_DRIFT_SPEED * WC_FROTH_SCALE.y + 0.012))
             );
             vec2 frothUv = vec2(
-              localWf.x * 0.44 - frothScrollOff.x + wnGlint.x * 0.14,
-              localWf.y * 0.52 - frothScrollOff.y + wnGlint.z * 0.14
+              localWf.x * WC_FROTH_SCALE.x - frothScrollOff.x + wnGlint.x * 0.14,
+              localWf.y * WC_FROTH_SCALE.y - frothScrollOff.y + wnGlint.z * 0.14
             );
-            vec4 fLang = textureGrad(uFoamTex, langUv, dWfX * vec2(0.11, 0.018), dWfY * vec2(0.11, 0.018));
-            vec4 fFroth = textureGrad(uFoamTex, frothUv, dWfX * vec2(0.44, 0.52), dWfY * vec2(0.44, 0.52));
+            vec4 fLang = textureGrad(uFoamTex, langUv, dWfX * WC_LANG_SCALE, dWfY * WC_LANG_SCALE);
+            vec4 fFroth = textureGrad(uFoamTex, frothUv, dWfX * WC_FROTH_SCALE, dWfY * WC_FROTH_SCALE);
 
             float foamQual = mix(0.78, 1.0, uWaterQuality) * uSwellFoam;
 
-            // Water-anchored sparse whitecap sites (11.0m x 10.5m cells) — pure FMA hash42 (0 sin() SFU ops)
-            vec2 cellUv = vec2(pCross / 11.0, pAlong / 10.5);
+            // Water-anchored sparse whitecap sites (WC_CELL_SIZE cells) — pure FMA hash42 (0 sin() SFU ops)
+            vec2 cellUv = vec2(pCross, pAlong) / WC_CELL_SIZE;
             vec2 cid = floor(cellUv);
             vec2 cf = fract(cellUv);
             vec2 cidMod = mod(cid, 256.0);
@@ -905,7 +930,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
 
             // Ragged windswept crescent ridge (elongated 4:1 along crest, NEVER a round oval/polka-dot)
             vec2 center = vec2(0.26 + h1 * 0.48, 0.26 + h2 * 0.48);
-            vec2 dM = (cf - center) * vec2(11.0, 10.5);
+            vec2 dM = (cf - center) * WC_CELL_SIZE;
             float ageSpread = 1.0 + smoothstep(0.10, 0.65, cycle) * 0.28;
             float wRad = (1.85 + h3 * 1.15) * ageSpread;
             float activeLip = 0.0;
@@ -914,7 +939,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
             if ((stageA + stageB) > 0.004 && abs(dM.x) < (wRad * 1.35 + 1.1) && dM.y < 1.35 && dM.y > (-(1.85 + h4 * 1.1) * ageSpread - 1.1)) {
               stageA *= mix(0.74, 1.22, smoothstep(-0.20, 0.30, swellH));
               // Sinuous wave-ridge arch + strong per-pixel normal & FBM boundary carving
-              float ridgeArch = sin(dM.x * 0.75 + h2 * 6.2831853) * 0.34 - (dM.x * dM.x) * 0.045;
+              float ridgeArch = sin(dM.x * 0.75 + h2 * WC_TWO_PI) * 0.34 - (dM.x * dM.x) * 0.045;
               float curveY = dM.y + ridgeArch + (fFroth.b - 0.5) * 1.15 + wnGlint.z * 0.55;
               float warpX = dM.x + (fLang.b - 0.5) * 1.10 + wnGlint.x * 0.45;
               // Razor-thin steep breaking front (curveY > 0), ragged wind-pulled foam tail behind (curveY < 0)
