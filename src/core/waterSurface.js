@@ -16,7 +16,7 @@ export const WATER_SWELL_SPEC = Object.freeze({
   fadeStartMeters: 145.0,
   fadeEndMeters: 275.0,
   focusZ: -25.0,
-  crestNorm: 0.125,
+  crestNorm: 0.072,
   waves: Object.freeze([
     Object.freeze({
       dx: 0.34,
@@ -130,7 +130,7 @@ export function sampleWaterSwell(
     const ka = w.k * amp;
     slopeX += w.dx * ka * c;
     slopeZ += w.dz * ka * c;
-    crestRaw += s * ka;
+    crestRaw += s * ka * (i >= 2 ? 1.0 : 0.25);
   }
 
   out.dx = dx;
@@ -138,7 +138,7 @@ export function sampleWaterSwell(
   out.dz = dz;
   out.slopeX = slopeX;
   out.slopeZ = slopeZ;
-  out.crest = clamp((crestRaw / WATER_SWELL_SPEC.crestNorm - 0.16) / 0.58, 0, 1);
+  out.crest = clamp((crestRaw / WATER_SWELL_SPEC.crestNorm - 0.18) / 0.62, 0, 1);
   return out;
 }
 

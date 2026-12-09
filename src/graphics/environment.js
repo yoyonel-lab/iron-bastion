@@ -835,25 +835,125 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         }
         baseWater *= mix(0.62, 1.0, oceanCloudShadowCached);
         if (swellActive > 0.001 && uSwellFoam > 0.004) {
-          // Fine wind-sheared frothy whitecaps tightly clinging to steepest breaking wave ridges
-          // Constant drift rates prevent any UV phase-whipping during S1 -> S2 biome transitions.
-          float wcDist = 1.0 - smoothstep(72.0, 175.0, length(cameraPosition - vOceanWorldPos));
+          // Beaufort 4 Monahan Stage A/B marine whitecaps ("moutons") — 0 extra textures, 2 taps on uFoamTex:
+          // - Water-anchored in (x, zW) with gentle wind-current drift (~0.30 m/s), NEVER surfing wave phase speed.
+          // - Asynchronous per-site lifecycle (11-16s): abrupt Stage A breaking lip (~1.5s) -> lingering Stage B
+          //   surfactant-stabilized foam raft + localized turquoise bubble plume dissolving slowly (~4-5s).
+          // - Realistic Beaufort 4 sparsity (W ~1-2% coverage, compact 2-3.5m arcs) + subtle Langmuir wisps.
+          float wcDist = 1.0 - smoothstep(75.0, 185.0, length(cameraPosition - vOceanWorldPos));
           if (wcDist > 0.004) {
             float zW = vOceanWorldPos.z - uScrollZ;
-            vec2 fUvA = vec2(vOceanWorldPos.x * 0.165 + uSwellTime * 0.022, zW * 0.21 - uSwellTime * 0.068);
-            vec2 fUvB = vec2(vOceanWorldPos.x * 0.34 - uSwellTime * 0.016, zW * 0.38 - uSwellTime * 0.105);
-            vec4 fA = texture2D(uFoamTex, fUvA);
-            vec4 fB = texture2D(uFoamTex, fUvB);
-            float crestDriver = swellCrest * 0.80 + smoothstep(0.16, 0.46, swellH) * 0.40 + (fA.b - 0.50) * 0.24;
-            float crestBand = smoothstep(0.52, 0.94, crestDriver);
-            float fineFroth = smoothstep(0.34, 0.82, fA.g * 0.52 + fB.g * 0.36 + fB.r * 0.26);
-            float foamStr = mix(0.46, 0.60, uBiomeMix) * mix(0.75, 1.0, uWaterQuality) * uSwellFoam;
-            float wcMask = clamp(crestBand * fineFroth * wcDist * swellActive * foamStr, 0.0, 0.76);
-            vec3 wcCol = mix(vec3(0.88, 0.96, 1.00), vec3(0.95, 0.90, 0.80), uBiomeMix)
-              * mix(0.52, 1.0, oceanStaticShadowCached);
+            vec2 windDir = vec2(0.24, 0.9708);
+            vec2 crestDir = vec2(-0.9708, 0.24);
+            // Water-body frame drifting gently with wind-driven surface current (~0.30 m/s)
+            float pAlong = dot(vec2(vOceanWorldPos.x, zW), windDir) - uSwellTime * 0.30;
+            float pCross = dot(vec2(vOceanWorldPos.x, zW), crestDir);
+            float slopeAlong = dot(vOceanSwellSlope, windDir);
+            float slopeCross = dot(vOceanSwellSlope, crestDir);
+
+            // Tap 1: sparse sweeping Langmuir ribbons + organic warp
+            float meander = sin(pAlong * 0.055 + pCross * 0.022) * 0.20
+              + cos(pAlong * 0.10 - pCross * 0.04) * 0.10;
+            vec2 langUv = vec2(
+              pCross * 0.11 + meander + slopeCross * 0.26,
+              pAlong * 0.018 + slopeAlong * 0.07
+            );
+            // Tap 2: crisp aerated froth & fine cellular lace hugging per-pixel ripples
+            vec2 frothUv = vec2(
+              pCross * 0.44 + wnGlint.x * 0.14,
+              pAlong * 0.52 + wnGlint.z * 0.14 - uSwellTime * 0.012
+            );
+            vec4 fLang = texture2D(uFoamTex, langUv);
+            vec4 fFroth = texture2D(uFoamTex, frothUv);
+
+            float foamQual = mix(0.78, 1.0, uWaterQuality) * uSwellFoam;
+
+            // Water-anchored sparse whitecap sites (11.0m x 10.5m cells, padded so 0 border clipping)
+            vec2 cellUv = vec2(pCross / 11.0, pAlong / 10.5);
+            vec2 cid = floor(cellUv);
+            vec2 cf = fract(cellUv);
+            vec2 cidMod = mod(cid, 256.0);
+            float h1 = fract(sin(dot(cidMod, vec2(127.1, 311.7))) * 43758.5453);
+            float h2 = fract(sin(dot(cidMod, vec2(269.5, 183.3))) * 43758.5453);
+            float h3 = fract(sin(dot(cidMod, vec2(419.2, 371.9))) * 43758.5453);
+            float h4 = fract(sin(dot(cidMod, vec2(113.5, 271.9))) * 43758.5453);
+
+            // Sporadic Beaufort 4 site activation (~82% S1, ~92% S2 rapids) & asynchronous 9-14s lifecycle
+            float siteOn = step(mix(0.18, 0.08, uBiomeMix), h1);
+            float period = 9.0 + h3 * 5.0;
+            float cycle = fract(uSwellTime / period + h4);
+            // Stage A: crisp breaking crest burst (~2.5-3.2s) | Stage B: stationary surfactant foam decay (~5-7s)
+            float stageA = siteOn * smoothstep(0.0, 0.055, cycle) * (1.0 - smoothstep(0.14, 0.30, cycle));
+            float stageB = siteOn * smoothstep(0.03, 0.11, cycle)
+              * pow(clamp(1.0 - smoothstep(0.14, 0.68, cycle), 0.0, 1.0), 1.35);
+            // Gently modulate breaking brightness by passing wave elevation (site stays anchored in water)
+            float waveLift = mix(0.74, 1.22, smoothstep(-0.20, 0.30, swellH));
+            stageA *= waveLift;
+
+            // Ragged windswept crescent ridge (elongated 4:1 along crest, NEVER a round oval/polka-dot)
+            vec2 center = vec2(0.26 + h1 * 0.48, 0.26 + h2 * 0.48);
+            vec2 dM = (cf - center) * vec2(11.0, 10.5);
+            float ageSpread = 1.0 + smoothstep(0.10, 0.65, cycle) * 0.28;
+            // Sinuous wave-ridge arch + strong per-pixel normal & FBM boundary carving
+            float ridgeArch = sin(dM.x * 0.75 + h2 * 6.28) * 0.34 - (dM.x * dM.x) * 0.045;
+            float curveY = dM.y + ridgeArch + (fFroth.b - 0.5) * 1.15 + wnGlint.z * 0.55;
+            float warpX = dM.x + (fLang.b - 0.5) * 1.10 + wnGlint.x * 0.45;
+            float wRad = (1.85 + h3 * 1.15) * ageSpread;
+            // Razor-thin steep breaking front (curveY > 0), ragged wind-pulled foam tail behind (curveY < 0)
+            float lRad = ((curveY > 0.0) ? (0.28 + h4 * 0.16) : (1.10 + h4 * 0.72)) * ageSpread;
+            // Heavy organic FBM erosion destroys any elliptical silhouette completely
+            float organicCarve = (0.52 - fFroth.b) * 0.85 + (0.50 - fLang.b) * 0.62 + (0.50 - fFroth.g) * 0.42;
+            float shapeD = length(vec2(warpX / wRad, curveY / lRad)) + organicCarve;
+
+            // Narrow ragged Stage A breaking crest + wind-torn Stage B trailing foam wake & turquoise plume
+            float lipFoot = 1.0 - smoothstep(0.18, 0.78, shapeD + max(-curveY, 0.0) * 0.58);
+            float raftFoot = 1.0 - smoothstep(0.24, 0.96, shapeD);
+            float plumeFoot = 1.0 - smoothstep(0.18, 1.15, shapeD - 0.10);
+
+            // Zone 1: organic sub-surface aerated turquoise bubble cloud trailing behind the breaking crest
+            float plumeMask = clamp(
+              (stageA * 0.80 + stageB * 0.96) * plumeFoot * smoothstep(0.18, 0.78, fFroth.b * 0.65 + fLang.b * 0.45)
+              * wcDist * swellActive * foamQual,
+              0.0,
+              0.74
+            );
+            vec3 aquaPlumeCol = mix(vec3(0.09, 0.50, 0.60), vec3(0.56, 0.43, 0.26), uBiomeMix)
+              * mix(0.52, 1.14, oceanStaticShadowCached)
+              * (0.88 + 0.32 * smoothstep(0.0, 0.40, swellH));
+            baseWater = mix(baseWater, aquaPlumeCol, plumeMask * mix(0.68, 0.46, uBiomeMix));
+
+            // Zone 2: Stage A dense bubbly breaking lip + Stage B thinning wind-stretched lacy foam raft
+            float lipTex = mix(smoothstep(0.24, 0.72, fFroth.g * 0.74 + fFroth.r * 0.34), 1.0, lipFoot * 0.34);
+            float activeLip = stageA * lipFoot * lipTex * mix(0.95, 0.80, uBiomeMix);
+            // Stage B thins progressively into lacy wind-stretched foam filaments as it dissolves in place
+            float decayThin = mix(0.24, 0.52, smoothstep(0.12, 0.64, cycle));
+            float raftTex = smoothstep(decayThin, decayThin + 0.34, fFroth.g * 0.54 + fFroth.r * 0.46 + fLang.r * 0.22);
+            float decayRaft = stageB * raftFoot * raftTex * mix(0.74, 0.68, uBiomeMix);
+
+            // Zone 3: subtle Beaufort 4 Langmuir windrow wisps (gentle curved wind filaments, never a carpet)
+            float wispBand = smoothstep(0.50, 0.84, fLang.b * 0.74 + fLang.g * 0.30);
+            float wispLace = smoothstep(0.40, 0.78, fLang.r * 0.62 + fFroth.r * 0.38);
+            float windrowFoam = wispBand * wispLace * mix(0.42, 1.0, smoothstep(-0.20, 0.32, swellH))
+              * mix(0.30, 0.32, uBiomeMix);
+
+            // 3D volumetric sun/shadow foam lighting with frothy micro-relief contrast
+            vec3 foamN = normalize(vec3(
+              -vOceanSwellSlope.x * 1.4 + wnGlint.x * 0.45,
+              1.0,
+              -vOceanSwellSlope.y * 1.4 + wnGlint.z * 0.45
+            ));
+            float foamSun = clamp(dot(foamN, Lg) * 0.62 + 0.42 + (fFroth.g - 0.50) * 0.28, 0.24, 1.12);
+            vec3 foamShadowTint = mix(vec3(0.48, 0.66, 0.78), vec3(0.62, 0.54, 0.44), uBiomeMix);
+            vec3 foamLitTint = mix(vec3(0.98, 1.01, 1.03), vec3(0.96, 0.91, 0.81), uBiomeMix);
+            vec3 foamCol = mix(foamShadowTint, foamLitTint, smoothstep(0.32, 0.96, foamSun * oceanStaticShadowCached));
+            vec3 thinLaceTint = mix(vec3(0.70, 0.89, 0.96), vec3(0.84, 0.77, 0.66), uBiomeMix)
+              * mix(0.55, 1.0, oceanStaticShadowCached);
+            vec3 wcCol = mix(thinLaceTint, foamCol, clamp(activeLip * 1.5 + decayRaft * 0.65, 0.0, 1.0));
+
+            float wcMask = clamp((activeLip + decayRaft + windrowFoam) * wcDist * swellActive * foamQual, 0.0, 0.90);
             baseWater = mix(baseWater, wcCol, wcMask);
-            sparkle *= (1.0 - wcMask * 0.65);
-            fres *= (1.0 - wcMask * 0.55);
+            sparkle *= (1.0 - wcMask * 0.78);
+            fres *= (1.0 - wcMask * 0.62);
           }
         }
         float jungleLandMask = 0.0;

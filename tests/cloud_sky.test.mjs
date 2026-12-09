@@ -65,6 +65,8 @@ test('cloudSky: GLSL snippets and ocean shadow uniform binding expose exact shad
   bindOceanCloudShadowUniforms(uniforms);
   assert.equal(uniforms.uCloudShadowStrength, SHARED_CLOUD_UNIFORMS.uCloudShadowStrength);
   assert.match(OCEAN_CLOUD_SHADOW_FRAG_PARS, /evalOceanCloudShadow/);
+  assert.match(OCEAN_CLOUD_SHADOW_FRAG_PARS, /p\.y -= scrollZ;/);
+  assert.doesNotMatch(OCEAN_CLOUD_SHADOW_FRAG_PARS, /scrollZ \* 0\./);
   assert.match(CLOUD_PANO_SKY_GLSL, /sampleCloudPanoBand/);
   assert.match(CLOUD_PANO_SKY_GLSL, /textureGrad\(/);
   assert.match(CLOUD_PANO_SKY_GLSL, /gradeCloudPanoRgb/);

@@ -78,7 +78,7 @@ function buildWaterSwellGlslChunk() {
       res.offset.z += d.y * hAmp * c;
       float ka = k * amp;
       res.slope += d * (ka * c);
-      crestRaw += s * ka;
+      crestRaw += s * ka * ${(idx >= 2 ? 1.0 : 0.25).toFixed(2)};
     } // wave ${idx}`
     )
     .join('\n');
@@ -124,7 +124,7 @@ WaterSwellSample evalWaterSwell(float wx, float wzLocal, float scrollZ, float sw
   float bMix = clamp(biomeMix, 0.0, 1.0);
   float crestRaw = 0.0;
 ${waveLines}
-  res.crest = clamp((crestRaw / ${WATER_SWELL_SPEC.crestNorm.toFixed(4)} - 0.16) / 0.58, 0.0, 1.0);
+  res.crest = clamp((crestRaw / ${WATER_SWELL_SPEC.crestNorm.toFixed(4)} - 0.18) / 0.62, 0.0, 1.0);
   return res;
 }
 
