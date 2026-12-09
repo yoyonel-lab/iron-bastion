@@ -13,6 +13,7 @@ export const GI_AO_AUDIT_SPEC = Object.freeze({
   crushedBlackLuma: 15,
   maxCrushedBlackDeltaPp: 5.0,
   minCavityP10Luma: 14.0,
+  p10SingleDropFactor: 0.85,
   minDoubleOccRatio: 0.72,
   minMaskPixels: 50,
   p10Quantile: 0.1,
@@ -96,7 +97,7 @@ function buildZoneMetrics(quad, indices, totalPixels) {
     crushedDeltaVsGiPp > GI_AO_AUDIT_SPEC.maxCrushedBlackDeltaPp;
   const p10Breach =
     giAo.p10Luma < GI_AO_AUDIT_SPEC.minCavityP10Luma &&
-    giAo.p10Luma < Math.min(aoOnly.p10Luma, giOnly.p10Luma) * 0.85;
+    giAo.p10Luma < Math.min(aoOnly.p10Luma, giOnly.p10Luma) * GI_AO_AUDIT_SPEC.p10SingleDropFactor;
   const ratioBreach = doubleOcclusionRatio < GI_AO_AUDIT_SPEC.minDoubleOccRatio;
   const excessDoubleOcclusion = hasEnough && (crushedBreach || p10Breach || ratioBreach);
 

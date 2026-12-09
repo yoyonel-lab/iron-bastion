@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { getFreePort, openSession, waitForGame, captureScreenshot, waitFrames, sleep } from './lib/cdp.mjs';
-import { analyzeGiAoQuad } from './lib/gi_ao_audit.mjs';
+import { GI_AO_AUDIT_SPEC, analyzeGiAoQuad } from './lib/gi_ao_audit.mjs';
 
 const outDir = process.env.OUT_DIR || '/tmp/iron-bastion-gi-probe';
 const VIEWPORT = { width: 1280, height: 720, mobile: false, touch: false };
@@ -760,7 +760,9 @@ async function runProbe(session) {
       report.sectors.s2.perceptualOffVs2B.meanDeltaE > 0.3 &&
       report.sectors.s3.perceptualOffVs2B.meanDeltaE > 0.3,
     giAoCouplingMeasured: ['s1', 's2', 's3'].every(
-      (k) => report.giAoCoupling[k].portalFound !== null && report.giAoCoupling[k].cavity.pixelCount >= 50
+      (k) =>
+        report.giAoCoupling[k].portalFound !== null &&
+        report.giAoCoupling[k].cavity.pixelCount >= GI_AO_AUDIT_SPEC.minMaskPixels
     ),
     giAoNoExcessiveCrush: ['s1', 's2', 's3'].every((k) => !report.giAoCoupling[k].excessDoubleOcclusion),
     f7ZeroLeak:

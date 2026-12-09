@@ -254,9 +254,9 @@ test('M8 matrix_checkpoint: atomic per-stage persistence, interruption recovery 
     assert.equal(finalReport.flatRows.length, 2);
     assert.equal(finalReport.artifacts.traceFiles[0], 'traces/final.trace.json');
 
-    // CSV escaping and atomic write helper
-    const csv = toCsv([{ a: 'hello, "world"', b: null }]);
-    assert.ok(csv.includes('"hello, ""world""",'));
+    // CSV escaping (RFC 4180: comma, quote, CR, LF) and atomic write helper
+    const csv = toCsv([{ a: 'hello, "world"', b: 'line1\nline2', c: 'cr\rend', d: null }]);
+    assert.ok(csv.includes('"hello, ""world""","line1\nline2","cr\rend",'));
     assert.equal(toCsv([]), '');
     const testAtom = path.join(tmpDir, 'atomic.txt');
     writeFileAtomic(testAtom, 'ok');
@@ -270,6 +270,7 @@ test('M8 matrix_checkpoint: atomic per-stage persistence, interruption recovery 
 
 test('m7 gi_ao_audit: isolates neutral PBR cavity mask, rejects sky & flags excessive double-occlusion', () => {
   assert.ok(Object.isFrozen(GI_AO_AUDIT_SPEC));
+  assert.equal(GI_AO_AUDIT_SPEC.p10SingleDropFactor, 0.85);
   const width = 10;
   const height = 10;
   const n = width * height;
