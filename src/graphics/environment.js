@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode } from '../core/settings.js';
 import { resolveOceanGridTier } from '../core/gpuBudgets.js';
+import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { AMAZON_RIVER_SPEC } from '../core/waterSurface.js';
 import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
@@ -636,6 +637,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     uSwellTime: SHARED_WATER_UNIFORMS.uSwellTime,
     uSwellHeight: SHARED_WATER_UNIFORMS.uSwellHeight,
     uSwellFoam: SHARED_WATER_UNIFORMS.uSwellFoam,
+    uWaterShadowStrength: SHARED_WATER_UNIFORMS.uWaterShadowStrength,
     uSunDir: { value: SUN_DIR.clone() },
     uWaveNorm: { value: textures.oceanNormalMap },
     uFoamTex: { value: textures?.oceanFoamMap || textures?.oceanNormalMap || null },
@@ -660,6 +662,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     shader.uniforms.uSwellTime = oceanUniforms.uSwellTime;
     shader.uniforms.uSwellHeight = oceanUniforms.uSwellHeight;
     shader.uniforms.uSwellFoam = oceanUniforms.uSwellFoam;
+    shader.uniforms.uWaterShadowStrength = oceanUniforms.uWaterShadowStrength;
     shader.uniforms.uSunDir = oceanUniforms.uSunDir;
     shader.uniforms.uWaveNorm = oceanUniforms.uWaveNorm;
     shader.uniforms.uFoamTex = oceanUniforms.uFoamTex;
@@ -725,6 +728,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         uniform float uSwellTime;
         uniform float uSwellHeight;
         uniform float uSwellFoam;
+        uniform float uWaterShadowStrength;
         uniform vec3 uSunDir;
         uniform sampler2D uWaveNorm;
         uniform sampler2D uFoamTex;
@@ -738,6 +742,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         varying vec2 vOceanSwellSlope;
         varying vec2 vOceanSwellMeta;
         vec3 wnCachedOcean;
+        float oceanSolidShadowCached;
         float oceanStaticShadowCached;
         float oceanSunSpecVisCached;
         float oceanCloudCovCached;
@@ -783,13 +788,16 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
       .replace(
         '#include <aomap_fragment>',
         `float _oceanFragDist = length(cameraPosition - vOceanWorldPos);
+        float _waterSh = clamp(uWaterShadowStrength, 0.0, 1.0);
         float _oceanStaticRaw = evalStaticShadowFactor(vOceanWorldPos, vec3(0.0, 1.0, 0.0), _oceanFragDist);
-        float _oceanStaticSunVis = evalDirectSunVisibility(_oceanStaticRaw);
+        oceanSolidShadowCached = mix(1.0, _oceanStaticRaw, _waterSh);
+        float _oceanStaticSunVis = mix(1.0, evalDirectSunVisibility(_oceanStaticRaw), _waterSh);
         oceanCloudCovCached = evalOceanCloudShadowCoverage(vOceanWorldPos, uScrollZ, uTime, uSunDir, uBiomeMix, uJungleMix);
-        oceanCloudShadowCached = (uCloudShadowStrength <= 0.001 || (uCloudDebug > 2.5 && gl_FragCoord.x < uCloudDebugSplitPx))
+        float _effCloudSh = uCloudShadowStrength * _waterSh;
+        oceanCloudShadowCached = (_effCloudSh <= 0.001 || (uCloudDebug > 2.5 && gl_FragCoord.x < uCloudDebugSplitPx))
           ? 1.0
-          : (1.0 - oceanCloudCovCached * uCloudShadowStrength);
-        oceanStaticShadowCached = _oceanStaticRaw * oceanCloudShadowCached;
+          : (1.0 - oceanCloudCovCached * _effCloudSh);
+        oceanStaticShadowCached = oceanSolidShadowCached * oceanCloudShadowCached;
         float _oceanCamH = max(cameraPosition.y - uWaterReflMeta.x, 0.0);
         planarReflCached = evalWaterPlanarReflection(wnCachedOcean, _oceanCamH, uBiomeMix, uJungleMix);
         float _oceanPlanarSunVis = evalWaterPlanarSunOcclusion(planarReflCached);
@@ -822,9 +830,6 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         float sparkle = clamp(ggx * 0.028, 0.0, 0.92) * oceanSunSpecVisCached;
         float ndotv = max(dot(wnGlint, Vg), 0.0);
         float fres = pow(1.0 - ndotv, 4.0);
-        // Scientifically grounded terrestrial water optics (IOR 1.333 -> F0 = 0.0204):
-        // S1 Ocean (Beaufort 4 chop): roughness=0.42, coherence=0.72 -> sky Fresnel preserved, objects Thales-blurred
-        // S2 Red Canyon River (Fe-oxide silt rapids): roughness=0.64, coherence=0.62 -> turbid silt with grounded pier reflections
         float waterRough = mix(0.42, 0.64, uBiomeMix);
         float waterCoherence = mix(0.72, 0.62, uBiomeMix);
         float physFresnel = evalWaterFresnel(ndotv, waterRough);
@@ -833,16 +838,15 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         float swellH = vOceanSwellMeta.x;
         float swellCrest = vOceanSwellMeta.y;
         float swellActive = clamp(1.0 - uJungleMix, 0.0, 1.0) * clamp(uSwellHeight, 0.0, 1.0);
-        // Amplify aquamarine crest translucency on physically elevated Gerstner ridges (S1/S2 only)
         waveSss *= (1.0 + smoothstep(0.05, 0.42, swellH) * 0.82 * swellActive);
-        vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(0.44, 1.0, oceanStaticShadowCached);
-        vec3 oceanShadowBase = gl_FragColor.rgb * mix(0.56, 1.0, oceanStaticShadowCached);
+        vec3 riverTint = vec3(0.42, 0.29, 0.16) * mix(${OCEAN_CLOUD_SHADOW_SPEC.solidRiverFloor.toFixed(2)}, 1.0, oceanSolidShadowCached);
+        vec3 oceanShadowBase = gl_FragColor.rgb * mix(${OCEAN_CLOUD_SHADOW_SPEC.solidShadowBaseFloor.toFixed(2)}, 1.0, oceanSolidShadowCached);
         vec3 baseWater = mix(oceanShadowBase, riverTint * 0.72 + oceanShadowBase * 0.35, uBiomeMix);
         if (swellActive > 0.001) {
-          // Physically grounded trough darkening, wave-face directional relief & crest body scatter
           vec3 macroN = normalize(vec3(-vOceanSwellSlope.x * 1.55, 1.0, -vOceanSwellSlope.y * 1.55));
           float faceLight = clamp(dot(macroN, Lg) * 0.55 + 0.55, 0.76, 1.18);
-          float troughShade = mix(0.79, 1.14, smoothstep(-0.44, 0.44, swellH)) * mix(1.0, faceLight, 0.50);
+          float troughShadeRaw = mix(0.79, 1.14, smoothstep(-0.44, 0.44, swellH)) * mix(1.0, faceLight, 0.50);
+          float troughShade = troughShadeRaw < 1.0 ? mix(1.0, troughShadeRaw, clamp(uWaterShadowStrength, 0.0, 1.0)) : troughShadeRaw;
           baseWater *= mix(1.0, troughShade, swellActive);
           vec3 crestBodyTint = mix(vec3(0.014, 0.088, 0.110), vec3(0.055, 0.048, 0.022), uBiomeMix);
           baseWater += crestBodyTint * smoothstep(0.09, 0.46, swellH) * swellActive * oceanStaticShadowCached;
@@ -850,17 +854,11 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
         if (planarRefl.edge > 0.001) {
           float oceanReflW = evalWaterPlanarWeight(physFresnel, waterCoherence, wnGlint, uBiomeMix, planarRefl);
           vec3 reflTinted = planarRefl.rgb * mix(vec3(0.84, 0.93, 1.00), vec3(0.86, 0.76, 0.64), uBiomeMix)
-            * mix(0.68, 1.0, oceanCloudShadowCached);
+            * mix(${OCEAN_CLOUD_SHADOW_SPEC.planarReflFloor.toFixed(2)}, 1.0, oceanCloudShadowCached);
           baseWater = mix(baseWater, reflTinted, oceanReflW);
         }
-        baseWater *= mix(0.62, 1.0, oceanCloudShadowCached);
+        baseWater *= mix(${OCEAN_CLOUD_SHADOW_SPEC.baseTintFloor.toFixed(2)}, 1.0, oceanCloudShadowCached);
         if (swellActive > 0.001 && uSwellFoam > 0.004) {
-          // Beaufort 4 Monahan Stage A/B marine whitecaps ("moutons") — 0 extra textures, 2 taps on uFoamTex:
-          // - Water-anchored in (x, zW) with gentle wind-current drift (~0.30 m/s), NEVER surfing wave phase speed.
-          // - Asynchronous per-site lifecycle (9-14s): abrupt Stage A breaking lip (~2.5-3.2s) -> lingering Stage B
-          //   surfactant-stabilized foam raft + localized turquoise bubble plume dissolving slowly (~5-7s).
-          // - Uniform-flow dFdx/dFdy + textureGrad (zero GLSL ES 3.0 UB), mod-1 UV scroll wrap (fp32-safe > 100km),
-          //   FMA hash42 (0 sin()), and per-site early-out skipping ~80-96% of fragment ALU on Mali-G610.
           const float WC_TWO_PI = 6.2831853;
           const float WC_FADE_NEAR = 75.0;
           const float WC_FADE_FAR = 185.0;
@@ -1065,7 +1063,9 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
           landCol *= mix(1.0, 0.62, wetShoreBand);
           float wetSheen = wetShoreBand * clamp(0.14 + 0.24 * evalWaterFresnel(ndotv, 0.28), 0.0, 0.32);
           landCol = mix(landCol, reflEnv * 0.92, wetSheen);
-          vec3 jungleSurface = mix(riverCol, landCol, landMask) * mix(0.46, 1.0, oceanStaticShadowCached);
+          vec3 jungleSurface = mix(riverCol, landCol, landMask)
+            * mix(${OCEAN_CLOUD_SHADOW_SPEC.solidJungleFloor.toFixed(2)}, 1.0, oceanSolidShadowCached)
+            * mix(${OCEAN_CLOUD_SHADOW_SPEC.baseTintFloor.toFixed(2)}, 1.0, oceanCloudShadowCached);
           baseWater = mix(baseWater, jungleSurface, uJungleMix);
           sparkle *= (1.0 - jungleLandMask);
           fres *= (1.0 - jungleLandMask);

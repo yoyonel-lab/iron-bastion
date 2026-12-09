@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { resolveCloudBudget } from '../core/cloudBudgets.js';
+import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudBudget } from '../core/cloudBudgets.js';
 
 /**
  * 2.5D Dual-Layer Seamless 360-deg Photographic Cloud Sky System (`+0` DC, `+0` RT, `0` pop, `0` vibration).
@@ -16,7 +16,7 @@ export const SHARED_CLOUD_UNIFORMS = {
   uCloudPano: { value: null },
   uCloudPanoReady: { value: 0.0 },
   uCloudMode: { value: 2.0 },
-  uCloudShadowStrength: { value: 0.56 },
+  uCloudShadowStrength: { value: OCEAN_CLOUD_SHADOW_SPEC.defaultStrength },
   uCloudDebug: { value: 0.0 },
   uCloudDebugSplitPx: { value: 640.0 },
 };
@@ -48,7 +48,7 @@ float evalOceanCloudShadowCoverage(vec3 worldPos, float scrollZ, float time, vec
   float w1 = sin(px1 + sin(py1) * 1.65) * cos(py2 - cos(px2) * 1.35);
   float w2 = sin(mod(p.x * 0.064, CLOUD_TWO_PI) - mod(p.y * 0.052, CLOUD_TWO_PI) + 1.7) * 0.42;
   float cov = w1 * 0.70 + w2 * 0.30;
-  return smoothstep(0.08, 0.56, cov);
+  return smoothstep(${OCEAN_CLOUD_SHADOW_SPEC.covEdgeLow.toFixed(2)}, ${OCEAN_CLOUD_SHADOW_SPEC.covEdgeHigh.toFixed(2)}, cov);
 }
 
 float evalOceanCloudShadow(vec3 worldPos, float scrollZ, float time, vec3 sunDir, float biomeMix, float jungleMix) {
@@ -74,31 +74,22 @@ vec3 evalOceanCloudShadowDebugColor(float sh, float activeStrength) {
 export const CLOUD_PANO_SKY_GLSL = `
 vec4 sampleCloudPanoBand(float uRaw, float lv, float isTopBand) {
   float u = fract(uRaw);
-  // Eliminate +/-pi atan() mipmap seam spike by taking min wrapped horizontal screen derivative
   float duA = dFdx(uRaw);
   float duB = dFdx(fract(uRaw + 0.5));
   float dudx = abs(duA) < abs(duB) ? duA : duB;
   float dvA = dFdy(uRaw);
   float dvB = dFdy(fract(uRaw + 0.5));
   float dudy = abs(dvA) < abs(dvB) ? dvA : dvB;
-
-  // Clamp strictly inside the band's vertical half [0.51..0.99] (top) or [0.01..0.49] (bottom)
   float vLocal = clamp(lv, 0.012, 0.988);
   float v = isTopBand > 0.5 ? (0.5 + vLocal * 0.5) : (vLocal * 0.5);
   return textureGrad(uCloudPano, vec2(u, v), vec2(dudx, dFdx(v)), vec2(dudy, dFdy(v)));
 }
 
 vec3 gradeCloudPanoRgb(vec3 rawRgb, float alpha, float sunDot, float yElev, float isMidLayer) {
-  // Texture is decoded sRGB->linear by GPU; map back to perceptual luminance to preserve full cauliflower self-shadow range
   float linLum = clamp(dot(rawRgb, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
   float pLum = pow(linLum, 0.45);
   float shadowT = smoothstep(0.32, 0.72, pLum);
   float highT = smoothstep(0.60, 0.94, pLum);
-
-  // True linear-space biome palettes (calibrated for AgX + sRGB OETF without washing out self-shadows):
-  // S1 Ocean: gleaming sunlit crowns + deep cool storm-slate undersides
-  // S2 Red Canyon: warm golden-apricot tops + rich terracotta undersides
-  // S3 Guiana Amazon: brilliant tropical white tops + deep azure-teal undersides
   vec3 shadowCol = mix(
     mix(vec3(0.06, 0.13, 0.28), vec3(0.20, 0.08, 0.06), uBiomeMix),
     vec3(0.05, 0.15, 0.30),
@@ -202,7 +193,7 @@ export function createVolumetricCloudSystem({
     anisotropy: resolveAniso(activeBudget),
     vramEstimateBytes: activeBudget.vramEstimateBytes || 0,
     sunCloudTransmittance: 1.0,
-    oceanShadowStrength: activeBudget.oceanShadows ? 0.56 : 0.0,
+    oceanShadowStrength: activeBudget.oceanShadowStrength ?? 0.0,
     debugMode: 0,
   };
 
@@ -287,7 +278,7 @@ export function createVolumetricCloudSystem({
   function syncSettings(cfg = settings) {
     activeBudget = resolveCloudBudget(cfg, gpuProfile);
     SHARED_CLOUD_UNIFORMS.uCloudMode.value = activeBudget.mode;
-    const shadowStrength = activeBudget.oceanShadows ? 0.56 : 0.0;
+    const shadowStrength = activeBudget.oceanShadowStrength ?? 0.0;
     SHARED_CLOUD_UNIFORMS.uCloudShadowStrength.value = shadowStrength;
     stats.mode = activeBudget.mode;
     stats.label = activeBudget.label;
