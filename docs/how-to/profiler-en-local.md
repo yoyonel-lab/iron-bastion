@@ -98,7 +98,7 @@ Paramètres URL disponibles en direct après `task play` :
 - `?aaDebug=edges|split|spec` : active les vues debug Anti-Aliasing (**`task play:aa MODE=split|edges|spec`**, ou dans **`F3 → SYSTEM`** après `Ctrl+Shift+D` / `?debug=1`) : arêtes FXAA cyan/rouge, écran scindé A/B (gauche ON / droite OFF) ou heatmap variance Specular AA.
 - `?giDebug=1` : affiche directement l'irradiance RGB de la Global Illumination curviligne `uGiSliceLut` (**`task play:gi`**, ou commutable en jeu dans **`F3`** *GI Debug View*).
 - `?giInspector=1&noattract=1` : ouvre directement le **GI Inspector (`F7`)** (**`task play:gi-debug`**) avec overlay 3D `640` sondes `5×4×32` (régime actif `[CORRIDOR|ARENA]` `IBGI` v2), BVH live `LineSegments` 1-DC sans diagonales (`Hidden | BVH Auto | BVH + Emit | All Leaves`, synchronisé cascade S3 et scrub `F6`), émetteurs HDR, bascule `Off / 1-Bounce / 2-Bounce`, 5 vues debug shader et mesure live `ΔE` contre vérité terrain BVH (`1B|2B`).
-- `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**).
+- `?shadowDebug=1` : affiche le masque d'ombres portées pur (**`task play:shadows`**, ou **`task play:water-shadows`** directement sur le replay campagne pour inspecter l'ancrage 1:1 des ombres nuages/piliers sur l'océan en niveaux de gris).
 - `?waterReflDebug=1` : affiche le buffer brut des réflexions eau planaires (**`task play:water-reflections`**, commutable via **`F3`** *Water Debug*).
 - `?shipRefl=0..4` / `?shipReflDebug=1|2|3` : force le palier de reflets 360° Arwing (`0` Off, `1` Eco `32 px`, `2` `64 px 1/2`, `3` `64 px Full`, `4` `128 px Ultra`) ou ouvre la vue debug dédiée (**`task play:ship-reflections`**, commutable via **`F3 → SYSTEM`** *Ship Refl Debug View* : `1` Chrome miroir isolé, `2` Chrome + croix 2D 6 faces cubemap, `3` défaut + **cube 3D englobant `7.4 m` dans le monde 3D** ; guide détaillé : [Reflets 360° Arwing & Vues Debug](../explanation/reflexions-vaisseau-360.md)).
 - `?cloudMode=0|1|2|3` / `?cloudDebug=1|2|3` : force le mode de ciel/nuages panoramiques 2.5D (`0` Legacy 2D `v2`, `1` `PANO_LITE` `1024×256` aniso `1×`, `2` `PANO_HIGH` `2048×512` aniso `2×` + cirrus + ombres océan `0.56`, `3` `PANO_ULTRA` aniso `4×` + cirrus 3-taps + silver lining `1.28×`) ou ouvre la vue debug dédiée (**`task play:clouds MODE=1|2|3`**, commutable dans **`F3 → SYSTEM`** *Cloud Debug View* : `1` Bandes B0/B1/Cirrus + repère couture `±π`, `2` Masque Ombres Nuages Océan + contour pénombre, `3` Split-screen A/B `Legacy 2D | Pano 2.5D` ; inspection runtime via `window.__IRON_BASTION__.getCloudStats()` et régénération build-time bit-à-bit depuis `assets-src/clouds/` via `task clouds:build` — voir [Ciel & Nuages Panoramiques 2.5D](../explanation/ciel-et-nuages-panoramiques-2-5d.md) et [ADR-0016](../adr/0016-ciel-nuages-panoramiques-2-5d.md)).
@@ -157,6 +157,7 @@ task play:gi-debug
 task play:gi
 task play:ao
 task play:aa
+task play:water-shadows
 task play:water-reflections
 task play:water-penetration
 ```
