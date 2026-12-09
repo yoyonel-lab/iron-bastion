@@ -26,6 +26,7 @@ import {
   formatCpuArch,
 } from '../src/core/hardwareHints.js';
 import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.js';
+import { SESSION_STATE, forceSessionState } from '../src/core/sessionFsm.js';
 import { defaultSettings } from '../src/core/settings.js';
 import {
   queryTelemetrySessions,
@@ -817,4 +818,103 @@ test('telemetry captures GPU profile and AA/bloom/GI/water config fields and mig
     `IB_LATEST_SCHEMA_VERSION (${mConst[1]}) must match highest migration (${maxMigVer})`
   );
   db.close();
+});
+
+test('createSessionTelemetry excludes replay playback sessions from gameplay metrics, inputs, and outcomes', () => {
+  const env = makeEnv({ coarse: false });
+  const renderer = makeMockRenderer();
+  const postfx = {
+    getInternalSize: () => ({ width: 1280, height: 720 }),
+    gpuTimesMs: { scene: 2.0, bloom: 0.5, grade: 0.3 },
+  };
+  const state = {
+    fsm: createFsmState(),
+    attractMode: false,
+    started: true,
+    level: 1,
+    score: 2200,
+    touchX: 0.4,
+    touchY: 0,
+    padX: 0.3,
+    padY: 0,
+    runStats: { enemiesKilled: 12, bossesDefeated: 1, deaths: 1 },
+  };
+  forceSessionState(state, SESSION_STATE.REPLAY_PLAY);
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+
+  const tel = createSessionTelemetry({
+    state,
+    settings: { ...defaultSettings, telemetry: true },
+    renderer,
+    postfx,
+    win: env.win,
+    doc: env.doc,
+    nav: env.nav,
+    perf: env.perf,
+    fetchFn: env.fetchFn,
+  });
+
+  // Watch replay across corridor, photo mode (entered from replay), GAME_OVER, and VICTORY
+  for (let i = 0; i < 30; i++) {
+    env.advanceMs(16.7);
+    tel.recordFrame(16.7, { lastSimCpuMs: 0.5, lastPrepCpuMs: 0.4, lastSubCpuMs: 0.6 });
+  }
+  env.win.dispatch('keydown');
+
+  forceSessionState(state, SESSION_STATE.PHOTO_INSPECT, { returnSession: SESSION_STATE.REPLAY_PLAY });
+  tel.recordFrame(16.7, { lastSimCpuMs: 0.2, lastPrepCpuMs: 0.3, lastSubCpuMs: 0.4 });
+
+  forceSessionState(state, SESSION_STATE.REPLAY_PLAY);
+  forceGameState(state, GAME_STATE.GAME_OVER);
+  tel.recordFrame(16.7, { lastSimCpuMs: 0.2, lastPrepCpuMs: 0.3, lastSubCpuMs: 0.4 });
+  forceGameState(state, GAME_STATE.VICTORY);
+  tel.recordFrame(16.7, { lastSimCpuMs: 0.2, lastPrepCpuMs: 0.3, lastSubCpuMs: 0.4 });
+
+  const replayOnlyPayload = tel.buildPayload('hidden');
+  assert.equal(replayOnlyPayload.perf.scope, 'attract', 'Replay playback must not claim gameplay perf scope');
+  assert.equal(replayOnlyPayload.session.playingSec, 0, 'Replay playback must not add playingSec');
+  assert.equal(replayOnlyPayload.session.runsStarted, 0);
+  assert.equal(replayOnlyPayload.session.bestScore, 0);
+  assert.equal(replayOnlyPayload.session.lastScore, 0);
+  assert.equal(replayOnlyPayload.session.maxLevel, 0);
+  assert.equal(replayOnlyPayload.session.maxPhase, 0);
+  assert.equal(replayOnlyPayload.session.lastOutcome, 'ATTRACT_ONLY');
+  assert.deepEqual(replayOnlyPayload.session.inputs, []);
+  assert.equal(replayOnlyPayload.session.enemiesKilled, 0);
+  assert.equal(replayOnlyPayload.session.bossesDefeated, 0);
+  assert.equal(replayOnlyPayload.session.deaths, 0);
+  assert.equal(tel.getBeaconsSent(), 0, 'Replay GAME_OVER/VICTORY must not fire gameplay milestone beacons');
+
+  // Now play a real live mission, then watch another replay — live stats must remain uncontaminated
+  forceSessionState(state, SESSION_STATE.LIVE_PLAY);
+  forceGameState(state, GAME_STATE.CORRIDOR_PLAY);
+  tel.noteRunStart({ retry: false, isTouch: false });
+  state.score = 500;
+  state.touchX = 0;
+  state.padX = 0;
+  state.runStats = { enemiesKilled: 4, bossesDefeated: 0, deaths: 0 };
+  for (let i = 0; i < 10; i++) {
+    env.advanceMs(16.7);
+    tel.recordFrame(16.7, { lastSimCpuMs: 0.6, lastPrepCpuMs: 0.5, lastSubCpuMs: 0.7 });
+  }
+  env.win.dispatch('keydown');
+
+  forceSessionState(state, SESSION_STATE.REPLAY_PLAY);
+  state.score = 99999;
+  state.level = 3;
+  state.runStats = { enemiesKilled: 50, bossesDefeated: 3, deaths: 2 };
+  forceGameState(state, GAME_STATE.VICTORY);
+  tel.recordFrame(16.7, { lastSimCpuMs: 0.2, lastPrepCpuMs: 0.3, lastSubCpuMs: 0.4 });
+
+  const afterLiveAndReplay = tel.buildPayload('final');
+  assert.equal(afterLiveAndReplay.perf.scope, 'gameplay');
+  assert.equal(afterLiveAndReplay.session.runsStarted, 1);
+  assert.equal(afterLiveAndReplay.session.bestScore, 500);
+  assert.equal(afterLiveAndReplay.session.maxLevel, 1);
+  assert.equal(afterLiveAndReplay.session.enemiesKilled, 4);
+  assert.equal(afterLiveAndReplay.session.bossesDefeated, 0);
+  assert.equal(afterLiveAndReplay.session.deaths, 0);
+  assert.equal(afterLiveAndReplay.session.lastOutcome, 'PLAYING');
+  assert.deepEqual(afterLiveAndReplay.session.inputs, ['keyboard']);
+  tel.dispose();
 });
