@@ -160,8 +160,20 @@ Quatre optimisations structurelles verrouillées par [tests/audio_budget.test.mj
 
 ## 9. Partitions Standard MIDI (`.mid`) & Parser SMF Plat ([ADR-0017](../adr/0017-standard-midi-bgm-assets-and-smf-parser.md))
 
-Les 6 partitions BGM (`14 975` notes sur `45` pistes) sont stockées en **Standard MIDI File Type 1** dans `assets/bgm/{phase1,boss1,level2,boss2,level3,boss3}.mid` (éditables dans tout DAW / MuseScore) et décodées au runtime par [src/audio/midiParser.js](../../src/audio/midiParser.js) vers un `Int32Array` plat stridé par `4` (`tick, note, dur, vel`), orchestré par [src/audio/bgmRegistry.js](../../src/audio/bgmRegistry.js) :
+Les 6 partitions BGM (`14 975` notes sur `45` pistes) sont stockées en **Standard MIDI File Type 1** dans `assets/bgm/{level1,boss1,level2,boss2,level3,boss3}.mid` (éditables dans tout DAW / MuseScore) et décodées au runtime par [src/audio/midiParser.js](../../src/audio/midiParser.js) vers un `Int32Array` plat stridé par `4` (`tick, note, dur, vel`), orchestré par [src/audio/bgmRegistry.js](../../src/audio/bgmRegistry.js) :
 
-- **Boot & Préchargement** : `assets/bgm/phase1.mid` est préchargé en parallèle dès le `<head>` via `src/app/bootPrefetch.js` (`window.__PHASE1_MIDI_PROMISE__`), et les secteurs suivants (`boss1`, `level2`/`boss2`, `level3`/`boss3`) sont chargés de façon paresseuse et proactive.
+- **Boot & Préchargement** : `assets/bgm/level1.mid` est préchargé en parallèle dès le `<head>` via `src/app/bootPrefetch.js` (`window.__PHASE1_MIDI_PROMISE__`), et les secteurs suivants (`boss1`, `level2`/`boss2`, `level3`/`boss3`) sont chargés de façon paresseuse et proactive.
 - **Déterminisme Replay (`IBR2`)** : `BGM_TIMING_META` garantit `loopDurSec` exact dès le tick `0`, et l'appariement NoteOn/NoteOff en file FIFO préserve les chevauchements de même note (`boss3`) avec `0` diff vérifié par `task bgm:midi:verify`.
 - **Gains mesurés** : `-14 300 LOC` dans `src/`, `-69,8 %` brut (`409,7 → 123,6 Ko`), `-68,5 %` Brotli (`32,3 → 10,2 Ko`), `-32,4 %` sur le chunk `SoundEngine` (`149,0 → 100,7 Ko`), `-51,1 %` temps de parse (`12,15 → 5,94 ms`) et `-85,9 %` RAM V8 retenue (`2 262 → 320 Ko`).
+- **Banque Orchestrale `IBSF v1` (`src/audio/bgmSoundBank.js`, `assets/audio/bgm-bank.ibsf.bin`)** : `28` zones instrumentales & percussions extraites de `FluidR3_GM.sf2` (MIT) en IMA-ADPCM 4-bit à boucles exactes (`354,7 Ko` brut / `231,3 Ko` `.br`, chargement lazy hors boot), `2` nœuds WebAudio/note (`BufferSource + Gain`), bascule instantanée `ORCHESTRAL ↔ SYNTH` dans `F3` (`bgmOrchestral`), `bgm.html` et le Labo 3D (`ThreeAudioStage.vue`).
+- **Calibration Loudness & EQ (`OfflineAudioContext` 48 kHz)** : les samples acoustiques ayant un facteur de crête supérieur aux oscillateurs, `ORCHESTRAL_PATCH_ENV` + courbe `0,2 + 0,8 × v` corrigent le déficit initial (`-9,3` à `-11,8 dB` RMS, `-13 dB` en grave) pour caler les `6` scores entre **`-22,47` et `-26,09 dBFS`** (`+0,0` à `+3,77 dB` vs `SYNTH`, `0` clip, `+6,9` à `+10,5 dB` au-dessus de la référence SFX `-32,98 dBFS`).
+
+### Tradeoffs : Ce qu'on achète vs À quel prix
+
+| Axe | Ce qu'on achète (Gain) | Ce qu'on paie / cède (Prix exact) |
+| :--- | :--- | :--- |
+| **Qualité sonore** | Vrais instruments studio `FluidR3_GM` MIT (`-99,8 %` vs `141,5 Mo` SF2) | IMA-ADPCM 4-bit mono (~40 dB SNR, léger grain en solo très faible), `28` zones (`±3–5` demi-tons), pas de multi-layers de vélocité |
+| **Compatibilité & Boucles** | Boucles exactes à `1` sample près (`0` clic, `0` dérive pre-skip Opus/AAC) sur tous les moteurs, `0` dépendance externe | Décodeur maison `35 LOC` ; fidélité légèrement sous un `.opus` stéréo pré-rendu (~`4–5 Mo`) |
+| **Réseau & Dépôt** | `0 Ko` ajoutés au boot Frame 1/TTI (lazy sur `init()`), `-14 296 LOC` dans `src/`, chunk `SoundEngine` `-27,3 %` | `+231,3 Ko` Brotli (`dist/` total `724,6 → 958,1 Ko`) + binaire `354,7 Ko` dans Git ; ~100 premières ms en `SYNTH` sur 3G lente |
+| **RAM & CPU DSP** | `-1,94 Mo` heap V8 (`Int32Array` plat, `0` GC) et **`-50` à `-67 %` nœuds WebAudio/note** (`2` vs `4–6`) | `~1,2–2,9 Mo` RAM native WebAudio (`AudioBuffer` Float32 lazy par zone) + `~0,1–0,3 ms` décodage one-shot par zone |
+| **Features & DX** | Replay `0.5×`/`2×` sans pitch-shift, mixeur `bgm.html`, édition DAW (Qtractor/MuseScore) et bascule à chaud `ORCHESTRAL ↔ SYNTH` | Coexistence des 2 moteurs dans `SoundEngine.js` (`+~115 LOC`), `FluidR3_GM.sf2` requis uniquement offline pour `task bgm:soundbank:pack` |

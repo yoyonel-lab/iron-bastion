@@ -1,7 +1,7 @@
-# ADR-0017 : Partitions BGM Standard MIDI (`.mid`) & Parser SMF Zéro-Dépendance (`Int32Array` plat)
+# ADR-0017 : Partitions BGM Standard MIDI (`.mid`), Parser SMF Plat & Banque Orchestrale `IBSF v1` (`FluidR3_GM`)
 
 - **Statut** : Accepté (`2026-12-09`)
-- **Portée** : `assets/bgm/*.mid`, `src/audio/midiParser.js`, `src/audio/bgmRegistry.js`, `src/audio/SoundEngine.js`, `src/audio/AudioEngine.js`, `src/app/bootPrefetch.js`, `bgm.html`, `.htaccess`, `scripts/lib/build_prod_helpers.mjs`, `scripts/check_boot_budgets.mjs`, `scripts/st4d/probe_catalog.mjs`, `scripts/audio/midiEncoder.mjs`, `scripts/audio/verify_bgm_midi.mjs`
+- **Portée** : `assets/bgm/*.mid`, `assets/audio/bgm-bank.ibsf.bin`, `src/audio/midiParser.js`, `src/audio/bgmRegistry.js`, `src/audio/bgmSoundBank.js`, `src/audio/SoundEngine.js`, `src/audio/AudioEngine.js`, `src/app/bootPrefetch.js`, `src/core/settings.js`, `src/core/settingsStore.js`, `index.html`, `bgm.html`, `ThreeAudioStage.vue`, `.htaccess`, `scripts/lib/build_prod_helpers.mjs`, `scripts/check_boot_budgets.mjs`, `scripts/st4d/probe_catalog.mjs`, `scripts/audio/`
 
 ---
 
@@ -36,10 +36,16 @@ Les 6 partitions BGM d'Iron Bastion (`phase1`, `boss1`, `level2`, `boss2`, `leve
    - Table statique `BGM_TIMING_META` (`6` entrées `{ ppq, bpm, totalTicks }`) garantissant un `loopDurSec` exact dès le tick 0 même avant la fin du `fetch` asynchrone.
    - Navigateur : `fetch('assets/bgm/<key>.mid')` avec préchargement précoce `window.__PHASE1_MIDI_PROMISE__` dans `src/app/bootPrefetch.js`.
    - Node `>= 24` (tests, ST4D, `build_reference_ibr2`) : lecture via `process.getBuiltinModule('node:fs')` (zéro import statique `node:fs` dans le bundle Rolldown).
-3. **Packaging & Prod o2switch** :
-   - `scripts/lib/build_prod_helpers.mjs` (`isCompressiblePath`) génère `.mid.br` (Brotli q11) et `.mid.gz` (Gzip 9).
+3. **Banque Orchestrale `IBSF v1` (`assets/audio/bgm-bank.ibsf.bin`) & Sampler WebAudio (`src/audio/bgmSoundBank.js`)** :
+   - **28 zones curatées** extraites de `FluidR3_GM.sf2` (Frank Wen, licence **MIT**) couvrant les `13` timbres Iron Bastion (`trumpet`, `strings`/`lead_strings`, `bass`, `timpani`, `marimba`, `pan_flute`, `dkc_pad`, `snare`, `snare_ghost`, `bongo_hi`, `bongo_lo`, `shaker`).
+   - Encodage **IMA-ADPCM 4-bit** à taux d'échantillonnage natif (`22,05–44,1 kHz`) : **`354,7 Ko`** bruts / **`231,3 Ko`** Brotli (`1` requête HTTP lazy hors chemin critique Frame 1, décodage lazy par zone en `Float32Array` → `AudioBuffer`).
+   - Points de boucle `loopStart`/`loopEnd` **exactement préservés à l'échantillon près** sur tous les navigateurs (Chrome, Firefox/Gecko, Safari, Brave Android, Node) sans dérive pre-skip Opus/AAC ni clic de boucle.
+   - **Bascules temps réel `ORCHESTRAL (FluidR3)` ↔ `RETRO SYNTH`** dans `F3` (`bgmOrchestral` dans `settings.js`), `bgm.html` (`#btn-engine`) et `ThreeAudioStage.vue` (`?url` VitePress), avec repli automatique transparent sur `SYNTH` pendant le chargement réseau.
+   - Coût DSP réduit : `1 BufferSource + 1 GainNode` (`2` nœuds/voix) au lieu de `4–6` oscillateurs + filtres en synthèse procédurale.
+4. **Packaging & Prod o2switch** :
+   - `scripts/lib/build_prod_helpers.mjs` (`isCompressiblePath`) génère `.mid.br`/`.gz` et `.bin.br`/`.gz` (Brotli q11 / Gzip 9).
    - `.htaccess` déclare `AddType audio/midi .mid`, négociation statique `.br`/`.gz`, `ForceType audio/midi`, `DEFLATE` et `Cache-Control`.
-   - Verrou CI : `task bgm:midi:verify` + `tests/midi_parser.test.mjs` + `task boot:budget` (`SoundEngine ≤ 115 Ko`).
+   - Verrous CI : `task bgm:midi:verify` + `tests/midi_parser.test.mjs` + `tests/bgm_soundbank.test.mjs` + `task boot:budget` (`SoundEngine ≤ 115 Ko`, `totalBr ≤ 1050 Ko` incluant la banque orchestrale lazy).
 
 ---
 
@@ -55,3 +61,31 @@ Les 6 partitions BGM d'Iron Bastion (`phase1`, `boss1`, `level2`, `boss2`, `leve
 | **Temps parse + load (6 scores, Node)** | `↓` | `12,15 ms` | **`5,94 ms`** | **`-51,1 %`** | **Progression (+)** |
 | **Mémoire V8 retenue post-GC (heap + ext)** | `↓` | `2 262,0 Ko` | **`319,7 Ko`** (`85,7` + `234,0`) | **`-85,9 %`** | **Progression (+)** |
 | **Parité notes & checkpoints `IBR2` (15 288 ticks)** | `↑` | Référence | **`14 975 / 14 975` (`0` diff CP S2/S3)** | `=` | **Neutre (=)** |
+| **Banque orchestrale `IBSF v1` (`FluidR3_GM` MIT, 28 zones)** | `↓` | `141,5 Mo` (`FluidR3_GM.sf2`) | **`354,7 Ko` brut / `231,3 Ko` `.br`** _(lazy)_ | **`-99,8 %`** | **Progression (+)** |
+| **Nœuds WebAudio par note mélodique (`trumpet`/`strings`)** | `↓` | `4–6` nœuds (osc+filtres) | **`2` nœuds** (`BufferSource + Gain`) | **`-50 à -67 %`** | **Progression (+)** |
+
+### Calibration Empirique Loudness & EQ 3 Bandes (`OfflineAudioContext` 48 kHz réel — 6 partitions)
+
+Les samples acoustiques `FluidR3_GM` ayant un facteur de crête nettement supérieur aux oscillateurs carrés/dents de scie du synthé legacy, une première passe mesurait `-9,3` à `-11,8 dB` RMS de déficit (`-13 dB` en grave `< 250 Hz`), noyant la musique sous les SFX. La calibration des gains par instrument (`ORCHESTRAL_PATCH_ENV`) + courbe de vélocité `0,2 + 0,8 × v` rétablit l'équilibre nominal (`0` sample clippé) :
+
+| Partition | `SYNTH` RMS | `ORCHESTRAL` Brut | `ORCHESTRAL` Calibré | Δ vs `SYNTH` | Peak (`0` clip) | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `level1.mid` | `-27,56 dB` | `-38,19 dB` (`-10,61`) | **`-26,09 dB`** | **`+1,47 dB`** | `-10,57 dBFS` | **Progression (+)** |
+| `boss1.mid` | `-25,54 dB` | `-37,31 dB` (`-11,80`) | **`-25,42 dB`** | **`+0,12 dB`** | `-11,55 dBFS` | **Progression (+)** |
+| `level2.mid` | `-25,04 dB` | `-34,35 dB` (`-9,30`) | **`-23,25 dB`** | **`+1,79 dB`** | `-8,27 dBFS` | **Progression (+)** |
+| `boss2.mid` | `-23,09 dB` | `-34,40 dB` (`-11,31`) | **`-23,09 dB`** | **`0,00 dB`** | `-7,86 dBFS` | **Progression (+)** |
+| `level3.mid` | `-28,24 dB` | `-33,51 dB` (`-5,26`) | **`-24,47 dB`** | **`+3,77 dB`** | `-10,85 dBFS` | **Progression (+)** |
+| `boss3.mid` | `-25,33 dB` | `-31,42 dB` (`-6,10`) | **`-22,47 dB`** | **`+2,86 dB`** | `-8,18 dBFS` | **Progression (+)** |
+
+---
+
+## 5. Analyse des Tradeoffs (Ce qu'on achète vs À quel prix)
+
+| Axe | Ce qu'on achète (Gain) | Ce qu'on paie / cède (Prix exact) |
+| :--- | :--- | :--- |
+| **Qualité sonore** | Vrais timbres studio `FluidR3_GM` MIT (cuivres, cordes, basse, timbales, marimba, flûte, percussions), `-99,8 %` vs `141,5 Mo` SF2 | **IMA-ADPCM 4-bit mono** (~40 dB SNR, léger grain de quantification sur note très faible solo au casque), `28` zones au lieu de `200+` (transposition `±3–5` demi-tons), une seule couche de vélocité |
+| **Compatibilité & Boucles** | **Boucles exactes à 1 échantillon près** sur Chrome, Firefox/Gecko, Safari, Brave Android & Node (`0` clic, `0` pre-skip Opus/AAC), `0` lib externe | Décodeur maison `35 LOC` (`src/audio/bgmSoundBank.js`) ; fidélité légèrement inférieure à un pré-rendu `.opus` stéréo (~`4–5 Mo`) |
+| **Réseau & Dépôt** | **`0 Ko` sur le boot Frame 1 / TTI** (banque chargée lazy à `init()`), chunk `SoundEngine` `-27,3 %` (`149 → 108,3 Ko`), `-14 296 LOC` dans `src/` | **`+231,3 Ko` Brotli** (`dist/` total `724,6 → 958,1 Ko`) + binaire `354,7 Ko` versionné dans Git ; sur 3G lente, les ~100 premières ms démarrent en `SYNTH` avant bascule transparente |
+| **RAM & GC** | **`-1,94 Mo` de heap V8** libérés par les `.mid` en `Int32Array` plat (`0` pression GC JS) | **`~1,2–2,9 Mo` de RAM native WebAudio** (`AudioBuffer` Float32 décodés paresseusement zone par zone). Bilan RAM global ≈ neutre |
+| **CPU Audio (Mobile)** | **`2` nœuds WebAudio / note** (`BufferSource + Gain`) au lieu de `4–6` nœuds oscillateurs/filtres → **`-50` à `-67 %` nœuds DSP** | `~0,1–0,3 ms` one-shot de décodage ADPCM au premier déclenchement de chaque zone |
+| **Features & DX** | **100 % conservé** : replay `0.5×`/`2×` sans pitch-shift, seek instantané, mixeur `bgm.html`, édition DAW (Qtractor/MuseScore) sur `level1..3.mid` / `boss1..3.mid`, bascule à chaud `ORCHESTRAL ↔ SYNTH` (`F3` & `bgm.html`) | Coexistence des 2 chemins dans `SoundEngine.js` (`+~115 LOC`), dépendance offline `FluidR3_GM.sf2` (MIT) uniquement pour `task bgm:soundbank:pack` |

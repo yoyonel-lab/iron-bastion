@@ -23,6 +23,7 @@ Source unique des tâches déclarées dans [Taskfile.yml](../../Taskfile.yml) (`
 | `task play:reveal`            | Inspecter les intros Boss en boucle avec slow-mo et comparateur Legacy/Ingress (`LEVEL=1\|2\|3`)                                                      |
 | `task bgm`                    | Ouvrir le lecteur audio standalone `bgm.html` (alias `music`, `soundtrack`)                                                                           |
 | `task bgm:midi:verify`        | Vérifier l'intégrité, la synchro timing SSOT (`BGM_SCORE_SPECS`) et le round-trip bit-à-bit des 6 partitions Standard MIDI (`assets/bgm/*.mid`)       |
+| `task bgm:soundbank:pack`     | Extraire la banque orchestrale `IBSF v1` (`assets/audio/bgm-bank.ibsf.bin`) depuis `FluidR3_GM.sf2` (MIT)                                             |
 | `task presentation`           | Ouvrir la présentation technique autonome `presentation.html` (28 slides, alias `slides`, `talk`)                                                     |
 | `task serve`                  | Démarrer le serveur HTTP local sans ouvrir le navigateur (`HOST`, `PORT`)                                                                             |
 | `task serve:lan`              | Servir sur le réseau local (`0.0.0.0:PORT`) avec QR-Codes LAN                                                                                         |
