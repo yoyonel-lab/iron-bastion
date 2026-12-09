@@ -344,6 +344,7 @@ jobs:
         run: |
           task test:e2e:telemetry
           task test:e2e:replays
+          task replay:verify:cloud GPU=swiftshader -- --only reliability
 
       - name: Run local Docker HTTP/.htaccess/params fuzzing (ffuf + SecLists) & defensive API audit
         run: |

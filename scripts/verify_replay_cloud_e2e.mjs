@@ -18,6 +18,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import {
   LAST_REPLAY_STORAGE_KEY,
@@ -777,15 +778,159 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
     assert.equal(playback.hasBar, true, 'Redmi 1-click cloud replay must mount replayBar');
     assert.equal(playback.modalOpen, false);
     await savePng(sess, outDir, '15_redmi_cloud_playback.png');
+
+    // 4) Real Redmi ADB proof of Fix 3 (replay telemetry isolation -> SQLite), Fix 2 (INTERRUPTED pagehide -> reload -> SQLite), Fix 5 (WAL -> reload -> SQLite)
+    await sess.call('Page.navigate', {
+      url: `http://127.0.0.1:${sandbox.port}/index.html?replayCloud=1&telemetry=1&noattract=1`,
+    });
+    await sleep(1200);
+    await waitForGame(sess.evalJS, 30000);
+
+    const redmiReplayTel = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      localStorage.setItem(${JSON.stringify(LAST_REPLAY_STORAGE_KEY)}, ${JSON.stringify(localB64)});
+      const res = await g.replayRecorder.replayLastRun({ fixedVisualStep: false });
+      for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+      const flushed = g.telemetry.flush('redmi_replay_e2e', { force: true });
+      return {
+        sessionId: g.telemetry.sessionId,
+        startedReplay: Boolean(res?.ok),
+        flushed,
+        sessionState: g.getSessionState(),
+      };
+    })()`
+    );
+    assert.equal(redmiReplayTel.startedReplay, true, 'Redmi must enter replay playback');
+    assert.equal(redmiReplayTel.flushed, true, 'Redmi telemetry flush must succeed');
+    const redmiDbSess = await waitForSqliteOne(
+      sandbox.dataDir,
+      `SELECT session_id, device_type, playing_sec, runs_started, best_score, last_outcome, perf_scope,
+              CASE WHEN runs_started > 0 OR playing_sec > 0 THEN 1 ELSE 0 END AS counted_as_played
+       FROM sessions WHERE session_id = ? LIMIT 1`,
+      [redmiReplayTel.sessionId]
+    );
+    assert.ok(redmiDbSess, 'Redmi replay-only session must persist in SQLite');
+    assert.equal(redmiDbSess.device_type, 'mobile');
+    assert.equal(Number(redmiDbSess.playing_sec), 0, 'Redmi replay playback must keep SQLite playing_sec === 0');
+    assert.equal(Number(redmiDbSess.runs_started), 0);
+    assert.equal(redmiDbSess.last_outcome, 'ATTRACT_ONLY');
+    assert.equal(Number(redmiDbSess.counted_as_played), 0, 'Redmi replay watch must NOT count as played');
+
+    const redmiInterrupted = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      g.replayRecorder.stop();
+      g.startMission({ startLevel: 1 });
+      g.stepDeterministicFrame(${MIN_INTERRUPTED_UPLOAD_TICKS + 20}, false, true);
+      const runId = g.replayRecorder.getStatus().runId;
+      window.dispatchEvent(new Event('pagehide'));
+      const outbox = JSON.parse(localStorage.getItem(${JSON.stringify(REPLAY_OUTBOX_STORAGE_KEY)}) || '[]');
+      return { runId, queued: outbox.some((it) => it.runId === runId && it.summary?.outcome === 'INTERRUPTED') };
+    })()`
+    );
+    assert.equal(redmiInterrupted.queued, true, 'Redmi pagehide must enqueue INTERRUPTED run');
+    await sess.call('Page.reload', { ignoreCache: true });
+    await sleep(1200);
+    await waitForGame(sess.evalJS, 30000);
+    const redmiDbInterrupted = await verifyReplayBlobAndRow(
+      sandbox,
+      redmiInterrupted.runId,
+      'INTERRUPTED',
+      MIN_INTERRUPTED_UPLOAD_TICKS
+    );
+    assert.equal(redmiDbInterrupted.device_type, 'mobile');
+
+    const redmiWal = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      g.startMission({ startLevel: 1 });
+      g.stepDeterministicFrame(120, false, true);
+      const snap = g.replayRecorder.snapshotRecordingCopy();
+      snap.meta.endFsm = 'GAME_OVER';
+      const runId = snap.meta.runId;
+      window.requestIdleCallback = () => 1;
+      g.replayCloud.scheduleRunUpload({ recording: snap, runId });
+      window.dispatchEvent(new Event('pagehide'));
+      const outbox = JSON.parse(localStorage.getItem(${JSON.stringify(REPLAY_OUTBOX_STORAGE_KEY)}) || '[]');
+      return { runId, savedInOutbox: outbox.some((it) => it.runId === runId) };
+    })()`
+    );
+    assert.equal(redmiWal.savedInOutbox, true, 'Redmi WAL flushPendingSync must save deferred end-of-run replay');
+    await sess.call('Page.reload', { ignoreCache: true });
+    await sleep(1200);
+    await waitForGame(sess.evalJS, 30000);
+    const redmiDbWal = await verifyReplayBlobAndRow(sandbox, redmiWal.runId, 'GAME_OVER', 120);
+    assert.equal(redmiDbWal.device_type, 'mobile');
+
     assert.equal(sess.errors.length, 0, `Redmi runtime exceptions: ${sess.errors.join('; ')}`);
-    return { deviceInfo, localCheck, syncCheck, runInfo, cloudModal, playback };
+    return {
+      deviceInfo,
+      localCheck,
+      syncCheck,
+      runInfo,
+      cloudModal,
+      playback,
+      redmiReliability: {
+        dbSession: redmiDbSess,
+        dbInterrupted: redmiDbInterrupted,
+        dbWal: redmiDbWal,
+      },
+    };
   } finally {
     await sess.close();
   }
 }
 
-async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
-  const vp = { width: 1600, height: 900, mobile: false, touch: false };
+function querySqliteOne(dataDir, sql, params = []) {
+  const dbPath = path.join(dataDir, 'telemetry.sqlite');
+  if (!fs.existsSync(dbPath)) return null;
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    return db.prepare(sql).get(...params) || null;
+  } finally {
+    db.close();
+  }
+}
+
+async function waitForSqliteOne(dataDir, sql, params = [], timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const row = querySqliteOne(dataDir, sql, params);
+      if (row) return row;
+    } catch {
+      // Transient SQLite WAL lock during PHP write
+    }
+    await sleep(100);
+  }
+  return null;
+}
+
+async function verifyReplayBlobAndRow(sandbox, runId, expectedOutcome, minTicks) {
+  const row = await waitForSqliteOne(
+    sandbox.dataDir,
+    'SELECT id, run_id, outcome, total_ticks, device_type, file_relpath FROM replays WHERE run_id = ? LIMIT 1',
+    [runId]
+  );
+  assert.ok(row, `Expected SQLite replays row for run_id=${runId}`);
+  assert.equal(row.outcome, expectedOutcome, `SQLite outcome mismatch for ${runId}`);
+  assert.ok(row.total_ticks >= minTicks, `SQLite total_ticks (${row.total_ticks}) < ${minTicks} for ${runId}`);
+  const blobPath = path.join(sandbox.dataDir, String(row.file_relpath || ''));
+  assert.equal(fs.existsSync(blobPath), true, `Expected off-webroot IBR2 blob at ${blobPath}`);
+  return row;
+}
+
+async function runReliabilityAndTelemetryIsolationFlow(sandbox, outDir, gpu) {
+  const baseUrl = sandbox.baseUrl;
+  const isSw = gpu === 'swiftshader';
+  const vp = isSw
+    ? { width: 800, height: 450, mobile: false, touch: false }
+    : { width: 1600, height: 900, mobile: false, touch: false };
+  const replayFrames = isSw ? 6 : 20;
   const localB64 = await makePreexistingLocalReplayBase64();
   const sess = await openSession(
     `${baseUrl}/index.html?replayCloud=1&telemetry=1&noattract=1`,
@@ -796,17 +941,20 @@ async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
   try {
     await waitForGame(sess.evalJS);
 
-    // 1) Fix 3: Watch a replay with telemetry=1 -> must NOT increment playingSec, bestScore, inputs, or outcome
+    // 1) Fix 3: Watch a replay with telemetry=1 -> flush to real api/telemetry.php -> verify SQLite sessions & Dashboard JSON
     const replayTel = await evalAsync(
       sess,
       `(async () => {
       const g = window.__IRON_BASTION__;
       localStorage.setItem(${JSON.stringify(LAST_REPLAY_STORAGE_KEY)}, ${JSON.stringify(localB64)});
       const res = await g.replayRecorder.replayLastRun({ fixedVisualStep: false });
-      for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+      for (let i = 0; i < ${replayFrames}; i++) await new Promise((r) => requestAnimationFrame(r));
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
       const payload = g.telemetry.buildPayload('replay_check');
+      const flushed = g.telemetry.flush('replay_e2e', { force: true });
       return {
+        sessionId: g.telemetry.sessionId,
+        flushed,
         startedReplay: Boolean(res?.ok),
         sessionState: g.getSessionState(),
         playingSec: payload.session.playingSec,
@@ -820,6 +968,7 @@ async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
     })()`
     );
     assert.equal(replayTel.startedReplay, true, 'Must enter replay playback');
+    assert.equal(replayTel.flushed, true, 'Telemetry beacon flush must succeed');
     assert.equal(replayTel.sessionState, 'REPLAY_PLAY');
     assert.equal(replayTel.playingSec, 0, 'Replay playback must keep playingSec === 0');
     assert.equal(replayTel.runsStarted, 0, 'Replay playback must keep runsStarted === 0');
@@ -829,7 +978,38 @@ async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
     assert.deepEqual(replayTel.inputs, [], 'Replay keyboard presses must not pollute gameplay inputs');
     assert.equal(replayTel.enemiesKilled, 0, 'Replay kills must not pollute session enemiesKilled');
 
-    // 2) Fix 2: Live run >= MIN_INTERRUPTED_UPLOAD_TICKS -> pagehide enqueues INTERRUPTED -> reload flushes HTTP 201
+    const dbSession = await waitForSqliteOne(
+      sandbox.dataDir,
+      `SELECT session_id, playing_sec, runs_started, best_score, last_outcome, inputs_csv, perf_scope, enemies_killed,
+              CASE WHEN runs_started > 0 OR playing_sec > 0 THEN 1 ELSE 0 END AS counted_as_played
+       FROM sessions WHERE session_id = ? LIMIT 1`,
+      [replayTel.sessionId]
+    );
+    assert.ok(dbSession, `Expected SQLite sessions row for ${replayTel.sessionId}`);
+    assert.equal(Number(dbSession.playing_sec), 0, 'SQLite sessions.playing_sec must be 0 after replay watch');
+    assert.equal(Number(dbSession.runs_started), 0, 'SQLite sessions.runs_started must be 0 after replay watch');
+    assert.equal(Number(dbSession.best_score), 0, 'SQLite sessions.best_score must be 0 after replay watch');
+    assert.equal(dbSession.last_outcome, 'ATTRACT_ONLY', 'SQLite sessions.last_outcome must stay ATTRACT_ONLY');
+    assert.equal(dbSession.inputs_csv, '', 'SQLite sessions.inputs_csv must stay empty');
+    assert.equal(dbSession.perf_scope, 'attract', 'SQLite sessions.perf_scope must stay attract');
+    assert.equal(Number(dbSession.enemies_killed), 0, 'SQLite sessions.enemies_killed must stay 0');
+    assert.equal(
+      Number(dbSession.counted_as_played),
+      0,
+      'Dashboard played KPI must NOT count replay-only session'
+    );
+
+    const dashRes = await fetch(`${baseUrl}/api/dashboard.php?format=json&days=1`, {
+      headers: { cookie: sandbox.cookie },
+    });
+    assert.equal(dashRes.status, 200, 'Dashboard JSON export must return HTTP 200');
+    const dashJson = await dashRes.json();
+    const dashRow = (dashJson.sessions || []).find((s) => s.session_id === replayTel.sessionId);
+    assert.ok(dashRow, 'Replay-only session must appear in dashboard JSON export');
+    assert.equal(dashRow.last_outcome, 'ATTRACT_ONLY');
+    assert.equal(Number(dashRow.playing_sec), 0);
+
+    // 2) Fix 2: Live run >= MIN_INTERRUPTED_UPLOAD_TICKS -> pagehide enqueues INTERRUPTED -> reload flushes HTTP 201 + SQLite + blob
     const interruptedPrep = await evalAsync(
       sess,
       `(async () => {
@@ -889,8 +1069,14 @@ async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
     assert.equal(afterBootFlush.found, true, 'Interrupted run must be stored on server after reload');
     assert.equal(afterBootFlush.outcome, 'INTERRUPTED');
     assert.ok(afterBootFlush.totalTicks >= MIN_INTERRUPTED_UPLOAD_TICKS);
+    const dbInterrupted = await verifyReplayBlobAndRow(
+      sandbox,
+      interruptedPrep.runId,
+      'INTERRUPTED',
+      MIN_INTERRUPTED_UPLOAD_TICKS
+    );
 
-    // 3) Fix 5: scheduleRunUpload + immediate pagehide before idle completes -> survives reload & flushes to server
+    // 3) Fix 5: scheduleRunUpload + immediate pagehide before idle completes -> survives reload & flushes to SQLite + blob
     const walPrep = await evalAsync(
       sess,
       `(async () => {
@@ -942,10 +1128,20 @@ async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
     assert.equal(walAfterReload.pendingAfterReload, 0);
     assert.equal(walAfterReload.found, true, 'Write-ahead outbox replay must reach server after reload');
     assert.equal(walAfterReload.outcome, 'GAME_OVER');
+    const dbWal = await verifyReplayBlobAndRow(sandbox, walPrep.runId, 'GAME_OVER', 120);
     await savePng(sess, outDir, '16_desktop_reliability_verified.png');
     assert.equal(sess.errors.length, 0, `Reliability flow errors: ${sess.errors.join('; ')}`);
 
-    return { replayTel, interruptedPrep, afterBootFlush, walPrep, walAfterReload };
+    return {
+      replayTel,
+      dbSession,
+      interruptedPrep,
+      afterBootFlush,
+      dbInterrupted,
+      walPrep,
+      walAfterReload,
+      dbWal,
+    };
   } finally {
     await sess.close();
   }
@@ -954,6 +1150,7 @@ async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
 async function main() {
   const outDir = path.resolve(readFlag(process.argv, '--out-dir', '/tmp/iron-bastion-replay-cloud-e2e'));
   const gpu = readFlag(process.argv, '--gpu', 'vulkan');
+  const only = readFlag(process.argv, '--only', '');
   const adbEnabled = process.argv.includes('--adb');
   const adbSerial = readFlag(process.argv, '--serial', '');
   const adbBrowser = readFlag(process.argv, '--browser', process.env.ANDROID_BROWSER || 'com.brave.browser');
@@ -966,9 +1163,16 @@ async function main() {
   // Allow Linux Docker veth IPv6 DAD RTM_NEWADDR to settle before opening Chromium sessions
   await sleep(2000);
   try {
+    if (only === 'reliability') {
+      const reliability = await runReliabilityAndTelemetryIsolationFlow(sandbox, outDir, gpu);
+      const summary = { ok: true, outDir, gpu, only, reliability };
+      fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+      console.log(JSON.stringify(summary, null, 2));
+      return;
+    }
     const desktop = await runDesktopFlow(sandbox.baseUrl, outDir, gpu);
     const localConsistency = await runPreexistingLocalConsistencyFlow(sandbox.baseUrl, outDir, gpu);
-    const reliability = await runReliabilityAndTelemetryIsolationFlow(sandbox.baseUrl, outDir, gpu);
+    const reliability = await runReliabilityAndTelemetryIsolationFlow(sandbox, outDir, gpu);
     const deeplink = await runDesktopMismatchDeepLink(
       sandbox.baseUrl,
       desktop.playerToken,
