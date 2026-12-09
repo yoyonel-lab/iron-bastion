@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.11.5] - 2026-12-09
+
+### Performance
+
+- **engines,dx**: P2 render, physics 0-ULP, audio, deploy --link-dest & zero-warning VitePress (#67) (`fc63061`)
 ## [0.11.4] - 2026-12-09
 
 ### Refactoring
