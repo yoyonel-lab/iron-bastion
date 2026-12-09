@@ -437,6 +437,12 @@ export function createReplayCloudClient({
     });
   }
 
+  function isRunDeferred(runId, activeRunId) {
+    return Boolean(
+      (activeRunId && runId === activeRunId) || inFlightRunIds.has(runId) || pendingScheduled.has(runId)
+    );
+  }
+
   async function drainQueueItems(queue, activeRunId = '') {
     const nextQueue = [];
     let flushed = 0;
@@ -444,7 +450,7 @@ export function createReplayCloudClient({
     let lastOffline = true;
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
-      if ((activeRunId && item.runId === activeRunId) || inFlightRunIds.has(item.runId)) {
+      if (isRunDeferred(item.runId, activeRunId)) {
         nextQueue.push(item);
         deferred++;
         continue;

@@ -1731,4 +1731,66 @@ test('replayCloud write-ahead outbox persists before POST, survives mid-idle/mid
   assert.equal(finalFlush.remaining, 0);
   assert.deepEqual(uploadedOutcomes, ['run_interrupted_01']);
   liveCloud.dispose();
+
+  // D) hidden -> visible -> normal VICTORY finish: pendingScheduled guards the 120ms idle window against stale INTERRUPTED flush
+  let resumeIdleCb = null;
+  let resumeActiveRunId = 'run_resume_finish_01';
+  const resumePosts = [];
+  const resumeCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    getActiveRunId: () => resumeActiveRunId,
+    win: {
+      ...win,
+      requestIdleCallback: (fn) => {
+        resumeIdleCb = fn;
+      },
+    },
+    nav: { onLine: true },
+    storage,
+    fetchFn: async (_url, init) => {
+      const bytes = new Uint8Array(await init.body.get('replay').arrayBuffer());
+      resumePosts.push({ runId: init.body.get('run_id'), byteLen: bytes.byteLength });
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, created: true, replay: { id: '444444444444444444444444' } }),
+      };
+    },
+  });
+
+  // 1. Mid-run tab hidden -> enqueues INTERRUPTED snapshot in outbox
+  const partialRec = makeFakeRecording({ ticks: MIN_INTERRUPTED_UPLOAD_TICKS });
+  partialRec.meta.endFsm = 'INTERRUPTED';
+  resumeCloud.enqueueSync({
+    recording: partialRec,
+    runId: resumeActiveRunId,
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+  });
+  assert.equal(resumeCloud.listPendingOutbox().length, 1);
+
+  // 2. Player returns to tab and completes mission with VICTORY -> activeRunId clears, scheduleRunUpload queues idle callback
+  resumeActiveRunId = '';
+  const victoryRec = makeFakeRecording({ ticks: MIN_INTERRUPTED_UPLOAD_TICKS + 300, score: 42000 });
+  victoryRec.meta.endFsm = 'VICTORY';
+  const finishP = resumeCloud.scheduleRunUpload({ recording: victoryRec, runId: 'run_resume_finish_01' });
+  assert.equal(typeof resumeIdleCb, 'function');
+
+  // 3. Even if an online/boot flush fires BEFORE idle callback (120ms race window) AND flushPendingSync runs again,
+  //    pendingScheduled defers stale INTERRUPTED and enqueueEntry deduplicates to exactly 1 outbox slot
+  const raceFlush = await resumeCloud.flushOutbox();
+  assert.equal(raceFlush.flushed, 0);
+  assert.equal(raceFlush.deferred, 1);
+  assert.equal(resumePosts.length, 0, 'Must NOT POST stale INTERRUPTED while final VICTORY upload is scheduled');
+  assert.equal(resumeCloud.flushPendingSync(), 1);
+  assert.equal(resumeCloud.listPendingOutbox().length, 1, 'Outbox must deduplicate by runId with zero duplicates');
+  assert.equal(resumeCloud.listPendingOutbox()[0].outcome, 'VICTORY');
+
+  // 4. Idle fires -> uploads final VICTORY once and clears outbox cleanly
+  resumeIdleCb();
+  const finishRes = await finishP;
+  assert.equal(finishRes.ok, true);
+  assert.equal(resumePosts.length, 1);
+  assert.equal(resumePosts[0].runId, 'run_resume_finish_01');
+  assert.equal(resumeCloud.listPendingOutbox().length, 0);
+  resumeCloud.dispose();
 });
