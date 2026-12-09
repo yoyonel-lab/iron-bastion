@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.11.2] - 2026-12-09
+
+### Bug Fixes
+
+- **security,gpu,a11y**: close P1 audits (strict CSP, prod debug gate, GPU stage budgets, C-06, A4) (#64) (`e7bef35`)
+
+### Documentation
+
+- **rules**: enforce mandatory post-merge SemVer release preview in GEMINI.md (`8d96d06`)
 ## [0.11.1] - 2026-12-09
 
 ### Bug Fixes
