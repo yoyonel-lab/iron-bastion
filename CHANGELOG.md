@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.11.4] - 2026-12-09
+
+### Refactoring
+
+- **gi,bench**: deduplicate GI probe placement, counterbalance GPU bench order, add atomic matrix checkpoints and GIxAO audit (M4, M5, M8, m7) (#66) (`46daa8f`)
 ## [0.11.3] - 2026-12-09
 
 ### Bug Fixes
