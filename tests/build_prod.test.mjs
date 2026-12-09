@@ -304,6 +304,7 @@ describe('buildProd end-to-end', () => {
     assert.ok(htaccess.includes('max-age=31536000, immutable'));
     assert.ok(htaccess.includes('AddEncoding br .br'));
     assert.equal(extractHtaccessScriptSrc(htaccess), "'self'", 'dist/.htaccess must enforce pure script-src self');
+    assert.ok(htaccess.includes('env=!IS_DOCS'), 'dist/.htaccess must exclude docs/ from game CSP');
 
     const budgetAudit = auditBootBudgets({ checkDist: true });
     assert.equal(budgetAudit.ok, true, `Boot budget gate failed: ${budgetAudit.failures.join('; ')}`);

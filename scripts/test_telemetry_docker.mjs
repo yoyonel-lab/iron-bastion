@@ -246,7 +246,15 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
     !indexScriptSrc.includes('unsafe-inline'),
     `Game /index.html script-src must forbid unsafe-inline: ${indexCsp}`
   );
-  console.log('✔ Apache .htaccess isolation, strict game CSP & /api/ HTTPS redirect PASS');
+  // Ensure <FilesMatch "^(index|bgm)\.html"> does NOT leak the game CSP onto docs/index.html (VitePress inline scripts)
+  const docsIndexRes = await fetch(`${baseUrl}/docs/index.html`);
+  const docsIndexCsp = docsIndexRes.headers.get('content-security-policy') || '';
+  assert.equal(
+    docsIndexCsp,
+    '',
+    `docs/index.html must not inherit root game CSP (env=!IS_DOCS), got: ${docsIndexCsp}`
+  );
+  console.log('✔ Apache .htaccess isolation, strict game CSP (docs/ excluded) & /api/ HTTPS redirect PASS');
 }
 
 async function postTelemetry(baseUrl, body, headers = {}) {

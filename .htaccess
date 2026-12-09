@@ -83,6 +83,7 @@ RewriteRule ^(.+?)/?$ $1.html [L]
 # Dynamic compression safety net (when static .br/.gz is absent; skip already-gzipped .ibr2)
 <IfModule mod_setenvif.c>
   SetEnvIfNoCase Request_URI \.ibr2$ no-gzip dont-vary
+  SetEnvIfNoCase Request_URI "(^|/)docs/" IS_DOCS=1
 </IfModule>
 <IfModule mod_deflate.c>
   AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json application/octet-stream image/svg+xml application/wasm
@@ -104,10 +105,10 @@ RewriteRule ^(.+?)/?$ $1.html [L]
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>
 
-  # Scoped Content-Security-Policy on game HTML entrypoints (leaves docs/ VitePress & presentation.html untouched)
+  # Scoped Content-Security-Policy on game HTML entrypoints only (env=!IS_DOCS prevents <FilesMatch> from matching docs/index.html)
   # Dev root allows only the exact SHA-256 hashes of index.html & bgm.html importmaps; build_prod.mjs strips hashes for dist/ (pure script-src 'self').
   <FilesMatch "^(index|bgm)\.html(\.(br|gz))?$">
-    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-SoYdL8Abref5dJ/W+hgMjydt6PWGEc0GFHALj16U/Sw=' 'sha256-Cmt1MLOc4tOKgj9oADd4pzpQEon12TU56NwL3BvCN5g='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-SoYdL8Abref5dJ/W+hgMjydt6PWGEc0GFHALj16U/Sw=' 'sha256-Cmt1MLOc4tOKgj9oADd4pzpQEon12TU56NwL3BvCN5g='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'" env=!IS_DOCS
   </FilesMatch>
 
   # Content-hashed immutable JS/CSS bundles (1 year, zero 304 revalidation)

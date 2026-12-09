@@ -236,7 +236,7 @@ case "${ACTION}" in
     "
     if [[ -n "${O2SWITCH_URL}" && "${REMOTE_RELEASES_DIR}" != "${LEGACY_WEBROOT_RELEASES}" ]]; then
       LEGACY_RELEASES_CODE="$(curl_http_code "${O2SWITCH_URL%/}.releases/")"
-      echo "Off-webroot check -> ${O2SWITCH_URL%/}.releases/ (HTTP ${LEGACY_RELEASES_CODE})"
+      echo "Off-webroot check -> ${O2SWITCH_URL%/}.releases/ (HTTP ${LEGACY_RELEASES_CODE}, expected 404/403 OK)"
       [[ "${LEGACY_RELEASES_CODE}" == "404" || "${LEGACY_RELEASES_CODE}" == "403" ]] || {
         echo "ERROR: Legacy webroot releases URL still exposed (HTTP ${LEGACY_RELEASES_CODE})" >&2
         exit 1
