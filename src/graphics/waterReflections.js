@@ -112,6 +112,30 @@ export const WATER_REFL_HEIGHT_SPEC = Object.freeze({
   clarityExponent: 1.25,
 });
 
+/**
+ * Canonical SSOT water solar-specular occlusion constants shared between `waterReflections.js`
+ * GLSL helpers, `environment.js` (`oceanMat`), and unit tests (`0` extra RT / `0` extra DC).
+ * Masks phantom sun glints where reflected scenery (`planarRefl.objMask`) physically blocks
+ * the low-elevation `eye -> water -> sun` ray despite the steeper `26 deg` static shadow map.
+ */
+export const WATER_SPECULAR_OCCLUSION_SPEC = Object.freeze({
+  objMaskMin: 0.08,
+  objMaskMax: 0.55,
+  planarObjSunBlock: 1.0,
+  shadowIndirectFloor: 0.42,
+});
+
+/** Pure JS mirror of GLSL `evalWaterPlanarSunOcclusion`: returns `[0..1]` sun visibility through reflected scenery. */
+export function evalWaterPlanarSunOcclusion(objMask, edge = 1.0) {
+  const m = clamp(Number.isFinite(objMask) ? objMask : 0.0, 0.0, 1.0);
+  const e = clamp(Number.isFinite(edge) ? edge : 0.0, 0.0, 1.0);
+  const span = Math.max(WATER_SPECULAR_OCCLUSION_SPEC.objMaskMax - WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin, 1e-4);
+  const t = clamp((m - WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin) / span, 0.0, 1.0);
+  const smoothObj = t * t * (3.0 - 2.0 * t);
+  const occ = clamp(smoothObj * e * WATER_SPECULAR_OCCLUSION_SPEC.planarObjSunBlock, 0.0, 1.0);
+  return 1.0 - occ;
+}
+
 /** Encodes object height above water (`m`) into RGBA8 planar reflection Alpha `[0..0.86]`. */
 export function encodeReflectionHeightAlpha(heightAboveWater) {
   const hNorm = clamp(Math.max(0, heightAboveWater || 0) / WATER_REFL_HEIGHT_SPEC.maxHeightMeters, 0, 1);
@@ -247,7 +271,7 @@ WaterPlanarSample evalWaterPlanarReflection(vec3 wn, float camHeightAboveWater, 
     blended = mix(cMid, cFar, smoothstep(0.45, 1.0, blurT));
   }
 
-  float objMask = smoothstep(0.99, 0.86, blended.a);
+  float objMask = 1.0 - smoothstep(0.86, 0.99, blended.a);
   float sampleContactT = evalWaterContactT(min(rawA, blended.a), camHeightAboveWater);
   res.rgb = blended.rgb;
   res.edge = edge;
@@ -268,6 +292,12 @@ float evalWaterPlanarWeight(float physFresnel, float waterCoherence, vec3 wn, fl
   float objCap = mix(0.56, 0.38, biomeMix);
   float objW = clamp(max(physFresnel * mix(1.10, 0.90, biomeMix), objFloor) * chopMod * uWaterReflParams.x, 0.0, objCap);
   return mix(skyW, objW, reflSample.objMask) * reflSample.edge;
+}
+
+float evalWaterPlanarSunOcclusion(WaterPlanarSample reflSample) {
+  float occ = smoothstep(${WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin.toFixed(2)}, ${WATER_SPECULAR_OCCLUSION_SPEC.objMaskMax.toFixed(2)}, reflSample.objMask)
+    * reflSample.edge * ${WATER_SPECULAR_OCCLUSION_SPEC.planarObjSunBlock.toFixed(2)};
+  return 1.0 - clamp(occ, 0.0, 1.0);
 }
 
 vec3 evalWaterWaveSss(vec3 wn, vec3 viewDir, vec3 sunDir, float biomeMix, float jungleMix, float shadowF) {

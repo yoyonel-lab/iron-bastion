@@ -5,7 +5,11 @@ import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { SHADOW_POLICY_MATRIX, SHADOW_POLICY_BY_ID, isOpaqueCasterMaterial } from '../src/core/shadowPolicy.js';
 import { buildTextures } from '../src/graphics/textures.js';
-import { createMaterialLibrary } from '../src/graphics/materials.js';
+import {
+  createMaterialLibrary,
+  SPECULAR_OCCLUSION_SPEC,
+  evalShadowIndirectSpecularFactor,
+} from '../src/graphics/materials.js';
 import { createEnvironment } from '../src/graphics/environment.js';
 import { createWaterVfx } from '../src/graphics/waterVfx.js';
 import { createContactAoSystem } from '../src/graphics/contactAo.js';
@@ -13,6 +17,8 @@ import {
   createStaticShadowSystem,
   SHARED_STATIC_SHADOW_UNIFORMS,
   STATIC_SHADOW_FRAG_PARS,
+  STATIC_SHADOW_SPEC,
+  evalDirectSunVisibility,
 } from '../src/graphics/staticShadows.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -277,11 +283,51 @@ test('Shadow Policy SSOT Lock: live scene entities, VFX, and scenery match SHADO
   assert.equal(SHADOW_POLICY_BY_ID.boss3_hull.castContactAo, false);
   assert.equal(contactAo.getStats().bossCount, 0);
 
-  // 7. Static shadow backface cutoff lock (-0.28 prevents 26° vs 10.97° sun-elevation leaks on bevels)
+  // 7. Static shadow backface cutoff SSOT lock (prevents 26° vs 10.97° sun-elevation leaks on bevels)
+  const cutoffToken = `ndl <= ${STATIC_SHADOW_SPEC.backfaceCutoffNdl.toFixed(2)}`;
   assert.ok(
-    STATIC_SHADOW_FRAG_PARS.includes('ndl <= -0.28'),
-    'evalStaticShadowFactor must keep -0.28 backface cutoff'
+    STATIC_SHADOW_FRAG_PARS.includes(cutoffToken),
+    `evalStaticShadowFactor must keep ${cutoffToken} backface cutoff`
   );
+  assert.ok(
+    STATIC_SHADOW_FRAG_PARS.includes('float evalDirectSunVisibility(float shadowFactor)'),
+    'STATIC_SHADOW_FRAG_PARS must expose evalDirectSunVisibility for zero-leak specular shadows'
+  );
+
+  // 8. Specular sun-visibility normalization (0.0 in full shadow, 1.0 in sun or shadows off) & PBR indirect-spec coupling
+  for (const strength of [0.3, 0.5, STATIC_SHADOW_SPEC.defaultStrength, 0.9, 1.0]) {
+    assert.equal(evalDirectSunVisibility(1.0, strength), 1.0);
+    assert.ok(Math.abs(evalDirectSunVisibility(1.0 - strength, strength)) < 1e-6);
+    assert.ok(Math.abs(evalDirectSunVisibility(1.0 - 0.5 * strength, strength) - 0.5) < 1e-6);
+  }
+  const s = STATIC_SHADOW_SPEC.defaultStrength;
+  assert.equal(evalDirectSunVisibility(0.2, 0.0), 1.0);
+  assert.equal(evalDirectSunVisibility(Number.NaN, s), 1.0);
+  assert.equal(evalDirectSunVisibility(0.5, Number.NaN), 1.0);
+  assert.equal(evalShadowIndirectSpecularFactor(0.0), SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor);
+  assert.equal(evalShadowIndirectSpecularFactor(1.0), 1.0);
+  assert.equal(evalShadowIndirectSpecularFactor(Number.NaN), 1.0);
+
+  // Verify Arwing metallic hull & clearcoat canopy materials inject direct & indirect specular shadow occlusion
+  const arwingShader = {
+    uniforms: {},
+    vertexShader:
+      '#include <common>\n#include <begin_vertex>\n#include <uv_vertex>\n#include <fog_vertex>\n#include <project_vertex>',
+    fragmentShader:
+      '#include <common>\n#include <clipping_planes_fragment>\n#include <map_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_physical_fragment>\n#include <aomap_fragment>\n#include <opaque_fragment>\n#include <fog_fragment>',
+  };
+  let arwingMatChecked = false;
+  arwing.shipRoot.traverse((obj) => {
+    if (!arwingMatChecked && obj.isMesh && obj.material?.isMeshStandardMaterial && obj.material.onBeforeCompile) {
+      obj.material.onBeforeCompile(arwingShader, mockRend);
+      arwingMatChecked = true;
+    }
+  });
+  assert.equal(arwingMatChecked, true);
+  assert.ok(arwingShader.fragmentShader.includes('evalDirectSunVisibility( _staticShadow )'));
+  assert.ok(arwingShader.fragmentShader.includes('reflectedLight.directSpecular *= _directSunVis'));
+  assert.ok(arwingShader.fragmentShader.includes('clearcoatSpecularDirect *= _directSunVis'));
+  assert.ok(arwingShader.fragmentShader.includes('* _indirectSpecShadowOcc'));
 
   sys.dispose();
 });

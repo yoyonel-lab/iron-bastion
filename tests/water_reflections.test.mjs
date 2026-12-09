@@ -9,6 +9,8 @@ import { GAME_STATE, createFsmState, forceGameState } from '../src/core/gameFsm.
 import {
   WATER_OPTICS_SPECS,
   WATER_REFL_HEIGHT_SPEC,
+  WATER_SPECULAR_OCCLUSION_SPEC,
+  WATER_REFL_FRAG_PARS,
   SHARED_WATER_REFL_UNIFORMS,
   bindWaterReflectionUniforms,
   resolveWaterReflectionSpec,
@@ -16,6 +18,7 @@ import {
   buildMergedReflectionGeometry,
   encodeReflectionHeightAlpha,
   decodeReflectionContact,
+  evalWaterPlanarSunOcclusion,
   createWaterReflectionSystem,
 } from '../src/graphics/waterReflections.js';
 import { auditGpuResources } from '../src/graphics/vramAudit.js';
@@ -407,4 +410,29 @@ test('R2: resolveWaterReflectionSpec applies half-rate interval on TBDR/iGPU non
   // Half-rate renders 3 of 6 frames (each planar pass = 1 scene + 3 blur draws = 4 renderer.render calls -> 12 total)
   assert.equal(renders, 12);
   sys.dispose();
+});
+
+test('WATER_SPECULAR_OCCLUSION_SPEC & evalWaterPlanarSunOcclusion mask phantom sun glints behind reflected scenery', () => {
+  assert.ok(WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin < WATER_SPECULAR_OCCLUSION_SPEC.objMaskMax);
+  assert.equal(WATER_SPECULAR_OCCLUSION_SPEC.planarObjSunBlock, 1.0);
+  assert.ok(
+    WATER_SPECULAR_OCCLUSION_SPEC.shadowIndirectFloor > 0 && WATER_SPECULAR_OCCLUSION_SPEC.shadowIndirectFloor < 1
+  );
+
+  // Open sky reflection (objMask = 0) or planar disabled (edge = 0) preserves 100% sun glint
+  assert.equal(evalWaterPlanarSunOcclusion(0.0, 1.0), 1.0);
+  assert.equal(evalWaterPlanarSunOcclusion(WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin, 1.0), 1.0);
+  assert.equal(evalWaterPlanarSunOcclusion(1.0, 0.0), 1.0);
+  assert.equal(evalWaterPlanarSunOcclusion(Number.NaN, 1.0), 1.0);
+  assert.equal(evalWaterPlanarSunOcclusion(1.0, Number.NaN), 1.0);
+
+  // Solid reflected scenery (objMask >= objMaskMax) cuts phantom sun glint completely at edge = 1
+  assert.equal(evalWaterPlanarSunOcclusion(WATER_SPECULAR_OCCLUSION_SPEC.objMaskMax, 1.0), 0.0);
+  assert.equal(evalWaterPlanarSunOcclusion(1.0, 1.0), 0.0);
+
+  // Monotonic smooth transition across silhouette penumbra
+  const midMask = 0.5 * (WATER_SPECULAR_OCCLUSION_SPEC.objMaskMin + WATER_SPECULAR_OCCLUSION_SPEC.objMaskMax);
+  const midVis = evalWaterPlanarSunOcclusion(midMask, 1.0);
+  assert.ok(midVis > 0.4 && midVis < 0.6, `expected smooth midpoint ~0.5, got ${midVis}`);
+  assert.ok(WATER_REFL_FRAG_PARS.includes('float evalWaterPlanarSunOcclusion(WaterPlanarSample reflSample)'));
 });

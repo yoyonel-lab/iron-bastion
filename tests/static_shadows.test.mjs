@@ -392,8 +392,10 @@ test('S2 shaders: PBR materials, oceanMat, and water collars bind shared static 
   assert.ok(mockShader.vertexShader.includes('vStaticShadowPos'));
   assert.ok(mockShader.vertexShader.includes('vStaticShadowNorm'));
   assert.ok(mockShader.fragmentShader.includes('evalStaticShadowFactor'));
+  assert.ok(mockShader.fragmentShader.includes('evalDirectSunVisibility( _staticShadow )'));
   assert.ok(mockShader.fragmentShader.includes('reflectedLight.directDiffuse *= _staticShadow'));
-  assert.ok(mockShader.fragmentShader.includes('reflectedLight.directSpecular *= _staticShadow'));
+  assert.ok(mockShader.fragmentShader.includes('reflectedLight.directSpecular *= _directSunVis'));
+  assert.ok(mockShader.fragmentShader.includes('_indirectSpecShadowOcc'));
   assert.ok(mockShader.fragmentShader.includes('uStaticShadowParams.w > 0.5'));
 
   assert.equal(mats.foamCollarMat.uniforms.uStaticShadowMap, SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap);
