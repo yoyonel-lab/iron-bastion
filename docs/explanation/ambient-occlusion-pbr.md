@@ -22,7 +22,7 @@ flowchart LR
     L1 -- "aoMap (channel=0, 0 uv2)" --> COMB["ao = mix(1, aoMap.r, uAoMapStrength)<br/>× mix(1, 1 - aAoOcc, uVertAoIntensity)"]
     L2 -- "vAoOcc (1 octet/sommet)" --> COMB
     COMB --> IDIFF["indirectDiffuse *= ao"]
-    COMB --> ISPEC["indirectSpecular *= computeSpecularOcclusion(NoV, ao, rough)"]
+    COMB --> ISPEC["indirectSpecular *= computeSpecularOcclusion(NoV, ao, rough) × _indirectSpecShadowOcc"]
     COMB --> DDIFF["directDiffuse *= mix(1, ao, 0.34)<br/>(micro-shadowing cavités, 0 impact bloom HDR)"]
     COMB -. "uAoDebug > 0.5" .-> DBG["Sortie Debug Grayscale pur"]
   end
@@ -101,7 +101,7 @@ Toutes les captures ci-dessous sont issues de la sonde formelle WebGL2 `task pro
 - **Invariant anti-mesh-noir (`aAoOcc = 1 - ao`)** : WebGL2 initialise tout attribut vertex non lié à `(0, 0, 0, 1)`. En stockant l'occlusion inversée `occ = 1 - ao` dans un `Uint8BufferAttribute(occ, 1, true)` (`1 octet / sommet`), un mesh non baké reçoit automatiquement `occ = 0 → ao = 1.0` (100 % éclairé, zéro régression visuelle).
 - **Couplage PBR ([src/graphics/materials.js](../../src/graphics/materials.js))** :
   - `reflectedLight.indirectDiffuse *= ao`
-  - `reflectedLight.indirectSpecular *= computeSpecularOcclusion(NdotV, ao, roughness)` (approximation de Lagarde anti-reflets brillants dans les creux)
+  - `reflectedLight.indirectSpecular *= computeSpecularOcclusion(NdotV, ao, roughness) * _indirectSpecShadowOcc` (approximation de Lagarde anti-reflets brillants dans les creux + occlusion spéculaire d'ombre statique `_directSunVis` / `SPECULAR_OCCLUSION_SPEC`)
   - `reflectedLight.directDiffuse *= mix(1.0, ao, 0.34)` (micro-shadowing cavités lisible en plein soleil, sans toucher à `totalEmissiveRadiance` ni au Bloom HDR).
 
 ### Couche L3 — Contact AO Monde & Waterline ([src/graphics/contactAo.js](../../src/graphics/contactAo.js))

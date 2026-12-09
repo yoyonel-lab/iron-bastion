@@ -5,8 +5,12 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import {
   compressBuffer,
+  computeScriptSha256,
   contentHash,
   extractBgmInlineModule,
+  extractCspScriptSrc,
+  extractHtaccessScriptSrc,
+  hardenProdHtaccess,
   isCompressiblePath,
   minifyCss,
   rewriteBgmHtml,
@@ -14,6 +18,7 @@ import {
 } from '../scripts/lib/build_prod_helpers.mjs';
 import { buildProd } from '../scripts/build_prod.mjs';
 import { auditBootBudgets } from '../scripts/check_boot_budgets.mjs';
+import { BOOT_PREFETCH_SPEC, prefetchBootAssets } from '../src/app/bootPrefetch.js';
 
 describe('build_prod_helpers', () => {
   it('computes deterministic short SHA-256 content hashes', () => {
@@ -89,6 +94,103 @@ describe('build_prod_helpers', () => {
         ),
       /src\/main\.js/
     );
+    assert.throws(
+      () =>
+        rewriteIndexHtml(
+          '<link rel="stylesheet" href="styles/tokens.css" /><link rel="stylesheet" href="styles/components.css" /><link rel="stylesheet" href="styles/main.css" /><script type="module" src="src/main.js"></script>',
+          { mainFile: 'a.js', cssFile: 'a.css', bootPrefetchFile: 'assets/boot-prefetch-12345678.js' }
+        ),
+      /bootPrefetch\.js/
+    );
+    assert.throws(
+      () =>
+        rewriteIndexHtml(
+          '<link rel="stylesheet" href="styles/tokens.css" /><link rel="stylesheet" href="styles/components.css" /><link rel="stylesheet" href="styles/main.css" /><script type="module" src="src/app/bootPrefetch.js"></script><script type="module" src="src/main.js"></script>',
+          { mainFile: 'a.js', cssFile: 'a.css' }
+        ),
+      /bootPrefetchFile was not provided/
+    );
+    assert.equal(
+      extractCspScriptSrc("default-src 'self'; script-src 'self' 'sha256-abc='; object-src 'none'"),
+      "'self' 'sha256-abc='"
+    );
+    assert.equal(extractCspScriptSrc(''), '');
+  });
+
+  it('strips dev importmap CSP hashes in dist/.htaccess while keeping dev hashes aligned with HTML', () => {
+    const devHtaccess = fs.readFileSync(path.resolve('.htaccess'), 'utf8');
+    const scriptSrc = extractHtaccessScriptSrc(devHtaccess);
+    assert.ok(scriptSrc.includes("'self'"), '.htaccess must allow script-src self');
+    assert.ok(!scriptSrc.includes('unsafe-inline'), '.htaccess script-src must forbid unsafe-inline');
+
+    const indexRaw = fs.readFileSync(path.resolve('index.html'), 'utf8');
+    const bgmRaw = fs.readFileSync(path.resolve('bgm.html'), 'utf8');
+    const indexMap = indexRaw.match(/<script\s+type="importmap">([\s\S]*?)<\/script>/)?.[1];
+    const bgmMap = bgmRaw.match(/<script\s+type="importmap">([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(indexMap && bgmMap, 'Dev entrypoints must define importmaps');
+    assert.ok(
+      scriptSrc.includes(`'${computeScriptSha256(indexMap)}'`),
+      '.htaccess must match index.html importmap sha256'
+    );
+    assert.ok(
+      scriptSrc.includes(`'${computeScriptSha256(bgmMap)}'`),
+      '.htaccess must match bgm.html importmap sha256'
+    );
+
+    const prodHtaccess = hardenProdHtaccess(devHtaccess);
+    const prodScriptSrc = extractHtaccessScriptSrc(prodHtaccess);
+    assert.equal(prodScriptSrc, "'self'", 'Production dist/.htaccess must enforce pure script-src self');
+  });
+
+  it('prefetchBootAssets preloads GI, conditional campaign replay, and Google Fonts without inline JS', async () => {
+    const calls = [];
+    const appended = [];
+    const fakeBuf = new ArrayBuffer(8);
+    const fakeFetch = async (url) => {
+      calls.push(url);
+      return url.includes('gi') ? { ok: true, arrayBuffer: async () => fakeBuf } : { ok: false };
+    };
+    const fakeDoc = {
+      head: { appendChild: (el) => appended.push(el) },
+      createElement: (tag) => ({ tag, rel: '', href: '' }),
+    };
+
+    const winNormal = { location: { search: '' } };
+    prefetchBootAssets(winNormal, fakeDoc, fakeFetch);
+    assert.equal(winNormal.__THREE_SOURCE__, BOOT_PREFETCH_SPEC.threeSource);
+    assert.equal(await winNormal.__GI_PREBAKED_PROMISE__, fakeBuf);
+    assert.equal(await winNormal.__CAMPAIGN_REPLAY_PROMISE__, null);
+    assert.deepEqual(calls, [BOOT_PREFETCH_SPEC.giBinUrl, BOOT_PREFETCH_SPEC.campaignReplayUrl]);
+    assert.equal(appended.length, 1);
+    assert.equal(appended[0].href, BOOT_PREFETCH_SPEC.googleFontsUrl);
+
+    calls.length = 0;
+    const winCapture = { location: { search: '?capture=1' } };
+    const failingFetch = async (url) => {
+      calls.push(url);
+      throw new Error('offline');
+    };
+    prefetchBootAssets(winCapture, fakeDoc, failingFetch);
+    assert.equal(await winCapture.__GI_PREBAKED_PROMISE__, null);
+    assert.equal(winCapture.__CAMPAIGN_REPLAY_PROMISE__, undefined);
+    assert.deepEqual(calls, [BOOT_PREFETCH_SPEC.giBinUrl]);
+
+    // Cover campaign replay ok + error branches and missing fetch/head gracefully
+    const winOk = { location: {} };
+    const replayOkFetch = async (url) =>
+      url.includes('gi') ? { ok: false } : { ok: true, arrayBuffer: async () => fakeBuf };
+    prefetchBootAssets(winOk, fakeDoc, replayOkFetch);
+    assert.equal(await winOk.__GI_PREBAKED_PROMISE__, null);
+    assert.equal(await winOk.__CAMPAIGN_REPLAY_PROMISE__, fakeBuf);
+
+    const winRejectAll = { location: { search: '' } };
+    prefetchBootAssets(winRejectAll, { head: null }, failingFetch);
+    assert.equal(await winRejectAll.__GI_PREBAKED_PROMISE__, null);
+    assert.equal(await winRejectAll.__CAMPAIGN_REPLAY_PROMISE__, null);
+
+    // Safe no-op when win/doc or fetch missing
+    prefetchBootAssets({ location: { search: '' } }, { head: null }, null);
+    prefetchBootAssets(null, null, fakeFetch);
   });
 
   it('extracts and rewrites bgm.html inline module cleanly', () => {
@@ -133,6 +235,7 @@ describe('buildProd end-to-end', () => {
     const distDir = path.resolve('dist');
 
     assert.ok(manifest.entries.mainJs.startsWith('assets/main-'));
+    assert.ok(manifest.entries.bootPrefetchJs.startsWith('assets/boot-prefetch-'));
     assert.ok(manifest.entries.bgmJs.startsWith('assets/bgm-'));
     assert.ok(manifest.entries.css.startsWith('assets/app-'));
     assert.ok(manifest.entries.mainPreloads.some((f) => f.includes('vendor-three-')));
@@ -144,13 +247,25 @@ describe('buildProd end-to-end', () => {
     const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
     assert.ok(!indexHtml.includes('importmap'));
     assert.ok(indexHtml.includes(manifest.entries.mainJs));
+    assert.ok(indexHtml.includes(manifest.entries.bootPrefetchJs));
     assert.ok(indexHtml.includes(manifest.entries.css));
-    assert.ok(indexHtml.includes('__GI_PREBAKED_PROMISE__'));
-    assert.ok(indexHtml.includes('__CAMPAIGN_REPLAY_PROMISE__'));
+    assert.equal(
+      /<script(?![^>]*\bsrc=)[^>]*>/i.test(indexHtml),
+      false,
+      'Production dist/index.html must contain zero inline <script> tags'
+    );
+    const bootPrefetchBundle = fs.readFileSync(path.join(distDir, manifest.entries.bootPrefetchJs), 'utf8');
+    assert.ok(bootPrefetchBundle.includes('__GI_PREBAKED_PROMISE__'));
+    assert.ok(bootPrefetchBundle.includes('__CAMPAIGN_REPLAY_PROMISE__'));
 
     const bgmHtml = fs.readFileSync(path.join(distDir, 'bgm.html'), 'utf8');
     assert.ok(!bgmHtml.includes('importmap'));
     assert.ok(bgmHtml.includes(manifest.entries.bgmJs));
+    assert.equal(
+      /<script(?![^>]*\bsrc=)[^>]*>/i.test(bgmHtml),
+      false,
+      'Production dist/bgm.html must contain zero inline <script> tags'
+    );
 
     for (const rel of [manifest.entries.mainJs, manifest.entries.css, 'assets/gi/sectors.gi.bin']) {
       assert.ok(fs.existsSync(path.join(distDir, rel)), `Missing ${rel}`);
@@ -188,6 +303,7 @@ describe('buildProd end-to-end', () => {
     const htaccess = fs.readFileSync(path.join(distDir, '.htaccess'), 'utf8');
     assert.ok(htaccess.includes('max-age=31536000, immutable'));
     assert.ok(htaccess.includes('AddEncoding br .br'));
+    assert.equal(extractHtaccessScriptSrc(htaccess), "'self'", 'dist/.htaccess must enforce pure script-src self');
 
     const budgetAudit = auditBootBudgets({ checkDist: true });
     assert.equal(budgetAudit.ok, true, `Boot budget gate failed: ${budgetAudit.failures.join('; ')}`);

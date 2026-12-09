@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 
+import { extractCspScriptSrc } from './lib/build_prod_helpers.mjs';
 import { startLocalApiSandbox } from './lib/docker_api_sandbox.mjs';
 
 const PHP_ERROR_RE = /\b(Fatal error|Parse error|Warning:|Notice:|SQLSTATE\[|Uncaught PDOException)/i;
@@ -25,6 +26,20 @@ function makeRecorder() {
   };
 }
 
+function auditRootCsp(rootCsp, rec) {
+  const scriptSrcVal = extractCspScriptSrc(rootCsp);
+  if (rootCsp && scriptSrcVal.includes("'self'") && !scriptSrcVal.includes('unsafe-inline')) {
+    rec.pass('headers:root-csp', `CSP stricte sur /index.html (script-src sans unsafe-inline)`);
+  } else if (rootCsp) {
+    rec.fail(
+      'headers:root-csp',
+      `CSP /index.html autorise encore unsafe-inline ou manque script-src 'self': ${rootCsp}`
+    );
+  } else {
+    rec.fail('headers:root-csp', `No Content-Security-Policy on /index.html`);
+  }
+}
+
 async function auditSecurityHeaders(baseUrl, cookie, rec) {
   const rootRes = await fetch(`${baseUrl}/index.html`);
   assert.equal(rootRes.status, 200);
@@ -39,14 +54,7 @@ async function auditSecurityHeaders(baseUrl, cookie, rec) {
   } else {
     rec.fail('headers:root', `Missing baseline headers on /index.html`);
   }
-  if (rootCsp) {
-    rec.pass('headers:root-csp', `CSP present on /index.html`);
-  } else {
-    rec.warn(
-      'headers:root-csp',
-      `No Content-Security-Policy on /index.html (.htaccess racine — traité en Outil 10)`
-    );
-  }
+  auditRootCsp(rootCsp, rec);
 
   const dashRes = await fetch(`${baseUrl}/api/dashboard.php`, { headers: { cookie } });
   assert.equal(dashRes.status, 200);

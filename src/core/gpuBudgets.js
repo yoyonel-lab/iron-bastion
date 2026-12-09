@@ -39,16 +39,47 @@ export const GPU_PASS_CONTRACTS = Object.freeze({
   }),
 });
 
-export const GPU_STAGE_BUDGETS = Object.freeze({
-  S1_CORRIDOR: Object.freeze({ maxDrawCalls: 110, maxTris: 25000 }),
-  S1_BOSS: Object.freeze({ maxDrawCalls: 100, maxTris: 25000 }),
-  S2_CANYON: Object.freeze({ maxDrawCalls: 110, maxTris: 25000 }),
-  S2_BOSS: Object.freeze({ maxDrawCalls: 105, maxTris: 25000 }),
-  S3_AMAZON: Object.freeze({ maxDrawCalls: 185, maxTris: 130000 }),
-  S3_BOSS: Object.freeze({ maxDrawCalls: 200, maxTris: 50000 }),
+/**
+ * SSOT ocean Gerstner swell grid subdivisions & triangle counts (`segX * segZ * 2`).
+ * Consumed by `buildOceanSurfaceGeometry` (`environment.js`), `GPU_STAGE_BUDGETS`, and tests.
+ */
+export const GPU_OCEAN_GRID_TIERS = Object.freeze({
+  MOBILE: Object.freeze({ key: 'MOBILE', segX: 56, segZ: 72, tris: 56 * 72 * 2 }),
+  MID: Object.freeze({ key: 'MID', segX: 76, segZ: 96, tris: 76 * 96 * 2 }),
+  HIGH: Object.freeze({ key: 'HIGH', segX: 96, segZ: 120, tris: 96 * 120 * 2 }),
 });
 
-/** Preset-scaled pyrotechnics budgets (Lots Pyro-1 & Pyro-2): fillrate, puffs, sparks, smoke trails & flames. */
+/** Resolves the ocean swell mesh tier for a preset + GPU profile (caps TBDR mobile GPUs to MID `76×96`). */
+export function resolveOceanGridTier(preset = 'HIGH', gpuProfile = null) {
+  const tier = String(preset || 'HIGH').toUpperCase();
+  if (tier === 'MOBILE') return GPU_OCEAN_GRID_TIERS.MOBILE;
+  const isTbdrMobile = gpuProfile?.id === 'TBDR_MOBILE';
+  if (isTbdrMobile || tier === 'PERFORMANCE' || tier === 'BALANCED') {
+    return GPU_OCEAN_GRID_TIERS.MID;
+  }
+  return GPU_OCEAN_GRID_TIERS.HIGH;
+}
+
+const OCEAN_HIGH_TRIS = GPU_OCEAN_GRID_TIERS.HIGH.tris;
+
+/**
+ * Per-stage Desktop `HIGH` draw-call and triangle budgets verified by `task audit:vram`.
+ * Includes the `+23 040` tris (`96×120` Gerstner swell grid, `GPU_OCEAN_GRID_TIERS.HIGH.tris`)
+ * introduced in PR #62 on ocean/canyon/boss arenas (S3 Amazon already budgets 130k for foliage).
+ */
+export const GPU_STAGE_BUDGETS = Object.freeze({
+  S1_CORRIDOR: Object.freeze({ maxDrawCalls: 110, maxTris: 25000 + OCEAN_HIGH_TRIS }),
+  S1_BOSS: Object.freeze({ maxDrawCalls: 100, maxTris: 25000 + OCEAN_HIGH_TRIS }),
+  S2_CANYON: Object.freeze({ maxDrawCalls: 110, maxTris: 25000 + OCEAN_HIGH_TRIS }),
+  S2_BOSS: Object.freeze({ maxDrawCalls: 105, maxTris: 25000 + OCEAN_HIGH_TRIS }),
+  S3_AMAZON: Object.freeze({ maxDrawCalls: 185, maxTris: 130000 }),
+  S3_BOSS: Object.freeze({ maxDrawCalls: 200, maxTris: 40000 + OCEAN_HIGH_TRIS }),
+});
+
+/**
+ * Preset-scaled pyrotechnics budgets (Lots Pyro-1 & Pyro-2): fillrate, puffs, sparks, smoke trails & flames.
+ * Note: `maxOceanLights` caps shared dynamic explosion lights (`1 | 2`) for both ocean and Arwing hull shaders.
+ */
 export const GPU_PYRO_BUDGETS = Object.freeze({
   MOBILE: Object.freeze({
     singlePhaseFlow: true,

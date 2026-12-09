@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import * as THREE from 'three';
 import { createDomMock } from './helpers/mocks.mjs';
 import { defaultSettings } from '../src/core/settings.js';
@@ -883,4 +885,24 @@ test('scorePopFlight projects 3D kills, curves magnetically into #score-val, pul
 
   flight.reset();
   assert.equal(flight.getActiveCount(), 0);
+});
+
+test('A4: index.html splash and all CSS stylesheets enforce @media (prefers-reduced-motion: reduce)', () => {
+  const indexHtml = fs.readFileSync(path.resolve('index.html'), 'utf8');
+  const styleBlock = indexHtml.match(/<style>([\s\S]*?)<\/style>/)?.[1] || '';
+  assert.match(
+    styleBlock,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*#splash-screen[\s\S]*#splash-bar-fill[\s\S]*transition:\s*none\s*!important/,
+    'index.html inline splash styles must disable transitions under prefers-reduced-motion: reduce'
+  );
+
+  for (const rel of ['styles/components.css', 'styles/main.css']) {
+    const css = fs.readFileSync(path.resolve(rel), 'utf8');
+    assert.match(
+      css,
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)/,
+      `${rel} must declare @media (prefers-reduced-motion: reduce)`
+    );
+    assert.match(css, /animation:\s*none\s*!important/, `${rel} must disable animations under reduced motion`);
+  }
 });

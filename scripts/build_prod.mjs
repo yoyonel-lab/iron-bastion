@@ -15,6 +15,7 @@ import {
   compressBuffer,
   contentHash,
   extractBgmInlineModule,
+  hardenProdHtaccess,
   isCompressiblePath,
   minifyCss,
   rewriteBgmHtml,
@@ -78,6 +79,7 @@ async function bundleJs(bgmSource) {
   const bundle = await rolldown({
     input: {
       main: path.join(REPO_ROOT, 'src/main.js'),
+      'boot-prefetch': path.join(REPO_ROOT, 'src/app/bootPrefetch.js'),
       bgm: VIRTUAL_BGM_ID,
     },
     plugins: createPlugins(bgmSource),
@@ -100,14 +102,16 @@ async function bundleJs(bgmSource) {
   });
 
   const mainEntry = output.find((c) => c.type === 'chunk' && c.name === 'main');
+  const bootPrefetchEntry = output.find((c) => c.type === 'chunk' && c.name === 'boot-prefetch');
   const bgmEntry = output.find((c) => c.type === 'chunk' && c.name === 'bgm');
-  if (!mainEntry || !bgmEntry) {
-    throw new Error('Missing main or bgm entry chunk in Rolldown output');
+  if (!mainEntry || !bootPrefetchEntry || !bgmEntry) {
+    throw new Error('Missing main, boot-prefetch, or bgm entry chunk in Rolldown output');
   }
 
   return {
     mainFile: mainEntry.fileName,
     mainPreloads: mainEntry.imports || [],
+    bootPrefetchFile: bootPrefetchEntry.fileName,
     bgmFile: bgmEntry.fileName,
     bgmPreloads: bgmEntry.imports || [],
     chunks: output
@@ -212,6 +216,7 @@ export async function buildProd({ silent = false } = {}) {
     mainFile: js.mainFile,
     preloadFiles: js.mainPreloads,
     cssFile: css.cssFile,
+    bootPrefetchFile: js.bootPrefetchFile,
   });
   const bgmOut = rewriteBgmHtml(bgmHtmlRaw, {
     bgmFile: js.bgmFile,
@@ -227,7 +232,8 @@ export async function buildProd({ silent = false } = {}) {
   );
   copyDirRecursive(path.join(REPO_ROOT, 'api'), path.join(DIST_DIR, 'api'));
   await bundleDashboardAssets();
-  fs.copyFileSync(path.join(REPO_ROOT, '.htaccess'), path.join(DIST_DIR, '.htaccess'));
+  const prodHtaccess = hardenProdHtaccess(fs.readFileSync(path.join(REPO_ROOT, '.htaccess'), 'utf8'));
+  fs.writeFileSync(path.join(DIST_DIR, '.htaccess'), prodHtaccess, 'utf8');
 
   const precomp = precompressDist();
   const buildMs = Math.round(performance.now() - t0);
@@ -239,6 +245,7 @@ export async function buildProd({ silent = false } = {}) {
       index: 'index.html',
       bgm: 'bgm.html',
       mainJs: js.mainFile,
+      bootPrefetchJs: js.bootPrefetchFile,
       bgmJs: js.bgmFile,
       mainPreloads: js.mainPreloads,
       css: css.cssFile,

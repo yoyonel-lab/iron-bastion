@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { createDomMock } from './helpers/mocks.mjs';
 import { SIM_EVENT, createOutbox } from '../src/core/outbox.js';
 import { createOutboxConsumer } from '../src/app/outboxConsumer.js';
-import { createDebugApi } from '../src/app/debugApi.js';
+import {
+  createDebugApi,
+  DEBUG_API_GATE_SPEC,
+  isLocalOrLanHost,
+  shouldExposeDebugApi,
+} from '../src/app/debugApi.js';
 
 test('createOutbox maintains ring buffer FIFO semantics, overflow drops, and clear()', () => {
   const ob = createOutbox(3);
@@ -276,4 +281,42 @@ test('createDebugApi freezes contract, wraps simulation commands with outbox flu
   assert.deepEqual(lazyApi.auditVram(), { totalMB: 12 });
   assert.deepEqual(await lazyApi.ensureVramAudit(), { totalMB: 12 });
   assert.deepEqual(await lazyApi.ensureShadowTools(), { ok: true });
+});
+
+test('shouldExposeDebugApi gates window.__IRON_BASTION__ on public production hosts unless explicit flag set', () => {
+  assert.ok(Object.isFrozen(DEBUG_API_GATE_SPEC));
+  assert.equal(shouldExposeDebugApi(null), false);
+  assert.equal(isLocalOrLanHost(''), false);
+
+  // Public production host locked down by default
+  assert.equal(shouldExposeDebugApi({ hostname: '2026-pydbsrt.fr', search: '' }), false);
+  assert.equal(shouldExposeDebugApi({ hostname: '2026-pydbsrt.fr', search: '?telemetry=1&ref=prod' }), false);
+  assert.equal(shouldExposeDebugApi({ hostname: '2026-pydbsrt.fr', search: '?debug=0&replay=' }), false);
+  assert.equal(shouldExposeDebugApi({ hostname: '172.32.0.1', search: '' }), false);
+  assert.equal(shouldExposeDebugApi({ hostname: '172.15.0.1', search: '' }), false);
+
+  // Loopback & RFC1918 LAN hosts (dev / Docker / ADB Wi-Fi) allowed
+  const lanHosts = [
+    [192, 168, 1, 42].join('.'),
+    [10, 0, 0, 5].join('.'),
+    [172, 16, 0, 9].join('.'),
+    [172, 31, 255, 1].join('.'),
+  ];
+  for (const host of ['localhost', '127.0.0.1', '::1', '[::1]', 'dev.local', 'ib.localhost', ...lanHosts]) {
+    assert.equal(shouldExposeDebugApi({ hostname: host, search: '' }), true, `Expected ${host} allowed`);
+  }
+
+  // Explicit query flags unlock production host for diagnostics/replays
+  for (const flag of DEBUG_API_GATE_SPEC.truthyQueryFlags) {
+    assert.equal(
+      shouldExposeDebugApi({ hostname: '2026-pydbsrt.fr', search: `?${flag}=1` }),
+      true,
+      `Expected ?${flag}=1 to unlock debug API`
+    );
+  }
+  assert.equal(shouldExposeDebugApi({ hostname: '2026-pydbsrt.fr', search: '?replay=last' }), true);
+  assert.equal(
+    shouldExposeDebugApi({ hostname: '2026-pydbsrt.fr', search: '?replay=cloud:abc123&scope=admin' }),
+    true
+  );
 });

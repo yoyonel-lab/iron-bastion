@@ -979,13 +979,14 @@ function considerExplosionLight(f, gs, u) {
   }
 }
 
-function commitTopExplosionLights(uniforms, singleLightOcean = false) {
+function commitTopExplosionLights(uniforms, maxOceanLights = PYRO_MAX_LIGHTS) {
   const posArr = uniforms.uLightPosRad.value;
   const colArr = uniforms.uLightCol.value;
   const sharedPos = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightPosRad.value;
   const sharedCol = SHARED_EXPLO_LIGHT_UNIFORMS.uExploLightCol.value;
   const shipPos = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploPosRad.value;
   const shipCol = SHARED_SHIP_EXPLO_LIGHT_UNIFORMS.uShipExploCol.value;
+  const oceanCap = clamp(Math.floor(maxOceanLights), 0, PYRO_MAX_LIGHTS);
   for (let i = 0; i < PYRO_MAX_LIGHTS; i++) {
     const l = _topLights[i];
     const activeRad = l.str > 0.02 ? l.rad : 0;
@@ -995,10 +996,11 @@ function commitTopExplosionLights(uniforms, singleLightOcean = false) {
     const b = rgb[2] * l.str;
     posArr[i].set(l.x, l.y, l.z, activeRad);
     colArr[i].set(r, g, b);
-    const oceanRad = singleLightOcean && i > 0 ? 0 : Math.min(24, activeRad * 1.25);
+    const allowShared = i < oceanCap;
+    const oceanRad = allowShared ? Math.min(24, activeRad * 1.25) : 0;
     sharedPos[i].set(l.x, l.y, l.z, oceanRad);
     sharedCol[i].set(r * 0.55, g * 0.55, b * 0.55);
-    const shipRad = singleLightOcean && i > 0 ? 0 : Math.min(48, activeRad * 2.1);
+    const shipRad = allowShared ? Math.min(48, activeRad * 2.1) : 0;
     shipPos[i].set(l.x, l.y, l.z, shipRad);
     shipCol[i].set(r * 1.25, g * 1.25, b * 1.25);
   }
@@ -1211,7 +1213,7 @@ export function syncPyroBatches(
     quality.puffSizeMul
   );
 
-  commitTopExplosionLights(fbPuffBatch.uniforms, (quality.maxOceanLights ?? 2) <= 1);
+  commitTopExplosionLights(fbPuffBatch.uniforms, quality.maxOceanLights ?? PYRO_MAX_LIGHTS);
   if (puffCount > 1) sortPuffsBackToFront(sortScratch, puffCount);
   uploadPuffSortBuffer(fbPuffBatch, sortScratch, puffCount);
   uploadUnifiedBatch(fbCoreBatch);
