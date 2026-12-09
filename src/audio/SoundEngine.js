@@ -1,6 +1,7 @@
 import { clamp } from '../core/math.js';
 import { isCoarsePointer, isGeckoEngine } from '../core/device.js';
 import { BGM_SCORE_KEYS, BGM_TIMING_META, loadMidiScore, readMidiScoreSyncNode } from './bgmRegistry.js';
+import { getZoneAudioBuffer, loadSoundBank, resetSoundBankBuffers, selectSoundBankZone } from './bgmSoundBank.js';
 
 const EMPTY_BGM_SCORE = Object.freeze({ ppq: 480, bpm: 120, totalTicks: 1, totalNotes: 0, tracks: [] });
 const BGM_DRIFT_RESYNC_SEC = 0.045;
@@ -24,6 +25,21 @@ const BGM_VOICE_PRIORITY = Object.freeze({
   lead_strings: 3,
   trumpet: 3,
   pan_flute: 3,
+});
+const ORCHESTRAL_PATCH_ENV = Object.freeze({
+  trumpet: Object.freeze({ gain: 0.62, attack: 0.012, release: 0.14, minDur: 0.08 }),
+  strings: Object.freeze({ gain: 0.68, attack: 0.032, release: 0.24, minDur: 0.1 }),
+  lead_strings: Object.freeze({ gain: 0.78, attack: 0.026, release: 0.22, minDur: 0.1 }),
+  bass: Object.freeze({ gain: 0.92, attack: 0.004, release: 0.14, minDur: 0.12 }),
+  timpani: Object.freeze({ gain: 0.95, attack: 0.003, release: 0.28, minDur: 0.35 }),
+  snare: Object.freeze({ gain: 0.72, attack: 0.002, release: 0.1, minDur: 0.26 }),
+  snare_ghost: Object.freeze({ gain: 0.42, attack: 0.002, release: 0.08, minDur: 0.18 }),
+  bongo_hi: Object.freeze({ gain: 0.38, attack: 0.002, release: 0.08, minDur: 0.2 }),
+  bongo_lo: Object.freeze({ gain: 0.46, attack: 0.002, release: 0.09, minDur: 0.24 }),
+  shaker: Object.freeze({ gain: 0.24, attack: 0.003, release: 0.06, minDur: 0.12 }),
+  dkc_pad: Object.freeze({ gain: 0.34, attack: 0.085, release: 0.34, minDur: 0.18 }),
+  marimba: Object.freeze({ gain: 0.44, attack: 0.003, release: 0.2, minDur: 0.28 }),
+  pan_flute: Object.freeze({ gain: 0.4, attack: 0.022, release: 0.18, minDur: 0.1 }),
 });
 const VOICE_BUS_STEAL_THRESHOLD_RATIO = 0.6;
 const LASER_PREBAKED_SPEC = Object.freeze({
@@ -356,6 +372,7 @@ export class SoundEngine {
     this._silentSeek = false;
     this._bgmResyncPending = false;
     this.bgmResyncCount = 0;
+    if (this._soundBank) resetSoundBankBuffers(this._soundBank);
     this._connectedScoreState = null;
     this._graphPreset = null;
     this._voiceMeta = [];
@@ -411,6 +428,13 @@ export class SoundEngine {
 
     this.muted = false;
     this.bgmEnabled = true;
+    this.bgmSynthMode =
+      this.settings?.bgmOrchestral === false || this.settings?.bgmSynthMode === 'SYNTH' ? 'SYNTH' : 'ORCHESTRAL';
+    this._soundBankUrl = settings?.soundBankUrl || null;
+    this._soundBank = null;
+    this._soundBankPromise = null;
+    this._soundBankLoaded = false;
+    this._loadSoundBank = () => loadSoundBank(globalThis.fetch, this._soundBankUrl);
     this.laserRR = 0;
     this.burstHeat = 0;
     this.activeBgmBoss = null;
@@ -731,7 +755,8 @@ export class SoundEngine {
     const isViola = tr.name?.toLowerCase().includes('viola');
     formant.frequency.value = isTrumpet ? 1380 : isViola ? 235 : 295;
     formant.Q.value = isTrumpet ? 1.4 : 1.15;
-    formant.gain.value = isTrumpet ? 3.2 : 2.8;
+    formant.gain.value = this.bgmSynthMode === 'ORCHESTRAL' ? 0 : isTrumpet ? 3.2 : 2.8;
+    tr.formantNode = formant;
     gainNode.connect(formant);
     formant.connect(panNode);
   }
@@ -778,6 +803,7 @@ export class SoundEngine {
 
   _initAllTrackBuses() {
     this._ensureScoreTrackBuses(this.phase1State);
+    if (this._soundBank) resetSoundBankBuffers(this._soundBank);
     this._connectedScoreState = null;
   }
 
@@ -1111,6 +1137,7 @@ export class SoundEngine {
       disconnectSafe(this._voiceMeta[i]?.gainNode);
     }
     this.activeScoreState = null;
+    if (this._soundBank) resetSoundBankBuffers(this._soundBank);
     this._connectedScoreState = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
@@ -1182,6 +1209,9 @@ export class SoundEngine {
       this._initDesktopSubAndShaper();
       this._buildNoiseAndPercussionBuffers(2.0);
       this._initDesktopReverbAndDelay();
+      if (this.bgmSynthMode === 'ORCHESTRAL' && !this._soundBankLoaded) {
+        this.ensureSoundBank();
+      }
       this._initAllTrackBuses();
       this.applyVolumes();
       this._initDesktopEngine();
@@ -1238,6 +1268,7 @@ export class SoundEngine {
     this.flushBgmVoices({ keepMuted: this._fastForwardMuted || this._silentSeek, fadeSec: 0 });
     if (this._connectedScoreState) {
       this._setScoreBusConnected(this._connectedScoreState, false);
+      if (this._soundBank) resetSoundBankBuffers(this._soundBank);
       this._connectedScoreState = null;
     }
     this.activeBgmBoss = null;
@@ -3219,6 +3250,48 @@ export class SoundEngine {
     return true;
   }
 
+  _scheduleSampledNote(dest, tr, t, midi, durSec, vel) {
+    if (this.bgmSynthMode !== 'ORCHESTRAL' || !this._soundBank) return false;
+    const match = selectSoundBankZone(this._soundBank, tr.kind, midi);
+    if (!match) return false;
+    const { zone, playbackRate } = match;
+    const buf = getZoneAudioBuffer(this._soundBank, zone, this.ctx);
+    if (!buf) return false;
+
+    const env = ORCHESTRAL_PATCH_ENV[tr.kind] || ORCHESTRAL_PATCH_ENV.strings;
+    const velCurve = 0.2 + 0.8 * clamp(vel, 0.04, 1.0);
+    const peak = Math.max(0.002, env.gain * zone.gain * velCurve);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate?.setValueAtTime?.(playbackRate, t);
+    if (zone.looped) {
+      src.loop = true;
+      src.loopStart = zone.loopStart / zone.sampleRate;
+      src.loopEnd = zone.loopEnd / zone.sampleRate;
+    }
+
+    const g = this.ctx.createGain();
+    const atkEnd = t + env.attack;
+    const natDur = zone.numSamples / (zone.sampleRate * playbackRate);
+    const holdDur = zone.looped ? Math.max(env.minDur, durSec) : Math.min(natDur, Math.max(env.minDur, durSec));
+    const relStart = Math.max(atkEnd, t + holdDur);
+    const stopAt = zone.looped ? relStart + env.release : Math.min(t + natDur, relStart + env.release);
+
+    g.gain.setValueAtTime(0.0005, t);
+    g.gain.linearRampToValueAtTime(peak, atkEnd);
+    g.gain.setValueAtTime(peak, relStart);
+    g.gain.exponentialRampToValueAtTime(0.0005, Math.max(relStart + 0.015, stopAt));
+
+    src.connect(g);
+    g.connect(dest);
+    bindEndedDisconnect(src, g);
+    this._trackBgmGain(g, stopAt + 0.02);
+    src.start(t);
+    src.stop(stopAt + 0.02);
+    return true;
+  }
+
   _scheduleMidiEvent(tr, t, midi, durSec, vel) {
     if (tr.mute || tr.gain <= 0 || vel <= 0.001) return;
     const now = this.ctx.currentTime;
@@ -3240,6 +3313,7 @@ export class SoundEngine {
     this._inBgmSchedule = true;
     this._currentBgmPriority = incomingPriority;
     try {
+      if (this._scheduleSampledNote(dest, tr, t, midi, durSec, v)) return;
       if (this._scheduleDkcInstrument(tr, dest, t, midi, durSec, v)) return;
       if (tr.kind === 'snare') return this._scheduleBgmSnare(dest, t, v * 1.65, false);
       if (tr.kind === 'snare_ghost') return this._scheduleBgmSnare(dest, t, v * 1.25, true);
@@ -3476,7 +3550,7 @@ export class SoundEngine {
     return this._scorePromises[key];
   }
 
-  /** Lazily loads Sector 1 Corridor BGM score (`assets/bgm/phase1.mid`). */
+  /** Lazily loads Sector 1 Corridor BGM score (`assets/bgm/level1.mid`). */
   ensurePhase1Score() {
     return this.ensureScore('phase1');
   }
@@ -3526,9 +3600,52 @@ export class SoundEngine {
     return Promise.all([this.ensureScore('level3'), this.ensureScore('boss3')]).then(([a, b]) => Boolean(a && b));
   }
 
+  /** Lazily loads the orchestral FluidR3_GM IBSF soundbank (`assets/audio/bgm-bank.ibsf.bin`). */
+  ensureSoundBank() {
+    if (this._soundBankLoaded) return Promise.resolve(true);
+    if (!this._soundBankPromise) {
+      this._soundBankPromise = this._loadSoundBank()
+        .then((bank) => {
+          this._soundBank = bank;
+          this._soundBankLoaded = true;
+          return true;
+        })
+        .catch(() => {
+          this._soundBankPromise = null;
+          return false;
+        });
+    }
+    return this._soundBankPromise;
+  }
+
+  _syncTrackFormantGains() {
+    const isOrch = this.bgmSynthMode === 'ORCHESTRAL';
+    for (const st of this._getScoreStates()) {
+      for (const tr of st.trackMix) {
+        if (!tr.formantNode) continue;
+        tr.formantNode.gain.value = isOrch ? 0 : tr.kind === 'trumpet' ? 3.2 : 2.8;
+      }
+    }
+  }
+
+  /** Switches BGM rendering between `'ORCHESTRAL'` (FluidR3_GM IBSF sampler) and `'SYNTH'` (procedural oscillators). */
+  setBgmSynthMode(mode) {
+    const next = mode === 'SYNTH' ? 'SYNTH' : 'ORCHESTRAL';
+    if (this.settings) this.settings.bgmOrchestral = next === 'ORCHESTRAL';
+    if (this.bgmSynthMode === next) return next;
+    this.bgmSynthMode = next;
+    this.flushBgmVoices({ keepMuted: this._fastForwardMuted || this._silentSeek });
+    this._syncTrackFormantGains();
+    if (next === 'ORCHESTRAL' && !this._soundBankLoaded) this.ensureSoundBank();
+    return next;
+  }
+
   /** Preloads all 6 Standard MIDI BGM scores (used by replay & studio console). */
   ensureAllScores() {
-    return Promise.all(BGM_SCORE_KEYS.map((k) => this.ensureScore(k))).then((res) => res.every(Boolean));
+    return Promise.all([
+      ...BGM_SCORE_KEYS.map((k) => this.ensureScore(k)),
+      this.bgmSynthMode === 'ORCHESTRAL' ? this.ensureSoundBank() : Promise.resolve(true),
+    ]).then((res) => res.every(Boolean));
   }
 
   _resolveBgmTrackKey(isBoss, level) {
@@ -3642,6 +3759,8 @@ export class SoundEngine {
       fastForwardMuted: Boolean(this._fastForwardMuted),
       silentSeek: Boolean(this._silentSeek),
       resyncCount: this.bgmResyncCount,
+      bgmSynthMode: this.bgmSynthMode,
+      soundBankLoaded: Boolean(this._soundBankLoaded),
       phase1ScoreLoaded: Boolean(this._scoreLoaded?.phase1),
       boss1ScoreLoaded: Boolean(this._boss1ScoreLoaded),
       level2ScoresLoaded: Boolean(this._level2ScoresLoaded),
@@ -3707,6 +3826,7 @@ export class SoundEngine {
   }
 
   _preloadUpcomingScores(isBoss, level) {
+    if (this.bgmSynthMode === 'ORCHESTRAL' && !this._soundBankLoaded) this.ensureSoundBank();
     const targetKey = this._resolveBgmTrackKey(isBoss, level);
     if (!this._scoreLoaded[targetKey]) this.ensureScore(targetKey);
     // Proactive off-critical-path preload of upcoming sector scores with 30-60s lead time.

@@ -159,7 +159,7 @@ test('bgmRegistry loads MIDI via Node fs, bootPrefetch promise, and validates un
   // bootPrefetch promise takes priority when present on window
   const prevWin = globalThis.window;
   try {
-    const raw = fs.readFileSync(path.resolve('assets/bgm/phase1.mid'));
+    const raw = fs.readFileSync(path.resolve('assets/bgm/level1.mid'));
     const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
     globalThis.window = { __PHASE1_MIDI_PROMISE__: Promise.resolve(ab) };
     const bytes = await fetchMidiScoreBytes('phase1');

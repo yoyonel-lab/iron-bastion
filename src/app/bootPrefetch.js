@@ -6,7 +6,7 @@
 export const BOOT_PREFETCH_SPEC = Object.freeze({
   threeSource: './vendor/three/',
   giBinUrl: 'assets/gi/sectors.gi.bin',
-  phase1MidiUrl: 'assets/bgm/phase1.mid',
+  phase1MidiUrl: 'assets/bgm/level1.mid',
   campaignReplayUrl: 'replays/campaign.ibr2',
   googleFontsUrl:
     'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap',

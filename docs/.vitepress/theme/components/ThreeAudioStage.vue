@@ -116,7 +116,7 @@ async function playScore(key) {
     bgmPlaying.value = false;
     return;
   }
-  await s.ensureScore?.(key);
+  await Promise.all([s.ensureScore?.(key), s.ensureSoundBank?.()]);
   activeBgmKey.value = key;
   s.getScoreState(key).loopStart = 0;
   bgmPlaying.value = true;
@@ -234,14 +234,16 @@ onMounted(async () => {
     { default: boss2MidiUrl },
     { default: level3MidiUrl },
     { default: boss3MidiUrl },
+    { default: soundBankUrl },
   ] = await Promise.all([
     import('../../../../src/audio/SoundEngine.js'),
-    import('../../../../assets/bgm/phase1.mid?url'),
+    import('../../../../assets/bgm/level1.mid?url'),
     import('../../../../assets/bgm/boss1.mid?url'),
     import('../../../../assets/bgm/level2.mid?url'),
     import('../../../../assets/bgm/boss2.mid?url'),
     import('../../../../assets/bgm/level3.mid?url'),
     import('../../../../assets/bgm/boss3.mid?url'),
+    import('../../../../assets/audio/bgm-bank.ibsf.bin?url'),
   ]);
 
   sound = new SoundEngine({
@@ -255,6 +257,7 @@ onMounted(async () => {
     audioSpatial: true,
     audioDucking: true,
     audioMaxVoices: 32,
+    soundBankUrl,
     midiUrls: {
       phase1: phase1MidiUrl,
       boss1: boss1MidiUrl,

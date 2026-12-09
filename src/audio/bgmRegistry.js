@@ -16,7 +16,7 @@ export const BGM_SCORE_SPECS = Object.freeze({
     key: 'phase1',
     id: 'sector1_corridor',
     label: 'Sector 01 — Corridor',
-    url: 'assets/bgm/phase1.mid',
+    url: 'assets/bgm/level1.mid',
     prefetchKey: '__PHASE1_MIDI_PROMISE__',
     ppq: 256,
     bpm: 162,

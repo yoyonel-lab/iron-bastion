@@ -51,6 +51,7 @@ export const SETTING_DOMAINS = Object.freeze({
       'sfxDelayMix',
       'audioSpatial',
       'audioDucking',
+      'bgmOrchestral',
       'audioMaxVoices',
     ])
   ),
