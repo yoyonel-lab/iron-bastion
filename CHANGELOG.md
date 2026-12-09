@@ -2,6 +2,19 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.11.0] - 2026-12-09
+
+### Features
+
+- **water**: 3D Gerstner swell relief, Beaufort 4 whitecaps, 1:1 cloud shadows & TBDR mobile mesh cap (#62) (`bbe7145`)
+
+### Bug Fixes
+
+- **docker,security**: run all Docker containers non-root with cap-drop ALL and add CI guardrail (#61) (`b68ae07`)
+
+### Documentation
+
+- **explanation**: split replays & boot docs with dark-slate SVGs, live UI proofs & B7 (O0-O6) (#60) (`3e17a1c`)
 ## [0.10.1] - 2026-12-08
 
 ### Performance
