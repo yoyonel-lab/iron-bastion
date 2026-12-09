@@ -25,6 +25,7 @@ import {
   SIM_COMPAT_VERSION,
   compressReplayBinary,
 } from '../src/core/replayFormat.js';
+import { MIN_INTERRUPTED_UPLOAD_TICKS, REPLAY_OUTBOX_STORAGE_KEY } from '../src/app/replayCloud.js';
 import { getFreePort, openSession, sleep, startStaticServer, waitForGame } from './lib/cdp.mjs';
 import { detectAdbSerial, openAndroidSession, readAndroidTelemetry } from './lib/adb_cdp.mjs';
 import { startLocalApiSandbox } from './lib/docker_api_sandbox.mjs';
@@ -783,6 +784,173 @@ async function runRedmiAdbFlow(sandbox, outDir, { serial, browser }) {
   }
 }
 
+async function runReliabilityAndTelemetryIsolationFlow(baseUrl, outDir, gpu) {
+  const vp = { width: 1600, height: 900, mobile: false, touch: false };
+  const localB64 = await makePreexistingLocalReplayBase64();
+  const sess = await openSession(
+    `${baseUrl}/index.html?replayCloud=1&telemetry=1&noattract=1`,
+    'desktop-reliability-telemetry',
+    vp,
+    { gpu }
+  );
+  try {
+    await waitForGame(sess.evalJS);
+
+    // 1) Fix 3: Watch a replay with telemetry=1 -> must NOT increment playingSec, bestScore, inputs, or outcome
+    const replayTel = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      localStorage.setItem(${JSON.stringify(LAST_REPLAY_STORAGE_KEY)}, ${JSON.stringify(localB64)});
+      const res = await g.replayRecorder.replayLastRun({ fixedVisualStep: false });
+      for (let i = 0; i < 20; i++) await new Promise((r) => requestAnimationFrame(r));
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+      const payload = g.telemetry.buildPayload('replay_check');
+      return {
+        startedReplay: Boolean(res?.ok),
+        sessionState: g.getSessionState(),
+        playingSec: payload.session.playingSec,
+        runsStarted: payload.session.runsStarted,
+        bestScore: payload.session.bestScore,
+        lastOutcome: payload.session.lastOutcome,
+        perfScope: payload.perf.scope,
+        inputs: payload.session.inputs,
+        enemiesKilled: payload.session.enemiesKilled,
+      };
+    })()`
+    );
+    assert.equal(replayTel.startedReplay, true, 'Must enter replay playback');
+    assert.equal(replayTel.sessionState, 'REPLAY_PLAY');
+    assert.equal(replayTel.playingSec, 0, 'Replay playback must keep playingSec === 0');
+    assert.equal(replayTel.runsStarted, 0, 'Replay playback must keep runsStarted === 0');
+    assert.equal(replayTel.bestScore, 0, 'Replay playback must keep bestScore === 0');
+    assert.equal(replayTel.lastOutcome, 'ATTRACT_ONLY', 'Replay playback must stay ATTRACT_ONLY');
+    assert.equal(replayTel.perfScope, 'attract', 'Replay playback must not claim gameplay perf scope');
+    assert.deepEqual(replayTel.inputs, [], 'Replay keyboard presses must not pollute gameplay inputs');
+    assert.equal(replayTel.enemiesKilled, 0, 'Replay kills must not pollute session enemiesKilled');
+
+    // 2) Fix 2: Live run >= MIN_INTERRUPTED_UPLOAD_TICKS -> pagehide enqueues INTERRUPTED -> reload flushes HTTP 201
+    const interruptedPrep = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      g.replayRecorder.stop();
+      g.startMission({ startLevel: 1 });
+      g.stepDeterministicFrame(${MIN_INTERRUPTED_UPLOAD_TICKS + 20}, false, true);
+      const runId = g.replayRecorder.getStatus().runId;
+      const recordedTicks = g.replayRecorder.getStatus().recordedTicks;
+      window.dispatchEvent(new Event('pagehide'));
+      const outboxRaw = localStorage.getItem(${JSON.stringify(REPLAY_OUTBOX_STORAGE_KEY)});
+      const outbox = outboxRaw ? JSON.parse(outboxRaw) : [];
+      return {
+        runId,
+        recordedTicks,
+        outboxCount: outbox.length,
+        outboxRunId: outbox[0]?.runId || '',
+        outboxOutcome: outbox[0]?.summary?.outcome || '',
+      };
+    })()`
+    );
+    assert.ok(interruptedPrep.recordedTicks >= MIN_INTERRUPTED_UPLOAD_TICKS);
+    assert.equal(
+      interruptedPrep.outboxCount,
+      1,
+      'pagehide must synchronously enqueue interrupted run into outbox'
+    );
+    assert.equal(interruptedPrep.outboxRunId, interruptedPrep.runId);
+    assert.equal(interruptedPrep.outboxOutcome, 'INTERRUPTED');
+
+    // Reload tab -> boot flush must deliver the INTERRUPTED run to api/replays.php (HTTP 201) & clear outbox
+    await sess.call('Page.reload', { ignoreCache: true });
+    await sleep(500);
+    await waitForGame(sess.evalJS);
+
+    const afterBootFlush = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      const deadline = performance.now() + 8000;
+      while (performance.now() < deadline) {
+        const pending = g.replayCloud.listPendingOutbox().length;
+        if (pending === 0) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const listed = await g.replayCloud.listMyReplays({ limit: 20 });
+      const match = (listed.replays || []).find((r) => r.run_id === ${JSON.stringify(interruptedPrep.runId)});
+      return {
+        pendingAfterFlush: g.replayCloud.listPendingOutbox().length,
+        found: Boolean(match),
+        outcome: match?.outcome || '',
+        totalTicks: match?.total_ticks || 0,
+      };
+    })()`
+    );
+    assert.equal(afterBootFlush.pendingAfterFlush, 0, 'Next boot must flush interrupted outbox entry');
+    assert.equal(afterBootFlush.found, true, 'Interrupted run must be stored on server after reload');
+    assert.equal(afterBootFlush.outcome, 'INTERRUPTED');
+    assert.ok(afterBootFlush.totalTicks >= MIN_INTERRUPTED_UPLOAD_TICKS);
+
+    // 3) Fix 5: scheduleRunUpload + immediate pagehide before idle completes -> survives reload & flushes to server
+    const walPrep = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      g.startMission({ startLevel: 1 });
+      g.stepDeterministicFrame(120, false, true);
+      const snap = g.replayRecorder.snapshotRecordingCopy();
+      snap.meta.endFsm = 'GAME_OVER';
+      const runId = snap.meta.runId;
+      // Pause idle by blocking requestIdleCallback until pagehide runs
+      window.requestIdleCallback = () => 1;
+      g.replayCloud.scheduleRunUpload({ recording: snap, runId });
+      window.dispatchEvent(new Event('pagehide'));
+      const outbox = JSON.parse(localStorage.getItem(${JSON.stringify(REPLAY_OUTBOX_STORAGE_KEY)}) || '[]');
+      return {
+        runId,
+        savedInOutbox: outbox.some((it) => it.runId === runId),
+      };
+    })()`
+    );
+    assert.equal(
+      walPrep.savedInOutbox,
+      true,
+      'Write-ahead flushPendingSync on pagehide must save deferred end-of-run upload'
+    );
+
+    await sess.call('Page.reload', { ignoreCache: true });
+    await sleep(500);
+    await waitForGame(sess.evalJS);
+
+    const walAfterReload = await evalAsync(
+      sess,
+      `(async () => {
+      const g = window.__IRON_BASTION__;
+      const deadline = performance.now() + 8000;
+      while (performance.now() < deadline) {
+        if (g.replayCloud.listPendingOutbox().length === 0) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      const listed = await g.replayCloud.listMyReplays({ limit: 20 });
+      const match = (listed.replays || []).find((r) => r.run_id === ${JSON.stringify(walPrep.runId)});
+      return {
+        pendingAfterReload: g.replayCloud.listPendingOutbox().length,
+        found: Boolean(match),
+        outcome: match?.outcome || '',
+      };
+    })()`
+    );
+    assert.equal(walAfterReload.pendingAfterReload, 0);
+    assert.equal(walAfterReload.found, true, 'Write-ahead outbox replay must reach server after reload');
+    assert.equal(walAfterReload.outcome, 'GAME_OVER');
+    await savePng(sess, outDir, '16_desktop_reliability_verified.png');
+    assert.equal(sess.errors.length, 0, `Reliability flow errors: ${sess.errors.join('; ')}`);
+
+    return { replayTel, interruptedPrep, afterBootFlush, walPrep, walAfterReload };
+  } finally {
+    await sess.close();
+  }
+}
+
 async function main() {
   const outDir = path.resolve(readFlag(process.argv, '--out-dir', '/tmp/iron-bastion-replay-cloud-e2e'));
   const gpu = readFlag(process.argv, '--gpu', 'vulkan');
@@ -800,6 +968,7 @@ async function main() {
   try {
     const desktop = await runDesktopFlow(sandbox.baseUrl, outDir, gpu);
     const localConsistency = await runPreexistingLocalConsistencyFlow(sandbox.baseUrl, outDir, gpu);
+    const reliability = await runReliabilityAndTelemetryIsolationFlow(sandbox.baseUrl, outDir, gpu);
     const deeplink = await runDesktopMismatchDeepLink(
       sandbox.baseUrl,
       desktop.playerToken,
@@ -818,6 +987,7 @@ async function main() {
       outDir,
       gpu,
       localConsistency,
+      reliability,
       desktop: desktop.runInfo,
       deeplink,
       mobile,

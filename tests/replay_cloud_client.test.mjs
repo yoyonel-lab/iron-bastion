@@ -11,6 +11,7 @@ import {
   parseCloudReplayParam,
 } from '../src/core/replayFormat.js';
 import {
+  MIN_INTERRUPTED_UPLOAD_TICKS,
   PLAYER_TOKEN_STORAGE_KEY,
   REPLAY_OUTBOX_STORAGE_KEY,
   createReplayCloudClient,
@@ -1562,4 +1563,172 @@ test('replayController.loadCloudReplay & replaySession cloud play/download cover
   assert.equal(dlOk.ok, true);
   assert.equal(dlOk.bytes, 2);
   assert.equal(downloads[1].name, 'iron-bastion-abcdef0123456789.ibr2');
+});
+
+test('replayCloud write-ahead outbox persists before POST, survives mid-idle/mid-POST close & defers active interrupted runs', async () => {
+  const storage = makeStorage();
+  const win = {
+    location: { protocol: 'https:', hostname: 'game.example.com' },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  // A) Write-ahead before POST: outbox already contains runId while fetch is in-flight, and concurrent flushOutbox skips it
+  let seenInOutboxDuringPost = false;
+  let releasePost = null;
+  let postCount = 0;
+  const inflightCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win,
+    nav: { onLine: true },
+    storage,
+    fetchFn: async (_url, init) => {
+      postCount++;
+      const stored = JSON.parse(storage.getItem(REPLAY_OUTBOX_STORAGE_KEY) || '[]');
+      seenInOutboxDuringPost = stored.some((it) => it.runId === init.body.get('run_id'));
+      await new Promise((resolve) => {
+        releasePost = resolve;
+      });
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, created: true, replay: { id: '111111111111111111111111' } }),
+      };
+    },
+  });
+
+  const rec = makeFakeRecording({ ticks: 120 });
+  const uploadP = inflightCloud.uploadNow({ recording: rec, runId: 'run_wal_post_01' });
+  while (!releasePost) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(seenInOutboxDuringPost, true, 'Outbox must contain write-ahead entry BEFORE HTTP POST settles');
+
+  // Concurrent flushOutbox while POST is in-flight must NOT double-POST the same runId
+  const concurrentFlush = await inflightCloud.flushOutbox();
+  assert.equal(concurrentFlush.flushed, 0);
+  assert.equal(concurrentFlush.deferred, 1);
+  assert.equal(postCount, 1);
+
+  releasePost();
+  const uploadRes = await uploadP;
+  assert.equal(uploadRes.ok, true);
+  assert.equal(inflightCloud.listPendingOutbox().length, 0, 'Successful POST must clear write-ahead outbox entry');
+  inflightCloud.dispose();
+
+  // B) Mid-idle tab kill: flushPendingSync() synchronously checkpoints deferred scheduleRunUpload() before unload
+  let idleCb = null;
+  const idleWin = {
+    ...win,
+    requestIdleCallback: (fn) => {
+      idleCb = fn;
+    },
+  };
+  const crashCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: idleWin,
+    nav: { onLine: true },
+    storage,
+    fetchFn: async () => {
+      throw new Error('should_not_post_before_idle');
+    },
+  });
+  crashCloud.scheduleRunUpload({ recording: rec, runId: 'run_wal_idle_01' });
+  assert.equal(typeof idleCb, 'function');
+  assert.equal(
+    crashCloud.listPendingOutbox().length,
+    0,
+    'scheduleRunUpload must stay non-blocking before idle/pagehide'
+  );
+  const savedOnUnload = crashCloud.flushPendingSync();
+  assert.equal(savedOnUnload, 1);
+  assert.equal(crashCloud.listPendingOutbox().length, 1);
+  assert.equal(crashCloud.listPendingOutbox()[0].run_id, 'run_wal_idle_01');
+  crashCloud.dispose();
+
+  // Next boot flushes the checkpointed raw IBR2 entry cleanly
+  const postedRunIds = [];
+  const rebootCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win,
+    nav: { onLine: true },
+    storage,
+    fetchFn: async (_url, init) => {
+      postedRunIds.push(init.body.get('run_id'));
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, created: true, replay: { id: '222222222222222222222222' } }),
+      };
+    },
+  });
+  const bootFlush = await rebootCloud.flushOutbox();
+  assert.equal(bootFlush.flushed, 1);
+  assert.equal(bootFlush.remaining, 0);
+  assert.deepEqual(postedRunIds, ['run_wal_idle_01']);
+  rebootCloud.dispose();
+
+  // C) Interrupted live run (>= MIN_INTERRUPTED_UPLOAD_TICKS): threshold, activeRunId deferral, and next-boot flush
+  let activeRunId = 'run_interrupted_01';
+  const uploadedOutcomes = [];
+  const liveCloud = createReplayCloudClient({
+    settings: { replayCloud: true },
+    getActiveRunId: () => activeRunId,
+    win,
+    nav: { onLine: true },
+    storage,
+    fetchFn: async (_url, init) => {
+      uploadedOutcomes.push(init.body.get('run_id'));
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, created: true, replay: { id: '333333333333333333333333' } }),
+      };
+    },
+  });
+
+  // Guard checks on enqueueSync
+  assert.equal(liveCloud.enqueueSync({}).reason, 'empty');
+  assert.equal(liveCloud.enqueueSync({ recording: { totalTicks: 5 } }).error, 'encode_failed');
+  assert.equal(
+    liveCloud.enqueueSync({ compressedBytes: new Uint8Array(IBR2_MAX_CLOUD_UPLOAD_BYTES + 1) }).reason,
+    'raw_exceeds_limit'
+  );
+
+  // Too short (< 600 ticks = 10s) must be skipped
+  const shortRec = makeFakeRecording({ ticks: MIN_INTERRUPTED_UPLOAD_TICKS - 1 });
+  const shortRes = liveCloud.enqueueSync({
+    recording: shortRec,
+    runId: activeRunId,
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+  });
+  assert.equal(shortRes.ok, false);
+  assert.equal(shortRes.reason, 'too_short');
+  assert.equal(liveCloud.listPendingOutbox().length, 0);
+
+  // >= 600 ticks enqueues synchronously with INTERRUPTED outcome
+  const longRec = makeFakeRecording({ ticks: MIN_INTERRUPTED_UPLOAD_TICKS });
+  longRec.meta.endFsm = 'INTERRUPTED';
+  const enqRes = liveCloud.enqueueSync({
+    recording: longRec,
+    runId: activeRunId,
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+  });
+  assert.equal(enqRes.ok, true);
+  assert.equal(enqRes.queued, true);
+  assert.equal(liveCloud.listPendingOutbox().length, 1);
+  assert.equal(liveCloud.listPendingOutbox()[0].outcome, 'INTERRUPTED');
+
+  // While run is still live in the same tab, flushOutbox defers it (does not prematurely upload partial run)
+  const deferredFlush = await liveCloud.flushOutbox();
+  assert.equal(deferredFlush.flushed, 0);
+  assert.equal(deferredFlush.deferred, 1);
+  assert.equal(deferredFlush.remaining, 1);
+  assert.deepEqual(uploadedOutcomes, []);
+
+  // Once tab reloads / run is no longer active (activeRunId = ''), flushOutbox uploads the INTERRUPTED run
+  activeRunId = '';
+  const finalFlush = await liveCloud.flushOutbox();
+  assert.equal(finalFlush.flushed, 1);
+  assert.equal(finalFlush.remaining, 0);
+  assert.deepEqual(uploadedOutcomes, ['run_interrupted_01']);
+  liveCloud.dispose();
 });

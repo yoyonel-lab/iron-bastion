@@ -8,6 +8,7 @@ import {
 
 export const PLAYER_TOKEN_STORAGE_KEY = 'ib_player_token';
 export const REPLAY_OUTBOX_STORAGE_KEY = 'ib_replay_outbox_v1';
+export const MIN_INTERRUPTED_UPLOAD_TICKS = 600; // 10s @ 60 Hz minimum for background pagehide/hidden enqueue
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
 const PLAYER_TOKEN_RE = /^[a-zA-Z0-9_-]{32,128}$/;
@@ -200,6 +201,7 @@ export function createReplayCloudClient({
   settings = null,
   endpoint = './api/replays.php',
   getUploadContext = () => null,
+  getActiveRunId = () => '',
   urlParams = null,
   bootDelayMs = BOOT_FLUSH_DELAY_MS,
   win = globalThis.window,
@@ -209,6 +211,8 @@ export function createReplayCloudClient({
   onSyncStatusChange = null,
 } = {}) {
   const cryptoObj = win?.crypto || globalThis.crypto;
+  const inFlightRunIds = new Set();
+  const pendingScheduled = new Map();
   let cachedToken = null;
   let flushing = false;
   let bootTimer = null;
@@ -308,6 +312,58 @@ export function createReplayCloudClient({
     return generateRunId(cryptoObj);
   }
 
+  /**
+   * Synchronously persists a raw (or pre-compressed) IBR2 run into the localStorage outbox.
+   * Used both as a write-ahead checkpoint before deferred gzip+POST (prevents loss on fast tab close)
+   * and on `pagehide` / `visibilitychange(hidden)` for interrupted live runs (`>= minTicks`).
+   */
+  function enqueueSync({
+    recording = null,
+    compressedBytes = null,
+    runId = null,
+    minTicks = 1,
+    bypassAutoCheck = false,
+  } = {}) {
+    if (!bypassAutoCheck && !isAutoUploadEnabled()) return { ok: false, skipped: true, reason: 'disabled' };
+    if (!recording && !(compressedBytes instanceof Uint8Array && compressedBytes.byteLength > 0)) {
+      return { ok: false, skipped: true, reason: 'empty' };
+    }
+    const ticks = recording?.totalTicks ?? 0;
+    if (recording && ticks < Math.max(1, minTicks | 0)) {
+      return { ok: false, skipped: true, reason: 'too_short' };
+    }
+    const safeRunId = resolveSafeRunId(runId, recording);
+    let bytes;
+    try {
+      bytes =
+        compressedBytes instanceof Uint8Array && compressedBytes.byteLength > 0
+          ? compressedBytes
+          : encodeReplayBinary(recording);
+    } catch {
+      return { ok: false, error: 'encode_failed' };
+    }
+    if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES) {
+      return { ok: false, skipped: true, reason: 'raw_exceeds_limit' };
+    }
+    const entry = buildOutboxEntry(recording, safeRunId, bytes);
+    enqueueEntry(entry);
+    return { ok: true, queued: true, runId: safeRunId, bytes: bytes.byteLength };
+  }
+
+  /**
+   * Synchronously checkpoints any deferred `scheduleRunUpload()` runs still waiting for idle/gzip.
+   * Call on `pagehide` / `visibilitychange(hidden)` so closing the tab immediately after Game Over
+   * or Victory persists the replay into the outbox without blocking the end-of-run render frame.
+   */
+  function flushPendingSync() {
+    let saved = 0;
+    for (const [runId, opts] of pendingScheduled.entries()) {
+      const res = enqueueSync({ ...opts, runId });
+      if (res.ok) saved++;
+    }
+    return saved;
+  }
+
   async function uploadNow({ recording, compressedBytes = null, runId = null, bypassAutoCheck = false } = {}) {
     if (!bypassAutoCheck && !isAutoUploadEnabled()) return { ok: false, skipped: true, reason: 'disabled' };
     if ((!recording && !compressedBytes) || (recording && (recording.totalTicks ?? 0) <= 0)) {
@@ -315,63 +371,84 @@ export function createReplayCloudClient({
     }
 
     const safeRunId = resolveSafeRunId(runId, recording);
-    emitSync('uploading', { runId: safeRunId });
-    let bytes;
+    inFlightRunIds.add(safeRunId);
     try {
-      bytes = await encodeAndCompressRun(recording, compressedBytes);
-    } catch {
-      emitSync('error', { runId: safeRunId, error: 'encode_failed' });
-      return { ok: false, error: 'encode_failed' };
-    }
+      emitSync('uploading', { runId: safeRunId });
+      let bytes;
+      try {
+        bytes = await encodeAndCompressRun(recording, compressedBytes);
+      } catch {
+        emitSync('error', { runId: safeRunId, error: 'encode_failed' });
+        return { ok: false, error: 'encode_failed' };
+      }
 
-    if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES) {
-      emitSync('rejected', { runId: safeRunId, error: 'payload_too_large' });
-      return { ok: false, status: 413, error: 'payload_too_large' };
-    }
+      if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES) {
+        pendingScheduled.delete(safeRunId);
+        removeEntry(safeRunId);
+        emitSync('rejected', { runId: safeRunId, error: 'payload_too_large' });
+        return { ok: false, status: 413, error: 'payload_too_large' };
+      }
 
-    const entry = buildOutboxEntry(recording, safeRunId, bytes);
-    const res = await postEntry(entry, bytes);
-    if (res.ok) {
-      removeEntry(safeRunId);
-      emitSync('synced', { runId: safeRunId, replay: res.replay });
-      return res;
-    }
-    if (res.retryable) {
+      // Write-ahead outbox persistence BEFORE HTTP POST so fast tab-close/reload mid-flight never loses the run
+      const entry = buildOutboxEntry(recording, safeRunId, bytes);
       enqueueEntry(entry);
-      emitSync('queued', { runId: safeRunId, error: res.error, offline: res.status === 0 });
-      return { ...res, queued: true };
+      pendingScheduled.delete(safeRunId);
+
+      const res = await postEntry(entry, bytes);
+      if (res.ok) {
+        removeEntry(safeRunId);
+        emitSync('synced', { runId: safeRunId, replay: res.replay });
+        return res;
+      }
+      if (res.retryable) {
+        emitSync('queued', { runId: safeRunId, error: res.error, offline: res.status === 0 });
+        return { ...res, queued: true };
+      }
+      removeEntry(safeRunId);
+      emitSync('rejected', { runId: safeRunId, error: res.error });
+      return res;
+    } finally {
+      pendingScheduled.delete(safeRunId);
+      inFlightRunIds.delete(safeRunId);
     }
-    removeEntry(safeRunId);
-    emitSync('rejected', { runId: safeRunId, error: res.error });
-    return res;
   }
 
   /**
    * Schedules an asynchronous, zero-freeze upload after the current frame paints.
-   * Callers should pass an immutable snapshot (`snapshotRecordingCopy()`) so subsequent
-   * run resets cannot mutate the SoA TypedArrays while gzip compression is in flight.
+   * Tracks the immutable snapshot until gzip+outbox write-ahead completes so `flushPendingSync()`
+   * on `pagehide`/`hidden` can synchronously persist it if the tab closes before idle fires.
    */
   function scheduleRunUpload(opts = {}) {
     if (!opts.bypassAutoCheck && !isAutoUploadEnabled()) {
       return Promise.resolve({ ok: false, skipped: true, reason: 'disabled' });
     }
+    const safeRunId = resolveSafeRunId(opts.runId, opts.recording);
+    const nextOpts = { ...opts, runId: safeRunId };
+    pendingScheduled.set(safeRunId, nextOpts);
     return new Promise((resolve) => {
       scheduleDeferred(() => {
         if (disposed) {
+          pendingScheduled.delete(safeRunId);
           resolve({ ok: false, skipped: true, reason: 'disposed' });
           return;
         }
-        uploadNow(opts).then(resolve, () => resolve({ ok: false, error: 'unexpected' }));
+        uploadNow(nextOpts).then(resolve, () => resolve({ ok: false, error: 'unexpected' }));
       }, win);
     });
   }
 
-  async function drainQueueItems(queue) {
+  async function drainQueueItems(queue, activeRunId = '') {
     const nextQueue = [];
     let flushed = 0;
+    let deferred = 0;
     let lastOffline = true;
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
+      if ((activeRunId && item.runId === activeRunId) || inFlightRunIds.has(item.runId)) {
+        nextQueue.push(item);
+        deferred++;
+        continue;
+      }
       const bytes = base64ToBytes(item.bytesB64, IBR2_MAX_CLOUD_UPLOAD_BYTES);
       if (!bytes) continue;
       const res = await postEntry(item, bytes);
@@ -385,7 +462,7 @@ export function createReplayCloudClient({
         break;
       }
     }
-    return { flushed, nextQueue, lastOffline };
+    return { flushed, deferred, nextQueue, lastOffline };
   }
 
   async function flushOutbox({ force = false } = {}) {
@@ -397,15 +474,17 @@ export function createReplayCloudClient({
     const queue = readOutbox(storage);
     if (queue.length === 0) return { ok: true, flushed: 0, remaining: 0 };
 
+    const activeRunId = typeof getActiveRunId === 'function' ? String(getActiveRunId() || '') : '';
     flushing = true;
     try {
-      const { flushed, nextQueue, lastOffline } = await drainQueueItems(queue);
+      const { flushed, deferred, nextQueue, lastOffline } = await drainQueueItems(queue, activeRunId);
       writeOutbox(storage, nextQueue);
-      emitSync(
-        nextQueue.length === 0 ? 'synced' : 'queued',
-        nextQueue.length === 0 ? {} : { offline: lastOffline }
-      );
-      return { ok: true, flushed, remaining: nextQueue.length };
+      if (nextQueue.length === 0) {
+        emitSync('synced');
+      } else if (deferred < nextQueue.length) {
+        emitSync('queued', { offline: lastOffline });
+      }
+      return { ok: true, flushed, deferred, remaining: nextQueue.length };
     } finally {
       flushing = false;
     }
@@ -553,6 +632,7 @@ export function createReplayCloudClient({
 
   function dispose() {
     disposed = true;
+    pendingScheduled.clear();
     if (bootTimer !== null) {
       clearTimeout(bootTimer);
       bootTimer = null;
@@ -564,6 +644,8 @@ export function createReplayCloudClient({
     getPlayerToken: resolveToken,
     isAutoUploadEnabled,
     getSyncState: () => ({ ...lastSyncState, pending: readOutbox(storage).length }),
+    enqueueSync,
+    flushPendingSync,
     uploadNow,
     scheduleRunUpload,
     flushOutbox,

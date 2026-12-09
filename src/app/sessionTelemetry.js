@@ -1,4 +1,5 @@
 import { GAME_STATE, getStateCaps } from '../core/gameFsm.js';
+import { SESSION_STATE, getSessionCaps } from '../core/sessionFsm.js';
 import { isCoarsePointer } from '../core/device.js';
 import { createPerfAccumulator, summarizeBootMetrics } from '../core/telemetryHistogram.js';
 import {
@@ -214,8 +215,15 @@ function readAudioSnapshot(sound) {
   };
 }
 
+function isReplaySessionState(state) {
+  const cur = state?.session?.current;
+  if (!cur) return false;
+  if (getSessionCaps(cur).isReplay) return true;
+  return cur === SESSION_STATE.PHOTO_INSPECT && Boolean(getSessionCaps(state.session.returnSession).isReplay);
+}
+
 function isGameplayActive(state) {
-  if (!state || state.attractMode) return false;
+  if (!state || state.attractMode || isReplaySessionState(state)) return false;
   const caps = getStateCaps(state.fsm?.current);
   return Boolean(caps.started && !caps.ended && !caps.simFrozen);
 }
@@ -284,6 +292,9 @@ export function createSessionTelemetry({
   let lastScore = 0;
   let lastOutcome = 'NONE';
   let firstPlayClickMs = null;
+  let liveEnemiesKilled = 0;
+  let liveBossesDefeated = 0;
+  let liveDeaths = 0;
 
   const presetInit = truncate(String(settings?.preset || 'HIGH'), 24);
   const resScaleInit = Number(settings?.resScale) || 100;
@@ -360,6 +371,15 @@ export function createSessionTelemetry({
 
     if (state.touchX !== 0 || state.touchY !== 0) inputTouch = true;
     if (state.padX !== 0 || state.padY !== 0) inputGamepad = true;
+    const rs = state.runStats;
+    if (rs) {
+      const kills = Number(rs.enemiesKilled) || 0;
+      const bosses = Number(rs.bossesDefeated) || 0;
+      const d = Number(rs.deaths) || 0;
+      if (kills > liveEnemiesKilled) liveEnemiesKilled = kills;
+      if (bosses > liveBossesDefeated) liveBossesDefeated = bosses;
+      if (d > liveDeaths) liveDeaths = d;
+    }
   }
 
   function detectFsmMilestones(curFsm) {
@@ -369,7 +389,7 @@ export function createSessionTelemetry({
       photoOpened++;
       return;
     }
-    if (state.attractMode) return;
+    if (state.attractMode || isReplaySessionState(state)) return;
     if (curFsm === GAME_STATE.GAME_OVER) {
       lastOutcome = 'GAME_OVER';
       flush('game_over', { force: true });
@@ -422,7 +442,6 @@ export function createSessionTelemetry({
     const perfSummary = usePlay ? playAcc.summarize() : menuAcc.summarize();
     const boot = summarizeBootMetrics(splash?.marks || win?.__BOOT_METRICS__);
     if (boot && firstPlayClickMs !== null) boot.firstPlayClickMs = firstPlayClickMs;
-    const rs = state.runStats;
     const pageSec = Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10);
     const ver = getVersionInfo?.() || null;
     const resolvedAppVer = ver?.version && ver.version !== 'dev' ? ver.version : '';
@@ -479,9 +498,9 @@ export function createSessionTelemetry({
         inputs: collectInputList(),
         photoOpened,
         settingsOpened,
-        enemiesKilled: Number(rs?.enemiesKilled) || 0,
-        bossesDefeated: Number(rs?.bossesDefeated) || 0,
-        deaths: Number(rs?.deaths) || 0,
+        enemiesKilled: liveEnemiesKilled,
+        bossesDefeated: liveBossesDefeated,
+        deaths: liveDeaths,
       },
       audio: readAudioSnapshot(sound),
       errors: {
@@ -518,7 +537,7 @@ export function createSessionTelemetry({
   };
   const onPageHide = () => flush('pagehide', { force: true });
   const onKeyDown = () => {
-    if (!state.attractMode && state.started) inputKeyboard = true;
+    if (!state.attractMode && !isReplaySessionState(state) && state.started) inputKeyboard = true;
   };
   const onWindowError = (ev) => {
     jsErrors++;

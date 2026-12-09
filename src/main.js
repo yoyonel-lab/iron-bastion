@@ -5,6 +5,7 @@ import { isCoarsePointer } from './core/device.js';
 import { parseAaUrlOverride } from './core/gpuProfile.js';
 import { createSettingsStore } from './core/settingsStore.js';
 import { createCommandBus, CMD } from './core/commandBus.js';
+import { getStateCaps } from './core/gameFsm.js';
 import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from './core/sessionFsm.js';
 import { createOutbox } from './core/outbox.js';
 import { createTickInputQueue } from './core/tickInputQueue.js';
@@ -17,7 +18,7 @@ import { createProfilerProvider } from './app/profilerProvider.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
-import { createReplayCloudClient } from './app/replayCloud.js';
+import { createReplayCloudClient, MIN_INTERRUPTED_UPLOAD_TICKS } from './app/replayCloud.js';
 import { createReplayRecorder } from './app/replayRecorder.js';
 import { createReplayBarAdapter, createReplaySessionActions } from './app/replaySession.js';
 import { createDebugApi, shouldExposeDebugApi } from './app/debugApi.js';
@@ -908,9 +909,16 @@ async function boot() {
     getVersionInfo: () => versionInfo,
   });
 
+  const isActiveLiveRun = () => {
+    if (!replayRecorderRef?.isRecording?.()) return false;
+    const caps = getStateCaps(state.fsm?.current);
+    return Boolean(caps.started && !caps.ended);
+  };
+
   const replayCloud = createReplayCloudClient({
     settings,
     getUploadContext: () => telemetryRef?.getUploadContext?.() ?? null,
+    getActiveRunId: () => (isActiveLiveRun() ? replayRecorderRef?.getStatus?.().runId || '' : ''),
     urlParams,
     onSyncStatusChange: (syncState) => {
       uiShellRef?.syncCloudStatus?.(syncState);
@@ -1483,13 +1491,20 @@ async function boot() {
   });
   replayRecorderRef = replayRecorder;
   replayRecorder.attachLoop();
-  window.addEventListener('pagehide', () => {
-    if (replayRecorder.isRecording()) replayRecorder.saveLastReplay({ syncOnly: true });
-  });
-  window.document?.addEventListener?.('visibilitychange', () => {
-    if (window.document.visibilityState === 'hidden' && replayRecorder.isRecording()) {
-      replayRecorder.saveLastReplay({ syncOnly: true });
+  const persistActiveRunOnBackground = () => {
+    replayCloud.flushPendingSync();
+    if (!replayRecorder.isRecording()) return;
+    replayRecorder.saveLastReplay({ syncOnly: true });
+    if (!isActiveLiveRun()) return;
+    const snapshot = replayRecorder.snapshotRecordingCopy?.();
+    if (snapshot && snapshot.totalTicks >= MIN_INTERRUPTED_UPLOAD_TICKS) {
+      snapshot.meta = { ...(snapshot.meta || {}), endFsm: 'INTERRUPTED' };
+      replayCloud.enqueueSync({ recording: snapshot, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS });
     }
+  };
+  window.addEventListener('pagehide', persistActiveRunOnBackground);
+  window.document?.addEventListener?.('visibilitychange', () => {
+    if (window.document.visibilityState === 'hidden') persistActiveRunOnBackground();
   });
   await preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell);
 
@@ -1563,6 +1578,7 @@ async function boot() {
       replay,
       replayRecorder,
       replayCloud,
+      telemetry: telemetryRef,
       sessionFsm,
       getVersionInfo: () => versionInfo,
       flushOutbox: () => outboxConsumer.flush(sim.outbox),
