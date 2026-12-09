@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.11.1] - 2026-12-09
+
+### Bug Fixes
+
+- **graphics**: eliminate phantom sun specular leaks on water & Arwing wings (SSOT shadow/planar occlusion) (#63) (`50a082f`)
 ## [0.11.0] - 2026-12-09
 
 ### Features
