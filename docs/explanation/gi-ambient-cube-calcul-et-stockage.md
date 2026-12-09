@@ -295,7 +295,19 @@ La GI s'injecte dans le hook partagé `applyAmbientOcclusion` de [src/graphics/m
    ```
    Conserver **`22 %`** de la `HemisphereLight` plate garantit un plancher anti-noir absolu dans les cavités extrêmes et lisse naturellement les transitions de crossfade entre biomes (`biomeMix` / `jungleMix`).
 
-### 5.2 Compilation conditionnelle (`#ifdef`) & matrice des presets
+### 5.2 Audit empirique du couplage `GI × AO` sous tabliers (`task probe:gi`)
+
+Une matrice factorielle WebGL2 2×2 (`(GI Off / 2B) × (AO Off / Full)`) sur vues figées sous les tabliers `S1 oilrig`, `S2 bridge` et `S3 junglearch` (masque cavités PBR neutres extrait du buffer `ao_debug`, `AO < 0.76` ; `scripts/lib/gi_ao_audit.mjs`) vérifie l'absence de double-occlusion destructrice :
+
+| Secteur (tablier) | Pixels cavité (`AO < 0.76`) | `P10` Luma `AO seul → GI×AO` (`↑`) | Noirs écrasés `< 15/255` `AO seul → GI×AO` (`↓`) | Chroma `AO seul → GI×AO` (`↑`) | Ratio double-occlusion `L(GI×AO) / min(L_GI, L_AO)` (`↑`) | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **S1** (`oilrig`) | `9 748` (`16.92 %`) | `15.65 → 21.74` | `8.73 % → 0.46 %` (`-8.27 pp`) | `7.86 → 10.54` | `1.025` | **Sain** *(rebond océan relève les cavités)* |
+| **S2** (`bridge`) | `2 806` (`4.87 %`) | `4.58 → 4.86` | `55.88 % → 54.78 %` (`-1.10 pp`) | `7.30 → 7.17` | `1.019` | **Sain** *(sous-face acier sombre déjà `51.96 %` à `GI=0, AO=0`)* |
+| **S3** (`junglearch`) | `7 145` (`12.40 %`) | `23.66 → 29.66` | `0.49 % → 1.44 %` (`+0.95 pp`) | `17.23 → 19.90` | `1.010` | **Sain** *(rebond canopée préservé)* |
+
+L'invariant `giAoNoExcessiveCrush` verrouille automatiquement ces seuils (`GI_AO_AUDIT_SPEC`) dans `task probe:gi` : aucune atténuation artificielle de l'AO sur la part GI n'est nécessaire dans `materials.js`.
+
+### 5.3 Compilation conditionnelle (`#ifdef`) & matrice des presets
 
 Sur GPU mobile Mali Valhall, déclarer un `sampler3D` inutilisé dans un fragment shader suffit à augmenter la pression sur les registres et réduire l'occupation des warps. `resolveGiShaderMode` pilote donc **4 tiers compilés distincts** via `mat.defines` (`syncGiMaterialDefines` dans `materials.js`), verrouillés à **`0` doublon GLSL** :
 
