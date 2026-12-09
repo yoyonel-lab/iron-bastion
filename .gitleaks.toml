@@ -8,6 +8,8 @@ description = "Skip binary, third-party vendor, cache, numeric telemetry, and du
 paths = [
   '''^node_modules/''',
   '''^\.git/''',
+  '''^\.ruff_cache/''',
+  '''^\.telemetry/''',
   '''^coverage/''',
   '''^docs/\.vitepress/cache/''',
   '''^docs/\.vitepress/dist/''',
