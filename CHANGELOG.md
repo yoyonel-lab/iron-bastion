@@ -2,16 +2,24 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.12.0] - 2026-12-09
+
+### Features
+
+- **water,clouds**: unify ocean shadow attenuator (WATER SHADOWS 60% default) and decouple cloud/solid floors (#68) (`1712920`)
+
 ## [0.11.5] - 2026-12-09
 
 ### Performance
 
 - **engines,dx**: P2 render, physics 0-ULP, audio, deploy --link-dest & zero-warning VitePress (#67) (`fc63061`)
+
 ## [0.11.4] - 2026-12-09
 
 ### Refactoring
 
 - **gi,bench**: deduplicate GI probe placement, counterbalance GPU bench order, add atomic matrix checkpoints and GIxAO audit (M4, M5, M8, m7) (#66) (`46daa8f`)
+
 ## [0.11.3] - 2026-12-09
 
 ### Bug Fixes
@@ -22,6 +30,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Other Changes
 
 - **security**: ignore local .ruff_cache and .telemetry in .gitleaks.toml allowlist (`c059349`)
+
 ## [0.11.2] - 2026-12-09
 
 ### Bug Fixes
@@ -31,11 +40,13 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Documentation
 
 - **rules**: enforce mandatory post-merge SemVer release preview in GEMINI.md (`8d96d06`)
+
 ## [0.11.1] - 2026-12-09
 
 ### Bug Fixes
 
 - **graphics**: eliminate phantom sun specular leaks on water & Arwing wings (SSOT shadow/planar occlusion) (#63) (`50a082f`)
+
 ## [0.11.0] - 2026-12-09
 
 ### Features
@@ -49,22 +60,26 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Documentation
 
 - **explanation**: split replays & boot docs with dark-slate SVGs, live UI proofs & B7 (O0-O6) (#60) (`3e17a1c`)
+
 ## [0.10.1] - 2026-12-08
 
 ### Performance
 
 - **boot,ci**: precompute boss/arwing SSOT hitboxes, accelerate procedural textures, time-slice audio prewarm, and add CI boot regression gates (#59) (`d11d61d`)
+
 ## [0.10.0] - 2026-12-08
 
 ### Features
 
 - **graphics**: 2.5D dual-layer seamless 360° panoramic sky clouds (sky-dome-360-v3) + ADR-0016 (#57) (`6e42da2`)
+
 ## [0.9.0] - 2026-12-06
 
 ### Features
 
 - **graphics**: Part 2 pyro hull/canopy PBR reflections & 3D cubemap debug cage (ADR-0015) (#56) (`e6e4d7e`)
 - **graphics**: dynamic 360° Arwing hull/canopy reflections, debug view, calibrated roughnessMap & Hangar IBL (ADR-0015) (#54) (`97e4daa`)
+
 ## [0.8.0] - 2026-12-06
 
 ### Features
@@ -78,6 +93,7 @@ All notable changes to **Iron Bastion** are documented in this file.
 ### Other Changes
 
 - **deps**: upgrade Three.js to 0.187.0, ESLint stack, and patch minimatch CVE (#50) (`d57369d`)
+
 ## [0.7.1] - 2026-12-04
 
 ### Performance
