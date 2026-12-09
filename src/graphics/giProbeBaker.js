@@ -16,6 +16,37 @@ import { evalSkyRadiance, evalFloorRadiance } from './giSceneExtractor.js';
 
 export { GI_GRID_NX, GI_GRID_NY, GI_GRID_NZ, GI_SLICE_LUT_SIZE, GI_BAKE_PARAMS, SECTOR_GI_PROFILES };
 
+/** Canonical SSOT placement, pinch, clearance, and Ω-boundary parameters shared with bench scripts. */
+export const GI_PLACEMENT_SPEC = Object.freeze({
+  minClear: 0.35,
+  targetClear: 0.55,
+  blockedDist: 0.15,
+  backfaceThreshold: 0.25,
+  nearClearanceMax: 1.0,
+  pinchHalfWMin: 14.0,
+  pinchHalfWMax: 25.0,
+  pinchMinClearBias: 0.08,
+  pinchDhOffsets: Object.freeze([0, -1.5, -3.0, -4.5, 1.5]),
+  pinchDcxOffsets: Object.freeze([0, -1.5, 1.5, -3.0, 3.0]),
+  omegaMarginX: 0.5,
+  omegaMarginYMin: 0.4,
+  omegaMarginYMax: 0.3,
+  y2MinGap: 1.5,
+  portalHoldMarginZ: 2.5,
+  defaultDeckY: 14.5,
+  defaultSpanX: 15.0,
+  defaultOuterMult: 1.38,
+  defaultAxisFollow: 1.0,
+  defaultY0: 2.8,
+  defaultY1Frac: 0.5,
+  defaultUnderDeckMargin: 2.4,
+  zBaseW: 0.32,
+  zEdgeSig: 3.2,
+  zEdgeAmp: 6.5,
+  zMidAmp: 2.8,
+  zMaxW: 9.0,
+});
+
 const X_UNIT_COLS = [-1.0, -0.5, 0.0, 0.5, 1.0];
 
 export function buildFibonacciSphereDirs(count) {
@@ -34,7 +65,7 @@ const AUDIT_DIRS_24 = buildFibonacciSphereDirs(24);
 const BAKE_DIRS_32 = buildFibonacciSphereDirs(32);
 const BAKE_DIRS_64 = buildFibonacciSphereDirs(64);
 
-function periodicDeltaZ(a, b) {
+export function periodicDeltaZ(a, b) {
   let d = a - b;
   if (d > CORRIDOR_SPAN * 0.5) d -= CORRIDOR_SPAN;
   else if (d < -CORRIDOR_SPAN * 0.5) d += CORRIDOR_SPAN;
@@ -48,11 +79,11 @@ function periodicDeltaZ(a, b) {
 export function buildAdaptiveZSlices(portals, zCfg = {}) {
   const bins = GI_SLICE_LUT_SIZE;
   const w = new Float32Array(bins);
-  w.fill(zCfg.baseW ?? 0.32);
-  const edgeSig = zCfg.edgeSig ?? 3.2;
-  const edgeAmp = zCfg.edgeAmp ?? 6.5;
-  const midAmp = zCfg.midAmp ?? 2.8;
-  const maxW = zCfg.maxW ?? 9.0;
+  w.fill(zCfg.baseW ?? GI_PLACEMENT_SPEC.zBaseW);
+  const edgeSig = zCfg.edgeSig ?? GI_PLACEMENT_SPEC.zEdgeSig;
+  const edgeAmp = zCfg.edgeAmp ?? GI_PLACEMENT_SPEC.zEdgeAmp;
+  const midAmp = zCfg.midAmp ?? GI_PLACEMENT_SPEC.zMidAmp;
+  const maxW = zCfg.maxW ?? GI_PLACEMENT_SPEC.zMaxW;
 
   const addG = (centerZ, sig, amp) => {
     const inv = 0.5 / (sig * sig);
@@ -92,14 +123,16 @@ export function buildAdaptiveZSlices(portals, zCfg = {}) {
 
 /** Smoothstep portal centerline axis `(cx, deckY, spanX)` at canonical `z ∈ [-310, +45)`. */
 export function evalPortalAxis(portals, z) {
-  if (!portals.length) return { cx: 0, deckY: 14.5, spanX: 15.0 };
+  if (!portals.length) {
+    return { cx: 0, deckY: GI_PLACEMENT_SPEC.defaultDeckY, spanX: GI_PLACEMENT_SPEC.defaultSpanX };
+  }
   const n = portals.length;
   let idx = n - 1;
   for (let i = 0; i < n; i++) if (portals[i].z <= z) idx = i;
   const a = portals[idx];
   const b = portals[(idx + 1) % n];
-  const aEnd = a.z + a.halfZ + 2.5;
-  let bStart = b.z - b.halfZ - 2.5;
+  const aEnd = a.z + a.halfZ + GI_PLACEMENT_SPEC.portalHoldMarginZ;
+  let bStart = b.z - b.halfZ - GI_PLACEMENT_SPEC.portalHoldMarginZ;
   let zWork = z;
   if (idx === n - 1) {
     bStart += CORRIDOR_SPAN;
@@ -134,8 +167,57 @@ function probeTriClearance(bvh, x, y, z, minClear = 0.35) {
   return { dist, bf, bad: dist < minClear || bf > 0.25, near };
 }
 
+/**
+ * Computes one curvilinear slice `(cx, halfW, deckY, yLvls)` at canonical `z ∈ [-310, +45)`
+ * from portal centerline descriptors and a placement profile (`SECTOR_GI_PROFILES` or trial config).
+ */
+export function buildCurvilinearSliceGrid(portals, z, profile, options = {}) {
+  const ax = evalPortalAxis(portals, z);
+  const rawHalfW = (profile.outerMult ?? GI_PLACEMENT_SPEC.defaultOuterMult) * ax.spanX;
+  const halfW = profile.capHalfW ? Math.min(rawHalfW, profile.capHalfW) : rawHalfW;
+  const clampInsideOmega = options.clampInsideOmega !== false;
+  const maxCx = clampInsideOmega ? Math.max(0, CORRIDOR_BOUNDS.boundX - halfW) : CORRIDOR_BOUNDS.boundX;
+  const cx = clamp(ax.cx * (profile.axisFollow ?? GI_PLACEMENT_SPEC.defaultAxisFollow), -maxCx, maxCx);
+  const y0 = profile.y0 ?? GI_PLACEMENT_SPEC.defaultY0;
+  const y1 = ax.deckY * (profile.y1Frac ?? GI_PLACEMENT_SPEC.defaultY1Frac);
+  const y2 = Math.max(
+    y1 + GI_PLACEMENT_SPEC.y2MinGap,
+    ax.deckY - (profile.underDeckMargin ?? GI_PLACEMENT_SPEC.defaultUnderDeckMargin)
+  );
+  const ny = options.ny ?? GI_GRID_NY;
+  const yLvls = ny === 4 ? [y0, y1, y2, profile.yTop ?? CORRIDOR_BOUNDS.maxY] : [y0, y1, y2];
+  return { cx, halfW, deckY: ax.deckY, yLvls };
+}
+
+/**
+ * Per-slice `(cx, halfW)` pinch search minimizing blocked/backface probes (`bad`) and maximizing
+ * minimum clearance (`minD`) over `GI_PLACEMENT_SPEC` offsets. Shared between BVH prod baker and benches.
+ */
+export function pinchSliceGrid(slice, scoreGrid, options = {}) {
+  const minClearBias = options.minClearBias ?? GI_PLACEMENT_SPEC.pinchMinClearBias;
+  let bestCx = slice.cx;
+  let bestHw = slice.halfW;
+  let bestSc = scoreGrid(bestCx, bestHw);
+  if (bestSc.bad === 0) return slice;
+
+  for (const dh of GI_PLACEMENT_SPEC.pinchDhOffsets) {
+    const hw = clamp(slice.halfW + dh, GI_PLACEMENT_SPEC.pinchHalfWMin, GI_PLACEMENT_SPEC.pinchHalfWMax);
+    const maxCx = Math.max(0, CORRIDOR_BOUNDS.boundX - hw);
+    for (const dcx of GI_PLACEMENT_SPEC.pinchDcxOffsets) {
+      const cx = clamp(slice.cx + dcx, -maxCx, maxCx);
+      const sc = scoreGrid(cx, hw);
+      if (sc.bad < bestSc.bad || (sc.bad === bestSc.bad && sc.minD > bestSc.minD + minClearBias)) {
+        bestSc = sc;
+        bestCx = cx;
+        bestHw = hw;
+      }
+    }
+  }
+  return { cx: bestCx, halfW: bestHw, deckY: slice.deckY, yLvls: slice.yLvls };
+}
+
 function pinchSliceAgainstBvh(slice, z, bvh, minClear) {
-  const scoreGrid = (cx, hw) => {
+  return pinchSliceGrid(slice, (cx, hw) => {
     let bad = 0;
     let minD = Infinity;
     for (let ix = 0; ix < GI_GRID_NX; ix++) {
@@ -147,27 +229,7 @@ function pinchSliceAgainstBvh(slice, z, bvh, minClear) {
       }
     }
     return { bad, minD };
-  };
-
-  let bestCx = slice.cx;
-  let bestHw = slice.halfW;
-  let bestSc = scoreGrid(bestCx, bestHw);
-  if (bestSc.bad === 0) return slice;
-
-  for (const dh of [0, -1.5, -3.0, -4.5, 1.5]) {
-    const hw = clamp(slice.halfW + dh, 14.0, 25.0);
-    const maxCx = Math.max(0, CORRIDOR_BOUNDS.boundX - hw);
-    for (const dcx of [0, -1.5, 1.5, -3.0, 3.0]) {
-      const cx = clamp(slice.cx + dcx, -maxCx, maxCx);
-      const sc = scoreGrid(cx, hw);
-      if (sc.bad < bestSc.bad || (sc.bad === bestSc.bad && sc.minD > bestSc.minD + 0.08)) {
-        bestSc = sc;
-        bestCx = cx;
-        bestHw = hw;
-      }
-    }
-  }
-  return { cx: bestCx, halfW: bestHw, deckY: slice.deckY, yLvls: slice.yLvls };
+  });
 }
 
 const ESCAPE_OFFSETS = [
@@ -332,19 +394,13 @@ export function buildCurvilinearProbeLattice(bvhScene, options = {}) {
   const portals = bvhScene.portals || [];
   const profile = options.profile || SECTOR_GI_PROFILES[portals[0]?.kind] || getGiProfileForLevel(bvhScene.level);
   const resolveTriangles = options.resolveTriangles !== false;
-  const minClear = options.minClear ?? 0.35;
+  const minClear = options.minClear ?? GI_PLACEMENT_SPEC.minClear;
 
   const { zSlices } = buildAdaptiveZSlices(portals, profile.zCfg);
   const sliceGrids = [];
   for (let iz = 0; iz < GI_GRID_NZ; iz++) {
     const z = zSlices[iz];
-    const ax = evalPortalAxis(portals, z);
-    const halfW = Math.min(profile.outerMult * ax.spanX, profile.capHalfW);
-    const maxCx = Math.max(0, CORRIDOR_BOUNDS.boundX - halfW);
-    const cx = clamp(ax.cx * profile.axisFollow, -maxCx, maxCx);
-    const y1 = ax.deckY * profile.y1Frac;
-    const y2 = Math.max(y1 + 1.5, ax.deckY - profile.underDeckMargin);
-    const baseSlice = { cx, halfW, deckY: ax.deckY, yLvls: [profile.y0, y1, y2, profile.yTop] };
+    const baseSlice = buildCurvilinearSliceGrid(portals, z, profile);
     sliceGrids.push(resolveTriangles ? pinchSliceAgainstBvh(baseSlice, z, bvhScene.bvh, minClear) : baseSlice);
   }
 
@@ -376,12 +432,13 @@ export function buildCurvilinearProbeLattice(bvhScene, options = {}) {
   };
 }
 
-function isOutsideOmega(pr) {
+/** Returns true when a probe falls outside the navigable Ω corridor envelope. */
+export function isOutsideOmega(pr) {
   return (
-    pr.x < -(CORRIDOR_BOUNDS.boundX + 0.5) ||
-    pr.x > CORRIDOR_BOUNDS.boundX + 0.5 ||
-    pr.y < CORRIDOR_BOUNDS.minY - 0.4 ||
-    pr.y > CORRIDOR_BOUNDS.maxY + 0.3
+    pr.x < -(CORRIDOR_BOUNDS.boundX + GI_PLACEMENT_SPEC.omegaMarginX) ||
+    pr.x > CORRIDOR_BOUNDS.boundX + GI_PLACEMENT_SPEC.omegaMarginX ||
+    pr.y < CORRIDOR_BOUNDS.minY - GI_PLACEMENT_SPEC.omegaMarginYMin ||
+    pr.y > CORRIDOR_BOUNDS.maxY + GI_PLACEMENT_SPEC.omegaMarginYMax
   );
 }
 
@@ -422,12 +479,12 @@ export function auditLatticeAgainstTriangles(lattice, bvhScene, { rays = 48 } = 
     const dist = near ? near.dist : 8.0;
     minClearanceM = Math.min(minClearanceM, dist);
     const bf = probeBackfaceRatio(bvh, pr.x, pr.y, pr.z, dirs);
-    const isBlocked = dist <= 0.15;
-    const isBfBad = bf > 0.25;
+    const isBlocked = dist <= GI_PLACEMENT_SPEC.blockedDist;
+    const isBfBad = bf > GI_PLACEMENT_SPEC.backfaceThreshold;
     if (isBlocked) blockedCount++;
     if (isBfBad) backfaceBadCount++;
     if (isBlocked || isBfBad) offendingProbes.push(makeOffendingEntry(pr, dist, bf, near, tris));
-    else if (dist < 1.0) nearCount++;
+    else if (dist < GI_PLACEMENT_SPEC.nearClearanceMax) nearCount++;
   }
 
   return {

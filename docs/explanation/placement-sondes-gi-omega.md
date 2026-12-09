@@ -166,7 +166,7 @@ La hiérarchie des poids reflète directement la sévérité visuelle en jeu :
 
 ### 5.1 Espace de recherche & paramètres découverts par secteur
 
-La fonction `optimizeCurvilinear5x4` (`scripts/bench_gi_placement.mjs`) exécute une **descente de coordonnées en 2 passes** sur `10` hyperparamètres (`outerMult`, `capHalfW`, `axisFollow`, `y0`, `y1Frac`, `underDeckMargin`, `yTop`, `zBase`, `zEdgeSig`, `zEdgeAmp`), suivie de l'étape déterministe `C8_ZERO_BLOCK` (pincement par tranche + relocalisation résiduelle `< 0.35 m`).
+La fonction `optimizeCurvilinear5x4` (`scripts/bench_gi_placement.mjs`) consomme directement les primitives SSOT du moteur (`GI_PLACEMENT_SPEC`, `buildAdaptiveZSlices`, `evalPortalAxis`, `buildCurvilinearSliceGrid`, `pinchSliceGrid`, `buildTrilinearSliceLocator`, `isOutsideOmega` dans `src/graphics/giProbeBaker.js`, repère canonique $z \in [-310, +45)$) et exécute une **descente de coordonnées en 2 passes** sur `10` hyperparamètres (`outerMult`, `capHalfW`, `axisFollow`, `y0`, `y1Frac`, `underDeckMargin`, `yTop`, `zBase`, `zEdgeSig`, `zEdgeAmp`), suivie de l'étape déterministe `C8_ZERO_BLOCK` (pincement par tranche + relocalisation résiduelle `< 0.35 m`) et d'une ligne de contrôle `SSOT_PROD_PROFILE` évaluant directement `SECTOR_GI_PROFILES`.
 
 | Paramètre | S1 (`oilrig`) | S2 (`bridge`) | S3 (`junglearch`) | Explication physique découverte par l'optimiseur |
 | :--- | :---: | :---: | :---: | :--- |
