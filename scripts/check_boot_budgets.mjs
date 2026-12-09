@@ -21,7 +21,7 @@ export const BOOT_BUDGETS = Object.freeze({
   mainChunkMaxKB: 950,
   vendorThreeMaxKB: 640,
   soundEngineMaxKB: 115,
-  totalBrotliMaxKB: 820,
+  totalBrotliMaxKB: 1050,
   forbiddenStaticBootModules: Object.freeze([
     'src/core/obbFitter.js',
     'src/entities/arwingHitboxes.js',

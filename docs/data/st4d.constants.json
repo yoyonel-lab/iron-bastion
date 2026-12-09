@@ -2124,7 +2124,7 @@
       "id": "sector1_corridor",
       "label": "Sector 01 — Corridor",
       "symbol": "BGM_SCORE_SPECS.phase1",
-      "file": "assets/bgm/phase1.mid",
+      "file": "assets/bgm/level1.mid",
       "bpm": 162,
       "ppq": 256,
       "tracks": 9,

@@ -229,7 +229,7 @@ describe('build_prod_helpers', () => {
 
     assert.equal(isCompressiblePath('assets/main-12345678.js'), true);
     assert.equal(isCompressiblePath('assets/gi/sectors.gi.bin'), true);
-    assert.equal(isCompressiblePath('assets/bgm/phase1.mid'), true);
+    assert.equal(isCompressiblePath('assets/bgm/level1.mid'), true);
     assert.equal(isCompressiblePath('replays/campaign.ibr2'), false);
     assert.equal(isCompressiblePath('assets/icon.png'), false);
     assert.equal(isCompressiblePath('api/telemetry.php'), false);
@@ -279,7 +279,8 @@ describe('buildProd end-to-end', () => {
       manifest.entries.mainJs,
       manifest.entries.css,
       'assets/gi/sectors.gi.bin',
-      'assets/bgm/phase1.mid',
+      'assets/audio/bgm-bank.ibsf.bin',
+      'assets/bgm/level1.mid',
       'assets/bgm/boss1.mid',
       'assets/bgm/level2.mid',
       'assets/bgm/boss2.mid',

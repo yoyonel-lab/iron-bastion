@@ -124,6 +124,11 @@ tasks:
     cmds:
       - node ./scripts/audio/verify_bgm_midi.mjs
 
+  bgm:soundbank:pack:
+    desc: Extraire la banque orchestrale IBSF v1 (assets/audio/bgm-bank.ibsf.bin) depuis FluidR3_GM.sf2 (MIT)
+    cmds:
+      - python3 ./scripts/audio/pack_bgm_soundbank.py
+
   presentation:
     aliases: [slides, talk]
     desc: Ouvrir la présentation technique de conférence Iron Bastion (28 slides autonomes HTML)
