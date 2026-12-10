@@ -257,6 +257,45 @@ async function assertHtaccessSecurity(baseUrl, containerName) {
   console.log('✔ Apache .htaccess isolation, strict game CSP (docs/ excluded) & /api/ HTTPS redirect PASS');
 }
 
+async function assertHtaccessPrecompressedNegotiation(baseUrl, docRoot) {
+  const manifestPath = path.join(docRoot, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) return;
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const targets = [
+    { rel: 'assets/gi/sectors.gi.bin', ct: /application\/octet-stream/i },
+    { rel: 'assets/audio/bgm-bank.ibsf.bin', ct: /application\/octet-stream/i },
+    { rel: 'assets/bgm/level1.mid', ct: /audio\/midi/i },
+    { rel: manifest.entries.mainJs, ct: /application\/javascript/i },
+  ];
+  for (const { rel, ct } of targets) {
+    const brPath = path.join(docRoot, `${rel}.br`);
+    const gzPath = path.join(docRoot, `${rel}.gz`);
+    assert.ok(fs.existsSync(brPath), `Missing pre-compressed Brotli asset: ${brPath}`);
+    assert.ok(fs.existsSync(gzPath), `Missing pre-compressed Gzip asset: ${gzPath}`);
+    const brSize = fs.statSync(brPath).size;
+    const gzSize = fs.statSync(gzPath).size;
+    const brRes = await fetch(`${baseUrl}/${rel}`, { headers: { 'Accept-Encoding': 'br, gzip' } });
+    assert.equal(brRes.status, 200, `Expected 200 (br) for /${rel}`);
+    assert.equal(brRes.headers.get('content-encoding'), 'br', `Expected pre-compressed br for /${rel}`);
+    assert.match(brRes.headers.get('content-type') || '', ct, `Expected ${ct} (br) for /${rel}`);
+    assert.equal(Number(brRes.headers.get('content-length')), brSize, `Expected exact .br size for /${rel}`);
+    assert.match(
+      brRes.headers.get('vary') || '',
+      /Accept-Encoding/i,
+      `Expected Vary: Accept-Encoding for /${rel}`
+    );
+
+    const gzRes = await fetch(`${baseUrl}/${rel}`, { headers: { 'Accept-Encoding': 'gzip' } });
+    assert.equal(gzRes.status, 200, `Expected 200 (gzip) for /${rel}`);
+    assert.equal(gzRes.headers.get('content-encoding'), 'gzip', `Expected pre-compressed gzip for /${rel}`);
+    assert.match(gzRes.headers.get('content-type') || '', ct, `Expected ${ct} (gzip) for /${rel}`);
+    assert.equal(Number(gzRes.headers.get('content-length')), gzSize, `Expected exact .gz size for /${rel}`);
+  }
+  console.log(
+    `✔ Apache pre-compressed .br/.gz negotiation exact-size & MIME parity PASS (${targets.length} assets)`
+  );
+}
+
 async function postTelemetry(baseUrl, body, headers = {}) {
   return fetch(`${baseUrl}/api/telemetry.php`, {
     method: 'POST',
@@ -753,6 +792,7 @@ async function main() {
     await waitForHttpReady(baseUrl);
     assertPhpLintInContainer(containerName);
     await assertHtaccessSecurity(baseUrl, containerName);
+    await assertHtaccessPrecompressedNegotiation(baseUrl, docRoot);
     await assertTelemetryEndpointSecurity(baseUrl);
     await assertDashboardSecurityAndExports(baseUrl, token);
     assertMigrationsAndStorageControls(containerName);

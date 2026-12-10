@@ -41,6 +41,7 @@ RewriteRule ^replays/campaign\.replay\.json$ replays/campaign.ibr2 [L,E=no-gzip:
 RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history)\.bin$ - [L,E=no-gzip:1,E=no-brotli:1]
 
 # Pre-compressed Brotli (.br) static assets (0 CPU overhead on LiteSpeed/Apache)
+# Note: Never escape `.` (`\.br`) in RewriteCond TestString — LiteSpeed treats `\.` literally in `-f` checks.
 RewriteCond %{HTTP:Accept-Encoding} br
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME}.br -f
@@ -101,7 +102,7 @@ RewriteRule ^(.+?)/?$ $1.html [L]
   Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
 
   <FilesMatch "\.(br|gz)$">
-    Header append Vary "Accept-Encoding"
+    Header merge Vary "Accept-Encoding"
   </FilesMatch>
 
   # HTML entrypoints: always revalidate so new hashed bundles are picked up immediately

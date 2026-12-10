@@ -744,6 +744,7 @@ export function createStaticShadowSystem(renderer, settings) {
   let bakedAnchorAltZ = 0;
   let bakedPeriodic = false;
   let bakedWaterfallFade = 1.0;
+  let deferredBakeFrames = 0;
 
   const tuning = {
     normalOffset: null,
@@ -1128,13 +1129,27 @@ export function createStaticShadowSystem(renderer, settings) {
     return Boolean(bd?.visible && (!isScrolling || (bd.position?.z ?? -9999) >= -265));
   }
 
-  function update({ state, boss = null, canyonBoss = null, boaBoss = null, alpha = 1.0 }) {
+  function consumeDeferredBake(forceBake) {
+    if (forceBake) {
+      deferredBakeFrames = 0;
+      return false;
+    }
+    if (deferredBakeFrames <= 0) return false;
+    deferredBakeFrames--;
+    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x = 0.0;
+    recordBossStats(bossPass.deactivate());
+    return true;
+  }
+
+  function update({ state, boss = null, canyonBoss = null, boaBoss = null, alpha = 1.0, forceBake = false }) {
     stats.enabled = activeSpec.enabled;
     if (!activeSpec.enabled) {
       SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x = 0.0;
       recordBossStats(bossPass.update({ enabled: false, mapSize: 0, level: 0 }));
       return false;
     }
+
+    if (consumeDeferredBake(forceBake)) return false;
 
     const level = state?.level || 1;
     const phase = state?.fsm?.activePhase ?? 1;
@@ -1215,10 +1230,15 @@ export function createStaticShadowSystem(renderer, settings) {
     fallbackTex.dispose();
   }
 
+  function setDeferredBake(frames = 0) {
+    deferredBakeFrames = Math.max(0, Number.parseInt(frames, 10) || 0);
+  }
+
   return {
     registerSectorCasters,
     syncSettings,
     setDebug,
+    setDeferredBake,
     invalidate,
     resetState,
     setTuning,

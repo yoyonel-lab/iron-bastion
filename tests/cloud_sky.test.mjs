@@ -245,3 +245,28 @@ test('cloudSky debug view modes (0..3), splitPx, and recalibrated ocean shadow s
     sys.dispose();
   }
 });
+
+test('cloudSky consumes window.__CLOUD_PANO_PRELOAD__ image directly when URL matches', async () => {
+  const prevWin = globalThis.window;
+  const prevImage = globalThis.Image;
+  const fakeImg = { width: 1024, height: 512 };
+  globalThis.Image = function MockImage() {};
+  globalThis.window = {
+    __CLOUD_PANO_PRELOAD__: {
+      url: 'assets/clouds/sky-clouds-pano.webp',
+      promise: Promise.resolve(fakeImg),
+    },
+  };
+  const sys = createVolumetricCloudSystem({ settings: { preset: 'HIGH', cloudMode: 2 } });
+  try {
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(sys.getStats().panoReady, true);
+    assert.equal(globalThis.window.__CLOUD_PANO_PRELOAD__, null);
+  } finally {
+    sys.dispose();
+    if (prevImage === undefined) delete globalThis.Image;
+    else globalThis.Image = prevImage;
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});

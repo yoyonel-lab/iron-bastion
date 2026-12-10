@@ -64,3 +64,53 @@ test('createWorldArenas pre-allocates bounded pools with zero visible objects in
   assert.equal(arenas.getStats().enemyActive, 0);
   assert.ok(kinds.every((k) => arenas.enemyPools[k].activeCount === 0));
 });
+
+test('ArenaPool lazy hydration and createWorldArenas deferSectors hydrate S2/S3 pools on demand', () => {
+  let hydratedCalls = 0;
+  let factoryCalls = 0;
+  const lazyPool = new ArenaPool(
+    4,
+    (i) => {
+      factoryCalls++;
+      return { id: i, mesh: { visible: false } };
+    },
+    {
+      lazy: true,
+      onHydrate: () => {
+        hydratedCalls++;
+      },
+    }
+  );
+  assert.equal(lazyPool.hydrated, false);
+  assert.equal(factoryCalls, 0);
+  lazyPool.resetDeterministic();
+  assert.equal(lazyPool.hydrated, false);
+  const slot = lazyPool.acquire();
+  assert.equal(lazyPool.hydrated, true);
+  assert.equal(factoryCalls, 4);
+  assert.equal(hydratedCalls, 1);
+  assert.equal(slot.alive, true);
+  assert.equal(lazyPool.hydrate(), false);
+
+  const group = new THREE.Group();
+  const tex = new THREE.DataTexture(new Uint8Array(16), 2, 2);
+  const deferred = createWorldArenas(group, { venomMap: tex, armorMap: tex }, { deferSectors: true });
+  assert.equal(deferred.enemyPools.xfoil.hydrated, true);
+  assert.equal(deferred.enemyPools.crawler.hydrated, false);
+  assert.equal(deferred.enemyPools.wasp.hydrated, false);
+  assert.equal(deferred.allEnemySlots.length, 24);
+  assert.equal(deferred.hydrateSectorPools(2), true);
+  assert.equal(deferred.enemyPools.crawler.hydrated, true);
+  assert.equal(deferred.enemyPools.wasp.hydrated, false);
+  assert.equal(deferred.hydrateSectorPools(2), false);
+  assert.equal(deferred.hydrateSectorPools(3), true);
+  assert.equal(deferred.enemyPools.wasp.hydrated, true);
+  assert.equal(deferred.allEnemySlots.length, 78);
+  assert.equal(deferred.hydrateSectorPools(3), false);
+  assert.equal(deferred.debrisPool.hydrated, false);
+  assert.equal('wing_tip_r' in deferred.debrisGeos, true);
+  assert.ok(deferred.debrisGeos.wing_tip_r);
+  assert.ok(Object.keys(deferred.debrisGeos).length > 0);
+  assert.equal(deferred.hydrateDebrisPool(), true);
+  assert.equal(deferred.hydrateDebrisPool(), false);
+});

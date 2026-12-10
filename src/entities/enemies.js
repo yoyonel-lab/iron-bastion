@@ -209,7 +209,7 @@ function getEnemyAssets(textures) {
   return enemyAssetCache;
 }
 
-function buildPreMergedEnemyGeos(a) {
+function buildS1EnemyGeos(a) {
   const mWing = new THREE.Matrix4();
   const mSeg = new THREE.Matrix4();
   const mLoc = new THREE.Matrix4();
@@ -259,6 +259,12 @@ function buildPreMergedEnemyGeos(a) {
     ],
     { withPartId: true }
   );
+  bakeAssemblyVertexAO([a.xfoilMergedBodyGeo], { radius: 2.2, strength: 1.6 });
+  bakeAssemblyVertexAO([a.frigateMergedHullGeo, a.frigateMergedDarkGeo], { radius: 3.4, strength: 1.55 });
+  bakeAssemblyVertexAO([a.skimmerMergedBodyGeo], { radius: 2.4, strength: 1.55 });
+}
+
+function buildS2EnemyGeos(a) {
   a.crawlerMergedHullGeo = mergeStaticGeometry([[a.crawlerHullGeo, null, null, 0]], { withPartId: true });
   a.crawlerMergedDarkGeo = mergeStaticGeometry(
     [
@@ -304,9 +310,6 @@ function buildPreMergedEnemyGeos(a) {
   );
   nozSmall.dispose();
 
-  bakeAssemblyVertexAO([a.xfoilMergedBodyGeo], { radius: 2.2, strength: 1.6 });
-  bakeAssemblyVertexAO([a.frigateMergedHullGeo, a.frigateMergedDarkGeo], { radius: 3.4, strength: 1.55 });
-  bakeAssemblyVertexAO([a.skimmerMergedBodyGeo], { radius: 2.4, strength: 1.55 });
   bakeAssemblyVertexAO([a.crawlerMergedHullGeo, a.crawlerMergedDarkGeo], { radius: 2.6, strength: 1.6 });
   bakeAssemblyVertexAO([a.gunshipMergedBodyGeo, a.gunshipMergedNacelleGeo], { radius: 3.0, strength: 1.55 });
   bakeAssemblyVertexAO([a.interceptorMergedBodyGeo], { radius: 2.2, strength: 1.55 });
@@ -314,7 +317,7 @@ function buildPreMergedEnemyGeos(a) {
 
 export function createXFoilMesh(textures) {
   const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
+  if (!a.xfoilMergedBodyGeo) buildS1EnemyGeos(a);
   const g = new THREE.Group();
   const body = new THREE.Mesh(a.xfoilMergedBodyGeo, a.xfoilBodyMat);
   const energy = new THREE.Mesh(a.xfoilMergedEnergyGeo, a.xfoilEnergyMat);
@@ -330,7 +333,7 @@ export function createXFoilMesh(textures) {
 
 export function createFrigateMesh(textures) {
   const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
+  if (!a.xfoilMergedBodyGeo) buildS1EnemyGeos(a);
   const g = new THREE.Group();
   const hull = new THREE.Mesh(a.frigateMergedHullGeo, a.frigateCrimsonMat);
   const dark = new THREE.Mesh(a.frigateMergedDarkGeo, a.frigateDarkMat);
@@ -346,7 +349,7 @@ export function createFrigateMesh(textures) {
 
 export function createHydroSkimmerMesh(textures) {
   const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
+  if (!a.xfoilMergedBodyGeo) buildS1EnemyGeos(a);
   const g = new THREE.Group();
   const body = new THREE.Mesh(a.skimmerMergedBodyGeo, a.skimmerMat);
   const canopy = new THREE.Mesh(a.skimmerCanopyGeo, a.skimmerCanopyMat);
@@ -358,7 +361,7 @@ export function createHydroSkimmerMesh(textures) {
 
 export function createCrawlerMesh(textures) {
   const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
+  if (!a.crawlerMergedHullGeo) buildS2EnemyGeos(a);
   const g = new THREE.Group();
   const hull = new THREE.Mesh(a.crawlerMergedHullGeo, a.crawlerSandMat);
   const dark = new THREE.Mesh(a.crawlerMergedDarkGeo, a.crawlerDarkMat);
@@ -374,7 +377,7 @@ export function createCrawlerMesh(textures) {
 
 export function createGunshipMesh(textures) {
   const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
+  if (!a.crawlerMergedHullGeo) buildS2EnemyGeos(a);
   const g = new THREE.Group();
   const body = new THREE.Mesh(a.gunshipMergedBodyGeo, a.gunshipMat);
   const nac = new THREE.Mesh(a.gunshipMergedNacelleGeo, a.crawlerDarkMat);
@@ -405,7 +408,7 @@ export function createGunshipMesh(textures) {
 
 export function createInterceptorMesh(textures) {
   const a = getEnemyAssets(textures);
-  if (!a.xfoilMergedBodyGeo) buildPreMergedEnemyGeos(a);
+  if (!a.crawlerMergedHullGeo) buildS2EnemyGeos(a);
   const g = new THREE.Group();
   const body = new THREE.Mesh(a.interceptorMergedBodyGeo, a.interceptorMat);
   const noz = new THREE.Mesh(a.interceptorMergedNozzleGeo, a.xfoilEnergyMat);

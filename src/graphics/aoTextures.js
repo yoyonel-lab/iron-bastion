@@ -89,7 +89,9 @@ export function computeHeightFieldAO(
 }
 
 function toByte(v) {
-  return clamp(Math.round(v * 255), 0, 255);
+  if (v <= 0) return 0;
+  if (v >= 1) return 255;
+  return (v * 255 + 0.5) | 0;
 }
 
 /**

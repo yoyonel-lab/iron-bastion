@@ -476,6 +476,31 @@ export async function compressReplayBinary(
   return gzipBytes(raw, { CompressionStreamCtor });
 }
 
+export const MIN_INTERRUPTED_UPLOAD_TICKS = 600; // 10s @ 60 Hz minimum for background pagehide/hidden enqueue
+
+function randomHexBytes(byteLen, cryptoObj = globalThis.crypto) {
+  if (typeof cryptoObj?.getRandomValues === 'function') {
+    const buf = new Uint8Array(byteLen);
+    cryptoObj.getRandomValues(buf);
+    let out = '';
+    for (let i = 0; i < buf.length; i++) out += buf[i].toString(16).padStart(2, '0');
+    return out;
+  }
+  let out = '';
+  while (out.length < byteLen * 2) {
+    out += Math.floor(Math.random() * 0xffffffff)
+      .toString(16)
+      .padStart(8, '0');
+  }
+  return out.slice(0, byteLen * 2);
+}
+
+/** Generates a safe server-compatible run identifier (`^[a-zA-Z0-9_-]{8,64}$`). */
+export function generateRunId(cryptoObj = globalThis.crypto) {
+  const ts = Date.now().toString(36);
+  return `run_${ts}_${randomHexBytes(8, cryptoObj)}`.slice(0, 48);
+}
+
 /**
  * Decodes an IBR2 payload from either raw IBR2 bytes or gzip-compressed IBR2 bytes (auto-detected).
  */

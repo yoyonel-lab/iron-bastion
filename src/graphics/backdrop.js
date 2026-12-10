@@ -315,22 +315,30 @@ const STRIP_WRITERS = [
   [prepAmazonCol, writeAmazonColumn],
 ];
 
+function fillHorizonStrip(data, width, stripHeight, strip) {
+  const [prepCol, writeCol] = STRIP_WRITERS[strip];
+  const yBase = strip * stripHeight;
+  const invH = 1 / Math.max(1, stripHeight - 1);
+  for (let x = 0; x < width; x++) {
+    const az = (x / width - 0.5) * TAU;
+    writeCol(data, width, stripHeight, yBase, x, prepCol(az), invH);
+  }
+}
+
 /**
  * Builds a seamless 360° 3-biome panoramic horizon atlas (RGBA8 DataTexture, 3 stacked strips):
  * Strip 0 = Sector 01 Offshore Archipelago, Strip 1 = Sector 02 Red Canyon, Strip 2 = Sector 03 Guiana Amazon.
+ * When `deferBiomeStrips` is true, only Strip 0 (S1) is rasterized synchronously at boot; call
+ * `tex.userData.hydrateStrips()` in Wave 2 or before biome mixing to populate Strips 1 & 2.
  */
-export function buildHorizonPanoramaTexture(width = 1024, stripHeight = 128) {
+export function buildHorizonPanoramaTexture(width = 1024, stripHeight = 128, { deferBiomeStrips = false } = {}) {
   const totalH = stripHeight * 3;
   const data = new Uint8Array(width * totalH * 4);
-  const invH = 1 / Math.max(1, stripHeight - 1);
-
-  for (let strip = 0; strip < 3; strip++) {
-    const [prepCol, writeCol] = STRIP_WRITERS[strip];
-    const yBase = strip * stripHeight;
-    for (let x = 0; x < width; x++) {
-      const az = (x / width - 0.5) * TAU;
-      writeCol(data, width, stripHeight, yBase, x, prepCol(az), invH);
-    }
+  fillHorizonStrip(data, width, stripHeight, 0);
+  const stripHydrated = [true, !deferBiomeStrips, !deferBiomeStrips];
+  if (!deferBiomeStrips) {
+    fillHorizonStrip(data, width, stripHeight, 1);
+    fillHorizonStrip(data, width, stripHeight, 2);
   }
 
   const tex = new THREE.DataTexture(data, width, totalH, THREE.RGBAFormat);
@@ -340,6 +348,18 @@ export function buildHorizonPanoramaTexture(width = 1024, stripHeight = 128) {
   tex.minFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
+  tex.userData.hydrateStrip = (strip) => {
+    if ((strip !== 1 && strip !== 2) || stripHydrated[strip]) return false;
+    stripHydrated[strip] = true;
+    fillHorizonStrip(data, width, stripHeight, strip);
+    tex.needsUpdate = true;
+    return true;
+  };
+  tex.userData.hydrateStrips = () => {
+    const a = tex.userData.hydrateStrip(1);
+    const b = tex.userData.hydrateStrip(2);
+    return a || b;
+  };
   return tex;
 }
 
@@ -531,26 +551,38 @@ function syncSingleRing(ring, weight, yOffset) {
  * Creates 3 static low-poly 360° horizon vista rings (r = 368m, 1 draw call per active biome)
  * providing real 3D parallax outside CORRIDOR_MIN_Z without intersecting corridor scenery.
  */
-export function createBiomeVistaRings(scene) {
+export function createBiomeVistaRings(scene, { deferBiomeRings = false } = {}) {
   const oceanRing = buildOceanVistaRing(368);
-  const canyonRing = buildCanyonVistaRing(368);
-  const amazonRing = buildAmazonVistaRing(368);
-  canyonRing.visible = false;
-  amazonRing.visible = false;
-  scene.add(oceanRing, canyonRing, amazonRing);
+  scene.add(oceanRing);
+  const rings = [oceanRing, null, null];
 
-  const rings = [oceanRing, canyonRing, amazonRing];
+  const hydrateRing = (idx) => {
+    if ((idx !== 1 && idx !== 2) || rings[idx]) return false;
+    const built = idx === 1 ? buildCanyonVistaRing(368) : buildAmazonVistaRing(368);
+    built.visible = false;
+    scene.add(built);
+    rings[idx] = built;
+    return true;
+  };
+  const hydrateRings = () => {
+    const a = hydrateRing(1);
+    const b = hydrateRing(2);
+    return a || b;
+  };
+  if (!deferBiomeRings) hydrateRings();
 
   function update(canyonMix = 0, jungleMix = 0, plateauY = 0) {
     const c = clamp(canyonMix, 0, 1);
     const j = clamp(jungleMix, 0, 1);
+    if (c > 0 && !rings[1]) hydrateRing(1);
+    if (j > 0 && !rings[2]) hydrateRing(2);
     const wOcean = (1 - c) * (1 - j);
     const wCanyon = c * (1 - j);
     const wAmazon = j;
     syncSingleRing(oceanRing, wOcean, 0);
-    syncSingleRing(canyonRing, wCanyon, 0);
-    syncSingleRing(amazonRing, wAmazon, plateauY);
+    if (rings[1]) syncSingleRing(rings[1], wCanyon, 0);
+    if (rings[2]) syncSingleRing(rings[2], wAmazon, plateauY);
   }
 
-  return { rings, update };
+  return { rings, update, hydrateRing, hydrateRings };
 }

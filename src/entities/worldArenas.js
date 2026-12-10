@@ -33,7 +33,7 @@ import {
  * Pre-allocates ALL gameplay entities (projectiles, enemies, G-rings, fireballs)
  * and their Three.js geometries/materials once at boot.
  */
-export function createWorldArenas(dynamicGroup, textures) {
+export function createWorldArenas(dynamicGroup, textures, { deferSectors = false } = {}) {
   // --- 1. Projectile Arena (180 slots, 4 shared geometries, 5 shared materials) ---
   const playerBoltGeo = new THREE.CylinderGeometry(0.11, 0.11, 3.2, 6);
   playerBoltGeo.rotateX(Math.PI / 2);
@@ -51,6 +51,7 @@ export function createWorldArenas(dynamicGroup, textures) {
   const makeBoltInst = (geo, mat) => {
     const inst = new THREE.InstancedMesh(geo, mat, 180);
     inst.count = 0;
+    inst.visible = false;
     inst.frustumCulled = false;
     dynamicGroup.add(inst);
     return inst;
@@ -133,29 +134,56 @@ export function createWorldArenas(dynamicGroup, textures) {
     };
   };
 
+  const allEnemySlots = [];
+  const onEnemyPoolHydrate = (slots) => {
+    for (let i = 0; i < slots.length; i++) allEnemySlots.push(slots[i]);
+  };
+  const deferredPoolOpts = { lazy: Boolean(deferSectors), onHydrate: onEnemyPoolHydrate };
+
   const enemyPools = {
-    xfoil: new ArenaPool(14, () => makeEnemySlot('xfoil', createXFoilMesh(textures), 250)),
-    skimmer: new ArenaPool(6, () => makeEnemySlot('skimmer', createHydroSkimmerMesh(textures), 350)),
-    frigate: new ArenaPool(4, () => makeEnemySlot('frigate', createFrigateMesh(textures), 800)),
-    crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 380)),
-    gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 620)),
-    interceptor: new ArenaPool(14, () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 300)),
-    wasp: new ArenaPool(12, (i) => makeEnemySlot('wasp', createWaspMesh(textures, i), 320, i % 2)),
-    piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 400)),
-    cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 680)),
+    xfoil: new ArenaPool(14, () => makeEnemySlot('xfoil', createXFoilMesh(textures), 250), {
+      onHydrate: onEnemyPoolHydrate,
+    }),
+    skimmer: new ArenaPool(6, () => makeEnemySlot('skimmer', createHydroSkimmerMesh(textures), 350), {
+      onHydrate: onEnemyPoolHydrate,
+    }),
+    frigate: new ArenaPool(4, () => makeEnemySlot('frigate', createFrigateMesh(textures), 800), {
+      onHydrate: onEnemyPoolHydrate,
+    }),
+    crawler: new ArenaPool(8, () => makeEnemySlot('crawler', createCrawlerMesh(textures), 380), deferredPoolOpts),
+    gunship: new ArenaPool(6, () => makeEnemySlot('gunship', createGunshipMesh(textures), 620), deferredPoolOpts),
+    interceptor: new ArenaPool(
+      14,
+      () => makeEnemySlot('interceptor', createInterceptorMesh(textures), 300),
+      deferredPoolOpts
+    ),
+    wasp: new ArenaPool(
+      12,
+      (i) => makeEnemySlot('wasp', createWaspMesh(textures, i), 320, i % 2),
+      deferredPoolOpts
+    ),
+    piranha: new ArenaPool(8, () => makeEnemySlot('piranha', createPiranhaMesh(textures), 400), deferredPoolOpts),
+    cayman: new ArenaPool(6, () => makeEnemySlot('cayman', createCaymanMesh(textures), 680), deferredPoolOpts),
   };
 
-  const allEnemySlots = [
-    ...enemyPools.xfoil.slots,
-    ...enemyPools.skimmer.slots,
-    ...enemyPools.frigate.slots,
-    ...enemyPools.crawler.slots,
-    ...enemyPools.gunship.slots,
-    ...enemyPools.interceptor.slots,
-    ...enemyPools.wasp.slots,
-    ...enemyPools.piranha.slots,
-    ...enemyPools.cayman.slots,
-  ];
+  let debrisPoolRef = null;
+  function hydrateDebrisPool() {
+    return Boolean(debrisPoolRef?.hydrate?.());
+  }
+  function hydrateSectorPools(level = 0) {
+    let hydratedAny = false;
+    const keys =
+      level === 2
+        ? ['crawler', 'gunship', 'interceptor']
+        : level === 3
+          ? ['wasp', 'piranha', 'cayman']
+          : ['crawler', 'gunship', 'interceptor', 'wasp', 'piranha', 'cayman'];
+    for (let i = 0; i < keys.length; i++) {
+      if (enemyPools[keys[i]].hydrate()) hydratedAny = true;
+    }
+    if (level === 0 && hydrateDebrisPool()) hydratedAny = true;
+    return hydratedAny;
+  }
 
   // --- 3. G-Ring Arena (10 slots: 5 standard, 5 upgrade) ---
   const makeRingSlot = (isUpgrade) => {
@@ -233,13 +261,36 @@ export function createWorldArenas(dynamicGroup, textures) {
   });
 
   // --- 5. Unified Ship + Enemy + Boss Debris Arena (36 slots, 1 shared vertex-colored material, 0 draw calls at rest) ---
-  const debrisGeos = {
-    ...createArwingDebrisGeometries(0.68),
-    ...createEnemyDebrisGeometries(),
+  const rawDebrisGeos = {};
+  let debrisGeosHydrated = false;
+  const ensureDebrisGeos = () => {
+    if (debrisGeosHydrated) return rawDebrisGeos;
+    debrisGeosHydrated = true;
+    Object.assign(rawDebrisGeos, createArwingDebrisGeometries(0.68), createEnemyDebrisGeometries());
+    for (const geo of Object.values(rawDebrisGeos)) {
+      if (!geo.attributes?.aAoOcc) bakeAssemblyVertexAO([geo], { radius: 1.8, strength: 1.35, hemiWeight: 0.25 });
+    }
+    return rawDebrisGeos;
   };
-  for (const geo of Object.values(debrisGeos)) {
-    if (!geo.attributes?.aAoOcc) bakeAssemblyVertexAO([geo], { radius: 1.8, strength: 1.35, hemiWeight: 0.25 });
-  }
+  if (!deferSectors) ensureDebrisGeos();
+  const debrisGeos = new Proxy(rawDebrisGeos, {
+    get(target, prop) {
+      ensureDebrisGeos();
+      return target[prop];
+    },
+    has(target, prop) {
+      ensureDebrisGeos();
+      return prop in target;
+    },
+    ownKeys(target) {
+      ensureDebrisGeos();
+      return Reflect.ownKeys(target);
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      ensureDebrisGeos();
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
   const debrisMat = applyAmbientOcclusion(
     new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -247,32 +298,38 @@ export function createWorldArenas(dynamicGroup, textures) {
       metalness: 0.34,
     })
   );
-  const debrisPool = new ArenaPool(36, () => {
-    const mesh = new THREE.Mesh(debrisGeos.wing_tip_r, debrisMat);
-    mesh.visible = false;
-    dynamicGroup.add(mesh);
-    return {
-      mesh,
-      prevPos: new THREE.Vector3(),
-      currPos: new THREE.Vector3(),
-      prevQuat: new THREE.Quaternion(),
-      currQuat: new THREE.Quaternion(),
-      vel: new THREE.Vector3(),
-      angVel: new THREE.Vector3(),
-      partId: null,
-      scale: 1,
-      baseScale: 1,
-      mass: 1,
-      gravity: 22.0,
-      isPlayerDebris: false,
-      isBossDebris: false,
-      age: 0,
-      life: 2.2,
-      sparkTimer: 0,
-      sparkInterval: 0.14,
-      splashed: false,
-    };
-  });
+  const debrisPool = new ArenaPool(
+    36,
+    () => {
+      const geos = ensureDebrisGeos();
+      const mesh = new THREE.Mesh(geos.wing_tip_r, debrisMat);
+      mesh.visible = false;
+      dynamicGroup.add(mesh);
+      return {
+        mesh,
+        prevPos: new THREE.Vector3(),
+        currPos: new THREE.Vector3(),
+        prevQuat: new THREE.Quaternion(),
+        currQuat: new THREE.Quaternion(),
+        vel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        partId: null,
+        scale: 1,
+        baseScale: 1,
+        mass: 1,
+        gravity: 22.0,
+        isPlayerDebris: false,
+        isBossDebris: false,
+        age: 0,
+        life: 2.2,
+        sparkTimer: 0,
+        sparkInterval: 0.14,
+        splashed: false,
+      };
+    },
+    { lazy: deferSectors }
+  );
+  debrisPoolRef = debrisPool;
 
   const enemyPoolList = Object.values(enemyPools);
   const ringPoolList = [ringPools.standard, ringPools.upgrade];
@@ -309,12 +366,16 @@ export function createWorldArenas(dynamicGroup, textures) {
 
   function getStats() {
     let enemyActive = 0;
-    for (let i = 0; i < enemyPoolList.length; i++) enemyActive += enemyPoolList[i].activeCount;
+    let enemyCap = 0;
+    for (let i = 0; i < enemyPoolList.length; i++) {
+      enemyActive += enemyPoolList[i].activeCount;
+      enemyCap += enemyPoolList[i].capacity;
+    }
     return {
       projActive: projectilePool.activeCount,
       projCap: projectilePool.capacity,
       enemyActive,
-      enemyCap: allEnemySlots.length,
+      enemyCap,
       ringActive: ringPools.standard.activeCount + ringPools.upgrade.activeCount,
       ringCap: allRingSlots.length,
       fbActive: fireballPool.activeCount,
@@ -351,6 +412,7 @@ export function createWorldArenas(dynamicGroup, textures) {
     }
     for (let b = 0; b < boltList.length; b++) {
       const inst = boltList[b].inst;
+      inst.visible = inst.count > 0;
       if (inst.count <= 0) continue;
       inst.instanceMatrix.clearUpdateRanges?.();
       inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
@@ -397,6 +459,8 @@ export function createWorldArenas(dynamicGroup, textures) {
     debrisGeos,
     acquireEnemy,
     acquireRing,
+    hydrateSectorPools,
+    hydrateDebrisPool,
     releaseAll,
     resetDeterministic,
     getStats,

@@ -274,7 +274,14 @@ export function createGameLoop({
     }
   }
 
-  function renderFrame(alpha, shaderTime, nowMs, renderDt = FIXED_DT, rawDtMs = renderDt * 1000) {
+  function renderFrame(
+    alpha,
+    shaderTime,
+    nowMs,
+    renderDt = FIXED_DT,
+    rawDtMs = renderDt * 1000,
+    forceSync = false
+  ) {
     const prepStart = performance.now();
     const { effAlpha, effShaderTime, effRenderDt, effNowMs } = resolveFrameParams(
       alpha,
@@ -320,6 +327,7 @@ export function createGameLoop({
     }
     if (staticShadows?.update) {
       staticShadowArgs.alpha = effAlpha;
+      staticShadowArgs.forceBake = forceSync;
       staticShadows.update(staticShadowArgs);
     }
     if (precomputedGi?.update) {
@@ -339,11 +347,15 @@ export function createGameLoop({
     if (waterReflections?.update) {
       waterReflArgs.camera = activeCamera;
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
+      waterReflArgs.forceRender = forceSync;
       waterReflections.update(waterReflArgs);
+      waterReflArgs.forceRender = false;
     }
     if (shipReflections?.update) {
       waterReflArgs.matrixFrameId = renderMatrixFrameId;
+      waterReflArgs.forceFull = forceSync;
       shipReflections.update(waterReflArgs);
+      waterReflArgs.forceFull = false;
     }
     onAfterInterpolate(renderScrollZ);
     updateRollRefractionUniforms(cinematicPass, arwing, activeCamera, state, renderMatrixFrameId);
@@ -382,12 +394,13 @@ export function createGameLoop({
     frameHistoryMs[frameHead] = FIXED_DT * n * 1000;
     frameHead = (frameHead + 1) % FRAME_CAP;
     if (frameCount < FRAME_CAP) frameCount++;
-    if (shouldRender) renderFrame(1.0, liveShaderTime, state.simTime * 1000, FIXED_DT * n);
+    if (shouldRender)
+      renderFrame(1.0, liveShaderTime, state.simTime * 1000, FIXED_DT * n, FIXED_DT * n * 1000, true);
   }
 
   function renderCurrentFrame() {
     liveShaderTime = state.simTime || liveShaderTime;
-    renderFrame(1.0, liveShaderTime, performance.now(), 0);
+    renderFrame(1.0, liveShaderTime, performance.now(), 0, 0, true);
   }
 
   function animate(now) {

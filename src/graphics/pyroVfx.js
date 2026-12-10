@@ -777,6 +777,7 @@ function makeUnifiedBatch(octGeo, mat, cap, renderOrder, label, dynamicGroup) {
   geo.setAttribute('aStyle', styleAttr);
   const inst = new THREE.InstancedMesh(geo, mat, cap);
   inst.count = 0;
+  inst.visible = false;
   inst.frustumCulled = false;
   inst.renderOrder = renderOrder;
   tagGpuResource(inst, { owner: 'pyroVfx', label });
@@ -906,6 +907,7 @@ function writeUnifiedInstance(batch, pos, size, age, alpha, col) {
 
 function uploadUnifiedBatch(batch) {
   const count = batch.inst.count;
+  batch.inst.visible = count > 0;
   if (count <= 0) return;
   uploadInstancedAttrRange(batch.centerAttr, count, 3);
   uploadInstancedAttrRange(batch.metaAttr, count, 4);
@@ -1008,6 +1010,7 @@ function commitTopExplosionLights(uniforms, maxOceanLights = PYRO_MAX_LIGHTS) {
 
 function uploadPuffSortBuffer(batch, sortScratch, puffCount) {
   batch.inst.count = puffCount;
+  batch.inst.visible = puffCount > 0;
   if (puffCount <= 0) return;
   for (let i = 0; i < puffCount; i++) {
     const it = sortScratch[i];
@@ -1104,7 +1107,10 @@ function syncSingleFireball(f, pyro, colors, camPos, puffCount) {
 
 function uploadSparkBatch(batch, sys, cap) {
   batch.inst.count = 0;
-  if (!sys || sys.activeSparkCount <= 0) return;
+  if (!sys || sys.activeSparkCount <= 0) {
+    batch.inst.visible = false;
+    return;
+  }
   let count = 0;
   const limit = Math.min(sys.maxSparks, cap);
   for (let i = 0; i < sys.maxSparks && count < limit; i++) {
@@ -1132,7 +1138,10 @@ function uploadSparkBatch(batch, sys, cap) {
 function uploadFlameBatch(batch, sys, cap) {
   const count = sys ? Math.min(sys.flameCount, cap) : 0;
   batch.inst.count = count;
-  if (count <= 0) return;
+  if (count <= 0) {
+    batch.inst.visible = false;
+    return;
+  }
   for (let i = 0; i < count; i++) {
     const fl = sys.flames[i];
     const i3 = i * 3;

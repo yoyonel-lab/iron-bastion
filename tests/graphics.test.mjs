@@ -3,8 +3,17 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
-import { buildTextures, applyTextureAnisotropy } from '../src/graphics/textures.js';
-import { applyReliefMapping, createMaterialLibrary } from '../src/graphics/materials.js';
+import {
+  buildTextures,
+  applyTextureAnisotropy,
+  hydrateDeferredTextures,
+  hydrateDeferredTextureStep,
+} from '../src/graphics/textures.js';
+import {
+  applyReliefMapping,
+  createMaterialLibrary,
+  rebindSector3MaterialTextures,
+} from '../src/graphics/materials.js';
 import { createGRing } from '../src/entities/scenery.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createIronBastionBoss } from '../src/entities/IronBastionBoss.js';
@@ -624,4 +633,62 @@ test('C5: applyTextureAnisotropy sets PC anisotropy=8, sunLight shadows configur
   assert.equal(pass.needsSwap, false);
   const effDpr = Math.min(window.devicePixelRatio || 1, 1.75);
   assert.equal(postfx.getInternalSize().width, Math.max(320, Math.round(window.innerWidth * effDpr)));
+});
+
+test('Boot Perf v2: deferred Sector 3 textures, material rebinding, and deferred horizon strips hydrate cleanly', () => {
+  const textures = buildTextures({ size: 64, deferSector3: true });
+  assert.equal(textures._meta.s3Hydrated, false);
+  assert.equal(textures.foliageMap, undefined);
+  applyTextureAnisotropy(textures, 4);
+
+  const materials = createMaterialLibrary(textures);
+  const s1 = hydrateDeferredTextureStep(textures);
+  assert.deepEqual(s1, { hydrated: true, done: false });
+  assert.ok(textures.foliageMap);
+  assert.equal(textures.foliageMap.anisotropy, 4);
+  const s2 = hydrateDeferredTextureStep(textures);
+  assert.deepEqual(s2, { hydrated: true, done: false });
+  const s3 = hydrateDeferredTextureStep(textures);
+  assert.deepEqual(s3, { hydrated: true, done: true });
+  assert.deepEqual(hydrateDeferredTextureStep(textures), { hydrated: false, done: true });
+  assert.equal(hydrateDeferredTextures(textures), false);
+  assert.equal(rebindSector3MaterialTextures(materials, textures), true);
+  assert.equal(materials.jungleCanopyDeepMat.map, textures.foliageMap);
+  assert.equal(materials.jungleTrunkMat.map, textures.barkMap);
+  assert.equal(materials.boaArmorMat.map, textures.boaScaleMap);
+
+  // Sync full hydration path
+  const texturesSync = buildTextures({ size: 64, deferSector3: true });
+  assert.equal(hydrateDeferredTextures(texturesSync), true);
+  assert.equal(texturesSync._meta.s3Hydrated, true);
+  assert.equal(hydrateDeferredTextures(texturesSync), false);
+
+  // Deferred horizon strips 1 & 2
+  const hTex = buildHorizonPanoramaTexture(64, 16, { deferBiomeStrips: true });
+  assert.equal(hTex.userData.hydrateStrip(1), true);
+  assert.equal(hTex.userData.hydrateStrip(1), false);
+  assert.equal(hTex.userData.hydrateStrip(2), true);
+  assert.equal(hTex.userData.hydrateStrips(), false);
+
+  const scene = new THREE.Scene();
+  const env = createEnvironment(scene, makeMockRenderer(), texturesSync, { ibl: 0.5, cloudMode: 2 }, null, {
+    deferBiomeStrips: true,
+  });
+  assert.equal(env.hydrateHorizonStrips(1, 'tex'), true);
+  assert.equal(env.hydrateHorizonStrips(1, 'ring'), true);
+  assert.equal(env.hydrateHorizonStrips(2, 'tex'), true);
+  assert.equal(env.hydrateHorizonStrips(2, 'ring'), true);
+  assert.equal(env.hydrateHorizonStrips(), false);
+  const envMobile = createEnvironment(
+    scene,
+    makeMockRenderer(),
+    texturesSync,
+    { preset: 'MOBILE', ibl: 0.5 },
+    null,
+    {
+      deferBiomeStrips: true,
+    }
+  );
+  assert.equal(envMobile.hydrateHorizonStrips(), true);
+  assert.equal(envMobile.hydrateHorizonStrips(), false);
 });

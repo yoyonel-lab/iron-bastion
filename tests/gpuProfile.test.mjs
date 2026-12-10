@@ -214,10 +214,13 @@ test('resolveBloomMode honors gpuProfile bloomPolicy', () => {
   const desktopWin = { matchMedia: () => ({ matches: false }) };
   const tbdr = detectGpuProfile({ renderer: 'Mali-G610 MC4' });
   const iris = detectGpuProfile({ renderer: 'Intel Iris Xe' });
+  const dgpu = detectGpuProfile({ renderer: 'NVIDIA GeForce RTX 4070' });
   const sw = detectGpuProfile({ renderer: 'SwiftShader' });
   assert.equal(resolveBloomMode({ ...PRESETS.HIGH, preset: 'HIGH' }, desktopWin, tbdr), 'kawase');
   assert.equal(resolveBloomMode({ ...PRESETS.ULTRA, preset: 'ULTRA' }, desktopWin, tbdr), 'unreal');
-  assert.equal(resolveBloomMode({ ...PRESETS.HIGH, preset: 'HIGH' }, desktopWin, iris), 'unreal');
+  assert.equal(resolveBloomMode({ ...PRESETS.HIGH, preset: 'HIGH' }, desktopWin, iris), 'kawase');
+  assert.equal(resolveBloomMode({ ...PRESETS.ULTRA, preset: 'ULTRA' }, desktopWin, iris), 'unreal');
+  assert.equal(resolveBloomMode({ ...PRESETS.HIGH, preset: 'HIGH' }, desktopWin, dgpu), 'unreal');
   assert.equal(resolveBloomMode({ ...PRESETS.HIGH, preset: 'HIGH' }, desktopWin, sw), 'fast');
 });
 

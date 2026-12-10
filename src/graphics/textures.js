@@ -105,13 +105,16 @@ function buildArwingWhiteOrmhMap(sz = 256) {
   const hField = new Float32Array(sz * sz);
   const rField = new Float32Array(sz * sz);
   const panelBiases = [0.8, 0.9, 0.85, 0.94];
+  const coordScale = 256 / sz;
   for (let y = 0; y < sz; y++) {
-    const py = (y >> 6) & 1;
+    const sy = Math.round(y * coordScale);
+    const py = (sy >> 6) & 1;
     for (let x = 0; x < sz; x++) {
-      const h = evalArwingWhitePanelHeight(x, y);
+      const sx = Math.round(x * coordScale);
+      const h = evalArwingWhitePanelHeight(sx, sy);
       const idx = y * sz + x;
       hField[idx] = h;
-      const panelBias = panelBiases[((x >> 7) & 1) | (py << 1)];
+      const panelBias = panelBiases[((sx >> 7) & 1) | (py << 1)];
       rField[idx] = clamp(panelBias + (1 - h) * 0.34, 0.78, 1.0);
     }
   }
@@ -125,7 +128,7 @@ function buildArwingWhiteOrmhMap(sz = 256) {
   return packOrmhTexture(aoField, rField, hField, sz);
 }
 
-function buildArwingWhiteMaps() {
+function buildArwingWhiteMaps(sz = 256) {
   const c = document.createElement('canvas');
   c.width = c.height = 512;
   const ctx = c.getContext('2d');
@@ -181,11 +184,11 @@ function buildArwingWhiteMaps() {
 
   return {
     arwingWhiteMap: makeCanvasTexture(c, true),
-    arwingWhiteOrmhMap: buildArwingWhiteOrmhMap(256),
+    arwingWhiteOrmhMap: buildArwingWhiteOrmhMap(sz),
   };
 }
 
-function buildArwingBlueMaps() {
+function buildArwingBlueMaps(ormhSz = 256) {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
   const ctx = c.getContext('2d');
@@ -214,14 +217,16 @@ function buildArwingBlueMaps() {
     ctx.stroke();
   }
 
-  const sz = 256;
+  const sz = ormhSz;
+  const coordScale = 256 / sz;
   const hField = new Float32Array(sz * sz);
   const rField = new Float32Array(sz * sz);
   for (let y = 0; y < sz; y++) {
-    const py64 = y % 64;
+    const py64 = Math.round(y * coordScale) % 64;
     for (let x = 0; x < sz; x++) {
-      const px32 = x % 32;
-      const px64 = x % 64;
+      const sx = Math.round(x * coordScale);
+      const px32 = sx % 32;
+      const px64 = sx % 64;
       const seam = px32 <= 1 || py64 <= 1 ? 0.1 : 1.0;
       const rib = px64 >= 8 && px64 < 32 ? 1.0 : 0.76;
       const h = clamp(seam * rib, 0, 1);
@@ -233,7 +238,7 @@ function buildArwingBlueMaps() {
   }
   const aoField = computeHeightFieldAO(hField, sz, {
     innerRadius: 1,
-    outerRadius: 4,
+    outerRadius: Math.max(2, Math.round(4 / coordScale)),
     strength: 3.1,
     minAo: 0.22,
     bias: 0.01,
@@ -454,25 +459,27 @@ function buildOceanFoamMap(sz, fbm6_2, fbm6_3) {
   return tex;
 }
 
-function buildVenomMaps() {
-  const sz = 256;
+function buildVenomMaps(sz = 256) {
+  const coordScale = 256 / sz;
   const c = document.createElement('canvas');
   c.width = c.height = sz;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#1b202b';
   ctx.fillRect(0, 0, sz, sz);
   ctx.strokeStyle = 'rgba(72, 200, 255, 0.28)';
-  ctx.lineWidth = 2;
-  for (let y = 0; y < sz; y += 32) {
-    for (let x = 0; x < sz; x += 32) ctx.strokeRect(x + 3, y + 3, 26, 26);
+  ctx.lineWidth = Math.max(1, 2 / coordScale);
+  const step = Math.max(8, Math.round(32 / coordScale));
+  const pad = Math.max(1, Math.round(3 / coordScale));
+  for (let y = 0; y < sz; y += step) {
+    for (let x = 0; x < sz; x += step) ctx.strokeRect(x + pad, y + pad, step - pad * 2, step - pad * 2);
   }
 
   const hField = new Float32Array(sz * sz);
   const rField = new Float32Array(sz * sz);
   for (let y = 0; y < sz; y++) {
-    const py = y % 32;
+    const py = Math.round(y * coordScale) % 32;
     for (let x = 0; x < sz; x++) {
-      const px = x % 32;
+      const px = Math.round(x * coordScale) % 32;
       const groove = px < 2 || py < 2 || px === 3 || py === 3 || px === 29 || py === 29 ? 0.18 : 0.92;
       const idx = y * sz + x;
       hField[idx] = groove;
@@ -481,7 +488,7 @@ function buildVenomMaps() {
   }
   const aoField = computeHeightFieldAO(hField, sz, {
     innerRadius: 1,
-    outerRadius: 3,
+    outerRadius: Math.max(2, Math.round(3 / coordScale)),
     strength: 2.2,
     minAo: 0.34,
     bias: 0.01,
@@ -624,6 +631,7 @@ function buildBoaScaleMaps(sz, fbm6_2) {
 export function applyTextureAnisotropy(textures, anisotropy = 1) {
   if (!textures) return;
   const level = Math.max(1, Math.round(anisotropy));
+  textures._meta?.setAnisotropy?.(level);
   for (const tex of Object.values(textures)) {
     if (!tex || !tex.isTexture) continue;
     tex.anisotropy = level;
@@ -632,21 +640,63 @@ export function applyTextureAnisotropy(textures, anisotropy = 1) {
 }
 
 /** Procedural PBR textures + Sobel normal maps + channel-packed ORMH (AO/Rough/Mask/Height) maps. */
-export function buildTextures({ size = 256 } = {}) {
+export function buildTextures({ size = 256, deferSector3 = false } = {}) {
   const sz = size;
   const fbm6_2 = buildTileFbm2DField(sz, 6, 2);
   const fbm6_3 = buildTileFbm2DField(sz, 6, 3);
-  return {
-    ...buildArwingWhiteMaps(),
-    ...buildArwingBlueMaps(),
+  const textures = {
+    ...buildArwingWhiteMaps(sz),
+    ...buildArwingBlueMaps(sz),
     ...buildArmorMaps(sz),
     ...buildRockMaps(sz, fbm6_3),
     oceanNormalMap: buildOceanNormalMap(sz),
     oceanFoamMap: buildOceanFoamMap(sz, fbm6_2, fbm6_3),
-    ...buildVenomMaps(),
-    ...buildFoliageMaps(sz, fbm6_3),
-    ...buildBarkMaps(sz),
-    ...buildBoaScaleMaps(sz, fbm6_2),
+    ...buildVenomMaps(sz),
     contactAoMap: buildRadialContactAoTexture(64),
   };
+  let s3Step = deferSector3 ? 0 : 3;
+  let lastAnisotropy = 1;
+  const s3Builders = [
+    () => buildFoliageMaps(sz, fbm6_3),
+    () => buildBarkMaps(sz),
+    () => buildBoaScaleMaps(sz, fbm6_2),
+  ];
+  const runS3Step = () => {
+    if (s3Step >= s3Builders.length) return { hydrated: false, done: true };
+    const maps = s3Builders[s3Step++]();
+    if (lastAnisotropy > 1) applyTextureAnisotropy(maps, lastAnisotropy);
+    Object.assign(textures, maps);
+    return { hydrated: true, done: s3Step >= s3Builders.length };
+  };
+  if (!deferSector3) {
+    Object.assign(textures, s3Builders[0](), s3Builders[1](), s3Builders[2]());
+  }
+  textures._meta = {
+    size: sz,
+    get s3Hydrated() {
+      return s3Step >= s3Builders.length;
+    },
+    setAnisotropy(level) {
+      lastAnisotropy = level;
+    },
+    hydrateSector3Step: runS3Step,
+    hydrateSector3() {
+      let any = false;
+      while (s3Step < s3Builders.length) {
+        if (runS3Step().hydrated) any = true;
+      }
+      return any;
+    },
+  };
+  return textures;
+}
+
+/** Hydrates one deferred Sector 3 procedural texture group (`foliage`, `bark`, or `boaScale`) per call. */
+export function hydrateDeferredTextureStep(textures) {
+  return textures?._meta?.hydrateSector3Step?.() || { hydrated: false, done: true };
+}
+
+/** Hydrates all remaining deferred Sector 3 procedural textures (`foliage`, `bark`, `boaScale`) idempotently. */
+export function hydrateDeferredTextures(textures) {
+  return Boolean(textures?._meta?.hydrateSector3?.());
 }

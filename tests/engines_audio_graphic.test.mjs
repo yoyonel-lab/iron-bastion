@@ -16,13 +16,45 @@ import { createArwingRig } from '../src/entities/ArwingRig.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { GAME_STATE, forceGameState } from '../src/core/gameFsm.js';
 
-test('AudioEngine centralizes SoundEngine calls and routes all SIM_EVENT.AUDIO_* slots', () => {
+test('AudioEngine lazy-loads SoundEngine, syncs pending state, and routes all SIM_EVENT.AUDIO_* slots', async () => {
   createDomMock();
   globalThis.document.body.prepend = () => {};
   globalThis.window.AudioContext = createAudioContextMock();
   const audio = createAudioEngine({ ...defaultSettings });
-  assert.ok(audio.sound);
+  // Lazy by default: SoundEngine is not loaded synchronously at boot
+  assert.equal(audio.sound, null);
+  assert.equal(audio.ctx, null);
+  assert.equal(audio.isMuted(), false);
+  assert.equal(audio.isBgmEnabled(), true);
+  assert.equal(audio.setBgmSynthMode('SYNTH'), 'SYNTH');
+  assert.equal(audio.getBgmSynthMode(), 'SYNTH');
+  assert.equal(audio.toggleMute(), true);
+  assert.equal(audio.toggleBgm(), false);
+  assert.deepEqual(audio.getAudioState(), { bgmEnabled: false, muted: true });
+  audio.muted = true;
+  audio.bgmEnabled = false;
+  assert.equal(audio.muted, true);
+  assert.equal(audio.bgmEnabled, false);
+  assert.equal(audio.setSimSpeed(2), 2);
+  assert.equal(audio.setSilentSeek(true), true);
+  assert.equal(audio.setPauseDuck(true), true);
+  // Silent seek drops SFX slots before SoundEngine even loads
+  assert.equal(audio.processOutboxEvent({ type: SIM_EVENT.AUDIO_LASER, a: 1, b: 0 }), true);
+
   audio.init();
+  await audio.ensureLoaded();
+  assert.ok(audio.sound);
+  assert.ok(audio.ctx);
+  assert.equal(audio.sound.muted, true);
+  assert.equal(audio.sound.bgmEnabled, false);
+  assert.equal(audio.sound.bgmSynthMode, 'SYNTH');
+  audio.setSilentSeek(false);
+  audio.setPauseDuck(false);
+  audio.setSimSpeed(1);
+  audio.muted = false;
+  audio.bgmEnabled = true;
+  assert.equal(audio.muted, false);
+  assert.equal(audio.bgmEnabled, true);
   audio.syncSettings();
   audio.syncPresetGraph();
   audio.applyVolumes();
@@ -68,6 +100,32 @@ test('AudioEngine centralizes SoundEngine calls and routes all SIM_EVENT.AUDIO_*
     assert.equal(audio.processOutboxEvent({ type, a: 0.5, b: 1, c: 1, s1: 'small' }), true);
   }
   assert.equal(audio.processOutboxEvent({ type: SIM_EVENT.HAPTIC_DAMAGE }), false);
+  audio.prewarmBuffers(44100);
+  await audio.prewarmBuffersAsync(44100, { stepMs: 0 });
+  await audio.ensureScore('phase1');
+  await audio.ensureBoss1Score();
+  await audio.ensureLevel2Scores();
+  await audio.ensureLevel3Scores();
+  await audio.ensureAllScores();
+  assert.equal(typeof audio.flushBgmVoices(), 'number');
+  audio.resyncBgm(0);
+  const snap = audio.getBgmLogicalSnapshot();
+  audio.restoreBgmLogicalSnapshot(snap, 0);
+  audio.getBgmState();
+
+  // Loader failure gracefully returns null/false without poisoning future retries
+  let loadAttempts = 0;
+  const broken = createAudioEngine({ ...defaultSettings, bgmOrchestral: false }, null, {
+    loadSoundEngine: () => {
+      loadAttempts++;
+      if (loadAttempts === 1) return Promise.reject(new Error('offline'));
+      return import('../src/audio/SoundEngine.js');
+    },
+  });
+  assert.equal(await broken.ensureLoaded(), null);
+  assert.equal(loadAttempts, 1);
+  assert.ok(await broken.ensureLoaded());
+  assert.equal(loadAttempts, 2);
 });
 
 test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly with mock WebGLRenderer', () => {
@@ -155,6 +213,7 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   }
   const gfx = createGraphicEngine({
     settings: { ...defaultSettings, pomMode: 0 },
+    deferSecondaryBootAssets: true,
     createRenderer: () => new MockRenderer(),
     createControls: () => ({
       enableDamping: false,
@@ -229,6 +288,13 @@ test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly
   assert.equal(compiled.length, beforeCompileCount + 1);
   assert.equal(dummyBoss.root.visible, false);
   assert.equal(dummyScenery[0].mesh.visible, false);
+  assert.equal(gfx.hydrateDeferredEnv(1), true);
+  assert.equal(gfx.hydrateDeferredEnv(2), true);
+  assert.equal(gfx.hydrateDeferredEnv(), false);
+  assert.equal(gfx.hydrateDeferredTextureStep().hydrated, true);
+  assert.equal(gfx.hydrateDeferredTextures(), true);
+  assert.equal(gfx.hydrateDeferredTextures(), false);
+  assert.ok(gfx.getGpuProfile());
 });
 
 test('precompileSceneShadersAsync uses time-budgeted sync slicing without KHR_parallel_shader_compile and batched compileAsync when available', async () => {

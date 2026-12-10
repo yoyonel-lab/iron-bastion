@@ -144,13 +144,15 @@ export function syncAoUniforms(settings, aoDebug = null) {
  * Samples channel-packed ORMH `.a` height via WebGL2 `textureLod(..., 0.0).a` (zero mip artifacts).
  */
 export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
+  const heightUniform = { value: heightMap };
+  material.userData.reliefHeightUniform = heightUniform;
   material.userData.reliefScaleUniform = sharedScaleUniform;
   material.defines = material.defines || {};
   if (sharedScaleUniform.value > 0.0001) material.defines.USE_RELIEF = 1;
   else delete material.defines.USE_RELIEF;
 
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uReliefHeightMap = { value: heightMap };
+    shader.uniforms.uReliefHeightMap = heightUniform;
     shader.uniforms.uParallaxScale = sharedScaleUniform;
 
     shader.vertexShader = shader.vertexShader
@@ -1023,4 +1025,69 @@ export function createMaterialLibrary(textures = createNullTextures(), reliefSca
     boaSaddleMat,
     boaBellyMat,
   };
+}
+
+const MATERIAL_MAP_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
+
+function bindMaterialMaps(mat, maps) {
+  if (!mat) return;
+  let defineChanged = false;
+  for (let i = 0; i < MATERIAL_MAP_SLOTS.length; i++) {
+    const slot = MATERIAL_MAP_SLOTS[i];
+    const tex = maps[slot];
+    if (!tex) continue;
+    if (!mat[slot]) defineChanged = true;
+    mat[slot] = tex;
+  }
+  if (maps.heightMap && mat.userData?.reliefHeightUniform) {
+    mat.userData.reliefHeightUniform.value = maps.heightMap;
+  }
+  if (defineChanged) mat.needsUpdate = true;
+}
+
+/** Rebinds hydrated Sector 3 procedural textures onto S3 & Boss 3 materials with zero shader recompile. */
+export function rebindSector3MaterialTextures(materials, textures) {
+  if (!materials || !textures) return false;
+  const foliageOrmh = textures.foliageOrmhMap || textures.foliageHeightMap || null;
+  const barkOrmh = textures.barkOrmhMap || null;
+  const boaOrmh = textures.boaScaleOrmhMap || textures.boaScaleHeightMap || null;
+  if (!textures.foliageMap && !textures.barkMap && !textures.boaScaleMap) return false;
+
+  for (const mat of [materials.jungleCanopyDeepMat, materials.jungleCanopyMidMat, materials.jungleCanopySunMat]) {
+    bindMaterialMaps(mat, {
+      map: textures.foliageMap,
+      normalMap: textures.foliageNormalMap,
+      aoMap: foliageOrmh,
+      roughnessMap: foliageOrmh,
+      heightMap: foliageOrmh,
+    });
+  }
+  for (const mat of [materials.jungleEarthMat, materials.jungleGrassMat]) {
+    bindMaterialMaps(mat, {
+      map: textures.foliageMap,
+      normalMap: textures.foliageNormalMap,
+      aoMap: foliageOrmh,
+    });
+  }
+  for (const mat of [materials.jungleTrunkMat, materials.jungleSnagMat]) {
+    bindMaterialMaps(mat, {
+      map: textures.barkMap,
+      aoMap: barkOrmh,
+      roughnessMap: barkOrmh,
+      heightMap: barkOrmh,
+    });
+  }
+  for (const mat of [materials.woodPlankMat, materials.thatchRoofMat]) {
+    bindMaterialMaps(mat, { map: textures.barkMap, aoMap: barkOrmh });
+  }
+  for (const mat of [materials.boaArmorMat, materials.boaSaddleMat]) {
+    bindMaterialMaps(mat, {
+      map: textures.boaScaleMap,
+      normalMap: textures.boaScaleNormalMap,
+      aoMap: boaOrmh,
+      roughnessMap: boaOrmh,
+      heightMap: boaOrmh,
+    });
+  }
+  return true;
 }
