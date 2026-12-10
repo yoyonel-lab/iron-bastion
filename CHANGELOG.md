@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.13.2] - 2026-12-10
+
+### Refactoring
+
+- **runtime,api**: ISO 100% functional compaction (-34.4% App Runtime LOC) (#74) (`c989e2a`)
 ## [0.13.1] - 2026-12-10
 
 ### Performance
