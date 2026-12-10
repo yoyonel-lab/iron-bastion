@@ -2,6 +2,11 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.14.0] - 2026-12-10
+
+### Features
+
+- **replays**: hybrid pagehide keepalive upload, 20s crash WAL & atomic INTERRUPTED server upgrade (#75) (`c0b797a`)
 ## [0.13.3] - 2026-12-10
 
 ### Bug Fixes
