@@ -2,6 +2,12 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.13.3] - 2026-12-10
+
+### Bug Fixes
+
+- **ci**: rename HOST to RPI4_HOST in rpi4:sync-poller task (`cd10fc8`)
+- **ci,cd**: lock Ruff target-version to py39 for RPi4 poller and add atomic rpi4:sync-poller task (#72) (`e361491`)
 ## [0.13.2] - 2026-12-10
 
 ### Refactoring
