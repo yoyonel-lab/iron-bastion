@@ -74,10 +74,14 @@ function buildConductorTrack(score) {
 
 function pickMidiChannel(kind, melodicCursor) {
   if (PERCUSSION_KINDS.has(kind)) return { ch: 9, nextCursor: melodicCursor };
-  let ch = melodicCursor;
-  if (ch === 9) ch = 10;
-  const next = ch + 1 === 9 ? 10 : (ch + 1) % 16;
-  return { ch: ch % 16, nextCursor: next };
+  const ch = melodicCursor === 9 ? 10 : melodicCursor;
+  if (ch > 15) {
+    throw new RangeError(
+      `SMF melodic track limit exceeded (max 15 melodic channels, got cursor ${melodicCursor})`
+    );
+  }
+  const next = ch + 1 === 9 ? 10 : ch + 1;
+  return { ch, nextCursor: next };
 }
 
 function collectTrackNoteMessages(events, ch) {

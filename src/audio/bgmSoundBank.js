@@ -68,7 +68,10 @@ function stepImaNibble(nib, predictor, stepIdx) {
 export function decodeImaAdpcm(bytes, offset, numSamples) {
   const out = new Float32Array(numSamples);
   if (numSamples <= 0) return out;
-  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, Math.min(4, bytes.byteLength - offset));
+  if (offset < 0 || offset + 4 > bytes.byteLength) {
+    throw new RangeError('Truncated IMA-ADPCM header');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 4);
   let predictor = view.getInt16(0, true);
   let stepIdx = clamp(bytes[offset + 2], 0, 88);
   out[0] = predictor / 32768;
@@ -161,21 +164,25 @@ export function parseSoundBank(buffer) {
   return { version, zoneCount, bytes, zones, byKind };
 }
 
-/** Lazily decodes IMA-ADPCM for one zone and caches its WebAudio `AudioBuffer`. */
+/** Lazily decodes IMA-ADPCM for one zone and caches its WebAudio `AudioBuffer` per `AudioContext`. */
 export function getZoneAudioBuffer(bank, zone, ctx) {
-  if (zone.audioBuffer) return zone.audioBuffer;
+  if (zone.audioBuffer && zone.audioBufferCtx === ctx) return zone.audioBuffer;
   if (!ctx || typeof ctx.createBuffer !== 'function') return null;
   const pcm = decodeImaAdpcm(bank.bytes, zone.dataOffset, zone.numSamples);
   const buf = ctx.createBuffer(1, zone.numSamples, zone.sampleRate);
   buf.getChannelData(0).set(pcm);
   zone.audioBuffer = buf;
+  zone.audioBufferCtx = ctx;
   return buf;
 }
 
 /** Clears cached WebAudio `AudioBuffer` handles when `AudioContext` is rebuilt or disposed. */
 export function resetSoundBankBuffers(bank) {
   if (!bank?.zones) return;
-  for (const z of bank.zones) z.audioBuffer = null;
+  for (const z of bank.zones) {
+    z.audioBuffer = null;
+    z.audioBufferCtx = null;
+  }
 }
 
 /**

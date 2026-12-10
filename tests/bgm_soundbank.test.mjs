@@ -152,9 +152,32 @@ test('SoundEngine ORCHESTRAL sampler schedules looped/oneshot zones, retries on 
   assert.equal(audio.getBgmSynthMode(), 'ORCHESTRAL');
   assert.equal(sfx.phase1State.trackMix[0].formantNode.gain.value, 0);
 
+  // resetBgm() on the SAME AudioContext preserves warm AudioBuffer cache (no re-decoding)
+  const warmBuf = getZoneAudioBuffer(sfx._soundBank, tpZone, sfx.ctx);
+  assert.ok(warmBuf);
+  sfx.resetBgm();
+  assert.equal(tpZone.audioBuffer, warmBuf);
+
+  // Switching to a different AudioContext transparently rebuilds the cached AudioBuffer
+  const otherCtx = {
+    createBuffer: (ch, len, sr) => ({
+      numberOfChannels: ch,
+      length: len,
+      sampleRate: sr,
+      getChannelData: () => new Float32Array(len),
+    }),
+  };
+  const rebuiltBuf = getZoneAudioBuffer(sfx._soundBank, tpZone, otherCtx);
+  assert.ok(rebuiltBuf && rebuiltBuf !== warmBuf);
+
+  // decodeImaAdpcm guards against out-of-bounds / truncated headers
+  assert.throws(() => decodeImaAdpcm(new Uint8Array(2), 0, 10), /Truncated IMA-ADPCM/);
+  assert.throws(() => decodeImaAdpcm(new Uint8Array(8), -1, 10), /Truncated IMA-ADPCM/);
+
   // Resetting buffers on context teardown clears cached AudioBuffers cleanly
   resetSoundBankBuffers(sfx._soundBank);
   assert.equal(tpZone.audioBuffer, null);
+  assert.equal(tpZone.audioBufferCtx, null);
   assert.equal(getZoneAudioBuffer(sfx._soundBank, tpZone, null), null);
 
   audio.dispose();

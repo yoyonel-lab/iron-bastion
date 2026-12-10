@@ -161,6 +161,17 @@ test('parseMidiScore rejects malformed, truncated, or unsupported MIDI buffers s
       ),
     /Truncated MIDI track/
   );
+  // Encoder rejects >15 melodic tracks instead of wrapping MIDI channels silently
+  const tracks16 = Array.from({ length: 16 }, (_, idx) => ({
+    name: `Melodic ${idx}`,
+    kind: 'strings',
+    pan: 0,
+    events: [[0, 60 + idx, 10, 80]],
+  }));
+  assert.throws(
+    () => encodeMidiScore({ ppq: 120, bpm: 120, totalTicks: 120, tracks: tracks16 }),
+    /melodic track limit exceeded/
+  );
 });
 
 test('bgmRegistry loads MIDI via Node fs, bootPrefetch promise, and validates unknown keys', async () => {

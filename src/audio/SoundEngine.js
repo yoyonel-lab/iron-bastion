@@ -372,7 +372,6 @@ export class SoundEngine {
     this._silentSeek = false;
     this._bgmResyncPending = false;
     this.bgmResyncCount = 0;
-    if (this._soundBank) resetSoundBankBuffers(this._soundBank);
     this._connectedScoreState = null;
     this._graphPreset = null;
     this._voiceMeta = [];
@@ -457,9 +456,7 @@ export class SoundEngine {
     };
     this._scorePromises = { phase1: null, boss1: null, level2: null, boss2: null, level3: null, boss3: null };
     this._boss1ScorePromise = null;
-    this._boss1ScoreLoaded = false;
     this._level2ScoresPromise = null;
-    this._level2ScoresLoaded = false;
     this.bgmTracks = this.phase1State.trackMix;
     this.lastLowShieldAt = -10;
     this.lastEnemyShotAt = -10;
@@ -1268,7 +1265,6 @@ export class SoundEngine {
     this.flushBgmVoices({ keepMuted: this._fastForwardMuted || this._silentSeek, fadeSec: 0 });
     if (this._connectedScoreState) {
       this._setScoreBusConnected(this._connectedScoreState, false);
-      if (this._soundBank) resetSoundBankBuffers(this._soundBank);
       this._connectedScoreState = null;
     }
     this.activeBgmBoss = null;
@@ -3556,6 +3552,14 @@ export class SoundEngine {
     return this.ensureScore('phase1');
   }
 
+  get _boss1ScoreLoaded() {
+    return Boolean(this._scoreLoaded?.boss1);
+  }
+
+  get _level2ScoresLoaded() {
+    return Boolean(this._scoreLoaded?.level2 && this._scoreLoaded?.boss2);
+  }
+
   /** Lazily loads Sector 1 Boss BGM score (`assets/bgm/boss1.mid`) off the critical boot path. */
   ensureBoss1Score() {
     if (this._boss1ScoreLoaded) return Promise.resolve(true);
@@ -3563,7 +3567,6 @@ export class SoundEngine {
       this._boss1ScorePromise = this._loadBoss1Module()
         .then((score) => {
           this._hydrateScoreState(this.bossState, score);
-          this._boss1ScoreLoaded = true;
           this._scoreLoaded.boss1 = true;
           return true;
         })
@@ -3583,7 +3586,6 @@ export class SoundEngine {
         .then(({ LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE }) => {
           this._hydrateScoreState(this.level2State, LEVEL2_BGM_SCORE);
           this._hydrateScoreState(this.boss2State, BOSS2_BGM_SCORE);
-          this._level2ScoresLoaded = true;
           this._scoreLoaded.level2 = true;
           this._scoreLoaded.boss2 = true;
           return true;
