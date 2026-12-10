@@ -113,13 +113,19 @@ test('AudioEngine lazy-loads SoundEngine, syncs pending state, and routes all SI
   audio.restoreBgmLogicalSnapshot(snap, 0);
   audio.getBgmState();
 
-  // Loader failure gracefully returns null/false without throwing
+  // Loader failure gracefully returns null/false without poisoning future retries
+  let loadAttempts = 0;
   const broken = createAudioEngine({ ...defaultSettings, bgmOrchestral: false }, null, {
-    loadSoundEngine: () => Promise.reject(new Error('offline')),
+    loadSoundEngine: () => {
+      loadAttempts++;
+      if (loadAttempts === 1) return Promise.reject(new Error('offline'));
+      return import('../src/audio/SoundEngine.js');
+    },
   });
   assert.equal(await broken.ensureLoaded(), null);
-  assert.equal(await broken.ensurePhase1Score(), false);
-  assert.equal(await broken.ensureSoundBank(), false);
+  assert.equal(loadAttempts, 1);
+  assert.ok(await broken.ensureLoaded());
+  assert.equal(loadAttempts, 2);
 });
 
 test('GraphicEngine enableMeshShadows and createGraphicEngine initialize cleanly with mock WebGLRenderer', () => {

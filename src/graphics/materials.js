@@ -1027,16 +1027,22 @@ export function createMaterialLibrary(textures = createNullTextures(), reliefSca
   };
 }
 
-function bindMaterialMaps(
-  mat,
-  { map = null, normalMap = null, aoMap = null, roughnessMap = null, heightMap = null }
-) {
+const MATERIAL_MAP_SLOTS = ['map', 'normalMap', 'aoMap', 'roughnessMap'];
+
+function bindMaterialMaps(mat, maps) {
   if (!mat) return;
-  if (map) mat.map = map;
-  if (normalMap) mat.normalMap = normalMap;
-  if (aoMap) mat.aoMap = aoMap;
-  if (roughnessMap) mat.roughnessMap = roughnessMap;
-  if (heightMap && mat.userData?.reliefHeightUniform) mat.userData.reliefHeightUniform.value = heightMap;
+  let defineChanged = false;
+  for (let i = 0; i < MATERIAL_MAP_SLOTS.length; i++) {
+    const slot = MATERIAL_MAP_SLOTS[i];
+    const tex = maps[slot];
+    if (!tex) continue;
+    if (!mat[slot]) defineChanged = true;
+    mat[slot] = tex;
+  }
+  if (maps.heightMap && mat.userData?.reliefHeightUniform) {
+    mat.userData.reliefHeightUniform.value = maps.heightMap;
+  }
+  if (defineChanged) mat.needsUpdate = true;
 }
 
 /** Rebinds hydrated Sector 3 procedural textures onto S3 & Boss 3 materials with zero shader recompile. */

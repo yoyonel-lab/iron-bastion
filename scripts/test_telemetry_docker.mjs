@@ -268,8 +268,12 @@ async function assertHtaccessPrecompressedNegotiation(baseUrl, docRoot) {
     { rel: manifest.entries.mainJs, ct: /application\/javascript/i },
   ];
   for (const { rel, ct } of targets) {
-    const brSize = fs.statSync(path.join(docRoot, `${rel}.br`)).size;
-    const gzSize = fs.statSync(path.join(docRoot, `${rel}.gz`)).size;
+    const brPath = path.join(docRoot, `${rel}.br`);
+    const gzPath = path.join(docRoot, `${rel}.gz`);
+    assert.ok(fs.existsSync(brPath), `Missing pre-compressed Brotli asset: ${brPath}`);
+    assert.ok(fs.existsSync(gzPath), `Missing pre-compressed Gzip asset: ${gzPath}`);
+    const brSize = fs.statSync(brPath).size;
+    const gzSize = fs.statSync(gzPath).size;
     const brRes = await fetch(`${baseUrl}/${rel}`, { headers: { 'Accept-Encoding': 'br, gzip' } });
     assert.equal(brRes.status, 200, `Expected 200 (br) for /${rel}`);
     assert.equal(brRes.headers.get('content-encoding'), 'br', `Expected pre-compressed br for /${rel}`);

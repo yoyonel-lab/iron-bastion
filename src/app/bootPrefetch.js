@@ -11,7 +11,7 @@ export const BOOT_PREFETCH_SPEC = Object.freeze({
   campaignReplayUrl: 'replays/campaign.ibr2',
   cloudPanoUrl: 'assets/clouds/sky-clouds-pano.webp',
   cloudPanoLiteUrl: 'assets/clouds/sky-clouds-pano-lite.webp',
-  settingsStorageKey: 'iron_bastion_settings_v1',
+  settingsStorageKey: 'iron_bastion_v6_settings',
   googleFontsUrl:
     'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap',
 });
@@ -31,7 +31,7 @@ function readSavedCloudPanoUrl(win) {
     if (modeUrl !== null) return modeUrl;
     const preset = String(parsed?.preset || '').toUpperCase();
     if (!preset) return null;
-    return preset === 'MOBILE' || preset === 'PERFORMANCE'
+    return preset === 'MOBILE' || preset === 'PERFORMANCE' || preset === 'PERF'
       ? BOOT_PREFETCH_SPEC.cloudPanoLiteUrl
       : BOOT_PREFETCH_SPEC.cloudPanoUrl;
   } catch {

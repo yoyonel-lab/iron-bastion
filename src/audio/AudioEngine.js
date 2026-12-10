@@ -57,7 +57,10 @@ export function createAudioEngine(
           }
           return activeSound;
         })
-        .catch(() => null);
+        .catch(() => {
+          loadPromise = null;
+          return null;
+        });
     }
     return loadPromise;
   }

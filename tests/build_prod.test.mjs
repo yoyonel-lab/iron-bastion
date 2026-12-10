@@ -19,6 +19,7 @@ import {
 import { buildProd } from '../scripts/build_prod.mjs';
 import { auditBootBudgets } from '../scripts/check_boot_budgets.mjs';
 import { BOOT_PREFETCH_SPEC, prefetchBootAssets, resolvePrefetchCloudPanoUrl } from '../src/app/bootPrefetch.js';
+import { STORAGE_KEY } from '../src/core/settings.js';
 
 describe('build_prod_helpers', () => {
   it('computes deterministic short SHA-256 content hashes', () => {
@@ -346,6 +347,11 @@ describe('buildProd end-to-end', () => {
   });
 
   it('resolvePrefetchCloudPanoUrl honors URL override, saved settings, and coarse pointer', () => {
+    assert.equal(
+      BOOT_PREFETCH_SPEC.settingsStorageKey,
+      STORAGE_KEY,
+      'BOOT_PREFETCH_SPEC.settingsStorageKey must match src/core/settings.js STORAGE_KEY'
+    );
     assert.equal(resolvePrefetchCloudPanoUrl(null), BOOT_PREFETCH_SPEC.cloudPanoUrl);
     assert.equal(resolvePrefetchCloudPanoUrl({ location: { search: '?cloudMode=0' } }), '');
     assert.equal(
