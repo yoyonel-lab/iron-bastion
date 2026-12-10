@@ -28,24 +28,18 @@ const ENTITY_HITBOXES_PATH = path.join(ROOT, 'src/physics/entityHitboxes.js');
 const GEOMETRY_PATH = path.join(ROOT, 'src/physics/geometry.js');
 const CHECK_ONLY = process.argv.includes('--check');
 
+const OB_CLASS_ALIAS = {
+  heavy_structure: 'OC.HEAVY_STRUCTURE',
+  rock_terrain: 'OC.ROCK_TERRAIN',
+  timber_structure: 'OC.TIMBER_STRUCTURE',
+  floating_vessel: 'OC.FLOATING_VESSEL',
+  foliage_canopy: 'OC.FOLIAGE_CANOPY',
+};
+
 function formatPartSpec(p) {
-  return [
-    '  Object.freeze({',
-    `    id: '${p.id}',`,
-    `    group: '${p.group}',`,
-    `    critical: ${p.critical},`,
-    `    damageScale: ${p.damageScale},`,
-    `    cx: ${p.cx},`,
-    `    cy: ${p.cy},`,
-    `    cz: ${p.cz},`,
-    `    hx: ${p.hx},`,
-    `    hy: ${p.hy},`,
-    `    hz: ${p.hz},`,
-    `    rx: ${p.rx},`,
-    `    ry: ${p.ry},`,
-    `    rz: ${p.rz},`,
-    '  }),',
-  ].join('\n');
+  const args = [`'${p.id}'`, `'${p.group}'`, p.critical, p.damageScale, p.cx, p.cy, p.cz, p.hx, p.hy, p.hz];
+  if (p.rx || p.ry || p.rz) args.push(p.rx, p.ry, p.rz);
+  return `  sp(${args.join(', ')}),`;
 }
 
 function formatPartsBlock(parts) {
@@ -53,16 +47,7 @@ function formatPartsBlock(parts) {
 }
 
 function formatBroadBlock(b) {
-  return [
-    'export const SHIP_HITBOX = Object.freeze({',
-    `  cx: ${b.cx},`,
-    `  cy: ${b.cy},`,
-    `  cz: ${b.cz},`,
-    `  hx: ${b.hx},`,
-    `  hy: ${b.hy},`,
-    `  hz: ${b.hz},`,
-    '});',
-  ].join('\n');
+  return `export const SHIP_HITBOX = Object.freeze({ cx: ${b.cx}, cy: ${b.cy}, cz: ${b.cz}, hx: ${b.hx}, hy: ${b.hy}, hz: ${b.hz} });`;
 }
 
 function formatSceneryBroadBlock(bp) {
@@ -74,7 +59,7 @@ function formatSceneryProfilesBlock(profiles) {
   const entries = Object.entries(profiles).map(([k, boxes]) => {
     const items = boxes.map(
       (b) =>
-        `    Object.freeze({ cx: ${b.cx}, cy: ${b.cy}, cz: ${b.cz}, hx: ${b.hx}, hy: ${b.hy}, hz: ${b.hz}, dmg: ${b.dmg}, obsClass: '${b.obsClass}' }),`
+        `    sb(${b.cx}, ${b.cy}, ${b.cz}, ${b.hx}, ${b.hy}, ${b.hz}, ${b.dmg}, ${OB_CLASS_ALIAS[b.obsClass] || `'${b.obsClass}'`}),`
     );
     return `  ${k}: Object.freeze([\n${items.join('\n')}\n  ]),`;
   });
@@ -82,73 +67,75 @@ function formatSceneryProfilesBlock(profiles) {
 }
 
 const ROLE_ENUM = {
-  weakpoint: 'HIT_ZONE_ROLE.WEAKPOINT',
-  body: 'HIT_ZONE_ROLE.BODY',
-  limb: 'HIT_ZONE_ROLE.LIMB',
-  armor: 'HIT_ZONE_ROLE.ARMOR',
+  weakpoint: 'R_W',
+  body: 'R_B',
+  limb: 'R_L',
+  armor: 'R_A',
 };
 
 function formatEnemyPartCall(p) {
-  const meta = {};
-  if (p.detachBit) meta.detachBit = p.detachBit;
-  if (p.spiderLeg) meta.spiderLeg = true;
-  if (p.wingSide) {
-    meta.wingSide = p.wingSide;
-    meta.pivotX = p.pivotX;
-    meta.pivotY = p.pivotY;
-    meta.pivotZ = p.pivotZ;
-  }
-  const hasMeta = Object.keys(meta).length > 0;
+  const hasWing = Boolean(p.wingSide);
+  const hasMeta = Boolean(p.detachBit || p.spiderLeg || hasWing);
   const hasRot = Boolean(p.rx || p.ry || p.rz);
-  const args = [`'${p.id}'`, ROLE_ENUM[p.role] || 'HIT_ZONE_ROLE.BODY', p.cx, p.cy, p.cz, p.hx, p.hy, p.hz];
-  if (hasRot || hasMeta) {
-    args.push(p.rx || 0, p.ry || 0, p.rz || 0);
-  }
-  if (hasMeta) {
-    const metaStr = Object.entries(meta)
-      .map(([mk, mv]) => `${mk}: ${mv}`)
-      .join(', ');
-    args.push(`{ ${metaStr} }`);
-  }
-  return `      defEnemyPart(${args.join(', ')}),`;
+  const args = [`'${p.id}'`, ROLE_ENUM[p.role] || 'R_B', p.cx, p.cy, p.cz, p.hx, p.hy, p.hz];
+  if (hasRot || hasMeta) args.push(p.rx || 0, p.ry || 0, p.rz || 0);
+  if (hasWing) args.push(`[${p.detachBit || 0}, 0, ${p.wingSide}, ${p.pivotX}, ${p.pivotY}, ${p.pivotZ}]`);
+  else if (p.spiderLeg) args.push(`[${p.detachBit || 0}, 1]`);
+  else if (p.detachBit) args.push(p.detachBit);
+  return `    dp(${args.join(', ')}),`;
 }
 
 function formatEnemyHitboxesBlock(profiles) {
   const entries = Object.entries(profiles).map(([k, prof]) => {
     const parts = prof.parts.map(formatEnemyPartCall).join('\n');
-    return [
-      `  ${k}: Object.freeze({`,
-      `    broadRadius: ${prof.broadRadius},`,
-      `    parts: Object.freeze([`,
-      parts,
-      `    ]),`,
-      `  }),`,
-    ].join('\n');
+    return `  ${k}: ep(${prof.broadRadius}, [\n${parts}\n  ]),`;
   });
   return `export const ENEMY_HITBOXES = Object.freeze({\n${entries.join('\n')}\n});`;
 }
 
-function formatFrozenValue(val, indent = '  ') {
-  if (val === null || typeof val !== 'object') return JSON.stringify(val);
-  const nextIndent = `${indent}  `;
-  if (Array.isArray(val)) {
-    if (val.length === 0) return 'Object.freeze([])';
-    const items = val.map((v) => `${nextIndent}${formatFrozenValue(v, nextIndent)},`);
-    return `Object.freeze([\n${items.join('\n')}\n${indent}])`;
+function formatBossBox(b) {
+  const args = [b.lx, b.ly, b.lz, b.hx, b.hy, b.hz];
+  if (b.rotZ) args.push(b.rotZ);
+  return `bb(${args.join(', ')})`;
+}
+
+function formatBossBoxList(list) {
+  if (!list.length) return 'Object.freeze([])';
+  const first = formatBossBox(list[0]);
+  if (list.length > 1 && list.every((b) => formatBossBox(b) === first)) {
+    return `rep(${list.length}, ${first})`;
   }
-  const entries = Object.entries(val);
-  if (entries.length === 0) return 'Object.freeze({})';
-  const inline = entries.every(([, v]) => v === null || typeof v !== 'object');
-  if (inline) {
-    const props = entries.map(([k, v]) => `${k}: ${typeof v === 'string' ? `'${v}'` : JSON.stringify(v)}`);
-    return `Object.freeze({ ${props.join(', ')} })`;
-  }
-  const props = entries.map(([k, v]) => `${nextIndent}${k}: ${formatFrozenValue(v, nextIndent)},`);
-  return `Object.freeze({\n${props.join('\n')}\n${indent}})`;
+  return `Object.freeze([\n${list.map((b) => `      ${formatBossBox(b)},`).join('\n')}\n    ])`;
+}
+
+function formatBossArmorList(list) {
+  if (!list.length) return 'Object.freeze([])';
+  const rows = list.map((a) => {
+    const args = [`'${a.nodeKey}'`, `'${a.id}'`, a.lx, a.ly, a.lz, a.hx, a.hy, a.hz];
+    if (a.rotZ) args.push(a.rotZ);
+    return `      ba(${args.join(', ')}),`;
+  });
+  return `Object.freeze([\n${rows.join('\n')}\n    ])`;
 }
 
 function formatBossAutoHitboxesBlock(bossMap) {
-  return `export const BOSS_AUTO_HITBOXES = ${formatFrozenValue(bossMap, '')};`;
+  const entries = Object.entries(bossMap).map(([k, b]) => {
+    const boa = b.boaParts
+      ? `Object.freeze({\n      skull: ${formatBossBox(b.boaParts.skull)},\n      upperJaw: ${formatBossBox(b.boaParts.upperJaw)},\n      lowerJaw: ${formatBossBox(b.boaParts.lowerJaw)},\n      spineProto: ${formatBossBox(b.boaParts.spineProto)},\n    })`
+      : 'null';
+    return [
+      `  ${k}: Object.freeze({`,
+      `    shieldGens: ${formatBossBoxList(b.shieldGens)},`,
+      `    barbettes: ${formatBossBoxList(b.barbettes)},`,
+      `    core: ${formatBossBox(b.core)},`,
+      `    shutterL: ${formatBossBox(b.shutterL)},`,
+      `    shutterR: ${formatBossBox(b.shutterR)},`,
+      `    armor: ${formatBossArmorList(b.armor)},`,
+      `    boaParts: ${boa},`,
+      `  }),`,
+    ].join('\n');
+  });
+  return `export const BOSS_AUTO_HITBOXES = Object.freeze({\n${entries.join('\n')}\n});`;
 }
 
 function computeAllBossAutoHitboxes() {
@@ -179,13 +166,13 @@ let entitySrc = fs.readFileSync(ENTITY_HITBOXES_PATH, 'utf8');
 const origEntitySrc = entitySrc;
 entitySrc = replaceBlock(
   entitySrc,
-  /export const SHIP_HITBOX_PARTS = Object\.freeze\(\[[\s\S]*?\]\);/,
+  /export const SHIP_HITBOX_PARTS = Object\.freeze\(\[[\s\S]*?\n\]\);/,
   formatPartsBlock(arwingParts),
   'SHIP_HITBOX_PARTS'
 );
 entitySrc = replaceBlock(
   entitySrc,
-  /export const SCENERY_BROADPHASE = Object\.freeze\(\{[\s\S]*?\}\);/,
+  /export const SCENERY_BROADPHASE = Object\.freeze\(\{[\s\S]*?\n\}\);/,
   formatSceneryBroadBlock(sceneryRes.broadphase),
   'SCENERY_BROADPHASE'
 );

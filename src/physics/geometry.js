@@ -52,14 +52,7 @@ export {
  * `createArwingRig()` scaled by `0.68`, excluding thruster exhaust plumes,
  * wingtip contrails, and targeting reticles).
  */
-export const SHIP_HITBOX = Object.freeze({
-  cx: 0,
-  cy: 0.51,
-  cz: -0.74,
-  hx: 2.75,
-  hy: 0.9,
-  hz: 3.37,
-});
+export const SHIP_HITBOX = Object.freeze({ cx: 0, cy: 0.51, cz: -0.74, hx: 2.75, hy: 0.9, hz: 3.37 });
 
 /** Normalized live combat & trigger hitbox constants used across PhysicsEngine (SSOT). */
 export const COMBAT_HITBOX = Object.freeze({
