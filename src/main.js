@@ -12,6 +12,7 @@ import { createTickInputQueue } from './core/tickInputQueue.js';
 import {
   MIN_INTERRUPTED_UPLOAD_TICKS,
   PERIODIC_CHECKPOINT_INTERVAL_TICKS,
+  createPeriodicCheckpointTracker,
   decompressReplayBinary,
   hasSavedLocalReplay,
   parseCloudReplayParam,
@@ -559,13 +560,15 @@ function applyUrlGraphicOverrides(urlParams, settings, gfx) {
   if (aaDbg) gfx.setAaDebugMode(aaDbg);
 }
 
-function checkpointActiveRun(b, { keepalive = false, schedule = false } = {}) {
+function checkpointActiveRun(b, { keepalive = false, schedule = false, asyncGzip = false } = {}) {
   const { isActiveLiveRun, replayCloud, refs } = b;
   if (!isActiveLiveRun()) return;
   const snap = refs.replayRecorder?.snapshotRecordingCopy?.();
   if (!snap || snap.totalTicks < MIN_INTERRUPTED_UPLOAD_TICKS) return;
   snap.meta = { ...(snap.meta || {}), endFsm: 'INTERRUPTED' };
   if (schedule) replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
+  else if (asyncGzip)
+    replayCloud.checkpointAsync({ recording: snap, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS }).catch(() => {});
   else replayCloud.enqueueSync({ recording: snap, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS, keepalive });
 }
 
@@ -793,13 +796,10 @@ function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
 function wireReplaysAndLoop(b, rawStartMission) {
   const { state, kin, keys, gfx, world, sim, settings, audio, sessionFsm, outboxConsumer, refs } = b;
   const { endScreen, sectorBanner, comms, tickInputQueue } = b;
-  let lastCpTicks = 0;
+  const cpTracker = createPeriodicCheckpointTracker(PERIODIC_CHECKPOINT_INTERVAL_TICKS);
   const maybePeriodicCheckpoint = () => {
     const t = refs.replayRecorder?.getRecordedTicks?.() || 0;
-    if (t < lastCpTicks) lastCpTicks = 0;
-    if (t - lastCpTicks < PERIODIC_CHECKPOINT_INTERVAL_TICKS) return;
-    lastCpTicks = t;
-    checkpointActiveRun(b, { keepalive: false });
+    if (cpTracker.shouldCheckpoint(t)) checkpointActiveRun(b, { asyncGzip: true });
   };
   const loopCfg = { state, kin, ...world, ...gfx, sim, hud: refs.hud, settings };
   Object.assign(loopCfg, {

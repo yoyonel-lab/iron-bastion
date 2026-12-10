@@ -29,7 +29,7 @@ stateDiagram-v2
     RECORDING --> DISCARDED : quit / abort [totalTicks < seuil]
     RECORDING --> SNAPSHOT_LOCAL : VICTORY | GAME_OVER | ABORT | RETRY
     RECORDING --> WAL_QUEUED : visibilitychange(hidden)\n[totalTicks ≥ seuil, outcome=INTERRUPTED]
-    RECORDING --> UPLOADING_KEEPALIVE : pagehide [totalTicks ≥ seuil]\n(WAL synchrone + fetch keepalive si ≤ 60 KiB)
+    RECORDING --> UPLOADING_KEEPALIVE : pagehide [totalTicks ≥ seuil]\n(WAL synchrone + fetch keepalive si ≤ 56 KiB)
 
     WAL_QUEUED --> RECORDING : retour onglet (visible)\n[run toujours vivant, flush différé]
     WAL_QUEUED --> UPLOADING_FETCH : boot suivant (+3.4s) | online\n[run_id ≠ activeRunId]
@@ -39,7 +39,7 @@ stateDiagram-v2
 
     WAL_QUEUED --> UPLOADING_FETCH : uploadNow() / flushOutbox() [gzip + POST]
     UPLOADING_KEEPALIVE --> SERVER_PARTIAL : 201/200 (ou onglet fermé → confirmé au prochain boot)
-    UPLOADING_KEEPALIVE --> WAL_QUEUED : > 60 KiB | offline | échec avant mort onglet
+    UPLOADING_KEEPALIVE --> WAL_QUEUED : > 56 KiB | offline | échec avant mort onglet
 
     UPLOADING_FETCH --> SERVER_TERMINAL : 201/200 [VICTORY | GAME_OVER | ABORT]
     UPLOADING_FETCH --> SERVER_PARTIAL : 201/200 [INTERRUPTED]
@@ -72,16 +72,16 @@ stateDiagram-v2
 | ID | Scénario | Événement réel | Actuel (`v0.13.2`, prouvé en prod) | Cible (Hybride) |
 | :--- | :--- | :--- | :--- | :--- |
 | **B1** | Quit brutal très court (`< seuil`) | `pagehide` / fermeture onglet | **Jeté** (`< 600` ticks / `10 s`) : `0` POST, `0` outbox | **Jeté** sous le seuil validé (Arbitrage #1 : `3 s` ou `5 s` vs `10 s`), évite le bruit micro-sessions |
-| **B2** | Quit brutal `≥ seuil`, **joueur ne revient jamais** | `pagehide` / fermeture onglet / navigation ailleurs | **PERDU côté serveur** : écrit en `localStorage` uniquement, `0` POST → invisible au dashboard | **Reçu immédiatement** : écrit WAL synchrone **+** `fetch(..., { keepalive: true })` (si `≤ 60 KiB`, ~`120 s` de vol brut) → `HTTP 201` sur o2switch dès fermeture onglet |
+| **B2** | Quit brutal `≥ seuil`, **joueur ne revient jamais** | `pagehide` / fermeture onglet / navigation ailleurs | **PERDU côté serveur** : écrit en `localStorage` uniquement, `0` POST → invisible au dashboard | **Reçu immédiatement** : écrit WAL synchrone **+** `fetch(..., { keepalive: true })` (si `≤ 56 KiB`, ~`115 s` de vol brut) → `HTTP 201` sur o2switch dès fermeture onglet *(caveat iOS Safari : voir C2)* |
 | **B3** | Quit brutal `≥ seuil`, **joueur rouvre le jeu plus tard** | `pagehide` puis nouveau boot | Envoyé uniquement à la réouverture (`+3.4 s`) → `201` | Déjà reçu via B2 (`keepalive`) ; au reboot, `flushOutbox()` rejoue si non acquitté → serveur répond `200` idempotent (`UNIQUE(run_id)`) et purge l'outbox (**0 doublon**) |
-| **B4** | Quit brutal juste après `VICTORY`/`GAME_OVER` (`< 120 ms` pendant `requestIdleCallback`/gzip) | `pagehide` pendant `scheduled` | `flushPendingSync()` écrit WAL synchrone, `0` POST → reporté au prochain boot | `flushPendingSync()` écrit WAL **+** tente `fetch({ keepalive: true })` si `≤ 60 KiB` → reçu immédiatement même en fermeture réflexe |
+| **B4** | Quit brutal juste après `VICTORY`/`GAME_OVER` (`< 120 ms` pendant `requestIdleCallback`/gzip) | `pagehide` pendant `scheduled` | `flushPendingSync()` écrit WAL synchrone, `0` POST → reporté au prochain boot | `flushPendingSync()` écrit WAL **+** tente `fetch({ keepalive: true })` si `≤ 56 KiB` → reçu immédiatement même en fermeture réflexe |
 
 ### C. Cycle Mobile & Arrière-Plan (3 scénarios)
 
 | ID | Scénario | Événement réel | Actuel (`v0.13.2`) | Cible (Hybride) |
 | :--- | :--- | :--- | :--- | :--- |
 | **C1** | Switch d'onglet / app en arrière-plan **puis reprise et fin `VICTORY`/`GAME_OVER`** | `visibilitychange(hidden)` → `visible` → fin de run | WAL `INTERRUPTED` différé par `getActiveRunId`, écrasé par `VICTORY` en fin de run (OK) | **Identique + blindé serveur** : `visibilitychange(hidden)` n'envoie PAS `keepalive` (écrit WAL seulement) ; même si un `INTERRUPTED` atteint le serveur, le serveur autorise l'**upgrade** `INTERRUPTED → VICTORY/GAME_OVER/ABORT` sur même `(run_id, player_hash)` |
-| **C2** | Switch d'onglet / app background mobile **puis OS Android/iOS tue l'onglet** | `visibilitychange(hidden)` → kill OS (parfois sans `pagehide`) | Sauvé en WAL lors du `hidden` → flushé au prochain boot uniquement | Sauvé en WAL sur `hidden` ; si `pagehide` fire avant kill → `keepalive` immédiat ; sinon flushé au prochain boot (**0 perte dès que le joueur revient**) |
+| **C2** | Switch d'onglet / app background mobile **puis OS Android/iOS tue l'onglet** *(inclut **iOS Safari** où la fermeture d'onglet n'émet souvent que `visibilitychange(hidden)` sans `pagehide`, et où le quota `keepalive` par page est restreint)* | `visibilitychange(hidden)` → kill OS (sans `pagehide`) | Sauvé en WAL lors du `hidden` → flushé au prochain boot uniquement | Sauvé en WAL sur `hidden` ; si `pagehide` fire avant kill → `keepalive` immédiat (`≤ 56 KiB`) ; sinon (dont iOS Safari) fallback WAL flushé au prochain boot (**0 perte dès que le joueur revient**) |
 | **C3** | Verrouillage écran smartphone en plein vol | `visibilitychange(hidden)` (+ `blur`) | Pause/annulation inputs (`CANCEL_INPUTS`), WAL écrit si `≥ 10 s` | Identique (WAL écrit si `≥ seuil`, reprise propre ou flush au prochain boot) |
 
 ### D. Crashs Durs & Matériel (3 scénarios)
@@ -90,7 +90,7 @@ stateDiagram-v2
 | :--- | :--- | :--- | :--- | :--- |
 | **D1** | Crash onglet / OOM GPU-RAM / `kill -9` navigateur | **Aucun événement JS** (`pagehide` ne fire pas) | **100 % PERDU** (sauf si le joueur avait mis en pause avant) | **Limite physique sans checkpoint** ; **avec checkpoint périodique** en vol (Arbitrage #3, ex. toutes les `15–30 s` en WAL `localStorage`), perte bornée à `≤ Δt` et flush auto au prochain boot |
 | **D2** | Reset PC / BSOD / coupure courant / batterie `0 %` | **Aucun événement JS** | **100 % PERDU** | Même règle que D1 : **0 réseau possible au moment du crash** (limite physique), récupération `≤ Δt` au redémarrage navigateur si checkpoint périodique activé |
-| **D3** | Reload forcé (`F5` / `Ctrl+R`) en plein vol | `pagehide` puis immédiat re-boot | WAL écrit → flushé `~3.4 s` après le reload | `keepalive` immédiat (si `≤ 60 KiB`) + WAL ; dédupliqué `200` idempotent au reboot |
+| **D3** | Reload forcé (`F5` / `Ctrl+R`) en plein vol | `pagehide` puis immédiat re-boot | WAL écrit → flushé `~3.4 s` après le reload | `keepalive` immédiat (si `≤ 56 KiB`) + WAL ; dédupliqué `200` idempotent au reboot |
 
 ### E. Défaillances Réseau & Serveur (4 scénarios)
 
@@ -105,9 +105,9 @@ stateDiagram-v2
 
 | ID | Scénario | Événement réel | Actuel (`v0.13.2`) | Cible (Hybride) |
 | :--- | :--- | :--- | :--- | :--- |
-| **F1** | Run long `> 60 KiB` brut sur `pagehide` (ex. `> ~2 min` de vol non compressé) | Plafond navigateur `64 KiB` pour `keepalive` / `sendBeacon` | WAL uniquement (jusqu'à `900 Ko` base64) | `keepalive` sauté proprement (`payload > 60 KiB` marge headers multipart) → fallback WAL `localStorage` → compressé gzip (`~18 KiB` / 4 min) et envoyé au boot suivant |
+| **F1** | Run long `> 56 KiB` brut sur `pagehide` (ex. `> ~115 s` de vol non compressé) | Plafond navigateur `64 KiB` pour `keepalive` / `sendBeacon` | WAL uniquement (jusqu'à `900 Ko` base64) | `keepalive` sauté proprement (`payload > 56 KiB` marge headers multipart) → fallback WAL `localStorage` → compressé gzip (`~18 KiB` / 4 min) et envoyé au boot suivant |
 | **F2** | `localStorage` plein (`QuotaExceededError`) ou bloqué | `setItem()` lève une exception | Éviction FIFO des plus vieilles entrées outbox ; si toujours impossible, `false` silencieux | Identique **+** sur `pagehide`, `keepalive` reste tenté directement depuis les bytes en RAM même si `localStorage` échoue |
-| **F3** | Navigation privée / effacement `localStorage` après fermeture | `localStorage` détruit à la fermeture de la fenêtre privée | **100 % PERDU** (WAL détruit avant le reboot) | **Sauvé côté serveur** dès `pagehide` via `keepalive` (`≤ 60 KiB`) avant destruction de la session privée |
+| **F3** | Navigation privée / effacement `localStorage` après fermeture | `localStorage` détruit à la fermeture de la fenêtre privée | **100 % PERDU** (WAL détruit avant le reboot) | **Sauvé côté serveur** dès `pagehide` via `keepalive` (`≤ 56 KiB`) avant destruction de la session privée |
 | **F4** | Double onglet ouvert sur la même origine | Deux instances partagent `ib_replay_outbox_v1` | Dédup serveur `UNIQUE(run_id)` + `inFlight` local par onglet | Identique : `UNIQUE(run_id)` + `player_hash` garantit zéro corruption ; au pire 1 `200` idempotent |
 
 ---
@@ -126,7 +126,7 @@ stateDiagram-v2
 3. **Budget main-thread zéro stutter** :
    - `snapshotRecordingCopy()` : `~0.03 ms` (TypedArray `.slice()`).
    - `encodeReplayBinary()` synchrone : `< 0.5 ms` pour `≤ 60 KiB`.
-   - Si checkpoint périodique activé (Arbitrage #3), déclenché uniquement à fréquence basse (`15–30 s`) hors phases critiques, ou borné en taille.
+   - Checkpoint périodique asynchrone **gzippé** (`checkpointAsync`, `CompressionStream('gzip')`) actif toutes les `20 s` (`1 200` ticks) sur toutes les phases de vol (y compris Boss) : couvre jusqu'à `2 h` de run sous la borne `512 KiB`, réduit les écritures `localStorage` de `~5–6×` et garde `0` allocation sur `1 199 / 1 200` ticks.
 
 ---
 

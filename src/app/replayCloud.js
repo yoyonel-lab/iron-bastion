@@ -216,6 +216,12 @@ export function createReplayCloudClient(cfg = {}) {
     }
   }
 
+  const bumpEntryAttempt = (id) =>
+    writeOutbox(
+      storage,
+      readOutbox(storage).map((it) => (it.runId === id ? { ...it, attempts: (it.attempts || 1) + 1 } : it))
+    );
+
   function sendKeepalive(entry, bytes) {
     if (!isApi() || nav?.onLine === false) return false;
     if (!hasBytes(bytes) || bytes.byteLength > KEEPALIVE_MAX_RAW_BYTES) return false;
@@ -226,11 +232,35 @@ export function createReplayCloudClient(cfg = {}) {
         credentials: 'same-origin',
         keepalive: true,
       });
-      if (typeof p?.then === 'function') p.then((res) => res?.ok && removeEntry(entry.runId)).catch(() => {});
+      if (typeof p?.then === 'function')
+        p.then((res) => (res?.ok ? removeEntry(entry.runId) : bumpEntryAttempt(entry.runId))).catch(() =>
+          bumpEntryAttempt(entry.runId)
+        );
       return true;
     } catch {
       return false;
     }
+  }
+
+  async function checkpointAsync({ recording = null, runId = null, minTicks = 1, bypassAutoCheck = false } = {}) {
+    if (!bypassAutoCheck && !isAuto()) return { ok: false, skipped: true, reason: 'disabled' };
+    if (!recording || (recording.totalTicks ?? 0) < Math.max(1, minTicks | 0))
+      return { ok: false, skipped: true, reason: 'too_short' };
+    const id = safeId(runId, recording);
+    let bytes;
+    try {
+      bytes = await compressReplayBinary(recording).catch(() => encodeReplayBinary(recording));
+    } catch {
+      return { ok: false, error: 'encode_failed' };
+    }
+    return enqueueSync({
+      recording,
+      compressedBytes: bytes,
+      runId: id,
+      minTicks,
+      bypassAutoCheck,
+      keepalive: false,
+    });
   }
 
   function enqueueSync({
@@ -480,6 +510,7 @@ export function createReplayCloudClient(cfg = {}) {
     isAutoUploadEnabled: isAuto,
     getSyncState: () => ({ ...lastSync, pending: readOutbox(storage).length }),
     enqueueSync,
+    checkpointAsync,
     flushPendingSync: (opts = {}) => {
       let n = 0;
       const keepalive = Boolean(opts?.keepalive);

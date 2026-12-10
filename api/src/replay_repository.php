@@ -194,12 +194,12 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
                     $params = [':id' => (string) $existing['id']];
                     foreach ($updFields as $k => $v) $params[':' . $k] = $v;
                     $upd->execute($params);
-                    $unlinkedOld = ($oldSha !== '' && $oldSha !== $sha256) ? ib_unlink_unreferenced_blobs($pdo, $dataDir, [$oldSha]) : 0;
+                    $staleBlobs = ($oldSha !== '' && $oldSha !== $sha256) ? [$oldSha] : [];
                     $updatedRow = array_merge($existing, $updFields);
-                    return ['ok' => true, 'status' => 200, 'created' => false, 'upgraded' => true, 'deduped_blob' => !$blob['createdBlob'], 'row' => $updatedRow, 'pruned' => ['deletedRows' => 0, 'unlinkedBlobs' => $unlinkedOld]];
+                    return ['ok' => true, 'status' => 200, 'created' => false, 'upgraded' => true, 'deduped_blob' => !$blob['createdBlob'], 'row' => $updatedRow, 'staleBlobs' => $staleBlobs, 'pruned' => ['deletedRows' => 0, 'unlinkedBlobs' => 0]];
                 }
-                if ($blob['createdBlob'] && $sha256 !== (string) ($existing['sha256'] ?? '')) ib_unlink_unreferenced_blobs($pdo, $dataDir, [$sha256]);
-                return ['ok' => true, 'status' => 200, 'created' => false, 'upgraded' => false, 'deduped_blob' => !$blob['createdBlob'], 'row' => $existing, 'pruned' => ['deletedRows' => 0, 'unlinkedBlobs' => 0]];
+                $staleBlobs = ($blob['createdBlob'] && $sha256 !== (string) ($existing['sha256'] ?? '')) ? [$sha256] : [];
+                return ['ok' => true, 'status' => 200, 'created' => false, 'upgraded' => false, 'deduped_blob' => !$blob['createdBlob'], 'row' => $existing, 'staleBlobs' => $staleBlobs, 'pruned' => ['deletedRows' => 0, 'unlinkedBlobs' => 0]];
             }
             $row = [
                 'id' => bin2hex(random_bytes(12)), 'run_id' => $runId, 'session_id' => (string) $uploadFields['session_id'],
@@ -224,6 +224,10 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
     } catch (Throwable $e) {
         if ($blob['createdBlob']) ib_unlink_unreferenced_blobs($pdo, $dataDir, [$sha256]);
         throw $e;
+    }
+    if (!empty($result['staleBlobs'])) {
+        $unlinked = ib_unlink_unreferenced_blobs($pdo, $dataDir, $result['staleBlobs']);
+        if (isset($result['pruned']['unlinkedBlobs'])) $result['pruned']['unlinkedBlobs'] += $unlinked;
     }
     if (!empty($result['pruned']['deletedRows'])) $pdo->exec('PRAGMA incremental_vacuum(100);');
     return $result;

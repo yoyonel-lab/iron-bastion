@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import {
   IBR2_MAX_CLOUD_UPLOAD_BYTES,
   LIVE_FLAG,
+  PERIODIC_CHECKPOINT_INTERVAL_TICKS,
   SIM_COMPAT_VERSION,
   checkSimVersionCompat,
   compressReplayBinary,
+  createPeriodicCheckpointTracker,
   encodeReplayBinary,
   parseCloudReplayParam,
 } from '../src/core/replayFormat.js';
@@ -1861,7 +1863,7 @@ test('replayCloud hybrid pagehide keepalive (<=56KiB, >56KiB fallback, offline, 
   await Promise.resolve();
   assert.equal(client.listPendingOutbox().length, 0, '201 keepalive response must clear WAL entry');
 
-  // 2. keepalive returns 503 -> entry stays in WAL for next-boot flush
+  // 2. keepalive returns 503 -> entry stays in WAL AND attempts is incremented (1 -> 2)
   kaShouldOk = false;
   const r2 = client.enqueueSync({
     recording: recSmall,
@@ -1873,6 +1875,8 @@ test('replayCloud hybrid pagehide keepalive (<=56KiB, >56KiB fallback, offline, 
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(client.listPendingOutbox().length, 1, 'Failed keepalive must preserve WAL entry');
+  const rawAfterFail = JSON.parse(storage.getItem(REPLAY_OUTBOX_STORAGE_KEY));
+  assert.equal(rawAfterFail[0].attempts, 2, 'Failed keepalive must increment WAL attempts count');
   client.removePendingOutbox('run_ka_retry_02');
   kaShouldOk = true;
 
@@ -1954,4 +1958,41 @@ test('replayCloud hybrid pagehide keepalive (<=56KiB, >56KiB fallback, offline, 
   assert.equal(rQuota.ok, true);
   assert.equal(quotaKaCount, 1);
   quotaClient.dispose();
+
+  // 8. Periodic 20s checkpoint tracker (triggers at 1200, 2400; resets on new run & explicit reset)
+  assert.equal(PERIODIC_CHECKPOINT_INTERVAL_TICKS, 1200);
+  const cp = createPeriodicCheckpointTracker(PERIODIC_CHECKPOINT_INTERVAL_TICKS);
+  assert.equal(cp.shouldCheckpoint(0), false);
+  assert.equal(cp.shouldCheckpoint(1199), false);
+  assert.equal(cp.shouldCheckpoint(1200), true);
+  assert.equal(cp.shouldCheckpoint(1201), false);
+  assert.equal(cp.shouldCheckpoint(2400), true);
+  // New run resets tick count below lastCpTicks
+  assert.equal(cp.shouldCheckpoint(10), false);
+  assert.equal(cp.shouldCheckpoint(1200), true);
+  cp.reset();
+  assert.equal(cp.shouldCheckpoint(1200), true);
+
+  // 9. checkpointAsync compresses periodic WAL via gzip (covers >18min runs under 512 KiB limit)
+  const longRec = makeFakeRecording({ ticks: 3600 });
+  longRec.meta.endFsm = 'INTERRUPTED';
+  const cpAsyncRes = await client.checkpointAsync({
+    recording: longRec,
+    runId: 'run_cp_gzip_09',
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+  });
+  assert.equal(cpAsyncRes.ok, true);
+  assert.equal(cpAsyncRes.queued, true);
+  assert.equal(cpAsyncRes.keepaliveSent, false);
+  const cpBytes = client.readPendingOutboxBytes('run_cp_gzip_09');
+  assert.ok(
+    cpBytes && cpBytes[0] === 0x1f && cpBytes[1] === 0x8b,
+    'checkpointAsync must store gzipped IBR2 in WAL'
+  );
+  assert.ok(cpBytes.byteLength < 3600 * 8, 'gzipped WAL checkpoint must be much smaller than raw');
+  assert.equal(
+    (await client.checkpointAsync({ recording: makeFakeRecording({ ticks: 10 }), minTicks: 300 })).reason,
+    'too_short'
+  );
+  client.removePendingOutbox('run_cp_gzip_09');
 });

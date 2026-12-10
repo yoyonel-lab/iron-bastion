@@ -83,6 +83,23 @@ export function hasSavedLocalReplay(storage = globalThis.localStorage) {
   }
 }
 
+export function createPeriodicCheckpointTracker(intervalTicks = PERIODIC_CHECKPOINT_INTERVAL_TICKS) {
+  const step = Math.max(1, intervalTicks | 0);
+  let lastCpTicks = 0;
+  return {
+    shouldCheckpoint(recordedTicks) {
+      const t = recordedTicks | 0;
+      if (t < lastCpTicks) lastCpTicks = 0;
+      if (t - lastCpTicks < step) return false;
+      lastCpTicks = t;
+      return true;
+    },
+    reset() {
+      lastCpTicks = 0;
+    },
+  };
+}
+
 export function computeCrc32(bytes, start = 0, end = bytes.length) {
   let crc = 0xffffffff;
   for (let i = start; i < end; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
