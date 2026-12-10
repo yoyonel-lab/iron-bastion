@@ -18,7 +18,7 @@ import { collectStaticBootModules, extractExistingPreloads } from './sync_module
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const BOOT_BUDGETS = Object.freeze({
-  mainChunkMaxKB: 950,
+  mainChunkMaxKB: 900,
   vendorThreeMaxKB: 640,
   soundEngineMaxKB: 115,
   bgmSoundBankBrotliMaxKB: 250,
@@ -34,6 +34,14 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/graphics/analysisOverlay.js',
     'src/graphics/vramAudit.js',
     'src/ui/replayBar.js',
+    'src/audio/SoundEngine.js',
+    'src/app/debugApi.js',
+    'src/app/replayCloud.js',
+    'src/app/replayRecorder.js',
+    'src/app/replaySession.js',
+    'src/app/sessionTelemetry.js',
+    'src/ui/replayHistoryModal.js',
+    'src/graphics/shipPreview.js',
   ]),
   requiredDynamicChunks: Object.freeze([
     'shadowDebugger',
@@ -46,6 +54,13 @@ export const BOOT_BUDGETS = Object.freeze({
     'debugClock',
     'giInspectorPanel',
     'revealInspector',
+    'debugApi',
+    'replayCloud',
+    'replayHistoryModal',
+    'replayRecorder',
+    'replaySession',
+    'sessionTelemetry',
+    'shipPreview',
   ]),
 });
 

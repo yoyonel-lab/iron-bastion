@@ -18,7 +18,7 @@ import {
 } from '../scripts/lib/build_prod_helpers.mjs';
 import { buildProd } from '../scripts/build_prod.mjs';
 import { auditBootBudgets } from '../scripts/check_boot_budgets.mjs';
-import { BOOT_PREFETCH_SPEC, prefetchBootAssets } from '../src/app/bootPrefetch.js';
+import { BOOT_PREFETCH_SPEC, prefetchBootAssets, resolvePrefetchCloudPanoUrl } from '../src/app/bootPrefetch.js';
 
 describe('build_prod_helpers', () => {
   it('computes deterministic short SHA-256 content hashes', () => {
@@ -334,10 +334,85 @@ describe('buildProd end-to-end', () => {
       htaccess.includes('RewriteCond %{REQUEST_FILENAME}.gz -f'),
       'dist/.htaccess must not escape dot in REQUEST_FILENAME.gz file existence check'
     );
+    assert.ok(
+      !/%\{REQUEST_FILENAME\}\\\.(?:br|gz)/.test(htaccess),
+      'dist/.htaccess must never escape dots in RewriteCond TestString (breaks LiteSpeed -f)'
+    );
     assert.equal(extractHtaccessScriptSrc(htaccess), "'self'", 'dist/.htaccess must enforce pure script-src self');
     assert.ok(htaccess.includes('env=!IS_DOCS'), 'dist/.htaccess must exclude docs/ from game CSP');
 
     const budgetAudit = auditBootBudgets({ checkDist: true });
     assert.equal(budgetAudit.ok, true, `Boot budget gate failed: ${budgetAudit.failures.join('; ')}`);
+  });
+
+  it('resolvePrefetchCloudPanoUrl honors URL override, saved settings, and coarse pointer', () => {
+    assert.equal(resolvePrefetchCloudPanoUrl(null), BOOT_PREFETCH_SPEC.cloudPanoUrl);
+    assert.equal(resolvePrefetchCloudPanoUrl({ location: { search: '?cloudMode=0' } }), '');
+    assert.equal(
+      resolvePrefetchCloudPanoUrl({ location: { search: '?cloudMode=1' } }),
+      BOOT_PREFETCH_SPEC.cloudPanoLiteUrl
+    );
+    assert.equal(
+      resolvePrefetchCloudPanoUrl({ location: { search: '?cloudMode=2' } }),
+      BOOT_PREFETCH_SPEC.cloudPanoUrl
+    );
+    const withSaved = (val) => ({
+      location: { search: '' },
+      localStorage: { getItem: () => val },
+      matchMedia: () => ({ matches: false }),
+    });
+    assert.equal(resolvePrefetchCloudPanoUrl(withSaved(JSON.stringify({ cloudMode: 0 }))), '');
+    assert.equal(
+      resolvePrefetchCloudPanoUrl(withSaved(JSON.stringify({ cloudMode: 1 }))),
+      BOOT_PREFETCH_SPEC.cloudPanoLiteUrl
+    );
+    assert.equal(
+      resolvePrefetchCloudPanoUrl(withSaved(JSON.stringify({ cloudMode: 3 }))),
+      BOOT_PREFETCH_SPEC.cloudPanoUrl
+    );
+    assert.equal(
+      resolvePrefetchCloudPanoUrl(withSaved(JSON.stringify({ preset: 'MOBILE' }))),
+      BOOT_PREFETCH_SPEC.cloudPanoLiteUrl
+    );
+    assert.equal(
+      resolvePrefetchCloudPanoUrl(withSaved(JSON.stringify({ preset: 'HIGH' }))),
+      BOOT_PREFETCH_SPEC.cloudPanoUrl
+    );
+    assert.equal(resolvePrefetchCloudPanoUrl(withSaved('{bad-json')), BOOT_PREFETCH_SPEC.cloudPanoUrl);
+    assert.equal(
+      resolvePrefetchCloudPanoUrl({
+        location: { search: '' },
+        matchMedia: () => ({ matches: true }),
+      }),
+      BOOT_PREFETCH_SPEC.cloudPanoLiteUrl
+    );
+  });
+
+  it('prefetchBootAssets preloads cloud panorama via Image without duplicate fetch', async () => {
+    let createdImg = null;
+    class FakeImage {
+      constructor() {
+        createdImg = this;
+      }
+      set src(v) {
+        this._src = v;
+        queueMicrotask(() => this.onload?.());
+      }
+      get src() {
+        return this._src;
+      }
+    }
+    const win = {
+      location: { search: '' },
+      Image: FakeImage,
+      matchMedia: () => ({ matches: false }),
+    };
+    const doc = { head: { appendChild: () => {} }, createElement: () => ({}) };
+    prefetchBootAssets(win, doc, () =>
+      Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)) })
+    );
+    assert.equal(win.__CLOUD_PANO_PRELOAD__.url, BOOT_PREFETCH_SPEC.cloudPanoUrl);
+    const loaded = await win.__CLOUD_PANO_PRELOAD__.promise;
+    assert.equal(loaded, createdImg);
   });
 });

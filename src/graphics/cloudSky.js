@@ -176,6 +176,7 @@ export function createVolumetricCloudSystem({
   const mapUrl = typeof resolvePanoUrl === 'function' ? resolvePanoUrl : (u) => u;
   let activeBudget = resolveCloudBudget(settings, gpuProfile);
   let loadedUrl = '';
+  let pendingPreloadUrl = '';
   let panoTex = null;
   let readyPromise = Promise.resolve(false);
   const loader = typeof Image !== 'undefined' ? new THREE.TextureLoader() : null;
@@ -203,6 +204,7 @@ export function createVolumetricCloudSystem({
       panoTex = null;
     }
     loadedUrl = '';
+    pendingPreloadUrl = '';
     SHARED_CLOUD_UNIFORMS.uCloudPano.value = null;
     SHARED_CLOUD_UNIFORMS.uCloudPanoReady.value = 0.0;
     stats.panoReady = false;
@@ -217,6 +219,29 @@ export function createVolumetricCloudSystem({
     stats.anisotropy = aniso;
   }
 
+  function finalizeLoadedPanoTexture(loaded, url, fetchUrl) {
+    if (loadedUrl !== fetchUrl) {
+      loaded.dispose();
+      return false;
+    }
+    loaded.colorSpace = THREE.SRGBColorSpace;
+    loaded.wrapS = THREE.RepeatWrapping;
+    loaded.wrapT = THREE.ClampToEdgeWrapping;
+    loaded.minFilter = THREE.LinearMipmapLinearFilter;
+    loaded.magFilter = THREE.LinearFilter;
+    loaded.generateMipmaps = true;
+    loaded.anisotropy = resolveAniso(activeBudget);
+    loaded.name = url.includes('lite') ? 'sky_clouds_pano_1024' : 'sky_clouds_pano_2048';
+    loaded.userData.gpuOwner = 'clouds';
+    loaded.needsUpdate = true;
+    panoTex = loaded;
+    SHARED_CLOUD_UNIFORMS.uCloudPano.value = loaded;
+    SHARED_CLOUD_UNIFORMS.uCloudPanoReady.value = 1.0;
+    stats.panoReady = true;
+    stats.anisotropy = loaded.anisotropy;
+    return true;
+  }
+
   function ensurePanoTexture(url) {
     const fetchUrl = url ? mapUrl(url) : '';
     if (!fetchUrl || !loader) {
@@ -224,38 +249,29 @@ export function createVolumetricCloudSystem({
       readyPromise = Promise.resolve(false);
       return;
     }
-    if (loadedUrl === fetchUrl && panoTex) {
-      applyAnisotropy(panoTex, activeBudget);
+    if (loadedUrl === fetchUrl && (panoTex || pendingPreloadUrl === fetchUrl)) {
+      if (panoTex) applyAnisotropy(panoTex, activeBudget);
       return;
     }
     disposeTexture();
     loadedUrl = fetchUrl;
 
+    const preloaded = globalThis.window?.__CLOUD_PANO_PRELOAD__;
+    if (preloaded && preloaded.url === fetchUrl && preloaded.promise) {
+      globalThis.window.__CLOUD_PANO_PRELOAD__ = null;
+      pendingPreloadUrl = fetchUrl;
+      readyPromise = preloaded.promise.then((img) => {
+        if (pendingPreloadUrl === fetchUrl) pendingPreloadUrl = '';
+        if (!img || loadedUrl !== fetchUrl) return false;
+        return finalizeLoadedPanoTexture(new THREE.Texture(img), url, fetchUrl);
+      });
+      return;
+    }
+
     readyPromise = new Promise((resolve) => {
       const tex = loader.load(
         fetchUrl,
-        (loaded) => {
-          if (loadedUrl !== fetchUrl) {
-            loaded.dispose();
-            resolve(false);
-            return;
-          }
-          loaded.colorSpace = THREE.SRGBColorSpace;
-          loaded.wrapS = THREE.RepeatWrapping;
-          loaded.wrapT = THREE.ClampToEdgeWrapping;
-          loaded.minFilter = THREE.LinearMipmapLinearFilter;
-          loaded.magFilter = THREE.LinearFilter;
-          loaded.generateMipmaps = true;
-          loaded.anisotropy = resolveAniso(activeBudget);
-          loaded.name = url.includes('lite') ? 'sky_clouds_pano_1024' : 'sky_clouds_pano_2048';
-          loaded.userData.gpuOwner = 'clouds';
-          loaded.needsUpdate = true;
-          SHARED_CLOUD_UNIFORMS.uCloudPano.value = loaded;
-          SHARED_CLOUD_UNIFORMS.uCloudPanoReady.value = 1.0;
-          stats.panoReady = true;
-          stats.anisotropy = loaded.anisotropy;
-          resolve(true);
-        },
+        (loaded) => resolve(finalizeLoadedPanoTexture(loaded, url, fetchUrl)),
         undefined,
         () => resolve(false)
       );

@@ -12,11 +12,11 @@ import {
   dequantizeAxis,
   dequantizeUnit,
   encodeReplayBinary,
+  generateRunId,
   hasSavedLocalReplay,
   quantizeAxis,
   quantizeUnit,
 } from '../core/replayFormat.js';
-import { generateRunId } from './replayCloud.js';
 import { generateRunSeed, installDeterministicRng } from '../core/rng.js';
 import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 import { applyCanonicalReplayFrame, createTickInputQueue } from '../core/tickInputQueue.js';

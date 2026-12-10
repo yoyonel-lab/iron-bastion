@@ -269,7 +269,7 @@ test('Audio Budget Lock #5: ensureLevel2Scores retries after transient failure &
     });
 
     const audio = createAudioEngine({ ...defaultSettings, preset: 'HIGH' });
-    const sfx = audio.sound;
+    const sfx = await audio.ensureLoaded();
     sfx.init();
 
     // Transient failure on first attempt must NOT permanently poison ensureLevel2Scores()

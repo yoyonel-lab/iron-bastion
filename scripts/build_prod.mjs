@@ -214,7 +214,7 @@ export async function buildProd({ silent = false } = {}) {
 
   const indexOut = rewriteIndexHtml(indexHtmlRaw, {
     mainFile: js.mainFile,
-    preloadFiles: js.mainPreloads,
+    preloadFiles: [js.mainFile, ...js.mainPreloads],
     cssFile: css.cssFile,
     bootPrefetchFile: js.bootPrefetchFile,
   });

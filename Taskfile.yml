@@ -631,9 +631,9 @@ tasks:
       - node ./scripts/profile_boot.mjs --adb {{.CLI_ARGS}}
 
   perf:boot:prod:adb:
-    desc: Profiler le boot complet sur la production o2switch (Desktop Vulkan + Android ADB Brave 120 Hz, cold/warm)
+    desc: Profiler le boot complet sur la production o2switch via Android ADB Brave 120 Hz (cold/warm, --adb-only par défaut car WAF TigerProtect bloque headless Desktop)
     cmds:
-      - node ./scripts/profile_boot.mjs --adb --url "{{.URL | default "https://2026-pydbsrt.fr/iron-bastion/?debug=1"}}" {{.CLI_ARGS}}
+      - node ./scripts/profile_boot.mjs --adb-only --url "{{.URL | default "https://2026-pydbsrt.fr/iron-bastion/?debug=1"}}" {{.CLI_ARGS}}
 
   boot:preload:sync:
     desc: Synchroniser automatiquement les balises <link rel="modulepreload"> de index.html depuis le graphe statique de src/main.js

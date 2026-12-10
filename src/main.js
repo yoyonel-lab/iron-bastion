@@ -9,7 +9,13 @@ import { getStateCaps } from './core/gameFsm.js';
 import { SESSION_EVENT, SESSION_STATE, createSessionFsm } from './core/sessionFsm.js';
 import { createOutbox } from './core/outbox.js';
 import { createTickInputQueue } from './core/tickInputQueue.js';
-import { decompressReplayBinary, hasSavedLocalReplay, parseCloudReplayParam } from './core/replayFormat.js';
+import {
+  MIN_INTERRUPTED_UPLOAD_TICKS,
+  decompressReplayBinary,
+  hasSavedLocalReplay,
+  parseCloudReplayParam,
+} from './core/replayFormat.js';
+import { shouldExposeDebugApi } from './core/debugGate.js';
 import { DEFAULT_VERSION_INFO, fetchVersionInfo } from './core/buildVersion.js';
 import { createBootSplash } from './app/bootSplash.js';
 import { createDynamicResScaler } from './app/dynamicResScaler.js';
@@ -18,11 +24,13 @@ import { createProfilerProvider } from './app/profilerProvider.js';
 import { createGameLoop } from './app/loop.js';
 import { createOutboxConsumer } from './app/outboxConsumer.js';
 import { createReplayController } from './app/replayController.js';
-import { createReplayCloudClient, MIN_INTERRUPTED_UPLOAD_TICKS } from './app/replayCloud.js';
-import { createReplayRecorder } from './app/replayRecorder.js';
-import { createReplayBarAdapter, createReplaySessionActions } from './app/replaySession.js';
-import { createDebugApi, shouldExposeDebugApi } from './app/debugApi.js';
-import { createSessionTelemetry } from './app/sessionTelemetry.js';
+import {
+  createLazyReplayCloud,
+  createLazyReplaySessionActions,
+  createLazyReplaysModal,
+  createLazySessionTelemetry,
+  createLazyShipPreview,
+} from './app/lazyBootAdapters.js';
 import { createAudioEngine } from './audio/AudioEngine.js';
 import { createGraphicEngine } from './graphics/GraphicEngine.js';
 import { stripUnusedBasicAttributes } from './graphics/gpuResourceManager.js';
@@ -48,12 +56,9 @@ import { createPhotoOverlay } from './ui/photoOverlay.js';
 import { createUiShell } from './ui/uiShell.js';
 import { initSettingsAndProfiler } from './ui/settingsPanel.js';
 import { createPauseMenuController } from './ui/pauseMenu.js';
-import { createShipPreview } from './graphics/shipPreview.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
 import { createStartScreenController } from './ui/startScreen.js';
-import { createReplayHistoryModal } from './ui/replayHistoryModal.js';
-import { formatCloudReplayFilename } from './ui/replayFileIo.js';
 import { mountVersionUi } from './ui/versionBadge.js';
 import { fitCanvasToViewport, bindViewportEvents } from './ui/viewport.js';
 import { createHaptics } from './input/haptics.js';
@@ -71,7 +76,26 @@ function tagSceneryOwner(gpuManager, list, owner, scope) {
   list.instancedMeshes?.forEach((m) => gpuManager.tagResource(m, { owner, scope }));
 }
 
-function buildWorldEntities(gfx) {
+function copySceneryInto(target, built) {
+  target.length = 0;
+  for (let i = 0; i < built.length; i++) target.push(built[i]);
+  if (built.instancedMeshes) target.instancedMeshes = built.instancedMeshes;
+  if (built.syncInstances) target.syncInstances = built.syncInstances;
+  if (built.bossBackdrop) target.bossBackdrop = built.bossBackdrop;
+  if (built.waterfallRig) target.waterfallRig = built.waterfallRig;
+}
+
+function hideSceneryList(list) {
+  if (list.bossBackdrop) list.bossBackdrop.visible = false;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i]?.mesh) list[i].mesh.visible = false;
+  }
+  list.instancedMeshes?.forEach((m) => {
+    m.visible = false;
+  });
+}
+
+function buildWorldEntities(gfx, { deferSectors = false } = {}) {
   const {
     scene,
     textures,
@@ -106,62 +130,105 @@ function buildWorldEntities(gfx) {
   const worldPropsGroup = new THREE.Group();
   scene.add(worldPropsGroup);
   const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
-  const canyonSceneryList = spawnCanyonScenery(worldPropsGroup, materials);
-  const jungleSceneryList = spawnJungleScenery(worldPropsGroup, materials, oceanMat, gpuManager);
+  const canyonSceneryList = [];
+  const jungleSceneryList = [];
   tagSceneryOwner(gpuManager, sceneryList, 'sceneryS1', 'sector-1');
-  tagSceneryOwner(gpuManager, canyonSceneryList, 'sceneryS2', 'sector-2');
-  tagSceneryOwner(gpuManager, jungleSceneryList, 'sceneryS3', 'sector-3');
-  for (const list of [canyonSceneryList, jungleSceneryList]) {
-    if (list.bossBackdrop) list.bossBackdrop.visible = false;
-    for (const s of list) if (s?.mesh) s.mesh.visible = false;
-    list.instancedMeshes?.forEach((m) => {
-      m.visible = false;
-    });
-  }
   staticShadows?.registerSectorCasters?.({
     level: 1,
     sceneryList,
     extraStaticMeshes: [{ root: boss.carrierHull, sourceVisibility: boss.root, phase2Only: true }],
   });
-  staticShadows?.registerSectorCasters?.({
-    level: 2,
-    sceneryList: canyonSceneryList,
-  });
-  staticShadows?.registerSectorCasters?.({
-    level: 3,
-    sceneryList: jungleSceneryList,
-    extraStaticMeshes: [
-      {
-        root: jungleSceneryList.bossBackdrop,
-        sourceVisibility: jungleSceneryList.bossBackdrop,
-        phase2Only: true,
-        includeWhenScrolling: true,
-        scrollMinZ: -265,
-      },
-    ],
-    skipMaterials: oceanMat ? new Set([oceanMat]) : null,
-  });
   waterReflections?.registerArwingProxy?.(arwing);
   shipReflections?.bindArwing?.(arwing);
   waterReflections?.registerSectorProxies?.({ level: 1, sceneryList });
-  waterReflections?.registerSectorProxies?.({ level: 2, sceneryList: canyonSceneryList });
-  waterReflections?.registerSectorProxies?.({
-    level: 3,
-    sceneryList: jungleSceneryList,
-    extraStaticMeshes: [
-      { root: jungleSceneryList.bossBackdrop, sourceVisibility: jungleSceneryList.bossBackdrop },
-    ],
-    skipMaterials: oceanMat ? new Set([oceanMat]) : null,
-  });
   precomputedGi?.registerSector?.({ level: 1, sceneryList, floorY: 0 });
-  precomputedGi?.registerSector?.({ level: 2, sceneryList: canyonSceneryList, floorY: 0 });
-  precomputedGi?.registerSector?.({ level: 3, sceneryList: jungleSceneryList, floorY: 14 });
   const speedLines = createSpeedLines(scene);
 
   const dynamicGroup = new THREE.Group();
   gpuManager?.tagResource(dynamicGroup, { owner: 'arenas', scope: 'global' });
   scene.add(dynamicGroup);
-  const arenas = createWorldArenas(dynamicGroup, textures);
+  const arenas = createWorldArenas(dynamicGroup, textures, { deferSectors });
+
+  const stripSceneryListAttrs = (list) => {
+    for (const item of list) {
+      if (item?.mesh) stripUnusedBasicAttributes(item.mesh);
+    }
+    if (list.bossBackdrop) stripUnusedBasicAttributes(list.bossBackdrop);
+  };
+
+  const hydrated = { s2: false, s2Reg: false, s3: false, s3Reg: false };
+  const spawnSector2Scenery = () => {
+    if (hydrated.s2) return false;
+    hydrated.s2 = true;
+    const built = spawnCanyonScenery(worldPropsGroup, materials);
+    copySceneryInto(canyonSceneryList, built);
+    tagSceneryOwner(gpuManager, canyonSceneryList, 'sceneryS2', 'sector-2');
+    hideSceneryList(canyonSceneryList);
+    stripSceneryListAttrs(canyonSceneryList);
+    return true;
+  };
+  const registerSector2Systems = () => {
+    if (hydrated.s2Reg) return false;
+    hydrated.s2Reg = true;
+    staticShadows?.registerSectorCasters?.({ level: 2, sceneryList: canyonSceneryList });
+    waterReflections?.registerSectorProxies?.({ level: 2, sceneryList: canyonSceneryList });
+    precomputedGi?.registerSector?.({ level: 2, sceneryList: canyonSceneryList, floorY: 0 });
+    return true;
+  };
+  const spawnSector3Scenery = () => {
+    if (hydrated.s3) return false;
+    hydrated.s3 = true;
+    gfx.hydrateDeferredTextures?.();
+    const built = spawnJungleScenery(worldPropsGroup, materials, oceanMat, gpuManager);
+    copySceneryInto(jungleSceneryList, built);
+    tagSceneryOwner(gpuManager, jungleSceneryList, 'sceneryS3', 'sector-3');
+    hideSceneryList(jungleSceneryList);
+    stripSceneryListAttrs(jungleSceneryList);
+    return true;
+  };
+  const registerSector3Systems = () => {
+    if (hydrated.s3Reg) return false;
+    hydrated.s3Reg = true;
+    staticShadows?.registerSectorCasters?.({
+      level: 3,
+      sceneryList: jungleSceneryList,
+      extraStaticMeshes: [
+        {
+          root: jungleSceneryList.bossBackdrop,
+          sourceVisibility: jungleSceneryList.bossBackdrop,
+          phase2Only: true,
+          includeWhenScrolling: true,
+          scrollMinZ: -265,
+        },
+      ],
+      skipMaterials: oceanMat ? new Set([oceanMat]) : null,
+    });
+    waterReflections?.registerSectorProxies?.({
+      level: 3,
+      sceneryList: jungleSceneryList,
+      extraStaticMeshes: [
+        { root: jungleSceneryList.bossBackdrop, sourceVisibility: jungleSceneryList.bossBackdrop },
+      ],
+      skipMaterials: oceanMat ? new Set([oceanMat]) : null,
+    });
+    precomputedGi?.registerSector?.({ level: 3, sceneryList: jungleSceneryList, floorY: 14 });
+    return true;
+  };
+  const hydrateSector = (level, { pools = true, register = true } = {}) => {
+    if (level !== 2 && level !== 3) return false;
+    const sceneryDid = level === 2 ? spawnSector2Scenery() : spawnSector3Scenery();
+    const regDid = register ? (level === 2 ? registerSector2Systems() : registerSector3Systems()) : false;
+    const poolsDid = pools ? Boolean(arenas.hydrateSectorPools?.(level)) : false;
+    return sceneryDid || regDid || poolsDid;
+  };
+
+  const ensureAllSectorsHydrated = () => {
+    gfx.hydrateDeferredEnv?.();
+    hydrateSector(2);
+    hydrateSector(3);
+  };
+
+  if (!deferSectors) ensureAllSectorsHydrated();
 
   return {
     arwing,
@@ -173,6 +240,8 @@ function buildWorldEntities(gfx) {
     jungleSceneryList,
     speedLines,
     arenas,
+    hydrateSector,
+    ensureAllSectorsHydrated,
   };
 }
 
@@ -191,14 +260,49 @@ async function resolveAttractReplayData() {
   }
 }
 
-function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) {
+function scheduleSecondaryShaderPrecompile(
+  gfx,
+  world,
+  splash,
+  settings,
+  audio,
+  replayCloud = null,
+  ensureReplayRecorder = null,
+  telemetry = null
+) {
   const isMobile = settings?.preset === 'MOBILE';
+  const yieldGap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   setTimeout(() => {
+    ensureReplayRecorder?.().catch(() => {});
+    telemetry?.ensureLoaded?.().catch(() => {});
     audio?.prewarmBuffersAsync?.();
-  }, 120);
+  }, 40);
   setTimeout(() => {
-    gfx
-      .precompileSceneShadersAsync(
+    replayCloud?.ensureLoaded?.().catch(() => {});
+  }, 1200);
+  setTimeout(async () => {
+    try {
+      const gap = isMobile ? 20 : 18;
+      const hydrationSteps = [
+        () => gfx.hydrateDeferredEnv?.(1, 'tex'),
+        () => gfx.hydrateDeferredEnv?.(1, 'ring'),
+        () => gfx.hydrateDeferredEnv?.(2, 'tex'),
+        () => gfx.hydrateDeferredEnv?.(2, 'ring'),
+        () => world.arenas?.hydrateDebrisPool?.(),
+        () => world.hydrateSector?.(2, { pools: false, register: false }),
+        () => world.hydrateSector?.(2, { pools: false, register: true }),
+        () => world.arenas?.hydrateSectorPools?.(2),
+        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
+        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
+        () => gfx.hydrateDeferredTextureStep?.()?.hydrated,
+        () => world.hydrateSector?.(3, { pools: false, register: false }),
+        () => world.hydrateSector?.(3, { pools: false, register: true }),
+        () => world.arenas?.hydrateSectorPools?.(3),
+      ];
+      for (let i = 0; i < hydrationSteps.length; i++) {
+        if (hydrationSteps[i]()) await yieldGap(gap);
+      }
+      await gfx.precompileSceneShadersAsync(
         {
           bosses: [world.boss, world.canyonBoss, world.boaBoss],
           sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
@@ -212,12 +316,14 @@ function scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio) 
           batchSize: 4,
           maxItemsPerSlice: isMobile ? 1 : 2,
           syncBudgetMs: isMobile ? 2.5 : 4,
-          yieldMs: isMobile ? 34 : 18,
+          yieldMs: gap,
         }
-      )
-      .then(() => splash.mark('wave2CompileEndMs'))
-      .catch(() => {});
-  }, 250);
+      );
+      splash.mark('wave2CompileEndMs');
+    } catch {
+      // ignore wave 2 precompile errors
+    }
+  }, 160);
 }
 
 function createLazyDebugTools({
@@ -461,6 +567,7 @@ async function mountIbr2ReplayBarIfInteractive({
   splash,
 }) {
   if (started && !captureMode) {
+    const { createReplayBarAdapter } = await import('./app/replaySession.js');
     const controller = createReplayBarAdapter({
       initialKind: 'ibr2',
       replay,
@@ -508,7 +615,7 @@ async function launchLastReplayBootstrap(ctx) {
 async function launchReplayMode(ctx) {
   const {
     replay,
-    replayRecorder,
+    ensureReplayRecorder,
     state,
     sessionFsm,
     photo,
@@ -521,14 +628,17 @@ async function launchReplayMode(ctx) {
     exposeDebugApi,
   } = ctx;
   splash.dismissImmediate();
-  exposeDebugApi();
+  const replayRecorder = (await ensureReplayRecorder?.()) || ctx.replayRecorder;
+  const replayCtx = { ...ctx, replayRecorder };
+  await exposeDebugApi();
   await audio?.ensureAllScores?.();
   const cloudId = parseCloudReplayParam(replayUrl);
-  if (cloudId) return launchCloudReplayBootstrap(ctx, cloudId);
-  if (replayUrl === 'last') return launchLastReplayBootstrap(ctx);
+  if (cloudId) return launchCloudReplayBootstrap(replayCtx, cloudId);
+  if (replayUrl === 'last') return launchLastReplayBootstrap(replayCtx);
   try {
     await replay.loadReplayFromUrl(replayUrl);
     if (!captureMode) {
+      const { createReplayBarAdapter } = await import('./app/replaySession.js');
       const controller = createReplayBarAdapter({
         initialKind: 'json',
         replay,
@@ -548,8 +658,10 @@ async function launchReplayMode(ctx) {
 
 async function launchInitialMode({
   replay,
-  replayRecorder,
+  ensureReplayRecorder,
   replayCloud,
+  telemetry,
+  attractDataPromise = null,
   state,
   sessionFsm,
   photo,
@@ -571,7 +683,7 @@ async function launchInitialMode({
 
   if (revealParam) {
     splash.dismissImmediate();
-    exposeDebugApi();
+    await exposeDebugApi();
     sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
     await startRevealMode(Number.parseInt(revealParam, 10) || 1);
     if (!captureMode) loopRef.start();
@@ -581,7 +693,7 @@ async function launchInitialMode({
   if (replayUrl) {
     await launchReplayMode({
       replay,
-      replayRecorder,
+      ensureReplayRecorder,
       replayCloud,
       state,
       sessionFsm,
@@ -600,13 +712,13 @@ async function launchInitialMode({
 
   if (captureMode) {
     splash.dismissImmediate();
-    exposeDebugApi();
+    await exposeDebugApi();
     return;
   }
 
   if (!noAttract) {
     splash.setStage(92, 'Starting live campaign demo…', 'attractLoadStartMs');
-    const attractData = await resolveAttractReplayData();
+    const attractData = await (attractDataPromise || resolveAttractReplayData());
     if (attractData) {
       try {
         replay.loadReplay(attractData, { attractMode: true, loop: true });
@@ -617,12 +729,32 @@ async function launchInitialMode({
     }
   }
 
+  // Preload debug API deps in parallel before f0 (no-op in prod without ?debug=1), then expose synchronously
+  // immediately after splash.revealStartMenu() so f0 stays frame 0 for boot profilers.
+  const debugDeps = await exposeDebugApi({ preloadOnly: true });
+  // Stagger off-screen GPU passes past f0 TTI on normal boot (static shadow bake on f1 everywhere;
+  // water/ship reflections on f2/f3 on mobile GPUs where f0 shader compile dominates TTI).
+  // Deterministic capture/replay/reveal modes return earlier and keep f0 100% synchronous.
+  gfx.staticShadows?.setDeferredBake?.(1);
+  if (settings?.preset === 'MOBILE' || gfx.gpuProfile?.isMobile) {
+    gfx.waterReflections?.setDeferredRender?.(2);
+    gfx.shipReflections?.setDeferredCapture?.(3);
+  }
   loopRef.start();
   await splash.yieldToPaint();
   splash.setStage(100, 'Ready for launch', 'firstFrameReadyMs');
   splash.revealStartMenu();
-  exposeDebugApi();
-  scheduleSecondaryShaderPrecompile(gfx, world, splash, settings, audio);
+  exposeDebugApi({ preloaded: debugDeps });
+  scheduleSecondaryShaderPrecompile(
+    gfx,
+    world,
+    splash,
+    settings,
+    audio,
+    replayCloud,
+    ensureReplayRecorder,
+    telemetry
+  );
 }
 
 function applyCloudModeUrlOverride(urlParams, settings, gfx) {
@@ -717,12 +849,19 @@ async function boot() {
     await splash.yieldToPaint();
   }
 
+  const debugApiModulePromise = shouldExposeDebugApi(window.location) ? import('./app/debugApi.js') : null;
+  const replayRecorderModulePromise = debugApiModulePromise ? import('./app/replayRecorder.js') : null;
+  const sessionTelemetryModulePromise = debugApiModulePromise ? import('./app/sessionTelemetry.js') : null;
   const shaderDebug = urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1';
+  const deferSecondaryBoot = !instantMode;
+  const attractDataPromise =
+    !instantMode && urlParams.get('noattract') !== '1' ? resolveAttractReplayData() : null;
   const gfx = createGraphicEngine({
     settings,
     fitCanvas: fitCanvasToViewport,
     isProfilerOpen: () => settingsPanel.isProfilerOpen(),
     checkShaderErrors: shaderDebug,
+    deferSecondaryBootAssets: deferSecondaryBoot,
   });
   splash.mark('gfxEndMs');
 
@@ -783,7 +922,7 @@ async function boot() {
     await splash.yieldToPaint();
   }
 
-  const world = buildWorldEntities(gfx);
+  const world = buildWorldEntities(gfx, { deferSectors: deferSecondaryBoot });
   world.arenas?.setPyroPreset?.(settings.preset);
   settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));
   world.arwing.applyLivery(settings);
@@ -853,12 +992,36 @@ async function boot() {
     audio.setPauseDuck(false);
     audio.setSimSpeed(1);
   };
+  const rawEnterLevel2 = sim.enterLevel2;
+  sim.enterLevel2 = (...args) => {
+    gfx.hydrateDeferredEnv?.();
+    world.hydrateSector?.(2);
+    return rawEnterLevel2(...args);
+  };
+  const rawEnterLevel3 = sim.enterLevel3;
+  sim.enterLevel3 = (...args) => {
+    gfx.hydrateDeferredEnv?.();
+    world.hydrateSector?.(3);
+    return rawEnterLevel3(...args);
+  };
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
+    const startLvl = Number(opts?.startLevel) || 1;
+    if (startLvl >= 2) {
+      gfx.hydrateDeferredEnv?.();
+      world.hydrateSector?.(startLvl);
+    }
     resetLiveMissionControls();
     disposeReplayBar();
     if (replayRef.isActive()) replayRef.stopReplay({ preserveSession: true });
-    staticShadows?.resetState?.();
+    // Avoid redundant static shadow re-bake on S1 Phase 1 launch click (periodic 355m map already valid)
+    const alreadyValidS1Periodic =
+      startLvl === 1 &&
+      !opts?.startBoss &&
+      staticShadows?.getStats?.()?.activeLevel === 1 &&
+      staticShadows?.getStats?.()?.activePhase === 1 &&
+      staticShadows?.getStats?.()?.bakesTotal > 0;
+    if (!alreadyValidS1Periodic) staticShadows?.resetState?.();
     sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
     const isTouch = Boolean(touchRef.isEnabled?.());
     telemetryRef?.noteRunStart?.({ retry: false, isTouch });
@@ -898,16 +1061,19 @@ async function boot() {
     };
   }
 
-  telemetryRef = createSessionTelemetry({
-    state,
-    settings,
-    renderer,
-    postfx,
-    sound: audio.sound,
-    splash,
-    urlParams,
-    getVersionInfo: () => versionInfo,
-  });
+  telemetryRef = createLazySessionTelemetry(
+    {
+      state,
+      settings,
+      renderer,
+      postfx,
+      sound: audio,
+      splash,
+      urlParams,
+      getVersionInfo: () => versionInfo,
+    },
+    sessionTelemetryModulePromise ? { loadModule: () => sessionTelemetryModulePromise } : undefined
+  );
 
   const isActiveLiveRun = () => {
     if (!replayRecorderRef?.isRecording?.()) return false;
@@ -915,7 +1081,7 @@ async function boot() {
     return Boolean(caps.started && !caps.ended);
   };
 
-  const replayCloud = createReplayCloudClient({
+  const replayCloud = createLazyReplayCloud({
     settings,
     getUploadContext: () => telemetryRef?.getUploadContext?.() ?? null,
     getActiveRunId: () => (isActiveLiveRun() ? replayRecorderRef?.getStatus?.().runId || '' : ''),
@@ -1204,22 +1370,26 @@ async function boot() {
   ]);
   mobileShell.bindFullscreenButton('btn-fullscreen');
 
+  let ensureReplayRecorderRef = null;
   let appController = null;
-  const replayMenuActions = createReplaySessionActions({
-    state,
-    sessionFsm,
-    audio,
-    uiShell,
-    photo,
-    getReplay: () => replayRef,
-    getReplayRecorder: () => replayRecorderRef,
-    getReplayCloud: () => replayCloud,
-    getAppController: () => appController,
-    getLoopRef: () => loopRef,
-    mountReplayBar,
-    disposeReplayBar,
-  });
-  const replaysModal = createReplayHistoryModal({
+  const replayMenuActions = createLazyReplaySessionActions(
+    {
+      state,
+      sessionFsm,
+      audio,
+      uiShell,
+      photo,
+      getReplay: () => replayRef,
+      getReplayRecorder: () => replayRecorderRef,
+      getReplayCloud: () => replayCloud,
+      getAppController: () => appController,
+      getLoopRef: () => loopRef,
+      mountReplayBar,
+      disposeReplayBar,
+    },
+    { ensureReplayRecorder: () => ensureReplayRecorderRef?.() }
+  );
+  const replaysModal = createLazyReplaysModal({
     sound: audio,
     listReplays: (opts) => replayCloud.listMyReplays(opts),
     getLocalReplay: () => replayRecorderRef?.readLastReplaySummary?.() ?? null,
@@ -1240,9 +1410,7 @@ async function boot() {
         return;
       }
       const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
-      replayMenuActions
-        .downloadCloudReplay(row.id, { pendingBytes, filename: formatCloudReplayFilename(row) })
-        .catch(() => {});
+      replayMenuActions.downloadCloudRow(row, pendingBytes).catch(() => {});
     },
     onAutoSyncLocal: async () => {
       const payload = await replayRecorderRef?.readLastReplayForUpload?.();
@@ -1297,10 +1465,10 @@ async function boot() {
   });
   appControllerRef = appController;
 
-  const shipPreview = createShipPreview({
+  const shipPreview = createLazyShipPreview(() => ({
     ...settingsPanel.getShipPreviewElements(),
     getSettings: () => settingsStore.get(),
-  });
+  }));
   settingsPanel.bindShipPreviewControls((cam) => shipPreview.setPresetView(cam));
   settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
 
@@ -1426,6 +1594,7 @@ async function boot() {
   };
 
   const onBeforeSeek = () => {
+    world.ensureAllSectorsHydrated?.();
     photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
   };
   const onReplayEnded = () => {
@@ -1461,42 +1630,58 @@ async function boot() {
     },
   });
   replayRef = replay;
-  const replayRecorder = createReplayRecorder({
-    state,
-    keys,
-    sim,
-    rawStartMission,
-    tickInputQueue,
-    getLoopRef: () => loopRef,
-    isExternalReplayActive: () => replayRef.isActive(),
-    resolveDefaultDebrisMode: () => {
-      const p = settings?.preset;
-      return isCoarsePointer() || p === 'MOBILE' || p === 'PERF' || p === 'PERFORMANCE' ? 'mobile' : 'desktop';
-    },
-    getVersionInfo: () => versionInfo,
-    getGpuProfile: () => gfx.getGpuProfile?.()?.id || '',
-    scene,
-    sessionFsm,
-    onBeforeSeek,
-    onReplayEnded,
-    flushOutbox: () => outboxConsumer.flush(sim.outbox),
-    flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
-    clearOutbox: () => sim.outbox?.clear?.(),
-    preloadAudioScores: () => audio.ensureAllScores(),
-    setSilentSeek: (active) => audio.setSilentSeek(active),
-    onAudioResync: (t) => audio.resyncBgm(t),
-    getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
-    restoreBgmLogicalSnapshot: (snap, t) => audio.restoreBgmLogicalSnapshot(snap, t),
-    onCutSeeked,
-  });
-  replayRecorderRef = replayRecorder;
-  replayRecorder.attachLoop();
+  let replayRecorderPromise = null;
+  const ensureReplayRecorder = () => {
+    if (replayRecorderRef) return Promise.resolve(replayRecorderRef);
+    if (!replayRecorderPromise) {
+      replayRecorderPromise = (replayRecorderModulePromise || import('./app/replayRecorder.js')).then(
+        ({ createReplayRecorder }) => {
+          if (!replayRecorderRef) {
+            replayRecorderRef = createReplayRecorder({
+              state,
+              keys,
+              sim,
+              rawStartMission,
+              tickInputQueue,
+              getLoopRef: () => loopRef,
+              isExternalReplayActive: () => replayRef.isActive(),
+              resolveDefaultDebrisMode: () => {
+                const p = settings?.preset;
+                return isCoarsePointer() || p === 'MOBILE' || p === 'PERF' || p === 'PERFORMANCE'
+                  ? 'mobile'
+                  : 'desktop';
+              },
+              getVersionInfo: () => versionInfo,
+              getGpuProfile: () => gfx.getGpuProfile?.()?.id || '',
+              scene,
+              sessionFsm,
+              onBeforeSeek,
+              onReplayEnded,
+              flushOutbox: () => outboxConsumer.flush(sim.outbox),
+              flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
+              clearOutbox: () => sim.outbox?.clear?.(),
+              preloadAudioScores: () => audio.ensureAllScores(),
+              setSilentSeek: (active) => audio.setSilentSeek(active),
+              onAudioResync: (t) => audio.resyncBgm(t),
+              getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
+              restoreBgmLogicalSnapshot: (snap, t) => audio.restoreBgmLogicalSnapshot(snap, t),
+              onCutSeeked,
+            });
+            replayRecorderRef.attachLoop();
+          }
+          return replayRecorderRef;
+        }
+      );
+    }
+    return replayRecorderPromise;
+  };
+  ensureReplayRecorderRef = ensureReplayRecorder;
   const persistActiveRunOnBackground = () => {
     replayCloud.flushPendingSync();
-    if (!replayRecorder.isRecording()) return;
-    replayRecorder.saveLastReplay({ syncOnly: true });
+    if (!replayRecorderRef?.isRecording?.()) return;
+    replayRecorderRef.saveLastReplay({ syncOnly: true });
     if (!isActiveLiveRun()) return;
-    const snapshot = replayRecorder.snapshotRecordingCopy?.();
+    const snapshot = replayRecorderRef.snapshotRecordingCopy?.();
     if (snapshot && snapshot.totalTicks >= MIN_INTERRUPTED_UPLOAD_TICKS) {
       snapshot.meta = { ...(snapshot.meta || {}), endFsm: 'INTERRUPTED' };
       replayCloud.enqueueSync({ recording: snapshot, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS });
@@ -1517,11 +1702,25 @@ async function boot() {
     });
   }
 
-  const exposeDebugApi = () => {
-    if (!shouldExposeDebugApi(window.location)) {
+  if (debugApiModulePromise) {
+    ensureReplayRecorder().catch(() => {});
+    telemetryRef.ensureLoaded().catch(() => {});
+  }
+  const loadDebugApiDeps = async () => {
+    if (!debugApiModulePromise) return null;
+    const [{ createDebugApi }, replayRecorder, realTelemetry] = await Promise.all([
+      debugApiModulePromise,
+      ensureReplayRecorder(),
+      telemetryRef.ensureLoaded(),
+    ]);
+    return { createDebugApi, replayRecorder, realTelemetry };
+  };
+  const mountDebugApiSync = (deps) => {
+    if (!deps) {
       splash.mark('apiReadyMs');
       return;
     }
+    const { createDebugApi, replayRecorder, realTelemetry } = deps;
     window.__IRON_BASTION__ = createDebugApi({
       state,
       kin,
@@ -1567,7 +1766,7 @@ async function boot() {
       ensureVramAudit: () => dbg.ensureVramAudit(),
       ensureShadowTools: () => dbg.ensureShadowTools(),
       ensureGiTools: () => dbg.ensureGiTools(),
-      sound: audio.sound,
+      getSound: () => audio.sound || audio,
       touch,
       gamepad,
       haptics,
@@ -1578,18 +1777,28 @@ async function boot() {
       replay,
       replayRecorder,
       replayCloud,
-      telemetry: telemetryRef,
+      telemetry: realTelemetry || telemetryRef,
       sessionFsm,
       getVersionInfo: () => versionInfo,
       flushOutbox: () => outboxConsumer.flush(sim.outbox),
     });
     splash.mark('apiReadyMs');
   };
+  const exposeDebugApi = ({ preloadOnly = false, preloaded = undefined } = {}) => {
+    if (preloadOnly) return loadDebugApiDeps();
+    if (preloaded !== undefined) {
+      mountDebugApiSync(preloaded);
+      return null;
+    }
+    return loadDebugApiDeps().then((deps) => mountDebugApiSync(deps));
+  };
 
   await launchInitialMode({
     replay,
-    replayRecorder,
+    ensureReplayRecorder,
     replayCloud,
+    telemetry: telemetryRef,
+    attractDataPromise,
     state,
     sessionFsm,
     photo,

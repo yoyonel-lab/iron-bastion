@@ -1,14 +1,17 @@
 import {
   IBR2_MAX_CLOUD_UPLOAD_BYTES,
   IBR2_MAX_IMPORT_BYTES,
+  MIN_INTERRUPTED_UPLOAD_TICKS,
   SIM_COMPAT_VERSION,
   compressReplayBinary,
   encodeReplayBinary,
+  generateRunId,
 } from '../core/replayFormat.js';
+
+export { MIN_INTERRUPTED_UPLOAD_TICKS, generateRunId };
 
 export const PLAYER_TOKEN_STORAGE_KEY = 'ib_player_token';
 export const REPLAY_OUTBOX_STORAGE_KEY = 'ib_replay_outbox_v1';
-export const MIN_INTERRUPTED_UPLOAD_TICKS = 600; // 10s @ 60 Hz minimum for background pagehide/hidden enqueue
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
 const PLAYER_TOKEN_RE = /^[a-zA-Z0-9_-]{32,128}$/;
@@ -34,12 +37,6 @@ function randomHex(byteLen, cryptoObj = globalThis.crypto) {
       .padStart(8, '0');
   }
   return out.slice(0, byteLen * 2);
-}
-
-/** Generates a safe server-compatible run identifier (`^[a-zA-Z0-9_-]{8,64}$`). */
-export function generateRunId(cryptoObj = globalThis.crypto) {
-  const ts = Date.now().toString(36);
-  return `run_${ts}_${randomHex(8, cryptoObj)}`.slice(0, 48);
 }
 
 function bytesToBase64(bytes) {
