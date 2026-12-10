@@ -179,25 +179,24 @@ function parseTrackChunk(bytes, start, end, trackIndex, globalMeta) {
     openNotes: new Map(),
     events: [],
   };
-  for (let pos = start, tick = 0, runningStatus = 0; pos < end;) {
+  let tick = 0;
+  for (let pos = start, runningStatus = 0; pos < end;) {
     const dt = readVlq(bytes, pos, end);
     tick += dt.value;
     pos = dt.pos;
     if (pos >= end) break;
     ({ pos, runningStatus } = dispatchMidiStatus(bytes, pos, end, tick, state, globalMeta, runningStatus));
-    if (pos >= end) {
-      state.eotTick = Math.max(state.eotTick, tick);
-      break;
-    }
+    if (pos >= end) break;
   }
+  const finalTick = Math.max(state.eotTick, tick);
   for (const [note, q] of state.openNotes.entries())
-    while (q.length) closeOpenNote(state.openNotes, note, state.eotTick, state.events);
+    while (q.length) closeOpenNote(state.openNotes, note, finalTick, state.events);
   return {
     name: state.name,
     kind: state.ibKind || inferKindFromMidi(state.program, state.channel, state.name),
     pan: state.ibPan !== null ? state.ibPan : (state.ccPan ?? 0),
     events: packSortedEvents(state.events),
-    eotTick: state.eotTick,
+    eotTick: finalTick,
   };
 }
 

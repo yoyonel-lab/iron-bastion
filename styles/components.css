@@ -1,6 +1,7 @@
 /* IRON BASTION — Shared UI Components (Screen 09 Design System) */
 kbd {
-  font: 11px var(--fm);
+  font-family: var(--fm);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   background: rgba(140, 200, 255, 0.1);
   border: 1px solid var(--line);

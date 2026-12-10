@@ -137,9 +137,15 @@ export function encodeSectorCheckpoint(snap) {
   view.setUint32(16, (snap.rngState || 0) >>> 0, true);
   view.setUint32(20, (snap.vfxRngState || 0) >>> 0, true);
 
-  for (const [off, k, def] of F64_FIELDS) view.setFloat64(off, snap[k] ?? def, true);
-  view.setFloat64(80, snap.bgm?.trackStartSimTime || 0, true);
-  for (const [off, k, def] of F32_FIELDS) view.setFloat32(off, snap[k] ?? def, true);
+  for (const [off, k, def] of F64_FIELDS) {
+    const v = snap[k];
+    view.setFloat64(off, Number.isFinite(v) ? v : def, true);
+  }
+  view.setFloat64(80, Number.isFinite(snap.bgm?.trackStartSimTime) ? snap.bgm.trackStartSimTime : 0, true);
+  for (const [off, k, def] of F32_FIELDS) {
+    const v = snap[k];
+    view.setFloat32(off, Number.isFinite(v) ? v : def, true);
+  }
   const simT = snap.simTime || 0;
   view.setFloat32(152, snap.bgm?.xfadeUntilSimTime > simT ? snap.bgm.xfadeUntilSimTime - simT : 0, true);
   view.setUint32(156, Math.round(Math.max(0, Number(snap.bgm?.xfadeDurSec) || 0) * 1000) >>> 0, true);

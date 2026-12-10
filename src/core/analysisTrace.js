@@ -274,7 +274,8 @@ const keyAxis = (keys, posA, posB, negA, negB) =>
 export function sampleLiveInputState(state, keys) {
   let sx = keyAxis(keys, 'KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft');
   let sy = keyAxis(keys, 'KeyW', 'ArrowUp', 'KeyS', 'ArrowDown');
-  if (!sx && !sy) [sx, sy] = [state.touchX || state.padX || 0, state.touchY || state.padY || 0];
+  if (!sx && !sy) ((sx = state.touchX || 0), (sy = state.touchY || 0));
+  if (!sx && !sy) ((sx = state.padX || 0), (sy = state.padY || 0));
   if (!sx && !sy && state.mouseAim) {
     sx = Math.max(-1, Math.min(1, (state.mouseX || 0) * 1.35));
     sy = Math.max(-1, Math.min(1, (state.mouseY || 0) * 1.35));

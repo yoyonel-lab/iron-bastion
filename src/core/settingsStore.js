@@ -127,7 +127,16 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
   function applyShipLiveryPreset(liveryKey) {
     const liv = ARWING_LIVERIES[liveryKey];
     if (!liv) return false;
-    Object.assign(settings, liv, { shipLivery: liveryKey });
+    const { shipPrimary, shipSecondary, shipAccent, shipTrim, shipCanopy, shipFinish } = liv;
+    Object.assign(settings, {
+      shipLivery: liveryKey,
+      shipPrimary,
+      shipSecondary,
+      shipAccent,
+      shipTrim,
+      shipCanopy,
+      shipFinish,
+    });
     commit({ rebuildTarget: false, domains: ['ship'], changedKeys: SHIP_KEYS });
     return true;
   }

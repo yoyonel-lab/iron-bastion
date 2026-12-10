@@ -29,9 +29,9 @@ function computeTriBounds(v0, v1, v2, count) {
     tb.maxX[i] = Math.max(ax, bx, cx);
     tb.maxY[i] = Math.max(ay, by, cy);
     tb.maxZ[i] = Math.max(az, bz, cz);
-    tb.centX[i] = (ax + bx + cx) / 3;
-    tb.centY[i] = (ay + by + cy) / 3;
-    tb.centZ[i] = (az + bz + cz) / 3;
+    tb.centX[i] = (ax + bx + cx) * (1 / 3);
+    tb.centY[i] = (ay + by + cy) * (1 / 3);
+    tb.centZ[i] = (az + bz + cz) * (1 / 3);
   }
   return tb;
 }
@@ -148,9 +148,12 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
 }
 
 function rayAabbNear(b, bo, ox, oy, oz, ix, iy, iz, maxT) {
-  const [tx1, tx2] = [(b[bo] - ox) * ix, (b[bo + 3] - ox) * ix];
-  const [ty1, ty2] = [(b[bo + 1] - oy) * iy, (b[bo + 4] - oy) * iy];
-  const [tz1, tz2] = [(b[bo + 2] - oz) * iz, (b[bo + 5] - oz) * iz];
+  const tx1 = (b[bo] - ox) * ix,
+    tx2 = (b[bo + 3] - ox) * ix;
+  const ty1 = (b[bo + 1] - oy) * iy,
+    ty2 = (b[bo + 4] - oy) * iy;
+  const tz1 = (b[bo + 2] - oz) * iz,
+    tz2 = (b[bo + 5] - oz) * iz;
   const tmin = Math.max(Math.min(tx1, tx2), Math.min(ty1, ty2), Math.min(tz1, tz2));
   const tmax = Math.min(Math.max(tx1, tx2), Math.max(ty1, ty2), Math.max(tz1, tz2));
   return tmax >= Math.max(0, tmin) && tmin <= maxT ? tmin : Infinity;
@@ -158,17 +161,29 @@ function rayAabbNear(b, bo, ox, oy, oz, ix, iy, iz, maxT) {
 
 function rayTriangleT(tris, triIdx, ox, oy, oz, dx, dy, dz, maxT) {
   const o = triIdx * 3;
-  const [ax, ay, az] = [tris.v0[o], tris.v0[o + 1], tris.v0[o + 2]];
-  const [e1x, e1y, e1z] = [tris.v1[o] - ax, tris.v1[o + 1] - ay, tris.v1[o + 2] - az];
-  const [e2x, e2y, e2z] = [tris.v2[o] - ax, tris.v2[o + 1] - ay, tris.v2[o + 2] - az];
-  const [px, py, pz] = [dy * e2z - dz * e2y, dz * e2x - dx * e2z, dx * e2y - dy * e2x];
+  const ax = tris.v0[o],
+    ay = tris.v0[o + 1],
+    az = tris.v0[o + 2];
+  const e1x = tris.v1[o] - ax,
+    e1y = tris.v1[o + 1] - ay,
+    e1z = tris.v1[o + 2] - az;
+  const e2x = tris.v2[o] - ax,
+    e2y = tris.v2[o + 1] - ay,
+    e2z = tris.v2[o + 2] - az;
+  const px = dy * e2z - dz * e2y,
+    py = dz * e2x - dx * e2z,
+    pz = dx * e2y - dy * e2x;
   const det = e1x * px + e1y * py + e1z * pz;
   if (det > -EPS && det < EPS) return -1;
   const invDet = 1 / det;
-  const [tx, ty, tz] = [ox - ax, oy - ay, oz - az];
+  const tx = ox - ax,
+    ty = oy - ay,
+    tz = oz - az;
   const u = (tx * px + ty * py + tz * pz) * invDet;
   if (u < 0 || u > 1) return -1;
-  const [qx, qy, qz] = [ty * e1z - tz * e1y, tz * e1x - tx * e1z, tx * e1y - ty * e1x];
+  const qx = ty * e1z - tz * e1y,
+    qy = tz * e1x - tx * e1z,
+    qz = tx * e1y - ty * e1x;
   const v = (dx * qx + dy * qy + dz * qz) * invDet;
   if (v < 0 || u + v > 1) return -1;
   const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
@@ -187,7 +202,8 @@ function pushPairOrdered(l, r, dl, dr, limit, stack, sp) {
 }
 
 function pushRayChildren(bvh, node, ox, oy, oz, ix, iy, iz, maxT, stack, sp) {
-  const [l, r] = [bvh.leftOrStart[node], bvh.rightOrCount[node]];
+  const l = bvh.leftOrStart[node],
+    r = bvh.rightOrCount[node];
   return pushPairOrdered(
     l,
     r,
@@ -201,7 +217,9 @@ function pushRayChildren(bvh, node, ox, oy, oz, ix, iy, iz, maxT, stack, sp) {
 
 export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly = false) {
   if (!bvh || !bvh.nodeCount) return null;
-  const [ix, iy, iz] = [invDir(dx), invDir(dy), invDir(dz)];
+  const ix = invDir(dx),
+    iy = invDir(dy),
+    iz = invDir(dz);
   if (rayAabbNear(bvh.bounds, 0, ox, oy, oz, ix, iy, iz, maxT) === Infinity) return null;
   let bestT = maxT;
   let bestTri = -1;
@@ -226,13 +244,17 @@ export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly 
   }
   if (bestTri < 0) return null;
   const no = bestTri * 3;
-  const [nx, ny, nz] = [tris.norm[no], tris.norm[no + 1], tris.norm[no + 2]];
+  const nx = tris.norm[no],
+    ny = tris.norm[no + 1],
+    nz = tris.norm[no + 2];
   return { t: bestT, triIdx: bestTri, nx, ny, nz, backface: dx * nx + dy * ny + dz * nz > 0 };
 }
 
 export function anyHitBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly = true) {
   if (!bvh || !bvh.nodeCount) return false;
-  const [ix, iy, iz] = [invDir(dx), invDir(dy), invDir(dz)];
+  const ix = invDir(dx),
+    iy = invDir(dy),
+    iz = invDir(dz);
   if (rayAabbNear(bvh.bounds, 0, ox, oy, oz, ix, iy, iz, maxT) === Infinity) return false;
   let sp = 0;
   _rayStack[sp++] = 0;
@@ -381,7 +403,8 @@ export function nearestTriangleBvh(bvh, px, py, pz, maxDist = Infinity, solidOnl
     if (pointAabbDistSq(bounds, node * 6, px, py, pz) >= st.bestDistSq) continue;
     if (isLeaf[node]) scanNearestLeaf(bvh, node, px, py, pz, solidOnly, st);
     else {
-      const [l, r] = [leftOrStart[node], rightOrCount[node]];
+      const l = leftOrStart[node],
+        r = rightOrCount[node];
       sp = pushPairOrdered(
         l,
         r,
