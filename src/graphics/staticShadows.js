@@ -11,530 +11,274 @@ import { ANALYTICAL_GRID_FRAG_PARS } from './analyticalGrid.js';
 export const CORRIDOR_SHADOW_MIN_Z = CORRIDOR_BOUNDS.minZ;
 export const CORRIDOR_SHADOW_MAX_Z = CORRIDOR_BOUNDS.maxZ;
 export const CORRIDOR_SHADOW_SPAN = CORRIDOR_BOUNDS.spanZ;
-
-/**
- * Canonical SSOT physical & frustum thresholds for static corridor/arena shadows shared between
- * JS bake, GLSL fragment sampling, and unit tests (`0` duplicated literals).
- */
 export const STATIC_SHADOW_SPEC = Object.freeze({
   elevationDeg: 26,
   defaultStrength: 0.72,
   backfaceCutoffNdl: -0.28,
-  distFadeStartM: 225.0,
-  distFadeEndM: 295.0,
-  pcfLodDistM: 125.0,
+  distFadeStartM: 225,
+  distFadeEndM: 295,
+  pcfLodDistM: 125,
   minStrengthEps: 0.001,
 });
-
-/**
- * Pure JS mirror of GLSL `evalDirectSunVisibility`: strips the diffuse shadow floor (`1 - strength`)
- * so direct sun specular highlights drop to `0.0` in full shadow instead of leaking `(1 - strength)`.
- */
-export function evalDirectSunVisibility(shadowFactor, strength = STATIC_SHADOW_SPEC.defaultStrength) {
-  if (!Number.isFinite(strength) || strength <= STATIC_SHADOW_SPEC.minStrengthEps) return 1.0;
-  const s = clamp(strength, 0, 1);
-  const f = Number.isFinite(shadowFactor) ? shadowFactor : 1.0;
-  return clamp((f - (1.0 - s)) / s, 0.0, 1.0);
-}
-
 const GHOST_OVERHANG_Z = 100;
 const SHADOW_ELEVATION_RAD = (STATIC_SHADOW_SPEC.elevationDeg * Math.PI) / 180;
 const RIGHT_OUTER_SKIP_X = 48;
-
 const _tmpVec = new THREE.Vector3();
-const _tmpMat4 = new THREE.Matrix4();
-const _ghostMat4 = new THREE.Matrix4();
+const [_tmpMat4, _ghostMat4] = [new THREE.Matrix4(), new THREE.Matrix4()];
 const _zeroMat4 = new THREE.Matrix4().makeScale(0, 0, 0);
 
-/**
- * Shared runtime uniforms for static periodic/arena corridor shadows across all
- * PBR materials, ocean/jungle water, and foam collars (O(1) update, zero recompile).
- */
+export function evalDirectSunVisibility(shadowFactor, strength = STATIC_SHADOW_SPEC.defaultStrength) {
+  if (!Number.isFinite(strength) || strength <= STATIC_SHADOW_SPEC.minStrengthEps) return 1.0;
+  const s = clamp(strength, 0, 1);
+  return clamp(((Number.isFinite(shadowFactor) ? shadowFactor : 1.0) - (1.0 - s)) / s, 0.0, 1.0);
+}
+export function computeShadowSunDirection(sunDir = SUN_DIR, elevationRad = SHADOW_ELEVATION_RAD) {
+  const h = Math.hypot(sunDir.x, sunDir.z) || 1;
+  const [c, s] = [Math.cos(elevationRad), Math.sin(elevationRad)];
+  return new THREE.Vector3((sunDir.x / h) * c, s, (sunDir.z / h) * c).normalize();
+}
+const _v2 = (x, y) => ({ value: new THREE.Vector2(x, y) });
+const _v4 = (x, y, z, w) => ({ value: new THREE.Vector4(x, y, z, w) });
 export const SHARED_STATIC_SHADOW_UNIFORMS = {
   uStaticShadowMap: { value: null },
   uStaticShadowMatrix: { value: new THREE.Matrix4() },
-  uStaticShadowTexelSize: { value: new THREE.Vector2(1 / 1024, 1 / 2048) },
-  uStaticShadowScrollZ: { value: 0.0 },
-  uStaticShadowParams: { value: new THREE.Vector4(0.0, 0.0, 1.0, 0.0) }, // x=strength, y=periodic, z=pcfMode, w=debug
-  uStaticShadowBias: { value: new THREE.Vector2(0.26, 0.00085) }, // x=normalOffset, y=depthBias
+  uStaticShadowTexelSize: _v2(1 / 1024, 1 / 2048),
+  uStaticShadowScrollZ: { value: 0 },
+  uStaticShadowParams: _v4(0, 0, 1, 0),
+  uStaticShadowBias: _v2(0.26, 0.00085),
   uStaticShadowSunDir: { value: computeShadowSunDirection() },
   uBossShadowMap: { value: null },
   uBossShadowMatrix: { value: new THREE.Matrix4() },
-  uBossShadowTexelSize: { value: new THREE.Vector2(1 / 512, 1 / 512) },
-  uBossShadowParams: { value: new THREE.Vector3(0.0, 0.22, 0.0022) }, // x=enabled, y=normalOffset, z=depthBias
-  uStaticShadowDebugOpt: { value: new THREE.Vector4(0.0, 1.0, 0.0, 0.0) }, // x=lixelGrid(0/1/2), y=pcfRadiusMul, z=noDistFade, w=roleView(0..3)
+  uBossShadowTexelSize: _v2(1 / 512, 1 / 512),
+  uBossShadowParams: { value: new THREE.Vector3(0, 0.22, 0.0022) },
+  uStaticShadowDebugOpt: _v4(0, 1, 0, 0),
 };
+const U = SHARED_STATIC_SHADOW_UNIFORMS;
+export const bindStaticShadowUniforms = (uniforms) => Object.assign(uniforms, U);
 
-/** Attaches shared static-shadow uniform references to any Three.js shader uniforms object. */
-export function bindStaticShadowUniforms(uniforms) {
-  uniforms.uStaticShadowMap = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap;
-  uniforms.uStaticShadowMatrix = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMatrix;
-  uniforms.uStaticShadowTexelSize = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowTexelSize;
-  uniforms.uStaticShadowScrollZ = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowScrollZ;
-  uniforms.uStaticShadowParams = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams;
-  uniforms.uStaticShadowBias = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowBias;
-  uniforms.uStaticShadowSunDir = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir;
-  uniforms.uBossShadowMap = SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap;
-  uniforms.uBossShadowMatrix = SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMatrix;
-  uniforms.uBossShadowTexelSize = SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowTexelSize;
-  uniforms.uBossShadowParams = SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowParams;
-  uniforms.uStaticShadowDebugOpt = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt;
-}
-
-/** Portable WebGL2 (Desktop + Mali-G610) fragment shader helper for static periodic/arena + boss shadows. */
+const _eps = STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3);
 export const STATIC_SHADOW_FRAG_PARS = `
 ${ANALYTICAL_GRID_FRAG_PARS}
-uniform sampler2D uStaticShadowMap;
-uniform mat4 uStaticShadowMatrix;
-uniform vec2 uStaticShadowTexelSize;
-uniform float uStaticShadowScrollZ;
-uniform vec4 uStaticShadowParams;
-uniform vec2 uStaticShadowBias;
-uniform vec3 uStaticShadowSunDir;
-uniform sampler2D uBossShadowMap;
-uniform mat4 uBossShadowMatrix;
-uniform vec2 uBossShadowTexelSize;
-uniform vec3 uBossShadowParams;
-uniform vec4 uStaticShadowDebugOpt;
-
-float _tapStaticShadowDepth(vec2 uv, float cmpDepth) {
-  float mapDepth = texture2D(uStaticShadowMap, uv).r;
-  return cmpDepth <= mapDepth ? 1.0 : 0.0;
+uniform sampler2D uStaticShadowMap; uniform mat4 uStaticShadowMatrix; uniform vec2 uStaticShadowTexelSize;
+uniform float uStaticShadowScrollZ; uniform vec4 uStaticShadowParams; uniform vec2 uStaticShadowBias;
+uniform vec3 uStaticShadowSunDir; uniform sampler2D uBossShadowMap; uniform mat4 uBossShadowMatrix;
+uniform vec2 uBossShadowTexelSize; uniform vec3 uBossShadowParams; uniform vec4 uStaticShadowDebugOpt;
+float _tapStaticShadowDepth(vec2 uv, float cmp) { return cmp <= texture2D(uStaticShadowMap, uv).r ? 1.0 : 0.0; }
+float _tapBossShadowDepth(vec2 uv, float cmp) { return cmp <= texture2D(uBossShadowMap, uv).r ? 1.0 : 0.0; }
+mat2 _shadowIgnRot(vec2 fc) { float a = 6.2831853 * fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715)))), s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
+float _sampleStaticShadowPCF(vec2 uv, float cmp, vec2 r, float pcf, mat2 rot) {
+  if (pcf < 0.5) return _tapStaticShadowDepth(uv, cmp);
+  if (pcf < 1.5) return 0.25 * (_tapStaticShadowDepth(uv + (rot * vec2(0.354, 0.0)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.452, 0.414)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.069, -0.788)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.569, 0.742)) * r, cmp));
+  return 0.125 * (_tapStaticShadowDepth(uv + (rot * vec2(0.250, 0.0)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.319, 0.292)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.049, -0.557)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.402, 0.525)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.745, -0.088)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(0.668, -0.491)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.200, 0.879)) * r, cmp) + _tapStaticShadowDepth(uv + (rot * vec2(-0.440, -0.863)) * r, cmp));
 }
-
-float _tapBossShadowDepth(vec2 uv, float cmpDepth) {
-  float mapDepth = texture2D(uBossShadowMap, uv).r;
-  return cmpDepth <= mapDepth ? 1.0 : 0.0;
+float _sampleBossShadowPCF(vec2 uv, float cmp, vec2 r, float pcf, mat2 rot) {
+  if (pcf < 0.5) return _tapBossShadowDepth(uv, cmp);
+  return 0.25 * (_tapBossShadowDepth(uv + (rot * vec2(0.354, 0.0)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(-0.452, 0.414)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(0.069, -0.788)) * r, cmp) + _tapBossShadowDepth(uv + (rot * vec2(0.569, 0.742)) * r, cmp));
 }
-
-// Per-pixel Interleaved Gradient Noise (IGN) rotation for Stratified Vogel / Poisson Disk PCF.
-mat2 _shadowIgnRot(vec2 fc) {
-  float ang = 6.2831853 * fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715))));
-  float s = sin(ang);
-  float c = cos(ang);
-  return mat2(c, -s, s, c);
-}
-
-float _sampleStaticShadowPCF(vec2 uv, float cmpDepth, vec2 radius, float pcfMode, mat2 rot) {
-  if (pcfMode < 0.5) return _tapStaticShadowDepth(uv, cmpDepth);
-  if (pcfMode < 1.5) {
-    float s = _tapStaticShadowDepth(uv + (rot * vec2( 0.354,  0.000)) * radius, cmpDepth);
-    s += _tapStaticShadowDepth(uv + (rot * vec2(-0.452,  0.414)) * radius, cmpDepth);
-    s += _tapStaticShadowDepth(uv + (rot * vec2( 0.069, -0.788)) * radius, cmpDepth);
-    s += _tapStaticShadowDepth(uv + (rot * vec2( 0.569,  0.742)) * radius, cmpDepth);
-    return s * 0.25;
-  }
-  float s = _tapStaticShadowDepth(uv + (rot * vec2( 0.250,  0.000)) * radius, cmpDepth);
-  s += _tapStaticShadowDepth(uv + (rot * vec2(-0.319,  0.292)) * radius, cmpDepth);
-  s += _tapStaticShadowDepth(uv + (rot * vec2( 0.049, -0.557)) * radius, cmpDepth);
-  s += _tapStaticShadowDepth(uv + (rot * vec2( 0.402,  0.525)) * radius, cmpDepth);
-  s += _tapStaticShadowDepth(uv + (rot * vec2(-0.745, -0.088)) * radius, cmpDepth);
-  s += _tapStaticShadowDepth(uv + (rot * vec2( 0.668, -0.491)) * radius, cmpDepth);
-  s += _tapStaticShadowDepth(uv + (rot * vec2(-0.200,  0.879)) * radius, cmpDepth);
-  s += _tapStaticShadowDepth(uv + (rot * vec2(-0.440, -0.863)) * radius, cmpDepth);
-  return s * 0.125;
-}
-
-float _sampleBossShadowPCF(vec2 uv, float cmpDepth, vec2 radius, float pcfMode, mat2 rot) {
-  if (pcfMode < 0.5) return _tapBossShadowDepth(uv, cmpDepth);
-  float s = _tapBossShadowDepth(uv + (rot * vec2( 0.354,  0.000)) * radius, cmpDepth);
-  s += _tapBossShadowDepth(uv + (rot * vec2(-0.452,  0.414)) * radius, cmpDepth);
-  s += _tapBossShadowDepth(uv + (rot * vec2( 0.069, -0.788)) * radius, cmpDepth);
-  s += _tapBossShadowDepth(uv + (rot * vec2( 0.569,  0.742)) * radius, cmpDepth);
-  return s * 0.25;
-}
-
-float evalDirectSunVisibility(float shadowFactor) {
-  float s = uStaticShadowParams.x;
-  if (s <= ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}) return 1.0;
-  return clamp((shadowFactor - (1.0 - s)) / max(s, ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}), 0.0, 1.0);
-}
-
+float evalDirectSunVisibility(float shadowFactor) { float s = uStaticShadowParams.x; return s <= ${_eps} ? 1.0 : clamp((shadowFactor - (1.0 - s)) / max(s, ${_eps}), 0.0, 1.0); }
 float evalStaticShadowFactor(vec3 worldPos, vec3 worldNorm, float horizonDist) {
-  float strength = uStaticShadowParams.x;
-  if (strength <= ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}) return 1.0;
-
-  vec3 nW = normalize(worldNorm + vec3(0.0, 1e-5, 0.0));
-  float ndl = dot(nW, uStaticShadowSunDir);
-  // 15.03 deg elevation delta between SUN_DIR (10.97 deg) and shadow map (26 deg) -> sin(15.03 deg) = 0.259;
-  // cutoff at -0.28 guarantees zero direct-sunlight leaks on bevels while still early-outing backfaces.
+  float strength = uStaticShadowParams.x; if (strength <= ${_eps}) return 1.0;
+  vec3 nW = normalize(worldNorm + vec3(0.0, 1e-5, 0.0)); float ndl = dot(nW, uStaticShadowSunDir);
   if (ndl <= ${STATIC_SHADOW_SPEC.backfaceCutoffNdl.toFixed(2)}) return 1.0;
-
   float distFade = uStaticShadowDebugOpt.z > 0.5 ? 1.0 : (1.0 - smoothstep(${STATIC_SHADOW_SPEC.distFadeStartM.toFixed(1)}, ${STATIC_SHADOW_SPEC.distFadeEndM.toFixed(1)}, horizonDist));
-  if (distFade <= ${STATIC_SHADOW_SPEC.minStrengthEps.toFixed(3)}) return 1.0;
-
-  float slopeFactor = 1.0 - clamp(ndl, 0.0, 1.0);
-  float rMul = max(0.15, uStaticShadowDebugOpt.y);
-  // Distance-adaptive PCF LOD: beyond 125m one shadow texel is sub-pixel, so 1-tap is visually identical
-  // while cutting distant canopy/ocean fragment bandwidth by 4x-8x on mobile tile GPUs (Mali-G610).
-  float effPcf = horizonDist > ${STATIC_SHADOW_SPEC.pcfLodDistM.toFixed(1)} ? 0.0 : uStaticShadowParams.z;
-  mat2 rot = effPcf >= 0.5 ? _shadowIgnRot(gl_FragCoord.xy) : mat2(1.0);
-  float factor = 1.0;
-
+  if (distFade <= ${_eps}) return 1.0;
+  float slopeFactor = 1.0 - clamp(ndl, 0.0, 1.0), rMul = max(0.15, uStaticShadowDebugOpt.y), effPcf = horizonDist > ${STATIC_SHADOW_SPEC.pcfLodDistM.toFixed(1)} ? 0.0 : uStaticShadowParams.z;
+  mat2 rot = effPcf >= 0.5 ? _shadowIgnRot(gl_FragCoord.xy) : mat2(1.0); float factor = 1.0;
   vec3 sPos = worldPos + nW * (uStaticShadowBias.x * (1.0 - clamp(ndl, 0.0, 1.0) * 0.45));
-  bool inPeriodicSpan = !(uStaticShadowParams.y > 0.5 && (worldPos.z < ${(CORRIDOR_SHADOW_MIN_Z - 4).toFixed(1)} || worldPos.z > ${(CORRIDOR_SHADOW_MAX_Z + 1).toFixed(1)}));
-  if (inPeriodicSpan) {
-    float spanFade = uStaticShadowParams.y > 0.5
-      ? (1.0 - smoothstep(${(CORRIDOR_SHADOW_MAX_Z - 1.5).toFixed(1)}, ${(CORRIDOR_SHADOW_MAX_Z + 1).toFixed(1)}, worldPos.z)) * smoothstep(${(CORRIDOR_SHADOW_MIN_Z - 4).toFixed(1)}, ${CORRIDOR_SHADOW_MIN_Z.toFixed(1)}, worldPos.z)
-      : 1.0;
-    if (uStaticShadowParams.y > 0.5) {
-      sPos.z = mod(sPos.z - uStaticShadowScrollZ + ${(-CORRIDOR_SHADOW_MIN_Z).toFixed(1)}, ${CORRIDOR_SHADOW_SPAN.toFixed(1)}) - ${(-CORRIDOR_SHADOW_MIN_Z).toFixed(1)};
-    }
-
-    vec4 clipPos = uStaticShadowMatrix * vec4(sPos, 1.0);
-    vec3 proj = clipPos.xyz / clipPos.w * 0.5 + 0.5;
+  if (!(uStaticShadowParams.y > 0.5 && (worldPos.z < ${(CORRIDOR_SHADOW_MIN_Z - 4).toFixed(1)} || worldPos.z > ${(CORRIDOR_SHADOW_MAX_Z + 1).toFixed(1)}))) {
+    float spanFade = uStaticShadowParams.y > 0.5 ? (1.0 - smoothstep(${(CORRIDOR_SHADOW_MAX_Z - 1.5).toFixed(1)}, ${(CORRIDOR_SHADOW_MAX_Z + 1).toFixed(1)}, worldPos.z)) * smoothstep(${(CORRIDOR_SHADOW_MIN_Z - 4).toFixed(1)}, ${CORRIDOR_SHADOW_MIN_Z.toFixed(1)}, worldPos.z) : 1.0;
+    if (uStaticShadowParams.y > 0.5) sPos.z = mod(sPos.z - uStaticShadowScrollZ + ${(-CORRIDOR_SHADOW_MIN_Z).toFixed(1)}, ${CORRIDOR_SHADOW_SPAN.toFixed(1)}) - ${(-CORRIDOR_SHADOW_MIN_Z).toFixed(1)};
+    vec4 cp = uStaticShadowMatrix * vec4(sPos, 1.0); vec3 proj = cp.xyz / cp.w * 0.5 + 0.5;
     if (proj.x > 0.0 && proj.x < 1.0 && proj.y > 0.0 && proj.y < 1.0 && proj.z > 0.0 && proj.z < 1.0) {
-      float slopeBias = uStaticShadowBias.y * (1.0 + slopeFactor * 2.2);
-      float cmpDepth = proj.z - slopeBias;
-      float lit = _sampleStaticShadowPCF(proj.xy, cmpDepth, uStaticShadowTexelSize * (2.35 * rMul), effPcf, rot);
-
-      float edgeU = smoothstep(0.0, 0.035, proj.x) * smoothstep(0.0, 0.035, 1.0 - proj.x);
-      float edgeV = smoothstep(0.0, 0.025, proj.y) * smoothstep(0.0, 0.025, 1.0 - proj.y);
-      factor = mix(1.0, lit, clamp(strength * edgeU * edgeV * distFade * spanFade, 0.0, 1.0));
+      float lit = _sampleStaticShadowPCF(proj.xy, proj.z - uStaticShadowBias.y * (1.0 + slopeFactor * 2.2), uStaticShadowTexelSize * (2.35 * rMul), effPcf, rot);
+      float edge = smoothstep(0.0, 0.035, proj.x) * smoothstep(0.0, 0.035, 1.0 - proj.x) * smoothstep(0.0, 0.025, proj.y) * smoothstep(0.0, 0.025, 1.0 - proj.y);
+      factor = mix(1.0, lit, clamp(strength * edge * distFade * spanFade, 0.0, 1.0));
     }
   }
-
   if (uBossShadowParams.x > 0.001 && factor > 1.0 - strength + 0.02) {
-    vec3 bPos = worldPos + nW * (uBossShadowParams.y * (1.0 - clamp(ndl, 0.0, 1.0) * 0.45));
-    vec4 bClip = uBossShadowMatrix * vec4(bPos, 1.0);
-    vec3 bProj = bClip.xyz / bClip.w * 0.5 + 0.5;
-    if (bProj.x > 0.0 && bProj.x < 1.0 && bProj.y > 0.0 && bProj.y < 1.0 && bProj.z > 0.0 && bProj.z < 1.0) {
-      float bSlopeBias = uBossShadowParams.z * (1.0 + slopeFactor * 2.2);
-      float bCmp = bProj.z - bSlopeBias;
-      float bLit = _sampleBossShadowPCF(bProj.xy, bCmp, uBossShadowTexelSize * (2.55 * rMul), effPcf, rot);
-      float bEdgeU = smoothstep(0.0, 0.04, bProj.x) * smoothstep(0.0, 0.04, 1.0 - bProj.x);
-      float bEdgeV = smoothstep(0.0, 0.04, bProj.y) * smoothstep(0.0, 0.04, 1.0 - bProj.y);
-      float bFactor = mix(1.0, bLit, clamp(strength * uBossShadowParams.x * bEdgeU * bEdgeV * distFade, 0.0, 1.0));
-      factor = min(factor, bFactor);
+    vec4 bClip = uBossShadowMatrix * vec4(worldPos + nW * (uBossShadowParams.y * (1.0 - clamp(ndl, 0.0, 1.0) * 0.45)), 1.0);
+    vec3 bp = bClip.xyz / bClip.w * 0.5 + 0.5;
+    if (bp.x > 0.0 && bp.x < 1.0 && bp.y > 0.0 && bp.y < 1.0 && bp.z > 0.0 && bp.z < 1.0) {
+      float bLit = _sampleBossShadowPCF(bp.xy, bp.z - uBossShadowParams.z * (1.0 + slopeFactor * 2.2), uBossShadowTexelSize * (2.55 * rMul), effPcf, rot);
+      float bEdge = smoothstep(0.0, 0.04, bp.x) * smoothstep(0.0, 0.04, 1.0 - bp.x) * smoothstep(0.0, 0.04, bp.y) * smoothstep(0.0, 0.04, 1.0 - bp.y);
+      factor = min(factor, mix(1.0, bLit, clamp(strength * uBossShadowParams.x * bEdge * distFade, 0.0, 1.0)));
     }
   }
-
   return factor;
 }
-
-vec3 evalStaticShadowDebugColor(vec3 worldPos, float shadowFactor) {
-  if (uStaticShadowDebugOpt.x < 0.5) return vec3(shadowFactor);
-  bool useBoss = uStaticShadowDebugOpt.x > 1.5;
-  vec2 ts = useBoss ? uBossShadowTexelSize : uStaticShadowTexelSize;
-  vec4 clipCont = (useBoss ? uBossShadowMatrix : uStaticShadowMatrix) * vec4(worldPos, 1.0);
-  vec2 projCont = clipCont.xy / max(abs(clipCont.w), 1e-5) * 0.5 + 0.5;
-  vec2 tcDeriv = evalGridDeriv(projCont / max(ts, vec2(1e-5)));
-  vec3 sPos = worldPos;
-  bool nearWrap = false;
+vec3 evalStaticShadowDebugColor(vec3 worldPos, float sf) {
+  if (uStaticShadowDebugOpt.x < 0.5) return vec3(sf);
+  bool useBoss = uStaticShadowDebugOpt.x > 1.5; vec2 ts = useBoss ? uBossShadowTexelSize : uStaticShadowTexelSize;
+  vec4 cc = (useBoss ? uBossShadowMatrix : uStaticShadowMatrix) * vec4(worldPos, 1.0);
+  vec2 tcD = evalGridDeriv((cc.xy / max(abs(cc.w), 1e-5) * 0.5 + 0.5) / max(ts, vec2(1e-5)));
+  vec3 sPos = worldPos; bool nearWrap = false;
   if (!useBoss && uStaticShadowParams.y > 0.5) {
-    if (sPos.z < -314.0 || sPos.z > 46.0) {
-      return vec3(0.72, 0.14, 0.18) * (0.55 + 0.45 * shadowFactor);
-    }
-    float rawZ = mod(sPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0;
-    nearWrap = (rawZ < -307.5 || rawZ > 42.5);
-    sPos.z = rawZ;
+    if (sPos.z < -314.0 || sPos.z > 46.0) return vec3(0.72, 0.14, 0.18) * (0.55 + 0.45 * sf);
+    float rawZ = mod(sPos.z - uStaticShadowScrollZ + 310.0, 355.0) - 310.0; nearWrap = (rawZ < -307.5 || rawZ > 42.5); sPos.z = rawZ;
   }
-  vec4 clipPos = (useBoss ? uBossShadowMatrix : uStaticShadowMatrix) * vec4(sPos, 1.0);
-  vec3 proj = clipPos.xyz / clipPos.w * 0.5 + 0.5;
-  if (proj.x <= 0.0 || proj.x >= 1.0 || proj.y <= 0.0 || proj.y >= 1.0 || proj.z <= 0.0 || proj.z >= 1.0) {
-    return vec3(0.72, 0.14, 0.18) * (0.55 + 0.45 * shadowFactor);
-  }
-  vec2 tc = proj.xy / max(ts, vec2(1e-5));
-  float checker = evalAnalyticalChecker(tc, tcDeriv);
-  float border = evalPristineGrid(tc, tcDeriv, 0.16);
-  vec3 litCol = mix(vec3(0.18, 0.78, 0.46), vec3(0.32, 0.92, 0.62), checker);
-  vec3 shCol = mix(vec3(0.14, 0.22, 0.62), vec3(0.24, 0.34, 0.82), checker);
-  vec3 col = mix(shCol, litCol, smoothstep(0.35, 0.92, shadowFactor));
-  col = mix(col, vec3(0.05, 0.08, 0.14), border * 0.48);
-  if (nearWrap) col = mix(col, vec3(1.0, 0.88, 0.15), 0.72);
-  return col;
+  vec4 cp = (useBoss ? uBossShadowMatrix : uStaticShadowMatrix) * vec4(sPos, 1.0); vec3 proj = cp.xyz / cp.w * 0.5 + 0.5;
+  if (proj.x <= 0.0 || proj.x >= 1.0 || proj.y <= 0.0 || proj.y >= 1.0 || proj.z <= 0.0 || proj.z >= 1.0) return vec3(0.72, 0.14, 0.18) * (0.55 + 0.45 * sf);
+  vec2 tc = proj.xy / max(ts, vec2(1e-5)); float ck = evalAnalyticalChecker(tc, tcD), bd = evalPristineGrid(tc, tcD, 0.16);
+  vec3 col = mix(mix(mix(vec3(0.14, 0.22, 0.62), vec3(0.24, 0.34, 0.82), ck), mix(vec3(0.18, 0.78, 0.46), vec3(0.32, 0.92, 0.62), ck), smoothstep(0.35, 0.92, sf)), vec3(0.05, 0.08, 0.14), bd * 0.48);
+  return nearWrap ? mix(col, vec3(1.0, 0.88, 0.15), 0.72) : col;
 }
+vec3 evalWaterRoleDebugColor(vec3 baseCol, float sf) {
+  return uStaticShadowDebugOpt.w < 0.5 ? baseCol : (uStaticShadowDebugOpt.w > 1.5 && uStaticShadowDebugOpt.w < 2.5 ? vec3(0.08, 0.12, 0.18) * (0.65 + 0.35 * sf) : vec3(0.02, 0.72, 0.84) * (0.45 + 0.55 * sf));
+}`;
 
-vec3 evalWaterRoleDebugColor(vec3 baseCol, float shadowFactor) {
-  if (uStaticShadowDebugOpt.w < 0.5) return baseCol;
-  if (uStaticShadowDebugOpt.w > 1.5 && uStaticShadowDebugOpt.w < 2.5) {
-    return vec3(0.08, 0.12, 0.18) * (0.65 + 0.35 * shadowFactor);
-  }
-  return vec3(0.02, 0.72, 0.84) * (0.45 + 0.55 * shadowFactor);
-}
-`;
-
-/** Preset-to-shadow configuration map (VRAM + Stratified Vogel/Poisson PCF + dynamic low-poly boss RT). */
+const mkSpec = (enabled, width, height, depth24, pcf, mode, bossMapSize) => ({
+  enabled,
+  width,
+  height,
+  depth24,
+  pcf,
+  mode,
+  bossMapSize,
+});
 export function resolveStaticShadowSpec(settings, win = globalThis.window) {
   const mode = Number.parseInt(settings?.staticShadowMode ?? 2, 10);
-  if (mode <= 0) {
-    return { enabled: false, width: 512, height: 1024, depth24: false, pcf: 0, mode: 0, bossMapSize: 0 };
-  }
+  if (mode <= 0) return mkSpec(false, 512, 1024, false, 0, 0, 0);
   const preset = settings?.preset || 'HIGH';
-  if (mode === 1 || preset === 'MOBILE' || preset === 'PERFORMANCE') {
-    return { enabled: true, width: 512, height: 1024, depth24: false, pcf: 0, mode: 1, bossMapSize: 256 };
-  }
-  if (preset === 'BALANCED') {
-    return { enabled: true, width: 512, height: 2048, depth24: false, pcf: 1, mode: 2, bossMapSize: 256 };
-  }
+  if (mode === 1 || preset === 'MOBILE' || preset === 'PERFORMANCE')
+    return mkSpec(true, 512, 1024, false, 0, 1, 256);
+  if (preset === 'BALANCED') return mkSpec(true, 512, 2048, false, 1, 2, 256);
   const mobile = isCoarsePointer(win);
-  if (mobile && preset === 'HIGH') {
-    // Mobile HIGH keeps full 1024x2048 sharpness in DEPTH16 + 4-tap IGN Vogel (4x less Mali-G610 bandwidth)
-    return { enabled: true, width: 1024, height: 2048, depth24: false, pcf: 1, mode: 2, bossMapSize: 256 };
-  }
-  if (mobile) {
-    return { enabled: true, width: 1024, height: 2048, depth24: false, pcf: 2, mode: 2, bossMapSize: 512 };
-  }
-  return { enabled: true, width: 1024, height: 2048, depth24: true, pcf: 2, mode: 2, bossMapSize: 512 };
+  if (mobile && preset === 'HIGH') return mkSpec(true, 1024, 2048, false, 1, 2, 256);
+  return mkSpec(true, 1024, 2048, !mobile, 2, 2, 512);
 }
-
-/**
- * Derives the static shadow sun direction: exact horizontal azimuth of `SUN_DIR`
- * elevated to 26 deg so canyons/rivers keep dramatic sun-vs-shadow contrast (~2x height ratio)
- * and a tighter frustum with higher texel density.
- */
-export function computeShadowSunDirection(sunDir = SUN_DIR, elevationRad = SHADOW_ELEVATION_RAD) {
-  const horizLen = Math.hypot(sunDir.x, sunDir.z) || 1;
-  const cosE = Math.cos(elevationRad);
-  const sinE = Math.sin(elevationRad);
-  return new THREE.Vector3((sunDir.x / horizLen) * cosE, sinE, (sunDir.z / horizLen) * cosE).normalize();
-}
-
-/**
- * Builds an orthonormal corridor-aligned light camera basis `(uRight, vUp, zBack)` where:
- * - `zBack = shadowSunDir` (Three.js OrthoCamera looks along `-zBack = lightRayDir`)
- * - `vUp` is the corridor Z axis `(0, 0, 1)` projected onto the plane orthogonal to `zBack`
- * - `uRight = normalize(vUp x zBack)` has `uRight.z === 0` (exact lateral+height axis)
- */
-export function buildCorridorLightBasis(shadowSunDir = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir.value) {
+export function buildCorridorLightBasis(shadowSunDir = U.uStaticShadowSunDir.value) {
   const zBack = shadowSunDir.clone().normalize();
-  const cDotZ = zBack.z;
-  const vUp = new THREE.Vector3(-cDotZ * zBack.x, -cDotZ * zBack.y, 1 - cDotZ * zBack.z);
+  const vUp = new THREE.Vector3(-zBack.z * zBack.x, -zBack.z * zBack.y, 1 - zBack.z * zBack.z);
   if (vUp.lengthSq() < 1e-4) vUp.set(0, 1, 0);
   else vUp.normalize();
-  const uRight = new THREE.Vector3().crossVectors(vUp, zBack).normalize();
-  return { uRight, vUp, zBack };
+  return { uRight: new THREE.Vector3().crossVectors(vUp, zBack).normalize(), vUp, zBack };
 }
-
-/** Wraps a Z coordinate into `[CORRIDOR_SHADOW_MIN_Z, CORRIDOR_SHADOW_MAX_Z)`. */
-export function wrapCorridorZ(z) {
-  const shifted = z - CORRIDOR_SHADOW_MIN_Z;
-  const wrapped = ((shifted % CORRIDOR_SHADOW_SPAN) + CORRIDOR_SHADOW_SPAN) % CORRIDOR_SHADOW_SPAN;
-  return wrapped + CORRIDOR_SHADOW_MIN_Z;
+export const wrapCorridorZ = (z) =>
+  ((((z - CORRIDOR_SHADOW_MIN_Z) % CORRIDOR_SHADOW_SPAN) + CORRIDOR_SHADOW_SPAN) % CORRIDOR_SHADOW_SPAN) +
+  CORRIDOR_SHADOW_MIN_Z;
+const projectAxis = (a, b) => {
+  const c = (a.x * (b.minX + b.maxX) + a.y * (b.minY + b.maxY) + a.z * (b.minZ + b.maxZ)) * 0.5;
+  const r =
+    (Math.abs(a.x) * (b.maxX - b.minX) + Math.abs(a.y) * (b.maxY - b.minY) + Math.abs(a.z) * (b.maxZ - b.minZ)) *
+    0.5;
+  return [c - r, c + r];
+};
+function applyOrthoFit(cam, b, uMid, vMid, spanU, spanV, mapW, mapH, camZ, far) {
+  const [texelU, texelV] = [spanU / Math.max(1, mapW), spanV / Math.max(1, mapH)];
+  cam.position.set(0, 0, 0).addScaledVector(b.uRight, Math.floor(uMid / texelU) * texelU);
+  cam.position.addScaledVector(b.vUp, Math.floor(vMid / texelV) * texelV).addScaledVector(b.zBack, camZ);
+  cam.quaternion.setFromRotationMatrix(_tmpMat4.makeBasis(b.uRight, b.vUp, b.zBack));
+  Object.assign(cam, { left: -spanU * 0.5, right: spanU * 0.5, top: spanV * 0.5, bottom: -spanV * 0.5 });
+  cam.near = 1;
+  cam.far = far;
+  cam.updateMatrixWorld(true);
+  cam.updateProjectionMatrix();
+  return { texelU, texelV };
 }
-
-function projectAxisInterval(axis, minX, maxX, minY, maxY, minZ, maxZ) {
-  const cx = (minX + maxX) * 0.5;
-  const cy = (minY + maxY) * 0.5;
-  const cz = (minZ + maxZ) * 0.5;
-  const hx = (maxX - minX) * 0.5;
-  const hy = (maxY - minY) * 0.5;
-  const hz = (maxZ - minZ) * 0.5;
-  const center = axis.x * cx + axis.y * cy + axis.z * cz;
-  const radius = Math.abs(axis.x) * hx + Math.abs(axis.y) * hy + Math.abs(axis.z) * hz;
-  return [center - radius, center + radius];
-}
-
-function projectWorldBoxCornersToLight(box3, basis, outUv, zStats) {
-  const { min, max } = box3;
-  const xs = [min.x, max.x];
-  const ys = [min.y, max.y];
-  const zs = [min.z, max.z];
-  for (let ix = 0; ix < 2; ix++) {
-    for (let iy = 0; iy < 2; iy++) {
-      for (let iz = 0; iz < 2; iz++) {
-        const x = xs[ix];
-        const y = ys[iy];
-        const z = zs[iz];
-        outUv.push({
-          u: x * basis.uRight.x + y * basis.uRight.y + z * basis.uRight.z,
-          v: x * basis.vUp.x + y * basis.vUp.y + z * basis.vUp.z,
-        });
-        const lz = x * basis.zBack.x + y * basis.zBack.y + z * basis.zBack.z;
-        if (lz < zStats.min) zStats.min = lz;
-        if (lz > zStats.max) zStats.max = lz;
-      }
-    }
+function pushBoxCorners(box, b, uvPts, zBnd) {
+  const { min, max } = box;
+  for (let m = 0; m < 8; m++) {
+    const [x, y, z] = [m & 1 ? max.x : min.x, m & 2 ? max.y : min.y, m & 4 ? max.z : min.z];
+    uvPts.push({
+      u: x * b.uRight.x + y * b.uRight.y + z * b.uRight.z,
+      v: x * b.vUp.x + y * b.vUp.y + z * b.vUp.z,
+    });
+    const lz = x * b.zBack.x + y * b.zBack.y + z * b.zBack.z;
+    if (lz < zBnd[0]) zBnd[0] = lz;
+    if (lz > zBnd[1]) zBnd[1] = lz;
   }
 }
-
-/**
- * Fits an orthographic camera tightly using a 2D Oriented Bounding Box (Convex Hull + Rotating
- * Calipers) in light space `(u, v)` + tight near/far with Depth Clamping (Pancaking).
- */
 export function fitOrientedArenaOrthoCamera(camera, basis, worldBoxes, { mapWidth = 1024, mapHeight = 2048 }) {
-  const uvPts = [];
-  const zStats = { min: Infinity, max: -Infinity };
-  for (let i = 0; i < worldBoxes.length; i++) {
-    projectWorldBoxCornersToLight(worldBoxes[i], basis, uvPts, zStats);
-  }
+  const [uvPts, zBnd] = [[], [Infinity, -Infinity]];
+  for (const box of worldBoxes) pushBoxCorners(box, basis, uvPts, zBnd);
   const obb = computeMinAreaObb2D(uvPts, mapWidth / Math.max(1, mapHeight));
-  const rotBasis = rotateLightBasis(basis, obb.angle);
-
-  const padU = 3.0;
-  const padV = 3.0;
-  const spanU = obb.spanU + padU * 2;
-  const spanV = obb.spanV + padV * 2;
-  const texelU = spanU / Math.max(1, mapWidth);
-  const texelV = spanV / Math.max(1, mapHeight);
-  const snappedU = Math.floor(((obb.uMin + obb.uMax) * 0.5) / texelU) * texelU;
-  const snappedV = Math.floor(((obb.vMin + obb.vMax) * 0.5) / texelV) * texelV;
-  const camZ = zStats.max + 4.0;
-
-  camera.position
-    .set(0, 0, 0)
-    .addScaledVector(rotBasis.uRight, snappedU)
-    .addScaledVector(rotBasis.vUp, snappedV)
-    .addScaledVector(rotBasis.zBack, camZ);
-
-  _tmpMat4.makeBasis(rotBasis.uRight, rotBasis.vUp, rotBasis.zBack);
-  camera.quaternion.setFromRotationMatrix(_tmpMat4);
-
-  camera.left = -spanU * 0.5;
-  camera.right = spanU * 0.5;
-  camera.top = spanV * 0.5;
-  camera.bottom = -spanV * 0.5;
-  camera.near = 1.0;
-  camera.far = Math.max(24.0, camZ - (zStats.min - 4.0));
-  camera.updateMatrixWorld(true);
-  camera.updateProjectionMatrix();
-
-  return {
-    texelU,
-    texelV,
-    spanU,
-    spanV,
-    obbAngleDeg: (obb.angle * 180) / Math.PI,
-    obbEfficiency: obb.obbArea / Math.max(1e-4, obb.axisAlignedArea),
-  };
+  const [spanU, spanV, camZ] = [obb.spanU + 6, obb.spanV + 6, zBnd[1] + 4];
+  const rb = rotateLightBasis(basis, obb.angle);
+  const [uM, vM, far] = [
+    (obb.uMin + obb.uMax) * 0.5,
+    (obb.vMin + obb.vMax) * 0.5,
+    Math.max(24, camZ - (zBnd[0] - 4)),
+  ];
+  const { texelU, texelV } = applyOrthoFit(camera, rb, uM, vM, spanU, spanV, mapWidth, mapHeight, camZ, far);
+  const obbEfficiency = obb.obbArea / Math.max(1e-4, obb.axisAlignedArea);
+  return { texelU, texelV, spanU, spanV, obbAngleDeg: (obb.angle * 180) / Math.PI, obbEfficiency };
 }
-
-/**
- * Fits an orthographic camera tightly to a receiver world AABB in the corridor light basis,
- * applying exact texel snapping on `(u, v)` with tight Depth-Clamped near/far bounds.
- */
-export function fitCorridorOrthoCamera(
-  camera,
-  basis,
-  { minX, maxX, minY, maxY, minZ, maxZ, casterPadSun = 6, receiverPadFar = 6, mapWidth = 512, mapHeight = 2048 }
-) {
-  const [uMin, uMax] = projectAxisInterval(basis.uRight, minX, maxX, minY, maxY, minZ, maxZ);
-  const [vMin, vMax] = projectAxisInterval(basis.vUp, minX, maxX, minY, maxY, minZ, maxZ);
-  const [zMin, zMax] = projectAxisInterval(basis.zBack, minX, maxX, minY, maxY, minZ, maxZ);
-
-  const padU = 4.0;
-  const padV = 4.0;
-  const spanU = uMax - uMin + padU * 2;
-  const spanV = vMax - vMin + padV * 2;
-  const texelU = spanU / Math.max(1, mapWidth);
-  const texelV = spanV / Math.max(1, mapHeight);
-  const snappedU = Math.floor(((uMin + uMax) * 0.5) / texelU) * texelU;
-  const snappedV = Math.floor(((vMin + vMax) * 0.5) / texelV) * texelV;
-  const camZ = zMax + casterPadSun;
-
-  camera.position
-    .set(0, 0, 0)
-    .addScaledVector(basis.uRight, snappedU)
-    .addScaledVector(basis.vUp, snappedV)
-    .addScaledVector(basis.zBack, camZ);
-
-  _tmpMat4.makeBasis(basis.uRight, basis.vUp, basis.zBack);
-  camera.quaternion.setFromRotationMatrix(_tmpMat4);
-  camera.left = -spanU * 0.5;
-  camera.right = spanU * 0.5;
-  camera.top = spanV * 0.5;
-  camera.bottom = -spanV * 0.5;
-  camera.near = 1.0;
-  camera.far = Math.max(20, camZ - (zMin - receiverPadFar));
-  camera.updateMatrixWorld(true);
-  camera.updateProjectionMatrix();
-
+export function fitCorridorOrthoCamera(camera, basis, b) {
+  const { casterPadSun = 6, receiverPadFar = 6, mapWidth = 512, mapHeight = 2048 } = b;
+  const [[uMin, uMax], [vMin, vMax], [zMin, zMax]] = [
+    projectAxis(basis.uRight, b),
+    projectAxis(basis.vUp, b),
+    projectAxis(basis.zBack, b),
+  ];
+  const [spanU, spanV, camZ] = [uMax - uMin + 8, vMax - vMin + 8, zMax + casterPadSun];
+  const [uM, vM, far] = [(uMin + uMax) * 0.5, (vMin + vMax) * 0.5, Math.max(20, camZ - (zMin - receiverPadFar))];
+  const { texelU, texelV } = applyOrthoFit(camera, basis, uM, vM, spanU, spanV, mapWidth, mapHeight, camZ, far);
   return { spanU, spanV, texelU, texelV, far: camera.far };
 }
-
-/**
- * Merges all opaque sub-meshes of a Three.js template hierarchy into a single
- * position-only `BufferGeometry` for 1-draw-call depth-only shadow baking.
- */
 export function buildMergedShadowGeometry(root, { skipMaterials = null } = {}) {
   if (!root) return null;
   root.updateMatrixWorld(true);
   const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const entries = [];
-  let totalVerts = 0;
-  let totalIndices = 0;
-
-  root.traverse((obj) => {
-    if (!isOpaqueCasterMaterial(obj, skipMaterials)) return;
-    const pos = obj.geometry.attributes.position;
-    const idx = obj.geometry.index;
-    const relMat = new THREE.Matrix4().multiplyMatrices(invRoot, obj.matrixWorld);
-    entries.push({ pos, idx, relMat });
-    totalVerts += pos.count;
-    totalIndices += idx ? idx.count : pos.count;
+  let [vTot, iTot] = [0, 0];
+  root.traverse((o) => {
+    if (!isOpaqueCasterMaterial(o, skipMaterials)) return;
+    const { position: pos } = o.geometry.attributes;
+    const idx = o.geometry.index;
+    entries.push({ pos, idx, relMat: new THREE.Matrix4().multiplyMatrices(invRoot, o.matrixWorld) });
+    vTot += pos.count;
+    iTot += idx ? idx.count : pos.count;
   });
-
-  if (totalVerts === 0) return null;
-  const positions = new Float32Array(totalVerts * 3);
-  const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
-
-  let vOffset = 0;
-  let iOffset = 0;
-  for (let e = 0; e < entries.length; e++) {
-    const { pos, idx, relMat } = entries[e];
+  if (!vTot) return null;
+  const positions = new Float32Array(vTot * 3);
+  const indices = vTot > 65535 ? new Uint32Array(iTot) : new Uint16Array(iTot);
+  let [vOff, iOff] = [0, 0];
+  for (const { pos, idx, relMat } of entries) {
     for (let i = 0; i < pos.count; i++) {
       _tmpVec.fromBufferAttribute(pos, i).applyMatrix4(relMat);
-      const out = (vOffset + i) * 3;
-      positions[out] = _tmpVec.x;
-      positions[out + 1] = _tmpVec.y;
-      positions[out + 2] = _tmpVec.z;
+      positions.set([_tmpVec.x, _tmpVec.y, _tmpVec.z], (vOff + i) * 3);
     }
-    if (idx) {
-      for (let i = 0; i < idx.count; i++) indices[iOffset++] = idx.getX(i) + vOffset;
-    } else {
-      for (let i = 0; i < pos.count; i++) indices[iOffset++] = i + vOffset;
-    }
-    vOffset += pos.count;
+    const n = idx ? idx.count : pos.count;
+    for (let i = 0; i < n; i++) indices[iOff++] = (idx ? idx.getX(i) : i) + vOff;
+    vOff += pos.count;
   }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.computeBoundingSphere();
   return geo;
 }
-
-function createDepthOnlyMaterial() {
-  const mat = new THREE.ShaderMaterial({
+const createDepthMat = () => {
+  const vs = `void main() { vec4 wp = vec4(position, 1.0);
+#ifdef USE_INSTANCING
+wp = instanceMatrix * wp;
+#endif
+gl_Position = projectionMatrix * viewMatrix * (modelMatrix * wp); gl_Position.z = max(gl_Position.z, -gl_Position.w); }`;
+  const opts = {
     colorWrite: false,
     depthWrite: true,
     depthTest: true,
     side: THREE.FrontSide,
     polygonOffset: true,
-    polygonOffsetFactor: 1.8,
-    polygonOffsetUnits: 2.5,
-    vertexShader: `
-      void main() {
-        vec4 wp = vec4(position, 1.0);
-        #ifdef USE_INSTANCING
-          wp = instanceMatrix * wp;
-        #endif
-        wp = modelMatrix * wp;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-        // Portable WebGL2 Depth Clamping (Pancaking): clamp upstream casters to near plane
-        // instead of clipping them, enabling tight near/far frustum fit (~2x DEPTH16 precision).
-        gl_Position.z = max(gl_Position.z, -gl_Position.w);
-      }
-    `,
-    fragmentShader: `
-      void main() {}
-    `,
+  };
+  opts.polygonOffsetFactor = 1.8;
+  opts.polygonOffsetUnits = 2.5;
+  opts.vertexShader = vs;
+  opts.fragmentShader = 'void main() {}';
+  return Object.assign(new THREE.ShaderMaterial(opts), {
+    customProgramCacheKey: () => 'static-shadow-depth-v2-clamp',
   });
-  mat.customProgramCacheKey = () => 'static-shadow-depth-v2-clamp';
-  return mat;
-}
-
-function createShadowRenderTarget(width, height, depth24) {
-  const depthTexture = new THREE.DepthTexture(width, height);
-  depthTexture.type = depth24 ? THREE.UnsignedIntType : THREE.UnsignedShortType;
-  depthTexture.format = THREE.DepthFormat;
-  depthTexture.minFilter = THREE.NearestFilter;
-  depthTexture.magFilter = THREE.NearestFilter;
-  depthTexture.generateMipmaps = false;
-
-  const rt = new THREE.WebGLRenderTarget(width, height, {
-    minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter,
+};
+function createShadowRenderTarget(w, h, depth24) {
+  const f = THREE.NearestFilter;
+  const depthTexture = new THREE.DepthTexture(w, h);
+  Object.assign(depthTexture, {
+    type: depth24 ? THREE.UnsignedIntType : THREE.UnsignedShortType,
+    format: THREE.DepthFormat,
+  });
+  Object.assign(depthTexture, { minFilter: f, magFilter: f, generateMipmaps: false });
+  const rt = new THREE.WebGLRenderTarget(w, h, {
+    minFilter: f,
+    magFilter: f,
     format: THREE.RedFormat,
     depthBuffer: true,
     stencilBuffer: false,
@@ -543,726 +287,462 @@ function createShadowRenderTarget(width, height, depth24) {
   rt.texture.generateMipmaps = false;
   return rt;
 }
-
-function createFallbackDepthTexture() {
-  const data = new Uint8Array([255, 255, 255, 255]);
-  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function collectAnchorCandidates(sceneryList) {
-  const outer = [];
-  const side = [];
-  const any = [];
-  for (let i = 0; i < sceneryList.length; i++) {
-    const s = sceneryList[i];
-    if (!s || s.kind === 'waterfall' || s.approachCleared) continue;
-    any.push(s);
-    const laneX = Math.abs(s.baseX ?? s.currPos?.x ?? 0);
-    if (laneX >= ARENA_CLEAR_HALF_X) outer.push(s);
-    else if (laneX >= 28) side.push(s);
-  }
-  if (outer.length > 0) return outer;
-  return side.length > 0 ? side : any;
-}
-
 function pickPhaseAnchorPair(sceneryList) {
   if (!Array.isArray(sceneryList)) return [null, null];
-  const candidates = collectAnchorCandidates(sceneryList);
-  if (candidates.length === 0) return [null, null];
-  const primary = candidates[0];
-  let secondary = primary;
-  let bestSep = -1;
+  const [outer, side, any] = [[], [], []];
+  for (const s of sceneryList) {
+    if (!s || s.kind === 'waterfall' || s.approachCleared) continue;
+    any.push(s);
+    const lx = Math.abs(s.baseX ?? s.currPos?.x ?? 0);
+    if (lx >= ARENA_CLEAR_HALF_X) outer.push(s);
+    else if (lx >= 28) side.push(s);
+  }
+  const cands = outer.length ? outer : side.length ? side : any;
+  if (!cands.length) return [null, null];
+  const primary = cands[0];
+  let [secondary, bestSep] = [primary, -1];
   const pZ = primary.currPos?.z ?? primary.mesh?.position?.z ?? 0;
-  for (let i = 1; i < candidates.length; i++) {
-    const cZ = candidates[i].currPos?.z ?? candidates[i].mesh?.position?.z ?? 0;
-    const rawDiff = Math.abs(cZ - pZ);
-    const sep = Math.min(rawDiff, CORRIDOR_SHADOW_SPAN - rawDiff);
-    if (sep > bestSep) {
-      bestSep = sep;
-      secondary = candidates[i];
-    }
+  for (let i = 1; i < cands.length; i++) {
+    const raw = Math.abs((cands[i].currPos?.z ?? cands[i].mesh?.position?.z ?? 0) - pZ);
+    const sep = Math.min(raw, CORRIDOR_SHADOW_SPAN - raw);
+    if (sep > bestSep) [bestSep, secondary] = [sep, cands[i]];
   }
   return [primary, secondary];
 }
-
-function readSlotRenderZ(slot, alpha) {
-  if (!slot) return 0;
-  if (slot.prevPos && slot.currPos) return lerp(slot.prevPos.z, slot.currPos.z, alpha);
-  return slot.currPos?.z ?? slot.mesh?.position?.z ?? 0;
-}
-
-function isAnchorInSafeInterior(slot) {
-  if (!slot?.currPos || slot.approachCleared) return false;
-  const z = slot.currPos.z;
-  const wrappedJustNow = Boolean(
-    slot.wrappedThisTick ||
-    (slot.prevPos && Math.abs(slot.currPos.z - slot.prevPos.z) > CORRIDOR_SHADOW_SPAN * 0.5)
-  );
-  return z > CORRIDOR_SHADOW_MIN_Z + 12 && z < CORRIDOR_SHADOW_MAX_Z - 12 && !wrappedJustNow;
-}
-
-function countClearedSlots(sceneryList) {
-  if (!Array.isArray(sceneryList)) return 0;
-  let cleared = 0;
-  for (let i = 0; i < sceneryList.length; i++) {
-    if (sceneryList[i]?.approachCleared) cleared++;
-  }
-  return cleared;
-}
-
-function isSlotExcludedOuterRight(slot) {
-  return slot.kind === 'junglebank' && (slot.currPos?.x ?? 0) > RIGHT_OUTER_SKIP_X;
-}
-
-function shouldBakeSlot(slot, periodic) {
-  if (!slot?.mesh || slot.approachCleared || slot.kind === 'waterfall') return false;
-  if (isSlotExcludedOuterRight(slot)) return false;
-  if (periodic) return true;
-  if (!slot.mesh.visible) return false;
-  const z = slot.currPos?.z ?? slot.mesh.position?.z ?? 0;
+const readSlotZ = (s, a) =>
+  !s ? 0 : s.prevPos && s.currPos ? lerp(s.prevPos.z, s.currPos.z, a) : (s.currPos?.z ?? s.mesh?.position?.z ?? 0);
+const isSafeAnchor = (s) => {
+  if (!s?.currPos || s.approachCleared) return false;
+  const z = s.currPos.z;
+  const wrapped = s.wrappedThisTick || (s.prevPos && Math.abs(z - s.prevPos.z) > CORRIDOR_SHADOW_SPAN * 0.5);
+  return z > CORRIDOR_SHADOW_MIN_Z + 12 && z < CORRIDOR_SHADOW_MAX_Z - 12 && !wrapped;
+};
+const shouldBakeSlot = (s, per) => {
+  if (!s?.mesh || s.approachCleared || s.kind === 'waterfall') return false;
+  if (s.kind === 'junglebank' && (s.currPos?.x ?? 0) > RIGHT_OUTER_SKIP_X) return false;
+  if (per) return true;
+  if (!s.mesh.visible) return false;
+  const z = s.currPos?.z ?? s.mesh.position?.z ?? 0;
   return z >= -185 && z <= 40;
-}
-
-function countGeoTriangles(geo) {
-  if (!geo) return 0;
-  return Math.round((geo.index ? geo.index.count : geo.attributes?.position?.count || 0) / 3);
-}
-
+};
+const geoTris = (g) => (g ? Math.round((g.index ? g.index.count : g.attributes?.position?.count || 0) / 3) : 0);
 function buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, skipMaterials, depthMat) {
   const batches = [];
-  const rawBatches = sceneryList?.shadowBatches || [];
-  for (let i = 0; i < rawBatches.length; i++) {
-    const src = rawBatches[i];
-    const mergedGeo = buildMergedShadowGeometry(src.templateGroup, { skipMaterials });
-    if (!mergedGeo) continue;
-    mergedGeo.computeBoundingBox();
-    // Double capacity to hold canonical instances + upstream ghost wrap copies
+  for (const src of sceneryList?.shadowBatches || []) {
+    const geo = buildMergedShadowGeometry(src.templateGroup, { skipMaterials });
+    if (!geo) continue;
+    geo.computeBoundingBox();
     const maxCount = Math.max(1, (src.slots?.length || src.capacity || 1) * 2);
-    const inst = new THREE.InstancedMesh(mergedGeo, depthMat, maxCount);
-    inst.count = 0;
-    inst.visible = false;
-    inst.frustumCulled = false;
+    const inst = new THREE.InstancedMesh(geo, depthMat, maxCount);
+    Object.assign(inst, { count: 0, visible: false, frustumCulled: false });
     batches.push({
       inst,
       slots: src.slots || [],
       maxCount,
-      triCount: countGeoTriangles(mergedGeo),
-      localBox: mergedGeo.boundingBox.clone(),
+      triCount: geoTris(geo),
+      localBox: geo.boundingBox.clone(),
     });
   }
-
   const extras = [];
-  for (let i = 0; i < extraStaticMeshes.length; i++) {
-    const entry = extraStaticMeshes[i];
-    const mergedGeo = buildMergedShadowGeometry(entry.root, { skipMaterials });
-    if (!mergedGeo) continue;
-    mergedGeo.computeBoundingBox();
-    const mesh = new THREE.Mesh(mergedGeo, depthMat);
-    mesh.visible = false;
-    mesh.frustumCulled = false;
-    extras.push({
+  for (const e of extraStaticMeshes) {
+    const geo = buildMergedShadowGeometry(e.root, { skipMaterials });
+    if (!geo) continue;
+    geo.computeBoundingBox();
+    const mesh = Object.assign(new THREE.Mesh(geo, depthMat), { visible: false, frustumCulled: false });
+    const ex = {
       mesh,
-      root: entry.root,
-      sourceVisibility: entry.sourceVisibility || entry.root,
-      phase2Only: Boolean(entry.phase2Only),
-      includeWhenScrolling: Boolean(entry.includeWhenScrolling),
-      scrollMinZ: entry.scrollMinZ ?? -265,
-      triCount: countGeoTriangles(mergedGeo),
-      localBox: mergedGeo.boundingBox.clone(),
-    });
+      root: e.root,
+      sourceVisibility: e.sourceVisibility || e.root,
+      phase2Only: Boolean(e.phase2Only),
+    };
+    Object.assign(ex, { includeWhenScrolling: Boolean(e.includeWhenScrolling), scrollMinZ: e.scrollMinZ ?? -265 });
+    Object.assign(ex, { triCount: geoTris(geo), localBox: geo.boundingBox.clone() });
+    extras.push(ex);
   }
-
   const [anchorSlot, anchorSlotAlt] = pickPhaseAnchorPair(sceneryList);
-  return {
-    level,
-    sceneryList,
-    anchorSlot,
-    anchorSlotAlt,
-    batches,
-    extras,
-  };
+  return { level, sceneryList, anchorSlot, anchorSlotAlt, batches, extras };
 }
-
-/**
- * Synchronizes global static-shadow shader uniforms from settings & debug flag.
- */
 export function syncStaticShadowUniforms(settings, shadowDebug = null) {
   const spec = resolveStaticShadowSpec(settings);
-  const strength = Number.isFinite(settings?.staticShadowStrength)
+  const str = Number.isFinite(settings?.staticShadowStrength)
     ? settings.staticShadowStrength
     : STATIC_SHADOW_SPEC.defaultStrength;
-  SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x = spec.enabled ? clamp(strength, 0, 1) : 0.0;
-  SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.z = spec.pcf;
-  if (shadowDebug !== null) {
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.w = shadowDebug ? 1.0 : 0.0;
-  }
+  U.uStaticShadowParams.value.x = spec.enabled ? clamp(str, 0, 1) : 0;
+  U.uStaticShadowParams.value.z = spec.pcf;
+  if (shadowDebug !== null) U.uStaticShadowParams.value.w = shadowDebug ? 1 : 0;
   return spec;
 }
+function collectArenaTightWorldBoxes(rec, py) {
+  const boxes = [new THREE.Box3(new THREE.Vector3(-44, py - 1, -145), new THREE.Vector3(44, py + 14, 24))];
+  for (const b of rec.batches) {
+    if (!b.inst.visible || b.inst.count <= 0) continue;
+    for (let k = 0; k < b.inst.count; k++) {
+      b.inst.getMatrixAt(k, _tmpMat4);
+      const wb = b.localBox.clone().applyMatrix4(_tmpMat4);
+      if (wb.max.z >= -165 && wb.min.z <= 34) boxes.push(wb);
+    }
+  }
+  for (const ex of rec.extras) {
+    if (!ex.mesh.visible) continue;
+    const wb = ex.localBox.clone().applyMatrix4(ex.mesh.matrixWorld);
+    if (wb.max.z >= -165 && wb.min.z <= 34) boxes.push(wb);
+  }
+  return boxes;
+}
+function collectPeriodicTightBounds(rec, py, rt) {
+  let [minX, maxX, minY, maxY] = [-36, 36, py - 1, py + 12];
+  for (const b of rec.batches) {
+    if (!b.inst.visible || b.inst.count <= 0) continue;
+    for (let k = 0; k < b.inst.count; k++) {
+      b.inst.getMatrixAt(k, _tmpMat4);
+      const wb = b.localBox.clone().applyMatrix4(_tmpMat4);
+      [minX, maxX] = [Math.min(minX, wb.min.x), Math.max(maxX, wb.max.x)];
+      [minY, maxY] = [Math.min(minY, wb.min.y), Math.max(maxY, wb.max.y)];
+    }
+  }
+  const out = {
+    minX: Math.max(-56, minX),
+    maxX: Math.min(46, maxX),
+    minY: Math.max(py - 2, minY),
+    maxY: Math.min(py + 38, maxY),
+  };
+  return Object.assign(out, {
+    minZ: CORRIDOR_SHADOW_MIN_Z,
+    maxZ: CORRIDOR_SHADOW_MAX_Z,
+    casterPadSun: 4,
+    receiverPadFar: 4,
+    mapWidth: rt.width,
+    mapHeight: rt.height,
+  });
+}
+function populateBatchInstances(batch, periodic, alpha) {
+  const { inst, slots, maxCount } = batch;
+  let count = 0;
+  for (const slot of slots) {
+    if (!shouldBakeSlot(slot, periodic)) continue;
+    if (periodic && slot.prevPos && slot.currPos)
+      slot.mesh.position.lerpVectors(slot.prevPos, slot.currPos, alpha);
+    else if (periodic && slot.currPos) slot.mesh.position.copy(slot.currPos);
+    slot.mesh.updateMatrix();
+    _tmpMat4.copy(slot.mesh.matrix);
+    if (count < maxCount) inst.setMatrixAt(count++, _tmpMat4);
+    if (periodic && slot.mesh.position.z > CORRIDOR_SHADOW_MAX_Z - GHOST_OVERHANG_Z && count < maxCount) {
+      _ghostMat4.copy(_tmpMat4);
+      _ghostMat4.elements[14] -= CORRIDOR_SHADOW_SPAN;
+      inst.setMatrixAt(count++, _ghostMat4);
+    }
+  }
+  if (!count) inst.setMatrixAt(0, _zeroMat4);
+  inst.count = count;
+  inst.visible = count > 0;
+  if (count > 0) {
+    inst.instanceMatrix.clearUpdateRanges?.();
+    inst.instanceMatrix.addUpdateRange?.(0, count * 16);
+    inst.instanceMatrix.needsUpdate = true;
+  }
+  return count;
+}
+function computeWaterfallFade(level, phase, state, rec) {
+  if (level !== 3 || phase !== 1) return 1.0;
+  const wfZ = rec.sceneryList?.waterfallRig?.currPos?.z ?? -9999;
+  if (wfZ <= -285) return 1.0;
+  if (wfZ < -235) return 1.0 - clamp((wfZ + 285) / 50, 0, 1);
+  return (state?.plateauY ?? 0) > 0.05 || wfZ < 32 ? 0.0 : clamp((wfZ - 32) / 28, 0, 1);
+}
+function resolveClearedBucket(sceneryList, periodic, fsmState, approach) {
+  if (!periodic || (!approach && fsmState !== 'BOSS_APPROACH' && fsmState !== 'BOSS_REVEAL')) return 0;
+  let c = 0;
+  if (Array.isArray(sceneryList)) for (const s of sceneryList) if (s?.approachCleared) c++;
+  return !c ? 0 : fsmState === 'BOSS_REVEAL' ? c : 1 + Math.floor((c - 1) / 4);
+}
+const ZERO_STATS =
+  'bakesTotal lastBakeMs lastBakeDrawCalls lastBakeInstances lastBakeTriangles texelU texelV scrollDeltaZ activeLevel activePhase frameDrawCalls frameTriangles frameObjects vramKB bossShadowDrawCalls bossShadowTriangles bossShadowObjects bossShadowMs'.split(
+    ' '
+  );
 
-/**
- * Autonomous Periodic / Event-Driven Static Shadow System:
- * - Phase 1 Corridor: one-shot canonical 355m periodic depth bake (with upstream ghost copies) -> 0 DC/frame in flight
- * - S3 Waterfall Drop: smooth strength fade through the mist -> 1 re-bake on lower basin (`plateauY = 0`)
- * - Boss Approach: re-bakes only when center corridor obstacles clear (<= 2-3 times)
- * - Phase 2 Boss Arena: one-shot static arena bake (flanking scenery + S3 waterfall backdrop + S1 Iron Bastion hull)
- */
 export function createStaticShadowSystem(renderer, settings) {
   const shadowSunDir = computeShadowSunDirection(SUN_DIR, SHADOW_ELEVATION_RAD);
-  SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir.value.copy(shadowSunDir);
+  U.uStaticShadowSunDir.value.copy(shadowSunDir);
   const basis = buildCorridorLightBasis(shadowSunDir);
-
-  const shadowScene = new THREE.Scene();
-  const depthMat = createDepthOnlyMaterial();
-  shadowScene.overrideMaterial = depthMat;
+  const depthMat = createDepthMat();
+  const shadowScene = Object.assign(new THREE.Scene(), { overrideMaterial: depthMat });
   const shadowCamera = new THREE.OrthographicCamera(-50, 50, 150, -150, 1, 300);
-
-  const fallbackTex = createFallbackDepthTexture();
-  SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = fallbackTex;
-  SHARED_STATIC_SHADOW_UNIFORMS.uBossShadowMap.value = fallbackTex;
-
-  const bossPass = createBossShadowPass({
+  const fallbackTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+  Object.assign(fallbackTex, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    generateMipmaps: false,
+    needsUpdate: true,
+  });
+  U.uStaticShadowMap.value = U.uBossShadowMap.value = fallbackTex;
+  const bpCfg = {
     renderer,
     depthMat,
     basis,
     fallbackTex,
-    uniforms: SHARED_STATIC_SHADOW_UNIFORMS,
+    uniforms: U,
     createRenderTarget: createShadowRenderTarget,
-  });
+  };
+  const bossPass = createBossShadowPass(bpCfg);
 
-  let renderTarget = null;
-  let activeSpec = resolveStaticShadowSpec(settings);
   const sectorRecords = new Map();
-
-  let bakedKey = null;
-  let bakedLevel = 0;
-  let bakedAnchorZ = 0;
-  let bakedAnchorAltZ = 0;
-  let bakedPeriodic = false;
-  let bakedWaterfallFade = 1.0;
-  let deferredBakeFrames = 0;
-
+  let [renderTarget, activeSpec, bakedKey] = [null, resolveStaticShadowSpec(settings), null];
+  let [bakedLevel, bakedAnchorZ, bakedAnchorAltZ, deferredBakeFrames, bakedPeriodic, bakedWaterfallFade] = [
+    0,
+    0,
+    0,
+    0,
+    false,
+    1,
+  ];
   const tuning = {
     normalOffset: null,
     depthBias: null,
-    pcfRadiusMul: 1.0,
+    pcfRadiusMul: 1,
     sunElevationDeg: STATIC_SHADOW_SPEC.elevationDeg,
   };
-
-  const stats = {
-    enabled: activeSpec.enabled,
-    width: activeSpec.width,
-    height: activeSpec.height,
-    depth24: activeSpec.depth24,
-    pcf: activeSpec.pcf,
-    bakesTotal: 0,
-    lastBakeMs: 0,
-    lastBakeDrawCalls: 0,
-    lastBakeInstances: 0,
-    lastBakeTriangles: 0,
-    lastBakeMode: 'none',
-    texelU: 0,
-    texelV: 0,
-    scrollDeltaZ: 0,
-    waterfallFade: 1,
-    activeLevel: 0,
-    activePhase: 0,
-    frameDrawCalls: 0,
-    frameTriangles: 0,
-    frameObjects: 0,
-    vramKB: 0,
-    bossShadowActive: false,
-    bossShadowDrawCalls: 0,
-    bossShadowTriangles: 0,
-    bossShadowObjects: 0,
-    bossShadowMapSize: activeSpec.bossMapSize,
-    bossShadowMs: 0,
+  const stats = Object.fromEntries(ZERO_STATS.map((k) => [k, 0]));
+  const syncSpecStats = (sp) => {
+    Object.assign(stats, { enabled: sp.enabled, width: sp.width, height: sp.height, depth24: sp.depth24 });
+    Object.assign(stats, { pcf: sp.pcf, bossShadowMapSize: sp.bossMapSize });
   };
+  syncSpecStats(activeSpec);
+  Object.assign(stats, { lastBakeMode: 'none', waterfallFade: 1, bossShadowActive: false });
 
   function ensureRenderTarget(spec) {
-    if (!spec.enabled) {
-      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = fallbackTex;
-      return;
+    if (!spec.enabled) return (U.uStaticShadowMap.value = fallbackTex);
+    const sameD24 = (renderTarget?.depthTexture?.type === THREE.UnsignedIntType) === Boolean(spec.depth24);
+    if (!renderTarget || renderTarget.width !== spec.width || renderTarget.height !== spec.height || !sameD24) {
+      renderTarget?.depthTexture?.dispose?.();
+      renderTarget?.dispose?.();
+      renderTarget = createShadowRenderTarget(spec.width, spec.height, spec.depth24);
+      bakedKey = null;
     }
-    const needsRebuild =
-      !renderTarget ||
-      renderTarget.width !== spec.width ||
-      renderTarget.height !== spec.height ||
-      Boolean(renderTarget.depthTexture?.type === THREE.UnsignedIntType) !== Boolean(spec.depth24);
-    if (!needsRebuild) {
-      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = renderTarget.depthTexture;
-      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowTexelSize.value.set(1 / spec.width, 1 / spec.height);
-      return;
-    }
-    if (renderTarget) {
-      renderTarget.depthTexture?.dispose?.();
-      renderTarget.dispose();
-    }
-    renderTarget = createShadowRenderTarget(spec.width, spec.height, spec.depth24);
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMap.value = renderTarget.depthTexture;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowTexelSize.value.set(1 / spec.width, 1 / spec.height);
-    bakedKey = null;
+    U.uStaticShadowMap.value = renderTarget.depthTexture;
+    U.uStaticShadowTexelSize.value.set(1 / spec.width, 1 / spec.height);
   }
-
   ensureRenderTarget(activeSpec);
   syncStaticShadowUniforms(settings, false);
 
-  function clearShadowSceneChildren() {
-    while (shadowScene.children.length > 0)
-      shadowScene.remove(shadowScene.children[shadowScene.children.length - 1]);
-  }
-
-  function registerSectorCasters({ level, sceneryList, extraStaticMeshes = [], skipMaterials = null }) {
-    const rec = buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, skipMaterials, depthMat);
-    sectorRecords.set(level, rec);
-    if (bakedLevel === level) bakedKey = null;
-    return { batches: rec.batches.length, extras: rec.extras.length };
-  }
-
-  function populateBatchInstances(batch, periodic, alpha) {
-    const { inst, slots, maxCount } = batch;
-    let count = 0;
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
-      if (!shouldBakeSlot(slot, periodic)) continue;
-      if (periodic && slot.prevPos && slot.currPos) {
-        slot.mesh.position.lerpVectors(slot.prevPos, slot.currPos, alpha);
-      } else if (periodic && slot.currPos) {
-        slot.mesh.position.copy(slot.currPos);
-      }
-      slot.mesh.updateMatrix();
-      _tmpMat4.copy(slot.mesh.matrix);
-      if (count < maxCount) inst.setMatrixAt(count++, _tmpMat4);
-
-      if (periodic && slot.mesh.position.z > CORRIDOR_SHADOW_MAX_Z - GHOST_OVERHANG_Z && count < maxCount) {
-        _ghostMat4.copy(_tmpMat4);
-        _ghostMat4.elements[14] -= CORRIDOR_SHADOW_SPAN;
-        inst.setMatrixAt(count++, _ghostMat4);
-      }
-    }
-    if (count === 0) {
-      inst.setMatrixAt(0, _zeroMat4);
-    }
-    inst.count = count;
-    inst.visible = count > 0;
-    if (count > 0) {
-      inst.instanceMatrix.clearUpdateRanges?.();
-      inst.instanceMatrix.addUpdateRange?.(0, count * 16);
-      inst.instanceMatrix.needsUpdate = true;
-    }
-    return count;
-  }
-
-  function shouldIncludeExtra(ex, { arenaSettled, isScrolling }) {
-    if (!ex.sourceVisibility?.visible) return false;
-    if (!ex.phase2Only || arenaSettled) return true;
-    return ex.includeWhenScrolling && isScrolling && (ex.root.position?.z ?? -9999) >= ex.scrollMinZ;
-  }
-
-  function collectArenaTightWorldBoxes(rec, plateauY) {
-    // Playable boss arena receiver envelope + visible in-range static casters (tight 2D OBB bounds)
-    const boxes = [
-      new THREE.Box3(new THREE.Vector3(-44, plateauY - 1, -145), new THREE.Vector3(44, plateauY + 14, 24)),
-    ];
-    for (let i = 0; i < rec.batches.length; i++) {
-      const b = rec.batches[i];
-      if (!b.inst.visible || b.inst.count <= 0) continue;
-      for (let k = 0; k < b.inst.count; k++) {
-        b.inst.getMatrixAt(k, _tmpMat4);
-        const wb = b.localBox.clone().applyMatrix4(_tmpMat4);
-        if (wb.max.z < -165 || wb.min.z > 34) continue;
-        boxes.push(wb);
-      }
-    }
-    for (let i = 0; i < rec.extras.length; i++) {
-      const ex = rec.extras[i];
-      if (!ex.mesh.visible) continue;
-      const wb = ex.localBox.clone().applyMatrix4(ex.mesh.matrixWorld);
-      if (wb.max.z < -165 || wb.min.z > 34) continue;
-      boxes.push(wb);
-    }
-    return boxes;
-  }
-
-  function collectPeriodicTightBounds(rec, plateauY) {
-    // Light Frustum Optimization for periodic 355m corridor: tighten X & Y from active sector casters
-    // unioned with playable corridor receivers, keeping Z locked to 355m periodic span for seamless wrap.
-    let minX = -36;
-    let maxX = 36;
-    let minY = plateauY - 1;
-    let maxY = plateauY + 12;
-    for (let i = 0; i < rec.batches.length; i++) {
-      const b = rec.batches[i];
-      if (!b.inst.visible || b.inst.count <= 0) continue;
-      for (let k = 0; k < b.inst.count; k++) {
-        b.inst.getMatrixAt(k, _tmpMat4);
-        const wb = b.localBox.clone().applyMatrix4(_tmpMat4);
-        minX = Math.min(minX, wb.min.x);
-        maxX = Math.max(maxX, wb.max.x);
-        minY = Math.min(minY, wb.min.y);
-        maxY = Math.max(maxY, wb.max.y);
-      }
-    }
-    return {
-      minX: Math.max(-56, minX),
-      maxX: Math.min(46, maxX),
-      minY: Math.max(plateauY - 2, minY),
-      maxY: Math.min(plateauY + 38, maxY),
-      minZ: CORRIDOR_SHADOW_MIN_Z,
-      maxZ: CORRIDOR_SHADOW_MAX_Z,
-      casterPadSun: 4,
-      receiverPadFar: 4,
-      mapWidth: renderTarget.width,
-      mapHeight: renderTarget.height,
-    };
-  }
-
+  const clearScene = () => {
+    while (shadowScene.children.length) shadowScene.remove(shadowScene.children[shadowScene.children.length - 1]);
+  };
   function executeBake(rec, { periodic, plateauY, arenaSettled, isScrolling, alpha }) {
     if (!renderTarget) return;
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-    clearShadowSceneChildren();
-
-    let drawCalls = 0;
-    let instanceCount = 0;
-    let triangleCount = 0;
-    for (let i = 0; i < rec.batches.length; i++) {
-      const n = populateBatchInstances(rec.batches[i], periodic, alpha);
+    clearScene();
+    let [dc, instC, triC] = [0, 0, 0];
+    for (const b of rec.batches) {
+      const n = populateBatchInstances(b, periodic, alpha);
       if (n > 0) {
-        shadowScene.add(rec.batches[i].inst);
-        drawCalls++;
-        instanceCount += n;
-        triangleCount += n * (rec.batches[i].triCount || 0);
+        shadowScene.add(b.inst);
+        [dc, instC, triC] = [dc + 1, instC + n, triC + n * (b.triCount || 0)];
       }
     }
-
-    for (let i = 0; i < rec.extras.length; i++) {
-      const ex = rec.extras[i];
-      const vis = shouldIncludeExtra(ex, { arenaSettled, isScrolling });
-      ex.mesh.visible = vis;
-      if (!vis) continue;
+    for (const ex of rec.extras) {
+      const scrollOk = ex.includeWhenScrolling && isScrolling && (ex.root.position?.z ?? -9999) >= ex.scrollMinZ;
+      if (
+        !(ex.mesh.visible = Boolean(ex.sourceVisibility?.visible) && (!ex.phase2Only || arenaSettled || scrollOk))
+      )
+        continue;
       ex.root.updateMatrixWorld(true);
       ex.mesh.matrixAutoUpdate = false;
       ex.mesh.matrix.copy(ex.root.matrixWorld);
       ex.mesh.matrixWorld.copy(ex.root.matrixWorld);
       shadowScene.add(ex.mesh);
-      drawCalls++;
-      instanceCount++;
-      triangleCount += ex.triCount || 0;
+      [dc, instC, triC] = [dc + 1, instC + 1, triC + (ex.triCount || 0)];
     }
-
     const fit = periodic
-      ? fitCorridorOrthoCamera(shadowCamera, basis, collectPeriodicTightBounds(rec, plateauY))
+      ? fitCorridorOrthoCamera(shadowCamera, basis, collectPeriodicTightBounds(rec, plateauY, renderTarget))
       : fitOrientedArenaOrthoCamera(shadowCamera, basis, collectArenaTightWorldBoxes(rec, plateauY), {
           mapWidth: renderTarget.width,
           mapHeight: renderTarget.height,
         });
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowMatrix.value.multiplyMatrices(
-      shadowCamera.projectionMatrix,
-      shadowCamera.matrixWorldInverse
-    );
-    const maxTexel = Math.max(fit.texelU, fit.texelV);
-    const normOff = tuning.normalOffset ?? clamp(maxTexel * 2.1, 0.28, 0.56);
-    const depBias = tuning.depthBias ?? 0.00155;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowBias.value.set(normOff, depBias);
-
-    const prevTarget = renderer.getRenderTarget?.() ?? null;
-    const prevAutoClear = renderer.autoClear;
+    U.uStaticShadowMatrix.value.multiplyMatrices(shadowCamera.projectionMatrix, shadowCamera.matrixWorldInverse);
+    const nOff = tuning.normalOffset ?? clamp(Math.max(fit.texelU, fit.texelV) * 2.1, 0.28, 0.56);
+    U.uStaticShadowBias.value.set(nOff, tuning.depthBias ?? 0.00155);
+    const prevT = renderer.getRenderTarget?.() ?? null;
+    const prevAC = renderer.autoClear;
     renderer.autoClear = true;
     renderer.setRenderTarget?.(renderTarget);
     renderer.clear?.(false, true, false);
     renderer.render?.(shadowScene, shadowCamera);
-    renderer.setRenderTarget?.(prevTarget);
-    renderer.autoClear = prevAutoClear;
-
-    bakedAnchorZ = readSlotRenderZ(rec.anchorSlot, alpha);
-    bakedAnchorAltZ = readSlotRenderZ(rec.anchorSlotAlt, alpha);
-    bakedPeriodic = periodic;
-    bakedLevel = rec.level;
-
-    stats.bakesTotal++;
-    stats.lastBakeMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
-    stats.lastBakeDrawCalls = drawCalls;
-    stats.lastBakeInstances = instanceCount;
-    stats.lastBakeTriangles = triangleCount;
+    renderer.setRenderTarget?.(prevT);
+    renderer.autoClear = prevAC;
+    bakedAnchorZ = readSlotZ(rec.anchorSlot, alpha);
+    bakedAnchorAltZ = readSlotZ(rec.anchorSlotAlt, alpha);
+    [bakedPeriodic, bakedLevel] = [periodic, rec.level];
+    const ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
+    Object.assign(stats, { bakesTotal: stats.bakesTotal + 1, lastBakeMs: ms, lastBakeDrawCalls: dc });
+    Object.assign(stats, {
+      lastBakeInstances: instC,
+      lastBakeTriangles: triC,
+      texelU: fit.texelU,
+      texelV: fit.texelV,
+    });
     stats.lastBakeMode = periodic ? 'periodic-355m' : 'arena-oneshot';
-    stats.texelU = fit.texelU;
-    stats.texelV = fit.texelV;
   }
-
-  function computeWaterfallFade(level, phase, state, rec) {
-    if (level !== 3 || phase !== 1) return 1.0;
-    const wf = rec.sceneryList?.waterfallRig;
-    const wfZ = wf?.currPos?.z ?? -9999;
-    if (wfZ <= -285) return 1.0;
-    if (wfZ < -235) return 1.0 - clamp((wfZ + 285) / 50, 0, 1);
-    if ((state?.plateauY ?? 0) > 0.05 || wfZ < 32) return 0.0;
-    return clamp((wfZ - 32) / 28, 0, 1);
-  }
-
-  function syncSettings(cfg = settings) {
-    activeSpec = syncStaticShadowUniforms(cfg);
-    ensureRenderTarget(activeSpec);
-    bossPass.syncSize(activeSpec.bossMapSize);
-    stats.enabled = activeSpec.enabled;
-    stats.width = activeSpec.width;
-    stats.height = activeSpec.height;
-    stats.depth24 = activeSpec.depth24;
-    stats.pcf = activeSpec.pcf;
-    stats.bossShadowMapSize = activeSpec.bossMapSize;
-  }
-
-  function setDebug(enabled) {
-    syncStaticShadowUniforms(settings, Boolean(enabled));
-  }
-
-  function invalidate() {
-    bakedKey = null;
-  }
-
   function applySunElevation(deg) {
-    const clampedDeg = clamp(Number(deg) || STATIC_SHADOW_SPEC.elevationDeg, 8, 70);
-    if (Math.abs(clampedDeg - tuning.sunElevationDeg) < 0.01) return;
-    tuning.sunElevationDeg = clampedDeg;
-    const nextSun = computeShadowSunDirection(SUN_DIR, (clampedDeg * Math.PI) / 180);
+    const cDeg = clamp(Number(deg) || STATIC_SHADOW_SPEC.elevationDeg, 8, 70);
+    if (Math.abs(cDeg - tuning.sunElevationDeg) < 0.01) return;
+    tuning.sunElevationDeg = cDeg;
+    const nextSun = computeShadowSunDirection(SUN_DIR, (cDeg * Math.PI) / 180);
     shadowSunDir.copy(nextSun);
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir.value.copy(nextSun);
-    const nextBasis = buildCorridorLightBasis(nextSun);
-    basis.uRight.copy(nextBasis.uRight);
-    basis.vUp.copy(nextBasis.vUp);
-    basis.zBack.copy(nextBasis.zBack);
+    U.uStaticShadowSunDir.value.copy(nextSun);
+    const nb = buildCorridorLightBasis(nextSun);
+    basis.uRight.copy(nb.uRight);
+    basis.vUp.copy(nb.vUp);
+    basis.zBack.copy(nb.zBack);
     bakedKey = null;
   }
-
-  function setTuning(patch = {}) {
-    if (patch.normalOffset !== undefined) {
-      tuning.normalOffset = patch.normalOffset === null ? null : clamp(Number(patch.normalOffset), 0, 1.5);
-    }
-    if (patch.depthBias !== undefined) {
-      tuning.depthBias = patch.depthBias === null ? null : clamp(Number(patch.depthBias), 0, 0.01);
-    }
-    if (patch.pcfRadiusMul !== undefined) {
-      tuning.pcfRadiusMul = clamp(Number(patch.pcfRadiusMul), 0.15, 4.0);
-      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.y = tuning.pcfRadiusMul;
-    }
-    if (patch.sunElevationDeg !== undefined) {
-      applySunElevation(patch.sunElevationDeg);
-    }
-    if (tuning.normalOffset !== null)
-      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowBias.value.x = tuning.normalOffset;
-    if (tuning.depthBias !== null) SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowBias.value.y = tuning.depthBias;
-  }
-
-  function resetTuning() {
-    tuning.normalOffset = null;
-    tuning.depthBias = null;
-    tuning.pcfRadiusMul = 1.0;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.y = 1.0;
-    applySunElevation(STATIC_SHADOW_SPEC.elevationDeg);
-    bakedKey = null;
-  }
-
-  function computeVramKB() {
-    let bytes = 0;
-    if (renderTarget && activeSpec.enabled) {
-      // R8 color stub (1B) + DEPTH16 (2B) or DEPTH24/D24S8 (4B)
-      bytes += renderTarget.width * renderTarget.height * (1 + (activeSpec.depth24 ? 4 : 2));
-    }
-    const bossRt = bossPass.getDebugState().renderTarget;
-    if (bossRt) {
-      // R8 color stub (1B) + DEPTH16 (2B)
-      bytes += bossRt.width * bossRt.height * 3;
-    }
-    return Math.round(bytes / 1024);
-  }
-
   function recordBossStats(bRes, bakedNow = false) {
-    stats.bossShadowActive = bRes.active;
-    stats.bossShadowDrawCalls = bRes.drawCalls;
-    stats.bossShadowTriangles = bRes.triangles;
-    stats.bossShadowObjects = bRes.objects || 0;
+    const bRt = bossPass.getDebugState().renderTarget;
+    const bpp = activeSpec.depth24 ? 5 : 3;
+    const mainB = renderTarget && activeSpec.enabled ? renderTarget.width * renderTarget.height * bpp : 0;
+    const obj = bRes.objects || 0;
+    Object.assign(stats, { bossShadowActive: bRes.active, bossShadowDrawCalls: bRes.drawCalls });
+    Object.assign(stats, { bossShadowTriangles: bRes.triangles, bossShadowObjects: obj, bossShadowMs: bRes.ms });
     stats.bossShadowMapSize = bRes.mapSize;
-    stats.bossShadowMs = bRes.ms;
     stats.frameDrawCalls = (bakedNow ? stats.lastBakeDrawCalls : 0) + bRes.drawCalls;
     stats.frameTriangles = (bakedNow ? stats.lastBakeTriangles : 0) + bRes.triangles;
-    stats.frameObjects = (bakedNow ? stats.lastBakeInstances : 0) + (bRes.objects || 0);
-    stats.vramKB = computeVramKB();
+    stats.frameObjects = (bakedNow ? stats.lastBakeInstances : 0) + obj;
+    stats.vramKB = Math.round((mainB + (bRt ? bRt.width * bRt.height * 3 : 0)) / 1024);
   }
-
-  function resetState() {
-    bakedKey = null;
-    bakedPeriodic = false;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowScrollZ.value = 0.0;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.y = 0.0;
-    stats.scrollDeltaZ = 0;
-    recordBossStats(bossPass.deactivate());
-  }
-
-  function resolveClearedBucket(sceneryList, periodic, fsmState, bossApproachActive) {
-    if (!periodic) return 0;
-    if (!bossApproachActive && fsmState !== 'BOSS_APPROACH' && fsmState !== 'BOSS_REVEAL') return 0;
-    const cleared = countClearedSlots(sceneryList);
-    if (cleared === 0) return 0;
-    if (fsmState === 'BOSS_REVEAL') return cleared;
-    return 1 + Math.floor((cleared - 1) / 4);
-  }
-
-  function computeScrollDeltaZ(rec, alpha) {
-    if (!bakedPeriodic || !rec.anchorSlot) return 0.0;
-    const usePrimary = isAnchorInSafeInterior(rec.anchorSlot) || !rec.anchorSlotAlt;
-    return usePrimary
-      ? readSlotRenderZ(rec.anchorSlot, alpha) - bakedAnchorZ
-      : readSlotRenderZ(rec.anchorSlotAlt, alpha) - bakedAnchorAltZ;
-  }
-
-  function resolveActiveBossVisible(level, boss, canyonBoss, boaBoss) {
-    if (level === 1) return Boolean(boss?.root?.visible);
-    if (level === 2) return Boolean(canyonBoss?.root?.visible);
-    return Boolean(boaBoss?.root?.visible);
-  }
-
-  function isBackdropShadowReady(rec, isScrolling) {
-    const bd = rec.sceneryList?.bossBackdrop;
-    return Boolean(bd?.visible && (!isScrolling || (bd.position?.z ?? -9999) >= -265));
-  }
-
-  function consumeDeferredBake(forceBake) {
-    if (forceBake) {
-      deferredBakeFrames = 0;
-      return false;
-    }
-    if (deferredBakeFrames <= 0) return false;
-    deferredBakeFrames--;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x = 0.0;
-    recordBossStats(bossPass.deactivate());
-    return true;
-  }
-
-  function update({ state, boss = null, canyonBoss = null, boaBoss = null, alpha = 1.0, forceBake = false }) {
-    stats.enabled = activeSpec.enabled;
-    if (!activeSpec.enabled) {
-      SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x = 0.0;
-      recordBossStats(bossPass.update({ enabled: false, mapSize: 0, level: 0 }));
-      return false;
-    }
-
-    if (consumeDeferredBake(forceBake)) return false;
-
-    const level = state?.level || 1;
-    const phase = state?.fsm?.activePhase ?? 1;
-    const fsmState = state?.fsm?.current || '';
-    const rec = sectorRecords.get(level);
-    stats.activeLevel = level;
-    stats.activePhase = phase;
-    if (!rec) return false;
-
-    const wfFade = computeWaterfallFade(level, phase, state, rec);
-    bakedWaterfallFade = wfFade;
-    stats.waterfallFade = wfFade;
-
-    const baseStrength = clamp(
-      Number.isFinite(settings?.staticShadowStrength) ? settings.staticShadowStrength : 0.72,
-      0,
-      1
-    );
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.x = baseStrength * wfFade;
-
-    const isScrolling = phase === 1 || Boolean(state?.bossApproachActive);
-    const periodic = isScrolling;
-    const arenaSettled = phase === 2 && !state?.bossApproachActive && fsmState !== 'BOSS_REVEAL';
-    const plateauBucket = Math.round((state?.plateauY || 0) >= 7 ? 14 : 0);
-    const clearedBucket = resolveClearedBucket(
+  const computeScrollDeltaZ = (rec, alpha) =>
+    !bakedPeriodic || !rec.anchorSlot
+      ? 0
+      : isSafeAnchor(rec.anchorSlot) || !rec.anchorSlotAlt
+        ? readSlotZ(rec.anchorSlot, alpha) - bakedAnchorZ
+        : readSlotZ(rec.anchorSlotAlt, alpha) - bakedAnchorAltZ;
+  function buildBakeKey(level, rec, isScrolling, arenaSettled, py, fsmState, state, bVis) {
+    const cleared = resolveClearedBucket(
       rec.sceneryList,
-      periodic,
+      isScrolling,
       fsmState,
       Boolean(state?.bossApproachActive)
     );
-    const bossSettled = arenaSettled && resolveActiveBossVisible(level, boss, canyonBoss, boaBoss) ? 1 : 0;
-    const backdropReady = isBackdropShadowReady(rec, isScrolling) ? 1 : 0;
-    const key = `${level}:${periodic ? 1 : 0}:${arenaSettled ? 1 : 0}:${plateauBucket}:${clearedBucket}:${bossSettled}:${backdropReady}:${renderTarget?.width}x${renderTarget?.height}`;
-
+    const bd = rec.sceneryList?.bossBackdrop;
+    const bdReady = bd?.visible && (!isScrolling || (bd.position?.z ?? -9999) >= -265) ? 1 : 0;
+    return `${level}:${+isScrolling}:${+arenaSettled}:${py}:${cleared}:${+(arenaSettled && Boolean(bVis))}:${bdReady}:${renderTarget?.width}x${renderTarget?.height}`;
+  }
+  function update({ state, boss = null, canyonBoss = null, boaBoss = null, alpha = 1, forceBake = false }) {
+    stats.enabled = activeSpec.enabled;
+    if (!activeSpec.enabled) {
+      U.uStaticShadowParams.value.x = 0;
+      recordBossStats(bossPass.update({ enabled: false, mapSize: 0, level: 0 }));
+      return false;
+    }
+    if (forceBake) deferredBakeFrames = 0;
+    else if (deferredBakeFrames > 0) {
+      deferredBakeFrames--;
+      U.uStaticShadowParams.value.x = 0;
+      recordBossStats(bossPass.deactivate());
+      return false;
+    }
+    const [level, phase, fsmState] = [state?.level || 1, state?.fsm?.activePhase ?? 1, state?.fsm?.current || ''];
+    const rec = sectorRecords.get(level);
+    [stats.activeLevel, stats.activePhase] = [level, phase];
+    if (!rec) return false;
+    const wfFade = (bakedWaterfallFade = stats.waterfallFade = computeWaterfallFade(level, phase, state, rec));
+    const rawStr = Number.isFinite(settings?.staticShadowStrength) ? settings.staticShadowStrength : 0.72;
+    U.uStaticShadowParams.value.x = clamp(rawStr, 0, 1) * wfFade;
+    const isScrolling = phase === 1 || Boolean(state?.bossApproachActive);
+    const arenaSettled = phase === 2 && !state?.bossApproachActive && fsmState !== 'BOSS_REVEAL';
+    const py = (state?.plateauY || 0) >= 7 ? 14 : 0;
+    const bVis =
+      level === 1 ? boss?.root?.visible : level === 2 ? canyonBoss?.root?.visible : boaBoss?.root?.visible;
+    const key = buildBakeKey(level, rec, isScrolling, arenaSettled, py, fsmState, state, bVis);
     let bakedNow = false;
     if (key !== bakedKey && wfFade > 0.01) {
-      executeBake(rec, { periodic, plateauY: plateauBucket, arenaSettled, isScrolling, alpha });
+      executeBake(rec, { periodic: isScrolling, plateauY: py, arenaSettled, isScrolling, alpha });
       bakedKey = key;
       bakedNow = true;
     }
-
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowParams.value.y = bakedPeriodic ? 1.0 : 0.0;
-    const deltaZ = computeScrollDeltaZ(rec, alpha);
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowScrollZ.value = deltaZ;
-    stats.scrollDeltaZ = deltaZ;
-
-    recordBossStats(
-      bossPass.update({
-        enabled: activeSpec.enabled && wfFade > 0.01,
-        mapSize: activeSpec.bossMapSize,
-        level,
-        isScrolling,
-        boss,
-        canyonBoss,
-        boaBoss,
-        plateauY: plateauBucket,
-      }),
-      bakedNow
-    );
-
+    U.uStaticShadowParams.value.y = bakedPeriodic ? 1 : 0;
+    U.uStaticShadowScrollZ.value = stats.scrollDeltaZ = computeScrollDeltaZ(rec, alpha);
+    const bCfg = {
+      enabled: activeSpec.enabled && wfFade > 0.01,
+      mapSize: activeSpec.bossMapSize,
+      level,
+      isScrolling,
+    };
+    Object.assign(bCfg, { boss, canyonBoss, boaBoss, plateauY: py });
+    recordBossStats(bossPass.update(bCfg), bakedNow);
     return bakedNow;
   }
 
-  function dispose() {
-    bossPass.dispose();
-    clearShadowSceneChildren();
-    for (const rec of sectorRecords.values()) {
-      for (const b of rec.batches) b.inst.geometry.dispose();
-      for (const e of rec.extras) e.mesh.geometry.dispose();
-    }
-    sectorRecords.clear();
-    depthMat.dispose();
-    if (renderTarget) {
-      renderTarget.depthTexture?.dispose?.();
-      renderTarget.dispose();
-      renderTarget = null;
-    }
-    fallbackTex.dispose();
-  }
-
-  function setDeferredBake(frames = 0) {
-    deferredBakeFrames = Math.max(0, Number.parseInt(frames, 10) || 0);
-  }
-
   return {
-    registerSectorCasters,
-    syncSettings,
-    setDebug,
-    setDeferredBake,
-    invalidate,
-    resetState,
-    setTuning,
-    resetTuning,
-    getTuning: () => ({
-      normalOffset: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowBias.value.x,
-      depthBias: SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowBias.value.y,
-      pcfRadiusMul: tuning.pcfRadiusMul,
-      sunElevationDeg: tuning.sunElevationDeg,
-    }),
+    registerSectorCasters({ level, sceneryList, extraStaticMeshes = [], skipMaterials = null }) {
+      const rec = buildSectorShadowRecord(level, sceneryList, extraStaticMeshes, skipMaterials, depthMat);
+      sectorRecords.set(level, rec);
+      if (bakedLevel === level) bakedKey = null;
+      return { batches: rec.batches.length, extras: rec.extras.length };
+    },
+    syncSettings(cfg = settings) {
+      activeSpec = syncStaticShadowUniforms(cfg);
+      ensureRenderTarget(activeSpec);
+      bossPass.syncSize(activeSpec.bossMapSize);
+      syncSpecStats(activeSpec);
+    },
+    setDebug: (en) => syncStaticShadowUniforms(settings, Boolean(en)),
+    setDeferredBake: (f = 0) => {
+      deferredBakeFrames = Math.max(0, Number.parseInt(f, 10) || 0);
+    },
+    invalidate: () => {
+      bakedKey = null;
+    },
+    resetState() {
+      bakedKey = null;
+      bakedPeriodic = false;
+      U.uStaticShadowScrollZ.value = U.uStaticShadowParams.value.y = stats.scrollDeltaZ = 0;
+      recordBossStats(bossPass.deactivate());
+    },
+    setTuning(p = {}) {
+      if (p.normalOffset !== undefined)
+        tuning.normalOffset = p.normalOffset === null ? null : clamp(Number(p.normalOffset), 0, 1.5);
+      if (p.depthBias !== undefined)
+        tuning.depthBias = p.depthBias === null ? null : clamp(Number(p.depthBias), 0, 0.01);
+      if (p.pcfRadiusMul !== undefined)
+        U.uStaticShadowDebugOpt.value.y = tuning.pcfRadiusMul = clamp(Number(p.pcfRadiusMul), 0.15, 4);
+      if (p.sunElevationDeg !== undefined) applySunElevation(p.sunElevationDeg);
+      if (tuning.normalOffset !== null) U.uStaticShadowBias.value.x = tuning.normalOffset;
+      if (tuning.depthBias !== null) U.uStaticShadowBias.value.y = tuning.depthBias;
+    },
+    resetTuning() {
+      tuning.normalOffset = tuning.depthBias = null;
+      U.uStaticShadowDebugOpt.value.y = tuning.pcfRadiusMul = 1;
+      applySunElevation(STATIC_SHADOW_SPEC.elevationDeg);
+      bakedKey = null;
+    },
+    getTuning: () => {
+      const b = U.uStaticShadowBias.value;
+      return {
+        normalOffset: b.x,
+        depthBias: b.y,
+        pcfRadiusMul: tuning.pcfRadiusMul,
+        sunElevationDeg: tuning.sunElevationDeg,
+      };
+    },
     update,
-    dispose,
+    dispose() {
+      bossPass.dispose();
+      clearScene();
+      for (const rec of sectorRecords.values()) {
+        for (const b of rec.batches) b.inst.geometry.dispose();
+        for (const e of rec.extras) e.mesh.geometry.dispose();
+      }
+      sectorRecords.clear();
+      depthMat.dispose();
+      renderTarget?.depthTexture?.dispose?.();
+      renderTarget?.dispose?.();
+      renderTarget = null;
+      fallbackTex.dispose();
+    },
     getStats: () => ({ ...stats, waterfallFade: bakedWaterfallFade }),
-    getDebugState: () => ({
-      shadowScene,
-      shadowCamera,
-      renderTarget,
-      basis,
-      activeRecord: sectorRecords.get(stats.activeLevel || bakedLevel) || null,
-      bakedPeriodic,
-      bakedAnchorZ,
-      bakedAnchorAltZ,
-      uniforms: SHARED_STATIC_SHADOW_UNIFORMS,
-      boss: bossPass.getDebugState(),
-    }),
+    getDebugState: () => {
+      const activeRecord = sectorRecords.get(stats.activeLevel || bakedLevel) || null;
+      const a = { shadowScene, shadowCamera, renderTarget, basis, activeRecord, bakedPeriodic, bakedAnchorZ };
+      return Object.assign(a, { bakedAnchorAltZ, uniforms: U, boss: bossPass.getDebugState() });
+    },
   };
 }

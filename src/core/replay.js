@@ -1,12 +1,7 @@
-/**
- * Pure deterministic input replay player, independent human-constraint auditor,
- * and IBR2 / keyframe helpers.
- */
 import { IBR2_MAX_TICKS, LIVE_FLAG, dequantizeAxis, quantizeAxis } from './replayFormat.js';
 import { applyCanonicalReplayFrame } from './tickInputQueue.js';
 
 export const REPLAY_SCHEMA = 'iron-bastion.replay.v1';
-
 export const REPLAY_FLAG = Object.freeze({
   FIRE: 1,
   BOOST: 2,
@@ -16,19 +11,15 @@ export const REPLAY_FLAG = Object.freeze({
   ROLL_R: 32,
   BOMB: 64,
 });
-
-const KNOWN_FLAG_MASK =
-  REPLAY_FLAG.FIRE |
-  REPLAY_FLAG.BOOST |
-  REPLAY_FLAG.BRAKE |
-  REPLAY_FLAG.LOCK |
-  REPLAY_FLAG.ROLL_L |
-  REPLAY_FLAG.ROLL_R |
-  REPLAY_FLAG.BOMB;
-
 const PULSE_MASK = REPLAY_FLAG.ROLL_L | REPLAY_FLAG.ROLL_R | REPLAY_FLAG.BOMB;
 const HELD_MASK = REPLAY_FLAG.FIRE | REPLAY_FLAG.BOOST | REPLAY_FLAG.BRAKE | REPLAY_FLAG.LOCK;
-
+const FLAG_MAP = [
+  [REPLAY_FLAG.FIRE, LIVE_FLAG.FIRE],
+  [REPLAY_FLAG.LOCK, LIVE_FLAG.LOCK],
+  [REPLAY_FLAG.ROLL_L, LIVE_FLAG.ROLL_L],
+  [REPLAY_FLAG.ROLL_R, LIVE_FLAG.ROLL_R],
+  [REPLAY_FLAG.BOMB, LIVE_FLAG.BOMB],
+];
 export const DEFAULT_HUMAN_PROFILE = Object.freeze({
   reactionMs: 200,
   maxStickRate: 6.0,
@@ -38,36 +29,45 @@ export const DEFAULT_HUMAN_PROFILE = Object.freeze({
   fixedDt: 1 / 60,
 });
 
-function clampStickQ(v) {
-  const q = Math.round(v * 100);
-  return q < -100 ? -100 : q > 100 ? 100 : q;
-}
+const clampStickQ = (v) => Math.max(-100, Math.min(100, Math.round(v * 100)));
+const fmtStatus = (tick, totalTicks, done) => ({
+  tick,
+  totalTicks,
+  done,
+  progress: totalTicks > 0 ? Math.min(1, tick / totalTicks) : 1,
+});
 
 function sampleSegment(events, idx, tick, out) {
-  const curr = events[idx];
-  const next = idx + 1 < events.length ? events[idx + 1] : null;
-  if (!next || next[0] <= curr[0]) {
-    out.sx = curr[1] / 100;
-    out.sy = curr[2] / 100;
-    out.flags = curr[3];
-    out.isKeyframe = tick === curr[0];
-    return;
-  }
-  const u = (tick - curr[0]) / (next[0] - curr[0]);
-  out.sx = (curr[1] + (next[1] - curr[1]) * u) / 100;
-  out.sy = (curr[2] + (next[2] - curr[2]) * u) / 100;
-  out.flags = curr[3];
-  out.isKeyframe = tick === curr[0];
+  const c = events[idx];
+  const n = idx + 1 < events.length ? events[idx + 1] : null;
+  const u = n && n[0] > c[0] ? (tick - c[0]) / (n[0] - c[0]) : 0;
+  out.sx = (c[1] + (n && u ? (n[1] - c[1]) * u : 0)) / 100;
+  out.sy = (c[2] + (n && u ? (n[2] - c[2]) * u : 0)) / 100;
+  out.flags = c[3];
+  out.isKeyframe = tick === c[0];
 }
 
-function applyDiscreteActions(flags, isKeyframe, state, sim, prevLock) {
+function clearPlaybackInputs(state, sim, prevLock) {
+  if (state.tickInput) {
+    state.tickInput.active = false;
+    state.tickInput.sx =
+      state.tickInput.sy =
+      state.tickInput.bank =
+      state.tickInput.boost =
+      state.tickInput.brake =
+        0;
+  }
+  state.padX = state.padY = state.padBoost = state.padBrake = state.fireHoldTime = 0;
+  state.fireHeld = false;
+  if (prevLock) sim.releaseHomingLock?.();
+}
+
+function applyDiscrete(flags, isKeyframe, state, sim, prevLock) {
   const lockNow = Boolean(flags & REPLAY_FLAG.LOCK);
   if (lockNow && !prevLock) {
     state.rmbHeld = true;
     state.rmbHoldTime = 0;
-  } else if (!lockNow && prevLock) {
-    sim.releaseHomingLock();
-  }
+  } else if (!lockNow && prevLock) sim.releaseHomingLock();
   if (isKeyframe) {
     if (flags & REPLAY_FLAG.ROLL_L) sim.triggerBarrelRoll(1);
     else if (flags & REPLAY_FLAG.ROLL_R) sim.triggerBarrelRoll(-1);
@@ -76,45 +76,19 @@ function applyDiscreteActions(flags, isKeyframe, state, sim, prevLock) {
   return lockNow;
 }
 
-function formatPlayerStatus(tick, totalTicks, done) {
-  return {
-    tick,
-    totalTicks,
-    done,
-    progress: totalTicks > 0 ? Math.min(1, tick / totalTicks) : 1,
-  };
-}
-
-/**
- * Creates a zero-allocation 60Hz tick player for an `iron-bastion.replay.v1` payload.
- * Injects legal player inputs (`padX/Y`, `padBoost/Brake`, `fireHeld`, lock, roll, bomb)
- * immediately prior to `sim.stepPhysics(FIXED_DT)`.
- */
 export function createReplayPlayer(replayData) {
-  const events = replayData.events;
-  const totalTicks = replayData.totalTicks;
+  const { events, totalTicks } = replayData;
   const sample = { sx: 0, sy: 0, flags: 0, isKeyframe: false };
   let idx = 0;
   let tick = 0;
   let prevLock = false;
-  let done = events.length === 0 || totalTicks <= 0;
-
-  function reset() {
-    idx = 0;
-    tick = 0;
-    prevLock = false;
-    done = events.length === 0 || totalTicks <= 0;
-  }
+  let done = !events.length || totalTicks <= 0;
 
   function seekCursor(nextTick, nextPrevLock = false) {
-    const clamped = Math.max(0, Math.min(nextTick | 0, totalTicks));
-    tick = clamped;
+    tick = Math.max(0, Math.min(nextTick | 0, totalTicks));
     prevLock = Boolean(nextPrevLock);
-    done = events.length === 0 || tick >= totalTicks;
-    if (events.length === 0 || tick <= events[0][0]) {
-      idx = 0;
-      return;
-    }
+    done = !events.length || tick >= totalTicks;
+    if (!events.length || tick <= events[0][0]) return void (idx = 0);
     let lo = 0;
     let hi = events.length - 1;
     while (lo < hi) {
@@ -127,43 +101,25 @@ export function createReplayPlayer(replayData) {
 
   function applyTick(keys, state, sim) {
     if (done) return false;
-    if (keys && keys.size > 0) keys.clear();
+    if (keys?.size > 0) keys.clear();
     while (idx + 1 < events.length && events[idx + 1][0] <= tick) idx++;
     if (tick < events[0][0]) {
-      sample.sx = 0;
-      sample.sy = 0;
-      sample.flags = 0;
+      sample.sx = sample.sy = sample.flags = 0;
       sample.isKeyframe = false;
-    } else {
-      sampleSegment(events, idx, tick, sample);
-    }
-
+    } else sampleSegment(events, idx, tick, sample);
     state.padX = sample.sx;
     state.padY = sample.sy;
     state.padBoost = sample.flags & REPLAY_FLAG.BOOST ? 1 : 0;
     state.padBrake = sample.flags & REPLAY_FLAG.BRAKE ? 1 : 0;
-    state.touchX = 0;
-    state.touchY = 0;
-    state.mouseAim = false;
-    state.autoFire = false;
-    const fireOn = Boolean(sample.flags & REPLAY_FLAG.FIRE);
-    state.fireHeld = fireOn;
-    if (!fireOn) state.fireHoldTime = 0;
-
-    prevLock = applyDiscreteActions(sample.flags, sample.isKeyframe, state, sim, prevLock);
-    tick++;
-    if (tick >= totalTicks) {
+    state.touchX = state.touchY = 0;
+    state.mouseAim = state.autoFire = false;
+    state.fireHeld = Boolean(sample.flags & REPLAY_FLAG.FIRE);
+    if (!state.fireHeld) state.fireHoldTime = 0;
+    prevLock = applyDiscrete(sample.flags, sample.isKeyframe, state, sim, prevLock);
+    if (++tick >= totalTicks) {
       done = true;
-      state.padX = 0;
-      state.padY = 0;
-      state.padBoost = 0;
-      state.padBrake = 0;
-      state.fireHeld = false;
-      state.fireHoldTime = 0;
-      if (prevLock) {
-        sim.releaseHomingLock();
-        prevLock = false;
-      }
+      clearPlaybackInputs(state, sim, prevLock);
+      prevLock = false;
       return false;
     }
     return true;
@@ -171,63 +127,29 @@ export function createReplayPlayer(replayData) {
 
   return {
     applyTick,
-    reset,
     seekCursor,
     getPrevLock: () => prevLock,
-    getStatus: () => formatPlayerStatus(tick, totalTicks, done),
+    getStatus: () => fmtStatus(tick, totalTicks, done),
+    reset: () => {
+      idx = tick = 0;
+      prevLock = false;
+      done = !events.length || totalTicks <= 0;
+    },
   };
 }
 
-function clearPlaybackInputs(state, sim, prevLock) {
-  if (state.tickInput) {
-    state.tickInput.active = false;
-    state.tickInput.sx = 0;
-    state.tickInput.sy = 0;
-    state.tickInput.bank = 0;
-    state.tickInput.boost = 0;
-    state.tickInput.brake = 0;
-  }
-  state.padX = 0;
-  state.padY = 0;
-  state.padBoost = 0;
-  state.padBrake = 0;
-  state.fireHeld = false;
-  state.fireHoldTime = 0;
-  if (prevLock) sim.releaseHomingLock?.();
-}
-
-/**
- * Zero-allocation 60Hz tick player driving decoded binary `IBR2` SoA columns through the
- * canonical `applyCanonicalReplayFrame` path (bit-for-bit identical to live IBR2 replay).
- */
 export function createIbr2Player(decoded) {
   const totalTicks = decoded?.totalTicks ?? 0;
   const { sx, sy, boost, brake, flags } = decoded || {};
+  const empty = totalTicks <= 0 || !sx || !sy || !boost || !brake || !flags;
   let tick = 0;
   let prevLock = false;
-  let done = totalTicks <= 0 || !sx || !sy || !boost || !brake || !flags;
-
-  function reset() {
-    tick = 0;
-    prevLock = false;
-    done = totalTicks <= 0 || !sx || !sy || !boost || !brake || !flags;
-  }
-
-  function seekCursor(nextTick, nextPrevLock = false) {
-    tick = Math.max(0, Math.min(nextTick | 0, totalTicks));
-    prevLock = Boolean(nextPrevLock);
-    done = totalTicks <= 0 || tick >= totalTicks;
-  }
+  let done = empty;
 
   function applyTick(keys, state, sim) {
     if (done) return false;
-    if (keys && keys.size > 0) keys.clear();
-    state.padX = 0;
-    state.padY = 0;
-    state.padBoost = 0;
-    state.padBrake = 0;
-    state.touchX = 0;
-    state.touchY = 0;
+    if (keys?.size > 0) keys.clear();
+    state.padX = state.padY = state.padBoost = state.padBrake = state.touchX = state.touchY = 0;
     state.mouseAim = false;
     prevLock = applyCanonicalReplayFrame(
       sx[tick],
@@ -239,8 +161,7 @@ export function createIbr2Player(decoded) {
       sim,
       prevLock
     );
-    tick++;
-    if (tick >= totalTicks) {
+    if (++tick >= totalTicks) {
       done = true;
       clearPlaybackInputs(state, sim, prevLock);
       prevLock = false;
@@ -251,31 +172,34 @@ export function createIbr2Player(decoded) {
 
   return {
     applyTick,
-    reset,
-    seekCursor,
     getPrevLock: () => prevLock,
-    getStatus: () => formatPlayerStatus(tick, totalTicks, done),
+    getStatus: () => fmtStatus(tick, totalTicks, done),
+    reset: () => {
+      tick = 0;
+      prevLock = false;
+      done = empty;
+    },
+    seekCursor: (t, pl = false) => {
+      tick = Math.max(0, Math.min(t | 0, totalTicks));
+      prevLock = Boolean(pl);
+      done = totalTicks <= 0 || tick >= totalTicks;
+    },
   };
 }
 
-function mapReplayFlagsToLive(rf) {
-  let lf = 0;
-  if ((rf & REPLAY_FLAG.FIRE) !== 0) lf |= LIVE_FLAG.FIRE;
-  if ((rf & REPLAY_FLAG.LOCK) !== 0) lf |= LIVE_FLAG.LOCK;
-  if ((rf & REPLAY_FLAG.ROLL_L) !== 0) lf |= LIVE_FLAG.ROLL_L;
-  if ((rf & REPLAY_FLAG.ROLL_R) !== 0) lf |= LIVE_FLAG.ROLL_R;
-  if ((rf & REPLAY_FLAG.BOMB) !== 0) lf |= LIVE_FLAG.BOMB;
-  return lf;
+function remapFlags(bits, fromIdx, toIdx) {
+  let out = 0;
+  for (let i = 0; i < FLAG_MAP.length; i++) if ((bits & FLAG_MAP[i][fromIdx]) !== 0) out |= FLAG_MAP[i][toIdx];
+  return out;
 }
 
-/** Converts legacy per-tick `{ sx, sy, flags }` frames (REPLAY_FLAG) into IBR2 SoA typed arrays. */
 export function replayFramesToIbr2Columns(frames) {
   const n = Array.isArray(frames) ? frames.length : 0;
-  const sx = new Int16Array(n);
-  const sy = new Int16Array(n);
-  const boost = new Uint8Array(n);
-  const brake = new Uint8Array(n);
-  const flags = new Uint16Array(n);
+  const sx = new Int16Array(n),
+    sy = new Int16Array(n),
+    boost = new Uint8Array(n),
+    brake = new Uint8Array(n),
+    flags = new Uint16Array(n);
   for (let i = 0; i < n; i++) {
     const f = frames[i];
     const rf = f?.flags || 0;
@@ -283,166 +207,116 @@ export function replayFramesToIbr2Columns(frames) {
     sy[i] = quantizeAxis(f?.sy || 0);
     boost[i] = (rf & REPLAY_FLAG.BOOST) !== 0 ? 255 : 0;
     brake[i] = (rf & REPLAY_FLAG.BRAKE) !== 0 ? 255 : 0;
-    flags[i] = mapReplayFlagsToLive(rf);
+    flags[i] = remapFlags(rf, 0, 1);
   }
   return { totalTicks: n, sx, sy, boost, brake, flags };
 }
 
-function validateStructure(replayData, violations) {
-  if (!replayData || replayData.schema !== REPLAY_SCHEMA) {
-    violations.push('invalid_schema');
-    return false;
-  }
-  if (!Array.isArray(replayData.events) || replayData.events.length === 0) {
-    violations.push('empty_events');
-    return false;
-  }
-  if (!Number.isInteger(replayData.totalTicks) || replayData.totalTicks <= 0) {
-    violations.push('invalid_total_ticks');
-    return false;
-  }
-  let prevTick = -1;
-  for (let i = 0; i < replayData.events.length; i++) {
-    const ev = replayData.events[i];
-    if (!Array.isArray(ev) || ev.length !== 4) {
-      violations.push(`malformed_event_${i}`);
-      return false;
-    }
+function validateStructure(d, v) {
+  const fail = (m) => (v.push(m), false);
+  if (!d || d.schema !== REPLAY_SCHEMA) return fail('invalid_schema');
+  if (!Array.isArray(d.events) || !d.events.length) return fail('empty_events');
+  if (!Number.isInteger(d.totalTicks) || d.totalTicks <= 0) return fail('invalid_total_ticks');
+  let prev = -1;
+  for (let i = 0; i < d.events.length; i++) {
+    const ev = d.events[i];
+    if (!Array.isArray(ev) || ev.length !== 4) return fail(`malformed_event_${i}`);
     const [t, sxQ, syQ, flags] = ev;
-    if (!Number.isInteger(t) || t <= prevTick || t >= replayData.totalTicks) {
-      violations.push(`non_monotonic_tick_${i}`);
-      return false;
-    }
-    if (sxQ < -100 || sxQ > 100 || syQ < -100 || syQ > 100) {
-      violations.push(`stick_out_of_range_${i}`);
-      return false;
-    }
-    if ((flags & ~KNOWN_FLAG_MASK) !== 0) {
-      violations.push(`unknown_flags_${i}`);
-      return false;
-    }
-    prevTick = t;
+    if (!Number.isInteger(t) || t <= prev || t >= d.totalTicks) return fail(`non_monotonic_tick_${i}`);
+    if (sxQ < -100 || sxQ > 100 || syQ < -100 || syQ > 100) return fail(`stick_out_of_range_${i}`);
+    if ((flags & ~0x7f) !== 0) return fail(`unknown_flags_${i}`);
+    prev = t;
   }
   return true;
 }
 
-function recordAxisReversal(axisState, delta, tick) {
+function validateIbr2Structure(d, v) {
+  const n = d.totalTicks;
+  if (!Number.isInteger(n) || n <= 0 || n > IBR2_MAX_TICKS) return (v.push('invalid_total_ticks'), false);
+  const { sx, sy, boost, brake, flags } = d;
+  return sx && sy && boost && brake && flags && sx.length >= n && sy.length >= n && flags.length >= n
+    ? true
+    : (v.push('missing_ibr2_columns'), false);
+}
+
+function recordAxisReversal(ax, delta, tick) {
   if (Math.abs(delta) <= 1e-4) return;
   const dir = delta > 0 ? 1 : -1;
-  if (axisState.dir !== 0 && dir !== axisState.dir) axisState.reversals.push(tick);
-  axisState.dir = dir;
+  if (ax.dir !== 0 && dir !== ax.dir) ax.reversals.push(tick);
+  ax.dir = dir;
 }
 
-function computePeakWindowHz(ticks, windowTicks) {
-  let maxCount = 0;
-  let left = 0;
-  for (let right = 0; right < ticks.length; right++) {
-    while (ticks[right] - ticks[left] >= windowTicks) left++;
-    const count = right - left + 1;
-    if (count > maxCount) maxCount = count;
+function computePeakWindowHz(ticks, winTicks) {
+  let maxC = 0;
+  for (let l = 0, r = 0; r < ticks.length; r++) {
+    while (ticks[r] - ticks[l] >= winTicks) l++;
+    if (r - l + 1 > maxC) maxC = r - l + 1;
   }
-  return maxCount;
+  return maxC;
 }
 
-function stepActionMetrics(sample, tick, dt, tracker) {
+function stepActionMetrics(sample, tick, dt, tr) {
   const lockNow = Boolean(sample.flags & REPLAY_FLAG.LOCK);
-  if (lockNow && !tracker.lockOn) {
-    tracker.lockOn = true;
-    tracker.lockStartTick = tick;
-  } else if (!lockNow && tracker.lockOn) {
-    const dur = (tick - tracker.lockStartTick) * dt;
-    if (dur < tracker.minLockHoldSec) tracker.minLockHoldSec = dur;
-    tracker.lockCount++;
-    tracker.lockOn = false;
+  if (lockNow && !tr.lockOn) {
+    tr.lockOn = true;
+    tr.lockStartTick = tick;
+  } else if (!lockNow && tr.lockOn) {
+    tr.minLockHoldSec = Math.min(tr.minLockHoldSec, (tick - tr.lockStartTick) * dt);
+    tr.lockCount++;
+    tr.lockOn = false;
   }
   if (!sample.isKeyframe) return;
   if (sample.flags & (REPLAY_FLAG.ROLL_L | REPLAY_FLAG.ROLL_R)) {
-    if (tracker.lastRollTick >= 0) {
-      const gap = (tick - tracker.lastRollTick) * dt;
-      if (gap < tracker.minRollGapSec) tracker.minRollGapSec = gap;
-    }
-    tracker.lastRollTick = tick;
-    tracker.rollCount++;
+    if (tr.lastRollTick >= 0) tr.minRollGapSec = Math.min(tr.minRollGapSec, (tick - tr.lastRollTick) * dt);
+    tr.lastRollTick = tick;
+    tr.rollCount++;
   }
-  if (sample.flags & REPLAY_FLAG.BOMB) tracker.bombsUsed++;
+  if (sample.flags & REPLAY_FLAG.BOMB) tr.bombsUsed++;
 }
 
-function sampleAtTick(events, idx, tick, out) {
-  while (idx + 1 < events.length && events[idx + 1][0] <= tick) idx++;
-  if (tick < events[0][0]) {
-    out.sx = 0;
-    out.sy = 0;
-    out.flags = 0;
-    out.isKeyframe = false;
-  } else {
-    sampleSegment(events, idx, tick, out);
+function sampleAuditTick(replayData, isIbr2, t, idx, out) {
+  if (isIbr2) {
+    out.sx = dequantizeAxis(replayData.sx[t]);
+    out.sy = dequantizeAxis(replayData.sy[t]);
+    out.flags = remapFlags(replayData.flags[t], 1, 0);
+    out.isKeyframe = true;
+    return idx;
   }
+  const evs = replayData.events;
+  while (idx + 1 < evs.length && evs[idx + 1][0] <= t) idx++;
+  if (t < evs[0][0]) {
+    out.sx = out.sy = out.flags = 0;
+    out.isKeyframe = false;
+  } else sampleSegment(evs, idx, t, out);
   return idx;
 }
 
-function collectHumanViolations(profile, peakStickRate, peakReversalHz, tracker, violations) {
-  if (peakStickRate > profile.maxStickRate + 0.05) {
-    violations.push(`stick_rate_exceeded:${peakStickRate.toFixed(2)}`);
-  }
-  if (peakReversalHz > profile.maxReversalHz) violations.push(`reversal_hz_exceeded:${peakReversalHz}`);
-  if (tracker.lockCount > 0 && tracker.minLockHoldSec < profile.minLockHoldSec - 1e-4) {
-    violations.push(`lock_hold_short:${tracker.minLockHoldSec.toFixed(3)}`);
-  }
-  if (tracker.rollCount > 1 && tracker.minRollGapSec < profile.minRollGapSec - 1e-4) {
-    violations.push(`roll_gap_short:${tracker.minRollGapSec.toFixed(3)}`);
-  }
+function collectViolations(profile, peakStickRate, peakReversalHz, tr, v) {
+  if (peakStickRate > profile.maxStickRate + 0.05) v.push(`stick_rate_exceeded:${peakStickRate.toFixed(2)}`);
+  if (peakReversalHz > profile.maxReversalHz) v.push(`reversal_hz_exceeded:${peakReversalHz}`);
+  if (tr.lockCount > 0 && tr.minLockHoldSec < profile.minLockHoldSec - 1e-4)
+    v.push(`lock_hold_short:${tr.minLockHoldSec.toFixed(3)}`);
+  if (tr.rollCount > 1 && tr.minRollGapSec < profile.minRollGapSec - 1e-4)
+    v.push(`roll_gap_short:${tr.minRollGapSec.toFixed(3)}`);
 }
 
-function validateIbr2Structure(replayData, violations) {
-  const n = replayData.totalTicks;
-  if (!Number.isInteger(n) || n <= 0 || n > IBR2_MAX_TICKS) {
-    violations.push('invalid_total_ticks');
-    return false;
-  }
-  const { sx, sy, boost, brake, flags } = replayData;
-  if (!sx || !sy || !boost || !brake || !flags || sx.length < n || sy.length < n || flags.length < n) {
-    violations.push('missing_ibr2_columns');
-    return false;
-  }
-  return true;
-}
-
-function liveFlagsToAuditFlags(lf) {
-  let rf = 0;
-  if ((lf & LIVE_FLAG.FIRE) !== 0) rf |= REPLAY_FLAG.FIRE;
-  if ((lf & LIVE_FLAG.LOCK) !== 0) rf |= REPLAY_FLAG.LOCK;
-  if ((lf & LIVE_FLAG.ROLL_L) !== 0) rf |= REPLAY_FLAG.ROLL_L;
-  if ((lf & LIVE_FLAG.ROLL_R) !== 0) rf |= REPLAY_FLAG.ROLL_R;
-  if ((lf & LIVE_FLAG.BOMB) !== 0) rf |= REPLAY_FLAG.BOMB;
-  return rf;
-}
-
-function sampleIbr2AtTick(replayData, tick, out) {
-  out.sx = dequantizeAxis(replayData.sx[tick]);
-  out.sy = dequantizeAxis(replayData.sy[tick]);
-  out.flags = liveFlagsToAuditFlags(replayData.flags[tick]);
-  out.isKeyframe = true;
-}
-
-/**
- * Independent post-hoc auditor proving a replay (IBR2 binary or legacy v1) obeys human motor
- * constraints (stick slew-rate, directional reversal Hz, lock hold duration, roll spacing).
- */
 export function validateHumanReplay(replayData, profileOverride = null) {
   const violations = [];
   const isIbr2 = replayData?.format === 'IBR2';
-  const valid = isIbr2 ? validateIbr2Structure(replayData, violations) : validateStructure(replayData, violations);
-  if (!valid) {
+  if (!(isIbr2 ? validateIbr2Structure(replayData, violations) : validateStructure(replayData, violations))) {
     return { ok: false, violations, metrics: null };
   }
-  const embeddedProfile = isIbr2 ? replayData.meta?.humanProfile : replayData.humanProfile;
-  const profile = { ...DEFAULT_HUMAN_PROFILE, ...embeddedProfile, ...profileOverride };
+  const profile = {
+    ...DEFAULT_HUMAN_PROFILE,
+    ...(isIbr2 ? replayData.meta?.humanProfile : replayData.humanProfile),
+    ...profileOverride,
+  };
   const dt = profile.fixedDt;
   const totalTicks = replayData.totalTicks;
   const sample = { sx: 0, sy: 0, flags: 0, isKeyframe: false };
   const axX = { dir: 0, reversals: [] };
   const axY = { dir: 0, reversals: [] };
-  const tracker = {
+  const tr = {
     lockOn: false,
     lockStartTick: 0,
     lockCount: 0,
@@ -452,141 +326,112 @@ export function validateHumanReplay(replayData, profileOverride = null) {
     minRollGapSec: Infinity,
     bombsUsed: 0,
   };
-
-  let idx = 0;
-  let prevSx = 0;
-  let prevSy = 0;
-  let peakStickRate = 0;
+  let idx = 0,
+    prevSx = 0,
+    prevSy = 0,
+    peakStickRate = 0;
 
   for (let t = 0; t < totalTicks; t++) {
-    if (isIbr2) sampleIbr2AtTick(replayData, t, sample);
-    else idx = sampleAtTick(replayData.events, idx, t, sample);
+    idx = sampleAuditTick(replayData, isIbr2, t, idx, sample);
     if (t > 0) {
-      const dx = sample.sx - prevSx;
-      const dy = sample.sy - prevSy;
-      const rate = Math.hypot(dx, dy) / dt;
-      if (rate > peakStickRate) peakStickRate = rate;
-      recordAxisReversal(axX, dx, t);
-      recordAxisReversal(axY, dy, t);
+      peakStickRate = Math.max(peakStickRate, Math.hypot(sample.sx - prevSx, sample.sy - prevSy) / dt);
+      recordAxisReversal(axX, sample.sx - prevSx, t);
+      recordAxisReversal(axY, sample.sy - prevSy, t);
     }
-    stepActionMetrics(sample, t, dt, tracker);
+    stepActionMetrics(sample, t, dt, tr);
     prevSx = sample.sx;
     prevSy = sample.sy;
   }
-
-  const windowTicks = Math.round(1 / dt);
+  const win = Math.round(1 / dt);
   const peakReversalHz = Math.max(
-    computePeakWindowHz(axX.reversals, windowTicks),
-    computePeakWindowHz(axY.reversals, windowTicks)
+    computePeakWindowHz(axX.reversals, win),
+    computePeakWindowHz(axY.reversals, win)
   );
-  collectHumanViolations(profile, peakStickRate, peakReversalHz, tracker, violations);
-
+  collectViolations(profile, peakStickRate, peakReversalHz, tr, violations);
   return {
-    ok: violations.length === 0,
+    ok: !violations.length,
     violations,
     metrics: {
       totalTicks,
       keyframes: isIbr2 ? totalTicks : replayData.events.length,
       peakStickRate: +peakStickRate.toFixed(3),
       peakReversalHz,
-      lockCount: tracker.lockCount,
-      minLockHoldSec: tracker.lockCount > 0 ? +tracker.minLockHoldSec.toFixed(3) : null,
-      rollCount: tracker.rollCount,
-      minRollGapSec: tracker.rollCount > 1 ? +tracker.minRollGapSec.toFixed(3) : null,
-      bombsUsed: tracker.bombsUsed,
+      lockCount: tr.lockCount,
+      minLockHoldSec: tr.lockCount > 0 ? +tr.minLockHoldSec.toFixed(3) : null,
+      rollCount: tr.rollCount,
+      minRollGapSec: tr.rollCount > 1 ? +tr.minRollGapSec.toFixed(3) : null,
+      bombsUsed: tr.bombsUsed,
     },
   };
 }
 
-function maxSegmentError(quantized, i0, i1) {
-  const a = quantized[i0];
-  const b = quantized[i1];
+function simplifyChunk(q, i0, i1, tolQ, keep) {
+  if (i1 <= i0 + 1) return;
+  const [a, b] = [q[i0], q[i1]];
   const span = b[0] - a[0];
-  let worstErr = 0;
-  let worstIdx = -1;
+  let worstErr = 0,
+    worstIdx = -1;
   for (let i = i0 + 1; i < i1; i++) {
-    const p = quantized[i];
+    const p = q[i];
     const u = (p[0] - a[0]) / span;
-    const ex = Math.abs(p[1] - (a[1] + (b[1] - a[1]) * u));
-    const ey = Math.abs(p[2] - (a[2] + (b[2] - a[2]) * u));
-    const err = ex > ey ? ex : ey;
+    const err = Math.max(Math.abs(p[1] - (a[1] + (b[1] - a[1]) * u)), Math.abs(p[2] - (a[2] + (b[2] - a[2]) * u)));
     if (err > worstErr) {
       worstErr = err;
       worstIdx = i;
     }
   }
-  return { worstErr, worstIdx };
-}
-
-function simplifyChunk(quantized, i0, i1, tolQ, keep) {
-  if (i1 <= i0 + 1) return;
-  const { worstErr, worstIdx } = maxSegmentError(quantized, i0, i1);
   if (worstErr > tolQ && worstIdx > i0) {
     keep[worstIdx] = 1;
-    simplifyChunk(quantized, i0, worstIdx, tolQ, keep);
-    simplifyChunk(quantized, worstIdx, i1, tolQ, keep);
+    simplifyChunk(q, i0, worstIdx, tolQ, keep);
+    simplifyChunk(q, worstIdx, i1, tolQ, keep);
   }
 }
 
-function markMandatoryKeyframes(frames, q, keep) {
-  const n = frames.length;
-  for (let i = 0; i < n; i++) {
-    const f = frames[i];
-    const flags = f.flags || 0;
-    q[i] = [i, clampStickQ(f.sx || 0), clampStickQ(f.sy || 0), flags];
-    if ((flags & PULSE_MASK) !== 0) {
-      keep[i] = 1;
-      if (i + 1 < n) keep[i + 1] = 1;
-    }
-    if (i > 0 && (flags & HELD_MASK) !== (q[i - 1][3] & HELD_MASK)) {
-      keep[i - 1] = 1;
-      keep[i] = 1;
-    }
-  }
-}
-
-/**
- * Compresses a tick-by-tick input array `[{ sx, sy, flags }]` into compact
- * keyframes `[tick, sxQ, syQ, flags]` while preserving every flag transition and pulse verbatim.
- */
 export function compressStickTimeline(frames, tolQ = 1) {
-  if (!Array.isArray(frames) || frames.length === 0) return [];
+  if (!Array.isArray(frames) || !frames.length) return [];
   const n = frames.length;
-  const q = new Array(n);
   const keep = new Uint8Array(n);
-  keep[0] = 1;
-  keep[n - 1] = 1;
-  markMandatoryKeyframes(frames, q, keep);
-
-  let anchor = 0;
-  for (let i = 1; i < n; i++) {
+  keep[0] = keep[n - 1] = 1;
+  const q = frames.map((f, i) => [i, clampStickQ(f.sx || 0), clampStickQ(f.sy || 0), f.flags || 0]);
+  for (let i = 0; i < n; i++) {
+    const fl = q[i][3];
+    if (fl & PULSE_MASK) keep[i] = keep[Math.min(i + 1, n - 1)] = 1;
+    if (i > 0 && (fl & HELD_MASK) !== (q[i - 1][3] & HELD_MASK)) keep[i - 1] = keep[i] = 1;
+  }
+  for (let anchor = 0, i = 1; i < n; i++) {
     if (!keep[i]) continue;
-    const sameHeld = (q[anchor][3] & HELD_MASK) === (q[i][3] & HELD_MASK);
-    if (sameHeld && (q[anchor][3] & PULSE_MASK) === 0) simplifyChunk(q, anchor, i, tolQ, keep);
+    if ((q[anchor][3] & HELD_MASK) === (q[i][3] & HELD_MASK) && !(q[anchor][3] & PULSE_MASK)) {
+      simplifyChunk(q, anchor, i, tolQ, keep);
+    }
     anchor = i;
   }
-
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    if (keep[i]) out.push(q[i]);
-  }
-  return out;
+  return q.filter((_, i) => keep[i]);
 }
 
-/** Formats a concise human-readable Markdown summary for a replay (IBR2 or legacy) & its run stats. */
 export function formatReplaySummary(replayData, audit = null) {
   const meta = replayData?.meta || {};
-  const exp = meta.expected || replayData?.expected || {};
-  const mode = meta.mode || replayData?.mode || 'unknown';
+  const e = {
+    score: 0,
+    enemiesKilled: 0,
+    enemiesSpawned: 0,
+    ringsCollected: 0,
+    ringsSpawned: 0,
+    bossesDefeated: 0,
+    gensDestroyed: 0,
+    barbettesDestroyed: 0,
+    deaths: 0,
+    minShield: 100,
+    bombsUsed: 0,
+    ...(meta.expected || replayData?.expected),
+  };
   const dt = replayData?.tickHz ? 1 / replayData.tickHz : replayData?.fixedDt || 1 / 60;
-  const sec = ((replayData.totalTicks || 0) * dt).toFixed(2);
-  const unitLabel = replayData?.format === 'IBR2' ? `IBR2 binaire` : `${replayData.events?.length ?? 0} keyframes`;
+  const unit = replayData?.format === 'IBR2' ? 'IBR2 binaire' : `${replayData.events?.length ?? 0} keyframes`;
   const lines = [
-    `### Replay \`${mode}\` (seed \`${replayData.seed}\`)`,
-    `- **Durée** : \`${sec} s\` (\`${replayData.totalTicks}\` ticks @ 60 Hz, \`${unitLabel}\`)`,
-    `- **Score** : \`${exp.score ?? 0}\` | **Ennemis** : \`${exp.enemiesKilled ?? 0}/${exp.enemiesSpawned ?? 0}\` | **G-Rings** : \`${exp.ringsCollected ?? 0}/${exp.ringsSpawned ?? 0}\``,
-    `- **Boss** : \`${exp.bossesDefeated ?? 0}\` vaincu(s) | **Générateurs** : \`${exp.gensDestroyed ?? 0}\` | **Barbettes** : \`${exp.barbettesDestroyed ?? 0}\``,
-    `- **Survie** : \`${exp.deaths ?? 0}\` mort | **Bouclier min** : \`${exp.minShield ?? 100}%\` | **Nova Bombs** : \`${exp.bombsUsed ?? 0}\``,
+    `### Replay \`${meta.mode || replayData?.mode || 'unknown'}\` (seed \`${replayData.seed}\`)`,
+    `- **Durée** : \`${((replayData.totalTicks || 0) * dt).toFixed(2)} s\` (\`${replayData.totalTicks}\` ticks @ 60 Hz, \`${unit}\`)`,
+    `- **Score** : \`${e.score}\` | **Ennemis** : \`${e.enemiesKilled}/${e.enemiesSpawned}\` | **G-Rings** : \`${e.ringsCollected}/${e.ringsSpawned}\``,
+    `- **Boss** : \`${e.bossesDefeated}\` vaincu(s) | **Générateurs** : \`${e.gensDestroyed}\` | **Barbettes** : \`${e.barbettesDestroyed}\``,
+    `- **Survie** : \`${e.deaths}\` mort | **Bouclier min** : \`${e.minShield}%\` | **Nova Bombs** : \`${e.bombsUsed}\``,
   ];
   if (audit?.metrics) {
     const m = audit.metrics;

@@ -4,60 +4,18 @@ import { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi } from '../
 
 export { DEBUG_API_GATE_SPEC, isLocalOrLanHost, shouldExposeDebugApi };
 
-/**
- * SSOT high-action 12-15s human replay cuts used by all profiling/benchmark suites
- * (`task perf:matrix`, `task perf:adb`, `task perf:mobile`).
- * Every cut plays authentic player inputs (steering, barrel rolls, G-Rings, kills,
- * limb-shearing explosions, debris, water wakes, real Boss Tier 1-3 combat) with 0 deaths.
- */
-export const BENCHMARK_REPLAY_CUTS = Object.freeze([
-  Object.freeze({
-    id: '1_sector1_corridor',
-    label: 'Sector 01: Offshore Corridor (Replay 6s-21s)',
-    replayUrl: 'replays/sector1.ibr2',
-    startTick: 360,
-    endTick: 1260,
-  }),
-  Object.freeze({
-    id: '2_boss1_iron_bastion',
-    label: 'Sector 01 Boss: Iron Bastion (Replay 52s-64s)',
-    replayUrl: 'replays/sector1.ibr2',
-    startTick: 3120,
-    endTick: 3840,
-  }),
-  Object.freeze({
-    id: '3_sector2_canyon',
-    label: 'Sector 02: Red Canyon (Replay 6s-21s)',
-    replayUrl: 'replays/sector2.ibr2',
-    startTick: 360,
-    endTick: 1260,
-  }),
-  Object.freeze({
-    id: '4_boss2_goliath',
-    label: 'Sector 02 Boss: Canyon Goliath (Replay 52s-67s)',
-    replayUrl: 'replays/sector2.ibr2',
-    startTick: 3120,
-    endTick: 4020,
-  }),
-  Object.freeze({
-    id: '5_sector3_amazon',
-    label: 'Sector 03: Guiana Amazon (Replay 6s-21s)',
-    replayUrl: 'replays/sector3.ibr2',
-    startTick: 360,
-    endTick: 1260,
-  }),
-  Object.freeze({
-    id: '6_boss3_mecha_boa',
-    label: 'Sector 03 Boss: Mecha-Boa (Replay 52s-67s)',
-    replayUrl: 'replays/sector3.ibr2',
-    startTick: 3120,
-    endTick: 4020,
-  }),
-]);
-
-function buildReplayCutSetupJs(cut) {
-  return `(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(${JSON.stringify(cut.replayUrl)}, { startTick: ${cut.startTick}, endTick: ${cut.endTick}, loop: true }); })()`;
-}
+export const BENCHMARK_REPLAY_CUTS = Object.freeze(
+  [
+    ['1_sector1_corridor', 'Sector 01: Offshore Corridor (Replay 6s-21s)', 'replays/sector1.ibr2', 360, 1260],
+    ['2_boss1_iron_bastion', 'Sector 01 Boss: Iron Bastion (Replay 52s-64s)', 'replays/sector1.ibr2', 3120, 3840],
+    ['3_sector2_canyon', 'Sector 02: Red Canyon (Replay 6s-21s)', 'replays/sector2.ibr2', 360, 1260],
+    ['4_boss2_goliath', 'Sector 02 Boss: Canyon Goliath (Replay 52s-67s)', 'replays/sector2.ibr2', 3120, 4020],
+    ['5_sector3_amazon', 'Sector 03: Guiana Amazon (Replay 6s-21s)', 'replays/sector3.ibr2', 360, 1260],
+    ['6_boss3_mecha_boa', 'Sector 03 Boss: Mecha-Boa (Replay 52s-67s)', 'replays/sector3.ibr2', 3120, 4020],
+  ].map(([id, label, replayUrl, startTick, endTick]) =>
+    Object.freeze({ id, label, replayUrl, startTick, endTick })
+  )
+);
 
 const BENCHMARK_STAGES = Object.freeze(
   BENCHMARK_REPLAY_CUTS.map((cut) =>
@@ -65,99 +23,45 @@ const BENCHMARK_STAGES = Object.freeze(
       id: cut.id,
       label: cut.label,
       replayCut: cut,
-      setupJs: buildReplayCutSetupJs(cut),
+      setupJs: `(async () => { const g = window.__IRON_BASTION__; if (!g?.playReplayCut) return; await g.playReplayCut(${JSON.stringify(cut.replayUrl)}, { startTick: ${cut.startTick}, endTick: ${cut.endTick}, loop: true }); })()`,
       guardJs: '',
     })
   )
 );
 
-/**
- * Frozen contract for window.__IRON_BASTION__ consumed by Playwright E2E checks
- * and the Android ADB benchmark matrix runner.
- */
-export function createDebugApi({
-  state,
-  kin,
-  arwing,
-  boss,
-  canyonBoss,
-  boaBoss,
-  arenas,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  camera,
-  orbitControls,
-  settings,
-  postfx,
-  renderer,
-  oceanUniforms = null,
-  waterVfx = null,
-  waterPenetration = null,
-  waterReflections = null,
-  shipReflections = null,
-  volumetricClouds = null,
-  contactAo = null,
-  staticShadows = null,
-  precomputedGi = null,
-  setAoDebug = null,
-  setAaDebug = null,
-  getAaDebug = null,
-  getAoStats = null,
-  setGiDebug = null,
-  getGiStats = null,
-  setShadowDebug = null,
-  getStaticShadowStats = null,
-  setWaterReflDebug = null,
-  getWaterReflectionStats = null,
-  setShipReflDebug = null,
-  getShipReflDebug = null,
-  getShipReflectionStats = null,
-  setCloudDebug = null,
-  getCloudDebug = null,
-  setWaterPenDebug = null,
-  debugClock = null,
-  shadowDebugger = null,
-  shadowInspector = null,
-  giInspector = null,
-  giInspectorPanel = null,
-  auditVram = null,
-  st4dDebug = null,
-  getDebugClock = null,
-  getShadowDebugger = null,
-  getShadowInspector = null,
-  getGiInspector = null,
-  getGiInspectorPanel = null,
-  getSt4dDebug = null,
-  ensureVramAudit = null,
-  ensureShadowTools = null,
-  ensureGiTools = null,
-  sound,
-  getSound = null,
-  touch,
-  gamepad,
-  haptics,
-  sim,
-  photo,
-  uiPanelRef = null,
-  appController = null,
-  settingsStore = null,
-  getLoopRef,
-  replay = null,
-  replayRecorder = null,
-  replayCloud = null,
-  telemetry = null,
-  sessionFsm = null,
-  getVersionInfo = () => null,
-  flushOutbox = () => {},
-}) {
-  const ctl = appController || uiPanelRef || {};
-  const ensureLiveSession = () => {
-    if (sessionFsm && sessionFsm.getState() !== SESSION_STATE.LIVE_PLAY) {
-      sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
-    }
-  };
-  return Object.freeze({
+const NULL_PROPS =
+  'oceanUniforms waterVfx waterPenetration waterReflections shipReflections volumetricClouds contactAo staticShadows precomputedGi'.split(
+    ' '
+  );
+const SET_FWDS =
+  'setAoDebug setAaDebug setGiDebug setShadowDebug setWaterReflDebug setShipReflDebug setCloudDebug setWaterPenDebug'.split(
+    ' '
+  );
+const GET_NULL_FWDS =
+  'getAoStats getGiStats getStaticShadowStats getWaterReflectionStats getShipReflectionStats auditVram getVersionInfo'.split(
+    ' '
+  );
+const GET_ZERO_FWDS = 'getAaDebug getShipReflDebug getCloudDebug'.split(' ');
+const LAZY_GETTERS = [
+  ['debugClock', 'getDebugClock'],
+  ['shadowDebugger', 'getShadowDebugger'],
+  ['shadowInspector', 'getShadowInspector'],
+  ['giInspector', 'getGiInspector'],
+  ['giInspectorPanel', 'getGiInspectorPanel'],
+  ['st4dDebug', 'getSt4dDebug'],
+];
+const CTL_FWDS = [
+  ['togglePause', 'togglePause'],
+  ['returnToMissionSelect', 'returnToMissionSelect'],
+  ['toggleProfiler', 'toggleProfiler'],
+  ['toggleSettings', 'toggleSettings'],
+  ['toggleSt4dDebug', 'toggleSt4dDebug'],
+  ['toggleAnalysisOverlay', 'toggleAnalysis'],
+  ['toggleGiInspector', 'toggleGiInspector'],
+];
+
+export function createDebugApi(c) {
+  const {
     state,
     kin,
     arwing,
@@ -165,193 +69,162 @@ export function createDebugApi({
     canyonBoss,
     boaBoss,
     arenas,
-    enemies: arenas.allEnemySlots,
     sceneryList,
     canyonSceneryList,
     jungleSceneryList,
-    camera,
-    orbitControls,
-    settings,
-    postfx,
-    renderer,
-    oceanUniforms,
-    waterVfx,
-    waterPenetration,
-    waterReflections,
-    shipReflections,
-    volumetricClouds,
-    getCloudStats: () => volumetricClouds?.getStats?.() ?? null,
-    contactAo,
-    staticShadows,
-    precomputedGi,
-    setAoDebug: (on) => setAoDebug?.(on),
-    setAaDebug: (mode) => setAaDebug?.(mode),
-    getAaDebug: () => getAaDebug?.() ?? 0,
-    getAoStats: () => getAoStats?.() ?? null,
-    setGiDebug: (mode) => setGiDebug?.(mode),
-    getGiStats: () => getGiStats?.() ?? null,
-    setShadowDebug: (on) => setShadowDebug?.(on),
-    getStaticShadowStats: () => getStaticShadowStats?.() ?? null,
-    setWaterReflDebug: (on) => setWaterReflDebug?.(on),
-    getWaterReflectionStats: () => getWaterReflectionStats?.() ?? null,
-    setShipReflDebug: (mode) => setShipReflDebug?.(mode),
-    getShipReflDebug: () => getShipReflDebug?.() ?? 0,
-    getShipReflectionStats: () => getShipReflectionStats?.() ?? null,
-    setCloudDebug: (mode) => setCloudDebug?.(mode),
-    getCloudDebug: () => getCloudDebug?.() ?? 0,
-    setWaterPenDebug: (on) => setWaterPenDebug?.(on),
-    getWaterPenetrationStats: () => waterPenetration?.getStats?.() ?? null,
-    get debugClock() {
-      return getDebugClock ? getDebugClock() : debugClock;
+  } = c;
+  const { camera, orbitControls, settings, postfx, renderer, touch, gamepad, haptics, sim, photo, getLoopRef } = c;
+  const { replay = null, replayRecorder = null, replayCloud = null, telemetry = null, sessionFsm = null } = c;
+  const { settingsStore = null, flushOutbox = () => {} } = c;
+  const ctl = c.appController || c.uiPanelRef || {};
+  const ensureLive = () => {
+    if (sessionFsm && sessionFsm.getState() !== SESSION_STATE.LIVE_PLAY)
+      sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
+  };
+  const liveCall =
+    (fn) =>
+    (...a) => (ensureLive(), fn?.(...a), flushOutbox());
+  const simCall =
+    (fn) =>
+    (...a) => (fn(...a), flushOutbox());
+  const isRecRep = () => {
+    const m = replayRecorder?.getStatus?.().mode;
+    return m === 'replay' || m === 'replay_done';
+  };
+
+  const api = Object.assign(
+    { state, kin, arwing, boss, canyonBoss, boaBoss, arenas, enemies: arenas.allEnemySlots },
+    { sceneryList, canyonSceneryList, jungleSceneryList, camera, orbitControls, settings, postfx, renderer },
+    { touch, gamepad, haptics, replayRecorder, replayCloud, telemetry, sessionFsm },
+    { fsm: sim.fsm || null, physicsEngine: sim.physicsEngine || null, togglePhotoMode: photo.togglePhotoMode },
+    {
+      getCloudStats: () => c.volumetricClouds?.getStats?.() ?? null,
+      getWaterPenetrationStats: () => c.waterPenetration?.getStats?.() ?? null,
     },
-    get shadowDebugger() {
-      return getShadowDebugger ? getShadowDebugger() : shadowDebugger;
+    {
+      ensureVramAudit: () => (c.ensureVramAudit ? c.ensureVramAudit() : Promise.resolve(c.auditVram?.() ?? null)),
     },
-    get shadowInspector() {
-      return getShadowInspector ? getShadowInspector() : shadowInspector;
+    { ensureShadowTools: () => (c.ensureShadowTools ? c.ensureShadowTools() : Promise.resolve(true)) },
+    { ensureGiTools: () => (c.ensureGiTools ? c.ensureGiTools() : Promise.resolve(true)) },
+    {
+      applySettings: (r) =>
+        settingsStore ? settingsStore.commit({ rebuildTarget: Boolean(r) }) : ctl.applySettingsToEngine?.(r),
     },
-    get giInspector() {
-      return getGiInspector ? getGiInspector() : giInspector;
+    {
+      getLoopStats: () => getLoopRef().getStats(),
+      getPauseMenu: () => (ctl.getPauseMenu ? ctl.getPauseMenu() : (ctl.pauseMenu ?? null)),
     },
-    get giInspectorPanel() {
-      return getGiInspectorPanel ? getGiInspectorPanel() : giInspectorPanel;
+    { getAnalysisSnapshot: () => ctl.getAnalysisSnapshot?.() ?? null, getShipDamageState: () => state.shipDamage },
+    {
+      enterLevel2: liveCall((...a) => sim.enterLevel2(...a)),
+      enterLevel3: liveCall((...a) => sim.enterLevel3(...a)),
     },
-    auditVram: () => auditVram?.() ?? null,
-    ensureVramAudit: () => (ensureVramAudit ? ensureVramAudit() : Promise.resolve(auditVram?.() ?? null)),
-    ensureShadowTools: () => (ensureShadowTools ? ensureShadowTools() : Promise.resolve(true)),
-    ensureGiTools: () => (ensureGiTools ? ensureGiTools() : Promise.resolve(true)),
-    get st4dDebug() {
-      return getSt4dDebug ? getSt4dDebug() : st4dDebug;
+    {
+      enterPhase2Boss: liveCall((...a) => sim.enterPhase2Boss(...a)),
+      startBossReveal: liveCall((...a) => sim.startBossReveal?.(...a)),
     },
-    applySettings: (rebuild) =>
-      settingsStore
-        ? settingsStore.commit({ rebuildTarget: Boolean(rebuild) })
-        : ctl.applySettingsToEngine?.(rebuild),
-    getLoopStats: () => getLoopRef().getStats(),
-    get sound() {
-      return getSound ? getSound() : sound;
+    {
+      startMission: simCall((...a) => sim.startMission(...a)),
+      retrySector: simCall((...a) => sim.retrySector(...a)),
     },
-    touch,
-    gamepad,
-    haptics,
-    togglePhotoMode: photo.togglePhotoMode,
-    togglePause: (...args) => ctl.togglePause?.(...args),
-    getPauseMenu: () => (ctl.getPauseMenu ? ctl.getPauseMenu() : (ctl.pauseMenu ?? null)),
-    returnToMissionSelect: () => ctl.returnToMissionSelect?.(),
-    toggleProfiler: (...args) => ctl.toggleProfiler?.(...args),
-    toggleSettings: (...args) => ctl.toggleSettings?.(...args),
-    toggleSt4dDebug: (...args) => ctl.toggleSt4dDebug?.(...args),
-    toggleAnalysisOverlay: (...args) => ctl.toggleAnalysis?.(...args),
-    toggleGiInspector: (...args) => ctl.toggleGiInspector?.(...args),
-    getAnalysisSnapshot: () => ctl.getAnalysisSnapshot?.() ?? null,
-    enterLevel2: (...args) => {
-      ensureLiveSession();
-      sim.enterLevel2(...args);
-      flushOutbox();
+    {
+      skipTransition: simCall((...a) => sim.skipTransition(...a)),
+      triggerNovaBomb: simCall((...a) => sim.triggerNovaBomb(...a)),
     },
-    enterLevel3: (...args) => {
-      ensureLiveSession();
-      sim.enterLevel3(...args);
-      flushOutbox();
+    {
+      damageShipPart: (...a) => {
+        const r = sim.damageShipPart(...a);
+        flushOutbox();
+        return [...r];
+      },
     },
-    enterPhase2Boss: (...args) => {
-      ensureLiveSession();
-      sim.enterPhase2Boss(...args);
-      flushOutbox();
+    {
+      repairShipParts: (...a) => {
+        const r = sim.repairShipParts(...a);
+        flushOutbox();
+        return [...r];
+      },
     },
-    startBossReveal: (...args) => {
-      ensureLiveSession();
-      sim.startBossReveal?.(...args);
-      flushOutbox();
+    {
+      damageEnemyPart: (...a) => {
+        const r = sim.damageEnemyPart?.(...a) || [];
+        flushOutbox();
+        return [...r];
+      },
     },
-    startMission: (...args) => {
-      sim.startMission(...args);
-      flushOutbox();
+    {
+      shatterEnemy: (...a) => {
+        const r = Boolean(sim.shatterEnemy?.(...a));
+        flushOutbox();
+        return r;
+      },
     },
-    retrySector: (...args) => {
-      sim.retrySector(...args);
-      flushOutbox();
+    {
+      stepPhysics: (dt) => (
+        restoreBossIngressVisuals(boss, canyonBoss, boaBoss),
+        sim.stepPhysics(dt),
+        flushOutbox()
+      ),
     },
-    skipTransition: (...args) => {
-      sim.skipTransition(...args);
-      flushOutbox();
+    {
+      loadReplay: (d, o) => replay?.loadReplay?.(d, o) ?? null,
+      loadReplayFromUrl: (u, o) => replay?.loadReplayFromUrl?.(u, o) ?? null,
     },
-    triggerNovaBomb: (...args) => {
-      sim.triggerNovaBomb(...args);
-      flushOutbox();
+    { playReplayCut: (u, o) => replay?.playReplayCut?.(u, o) ?? null, stopReplay: () => replay?.stopReplay?.() },
+    { getReplayStatus: () => replay?.getStatus?.() ?? null, getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS },
+    {
+      seekReplayToTick: (t, o) =>
+        isRecRep() ? replayRecorder.seekToTick(t, o) : (replay?.seekToTick?.(t, o) ?? null),
     },
-    damageShipPart: (...args) => {
-      const res = sim.damageShipPart(...args);
-      flushOutbox();
-      return [...res];
+    {
+      seekReplayToSector: (l, o) =>
+        isRecRep() ? replayRecorder.seekToSector(l, o) : (replay?.seekToSector?.(l, o) ?? null),
     },
-    repairShipParts: (...args) => {
-      const res = sim.repairShipParts(...args);
-      flushOutbox();
-      return [...res];
+    {
+      getReplayCheckpoints: () =>
+        isRecRep() ? replayRecorder.getSectorCheckpoints() : (replay?.getSectorCheckpoints?.() ?? []),
     },
-    getShipDamageState: () => state.shipDamage,
-    damageEnemyPart: (...args) => {
-      const res = sim.damageEnemyPart?.(...args) || [];
-      flushOutbox();
-      return [...res];
+    { stepDeterministicFrame: (t = 1, r = true, f = false) => getLoopRef().stepDeterministicFrame?.(t, r, f) },
+    {
+      renderCurrentFrame: () => getLoopRef().renderCurrentFrame?.(),
+      stopLoop: () => getLoopRef().stop?.(),
+      startLoop: () => getLoopRef().start?.(),
     },
-    shatterEnemy: (...args) => {
-      const res = Boolean(sim.shatterEnemy?.(...args));
-      flushOutbox();
-      return res;
+    {
+      getBenchmarkStages: () => BENCHMARK_STAGES,
+      getFsmState: () => state.fsm?.current || null,
+      getFsmHistory: () => sim.fsm?.getHistory?.() || [],
     },
-    stepPhysics: (dt) => {
-      restoreBossIngressVisuals(boss, canyonBoss, boaBoss);
-      sim.stepPhysics(dt);
-      flushOutbox();
+    {
+      getSessionState: () => state.session?.current || null,
+      getSessionHistory: () => sessionFsm?.getHistory?.() || [],
     },
-    loadReplay: (data, opts) => replay?.loadReplay?.(data, opts) ?? null,
-    loadReplayFromUrl: (url, opts) => replay?.loadReplayFromUrl?.(url, opts) ?? null,
-    playReplayCut: (url, opts) => replay?.playReplayCut?.(url, opts) ?? null,
-    seekReplayToTick: (tick, opts) => {
-      const recMode = replayRecorder?.getStatus?.().mode;
-      if (recMode === 'replay' || recMode === 'replay_done') return replayRecorder.seekToTick(tick, opts);
-      return replay?.seekToTick?.(tick, opts) ?? null;
+    {
+      getGpuProfile: () => postfx?.getGpuProfile?.() ?? null,
+      getEffectiveMsaa: () => postfx?.getEffectiveMsaa?.() ?? 0,
     },
-    seekReplayToSector: (lvl, opts) => {
-      const recMode = replayRecorder?.getStatus?.().mode;
-      if (recMode === 'replay' || recMode === 'replay_done') return replayRecorder.seekToSector(lvl, opts);
-      return replay?.seekToSector?.(lvl, opts) ?? null;
-    },
-    getReplayCheckpoints: () => {
-      const recMode = replayRecorder?.getStatus?.().mode;
-      if (recMode === 'replay' || recMode === 'replay_done') return replayRecorder.getSectorCheckpoints();
-      return replay?.getSectorCheckpoints?.() ?? [];
-    },
-    stopReplay: () => replay?.stopReplay?.(),
-    getReplayStatus: () => replay?.getStatus?.() ?? null,
-    replayRecorder,
-    replayCloud,
-    telemetry,
-    getVersionInfo: () => getVersionInfo?.() ?? null,
-    getBenchmarkReplayCuts: () => BENCHMARK_REPLAY_CUTS,
-    stepDeterministicFrame: (ticks = 1, shouldRender = true, forceStep = false) =>
-      getLoopRef().stepDeterministicFrame?.(ticks, shouldRender, forceStep),
-    renderCurrentFrame: () => getLoopRef().renderCurrentFrame?.(),
-    stopLoop: () => getLoopRef().stop?.(),
-    startLoop: () => getLoopRef().start?.(),
-    getBenchmarkStages: () => BENCHMARK_STAGES,
-    fsm: sim.fsm || null,
-    sessionFsm,
-    physicsEngine: sim.physicsEngine || null,
-    getFsmState: () => state.fsm?.current || null,
-    getFsmHistory: () => sim.fsm?.getHistory?.() || [],
-    getSessionState: () => state.session?.current || null,
-    getSessionHistory: () => sessionFsm?.getHistory?.() || [],
-    getGpuProfile: () => postfx?.getGpuProfile?.() ?? null,
-    getEffectiveMsaa: () => postfx?.getEffectiveMsaa?.() ?? 0,
-    resetToGpuOptimal: () => settingsStore?.applyGpuProfileDefaults?.(postfx?.getGpuProfile?.()) ?? false,
-    getDrawCalls: () => renderer.info.render.calls,
-    getMemoryInfo: () => ({
-      geometries: renderer.info.memory.geometries,
-      textures: renderer.info.memory.textures,
-      arena: arenas.getStats(),
-    }),
-  });
+    { resetToGpuOptimal: () => settingsStore?.applyGpuProfileDefaults?.(postfx?.getGpuProfile?.()) ?? false },
+    { getDrawCalls: () => renderer.info.render.calls },
+    {
+      getMemoryInfo: () => ({
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+        arena: arenas.getStats(),
+      }),
+    }
+  );
+
+  for (const k of NULL_PROPS) api[k] = c[k] ?? null;
+  for (const k of SET_FWDS) api[k] = (v) => c[k]?.(v);
+  for (const k of GET_NULL_FWDS) api[k] = () => c[k]?.() ?? null;
+  for (const k of GET_ZERO_FWDS) api[k] = () => c[k]?.() ?? 0;
+  for (const [k, target] of CTL_FWDS) api[k] = (...a) => ctl[target]?.(...a);
+  for (const [prop, getter] of LAZY_GETTERS)
+    Object.defineProperty(api, prop, {
+      enumerable: true,
+      get: () => (c[getter] ? c[getter]() : (c[prop] ?? null)),
+    });
+  Object.defineProperty(api, 'sound', { enumerable: true, get: () => (c.getSound ? c.getSound() : c.sound) });
+
+  return Object.freeze(api);
 }

@@ -341,17 +341,41 @@ export async function decompressReplayBinary(input, opts) {
   return decodeReplayBinary(await gunzipBytes(input, opts));
 }
 
-export function generateRunId(cryptoObj = globalThis.crypto) {
-  let hex = '';
-  if (typeof cryptoObj?.getRandomValues === 'function') {
-    const buf = new Uint8Array(8);
-    cryptoObj.getRandomValues(buf);
-    for (let i = 0; i < 8; i++) hex += buf[i].toString(16).padStart(2, '0');
-  } else {
-    while (hex.length < 16)
-      hex += Math.floor(Math.random() * 0xffffffff)
-        .toString(16)
-        .padStart(8, '0');
+export function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.byteLength; i += 8192) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.byteLength)));
   }
-  return `run_${Date.now().toString(36)}_${hex.slice(0, 16)}`.slice(0, 48);
+  return btoa(bin);
+}
+
+export function base64ToBytes(b64, maxBytes = IBR2_MAX_IMPORT_BYTES) {
+  if (typeof b64 !== 'string' || !b64.length || b64.length > Math.ceil((maxBytes * 4) / 3) + 16) return null;
+  try {
+    const bin = atob(b64);
+    if (bin.length > maxBytes) return null;
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function randomHex(byteLen, cryptoObj = globalThis.crypto) {
+  if (typeof cryptoObj?.getRandomValues === 'function') {
+    const buf = new Uint8Array(byteLen);
+    cryptoObj.getRandomValues(buf);
+    return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let out = '';
+  while (out.length < byteLen * 2)
+    out += Math.floor(Math.random() * 0xffffffff)
+      .toString(16)
+      .padStart(8, '0');
+  return out.slice(0, byteLen * 2);
+}
+
+export function generateRunId(cryptoObj = globalThis.crypto) {
+  return `run_${Date.now().toString(36)}_${randomHex(8, cryptoObj)}`.slice(0, 48);
 }

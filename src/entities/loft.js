@@ -1,134 +1,39 @@
 import * as THREE from 'three';
 import { lerp } from '../core/math.js';
 
+const numOrUndef = (t) => (t === '_' || t === undefined ? undefined : Number(t));
+const normStation = (s) =>
+  Array.isArray(s)
+    ? { z: s[0], hw: s[1], topY: s[2], chineY: s[3], botY: s[4], deckFrac: s[5], keelFrac: s[6] }
+    : s;
+const parseStations = (raw) =>
+  typeof raw === 'string'
+    ? raw
+        .split(';')
+        .map((r) => r.trim())
+        .filter(Boolean)
+        .map((r) => normStation(r.split(/\s+/).map(numOrUndef)))
+    : raw.map(normStation);
+
 function buildStationRing(s) {
   const df = s.deckFrac ?? 0.34;
   const kf = s.keelFrac ?? 0.42;
+  const tm = lerp(s.topY, s.chineY, 0.28);
+  const bm = lerp(s.botY, s.chineY, 0.28);
+  const { z, hw, topY, chineY, botY } = s;
   return [
-    [0, s.topY, s.z],
-    [s.hw * df, lerp(s.topY, s.chineY, 0.28), s.z],
-    [s.hw, s.chineY, s.z],
-    [s.hw * kf, lerp(s.botY, s.chineY, 0.28), s.z],
-    [0, s.botY, s.z],
-    [-s.hw * kf, lerp(s.botY, s.chineY, 0.28), s.z],
-    [-s.hw, s.chineY, s.z],
-    [-s.hw * df, lerp(s.topY, s.chineY, 0.28), s.z],
+    [0, topY, z],
+    [hw * df, tm, z],
+    [hw, chineY, z],
+    [hw * kf, bm, z],
+    [0, botY, z],
+    [-hw * kf, bm, z],
+    [-hw, chineY, z],
+    [-hw * df, tm, z],
   ];
 }
 
-function appendCreasedHull(stations, rings, { uScale, vScale, closedEnds }, pos, uvs, indices) {
-  const ringCount = stations.length;
-  const ptsPerRing = 8;
-  const zMin = stations[0].z;
-  const zSpan = Math.max(0.001, stations[ringCount - 1].z - zMin);
-  let vOffset = 0;
-
-  const pushTri = (a, b, c, ua, va, ub, vb, uc, vc) => {
-    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-    uvs.push(ua, va, ub, vb, uc, vc);
-    indices.push(vOffset, vOffset + 1, vOffset + 2);
-    vOffset += 3;
-  };
-
-  for (let r = 0; r < ringCount - 1; r++) {
-    const r0 = rings[r];
-    const r1 = rings[r + 1];
-    const v0 = ((stations[r].z - zMin) / zSpan) * vScale;
-    const v1 = ((stations[r + 1].z - zMin) / zSpan) * vScale;
-    for (let j = 0; j < ptsPerRing; j++) {
-      const jn = (j + 1) % ptsPerRing;
-      const u0 = (j / ptsPerRing) * uScale;
-      const u1 = ((j + 1) / ptsPerRing) * uScale;
-      pushTri(r0[j], r1[j], r1[jn], u0, v0, u0, v1, u1, v1);
-      pushTri(r0[j], r1[jn], r0[jn], u0, v0, u1, v1, u1, v0);
-    }
-  }
-
-  if (!closedEnds) return;
-  const front = rings[0];
-  const fs = stations[0];
-  const fcy = (fs.topY + fs.botY) * 0.5;
-  const fc = [0, fcy, fs.z];
-  const fSpan = Math.max(0.001, Math.max(fs.hw * 2, fs.topY - fs.botY));
-  const back = rings[ringCount - 1];
-  const bs = stations[ringCount - 1];
-  const bcy = (bs.topY + bs.botY) * 0.5;
-  const bc = [0, bcy, bs.z];
-  const bSpan = Math.max(0.001, Math.max(bs.hw * 2, bs.topY - bs.botY));
-  for (let j = 0; j < ptsPerRing; j++) {
-    const jn = (j + 1) % ptsPerRing;
-    const f0 = front[j];
-    const f1 = front[jn];
-    pushTri(
-      fc,
-      f0,
-      f1,
-      0.5,
-      0.5,
-      0.5 + (f0[0] / fSpan) * uScale,
-      0.5 + ((f0[1] - fcy) / fSpan) * vScale,
-      0.5 + (f1[0] / fSpan) * uScale,
-      0.5 + ((f1[1] - fcy) / fSpan) * vScale
-    );
-    const b0 = back[jn];
-    const b1 = back[j];
-    pushTri(
-      bc,
-      b0,
-      b1,
-      0.5,
-      0.5,
-      0.5 + (b0[0] / bSpan) * uScale,
-      0.5 + ((b0[1] - bcy) / bSpan) * vScale,
-      0.5 + (b1[0] / bSpan) * uScale,
-      0.5 + ((b1[1] - bcy) / bSpan) * vScale
-    );
-  }
-}
-
-function appendSmoothHull(stations, rings, { uScale, vScale }, pos, uvs, indices) {
-  const ringCount = stations.length;
-  const ptsPerRing = 8;
-  const zMin = stations[0].z;
-  const zSpan = Math.max(0.001, stations[ringCount - 1].z - zMin);
-
-  for (let r = 0; r < ringCount; r++) {
-    const v = ((stations[r].z - zMin) / zSpan) * vScale;
-    for (let j = 0; j <= ptsPerRing; j++) {
-      const pt = rings[r][j % ptsPerRing];
-      pos.push(pt[0], pt[1], pt[2]);
-      uvs.push((j / ptsPerRing) * uScale, v);
-    }
-  }
-  const stride = ptsPerRing + 1;
-  for (let r = 0; r < ringCount - 1; r++) {
-    for (let j = 0; j < ptsPerRing; j++) {
-      const a = r * stride + j;
-      const b = (r + 1) * stride + j;
-      const c = (r + 1) * stride + j + 1;
-      const d = r * stride + j + 1;
-      indices.push(a, b, c, a, c, d);
-    }
-  }
-}
-
-/**
- * Skins longitudinal aerospace stations into a crisp multi-chine BufferGeometry.
- * Station format: { z, hw, topY, chineY, botY, deckFrac?, keelFrac? }
- */
-export function buildLoftedHull(stations, options = {}) {
-  const { creased = true, uScale = 1, vScale = 1, closedEnds = true } = options;
-  const rings = stations.map(buildStationRing);
-  const pos = [];
-  const uvs = [];
-  const indices = [];
-
-  if (creased) {
-    appendCreasedHull(stations, rings, { uScale, vScale, closedEnds }, pos, uvs, indices);
-  } else {
-    appendSmoothHull(stations, rings, { uScale, vScale }, pos, uvs, indices);
-  }
-
+export function makeIndexedGeo(pos, uvs, indices) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
@@ -137,119 +42,132 @@ export function buildLoftedHull(stations, options = {}) {
   return geo;
 }
 
-function projectTriMetricUv(pos, uv, i0, i1, i2, invTile, offset) {
-  const x0 = pos.getX(i0),
-    y0 = pos.getY(i0),
-    z0 = pos.getZ(i0);
-  const e1x = pos.getX(i1) - x0,
-    e1y = pos.getY(i1) - y0,
-    e1z = pos.getZ(i1) - z0;
-  const e2x = pos.getX(i2) - x0,
-    e2y = pos.getY(i2) - y0,
-    e2z = pos.getZ(i2) - z0;
-  const ax = Math.abs(e1y * e2z - e1z * e2y);
-  const ay = Math.abs(e1z * e2x - e1x * e2z);
-  const az = Math.abs(e1x * e2y - e1y * e2x);
-
-  const verts = [i0, i1, i2];
-  for (let k = 0; k < 3; k++) {
-    const vi = verts[k];
-    const vx = pos.getX(vi);
-    const vy = pos.getY(vi);
-    const vz = pos.getZ(vi);
-    if (ay >= ax && ay >= az) {
-      uv.setXY(vi, vx * invTile + offset, vz * invTile + offset);
-    } else if (az >= ax) {
-      uv.setXY(vi, vx * invTile + offset, vy * invTile + offset);
-    } else {
-      uv.setXY(vi, vz * invTile + offset, vy * invTile + offset);
+function appendCreasedHull(st, rings, { uScale, vScale, closedEnds }, pos, uvs, indices) {
+  const [rc, n, zMin] = [st.length, 8, st[0].z];
+  const zSpan = Math.max(0.001, st[rc - 1].z - zMin);
+  let vOff = 0;
+  const tri = (a, b, c, ua, va, ub, vb, uc, vc) => {
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    uvs.push(ua, va, ub, vb, uc, vc);
+    indices.push(vOff, vOff + 1, vOff + 2);
+    vOff += 3;
+  };
+  for (let r = 0; r < rc - 1; r++) {
+    const [r0, r1] = [rings[r], rings[r + 1]];
+    const [v0, v1] = [((st[r].z - zMin) / zSpan) * vScale, ((st[r + 1].z - zMin) / zSpan) * vScale];
+    for (let j = 0; j < n; j++) {
+      const [jn, u0, u1] = [(j + 1) % n, (j / n) * uScale, ((j + 1) / n) * uScale];
+      tri(r0[j], r1[j], r1[jn], u0, v0, u0, v1, u1, v1);
+      tri(r0[j], r1[jn], r0[jn], u0, v0, u1, v1, u1, v0);
     }
   }
+  if (!closedEnds) return;
+  const cap = (ring, s, flip) => {
+    const [cy, sp] = [(s.topY + s.botY) * 0.5, Math.max(0.001, Math.max(s.hw * 2, s.topY - s.botY))];
+    const uOf = (p) => 0.5 + (p[0] / sp) * uScale;
+    const vOf = (p) => 0.5 + ((p[1] - cy) / sp) * vScale;
+    for (let j = 0; j < n; j++) {
+      const [p0, p1] = flip ? [ring[(j + 1) % n], ring[j]] : [ring[j], ring[(j + 1) % n]];
+      tri([0, cy, s.z], p0, p1, 0.5, 0.5, uOf(p0), vOf(p0), uOf(p1), vOf(p1));
+    }
+  };
+  cap(rings[0], st[0], false);
+  cap(rings[rc - 1], st[rc - 1], true);
 }
 
-/**
- * Re-projects per-triangle UVs onto world-metric box planes (`1.0 UV = tileMeters`)
- * so wide/anisotropic architectural hulls keep isotropic 1:1 texel density and
- * non-degenerate tangent frames for ORMH AO & Steep Relief mapping.
- */
-export function applyMetricBoxUvs(geo, tileMeters = 8.0, offset = 0.04) {
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  const idx = geo.index;
-  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
-  const invTile = 1 / Math.max(0.001, tileMeters);
+function appendSmoothHull(st, rings, { uScale, vScale }, pos, uvs, indices) {
+  const [rc, n, zMin] = [st.length, 8, st[0].z];
+  const zSpan = Math.max(0.001, st[rc - 1].z - zMin);
+  for (let r = 0; r < rc; r++) {
+    const v = ((st[r].z - zMin) / zSpan) * vScale;
+    for (let j = 0; j <= n; j++) {
+      pos.push(...rings[r][j % n]);
+      uvs.push((j / n) * uScale, v);
+    }
+  }
+  for (let r = 0; r < rc - 1; r++)
+    for (let j = 0; j < n; j++) {
+      const a = r * (n + 1) + j;
+      indices.push(a, a + n + 1, a + n + 2, a, a + n + 2, a + 1);
+    }
+}
 
+/** Skins longitudinal aerospace stations (objects, tuples, or `;`-delimited spec string) into a BufferGeometry. */
+export function buildLoftedHull(rawStations, options = {}) {
+  const { creased = true, uScale = 1, vScale = 1, closedEnds = true } = options;
+  const stations = parseStations(rawStations);
+  const [rings, pos, uvs, indices] = [stations.map(buildStationRing), [], [], []];
+  if (creased) appendCreasedHull(stations, rings, { uScale, vScale, closedEnds }, pos, uvs, indices);
+  else appendSmoothHull(stations, rings, { uScale, vScale }, pos, uvs, indices);
+  return makeIndexedGeo(pos, uvs, indices);
+}
+
+/** Re-projects per-triangle UVs onto world-metric box planes (`1.0 UV = tileMeters`). */
+export function applyMetricBoxUvs(geo, tileMeters = 8, offset = 0.04) {
+  const { position: pos, uv } = geo.attributes;
+  const idx = geo.index;
+  const [triCount, invTile] = [Math.floor((idx ? idx.count : pos.count) / 3), 1 / Math.max(0.001, tileMeters)];
   for (let t = 0; t < triCount; t++) {
-    const i0 = idx ? idx.getX(t * 3) : t * 3;
-    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-    projectTriMetricUv(pos, uv, i0, i1, i2, invTile, offset);
+    const b = t * 3;
+    const [i0, i1, i2] = idx ? [idx.getX(b), idx.getX(b + 1), idx.getX(b + 2)] : [b, b + 1, b + 2];
+    const [x0, y0, z0] = [pos.getX(i0), pos.getY(i0), pos.getZ(i0)];
+    const [e1x, e1y, e1z] = [pos.getX(i1) - x0, pos.getY(i1) - y0, pos.getZ(i1) - z0];
+    const [e2x, e2y, e2z] = [pos.getX(i2) - x0, pos.getY(i2) - y0, pos.getZ(i2) - z0];
+    const ax = Math.abs(e1y * e2z - e1z * e2y);
+    const ay = Math.abs(e1z * e2x - e1x * e2z);
+    const az = Math.abs(e1x * e2y - e1y * e2x);
+    for (const vi of [i0, i1, i2]) {
+      const [vx, vy, vz] = [pos.getX(vi), pos.getY(vi), pos.getZ(vi)];
+      if (ay >= ax && ay >= az) uv.setXY(vi, vx * invTile + offset, vz * invTile + offset);
+      else if (az >= ax) uv.setXY(vi, vx * invTile + offset, vy * invTile + offset);
+      else uv.setXY(vi, vz * invTile + offset, vy * invTile + offset);
+    }
   }
   uv.needsUpdate = true;
   return geo;
 }
 
-/**
- * Builds a swept, tapered airfoil wing blade between two 3D airfoil chords.
- */
+/** Builds a swept, tapered airfoil wing blade between two 3D airfoil chords. */
 export function buildSweptAirfoil(rootPos, rootChord, rootThick, tipPos, tipChord, tipThick) {
-  const profile = (origin, chord, thick) => {
-    const [x, y, z] = origin;
-    return [
-      [x, y, z],
-      [x, y + thick * 0.52, z + chord * 0.28],
-      [x, y + thick * 0.18, z + chord * 0.72],
-      [x, y, z + chord],
-      [x, y - thick * 0.14, z + chord * 0.72],
-      [x, y - thick * 0.42, z + chord * 0.28],
-    ];
-  };
-  const r0 = profile(rootPos, rootChord, rootThick);
-  const r1 = profile(tipPos, tipChord, tipThick);
-  const mirrorSign = tipPos[0] >= rootPos[0] ? 1 : -1;
-
-  const pos = [];
-  const uvs = [];
-  const indices = [];
+  const prof = ([x, y, z], c, t) => [
+    [x, y, z],
+    [x, y + t * 0.52, z + c * 0.28],
+    [x, y + t * 0.18, z + c * 0.72],
+    [x, y, z + c],
+    [x, y - t * 0.14, z + c * 0.72],
+    [x, y - t * 0.42, z + c * 0.28],
+  ];
+  const r0 = prof(rootPos, rootChord, rootThick);
+  const r1 = prof(tipPos, tipChord, tipThick);
+  const [flip, pos, uvs, idx] = [tipPos[0] < rootPos[0], [], [], []];
   let vOff = 0;
-  const addTri = (a, b, c, ua, va, ub, vb, uc, vc) => {
-    const second = mirrorSign < 0 ? c : b;
-    const third = mirrorSign < 0 ? b : c;
-    const uSecond = mirrorSign < 0 ? uc : ub;
-    const vSecond = mirrorSign < 0 ? vc : vb;
-    const uThird = mirrorSign < 0 ? ub : uc;
-    const vThird = mirrorSign < 0 ? vb : vc;
-    pos.push(a[0], a[1], a[2], second[0], second[1], second[2], third[0], third[1], third[2]);
-    uvs.push(ua, va, uSecond, vSecond, uThird, vThird);
-    indices.push(vOff, vOff + 1, vOff + 2);
+  const tri = (a, b, c, ua, va, ub, vb, uc, vc) => {
+    const [p1, p2] = flip ? [c, b] : [b, c];
+    pos.push(...a, ...p1, ...p2);
+    uvs.push(ua, va, flip ? uc : ub, flip ? vc : vb, flip ? ub : uc, flip ? vb : vc);
+    idx.push(vOff, vOff + 1, vOff + 2);
     vOff += 3;
   };
-
-  const n = 6;
   const rc = [rootPos[0], rootPos[1], rootPos[2] + rootChord * 0.45];
   const tc = [tipPos[0], tipPos[1], tipPos[2] + tipChord * 0.45];
-  for (let i = 0; i < n; i++) {
-    const inx = (i + 1) % n;
-    addTri(r0[i], r0[inx], r1[inx], 0, i / n, 0, (i + 1) / n, 1, (i + 1) / n);
-    addTri(r0[i], r1[inx], r1[i], 0, i / n, 1, (i + 1) / n, 1, i / n);
-    addTri(rc, r0[inx], r0[i], 0, 0.5, 0, (i + 1) / n, 0, i / n);
-    addTri(tc, r1[i], r1[inx], 1, 0.5, 1, i / n, 1, (i + 1) / n);
+  for (let i = 0; i < 6; i++) {
+    const inx = (i + 1) % 6;
+    tri(r0[i], r0[inx], r1[inx], 0, i / 6, 0, (i + 1) / 6, 1, (i + 1) / 6);
+    tri(r0[i], r1[inx], r1[i], 0, i / 6, 1, (i + 1) / 6, 1, i / 6);
+    tri(rc, r0[inx], r0[i], 0, 0.5, 0, (i + 1) / 6, 0, i / 6);
+    tri(tc, r1[i], r1[inx], 1, 0.5, 1, i / 6, 1, (i + 1) / 6);
   }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+  return makeIndexedGeo(pos, uvs, idx);
 }
+
+export const symFoil = (x0, y0, z0, rc, rt, x1, y1, z1, tc, tt) => [
+  buildSweptAirfoil([-x0, y0, z0], rc, rt, [-x1, y1, z1], tc, tt),
+  buildSweptAirfoil([x0, y0, z0], rc, rt, [x1, y1, z1], tc, tt),
+];
 
 function cloneAndTransformGeo(src, posOrMat, rot) {
   const g = src.index ? src.toNonIndexed() : src.clone();
-  if (posOrMat && posOrMat.isMatrix4) {
-    g.applyMatrix4(posOrMat);
-    return g;
-  }
+  if (posOrMat?.isMatrix4) return g.applyMatrix4(posOrMat);
   if (rot) {
     if (rot[0]) g.rotateX(rot[0]);
     if (rot[1]) g.rotateY(rot[1]);
@@ -259,27 +177,16 @@ function cloneAndTransformGeo(src, posOrMat, rot) {
   return g;
 }
 
-/**
- * Merges static [geometry, posOrMatrix4, rot, partId?] parts into one BufferGeometry.
- * When `withPartId` is true (or any entry carries a numeric `partId`), emits vertex attribute `aPartId`.
- */
+/** Merges static [geometry, posOrMatrix4, rot, partId?] parts into one BufferGeometry. */
 export function mergeStaticGeometry(parts, options = {}) {
   const emitPartId = Boolean(options.withPartId || parts.some((p) => p[3] !== undefined));
-  const geos = parts.map(([src, posOrMat, rot, partId = 0]) => ({
-    g: cloneAndTransformGeo(src, posOrMat, rot),
-    partId,
-  }));
-  let totalVerts = 0;
-  let hasAo = false;
-  for (const { g } of geos) {
-    totalVerts += g.attributes.position.count;
-    if (g.attributes.aAoOcc) hasAo = true;
-  }
-  const posArr = new Float32Array(totalVerts * 3);
-  const normArr = new Float32Array(totalVerts * 3);
-  const uvArr = new Float32Array(totalVerts * 2);
-  const partIdArr = emitPartId ? new Float32Array(totalVerts) : null;
-  const aoOccArr = hasAo ? new Uint8Array(totalVerts) : null;
+  const geos = parts.map(([s, p, r, partId = 0]) => ({ g: cloneAndTransformGeo(s, p, r), partId }));
+  const tv = geos.reduce((s, { g }) => s + g.attributes.position.count, 0);
+  const posArr = new Float32Array(tv * 3);
+  const normArr = new Float32Array(tv * 3);
+  const uvArr = new Float32Array(tv * 2);
+  const partIdArr = emitPartId ? new Float32Array(tv) : null;
+  const aoOccArr = geos.some(({ g }) => g.attributes.aAoOcc) ? new Uint8Array(tv) : null;
   let off = 0;
   for (const { g, partId } of geos) {
     const cnt = g.attributes.position.count;
@@ -300,26 +207,14 @@ export function mergeStaticGeometry(parts, options = {}) {
   return merged;
 }
 
-/**
- * Merges static [geometry, hexColor, pos?, rot?] parts into a single vertex-colored BufferGeometry.
- */
+/** Merges static [geometry, hexColor, pos?, rot?] parts into a single vertex-colored BufferGeometry. */
 export function mergeColoredGeometry(parts) {
   const color = new THREE.Color();
-  const geos = parts.map(([src, hex, pos, rot]) => {
-    const g = src.index ? src.toNonIndexed() : src.clone();
-    if (rot) {
-      if (rot[0]) g.rotateX(rot[0]);
-      if (rot[1]) g.rotateY(rot[1]);
-      if (rot[2]) g.rotateZ(rot[2]);
-    }
-    if (pos) g.translate(pos[0] || 0, pos[1] || 0, pos[2] || 0);
-    return { g, hex };
-  });
-  let totalVerts = 0;
-  for (const { g } of geos) totalVerts += g.attributes.position.count;
-  const posArr = new Float32Array(totalVerts * 3);
-  const normArr = new Float32Array(totalVerts * 3);
-  const colArr = new Float32Array(totalVerts * 3);
+  const geos = parts.map(([src, hex, pos, rot]) => ({ g: cloneAndTransformGeo(src, pos, rot), hex }));
+  const tv = geos.reduce((s, { g }) => s + g.attributes.position.count, 0);
+  const posArr = new Float32Array(tv * 3);
+  const normArr = new Float32Array(tv * 3);
+  const colArr = new Float32Array(tv * 3);
   let off = 0;
   for (const { g, hex } of geos) {
     const cnt = g.attributes.position.count;
@@ -328,9 +223,7 @@ export function mergeColoredGeometry(parts) {
     color.setHex(hex);
     for (let i = 0; i < cnt; i++) {
       const k = (off + i) * 3;
-      colArr[k] = color.r;
-      colArr[k + 1] = color.g;
-      colArr[k + 2] = color.b;
+      [colArr[k], colArr[k + 1], colArr[k + 2]] = [color.r, color.g, color.b];
     }
     off += cnt;
     g.dispose();
@@ -342,23 +235,112 @@ export function mergeColoredGeometry(parts) {
   return merged;
 }
 
-/**
- * Merges static [geometry, posOrMatrix4, rot, partId?] parts sharing a material into one draw call.
- */
-export function mergeStaticParts(parts, material, options) {
-  return new THREE.Mesh(mergeStaticGeometry(parts, options), material);
-}
-
-/**
- * Freezes local matrices of all non-animated child meshes to skip per-frame Matrix4 compose().
- */
-export function freezeStaticMatrices(root, animatedObjects = []) {
-  const skip = new Set(animatedObjects);
-  for (const child of root.children) {
-    if (!skip.has(child)) {
-      child.matrixAutoUpdate = false;
-      child.updateMatrix();
-    }
-  }
+export const box = (...a) => new THREE.BoxGeometry(...a);
+export const cyl = (...a) => new THREE.CylinderGeometry(...a);
+export const ico = (...a) => new THREE.IcosahedronGeometry(...a);
+export const oct = (...a) => new THREE.OctahedronGeometry(...a);
+export const tor = (...a) => new THREE.TorusGeometry(...a);
+export const sph = (...a) => new THREE.SphereGeometry(...a);
+export const cone = (...a) => new THREE.ConeGeometry(...a);
+export const mergeStaticParts = (parts, material, options) =>
+  new THREE.Mesh(mergeStaticGeometry(parts, options), material);
+export const freezeOne = (obj) => ((obj.matrixAutoUpdate = false), obj.updateMatrix(), obj);
+export const freezeStaticMatrices = (root, animated = []) => {
+  const skip = new Set(animated);
+  for (const ch of root.children) if (!skip.has(ch)) freezeOne(ch);
   return root;
+};
+export function addPart(parent, geo, mat, pos, rot, scale) {
+  const m = new THREE.Mesh(geo, mat);
+  if (pos) m.position.set(...pos);
+  if (rot) m.rotation.set(...rot);
+  if (scale) m.scale.set(...scale);
+  if (parent) parent.add(m);
+  return m;
+}
+export function addGroup(parent, pos, rot) {
+  const g = new THREE.Group();
+  if (pos) g.position.set(...pos);
+  if (rot) g.rotation.set(...rot);
+  if (parent) parent.add(g);
+  return g;
+}
+export const addMerged = (parent, parts, mat, opts) => {
+  const m = mergeStaticParts(parts, mat, opts);
+  parent.add(m);
+  return m;
+};
+export const addM = (parent, mat, ...parts) => addMerged(parent, parts, mat);
+export const sym2 = (geo, [x, y, z], rot, pid) =>
+  [-1, 1].map((s) => (pid === undefined ? [geo, [s * x, y, z], rot] : [geo, [s * x, y, z], rot, pid]));
+export const U = (value) => ({ value });
+export const mkUniforms = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, { value: v }]));
+export const mkAdditiveMat = (color, opacity, extra) =>
+  new THREE.MeshBasicMaterial({
+    color: Array.isArray(color) ? new THREE.Color(...color) : color,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    ...extra,
+  });
+export const mkShaderMat = (vertexShader, fragmentShader, uniforms, cacheKey, extra) =>
+  Object.assign(new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, ...extra }), {
+    customProgramCacheKey: () => cacheKey,
+  });
+export const disposeAll = (...geos) => geos.forEach((g) => g.dispose());
+export function perturbGeo(geo, fn) {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) fn(pos, i, pos.getX(i), pos.getY(i), pos.getZ(i));
+  geo.computeVertexNormals();
+  return geo;
+}
+export const makeScenerySlot = (mesh, kind) => ({
+  mesh,
+  prevPos: mesh.position.clone(),
+  currPos: mesh.position.clone(),
+  kind,
+  flybyDone: false,
+  inScreen: false,
+});
+export function pushInstancedSlot(list, batch, x, y, z, kind, sc, rotY, userData, visible = false) {
+  const proxy = Object.assign(new THREE.Object3D(), { visible, userData });
+  proxy.position.set(x, y, z);
+  proxy.scale.setScalar(sc);
+  proxy.rotation.y = rotY;
+  const item = makeScenerySlot(proxy, kind);
+  list.push(item);
+  batch.slots.push(item);
+  return item;
+}
+export const attachLodApi = (list, lodSys) =>
+  Object.assign(list, {
+    instancedMeshes: lodSys.instancedMeshes,
+    shadowBatches: lodSys.batches,
+    syncInstances: lodSys.sync,
+    getLodStats: lodSys.getLodStats,
+  });
+
+export function buildBossBeam(root, s) {
+  const [rx, pivot, beamGroup, half] = [[Math.PI / 2, 0, 0], addGroup(root), addGroup(root), s.len * 0.5];
+  pivot.visible = beamGroup.visible = false;
+  freezeOne(
+    addPart(pivot, cyl(s.telR, s.telR, 120, 8, 1, true), mkAdditiveMat(s.telCol, s.telOp), [0, 0, 60], rx)
+  );
+  addPart(
+    beamGroup,
+    cyl(s.coreR, s.coreR, s.len, s.coreSegs, 1, false),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(...s.coreCol) }),
+    [0, 0, half],
+    rx
+  );
+  addPart(
+    beamGroup,
+    cyl(s.haloR, s.haloR, s.len, s.haloSegs, 1, true),
+    mkAdditiveMat(s.haloCol, s.haloOp, s.haloExtra),
+    [0, 0, half],
+    rx
+  );
+  freezeStaticMatrices(beamGroup);
+  return { pivot, beamGroup };
 }

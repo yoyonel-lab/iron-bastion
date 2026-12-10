@@ -4,77 +4,17 @@ export const PYRO_MAX_SPARKS = 192;
 export const PYRO_MAX_TRAIL_PUFFS = 160;
 export const PYRO_MAX_FLAMES = 64;
 
-function nextCosmeticRand(sys) {
-  let s = (sys.cosmeticSeed + 0x6d2b79f5) | 0;
+function rnd(sys) {
+  const s = (sys.cosmeticSeed + 0x6d2b79f5) | 0;
   sys.cosmeticSeed = s;
   let t = Math.imul(s ^ (s >>> 15), 1 | s);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
-function makeSparkSlot() {
-  return {
-    active: false,
-    x: 0,
-    y: 0,
-    z: 0,
-    vx: 0,
-    vy: 0,
-    vz: 0,
-    age: 0,
-    life: 0.5,
-    length: 0.6,
-    width: 0.14,
-    tempType: 0,
-  };
-}
+const mkPool = (n, keys, defaults) =>
+  Array.from({ length: n }, () => Object.assign(Object.fromEntries(keys.split(' ').map((k) => [k, 0])), defaults));
 
-function makeTrailPuffSlot() {
-  return {
-    active: false,
-    x: 0,
-    y: 0,
-    z: 0,
-    vx: 0,
-    vy: 0,
-    vz: 0,
-    age: 0,
-    life: 1.0,
-    size: 1.0,
-    growRate: 1.5,
-    rot: 0,
-    rotSpeed: 0.4,
-    heat: 0.25,
-    alphaMul: 0.62,
-    erosionScale: 0.9,
-    scrollMul: 0.24,
-    seed: 0,
-  };
-}
-
-function makeFlameSlot() {
-  return {
-    x: 0,
-    y: 0,
-    z: 0,
-    width: 1.0,
-    height: 2.5,
-    phase: 0,
-    intensity: 1.0,
-    tiltX: 0,
-    tiltZ: 0,
-    heatTint: 1.0,
-    alphaMul: 0.92,
-  };
-}
-
-/**
- * Zero-GC continuous pyrotechnics state (Lot Pyro-2):
- * - Ring-buffered velocity-stretched sparks (hot embers + cold steel ricochets)
- * - Ring-buffered continuous PBR smoke trails (Oil Rigs, agony enemies, debris, damaged wings, destroyed boss gens)
- * - Per-frame procedural multi-tongue flames (torches, fires, broken seams)
- * Uses a strictly cosmetic PRNG so deterministic `.ibr2` replay `vfxRngState` stays 100% bit-for-bit untouched.
- */
 export function createPyroContinuousState({
   maxSparks = PYRO_MAX_SPARKS,
   maxTrailPuffs = PYRO_MAX_TRAIL_PUFFS,
@@ -91,67 +31,85 @@ export function createPyroContinuousState({
     activeSparkCount: 0,
     activeTrailCount: 0,
     flameCount: 0,
-    sparks: Array.from({ length: maxSparks }, makeSparkSlot),
-    trails: Array.from({ length: maxTrailPuffs }, makeTrailPuffSlot),
-    flames: Array.from({ length: maxFlames }, makeFlameSlot),
+    sparks: mkPool(maxSparks, 'x y z vx vy vz age tempType', {
+      active: false,
+      life: 0.5,
+      length: 0.6,
+      width: 0.14,
+    }),
+    trails: mkPool(maxTrailPuffs, 'x y z vx vy vz age rot seed', {
+      active: false,
+      life: 1,
+      size: 1,
+      growRate: 1.5,
+      rotSpeed: 0.4,
+      heat: 0.25,
+      alphaMul: 0.62,
+      erosionScale: 0.9,
+      scrollMul: 0.24,
+    }),
+    flames: mkPool(maxFlames, 'x y z phase tiltX tiltZ', {
+      width: 1,
+      height: 2.5,
+      intensity: 1,
+      heatTint: 1,
+      alphaMul: 0.92,
+    }),
   };
 }
 
-/** Clears all active Lot Pyro-2 particles and resets cosmetic seed cleanly (mission restart / replay seek). */
 export function resetPyroContinuousState(sys) {
   if (!sys) return;
   sys.cosmeticSeed = 0x1a2b3c4d;
-  sys.simClock = 0;
-  sys.sparkCursor = 0;
-  sys.trailCursor = 0;
-  sys.activeSparkCount = 0;
-  sys.activeTrailCount = 0;
-  sys.flameCount = 0;
+  sys.simClock =
+    sys.sparkCursor =
+    sys.trailCursor =
+    sys.activeSparkCount =
+    sys.activeTrailCount =
+    sys.flameCount =
+      0;
   for (let i = 0; i < sys.maxSparks; i++) sys.sparks[i].active = false;
   for (let i = 0; i < sys.maxTrailPuffs; i++) sys.trails[i].active = false;
 }
 
-function writeSparkVelocity(s, sys, speed, spread, upward, inheritVel) {
-  const theta = nextCosmeticRand(sys) * Math.PI * 2;
-  const u = nextCosmeticRand(sys) * 2 - 1;
-  const sinPhi = Math.sqrt(Math.max(0, 1 - u * u));
-  const mag = speed * (0.45 + nextCosmeticRand(sys) * 0.85);
-  s.vx = Math.cos(theta) * sinPhi * mag * spread + (inheritVel?.x || 0) * 0.4;
-  s.vy = u * mag * spread + upward * (0.5 + nextCosmeticRand(sys) * 0.8) + (inheritVel?.y || 0) * 0.4;
-  s.vz = Math.sin(theta) * sinPhi * mag * spread + (inheritVel?.z || 0) * 0.4;
-}
-
-/** Emits a zero-GC burst of velocity-stretched sparks (hot embers or cold steel ricochets). */
 export function emitSparkBurst(sys, pos, count, opts = {}, budget = null) {
   if (!sys || !pos || count <= 0) return;
   const cap = Math.min(sys.maxSparks, budget?.maxSparks ?? sys.maxSparks);
-  const scaledCount = Math.max(1, Math.round(count * (budget?.sparkBurstMul ?? 1.0)));
-  const speed = opts.speed ?? 22;
-  const spread = opts.spread ?? 1.0;
-  const upward = opts.upward ?? 6.5;
-  const baseLife = opts.life ?? 0.55;
-  const baseLen = opts.length ?? 0.72;
-  const baseWid = opts.width ?? 0.12;
+  const n = Math.max(1, Math.round(count * (budget?.sparkBurstMul ?? 1.0)));
+  const {
+    speed = 22,
+    spread = 1,
+    upward = 6.5,
+    life = 0.55,
+    length = 0.72,
+    width = 0.12,
+    jitter = 0.4,
+    inheritVel,
+  } = opts;
   const tempType = opts.hot === false ? 1.0 : 0.0;
-
-  for (let i = 0; i < scaledCount; i++) {
+  for (let i = 0; i < n; i++) {
     const idx = sys.sparkCursor % cap;
     sys.sparkCursor = (idx + 1) % cap;
     const s = sys.sparks[idx];
+    const th = rnd(sys) * Math.PI * 2;
+    const u = rnd(sys) * 2 - 1;
+    const sp = Math.sqrt(Math.max(0, 1 - u * u));
+    const mag = speed * (0.45 + rnd(sys) * 0.85);
     s.active = true;
-    s.x = pos.x + (nextCosmeticRand(sys) - 0.5) * (opts.jitter ?? 0.4);
-    s.y = pos.y + (nextCosmeticRand(sys) - 0.5) * (opts.jitter ?? 0.4);
-    s.z = pos.z + (nextCosmeticRand(sys) - 0.5) * (opts.jitter ?? 0.4);
-    writeSparkVelocity(s, sys, speed, spread, upward, opts.inheritVel);
+    s.x = pos.x + (rnd(sys) - 0.5) * jitter;
+    s.y = pos.y + (rnd(sys) - 0.5) * jitter;
+    s.z = pos.z + (rnd(sys) - 0.5) * jitter;
+    s.vx = Math.cos(th) * sp * mag * spread + (inheritVel?.x || 0) * 0.4;
+    s.vy = u * mag * spread + upward * (0.5 + rnd(sys) * 0.8) + (inheritVel?.y || 0) * 0.4;
+    s.vz = Math.sin(th) * sp * mag * spread + (inheritVel?.z || 0) * 0.4;
     s.age = 0;
-    s.life = baseLife * (0.65 + nextCosmeticRand(sys) * 0.7);
-    s.length = baseLen * (0.7 + nextCosmeticRand(sys) * 0.65);
-    s.width = baseWid * (0.8 + nextCosmeticRand(sys) * 0.45);
+    s.life = life * (0.65 + rnd(sys) * 0.7);
+    s.length = length * (0.7 + rnd(sys) * 0.65);
+    s.width = width * (0.8 + rnd(sys) * 0.45);
     s.tempType = tempType;
   }
 }
 
-/** Emits one zero-GC continuous PBR smoke/ember puff into the ring buffer. */
 export function emitSmokeTrailPuff(sys, pos, opts = {}, budget = null) {
   if (!sys || !pos) return;
   const cap = Math.min(sys.maxTrailPuffs, budget?.maxTrailPuffs ?? sys.maxTrailPuffs);
@@ -159,31 +117,29 @@ export function emitSmokeTrailPuff(sys, pos, opts = {}, budget = null) {
   sys.trailCursor = (idx + 1) % cap;
   const p = sys.trails[idx];
   const jitter = opts.jitter ?? 0.35;
+  const spread = opts.spread ?? 1.8;
   p.active = true;
-  p.x = pos.x + (nextCosmeticRand(sys) - 0.5) * jitter;
-  p.y = pos.y + (nextCosmeticRand(sys) - 0.5) * jitter * 0.6;
-  p.z = pos.z + (nextCosmeticRand(sys) - 0.5) * jitter;
-  p.vx = (opts.vx ?? 0) + (nextCosmeticRand(sys) - 0.5) * (opts.spread ?? 1.8);
-  p.vy = (opts.vy ?? 3.8) + nextCosmeticRand(sys) * 1.8;
-  p.vz = (opts.vz ?? 0) + (nextCosmeticRand(sys) - 0.5) * (opts.spread ?? 1.8);
+  p.x = pos.x + (rnd(sys) - 0.5) * jitter;
+  p.y = pos.y + (rnd(sys) - 0.5) * jitter * 0.6;
+  p.z = pos.z + (rnd(sys) - 0.5) * jitter;
+  p.vx = (opts.vx ?? 0) + (rnd(sys) - 0.5) * spread;
+  p.vy = (opts.vy ?? 3.8) + rnd(sys) * 1.8;
+  p.vz = (opts.vz ?? 0) + (rnd(sys) - 0.5) * spread;
   p.age = 0;
-  p.life = (opts.life ?? 1.15) * (0.8 + nextCosmeticRand(sys) * 0.4);
-  p.size = (opts.size ?? 1.0) * (0.85 + nextCosmeticRand(sys) * 0.3);
+  p.life = (opts.life ?? 1.15) * (0.8 + rnd(sys) * 0.4);
+  p.size = (opts.size ?? 1.0) * (0.85 + rnd(sys) * 0.3);
   p.growRate = opts.growRate ?? 1.75;
-  p.rot = nextCosmeticRand(sys) * Math.PI * 2;
-  p.rotSpeed = (nextCosmeticRand(sys) - 0.5) * 1.4;
+  p.rot = rnd(sys) * Math.PI * 2;
+  p.rotSpeed = (rnd(sys) - 0.5) * 1.4;
   p.heat = opts.heat ?? 0.16;
   p.alphaMul = opts.alphaMul ?? 0.68;
   p.erosionScale = opts.erosionScale ?? 0.94;
   p.scrollMul = opts.scrollMul ?? 0.24;
-  p.seed = nextCosmeticRand(sys);
+  p.seed = rnd(sys);
 }
 
-/** Pushes a per-frame procedural multi-tongue flame instance (Oil Rig torch, boss gen fire, damaged wing seam). */
 export function pushContinuousFlame(sys, pos, opts = {}, budget = null) {
-  if (!sys || !pos) return;
-  const cap = Math.min(sys.maxFlames, budget?.maxFlames ?? sys.maxFlames);
-  if (sys.flameCount >= cap) return;
+  if (!sys || !pos || sys.flameCount >= Math.min(sys.maxFlames, budget?.maxFlames ?? sys.maxFlames)) return;
   const fl = sys.flames[sys.flameCount++];
   fl.x = pos.x;
   fl.y = pos.y;
@@ -198,57 +154,50 @@ export function pushContinuousFlame(sys, pos, opts = {}, budget = null) {
   fl.alphaMul = opts.alphaMul ?? 0.92;
 }
 
-/** Advances spark ballistics and continuous smoke puff kinematics (0 GC). */
 export function stepPyroContinuousState(sys, dt, worldSpeed = 30, waterY = 0) {
   if (!sys || dt <= 0) return;
-  const stepDt = Math.min(0.05, dt);
-  sys.simClock += stepDt;
-  const sparkDrag = Math.exp(-2.3 * stepDt);
-  const trailDrag = Math.exp(-1.5 * stepDt);
-  const scrollSparkZ = worldSpeed * 0.16 * stepDt;
-
-  let activeSparks = 0;
+  const d = Math.min(0.05, dt);
+  sys.simClock += d;
+  const sD = Math.exp(-2.3 * d);
+  const tD = Math.exp(-1.5 * d);
+  const sz = worldSpeed * 0.16 * d;
+  let aS = 0;
   for (let i = 0; i < sys.maxSparks; i++) {
     const s = sys.sparks[i];
     if (!s.active) continue;
-    s.age += stepDt;
-    if (s.age >= s.life || s.y <= waterY - 0.15) {
+    if ((s.age += d) >= s.life || s.y <= waterY - 0.15) {
       s.active = false;
       continue;
     }
-    s.vy -= 26.0 * stepDt;
-    s.vx *= sparkDrag;
-    s.vy *= sparkDrag;
-    s.vz *= sparkDrag;
-    s.x += s.vx * stepDt;
-    s.y += s.vy * stepDt;
-    s.z += s.vz * stepDt + scrollSparkZ;
-    activeSparks++;
+    s.vx *= sD;
+    s.vy = (s.vy - 26.0 * d) * sD;
+    s.vz *= sD;
+    s.x += s.vx * d;
+    s.y += s.vy * d;
+    s.z += s.vz * d + sz;
+    aS++;
   }
-  sys.activeSparkCount = activeSparks;
-
-  let activeTrails = 0;
+  sys.activeSparkCount = aS;
+  let aT = 0;
   for (let i = 0; i < sys.maxTrailPuffs; i++) {
     const p = sys.trails[i];
     if (!p.active) continue;
-    p.age += stepDt;
-    if (p.age >= p.life) {
+    if ((p.age += d) >= p.life) {
       p.active = false;
       continue;
     }
-    p.vx *= trailDrag;
-    p.vy = p.vy * trailDrag + 1.8 * stepDt;
-    p.vz *= trailDrag;
-    p.x += p.vx * stepDt;
-    p.y += p.vy * stepDt;
-    p.z += p.vz * stepDt + worldSpeed * p.scrollMul * stepDt;
-    p.rot += p.rotSpeed * stepDt;
-    activeTrails++;
+    p.vx *= tD;
+    p.vy = p.vy * tD + 1.8 * d;
+    p.vz *= tD;
+    p.x += p.vx * d;
+    p.y += p.vy * d;
+    p.z += p.vz * d + worldSpeed * p.scrollMul * d;
+    p.rot += p.rotSpeed * d;
+    aT++;
   }
-  sys.activeTrailCount = activeTrails;
+  sys.activeTrailCount = aT;
 }
 
-/** Appends active continuous smoke trail puffs into the shared `sortScratch` for unified back-to-front sorting. */
 export function appendTrailPuffsToSort(sys, camPos, sortScratch, startIdx, maxPuffs, puffSizeMul = 1.0) {
   if (!sys || sys.activeTrailCount <= 0) return startIdx;
   let count = startIdx;
@@ -257,9 +206,6 @@ export function appendTrailPuffsToSort(sys, camPos, sortScratch, startIdx, maxPu
     if (!p.active) continue;
     const u = clamp(p.age / Math.max(0.05, p.life), 0, 0.999);
     const dst = sortScratch[count++];
-    const dx = p.x - camPos.x;
-    const dy = p.y - camPos.y;
-    const dz = p.z - camPos.z;
     dst.x = p.x;
     dst.y = p.y;
     dst.z = p.z;
@@ -271,7 +217,7 @@ export function appendTrailPuffsToSort(sys, camPos, sortScratch, startIdx, maxPu
     dst.erosionScale = p.erosionScale;
     dst.seed = p.seed;
     dst.modeFlag = 0.0;
-    dst.distSq = dx * dx + dy * dy + dz * dz;
+    dst.distSq = (p.x - camPos.x) ** 2 + (p.y - camPos.y) ** 2 + (p.z - camPos.z) ** 2;
   }
   return count;
 }

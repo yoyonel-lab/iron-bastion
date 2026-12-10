@@ -6,47 +6,35 @@ export const DEBUG_CLOCK_SPEEDS = Object.freeze([0.1, 0.25, 0.5, 1, 2]);
 const RING_CAP = 180;
 const PRESET_SEED = 0x5a0d0001;
 
-export const DEBUG_SCENE_PRESETS = Object.freeze([
-  { id: 's1_corridor', label: 'S1 Corridor', maxTicks: 360 },
-  { id: 's1_boss_entry', label: 'S1 Boss Entry', maxTicks: 360 },
-  { id: 's2_corridor', label: 'S2 Canyon', maxTicks: 360 },
-  { id: 's2_boss_entry', label: 'S2 Boss Entry', maxTicks: 360 },
-  { id: 's2_boss_combat', label: 'S2 Boss Combat', maxTicks: 360 },
-  { id: 's3_waterfall', label: 'S3 Waterfall', maxTicks: 360 },
-  { id: 's3_boss_entry', label: 'S3 Boss Entry', maxTicks: 360 },
-  { id: 's3_boss_combat', label: 'S3 Boss Combat', maxTicks: 360 },
-]);
+export const DEBUG_SCENE_PRESETS = Object.freeze(
+  (
+    's1_corridor|S1 Corridor,s1_boss_entry|S1 Boss Entry,s2_corridor|S2 Canyon,s2_boss_entry|S2 Boss Entry,' +
+    's2_boss_combat|S2 Boss Combat,s3_waterfall|S3 Waterfall,s3_boss_entry|S3 Boss Entry,s3_boss_combat|S3 Boss Combat'
+  )
+    .split(',')
+    .map((s) => {
+      const [id, label] = s.split('|');
+      return { id, label, maxTicks: 360 };
+    })
+);
 
-function getSceneryForLevel(level, lists) {
-  if (level === 3) return lists.jungleSceneryList || [];
-  if (level === 2) return lists.canyonSceneryList || [];
-  return lists.sceneryList || [];
-}
+const SNAP_STATE_KEYS = (
+  'level simTime phaseTimer worldScrollZ prevWorldScrollZ worldSpeed plateauY ' +
+  'biomeMix jungleMix bossRevealT bossApproachTargetScrollZ bossRevealStartScrollZ timeScale'
+).split(' ');
+const SNAP_FSM_KEYS = ['current', 'prev', 'stateTime', 'activePhase'];
 
-function getBossForLevel(level, bosses) {
-  if (level === 3) return bosses.boaBoss || null;
-  if (level === 2) return bosses.canyonBoss || null;
-  return bosses.boss || null;
-}
+const getSceneryForLevel = (lvl, l) =>
+  (lvl === 3 ? l.jungleSceneryList : lvl === 2 ? l.canyonSceneryList : l.sceneryList) || [];
+const getBossForLevel = (lvl, b) => (lvl === 3 ? b.boaBoss : lvl === 2 ? b.canyonBoss : b.boss) || null;
 
 function captureScenerySnapshot(list) {
   const n = list.length;
-  const pos = new Float32Array(n * 6);
-  const flags = new Uint8Array(n * 2);
+  const [pos, flags] = [new Float32Array(n * 6), new Uint8Array(n * 2)];
   for (let i = 0; i < n; i++) {
     const s = list[i];
-    const p = s?.currPos;
-    const pp = s?.prevPos;
-    if (p) {
-      pos[i * 6] = p.x;
-      pos[i * 6 + 1] = p.y;
-      pos[i * 6 + 2] = p.z;
-    }
-    if (pp) {
-      pos[i * 6 + 3] = pp.x;
-      pos[i * 6 + 4] = pp.y;
-      pos[i * 6 + 5] = pp.z;
-    }
+    if (s?.currPos) pos.set([s.currPos.x, s.currPos.y, s.currPos.z], i * 6);
+    if (s?.prevPos) pos.set([s.prevPos.x, s.prevPos.y, s.prevPos.z], i * 6 + 3);
     flags[i * 2] = s?.mesh?.visible ? 1 : 0;
     flags[i * 2 + 1] = s?.approachCleared ? 1 : 0;
   }
@@ -62,9 +50,10 @@ function restoreScenerySnapshot(list, snap) {
   for (let i = 0; i < n; i++) {
     const s = list[i];
     if (!s) continue;
-    s.currPos?.set(snap.pos[i * 6], snap.pos[i * 6 + 1], snap.pos[i * 6 + 2]);
-    s.prevPos?.set(snap.pos[i * 6 + 3], snap.pos[i * 6 + 4], snap.pos[i * 6 + 5]);
-    s.mesh?.position?.set(snap.pos[i * 6], snap.pos[i * 6 + 1], snap.pos[i * 6 + 2]);
+    const k = i * 6;
+    s.currPos?.set(snap.pos[k], snap.pos[k + 1], snap.pos[k + 2]);
+    s.prevPos?.set(snap.pos[k + 3], snap.pos[k + 4], snap.pos[k + 5]);
+    s.mesh?.position?.set(snap.pos[k], snap.pos[k + 1], snap.pos[k + 2]);
     if (s.mesh) s.mesh.visible = snap.flags[i * 2] === 1;
     s.approachCleared = snap.flags[i * 2 + 1] === 1;
   }
@@ -72,10 +61,7 @@ function restoreScenerySnapshot(list, snap) {
     const bd = list.bossBackdrop;
     bd.visible = snap.backdrop.vis;
     bd.position.z = snap.backdrop.z;
-    if (bd.userData) {
-      bd.userData.currZ = snap.backdrop.currZ;
-      bd.userData.prevZ = snap.backdrop.prevZ;
-    }
+    if (bd.userData) Object.assign(bd.userData, { currZ: snap.backdrop.currZ, prevZ: snap.backdrop.prevZ });
   }
   list.syncInstances?.();
 }
@@ -83,31 +69,22 @@ function restoreScenerySnapshot(list, snap) {
 function captureBossSnapshot(b) {
   if (!b?.root) return null;
   const segs = b.spineSegments || [];
-  const spinePos = new Float32Array(segs.length * 3);
-  const spineQuat = new Float32Array(segs.length * 4);
+  const [spinePos, spineQuat] = [new Float32Array(segs.length * 3), new Float32Array(segs.length * 4)];
   for (let i = 0; i < segs.length; i++) {
     const g = segs[i].group;
-    spinePos[i * 3] = g.position.x;
-    spinePos[i * 3 + 1] = g.position.y;
-    spinePos[i * 3 + 2] = g.position.z;
-    spineQuat[i * 4] = g.quaternion.x;
-    spineQuat[i * 4 + 1] = g.quaternion.y;
-    spineQuat[i * 4 + 2] = g.quaternion.z;
-    spineQuat[i * 4 + 3] = g.quaternion.w;
+    spinePos.set([g.position.x, g.position.y, g.position.z], i * 3);
+    spineQuat.set([g.quaternion.x, g.quaternion.y, g.quaternion.z, g.quaternion.w], i * 4);
   }
-  return {
-    vis: Boolean(b.root.visible),
-    rootPos: b.root.position.toArray(),
-    rootScale: b.root.scale.x,
-    currRootZ: b.currRootZ,
-    prevRootZ: b.prevRootZ,
-    hullPos: b.carrierHull ? b.carrierHull.position.toArray() : null,
-    hullRot: b.carrierHull ? [b.carrierHull.rotation.x, b.carrierHull.rotation.y, b.carrierHull.rotation.z] : null,
-    headPos: b.headGroup ? b.headGroup.position.toArray() : null,
-    headQuat: b.headGroup ? b.headGroup.quaternion.toArray() : null,
-    spinePos,
-    spineQuat,
-  };
+  const h = b.carrierHull;
+  return Object.assign(
+    { vis: Boolean(b.root.visible), rootPos: b.root.position.toArray(), rootScale: b.root.scale.x },
+    { currRootZ: b.currRootZ, prevRootZ: b.prevRootZ, spinePos, spineQuat },
+    { hullPos: h ? h.position.toArray() : null, hullRot: h ? [h.rotation.x, h.rotation.y, h.rotation.z] : null },
+    {
+      headPos: b.headGroup ? b.headGroup.position.toArray() : null,
+      headQuat: b.headGroup ? b.headGroup.quaternion.toArray() : null,
+    }
+  );
 }
 
 function restoreBossSnapshot(b, snap) {
@@ -121,10 +98,8 @@ function restoreBossSnapshot(b, snap) {
     b.carrierHull.position.fromArray(snap.hullPos);
     b.carrierHull.rotation.set(snap.hullRot[0], snap.hullRot[1], snap.hullRot[2]);
   }
-  if (b.headGroup && snap.headPos) {
-    b.headGroup.position.fromArray(snap.headPos);
-    b.headGroup.quaternion.fromArray(snap.headQuat);
-  }
+  if (b.headGroup && snap.headPos)
+    (b.headGroup.position.fromArray(snap.headPos), b.headGroup.quaternion.fromArray(snap.headQuat));
   const segs = b.spineSegments || [];
   for (let i = 0; i < segs.length; i++) {
     const g = segs[i].group;
@@ -139,123 +114,66 @@ function restoreBossSnapshot(b, snap) {
   b.root.updateMatrixWorld(true);
 }
 
+const PRESET_RUNNERS = {
+  s1_corridor: (sim) => sim.startMission({ startLevel: 1, jumpToBoss: false }),
+  s1_boss_entry: (sim) => sim.startBossReveal(1),
+  s2_corridor: (sim, st) => (sim.enterLevel2(), (st.biomeMix = 1), (st.jungleMix = 0)),
+  s2_boss_entry: (sim, st) => (sim.startBossReveal(2), (st.biomeMix = 1), (st.jungleMix = 0)),
+  s2_boss_combat: (sim, st) => (sim.enterPhase2Boss(2), (st.biomeMix = 1), (st.jungleMix = 0)),
+  s3_waterfall: (sim, st, j) => {
+    sim.enterLevel3();
+    st.biomeMix = 0;
+    st.jungleMix = 1;
+    const wf = j?.waterfallRig;
+    if (wf) wf.currPos.z = wf.prevPos.z = wf.mesh.position.z = -340;
+  },
+  s3_boss_entry: (sim, st) => (sim.startBossReveal(3), (st.biomeMix = 0), (st.jungleMix = 1)),
+  s3_boss_combat: (sim, st) => (sim.enterPhase2Boss(3), (st.biomeMix = 0), (st.jungleMix = 1)),
+};
+
 function runScenePreset(presetId, { state, sim, jungleSceneryList, flushOutbox }) {
   installDeterministicRng(state, PRESET_SEED);
   state.invulnTimer = 9999;
-
-  if (presetId === 's1_corridor') sim.startMission({ startLevel: 1, jumpToBoss: false });
-  else if (presetId === 's1_boss_entry') sim.startBossReveal(1);
-  else if (presetId === 's2_corridor') {
-    sim.enterLevel2();
-    state.biomeMix = 1;
-    state.jungleMix = 0;
-  } else if (presetId === 's2_boss_entry') {
-    sim.startBossReveal(2);
-    state.biomeMix = 1;
-    state.jungleMix = 0;
-  } else if (presetId === 's2_boss_combat') {
-    sim.enterPhase2Boss(2);
-    state.biomeMix = 1;
-    state.jungleMix = 0;
-  } else if (presetId === 's3_waterfall') {
-    sim.enterLevel3();
-    state.biomeMix = 0;
-    state.jungleMix = 1;
-    const wf = jungleSceneryList?.waterfallRig;
-    if (wf) {
-      wf.currPos.z = -340;
-      wf.prevPos.z = -340;
-      wf.mesh.position.z = -340;
-    }
-  } else if (presetId === 's3_boss_entry') {
-    sim.startBossReveal(3);
-    state.biomeMix = 0;
-    state.jungleMix = 1;
-  } else if (presetId === 's3_boss_combat') {
-    sim.enterPhase2Boss(3);
-    state.biomeMix = 0;
-    state.jungleMix = 1;
-  }
+  PRESET_RUNNERS[presetId]?.(sim, state, jungleSceneryList);
   state.invulnTimer = 9999;
   state.phaseInvulnTimer = 0;
   flushOutbox?.();
 }
 
-/**
- * Hybrid game clock & timeline controller for in-game Shadow Inspector (`F6`):
- * - Zero overhead when inactive (`recording === false`, `paused === false`).
- * - Deterministic checkpoint + 60Hz fast-forward scrubber on scene presets (`S1/S2/S3 Boss Entry`, etc.).
- * - 180-frame (3s) ring buffer for instant `Step -1f` rewind in free play.
- */
-export function createDebugClock({
-  state,
-  kin,
-  sim,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  boss,
-  canyonBoss,
-  boaBoss,
-  getLoopRef,
-  staticShadows = null,
-  onTimelineSeek = null,
-  onAudioSpeedChange = null,
-  onAudioPauseChange = null,
-  onAudioResync = null,
-  flushOutbox = () => {},
-}) {
-  const lists = { sceneryList, canyonSceneryList, jungleSceneryList };
-  const bosses = { boss, canyonBoss, boaBoss };
-
-  let active = false;
-  let paused = false;
-  let speedMul = 1;
-  let activePreset = null;
-  let presetTick = 0;
+export function createDebugClock(cfg) {
+  const { state, kin, sim, sceneryList, canyonSceneryList, jungleSceneryList, boss, canyonBoss, boaBoss } = cfg;
+  const { getLoopRef, staticShadows = null, onTimelineSeek = null, onAudioSpeedChange = null } = cfg;
+  const { onAudioPauseChange = null, onAudioResync = null, flushOutbox = () => {} } = cfg;
+  const [lists, bosses] = [
+    { sceneryList, canyonSceneryList, jungleSceneryList },
+    { boss, canyonBoss, boaBoss },
+  ];
 
   const ring = new Array(RING_CAP);
-  let ringHead = 0;
-  let ringLen = 0;
-
-  function clearRing() {
-    ringHead = 0;
-    ringLen = 0;
-    ring.fill(null);
-  }
+  let [active, paused, speedMul, activePreset, presetTick, ringHead, ringLen] = [false, false, 1, null, 0, 0, 0];
+  const clearRing = () => ((ringHead = ringLen = 0), ring.fill(null));
 
   function recordFrame() {
     if (!active) return;
-    if (activePreset) {
-      presetTick = Math.min(activePreset.maxTicks, presetTick + 1);
-      return;
-    }
+    if (activePreset) return void (presetTick = Math.min(activePreset.maxTicks, presetTick + 1));
     const level = state.level || 1;
-    const snap = {
-      level,
-      simTime: state.simTime,
-      phaseTimer: state.phaseTimer,
-      worldScrollZ: state.worldScrollZ,
-      prevWorldScrollZ: state.prevWorldScrollZ,
-      worldSpeed: state.worldSpeed,
-      plateauY: state.plateauY,
-      biomeMix: state.biomeMix,
-      jungleMix: state.jungleMix,
-      bossRevealT: state.bossRevealT,
-      bossApproachActive: Boolean(state.bossApproachActive),
-      bossApproachTargetScrollZ: state.bossApproachTargetScrollZ,
-      bossRevealStartScrollZ: state.bossRevealStartScrollZ,
-      timeScale: state.timeScale,
-      fsmCurrent: state.fsm.current,
-      fsmPrev: state.fsm.prev,
-      fsmStateTime: state.fsm.stateTime,
-      fsmActivePhase: state.fsm.activePhase,
-      shipPos: kin.shipPos.toArray(),
-      shipPrevPos: kin.shipPrevPos.toArray(),
-      camSnap: captureCameraSnapshot(kin),
-      scenery: captureScenerySnapshot(getSceneryForLevel(level, lists)),
-      bossSnap: captureBossSnapshot(getBossForLevel(level, bosses)),
-    };
+    const snap = Object.assign(
+      {
+        level,
+        bossApproachActive: Boolean(state.bossApproachActive),
+        fsm: SNAP_FSM_KEYS.map((k) => state.fsm[k]),
+      },
+      {
+        shipPos: kin.shipPos.toArray(),
+        shipPrevPos: kin.shipPrevPos.toArray(),
+        camSnap: captureCameraSnapshot(kin),
+      },
+      {
+        scenery: captureScenerySnapshot(getSceneryForLevel(level, lists)),
+        bossSnap: captureBossSnapshot(getBossForLevel(level, bosses)),
+      }
+    );
+    for (const k of SNAP_STATE_KEYS) snap[k] = state[k];
     ring[ringHead] = snap;
     ringHead = (ringHead + 1) % RING_CAP;
     if (ringLen < RING_CAP) ringLen++;
@@ -263,24 +181,9 @@ export function createDebugClock({
 
   function applyFreeSnapshot(snap) {
     if (!snap) return;
-    state.level = snap.level;
-    state.simTime = snap.simTime;
-    state.phaseTimer = snap.phaseTimer;
-    state.worldScrollZ = snap.worldScrollZ;
-    state.prevWorldScrollZ = snap.prevWorldScrollZ;
-    state.worldSpeed = snap.worldSpeed;
-    state.plateauY = snap.plateauY;
-    state.biomeMix = snap.biomeMix;
-    state.jungleMix = snap.jungleMix;
-    state.bossRevealT = snap.bossRevealT;
+    for (const k of SNAP_STATE_KEYS) state[k] = snap[k];
     state.bossApproachActive = snap.bossApproachActive;
-    state.bossApproachTargetScrollZ = snap.bossApproachTargetScrollZ;
-    state.bossRevealStartScrollZ = snap.bossRevealStartScrollZ;
-    state.timeScale = snap.timeScale;
-    state.fsm.current = snap.fsmCurrent;
-    state.fsm.prev = snap.fsmPrev;
-    state.fsm.stateTime = snap.fsmStateTime;
-    state.fsm.activePhase = snap.fsmActivePhase;
+    SNAP_FSM_KEYS.forEach((k, i) => (state.fsm[k] = snap.fsm[i]));
     kin.shipPos.fromArray(snap.shipPos);
     kin.shipPrevPos.fromArray(snap.shipPrevPos);
     restoreCameraSnapshot(kin, snap.camSnap);
@@ -308,17 +211,15 @@ export function createDebugClock({
     return speedMul;
   }
 
-  function setActive(next) {
-    active = Boolean(next);
-    if (!active) {
-      setPaused(false);
-      setSpeed(1);
-      if (activePreset) clearDeterministicRng(state);
-      activePreset = null;
-      presetTick = 0;
-      clearRing();
-    }
-    return active;
+  function resetPresetAndStep(presetId, targetTick) {
+    runScenePreset(presetId, { state, sim, jungleSceneryList, flushOutbox });
+    staticShadows?.resetState?.();
+    staticShadows?.invalidate?.();
+    onTimelineSeek?.();
+    presetTick = 0;
+    const loop = getLoopRef?.();
+    if (targetTick > 0) (loop?.stepDeterministicFrame?.(targetTick, true, true), (presetTick = targetTick));
+    else loop?.renderCurrentFrame?.();
   }
 
   function loadPreset(presetId, { startPaused = true, initialTick = 0 } = {}) {
@@ -326,56 +227,20 @@ export function createDebugClock({
     if (!preset) return false;
     active = true;
     activePreset = preset;
-    presetTick = 0;
     clearRing();
     setPaused(startPaused);
-    runScenePreset(preset.id, { state, sim, jungleSceneryList, flushOutbox });
-    staticShadows?.resetState?.();
-    staticShadows?.invalidate?.();
-    onTimelineSeek?.();
-    const target = clamp(initialTick | 0, 0, preset.maxTicks);
-    if (target > 0) {
-      getLoopRef?.()?.stepDeterministicFrame?.(target, true, true);
-      presetTick = target;
-    } else {
-      getLoopRef?.()?.renderCurrentFrame?.();
-    }
+    resetPresetAndStep(preset.id, clamp(initialTick | 0, 0, preset.maxTicks));
     return true;
   }
 
   function seekToTick(targetTick) {
     if (!activePreset) return false;
     const clamped = clamp(targetTick | 0, 0, activePreset.maxTicks);
-    if (clamped === presetTick) {
-      getLoopRef?.()?.renderCurrentFrame?.();
-      return true;
-    }
     const loop = getLoopRef?.();
-    if (clamped > presetTick) {
-      const delta = clamped - presetTick;
-      loop?.stepDeterministicFrame?.(delta, true, true);
-      presetTick = clamped;
-      return true;
-    }
-    runScenePreset(activePreset.id, { state, sim, jungleSceneryList, flushOutbox });
-    staticShadows?.resetState?.();
-    staticShadows?.invalidate?.();
-    onTimelineSeek?.();
-    presetTick = 0;
-    if (clamped > 0) {
-      loop?.stepDeterministicFrame?.(clamped, true, true);
-      presetTick = clamped;
-    } else {
-      loop?.renderCurrentFrame?.();
-    }
-    return true;
-  }
-
-  function stepForward(ticks = 1) {
-    const n = Math.max(1, ticks | 0);
-    setPaused(true);
-    if (activePreset) return seekToTick(presetTick + n);
-    getLoopRef?.()?.stepDeterministicFrame?.(n, true, true);
+    if (clamped === presetTick) return (loop?.renderCurrentFrame?.(), true);
+    if (clamped > presetTick)
+      return (loop?.stepDeterministicFrame?.(clamped - presetTick, true, true), (presetTick = clamped), true);
+    resetPresetAndStep(activePreset.id, clamped);
     return true;
   }
 
@@ -383,10 +248,9 @@ export function createDebugClock({
     const n = Math.max(1, ticks | 0);
     setPaused(true);
     if (activePreset) return seekToTick(presetTick - n);
-    if (ringLen === 0) return false;
-    const popCount = Math.min(n, ringLen);
+    if (!ringLen) return false;
     let snap = null;
-    for (let i = 0; i < popCount; i++) {
+    for (let i = 0, c = Math.min(n, ringLen); i < c; i++) {
       ringHead = (ringHead - 1 + RING_CAP) % RING_CAP;
       snap = ring[ringHead];
       ring[ringHead] = null;
@@ -397,31 +261,48 @@ export function createDebugClock({
   }
 
   return {
-    setActive,
+    setActive: (next) => {
+      active = Boolean(next);
+      if (!active) {
+        setPaused(false);
+        setSpeed(1);
+        if (activePreset) clearDeterministicRng(state);
+        activePreset = null;
+        presetTick = 0;
+        clearRing();
+      }
+      return active;
+    },
     setPaused,
     togglePause: () => setPaused(!paused),
     setSpeed,
     loadPreset,
     seekToTick,
-    stepForward,
+    stepForward: (ticks = 1) => {
+      const n = Math.max(1, ticks | 0);
+      setPaused(true);
+      return activePreset
+        ? seekToTick(presetTick + n)
+        : (getLoopRef?.()?.stepDeterministicFrame?.(n, true, true), true);
+    },
     stepBackward,
     recordFrame,
-    clearPreset: () => {
-      activePreset = null;
-      presetTick = 0;
-    },
-    getStatus: () => ({
-      active,
-      paused,
-      speedMul,
-      presetId: activePreset?.id || null,
-      presetLabel: activePreset?.label || 'Live Play',
-      tick: activePreset ? presetTick : ringLen,
-      maxTicks: activePreset ? activePreset.maxTicks : RING_CAP,
-      ringLen,
-      fsm: state.fsm?.current || '',
-      simTime: state.simTime || 0,
-      bossRevealT: state.bossRevealT ?? 1,
-    }),
+    clearPreset: () => ((activePreset = null), (presetTick = 0)),
+    getStatus: () =>
+      Object.assign(
+        {
+          active,
+          paused,
+          speedMul,
+          presetId: activePreset?.id || null,
+          presetLabel: activePreset?.label || 'Live Play',
+        },
+        {
+          tick: activePreset ? presetTick : ringLen,
+          maxTicks: activePreset ? activePreset.maxTicks : RING_CAP,
+          ringLen,
+        },
+        { fsm: state.fsm?.current || '', simTime: state.simTime || 0, bossRevealT: state.bossRevealT ?? 1 }
+      ),
   };
 }

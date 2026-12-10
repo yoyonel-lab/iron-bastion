@@ -2,11 +2,10 @@ import * as THREE from 'three';
 import { clipTrianglesByPlaneY, fitMultiObbFromTriangles, fitObbFromPoints } from '../core/obbFitter.js';
 import { appendMeshTriangles, filterTris, fitTriBox, getNodeLocalPos, roundN } from './hitboxExtractUtils.js';
 
-const _vA = new THREE.Vector3();
-const _mRel = new THREE.Matrix4();
+const [_vA, _mRel] = [new THREE.Vector3(), new THREE.Matrix4()];
 
-function buildBossVfxExcludeSet(boss) {
-  return new Set(
+const buildBossVfxExcludeSet = (boss) =>
+  new Set(
     [
       boss.beamGroup,
       boss.beamTelegraphPivot,
@@ -16,7 +15,6 @@ function buildBossVfxExcludeSet(boss) {
       ...(boss.eyeChargeOrbs || []),
     ].filter(Boolean)
   );
-}
 
 function isSolidBossMesh(obj, opts = {}) {
   if (!obj?.isMesh || (!opts.allowHidden && !obj.visible) || !obj.geometry?.attributes?.position) return false;
@@ -30,12 +28,8 @@ function walkBossMeshes(rootNode, excludeSet, opts, onMesh) {
   const invRoot = rootNode.matrixWorld.clone().invert();
   const walk = (obj) => {
     if (!obj || excludeSet.has(obj) || (opts.requireVisibleNode && !obj.visible)) return;
-    if (isSolidBossMesh(obj, opts)) {
-      _mRel.copy(invRoot).multiply(obj.matrixWorld);
-      onMesh(obj, _mRel);
-    }
-    const ch = obj.children || [];
-    for (let i = 0; i < ch.length; i++) walk(ch[i]);
+    if (isSolidBossMesh(obj, opts)) onMesh(obj, _mRel.copy(invRoot).multiply(obj.matrixWorld));
+    for (const ch of obj.children || []) walk(ch);
   };
   walk(rootNode);
 }
@@ -69,18 +63,17 @@ function fitNodeBox(node, excludeSet, options = {}) {
   if (Number.isFinite(options.minY)) tris = clipTrianglesByPlaneY(tris, options.minY)[1];
   if (Number.isFinite(options.maxY)) tris = clipTrianglesByPlaneY(tris, options.maxY)[0];
   if (!tris.length) return null;
-  const obb = fitTriBox(tris, { fitYaw: false, fitRoll: false, ...options });
-  const rSpin = options.spinSweepY ? Math.max(obb.hx, obb.hz) : null;
-  const scX = options.insetX ?? 1;
-  const scY = options.insetY ?? 1;
+  const o = fitTriBox(tris, { fitYaw: false, fitRoll: false, ...options });
+  const rSpin = options.spinSweepY ? Math.max(o.hx, o.hz) : null;
+  const [scX, scY] = [options.insetX ?? 1, options.insetY ?? 1];
   return Object.freeze({
-    lx: roundN(obb.cx),
-    ly: roundN(obb.cy),
-    lz: roundN(obb.cz),
-    hx: roundN((rSpin ?? obb.hx) * scX),
-    hy: roundN((options.spinSweepY ? Math.max(obb.hy, rSpin) : obb.hy) * scY),
-    hz: roundN((rSpin ?? obb.hz) * scX),
-    rotZ: roundN(obb.rz || 0),
+    lx: roundN(o.cx),
+    ly: roundN(o.cy),
+    lz: roundN(o.cz),
+    hx: roundN((rSpin ?? o.hx) * scX),
+    hy: roundN((options.spinSweepY ? Math.max(o.hy, rSpin) : o.hy) * scY),
+    hz: roundN((rSpin ?? o.hz) * scX),
+    rotZ: roundN(o.rz || 0),
   });
 }
 
@@ -88,9 +81,9 @@ function fitIronBastionArmor(boss, exclSub) {
   const hullTris = collectLocalTriangles(boss.carrierHull, exclSub);
   const hasCore = Boolean(boss.bridgeCoreGroup);
   const [cx, cy, cz] = hasCore ? getNodeLocalPos(boss.carrierHull, boss.bridgeCoreGroup, 1e9) : [0, 0, 0];
-  const notInCoreFront = (x, y, z) => !hasCore || Math.abs(x - cx) > 3.2 || Math.abs(y - cy) > 2.6 || z > cz + 2.4;
+  const notInCore = (x, y, z) => !hasCore || Math.abs(x - cx) > 3.2 || Math.abs(y - cy) > 2.6 || z > cz + 2.4;
   const [belowDeck, aboveDeck] = clipTrianglesByPlaneY(hullTris, 8.95);
-  const lower = fitMultiObbFromTriangles(filterTris(belowDeck, notInCoreFront), {
+  const lower = fitMultiObbFromTriangles(filterTris(belowDeck, notInCore), {
     fitYaw: false,
     fitRoll: false,
     splitAxis: 2,
@@ -99,7 +92,7 @@ function fitIronBastionArmor(boss, exclSub) {
     minGain: 0.04,
   });
   const upper = fitMultiObbFromTriangles(
-    filterTris(aboveDeck, (x, y, z) => z >= 9.5 && notInCoreFront(x, y, z)),
+    filterTris(aboveDeck, (x, y, z) => z >= 9.5 && notInCore(x, y, z)),
     { fitYaw: false, fitRoll: false, splitAxis: 2, maxBoxes: 2, targetFillRatio: 0.95, minGain: 0.02 }
   );
   return [
@@ -114,7 +107,7 @@ function fitGoliathArmor(boss, exclSub) {
   const pts = collectLocalPoints(boss.hullRig, exclSub);
   const isDiag = (x, y) => Math.abs(Math.abs(x) - Math.abs(y)) < 2.2 && Math.hypot(x, y) > 4.2;
   const specs = [
-    ['core_hull', ([x, y, z]) => Math.abs(x) <= 5.0 && Math.abs(y) <= 4.3 && z >= -2.4, false],
+    ['core_hull', ([x, y, z]) => Math.abs(x) <= 5 && Math.abs(y) <= 4.3 && z >= -2.4, false],
     ['arm_l', ([x, y]) => x < -4.2 && Math.abs(y) <= 1.6, false],
     ['arm_r', ([x, y]) => x > 4.2 && Math.abs(y) <= 1.6, false],
     ['arm_top', ([x, y]) => Math.abs(x) <= 1.8 && y > 2.8, false],
@@ -137,12 +130,8 @@ function fitGoliathArmor(boss, exclSub) {
 function fitBoaSpinePrototype(boss) {
   const pos = boss.spineInsts?.[0]?.geometry?.attributes?.position;
   const pts = [];
-  if (pos) {
-    for (let k = 0; k < pos.count; k++) {
-      const py = pos.getY(k);
-      if (py <= 1.85) pts.push([pos.getX(k), py, pos.getZ(k)]);
-    }
-  }
+  if (pos)
+    for (let k = 0; k < pos.count; k++) if (pos.getY(k) <= 1.85) pts.push([pos.getX(k), pos.getY(k), pos.getZ(k)]);
   if (!pts.length) return Object.freeze({ lx: 0, ly: 0.1, lz: 0, hx: 2.05, hy: 1.78, hz: 1.95, rotZ: 0 });
   const o = fitObbFromPoints(pts, { fitYaw: false, fitRoll: false });
   return Object.freeze({
@@ -197,7 +186,7 @@ export function attachBossAutoHitboxes(boss) {
     ),
     boaParts: boss.isSerpentine
       ? Object.freeze({
-          skull: fitNodeBox(boss.headGroup, headExcl, { minHalf: 1.0, maxY: 1.85, insetX: 0.82 }),
+          skull: fitNodeBox(boss.headGroup, headExcl, { minHalf: 1, maxY: 1.85, insetX: 0.82 }),
           upperJaw: fitNodeBox(boss.upperJaw, exclVfx, {
             minHalf: 0.5,
             minY: -0.1,

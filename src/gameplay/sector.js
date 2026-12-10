@@ -9,97 +9,60 @@ import { resetCameraKinematics } from './cameraDirector.js';
 import { spawnLevel2Wave, spawnLevel3Wave } from './patterns.js';
 
 const FLYBY_KINDS = new Set(['bastion', 'butte', 'islet', 'snag', 'carbet', 'raft']);
-
-function rampMixValue(curr, target, dt) {
-  if (curr === target) return curr;
-  const dir = target > curr ? 1 : -1;
-  return clamp(curr + dir * dt * 0.28, 0, 1);
-}
-
-/**
- * Sector scenery scrolling, biome lerp targets, waterfall drop kinematics,
- * and Phase 1 wave/ring spawning schedule.
- */
-export function createSectorController({
-  state,
-  kin,
-  fsm,
-  sceneryList,
-  canyonSceneryList,
-  jungleSceneryList,
-  outbox,
-  physicsEngine,
-  spawnEnemy,
-  spawnRing,
-  damagePlayer,
-}) {
-  const sceneryLists = [sceneryList, canyonSceneryList, jungleSceneryList];
-  const sceneryInitPos = sceneryLists.map((list) => list.map((s) => (s?.currPos ? s.currPos.clone() : null)));
-
-  function syncSceneryInitPos() {
-    for (let li = 0; li < sceneryLists.length; li++) {
-      const list = sceneryLists[li];
-      if (sceneryInitPos[li].length === list.length) continue;
-      sceneryInitPos[li] = list.map((s) => (s?.currPos ? s.currPos.clone() : null));
-    }
-  }
-
+const WAVE_COMMS = {
+  2: [280, 'PEPPY // VETERAN', 'Do a Barrel Roll (Q/E) to deflect incoming plasma fire!', '#ffbe4d'],
+  5: [330, 'FALCO // WING', 'Heavy Crimson Frigate ahead! Hold RMB/K for Homing Lock-On!', '#57e6ff'],
+};
+const rampMix = (c, t, dt) => (c === t ? c : clamp(c + (t > c ? 1 : -1) * dt * 0.28, 0, 1));
+export function createSectorController(cfg) {
+  const { state, kin, fsm, sceneryList, canyonSceneryList, jungleSceneryList } = cfg;
+  const { outbox, physicsEngine, spawnEnemy, spawnRing, damagePlayer } = cfg;
+  const lists = [sceneryList, canyonSceneryList, jungleSceneryList];
+  const initPos = lists.map((list) => list.map((s) => (s?.currPos ? s.currPos.clone() : null)));
+  const getActiveScenery = () =>
+    state.level === 3 && jungleSceneryList.length > 0
+      ? jungleSceneryList
+      : state.level === 2 && canyonSceneryList.length > 0
+        ? canyonSceneryList
+        : sceneryList;
+  const getWaterfallFloorY = (z) => {
+    if (state.level !== 3 || state.fsm.activePhase !== 1) return 0;
+    const wf = jungleSceneryList.waterfallRig;
+    return wf && z >= wf.currPos.z ? 14.0 : 0.0;
+  };
   function resetAllCorridorScenery() {
-    syncSceneryInitPos();
-    const lists = sceneryLists;
     for (let li = 0; li < lists.length; li++) {
       const list = lists[li];
-      const inits = sceneryInitPos[li];
+      if (initPos[li].length !== list.length)
+        initPos[li] = list.map((s) => (s?.currPos ? s.currPos.clone() : null));
       for (let i = 0; i < list.length; i++) {
         const s = list[i];
-        const p0 = inits[i];
+        const p0 = initPos[li][i];
         if (!s || !p0) continue;
         s.currPos.copy(p0);
         s.prevPos.copy(p0);
         s.mesh.position.copy(p0);
-        s.physActive = false;
-        s.physTiltX = 0;
-        s.physTiltZ = 0;
-        s.flybyDone = false;
-        s.approachCleared = false;
-        s.wrappedThisTick = false;
+        s.physActive = s.flybyDone = s.approachCleared = s.wrappedThisTick = false;
+        s.physTiltX = s.physTiltZ = 0;
       }
       list.syncInstances?.();
     }
   }
-
-  function getActiveScenery() {
-    if (state.level === 3 && jungleSceneryList.length > 0) return jungleSceneryList;
-    if (state.level === 2 && canyonSceneryList.length > 0) return canyonSceneryList;
-    return sceneryList;
-  }
-
-  function getWaterfallFloorY(z) {
-    if (state.level !== 3 || state.fsm.activePhase !== 1) return 0;
-    const wf = jungleSceneryList.waterfallRig;
-    return wf && z >= wf.currPos.z ? 14.0 : 0.0;
-  }
-
   function syncSceneryVisibility() {
     const active = getActiveScenery();
-    for (const list of [sceneryList, canyonSceneryList, jungleSceneryList]) {
+    for (const list of lists) {
       if (list === active) continue;
-      for (let i = 0; i < list.length; i++) {
-        list[i].inScreen = false;
-        list[i].mesh.visible = false;
-      }
+      for (let i = 0; i < list.length; i++) list[i].inScreen = list[i].mesh.visible = false;
       list.syncInstances?.();
     }
     if (jungleSceneryList.bossBackdrop) jungleSceneryList.bossBackdrop.visible = false;
     for (let i = 0; i < active.length; i++) {
       const s = active[i];
-      s.approachCleared = false;
-      s.inScreen = s.kind === 'waterfall' ? s.currPos.z <= 46 : s.currPos.z > -255 && s.currPos.z < 16;
-      s.mesh.visible = s.inScreen;
-      s.flybyDone = false;
+      s.approachCleared = s.flybyDone = false;
+      s.inScreen = s.mesh.visible =
+        s.kind === 'waterfall' ? s.currPos.z <= 46 : s.currPos.z > -255 && s.currPos.z < 16;
     }
   }
-
   function applyBiomeTargets(level, instant = false) {
     state.level = level;
     state.targetBiomeMix = level === 2 ? 1 : 0;
@@ -109,245 +72,152 @@ export function createSectorController({
       state.jungleMix = state.targetJungleMix;
     }
   }
-
   function resetJungleCorridor(plateauHeight = 14.0) {
     state.plateauY = plateauHeight;
-    const postDrop = plateauHeight <= 0;
+    const post = plateauHeight <= 0;
     for (let i = 0; i < jungleSceneryList.length; i++) {
       const s = jungleSceneryList[i];
       if (s.kind === 'waterfall') {
-        s.currPos.set(0, 0, postDrop ? 80 : -1480);
+        s.currPos.set(0, 0, post ? 80 : -1480);
         s.prevPos.copy(s.currPos);
-        s.inScreen = !postDrop;
-        s.mesh.visible = !postDrop;
-        s.diveCommsSent = postDrop;
-      } else {
-        s.currPos.y = plateauHeight;
-        s.prevPos.y = plateauHeight;
-      }
+        s.inScreen = s.mesh.visible = !post;
+        s.diveCommsSent = post;
+      } else s.currPos.y = s.prevPos.y = plateauHeight;
       s.mesh.position.copy(s.currPos);
     }
   }
-
   function setFlightAltitude(floorY) {
     kin.shipPos.set(0, floorY + 6.5, 0);
     kin.shipPrevPos.copy(kin.shipPos);
     kin.shipVel.set(0, 0, 0);
     resetCameraKinematics(kin, floorY);
   }
-
-  function beginBossApproachClear() {
-    const activeScenery = getActiveScenery();
-    for (let i = 0; i < activeScenery.length; i++) {
-      const s = activeScenery[i];
-      const laneX = s.baseX ?? s.currPos.x;
-      if (s.kind !== 'waterfall' && Math.abs(laneX) < ARENA_CLEAR_HALF_X && s.currPos.z <= -255) {
+  function clearApproachLane(checkZ) {
+    const active = getActiveScenery();
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i];
+      if (s.kind !== 'waterfall' && Math.abs(s.baseX ?? s.currPos.x) < ARENA_CLEAR_HALF_X && checkZ(s.currPos.z)) {
         s.approachCleared = true;
-        s.inScreen = false;
-        s.mesh.visible = false;
+        s.inScreen = s.mesh.visible = false;
       }
     }
   }
-
-  function cullBossArenaObstaclesOnly() {
-    const activeScenery = getActiveScenery();
-    for (let i = 0; i < activeScenery.length; i++) {
-      const s = activeScenery[i];
-      const laneX = s.baseX ?? s.currPos.x;
-      if (s.kind !== 'waterfall' && Math.abs(laneX) < ARENA_CLEAR_HALF_X && s.currPos.z > -160) {
-        s.approachCleared = true;
-        s.inScreen = false;
-        s.mesh.visible = false;
-      }
-    }
-  }
-
   function cullBossArenaScenery() {
-    const activeScenery = getActiveScenery();
-    for (let i = 0; i < activeScenery.length; i++) {
-      const s = activeScenery[i];
+    const active = getActiveScenery();
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i];
       const inArena = s.currPos.z > -140 && Math.abs(s.currPos.x) < 42;
-      const outOfBounds = s.currPos.z < -180 || s.currPos.z > 14;
-      if (s.kind === 'waterfall' || inArena || outOfBounds) {
-        s.mesh.visible = false;
-        s.inScreen = false;
-      }
-      if (state.level === 3 && s.mesh.visible) {
-        s.currPos.y = 0;
-        s.prevPos.y = 0;
-        s.mesh.position.y = 0;
-      }
+      if (s.kind === 'waterfall' || inArena || s.currPos.z < -180 || s.currPos.z > 14)
+        s.mesh.visible = s.inScreen = false;
+      if (state.level === 3 && s.mesh.visible) s.currPos.y = s.prevPos.y = s.mesh.position.y = 0;
     }
   }
-
-  function applyObstacleBoxesDamage(s) {
+  function applyObstacleDamage(s) {
     physicsEngine.resolveObstacleCollision(s, (dmg, hit) => {
-      const impactScale = hit?.spec?.traumaScale ?? 1.0;
       damagePlayer.setNextMeta?.(hit?.shipPartId || null, hit?.obsClass || null);
-      damagePlayer(dmg, true, 'terrain', s.currPos, impactScale);
+      damagePlayer(dmg, true, 'terrain', s.currPos, hit?.spec?.traumaScale ?? 1.0);
     });
   }
-
-  function checkBridgeInteraction(s) {
+  function checkPortal(s, rz, rx) {
     const ud = s.mesh.userData;
-    const rz = kin.shipPos.z - s.currPos.z;
-    const rx = kin.shipPos.x - s.currPos.x;
-    const shipRelY = kin.shipPos.y - s.currPos.y;
-    if (!s.flybyDone && Math.abs(rz) < 3.0 && shipRelY < ud.deckY + 2.0) {
+    if (s.kind === 'oilrig') {
+      if (!s.flybyDone && rz > -3 && rz < 3 && Math.abs(rx) < ud.legSpanX + 1.5 && kin.shipPos.y < ud.deckY + 2) {
+        s.flybyDone = true;
+        outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp(-rx / 14, -0.9, 0.9), 1);
+      }
+      if (Math.abs(rz) <= ud.legSpanZ + 12 && Math.abs(rx) <= ud.legSpanX + 12) applyObstacleDamage(s);
+      return;
+    }
+    if (!s.flybyDone && Math.abs(rz) < 3 && kin.shipPos.y - s.currPos.y < ud.deckY + 2) {
       s.flybyDone = true;
       outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp(-rx / 14, -0.9, 0.9), 1);
     }
-    if (Math.abs(rz) > ud.deckHalfZ + 8.0) return;
-    applyObstacleBoxesDamage(s);
+    if (Math.abs(rz) <= ud.deckHalfZ + 8) applyObstacleDamage(s);
   }
-
-  function checkOilRigInteraction(s) {
-    const ud = s.mesh.userData;
+  function handleSceneryInteraction(s) {
     const rz = kin.shipPos.z - s.currPos.z;
     const rx = kin.shipPos.x - s.currPos.x;
-    if (
-      !s.flybyDone &&
-      rz > -3.0 &&
-      rz < 3.0 &&
-      Math.abs(rx) < ud.legSpanX + 1.5 &&
-      kin.shipPos.y < ud.deckY + 2.0
-    ) {
+    if (s.kind === 'oilrig' || s.kind === 'bridge' || s.kind === 'junglearch') return checkPortal(s, rz, rx);
+    if (FLYBY_KINDS.has(s.kind) && !s.flybyDone && Math.abs(s.currPos.z) < 3 && Math.abs(rx) < 22) {
       s.flybyDone = true;
-      outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp((s.currPos.x - kin.shipPos.x) / 14, -0.9, 0.9), 1);
+      outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp(-rx / 22, -0.9, 0.9), 0);
     }
-    if (Math.abs(rz) > ud.legSpanZ + 12.0 || Math.abs(rx) > ud.legSpanX + 12.0) return;
-    applyObstacleBoxesDamage(s);
+    const bp = isObstacleReachable(s) ? SCENERY_BROADPHASE[s.kind] : null;
+    if (bp && Math.abs(rz) <= bp.rz && Math.abs(rx) <= bp.rx) applyObstacleDamage(s);
   }
-
-  function handleSceneryInteraction(s) {
-    if (s.kind === 'oilrig') return checkOilRigInteraction(s);
-    if (s.kind === 'bridge' || s.kind === 'junglearch') return checkBridgeInteraction(s);
-    if (
-      FLYBY_KINDS.has(s.kind) &&
-      !s.flybyDone &&
-      Math.abs(s.currPos.z) < 3.0 &&
-      Math.abs(s.currPos.x - kin.shipPos.x) < 22
-    ) {
-      s.flybyDone = true;
-      outbox.emit(SIM_EVENT.AUDIO_FLYBY, clamp((s.currPos.x - kin.shipPos.x) / 22, -0.9, 0.9), 0);
-    }
-    if (!isObstacleReachable(s)) return;
-    const bp = SCENERY_BROADPHASE[s.kind];
-    if (!bp) return;
-    if (Math.abs(kin.shipPos.z - s.currPos.z) > bp.rz || Math.abs(kin.shipPos.x - s.currPos.x) > bp.rx) return;
-    applyObstacleBoxesDamage(s);
-  }
-
   function stepWaterfallDrop(wf, dt) {
     wf.currPos.z += state.worldSpeed * dt;
-    const visibleNow = wf.currPos.z <= 46;
-    if (wf.inScreen !== visibleNow) {
-      wf.inScreen = visibleNow;
-      wf.mesh.visible = visibleNow;
-    }
+    const vis = wf.currPos.z <= 46;
+    if (wf.inScreen !== vis) wf.inScreen = wf.mesh.visible = vis;
     if (!wf.diveCommsSent && wf.currPos.z > -165) {
       wf.diveCommsSent = true;
-      outbox.emit(
-        SIM_EVENT.COMMS_PUSH,
-        460,
-        4.4,
-        0,
-        0,
-        'SLIPPY // TECH',
-        'Giant Guiana waterfall lip dead ahead! Ride the cascade down to the lower basin!',
-        '#44f59a'
-      );
+      const msg = 'Giant Guiana waterfall lip dead ahead! Ride the cascade down to the lower basin!';
+      outbox.emit(SIM_EVENT.COMMS_PUSH, 460, 4.4, 0, 0, 'SLIPPY // TECH', msg, '#44f59a');
     }
-    const dropT = clamp((wf.currPos.z + 12) / 42, 0, 1);
-    const nextPlateauY = 14.0 * (1 - easeInOutCubic(dropT));
-    const deltaY = nextPlateauY - state.plateauY;
-    state.plateauY = nextPlateauY;
-    kin.shipPos.y += deltaY;
-    kin.shipPrevPos.y += deltaY;
-    if (visibleNow && wf.currPos.z > -10 && wf.currPos.z < 28) {
-      applyObstacleBoxesDamage(wf);
-    }
+    const nextY = 14.0 * (1 - easeInOutCubic(clamp((wf.currPos.z + 12) / 42, 0, 1)));
+    const dY = nextY - state.plateauY;
+    state.plateauY = nextY;
+    kin.shipPos.y += dY;
+    kin.shipPrevPos.y += dY;
+    if (vis && wf.currPos.z > -10 && wf.currPos.z < 28) applyObstacleDamage(wf);
   }
-
-  function stepSceneryReaction(s, dt) {
+  function stepReaction(s, dt) {
     if (!s.physActive) return;
     if (s.physVelX) {
       s.currPos.x = clamp(s.currPos.x + s.physVelX * dt, -24, 24);
       s.physVelX *= Math.exp(-3.6 * dt);
       if (Math.abs(s.physVelX) < 0.05) s.physVelX = 0;
     }
-    const tiltDecay = Math.exp(-4.8 * dt);
-    s.physTiltX = (s.physTiltX || 0) * tiltDecay;
-    s.physTiltZ = (s.physTiltZ || 0) * tiltDecay;
-    if (Math.abs(s.physTiltX) < 0.002) s.physTiltX = 0;
-    if (Math.abs(s.physTiltZ) < 0.002) s.physTiltZ = 0;
+    const d = Math.exp(-4.8 * dt);
+    s.physTiltX = Math.abs((s.physTiltX || 0) * d) < 0.002 ? 0 : (s.physTiltX || 0) * d;
+    s.physTiltZ = Math.abs((s.physTiltZ || 0) * d) < 0.002 ? 0 : (s.physTiltZ || 0) * d;
     if (!s.physVelX && !s.physTiltX && !s.physTiltZ) s.physActive = false;
   }
-
-  function wrapSceneryItem(s) {
-    const laneX = s.baseX ?? s.currPos.x;
-    if (state.bossApproachActive && Math.abs(laneX) < ARENA_CLEAR_HALF_X) {
+  function wrapItem(s) {
+    if (state.bossApproachActive && Math.abs(s.baseX ?? s.currPos.x) < ARENA_CLEAR_HALF_X) {
       s.approachCleared = true;
-      s.inScreen = false;
-      s.mesh.visible = false;
+      s.inScreen = s.mesh.visible = false;
       return;
     }
     s.currPos.z -= CORRIDOR_SPAN;
     if (s.baseX !== undefined) s.currPos.x = s.baseX;
     if (s.physActive) {
       s.physActive = false;
-      s.physVelX = 0;
-      s.physTiltX = 0;
-      s.physTiltZ = 0;
+      s.physVelX = s.physTiltX = s.physTiltZ = 0;
     }
     if (state.level === 3) {
       const wf = jungleSceneryList.waterfallRig;
-      if (wf && Math.abs(s.currPos.z - wf.currPos.z) < 28 && s.kind !== 'junglebank') {
-        s.currPos.z -= 30;
-      }
+      if (wf && Math.abs(s.currPos.z - wf.currPos.z) < 28 && s.kind !== 'junglebank') s.currPos.z -= 30;
       s.currPos.y = getWaterfallFloorY(s.currPos.z);
     }
     s.prevPos.copy(s.currPos);
     s.wrappedThisTick = true;
     s.flybyDone = false;
   }
-
-  function stepSingleSceneryItem(s, dt, dz, inPhase1) {
+  function stepItem(s, dt, dz, inPhase1) {
     if (s.approachCleared) return;
-    if (s.kind === 'waterfall') {
-      if (inPhase1) stepWaterfallDrop(s, dt);
-      return;
-    }
-    stepSceneryReaction(s, dt);
+    if (s.kind === 'waterfall') return void (inPhase1 && stepWaterfallDrop(s, dt));
+    stepReaction(s, dt);
     s.currPos.z += dz;
     if (s.currPos.z > CORRIDOR_MAX_Z) {
-      wrapSceneryItem(s);
+      wrapItem(s);
       if (s.approachCleared) return;
     }
-    const visibleNow = s.currPos.z > -255 && s.currPos.z < 16;
-    if (s.inScreen !== visibleNow) {
-      s.inScreen = visibleNow;
-      s.mesh.visible = visibleNow;
-    }
-    if (inPhase1 && visibleNow) handleSceneryInteraction(s);
+    const vis = s.currPos.z > -255 && s.currPos.z < 16;
+    if (s.inScreen !== vis) s.inScreen = s.mesh.visible = vis;
+    if (inPhase1 && vis) handleSceneryInteraction(s);
   }
-
   function stepScenery(dt, scrollDeltaOverride = null) {
     const inPhase1 = state.fsm.activePhase === 1;
-    const inRevealBrake = state.fsm.current === GAME_STATE.BOSS_REVEAL && state.bossApproachActive;
-    if (!inPhase1 && !inRevealBrake) return;
+    if (!inPhase1 && !(state.fsm.current === GAME_STATE.BOSS_REVEAL && state.bossApproachActive)) return;
     const dz = scrollDeltaOverride !== null ? scrollDeltaOverride : state.worldSpeed * dt;
-    const activeScenery = getActiveScenery();
-    for (let i = 0; i < activeScenery.length; i++) {
-      stepSingleSceneryItem(activeScenery[i], dt, dz, inPhase1);
-    }
+    const active = getActiveScenery();
+    for (let i = 0; i < active.length; i++) stepItem(active[i], dt, dz, inPhase1);
   }
-
   function spawnPhase1Wave(w) {
     if (w % 3 === 0) {
-      for (let i = -1; i <= 1; i++) {
+      for (let i = -1; i <= 1; i++)
         spawnEnemy('xfoil', i * 12.5, 7.5 + Math.abs(i) * 4.5, -135 - Math.abs(i) * 8, i);
-      }
     } else if (w % 3 === 1) {
       spawnEnemy('skimmer', -15, 0.55, -140, 0);
       spawnEnemy('skimmer', 15, 0.55, -150, 2);
@@ -357,56 +227,26 @@ export function createSectorController({
       spawnEnemy('xfoil', -18, 6.5, -138, 0);
       spawnEnemy('xfoil', 18, 15.5, -138, 3);
     }
-    if (w === 2) {
-      outbox.emit(
-        SIM_EVENT.COMMS_PUSH,
-        280,
-        4.0,
-        0,
-        0,
-        'PEPPY // VETERAN',
-        'Do a Barrel Roll (Q/E) to deflect incoming plasma fire!',
-        '#ffbe4d'
-      );
-    } else if (w === 5) {
-      outbox.emit(
-        SIM_EVENT.COMMS_PUSH,
-        330,
-        4.0,
-        0,
-        0,
-        'FALCO // WING',
-        'Heavy Crimson Frigate ahead! Hold RMB/K for Homing Lock-On!',
-        '#57e6ff'
-      );
-    }
+    const c = WAVE_COMMS[w];
+    if (c) outbox.emit(SIM_EVENT.COMMS_PUSH, c[0], 4.0, 0, 0, c[1], c[2], c[3]);
   }
-
-  function dispatchSectorWave(cursor) {
-    if (state.level === 3) return spawnLevel3Wave(cursor, spawnEnemy, outbox, getWaterfallFloorY(-142));
-    if (state.level === 2) return spawnLevel2Wave(cursor, spawnEnemy, outbox);
-    return spawnPhase1Wave(cursor);
-  }
-
   function stepPhase1Director(dt) {
-    state.biomeMix = rampMixValue(state.biomeMix, state.targetBiomeMix, dt);
-    state.jungleMix = rampMixValue(state.jungleMix || 0, state.targetJungleMix || 0, dt);
-    state.phaseTimer += dt;
-    const t = state.phaseTimer;
-    const approaching = state.fsm.current === GAME_STATE.BOSS_APPROACH;
-    if (!approaching && t > 2.2 + state.waveCursor * 4.0 && state.waveCursor < 11) {
-      dispatchSectorWave(state.waveCursor++);
+    state.biomeMix = rampMix(state.biomeMix, state.targetBiomeMix, dt);
+    state.jungleMix = rampMix(state.jungleMix || 0, state.targetJungleMix || 0, dt);
+    const t = (state.phaseTimer += dt);
+    if (state.fsm.current === GAME_STATE.BOSS_APPROACH) return;
+    if (t > 2.2 + state.waveCursor * 4.0 && state.waveCursor < 11) {
+      const w = state.waveCursor++;
+      if (state.level === 3) spawnLevel3Wave(w, spawnEnemy, outbox, getWaterfallFloorY(-142));
+      else if (state.level === 2) spawnLevel2Wave(w, spawnEnemy, outbox);
+      else spawnPhase1Wave(w);
     }
-    if (!approaching && t > 6.5 + state.ringCursor * 8.5 && state.ringCursor < 5) {
+    if (t > 6.5 + state.ringCursor * 8.5 && state.ringCursor < 5) {
       const r = state.ringCursor++;
-      const ringFloor = getWaterfallFloorY(-155);
-      spawnRing(r % 2 === 0 ? -10.5 : 10.5, ringFloor + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
+      spawnRing(r % 2 === 0 ? -10.5 : 10.5, getWaterfallFloorY(-155) + 6.5 + (r % 3) * 4.2, -155, r % 2 === 0);
     }
-    if (!approaching && state.phaseTimer >= state.phase1Duration - 3.0) {
-      fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
-    }
+    if (t >= state.phase1Duration - 3.0) fsm.dispatch(GAME_EVENT.PHASE1_COMPLETE);
   }
-
   return {
     getActiveScenery,
     getWaterfallFloorY,
@@ -415,8 +255,8 @@ export function createSectorController({
     resetAllCorridorScenery,
     resetJungleCorridor,
     setFlightAltitude,
-    beginBossApproachClear,
-    cullBossArenaObstaclesOnly,
+    beginBossApproachClear: () => clearApproachLane((z) => z <= -255),
+    cullBossArenaObstaclesOnly: () => clearApproachLane((z) => z > -160),
     cullBossArenaScenery,
     stepScenery,
     stepPhase1Director,

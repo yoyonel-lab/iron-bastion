@@ -24,34 +24,18 @@ export function extractArwingPartTriangles(arwingRig, worldScale = 0.68) {
   return trisByPart;
 }
 
-const toSpec = (o, id, group, critical, damageScale) =>
-  Object.freeze({
-    id,
-    group,
-    critical,
-    damageScale,
-    cx: o.cx,
-    cy: o.cy,
-    cz: o.cz,
-    hx: o.hx,
-    hy: o.hy,
-    hz: o.hz,
-    rx: o.rx,
-    ry: o.ry,
-    rz: o.rz,
-  });
+const toSpec = ({ cx, cy, cz, hx, hy, hz, rx, ry, rz }, id, group, critical, damageScale) =>
+  Object.freeze({ id, group, critical, damageScale, cx, cy, cz, hx, hy, hz, rx, ry, rz });
 
 function pushSymPair(out, rightObbs, idL, grpL, idR, grpR, dmgScale) {
-  for (let i = 0; i < rightObbs.length; i++)
-    out.push(toSpec(mirrorObbX(rightObbs[i]), idL, grpL, false, dmgScale));
-  for (let i = 0; i < rightObbs.length; i++) out.push(toSpec(rightObbs[i], idR, grpR, false, dmgScale));
+  for (const o of rightObbs) out.push(toSpec(mirrorObbX(o), idL, grpL, false, dmgScale));
+  for (const o of rightObbs) out.push(toSpec(o, idR, grpR, false, dmgScale));
 }
 
 /** Derives tight multi-OBB `SHIP_HITBOX_PARTS` specs directly from an Arwing rig's real 3D triangles. */
 export function computeArwingHitboxParts(arwingRig, worldScale = 0.68) {
   const tris = extractArwingPartTriangles(arwingRig, worldScale);
   const specs = [];
-
   const coreObbs = fitMultiObbFromTriangles(tris.core, {
     fitYaw: false,
     fitRoll: false,
@@ -61,11 +45,9 @@ export function computeArwingHitboxParts(arwingRig, worldScale = 0.68) {
     minGain: 0.05,
     trim: { xLow: 0.02, xHigh: 0.02 },
   });
-  if (coreObbs.length >= 2) {
-    specs.push(toSpec(coreObbs[0], 'nose', 'core', true, 1.0), toSpec(coreObbs[1], 'fuselage', 'core', true, 1.0));
-  } else if (coreObbs.length === 1) {
-    specs.push(toSpec(coreObbs[0], 'fuselage', 'core', true, 1.0));
-  }
+  if (coreObbs.length >= 2)
+    specs.push(toSpec(coreObbs[0], 'nose', 'core', true, 1), toSpec(coreObbs[1], 'fuselage', 'core', true, 1));
+  else if (coreObbs.length === 1) specs.push(toSpec(coreObbs[0], 'fuselage', 'core', true, 1));
 
   pushSymPair(
     specs,
@@ -115,20 +97,15 @@ export function computeArwingHitboxParts(arwingRig, worldScale = 0.68) {
 
 /** Computes the exact broadphase enclosing local AABB `{ cx, cy, cz, hx, hy, hz }` of a parts spec list. */
 export function computeBroadphaseFromParts(parts) {
-  let minX = Infinity,
-    maxX = -Infinity,
-    minY = Infinity,
-    maxY = -Infinity,
-    minZ = Infinity,
-    maxZ = -Infinity;
-  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const quat = new THREE.Quaternion();
-  const ax = new THREE.Vector3(),
-    ay = new THREE.Vector3(),
-    az = new THREE.Vector3();
-
-  for (let i = 0; i < parts.length; i++) {
-    const s = parts[i];
+  let [minX, maxX, minY, maxY, minZ, maxZ] = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity];
+  const [euler, quat, ax, ay, az] = [
+    new THREE.Euler(0, 0, 0, 'YXZ'),
+    new THREE.Quaternion(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+  ];
+  for (const s of parts) {
     quat.setFromEuler(euler.set(s.rx, s.ry, s.rz, 'YXZ'));
     ax.set(1, 0, 0).applyQuaternion(quat);
     ay.set(0, 1, 0).applyQuaternion(quat);
@@ -136,12 +113,14 @@ export function computeBroadphaseFromParts(parts) {
     const ex = Math.abs(ax.x) * s.hx + Math.abs(ay.x) * s.hy + Math.abs(az.x) * s.hz;
     const ey = Math.abs(ax.y) * s.hx + Math.abs(ay.y) * s.hy + Math.abs(az.y) * s.hz;
     const ez = Math.abs(ax.z) * s.hx + Math.abs(ay.z) * s.hy + Math.abs(az.z) * s.hz;
-    minX = Math.min(minX, s.cx - ex);
-    maxX = Math.max(maxX, s.cx + ex);
-    minY = Math.min(minY, s.cy - ey);
-    maxY = Math.max(maxY, s.cy + ey);
-    minZ = Math.min(minZ, s.cz - ez);
-    maxZ = Math.max(maxZ, s.cz + ez);
+    [minX, maxX, minY, maxY, minZ, maxZ] = [
+      Math.min(minX, s.cx - ex),
+      Math.max(maxX, s.cx + ex),
+      Math.min(minY, s.cy - ey),
+      Math.max(maxY, s.cy + ey),
+      Math.min(minZ, s.cz - ez),
+      Math.max(maxZ, s.cz + ez),
+    ];
   }
   return Object.freeze({
     cx: roundN((minX + maxX) * 0.5, 100),

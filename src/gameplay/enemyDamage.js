@@ -2,680 +2,300 @@ import { LIFE_STATE } from '../core/arena.js';
 import { clamp } from '../core/math.js';
 import { HIT_ZONE_ROLE } from '../physics/geometry.js';
 
-/** Death resolution modes returned by `resolveEnemyDeathMode()`. */
-export const ENEMY_DEATH_MODE = Object.freeze({
-  AGONY: 'agony',
-  INSTANT_SHATTER: 'instant_shatter',
-});
-
-/** Preset-scaled debris budgets (4A: 36-slot pool, 16 active cap on MOBILE/PERFORMANCE, Arwing chunks protected). */
+export const ENEMY_DEATH_MODE = Object.freeze({ AGONY: 'agony', INSTANT_SHATTER: 'instant_shatter' });
+const mkB = (a, b, c, d, e, f) =>
+  Object.freeze({
+    maxEnemyActive: a,
+    maxChunksPerKill: b,
+    maxChunksPerNova: c,
+    debrisLifeSec: d,
+    bossDebrisLifeSec: e,
+    sparkIntervalSec: f,
+  });
 export const ENEMY_DEBRIS_BUDGET = Object.freeze({
-  mobile: Object.freeze({
-    maxEnemyActive: 16,
-    maxChunksPerKill: 3,
-    maxChunksPerNova: 2,
-    debrisLifeSec: 1.85,
-    bossDebrisLifeSec: 3.4,
-    sparkIntervalSec: 0.22,
-  }),
-  desktop: Object.freeze({
-    maxEnemyActive: 30,
-    maxChunksPerKill: 6,
-    maxChunksPerNova: 3,
-    debrisLifeSec: 2.35,
-    bossDebrisLifeSec: 4.4,
-    sparkIntervalSec: 0.14,
-  }),
+  mobile: mkB(16, 3, 2, 1.85, 3.4, 0.22),
+  desktop: mkB(30, 6, 3, 2.35, 4.4, 0.14),
 });
+export const resolveEnemyDebrisBudget = (preset = 'HIGH', isMobile = false) =>
+  isMobile || preset === 'MOBILE' || preset === 'PERF' || preset === 'PERFORMANCE'
+    ? ENEMY_DEBRIS_BUDGET.mobile
+    : ENEMY_DEBRIS_BUDGET.desktop;
 
-/** Resolves mobile vs desktop debris budget from quality preset name or coarse-pointer flag. */
-export function resolveEnemyDebrisBudget(preset = 'HIGH', isMobile = false) {
-  if (isMobile || preset === 'MOBILE' || preset === 'PERF' || preset === 'PERFORMANCE') {
-    return ENEMY_DEBRIS_BUDGET.mobile;
-  }
-  return ENEMY_DEBRIS_BUDGET.desktop;
-}
-
-const DEF_PART = (id, bit, threshold, geoKey, anchor, opts = {}) =>
+const gSide = (g, s) => (g.endsWith('_') ? `${g}${s}` : g);
+const P = (id, bit, threshold, geoKey, x, y, z, o = {}) =>
   Object.freeze({
     id,
     bit,
     mask: 1 << bit,
     threshold,
     geoKey,
-    anchor: Object.freeze(anchor),
-    side: opts.side ?? (anchor[0] < -0.1 ? -1 : anchor[0] > 0.1 ? 1 : 0),
-    rotZ: opts.rotZ ?? 0,
-    rotY: opts.rotY ?? 0,
-    cascade: Object.freeze(opts.cascade || []),
-    nodeKey: opts.nodeKey || null,
-    rollBias: opts.rollBias ?? 0,
-    fireRatePenalty: opts.fireRatePenalty ?? 0,
-    jumpPenalty: opts.jumpPenalty ?? 0,
+    anchor: Object.freeze([x, y, z]),
+    side: o.s ?? (x < -0.1 ? -1 : x > 0.1 ? 1 : 0),
+    rotZ: o.rZ ?? 0,
+    rotY: o.rY ?? 0,
+    cascade: Object.freeze(o.cas || []),
+    nodeKey: o.nk || null,
+    rollBias: o.rb ?? 0,
+    fireRatePenalty: o.fp ?? 0,
+    jumpPenalty: o.jp ?? 0,
   });
-
-const DEF_CHUNK = (geoKey, anchor, opts = {}) =>
+const PLR = (base, bitL, th, g, x, y, z, rb, oL = {}, oR = {}) => [
+  P(`${base}_l`, bitL, th, gSide(g, 'l'), -x, y, z, { s: -1, rb, ...oL }),
+  P(`${base}_r`, bitL + 1, th, gSide(g, 'r'), x, y, z, { s: 1, rb: -rb, ...oR }),
+];
+const C = (geoKey, x, y, z, dx, dy, dz, speed, spin, priority, bit = 0, rotZ = 0, rotY = 0) =>
   Object.freeze({
     geoKey,
-    anchor: Object.freeze(anchor),
-    bit: opts.bit ?? 0,
-    dir: Object.freeze(opts.dir || [0, 0.35, 0.25]),
-    speed: opts.speed ?? 13,
-    spin: opts.spin ?? 7.5,
-    rotZ: opts.rotZ ?? 0,
-    rotY: opts.rotY ?? 0,
-    priority: opts.priority ?? 2,
+    anchor: Object.freeze([x, y, z]),
+    bit,
+    dir: Object.freeze([dx, dy, dz]),
+    speed,
+    spin,
+    rotZ,
+    rotY,
+    priority,
   });
+const CLR = (g, x, y, z, dx, dy, dz, spd, spin, pL, pR, bitL = 0) => [
+  C(gSide(g, 'l'), -x, y, z, -dx, dy, dz, spd, spin, pL, bitL),
+  C(gSide(g, 'r'), x, y, z, dx, dy, dz, spd, spin, pR, bitL ? bitL + 1 : 0),
+];
+const S = (surface, agonySec, heavy, parts, chunks) =>
+  Object.freeze({
+    surface,
+    agonySec,
+    heavy,
+    partMap: Object.freeze(Object.fromEntries(parts.map((p) => [p.id, p]))),
+    deathChunks: Object.freeze(chunks),
+  });
+const mkWasp = (p, by, wx, wy, wz) => {
+  const parts = PLR('wing', 1, 7, `${p}_wing_`, wx, wy, wz, 0.34, { nk: 'wingR' }, { nk: 'wingL' });
+  return S(false, 0.4, false, parts, [
+    C(`${p}_body`, 0, by, 0, 0, 0.35, 0.25, 11, 6.5, 0),
+    ...CLR(`${p}_wing_`, wx, wy, wz, 1, 0.65, 0.2, 14, 9, 1, 1, 1),
+  ]);
+};
 
-const SPIDER_ANGLES = [0.65, -0.65, Math.PI - 0.65, Math.PI + 0.65];
-
-function makeSpiderPartMap() {
-  const parts = {};
-  for (let i = 0; i < SPIDER_ANGLES.length; i++) {
-    const a = SPIDER_ANGLES[i];
-    const dx = Math.cos(a);
-    const dz = Math.sin(a);
-    const id = `leg_${i}`;
-    parts[id] = DEF_PART(id, i + 1, 14, 'cayman_leg', [dx * 2.6, 0.2, dz * 2.6], {
-      side: dx < 0 ? -1 : 1,
-      rotY: Math.atan2(-dz, dx),
-      jumpPenalty: 0.2,
-    });
-  }
-  return Object.freeze(parts);
-}
-
-function makeSpiderDeathChunks() {
+const PI = Math.PI;
+const SPIDER_ANGLES = [0.65, -0.65, PI - 0.65, PI + 0.65];
+function makeSpiderSpec() {
+  const parts = [];
   const chunks = [
-    DEF_CHUNK('cayman_chassis', [0, 0.2, 0.1], { dir: [0, 0.25, 0.4], speed: 10, spin: 5.5, priority: 0 }),
-    DEF_CHUNK('cayman_dome', [0, 1.5, 0.1], { dir: [0, 1.0, 0.15], speed: 15, spin: 9.0, priority: 1 }),
+    C('cayman_chassis', 0, 0.2, 0.1, 0, 0.25, 0.4, 10, 5.5, 0),
+    C('cayman_dome', 0, 1.5, 0.1, 0, 1, 0.15, 15, 9, 1),
   ];
   for (let i = 0; i < SPIDER_ANGLES.length; i++) {
-    const a = SPIDER_ANGLES[i];
-    const dx = Math.cos(a);
-    const dz = Math.sin(a);
+    const dx = Math.cos(SPIDER_ANGLES[i]);
+    const dz = Math.sin(SPIDER_ANGLES[i]);
+    const ax = dx * 2.6;
+    const az = dz * 2.6;
+    const rY = Math.atan2(-dz, dx);
+    parts.push(P(`leg_${i}`, i + 1, 14, 'cayman_leg', ax, 0.2, az, { s: dx < 0 ? -1 : 1, rY, jp: 0.2 }));
     chunks.push(
-      DEF_CHUNK('cayman_leg', [dx * 2.6, 0.2, dz * 2.6], {
-        bit: i + 1,
-        dir: [dx * 1.1, 0.45, dz * 0.8 + 0.2],
-        speed: 14,
-        spin: 8.5,
-        rotY: Math.atan2(-dz, dx),
-        priority: i < 2 ? 1 : 2,
-      })
+      C('cayman_leg', ax, 0.2, az, dx * 1.1, 0.45, dz * 0.8 + 0.2, 14, 8.5, i < 2 ? 1 : 2, i + 1, 0, rY)
     );
   }
-  return Object.freeze(chunks);
+  return S(false, 0.5, true, parts, chunks);
 }
 
-/**
- * Canonical SSOT structural decomposition & fragmentation specs for all 9 corridor enemy classes
- * (10 visual variants including `wasp_toucan` and `wasp_macaw`).
- */
+const XFOIL_P = [
+  P('foil_diag_a', 1, 7, 'xfoil_spar', 1.4, 0.9, 0.25, { s: 1, rZ: 0.62, rb: -0.26 }),
+  P('foil_diag_b', 2, 7, 'xfoil_spar', -1.4, 0.9, 0.25, { s: -1, rZ: -0.62, rb: 0.26 }),
+];
+const XFOIL_C = [
+  C('xfoil_core', 0, 0, 0, 0, 0.35, 0.3, 11, 6.5, 0),
+  C('xfoil_spar', 1.4, 0.9, 0.25, 0.9, 0.65, 0.2, 15, 9.5, 1, 1, 0.62),
+  C('xfoil_spar', -1.4, 0.9, 0.25, -0.9, 0.65, 0.2, 15, 9.5, 1, 2, PI - 0.62),
+  C('xfoil_spar', -1.4, -0.9, 0.25, -0.9, -0.35, 0.25, 14, 9, 2, 1, PI + 0.62),
+  C('xfoil_spar', 1.4, -0.9, 0.25, 0.9, -0.35, 0.25, 14, 9, 2, 2, -0.62),
+];
+const FRIG_P = [
+  ...PLR('pod', 1, 18, 'frigate_pod', 3.8, 0.1, 1, 0.18, { fp: 0.2 }, { fp: 0.2 }),
+  P('ventral_fin', 3, 18, 'frigate_ventral', 0, -1.65, 0.45, { s: 0 }),
+];
+const FRIG_C = [
+  C('frigate_hull_f', 0, 0.1, -2, -0.35, 0.45, -0.35, 12, 4.5, 0),
+  C('frigate_hull_r', 0, 0.1, 2, 0.35, 0.25, 0.65, 11, 4, 0),
+  C('frigate_dorsal', 0, 2, 0.4, 0.1, 1.05, 0.1, 16, 7, 1),
+  ...CLR('frigate_pod', 3.8, 0.1, 1, 1.05, 0.35, 0.3, 15, 7.5, 1, 2, 1),
+  C('frigate_ventral', 0, -1.65, 0.45, 0, -0.75, 0.35, 13, 6.5, 2, 3),
+];
+const GUN_P = [
+  ...PLR('rotor', 1, 14, 'gunship_rotor', 3.8, 1.32, -0.2, 0.22, { nk: 'rotorL' }, { nk: 'rotorR' }),
+  ...PLR('wing', 3, 18, 'gunship_wing_', 2.35, 0.36, -0.45, 0.32, { cas: ['rotor_l'] }, { cas: ['rotor_r'] }),
+];
+const GUN_C = [
+  C('gunship_hull', 0, 0.18, 0.1, 0, 0.3, 0.35, 10, 5.5, 0),
+  ...CLR('gunship_wing_', 2.35, 0.36, -0.45, 1, 0.45, 0.2, 14, 8, 1, 1, 3),
+  ...CLR('gunship_rotor', 3.8, 1.32, -0.2, 0.7, 1, 0.1, 16, 12, 2, 2, 1),
+  C('gunship_nacelle', -3.8, 0.55, -0.2, -0.9, 0.2, 0.35, 13, 7.5, 2, 3),
+];
+const SKIM_C = [
+  C('skimmer_bridge', 0, 0.25, -0.4, 0, 0.95, 0.15, 14, 7.5, 0),
+  ...CLR('skimmer_pontoon', 0.95, 0.08, 0, 0.95, 0.55, 0.25, 13, 8, 1, 1),
+];
+const CRAWL_C = [
+  C('crawler_turret', 0, 1.1, 0, 0.05, 1.25, 0.1, 17, 8.5, 0),
+  ...CLR('crawler_hull_', 0.95, 0.25, 0, 0.95, 0.5, 0.2, 12, 6, 1, 1),
+];
+const INT_P = PLR('wing', 1, 6, 'interceptor_wing_', 1.35, -0.05, 0, 0.32);
+const INT_C = [
+  C('interceptor_core', 0, 0.06, -0.2, 0, 0.35, 0.25, 12, 7, 0),
+  ...CLR('interceptor_wing_', 1.35, -0.05, 0, 1, 0.5, 0.2, 15, 9.5, 1, 1, 1),
+];
+const PIR_P = PLR('fin', 1, 10, 'piranha_fin_', 1.72, 0.04, -0.45, 0.22);
+const PIR_C = [
+  C('piranha_torso', 0, 0.3, -0.5, 0, 0.55, 0.3, 11, 6, 0),
+  C('piranha_jaw', 0, 0.15, 2, 0, 0.95, -0.3, 14, 8, 1),
+  ...CLR('piranha_fin_', 1.72, 0.04, -0.45, 1, 0.55, 0.2, 13, 8.5, 1, 2, 1),
+];
+
 export const ENEMY_DAMAGE_SPECS = Object.freeze({
-  xfoil: Object.freeze({
-    surface: false,
-    agonySec: 0.42,
-    heavy: false,
-    partMap: Object.freeze({
-      foil_diag_a: DEF_PART('foil_diag_a', 1, 7, 'xfoil_spar', [1.4, 0.9, 0.25], {
-        side: 1,
-        rotZ: 0.62,
-        rollBias: -0.26,
-      }),
-      foil_diag_b: DEF_PART('foil_diag_b', 2, 7, 'xfoil_spar', [-1.4, 0.9, 0.25], {
-        side: -1,
-        rotZ: -0.62,
-        rollBias: 0.26,
-      }),
-    }),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('xfoil_core', [0, 0, 0], { dir: [0, 0.35, 0.3], speed: 11, spin: 6.5, priority: 0 }),
-      DEF_CHUNK('xfoil_spar', [1.4, 0.9, 0.25], {
-        bit: 1,
-        dir: [0.9, 0.65, 0.2],
-        speed: 15,
-        spin: 9.5,
-        rotZ: 0.62,
-        priority: 1,
-      }),
-      DEF_CHUNK('xfoil_spar', [-1.4, 0.9, 0.25], {
-        bit: 2,
-        dir: [-0.9, 0.65, 0.2],
-        speed: 15,
-        spin: 9.5,
-        rotZ: Math.PI - 0.62,
-        priority: 1,
-      }),
-      DEF_CHUNK('xfoil_spar', [-1.4, -0.9, 0.25], {
-        bit: 1,
-        dir: [-0.9, -0.35, 0.25],
-        speed: 14,
-        spin: 9.0,
-        rotZ: Math.PI + 0.62,
-        priority: 2,
-      }),
-      DEF_CHUNK('xfoil_spar', [1.4, -0.9, 0.25], {
-        bit: 2,
-        dir: [0.9, -0.35, 0.25],
-        speed: 14,
-        spin: 9.0,
-        rotZ: -0.62,
-        priority: 2,
-      }),
-    ]),
-  }),
-
-  skimmer: Object.freeze({
-    surface: true,
-    agonySec: 0,
-    heavy: false,
-    partMap: Object.freeze({}),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('skimmer_bridge', [0, 0.25, -0.4], { dir: [0, 0.95, 0.15], speed: 14, spin: 7.5, priority: 0 }),
-      DEF_CHUNK('skimmer_pontoon', [-0.95, 0.08, 0], {
-        dir: [-0.95, 0.55, 0.25],
-        speed: 13,
-        spin: 8.0,
-        priority: 1,
-      }),
-      DEF_CHUNK('skimmer_pontoon', [0.95, 0.08, 0], {
-        dir: [0.95, 0.55, 0.25],
-        speed: 13,
-        spin: 8.0,
-        priority: 1,
-      }),
-    ]),
-  }),
-
-  frigate: Object.freeze({
-    surface: false,
-    agonySec: 0.58,
-    heavy: true,
-    partMap: Object.freeze({
-      pod_l: DEF_PART('pod_l', 1, 18, 'frigate_pod', [-3.8, 0.1, 1.0], {
-        side: -1,
-        rollBias: 0.18,
-        fireRatePenalty: 0.2,
-      }),
-      pod_r: DEF_PART('pod_r', 2, 18, 'frigate_pod', [3.8, 0.1, 1.0], {
-        side: 1,
-        rollBias: -0.18,
-        fireRatePenalty: 0.2,
-      }),
-      ventral_fin: DEF_PART('ventral_fin', 3, 18, 'frigate_ventral', [0, -1.65, 0.45], {
-        side: 0,
-      }),
-    }),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('frigate_hull_f', [0, 0.1, -2.0], {
-        dir: [-0.35, 0.45, -0.35],
-        speed: 12,
-        spin: 4.5,
-        priority: 0,
-      }),
-      DEF_CHUNK('frigate_hull_r', [0, 0.1, 2.0], { dir: [0.35, 0.25, 0.65], speed: 11, spin: 4.0, priority: 0 }),
-      DEF_CHUNK('frigate_dorsal', [0, 2.0, 0.4], { dir: [0.1, 1.05, 0.1], speed: 16, spin: 7.0, priority: 1 }),
-      DEF_CHUNK('frigate_pod', [-3.8, 0.1, 1.0], {
-        bit: 1,
-        dir: [-1.05, 0.35, 0.3],
-        speed: 15,
-        spin: 7.5,
-        priority: 1,
-      }),
-      DEF_CHUNK('frigate_pod', [3.8, 0.1, 1.0], {
-        bit: 2,
-        dir: [1.05, 0.35, 0.3],
-        speed: 15,
-        spin: 7.5,
-        priority: 2,
-      }),
-      DEF_CHUNK('frigate_ventral', [0, -1.65, 0.45], {
-        bit: 3,
-        dir: [0, -0.75, 0.35],
-        speed: 13,
-        spin: 6.5,
-        priority: 2,
-      }),
-    ]),
-  }),
-
-  crawler: Object.freeze({
-    surface: true,
-    agonySec: 0,
-    heavy: false,
-    partMap: Object.freeze({}),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('crawler_turret', [0, 1.1, 0], { dir: [0.05, 1.25, 0.1], speed: 17, spin: 8.5, priority: 0 }),
-      DEF_CHUNK('crawler_hull_l', [-0.95, 0.25, 0], { dir: [-0.95, 0.5, 0.2], speed: 12, spin: 6.0, priority: 1 }),
-      DEF_CHUNK('crawler_hull_r', [0.95, 0.25, 0], { dir: [0.95, 0.5, 0.2], speed: 12, spin: 6.0, priority: 1 }),
-    ]),
-  }),
-
-  gunship: Object.freeze({
-    surface: false,
-    agonySec: 0.52,
-    heavy: true,
-    partMap: Object.freeze({
-      rotor_l: DEF_PART('rotor_l', 1, 14, 'gunship_rotor', [-3.8, 1.32, -0.2], {
-        side: -1,
-        nodeKey: 'rotorL',
-        rollBias: 0.22,
-      }),
-      rotor_r: DEF_PART('rotor_r', 2, 14, 'gunship_rotor', [3.8, 1.32, -0.2], {
-        side: 1,
-        nodeKey: 'rotorR',
-        rollBias: -0.22,
-      }),
-      wing_l: DEF_PART('wing_l', 3, 18, 'gunship_wing_l', [-2.35, 0.36, -0.45], {
-        side: -1,
-        cascade: ['rotor_l'],
-        rollBias: 0.32,
-      }),
-      wing_r: DEF_PART('wing_r', 4, 18, 'gunship_wing_r', [2.35, 0.36, -0.45], {
-        side: 1,
-        cascade: ['rotor_r'],
-        rollBias: -0.32,
-      }),
-    }),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('gunship_hull', [0, 0.18, 0.1], { dir: [0, 0.3, 0.35], speed: 10, spin: 5.5, priority: 0 }),
-      DEF_CHUNK('gunship_wing_l', [-2.35, 0.36, -0.45], {
-        bit: 3,
-        dir: [-1.0, 0.45, 0.2],
-        speed: 14,
-        spin: 8.0,
-        priority: 1,
-      }),
-      DEF_CHUNK('gunship_wing_r', [2.35, 0.36, -0.45], {
-        bit: 4,
-        dir: [1.0, 0.45, 0.2],
-        speed: 14,
-        spin: 8.0,
-        priority: 1,
-      }),
-      DEF_CHUNK('gunship_rotor', [-3.8, 1.32, -0.2], {
-        bit: 1,
-        dir: [-0.7, 1.0, 0.1],
-        speed: 16,
-        spin: 12.0,
-        priority: 2,
-      }),
-      DEF_CHUNK('gunship_rotor', [3.8, 1.32, -0.2], {
-        bit: 2,
-        dir: [0.7, 1.0, 0.1],
-        speed: 16,
-        spin: 12.0,
-        priority: 2,
-      }),
-      DEF_CHUNK('gunship_nacelle', [-3.8, 0.55, -0.2], {
-        bit: 3,
-        dir: [-0.9, 0.2, 0.35],
-        speed: 13,
-        spin: 7.5,
-        priority: 2,
-      }),
-    ]),
-  }),
-
-  interceptor: Object.freeze({
-    surface: false,
-    agonySec: 0.38,
-    heavy: false,
-    partMap: Object.freeze({
-      wing_l: DEF_PART('wing_l', 1, 6, 'interceptor_wing_l', [-1.35, -0.05, 0.0], {
-        side: -1,
-        rollBias: 0.32,
-      }),
-      wing_r: DEF_PART('wing_r', 2, 6, 'interceptor_wing_r', [1.35, -0.05, 0.0], {
-        side: 1,
-        rollBias: -0.32,
-      }),
-    }),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('interceptor_core', [0, 0.06, -0.2], { dir: [0, 0.35, 0.25], speed: 12, spin: 7.0, priority: 0 }),
-      DEF_CHUNK('interceptor_wing_l', [-1.35, -0.05, 0.0], {
-        bit: 1,
-        dir: [-1.0, 0.5, 0.2],
-        speed: 15,
-        spin: 9.5,
-        priority: 1,
-      }),
-      DEF_CHUNK('interceptor_wing_r', [1.35, -0.05, 0.0], {
-        bit: 2,
-        dir: [1.0, 0.5, 0.2],
-        speed: 15,
-        spin: 9.5,
-        priority: 1,
-      }),
-    ]),
-  }),
-
-  wasp_toucan: Object.freeze({
-    surface: false,
-    agonySec: 0.4,
-    heavy: false,
-    partMap: Object.freeze({
-      wing_l: DEF_PART('wing_l', 1, 7, 'toucan_wing_l', [-1.8, 0.32, -0.4], {
-        side: -1,
-        nodeKey: 'wingR',
-        rollBias: 0.34,
-      }),
-      wing_r: DEF_PART('wing_r', 2, 7, 'toucan_wing_r', [1.8, 0.32, -0.4], {
-        side: 1,
-        nodeKey: 'wingL',
-        rollBias: -0.34,
-      }),
-    }),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('toucan_body', [0, 0.08, 0], { dir: [0, 0.35, 0.25], speed: 11, spin: 6.5, priority: 0 }),
-      DEF_CHUNK('toucan_wing_l', [-1.8, 0.32, -0.4], {
-        bit: 1,
-        dir: [-1.0, 0.65, 0.2],
-        speed: 14,
-        spin: 9.0,
-        priority: 1,
-      }),
-      DEF_CHUNK('toucan_wing_r', [1.8, 0.32, -0.4], {
-        bit: 2,
-        dir: [1.0, 0.65, 0.2],
-        speed: 14,
-        spin: 9.0,
-        priority: 1,
-      }),
-    ]),
-  }),
-
-  wasp_macaw: Object.freeze({
-    surface: false,
-    agonySec: 0.4,
-    heavy: false,
-    partMap: Object.freeze({
-      wing_l: DEF_PART('wing_l', 1, 7, 'macaw_wing_l', [-2.1, 0.08, -0.45], {
-        side: -1,
-        nodeKey: 'wingR',
-        rollBias: 0.34,
-      }),
-      wing_r: DEF_PART('wing_r', 2, 7, 'macaw_wing_r', [2.1, 0.08, -0.45], {
-        side: 1,
-        nodeKey: 'wingL',
-        rollBias: -0.34,
-      }),
-    }),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('macaw_body', [0, 0.06, 0], { dir: [0, 0.35, 0.25], speed: 11, spin: 6.5, priority: 0 }),
-      DEF_CHUNK('macaw_wing_l', [-2.1, 0.08, -0.45], {
-        bit: 1,
-        dir: [-1.0, 0.65, 0.2],
-        speed: 14,
-        spin: 9.0,
-        priority: 1,
-      }),
-      DEF_CHUNK('macaw_wing_r', [2.1, 0.08, -0.45], {
-        bit: 2,
-        dir: [1.0, 0.65, 0.2],
-        speed: 14,
-        spin: 9.0,
-        priority: 1,
-      }),
-    ]),
-  }),
-
-  piranha: Object.freeze({
-    surface: true,
-    agonySec: 0,
-    heavy: false,
-    partMap: Object.freeze({
-      fin_l: DEF_PART('fin_l', 1, 10, 'piranha_fin_l', [-1.72, 0.04, -0.45], {
-        side: -1,
-        rollBias: 0.22,
-      }),
-      fin_r: DEF_PART('fin_r', 2, 10, 'piranha_fin_r', [1.72, 0.04, -0.45], {
-        side: 1,
-        rollBias: -0.22,
-      }),
-    }),
-    deathChunks: Object.freeze([
-      DEF_CHUNK('piranha_torso', [0, 0.3, -0.5], { dir: [0, 0.55, 0.3], speed: 11, spin: 6.0, priority: 0 }),
-      DEF_CHUNK('piranha_jaw', [0, 0.15, 2.0], { dir: [0, 0.95, -0.3], speed: 14, spin: 8.0, priority: 1 }),
-      DEF_CHUNK('piranha_fin_l', [-1.72, 0.04, -0.45], {
-        bit: 1,
-        dir: [-1.0, 0.55, 0.2],
-        speed: 13,
-        spin: 8.5,
-        priority: 1,
-      }),
-      DEF_CHUNK('piranha_fin_r', [1.72, 0.04, -0.45], {
-        bit: 2,
-        dir: [1.0, 0.55, 0.2],
-        speed: 13,
-        spin: 8.5,
-        priority: 2,
-      }),
-    ]),
-  }),
-
-  cayman: Object.freeze({
-    surface: false,
-    agonySec: 0.5,
-    heavy: true,
-    partMap: makeSpiderPartMap(),
-    deathChunks: makeSpiderDeathChunks(),
-  }),
+  xfoil: S(false, 0.42, false, XFOIL_P, XFOIL_C),
+  skimmer: S(true, 0, false, [], SKIM_C),
+  frigate: S(false, 0.58, true, FRIG_P, FRIG_C),
+  crawler: S(true, 0, false, [], CRAWL_C),
+  gunship: S(false, 0.52, true, GUN_P, GUN_C),
+  interceptor: S(false, 0.38, false, INT_P, INT_C),
+  wasp_toucan: mkWasp('toucan', 0.08, 1.8, 0.32, -0.4),
+  wasp_macaw: mkWasp('macaw', 0.06, 2.1, 0.08, -0.45),
+  piranha: S(true, 0, false, PIR_P, PIR_C),
+  cayman: makeSpiderSpec(),
 });
 
-/** Resolves the canonical decomposition spec for an enemy slot (handling Toucan/Macaw variants). */
-export function getEnemyDamageSpec(e) {
-  if (!e) return null;
-  if (e.kind === 'wasp')
-    return e.variant % 2 === 1 ? ENEMY_DAMAGE_SPECS.wasp_macaw : ENEMY_DAMAGE_SPECS.wasp_toucan;
-  return ENEMY_DAMAGE_SPECS[e.kind] || null;
-}
+export const getEnemyDamageSpec = (e) =>
+  !e
+    ? null
+    : e.kind === 'wasp'
+      ? ENEMY_DAMAGE_SPECS[e.variant % 2 === 1 ? 'wasp_macaw' : 'wasp_toucan']
+      : ENEMY_DAMAGE_SPECS[e.kind] || null;
+export const resolveEnemyPartKey = (id) =>
+  !id ? null : id.startsWith('leg_upper_') || id.startsWith('leg_lower_') ? `leg_${id.slice(-1)}` : id;
 
-/** Normalizes a hitbox part id (`leg_upper_2` / `leg_lower_2` -> `leg_2`) to its structural key. */
-export function resolveEnemyPartKey(partId) {
-  if (!partId) return null;
-  if (partId.startsWith('leg_upper_') || partId.startsWith('leg_lower_')) {
-    return `leg_${partId.slice(-1)}`;
-  }
-  return partId;
-}
-
-/** Resets all zero-GC per-slot structural damage and agony fields on spawn or pool release. */
 export function resetEnemyDamageState(e, maxHp = 0) {
   e.maxHp = maxHp || e.maxHp || 24;
-  e.detachedMask = 0;
-  e.scorch = 0;
+  e.detachedMask = e.scorch = e.agonyTimer = e.agonyDur = e.agonySparkTimer = 0;
+  e.agonyVelX = e.agonyVelY = e.agonyVelZ = e.agonyRoll = e.agonyPitch = e.rollBias = 0;
   e.dmgVisualDirty = true;
-  e.dying = false;
-  e.agonyTimer = 0;
-  e.agonyDur = 0;
-  e.agonySparkTimer = 0;
-  e.agonyMidShedDone = false;
-  e.agonySpinDir = 1;
-  e.agonyVelX = 0;
-  e.agonyVelY = 0;
-  e.agonyVelZ = 0;
-  e.agonyRoll = 0;
-  e.agonyPitch = 0;
-  e.rollBias = 0;
-  e.fireRateMul = 1;
-  e.jumpHeightMul = 1;
+  e.dying = e.agonyMidShedDone = false;
+  e.agonySpinDir = e.fireRateMul = e.jumpHeightMul = 1;
   if (!e.partDmg) e.partDmg = new Float32Array(8);
   else e.partDmg.fill(0);
 }
-
-/** Recomputes lightweight gameplay degradation modifiers from `e.detachedMask`. */
 export function recomputeEnemyDegradation(e) {
   const spec = getEnemyDamageSpec(e);
   if (!spec) return;
   let rollBias = 0;
-  let firePenalty = 0;
-  let jumpPenalty = 0;
+  let firePen = 0;
+  let jumpPen = 0;
   const mask = e.detachedMask || 0;
-  for (const part of Object.values(spec.partMap)) {
-    if ((mask & part.mask) === 0) continue;
-    rollBias += part.rollBias;
-    firePenalty += part.fireRatePenalty;
-    jumpPenalty += part.jumpPenalty;
+  for (const p of Object.values(spec.partMap)) {
+    if ((mask & p.mask) === 0) continue;
+    rollBias += p.rollBias;
+    firePen += p.fireRatePenalty;
+    jumpPen += p.jumpPenalty;
   }
   e.rollBias = clamp(rollBias, -0.65, 0.65);
-  e.fireRateMul = clamp(1 + firePenalty, 1, 1.8);
-  e.jumpHeightMul = clamp(1 - jumpPenalty, 0.25, 1);
+  e.fireRateMul = clamp(1 + firePen, 1, 1.8);
+  e.jumpHeightMul = clamp(1 - jumpPen, 0.25, 1);
 }
-
 const _detachedOut = [];
-
-function detachPartWithCascade(e, spec, partKey, out) {
+function detachCascade(e, spec, partKey, out) {
   const part = spec.partMap[partKey];
   if (!part || (e.detachedMask & part.mask) !== 0) return;
   e.detachedMask |= part.mask;
   e.dmgVisualDirty = true;
   out.push(part);
-  for (let i = 0; i < part.cascade.length; i++) {
-    detachPartWithCascade(e, spec, part.cascade[i], out);
-  }
+  for (let i = 0; i < part.cascade.length; i++) detachCascade(e, spec, part.cascade[i], out);
 }
-
-/**
- * Applies structural part damage to an enemy slot when struck before death.
- * Returns a reused zero-GC array of newly sheared `DEF_PART` specs (empty if none detached).
- */
 export function applyEnemyPartHit(e, partId, dmg, out = _detachedOut) {
   out.length = 0;
   const spec = getEnemyDamageSpec(e);
   if (!spec || dmg <= 0) return out;
-  const maxHp = Math.max(1, e.maxHp || 24);
-  e.scorch = clamp(1 - Math.max(0, e.hp) / maxHp, 0, 1);
+  e.scorch = clamp(1 - Math.max(0, e.hp) / Math.max(1, e.maxHp || 24), 0, 1);
   e.dmgVisualDirty = true;
-
-  const partKey = resolveEnemyPartKey(partId);
-  const part = partKey ? spec.partMap[partKey] : null;
+  const key = resolveEnemyPartKey(partId);
+  const part = key ? spec.partMap[key] : null;
   if (!part || (e.detachedMask & part.mask) !== 0) return out;
-
   if (!e.partDmg) e.partDmg = new Float32Array(8);
-  e.partDmg[part.bit] += dmg;
-  if (e.partDmg[part.bit] >= part.threshold) {
-    detachPartWithCascade(e, spec, partKey, out);
+  if ((e.partDmg[part.bit] += dmg) >= part.threshold) {
+    detachCascade(e, spec, key, out);
     recomputeEnemyDegradation(e);
   }
   return out;
 }
-
-/**
- * Picks an attached detachable part to shear mid-agony on heavy craft (`frigate`, `gunship`, `cayman`).
- * Returns the sheared part spec (or null if none remain).
- */
 export function shedOneAgonyPart(e, out = _detachedOut) {
   out.length = 0;
   const spec = getEnemyDamageSpec(e);
   if (!spec) return out;
   const mask = e.detachedMask || 0;
   for (const part of Object.values(spec.partMap)) {
-    if ((mask & part.mask) === 0) {
-      detachPartWithCascade(e, spec, part.id, out);
-      recomputeEnemyDegradation(e);
-      return out;
-    }
+    if ((mask & part.mask) !== 0) continue;
+    detachCascade(e, spec, part.id, out);
+    recomputeEnemyDegradation(e);
+    return out;
   }
   return out;
 }
-
-/**
- * Hybrid death mode resolver (Arbitrage 2A):
- * - Instant shatter on weakpoint crit, overkill (>= 50% excess HP or homing), Nova Bomb, ramming,
- *   close proximity (`z >= -18`), or surface craft (`skimmer`, `crawler`, `piranha`).
- * - Short flaming spin agony (`LIFE_STATE.DYING`, `0.38..0.58s`) on standard distant aerial kills.
- */
 export function resolveEnemyDeathMode(e, ctx = {}) {
   const spec = getEnemyDamageSpec(e);
   if (!spec || spec.surface || spec.agonySec <= 0) return ENEMY_DEATH_MODE.INSTANT_SHATTER;
   const { cause = 'laser', hitRole = HIT_ZONE_ROLE.BODY, homing = false, overkillDmg = 0 } = ctx;
-  if (cause === 'nova' || cause === 'ram' || cause === 'instant') return ENEMY_DEATH_MODE.INSTANT_SHATTER;
-  if (hitRole === HIT_ZONE_ROLE.WEAKPOINT || homing) return ENEMY_DEATH_MODE.INSTANT_SHATTER;
-  const maxHp = Math.max(1, e.maxHp || 24);
-  if (overkillDmg >= maxHp * 0.5) return ENEMY_DEATH_MODE.INSTANT_SHATTER;
-  if ((e.currPos?.z ?? 0) >= -18) return ENEMY_DEATH_MODE.INSTANT_SHATTER;
-  return ENEMY_DEATH_MODE.AGONY;
+  const instant =
+    cause === 'nova' ||
+    cause === 'ram' ||
+    cause === 'instant' ||
+    hitRole === HIT_ZONE_ROLE.WEAKPOINT ||
+    homing ||
+    overkillDmg >= Math.max(1, e.maxHp || 24) * 0.5 ||
+    (e.currPos?.z ?? 0) >= -18;
+  return instant ? ENEMY_DEATH_MODE.INSTANT_SHATTER : ENEMY_DEATH_MODE.AGONY;
 }
-
-/** Initializes non-blocking flaming spin-of-death state (`LIFE_STATE.DYING`) on an aerial enemy. */
 export function beginEnemyAgony(e, hitSide = 0) {
   const spec = getEnemyDamageSpec(e);
-  const dur = spec?.agonySec || 0.42;
-  e.dying = true;
-  e.hp = 0;
+  const h = Boolean(spec?.heavy);
+  e.dying = e.dmgVisualDirty = true;
+  e.hp = e.agonyRoll = e.agonyPitch = 0;
   e.lifeState = LIFE_STATE.DYING;
-  e.inScreen = false;
+  e.inScreen = e.agonyMidShedDone = false;
   e.fireTimer = 99;
   e.scorch = 1;
-  e.dmgVisualDirty = true;
-  e.agonyDur = dur;
-  e.agonyTimer = dur;
+  e.agonyDur = e.agonyTimer = spec?.agonySec || 0.42;
   e.agonySparkTimer = 0.04;
-  e.agonyMidShedDone = false;
   e.agonySpinDir = hitSide !== 0 ? Math.sign(hitSide) : e.poolIdx % 2 === 0 ? 1 : -1;
-  e.agonyVelX = e.agonySpinDir * (spec?.heavy ? 6.5 : 11.0);
-  e.agonyVelY = spec?.heavy ? -4.2 : -6.5;
-  e.agonyVelZ = spec?.heavy ? 24 : 36;
-  e.agonyRoll = 0;
-  e.agonyPitch = 0;
+  e.agonyVelX = e.agonySpinDir * (h ? 6.5 : 11);
+  e.agonyVelY = h ? -4.2 : -6.5;
+  e.agonyVelZ = h ? 24 : 36;
 }
-
-/**
- * Advances a `LIFE_STATE.DYING` enemy through its flaming spin-of-death.
- * Returns `{ detonate, spark, midShed }` via a reused zero-GC result object.
- */
 const _agonyStep = { detonate: false, spark: false, midShed: false };
-
 export function stepEnemyAgony(e, dt, floorY = 0, out = _agonyStep) {
-  out.detonate = false;
-  out.spark = false;
-  out.midShed = false;
+  out.detonate = out.spark = out.midShed = false;
   e.agonyTimer -= dt;
   e.agonyVelY -= 16.5 * dt;
   e.currPos.x += e.agonyVelX * dt;
   e.currPos.y += e.agonyVelY * dt;
   e.currPos.z += e.agonyVelZ * dt;
-
   const spec = getEnemyDamageSpec(e);
-  const spinRate = spec?.heavy ? 4.8 : 9.2;
-  e.agonyRoll += e.agonySpinDir * spinRate * dt;
+  e.agonyRoll += e.agonySpinDir * (spec?.heavy ? 4.8 : 9.2) * dt;
   e.agonyPitch = clamp(e.agonyPitch - 1.8 * dt, -0.85, 0.35);
-
-  e.agonySparkTimer -= dt;
-  if (e.agonySparkTimer <= 0) {
+  if ((e.agonySparkTimer -= dt) <= 0) {
     e.agonySparkTimer = 0.11;
     out.spark = true;
   }
-  if (spec?.heavy && !e.agonyMidShedDone && e.agonyTimer <= e.agonyDur * 0.5) {
-    e.agonyMidShedDone = true;
-    out.midShed = true;
-  }
-  if (e.agonyTimer <= 0 || e.currPos.y <= floorY + 0.6 || e.currPos.z > 10) {
-    out.detonate = true;
-  }
+  if (spec?.heavy && !e.agonyMidShedDone && e.agonyTimer <= e.agonyDur * 0.5)
+    e.agonyMidShedDone = out.midShed = true;
+  if (e.agonyTimer <= 0 || e.currPos.y <= floorY + 0.6 || e.currPos.z > 10) out.detonate = true;
   return out;
 }
-
 const _chunksOut = [];
-
-/**
- * Collects remaining attached death fragments for an enemy, sorted by visual priority and capped
- * to `maxCount` (mobile-first silhouette preservation) with zero heap allocations.
- */
 export function collectEnemyDeathChunks(e, maxCount = 6, out = _chunksOut) {
   out.length = 0;
   const spec = getEnemyDamageSpec(e);
   if (!spec || maxCount <= 0) return out;
   const mask = e.detachedMask || 0;
-  const src = spec.deathChunks;
   for (let prio = 0; prio <= 2 && out.length < maxCount; prio++) {
-    for (let i = 0; i < src.length && out.length < maxCount; i++) {
-      const ch = src[i];
-      if (ch.priority !== prio) continue;
-      if (ch.bit && (mask & (1 << ch.bit)) !== 0) continue;
-      out.push(ch);
+    for (let i = 0; i < spec.deathChunks.length && out.length < maxCount; i++) {
+      const ch = spec.deathChunks[i];
+      if (ch.priority === prio && !(ch.bit && (mask & (1 << ch.bit)) !== 0)) out.push(ch);
     }
   }
   return out;

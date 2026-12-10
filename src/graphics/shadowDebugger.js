@@ -5,57 +5,46 @@ import { SHARED_HORIZON_UNIFORMS } from './materials.js';
 import { createMicroPatchOverlay, createDepthPipOverlay } from './shadowLixelViz.js';
 import { createShadowRoleVisualizer, ROLE_VIEW_MODE_UNIFORM } from './shadowRoleViz.js';
 
-const FRUSTUM_EDGES = [
-  [0, 1],
-  [1, 2],
-  [2, 3],
-  [3, 0],
-  [4, 5],
-  [5, 6],
-  [6, 7],
-  [7, 4],
-  [0, 4],
-  [1, 5],
-  [2, 6],
-  [3, 7],
-];
-
-const NDC_CORNERS = [
-  new THREE.Vector3(-1, -1, -1),
-  new THREE.Vector3(1, -1, -1),
-  new THREE.Vector3(1, 1, -1),
-  new THREE.Vector3(-1, 1, -1),
-  new THREE.Vector3(-1, -1, 1),
-  new THREE.Vector3(1, -1, 1),
-  new THREE.Vector3(1, 1, 1),
-  new THREE.Vector3(-1, 1, 1),
-];
-
+const FRUSTUM_EDGES = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+const NDC_ORDER = [0, 1, 3, 2, 4, 5, 7, 6].map(
+  (i) => new THREE.Vector3(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1)
+);
 const _invMat = new THREE.Matrix4();
 const _vSize = new THREE.Vector2();
 
-function createWireBoxHelper(hex, opacity = 0.92) {
-  const verts = new Float32Array(FRUSTUM_EDGES.length * 2 * 3);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-  const mat = new THREE.LineBasicMaterial({
-    color: hex,
-    transparent: true,
-    opacity,
-    depthTest: true,
-    depthWrite: false,
-  });
-  const lines = new THREE.LineSegments(geo, mat);
-  lines.frustumCulled = false;
-  lines.renderOrder = 40;
-  return { lines, geo, mat, verts };
+function makeLines(verts, matOpts, renderOrder = 40) {
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  const mat = new THREE.LineBasicMaterial(matOpts);
+  const lines = Object.assign(new THREE.LineSegments(geo, mat), { frustumCulled: false, renderOrder });
+  return { lines, line: lines, geo, mat, verts };
 }
-
+function createCorridorBoundsLines() {
+  const [x0, x1, y] = [-56, 48, 0.35];
+  const [z0, z1, zg] = [CORRIDOR_SHADOW_MIN_Z, CORRIDOR_SHADOW_MAX_Z, CORRIDOR_SHADOW_MIN_Z - 100];
+  const [xs, zs] = [
+    [x0, x1],
+    [z0, z1, zg],
+  ];
+  const ix = [0, 0, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0, 2, 1, 2, 0, 0, 0, 2, 1, 0, 1, 2];
+  const v = new Float32Array((ix.length / 4) * 6);
+  for (let i = 0; i < ix.length; i += 4)
+    v.set([xs[ix[i]], y, zs[ix[i + 1]], xs[ix[i + 2]], y, zs[ix[i + 3]]], (i / 4) * 6);
+  return makeLines(v, { color: 0xfb923c, transparent: true, opacity: 0.65 }, 39);
+}
+function createPipFrameOverlay() {
+  const [sc, cam] = [new THREE.Scene(), new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)];
+  const h = makeLines(
+    new Float32Array([
+      -0.995, -0.99, 0, 0.995, -0.99, 0, 0.995, -0.99, 0, 0.995, 0.99, 0, 0.995, 0.99, 0, -0.995, 0.99, 0, -0.995,
+      0.99, 0, -0.995, -0.99, 0,
+    ]),
+    { color: 0x38bdf8, depthTest: false, depthWrite: false }
+  );
+  sc.add(h.line);
+  return { sc, cam, geo: h.geo, mat: h.mat };
+}
 function updateFrustumWire(helper, cam, farCap = null) {
-  if (!cam) {
-    helper.lines.visible = false;
-    return;
-  }
+  if (!cam) return (helper.lines.visible = false);
   const savedFar = cam.far;
   if (farCap !== null && cam.isPerspectiveCamera && cam.far > farCap) {
     cam.far = farCap;
@@ -67,222 +56,49 @@ function updateFrustumWire(helper, cam, farCap = null) {
     cam.far = savedFar;
     cam.updateProjectionMatrix();
   }
-
-  const pts = NDC_CORNERS.map((c) => c.clone().applyMatrix4(_invMat));
-  let k = 0;
-  for (let i = 0; i < FRUSTUM_EDGES.length; i++) {
-    const a = pts[FRUSTUM_EDGES[i][0]];
-    const b = pts[FRUSTUM_EDGES[i][1]];
-    helper.verts[k++] = a.x;
-    helper.verts[k++] = a.y;
-    helper.verts[k++] = a.z;
-    helper.verts[k++] = b.x;
-    helper.verts[k++] = b.y;
-    helper.verts[k++] = b.z;
+  const pts = NDC_ORDER.map((c) => c.clone().applyMatrix4(_invMat));
+  for (let i = 0; i < FRUSTUM_EDGES.length; i += 2) {
+    const [a, b] = [pts[FRUSTUM_EDGES[i]], pts[FRUSTUM_EDGES[i + 1]]];
+    helper.verts.set([a.x, a.y, a.z, b.x, b.y, b.z], i * 3);
   }
   helper.geo.attributes.position.needsUpdate = true;
   helper.lines.visible = true;
 }
 
-function createAnchorBeacon(hex) {
-  const geo = new THREE.BufferGeometry();
-  const verts = new Float32Array([0, 0, 0, 0, 36, 0, -2.5, 36, 0, 2.5, 36, 0, 0, 36, -2.5, 0, 36, 2.5]);
-  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-  const mat = new THREE.LineBasicMaterial({ color: hex, depthTest: false, transparent: true, opacity: 0.95 });
-  const line = new THREE.LineSegments(geo, mat);
-  line.frustumCulled = false;
-  line.renderOrder = 42;
-  return { line, geo, mat };
-}
+export function createShadowDebugger(cfg) {
+  const { scene, renderer, playerCamera, postfx, staticShadows, boss, canyonBoss, boaBoss, state } = cfg;
+  let [enabled, allocated, photoSuspended, savedFogFar] = [false, false, false, null];
+  const opts = { useThirdCam: false, camPreset: 'overview', showPlayerPip: true, showFrustums: true };
+  Object.assign(opts, { showDepthPip: true, depthTurbo: true, lixelSurfaceMode: 0, microPatchMode: 0 });
+  Object.assign(opts, { microPatchGridDiv: 8, microPatchXRay: false, hideOccluders: true });
+  Object.assign(opts, { lixelSource: 'static', roleViewMode: 'off', shadowMaskOnly: false });
+  const g = {};
+  const hiddenOccluders = [];
 
-function createCorridorBoundsLines() {
-  const x0 = -56;
-  const x1 = 48;
-  const y = 0.35;
-  const zMin = CORRIDOR_SHADOW_MIN_Z;
-  const zMax = CORRIDOR_SHADOW_MAX_Z;
-  const zGhost = zMin - 100;
-  const verts = new Float32Array([
-    x0,
-    y,
-    zMin,
-    x1,
-    y,
-    zMin,
-    x1,
-    y,
-    zMin,
-    x1,
-    y,
-    zMax,
-    x1,
-    y,
-    zMax,
-    x0,
-    y,
-    zMax,
-    x0,
-    y,
-    zMax,
-    x0,
-    y,
-    zMin,
-    x0,
-    y,
-    zGhost,
-    x1,
-    y,
-    zGhost,
-    x0,
-    y,
-    zMin,
-    x0,
-    y,
-    zGhost,
-    x1,
-    y,
-    zMin,
-    x1,
-    y,
-    zGhost,
-  ]);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-  const mat = new THREE.LineBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.65 });
-  const line = new THREE.LineSegments(geo, mat);
-  line.frustumCulled = false;
-  line.renderOrder = 39;
-  return { line, geo, mat };
-}
-
-function createPipFrameOverlay() {
-  const sc = new THREE.Scene();
-  const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const verts = new Float32Array([
-    -0.995, -0.99, 0, 0.995, -0.99, 0, 0.995, -0.99, 0, 0.995, 0.99, 0, 0.995, 0.99, 0, -0.995, 0.99, 0, -0.995,
-    0.99, 0, -0.995, -0.99, 0,
-  ]);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-  const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false, depthWrite: false });
-  const line = new THREE.LineSegments(geo, mat);
-  sc.add(line);
-  return { sc, cam, geo, mat };
-}
-
-/**
- * Lazy-allocated in-game Shadow Debugger (`F6`):
- * - 3rd free observation camera + optional live Player Cam PiP
- * - View frustum (cyan), Static Light frustum (amber) + ghost span, Dynamic Boss Light frustum (magenta)
- * - Periodic scroll anchor beacons
- * - Post-render Depth Shadow Map PiP (Static + Boss) with projected Player frustum
- * - GPU Lixel visualization (Surface 1:1 grid + 3D Impact Voxels / Extruded Shadow Columns, Overview & 1:1 ROI 64x64)
- * Strictly 0 GPU/VRAM/CPU overhead while disabled.
- */
-export function createShadowDebugger({
-  scene,
-  renderer,
-  playerCamera,
-  postfx,
-  staticShadows,
-  contactAo = null,
-  oceanMat = null,
-  waterVfx = null,
-  arwing = null,
-  arenas = null,
-  boss,
-  canyonBoss,
-  boaBoss,
-  sceneryList = null,
-  canyonSceneryList = null,
-  jungleSceneryList = null,
-  state,
-}) {
-  let enabled = false;
-  let allocated = false;
-
-  const opts = {
-    useThirdCam: false,
-    camPreset: 'overview',
-    showPlayerPip: true,
-    showFrustums: true,
-    showDepthPip: true,
-    depthTurbo: true,
-    lixelSurfaceMode: 0, // 0=off, 1=static, 2=boss
-    microPatchMode: 0, // 0=off, 1=surface occl+recv, 2=3D flat micro-patches (Atty 06), 3=3D + receivers
-    microPatchGridDiv: 8, // 1 | 2 | 4 | 8 | 16
-    microPatchXRay: false,
-    hideOccluders: true, // replaces occluders by flat light-aligned micro-patches (Atty et al. Fig. 1 right & Fig. 10c)
-    lixelSource: 'static', // 'static' | 'boss'
-    roleViewMode: 'off', // 'off' | 'all' | 'occluders' | 'receivers'
-    shadowMaskOnly: false,
+  const restoreHiddenOccluders = () => {
+    for (const [obj, vis] of hiddenOccluders) obj.visible = vis;
+    hiddenOccluders.length = 0;
   };
-
-  let rootGroup = null;
-  let debugCamera = null;
-  let debugOrbit = null;
-  let playerFrustum = null;
-  let staticFrustum = null;
-  let bossFrustum = null;
-  let corridorBounds = null;
-  let anchorA = null;
-  let anchorB = null;
-  let microPatch = null;
-  let depthPip = null;
-  let pipFrame = null;
-  let roleViz = null;
-  let savedFogFar = null;
-  let hiddenOccluderPairs = [];
-
-  function restoreHiddenOccluders() {
-    for (let i = 0; i < hiddenOccluderPairs.length; i++) {
-      hiddenOccluderPairs[i][0].visible = hiddenOccluderPairs[i][1];
-    }
-    hiddenOccluderPairs.length = 0;
-  }
-
-  function hideOneOccluder(obj) {
-    if (!obj || !obj.visible) return;
-    hiddenOccluderPairs.push([obj, true]);
+  const hideOne = (obj) => {
+    if (!obj?.visible) return;
+    hiddenOccluders.push([obj, true]);
     obj.visible = false;
-  }
-
-  function hideSceneryListOccluders(list) {
-    if (!Array.isArray(list)) return;
-    for (let i = 0; i < list.length; i++) hideOneOccluder(list[i]?.mesh);
-    const insts = list.instancedMeshes;
-    if (Array.isArray(insts)) {
-      for (let i = 0; i < insts.length; i++) hideOneOccluder(insts[i]);
-    }
-    hideOneOccluder(list.bossBackdrop);
-  }
-
-  function resolveActiveSceneryList(lvl) {
-    if (lvl === 3) return jungleSceneryList;
-    if (lvl === 2) return canyonSceneryList;
-    return sceneryList;
-  }
-
-  function resolveActiveBossObj(lvl) {
-    if (lvl === 3) return boaBoss;
-    if (lvl === 2) return canyonBoss;
-    return boss;
-  }
-
+  };
   function hideActiveOccluders() {
     restoreHiddenOccluders();
     if (!enabled || !opts.hideOccluders || opts.microPatchMode < 2) return;
     const lvl = state?.level || 1;
-    if (opts.lixelSource === 'boss') {
-      hideOneOccluder(resolveActiveBossObj(lvl)?.root);
-      return;
+    if (opts.lixelSource === 'boss') return hideOne([boss, canyonBoss, boaBoss][lvl - 1]?.root);
+    const list = [cfg.sceneryList, cfg.canyonSceneryList, cfg.jungleSceneryList][lvl - 1];
+    if (Array.isArray(list)) {
+      for (const s of list) hideOne(s?.mesh);
+      for (const inst of list.instancedMeshes || []) hideOne(inst);
+      hideOne(list.bossBackdrop);
     }
-    hideSceneryListOccluders(resolveActiveSceneryList(lvl));
-    if (lvl === 1 && state?.fsm?.activePhase === 2) hideOneOccluder(boss?.root);
+    if (lvl === 1 && state?.fsm?.activePhase === 2) hideOne(boss?.root);
   }
-
-  function applyThirdCamRenderOverrides(active) {
-    SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = active ? 1.0 : 0.0;
+  function applyThirdCamOverrides(active) {
+    SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = active ? 1 : 0;
     if (state) state.debugThirdCamActive = active;
     if (!scene?.fog) return;
     if (active) {
@@ -293,226 +109,178 @@ export function createShadowDebugger({
       savedFogFar = null;
     }
   }
-
+  function resolvePresetPose(preset, py) {
+    if (preset === 'overview')
+      return [
+        [110, py + 150, 55],
+        [0, py + 4, -120],
+      ];
+    if (preset === 'side')
+      return [
+        [145, py + 34, -55],
+        [0, py + 8, -55],
+      ];
+    if (preset === 'boss_focus') {
+      const b = state?.level === 3 ? boaBoss : state?.level === 2 ? canyonBoss : boss;
+      const bz = b?.root?.visible ? b.root.position.z : -60;
+      return [
+        [34, py + 40, bz + 62],
+        [0, py + 8, bz],
+      ];
+    }
+    return null;
+  }
+  function applyCameraPreset(preset) {
+    opts.camPreset = preset;
+    if (!g.cam) return;
+    const py = state?.plateauY || 0;
+    const target = new THREE.Vector3(0, py + 6, -60);
+    const pose = resolvePresetPose(preset, py);
+    if (pose) {
+      g.cam.position.set(...pose[0]);
+      target.set(...pose[1]);
+    } else if (preset === 'light_eye') {
+      target.set(0, py + 6, -65);
+      g.cam.position.copy(target).addScaledVector(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir.value, 185);
+    }
+    g.cam.lookAt(target);
+    if (g.orbit) {
+      g.orbit.target.copy(target);
+      g.orbit.update();
+    }
+  }
   function ensureAllocated() {
     if (allocated) return;
     allocated = true;
-    rootGroup = new THREE.Group();
-    rootGroup.name = 'ShadowDebuggerRoot';
-    rootGroup.visible = false;
-
-    const aspect = playerCamera?.aspect || 16 / 9;
-    debugCamera = new THREE.PerspectiveCamera(52, aspect, 0.5, 1600);
-    if (renderer?.domElement) {
-      debugOrbit = new OrbitControls(debugCamera, renderer.domElement);
-      debugOrbit.enableDamping = true;
-      debugOrbit.dampingFactor = 0.08;
-      debugOrbit.minDistance = 4;
-      debugOrbit.maxDistance = 680;
-      debugOrbit.enabled = false;
-    }
-
-    playerFrustum = createWireBoxHelper(0x38bdf8, 0.95);
-    staticFrustum = createWireBoxHelper(0xf59e0b, 0.9);
-    bossFrustum = createWireBoxHelper(0xec4899, 0.95);
-    corridorBounds = createCorridorBoundsLines();
-    anchorA = createAnchorBeacon(0x4ade80);
-    anchorB = createAnchorBeacon(0xfacc15);
-    microPatch = createMicroPatchOverlay();
-    depthPip = createDepthPipOverlay();
-    pipFrame = createPipFrameOverlay();
-    roleViz = createShadowRoleVisualizer({
-      scene,
-      staticShadows,
-      contactAo,
-      oceanMat,
-      waterVfx,
-      arwing,
-      arenas,
-      boss,
-      canyonBoss,
-      boaBoss,
-      sceneryList,
-      canyonSceneryList,
-      jungleSceneryList,
-      state,
-      getIgnoreRoot: () => rootGroup,
+    const wire = (c, o) =>
+      makeLines(
+        new Float32Array(72),
+        { color: c, transparent: true, opacity: o, depthTest: true, depthWrite: false },
+        40
+      );
+    const beacon = (c) =>
+      makeLines(
+        new Float32Array([0, 0, 0, 0, 36, 0, -2.5, 36, 0, 2.5, 36, 0, 0, 36, -2.5, 0, 36, 2.5]),
+        { color: c, depthTest: false, transparent: true, opacity: 0.95 },
+        42
+      );
+    g.root = Object.assign(new THREE.Group(), { name: 'ShadowDebuggerRoot', visible: false });
+    g.cam = new THREE.PerspectiveCamera(52, playerCamera?.aspect || 16 / 9, 0.5, 1600);
+    g.orbit = renderer?.domElement ? new OrbitControls(g.cam, renderer.domElement) : null;
+    if (g.orbit)
+      Object.assign(g.orbit, {
+        enableDamping: true,
+        dampingFactor: 0.08,
+        minDistance: 4,
+        maxDistance: 680,
+        enabled: false,
+      });
+    Object.assign(g, { playerF: wire(0x38bdf8, 0.95), staticF: wire(0xf59e0b, 0.9), bossF: wire(0xec4899, 0.95) });
+    Object.assign(g, {
+      corridor: createCorridorBoundsLines(),
+      anchorA: beacon(0x4ade80),
+      anchorB: beacon(0xfacc15),
     });
-
-    rootGroup.add(
-      playerFrustum.lines,
-      staticFrustum.lines,
-      bossFrustum.lines,
-      corridorBounds.line,
-      anchorA.line,
-      anchorB.line
-    );
-    scene.add(rootGroup);
+    Object.assign(g, {
+      microPatch: createMicroPatchOverlay(),
+      depthPip: createDepthPipOverlay(),
+      pipFrame: createPipFrameOverlay(),
+    });
+    g.roleViz = createShadowRoleVisualizer({ ...cfg, getIgnoreRoot: () => g.root });
+    g.root.add(g.playerF.lines, g.staticF.lines, g.bossF.lines, g.corridor.line, g.anchorA.line, g.anchorB.line);
+    scene.add(g.root);
     applyCameraPreset('overview');
   }
-
-  function applyCameraPreset(preset) {
-    opts.camPreset = preset;
-    if (!debugCamera) return;
-    const py = state?.plateauY || 0;
-    const target = new THREE.Vector3(0, py + 6, -60);
-    if (preset === 'overview') {
-      debugCamera.position.set(110, py + 150, 55);
-      target.set(0, py + 4, -120);
-    } else if (preset === 'side') {
-      debugCamera.position.set(145, py + 34, -55);
-      target.set(0, py + 8, -55);
-    } else if (preset === 'light_eye') {
-      const sun = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowSunDir.value;
-      target.set(0, py + 6, -65);
-      debugCamera.position.copy(target).addScaledVector(sun, 185);
-    } else if (preset === 'boss_focus') {
-      const b = state?.level === 3 ? boaBoss : state?.level === 2 ? canyonBoss : boss;
-      const bz = b?.root?.visible ? b.root.position.z : -60;
-      target.set(0, py + 8, bz);
-      debugCamera.position.set(34, py + 40, bz + 62);
-    }
-    debugCamera.lookAt(target);
-    if (debugOrbit) {
-      debugOrbit.target.copy(target);
-      debugOrbit.update();
-    }
-  }
-
-  let photoSuspended = false;
-
   function syncUniformsAndCamera() {
     const uOpt = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value;
     if (!enabled) {
       restoreHiddenOccluders();
-      roleViz?.restoreOverrides?.();
-      uOpt.x = 0;
-      uOpt.z = 0;
-      uOpt.w = 0;
-      applyThirdCamRenderOverrides(false);
+      g.roleViz?.restoreOverrides?.();
+      uOpt.x = uOpt.z = uOpt.w = 0;
+      applyThirdCamOverrides(false);
       if (allocated) {
-        rootGroup.visible = false;
-        microPatch?.releaseDepthRT?.();
-        if (debugOrbit) debugOrbit.enabled = false;
+        g.root.visible = false;
+        g.microPatch?.releaseDepthRT?.();
+        if (g.orbit) g.orbit.enabled = false;
       }
       postfx?.setCamera?.(playerCamera);
       staticShadows?.setDebug?.(false);
       return;
     }
     ensureAllocated();
-    const effectiveThirdCam = Boolean(opts.useThirdCam && !photoSuspended);
-    rootGroup.visible = true;
-    uOpt.x = opts.lixelSurfaceMode;
-    uOpt.z = effectiveThirdCam ? 1.0 : 0.0;
-    uOpt.w = ROLE_VIEW_MODE_UNIFORM[opts.roleViewMode] || 0.0;
-    if (opts.roleViewMode === 'off') roleViz?.restoreOverrides?.();
-    applyThirdCamRenderOverrides(effectiveThirdCam);
+    const third = Boolean(opts.useThirdCam && !photoSuspended);
+    g.root.visible = true;
+    [uOpt.x, uOpt.z, uOpt.w] = [
+      opts.lixelSurfaceMode,
+      third ? 1 : 0,
+      ROLE_VIEW_MODE_UNIFORM[opts.roleViewMode] || 0,
+    ];
+    if (opts.roleViewMode === 'off') g.roleViz?.restoreOverrides?.();
+    applyThirdCamOverrides(third);
     staticShadows?.setDebug?.(opts.shadowMaskOnly);
-
-    if (effectiveThirdCam) {
-      debugCamera.aspect = playerCamera?.aspect || 16 / 9;
-      debugCamera.updateProjectionMatrix();
-      postfx?.setCamera?.(debugCamera);
-      if (debugOrbit) debugOrbit.enabled = true;
-    } else {
-      postfx?.setCamera?.(playerCamera);
-      if (debugOrbit) debugOrbit.enabled = false;
+    if (third) {
+      g.cam.aspect = playerCamera?.aspect || 16 / 9;
+      g.cam.updateProjectionMatrix();
+    }
+    postfx?.setCamera?.(third ? g.cam : playerCamera);
+    if (g.orbit) g.orbit.enabled = third;
+  }
+  function updateFrustumsAndAnchors(ds, st) {
+    if (opts.showFrustums && ds) {
+      updateFrustumWire(g.playerF, playerCamera, 310);
+      updateFrustumWire(g.staticF, ds.shadowCamera, null);
+      if (st?.bossShadowActive && ds.boss?.bossCamera) updateFrustumWire(g.bossF, ds.boss.bossCamera, null);
+      else g.bossF.lines.visible = false;
+      g.corridor.line.visible = Boolean(ds.bakedPeriodic);
+      g.corridor.line.position.y = state?.plateauY || 0;
+    } else
+      g.playerF.lines.visible = g.staticF.lines.visible = g.bossF.lines.visible = g.corridor.line.visible = false;
+    const rec = ds?.activeRecord;
+    const showA = Boolean(opts.showFrustums && ds?.bakedPeriodic && rec);
+    for (const [b, slot] of [
+      [g.anchorA, rec?.anchorSlot],
+      [g.anchorB, rec?.anchorSlotAlt],
+    ]) {
+      b.line.visible = showA && Boolean(slot);
+      if (b.line.visible) {
+        const p = slot.currPos || slot.mesh.position;
+        b.line.position.set(p.x, state?.plateauY || 0, p.z);
+      }
     }
   }
-
-  function setPhotoSuspend(suspended) {
-    const next = Boolean(suspended);
-    if (photoSuspended === next) return;
-    photoSuspended = next;
-    syncUniformsAndCamera();
-  }
-
-  function setEnabled(next) {
-    enabled = Boolean(next);
-    syncUniformsAndCamera();
-    return enabled;
-  }
-
-  function setOption(key, value) {
-    if (!(key in opts)) return;
-    opts[key] = value;
-    if (key === 'camPreset') applyCameraPreset(value);
-    if (key === 'microPatchMode' && value <= 0) microPatch?.releaseDepthRT?.();
-    syncUniformsAndCamera();
-  }
-
-  function updateAnchors(debugState) {
-    const rec = debugState?.activeRecord;
-    const show = Boolean(opts.showFrustums && debugState?.bakedPeriodic && rec);
-    anchorA.line.visible = show && Boolean(rec?.anchorSlot);
-    anchorB.line.visible = show && Boolean(rec?.anchorSlotAlt);
-    if (anchorA.line.visible) {
-      const p = rec.anchorSlot.currPos || rec.anchorSlot.mesh.position;
-      anchorA.line.position.set(p.x, state?.plateauY || 0, p.z);
-    }
-    if (anchorB.line.visible) {
-      const p = rec.anchorSlotAlt.currPos || rec.anchorSlotAlt.mesh.position;
-      anchorB.line.position.set(p.x, state?.plateauY || 0, p.z);
-    }
-  }
-
   function update() {
     if (!enabled || !allocated) return;
     if (opts.useThirdCam) {
-      if (debugCamera.aspect !== playerCamera.aspect) {
-        debugCamera.aspect = playerCamera.aspect;
-        debugCamera.updateProjectionMatrix();
+      if (g.cam.aspect !== playerCamera.aspect) {
+        g.cam.aspect = playerCamera.aspect;
+        g.cam.updateProjectionMatrix();
       }
-      debugOrbit?.update?.();
+      g.orbit?.update?.();
     }
-
-    const debugState = staticShadows?.getDebugState?.();
-    const stats = staticShadows?.getStats?.();
-
-    const showF = opts.showFrustums;
-    if (showF && debugState) {
-      updateFrustumWire(playerFrustum, playerCamera, 310);
-      updateFrustumWire(staticFrustum, debugState.shadowCamera, null);
-      if (stats?.bossShadowActive && debugState.boss?.bossCamera) {
-        updateFrustumWire(bossFrustum, debugState.boss.bossCamera, null);
-      } else {
-        bossFrustum.lines.visible = false;
-      }
-      corridorBounds.line.visible = Boolean(debugState.bakedPeriodic);
-      corridorBounds.line.position.y = state?.plateauY || 0;
-    } else {
-      playerFrustum.lines.visible = false;
-      staticFrustum.lines.visible = false;
-      bossFrustum.lines.visible = false;
-      corridorBounds.line.visible = false;
-    }
-    updateAnchors(debugState);
+    updateFrustumsAndAnchors(staticShadows?.getDebugState?.(), staticShadows?.getStats?.());
     hideActiveOccluders();
-    roleViz?.applyOverrides?.(opts.roleViewMode);
+    g.roleViz?.applyOverrides?.(opts.roleViewMode);
   }
-
+  // Self-occlusion guard: hides g.root (camera/frustum proxies) during Player PiP render pass.
   function renderPlayerPip(rend) {
     if (!opts.useThirdCam || !opts.showPlayerPip || !playerCamera) return;
     rend.getSize(_vSize);
-    const w = _vSize.x;
-    const h = _vSize.y;
+    const [w, h] = [_vSize.x, _vSize.y];
     const pipW = Math.min(288, Math.round(w * 0.225));
     const pipH = Math.round(pipW / (playerCamera.aspect || 16 / 9));
-    const x = w - pipW - 12;
-    const y = Math.max(12, h - pipH - 134);
-
-    const prevRootVis = rootGroup.visible;
-    const prevNoFade = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.z;
-    const prevRoleMode = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w;
-    const prevDissolveOff = SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value;
-    const prevFogFar = scene?.fog ? scene.fog.far : null;
-    const prevAutoClear = rend.autoClear;
-    const prevScissor = rend.getScissorTest?.() ?? false;
-
-    rootGroup.visible = false;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.z = 0.0;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w = 0.0;
-    SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = 0.0;
+    const [x, y] = [w - pipW - 12, Math.max(12, h - pipH - 134)];
+    const uOpt = SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value;
+    const prev = [
+      g.root.visible,
+      uOpt.z,
+      uOpt.w,
+      SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value,
+      scene?.fog ? scene.fog.far : null,
+      rend.autoClear,
+      rend.getScissorTest?.() ?? false,
+    ];
+    g.root.visible = false;
+    uOpt.z = uOpt.w = SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = 0;
     if (scene?.fog && savedFogFar !== null) scene.fog.far = savedFogFar;
     rend.autoClear = false;
     rend.setScissorTest?.(true);
@@ -520,80 +288,36 @@ export function createShadowDebugger({
     rend.setScissor(x, y, pipW, pipH);
     rend.clear(true, true, false);
     rend.render(scene, playerCamera);
-    rend.render(pipFrame.sc, pipFrame.cam);
-
-    rootGroup.visible = prevRootVis;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.z = prevNoFade;
-    SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.w = prevRoleMode;
-    SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value = prevDissolveOff;
-    if (scene?.fog && prevFogFar !== null) scene.fog.far = prevFogFar;
-    rend.setScissorTest?.(prevScissor);
+    rend.render(g.pipFrame.sc, g.pipFrame.cam);
+    [g.root.visible, uOpt.z, uOpt.w, SHARED_HORIZON_UNIFORMS.uHorizonDissolveDisable.value] = prev;
+    if (scene?.fog && prev[4] !== null) scene.fog.far = prev[4];
+    rend.setScissorTest?.(prev[6]);
     rend.setViewport(0, 0, w, h);
-    rend.autoClear = prevAutoClear;
+    rend.autoClear = prev[5];
   }
-
-  function renderOverlay(rend) {
-    if (!enabled || !allocated) return;
-    const debugState = staticShadows?.getDebugState?.();
-    const stats = staticShadows?.getStats?.();
-    if (opts.microPatchMode > 0) {
-      microPatch.render(rend, {
-        scene,
-        activeCam: opts.useThirdCam ? debugCamera : playerCamera,
-        mode: opts.microPatchMode,
-        source: opts.lixelSource,
-        gridDiv: opts.microPatchGridDiv,
-        xray: opts.microPatchXRay,
-        debugState,
-        stats,
-        hideObjects: [rootGroup],
-      });
-    }
-    // Restore original occluders & materials before rendering Player PiP (gives side-by-side live reference!)
-    restoreHiddenOccluders();
-    roleViz?.restoreOverrides?.();
-    renderPlayerPip(rend);
-    if (opts.showDepthPip) {
-      depthPip.render(rend, {
-        debugState,
-        stats,
-        playerCam: playerCamera,
-        turbo: opts.depthTurbo,
-      });
-    }
-  }
-
-  function dispose() {
-    setEnabled(false);
-    if (!allocated) return;
-    scene.remove(rootGroup);
-    for (const h of [playerFrustum, staticFrustum, bossFrustum]) {
-      h.geo.dispose();
-      h.mat.dispose();
-    }
-    corridorBounds.geo.dispose();
-    corridorBounds.mat.dispose();
-    anchorA.geo.dispose();
-    anchorA.mat.dispose();
-    anchorB.geo.dispose();
-    anchorB.mat.dispose();
-    microPatch.dispose();
-    depthPip.dispose();
-    pipFrame.geo.dispose();
-    pipFrame.mat.dispose();
-    roleViz?.dispose?.();
-    roleViz = null;
-    debugOrbit?.dispose?.();
-    allocated = false;
-  }
-
+  const setEnabled = (next) => {
+    enabled = Boolean(next);
+    syncUniformsAndCamera();
+    return enabled;
+  };
   return {
     setEnabled,
     toggle: () => setEnabled(!enabled),
     isEnabled: () => enabled,
     isAllocated: () => allocated,
-    setOption,
-    setPhotoSuspend,
+    setOption(key, value) {
+      if (!(key in opts)) return;
+      opts[key] = value;
+      if (key === 'camPreset') applyCameraPreset(value);
+      if (key === 'microPatchMode' && value <= 0) g.microPatch?.releaseDepthRT?.();
+      syncUniformsAndCamera();
+    },
+    setPhotoSuspend(suspended) {
+      const next = Boolean(suspended);
+      if (photoSuspended === next) return;
+      photoSuspended = next;
+      syncUniformsAndCamera();
+    },
     applyCameraPreset,
     getOptions: () => ({ ...opts }),
     getState: () => ({
@@ -601,13 +325,51 @@ export function createShadowDebugger({
       allocated,
       useThirdCam: Boolean(opts.useThirdCam && !photoSuspended),
       photoSuspended,
-      debugOrbitEnabled: Boolean(debugOrbit?.enabled),
+      debugOrbitEnabled: Boolean(g.orbit?.enabled),
     }),
-    getDebugCamera: () => debugCamera,
-    getRenderTargets: () => (allocated && microPatch?.getRenderTargets ? microPatch.getRenderTargets() : []),
-    getParticipationReport: () => (allocated && roleViz ? roleViz.computeParticipationReport() : null),
+    getDebugCamera: () => g.cam || null,
+    getRenderTargets: () => (allocated && g.microPatch?.getRenderTargets ? g.microPatch.getRenderTargets() : []),
+    getParticipationReport: () => (allocated && g.roleViz ? g.roleViz.computeParticipationReport() : null),
     update,
-    renderOverlay,
-    dispose,
+    renderOverlay(rend) {
+      if (!enabled || !allocated) return;
+      const [debugState, stats] = [staticShadows?.getDebugState?.(), staticShadows?.getStats?.()];
+      if (opts.microPatchMode > 0) {
+        const mp = {
+          scene,
+          activeCam: opts.useThirdCam ? g.cam : playerCamera,
+          mode: opts.microPatchMode,
+          source: opts.lixelSource,
+        };
+        Object.assign(mp, {
+          gridDiv: opts.microPatchGridDiv,
+          xray: opts.microPatchXRay,
+          debugState,
+          stats,
+          hideObjects: [g.root],
+        });
+        g.microPatch.render(rend, mp);
+      }
+      restoreHiddenOccluders();
+      g.roleViz?.restoreOverrides?.();
+      renderPlayerPip(rend);
+      if (opts.showDepthPip)
+        g.depthPip.render(rend, { debugState, stats, playerCam: playerCamera, turbo: opts.depthTurbo });
+    },
+    dispose() {
+      setEnabled(false);
+      if (!allocated) return;
+      scene.remove(g.root);
+      for (const h of [g.playerF, g.staticF, g.bossF, g.corridor, g.anchorA, g.anchorB, g.pipFrame]) {
+        h.geo.dispose();
+        h.mat.dispose();
+      }
+      g.microPatch.dispose();
+      g.depthPip.dispose();
+      g.roleViz?.dispose?.();
+      g.roleViz = null;
+      g.orbit?.dispose?.();
+      allocated = false;
+    },
   };
 }

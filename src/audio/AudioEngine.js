@@ -1,19 +1,56 @@
 import { SIM_EVENT } from '../core/outbox.js';
 
-const FAST_FORWARD_ALLOWED_EVENTS = new Set([
+const FF_ALLOWED = new Set([
   SIM_EVENT.AUDIO_RESET_BGM,
   SIM_EVENT.AUDIO_UPDATE_BGM,
   SIM_EVENT.AUDIO_CROSSFADE_BGM,
   SIM_EVENT.AUDIO_SILENCE_ENGINE,
 ]);
 
-/**
- * Centralized Audio Engine facade:
- * - Lazily loads the underlying SoundEngine WebAudio synthesizer post-TTI or on first gesture
- *   (or binds an injected `sound` instance synchronously for tests/headless harnesses)
- * - Centralizes all outbox audio event routing & normalization
- * - Provides a single uniform API for UI, input, comms, photo mode, and settings
- */
+const LOADED_METHODS = (
+  'ensureScore ensurePhase1Score ensureBoss1Score ensureLevel2Scores ' +
+  'ensureLevel3Scores ensureAllScores ensureSoundBank'
+).split(' ');
+const VOID_METHODS = (
+  'syncPresetGraph applyVolumes silenceEngine playUiClick playBarrelRoll ' +
+  'duckForComms playCommsChirp playVoiceBleep dispose'
+).split(' ');
+const NULL_METHODS = 'getBgmLogicalSnapshot getBgmState getStats'.split(' ');
+
+const ARG_FNS = [
+  () => [],
+  (e) => [e.a],
+  (e) => [e.a, e.b],
+  (e) => [e.a, Boolean(e.b)],
+  (e) => [Boolean(e.a)],
+  (e) => [e.a, e.b, e.c],
+  (e) => [Boolean(e.a), e.b, e.c],
+  (e) => [e.s1],
+  (e) => [e.s1, e.a, e.b],
+  (e, t) => [e.a, t],
+  (e, t) => [Boolean(e.a), Boolean(e.b), e.c, t],
+];
+
+const ROUTE_MAP = new Map(
+  (
+    'AUDIO_RESET_BGM:resetBgm:0|AUDIO_UI_CLICK:playUiClick:1|AUDIO_THRUST:setThrust:3|AUDIO_BOOST:playBoost:0|' +
+    'AUDIO_BRAKE:playBrake:0|AUDIO_UPDATE_BGM:updateBGM:10|AUDIO_LASER:playLaser:2|AUDIO_HOMING:playHomingRelease:0|' +
+    'AUDIO_ENEMY_FIRE:playEnemyFire:2|AUDIO_EXPLOSION:playExplosion:8|AUDIO_NOVA_BOMB:playNovaBomb:0|' +
+    'AUDIO_DEFLECT:playDeflect:0|AUDIO_ARMOR_RICOCHET:playArmorRicochet:2|AUDIO_DAMAGE:playDamage:0|' +
+    'AUDIO_HIT:playHit:6|AUDIO_LOW_SHIELD:playLowShieldAlert:0|AUDIO_LOCK_CHIRP:playLockChirp:0|' +
+    'AUDIO_RING_CHIME:playRingChime:4|AUDIO_FLYBY:playDopplerFlyby:3|AUDIO_FANFARE:playFanfare:4|' +
+    'AUDIO_CROSSFADE_BGM:crossfadeBgm:9|AUDIO_STINGER:playStinger:7|AUDIO_BOSS_BEAM_CHARGE:playBossBeamCharge:0|' +
+    'AUDIO_BOSS_BEAM_FIRE:playBossBeamFire:0|AUDIO_SILENCE_ENGINE:silenceEngine:0|AUDIO_ROLL:playBarrelRoll:0|' +
+    'AUDIO_PART_SHEAR:playPartShear:3|AUDIO_PART_REPAIR:playPartRepair:0|AUDIO_WATER_SPLASH:playWaterSplash:5'
+  )
+    .split('|')
+    .map((r) => {
+      const [ev, fn, k] = r.split(':');
+      return [SIM_EVENT[ev], [fn, ARG_FNS[+k]]];
+    })
+);
+
+/** Centralized Audio Engine facade: lazy-loads SoundEngine and routes SIM_EVENT.AUDIO_* slots. */
 export function createAudioEngine(
   settings,
   sound = null,
@@ -47,74 +84,31 @@ export function createAudioEngine(
 
   function ensureLoaded() {
     if (activeSound) return Promise.resolve(activeSound);
-    if (!loadPromise) {
-      loadPromise = Promise.resolve()
-        .then(() => loadSoundEngine())
-        .then((mod) => {
-          if (!activeSound && mod?.SoundEngine) {
-            activeSound = new mod.SoundEngine(settings);
-            syncPendingToSound(activeSound);
-          }
-          return activeSound;
-        })
-        .catch(() => {
-          loadPromise = null;
-          return null;
-        });
-    }
-    return loadPromise;
+    return (loadPromise ||= Promise.resolve()
+      .then(() => loadSoundEngine())
+      .then((mod) => {
+        if (!activeSound && mod?.SoundEngine) {
+          activeSound = new mod.SoundEngine(settings);
+          syncPendingToSound(activeSound);
+        }
+        return activeSound;
+      })
+      .catch(() => ((loadPromise = null), null)));
   }
 
-  const init = () => {
-    if (activeSound) return activeSound.init?.();
-    pending.wantInit = true;
-    return ensureLoaded();
-  };
-
-  const outboxHandlers = {
-    [SIM_EVENT.AUDIO_INIT]: () => init(),
-    [SIM_EVENT.AUDIO_RESET_BGM]: () => activeSound?.resetBgm?.(),
-    [SIM_EVENT.AUDIO_UI_CLICK]: (e) => activeSound?.playUiClick?.(e.a),
-    [SIM_EVENT.AUDIO_THRUST]: (e) => activeSound?.setThrust?.(e.a, Boolean(e.b)),
-    [SIM_EVENT.AUDIO_BOOST]: () => activeSound?.playBoost?.(),
-    [SIM_EVENT.AUDIO_BRAKE]: () => activeSound?.playBrake?.(),
-    [SIM_EVENT.AUDIO_UPDATE_BGM]: (e, simTime) =>
-      activeSound?.updateBGM?.(Boolean(e.a), Boolean(e.b), e.c, simTime),
-    [SIM_EVENT.AUDIO_LASER]: (e) => activeSound?.playLaser?.(e.a, e.b),
-    [SIM_EVENT.AUDIO_HOMING]: () => activeSound?.playHomingRelease?.(),
-    [SIM_EVENT.AUDIO_ENEMY_FIRE]: (e) => activeSound?.playEnemyFire?.(e.a, e.b),
-    [SIM_EVENT.AUDIO_EXPLOSION]: (e) => activeSound?.playExplosion?.(e.s1, e.a, e.b),
-    [SIM_EVENT.AUDIO_NOVA_BOMB]: () => activeSound?.playNovaBomb?.(),
-    [SIM_EVENT.AUDIO_DEFLECT]: () => activeSound?.playDeflect?.(),
-    [SIM_EVENT.AUDIO_ARMOR_RICOCHET]: (e) => activeSound?.playArmorRicochet?.(e.a, e.b),
-    [SIM_EVENT.AUDIO_DAMAGE]: () => activeSound?.playDamage?.(),
-    [SIM_EVENT.AUDIO_HIT]: (e) => activeSound?.playHit?.(Boolean(e.a), e.b, e.c),
-    [SIM_EVENT.AUDIO_LOW_SHIELD]: () => activeSound?.playLowShieldAlert?.(),
-    [SIM_EVENT.AUDIO_LOCK_CHIRP]: () => activeSound?.playLockChirp?.(),
-    [SIM_EVENT.AUDIO_RING_CHIME]: (e) => activeSound?.playRingChime?.(Boolean(e.a)),
-    [SIM_EVENT.AUDIO_FLYBY]: (e) => activeSound?.playDopplerFlyby?.(e.a, Boolean(e.b)),
-    [SIM_EVENT.AUDIO_FANFARE]: (e) => activeSound?.playFanfare?.(Boolean(e.a)),
-    [SIM_EVENT.AUDIO_CROSSFADE_BGM]: (e, simTime) => activeSound?.crossfadeBgm?.(e.a, simTime),
-    [SIM_EVENT.AUDIO_STINGER]: (e) => activeSound?.playStinger?.(e.s1),
-    [SIM_EVENT.AUDIO_BOSS_BEAM_CHARGE]: () => activeSound?.playBossBeamCharge?.(),
-    [SIM_EVENT.AUDIO_BOSS_BEAM_FIRE]: () => activeSound?.playBossBeamFire?.(),
-    [SIM_EVENT.AUDIO_SILENCE_ENGINE]: () => activeSound?.silenceEngine?.(),
-    [SIM_EVENT.AUDIO_ROLL]: () => activeSound?.playBarrelRoll?.(),
-    [SIM_EVENT.AUDIO_PART_SHEAR]: (e) => activeSound?.playPartShear?.(e.a, Boolean(e.b)),
-    [SIM_EVENT.AUDIO_PART_REPAIR]: () => activeSound?.playPartRepair?.(),
-    [SIM_EVENT.AUDIO_WATER_SPLASH]: (e) => activeSound?.playWaterSplash?.(e.a, e.b, e.c),
-  };
+  const init = () => (activeSound ? activeSound.init?.() : ((pending.wantInit = true), ensureLoaded()));
 
   function processOutboxEvent(slot, simTime = null) {
-    const handler = outboxHandlers[slot.type];
-    if (!handler) return false;
-    const isSilent = activeSound
-      ? activeSound._silentSeek === true || activeSound._fastForwardMuted === true
-      : pending.silentSeek;
-    if (isSilent && !FAST_FORWARD_ALLOWED_EVENTS.has(slot.type)) {
+    if (slot.type === SIM_EVENT.AUDIO_INIT) {
+      init();
       return true;
     }
-    handler(slot, simTime);
+    const route = ROUTE_MAP.get(slot.type);
+    if (!route) return false;
+    const silent = activeSound
+      ? activeSound._silentSeek === true || activeSound._fastForwardMuted === true
+      : pending.silentSeek;
+    if (!silent || FF_ALLOWED.has(slot.type)) activeSound?.[route[0]]?.(...route[1](slot, simTime));
     return true;
   }
 
@@ -127,10 +121,13 @@ export function createAudioEngine(
     activeSound?.applyVolumes?.();
   };
 
-  const withLoaded = (fn, fallback = false) =>
-    activeSound ? Promise.resolve(fn(activeSound)) : ensureLoaded().then((s) => (s ? fn(s) : fallback));
+  const withLoaded = (fn, fb = false) =>
+    activeSound ? Promise.resolve(fn(activeSound)) : ensureLoaded().then((s) => (s ? fn(s) : fb));
+  const isMuted = () => (activeSound ? Boolean(activeSound.muted) : pending.muted);
+  const isBgmEnabled = () => (activeSound ? activeSound.bgmEnabled !== false : pending.bgmEnabled);
+  const setFlag = (key, method, val) => ((pending[key] = val), activeSound?.[method]?.(val) ?? val);
 
-  return {
+  const api = {
     get sound() {
       return activeSound;
     },
@@ -138,14 +135,14 @@ export function createAudioEngine(
       return activeSound?.ctx ?? null;
     },
     get muted() {
-      return activeSound ? Boolean(activeSound.muted) : pending.muted;
+      return isMuted();
     },
     set muted(v) {
       pending.muted = Boolean(v);
       if (activeSound) activeSound.muted = pending.muted;
     },
     get bgmEnabled() {
-      return activeSound ? activeSound.bgmEnabled !== false : pending.bgmEnabled;
+      return isBgmEnabled();
     },
     set bgmEnabled(v) {
       pending.bgmEnabled = Boolean(v);
@@ -153,66 +150,27 @@ export function createAudioEngine(
     },
     ensureLoaded,
     init,
-    prewarmBuffers: (sampleRate) => activeSound?.prewarmBuffers?.(sampleRate),
-    prewarmBuffersAsync: (sampleRate, opts) => withLoaded((s) => s.prewarmBuffersAsync?.(sampleRate, opts), false),
-    ensureScore: (key) => withLoaded((s) => s.ensureScore?.(key) ?? false, false),
-    ensurePhase1Score: () => withLoaded((s) => s.ensurePhase1Score?.() ?? false, false),
-    ensureBoss1Score: () => withLoaded((s) => s.ensureBoss1Score?.() ?? false, false),
-    ensureLevel2Scores: () => withLoaded((s) => s.ensureLevel2Scores?.() ?? false, false),
-    ensureLevel3Scores: () => withLoaded((s) => s.ensureLevel3Scores?.() ?? false, false),
-    ensureAllScores: () => withLoaded((s) => s.ensureAllScores?.() ?? false, false),
-    ensureSoundBank: () => withLoaded((s) => s.ensureSoundBank?.() ?? false, false),
-    setBgmSynthMode: (mode) => {
-      pending.bgmSynthMode = mode;
-      return activeSound?.setBgmSynthMode?.(mode) ?? pending.bgmSynthMode;
-    },
-    getBgmSynthMode: () => activeSound?.bgmSynthMode ?? pending.bgmSynthMode,
     processOutboxEvent,
     applySettings,
     syncSettings: applySettings,
-    syncPresetGraph: () => activeSound?.syncPresetGraph?.(),
-    applyVolumes: () => activeSound?.applyVolumes?.(),
-    toggleBgm: () => {
-      if (activeSound) return activeSound.toggleBgm?.();
-      pending.bgmEnabled = !pending.bgmEnabled;
-      return pending.bgmEnabled;
-    },
-    toggleMute: () => {
-      if (activeSound) return activeSound.toggleMute?.();
-      pending.muted = !pending.muted;
-      return pending.muted;
-    },
-    isBgmEnabled: () => (activeSound ? activeSound.bgmEnabled !== false : pending.bgmEnabled),
-    isMuted: () => (activeSound ? Boolean(activeSound.muted) : pending.muted),
-    getAudioState: () => ({
-      bgmEnabled: activeSound ? activeSound.bgmEnabled !== false : pending.bgmEnabled,
-      muted: activeSound ? Boolean(activeSound.muted) : pending.muted,
-    }),
-    setPauseDuck: (active) => {
-      pending.pauseDuck = Boolean(active);
-      return activeSound?.setPauseDuck?.(pending.pauseDuck) ?? pending.pauseDuck;
-    },
-    setSimSpeed: (mul) => {
-      pending.simSpeed = mul;
-      return activeSound?.setSimSpeed?.(mul) ?? mul;
-    },
-    setSilentSeek: (active) => {
-      pending.silentSeek = Boolean(active);
-      return activeSound?.setSilentSeek?.(pending.silentSeek) ?? pending.silentSeek;
-    },
+    isBgmEnabled,
+    isMuted,
+    prewarmBuffers: (sr) => activeSound?.prewarmBuffers?.(sr),
+    prewarmBuffersAsync: (sr, opts) => withLoaded((s) => s.prewarmBuffersAsync?.(sr, opts), false),
+    setBgmSynthMode: (mode) => ((pending.bgmSynthMode = mode), activeSound?.setBgmSynthMode?.(mode) ?? mode),
+    getBgmSynthMode: () => activeSound?.bgmSynthMode ?? pending.bgmSynthMode,
+    toggleBgm: () => (activeSound ? activeSound.toggleBgm?.() : (pending.bgmEnabled = !pending.bgmEnabled)),
+    toggleMute: () => (activeSound ? activeSound.toggleMute?.() : (pending.muted = !pending.muted)),
+    getAudioState: () => ({ bgmEnabled: isBgmEnabled(), muted: isMuted() }),
+    setPauseDuck: (v) => setFlag('pauseDuck', 'setPauseDuck', Boolean(v)),
+    setSimSpeed: (v) => setFlag('simSpeed', 'setSimSpeed', v),
+    setSilentSeek: (v) => setFlag('silentSeek', 'setSilentSeek', Boolean(v)),
     flushBgmVoices: (opts) => activeSound?.flushBgmVoices?.(opts) ?? 0,
-    resyncBgm: (simTimeSec = null) => activeSound?.resyncBgm?.(simTimeSec),
-    getBgmLogicalSnapshot: () => activeSound?.getBgmLogicalSnapshot?.() ?? null,
-    restoreBgmLogicalSnapshot: (snap, simTimeSec = null) =>
-      activeSound?.restoreBgmLogicalSnapshot?.(snap, simTimeSec),
-    getBgmState: () => activeSound?.getBgmState?.() ?? null,
-    silenceEngine: () => activeSound?.silenceEngine?.(),
-    playUiClick: (freq) => activeSound?.playUiClick?.(freq),
-    playBarrelRoll: () => activeSound?.playBarrelRoll?.(),
-    duckForComms: () => activeSound?.duckForComms?.(),
-    playCommsChirp: (speaker) => activeSound?.playCommsChirp?.(speaker),
-    playVoiceBleep: (pitch) => activeSound?.playVoiceBleep?.(pitch),
-    getStats: () => activeSound?.getStats?.() ?? null,
-    dispose: () => activeSound?.dispose?.(),
+    resyncBgm: (t = null) => activeSound?.resyncBgm?.(t),
+    restoreBgmLogicalSnapshot: (snap, t = null) => activeSound?.restoreBgmLogicalSnapshot?.(snap, t),
   };
+  for (const m of LOADED_METHODS) api[m] = (...a) => withLoaded((s) => s[m]?.(...a) ?? false, false);
+  for (const m of VOID_METHODS) api[m] = (...a) => activeSound?.[m]?.(...a);
+  for (const m of NULL_METHODS) api[m] = () => activeSound?.[m]?.() ?? null;
+  return api;
 }

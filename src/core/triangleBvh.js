@@ -1,66 +1,54 @@
-/**
- * Flat typed-array Bounding Volume Hierarchy (BVH) over static 3D triangles.
- * Pure foundational math module (`src/core/`, zero Three.js rendering dependency):
- * - Möller–Trumbore ray-triangle intersection with exact geometric backface detection
- * - Fast early-out shadow / occlusion ray traversal (`anyHitBvh`)
- * - Exact 3D point-to-triangle distance (Ericson Voronoi regions) with BVH branch-and-bound pruning
- */
-
 export const TRI_FLAG_SOLID = 1;
 export const TRI_FLAG_EMISSIVE = 2;
 
 const EPS = 1e-7;
+const _rayStack = new Int32Array(96);
+const invDir = (d) => (Math.abs(d) > 1e-12 ? 1 / d : 1e12);
 
 function computeTriBounds(v0, v1, v2, count) {
-  const minX = new Float32Array(count);
-  const minY = new Float32Array(count);
-  const minZ = new Float32Array(count);
-  const maxX = new Float32Array(count);
-  const maxY = new Float32Array(count);
-  const maxZ = new Float32Array(count);
-  const centX = new Float32Array(count);
-  const centY = new Float32Array(count);
-  const centZ = new Float32Array(count);
-
+  const f = () => new Float32Array(count);
+  const tb = {
+    minX: f(),
+    minY: f(),
+    minZ: f(),
+    maxX: f(),
+    maxY: f(),
+    maxZ: f(),
+    centX: f(),
+    centY: f(),
+    centZ: f(),
+  };
   for (let i = 0; i < count; i++) {
     const o = i * 3;
-    const ax = v0[o];
-    const ay = v0[o + 1];
-    const az = v0[o + 2];
-    const bx = v1[o];
-    const by = v1[o + 1];
-    const bz = v1[o + 2];
-    const cx = v2[o];
-    const cy = v2[o + 1];
-    const cz = v2[o + 2];
-
-    minX[i] = Math.min(ax, bx, cx);
-    minY[i] = Math.min(ay, by, cy);
-    minZ[i] = Math.min(az, bz, cz);
-    maxX[i] = Math.max(ax, bx, cx);
-    maxY[i] = Math.max(ay, by, cy);
-    maxZ[i] = Math.max(az, bz, cz);
-    centX[i] = (ax + bx + cx) * (1 / 3);
-    centY[i] = (ay + by + cy) * (1 / 3);
-    centZ[i] = (az + bz + cz) * (1 / 3);
+    const [ax, ay, az] = [v0[o], v0[o + 1], v0[o + 2]];
+    const [bx, by, bz] = [v1[o], v1[o + 1], v1[o + 2]];
+    const [cx, cy, cz] = [v2[o], v2[o + 1], v2[o + 2]];
+    tb.minX[i] = Math.min(ax, bx, cx);
+    tb.minY[i] = Math.min(ay, by, cy);
+    tb.minZ[i] = Math.min(az, bz, cz);
+    tb.maxX[i] = Math.max(ax, bx, cx);
+    tb.maxY[i] = Math.max(ay, by, cy);
+    tb.maxZ[i] = Math.max(az, bz, cz);
+    tb.centX[i] = (ax + bx + cx) / 3;
+    tb.centY[i] = (ay + by + cy) / 3;
+    tb.centZ[i] = (az + bz + cz) / 3;
   }
-  return { minX, minY, minZ, maxX, maxY, maxZ, centX, centY, centZ };
+  return tb;
 }
 
 function computeRangeBounds(order, start, end, tb, out) {
-  let bMinX = Infinity;
-  let bMinY = Infinity;
-  let bMinZ = Infinity;
-  let bMaxX = -Infinity;
-  let bMaxY = -Infinity;
-  let bMaxZ = -Infinity;
-  let cMinX = Infinity;
-  let cMinY = Infinity;
-  let cMinZ = Infinity;
-  let cMaxX = -Infinity;
-  let cMaxY = -Infinity;
-  let cMaxZ = -Infinity;
-
+  let bMinX = Infinity,
+    bMinY = Infinity,
+    bMinZ = Infinity,
+    bMaxX = -Infinity,
+    bMaxY = -Infinity,
+    bMaxZ = -Infinity;
+  let cMinX = Infinity,
+    cMinY = Infinity,
+    cMinZ = Infinity,
+    cMaxX = -Infinity,
+    cMaxY = -Infinity,
+    cMaxZ = -Infinity;
   for (let i = start; i < end; i++) {
     const t = order[i];
     bMinX = Math.min(bMinX, tb.minX[t]);
@@ -76,55 +64,26 @@ function computeRangeBounds(order, start, end, tb, out) {
     cMaxY = Math.max(cMaxY, tb.centY[t]);
     cMaxZ = Math.max(cMaxZ, tb.centZ[t]);
   }
-  out.bMinX = bMinX;
-  out.bMinY = bMinY;
-  out.bMinZ = bMinZ;
-  out.bMaxX = bMaxX;
-  out.bMaxY = bMaxY;
-  out.bMaxZ = bMaxZ;
-  out.cMinX = cMinX;
-  out.cMinY = cMinY;
-  out.cMinZ = cMinZ;
-  out.cMaxX = cMaxX;
-  out.cMaxY = cMaxY;
-  out.cMaxZ = cMaxZ;
+  Object.assign(out, { bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ, cMinX, cMinY, cMinZ, cMaxX, cMaxY, cMaxZ });
 }
 
 function partitionRange(order, start, end, centArr, splitPos) {
   let i = start;
   let j = end - 1;
   while (i <= j) {
-    if (centArr[order[i]] < splitPos) {
-      i++;
-    } else {
-      const tmp = order[i];
-      order[i] = order[j];
-      order[j] = tmp;
+    if (centArr[order[i]] < splitPos) i++;
+    else {
+      [order[i], order[j]] = [order[j], order[i]];
       j--;
     }
   }
   return i;
 }
 
-function pickSplitAxis(rb) {
-  const ex = rb.cMaxX - rb.cMinX;
-  const ey = rb.cMaxY - rb.cMinY;
-  const ez = rb.cMaxZ - rb.cMinZ;
-  if (ex >= ey && ex >= ez) return { axis: 0, extent: ex, mid: 0.5 * (rb.cMinX + rb.cMaxX) };
-  if (ey >= ez) return { axis: 1, extent: ey, mid: 0.5 * (rb.cMinY + rb.cMaxY) };
-  return { axis: 2, extent: ez, mid: 0.5 * (rb.cMinZ + rb.cMaxZ) };
-}
-
-/**
- * Builds a flat-array BVH over triangle geometry buffers.
- * `tris`: `{ count, v0, v1, v2, norm, albedo, emissive, metalness, flags, kindId, matId }`.
- */
 export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
   const count = tris.count | 0;
-  const order = new Int32Array(count);
-  for (let i = 0; i < count; i++) order[i] = i;
-
-  if (count === 0) {
+  const order = Int32Array.from({ length: count }, (_, i) => i);
+  if (!count) {
     return {
       tris,
       order,
@@ -135,7 +94,6 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
       isLeaf: new Uint8Array(0),
     };
   }
-
   const maxNodes = Math.max(1, count * 2);
   const bounds = new Float32Array(maxNodes * 6);
   const leftOrStart = new Int32Array(maxNodes);
@@ -155,7 +113,6 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
     bounds[bo + 3] = rb.bMaxX;
     bounds[bo + 4] = rb.bMaxY;
     bounds[bo + 5] = rb.bMaxZ;
-
     const n = end - start;
     if (n <= maxLeafTris) {
       isLeaf[idx] = 1;
@@ -163,12 +120,15 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
       rightOrCount[idx] = n;
       return idx;
     }
-
-    const sp = pickSplitAxis(rb);
-    const centArr = sp.axis === 0 ? tb.centX : sp.axis === 1 ? tb.centY : tb.centZ;
-    let mid = sp.extent > 1e-6 ? partitionRange(order, start, end, centArr, sp.mid) : (start + end) >> 1;
+    const [ex, ey, ez] = [rb.cMaxX - rb.cMinX, rb.cMaxY - rb.cMinY, rb.cMaxZ - rb.cMinZ];
+    const [extent, midPos, centArr] =
+      ex >= ey && ex >= ez
+        ? [ex, 0.5 * (rb.cMinX + rb.cMaxX), tb.centX]
+        : ey >= ez
+          ? [ey, 0.5 * (rb.cMinY + rb.cMaxY), tb.centY]
+          : [ez, 0.5 * (rb.cMinZ + rb.cMaxZ), tb.centZ];
+    let mid = extent > 1e-6 ? partitionRange(order, start, end, centArr, midPos) : (start + end) >> 1;
     if (mid <= start || mid >= end) mid = (start + end) >> 1;
-
     isLeaf[idx] = 0;
     leftOrStart[idx] = buildNode(start, mid);
     rightOrCount[idx] = buildNode(mid, end);
@@ -187,257 +147,123 @@ export function buildTriangleBvh(tris, { maxLeafTris = 6 } = {}) {
   };
 }
 
-function rayAabbNear(bounds, bo, ox, oy, oz, invX, invY, invZ, maxT) {
-  const tx1 = (bounds[bo] - ox) * invX;
-  const tx2 = (bounds[bo + 3] - ox) * invX;
-  let tmin = tx1 < tx2 ? tx1 : tx2;
-  let tmax = tx1 < tx2 ? tx2 : tx1;
-
-  const ty1 = (bounds[bo + 1] - oy) * invY;
-  const ty2 = (bounds[bo + 4] - oy) * invY;
-  const tyn = ty1 < ty2 ? ty1 : ty2;
-  const tyx = ty1 < ty2 ? ty2 : ty1;
-  if (tyn > tmin) tmin = tyn;
-  if (tyx < tmax) tmax = tyx;
-
-  const tz1 = (bounds[bo + 2] - oz) * invZ;
-  const tz2 = (bounds[bo + 5] - oz) * invZ;
-  const tzn = tz1 < tz2 ? tz1 : tz2;
-  const tzx = tz1 < tz2 ? tz2 : tz1;
-  if (tzn > tmin) tmin = tzn;
-  if (tzx < tmax) tmax = tzx;
-
-  return tmax >= Math.max(0.0, tmin) && tmin <= maxT ? tmin : Infinity;
+function rayAabbNear(b, bo, ox, oy, oz, ix, iy, iz, maxT) {
+  const [tx1, tx2] = [(b[bo] - ox) * ix, (b[bo + 3] - ox) * ix];
+  const [ty1, ty2] = [(b[bo + 1] - oy) * iy, (b[bo + 4] - oy) * iy];
+  const [tz1, tz2] = [(b[bo + 2] - oz) * iz, (b[bo + 5] - oz) * iz];
+  const tmin = Math.max(Math.min(tx1, tx2), Math.min(ty1, ty2), Math.min(tz1, tz2));
+  const tmax = Math.min(Math.max(tx1, tx2), Math.max(ty1, ty2), Math.max(tz1, tz2));
+  return tmax >= Math.max(0, tmin) && tmin <= maxT ? tmin : Infinity;
 }
 
 function rayTriangleT(tris, triIdx, ox, oy, oz, dx, dy, dz, maxT) {
   const o = triIdx * 3;
-  const ax = tris.v0[o];
-  const ay = tris.v0[o + 1];
-  const az = tris.v0[o + 2];
-  const e1x = tris.v1[o] - ax;
-  const e1y = tris.v1[o + 1] - ay;
-  const e1z = tris.v1[o + 2] - az;
-  const e2x = tris.v2[o] - ax;
-  const e2y = tris.v2[o + 1] - ay;
-  const e2z = tris.v2[o + 2] - az;
-
-  const px = dy * e2z - dz * e2y;
-  const py = dz * e2x - dx * e2z;
-  const pz = dx * e2y - dy * e2x;
+  const [ax, ay, az] = [tris.v0[o], tris.v0[o + 1], tris.v0[o + 2]];
+  const [e1x, e1y, e1z] = [tris.v1[o] - ax, tris.v1[o + 1] - ay, tris.v1[o + 2] - az];
+  const [e2x, e2y, e2z] = [tris.v2[o] - ax, tris.v2[o + 1] - ay, tris.v2[o + 2] - az];
+  const [px, py, pz] = [dy * e2z - dz * e2y, dz * e2x - dx * e2z, dx * e2y - dy * e2x];
   const det = e1x * px + e1y * py + e1z * pz;
   if (det > -EPS && det < EPS) return -1;
-
   const invDet = 1 / det;
-  const tx = ox - ax;
-  const ty = oy - ay;
-  const tz = oz - az;
+  const [tx, ty, tz] = [ox - ax, oy - ay, oz - az];
   const u = (tx * px + ty * py + tz * pz) * invDet;
   if (u < 0 || u > 1) return -1;
-
-  const qx = ty * e1z - tz * e1y;
-  const qy = tz * e1x - tx * e1z;
-  const qz = tx * e1y - ty * e1x;
+  const [qx, qy, qz] = [ty * e1z - tz * e1y, tz * e1x - tx * e1z, tx * e1y - ty * e1x];
   const v = (dx * qx + dy * qy + dz * qz) * invDet;
   if (v < 0 || u + v > 1) return -1;
-
   const t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
   return t > 1e-4 && t < maxT ? t : -1;
 }
 
-function pushOrderedChildren(bvh, node, ox, oy, oz, invX, invY, invZ, maxT, stack, sp) {
-  const l = bvh.leftOrStart[node];
-  const r = bvh.rightOrCount[node];
-  const dl = rayAabbNear(bvh.bounds, l * 6, ox, oy, oz, invX, invY, invZ, maxT);
-  const dr = rayAabbNear(bvh.bounds, r * 6, ox, oy, oz, invX, invY, invZ, maxT);
+function pushPairOrdered(l, r, dl, dr, limit, stack, sp) {
   if (dl < dr) {
-    if (dr < Infinity) stack[sp++] = r;
-    if (dl < Infinity) stack[sp++] = l;
+    if (dr < limit) stack[sp++] = r;
+    if (dl < limit) stack[sp++] = l;
   } else {
-    if (dl < Infinity) stack[sp++] = l;
-    if (dr < Infinity) stack[sp++] = r;
+    if (dl < limit) stack[sp++] = l;
+    if (dr < limit) stack[sp++] = r;
   }
   return sp;
 }
 
-const _rayStack = new Int32Array(96);
-
-function testLeafRaycast(bvh, node, ox, oy, oz, dx, dy, dz, solidOnly, st) {
-  const { tris, order, leftOrStart, rightOrCount } = bvh;
-  const flags = tris.flags;
-  const start = leftOrStart[node];
-  const end = start + rightOrCount[node];
-  for (let i = start; i < end; i++) {
-    const ti = order[i];
-    if (solidOnly && !(flags[ti] & TRI_FLAG_SOLID)) continue;
-    const t = rayTriangleT(tris, ti, ox, oy, oz, dx, dy, dz, st.bestT);
-    if (t > 0) {
-      st.bestT = t;
-      st.bestTri = ti;
-    }
-  }
+function pushRayChildren(bvh, node, ox, oy, oz, ix, iy, iz, maxT, stack, sp) {
+  const [l, r] = [bvh.leftOrStart[node], bvh.rightOrCount[node]];
+  return pushPairOrdered(
+    l,
+    r,
+    rayAabbNear(bvh.bounds, l * 6, ox, oy, oz, ix, iy, iz, maxT),
+    rayAabbNear(bvh.bounds, r * 6, ox, oy, oz, ix, iy, iz, maxT),
+    Infinity,
+    stack,
+    sp
+  );
 }
 
-function testLeafAnyHit(bvh, node, ox, oy, oz, dx, dy, dz, maxT, solidOnly) {
-  const { tris, order, leftOrStart, rightOrCount } = bvh;
-  const flags = tris.flags;
-  const start = leftOrStart[node];
-  const end = start + rightOrCount[node];
-  for (let i = start; i < end; i++) {
-    const ti = order[i];
-    if (solidOnly && !(flags[ti] & TRI_FLAG_SOLID)) continue;
-    if (rayTriangleT(tris, ti, ox, oy, oz, dx, dy, dz, maxT) > 0) return true;
-  }
-  return false;
-}
-
-function invDirComponent(d) {
-  return Math.abs(d) > 1e-12 ? 1 / d : 1e12;
-}
-
-/**
- * Closest ray-triangle hit along `(ox, oy, oz) + t*(dx, dy, dz)` for `t in (1e-4, maxT)`.
- * Returns `null` on miss, or `{ t, triIdx, nx, ny, nz, backface }`.
- */
 export function raycastBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly = false) {
-  if (!bvh || bvh.nodeCount === 0) return null;
-  const invX = invDirComponent(dx);
-  const invY = invDirComponent(dy);
-  const invZ = invDirComponent(dz);
-  if (rayAabbNear(bvh.bounds, 0, ox, oy, oz, invX, invY, invZ, maxT) === Infinity) return null;
-
-  const st = { bestT: maxT, bestTri: -1 };
+  if (!bvh || !bvh.nodeCount) return null;
+  const [ix, iy, iz] = [invDir(dx), invDir(dy), invDir(dz)];
+  if (rayAabbNear(bvh.bounds, 0, ox, oy, oz, ix, iy, iz, maxT) === Infinity) return null;
+  let bestT = maxT;
+  let bestTri = -1;
   let sp = 0;
   _rayStack[sp++] = 0;
-
+  const { tris, order, leftOrStart, rightOrCount, isLeaf } = bvh;
   while (sp > 0) {
     const node = _rayStack[--sp];
-    if (bvh.isLeaf[node]) {
-      testLeafRaycast(bvh, node, ox, oy, oz, dx, dy, dz, solidOnly, st);
-    } else {
-      sp = pushOrderedChildren(bvh, node, ox, oy, oz, invX, invY, invZ, st.bestT, _rayStack, sp);
+    if (!isLeaf[node]) {
+      sp = pushRayChildren(bvh, node, ox, oy, oz, ix, iy, iz, bestT, _rayStack, sp);
+      continue;
+    }
+    for (let i = leftOrStart[node], end = i + rightOrCount[node]; i < end; i++) {
+      const ti = order[i];
+      if (solidOnly && !(tris.flags[ti] & TRI_FLAG_SOLID)) continue;
+      const t = rayTriangleT(tris, ti, ox, oy, oz, dx, dy, dz, bestT);
+      if (t > 0) {
+        bestT = t;
+        bestTri = ti;
+      }
     }
   }
-
-  if (st.bestTri < 0) return null;
-  const no = st.bestTri * 3;
-  const nx = bvh.tris.norm[no];
-  const ny = bvh.tris.norm[no + 1];
-  const nz = bvh.tris.norm[no + 2];
-  return {
-    t: st.bestT,
-    triIdx: st.bestTri,
-    nx,
-    ny,
-    nz,
-    backface: dx * nx + dy * ny + dz * nz > 0,
-  };
+  if (bestTri < 0) return null;
+  const no = bestTri * 3;
+  const [nx, ny, nz] = [tris.norm[no], tris.norm[no + 1], tris.norm[no + 2]];
+  return { t: bestT, triIdx: bestTri, nx, ny, nz, backface: dx * nx + dy * ny + dz * nz > 0 };
 }
 
-/**
- * Early-out occlusion ray test (returns `true` if any matching triangle is hit within `(1e-4, maxT)`).
- */
 export function anyHitBvh(bvh, ox, oy, oz, dx, dy, dz, maxT = 100.0, solidOnly = true) {
-  if (!bvh || bvh.nodeCount === 0) return false;
-  const invX = invDirComponent(dx);
-  const invY = invDirComponent(dy);
-  const invZ = invDirComponent(dz);
-  if (rayAabbNear(bvh.bounds, 0, ox, oy, oz, invX, invY, invZ, maxT) === Infinity) return false;
-
+  if (!bvh || !bvh.nodeCount) return false;
+  const [ix, iy, iz] = [invDir(dx), invDir(dy), invDir(dz)];
+  if (rayAabbNear(bvh.bounds, 0, ox, oy, oz, ix, iy, iz, maxT) === Infinity) return false;
   let sp = 0;
   _rayStack[sp++] = 0;
-
+  const { tris, order, leftOrStart, rightOrCount, isLeaf } = bvh;
   while (sp > 0) {
     const node = _rayStack[--sp];
-    if (bvh.isLeaf[node]) {
-      if (testLeafAnyHit(bvh, node, ox, oy, oz, dx, dy, dz, maxT, solidOnly)) return true;
-    } else {
-      sp = pushOrderedChildren(bvh, node, ox, oy, oz, invX, invY, invZ, maxT, _rayStack, sp);
+    if (!isLeaf[node]) {
+      sp = pushRayChildren(bvh, node, ox, oy, oz, ix, iy, iz, maxT, _rayStack, sp);
+      continue;
+    }
+    for (let i = leftOrStart[node], end = i + rightOrCount[node]; i < end; i++) {
+      const ti = order[i];
+      if (solidOnly && !(tris.flags[ti] & TRI_FLAG_SOLID)) continue;
+      if (rayTriangleT(tris, ti, ox, oy, oz, dx, dy, dz, maxT) > 0) return true;
     }
   }
   return false;
 }
 
-function pointAabbDistSq(bounds, bo, px, py, pz) {
-  const dx = px < bounds[bo] ? bounds[bo] - px : px > bounds[bo + 3] ? px - bounds[bo + 3] : 0;
-  const dy = py < bounds[bo + 1] ? bounds[bo + 1] - py : py > bounds[bo + 4] ? py - bounds[bo + 4] : 0;
-  const dz = pz < bounds[bo + 2] ? bounds[bo + 2] - pz : pz > bounds[bo + 5] ? pz - bounds[bo + 5] : 0;
+function pointAabbDistSq(b, bo, px, py, pz) {
+  const dx = px < b[bo] ? b[bo] - px : px > b[bo + 3] ? px - b[bo + 3] : 0;
+  const dy = py < b[bo + 1] ? b[bo + 1] - py : py > b[bo + 4] ? py - b[bo + 4] : 0;
+  const dz = pz < b[bo + 2] ? b[bo + 2] - pz : pz > b[bo + 5] ? pz - b[bo + 5] : 0;
   return dx * dx + dy * dy + dz * dz;
 }
 
-/**
- * Exact closest point on triangle (A, B, C) to query point P (Christer Ericson, RTCD §5.1.5).
- * Writes closest point into `out` (`cx, cy, cz`) and returns squared distance.
- */
-function closestPointOnTriSq(tris, triIdx, px, py, pz, out) {
-  const o = triIdx * 3;
-  const ax = tris.v0[o];
-  const ay = tris.v0[o + 1];
-  const az = tris.v0[o + 2];
-  const abx = tris.v1[o] - ax;
-  const aby = tris.v1[o + 1] - ay;
-  const abz = tris.v1[o + 2] - az;
-  const acx = tris.v2[o] - ax;
-  const acy = tris.v2[o + 1] - ay;
-  const acz = tris.v2[o + 2] - az;
-
-  const apx = px - ax;
-  const apy = py - ay;
-  const apz = pz - az;
-  const d1 = abx * apx + aby * apy + abz * apz;
-  const d2 = acx * apx + acy * apy + acz * apz;
-  if (d1 <= 0 && d2 <= 0) {
-    out.cx = ax;
-    out.cy = ay;
-    out.cz = az;
-    return apx * apx + apy * apy + apz * apz;
-  }
-
-  const bpx = px - tris.v1[o];
-  const bpy = py - tris.v1[o + 1];
-  const bpz = pz - tris.v1[o + 2];
-  const d3 = abx * bpx + aby * bpy + abz * bpz;
-  const d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) {
-    out.cx = tris.v1[o];
-    out.cy = tris.v1[o + 1];
-    out.cz = tris.v1[o + 2];
-    return bpx * bpx + bpy * bpy + bpz * bpz;
-  }
-
-  const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    const v = d1 / (d1 - d3);
-    out.cx = ax + v * abx;
-    out.cy = ay + v * aby;
-    out.cz = az + v * abz;
-    const dx = px - out.cx;
-    const dy = py - out.cy;
-    const dz = pz - out.cz;
-    return dx * dx + dy * dy + dz * dz;
-  }
-
-  return closestPointOnTriRestSq(
-    tris,
-    o,
-    ax,
-    ay,
-    az,
-    abx,
-    aby,
-    abz,
-    acx,
-    acy,
-    acz,
-    px,
-    py,
-    pz,
-    d1,
-    d2,
-    d3,
-    d4,
-    out
-  );
+function setOutDistSq(out, px, py, pz, cx, cy, cz) {
+  out.cx = cx;
+  out.cy = cy;
+  out.cz = cz;
+  return (px - cx) ** 2 + (py - cy) ** 2 + (pz - cz) ** 2;
 }
 
 function closestPointOnTriRestSq(
@@ -461,81 +287,77 @@ function closestPointOnTriRestSq(
   d4,
   out
 ) {
-  const cpx = px - tris.v2[o];
-  const cpy = py - tris.v2[o + 1];
-  const cpz = pz - tris.v2[o + 2];
-  const d5 = abx * cpx + aby * cpy + abz * cpz;
-  const d6 = acx * cpx + acy * cpy + acz * cpz;
-  if (d6 >= 0 && d5 <= d6) {
-    out.cx = tris.v2[o];
-    out.cy = tris.v2[o + 1];
-    out.cz = tris.v2[o + 2];
-    return cpx * cpx + cpy * cpy + cpz * cpz;
-  }
-
+  const [cpx, cpy, cpz] = [px - tris.v2[o], py - tris.v2[o + 1], pz - tris.v2[o + 2]];
+  const [d5, d6] = [abx * cpx + aby * cpy + abz * cpz, acx * cpx + acy * cpy + acz * cpz];
+  if (d6 >= 0 && d5 <= d6) return setOutDistSq(out, px, py, pz, tris.v2[o], tris.v2[o + 1], tris.v2[o + 2]);
   const vb = d5 * d2 - d1 * d6;
   if (vb <= 0 && d2 >= 0 && d6 <= 0) {
     const w = d2 / (d2 - d6);
-    out.cx = ax + w * acx;
-    out.cy = ay + w * acy;
-    out.cz = az + w * acz;
-    const dx = px - out.cx;
-    const dy = py - out.cy;
-    const dz = pz - out.cz;
-    return dx * dx + dy * dy + dz * dz;
+    return setOutDistSq(out, px, py, pz, ax + w * acx, ay + w * acy, az + w * acz);
   }
-
   const va = d3 * d6 - d5 * d4;
   if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
     const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
-    out.cx = tris.v1[o] + w * (tris.v2[o] - tris.v1[o]);
-    out.cy = tris.v1[o + 1] + w * (tris.v2[o + 1] - tris.v1[o + 1]);
-    out.cz = tris.v1[o + 2] + w * (tris.v2[o + 2] - tris.v1[o + 2]);
-    const dx = px - out.cx;
-    const dy = py - out.cy;
-    const dz = pz - out.cz;
-    return dx * dx + dy * dy + dz * dz;
+    return setOutDistSq(
+      out,
+      px,
+      py,
+      pz,
+      tris.v1[o] + w * (tris.v2[o] - tris.v1[o]),
+      tris.v1[o + 1] + w * (tris.v2[o + 1] - tris.v1[o + 1]),
+      tris.v1[o + 2] + w * (tris.v2[o + 2] - tris.v1[o + 2])
+    );
   }
-
-  const denom = 1 / (va + vb + vcFrom(d1, d2, d3, d4));
-  const v = vb * denom;
-  const w = vcFrom(d1, d2, d3, d4) * denom;
-  out.cx = ax + abx * v + acx * w;
-  out.cy = ay + aby * v + acy * w;
-  out.cz = az + abz * v + acz * w;
-  const dx = px - out.cx;
-  const dy = py - out.cy;
-  const dz = pz - out.cz;
-  return dx * dx + dy * dy + dz * dz;
+  const vc = d1 * d4 - d3 * d2;
+  const denom = 1 / (va + vb + vc);
+  const [v, w] = [vb * denom, vc * denom];
+  return setOutDistSq(out, px, py, pz, ax + abx * v + acx * w, ay + aby * v + acy * w, az + abz * v + acz * w);
 }
 
-function vcFrom(d1, d2, d3, d4) {
-  return d1 * d4 - d3 * d2;
-}
-
-function pushNearestChildren(bvh, node, px, py, pz, bestDistSq, stack, sp) {
-  const l = bvh.leftOrStart[node];
-  const r = bvh.rightOrCount[node];
-  const dl = pointAabbDistSq(bvh.bounds, l * 6, px, py, pz);
-  const dr = pointAabbDistSq(bvh.bounds, r * 6, px, py, pz);
-  if (dl < dr) {
-    if (dr < bestDistSq) stack[sp++] = r;
-    if (dl < bestDistSq) stack[sp++] = l;
-  } else {
-    if (dl < bestDistSq) stack[sp++] = l;
-    if (dr < bestDistSq) stack[sp++] = r;
+function closestPointOnTriSq(tris, triIdx, px, py, pz, out) {
+  const o = triIdx * 3;
+  const [ax, ay, az] = [tris.v0[o], tris.v0[o + 1], tris.v0[o + 2]];
+  const [abx, aby, abz] = [tris.v1[o] - ax, tris.v1[o + 1] - ay, tris.v1[o + 2] - az];
+  const [acx, acy, acz] = [tris.v2[o] - ax, tris.v2[o + 1] - ay, tris.v2[o + 2] - az];
+  const [apx, apy, apz] = [px - ax, py - ay, pz - az];
+  const [d1, d2] = [abx * apx + aby * apy + abz * apz, acx * apx + acy * apy + acz * apz];
+  if (d1 <= 0 && d2 <= 0) return setOutDistSq(out, px, py, pz, ax, ay, az);
+  const [bpx, bpy, bpz] = [px - tris.v1[o], py - tris.v1[o + 1], pz - tris.v1[o + 2]];
+  const [d3, d4] = [abx * bpx + aby * bpy + abz * bpz, acx * bpx + acy * bpy + acz * bpz];
+  if (d3 >= 0 && d4 <= d3) return setOutDistSq(out, px, py, pz, tris.v1[o], tris.v1[o + 1], tris.v1[o + 2]);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    return setOutDistSq(out, px, py, pz, ax + v * abx, ay + v * aby, az + v * abz);
   }
-  return sp;
+  return closestPointOnTriRestSq(
+    tris,
+    o,
+    ax,
+    ay,
+    az,
+    abx,
+    aby,
+    abz,
+    acx,
+    acy,
+    acz,
+    px,
+    py,
+    pz,
+    d1,
+    d2,
+    d3,
+    d4,
+    out
+  );
 }
 
-function testLeafNearest(bvh, node, px, py, pz, solidOnly, st) {
+function scanNearestLeaf(bvh, node, px, py, pz, solidOnly, st) {
   const { tris, order, leftOrStart, rightOrCount } = bvh;
-  const flags = tris.flags;
-  const start = leftOrStart[node];
-  const end = start + rightOrCount[node];
-  for (let i = start; i < end; i++) {
+  for (let i = leftOrStart[node], end = i + rightOrCount[node]; i < end; i++) {
     const ti = order[i];
-    if (solidOnly && !(flags[ti] & TRI_FLAG_SOLID)) continue;
+    if (solidOnly && !(tris.flags[ti] & TRI_FLAG_SOLID)) continue;
     const dSq = closestPointOnTriSq(tris, ti, px, py, pz, st.tmp);
     if (dSq < st.bestDistSq) {
       st.bestDistSq = dSq;
@@ -547,28 +369,30 @@ function testLeafNearest(bvh, node, px, py, pz, solidOnly, st) {
   }
 }
 
-/**
- * Exact minimum Euclidean distance from `(px, py, pz)` to the nearest matching triangle in `bvh`.
- * Returns `null` if no triangle lies within `maxDist`, else `{ dist, triIdx, cx, cy, cz, nx, ny, nz }`.
- */
 export function nearestTriangleBvh(bvh, px, py, pz, maxDist = Infinity, solidOnly = true) {
-  if (!bvh || bvh.nodeCount === 0) return null;
+  if (!bvh || !bvh.nodeCount) return null;
   const st = { bestDistSq: maxDist * maxDist, bestTri: -1, cx: 0, cy: 0, cz: 0, tmp: { cx: 0, cy: 0, cz: 0 } };
   if (pointAabbDistSq(bvh.bounds, 0, px, py, pz) >= st.bestDistSq) return null;
-
   let sp = 0;
   _rayStack[sp++] = 0;
-
+  const { bounds, leftOrStart, rightOrCount, isLeaf, tris } = bvh;
   while (sp > 0) {
     const node = _rayStack[--sp];
-    if (pointAabbDistSq(bvh.bounds, node * 6, px, py, pz) >= st.bestDistSq) continue;
-    if (bvh.isLeaf[node]) {
-      testLeafNearest(bvh, node, px, py, pz, solidOnly, st);
-    } else {
-      sp = pushNearestChildren(bvh, node, px, py, pz, st.bestDistSq, _rayStack, sp);
+    if (pointAabbDistSq(bounds, node * 6, px, py, pz) >= st.bestDistSq) continue;
+    if (isLeaf[node]) scanNearestLeaf(bvh, node, px, py, pz, solidOnly, st);
+    else {
+      const [l, r] = [leftOrStart[node], rightOrCount[node]];
+      sp = pushPairOrdered(
+        l,
+        r,
+        pointAabbDistSq(bounds, l * 6, px, py, pz),
+        pointAabbDistSq(bounds, r * 6, px, py, pz),
+        st.bestDistSq,
+        _rayStack,
+        sp
+      );
     }
   }
-
   if (st.bestTri < 0) return null;
   const no = st.bestTri * 3;
   return {
@@ -577,8 +401,8 @@ export function nearestTriangleBvh(bvh, px, py, pz, maxDist = Infinity, solidOnl
     cx: st.cx,
     cy: st.cy,
     cz: st.cz,
-    nx: bvh.tris.norm[no],
-    ny: bvh.tris.norm[no + 1],
-    nz: bvh.tris.norm[no + 2],
+    nx: tris.norm[no],
+    ny: tris.norm[no + 1],
+    nz: tris.norm[no + 2],
   };
 }

@@ -1,61 +1,28 @@
-/**
- * Zero-dependency Standard MIDI File (SMF Type 0 / Type 1) parser for Iron Bastion BGM.
- *
- * Produces the canonical SoundEngine score shape:
- * `{ ppq, bpm, totalTicks, totalNotes, tracks: [{ name, kind, pan, events: Int32Array(tick, note, dur, vel, ...) }] }`
- *
- * Interoperability:
- * - Reads standard MIDI tempo (`FF 51`), track names (`FF 03`), GM Program Change (`0xC0`),
- *   Pan (`CC 10`), NoteOn/NoteOff (incl. running status & vel=0 NoteOff), and End-of-Track (`FF 2F`).
- * - Honors optional Iron Bastion text meta-events (`FF 01` prefixed `ib:`) for exact float `pan`,
- *   custom synth `kind`, exact `bpm`, and loop `totalTicks` (falls back gracefully if stripped by a DAW).
- */
+/** Zero-dependency Standard MIDI File (SMF Type 0 / Type 1) parser for Iron Bastion BGM. */
 
-const GM_PROGRAM_TO_KIND = Object.freeze({
-  12: 'marimba',
-  32: 'bass',
-  33: 'bass',
-  34: 'bass',
-  35: 'bass',
-  36: 'bass',
-  38: 'bass',
-  39: 'bass',
-  47: 'timpani',
-  48: 'strings',
-  49: 'lead_strings',
-  50: 'strings',
-  51: 'lead_strings',
-  56: 'trumpet',
-  57: 'trumpet',
-  58: 'trumpet',
-  60: 'trumpet',
-  61: 'trumpet',
-  75: 'pan_flute',
-  73: 'pan_flute',
-  89: 'dkc_pad',
-  90: 'dkc_pad',
-  91: 'dkc_pad',
-});
+const GM_KIND_MAP = Object.freeze(
+  Object.fromEntries(
+    (
+      '12:marimba,32:bass,33:bass,34:bass,35:bass,36:bass,38:bass,39:bass,47:timpani,48:strings,' +
+      '49:lead_strings,50:strings,51:lead_strings,56:trumpet,57:trumpet,58:trumpet,60:trumpet,' +
+      '61:trumpet,73:pan_flute,75:pan_flute,89:dkc_pad,90:dkc_pad,91:dkc_pad'
+    )
+      .split(',')
+      .map((s) => s.split(':'))
+  )
+);
 
-const NAME_KIND_HINTS = Object.freeze([
-  ['ghost', 'snare_ghost'],
-  ['snare', 'snare'],
-  ['shaker', 'shaker'],
-  ['hi bongo', 'bongo_hi'],
-  ['bongo hi', 'bongo_hi'],
-  ['bongo_hi', 'bongo_hi'],
-  ['bongo', 'bongo_lo'],
-  ['timpani', 'timpani'],
-  ['marimba', 'marimba'],
-  ['flute', 'pan_flute'],
-  ['pad', 'dkc_pad'],
-  ['trumpet', 'trumpet'],
-  ['horn', 'trumpet'],
-  ['brass', 'trumpet'],
-  ['bass', 'bass'],
-  ['lead', 'lead_strings'],
-  ['string', 'strings'],
-]);
+const NAME_KIND_HINTS = (
+  'ghost:snare_ghost,snare:snare,shaker:shaker,hi bongo:bongo_hi,bongo hi:bongo_hi,bongo_hi:bongo_hi,' +
+  'bongo:bongo_lo,timpani:timpani,marimba:marimba,flute:pan_flute,pad:dkc_pad,trumpet:trumpet,' +
+  'horn:trumpet,brass:trumpet,bass:bass,lead:lead_strings,string:strings'
+)
+  .split(',')
+  .map((s) => s.split(':'));
+
+const readU16 = (b, p) => (b[p] << 8) | b[p + 1];
+const readU32 = (b, p) => ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+const readMagic = (b, p) => String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
 
 function toUint8Array(input) {
   if (input instanceof Uint8Array) return input;
@@ -64,21 +31,8 @@ function toUint8Array(input) {
   throw new Error('MIDI input must be an ArrayBuffer or TypedArray');
 }
 
-function readU16(bytes, pos) {
-  return (bytes[pos] << 8) | bytes[pos + 1];
-}
-
-function readU32(bytes, pos) {
-  return ((bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
-}
-
-function readMagic(bytes, pos) {
-  return String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
-}
-
-function readVlq(bytes, start, end) {
+function readVlq(bytes, pos, end) {
   let value = 0;
-  let pos = start;
   for (let i = 0; i < 4; i++) {
     if (pos >= end) throw new Error('Truncated MIDI VLQ');
     const b = bytes[pos++];
@@ -88,10 +42,10 @@ function readVlq(bytes, start, end) {
   throw new Error('Invalid MIDI VLQ (> 4 bytes)');
 }
 
-function decodeText(bytes, start, length) {
+function decodeText(bytes, start, len) {
   let out = '';
-  const limit = Math.min(bytes.length, start + length);
-  for (let i = start; i < limit; i++) out += String.fromCharCode(bytes[i]);
+  for (let i = start, lim = Math.min(bytes.length, start + len); i < lim; i++)
+    out += String.fromCharCode(bytes[i]);
   return out;
 }
 
@@ -117,85 +71,58 @@ function parseIbMetaText(text, target) {
 
 function inferKindFromMidi(program, channel, name) {
   const lower = (name || '').toLowerCase();
-  for (const [needle, kind] of NAME_KIND_HINTS) {
-    if (lower.includes(needle)) return kind;
-  }
+  const hint = NAME_KIND_HINTS.find(([needle]) => lower.includes(needle));
+  if (hint) return hint[1];
   if (channel === 9) return 'snare';
-  if (program !== null && GM_PROGRAM_TO_KIND[program]) return GM_PROGRAM_TO_KIND[program];
-  return 'strings';
+  return (program !== null && GM_KIND_MAP[program]) || 'strings';
 }
 
 function parseHeader(bytes) {
-  if (bytes.length < 14 || readMagic(bytes, 0) !== 'MThd') {
-    throw new Error('Invalid MIDI header: missing MThd');
-  }
+  if (bytes.length < 14 || readMagic(bytes, 0) !== 'MThd') throw new Error('Invalid MIDI header: missing MThd');
   const headerLen = readU32(bytes, 4);
-  if (headerLen < 6 || 8 + headerLen > bytes.length) {
-    throw new Error('Invalid MIDI header length');
-  }
+  if (headerLen < 6 || 8 + headerLen > bytes.length) throw new Error('Invalid MIDI header length');
   const format = readU16(bytes, 8);
   const trackCount = readU16(bytes, 10);
   const division = readU16(bytes, 12);
   if (format > 1) throw new Error(`Unsupported MIDI format ${format}`);
-  if ((division & 0x8000) !== 0 || division === 0) {
+  if ((division & 0x8000) !== 0 || division === 0)
     throw new Error('SMPTE timecode MIDI division is not supported');
-  }
   return { format, trackCount, ppq: division, offset: 8 + headerLen };
 }
 
 function closeOpenNote(openNotes, key, tick, rawEvents) {
-  const queue = openNotes.get(key);
-  if (!queue || queue.length === 0) return;
-  const started = queue.shift();
-  const dur = Math.max(1, tick - started.tick);
-  rawEvents.push(started.tick, key & 0x7f, dur, started.vel);
+  const q = openNotes.get(key);
+  if (!q?.length) return;
+  const started = q.shift();
+  rawEvents.push(started.tick, key & 0x7f, Math.max(1, tick - started.tick), started.vel);
 }
 
 function packSortedEvents(raw) {
   const count = raw.length >>> 2;
   if (count === 0) return new Int32Array(0);
   let sorted = true;
-  for (let i = 1; i < count; i++) {
-    if (raw[i * 4] < raw[(i - 1) * 4]) {
-      sorted = false;
-      break;
-    }
-  }
+  for (let i = 1; i < count && sorted; i++) if (raw[i * 4] < raw[(i - 1) * 4]) sorted = false;
   if (sorted) return Int32Array.from(raw);
-  const idx = new Int32Array(count);
-  for (let i = 0; i < count; i++) idx[i] = i;
-  idx.sort((a, b) => raw[a * 4] - raw[b * 4] || a - b);
+  const idx = Int32Array.from({ length: count }, (_, i) => i).sort((a, b) => raw[a * 4] - raw[b * 4] || a - b);
   const packed = new Int32Array(count * 4);
-  for (let i = 0; i < count; i++) {
-    const src = idx[i] * 4;
-    const dst = i * 4;
-    packed[dst] = raw[src];
-    packed[dst + 1] = raw[src + 1];
-    packed[dst + 2] = raw[src + 2];
-    packed[dst + 3] = raw[src + 3];
-  }
+  for (let i = 0; i < count; i++) packed.set(raw.slice(idx[i] * 4, idx[i] * 4 + 4), i * 4);
   return packed;
 }
 
 function handleMetaEvent(bytes, pos, end, tick, meta, globalMeta) {
   if (pos >= end) throw new Error('Truncated MIDI meta event');
   const metaType = bytes[pos++];
-  const lenInfo = readVlq(bytes, pos, end);
-  const dataStart = lenInfo.pos;
-  const dataEnd = dataStart + lenInfo.value;
+  const { value: len, pos: dataStart } = readVlq(bytes, pos, end);
+  const dataEnd = dataStart + len;
   if (dataEnd > end) throw new Error('Truncated MIDI meta payload');
-
-  if (metaType === 0x03) {
-    meta.name = decodeText(bytes, dataStart, lenInfo.value);
-  } else if (metaType === 0x01) {
-    const text = decodeText(bytes, dataStart, lenInfo.value);
+  if (metaType === 0x03) meta.name = decodeText(bytes, dataStart, len);
+  else if (metaType === 0x01) {
+    const text = decodeText(bytes, dataStart, len);
     parseIbMetaText(text, meta);
     parseIbMetaText(text, globalMeta);
-  } else if (metaType === 0x51 && lenInfo.value === 3 && globalMeta.tempoUs === null) {
+  } else if (metaType === 0x51 && len === 3 && globalMeta.tempoUs === null) {
     globalMeta.tempoUs = (bytes[dataStart] << 16) | (bytes[dataStart + 1] << 8) | bytes[dataStart + 2];
-  } else if (metaType === 0x2f) {
-    meta.eotTick = Math.max(meta.eotTick, tick);
-  }
+  } else if (metaType === 0x2f) meta.eotTick = Math.max(meta.eotTick, tick);
   return dataEnd;
 }
 
@@ -206,23 +133,16 @@ function handleChannelEvent(status, bytes, pos, end, tick, state) {
   if (pos + dataBytes > end) throw new Error('Truncated MIDI channel event');
   const d1 = bytes[pos];
   const d2 = dataBytes === 2 ? bytes[pos + 1] : 0;
-
   if (state.channel === null) state.channel = ch;
   const noteKey = (ch << 7) | d1;
   if (cmd === 0x90 && d2 > 0) {
     let q = state.openNotes.get(noteKey);
-    if (!q) {
-      q = [];
-      state.openNotes.set(noteKey, q);
-    }
+    if (!q) state.openNotes.set(noteKey, (q = []));
     q.push({ tick, vel: d2 });
-  } else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) {
+  } else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0))
     closeOpenNote(state.openNotes, noteKey, tick, state.events);
-  } else if (cmd === 0xb0 && d1 === 10) {
-    state.ccPan = d2 === 64 ? 0 : Number((d2 / 63.5 - 1).toFixed(2));
-  } else if (cmd === 0xc0) {
-    state.program = d1;
-  }
+  else if (cmd === 0xb0 && d1 === 10) state.ccPan = d2 === 64 ? 0 : Number((d2 / 63.5 - 1).toFixed(2));
+  else if (cmd === 0xc0) state.program = d1;
   return pos + dataBytes;
 }
 
@@ -238,23 +158,13 @@ function dispatchMidiStatus(bytes, pos, end, tick, state, globalMeta, runningSta
     if (status < 0xf0) nextRunning = status;
     else if (status < 0xff) nextRunning = 0;
   }
-
-  if (status === 0xff) {
-    nextPos = handleMetaEvent(bytes, nextPos, end, tick, state, globalMeta);
-  } else if (status === 0xf0 || status === 0xf7) {
+  if (status === 0xff) nextPos = handleMetaEvent(bytes, nextPos, end, tick, state, globalMeta);
+  else if (status === 0xf0 || status === 0xf7) {
     const syx = readVlq(bytes, nextPos, end);
     nextPos = syx.pos + syx.value;
     if (nextPos > end) throw new Error('Truncated MIDI SysEx event');
-  } else {
-    nextPos = handleChannelEvent(status, bytes, nextPos, end, tick, state);
-  }
+  } else nextPos = handleChannelEvent(status, bytes, nextPos, end, tick, state);
   return { pos: nextPos, runningStatus: nextRunning };
-}
-
-function flushOpenNotes(openNotes, finalTick, rawEvents) {
-  for (const [note, queue] of openNotes.entries()) {
-    while (queue.length > 0) closeOpenNote(openNotes, note, finalTick, rawEvents);
-  }
 }
 
 function parseTrackChunk(bytes, start, end, trackIndex, globalMeta) {
@@ -269,66 +179,53 @@ function parseTrackChunk(bytes, start, end, trackIndex, globalMeta) {
     openNotes: new Map(),
     events: [],
   };
-
-  let pos = start;
-  let tick = 0;
-  let runningStatus = 0;
-
-  while (pos < end) {
+  for (let pos = start, tick = 0, runningStatus = 0; pos < end;) {
     const dt = readVlq(bytes, pos, end);
     tick += dt.value;
     pos = dt.pos;
     if (pos >= end) break;
-    const step = dispatchMidiStatus(bytes, pos, end, tick, state, globalMeta, runningStatus);
-    pos = step.pos;
-    runningStatus = step.runningStatus;
+    ({ pos, runningStatus } = dispatchMidiStatus(bytes, pos, end, tick, state, globalMeta, runningStatus));
+    if (pos >= end) {
+      state.eotTick = Math.max(state.eotTick, tick);
+      break;
+    }
   }
-
-  const finalTick = Math.max(state.eotTick, tick);
-  flushOpenNotes(state.openNotes, finalTick, state.events);
-  const events = packSortedEvents(state.events);
-  const kind = state.ibKind || inferKindFromMidi(state.program, state.channel, state.name);
-  const pan = state.ibPan !== null ? state.ibPan : (state.ccPan ?? 0);
-  return { name: state.name, kind, pan, events, eotTick: finalTick };
+  for (const [note, q] of state.openNotes.entries())
+    while (q.length) closeOpenNote(state.openNotes, note, state.eotTick, state.events);
+  return {
+    name: state.name,
+    kind: state.ibKind || inferKindFromMidi(state.program, state.channel, state.name),
+    pan: state.ibPan !== null ? state.ibPan : (state.ccPan ?? 0),
+    events: packSortedEvents(state.events),
+    eotTick: state.eotTick,
+  };
 }
 
-/**
- * Parses a Standard MIDI File buffer (`.mid`) into an Iron Bastion BGM score object.
- * @param {ArrayBuffer|Uint8Array} buffer
- */
 export function parseMidiScore(buffer) {
   const bytes = toUint8Array(buffer);
   const header = parseHeader(bytes);
   const globalMeta = { tempoUs: null, ibBpm: null, ibTotalTicks: null };
-  const parsedTracks = [];
-
-  let pos = header.offset;
+  const tracks = [];
   let maxEot = 0;
-  for (let i = 0; i < header.trackCount && pos + 8 <= bytes.length; i++) {
+  for (let i = 0, pos = header.offset; i < header.trackCount && pos + 8 <= bytes.length; i++) {
     const magic = readMagic(bytes, pos);
-    const len = readU32(bytes, pos + 4);
     const chunkStart = pos + 8;
-    const chunkEnd = chunkStart + len;
+    const chunkEnd = chunkStart + readU32(bytes, pos + 4);
     if (chunkEnd > bytes.length) throw new Error('Truncated MIDI track chunk');
     pos = chunkEnd;
     if (magic !== 'MTrk') continue;
-    const tr = parseTrackChunk(bytes, chunkStart, chunkEnd, parsedTracks.length + 1, globalMeta);
+    const tr = parseTrackChunk(bytes, chunkStart, chunkEnd, tracks.length + 1, globalMeta);
     maxEot = Math.max(maxEot, tr.eotTick);
-    if (tr.events.length > 0) {
-      parsedTracks.push({ name: tr.name, kind: tr.kind, pan: tr.pan, events: tr.events });
-    }
+    if (tr.events.length > 0) tracks.push({ name: tr.name, kind: tr.kind, pan: tr.pan, events: tr.events });
   }
-
   const bpm =
     globalMeta.ibBpm ?? (globalMeta.tempoUs > 0 ? Math.round((60_000_000 / globalMeta.tempoUs) * 100) / 100 : 120);
   const totalTicks = globalMeta.ibTotalTicks ?? Math.max(1, maxEot);
-  const totalNotes = parsedTracks.reduce((sum, t) => sum + (t.events.length >>> 2), 0);
-
   return {
     ppq: header.ppq,
     bpm,
     totalTicks,
-    totalNotes,
-    tracks: parsedTracks,
+    totalNotes: tracks.reduce((sum, t) => sum + (t.events.length >>> 2), 0),
+    tracks,
   };
 }
