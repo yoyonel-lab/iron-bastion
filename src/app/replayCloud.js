@@ -16,13 +16,12 @@ export const PLAYER_TOKEN_STORAGE_KEY = 'ib_player_token';
 export const REPLAY_OUTBOX_STORAGE_KEY = 'ib_replay_outbox_v1';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
-const PLAYER_TOKEN_RE = /^[a-zA-Z0-9_-]{32,128}$/;
-const REPLAY_ID_RE = /^[a-f0-9]{16,32}$/;
-const RUN_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
-const MAX_OUTBOX_ITEMS = 6;
-const MAX_OUTBOX_TOTAL_B64 = 900_000;
-const MAX_ATTEMPTS = 8;
-const BOOT_FLUSH_DELAY_MS = 2200;
+const [PLAYER_TOKEN_RE, REPLAY_ID_RE, RUN_ID_RE] = [
+  /^[a-zA-Z0-9_-]{32,128}$/,
+  /^[a-f0-9]{16,32}$/,
+  /^[a-zA-Z0-9_-]{8,64}$/,
+];
+const [MAX_OUTBOX_ITEMS, MAX_OUTBOX_TOTAL_B64, MAX_ATTEMPTS, BOOT_FLUSH_DELAY_MS] = [6, 900_000, 8, 2200];
 
 export function getOrCreatePlayerToken({ storage = globalThis.localStorage, cryptoObj = globalThis.crypto } = {}) {
   try {
@@ -103,9 +102,8 @@ function buildUploadForm(entry, bytes, token) {
     ['writeKey', 'write_key'],
     ['deviceType', 'device_type'],
     ['gpuProfile', 'gpu_profile'],
-  ]) {
+  ])
     if (entry[k]) form.set(f, entry[k]);
-  }
   form.set('replay', new Blob([bytes], { type: 'application/octet-stream' }), `${entry.runId}.ibr2`);
   return form;
 }
@@ -114,8 +112,7 @@ const isRetryable = (s) => s === 0 || s === 408 || s === 429 || s >= 500;
 const hasBytes = (b) => b instanceof Uint8Array && b.byteLength > 0;
 
 function buildSummary(rec, runId) {
-  const m = rec?.meta || {};
-  const ticks = rec?.totalTicks || 0;
+  const [m, ticks] = [rec?.meta || {}, rec?.totalTicks || 0];
   return {
     run_id: runId,
     seed: rec?.seed || 0,
@@ -145,10 +142,7 @@ export function createReplayCloudClient(cfg = {}) {
     nav = globalThis.navigator,
   } = cfg;
   const { storage = globalThis.localStorage, fetchFn = globalThis.fetch, onSyncStatusChange = null } = cfg;
-
-  const cryptoObj = win?.crypto || globalThis.crypto;
-  const inFlight = new Set();
-  const scheduled = new Map();
+  const [cryptoObj, inFlight, scheduled] = [win?.crypto || globalThis.crypto, new Set(), new Map()];
   let cachedToken = null,
     flushing = false,
     bootTimer = null,
@@ -272,15 +266,12 @@ export function createReplayCloudClient(cfg = {}) {
       enqueueEntry(entry);
       scheduled.delete(id);
       const res = await postEntry(entry, bytes);
-      if (res.ok) {
-        removeEntry(id);
-        emitSync('synced', { runId: id, replay: res.replay });
-        return res;
-      }
-      if (res.retryable) {
-        emitSync('queued', { runId: id, error: res.error, offline: res.status === 0 });
-        return { ...res, queued: true };
-      }
+      if (res.ok) return (removeEntry(id), emitSync('synced', { runId: id, replay: res.replay }), res);
+      if (res.retryable)
+        return (
+          emitSync('queued', { runId: id, error: res.error, offline: res.status === 0 }),
+          { ...res, queued: true }
+        );
       removeEntry(id);
       emitSync('rejected', { runId: id, error: res.error });
       return res;
@@ -379,7 +370,7 @@ export function createReplayCloudClient(cfg = {}) {
         }
       );
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.ok && Array.isArray(json.replays)) {
+      if (res.ok && json?.ok && Array.isArray(json.replays))
         return {
           ok: true,
           offline: false,
@@ -387,7 +378,6 @@ export function createReplayCloudClient(cfg = {}) {
           pending,
           total: Number(json.total) || json.replays.length,
         };
-      }
       return fail(json?.error || `http_${res.status}`, {
         offline: res.status === 404 || res.status >= 500,
         status: res.status,

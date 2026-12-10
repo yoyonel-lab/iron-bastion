@@ -6,7 +6,6 @@ import { navigateStartGrid, START_ALL_IDS } from './menuNav.js';
 
 const STORAGE_KEY = 'iron_bastion_progress_v1';
 const SECTOR_TITLES = { 1: 'THE CORRIDOR', 2: 'RED CANYON', 3: 'GUIANA AMAZON' };
-
 const parseSegs = (s) =>
   Object.freeze(
     s
@@ -14,7 +13,7 @@ const parseSegs = (s) =>
       .map((t, i) => [i % 2 ? 'b' : 'text', t])
       .filter(([, t]) => t.length > 0)
   );
-const mkBrief = (
+const mkBrief = ([
   id,
   key,
   eyebrow,
@@ -25,8 +24,8 @@ const mkBrief = (
   previewCode,
   previewThreat,
   launchOpts,
-  isBoss
-) => [
+  isBoss,
+]) => [
   id,
   Object.freeze({
     id,
@@ -45,86 +44,88 @@ const mkBrief = (
 
 /** Authoritative catalog of Mission Briefing targets (3 sectors + 3 direct boss assaults). */
 export const BRIEFING_CATALOG = Object.freeze(
-  Object.fromEntries([
-    mkBrief(
-      'btn-start-level1',
-      '1',
-      'MISSION BRIEFING — SECTOR 01',
-      'CORRIDOR RUN',
-      'Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept *Venomian X-Foil squadrons* — and shatter the dreadnought carrier *Iron Bastion*.',
-      'sector-01-corridor.webp',
-      'Sector 01 Offshore Corridor preview',
-      'SEC-01 // OCEAN',
-      'BOSS: IRON BASTION',
-      false,
-      false
-    ),
-    mkBrief(
-      'btn-start-level2',
-      '2',
-      'MISSION BRIEFING — SECTOR 02',
-      'RED CANYON',
-      'Bank through sun-baked crimson gorges, weave past bridge pylons and *flak gunships* — then bring down the aerial dreadnought *Goliath*.',
-      'sector-02-canyon.webp',
-      'Sector 02 Red Canyon preview',
-      'SEC-02 // CANYON',
-      'BOSS: GOLIATH',
-      { startLevel: 2 },
-      false
-    ),
-    mkBrief(
-      'btn-start-level3',
-      '3',
-      'MISSION BRIEFING — SECTOR 03',
-      'GUIANA AMAZON',
-      'Dive beneath the emerald rainforest canopy, dodge *piranha swarms and river ambushes* — and sever the spine coils of the *Mecha-Boa*.',
-      'sector-03-amazon.webp',
-      'Sector 03 Guiana Amazon preview',
-      'SEC-03 // AMAZON',
-      'BOSS: MECHA-BOA',
-      { startLevel: 3 },
-      false
-    ),
-    mkBrief(
-      'btn-start-boss2',
-      '4',
-      'BOSS ASSAULT — DIRECT DROP',
-      'GOLIATH',
-      'Direct orbital drop into Red Canyon airspace. Neutralize all *4 plasma thruster pods* to crack open Goliath’s armored central core.',
-      'boss-02-goliath.webp',
-      'Goliath aerial dreadnought boss preview',
-      'BOSS // CANYON',
-      'AERIAL DREADNOUGHT',
-      { startLevel: 2, jumpToBoss: true },
-      true
-    ),
-    mkBrief(
-      'btn-start-boss3',
-      '5',
-      'BOSS ASSAULT — DIRECT DROP',
-      'MECHA-BOA',
-      'Direct strike over the Guiana lagoon. Shatter all *4 spine reactor coils* as the serpentine Leviathan lunges from the depths.',
-      'boss-03-boa.webp',
-      'Mecha-Boa serpentine boss preview',
-      'BOSS // AMAZON',
-      'SERPENT LEVIATHAN',
-      { startLevel: 3, jumpToBoss: true },
-      true
-    ),
-    mkBrief(
-      'btn-start-boss',
-      '6',
-      'BOSS ASSAULT — DIRECT DROP',
-      'IRON BASTION',
-      'Direct assault on the offshore flagship. Destroy all *4 shield generator domes* before firing inside the exposed Bridge Core.',
-      'boss-01-bastion.webp',
-      'Iron Bastion carrier boss preview',
-      'BOSS // OCEAN',
-      'CARRIER FLAGSHIP',
-      true,
-      true
-    ),
-  ])
+  Object.fromEntries(
+    [
+      [
+        'btn-start-level1',
+        '1',
+        'MISSION BRIEFING — SECTOR 01',
+        'CORRIDOR RUN',
+        'Skim the sunlit offshore oil-rig corridor, thread the rig legs, intercept *Venomian X-Foil squadrons* — and shatter the dreadnought carrier *Iron Bastion*.',
+        'sector-01-corridor.webp',
+        'Sector 01 Offshore Corridor preview',
+        'SEC-01 // OCEAN',
+        'BOSS: IRON BASTION',
+        false,
+        false,
+      ],
+      [
+        'btn-start-level2',
+        '2',
+        'MISSION BRIEFING — SECTOR 02',
+        'RED CANYON',
+        'Bank through sun-baked crimson gorges, weave past bridge pylons and *flak gunships* — then bring down the aerial dreadnought *Goliath*.',
+        'sector-02-canyon.webp',
+        'Sector 02 Red Canyon preview',
+        'SEC-02 // CANYON',
+        'BOSS: GOLIATH',
+        { startLevel: 2 },
+        false,
+      ],
+      [
+        'btn-start-level3',
+        '3',
+        'MISSION BRIEFING — SECTOR 03',
+        'GUIANA AMAZON',
+        'Dive beneath the emerald rainforest canopy, dodge *piranha swarms and river ambushes* — and sever the spine coils of the *Mecha-Boa*.',
+        'sector-03-amazon.webp',
+        'Sector 03 Guiana Amazon preview',
+        'SEC-03 // AMAZON',
+        'BOSS: MECHA-BOA',
+        { startLevel: 3 },
+        false,
+      ],
+      [
+        'btn-start-boss2',
+        '4',
+        'BOSS ASSAULT — DIRECT DROP',
+        'GOLIATH',
+        'Direct orbital drop into Red Canyon airspace. Neutralize all *4 plasma thruster pods* to crack open Goliath’s armored central core.',
+        'boss-02-goliath.webp',
+        'Goliath aerial dreadnought boss preview',
+        'BOSS // CANYON',
+        'AERIAL DREADNOUGHT',
+        { startLevel: 2, jumpToBoss: true },
+        true,
+      ],
+      [
+        'btn-start-boss3',
+        '5',
+        'BOSS ASSAULT — DIRECT DROP',
+        'MECHA-BOA',
+        'Direct strike over the Guiana lagoon. Shatter all *4 spine reactor coils* as the serpentine Leviathan lunges from the depths.',
+        'boss-03-boa.webp',
+        'Mecha-Boa serpentine boss preview',
+        'BOSS // AMAZON',
+        'SERPENT LEVIATHAN',
+        { startLevel: 3, jumpToBoss: true },
+        true,
+      ],
+      [
+        'btn-start-boss',
+        '6',
+        'BOSS ASSAULT — DIRECT DROP',
+        'IRON BASTION',
+        'Direct assault on the offshore flagship. Destroy all *4 shield generator domes* before firing inside the exposed Bridge Core.',
+        'boss-01-bastion.webp',
+        'Iron Bastion carrier boss preview',
+        'BOSS // OCEAN',
+        'CARRIER FLAGSHIP',
+        true,
+        true,
+      ],
+    ].map(mkBrief)
+  )
 );
 
 const BRIEFING_IDS = Object.freeze(Object.keys(BRIEFING_CATALOG));
@@ -132,7 +133,7 @@ const EMPTY_PROGRESS = Object.freeze({ lastRun: null, clearedSectors: [] });
 
 function sanitizeProgress(raw) {
   if (!raw || typeof raw !== 'object') return { lastRun: null, clearedSectors: [] };
-  const cleared = Array.isArray(raw.clearedSectors)
+  const clearedSectors = Array.isArray(raw.clearedSectors)
     ? [...new Set(raw.clearedSectors.map(Number).filter((n) => n === 1 || n === 2 || n === 3))].sort(
         (a, b) => a - b
       )
@@ -145,7 +146,7 @@ function sanitizeProgress(raw) {
     if (outcome && (level === 1 || level === 2 || level === 3))
       lastRun = { outcome, level, score: Math.max(0, Math.floor(Number(raw.lastRun.score) || 0)) };
   }
-  return { lastRun, clearedSectors: cleared };
+  return { lastRun, clearedSectors };
 }
 
 export function loadStartProgress(storage = globalThis.localStorage) {
@@ -180,32 +181,23 @@ export function resolveRecommendedSector(clearedSectors) {
 function setKbdGroup(doc, containerId, labels) {
   const el = doc?.getElementById?.(containerId);
   if (!el || typeof doc.createElement !== 'function') return;
-  if (typeof el.replaceChildren === 'function') {
-    el.replaceChildren(
-      ...labels.map((text) => {
-        const kbd = doc.createElement('kbd');
-        kbd.textContent = text;
-        return kbd;
-      })
-    );
-  } else el.textContent = labels.join(' ');
+  if (typeof el.replaceChildren === 'function')
+    el.replaceChildren(...labels.map((t) => Object.assign(doc.createElement('kbd'), { textContent: t })));
+  else el.textContent = labels.join(' ');
 }
 
 function renderRichSegments(doc, container, segments) {
   if (!container) return;
-  if (typeof doc?.createElement === 'function' && typeof container.replaceChildren === 'function') {
-    container.replaceChildren(
-      ...segments.map(([kind, text]) => {
-        if (kind === 'b') {
-          const b = doc.createElement('b');
-          b.textContent = text;
-          return b;
-        }
-        return typeof doc.createTextNode === 'function' ? doc.createTextNode(text) : text;
-      })
+  if (typeof doc?.createElement === 'function' && typeof container.replaceChildren === 'function')
+    return void container.replaceChildren(
+      ...segments.map(([kind, text]) =>
+        kind === 'b'
+          ? Object.assign(doc.createElement('b'), { textContent: text })
+          : typeof doc.createTextNode === 'function'
+            ? doc.createTextNode(text)
+            : text
+      )
     );
-    return;
-  }
   container.textContent = segments.map(([, text]) => text).join('');
 }
 
@@ -229,20 +221,17 @@ export function createStartScreenController({
   hasSavedReplay = () => hasSavedLocalReplay(storage),
 } = {}) {
   const $ = (id) => doc?.getElementById?.(id);
-  let progress = loadStartProgress(storage);
-  let padConnected = Boolean(isGamepadActive());
-  let selectedBriefId = 'btn-start-level1';
+  let progress = loadStartProgress(storage),
+    padConnected = Boolean(isGamepadActive()),
+    selectedBriefId = 'btn-start-level1';
 
   function syncBriefingPreviewImage(entry) {
-    const imgEl = $('brief-preview-img');
-    if (!imgEl || imgEl.getAttribute?.('src') === entry.previewSrc) return;
-    if (typeof imgEl.setAttribute === 'function') {
-      imgEl.setAttribute('src', entry.previewSrc);
-      imgEl.setAttribute('alt', entry.previewAlt);
-    } else {
-      imgEl.src = entry.previewSrc;
-      imgEl.alt = entry.previewAlt;
-    }
+    const img = $('brief-preview-img');
+    if (!img || img.getAttribute?.('src') === entry.previewSrc) return;
+    if (typeof img.setAttribute === 'function') {
+      img.setAttribute('src', entry.previewSrc);
+      img.setAttribute('alt', entry.previewAlt);
+    } else Object.assign(img, { src: entry.previewSrc, alt: entry.previewAlt });
   }
 
   function selectBriefingTarget(targetId) {
@@ -262,8 +251,7 @@ export function createStartScreenController({
     setT('brief-preview-code', entry.previewCode);
     setT('brief-preview-threat', entry.previewThreat);
     setT('btn-play-key', entry.key);
-    for (let i = 0; i < BRIEFING_IDS.length; i++) {
-      const id = BRIEFING_IDS[i];
+    for (const id of BRIEFING_IDS) {
       const el = $(id);
       if (!el) continue;
       const on = id === targetId;
@@ -377,10 +365,7 @@ export function createStartScreenController({
       if (target.id in BRIEFING_CATALOG) selectBriefingTarget(target.id);
       return true;
     }
-    if ((e.code === 'Enter' || e.code === 'Space') && activateFocusedStart()) {
-      e.preventDefault();
-      return true;
-    }
+    if ((e.code === 'Enter' || e.code === 'Space') && activateFocusedStart()) return (e.preventDefault(), true);
     return false;
   }
 
@@ -392,24 +377,20 @@ export function createStartScreenController({
     return target;
   }
 
-  function bindChipToggle(chipId, cmd, fallback) {
-    $(chipId)?.addEventListener('click', () => {
-      if (commandBus?.hasHandler?.(cmd)) commandBus.dispatch(cmd);
-      else fallback();
-    });
-  }
+  const bindChipToggle = (chipId, cmd, fb) =>
+    $(chipId)?.addEventListener('click', () => (commandBus?.hasHandler?.(cmd) ? commandBus.dispatch(cmd) : fb()));
 
   function bindEvents() {
     bindChipToggle('bf-bgm-chip', CMD.AUDIO_TOGGLE_BGM, () => {
       const on = sound?.toggleBgm();
-      const hudPill = $('bgm-pill');
-      if (hudPill && typeof on === 'boolean') hudPill.textContent = on ? 'BGM: ON' : 'BGM: OFF';
+      const p = $('bgm-pill');
+      if (p && typeof on === 'boolean') p.textContent = `BGM: ${on ? 'ON' : 'OFF'}`;
       syncAudioChips();
     });
     bindChipToggle('bf-sfx-chip', CMD.AUDIO_TOGGLE_MUTE, () => {
       const on = sound?.toggleMute();
-      const hudPill = $('sfx-pill');
-      if (hudPill && typeof on === 'boolean') hudPill.textContent = on ? 'SFX: ON' : 'SFX: OFF';
+      const p = $('sfx-pill');
+      if (p && typeof on === 'boolean') p.textContent = `SFX: ${on ? 'ON' : 'OFF'}`;
       syncAudioChips();
     });
     bindChipToggle('bf-settings-chip', CMD.SETTINGS_TOGGLE, () => ui?.toggleSettings());
@@ -418,20 +399,16 @@ export function createStartScreenController({
       if (commandBus?.hasHandler?.(CMD.INPUT_TOGGLE_MOUSE_AIM))
         return commandBus.dispatch(CMD.INPUT_TOGGLE_MOUSE_AIM);
       state.mouseAim = !state.mouseAim;
-      const hudPill = $('input-mode-pill');
-      if (hudPill) hudPill.textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
+      const p = $('input-mode-pill');
+      if (p) p.textContent = state.mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD';
       syncInputChip();
     });
     for (const id of BRIEFING_IDS) {
       const el = $(id);
       if (!el) continue;
-      el.addEventListener('mouseenter', () => selectBriefingTarget(id));
-      el.addEventListener('focus', () => selectBriefingTarget(id));
+      for (const ev of ['mouseenter', 'focus']) el.addEventListener(ev, () => selectBriefingTarget(id));
     }
-    const onPad = (connected) => () => {
-      padConnected = connected;
-      syncInputChip();
-    };
+    const onPad = (c) => () => ((padConnected = c), syncInputChip());
     win?.addEventListener('gamepadconnected', onPad(true));
     win?.addEventListener('gamepaddisconnected', onPad(false));
     $('start-screen')?.addEventListener('pointerdown', () => sound?.init?.(), { once: true, passive: true });

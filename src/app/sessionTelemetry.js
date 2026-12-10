@@ -46,8 +46,16 @@ export function shouldEnableTelemetry({
 
 function readWebGlProfile(renderer) {
   const gl = renderer?.getContext?.();
-  const p = { gpuVendor: '', gpuRenderer: '', hasGpuTimer: false, hasParallelCompile: false, maxTextureSize: 0 };
-  Object.assign(p, { glMaxSamples: 0, glAnisoMax: 0, glFloatRt: false });
+  const p = {
+    gpuVendor: '',
+    gpuRenderer: '',
+    hasGpuTimer: false,
+    hasParallelCompile: false,
+    maxTextureSize: 0,
+    glMaxSamples: 0,
+    glAnisoMax: 0,
+    glFloatRt: false,
+  };
   if (!gl) return p;
   try {
     const dbg = gl.getExtension?.('WEBGL_debug_renderer_info');
@@ -87,13 +95,12 @@ export function detectHardwareProfile({
   const { browser, browserVersion } = parseBrowserInfo(ua, nav, glInfo.gpuRenderer);
   const mobile = isCoarsePointer(win) || Boolean(nav?.userAgentData?.mobile) || /Mobile|Android|iPhone/i.test(ua);
   const conn = nav?.connection;
-  const out = Object.assign(glInfo, {
+  return {
+    ...glInfo,
     gpuProfileId: trunc(String(gp?.id || ''), 24),
     gpuProfileArch: trunc(String(gp?.architecture || ''), 16),
     gpuProfileSource: trunc(String(gp?.source || ''), 16),
     hasMultisampledRtt: Boolean(gp?.hasMultisampledRTT),
-  });
-  Object.assign(out, {
     deviceType: mobile ? (Math.min(sw, sh) >= 600 ? 'tablet' : 'mobile') : 'desktop',
     platform,
     platformVersion: trunc(plat.platformVersion, 24),
@@ -117,8 +124,7 @@ export function detectHardwareProfile({
     batteryPct: null,
     batteryCharging: null,
     jsHeapMb: null,
-  });
-  return out;
+  };
 }
 
 async function applyBatteryHints(profile, nav) {
@@ -169,10 +175,10 @@ function isGameplayActive(state) {
   return Boolean(c.started && !c.ended && !c.simFrozen);
 }
 
-function calcGpuMs(g) {
-  if (!g || g.scene === null || !Number.isFinite(g.scene)) return null;
-  return g.scene + (Number.isFinite(g.bloom) ? g.bloom : 0) + (Number.isFinite(g.grade) ? g.grade : 0);
-}
+const calcGpuMs = (g) =>
+  !g || g.scene === null || !Number.isFinite(g.scene)
+    ? null
+    : g.scene + (Number.isFinite(g.bloom) ? g.bloom : 0) + (Number.isFinite(g.grade) ? g.grade : 0);
 
 function sendJsonPayload(endpoint, jsonStr, nav, fetchFn) {
   try {
@@ -216,20 +222,18 @@ export function createSessionTelemetry(cfg = {}) {
     doc = globalThis.document,
   } = cfg;
   const { nav = globalThis.navigator, perf = globalThis.performance, fetchFn = globalThis.fetch } = cfg;
-
   const allowedByEnv = shouldEnableTelemetry({ settings, win, nav, urlParams });
   const cryptoObj = win?.crypto || globalThis.crypto;
-  const sessionId = generateSessionId(cryptoObj);
-  const writeKey = randomHex(16, cryptoObj);
-  const ref = sanitizeRefTag(urlParams?.get?.('ref') || '');
+  const [sessionId, writeKey, ref] = [
+    generateSessionId(cryptoObj),
+    randomHex(16, cryptoObj),
+    sanitizeRefTag(urlParams?.get?.('ref') || ''),
+  ];
   const nowMs = () => (perf?.now ? perf.now() : Date.now());
   const startedAtMs = nowMs();
   const hardware = detectHardwareProfile({ renderer, postfx, win, nav });
-  const playAcc = createPerfAccumulator();
-  const menuAcc = createPerfAccumulator();
-  const presetInit = trunc(String(settings?.preset || 'HIGH'), 24);
-  const resScaleInit = num(settings?.resScale, 100);
-
+  const [playAcc, menuAcc] = [createPerfAccumulator(), createPerfAccumulator()];
+  const [presetInit, resScaleInit] = [trunc(String(settings?.preset || 'HIGH'), 24), num(settings?.resScale, 100)];
   const st = {
     playingSec: 0,
     runsStarted: 0,
@@ -237,8 +241,6 @@ export function createSessionTelemetry(cfg = {}) {
     maxLevel: 0,
     maxPhase: 0,
     maxFsmState: GAME_STATE.TITLE,
-  };
-  Object.assign(st, {
     bestScore: 0,
     lastScore: 0,
     lastOutcome: 'NONE',
@@ -246,22 +248,22 @@ export function createSessionTelemetry(cfg = {}) {
     kills: 0,
     bosses: 0,
     deaths: 0,
-  });
-  Object.assign(st, {
     resScaleMin: resScaleInit,
     lastResScale: resScaleInit,
     resScaleDrops: 0,
     touch: false,
     keyboard: false,
     gamepad: false,
-  });
-  Object.assign(st, { photoOpened: 0, settingsOpened: 0, jsErrors: 0, webglContextLost: 0, lastError: '' });
-  Object.assign(st, {
+    photoOpened: 0,
+    settingsOpened: 0,
+    jsErrors: 0,
+    webglContextLost: 0,
+    lastError: '',
     prevFsm: state.fsm.current,
     lastFlushMs: -MIN_BEACON_INTERVAL_MS,
     beaconsSent: 0,
     bootTimer: null,
-  });
+  };
   const isActive = () => allowedByEnv && settings.telemetry !== false;
 
   function noteRunStart({ retry = false, isTouch = false } = {}) {
@@ -278,8 +280,7 @@ export function createSessionTelemetry(cfg = {}) {
   }
 
   function trackGameplayProgress(curFsm) {
-    const lvl = num(state.level, 1);
-    const ph = num(state.fsm.activePhase, 1);
+    const [lvl, ph] = [num(state.level, 1), num(state.fsm.activePhase, 1)];
     if (lvl > st.maxLevel) {
       const adv = st.maxLevel > 0;
       st.maxLevel = lvl;
@@ -344,87 +345,70 @@ export function createSessionTelemetry(cfg = {}) {
     const usePlay = playAcc.getFrames() > 0;
     const boot = summarizeBootMetrics(splash?.marks || win?.__BOOT_METRICS__);
     if (boot && st.firstPlayClickMs !== null) boot.firstPlayClickMs = st.firstPlayClickMs;
-    const ver = getVersionInfo?.() || null;
-    const aud = sound?.getStats?.();
-    const config = { presetInit, presetCurrent: trunc(String(settings.preset || 'HIGH'), 24), resScaleInit };
-    Object.assign(config, {
-      resScaleCurrent: num(settings.resScale, 100),
-      resScaleMin: st.resScaleMin,
-      resScaleDrops: st.resScaleDrops,
-    });
-    Object.assign(config, {
-      dprCap: trunc(String(settings.dprCap || '1.0'), 8),
-      msaa: num(settings.msaa),
-      effectiveMsaa: postfx?.getEffectiveMsaa?.() ?? num(settings.msaa),
-    });
-    Object.assign(config, {
-      fxaa: Boolean(settings.fxaa),
-      specularAA: settings.specularAA !== false,
-      bloomMode: trunc(String(postfx?.getBloomMode?.() || ''), 16),
-    });
-    Object.assign(config, {
-      anisoActive: postfx?.getGpuProfile?.()?.policy?.maxAnisotropy ?? 1,
-      giMode: num(settings.giMode),
-      waterReflMode: num(settings.waterReflectionMode),
-    });
-    Object.assign(config, {
-      shipReflMode: num(settings.shipReflectionMode),
-      staticShadowMode: num(settings.staticShadowMode),
-      fpsFloor: num(settings.fpsFloor),
-      fpsCap: num(settings.fpsCap),
-      autoFire: Boolean(settings.autoFire),
-    });
-    const session = {
-      pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
-      playingSec: Math.round(st.playingSec * 10) / 10,
-    };
-    Object.assign(session, {
-      runsStarted: st.runsStarted,
-      retries: st.retries,
-      maxLevel: st.maxLevel,
-      maxPhase: st.maxPhase,
-      maxFsmState: trunc(String(st.maxFsmState), 24),
-    });
-    Object.assign(session, {
-      bestScore: st.bestScore,
-      lastScore: st.lastScore,
-      lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
-    });
-    Object.assign(session, {
-      inputs: ['touch', 'keyboard', 'gamepad'].filter((k) => st[k]),
-      photoOpened: st.photoOpened,
-      settingsOpened: st.settingsOpened,
-      enemiesKilled: st.kills,
-      bossesDefeated: st.bosses,
-      deaths: st.deaths,
-    });
-    const audio = aud
-      ? {
-          state: trunc(String(aud.state || ''), 24),
-          sampleRate: num(aud.sampleRate),
-          latencyMs: num(aud.latencyMs),
-          peakVoices: num(aud.peakVoices),
-          droppedVoices: num(aud.droppedVoices),
-        }
-      : null;
-    const build = {
-      appVersion: trunc(String(ver?.version && ver.version !== 'dev' ? ver.version : ''), 32),
-      gitSha: trunc(String(ver?.commitShort || ''), 16),
-      releaseId: trunc(String(ver?.releaseId || ''), 32),
-    };
+    const [ver, aud] = [getVersionInfo?.() || null, sound?.getStats?.()];
     return {
       v: 1,
       sessionId,
       writeKey,
       reason: trunc(String(reason), 24),
       ref,
-      build,
+      build: {
+        appVersion: trunc(String(ver?.version && ver.version !== 'dev' ? ver.version : ''), 32),
+        gitSha: trunc(String(ver?.commitShort || ''), 16),
+        releaseId: trunc(String(ver?.releaseId || ''), 32),
+      },
       hardware,
-      config,
+      config: {
+        presetInit,
+        presetCurrent: trunc(String(settings.preset || 'HIGH'), 24),
+        resScaleInit,
+        resScaleCurrent: num(settings.resScale, 100),
+        resScaleMin: st.resScaleMin,
+        resScaleDrops: st.resScaleDrops,
+        dprCap: trunc(String(settings.dprCap || '1.0'), 8),
+        msaa: num(settings.msaa),
+        effectiveMsaa: postfx?.getEffectiveMsaa?.() ?? num(settings.msaa),
+        fxaa: Boolean(settings.fxaa),
+        specularAA: settings.specularAA !== false,
+        bloomMode: trunc(String(postfx?.getBloomMode?.() || ''), 16),
+        anisoActive: postfx?.getGpuProfile?.()?.policy?.maxAnisotropy ?? 1,
+        giMode: num(settings.giMode),
+        waterReflMode: num(settings.waterReflectionMode),
+        shipReflMode: num(settings.shipReflectionMode),
+        staticShadowMode: num(settings.staticShadowMode),
+        fpsFloor: num(settings.fpsFloor),
+        fpsCap: num(settings.fpsCap),
+        autoFire: Boolean(settings.autoFire),
+      },
       boot,
       perf: { scope: usePlay ? 'gameplay' : 'attract', ...(usePlay ? playAcc.summarize() : menuAcc.summarize()) },
-      session,
-      audio,
+      session: {
+        pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
+        playingSec: Math.round(st.playingSec * 10) / 10,
+        runsStarted: st.runsStarted,
+        retries: st.retries,
+        maxLevel: st.maxLevel,
+        maxPhase: st.maxPhase,
+        maxFsmState: trunc(String(st.maxFsmState), 24),
+        bestScore: st.bestScore,
+        lastScore: st.lastScore,
+        lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
+        inputs: ['touch', 'keyboard', 'gamepad'].filter((k) => st[k]),
+        photoOpened: st.photoOpened,
+        settingsOpened: st.settingsOpened,
+        enemiesKilled: st.kills,
+        bossesDefeated: st.bosses,
+        deaths: st.deaths,
+      },
+      audio: aud
+        ? {
+            state: trunc(String(aud.state || ''), 24),
+            sampleRate: num(aud.sampleRate),
+            latencyMs: num(aud.latencyMs),
+            peakVoices: num(aud.peakVoices),
+            droppedVoices: num(aud.droppedVoices),
+          }
+        : null,
       errors: { jsErrors: st.jsErrors, webglContextLost: st.webglContextLost, lastError: st.lastError },
     };
   }
@@ -439,10 +423,7 @@ export function createSessionTelemetry(cfg = {}) {
     return ok;
   }
 
-  const noteErr = (msg) => {
-    st.jsErrors++;
-    st.lastError ||= trunc(String(msg), 160);
-  };
+  const noteErr = (msg) => (st.jsErrors++, (st.lastError ||= trunc(String(msg), 160)));
   const handlers = [
     [doc, 'visibilitychange', () => doc.visibilityState === 'hidden' && flush('hidden', { force: true })],
     [win, 'pagehide', () => flush('pagehide', { force: true })],
