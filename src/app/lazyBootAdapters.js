@@ -34,8 +34,11 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
       if (real) real.noteBootReady?.();
       else bootReadyPending = true;
     },
+    getPlayerToken: () => real?.getPlayerToken?.() ?? '',
+    isAutoUploadEnabled: () => real?.isAutoUploadEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false,
+    isEnabled: () => real?.isAutoUploadEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false,
     getSyncState: () => real?.getSyncState?.() ?? { status: 'idle', pending: 0 },
-    isEnabled: () => real?.isEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false,
+    listPendingOutbox: () => real?.listPendingOutbox?.() ?? [],
     readPendingOutboxBytes: (runId) => real?.readPendingOutboxBytes?.(runId) ?? null,
     removePendingOutbox: (runId) => real?.removePendingOutbox?.(runId) ?? false,
     enqueueSync: (args) => real?.enqueueSync?.(args) ?? false,
@@ -45,7 +48,8 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
     scheduleRunUpload: (args) => ensure().then((c) => c.scheduleRunUpload(args)),
     uploadNow: (args) => ensure().then((c) => c.uploadNow(args)),
     downloadReplay: (id, opts) => ensure().then((c) => c.downloadReplay(id, opts)),
-    deleteReplay: (id) => ensure().then((c) => c.deleteReplay(id)),
+    deleteReplay: (id, opts) => ensure().then((c) => c.deleteReplay(id, opts)),
+    dispose: () => real?.dispose?.(),
   };
 }
 
@@ -71,16 +75,18 @@ export function createLazyReplaySessionActions(
 
   return {
     ensureLoaded: ensure,
+    startBarForKind: (...args) => ensure().then((a) => a.startBarForKind(...args)),
     watchLastReplay: (...args) => ensure().then((a) => a.watchLastReplay(...args)),
+    saveReplayIbr2: (...args) => ensure().then((a) => a.saveReplayIbr2(...args)),
+    importReplayBytes: (...args) => ensure().then((a) => a.importReplayBytes(...args)),
     playCloudReplay: (...args) => ensure().then((a) => a.playCloudReplay(...args)),
     downloadCloudReplay: (id, opts) => ensure().then((a) => a.downloadCloudReplay(id, opts)),
     downloadCloudRow: (row, pendingBytes) =>
       ensure().then((a) =>
         a.downloadCloudReplay(row.id, { pendingBytes, filename: formatCloudReplayFilename(row) })
       ),
-    saveLastReplay: (...args) => ensure().then((a) => a.saveLastReplay(...args)),
-    importReplayFile: (...args) => ensure().then((a) => a.importReplayFile(...args)),
     exitReplay: (...args) => (real ? real.exitReplay(...args) : ensure().then((a) => a.exitReplay(...args))),
+    cleanupOnTitleReturn: (...args) => real?.cleanupOnTitleReturn?.(...args),
   };
 }
 
@@ -111,6 +117,8 @@ export function createLazyReplaysModal(
     open: (...args) => ensure().then((m) => m.open(...args)),
     toggle: (...args) => ensure().then((m) => m.toggle(...args)),
     refresh: (...args) => ensure().then((m) => m.refresh(...args)),
+    handleEscape: () => real?.handleEscape?.() ?? false,
+    handleKeydown: (e) => real?.handleKeydown?.(e) ?? false,
   };
 }
 
@@ -142,6 +150,7 @@ export function createLazyShipPreview(
 
   return {
     ensureLoaded: ensure,
+    isActive: () => real?.isActive?.() ?? pendingActive,
     setActive: (on) => {
       pendingActive = Boolean(on);
       if (real) {
@@ -171,6 +180,7 @@ export function createLazySessionTelemetry(
   let bootReady = false;
   const queuedUiOpens = [];
   const queuedRunStarts = [];
+  const queuedInputModes = [];
 
   const ensure = () => {
     if (real) return Promise.resolve(real);
@@ -182,6 +192,7 @@ export function createLazySessionTelemetry(
           if (bootReady) real.noteBootReady?.();
           while (queuedUiOpens.length) real.noteUiOpen?.(queuedUiOpens.shift());
           while (queuedRunStarts.length) real.noteRunStart?.(queuedRunStarts.shift());
+          while (queuedInputModes.length) real.noteInputMode?.(queuedInputModes.shift());
           return real;
         });
     }
@@ -191,6 +202,10 @@ export function createLazySessionTelemetry(
   return {
     ensureLoaded: ensure,
     getReal: () => real,
+    get sessionId() {
+      return real?.sessionId ?? '';
+    },
+    isEnabled: () => real?.isEnabled?.() ?? false,
     recordFrame: (rawDtMs, stats) => real?.recordFrame?.(rawDtMs, stats),
     noteBootReady: () => {
       if (real) real.noteBootReady?.();
@@ -200,11 +215,18 @@ export function createLazySessionTelemetry(
       if (real) real.noteRunStart?.(opts);
       else queuedRunStarts.push(opts);
     },
+    noteInputMode: (mode) => {
+      if (real) real.noteInputMode?.(mode);
+      else queuedInputModes.push(mode);
+    },
     noteUiOpen: (name) => {
       if (real) real.noteUiOpen?.(name);
       else queuedUiOpens.push(name);
     },
     getUploadContext: () => real?.getUploadContext?.() ?? null,
+    buildPayload: (...args) => real?.buildPayload?.(...args) ?? null,
     flush: (...args) => (real ? real.flush?.(...args) : ensure().then((t) => t.flush?.(...args))),
+    dispose: () => real?.dispose?.(),
+    getBeaconsSent: () => real?.getBeaconsSent?.() ?? 0,
   };
 }

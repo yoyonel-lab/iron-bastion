@@ -852,6 +852,7 @@ async function boot() {
   const debugApiModulePromise = shouldExposeDebugApi(window.location) ? import('./app/debugApi.js') : null;
   const replayRecorderModulePromise = debugApiModulePromise ? import('./app/replayRecorder.js') : null;
   const sessionTelemetryModulePromise = debugApiModulePromise ? import('./app/sessionTelemetry.js') : null;
+  const replayCloudModulePromise = debugApiModulePromise ? import('./app/replayCloud.js') : null;
   const shaderDebug = urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1';
   const deferSecondaryBoot = !instantMode;
   const attractDataPromise =
@@ -1081,24 +1082,27 @@ async function boot() {
     return Boolean(caps.started && !caps.ended);
   };
 
-  const replayCloud = createLazyReplayCloud({
-    settings,
-    getUploadContext: () => telemetryRef?.getUploadContext?.() ?? null,
-    getActiveRunId: () => (isActiveLiveRun() ? replayRecorderRef?.getStatus?.().runId || '' : ''),
-    urlParams,
-    onSyncStatusChange: (syncState) => {
-      uiShellRef?.syncCloudStatus?.(syncState);
-      if (syncState.status === 'synced' || syncState.status === 'queued') {
-        replayCloud
-          .listMyReplays({ limit: 1 })
-          .then((res) => {
-            if (res?.ok) uiShellRef?.syncCloudBadge?.(Math.max(res.total || 0, res.pending?.length || 0));
-            else if (syncState.pending > 0) uiShellRef?.syncCloudBadge?.(syncState.pending);
-          })
-          .catch(() => {});
-      }
+  const replayCloud = createLazyReplayCloud(
+    {
+      settings,
+      getUploadContext: () => telemetryRef?.getUploadContext?.() ?? null,
+      getActiveRunId: () => (isActiveLiveRun() ? replayRecorderRef?.getStatus?.().runId || '' : ''),
+      urlParams,
+      onSyncStatusChange: (syncState) => {
+        uiShellRef?.syncCloudStatus?.(syncState);
+        if (syncState.status === 'synced' || syncState.status === 'queued') {
+          replayCloud
+            .listMyReplays({ limit: 1 })
+            .then((res) => {
+              if (res?.ok) uiShellRef?.syncCloudBadge?.(Math.max(res.total || 0, res.pending?.length || 0));
+              else if (syncState.pending > 0) uiShellRef?.syncCloudBadge?.(syncState.pending);
+            })
+            .catch(() => {});
+        }
+      },
     },
-  });
+    replayCloudModulePromise ? { loadModule: () => replayCloudModulePromise } : undefined
+  );
   settingsStore.subscribe('ui', (cfg) => {
     if (cfg.replayCloud !== false) replayCloud.flushOutbox().catch(() => {});
   });
@@ -1705,22 +1709,24 @@ async function boot() {
   if (debugApiModulePromise) {
     ensureReplayRecorder().catch(() => {});
     telemetryRef.ensureLoaded().catch(() => {});
+    replayCloud.ensureLoaded().catch(() => {});
   }
   const loadDebugApiDeps = async () => {
     if (!debugApiModulePromise) return null;
-    const [{ createDebugApi }, replayRecorder, realTelemetry] = await Promise.all([
+    const [{ createDebugApi }, replayRecorder, realTelemetry, realReplayCloud] = await Promise.all([
       debugApiModulePromise,
       ensureReplayRecorder(),
       telemetryRef.ensureLoaded(),
+      replayCloud.ensureLoaded(),
     ]);
-    return { createDebugApi, replayRecorder, realTelemetry };
+    return { createDebugApi, replayRecorder, realTelemetry, realReplayCloud };
   };
   const mountDebugApiSync = (deps) => {
     if (!deps) {
       splash.mark('apiReadyMs');
       return;
     }
-    const { createDebugApi, replayRecorder, realTelemetry } = deps;
+    const { createDebugApi, replayRecorder, realTelemetry, realReplayCloud } = deps;
     window.__IRON_BASTION__ = createDebugApi({
       state,
       kin,
@@ -1776,7 +1782,7 @@ async function boot() {
       getLoopRef: () => loopRef,
       replay,
       replayRecorder,
-      replayCloud,
+      replayCloud: realReplayCloud || replayCloud,
       telemetry: realTelemetry || telemetryRef,
       sessionFsm,
       getVersionInfo: () => versionInfo,

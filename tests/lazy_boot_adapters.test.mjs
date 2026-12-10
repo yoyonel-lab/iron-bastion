@@ -32,13 +32,15 @@ test('debugGate exposes debug API on loopback, LAN, .local, or explicit query fl
   assert.equal(shouldExposeDebugApi({ hostname: '2026-pydbsrt.fr', search: '?replay=   ' }), false);
 });
 
-test('createLazyReplayCloud defers module load, replays noteBootReady, and delegates all methods', async () => {
+test('createLazyReplayCloud defers module load, replays noteBootReady, and delegates 100% of client API', async () => {
   const calls = [];
   let loads = 0;
   const fakeClient = {
     noteBootReady: () => calls.push('noteBootReady'),
+    getPlayerToken: () => 'tok-123',
+    isAutoUploadEnabled: () => true,
     getSyncState: () => ({ status: 'synced', pending: 1 }),
-    isEnabled: () => true,
+    listPendingOutbox: () => [{ run_id: 'r1' }],
     readPendingOutboxBytes: (id) => `bytes:${id}`,
     removePendingOutbox: (id) => id === 'r1',
     enqueueSync: (args) => {
@@ -54,7 +56,8 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
     scheduleRunUpload: async (args) => ({ scheduled: args }),
     uploadNow: async (args) => ({ uploaded: args }),
     downloadReplay: async (id, opts) => ({ id, opts }),
-    deleteReplay: async (id) => ({ deleted: id }),
+    deleteReplay: async (id, opts) => ({ deleted: id, opts }),
+    dispose: () => calls.push('dispose'),
   };
   const lazy = createLazyReplayCloud(
     { settings: { replayCloud: true } },
@@ -67,13 +70,17 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   );
 
   // Pre-load defaults (zero module load triggered)
-  assert.deepEqual(lazy.getSyncState(), { status: 'idle', pending: 0 });
+  assert.equal(lazy.getPlayerToken(), '');
+  assert.equal(lazy.isAutoUploadEnabled(), true);
   assert.equal(lazy.isEnabled(), true);
+  assert.deepEqual(lazy.getSyncState(), { status: 'idle', pending: 0 });
+  assert.deepEqual(lazy.listPendingOutbox(), []);
   assert.equal(lazy.readPendingOutboxBytes('r1'), null);
   assert.equal(lazy.removePendingOutbox('r1'), false);
   assert.equal(lazy.enqueueSync({ id: 1 }), false);
   assert.equal(lazy.flushPendingSync(), false);
   lazy.noteBootReady();
+  lazy.dispose();
   assert.equal(loads, 0);
 
   // First async call loads once and flushes deferred noteBootReady
@@ -81,13 +88,15 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   assert.equal(loads, 1);
   assert.deepEqual(calls, ['noteBootReady']);
 
-  // Second ensureLoaded is idempotent; post-load sync methods delegate directly
+  // Second ensureLoaded is idempotent; post-load sync & async methods delegate 100%
   await lazy.ensureLoaded();
   assert.equal(loads, 1);
   lazy.noteBootReady();
-  assert.equal(calls.length, 2);
-  assert.deepEqual(lazy.getSyncState(), { status: 'synced', pending: 1 });
+  assert.equal(lazy.getPlayerToken(), 'tok-123');
+  assert.equal(lazy.isAutoUploadEnabled(), true);
   assert.equal(lazy.isEnabled(), true);
+  assert.deepEqual(lazy.getSyncState(), { status: 'synced', pending: 1 });
+  assert.deepEqual(lazy.listPendingOutbox(), [{ run_id: 'r1' }]);
   assert.equal(lazy.readPendingOutboxBytes('r1'), 'bytes:r1');
   assert.equal(lazy.removePendingOutbox('r1'), true);
   assert.equal(lazy.enqueueSync({ id: 2 }), true);
@@ -96,22 +105,32 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   assert.deepEqual(await lazy.scheduleRunUpload('rec'), { scheduled: 'rec' });
   assert.deepEqual(await lazy.uploadNow('rec'), { uploaded: 'rec' });
   assert.deepEqual(await lazy.downloadReplay('abc', { a: 1 }), { id: 'abc', opts: { a: 1 } });
-  assert.deepEqual(await lazy.deleteReplay('abc'), { deleted: 'abc' });
+  assert.deepEqual(await lazy.deleteReplay('abc', { pendingRunId: 'p1' }), {
+    deleted: 'abc',
+    opts: { pendingRunId: 'p1' },
+  });
+  lazy.dispose();
+  assert.ok(calls.includes('dispose'));
+  for (const key of Object.keys(fakeClient)) {
+    assert.equal(typeof lazy[key], 'function', `createLazyReplayCloud missing API key: ${key}`);
+  }
 });
 
-test('createLazyReplaySessionActions loads session + recorder once and formats cloud filenames', async () => {
+test('createLazyReplaySessionActions loads session + recorder once and delegates 100% of API', async () => {
   const calls = [];
   let recorderLoads = 0;
   const fakeActions = {
+    startBarForKind: (k) => calls.push(['bar', k]),
     watchLastReplay: (opts) => calls.push(['watch', opts]),
+    saveReplayIbr2: () => calls.push('save'),
+    importReplayBytes: (bytes) => calls.push(['import', bytes]),
     playCloudReplay: (id) => calls.push(['playCloud', id]),
     downloadCloudReplay: (id, opts) => {
       calls.push(['download', id, opts]);
       return opts.filename;
     },
-    saveLastReplay: () => calls.push('save'),
-    importReplayFile: (file) => calls.push(['import', file]),
     exitReplay: (opts) => calls.push(['exit', opts]),
+    cleanupOnTitleReturn: () => calls.push('cleanup'),
   };
   const lazy = createLazyReplaySessionActions(
     {},
@@ -123,7 +142,9 @@ test('createLazyReplaySessionActions loads session + recorder once and formats c
     }
   );
 
+  lazy.cleanupOnTitleReturn();
   await lazy.exitReplay({ keep: true });
+  await lazy.startBarForKind('cloud');
   await lazy.watchLastReplay({ from: 'menu' });
   await lazy.playCloudReplay('r42');
   const fname = await lazy.downloadCloudRow(
@@ -132,55 +153,67 @@ test('createLazyReplaySessionActions loads session + recorder once and formats c
   );
   assert.ok(fname.endsWith('.ibr2'));
   await lazy.downloadCloudReplay('r99', { filename: 'custom.ibr2' });
-  await lazy.saveLastReplay();
-  await lazy.importReplayFile('file.ibr2');
+  await lazy.saveReplayIbr2();
+  await lazy.importReplayBytes(new Uint8Array([9]));
   lazy.exitReplay({ sync: true });
+  lazy.cleanupOnTitleReturn();
   assert.equal(recorderLoads, 1);
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 10);
+  for (const key of Object.keys(fakeActions)) {
+    assert.equal(typeof lazy[key], 'function', `createLazyReplaySessionActions missing API key: ${key}`);
+  }
 });
 
-test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTelemetry queue pre-load state', async () => {
+test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTelemetry preserve 100% API parity', async () => {
   const modalCalls = [];
+  const fakeModal = {
+    isOpen: () => true,
+    close: (opts) => modalCalls.push(['close', opts]),
+    open: (opts) => modalCalls.push(['open', opts]),
+    toggle: () => modalCalls.push('toggle'),
+    refresh: () => modalCalls.push('refresh'),
+    handleEscape: () => true,
+    handleKeydown: (e) => Boolean(e),
+  };
   const modal = createLazyReplaysModal(
     {},
-    {
-      loadModule: async () => ({
-        createReplayHistoryModal: () => ({
-          isOpen: () => true,
-          close: (opts) => modalCalls.push(['close', opts]),
-          open: (opts) => modalCalls.push(['open', opts]),
-          toggle: () => modalCalls.push('toggle'),
-          refresh: () => modalCalls.push('refresh'),
-        }),
-      }),
-    }
+    { loadModule: async () => ({ createReplayHistoryModal: () => fakeModal }) }
   );
   assert.equal(modal.isOpen(), false);
+  assert.equal(modal.handleEscape(), false);
+  assert.equal(modal.handleKeydown({ key: 'Escape' }), false);
   modal.close({ silent: true });
   await modal.open({ tab: 'mine' });
   assert.equal(modal.isOpen(), true);
+  assert.equal(modal.handleEscape(), true);
+  assert.equal(modal.handleKeydown({ key: 'Escape' }), true);
   await modal.toggle();
   await modal.refresh();
   modal.close({ reason: 'esc' });
   assert.equal(modalCalls.length, 4);
+  for (const key of Object.keys(fakeModal)) {
+    assert.equal(typeof modal[key], 'function', `createLazyReplaysModal missing API key: ${key}`);
+  }
 
   const previewCalls = [];
+  const fakePreview = {
+    isActive: () => true,
+    syncLivery: (c) => previewCalls.push(['livery', c]),
+    setPresetView: (v) => previewCalls.push(['cam', v]),
+    setActive: (on) => previewCalls.push(['active', on]),
+    dispose: () => previewCalls.push('dispose'),
+  };
   const preview = createLazyShipPreview(() => ({ container: 'mock' }), {
-    loadModule: async () => ({
-      createShipPreview: () => ({
-        syncLivery: (c) => previewCalls.push(['livery', c]),
-        setPresetView: (v) => previewCalls.push(['cam', v]),
-        setActive: (on) => previewCalls.push(['active', on]),
-        dispose: () => previewCalls.push('dispose'),
-      }),
-    }),
+    loadModule: async () => ({ createShipPreview: () => fakePreview }),
   });
+  assert.equal(preview.isActive(), false);
   preview.syncLivery({ arwingLivery: 'RED' });
   preview.setPresetView('rear');
   preview.setActive(false);
   assert.equal(previewCalls.length, 0);
   preview.setActive(true);
   await preview.ensureLoaded();
+  assert.equal(preview.isActive(), true);
   assert.deepEqual(previewCalls, [
     ['livery', { arwingLivery: 'RED' }],
     ['cam', 'rear'],
@@ -191,39 +224,60 @@ test('createLazyReplaysModal, createLazyShipPreview, and createLazySessionTeleme
   preview.syncLivery({ arwingLivery: 'BLUE' });
   preview.dispose();
   assert.equal(previewCalls.length, 7);
+  for (const key of Object.keys(fakePreview)) {
+    assert.equal(typeof preview[key], 'function', `createLazyShipPreview missing API key: ${key}`);
+  }
 
   const telCalls = [];
+  const fakeTel = {
+    sessionId: 'sess-9',
+    isEnabled: () => true,
+    recordFrame: (dt, st) => telCalls.push(['frame', dt, st]),
+    noteBootReady: () => telCalls.push('bootReady'),
+    noteRunStart: (o) => telCalls.push(['runStart', o]),
+    noteInputMode: (m) => telCalls.push(['inputMode', m]),
+    noteUiOpen: (n) => telCalls.push(['uiOpen', n]),
+    getUploadContext: () => ({ sid: 's1' }),
+    buildPayload: (r) => ({ reason: r }),
+    flush: (r) => {
+      telCalls.push(['flush', r]);
+      return true;
+    },
+    dispose: () => telCalls.push('dispose'),
+    getBeaconsSent: () => 2,
+  };
   const telemetry = createLazySessionTelemetry(
     {},
-    {
-      loadModule: async () => ({
-        createSessionTelemetry: () => ({
-          recordFrame: (dt, st) => telCalls.push(['frame', dt, st]),
-          noteBootReady: () => telCalls.push('bootReady'),
-          noteRunStart: (o) => telCalls.push(['runStart', o]),
-          noteUiOpen: (n) => telCalls.push(['uiOpen', n]),
-          getUploadContext: () => ({ sid: 's1' }),
-          flush: (r) => {
-            telCalls.push(['flush', r]);
-            return true;
-          },
-        }),
-      }),
-    }
+    { loadModule: async () => ({ createSessionTelemetry: () => fakeTel }) }
   );
   assert.equal(telemetry.getReal(), null);
+  assert.equal(telemetry.sessionId, '');
+  assert.equal(telemetry.isEnabled(), false);
   assert.equal(telemetry.getUploadContext(), null);
+  assert.equal(telemetry.buildPayload('pre'), null);
+  assert.equal(telemetry.getBeaconsSent(), 0);
   telemetry.recordFrame(16.6, {});
   telemetry.noteBootReady();
   telemetry.noteUiOpen('settings');
   telemetry.noteRunStart({ level: 1 });
+  telemetry.noteInputMode('keyboard');
+  telemetry.dispose();
   assert.equal(await telemetry.flush('test'), true);
   assert.ok(telemetry.getReal());
+  assert.equal(telemetry.sessionId, 'sess-9');
+  assert.equal(telemetry.isEnabled(), true);
   assert.deepEqual(telemetry.getUploadContext(), { sid: 's1' });
+  assert.deepEqual(telemetry.buildPayload('ok'), { reason: 'ok' });
+  assert.equal(telemetry.getBeaconsSent(), 2);
   telemetry.noteBootReady();
   telemetry.noteUiOpen('replays');
   telemetry.noteRunStart({ level: 2 });
+  telemetry.noteInputMode('gamepad');
   telemetry.recordFrame(16.6, {});
   assert.equal(telemetry.flush('sync'), true);
-  assert.equal(telCalls.length, 9);
+  telemetry.dispose();
+  assert.equal(telCalls.length, 12);
+  for (const key of Object.keys(fakeTel)) {
+    assert.ok(key in telemetry, `createLazySessionTelemetry missing API key: ${key}`);
+  }
 });
