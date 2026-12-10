@@ -207,6 +207,7 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
   let lastLevel = 0;
   let lastWaterY = 0;
   let frozenCaptured = false;
+  let deferredCaptureFrames = 0;
   let effectiveHalfFloat = false;
   let activeMaxLod = 0;
   let debugMode = 0;
@@ -481,6 +482,14 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
       return;
     }
 
+    if (deferredCaptureFrames > 0 && !forceFull) {
+      deferredCaptureFrames--;
+      resetIdleStats(rtInitialized);
+      syncDebugWorldCube(targetArwing);
+      return;
+    }
+    if (forceFull) deferredCaptureFrames = 0;
+
     const plan = decideCaptureMode(state, forceFull);
     if (plan.skip) {
       resetIdleStats(rtInitialized);
@@ -532,12 +541,17 @@ export function createShipReflectionSystem({ renderer, scene = null, waterReflec
     syncDebugWorldCube(targetArwing);
   }
 
+  function setDeferredCapture(frames = 0) {
+    deferredCaptureFrames = Math.max(0, Number.parseInt(frames, 10) || 0);
+  }
+
   ensureTarget();
 
   return {
     syncSettings,
     bindArwing,
     setDebug,
+    setDeferredCapture,
     getDebugMode: () => debugMode,
     renderDebugOverlay,
     update,

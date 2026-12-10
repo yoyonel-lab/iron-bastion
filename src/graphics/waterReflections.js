@@ -979,6 +979,7 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
   let blurFarRT = null;
   let framesSinceRender = 0;
   let needsInitialRender = true;
+  let deferredRenderFrames = 0;
   let lastWaterY = 0;
 
   const stats = {
@@ -1360,6 +1361,17 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
       return;
     }
 
+    if (deferredRenderFrames > 0 && !forceRender) {
+      deferredRenderFrames--;
+      SHARED_WATER_REFL_UNIFORMS.uWaterReflParams.value.y = 0.0;
+      stats.planarActive = false;
+      stats.lastDrawCalls = 0;
+      stats.lastTriangles = 0;
+      stats.lastPassMs = 0;
+      return;
+    }
+    if (forceRender) deferredRenderFrames = 0;
+
     const photoActive = Boolean(getStateCaps(state?.fsm?.current).simFrozen);
     const shouldRender =
       forceRender ||
@@ -1511,12 +1523,17 @@ export function createWaterReflectionSystem({ renderer, skyMat = null, settings 
     sectorRecords.clear();
   }
 
+  function setDeferredRender(frames = 0) {
+    deferredRenderFrames = Math.max(0, Number.parseInt(frames, 10) || 0);
+  }
+
   return {
     registerSectorProxies,
     registerArwingProxy,
     prepareExternalProxyScene,
     syncSettings,
     setDebug,
+    setDeferredRender,
     update,
     dispose,
     compileTargets: [],
