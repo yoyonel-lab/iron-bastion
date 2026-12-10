@@ -12,12 +12,7 @@ import {
 
 export const PAUSE_TABS = Object.freeze(['graphics', 'controls', 'audio', 'ship', 'system']);
 
-/**
- * Screen 06 — Pause & Tabbed Settings Modal Controller.
- * Owns pause freeze state (`dt = 0`), smooth BGM ducking to 30%, 4 tabs
- * (Graphics / Controls / Audio / System), inline Abort Mission confirmation (`[Q]`),
- * `?debug=1` / `Ctrl+Shift+D` debug gate, and `role="dialog"` focus trap.
- */
+/** Screen 06 — Pause & Tabbed Settings Modal Controller. */
 export function createPauseMenuController({
   state,
   sessionFsm = null,
@@ -32,12 +27,13 @@ export function createPauseMenuController({
   onOpenSettings = () => {},
   onTabChange = () => {},
 } = {}) {
-  let open = false;
-  let mode = 'pause';
-  let pausedByModal = false;
-  let activeTab = 'graphics';
-  let abortConfirm = false;
-  let debugUnlocked = Boolean(new URLSearchParams(win?.location?.search || '').get('debug') === '1');
+  const $ = (id) => doc.getElementById(id);
+  let open = false,
+    mode = 'pause',
+    pausedByModal = false,
+    activeTab = 'graphics',
+    abortConfirm = false;
+  let debugUnlocked = new URLSearchParams(win?.location?.search || '').get('debug') === '1';
   let returnFocusEl = null;
   let isAzerty = isAzertyLocale(win?.navigator);
   detectAzertyLayout(win?.navigator, (az) => {
@@ -45,17 +41,17 @@ export function createPauseMenuController({
     if (abortConfirm && elBtnAbort) elBtnAbort.textContent = az ? 'CONFIRM ABORT? [A]' : 'CONFIRM ABORT? [Q]';
   });
 
-  const elOverlay = doc.getElementById('pause-screen');
-  const elCard = doc.getElementById('settings-drawer');
-  const elTitle = doc.getElementById('pause-title');
-  const elChip = doc.getElementById('pause-mission-chip');
-  const elEscHint = doc.getElementById('pause-esc-hint');
-  const elBtnResume = doc.getElementById('btn-pause-resume');
-  const elBtnRestart = doc.getElementById('btn-pause-restart');
-  const elBtnAbort = doc.getElementById('btn-pause-abort');
-  const elBtnAbortCancel = doc.getElementById('btn-pause-abort-cancel');
-  const elBtnFs = doc.getElementById('btn-pause-fullscreen');
-  const elDebugHint = doc.getElementById('sys-debug-hint');
+  const elOverlay = $('pause-screen'),
+    elCard = $('settings-drawer'),
+    elTitle = $('pause-title'),
+    elChip = $('pause-mission-chip'),
+    elEscHint = $('pause-esc-hint');
+  const elBtnResume = $('btn-pause-resume'),
+    elBtnRestart = $('btn-pause-restart'),
+    elBtnAbort = $('btn-pause-abort'),
+    elBtnAbortCancel = $('btn-pause-abort-cancel'),
+    elBtnFs = $('btn-pause-fullscreen'),
+    elDebugHint = $('sys-debug-hint');
 
   function syncDebugGate() {
     doc.body.classList.toggle('debug-unlocked', debugUnlocked);
@@ -71,8 +67,7 @@ export function createPauseMenuController({
   function getAbortLabel(confirming) {
     const isReplay = Boolean(sessionFsm?.isReplaySession?.());
     if (!confirming) return isReplay ? 'EXIT REPLAY' : 'ABORT MISSION';
-    const keyHint = isAzerty ? '[A]' : '[Q]';
-    return isReplay ? `CONFIRM EXIT? ${keyHint}` : `CONFIRM ABORT? ${keyHint}`;
+    return `${isReplay ? 'CONFIRM EXIT?' : 'CONFIRM ABORT?'} ${isAzerty ? '[A]' : '[Q]'}`;
   }
 
   function setAbortConfirm(next) {
@@ -99,9 +94,7 @@ export function createPauseMenuController({
       const kbd = doc.createElement('kbd');
       kbd.textContent = 'ESC';
       elBtnResume.replaceChildren(isPauseMode ? 'RESUME ' : 'CLOSE ', kbd);
-    } else {
-      elBtnResume.textContent = isPauseMode ? 'RESUME [ESC]' : 'CLOSE [ESC]';
-    }
+    } else elBtnResume.textContent = isPauseMode ? 'RESUME [ESC]' : 'CLOSE [ESC]';
     elBtnRestart.classList.toggle('is-hidden', !isPauseMode);
     elBtnAbort.classList.toggle('is-hidden', !isPauseMode);
     if (!isPauseMode) setAbortConfirm(false);
@@ -117,16 +110,13 @@ export function createPauseMenuController({
       tab.setAttribute('aria-selected', String(on));
       tab.tabIndex = on ? 0 : -1;
     }
-    for (const id of PAUSE_TABS) {
-      doc.getElementById(`pause-tab-${id}`).classList.toggle('is-hidden', id !== tabId);
-    }
+    for (const id of PAUSE_TABS) $(`pause-tab-${id}`).classList.toggle('is-hidden', id !== tabId);
     onTabChange(open, activeTab);
     return activeTab;
   }
 
   function cycleTab(dir) {
-    const idx = PAUSE_TABS.indexOf(activeTab);
-    const next = PAUSE_TABS[(idx + dir + PAUSE_TABS.length) % PAUSE_TABS.length];
+    const next = PAUSE_TABS[(PAUSE_TABS.indexOf(activeTab) + dir + PAUSE_TABS.length) % PAUSE_TABS.length];
     selectTab(next);
     doc.querySelector?.(`.pause-tab[data-tab="${next}"]`)?.focus();
     return next;
@@ -142,9 +132,8 @@ export function createPauseMenuController({
 
   function applyPauseState(paused) {
     if (sessionFsm) {
-      if (paused) {
-        pausedByModal = sessionFsm.dispatch(SESSION_EVENT.PAUSE);
-      } else if (pausedByModal || sessionFsm.getState() === SESSION_STATE.LIVE_PAUSED) {
+      if (paused) pausedByModal = sessionFsm.dispatch(SESSION_EVENT.PAUSE);
+      else if (pausedByModal || sessionFsm.getState() === SESSION_STATE.LIVE_PAUSED) {
         sessionFsm.dispatch(SESSION_EVENT.RESUME);
         pausedByModal = false;
       }
@@ -162,7 +151,6 @@ export function createPauseMenuController({
     syncStatusHeader();
     selectTab(activeTab);
     syncDebugGate();
-
     if (!wasOpen) {
       returnFocusEl = doc.activeElement;
       if (mode === 'pause') {
@@ -196,27 +184,22 @@ export function createPauseMenuController({
       sound?.setPauseDuck?.(false);
       onPauseExit();
     }
-    if (restoreFocus && returnFocusEl && returnFocusEl !== doc.body) {
-      returnFocusEl.focus();
-    } else {
-      blurActiveControl();
-    }
+    if (restoreFocus && returnFocusEl && returnFocusEl !== doc.body) returnFocusEl.focus();
+    else blurActiveControl();
     returnFocusEl = null;
     return false;
   }
 
-  function togglePause(force) {
-    const wantOpen = typeof force === 'boolean' ? force : !open;
-    if (!wantOpen) return closeModal();
-    if (!canPauseCurrentState()) return false;
-    return openModal('pause');
-  }
-
-  function toggleSettings(force) {
-    const wantOpen = typeof force === 'boolean' ? force : !open;
-    if (!wantOpen) return closeModal();
-    return openModal(canPauseCurrentState() ? 'pause' : 'settings');
-  }
+  const togglePause = (force) =>
+    !(typeof force === 'boolean' ? force : !open)
+      ? closeModal()
+      : canPauseCurrentState()
+        ? openModal('pause')
+        : false;
+  const toggleSettings = (force) =>
+    !(typeof force === 'boolean' ? force : !open)
+      ? closeModal()
+      : openModal(canPauseCurrentState() ? 'pause' : 'settings');
 
   function confirmAbort() {
     closeModal({ restoreFocus: false });
@@ -250,43 +233,23 @@ export function createPauseMenuController({
   }
 
   function bindEvents() {
-    for (const tab of doc.querySelectorAll('.pause-tab')) {
+    for (const tab of doc.querySelectorAll('.pause-tab'))
       tab.addEventListener('click', () => selectTab(tab.dataset.tab));
-    }
     elBtnResume.addEventListener('click', () => closeModal());
     elBtnRestart.addEventListener('click', () => {
       closeModal({ restoreFocus: false });
       onRestartSector();
     });
-    elBtnAbort.addEventListener('click', () => {
-      if (!abortConfirm) {
-        setAbortConfirm(true);
-        return;
-      }
-      confirmAbort();
-    });
+    elBtnAbort.addEventListener('click', () => (!abortConfirm ? setAbortConfirm(true) : confirmAbort()));
     elBtnAbortCancel.addEventListener('click', () => {
       setAbortConfirm(false);
       elBtnAbort.focus();
     });
     elBtnFs.addEventListener('click', () => onToggleFullscreen());
-    doc.getElementById('btn-rotate-pause')?.addEventListener('click', () => togglePause(true));
+    $('btn-rotate-pause')?.addEventListener('click', () => togglePause(true));
     elOverlay.addEventListener('click', (e) => {
       if (e.target === elOverlay) closeModal();
     });
-  }
-
-  function navigateGamepad(dx, dy) {
-    if (!open) return false;
-    return stepDialogGamepad(dx, dy, { container: elCard, doc, cycleTab, sound });
-  }
-
-  function activateGamepad() {
-    if (!open) return false;
-    const controls = getVisibleDialogControls(elCard, doc);
-    const active = doc?.activeElement || null;
-    if (!active || !controls.includes(active)) return false;
-    return activateDialogControl(active, sound);
   }
 
   function backGamepad() {
@@ -297,8 +260,9 @@ export function createPauseMenuController({
       sound?.playUiClick?.(620);
       return true;
     }
-    const tabPane = doc.getElementById?.(`pause-tab-${activeTab}`);
-    const openDetails = tabPane?.querySelector?.('details.adv-details[open]');
+    const openDetails = doc
+      .getElementById?.(`pause-tab-${activeTab}`)
+      ?.querySelector?.('details.adv-details[open]');
     if (openDetails) {
       openDetails.open = false;
       openDetails.querySelector?.('summary')?.focus?.();
@@ -307,10 +271,6 @@ export function createPauseMenuController({
     }
     closeModal();
     return true;
-  }
-
-  function handleEscape() {
-    return backGamepad();
   }
 
   bindEvents();
@@ -324,9 +284,16 @@ export function createPauseMenuController({
     cycleTab,
     setDebugUnlocked,
     handleDialogKeydown,
-    handleEscape,
-    navigateGamepad,
-    activateGamepad,
+    handleEscape: backGamepad,
+    navigateGamepad: (dx, dy) =>
+      open ? stepDialogGamepad(dx, dy, { container: elCard, doc, cycleTab, sound }) : false,
+    activateGamepad: () => {
+      if (!open) return false;
+      const active = doc?.activeElement || null;
+      return active && getVisibleDialogControls(elCard, doc).includes(active)
+        ? activateDialogControl(active, sound)
+        : false;
+    },
     backGamepad,
     syncStatusHeader,
     isOpen: () => open,

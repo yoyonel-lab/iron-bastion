@@ -54,7 +54,7 @@ import { createEndScreenController } from './ui/endScreen.js';
 import { createSectorBannerController } from './ui/sectorBanner.js';
 import { createPhotoOverlay } from './ui/photoOverlay.js';
 import { createUiShell } from './ui/uiShell.js';
-import { initSettingsAndProfiler } from './ui/settingsPanel.js';
+import { initSettingsAndProfiler, mountSettingsDom } from './ui/settingsPanel.js';
 import { createPauseMenuController } from './ui/pauseMenu.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
@@ -819,6 +819,7 @@ async function boot() {
     versionInfo = info;
     return info;
   });
+  mountSettingsDom();
   mountVersionUi(versionPromise);
 
   const splash = createBootSplash();

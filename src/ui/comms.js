@@ -1,19 +1,16 @@
 import { parseCommsSpeaker, sanitizeCommsText } from './statusStrings.js';
 import { writeTextInPlace } from './domFast.js';
 
-/**
- * Squadron / Boss Radio Comms widget (Screens 02 & 04):
- * hexagonal pilot initial avatar, role tag, 2-line Barlow typewriter reveal,
- * zero per-frame 2D canvas allocations, and Escape skip support.
- */
+/** Squadron / Boss Radio Comms widget (Screens 02 & 04). */
 export function createComms(sound) {
-  const commsBox = document.getElementById('comms-box');
-  const commsAvatar = document.getElementById('comms-avatar');
-  const commsSpeaker = document.getElementById('comms-speaker');
-  const commsTag = document.getElementById('comms-tag');
-  const commsText = document.getElementById('comms-text');
+  const $ = (id) => document.getElementById(id);
+  const commsBox = $('comms-box'),
+    commsAvatar = $('comms-avatar'),
+    commsSpeaker = $('comms-speaker'),
+    commsTag = $('comms-tag'),
+    commsText = $('comms-text');
 
-  const commsState = {
+  const s = {
     active: false,
     timer: 0,
     fullText: '',
@@ -29,56 +26,46 @@ export function createComms(sound) {
   };
 
   function syncCommsTone() {
-    const isUrgent = commsState.baseCrit || commsState.criticalMode;
-    commsBox?.classList?.toggle('crit', isUrgent);
-    if (commsTag) {
-      writeTextInPlace(
-        commsTag,
-        commsState.baseCrit ? commsState.baseTag : commsState.criticalMode ? 'URGENT' : commsState.baseTag
-      );
-    }
-  }
-
-  function setCriticalMode(active) {
-    const next = Boolean(active);
-    if (commsState.criticalMode === next) return;
-    commsState.criticalMode = next;
-    if (!next) {
-      commsState.urgentLockTimer = 0;
-      if (commsState.active && commsState.baseTag === 'URGENT') {
-        dismissComms();
-        return;
-      }
-    }
-    if (commsState.active) syncCommsTone();
+    commsBox?.classList?.toggle('crit', s.baseCrit || s.criticalMode);
+    if (commsTag) writeTextInPlace(commsTag, s.baseCrit ? s.baseTag : s.criticalMode ? 'URGENT' : s.baseTag);
   }
 
   function dismissComms() {
-    if (!commsState.active) return false;
-    commsState.active = false;
-    commsState.timer = 0;
-    commsState.urgentLockTimer = 0;
+    if (!s.active) return false;
+    s.active = false;
+    s.timer = s.urgentLockTimer = 0;
     commsBox?.classList?.remove('active');
     commsText?.classList?.remove('is-typing');
     return true;
   }
 
+  function setCriticalMode(active) {
+    const next = Boolean(active);
+    if (s.criticalMode === next) return;
+    s.criticalMode = next;
+    if (!next) {
+      s.urgentLockTimer = 0;
+      if (s.active && s.baseTag === 'URGENT') return dismissComms();
+    }
+    if (s.active) syncCommsTone();
+  }
+
   function pushComms(speaker, text, color = '#38d6ff', pitch = 360, duration = 4.2) {
     const parsed = parseCommsSpeaker(speaker, color);
-    if (commsState.urgentLockTimer > 0 && parsed.tone !== 'crit') return;
-    const cleanText = sanitizeCommsText(text);
-    commsState.active = true;
-    commsState.timer = duration;
-    commsState.fullText = cleanText;
-    commsState.shownChars = 0;
-    commsState.charTimer = 0;
-    commsState.pitch = pitch;
-    commsState.color = color;
-    commsState.speaker = parsed.name;
-    commsState.baseTag = parsed.tag;
-    commsState.baseCrit = parsed.tone === 'crit';
-    if (parsed.tag === 'URGENT') commsState.urgentLockTimer = Math.min(duration, 3.0);
-
+    if (s.urgentLockTimer > 0 && parsed.tone !== 'crit') return;
+    Object.assign(s, {
+      active: true,
+      timer: duration,
+      fullText: sanitizeCommsText(text),
+      shownChars: 0,
+      charTimer: 0,
+      pitch,
+      color,
+      speaker: parsed.name,
+      baseTag: parsed.tag,
+      baseCrit: parsed.tone === 'crit',
+    });
+    if (parsed.tag === 'URGENT') s.urgentLockTimer = Math.min(duration, 3.0);
     if (commsAvatar) writeTextInPlace(commsAvatar, parsed.initial);
     if (commsSpeaker) writeTextInPlace(commsSpeaker, parsed.name);
     if (commsText) {
@@ -94,33 +81,21 @@ export function createComms(sound) {
   }
 
   function updateComms(dt) {
-    if (commsState.urgentLockTimer > 0) {
-      commsState.urgentLockTimer = Math.max(0, commsState.urgentLockTimer - dt);
-    }
-    if (!commsState.active) return;
-    commsState.timer -= dt;
-    if (commsState.shownChars < commsState.fullText.length) {
-      commsState.charTimer += dt;
-      if (commsState.charTimer >= 0.026) {
-        commsState.charTimer = 0;
-        commsState.shownChars = Math.min(commsState.fullText.length, commsState.shownChars + 2);
-        if (commsText) writeTextInPlace(commsText, commsState.fullText.slice(0, commsState.shownChars));
-        if (commsState.shownChars % 4 === 0) sound?.playVoiceBleep?.(commsState.pitch);
-        if (commsState.shownChars >= commsState.fullText.length) {
-          commsText?.classList?.remove('is-typing');
-        }
+    if (s.urgentLockTimer > 0) s.urgentLockTimer = Math.max(0, s.urgentLockTimer - dt);
+    if (!s.active) return;
+    s.timer -= dt;
+    if (s.shownChars < s.fullText.length) {
+      s.charTimer += dt;
+      if (s.charTimer >= 0.026) {
+        s.charTimer = 0;
+        s.shownChars = Math.min(s.fullText.length, s.shownChars + 2);
+        if (commsText) writeTextInPlace(commsText, s.fullText.slice(0, s.shownChars));
+        if (s.shownChars % 4 === 0) sound?.playVoiceBleep?.(s.pitch);
+        if (s.shownChars >= s.fullText.length) commsText?.classList?.remove('is-typing');
       }
     }
-    if (commsState.timer <= 0) {
-      dismissComms();
-    }
+    if (s.timer <= 0) dismissComms();
   }
 
-  return {
-    pushComms,
-    updateComms,
-    dismissComms,
-    setCriticalMode,
-    isCommsActive: () => commsState.active,
-  };
+  return { pushComms, updateComms, dismissComms, setCriticalMode, isCommsActive: () => s.active };
 }

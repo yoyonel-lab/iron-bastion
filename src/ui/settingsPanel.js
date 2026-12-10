@@ -1,169 +1,405 @@
+import { ARWING_LIVERIES } from '../core/arwingLiveries.js';
 import { blurActiveControl, deriveReplaySurfaceAlphas, resolveSunMode } from '../core/settings.js';
 import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
 import { CMD } from '../core/commandBus.js';
 import { evaluateGpuSettingsAdvice } from '../core/gpuProfile.js';
 
 const HUD_TRANSLUCENT_SHADOW = '0 1px 3px rgba(4, 7, 13, 0.95), 0 0 6px rgba(4, 7, 13, 0.72)';
-
 const fmtPct = (v) => `${Math.round(Number(v) * 100)}%`;
 const fmtFixed2 = (v) => Number(v).toFixed(2);
 
-const SLIDER_SPECS = Object.freeze([
-  { id: 'set-res-scale', valId: 'val-res-scale', key: 'resScale', fmt: (v) => `${v}%`, markCustom: true },
-  { id: 'set-ao-int', valId: 'val-ao-int', key: 'aoIntensity', fmt: fmtFixed2, markCustom: true },
-  { id: 'set-gi-int', valId: 'val-gi-int', key: 'giIntensity', fmt: fmtFixed2, markCustom: true, def: 1.0 },
-  { id: 'set-shadow-str', valId: 'val-shadow-str', key: 'staticShadowStrength', fmt: fmtFixed2, markCustom: true },
-  {
-    id: 'set-water-shadow-str',
-    valId: 'val-water-shadow-str',
-    key: 'waterShadowStrength',
-    fmt: fmtPct,
-    def: OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault,
-  },
-  { id: 'set-water-swell-h', valId: 'val-water-swell-h', key: 'waterSwellHeight', fmt: fmtPct, def: 1.0 },
-  {
-    id: 'set-water-swell-spd',
-    valId: 'val-water-swell-spd',
-    key: 'waterSwellSpeed',
-    fmt: (v) => `${Number(v).toFixed(2)}x`,
-    def: 1.0,
-  },
-  { id: 'set-water-swell-foam', valId: 'val-water-swell-foam', key: 'waterSwellFoam', fmt: fmtPct, def: 1.0 },
-  { id: 'set-bloom-str', valId: 'val-bloom-str', key: 'bloomStr', fmt: fmtFixed2, markCustom: true },
-  { id: 'set-exposure', valId: 'val-exposure', key: 'exposure', fmt: fmtFixed2, markCustom: true },
-  { id: 'set-smoke-bright', valId: 'val-smoke-bright', key: 'smokeBrightness', fmt: fmtFixed2, def: 0.4 },
-  { id: 'set-smoke-opacity', valId: 'val-smoke-opacity', key: 'smokeOpacity', fmt: fmtPct, def: 1.0 },
-  { id: 'set-grain', valId: 'val-grain', key: 'grain', fmt: (v) => Number(v).toFixed(3), markCustom: true },
-  { id: 'set-ca', valId: 'val-ca', key: 'ca', fmt: (v) => Number(v).toFixed(4), markCustom: true },
-  { id: 'set-ibl', valId: 'val-ibl', key: 'ibl', fmt: fmtFixed2, markCustom: true },
-  { id: 'set-vol-master', valId: 'val-vol-master', key: 'volMaster', fmt: fmtPct, markCustom: true },
-  { id: 'set-vol-sfx', valId: 'val-vol-sfx', key: 'volSfx', fmt: fmtPct, markCustom: true },
-  { id: 'set-vol-bgm', valId: 'val-vol-bgm', key: 'volBgm', fmt: fmtPct, markCustom: true },
-  { id: 'set-vol-comms', valId: 'val-vol-comms', key: 'volComms', fmt: fmtPct, markCustom: true },
-  { id: 'set-sfx-sub', valId: 'val-sfx-sub', key: 'sfxSubGain', fmt: fmtPct },
-  { id: 'set-sfx-rev', valId: 'val-sfx-rev', key: 'sfxReverbMix', fmt: fmtPct },
-  { id: 'set-sfx-del', valId: 'val-sfx-del', key: 'sfxDelayMix', fmt: fmtPct },
-  { id: 'set-touch-scale', valId: 'val-touch-scale', key: 'touchScale', fmt: fmtPct },
-  { id: 'set-touch-opacity', valId: 'val-touch-opacity', key: 'touchOpacity', fmt: fmtPct },
-  {
-    id: 'set-hud-opacity',
-    valId: 'val-hud-opacity',
-    key: 'hudBgOpacity',
-    fmt: fmtPct,
-    markThemeCustom: true,
-    def: 0.25,
-  },
-  {
-    id: 'set-ui-modal-opacity',
-    valId: 'val-ui-modal-opacity',
-    key: 'uiModalOpacity',
-    fmt: fmtPct,
-    markThemeCustom: true,
-    def: 0.78,
-  },
-  {
-    id: 'set-replay-opacity',
-    valId: 'val-replay-opacity',
-    key: 'replayBgOpacity',
-    fmt: fmtPct,
-    markThemeCustom: true,
-    def: 0.25,
-  },
-]);
+// [slug, key, fmt, flags(c=markCustom,t=markThemeCustom), def]
+const SLIDER_DEFS = [
+  ['res-scale', 'resScale', (v) => `${v}%`, 'c'],
+  ['ao-int', 'aoIntensity', fmtFixed2, 'c'],
+  ['gi-int', 'giIntensity', fmtFixed2, 'c', 1.0],
+  ['shadow-str', 'staticShadowStrength', fmtFixed2, 'c'],
+  ['water-shadow-str', 'waterShadowStrength', fmtPct, '', OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault],
+  ['water-swell-h', 'waterSwellHeight', fmtPct, '', 1.0],
+  ['water-swell-spd', 'waterSwellSpeed', (v) => `${Number(v).toFixed(2)}x`, '', 1.0],
+  ['water-swell-foam', 'waterSwellFoam', fmtPct, '', 1.0],
+  ['bloom-str', 'bloomStr', fmtFixed2, 'c'],
+  ['exposure', 'exposure', fmtFixed2, 'c'],
+  ['smoke-bright', 'smokeBrightness', fmtFixed2, '', 0.4],
+  ['smoke-opacity', 'smokeOpacity', fmtPct, '', 1.0],
+  ['grain', 'grain', (v) => Number(v).toFixed(3), 'c'],
+  ['ca', 'ca', (v) => Number(v).toFixed(4), 'c'],
+  ['ibl', 'ibl', fmtFixed2, 'c'],
+  ['vol-master', 'volMaster', fmtPct, 'c'],
+  ['vol-sfx', 'volSfx', fmtPct, 'c'],
+  ['vol-bgm', 'volBgm', fmtPct, 'c'],
+  ['vol-comms', 'volComms', fmtPct, 'c'],
+  ['sfx-sub', 'sfxSubGain', fmtPct, ''],
+  ['sfx-rev', 'sfxReverbMix', fmtPct, ''],
+  ['sfx-del', 'sfxDelayMix', fmtPct, ''],
+  ['touch-scale', 'touchScale', fmtPct, ''],
+  ['touch-opacity', 'touchOpacity', fmtPct, ''],
+  ['hud-opacity', 'hudBgOpacity', fmtPct, 't', 0.25],
+  ['ui-modal-opacity', 'uiModalOpacity', fmtPct, 't', 0.78],
+  ['replay-opacity', 'replayBgOpacity', fmtPct, 't', 0.25],
+];
 
-const SELECT_SPECS = Object.freeze([
-  {
-    id: 'set-pom',
-    valId: 'val-pom',
-    key: 'pomMode',
-    isInt: true,
-    markCustom: true,
-    fmt: (v) => (v == 0 ? 'Off' : 'On'),
+const SELECT_DEFS = [
+  ['pom', 'pomMode', (v) => (v == 0 ? 'Off' : 'On'), 'c'],
+  ['ao-mode', 'aoMode', (v) => ['Off', 'Baked', 'Full'][v] || 'Full', 'c'],
+  ['gi-mode', 'giMode', (v) => ['Off', '1-Bounce', '2-Bounce'][v] || '2-Bounce', 'c', 2],
+  [
+    'gi-quality',
+    'giQuality',
+    (v) => (v === 1 ? 'Vertex' : 'Fragment'),
+    'c',
+    2,
+    (s) => (s.giQuality === 1 ? 1 : 2),
+  ],
+  ['shadow-mode', 'staticShadowMode', (v) => ['Off', 'Fast', 'High'][v] || 'High', 'c'],
+  ['water-refl', 'waterReflectionMode', (v) => ['Off', 'Planar 1/2', 'Planar Full'][v] || 'Planar Full', 'c'],
+  [
+    'ship-refl',
+    'shipReflectionMode',
+    (v) => ['Off', 'Cube 32px', 'Cube 64px 1/2', 'Cube 64px Full', 'Cube 128px'][v] || 'Cube 64px Full',
+    'c',
+  ],
+  [
+    'sun-mode',
+    'sunMode',
+    (v) => ['Off', 'Disc Only', 'Disc + Flare'][v] || 'Disc + Flare',
+    'c',
+    2,
+    resolveSunMode,
+  ],
+  ['bloom-res', 'bloomDiv', (v) => `1/${v}`, 'c'],
+  ['fps-floor', 'fpsFloor', (v) => (v == 0 ? 'Off' : `>=${v}`), 'c'],
+  ['fps-cap', 'fpsCap', (v) => (v == 0 ? 'Native' : `${v} Hz`), ''],
+  ['aud-voices', 'audioMaxVoices', (v) => String(v), ''],
+];
+
+// Compact 1-line-per-row schema (tab -> spec lines):
+// sl:  "sl|slug|TITLE|min,max,step,val,initLbl|desc|last?"
+// sel: "sel|slug|TITLE|val:Label;...|selVal,initLbl|last?"
+// tog: "tog|TITLE|aria|attrs(k=v;...)|desc|extra(last,descId=...)"
+// seg: "seg|TITLE|aria|val:Label*;...|attrs(k=v;...)|desc|extra(cls=...,btnCls=...,attr=...)"
+const TAB_SCHEMAS = {
+  graphics: [
+    'sl|res-scale|RESOLUTION SCALE|65,150,5,100,100%|Internal render — direct FPS impact',
+    'seg|DPR CAP|DPR Cap|1.0;1.35*;1.75;native:Native|data-setting=dprCap;data-custom=1|Pixel density ceiling',
+    'seg|ANTI-ALIASING (MSAA)|Anti-Aliasing MSAA|0:Off*;2:2×;4:4×|data-setting=msaa;data-type=int;data-rebuild=1;data-custom=1|Edge smoothing',
+    'tog|FXAA 3.11 (FUSED)|Fused FXAA 3.11|id=tog-fxaa;data-setting-bool=fxaa;data-custom=1|HDR-safe post-FX edge smoothing — 0 extra FBO / 0 KB VRAM',
+    'tog|SPECULAR AA|Screen-Space Specular AA|id=tog-specular-aa;data-setting-bool=specularAA;data-custom=1|Normal-variance GGX roughness clamping — kills ocean & metal shimmer',
+    'sl|ao-int|AMBIENT OCCLUSION|0,1.50,0.05,1.00,1.00|Contact shadow intensity — depth under structures',
+    'tog|GLOBAL ILLUMINATION|Global Illumination|id=tog-gi-enabled|2-bounce light bounce — costly on mobile|last;descId=pause-gi-desc',
+    {
+      details: 'ADVANCED GRAPHICS & POST-FX',
+      rows: [
+        'sel|pom|PARALLAX RELIEF|0:Off (Normals);1:6+1 Steep Relief|1,On',
+        'sel|ao-mode|AO MODE|0:Off;1:Baked (Material + Vertex);2:Full (Baked + Contact)|2,Full',
+        'sel|gi-mode|GI BOUNCES|0:Off (Flat Hemi);1:1-Bounce (BVH);2:2-Bounce (Multi)|2,2-Bounce',
+        'sel|gi-quality|GI QUALITY|1:Vertex (Fast);2:Fragment (4-Fetch 3D)|1,Vertex',
+        'sl|gi-int|GI INTENSITY|0,2.00,0.05,1.00,1.00',
+        'sel|shadow-mode|STATIC SHADOWS|0:Off;1:Fast (1-tap);2:High (PCF 4-taps)|2,High',
+        'sl|shadow-str|SHADOW STRENGTH|0,1.00,0.05,0.72,0.72',
+        'sl|water-shadow-str|WATER SHADOWS|0,1.00,0.05,0.60,60%',
+        'sel|water-refl|WATER REFLECTIONS|0:Off (IBL + SSS);1:Planar 1/2-Rate;2:Planar Full|2,Planar Full',
+        'sl|water-swell-h|WAVE HEIGHT (S1/S2)|0,2.00,0.05,1.00,100%',
+        'sl|water-swell-spd|WAVE SPEED|0,2.00,0.05,1.00,1.00x',
+        'sl|water-swell-foam|WAVE WHITECAPS|0,2.00,0.05,1.00,100%',
+        'sel|ship-refl|SHIP REFLECTIONS|0:Off (Static IBL);1:Cube 32px (Eco);2:Cube 64px (1/2-Rate);3:Cube 64px (Full);4:Cube 128px (Ultra)|3,Cube 64px (Full)',
+        'sel|sun-mode|SUN OPTICS|0:Off (Sky Halo Only);1:Disc Only;2:Disc + Flare|2,Disc + Flare',
+        'sl|bloom-str|BLOOM STRENGTH|0,0.60,0.02,0.26,0.26',
+        'sel|bloom-res|BLOOM RESOLUTION|2:1/2 (Ultra);4:1/4 (Fast);8:1/8 (Mobile)|4,1/4',
+        'sl|exposure|EXPOSURE|0.75,1.30,0.01,1.00,1.00',
+        'sl|smoke-bright|SMOKE BRIGHTNESS|0.05,0.95,0.01,0.40,0.40',
+        'sl|smoke-opacity|SMOKE OPACITY|0.25,1.40,0.05,1.00,100%',
+        'sl|grain|FILM GRAIN|0,0.09,0.002,0.048,0.048',
+        'sl|ca|CHROMATIC ABERRATION|0,0.0030,0.0002,0.0012,0.0012',
+        'sl|ibl|AMBIENT SKY LIGHT|0,1.0,0.02,0.62,0.62',
+        'sel|fps-floor|AUTO-FPS TARGET|0:Off;60:>= 60 FPS;90:>= 90 FPS;120:>= 120 FPS|60,>=60',
+        'sel|fps-cap|FPS CAP (THERMAL)|0:Native (rAF);60:60 Hz (Eco);90:90 Hz;120:120 Hz|0,Native|last',
+      ],
+    },
+  ],
+  controls: [
+    'btns|AIM MODE|Toggle between keyboard steering and mouse reticle aim [M]|input-mode-pill,chip cy bf-chip-btn,MODE: KEYBOARD,Press M to toggle|single',
+    'tog|HAPTIC FEEDBACK|Haptic Feedback|data-setting-bool=haptics|Gamepad rumble and mobile vibration on impacts',
+    'tog|TOUCH AUTO-FIRE|Touch Auto-Fire|data-setting-bool=autoFire|Hold FIRE to lock homing missiles on touch screens',
+    'seg|TOUCH HANDEDNESS|Touch Handedness|false:Right*;true:Left|data-setting=touchLeftHanded;data-type=bool|Virtual flight stick side on touch screens',
+    'sl|touch-scale|TOUCH CONTROL SIZE|0.7,1.4,0.05,1,100%|Virtual stick & button scale',
+    'sl|touch-opacity|TOUCH OPACITY|0.3,1,0.05,0.75,75%|Transparency of on-screen flight buttons',
+    { flightRef: true },
+  ],
+  audio: [
+    'btns|AUDIO CHANNELS|Quick mute toggles for music [N] and sound effects [V]|bgm-pill,chip cy bf-chip-btn,BGM: ON,Press N to toggle music;sfx-pill,chip cy bf-chip-btn,SFX: ON,Press V to toggle SFX|p-ctrl-inline',
+    'sl|vol-master|MASTER VOLUME|0,1,0.02,0.80,80%|Overall audio output level',
+    'sl|vol-bgm|MUSIC (BGM)|0,1,0.02,0.65,65%|Orchestral soundtrack — automatically ducks to 30% in pause',
+    'sl|vol-sfx|WEAPONS & SFX|0,1,0.02,0.85,85%|Lasers, explosions, impacts and engine thrusters',
+    'sl|vol-comms|SQUADRON COMMS|0,1,0.02,0.90,90%|Wingman radio chirps and alerts',
+    'tog|3D SPATIAL AUDIO|3D Spatial Audio|data-setting-bool=audioSpatial|Distance filtering and stereo depth cues',
+    'tog|EXPLOSION DUCKING|Explosion Ducking|data-setting-bool=audioDucking|Briefly dips music during heavy impacts and radio comms|last',
+    { setRow: ['Orchestral BGM (FluidR3)', 'bgmOrchestral'] },
+    {
+      details: 'ADVANCED MIXER',
+      rows: [
+        'sl|sfx-sub|SUB-BASS PUNCH|0,1.5,0.05,0.95,95%',
+        'sl|sfx-rev|SPACE REVERB|0,0.5,0.02,0.22,22%',
+        'sl|sfx-del|STEREO DELAY|0,0.4,0.02,0.14,14%',
+        'sel|aud-voices|MAX SFX VOICES|16:16 (Low CPU);32:32 (Default);48:48 (High);64:64 (Unrestricted)|32,32|last',
+      ],
+    },
+  ],
+  ship: [
+    { liveries: true },
+    'seg|HULL MATERIAL FINISH|Hull Material Finish|MATTE:Matte;SATIN:Satin*;METALLIC:Metallic|data-setting=shipFinish;data-type=str|Surface roughness, metalness & IBL specular reflection',
+    { colors: true },
+  ],
+  'system-top': [
+    'seg|INTERFACE STYLE|Interface Style|MINIMAL:Minimal;GLASS:Glass*;SOLID:Solid|data-setting=hudStyle;data-type=theme|Live CSS surface preset for HUD, menus & backdrop blur',
+    'sl|hud-opacity|HUD & TOUCH BACKGROUND|0,1,0.05,0.25,25%|Background opacity of all in-game HUD panels, comms & touch buttons (0% = clear outline)',
+    'sl|ui-modal-opacity|MENU & MODAL OPACITY|0.35,1,0.05,0.78,78%|Pause, briefing & mission report panel transparency',
+    'sl|replay-opacity|REPLAY PLAYER BACKGROUND|0,0.95,0.05,0.25,25%|Replay bar opacity — translucent by default to keep scene visible on mobile',
+    'tog|GLASS BLUR|Glass Blur|data-setting-bool=uiBlur;data-theme-custom=1|Frosted backdrop blur on HUD & menus — off saves mobile GPU',
+    'tog|FPS COUNTER|FPS Counter|data-setting-bool=showFps|Live frame rate & frame time badge in top-right HUD',
+    'tog|ANONYMOUS PERF TELEMETRY|Anonymous Performance Telemetry|data-setting-bool=telemetry|FPS & GPU model only — zero cookies or personal data',
+    'tog|CLOUD REPLAY HISTORY|Cloud Replay History|data-setting-bool=replayCloud|Auto-archive .ibr2 runs for My Replays — opaque local token, zero IP stored',
+  ],
+  'system-debug': [
+    'btns|DEVELOPER INSPECTORS|Live hardware profiler, ST4D hitboxes, shadow & GI views|btn-dbg-profiler,chip cy bf-chip-btn,F2 PERF,Hardware Profiler (F2);btn-dbg-st4d,chip bf-chip-btn,F4 ST4D,ST4D 3D Debug (F4);btn-dbg-analysis,chip bf-chip-btn,F5 PILOT,Pilot Pipeline (F5);btn-dbg-shadows,chip bf-chip-btn,F6 SHAD,Shadow Inspector (F6);btn-dbg-gi,chip bf-chip-btn,F7 GI,GI Inspector (F7)|debug-btn-row',
+    'sel|ao-debug|AO DEBUG VIEW|0:Off (PBR Final);1:AO Buffer (Grayscale)|0,Off',
+    'sel|water-debug|WATER DEBUG VIEW|0:Off (PBR Final);1:Planar Reflection Buffer;2:Penetration & Ripples|0,Off',
+    'sel|ship-refl-debug|SHIP REFL DEBUG VIEW|0:Off (PBR Final);1:Mirror Chrome Isolate;2:Chrome + Cube Cross (6 Faces);3:Chrome + 3D World Cube + Cross|0,Off',
+    'sel|cloud-debug|CLOUD DEBUG VIEW|0:Off (PBR Final);1:Sky & Bands (+±π Seam);2:Ocean Cloud Shadows Mask;3:Split A/B (Legacy | 2.5D)|0,Off',
+    'sel|aa-debug|AA DEBUG VIEW|0:Off (Final);1:FXAA Edges (Cyan / Red);2:Split A/B (Left ON | Right OFF);3:Specular AA Variance Heatmap|0,Off|last',
+  ],
+};
+
+const mk = (doc, tag, cls = '', text = '', attrs = null) => {
+  const n = doc.createElement(tag);
+  if (cls) n.className = cls;
+  if (text) n.textContent = text;
+  if (attrs) for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, String(v));
+  return n;
+};
+
+const parseKv = (str) =>
+  str
+    ? Object.fromEntries(
+        str
+          .split(';')
+          .filter(Boolean)
+          .map((p) => {
+            const i = p.indexOf('=');
+            return i >= 0 ? [p.slice(0, i), p.slice(i + 1)] : [p, true];
+          })
+      )
+    : {};
+
+const mkRow = (doc, title, desc, ctrl, { last = false, forId = null, cls = '', descId = null } = {}) => {
+  const row = mk(doc, 'div', `p-row${cls ? ` ${cls}` : ''}${last ? ' p-row-last' : ''}`);
+  const pk = mk(doc, 'div', 'p-k');
+  pk.appendChild(mk(doc, forId ? 'label' : 'span', 'lbl', title, forId ? { for: forId } : null));
+  if (desc) pk.appendChild(mk(doc, 'p', '', desc, descId ? { id: descId } : null));
+  row.append(pk, ctrl);
+  return row;
+};
+
+const mkToggle = (doc, aria, attrs = {}) =>
+  mk(doc, 'button', 'toggle on', '', {
+    type: 'button',
+    role: 'switch',
+    'aria-checked': 'true',
+    'aria-label': aria,
+    ...attrs,
+  });
+
+const ROW_RENDERERS = {
+  sl(doc, [, slug, title, rng, desc = '', last]) {
+    const [min, max, step, value, initLbl] = rng.split(',');
+    const id = `set-${slug}`;
+    const w = mk(doc, 'div', 'd1-slider', '', { 'data-slider': id });
+    for (const c of ['track', 'fill', 'knob']) w.appendChild(mk(doc, 'span', c, '', { 'aria-hidden': 'true' }));
+    w.append(
+      mk(doc, 'input', '', '', { id, type: 'range', min, max, step, value }),
+      mk(doc, 'span', 'pct mono', initLbl, { id: `val-${slug}` })
+    );
+    return mkRow(doc, title, desc, w, { forId: id, last: last === 'last' });
   },
-  {
-    id: 'set-ao-mode',
-    valId: 'val-ao-mode',
-    key: 'aoMode',
-    isInt: true,
-    markCustom: true,
-    fmt: (v) => ['Off', 'Baked', 'Full'][v] || 'Full',
+  sel(doc, [, slug, title, opts, init, last]) {
+    const [selVal, initLbl] = init.split(',');
+    const id = `set-${slug}`;
+    const w = mk(doc, 'div', 'p-ctrl-inline');
+    const sel = mk(doc, 'select', 'd1-select', '', { id });
+    for (const part of opts.split(';')) {
+      const idx = part.indexOf(':');
+      const v = part.slice(0, idx);
+      const o = mk(doc, 'option', '', part.slice(idx + 1), { value: v });
+      if (v === selVal) o.setAttribute('selected', '');
+      sel.appendChild(o);
+    }
+    w.append(sel, mk(doc, 'span', 'mono p-val', initLbl, { id: `val-${slug}` }));
+    return mkRow(doc, title, '', w, { forId: id, last: last === 'last' });
   },
-  {
-    id: 'set-gi-mode',
-    valId: 'val-gi-mode',
-    key: 'giMode',
-    isInt: true,
-    markCustom: true,
-    def: 2,
-    fmt: (v) => ['Off', '1-Bounce', '2-Bounce'][v] || '2-Bounce',
+  tog(doc, [, title, aria, attrStr, desc = '', extraStr]) {
+    const ex = parseKv(extraStr);
+    return mkRow(doc, title, desc, mkToggle(doc, aria, parseKv(attrStr)), {
+      last: Boolean(ex.last),
+      descId: ex.descId || null,
+    });
   },
-  {
-    id: 'set-gi-quality',
-    valId: 'val-gi-quality',
-    key: 'giQuality',
-    isInt: true,
-    markCustom: true,
-    read: (s) => (s.giQuality === 1 ? 1 : 2),
-    fmt: (v) => (v === 1 ? 'Vertex' : 'Fragment'),
+  seg(doc, [, title, aria, items, attrStr, desc = '', extraStr]) {
+    const ex = parseKv(extraStr);
+    const attrName = ex.attr || 'data-val';
+    const btnCls = ex.btnCls || '';
+    const g = mk(doc, 'div', 'seg', '', { role: 'group', 'aria-label': aria, ...parseKv(attrStr) });
+    for (const raw of items.split(';')) {
+      const on = raw.endsWith('*');
+      const clean = on ? raw.slice(0, -1) : raw;
+      const i = clean.indexOf(':');
+      const [val, lbl] = i >= 0 ? [clean.slice(0, i), clean.slice(i + 1)] : [clean, clean];
+      const cls = `${btnCls}${on ? (btnCls ? ' active on' : 'on') : ''}`;
+      g.appendChild(mk(doc, 'button', cls, lbl, { type: 'button', [attrName]: val }));
+    }
+    return mkRow(doc, title, desc, g, { cls: ex.cls || '' });
   },
-  {
-    id: 'set-shadow-mode',
-    valId: 'val-shadow-mode',
-    key: 'staticShadowMode',
-    isInt: true,
-    markCustom: true,
-    fmt: (v) => ['Off', 'Fast', 'High'][v] || 'High',
+  btns(doc, [, title, desc, btnList, wrapCls]) {
+    const btns = btnList.split(';').map((b) => {
+      const [id, cls, lbl, tip] = b.split(',');
+      return mk(doc, 'button', cls, lbl, { type: 'button', id, title: tip });
+    });
+    if (wrapCls === 'single') return mkRow(doc, title, desc, btns[0]);
+    const w = mk(doc, 'div', wrapCls);
+    for (const b of btns) w.appendChild(b);
+    return mkRow(doc, title, desc, w);
   },
-  {
-    id: 'set-water-refl',
-    valId: 'val-water-refl',
-    key: 'waterReflectionMode',
-    isInt: true,
-    markCustom: true,
-    fmt: (v) => ['Off', 'Planar 1/2', 'Planar Full'][v] || 'Planar Full',
-  },
-  {
-    id: 'set-ship-refl',
-    valId: 'val-ship-refl',
-    key: 'shipReflectionMode',
-    isInt: true,
-    markCustom: true,
-    fmt: (v) => ['Off', 'Cube 32px', 'Cube 64px 1/2', 'Cube 64px Full', 'Cube 128px'][v] || 'Cube 64px Full',
-  },
-  {
-    id: 'set-sun-mode',
-    valId: 'val-sun-mode',
-    key: 'sunMode',
-    isInt: true,
-    markCustom: true,
-    read: (s) => resolveSunMode(s),
-    fmt: (v) => ['Off', 'Disc Only', 'Disc + Flare'][v] || 'Disc + Flare',
-  },
-  {
-    id: 'set-bloom-res',
-    valId: 'val-bloom-res',
-    key: 'bloomDiv',
-    isInt: true,
-    markCustom: true,
-    fmt: (v) => `1/${v}`,
-  },
-  {
-    id: 'set-fps-floor',
-    valId: 'val-fps-floor',
-    key: 'fpsFloor',
-    isInt: true,
-    markCustom: true,
-    fmt: (v) => (v == 0 ? 'Off' : `>=${v}`),
-  },
-  {
-    id: 'set-fps-cap',
-    valId: 'val-fps-cap',
-    key: 'fpsCap',
-    isInt: true,
-    fmt: (v) => (v == 0 ? 'Native' : `${v} Hz`),
-  },
-  { id: 'set-aud-voices', valId: 'val-aud-voices', key: 'audioMaxVoices', isInt: true, fmt: (v) => String(v) },
-]);
+};
+
+const renderRowStr = (doc, line) => {
+  const parts = line.split('|');
+  return ROW_RENDERERS[parts[0]](doc, parts);
+};
+
+function renderFlightRef(doc) {
+  const ref = mk(doc, 'div', 'pause-flight-ref', '', { 'aria-label': 'Flight Controls Reminder' });
+  const grid = mk(doc, 'div', 'pause-ref-grid');
+  for (const spec of [
+    'STEER|WASD;ZQSD;ARROWS|ctrl-steer-kbd',
+    'FIRE / LOCK|LMB;J;RMB hold',
+    'BANK / ROLL|Q;E;×2|ctrl-roll-kbd',
+    'BOOST / BRAKE|SPACE;C',
+    'NOVA / COMMS|B;L;X',
+    'PHOTO / PAUSE|P;ESC',
+    'GAMEPAD|A B X Y;LB RB LT RT;VIEW/MENU|ctrl-gamepad-ref',
+  ]) {
+    const [k, kbds, id] = spec.split('|');
+    const row = mk(doc, 'div');
+    const v = mk(doc, 'span', 'v', '', id ? { id } : null);
+    for (const t of kbds.split(';')) v.appendChild(mk(doc, 'kbd', '', t));
+    row.append(mk(doc, 'span', 'k', k), v);
+    grid.appendChild(row);
+  }
+  ref.append(mk(doc, 'div', 'lbl small pause-ref-title', 'FLIGHT CONTROLS REMINDER'), grid);
+  return ref;
+}
+
+function renderLiveries(doc) {
+  const shortNames = {
+    CORNERIA: 'Corneria',
+    STAR_WOLF: 'Star Wolf',
+    STEALTH: 'Stealth',
+    VALKYRIE: 'Valkyrie',
+    CRIMSON_ACE: 'Crimson Ace',
+    EMERALD_VIPER: 'Emerald',
+  };
+  const lGrid = mk(doc, 'div', 'livery-grid', '', { role: 'group', 'aria-label': 'Arwing Livery Preset' });
+  for (const [key, liv] of Object.entries(ARWING_LIVERIES)) {
+    const on = key === 'CORNERIA';
+    const b = mk(doc, 'button', `livery-btn${on ? ' on' : ''}`, '', {
+      type: 'button',
+      'data-livery': key,
+      'aria-pressed': String(on),
+    });
+    const sw = mk(doc, 'span', 'livery-swatches', '', { 'aria-hidden': 'true' });
+    for (const hex of [liv.shipPrimary, liv.shipSecondary, liv.shipAccent]) {
+      sw.appendChild(mk(doc, 'i', '', '', { style: `background: ${hex}` }));
+    }
+    b.append(sw, mk(doc, 'span', 'livery-name', shortNames[key] || liv.label));
+    lGrid.appendChild(b);
+  }
+  return mkRow(
+    doc,
+    'ARWING LIVERY PRESET',
+    'Live paint scheme & material profile — 0 rebuild, instant preview',
+    lGrid,
+    {
+      cls: 'p-row-col',
+    }
+  );
+}
+
+function renderShipColors(doc) {
+  const cGrid = mk(doc, 'div', 'color-grid');
+  for (const s of [
+    'primary|shipPrimary|PRIMARY HULL|#eef3fa',
+    'secondary|shipSecondary|G-DIFFUSERS|#1640c4',
+    'accent|shipAccent|WINGTIPS|#ffd800',
+    'trim|shipTrim|SQUADRON TRIM|#e61e2a',
+    'canopy|shipCanopy|CANOPY TINT|#081a38',
+  ]) {
+    const [slug, key, lbl, hex] = s.split('|');
+    const id = `set-ship-${slug}`;
+    const chip = mk(doc, 'label', 'color-chip', '', { for: id });
+    const meta = mk(doc, 'span', 'color-meta');
+    meta.append(
+      mk(doc, 'span', 'color-lbl', lbl),
+      mk(doc, 'span', 'color-hex mono', hex.toUpperCase(), { id: `val-ship-${slug}` })
+    );
+    chip.append(mk(doc, 'input', '', '', { id, type: 'color', 'data-ship-color': key, value: hex }), meta);
+    cGrid.appendChild(chip);
+  }
+  return mkRow(
+    doc,
+    'CUSTOM PAINT & CANOPY',
+    'Pick any custom hue — switches livery to Custom automatically',
+    cGrid,
+    {
+      cls: 'p-row-col',
+      last: true,
+    }
+  );
+}
+
+function renderSpecialItem(doc, item) {
+  if (item.details) {
+    const d = mk(doc, 'details', 'adv-details');
+    const g = mk(doc, 'div', 'adv-grid');
+    for (const r of item.rows) g.appendChild(renderRowStr(doc, r));
+    d.append(mk(doc, 'summary', 'adv-summary', item.details), g);
+    return d;
+  }
+  if (item.setRow) {
+    const row = mk(doc, 'div', 'set-row');
+    row.append(
+      mk(doc, 'label', 'set-label', item.setRow[0]),
+      mkToggle(doc, item.setRow[0], { 'data-setting-bool': item.setRow[1] })
+    );
+    return row;
+  }
+  if (item.flightRef) return renderFlightRef(doc);
+  return item.liveries ? renderLiveries(doc) : renderShipColors(doc);
+}
+
+/** Populates `[data-settings-mount]` slots in `index.html` in-place via pure DOM nodes. */
+export function mountSettingsDom(doc = globalThis.document) {
+  if (!doc?.querySelectorAll || typeof doc.createElement !== 'function') return 0;
+  let mounted = 0;
+  for (const slot of Array.from(doc.querySelectorAll('[data-settings-mount]'))) {
+    const items = TAB_SCHEMAS[slot.dataset?.settingsMount];
+    const parent = slot.parentNode;
+    if (!items || !parent) continue;
+    for (const item of items)
+      parent.insertBefore(typeof item === 'string' ? renderRowStr(doc, item) : renderSpecialItem(doc, item), slot);
+    parent.removeChild(slot);
+    mounted++;
+  }
+  return mounted;
+}
 
 function setControlPair(ctrlId, valId, value, label) {
   const ctrl = document.getElementById(ctrlId);
@@ -173,31 +409,34 @@ function setControlPair(ctrlId, valId, value, label) {
 }
 
 function syncUiThemeVars(settings) {
-  const rootStyle = document.documentElement?.style;
+  const rs = document.documentElement?.style;
   const hudOp = Math.max(0, Math.min(1, Number(settings.hudBgOpacity ?? 0.25)));
   const modalOp = Math.max(0.35, Math.min(1, Number(settings.uiModalOpacity ?? 0.78)));
   const repOp = Math.max(0, Math.min(0.95, Number(settings.replayBgOpacity ?? 0.25)));
   const blurOn = settings.uiBlur !== false;
-  if (rootStyle?.setProperty) {
-    rootStyle.setProperty('--hud-vitals-alpha', hudOp.toFixed(2));
-    rootStyle.setProperty('--hud-alert-alpha', hudOp <= 0.01 ? '0.00' : Math.min(0.96, hudOp * 1.15).toFixed(2));
-    rootStyle.setProperty('--hud-bg-alpha', Math.min(0.96, hudOp * 0.86).toFixed(2));
-    rootStyle.setProperty('--hud-badge-alpha', Math.min(0.92, hudOp * 0.72).toFixed(2));
-    rootStyle.setProperty('--hud-inset-alpha', (hudOp * 0.45).toFixed(2));
-    rootStyle.setProperty('--touch-btn-bg-alpha', Math.min(0.75, hudOp * 0.9).toFixed(2));
-    rootStyle.setProperty('--touch-fire-bg-alpha', Math.min(0.55, hudOp * 0.85).toFixed(2));
-    rootStyle.setProperty('--touch-stick-bg-alpha', Math.min(0.45, hudOp * 0.75).toFixed(2));
-    rootStyle.setProperty('--ui-modal-alpha', modalOp.toFixed(2));
-    rootStyle.setProperty('--ui-panel-alpha', Math.min(0.96, modalOp * 0.85).toFixed(2));
-    rootStyle.setProperty('--ui-backdrop-alpha', Math.min(0.86, modalOp * 0.66).toFixed(2));
-    const repAlphas = deriveReplaySurfaceAlphas(repOp);
-    rootStyle.setProperty('--replay-bg-alpha', repAlphas.bg);
-    rootStyle.setProperty('--replay-btn-alpha', repAlphas.btn);
-    rootStyle.setProperty('--replay-popover-alpha', repAlphas.popover);
-    rootStyle.setProperty('--replay-blur', blurOn && repOp > 0.05 ? '5px' : '0px');
-    rootStyle.setProperty('--hud-blur', blurOn && hudOp > 0.04 ? '5px' : '0px');
-    rootStyle.setProperty('--ui-blur', blurOn ? '10px' : '0px');
-    rootStyle.setProperty('--hud-text-shadow', hudOp < 0.78 ? HUD_TRANSLUCENT_SHADOW : 'none');
+  if (rs?.setProperty) {
+    const rep = deriveReplaySurfaceAlphas(repOp);
+    const props = [
+      ['--hud-vitals-alpha', hudOp.toFixed(2)],
+      ['--hud-alert-alpha', hudOp <= 0.01 ? '0.00' : Math.min(0.96, hudOp * 1.15).toFixed(2)],
+      ['--hud-bg-alpha', Math.min(0.96, hudOp * 0.86).toFixed(2)],
+      ['--hud-badge-alpha', Math.min(0.92, hudOp * 0.72).toFixed(2)],
+      ['--hud-inset-alpha', (hudOp * 0.45).toFixed(2)],
+      ['--touch-btn-bg-alpha', Math.min(0.75, hudOp * 0.9).toFixed(2)],
+      ['--touch-fire-bg-alpha', Math.min(0.55, hudOp * 0.85).toFixed(2)],
+      ['--touch-stick-bg-alpha', Math.min(0.45, hudOp * 0.75).toFixed(2)],
+      ['--ui-modal-alpha', modalOp.toFixed(2)],
+      ['--ui-panel-alpha', Math.min(0.96, modalOp * 0.85).toFixed(2)],
+      ['--ui-backdrop-alpha', Math.min(0.86, modalOp * 0.66).toFixed(2)],
+      ['--replay-bg-alpha', rep.bg],
+      ['--replay-btn-alpha', rep.btn],
+      ['--replay-popover-alpha', rep.popover],
+      ['--replay-blur', blurOn && repOp > 0.05 ? '5px' : '0px'],
+      ['--hud-blur', blurOn && hudOp > 0.04 ? '5px' : '0px'],
+      ['--ui-blur', blurOn ? '10px' : '0px'],
+      ['--hud-text-shadow', hudOp < 0.78 ? HUD_TRANSLUCENT_SHADOW : 'none'],
+    ];
+    for (const [k, v] of props) rs.setProperty(k, v);
   }
   document.body?.classList?.toggle('show-fps', settings.showFps !== false);
 }
@@ -206,36 +445,30 @@ function syncD1Sliders() {
   for (const wrap of document.querySelectorAll('.d1-slider')) {
     const input = wrap.querySelector('input[type="range"]');
     if (!input) continue;
-    const min = Number.parseFloat(input.min);
-    const max = Number.parseFloat(input.max);
-    const val = Number.parseFloat(input.value);
+    const [min, max, val] = [
+      Number.parseFloat(input.min),
+      Number.parseFloat(input.max),
+      Number.parseFloat(input.value),
+    ];
     const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
     wrap.style.setProperty('--slider-pct', `${pct.toFixed(1)}%`);
   }
 }
 
-function parseSettingValue(raw, type) {
-  if (type === 'int') return Number.parseInt(raw, 10);
-  if (type === 'bool') return raw === 'true';
-  return raw;
-}
+const parseSettingValue = (raw, type) =>
+  type === 'int' ? Number.parseInt(raw, 10) : type === 'bool' ? raw === 'true' : raw;
 
-function syncSegmentedGroups(settings) {
+function syncGroupsAndToggles(settings) {
   for (const grp of document.querySelectorAll('[data-setting]')) {
-    const key = grp.dataset.setting;
-    const curVal = String(settings[key]);
+    const curVal = String(settings[grp.dataset.setting]);
     for (const btn of grp.querySelectorAll('button[data-val]')) {
       const on = btn.dataset.val === curVal;
       btn.classList.toggle('on', on);
       btn.setAttribute?.('aria-pressed', String(on));
     }
   }
-}
-
-function syncToggleSwitches(settings) {
   for (const btn of document.querySelectorAll('[data-setting-bool]')) {
-    const key = btn.dataset.settingBool;
-    const on = settings[key] !== false;
+    const on = settings[btn.dataset.settingBool] !== false;
     btn.classList.toggle('on', on);
     btn.setAttribute?.('aria-checked', String(on));
   }
@@ -245,34 +478,13 @@ function syncToggleSwitches(settings) {
     giTog.classList.toggle('on', on);
     giTog.setAttribute?.('aria-checked', String(on));
   }
-}
-
-function syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getCloudDebug, getAaDebug) {
-  const aoDebugOn = Boolean(getAoDebug());
-  setControlPair('set-ao-debug', 'val-ao-debug', aoDebugOn ? '1' : '0', aoDebugOn ? 'Debug' : 'Off');
-  const wdLabels = ['Off', 'Planar', 'Penetration'];
-  const wdVal = Number(getWaterDebug()) || 0;
-  setControlPair('set-water-debug', 'val-water-debug', String(wdVal), wdLabels[wdVal] || 'Off');
-  const srLabels = ['Off', 'Chrome', 'Chrome + Cube', '3D Cube Cage'];
-  const srVal = Number(getShipReflDebug()) || 0;
-  setControlPair('set-ship-refl-debug', 'val-ship-refl-debug', String(srVal), srLabels[srVal] || 'Off');
-  const cldLabels = ['Off', 'Sky & Bands', 'Ocean Shadows', 'Split A/B'];
-  const cldVal = Number(getCloudDebug()) || 0;
-  setControlPair('set-cloud-debug', 'val-cloud-debug', String(cldVal), cldLabels[cldVal] || 'Off');
-  const aaLabels = ['Off', 'Edges', 'Split A/B', 'Spec Var'];
-  const aaVal = Number(getAaDebug()) || 0;
-  setControlPair('set-aa-debug', 'val-aa-debug', String(aaVal), aaLabels[aaVal] || 'Off');
-}
-
-function syncShipLiveryControls(settings) {
   for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
     const on = btn.dataset.livery === settings.shipLivery;
     btn.classList.toggle('on', on);
     btn.setAttribute?.('aria-pressed', String(on));
   }
   for (const inp of document.querySelectorAll('input[data-ship-color]')) {
-    const key = inp.dataset.shipColor;
-    const hex = settings[key];
+    const hex = settings[inp.dataset.shipColor];
     if (typeof hex !== 'string') continue;
     if (inp.value.toLowerCase() !== hex.toLowerCase()) inp.value = hex;
     const valEl = document.getElementById(inp.id.replace('set-', 'val-'));
@@ -281,18 +493,17 @@ function syncShipLiveryControls(settings) {
 }
 
 function bindDeclarativeControls(settingsStore) {
-  for (const spec of SLIDER_SPECS) {
-    document.getElementById(spec.id)?.addEventListener('input', (e) => {
+  for (const [slug, key, , flags] of SLIDER_DEFS) {
+    document.getElementById(`set-${slug}`)?.addEventListener('input', (e) => {
       settingsStore.patch(
-        { [spec.key]: Number.parseFloat(e.target.value) },
-        { markCustom: Boolean(spec.markCustom), markThemeCustom: Boolean(spec.markThemeCustom) }
+        { [key]: Number.parseFloat(e.target.value) },
+        { markCustom: flags.includes('c'), markThemeCustom: flags.includes('t') }
       );
     });
   }
-  for (const spec of SELECT_SPECS) {
-    document.getElementById(spec.id)?.addEventListener('change', (e) => {
-      const val = spec.isInt ? Number.parseInt(e.target.value, 10) : e.target.value;
-      settingsStore.patch({ [spec.key]: val }, { markCustom: Boolean(spec.markCustom) });
+  for (const [slug, key, , flags] of SELECT_DEFS) {
+    document.getElementById(`set-${slug}`)?.addEventListener('change', (e) => {
+      settingsStore.patch({ [key]: Number.parseInt(e.target.value, 10) }, { markCustom: flags.includes('c') });
       blurActiveControl();
     });
   }
@@ -300,29 +511,28 @@ function bindDeclarativeControls(settingsStore) {
     const { setting: key, type, custom, rebuild } = grp.dataset;
     for (const btn of grp.querySelectorAll('button[data-val]')) {
       btn.addEventListener('click', () => {
-        if (type === 'theme') {
-          settingsStore.applyThemePreset(btn.dataset.val);
-        } else {
-          const val = parseSettingValue(btn.dataset.val, type);
-          settingsStore.patch({ [key]: val }, { markCustom: custom === '1', rebuildTarget: rebuild === '1' });
-        }
+        if (type === 'theme') settingsStore.applyThemePreset(btn.dataset.val);
+        else
+          settingsStore.patch(
+            { [key]: parseSettingValue(btn.dataset.val, type) },
+            { markCustom: custom === '1', rebuildTarget: rebuild === '1' }
+          );
         blurActiveControl();
       });
     }
   }
   for (const btn of document.querySelectorAll('[data-setting-bool]')) {
-    const key = btn.dataset.settingBool;
-    const markCustom = btn.dataset.custom === '1';
-    const markThemeCustom = btn.dataset.themeCustom === '1';
+    const { settingBool: key, custom, themeCustom } = btn.dataset;
     btn.addEventListener('click', () => {
-      const cur = settingsStore.get()[key] !== false;
-      settingsStore.patch({ [key]: !cur }, { markCustom, markThemeCustom });
+      settingsStore.patch(
+        { [key]: settingsStore.get()[key] === false },
+        { markCustom: custom === '1', markThemeCustom: themeCustom === '1' }
+      );
       blurActiveControl();
     });
   }
   document.getElementById('tog-gi-enabled')?.addEventListener('click', () => {
-    const next = (settingsStore.get().giMode ?? 2) > 0 ? 0 : 2;
-    settingsStore.patch({ giMode: next }, { markCustom: true });
+    settingsStore.patch({ giMode: (settingsStore.get().giMode ?? 2) > 0 ? 0 : 2 }, { markCustom: true });
     blurActiveControl();
   });
   for (const btn of document.querySelectorAll('.livery-btn[data-livery]')) {
@@ -333,26 +543,8 @@ function bindDeclarativeControls(settingsStore) {
   }
   for (const inp of document.querySelectorAll('input[data-ship-color]')) {
     const key = inp.dataset.shipColor;
-    inp.addEventListener('input', (e) => {
-      settingsStore.patch({ [key]: e.target.value }, { markShipCustom: true });
-    });
+    inp.addEventListener('input', (e) => settingsStore.patch({ [key]: e.target.value }, { markShipCustom: true }));
   }
-}
-
-/**
- * Pure UI controller for F2 Hardware Profiler & F3 Settings Drawer.
- * Zero Three.js / WebAudio mutations — reads/writes exclusively via `SettingsStore`.
- */
-function formatGpuBadgeText(gpuProfile) {
-  if (!gpuProfile) return 'GPU AUTO';
-  const lbl = gpuProfile.label.toUpperCase();
-  const arch = gpuProfile.architecture.toUpperCase();
-  return lbl.includes(arch) ? lbl : `${lbl} · ${arch}`;
-}
-
-function setTextById(id, text) {
-  const el = document.getElementById(id);
-  if (el) el.textContent = text;
 }
 
 function syncGpuProfileBanner(settings, gpuProfile, effectiveMsaa, bloomMode) {
@@ -360,14 +552,24 @@ function syncGpuProfileBanner(settings, gpuProfile, effectiveMsaa, bloomMode) {
   const banner = document.getElementById('gpu-profile-banner');
   if (banner) {
     banner.classList.toggle('is-warn', advice.level === 'warn');
-    setTextById('gpu-profile-badge', formatGpuBadgeText(gpuProfile));
-    setTextById('gpu-profile-name', advice.gpuName);
-    setTextById('gpu-profile-summary', advice.summary);
-    setTextById('gpu-profile-advice', advice.level === 'warn' ? `⚠ ${advice.message}` : `✓ ${advice.message}`);
+    const lbl = gpuProfile?.label.toUpperCase() || '';
+    const arch = gpuProfile?.architecture.toUpperCase() || '';
+    const badge = !gpuProfile ? 'GPU AUTO' : lbl.includes(arch) ? lbl : `${lbl} · ${arch}`;
+    const pairs = [
+      ['gpu-profile-badge', badge],
+      ['gpu-profile-name', advice.gpuName],
+      ['gpu-profile-summary', advice.summary],
+      ['gpu-profile-advice', `${advice.level === 'warn' ? '⚠' : '✓'} ${advice.message}`],
+    ];
+    for (const [id, text] of pairs) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
   }
   return advice;
 }
 
+/** Pure UI controller for F2 Hardware Profiler & F3 Settings Drawer. */
 export function initSettingsAndProfiler({
   settingsStore,
   commandBus = null,
@@ -386,9 +588,38 @@ export function initSettingsAndProfiler({
   getBloomMode = () => '',
   onSettingsOpen = null,
 }) {
+  mountSettingsDom(document);
   let profilerOpen = false;
   let settingsOpen = false;
   let pauseMenu = null;
+
+  const debugSelects = [
+    ['ao-debug', () => (getAoDebug() ? 1 : 0), (v) => setAoDebug?.(v === '1'), ['Off', 'Debug']],
+    [
+      'water-debug',
+      () => Number(getWaterDebug()) || 0,
+      (v) => setWaterDebug?.(Number.parseInt(v, 10) || 0),
+      ['Off', 'Planar', 'Penetration'],
+    ],
+    [
+      'ship-refl-debug',
+      () => Number(getShipReflDebug()) || 0,
+      (v) => setShipReflDebug?.(Number.parseInt(v, 10) || 0),
+      ['Off', 'Chrome', 'Chrome + Cube', '3D Cube Cage'],
+    ],
+    [
+      'cloud-debug',
+      () => Number(getCloudDebug()) || 0,
+      (v) => setCloudDebug?.(Number.parseInt(v, 10) || 0),
+      ['Off', 'Sky & Bands', 'Ocean Shadows', 'Split A/B'],
+    ],
+    [
+      'aa-debug',
+      () => Number(getAaDebug()) || 0,
+      (v) => setAaDebug?.(Number.parseInt(v, 10) || 0),
+      ['Off', 'Edges', 'Split A/B', 'Spec Var'],
+    ],
+  ];
 
   function toggleProfiler(force) {
     profilerOpen = force !== undefined ? force : !profilerOpen;
@@ -397,10 +628,7 @@ export function initSettingsAndProfiler({
   }
 
   function toggleSettings(force) {
-    if (pauseMenu) {
-      settingsOpen = pauseMenu.toggleSettings(force);
-      return settingsOpen;
-    }
+    if (pauseMenu) return (settingsOpen = pauseMenu.toggleSettings(force));
     const prev = settingsOpen;
     settingsOpen = force !== undefined ? force : !settingsOpen;
     const drawer = document.getElementById('settings-drawer');
@@ -416,15 +644,18 @@ export function initSettingsAndProfiler({
 
   function syncSettingsUI() {
     const settings = settingsStore.get();
-    for (const spec of SLIDER_SPECS) {
-      const raw = settings[spec.key] ?? spec.def ?? 0;
-      setControlPair(spec.id, spec.valId, raw, spec.fmt(raw));
+    for (const [slug, key, fmt, , def] of SLIDER_DEFS) {
+      const raw = settings[key] ?? def ?? 0;
+      setControlPair(`set-${slug}`, `val-${slug}`, raw, fmt(raw));
     }
-    for (const spec of SELECT_SPECS) {
-      const raw = spec.read ? spec.read(settings) : (settings[spec.key] ?? spec.def ?? 0);
-      setControlPair(spec.id, spec.valId, String(raw), spec.fmt(raw));
+    for (const [slug, key, fmt, , def, read] of SELECT_DEFS) {
+      const raw = read ? read(settings) : (settings[key] ?? def ?? 0);
+      setControlPair(`set-${slug}`, `val-${slug}`, String(raw), fmt(raw));
     }
-    syncDebugSelects(getAoDebug, getWaterDebug, getShipReflDebug, getCloudDebug, getAaDebug);
+    for (const [slug, get, , labels] of debugSelects) {
+      const v = get();
+      setControlPair(`set-${slug}`, `val-${slug}`, String(v), labels[v] || 'Off');
+    }
     syncUiThemeVars(settings);
     const gpuProfile = getGpuProfile?.() ?? null;
     const advice = syncGpuProfileBanner(
@@ -435,77 +666,41 @@ export function initSettingsAndProfiler({
     );
     for (const b of document.querySelectorAll('.preset-btn')) {
       const on = b.dataset.preset === settings.preset;
-      const isRec = Boolean(gpuProfile) && b.dataset.preset === advice.recommendedPreset;
       b.classList.toggle('active', on);
       b.classList.toggle('on', on);
-      b.classList.toggle('recommended', isRec);
+      b.classList.toggle('recommended', Boolean(gpuProfile) && b.dataset.preset === advice.recommendedPreset);
       b.setAttribute?.('aria-pressed', String(on));
     }
     syncD1Sliders();
-    syncSegmentedGroups(settings);
-    syncToggleSwitches(settings);
-    syncShipLiveryControls(settings);
+    syncGroupsAndToggles(settings);
   }
 
-  function applySettingsToEngine(rebuildTarget = false) {
-    settingsStore.commit({ rebuildTarget: Boolean(rebuildTarget) });
-  }
-
-  document.getElementById('btn-profiler')?.addEventListener('click', () => {
-    toggleProfiler();
-    blurActiveControl();
+  const bindClick = (id, fn) =>
+    document.getElementById(id)?.addEventListener('click', () => {
+      fn();
+      blurActiveControl();
+    });
+  bindClick('btn-profiler', () => toggleProfiler());
+  bindClick('btn-close-prof', () => toggleProfiler(false));
+  bindClick('btn-settings', () => toggleSettings());
+  bindClick('btn-close-set', () => toggleSettings(false));
+  bindClick('btn-gpu-auto', () => {
+    const gp = getGpuProfile?.();
+    if (gp) settingsStore.applyGpuProfileDefaults(gp);
   });
-  document.getElementById('btn-close-prof')?.addEventListener('click', () => {
-    toggleProfiler(false);
-    blurActiveControl();
-  });
-  document.getElementById('btn-settings')?.addEventListener('click', () => {
-    toggleSettings();
-    blurActiveControl();
-  });
-  document.getElementById('btn-close-set')?.addEventListener('click', () => {
-    toggleSettings(false);
-    blurActiveControl();
-  });
-
   for (const btn of document.querySelectorAll('.preset-btn')) {
     btn.addEventListener('click', () => {
       settingsStore.applyPreset(btn.dataset.preset);
       blurActiveControl();
     });
   }
-
-  document.getElementById('btn-gpu-auto')?.addEventListener('click', () => {
-    const gp = getGpuProfile?.();
-    if (gp) settingsStore.applyGpuProfileDefaults(gp);
-    blurActiveControl();
-  });
-
-  document.getElementById('set-ao-debug')?.addEventListener('change', (e) => {
-    setAoDebug?.(e.target.value === '1');
-    syncSettingsUI();
-    blurActiveControl();
-  });
-  document.getElementById('set-water-debug')?.addEventListener('change', (e) => {
-    setWaterDebug?.(Number.parseInt(e.target.value, 10) || 0);
-    syncSettingsUI();
-    blurActiveControl();
-  });
-  document.getElementById('set-ship-refl-debug')?.addEventListener('change', (e) => {
-    setShipReflDebug?.(Number.parseInt(e.target.value, 10) || 0);
-    syncSettingsUI();
-    blurActiveControl();
-  });
-  document.getElementById('set-cloud-debug')?.addEventListener('change', (e) => {
-    setCloudDebug?.(Number.parseInt(e.target.value, 10) || 0);
-    syncSettingsUI();
-    blurActiveControl();
-  });
-  document.getElementById('set-aa-debug')?.addEventListener('change', (e) => {
-    setAaDebug?.(Number.parseInt(e.target.value, 10) || 0);
-    syncSettingsUI();
-    blurActiveControl();
-  });
+  for (const [slug, , set] of debugSelects) {
+    document.getElementById(`set-${slug}`)?.addEventListener('change', (e) => {
+      set(e.target.value);
+      syncSettingsUI();
+      blurActiveControl();
+    });
+  }
 
   bindDeclarativeControls(settingsStore);
   settingsStore.subscribe('all', syncSettingsUI);
@@ -514,7 +709,8 @@ export function initSettingsAndProfiler({
   const api = {
     toggleProfiler,
     toggleSettings,
-    applySettingsToEngine,
+    applySettingsToEngine: (rebuildTarget = false) =>
+      settingsStore.commit({ rebuildTarget: Boolean(rebuildTarget) }),
     syncSettingsUI,
     attachPauseMenu: (menu) => {
       pauseMenu = menu;
@@ -537,34 +733,19 @@ export function initSettingsAndProfiler({
     },
   };
 
-  const bindInspectorBtn = (id, fn, closeSettings = false) => {
-    document.getElementById(id)?.addEventListener('click', () => {
-      if (closeSettings) toggleSettings(false);
-      fn();
-      blurActiveControl();
+  const dispatchOr = (cmd, fb) => (commandBus?.hasHandler?.(cmd) ? commandBus.dispatch(cmd) : fb());
+  const dbgBtns = [
+    ['btn-dbg-profiler', CMD.DEBUG_TOGGLE_PROFILER, () => toggleProfiler(), false],
+    ['btn-dbg-st4d', CMD.DEBUG_TOGGLE_ST4D, () => api.toggleSt4dDebug?.(), false],
+    ['btn-dbg-analysis', CMD.DEBUG_TOGGLE_ANALYSIS, () => api.toggleAnalysis?.(), false],
+    ['btn-dbg-shadows', CMD.DEBUG_TOGGLE_SHADOWS, () => api.toggleShadowInspector?.(), true],
+    ['btn-dbg-gi', CMD.DEBUG_TOGGLE_GI, () => api.toggleGiInspector?.(), true],
+  ];
+  for (const [id, cmd, fb, close] of dbgBtns) {
+    bindClick(id, () => {
+      if (close) toggleSettings(false);
+      dispatchOr(cmd, fb);
     });
-  };
-  const dispatchOrFallback = (cmd, fallback) => {
-    if (commandBus?.hasHandler?.(cmd)) commandBus.dispatch(cmd);
-    else fallback();
-  };
-  bindInspectorBtn('btn-dbg-profiler', () =>
-    dispatchOrFallback(CMD.DEBUG_TOGGLE_PROFILER, () => toggleProfiler())
-  );
-  bindInspectorBtn('btn-dbg-st4d', () => dispatchOrFallback(CMD.DEBUG_TOGGLE_ST4D, () => api.toggleSt4dDebug?.()));
-  bindInspectorBtn('btn-dbg-analysis', () =>
-    dispatchOrFallback(CMD.DEBUG_TOGGLE_ANALYSIS, () => api.toggleAnalysis?.())
-  );
-  bindInspectorBtn(
-    'btn-dbg-shadows',
-    () => dispatchOrFallback(CMD.DEBUG_TOGGLE_SHADOWS, () => api.toggleShadowInspector?.()),
-    true
-  );
-  bindInspectorBtn(
-    'btn-dbg-gi',
-    () => dispatchOrFallback(CMD.DEBUG_TOGGLE_GI, () => api.toggleGiInspector?.()),
-    true
-  );
-
+  }
   return api;
 }
