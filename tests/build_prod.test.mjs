@@ -326,6 +326,14 @@ describe('buildProd end-to-end', () => {
     const htaccess = fs.readFileSync(path.join(distDir, '.htaccess'), 'utf8');
     assert.ok(htaccess.includes('max-age=31536000, immutable'));
     assert.ok(htaccess.includes('AddEncoding br .br'));
+    assert.ok(
+      htaccess.includes('RewriteCond %{REQUEST_FILENAME}.br -f'),
+      'dist/.htaccess must not escape dot in REQUEST_FILENAME.br file existence check (breaks LiteSpeed/Apache)'
+    );
+    assert.ok(
+      htaccess.includes('RewriteCond %{REQUEST_FILENAME}.gz -f'),
+      'dist/.htaccess must not escape dot in REQUEST_FILENAME.gz file existence check'
+    );
     assert.equal(extractHtaccessScriptSrc(htaccess), "'self'", 'dist/.htaccess must enforce pure script-src self');
     assert.ok(htaccess.includes('env=!IS_DOCS'), 'dist/.htaccess must exclude docs/ from game CSP');
 

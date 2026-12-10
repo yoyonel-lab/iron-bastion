@@ -181,4 +181,14 @@ test('SoundEngine ORCHESTRAL sampler schedules looped/oneshot zones, retries on 
   assert.equal(getZoneAudioBuffer(sfx._soundBank, tpZone, null), null);
 
   audio.dispose();
+
+  // Regression: partial settings (e.g. Labo 3D ThreeAudioStage without volComms) must never assign NaN to AudioParam
+  const partialSfx = new SoundEngine({ preset: 'HIGH', volMaster: 0.85, volSfx: 0.9, volBgm: 0.85 });
+  partialSfx.init();
+  partialSfx.applyVolumes();
+  assert.ok(Number.isFinite(partialSfx.master.gain.value));
+  assert.ok(Number.isFinite(partialSfx.sfxGain.gain.value));
+  assert.ok(Number.isFinite(partialSfx.bgmGain.gain.value));
+  assert.ok(Number.isFinite(partialSfx.commsGain.gain.value));
+  partialSfx.dispose();
 });

@@ -251,6 +251,7 @@ onMounted(async () => {
     volMaster: 0.85,
     volSfx: 0.9,
     volBgm: 0.85,
+    volComms: 0.85,
     sfxSubPunch: 0.8,
     sfxReverbMix: 0.45,
     sfxDelayMix: 0.3,
