@@ -291,6 +291,10 @@ describe('buildProd end-to-end', () => {
       assert.ok(fs.existsSync(path.join(distDir, `${rel}.br`)), `Missing ${rel}.br`);
       assert.ok(fs.existsSync(path.join(distDir, `${rel}.gz`)), `Missing ${rel}.gz`);
     }
+    assert.ok(
+      fs.existsSync(path.join(distDir, 'assets/audio/FluidR3_GM.LICENSE.txt')),
+      'Missing FluidR3_GM MIT license notice in dist/assets/audio/'
+    );
     assert.ok(fs.existsSync(path.join(distDir, 'replays/campaign.ibr2')), 'Missing replays/campaign.ibr2');
     assert.equal(
       fs.existsSync(path.join(distDir, 'replays/campaign.ibr2.gz')),

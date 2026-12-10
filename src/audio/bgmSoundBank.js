@@ -105,7 +105,7 @@ function readZoneEntry(view, entryOffset, byteLen) {
   const dataOffset = view.getUint32(entryOffset + 24, true);
   const dataBytes = view.getUint32(entryOffset + 28, true);
 
-  if (dataOffset + dataBytes > byteLen || sampleRate < 8000 || numSamples === 0) {
+  if (dataBytes < 4 || dataOffset + dataBytes > byteLen || sampleRate < 8000 || numSamples === 0) {
     throw new Error(`Invalid IBSF zone entry (${kind})`);
   }
   return {

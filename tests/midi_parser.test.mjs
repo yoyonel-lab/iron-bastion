@@ -130,6 +130,22 @@ test('parseMidiScore rejects malformed, truncated, or unsupported MIDI buffers s
     () => parseMidiScore(new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0])),
     /header length/
   );
+  // Unsupported SMF format 2
+  assert.throws(
+    () => parseMidiScore(new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 2, 0, 0, 0, 120])),
+    /Unsupported MIDI format 2/
+  );
+  // Running status invalidated after SysEx
+  assert.throws(
+    () =>
+      parseMidiScore(
+        new Uint8Array([
+          0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 1, 0, 120, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 10, 0x00, 0x90,
+          60, 100, 0x00, 0xf0, 0x01, 0xf7, 0x10, 60, 0,
+        ])
+      ),
+    /running status without prior status/
+  );
   // SMPTE division
   assert.throws(
     () => parseMidiScore(new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 0, 0x80, 0x10])),

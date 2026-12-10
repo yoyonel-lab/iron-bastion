@@ -428,8 +428,7 @@ export class SoundEngine {
 
     this.muted = false;
     this.bgmEnabled = true;
-    this.bgmSynthMode =
-      this.settings?.bgmOrchestral === false || this.settings?.bgmSynthMode === 'SYNTH' ? 'SYNTH' : 'ORCHESTRAL';
+    this.bgmSynthMode = this.settings?.bgmOrchestral === false ? 'SYNTH' : 'ORCHESTRAL';
     this._soundBankUrl = settings?.soundBankUrl || null;
     this._soundBank = null;
     this._soundBankPromise = null;
@@ -1244,6 +1243,7 @@ export class SoundEngine {
     if (typeof isBoss === 'string') {
       switch (isBoss) {
         case 'phase1':
+        case 'level1':
           return this.phase1State;
         case 'boss1':
           return this.bossState;
@@ -3530,24 +3530,25 @@ export class SoundEngine {
 
   /** Lazily loads a single Standard MIDI score (`assets/bgm/<key>.mid`) with retry on transient failure. */
   ensureScore(key) {
-    if (key === 'boss1') return this.ensureBoss1Score();
-    if (key === 'level2' || key === 'boss2') return this.ensureLevel2Scores();
-    if (!Object.prototype.hasOwnProperty.call(this._scoreLoaded, key)) return Promise.resolve(false);
-    if (this._scoreLoaded[key]) return Promise.resolve(true);
-    if (!this._scorePromises[key]) {
-      const target = this.getScoreState(key);
-      this._scorePromises[key] = this._loadMidiScore(key)
+    const resolved = key === 'level1' ? 'phase1' : key;
+    if (resolved === 'boss1') return this.ensureBoss1Score();
+    if (resolved === 'level2' || resolved === 'boss2') return this.ensureLevel2Scores();
+    if (!Object.prototype.hasOwnProperty.call(this._scoreLoaded, resolved)) return Promise.resolve(false);
+    if (this._scoreLoaded[resolved]) return Promise.resolve(true);
+    if (!this._scorePromises[resolved]) {
+      const target = this.getScoreState(resolved);
+      this._scorePromises[resolved] = this._loadMidiScore(resolved)
         .then((score) => {
           this._hydrateScoreState(target, score);
-          this._scoreLoaded[key] = true;
+          this._scoreLoaded[resolved] = true;
           return true;
         })
         .catch(() => {
-          this._scorePromises[key] = null;
+          this._scorePromises[resolved] = null;
           return false;
         });
     }
-    return this._scorePromises[key];
+    return this._scorePromises[resolved];
   }
 
   /** Lazily loads Sector 1 Corridor BGM score (`assets/bgm/level1.mid`). */

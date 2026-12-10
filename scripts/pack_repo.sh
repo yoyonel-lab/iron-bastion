@@ -20,7 +20,7 @@ echo "Generating core repository bundle for branch '${BRANCH}' (${COMMIT})..."
 FILES_TO_PACK="$(
   git ls-files --cached --others --exclude-standard |
     filter_core_files |
-    grep -v -E '^(scripts/|docs/\.vitepress/|docs/public/|docs/design/.*\.html$|src/audio/.*BgmData\.js$)'
+    grep -v -E '^(scripts/|docs/\.vitepress/|docs/public/|docs/design/.*\.html$)'
 )"
 
 if [[ -z "${FILES_TO_PACK}" ]]; then

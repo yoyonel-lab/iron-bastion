@@ -19,7 +19,9 @@ import {
   selectSoundBankZone,
 } from '../src/audio/bgmSoundBank.js';
 
-test('parseSoundBank parses assets/audio/bgm-bank.ibsf.bin and covers all 13 Iron Bastion BGM kinds', () => {
+test('parseSoundBank parses assets/audio/bgm-bank.ibsf.bin, ships MIT license notice, and covers all 13 Iron Bastion BGM kinds', () => {
+  const licenseText = fs.readFileSync(path.resolve('assets/audio/FluidR3_GM.LICENSE.txt'), 'utf8');
+  assert.ok(licenseText.includes('MIT License') && licenseText.includes('Frank Wen'));
   const raw = fs.readFileSync(path.resolve(BGM_SOUNDBANK_URL));
   const bank = parseSoundBank(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
   assert.equal(bank.version, 1);
@@ -62,9 +64,14 @@ test('parseSoundBank rejects malformed, truncated, or unsupported IBSF buffers',
   const trunc = new Uint8Array(12);
   trunc.set([0x49, 0x42, 0x53, 0x46, 1, 0, 5, 0]);
   assert.throws(() => parseSoundBank(trunc), /Truncated/);
-  // Invalid zone bounds
-  const badZone = new Uint8Array(12 + 32);
+  // Invalid zone bounds (dataBytes < 4 even with valid sampleRate & numSamples)
+  const badZone = new Uint8Array(12 + 32 + 4);
   badZone.set([0x49, 0x42, 0x53, 0x46, 1, 0, 1, 0]);
+  const v = new DataView(badZone.buffer);
+  v.setUint32(12 + 8, 22050, true); // sampleRate
+  v.setUint32(12 + 12, 10, true); // numSamples
+  v.setUint32(12 + 24, 44, true); // dataOffset
+  v.setUint32(12 + 28, 2, true); // dataBytes < 4 -> rejected!
   assert.throws(() => parseSoundBank(badZone), /Invalid IBSF zone/);
 });
 
@@ -119,6 +126,8 @@ test('SoundEngine ORCHESTRAL sampler schedules looped/oneshot zones, retries on 
   assert.equal(attempts, 2);
   assert.equal(audio.getBgmState().soundBankLoaded, true);
   assert.equal(audio.getBgmSynthMode(), 'ORCHESTRAL');
+  assert.equal(sfx.getScoreState('level1'), sfx.phase1State);
+  assert.equal(await sfx.ensureScore('level1'), true);
 
   sfx.init();
   const tpZone = selectSoundBankZone(sfx._soundBank, 'trumpet', 72).zone;

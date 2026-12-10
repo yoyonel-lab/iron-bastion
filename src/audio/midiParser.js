@@ -136,19 +136,19 @@ function parseHeader(bytes) {
   const format = readU16(bytes, 8);
   const trackCount = readU16(bytes, 10);
   const division = readU16(bytes, 12);
-  if (format > 2) throw new Error(`Unsupported MIDI format ${format}`);
+  if (format > 1) throw new Error(`Unsupported MIDI format ${format}`);
   if ((division & 0x8000) !== 0 || division === 0) {
     throw new Error('SMPTE timecode MIDI division is not supported');
   }
   return { format, trackCount, ppq: division, offset: 8 + headerLen };
 }
 
-function closeOpenNote(openNotes, note, tick, rawEvents) {
-  const queue = openNotes.get(note);
+function closeOpenNote(openNotes, key, tick, rawEvents) {
+  const queue = openNotes.get(key);
   if (!queue || queue.length === 0) return;
   const started = queue.shift();
   const dur = Math.max(1, tick - started.tick);
-  rawEvents.push(started.tick, note, dur, started.vel);
+  rawEvents.push(started.tick, key & 0x7f, dur, started.vel);
 }
 
 function packSortedEvents(raw) {
@@ -208,17 +208,18 @@ function handleChannelEvent(status, bytes, pos, end, tick, state) {
   const d2 = dataBytes === 2 ? bytes[pos + 1] : 0;
 
   if (state.channel === null) state.channel = ch;
+  const noteKey = (ch << 7) | d1;
   if (cmd === 0x90 && d2 > 0) {
-    let q = state.openNotes.get(d1);
+    let q = state.openNotes.get(noteKey);
     if (!q) {
       q = [];
-      state.openNotes.set(d1, q);
+      state.openNotes.set(noteKey, q);
     }
     q.push({ tick, vel: d2 });
   } else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) {
-    closeOpenNote(state.openNotes, d1, tick, state.events);
+    closeOpenNote(state.openNotes, noteKey, tick, state.events);
   } else if (cmd === 0xb0 && d1 === 10) {
-    state.ccPan = Number((d2 / 63.5 - 1).toFixed(2));
+    state.ccPan = d2 === 64 ? 0 : Number((d2 / 63.5 - 1).toFixed(2));
   } else if (cmd === 0xc0) {
     state.program = d1;
   }
@@ -235,6 +236,7 @@ function dispatchMidiStatus(bytes, pos, end, tick, state, globalMeta, runningSta
   } else {
     nextPos++;
     if (status < 0xf0) nextRunning = status;
+    else if (status < 0xff) nextRunning = 0;
   }
 
   if (status === 0xff) {
