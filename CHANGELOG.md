@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.13.1] - 2026-12-10
+
+### Performance
+
+- **boot**: Boot Perf v2 — Redmi Cold TTI < 1.9s, Desktop gate PASS, lazy bundle split & LiteSpeed .br fix (#71) (`000865c`)
+
+### Bug Fixes
+
+- **htaccess**: restore static .br delivery behind o2switch-PowerBoost-v3 (#73) (`f87be68`)
 ## [0.13.0] - 2026-12-10
 
 ### Features
