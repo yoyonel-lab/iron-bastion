@@ -683,6 +683,7 @@ export function createReplayRecorder(cfg) {
     replayLastRun,
     replayCurrentOrLastRun,
     hasRecordedRun,
+    getRecordedTicks: () => (r.mode === 'record' ? store.getLength() : 0),
     getStatus,
   });
   return Object.assign(api, {

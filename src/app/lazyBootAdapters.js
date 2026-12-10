@@ -27,8 +27,9 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
         }
         while (queuedSyncs.length) real.enqueueSync?.(queuedSyncs.shift());
         if (flushPending) {
-          flushPending = false;
-          real.flushPendingSync?.();
+          const fpOpts = flushPending;
+          flushPending = null;
+          real.flushPendingSync?.(fpOpts);
         }
         return real;
       })
@@ -48,8 +49,13 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
     removePendingOutbox: (id) => get()?.removePendingOutbox?.(id) ?? false,
     enqueueSync: (args) =>
       get() ? (get().enqueueSync?.(args) ?? false) : (queuedSyncs.push(args), ensure().catch(() => {}), true),
-    flushPendingSync: () =>
-      get() ? (get().flushPendingSync?.() ?? false) : ((flushPending = true), ensure().catch(() => {}), true),
+    checkpointAsync: (args) => ensure().then((c) => c.checkpointAsync(args)),
+    flushPendingSync: (opts) =>
+      get()
+        ? (get().flushPendingSync?.(opts) ?? false)
+        : ((flushPending = { keepalive: Boolean(flushPending?.keepalive || opts?.keepalive) }),
+          ensure().catch(() => {}),
+          true),
     flushOutbox: (o) => ensure().then((c) => c.flushOutbox(o)),
     listMyReplays: (o) => ensure().then((c) => c.listMyReplays(o)),
     scheduleRunUpload: (a) => ensure().then((c) => c.scheduleRunUpload(a)),

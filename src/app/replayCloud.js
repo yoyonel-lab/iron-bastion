@@ -1,6 +1,7 @@
 import {
   IBR2_MAX_CLOUD_UPLOAD_BYTES,
   IBR2_MAX_IMPORT_BYTES,
+  KEEPALIVE_MAX_RAW_BYTES,
   MIN_INTERRUPTED_UPLOAD_TICKS,
   SIM_COMPAT_VERSION,
   base64ToBytes,
@@ -11,7 +12,7 @@ import {
   randomHex,
 } from '../core/replayFormat.js';
 
-export { MIN_INTERRUPTED_UPLOAD_TICKS, generateRunId };
+export { KEEPALIVE_MAX_RAW_BYTES, MIN_INTERRUPTED_UPLOAD_TICKS, generateRunId };
 export const PLAYER_TOKEN_STORAGE_KEY = 'ib_player_token';
 export const REPLAY_OUTBOX_STORAGE_KEY = 'ib_replay_outbox_v1';
 
@@ -215,12 +216,60 @@ export function createReplayCloudClient(cfg = {}) {
     }
   }
 
+  const bumpEntryAttempt = (id) =>
+    writeOutbox(
+      storage,
+      readOutbox(storage).map((it) => (it.runId === id ? { ...it, attempts: (it.attempts || 1) + 1 } : it))
+    );
+
+  function sendKeepalive(entry, bytes) {
+    if (!isApi() || nav?.onLine === false) return false;
+    if (!hasBytes(bytes) || bytes.byteLength > KEEPALIVE_MAX_RAW_BYTES) return false;
+    try {
+      const p = fetchFn(endpoint, {
+        method: 'POST',
+        body: buildUploadForm(entry, bytes, resolveToken()),
+        credentials: 'same-origin',
+        keepalive: true,
+      });
+      if (typeof p?.then === 'function')
+        p.then((res) => (res?.ok ? removeEntry(entry.runId) : bumpEntryAttempt(entry.runId))).catch(() =>
+          bumpEntryAttempt(entry.runId)
+        );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function checkpointAsync({ recording = null, runId = null, minTicks = 1, bypassAutoCheck = false } = {}) {
+    if (!bypassAutoCheck && !isAuto()) return { ok: false, skipped: true, reason: 'disabled' };
+    if (!recording || (recording.totalTicks ?? 0) < Math.max(1, minTicks | 0))
+      return { ok: false, skipped: true, reason: 'too_short' };
+    const id = safeId(runId, recording);
+    let bytes;
+    try {
+      bytes = await compressReplayBinary(recording).catch(() => encodeReplayBinary(recording));
+    } catch {
+      return { ok: false, error: 'encode_failed' };
+    }
+    return enqueueSync({
+      recording,
+      compressedBytes: bytes,
+      runId: id,
+      minTicks,
+      bypassAutoCheck,
+      keepalive: false,
+    });
+  }
+
   function enqueueSync({
     recording = null,
     compressedBytes = null,
     runId = null,
     minTicks = 1,
     bypassAutoCheck = false,
+    keepalive = false,
   } = {}) {
     if (!bypassAutoCheck && !isAuto()) return { ok: false, skipped: true, reason: 'disabled' };
     if (!recording && !hasBytes(compressedBytes)) return { ok: false, skipped: true, reason: 'empty' };
@@ -235,8 +284,10 @@ export function createReplayCloudClient(cfg = {}) {
     }
     if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES)
       return { ok: false, skipped: true, reason: 'raw_exceeds_limit' };
-    enqueueEntry(buildEntry(recording, id, bytes));
-    return { ok: true, queued: true, runId: id, bytes: bytes.byteLength };
+    const entry = buildEntry(recording, id, bytes);
+    const queued = enqueueEntry(entry);
+    const keepaliveSent = keepalive ? sendKeepalive(entry, bytes) : false;
+    return { ok: queued || keepaliveSent, queued, keepaliveSent, runId: id, bytes: bytes.byteLength };
   }
 
   async function uploadNow({ recording, compressedBytes = null, runId = null, bypassAutoCheck = false } = {}) {
@@ -459,9 +510,11 @@ export function createReplayCloudClient(cfg = {}) {
     isAutoUploadEnabled: isAuto,
     getSyncState: () => ({ ...lastSync, pending: readOutbox(storage).length }),
     enqueueSync,
-    flushPendingSync: () => {
+    checkpointAsync,
+    flushPendingSync: (opts = {}) => {
       let n = 0;
-      for (const [id, o] of scheduled) if (enqueueSync({ ...o, runId: id }).ok) n++;
+      const keepalive = Boolean(opts?.keepalive);
+      for (const [id, o] of scheduled) if (enqueueSync({ ...o, runId: id, keepalive }).ok) n++;
       return n;
     },
     uploadNow,

@@ -55,20 +55,28 @@ function ib_mkdir_private(string $dir, string $errMsg): string {
     return $dir;
 }
 
-/** Runs `$fn` inside an atomic SQLite `BEGIN IMMEDIATE` transaction with guaranteed rollback on error. */
+/** Runs `$fn` inside an atomic SQLite `BEGIN IMMEDIATE` transaction with bounded busy retry and guaranteed rollback on error. */
 function ib_tx(PDO $pdo, callable $fn) {
-    $open = false;
-    try {
-        $pdo->exec('BEGIN IMMEDIATE');
-        $open = true;
-        $res = $fn();
-        $pdo->exec('COMMIT');
+    for ($attempt = 1; $attempt <= 4; $attempt++) {
         $open = false;
-        return $res;
-    } catch (Throwable $e) {
-        if ($open) {
-            try { $pdo->exec('ROLLBACK'); } catch (Throwable $_) {}
+        try {
+            $pdo->exec('BEGIN IMMEDIATE');
+            $open = true;
+            $res = $fn();
+            $pdo->exec('COMMIT');
+            $open = false;
+            return $res;
+        } catch (Throwable $e) {
+            if ($open) {
+                try { $pdo->exec('ROLLBACK'); } catch (Throwable $_) {}
+            }
+            $msg = strtolower($e->getMessage());
+            if ($attempt < 4 && $e instanceof PDOException && (str_contains($msg, 'locked') || str_contains($msg, 'busy'))) {
+                usleep(25000 * $attempt);
+                continue;
+            }
+            throw $e;
         }
-        throw $e;
     }
+    throw new RuntimeException('SQLite transaction retry exhausted');
 }

@@ -73,7 +73,10 @@ function ib_open_raw_db(?string $dataDir = null): PDO {
             @chmod($dbPath, 0600);
             $pdo->exec('PRAGMA auto_vacuum = INCREMENTAL;');
         }
-        $pdo->exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+        $pdo->exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
+        if ($isNew || strtolower((string) $pdo->query('PRAGMA journal_mode')->fetchColumn()) !== 'wal') {
+            $pdo->exec('PRAGMA journal_mode = WAL;');
+        }
         foreach (['', '-wal', '-shm'] as $s) {
             if (is_file($dbPath . $s)) @chmod($dbPath . $s, 0600);
         }

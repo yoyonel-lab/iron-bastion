@@ -47,8 +47,9 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
       calls.push(['enqueueSync', args]);
       return true;
     },
-    flushPendingSync: () => {
-      calls.push('flushPendingSync');
+    checkpointAsync: async (args) => ({ checkpointed: args }),
+    flushPendingSync: (opts) => {
+      calls.push(['flushPendingSync', opts]);
       return true;
     },
     flushOutbox: async (opts) => ({ ok: true, opts }),
@@ -81,15 +82,20 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   lazy.dispose();
   assert.equal(loads, 0);
 
-  // Pre-load pagehide writes queue and trigger lazy load without dropping payload
+  // Pre-load pagehide writes queue and trigger lazy load without dropping payload (OR-merging keepalive flag)
   assert.equal(lazy.enqueueSync({ id: 1 }), true);
   assert.deepEqual(lazy.getSyncState(), { status: 'queued', pending: 1 });
-  assert.equal(lazy.flushPendingSync(), true);
+  assert.equal(lazy.flushPendingSync({ keepalive: true }), true);
+  assert.equal(lazy.flushPendingSync({ keepalive: false }), true);
 
-  // First async call loads once and flushes deferred noteBootReady + queued enqueueSync + flushPendingSync
+  // First async call loads once and flushes deferred noteBootReady + queued enqueueSync + flushPendingSync(keepalive:true)
   assert.deepEqual(await lazy.flushOutbox({ reason: 'test' }), { ok: true, opts: { reason: 'test' } });
   assert.equal(loads, 1);
-  assert.deepEqual(calls, ['noteBootReady', ['enqueueSync', { id: 1 }], 'flushPendingSync']);
+  assert.deepEqual(calls, [
+    'noteBootReady',
+    ['enqueueSync', { id: 1 }],
+    ['flushPendingSync', { keepalive: true }],
+  ]);
 
   // Second ensureLoaded is idempotent; post-load sync & async methods delegate 100%
   await lazy.ensureLoaded();
@@ -103,6 +109,7 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   assert.equal(lazy.readPendingOutboxBytes('r1'), 'bytes:r1');
   assert.equal(lazy.removePendingOutbox('r1'), true);
   assert.equal(lazy.enqueueSync({ id: 2 }), true);
+  assert.deepEqual(await lazy.checkpointAsync({ id: 3 }), { checkpointed: { id: 3 } });
   assert.equal(lazy.flushPendingSync(), true);
   assert.deepEqual(await lazy.listMyReplays({ limit: 5 }), { rows: [], opts: { limit: 5 } });
   assert.deepEqual(await lazy.scheduleRunUpload('rec'), { scheduled: 'rec' });

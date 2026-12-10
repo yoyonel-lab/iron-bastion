@@ -4,13 +4,16 @@ import assert from 'node:assert/strict';
 import {
   IBR2_MAX_CLOUD_UPLOAD_BYTES,
   LIVE_FLAG,
+  PERIODIC_CHECKPOINT_INTERVAL_TICKS,
   SIM_COMPAT_VERSION,
   checkSimVersionCompat,
   compressReplayBinary,
+  createPeriodicCheckpointTracker,
   encodeReplayBinary,
   parseCloudReplayParam,
 } from '../src/core/replayFormat.js';
 import {
+  KEEPALIVE_MAX_RAW_BYTES,
   MIN_INTERRUPTED_UPLOAD_TICKS,
   PLAYER_TOKEN_STORAGE_KEY,
   REPLAY_OUTBOX_STORAGE_KEY,
@@ -1793,4 +1796,203 @@ test('replayCloud write-ahead outbox persists before POST, survives mid-idle/mid
   assert.equal(resumePosts[0].runId, 'run_resume_finish_01');
   assert.equal(resumeCloud.listPendingOutbox().length, 0);
   resumeCloud.dispose();
+});
+
+test('replayCloud hybrid pagehide keepalive (<=56KiB, >56KiB fallback, offline, quota failure & flushPendingSync)', async () => {
+  assert.equal(MIN_INTERRUPTED_UPLOAD_TICKS, 300, 'Interrupted threshold must be 5s (300 ticks @ 60Hz)');
+  assert.equal(KEEPALIVE_MAX_RAW_BYTES, 56 * 1024, 'Keepalive raw cap must be 56 KiB (<64 KiB multipart limit)');
+
+  const storage = makeStorage();
+  const win = {
+    location: { protocol: 'https:', hostname: '2026-pydbsrt.fr' },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const kaCalls = [];
+  let online = true;
+  let kaShouldThrow = false;
+  let kaShouldOk = true;
+  let idleCb = null;
+
+  const client = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win: {
+      ...win,
+      requestIdleCallback: (fn) => {
+        idleCb = fn;
+      },
+    },
+    nav: {
+      get onLine() {
+        return online;
+      },
+    },
+    storage,
+    fetchFn: (_url, init) => {
+      if (kaShouldThrow) throw new Error('keepalive_boom');
+      kaCalls.push({
+        keepalive: Boolean(init.keepalive),
+        credentials: init.credentials,
+        runId: init.body.get('run_id'),
+      });
+      return Promise.resolve({
+        ok: kaShouldOk,
+        status: kaShouldOk ? 201 : 503,
+        json: async () => ({ ok: kaShouldOk }),
+      });
+    },
+  });
+
+  // 1. <=56 KiB + online + keepalive:true -> writes WAL AND fires fetch(keepalive:true); 201 clears WAL
+  const recSmall = makeFakeRecording({ ticks: MIN_INTERRUPTED_UPLOAD_TICKS });
+  recSmall.meta.endFsm = 'INTERRUPTED';
+  const r1 = client.enqueueSync({
+    recording: recSmall,
+    runId: 'run_ka_small_01',
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+    keepalive: true,
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.queued, true);
+  assert.equal(r1.keepaliveSent, true);
+  assert.equal(kaCalls.length, 1);
+  assert.equal(kaCalls[0].keepalive, true);
+  assert.equal(kaCalls[0].credentials, 'same-origin');
+  assert.equal(kaCalls[0].runId, 'run_ka_small_01');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(client.listPendingOutbox().length, 0, '201 keepalive response must clear WAL entry');
+
+  // 2. keepalive returns 503 -> entry stays in WAL AND attempts is incremented (1 -> 2)
+  kaShouldOk = false;
+  const r2 = client.enqueueSync({
+    recording: recSmall,
+    runId: 'run_ka_retry_02',
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+    keepalive: true,
+  });
+  assert.equal(r2.keepaliveSent, true);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(client.listPendingOutbox().length, 1, 'Failed keepalive must preserve WAL entry');
+  const rawAfterFail = JSON.parse(storage.getItem(REPLAY_OUTBOX_STORAGE_KEY));
+  assert.equal(rawAfterFail[0].attempts, 2, 'Failed keepalive must increment WAL attempts count');
+  client.removePendingOutbox('run_ka_retry_02');
+  kaShouldOk = true;
+
+  // 3. >56 KiB -> skips keepalive cleanly and falls back to WAL only
+  const bigBytes = new Uint8Array(KEEPALIVE_MAX_RAW_BYTES + 64);
+  bigBytes.fill(0x41);
+  const rBig = client.enqueueSync({ compressedBytes: bigBytes, runId: 'run_ka_big_03', keepalive: true });
+  assert.equal(rBig.ok, true);
+  assert.equal(rBig.queued, true);
+  assert.equal(rBig.keepaliveSent, false, 'Payloads >56 KiB must skip keepalive and fall back to WAL');
+  client.removePendingOutbox('run_ka_big_03');
+
+  // 4. Offline -> skips keepalive and keeps WAL
+  online = false;
+  const rOff = client.enqueueSync({
+    recording: recSmall,
+    runId: 'run_ka_off_04',
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+    keepalive: true,
+  });
+  assert.equal(rOff.queued, true);
+  assert.equal(rOff.keepaliveSent, false);
+  client.removePendingOutbox('run_ka_off_04');
+  online = true;
+
+  // 5. fetch throws synchronously -> caught cleanly, WAL still intact
+  kaShouldThrow = true;
+  const rThrow = client.enqueueSync({
+    recording: recSmall,
+    runId: 'run_ka_throw_05',
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+    keepalive: true,
+  });
+  assert.equal(rThrow.ok, true);
+  assert.equal(rThrow.queued, true);
+  assert.equal(rThrow.keepaliveSent, false);
+  client.removePendingOutbox('run_ka_throw_05');
+  kaShouldThrow = false;
+
+  // 6. flushPendingSync({ keepalive: true }) forwards keepalive for scheduled end-of-run interrupted before idle
+  const endRec = makeFakeRecording({ ticks: 400, score: 9900 });
+  endRec.meta.endFsm = 'VICTORY';
+  client.scheduleRunUpload({ recording: endRec, runId: 'run_ka_sched_06' });
+  assert.equal(typeof idleCb, 'function');
+  const kaBefore = kaCalls.length;
+  assert.equal(client.flushPendingSync({ keepalive: true }), 1);
+  assert.equal(kaCalls.length, kaBefore + 1);
+  assert.equal(kaCalls.at(-1).keepalive, true);
+  assert.equal(kaCalls.at(-1).runId, 'run_ka_sched_06');
+  client.dispose();
+
+  // 7. localStorage QuotaExceededError (Scenario F2) -> keepalive still fires from RAM bytes
+  const brokenStorage = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error('QuotaExceededError');
+    },
+    removeItem: () => {},
+  };
+  let quotaKaCount = 0;
+  const quotaClient = createReplayCloudClient({
+    settings: { replayCloud: true },
+    win,
+    nav: { onLine: true },
+    storage: brokenStorage,
+    fetchFn: async (_url, init) => {
+      if (init.keepalive) quotaKaCount++;
+      return { ok: true, status: 201, json: async () => ({ ok: true }) };
+    },
+  });
+  const rQuota = quotaClient.enqueueSync({
+    recording: recSmall,
+    runId: 'run_ka_quota_07',
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+    keepalive: true,
+  });
+  assert.equal(rQuota.queued, false);
+  assert.equal(rQuota.keepaliveSent, true);
+  assert.equal(rQuota.ok, true);
+  assert.equal(quotaKaCount, 1);
+  quotaClient.dispose();
+
+  // 8. Periodic 20s checkpoint tracker (triggers at 1200, 2400; resets on new run & explicit reset)
+  assert.equal(PERIODIC_CHECKPOINT_INTERVAL_TICKS, 1200);
+  const cp = createPeriodicCheckpointTracker(PERIODIC_CHECKPOINT_INTERVAL_TICKS);
+  assert.equal(cp.shouldCheckpoint(0), false);
+  assert.equal(cp.shouldCheckpoint(1199), false);
+  assert.equal(cp.shouldCheckpoint(1200), true);
+  assert.equal(cp.shouldCheckpoint(1201), false);
+  assert.equal(cp.shouldCheckpoint(2400), true);
+  // New run resets tick count below lastCpTicks
+  assert.equal(cp.shouldCheckpoint(10), false);
+  assert.equal(cp.shouldCheckpoint(1200), true);
+  cp.reset();
+  assert.equal(cp.shouldCheckpoint(1200), true);
+
+  // 9. checkpointAsync compresses periodic WAL via gzip (covers >18min runs under 512 KiB limit)
+  const longRec = makeFakeRecording({ ticks: 3600 });
+  longRec.meta.endFsm = 'INTERRUPTED';
+  const cpAsyncRes = await client.checkpointAsync({
+    recording: longRec,
+    runId: 'run_cp_gzip_09',
+    minTicks: MIN_INTERRUPTED_UPLOAD_TICKS,
+  });
+  assert.equal(cpAsyncRes.ok, true);
+  assert.equal(cpAsyncRes.queued, true);
+  assert.equal(cpAsyncRes.keepaliveSent, false);
+  const cpBytes = client.readPendingOutboxBytes('run_cp_gzip_09');
+  assert.ok(
+    cpBytes && cpBytes[0] === 0x1f && cpBytes[1] === 0x8b,
+    'checkpointAsync must store gzipped IBR2 in WAL'
+  );
+  assert.ok(cpBytes.byteLength < 3600 * 8, 'gzipped WAL checkpoint must be much smaller than raw');
+  assert.equal(
+    (await client.checkpointAsync({ recording: makeFakeRecording({ ticks: 10 }), minTicks: 300 })).reason,
+    'too_short'
+  );
+  client.removePendingOutbox('run_cp_gzip_09');
 });
