@@ -170,7 +170,7 @@ def verify_live_http(expected_sha, main_js_path="src/main.js", main_css_path="st
 def deploy_run(run_info):
     run_id = str(run_info["id"])
     sha = run_info["head_sha"]
-    now = datetime.datetime.now(datetime.UTC)
+    now = datetime.datetime.now(datetime.timezone.utc)
     release_id = now.strftime("%Y%m%dT%H%M%SZ")
     deployed_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     remote_release = f"{REMOTE_RELEASES_DIR}/{release_id}"

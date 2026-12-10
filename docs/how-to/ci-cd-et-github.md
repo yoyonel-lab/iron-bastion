@@ -44,7 +44,7 @@ Le workflow `.github/workflows/ci.yml` étant 100 % cloud (`19` jobs) et le dép
 
 ## 4. Installation & exploitation du poller CD zéro-RAM (`scripts/rpi4_deploy_poller.py`)
 
-Plutôt qu'un runner GitHub Actions .NET résident (`~650 Mo` disque / `178–448 MiB` RAM / `3m05s` par deploy), le poller versionné `scripts/rpi4_deploy_poller.py` tourne en _oneshot_ `systemd --user` toutes les `60 s` (**`0 Mo` RAM entre ticks**, **`1.0 s`** en veille, **`~14 s` / `7.4 s` CPU** en déploiement warm) :
+Plutôt qu'un runner GitHub Actions .NET résident (`~650 Mo` disque / `178–448 MiB` RAM / `3m05s` par deploy), le poller versionné `scripts/rpi4_deploy_poller.py` (contrat CI `ruff.toml` verrouillé sur `target-version = "py39"` pour rester compatible avec le Python `3.9` système Debian du RPi4) tourne en _oneshot_ `systemd --user` toutes les `60 s` (**`0 Mo` RAM entre ticks**, **`1.0 s`** en veille, **`~14 s` / `7.4 s` CPU** en déploiement warm). Pour mettre à jour le poller depuis le poste dev sans risque de régression syntaxique, utiliser **`task rpi4:sync-poller`** (exécute `python3 -m py_compile` sur le RPi4 avant remplacement atomique) :
 
 ```sh
 # 1. Copier le script versionné sur le Raspberry Pi 4 :
