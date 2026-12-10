@@ -43,13 +43,13 @@ RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history)\.bin$ - [L,E=no-gz
 # Pre-compressed Brotli (.br) static assets (0 CPU overhead on LiteSpeed/Apache)
 RewriteCond %{HTTP:Accept-Encoding} br
 RewriteCond %{REQUEST_FILENAME} !-d
-RewriteCond %{REQUEST_FILENAME}\.br -f
+RewriteCond %{REQUEST_FILENAME}.br -f
 RewriteRule ^(.+\.(?:js|mjs|css|html|json|bin|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
 
 # Fallback: pre-compressed Gzip (.gz) static assets
 RewriteCond %{HTTP:Accept-Encoding} gzip
 RewriteCond %{REQUEST_FILENAME} !-d
-RewriteCond %{REQUEST_FILENAME}\.gz -f
+RewriteCond %{REQUEST_FILENAME}.gz -f
 RewriteRule ^(.+\.(?:js|mjs|css|html|json|bin|svg|mid))$ $1.gz [L,E=no-gzip:1,E=no-brotli:1]
 
 # Extensionless HTML routes (e.g. /bgm -> /bgm.html)

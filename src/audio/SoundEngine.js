@@ -1332,16 +1332,20 @@ export class SoundEngine {
     } else if (!this.muted && this.ctx.state === 'suspended' && this.ctx.resume) {
       this.ctx.resume().catch(() => {});
     }
-    this.master.gain.value = this.muted ? 0.0 : this.settings.volMaster * 0.62;
-    this.sfxGain.gain.value = this.settings.volSfx;
+    const volMaster = Number.isFinite(this.settings.volMaster) ? this.settings.volMaster : 0.85;
+    const volSfx = Number.isFinite(this.settings.volSfx) ? this.settings.volSfx : 0.9;
+    const volBgm = Number.isFinite(this.settings.volBgm) ? this.settings.volBgm : 0.85;
+    const volComms = Number.isFinite(this.settings.volComms) ? this.settings.volComms : 0.85;
+    this.master.gain.value = this.muted ? 0.0 : volMaster * 0.62;
+    this.sfxGain.gain.value = volSfx;
     const subScale = this.settings.sfxSubGain ?? 0.95;
-    if (this.subGain) this.subGain.gain.value = this.settings.volSfx * subScale;
+    if (this.subGain) this.subGain.gain.value = volSfx * subScale;
     const revMix = this.settings.sfxReverbMix ?? 0.22;
     if (this.reverbSend) this.reverbSend.gain.value = revMix;
     this._syncConvolver(revMix);
     if (this.delaySend) this.delaySend.gain.value = this.settings.sfxDelayMix ?? 0.14;
-    this.bgmGain.gain.value = this.bgmEnabled ? this.settings.volBgm * 0.85 : 0.0;
-    this.commsGain.gain.value = this.settings.volComms * 1.15;
+    this.bgmGain.gain.value = this.bgmEnabled ? volBgm * 0.85 : 0.0;
+    this.commsGain.gain.value = volComms * 1.15;
   }
 
   _pruneList(list, now) {
