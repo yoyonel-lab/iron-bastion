@@ -278,6 +278,10 @@ export function createWorldArenas(dynamicGroup, textures, { deferSectors = false
       ensureDebrisGeos();
       return target[prop];
     },
+    has(target, prop) {
+      ensureDebrisGeos();
+      return prop in target;
+    },
     ownKeys(target) {
       ensureDebrisGeos();
       return Reflect.ownKeys(target);

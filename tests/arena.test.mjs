@@ -108,6 +108,7 @@ test('ArenaPool lazy hydration and createWorldArenas deferSectors hydrate S2/S3 
   assert.equal(deferred.allEnemySlots.length, 78);
   assert.equal(deferred.hydrateSectorPools(3), false);
   assert.equal(deferred.debrisPool.hydrated, false);
+  assert.equal('wing_tip_r' in deferred.debrisGeos, true);
   assert.ok(deferred.debrisGeos.wing_tip_r);
   assert.ok(Object.keys(deferred.debrisGeos).length > 0);
   assert.equal(deferred.hydrateDebrisPool(), true);

@@ -10,6 +10,8 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
   let real = null;
   let pending = null;
   let bootReadyPending = false;
+  let flushPending = false;
+  const queuedSyncs = [];
 
   const ensure = () => {
     if (real) return Promise.resolve(real);
@@ -21,6 +23,11 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
           if (bootReadyPending) {
             bootReadyPending = false;
             real.noteBootReady?.();
+          }
+          while (queuedSyncs.length) real.enqueueSync?.(queuedSyncs.shift());
+          if (flushPending) {
+            flushPending = false;
+            real.flushPendingSync?.();
           }
           return real;
         });
@@ -37,12 +44,26 @@ export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('
     getPlayerToken: () => real?.getPlayerToken?.() ?? '',
     isAutoUploadEnabled: () => real?.isAutoUploadEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false,
     isEnabled: () => real?.isAutoUploadEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false,
-    getSyncState: () => real?.getSyncState?.() ?? { status: 'idle', pending: 0 },
+    getSyncState: () =>
+      real?.getSyncState?.() ?? {
+        status: queuedSyncs.length > 0 ? 'queued' : 'idle',
+        pending: queuedSyncs.length,
+      },
     listPendingOutbox: () => real?.listPendingOutbox?.() ?? [],
     readPendingOutboxBytes: (runId) => real?.readPendingOutboxBytes?.(runId) ?? null,
     removePendingOutbox: (runId) => real?.removePendingOutbox?.(runId) ?? false,
-    enqueueSync: (args) => real?.enqueueSync?.(args) ?? false,
-    flushPendingSync: () => real?.flushPendingSync?.() ?? false,
+    enqueueSync: (args) => {
+      if (real) return real.enqueueSync?.(args) ?? false;
+      queuedSyncs.push(args);
+      ensure().catch(() => {});
+      return true;
+    },
+    flushPendingSync: () => {
+      if (real) return real.flushPendingSync?.() ?? false;
+      flushPending = true;
+      ensure().catch(() => {});
+      return true;
+    },
     flushOutbox: (opts) => ensure().then((c) => c.flushOutbox(opts)),
     listMyReplays: (opts) => ensure().then((c) => c.listMyReplays(opts)),
     scheduleRunUpload: (args) => ensure().then((c) => c.scheduleRunUpload(args)),

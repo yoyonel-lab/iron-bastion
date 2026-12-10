@@ -69,7 +69,7 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
     }
   );
 
-  // Pre-load defaults (zero module load triggered)
+  // Pre-load defaults (zero module load triggered for read-only methods)
   assert.equal(lazy.getPlayerToken(), '');
   assert.equal(lazy.isAutoUploadEnabled(), true);
   assert.equal(lazy.isEnabled(), true);
@@ -77,16 +77,19 @@ test('createLazyReplayCloud defers module load, replays noteBootReady, and deleg
   assert.deepEqual(lazy.listPendingOutbox(), []);
   assert.equal(lazy.readPendingOutboxBytes('r1'), null);
   assert.equal(lazy.removePendingOutbox('r1'), false);
-  assert.equal(lazy.enqueueSync({ id: 1 }), false);
-  assert.equal(lazy.flushPendingSync(), false);
   lazy.noteBootReady();
   lazy.dispose();
   assert.equal(loads, 0);
 
-  // First async call loads once and flushes deferred noteBootReady
+  // Pre-load pagehide writes queue and trigger lazy load without dropping payload
+  assert.equal(lazy.enqueueSync({ id: 1 }), true);
+  assert.deepEqual(lazy.getSyncState(), { status: 'queued', pending: 1 });
+  assert.equal(lazy.flushPendingSync(), true);
+
+  // First async call loads once and flushes deferred noteBootReady + queued enqueueSync + flushPendingSync
   assert.deepEqual(await lazy.flushOutbox({ reason: 'test' }), { ok: true, opts: { reason: 'test' } });
   assert.equal(loads, 1);
-  assert.deepEqual(calls, ['noteBootReady']);
+  assert.deepEqual(calls, ['noteBootReady', ['enqueueSync', { id: 1 }], 'flushPendingSync']);
 
   // Second ensureLoaded is idempotent; post-load sync & async methods delegate 100%
   await lazy.ensureLoaded();
