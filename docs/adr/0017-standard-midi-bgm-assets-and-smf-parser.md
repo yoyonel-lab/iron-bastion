@@ -34,7 +34,7 @@ Les 6 partitions BGM d'Iron Bastion (`phase1`, `boss1`, `level2`, `boss2`, `leve
    - Appariement NoteOn/NoteOff en **file FIFO par pitch** (gère sans corruption les `16` chevauchements de même note de `boss3`).
 2. **Déterminisme `IBR2` tick 0 & chargeur universel (`src/audio/bgmRegistry.js`)** :
    - Table statique `BGM_TIMING_META` (`6` entrées `{ ppq, bpm, totalTicks }`) garantissant un `loopDurSec` exact dès le tick 0 même avant la fin du `fetch` asynchrone.
-   - Navigateur : `fetch('assets/bgm/<key>.mid')` avec préchargement précoce `window.__PHASE1_MIDI_PROMISE__` dans `src/app/bootPrefetch.js`.
+   - Navigateur : `fetch('assets/bgm/<key>.mid')` — seul `level1.mid` (`4,4 Ko` Brotli) est préchargé au boot via `window.__PHASE1_MIDI_PROMISE__` (`src/app/bootPrefetch.js`) ; les `5` autres `.mid` (`5,8 Ko` Brotli) et la banque `bgm-bank.ibsf.bin` (`231,3 Ko` Brotli) restent strictement lazy (`0 Ko` au boot Frame 1).
    - Node `>= 24` (tests, ST4D, `build_reference_ibr2`) : lecture via `process.getBuiltinModule('node:fs')` (zéro import statique `node:fs` dans le bundle Rolldown).
 - **Banque Orchestrale `IBSF v1` (`assets/audio/bgm-bank.ibsf.bin`, licence MIT `assets/audio/FluidR3_GM.LICENSE.txt`)** & Sampler WebAudio (`src/audio/bgmSoundBank.js`) :
    - **28 zones curatées** extraites de `FluidR3_GM.sf2` (Frank Wen, licence **MIT** distribuée dans `assets/audio/FluidR3_GM.LICENSE.txt`) couvrant les `13` timbres Iron Bastion (`trumpet`, `strings`/`lead_strings`, `bass`, `timpani`, `marimba`, `pan_flute`, `dkc_pad`, `snare`, `snare_ghost`, `bongo_hi`, `bongo_lo`, `shaker`).
@@ -46,7 +46,7 @@ Les 6 partitions BGM d'Iron Bastion (`phase1`, `boss1`, `level2`, `boss2`, `leve
 4. **Packaging & Prod o2switch** :
    - `scripts/lib/build_prod_helpers.mjs` (`isCompressiblePath`) génère `.mid.br`/`.gz` et `.bin.br`/`.gz` (Brotli q11 / Gzip 9).
    - `.htaccess` déclare `AddType audio/midi .mid`, négociation statique `.br`/`.gz`, `ForceType audio/midi`, `DEFLATE` et `Cache-Control`.
-   - Verrous CI : `task bgm:midi:verify` + `tests/midi_parser.test.mjs` + `tests/bgm_soundbank.test.mjs` + `task boot:budget` (`SoundEngine ≤ 115 Ko`, `totalBr ≤ 1050 Ko` incluant la banque orchestrale lazy).
+   - Verrous CI : `task bgm:midi:verify` + `tests/midi_parser.test.mjs` + `tests/bgm_soundbank.test.mjs` + `task boot:budget` (`SoundEngine ≤ 115 Ko`, `bgm-bank.ibsf.bin.br ≤ 250 Ko`, `bgm/*.mid.br ≤ 18 Ko`, `totalBr ≤ 1050 Ko`).
 
 ---
 
@@ -58,7 +58,7 @@ Les 6 partitions BGM d'Iron Bastion (`phase1`, `boss1`, `level2`, `boss2`, `leve
 | **Taille brute totale BGM** | `↓` | `409,7 Ko` | **`123,6 Ko`** | **`-69,8 %`** | **Progression (+)** |
 | **Taille Gzip lvl 9 totale BGM** | `↓` | `56,4 Ko` | **`14,3 Ko`** | **`-74,7 %`** | **Progression (+)** |
 | **Taille Brotli q11 totale BGM** | `↓` | `32,3 Ko` | **`10,2 Ko`** | **`-68,5 %`** | **Progression (+)** |
-| **Chunk prod `dist/assets/SoundEngine-*.js`** | `↓` | `149,0 Ko` | **`100,7 Ko`** | **`-32,4 %`** | **Progression (+)** |
+| **Chunk prod `dist/assets/SoundEngine-*.js`** | `↓` | `149,0 Ko` | **`108,5 Ko`** _(incl. IBSF)_ | **`-27,2 %`** | **Progression (+)** |
 | **Temps parse + load (6 scores, Node)** | `↓` | `12,15 ms` | **`5,94 ms`** | **`-51,1 %`** | **Progression (+)** |
 | **Mémoire V8 retenue post-GC (heap + ext)** | `↓` | `2 262,0 Ko` | **`319,7 Ko`** (`85,7` + `234,0`) | **`-85,9 %`** | **Progression (+)** |
 | **Parité notes & checkpoints `IBR2` (15 288 ticks)** | `↑` | Référence | **`14 975 / 14 975` (`0` diff CP S2/S3)** | `=` | **Neutre (=)** |
@@ -86,7 +86,14 @@ Les samples acoustiques `FluidR3_GM` ayant un facteur de crête nettement supér
 | :--- | :--- | :--- |
 | **Qualité sonore** | Vrais timbres studio `FluidR3_GM` MIT (cuivres, cordes, basse, timbales, marimba, flûte, percussions), `-99,8 %` vs `141,5 Mo` SF2 | **IMA-ADPCM 4-bit mono** (~40 dB SNR, léger grain de quantification sur note très faible solo au casque), `28` zones au lieu de `200+` (transposition `±3–5` demi-tons), une seule couche de vélocité |
 | **Compatibilité & Boucles** | **Boucles exactes à 1 échantillon près** sur Chrome, Firefox/Gecko, Safari, Brave Android & Node (`0` clic, `0` pre-skip Opus/AAC), `0` lib externe | Décodeur maison `35 LOC` (`src/audio/bgmSoundBank.js`) ; fidélité légèrement inférieure à un pré-rendu `.opus` stéréo (~`4–5 Mo`) |
-| **Réseau & Dépôt** | **`0 Ko` sur le boot Frame 1 / TTI** (banque chargée lazy à `init()`), chunk `SoundEngine` `-27,3 %` (`149 → 108,3 Ko`), `-14 296 LOC` dans `src/` | **`+231,3 Ko` Brotli** (`dist/` total `724,6 → 958,1 Ko`) + binaire `354,7 Ko` versionné dans Git ; sur 3G lente, les ~100 premières ms démarrent en `SYNTH` avant bascule transparente |
-| **RAM & GC** | **`-1,94 Mo` de heap V8** libérés par les `.mid` en `Int32Array` plat (`0` pression GC JS) | **`~1,2–2,9 Mo` de RAM native WebAudio** (`AudioBuffer` Float32 décodés paresseusement zone par zone). Bilan RAM global ≈ neutre |
-| **CPU Audio (Mobile)** | **`2` nœuds WebAudio / note** (`BufferSource + Gain`) au lieu de `4–6` nœuds oscillateurs/filtres → **`-50` à `-67 %` nœuds DSP** | `~0,1–0,3 ms` one-shot de décodage ADPCM au premier déclenchement de chaque zone |
+| **Réseau & Dépôt** | **Banque `IBSF` strictement lazy (`0 Ko` sur Frame 1 / TTI)** et seul `level1.mid` (`4,4 Ko` `.br`) préchargé au boot ; chunk `SoundEngine` `-27,3 %` (`149 → 108,3 Ko`), `-14 296 LOC` dans `src/` | **`+231,3 Ko` Brotli** (`dist/` total `724,6 → 958,1 Ko`) + binaire `354,7 Ko` versionné dans Git ; sur 3G lente, les ~100 premières ms démarrent en `SYNTH` avant bascule transparente |
+| **RAM & GC** | **`-1,94 Mo` de heap V8** libérés par les `.mid` en `Int32Array` plat (`0` pression GC JS) ; cache `AudioBuffer` clé par `AudioContext` conservé entre switches/restarts (`resetBgm()`) | **`~1,2–2,9 Mo` de RAM native WebAudio** (`AudioBuffer` Float32 décodés paresseusement zone par zone). Bilan RAM global ≈ neutre |
+| **CPU Audio (Mobile)** | **`2` nœuds WebAudio / note** (`BufferSource + Gain`) au lieu de `4–6` nœuds oscillateurs/filtres → **`-50` à `-67 %` nœuds DSP** (`-35,8 %` `webaudioTotalMs/s` mesuré sur Redmi Brave 120 Hz) | `~0,1–0,3 ms` one-shot de décodage ADPCM au premier déclenchement de chaque zone |
 | **Features & DX** | **100 % conservé** : replay `0.5×`/`2×` sans pitch-shift, seek instantané, mixeur `bgm.html`, édition DAW (Qtractor/MuseScore) sur `level1..3.mid` / `boss1..3.mid`, bascule à chaud `ORCHESTRAL ↔ SYNTH` (`F3` & `bgm.html`) | Coexistence des 2 chemins dans `SoundEngine.js` (`+~115 LOC`), maintenance d'un format maison versionné (`IBSF v1`), dépendance offline `FluidR3_GM.sf2` (MIT) uniquement pour `task bgm:soundbank:pack` |
+
+### Conséquences négatives acceptées (Limites documentées)
+
+- **Qualité IMA-ADPCM 4-bit mono** : SNR ~40 dB (léger grain de quantification audible uniquement sur note très faible isolée au casque) et `1` seule couche de vélocité sur `28` zones (`±3–5` demi-tons).
+- **Convention GM Canal 10 (`ch = 9`) pour les percussions** : chaque piste percussive possède son propre chunk `MTrk` nommé dans le SMF Type 1 (pistes distinctes dans Qtractor/MuseScore), mais toutes ciblent le canal MIDI `10` (note GM par instrument : `38` snare, `37` rim/ghost, `60/61` bongos, `70` shaker) selon la spec General MIDI ; un export DAW en SMF Type 0 les fusionnerait sur ce canal.
+- **Clé interne `'phase1'` vs fichier `level1.mid`** : conservée intentionnellement (avec alias `'level1'`) pour garantir la compatibilité binaire `100 %` des replays `IBR2` historiques.
+- **Re-baking offline** : régénérer `assets/audio/bgm-bank.ibsf.bin` via `task bgm:soundbank:pack` requiert `FluidR3_GM.sf2` (paquet Debian/Ubuntu `fluid-soundfont-gm`, licence MIT) sur la machine de développement (non requis en CI ni au runtime).
