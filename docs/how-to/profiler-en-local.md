@@ -28,18 +28,29 @@ CPU_RATE=4 SAMPLE_MS=2200 SWIFTSHADER=1 task perf:mobile
 >
 > En jeu (`F2`), le Profiler affiche le **`1% Low` honnête** (moyenne exacte des `ceil(n × 0.01)` pires frames), le pic **`max Xms`** sur la ligne CPU, et le suffixe **`(DRS/<allocW>)`** sur la résolution interne dès que le DRS sub-viewport abaisse l'échelle sans réallouer de RenderTarget.
 
-## 2. Profiler le démarrage & les premières frames (`task perf:boot` / `task perf:boot:adb`)
+## 2. Profiler le démarrage & les premières frames (`task perf:boot` / `task perf:boot:dist` / `task perf:boot:adb`)
 
-Mesure en cold no-cache ou warm-cache le temps jusqu'au splash (`FP/FCP`), le waterfall ES modules (`three.js` / `bgmData` / modules debug), les jalons `window.__BOOT_METRICS__`, la 1ère frame WebGL2 (`f=0`), les spikes Wave 2 sur les ~75 premières frames, le clic `#btn-play` (avec profil CPU V8 dédié), la RAM et la VRAM GPU (`auditVram()`) :
+Mesure en cold no-cache ou warm-cache le `TTFB`, le temps jusqu'au splash (`FP/FCP`), le waterfall réseau (`wire` / `raw`, `vendor-three`, `bgm`, `0` module debug en prod), les jalons `window.__BOOT_METRICS__`, la 1ère frame WebGL2 (`f=0`), les spikes Wave 2 sur les ~75 premières frames, le clic `#btn-play` (avec profil CPU V8 dédié), la RAM et la VRAM GPU (`auditVram()`) :
 
 ```sh
-# Desktop Vulkan (cold no-cache puis warm)
+# Desktop Vulkan Dev ESM (cold no-cache puis warm)
 task perf:boot
 task perf:boot -- --warm
 
-# Desktop Vulkan + Redmi Note 13 Pro+ 5G via ADB (Chrome par défaut, ou --browser com.brave.browser)
-task perf:boot:adb
-task perf:boot:adb -- --warm
+# Bundle production dist/ (Rolldown) + verrou budgets CI (TTI <= 1200 ms cold, 0 spike >= 50 ms warm)
+task perf:boot:dist -- --check-budgets
+task perf:boot:dist -- --warm --check-budgets
+
+# Desktop Vulkan + Redmi Note 13 Pro+ 5G via ADB (com.brave.browser 120 Hz par défaut, haptique coupée, idempotent)
+task perf:boot:adb -- --dist --check-budgets
+task perf:boot:adb -- --dist --warm --check-budgets
+
+# Production live o2switch sur Redmi Brave 120 Hz (--adb-only par défaut car WAF TigerProtect bloque Chrome headless Desktop)
+task perf:boot:prod:adb
+task perf:boot:prod:adb -- --warm
+
+# Parité .htaccess pré-compressé .br/.gz (taille exacte + MIME) en Docker Apache PHP 8.3
+task test:e2e:telemetry:prod
 ```
 
 ## 3. Replays 100 % humains, validation mobile & capture vidéo

@@ -26,7 +26,7 @@ Introduire un module fondationnel pur [src/core/gpuProfile.js](../../src/core/gp
 
 - **4 profils runtime** (`GPU_PROFILE`) :
   - `TBDR_MOBILE` (Mali, Adreno, PowerVR, iOS Apple GPU, Brave Android masqué) : `bloomPolicy: 'kawase-non-ultra'`, `maxAnisotropy: 1`, `pmremSize: 64`, `preferredHighAa: FXAA + Specular AA`.
-  - `IGPU_DESKTOP` (Intel Iris Xe/UHD, Radeon iGPU, Apple M base) : `bloomPolicy: 'unreal'`, `maxAnisotropy: 8`, `pmremSize: 256`, `preferredHighAa: FXAA + Specular AA` (avec `MSAA 2×` natif disponible à la demande).
+  - `IGPU_DESKTOP` (Intel Iris Xe/UHD, Radeon iGPU, Apple M base) : `bloomPolicy: 'kawase-non-ultra'` (`kawase` 4 RTs sur `HIGH`, `unreal` réservé à `ULTRA` — aligné Boot Perf v2 pour réduire les shaders `f0` et la bande passante iGPU), `maxAnisotropy: 8`, `pmremSize: 64` (unifié avec `shipReflections` `64 px` pour éliminer 3 variantes shader PBR dupliquées sur `f0`), `preferredHighAa: FXAA + Specular AA` (avec `MSAA 2×` natif disponible à la demande).
   - `DGPU_DESKTOP` (NVIDIA GeForce/RTX/GTX, AMD RX, Intel Arc discret, Apple M Pro/Max/Ultra) : `bloomPolicy: 'unreal'`, `maxAnisotropy: 16`, `pmremSize: 256`, `preferredHighAa: MSAA 4× + Specular AA`.
   - `SOFTWARE` (SwiftShader, llvmpipe) : `bloomPolicy: 'fast'`, `maxAnisotropy: 1`, `pmremSize: 64`.
 - **Snapping MSAA natif (`resolveSupportedMsaaSamples`)** : aligne tout `samples` demandé sur `getInternalformatParameter(RENDERBUFFER, RGBA16F, SAMPLES)` (`2×` → `4×` sur Mali `[4]`, `2×` conservé sur Iris Xe `[16,8,4,2]`, `0` erreur GL).
@@ -90,3 +90,13 @@ L'audit des moteurs (`2026-12-04`) a confirmé deux leviers structurels à risqu
 | **`s3_ultra`** (`R4`) | `FPS` / `1% Low` / `p95` | `↑` / `↑` / `↓` | `13.7` / `2.9` / `299.3 ms` | **`30.4` / `8.0` / `66.5 ms`** | `+122 % FPS` / `-77.8 % p95` | **Progression (+)** |
 | **`s3_ultra`** (`R4`) | `VRAM F2` (`1978×888`) | `↓` | `> 100 Mo` *(MSAA×4)* | **`53.7 Mo`** (`RT: 43.3`) | `~-50 %` | **Progression (+)** |
 | **`s3_high`** (`R2`) | `reflDc` / `reflMs` | `↓` / `↓` | `14.0` / `0.80 ms` | **`7.0` / `0.42 ms`** | `-50.0 %` / `-47.5 %` | **Progression (+)** |
+
+---
+
+## 7. Alignement Boot Perf v2 sur `IGPU_DESKTOP` (`2026-12-10`)
+
+Pour abaisser la compilation synchrone `f0` sur iGPU Desktop sans `KHR_parallel_shader_compile` (Intel Iris Xe Mesa Vulkan) tout en conservant `unreal` en `ULTRA` et sur `DGPU_DESKTOP` :
+
+- **`bloomPolicy: 'kawase-non-ultra'`** sur `IGPU_DESKTOP` (`HIGH` passe de `unreal` 5 mips à `kawase` 4 RTs : `-5` shaders `f0`, `11` RTs au lieu de `16`, `VRAM HIGH = 52.79 MB`).
+- **`pmremSize: 64`** sur `IGPU_DESKTOP` : unifie `ENVMAP_CUBEUV_CUBE_SIZE = 64` avec `shipReflections` `64 px`, supprimant `3` variantes shader PBR dupliquées sur `f0` et accélérant le bake PMREM de démarrage.
+- **Vérification empirique (`task perf:boot:adb -- --dist --check-budgets`, `task audit:gpu`)** : Desktop `dist` Cold `f0` `43p → 36p` (`337.8 ms`), `TTI` `1 289 → 1 154.5 ms` (`PASS <= 1200`), `83 / 95` programmes post-6-stages (`0` doublon, `0` waste).

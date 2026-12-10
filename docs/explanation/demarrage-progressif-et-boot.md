@@ -106,3 +106,27 @@ Après les ajouts visuels `v0.7 → v0.10` (IBGI v2, Pyrotechnie PBR volumétriq
 | **Dev ESM `TTI` (Cold / Warm)** | `↓` | `2 259.7 / 1 948.5 ms` | **`1 988.3 / 1 759.8 ms`** | **`-12.0 %` / `-9.7 %`** | Progression (+) |
 | **Spikes Pre-Play ≥ 50 ms no-CDP (Warm)** | `↓` | `0` | **`0`** (`max 26.2 ms`) | `=` | Neutre (=) |
 | **GPU VRAM (`auditVram`, incl. nuages 2.5D)** | `↓` | `48.93 MB` | **`48.93 MB`** | `0.00 MB` | Neutre (=) |
+
+### Étape `B8` — Boot Perf v2 (`.htaccess` LiteSpeed, Shaders `f0`, Hydratation S2/S3 & Split Bundle)
+
+Après l'audit boot complet post-`v0.12.0` (Desktop Vulkan + Redmi Note 13 Pro+ 5G `com.brave.browser` 120 Hz + prod o2switch), cinq chantiers ciblés ont résolu le dépassement `TTI` Desktop Cold (`1 289 ms > 1 200 ms`), le coût `f0` mobile et la régression réseau `.htaccess` sur LiteSpeed :
+
+| Chantier | Action appliquée (`Boot Perf v2`) | Gain / Verrou CI |
+| :--- | :--- | :--- |
+| **`P0` · `.htaccess` LiteSpeed** | Retrait des antislashs dans `RewriteCond %{REQUEST_FILENAME}.br -f` et `.gz -f` + `Header merge Vary "Accept-Encoding"` (LiteSpeed `o2switch-PowerBoost-v3` cherchait littéralement `\.br`, perdant ~`560 KB` wire/cold boot). | Test régression `tests/build_prod.test.mjs` + parité taille exacte `.br`/`.gz` sur `4` assets dans `task test:e2e:telemetry:prod` *(empirique Docker Apache ; effet o2switch live après déploiement)* |
+| **`P0` · Shaders `f0` & Passes Différées** | `IGPU_DESKTOP` passé sur `bloomPolicy: 'kawase-non-ultra'` + `pmremSize: 64` (`-7` shaders `f0` PC, alignement CubeUV `64 px` avec `shipReflections`) ; décalage hors-TTI sur boot normal (`staticShadows` sur `f1` partout, `waterReflections` `f2` + `shipReflections` `f3` sur mobile ; modes déterministes/capture 100 % synchrones via `forceSync`) ; `inst.visible = inst.count > 0` sur les `5` batches `pyroVfx` et `5` `boltVariants`. | `f0` PC `43p → 36p` (`337.8 ms`), Redmi `32p → 28p` (`341.3 ms` Warm / `628.8 ms` Cold), `bake=0 ms` |
+| **`P1` · CPU `gfx` & `world`** | Horizon Strip 0 + Vista Ring 0 seuls au boot (`Strips/Rings 1–2` hydratés par micro-tranche Wave 2), `cloudNoise` `128²` `MOBILE` / `256²` `cloudMode >= 2`, ORMH Arwing/Venom alignés sur `sz` (`128²` `MOBILE`), textures S3 (`foliage`/`bark`/`boaScale`) 1/tranche, split géométries ennemis S1 vs S2 (zéro bake AO S2 au boot), `debrisPool`/`debrisGeos` lazy (`Proxy`), pools/décors S2/S3 différés en micro-tranches `spawn`/`register` avec garde synchrone. | `world` PC `-30.9 %` (`161 → 111.3 ms`), `world` Redmi `-39.0 %` (`303 → 184.8 ms`), `0` spike Warm PC `>= 50 ms` (`max 35.8 ms`) |
+| **`P1` · Bundle & Waterfall** | `<link rel="modulepreload">` sur `assets/main-*.js` en tête de `dist/index.html`, import dynamique lazy de `SoundEngine.js` dans `src/audio/AudioEngine.js` + split lazy de `7` contrôleurs hors-boot (`src/app/lazyBootAdapters.js`, `src/core/debugGate.js`) ; préchargement `new Image()` du panorama nuages (`sky-clouds-pano*.webp`) dans `src/app/bootPrefetch.js` consommé sans double requête par `src/graphics/cloudSky.js`. | `main-*.js` `949.3 → 889.7 KB` (verrou CI abaissé à `<= 900 KB`, `135` `modulepreload`, `26` chunks) |
+| **`P2` · `#btn-play` & Outillage** | Garde anti-rebake `staticShadows` redondant au lancement S1 Phase 1 + préchauffe audio post-TTI (`t=40 ms`) + `task perf:boot:prod:adb` en `--adb-only` par défaut (WAF TigerProtect bloque Chrome headless Desktop). | `#btn-play` Redmi Warm `67.0 → 41.9 ms` (`-37.5 %`, `+0p`) |
+
+| Métrique (`task perf:boot:adb -- --dist --check-budgets`, `Boot Perf v2`) | Sens | Avant (`v0.12.0`) | Après (`Boot Perf v2`) | Delta | Verdict |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Desktop `dist` Cold · `TTI`** | `↓` | `1 289.0 ms` (`FAIL`) | **`1 154.5 ms`** (`PASS <=1200`) | **`-10.4 %` (`-134.5 ms`)** | Progression (+) |
+| **Desktop `dist` Cold · `gfx` / `world`** | `↓` | `360.0 / 161.0 ms` | **`278.6 / 111.3 ms`** | **`-22.6 %` / `-30.9 %`** | Progression (+) |
+| **Desktop `dist` Warm · `TTI` / Spikes `>=50ms`** | `↓` | `674.0 ms` / `0` | **`617.0 ms` / `0`** (`max 35.8 ms`) | **`-8.5 %` / `=`** | Progression (+) |
+| **Redmi Brave 120 Hz `dist` Cold · `TTI` (LAN)** | `↓` | `2 740.0 ms` | **`1 847.0 ms`** (`<= 1 900`) | **`-32.6 %` (`-893.0 ms`)** | Progression (+) |
+| **Redmi Brave 120 Hz `dist` Cold · `world` / `f0`** | `↓` | `303.0 / 985.0 ms (32p)` | **`184.8 / 628.8 ms (28p)`** | **`-39.0 %` / `-36.2 %`** | Progression (+) |
+| **Redmi Brave 120 Hz `dist` Warm · `TTI` / `f0`** | `↓` | `2 171.0 / 712.0 ms` | **`1 647.8 / 341.3 ms (28p)`** | **`-24.1 %` / `-52.1 %`** | Progression (+) |
+| **Redmi Brave 120 Hz `dist` · `VRAM` (`MOBILE`)** | `↓` | `18.40 MB` | **`17.15 MB`** | **`-6.8 %` (`-1.25 MB`)** | Progression (+) |
+| **Bundle `dist/assets/main-*.js` (raw)** | `↓` | `949.3 KB` (`<= 950`) | **`889.7 KB`** (`<= 900`) | **`-59.6 KB` (`-6.3 %`)** | Progression (+) |
+| **GPU Audit (`HIGH` VRAM / `6`-stage progs / dups)** | `↓` | `<=72 MB` / `<=95` / `0` | **`52.79 MB` / `83` / `0`** | **`PASS` (`0` waste)** | Progression (+) |
