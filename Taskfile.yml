@@ -784,11 +784,11 @@ tasks:
   rpi4:sync-poller:
     desc: Synchroniser atomiquement scripts/rpi4_deploy_poller.py sur le RPi4 (avec py_compile préalable sur le Python cible)
     vars:
-      HOST: '{{.HOST | default "rpi4"}}'
+      RPI4_HOST: '{{.RPI4_HOST | default "rpi4"}}'
     cmds:
       - task: lint:python
-      - scp scripts/rpi4_deploy_poller.py "{{.HOST}}:~/iron-bastion-cd/deploy_poller.py.tmp"
-      - ssh "{{.HOST}}" 'python3 -m py_compile ~/iron-bastion-cd/deploy_poller.py.tmp && chmod +x ~/iron-bastion-cd/deploy_poller.py.tmp && mv ~/iron-bastion-cd/deploy_poller.py.tmp ~/iron-bastion-cd/deploy_poller.py && python3 --version && sha256sum ~/iron-bastion-cd/deploy_poller.py'
+      - scp scripts/rpi4_deploy_poller.py "{{.RPI4_HOST}}:~/iron-bastion-cd/deploy_poller.py.tmp"
+      - ssh "{{.RPI4_HOST}}" 'python3 -m py_compile ~/iron-bastion-cd/deploy_poller.py.tmp && chmod +x ~/iron-bastion-cd/deploy_poller.py.tmp && mv ~/iron-bastion-cd/deploy_poller.py.tmp ~/iron-bastion-cd/deploy_poller.py && python3 --version && sha256sum ~/iron-bastion-cd/deploy_poller.py'
 
   version:
     desc: Afficher la version locale, le commit Git et les métadonnées build (FORMAT=line|json)
