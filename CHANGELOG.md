@@ -2,6 +2,15 @@
 
 All notable changes to **Iron Bastion** are documented in this file.
 
+## [0.13.0] - 2026-12-10
+
+### Features
+
+- **audio**: migrate BGM to Standard MIDI (.mid), flat Int32Array parser & IBSF orchestral bank (#69) (`ff790e9`)
+
+### Bug Fixes
+
+- **audio,ops**: guard SoundEngine volComms for Labo 3D & fix .htaccess .br/.gz RewriteCond (#70) (`6d05927`)
 ## [0.12.0] - 2026-12-09
 
 ### Features
