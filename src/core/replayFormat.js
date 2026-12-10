@@ -1,86 +1,33 @@
-/**
- * Compact versioned binary replay format (`IBR2` — Iron Bastion Replay v2).
- * Pure foundational module (zero DOM, zero Three.js, zero external dependencies).
- *
- * Layout (little-endian, Structure-of-Arrays for high DEFLATE/gzip compression):
- *   [0..31]  32-byte fixed header:
- *     0..3   Magic ASCII 'IBR2' (0x49, 0x42, 0x52, 0x32)
- *     4      version (Uint8 = 2)
- *     5      headerFlags (Uint8: bit0=mobileDebris, bit1=jumpToBoss, bit2=fixedVisualStep)
- *     6      startLevel (Uint8: 1..3)
- *     7      tickHz (Uint8: 60)
- *     8..11  seed (Uint32 LE)
- *     12..15 totalTicks (Uint32 LE)
- *     16..19 buildHash (Uint32 LE, FNV-1a 32-bit of commitShort or 0)
- *     20..23 metaLen (Uint32 LE, UTF-8 JSON length, <= 16384)
- *     24..27 payloadCrc32 (Uint32 LE, IEEE 802.3 CRC32 over [meta + SoA payload])
- *     28..31 reserved (Uint32 LE = 0)
- *   [32 .. 32+metaLen-1]   Optional UTF-8 JSON metadata
- *   [32+metaLen .. end]    SoA byte-plane columns (8 bytes/tick, see docs/specs/ibr2.ksy):
- *     sx_delta_hi/lo  2x Uint8Array(N)  16-bit mod delta of Int16 [-32767..32767] -> steerX in [-1, 1]
- *     sy_delta_hi/lo  2x Uint8Array(N)  16-bit mod delta of Int16 [-32767..32767] -> steerY in [-1, 1]
- *     boost           Uint8Array(N)     [0..255] -> boost in [0, 1]
- *     brake           Uint8Array(N)     [0..255] -> brake in [0, 1]
- *     flags_hi/lo     2x Uint8Array(N)  raw 16-bit LIVE_FLAG bitmask split hi/lo (non-delta)
- */
-
-export const IBR2_MAGIC = 0x32524249; // 'IBR2' in little-endian Uint32
+/** Compact versioned binary replay format (`IBR2` — Iron Bastion Replay v2, see docs/specs/ibr2.ksy). */
+export const IBR2_MAGIC = 0x32524249;
 export const IBR2_VERSION = 2;
 export const SIM_COMPAT_VERSION = 1;
 export const IBR2_TICK_HZ = 60;
 export const IBR2_HEADER_BYTES = 32;
 export const IBR2_BYTES_PER_TICK = 8;
 export const IBR2_MAX_META_BYTES = 16384;
-export const IBR2_MAX_TICKS = 60 * 60 * 60 * 2; // 2h @ 60Hz (432,000 ticks)
-export const IBR2_MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024; // 16 MiB anti-zip-bomb guard
-export const IBR2_MAX_IMPORT_BYTES = 4 * 1024 * 1024; // 4 MiB (> max legal 3.31 MiB raw IBR2)
-export const IBR2_MAX_CLOUD_UPLOAD_BYTES = 512 * 1024; // 512 KiB server upload cap (ADR-0012)
+export const IBR2_MAX_TICKS = 60 * 60 * 60 * 2;
+export const IBR2_MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024;
+export const IBR2_MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+export const IBR2_MAX_CLOUD_UPLOAD_BYTES = 512 * 1024;
 export const IBR2_MAX_META_DEPTH = 6;
 export const IBR2_MAX_META_KEYS = 64;
 export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
+export const MIN_INTERRUPTED_UPLOAD_TICKS = 600;
+export const AXIS_SCALE = 32767;
+export const UNIT_SCALE = 255;
 
 const CLOUD_REPLAY_ID_RE = /^[a-f0-9]{16,32}$/;
-
-/** Parses `?replay=cloud:<hex_id>` strictly without accepting traversal or arbitrary URLs. */
-export function parseCloudReplayParam(raw) {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed.toLowerCase().startsWith('cloud:')) return null;
-  const id = trimmed.slice(6).trim().toLowerCase();
-  return CLOUD_REPLAY_ID_RE.test(id) ? id : null;
-}
-
-/** Compares a replay's `simVersion` against current `SIM_COMPAT_VERSION` (ADR-0012 Option 4B). */
-export function checkSimVersionCompat(simVersion, current = SIM_COMPAT_VERSION) {
-  const cur = Number.isInteger(current) && current > 0 ? current : SIM_COMPAT_VERSION;
-  const parsed = Number.parseInt(simVersion, 10);
-  const replayVer = Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
-  const compatible = replayVer === cur;
-  return {
-    compatible,
-    replaySimVersion: replayVer,
-    currentSimVersion: cur,
-    badge: compatible ? `SIM v${replayVer}` : `SIM v${replayVer} ⚠`,
-    warning: compatible ? '' : `SIM v${replayVer} ≠ v${cur} — DESYNC POSSIBLE`,
-  };
-}
-
-/** Safely checks whether a saved local `.ibr2` replay exists in browser storage. */
-export function hasSavedLocalReplay(storage = globalThis.localStorage) {
-  try {
-    return Boolean(storage?.getItem?.(LAST_REPLAY_STORAGE_KEY));
-  } catch {
-    return false;
-  }
-}
+const DANGEROUS_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const _enc = new TextEncoder();
+const _dec = new TextDecoder('utf-8', { fatal: true });
 
 export const IBR2_HEADER_FLAG = Object.freeze({
   MOBILE_DEBRIS: 1 << 0,
   JUMP_TO_BOSS: 1 << 1,
   FIXED_VISUAL_STEP: 1 << 2,
 });
-
-export const IBR2_HEADER_FLAG_MASK = Object.values(IBR2_HEADER_FLAG).reduce((acc, bit) => acc | bit, 0);
+export const IBR2_HEADER_FLAG_MASK = 0x7;
 
 export const LIVE_FLAG = Object.freeze({
   FIRE: 1 << 0,
@@ -96,71 +43,63 @@ export const LIVE_FLAG = Object.freeze({
   BOSS_DEBUG_JUMP: 1 << 10,
   CANCEL_INPUTS: 1 << 11,
 });
+export const LIVE_FLAG_MASK = 0xfff;
 
-export const LIVE_FLAG_MASK = Object.values(LIVE_FLAG).reduce((acc, bit) => acc | bit, 0);
+const CRC32_TABLE = Uint32Array.from({ length: 256 }, (_, i) => {
+  let c = i;
+  for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
 
-export const AXIS_SCALE = 32767;
-export const UNIT_SCALE = 255;
+export function parseCloudReplayParam(raw) {
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim();
+  if (!t.toLowerCase().startsWith('cloud:')) return null;
+  const id = t.slice(6).trim().toLowerCase();
+  return CLOUD_REPLAY_ID_RE.test(id) ? id : null;
+}
 
-const DANGEROUS_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const _textEncoder = new TextEncoder();
-const _textDecoder = new TextDecoder('utf-8', { fatal: true });
+export function checkSimVersionCompat(simVersion, current = SIM_COMPAT_VERSION) {
+  const cur = Number.isInteger(current) && current > 0 ? current : SIM_COMPAT_VERSION;
+  const parsed = Number.parseInt(simVersion, 10);
+  const replayVer = Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+  const compatible = replayVer === cur;
+  return {
+    compatible,
+    replaySimVersion: replayVer,
+    currentSimVersion: cur,
+    badge: compatible ? `SIM v${replayVer}` : `SIM v${replayVer} ⚠`,
+    warning: compatible ? '' : `SIM v${replayVer} ≠ v${cur} — DESYNC POSSIBLE`,
+  };
+}
 
-const CRC32_TABLE = (() => {
-  const tbl = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    tbl[i] = c >>> 0;
+export function hasSavedLocalReplay(storage = globalThis.localStorage) {
+  try {
+    return Boolean(storage?.getItem?.(LAST_REPLAY_STORAGE_KEY));
+  } catch {
+    return false;
   }
-  return tbl;
-})();
+}
 
-/** Computes IEEE-802.3 CRC32 over a Uint8Array slice. */
 export function computeCrc32(bytes, start = 0, end = bytes.length) {
   let crc = 0xffffffff;
-  for (let i = start; i < end; i++) {
-    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-  }
+  for (let i = start; i < end; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** FNV-1a 32-bit hash for compact build commit fingerprinting in the binary header. */
 export function hashBuildTag(tag) {
-  if (typeof tag !== 'string' || tag.length === 0) return 0;
+  if (typeof tag !== 'string' || !tag.length) return 0;
   let h = 0x811c9dc5;
-  for (let i = 0; i < tag.length; i++) {
-    h ^= tag.charCodeAt(i) & 0xff;
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
+  for (let i = 0; i < tag.length; i++) h = Math.imul(h ^ (tag.charCodeAt(i) & 0xff), 0x01000193) >>> 0;
   return h >>> 0;
 }
 
-/** Quantizes a bipolar axis in [-1, 1] to Int16 [-32767, +32767]. */
-export function quantizeAxis(v) {
-  const clamped = v < -1 ? -1 : v > 1 ? 1 : v || 0;
-  return Math.round(clamped * AXIS_SCALE);
-}
+const clampRange = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+export const quantizeAxis = (v) => Math.round(clampRange(v || 0, -1, 1) * AXIS_SCALE);
+export const dequantizeAxis = (q) => clampRange(q | 0, -AXIS_SCALE, AXIS_SCALE) / AXIS_SCALE + 0;
+export const quantizeUnit = (v) => Math.round(clampRange(v || 0, 0, 1) * UNIT_SCALE);
+export const dequantizeUnit = (q) => clampRange(q | 0, 0, UNIT_SCALE) / UNIT_SCALE;
 
-/** Dequantizes an Int16 sample back to IEEE-754 float in [-1, 1] (normalized +0). */
-export function dequantizeAxis(q) {
-  const clamped = q < -AXIS_SCALE ? -AXIS_SCALE : q > AXIS_SCALE ? AXIS_SCALE : q | 0;
-  return clamped / AXIS_SCALE + 0;
-}
-
-/** Quantizes a unipolar trigger/throttle in [0, 1] to Uint8 [0, 255]. */
-export function quantizeUnit(v) {
-  const clamped = v < 0 ? 0 : v > 1 ? 1 : v || 0;
-  return Math.round(clamped * UNIT_SCALE);
-}
-
-/** Dequantizes a Uint8 sample back to IEEE-754 float in [0, 1]. */
-export function dequantizeUnit(q) {
-  const clamped = q < 0 ? 0 : q > UNIT_SCALE ? UNIT_SCALE : q | 0;
-  return clamped / UNIT_SCALE;
-}
-
-/** Normalizes ArrayBuffer or ArrayBufferView into a tightly sliced Uint8Array view. */
 export function toUint8View(input) {
   if (input instanceof Uint8Array) return input;
   if (input instanceof ArrayBuffer) return new Uint8Array(input);
@@ -168,137 +107,87 @@ export function toUint8View(input) {
   throw new Error('Expected ArrayBuffer or TypedArray');
 }
 
-/** Returns true if bytes begin with the gzip 2-byte magic header (0x1f 0x8b). */
 export function isGzipBytes(input) {
-  const bytes = toUint8View(input);
-  return bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  const b = toUint8View(input);
+  return b.byteLength >= 2 && b[0] === 0x1f && b[1] === 0x8b;
 }
 
-function writeDeltaInt16Planes(out, offset, arr, count) {
+function write16Planes(out, offset, arr, count, delta) {
   let prev = 0;
-  const hiOff = offset;
-  const loOff = offset + count;
   for (let i = 0; i < count; i++) {
     const cur = arr[i] & 0xffff;
-    const diff = (cur - prev) & 0xffff;
-    out[hiOff + i] = diff >>> 8;
-    out[loOff + i] = diff & 0xff;
+    const val = delta ? (cur - prev) & 0xffff : cur;
+    out[offset + i] = val >>> 8;
+    out[offset + count + i] = val & 0xff;
     prev = cur;
   }
   return offset + count * 2;
 }
 
-function readDeltaInt16Planes(bytes, offset, count) {
-  const out = new Int16Array(count);
+function read16Planes(bytes, offset, count, delta) {
+  const out = delta ? new Int16Array(count) : new Uint16Array(count);
   let prev = 0;
-  const hiOff = offset;
-  const loOff = offset + count;
   for (let i = 0; i < count; i++) {
-    const diff = (bytes[hiOff + i] << 8) | bytes[loOff + i];
-    prev = (prev + diff) & 0xffff;
-    out[i] = (prev << 16) >> 16;
-  }
-  return out;
-}
-
-function writeUint16Planes(out, offset, arr, count) {
-  const hiOff = offset;
-  const loOff = offset + count;
-  for (let i = 0; i < count; i++) {
-    const v = arr[i] & 0xffff;
-    out[hiOff + i] = v >>> 8;
-    out[loOff + i] = v & 0xff;
-  }
-  return offset + count * 2;
-}
-
-function readUint16Planes(bytes, offset, count) {
-  const out = new Uint16Array(count);
-  const hiOff = offset;
-  const loOff = offset + count;
-  for (let i = 0; i < count; i++) {
-    out[i] = (bytes[hiOff + i] << 8) | bytes[loOff + i];
+    const val = (bytes[offset + i] << 8) | bytes[offset + count + i];
+    if (delta) {
+      prev = (prev + val) & 0xffff;
+      out[i] = (prev << 16) >> 16;
+    } else {
+      out[i] = val;
+    }
   }
   return out;
 }
 
 function encodeMetaBytes(meta) {
   if (!meta || typeof meta !== 'object') return new Uint8Array(0);
-  const raw = _textEncoder.encode(JSON.stringify(meta));
-  if (raw.byteLength > IBR2_MAX_META_BYTES) {
-    throw new Error(`IBR2 metadata exceeds ${IBR2_MAX_META_BYTES} bytes`);
-  }
+  const raw = _enc.encode(JSON.stringify(meta));
+  if (raw.byteLength > IBR2_MAX_META_BYTES) throw new Error(`IBR2 metadata exceeds ${IBR2_MAX_META_BYTES} bytes`);
   return raw;
 }
 
-function packHeaderFlags(rec) {
-  let f = 0;
-  if (rec.debrisBudgetMode === 'mobile') f |= IBR2_HEADER_FLAG.MOBILE_DEBRIS;
-  if (rec.jumpToBoss) f |= IBR2_HEADER_FLAG.JUMP_TO_BOSS;
-  if (rec.fixedVisualStep) f |= IBR2_HEADER_FLAG.FIXED_VISUAL_STEP;
-  return f;
-}
-
-/**
- * Encodes a live 60Hz recording into a standalone IBR2 binary Uint8Array (with exact ArrayBuffer backing).
- */
-export function encodeReplayBinary(recording) {
-  if (!recording || typeof recording !== 'object') throw new Error('Invalid IBR2 recording payload');
-  const totalTicks = recording.totalTicks ?? recording.sx?.length ?? 0;
-  if (!Number.isInteger(totalTicks) || totalTicks < 0 || totalTicks > IBR2_MAX_TICKS) {
-    throw new Error(`Invalid IBR2 totalTicks: ${totalTicks}`);
-  }
-  const { sx, sy, boost, brake, flags } = recording;
-  if (
-    !sx ||
-    !sy ||
-    !boost ||
-    !brake ||
-    !flags ||
-    sx.length < totalTicks ||
-    sy.length < totalTicks ||
-    boost.length < totalTicks ||
-    brake.length < totalTicks ||
-    flags.length < totalTicks
-  ) {
+export function encodeReplayBinary(rec) {
+  if (!rec || typeof rec !== 'object') throw new Error('Invalid IBR2 recording payload');
+  const n = rec.totalTicks ?? rec.sx?.length ?? 0;
+  if (!Number.isInteger(n) || n < 0 || n > IBR2_MAX_TICKS) throw new Error(`Invalid IBR2 totalTicks: ${n}`);
+  const cols = [rec.sx, rec.sy, rec.boost, rec.brake, rec.flags];
+  if (cols.some((c) => !c || c.length < n))
     throw new Error('IBR2 input columns missing or shorter than totalTicks');
-  }
 
-  const startLevel = recording.startLevel === 2 || recording.startLevel === 3 ? recording.startLevel : 1;
-  const tickHz = Number.isInteger(recording.tickHz) && recording.tickHz > 0 ? recording.tickHz & 0xff : 60;
-  const seed = (recording.seed ?? 1) >>> 0;
-  const metaBytes = encodeMetaBytes(recording.meta);
-  const buildHash = recording.buildHash ?? hashBuildTag(recording.meta?.commitShort || '');
-  const totalBytes = IBR2_HEADER_BYTES + metaBytes.byteLength + totalTicks * IBR2_BYTES_PER_TICK;
-
+  const metaBytes = encodeMetaBytes(rec.meta);
+  const totalBytes = IBR2_HEADER_BYTES + metaBytes.byteLength + n * IBR2_BYTES_PER_TICK;
   const out = new Uint8Array(totalBytes);
   const view = new DataView(out.buffer);
   let off = IBR2_HEADER_BYTES;
-  if (metaBytes.byteLength > 0) {
+  if (metaBytes.byteLength) {
     out.set(metaBytes, off);
     off += metaBytes.byteLength;
   }
-  off = writeDeltaInt16Planes(out, off, sx, totalTicks);
-  off = writeDeltaInt16Planes(out, off, sy, totalTicks);
-  out.set(boost.subarray ? boost.subarray(0, totalTicks) : boost.slice(0, totalTicks), off);
-  off += totalTicks;
-  out.set(brake.subarray ? brake.subarray(0, totalTicks) : brake.slice(0, totalTicks), off);
-  off += totalTicks;
-  writeUint16Planes(out, off, flags, totalTicks);
+  off = write16Planes(out, off, rec.sx, n, true);
+  off = write16Planes(out, off, rec.sy, n, true);
+  const copyU8 = (arr) => {
+    out.set(arr.subarray ? arr.subarray(0, n) : arr.slice(0, n), off);
+    off += n;
+  };
+  copyU8(rec.boost);
+  copyU8(rec.brake);
+  write16Planes(out, off, rec.flags, n, false);
 
-  const crc32 = computeCrc32(out, IBR2_HEADER_BYTES, totalBytes);
+  const hf =
+    (rec.debrisBudgetMode === 'mobile' ? IBR2_HEADER_FLAG.MOBILE_DEBRIS : 0) |
+    (rec.jumpToBoss ? IBR2_HEADER_FLAG.JUMP_TO_BOSS : 0) |
+    (rec.fixedVisualStep ? IBR2_HEADER_FLAG.FIXED_VISUAL_STEP : 0);
   view.setUint32(0, IBR2_MAGIC, true);
   view.setUint8(4, IBR2_VERSION);
-  view.setUint8(5, packHeaderFlags(recording));
-  view.setUint8(6, startLevel);
-  view.setUint8(7, tickHz);
-  view.setUint32(8, seed, true);
-  view.setUint32(12, totalTicks, true);
-  view.setUint32(16, buildHash >>> 0, true);
+  view.setUint8(5, hf);
+  view.setUint8(6, rec.startLevel === 2 || rec.startLevel === 3 ? rec.startLevel : 1);
+  view.setUint8(7, Number.isInteger(rec.tickHz) && rec.tickHz > 0 ? rec.tickHz & 0xff : 60);
+  view.setUint32(8, (rec.seed ?? 1) >>> 0, true);
+  view.setUint32(12, n, true);
+  view.setUint32(16, (rec.buildHash ?? hashBuildTag(rec.meta?.commitShort || '')) >>> 0, true);
   view.setUint32(20, metaBytes.byteLength, true);
-  view.setUint32(24, crc32, true);
+  view.setUint32(24, computeCrc32(out, IBR2_HEADER_BYTES, totalBytes), true);
   view.setUint32(28, 0, true);
-
   return out;
 }
 
@@ -312,38 +201,14 @@ function sanitizeMetaValue(val, depth) {
   const entries = Object.entries(val);
   if (entries.length > IBR2_MAX_META_KEYS) throw new Error('IBR2 metadata object has too many keys');
   const clean = {};
-  for (let i = 0; i < entries.length; i++) {
-    const [k, v] = entries[i];
-    if (DANGEROUS_META_KEYS.has(k)) continue;
-    clean[k] = sanitizeMetaValue(v, depth + 1);
-  }
+  for (const [k, v] of entries) if (!DANGEROUS_META_KEYS.has(k)) clean[k] = sanitizeMetaValue(v, depth + 1);
   return clean;
 }
 
-function parseMetaSlice(bytes, metaLen) {
-  if (metaLen === 0) return {};
-  const text = _textDecoder.decode(bytes.subarray(IBR2_HEADER_BYTES, IBR2_HEADER_BYTES + metaLen));
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Invalid IBR2 metadata: expected JSON object');
-  }
-  return sanitizeMetaValue(parsed, 0);
-}
-
-/**
- * Decodes and strictly validates an uncompressed IBR2 binary payload (ArrayBuffer or Uint8Array).
- */
-export function decodeReplayBinary(input) {
-  const bytes = toUint8View(input);
-  if (bytes.byteLength > IBR2_MAX_DECOMPRESSED_BYTES) {
-    throw new Error(`IBR2 payload exceeds safety limit (${IBR2_MAX_DECOMPRESSED_BYTES} bytes)`);
-  }
-  if (bytes.byteLength < IBR2_HEADER_BYTES) throw new Error('IBR2 payload truncated (header)');
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+function validateReplayHeader(bytes, view) {
   if (view.getUint32(0, true) !== IBR2_MAGIC) throw new Error('Invalid IBR2 magic');
   const version = view.getUint8(4);
   if (version !== IBR2_VERSION) throw new Error(`Unsupported IBR2 version: ${version}`);
-
   const headerFlags = view.getUint8(5);
   const startLevel = view.getUint8(6);
   const tickHz = view.getUint8(7);
@@ -354,49 +219,61 @@ export function decodeReplayBinary(input) {
   const expectedCrc = view.getUint32(24, true);
   const reserved = view.getUint32(28, true);
 
-  if ((headerFlags & ~IBR2_HEADER_FLAG_MASK) !== 0) {
+  if ((headerFlags & ~IBR2_HEADER_FLAG_MASK) !== 0)
     throw new Error(`Invalid IBR2 headerFlags: 0x${headerFlags.toString(16)}`);
-  }
   if (reserved !== 0) throw new Error(`Invalid IBR2 reserved field: ${reserved}`);
   if (startLevel < 1 || startLevel > 3) throw new Error(`Invalid IBR2 startLevel: ${startLevel}`);
   if (tickHz !== IBR2_TICK_HZ) throw new Error(`Invalid IBR2 tickHz: ${tickHz}`);
   if (metaLen > IBR2_MAX_META_BYTES) throw new Error(`IBR2 metadata too large: ${metaLen}`);
   if (totalTicks > IBR2_MAX_TICKS) throw new Error(`IBR2 totalTicks out of bounds: ${totalTicks}`);
-
   const expectedLen = IBR2_HEADER_BYTES + metaLen + totalTicks * IBR2_BYTES_PER_TICK;
-  if (bytes.byteLength !== expectedLen) {
+  if (bytes.byteLength !== expectedLen)
     throw new Error(`IBR2 length mismatch: got ${bytes.byteLength}, expected ${expectedLen}`);
-  }
   const actualCrc = computeCrc32(bytes, IBR2_HEADER_BYTES, bytes.byteLength);
   if (actualCrc !== expectedCrc) {
     throw new Error(
       `IBR2 CRC32 mismatch: got 0x${actualCrc.toString(16)}, expected 0x${expectedCrc.toString(16)}`
     );
   }
+  return { version, headerFlags, startLevel, tickHz, seed, totalTicks, buildHash, metaLen };
+}
 
-  const meta = parseMetaSlice(bytes, metaLen);
-  let off = IBR2_HEADER_BYTES + metaLen;
-  const sx = readDeltaInt16Planes(bytes, off, totalTicks);
-  off += totalTicks * 2;
-  const sy = readDeltaInt16Planes(bytes, off, totalTicks);
-  off += totalTicks * 2;
-  const boost = new Uint8Array(bytes.subarray(off, off + totalTicks));
-  off += totalTicks;
-  const brake = new Uint8Array(bytes.subarray(off, off + totalTicks));
-  off += totalTicks;
-  const flags = readUint16Planes(bytes, off, totalTicks);
+export function decodeReplayBinary(input) {
+  const bytes = toUint8View(input);
+  if (bytes.byteLength > IBR2_MAX_DECOMPRESSED_BYTES) {
+    throw new Error(`IBR2 payload exceeds safety limit (${IBR2_MAX_DECOMPRESSED_BYTES} bytes)`);
+  }
+  if (bytes.byteLength < IBR2_HEADER_BYTES) throw new Error('IBR2 payload truncated (header)');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const h = validateReplayHeader(bytes, view);
+
+  let meta = {};
+  if (h.metaLen > 0) {
+    const parsed = JSON.parse(_dec.decode(bytes.subarray(IBR2_HEADER_BYTES, IBR2_HEADER_BYTES + h.metaLen)));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Invalid IBR2 metadata: expected JSON object');
+    }
+    meta = sanitizeMetaValue(parsed, 0);
+  }
+  const n = h.totalTicks;
+  let off = IBR2_HEADER_BYTES + h.metaLen;
+  const sx = read16Planes(bytes, off, n, true);
+  const sy = read16Planes(bytes, (off += n * 2), n, true);
+  const boost = new Uint8Array(bytes.subarray((off += n * 2), off + n));
+  const brake = new Uint8Array(bytes.subarray((off += n), off + n));
+  const flags = read16Planes(bytes, off + n, n, false);
 
   return {
     format: 'IBR2',
-    version,
-    seed,
-    startLevel,
-    tickHz,
-    totalTicks,
-    buildHash,
-    debrisBudgetMode: (headerFlags & IBR2_HEADER_FLAG.MOBILE_DEBRIS) !== 0 ? 'mobile' : 'desktop',
-    jumpToBoss: (headerFlags & IBR2_HEADER_FLAG.JUMP_TO_BOSS) !== 0,
-    fixedVisualStep: (headerFlags & IBR2_HEADER_FLAG.FIXED_VISUAL_STEP) !== 0,
+    version: h.version,
+    seed: h.seed,
+    startLevel: h.startLevel,
+    tickHz: h.tickHz,
+    totalTicks: n,
+    buildHash: h.buildHash,
+    debrisBudgetMode: (h.headerFlags & IBR2_HEADER_FLAG.MOBILE_DEBRIS) !== 0 ? 'mobile' : 'desktop',
+    jumpToBoss: (h.headerFlags & IBR2_HEADER_FLAG.JUMP_TO_BOSS) !== 0,
+    fixedVisualStep: (h.headerFlags & IBR2_HEADER_FLAG.FIXED_VISUAL_STEP) !== 0,
     meta,
     sx,
     sy,
@@ -406,8 +283,13 @@ export function decodeReplayBinary(input) {
   };
 }
 
-async function readStreamCapped(readable, maxBytes) {
-  const reader = readable.getReader();
+async function pipeThroughCapped(stream, bytes, maxBytes) {
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+  const writeP = writer
+    .write(bytes)
+    .then(() => writer.close())
+    .catch(() => {});
   const chunks = [];
   let total = 0;
   while (true) {
@@ -422,44 +304,28 @@ async function readStreamCapped(readable, maxBytes) {
   }
   const out = new Uint8Array(total);
   let pos = 0;
-  for (let i = 0; i < chunks.length; i++) {
-    out.set(chunks[i], pos);
-    pos += chunks[i].byteLength;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
   }
+  await writeP;
   return out;
 }
 
-async function pipeThroughCapped(stream, bytes, maxBytes) {
-  const writer = stream.writable.getWriter();
-  const readPromise = readStreamCapped(stream.readable, maxBytes);
-  // Prevent unhandled write/close AbortError if the capped reader cancels early on zip-bomb guard.
-  const writePromise = writer
-    .write(bytes)
-    .then(() => writer.close())
-    .catch(() => {});
-  const out = await readPromise;
-  await writePromise;
-  return out;
-}
-
-/** Compresses arbitrary raw bytes with native Web `CompressionStream('gzip')`. */
 export async function gzipBytes(raw, { CompressionStreamCtor = globalThis.CompressionStream } = {}) {
   const bytes = toUint8View(raw);
-  if (typeof CompressionStreamCtor !== 'function') {
+  if (typeof CompressionStreamCtor !== 'function')
     throw new Error('CompressionStream("gzip") unavailable in current runtime');
-  }
   return pipeThroughCapped(new CompressionStreamCtor('gzip'), bytes, Math.max(bytes.byteLength + 4096, 65536));
 }
 
-/** Decompresses gzip bytes with capped anti-zip-bomb streaming (pass-through if not gzipped). */
 export async function gunzipBytes(
   input,
   { DecompressionStreamCtor = globalThis.DecompressionStream, maxBytes = IBR2_MAX_DECOMPRESSED_BYTES } = {}
 ) {
   const bytes = toUint8View(input);
-  if (bytes.byteLength > maxBytes) {
+  if (bytes.byteLength > maxBytes)
     throw new Error(`IBR2 compressed payload exceeds safety limit (${maxBytes} bytes)`);
-  }
   if (!isGzipBytes(bytes)) return bytes;
   if (typeof DecompressionStreamCtor !== 'function') {
     throw new Error('DecompressionStream("gzip") unavailable in current runtime');
@@ -467,47 +333,49 @@ export async function gunzipBytes(
   return pipeThroughCapped(new DecompressionStreamCtor('gzip'), bytes, maxBytes);
 }
 
-/** Encodes a recording to IBR2 binary and compresses it with native Web `CompressionStream('gzip')`. */
-export async function compressReplayBinary(
-  recording,
-  { CompressionStreamCtor = globalThis.CompressionStream } = {}
-) {
-  const raw = encodeReplayBinary(recording);
-  return gzipBytes(raw, { CompressionStreamCtor });
+export async function compressReplayBinary(recording, opts) {
+  return gzipBytes(encodeReplayBinary(recording), opts);
 }
 
-export const MIN_INTERRUPTED_UPLOAD_TICKS = 600; // 10s @ 60 Hz minimum for background pagehide/hidden enqueue
+export async function decompressReplayBinary(input, opts) {
+  return decodeReplayBinary(await gunzipBytes(input, opts));
+}
 
-function randomHexBytes(byteLen, cryptoObj = globalThis.crypto) {
+export function bytesToBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.byteLength; i += 8192) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.byteLength)));
+  }
+  return btoa(bin);
+}
+
+export function base64ToBytes(b64, maxBytes = IBR2_MAX_IMPORT_BYTES) {
+  if (typeof b64 !== 'string' || !b64.length || b64.length > Math.ceil((maxBytes * 4) / 3) + 16) return null;
+  try {
+    const bin = atob(b64);
+    if (bin.length > maxBytes) return null;
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function randomHex(byteLen, cryptoObj = globalThis.crypto) {
   if (typeof cryptoObj?.getRandomValues === 'function') {
     const buf = new Uint8Array(byteLen);
     cryptoObj.getRandomValues(buf);
-    let out = '';
-    for (let i = 0; i < buf.length; i++) out += buf[i].toString(16).padStart(2, '0');
-    return out;
+    return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
   }
   let out = '';
-  while (out.length < byteLen * 2) {
+  while (out.length < byteLen * 2)
     out += Math.floor(Math.random() * 0xffffffff)
       .toString(16)
       .padStart(8, '0');
-  }
   return out.slice(0, byteLen * 2);
 }
 
-/** Generates a safe server-compatible run identifier (`^[a-zA-Z0-9_-]{8,64}$`). */
 export function generateRunId(cryptoObj = globalThis.crypto) {
-  const ts = Date.now().toString(36);
-  return `run_${ts}_${randomHexBytes(8, cryptoObj)}`.slice(0, 48);
-}
-
-/**
- * Decodes an IBR2 payload from either raw IBR2 bytes or gzip-compressed IBR2 bytes (auto-detected).
- */
-export async function decompressReplayBinary(
-  input,
-  { DecompressionStreamCtor = globalThis.DecompressionStream, maxBytes = IBR2_MAX_DECOMPRESSED_BYTES } = {}
-) {
-  const raw = await gunzipBytes(input, { DecompressionStreamCtor, maxBytes });
-  return decodeReplayBinary(raw);
+  return `run_${Date.now().toString(36)}_${randomHex(8, cryptoObj)}`.slice(0, 48);
 }

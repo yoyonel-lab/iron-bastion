@@ -8,78 +8,45 @@ import {
   inferAppleDeviceModel,
   formatCpuArch,
 } from '../core/hardwareHints.js';
+import { randomHex } from '../core/replayFormat.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
 const REF_PATTERN = /^[a-zA-Z0-9_-]{1,24}$/;
 const MIN_BEACON_INTERVAL_MS = 1500;
-const BOOT_FLUSH_DELAY_MS = 1800;
+const num = (v, fb = 0) => Number(v) || fb;
+const trunc = (v, n) =>
+  typeof v === 'string'
+    ? v
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim()
+        .slice(0, n)
+    : '';
+const generateSessionId = (c = globalThis.crypto) =>
+  typeof c?.randomUUID === 'function' ? c.randomUUID() : `ib_${randomHex(12, c)}`.slice(0, 32);
 
-function truncate(val, maxLen) {
-  if (typeof val !== 'string') return '';
-  return val
-    .replace(/[\r\n\t]+/g, ' ')
-    .trim()
-    .slice(0, maxLen);
-}
+export const sanitizeRefTag = (raw) => (typeof raw === 'string' && REF_PATTERN.test(raw.trim()) ? raw.trim() : '');
 
-function randomHexToken(byteLen, cryptoObj = globalThis.crypto) {
-  if (typeof cryptoObj?.getRandomValues === 'function') {
-    const bytes = new Uint8Array(byteLen);
-    cryptoObj.getRandomValues(bytes);
-    let out = '';
-    for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, '0');
-    return out;
-  }
-  const ts = Date.now().toString(36);
-  const r1 = Math.floor(Math.random() * 1e12).toString(36);
-  const r2 = Math.floor(Math.random() * 1e12).toString(36);
-  return `ib_${ts}_${r1}${r2}`.slice(0, Math.max(16, byteLen * 2));
-}
-
-function generateSessionId(cryptoObj = globalThis.crypto) {
-  if (typeof cryptoObj?.randomUUID === 'function') return cryptoObj.randomUUID();
-  return `ib_${randomHexToken(12, cryptoObj)}`.slice(0, 32);
-}
-
-/** Sanitizes the optional `?ref=<tag>` URL parameter used to label test cohorts. */
-export function sanitizeRefTag(raw) {
-  if (typeof raw !== 'string') return '';
-  const cleaned = raw.trim();
-  return REF_PATTERN.test(cleaned) ? cleaned : '';
-}
-
-/** Determines whether anonymous telemetry should run in this browsing context. */
 export function shouldEnableTelemetry({
   settings,
   win = globalThis.window,
   nav = globalThis.navigator,
   urlParams = null,
 } = {}) {
-  if (settings?.telemetry === false) return false;
-  if (urlParams?.get?.('noTelemetry') === '1') return false;
-  if (urlParams?.get?.('capture') === '1' || urlParams?.get?.('replay') || urlParams?.get?.('reveal')) {
+  if (settings?.telemetry === false || urlParams?.get?.('noTelemetry') === '1') return false;
+  if (urlParams?.get?.('capture') === '1' || urlParams?.get?.('replay') || urlParams?.get?.('reveal'))
     return false;
-  }
   const forced = urlParams?.get?.('telemetry') === '1';
   if (nav?.webdriver && !forced) return false;
-  if (forced) return true;
-  const proto = win?.location?.protocol ?? '';
-  const host = (win?.location?.hostname ?? '').toLowerCase();
-  if (proto === 'file:' || LOCAL_HOSTS.has(host)) return false;
-  return true;
-}
-
-function resolveDeviceType(win, nav) {
-  const coarse = isCoarsePointer(win);
-  const uaMobile = Boolean(nav?.userAgentData?.mobile) || /Mobile|Android|iPhone/i.test(nav?.userAgent || '');
-  const minSide = Math.min(win?.screen?.width || 0, win?.screen?.height || 0);
-  if (coarse || uaMobile) return minSide >= 600 ? 'tablet' : 'mobile';
-  return 'desktop';
+  return (
+    forced ||
+    ((win?.location?.protocol ?? '') !== 'file:' &&
+      !LOCAL_HOSTS.has((win?.location?.hostname ?? '').toLowerCase()))
+  );
 }
 
 function readWebGlProfile(renderer) {
   const gl = renderer?.getContext?.();
-  const profile = {
+  const p = {
     gpuVendor: '',
     gpuRenderer: '',
     hasGpuTimer: false,
@@ -89,27 +56,26 @@ function readWebGlProfile(renderer) {
     glAnisoMax: 0,
     glFloatRt: false,
   };
-  if (!gl) return profile;
+  if (!gl) return p;
   try {
     const dbg = gl.getExtension?.('WEBGL_debug_renderer_info');
     if (dbg) {
-      profile.gpuVendor = truncate(String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || ''), 80);
-      profile.gpuRenderer = truncate(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''), 120);
+      p.gpuVendor = trunc(String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || ''), 80);
+      p.gpuRenderer = trunc(String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || ''), 120);
     }
-    if (!profile.gpuRenderer) profile.gpuRenderer = truncate(String(gl.getParameter(gl.RENDERER) || ''), 120);
-    if (!profile.gpuVendor) profile.gpuVendor = truncate(String(gl.getParameter(gl.VENDOR) || ''), 80);
-    profile.hasGpuTimer = Boolean(gl.getExtension?.('EXT_disjoint_timer_query_webgl2'));
-    profile.hasParallelCompile = Boolean(gl.getExtension?.('KHR_parallel_shader_compile'));
-    profile.maxTextureSize = Number(gl.getParameter?.(gl.MAX_TEXTURE_SIZE)) || 0;
-    profile.glMaxSamples = Number(gl.getParameter?.(gl.MAX_SAMPLES)) || 0;
+    p.gpuRenderer ||= trunc(String(gl.getParameter(gl.RENDERER) || ''), 120);
+    p.gpuVendor ||= trunc(String(gl.getParameter(gl.VENDOR) || ''), 80);
+    p.hasGpuTimer = Boolean(gl.getExtension?.('EXT_disjoint_timer_query_webgl2'));
+    p.hasParallelCompile = Boolean(gl.getExtension?.('KHR_parallel_shader_compile'));
+    p.maxTextureSize = num(gl.getParameter?.(gl.MAX_TEXTURE_SIZE));
+    p.glMaxSamples = num(gl.getParameter?.(gl.MAX_SAMPLES));
     const aniso = gl.getExtension?.('EXT_texture_filter_anisotropic');
-    if (aniso) profile.glAnisoMax = Number(gl.getParameter?.(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) || 0;
-    profile.glFloatRt = Boolean(gl.getExtension?.('EXT_color_buffer_float'));
+    if (aniso) p.glAnisoMax = num(gl.getParameter?.(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+    p.glFloatRt = Boolean(gl.getExtension?.('EXT_color_buffer_float'));
   } catch {}
-  return profile;
+  return p;
 }
 
-/** Captures synchronous hardware, viewport, WebGL2, network, and browser capability metadata. */
 export function detectHardwareProfile({
   renderer,
   postfx,
@@ -120,27 +86,27 @@ export function detectHardwareProfile({
   const glInfo = readWebGlProfile(renderer);
   const gp = postfx?.getGpuProfile?.() || null;
   const fbo = postfx?.getInternalSize?.() || { width: 0, height: 0 };
-  const vw = Math.round(win?.innerWidth || 0);
-  const vh = Math.round(win?.innerHeight || 0);
-  const sw = Math.round(win?.screen?.width || 0);
-  const sh = Math.round(win?.screen?.height || 0);
+  const [vw, vh, sw, sh] = [win?.innerWidth, win?.innerHeight, win?.screen?.width, win?.screen?.height].map((v) =>
+    Math.round(v || 0)
+  );
   const dpr = Math.round((win?.devicePixelRatio || 1) * 100) / 100;
-  const platFallback = parsePlatformInfo(ua);
-  const platform = truncate(nav?.userAgentData?.platform || platFallback.platform, 40);
+  const plat = parsePlatformInfo(ua);
+  const platform = trunc(nav?.userAgentData?.platform || plat.platform, 40);
   const { browser, browserVersion } = parseBrowserInfo(ua, nav, glInfo.gpuRenderer);
+  const mobile = isCoarsePointer(win) || Boolean(nav?.userAgentData?.mobile) || /Mobile|Android|iPhone/i.test(ua);
   const conn = nav?.connection;
   return {
     ...glInfo,
-    gpuProfileId: truncate(String(gp?.id || ''), 24),
-    gpuProfileArch: truncate(String(gp?.architecture || ''), 16),
-    gpuProfileSource: truncate(String(gp?.source || ''), 16),
+    gpuProfileId: trunc(String(gp?.id || ''), 24),
+    gpuProfileArch: trunc(String(gp?.architecture || ''), 16),
+    gpuProfileSource: trunc(String(gp?.source || ''), 16),
     hasMultisampledRtt: Boolean(gp?.hasMultisampledRTT),
-    deviceType: resolveDeviceType(win, nav),
+    deviceType: mobile ? (Math.min(sw, sh) >= 600 ? 'tablet' : 'mobile') : 'desktop',
     platform,
-    platformVersion: truncate(platFallback.platformVersion, 24),
+    platformVersion: trunc(plat.platformVersion, 24),
     deviceModel: inferAppleDeviceModel(sw, sh, dpr, platform),
     browser,
-    browserVersion: truncate(browserVersion, 20),
+    browserVersion: trunc(browserVersion, 20),
     cpuArch: '',
     screenW: sw,
     screenH: sh,
@@ -150,10 +116,10 @@ export function detectHardwareProfile({
     fboW: Math.round(fbo.width || 0),
     fboH: Math.round(fbo.height || 0),
     orientation: vh > vw ? 'portrait' : 'landscape',
-    cpuCores: Number(nav?.hardwareConcurrency) || 0,
-    deviceMemoryGb: Number(nav?.deviceMemory) || null,
+    cpuCores: num(nav?.hardwareConcurrency),
+    deviceMemoryGb: num(nav?.deviceMemory) || null,
     coarsePointer: isCoarsePointer(win),
-    netType: truncate(String(conn?.effectiveType || ''), 12),
+    netType: trunc(String(conn?.effectiveType || ''), 12),
     netRttMs: typeof conn?.rtt === 'number' && Number.isFinite(conn.rtt) ? Math.round(conn.rtt) : null,
     batteryPct: null,
     batteryCharging: null,
@@ -172,68 +138,56 @@ async function applyBatteryHints(profile, nav) {
   } catch {}
 }
 
-/** Asynchronously enriches model/OS/CPU arch/battery via browser APIs when supported. */
 export async function enrichHighEntropyHints(profile, nav = globalThis.navigator) {
   const fn = nav?.userAgentData?.getHighEntropyValues;
   if (typeof fn === 'function') {
     try {
-      const hints = await fn.call(nav.userAgentData, [
+      const h = await fn.call(nav.userAgentData, [
         'model',
         'platform',
         'platformVersion',
         'architecture',
         'bitness',
       ]);
-      if (hints?.model) profile.deviceModel = truncate(String(hints.model), 64);
-      if (hints?.platform) profile.platform = truncate(String(hints.platform), 40);
-      if (hints?.platformVersion) profile.platformVersion = truncate(String(hints.platformVersion), 24);
-      const arch = formatCpuArch(hints?.architecture, hints?.bitness);
-      if (arch) profile.cpuArch = truncate(arch, 20);
+      if (h?.model) profile.deviceModel = trunc(String(h.model), 64);
+      if (h?.platform) profile.platform = trunc(String(h.platform), 40);
+      if (h?.platformVersion) profile.platformVersion = trunc(String(h.platformVersion), 24);
+      const arch = formatCpuArch(h?.architecture, h?.bitness);
+      if (arch) profile.cpuArch = trunc(arch, 20);
     } catch {}
   }
   await applyBatteryHints(profile, nav);
   return profile;
 }
 
-function readGpuFrameTotalMs(postfx) {
-  const g = postfx?.gpuTimesMs;
-  if (!g || g.scene === null || !Number.isFinite(g.scene)) return null;
-  const bloom = g.bloom !== null && Number.isFinite(g.bloom) ? g.bloom : 0;
-  const grade = g.grade !== null && Number.isFinite(g.grade) ? g.grade : 0;
-  return g.scene + bloom + grade;
-}
-
-function readAudioSnapshot(sound) {
-  const s = sound?.getStats?.();
-  if (!s) return null;
-  return {
-    state: truncate(String(s.state || ''), 24),
-    sampleRate: Number(s.sampleRate) || 0,
-    latencyMs: Number(s.latencyMs) || 0,
-    peakVoices: Number(s.peakVoices) || 0,
-    droppedVoices: Number(s.droppedVoices) || 0,
-  };
-}
-
-function isReplaySessionState(state) {
+const isReplaySession = (state) => {
   const cur = state?.session?.current;
-  if (!cur) return false;
-  if (getSessionCaps(cur).isReplay) return true;
-  return cur === SESSION_STATE.PHOTO_INSPECT && Boolean(getSessionCaps(state.session.returnSession).isReplay);
-}
+  return Boolean(
+    cur &&
+    (getSessionCaps(cur).isReplay ||
+      (cur === SESSION_STATE.PHOTO_INSPECT && getSessionCaps(state.session.returnSession).isReplay))
+  );
+};
 
 function isGameplayActive(state) {
-  if (!state || state.attractMode || isReplaySessionState(state)) return false;
-  const caps = getStateCaps(state.fsm?.current);
-  return Boolean(caps.started && !caps.ended && !caps.simFrozen);
+  if (!state || state.attractMode || isReplaySession(state)) return false;
+  const c = getStateCaps(state.fsm?.current);
+  return Boolean(c.started && !c.ended && !c.simFrozen);
 }
+
+const calcGpuMs = (g) =>
+  !g || g.scene === null || !Number.isFinite(g.scene)
+    ? null
+    : g.scene + (Number.isFinite(g.bloom) ? g.bloom : 0) + (Number.isFinite(g.grade) ? g.grade : 0);
 
 function sendJsonPayload(endpoint, jsonStr, nav, fetchFn) {
   try {
-    if (typeof nav?.sendBeacon === 'function' && typeof Blob === 'function') {
-      const ok = nav.sendBeacon(endpoint, new Blob([jsonStr], { type: 'application/json' }));
-      if (ok) return true;
-    }
+    if (
+      typeof nav?.sendBeacon === 'function' &&
+      typeof Blob === 'function' &&
+      nav.sendBeacon(endpoint, new Blob([jsonStr], { type: 'application/json' }))
+    )
+      return true;
   } catch {}
   if (typeof fetchFn === 'function') {
     try {
@@ -250,354 +204,277 @@ function sendJsonPayload(endpoint, jsonStr, nav, fetchFn) {
   return false;
 }
 
-/**
- * Anonymous session profiling & gameplay telemetry collector.
- * Hot path (`recordFrame`) performs zero heap allocations; beacons fire only on lifecycle milestones.
- */
-export function createSessionTelemetry({
-  state,
-  settings,
-  renderer,
-  postfx,
-  sound = null,
-  splash = null,
-  urlParams = null,
-  getVersionInfo = null,
-  endpoint = './api/telemetry.php',
-  bootDelayMs = BOOT_FLUSH_DELAY_MS,
-  win = globalThis.window,
-  doc = globalThis.document,
-  nav = globalThis.navigator,
-  perf = globalThis.performance,
-  fetchFn = globalThis.fetch,
-} = {}) {
+export function createSessionTelemetry(cfg = {}) {
+  const {
+    state,
+    settings,
+    renderer,
+    postfx,
+    sound = null,
+    splash = null,
+    urlParams = null,
+    getVersionInfo = null,
+  } = cfg;
+  const {
+    endpoint = './api/telemetry.php',
+    bootDelayMs = 1800,
+    win = globalThis.window,
+    doc = globalThis.document,
+  } = cfg;
+  const { nav = globalThis.navigator, perf = globalThis.performance, fetchFn = globalThis.fetch } = cfg;
   const allowedByEnv = shouldEnableTelemetry({ settings, win, nav, urlParams });
   const cryptoObj = win?.crypto || globalThis.crypto;
-  const sessionId = generateSessionId(cryptoObj);
-  const writeKey = randomHexToken(16, cryptoObj);
-  const ref = sanitizeRefTag(urlParams?.get?.('ref') || '');
-  const startedAtMs = perf?.now ? perf.now() : Date.now();
+  const [sessionId, writeKey, ref] = [
+    generateSessionId(cryptoObj),
+    randomHex(16, cryptoObj),
+    sanitizeRefTag(urlParams?.get?.('ref') || ''),
+  ];
+  const nowMs = () => (perf?.now ? perf.now() : Date.now());
+  const startedAtMs = nowMs();
   const hardware = detectHardwareProfile({ renderer, postfx, win, nav });
-
-  const playAcc = createPerfAccumulator();
-  const menuAcc = createPerfAccumulator();
-
-  let playingSec = 0;
-  let runsStarted = 0;
-  let retries = 0;
-  let maxLevel = 0;
-  let maxPhase = 0;
-  let maxFsmState = GAME_STATE.TITLE;
-  let bestScore = 0;
-  let lastScore = 0;
-  let lastOutcome = 'NONE';
-  let firstPlayClickMs = null;
-  let liveEnemiesKilled = 0;
-  let liveBossesDefeated = 0;
-  let liveDeaths = 0;
-
-  const presetInit = truncate(String(settings?.preset || 'HIGH'), 24);
-  const resScaleInit = Number(settings?.resScale) || 100;
-  let resScaleMin = resScaleInit;
-  let lastResScale = resScaleInit;
-  let resScaleDrops = 0;
-
-  let inputTouch = false;
-  let inputKeyboard = false;
-  let inputGamepad = false;
-  let photoOpened = 0;
-  let settingsOpened = 0;
-  let jsErrors = 0;
-  let webglContextLost = 0;
-  let lastError = '';
-
-  let prevFsm = state.fsm.current;
-  let lastFlushMs = -MIN_BEACON_INTERVAL_MS;
-  let beaconsSent = 0;
-  let bootTimer = null;
-
-  function nowMs() {
-    return perf?.now ? perf.now() : Date.now();
-  }
-
-  function isActive() {
-    return allowedByEnv && settings.telemetry !== false;
-  }
-
-  function noteInputMode(mode) {
-    if (mode === 'touch') inputTouch = true;
-    else if (mode === 'keyboard') inputKeyboard = true;
-    else if (mode === 'gamepad') inputGamepad = true;
-  }
-
-  function noteUiOpen(kind) {
-    if (kind === 'photo') photoOpened++;
-    else if (kind === 'settings') settingsOpened++;
-  }
+  const [playAcc, menuAcc] = [createPerfAccumulator(), createPerfAccumulator()];
+  const [presetInit, resScaleInit] = [trunc(String(settings?.preset || 'HIGH'), 24), num(settings?.resScale, 100)];
+  const st = {
+    playingSec: 0,
+    runsStarted: 0,
+    retries: 0,
+    maxLevel: 0,
+    maxPhase: 0,
+    maxFsmState: GAME_STATE.TITLE,
+    bestScore: 0,
+    lastScore: 0,
+    lastOutcome: 'NONE',
+    firstPlayClickMs: null,
+    kills: 0,
+    bosses: 0,
+    deaths: 0,
+    resScaleMin: resScaleInit,
+    lastResScale: resScaleInit,
+    resScaleDrops: 0,
+    touch: false,
+    keyboard: false,
+    gamepad: false,
+    photoOpened: 0,
+    settingsOpened: 0,
+    jsErrors: 0,
+    webglContextLost: 0,
+    lastError: '',
+    prevFsm: state.fsm.current,
+    lastFlushMs: -MIN_BEACON_INTERVAL_MS,
+    beaconsSent: 0,
+    bootTimer: null,
+  };
+  const isActive = () => allowedByEnv && settings.telemetry !== false;
 
   function noteRunStart({ retry = false, isTouch = false } = {}) {
-    if (firstPlayClickMs === null) firstPlayClickMs = Math.round(nowMs() - startedAtMs);
-    if (retry) retries++;
-    else runsStarted++;
-    if (isTouch) inputTouch = true;
-    lastOutcome = 'PLAYING';
-    if (bootTimer !== null) {
-      clearTimeout(bootTimer);
-      bootTimer = null;
+    st.firstPlayClickMs ??= Math.round(nowMs() - startedAtMs);
+    if (retry) st.retries++;
+    else st.runsStarted++;
+    if (isTouch) st.touch = true;
+    st.lastOutcome = 'PLAYING';
+    if (st.bootTimer !== null) {
+      clearTimeout(st.bootTimer);
+      st.bootTimer = null;
       flush('run_start');
     }
   }
 
-  function trackDynamicResScale() {
-    const cur = Number(settings.resScale) || 100;
-    if (cur < resScaleMin) resScaleMin = cur;
-    if (cur < lastResScale) resScaleDrops++;
-    lastResScale = cur;
-  }
-
   function trackGameplayProgress(curFsm) {
-    const lvl = Number(state.level) || 1;
-    const ph = Number(state.fsm.activePhase) || 1;
-    if (lvl > maxLevel) {
-      const advanced = maxLevel > 0;
-      maxLevel = lvl;
-      if (advanced) flush('sector_advance');
+    const [lvl, ph] = [num(state.level, 1), num(state.fsm.activePhase, 1)];
+    if (lvl > st.maxLevel) {
+      const adv = st.maxLevel > 0;
+      st.maxLevel = lvl;
+      if (adv) flush('sector_advance');
     }
-    if (lvl === maxLevel && ph > maxPhase) maxPhase = ph;
-    maxFsmState = curFsm;
-    const score = Math.round(Number(state.score) || 0);
-    lastScore = score;
-    if (score > bestScore) bestScore = score;
-
-    if (state.touchX !== 0 || state.touchY !== 0) inputTouch = true;
-    if (state.padX !== 0 || state.padY !== 0) inputGamepad = true;
+    if (lvl === st.maxLevel && ph > st.maxPhase) st.maxPhase = ph;
+    st.maxFsmState = curFsm;
+    st.lastScore = Math.round(num(state.score));
+    if (st.lastScore > st.bestScore) st.bestScore = st.lastScore;
+    if (state.touchX !== 0 || state.touchY !== 0) st.touch = true;
+    if (state.padX !== 0 || state.padY !== 0) st.gamepad = true;
     const rs = state.runStats;
     if (rs) {
-      const kills = Number(rs.enemiesKilled) || 0;
-      const bosses = Number(rs.bossesDefeated) || 0;
-      const d = Number(rs.deaths) || 0;
-      if (kills > liveEnemiesKilled) liveEnemiesKilled = kills;
-      if (bosses > liveBossesDefeated) liveBossesDefeated = bosses;
-      if (d > liveDeaths) liveDeaths = d;
+      st.kills = Math.max(st.kills, num(rs.enemiesKilled));
+      st.bosses = Math.max(st.bosses, num(rs.bossesDefeated));
+      st.deaths = Math.max(st.deaths, num(rs.deaths));
     }
   }
 
-  function detectFsmMilestones(curFsm) {
-    if (curFsm === prevFsm) return;
-    prevFsm = curFsm;
-    if (curFsm === GAME_STATE.PAUSED_PHOTO) {
-      photoOpened++;
-      return;
-    }
-    if (state.attractMode || isReplaySessionState(state)) return;
-    if (curFsm === GAME_STATE.GAME_OVER) {
-      lastOutcome = 'GAME_OVER';
-      flush('game_over', { force: true });
-    } else if (curFsm === GAME_STATE.VICTORY) {
-      lastOutcome = 'VICTORY';
-      flush('victory', { force: true });
+  function onFsmChange(curFsm) {
+    if (curFsm === st.prevFsm) return;
+    st.prevFsm = curFsm;
+    if (curFsm === GAME_STATE.PAUSED_PHOTO) return void st.photoOpened++;
+    if (state.attractMode || isReplaySession(state)) return;
+    if (curFsm === GAME_STATE.GAME_OVER || curFsm === GAME_STATE.VICTORY) {
+      st.lastOutcome = curFsm;
+      flush(curFsm === GAME_STATE.GAME_OVER ? 'game_over' : 'victory', { force: true });
     }
   }
 
-  function recordFrame(dtMs, loopStats) {
+  function recordFrame(dtMs, ls) {
     if (!isActive()) return;
-    const simMs = loopStats.lastSimCpuMs ?? 0;
-    const prepMs = loopStats.lastPrepCpuMs ?? 0;
-    const subMs = loopStats.lastSubCpuMs ?? 0;
-    const gpuMs = readGpuFrameTotalMs(postfx);
-    const calls = renderer?.info?.render?.calls ?? 0;
-    const tris = renderer?.info?.render?.triangles ?? 0;
-
+    const r = renderer?.info?.render;
     const curFsm = state.fsm.current;
-    if (isGameplayActive(state)) {
-      if (dtMs > 0 && dtMs < 1000) playingSec += dtMs / 1000;
-      playAcc.recordFrame(dtMs, simMs, prepMs, subMs, gpuMs, calls, tris);
-      trackDynamicResScale();
+    const active = isGameplayActive(state);
+    (active ? playAcc : menuAcc).recordFrame(
+      dtMs,
+      ls.lastSimCpuMs ?? 0,
+      ls.lastPrepCpuMs ?? 0,
+      ls.lastSubCpuMs ?? 0,
+      calcGpuMs(postfx?.gpuTimesMs),
+      r?.calls ?? 0,
+      r?.triangles ?? 0
+    );
+    if (active) {
+      if (dtMs > 0 && dtMs < 1000) st.playingSec += dtMs / 1000;
+      const sc = num(settings.resScale, 100);
+      if (sc < st.resScaleMin) st.resScaleMin = sc;
+      if (sc < st.lastResScale) st.resScaleDrops++;
+      st.lastResScale = sc;
       trackGameplayProgress(curFsm);
-    } else {
-      menuAcc.recordFrame(dtMs, simMs, prepMs, subMs, gpuMs, calls, tris);
     }
-    detectFsmMilestones(curFsm);
-  }
-
-  function collectInputList() {
-    const out = [];
-    if (inputTouch) out.push('touch');
-    if (inputKeyboard) out.push('keyboard');
-    if (inputGamepad) out.push('gamepad');
-    return out;
+    onFsmChange(curFsm);
   }
 
   function buildPayload(reason = 'update') {
     const fbo = postfx?.getInternalSize?.();
-    if (fbo && fbo.width > 0) {
-      hardware.fboW = Math.round(fbo.width);
-      hardware.fboH = Math.round(fbo.height);
-    }
+    if (fbo?.width > 0) ((hardware.fboW = Math.round(fbo.width)), (hardware.fboH = Math.round(fbo.height)));
     const heapBytes = perf?.memory?.usedJSHeapSize;
-    if (typeof heapBytes === 'number' && heapBytes > 0) {
-      hardware.jsHeapMb = Math.round((heapBytes / (1024 * 1024)) * 10) / 10;
-    }
+    if (typeof heapBytes === 'number' && heapBytes > 0)
+      hardware.jsHeapMb = Math.round((heapBytes / 1048576) * 10) / 10;
     const usePlay = playAcc.getFrames() > 0;
-    const perfSummary = usePlay ? playAcc.summarize() : menuAcc.summarize();
     const boot = summarizeBootMetrics(splash?.marks || win?.__BOOT_METRICS__);
-    if (boot && firstPlayClickMs !== null) boot.firstPlayClickMs = firstPlayClickMs;
-    const pageSec = Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10);
-    const ver = getVersionInfo?.() || null;
-    const resolvedAppVer = ver?.version && ver.version !== 'dev' ? ver.version : '';
-
+    if (boot && st.firstPlayClickMs !== null) boot.firstPlayClickMs = st.firstPlayClickMs;
+    const [ver, aud] = [getVersionInfo?.() || null, sound?.getStats?.()];
     return {
       v: 1,
       sessionId,
       writeKey,
-      reason: truncate(String(reason), 24),
+      reason: trunc(String(reason), 24),
       ref,
       build: {
-        appVersion: truncate(String(resolvedAppVer), 32),
-        gitSha: truncate(String(ver?.commitShort || ''), 16),
-        releaseId: truncate(String(ver?.releaseId || ''), 32),
+        appVersion: trunc(String(ver?.version && ver.version !== 'dev' ? ver.version : ''), 32),
+        gitSha: trunc(String(ver?.commitShort || ''), 16),
+        releaseId: trunc(String(ver?.releaseId || ''), 32),
       },
       hardware,
       config: {
         presetInit,
-        presetCurrent: truncate(String(settings.preset || 'HIGH'), 24),
+        presetCurrent: trunc(String(settings.preset || 'HIGH'), 24),
         resScaleInit,
-        resScaleCurrent: Number(settings.resScale) || 100,
-        resScaleMin,
-        resScaleDrops,
-        dprCap: truncate(String(settings.dprCap || '1.0'), 8),
-        msaa: Number(settings.msaa) || 0,
-        effectiveMsaa: postfx?.getEffectiveMsaa?.() ?? (Number(settings.msaa) || 0),
+        resScaleCurrent: num(settings.resScale, 100),
+        resScaleMin: st.resScaleMin,
+        resScaleDrops: st.resScaleDrops,
+        dprCap: trunc(String(settings.dprCap || '1.0'), 8),
+        msaa: num(settings.msaa),
+        effectiveMsaa: postfx?.getEffectiveMsaa?.() ?? num(settings.msaa),
         fxaa: Boolean(settings.fxaa),
         specularAA: settings.specularAA !== false,
-        bloomMode: truncate(String(postfx?.getBloomMode?.() || ''), 16),
+        bloomMode: trunc(String(postfx?.getBloomMode?.() || ''), 16),
         anisoActive: postfx?.getGpuProfile?.()?.policy?.maxAnisotropy ?? 1,
-        giMode: Number(settings.giMode) || 0,
-        waterReflMode: Number(settings.waterReflectionMode) || 0,
-        shipReflMode: Number(settings.shipReflectionMode) || 0,
-        staticShadowMode: Number(settings.staticShadowMode) || 0,
-        fpsFloor: Number(settings.fpsFloor) || 0,
-        fpsCap: Number(settings.fpsCap) || 0,
+        giMode: num(settings.giMode),
+        waterReflMode: num(settings.waterReflectionMode),
+        shipReflMode: num(settings.shipReflectionMode),
+        staticShadowMode: num(settings.staticShadowMode),
+        fpsFloor: num(settings.fpsFloor),
+        fpsCap: num(settings.fpsCap),
         autoFire: Boolean(settings.autoFire),
       },
       boot,
-      perf: {
-        scope: usePlay ? 'gameplay' : 'attract',
-        ...perfSummary,
-      },
+      perf: { scope: usePlay ? 'gameplay' : 'attract', ...(usePlay ? playAcc.summarize() : menuAcc.summarize()) },
       session: {
-        pageSec,
-        playingSec: Math.round(playingSec * 10) / 10,
-        runsStarted,
-        retries,
-        maxLevel,
-        maxPhase,
-        maxFsmState: truncate(String(maxFsmState), 24),
-        bestScore,
-        lastScore,
-        lastOutcome: runsStarted === 0 && retries === 0 ? 'ATTRACT_ONLY' : lastOutcome,
-        inputs: collectInputList(),
-        photoOpened,
-        settingsOpened,
-        enemiesKilled: liveEnemiesKilled,
-        bossesDefeated: liveBossesDefeated,
-        deaths: liveDeaths,
+        pageSec: Math.max(0, Math.round((nowMs() - startedAtMs) / 100) / 10),
+        playingSec: Math.round(st.playingSec * 10) / 10,
+        runsStarted: st.runsStarted,
+        retries: st.retries,
+        maxLevel: st.maxLevel,
+        maxPhase: st.maxPhase,
+        maxFsmState: trunc(String(st.maxFsmState), 24),
+        bestScore: st.bestScore,
+        lastScore: st.lastScore,
+        lastOutcome: st.runsStarted === 0 && st.retries === 0 ? 'ATTRACT_ONLY' : st.lastOutcome,
+        inputs: ['touch', 'keyboard', 'gamepad'].filter((k) => st[k]),
+        photoOpened: st.photoOpened,
+        settingsOpened: st.settingsOpened,
+        enemiesKilled: st.kills,
+        bossesDefeated: st.bosses,
+        deaths: st.deaths,
       },
-      audio: readAudioSnapshot(sound),
-      errors: {
-        jsErrors,
-        webglContextLost,
-        lastError,
-      },
+      audio: aud
+        ? {
+            state: trunc(String(aud.state || ''), 24),
+            sampleRate: num(aud.sampleRate),
+            latencyMs: num(aud.latencyMs),
+            peakVoices: num(aud.peakVoices),
+            droppedVoices: num(aud.droppedVoices),
+          }
+        : null,
+      errors: { jsErrors: st.jsErrors, webglContextLost: st.webglContextLost, lastError: st.lastError },
     };
   }
 
   function flush(reason = 'update', { force = false } = {}) {
     if (!isActive()) return false;
     const t = nowMs();
-    if (!force && t - lastFlushMs < MIN_BEACON_INTERVAL_MS) return false;
-    lastFlushMs = t;
-    const payload = buildPayload(reason);
-    const ok = sendJsonPayload(endpoint, JSON.stringify(payload), nav, fetchFn);
-    if (ok) beaconsSent++;
+    if (!force && t - st.lastFlushMs < MIN_BEACON_INTERVAL_MS) return false;
+    st.lastFlushMs = t;
+    const ok = sendJsonPayload(endpoint, JSON.stringify(buildPayload(reason)), nav, fetchFn);
+    if (ok) st.beaconsSent++;
     return ok;
   }
 
-  function noteBootReady() {
-    if (!isActive()) return;
-    enrichHighEntropyHints(hardware, nav).catch(() => {});
-    if (bootTimer !== null) clearTimeout(bootTimer);
-    bootTimer = setTimeout(() => {
-      bootTimer = null;
-      flush('boot_ready', { force: true });
-    }, bootDelayMs);
-  }
+  const noteErr = (msg) => (st.jsErrors++, (st.lastError ||= trunc(String(msg), 160)));
+  const handlers = [
+    [doc, 'visibilitychange', () => doc.visibilityState === 'hidden' && flush('hidden', { force: true })],
+    [win, 'pagehide', () => flush('pagehide', { force: true })],
+    [
+      win,
+      'keydown',
+      () => !state.attractMode && !isReplaySession(state) && state.started && (st.keyboard = true),
+      { passive: true },
+    ],
+    [win, 'error', (ev) => noteErr(ev?.message || 'window_error')],
+    [win, 'unhandledrejection', (ev) => noteErr(ev?.reason?.message || 'unhandled_rejection')],
+    [
+      renderer?.domElement,
+      'webglcontextlost',
+      () => (st.webglContextLost++, (st.lastError ||= 'webglcontextlost'), flush('webgl_lost', { force: true })),
+    ],
+  ];
+  if (allowedByEnv) for (const [t, ev, fn, opts] of handlers) t?.addEventListener?.(ev, fn, opts);
 
-  const onVisibilityChange = () => {
-    if (doc.visibilityState === 'hidden') flush('hidden', { force: true });
-  };
-  const onPageHide = () => flush('pagehide', { force: true });
-  const onKeyDown = () => {
-    if (!state.attractMode && !isReplaySessionState(state) && state.started) inputKeyboard = true;
-  };
-  const onWindowError = (ev) => {
-    jsErrors++;
-    if (!lastError) lastError = truncate(String(ev?.message || 'window_error'), 160);
-  };
-  const onUnhandledRejection = (ev) => {
-    jsErrors++;
-    if (!lastError) lastError = truncate(String(ev?.reason?.message || 'unhandled_rejection'), 160);
-  };
-  const onContextLost = () => {
-    webglContextLost++;
-    if (!lastError) lastError = 'webglcontextlost';
-    flush('webgl_lost', { force: true });
-  };
-
-  if (allowedByEnv) {
-    doc?.addEventListener?.('visibilitychange', onVisibilityChange);
-    win?.addEventListener?.('pagehide', onPageHide);
-    win?.addEventListener?.('keydown', onKeyDown, { passive: true });
-    win?.addEventListener?.('error', onWindowError);
-    win?.addEventListener?.('unhandledrejection', onUnhandledRejection);
-    renderer?.domElement?.addEventListener?.('webglcontextlost', onContextLost);
-  }
-
-  function dispose() {
-    if (bootTimer !== null) {
-      clearTimeout(bootTimer);
-      bootTimer = null;
-    }
-    doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
-    win?.removeEventListener?.('pagehide', onPageHide);
-    win?.removeEventListener?.('keydown', onKeyDown);
-    win?.removeEventListener?.('error', onWindowError);
-    win?.removeEventListener?.('unhandledrejection', onUnhandledRejection);
-    renderer?.domElement?.removeEventListener?.('webglcontextlost', onContextLost);
-  }
-
-  function getUploadContext() {
-    return {
+  return {
+    sessionId,
+    isEnabled: isActive,
+    recordFrame,
+    noteRunStart,
+    buildPayload,
+    flush,
+    getBeaconsSent: () => st.beaconsSent,
+    getUploadContext: () => ({
       sessionId,
       writeKey,
       deviceType: hardware.deviceType || '',
       gpuProfile: hardware.gpuProfileId || '',
       telemetryActive: isActive(),
-    };
-  }
-
-  return {
-    sessionId,
-    isEnabled: isActive,
-    getUploadContext,
-    recordFrame,
-    noteBootReady,
-    noteRunStart,
-    noteInputMode,
-    noteUiOpen,
-    buildPayload,
-    flush,
-    dispose,
-    getBeaconsSent: () => beaconsSent,
+    }),
+    noteBootReady: () => {
+      if (!isActive()) return;
+      enrichHighEntropyHints(hardware, nav).catch(() => {});
+      if (st.bootTimer !== null) clearTimeout(st.bootTimer);
+      st.bootTimer = setTimeout(() => ((st.bootTimer = null), flush('boot_ready', { force: true })), bootDelayMs);
+    },
+    noteInputMode: (m) => {
+      if (m === 'touch' || m === 'keyboard' || m === 'gamepad') st[m] = true;
+    },
+    noteUiOpen: (k) => {
+      if (k === 'photo') st.photoOpened++;
+      else if (k === 'settings') st.settingsOpened++;
+    },
+    dispose: () => {
+      if (st.bootTimer !== null) clearTimeout(st.bootTimer);
+      st.bootTimer = null;
+      for (const [t, ev, fn] of handlers) t?.removeEventListener?.(ev, fn);
+    },
   };
 }

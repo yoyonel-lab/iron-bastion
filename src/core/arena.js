@@ -1,15 +1,5 @@
-/** Explicit entity lifecycle states for Arena slots and scenery. */
-export const LIFE_STATE = Object.freeze({
-  FREE: 0,
-  ACTIVE_IN_SCREEN: 1,
-  ACTIVE_OFFSCREEN: 2,
-  DYING: 3,
-});
+export const LIFE_STATE = Object.freeze({ FREE: 0, ACTIVE_IN_SCREEN: 1, ACTIVE_OFFSCREEN: 2, DYING: 3 });
 
-/**
- * Fixed-capacity pre-allocated Arena memory pool.
- * Zero runtime heap/GPU allocations, O(1) acquire/release, no array splicing.
- */
 export class ArenaPool {
   constructor(capacity, factory, { lazy = false, onHydrate = null } = {}) {
     this.capacity = capacity;
@@ -28,17 +18,17 @@ export class ArenaPool {
   hydrate() {
     if (this.hydrated) return false;
     this.hydrated = true;
-    const capacity = this.capacity;
-    this.slots = new Array(capacity);
-    this.freeTop = capacity;
-    for (let i = 0; i < capacity; i++) {
+    const cap = this.capacity;
+    this.slots = new Array(cap);
+    this.freeTop = cap;
+    for (let i = 0; i < cap; i++) {
       const slot = this._factory(i);
       slot.poolIdx = i;
       slot.genId = 0;
       slot.lifeState = LIFE_STATE.FREE;
       slot.alive = false;
       this.slots[i] = slot;
-      this.freeStack[i] = capacity - 1 - i;
+      this.freeStack[i] = cap - 1 - i;
       this.slotToActivePos[i] = -1;
     }
     this._onHydrate?.(this.slots);
@@ -47,15 +37,8 @@ export class ArenaPool {
 
   acquire() {
     if (!this.hydrated) this.hydrate();
-    let idx;
-    if (this.freeTop > 0) {
-      idx = this.freeStack[--this.freeTop];
-    } else {
-      // Deterministic ring-recycle of oldest active slot if pool saturated
-      idx = this.activeIndices[0];
-      this.releaseSlotIndex(idx);
-      idx = this.freeStack[--this.freeTop];
-    }
+    if (this.freeTop === 0) this.releaseSlotIndex(this.activeIndices[0]);
+    const idx = this.freeStack[--this.freeTop];
     const pos = this.activeCount++;
     this.activeIndices[pos] = idx;
     this.slotToActivePos[idx] = pos;
@@ -71,13 +54,12 @@ export class ArenaPool {
     if (pos < 0) return;
     const lastPos = --this.activeCount;
     if (pos !== lastPos) {
-      const movedIdx = this.activeIndices[lastPos];
-      this.activeIndices[pos] = movedIdx;
-      this.slotToActivePos[movedIdx] = pos;
+      const moved = this.activeIndices[lastPos];
+      this.activeIndices[pos] = moved;
+      this.slotToActivePos[moved] = pos;
     }
     this.slotToActivePos[idx] = -1;
     this.freeStack[this.freeTop++] = idx;
-
     const slot = this.slots[idx];
     slot.lifeState = LIFE_STATE.FREE;
     slot.alive = false;
@@ -86,9 +68,7 @@ export class ArenaPool {
   }
 
   releaseAll() {
-    while (this.activeCount > 0) {
-      this.releaseSlotIndex(this.activeIndices[this.activeCount - 1]);
-    }
+    while (this.activeCount > 0) this.releaseSlotIndex(this.activeIndices[this.activeCount - 1]);
   }
 
   resetDeterministic() {

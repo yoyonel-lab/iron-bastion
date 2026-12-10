@@ -1,131 +1,52 @@
 import { PRESETS, UI_THEME_PRESETS, buildOptimalSettingsForGpuProfile, saveSettings } from './settings.js';
 import { ARWING_LIVERIES } from './arwingLiveries.js';
 
+const keySet = (s) => Object.freeze(new Set(s.split(' ')));
+const SHIP_KEYS = [
+  'shipLivery',
+  'shipPrimary',
+  'shipSecondary',
+  'shipAccent',
+  'shipTrim',
+  'shipCanopy',
+  'shipFinish',
+];
+
 export const SETTING_DOMAINS = Object.freeze({
-  graphics: Object.freeze(
-    new Set([
-      'preset',
-      'resScale',
-      'resCeiling',
-      'dprCap',
-      'msaa',
-      'fxaa',
-      'specularAA',
-      'pomMode',
-      'aoMode',
-      'aoIntensity',
-      'giMode',
-      'giQuality',
-      'giIntensity',
-      'staticShadowMode',
-      'staticShadowStrength',
-      'waterReflectionMode',
-      'waterSwellHeight',
-      'waterSwellSpeed',
-      'waterSwellFoam',
-      'shipReflectionMode',
-      'sunMode',
-      'cloudMode',
-      'waterShadowStrength',
-      'bloomStr',
-      'bloomDiv',
-      'exposure',
-      'smokeBrightness',
-      'smokeOpacity',
-      'grain',
-      'ca',
-      'ibl',
-      'fpsFloor',
-      'fpsCap',
-    ])
+  graphics: keySet(
+    'preset resScale resCeiling dprCap msaa fxaa specularAA pomMode aoMode aoIntensity giMode giQuality giIntensity staticShadowMode staticShadowStrength waterReflectionMode waterSwellHeight waterSwellSpeed waterSwellFoam shipReflectionMode sunMode cloudMode waterShadowStrength bloomStr bloomDiv exposure smokeBrightness smokeOpacity grain ca ibl fpsFloor fpsCap'
   ),
-  audio: Object.freeze(
-    new Set([
-      'preset',
-      'volMaster',
-      'volSfx',
-      'volBgm',
-      'volComms',
-      'sfxSubGain',
-      'sfxReverbMix',
-      'sfxDelayMix',
-      'audioSpatial',
-      'audioDucking',
-      'bgmOrchestral',
-      'audioMaxVoices',
-    ])
+  audio: keySet(
+    'preset volMaster volSfx volBgm volComms sfxSubGain sfxReverbMix sfxDelayMix audioSpatial audioDucking bgmOrchestral audioMaxVoices'
   ),
-  controls: Object.freeze(new Set(['touchScale', 'touchOpacity', 'touchLeftHanded', 'haptics', 'autoFire'])),
-  ui: Object.freeze(
-    new Set([
-      'hudStyle',
-      'hudBgOpacity',
-      'uiModalOpacity',
-      'replayBgOpacity',
-      'uiBlur',
-      'showFps',
-      'telemetry',
-      'replayCloud',
-    ])
-  ),
-  ship: Object.freeze(
-    new Set(['shipLivery', 'shipPrimary', 'shipSecondary', 'shipAccent', 'shipTrim', 'shipCanopy', 'shipFinish'])
-  ),
+  controls: keySet('touchScale touchOpacity touchLeftHanded haptics autoFire'),
+  ui: keySet('hudStyle hudBgOpacity uiModalOpacity replayBgOpacity uiBlur showFps telemetry replayCloud'),
+  ship: Object.freeze(new Set(SHIP_KEYS)),
 });
 
 const ALL_DOMAINS = Object.freeze(['graphics', 'audio', 'controls', 'ui', 'ship']);
 
 function resolveDomainsForKeys(keys) {
   const out = new Set();
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i];
-    for (let d = 0; d < ALL_DOMAINS.length; d++) {
-      const dom = ALL_DOMAINS[d];
-      if (SETTING_DOMAINS[dom].has(k)) out.add(dom);
-    }
-  }
+  for (const k of keys) for (const d of ALL_DOMAINS) if (SETTING_DOMAINS[d].has(k)) out.add(d);
   return out;
 }
 
-/**
- * Domain-scoped reactive Settings Store (zero runtime deps, preserves live `settings`
- * reference for full compatibility with `window.__IRON_BASTION__.settings` & benchmarks).
- */
 export function createSettingsStore(initialSettings, { persist = saveSettings } = {}) {
   const settings = initialSettings;
-  const listeners = new Map([
-    ['graphics', []],
-    ['audio', []],
-    ['controls', []],
-    ['ui', []],
-    ['ship', []],
-    ['all', []],
-  ]);
+  const listeners = new Map([...ALL_DOMAINS, 'all'].map((d) => [d, []]));
 
   function emitDomain(domain, meta) {
     const list = listeners.get(domain);
-    if (!list) return;
-    for (let i = 0; i < list.length; i++) {
-      list[i](settings, meta);
-    }
-  }
-
-  function notify(domainSet, meta) {
-    for (let i = 0; i < ALL_DOMAINS.length; i++) {
-      const dom = ALL_DOMAINS[i];
-      if (domainSet.has(dom)) emitDomain(dom, meta);
-    }
-    emitDomain('all', meta);
+    if (list) for (let i = 0; i < list.length; i++) list[i](settings, meta);
   }
 
   function commit({ rebuildTarget = false, domains = null, changedKeys = null } = {}) {
     persist(settings);
-    const domainSet = domains ? new Set(domains) : new Set(ALL_DOMAINS);
-    notify(domainSet, {
-      rebuildTarget: Boolean(rebuildTarget),
-      domains: domainSet,
-      changedKeys: changedKeys || [],
-    });
+    const domainSet = new Set(domains || ALL_DOMAINS);
+    const meta = { rebuildTarget: Boolean(rebuildTarget), domains: domainSet, changedKeys: changedKeys || [] };
+    for (const d of ALL_DOMAINS) if (domainSet.has(d)) emitDomain(d, meta);
+    emitDomain('all', meta);
     return settings;
   }
 
@@ -141,22 +62,28 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
   ) {
     if (!partial || typeof partial !== 'object') return settings;
     const keys = Object.keys(partial);
-    if (keys.length === 0) return settings;
+    if (!keys.length) return settings;
     const prevMsaa = settings.msaa;
     Object.assign(settings, partial);
-    if (!preserveCeiling && Object.prototype.hasOwnProperty.call(partial, 'resScale')) {
-      settings.resCeiling = settings.resScale;
-    }
-    if (markCustom) settings.preset = 'CUSTOM';
-    if (markThemeCustom) settings.hudStyle = 'CUSTOM';
-    if (markShipCustom) settings.shipLivery = 'CUSTOM';
-
+    if (!preserveCeiling && Object.hasOwn(partial, 'resScale')) settings.resCeiling = settings.resScale;
     const domains = resolveDomainsForKeys(keys);
-    if (markCustom) domains.add('graphics');
-    if (markThemeCustom) domains.add('ui');
-    if (markShipCustom) domains.add('ship');
-    const needRebuild = Boolean(rebuildTarget) || settings.msaa !== prevMsaa;
-    return commit({ rebuildTarget: needRebuild, domains, changedKeys: keys });
+    if (markCustom) {
+      settings.preset = 'CUSTOM';
+      domains.add('graphics');
+    }
+    if (markThemeCustom) {
+      settings.hudStyle = 'CUSTOM';
+      domains.add('ui');
+    }
+    if (markShipCustom) {
+      settings.shipLivery = 'CUSTOM';
+      domains.add('ship');
+    }
+    return commit({
+      rebuildTarget: Boolean(rebuildTarget) || settings.msaa !== prevMsaa,
+      domains,
+      changedKeys: keys,
+    });
   }
 
   function applyPreset(presetName) {
@@ -200,28 +127,17 @@ export function createSettingsStore(initialSettings, { persist = saveSettings } 
   function applyShipLiveryPreset(liveryKey) {
     const liv = ARWING_LIVERIES[liveryKey];
     if (!liv) return false;
+    const { shipPrimary, shipSecondary, shipAccent, shipTrim, shipCanopy, shipFinish } = liv;
     Object.assign(settings, {
       shipLivery: liveryKey,
-      shipPrimary: liv.shipPrimary,
-      shipSecondary: liv.shipSecondary,
-      shipAccent: liv.shipAccent,
-      shipTrim: liv.shipTrim,
-      shipCanopy: liv.shipCanopy,
-      shipFinish: liv.shipFinish,
+      shipPrimary,
+      shipSecondary,
+      shipAccent,
+      shipTrim,
+      shipCanopy,
+      shipFinish,
     });
-    commit({
-      rebuildTarget: false,
-      domains: ['ship'],
-      changedKeys: [
-        'shipLivery',
-        'shipPrimary',
-        'shipSecondary',
-        'shipAccent',
-        'shipTrim',
-        'shipCanopy',
-        'shipFinish',
-      ],
-    });
+    commit({ rebuildTarget: false, domains: ['ship'], changedKeys: SHIP_KEYS });
     return true;
   }
 

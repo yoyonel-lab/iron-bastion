@@ -1,18 +1,15 @@
 import { NOOP_HAPTICS } from './haptics.js';
 import { getStateCaps } from '../core/gameFsm.js';
 
-/**
- * Input-source agnostic gameplay actions shared by keyboard, mouse, touch and gamepad.
- * Each helper only mutates the shared game state or delegates to simulation / photo controllers.
- */
-
+/** Input-source agnostic gameplay actions shared by keyboard, mouse, touch and gamepad. */
 export const ROLL_BUFFER_SEC = 0.12;
 export const ROLL_DOUBLE_TAP_WINDOW_SEC = 0.28;
 
-function resolveRollDir(codeOrDir) {
-  if (typeof codeOrDir === 'number') return codeOrDir >= 0 ? 1 : -1;
-  return codeOrDir === 'KeyQ' ? 1 : -1;
-}
+export const dispatchOr = (bus, cmd, payload, fallback) =>
+  bus?.hasHandler?.(cmd) ? bus.dispatch(cmd, payload) : fallback();
+
+const resolveRollDir = (codeOrDir) =>
+  typeof codeOrDir === 'number' ? (codeOrDir >= 0 ? 1 : -1) : codeOrDir === 'KeyQ' ? 1 : -1;
 
 export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTICS) {
   if (!getStateCaps(state.fsm.current).canRoll) return;
@@ -23,30 +20,21 @@ export function triggerBarrelRoll(code, state, kin, sound, haptics = NOOP_HAPTIC
     return;
   }
   const perf = state.shipDamage?.perf;
-  const rollDuration = perf?.rollDuration ?? 0.42;
-  const rollCooldown = perf?.rollCooldown ?? 0.14;
-  const rollImpulse = perf?.rollImpulse ?? 14.5;
+  const dur = perf?.rollDuration ?? 0.42;
   state.rollBufferTimer = 0;
   state.rollDir = dir;
-  state.rollDuration = rollDuration;
-  state.rollTimer = rollDuration;
-  state.rollCooldown = rollCooldown;
-  kin.shipVel.x += -state.rollDir * rollImpulse;
+  state.rollDuration = state.rollTimer = dur;
+  state.rollCooldown = perf?.rollCooldown ?? 0.14;
+  kin.shipVel.x += -dir * (perf?.rollImpulse ?? 14.5);
   sound.playBarrelRoll();
   haptics.roll();
 }
 
-/**
- * Handles a fresh (non-repeat) wing-bank press (`KeyQ`/`LB` = left `+1`, `KeyE`/`RB` = right `-1`).
- * Single tap arms the double-tap window while the held key tilts the wings; a second tap in the
- * same direction within `ROLL_DOUBLE_TAP_WINDOW_SEC` fires a Barrel Roll.
- */
 export function pressBankButton(codeOrDir, state, kin, sound, haptics = NOOP_HAPTICS) {
   if (!getStateCaps(state.fsm.current).canRoll) return false;
   const dir = resolveRollDir(codeOrDir);
   if (state.bankTapTimer > 0 && state.bankTapDir === dir) {
-    state.bankTapTimer = 0;
-    state.bankTapDir = 0;
+    state.bankTapTimer = state.bankTapDir = 0;
     triggerBarrelRoll(dir, state, kin, sound, haptics);
     return true;
   }
@@ -62,13 +50,11 @@ export function beginLock(state) {
 
 export function releaseHomingLock(state, sim) {
   const tgt = state.lockedTarget;
-  if (getStateCaps(state.fsm.current).canLock && tgt && tgt.alive && (tgt.genId || 0) === state.lockedTargetGen) {
+  if (getStateCaps(state.fsm.current).canLock && tgt?.alive && (tgt.genId || 0) === state.lockedTargetGen)
     sim.spawnHomingBolt(tgt);
-  }
   state.rmbHeld = false;
-  state.rmbHoldTime = 0;
+  state.rmbHoldTime = state.lockedTargetGen = 0;
   state.lockedTarget = null;
-  state.lockedTargetGen = 0;
 }
 
 export function setFire(state, on) {
@@ -93,9 +79,7 @@ export function photoResetView(photo, sound) {
 }
 
 export function photoToggleUi(state, photoOrCallback = null) {
-  if (typeof photoOrCallback?.togglePhotoUi === 'function') {
-    return photoOrCallback.togglePhotoUi();
-  }
+  if (typeof photoOrCallback?.togglePhotoUi === 'function') return photoOrCallback.togglePhotoUi();
   state.photoUiHidden = !state.photoUiHidden;
   if (typeof photoOrCallback === 'function') photoOrCallback(state.photoUiHidden);
   return state.photoUiHidden;

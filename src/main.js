@@ -54,7 +54,7 @@ import { createEndScreenController } from './ui/endScreen.js';
 import { createSectorBannerController } from './ui/sectorBanner.js';
 import { createPhotoOverlay } from './ui/photoOverlay.js';
 import { createUiShell } from './ui/uiShell.js';
-import { initSettingsAndProfiler } from './ui/settingsPanel.js';
+import { initSettingsAndProfiler, mountSettingsDom } from './ui/settingsPanel.js';
 import { createPauseMenuController } from './ui/pauseMenu.js';
 import { createHudController } from './ui/hud.js';
 import { createMobileShell } from './ui/mobileShell.js';
@@ -66,224 +66,166 @@ import { createTouchControls } from './input/touchControls.js';
 import { createGamepadController } from './input/gamepad.js';
 
 const ATTRACT_REPLAY_URL = 'replays/campaign.ibr2';
+const CLOUD_DEBUG_MAP = { 1: 1, sky: 1, bands: 1, 2: 2, shadows: 2, ocean: 2, 3: 3, split: 3, ab: 3 };
+const AA_DEBUG_MAP = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
+const MOBILE_TRIGGERS = (
+  'btn-play btn-start-level1 btn-start-level2 btn-start-level3 btn-start-boss btn-start-boss2 ' +
+  'btn-start-boss3 btn-watch-last-replay btn-retry-sector btn-replay btn-next-sector btn-end-watch-replay'
+).split(' ');
+const clampInt = (raw, lo, hi, fb = 0) => Math.max(lo, Math.min(hi, Number.parseInt(raw, 10) || fb));
+const clearVeil = (b) => {
+  b?.setTransitionVeil?.(0, '#ffffff');
+  b?.hideBanner?.();
+};
 
-function tagSceneryOwner(gpuManager, list, owner, scope) {
-  if (!gpuManager || !list) return;
-  if (list.bossBackdrop) gpuManager.tagResource(list.bossBackdrop, { owner, scope });
-  for (let i = 0; i < list.length; i++) {
-    if (list[i]?.mesh) gpuManager.tagResource(list[i].mesh, { owner, scope });
-  }
-  list.instancedMeshes?.forEach((m) => gpuManager.tagResource(m, { owner, scope }));
+function tagSceneryOwner(gm, list, owner, scope) {
+  if (!gm || !list) return;
+  if (list.bossBackdrop) gm.tagResource(list.bossBackdrop, { owner, scope });
+  for (let i = 0; i < list.length; i++) if (list[i]?.mesh) gm.tagResource(list[i].mesh, { owner, scope });
+  list.instancedMeshes?.forEach((m) => gm.tagResource(m, { owner, scope }));
 }
 
-function copySceneryInto(target, built) {
+function finalizeScenery(target, built, gm, owner, scope) {
   target.length = 0;
   for (let i = 0; i < built.length; i++) target.push(built[i]);
-  if (built.instancedMeshes) target.instancedMeshes = built.instancedMeshes;
-  if (built.syncInstances) target.syncInstances = built.syncInstances;
-  if (built.bossBackdrop) target.bossBackdrop = built.bossBackdrop;
-  if (built.waterfallRig) target.waterfallRig = built.waterfallRig;
-}
-
-function hideSceneryList(list) {
-  if (list.bossBackdrop) list.bossBackdrop.visible = false;
-  for (let i = 0; i < list.length; i++) {
-    if (list[i]?.mesh) list[i].mesh.visible = false;
+  for (const k of ['instancedMeshes', 'syncInstances', 'bossBackdrop', 'waterfallRig'])
+    if (built[k]) target[k] = built[k];
+  tagSceneryOwner(gm, target, owner, scope);
+  if (target.bossBackdrop) {
+    target.bossBackdrop.visible = false;
+    stripUnusedBasicAttributes(target.bossBackdrop);
   }
-  list.instancedMeshes?.forEach((m) => {
-    m.visible = false;
-  });
+  for (const item of target) {
+    if (!item?.mesh) continue;
+    item.mesh.visible = false;
+    stripUnusedBasicAttributes(item.mesh);
+  }
+  target.instancedMeshes?.forEach((m) => (m.visible = false));
 }
 
-function buildWorldEntities(gfx, { deferSectors = false } = {}) {
-  const {
-    scene,
-    textures,
-    materials,
-    oceanMat,
-    staticShadows,
-    precomputedGi,
-    waterReflections,
-    shipReflections,
-    gpuManager,
-  } = gfx;
+function addBoss(scene, gm, bossObj, owner, scope) {
+  bossObj.root.visible = false;
+  gm?.tagResource(bossObj.root, { owner, scope });
+  scene.add(bossObj.root);
+  return bossObj;
+}
+
+function buildWorldEntities(gfx, deferSectors = false) {
+  const { scene, textures, materials, oceanMat, gpuManager: gm } = gfx;
+  const { staticShadows, precomputedGi, waterReflections, shipReflections } = gfx;
   const arwing = createArwingRig(textures);
   arwing.shipRoot.scale.setScalar(ARWING_SCALE);
   arwing.hitboxParts = SHIP_HITBOX_PARTS;
-  gpuManager?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
+  gm?.tagResource(arwing.shipRoot, { owner: 'arwing', scope: 'global' });
   scene.add(arwing.shipRoot);
   arwing.shipRoot.position.set(0, 6.5, 0);
 
-  const boss = createIronBastionBoss(materials);
-  boss.root.visible = false;
-  gpuManager?.tagResource(boss.root, { owner: 'boss1', scope: 'sector-1' });
-  scene.add(boss.root);
-  const canyonBoss = createCanyonGoliathBoss(materials);
-  canyonBoss.root.visible = false;
-  gpuManager?.tagResource(canyonBoss.root, { owner: 'boss2', scope: 'sector-2' });
-  scene.add(canyonBoss.root);
-  const boaBoss = createAmazonBoaBoss(materials);
-  boaBoss.root.visible = false;
-  gpuManager?.tagResource(boaBoss.root, { owner: 'boss3', scope: 'sector-3' });
-  scene.add(boaBoss.root);
-
+  const boss = addBoss(scene, gm, createIronBastionBoss(materials), 'boss1', 'sector-1');
+  const canyonBoss = addBoss(scene, gm, createCanyonGoliathBoss(materials), 'boss2', 'sector-2');
+  const boaBoss = addBoss(scene, gm, createAmazonBoaBoss(materials), 'boss3', 'sector-3');
   const worldPropsGroup = new THREE.Group();
   scene.add(worldPropsGroup);
   const sceneryList = spawnCorridorScenery(worldPropsGroup, materials);
   const canyonSceneryList = [];
   const jungleSceneryList = [];
-  tagSceneryOwner(gpuManager, sceneryList, 'sceneryS1', 'sector-1');
-  staticShadows?.registerSectorCasters?.({
-    level: 1,
-    sceneryList,
-    extraStaticMeshes: [{ root: boss.carrierHull, sourceVisibility: boss.root, phase2Only: true }],
-  });
+  tagSceneryOwner(gm, sceneryList, 'sceneryS1', 'sector-1');
+  const s1Extra = [{ root: boss.carrierHull, sourceVisibility: boss.root, phase2Only: true }];
+  staticShadows?.registerSectorCasters?.({ level: 1, sceneryList, extraStaticMeshes: s1Extra });
   waterReflections?.registerArwingProxy?.(arwing);
   shipReflections?.bindArwing?.(arwing);
   waterReflections?.registerSectorProxies?.({ level: 1, sceneryList });
   precomputedGi?.registerSector?.({ level: 1, sceneryList, floorY: 0 });
   const speedLines = createSpeedLines(scene);
-
   const dynamicGroup = new THREE.Group();
-  gpuManager?.tagResource(dynamicGroup, { owner: 'arenas', scope: 'global' });
+  gm?.tagResource(dynamicGroup, { owner: 'arenas', scope: 'global' });
   scene.add(dynamicGroup);
   const arenas = createWorldArenas(dynamicGroup, textures, { deferSectors });
 
-  const stripSceneryListAttrs = (list) => {
-    for (const item of list) {
-      if (item?.mesh) stripUnusedBasicAttributes(item.mesh);
-    }
-    if (list.bossBackdrop) stripUnusedBasicAttributes(list.bossBackdrop);
-  };
-
-  const hydrated = { s2: false, s2Reg: false, s3: false, s3Reg: false };
-  const spawnSector2Scenery = () => {
-    if (hydrated.s2) return false;
-    hydrated.s2 = true;
-    const built = spawnCanyonScenery(worldPropsGroup, materials);
-    copySceneryInto(canyonSceneryList, built);
-    tagSceneryOwner(gpuManager, canyonSceneryList, 'sceneryS2', 'sector-2');
-    hideSceneryList(canyonSceneryList);
-    stripSceneryListAttrs(canyonSceneryList);
+  const done = { s2: false, s2r: false, s3: false, s3r: false };
+  const spawnSec = (lvl) => {
+    const k = lvl === 2 ? 's2' : 's3';
+    if (done[k]) return false;
+    done[k] = true;
+    if (lvl === 3) gfx.hydrateDeferredTextures?.();
+    const target = lvl === 2 ? canyonSceneryList : jungleSceneryList;
+    const built =
+      lvl === 2
+        ? spawnCanyonScenery(worldPropsGroup, materials)
+        : spawnJungleScenery(worldPropsGroup, materials, oceanMat, gm);
+    finalizeScenery(target, built, gm, `sceneryS${lvl}`, `sector-${lvl}`);
     return true;
   };
-  const registerSector2Systems = () => {
-    if (hydrated.s2Reg) return false;
-    hydrated.s2Reg = true;
-    staticShadows?.registerSectorCasters?.({ level: 2, sceneryList: canyonSceneryList });
-    waterReflections?.registerSectorProxies?.({ level: 2, sceneryList: canyonSceneryList });
-    precomputedGi?.registerSector?.({ level: 2, sceneryList: canyonSceneryList, floorY: 0 });
+  const regSec = (lvl) => {
+    const k = lvl === 2 ? 's2r' : 's3r';
+    if (done[k]) return false;
+    done[k] = true;
+    const list = lvl === 2 ? canyonSceneryList : jungleSceneryList;
+    const skip = lvl === 3 && oceanMat ? new Set([oceanMat]) : null;
+    const bd = list.bossBackdrop;
+    const s3Sh = [
+      { root: bd, sourceVisibility: bd, phase2Only: true, includeWhenScrolling: true, scrollMinZ: -265 },
+    ];
+    staticShadows?.registerSectorCasters?.(
+      lvl === 2
+        ? { level: 2, sceneryList: list }
+        : { level: 3, sceneryList: list, extraStaticMeshes: s3Sh, skipMaterials: skip }
+    );
+    waterReflections?.registerSectorProxies?.(
+      lvl === 2
+        ? { level: 2, sceneryList: list }
+        : {
+            level: 3,
+            sceneryList: list,
+            extraStaticMeshes: [{ root: bd, sourceVisibility: bd }],
+            skipMaterials: skip,
+          }
+    );
+    precomputedGi?.registerSector?.({ level: lvl, sceneryList: list, floorY: lvl === 3 ? 14 : 0 });
     return true;
   };
-  const spawnSector3Scenery = () => {
-    if (hydrated.s3) return false;
-    hydrated.s3 = true;
-    gfx.hydrateDeferredTextures?.();
-    const built = spawnJungleScenery(worldPropsGroup, materials, oceanMat, gpuManager);
-    copySceneryInto(jungleSceneryList, built);
-    tagSceneryOwner(gpuManager, jungleSceneryList, 'sceneryS3', 'sector-3');
-    hideSceneryList(jungleSceneryList);
-    stripSceneryListAttrs(jungleSceneryList);
-    return true;
+  const hydrateSector = (lvl, { pools = true, register = true } = {}) => {
+    if (lvl !== 2 && lvl !== 3) return false;
+    const a = spawnSec(lvl);
+    const b = register ? regSec(lvl) : false;
+    const c = pools ? Boolean(arenas.hydrateSectorPools?.(lvl)) : false;
+    return a || b || c;
   };
-  const registerSector3Systems = () => {
-    if (hydrated.s3Reg) return false;
-    hydrated.s3Reg = true;
-    staticShadows?.registerSectorCasters?.({
-      level: 3,
-      sceneryList: jungleSceneryList,
-      extraStaticMeshes: [
-        {
-          root: jungleSceneryList.bossBackdrop,
-          sourceVisibility: jungleSceneryList.bossBackdrop,
-          phase2Only: true,
-          includeWhenScrolling: true,
-          scrollMinZ: -265,
-        },
-      ],
-      skipMaterials: oceanMat ? new Set([oceanMat]) : null,
-    });
-    waterReflections?.registerSectorProxies?.({
-      level: 3,
-      sceneryList: jungleSceneryList,
-      extraStaticMeshes: [
-        { root: jungleSceneryList.bossBackdrop, sourceVisibility: jungleSceneryList.bossBackdrop },
-      ],
-      skipMaterials: oceanMat ? new Set([oceanMat]) : null,
-    });
-    precomputedGi?.registerSector?.({ level: 3, sceneryList: jungleSceneryList, floorY: 14 });
-    return true;
-  };
-  const hydrateSector = (level, { pools = true, register = true } = {}) => {
-    if (level !== 2 && level !== 3) return false;
-    const sceneryDid = level === 2 ? spawnSector2Scenery() : spawnSector3Scenery();
-    const regDid = register ? (level === 2 ? registerSector2Systems() : registerSector3Systems()) : false;
-    const poolsDid = pools ? Boolean(arenas.hydrateSectorPools?.(level)) : false;
-    return sceneryDid || regDid || poolsDid;
-  };
-
   const ensureAllSectorsHydrated = () => {
     gfx.hydrateDeferredEnv?.();
     hydrateSector(2);
     hydrateSector(3);
   };
-
   if (!deferSectors) ensureAllSectorsHydrated();
 
-  return {
-    arwing,
-    boss,
-    canyonBoss,
-    boaBoss,
-    sceneryList,
-    canyonSceneryList,
-    jungleSceneryList,
-    speedLines,
-    arenas,
-    hydrateSector,
-    ensureAllSectorsHydrated,
-  };
+  const w = { arwing, boss, canyonBoss, boaBoss, sceneryList, canyonSceneryList, jungleSceneryList };
+  return Object.assign(w, { speedLines, arenas, hydrateSector, ensureAllSectorsHydrated });
 }
 
 async function resolveAttractReplayData() {
   try {
-    let raw = null;
-    if (window.__CAMPAIGN_REPLAY_PROMISE__) {
-      raw = await window.__CAMPAIGN_REPLAY_PROMISE__;
-    } else {
-      const res = await fetch(ATTRACT_REPLAY_URL);
-      raw = res.ok ? await res.arrayBuffer() : null;
-    }
+    const raw = window.__CAMPAIGN_REPLAY_PROMISE__
+      ? await window.__CAMPAIGN_REPLAY_PROMISE__
+      : await fetch(ATTRACT_REPLAY_URL).then((r) => (r.ok ? r.arrayBuffer() : null));
     return raw ? await decompressReplayBinary(raw) : null;
   } catch {
     return null;
   }
 }
 
-function scheduleSecondaryShaderPrecompile(
-  gfx,
-  world,
-  splash,
-  settings,
-  audio,
-  replayCloud = null,
-  ensureReplayRecorder = null,
-  telemetry = null
-) {
+function scheduleSecondaryPrecompile(b) {
+  const { gfx, world, splash, settings, audio, replayCloud, refs } = b;
   const isMobile = settings?.preset === 'MOBILE';
-  const yieldGap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const yieldGap = (ms) => new Promise((r) => setTimeout(r, ms));
   setTimeout(() => {
-    ensureReplayRecorder?.().catch(() => {});
-    telemetry?.ensureLoaded?.().catch(() => {});
+    refs.ensureReplayRecorder?.().catch(() => {});
+    refs.telemetry?.ensureLoaded?.().catch(() => {});
     audio?.prewarmBuffersAsync?.();
   }, 40);
-  setTimeout(() => {
-    replayCloud?.ensureLoaded?.().catch(() => {});
-  }, 1200);
+  setTimeout(() => replayCloud?.ensureLoaded?.().catch(() => {}), 1200);
   setTimeout(async () => {
     try {
       const gap = isMobile ? 20 : 18;
-      const hydrationSteps = [
+      const steps = [
         () => gfx.hydrateDeferredEnv?.(1, 'tex'),
         () => gfx.hydrateDeferredEnv?.(1, 'ring'),
         () => gfx.hydrateDeferredEnv?.(2, 'tex'),
@@ -299,1284 +241,766 @@ function scheduleSecondaryShaderPrecompile(
         () => world.hydrateSector?.(3, { pools: false, register: true }),
         () => world.arenas?.hydrateSectorPools?.(3),
       ];
-      for (let i = 0; i < hydrationSteps.length; i++) {
-        if (hydrationSteps[i]()) await yieldGap(gap);
-      }
+      for (const step of steps) if (step()) await yieldGap(gap);
+      const bosses = [world.boss, world.canyonBoss, world.boaBoss];
+      const sceneryLists = [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList];
       await gfx.precompileSceneShadersAsync(
         {
-          bosses: [world.boss, world.canyonBoss, world.boaBoss],
-          sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
+          bosses,
+          sceneryLists,
           arenas: world.arenas,
           arwing: world.arwing,
           speedLines: world.speedLines,
           includeEnv: true,
           includeVistaRings: true,
         },
-        {
-          batchSize: 4,
-          maxItemsPerSlice: isMobile ? 1 : 2,
-          syncBudgetMs: isMobile ? 2.5 : 4,
-          yieldMs: gap,
-        }
+        { batchSize: 4, maxItemsPerSlice: isMobile ? 1 : 2, syncBudgetMs: isMobile ? 2.5 : 4, yieldMs: gap }
       );
       splash.mark('wave2CompileEndMs');
-    } catch {
-      // ignore wave 2 precompile errors
-    }
+    } catch {}
   }, 160);
 }
 
-function createLazyDebugTools({
-  gfx,
-  world,
-  state,
-  kin,
-  keys,
-  sim,
-  settings,
-  settingsStore,
-  audio,
-  outboxConsumer,
-  getLoopRef,
-  getReplayRef,
-}) {
+function createLazyDebugTools(b) {
+  const { gfx, world, state, kin, keys, sim, settings, settingsStore, audio, outboxConsumer, refs } = b;
   const { scene, renderer, camera, postfx, staticShadows, precomputedGi, contactAo, waterReflections } = gfx;
-  const refs = {
-    st4d: null,
-    analysis: null,
-    debugClock: null,
-    shadowDebugger: null,
-    shadowInspector: null,
-    giInspector: null,
-    giInspectorPanel: null,
-    reveal: null,
-    auditGpuResources: null,
-  };
-  const pending = { st4d: null, analysis: null, shadow: null, gi: null, vram: null };
+  const dr = { st4d: null, analysis: null, debugClock: null, shadowDebugger: null, shadowInspector: null };
+  Object.assign(dr, { giInspector: null, giInspectorPanel: null, reveal: null, auditGpuResources: null });
+  const pending = {};
+  const once = (k, ready, load) => () => (ready() ? Promise.resolve(ready()) : (pending[k] ??= load()));
 
-  const ensureSt4dDebug = () => {
-    if (refs.st4d) return Promise.resolve(refs.st4d);
-    if (!pending.st4d) {
-      pending.st4d = import('./graphics/st4dDebugOverlay.js').then(({ createSt4dDebugOverlay }) => {
-        refs.st4d = createSt4dDebugOverlay({
-          scene,
-          state,
-          kin,
-          ...world,
-          physicsEngine: sim.physicsEngine,
-          stepEnemyMotion,
-        });
-        return refs.st4d;
-      });
-    }
-    return pending.st4d;
-  };
-
-  const ensureAnalysisOverlay = () => {
-    if (refs.analysis) return Promise.resolve(refs.analysis);
-    if (!pending.analysis) {
-      pending.analysis = import('./ui/analysisOverlay.js').then(({ createAnalysisOverlay }) => {
-        refs.analysis = createAnalysisOverlay({
-          state,
-          keys,
-          getReplayStatus: () => getReplayRef().getStatus?.() ?? null,
-        });
-        return refs.analysis;
-      });
-    }
-    return pending.analysis;
-  };
-
-  const ensureShadowTools = () => {
-    if (refs.shadowInspector) return Promise.resolve(refs);
-    if (!pending.shadow) {
-      pending.shadow = Promise.all([
+  const ensureSt4dDebug = once(
+    'st4d',
+    () => dr.st4d,
+    () =>
+      import('./graphics/st4dDebugOverlay.js').then(({ createSt4dDebugOverlay }) => {
+        const o = { scene, state, kin, ...world, physicsEngine: sim.physicsEngine, stepEnemyMotion };
+        return (dr.st4d = createSt4dDebugOverlay(o));
+      })
+  );
+  const ensureAnalysisOverlay = once(
+    'analysis',
+    () => dr.analysis,
+    () =>
+      import('./ui/analysisOverlay.js').then(({ createAnalysisOverlay }) => {
+        const o = { state, keys, getReplayStatus: () => refs.replay.getStatus?.() ?? null };
+        return (dr.analysis = createAnalysisOverlay(o));
+      })
+  );
+  const ensureShadowTools = once(
+    'shadow',
+    () => dr.shadowInspector && dr,
+    () =>
+      Promise.all([
         import('./app/debugClock.js'),
         import('./graphics/shadowDebugger.js'),
         import('./ui/shadowInspectorPanel.js'),
       ]).then(([{ createDebugClock }, { createShadowDebugger }, { createShadowInspectorPanel }]) => {
-        refs.debugClock = createDebugClock({
+        dr.debugClock = createDebugClock({
           state,
           kin,
           sim,
-          sceneryList: world.sceneryList,
-          canyonSceneryList: world.canyonSceneryList,
-          jungleSceneryList: world.jungleSceneryList,
-          boss: world.boss,
-          canyonBoss: world.canyonBoss,
-          boaBoss: world.boaBoss,
-          getLoopRef,
+          ...world,
           staticShadows,
-          onTimelineSeek: () => refs.giInspector?.invalidate?.(),
+          getLoopRef: () => refs.loop,
+          onTimelineSeek: () => dr.giInspector?.invalidate?.(),
           onAudioSpeedChange: (mul) => audio?.setSimSpeed?.(mul),
-          onAudioPauseChange: (paused) => {
-            if (paused) audio?.flushBgmVoices?.();
-            else audio?.resyncBgm?.(state.simTime);
-          },
+          onAudioPauseChange: (p) => (p ? audio?.flushBgmVoices?.() : audio?.resyncBgm?.(state.simTime)),
           onAudioResync: (t) => audio?.resyncBgm?.(t),
           flushOutbox: () => outboxConsumer.flush(sim.outbox),
         });
-        refs.shadowDebugger = createShadowDebugger({
-          scene,
-          renderer,
-          playerCamera: camera,
-          postfx,
-          staticShadows,
-          contactAo,
-          oceanMat: gfx.oceanMat,
-          waterVfx: gfx.waterVfx,
-          arwing: world.arwing,
-          arenas: world.arenas,
-          boss: world.boss,
-          canyonBoss: world.canyonBoss,
-          boaBoss: world.boaBoss,
-          sceneryList: world.sceneryList,
-          canyonSceneryList: world.canyonSceneryList,
-          jungleSceneryList: world.jungleSceneryList,
-          state,
-        });
-        refs.shadowInspector = createShadowInspectorPanel({
-          debugClock: refs.debugClock,
-          shadowDebugger: refs.shadowDebugger,
+        const sdOpt = { scene, renderer, playerCamera: camera, postfx, staticShadows, contactAo };
+        dr.shadowDebugger = createShadowDebugger(
+          Object.assign(sdOpt, { oceanMat: gfx.oceanMat, waterVfx: gfx.waterVfx, ...world, state })
+        );
+        dr.shadowInspector = createShadowInspectorPanel({
+          debugClock: dr.debugClock,
+          shadowDebugger: dr.shadowDebugger,
           staticShadows,
           renderer,
         });
         gfx.gpuManager?.registerRenderTargetProvider(
           'shadowDebugger',
-          () => refs.shadowDebugger.getRenderTargets(),
+          () => dr.shadowDebugger.getRenderTargets(),
           {
             owner: 'shadowDebugger',
             scope: 'debug-f6',
           }
         );
-        return refs;
-      });
-    }
-    return pending.shadow;
-  };
-
-  const ensureGiTools = () => {
-    if (refs.giInspectorPanel) return Promise.resolve(refs);
-    if (!pending.gi) {
-      pending.gi = Promise.all([import('./graphics/giInspector.js'), import('./ui/giInspectorPanel.js')]).then(
+        return dr;
+      })
+  );
+  const ensureGiTools = once(
+    'gi',
+    () => dr.giInspectorPanel && dr,
+    () =>
+      Promise.all([import('./graphics/giInspector.js'), import('./ui/giInspectorPanel.js')]).then(
         ([{ createGiInspector }, { createGiInspectorPanel }]) => {
-          refs.giInspector = createGiInspector({
+          dr.giInspector = createGiInspector({
             scene,
             precomputedGi,
             arwing: world.arwing,
             state,
             gpuManager: gfx.gpuManager,
           });
-          refs.giInspectorPanel = createGiInspectorPanel({
-            giInspector: refs.giInspector,
+          dr.giInspectorPanel = createGiInspectorPanel({
+            giInspector: dr.giInspector,
             precomputedGi,
             settings,
             settingsStore,
           });
-          return refs;
+          return dr;
         }
-      );
-    }
-    return pending.gi;
-  };
-
+      )
+  );
   const auditVram = () =>
-    refs.auditGpuResources
-      ? refs.auditGpuResources({
-          scene,
-          renderer,
-          gpuManager: gfx.gpuManager,
-          postfx,
-          staticShadows,
-          shadowDebugger: refs.shadowDebugger,
-          waterReflections,
-        })
-      : null;
-
-  const ensureVramAudit = () => {
-    if (refs.auditGpuResources) return Promise.resolve(auditVram());
-    if (!pending.vram) {
-      pending.vram = import('./graphics/vramAudit.js').then(({ auditGpuResources }) => {
-        refs.auditGpuResources = auditGpuResources;
-        return auditVram();
-      });
-    }
-    return pending.vram;
-  };
-
+    dr.auditGpuResources?.({
+      scene,
+      renderer,
+      gpuManager: gfx.gpuManager,
+      postfx,
+      staticShadows,
+      shadowDebugger: dr.shadowDebugger,
+      waterReflections,
+    }) ?? null;
+  const ensureVramAudit = once(
+    'vram',
+    () => dr.auditGpuResources && auditVram(),
+    () =>
+      import('./graphics/vramAudit.js').then(
+        ({ auditGpuResources }) => ((dr.auditGpuResources = auditGpuResources), auditVram())
+      )
+  );
   const startRevealMode = async (lvl, onExit = null) => {
     const { createRevealInspector } = await import('./ui/revealInspector.js');
-    refs.reveal = createRevealInspector({
+    const o = {
       state,
       sim,
       boss: world.boss,
       canyonBoss: world.canyonBoss,
       boaBoss: world.boaBoss,
       initialLevel: lvl,
-      onExit: () => {
-        refs.reveal = null;
-        onExit?.();
-      },
-    });
+    };
+    dr.reveal = createRevealInspector(Object.assign(o, { onExit: () => ((dr.reveal = null), onExit?.()) }));
     outboxConsumer.flush(sim.outbox);
   };
-
-  return {
-    refs,
-    auditVram,
-    ensureSt4dDebug,
-    ensureAnalysisOverlay,
-    ensureShadowTools,
-    ensureGiTools,
-    ensureVramAudit,
-    startRevealMode,
-  };
+  const api = { refs: dr, auditVram, ensureSt4dDebug, ensureAnalysisOverlay };
+  return Object.assign(api, { ensureShadowTools, ensureGiTools, ensureVramAudit, startRevealMode });
 }
 
 async function preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell) {
+  const cap = urlParams.get('capture') === '1';
+  const has = (k) => urlParams.get(k) === '1';
   const tasks = [];
-  const captureMode = urlParams.get('capture') === '1';
-  if ((captureMode || urlParams.get('giInspector') === '1') && precomputedGi?.readyPromise) {
-    tasks.push(precomputedGi.readyPromise);
-  }
-  if (captureMode || urlParams.get('shadowInspector') === '1') tasks.push(dbg.ensureShadowTools());
-  if (captureMode || urlParams.get('giInspector') === '1') tasks.push(dbg.ensureGiTools());
-  if (captureMode || urlParams.get('vramAudit') === '1') tasks.push(dbg.ensureVramAudit());
-  if (urlParams.get('st4d') === '1') tasks.push(dbg.ensureSt4dDebug());
-  if (urlParams.get('analysis') === '1') tasks.push(dbg.ensureAnalysisOverlay());
+  if ((cap || has('giInspector')) && precomputedGi?.readyPromise) tasks.push(precomputedGi.readyPromise);
+  if (cap || has('shadowInspector')) tasks.push(dbg.ensureShadowTools());
+  if (cap || has('giInspector')) tasks.push(dbg.ensureGiTools());
+  if (cap || has('vramAudit')) tasks.push(dbg.ensureVramAudit());
+  if (has('st4d')) tasks.push(dbg.ensureSt4dDebug());
+  if (has('analysis')) tasks.push(dbg.ensureAnalysisOverlay());
   if (tasks.length) await Promise.all(tasks);
-  if (urlParams.get('st4d') === '1') {
-    const on = Boolean(dbg.refs.st4d?.setEnabled(true));
-    uiShell?.setSt4dOpen?.(on);
-  }
-  if (urlParams.get('analysis') === '1') dbg.refs.analysis?.setEnabled(true);
-  if (urlParams.get('shadowInspector') === '1') dbg.refs.shadowInspector?.setOpen(true);
-  if (urlParams.get('giInspector') === '1') dbg.refs.giInspectorPanel?.setOpen(true);
+  if (has('st4d')) uiShell?.setSt4dOpen?.(Boolean(dbg.refs.st4d?.setEnabled(true)));
+  if (has('analysis')) dbg.refs.analysis?.setEnabled(true);
+  if (has('shadowInspector')) dbg.refs.shadowInspector?.setOpen(true);
+  if (has('giInspector')) dbg.refs.giInspectorPanel?.setOpen(true);
 }
 
-async function mountIbr2ReplayBarIfInteractive({
-  started,
-  captureMode,
-  replay,
-  replayRecorder,
-  state,
-  sessionFsm,
-  photo,
-  mountReplayBar,
-  loopRef,
-  splash,
-}) {
-  if (started && !captureMode) {
-    const { createReplayBarAdapter } = await import('./app/replaySession.js');
-    const controller = createReplayBarAdapter({
-      initialKind: 'ibr2',
-      replay,
-      replayRecorder,
-      state,
-      sessionFsm,
-      photo,
-    });
-    await mountReplayBar(() => controller.restart(), controller);
-  }
-  if (!captureMode) loopRef.start();
-  if (!started) splash.revealStartMenu();
+async function mountReplayBarAdapter(b, replayRecorder, initialKind) {
+  const { createReplayBarAdapter } = await import('./app/replaySession.js');
+  const o = {
+    initialKind,
+    replay: b.refs.replay,
+    replayRecorder,
+    state: b.state,
+    sessionFsm: b.sessionFsm,
+    photo: b.refs.photo,
+  };
+  const ctrl = createReplayBarAdapter(o);
+  await b.mountReplayBar(() => ctrl.restart(), ctrl);
 }
 
-async function launchCloudReplayBootstrap(ctx, cloudId) {
+async function launchIbr2Bootstrap(b, replayRecorder, captureMode, runner, warnMsg, errMsg) {
   let started = false;
   try {
-    const scope = ctx.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'player';
-    const res = await ctx.replay.loadCloudReplay(cloudId, {
-      replayCloud: ctx.replayCloud,
-      replayRecorder: ctx.replayRecorder,
-      scope,
-      fixedVisualStep: false,
-    });
+    const res = await runner();
     started = Boolean(res?.ok);
-    if (!started) console.warn('Cloud replay unavailable or unauthorized:', res?.error || 'unknown');
+    if (!started) console.warn(warnMsg, res?.error || '');
   } catch (err) {
-    console.error('Cloud replay bootstrap failed:', err);
+    console.error(errMsg, err);
   }
-  await mountIbr2ReplayBarIfInteractive({ ...ctx, started });
+  if (started && !captureMode) await mountReplayBarAdapter(b, replayRecorder, 'ibr2');
+  if (!captureMode) b.refs.loop.start();
+  if (!started) b.splash.revealStartMenu();
 }
 
-async function launchLastReplayBootstrap(ctx) {
-  let started = false;
-  try {
-    const res = await ctx.replayRecorder?.replayLastRun?.({ fixedVisualStep: false });
-    started = Boolean(res?.ok);
-    if (!started) console.warn('No saved local replay found yet. Play a run with `task play` first.');
-  } catch (err) {
-    console.error('Last replay bootstrap failed:', err);
-  }
-  await mountIbr2ReplayBarIfInteractive({ ...ctx, started });
-}
-
-async function launchReplayMode(ctx) {
-  const {
-    replay,
-    ensureReplayRecorder,
-    state,
-    sessionFsm,
-    photo,
-    replayUrl,
-    loopRef,
-    splash,
-    captureMode,
-    audio,
-    mountReplayBar,
-    exposeDebugApi,
-  } = ctx;
-  splash.dismissImmediate();
-  const replayRecorder = (await ensureReplayRecorder?.()) || ctx.replayRecorder;
-  const replayCtx = { ...ctx, replayRecorder };
-  await exposeDebugApi();
-  await audio?.ensureAllScores?.();
+async function launchReplayMode(b, replayUrl, captureMode) {
+  b.splash.dismissImmediate();
+  const rec = (await b.refs.ensureReplayRecorder?.()) || b.refs.replayRecorder;
+  await b.exposeDebugApi();
+  await b.audio?.ensureAllScores?.();
   const cloudId = parseCloudReplayParam(replayUrl);
-  if (cloudId) return launchCloudReplayBootstrap(replayCtx, cloudId);
-  if (replayUrl === 'last') return launchLastReplayBootstrap(replayCtx);
-  try {
-    await replay.loadReplayFromUrl(replayUrl);
-    if (!captureMode) {
-      const { createReplayBarAdapter } = await import('./app/replaySession.js');
-      const controller = createReplayBarAdapter({
-        initialKind: 'json',
-        replay,
-        replayRecorder,
-        state,
-        sessionFsm,
-        photo,
+  if (cloudId) {
+    const scope = b.urlParams?.get?.('scope') === 'admin' ? 'admin' : 'player';
+    const run = () =>
+      b.refs.replay.loadCloudReplay(cloudId, {
+        replayCloud: b.replayCloud,
+        replayRecorder: rec,
+        scope,
+        fixedVisualStep: false,
       });
-      await mountReplayBar(() => controller.restart(), controller);
-    }
+    return launchIbr2Bootstrap(
+      b,
+      rec,
+      captureMode,
+      run,
+      'Cloud replay unavailable or unauthorized:',
+      'Cloud replay bootstrap failed:'
+    );
+  }
+  if (replayUrl === 'last') {
+    const run = () => rec?.replayLastRun?.({ fixedVisualStep: false });
+    return launchIbr2Bootstrap(
+      b,
+      rec,
+      captureMode,
+      run,
+      'No saved local replay found yet. Play a run with `task play` first.',
+      'Last replay bootstrap failed:'
+    );
+  }
+  try {
+    await b.refs.replay.loadReplayFromUrl(replayUrl);
+    if (!captureMode) await mountReplayBarAdapter(b, rec, 'json');
   } catch (err) {
     console.error('Replay bootstrap failed:', err);
-    splash.revealStartMenu();
+    b.splash.revealStartMenu();
   }
-  if (!captureMode) loopRef.start();
+  if (!captureMode) b.refs.loop.start();
 }
 
-async function launchInitialMode({
-  replay,
-  ensureReplayRecorder,
-  replayCloud,
-  telemetry,
-  attractDataPromise = null,
-  state,
-  sessionFsm,
-  photo,
-  loopRef,
-  splash,
-  urlParams,
-  gfx,
-  world,
-  settings,
-  audio,
-  mountReplayBar,
-  exposeDebugApi,
-  startRevealMode,
-}) {
+async function launchInitialMode(b) {
+  const { urlParams, splash, gfx, settings, refs } = b;
   const captureMode = urlParams.get('capture') === '1';
   const replayUrl = urlParams.get('replay');
   const revealParam = urlParams.get('reveal');
-  const noAttract = urlParams.get('noattract') === '1';
-
   if (revealParam) {
     splash.dismissImmediate();
-    await exposeDebugApi();
-    sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
-    await startRevealMode(Number.parseInt(revealParam, 10) || 1);
-    if (!captureMode) loopRef.start();
+    await b.exposeDebugApi();
+    b.sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
+    await refs.dbg.startRevealMode(Number.parseInt(revealParam, 10) || 1, () =>
+      refs.appController?.returnToMissionSelect?.()
+    );
+    if (!captureMode) refs.loop.start();
     return;
   }
-
-  if (replayUrl) {
-    await launchReplayMode({
-      replay,
-      ensureReplayRecorder,
-      replayCloud,
-      state,
-      sessionFsm,
-      photo,
-      replayUrl,
-      urlParams,
-      loopRef,
-      splash,
-      captureMode,
-      audio,
-      mountReplayBar,
-      exposeDebugApi,
-    });
-    return;
-  }
-
+  if (replayUrl) return launchReplayMode(b, replayUrl, captureMode);
   if (captureMode) {
     splash.dismissImmediate();
-    await exposeDebugApi();
-    return;
+    return void (await b.exposeDebugApi());
   }
-
-  if (!noAttract) {
+  if (urlParams.get('noattract') !== '1') {
     splash.setStage(92, 'Starting live campaign demo…', 'attractLoadStartMs');
-    const attractData = await (attractDataPromise || resolveAttractReplayData());
+    const attractData = await (b.attractDataPromise || resolveAttractReplayData());
     if (attractData) {
       try {
-        replay.loadReplay(attractData, { attractMode: true, loop: true });
+        refs.replay.loadReplay(attractData, { attractMode: true, loop: true });
         splash.mark('attractLoadedMs');
       } catch (err) {
         console.warn('Attract replay unavailable:', err);
       }
     }
   }
-
-  // Preload debug API deps in parallel before f0 (no-op in prod without ?debug=1), then expose synchronously
-  // immediately after splash.revealStartMenu() so f0 stays frame 0 for boot profilers.
-  const debugDeps = await exposeDebugApi({ preloadOnly: true });
-  // Stagger off-screen GPU passes past f0 TTI on normal boot (static shadow bake on f1 everywhere;
-  // water/ship reflections on f2/f3 on mobile GPUs where f0 shader compile dominates TTI).
-  // Deterministic capture/replay/reveal modes return earlier and keep f0 100% synchronous.
+  const debugDeps = await b.exposeDebugApi({ preloadOnly: true });
   gfx.staticShadows?.setDeferredBake?.(1);
   if (settings?.preset === 'MOBILE' || gfx.gpuProfile?.isMobile) {
     gfx.waterReflections?.setDeferredRender?.(2);
     gfx.shipReflections?.setDeferredCapture?.(3);
   }
-  loopRef.start();
+  refs.loop.start();
   await splash.yieldToPaint();
   splash.setStage(100, 'Ready for launch', 'firstFrameReadyMs');
   splash.revealStartMenu();
-  exposeDebugApi({ preloaded: debugDeps });
-  scheduleSecondaryShaderPrecompile(
-    gfx,
-    world,
-    splash,
-    settings,
-    audio,
-    replayCloud,
-    ensureReplayRecorder,
-    telemetry
-  );
-}
-
-function applyCloudModeUrlOverride(urlParams, settings, gfx) {
-  const cloudModeParam = urlParams.get('cloudMode');
-  if (cloudModeParam !== null) {
-    settings.cloudMode = Math.max(0, Math.min(3, Number.parseInt(cloudModeParam, 10) || 0));
-    gfx.volumetricClouds?.syncSettings?.(settings);
-  }
-  const cloudDebugRaw = (urlParams.get('cloudDebug') || '').toLowerCase();
-  const cloudDebugMap = { 1: 1, sky: 1, bands: 1, 2: 2, shadows: 2, ocean: 2, 3: 3, split: 3, ab: 3 };
-  if (cloudDebugMap[cloudDebugRaw]) gfx.setCloudDebug(cloudDebugMap[cloudDebugRaw]);
-}
-
-function syncBootGpuProfileSettings(settings, settingsStore, gpuProfile, hadSavedSettings) {
-  if (!gpuProfile) return;
-  if (!hadSavedSettings || (settings.gpuProfileId && settings.gpuProfileId !== gpuProfile.id)) {
-    settingsStore.applyGpuProfileDefaults(gpuProfile);
-  } else if (!settings.gpuProfileId) {
-    settings.gpuProfileId = gpuProfile.id;
-    saveSettings(settings);
-  }
+  b.exposeDebugApi({ preloaded: debugDeps });
+  scheduleSecondaryPrecompile(b);
 }
 
 function applyUrlGraphicOverrides(urlParams, settings, gfx) {
-  if (urlParams.get('aoDebug') === '1') gfx.setAoDebug(true);
-  if (urlParams.get('shadowDebug') === '1') gfx.setShadowDebug(true);
-  const giModeParam = urlParams.get('giMode');
-  if (giModeParam !== null) {
-    settings.giMode = Math.max(0, Math.min(2, Number.parseInt(giModeParam, 10) || 0));
+  const g = (k) => urlParams.get(k);
+  if (g('aoDebug') === '1') gfx.setAoDebug(true);
+  if (g('shadowDebug') === '1') gfx.setShadowDebug(true);
+  if (g('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
+  if (g('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
+  if (g('giMode') !== null) {
+    settings.giMode = clampInt(g('giMode'), 0, 2);
     gfx.syncPrecomputedGi(settings);
   }
-  const giDebugParam = urlParams.get('giDebug');
-  if (giDebugParam !== null) gfx.setGiDebug(Number.parseInt(giDebugParam, 10) || 1);
-  if (urlParams.get('waterReflDebug') === '1') gfx.setWaterReflDebug(true);
-  if (urlParams.get('waterPenDebug') === '1') gfx.setWaterPenDebug(true);
-  applyCloudModeUrlOverride(urlParams, settings, gfx);
-  const shipReflParam = urlParams.get('shipRefl');
-  if (shipReflParam !== null) {
-    settings.shipReflectionMode = Math.max(0, Math.min(4, Number.parseInt(shipReflParam, 10) || 0));
+  if (g('giDebug') !== null) gfx.setGiDebug(Number.parseInt(g('giDebug'), 10) || 1);
+  if (g('cloudMode') !== null) {
+    settings.cloudMode = clampInt(g('cloudMode'), 0, 3);
+    gfx.volumetricClouds?.syncSettings?.(settings);
+  }
+  const cDbg = CLOUD_DEBUG_MAP[(g('cloudDebug') || '').toLowerCase()];
+  if (cDbg) gfx.setCloudDebug(cDbg);
+  if (g('shipRefl') !== null) {
+    settings.shipReflectionMode = clampInt(g('shipRefl'), 0, 4);
     gfx.syncShipReflections(settings);
   }
-  const shipReflDebugParam = urlParams.get('shipReflDebug');
-  if (shipReflDebugParam !== null) {
-    gfx.setShipReflDebug(Math.max(0, Math.min(3, Number.parseInt(shipReflDebugParam, 10) || 1)));
-  }
-  const aaOverride = parseAaUrlOverride(urlParams.get('aa'));
+  if (g('shipReflDebug') !== null) gfx.setShipReflDebug(clampInt(g('shipReflDebug'), 0, 3, 1));
+  const aaOverride = parseAaUrlOverride(g('aa'));
   if (aaOverride) {
     const prevMsaa = Number(settings.msaa) || 0;
     Object.assign(settings, aaOverride);
     gfx.applySettings(settings, { rebuildTarget: prevMsaa !== aaOverride.msaa });
   }
-  const aaDebugRaw = (urlParams.get('aaDebug') || '').toLowerCase();
-  const aaDebugMap = { 1: 1, edges: 1, fxaa: 1, 2: 2, split: 2, ab: 2, 3: 3, spec: 3, variance: 3 };
-  if (aaDebugMap[aaDebugRaw]) gfx.setAaDebugMode(aaDebugMap[aaDebugRaw]);
-  else if (urlParams.get('fxaaDebug') === '1') gfx.setAaDebugMode(1);
-  else if (urlParams.get('specAaDebug') === '1') gfx.setAaDebugMode(3);
+  const aaDbg =
+    AA_DEBUG_MAP[(g('aaDebug') || '').toLowerCase()] ||
+    (g('fxaaDebug') === '1' ? 1 : g('specAaDebug') === '1' ? 3 : 0);
+  if (aaDbg) gfx.setAaDebugMode(aaDbg);
 }
 
-async function boot() {
-  let versionInfo = DEFAULT_VERSION_INFO;
-  const versionPromise = fetchVersionInfo().then((info) => {
-    versionInfo = info;
-    return info;
-  });
-  mountVersionUi(versionPromise);
-
-  const splash = createBootSplash();
-  const urlParams = new URLSearchParams(window.location.search);
-  const instantMode =
-    Boolean(urlParams.get('replay')) || Boolean(urlParams.get('reveal')) || urlParams.get('capture') === '1';
-  if (instantMode) splash.dismissImmediate();
-
-  const hadSavedSettings = hasSavedSettings();
-  const settings = loadSettings();
-  const settingsStore = createSettingsStore(settings);
-  const commandBus = createCommandBus();
-  let dynamicScaleHandler = null;
-  const dynamicResScaler = createDynamicResScaler({
-    settingsStore,
-    onDynamicScale: (nextScale) => dynamicScaleHandler?.(nextScale),
-  });
-  const audio = createAudioEngine(settings);
-  const comms = createComms(audio);
-  const haptics = createHaptics(settings);
-
-  let settingsPanel = { isProfilerOpen: () => false };
-  let touchRef = { applySettings: () => {}, isEnabled: () => false };
-  let telemetryRef = null;
-
-  if (!instantMode) {
-    splash.setStage(20, 'Initializing WebGL2 & atmosphere…', 'gfxStartMs');
-    await splash.yieldToPaint();
-  }
-
-  const debugApiModulePromise = shouldExposeDebugApi(window.location) ? import('./app/debugApi.js') : null;
-  const replayRecorderModulePromise = debugApiModulePromise ? import('./app/replayRecorder.js') : null;
-  const sessionTelemetryModulePromise = debugApiModulePromise ? import('./app/sessionTelemetry.js') : null;
-  const replayCloudModulePromise = debugApiModulePromise ? import('./app/replayCloud.js') : null;
-  const shaderDebug = urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1';
-  const deferSecondaryBoot = !instantMode;
-  const attractDataPromise =
-    !instantMode && urlParams.get('noattract') !== '1' ? resolveAttractReplayData() : null;
-  const gfx = createGraphicEngine({
-    settings,
-    fitCanvas: fitCanvasToViewport,
-    isProfilerOpen: () => settingsPanel.isProfilerOpen(),
-    checkShaderErrors: shaderDebug,
-    deferSecondaryBootAssets: deferSecondaryBoot,
-  });
-  splash.mark('gfxEndMs');
-
-  const {
-    renderer,
-    scene,
-    camera,
-    orbitControls,
-    skyUniforms,
-    oceanUniforms,
-    waterVfx,
-    ringCollectVfx,
-    waterPenetration,
-    waterReflections,
-    shipReflections,
-    volumetricClouds,
-    contactAo,
-    staticShadows,
-    precomputedGi,
-    sunLight,
-    hemiLight,
-  } = gfx;
-  const { updateBiome, postfx } = gfx;
-  dynamicScaleHandler = gfx.applyDynamicResScale;
-  settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
-  settingsStore.subscribe('audio', () => audio.applySettings());
-  settingsStore.subscribe('controls', () => touchRef.applySettings());
-  syncBootGpuProfileSettings(settings, settingsStore, gfx.gpuProfile, hadSavedSettings);
-  applyUrlGraphicOverrides(urlParams, settings, gfx);
-
-  settingsPanel = initSettingsAndProfiler({
-    settingsStore,
-    commandBus,
-    setAoDebug: gfx.setAoDebug,
-    getAoDebug: gfx.getAoDebug,
-    setWaterDebug: gfx.setWaterDebugMode,
-    getWaterDebug: gfx.getWaterDebugMode,
-    setShipReflDebug: gfx.setShipReflDebug,
-    getShipReflDebug: gfx.getShipReflDebug,
-    setCloudDebug: gfx.setCloudDebug,
-    getCloudDebug: gfx.getCloudDebug,
-    setAaDebug: gfx.setAaDebugMode,
-    getAaDebug: gfx.getAaDebugMode,
-    getGpuProfile: gfx.getGpuProfile,
-    getEffectiveMsaa: postfx.getEffectiveMsaa,
-    getBloomMode: postfx.getBloomMode,
-    onSettingsOpen: () => telemetryRef?.noteUiOpen?.('settings'),
-  });
-  bindViewportEvents({
-    onResize: () => {
-      postfx.resizeRenderer();
-      gfx.setAaDebugMode(gfx.getAaDebugMode());
-    },
-  });
-
-  if (!instantMode) {
-    splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
-    await splash.yieldToPaint();
-  }
-
-  const world = buildWorldEntities(gfx, { deferSectors: deferSecondaryBoot });
-  world.arenas?.setPyroPreset?.(settings.preset);
-  settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));
-  world.arwing.applyLivery(settings);
-  settingsStore.subscribe('ship', (cfg) => world.arwing.applyLivery(cfg));
-  stripUnusedBasicAttributes(scene);
-  splash.mark('worldEndMs');
-
-  const { state, kin, keys } = createGameState();
-  const outbox = createOutbox(256);
-  const tickInputQueue = createTickInputQueue();
-  const clearInputs = (k, s) => clearTransientInputs(k, s, tickInputQueue);
-
-  let photoRef = null;
-  let pauseMenuRef = null;
-  let sectorBannerRef = null;
-  const sessionFsm = createSessionFsm({
-    state,
-    initial: SESSION_STATE.TITLE_IDLE,
-    onExit: (from, to) => {
-      if (from === SESSION_STATE.PHOTO_INSPECT && to !== SESSION_STATE.PHOTO_INSPECT) {
-        photoRef?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
-      }
-      if (from === SESSION_STATE.LIVE_PAUSED && to !== SESSION_STATE.LIVE_PAUSED) {
-        pauseMenuRef?.closeModal?.({ restoreFocus: false });
-      }
-    },
-    onEnter: (to) => {
-      if (to === SESSION_STATE.PHOTO_INSPECT) {
-        sectorBannerRef?.setTransitionVeil?.(0, '#ffffff');
-        sectorBannerRef?.hideBanner?.();
-      } else if (to === SESSION_STATE.TITLE_IDLE) {
-        gfx.setDesaturate(0);
-        gfx.setExposurePulse(0);
-        gfx.setFogNear(95);
-        sectorBannerRef?.setTransitionVeil?.(0, '#ffffff');
-        sectorBannerRef?.setDamageVignette?.(0);
-      }
-    },
-  });
-
-  const sim = createSimulation({
-    state,
-    kin,
-    keys,
-    ...world,
-    camera,
-    orbitControls,
-    outbox,
-    settings,
-  });
-
-  let replayRef = { isAttractMode: () => false, isActive: () => false, stopReplay: () => {} };
-  let replayRecorderRef = null;
-  let replayBarRef = null;
-  let uiShellRef = null;
-  const disposeReplayBar = () => {
-    replayBarRef?.dispose?.();
-    replayBarRef = null;
-    uiShellRef?.attachReplayBar?.(null);
-  };
-  const resetLiveMissionControls = () => {
-    photoRef?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
-    pauseMenuRef?.closeModal?.({ restoreFocus: false });
+function wrapSimLifecycle(b) {
+  const { sim, gfx, world, state, sessionFsm, audio, refs } = b;
+  const resetLive = () => {
+    refs.photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+    refs.pauseMenu?.closeModal?.({ restoreFocus: false });
     state.debugClockPaused = false;
     state.debugSpeedMul = 1;
     audio.setSilentSeek(false);
     audio.setPauseDuck(false);
     audio.setSimSpeed(1);
   };
-  const rawEnterLevel2 = sim.enterLevel2;
-  sim.enterLevel2 = (...args) => {
-    gfx.hydrateDeferredEnv?.();
-    world.hydrateSector?.(2);
-    return rawEnterLevel2(...args);
-  };
-  const rawEnterLevel3 = sim.enterLevel3;
-  sim.enterLevel3 = (...args) => {
-    gfx.hydrateDeferredEnv?.();
-    world.hydrateSector?.(3);
-    return rawEnterLevel3(...args);
-  };
+  const devOf = (t) => (t ? 'touch' : refs.gamepad.isActive() ? 'gamepad' : 'kb_mouse');
+  for (const [fn, lvl] of [
+    ['enterLevel2', 2],
+    ['enterLevel3', 3],
+  ]) {
+    const raw = sim[fn];
+    sim[fn] = (...args) => (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl), raw(...args));
+  }
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
-    const startLvl = Number(opts?.startLevel) || 1;
-    if (startLvl >= 2) {
-      gfx.hydrateDeferredEnv?.();
-      world.hydrateSector?.(startLvl);
-    }
-    resetLiveMissionControls();
-    disposeReplayBar();
-    if (replayRef.isActive()) replayRef.stopReplay({ preserveSession: true });
-    // Avoid redundant static shadow re-bake on S1 Phase 1 launch click (periodic 355m map already valid)
-    const alreadyValidS1Periodic =
-      startLvl === 1 &&
-      !opts?.startBoss &&
-      staticShadows?.getStats?.()?.activeLevel === 1 &&
-      staticShadows?.getStats?.()?.activePhase === 1 &&
-      staticShadows?.getStats?.()?.bakesTotal > 0;
-    if (!alreadyValidS1Periodic) staticShadows?.resetState?.();
+    const lvl = Number(opts?.startLevel) || 1;
+    if (lvl >= 2) (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl));
+    resetLive();
+    b.disposeReplayBar();
+    if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });
+    const st = gfx.staticShadows?.getStats?.();
+    if (!(lvl === 1 && !opts?.startBoss && st?.activeLevel === 1 && st?.activePhase === 1 && st?.bakesTotal > 0))
+      gfx.staticShadows?.resetState?.();
     sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
-    const isTouch = Boolean(touchRef.isEnabled?.());
-    telemetryRef?.noteRunStart?.({ retry: false, isTouch });
-    const inputDevice = isTouch ? 'touch' : gamepadRef.isActive() ? 'gamepad' : 'kb_mouse';
-    replayRecorderRef?.beginHumanRun?.(opts, { inputDevice });
+    const isTouch = Boolean(refs.touch.isEnabled?.());
+    refs.telemetry?.noteRunStart?.({ retry: false, isTouch });
+    refs.replayRecorder?.beginHumanRun?.(opts, { inputDevice: devOf(isTouch) });
     return rawStartMission(opts);
   };
-  const rawRetrySector = sim.retrySector;
-  if (typeof rawRetrySector === 'function') {
+  const rawRetry = sim.retrySector;
+  if (typeof rawRetry === 'function') {
     sim.retrySector = (opts = null) => {
-      if (opts?.fromReplay) return rawRetrySector();
-      const wasReplaying = Boolean(
-        replayBarRef ||
-        replayRef.isActive() ||
-        replayRecorderRef?.isReplaying?.() ||
-        replayRecorderRef?.getStatus?.().mode === 'replay_done'
+      if (opts?.fromReplay) return rawRetry();
+      const wasRep = Boolean(
+        refs.replayBar ||
+        refs.replay.isActive() ||
+        refs.replayRecorder?.isReplaying?.() ||
+        refs.replayRecorder?.getStatus?.().mode === 'replay_done'
       );
-      resetLiveMissionControls();
-      if (wasReplaying) {
-        disposeReplayBar();
-        if (replayRef.isActive()) replayRef.stopReplay({ preserveSession: true });
-        replayRecorderRef?.stop?.();
+      resetLive();
+      if (wasRep) {
+        b.disposeReplayBar();
+        if (refs.replay.isActive()) refs.replay.stopReplay({ preserveSession: true });
+        refs.replayRecorder?.stop?.();
       }
       sessionFsm.dispatch(SESSION_EVENT.LAUNCH_MISSION);
-      const isTouch = Boolean(touchRef.isEnabled?.());
-      telemetryRef?.noteRunStart?.({ retry: !wasReplaying, isTouch });
-      if (wasReplaying) {
-        const inputDevice = isTouch ? 'touch' : gamepadRef.isActive() ? 'gamepad' : 'kb_mouse';
-        replayRecorderRef?.beginHumanRun?.(
+      const isTouch = Boolean(refs.touch.isEnabled?.());
+      refs.telemetry?.noteRunStart?.({ retry: !wasRep, isTouch });
+      if (wasRep)
+        refs.replayRecorder?.beginHumanRun?.(
           { startLevel: state.checkpoint?.level || state.level || 1 },
-          { inputDevice }
+          { inputDevice: devOf(isTouch) }
         );
-      }
-      const res = rawRetrySector();
-      if (!wasReplaying) replayRecorderRef?.noteRetrySector?.();
+      const res = rawRetry();
+      if (!wasRep) refs.replayRecorder?.noteRetrySector?.();
       return res;
     };
   }
+  return rawStartMission;
+}
 
-  telemetryRef = createLazySessionTelemetry(
-    {
-      state,
-      settings,
-      renderer,
-      postfx,
-      sound: audio,
-      splash,
-      urlParams,
-      getVersionInfo: () => versionInfo,
-    },
-    sessionTelemetryModulePromise ? { loadModule: () => sessionTelemetryModulePromise } : undefined
-  );
-
-  const isActiveLiveRun = () => {
-    if (!replayRecorderRef?.isRecording?.()) return false;
-    const caps = getStateCaps(state.fsm?.current);
-    return Boolean(caps.started && !caps.ended);
-  };
-
-  const replayCloud = createLazyReplayCloud(
-    {
-      settings,
-      getUploadContext: () => telemetryRef?.getUploadContext?.() ?? null,
-      getActiveRunId: () => (isActiveLiveRun() ? replayRecorderRef?.getStatus?.().runId || '' : ''),
-      urlParams,
-      onSyncStatusChange: (syncState) => {
-        uiShellRef?.syncCloudStatus?.(syncState);
-        if (syncState.status === 'synced' || syncState.status === 'queued') {
-          replayCloud
-            .listMyReplays({ limit: 1 })
-            .then((res) => {
-              if (res?.ok) uiShellRef?.syncCloudBadge?.(Math.max(res.total || 0, res.pending?.length || 0));
-              else if (syncState.pending > 0) uiShellRef?.syncCloudBadge?.(syncState.pending);
-            })
-            .catch(() => {});
-        }
-      },
-    },
-    replayCloudModulePromise ? { loadModule: () => replayCloudModulePromise } : undefined
-  );
-  settingsStore.subscribe('ui', (cfg) => {
-    if (cfg.replayCloud !== false) replayCloud.flushOutbox().catch(() => {});
-  });
-
-  const hasAvailableReplay = () => (replayRecorderRef ? replayRecorderRef.hasLastReplay() : hasSavedLocalReplay());
-  const endScreen = createEndScreenController({ hasSavedReplay: hasAvailableReplay });
-  const sectorBanner = createSectorBannerController();
-  sectorBannerRef = sectorBanner;
-  const photoOverlay = createPhotoOverlay();
-  const uiScreens = { endScreen, sectorBanner };
-
-  let dbg = null;
-  let hudRef = null;
-  let appControllerRef = null;
-  const uiShell = createUiShell({
-    commandBus,
-    settingsPanel,
-    endScreen,
-    sectorBanner,
-    photoOverlay,
-    comms,
-    isShadowInspectorOpen: () => dbg?.refs?.shadowInspector?.isOpen?.() ?? false,
-    isGiInspectorOpen: () => dbg?.refs?.giInspectorPanel?.isOpen?.() ?? false,
-    isAnalysisOpen: () => dbg?.refs?.analysis?.isEnabled?.() ?? false,
-    isSt4dOpen: () => dbg?.refs?.st4d?.isEnabled?.() ?? false,
-    isRevealOpen: () => Boolean(dbg?.refs?.reveal),
-    exitReveal: () => {
-      dbg?.refs?.reveal?.destroy?.();
-      if (dbg?.refs) dbg.refs.reveal = null;
-      appControllerRef?.returnToMissionSelect?.();
-    },
-  });
-  uiShellRef = uiShell;
-
-  const outboxConsumer = createOutboxConsumer({
-    audioEngine: audio,
-    comms,
-    haptics,
-    state,
-    uiScreens,
-    getRunMetrics: () => hudRef?.getRunMetrics?.() ?? null,
-    isAttractMode: () => Boolean(state.attractMode),
-    onExposurePulse: gfx.setExposurePulse,
-    onDesaturate: gfx.setDesaturate,
-    onFogNear: gfx.setFogNear,
-    onWaterSplash: (x, y, z, widthScale, heightScale, objHx, objHz, tag) => {
-      const scrollZ = state.worldScrollZ || 0;
-      waterVfx?.spawnSplash?.(x, y, z, widthScale, heightScale, state.biomeMix || 0, scrollZ);
-      waterPenetration?.registerSplashRipple?.(x, z - scrollZ, widthScale);
-      dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, widthScale, heightScale, objHx, objHz, tag);
-    },
-    onRingCollect: (x, y, z, isUpgrade, repairedCount) =>
-      gfx.triggerRingCollect?.(x, y, z, isUpgrade, repairedCount),
-    onScorePop: (delta, x, y, z) => hudRef?.enqueueScorePop?.(delta, x, y, z),
-    onMissionEnd: (info) => {
-      if (replayRecorderRef?.isRecording?.()) {
-        const snapshot = replayRecorderRef.snapshotRecordingCopy();
-        replayRecorderRef
-          .saveLastReplay()
-          .then((res) => {
-            if (res?.ok) uiShell.syncReplayButtons?.(true);
-          })
-          .catch(() => {});
-        replayCloud.scheduleRunUpload({ recording: snapshot }).catch(() => {});
-      }
-      const isReplayMode = Boolean(
-        sessionFsm.isReplaySession() ||
-        replayRef.isActive() ||
-        replayRecorderRef?.isReplaying?.() ||
-        replayRecorderRef?.getStatus?.().mode === 'replay_done'
-      );
-      if (!isReplayMode) uiShell.startScreen?.recordMissionEnd?.(info);
-      uiShell.syncReplayButtons?.();
-    },
-    onMissionStart: () => {
-      waterVfx?.reset?.();
-      waterPenetration?.reset?.();
-      ringCollectVfx?.clear?.();
-      comms?.dismissComms?.();
-      const tu = world.arwing?.triPlumeUniforms;
-      if (tu) {
-        tu.uBoostMix.value = 0;
-        tu.uBrakeMix.value = 0;
-        tu.uHoverMix.value = 0;
-      }
-    },
-  });
-
-  let loopRef = { flushResumeClock: () => {} };
-  const mountReplayBar = async (onRestart, controller = null) => {
-    disposeReplayBar();
-    const { createReplayBar } = await import('./ui/replayBar.js');
-    replayBarRef = createReplayBar({
-      state,
-      audio,
-      settingsStore,
-      getLoopRef: () => loopRef,
-      onRestart,
-      onExit: () => commandBus.dispatch(CMD.REPLAY_EXIT),
-      controller,
-      doc: window.document,
-    });
-    uiShell.attachReplayBar?.(replayBarRef);
-    return replayBarRef;
-  };
-  dbg = createLazyDebugTools({
-    gfx,
-    world,
-    state,
-    kin,
-    keys,
-    sim,
-    settings,
-    settingsStore,
-    audio,
-    outboxConsumer,
-    getLoopRef: () => loopRef,
-    getReplayRef: () => replayRef,
-  });
-
-  const profilerProvider = createProfilerProvider({
-    renderer,
-    postfx,
-    arenas: world.arenas,
-    state,
+function buildReplaysModal(b, replayMenuActions) {
+  const { audio, replayCloud, commandBus, settings, refs } = b;
+  const modal = createLazyReplaysModal({
     sound: audio,
-    staticShadows,
-    waterReflections,
-    shipReflections,
-    waterPenetration,
-    auditVram: () => dbg.auditVram(),
-  });
-
-  let gamepadRef = { isActive: () => false, getFamily: () => 'xbox', resetInputNotified: () => {} };
-  const hud = createHudController({
-    state,
-    arwing: world.arwing,
-    boss: world.boss,
-    canyonBoss: world.canyonBoss,
-    boaBoss: world.boaBoss,
-    arenas: world.arenas,
-    camera,
-    settings,
-    profilerProvider,
-    onFpsSample: (fps, canScale, low1) => dynamicResScaler.step(fps, canScale, low1),
-    isProfilerOpen: () => uiShell.isProfilerOpen(),
-    isGamepadActive: () => gamepadRef.isActive(),
-    getGamepadFamily: () => gamepadRef.getFamily(),
-    onCriticalChange: (active) => comms.setCriticalMode(active),
-    onCriticalAlert: (kind) => {
-      if (kind === 'shield') {
-        comms.pushComms(
-          'FOX // LEADER',
-          'Your G-Diffuser is critical — break off and recharge!',
-          '#ff4d5e',
-          380,
-          5.0
-        );
-      } else {
-        comms.pushComms(
-          'SLIPPY // TECH',
-          'Airframe critical — fall back and hold air-brake!',
-          '#ff4d5e',
-          410,
-          5.0
-        );
-      }
-    },
-  });
-
-  hudRef = hud;
-
-  const photo = createPhotoController({
-    state,
-    kin,
-    fsm: sim.fsm,
-    sessionFsm,
-    arwing: world.arwing,
-    boss: world.boss,
-    canyonBoss: world.canyonBoss,
-    boaBoss: world.boaBoss,
-    enemies: world.arenas.allEnemySlots,
-    sceneryList: world.sceneryList,
-    canyonSceneryList: world.canyonSceneryList,
-    jungleSceneryList: world.jungleSceneryList,
-    camera,
-    orbitControls,
-    onResumeFlush: () => {
-      audio.resyncBgm(state.simTime);
-      loopRef.flushResumeClock();
-    },
-    onBeforePhotoEnter: () => {
-      clearInputs(keys, state);
-      sectorBanner.setTransitionVeil(0, '#ffffff');
-      sectorBanner.hideBanner();
-      audio.silenceEngine();
-      audio.flushBgmVoices();
-      dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
-    },
-    onPhotoEnter: () => {
-      photoOverlay.syncHint({ isGamepad: gamepadRef.isActive(), gamepadFamily: gamepadRef.getFamily() });
-      photoOverlay.setActive(true);
-    },
-    onPhotoExit: () => photoOverlay.setActive(false),
-    onSubjectChange: (label) => photoOverlay.setSubject(label),
-    onChromeToggle: (hidden) => photoOverlay.setChromeHidden(hidden),
-    onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
-  });
-  photoRef = photo;
-
-  const touch = createTouchControls({
-    state,
-    kin,
-    keys,
-    sound: audio,
-    sim,
-    photo,
-    ui: uiShell,
-    commandBus,
-    tickInputQueue,
-    settings,
-    haptics,
-    onTouchWake: () => gamepadRef.resetInputNotified(),
-  });
-  touchRef = touch;
-  const gamepad = createGamepadController({
-    state,
-    kin,
-    sound: audio,
-    sim,
-    photo,
-    ui: uiShell,
-    commandBus,
-    tickInputQueue,
-    haptics,
-    onActivityChange: ({ active: padAct, family, hasInput }) => {
-      if (hasInput) touch.setGamepadOverride(true);
-      uiShell.syncGamepadProfile(family);
-      photoOverlay.syncHint({ isGamepad: padAct, gamepadFamily: family });
-    },
-  });
-  gamepadRef = gamepad;
-  const startScreen = createStartScreenController({
-    state,
-    sound: audio,
-    ui: uiShell,
-    commandBus,
-    isTouchEnabled: touch.isEnabled,
-    isGamepadActive: gamepad.isActive,
-    getGamepadFamily: gamepad.getFamily,
-    hasSavedReplay: hasAvailableReplay,
-  });
-  uiShell.attachStartScreen(startScreen);
-  const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
-  mobileShell.suppressGestures();
-  mobileShell.bindTriggers([
-    'btn-play',
-    'btn-start-level1',
-    'btn-start-level2',
-    'btn-start-level3',
-    'btn-start-boss',
-    'btn-start-boss2',
-    'btn-start-boss3',
-    'btn-watch-last-replay',
-    'btn-retry-sector',
-    'btn-replay',
-    'btn-next-sector',
-    'btn-end-watch-replay',
-  ]);
-  mobileShell.bindFullscreenButton('btn-fullscreen');
-
-  let ensureReplayRecorderRef = null;
-  let appController = null;
-  const replayMenuActions = createLazyReplaySessionActions(
-    {
-      state,
-      sessionFsm,
-      audio,
-      uiShell,
-      photo,
-      getReplay: () => replayRef,
-      getReplayRecorder: () => replayRecorderRef,
-      getReplayCloud: () => replayCloud,
-      getAppController: () => appController,
-      getLoopRef: () => loopRef,
-      mountReplayBar,
-      disposeReplayBar,
-    },
-    { ensureReplayRecorder: () => ensureReplayRecorderRef?.() }
-  );
-  const replaysModal = createLazyReplaysModal({
-    sound: audio,
-    listReplays: (opts) => replayCloud.listMyReplays(opts),
-    getLocalReplay: () => replayRecorderRef?.readLastReplaySummary?.() ?? null,
-    flushOutbox: (opts) => replayCloud.flushOutbox(opts),
+    listReplays: (o) => replayCloud.listMyReplays(o),
+    getLocalReplay: () => refs.replayRecorder?.readLastReplaySummary?.() ?? null,
+    flushOutbox: (o) => replayCloud.flushOutbox(o),
     isCloudEnabled: () => settings.replayCloud !== false,
     onPlayReplay: (row) => {
-      if (row.local) {
-        replaysModal.close({ restoreFocus: false });
-        commandBus.dispatch(CMD.REPLAY_WATCH_LAST);
-        return;
-      }
+      if (row.local) return (modal.close({ restoreFocus: false }), commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
       const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
       commandBus.dispatch(CMD.REPLAY_PLAY_CLOUD, { id: row.id, pendingBytes });
     },
     onDownloadReplay: (row) => {
-      if (row.local) {
-        commandBus.dispatch(CMD.REPLAY_SAVE_IBR2);
-        return;
-      }
-      const pendingBytes = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
-      replayMenuActions.downloadCloudRow(row, pendingBytes).catch(() => {});
+      if (row.local) return commandBus.dispatch(CMD.REPLAY_SAVE_IBR2);
+      const pb = row.pending ? replayCloud.readPendingOutboxBytes(row.run_id) : null;
+      replayMenuActions.downloadCloudRow(row, pb).catch(() => {});
     },
     onAutoSyncLocal: async () => {
-      const payload = await replayRecorderRef?.readLastReplayForUpload?.();
-      if (!payload) return { ok: false };
-      return replayCloud.uploadNow({ ...payload, bypassAutoCheck: true });
+      const payload = await refs.replayRecorder?.readLastReplayForUpload?.();
+      return payload ? replayCloud.uploadNow({ ...payload, bypassAutoCheck: true }) : { ok: false };
     },
     onDeleteReplay: async (row) => {
-      const localSummary = await replayRecorderRef?.readLastReplaySummary?.().catch(() => null);
-      const matchesLocal =
-        Boolean(row.local) ||
-        Boolean(
-          localSummary &&
-          ((row.run_id && localSummary.run_id === row.run_id) ||
-            (localSummary.seed > 0 &&
-              localSummary.seed === row.seed &&
-              localSummary.total_ticks === row.total_ticks &&
-              localSummary.score === row.score &&
-              localSummary.sector_id === row.sector_id))
-        );
-      if (matchesLocal) {
-        replayRecorderRef?.clearLastReplay?.();
-        uiShell.syncReplayButtons?.();
-      }
-      if (row.pending) {
-        replayCloud.removePendingOutbox(row.run_id);
-        return { ok: true, localOnly: true };
-      }
-      if (row.local) return { ok: true, localOnly: true };
-      return replayCloud.deleteReplay(row.id);
+      const ls = await refs.replayRecorder?.readLastReplaySummary?.().catch(() => null);
+      const same =
+        ls &&
+        ((row.run_id && ls.run_id === row.run_id) ||
+          (ls.seed > 0 &&
+            ls.seed === row.seed &&
+            ls.total_ticks === row.total_ticks &&
+            ls.score === row.score &&
+            ls.sector_id === row.sector_id));
+      if (row.local || same) (refs.replayRecorder?.clearLastReplay?.(), refs.uiShell.syncReplayButtons?.());
+      if (row.pending) return (replayCloud.removePendingOutbox(row.run_id), { ok: true, localOnly: true });
+      return row.local ? { ok: true, localOnly: true } : replayCloud.deleteReplay(row.id);
     },
-    onOpenImport: () => {
-      replaysModal.close({ restoreFocus: false });
-      uiShell.openImportPicker?.();
-    },
-    onCountChange: (count) => uiShell.syncCloudBadge?.(count),
+    onOpenImport: () => (modal.close({ restoreFocus: false }), refs.uiShell.openImportPicker?.()),
+    onCountChange: (c) => refs.uiShell.syncCloudBadge?.(c),
   });
-  uiShell.attachReplaysModal(replaysModal);
-  appController = createAppController({
-    commandBus,
-    state,
-    keys,
-    sim,
-    world,
-    audio,
-    photo,
-    uiShell,
-    sessionFsm,
-    gfx,
-    dbg,
-    replayActions: replayMenuActions,
-    clearTransientInputs: clearInputs,
-  });
-  appControllerRef = appController;
+  return modal;
+}
 
-  const shipPreview = createLazyShipPreview(() => ({
-    ...settingsPanel.getShipPreviewElements(),
-    getSettings: () => settingsStore.get(),
-  }));
-  settingsPanel.bindShipPreviewControls((cam) => shipPreview.setPresetView(cam));
-  settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
+function createDebugApiMounter(b) {
+  const { refs, gfx, world, replayCloud } = b;
+  const loadDeps = async () => {
+    if (!b.debugApiMod) return null;
+    const [{ createDebugApi }, replayRecorder, realTelemetry, realReplayCloud] = await Promise.all([
+      b.debugApiMod,
+      refs.ensureReplayRecorder(),
+      refs.telemetry.ensureLoaded(),
+      replayCloud.ensureLoaded(),
+    ]);
+    return { createDebugApi, replayRecorder, realTelemetry, realReplayCloud };
+  };
+  const mountSync = (deps) => {
+    if (deps) {
+      const { createDebugApi, replayRecorder, realTelemetry, realReplayCloud } = deps;
+      const d = refs.dbg;
+      const cfg = {
+        ...gfx,
+        ...world,
+        state: b.state,
+        kin: b.kin,
+        settings: b.settings,
+        settingsStore: b.settingsStore,
+      };
+      Object.assign(cfg, {
+        setAaDebug: gfx.setAaDebugMode,
+        getAaDebug: gfx.getAaDebugMode,
+        getDebugClock: () => d.refs.debugClock,
+        getShadowDebugger: () => d.refs.shadowDebugger,
+        getShadowInspector: () => d.refs.shadowInspector,
+        getGiInspector: () => d.refs.giInspector,
+        getGiInspectorPanel: () => d.refs.giInspectorPanel,
+        getSt4dDebug: () => d.refs.st4d,
+        auditVram: () => d.auditVram(),
+        ensureVramAudit: () => d.ensureVramAudit(),
+        ensureShadowTools: () => d.ensureShadowTools(),
+        ensureGiTools: () => d.ensureGiTools(),
+        getSound: () => b.audio.sound || b.audio,
+        touch: refs.touch,
+        gamepad: refs.gamepad,
+        haptics: b.haptics,
+        sim: b.sim,
+        photo: refs.photo,
+        appController: refs.appController,
+        getLoopRef: () => refs.loop,
+        replay: refs.replay,
+        replayRecorder,
+        replayCloud: realReplayCloud || replayCloud,
+        telemetry: realTelemetry || refs.telemetry,
+        sessionFsm: b.sessionFsm,
+        getVersionInfo: b.getVersionInfo,
+        flushOutbox: () => b.outboxConsumer.flush(b.sim.outbox),
+      });
+      window.__IRON_BASTION__ = createDebugApi(cfg);
+    }
+    b.splash.mark('apiReadyMs');
+  };
+  return ({ preloadOnly = false, preloaded = undefined } = {}) =>
+    preloadOnly ? loadDeps() : preloaded !== undefined ? (mountSync(preloaded), null) : loadDeps().then(mountSync);
+}
 
+function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
+  const { state, keys, sim, sessionFsm, audio, replayCloud, clearInputs, isActiveLiveRun, refs } = b;
   const pauseMenu = createPauseMenuController({
     state,
     sessionFsm,
     sound: audio,
     onPauseEnter: () => {
-      if (replayRecorderRef?.isRecording?.()) replayRecorderRef.saveLastReplay().catch(() => {});
+      if (refs.replayRecorder?.isRecording?.()) refs.replayRecorder.saveLastReplay().catch(() => {});
       clearInputs(keys, state);
     },
-    onPauseExit: () => {
-      clearInputs(keys, state);
-      loopRef.flushResumeClock();
-    },
+    onPauseExit: () => (clearInputs(keys, state), refs.loop.flushResumeClock()),
     onRestartSector: () => {
       clearInputs(keys, state);
       sim.retrySector ? sim.retrySector() : sim.startMission({ startLevel: state.level || 1 });
-      loopRef.flushResumeClock();
+      refs.loop.flushResumeClock();
     },
     onAbortMission: () => {
-      if (replayRecorderRef?.isRecording?.()) {
-        const snapshot = replayRecorderRef.snapshotRecordingCopy?.();
-        replayRecorderRef.saveLastReplay({ syncOnly: true });
-        if (snapshot?.totalTicks > 0) {
-          replayCloud.scheduleRunUpload({ recording: snapshot }).catch(() => {});
-        }
+      if (refs.replayRecorder?.isRecording?.()) {
+        const snap = refs.replayRecorder.snapshotRecordingCopy?.();
+        refs.replayRecorder.saveLastReplay({ syncOnly: true });
+        if (snap?.totalTicks > 0) replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
       }
-      if (replayBarRef || replayRef.isActive() || replayRecorderRef?.isReplaying?.()) {
-        replayMenuActions.exitReplay();
-        return;
-      }
-      appController.returnToMissionSelect();
+      if (refs.replayBar || refs.replay.isActive() || refs.replayRecorder?.isReplaying?.())
+        return replayMenuActions.exitReplay();
+      refs.appController.returnToMissionSelect();
     },
     onToggleFullscreen: () => mobileShell.toggleFullscreen(),
-    onOpenSettings: () => telemetryRef?.noteUiOpen?.('settings'),
+    onOpenSettings: () => refs.telemetry?.noteUiOpen?.('settings'),
     onTabChange: (isOpen, tab) => shipPreview.setActive(isOpen && tab === 'ship'),
   });
-  pauseMenuRef = pauseMenu;
-  uiShell.attachPauseMenu(pauseMenu);
+  const persistOnBg = () => {
+    replayCloud.flushPendingSync();
+    if (!refs.replayRecorder?.isRecording?.()) return;
+    refs.replayRecorder.saveLastReplay({ syncOnly: true });
+    if (!isActiveLiveRun()) return;
+    const snap = refs.replayRecorder.snapshotRecordingCopy?.();
+    if (snap && snap.totalTicks >= MIN_INTERRUPTED_UPLOAD_TICKS) {
+      snap.meta = { ...(snap.meta || {}), endFsm: 'INTERRUPTED' };
+      replayCloud.enqueueSync({ recording: snap, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS });
+    }
+  };
+  window.addEventListener('pagehide', persistOnBg);
+  window.document?.addEventListener?.(
+    'visibilitychange',
+    () => window.document.visibilityState === 'hidden' && persistOnBg()
+  );
+  return pauseMenu;
+}
 
-  loopRef = createGameLoop({
-    state,
-    kin,
-    ...world,
-    camera,
-    orbitControls,
-    skyUniforms,
-    oceanUniforms,
-    waterVfx,
-    ringCollectVfx,
-    waterPenetration,
-    waterReflections,
-    shipReflections,
-    volumetricClouds,
-    contactAo,
-    staticShadows,
-    precomputedGi,
-    sunLight,
-    hemiLight,
-    updateBiome,
-    renderer,
-    postfx,
-    sim,
-    hud,
-    settings,
-    pollInputs: (dt) => {
-      gamepad.poll(dt);
-      photo.stepKeyboardOrbit(keys, dt);
-    },
-    onPhysicsTick: () => {
-      dbg.refs.analysis?.recordTick();
-      dbg.refs.debugClock?.recordFrame();
-    },
+function wireReplaysAndLoop(b, rawStartMission) {
+  const { state, kin, keys, gfx, world, sim, settings, audio, sessionFsm, outboxConsumer, refs } = b;
+  const { endScreen, sectorBanner, comms, tickInputQueue } = b;
+  const loopCfg = { state, kin, ...world, ...gfx, sim, hud: refs.hud, settings };
+  Object.assign(loopCfg, {
+    pollInputs: (dt) => (refs.gamepad.poll(dt), refs.photo.stepKeyboardOrbit(keys, dt)),
+    onPhysicsTick: () => (refs.dbg.refs.analysis?.recordTick(), refs.dbg.refs.debugClock?.recordFrame()),
     onAfterPhysics: (dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
-      dbg.refs.reveal?.tick(dt);
+      refs.dbg.refs.reveal?.tick(dt);
     },
-    onAfterInterpolate: (renderScrollZ) => {
-      dbg.refs.st4d?.update(renderScrollZ);
-      dbg.refs.shadowDebugger?.update();
-      dbg.refs.shadowInspector?.renderTelemetry();
-      dbg.refs.giInspector?.update();
-      dbg.refs.giInspectorPanel?.renderTelemetry();
-      dbg.refs.analysis?.render();
-      dbg.refs.reveal?.render();
-      replayBarRef?.render();
+    onAfterInterpolate: (z) => {
+      const r = refs.dbg.refs;
+      r.st4d?.update(z);
+      r.shadowDebugger?.update();
+      r.shadowInspector?.renderTelemetry();
+      r.giInspector?.update();
+      r.giInspectorPanel?.renderTelemetry();
+      r.analysis?.render();
+      r.reveal?.render();
+      refs.replayBar?.render();
     },
-    onPostRender: (rend) => {
-      dbg.refs.shadowDebugger?.renderOverlay(rend);
-      shipReflections?.renderDebugOverlay?.(rend);
-    },
-    onFrameTelemetry: (rawDtMs, stats) => {
-      telemetryRef?.recordFrame(rawDtMs, stats);
-    },
-    isPaused: () => pauseMenu.isPaused(),
+    onPostRender: (rend) => (
+      refs.dbg.refs.shadowDebugger?.renderOverlay(rend),
+      gfx.shipReflections?.renderDebugOverlay?.(rend)
+    ),
+    onFrameTelemetry: (rawDtMs, stats) => refs.telemetry?.recordFrame(rawDtMs, stats),
+    isPaused: () => refs.pauseMenu.isPaused(),
   });
+  refs.loop = createGameLoop(loopCfg);
+  const shared = { state, keys, sim, scene: gfx.scene, sessionFsm, getLoopRef: () => refs.loop };
+  Object.assign(shared, {
+    onBeforeSeek: () => {
+      world.ensureAllSectorsHydrated?.();
+      refs.photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
+    },
+    onReplayEnded: () => refs.replayBar?.syncControls?.(),
+    flushOutbox: () => outboxConsumer.flush(sim.outbox),
+    flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
+    clearOutbox: () => sim.outbox?.clear?.(),
+    preloadAudioScores: () => audio.ensureAllScores(),
+    setSilentSeek: (a) => audio.setSilentSeek(a),
+    onAudioResync: (t) => audio.resyncBgm(t),
+    getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
+    restoreBgmLogicalSnapshot: (s, t) => audio.restoreBgmLogicalSnapshot(s, t),
+    onCutSeeked: () => {
+      endScreen.hide();
+      clearVeil(sectorBanner);
+      sectorBanner.setDamageVignette(0);
+      gfx.setExposurePulse(0);
+      gfx.setDesaturate(0);
+      world.arenas?.resetPyroContinuous?.();
+      refs.loop.renderCurrentFrame?.();
+    },
+  });
+  refs.replay = createReplayController({
+    ...shared,
+    startMissionImpl: rawStartMission,
+    setBeforePhysicsStep: (fn) => refs.loop.setBeforePhysicsStep?.(fn),
+    onReplayChange: ({ active, replayUrl }) => {
+      if (active) refs.replayRecorder?.stop?.();
+      refs.dbg.refs.analysis?.reset();
+      if (refs.dbg.refs.analysis?.isEnabled() && active && replayUrl)
+        refs.dbg.refs.analysis.loadTraceForReplayUrl(replayUrl);
+    },
+  });
+  let recPromise = null;
+  refs.ensureReplayRecorder = () => {
+    if (refs.replayRecorder) return Promise.resolve(refs.replayRecorder);
+    return (recPromise ??= (b.replayRecorderMod || import('./app/replayRecorder.js')).then(
+      ({ createReplayRecorder }) => {
+        if (!refs.replayRecorder) {
+          const recCfg = { ...shared, rawStartMission, tickInputQueue, getVersionInfo: b.getVersionInfo };
+          refs.replayRecorder = createReplayRecorder(
+            Object.assign(recCfg, {
+              isExternalReplayActive: () => refs.replay.isActive(),
+              resolveDefaultDebrisMode: () =>
+                isCoarsePointer() || ['MOBILE', 'PERF', 'PERFORMANCE'].includes(settings?.preset)
+                  ? 'mobile'
+                  : 'desktop',
+              getGpuProfile: () => gfx.getGpuProfile?.()?.id || '',
+            })
+          );
+          refs.replayRecorder.attachLoop();
+        }
+        return refs.replayRecorder;
+      }
+    ));
+  };
+}
 
-  bindInputHandlers({
+function wireUiAndControls(b) {
+  const { state, kin, keys, gfx, world, sim, settings, settingsStore, audio, comms, haptics } = b;
+  const { commandBus, tickInputQueue, sessionFsm, clearInputs, replayCloud, refs } = b;
+  const hasSavedReplay = () => (refs.replayRecorder ? refs.replayRecorder.hasLastReplay() : hasSavedLocalReplay());
+  const endScreen = (b.endScreen = createEndScreenController({ hasSavedReplay }));
+  const sectorBanner = (b.sectorBanner = refs.sectorBanner = createSectorBannerController());
+  const photoOverlay = createPhotoOverlay();
+
+  const shellCfg = { commandBus, settingsPanel: refs.settingsPanel, endScreen, sectorBanner, photoOverlay, comms };
+  const uiShell = (refs.uiShell = createUiShell(
+    Object.assign(shellCfg, {
+      isShadowInspectorOpen: () => refs.dbg?.refs?.shadowInspector?.isOpen?.() ?? false,
+      isGiInspectorOpen: () => refs.dbg?.refs?.giInspectorPanel?.isOpen?.() ?? false,
+      isAnalysisOpen: () => refs.dbg?.refs?.analysis?.isEnabled?.() ?? false,
+      isSt4dOpen: () => refs.dbg?.refs?.st4d?.isEnabled?.() ?? false,
+      isRevealOpen: () => Boolean(refs.dbg?.refs?.reveal),
+      exitReveal: () => {
+        refs.dbg?.refs?.reveal?.destroy?.();
+        if (refs.dbg?.refs) refs.dbg.refs.reveal = null;
+        refs.appController?.returnToMissionSelect?.();
+      },
+    })
+  ));
+  const obCfg = { audioEngine: audio, comms, haptics, state, uiScreens: { endScreen, sectorBanner } };
+  b.outboxConsumer = createOutboxConsumer(
+    Object.assign(obCfg, {
+      getRunMetrics: () => refs.hud?.getRunMetrics?.() ?? null,
+      isAttractMode: () => Boolean(state.attractMode),
+      onExposurePulse: gfx.setExposurePulse,
+      onDesaturate: gfx.setDesaturate,
+      onFogNear: gfx.setFogNear,
+      onWaterSplash: (x, y, z, ws, hs, hx, hz, tag) => {
+        const sz = state.worldScrollZ || 0;
+        gfx.waterVfx?.spawnSplash?.(x, y, z, ws, hs, state.biomeMix || 0, sz);
+        gfx.waterPenetration?.registerSplashRipple?.(x, z - sz, ws);
+        refs.dbg?.refs.st4d?.recordWaterEntry?.(x, y, z, ws, hs, hx, hz, tag);
+      },
+      onRingCollect: (x, y, z, u, r) => gfx.triggerRingCollect?.(x, y, z, u, r),
+      onScorePop: (d, x, y, z) => refs.hud?.enqueueScorePop?.(d, x, y, z),
+      onMissionEnd: (info) => {
+        if (refs.replayRecorder?.isRecording?.()) {
+          const snap = refs.replayRecorder.snapshotRecordingCopy();
+          refs.replayRecorder
+            .saveLastReplay()
+            .then((r) => r?.ok && uiShell.syncReplayButtons?.(true))
+            .catch(() => {});
+          replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
+        }
+        const isRep = Boolean(
+          sessionFsm.isReplaySession() ||
+          refs.replay.isActive() ||
+          refs.replayRecorder?.isReplaying?.() ||
+          refs.replayRecorder?.getStatus?.().mode === 'replay_done'
+        );
+        if (!isRep) uiShell.startScreen?.recordMissionEnd?.(info);
+        uiShell.syncReplayButtons?.();
+      },
+      onMissionStart: () => {
+        gfx.waterVfx?.reset?.();
+        gfx.waterPenetration?.reset?.();
+        gfx.ringCollectVfx?.clear?.();
+        comms?.dismissComms?.();
+        const tu = world.arwing?.triPlumeUniforms;
+        if (tu) tu.uBoostMix.value = tu.uBrakeMix.value = tu.uHoverMix.value = 0;
+      },
+    })
+  );
+  b.mountReplayBar = async (onRestart, controller = null) => {
+    b.disposeReplayBar();
+    const { createReplayBar } = await import('./ui/replayBar.js');
+    const barCfg = { state, audio, settingsStore, onRestart, controller, doc: window.document };
+    refs.replayBar = createReplayBar(
+      Object.assign(barCfg, { getLoopRef: () => refs.loop, onExit: () => commandBus.dispatch(CMD.REPLAY_EXIT) })
+    );
+    uiShell.attachReplayBar?.(refs.replayBar);
+    return refs.replayBar;
+  };
+  const dbg = (refs.dbg = createLazyDebugTools(b));
+  const profilerProvider = createProfilerProvider({
+    ...gfx,
+    arenas: world.arenas,
+    state,
+    sound: audio,
+    auditVram: () => dbg.auditVram(),
+  });
+  const hudCfg = { state, ...world, camera: gfx.camera, settings, profilerProvider };
+  refs.hud = createHudController(
+    Object.assign(hudCfg, {
+      onFpsSample: (fps, canScale, low1) => b.dynamicResScaler.step(fps, canScale, low1),
+      isProfilerOpen: () => uiShell.isProfilerOpen(),
+      isGamepadActive: () => refs.gamepad.isActive(),
+      getGamepadFamily: () => refs.gamepad.getFamily(),
+      onCriticalChange: (a) => comms.setCriticalMode(a),
+      onCriticalAlert: (k) =>
+        comms.pushComms(
+          k === 'shield' ? 'FOX // LEADER' : 'SLIPPY // TECH',
+          k === 'shield'
+            ? 'Your G-Diffuser is critical — break off and recharge!'
+            : 'Airframe critical — fall back and hold air-brake!',
+          '#ff4d5e',
+          k === 'shield' ? 380 : 410,
+          5.0
+        ),
+    })
+  );
+  const photoCfg = { state, kin, fsm: sim.fsm, sessionFsm, ...world, enemies: world.arenas.allEnemySlots };
+  const photo = (refs.photo = createPhotoController(
+    Object.assign(photoCfg, {
+      camera: gfx.camera,
+      orbitControls: gfx.orbitControls,
+      onResumeFlush: () => (audio.resyncBgm(state.simTime), refs.loop.flushResumeClock()),
+      onBeforePhotoEnter: () => {
+        clearInputs(keys, state);
+        clearVeil(sectorBanner);
+        audio.silenceEngine();
+        audio.flushBgmVoices();
+        dbg.refs.shadowDebugger?.setPhotoSuspend?.(true);
+      },
+      onPhotoEnter: () => {
+        photoOverlay.syncHint({ isGamepad: refs.gamepad.isActive(), gamepadFamily: refs.gamepad.getFamily() });
+        photoOverlay.setActive(true);
+      },
+      onPhotoExit: () => photoOverlay.setActive(false),
+      onSubjectChange: (l) => photoOverlay.setSubject(l),
+      onChromeToggle: (h) => photoOverlay.setChromeHidden(h),
+      onAfterPhotoExit: () => dbg.refs.shadowDebugger?.setPhotoSuspend?.(false),
+    })
+  ));
+  const inputBase = {
     state,
     kin,
     keys,
-    renderer,
     sound: audio,
     sim,
     photo,
@@ -1584,242 +1008,258 @@ async function boot() {
     commandBus,
     tickInputQueue,
     haptics,
-  });
-
-  const onCutSeeked = () => {
-    endScreen.hide();
-    sectorBanner.setTransitionVeil(0, '#ffffff');
-    sectorBanner.hideBanner();
-    sectorBanner.setDamageVignette(0);
-    gfx.setExposurePulse(0);
-    gfx.setDesaturate(0);
-    world.arenas?.resetPyroContinuous?.();
-    loopRef.renderCurrentFrame?.();
   };
+  const touch = (refs.touch = createTouchControls({
+    ...inputBase,
+    settings,
+    onTouchWake: () => refs.gamepad.resetInputNotified(),
+  }));
+  const gamepad = (refs.gamepad = createGamepadController({
+    ...inputBase,
+    onActivityChange: ({ active, family, hasInput }) => {
+      if (hasInput) touch.setGamepadOverride(true);
+      uiShell.syncGamepadProfile(family);
+      photoOverlay.syncHint({ isGamepad: active, gamepadFamily: family });
+    },
+  }));
+  bindInputHandlers({ ...inputBase, renderer: gfx.renderer });
+  const startCfg = { state, sound: audio, ui: uiShell, commandBus, hasSavedReplay };
+  uiShell.attachStartScreen(
+    createStartScreenController(
+      Object.assign(startCfg, {
+        isTouchEnabled: touch.isEnabled,
+        isGamepadActive: gamepad.isActive,
+        getGamepadFamily: gamepad.getFamily,
+      })
+    )
+  );
+  const mobileShell = createMobileShell({ isTouchEnabled: touch.isEnabled });
+  mobileShell.suppressGestures();
+  mobileShell.bindTriggers(MOBILE_TRIGGERS);
+  mobileShell.bindFullscreenButton('btn-fullscreen');
 
-  const onBeforeSeek = () => {
-    world.ensureAllSectorsHydrated?.();
-    photo.exitPhotoMode({ restoreCamera: false, flushResume: false, syncSession: false });
-  };
-  const onReplayEnded = () => {
-    replayBarRef?.syncControls?.();
-  };
-
-  const replay = createReplayController({
+  const actCfg = {
     state,
-    keys,
-    sim,
-    startMissionImpl: rawStartMission,
-    scene,
     sessionFsm,
-    onBeforeSeek,
-    onReplayEnded,
-    flushOutbox: () => outboxConsumer.flush(sim.outbox),
-    flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
-    clearOutbox: () => sim.outbox?.clear?.(),
-    preloadAudioScores: () => audio.ensureAllScores(),
-    setSilentSeek: (active) => audio.setSilentSeek(active),
-    onAudioResync: (t) => audio.resyncBgm(t),
-    getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
-    restoreBgmLogicalSnapshot: (snap, t) => audio.restoreBgmLogicalSnapshot(snap, t),
-    onCutSeeked,
-    getLoopRef: () => loopRef,
-    setBeforePhysicsStep: (fn) => loopRef.setBeforePhysicsStep?.(fn),
-    onReplayChange: ({ active: repActive, replayUrl: repUrl }) => {
-      if (repActive) replayRecorderRef?.stop?.();
-      dbg.refs.analysis?.reset();
-      if (dbg.refs.analysis?.isEnabled() && repActive && repUrl) {
-        dbg.refs.analysis.loadTraceForReplayUrl(repUrl);
+    audio,
+    uiShell,
+    photo,
+    mountReplayBar: b.mountReplayBar,
+    disposeReplayBar: b.disposeReplayBar,
+  };
+  const replayMenuActions = createLazyReplaySessionActions(
+    Object.assign(actCfg, {
+      getReplay: () => refs.replay,
+      getReplayRecorder: () => refs.replayRecorder,
+      getReplayCloud: () => replayCloud,
+      getAppController: () => refs.appController,
+      getLoopRef: () => refs.loop,
+    }),
+    { ensureReplayRecorder: () => refs.ensureReplayRecorder?.() }
+  );
+  uiShell.attachReplaysModal(buildReplaysModal(b, replayMenuActions));
+  const appCfg = { commandBus, state, keys, sim, world, audio, photo, uiShell, sessionFsm, gfx, dbg };
+  refs.appController = createAppController(
+    Object.assign(appCfg, { replayActions: replayMenuActions, clearTransientInputs: clearInputs })
+  );
+  const shipPreview = createLazyShipPreview(() => ({
+    ...refs.settingsPanel.getShipPreviewElements(),
+    getSettings: () => settingsStore.get(),
+  }));
+  refs.settingsPanel.bindShipPreviewControls((cam) => shipPreview.setPresetView(cam));
+  settingsStore.subscribe('ship', (cfg) => shipPreview.syncLivery(cfg));
+  refs.pauseMenu = wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview);
+  uiShell.attachPauseMenu(refs.pauseMenu);
+}
+
+function syncBootGpuProfile(settings, settingsStore, gpuProfile, hadSavedSettings) {
+  if (!gpuProfile) return;
+  if (!hadSavedSettings || (settings.gpuProfileId && settings.gpuProfileId !== gpuProfile.id))
+    settingsStore.applyGpuProfileDefaults(gpuProfile);
+  else if (!settings.gpuProfileId) {
+    settings.gpuProfileId = gpuProfile.id;
+    saveSettings(settings);
+  }
+}
+
+async function boot() {
+  let versionInfo = DEFAULT_VERSION_INFO;
+  mountSettingsDom();
+  mountVersionUi(fetchVersionInfo().then((info) => (versionInfo = info)));
+  const splash = createBootSplash();
+  const urlParams = new URLSearchParams(window.location.search);
+  const instantMode = Boolean(
+    urlParams.get('replay') || urlParams.get('reveal') || urlParams.get('capture') === '1'
+  );
+  if (instantMode) splash.dismissImmediate();
+
+  const hadSavedSettings = hasSavedSettings();
+  const settings = loadSettings();
+  const settingsStore = createSettingsStore(settings);
+  const commandBus = createCommandBus();
+  let dynScale = null;
+  const dynamicResScaler = createDynamicResScaler({ settingsStore, onDynamicScale: (s) => dynScale?.(s) });
+  const audio = createAudioEngine(settings);
+  const comms = createComms(audio);
+  const haptics = createHaptics(settings);
+  const refs = {
+    settingsPanel: { isProfilerOpen: () => false },
+    touch: { applySettings: () => {}, isEnabled: () => false },
+    gamepad: { isActive: () => false, getFamily: () => 'xbox', resetInputNotified: () => {} },
+    replay: { isAttractMode: () => false, isActive: () => false, stopReplay: () => {} },
+    loop: { flushResumeClock: () => {} },
+  };
+  if (!instantMode) {
+    splash.setStage(20, 'Initializing WebGL2 & atmosphere…', 'gfxStartMs');
+    await splash.yieldToPaint();
+  }
+  const debugApiMod = shouldExposeDebugApi(window.location) ? import('./app/debugApi.js') : null;
+  const replayRecorderMod = debugApiMod ? import('./app/replayRecorder.js') : null;
+  const telemetryMod = debugApiMod ? import('./app/sessionTelemetry.js') : null;
+  const replayCloudMod = debugApiMod ? import('./app/replayCloud.js') : null;
+  const attractDataPromise =
+    !instantMode && urlParams.get('noattract') !== '1' ? resolveAttractReplayData() : null;
+  const gfx = createGraphicEngine({
+    settings,
+    fitCanvas: fitCanvasToViewport,
+    isProfilerOpen: () => refs.settingsPanel.isProfilerOpen(),
+    checkShaderErrors: urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1',
+    deferSecondaryBootAssets: !instantMode,
+  });
+  splash.mark('gfxEndMs');
+  dynScale = gfx.applyDynamicResScale;
+  settingsStore.subscribe('graphics', (cfg, meta) => gfx.applySettings(cfg, meta));
+  settingsStore.subscribe('audio', () => audio.applySettings());
+  settingsStore.subscribe('controls', () => refs.touch.applySettings());
+  syncBootGpuProfile(settings, settingsStore, gfx.gpuProfile, hadSavedSettings);
+  applyUrlGraphicOverrides(urlParams, settings, gfx);
+  const spCfg = {
+    ...gfx,
+    settingsStore,
+    commandBus,
+    setWaterDebug: gfx.setWaterDebugMode,
+    getWaterDebug: gfx.getWaterDebugMode,
+  };
+  refs.settingsPanel = initSettingsAndProfiler(
+    Object.assign(spCfg, {
+      setAaDebug: gfx.setAaDebugMode,
+      getAaDebug: gfx.getAaDebugMode,
+      getEffectiveMsaa: gfx.postfx.getEffectiveMsaa,
+      getBloomMode: gfx.postfx.getBloomMode,
+      onSettingsOpen: () => refs.telemetry?.noteUiOpen?.('settings'),
+    })
+  );
+  bindViewportEvents({ onResize: () => (gfx.postfx.resizeRenderer(), gfx.setAaDebugMode(gfx.getAaDebugMode())) });
+
+  if (!instantMode) {
+    splash.setStage(52, 'Building Arwing & defense sectors…', 'worldStartMs');
+    await splash.yieldToPaint();
+  }
+  const world = buildWorldEntities(gfx, !instantMode);
+  world.arenas?.setPyroPreset?.(settings.preset);
+  settingsStore.subscribe('graphics', (cfg) => world.arenas?.setPyroPreset?.(cfg.preset));
+  world.arwing.applyLivery(settings);
+  settingsStore.subscribe('ship', (cfg) => world.arwing.applyLivery(cfg));
+  stripUnusedBasicAttributes(gfx.scene);
+  splash.mark('worldEndMs');
+
+  const { state, kin, keys } = createGameState();
+  const tickInputQueue = createTickInputQueue();
+  const clearInputs = (k, s) => clearTransientInputs(k, s, tickInputQueue);
+  const disposeReplayBar = () => {
+    refs.replayBar?.dispose?.();
+    refs.replayBar = null;
+    refs.uiShell?.attachReplayBar?.(null);
+  };
+  const sessionFsm = createSessionFsm({
+    state,
+    initial: SESSION_STATE.TITLE_IDLE,
+    onExit: (from, to) => {
+      if (from === SESSION_STATE.PHOTO_INSPECT && to !== SESSION_STATE.PHOTO_INSPECT)
+        refs.photo?.exitPhotoMode?.({ restoreCamera: false, flushResume: false, syncSession: false });
+      if (from === SESSION_STATE.LIVE_PAUSED && to !== SESSION_STATE.LIVE_PAUSED)
+        refs.pauseMenu?.closeModal?.({ restoreFocus: false });
+    },
+    onEnter: (to) => {
+      if (to === SESSION_STATE.PHOTO_INSPECT) clearVeil(refs.sectorBanner);
+      else if (to === SESSION_STATE.TITLE_IDLE) {
+        gfx.setDesaturate(0);
+        gfx.setExposurePulse(0);
+        gfx.setFogNear(95);
+        refs.sectorBanner?.setTransitionVeil?.(0, '#ffffff');
+        refs.sectorBanner?.setDamageVignette?.(0);
       }
     },
   });
-  replayRef = replay;
-  let replayRecorderPromise = null;
-  const ensureReplayRecorder = () => {
-    if (replayRecorderRef) return Promise.resolve(replayRecorderRef);
-    if (!replayRecorderPromise) {
-      replayRecorderPromise = (replayRecorderModulePromise || import('./app/replayRecorder.js')).then(
-        ({ createReplayRecorder }) => {
-          if (!replayRecorderRef) {
-            replayRecorderRef = createReplayRecorder({
-              state,
-              keys,
-              sim,
-              rawStartMission,
-              tickInputQueue,
-              getLoopRef: () => loopRef,
-              isExternalReplayActive: () => replayRef.isActive(),
-              resolveDefaultDebrisMode: () => {
-                const p = settings?.preset;
-                return isCoarsePointer() || p === 'MOBILE' || p === 'PERF' || p === 'PERFORMANCE'
-                  ? 'mobile'
-                  : 'desktop';
-              },
-              getVersionInfo: () => versionInfo,
-              getGpuProfile: () => gfx.getGpuProfile?.()?.id || '',
-              scene,
-              sessionFsm,
-              onBeforeSeek,
-              onReplayEnded,
-              flushOutbox: () => outboxConsumer.flush(sim.outbox),
-              flushSilentBgm: () => outboxConsumer.flushSilentBgm(sim.outbox),
-              clearOutbox: () => sim.outbox?.clear?.(),
-              preloadAudioScores: () => audio.ensureAllScores(),
-              setSilentSeek: (active) => audio.setSilentSeek(active),
-              onAudioResync: (t) => audio.resyncBgm(t),
-              getBgmLogicalSnapshot: () => audio.getBgmLogicalSnapshot(),
-              restoreBgmLogicalSnapshot: (snap, t) => audio.restoreBgmLogicalSnapshot(snap, t),
-              onCutSeeked,
-            });
-            replayRecorderRef.attachLoop();
-          }
-          return replayRecorderRef;
-        }
-      );
-    }
-    return replayRecorderPromise;
+  const simCfg = { state, kin, keys, ...world, camera: gfx.camera, orbitControls: gfx.orbitControls };
+  const sim = createSimulation(Object.assign(simCfg, { outbox: createOutbox(256), settings }));
+  const isActiveLiveRun = () => {
+    if (!refs.replayRecorder?.isRecording?.()) return false;
+    const caps = getStateCaps(state.fsm?.current);
+    return Boolean(caps.started && !caps.ended);
   };
-  ensureReplayRecorderRef = ensureReplayRecorder;
-  const persistActiveRunOnBackground = () => {
-    replayCloud.flushPendingSync();
-    if (!replayRecorderRef?.isRecording?.()) return;
-    replayRecorderRef.saveLastReplay({ syncOnly: true });
-    if (!isActiveLiveRun()) return;
-    const snapshot = replayRecorderRef.snapshotRecordingCopy?.();
-    if (snapshot && snapshot.totalTicks >= MIN_INTERRUPTED_UPLOAD_TICKS) {
-      snapshot.meta = { ...(snapshot.meta || {}), endFsm: 'INTERRUPTED' };
-      replayCloud.enqueueSync({ recording: snapshot, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS });
-    }
-  };
-  window.addEventListener('pagehide', persistActiveRunOnBackground);
-  window.document?.addEventListener?.('visibilitychange', () => {
-    if (window.document.visibilityState === 'hidden') persistActiveRunOnBackground();
-  });
-  await preloadRequestedDebugTools(urlParams, dbg, precomputedGi, uiShell);
-
-  if (instantMode) {
-    gfx.precompileSceneShaders({
-      bosses: [world.boss, world.canyonBoss, world.boaBoss],
-      sceneryLists: [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList],
-      arenas: world.arenas,
-      arwing: world.arwing,
-    });
-  }
-
-  if (debugApiModulePromise) {
-    ensureReplayRecorder().catch(() => {});
-    telemetryRef.ensureLoaded().catch(() => {});
-    replayCloud.ensureLoaded().catch(() => {});
-  }
-  const loadDebugApiDeps = async () => {
-    if (!debugApiModulePromise) return null;
-    const [{ createDebugApi }, replayRecorder, realTelemetry, realReplayCloud] = await Promise.all([
-      debugApiModulePromise,
-      ensureReplayRecorder(),
-      telemetryRef.ensureLoaded(),
-      replayCloud.ensureLoaded(),
-    ]);
-    return { createDebugApi, replayRecorder, realTelemetry, realReplayCloud };
-  };
-  const mountDebugApiSync = (deps) => {
-    if (!deps) {
-      splash.mark('apiReadyMs');
-      return;
-    }
-    const { createDebugApi, replayRecorder, realTelemetry, realReplayCloud } = deps;
-    window.__IRON_BASTION__ = createDebugApi({
-      state,
-      kin,
-      ...world,
-      camera,
-      orbitControls,
+  const telCfg = { state, settings, renderer: gfx.renderer, postfx: gfx.postfx, sound: audio, splash, urlParams };
+  refs.telemetry = createLazySessionTelemetry(
+    Object.assign(telCfg, { getVersionInfo: () => versionInfo }),
+    telemetryMod ? { loadModule: () => telemetryMod } : undefined
+  );
+  const replayCloud = createLazyReplayCloud(
+    {
       settings,
-      settingsStore,
-      postfx,
-      renderer,
-      oceanUniforms,
-      waterVfx,
-      waterPenetration,
-      waterReflections,
-      shipReflections,
-      volumetricClouds,
-      contactAo,
-      staticShadows,
-      precomputedGi,
-      setAoDebug: gfx.setAoDebug,
-      setAaDebug: gfx.setAaDebugMode,
-      getAaDebug: gfx.getAaDebugMode,
-      getAoStats: gfx.getAoStats,
-      setGiDebug: gfx.setGiDebug,
-      getGiStats: gfx.getGiStats,
-      setShadowDebug: gfx.setShadowDebug,
-      getStaticShadowStats: gfx.getStaticShadowStats,
-      setWaterReflDebug: gfx.setWaterReflDebug,
-      getWaterReflectionStats: gfx.getWaterReflectionStats,
-      setShipReflDebug: gfx.setShipReflDebug,
-      getShipReflDebug: gfx.getShipReflDebug,
-      getShipReflectionStats: gfx.getShipReflectionStats,
-      setCloudDebug: gfx.setCloudDebug,
-      getCloudDebug: gfx.getCloudDebug,
-      setWaterPenDebug: gfx.setWaterPenDebug,
-      getDebugClock: () => dbg.refs.debugClock,
-      getShadowDebugger: () => dbg.refs.shadowDebugger,
-      getShadowInspector: () => dbg.refs.shadowInspector,
-      getGiInspector: () => dbg.refs.giInspector,
-      getGiInspectorPanel: () => dbg.refs.giInspectorPanel,
-      getSt4dDebug: () => dbg.refs.st4d,
-      auditVram: () => dbg.auditVram(),
-      ensureVramAudit: () => dbg.ensureVramAudit(),
-      ensureShadowTools: () => dbg.ensureShadowTools(),
-      ensureGiTools: () => dbg.ensureGiTools(),
-      getSound: () => audio.sound || audio,
-      touch,
-      gamepad,
-      haptics,
-      sim,
-      photo,
-      appController,
-      getLoopRef: () => loopRef,
-      replay,
-      replayRecorder,
-      replayCloud: realReplayCloud || replayCloud,
-      telemetry: realTelemetry || telemetryRef,
-      sessionFsm,
-      getVersionInfo: () => versionInfo,
-      flushOutbox: () => outboxConsumer.flush(sim.outbox),
-    });
-    splash.mark('apiReadyMs');
-  };
-  const exposeDebugApi = ({ preloadOnly = false, preloaded = undefined } = {}) => {
-    if (preloadOnly) return loadDebugApiDeps();
-    if (preloaded !== undefined) {
-      mountDebugApiSync(preloaded);
-      return null;
-    }
-    return loadDebugApiDeps().then((deps) => mountDebugApiSync(deps));
-  };
+      urlParams,
+      getUploadContext: () => refs.telemetry?.getUploadContext?.() ?? null,
+      getActiveRunId: () => (isActiveLiveRun() ? refs.replayRecorder?.getStatus?.().runId || '' : ''),
+      onSyncStatusChange: (st) => {
+        refs.uiShell?.syncCloudStatus?.(st);
+        if (st.status === 'synced' || st.status === 'queued') {
+          replayCloud
+            .listMyReplays({ limit: 1 })
+            .then((r) => {
+              if (r?.ok) refs.uiShell?.syncCloudBadge?.(Math.max(r.total || 0, r.pending?.length || 0));
+              else if (st.pending > 0) refs.uiShell?.syncCloudBadge?.(st.pending);
+            })
+            .catch(() => {});
+        }
+      },
+    },
+    replayCloudMod ? { loadModule: () => replayCloudMod } : undefined
+  );
+  settingsStore.subscribe('ui', (cfg) => cfg.replayCloud !== false && replayCloud.flushOutbox().catch(() => {}));
 
-  await launchInitialMode({
-    replay,
-    ensureReplayRecorder,
-    replayCloud,
-    telemetry: telemetryRef,
-    attractDataPromise,
-    state,
-    sessionFsm,
-    photo,
-    loopRef,
-    splash,
-    urlParams,
+  const b = { splash, urlParams, settings, settingsStore, commandBus, dynamicResScaler, audio, comms, haptics };
+  Object.assign(b, {
     gfx,
     world,
-    settings,
-    audio,
-    mountReplayBar,
-    exposeDebugApi,
-    startRevealMode: (lvl) => dbg.startRevealMode(lvl, () => appController?.returnToMissionSelect?.()),
+    state,
+    kin,
+    keys,
+    sim,
+    tickInputQueue,
+    sessionFsm,
+    clearInputs,
+    disposeReplayBar,
   });
-  telemetryRef?.noteBootReady?.();
+  Object.assign(b, { isActiveLiveRun, replayCloud, attractDataPromise, debugApiMod, replayRecorderMod, refs });
+  b.getVersionInfo = () => versionInfo;
+
+  const rawStartMission = wrapSimLifecycle(b);
+  wireUiAndControls(b);
+  wireReplaysAndLoop(b, rawStartMission);
+  await preloadRequestedDebugTools(urlParams, refs.dbg, gfx.precomputedGi, refs.uiShell);
+
+  if (instantMode) {
+    const bosses = [world.boss, world.canyonBoss, world.boaBoss];
+    const sceneryLists = [world.sceneryList, world.canyonSceneryList, world.jungleSceneryList];
+    gfx.precompileSceneShaders({ bosses, sceneryLists, arenas: world.arenas, arwing: world.arwing });
+  }
+  if (debugApiMod) {
+    refs.ensureReplayRecorder().catch(() => {});
+    refs.telemetry.ensureLoaded().catch(() => {});
+    replayCloud.ensureLoaded().catch(() => {});
+  }
+  b.exposeDebugApi = createDebugApiMounter(b);
+  await launchInitialMode(b);
+  refs.telemetry?.noteBootReady?.();
   replayCloud.noteBootReady();
 }
 

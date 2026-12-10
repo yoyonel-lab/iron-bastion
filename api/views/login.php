@@ -1,9 +1,4 @@
-<?php
-/**
- * Zero-JS resilient HTML login template (Graphite theme, strict CSP, zero inline CSS/JS).
- * Expected variables: string $loginError, string $dashCssUrl
- */
-?>
+<?php /** Zero-JS resilient HTML login template (Graphite theme, strict CSP). */ ?>
 <!doctype html>
 <html lang="en" class="wa-dark wa-theme-default">
 <head>
@@ -22,21 +17,11 @@
     <div class="native-card-body">
       <p class="login-sub">Private performance &amp; session dashboard.</p>
       <form class="login-form" method="post" autocomplete="on">
-        <?php if ($loginError !== ''): ?>
-          <div class="native-alert" role="alert"><?= ib_h($loginError) ?></div>
-        <?php endif; ?>
+        <?php if ($loginError !== ''): ?><div class="native-alert" role="alert"><?= ib_h($loginError) ?></div><?php endif; ?>
         <input type="hidden" name="action" value="login">
         <label class="native-field">
           <span class="native-label">Access Token</span>
-          <input
-            class="native-input mono"
-            name="token"
-            type="password"
-            autocomplete="current-password"
-            placeholder="Paste private access token"
-            required
-            autofocus
-          >
+          <input class="native-input mono" name="token" type="password" autocomplete="current-password" placeholder="Paste private access token" required autofocus>
         </label>
         <button class="native-btn-primary" type="submit">Unlock Dashboard</button>
       </form>

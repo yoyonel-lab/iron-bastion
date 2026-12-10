@@ -13,20 +13,19 @@ import '../../vendor/webawesome/components/tab-panel/tab-panel.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const JSON_TOKEN_RE =
   /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}[\],:])/g;
-
 const BUCKET_META = [
-  { ms: '≤8.5', fps: '120+', cls: 'hist-bar-fast' },
-  { ms: '8.5-11.5', fps: '~90', cls: 'hist-bar-fast' },
-  { ms: '11.5-14.5', fps: '~75', cls: 'hist-bar-fast' },
-  { ms: '14.5-17.5', fps: '~60', cls: 'hist-bar-ok' },
-  { ms: '17.5-20.5', fps: '50-55', cls: 'hist-bar-warn' },
-  { ms: '20.5-25', fps: '40-48', cls: 'hist-bar-warn' },
-  { ms: '25-34', fps: '30-40', cls: 'hist-bar-warn' },
-  { ms: '34-50', fps: '20-30', cls: 'hist-bar-warn' },
-  { ms: '50-80', fps: 'spike', cls: 'hist-bar-slow' },
-  { ms: '80-120', fps: 'stut', cls: 'hist-bar-slow' },
-  { ms: '120-200', fps: 'freeze', cls: 'hist-bar-slow' },
-  { ms: '>200', fps: 'hang', cls: 'hist-bar-slow' },
+  ['≤8.5', '120+', 'fast'],
+  ['8.5-11.5', '~90', 'fast'],
+  ['11.5-14.5', '~75', 'fast'],
+  ['14.5-17.5', '~60', 'ok'],
+  ['17.5-20.5', '50-55', 'warn'],
+  ['20.5-25', '40-48', 'warn'],
+  ['25-34', '30-40', 'warn'],
+  ['34-50', '20-30', 'warn'],
+  ['50-80', 'spike', 'slow'],
+  ['80-120', 'stut', 'slow'],
+  ['120-200', 'freeze', 'slow'],
+  ['>200', 'hang', 'slow'],
 ];
 
 function svgEl(tag, attrs = {}, text = null) {
@@ -47,96 +46,63 @@ function renderHistogramSvg(container, scaleMode = 'linear') {
   const maxVal = Math.max(1, ...vals);
   const isLog = scaleMode === 'log';
   const maxLog = Math.log10(maxVal + 1);
-
-  const W = 960;
-  const H = 225;
-  const padL = 48;
-  const padR = 16;
-  const padT = 26;
-  const padB = 42;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  const [W, H, padL, padR, padT, padB] = [960, 225, 48, 16, 26, 42];
+  const [plotW, plotH] = [W - padL - padR, H - padT - padB];
   const slotW = plotW / BUCKET_META.length;
   const barW = Math.floor(slotW * 0.64);
-
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'hist-svg', role: 'img' });
+  const add = (tag, attrs, text = null) => svg.appendChild(svgEl(tag, attrs, text));
 
-  // Horizontal gridlines & Y ticks
-  const ticks = 4;
-  for (let t = 0; t <= ticks; t++) {
-    const frac = t / ticks;
+  for (let t = 0; t <= 4; t++) {
+    const frac = t / 4;
     const y = padT + plotH * (1 - frac);
-    svg.appendChild(
-      svgEl('line', { x1: padL, x2: W - padR, y1: y.toFixed(1), y2: y.toFixed(1), class: 'hist-grid' })
-    );
-    const rawTick = isLog ? Math.round(Math.pow(10, frac * maxLog) - 1) : Math.round(frac * maxVal);
-    svg.appendChild(
-      svgEl(
-        'text',
-        { x: padL - 6, y: (y + 4).toFixed(1), 'text-anchor': 'end', class: 'hist-axis' },
-        String(rawTick)
-      )
-    );
+    const tick = isLog ? Math.round(10 ** (frac * maxLog) - 1) : Math.round(frac * maxVal);
+    add('line', { x1: padL, x2: W - padR, y1: y.toFixed(1), y2: y.toFixed(1), class: 'hist-grid' });
+    add('text', { x: padL - 6, y: (y + 4).toFixed(1), 'text-anchor': 'end', class: 'hist-axis' }, String(tick));
   }
 
-  // 12 histogram bars + value labels + ms/FPS axis labels
-  for (let i = 0; i < BUCKET_META.length; i++) {
+  BUCKET_META.forEach(([ms, fps, cls], i) => {
     const v = vals[i];
     const ratio = v <= 0 ? 0 : isLog ? Math.log10(v + 1) / Math.max(0.001, maxLog) : v / maxVal;
     const barH = v > 0 ? Math.max(3, ratio * plotH) : 0;
-    const x = padL + i * slotW + (slotW - barW) / 2;
-    const cx = padL + (i + 0.5) * slotW;
-    const y = padT + plotH - barH;
-
+    const [x, cx, y] = [padL + i * slotW + (slotW - barW) / 2, padL + (i + 0.5) * slotW, padT + plotH - barH];
     if (v > 0) {
-      svg.appendChild(
-        svgEl('rect', {
-          x: x.toFixed(1),
-          y: y.toFixed(1),
-          width: barW,
-          height: barH.toFixed(1),
-          rx: 4,
-          class: BUCKET_META[i].cls,
-        })
-      );
       const pct = ((v / total) * 100).toFixed(v / total >= 0.1 ? 0 : 1);
-      svg.appendChild(
-        svgEl(
-          'text',
-          { x: cx.toFixed(1), y: Math.max(13, y - 5).toFixed(1), 'text-anchor': 'middle', class: 'hist-val' },
-          `${v} (${pct}%)`
-        )
+      add('rect', {
+        x: x.toFixed(1),
+        y: y.toFixed(1),
+        width: barW,
+        height: barH.toFixed(1),
+        rx: 4,
+        class: `hist-bar-${cls}`,
+      });
+      add(
+        'text',
+        { x: cx.toFixed(1), y: Math.max(13, y - 5).toFixed(1), 'text-anchor': 'middle', class: 'hist-val' },
+        `${v} (${pct}%)`
       );
     }
-
-    svg.appendChild(
-      svgEl(
-        'text',
-        { x: cx.toFixed(1), y: H - 22, 'text-anchor': 'middle', class: 'hist-axis' },
-        `${BUCKET_META[i].ms}ms`
-      )
-    );
-    svg.appendChild(
-      svgEl(
-        'text',
-        { x: cx.toFixed(1), y: H - 8, 'text-anchor': 'middle', class: 'hist-axis-sub' },
-        BUCKET_META[i].fps
-      )
-    );
-  }
+    add('text', { x: cx.toFixed(1), y: H - 22, 'text-anchor': 'middle', class: 'hist-axis' }, `${ms}ms`);
+    add('text', { x: cx.toFixed(1), y: H - 8, 'text-anchor': 'middle', class: 'hist-axis-sub' }, fps);
+  });
 
   container.replaceChildren(svg);
   container.dataset.histScaleMode = scaleMode;
 }
 
+function mkSpan(cls, text) {
+  const s = document.createElement('span');
+  s.className = cls;
+  s.textContent = text;
+  return s;
+}
+
 function classifyJsonToken(tok) {
   if (tok.startsWith('"')) return tok.endsWith(':') ? 'jk' : 'js';
   if (tok === 'true' || tok === 'false' || tok === 'null') return 'jb';
-  if (/^[{}[\],:]$/.test(tok)) return 'jp';
-  return 'jn';
+  return /^[{}[\],:]$/.test(tok) ? 'jp' : 'jn';
 }
 
-/** Pure DOM JSON syntax highlighter (zero innerHTML, strict CSP & XSS safe). */
 function highlightJsonPre(pre) {
   if (!pre || pre.dataset.jsonHighlighted === '1') return;
   const raw = pre.textContent || '';
@@ -149,19 +115,9 @@ function highlightJsonPre(pre) {
     const cls = classifyJsonToken(tok);
     if (cls === 'jk') {
       const colonIdx = tok.lastIndexOf(':');
-      const keySpan = document.createElement('span');
-      keySpan.className = 'jk';
-      keySpan.textContent = tok.slice(0, colonIdx);
-      const punctSpan = document.createElement('span');
-      punctSpan.className = 'jp';
-      punctSpan.textContent = tok.slice(colonIdx);
-      frag.appendChild(keySpan);
-      frag.appendChild(punctSpan);
+      frag.append(mkSpan('jk', tok.slice(0, colonIdx)), mkSpan('jp', tok.slice(colonIdx)));
     } else {
-      const span = document.createElement('span');
-      span.className = cls;
-      span.textContent = tok;
-      frag.appendChild(span);
+      frag.appendChild(mkSpan(cls, tok));
     }
     lastIdx = idx + tok.length;
   }
@@ -178,100 +134,90 @@ async function submitFilterForm(el) {
       await el.updateComplete;
     } catch {}
   }
-  await new Promise((resolve) => queueMicrotask(resolve));
+  await new Promise((r) => queueMicrotask(r));
   const pageInput = form.querySelector('#filter-page-input, #replay-page-input');
   if (pageInput) pageInput.value = '1';
-  if (typeof form.requestSubmit === 'function') {
-    form.requestSubmit();
-  } else {
-    form.submit();
-  }
+  if (typeof form.requestSubmit === 'function') form.requestSubmit();
+  else form.submit();
 }
 
-document.querySelectorAll('wa-select[data-auto-submit]').forEach((el) => {
-  el.addEventListener('change', () => {
-    submitFilterForm(el);
-  });
-});
-
-document.querySelectorAll('wa-input[data-auto-clear-submit]').forEach((el) => {
-  el.addEventListener('wa-clear', () => {
-    submitFilterForm(el);
-  });
-});
+document
+  .querySelectorAll('wa-select[data-auto-submit]')
+  .forEach((el) => el.addEventListener('change', () => submitFilterForm(el)));
+document
+  .querySelectorAll('wa-input[data-auto-clear-submit]')
+  .forEach((el) => el.addEventListener('wa-clear', () => submitFilterForm(el)));
 
 const VALID_TABS = ['sessions', 'replays', 'builds', 'hardware'];
 const tabGroup = document.getElementById('dash-tabs');
 if (tabGroup) {
-  const urlTab = new URLSearchParams(window.location.search).get('tab') || '';
-  const attrTab = tabGroup.getAttribute('active') || '';
+  const pickTab = (v) => (VALID_TABS.includes(v) ? v : '');
   const saved =
-    (VALID_TABS.includes(urlTab) && urlTab) ||
-    (VALID_TABS.includes(attrTab) && attrTab) ||
-    window.location.hash.slice(1) ||
-    window.sessionStorage?.getItem('ib_dash_tab') ||
-    '';
-  if (saved && VALID_TABS.includes(saved)) {
-    customElements.whenDefined('wa-tab-group').then(() => {
-      tabGroup.active = saved;
-    });
-  }
+    pickTab(new URLSearchParams(window.location.search).get('tab') || '') ||
+    pickTab(tabGroup.getAttribute('active') || '') ||
+    pickTab(window.location.hash.slice(1)) ||
+    pickTab(window.sessionStorage?.getItem('ib_dash_tab') || '');
   const sessionsFilterBar = document.getElementById('sessions-filter-bar');
-  const syncWindowLinksForTab = (name) => {
-    if (sessionsFilterBar) {
-      sessionsFilterBar.hidden = name === 'replays';
-    }
+  const syncWindowLinks = (name) => {
+    if (sessionsFilterBar) sessionsFilterBar.hidden = name === 'replays';
     document.querySelectorAll('.seg-group a.seg-btn').forEach((link) => {
       try {
         const u = new URL(link.getAttribute('href') || '', window.location.href);
         if (name === 'replays') {
           u.searchParams.set('tab', 'replays');
           u.searchParams.set('r_page', '1');
-          u.hash = '#replays';
         } else {
           u.searchParams.delete('tab');
-          u.hash = `#${name}`;
         }
+        u.hash = `#${name}`;
         link.setAttribute('href', `${u.search}${u.hash}`);
       } catch {}
     });
   };
-  if (saved && VALID_TABS.includes(saved)) {
-    syncWindowLinksForTab(saved);
+  if (saved) {
+    customElements.whenDefined('wa-tab-group').then(() => {
+      tabGroup.active = saved;
+    });
+    syncWindowLinks(saved);
   }
   tabGroup.addEventListener('wa-tab-show', (ev) => {
-    const name = ev.detail?.name;
-    if (!name || !VALID_TABS.includes(name)) return;
+    const name = pickTab(ev.detail?.name || '');
+    if (!name) return;
     try {
       window.sessionStorage?.setItem('ib_dash_tab', name);
     } catch {}
-    syncWindowLinksForTab(name);
-    if (window.history?.replaceState) {
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${name}`);
-    }
+    syncWindowLinks(name);
+    window.history?.replaceState?.(null, '', `${window.location.pathname}${window.location.search}#${name}`);
   });
 }
 
-document.querySelectorAll('button[data-toggle-hist]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const targetId = btn.getAttribute('data-toggle-hist');
-    const row = targetId ? document.getElementById(targetId) : null;
-    if (!row) return;
-    const willOpen = row.hidden;
-    row.hidden = !willOpen;
-    btn.setAttribute('aria-expanded', String(willOpen));
-    if (willOpen) {
-      const chart = row.querySelector('.hist-chart');
-      if (chart && !chart.dataset.histScaleMode) renderHistogramSvg(chart, 'linear');
-    }
+function bindRowToggle(selector, attr, onToggle) {
+  document.querySelectorAll(selector).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const row = document.getElementById(btn.getAttribute(attr) || '');
+      if (!row) return;
+      const open = row.hidden;
+      row.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      onToggle(btn, row, open);
+    });
   });
+}
+
+bindRowToggle('button[data-toggle-hist]', 'data-toggle-hist', (_btn, row, open) => {
+  const chart = open ? row.querySelector('.hist-chart') : null;
+  if (chart && !chart.dataset.histScaleMode) renderHistogramSvg(chart, 'linear');
+});
+
+bindRowToggle('wa-button[data-toggle-detail]', 'data-toggle-detail', (btn, row, open) => {
+  btn.variant = open ? 'brand' : 'neutral';
+  if (open) highlightJsonPre(row.querySelector('pre[data-json-highlight]'));
 });
 
 document.querySelectorAll('wa-button[data-hist-scale]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const mode = btn.getAttribute('data-hist-scale') || 'linear';
-    const rowId = btn.getAttribute('data-hist-target');
-    const row = rowId ? document.getElementById(rowId) : null;
+    const row = document.getElementById(btn.getAttribute('data-hist-target') || '');
     if (!row) return;
     renderHistogramSvg(row.querySelector('.hist-chart'), mode);
     row.querySelectorAll('wa-button[data-hist-scale]').forEach((b) => {
@@ -280,23 +226,9 @@ document.querySelectorAll('wa-button[data-hist-scale]').forEach((btn) => {
   });
 });
 
-document.querySelectorAll('wa-button[data-toggle-detail]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const targetId = btn.getAttribute('data-toggle-detail');
-    const row = targetId ? document.getElementById(targetId) : null;
-    if (!row) return;
-    const willOpen = row.hidden;
-    row.hidden = !willOpen;
-    btn.setAttribute('aria-expanded', String(willOpen));
-    btn.variant = willOpen ? 'brand' : 'neutral';
-    if (willOpen) highlightJsonPre(row.querySelector('pre[data-json-highlight]'));
-  });
-});
-
 document.querySelectorAll('form[data-confirm]').forEach((form) => {
   form.addEventListener('submit', (ev) => {
-    const msg = form.getAttribute('data-confirm') || 'Confirm action?';
-    if (!window.confirm(msg)) ev.preventDefault();
+    if (!window.confirm(form.getAttribute('data-confirm') || 'Confirm action?')) ev.preventDefault();
   });
 });
 

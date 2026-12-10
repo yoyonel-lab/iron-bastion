@@ -13,7 +13,6 @@ const ATTRACT_VISUAL_EVENTS = new Set([
   SIM_EVENT.VFX_WATER_SPLASH,
   SIM_EVENT.VFX_RING_COLLECT,
 ]);
-
 const SILENT_SEEK_BGM_EVENTS = new Set([
   SIM_EVENT.AUDIO_RESET_BGM,
   SIM_EVENT.AUDIO_UPDATE_BGM,
@@ -24,54 +23,40 @@ function resolveUiScreens(uiScreens, doc) {
   if (uiScreens) return uiScreens;
   if (doc === null) return { endScreen: null, sectorBanner: null };
   const opts = doc === undefined ? {} : { doc };
-  return {
-    endScreen: createEndScreenController(opts),
-    sectorBanner: createSectorBannerController(opts),
-  };
+  return { endScreen: createEndScreenController(opts), sectorBanner: createSectorBannerController(opts) };
 }
 
-/**
- * Presentation-layer consumer draining the simulation outbox into WebAudio,
- * haptics, comms queue, PostFX uniforms, and UI screen controllers (zero direct DOM access).
- */
-export function createOutboxConsumer({
-  sound = null,
-  audioEngine = null,
-  comms = null,
-  haptics = null,
-  state = null,
-  getRunMetrics = null,
-  uiScreens = null,
-  doc = undefined,
-  isAttractMode = () => false,
-  onExposurePulse = () => {},
-  onDesaturate = () => {},
-  onFogNear = () => {},
-  onWaterSplash = () => {},
-  onRingCollect = null,
-  onScorePop = null,
-  onMissionEnd = null,
-  onMissionStart = null,
-} = {}) {
+export function createOutboxConsumer(cfg = {}) {
+  const {
+    sound = null,
+    audioEngine = null,
+    comms = null,
+    haptics = null,
+    state = null,
+    getRunMetrics = null,
+  } = cfg;
+  const { uiScreens = null, doc = undefined, isAttractMode = () => false, onExposurePulse = () => {} } = cfg;
+  const { onDesaturate = () => {}, onFogNear = () => {}, onWaterSplash = () => {}, onRingCollect = null } = cfg;
+  const { onScorePop = null, onMissionEnd = null, onMissionStart = null } = cfg;
+
   const audio = audioEngine || (sound ? createAudioEngine(null, sound) : null);
   const { endScreen, sectorBanner } = resolveUiScreens(uiScreens, doc);
   const tracker = { startSimTime: 0, shotsFired: 0, shotsHit: 0 };
 
   function buildEndReport(e) {
-    const hudMetrics = getRunMetrics?.() || {};
+    const m = getRunMetrics?.() || {};
     const simNow = state?.simTime || 0;
-    const elapsed = simNow >= tracker.startSimTime ? simNow - tracker.startSimTime : simNow;
     return computeMissionReport({
       victory: Boolean(e.a),
       retryLevel: e.b || 0,
       score: e.c || 0,
       level: e.d || state?.level || 1,
       runStats: state?.runStats || null,
-      runTimeSec: elapsed,
-      bestCombo: hudMetrics.bestCombo || 1,
+      runTimeSec: simNow >= tracker.startSimTime ? simNow - tracker.startSimTime : simNow,
+      bestCombo: m.bestCombo || 1,
       shotsFired: tracker.shotsFired,
       shotsHit: tracker.shotsHit,
-      damageTaken: hudMetrics.damageTaken ?? Math.max(0, 100 - (state?.runStats?.minShield ?? 100)),
+      damageTaken: m.damageTaken ?? Math.max(0, 100 - (state?.runStats?.minShield ?? 100)),
       bombsLeft: state?.bombs ?? 0,
       impactType: state?.shipDamage?.lastEvent?.impactType || null,
       phase: state?.fsm?.activePhase || state?.phase || 1,
@@ -97,8 +82,7 @@ export function createOutboxConsumer({
     [SIM_EVENT.DAMAGE_VIGNETTE]: (e) => sectorBanner?.setDamageVignette?.(e.a),
     [SIM_EVENT.MISSION_UI_START]: () => {
       tracker.startSimTime = state?.simTime || 0;
-      tracker.shotsFired = 0;
-      tracker.shotsHit = 0;
+      tracker.shotsFired = tracker.shotsHit = 0;
       endScreen?.hide?.();
       sectorBanner?.showMissionHud?.();
       onMissionStart?.();
@@ -110,48 +94,36 @@ export function createOutboxConsumer({
       onMissionEnd?.({ victory: Boolean(e.a), level: e.d || 1, score: e.c || 0, report });
     },
     [SIM_EVENT.TRANSITION_VEIL]: (e) => {
-      const veilBlocked =
+      const blocked =
         state?.fsm?.current === GAME_STATE.PAUSED_PHOTO ||
         (state?.session && !getSessionCaps(state.session.current).allowTransitionVeil);
-      sectorBanner?.setTransitionVeil?.(veilBlocked ? 0 : e.a, veilBlocked ? '#ffffff' : e.s1);
+      sectorBanner?.setTransitionVeil?.(blocked ? 0 : e.a, blocked ? '#ffffff' : e.s1);
     },
-    [SIM_EVENT.SECTOR_BANNER]: (e) => {
-      if (e.a) sectorBanner?.showBanner?.(e.s1, e.s2, state?.score || 0);
-      else sectorBanner?.hideBanner?.();
-    },
+    [SIM_EVENT.SECTOR_BANNER]: (e) =>
+      e.a ? sectorBanner?.showBanner?.(e.s1, e.s2, state?.score || 0) : sectorBanner?.hideBanner?.(),
   };
-
-  function trackCombatTelemetry(slot) {
-    if (slot.type === SIM_EVENT.AUDIO_LASER) tracker.shotsFired += Math.max(1, slot.a | 0);
-    else if (slot.type === SIM_EVENT.AUDIO_HOMING) tracker.shotsFired += 1;
-    else if (slot.type === SIM_EVENT.AUDIO_HIT) tracker.shotsHit += 1;
-  }
 
   function handle(slot) {
     if (isAttractMode()) {
       if (ATTRACT_VISUAL_EVENTS.has(slot.type)) handlers[slot.type]?.(slot);
       return;
     }
-    trackCombatTelemetry(slot);
+    if (slot.type === SIM_EVENT.AUDIO_LASER) tracker.shotsFired += Math.max(1, slot.a | 0);
+    else if (slot.type === SIM_EVENT.AUDIO_HOMING) tracker.shotsFired += 1;
+    else if (slot.type === SIM_EVENT.AUDIO_HIT) tracker.shotsHit += 1;
     if (audio?.processOutboxEvent(slot, state?.simTime ?? null)) return;
     handlers[slot.type]?.(slot);
   }
 
-  function handleSilentBgm(slot) {
-    if (!SILENT_SEEK_BGM_EVENTS.has(slot.type)) return;
-    audio?.processOutboxEvent(slot, state?.simTime ?? null);
-  }
-
-  function flush(outbox) {
-    if (state && Number.isFinite(state.debugSpeedMul)) {
-      audio?.setSimSpeed?.(state.debugSpeedMul);
-    }
-    outbox?.drain(handle);
-  }
-
-  function flushSilentBgm(outbox) {
-    outbox?.drain(handleSilentBgm);
-  }
-
-  return { flush, flushSilentBgm, handle };
+  return {
+    flush: (outbox) => {
+      if (state && Number.isFinite(state.debugSpeedMul)) audio?.setSimSpeed?.(state.debugSpeedMul);
+      outbox?.drain(handle);
+    },
+    flushSilentBgm: (outbox) =>
+      outbox?.drain(
+        (s) => SILENT_SEEK_BGM_EVENTS.has(s.type) && audio?.processOutboxEvent(s, state?.simTime ?? null)
+      ),
+    handle,
+  };
 }

@@ -9,130 +9,86 @@ import { SESSION_EVENT, syncLegacySessionFlags } from '../core/sessionFsm.js';
 const DEFAULT_CHUNK_BUDGET_MS = 10;
 const DEFAULT_MAX_TICKS_PER_CHUNK = 360;
 
-/**
- * In-memory store for compact 192-byte sector-boundary checkpoints (S1/S2/S3).
- * Chooses the minimal fast-forward start point (current tick, nearest boundary <= target, or tick 0).
- */
 export function createCheckpointStore() {
   const byLevel = new Map();
-
-  function clear() {
-    byLevel.clear();
-  }
-
   function set(level, bytes, { maxTick = Infinity, minLevel = 1 } = {}) {
     if (!bytes || bytes.byteLength !== SECTOR_CHECKPOINT_BYTES) return null;
     const snap = decodeSectorCheckpoint(bytes);
     const lvl = level || snap.level;
-    if (lvl < 1 || lvl > 3 || lvl !== snap.level || lvl < minLevel || snap.tick > maxTick) {
-      return null;
-    }
-    const copy = new Uint8Array(bytes);
-    const entry = { level: lvl, tick: snap.tick, bytes: copy };
+    if (lvl < 1 || lvl > 3 || lvl !== snap.level || lvl < minLevel || snap.tick > maxTick) return null;
+    const entry = { level: lvl, tick: snap.tick, bytes: new Uint8Array(bytes) };
     byLevel.set(lvl, entry);
     return entry;
   }
-
-  function get(level) {
-    return byLevel.get(level) || null;
-  }
-
-  function list() {
-    return Array.from(byLevel.values())
-      .sort((a, b) => a.tick - b.tick)
-      .map((e) => ({ level: e.level, tick: e.tick, bytes: e.bytes.byteLength }));
-  }
-
   function findBestForTick(targetTick, currentTick) {
     let best = null;
-    for (const entry of byLevel.values()) {
-      if (entry.tick <= targetTick && (!best || entry.tick > best.tick)) best = entry;
-    }
-    if (targetTick >= currentTick) {
-      if (best && best.tick > currentTick) return { kind: 'checkpoint', entry: best };
-      return { kind: 'current', tick: currentTick };
-    }
-    if (best) return { kind: 'checkpoint', entry: best };
-    return { kind: 'restart', tick: 0 };
+    for (const e of byLevel.values()) if (e.tick <= targetTick && (!best || e.tick > best.tick)) best = e;
+    if (targetTick >= currentTick)
+      return best && best.tick > currentTick
+        ? { kind: 'checkpoint', entry: best }
+        : { kind: 'current', tick: currentTick };
+    return best ? { kind: 'checkpoint', entry: best } : { kind: 'restart', tick: 0 };
   }
-
-  function exportBase64Map() {
-    if (byLevel.size === 0) return null;
-    const out = {};
-    for (const [lvl, entry] of byLevel.entries()) {
-      out[String(lvl)] = checkpointBytesToBase64(entry.bytes);
-    }
-    return out;
-  }
-
   function importBase64Map(map, opts = {}) {
     if (!map || typeof map !== 'object' || Array.isArray(map)) return 0;
     let count = 0;
     for (const k of Object.keys(map)) {
-      if (!/^[1-3]$/.test(k)) continue;
-      const b64 = map[k];
-      if (typeof b64 !== 'string' || b64.length === 0) continue;
+      if (!/^[1-3]$/.test(k) || typeof map[k] !== 'string' || !map[k].length) continue;
       try {
-        const bytes = base64ToCheckpointBytes(b64);
-        if (set(Number(k), bytes, opts)) count++;
-      } catch {
-        // Ignore corrupt/incompatible checkpoint entries gracefully; will recapture on demand.
-      }
+        if (set(Number(k), base64ToCheckpointBytes(map[k]), opts)) count++;
+      } catch {}
     }
     return count;
   }
-
   return {
-    clear,
+    clear: () => byLevel.clear(),
     set,
-    get,
-    has: (level) => byLevel.has(level),
-    list,
+    get: (lvl) => byLevel.get(lvl) || null,
+    has: (lvl) => byLevel.has(lvl),
+    list: () =>
+      Array.from(byLevel.values())
+        .sort((a, b) => a.tick - b.tick)
+        .map((e) => ({ level: e.level, tick: e.tick, bytes: e.bytes.byteLength })),
     findBestForTick,
-    exportBase64Map,
+    exportBase64Map: () => {
+      if (!byLevel.size) return null;
+      const out = {};
+      for (const [lvl, e] of byLevel.entries()) out[String(lvl)] = checkpointBytesToBase64(e.bytes);
+      return out;
+    },
     importBase64Map,
   };
 }
 
-function defaultYieldFrame() {
-  if (typeof requestAnimationFrame === 'function') {
-    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
-  }
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
+const defaultYield = () =>
+  new Promise((r) =>
+    typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)
+  );
 
-function runChunkSlice({ targetTick, stopWhen, getCurrentTick, stepOneTick, budgetMs, maxTicksPerChunk }) {
+function runChunkSlice(o) {
   const t0 = performance.now();
   let ticks = 0;
-  while (ticks < maxTicksPerChunk && getCurrentTick() < targetTick) {
-    if (stopWhen && stopWhen()) break;
-    const keep = stepOneTick();
+  while (ticks < o.maxTicksPerChunk && o.getCurrentTick() < o.targetTick) {
+    if (o.stopWhen?.()) break;
+    const keep = o.stepOneTick();
     ticks++;
-    if (!keep) break;
-    if (budgetMs > 0 && performance.now() - t0 >= budgetMs) break;
+    if (!keep || (o.budgetMs > 0 && performance.now() - t0 >= o.budgetMs)) break;
   }
   return ticks;
 }
 
-/**
- * Shared chunked silent seek runner with cancellation tokens (rapid scrubber drags),
- * bounded frame budgets (0 UI freeze), and Suite 3 WebAudio resync hygiene.
- */
-export function createChunkedSeeker({
-  state,
-  sim,
-  scene = null,
-  sessionFsm = null,
-  onBeforeSeek = null,
-  setSilentSeek = () => {},
-  onAudioResync = () => {},
-  onCutSeeked = () => {},
-  getLoopRef = () => null,
-}) {
-  let activeJobId = 0;
-  let seeking = false;
-  let savedUserPaused = null;
-  let savedDebugPaused = null;
+export function createChunkedSeeker(cfg) {
+  const { state, sim, scene = null, sessionFsm = null, onBeforeSeek = null } = cfg;
+  const {
+    setSilentSeek = () => {},
+    onAudioResync = () => {},
+    onCutSeeked = () => {},
+    getLoopRef = () => null,
+  } = cfg;
+  let activeJobId = 0,
+    seeking = false,
+    savedUserPaused = null,
+    savedDebugPaused = null;
 
   function beginSeekLock(keepPaused = false) {
     onBeforeSeek?.();
@@ -150,80 +106,48 @@ export function createChunkedSeeker({
     setSilentSeek(false);
     seeking = false;
     const nextUserPaused = forcePlay ? false : Boolean(savedUserPaused);
-    if (sessionFsm) {
+    if (sessionFsm)
       sessionFsm.dispatch(SESSION_EVENT.SEEK_DONE, { atEnd: Boolean(atEnd), paused: nextUserPaused });
-    } else if (restorePaused && savedUserPaused !== null) {
+    else if (restorePaused && savedUserPaused !== null)
       syncLegacySessionFlags(state, { userPaused: nextUserPaused });
-    }
-    if (restorePaused && savedDebugPaused !== null) {
+    if (restorePaused && savedDebugPaused !== null)
       state.debugClockPaused = atEnd ? true : forcePlay ? false : savedDebugPaused;
-    }
-    savedUserPaused = null;
-    savedDebugPaused = null;
+    savedUserPaused = savedDebugPaused = null;
   }
 
-  function cancel() {
-    activeJobId++;
-    if (seeking) finishSeekLock(true, false, false);
-  }
-
-  function buildCanceledResult(tick, targetTick, usedCheckpointLevel, ticksSimulated) {
-    return { ok: false, canceled: true, tick, targetTick, usedCheckpointLevel, ticksSimulated };
-  }
-
-  function finalizeCompletedSeek(
-    getCurrentTick,
-    isAtEnd,
-    resumeIfEnded,
-    targetTick,
-    usedCheckpointLevel,
-    ticksSimulated,
-    startMs
-  ) {
-    sim.savePrevState?.();
-    if (scene?.updateMatrixWorld) scene.updateMatrixWorld(true);
-    const curTick = getCurrentTick();
-    finishSeekLock(true, resumeIfEnded, Boolean(isAtEnd?.(curTick)));
-    onAudioResync?.(state.simTime);
-    onCutSeeked?.();
-    getLoopRef?.()?.flushResumeClock?.();
-    return {
-      ok: true,
-      canceled: false,
-      tick: curTick,
+  async function run(o) {
+    const {
       targetTick,
-      usedCheckpointLevel,
-      ticksSimulated,
-      elapsedMs: +(performance.now() - startMs).toFixed(2),
-    };
-  }
-
-  async function run({
-    targetTick,
-    stopWhen = null,
-    getCurrentTick,
-    stepOneTick,
-    prepareStart,
-    isAtEnd = null,
-    onProgress = null,
-    budgetMs = DEFAULT_CHUNK_BUDGET_MS,
-    maxTicksPerChunk = DEFAULT_MAX_TICKS_PER_CHUNK,
-    yieldFrame = null,
-    resumeIfEnded = false,
-  }) {
+      stopWhen = null,
+      getCurrentTick,
+      stepOneTick,
+      prepareStart,
+      isAtEnd = null,
+      onProgress = null,
+    } = o;
+    const {
+      budgetMs = DEFAULT_CHUNK_BUDGET_MS,
+      maxTicksPerChunk = DEFAULT_MAX_TICKS_PER_CHUNK,
+      yieldFrame = null,
+      resumeIfEnded = false,
+    } = o;
     const jobId = ++activeJobId;
     const startMs = performance.now();
-    const yieldFn = typeof yieldFrame === 'function' ? yieldFrame : defaultYieldFrame;
+    const yieldFn = typeof yieldFrame === 'function' ? yieldFrame : defaultYield;
     let ticksSimulated = 0;
-
+    const canceled = (cp) => ({
+      ok: false,
+      canceled: true,
+      tick: getCurrentTick(),
+      targetTick,
+      usedCheckpointLevel: cp,
+      ticksSimulated,
+    });
     beginSeekLock(!resumeIfEnded && Boolean(state.userPaused));
     try {
-      const startInfo = prepareStart?.() || {};
-      const usedCheckpointLevel = startInfo.usedCheckpointLevel ?? null;
+      const usedCp = prepareStart?.()?.usedCheckpointLevel ?? null;
       while (getCurrentTick() < targetTick) {
-        if (jobId !== activeJobId) {
-          return buildCanceledResult(getCurrentTick(), targetTick, usedCheckpointLevel, ticksSimulated);
-        }
+        if (jobId !== activeJobId) return canceled(usedCp);
         if (stopWhen?.()) break;
         const stepped = runChunkSlice({
           targetTick,
@@ -235,21 +159,26 @@ export function createChunkedSeeker({
         });
         ticksSimulated += stepped;
         onProgress?.({ tick: getCurrentTick(), targetTick, ticksSimulated });
-        if (stepped === 0 || getCurrentTick() >= targetTick || stopWhen?.()) break;
+        if (!stepped || getCurrentTick() >= targetTick || stopWhen?.()) break;
         await yieldFn();
       }
-      if (jobId !== activeJobId) {
-        return buildCanceledResult(getCurrentTick(), targetTick, usedCheckpointLevel, ticksSimulated);
-      }
-      return finalizeCompletedSeek(
-        getCurrentTick,
-        isAtEnd,
-        resumeIfEnded,
+      if (jobId !== activeJobId) return canceled(usedCp);
+      sim.savePrevState?.();
+      scene?.updateMatrixWorld?.(true);
+      const curTick = getCurrentTick();
+      finishSeekLock(true, resumeIfEnded, Boolean(isAtEnd?.(curTick)));
+      onAudioResync?.(state.simTime);
+      onCutSeeked?.();
+      getLoopRef?.()?.flushResumeClock?.();
+      return {
+        ok: true,
+        canceled: false,
+        tick: curTick,
         targetTick,
-        usedCheckpointLevel,
+        usedCheckpointLevel: usedCp,
         ticksSimulated,
-        startMs
-      );
+        elapsedMs: +(performance.now() - startMs).toFixed(2),
+      };
     } catch (err) {
       if (jobId === activeJobId) finishSeekLock(true, false, false);
       throw err;
@@ -258,7 +187,85 @@ export function createChunkedSeeker({
 
   return {
     run,
-    cancel,
+    cancel: () => {
+      activeJobId++;
+      if (seeking) finishSeekLock(true, false, false);
+    },
     isSeeking: () => seeking,
   };
+}
+
+export function createReplaySeekOps(cfg) {
+  const { state, sim, checkpoints, seeker, notReadyReason, isReady, isEnded, getCurrentTick, getMaxTicks } = cfg;
+  const { getStartLevel, stepOneTick, onReactivate, resetToZero, restoreEntry, onAfterTickSeek = null } = cfg;
+
+  const baseOpts = (opts, extra) => ({
+    getCurrentTick,
+    stepOneTick,
+    onProgress: opts.onProgress || null,
+    budgetMs: opts.budgetMs,
+    maxTicksPerChunk: opts.maxTicksPerChunk,
+    yieldFrame: opts.yieldFrame,
+    ...extra,
+  });
+
+  async function seekToTick(targetTick, opts = {}) {
+    if (!isReady()) return { ok: false, reason: notReadyReason };
+    const maxTicks = getMaxTicks();
+    const clamped = Math.max(0, Math.min(targetTick | 0, maxTicks));
+    const useCp = opts.useCheckpoints !== false && typeof sim.restoreSectorCheckpoint === 'function';
+    const plan = useCp ? checkpoints.findBestForTick(clamped, getCurrentTick()) : { kind: 'restart', tick: 0 };
+    const wasEnded = isEnded();
+    onReactivate(clamped, maxTicks);
+    const res = await seeker.run(
+      baseOpts(opts, {
+        targetTick: clamped,
+        isAtEnd: (cur) => cur >= maxTicks,
+        prepareStart: () => {
+          if (plan.kind === 'checkpoint')
+            return (restoreEntry(plan.entry), { usedCheckpointLevel: plan.entry.level });
+          if (plan.kind === 'restart') resetToZero();
+          return { usedCheckpointLevel: null };
+        },
+        resumeIfEnded: wasEnded && !state.userPaused,
+      })
+    );
+    onAfterTickSeek?.(res, maxTicks);
+    return res;
+  }
+
+  function prepSectorStart(lvl, baseLvl, useCp) {
+    if (useCp) {
+      for (let l = lvl - 1; l > baseLvl; l--) {
+        if (!checkpoints.has(l)) continue;
+        const cp = checkpoints.get(l);
+        if ((state.level || 1) >= lvl || getCurrentTick() < cp.tick)
+          return (restoreEntry(cp), { usedCheckpointLevel: cp.level });
+        return { usedCheckpointLevel: null };
+      }
+    }
+    if ((state.level || 1) >= lvl) resetToZero();
+    return { usedCheckpointLevel: null };
+  }
+
+  async function seekToSector(targetLevel, opts = {}) {
+    if (!isReady()) return { ok: false, reason: notReadyReason };
+    const lvl = Math.max(1, Math.min(3, targetLevel | 0));
+    const baseLvl = getStartLevel();
+    if (lvl <= baseLvl) return seekToTick(0, opts);
+    const useCp = opts.useCheckpoints !== false && typeof sim.restoreSectorCheckpoint === 'function';
+    if (useCp && checkpoints.has(lvl)) return seekToTick(checkpoints.get(lvl).tick, opts);
+    const wasEnded = isEnded();
+    onReactivate(0, getMaxTicks());
+    return seeker.run(
+      baseOpts(opts, {
+        targetTick: getMaxTicks(),
+        stopWhen: () => (state.level || 1) >= lvl,
+        prepareStart: () => prepSectorStart(lvl, baseLvl, useCp),
+        resumeIfEnded: wasEnded && !state.userPaused,
+      })
+    );
+  }
+
+  return { seekToTick, seekToSector };
 }

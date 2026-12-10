@@ -1,46 +1,74 @@
 <?php
 declare(strict_types=1);
 
-/**
- * Shared runtime hardening bootstrap for Iron Bastion PHP endpoints.
- * Ensures zero error leakage to HTTP responses, clean JSON float serialization,
- * safe script-path derivation, and static asset cache-busting helpers.
- */
-
 @ini_set('display_errors', '0');
 @ini_set('display_startup_errors', '0');
 @ini_set('html_errors', '0');
 @ini_set('serialize_precision', '-1');
 
 function ib_log_error(string $scope, Throwable $e): void {
-    $msg = preg_replace('/[\r\n\t]+/', ' ', $e->getMessage()) ?? '';
-    $msg = substr(trim($msg), 0, 240);
+    $msg = substr(trim(preg_replace('/[\r\n\t]+/', ' ', $e->getMessage()) ?? ''), 0, 240);
     error_log('[iron-bastion:' . $scope . '] ' . get_class($e) . ': ' . $msg);
 }
 
-/**
- * Returns a safe, local-only script path derived from SCRIPT_NAME (never REQUEST_URI),
- * preventing protocol-relative or host-injected open redirects.
- */
 function ib_safe_script_path(string $fallback = 'dashboard.php'): string {
-    $script = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
-    if ($script !== '' && preg_match('#^/[a-zA-Z0-9/_.-]+\.php$#', $script) && strpos($script, '//') === false) {
-        return $script;
-    }
-    return $fallback;
+    $s = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
+    return ($s !== '' && preg_match('#^/[a-zA-Z0-9/_.-]+\.php$#', $s) && !str_contains($s, '//')) ? $s : $fallback;
 }
 
-/**
- * Appends a deterministic content/mtime cache-busting query string to a relative dashboard asset URL.
- */
 function ib_asset_url(string $href, string $apiRootDir): string {
-    $resolved = realpath($apiRootDir . '/' . $href);
-    if ($resolved !== false && is_file($resolved)) {
-        $mtime = @filemtime($resolved);
-        $size = @filesize($resolved);
-        if ($mtime !== false && $size !== false) {
-            return $href . '?v=' . substr(hash('sha256', $mtime . ':' . $size), 0, 8);
-        }
+    $p = realpath($apiRootDir . '/' . $href);
+    if ($p !== false && is_file($p) && ($m = @filemtime($p)) !== false && ($sz = @filesize($p)) !== false) {
+        return $href . '?v=' . substr(hash('sha256', $m . ':' . $sz), 0, 8);
     }
     return $href;
+}
+
+function ib_send_security_headers(bool $htmlCsp = false): void {
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('X-Robots-Tag: noindex, nofollow');
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: no-referrer');
+    if ($htmlCsp) {
+        header('X-Frame-Options: DENY');
+        header("Content-Security-Policy: default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    }
+}
+
+function ib_read_header(string $serverKey, string $headerName, ?string $fallbackKey = null): string {
+    $val = (string) ($_SERVER[$serverKey] ?? ($fallbackKey !== null ? ($_SERVER[$fallbackKey] ?? '') : ''));
+    if ($val !== '' || !function_exists('getallheaders')) return $val;
+    foreach (getallheaders() as $k => $v) {
+        if (strcasecmp((string) $k, $headerName) === 0) return (string) $v;
+    }
+    return '';
+}
+
+function ib_mkdir_private(string $dir, string $errMsg): string {
+    if (is_dir($dir)) return $dir;
+    $prev = umask(0077);
+    try {
+        if (!@mkdir($dir, 0700, true) && !is_dir($dir)) throw new RuntimeException($errMsg);
+    } finally {
+        umask($prev);
+    }
+    return $dir;
+}
+
+/** Runs `$fn` inside an atomic SQLite `BEGIN IMMEDIATE` transaction with guaranteed rollback on error. */
+function ib_tx(PDO $pdo, callable $fn) {
+    $open = false;
+    try {
+        $pdo->exec('BEGIN IMMEDIATE');
+        $open = true;
+        $res = $fn();
+        $pdo->exec('COMMIT');
+        $open = false;
+        return $res;
+    } catch (Throwable $e) {
+        if ($open) {
+            try { $pdo->exec('ROLLBACK'); } catch (Throwable $_) {}
+        }
+        throw $e;
+    }
 }

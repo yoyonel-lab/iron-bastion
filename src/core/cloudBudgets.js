@@ -1,25 +1,7 @@
-/**
- * Single Source of Truth (SSOT) for 2.5D Dual-Layer Seamless 360-deg Panoramic Cloud Sky & presets.
- * Pure foundational module (zero Three.js, zero DOM) consumed by `cloudSky.js`,
- * `environment.js`, `settings.js`, and unit tests.
- */
+export const CLOUD_MODE = Object.freeze({ LEGACY_2D: 0, PANO_LITE: 1, PANO_HIGH: 2, PANO_ULTRA: 3 });
 
-export const CLOUD_MODE = Object.freeze({
-  LEGACY_2D: 0,
-  PANO_LITE: 1,
-  PANO_HIGH: 2,
-  PANO_ULTRA: 3,
-});
-
-const PANO_LITE_VRAM_BYTES = Math.round(1024 * 256 * 4 * (4 / 3)); // 1.33 MiB RGBA8 mipmapped
-const PANO_FULL_VRAM_BYTES = Math.round(2048 * 512 * 4 * (4 / 3)); // 5.33 MiB RGBA8 mipmapped
-
-/**
- * Canonical SSOT ocean cloud-shadow optical calibration (`JS <-> GLSL <-> tests`).
- * Decouples solid static shadows (platforms/piers/bridges/bosses) from soft altitude
- * cloud veils so drifting clouds produce a subtle atmospheric shadow on S1/S2/S3 water
- * instead of triple-attenuated ink-black patches.
- */
+const LITE_VRAM = Math.round(1024 * 256 * 4 * (4 / 3));
+const FULL_VRAM = Math.round(2048 * 512 * 4 * (4 / 3));
 export const OCEAN_CLOUD_SHADOW_SPEC = Object.freeze({
   waterShadowMin: 0.0,
   waterShadowMax: 1.0,
@@ -34,102 +16,55 @@ export const OCEAN_CLOUD_SHADOW_SPEC = Object.freeze({
   covEdgeHigh: 0.68,
 });
 
+const COLS =
+  'mode label enabled panoUrl midLayer cirrusLayer fineCirrus oceanShadows oceanShadowStrength anisotropy silverLiningBoost vramEstimateBytes'.split(
+    ' '
+  );
+const sp = (v) => Object.freeze(Object.fromEntries(COLS.map((k, i) => [k, v[i]])));
+const P_LITE = 'assets/clouds/sky-clouds-pano-lite.webp';
+const P_FULL = 'assets/clouds/sky-clouds-pano.webp';
+const DS = OCEAN_CLOUD_SHADOW_SPEC.defaultStrength;
+
 export const CLOUD_MODE_SPECS = Object.freeze({
-  [CLOUD_MODE.LEGACY_2D]: Object.freeze({
-    mode: CLOUD_MODE.LEGACY_2D,
-    label: 'Legacy 2D (v2)',
-    enabled: false,
-    panoUrl: '',
-    midLayer: false,
-    cirrusLayer: false,
-    fineCirrus: false,
-    oceanShadows: false,
-    oceanShadowStrength: 0.0,
-    anisotropy: 1,
-    silverLiningBoost: 1.0,
-    vramEstimateBytes: 0,
-  }),
-  [CLOUD_MODE.PANO_LITE]: Object.freeze({
-    mode: CLOUD_MODE.PANO_LITE,
-    label: 'Sky Panorama Lite',
-    enabled: true,
-    panoUrl: 'assets/clouds/sky-clouds-pano-lite.webp',
-    midLayer: true,
-    cirrusLayer: false,
-    fineCirrus: false,
-    oceanShadows: false,
-    oceanShadowStrength: 0.0,
-    anisotropy: 1,
-    silverLiningBoost: 1.0,
-    vramEstimateBytes: PANO_LITE_VRAM_BYTES,
-  }),
-  [CLOUD_MODE.PANO_HIGH]: Object.freeze({
-    mode: CLOUD_MODE.PANO_HIGH,
-    label: 'Sky Panorama 2.5D',
-    enabled: true,
-    panoUrl: 'assets/clouds/sky-clouds-pano.webp',
-    midLayer: true,
-    cirrusLayer: true,
-    fineCirrus: false,
-    oceanShadows: true,
-    oceanShadowStrength: OCEAN_CLOUD_SHADOW_SPEC.defaultStrength,
-    anisotropy: 2,
-    silverLiningBoost: 1.0,
-    vramEstimateBytes: PANO_FULL_VRAM_BYTES,
-  }),
-  [CLOUD_MODE.PANO_ULTRA]: Object.freeze({
-    mode: CLOUD_MODE.PANO_ULTRA,
-    label: 'Sky Panorama 2.5D Ultra',
-    enabled: true,
-    panoUrl: 'assets/clouds/sky-clouds-pano.webp',
-    midLayer: true,
-    cirrusLayer: true,
-    fineCirrus: true,
-    oceanShadows: true,
-    oceanShadowStrength: OCEAN_CLOUD_SHADOW_SPEC.defaultStrength,
-    anisotropy: 4,
-    silverLiningBoost: 1.28,
-    vramEstimateBytes: PANO_FULL_VRAM_BYTES,
-  }),
+  0: sp([0, 'Legacy 2D (v2)', false, '', false, false, false, false, 0, 1, 1, 0]),
+  1: sp([1, 'Sky Panorama Lite', true, P_LITE, true, false, false, false, 0, 1, 1, LITE_VRAM]),
+  2: sp([2, 'Sky Panorama 2.5D', true, P_FULL, true, true, false, true, DS, 2, 1, FULL_VRAM]),
+  3: sp([3, 'Sky Panorama 2.5D Ultra', true, P_FULL, true, true, true, true, DS, 4, 1.28, FULL_VRAM]),
 });
 
 export const PRESET_DEFAULT_CLOUD_MODE = Object.freeze({
-  MOBILE: CLOUD_MODE.PANO_LITE,
-  PERFORMANCE: CLOUD_MODE.PANO_LITE,
-  BALANCED: CLOUD_MODE.PANO_HIGH,
-  HIGH: CLOUD_MODE.PANO_HIGH,
-  ULTRA: CLOUD_MODE.PANO_ULTRA,
+  MOBILE: 1,
+  PERFORMANCE: 1,
+  BALANCED: 2,
+  HIGH: 2,
+  ULTRA: 3,
 });
 
-/** Resolves integer cloudMode (`0..3`) from settings or preset default. */
 export function resolveCloudMode(settings) {
-  if (!settings) return CLOUD_MODE.PANO_HIGH;
+  if (!settings) return 2;
   const raw = Number.parseInt(settings.cloudMode, 10);
-  if (Number.isFinite(raw)) return Math.max(0, Math.min(3, raw));
-  const presetKey = String(settings.preset || 'HIGH').toUpperCase();
-  return PRESET_DEFAULT_CLOUD_MODE[presetKey] ?? CLOUD_MODE.PANO_HIGH;
+  return Number.isFinite(raw)
+    ? Math.max(0, Math.min(3, raw))
+    : (PRESET_DEFAULT_CLOUD_MODE[String(settings.preset || 'HIGH').toUpperCase()] ?? 2);
 }
 
-/** Resolves effective 2.5D cloud sky budget factoring in `gpuProfile`. */
 export function resolveCloudBudget(settings, gpuProfile = null) {
-  const mode = resolveCloudMode(settings);
-  const base = CLOUD_MODE_SPECS[mode] || CLOUD_MODE_SPECS[CLOUD_MODE.PANO_HIGH];
-  if (!base.enabled) return base;
-  const isTbdr = gpuProfile?.architecture === 'tbdr' && gpuProfile?.id === 'TBDR_MOBILE';
-  if (isTbdr && String(settings?.preset || '').toUpperCase() === 'MOBILE') {
-    return CLOUD_MODE_SPECS[CLOUD_MODE.PANO_LITE];
+  const base = CLOUD_MODE_SPECS[resolveCloudMode(settings)] || CLOUD_MODE_SPECS[2];
+  if (
+    base.enabled &&
+    gpuProfile?.architecture === 'tbdr' &&
+    gpuProfile?.id === 'TBDR_MOBILE' &&
+    String(settings?.preset || '').toUpperCase() === 'MOBILE'
+  ) {
+    return CLOUD_MODE_SPECS[1];
   }
   return base;
 }
 
-/** Resolves clamped global water-shadow multiplier (`0..1`), unifying solid, cloud, and wave-trough darkening on water. */
 export function resolveWaterShadowStrength(settings) {
   const raw = settings?.waterShadowStrength;
-  if (raw !== undefined && raw !== null && String(raw).trim() !== '' && Number.isFinite(Number(raw))) {
-    return Math.max(
-      OCEAN_CLOUD_SHADOW_SPEC.waterShadowMin,
-      Math.min(OCEAN_CLOUD_SHADOW_SPEC.waterShadowMax, Number(raw))
-    );
-  }
-  return OCEAN_CLOUD_SHADOW_SPEC.waterShadowDefault;
+  const S = OCEAN_CLOUD_SHADOW_SPEC;
+  return raw !== undefined && raw !== null && String(raw).trim() !== '' && Number.isFinite(Number(raw))
+    ? Math.max(S.waterShadowMin, Math.min(S.waterShadowMax, Number(raw)))
+    : S.waterShadowDefault;
 }

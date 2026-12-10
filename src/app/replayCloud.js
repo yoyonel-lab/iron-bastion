@@ -3,75 +3,30 @@ import {
   IBR2_MAX_IMPORT_BYTES,
   MIN_INTERRUPTED_UPLOAD_TICKS,
   SIM_COMPAT_VERSION,
+  base64ToBytes,
+  bytesToBase64,
   compressReplayBinary,
   encodeReplayBinary,
   generateRunId,
+  randomHex,
 } from '../core/replayFormat.js';
 
 export { MIN_INTERRUPTED_UPLOAD_TICKS, generateRunId };
-
 export const PLAYER_TOKEN_STORAGE_KEY = 'ib_player_token';
 export const REPLAY_OUTBOX_STORAGE_KEY = 'ib_replay_outbox_v1';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '']);
-const PLAYER_TOKEN_RE = /^[a-zA-Z0-9_-]{32,128}$/;
-const REPLAY_ID_RE = /^[a-f0-9]{16,32}$/;
-const RUN_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
-const MAX_OUTBOX_ITEMS = 6;
-const MAX_OUTBOX_TOTAL_B64 = 900_000;
-const MAX_ATTEMPTS = 8;
-const BOOT_FLUSH_DELAY_MS = 2200;
+const [PLAYER_TOKEN_RE, REPLAY_ID_RE, RUN_ID_RE] = [
+  /^[a-zA-Z0-9_-]{32,128}$/,
+  /^[a-f0-9]{16,32}$/,
+  /^[a-zA-Z0-9_-]{8,64}$/,
+];
+const [MAX_OUTBOX_ITEMS, MAX_OUTBOX_TOTAL_B64, MAX_ATTEMPTS, BOOT_FLUSH_DELAY_MS] = [6, 900_000, 8, 2200];
 
-function randomHex(byteLen, cryptoObj = globalThis.crypto) {
-  if (typeof cryptoObj?.getRandomValues === 'function') {
-    const buf = new Uint8Array(byteLen);
-    cryptoObj.getRandomValues(buf);
-    let out = '';
-    for (let i = 0; i < buf.length; i++) out += buf[i].toString(16).padStart(2, '0');
-    return out;
-  }
-  let out = '';
-  while (out.length < byteLen * 2) {
-    out += Math.floor(Math.random() * 0xffffffff)
-      .toString(16)
-      .padStart(8, '0');
-  }
-  return out.slice(0, byteLen * 2);
-}
-
-function bytesToBase64(bytes) {
-  let bin = '';
-  const chunk = 8192;
-  for (let i = 0; i < bytes.byteLength; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.byteLength)));
-  }
-  return btoa(bin);
-}
-
-function base64ToBytes(b64, maxBytes = IBR2_MAX_IMPORT_BYTES) {
-  if (typeof b64 !== 'string' || b64.length === 0) return null;
-  if (b64.length > Math.ceil((maxBytes * 4) / 3) + 16) return null;
-  try {
-    const bin = atob(b64);
-    if (bin.length > maxBytes) return null;
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Returns or lazily creates the 256-bit opaque client token stored in `localStorage` (`ib_player_token`).
- * Zero cookies, zero IP persistence (ADR-0012 Option 1B).
- */
 export function getOrCreatePlayerToken({ storage = globalThis.localStorage, cryptoObj = globalThis.crypto } = {}) {
   try {
-    const existing = storage?.getItem?.(PLAYER_TOKEN_STORAGE_KEY);
-    if (typeof existing === 'string' && PLAYER_TOKEN_RE.test(existing.trim())) {
-      return existing.trim();
-    }
+    const ex = storage?.getItem?.(PLAYER_TOKEN_STORAGE_KEY);
+    if (typeof ex === 'string' && PLAYER_TOKEN_RE.test(ex.trim())) return ex.trim();
   } catch {}
   const token = randomHex(32, cryptoObj);
   try {
@@ -80,187 +35,178 @@ export function getOrCreatePlayerToken({ storage = globalThis.localStorage, cryp
   return token;
 }
 
-/** Determines whether background auto-upload to cloud replays should run in this context. */
 export function shouldEnableReplayCloud({
   settings,
   win = globalThis.window,
   nav = globalThis.navigator,
   urlParams = null,
 } = {}) {
-  if (settings?.replayCloud === false) return false;
-  if (urlParams?.get?.('noReplayCloud') === '1') return false;
-  if (urlParams?.get?.('capture') === '1' || urlParams?.get?.('replay') || urlParams?.get?.('reveal')) {
+  if (settings?.replayCloud === false || urlParams?.get?.('noReplayCloud') === '1') return false;
+  if (urlParams?.get?.('capture') === '1' || urlParams?.get?.('replay') || urlParams?.get?.('reveal'))
     return false;
-  }
   const forced = urlParams?.get?.('replayCloud') === '1';
   if (nav?.webdriver && !forced) return false;
-  if (forced) return true;
-  const proto = win?.location?.protocol ?? '';
-  const host = (win?.location?.hostname ?? '').toLowerCase();
-  if (proto === 'file:' || LOCAL_HOSTS.has(host)) return false;
-  return true;
+  return (
+    forced ||
+    ((win?.location?.protocol ?? '') !== 'file:' &&
+      !LOCAL_HOSTS.has((win?.location?.hostname ?? '').toLowerCase()))
+  );
 }
 
 function readOutbox(storage) {
   if (!storage?.getItem) return [];
   try {
-    const raw = storage.getItem(REPLAY_OUTBOX_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item) =>
-        item &&
-        typeof item === 'object' &&
-        typeof item.runId === 'string' &&
-        RUN_ID_RE.test(item.runId) &&
-        typeof item.bytesB64 === 'string' &&
-        item.bytesB64.length > 0
-    );
+    const parsed = JSON.parse(storage.getItem(REPLAY_OUTBOX_STORAGE_KEY) || 'null');
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (it) =>
+            it &&
+            typeof it === 'object' &&
+            typeof it.runId === 'string' &&
+            RUN_ID_RE.test(it.runId) &&
+            typeof it.bytesB64 === 'string' &&
+            it.bytesB64.length > 0
+        )
+      : [];
   } catch {
     return [];
   }
 }
 
-function trimOutbox(items) {
-  const list = items.slice(-MAX_OUTBOX_ITEMS);
-  let total = list.reduce((acc, it) => acc + (it.bytesB64?.length || 0), 0);
-  while (list.length > 1 && total > MAX_OUTBOX_TOTAL_B64) {
-    const dropped = list.shift();
-    total -= dropped?.bytesB64?.length || 0;
-  }
-  return list;
-}
-
 function writeOutbox(storage, items) {
   if (!storage?.setItem) return false;
-  const trimmed = trimOutbox(items);
-  if (trimmed.length === 0) {
+  const list = items.slice(-MAX_OUTBOX_ITEMS);
+  let total = list.reduce((a, it) => a + (it.bytesB64?.length || 0), 0);
+  while (list.length > 1 && total > MAX_OUTBOX_TOTAL_B64) total -= list.shift()?.bytesB64?.length || 0;
+  if (!list.length) {
     try {
       storage.removeItem?.(REPLAY_OUTBOX_STORAGE_KEY);
     } catch {}
     return true;
   }
-  let candidate = trimmed;
-  while (candidate.length > 0) {
+  for (let cand = list; cand.length > 0; cand = cand.slice(1)) {
     try {
-      storage.setItem(REPLAY_OUTBOX_STORAGE_KEY, JSON.stringify(candidate));
+      storage.setItem(REPLAY_OUTBOX_STORAGE_KEY, JSON.stringify(cand));
       return true;
-    } catch {
-      candidate = candidate.slice(1);
-    }
+    } catch {}
   }
   return false;
 }
 
-function buildUploadForm(entry, bytes, playerToken) {
+function buildUploadForm(entry, bytes, token) {
   const form = new FormData();
-  form.set('player_token', playerToken);
+  form.set('player_token', token);
   form.set('run_id', entry.runId);
-  if (entry.sessionId) form.set('session_id', entry.sessionId);
-  if (entry.writeKey) form.set('write_key', entry.writeKey);
-  if (entry.deviceType) form.set('device_type', entry.deviceType);
-  if (entry.gpuProfile) form.set('gpu_profile', entry.gpuProfile);
+  for (const [k, f] of [
+    ['sessionId', 'session_id'],
+    ['writeKey', 'write_key'],
+    ['deviceType', 'device_type'],
+    ['gpuProfile', 'gpu_profile'],
+  ])
+    if (entry[k]) form.set(f, entry[k]);
   form.set('replay', new Blob([bytes], { type: 'application/octet-stream' }), `${entry.runId}.ibr2`);
   return form;
 }
 
-function isRetryableStatus(status) {
-  return status === 0 || status === 408 || status === 429 || status >= 500;
-}
+const isRetryable = (s) => s === 0 || s === 408 || s === 429 || s >= 500;
+const hasBytes = (b) => b instanceof Uint8Array && b.byteLength > 0;
 
-async function encodeAndCompressRun(recording, preCompressedBytes) {
-  if (preCompressedBytes instanceof Uint8Array && preCompressedBytes.byteLength > 0) {
-    return preCompressedBytes;
-  }
-  try {
-    return await compressReplayBinary(recording);
-  } catch {
-    return encodeReplayBinary(recording);
-  }
-}
-
-function scheduleDeferred(fn, win) {
-  if (typeof win?.requestIdleCallback === 'function') {
-    win.requestIdleCallback(() => fn(), { timeout: 120 });
-    return;
-  }
-  setTimeout(fn, 0);
-}
-
-/**
- * Client-side IBR2 cloud replay service (ADR-0012 Lot 2):
- * - Non-blocking end-of-run gzip encode + `multipart/form-data` upload.
- * - Offline-tolerant `localStorage` outbox with FIFO quota & retry on boot/`online`.
- * - Player-isolated history listing (`X-IB-Player-Token`) & owner/admin binary download.
- */
-export function createReplayCloudClient({
-  settings = null,
-  endpoint = './api/replays.php',
-  getUploadContext = () => null,
-  getActiveRunId = () => '',
-  urlParams = null,
-  bootDelayMs = BOOT_FLUSH_DELAY_MS,
-  win = globalThis.window,
-  nav = globalThis.navigator,
-  storage = globalThis.localStorage,
-  fetchFn = globalThis.fetch,
-  onSyncStatusChange = null,
-} = {}) {
-  const cryptoObj = win?.crypto || globalThis.crypto;
-  const inFlightRunIds = new Set();
-  const pendingScheduled = new Map();
-  let cachedToken = null;
-  let flushing = false;
-  let bootTimer = null;
-  let disposed = false;
-  let lastSyncState = { status: 'idle', pending: readOutbox(storage).length, lastReplay: null };
-
-  const resolveToken = () => {
-    if (!cachedToken) cachedToken = getOrCreatePlayerToken({ storage, cryptoObj });
-    return cachedToken;
+function buildSummary(rec, runId) {
+  const [m, ticks] = [rec?.meta || {}, rec?.totalTicks || 0];
+  return {
+    run_id: runId,
+    seed: rec?.seed || 0,
+    sector_id: rec?.startLevel || 1,
+    total_ticks: ticks,
+    duration_ms: Math.round((ticks * 1000) / (rec?.tickHz || 60)),
+    score: Number(m.finalScore) || 0,
+    outcome: String(m.endFsm || 'UNKNOWN').toUpperCase(),
+    sim_version: Number(m.simVersion) || SIM_COMPAT_VERSION,
+    app_version: String(m.buildVersion || ''),
+    git_sha: String(m.commitShort || ''),
+    created_at: m.recordedAt || new Date().toISOString(),
   };
+}
 
-  const isAutoUploadEnabled = () => shouldEnableReplayCloud({ settings, win, nav, urlParams });
-  const isApiAllowed = () => (win?.location?.protocol ?? '') !== 'file:' && typeof fetchFn === 'function';
+export function createReplayCloudClient(cfg = {}) {
+  const {
+    settings = null,
+    endpoint = './api/replays.php',
+    getUploadContext = () => null,
+    getActiveRunId = () => '',
+  } = cfg;
+  const {
+    urlParams = null,
+    bootDelayMs = BOOT_FLUSH_DELAY_MS,
+    win = globalThis.window,
+    nav = globalThis.navigator,
+  } = cfg;
+  const { storage = globalThis.localStorage, fetchFn = globalThis.fetch, onSyncStatusChange = null } = cfg;
+  const [cryptoObj, inFlight, scheduled] = [win?.crypto || globalThis.crypto, new Set(), new Map()];
+  let cachedToken = null,
+    flushing = false,
+    bootTimer = null,
+    disposed = false;
+  let lastSync = { status: 'idle', pending: readOutbox(storage).length, lastReplay: null };
 
-  function emitSync(status, extra = {}) {
-    const pending = readOutbox(storage).length;
-    lastSyncState = { status, pending, lastReplay: extra.replay ?? lastSyncState.lastReplay, ...extra };
-    onSyncStatusChange?.(lastSyncState);
-  }
+  const resolveToken = () => (cachedToken ||= getOrCreatePlayerToken({ storage, cryptoObj }));
+  const isAuto = () => shouldEnableReplayCloud({ settings, win, nav, urlParams });
+  const isApi = () => (win?.location?.protocol ?? '') !== 'file:' && typeof fetchFn === 'function';
+  const emitSync = (status, extra = {}) => {
+    lastSync = {
+      status,
+      pending: readOutbox(storage).length,
+      lastReplay: extra.replay ?? lastSync.lastReplay,
+      ...extra,
+    };
+    onSyncStatusChange?.(lastSync);
+  };
+  const enqueueEntry = (e) =>
+    writeOutbox(storage, [...readOutbox(storage).filter((it) => it.runId !== e.runId), e]);
+  const removeEntry = (id) =>
+    writeOutbox(
+      storage,
+      readOutbox(storage).filter((it) => it.runId !== id)
+    );
+  const safeId = (id, rec) =>
+    typeof id === 'string' && RUN_ID_RE.test(id)
+      ? id
+      : typeof rec?.meta?.runId === 'string' && RUN_ID_RE.test(rec.meta.runId)
+        ? rec.meta.runId
+        : generateRunId(cryptoObj);
 
-  function enqueueEntry(entry) {
-    const items = readOutbox(storage).filter((it) => it.runId !== entry.runId);
-    items.push(entry);
-    writeOutbox(storage, items);
-  }
-
-  function removeEntry(runId) {
-    const items = readOutbox(storage).filter((it) => it.runId !== runId);
-    writeOutbox(storage, items);
+  function buildEntry(rec, runId, bytes) {
+    const ctx = getUploadContext?.() || {};
+    return {
+      runId,
+      createdAt: Date.now(),
+      attempts: 1,
+      sessionId: ctx.telemetryActive && ctx.sessionId ? ctx.sessionId : '',
+      writeKey: ctx.telemetryActive && ctx.writeKey ? ctx.writeKey : '',
+      deviceType: ctx.deviceType || '',
+      gpuProfile: ctx.gpuProfile || rec?.meta?.gpuProfile || '',
+      summary: buildSummary(rec, runId),
+      bytesB64: bytesToBase64(bytes),
+    };
   }
 
   async function postEntry(entry, bytes) {
-    if (!isApiAllowed()) return { ok: false, retryable: true, status: 0, error: 'fetch_unavailable' };
-    if (nav && nav.onLine === false) return { ok: false, retryable: true, status: 0, error: 'offline' };
-    if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES) {
+    if (!isApi()) return { ok: false, retryable: true, status: 0, error: 'fetch_unavailable' };
+    if (nav?.onLine === false) return { ok: false, retryable: true, status: 0, error: 'offline' };
+    if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES)
       return { ok: false, retryable: false, status: 413, error: 'payload_too_large' };
-    }
-    const form = buildUploadForm(entry, bytes, resolveToken());
     try {
       const res = await fetchFn(endpoint, {
         method: 'POST',
-        body: form,
+        body: buildUploadForm(entry, bytes, resolveToken()),
         credentials: 'same-origin',
       });
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.ok) {
+      if (res.ok && json?.ok)
         return { ok: true, status: res.status, replay: json.replay || null, created: Boolean(json.created) };
-      }
       return {
         ok: false,
-        retryable: isRetryableStatus(res.status),
+        retryable: isRetryable(res.status),
         status: res.status,
         error: json?.error || `http_${res.status}`,
       };
@@ -269,51 +215,6 @@ export function createReplayCloudClient({
     }
   }
 
-  function buildSummary(recording, runId) {
-    const meta = recording?.meta || {};
-    const totalTicks = recording?.totalTicks || 0;
-    return {
-      run_id: runId,
-      seed: recording?.seed || 0,
-      sector_id: recording?.startLevel || 1,
-      total_ticks: totalTicks,
-      duration_ms: Math.round((totalTicks * 1000) / (recording?.tickHz || 60)),
-      score: Number(meta.finalScore) || 0,
-      outcome: String(meta.endFsm || 'UNKNOWN').toUpperCase(),
-      sim_version: Number(meta.simVersion) || SIM_COMPAT_VERSION,
-      app_version: String(meta.buildVersion || ''),
-      git_sha: String(meta.commitShort || ''),
-      created_at: meta.recordedAt || new Date().toISOString(),
-    };
-  }
-
-  function buildOutboxEntry(recording, safeRunId, bytes) {
-    const ctx = getUploadContext?.() || {};
-    return {
-      runId: safeRunId,
-      createdAt: Date.now(),
-      attempts: 1,
-      sessionId: ctx.telemetryActive && ctx.sessionId ? ctx.sessionId : '',
-      writeKey: ctx.telemetryActive && ctx.writeKey ? ctx.writeKey : '',
-      deviceType: ctx.deviceType || '',
-      gpuProfile: ctx.gpuProfile || recording?.meta?.gpuProfile || '',
-      summary: buildSummary(recording, safeRunId),
-      bytesB64: bytesToBase64(bytes),
-    };
-  }
-
-  function resolveSafeRunId(runId, recording) {
-    if (typeof runId === 'string' && RUN_ID_RE.test(runId)) return runId;
-    const metaId = recording?.meta?.runId;
-    if (typeof metaId === 'string' && RUN_ID_RE.test(metaId)) return metaId;
-    return generateRunId(cryptoObj);
-  }
-
-  /**
-   * Synchronously persists a raw (or pre-compressed) IBR2 run into the localStorage outbox.
-   * Used both as a write-ahead checkpoint before deferred gzip+POST (prevents loss on fast tab close)
-   * and on `pagehide` / `visibilitychange(hidden)` for interrupted live runs (`>= minTicks`).
-   */
   function enqueueSync({
     recording = null,
     compressedBytes = null,
@@ -321,147 +222,103 @@ export function createReplayCloudClient({
     minTicks = 1,
     bypassAutoCheck = false,
   } = {}) {
-    if (!bypassAutoCheck && !isAutoUploadEnabled()) return { ok: false, skipped: true, reason: 'disabled' };
-    if (!recording && !(compressedBytes instanceof Uint8Array && compressedBytes.byteLength > 0)) {
-      return { ok: false, skipped: true, reason: 'empty' };
-    }
-    const ticks = recording?.totalTicks ?? 0;
-    if (recording && ticks < Math.max(1, minTicks | 0)) {
+    if (!bypassAutoCheck && !isAuto()) return { ok: false, skipped: true, reason: 'disabled' };
+    if (!recording && !hasBytes(compressedBytes)) return { ok: false, skipped: true, reason: 'empty' };
+    if (recording && (recording.totalTicks ?? 0) < Math.max(1, minTicks | 0))
       return { ok: false, skipped: true, reason: 'too_short' };
-    }
-    const safeRunId = resolveSafeRunId(runId, recording);
+    const id = safeId(runId, recording);
     let bytes;
     try {
-      bytes =
-        compressedBytes instanceof Uint8Array && compressedBytes.byteLength > 0
-          ? compressedBytes
-          : encodeReplayBinary(recording);
+      bytes = hasBytes(compressedBytes) ? compressedBytes : encodeReplayBinary(recording);
     } catch {
       return { ok: false, error: 'encode_failed' };
     }
-    if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES) {
+    if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES)
       return { ok: false, skipped: true, reason: 'raw_exceeds_limit' };
-    }
-    const entry = buildOutboxEntry(recording, safeRunId, bytes);
-    enqueueEntry(entry);
-    return { ok: true, queued: true, runId: safeRunId, bytes: bytes.byteLength };
-  }
-
-  /**
-   * Synchronously checkpoints any deferred `scheduleRunUpload()` runs still waiting for idle/gzip.
-   * Call on `pagehide` / `visibilitychange(hidden)` so closing the tab immediately after Game Over
-   * or Victory persists the replay into the outbox without blocking the end-of-run render frame.
-   */
-  function flushPendingSync() {
-    let saved = 0;
-    for (const [runId, opts] of pendingScheduled.entries()) {
-      const res = enqueueSync({ ...opts, runId });
-      if (res.ok) saved++;
-    }
-    return saved;
+    enqueueEntry(buildEntry(recording, id, bytes));
+    return { ok: true, queued: true, runId: id, bytes: bytes.byteLength };
   }
 
   async function uploadNow({ recording, compressedBytes = null, runId = null, bypassAutoCheck = false } = {}) {
-    if (!bypassAutoCheck && !isAutoUploadEnabled()) return { ok: false, skipped: true, reason: 'disabled' };
-    if ((!recording && !compressedBytes) || (recording && (recording.totalTicks ?? 0) <= 0)) {
+    if (!bypassAutoCheck && !isAuto()) return { ok: false, skipped: true, reason: 'disabled' };
+    if ((!recording && !compressedBytes) || (recording && (recording.totalTicks ?? 0) <= 0))
       return { ok: false, skipped: true, reason: 'empty' };
-    }
-
-    const safeRunId = resolveSafeRunId(runId, recording);
-    inFlightRunIds.add(safeRunId);
+    const id = safeId(runId, recording);
+    inFlight.add(id);
     try {
-      emitSync('uploading', { runId: safeRunId });
+      emitSync('uploading', { runId: id });
       let bytes;
       try {
-        bytes = await encodeAndCompressRun(recording, compressedBytes);
+        bytes = hasBytes(compressedBytes)
+          ? compressedBytes
+          : await compressReplayBinary(recording).catch(() => encodeReplayBinary(recording));
       } catch {
-        emitSync('error', { runId: safeRunId, error: 'encode_failed' });
+        emitSync('error', { runId: id, error: 'encode_failed' });
         return { ok: false, error: 'encode_failed' };
       }
-
       if (bytes.byteLength > IBR2_MAX_CLOUD_UPLOAD_BYTES) {
-        pendingScheduled.delete(safeRunId);
-        removeEntry(safeRunId);
-        emitSync('rejected', { runId: safeRunId, error: 'payload_too_large' });
+        scheduled.delete(id);
+        removeEntry(id);
+        emitSync('rejected', { runId: id, error: 'payload_too_large' });
         return { ok: false, status: 413, error: 'payload_too_large' };
       }
-
-      // Write-ahead outbox persistence BEFORE HTTP POST so fast tab-close/reload mid-flight never loses the run
-      const entry = buildOutboxEntry(recording, safeRunId, bytes);
+      const entry = buildEntry(recording, id, bytes);
       enqueueEntry(entry);
-      pendingScheduled.delete(safeRunId);
-
+      scheduled.delete(id);
       const res = await postEntry(entry, bytes);
-      if (res.ok) {
-        removeEntry(safeRunId);
-        emitSync('synced', { runId: safeRunId, replay: res.replay });
-        return res;
-      }
-      if (res.retryable) {
-        emitSync('queued', { runId: safeRunId, error: res.error, offline: res.status === 0 });
-        return { ...res, queued: true };
-      }
-      removeEntry(safeRunId);
-      emitSync('rejected', { runId: safeRunId, error: res.error });
+      if (res.ok) return (removeEntry(id), emitSync('synced', { runId: id, replay: res.replay }), res);
+      if (res.retryable)
+        return (
+          emitSync('queued', { runId: id, error: res.error, offline: res.status === 0 }),
+          { ...res, queued: true }
+        );
+      removeEntry(id);
+      emitSync('rejected', { runId: id, error: res.error });
       return res;
     } finally {
-      pendingScheduled.delete(safeRunId);
-      inFlightRunIds.delete(safeRunId);
+      scheduled.delete(id);
+      inFlight.delete(id);
     }
   }
 
-  /**
-   * Schedules an asynchronous, zero-freeze upload after the current frame paints.
-   * Tracks the immutable snapshot until gzip+outbox write-ahead completes so `flushPendingSync()`
-   * on `pagehide`/`hidden` can synchronously persist it if the tab closes before idle fires.
-   */
   function scheduleRunUpload(opts = {}) {
-    if (!opts.bypassAutoCheck && !isAutoUploadEnabled()) {
+    if (!opts.bypassAutoCheck && !isAuto())
       return Promise.resolve({ ok: false, skipped: true, reason: 'disabled' });
-    }
-    const safeRunId = resolveSafeRunId(opts.runId, opts.recording);
-    const nextOpts = { ...opts, runId: safeRunId };
-    pendingScheduled.set(safeRunId, nextOpts);
+    const id = safeId(opts.runId, opts.recording);
+    const next = { ...opts, runId: id };
+    scheduled.set(id, next);
     return new Promise((resolve) => {
-      scheduleDeferred(() => {
-        if (disposed) {
-          pendingScheduled.delete(safeRunId);
-          resolve({ ok: false, skipped: true, reason: 'disposed' });
-          return;
-        }
-        uploadNow(nextOpts).then(resolve, () => resolve({ ok: false, error: 'unexpected' }));
-      }, win);
+      const run = () =>
+        disposed
+          ? (scheduled.delete(id), resolve({ ok: false, skipped: true, reason: 'disposed' }))
+          : uploadNow(next).then(resolve, () => resolve({ ok: false, error: 'unexpected' }));
+      if (typeof win?.requestIdleCallback === 'function') win.requestIdleCallback(run, { timeout: 120 });
+      else setTimeout(run, 0);
     });
   }
 
-  function isRunDeferred(runId, activeRunId) {
-    return Boolean(
-      (activeRunId && runId === activeRunId) || inFlightRunIds.has(runId) || pendingScheduled.has(runId)
-    );
-  }
-
-  async function drainQueueItems(queue, activeRunId = '') {
+  async function drainQueue(queue, activeRunId) {
     const nextQueue = [];
-    let flushed = 0;
-    let deferred = 0;
-    let lastOffline = true;
+    let flushed = 0,
+      deferred = 0,
+      lastOffline = true;
     for (let i = 0; i < queue.length; i++) {
-      const item = queue[i];
-      if (isRunDeferred(item.runId, activeRunId)) {
-        nextQueue.push(item);
+      const it = queue[i];
+      if ((activeRunId && it.runId === activeRunId) || inFlight.has(it.runId) || scheduled.has(it.runId)) {
+        nextQueue.push(it);
         deferred++;
         continue;
       }
-      const bytes = base64ToBytes(item.bytesB64, IBR2_MAX_CLOUD_UPLOAD_BYTES);
+      const bytes = base64ToBytes(it.bytesB64, IBR2_MAX_CLOUD_UPLOAD_BYTES);
       if (!bytes) continue;
-      const res = await postEntry(item, bytes);
+      const res = await postEntry(it, bytes);
       if (res.ok) {
         flushed++;
         continue;
       }
-      if (res.retryable && (item.attempts || 0) < MAX_ATTEMPTS) {
+      if (res.retryable && (it.attempts || 0) < MAX_ATTEMPTS) {
         lastOffline = res.status === 0;
-        nextQueue.push({ ...item, attempts: (item.attempts || 0) + 1 }, ...queue.slice(i + 1));
+        nextQueue.push({ ...it, attempts: (it.attempts || 0) + 1 }, ...queue.slice(i + 1));
         break;
       }
     }
@@ -469,61 +326,51 @@ export function createReplayCloudClient({
   }
 
   async function flushOutbox({ force = false } = {}) {
-    if (flushing || disposed) return { ok: true, flushed: 0, remaining: readOutbox(storage).length };
-    if (!force && !isAutoUploadEnabled())
-      return { ok: false, skipped: true, remaining: readOutbox(storage).length };
-    if (nav && nav.onLine === false) return { ok: false, offline: true, remaining: readOutbox(storage).length };
-
     const queue = readOutbox(storage);
-    if (queue.length === 0) return { ok: true, flushed: 0, remaining: 0 };
-
-    const activeRunId = typeof getActiveRunId === 'function' ? String(getActiveRunId() || '') : '';
+    if (flushing || disposed) return { ok: true, flushed: 0, remaining: queue.length };
+    if (!force && !isAuto()) return { ok: false, skipped: true, remaining: queue.length };
+    if (nav?.onLine === false) return { ok: false, offline: true, remaining: queue.length };
+    if (!queue.length) return { ok: true, flushed: 0, remaining: 0 };
     flushing = true;
     try {
-      const { flushed, deferred, nextQueue, lastOffline } = await drainQueueItems(queue, activeRunId);
+      const activeRunId = typeof getActiveRunId === 'function' ? String(getActiveRunId() || '') : '';
+      const { flushed, deferred, nextQueue, lastOffline } = await drainQueue(queue, activeRunId);
       writeOutbox(storage, nextQueue);
-      if (nextQueue.length === 0) {
-        emitSync('synced');
-      } else if (deferred < nextQueue.length) {
-        emitSync('queued', { offline: lastOffline });
-      }
+      if (!nextQueue.length) emitSync('synced');
+      else if (deferred < nextQueue.length) emitSync('queued', { offline: lastOffline });
       return { ok: true, flushed, deferred, remaining: nextQueue.length };
     } finally {
       flushing = false;
     }
   }
 
-  function listPendingOutbox() {
-    return readOutbox(storage).map((item) => ({
-      id: item.runId,
-      run_id: item.runId,
-      pending: true,
-      ...(item.summary || {}),
-    }));
-  }
-
-  function readPendingOutboxBytes(runId) {
-    const hit = readOutbox(storage).find((it) => it.runId === runId);
-    return hit ? base64ToBytes(hit.bytesB64, IBR2_MAX_CLOUD_UPLOAD_BYTES) : null;
-  }
+  const listPendingOutbox = () =>
+    readOutbox(storage).map((it) => ({ id: it.runId, run_id: it.runId, pending: true, ...(it.summary || {}) }));
 
   async function listMyReplays({ limit = 20, offset = 0 } = {}) {
     const pending = listPendingOutbox();
-    if (!isApiAllowed()) return { ok: false, offline: true, replays: [], pending, total: 0, error: 'unavailable' };
-    if (nav && nav.onLine === false) {
-      return { ok: false, offline: true, replays: [], pending, total: 0, error: 'offline' };
-    }
-    const cap = Math.max(1, Math.min(20, limit | 0));
-    const off = Math.max(0, offset | 0);
-    const url = `${endpoint}?action=list&limit=${cap}&offset=${off}`;
+    const fail = (error, extra = {}) => ({
+      ok: false,
+      offline: true,
+      replays: [],
+      pending,
+      total: 0,
+      error,
+      ...extra,
+    });
+    if (!isApi()) return fail('unavailable');
+    if (nav?.onLine === false) return fail('offline');
     try {
-      const res = await fetchFn(url, {
-        method: 'GET',
-        headers: { 'X-IB-Player-Token': resolveToken() },
-        credentials: 'same-origin',
-      });
+      const res = await fetchFn(
+        `${endpoint}?action=list&limit=${Math.max(1, Math.min(20, limit | 0))}&offset=${Math.max(0, offset | 0)}`,
+        {
+          method: 'GET',
+          headers: { 'X-IB-Player-Token': resolveToken() },
+          credentials: 'same-origin',
+        }
+      );
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.ok && Array.isArray(json.replays)) {
+      if (res.ok && json?.ok && Array.isArray(json.replays))
         return {
           ok: true,
           offline: false,
@@ -531,48 +378,41 @@ export function createReplayCloudClient({
           pending,
           total: Number(json.total) || json.replays.length,
         };
-      }
-      return {
-        ok: false,
+      return fail(json?.error || `http_${res.status}`, {
         offline: res.status === 404 || res.status >= 500,
         status: res.status,
-        replays: [],
-        pending,
-        total: 0,
-        error: json?.error || `http_${res.status}`,
-      };
+      });
     } catch {
-      return { ok: false, offline: true, replays: [], pending, total: 0, error: 'network_error' };
+      return fail('network_error');
     }
   }
 
   async function downloadReplay(id, { scope = 'player' } = {}) {
     const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
     if (!REPLAY_ID_RE.test(cleanId)) return { ok: false, status: 400, error: 'invalid_id' };
-    if (!isApiAllowed()) return { ok: false, status: 0, error: 'unavailable' };
-
-    const isAdmin = scope === 'admin';
-    const url = `${endpoint}?action=download&id=${encodeURIComponent(cleanId)}`;
-    const fetchOpts = isAdmin
-      ? { method: 'GET', credentials: 'same-origin' }
-      : { method: 'GET', headers: { 'X-IB-Player-Token': resolveToken() }, credentials: 'same-origin' };
+    if (!isApi()) return { ok: false, status: 0, error: 'unavailable' };
     try {
-      const res = await fetchFn(url, fetchOpts);
-      if (!res.ok) {
-        const json = await res.json().catch(() => null);
-        return { ok: false, status: res.status, error: json?.error || `http_${res.status}` };
-      }
+      const res = await fetchFn(`${endpoint}?action=download&id=${encodeURIComponent(cleanId)}`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        ...(scope === 'admin' ? {} : { headers: { 'X-IB-Player-Token': resolveToken() } }),
+      });
+      if (!res.ok)
+        return {
+          ok: false,
+          status: res.status,
+          error: (await res.json().catch(() => null))?.error || `http_${res.status}`,
+        };
       const buf = await res.arrayBuffer();
-      if (buf.byteLength === 0 || buf.byteLength > IBR2_MAX_IMPORT_BYTES) {
+      if (!buf.byteLength || buf.byteLength > IBR2_MAX_IMPORT_BYTES)
         return { ok: false, status: 413, error: 'payload_size_out_of_bounds' };
-      }
-      const simVerHeader = Number.parseInt(res.headers?.get?.('X-IB-Replay-Sim-Version') || '', 10);
+      const sv = Number.parseInt(res.headers?.get?.('X-IB-Replay-Sim-Version') || '', 10);
       return {
         ok: true,
         status: res.status,
         id: cleanId,
         bytes: new Uint8Array(buf),
-        simVersion: Number.isInteger(simVerHeader) && simVerHeader > 0 ? simVerHeader : null,
+        simVersion: Number.isInteger(sv) && sv > 0 ? sv : null,
         sha256: res.headers?.get?.('X-IB-Replay-Sha256') || '',
       };
     } catch {
@@ -581,29 +421,23 @@ export function createReplayCloudClient({
   }
 
   async function deleteReplay(id, { pendingRunId = null } = {}) {
+    const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
     if (pendingRunId) {
       removeEntry(pendingRunId);
-      emitSync(readOutbox(storage).length === 0 ? 'idle' : 'queued');
-      if (!id || !REPLAY_ID_RE.test(String(id).trim().toLowerCase())) {
-        return { ok: true, localOnly: true, runId: pendingRunId };
-      }
+      emitSync(readOutbox(storage).length ? 'queued' : 'idle');
+      if (!REPLAY_ID_RE.test(cleanId)) return { ok: true, localOnly: true, runId: pendingRunId };
     }
-    const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
     if (!REPLAY_ID_RE.test(cleanId)) return { ok: false, status: 400, error: 'invalid_id' };
-    if (!isApiAllowed()) return { ok: false, status: 0, error: 'unavailable' };
+    if (!isApi()) return { ok: false, status: 0, error: 'unavailable' };
     try {
-      const body = new URLSearchParams({ action: 'player_delete', id: cleanId });
       const res = await fetchFn(endpoint, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'X-IB-Player-Token': resolveToken(),
-        },
-        body: body.toString(),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-IB-Player-Token': resolveToken() },
+        body: new URLSearchParams({ action: 'player_delete', id: cleanId }).toString(),
         credentials: 'same-origin',
       });
       const json = await res.json().catch(() => null);
-      if (res.ok && json?.ok) {
+      if (res.ok && json?.ok)
         return {
           ok: true,
           status: res.status,
@@ -611,58 +445,52 @@ export function createReplayCloudClient({
           softDeleted: Boolean(json.soft_deleted),
           playerDeletedAt: json.player_deleted_at || null,
         };
-      }
       return { ok: false, status: res.status, error: json?.error || `http_${res.status}` };
     } catch {
       return { ok: false, status: 0, error: 'network_error' };
     }
   }
 
-  const onOnline = () => {
-    flushOutbox().catch(() => {});
-  };
+  const onOnline = () => flushOutbox().catch(() => {});
   win?.addEventListener?.('online', onOnline);
-
-  function noteBootReady() {
-    if (disposed || !isAutoUploadEnabled()) return;
-    if (readOutbox(storage).length === 0) return;
-    if (bootTimer !== null) clearTimeout(bootTimer);
-    bootTimer = setTimeout(() => {
-      bootTimer = null;
-      flushOutbox().catch(() => {});
-    }, bootDelayMs);
-  }
-
-  function dispose() {
-    disposed = true;
-    pendingScheduled.clear();
-    if (bootTimer !== null) {
-      clearTimeout(bootTimer);
-      bootTimer = null;
-    }
-    win?.removeEventListener?.('online', onOnline);
-  }
 
   return {
     getPlayerToken: resolveToken,
-    isAutoUploadEnabled,
-    getSyncState: () => ({ ...lastSyncState, pending: readOutbox(storage).length }),
+    isAutoUploadEnabled: isAuto,
+    getSyncState: () => ({ ...lastSync, pending: readOutbox(storage).length }),
     enqueueSync,
-    flushPendingSync,
+    flushPendingSync: () => {
+      let n = 0;
+      for (const [id, o] of scheduled) if (enqueueSync({ ...o, runId: id }).ok) n++;
+      return n;
+    },
     uploadNow,
     scheduleRunUpload,
     flushOutbox,
     listPendingOutbox,
-    readPendingOutboxBytes,
-    removePendingOutbox: (runId) => {
-      if (!runId) return;
-      removeEntry(runId);
-      emitSync(readOutbox(storage).length === 0 ? 'idle' : 'queued');
+    readPendingOutboxBytes: (id) => {
+      const h = readOutbox(storage).find((it) => it.runId === id);
+      return h ? base64ToBytes(h.bytesB64, IBR2_MAX_CLOUD_UPLOAD_BYTES) : null;
+    },
+    removePendingOutbox: (id) => {
+      if (!id) return;
+      removeEntry(id);
+      emitSync(readOutbox(storage).length ? 'queued' : 'idle');
     },
     listMyReplays,
     downloadReplay,
     deleteReplay,
-    noteBootReady,
-    dispose,
+    noteBootReady: () => {
+      if (disposed || !isAuto() || !readOutbox(storage).length) return;
+      if (bootTimer !== null) clearTimeout(bootTimer);
+      bootTimer = setTimeout(() => ((bootTimer = null), flushOutbox().catch(() => {})), bootDelayMs);
+    },
+    dispose: () => {
+      disposed = true;
+      scheduled.clear();
+      if (bootTimer !== null) clearTimeout(bootTimer);
+      bootTimer = null;
+      win?.removeEventListener?.('online', onOnline);
+    },
   };
 }

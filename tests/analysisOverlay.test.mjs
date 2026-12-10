@@ -19,7 +19,7 @@ import {
   classifyFrameTag,
   createAnalysisBuffer,
 } from '../src/core/analysisTrace.js';
-import { createAnalysisOverlay } from '../src/ui/analysisOverlay.js';
+import { createAnalysisOverlay, mountAnalysisGraphSvg } from '../src/ui/analysisOverlay.js';
 
 function makeMockCanvasCtx() {
   const calls = [];
@@ -386,4 +386,36 @@ test('Generated binary IBT1 sidecar traces exist for all 4 replays and contain S
   const badCrc = encodeDecisionTraceBinary({ entries: [] });
   badCrc[badCrc.length - 1] ^= 0xff;
   assert.throws(() => decodeDecisionTraceBinary(badCrc), /CRC32 mismatch/);
+});
+
+test('mountAnalysisGraphSvg populates empty #analysis-graph-svg with all 18 pipeline nodes', () => {
+  const mkNode = (tag) => ({
+    tag,
+    attrs: {},
+    children: [],
+    textContent: '',
+    get childElementCount() {
+      return this.children.length;
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    },
+    appendChild(c) {
+      this.children.push(c);
+      return c;
+    },
+  });
+  const svg = mkNode('svg');
+  const doc = {
+    getElementById: (id) => (id === 'analysis-graph-svg' ? svg : null),
+    createElementNS: (_ns, tag) => mkNode(tag),
+  };
+  mountAnalysisGraphSvg(doc);
+  assert.equal(svg.children.filter((c) => c.tag === 'g').length, 18);
+  assert.ok(svg.children.some((c) => c.attrs.id === 'an-node-human'));
+  assert.ok(svg.children.some((c) => c.attrs.id === 'an-mod-motor'));
+  // Idempotent on second call
+  const count = svg.children.length;
+  mountAnalysisGraphSvg(doc);
+  assert.equal(svg.children.length, count);
 });

@@ -21,7 +21,7 @@ import { createUiShell } from '../src/ui/uiShell.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { createSettingsStore } from '../src/core/settingsStore.js';
 import { applyGraphicSettings } from '../src/graphics/GraphicEngine.js';
-import { initSettingsAndProfiler } from '../src/ui/settingsPanel.js';
+import { initSettingsAndProfiler, mountSettingsDom } from '../src/ui/settingsPanel.js';
 
 function attachAttrs(el) {
   el._attrs = new Map();
@@ -1029,4 +1029,82 @@ test('Universal Escape unwinds replay popover, pause sub-states, all debug inspe
   forceGameState(fbState, GAME_STATE.TITLE);
   window.dispatchEvent({ type: 'keydown', code: 'Escape' });
   assert.deepEqual(fbCalls, ['analysis', 'st4d', 'exitReplay', 'title', 'settings:true']);
+});
+
+test('mountSettingsDom populates all 6 settings tab slots with exact IDs and zero wrapper divs', () => {
+  const mkNode = (tag) => {
+    const n = {
+      tag,
+      className: '',
+      textContent: '',
+      attrs: {},
+      dataset: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) {
+        this.attrs[k] = v;
+        if (k === 'id') this.id = v;
+      },
+      appendChild(c) {
+        c.parentNode = this;
+        this.children.push(c);
+        return c;
+      },
+      append(...list) {
+        for (const c of list) this.appendChild(c);
+      },
+      insertBefore(c, ref) {
+        c.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, c);
+        else this.children.push(c);
+      },
+      removeChild(c) {
+        const idx = this.children.indexOf(c);
+        if (idx >= 0) this.children.splice(idx, 1);
+        c.parentNode = null;
+      },
+    };
+    return n;
+  };
+  const slots = ['graphics', 'controls', 'audio', 'ship', 'system-top', 'system-debug', 'unknown'].map((name) => {
+    const parent = mkNode('div');
+    const slot = mkNode('div');
+    slot.dataset.settingsMount = name;
+    parent.appendChild(slot);
+    return { name, parent, slot };
+  });
+  const doc = {
+    createElement: mkNode,
+    querySelectorAll: (sel) => (sel === '[data-settings-mount]' ? slots.map((s) => s.slot) : []),
+  };
+  assert.equal(mountSettingsDom(null), 0);
+  assert.equal(mountSettingsDom(doc), 6);
+  const ids = new Set();
+  const walk = (n) => {
+    if (n.id) ids.add(n.id);
+    assert.ok(!String(n.textContent || '').includes('cls='), `leaked schema attr in text: ${n.textContent}`);
+    for (const c of n.children || []) walk(c);
+  };
+  for (const s of slots.slice(0, 6)) {
+    assert.ok(!s.parent.children.includes(s.slot), `slot ${s.name} removed`);
+    walk(s.parent);
+  }
+  for (const req of [
+    'set-res-scale',
+    'tog-fxaa',
+    'tog-gi-enabled',
+    'set-fps-cap',
+    'input-mode-pill',
+    'ctrl-steer-kbd',
+    'bgm-pill',
+    'sfx-pill',
+    'set-aud-voices',
+    'set-ship-primary',
+    'set-hud-opacity',
+    'btn-dbg-gi',
+    'set-aa-debug',
+  ]) {
+    assert.ok(ids.has(req), `expected mounted control #${req}`);
+  }
 });

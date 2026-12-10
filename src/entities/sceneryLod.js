@@ -7,99 +7,71 @@ export const DEBUG_THIRD_CAM_MAX_Z = 46;
 const _slotMat4 = new THREE.Matrix4();
 const _worldMat4 = new THREE.Matrix4();
 
-function flushInstancedMesh(inst) {
-  inst.visible = inst.count > 0;
-  if (inst.count <= 0) return 0;
-  inst.instanceMatrix.clearUpdateRanges?.();
-  inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
-  inst.instanceMatrix.needsUpdate = true;
-  return 1;
+function flushBatch(batch, stats) {
+  for (const { inst } of batch.parts) {
+    inst.visible = inst.count > 0;
+    if (inst.count <= 0) continue;
+    inst.instanceMatrix.clearUpdateRanges?.();
+    inst.instanceMatrix.addUpdateRange?.(0, inst.count * 16);
+    inst.instanceMatrix.needsUpdate = true;
+    stats.drawCalls++;
+  }
 }
 
-function isInstancedSlotActive(slot, phase, scrolling = false, thirdCam = false) {
+function pushSlotMatrices(batch, slot) {
+  slot.mesh.updateMatrix();
+  _slotMat4.copy(slot.mesh.matrix);
+  for (const part of batch.parts) {
+    _worldMat4.multiplyMatrices(_slotMat4, part.localMat);
+    part.inst.setMatrixAt(part.inst.count++, _worldMat4);
+  }
+}
+
+function classifyHeroSlot(slot, phase, scrolling, thirdCam) {
+  if (slot.approachCleared) return 'hidden';
+  if (slot.mesh.visible) return 'active';
+  const z = slot.currPos.z;
+  const inLead =
+    (phase === 1 || scrolling) &&
+    z > EXTENDED_SCENERY_MIN_Z &&
+    (z <= -250 || (thirdCam && z < DEBUG_THIRD_CAM_MAX_Z));
+  return inLead ? 'lead' : 'hidden';
+}
+
+function isInstancedActive(slot, phase, scrolling, thirdCam) {
   if (slot.approachCleared) return false;
   if (phase === 1 || scrolling) {
     const z = slot.currPos.z;
-    const maxZ = thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z;
-    return z > EXTENDED_SCENERY_MIN_Z && z < maxZ;
+    return z > EXTENDED_SCENERY_MIN_Z && z < (thirdCam ? DEBUG_THIRD_CAM_MAX_Z : EXTENDED_SCENERY_MAX_Z);
   }
   return Boolean(slot.mesh.visible);
 }
 
-function syncInstancedBatch(batch, phase, scrolling, thirdCam, stats) {
-  for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
-
-  for (let i = 0; i < batch.slots.length; i++) {
-    const slot = batch.slots[i];
-    if (!isInstancedSlotActive(slot, phase, scrolling, thirdCam)) {
-      stats.hidden++;
-      continue;
-    }
-    slot.mesh.updateMatrix();
-    _slotMat4.copy(slot.mesh.matrix);
-    stats.active++;
-    for (let p = 0; p < batch.parts.length; p++) {
-      const part = batch.parts[p];
-      _worldMat4.multiplyMatrices(_slotMat4, part.localMat);
-      part.inst.setMatrixAt(part.inst.count++, _worldMat4);
-    }
-  }
-
-  for (let p = 0; p < batch.parts.length; p++) {
-    stats.drawCalls += flushInstancedMesh(batch.parts[p].inst);
-  }
-}
-
-function syncHeroHorizonBatch(batch, phase, scrolling, thirdCam, stats) {
-  for (let p = 0; p < batch.parts.length; p++) batch.parts[p].inst.count = 0;
-
-  for (let i = 0; i < batch.slots.length; i++) {
-    const slot = batch.slots[i];
-    if (slot.approachCleared) {
-      stats.hidden++;
-      continue;
-    }
-    if (slot.mesh.visible) {
+function syncBatch(batch, phase, scrolling, thirdCam, stats) {
+  for (const part of batch.parts) part.inst.count = 0;
+  const isHero = batch.mode === 'heroHorizon';
+  for (const slot of batch.slots) {
+    if (isHero) {
+      const st = classifyHeroSlot(slot, phase, scrolling, thirdCam);
+      if (st === 'lead') {
+        stats.horizonLead++;
+        pushSlotMatrices(batch, slot);
+      } else stats[st]++;
+    } else if (isInstancedActive(slot, phase, scrolling, thirdCam)) {
       stats.active++;
-      continue;
-    }
-    const z = slot.currPos.z;
-    const inHorizonLead =
-      (phase === 1 || scrolling) &&
-      z > EXTENDED_SCENERY_MIN_Z &&
-      (z <= -250 || (thirdCam && z < DEBUG_THIRD_CAM_MAX_Z));
-    if (!inHorizonLead) {
-      stats.hidden++;
-      continue;
-    }
-    slot.mesh.updateMatrix();
-    _slotMat4.copy(slot.mesh.matrix);
-    stats.horizonLead++;
-    for (let p = 0; p < batch.parts.length; p++) {
-      const part = batch.parts[p];
-      _worldMat4.multiplyMatrices(_slotMat4, part.localMat);
-      part.inst.setMatrixAt(part.inst.count++, _worldMat4);
-    }
+      pushSlotMatrices(batch, slot);
+    } else stats.hidden++;
   }
-
-  for (let p = 0; p < batch.parts.length; p++) {
-    stats.drawCalls += flushInstancedMesh(batch.parts[p].inst);
-  }
+  flushBatch(batch, stats);
 }
 
-/**
- * Instanced full-quality textured scenery batcher for a single biome:
- * - Renders 100% textured LOD0 meshes via InstancedMesh across the extended Phase 1 horizon
- *   (-314m..+30m, emerging from behind fog.far = 300m with zero popping)
- * - Uses textured horizon-lead clones for hero groups only while z <= -250m (!mesh.visible)
- * - Respects strict Phase 2 boss-arena culling and inactive-biome isolation
- */
+/** Instanced full-quality textured scenery batcher for a single biome. */
 export function createSceneryLodSystem(worldPropsGroup) {
   const batches = [];
   const instancedMeshes = [];
   const stats = { active: 0, horizonLead: 0, hidden: 0, drawCalls: 0 };
 
-  function buildParts(templateGroup, capacity) {
+  function register(mode, templateGroup, capacity) {
     const parts = [];
     templateGroup.updateMatrixWorld(true);
     templateGroup.traverse((child) => {
@@ -112,59 +84,23 @@ export function createSceneryLodSystem(worldPropsGroup) {
       instancedMeshes.push(inst);
       parts.push({ inst, localMat: child.matrixWorld.clone() });
     });
-    return parts;
-  }
-
-  function registerInstancedGroup(templateGroup, capacity) {
-    const batch = {
-      mode: 'instanced',
-      templateGroup,
-      capacity,
-      parts: buildParts(templateGroup, capacity),
-      slots: [],
-    };
+    const batch = { mode, templateGroup, capacity, parts, slots: [] };
     batches.push(batch);
     return batch;
-  }
-
-  function registerHeroHorizonGroup(templateGroup, capacity) {
-    const batch = {
-      mode: 'heroHorizon',
-      templateGroup,
-      capacity,
-      parts: buildParts(templateGroup, capacity),
-      slots: [],
-    };
-    batches.push(batch);
-    return batch;
-  }
-
-  function sync(ctx = null) {
-    const phase = ctx?.phase || 0;
-    const scrolling = Boolean(ctx?.scrolling);
-    const thirdCam = Boolean(ctx?.thirdCam);
-    stats.active = 0;
-    stats.horizonLead = 0;
-    stats.hidden = 0;
-    stats.drawCalls = 0;
-
-    for (let i = 0; i < batches.length; i++) {
-      const b = batches[i];
-      if (b.mode === 'heroHorizon') syncHeroHorizonBatch(b, phase, scrolling, thirdCam, stats);
-      else syncInstancedBatch(b, phase, scrolling, thirdCam, stats);
-    }
-  }
-
-  function getLodStats() {
-    return { ...stats };
   }
 
   return {
-    registerInstancedGroup,
-    registerHeroHorizonGroup,
+    registerInstancedGroup: (tpl, cap) => register('instanced', tpl, cap),
+    registerHeroHorizonGroup: (tpl, cap) => register('heroHorizon', tpl, cap),
     instancedMeshes,
     batches,
-    sync,
-    getLodStats,
+    sync(ctx = null) {
+      const phase = ctx?.phase || 0;
+      const scrolling = Boolean(ctx?.scrolling);
+      const thirdCam = Boolean(ctx?.thirdCam);
+      stats.active = stats.horizonLead = stats.hidden = stats.drawCalls = 0;
+      for (const b of batches) syncBatch(b, phase, scrolling, thirdCam, stats);
+    },
+    getLodStats: () => ({ ...stats }),
   };
 }

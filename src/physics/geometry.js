@@ -1,67 +1,11 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { BOSS_BEAM_SPEC, GRING_SPEC } from '../core/worldSpecs.js';
-import {
-  CORRIDOR_BOUND_X,
-  CORRIDOR_MAX_REACH_Y,
-  CORRIDOR_MIN_REACH_Y,
-  CORRIDOR_REACH_X,
-  ENEMY_HITBOXES,
-  HIT_ZONE_ROLE,
-  HIT_ZONE_SPEC,
-  OBSTACLE_CLASS,
-  OBSTACLE_CLASS_SPEC,
-  SCENERY_BROADPHASE,
-  SCENERY_HITBOX_PROFILES,
-  SHIP_HITBOX_PARTS,
-  computeEnemyWingFlap,
-  emitSceneryHitboxes,
-  forEachBossHitbox,
-  forEachEnemyHitbox,
-  getEnemyBroadphaseRadius,
-  getEnemyHitboxProfile,
-  getObstacleClassSpec,
-  hasReachableObstacleHitbox,
-  isObstacleBoxReachable,
-} from './entityHitboxes.js';
+import { SHIP_HITBOX_PARTS, emitSceneryHitboxes } from './entityHitboxes.js';
+export * from './entityHitboxes.js';
+export { hasReachableObstacleHitbox as isObstacleReachable } from './entityHitboxes.js';
 
-export {
-  CORRIDOR_BOUND_X,
-  CORRIDOR_MAX_REACH_Y,
-  CORRIDOR_MIN_REACH_Y,
-  CORRIDOR_REACH_X,
-  ENEMY_HITBOXES,
-  HIT_ZONE_ROLE,
-  HIT_ZONE_SPEC,
-  OBSTACLE_CLASS,
-  OBSTACLE_CLASS_SPEC,
-  SCENERY_BROADPHASE,
-  SCENERY_HITBOX_PROFILES,
-  SHIP_HITBOX_PARTS,
-  computeEnemyWingFlap,
-  forEachBossHitbox,
-  forEachEnemyHitbox,
-  getEnemyBroadphaseRadius,
-  getEnemyHitboxProfile,
-  getObstacleClassSpec,
-  isObstacleBoxReachable,
-};
-
-/**
- * Arwing MK-IV solid airframe bounding box in world coordinates (matching
- * `createArwingRig()` scaled by `0.68`, excluding thruster exhaust plumes,
- * wingtip contrails, and targeting reticles).
- */
-export const SHIP_HITBOX = Object.freeze({
-  cx: 0,
-  cy: 0.51,
-  cz: -0.74,
-  hx: 2.75,
-  hy: 0.9,
-  hz: 3.37,
-});
-
-/** Normalized live combat & trigger hitbox constants used across PhysicsEngine (SSOT). */
+export const SHIP_HITBOX = Object.freeze({ cx: 0, cy: 0.51, cz: -0.74, hx: 2.75, hy: 0.9, hz: 3.37 });
 export const COMBAT_HITBOX = Object.freeze({
   enemyBoltRadius: 0.45,
   playerBoltEnemyMargin: 1.15,
@@ -75,42 +19,46 @@ export const COMBAT_HITBOX = Object.freeze({
 const SAT_EPS = 1e-6;
 const CROSS_LEN_SQ_MIN = 1e-8;
 const EDGE_BIAS = 1e-4;
-
-const _qCombined = new THREE.Quaternion();
-const _qPartWorld = new THREE.Quaternion();
-const _vLocalCenter = new THREE.Vector3();
-const _eulerPart = new THREE.Euler(0, 0, 0, 'YXZ');
+const _qComb = new THREE.Quaternion();
+const _qPart = new THREE.Quaternion();
+const _vLoc = new THREE.Vector3();
+const _ePart = new THREE.Euler(0, 0, 0, 'YXZ');
 const _tmpExt = [0, 0, 0];
+const _satD = { x: 0, y: 0, z: 0 };
 
-/** Allocates a reusable Oriented Bounding Box (OOBBox) struct. */
-export function createOOBBox(hx = SHIP_HITBOX.hx, hy = SHIP_HITBOX.hy, hz = SHIP_HITBOX.hz) {
-  return {
-    center: new THREE.Vector3(),
-    quat: new THREE.Quaternion(),
-    axes: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)],
-    half: [hx, hy, hz],
-  };
+const v3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const setAxes = (axes, q) => {
+  axes[0].set(1, 0, 0).applyQuaternion(q);
+  axes[1].set(0, 1, 0).applyQuaternion(q);
+  axes[2].set(0, 0, 1).applyQuaternion(q);
+};
+export const createOOBBox = (hx = SHIP_HITBOX.hx, hy = SHIP_HITBOX.hy, hz = SHIP_HITBOX.hz) => ({
+  center: v3(),
+  quat: new THREE.Quaternion(),
+  axes: [v3(1, 0, 0), v3(0, 1, 0), v3(0, 0, 1)],
+  half: [hx, hy, hz],
+});
+export const createShipObb = () => createOOBBox(SHIP_HITBOX.hx, SHIP_HITBOX.hy, SHIP_HITBOX.hz);
+export const createAABox = (cx = 0, cy = 0, cz = 0, hx = 0.5, hy = 0.5, hz = 0.5) => ({ cx, cy, cz, hx, hy, hz });
+export function computeOobAabbExtents({ axes: [u0, u1, u2], half: [hx, hy, hz] }, out) {
+  out[0] = Math.abs(u0.x) * hx + Math.abs(u1.x) * hy + Math.abs(u2.x) * hz;
+  out[1] = Math.abs(u0.y) * hx + Math.abs(u1.y) * hy + Math.abs(u2.y) * hz;
+  out[2] = Math.abs(u0.z) * hx + Math.abs(u1.z) * hy + Math.abs(u2.z) * hz;
+  return out;
 }
-
-/** Allocates a reusable OOBBox sized for the player Arwing airframe. */
-export function createShipObb() {
-  return createOOBBox(SHIP_HITBOX.hx, SHIP_HITBOX.hy, SHIP_HITBOX.hz);
-}
-
-/** Recomputes the local broadphase AABB of a compound ship airframe from its currently active sub-OBBs. */
-export function recomputeShipBroadBounds(compound) {
-  let minX = Infinity;
-  let minY = Infinity;
-  let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let maxZ = -Infinity;
-  let anyActive = false;
-
-  for (let i = 0; i < compound.parts.length; i++) {
-    const p = compound.parts[i];
+export function recomputeShipBroadBounds(c) {
+  let [minX, minY, minZ, maxX, maxY, maxZ, any] = [
+    Infinity,
+    Infinity,
+    Infinity,
+    -Infinity,
+    -Infinity,
+    -Infinity,
+    false,
+  ];
+  for (const p of c.parts) {
     if (!p.active) continue;
-    anyActive = true;
+    any = true;
     const s = p.spec;
     computeOobAabbExtents(p.localObb, _tmpExt);
     minX = Math.min(minX, s.cx - _tmpExt[0]);
@@ -120,447 +68,261 @@ export function recomputeShipBroadBounds(compound) {
     minZ = Math.min(minZ, s.cz - _tmpExt[2]);
     maxZ = Math.max(maxZ, s.cz + _tmpExt[2]);
   }
-
-  const b = compound.broadLocal;
-  b.cx = anyActive ? (minX + maxX) * 0.5 : SHIP_HITBOX.cx;
-  b.cy = anyActive ? (minY + maxY) * 0.5 : SHIP_HITBOX.cy;
-  b.cz = anyActive ? (minZ + maxZ) * 0.5 : SHIP_HITBOX.cz;
-  b.hx = anyActive ? (maxX - minX) * 0.5 : 0.01;
-  b.hy = anyActive ? (maxY - minY) * 0.5 : 0.01;
-  b.hz = anyActive ? (maxZ - minZ) * 0.5 : 0.01;
-  compound.broad.half[0] = b.hx;
-  compound.broad.half[1] = b.hy;
-  compound.broad.half[2] = b.hz;
-  return compound;
+  const b = c.broadLocal;
+  b.cx = any ? (minX + maxX) * 0.5 : SHIP_HITBOX.cx;
+  b.cy = any ? (minY + maxY) * 0.5 : SHIP_HITBOX.cy;
+  b.cz = any ? (minZ + maxZ) * 0.5 : SHIP_HITBOX.cz;
+  c.broad.half[0] = b.hx = any ? (maxX - minX) * 0.5 : 0.01;
+  c.broad.half[1] = b.hy = any ? (maxY - minY) * 0.5 : 0.01;
+  c.broad.half[2] = b.hz = any ? (maxZ - minZ) * 0.5 : 0.01;
+  return c;
 }
-
 function compileShipPart(spec) {
-  _eulerPart.set(spec.rx, spec.ry, spec.rz, 'YXZ');
-  const localQuat = new THREE.Quaternion().setFromEuler(_eulerPart);
-  const localObb = createOOBBox(spec.hx, spec.hy, spec.hz);
-  updateOOBBoxFromQuat(localObb, new THREE.Vector3(spec.cx, spec.cy, spec.cz), localQuat);
+  const localQuat = new THREE.Quaternion().setFromEuler(_ePart.set(spec.rx, spec.ry, spec.rz, 'YXZ'));
+  const localObb = updateOOBBoxFromQuat(
+    createOOBBox(spec.hx, spec.hy, spec.hz),
+    v3(spec.cx, spec.cy, spec.cz),
+    localQuat
+  );
+  const { id, group, critical, damageScale, hx, hy, hz } = spec;
   return {
-    id: spec.id,
-    group: spec.group,
-    critical: spec.critical,
-    damageScale: spec.damageScale,
+    id,
+    group,
+    critical,
+    damageScale,
     active: true,
     spec,
     localQuat,
     localObb,
-    obb: createOOBBox(spec.hx, spec.hy, spec.hz),
+    obb: createOOBBox(hx, hy, hz),
   };
 }
-
-/** Allocates a reusable multi-OBB compound Arwing airframe with dynamic broadphase envelope (0 runtime alloc). */
 export function createShipCompoundObb(specs = SHIP_HITBOX_PARTS) {
   const src = Array.isArray(specs) && specs.length > 0 ? specs : SHIP_HITBOX_PARTS;
-  const parts = src.map(compileShipPart);
-  const compound = {
+  return recomputeShipBroadBounds({
     broad: createShipObb(),
-    broadLocal: {
-      cx: SHIP_HITBOX.cx,
-      cy: SHIP_HITBOX.cy,
-      cz: SHIP_HITBOX.cz,
-      hx: SHIP_HITBOX.hx,
-      hy: SHIP_HITBOX.hy,
-      hz: SHIP_HITBOX.hz,
-    },
-    parts,
-  };
-  return recomputeShipBroadBounds(compound);
+    broadLocal: { ...SHIP_HITBOX },
+    parts: src.map(compileShipPart),
+  });
 }
-
-/** Dynamically replaces a compound Arwing airframe's OBB parts (e.g. after geometry change) and updates broadphase. */
-export function setShipCompoundSpecs(compound, specs) {
-  if (!compound || !Array.isArray(specs) || specs.length === 0) return compound;
-  compound.parts.length = 0;
-  for (let i = 0; i < specs.length; i++) compound.parts.push(compileShipPart(specs[i]));
-  return recomputeShipBroadBounds(compound);
+export function setShipCompoundSpecs(c, specs) {
+  if (!c || !Array.isArray(specs) || !specs.length) return c;
+  c.parts.length = 0;
+  for (const s of specs) c.parts.push(compileShipPart(s));
+  return recomputeShipBroadBounds(c);
 }
-
-/** Enables or disables one or more compound Arwing parts by `id` or `group`, shrinking broadphase immediately. */
-export function setShipCompoundPartActive(compound, idOrGroup, active) {
+export function setShipCompoundPartActive(c, idOrGroup, active) {
   const next = Boolean(active);
   let changed = false;
-  for (let i = 0; i < compound.parts.length; i++) {
-    const p = compound.parts[i];
-    if ((p.id === idOrGroup || p.group === idOrGroup) && p.active !== next) {
-      p.active = next;
-      changed = true;
-    }
+  for (const p of c.parts) {
+    if ((p.id === idOrGroup || p.group === idOrGroup) && p.active !== next) ((p.active = next), (changed = true));
   }
-  if (changed) recomputeShipBroadBounds(compound);
+  if (changed) recomputeShipBroadBounds(c);
   return changed;
 }
-
-/** Restores all compound Arwing sub-OBBs to active state. */
-export function resetShipCompoundParts(compound) {
-  for (let i = 0; i < compound.parts.length; i++) compound.parts[i].active = true;
-  return recomputeShipBroadBounds(compound);
+export function resetShipCompoundParts(c) {
+  for (const p of c.parts) p.active = true;
+  return recomputeShipBroadBounds(c);
 }
-
-/** Allocates a reusable Axis-Aligned Bounding Box (AABox) struct. */
-export function createAABox(cx = 0, cy = 0, cz = 0, hx = 0.5, hy = 0.5, hz = 0.5) {
-  return { cx, cy, cz, hx, hy, hz };
-}
-
-/** Updates an OOBBox from world position, orientation quaternion, and optional local offset. */
 export function updateOOBBoxFromQuat(out, pos, quat, cx = 0, cy = 0, cz = 0) {
   if (quat) out.quat.copy(quat).normalize();
   else out.quat.identity();
-
-  if (cx !== 0 || cy !== 0 || cz !== 0) {
-    _vLocalCenter.set(cx, cy, cz).applyQuaternion(out.quat);
-    out.center.copy(pos).add(_vLocalCenter);
-  } else {
-    out.center.copy(pos);
-  }
-  out.axes[0].set(1, 0, 0).applyQuaternion(out.quat);
-  out.axes[1].set(0, 1, 0).applyQuaternion(out.quat);
-  out.axes[2].set(0, 0, 1).applyQuaternion(out.quat);
+  if (cx || cy || cz) out.center.copy(pos).add(_vLoc.set(cx, cy, cz).applyQuaternion(out.quat));
+  else out.center.copy(pos);
+  setAxes(out.axes, out.quat);
   return out;
 }
-
-function combineShipQuats(attQuat, rollQuat) {
-  if (attQuat && rollQuat) _qCombined.copy(attQuat).multiply(rollQuat).normalize();
-  else if (attQuat) _qCombined.copy(attQuat).normalize();
-  else if (rollQuat) _qCombined.copy(rollQuat).normalize();
-  else _qCombined.identity();
-  return _qCombined;
+function combineShipQuats(att, roll) {
+  if (att && roll) return _qComb.copy(att).multiply(roll).normalize();
+  return att ? _qComb.copy(att).normalize() : roll ? _qComb.copy(roll).normalize() : _qComb.identity();
 }
-
-/** Updates a reusable ship OBB from world position and attitude/roll quaternions. */
-export function updateShipObbFromQuats(out, pos, attQuat, rollQuat) {
-  const q = combineShipQuats(attQuat, rollQuat);
-  return updateOOBBoxFromQuat(out, pos, q, SHIP_HITBOX.cx, SHIP_HITBOX.cy, SHIP_HITBOX.cz);
-}
-
-/** Updates the compound Arwing broadphase OBB and all active sub-OBBs in zero allocations. */
-export function updateShipCompoundFromQuats(compound, pos, attQuat, rollQuat) {
-  const qShip = combineShipQuats(attQuat, rollQuat);
-  const bl = compound.broadLocal;
-  updateOOBBoxFromQuat(compound.broad, pos, qShip, bl.cx, bl.cy, bl.cz);
-
-  for (let i = 0; i < compound.parts.length; i++) {
-    const p = compound.parts[i];
+export const updateShipObbFromQuats = (out, pos, att, roll) =>
+  updateOOBBoxFromQuat(out, pos, combineShipQuats(att, roll), SHIP_HITBOX.cx, SHIP_HITBOX.cy, SHIP_HITBOX.cz);
+export function updateShipCompoundFromQuats(c, pos, att, roll) {
+  const qShip = combineShipQuats(att, roll);
+  const bl = c.broadLocal;
+  updateOOBBoxFromQuat(c.broad, pos, qShip, bl.cx, bl.cy, bl.cz);
+  for (const p of c.parts) {
     if (!p.active) continue;
     const s = p.spec;
-    _vLocalCenter.set(s.cx, s.cy, s.cz).applyQuaternion(qShip);
-    p.obb.center.copy(pos).add(_vLocalCenter);
-    _qPartWorld.copy(qShip).multiply(p.localQuat).normalize();
-    p.obb.quat.copy(_qPartWorld);
-    p.obb.axes[0].set(1, 0, 0).applyQuaternion(_qPartWorld);
-    p.obb.axes[1].set(0, 1, 0).applyQuaternion(_qPartWorld);
-    p.obb.axes[2].set(0, 0, 1).applyQuaternion(_qPartWorld);
+    p.obb.center.copy(pos).add(_vLoc.set(s.cx, s.cy, s.cz).applyQuaternion(qShip));
+    p.obb.quat.copy(_qPart.copy(qShip).multiply(p.localQuat).normalize());
+    setAxes(p.obb.axes, _qPart);
   }
-  return compound;
+  return c;
 }
-
-/** Computes world-space half-extents [ex, ey, ez] of the tight enclosing AABB of an OOBBox. */
-export function computeOobAabbExtents(obb, outHalf) {
-  const [u0, u1, u2] = obb.axes;
-  const [hx, hy, hz] = obb.half;
-  outHalf[0] = Math.abs(u0.x) * hx + Math.abs(u1.x) * hy + Math.abs(u2.x) * hz;
-  outHalf[1] = Math.abs(u0.y) * hx + Math.abs(u1.y) * hy + Math.abs(u2.y) * hz;
-  outHalf[2] = Math.abs(u0.z) * hx + Math.abs(u1.z) * hy + Math.abs(u2.z) * hz;
-  return outHalf;
-}
-
-function testNormalizedAxis(d, obb, bhx, bhy, bhz, ax, ay, az, isEdge, state) {
+const obbRad = ({ axes: [u0, u1, u2], half: [hx, hy, hz] }, ax, ay, az) =>
+  Math.abs(u0.x * ax + u0.y * ay + u0.z * az) * hx +
+  Math.abs(u1.x * ax + u1.y * ay + u1.z * az) * hy +
+  Math.abs(u2.x * ax + u2.y * ay + u2.z * az) * hz;
+function applySatAxis(d, rSum, ax, ay, az, isEdge, st, isAabb) {
   const proj = d.x * ax + d.y * ay + d.z * az;
-  const dist = Math.abs(proj);
-  const [u0, u1, u2] = obb.axes;
-  const [hx, hy, hz] = obb.half;
-  const rShip =
-    Math.abs(u0.x * ax + u0.y * ay + u0.z * az) * hx +
-    Math.abs(u1.x * ax + u1.y * ay + u1.z * az) * hy +
-    Math.abs(u2.x * ax + u2.y * ay + u2.z * az) * hz;
-  const rBox = Math.abs(ax) * bhx + Math.abs(ay) * bhy + Math.abs(az) * bhz;
-  const overlap = rShip + rBox - dist;
-  if (overlap < -SAT_EPS) return false;
-  if (state) {
-    const biased = isEdge ? overlap + EDGE_BIAS : overlap;
-    if (biased < state.bestScore) {
-      state.bestScore = biased;
-      state.minPen = overlap > 0 ? overlap : 0;
-      const sign = proj >= 0 ? -1 : 1;
-      state.nx = ax * sign;
-      state.ny = ay * sign;
-      state.nz = az * sign;
-      state.isEdge = isEdge;
+  const ov = rSum - Math.abs(proj);
+  if (ov < -SAT_EPS) return false;
+  if (st) {
+    const score = isEdge ? ov + EDGE_BIAS : ov;
+    if (score < st.bestScore) {
+      const s = proj >= 0 ? -1 : 1;
+      st.bestScore = score;
+      st.pen = ov > 0 ? ov : 0;
+      if (isAabb) ((st.minPen = st.pen), (st.isEdge = isEdge));
+      st.nx = ax * s;
+      st.ny = ay * s;
+      st.nz = az * s;
     }
   }
   return true;
 }
-
-function testCrossAxis(d, obb, bhx, bhy, bhz, lx, ly, lz, state) {
+const testAabbAxis = (d, obb, bhx, bhy, bhz, ax, ay, az, isEdge, st) =>
+  applySatAxis(
+    d,
+    obbRad(obb, ax, ay, az) + Math.abs(ax) * bhx + Math.abs(ay) * bhy + Math.abs(az) * bhz,
+    ax,
+    ay,
+    az,
+    isEdge,
+    st,
+    true
+  );
+function testCrossAxis(d, obb, bhx, bhy, bhz, lx, ly, lz, st) {
   const lenSq = lx * lx + ly * ly + lz * lz;
   if (lenSq < CROSS_LEN_SQ_MIN) return true;
-  if (!state) {
+  if (!st) {
+    const rSum = obbRad(obb, lx, ly, lz) + Math.abs(lx) * bhx + Math.abs(ly) * bhy + Math.abs(lz) * bhz;
     const dist = Math.abs(d.x * lx + d.y * ly + d.z * lz);
-    const [u0, u1, u2] = obb.axes;
-    const [hx, hy, hz] = obb.half;
-    const rSum =
-      Math.abs(u0.x * lx + u0.y * ly + u0.z * lz) * hx +
-      Math.abs(u1.x * lx + u1.y * ly + u1.z * lz) * hy +
-      Math.abs(u2.x * lx + u2.y * ly + u2.z * lz) * hz +
-      Math.abs(lx) * bhx +
-      Math.abs(ly) * bhy +
-      Math.abs(lz) * bhz;
-    if (dist <= rSum) return true;
-    return dist - rSum <= SAT_EPS * Math.sqrt(lenSq);
+    return dist <= rSum || dist - rSum <= SAT_EPS * Math.sqrt(lenSq);
   }
-  const invLen = 1 / Math.sqrt(lenSq);
-  return testNormalizedAxis(d, obb, bhx, bhy, bhz, lx * invLen, ly * invLen, lz * invLen, true, state);
+  const inv = 1 / Math.sqrt(lenSq);
+  return testAabbAxis(d, obb, bhx, bhy, bhz, lx * inv, ly * inv, lz * inv, true, st);
 }
-
-const _satDelta = { x: 0, y: 0, z: 0 };
-
-function populateAxisMtv(outMtv, ox, oy, oz, dx, dy, dz) {
-  outMtv.isEdge = false;
-  if (ox <= oy && ox <= oz) {
-    outMtv.bestScore = ox;
-    outMtv.minPen = ox > 0 ? ox : 0;
-    outMtv.pen = outMtv.minPen;
-    outMtv.nx = dx >= 0 ? -1 : 1;
-    outMtv.ny = 0;
-    outMtv.nz = 0;
-    return;
-  }
-  if (oy <= oz) {
-    outMtv.bestScore = oy;
-    outMtv.minPen = oy > 0 ? oy : 0;
-    outMtv.pen = outMtv.minPen;
-    outMtv.nx = 0;
-    outMtv.ny = dy >= 0 ? -1 : 1;
-    outMtv.nz = 0;
-    return;
-  }
-  outMtv.bestScore = oz;
-  outMtv.minPen = oz > 0 ? oz : 0;
-  outMtv.pen = outMtv.minPen;
-  outMtv.nx = 0;
-  outMtv.ny = 0;
-  outMtv.nz = dz >= 0 ? -1 : 1;
+function setMtvAxis(m, ov, nx, ny, nz) {
+  m.isEdge = false;
+  m.bestScore = ov;
+  m.minPen = m.pen = ov > 0 ? ov : 0;
+  m.nx = nx;
+  m.ny = ny;
+  m.nz = nz;
 }
-
-/**
- * Exact normalized 15-axis Separating Axis Theorem check between an OOBBox and world AABox.
- * Optionally populates `outMtv = { nx, ny, nz, pen, isEdge }` pushing the OOBBox out of the AABox.
- */
+function populateAxisMtv(m, ox, oy, oz, dx, dy, dz) {
+  if (ox <= oy && ox <= oz) return setMtvAxis(m, ox, dx >= 0 ? -1 : 1, 0, 0);
+  if (oy <= oz) return setMtvAxis(m, oy, 0, dy >= 0 ? -1 : 1, 0);
+  setMtvAxis(m, oz, 0, 0, dz >= 0 ? -1 : 1);
+}
 export function obbIntersectsAabb(obb, cx, cy, cz, bhx, bhy, bhz, outMtv = null) {
-  const dx = cx - obb.center.x;
-  const dy = cy - obb.center.y;
-  const dz = cz - obb.center.z;
-  const [u0, u1, u2] = obb.axes;
-  const [hx, hy, hz] = obb.half;
-
-  // World axes (also serves as O(1) enclosing-AABB broadphase reject)
-  const ox = Math.abs(u0.x) * hx + Math.abs(u1.x) * hy + Math.abs(u2.x) * hz + bhx - Math.abs(dx);
+  const [dx, dy, dz] = [cx - obb.center.x, cy - obb.center.y, cz - obb.center.z];
+  computeOobAabbExtents(obb, _tmpExt);
+  const ox = _tmpExt[0] + bhx - Math.abs(dx);
   if (ox < -SAT_EPS) return false;
-  const oy = Math.abs(u0.y) * hx + Math.abs(u1.y) * hy + Math.abs(u2.y) * hz + bhy - Math.abs(dy);
+  const oy = _tmpExt[1] + bhy - Math.abs(dy);
   if (oy < -SAT_EPS) return false;
-  const oz = Math.abs(u0.z) * hx + Math.abs(u1.z) * hy + Math.abs(u2.z) * hz + bhz - Math.abs(dz);
+  const oz = _tmpExt[2] + bhz - Math.abs(dz);
   if (oz < -SAT_EPS) return false;
-
-  _satDelta.x = dx;
-  _satDelta.y = dy;
-  _satDelta.z = dz;
+  ((_satD.x = dx), (_satD.y = dy), (_satD.z = dz));
   if (outMtv) populateAxisMtv(outMtv, ox, oy, oz, dx, dy, dz);
-
   for (let i = 0; i < 3; i++) {
     const u = obb.axes[i];
-    if (!testNormalizedAxis(_satDelta, obb, bhx, bhy, bhz, u.x, u.y, u.z, false, outMtv)) return false;
-    if (!testCrossAxis(_satDelta, obb, bhx, bhy, bhz, 0, -u.z, u.y, outMtv)) return false;
-    if (!testCrossAxis(_satDelta, obb, bhx, bhy, bhz, u.z, 0, -u.x, outMtv)) return false;
-    if (!testCrossAxis(_satDelta, obb, bhx, bhy, bhz, -u.y, u.x, 0, outMtv)) return false;
+    if (
+      !testAabbAxis(_satD, obb, bhx, bhy, bhz, u.x, u.y, u.z, false, outMtv) ||
+      !testCrossAxis(_satD, obb, bhx, bhy, bhz, 0, -u.z, u.y, outMtv) ||
+      !testCrossAxis(_satD, obb, bhx, bhy, bhz, u.z, 0, -u.x, outMtv) ||
+      !testCrossAxis(_satD, obb, bhx, bhy, bhz, -u.y, u.x, 0, outMtv)
+    )
+      return false;
   }
-
   if (outMtv) outMtv.pen = outMtv.minPen;
   return true;
 }
-
-function testObbPairAxis(d, obbA, obbB, ax, ay, az, isEdge, state) {
-  const proj = d.x * ax + d.y * ay + d.z * az;
-  const dist = Math.abs(proj);
-  const [a0, a1, a2] = obbA.axes;
-  const [ahx, ahy, ahz] = obbA.half;
-  const [b0, b1, b2] = obbB.axes;
-  const [bhx, bhy, bhz] = obbB.half;
-  const rA =
-    Math.abs(a0.x * ax + a0.y * ay + a0.z * az) * ahx +
-    Math.abs(a1.x * ax + a1.y * ay + a1.z * az) * ahy +
-    Math.abs(a2.x * ax + a2.y * ay + a2.z * az) * ahz;
-  const rB =
-    Math.abs(b0.x * ax + b0.y * ay + b0.z * az) * bhx +
-    Math.abs(b1.x * ax + b1.y * ay + b1.z * az) * bhy +
-    Math.abs(b2.x * ax + b2.y * ay + b2.z * az) * bhz;
-  const overlap = rA + rB - dist;
-  if (overlap < -SAT_EPS) return false;
-  if (state) {
-    const biased = isEdge ? overlap + EDGE_BIAS : overlap;
-    if (biased < state.bestScore) {
-      state.bestScore = biased;
-      state.pen = overlap > 0 ? overlap : 0;
-      const sign = proj >= 0 ? -1 : 1;
-      state.nx = ax * sign;
-      state.ny = ay * sign;
-      state.nz = az * sign;
-    }
-  }
-  return true;
-}
-
-/** Exact normalized 15-axis SAT check between two OOBBoxes, with optional MTV pushing `obbA` out of `obbB`. */
+const testObbAxis = (d, a, b, ax, ay, az, isEdge, st) =>
+  applySatAxis(d, obbRad(a, ax, ay, az) + obbRad(b, ax, ay, az), ax, ay, az, isEdge, st, false);
 export function obbIntersectsObb(obbA, obbB, outMtv = null) {
-  _satDelta.x = obbB.center.x - obbA.center.x;
-  _satDelta.y = obbB.center.y - obbA.center.y;
-  _satDelta.z = obbB.center.z - obbA.center.z;
-
-  const state = outMtv ? Object.assign(outMtv, { bestScore: Infinity, pen: 0, nx: 0, ny: 1, nz: 0 }) : null;
+  _satD.x = obbB.center.x - obbA.center.x;
+  _satD.y = obbB.center.y - obbA.center.y;
+  _satD.z = obbB.center.z - obbA.center.z;
+  const st = outMtv ? Object.assign(outMtv, { bestScore: Infinity, pen: 0, nx: 0, ny: 1, nz: 0 }) : null;
   for (let i = 0; i < 3; i++) {
-    const a = obbA.axes[i];
-    if (!testObbPairAxis(_satDelta, obbA, obbB, a.x, a.y, a.z, false, state)) return false;
-    const b = obbB.axes[i];
-    if (!testObbPairAxis(_satDelta, obbA, obbB, b.x, b.y, b.z, false, state)) return false;
+    const [a, b] = [obbA.axes[i], obbB.axes[i]];
+    if (
+      !testObbAxis(_satD, obbA, obbB, a.x, a.y, a.z, false, st) ||
+      !testObbAxis(_satD, obbA, obbB, b.x, b.y, b.z, false, st)
+    )
+      return false;
   }
-
   for (let i = 0; i < 3; i++) {
     const a = obbA.axes[i];
     for (let j = 0; j < 3; j++) {
       const b = obbB.axes[j];
-      const lx = a.y * b.z - a.z * b.y;
-      const ly = a.z * b.x - a.x * b.z;
-      const lz = a.x * b.y - a.y * b.x;
+      const [lx, ly, lz] = [a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x];
       const lenSq = lx * lx + ly * ly + lz * lz;
       if (lenSq < CROSS_LEN_SQ_MIN) continue;
-      const invLen = 1 / Math.sqrt(lenSq);
-      if (!testObbPairAxis(_satDelta, obbA, obbB, lx * invLen, ly * invLen, lz * invLen, true, state)) {
-        return false;
-      }
+      const inv = 1 / Math.sqrt(lenSq);
+      if (!testObbAxis(_satD, obbA, obbB, lx * inv, ly * inv, lz * inv, true, st)) return false;
     }
   }
   return true;
 }
-
-/** Exact AABox vs AABox intersection test with optional MTV pushing `a` out of `b`. */
 export function aabbIntersectsAabb(a, b, outMtv = null) {
-  const dx = b.cx - a.cx;
-  const dy = b.cy - a.cy;
-  const dz = b.cz - a.cz;
+  const [dx, dy, dz] = [b.cx - a.cx, b.cy - a.cy, b.cz - a.cz];
   const ox = a.hx + b.hx - Math.abs(dx);
   if (ox < -SAT_EPS) return false;
   const oy = a.hy + b.hy - Math.abs(dy);
   if (oy < -SAT_EPS) return false;
   const oz = a.hz + b.hz - Math.abs(dz);
   if (oz < -SAT_EPS) return false;
-
   if (outMtv) populateAxisMtv(outMtv, ox, oy, oz, dx, dy, dz);
   return true;
 }
-
-/** Exact OOBBox vs Sphere intersection test via closest-point clamping in OBB local space. */
-export function obbIntersectsSphere(obb, sx, sy, sz, radius) {
-  const dx = sx - obb.center.x;
-  const dy = sy - obb.center.y;
-  const dz = sz - obb.center.z;
-  const [u0, u1, u2] = obb.axes;
-  const [hx, hy, hz] = obb.half;
-
-  const lx = dx * u0.x + dy * u0.y + dz * u0.z;
-  const ly = dx * u1.x + dy * u1.y + dz * u1.z;
-  const lz = dx * u2.x + dy * u2.y + dz * u2.z;
-
-  const rx = lx - clamp(lx, -hx, hx);
-  const ry = ly - clamp(ly, -hy, hy);
-  const rz = lz - clamp(lz, -hz, hz);
+export function obbIntersectsSphere({ center, axes: [u0, u1, u2], half: [hx, hy, hz] }, sx, sy, sz, radius) {
+  const [dx, dy, dz] = [sx - center.x, sy - center.y, sz - center.z];
+  const [lx, ly, lz] = [
+    dx * u0.x + dy * u0.y + dz * u0.z,
+    dx * u1.x + dy * u1.y + dz * u1.z,
+    dx * u2.x + dy * u2.y + dz * u2.z,
+  ];
+  const [rx, ry, rz] = [lx - clamp(lx, -hx, hx), ly - clamp(ly, -hy, hy), lz - clamp(lz, -hz, hz)];
   return rx * rx + ry * ry + rz * rz <= radius * radius + SAT_EPS;
 }
-
-/**
- * Exact segment [p0, p1] vs expanded OOBBox slab intersection test (anti-tunneling).
- * Returns parametric entry `t` in `[0, 1]` on hit, or `-1` if separated.
- */
 export function obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius = 0) {
-  const s0x = p0x - obb.center.x;
-  const s0y = p0y - obb.center.y;
-  const s0z = p0z - obb.center.z;
-  const abx = p1x - p0x;
-  const aby = p1y - p0y;
-  const abz = p1z - p0z;
-
-  let tMin = 0;
-  let tMax = 1;
+  const [s0x, s0y, s0z, abx, aby, abz] = [
+    p0x - obb.center.x,
+    p0y - obb.center.y,
+    p0z - obb.center.z,
+    p1x - p0x,
+    p1y - p0y,
+    p1z - p0z,
+  ];
+  let [tMin, tMax] = [0, 1];
   for (let i = 0; i < 3; i++) {
-    const u = obb.axes[i];
-    const halfE = obb.half[i] + radius;
-    const orig = s0x * u.x + s0y * u.y + s0z * u.z;
-    const dir = abx * u.x + aby * u.y + abz * u.z;
+    const [u, halfE] = [obb.axes[i], obb.half[i] + radius];
+    const [orig, dir] = [s0x * u.x + s0y * u.y + s0z * u.z, abx * u.x + aby * u.y + abz * u.z];
     if (Math.abs(dir) < 1e-8) {
       if (orig < -halfE - SAT_EPS || orig > halfE + SAT_EPS) return -1;
       continue;
     }
-    const invD = 1 / dir;
-    const raw1 = (-halfE - orig) * invD;
-    const raw2 = (halfE - orig) * invD;
-    tMin = Math.max(tMin, Math.min(raw1, raw2));
-    tMax = Math.min(tMax, Math.max(raw1, raw2));
+    const [r1, r2] = [(-halfE - orig) / dir, (halfE - orig) / dir];
+    tMin = Math.max(tMin, Math.min(r1, r2));
+    tMax = Math.min(tMax, Math.max(r1, r2));
     if (tMin > tMax + SAT_EPS) return -1;
   }
-  if (tMin <= 1 + SAT_EPS && tMax >= -SAT_EPS) return clamp(tMin, 0, 1);
-  return -1;
+  return tMin <= 1 + SAT_EPS && tMax >= -SAT_EPS ? clamp(tMin, 0, 1) : -1;
 }
-
-/** Exact segment [p0, p1] vs expanded OOBBox slab intersection test (anti-tunneling). */
-export function obbIntersectsSegment(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius = 0) {
-  return obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, radius) >= 0;
-}
-
-/** Exact segment [p0, p1] vs Sphere intersection test (zero tunneling for fast projectiles). */
+export const obbIntersectsSegment = (obb, p0x, p0y, p0z, p1x, p1y, p1z, r = 0) =>
+  obbIntersectsSegmentT(obb, p0x, p0y, p0z, p1x, p1y, p1z, r) >= 0;
 export function segmentIntersectsSphere(p0x, p0y, p0z, p1x, p1y, p1z, cx, cy, cz, radius) {
-  const abx = p1x - p0x;
-  const aby = p1y - p0y;
-  const abz = p1z - p0z;
+  const [abx, aby, abz] = [p1x - p0x, p1y - p0y, p1z - p0z];
   const abLenSq = abx * abx + aby * aby + abz * abz;
-  const acx = cx - p0x;
-  const acy = cy - p0y;
-  const acz = cz - p0z;
-  const t = abLenSq > 1e-10 ? clamp((acx * abx + acy * aby + acz * abz) / abLenSq, 0, 1) : 0;
-  const dx = p0x + abx * t - cx;
-  const dy = p0y + aby * t - cy;
-  const dz = p0z + abz * t - cz;
+  const t = abLenSq > 1e-10 ? clamp(((cx - p0x) * abx + (cy - p0y) * aby + (cz - p0z) * abz) / abLenSq, 0, 1) : 0;
+  const [dx, dy, dz] = [p0x + abx * t - cx, p0y + aby * t - cy, p0z + abz * t - cz];
   return dx * dx + dy * dy + dz * dz <= radius * radius + SAT_EPS;
 }
-
 const _yawObb = createOOBBox(1, 1, 1);
-
-/**
- * Exact OOBBox vs yaw-rotated box intersection check (zero allocation).
- * Fast-paths to `obbIntersectsAabb` when `|rotY| < 1e-4`, otherwise uses 15-axis OBB-OBB SAT.
- */
 export function obbIntersectsYawBox(obb, cx, cy, cz, hx, hy, hz, rotY = 0, outMtv = null) {
-  if (!rotY || Math.abs(rotY) < 1e-4) {
-    return obbIntersectsAabb(obb, cx, cy, cz, hx, hy, hz, outMtv);
-  }
-  const c = Math.cos(rotY);
-  const s = Math.sin(rotY);
+  if (!rotY || Math.abs(rotY) < 1e-4) return obbIntersectsAabb(obb, cx, cy, cz, hx, hy, hz, outMtv);
+  const [c, s] = [Math.cos(rotY), Math.sin(rotY)];
   _yawObb.center.set(cx, cy, cz);
   _yawObb.axes[0].set(c, 0, -s);
   _yawObb.axes[1].set(0, 1, 0);
   _yawObb.axes[2].set(s, 0, c);
-  _yawObb.half[0] = hx;
-  _yawObb.half[1] = hy;
-  _yawObb.half[2] = hz;
+  ((_yawObb.half[0] = hx), (_yawObb.half[1] = hy), (_yawObb.half[2] = hz));
   return obbIntersectsObb(obb, _yawObb, outMtv);
 }
-
-/** Emits each corridor-reachable solid world-space box of a scenery obstacle. */
-export function forEachObstacleHitbox(s, emit, pos = s?.currPos) {
-  emitSceneryHitboxes(s, emit, pos);
-}
-
-/** O(1) cached SSOT check: true iff scenery prop `s` intersects the reachable corridor Ω. */
-export function isObstacleReachable(s) {
-  return hasReachableObstacleHitbox(s);
-}
+export const forEachObstacleHitbox = (s, emit, pos = s?.currPos) => emitSceneryHitboxes(s, emit, pos);

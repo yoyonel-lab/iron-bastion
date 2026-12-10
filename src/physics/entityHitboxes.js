@@ -1,222 +1,37 @@
 import * as THREE from 'three';
 import { CORRIDOR_BOUNDS } from '../core/worldSpecs.js';
 
+const sp = (id, group, critical, damageScale, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0) =>
+  Object.freeze({ id, group, critical, damageScale, cx, cy, cz, hx, hy, hz, rx, ry, rz });
+const obs = (reboundScale, traumaScale, joltScale, partDamageSeverity, dynamicReaction, debugHex) =>
+  Object.freeze({ reboundScale, traumaScale, joltScale, partDamageSeverity, dynamicReaction, debugHex });
+const sb = (cx, cy, cz, hx, hy, hz, dmg, obsClass) => Object.freeze({ cx, cy, cz, hx, hy, hz, dmg, obsClass });
+const ep = (broadRadius, parts) => Object.freeze({ broadRadius, parts: Object.freeze(parts) });
+const bb = (lx, ly, lz, hx, hy, hz, rotZ = 0) => Object.freeze({ lx, ly, lz, hx, hy, hz, rotZ });
+const ba = (nodeKey, id, lx, ly, lz, hx, hy, hz, rotZ = 0) =>
+  Object.freeze({ nodeKey, id, lx, ly, lz, hx, hy, hz, rotZ });
+const rep = (n, box) => Object.freeze(Array.from({ length: n }, () => box));
+
 /**
  * 8-OBB compound airframe decomposition of the Arwing MK-IV (matching `createArwingRig()` scaled `0.68`).
  * Replaces the monolithic 63.6 u^3 brick with ~11 u^3 of tight oriented sub-volumes,
  * reporting exact struck parts (`id`, `group`) and supporting future progressive wing detachment via `active`.
  */
 export const SHIP_HITBOX_PARTS = Object.freeze([
-  Object.freeze({
-    id: 'nose',
-    group: 'core',
-    critical: true,
-    damageScale: 1,
-    cx: 0,
-    cy: 0.006,
-    cz: -2.841,
-    hx: 0.364,
-    hy: 0.265,
-    hz: 1.273,
-    rx: 0,
-    ry: 0,
-    rz: 0,
-  }),
-  Object.freeze({
-    id: 'fuselage',
-    group: 'core',
-    critical: true,
-    damageScale: 1,
-    cx: 0,
-    cy: 0.136,
-    cz: 0.154,
-    hx: 0.694,
-    hy: 0.462,
-    hz: 1.722,
-    rx: 0,
-    ry: 0,
-    rz: 0,
-  }),
-  Object.freeze({
-    id: 'gdiff_l',
-    group: 'left_gdiff',
-    critical: false,
-    damageScale: 0.9,
-    cx: -0.769,
-    cy: 0.249,
-    cz: -1.411,
-    hx: 0.168,
-    hy: 0.586,
-    hz: 1.139,
-    rx: 0,
-    ry: 0,
-    rz: 0.381,
-  }),
-  Object.freeze({
-    id: 'gdiff_l',
-    group: 'left_gdiff',
-    critical: false,
-    damageScale: 0.9,
-    cx: -0.829,
-    cy: 0.509,
-    cz: 0.867,
-    hx: 0.251,
-    hy: 0.874,
-    hz: 1.139,
-    rx: 0,
-    ry: 0,
-    rz: 0.389,
-  }),
-  Object.freeze({
-    id: 'gdiff_r',
-    group: 'right_gdiff',
-    critical: false,
-    damageScale: 0.9,
-    cx: 0.769,
-    cy: 0.249,
-    cz: -1.411,
-    hx: 0.168,
-    hy: 0.586,
-    hz: 1.139,
-    rx: 0,
-    ry: 0,
-    rz: -0.381,
-  }),
-  Object.freeze({
-    id: 'gdiff_r',
-    group: 'right_gdiff',
-    critical: false,
-    damageScale: 0.9,
-    cx: 0.829,
-    cy: 0.509,
-    cz: 0.867,
-    hx: 0.251,
-    hy: 0.874,
-    hz: 1.139,
-    rx: 0,
-    ry: 0,
-    rz: -0.389,
-  }),
-  Object.freeze({
-    id: 'wing_inner_l',
-    group: 'left_wing',
-    critical: false,
-    damageScale: 0.75,
-    cx: -0.945,
-    cy: -0.034,
-    cz: 0.786,
-    hx: 0.262,
-    hy: 0.111,
-    hz: 0.888,
-    rx: 0,
-    ry: 0,
-    rz: 0.18,
-  }),
-  Object.freeze({
-    id: 'wing_inner_l',
-    group: 'left_wing',
-    critical: false,
-    damageScale: 0.75,
-    cx: -1.363,
-    cy: -0.082,
-    cz: 1.017,
-    hx: 0.182,
-    hy: 0.103,
-    hz: 0.738,
-    rx: 0,
-    ry: 0,
-    rz: 0.076,
-  }),
-  Object.freeze({
-    id: 'wing_inner_l',
-    group: 'left_wing',
-    critical: false,
-    damageScale: 0.75,
-    cx: -1.768,
-    cy: -0.011,
-    cz: 1.24,
-    hx: 0.232,
-    hy: 0.054,
-    hz: 0.61,
-    rx: 0,
-    ry: 0,
-    rz: -0.163,
-  }),
-  Object.freeze({
-    id: 'wing_inner_r',
-    group: 'right_wing',
-    critical: false,
-    damageScale: 0.75,
-    cx: 0.945,
-    cy: -0.034,
-    cz: 0.786,
-    hx: 0.262,
-    hy: 0.111,
-    hz: 0.888,
-    rx: 0,
-    ry: 0,
-    rz: -0.18,
-  }),
-  Object.freeze({
-    id: 'wing_inner_r',
-    group: 'right_wing',
-    critical: false,
-    damageScale: 0.75,
-    cx: 1.363,
-    cy: -0.082,
-    cz: 1.017,
-    hx: 0.182,
-    hy: 0.103,
-    hz: 0.738,
-    rx: 0,
-    ry: 0,
-    rz: -0.076,
-  }),
-  Object.freeze({
-    id: 'wing_inner_r',
-    group: 'right_wing',
-    critical: false,
-    damageScale: 0.75,
-    cx: 1.768,
-    cy: -0.011,
-    cz: 1.24,
-    hx: 0.232,
-    hy: 0.054,
-    hz: 0.61,
-    rx: 0,
-    ry: 0,
-    rz: 0.163,
-  }),
-  Object.freeze({
-    id: 'wing_tip_l',
-    group: 'left_wing_tip',
-    critical: false,
-    damageScale: 0.6,
-    cx: -2.218,
-    cy: 0.075,
-    cz: 1.888,
-    hx: 0.189,
-    hy: 0.099,
-    hz: 0.731,
-    rx: 0,
-    ry: -0.504,
-    rz: -0.676,
-  }),
-  Object.freeze({
-    id: 'wing_tip_r',
-    group: 'right_wing_tip',
-    critical: false,
-    damageScale: 0.6,
-    cx: 2.218,
-    cy: 0.075,
-    cz: 1.888,
-    hx: 0.189,
-    hy: 0.099,
-    hz: 0.731,
-    rx: 0,
-    ry: 0.504,
-    rz: 0.676,
-  }),
+  sp('nose', 'core', true, 1, 0, 0.006, -2.841, 0.364, 0.265, 1.273),
+  sp('fuselage', 'core', true, 1, 0, 0.136, 0.154, 0.694, 0.462, 1.722),
+  sp('gdiff_l', 'left_gdiff', false, 0.9, -0.769, 0.249, -1.411, 0.168, 0.586, 1.139, 0, 0, 0.381),
+  sp('gdiff_l', 'left_gdiff', false, 0.9, -0.829, 0.509, 0.867, 0.251, 0.874, 1.139, 0, 0, 0.389),
+  sp('gdiff_r', 'right_gdiff', false, 0.9, 0.769, 0.249, -1.411, 0.168, 0.586, 1.139, 0, 0, -0.381),
+  sp('gdiff_r', 'right_gdiff', false, 0.9, 0.829, 0.509, 0.867, 0.251, 0.874, 1.139, 0, 0, -0.389),
+  sp('wing_inner_l', 'left_wing', false, 0.75, -0.945, -0.034, 0.786, 0.262, 0.111, 0.888, 0, 0, 0.18),
+  sp('wing_inner_l', 'left_wing', false, 0.75, -1.363, -0.082, 1.017, 0.182, 0.103, 0.738, 0, 0, 0.076),
+  sp('wing_inner_l', 'left_wing', false, 0.75, -1.768, -0.011, 1.24, 0.232, 0.054, 0.61, 0, 0, -0.163),
+  sp('wing_inner_r', 'right_wing', false, 0.75, 0.945, -0.034, 0.786, 0.262, 0.111, 0.888, 0, 0, -0.18),
+  sp('wing_inner_r', 'right_wing', false, 0.75, 1.363, -0.082, 1.017, 0.182, 0.103, 0.738, 0, 0, -0.076),
+  sp('wing_inner_r', 'right_wing', false, 0.75, 1.768, -0.011, 1.24, 0.232, 0.054, 0.61, 0, 0, 0.163),
+  sp('wing_tip_l', 'left_wing_tip', false, 0.6, -2.218, 0.075, 1.888, 0.189, 0.099, 0.731, 0, -0.504, -0.676),
+  sp('wing_tip_r', 'right_wing_tip', false, 0.6, 2.218, 0.075, 1.888, 0.189, 0.099, 0.731, 0, 0.504, 0.676),
 ]);
 
 /** Canonical physical material/behavior classes for corridor scenery obstacles. */
@@ -227,56 +42,14 @@ export const OBSTACLE_CLASS = Object.freeze({
   FLOATING_VESSEL: 'floating_vessel',
   FOLIAGE_CANOPY: 'foliage_canopy',
 });
+const OC = OBSTACLE_CLASS;
 
-/**
- * Physical response profile per obstacle class:
- * - reboundScale: multiplier on MTV rebound velocity (1.0 = rigid wall, 0.22 = soft foliage brush)
- * - traumaScale / joltScale: camera shake, cell jolt, and impact spark scaling
- * - partDamageSeverity: structural severity weight for localized airframe/wing damage (0..1)
- * - dynamicReaction: 'static' | 'sway' | 'buoyant_push' (world-prop physical recoil behavior)
- * - debugHex: color used in F4 ST4D debug overlay
- */
 export const OBSTACLE_CLASS_SPEC = Object.freeze({
-  [OBSTACLE_CLASS.HEAVY_STRUCTURE]: Object.freeze({
-    reboundScale: 1.0,
-    traumaScale: 1.0,
-    joltScale: 1.0,
-    partDamageSeverity: 1.0,
-    dynamicReaction: 'static',
-    debugHex: 0xfb923c,
-  }),
-  [OBSTACLE_CLASS.ROCK_TERRAIN]: Object.freeze({
-    reboundScale: 0.95,
-    traumaScale: 0.95,
-    joltScale: 0.95,
-    partDamageSeverity: 0.9,
-    dynamicReaction: 'static',
-    debugHex: 0xea580c,
-  }),
-  [OBSTACLE_CLASS.TIMBER_STRUCTURE]: Object.freeze({
-    reboundScale: 0.68,
-    traumaScale: 0.72,
-    joltScale: 0.72,
-    partDamageSeverity: 0.55,
-    dynamicReaction: 'sway',
-    debugHex: 0xfacc15,
-  }),
-  [OBSTACLE_CLASS.FLOATING_VESSEL]: Object.freeze({
-    reboundScale: 0.45,
-    traumaScale: 0.5,
-    joltScale: 0.5,
-    partDamageSeverity: 0.25,
-    dynamicReaction: 'buoyant_push',
-    debugHex: 0x38bdf8,
-  }),
-  [OBSTACLE_CLASS.FOLIAGE_CANOPY]: Object.freeze({
-    reboundScale: 0.22,
-    traumaScale: 0.3,
-    joltScale: 0.32,
-    partDamageSeverity: 0.05,
-    dynamicReaction: 'sway',
-    debugHex: 0x4ade80,
-  }),
+  [OC.HEAVY_STRUCTURE]: obs(1.0, 1.0, 1.0, 1.0, 'static', 0xfb923c),
+  [OC.ROCK_TERRAIN]: obs(0.95, 0.95, 0.95, 0.9, 'static', 0xea580c),
+  [OC.TIMBER_STRUCTURE]: obs(0.68, 0.72, 0.72, 0.55, 'sway', 0xfacc15),
+  [OC.FLOATING_VESSEL]: obs(0.45, 0.5, 0.5, 0.25, 'buoyant_push', 0x38bdf8),
+  [OC.FOLIAGE_CANOPY]: obs(0.22, 0.3, 0.32, 0.05, 'sway', 0x4ade80),
 });
 
 /** Resolves the frozen physical response profile for an obstacle class (defaults to HEAVY_STRUCTURE). */
@@ -348,325 +121,71 @@ function rotXZ(lx, lz, rotY) {
 /** Geometry-derived local multi-OBB profiles for all 12 collidable scenery prototypes (auto-synced by `task hitboxes:sync`). */
 export const SCENERY_HITBOX_PROFILES = Object.freeze({
   oilrig: Object.freeze([
-    Object.freeze({ cx: 0, cy: 13.9, cz: 0, hx: 13, hy: 1.7, hz: 9.5, dmg: 16, obsClass: 'heavy_structure' }),
-    Object.freeze({
-      cx: -10.5,
-      cy: 1.2,
-      cz: -7.5,
-      hx: 1.72,
-      hy: 1.2,
-      hz: 1.81,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
-    Object.freeze({
-      cx: -10.5,
-      cy: 7.28,
-      cz: -7.5,
-      hx: 1.05,
-      hy: 4.88,
-      hz: 1.1,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
-    Object.freeze({
-      cx: -10.5,
-      cy: 1.2,
-      cz: 7.5,
-      hx: 1.72,
-      hy: 1.2,
-      hz: 1.81,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
-    Object.freeze({
-      cx: -10.5,
-      cy: 7.28,
-      cz: 7.5,
-      hx: 1.05,
-      hy: 4.88,
-      hz: 1.1,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
-    Object.freeze({
-      cx: 10.5,
-      cy: 1.2,
-      cz: -7.5,
-      hx: 1.72,
-      hy: 1.2,
-      hz: 1.81,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
-    Object.freeze({
-      cx: 10.5,
-      cy: 7.28,
-      cz: -7.5,
-      hx: 1.05,
-      hy: 4.88,
-      hz: 1.1,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
-    Object.freeze({
-      cx: 10.5,
-      cy: 1.2,
-      cz: 7.5,
-      hx: 1.72,
-      hy: 1.2,
-      hz: 1.81,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
-    Object.freeze({
-      cx: 10.5,
-      cy: 7.28,
-      cz: 7.5,
-      hx: 1.05,
-      hy: 4.88,
-      hz: 1.1,
-      dmg: 18,
-      obsClass: 'heavy_structure',
-    }),
+    sb(0, 13.9, 0, 13, 1.7, 9.5, 16, OC.HEAVY_STRUCTURE),
+    sb(-10.5, 1.2, -7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
+    sb(-10.5, 7.28, -7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
+    sb(-10.5, 1.2, 7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
+    sb(-10.5, 7.28, 7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
+    sb(10.5, 1.2, -7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
+    sb(10.5, 7.28, -7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
+    sb(10.5, 1.2, 7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
+    sb(10.5, 7.28, 7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
   ]),
   bridge: Object.freeze([
-    Object.freeze({ cx: 0, cy: 15.25, cz: 0, hx: 24, hy: 0.75, hz: 3.6, dmg: 16, obsClass: 'heavy_structure' }),
-    Object.freeze({ cx: -17.5, cy: 7, cz: 0, hx: 2.4, hy: 7.4, hz: 2.4, dmg: 18, obsClass: 'heavy_structure' }),
-    Object.freeze({ cx: 17.5, cy: 7, cz: 0, hx: 2.4, hy: 7.4, hz: 2.4, dmg: 18, obsClass: 'heavy_structure' }),
-    Object.freeze({ cx: -17.5, cy: 17.9, cz: 0, hx: 0.7, hy: 2.5, hz: 0.7, dmg: 16, obsClass: 'heavy_structure' }),
-    Object.freeze({ cx: 17.5, cy: 17.9, cz: 0, hx: 0.7, hy: 2.5, hz: 0.7, dmg: 16, obsClass: 'heavy_structure' }),
+    sb(0, 15.25, 0, 24, 0.75, 3.6, 16, OC.HEAVY_STRUCTURE),
+    sb(-17.5, 7, 0, 2.4, 7.4, 2.4, 18, OC.HEAVY_STRUCTURE),
+    sb(17.5, 7, 0, 2.4, 7.4, 2.4, 18, OC.HEAVY_STRUCTURE),
+    sb(-17.5, 17.9, 0, 0.7, 2.5, 0.7, 16, OC.HEAVY_STRUCTURE),
+    sb(17.5, 17.9, 0, 0.7, 2.5, 0.7, 16, OC.HEAVY_STRUCTURE),
   ]),
   junglearch: Object.freeze([
-    Object.freeze({ cx: 0, cy: 15.99, cz: 0.07, hx: 38, hy: 1.49, hz: 4.05, dmg: 16, obsClass: 'rock_terrain' }),
-    Object.freeze({ cx: -17.5, cy: 3.47, cz: 0, hx: 3, hy: 4.07, hz: 3, dmg: 18, obsClass: 'rock_terrain' }),
-    Object.freeze({ cx: 17.5, cy: 3.47, cz: 0, hx: 3, hy: 4.07, hz: 3, dmg: 18, obsClass: 'rock_terrain' }),
-    Object.freeze({
-      cx: -12.66,
-      cy: 10.97,
-      cz: 0,
-      hx: 7.37,
-      hy: 3.43,
-      hz: 2.53,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({
-      cx: 13.16,
-      cy: 10.97,
-      cz: 0,
-      hx: 6.87,
-      hy: 3.43,
-      hz: 2.53,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({
-      cx: -14.01,
-      cy: 17.55,
-      cz: 0,
-      hx: 4.75,
-      hy: 1.24,
-      hz: 3.64,
-      dmg: 16,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({ cx: 13.8, cy: 17.55, cz: 0, hx: 4.96, hy: 1.24, hz: 3.64, dmg: 16, obsClass: 'rock_terrain' }),
-    Object.freeze({
-      cx: 0,
-      cy: 17.25,
-      cz: 0.07,
-      hx: 18.76,
-      hy: 2.25,
-      hz: 4.05,
-      dmg: 4,
-      obsClass: 'foliage_canopy',
-    }),
+    sb(0, 15.99, 0.07, 38, 1.49, 4.05, 16, OC.ROCK_TERRAIN),
+    sb(-17.5, 3.47, 0, 3, 4.07, 3, 18, OC.ROCK_TERRAIN),
+    sb(17.5, 3.47, 0, 3, 4.07, 3, 18, OC.ROCK_TERRAIN),
+    sb(-12.66, 10.97, 0, 7.37, 3.43, 2.53, 18, OC.ROCK_TERRAIN),
+    sb(13.16, 10.97, 0, 6.87, 3.43, 2.53, 18, OC.ROCK_TERRAIN),
+    sb(-14.01, 17.55, 0, 4.75, 1.24, 3.64, 16, OC.ROCK_TERRAIN),
+    sb(13.8, 17.55, 0, 4.96, 1.24, 3.64, 16, OC.ROCK_TERRAIN),
+    sb(0, 17.25, 0.07, 18.76, 2.25, 4.05, 4, OC.FOLIAGE_CANOPY),
   ]),
   butte_tall: Object.freeze([
-    Object.freeze({
-      cx: 0.47,
-      cy: 2.42,
-      cz: 0.77,
-      hx: 6.16,
-      hy: 2.88,
-      hz: 5.92,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({ cx: -0.16, cy: 5.29, cz: 0, hx: 5.24, hy: 5.75, hz: 5.04, dmg: 18, obsClass: 'rock_terrain' }),
-    Object.freeze({
-      cx: 0.41,
-      cy: 16.79,
-      cz: 0.53,
-      hx: 3.13,
-      hy: 5.75,
-      hz: 3.08,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
+    sb(0.47, 2.42, 0.77, 6.16, 2.88, 5.92, 18, OC.ROCK_TERRAIN),
+    sb(-0.16, 5.29, 0, 5.24, 5.75, 5.04, 18, OC.ROCK_TERRAIN),
+    sb(0.41, 16.79, 0.53, 3.13, 5.75, 3.08, 18, OC.ROCK_TERRAIN),
   ]),
   butte_short: Object.freeze([
-    Object.freeze({
-      cx: 0.42,
-      cy: 1.37,
-      cz: 0.26,
-      hx: 7.32,
-      hy: 1.63,
-      hz: 7.29,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({
-      cx: 0.29,
-      cy: 6.24,
-      cz: 0.65,
-      hx: 5.46,
-      hy: 3.25,
-      hz: 5.33,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({ cx: 0.21, cy: 9.49, cz: 0.34, hx: 4.2, hy: 3.25, hz: 4.1, dmg: 18, obsClass: 'rock_terrain' }),
+    sb(0.42, 1.37, 0.26, 7.32, 1.63, 7.29, 18, OC.ROCK_TERRAIN),
+    sb(0.29, 6.24, 0.65, 5.46, 3.25, 5.33, 18, OC.ROCK_TERRAIN),
+    sb(0.21, 9.49, 0.34, 4.2, 3.25, 4.1, 18, OC.ROCK_TERRAIN),
   ]),
-  boulder: Object.freeze([
-    Object.freeze({ cx: 0.6, cy: 1.2, cz: 0.5, hx: 3.8, hy: 1.29, hz: 3.31, dmg: 14, obsClass: 'rock_terrain' }),
-  ]),
+  boulder: Object.freeze([sb(0.6, 1.2, 0.5, 3.8, 1.29, 3.31, 14, OC.ROCK_TERRAIN)]),
   raft: Object.freeze([
-    Object.freeze({ cx: 0, cy: 0.5, cz: 0, hx: 1.9, hy: 0.55, hz: 3.92, dmg: 8, obsClass: 'floating_vessel' }),
-    Object.freeze({
-      cx: 0,
-      cy: 1.88,
-      cz: 0.05,
-      hx: 1.35,
-      hy: 0.83,
-      hz: 1.45,
-      dmg: 8,
-      obsClass: 'floating_vessel',
-    }),
+    sb(0, 0.5, 0, 1.9, 0.55, 3.92, 8, OC.FLOATING_VESSEL),
+    sb(0, 1.88, 0.05, 1.35, 0.83, 1.45, 8, OC.FLOATING_VESSEL),
   ]),
   pirogue: Object.freeze([
-    Object.freeze({ cx: 0, cy: 0.19, cz: 0, hx: 0.88, hy: 0.66, hz: 4.2, dmg: 7, obsClass: 'floating_vessel' }),
-    Object.freeze({
-      cx: 0.32,
-      cy: 2.16,
-      cz: 1.59,
-      hx: 0.77,
-      hy: 1.31,
-      hz: 2.61,
-      dmg: 7,
-      obsClass: 'floating_vessel',
-    }),
+    sb(0, 0.19, 0, 0.88, 0.66, 4.2, 7, OC.FLOATING_VESSEL),
+    sb(0.32, 2.16, 1.59, 0.77, 1.31, 2.61, 7, OC.FLOATING_VESSEL),
   ]),
   snag: Object.freeze([
-    Object.freeze({
-      cx: -0.28,
-      cy: 5.27,
-      cz: -0.19,
-      hx: 0.68,
-      hy: 5.51,
-      hz: 0.64,
-      dmg: 12,
-      obsClass: 'timber_structure',
-    }),
-    Object.freeze({
-      cx: 0.9,
-      cy: 7.86,
-      cz: 0.15,
-      hx: 0.5,
-      hy: 2.91,
-      hz: 0.32,
-      dmg: 12,
-      obsClass: 'timber_structure',
-    }),
-    Object.freeze({
-      cx: -1.59,
-      cy: 7.41,
-      cz: -0.45,
-      hx: 0.64,
-      hy: 0.8,
-      hz: 0.3,
-      dmg: 12,
-      obsClass: 'timber_structure',
-    }),
-    Object.freeze({
-      cx: 2.09,
-      cy: 4.72,
-      cz: -0.57,
-      hx: 0.69,
-      hy: 4.84,
-      hz: 1.27,
-      dmg: 12,
-      obsClass: 'timber_structure',
-    }),
+    sb(-0.28, 5.27, -0.19, 0.68, 5.51, 0.64, 12, OC.TIMBER_STRUCTURE),
+    sb(0.9, 7.86, 0.15, 0.5, 2.91, 0.32, 12, OC.TIMBER_STRUCTURE),
+    sb(-1.59, 7.41, -0.45, 0.64, 0.8, 0.3, 12, OC.TIMBER_STRUCTURE),
+    sb(2.09, 4.72, -0.57, 0.69, 4.84, 1.27, 12, OC.TIMBER_STRUCTURE),
   ]),
   islet: Object.freeze([
-    Object.freeze({
-      cx: -0.09,
-      cy: 0.69,
-      cz: -0.25,
-      hx: 5.91,
-      hy: 0.89,
-      hz: 5.82,
-      dmg: 16,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({
-      cx: 0.14,
-      cy: 4.09,
-      cz: -0.34,
-      hx: 0.72,
-      hy: 4.11,
-      hz: 0.6,
-      dmg: 12,
-      obsClass: 'timber_structure',
-    }),
-    Object.freeze({ cx: 0.83, cy: 9.6, cz: 0, hx: 4.49, hy: 1, hz: 4.4, dmg: 4, obsClass: 'foliage_canopy' }),
+    sb(-0.09, 0.69, -0.25, 5.91, 0.89, 5.82, 16, OC.ROCK_TERRAIN),
+    sb(0.14, 4.09, -0.34, 0.72, 4.11, 0.6, 12, OC.TIMBER_STRUCTURE),
+    sb(0.83, 9.6, 0, 4.49, 1, 4.4, 4, OC.FOLIAGE_CANOPY),
   ]),
   carbet: Object.freeze([
-    Object.freeze({
-      cx: -1.49,
-      cy: 0.5,
-      cz: -0.37,
-      hx: 6.79,
-      hy: 1.3,
-      hz: 6.4,
-      dmg: 13,
-      obsClass: 'timber_structure',
-    }),
-    Object.freeze({ cx: 1.15, cy: 2.8, cz: 0, hx: 4.15, hy: 1, hz: 2.9, dmg: 13, obsClass: 'timber_structure' }),
-    Object.freeze({
-      cx: -0.22,
-      cy: 4.93,
-      cz: 0,
-      hx: 3.44,
-      hy: 1.13,
-      hz: 3.4,
-      dmg: 10,
-      obsClass: 'timber_structure',
-    }),
+    sb(-1.49, 0.5, -0.37, 6.79, 1.3, 6.4, 13, OC.TIMBER_STRUCTURE),
+    sb(1.15, 2.8, 0, 4.15, 1, 2.9, 13, OC.TIMBER_STRUCTURE),
+    sb(-0.22, 4.93, 0, 3.44, 1.13, 3.4, 10, OC.TIMBER_STRUCTURE),
   ]),
   waterfall: Object.freeze([
-    Object.freeze({
-      cx: -21.57,
-      cy: 6.48,
-      cz: -11.23,
-      hx: 9.43,
-      hy: 7.88,
-      hz: 15.23,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
-    Object.freeze({
-      cx: 22.26,
-      cy: 6.52,
-      cz: -10.47,
-      hx: 8.74,
-      hy: 7.83,
-      hz: 14.47,
-      dmg: 18,
-      obsClass: 'rock_terrain',
-    }),
+    sb(-21.57, 6.48, -11.23, 9.43, 7.88, 15.23, 18, OC.ROCK_TERRAIN),
+    sb(22.26, 6.52, -10.47, 8.74, 7.83, 14.47, 18, OC.ROCK_TERRAIN),
   ]),
 });
 
@@ -787,22 +306,27 @@ export const HIT_ZONE_ROLE = Object.freeze({
   LIMB: 'limb',
   ARMOR: 'armor',
 });
+const R_W = HIT_ZONE_ROLE.WEAKPOINT;
+const R_B = HIT_ZONE_ROLE.BODY;
+const R_L = HIT_ZONE_ROLE.LIMB;
+const R_A = HIT_ZONE_ROLE.ARMOR;
 
 export const HIT_ZONE_SPEC = Object.freeze({
-  [HIT_ZONE_ROLE.WEAKPOINT]: Object.freeze({ damageMul: 1.5, debugHex: 0xfde047 }),
-  [HIT_ZONE_ROLE.BODY]: Object.freeze({ damageMul: 1.0, debugHex: null }),
-  [HIT_ZONE_ROLE.LIMB]: Object.freeze({ damageMul: 0.65, debugHex: 0x94a3b8 }),
-  [HIT_ZONE_ROLE.ARMOR]: Object.freeze({ damageMul: 0.0, debugHex: 0x64748b }),
+  [R_W]: Object.freeze({ damageMul: 1.5, debugHex: 0xfde047 }),
+  [R_B]: Object.freeze({ damageMul: 1.0, debugHex: null }),
+  [R_L]: Object.freeze({ damageMul: 0.65, debugHex: 0x94a3b8 }),
+  [R_A]: Object.freeze({ damageMul: 0.0, debugHex: 0x64748b }),
 });
 
 const _partEuler = new THREE.Euler();
 
-function defEnemyPart(id, role, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0, animMeta = null) {
+function dp(id, role, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0, meta = 0) {
   const hasRot = Boolean(rx || ry || rz);
   const localQuat = hasRot
     ? new THREE.Quaternion().setFromEuler(_partEuler.set(rx, ry, rz, 'YXZ'))
     : new THREE.Quaternion();
-  const spec = HIT_ZONE_SPEC[role] || HIT_ZONE_SPEC[HIT_ZONE_ROLE.BODY];
+  const spec = HIT_ZONE_SPEC[role] || HIT_ZONE_SPEC[R_B];
+  const isArr = Array.isArray(meta);
   return Object.freeze({
     id,
     role,
@@ -818,12 +342,12 @@ function defEnemyPart(id, role, cx, cy, cz, hx, hy, hz, rx = 0, ry = 0, rz = 0, 
     rz,
     hasRot,
     localQuat,
-    detachBit: animMeta?.detachBit || 0,
-    spiderLeg: Boolean(animMeta?.spiderLeg),
-    wingSide: animMeta?.wingSide || 0,
-    pivotX: animMeta?.pivotX || 0,
-    pivotY: animMeta?.pivotY || 0,
-    pivotZ: animMeta?.pivotZ || 0,
+    detachBit: isArr ? meta[0] || 0 : meta || 0,
+    spiderLeg: Boolean(isArr && meta[1]),
+    wingSide: isArr ? meta[2] || 0 : 0,
+    pivotX: isArr ? meta[3] || 0 : 0,
+    pivotY: isArr ? meta[4] || 0 : 0,
+    pivotZ: isArr ? meta[5] || 0 : 0,
   });
 }
 
@@ -838,206 +362,82 @@ export function computeEnemyWingFlap(e, timeSec) {
  * Auto-derived from real 3D meshes by `task hitboxes:sync` (`src/entities/enemyHitboxes.js`).
  */
 export const ENEMY_HITBOXES = Object.freeze({
-  xfoil: Object.freeze({
-    broadRadius: 3.45,
-    parts: Object.freeze([
-      defEnemyPart('eye', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.06, -1.75, 0.36, 0.36, 0.36),
-      defEnemyPart('core', HIT_ZONE_ROLE.BODY, 0, 0.03, -0.1, 0.46, 0.33, 2.14),
-      defEnemyPart('foil_diag_a', HIT_ZONE_ROLE.LIMB, 0, 0, 0.35, 2.75, 0.14, 0.7, 0, 0, 0.63, { detachBit: 1 }),
-      defEnemyPart('foil_diag_b', HIT_ZONE_ROLE.LIMB, 0, 0, 0.35, 2.75, 0.14, 0.7, 0, 0, -0.61, { detachBit: 2 }),
-    ]),
-  }),
-  skimmer: Object.freeze({
-    broadRadius: 3.45,
-    parts: Object.freeze([
-      defEnemyPart('canopy', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.42, -0.2, 0.4, 0.4, 0.4),
-      defEnemyPart('bridge', HIT_ZONE_ROLE.BODY, 0, 0.231, 0.25, 0.9, 0.18, 0.85),
-      defEnemyPart('pontoon_l', HIT_ZONE_ROLE.BODY, -0.95, 0.1, -0.25, 0.36, 0.28, 2.15),
-      defEnemyPart('pontoon_r', HIT_ZONE_ROLE.BODY, 0.95, 0.1, -0.25, 0.36, 0.28, 2.15),
-    ]),
-  }),
-  frigate: Object.freeze({
-    broadRadius: 6.95,
-    parts: Object.freeze([
-      defEnemyPart('dorsal_fin', HIT_ZONE_ROLE.WEAKPOINT, 0, 1.996, 0.4, 0.72, 1.204, 1.8),
-      defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.155, -0.1, 4.4, 0.935, 4.7),
-      defEnemyPart('ventral_fin', HIT_ZONE_ROLE.LIMB, 0, -1.65, 0.45, 0.6, 0.95, 1.45, 0, 0, 0, { detachBit: 3 }),
-      defEnemyPart('pod_l', HIT_ZONE_ROLE.LIMB, -3.8, 0.1, 1.01, 0.48, 0.42, 1.61, 0, 0, 0, { detachBit: 1 }),
-      defEnemyPart('pod_r', HIT_ZONE_ROLE.LIMB, 3.8, 0.1, 1.01, 0.48, 0.42, 1.61, 0, 0, 0, { detachBit: 2 }),
-    ]),
-  }),
-  crawler: Object.freeze({
-    broadRadius: 4.1,
-    parts: Object.freeze([
-      defEnemyPart('visor', HIT_ZONE_ROLE.WEAKPOINT, 0, 1.08, -1.04, 0.565, 0.34, 0.34),
-      defEnemyPart('turret', HIT_ZONE_ROLE.BODY, -0.311, 1.023, -0.325, 1.131, 0.327, 2.425),
-      defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.267, -0.1, 1.85, 0.617, 2.2),
-    ]),
-  }),
-  gunship: Object.freeze({
-    broadRadius: 6.1,
-    parts: Object.freeze([
-      defEnemyPart('cockpit', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.52, -2.55, 0.585, 0.42, 0.42),
-      defEnemyPart('hull', HIT_ZONE_ROLE.BODY, 0, 0.19, 0.1, 1.45, 0.91, 3.7),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -2.634, 0.55, 0.029, 1.865, 0.75, 0.909, 0, -0.033, 0, {
-        detachBit: 3,
-      }),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 2.634, 0.55, 0.029, 1.865, 0.75, 0.909, 0, 0.033, 0, {
-        detachBit: 4,
-      }),
-      defEnemyPart('rotor_l', HIT_ZONE_ROLE.LIMB, -3.8, 1.32, -0.2, 1.25, 0.32, 1.25, 0, 0, 0, { detachBit: 1 }),
-      defEnemyPart('rotor_r', HIT_ZONE_ROLE.LIMB, 3.8, 1.32, -0.2, 1.25, 0.32, 1.25, 0, 0, 0, { detachBit: 2 }),
-    ]),
-  }),
-  interceptor: Object.freeze({
-    broadRadius: 3.3,
-    parts: Object.freeze([
-      defEnemyPart('eye', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.12, -1.55, 0.32, 0.32, 0.32),
-      defEnemyPart('core', HIT_ZONE_ROLE.BODY, 0, 0.06, -0.275, 0.553, 0.28, 2.125),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -0.606, 0, 1.343, 0.286, 0.12, 1.007, 0, 0, 0, { detachBit: 1 }),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.467, -0.096, 0.052, 0.321, 0.12, 1.517, 0, 0.588, 0, {
-        detachBit: 1,
-      }),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 0.606, 0, 1.343, 0.286, 0.12, 1.007, 0, 0, 0, { detachBit: 2 }),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.467, -0.096, 0.052, 0.321, 0.12, 1.517, 0, -0.588, 0, {
-        detachBit: 2,
-      }),
-    ]),
-  }),
-  wasp_toucan: Object.freeze({
-    broadRadius: 4.3,
-    parts: Object.freeze([
-      defEnemyPart('beak_head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.055, 2.285, 0.545, 0.505, 1.465),
-      defEnemyPart('body', HIT_ZONE_ROLE.BODY, 0, 0.02, -1.335, 0.85, 0.6, 2.485),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.581, 0.314, -0.775, 1.046, 0.14, 0.675, 0, 0, -0.124, {
-        detachBit: 1,
-        wingSide: -1,
-        pivotX: -0.55,
-        pivotY: 0.18,
-        pivotZ: -0.1,
-      }),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -3.007, 0.481, -1.032, 0.398, 0.14, 0.316, 0, 0, -0.129, {
-        detachBit: 1,
-        wingSide: -1,
-        pivotX: -0.55,
-        pivotY: 0.18,
-        pivotZ: -0.1,
-      }),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.581, 0.314, -0.775, 1.046, 0.14, 0.675, 0, 0, 0.124, {
-        detachBit: 2,
-        wingSide: 1,
-        pivotX: 0.55,
-        pivotY: 0.18,
-        pivotZ: -0.1,
-      }),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 3.007, 0.481, -1.032, 0.398, 0.14, 0.316, 0, 0, 0.129, {
-        detachBit: 2,
-        wingSide: 1,
-        pivotX: 0.55,
-        pivotY: 0.18,
-        pivotZ: -0.1,
-      }),
-    ]),
-  }),
-  wasp_macaw: Object.freeze({
-    broadRadius: 4.8,
-    parts: Object.freeze([
-      defEnemyPart('head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.06, 1.225, 0.66, 0.5, 1.125),
-      defEnemyPart('body', HIT_ZONE_ROLE.BODY, 0, 0.04, -1.255, 0.66, 0.52, 2.755),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -1.501, 0.295, -0.65, 1.18, 0.14, 0.666, 0, -0.165, -0.042, {
-        detachBit: 1,
-        wingSide: -1,
-        pivotX: -0.45,
-        pivotY: 0.18,
-        pivotZ: 0.2,
-      }),
-      defEnemyPart('wing_l', HIT_ZONE_ROLE.LIMB, -3.377, -0.003, -1.014, 0.897, 0.14, 0.463, 0, -0.116, 0.341, {
-        detachBit: 1,
-        wingSide: -1,
-        pivotX: -0.45,
-        pivotY: 0.18,
-        pivotZ: 0.2,
-      }),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 1.501, 0.295, -0.65, 1.18, 0.14, 0.666, 0, 0.165, 0.042, {
-        detachBit: 2,
-        wingSide: 1,
-        pivotX: 0.45,
-        pivotY: 0.18,
-        pivotZ: 0.2,
-      }),
-      defEnemyPart('wing_r', HIT_ZONE_ROLE.LIMB, 3.377, -0.003, -1.014, 0.897, 0.14, 0.463, 0, 0.116, -0.341, {
-        detachBit: 2,
-        wingSide: 1,
-        pivotX: 0.45,
-        pivotY: 0.18,
-        pivotZ: 0.2,
-      }),
-    ]),
-  }),
-  piranha: Object.freeze({
-    broadRadius: 3.95,
-    parts: Object.freeze([
-      defEnemyPart('jaw_head', HIT_ZONE_ROLE.WEAKPOINT, 0, 0.28, 2.205, 0.88, 0.7, 0.945),
-      defEnemyPart('torso', HIT_ZONE_ROLE.BODY, 0, 0.417, -2.052, 1.014, 0.59, 0.748),
-      defEnemyPart('torso', HIT_ZONE_ROLE.BODY, 0, 0.393, 0.086, 1.18, 0.853, 1.389),
-      defEnemyPart('fin_l', HIT_ZONE_ROLE.LIMB, -1.725, 0.049, -0.7, 0.872, 0.15, 0.749, 0, -0.061, 0, {
-        detachBit: 1,
-      }),
-      defEnemyPart('fin_r', HIT_ZONE_ROLE.LIMB, 1.725, 0.049, -0.7, 0.872, 0.15, 0.749, 0, 0.061, 0, {
-        detachBit: 2,
-      }),
-    ]),
-  }),
-  cayman: Object.freeze({
-    broadRadius: 5.15,
-    parts: Object.freeze([
-      defEnemyPart('core', HIT_ZONE_ROLE.WEAKPOINT, 0, 1.48, 0.15, 0.98, 0.68, 0.98),
-      defEnemyPart('chassis', HIT_ZONE_ROLE.BODY, 0, 0.186, 0.01, 1.55, 0.806, 1.81),
-      defEnemyPart('mandibles', HIT_ZONE_ROLE.BODY, 0, 0.125, 1.7, 0.85, 0.595, 1.05),
-      defEnemyPart('leg_upper_0', HIT_ZONE_ROLE.LIMB, 1.914, 0.995, 1.455, 0.834, 0.475, 0.52, 0, -0.65, 0, {
-        detachBit: 1,
-        spiderLeg: true,
-      }),
-      defEnemyPart('leg_lower_0', HIT_ZONE_ROLE.LIMB, 2.53, -0.235, 1.924, 0.553, 1.528, 0.42, 0, -0.65, 0.742, {
-        detachBit: 1,
-        spiderLeg: true,
-      }),
-      defEnemyPart('leg_upper_1', HIT_ZONE_ROLE.LIMB, 1.914, 0.995, -1.455, 0.834, 0.475, 0.52, 0, 0.65, 0, {
-        detachBit: 2,
-        spiderLeg: true,
-      }),
-      defEnemyPart('leg_lower_1', HIT_ZONE_ROLE.LIMB, 2.53, -0.235, -1.924, 0.553, 1.528, 0.42, 0, 0.65, 0.742, {
-        detachBit: 2,
-        spiderLeg: true,
-      }),
-      defEnemyPart('leg_upper_2', HIT_ZONE_ROLE.LIMB, -1.914, 0.995, 1.455, 0.834, 0.475, 0.52, 0, 0.65, 0, {
-        detachBit: 3,
-        spiderLeg: true,
-      }),
-      defEnemyPart('leg_lower_2', HIT_ZONE_ROLE.LIMB, -2.53, -0.235, 1.924, 0.553, 1.528, 0.42, 0, 0.65, -0.742, {
-        detachBit: 3,
-        spiderLeg: true,
-      }),
-      defEnemyPart('leg_upper_3', HIT_ZONE_ROLE.LIMB, -1.914, 0.995, -1.455, 0.834, 0.475, 0.52, 0, -0.65, 0, {
-        detachBit: 4,
-        spiderLeg: true,
-      }),
-      defEnemyPart(
-        'leg_lower_3',
-        HIT_ZONE_ROLE.LIMB,
-        -2.517,
-        -0.271,
-        -1.913,
-        0.57,
-        1.523,
-        0.42,
-        0,
-        -0.65,
-        -0.705,
-        { detachBit: 4, spiderLeg: true }
-      ),
-    ]),
-  }),
+  xfoil: ep(3.45, [
+    dp('eye', R_W, 0, 0.06, -1.75, 0.36, 0.36, 0.36),
+    dp('core', R_B, 0, 0.03, -0.1, 0.46, 0.33, 2.14),
+    dp('foil_diag_a', R_L, 0, 0, 0.35, 2.75, 0.14, 0.7, 0, 0, 0.63, 1),
+    dp('foil_diag_b', R_L, 0, 0, 0.35, 2.75, 0.14, 0.7, 0, 0, -0.61, 2),
+  ]),
+  skimmer: ep(3.45, [
+    dp('canopy', R_W, 0, 0.42, -0.2, 0.4, 0.4, 0.4),
+    dp('bridge', R_B, 0, 0.231, 0.25, 0.9, 0.18, 0.85),
+    dp('pontoon_l', R_B, -0.95, 0.1, -0.25, 0.36, 0.28, 2.15),
+    dp('pontoon_r', R_B, 0.95, 0.1, -0.25, 0.36, 0.28, 2.15),
+  ]),
+  frigate: ep(6.95, [
+    dp('dorsal_fin', R_W, 0, 1.996, 0.4, 0.72, 1.204, 1.8),
+    dp('hull', R_B, 0, 0.155, -0.1, 4.4, 0.935, 4.7),
+    dp('ventral_fin', R_L, 0, -1.65, 0.45, 0.6, 0.95, 1.45, 0, 0, 0, 3),
+    dp('pod_l', R_L, -3.8, 0.1, 1.01, 0.48, 0.42, 1.61, 0, 0, 0, 1),
+    dp('pod_r', R_L, 3.8, 0.1, 1.01, 0.48, 0.42, 1.61, 0, 0, 0, 2),
+  ]),
+  crawler: ep(4.1, [
+    dp('visor', R_W, 0, 1.08, -1.04, 0.565, 0.34, 0.34),
+    dp('turret', R_B, -0.311, 1.023, -0.325, 1.131, 0.327, 2.425),
+    dp('hull', R_B, 0, 0.267, -0.1, 1.85, 0.617, 2.2),
+  ]),
+  gunship: ep(6.1, [
+    dp('cockpit', R_W, 0, 0.52, -2.55, 0.585, 0.42, 0.42),
+    dp('hull', R_B, 0, 0.19, 0.1, 1.45, 0.91, 3.7),
+    dp('wing_l', R_L, -2.634, 0.55, 0.029, 1.865, 0.75, 0.909, 0, -0.033, 0, 3),
+    dp('wing_r', R_L, 2.634, 0.55, 0.029, 1.865, 0.75, 0.909, 0, 0.033, 0, 4),
+    dp('rotor_l', R_L, -3.8, 1.32, -0.2, 1.25, 0.32, 1.25, 0, 0, 0, 1),
+    dp('rotor_r', R_L, 3.8, 1.32, -0.2, 1.25, 0.32, 1.25, 0, 0, 0, 2),
+  ]),
+  interceptor: ep(3.3, [
+    dp('eye', R_W, 0, 0.12, -1.55, 0.32, 0.32, 0.32),
+    dp('core', R_B, 0, 0.06, -0.275, 0.553, 0.28, 2.125),
+    dp('wing_l', R_L, -0.606, 0, 1.343, 0.286, 0.12, 1.007, 0, 0, 0, 1),
+    dp('wing_l', R_L, -1.467, -0.096, 0.052, 0.321, 0.12, 1.517, 0, 0.588, 0, 1),
+    dp('wing_r', R_L, 0.606, 0, 1.343, 0.286, 0.12, 1.007, 0, 0, 0, 2),
+    dp('wing_r', R_L, 1.467, -0.096, 0.052, 0.321, 0.12, 1.517, 0, -0.588, 0, 2),
+  ]),
+  wasp_toucan: ep(4.3, [
+    dp('beak_head', R_W, 0, 0.055, 2.285, 0.545, 0.505, 1.465),
+    dp('body', R_B, 0, 0.02, -1.335, 0.85, 0.6, 2.485),
+    dp('wing_l', R_L, -1.581, 0.314, -0.775, 1.046, 0.14, 0.675, 0, 0, -0.124, [1, 0, -1, -0.55, 0.18, -0.1]),
+    dp('wing_l', R_L, -3.007, 0.481, -1.032, 0.398, 0.14, 0.316, 0, 0, -0.129, [1, 0, -1, -0.55, 0.18, -0.1]),
+    dp('wing_r', R_L, 1.581, 0.314, -0.775, 1.046, 0.14, 0.675, 0, 0, 0.124, [2, 0, 1, 0.55, 0.18, -0.1]),
+    dp('wing_r', R_L, 3.007, 0.481, -1.032, 0.398, 0.14, 0.316, 0, 0, 0.129, [2, 0, 1, 0.55, 0.18, -0.1]),
+  ]),
+  wasp_macaw: ep(4.8, [
+    dp('head', R_W, 0, 0.06, 1.225, 0.66, 0.5, 1.125),
+    dp('body', R_B, 0, 0.04, -1.255, 0.66, 0.52, 2.755),
+    dp('wing_l', R_L, -1.501, 0.295, -0.65, 1.18, 0.14, 0.666, 0, -0.165, -0.042, [1, 0, -1, -0.45, 0.18, 0.2]),
+    dp('wing_l', R_L, -3.377, -0.003, -1.014, 0.897, 0.14, 0.463, 0, -0.116, 0.341, [1, 0, -1, -0.45, 0.18, 0.2]),
+    dp('wing_r', R_L, 1.501, 0.295, -0.65, 1.18, 0.14, 0.666, 0, 0.165, 0.042, [2, 0, 1, 0.45, 0.18, 0.2]),
+    dp('wing_r', R_L, 3.377, -0.003, -1.014, 0.897, 0.14, 0.463, 0, 0.116, -0.341, [2, 0, 1, 0.45, 0.18, 0.2]),
+  ]),
+  piranha: ep(3.95, [
+    dp('jaw_head', R_W, 0, 0.28, 2.205, 0.88, 0.7, 0.945),
+    dp('torso', R_B, 0, 0.417, -2.052, 1.014, 0.59, 0.748),
+    dp('torso', R_B, 0, 0.393, 0.086, 1.18, 0.853, 1.389),
+    dp('fin_l', R_L, -1.725, 0.049, -0.7, 0.872, 0.15, 0.749, 0, -0.061, 0, 1),
+    dp('fin_r', R_L, 1.725, 0.049, -0.7, 0.872, 0.15, 0.749, 0, 0.061, 0, 2),
+  ]),
+  cayman: ep(5.15, [
+    dp('core', R_W, 0, 1.48, 0.15, 0.98, 0.68, 0.98),
+    dp('chassis', R_B, 0, 0.186, 0.01, 1.55, 0.806, 1.81),
+    dp('mandibles', R_B, 0, 0.125, 1.7, 0.85, 0.595, 1.05),
+    dp('leg_upper_0', R_L, 1.914, 0.995, 1.455, 0.834, 0.475, 0.52, 0, -0.65, 0, [1, 1]),
+    dp('leg_lower_0', R_L, 2.53, -0.235, 1.924, 0.553, 1.528, 0.42, 0, -0.65, 0.742, [1, 1]),
+    dp('leg_upper_1', R_L, 1.914, 0.995, -1.455, 0.834, 0.475, 0.52, 0, 0.65, 0, [2, 1]),
+    dp('leg_lower_1', R_L, 2.53, -0.235, -1.924, 0.553, 1.528, 0.42, 0, 0.65, 0.742, [2, 1]),
+    dp('leg_upper_2', R_L, -1.914, 0.995, 1.455, 0.834, 0.475, 0.52, 0, 0.65, 0, [3, 1]),
+    dp('leg_lower_2', R_L, -2.53, -0.235, 1.924, 0.553, 1.528, 0.42, 0, 0.65, -0.742, [3, 1]),
+    dp('leg_upper_3', R_L, -1.914, 0.995, -1.455, 0.834, 0.475, 0.52, 0, -0.65, 0, [4, 1]),
+    dp('leg_lower_3', R_L, -2.517, -0.271, -1.913, 0.57, 1.523, 0.42, 0, -0.65, -0.705, [4, 1]),
+  ]),
 });
 
 export function getEnemyHitboxProfile(e) {
@@ -1202,101 +602,54 @@ function emitNodeObb(node, lx, ly, lz, hx, hy, hz, id, kind, role, targetRef, ph
   emit(_bossObb, _bossMeta);
 }
 
-function emitAutoBossList(nodes, boxes, prefix, kind, role, emit) {
-  for (let i = 0; i < nodes.length; i++) {
-    const rec = nodes[i];
-    const box = boxes[i];
-    if (!rec?.alive || !box) continue;
+function emitBox(node, box, id, kind, role, targetRef, physical, emit) {
+  if (node && box) {
     emitNodeObb(
-      rec.group,
+      node,
       box.lx,
       box.ly,
       box.lz,
       box.hx,
       box.hy,
       box.hz,
-      `${prefix}_${i}`,
+      id,
       kind,
       role,
-      rec,
-      false,
+      targetRef,
+      physical,
       emit,
-      box.rotZ
+      box.rotZ || 0
     );
   }
 }
 
+function emitAutoBossList(nodes, boxes, prefix, kind, role, emit) {
+  for (let i = 0; i < nodes.length; i++) {
+    const rec = nodes[i];
+    if (rec?.alive && boxes[i]) emitBox(rec.group, boxes[i], `${prefix}_${i}`, kind, role, rec, false, emit);
+  }
+}
+
 function emitAutoBossBoaParts(b, bp, emit) {
-  if (bp.skull) {
-    const s = bp.skull;
-    emitNodeObb(
-      b.headGroup,
-      s.lx,
-      s.ly,
-      s.lz,
-      s.hx,
-      s.hy,
-      s.hz,
-      'boa_skull',
-      'boa_head',
-      HIT_ZONE_ROLE.ARMOR,
-      null,
-      true,
-      emit
-    );
-  }
-  if (bp.upperJaw) {
-    const u = bp.upperJaw;
-    emitNodeObb(
-      b.upperJaw,
-      u.lx,
-      u.ly,
-      u.lz,
-      u.hx,
-      u.hy,
-      u.hz,
-      'boa_upper_jaw',
-      'boa_head',
-      HIT_ZONE_ROLE.ARMOR,
-      null,
-      true,
-      emit
-    );
-  }
-  if (bp.lowerJaw) {
-    const l = bp.lowerJaw;
-    emitNodeObb(
-      b.lowerJaw,
-      l.lx,
-      l.ly,
-      l.lz,
-      l.hx,
-      l.hy,
-      l.hz,
-      'boa_lower_jaw',
-      'boa_head',
-      HIT_ZONE_ROLE.ARMOR,
-      null,
-      true,
-      emit
-    );
-  }
-  const sp = bp.spineProto;
+  emitBox(b.headGroup, bp.skull, 'boa_skull', 'boa_head', R_A, null, true, emit);
+  emitBox(b.upperJaw, bp.upperJaw, 'boa_upper_jaw', 'boa_head', R_A, null, true, emit);
+  emitBox(b.lowerJaw, bp.lowerJaw, 'boa_lower_jaw', 'boa_head', R_A, null, true, emit);
+  const spb = bp.spineProto;
   const segs = b.spineSegments || [];
   for (let i = 0; i < segs.length; i++) {
     const seg = segs[i];
     const g = seg.girth || 1;
     emitNodeObb(
       seg.group,
-      sp.lx * g,
-      sp.ly * g,
-      sp.lz,
-      sp.hx * g,
-      sp.hy * g,
-      sp.hz,
+      spb.lx * g,
+      spb.ly * g,
+      spb.lz,
+      spb.hx * g,
+      spb.hy * g,
+      spb.hz,
       `boa_spine_${i}`,
       'boa_spine',
-      HIT_ZONE_ROLE.ARMOR,
+      R_A,
       null,
       true,
       emit
@@ -1306,85 +659,17 @@ function emitAutoBossBoaParts(b, bp, emit) {
 
 function emitAutoBossHitboxes(b, emit) {
   const ah = b.autoHitboxes;
-  if (b.subPhase === 'A') {
-    emitAutoBossList(b.shieldGens || [], ah.shieldGens, 'shield_gen', 'shield_gen', HIT_ZONE_ROLE.WEAKPOINT, emit);
-  }
-  if (b.subPhase === 'B' && ah.core && b.bridgeCoreGroup) {
-    const c = ah.core;
-    emitNodeObb(
-      b.bridgeCoreGroup,
-      c.lx,
-      c.ly,
-      c.lz,
-      c.hx,
-      c.hy,
-      c.hz,
-      'bridge_core',
-      'core',
-      HIT_ZONE_ROLE.WEAKPOINT,
-      b,
-      false,
-      emit
-    );
-  }
-  emitAutoBossList(b.barbettes || [], ah.barbettes, 'barbette', 'barbette', HIT_ZONE_ROLE.WEAKPOINT, emit);
+  if (b.subPhase === 'A')
+    emitAutoBossList(b.shieldGens || [], ah.shieldGens, 'shield_gen', 'shield_gen', R_W, emit);
+  if (b.subPhase === 'B') emitBox(b.bridgeCoreGroup, ah.core, 'bridge_core', 'core', R_W, b, false, emit);
+  emitAutoBossList(b.barbettes || [], ah.barbettes, 'barbette', 'barbette', R_W, emit);
   if (!b.isSerpentine || b.subPhase === 'B') {
-    if (ah.shutterL && b.shutterL) {
-      const s = ah.shutterL;
-      emitNodeObb(
-        b.shutterL,
-        s.lx,
-        s.ly,
-        s.lz,
-        s.hx,
-        s.hy,
-        s.hz,
-        'shutter_l',
-        'armor',
-        HIT_ZONE_ROLE.ARMOR,
-        null,
-        false,
-        emit
-      );
-    }
-    if (ah.shutterR && b.shutterR) {
-      const s = ah.shutterR;
-      emitNodeObb(
-        b.shutterR,
-        s.lx,
-        s.ly,
-        s.lz,
-        s.hx,
-        s.hy,
-        s.hz,
-        'shutter_r',
-        'armor',
-        HIT_ZONE_ROLE.ARMOR,
-        null,
-        false,
-        emit
-      );
-    }
+    emitBox(b.shutterL, ah.shutterL, 'shutter_l', 'armor', R_A, null, false, emit);
+    emitBox(b.shutterR, ah.shutterR, 'shutter_r', 'armor', R_A, null, false, emit);
   }
   for (let i = 0; i < ah.armor.length; i++) {
     const a = ah.armor[i];
-    const node = b[a.nodeKey] || b.carrierHull;
-    emitNodeObb(
-      node,
-      a.lx,
-      a.ly,
-      a.lz,
-      a.hx,
-      a.hy,
-      a.hz,
-      a.id,
-      'armor',
-      HIT_ZONE_ROLE.ARMOR,
-      null,
-      false,
-      emit,
-      a.rotZ
-    );
+    emitBox(b[a.nodeKey] || b.carrierHull, a, a.id, 'armor', R_A, null, false, emit);
   }
   if (ah.boaParts) emitAutoBossBoaParts(b, ah.boaParts, emit);
 }
@@ -1427,220 +712,51 @@ export function forEachBossHitbox(b, emit) {
  */
 export const BOSS_AUTO_HITBOXES = Object.freeze({
   ironBastion: Object.freeze({
-    shieldGens: Object.freeze([
-      Object.freeze({ lx: 0, ly: 2.2, lz: 0, hx: 1.69, hy: 1.664, hz: 1.664, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 2.2, lz: 0, hx: 1.69, hy: 1.664, hz: 1.664, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 2.2, lz: 0, hx: 1.69, hy: 1.664, hz: 1.664, rotZ: 0 }),
-    ]),
-    barbettes: Object.freeze([
-      Object.freeze({ lx: 0, ly: 0.7, lz: -0.675, hx: 1.664, hy: 0.7, hz: 2.425, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.7, lz: -0.675, hx: 1.664, hy: 0.7, hz: 2.425, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.7, lz: -0.675, hx: 1.664, hy: 0.7, hz: 2.425, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.7, lz: -0.675, hx: 1.664, hy: 0.7, hz: 2.425, rotZ: 0 }),
-    ]),
-    core: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 1.84, hy: 1.84, hz: 1.84, rotZ: 0 }),
-    shutterL: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 1.2, hy: 2.3, hz: 0.4, rotZ: 0 }),
-    shutterR: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 1.2, hy: 2.3, hz: 0.4, rotZ: 0 }),
+    shieldGens: rep(3, bb(0, 2.2, 0, 1.69, 1.664, 1.664)),
+    barbettes: rep(4, bb(0, 0.7, -0.675, 1.664, 0.7, 2.425)),
+    core: bb(0, 0, 0, 1.84, 1.84, 1.84),
+    shutterL: bb(0, 0, 0, 1.2, 2.3, 0.4),
+    shutterR: bb(0, 0, 0, 1.2, 2.3, 0.4),
     armor: Object.freeze([
-      Object.freeze({
-        nodeKey: 'carrierHull',
-        id: 'hull_0',
-        lx: 0,
-        ly: 3.779,
-        lz: -25.774,
-        hx: 15.581,
-        hy: 4.571,
-        hz: 10.346,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'carrierHull',
-        id: 'hull_1',
-        lx: 0,
-        ly: 4.075,
-        lz: 4.345,
-        hx: 17.49,
-        hy: 4.875,
-        hz: 19.774,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'carrierHull',
-        id: 'hull_2',
-        lx: 0,
-        ly: 3.771,
-        lz: 31.62,
-        hx: 13.919,
-        hy: 4.418,
-        hz: 7.5,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'carrierHull',
-        id: 'superstructure_0',
-        lx: 3.2,
-        ly: 16.275,
-        lz: 14.25,
-        hx: 2.691,
-        hy: 7.325,
-        hz: 3.12,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'carrierHull',
-        id: 'superstructure_1',
-        lx: 3.2,
-        ly: 13.375,
-        lz: 20.75,
-        hx: 2.852,
-        hy: 4.425,
-        hz: 3.12,
-        rotZ: 0,
-      }),
+      ba('carrierHull', 'hull_0', 0, 3.779, -25.774, 15.581, 4.571, 10.346),
+      ba('carrierHull', 'hull_1', 0, 4.075, 4.345, 17.49, 4.875, 19.774),
+      ba('carrierHull', 'hull_2', 0, 3.771, 31.62, 13.919, 4.418, 7.5),
+      ba('carrierHull', 'superstructure_0', 3.2, 16.275, 14.25, 2.691, 7.325, 3.12),
+      ba('carrierHull', 'superstructure_1', 3.2, 13.375, 20.75, 2.852, 4.425, 3.12),
     ]),
     boaParts: null,
   }),
   canyonGoliath: Object.freeze({
-    shieldGens: Object.freeze([
-      Object.freeze({ lx: 0, ly: 0, lz: -2, hx: 3.29, hy: 2.85, hz: 2.807, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0, lz: -2, hx: 3.29, hy: 2.85, hz: 2.807, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0, lz: -2, hx: 3.29, hy: 2.85, hz: 2.807, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0, lz: -2, hx: 3.29, hy: 2.85, hz: 2.807, rotZ: 0 }),
-    ]),
-    barbettes: Object.freeze([
-      Object.freeze({ lx: 0, ly: 0.015, lz: -0.675, hx: 1.15, hy: 0.6, hz: 1.825, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.015, lz: -0.675, hx: 1.15, hy: 0.6, hz: 1.825, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.015, lz: -0.675, hx: 1.15, hy: 0.6, hz: 1.825, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.015, lz: -0.675, hx: 1.15, hy: 0.6, hz: 1.825, rotZ: 0 }),
-    ]),
-    core: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 1.978, hy: 1.978, hz: 1.978, rotZ: 0 }),
-    shutterL: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 1.1, hy: 1.8, hz: 0.65, rotZ: 0 }),
-    shutterR: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 1.1, hy: 1.8, hz: 0.65, rotZ: 0 }),
+    shieldGens: rep(4, bb(0, 0, -2, 3.29, 2.85, 2.807)),
+    barbettes: rep(4, bb(0, 0.015, -0.675, 1.15, 0.6, 1.825)),
+    core: bb(0, 0, 0, 1.978, 1.978, 1.978),
+    shutterL: bb(0, 0, 0, 1.1, 1.8, 0.65),
+    shutterR: bb(0, 0, 0, 1.1, 1.8, 0.65),
     armor: Object.freeze([
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'core_hull',
-        lx: 0,
-        ly: -0.029,
-        lz: 4.15,
-        hx: 4.6,
-        hy: 4.229,
-        hz: 6.35,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'arm_l',
-        lx: -8.4,
-        ly: 0,
-        lz: 1.65,
-        hx: 3.8,
-        hy: 1.556,
-        hz: 3.85,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'arm_r',
-        lx: 8.4,
-        ly: 0,
-        lz: 1.65,
-        hx: 3.8,
-        hy: 1.556,
-        hz: 3.85,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'arm_top',
-        lx: 0,
-        ly: 7.05,
-        lz: 1.65,
-        hx: 1.782,
-        hy: 2.85,
-        hz: 3.85,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'arm_bot',
-        lx: 0,
-        ly: -6.175,
-        lz: 1.65,
-        hx: 1.782,
-        hy: 3.075,
-        hz: 3.85,
-        rotZ: 0,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'blade_0',
-        lx: 6.57,
-        ly: 6.207,
-        lz: 2,
-        hx: 0.5,
-        hy: 4.48,
-        hz: 3.5,
-        rotZ: -0.722,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'blade_1',
-        lx: -6.569,
-        ly: 6.206,
-        lz: 2,
-        hx: 0.5,
-        hy: 4.48,
-        hz: 3.5,
-        rotZ: 0.722,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'blade_2',
-        lx: -9.387,
-        ly: -9.387,
-        lz: 1.275,
-        hx: 0.5,
-        hy: 0.5,
-        hz: 1.725,
-        rotZ: -0.785,
-      }),
-      Object.freeze({
-        nodeKey: 'hullRig',
-        id: 'blade_3',
-        lx: 9.387,
-        ly: -9.387,
-        lz: 1.275,
-        hx: 0.5,
-        hy: 0.5,
-        hz: 1.725,
-        rotZ: 0.785,
-      }),
+      ba('hullRig', 'core_hull', 0, -0.029, 4.15, 4.6, 4.229, 6.35),
+      ba('hullRig', 'arm_l', -8.4, 0, 1.65, 3.8, 1.556, 3.85),
+      ba('hullRig', 'arm_r', 8.4, 0, 1.65, 3.8, 1.556, 3.85),
+      ba('hullRig', 'arm_top', 0, 7.05, 1.65, 1.782, 2.85, 3.85),
+      ba('hullRig', 'arm_bot', 0, -6.175, 1.65, 1.782, 3.075, 3.85),
+      ba('hullRig', 'blade_0', 6.57, 6.207, 2, 0.5, 4.48, 3.5, -0.722),
+      ba('hullRig', 'blade_1', -6.569, 6.206, 2, 0.5, 4.48, 3.5, 0.722),
+      ba('hullRig', 'blade_2', -9.387, -9.387, 1.275, 0.5, 0.5, 1.725, -0.785),
+      ba('hullRig', 'blade_3', 9.387, -9.387, 1.275, 0.5, 0.5, 1.725, 0.785),
     ]),
     boaParts: null,
   }),
   amazonBoa: Object.freeze({
-    shieldGens: Object.freeze([
-      Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 2.88, hy: 2.88, hz: 2.88, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 2.88, hy: 2.88, hz: 2.88, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 2.88, hy: 2.88, hz: 2.88, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 2.88, hy: 2.88, hz: 2.88, rotZ: 0 }),
-    ]),
-    barbettes: Object.freeze([
-      Object.freeze({ lx: 0, ly: 0.005, lz: 0.575, hx: 1.05, hy: 0.6, hz: 1.625, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.005, lz: 0.575, hx: 1.05, hy: 0.6, hz: 1.625, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.005, lz: 0.575, hx: 1.05, hy: 0.6, hz: 1.625, rotZ: 0 }),
-      Object.freeze({ lx: 0, ly: 0.005, lz: 0.575, hx: 1.05, hy: 0.6, hz: 1.625, rotZ: 0 }),
-    ]),
-    core: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 2.42, hy: 2.383, hz: 2.291, rotZ: 0 }),
-    shutterL: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 0.875, hy: 1.175, hz: 0.575, rotZ: 0 }),
-    shutterR: Object.freeze({ lx: 0, ly: 0, lz: 0, hx: 0.875, hy: 1.175, hz: 0.575, rotZ: 0 }),
+    shieldGens: rep(4, bb(0, 0, 0, 2.88, 2.88, 2.88)),
+    barbettes: rep(4, bb(0, 0.005, 0.575, 1.05, 0.6, 1.625)),
+    core: bb(0, 0, 0, 2.42, 2.383, 2.291),
+    shutterL: bb(0, 0, 0, 0.875, 1.175, 0.575),
+    shutterR: bb(0, 0, 0, 0.875, 1.175, 0.575),
     armor: Object.freeze([]),
     boaParts: Object.freeze({
-      skull: Object.freeze({ lx: 0, ly: 0.025, lz: -1, hx: 2.542, hy: 1.825, hz: 1.148, rotZ: 0 }),
-      upperJaw: Object.freeze({ lx: 0, ly: 0.825, lz: 3.2, hx: 2.34, hy: 0.786, hz: 2.304, rotZ: 0 }),
-      lowerJaw: Object.freeze({ lx: 0, ly: -0.055, lz: 3, hx: 1.944, hy: 0.712, hz: 2.16, rotZ: 0 }),
-      spineProto: Object.freeze({ lx: 0, ly: -0.134, lz: 0, hx: 2.107, hy: 1.502, hz: 2.05, rotZ: 0 }),
+      skull: bb(0, 0.025, -1, 2.542, 1.825, 1.148),
+      upperJaw: bb(0, 0.825, 3.2, 2.34, 0.786, 2.304),
+      lowerJaw: bb(0, -0.055, 3, 1.944, 0.712, 2.16),
+      spineProto: bb(0, -0.134, 0, 2.107, 1.502, 2.05),
     }),
   }),
 });

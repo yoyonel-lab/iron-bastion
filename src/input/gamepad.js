@@ -4,6 +4,7 @@ import { CMD } from '../core/commandBus.js';
 import { INPUT_SOURCE } from '../core/tickInputQueue.js';
 import { PAD, PAD_BUTTON_COUNT, detectGamepadFamily } from '../core/gamepadProfile.js';
 import {
+  dispatchOr,
   pressBankButton,
   beginLock,
   releaseHomingLock,
@@ -31,9 +32,7 @@ const _actEv = { active: false, family: 'xbox', hasInput: false };
 function readTriggerValue(btn) {
   if (!btn) return 0;
   const raw = typeof btn.value === 'number' ? btn.value : btn.pressed ? 1 : 0;
-  if (raw <= TRIGGER_DEADZONE) return 0;
-  const scaled = (raw - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE);
-  return scaled >= 1 ? 1 : scaled;
+  return raw <= TRIGGER_DEADZONE ? 0 : Math.min(1, (raw - TRIGGER_DEADZONE) / (1 - TRIGGER_DEADZONE));
 }
 
 function firstConnectedPad(pads, excludeIndex = -1) {
@@ -48,53 +47,37 @@ function firstConnectedPad(pads, excludeIndex = -1) {
 function hasPadActivity(pad) {
   const btns = pad.buttons;
   if (btns) {
-    const n = Math.min(PAD_BUTTON_COUNT, btns.length);
-    for (let i = 0; i < n; i++) {
+    for (let i = 0, n = Math.min(PAD_BUTTON_COUNT, btns.length); i < n; i++)
       if (btns[i]?.pressed || (btns[i]?.value ?? 0) > 0.25) return true;
-    }
   }
   const axes = pad.axes;
   if (axes) {
-    const m = Math.min(4, axes.length);
-    for (let i = 0; i < m; i++) {
-      if (Math.abs(axes[i] || 0) > 0.35) return true;
-    }
+    for (let i = 0, m = Math.min(4, axes.length); i < m; i++) if (Math.abs(axes[i] || 0) > 0.35) return true;
   }
   return false;
 }
 
-function dispatchOr(bus, cmd, payload, fallback) {
-  if (bus?.hasHandler?.(cmd)) return bus.dispatch(cmd, payload);
-  return fallback();
-}
-
 function createMenuRepeater() {
-  let prevX = 0;
-  let prevY = 0;
-  let holdTimer = 0;
-  let repeating = false;
-
+  let prevX = 0,
+    prevY = 0,
+    holdTimer = 0,
+    repeating = false;
   return {
     reset() {
-      prevX = 0;
-      prevY = 0;
-      holdTimer = 0;
+      prevX = prevY = holdTimer = 0;
       repeating = false;
     },
     step(rawX, rawY, dt, out) {
-      out.x = 0;
-      out.y = 0;
+      out.x = out.y = 0;
       if (rawX === 0 && rawY === 0) {
         this.reset();
         return out;
       }
       if (rawX !== prevX || rawY !== prevY) {
-        prevX = rawX;
-        prevY = rawY;
+        prevX = out.x = rawX;
+        prevY = out.y = rawY;
         holdTimer = 0;
         repeating = false;
-        out.x = rawX;
-        out.y = rawY;
         return out;
       }
       holdTimer += dt;
@@ -110,10 +93,7 @@ function createMenuRepeater() {
   };
 }
 
-/**
- * Polled gamepad controller (DualShock 4 / DualSense / Xbox / generic W3C standard).
- * Zero per-frame allocation, zero direct DOM access; delegates menus to `ui` and discrete actions to `commandBus`.
- */
+/** Polled gamepad controller (DS4 / DualSense / Xbox / generic W3C). Zero per-frame allocation. */
 export function createGamepadController({
   state,
   kin,
@@ -131,11 +111,11 @@ export function createGamepadController({
   const cur = new Uint8Array(PAD_BUTTON_COUNT);
   const prev = new Uint8Array(PAD_BUTTON_COUNT);
   const repeater = createMenuRepeater();
-  let active = false;
-  let family = state.gamepadFamily || 'xbox';
-  let lastPadId = null;
-  let audioUnlocked = false;
-  let inputNotified = false;
+  let active = false,
+    family = state.gamepadFamily || 'xbox',
+    lastPadId = null,
+    audioUnlocked = false,
+    inputNotified = false;
 
   const rising = (i) => cur[i] === 1 && prev[i] === 0;
   const falling = (i) => cur[i] === 0 && prev[i] === 1;
@@ -154,8 +134,7 @@ export function createGamepadController({
     lastPadId = id;
     const next = detectGamepadFamily(id);
     if (next === family && state.gamepadFamily === next) return;
-    family = next;
-    state.gamepadFamily = next;
+    family = state.gamepadFamily = next;
     emitActivity(active, family, false);
   }
 
@@ -163,7 +142,7 @@ export function createGamepadController({
     let anyRising = false;
     const btns = pad.buttons || [];
     for (let i = 0; i < PAD_BUTTON_COUNT; i++) {
-      const pressed = btns[i] && btns[i].pressed ? 1 : 0;
+      const pressed = btns[i]?.pressed ? 1 : 0;
       cur[i] = pressed;
       if (pressed === 1 && prev[i] === 0) anyRising = true;
     }
@@ -175,14 +154,8 @@ export function createGamepadController({
   }
 
   function resetFlightOutputs() {
-    state.padX = 0;
-    state.padY = 0;
-    state.padBank = 0;
-    state.padBoost = 0;
-    state.padBrake = 0;
-    state.padOrbitX = 0;
-    state.padOrbitY = 0;
-    state.padOrbitZoom = 0;
+    state.padX = state.padY = state.padBank = state.padBoost = state.padBrake = 0;
+    state.padOrbitX = state.padOrbitY = state.padOrbitZoom = 0;
   }
 
   function release() {
@@ -191,23 +164,22 @@ export function createGamepadController({
       tickInputQueue.setFire(INPUT_SOURCE.PAD, false);
       tickInputQueue.releaseLock(INPUT_SOURCE.PAD);
     }
-    state.bankTapTimer = 0;
-    state.bankTapDir = 0;
+    state.bankTapTimer = state.bankTapDir = 0;
     repeater.reset();
     prev.fill(0);
     cur.fill(0);
   }
 
   function readMenuRawDir(pad) {
-    const dpadX = cur[PAD.RIGHT] - cur[PAD.LEFT];
-    const dpadY = cur[PAD.DOWN] - cur[PAD.UP];
-    if (dpadX !== 0 || dpadY !== 0) {
-      _rawMenuDir.x = dpadX;
-      _rawMenuDir.y = dpadY;
+    const dx = cur[PAD.RIGHT] - cur[PAD.LEFT],
+      dy = cur[PAD.DOWN] - cur[PAD.UP];
+    if (dx !== 0 || dy !== 0) {
+      _rawMenuDir.x = dx;
+      _rawMenuDir.y = dy;
       return _rawMenuDir;
     }
-    const ax = pad.axes?.[0] || 0;
-    const ay = pad.axes?.[1] || 0;
+    const ax = pad.axes?.[0] || 0,
+      ay = pad.axes?.[1] || 0;
     _rawMenuDir.x = ax > MENU_AXIS_THRESHOLD ? 1 : ax < -MENU_AXIS_THRESHOLD ? -1 : 0;
     _rawMenuDir.y = ay > MENU_AXIS_THRESHOLD ? 1 : ay < -MENU_AXIS_THRESHOLD ? -1 : 0;
     return _rawMenuDir;
@@ -215,14 +187,9 @@ export function createGamepadController({
 
   function readSteer(pad) {
     computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, STICK_DEADZONE, _stickL);
-    let x = _stickL.x;
-    let y = _stickL.y;
-    if (x === 0 && y === 0) {
-      x = cur[PAD.RIGHT] - cur[PAD.LEFT];
-      y = cur[PAD.UP] - cur[PAD.DOWN];
-    }
-    state.padX = x;
-    state.padY = y;
+    const hasStick = _stickL.x !== 0 || _stickL.y !== 0;
+    state.padX = hasStick ? _stickL.x : cur[PAD.RIGHT] - cur[PAD.LEFT];
+    state.padY = hasStick ? _stickL.y : cur[PAD.UP] - cur[PAD.DOWN];
   }
 
   function handleWeapons() {
@@ -255,133 +222,76 @@ export function createGamepadController({
     if (rising(PAD.RB)) pressBankButton('KeyE', state, kin, sound, haptics);
   }
 
+  function dispatchEndPrimary(curState) {
+    if (curState === GAME_STATE.GAME_OVER)
+      dispatchOr(commandBus, CMD.MISSION_RETRY, undefined, () => sim.retrySector?.());
+    else dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
+  }
+
   function handleStartPress() {
     const curState = state.fsm.current;
     if (curState === GAME_STATE.TITLE || state.attractMode) {
       const opts = ui?.getSelectedMissionOpts?.() ?? false;
-      dispatchOr(commandBus, CMD.MISSION_START, opts, () => sim.startMission(opts));
-      return;
+      return dispatchOr(commandBus, CMD.MISSION_START, opts, () => sim.startMission(opts));
     }
     if (curState === GAME_STATE.DYING_DIVE || curState === GAME_STATE.DYING_DETONATE) return;
     if (curState === GAME_STATE.GAME_OVER || curState === GAME_STATE.VICTORY) {
-      if (state.endScreenGuardTimer > 0) return;
-      if (curState === GAME_STATE.GAME_OVER) {
-        dispatchOr(commandBus, CMD.MISSION_RETRY, undefined, () => sim.retrySector?.());
-      } else {
-        dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
-      }
+      if (state.endScreenGuardTimer <= 0) dispatchEndPrimary(curState);
       return;
     }
-    if (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE) || ui?.togglePause) {
-      dispatchOr(commandBus, CMD.PAUSE_TOGGLE, undefined, () => ui.togglePause());
-      return;
-    }
+    if (commandBus?.hasHandler?.(CMD.PAUSE_TOGGLE) || ui?.togglePause)
+      return dispatchOr(commandBus, CMD.PAUSE_TOGGLE, undefined, () => ui.togglePause());
     photo.togglePhotoMode();
   }
 
-  function handleFlightSystem(caps) {
-    if (rising(PAD.START)) handleStartPress();
-    if ((rising(PAD.SELECT) || rising(PAD.TOUCHPAD)) && caps.canPausePhoto) {
-      dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
-    }
-    if (rising(PAD.Y)) {
-      dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.());
-    }
-  }
-
   function handlePhotoGamepad(pad) {
-    state.padX = 0;
-    state.padY = 0;
-    state.padBank = 0;
-    state.padBoost = 0;
-    state.padBrake = 0;
+    state.padX = state.padY = state.padBank = state.padBoost = state.padBrake = 0;
     computeStick(pad.axes?.[0] || 0, pad.axes?.[1] || 0, 1, STICK_DEADZONE, _stickL);
     computeStick(pad.axes?.[2] || 0, pad.axes?.[3] || 0, 1, STICK_DEADZONE, _stickR);
-    let ox = _stickR.x !== 0 || _stickR.y !== 0 ? _stickR.x : _stickL.x;
-    let oy = _stickR.x !== 0 || _stickR.y !== 0 ? _stickR.y : _stickL.y;
-    if (ox === 0 && oy === 0) {
-      ox = cur[PAD.RIGHT] - cur[PAD.LEFT];
-      oy = cur[PAD.UP] - cur[PAD.DOWN];
-    }
-    state.padOrbitX = ox;
-    state.padOrbitY = oy;
+    const useR = _stickR.x !== 0 || _stickR.y !== 0;
+    const ox = useR ? _stickR.x : _stickL.x,
+      oy = useR ? _stickR.y : _stickL.y;
+    state.padOrbitX = ox === 0 && oy === 0 ? cur[PAD.RIGHT] - cur[PAD.LEFT] : ox;
+    state.padOrbitY = ox === 0 && oy === 0 ? cur[PAD.UP] - cur[PAD.DOWN] : oy;
     const btns = pad.buttons || [];
-    const zoomIn = Math.max(readTriggerValue(btns[PAD.RT]), cur[PAD.RB]);
-    const zoomOut = Math.max(readTriggerValue(btns[PAD.LT]), cur[PAD.LB]);
-    state.padOrbitZoom = zoomOut - zoomIn;
-
-    if (rising(PAD.Y)) {
+    state.padOrbitZoom =
+      Math.max(readTriggerValue(btns[PAD.LT]), cur[PAD.LB]) -
+      Math.max(readTriggerValue(btns[PAD.RT]), cur[PAD.RB]);
+    if (rising(PAD.Y))
       dispatchOr(commandBus, CMD.PHOTO_NEXT_TARGET, undefined, () => photoNextTarget(state, photo, sound));
-    }
-    if (rising(PAD.X) || rising(PAD.R3)) {
+    if (rising(PAD.X) || rising(PAD.R3))
       dispatchOr(commandBus, CMD.PHOTO_RESET_VIEW, undefined, () => photoResetView(photo, sound));
-    }
-    if (rising(PAD.SELECT) || rising(PAD.L3) || rising(PAD.TOUCHPAD)) {
+    if (rising(PAD.SELECT) || rising(PAD.L3) || rising(PAD.TOUCHPAD))
       dispatchOr(commandBus, CMD.PHOTO_TOGGLE_CHROME, undefined, () => photoToggleUi(state, photo));
-    }
-    if (rising(PAD.B) || rising(PAD.START)) {
+    if (rising(PAD.B) || rising(PAD.START))
       dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
-    }
   }
 
   function handleTitleGamepad(dx, dy) {
-    if ((dx !== 0 || dy !== 0) && !ui?.navigateStartGamepad?.(dx, dy)) {
+    if ((dx !== 0 || dy !== 0) && !ui?.navigateStartGamepad?.(dx, dy))
       ui?.cycleFocus?.('start', dx + dy >= 0 ? 1 : -1);
-    }
-    if (rising(PAD.Y) || rising(PAD.SELECT)) {
-      dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, true, () => ui?.toggleSettings?.(true));
-      return;
-    }
-    if (rising(PAD.START) || rising(PAD.A)) {
-      const activated = ui?.activateStartGamepad?.() || ui?.activateFocusedButton?.('start');
-      if (!activated) {
-        const opts = ui?.getSelectedMissionOpts?.() ?? false;
-        dispatchOr(commandBus, CMD.MISSION_START, opts, () => sim.startMission(opts));
-      }
+    if (rising(PAD.Y) || rising(PAD.SELECT))
+      return dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, true, () => ui?.toggleSettings?.(true));
+    if (
+      (rising(PAD.START) || rising(PAD.A)) &&
+      !ui?.activateStartGamepad?.() &&
+      !ui?.activateFocusedButton?.('start')
+    ) {
+      const opts = ui?.getSelectedMissionOpts?.() ?? false;
+      dispatchOr(commandBus, CMD.MISSION_START, opts, () => sim.startMission(opts));
     }
   }
 
-  function closePauseFromGamepad() {
-    dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui?.toggleSettings?.(false));
-  }
-
-  function stepPauseDir(dx, dy) {
-    if (dx === 0 && dy === 0) return;
-    if (!ui?.navigatePauseGamepad?.(dx, dy)) {
-      ui?.cycleFocus?.('pause', dx + dy >= 0 ? 1 : -1);
-    }
-  }
+  const closePause = () => dispatchOr(commandBus, CMD.SETTINGS_TOGGLE, false, () => ui?.toggleSettings?.(false));
 
   function handlePauseGamepad(dx, dy) {
     if (rising(PAD.LB)) dispatchOr(commandBus, CMD.UI_PAUSE_CYCLE_TAB, -1, () => ui?.cyclePauseTab?.(-1));
     else if (rising(PAD.RB)) dispatchOr(commandBus, CMD.UI_PAUSE_CYCLE_TAB, 1, () => ui?.cyclePauseTab?.(1));
-    stepPauseDir(dx, dy);
-    if (rising(PAD.B)) {
-      if (ui?.backPauseGamepad) ui.backPauseGamepad();
-      else closePauseFromGamepad();
-      return;
-    }
-    if (rising(PAD.START)) {
-      closePauseFromGamepad();
-      return;
-    }
-    if (rising(PAD.A) && !ui?.activatePauseGamepad?.() && !ui?.activateFocusedButton?.('pause')) {
-      closePauseFromGamepad();
-    }
-  }
-
-  function handleEndGamepad(curState, dx, dy) {
-    if (state.endScreenGuardTimer > 0) return;
-    if (dx !== 0 || dy !== 0) {
-      ui?.cycleFocus?.('end', dx + dy >= 0 ? 1 : -1);
-    }
-    if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('end')) {
-      if (curState === GAME_STATE.GAME_OVER) {
-        dispatchOr(commandBus, CMD.MISSION_RETRY, undefined, () => sim.retrySector?.());
-      } else {
-        dispatchOr(commandBus, CMD.MISSION_START, false, () => sim.startMission(false));
-      }
-    }
+    if ((dx !== 0 || dy !== 0) && !ui?.navigatePauseGamepad?.(dx, dy))
+      ui?.cycleFocus?.('pause', dx + dy >= 0 ? 1 : -1);
+    if (rising(PAD.B)) return ui?.backPauseGamepad ? ui.backPauseGamepad() : closePause();
+    if (rising(PAD.START)) return closePause();
+    if (rising(PAD.A) && !ui?.activatePauseGamepad?.() && !ui?.activateFocusedButton?.('pause')) closePause();
   }
 
   function dispatchMenuMode(pad, curState, dt) {
@@ -394,18 +304,28 @@ export function createGamepadController({
     const dir = repeater.step(raw.x, raw.y, dt, _menuDir);
     if (isPause) handlePauseGamepad(dir.x, dir.y);
     else if (isTitle) handleTitleGamepad(dir.x, dir.y);
-    else handleEndGamepad(curState, dir.x, dir.y);
+    else if (state.endScreenGuardTimer <= 0) {
+      if (dir.x !== 0 || dir.y !== 0) ui?.cycleFocus?.('end', dir.x + dir.y >= 0 ? 1 : -1);
+      if ((rising(PAD.START) || rising(PAD.A)) && !ui?.activateFocusedButton?.('end'))
+        dispatchEndPrimary(curState);
+    }
     return true;
   }
 
   function tryColdActivate() {
     const coldPad = firstConnectedPad(getPads());
     if (!coldPad || !hasPadActivity(coldPad)) return null;
-    active = true;
-    inputNotified = true;
+    active = inputNotified = true;
     syncFamily(coldPad);
     emitActivity(true, family, true);
     return coldPad;
+  }
+
+  function handleFlightSystem(caps) {
+    if (rising(PAD.START)) handleStartPress();
+    if ((rising(PAD.SELECT) || rising(PAD.TOUCHPAD)) && caps.canPausePhoto)
+      dispatchOr(commandBus, CMD.PHOTO_TOGGLE, undefined, () => photo.togglePhotoMode());
+    if (rising(PAD.Y)) dispatchOr(commandBus, CMD.COMMS_DISMISS, undefined, () => ui?.dismissComms?.());
   }
 
   function poll(dt = 1 / 60) {
@@ -440,16 +360,12 @@ export function createGamepadController({
       return true;
     }
     const caps = getStateCaps(curState);
-    state.padOrbitX = 0;
-    state.padOrbitY = 0;
-    state.padOrbitZoom = 0;
+    state.padOrbitX = state.padOrbitY = state.padOrbitZoom = 0;
     readSteer(pad);
     if (caps.canSkipTransition && rising(PAD.A)) {
       if (tickInputQueue) tickInputQueue.queueSkipTransition();
       else dispatchOr(commandBus, CMD.TRANSITION_SKIP, undefined, () => sim.skipTransition?.());
-    } else {
-      handleWeapons();
-    }
+    } else handleWeapons();
     handleFlight(pad);
     handleFlightSystem(caps);
     prev.set(cur);
@@ -465,12 +381,8 @@ export function createGamepadController({
   });
   win.addEventListener('gamepaddisconnected', (e) => {
     const rem = e?.gamepad ? firstConnectedPad(getPads(), e.gamepad.index) : null;
-    if (rem) {
-      syncFamily(rem);
-      return;
-    }
-    active = false;
-    inputNotified = false;
+    if (rem) return syncFamily(rem);
+    active = inputNotified = false;
     release();
     emitActivity(false, family, false);
   });

@@ -30,37 +30,13 @@ const PALETTE = Object.freeze({
   }),
 });
 
-const AURA_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const AURA_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform float uOpacity;
-  uniform vec3 uColor;
-  varying vec2 vUv;
-  void main() {
-    float ang = vUv.x * 6.2831853;
-    float arcA = 0.55 + 0.45 * sin(ang * 3.0 - uTime * 14.0);
-    float arcB = 0.6 + 0.4 * sin(ang * 7.0 + uTime * 9.0);
-    float band = 0.52 + 0.48 * arcA * arcB;
-    float a = clamp(band * uOpacity, 0.0, 1.0);
-    if (a < 0.008) discard;
-    gl_FragColor = vec4(uColor * a, a);
-  }
-`;
+const AURA_VERT = `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`;
+const AURA_FRAG = `uniform float uTime,uOpacity;uniform vec3 uColor;varying vec2 vUv;
+void main(){float ang=vUv.x*6.2831853,a=clamp((0.52+0.48*(0.55+0.45*sin(ang*3.0-uTime*14.0))*(0.6+0.4*sin(ang*7.0+uTime*9.0)))*uOpacity,0.0,1.0);if(a<0.008)discard;gl_FragColor=vec4(uColor*a,a);}`;
 
 function createAuraMaterial() {
   const mat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uOpacity: { value: 0 },
-      uColor: { value: new THREE.Color(1, 1, 1) },
-    },
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 0 }, uColor: { value: new THREE.Color(1, 1, 1) } },
     vertexShader: AURA_VERT,
     fragmentShader: AURA_FRAG,
     transparent: true,
@@ -75,17 +51,14 @@ function createAuraMaterial() {
 function createVfxSlot(flashGeo, loopGeo, rootGroup) {
   const group = new THREE.Group();
   group.visible = false;
-
   const flashMat = createAuraMaterial();
   const flashMesh = new THREE.Mesh(flashGeo, flashMat);
   group.add(flashMesh);
-
-  const loops = [];
-  for (let i = 0; i < LOOP_COUNT; i++) {
+  const loops = Array.from({ length: LOOP_COUNT }, (_, i) => {
     const mat = createAuraMaterial();
     const mesh = new THREE.Mesh(loopGeo, mat);
     group.add(mesh);
-    loops.push({
+    return {
       mesh,
       mat,
       delay: i * LOOP_STAGGER,
@@ -93,9 +66,8 @@ function createVfxSlot(flashGeo, loopGeo, rootGroup) {
       tiltY: (i === 1 ? -1 : 1) * 0.44,
       zBias: (i - 1) * 0.85,
       spinDir: i % 2 === 0 ? 1 : -1,
-    });
-  }
-
+    };
+  });
   rootGroup.add(group);
   return {
     active: false,
@@ -110,23 +82,18 @@ function createVfxSlot(flashGeo, loopGeo, rootGroup) {
   };
 }
 
-function updateSlotFlash(slot, age) {
-  if (age >= FLASH_DUR) {
-    slot.flashMesh.visible = false;
-    return;
+function updateSlotVisuals(slot, age, targetPos) {
+  if (age >= FLASH_DUR) slot.flashMesh.visible = false;
+  else {
+    const u = age / FLASH_DUR;
+    const inv = 1 - u;
+    slot.flashMesh.visible = true;
+    slot.flashMesh.position.copy(slot.origin);
+    slot.flashMesh.scale.setScalar(1.0 + u * 0.55);
+    slot.flashMesh.rotation.z = age * 15.0;
+    slot.flashMat.uniforms.uTime.value = age;
+    slot.flashMat.uniforms.uOpacity.value = inv * inv * (0.72 + 0.28 * Math.sin(age * 68.0));
   }
-  const u = age / FLASH_DUR;
-  const inv = 1 - u;
-  const flicker = 0.72 + 0.28 * Math.sin(age * 68.0);
-  slot.flashMesh.visible = true;
-  slot.flashMesh.position.copy(slot.origin);
-  slot.flashMesh.scale.setScalar(1.0 + u * 0.55);
-  slot.flashMesh.rotation.z = age * 15.0;
-  slot.flashMat.uniforms.uTime.value = age;
-  slot.flashMat.uniforms.uOpacity.value = inv * inv * flicker;
-}
-
-function updateSlotLoops(slot, age, targetPos) {
   for (let i = 0; i < slot.loops.length; i++) {
     const lp = slot.loops[i];
     const localAge = age - lp.delay;
@@ -136,23 +103,18 @@ function updateSlotLoops(slot, age, targetPos) {
     }
     const u = localAge / LOOP_DUR;
     const inv = 1 - u;
-    const chase = 1 - inv * inv * inv;
-    const fadeIn = clamp(u / 0.14, 0, 1);
-    const fadeOut = clamp(inv / 0.22, 0, 1);
-
     lp.mesh.visible = true;
-    lp.mesh.position.lerpVectors(slot.origin, targetPos, chase);
+    lp.mesh.position.lerpVectors(slot.origin, targetPos, 1 - inv * inv * inv);
     lp.mesh.position.z += lp.zBias * (1 - u * 0.65);
-
-    const scale = 1.32 - 0.96 * Math.pow(u, 0.82);
-    lp.mesh.scale.setScalar(Math.max(0.28, scale));
+    lp.mesh.scale.setScalar(Math.max(0.28, 1.32 - 0.96 * Math.pow(u, 0.82)));
     lp.mesh.rotation.set(
       lp.tiltX * Math.sin(u * Math.PI * 1.4),
       lp.tiltY * Math.cos(u * Math.PI * 1.2),
       localAge * (7.5 + 9.0 * u) * lp.spinDir
     );
     lp.mat.uniforms.uTime.value = age;
-    lp.mat.uniforms.uOpacity.value = fadeIn * fadeOut * (0.78 + 0.22 * Math.sin(age * 46.0 + i * 2.1));
+    lp.mat.uniforms.uOpacity.value =
+      clamp(u / 0.14, 0, 1) * clamp(inv / 0.22, 0, 1) * (0.78 + 0.22 * Math.sin(age * 46.0 + i * 2.1));
   }
 }
 
@@ -162,102 +124,69 @@ function evalInfusionEnvelope(age) {
   return Math.sin(u * Math.PI) * Math.pow(1 - u * 0.35, 0.6);
 }
 
-/**
- * Zero-allocation pre-allocated magnetic capture & energy infusion VFX for G-Rings.
- * Plays an HDR bloom flash at pickup, then sends 3 magnetic aura loops chasing and
- * tightening around the live target position (Arwing), outputting an energy-infusion
- * pulse for the ship shroud shader.
- */
 export function createRingCollectVfx(parentGroup) {
   const rootGroup = new THREE.Group();
   rootGroup.name = 'gring-collect-vfx';
   parentGroup?.add(rootGroup);
-
   const flashGeo = new THREE.TorusGeometry(3.25, 0.26, 10, 32);
   const loopGeo = new THREE.TorusGeometry(2.9, 0.12, 8, 28);
-
-  const slots = [];
-  for (let i = 0; i < POOL_SIZE; i++) {
-    slots.push(createVfxSlot(flashGeo, loopGeo, rootGroup));
-  }
+  const slots = Array.from({ length: POOL_SIZE }, () => createVfxSlot(flashGeo, loopGeo, rootGroup));
   let nextSlot = 0;
-
-  const infusion = {
-    alpha: 0,
-    progress: 0,
-    innerR: 0,
-    innerG: 0,
-    innerB: 0,
-    outerR: 0,
-    outerG: 0,
-    outerB: 0,
-  };
+  const infusion = { alpha: 0, progress: 0, innerR: 0, innerG: 0, innerB: 0, outerR: 0, outerG: 0, outerB: 0 };
 
   function trigger(x, y, z, isUpgrade = false, repairedCount = 0) {
     const slot = slots[nextSlot];
     nextSlot = (nextSlot + 1) % POOL_SIZE;
-
-    slot.active = true;
+    slot.active = slot.group.visible = true;
     slot.age = 0;
     slot.isUpgrade = Boolean(isUpgrade);
     slot.repairedCount = repairedCount | 0;
     slot.origin.set(x, y, z);
-    slot.group.visible = true;
-
     const pal = slot.isUpgrade ? PALETTE.cyan : PALETTE.gold;
-    slot.flashMat.uniforms.uColor.value.setRGB(pal.flash[0], pal.flash[1], pal.flash[2]);
+    slot.flashMat.uniforms.uColor.value.setRGB(...pal.flash);
     for (let i = 0; i < slot.loops.length; i++) {
-      const lp = slot.loops[i];
-      const useRepairTint = !slot.isUpgrade && slot.repairedCount > 0 && i === 2;
-      const rgb = useRepairTint ? PALETTE.repair.loopInner : i === 0 ? pal.loopOuter : pal.loopInner;
-      lp.mat.uniforms.uColor.value.setRGB(rgb[0], rgb[1], rgb[2]);
+      const rgb =
+        !slot.isUpgrade && slot.repairedCount > 0 && i === 2
+          ? PALETTE.repair.loopInner
+          : i === 0
+            ? pal.loopOuter
+            : pal.loopInner;
+      slot.loops[i].mat.uniforms.uColor.value.setRGB(...rgb);
     }
   }
 
   function clear() {
-    for (let i = 0; i < slots.length; i++) {
-      slots[i].active = false;
-      slots[i].age = 0;
-      slots[i].group.visible = false;
+    for (const s of slots) {
+      s.active = s.group.visible = false;
+      s.age = 0;
     }
     infusion.alpha = 0;
   }
 
   function update(dt, targetPos) {
-    infusion.alpha = 0;
-    infusion.progress = 0;
+    infusion.alpha = infusion.progress = 0;
     let bestEnv = 0;
     let bestSlot = null;
-
-    for (let i = 0; i < slots.length; i++) {
-      const slot = slots[i];
+    for (const slot of slots) {
       if (!slot.active) continue;
       slot.age += dt;
       if (slot.age >= TOTAL_DUR) {
-        slot.active = false;
-        slot.group.visible = false;
+        slot.active = slot.group.visible = false;
         continue;
       }
-      updateSlotFlash(slot, slot.age);
-      updateSlotLoops(slot, slot.age, targetPos || slot.origin);
-
+      updateSlotVisuals(slot, slot.age, targetPos || slot.origin);
       const env = evalInfusionEnvelope(slot.age);
       if (env > bestEnv) {
         bestEnv = env;
         bestSlot = slot;
       }
     }
-
     if (bestSlot && bestEnv > 0.005) {
       const pal = bestSlot.isUpgrade ? PALETTE.cyan : bestSlot.repairedCount > 0 ? PALETTE.repair : PALETTE.gold;
       infusion.alpha = bestEnv;
       infusion.progress = clamp((bestSlot.age - 0.22) / (TOTAL_DUR - 0.22), 0, 1);
-      infusion.innerR = pal.shroudInner[0];
-      infusion.innerG = pal.shroudInner[1];
-      infusion.innerB = pal.shroudInner[2];
-      infusion.outerR = pal.shroudOuter[0];
-      infusion.outerG = pal.shroudOuter[1];
-      infusion.outerB = pal.shroudOuter[2];
+      [infusion.innerR, infusion.innerG, infusion.innerB] = pal.shroudInner;
+      [infusion.outerR, infusion.outerG, infusion.outerB] = pal.shroudOuter;
     }
     return infusion;
   }
@@ -267,18 +196,11 @@ export function createRingCollectVfx(parentGroup) {
     parentGroup?.remove(rootGroup);
     flashGeo.dispose();
     loopGeo.dispose();
-    for (let i = 0; i < slots.length; i++) {
-      slots[i].flashMat.dispose();
-      for (let j = 0; j < slots[i].loops.length; j++) slots[i].loops[j].mat.dispose();
+    for (const s of slots) {
+      s.flashMat.dispose();
+      for (const lp of s.loops) lp.mat.dispose();
     }
   }
 
-  return {
-    rootGroup,
-    slots,
-    trigger,
-    clear,
-    update,
-    dispose,
-  };
+  return { rootGroup, slots, trigger, clear, update, dispose };
 }

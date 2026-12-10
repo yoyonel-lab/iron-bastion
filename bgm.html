@@ -30,18 +30,20 @@
         padding: 20px 24px;
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
       }
+      .eq-grid,
+      .tracks,
+      .stats {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+      }
       .eq-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         gap: 10px;
-        margin: 12px 0;
-        padding-top: 10px;
-        border-top: 1px solid var(--border);
+        margin-bottom: 12px;
       }
       .tracks {
-        margin-top: 12px;
-        padding-top: 10px;
-        border-top: 1px solid var(--border);
         display: grid;
         gap: 6px;
       }
@@ -51,21 +53,28 @@
         align-items: center;
         gap: 8px;
         font-size: 11px;
+        & button {
+          padding: 4px 6px;
+          font-size: 11px;
+          &.muted {
+            background: #ff4c65;
+            color: #fff;
+            border-color: #ff4c65;
+          }
+        }
       }
-      .tr-row button {
-        padding: 4px 6px;
-        font-size: 11px;
-      }
-      .tr-row button.muted {
-        background: #ff4c65;
-        color: #fff;
-        border-color: #ff4c65;
-      }
-      h1 {
-        margin: 0 0 14px;
-        font-size: 16px;
-        letter-spacing: 0.08em;
-        color: var(--accent);
+      .hdr-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+        & h1 {
+          margin: 0;
+          font-size: 16px;
+          letter-spacing: 0.08em;
+          color: var(--accent);
+        }
       }
       .row {
         display: flex;
@@ -82,21 +91,20 @@
         font: inherit;
         font-size: 12px;
         cursor: pointer;
-      }
-      button.active,
-      button.primary {
-        background: var(--accent);
-        color: #04101a;
-        font-weight: 700;
+        &:is(.active, .primary) {
+          background: var(--accent);
+          color: #04101a;
+          font-weight: 700;
+        }
       }
       .slider {
         margin: 10px 0;
-      }
-      .slider label {
-        display: flex;
-        justify-content: space-between;
-        font-size: 12px;
-        margin-bottom: 4px;
+        & label {
+          display: flex;
+          justify-content: space-between;
+          font-size: 12px;
+          margin-bottom: 4px;
+        }
       }
       input[type='range'] {
         width: 100%;
@@ -104,20 +112,8 @@
       }
       .stats {
         margin-top: 14px;
-        padding-top: 10px;
-        border-top: 1px solid var(--border);
         font-size: 12px;
         color: #9dc2e6;
-      }
-      .hdr-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 14px;
-      }
-      .hdr-row h1 {
-        margin: 0;
       }
       .ver-pill {
         font-size: 10px;
@@ -126,9 +122,9 @@
         border: 1px solid var(--border);
         color: #9dc2e6;
         white-space: nowrap;
-      }
-      .ver-pill:empty {
-        display: none;
+        &:empty {
+          display: none;
+        }
       }
     </style>
   </head>
@@ -138,7 +134,7 @@
         <h1>IRON BASTION // SOUNDENGINE BGM + FX</h1>
         <span id="bgm-version" class="ver-pill"></span>
       </div>
-      <div class="row">
+      <div class="row" id="score-row">
         <button id="btn-play" class="primary">Play BGM</button>
         <button id="btn-phase" class="active">Sector 01: Asteroids (162 BPM)</button>
         <button id="btn-boss">Boss 01: Battleship (160 BPM)</button>
@@ -149,40 +145,8 @@
         <button id="btn-restart">Restart</button>
         <button id="btn-engine" class="active">Engine: ORCHESTRAL (FluidR3)</button>
       </div>
-      <div class="slider">
-        <label><span>Master Volume</span><span id="v-master">80%</span></label>
-        <input id="s-master" type="range" min="0" max="1" step="0.02" value="0.8" />
-      </div>
-      <div class="slider">
-        <label><span>BGM Volume</span><span id="v-bgm">75%</span></label>
-        <input id="s-bgm" type="range" min="0" max="1" step="0.02" value="0.75" />
-      </div>
-      <div class="slider">
-        <label><span>Sub-Bass Punch</span><span id="v-sub">95%</span></label>
-        <input id="s-sub" type="range" min="0" max="1.5" step="0.05" value="0.95" />
-      </div>
-      <div class="slider">
-        <label><span>Space Reverb</span><span id="v-rev">22%</span></label>
-        <input id="s-rev" type="range" min="0" max="0.5" step="0.02" value="0.22" />
-      </div>
-      <div class="slider">
-        <label><span>Stereo Delay</span><span id="v-del">14%</span></label>
-        <input id="s-del" type="range" min="0" max="0.4" step="0.02" value="0.14" />
-      </div>
-      <div class="eq-grid">
-        <div class="slider">
-          <label><span>EQ Low</span><span id="v-eql">0 dB</span></label>
-          <input id="s-eql" type="range" min="-12" max="12" step="1" value="0" />
-        </div>
-        <div class="slider">
-          <label><span>EQ Mid</span><span id="v-eqm">0 dB</span></label>
-          <input id="s-eqm" type="range" min="-12" max="12" step="1" value="0" />
-        </div>
-        <div class="slider">
-          <label><span>EQ High</span><span id="v-eqh">0 dB</span></label>
-          <input id="s-eqh" type="range" min="-12" max="12" step="1" value="0" />
-        </div>
-      </div>
+      <div id="mix-sliders"></div>
+      <div class="eq-grid" id="eq-sliders"></div>
       <div class="tracks" id="tracks"></div>
       <div class="stats" id="stats">Ready — clique Play BGM</div>
     </main>
@@ -199,146 +163,146 @@
       import { fetchVersionInfo, formatVersionBadge, formatVersionTooltip } from './src/core/buildVersion.js';
       import { SoundEngine } from './src/audio/SoundEngine.js';
 
+      const $ = (id) => document.getElementById(id);
+      const mk = (tag, props = {}) => Object.assign(document.createElement(tag), props);
       fetchVersionInfo().then((info) => {
-        const el = document.getElementById('bgm-version');
-        if (!el) return;
-        el.textContent = formatVersionBadge(info);
-        el.title = formatVersionTooltip(info);
+        const el = $('bgm-version');
+        if (el) Object.assign(el, { textContent: formatVersionBadge(info), title: formatVersionTooltip(info) });
       });
 
       const settings = { ...defaultSettings, volBgm: 0.75 };
       const sound = new SoundEngine(settings);
-      let playing = false;
-      let scoreKey = 'phase1';
+      let playing = false,
+        scoreKey = 'phase1';
 
-      const btnPlay = document.getElementById('btn-play');
-      const btnPhase = document.getElementById('btn-phase');
-      const btnBoss = document.getElementById('btn-boss');
-      const btnLevel2 = document.getElementById('btn-level2');
-      const btnBoss2 = document.getElementById('btn-boss2');
-      const btnLevel3 = document.getElementById('btn-level3');
-      const btnBoss3 = document.getElementById('btn-boss3');
-      const btnRestart = document.getElementById('btn-restart');
-      const btnEngine = document.getElementById('btn-engine');
-      const elStats = document.getElementById('stats');
-      const tracksEl = document.getElementById('tracks');
+      const mkSlider = (parent, id, vid, title, min, max, step, val, txt, onInput) => {
+        const wrap = mk('div', { className: 'slider' });
+        const lbl = mk('label');
+        const valEl = mk('span', { id: vid, textContent: txt });
+        lbl.append(mk('span', { textContent: title }), valEl);
+        const inp = mk('input', {
+          id,
+          type: 'range',
+          min: String(min),
+          max: String(max),
+          step: String(step),
+          value: String(val),
+        });
+        inp.addEventListener('input', () => onInput(parseFloat(inp.value), valEl));
+        wrap.append(lbl, inp);
+        parent.appendChild(wrap);
+        return inp;
+      };
+
+      const mixBox = $('mix-sliders');
+      for (const [id, vid, lbl, max, step, val, key] of [
+        ['s-master', 'v-master', 'Master Volume', 1, 0.02, 0.8, 'volMaster'],
+        ['s-bgm', 'v-bgm', 'BGM Volume', 1, 0.02, 0.75, 'volBgm'],
+        ['s-sub', 'v-sub', 'Sub-Bass Punch', 1.5, 0.05, 0.95, 'sfxSubGain'],
+        ['s-rev', 'v-rev', 'Space Reverb', 0.5, 0.02, 0.22, 'sfxReverbMix'],
+        ['s-del', 'v-del', 'Stereo Delay', 0.4, 0.02, 0.14, 'sfxDelayMix'],
+      ]) {
+        mkSlider(mixBox, id, vid, lbl, 0, max, step, val, `${Math.round(val * 100)}%`, (v, out) => {
+          settings[key] = v;
+          out.textContent = `${Math.round(v * 100)}%`;
+          sound.applyVolumes();
+        });
+      }
+      const eqBox = $('eq-sliders');
+      const eqInputs = [
+        ['s-eql', 'v-eql', 'EQ Low'],
+        ['s-eqm', 'v-eqm', 'EQ Mid'],
+        ['s-eqh', 'v-eqh', 'EQ High'],
+      ].map(([id, vid, lbl]) =>
+        mkSlider(eqBox, id, vid, lbl, -12, 12, 1, 0, '0 dB', (v, out) => {
+          out.textContent = `${v > 0 ? '+' : ''}${v} dB`;
+          sound.setBgmEq(...eqInputs.map((el) => parseFloat(el.value)));
+        })
+      );
 
       const scoreButtons = [
-        [btnPhase, 'phase1', 'Asteroids (162 BPM)'],
-        [btnBoss, 'boss1', 'BossBGM01 (160 BPM)'],
-        [btnLevel2, 'level2', 'Titania Canyon (128 BPM)'],
-        [btnBoss2, 'boss2', 'Titania Goliath (88 BPM)'],
-        [btnLevel3, 'level3', 'Guiana Amazon (116 BPM)'],
-        [btnBoss3, 'boss3', 'Mecha-Boa (152 BPM)'],
-      ];
+        ['btn-phase', 'phase1', 'Asteroids (162 BPM)'],
+        ['btn-boss', 'boss1', 'BossBGM01 (160 BPM)'],
+        ['btn-level2', 'level2', 'Titania Canyon (128 BPM)'],
+        ['btn-boss2', 'boss2', 'Titania Goliath (88 BPM)'],
+        ['btn-level3', 'level3', 'Guiana Amazon (116 BPM)'],
+        ['btn-boss3', 'boss3', 'Mecha-Boa (152 BPM)'],
+      ].map(([id, key, label]) => [$(id), key, label]);
+      const tracksEl = $('tracks'),
+        elStats = $('stats');
 
       function renderTracks() {
         tracksEl.textContent = '';
-        const st = sound.getScoreState(scoreKey);
-        st.trackMix.forEach((tr, idx) => {
-          const row = document.createElement('div');
-          row.className = 'tr-row';
-          const lbl = document.createElement('span');
-          lbl.textContent = tr.name;
-          const muteBtn = document.createElement('button');
-          muteBtn.textContent = 'M';
+        sound.getScoreState(scoreKey).trackMix.forEach((tr, idx) => {
+          const row = mk('div', { className: 'tr-row' });
+          const muteBtn = mk('button', { textContent: 'M' });
           muteBtn.classList.toggle('muted', tr.mute);
           muteBtn.addEventListener('click', () => {
             const next = !sound.getScoreState(scoreKey).trackMix[idx].mute;
             sound.setTrackState(idx, { mute: next }, scoreKey);
             muteBtn.classList.toggle('muted', next);
           });
-          const vol = document.createElement('input');
-          vol.type = 'range';
-          vol.min = '0';
-          vol.max = '2';
-          vol.step = '0.05';
-          vol.value = String(tr.gain);
-          vol.title = 'Volume';
+          const vol = mk('input', {
+            type: 'range',
+            min: '0',
+            max: '2',
+            step: '0.05',
+            value: String(tr.gain),
+            title: 'Volume',
+          });
           vol.addEventListener('input', () => sound.setTrackState(idx, { gain: parseFloat(vol.value) }, scoreKey));
-          const pan = document.createElement('input');
-          pan.type = 'range';
-          pan.min = '-1';
-          pan.max = '1';
-          pan.step = '0.05';
-          pan.value = String(tr.pan);
-          pan.title = 'Pan L / R';
+          const pan = mk('input', {
+            type: 'range',
+            min: '-1',
+            max: '1',
+            step: '0.05',
+            value: String(tr.pan),
+            title: 'Pan L / R',
+          });
           pan.addEventListener('input', () => sound.setTrackState(idx, { pan: parseFloat(pan.value) }, scoreKey));
-          row.append(lbl, muteBtn, vol, pan);
+          row.append(mk('span', { textContent: tr.name }), muteBtn, vol, pan);
           tracksEl.appendChild(row);
         });
       }
 
-      btnPlay.addEventListener('click', async () => {
+      $('btn-play').addEventListener('click', async () => {
         sound.init();
         await Promise.all([sound.ensureScore(scoreKey), sound.ensureSoundBank()]);
         renderTracks();
         if (sound.ctx?.state === 'suspended') await sound.ctx.resume().catch(() => {});
         playing = !playing;
-        btnPlay.textContent = playing ? 'Pause BGM' : 'Play BGM';
+        $('btn-play').textContent = playing ? 'Pause BGM' : 'Play BGM';
       });
-      btnEngine.addEventListener('click', async () => {
+      $('btn-engine').addEventListener('click', async () => {
         const next = sound.bgmSynthMode === 'ORCHESTRAL' ? 'SYNTH' : 'ORCHESTRAL';
         sound.setBgmSynthMode(next);
         if (next === 'ORCHESTRAL') await sound.ensureSoundBank();
-        btnEngine.textContent = next === 'ORCHESTRAL' ? 'Engine: ORCHESTRAL (FluidR3)' : 'Engine: RETRO SYNTH';
-        btnEngine.classList.toggle('active', next === 'ORCHESTRAL');
+        $('btn-engine').textContent =
+          next === 'ORCHESTRAL' ? 'Engine: ORCHESTRAL (FluidR3)' : 'Engine: RETRO SYNTH';
+        $('btn-engine').classList.toggle('active', next === 'ORCHESTRAL');
       });
-      scoreButtons.forEach(([btn, key]) => {
+      scoreButtons.forEach(([btn, key]) =>
         btn.addEventListener('click', async () => {
           scoreKey = key;
           scoreButtons.forEach(([b]) => b.classList.toggle('active', b === btn));
           await sound.ensureScore(scoreKey);
           sound.getScoreState(scoreKey).loopStart = 0;
           renderTracks();
-        });
-      });
-      btnRestart.addEventListener('click', () => {
-        sound.getScoreState(scoreKey).loopStart = 0;
-      });
-
-      const bind = (id, vid, key) => {
-        const el = document.getElementById(id);
-        const valEl = document.getElementById(vid);
-        el.addEventListener('input', () => {
-          settings[key] = parseFloat(el.value);
-          valEl.textContent = `${Math.round(settings[key] * 100)}%`;
-          sound.applyVolumes();
-        });
-      };
-      bind('s-master', 'v-master', 'volMaster');
-      bind('s-bgm', 'v-bgm', 'volBgm');
-      bind('s-sub', 'v-sub', 'sfxSubGain');
-      bind('s-rev', 'v-rev', 'sfxReverbMix');
-      bind('s-del', 'v-del', 'sfxDelayMix');
-
-      const eqIds = [
-        ['s-eql', 'v-eql'],
-        ['s-eqm', 'v-eqm'],
-        ['s-eqh', 'v-eqh'],
-      ];
-      const updateEq = () => {
-        const vals = eqIds.map(([sid, vid]) => {
-          const v = parseFloat(document.getElementById(sid).value);
-          document.getElementById(vid).textContent = `${v > 0 ? '+' : ''}${v} dB`;
-          return v;
-        });
-        sound.setBgmEq(vals[0], vals[1], vals[2]);
-      };
-      eqIds.forEach(([sid]) => document.getElementById(sid).addEventListener('input', updateEq));
-      sound.ensureScore(scoreKey).then(() => renderTracks());
+        })
+      );
+      $('btn-restart').addEventListener('click', () => (sound.getScoreState(scoreKey).loopStart = 0));
+      sound.ensureScore(scoreKey).then(renderTracks);
       sound.ensureSoundBank();
 
       function tick() {
         try {
           sound.updateBGM(playing, scoreKey);
           const st = sound.getStats();
-          const sr = st.sampleRate ? (st.sampleRate / 1000).toFixed(1) + 'kHz' : '--';
           const sc = sound.getScoreState(scoreKey);
-          const evCount = sc.cursors.reduce((a, b) => a + b, 0);
           const label = scoreButtons.find(([, k]) => k === scoreKey)?.[2] || scoreKey;
-          const eng = sound.bgmSynthMode === 'ORCHESTRAL' ? (sound._soundBankLoaded ? 'ORCHESTRAL' : 'LOADING SF') : 'SYNTH';
-          elStats.textContent = `${label} [${eng}] | Note ${evCount}/${sc.score.totalNotes} | ${st.state} @ ${sr}`;
+          const eng =
+            sound.bgmSynthMode === 'ORCHESTRAL' ? (sound._soundBankLoaded ? 'ORCHESTRAL' : 'LOADING SF') : 'SYNTH';
+          elStats.textContent = `${label} [${eng}] | Note ${sc.cursors.reduce((a, b) => a + b, 0)}/${sc.score.totalNotes} | ${st.state} @ ${st.sampleRate ? `${(st.sampleRate / 1000).toFixed(1)}kHz` : '--'}`;
         } catch (err) {
           elStats.textContent = `Erreur audio: ${err?.message || err}`;
         }

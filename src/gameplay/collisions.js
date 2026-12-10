@@ -11,7 +11,7 @@ const _enemyHit = {
   t: 1,
   partId: null,
   role: HIT_ZONE_ROLE.BODY,
-  damageMul: 1.0,
+  damageMul: 1,
   hitX: 0,
   hitY: 0,
   hitZ: 0,
@@ -27,233 +27,142 @@ const _bossHit = {
   hitY: 0,
   hitZ: 0,
 };
-
-/**
- * Projectile impact resolution against enemy pools and active Phase 2 boss subparts.
- */
-export function createCollisionSystem({
-  state,
-  kin,
-  arenas,
-  physicsEngine,
-  getActiveBoss,
-  outbox,
-  spawnFireball,
-  spawnRicochet = null,
-  spawnShearedEnemyParts = null,
-  spawnBossSubpartDebris = null,
-  startEnemyAgony = null,
-  detonateEnemy = null,
-  triggerBossVictory,
-}) {
+const resolveBossKey = (b) => (b?.isSerpentine ? 'boa' : b?.isAerial ? 'goliath' : 'bastion');
+export function createCollisionSystem(cfg) {
+  const { state, kin, arenas, physicsEngine, getActiveBoss, outbox, spawnFireball, triggerBossVictory } = cfg;
+  const { spawnRicochet = null, spawnShearedEnemyParts = null, spawnBossSubpartDebris = null } = cfg;
+  const { startEnemyAgony = null, detonateEnemy = null } = cfg;
   const { enemyPoolList } = arenas;
-
-  function resolveBossKey(b) {
-    if (b?.isSerpentine) return 'boa';
-    if (b?.isAerial) return 'goliath';
-    return 'bastion';
-  }
-
+  const emitSpatialHit = (h, pos) =>
+    outbox.emit(
+      SIM_EVENT.AUDIO_HIT,
+      h,
+      clamp((pos.x - kin.shipPos.x) / 18, -0.85, 0.85),
+      pos.distanceTo(kin.shipPos)
+    );
   function destroyShieldGen(gen) {
     if (!gen.alive) return;
     const b = getActiveBoss();
-    gen.alive = false;
-    gen.rotor.visible = false;
-    gen.dome.visible = false;
+    gen.alive = gen.rotor.visible = gen.dome.visible = false;
     gen.group.getWorldPosition(_vA);
     spawnFireball(_vA, 2.2, true);
     spawnBossSubpartDebris?.(_vA, 'gen', resolveBossKey(b));
     state.score += 1200;
     outbox.emit(SIM_EVENT.SCORE_POP, 1200, _vA.x, _vA.y, _vA.z);
     if (state.runStats) state.runStats.gensDestroyed++;
-
-    let remaining = 0;
-    for (let i = 0; i < b.shieldGens.length; i++) {
-      if (b.shieldGens[i].alive) remaining++;
-    }
-    if (remaining === 0) {
+    let rem = 0;
+    for (let i = 0; i < b.shieldGens.length; i++) if (b.shieldGens[i].alive) rem++;
+    if (rem === 0) {
       b.subPhase = 'B';
       b.coreSphere.visible = true;
-      const openMsg = b.isSerpentine
+      const msg = b.isSerpentine
         ? 'All 4 spine reactor coils shattered! Mecha-Boa fangs opening — aim inside the maw!'
         : b.isAerial
           ? 'All 4 thruster pods down! Goliath central core jaws are opening!'
           : 'Shield generators down! The Bridge Core shutters are opening!';
-      outbox.emit(SIM_EVENT.COMMS_PUSH, 470, 4.5, 0, 0, 'SLIPPY // TECH', openMsg, '#44f59a');
+      outbox.emit(SIM_EVENT.COMMS_PUSH, 470, 4.5, 0, 0, 'SLIPPY // TECH', msg, '#44f59a');
     } else {
-      outbox.emit(
-        SIM_EVENT.COMMS_PUSH,
-        330,
-        3.2,
-        0,
-        0,
-        'FALCO // WING',
-        `Generator destroyed! ${remaining} shield dome${remaining > 1 ? 's' : ''} left!`,
-        '#57e6ff'
-      );
+      const msg = `Generator destroyed! ${rem} shield dome${rem > 1 ? 's' : ''} left!`;
+      outbox.emit(SIM_EVENT.COMMS_PUSH, 330, 3.2, 0, 0, 'FALCO // WING', msg, '#57e6ff');
     }
   }
-
   function killEnemySlot(pool, e, p, hit) {
     state.score += e.scoreVal;
     outbox.emit(SIM_EVENT.SCORE_POP, e.scoreVal, e.currPos.x, e.currPos.y, e.currPos.z);
     if (state.runStats) state.runStats.enemiesKilled++;
-    const overkillDmg = Math.max(0, -e.hp);
     const mode = resolveEnemyDeathMode(e, {
       cause: 'laser',
       hitRole: hit?.role,
       homing: Boolean(p.homing),
-      overkillDmg,
+      overkillDmg: Math.max(0, -e.hp),
     });
-    if (mode === ENEMY_DEATH_MODE.AGONY && startEnemyAgony) {
-      const hitSide = hit ? Math.sign(hit.hitX - e.currPos.x) : 0;
-      startEnemyAgony(e, hitSide);
-      return;
-    }
-    if (detonateEnemy) {
-      detonateEnemy(pool, e, hit?.role === HIT_ZONE_ROLE.WEAKPOINT ? 'weakpoint' : 'instant');
-      return;
-    }
+    if (mode === ENEMY_DEATH_MODE.AGONY && startEnemyAgony)
+      return startEnemyAgony(e, hit ? Math.sign(hit.hitX - e.currPos.x) : 0);
+    if (detonateEnemy)
+      return detonateEnemy(pool, e, hit?.role === HIT_ZONE_ROLE.WEAKPOINT ? 'weakpoint' : 'instant');
     _vA.copy(e.currPos);
-    const isFrigate = e.kind === 'frigate';
+    const isF = e.kind === 'frigate';
     pool.releaseSlotIndex(e.poolIdx);
-    spawnFireball(_vA, isFrigate ? 2.2 : 1.2, isFrigate);
+    spawnFireball(_vA, isF ? 2.2 : 1.2, isF);
   }
-
   function hitEnemySlot(pool, e, p, hit) {
     const dmg = Math.max(1, Math.round(p.damage * (hit?.damageMul ?? 1.0)));
     e.hp -= dmg;
     state.reticleHitTimer = 0.11;
     state.reticleHitKind = 'hit';
-    if (e.hp <= 0) {
-      killEnemySlot(pool, e, p, hit);
-      return;
-    }
+    if (e.hp <= 0) return killEnemySlot(pool, e, p, hit);
     const sheared = applyEnemyPartHit(e, hit?.partId, dmg);
     if (sheared.length > 0 && spawnShearedEnemyParts) spawnShearedEnemyParts(e, sheared);
-
     const isWeak = hit?.role === HIT_ZONE_ROLE.WEAKPOINT;
-    const isLimb = hit?.role === HIT_ZONE_ROLE.LIMB;
     e.hitFlash = isWeak ? 0.12 : 0.09;
-    outbox.emit(
-      SIM_EVENT.AUDIO_HIT,
-      isWeak || e.kind === 'frigate' ? 1 : 0,
-      clamp((e.currPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
-      e.currPos.distanceTo(kin.shipPos)
-    );
+    emitSpatialHit(isWeak || e.kind === 'frigate' ? 1 : 0, e.currPos);
     _vA.set(hit ? hit.hitX : p.currPos.x, hit ? hit.hitY : p.currPos.y, hit ? hit.hitZ : p.currPos.z);
-    spawnFireball(_vA, isWeak ? 0.65 : isLimb ? 0.34 : 0.45, false);
+    spawnFireball(_vA, isWeak ? 0.65 : hit?.role === HIT_ZONE_ROLE.LIMB ? 0.34 : 0.45, false);
   }
-
   function tryHitEnemy(pool, e, p) {
     if (e.dying) return false;
     if (physicsEngine.raycastPlayerBoltEnemy) {
       if (!physicsEngine.raycastPlayerBoltEnemy(p, e, _enemyHit)) return false;
-      hitEnemySlot(pool, e, p, _enemyHit);
-      return true;
+      return (hitEnemySlot(pool, e, p, _enemyHit), true);
     }
-    const hitR = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
-    if (!physicsEngine.intersectsPlayerBoltSphere(p, e.currPos.x, e.currPos.y, e.currPos.z, hitR)) return false;
-    hitEnemySlot(pool, e, p, null);
-    return true;
+    const r = e.radius + COMBAT_HITBOX.playerBoltEnemyMargin;
+    if (!physicsEngine.intersectsPlayerBoltSphere(p, e.currPos.x, e.currPos.y, e.currPos.z, r)) return false;
+    return (hitEnemySlot(pool, e, p, null), true);
   }
-
   function resolvePlayerHitEnemies(p) {
     for (let pi = 0; pi < enemyPoolList.length; pi++) {
       const pool = enemyPoolList[pi];
-      for (let ei = pool.activeCount - 1; ei >= 0; ei--) {
+      for (let ei = pool.activeCount - 1; ei >= 0; ei--)
         if (tryHitEnemy(pool, pool.slots[pool.activeIndices[ei]], p)) return true;
-      }
     }
     return false;
   }
-
-  function applyBossGenHit(gen, p, hitPos) {
-    gen.hp -= p.damage;
-    gen.hitFlash = 0.09;
+  function markBossPartHit(hitPos, fbSc, spatial) {
     state.reticleHitTimer = 0.11;
     state.reticleHitKind = 'hit';
-    outbox.emit(
-      SIM_EVENT.AUDIO_HIT,
-      1,
-      clamp((hitPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
-      hitPos.distanceTo(kin.shipPos)
-    );
-    spawnFireball(hitPos, 0.55, false);
-    if (gen.hp <= 0) destroyShieldGen(gen);
+    if (spatial) emitSpatialHit(1, hitPos);
+    else outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
+    spawnFireball(hitPos, fbSc, false);
   }
-
   function applyBossBarbetteHit(bar, p, hitPos) {
     bar.hp -= p.damage;
     bar.hitFlash = 0.09;
-    state.reticleHitTimer = 0.11;
-    state.reticleHitKind = 'hit';
-    outbox.emit(
-      SIM_EVENT.AUDIO_HIT,
-      1,
-      clamp((hitPos.x - kin.shipPos.x) / 18, -0.85, 0.85),
-      hitPos.distanceTo(kin.shipPos)
-    );
-    spawnFireball(hitPos, 0.5, false);
-    if (bar.hp <= 0) {
-      bar.alive = false;
-      bar.group.visible = false;
-      state.score += 600;
-      if (state.runStats) state.runStats.barbettesDestroyed++;
-      bar.group.getWorldPosition(_vA);
-      outbox.emit(SIM_EVENT.SCORE_POP, 600, _vA.x, _vA.y, _vA.z);
-      spawnFireball(_vA, 1.6, false);
-      spawnBossSubpartDebris?.(_vA, 'barbette', resolveBossKey(getActiveBoss()));
-    }
+    markBossPartHit(hitPos, 0.5, true);
+    if (bar.hp > 0) return;
+    bar.alive = bar.group.visible = false;
+    state.score += 600;
+    if (state.runStats) state.runStats.barbettesDestroyed++;
+    bar.group.getWorldPosition(_vA);
+    outbox.emit(SIM_EVENT.SCORE_POP, 600, _vA.x, _vA.y, _vA.z);
+    spawnFireball(_vA, 1.6, false);
+    spawnBossSubpartDebris?.(_vA, 'barbette', resolveBossKey(getActiveBoss()));
   }
-
-  function applyBossCoreHit(b, p, hitPos) {
-    b.coreHp -= p.damage;
-    b.coreHitFlash = 0.09;
-    state.reticleHitTimer = 0.11;
-    state.reticleHitKind = 'hit';
-    outbox.emit(SIM_EVENT.AUDIO_HIT, 0, 0, 0);
-    spawnFireball(hitPos, 0.7, false);
-    if (b.coreHp <= 0) {
-      spawnBossSubpartDebris?.(hitPos, 'core', resolveBossKey(b));
-      triggerBossVictory();
-    }
-  }
-
   function resolvePlayerHitBoss(p) {
     const b = getActiveBoss();
-    if (!getStateCaps(state.fsm.current).bossVulnerable || !b.root.visible || b.subPhase === 'SINKING') {
+    if (!getStateCaps(state.fsm.current).bossVulnerable || !b.root.visible || b.subPhase === 'SINKING')
       return false;
-    }
     if (!physicsEngine.raycastPlayerBoltBoss(p, b, _bossHit)) return false;
     _vA.set(_bossHit.hitX, _bossHit.hitY, _bossHit.hitZ);
     if (_bossHit.kind === 'shield_gen') {
-      applyBossGenHit(_bossHit.targetRef, p, _vA);
-      return true;
+      const g = _bossHit.targetRef;
+      g.hp -= p.damage;
+      g.hitFlash = 0.09;
+      markBossPartHit(_vA, 0.55, true);
+      if (g.hp <= 0) destroyShieldGen(g);
+    } else if (_bossHit.kind === 'barbette') applyBossBarbetteHit(_bossHit.targetRef, p, _vA);
+    else if (_bossHit.kind === 'core') {
+      b.coreHp -= p.damage;
+      b.coreHitFlash = 0.09;
+      markBossPartHit(_vA, 0.7, false);
+      if (b.coreHp <= 0) (spawnBossSubpartDebris?.(_vA, 'core', resolveBossKey(b)), triggerBossVictory());
+    } else {
+      state.reticleHitTimer = 0.12;
+      state.reticleHitKind = 'armor';
+      const pan = clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85);
+      outbox.emit(SIM_EVENT.AUDIO_ARMOR_RICOCHET, pan, _vA.distanceTo(kin.shipPos));
+      spawnRicochet?.(_vA);
     }
-    if (_bossHit.kind === 'barbette') {
-      applyBossBarbetteHit(_bossHit.targetRef, p, _vA);
-      return true;
-    }
-    if (_bossHit.kind === 'core') {
-      applyBossCoreHit(b, p, _vA);
-      return true;
-    }
-    // Solid boss armor / closed shutters / Boa coils: cold steel ricochet (0 dmg, soft throttled SFX, oblique bounce)
-    state.reticleHitTimer = 0.12;
-    state.reticleHitKind = 'armor';
-    outbox.emit(
-      SIM_EVENT.AUDIO_ARMOR_RICOCHET,
-      clamp((_vA.x - kin.shipPos.x) / 18, -0.85, 0.85),
-      _vA.distanceTo(kin.shipPos)
-    );
-    if (spawnRicochet) spawnRicochet(_vA);
     return true;
   }
-
-  return {
-    destroyShieldGen,
-    resolvePlayerHitEnemies,
-    resolvePlayerHitBoss,
-  };
+  return { destroyShieldGen, resolvePlayerHitEnemies, resolvePlayerHitBoss };
 }

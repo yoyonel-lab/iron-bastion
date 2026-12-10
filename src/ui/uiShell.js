@@ -16,7 +16,6 @@ export const START_BTNS = Object.freeze([
   'btn-import-replay',
   'btn-my-replays',
 ]);
-
 export const END_BTNS = Object.freeze([
   'btn-retry-sector',
   'btn-replay',
@@ -33,13 +32,7 @@ export const PAUSE_BTNS = Object.freeze([
   'btn-pause-abort',
   'btn-pause-fullscreen',
 ]);
-
-const SCOPE_BTNS = Object.freeze({
-  start: START_BTNS,
-  end: END_BTNS,
-  pause: PAUSE_BTNS,
-});
-
+const SCOPE_BTNS = Object.freeze({ start: START_BTNS, end: END_BTNS, pause: PAUSE_BTNS });
 const START_BTN_OPTIONS = Object.freeze([
   ['btn-play', false],
   ['btn-start-level1', false],
@@ -50,34 +43,40 @@ const START_BTN_OPTIONS = Object.freeze([
   ['btn-start-boss3', Object.freeze({ startLevel: 3, jumpToBoss: true })],
   ['btn-replay', false],
 ]);
+const DIRECT_CMD_CLICKS = Object.freeze([
+  ['btn-photo-hud', CMD.PHOTO_TOGGLE],
+  ['btn-st4d-debug', CMD.DEBUG_TOGGLE_ST4D],
+  ['btn-analysis', CMD.DEBUG_TOGGLE_ANALYSIS],
+  ['btn-retry-sector', CMD.MISSION_RETRY],
+  ['btn-mission-select', CMD.MISSION_ABORT],
+  ['input-mode-pill', CMD.INPUT_TOGGLE_MOUSE_AIM],
+  ['bgm-pill', CMD.AUDIO_TOGGLE_BGM],
+  ['sfx-pill', CMD.AUDIO_TOGGLE_MUTE],
+  ['comms-box', CMD.COMMS_DISMISS],
+  ['btn-watch-last-replay', CMD.REPLAY_WATCH_LAST],
+  ['btn-end-watch-replay', CMD.REPLAY_WATCH_LAST],
+  ['btn-end-save-ibr2', CMD.REPLAY_SAVE_IBR2],
+  ['btn-my-replays', CMD.REPLAY_OPEN_HISTORY],
+  ['btn-end-my-replays', CMD.REPLAY_OPEN_HISTORY],
+]);
 
-function isFocusableVisible(el) {
-  if (!el || el.style?.display === 'none') return false;
-  return !el.classList?.contains?.('is-hidden');
-}
-
-function applyControlsKeyLabels(doc, isAzerty) {
-  const steerEl = doc?.getElementById?.('ctrl-steer-kbd');
-  const rollEl = doc?.getElementById?.('ctrl-roll-kbd');
-  if (steerEl) steerEl.textContent = isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS';
-  if (rollEl) {
-    rollEl.textContent = isAzerty
-      ? 'A / E (AZERTY) [Hold / 2\u00d7]'
-      : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]';
-  }
-}
-
-function setPillText(doc, id, text) {
+const isFocusableVisible = (el) =>
+  Boolean(el && el.style?.display !== 'none' && !el.classList?.contains?.('is-hidden'));
+const setPillText = (doc, id, text) => {
   const el = doc?.getElementById?.(id);
   if (el) el.textContent = text;
+};
+
+function applyControlsKeyLabels(doc, isAzerty) {
+  setPillText(doc, 'ctrl-steer-kbd', isAzerty ? 'ZQSD (AZERTY) / ARROWS' : 'WASD / ZQSD / ARROWS');
+  setPillText(
+    doc,
+    'ctrl-roll-kbd',
+    isAzerty ? 'A / E (AZERTY) [Hold / 2\u00d7]' : 'Q / E (QWERTY) \u00b7 A / E (AZERTY) [Hold / 2\u00d7]'
+  );
 }
 
-/**
- * Unified DOM UI Shell:
- * - Exclusive DOM owner for menu/HUD button bindings, focus cycling, HUD status pills,
- *   AZERTY control labels, and top-level debug body classes.
- * - Emits all user interactions into `commandBus` without importing simulation or engines.
- */
+/** Unified DOM UI Shell: menu/HUD button bindings, focus cycling, HUD status pills & commandBus dispatch. */
 export function createUiShell({
   commandBus,
   settingsPanel = null,
@@ -96,10 +95,10 @@ export function createUiShell({
   doc = typeof document !== 'undefined' ? document : null,
   nav = globalThis.navigator,
 } = {}) {
-  let boundStartScreen = startScreen;
-  let boundPauseMenu = pauseMenu;
-  let boundReplayBar = null;
-  let boundReplaysModal = null;
+  let boundStartScreen = startScreen,
+    boundPauseMenu = pauseMenu,
+    boundReplayBar = null,
+    boundReplaysModal = null;
 
   function cycleFocus(scope, dir) {
     const ids = SCOPE_BTNS[scope];
@@ -107,82 +106,40 @@ export function createUiShell({
     const btns = ids.map((id) => doc.getElementById(id)).filter(isFocusableVisible);
     if (btns.length === 0) return null;
     const idx = btns.indexOf(doc.activeElement);
-    const next = idx === -1 ? 0 : (idx + dir + btns.length) % btns.length;
-    btns[next].focus?.();
-    return btns[next];
+    const next = btns[idx === -1 ? 0 : (idx + dir + btns.length) % btns.length];
+    next.focus?.();
+    return next;
   }
 
   function activateFocusedButton(scope) {
     const ids = SCOPE_BTNS[scope];
-    if (!ids || !doc) return false;
-    const activeEl = doc.activeElement;
-    if (!activeEl || !ids.includes(activeEl.id) || !isFocusableVisible(activeEl)) return false;
-    if (typeof activeEl.click === 'function') activeEl.click();
+    const activeEl = doc?.activeElement;
+    if (!ids || !activeEl || !ids.includes(activeEl.id) || !isFocusableVisible(activeEl)) return false;
+    activeEl.click?.();
     return true;
   }
 
-  function syncAudioPills({ bgmEnabled, muted }) {
-    if (typeof bgmEnabled === 'boolean') setPillText(doc, 'bgm-pill', bgmEnabled ? 'BGM: ON' : 'BGM: OFF');
-    if (typeof muted === 'boolean') setPillText(doc, 'sfx-pill', muted ? 'SFX: OFF' : 'SFX: ON');
-    boundStartScreen?.syncAudioChips?.();
-  }
-
-  function syncInputModePill(mouseAim) {
-    setPillText(doc, 'input-mode-pill', mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD');
-    boundStartScreen?.syncInputChip?.();
-  }
-
-  function syncGamepadProfile(family = 'xbox') {
-    const refEl = doc?.getElementById?.('ctrl-gamepad-ref');
-    if (refEl) {
-      const g = getGamepadGlyphs(family);
-      refEl.textContent = `${g.briefingFaces} · ${g.briefingShoulders} · ${g.briefingMeta}`;
-    }
-    boundStartScreen?.syncInputChip?.();
-  }
-
-  function setSt4dOpen(on) {
-    doc?.body?.classList?.toggle('st4d-open', Boolean(on));
-  }
-
-  function bindClick(id, fn) {
+  const bindClick = (id, fn) => {
     const el = doc?.getElementById?.(id);
-    if (!el) return;
-    el.addEventListener('click', () => {
-      blurActiveControl();
-      fn(el);
-    });
-  }
-
-  function bindAllButtons() {
-    if (!doc?.getElementById || !commandBus) return;
-    for (let i = 0; i < START_BTN_OPTIONS.length; i++) {
-      const [id, opts] = START_BTN_OPTIONS[i];
-      bindClick(id, () => {
-        const launchOpts = id === 'btn-play' ? (boundStartScreen?.getSelectedLaunchOpts?.() ?? opts) : opts;
-        commandBus.dispatch(CMD.MISSION_START, launchOpts);
+    if (el)
+      el.addEventListener('click', () => {
+        blurActiveControl();
+        fn(el);
       });
-    }
-    bindClick('btn-photo-hud', () => commandBus.dispatch(CMD.PHOTO_TOGGLE));
-    bindClick('btn-st4d-debug', () => commandBus.dispatch(CMD.DEBUG_TOGGLE_ST4D));
-    bindClick('btn-analysis', () => commandBus.dispatch(CMD.DEBUG_TOGGLE_ANALYSIS));
-    bindClick('btn-retry-sector', () => commandBus.dispatch(CMD.MISSION_RETRY));
-    bindClick('btn-mission-select', () => commandBus.dispatch(CMD.MISSION_ABORT));
-    bindClick('btn-next-sector', (el) => {
-      const nextLvl = Number.parseInt(el.dataset?.nextLevel || '2', 10) || 2;
-      commandBus.dispatch(CMD.MISSION_NEXT_SECTOR, nextLvl);
-    });
-    bindClick('input-mode-pill', () => commandBus.dispatch(CMD.INPUT_TOGGLE_MOUSE_AIM));
-    bindClick('bgm-pill', () => commandBus.dispatch(CMD.AUDIO_TOGGLE_BGM));
-    bindClick('sfx-pill', () => commandBus.dispatch(CMD.AUDIO_TOGGLE_MUTE));
-    bindClick('comms-box', () => commandBus.dispatch(CMD.COMMS_DISMISS));
+  };
 
-    bindClick('btn-watch-last-replay', () => commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
-    bindClick('btn-end-watch-replay', () => commandBus.dispatch(CMD.REPLAY_WATCH_LAST));
-    bindClick('btn-end-save-ibr2', () => commandBus.dispatch(CMD.REPLAY_SAVE_IBR2));
-    bindClick('btn-my-replays', () => commandBus.dispatch(CMD.REPLAY_OPEN_HISTORY));
-    bindClick('btn-end-my-replays', () => commandBus.dispatch(CMD.REPLAY_OPEN_HISTORY));
-
+  if (doc?.getElementById && commandBus) {
+    for (const [id, opts] of START_BTN_OPTIONS)
+      bindClick(id, () =>
+        commandBus.dispatch(
+          CMD.MISSION_START,
+          id === 'btn-play' ? (boundStartScreen?.getSelectedLaunchOpts?.() ?? opts) : opts
+        )
+      );
+    for (const [id, cmd] of DIRECT_CMD_CLICKS) bindClick(id, () => commandBus.dispatch(cmd));
+    bindClick('btn-next-sector', (el) =>
+      commandBus.dispatch(CMD.MISSION_NEXT_SECTOR, Number.parseInt(el.dataset?.nextLevel || '2', 10) || 2)
+    );
     const openImportPicker = () => doc.getElementById('input-import-replay')?.click?.();
     bindClick('btn-import-replay', openImportPicker);
     bindClick('btn-end-import-ibr2', openImportPicker);
@@ -193,7 +150,6 @@ export function createUiShell({
   }
 
   detectAzertyLayout(nav, (isAz) => applyControlsKeyLabels(doc, isAz));
-  bindAllButtons();
 
   return {
     settingsPanel,
@@ -216,12 +172,8 @@ export function createUiShell({
     },
     openReplaysModal: () => Boolean(boundReplaysModal?.open?.()),
     closeReplaysModal: (opts) => Boolean(boundReplaysModal?.close?.(opts)),
-    syncCloudStatus: (syncState) => {
-      endScreen?.syncCloudStatus?.(syncState);
-    },
-    syncCloudBadge: (count) => {
-      boundStartScreen?.syncCloudBadge?.(count);
-    },
+    syncCloudStatus: (syncState) => endScreen?.syncCloudStatus?.(syncState),
+    syncCloudBadge: (count) => boundStartScreen?.syncCloudBadge?.(count),
     get startScreen() {
       return boundStartScreen;
     },
@@ -230,9 +182,20 @@ export function createUiShell({
     },
     cycleFocus,
     activateFocusedButton,
-    syncAudioPills,
-    syncInputModePill,
-    syncGamepadProfile,
+    syncAudioPills: ({ bgmEnabled, muted }) => {
+      if (typeof bgmEnabled === 'boolean') setPillText(doc, 'bgm-pill', bgmEnabled ? 'BGM: ON' : 'BGM: OFF');
+      if (typeof muted === 'boolean') setPillText(doc, 'sfx-pill', muted ? 'SFX: OFF' : 'SFX: ON');
+      boundStartScreen?.syncAudioChips?.();
+    },
+    syncInputModePill: (mouseAim) => {
+      setPillText(doc, 'input-mode-pill', mouseAim ? 'MODE: MOUSE AIM' : 'MODE: KEYBOARD');
+      boundStartScreen?.syncInputChip?.();
+    },
+    syncGamepadProfile: (family = 'xbox') => {
+      const g = getGamepadGlyphs(family);
+      setPillText(doc, 'ctrl-gamepad-ref', `${g.briefingFaces} · ${g.briefingShoulders} · ${g.briefingMeta}`);
+      boundStartScreen?.syncInputChip?.();
+    },
     syncStartScreen: () => boundStartScreen?.syncAll?.(),
     syncReplayButtons: (forceHasReplay) => {
       boundStartScreen?.syncReplayButtons?.();
@@ -241,7 +204,7 @@ export function createUiShell({
     showReplayNotice: (text) => boundStartScreen?.showReplayNotice?.(text),
     openImportPicker: () => doc?.getElementById?.('input-import-replay')?.click?.(),
     downloadReplayFile: (bytes, filename) => triggerBinaryDownload(doc, bytes, filename),
-    setSt4dOpen,
+    setSt4dOpen: (on) => doc?.body?.classList?.toggle('st4d-open', Boolean(on)),
     isProfilerOpen: () => Boolean(settingsPanel?.isProfilerOpen?.()),
     isSettingsOpen: () => Boolean(settingsPanel?.isSettingsOpen?.()),
     isPauseOpen: () => Boolean(boundPauseMenu?.isOpen?.()),
@@ -264,8 +227,9 @@ export function createUiShell({
         e.preventDefault?.();
         return true;
       }
-      if (boundReplaysModal?.isOpen?.()) return Boolean(boundReplaysModal.handleKeydown(e));
-      return Boolean(boundPauseMenu?.handleDialogKeydown?.(e));
+      return boundReplaysModal?.isOpen?.()
+        ? Boolean(boundReplaysModal.handleKeydown(e))
+        : Boolean(boundPauseMenu?.handleDialogKeydown?.(e));
     },
     handleStartNavKey: (e) => Boolean(boundStartScreen?.handleStartNavKey?.(e)),
     navigateStartGamepad: (dx, dy) =>

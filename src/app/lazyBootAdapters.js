@@ -1,76 +1,62 @@
 import { formatCloudReplayFilename } from '../ui/replayFileIo.js';
 
-/**
- * Lazy dynamic-import adapters for non-boot UI, cloud replay, and 3D preview controllers.
- * Keeps `main-*.js` strictly focused on critical startup & S1 flight while preserving 100%
- * API parity with callers (`uiShell`, `appController`, `debugApi`, `settingsPanel`).
- */
-
-export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('./replayCloud.js') } = {}) {
+function makeLazy(load) {
   let real = null;
   let pending = null;
+  const ensure = () =>
+    real
+      ? Promise.resolve(real)
+      : (pending ??= Promise.resolve()
+          .then(load)
+          .then((r) => (real = r)));
+  return { ensure, get: () => real };
+}
+
+export function createLazyReplayCloud(factoryOpts, { loadModule = () => import('./replayCloud.js') } = {}) {
   let bootReadyPending = false;
   let flushPending = false;
   const queuedSyncs = [];
-
-  const ensure = () => {
-    if (real) return Promise.resolve(real);
-    if (!pending) {
-      pending = Promise.resolve()
-        .then(() => loadModule())
-        .then((mod) => {
-          real = mod.createReplayCloudClient(factoryOpts);
-          if (bootReadyPending) {
-            bootReadyPending = false;
-            real.noteBootReady?.();
-          }
-          while (queuedSyncs.length) real.enqueueSync?.(queuedSyncs.shift());
-          if (flushPending) {
-            flushPending = false;
-            real.flushPendingSync?.();
-          }
-          return real;
-        });
-    }
-    return pending;
-  };
+  const { ensure, get } = makeLazy(() =>
+    Promise.resolve()
+      .then(() => loadModule())
+      .then((mod) => {
+        const real = mod.createReplayCloudClient(factoryOpts);
+        if (bootReadyPending) {
+          bootReadyPending = false;
+          real.noteBootReady?.();
+        }
+        while (queuedSyncs.length) real.enqueueSync?.(queuedSyncs.shift());
+        if (flushPending) {
+          flushPending = false;
+          real.flushPendingSync?.();
+        }
+        return real;
+      })
+  );
+  const autoDef = () => get()?.isAutoUploadEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false;
 
   return {
     ensureLoaded: ensure,
-    noteBootReady: () => {
-      if (real) real.noteBootReady?.();
-      else bootReadyPending = true;
-    },
-    getPlayerToken: () => real?.getPlayerToken?.() ?? '',
-    isAutoUploadEnabled: () => real?.isAutoUploadEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false,
-    isEnabled: () => real?.isAutoUploadEnabled?.() ?? factoryOpts?.settings?.replayCloud !== false,
+    noteBootReady: () => (get() ? get().noteBootReady?.() : (bootReadyPending = true)),
+    getPlayerToken: () => get()?.getPlayerToken?.() ?? '',
+    isAutoUploadEnabled: autoDef,
+    isEnabled: autoDef,
     getSyncState: () =>
-      real?.getSyncState?.() ?? {
-        status: queuedSyncs.length > 0 ? 'queued' : 'idle',
-        pending: queuedSyncs.length,
-      },
-    listPendingOutbox: () => real?.listPendingOutbox?.() ?? [],
-    readPendingOutboxBytes: (runId) => real?.readPendingOutboxBytes?.(runId) ?? null,
-    removePendingOutbox: (runId) => real?.removePendingOutbox?.(runId) ?? false,
-    enqueueSync: (args) => {
-      if (real) return real.enqueueSync?.(args) ?? false;
-      queuedSyncs.push(args);
-      ensure().catch(() => {});
-      return true;
-    },
-    flushPendingSync: () => {
-      if (real) return real.flushPendingSync?.() ?? false;
-      flushPending = true;
-      ensure().catch(() => {});
-      return true;
-    },
-    flushOutbox: (opts) => ensure().then((c) => c.flushOutbox(opts)),
-    listMyReplays: (opts) => ensure().then((c) => c.listMyReplays(opts)),
-    scheduleRunUpload: (args) => ensure().then((c) => c.scheduleRunUpload(args)),
-    uploadNow: (args) => ensure().then((c) => c.uploadNow(args)),
-    downloadReplay: (id, opts) => ensure().then((c) => c.downloadReplay(id, opts)),
-    deleteReplay: (id, opts) => ensure().then((c) => c.deleteReplay(id, opts)),
-    dispose: () => real?.dispose?.(),
+      get()?.getSyncState?.() ?? { status: queuedSyncs.length ? 'queued' : 'idle', pending: queuedSyncs.length },
+    listPendingOutbox: () => get()?.listPendingOutbox?.() ?? [],
+    readPendingOutboxBytes: (id) => get()?.readPendingOutboxBytes?.(id) ?? null,
+    removePendingOutbox: (id) => get()?.removePendingOutbox?.(id) ?? false,
+    enqueueSync: (args) =>
+      get() ? (get().enqueueSync?.(args) ?? false) : (queuedSyncs.push(args), ensure().catch(() => {}), true),
+    flushPendingSync: () =>
+      get() ? (get().flushPendingSync?.() ?? false) : ((flushPending = true), ensure().catch(() => {}), true),
+    flushOutbox: (o) => ensure().then((c) => c.flushOutbox(o)),
+    listMyReplays: (o) => ensure().then((c) => c.listMyReplays(o)),
+    scheduleRunUpload: (a) => ensure().then((c) => c.scheduleRunUpload(a)),
+    uploadNow: (a) => ensure().then((c) => c.uploadNow(a)),
+    downloadReplay: (id, o) => ensure().then((c) => c.downloadReplay(id, o)),
+    deleteReplay: (id, o) => ensure().then((c) => c.deleteReplay(id, o)),
+    dispose: () => get()?.dispose?.(),
   };
 }
 
@@ -78,36 +64,30 @@ export function createLazyReplaySessionActions(
   factoryOpts,
   { loadSession = () => import('./replaySession.js'), ensureReplayRecorder = null } = {}
 ) {
-  let real = null;
-  let pending = null;
-
-  const ensure = () => {
-    if (real) return Promise.resolve(real);
-    if (!pending) {
-      pending = Promise.all([Promise.resolve().then(() => loadSession()), ensureReplayRecorder?.()]).then(
-        ([mod]) => {
-          real = mod.createReplaySessionActions(factoryOpts);
-          return real;
-        }
-      );
-    }
-    return pending;
-  };
+  const { ensure, get } = makeLazy(() =>
+    Promise.all([Promise.resolve().then(() => loadSession()), ensureReplayRecorder?.()]).then(([mod]) =>
+      mod.createReplaySessionActions(factoryOpts)
+    )
+  );
+  const fwd =
+    (k) =>
+    (...a) =>
+      ensure().then((s) => s[k](...a));
 
   return {
     ensureLoaded: ensure,
-    startBarForKind: (...args) => ensure().then((a) => a.startBarForKind(...args)),
-    watchLastReplay: (...args) => ensure().then((a) => a.watchLastReplay(...args)),
-    saveReplayIbr2: (...args) => ensure().then((a) => a.saveReplayIbr2(...args)),
-    importReplayBytes: (...args) => ensure().then((a) => a.importReplayBytes(...args)),
-    playCloudReplay: (...args) => ensure().then((a) => a.playCloudReplay(...args)),
-    downloadCloudReplay: (id, opts) => ensure().then((a) => a.downloadCloudReplay(id, opts)),
+    startBarForKind: fwd('startBarForKind'),
+    watchLastReplay: fwd('watchLastReplay'),
+    saveReplayIbr2: fwd('saveReplayIbr2'),
+    importReplayBytes: fwd('importReplayBytes'),
+    playCloudReplay: fwd('playCloudReplay'),
+    downloadCloudReplay: fwd('downloadCloudReplay'),
     downloadCloudRow: (row, pendingBytes) =>
       ensure().then((a) =>
         a.downloadCloudReplay(row.id, { pendingBytes, filename: formatCloudReplayFilename(row) })
       ),
-    exitReplay: (...args) => (real ? real.exitReplay(...args) : ensure().then((a) => a.exitReplay(...args))),
-    cleanupOnTitleReturn: (...args) => real?.cleanupOnTitleReturn?.(...args),
+    exitReplay: (...a) => (get() ? get().exitReplay(...a) : ensure().then((s) => s.exitReplay(...a))),
+    cleanupOnTitleReturn: (...a) => get()?.cleanupOnTitleReturn?.(...a),
   };
 }
 
@@ -115,31 +95,20 @@ export function createLazyReplaysModal(
   factoryOpts,
   { loadModule = () => import('../ui/replayHistoryModal.js') } = {}
 ) {
-  let real = null;
-  let pending = null;
-
-  const ensure = () => {
-    if (real) return Promise.resolve(real);
-    if (!pending) {
-      pending = Promise.resolve()
-        .then(() => loadModule())
-        .then((mod) => {
-          real = mod.createReplayHistoryModal(factoryOpts);
-          return real;
-        });
-    }
-    return pending;
-  };
-
+  const { ensure, get } = makeLazy(() =>
+    Promise.resolve()
+      .then(() => loadModule())
+      .then((m) => m.createReplayHistoryModal(factoryOpts))
+  );
   return {
     ensureLoaded: ensure,
-    isOpen: () => real?.isOpen?.() ?? false,
-    close: (opts) => real?.close?.(opts),
-    open: (...args) => ensure().then((m) => m.open(...args)),
-    toggle: (...args) => ensure().then((m) => m.toggle(...args)),
-    refresh: (...args) => ensure().then((m) => m.refresh(...args)),
-    handleEscape: () => real?.handleEscape?.() ?? false,
-    handleKeydown: (e) => real?.handleKeydown?.(e) ?? false,
+    isOpen: () => get()?.isOpen?.() ?? false,
+    close: (o) => get()?.close?.(o),
+    open: (...a) => ensure().then((m) => m.open(...a)),
+    toggle: (...a) => ensure().then((m) => m.toggle(...a)),
+    refresh: (...a) => ensure().then((m) => m.refresh(...a)),
+    handleEscape: () => get()?.handleEscape?.() ?? false,
+    handleKeydown: (e) => get()?.handleKeydown?.(e) ?? false,
   };
 }
 
@@ -147,48 +116,38 @@ export function createLazyShipPreview(
   getInitOpts,
   { loadModule = () => import('../graphics/shipPreview.js') } = {}
 ) {
-  let real = null;
-  let pending = null;
   let pendingActive = false;
   let pendingLivery = null;
   let pendingPresetCam = null;
-
-  const ensure = () => {
-    if (real) return Promise.resolve(real);
-    if (!pending) {
-      pending = Promise.resolve()
-        .then(() => loadModule())
-        .then((mod) => {
-          real = mod.createShipPreview(getInitOpts());
-          if (pendingLivery) real.syncLivery?.(pendingLivery);
-          if (pendingPresetCam) real.setPresetView?.(pendingPresetCam);
-          real.setActive?.(pendingActive);
-          return real;
-        });
-    }
-    return pending;
-  };
+  const { ensure, get } = makeLazy(() =>
+    Promise.resolve()
+      .then(() => loadModule())
+      .then((mod) => {
+        const real = mod.createShipPreview(getInitOpts());
+        if (pendingLivery) real.syncLivery?.(pendingLivery);
+        if (pendingPresetCam) real.setPresetView?.(pendingPresetCam);
+        real.setActive?.(pendingActive);
+        return real;
+      })
+  );
 
   return {
     ensureLoaded: ensure,
-    isActive: () => real?.isActive?.() ?? pendingActive,
+    isActive: () => get()?.isActive?.() ?? pendingActive,
     setActive: (on) => {
       pendingActive = Boolean(on);
-      if (real) {
-        real.setActive?.(pendingActive);
-        return;
-      }
+      if (get()) return void get().setActive?.(pendingActive);
       if (pendingActive) ensure().catch(() => {});
     },
     setPresetView: (cam) => {
       pendingPresetCam = cam;
-      real?.setPresetView?.(cam);
+      get()?.setPresetView?.(cam);
     },
     syncLivery: (cfg) => {
       pendingLivery = cfg;
-      real?.syncLivery?.(cfg);
+      get()?.syncLivery?.(cfg);
     },
-    dispose: () => real?.dispose?.(),
+    dispose: () => get()?.dispose?.(),
   };
 }
 
@@ -196,58 +155,39 @@ export function createLazySessionTelemetry(
   factoryOpts,
   { loadModule = () => import('./sessionTelemetry.js') } = {}
 ) {
-  let real = null;
-  let pending = null;
   let bootReady = false;
-  const queuedUiOpens = [];
-  const queuedRunStarts = [];
-  const queuedInputModes = [];
-
-  const ensure = () => {
-    if (real) return Promise.resolve(real);
-    if (!pending) {
-      pending = Promise.resolve()
-        .then(() => loadModule())
-        .then((mod) => {
-          real = mod.createSessionTelemetry(factoryOpts);
-          if (bootReady) real.noteBootReady?.();
-          while (queuedUiOpens.length) real.noteUiOpen?.(queuedUiOpens.shift());
-          while (queuedRunStarts.length) real.noteRunStart?.(queuedRunStarts.shift());
-          while (queuedInputModes.length) real.noteInputMode?.(queuedInputModes.shift());
-          return real;
-        });
-    }
-    return pending;
-  };
+  const qUi = [];
+  const qRun = [];
+  const qInp = [];
+  const { ensure, get } = makeLazy(() =>
+    Promise.resolve()
+      .then(() => loadModule())
+      .then((mod) => {
+        const real = mod.createSessionTelemetry(factoryOpts);
+        if (bootReady) real.noteBootReady?.();
+        while (qUi.length) real.noteUiOpen?.(qUi.shift());
+        while (qRun.length) real.noteRunStart?.(qRun.shift());
+        while (qInp.length) real.noteInputMode?.(qInp.shift());
+        return real;
+      })
+  );
 
   return {
     ensureLoaded: ensure,
-    getReal: () => real,
+    getReal: get,
     get sessionId() {
-      return real?.sessionId ?? '';
+      return get()?.sessionId ?? '';
     },
-    isEnabled: () => real?.isEnabled?.() ?? false,
-    recordFrame: (rawDtMs, stats) => real?.recordFrame?.(rawDtMs, stats),
-    noteBootReady: () => {
-      if (real) real.noteBootReady?.();
-      else bootReady = true;
-    },
-    noteRunStart: (opts) => {
-      if (real) real.noteRunStart?.(opts);
-      else queuedRunStarts.push(opts);
-    },
-    noteInputMode: (mode) => {
-      if (real) real.noteInputMode?.(mode);
-      else queuedInputModes.push(mode);
-    },
-    noteUiOpen: (name) => {
-      if (real) real.noteUiOpen?.(name);
-      else queuedUiOpens.push(name);
-    },
-    getUploadContext: () => real?.getUploadContext?.() ?? null,
-    buildPayload: (...args) => real?.buildPayload?.(...args) ?? null,
-    flush: (...args) => (real ? real.flush?.(...args) : ensure().then((t) => t.flush?.(...args))),
-    dispose: () => real?.dispose?.(),
-    getBeaconsSent: () => real?.getBeaconsSent?.() ?? 0,
+    isEnabled: () => get()?.isEnabled?.() ?? false,
+    recordFrame: (dt, st) => get()?.recordFrame?.(dt, st),
+    noteBootReady: () => (get() ? get().noteBootReady?.() : (bootReady = true)),
+    noteRunStart: (o) => (get() ? get().noteRunStart?.(o) : qRun.push(o)),
+    noteInputMode: (m) => (get() ? get().noteInputMode?.(m) : qInp.push(m)),
+    noteUiOpen: (n) => (get() ? get().noteUiOpen?.(n) : qUi.push(n)),
+    getUploadContext: () => get()?.getUploadContext?.() ?? null,
+    buildPayload: (...a) => get()?.buildPayload?.(...a) ?? null,
+    flush: (...a) => (get() ? get().flush?.(...a) : ensure().then((t) => t.flush?.(...a))),
+    dispose: () => get()?.dispose?.(),
+    getBeaconsSent: () => get()?.getBeaconsSent?.() ?? 0,
   };
 }

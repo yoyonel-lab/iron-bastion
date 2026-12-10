@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { FIXED_DT } from '../../src/core/math.js';
+import { CHASE_CAMERA_SPEC, BOSS_REVEAL_PROFILES } from '../../src/core/cameraSpecs.js';
 import {
   BOSS_BEAM_SPEC,
   COMBAT_HITBOX,
@@ -653,27 +654,34 @@ function probeCameraFovs() {
     fovAtBoost: { value: measure(16), unit: 'deg', provenance: 'probe' },
     fovAtBrake: { value: measure(25), unit: 'deg', provenance: 'probe' },
     cameraRig: {
-      followFractionX: scanLit('src/core/cameraSpecs.js', /followX:\s*([\d.]+)/),
-      followFractionY: scanLitM(
-        'src/core/cameraSpecs.js',
-        /followY:\s*([\d.]+),\s*\n\s*baseY:\s*[\d.]+,\s*\n\s*neutralY:\s*([\d.]+)/,
-        ['fraction', 'neutralAltitude']
+      followFractionX: probe(CHASE_CAMERA_SPEC.followX, 'CHASE_CAMERA_SPEC.followX', 'src/core/cameraSpecs.js'),
+      followFractionY: probe(
+        { fraction: CHASE_CAMERA_SPEC.followY, neutralAltitude: CHASE_CAMERA_SPEC.neutralY },
+        'CHASE_CAMERA_SPEC.{followY,neutralY}',
+        'src/core/cameraSpecs.js'
       ),
-      lookFractionX: scanLit('src/core/cameraSpecs.js', /lookX:\s*([\d.]+)/),
-      lookFractionY: scanLitM('src/core/cameraSpecs.js', /lookY:\s*([\d.]+),\s*\n\s*lookBaseY:\s*([\d.]+)/, [
-        'fraction',
-        'chaseAlt',
-      ]),
-      camZ: scanLitM('src/core/cameraSpecs.js', /baseZ:\s*(-?[\d.]+)[\s\S]*?camZ:\s*(-?[\d.]+)/, [
-        'chase',
-        'orbit',
-      ]),
-      lookZ: scanLitM('src/core/cameraSpecs.js', /lookZ:\s*(-?[\d.]+),\s*\n\s*bossCombatLookZ:\s*(-?[\d.]+)/, [
-        'chase',
-        'orbit',
-      ]),
-      omegaCam: scanLit('src/core/cameraSpecs.js', /omegaPos:\s*([\d.]+)/),
-      omegaLook: scanLitM('src/core/cameraSpecs.js', /omegaLook:\s*([\d.]+)/, ['omega']),
+      lookFractionX: probe(CHASE_CAMERA_SPEC.lookX, 'CHASE_CAMERA_SPEC.lookX', 'src/core/cameraSpecs.js'),
+      lookFractionY: probe(
+        { fraction: CHASE_CAMERA_SPEC.lookY, chaseAlt: CHASE_CAMERA_SPEC.lookBaseY },
+        'CHASE_CAMERA_SPEC.{lookY,lookBaseY}',
+        'src/core/cameraSpecs.js'
+      ),
+      camZ: probe(
+        { chase: CHASE_CAMERA_SPEC.baseZ, orbit: BOSS_REVEAL_PROFILES[1].camZ },
+        'CHASE_CAMERA_SPEC.baseZ / BOSS_REVEAL_PROFILES[1].camZ',
+        'src/core/cameraSpecs.js'
+      ),
+      lookZ: probe(
+        { chase: CHASE_CAMERA_SPEC.lookZ, orbit: CHASE_CAMERA_SPEC.bossCombatLookZ },
+        'CHASE_CAMERA_SPEC.{lookZ,bossCombatLookZ}',
+        'src/core/cameraSpecs.js'
+      ),
+      omegaCam: probe(CHASE_CAMERA_SPEC.omegaPos, 'CHASE_CAMERA_SPEC.omegaPos', 'src/core/cameraSpecs.js'),
+      omegaLook: probe(
+        { omega: CHASE_CAMERA_SPEC.omegaLook },
+        'CHASE_CAMERA_SPEC.omegaLook',
+        'src/core/cameraSpecs.js'
+      ),
       cushionX: probe(
         { vMax: 26.0, lo: -CORRIDOR_BOUNDS.boundX, hi: CORRIDOR_BOUNDS.boundX, cushion: 2.8 },
         'CORRIDOR_BOUNDS.boundX',
@@ -686,14 +694,18 @@ function probeCameraFovs() {
       ),
       steerLerpOmega: scanLit(
         'src/gameplay/cameraRig.js',
-        /velAlpha = 1 - Math\.exp\(-([\d.]+) \* dampingMul \* dt\)/
+        /alpha = 1 - Math\.exp\(-([\d.]+) \* \(perf \? perf\.dampingMul : 1\) \* dt\)/
       ),
       aimClampYaw: scanLitM(
         'src/gameplay/cameraRig.js',
-        /kin\.aimYaw = lerp\(\s*kin\.aimYaw,\s*clamp\(-steer\.x \* ([\d.]+) - kin\.shipVel\.x \* ([\d.]+) \+ jitterYaw, (-?[\d.]+), ([\d.]+)\)/,
+        /kin\.aimYaw = lerp\(\s*kin\.aimYaw,\s*clamp\(-steer\.x \* ([\d.]+) - kin\.shipVel\.x \* ([\d.]+) \+ jY, (-?[\d.]+), ([\d.]+)\)/,
         ['steerGain', 'velGain', 'lo', 'hi']
       ),
-      traumaMaxRad: scanLit('src/core/cameraSpecs.js', /traumaMaxRad:\s*([\d.]+)/),
+      traumaMaxRad: probe(
+        CHASE_CAMERA_SPEC.traumaMaxRad,
+        'CHASE_CAMERA_SPEC.traumaMaxRad',
+        'src/core/cameraSpecs.js'
+      ),
     },
   };
 }
@@ -732,7 +744,7 @@ function scanStageAndHitboxes() {
         maxRings: scanLit('src/gameplay/sector.js', /state\.ringCursor < (\d+)/),
         bossApproachLead: scanLit(
           'src/gameplay/sector.js',
-          /state\.phaseTimer >= state\.phase1Duration - ([\d.]+)/
+          /(?:state\.phaseTimer|t) >= state\.phase1Duration - ([\d.]+)/
         ),
         junglePlateau: scanLit('src/gameplay/sector.js', /resetJungleCorridor\(plateauHeight = ([\d.]+)\)/),
       },
@@ -753,7 +765,7 @@ function scanStageAndHitboxes() {
       ringHalfZ: probe(COMBAT_HITBOX.ringHalfZ, 'COMBAT_HITBOX.ringHalfZ'),
       invulnAfterHit: scanLit('src/gameplay/combatSystem.js', /state\.invulnTimer = ([\d.]+);/),
       boltVsEnemyMargin: probe(COMBAT_HITBOX.playerBoltEnemyMargin, 'COMBAT_HITBOX.playerBoltEnemyMargin'),
-      novaEnemyDamage: scanLit('src/gameplay/combatSystem.js', /e\.hp -= (\d+);/),
+      novaEnemyDamage: scanLit('src/gameplay/combatSystem.js', /\(e\.hp -= (\d+)\)/),
       novaBossDamage: scanLit('src/gameplay/combatSystem.js', /damageBossArea\((\d+)\);/),
       novaDetonationZ: scanLit(
         'src/gameplay/combatSystem.js',
@@ -761,7 +773,7 @@ function scanStageAndHitboxes() {
       ),
       fireballLife: scanLit(
         'src/gameplay/combatSystem.js',
-        /f\.life = big \? ([\d.]+) : silent \? [\d.]+ : ([\d.]+)/,
+        /const life = big \? ([\d.]+) : silent \? [\d.]+ : ([\d.]+);/,
         ['big', 'small']
       ),
     },
@@ -773,14 +785,14 @@ function scanStageAndHitboxes() {
       ),
       beamHitCooldown: scanLit('src/gameplay/bossSystem.js', /b\.beamHitCooldown = (0\.[\d]+);/),
       beamDamage: scanLitM('src/gameplay/bossSystem.js', /damagePlayer\((\d+)\);\n\s+b\.beamHitCooldown/),
-      beamChargeDuration: scanLitM(
+      beamChargeDuration: scanLit(
         'src/gameplay/bossSystem.js',
-        /b\.beamTimer = b\.isSerpentine \? boaDur : ([\d.]+);\n\s+b\.beamTarget\.copy/,
+        /b\.beamTimer = b\.isSerpentine \? \(b\.subPhase === 'B' \? [\d.]+ : [\d.]+\) : ([\d.]+);/,
         ['standard']
       ),
-      beamChargeSerpentine: scanLitM(
+      beamChargeSerpentine: scanLit(
         'src/gameplay/bossSystem.js',
-        /const boaDur = b\.subPhase === 'B' \? ([\d.]+) : ([\d.]+);/,
+        /b\.beamTimer = b\.isSerpentine \? \(b\.subPhase === 'B' \? ([\d.]+) : ([\d.]+)\) : 1\.55;/,
         ['phaseB', 'phaseA']
       ),
       beamFireDuration: scanLitM(
@@ -790,22 +802,22 @@ function scanStageAndHitboxes() {
       ),
       beamIdleStandard: scanLit(
         'src/gameplay/bossSystem.js',
-        /else b\.beamTimer = b\.subPhase === 'B' \? ([\d.]+) : ([\d.]+);/,
+        /b\.beamTimer = b\.isSerpentine \? \(b\.subPhase === 'B' \? [\d.]+ : [\d.]+\) : b\.subPhase === 'B' \? ([\d.]+) : ([\d.]+);/,
         ['phaseB', 'phaseA']
       ),
       beamIdleSerpentine: scanLit(
         'src/gameplay/bossSystem.js',
-        /if \(b\.isSerpentine\) b\.beamTimer = b\.subPhase === 'B' \? ([\d.]+) : ([\d.]+);/,
+        /b\.beamTimer = b\.isSerpentine \? \(b\.subPhase === 'B' \? ([\d.]+) : ([\d.]+)\) : b\.subPhase === 'B'/,
         ['phaseB', 'phaseA']
       ),
       barbetteBaseCd: scanLit(
         'src/gameplay/bossSystem.js',
-        /const baseCd = state\.level >= 2 \? ([\d.]+) : ([\d.]+);/,
+        /bar\.fireCooldown = \(state\.level >= 2 \? ([\d.]+) : ([\d.]+)\)/,
         ['lvl2', 'lvl1']
       ),
       barbetteJitter: scanLit(
         'src/gameplay/bossSystem.js',
-        /bar\.fireCooldown = baseCd \+ (?:Math\.random\(\)|nextGameplayRandom\(state\)) \* ([\d.]+);/
+        /bar\.fireCooldown = \(state\.level >= 2 \? [\d.]+ : [\d.]+\) \+ nextGameplayRandom\(state\) \* ([\d.]+);/
       ),
       barbetteTelegraph: scanLit(
         'src/gameplay/bossSystem.js',
@@ -823,7 +835,7 @@ function scanStageAndHitboxes() {
       ),
       coreBoltSpeed: scanLit(
         'src/gameplay/bossSystem.js',
-        /spawnEnemyBolt\(_vA, _vC, b\.isAerial \? (\d+) : (\d+)/,
+        /spawnEnemyBolt\(_vA, _vC\.copy\(_vB\)\.applyAxisAngle\(_up, SPREAD_ANGLES\[ai\]\), b\.isAerial \? (\d+) : (\d+)/,
         ['aerial', 'ground']
       ),
       genHpByLevel: scanLit(
@@ -833,7 +845,7 @@ function scanStageAndHitboxes() {
       ),
       coreMaxHp: scanLit(
         'src/gameplay/missionDirector.js',
-        /b\.coreMaxHp = lvl === 3 \? (\d+) : lvl === 2 \? (\d+) : (\d+);/,
+        /b\.coreMaxHp = b\.coreHp = lvl === 3 \? (\d+) : lvl === 2 \? (\d+) : (\d+);/,
         ['lvl3', 'lvl2', 'lvl1']
       ),
       boaStalk: scanLit(
@@ -886,16 +898,19 @@ function scanWeaponsFallback() {
       'src/gameplay/combatSystem.js',
       /function spawnEnemyBolt\(fromPos, dirVec, speed = ([\d.]+), silent = false\)/
     ),
-    enemyBoltDamageLife: scanLitM(
+    enemyBoltDamageLife: scanLit(
       'src/gameplay/combatSystem.js',
-      /p\.damage = ([\d.]+);\n\s+p\.life = ([\d.]+);\n\s+p\.inScreen = true;\n\s+p\.lifeState = LIFE_STATE\.ACTIVE_IN_SCREEN;\n\s+if \(!silent\)/,
+      /acquireBolt\(boltVariants\.enemy, fromPos, false, false, false, null, ([\d.]+), ([\d.]+)\)/,
       ['damage', 'life']
     ),
     homing: {
-      steerSpeed: scanLit('src/gameplay/combatSystem.js', /\.normalize\(\)\.multiplyScalar\((\d+)\);/),
+      steerSpeed: scanLit(
+        'src/gameplay/combatSystem.js',
+        /_vA\.sub\(p\.currPos\)\.normalize\(\)\.multiplyScalar\((\d+)\)/
+      ),
       damage: scanLitM(
         'src/gameplay/combatSystem.js',
-        /p\.damage = (\d+);\n\s+p\.life = ([\d.]+);\n\s+p\.inScreen = true;\n\s+p\.lifeState = LIFE_STATE\.ACTIVE_IN_SCREEN;\n\s+outbox\.emit\(SIM_EVENT\.AUDIO_HOMING\)/,
+        /acquireBolt\(\s*boltVariants\.homing,[\s\S]*?targetObj,\s*(\d+),\s*([\d.]+)\s*\)/,
         ['damage', 'life']
       ),
     },

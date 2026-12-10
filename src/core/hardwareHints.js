@@ -1,8 +1,3 @@
-/**
- * Pure browser, OS, Apple model inference, and Client Hints parsers for anonymous telemetry.
- * Zero DOM/WebGL side effects; safe to import in core, app, and Node unit tests.
- */
-
 const IOS_MODEL_MAP = Object.freeze({
   '440x956@3': 'iPhone 16 Pro Max',
   '402x874@3': 'iPhone 16 Pro',
@@ -25,55 +20,46 @@ const BROWSER_REGEXES = Object.freeze([
   ['Safari', /Version\/(\d+(?:\.\d+)?).*Safari/i],
 ]);
 
-/** Detects browser name and version, explicitly distinguishing Brave (Shields) from Chrome. */
 export function parseBrowserInfo(ua, nav = null, gpuRenderer = '') {
   const s = typeof ua === 'string' ? ua : '';
   const isBrave = Boolean(nav?.brave) || gpuRenderer === 'Brave';
   for (const [name, re] of BROWSER_REGEXES) {
     const m = re.exec(s);
-    if (m) {
-      return {
-        browser: isBrave && name === 'Chrome' ? 'Brave' : name,
-        browserVersion: m[1] || '',
-      };
-    }
+    if (m) return { browser: isBrave && name === 'Chrome' ? 'Brave' : name, browserVersion: m[1] || '' };
   }
   if (/Safari/i.test(s)) return { browser: 'Safari', browserVersion: '' };
   if (isBrave) return { browser: 'Brave', browserVersion: '' };
   return { browser: s ? 'Other' : 'unknown', browserVersion: '' };
 }
 
-/** Parses fallback OS platform & version from User-Agent when Client Hints are absent. */
+const PLATFORM_RULES = [
+  ['Android', /Android\s+([\d.]+)/i, /Android/i, false],
+  ['iOS', /(?:iPhone|CPU(?:\s+iPhone)?)\s+OS\s+([\d_]+)/i, /iPhone|iPad|iPod/i, true],
+  ['Windows', null, /Windows/i, false],
+  ['macOS', /Mac OS X\s+([\d_]+)/i, /Macintosh/i, true],
+  ['Linux', null, /Linux/i, false],
+];
+
 export function parsePlatformInfo(ua) {
   const s = typeof ua === 'string' ? ua : '';
   if (!s) return { platform: 'unknown', platformVersion: '' };
-  const android = /Android\s+([\d.]+)/i.exec(s);
-  if (android) return { platform: 'Android', platformVersion: android[1] };
-  if (/Android/i.test(s)) return { platform: 'Android', platformVersion: '' };
-  const ios = /(?:iPhone|CPU(?:\s+iPhone)?)\s+OS\s+([\d_]+)/i.exec(s);
-  if (ios) return { platform: 'iOS', platformVersion: ios[1].replaceAll('_', '.') };
-  if (/iPhone|iPad|iPod/i.test(s)) return { platform: 'iOS', platformVersion: '' };
-  if (/Windows/i.test(s)) return { platform: 'Windows', platformVersion: '' };
-  const mac = /Mac OS X\s+([\d_]+)/i.exec(s);
-  if (mac) return { platform: 'macOS', platformVersion: mac[1].replaceAll('_', '.') };
-  if (/Macintosh/i.test(s)) return { platform: 'macOS', platformVersion: '' };
-  if (/Linux/i.test(s)) return { platform: 'Linux', platformVersion: '' };
+  for (const [platform, verRe, bareRe, us] of PLATFORM_RULES) {
+    const m = verRe?.exec(s);
+    if (m) return { platform, platformVersion: us ? m[1].replaceAll('_', '.') : m[1] };
+    if (bareRe.test(s)) return { platform, platformVersion: '' };
+  }
   return { platform: 'Other', platformVersion: '' };
 }
 
-/** Infers approximate Apple mobile/tablet family from logical screen geometry + DPR (Safari hides model). */
 export function inferAppleDeviceModel(screenW, screenH, dpr, platform) {
   if (platform !== 'iOS') return '';
   const lo = Math.round(Math.min(screenW || 0, screenH || 0));
   const hi = Math.round(Math.max(screenW || 0, screenH || 0));
-  const scale = Math.round(dpr || 1);
+  const sc = Math.round(dpr || 1);
   if (lo <= 0 || hi <= 0) return '';
-  const exact = IOS_MODEL_MAP[`${lo}x${hi}@${scale}`];
-  if (exact) return exact;
-  return lo >= 744 ? `iPad (${lo}x${hi}@${scale}x)` : `iPhone (${lo}x${hi}@${scale}x)`;
+  return IOS_MODEL_MAP[`${lo}x${hi}@${sc}`] || `${lo >= 744 ? 'iPad' : 'iPhone'} (${lo}x${hi}@${sc}x)`;
 }
 
-/** Formats CPU architecture + bitness from Chromium Client Hints (e.g. `arm64`, `x86_64`). */
 export function formatCpuArch(arch, bitness) {
   const a = typeof arch === 'string' ? arch.trim().toLowerCase() : '';
   const b = typeof bitness === 'string' ? bitness.trim() : '';

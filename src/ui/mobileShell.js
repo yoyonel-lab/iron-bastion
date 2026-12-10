@@ -1,68 +1,43 @@
-/**
- * Mobile browser shell helpers: immersive fullscreen, landscape lock, screen wake-lock,
- * and pinch-zoom / double-tap gesture suppression. Every capability is feature-detected and
- * fails soft (iOS Safari lacks Fullscreen API on iPhone and Screen Orientation lock).
- */
+/** Mobile browser shell helpers: fullscreen, landscape lock, wake-lock & gesture suppression. */
 export function createMobileShell({ win = globalThis.window, isTouchEnabled }) {
   const doc = win.document;
   let wakeLock = null;
 
-  async function tryFullscreen() {
-    const el = doc.documentElement;
-    if (doc.fullscreenElement || typeof el.requestFullscreen !== 'function') return false;
+  const tryAsync = async (fn) => {
     try {
-      await el.requestFullscreen({ navigationUI: 'hide' });
+      await fn();
       return true;
-    } catch (_) {
+    } catch {
       return false;
     }
-  }
+  };
+  const tryFullscreen = () =>
+    !doc.fullscreenElement && typeof doc.documentElement.requestFullscreen === 'function'
+      ? tryAsync(() => doc.documentElement.requestFullscreen({ navigationUI: 'hide' }))
+      : Promise.resolve(false);
+  const tryLandscapeLock = () =>
+    typeof win.screen?.orientation?.lock === 'function'
+      ? tryAsync(() => win.screen.orientation.lock('landscape'))
+      : Promise.resolve(false);
+  const tryWakeLock = () =>
+    typeof win.navigator?.wakeLock?.request === 'function'
+      ? tryAsync(async () => {
+          wakeLock = await win.navigator.wakeLock.request('screen');
+        })
+      : Promise.resolve(false);
 
-  async function tryLandscapeLock() {
-    const orientation = win.screen?.orientation;
-    if (!orientation || typeof orientation.lock !== 'function') return false;
-    try {
-      await orientation.lock('landscape');
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  async function tryWakeLock() {
-    const api = win.navigator?.wakeLock;
-    if (!api || typeof api.request !== 'function') return false;
-    try {
-      wakeLock = await api.request('screen');
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /** Must run inside a user gesture (tap on Launch / Replay). Returns capability report. */
   async function enterImmersive() {
     if (!isTouchEnabled()) return { fullscreen: false, orientationLock: false, wakeLock: false };
-    const fullscreen = await tryFullscreen();
-    const orientationLock = await tryLandscapeLock();
-    const wake = await tryWakeLock();
-    return { fullscreen, orientationLock, wakeLock: wake };
+    return {
+      fullscreen: await tryFullscreen(),
+      orientationLock: await tryLandscapeLock(),
+      wakeLock: await tryWakeLock(),
+    };
   }
 
-  function bindTriggers(ids) {
-    for (const id of ids) {
-      doc.getElementById(id).addEventListener('click', () => {
-        enterImmersive();
-      });
-    }
-  }
-
-  /** Manual fullscreen toggle (HUD button): recovers from an accidental swipe-out / Esc. */
   async function toggleFullscreen() {
     if (doc.fullscreenElement) {
-      try {
-        await doc.exitFullscreen();
-      } catch (_) {}
+      await tryAsync(() => doc.exitFullscreen());
       return false;
     }
     const entered = await tryFullscreen();
@@ -70,22 +45,20 @@ export function createMobileShell({ win = globalThis.window, isTouchEnabled }) {
     return entered;
   }
 
-  function bindFullscreenButton(id) {
-    doc.getElementById(id).addEventListener('click', () => {
-      toggleFullscreen();
-    });
-  }
-
-  function suppressGestures() {
-    const stop = (e) => e.preventDefault();
-    doc.addEventListener('gesturestart', stop);
-    doc.addEventListener('gesturechange', stop);
-    doc.addEventListener('dblclick', stop);
-  }
-
   doc.addEventListener('visibilitychange', () => {
-    if (doc.visibilityState === 'visible' && wakeLock && wakeLock.released) tryWakeLock();
+    if (doc.visibilityState === 'visible' && wakeLock?.released) tryWakeLock();
   });
 
-  return { enterImmersive, bindTriggers, suppressGestures, toggleFullscreen, bindFullscreenButton };
+  return {
+    enterImmersive,
+    bindTriggers: (ids) => {
+      for (const id of ids) doc.getElementById(id).addEventListener('click', () => enterImmersive());
+    },
+    suppressGestures: () => {
+      const stop = (e) => e.preventDefault();
+      for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) doc.addEventListener(ev, stop);
+    },
+    toggleFullscreen,
+    bindFullscreenButton: (id) => doc.getElementById(id).addEventListener('click', () => toggleFullscreen()),
+  };
 }
