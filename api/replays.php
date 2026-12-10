@@ -85,7 +85,7 @@ function ib_handle_replay_upload(PDO $pdo, string $dataDir, array $quotas): neve
     $bytes = (string) $fileRes['bytes'];
     if (!($binRes = ib_validate_ibr2_binary($bytes, (int) $quotas['maxUploadBytes'], (int) $quotas['maxRawBytes']))['ok']) ib_replay_fail((int) $binRes['status'], (string) $binRes['error']);
     if (!($stored = ib_store_replay($pdo, $dataDir, $binRes['parsed'], $fieldsRes['fields'], $bytes, $quotas))['ok']) ib_replay_fail((int) $stored['status'], (string) $stored['error']);
-    ib_replay_json((int) $stored['status'], ['ok' => true, 'created' => (bool) $stored['created'], 'deduped_blob' => (bool) $stored['deduped_blob'], 'replay' => ib_format_replay_row($stored['row'], false)]);
+    ib_replay_json((int) $stored['status'], ['ok' => true, 'created' => (bool) $stored['created'], 'upgraded' => (bool) ($stored['upgraded'] ?? false), 'deduped_blob' => (bool) $stored['deduped_blob'], 'replay' => ib_format_replay_row($stored['row'], false)]);
 }
 
 function ib_handle_replay_delete(PDO $pdo, string $dataDir): never {

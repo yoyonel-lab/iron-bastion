@@ -364,6 +364,88 @@ test('replays API full security, isolation, dedup, admin access & latency benchm
       200
     );
 
+    // 3b. Atomic server upgrade on same (run_id, player_hash): INTERRUPTED -> longer INTERRUPTED -> VICTORY (with old blob GC + terminal immutability)
+    const upgRunId = 'run_upgrade_interrupted_01';
+    const rawInt1 = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7701, totalTicks: 300, finalScore: 500, endFsm: 'INTERRUPTED' })
+    );
+    const rawInt2 = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7701, totalTicks: 600, finalScore: 1200, endFsm: 'INTERRUPTED' })
+    );
+    const rawVic = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7701, totalTicks: 900, finalScore: 25200, endFsm: 'VICTORY' })
+    );
+    const rawLateInt = encodeReplayBinary(
+      buildSyntheticRecording({ seed: 7701, totalTicks: 950, finalScore: 100, endFsm: 'INTERRUPTED' })
+    );
+    const shaInt1 = crypto.createHash('sha256').update(rawInt1).digest('hex');
+    const shaInt2 = crypto.createHash('sha256').update(rawInt2).digest('hex');
+    const shaVic = crypto.createHash('sha256').update(rawVic).digest('hex');
+    const shaLate = crypto.createHash('sha256').update(rawLateInt).digest('hex');
+
+    const u1 = await uploadReplay(baseUrl, { bytes: rawInt1, playerToken: playerA, runId: upgRunId });
+    assert.equal(u1.status, 201);
+    const u1J = await u1.json();
+    assert.equal(u1J.created, true);
+    assert.equal(u1J.upgraded, false);
+    assert.equal(u1J.replay.outcome, 'INTERRUPTED');
+    assert.equal(statContainerBlob(containerName, shaInt1).exists, true);
+
+    const u2 = await uploadReplay(baseUrl, { bytes: rawInt2, playerToken: playerA, runId: upgRunId });
+    assert.equal(u2.status, 200);
+    const u2J = await u2.json();
+    assert.equal(u2J.created, false);
+    assert.equal(u2J.upgraded, true);
+    assert.equal(u2J.replay.id, u1J.replay.id);
+    assert.equal(u2J.replay.total_ticks, 600);
+    assert.equal(u2J.replay.score, 1200);
+    assert.equal(
+      statContainerBlob(containerName, shaInt1).exists,
+      false,
+      'Superseded INTERRUPTED blob must be unlinked'
+    );
+    assert.equal(statContainerBlob(containerName, shaInt2).exists, true);
+
+    const u3 = await uploadReplay(baseUrl, { bytes: rawVic, playerToken: playerA, runId: upgRunId });
+    assert.equal(u3.status, 200);
+    const u3J = await u3.json();
+    assert.equal(u3J.upgraded, true);
+    assert.equal(u3J.replay.id, u1J.replay.id);
+    assert.equal(u3J.replay.outcome, 'VICTORY');
+    assert.equal(u3J.replay.total_ticks, 900);
+    assert.equal(u3J.replay.score, 25200);
+    assert.equal(
+      statContainerBlob(containerName, shaInt2).exists,
+      false,
+      'Old INTERRUPTED blob must be unlinked after VICTORY upgrade'
+    );
+    assert.equal(statContainerBlob(containerName, shaVic).exists, true);
+
+    // Late INTERRUPTED must NEVER downgrade terminal VICTORY and must not leave orphan blob
+    const u4 = await uploadReplay(baseUrl, { bytes: rawLateInt, playerToken: playerA, runId: upgRunId });
+    assert.equal(u4.status, 200);
+    const u4J = await u4.json();
+    assert.equal(u4J.upgraded, false);
+    assert.equal(u4J.replay.outcome, 'VICTORY');
+    assert.equal(u4J.replay.score, 25200);
+    assert.equal(
+      statContainerBlob(containerName, shaLate).exists,
+      false,
+      'Rejected late blob must not remain orphaned on disk'
+    );
+
+    // Clean up upgrade fixture before list counts
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/replays.php`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: adminCookie },
+          body: `action=delete&csrf=${csrfPre}&id=${u1J.replay.id}`,
+        })
+      ).status,
+      200
+    );
+
     // 4. SHA-256 deduplication across distinct run_ids (same binary uploaded by player B)
     const dedupRes = await uploadReplay(baseUrl, {
       bytes: gzA,

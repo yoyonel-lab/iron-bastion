@@ -187,6 +187,10 @@ export default withMermaid(
             { text: 'Mort, Transitions & Combat', link: '/explanation/mort-transitions-et-combat' },
             { text: 'Pilote Humain & Solveur IA', link: '/explanation/pilote-humain-et-solveur' },
             { text: 'Replays 100 % Humains & Cloud', link: '/explanation/replays-100-humains' },
+            {
+              text: 'Résilience & FSM Persistance Replays',
+              link: '/explanation/resilience-et-fsm-persistance-replays',
+            },
             { text: 'Démarrage Progressif & Audit Boot', link: '/explanation/demarrage-progressif-et-boot' },
             { text: 'OBS, Encodage & YouTube', link: '/explanation/encodage-video-obs-et-youtube' },
           ],

@@ -147,6 +147,13 @@ function ib_prune_replays_in_tx(PDO $pdo, string $dataDir, array $quotas, string
     return ['deletedRows' => $deletedRows, 'unlinkedBlobs' => ib_unlink_unreferenced_blobs($pdo, $dataDir, $candidateShas)];
 }
 
+function ib_should_upgrade_replay(array $existing, array $parsedBinary): bool {
+    if (strtoupper((string) ($existing['outcome'] ?? '')) !== 'INTERRUPTED') return false;
+    $newOutcome = strtoupper((string) ($parsedBinary['outcome'] ?? ''));
+    if (in_array($newOutcome, ['VICTORY', 'GAME_OVER', 'ABORT'], true)) return true;
+    return (int) ($parsedBinary['total_ticks'] ?? 0) > (int) ($existing['total_ticks'] ?? 0);
+}
+
 function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $uploadFields, string $rawUploadBytes, array $quotas): array {
     $sha256 = (string) $parsedBinary['sha256'];
     $playerHash = (string) $uploadFields['player_hash'];
@@ -165,8 +172,34 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
             $sel = $pdo->prepare('SELECT * FROM replays WHERE run_id = ? LIMIT 1');
             $sel->execute([$runId]);
             if (is_array($existing = $sel->fetch())) {
-                if (!hash_equals((string) $existing['player_hash'], $playerHash)) return ib_replay_err(403, 'run_id_conflict');
-                return ['ok' => true, 'status' => 200, 'created' => false, 'deduped_blob' => !$blob['createdBlob'], 'row' => $existing, 'pruned' => ['deletedRows' => 0, 'unlinkedBlobs' => 0]];
+                if (!hash_equals((string) $existing['player_hash'], $playerHash)) {
+                    if ($blob['createdBlob']) ib_unlink_unreferenced_blobs($pdo, $dataDir, [$sha256]);
+                    return ib_replay_err(403, 'run_id_conflict');
+                }
+                if (ib_should_upgrade_replay($existing, $parsedBinary)) {
+                    $oldSha = (string) ($existing['sha256'] ?? '');
+                    $updFields = [
+                        'session_id' => (string) ($uploadFields['session_id'] !== '' ? $uploadFields['session_id'] : ($existing['session_id'] ?? '')),
+                        'sha256' => $sha256, 'file_relpath' => $blob['relpath'],
+                        'size_bytes' => (int) $parsedBinary['size_bytes'], 'raw_bytes' => (int) $parsedBinary['raw_bytes'], 'is_gzip' => (int) $parsedBinary['is_gzip'],
+                        'total_ticks' => (int) $parsedBinary['total_ticks'], 'duration_ms' => (int) $parsedBinary['duration_ms'],
+                        'score' => (int) $parsedBinary['score'], 'outcome' => (string) $parsedBinary['outcome'],
+                        'device_type' => (string) ($uploadFields['device_type'] !== '' ? $uploadFields['device_type'] : ($existing['device_type'] ?? '')),
+                        'gpu_profile' => $gpuProfile !== '' ? $gpuProfile : (string) ($existing['gpu_profile'] ?? ''),
+                        'checkpoint_count' => (int) $parsedBinary['checkpoint_count'], 'expires_at' => $expiresAt,
+                    ];
+                    $setSql = implode(', ', array_map(static fn(string $c): string => "{$c} = :{$c}", array_keys($updFields)));
+                    /** @psalm-suppress TaintedSql Column names come from static literal array keys above; values are PDO-bound. */
+                    $upd = $pdo->prepare('UPDATE replays SET ' . $setSql . ' WHERE id = :id');
+                    $params = [':id' => (string) $existing['id']];
+                    foreach ($updFields as $k => $v) $params[':' . $k] = $v;
+                    $upd->execute($params);
+                    $unlinkedOld = ($oldSha !== '' && $oldSha !== $sha256) ? ib_unlink_unreferenced_blobs($pdo, $dataDir, [$oldSha]) : 0;
+                    $updatedRow = array_merge($existing, $updFields);
+                    return ['ok' => true, 'status' => 200, 'created' => false, 'upgraded' => true, 'deduped_blob' => !$blob['createdBlob'], 'row' => $updatedRow, 'pruned' => ['deletedRows' => 0, 'unlinkedBlobs' => $unlinkedOld]];
+                }
+                if ($blob['createdBlob'] && $sha256 !== (string) ($existing['sha256'] ?? '')) ib_unlink_unreferenced_blobs($pdo, $dataDir, [$sha256]);
+                return ['ok' => true, 'status' => 200, 'created' => false, 'upgraded' => false, 'deduped_blob' => !$blob['createdBlob'], 'row' => $existing, 'pruned' => ['deletedRows' => 0, 'unlinkedBlobs' => 0]];
             }
             $row = [
                 'id' => bin2hex(random_bytes(12)), 'run_id' => $runId, 'session_id' => (string) $uploadFields['session_id'],
@@ -186,7 +219,7 @@ function ib_store_replay(PDO $pdo, string $dataDir, array $parsedBinary, array $
             foreach ($row as $k => $v) $params[':' . $k] = $v;
             $ins->execute($params);
             $pruned = ib_prune_replays_in_tx($pdo, $dataDir, $quotas, $playerHash, $now);
-            return ['ok' => true, 'status' => 201, 'created' => true, 'deduped_blob' => !$blob['createdBlob'], 'row' => $row, 'pruned' => $pruned];
+            return ['ok' => true, 'status' => 201, 'created' => true, 'upgraded' => false, 'deduped_blob' => !$blob['createdBlob'], 'row' => $row, 'pruned' => $pruned];
         });
     } catch (Throwable $e) {
         if ($blob['createdBlob']) ib_unlink_unreferenced_blobs($pdo, $dataDir, [$sha256]);

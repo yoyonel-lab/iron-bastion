@@ -13,7 +13,9 @@ export const IBR2_MAX_CLOUD_UPLOAD_BYTES = 512 * 1024;
 export const IBR2_MAX_META_DEPTH = 6;
 export const IBR2_MAX_META_KEYS = 64;
 export const LAST_REPLAY_STORAGE_KEY = 'iron_bastion_last_replay_ibr2';
-export const MIN_INTERRUPTED_UPLOAD_TICKS = 600;
+export const MIN_INTERRUPTED_UPLOAD_TICKS = 300;
+export const KEEPALIVE_MAX_RAW_BYTES = 56 * 1024;
+export const PERIODIC_CHECKPOINT_INTERVAL_TICKS = 1200;
 export const AXIS_SCALE = 32767;
 export const UNIT_SCALE = 255;
 

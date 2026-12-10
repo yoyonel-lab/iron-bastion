@@ -11,6 +11,7 @@ import { createOutbox } from './core/outbox.js';
 import { createTickInputQueue } from './core/tickInputQueue.js';
 import {
   MIN_INTERRUPTED_UPLOAD_TICKS,
+  PERIODIC_CHECKPOINT_INTERVAL_TICKS,
   decompressReplayBinary,
   hasSavedLocalReplay,
   parseCloudReplayParam,
@@ -558,6 +559,16 @@ function applyUrlGraphicOverrides(urlParams, settings, gfx) {
   if (aaDbg) gfx.setAaDebugMode(aaDbg);
 }
 
+function checkpointActiveRun(b, { keepalive = false, schedule = false } = {}) {
+  const { isActiveLiveRun, replayCloud, refs } = b;
+  if (!isActiveLiveRun()) return;
+  const snap = refs.replayRecorder?.snapshotRecordingCopy?.();
+  if (!snap || snap.totalTicks < MIN_INTERRUPTED_UPLOAD_TICKS) return;
+  snap.meta = { ...(snap.meta || {}), endFsm: 'INTERRUPTED' };
+  if (schedule) replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
+  else replayCloud.enqueueSync({ recording: snap, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS, keepalive });
+}
+
 function wrapSimLifecycle(b) {
   const { sim, gfx, world, state, sessionFsm, audio, refs } = b;
   const resetLive = () => {
@@ -579,6 +590,7 @@ function wrapSimLifecycle(b) {
   }
   const rawStartMission = sim.startMission;
   sim.startMission = (opts) => {
+    checkpointActiveRun(b, { schedule: true });
     const lvl = Number(opts?.startLevel) || 1;
     if (lvl >= 2) (gfx.hydrateDeferredEnv?.(), world.hydrateSector?.(lvl));
     resetLive();
@@ -618,7 +630,10 @@ function wrapSimLifecycle(b) {
           { inputDevice: devOf(isTouch) }
         );
       const res = rawRetry();
-      if (!wasRep) refs.replayRecorder?.noteRetrySector?.();
+      if (!wasRep) {
+        refs.replayRecorder?.noteRetrySector?.();
+        checkpointActiveRun(b, { keepalive: false });
+      }
       return res;
     };
   }
@@ -729,7 +744,7 @@ function createDebugApiMounter(b) {
 }
 
 function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
-  const { state, keys, sim, sessionFsm, audio, replayCloud, clearInputs, isActiveLiveRun, refs } = b;
+  const { state, keys, sim, sessionFsm, audio, replayCloud, clearInputs, refs } = b;
   const pauseMenu = createPauseMenuController({
     state,
     sessionFsm,
@@ -748,7 +763,10 @@ function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
       if (refs.replayRecorder?.isRecording?.()) {
         const snap = refs.replayRecorder.snapshotRecordingCopy?.();
         refs.replayRecorder.saveLastReplay({ syncOnly: true });
-        if (snap?.totalTicks > 0) replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
+        if (snap?.totalTicks > 0) {
+          snap.meta = { ...(snap.meta || {}), endFsm: 'ABORT' };
+          replayCloud.scheduleRunUpload({ recording: snap }).catch(() => {});
+        }
       }
       if (refs.replayBar || refs.replay.isActive() || refs.replayRecorder?.isReplaying?.())
         return replayMenuActions.exitReplay();
@@ -758,21 +776,16 @@ function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
     onOpenSettings: () => refs.telemetry?.noteUiOpen?.('settings'),
     onTabChange: (isOpen, tab) => shipPreview.setActive(isOpen && tab === 'ship'),
   });
-  const persistOnBg = () => {
-    replayCloud.flushPendingSync();
+  const persistOnBg = (keepalive = false) => {
+    replayCloud.flushPendingSync({ keepalive });
     if (!refs.replayRecorder?.isRecording?.()) return;
     refs.replayRecorder.saveLastReplay({ syncOnly: true });
-    if (!isActiveLiveRun()) return;
-    const snap = refs.replayRecorder.snapshotRecordingCopy?.();
-    if (snap && snap.totalTicks >= MIN_INTERRUPTED_UPLOAD_TICKS) {
-      snap.meta = { ...(snap.meta || {}), endFsm: 'INTERRUPTED' };
-      replayCloud.enqueueSync({ recording: snap, minTicks: MIN_INTERRUPTED_UPLOAD_TICKS });
-    }
+    checkpointActiveRun(b, { keepalive });
   };
-  window.addEventListener('pagehide', persistOnBg);
+  window.addEventListener('pagehide', () => persistOnBg(true));
   window.document?.addEventListener?.(
     'visibilitychange',
-    () => window.document.visibilityState === 'hidden' && persistOnBg()
+    () => window.document.visibilityState === 'hidden' && persistOnBg(false)
   );
   return pauseMenu;
 }
@@ -780,10 +793,22 @@ function wirePauseAndBg(b, replayMenuActions, mobileShell, shipPreview) {
 function wireReplaysAndLoop(b, rawStartMission) {
   const { state, kin, keys, gfx, world, sim, settings, audio, sessionFsm, outboxConsumer, refs } = b;
   const { endScreen, sectorBanner, comms, tickInputQueue } = b;
+  let lastCpTicks = 0;
+  const maybePeriodicCheckpoint = () => {
+    const t = refs.replayRecorder?.getRecordedTicks?.() || 0;
+    if (t < lastCpTicks) lastCpTicks = 0;
+    if (t - lastCpTicks < PERIODIC_CHECKPOINT_INTERVAL_TICKS) return;
+    lastCpTicks = t;
+    checkpointActiveRun(b, { keepalive: false });
+  };
   const loopCfg = { state, kin, ...world, ...gfx, sim, hud: refs.hud, settings };
   Object.assign(loopCfg, {
     pollInputs: (dt) => (refs.gamepad.poll(dt), refs.photo.stepKeyboardOrbit(keys, dt)),
-    onPhysicsTick: () => (refs.dbg.refs.analysis?.recordTick(), refs.dbg.refs.debugClock?.recordFrame()),
+    onPhysicsTick: () => (
+      refs.dbg.refs.analysis?.recordTick(),
+      refs.dbg.refs.debugClock?.recordFrame(),
+      maybePeriodicCheckpoint()
+    ),
     onAfterPhysics: (dt) => {
       outboxConsumer.flush(sim.outbox);
       if (!state.attractMode) comms.updateComms(dt);
