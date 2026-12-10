@@ -11,17 +11,28 @@ export const LIFE_STATE = Object.freeze({
  * Zero runtime heap/GPU allocations, O(1) acquire/release, no array splicing.
  */
 export class ArenaPool {
-  constructor(capacity, factory) {
+  constructor(capacity, factory, { lazy = false, onHydrate = null } = {}) {
     this.capacity = capacity;
-    this.slots = new Array(capacity);
+    this._factory = factory;
+    this._onHydrate = onHydrate;
+    this.hydrated = false;
+    this.slots = [];
     this.freeStack = new Int16Array(capacity);
     this.activeIndices = new Int16Array(capacity);
     this.slotToActivePos = new Int16Array(capacity);
     this.activeCount = 0;
-    this.freeTop = capacity;
+    this.freeTop = 0;
+    if (!lazy) this.hydrate();
+  }
 
+  hydrate() {
+    if (this.hydrated) return false;
+    this.hydrated = true;
+    const capacity = this.capacity;
+    this.slots = new Array(capacity);
+    this.freeTop = capacity;
     for (let i = 0; i < capacity; i++) {
-      const slot = factory(i);
+      const slot = this._factory(i);
       slot.poolIdx = i;
       slot.genId = 0;
       slot.lifeState = LIFE_STATE.FREE;
@@ -30,9 +41,12 @@ export class ArenaPool {
       this.freeStack[i] = capacity - 1 - i;
       this.slotToActivePos[i] = -1;
     }
+    this._onHydrate?.(this.slots);
+    return true;
   }
 
   acquire() {
+    if (!this.hydrated) this.hydrate();
     let idx;
     if (this.freeTop > 0) {
       idx = this.freeStack[--this.freeTop];
@@ -78,6 +92,7 @@ export class ArenaPool {
   }
 
   resetDeterministic() {
+    if (!this.hydrated) return;
     this.activeCount = 0;
     this.freeTop = this.capacity;
     for (let i = 0; i < this.capacity; i++) {

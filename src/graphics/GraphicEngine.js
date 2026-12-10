@@ -14,11 +14,17 @@ import { syncEnemyDamageVisuals } from '../entities/enemyDebris.js';
 import { computeRingProximity, updateGRingAnimations } from '../entities/scenery.js';
 import { RCS_JET_SPECS } from '../entities/ArwingRig.js';
 import { createGpuResourceManager } from './gpuResourceManager.js';
-import { buildTextures, applyTextureAnisotropy } from './textures.js';
+import {
+  buildTextures,
+  applyTextureAnisotropy,
+  hydrateDeferredTextures,
+  hydrateDeferredTextureStep,
+} from './textures.js';
 import { SURFACE_HEX } from './palette.js';
 import {
   SHARED_AO_UNIFORMS,
   createMaterialLibrary,
+  rebindSector3MaterialTextures,
   syncAoUniforms,
   syncSpecularAaUniforms,
   setActiveGiShaderMode,
@@ -1177,6 +1183,7 @@ export function createGraphicEngine({
   fitCanvas = () => {},
   isProfilerOpen = () => false,
   checkShaderErrors = false,
+  deferSecondaryBootAssets = false,
   createRenderer = (opts) => new THREE.WebGLRenderer(opts),
   createControls = (cam, dom) => new OrbitControls(cam, dom),
 }) {
@@ -1212,7 +1219,7 @@ export function createGraphicEngine({
 
   const gpuProfile = probeWebGLGpuProfile(renderer.getContext());
   const texSize = resolveProceduralTextureSize(settings, gpuProfile, isCoarsePointer());
-  const textures = buildTextures({ size: texSize });
+  const textures = buildTextures({ size: texSize, deferSector3: deferSecondaryBootAssets });
   const maxAniso = renderer.capabilities?.getMaxAnisotropy?.() || 8;
   applyTextureAnisotropy(textures, resolveAnisotropyForProfile(gpuProfile, maxAniso));
 
@@ -1236,7 +1243,10 @@ export function createGraphicEngine({
     oceanMesh,
     vistaRings,
     updateBiome,
-  } = createEnvironment(scene, renderer, textures, settings, gpuProfile);
+    hydrateHorizonStrips,
+  } = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
+    deferBiomeStrips: deferSecondaryBootAssets,
+  });
   const volumetricClouds = createVolumetricCloudSystem({
     settings,
     gpuProfile,
@@ -1717,6 +1727,17 @@ export function createGraphicEngine({
         debug: SHARED_AO_UNIFORMS.uAoDebug.value,
       },
     }),
+    hydrateDeferredTextures: () => {
+      if (!hydrateDeferredTextures(textures)) return false;
+      rebindSector3MaterialTextures(materials, textures);
+      return true;
+    },
+    hydrateDeferredTextureStep: () => {
+      const res = hydrateDeferredTextureStep(textures);
+      if (res.hydrated && res.done) rebindSector3MaterialTextures(materials, textures);
+      return res;
+    },
+    hydrateDeferredEnv: (strip, part) => Boolean(hydrateHorizonStrips?.(strip, part)),
     precompileSceneShaders,
     precompileSceneShadersAsync,
   };

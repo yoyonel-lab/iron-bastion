@@ -33,12 +33,20 @@ export function createSectorController({
   spawnRing,
   damagePlayer,
 }) {
-  const sceneryInitPos = [sceneryList, canyonSceneryList, jungleSceneryList].map((list) =>
-    list.map((s) => (s?.currPos ? s.currPos.clone() : null))
-  );
+  const sceneryLists = [sceneryList, canyonSceneryList, jungleSceneryList];
+  const sceneryInitPos = sceneryLists.map((list) => list.map((s) => (s?.currPos ? s.currPos.clone() : null)));
+
+  function syncSceneryInitPos() {
+    for (let li = 0; li < sceneryLists.length; li++) {
+      const list = sceneryLists[li];
+      if (sceneryInitPos[li].length === list.length) continue;
+      sceneryInitPos[li] = list.map((s) => (s?.currPos ? s.currPos.clone() : null));
+    }
+  }
 
   function resetAllCorridorScenery() {
-    const lists = [sceneryList, canyonSceneryList, jungleSceneryList];
+    syncSceneryInitPos();
+    const lists = sceneryLists;
     for (let li = 0; li < lists.length; li++) {
       const list = lists[li];
       const inits = sceneryInitPos[li];

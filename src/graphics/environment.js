@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SUN_DIR } from '../core/math.js';
 import { resolveSunMode } from '../core/settings.js';
 import { resolveOceanGridTier } from '../core/gpuBudgets.js';
-import { OCEAN_CLOUD_SHADOW_SPEC } from '../core/cloudBudgets.js';
+import { OCEAN_CLOUD_SHADOW_SPEC, resolveCloudMode } from '../core/cloudBudgets.js';
 import { AMAZON_RIVER_SPEC } from '../core/waterSurface.js';
 import { BIOME_LIGHTING_PALETTE } from './palette.js';
 import { buildHorizonPanoramaTexture, createBiomeVistaRings } from './backdrop.js';
@@ -89,9 +89,9 @@ const CLOUD_OCTAVE_FREQS = [4, 8, 16, 32, 64];
 const CLOUD_OCTAVE_AMPS = [0.52, 0.52 * 0.49, 0.52 * 0.49 ** 2, 0.52 * 0.49 ** 3, 0.52 * 0.49 ** 4];
 
 function clampByte(v) {
-  const n = Math.round(v * 255);
-  if (n < 0) return 0;
-  return n > 255 ? 255 : n;
+  if (v <= 0) return 0;
+  if (v >= 1) return 255;
+  return (v * 255 + 0.5) | 0;
 }
 
 function accumulateCloudOctave(sumField, size, period, amp, lut) {
@@ -283,11 +283,37 @@ export const SUN_OPTICS_SPEC = Object.freeze({
  * pre-baked PMREM IBL environment, directional/hemisphere lights, and
  * GGX sun-glitter cerulean ocean.
  */
-export function createEnvironment(scene, renderer, textures, settings, gpuProfile = null) {
+export function createEnvironment(
+  scene,
+  renderer,
+  textures,
+  settings,
+  gpuProfile = null,
+  { deferBiomeStrips = false } = {}
+) {
   const isMobile = settings?.preset === 'MOBILE';
   const useCompactPmrem = isMobile || (gpuProfile?.policy?.pmremSize ?? 256) <= 64;
-  const cloudTex = buildCloudNoiseTexture(isMobile ? 256 : 512);
-  const horizonTex = buildHorizonPanoramaTexture(isMobile ? 512 : 1024, isMobile ? 64 : 128);
+  // On MOBILE, sky-clouds-pano-lite.webp renders clouds while uCloudTex is only a fallback -> 128^2 (16x faster).
+  // On Desktop 2.5D photographic cloud modes (cloudMode >= 2), uCloudTex only drives soft cirrus -> 256^2.
+  const cloudNoiseSize = isMobile ? 128 : resolveCloudMode(settings) >= 2 ? 256 : 512;
+  const cloudTex = buildCloudNoiseTexture(cloudNoiseSize);
+  const horizonTex = buildHorizonPanoramaTexture(isMobile ? 512 : 1024, isMobile ? 64 : 128, { deferBiomeStrips });
+  let vistaBackdrop = null;
+  const hydrateHorizonStrips = (strip, part = 'all') => {
+    const wantTex = part === 'all' || part === 'tex';
+    const wantRing = part === 'all' || part === 'ring';
+    const texDid = wantTex
+      ? strip === 1 || strip === 2
+        ? Boolean(horizonTex.userData?.hydrateStrip?.(strip))
+        : Boolean(horizonTex.userData?.hydrateStrips?.())
+      : false;
+    const ringDid = wantRing
+      ? strip === 1 || strip === 2
+        ? Boolean(vistaBackdrop?.hydrateRing?.(strip))
+        : Boolean(vistaBackdrop?.hydrateRings?.())
+      : false;
+    return texDid || ringDid;
+  };
   const skyUniforms = {
     uTime: { value: 0 },
     uScrollZ: { value: 0 },
@@ -1121,7 +1147,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
   oceanMesh.updateMatrix();
   scene.add(oceanMesh);
 
-  const vistaBackdrop = createBiomeVistaRings(scene);
+  vistaBackdrop = createBiomeVistaRings(scene, { deferBiomeRings: deferBiomeStrips });
 
   const fogOcean = new THREE.Color(BIOME_LIGHTING_PALETTE[1].fog);
   const fogCanyon = new THREE.Color(BIOME_LIGHTING_PALETTE[2].fog);
@@ -1137,6 +1163,7 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
   const hemiGndJungle = new THREE.Color(BIOME_LIGHTING_PALETTE[3].hemiGround);
 
   function updateBiome(canyonMix, jungleMix = 0, plateauY = 0) {
+    if (canyonMix > 0 || jungleMix > 0) hydrateHorizonStrips();
     skyUniforms.uBiomeMix.value = canyonMix;
     skyUniforms.uJungleMix.value = jungleMix;
     oceanUniforms.uBiomeMix.value = canyonMix;
@@ -1167,5 +1194,6 @@ export function createEnvironment(scene, renderer, textures, settings, gpuProfil
     oceanMesh,
     vistaRings: vistaBackdrop.rings,
     updateBiome,
+    hydrateHorizonStrips,
   };
 }
