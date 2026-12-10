@@ -339,6 +339,14 @@ describe('buildProd end-to-end', () => {
       !/%\{REQUEST_FILENAME\}\\\.(?:br|gz)/.test(htaccess),
       'dist/.htaccess must never escape dots in RewriteCond TestString (breaks LiteSpeed -f)'
     );
+    assert.ok(
+      htaccess.includes('RewriteCond %{HTTPS}:%{HTTP:Accept-Encoding}:%{HTTP:Sec-Fetch-Dest} ^on::.+$ [NC,OR]'),
+      'dist/.htaccess must include o2switch-PowerBoost-v3 HTTPS empty-Accept-Encoding browser .br fallback'
+    );
+    assert.ok(
+      htaccess.includes('RewriteRule ^(.+\\.(?:js|mjs|css|bin|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]'),
+      'PowerBoost empty-Accept-Encoding .br fallback must stay scoped to static code/binary assets (excluding html/json)'
+    );
     assert.equal(extractHtaccessScriptSrc(htaccess), "'self'", 'dist/.htaccess must enforce pure script-src self');
     assert.ok(htaccess.includes('env=!IS_DOCS'), 'dist/.htaccess must exclude docs/ from game CSP');
 

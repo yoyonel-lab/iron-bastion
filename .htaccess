@@ -42,10 +42,20 @@ RewriteRule ^docs/data/(?:st4d\.telemetry|benchmarks-history)\.bin$ - [L,E=no-gz
 
 # Pre-compressed Brotli (.br) static assets (0 CPU overhead on LiteSpeed/Apache)
 # Note: Never escape `.` (`\.br`) in RewriteCond TestString — LiteSpeed treats `\.` literally in `-f` checks.
-RewriteCond %{HTTP:Accept-Encoding} br
+RewriteCond %{HTTP:Accept-Encoding} br [NC]
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME}.br -f
 RewriteRule ^(.+\.(?:js|mjs|css|html|json|bin|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
+
+# o2switch-PowerBoost-v3 edge proxy strips Accept-Encoding before Apache/LiteSpeed (%{HTTP:Accept-Encoding} is empty),
+# causing .bin/.mid to be served uncompressed and .js/.css to be re-compressed at Brotli-4 (~+50% wire).
+# When HTTPS is active and Accept-Encoding is empty on a browser request (Fetch Metadata or Mozilla/5.0 UA),
+# serve static Brotli-11 directly for code/binary assets (all HTTPS WebGL2 browsers support br; .html/.json excluded).
+RewriteCond %{HTTPS}:%{HTTP:Accept-Encoding}:%{HTTP:Sec-Fetch-Dest} ^on::.+$ [NC,OR]
+RewriteCond %{HTTPS}:%{HTTP:Accept-Encoding}:%{HTTP:User-Agent} ^on::.*Mozilla/ [NC]
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME}.br -f
+RewriteRule ^(.+\.(?:js|mjs|css|bin|svg|mid))$ $1.br [L,E=no-gzip:1,E=no-brotli:1]
 
 # Fallback: pre-compressed Gzip (.gz) static assets
 RewriteCond %{HTTP:Accept-Encoding} gzip
