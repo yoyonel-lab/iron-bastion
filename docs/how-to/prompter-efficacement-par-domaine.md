@@ -134,8 +134,8 @@ Objectif :
 - <symptôme ou ajout, ex. "resync BGM après changement vitesse fine 1.25x">
 
 Contraintes :
-- Zéro allocation dans la boucle audio, respect des verrous budget PCM/voies (`tests/audio_budget.test.mjs`)
-- Vérification : `node --test tests/audio_sync.test.mjs tests/audio_budget.test.mjs` (+ `task replay:verify:audio` si impact synchro live)
+- Zéro allocation dans la boucle audio, respect des verrous budget PCM/voies (`tests/audio_budget.test.mjs`) et parité MIDI/IBSF (`task bgm:midi:verify`)
+- Vérification : `node --test tests/midi_parser.test.mjs tests/bgm_soundbank.test.mjs tests/audio_sync.test.mjs tests/audio_budget.test.mjs` (+ `task replay:verify:audio` si impact synchro live)
 ```
 
 ---

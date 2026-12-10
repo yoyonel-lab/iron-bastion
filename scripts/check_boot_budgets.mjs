@@ -20,8 +20,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const BOOT_BUDGETS = Object.freeze({
   mainChunkMaxKB: 950,
   vendorThreeMaxKB: 640,
-  soundEngineMaxKB: 165,
-  totalBrotliMaxKB: 820,
+  soundEngineMaxKB: 115,
+  bgmSoundBankBrotliMaxKB: 250,
+  bgmMidiBrotliMaxKB: 18,
+  totalBrotliMaxKB: 1050,
   forbiddenStaticBootModules: Object.freeze([
     'src/core/obbFitter.js',
     'src/entities/arwingHitboxes.js',
@@ -31,13 +33,9 @@ export const BOOT_BUDGETS = Object.freeze({
     'src/graphics/st4dDebugOverlay.js',
     'src/graphics/analysisOverlay.js',
     'src/graphics/vramAudit.js',
-    'src/audio/bossBgmData.js',
-    'src/audio/level2BgmData.js',
     'src/ui/replayBar.js',
   ]),
   requiredDynamicChunks: Object.freeze([
-    'level2BgmData',
-    'bossBgmData',
     'shadowDebugger',
     'giInspector',
     'replayBar',
@@ -79,6 +77,31 @@ function checkStaticBootGraph(failures) {
   return expectedModules.length;
 }
 
+function measureBgmAssetBudgets(failures) {
+  const bankBrPath = path.join(ROOT, 'dist/assets/audio/bgm-bank.ibsf.bin.br');
+  const bgmDir = path.join(ROOT, 'dist/assets/bgm');
+  if (!fs.existsSync(bankBrPath)) {
+    failures.push('dist/assets/audio/bgm-bank.ibsf.bin.br missing — run `task build:prod`');
+    return { bgmBankBrKB: 0, bgmMidiBrKB: 0 };
+  }
+  const bgmBankBrKB = Number((fs.statSync(bankBrPath).size / 1024).toFixed(1));
+  const midiFiles = fs.existsSync(bgmDir) ? fs.readdirSync(bgmDir).filter((f) => f.endsWith('.mid.br')) : [];
+  if (midiFiles.length < 6) {
+    failures.push(`dist/assets/bgm/*.mid.br incomplete (${midiFiles.length}/6)`);
+  }
+  const midiBrBytes = midiFiles.reduce((acc, f) => acc + fs.statSync(path.join(bgmDir, f)).size, 0);
+  const bgmMidiBrKB = Number((midiBrBytes / 1024).toFixed(1));
+  if (bgmBankBrKB > BOOT_BUDGETS.bgmSoundBankBrotliMaxKB) {
+    failures.push(
+      `dist bgm-bank.ibsf.bin.br ${bgmBankBrKB} KB > budget ${BOOT_BUDGETS.bgmSoundBankBrotliMaxKB} KB`
+    );
+  }
+  if (bgmMidiBrKB > BOOT_BUDGETS.bgmMidiBrotliMaxKB) {
+    failures.push(`dist bgm/*.mid.br total ${bgmMidiBrKB} KB > budget ${BOOT_BUDGETS.bgmMidiBrotliMaxKB} KB`);
+  }
+  return { bgmBankBrKB, bgmMidiBrKB };
+}
+
 function checkDistManifestBudgets(failures) {
   const manifestPath = path.join(ROOT, 'dist/manifest.json');
   if (!fs.existsSync(manifestPath)) {
@@ -108,7 +131,8 @@ function checkDistManifestBudgets(failures) {
       failures.push(`lazy chunk '${dynName}' missing or statically merged into main bundle`);
     }
   }
-  return { mainKB, threeKB, soundKB, totalBrKB, chunks: manifest.chunks.length };
+  const { bgmBankBrKB, bgmMidiBrKB } = measureBgmAssetBudgets(failures);
+  return { mainKB, threeKB, soundKB, bgmBankBrKB, bgmMidiBrKB, totalBrKB, chunks: manifest.chunks.length };
 }
 
 export function auditBootBudgets({ checkDist = true } = {}) {
@@ -128,7 +152,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   const s = res.summary;
   const distStr = s.mainKB
-    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
+    ? ` | dist main=${s.mainKB}KB three=${s.threeKB}KB sound=${s.soundKB}KB bgmBankBr=${s.bgmBankBrKB}KB bgmMidiBr=${s.bgmMidiBrKB}KB totalBr=${s.totalBrKB}KB (${s.chunks} chunks)`
     : '';
   console.log(`[boot:budget] OK (staticBootModules=${s.staticBootModules}${distStr}).`);
 }

@@ -21,7 +21,7 @@ Jusqu'à cette décision, Iron Bastion déployait directement les sources ESM br
 ## 3. Décision
 
 - **Pipeline `task build:prod`** (`scripts/build_prod.mjs`) :
-  - Bundle multi-entry Rolldown (`src/main.js` + module inline extrait de `bgm.html`) avec tree-shaking, minification ES, split `vendor-three-[hash].js` + chunk partagé `SoundEngine-[hash].js` et conservation des `11` chunks dynamiques lazy (`level2BgmData`, `shadowDebugger`, `giInspector`, `st4dDebugOverlay`, `vramAudit`, etc.).
+  - Bundle multi-entry Rolldown (`src/main.js` + module inline extrait de `bgm.html`) avec tree-shaking, minification ES, split `vendor-three-[hash].js` + chunk partagé `SoundEngine-[hash].js` et conservation des `10` chunks dynamiques lazy (`shadowDebugger`, `giInspector`, `replayBar`, `st4dDebugOverlay`, `vramAudit`, etc. ; les BGM étant externalisées en Standard MIDI `assets/bgm/*.mid{,.br,.gz}` via [ADR-0017](./0017-standard-midi-bgm-assets-and-smf-parser.md)).
   - Concaténation + minification CSS (`tokens.css` + `components.css` + `main.css` → `assets/app-[hash].css`).
   - Réécriture de `dist/index.html` et `dist/bgm.html` (suppression `importmap` et preloads dev, injection `modulepreload` ciblés, préservation des prefetch `__GI_PREBAKED_PROMISE__` et `__CAMPAIGN_REPLAY_PROMISE__`).
   - Copie des assets runtime uniquement (`assets/gi/**`, `replays/*.ibr2`, `api/**`, `.htaccess`) — exclusion de `replays/*.trace.bin` — plus bundling Rolldown de `api/assets/dashboard.js` et inlining de `vendor/webawesome/styles/webawesome.css` (voir [ADR-0010](./0010-telemetry-server-security-and-sqlite-architecture.md)).

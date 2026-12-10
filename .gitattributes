@@ -1,0 +1,4 @@
+# Explicit binary asset markers for deterministic Git diffs and archives
+*.mid binary
+*.bin binary
+*.ibr2 binary

@@ -127,5 +127,5 @@ export function compressBuffer(buf) {
 }
 
 export function isCompressiblePath(filePath) {
-  return /\.(js|mjs|css|html|json|bin|svg)$/i.test(filePath);
+  return /\.(js|mjs|css|html|json|bin|svg|mid)$/i.test(filePath);
 }

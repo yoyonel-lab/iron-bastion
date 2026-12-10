@@ -1,7 +1,7 @@
 import { clamp } from '../core/math.js';
 import { isCoarsePointer, isGeckoEngine } from '../core/device.js';
-import { PHASE1_BGM_SCORE } from './phase1BgmData.js';
-import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from './level3BgmData.js';
+import { BGM_SCORE_KEYS, BGM_TIMING_META, loadMidiScore, readMidiScoreSyncNode } from './bgmRegistry.js';
+import { getZoneAudioBuffer, loadSoundBank, resetSoundBankBuffers, selectSoundBankZone } from './bgmSoundBank.js';
 
 const EMPTY_BGM_SCORE = Object.freeze({ ppq: 480, bpm: 120, totalTicks: 1, totalNotes: 0, tracks: [] });
 const BGM_DRIFT_RESYNC_SEC = 0.045;
@@ -26,6 +26,21 @@ const BGM_VOICE_PRIORITY = Object.freeze({
   trumpet: 3,
   pan_flute: 3,
 });
+const ORCHESTRAL_PATCH_ENV = Object.freeze({
+  trumpet: Object.freeze({ gain: 0.62, attack: 0.012, release: 0.14, minDur: 0.08 }),
+  strings: Object.freeze({ gain: 0.68, attack: 0.032, release: 0.24, minDur: 0.1 }),
+  lead_strings: Object.freeze({ gain: 0.78, attack: 0.026, release: 0.22, minDur: 0.1 }),
+  bass: Object.freeze({ gain: 0.92, attack: 0.004, release: 0.14, minDur: 0.12 }),
+  timpani: Object.freeze({ gain: 0.95, attack: 0.003, release: 0.28, minDur: 0.35 }),
+  snare: Object.freeze({ gain: 0.72, attack: 0.002, release: 0.1, minDur: 0.26 }),
+  snare_ghost: Object.freeze({ gain: 0.42, attack: 0.002, release: 0.08, minDur: 0.18 }),
+  bongo_hi: Object.freeze({ gain: 0.38, attack: 0.002, release: 0.08, minDur: 0.2 }),
+  bongo_lo: Object.freeze({ gain: 0.46, attack: 0.002, release: 0.09, minDur: 0.24 }),
+  shaker: Object.freeze({ gain: 0.24, attack: 0.003, release: 0.06, minDur: 0.12 }),
+  dkc_pad: Object.freeze({ gain: 0.34, attack: 0.085, release: 0.34, minDur: 0.18 }),
+  marimba: Object.freeze({ gain: 0.44, attack: 0.003, release: 0.2, minDur: 0.28 }),
+  pan_flute: Object.freeze({ gain: 0.4, attack: 0.022, release: 0.18, minDur: 0.1 }),
+});
 const VOICE_BUS_STEAL_THRESHOLD_RATIO = 0.6;
 const LASER_PREBAKED_SPEC = Object.freeze({
   durSec: 0.132,
@@ -37,11 +52,13 @@ const ENGINE_IDLE_STOP_DELAY_MS = 350;
 const ENGINE_RESUME_RAMP_SEC = 0.05;
 
 function lowerBoundMidiTick(events, targetTick) {
+  const isFlat = events instanceof Int32Array;
   let lo = 0;
-  let hi = events.length;
+  let hi = isFlat ? events.length >>> 2 : events.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (events[mid][0] < targetTick) lo = mid + 1;
+    const tick = isFlat ? events[mid * 4] : events[mid][0];
+    if (tick < targetTick) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -54,22 +71,15 @@ function wrapCircularDrift(delta, loopDur) {
   return d;
 }
 
-const BOSS_KIND_BY_IDX = ['snare', 'snare_ghost', 'strings', 'strings', 'bass', 'lead_strings', 'lead_strings'];
-const BOSS_PAN_BY_IDX = [0, 0, 0.58, -0.58, 0, 0.36, -0.36];
-
-function buildBoss1BgmScore(mod) {
-  const tracks = mod.BOSS_BGM_TRACKS || [];
-  return {
-    ppq: mod.BOSS_BGM_PPQ,
-    bpm: mod.BOSS_BGM_BPM,
-    totalTicks: mod.BOSS_BGM_TOTAL_TICKS,
-    totalNotes: tracks.reduce((s, t) => s + t.events.length, 0),
-    tracks: tracks.map((t, i) => ({
-      ...t,
-      kind: BOSS_KIND_BY_IDX[i] || 'strings',
-      pan: BOSS_PAN_BY_IDX[i] ?? 0,
-    })),
-  };
+function resolveScoreLoopDurSec(score, trackKey) {
+  if (score && score.tracks?.length > 0 && score.bpm > 0 && score.ppq > 0) {
+    return (score.totalTicks * 60) / (score.bpm * score.ppq);
+  }
+  const meta = trackKey ? BGM_TIMING_META[trackKey] : null;
+  if (meta && meta.bpm > 0 && meta.ppq > 0) {
+    return (meta.totalTicks * 60) / (meta.bpm * meta.ppq);
+  }
+  return 0;
 }
 
 let cachedMasterLimiterCurve = null;
@@ -417,20 +427,36 @@ export class SoundEngine {
 
     this.muted = false;
     this.bgmEnabled = true;
+    this.bgmSynthMode = this.settings?.bgmOrchestral === false ? 'SYNTH' : 'ORCHESTRAL';
+    this._soundBankUrl = settings?.soundBankUrl || null;
+    this._soundBank = null;
+    this._soundBankPromise = null;
+    this._soundBankLoaded = false;
+    this._loadSoundBank = () => loadSoundBank(globalThis.fetch, this._soundBankUrl);
     this.laserRR = 0;
     this.burstHeat = 0;
     this.activeBgmBoss = null;
     this.activeScoreState = null;
-    this.phase1State = this._makeScoreState(PHASE1_BGM_SCORE);
+    const nodePhase1 = readMidiScoreSyncNode('phase1');
+    const nodeLevel3 = readMidiScoreSyncNode('level3');
+    const nodeBoss3 = readMidiScoreSyncNode('boss3');
+    this.phase1State = this._makeScoreState(nodePhase1 || EMPTY_BGM_SCORE);
     this.bossState = this._makeScoreState(EMPTY_BGM_SCORE);
-    this._boss1ScorePromise = null;
-    this._boss1ScoreLoaded = false;
     this.level2State = this._makeScoreState(EMPTY_BGM_SCORE);
     this.boss2State = this._makeScoreState(EMPTY_BGM_SCORE);
+    this.level3State = this._makeScoreState(nodeLevel3 || EMPTY_BGM_SCORE);
+    this.boss3State = this._makeScoreState(nodeBoss3 || EMPTY_BGM_SCORE);
+    this._scoreLoaded = {
+      phase1: Boolean(nodePhase1),
+      boss1: false,
+      level2: false,
+      boss2: false,
+      level3: Boolean(nodeLevel3),
+      boss3: Boolean(nodeBoss3),
+    };
+    this._scorePromises = { phase1: null, boss1: null, level2: null, boss2: null, level3: null, boss3: null };
+    this._boss1ScorePromise = null;
     this._level2ScoresPromise = null;
-    this._level2ScoresLoaded = false;
-    this.level3State = this._makeScoreState(LEVEL3_BGM_SCORE);
-    this.boss3State = this._makeScoreState(BOSS3_BGM_SCORE);
     this.bgmTracks = this.phase1State.trackMix;
     this.lastLowShieldAt = -10;
     this.lastEnemyShotAt = -10;
@@ -449,8 +475,17 @@ export class SoundEngine {
     this._isGecko = false;
     this._onVisibilityChange = null;
     this._onDeviceChange = null;
-    this._loadBoss1Module = () => import('./bossBgmData.js');
-    this._loadLevel2Module = () => import('./level2BgmData.js');
+    this._midiUrls = settings?.midiUrls || null;
+    this._loadMidiScore = (key) => loadMidiScore(key, globalThis.fetch, this._midiUrls?.[key] || null);
+    this._loadBoss1Module = () => this._loadMidiScore('boss1');
+    this._loadLevel2Module = async () => {
+      const [LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE] = await Promise.all([
+        this._loadMidiScore('level2'),
+        this._loadMidiScore('boss2'),
+      ]);
+      return { LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE };
+    };
+    if (!this._scoreLoaded.phase1) this.ensurePhase1Score();
     this._bgmLogical = {
       trackKey: null,
       level: 1,
@@ -716,7 +751,8 @@ export class SoundEngine {
     const isViola = tr.name?.toLowerCase().includes('viola');
     formant.frequency.value = isTrumpet ? 1380 : isViola ? 235 : 295;
     formant.Q.value = isTrumpet ? 1.4 : 1.15;
-    formant.gain.value = isTrumpet ? 3.2 : 2.8;
+    formant.gain.value = this.bgmSynthMode === 'ORCHESTRAL' ? 0 : isTrumpet ? 3.2 : 2.8;
+    tr.formantNode = formant;
     gainNode.connect(formant);
     formant.connect(panNode);
   }
@@ -763,6 +799,7 @@ export class SoundEngine {
 
   _initAllTrackBuses() {
     this._ensureScoreTrackBuses(this.phase1State);
+    if (this._soundBank) resetSoundBankBuffers(this._soundBank);
     this._connectedScoreState = null;
   }
 
@@ -1096,6 +1133,7 @@ export class SoundEngine {
       disconnectSafe(this._voiceMeta[i]?.gainNode);
     }
     this.activeScoreState = null;
+    if (this._soundBank) resetSoundBankBuffers(this._soundBank);
     this._connectedScoreState = null;
     this._bgmSwitchAt = 0;
     this._bgmXfadeEnd = 0;
@@ -1167,6 +1205,9 @@ export class SoundEngine {
       this._initDesktopSubAndShaper();
       this._buildNoiseAndPercussionBuffers(2.0);
       this._initDesktopReverbAndDelay();
+      if (this.bgmSynthMode === 'ORCHESTRAL' && !this._soundBankLoaded) {
+        this.ensureSoundBank();
+      }
       this._initAllTrackBuses();
       this.applyVolumes();
       this._initDesktopEngine();
@@ -1199,6 +1240,7 @@ export class SoundEngine {
     if (typeof isBoss === 'string') {
       switch (isBoss) {
         case 'phase1':
+        case 'level1':
           return this.phase1State;
         case 'boss1':
           return this.bossState;
@@ -3204,6 +3246,48 @@ export class SoundEngine {
     return true;
   }
 
+  _scheduleSampledNote(dest, tr, t, midi, durSec, vel) {
+    if (this.bgmSynthMode !== 'ORCHESTRAL' || !this._soundBank) return false;
+    const match = selectSoundBankZone(this._soundBank, tr.kind, midi);
+    if (!match) return false;
+    const { zone, playbackRate } = match;
+    const buf = getZoneAudioBuffer(this._soundBank, zone, this.ctx);
+    if (!buf) return false;
+
+    const env = ORCHESTRAL_PATCH_ENV[tr.kind] || ORCHESTRAL_PATCH_ENV.strings;
+    const velCurve = 0.2 + 0.8 * clamp(vel, 0.04, 1.0);
+    const peak = Math.max(0.002, env.gain * zone.gain * velCurve);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate?.setValueAtTime?.(playbackRate, t);
+    if (zone.looped) {
+      src.loop = true;
+      src.loopStart = zone.loopStart / zone.sampleRate;
+      src.loopEnd = zone.loopEnd / zone.sampleRate;
+    }
+
+    const g = this.ctx.createGain();
+    const atkEnd = t + env.attack;
+    const natDur = zone.numSamples / (zone.sampleRate * playbackRate);
+    const holdDur = zone.looped ? Math.max(env.minDur, durSec) : Math.min(natDur, Math.max(env.minDur, durSec));
+    const relStart = Math.max(atkEnd, t + holdDur);
+    const stopAt = zone.looped ? relStart + env.release : Math.min(t + natDur, relStart + env.release);
+
+    g.gain.setValueAtTime(0.0005, t);
+    g.gain.linearRampToValueAtTime(peak, atkEnd);
+    g.gain.setValueAtTime(peak, relStart);
+    g.gain.exponentialRampToValueAtTime(0.0005, Math.max(relStart + 0.015, stopAt));
+
+    src.connect(g);
+    g.connect(dest);
+    bindEndedDisconnect(src, g);
+    this._trackBgmGain(g, stopAt + 0.02);
+    src.start(t);
+    src.stop(stopAt + 0.02);
+    return true;
+  }
+
   _scheduleMidiEvent(tr, t, midi, durSec, vel) {
     if (tr.mute || tr.gain <= 0 || vel <= 0.001) return;
     const now = this.ctx.currentTime;
@@ -3225,6 +3309,7 @@ export class SoundEngine {
     this._inBgmSchedule = true;
     this._currentBgmPriority = incomingPriority;
     try {
+      if (this._scheduleSampledNote(dest, tr, t, midi, durSec, v)) return;
       if (this._scheduleDkcInstrument(tr, dest, t, midi, durSec, v)) return;
       if (tr.kind === 'snare') return this._scheduleBgmSnare(dest, t, v * 1.65, false);
       if (tr.kind === 'snare_ghost') return this._scheduleBgmSnare(dest, t, v * 1.25, true);
@@ -3243,27 +3328,45 @@ export class SoundEngine {
     return clamp(lat * 2, minLookahead, BGM_LOOKAHEAD_MAX_SEC);
   }
 
-  _scheduleScoreWindow(st, now, secPerTick, winEndTick) {
-    const { score, cursors, trackMix } = st;
-    for (let ti = 0; ti < score.tracks.length; ti++) {
-      const evs = score.tracks[ti].events;
-      let cur = cursors[ti];
-      while (cur < evs.length && evs[cur][0] <= winEndTick) {
-        const [tk, midi, durTk, velRaw] = evs[cur++];
-        const noteTime = st.loopStart + tk * secPerTick;
-        if (noteTime < now - 0.05) {
-          this.lateSkippedBgmNotes++;
-          continue;
-        }
-        this._scheduleMidiEvent(
-          trackMix[ti],
-          Math.max(now, noteTime),
-          midi,
-          Math.max(0.06, durTk * secPerTick),
-          velRaw / 127
-        );
+  _scheduleTrackWindow(evs, cur, mixEntry, loopStart, now, secPerTick, winEndTick) {
+    const isFlat = evs instanceof Int32Array;
+    const count = isFlat ? evs.length >>> 2 : evs.length;
+    while (cur < count) {
+      const off = cur * 4;
+      const tk = isFlat ? evs[off] : evs[cur][0];
+      if (tk > winEndTick) break;
+      const midi = isFlat ? evs[off + 1] : evs[cur][1];
+      const durTk = isFlat ? evs[off + 2] : evs[cur][2];
+      const velRaw = isFlat ? evs[off + 3] : evs[cur][3];
+      cur++;
+      const noteTime = loopStart + tk * secPerTick;
+      if (noteTime < now - 0.05) {
+        this.lateSkippedBgmNotes++;
+        continue;
       }
-      cursors[ti] = cur;
+      this._scheduleMidiEvent(
+        mixEntry,
+        Math.max(now, noteTime),
+        midi,
+        Math.max(0.06, durTk * secPerTick),
+        velRaw / 127
+      );
+    }
+    return cur;
+  }
+
+  _scheduleScoreWindow(st, now, secPerTick, winEndTick) {
+    const { score, cursors, trackMix, loopStart } = st;
+    for (let ti = 0; ti < score.tracks.length; ti++) {
+      cursors[ti] = this._scheduleTrackWindow(
+        score.tracks[ti].events,
+        cursors[ti],
+        trackMix[ti],
+        loopStart,
+        now,
+        secPerTick,
+        winEndTick
+      );
     }
   }
 
@@ -3283,6 +3386,7 @@ export class SoundEngine {
   _updateSyncedMidiScore(st) {
     const now = this.ctx.currentTime;
     const { score, cursors } = st;
+    if (!score.tracks.length) return;
     const secPerTick = 60 / (score.bpm * score.ppq);
     const loopDur = score.totalTicks * secPerTick;
     if (!(loopDur > 0)) return;
@@ -3316,6 +3420,7 @@ export class SoundEngine {
   _updateMidiScore(st) {
     const now = this.ctx.currentTime;
     const { score, cursors } = st;
+    if (!score.tracks.length) return;
     const secPerTick = 60 / (score.bpm * score.ppq);
     const loopDur = score.totalTicks * secPerTick;
     if (st.loopStart === null || now - st.loopStart > loopDur + 0.5) {
@@ -3403,16 +3508,13 @@ export class SoundEngine {
     target.lastTickTime = 0;
     target.syncedSpeed = 1;
     target._busesReady = false;
+    if (target === this.phase1State) this.bgmTracks = target.trackMix;
     if (this.ctx && this._connectedScoreState === target) {
       this._setScoreBusConnected(target, true);
     }
     const lg = this._bgmLogical;
-    if (
-      lg &&
-      (lg.trackKey === 'level2' || lg.trackKey === 'boss2') &&
-      this.getScoreState(lg.trackKey) === target
-    ) {
-      const loopDur = score.bpm > 0 && score.ppq > 0 ? (score.totalTicks * 60) / (score.bpm * score.ppq) : 0;
+    if (lg && lg.trackKey && this.getScoreState(lg.trackKey) === target) {
+      const loopDur = resolveScoreLoopDurSec(score, lg.trackKey);
       lg.loopDurSec = loopDur;
       if (Number.isFinite(lg.lastSimTime)) {
         const elapsed = Math.max(0, lg.lastSimTime - lg.trackStartSimTime);
@@ -3422,14 +3524,50 @@ export class SoundEngine {
     }
   }
 
-  /** Lazily loads Sector 1 Boss BGM score (`bossBgmData.js`, 72 KB) off the critical boot path. */
+  /** Lazily loads a single Standard MIDI score (`assets/bgm/<key>.mid`) with retry on transient failure. */
+  ensureScore(key) {
+    const resolved = key === 'level1' ? 'phase1' : key;
+    if (resolved === 'boss1') return this.ensureBoss1Score();
+    if (resolved === 'level2' || resolved === 'boss2') return this.ensureLevel2Scores();
+    if (!Object.prototype.hasOwnProperty.call(this._scoreLoaded, resolved)) return Promise.resolve(false);
+    if (this._scoreLoaded[resolved]) return Promise.resolve(true);
+    if (!this._scorePromises[resolved]) {
+      const target = this.getScoreState(resolved);
+      this._scorePromises[resolved] = this._loadMidiScore(resolved)
+        .then((score) => {
+          this._hydrateScoreState(target, score);
+          this._scoreLoaded[resolved] = true;
+          return true;
+        })
+        .catch(() => {
+          this._scorePromises[resolved] = null;
+          return false;
+        });
+    }
+    return this._scorePromises[resolved];
+  }
+
+  /** Lazily loads Sector 1 Corridor BGM score (`assets/bgm/level1.mid`). */
+  ensurePhase1Score() {
+    return this.ensureScore('phase1');
+  }
+
+  get _boss1ScoreLoaded() {
+    return Boolean(this._scoreLoaded?.boss1);
+  }
+
+  get _level2ScoresLoaded() {
+    return Boolean(this._scoreLoaded?.level2 && this._scoreLoaded?.boss2);
+  }
+
+  /** Lazily loads Sector 1 Boss BGM score (`assets/bgm/boss1.mid`) off the critical boot path. */
   ensureBoss1Score() {
     if (this._boss1ScoreLoaded) return Promise.resolve(true);
     if (!this._boss1ScorePromise) {
       this._boss1ScorePromise = this._loadBoss1Module()
-        .then((mod) => {
-          this._hydrateScoreState(this.bossState, buildBoss1BgmScore(mod));
-          this._boss1ScoreLoaded = true;
+        .then((score) => {
+          this._hydrateScoreState(this.bossState, score);
+          this._scoreLoaded.boss1 = true;
           return true;
         })
         .catch(() => {
@@ -3440,7 +3578,7 @@ export class SoundEngine {
     return this._boss1ScorePromise;
   }
 
-  /** Lazily loads Sector 2 BGM scores (`level2BgmData.js`, 224 KB) off the critical boot path. */
+  /** Lazily loads Sector 2 BGM scores (`assets/bgm/level2.mid` & `boss2.mid`) off the critical boot path. */
   ensureLevel2Scores() {
     if (this._level2ScoresLoaded) return Promise.resolve(true);
     if (!this._level2ScoresPromise) {
@@ -3448,7 +3586,8 @@ export class SoundEngine {
         .then(({ LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE }) => {
           this._hydrateScoreState(this.level2State, LEVEL2_BGM_SCORE);
           this._hydrateScoreState(this.boss2State, BOSS2_BGM_SCORE);
-          this._level2ScoresLoaded = true;
+          this._scoreLoaded.level2 = true;
+          this._scoreLoaded.boss2 = true;
           return true;
         })
         .catch(() => {
@@ -3457,6 +3596,59 @@ export class SoundEngine {
         });
     }
     return this._level2ScoresPromise;
+  }
+
+  /** Lazily loads Sector 3 BGM scores (`assets/bgm/level3.mid` & `boss3.mid`). */
+  ensureLevel3Scores() {
+    return Promise.all([this.ensureScore('level3'), this.ensureScore('boss3')]).then(([a, b]) => Boolean(a && b));
+  }
+
+  /** Lazily loads the orchestral FluidR3_GM IBSF soundbank (`assets/audio/bgm-bank.ibsf.bin`). */
+  ensureSoundBank() {
+    if (this._soundBankLoaded) return Promise.resolve(true);
+    if (!this._soundBankPromise) {
+      this._soundBankPromise = this._loadSoundBank()
+        .then((bank) => {
+          this._soundBank = bank;
+          this._soundBankLoaded = true;
+          return true;
+        })
+        .catch(() => {
+          this._soundBankPromise = null;
+          return false;
+        });
+    }
+    return this._soundBankPromise;
+  }
+
+  _syncTrackFormantGains() {
+    const isOrch = this.bgmSynthMode === 'ORCHESTRAL';
+    for (const st of this._getScoreStates()) {
+      for (const tr of st.trackMix) {
+        if (!tr.formantNode) continue;
+        tr.formantNode.gain.value = isOrch ? 0 : tr.kind === 'trumpet' ? 3.2 : 2.8;
+      }
+    }
+  }
+
+  /** Switches BGM rendering between `'ORCHESTRAL'` (FluidR3_GM IBSF sampler) and `'SYNTH'` (procedural oscillators). */
+  setBgmSynthMode(mode) {
+    const next = mode === 'SYNTH' ? 'SYNTH' : 'ORCHESTRAL';
+    if (this.settings) this.settings.bgmOrchestral = next === 'ORCHESTRAL';
+    if (this.bgmSynthMode === next) return next;
+    this.bgmSynthMode = next;
+    this.flushBgmVoices({ keepMuted: this._fastForwardMuted || this._silentSeek });
+    this._syncTrackFormantGains();
+    if (next === 'ORCHESTRAL' && !this._soundBankLoaded) this.ensureSoundBank();
+    return next;
+  }
+
+  /** Preloads all 6 Standard MIDI BGM scores (used by replay & studio console). */
+  ensureAllScores() {
+    return Promise.all([
+      ...BGM_SCORE_KEYS.map((k) => this.ensureScore(k)),
+      this.bgmSynthMode === 'ORCHESTRAL' ? this.ensureSoundBank() : Promise.resolve(true),
+    ]).then((res) => res.every(Boolean));
   }
 
   _resolveBgmTrackKey(isBoss, level) {
@@ -3483,9 +3675,9 @@ export class SoundEngine {
       lg.trackStartSimTime = t;
       lg.xfadeUntilSimTime = 0;
     }
-    const st = this.getScoreState(lg.trackKey || nextKey);
-    const sc = st?.score;
-    const loopDur = sc && sc.bpm > 0 && sc.ppq > 0 ? (sc.totalTicks * 60) / (sc.bpm * sc.ppq) : 0;
+    const activeKey = lg.trackKey || nextKey;
+    const st = this.getScoreState(activeKey);
+    const loopDur = resolveScoreLoopDurSec(st?.score, activeKey);
     lg.loopDurSec = loopDur;
     const elapsed = Math.max(0, t - lg.trackStartSimTime);
     lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
@@ -3543,8 +3735,7 @@ export class SoundEngine {
     const t = Number.isFinite(simTimeSec) ? simTimeSec : lg.trackStartSimTime;
     lg.lastSimTime = t;
     const st = lg.trackKey ? this.getScoreState(lg.trackKey) : null;
-    const sc = st?.score;
-    const loopDur = sc && sc.bpm > 0 && sc.ppq > 0 ? (sc.totalTicks * 60) / (sc.bpm * sc.ppq) : 0;
+    const loopDur = resolveScoreLoopDurSec(st?.score, lg.trackKey);
     lg.loopDurSec = loopDur;
     const elapsed = Math.max(0, t - lg.trackStartSimTime);
     lg.songTimeSec = loopDur > 0 ? elapsed % loopDur : elapsed;
@@ -3571,8 +3762,12 @@ export class SoundEngine {
       fastForwardMuted: Boolean(this._fastForwardMuted),
       silentSeek: Boolean(this._silentSeek),
       resyncCount: this.bgmResyncCount,
+      bgmSynthMode: this.bgmSynthMode,
+      soundBankLoaded: Boolean(this._soundBankLoaded),
+      phase1ScoreLoaded: Boolean(this._scoreLoaded?.phase1),
       boss1ScoreLoaded: Boolean(this._boss1ScoreLoaded),
       level2ScoresLoaded: Boolean(this._level2ScoresLoaded),
+      level3ScoresLoaded: Boolean(this._scoreLoaded?.level3 && this._scoreLoaded?.boss3),
     };
   }
 
@@ -3633,24 +3828,25 @@ export class SoundEngine {
     this._updateMidiScore(nextSt);
   }
 
+  _preloadUpcomingScores(isBoss, level) {
+    if (this.bgmSynthMode === 'ORCHESTRAL' && !this._soundBankLoaded) this.ensureSoundBank();
+    const targetKey = this._resolveBgmTrackKey(isBoss, level);
+    if (!this._scoreLoaded[targetKey]) this.ensureScore(targetKey);
+    // Proactive off-critical-path preload of upcoming sector scores with 30-60s lead time.
+    if ((level === 1 || isBoss === 'boss1') && !this._boss1ScoreLoaded) this.ensureBoss1Score();
+    if (level === 1 && isBoss === true && !this._level2ScoresLoaded) this.ensureLevel2Scores();
+    if (level === 2 && isBoss === true && (!this._scoreLoaded.level3 || !this._scoreLoaded.boss3)) {
+      this.ensureLevel3Scores();
+    }
+  }
+
   updateBGM(isPlaying, isBoss = false, level = 1, simTimeSec = null) {
     this._updateLogicalBgm(isPlaying, isBoss, level, simTimeSec);
-    // Proactive off-critical-path preload of Sector 1 Boss score during Sector 1 play (and on direct boss1 play).
-    if (isPlaying && (level === 1 || isBoss === 'boss1') && !this._boss1ScoreLoaded) {
-      this.ensureBoss1Score();
-    }
-    // Proactive off-critical-path preload of Sector 2 scores during Sector 1 Boss fight (30-60s lead time).
-    if (isPlaying && level === 1 && isBoss === true && !this._level2ScoresLoaded) {
-      this.ensureLevel2Scores();
-    }
+    if (isPlaying) this._preloadUpcomingScores(isBoss, level);
     if (this._silentSeek || this._fastForwardMuted) return;
     if (!this.ctx || this.muted || !isPlaying || !this.bgmEnabled) return;
     if (this.ctx.state && this.ctx.state !== 'running') {
       this._bgmResyncPending = true;
-      return;
-    }
-    if ((level === 2 || isBoss === 'level2' || isBoss === 'boss2') && !this._level2ScoresLoaded) {
-      this.ensureLevel2Scores();
       return;
     }
     if (Number.isFinite(simTimeSec)) this._stepSyncedBgm(isBoss, level, simTimeSec);

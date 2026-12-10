@@ -192,6 +192,7 @@ export const defaultSettings = {
   sfxDelayMix: 0.14,
   audioSpatial: true,
   audioDucking: true,
+  bgmOrchestral: true,
   audioMaxVoices: 32,
   touchScale: 1.0,
   touchOpacity: 0.75,

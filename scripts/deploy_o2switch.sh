@@ -90,7 +90,7 @@ verify_remote_http() {
   entry_pair="$(resolve_manifest_assets)"
   main_js_path="${entry_pair%%|*}"
   main_css_path="${entry_pair##*|}"
-  local code_html code_bgm code_js code_css code_replay code_replay_deny code_gi code_docs code_docs_st4d code_docs_bench code_ver code_api code_replays code_dash code_dash_js code_dash_css code_wa_css code_src code_views code_mig code_runner
+  local code_html code_bgm code_js code_css code_replay code_replay_deny code_gi code_bgm_midi code_bgm_sf code_docs code_docs_st4d code_docs_bench code_ver code_api code_replays code_dash code_dash_js code_dash_css code_wa_css code_src code_views code_mig code_runner
   code_html="$(curl_http_code "${O2SWITCH_URL}")"
   code_bgm="$(curl_http_code "${O2SWITCH_URL}bgm.html")"
   code_js="$(curl_http_code "${O2SWITCH_URL}${main_js_path}")"
@@ -98,6 +98,8 @@ verify_remote_http() {
   code_replay="$(curl_http_code "${O2SWITCH_URL}replays/campaign.ibr2")"
   code_replay_deny="$(curl_http_code "${O2SWITCH_URL}api/forbidden.ibr2")"
   code_gi="$(curl_http_code "${O2SWITCH_URL}assets/gi/sectors.gi.bin")"
+  code_bgm_midi="$(curl_http_code "${O2SWITCH_URL}assets/bgm/level1.mid")"
+  code_bgm_sf="$(curl_http_code "${O2SWITCH_URL}assets/audio/bgm-bank.ibsf.bin")"
   code_docs="$(curl_http_code "${O2SWITCH_URL}docs/")"
   code_docs_st4d="$(curl_http_code "${O2SWITCH_URL}docs/data/st4d.telemetry.bin")"
   code_docs_bench="$(curl_http_code "${O2SWITCH_URL}docs/data/benchmarks-history.bin")"
@@ -112,8 +114,8 @@ verify_remote_http() {
   code_views="$(curl_http_code "${O2SWITCH_URL}api/views/dashboard.php")"
   code_mig="$(curl_http_code "${O2SWITCH_URL}api/migrations/001_initial_schema.sql")"
   code_runner="$(curl_http_code "${O2SWITCH_URL}api/migrate.php")"
-  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, js=${code_js} [${main_js_path}], css=${code_css} [${main_css_path}], replay=${code_replay}, replay_deny=${code_replay_deny}, gi=${code_gi}, docs=${code_docs}, docs_st4d=${code_docs_st4d}, docs_bench=${code_docs_bench}, version=${code_ver}, api=${code_api}, replays=${code_replays}, dash=${code_dash}, dash_js=${code_dash_js}, dash_css=${code_dash_css}, wa_css=${code_wa_css}, src=${code_src}, views=${code_views}, mig=${code_mig}, runner=${code_runner})"
-  [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_replay_deny}" == "403" && "${code_gi}" == "200" && "${code_docs}" == "200" && "${code_docs_st4d}" == "200" && "${code_docs_bench}" == "200" ]] || return 1
+  echo "Verified -> ${O2SWITCH_URL} (index=${code_html}, bgm=${code_bgm}, js=${code_js} [${main_js_path}], css=${code_css} [${main_css_path}], replay=${code_replay}, replay_deny=${code_replay_deny}, gi=${code_gi}, bgm_midi=${code_bgm_midi}, bgm_sf=${code_bgm_sf}, docs=${code_docs}, docs_st4d=${code_docs_st4d}, docs_bench=${code_docs_bench}, version=${code_ver}, api=${code_api}, replays=${code_replays}, dash=${code_dash}, dash_js=${code_dash_js}, dash_css=${code_dash_css}, wa_css=${code_wa_css}, src=${code_src}, views=${code_views}, mig=${code_mig}, runner=${code_runner})"
+  [[ "${code_html}" == "200" && "${code_bgm}" == "200" && "${code_js}" == "200" && "${code_css}" == "200" && "${code_replay}" == "200" && "${code_replay_deny}" == "403" && "${code_gi}" == "200" && "${code_bgm_midi}" == "200" && "${code_bgm_sf}" == "200" && "${code_docs}" == "200" && "${code_docs_st4d}" == "200" && "${code_docs_bench}" == "200" ]] || return 1
   if [[ "${ACTION}" != "rollback" ]]; then
     [[ "${code_ver}" == "200" ]] || return 1
     node "${REPO_ROOT}/scripts/lib/build_version.mjs" --compare-url "${O2SWITCH_URL}"

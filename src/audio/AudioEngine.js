@@ -62,6 +62,9 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
   }
 
   const applySettings = () => {
+    if (settings && typeof settings.bgmOrchestral === 'boolean') {
+      sound?.setBgmSynthMode?.(settings.bgmOrchestral ? 'ORCHESTRAL' : 'SYNTH');
+    }
     sound?.syncPresetGraph?.();
     sound?.applyVolumes?.();
   };
@@ -71,8 +74,15 @@ export function createAudioEngine(settings, sound = new SoundEngine(settings)) {
     init: () => sound?.init?.(),
     prewarmBuffers: (sampleRate) => sound?.prewarmBuffers?.(sampleRate),
     prewarmBuffersAsync: (sampleRate, opts) => sound?.prewarmBuffersAsync?.(sampleRate, opts),
+    ensureScore: (key) => sound?.ensureScore?.(key) ?? Promise.resolve(false),
+    ensurePhase1Score: () => sound?.ensurePhase1Score?.() ?? Promise.resolve(false),
     ensureBoss1Score: () => sound?.ensureBoss1Score?.() ?? Promise.resolve(false),
     ensureLevel2Scores: () => sound?.ensureLevel2Scores?.() ?? Promise.resolve(false),
+    ensureLevel3Scores: () => sound?.ensureLevel3Scores?.() ?? Promise.resolve(false),
+    ensureAllScores: () => sound?.ensureAllScores?.() ?? Promise.resolve(false),
+    ensureSoundBank: () => sound?.ensureSoundBank?.() ?? Promise.resolve(false),
+    setBgmSynthMode: (mode) => sound?.setBgmSynthMode?.(mode) ?? 'ORCHESTRAL',
+    getBgmSynthMode: () => sound?.bgmSynthMode ?? 'ORCHESTRAL',
     processOutboxEvent,
     applySettings,
     syncSettings: applySettings,

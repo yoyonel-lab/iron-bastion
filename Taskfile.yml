@@ -119,6 +119,16 @@ tasks:
     cmds:
       - ./scripts/play.sh "{{.HOST}}" "{{.PORT}}" "bgm.html"
 
+  bgm:midi:verify:
+    desc: Vérifier l'intégrité, la synchro timing SSOT et le round-trip bit-à-bit des 6 partitions Standard MIDI (assets/bgm/*.mid)
+    cmds:
+      - node ./scripts/audio/verify_bgm_midi.mjs
+
+  bgm:soundbank:pack:
+    desc: Extraire la banque orchestrale IBSF v1 (assets/audio/bgm-bank.ibsf.bin) depuis FluidR3_GM.sf2 (MIT)
+    cmds:
+      - python3 ./scripts/audio/pack_bgm_soundbank.py
+
   presentation:
     aliases: [slides, talk]
     desc: Ouvrir la présentation technique de conférence Iron Bastion (28 slides autonomes HTML)
@@ -619,6 +629,11 @@ tasks:
     desc: Profiler le boot complet + premières frames + clic Play sur Desktop Vulkan ET smartphone Android connecté via ADB
     cmds:
       - node ./scripts/profile_boot.mjs --adb {{.CLI_ARGS}}
+
+  perf:boot:prod:adb:
+    desc: Profiler le boot complet sur la production o2switch (Desktop Vulkan + Android ADB Brave 120 Hz, cold/warm)
+    cmds:
+      - node ./scripts/profile_boot.mjs --adb --url "{{.URL | default "https://2026-pydbsrt.fr/iron-bastion/?debug=1"}}" {{.CLI_ARGS}}
 
   boot:preload:sync:
     desc: Synchroniser automatiquement les balises <link rel="modulepreload"> de index.html depuis le graphe statique de src/main.js

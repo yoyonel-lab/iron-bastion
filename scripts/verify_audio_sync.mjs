@@ -100,11 +100,13 @@ async function capturePng(call, filePath) {
 async function ensureAudioUnlocked(call) {
   await call('Runtime.evaluate', {
     expression: `(async () => {
-      const btn = document.getElementById('replay-btn-audio');
-      if (btn) btn.click();
       const g = window.__IRON_BASTION__;
+      const btn = document.getElementById('replay-btn-audio');
+      if (btn && g.sound?.ctx?.state !== 'running') btn.click();
       g.sound?.init?.();
       if (g.sound?.ctx?.state === 'suspended') await g.sound.ctx.resume();
+      if (g.sound?.muted) g.sound.toggleMute();
+      if (g.sound && g.sound.bgmEnabled === false) g.sound.toggleBgm();
       return g.sound?.ctx?.state || 'none';
     })()`,
     returnByValue: true,

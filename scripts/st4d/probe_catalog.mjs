@@ -3,10 +3,7 @@
  * Consumed by `scripts/st4d/extract_constants.mjs` to feed `docs/data/st4d.constants.json` (SSOT).
  */
 import * as THREE from 'three';
-import { PHASE1_BGM_SCORE } from '../../src/audio/phase1BgmData.js';
-import { BOSS_BGM_BPM, BOSS_BGM_PPQ, BOSS_BGM_TRACKS } from '../../src/audio/bossBgmData.js';
-import { LEVEL2_BGM_SCORE, BOSS2_BGM_SCORE } from '../../src/audio/level2BgmData.js';
-import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from '../../src/audio/level3BgmData.js';
+import { BGM_SCORE_KEYS, BGM_SCORE_SPECS, readMidiScoreSyncNode } from '../../src/audio/bgmRegistry.js';
 import { resolveEnemyDebrisBudget } from '../../src/gameplay/enemyDamage.js';
 import { createWaspMesh } from '../../src/entities/enemies.js';
 import {
@@ -70,65 +67,22 @@ function measureObject3D(root) {
   return { visibleMeshes, totalMeshes, triangles: Math.round(triangles) };
 }
 
-/** Probes all 6 MIDI BGM scores directly from `src/audio/`. */
+/** Probes all 6 Standard MIDI BGM scores directly from `assets/bgm/*.mid`. */
 export function probeBgmScores() {
-  const specs = [
-    {
-      id: 'sector1_corridor',
-      label: 'Sector 01 — Corridor',
-      symbol: 'PHASE1_BGM_SCORE',
-      file: 'src/audio/phase1BgmData.js',
-      bpm: PHASE1_BGM_SCORE.bpm,
-      ppq: PHASE1_BGM_SCORE.ppq,
-      tracks: PHASE1_BGM_SCORE.tracks.length,
-    },
-    {
-      id: 'sector1_boss',
-      label: 'Sector 01 — Boss Iron Bastion',
-      symbol: 'BOSS_BGM_BPM / BOSS_BGM_PPQ / BOSS_BGM_TRACKS',
-      file: 'src/audio/bossBgmData.js',
-      bpm: BOSS_BGM_BPM,
-      ppq: BOSS_BGM_PPQ,
-      tracks: BOSS_BGM_TRACKS.length,
-    },
-    {
-      id: 'sector2_corridor',
-      label: 'Sector 02 — Corridor Red Canyon',
-      symbol: 'LEVEL2_BGM_SCORE',
-      file: 'src/audio/level2BgmData.js',
-      bpm: LEVEL2_BGM_SCORE.bpm,
-      ppq: LEVEL2_BGM_SCORE.ppq,
-      tracks: LEVEL2_BGM_SCORE.tracks.length,
-    },
-    {
-      id: 'sector2_boss',
-      label: 'Sector 02 — Boss Canyon Goliath',
-      symbol: 'BOSS2_BGM_SCORE',
-      file: 'src/audio/level2BgmData.js',
-      bpm: BOSS2_BGM_SCORE.bpm,
-      ppq: BOSS2_BGM_SCORE.ppq,
-      tracks: BOSS2_BGM_SCORE.tracks.length,
-    },
-    {
-      id: 'sector3_corridor',
-      label: 'Sector 03 — Corridor Guiana Amazon',
-      symbol: 'LEVEL3_BGM_SCORE',
-      file: 'src/audio/level3BgmData.js',
-      bpm: LEVEL3_BGM_SCORE.bpm,
-      ppq: LEVEL3_BGM_SCORE.ppq,
-      tracks: LEVEL3_BGM_SCORE.tracks.length,
-    },
-    {
-      id: 'sector3_boss',
-      label: 'Sector 03 — Boss Mecha-Boa',
-      symbol: 'BOSS3_BGM_SCORE',
-      file: 'src/audio/level3BgmData.js',
-      bpm: BOSS3_BGM_SCORE.bpm,
-      ppq: BOSS3_BGM_SCORE.ppq,
-      tracks: BOSS3_BGM_SCORE.tracks.length,
-    },
-  ];
-  return specs.map((s) => ({ ...s, provenance: 'probe' }));
+  return BGM_SCORE_KEYS.map((key) => {
+    const spec = BGM_SCORE_SPECS[key];
+    const score = readMidiScoreSyncNode(key);
+    return {
+      id: spec.id,
+      label: spec.label,
+      symbol: `BGM_SCORE_SPECS.${key}`,
+      file: spec.url,
+      bpm: score.bpm,
+      ppq: score.ppq,
+      tracks: score.tracks.length,
+      provenance: 'probe',
+    };
+  });
 }
 
 /** Probes unified debris pool capacity and adaptive active caps. */

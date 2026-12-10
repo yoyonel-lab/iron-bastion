@@ -185,13 +185,20 @@ Raccourcis actifs dans l'inspecteur :
 - **`T`** : basculer en direct **A/B `INGRESS` vs `LEGACY`** (`state.debugBossIngressOff`).
 - **`0.25x` / `0.5x` / `1x`** : ralenti de contrôle visuel (`state.debugSpeedMul`), **Loop ON/OFF**, et **`P`** pour figer en Mode Photo.
 
-## 4. Auditionner le studio audio standalone (`bgm.html`)
+## 4. Auditionner le studio audio (`bgm.html`), éditer les `.mid` et vérifier la banque `IBSF`
 
 ```sh
+# Ouvrir la console studio standalone (6 partitions .mid, bascule ORCHESTRAL / RETRO SYNTH, EQ & mixeur)
 task bgm
+
+# Vérifier l'intégrité, la synchro timing SSOT et le round-trip bit-à-bit des 6 partitions Standard MIDI
+task bgm:midi:verify
+
+# Regénérer la banque orchestrale IBSF v1 (28 zones IMA-ADPCM) depuis FluidR3_GM.sf2 (MIT)
+task bgm:soundbank:pack
 ```
 
-Permet de basculer entre les 6 partitions BGM, ajuster les gains Master/BGM/Sub/Reverb/Delay, l'EQ 3 bandes (`120 Hz / 1.2 kHz / 4.8 kHz`) et le mute/pan/gain par piste instrument.
+Les 6 partitions (`assets/bgm/{level1,boss1,level2,boss2,level3,boss3}.mid`) sont au format **Standard MIDI File Type 1** : elles s'ouvrent directement dans tout DAW (MuseScore, Qtractor, LMMS, FL Studio, Ableton). Sous Qtractor (Linux), démarrer `timidity -iA` puis relier `Qtractor / Master` → `TiMidity / TiMidity port 0` dans `View → Connections (F8) → MIDI` pour une écoute directe sur `FluidR3_GM.sf2`. Après toute modification MIDI, lancer `task bgm:midi:verify` et `task st4d:sync`.
 
 ## 5. Installer les hooks de sécurité et exécuter la QA
 

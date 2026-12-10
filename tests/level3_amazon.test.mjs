@@ -27,7 +27,7 @@ import {
   spawnLevel3Wave,
   stepEnemyMotion,
 } from '../src/gameplay/patterns.js';
-import { LEVEL3_BGM_SCORE, BOSS3_BGM_SCORE } from '../src/audio/level3BgmData.js';
+import { readMidiScoreSyncNode } from '../src/audio/bgmRegistry.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
 import { createGameState } from '../src/gameplay/state.js';
 import { createArwingRig } from '../src/entities/ArwingRig.js';
@@ -276,10 +276,12 @@ test('Level 3 simulation handles Upper Plateau, Waterfall drop, Mecha-Boa Boss, 
     sfx.init();
     sfx.setTrackState(0, { mute: false, gain: 0.9, pan: -0.2 }, 'level3');
     sfx.setTrackState(0, { mute: false, gain: 0.9, pan: 0.2 }, 'boss3');
-    assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'marimba'));
-    assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'pan_flute'));
-    assert.ok(LEVEL3_BGM_SCORE.tracks.some((t) => t.kind === 'bongo_hi'));
-    assert.ok(BOSS3_BGM_SCORE.tracks.some((t) => t.kind === 'marimba'));
+    const level3Score = readMidiScoreSyncNode('level3');
+    const boss3Score = readMidiScoreSyncNode('boss3');
+    assert.ok(level3Score.tracks.some((t) => t.kind === 'marimba'));
+    assert.ok(level3Score.tracks.some((t) => t.kind === 'pan_flute'));
+    assert.ok(level3Score.tracks.some((t) => t.kind === 'bongo_hi'));
+    assert.ok(boss3Score.tracks.some((t) => t.kind === 'marimba'));
     for (let i = 0; i < 12; i++) {
       sfx.ctx.currentTime += 0.1;
       sfx.updateBGM(true, false, 3);
