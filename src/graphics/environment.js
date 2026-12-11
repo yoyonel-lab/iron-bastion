@@ -305,7 +305,7 @@ function bakePmremEnvironment(
   SHARED_CLOUD_UNIFORMS.uCloudMode.value = 0.0;
   skyUniforms.uBiomeMix.value = biomeId === 2 ? 1.0 : 0.0;
   skyUniforms.uJungleMix.value = biomeId === 3 ? 1.0 : 0.0;
-  skyUniforms.uSunDiscScale.value = 0.0;
+  skyUniforms.uSunDiscScale.value = 1.4;
   const pmremGen = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   const envDomeGeo = new THREE.SphereGeometry(80, 16, 12);
@@ -321,7 +321,7 @@ function bakePmremEnvironment(
     new THREE.CubeCamera(0.1, 120, cubeRT).update(renderer, envScene);
     envRT = pmremGen.fromCubemap(cubeRT.texture);
     cubeRT.dispose();
-  } else envRT = pmremGen.fromScene(envScene, 0.03);
+  } else envRT = pmremGen.fromScene(envScene, 0.015);
   scene.environment = envRT.texture;
   scene.environmentIntensity = settings.ibl;
   prevEnvRT?.dispose?.();

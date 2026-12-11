@@ -11,6 +11,7 @@ import {
   hydrateDeferredTextureStep,
   hydratePhotogrammetryRockTextures,
   hydratePhotogrammetryOilRigTextures,
+  hydrateGRingPbrTextures,
 } from '../src/graphics/textures.js';
 import {
   applyReliefMapping,
@@ -790,4 +791,20 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assert.equal(mats.oilRigMat.normalMap, textures.oilRigS1NormalMap);
   assert.equal(mats.oilRigMat.aoMap, textures.oilRigS1OrmhMap);
   assert.equal(mats.oilRigMat.roughnessMap, textures.oilRigS1OrmhMap);
+
+  // G-Ring PBR hydration (gring_gold / gring_silver): headless no-op & success path
+  const gringMats = { stdMat: new THREE.MeshStandardMaterial(), upgMat: new THREE.MeshStandardMaterial() };
+  assert.equal(await hydrateGRingPbrTextures(textures, null), false);
+  const grUrls = [];
+  const grLoader = {
+    load(url, onLoad) {
+      grUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(await hydrateGRingPbrTextures(textures, gringMats, { useLite: true, loader: grLoader }), true);
+  assert.equal(grUrls.length, 6);
+  assert.equal(gringMats.stdMat.map, textures.gringGoldAlbedoMap);
+  assert.equal(gringMats.upgMat.map, textures.gringSilverAlbedoMap);
+  assert.ok(gringMats.stdMat.metalness >= 0.95 && gringMats.upgMat.metalness >= 0.92);
 });
