@@ -29,7 +29,7 @@ export const SURFACE_HEX = parseMap(
   arwingYellow:ffd800 arwingYellowEmissive:6e5000 arwingRed:e61e2a arwingRedEmissive:380508
   arwingDark:1c2434 arwingGlass:081a38 arwingVapor:bfe9ff reticleNear:44f59a reticleFar:ffbe4d
   reticleHit:ffe46b reticleArmor:94b8d8 rock:9aa4af armor:c2ccd8 oilRig:ffffff yellowModule:c7922c darkDeck:627082
-  foamCollar:dff2ff canyonCliff:c26e42 canyonMesa:8c472b canyonBridge:6b5c50 riverFoam:dcc7a4
+  foamCollar:dff2ff canyonCliff:c26e42 canyonMesa:8c472b canyonBridge:dfb056 riverFoam:dcc7a4
   jungleCanopyDeep:2a883d jungleCanopyDeepEmissive:09260f jungleCanopyMid:4fc849
   jungleCanopyMidEmissive:103614 jungleCanopySun:a6e84b jungleCanopySunEmissive:1c4512
   jungleTrunk:7c5a42 jungleSnag:e6e0cf jungleMossRock:d2d4b4 jungleMossRockEmissive:1c2216

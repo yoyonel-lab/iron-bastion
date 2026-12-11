@@ -606,8 +606,8 @@ export const hydratePhotogrammetryRockTextures = (textures, materials, opts) =>
     opts
   );
 
-export const hydratePhotogrammetryOilRigTextures = (textures, materials, opts) =>
-  hydratePbrTriple(
+export async function hydratePhotogrammetryOilRigTextures(textures, materials, opts) {
+  const ok = await hydratePbrTriple(
     textures,
     materials,
     {
@@ -619,6 +619,22 @@ export const hydratePhotogrammetryOilRigTextures = (textures, materials, opts) =
     },
     opts
   );
+  const src = materials?.oilRigMat;
+  const bridgeStone = materials?.canyonBridgeStoneMat;
+  if (ok && src && bridgeStone) {
+    Object.assign(bridgeStone, {
+      map: src.map,
+      normalMap: src.normalMap,
+      aoMap: src.aoMap,
+      roughnessMap: src.roughnessMap,
+      aoMapIntensity: 0.72,
+    });
+    bridgeStone.color.setHex(0xffffff);
+    if (bridgeStone.userData?.reliefHeightUniform) bridgeStone.userData.reliefHeightUniform.value = src.aoMap;
+    bridgeStone.needsUpdate = true;
+  }
+  return ok;
+}
 
 export const hydratePhotogrammetryCanyonTextures = (textures, materials, opts) =>
   hydratePbrTriple(

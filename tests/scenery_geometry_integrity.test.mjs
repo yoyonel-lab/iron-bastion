@@ -3,24 +3,32 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createMaterialLibrary, createNullTextures } from '../src/graphics/materials.js';
 import { createOffshoreOilRig, OILRIG_LAYOUTS } from '../src/entities/scenery.js';
-import { createCanyonCliff, createDesertButte, createRiverBoulder } from '../src/entities/canyonScenery.js';
+import {
+  createCanyonBridge,
+  createCanyonCliff,
+  createDesertButte,
+  createRiverBoulder,
+} from '../src/entities/canyonScenery.js';
+
+const supportList = (s) => (Array.isArray(s) ? s : s ? [s] : []);
 
 function checkSupportConnectivity(moduleBounds, maxSupportGap, violations) {
   for (const [name, { support, box }] of Object.entries(moduleBounds)) {
-    if (!support) continue;
-    const parent = moduleBounds[support];
-    if (!parent) {
-      violations.push(`floating:${name} declares unknown support '${support}'`);
-      continue;
-    }
-    const gapY = box.min.y - parent.box.max.y;
-    const gapX = Math.max(parent.box.min.x - box.max.x, box.min.x - parent.box.max.x, 0);
-    const gapZ = Math.max(parent.box.min.z - box.max.z, box.min.z - parent.box.max.z, 0);
-    const gap3d = Math.hypot(gapX, Math.max(0, gapY), gapZ);
-    if (gap3d > maxSupportGap) {
-      violations.push(
-        `floating:${name} detached from '${support}' (gap3d=${gap3d.toFixed(3)}m, gapY=${gapY.toFixed(3)}m)`
-      );
+    for (const sup of supportList(support)) {
+      const parent = moduleBounds[sup];
+      if (!parent) {
+        violations.push(`floating:${name} declares unknown support '${sup}'`);
+        continue;
+      }
+      const gapY = box.min.y - parent.box.max.y;
+      const gapX = Math.max(parent.box.min.x - box.max.x, box.min.x - parent.box.max.x, 0);
+      const gapZ = Math.max(parent.box.min.z - box.max.z, box.min.z - parent.box.max.z, 0);
+      const gap3d = Math.hypot(gapX, Math.max(0, gapY), gapZ);
+      if (gap3d > maxSupportGap) {
+        violations.push(
+          `floating:${name} detached from '${sup}' (gap3d=${gap3d.toFixed(3)}m, gapY=${gapY.toFixed(3)}m)`
+        );
+      }
     }
   }
 }
@@ -76,7 +84,12 @@ export function auditModuleBounds(
     const [nameA, { box: a }] = entries[i];
     for (let j = i + 1; j < entries.length; j++) {
       const [nameB, { box: b }] = entries[j];
-      if (moduleBounds[nameA].support === nameB || moduleBounds[nameB].support === nameA) continue;
+      if (
+        supportList(moduleBounds[nameA].support).includes(nameB) ||
+        supportList(moduleBounds[nameB].support).includes(nameA)
+      ) {
+        continue;
+      }
       checkPairIntegrity(nameA, a, nameB, b, opts, violations);
     }
   }
@@ -163,4 +176,25 @@ test('S2 Canyon rocks (cliff/butte/boulder) are single-mesh smooth manifold sand
       assert.ok(Number.isFinite(position.array[i]), `${label} finite position[${i}]`);
     }
   }
+});
+
+test('S2 Canyon Bridge has zero module intersections, zero floating parts, zero Z-fighting, and bounded tri budget', () => {
+  const mats = createMaterialLibrary(createNullTextures(), { value: 0 });
+  const bridge = createCanyonBridge(mats);
+  assert.equal(bridge.userData.type, 'bridge');
+  const bounds = bridge.userData.moduleBounds;
+  assert.ok(bounds && bounds.deck && bounds.pierCapL && bounds.pylonMastR, 'bridge must expose moduleBounds');
+  const violations = auditModuleBounds(bounds, { minClearance: 0.2, maxSupportGap: 0.05, coplanarEps: 0.005 });
+  assert.deepEqual(violations, [], `Canyon Bridge geometry violations:\n${violations.join('\n')}`);
+  let totalTris = 0;
+  bridge.traverse((o) => {
+    if (!o.isMesh) return;
+    totalTris += o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3;
+  });
+  assert.ok(totalTris <= 450, `Canyon Bridge must stay <= 450 tris (got ${totalTris})`);
+  assert.ok(mats.canyonBridgeStoneMat?.userData?.reliefHeightUniform, 'canyonBridgeStoneMat must enable POM');
+  assert.ok(
+    bridge.userData.lod0Root.children.some((c) => c.material === mats.canyonBridgeStoneMat),
+    'Canyon Bridge piers must use canyonBridgeStoneMat'
+  );
 });

@@ -116,6 +116,28 @@ export function createDesertButte(m, tall = true) {
   return g;
 }
 
+function paintUniformColor(geo, r, g, b) {
+  const n = geo.attributes.position.count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const o = i * 3;
+    col[o] = r;
+    col[o + 1] = g;
+    col[o + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return geo;
+}
+
+function scaleCylUvs(geo, uTiles, vTiles) {
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * uTiles, uv.getY(i) * vTiles);
+  return geo;
+}
+
+const mkBox3 = (cx, cy, cz, hx, hy, hz) =>
+  new THREE.Box3(new THREE.Vector3(cx - hx, cy - hy, cz - hz), new THREE.Vector3(cx + hx, cy + hy, cz + hz));
+
 /** Steel & concrete canyon river bridge spanning across the flight corridor. */
 export function createCanyonBridge(m) {
   const g = new THREE.Group();
@@ -128,22 +150,51 @@ export function createCanyonBridge(m) {
         dy + 1.5,
         dy + 0.75,
         dy,
-        0.94,
-        0.94,
+        0.96,
+        0.74,
       ])
     ).rotateY(Math.PI / 2),
     9.6,
     0.04
   );
   addPart(lod0Root, deckGeo, m.canyonBridgeMat);
-  addMerged(lod0Root, sym2(cyl(1.7, 2.4, dy + 0.8, 8), [px, dy * 0.5, 0]), m.canyonMesaMat);
-  addMerged(lod0Root, sym2(box(1.4, 5, 1.4), [px, dy + 3.4, 0]), m.yellowModuleMat);
-  addMerged(lod0Root, sym2(oct(0.46, 0), [px, dy + 6.2, 0]), m.hdrStrobeMat);
-  addMerged(lod0Root, sym2(createRadialCollarGeometry(2.1, 5.2, 16, 2), [px, 0.08, 0], RX_NEG), m.riverFoamMat);
+  const pierBaseGeo = paintUniformColor(scaleCylUvs(cyl(2.05, 2.4, 4.0, 6), 3, 1.0), 0.28, 0.64, 0.58);
+  const pierShaftGeo = paintUniformColor(scaleCylUvs(cyl(1.65, 1.98, 9.8, 6), 3, 2.45), 0.96, 0.89, 0.74);
+  const pierCapGeo = paintUniformColor(applyMetricBoxUvs(box(4.8, 1.1, 4.4), 4.0, 0.04), 0.88, 0.48, 0.24);
+  const pylonBaseGeo = paintUniformColor(applyMetricBoxUvs(box(1.4, 1.4, 1.4), 3.0, 0.04), 0.28, 0.64, 0.58);
+  const pylonMastGeo = applyMetricBoxUvs(box(1.06, 3.0, 1.06), 3.0, 0.04);
+  addMerged(
+    lod0Root,
+    [
+      ...sym2(pierBaseGeo, [px, 1.6, 0]),
+      ...sym2(pierShaftGeo, [px, 8.5, 0]),
+      ...sym2(pierCapGeo, [px, 13.95, 0]),
+      ...sym2(pylonBaseGeo, [px, dy + 2.2, 0]),
+    ],
+    m.canyonBridgeStoneMat || m.oilRigMat || m.canyonBridgeMat
+  );
+  addMerged(lod0Root, sym2(pylonMastGeo, [px, dy + 4.4, 0]), m.yellowModuleMat);
+  addMerged(lod0Root, sym2(oct(0.44, 0), [px, dy + 6.34, 0]), m.hdrStrobeMat);
+  addMerged(lod0Root, sym2(createRadialCollarGeometry(2.1, 5.2, 12, 1), [px, 0.08, 0], RX_NEG), m.riverFoamMat);
   freezeStaticMatrices(lod0Root);
   freezeOne(lod0Root);
   bakeCanyonAO(lod0Root, 6.5, 1.5, 0.44, 3.5, 0.46, { maxOccluders: 96 });
-  g.userData = { type: 'bridge', lod0Root, pierSpanX: px, deckY: dy, deckHalfZ: 3.6 };
+  const moduleBounds = {
+    pierBaseL: { support: null, box: mkBox3(-px, 1.6, 0, 2.08, 2.0, 2.4) },
+    pierBaseR: { support: null, box: mkBox3(px, 1.6, 0, 2.08, 2.0, 2.4) },
+    pierShaftL: { support: 'pierBaseL', box: mkBox3(-px, 8.5, 0, 1.72, 4.9, 1.98) },
+    pierShaftR: { support: 'pierBaseR', box: mkBox3(px, 8.5, 0, 1.72, 4.9, 1.98) },
+    pierCapL: { support: 'pierShaftL', box: mkBox3(-px, 13.95, 0, 2.4, 0.55, 2.2) },
+    pierCapR: { support: 'pierShaftR', box: mkBox3(px, 13.95, 0, 2.4, 0.55, 2.2) },
+    deck: { support: ['pierCapL', 'pierCapR'], box: mkBox3(0, dy + 0.75, 0, 36, 0.75, 3.6) },
+    pylonBaseL: { support: 'deck', box: mkBox3(-px, dy + 2.2, 0, 0.7, 0.7, 0.7) },
+    pylonBaseR: { support: 'deck', box: mkBox3(px, dy + 2.2, 0, 0.7, 0.7, 0.7) },
+    pylonMastL: { support: 'pylonBaseL', box: mkBox3(-px, dy + 4.4, 0, 0.53, 1.5, 0.53) },
+    pylonMastR: { support: 'pylonBaseR', box: mkBox3(px, dy + 4.4, 0, 0.53, 1.5, 0.53) },
+    strobeL: { support: 'pylonMastL', box: mkBox3(-px, dy + 6.34, 0, 0.44, 0.44, 0.44) },
+    strobeR: { support: 'pylonMastR', box: mkBox3(px, dy + 6.34, 0, 0.44, 0.44, 0.44) },
+  };
+  g.userData = { type: 'bridge', lod0Root, pierSpanX: px, deckY: dy, deckHalfZ: 3.6, moduleBounds };
   return g;
 }
 
