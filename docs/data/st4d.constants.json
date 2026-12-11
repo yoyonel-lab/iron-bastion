@@ -2423,9 +2423,9 @@
       "sector": "S2",
       "sourceFile": "src/entities/canyonScenery.js",
       "batching": "Instancié (partagé)",
-      "visibleMeshes": 3,
-      "totalMeshes": 3,
-      "triangles": 184,
+      "visibleMeshes": 2,
+      "totalMeshes": 2,
+      "triangles": 392,
       "notes": "Butte grès rouge (rock_terrain)",
       "provenance": "probe"
     },
@@ -2438,7 +2438,7 @@
       "batching": "Instancié (partagé)",
       "visibleMeshes": 2,
       "totalMeshes": 2,
-      "triangles": 152,
+      "triangles": 360,
       "notes": "Rocher rivière canyon (rock_terrain)",
       "provenance": "probe"
     },

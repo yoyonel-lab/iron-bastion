@@ -571,7 +571,7 @@ async function hydratePbrTriple(
     loadWebpTexture(texLoader, mapUrls.ormh, { srgb: false, anisotropy }),
   ]);
   if (!albedo || !normal || !ormh) {
-    console.warn(`[textures] Photogrammetry ${label} PBR hydration failed; keeping procedural fallback`, mapUrls);
+    console.warn('[textures] Photogrammetry PBR hydration failed; keeping procedural fallback', label, mapUrls);
     return false;
   }
   Object.assign(mat, {
