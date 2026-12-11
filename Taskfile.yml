@@ -1020,6 +1020,11 @@ tasks:
     cmds:
       - node ./scripts/bake_gi_assets.mjs --check
 
+  textures:bake:
+    desc: Télécharger les sources CC0 Poly Haven (assets-src/textures/) et baker les sets PBR WebP (albedo, normal, ORMH 512² + 256² lite) dans assets/textures/
+    cmds:
+      - python3 ./scripts/bake_pbr_textures.py
+
   clouds:build:
     desc: Régénérer (pré-calcul build-time) les panoramas WebP 360° (full 2048x512 & lite 1024x256) depuis assets-src/clouds/ vers assets/clouds/ (requis Python 3 + Pillow + cwebp)
     vars:
