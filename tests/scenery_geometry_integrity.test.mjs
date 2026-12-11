@@ -192,4 +192,9 @@ test('S2 Canyon Bridge has zero module intersections, zero floating parts, zero 
     totalTris += o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3;
   });
   assert.ok(totalTris <= 450, `Canyon Bridge must stay <= 450 tris (got ${totalTris})`);
+  assert.ok(mats.canyonBridgeStoneMat?.userData?.reliefHeightUniform, 'canyonBridgeStoneMat must enable POM');
+  assert.ok(
+    bridge.userData.lod0Root.children.some((c) => c.material === mats.canyonBridgeStoneMat),
+    'Canyon Bridge piers must use canyonBridgeStoneMat'
+  );
 });
