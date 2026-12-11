@@ -21,8 +21,10 @@ function flushBatch(batch, stats) {
 function pushSlotMatrices(batch, slot) {
   slot.mesh.updateMatrix();
   _slotMat4.copy(slot.mesh.matrix);
-  for (const part of batch.parts) {
-    _worldMat4.multiplyMatrices(_slotMat4, part.localMat);
+  const ov = slot.partMats;
+  for (let i = 0; i < batch.parts.length; i++) {
+    const part = batch.parts[i];
+    _worldMat4.multiplyMatrices(_slotMat4, ov?.[i] || part.localMat);
     part.inst.setMatrixAt(part.inst.count++, _worldMat4);
   }
 }
