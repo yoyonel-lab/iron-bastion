@@ -342,6 +342,7 @@ export const createNullTextures = () => Object.fromEntries(NULL_TEX_KEYS.map((k)
 const PBR_SPECS = [
   ['reliefRockMat', 'rock', 'rock', 0.84, 0.04, 0.96, null, 1, 1, 0],
   ['reliefArmorMat', 'armor', 'armor', 0.62, 0.54, 0.92, null, 1, 1, 0],
+  ['oilRigMat', 'oilRig', 'armorPainted', 0.52, 0.28, 0.65, null, 0, 1, 0],
   ['yellowModuleMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
   ['darkDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],
   ['canyonCliffMat', 'canyonCliff', 'rock', 0.98, 0.04, 0.95, null, 1, 1, 0],
@@ -393,6 +394,7 @@ function createJungleMistMat() {
 
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
+  oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
 };
 
 function applyPbrExtras(mat, key) {
@@ -417,6 +419,7 @@ export function createMaterialLibrary(t = createNullTextures(), reliefScaleUnifo
   const sets = {
     rock: mkTexSet(t.rockMap, t.rockNormalMap, rockO, rockO, t.rockHeightMap),
     armor: mkTexSet(t.armorMap, t.armorNormalMap, armO, armR, t.armorHeightMap),
+    armorPainted: mkTexSet(null, t.armorNormalMap, armO, armR, t.armorHeightMap),
     armorNoRough: mkTexSet(t.armorMap, t.armorNormalMap, armO, undefined, t.armorHeightMap),
     foliage: mkTexSet(folM, folN, folO, folO, folO),
     foliageNoRough: mkTexSet(folM, folN, folO),

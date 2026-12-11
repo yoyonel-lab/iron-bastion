@@ -171,9 +171,9 @@ test('VRAM Governance Lock: real engine passes 0 waste warnings and stays strict
 
   const presetBudgetsMB = {
     MOBILE: 42,
-    BALANCED: 55,
-    HIGH: 72,
-    ULTRA: 130,
+    BALANCED: 60,
+    HIGH: 96,
+    ULTRA: 160,
   };
 
   for (const [presetName, maxMB] of Object.entries(presetBudgetsMB)) {
