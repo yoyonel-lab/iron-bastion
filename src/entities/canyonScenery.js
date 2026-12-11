@@ -129,6 +129,12 @@ function paintUniformColor(geo, r, g, b) {
   return geo;
 }
 
+function scaleCylUvs(geo, uTiles, vTiles) {
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * uTiles, uv.getY(i) * vTiles);
+  return geo;
+}
+
 const mkBox3 = (cx, cy, cz, hx, hy, hz) =>
   new THREE.Box3(new THREE.Vector3(cx - hx, cy - hy, cz - hz), new THREE.Vector3(cx + hx, cy + hy, cz + hz));
 
@@ -142,7 +148,7 @@ export function createCanyonBridge(m) {
         sx,
         3.6,
         dy + 1.5,
-        dy + 1.05,
+        dy + 0.75,
         dy,
         0.96,
         0.74,
@@ -152,9 +158,9 @@ export function createCanyonBridge(m) {
     0.04
   );
   addPart(lod0Root, deckGeo, m.canyonBridgeMat);
-  const pierBaseGeo = paintUniformColor(applyMetricBoxUvs(cyl(2.05, 2.4, 4.0, 6), 4.0, 0.04), 0.28, 0.64, 0.58);
-  const pierShaftGeo = paintUniformColor(applyMetricBoxUvs(cyl(1.65, 1.98, 9.8, 6), 4.0, 0.04), 0.96, 0.89, 0.74);
-  const pierCapGeo = paintUniformColor(applyMetricBoxUvs(box(4.4, 1.1, 4.4), 4.0, 0.04), 0.88, 0.48, 0.24);
+  const pierBaseGeo = paintUniformColor(scaleCylUvs(cyl(2.05, 2.4, 4.0, 6), 3, 1.0), 0.28, 0.64, 0.58);
+  const pierShaftGeo = paintUniformColor(scaleCylUvs(cyl(1.65, 1.98, 9.8, 6), 3, 2.45), 0.96, 0.89, 0.74);
+  const pierCapGeo = paintUniformColor(applyMetricBoxUvs(box(4.8, 1.1, 4.4), 4.0, 0.04), 0.88, 0.48, 0.24);
   const pylonBaseGeo = paintUniformColor(applyMetricBoxUvs(box(1.4, 1.4, 1.4), 3.0, 0.04), 0.28, 0.64, 0.58);
   const pylonMastGeo = applyMetricBoxUvs(box(1.06, 3.0, 1.06), 3.0, 0.04);
   addMerged(
@@ -165,7 +171,7 @@ export function createCanyonBridge(m) {
       ...sym2(pierCapGeo, [px, 13.95, 0]),
       ...sym2(pylonBaseGeo, [px, dy + 2.2, 0]),
     ],
-    m.oilRigMat || m.canyonBridgeMat
+    m.canyonBridgeStoneMat || m.oilRigMat || m.canyonBridgeMat
   );
   addMerged(lod0Root, sym2(pylonMastGeo, [px, dy + 4.4, 0]), m.yellowModuleMat);
   addMerged(lod0Root, sym2(oct(0.44, 0), [px, dy + 6.34, 0]), m.hdrStrobeMat);
@@ -178,8 +184,8 @@ export function createCanyonBridge(m) {
     pierBaseR: { support: null, box: mkBox3(px, 1.6, 0, 2.08, 2.0, 2.4) },
     pierShaftL: { support: 'pierBaseL', box: mkBox3(-px, 8.5, 0, 1.72, 4.9, 1.98) },
     pierShaftR: { support: 'pierBaseR', box: mkBox3(px, 8.5, 0, 1.72, 4.9, 1.98) },
-    pierCapL: { support: 'pierShaftL', box: mkBox3(-px, 13.95, 0, 2.2, 0.55, 2.2) },
-    pierCapR: { support: 'pierShaftR', box: mkBox3(px, 13.95, 0, 2.2, 0.55, 2.2) },
+    pierCapL: { support: 'pierShaftL', box: mkBox3(-px, 13.95, 0, 2.4, 0.55, 2.2) },
+    pierCapR: { support: 'pierShaftR', box: mkBox3(px, 13.95, 0, 2.4, 0.55, 2.2) },
     deck: { support: ['pierCapL', 'pierCapR'], box: mkBox3(0, dy + 0.75, 0, 36, 0.75, 3.6) },
     pylonBaseL: { support: 'deck', box: mkBox3(-px, dy + 2.2, 0, 0.7, 0.7, 0.7) },
     pylonBaseR: { support: 'deck', box: mkBox3(px, dy + 2.2, 0, 0.7, 0.7, 0.7) },
