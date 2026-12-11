@@ -98,7 +98,6 @@ function pushStrut(parts, p0, p1, radius, hex, segs = 4) {
 
 export const OILRIG_LAYOUTS = Object.freeze([
   {
-    hullRed: 0xc83228,
     cabin: [-5.1, -0.5],
     derrick: [0.4, 1.8],
     tanks: [
@@ -110,7 +109,6 @@ export const OILRIG_LAYOUTS = Object.freeze([
     helipad: [-5.6, -7.8],
   },
   {
-    hullRed: 0xd44026,
     cabin: [5.1, -0.5],
     derrick: [-0.4, 1.8],
     tanks: [
@@ -122,7 +120,6 @@ export const OILRIG_LAYOUTS = Object.freeze([
     helipad: [5.6, -7.8],
   },
   {
-    hullRed: 0xb92e2b,
     cabin: [-5.2, 2.6],
     derrick: [0.0, -5.8],
     tanks: [
@@ -134,7 +131,6 @@ export const OILRIG_LAYOUTS = Object.freeze([
     helipad: [4.6, 7.4],
   },
   {
-    hullRed: 0xcf3820,
     cabin: [5.2, 2.6],
     derrick: [0.0, -5.8],
     tanks: [

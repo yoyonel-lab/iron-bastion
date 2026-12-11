@@ -2931,7 +2931,7 @@
       "provenance": "scan",
       "src": {
         "file": "src/entities/scenery.js",
-        "line": 627,
+        "line": 623,
         "expr": "rig.scale.setScalar(1.32)"
       },
       "value": 1.32
@@ -2948,10 +2948,10 @@
       "boxCount": 9,
       "deck": {
         "cx": 0,
-        "cy": 14.83,
+        "cy": 13.9,
         "cz": 0,
         "hx": 13,
-        "hy": 2.63,
+        "hy": 1.7,
         "hz": 9.5,
         "dmg": 16,
         "obsClass": "heavy_structure"
