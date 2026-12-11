@@ -382,7 +382,7 @@ onMounted(async () => {
     urls: {
       albedo: new URL('../../../../assets/textures/rock_s1_albedo.webp', import.meta.url).href,
       normal: new URL('../../../../assets/textures/rock_s1_normal.webp', import.meta.url).href,
-      ormh: new URL('../../../../assets/textures/rock_s1_ormh.webp', import.meta.url).href,
+      ormh: new URL('../../../../assets/textures/rock_s1_ormh-lite.webp', import.meta.url).href,
     },
   });
   texNameByInstance = new Map(
