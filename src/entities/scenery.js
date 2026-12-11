@@ -512,7 +512,9 @@ export function computeRingProximity(ringPos, shipPos) {
 
 function getGRingShared() {
   if (gRingShared) return gRingShared;
-  const torusGeo = tor(3.3, 0.34, 14, 32);
+  const torusGeo = tor(3.3, 0.34, 18, 44);
+  const uv = torusGeo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 8, uv.getY(i));
   bakeAssemblyVertexAO([torusGeo], { radius: 1.6, strength: 0.95, hemiWeight: 0.38 });
   const rMat = (color, emissive, emissiveIntensity, metalness, envMapIntensity) =>
     applyHorizonDissolve(
@@ -534,6 +536,11 @@ function getGRingShared() {
     stdMat: rMat(0xffd24c, 0x995800, 0.34, 0.94, 1.85),
     upgMat: rMat(0x4ee0ff, 0x0b6b9e, 0.42, 0.92, 1.75),
   });
+}
+
+export function getGRingMaterials() {
+  const sh = getGRingShared();
+  return { stdMat: sh.stdMat, upgMat: sh.upgMat };
 }
 
 export function createGRing(isUpgrade = false) {

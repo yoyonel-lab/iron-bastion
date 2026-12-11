@@ -938,6 +938,12 @@ export function createGraphicEngine(cfg) {
     useLite: rockSize <= 256,
     anisotropy: aniso,
   });
+  if (cfg.gringMats) {
+    Tex.hydrateGRingPbrTextures(textures, cfg.gringMats, {
+      useLite: rockSize <= 256,
+      anisotropy: aniso,
+    });
+  }
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
     onPmremBake: (tex) => tex && gpuManager.tagResource(tex, { owner: 'environment', scope: 'global' }),
