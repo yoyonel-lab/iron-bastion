@@ -12,7 +12,7 @@ export const CORRIDOR_SHADOW_MIN_Z = CORRIDOR_BOUNDS.minZ;
 export const CORRIDOR_SHADOW_MAX_Z = CORRIDOR_BOUNDS.maxZ;
 export const CORRIDOR_SHADOW_SPAN = CORRIDOR_BOUNDS.spanZ;
 export const STATIC_SHADOW_SPEC = Object.freeze({
-  elevationDeg: 26,
+  elevationDeg: 18,
   defaultStrength: 0.72,
   backfaceCutoffNdl: -0.28,
   distFadeStartM: 225,
