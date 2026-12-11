@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Build-time PBR texture packer for Iron Bastion (Poly Haven CC0 -> WebP ORMH)."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+from pathlib import Path
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_ROOT = REPO_ROOT / "assets-src" / "textures"
+OUT_ROOT = REPO_ROOT / "assets" / "textures"
+
+TEXTURE_SETS = [
+    {
+        "out_prefix": "rock_s1",
+        "polyhaven_id": "rock_face_03",
+        "hi_size": 512,
+        "lo_size": 256,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+]
+
+
+def _open_https(url: str, timeout: int):
+    if not url.startswith("https://"):
+        raise ValueError(f"Only https:// URLs are permitted: {url}")
+    req = urllib.request.Request(url, headers={"User-Agent": "iron-bastion-pbr-baker/1.0"})  # noqa: S310
+    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310
+
+
+def fetch_json(url: str) -> dict:
+    with _open_https(url, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def download_file(url: str, dest: Path) -> None:
+    if dest.exists() and dest.stat().st_size > 1024:
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with _open_https(url, timeout=60) as resp:
+        dest.write_bytes(resp.read())
+
+
+def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
+    src_dir = SRC_ROOT / ph_id
+    paths = {
+        "diff": src_dir / f"{ph_id}_diff_1k.png",
+        "nor_gl": src_dir / f"{ph_id}_nor_gl_1k.png",
+        "arm": src_dir / f"{ph_id}_arm_1k.png",
+        "disp": src_dir / f"{ph_id}_disp_1k.png",
+    }
+    if all(p.exists() and p.stat().st_size > 1024 for p in paths.values()):
+        return paths
+    files = fetch_json(f"https://api.polyhaven.com/files/{ph_id}")
+    mapping = {"diff": "Diffuse", "nor_gl": "nor_gl", "arm": "arm", "disp": "Displacement"}
+    for key, api_key in mapping.items():
+        node = files.get(api_key, {}).get("1k", {})
+        url = (node.get("png") or node.get("jpg") or {}).get("url")
+        if not url:
+            raise RuntimeError(f"Missing 1k {api_key} URL for Poly Haven asset {ph_id}")
+        download_file(url, paths[key])
+    return paths
+
+
+def pack_set(spec: dict) -> None:
+    ph_id = spec["polyhaven_id"]
+    prefix = spec["out_prefix"]
+    paths = ensure_polyhaven_sources(ph_id)
+    OUT_ROOT.mkdir(parents=True, exist_ok=True)
+
+    diff = Image.open(paths["diff"]).convert("RGB")
+    norm = Image.open(paths["nor_gl"]).convert("RGB")
+    arm = Image.open(paths["arm"]).convert("RGB")
+    disp = Image.open(paths["disp"]).convert("L")
+
+    ao_ch, rough_ch, _ = arm.split()
+    metal_full = Image.new("L", arm.size, 255)
+    ormh = Image.merge("RGBA", (ao_ch, rough_ch, metal_full, disp))
+
+    for suffix, sz in (("", spec["hi_size"]), ("-lite", spec["lo_size"])):
+        resample = Image.Resampling.LANCZOS
+        diff.resize((sz, sz), resample).save(
+            OUT_ROOT / f"{prefix}_albedo{suffix}.webp",
+            format="WEBP",
+            quality=spec["quality_albedo"],
+            method=6,
+        )
+        norm.resize((sz, sz), resample).save(
+            OUT_ROOT / f"{prefix}_normal{suffix}.webp",
+            format="WEBP",
+            quality=spec["quality_normal"],
+            method=6,
+        )
+        ormh.resize((sz, sz), resample).save(
+            OUT_ROOT / f"{prefix}_ormh{suffix}.webp",
+            format="WEBP",
+            quality=spec["quality_ormh"],
+            method=6,
+        )
+
+    sizes = [f"{p.name}={p.stat().st_size / 1024:.1f}KB" for p in sorted(OUT_ROOT.glob(f"{prefix}_*.webp"))]
+    print(f"[textures:bake] {prefix} ({ph_id} CC0): " + ", ".join(sizes))
+
+
+def main() -> None:
+    os.chdir(REPO_ROOT)
+    for spec in TEXTURE_SETS:
+        pack_set(spec)
+
+
+if __name__ == "__main__":
+    main()
