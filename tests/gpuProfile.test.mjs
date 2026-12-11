@@ -26,6 +26,7 @@ import {
 import {
   GPU_TEXTURE_SIZE_TIERS,
   resolveProceduralTextureSize,
+  resolveRockTextureSize,
   DRS_MSAA_SCALE_BUCKETS,
   quantizeMsaaDrsScale,
 } from '../src/core/gpuBudgets.js';
@@ -352,6 +353,10 @@ test('Lot P2 Render SSOT: R10a procedural texture tiers, R4b MSAA DRS buckets & 
   assert.equal(resolveProceduralTextureSize({ preset: 'HIGH' }, mali, true), 256);
   assert.equal(resolveProceduralTextureSize({ preset: 'ULTRA' }, mali, true), 256);
   assert.equal(resolveProceduralTextureSize({ preset: 'BALANCED' }, iris, false), 256);
+  assert.equal(resolveRockTextureSize({ preset: 'HIGH' }, iris, false), 512);
+  assert.equal(resolveRockTextureSize({ preset: 'ULTRA' }, iris, false), 512);
+  assert.equal(resolveRockTextureSize({ preset: 'HIGH' }, mali, true), 256);
+  assert.equal(resolveRockTextureSize({ preset: 'MOBILE' }, iris, false), 128);
 
   assert.deepEqual([...DRS_MSAA_SCALE_BUCKETS], [65, 80, 100, 125]);
   assert.equal(quantizeMsaaDrsScale(50), 65);

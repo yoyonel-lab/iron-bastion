@@ -3,9 +3,9 @@
 Architecture de l'**Ambient Occlusion (AO)** d'**Iron Bastion** : une approche hybride **3 couches (L1 ORMH + L2 Vertex AO + L3 Contact AO)** conçue pour renforcer le volume, les cavités de blindage et l'ancrage au sol/eau de toutes les entités 3D **sans passe post-process SSAO/GTAO**, afin de préserver `110–120 FPS` sur GPU mobile TBDR (`Mali-G610 MC4`). Elle se combine directement avec les [Ombres Statiques Périodiques (0 DC/frame)](./static-shadows.md) qui modulent l'éclairage direct du soleil.
 
 > [!TIP]
-> **Inspecter en direct dans le Labo 3D** : ouvrez [Inspecteur 3D (29 modèles)](../labo/inspecteur-arwing-et-modeles.md) et cliquez sur **`Carte AO (Debug)`** ou basculez **`Full (PBR) / AO Off`** sur l'Arwing, les 9 classes ennemies, les 3 boss et tous les décors.
+> **Inspecter en direct dans le Labo 3D** : ouvrez [Inspecteur 3D (29 modèles)](../labo/inspecteur-arwing-et-modeles.md) (ou [Matériaux, Textures & Éclairage Décors](../reference/materiaux-textures-decors.md) pour isoler les cartes GPU par décor S1–S3) et cliquez sur **`Carte AO (Debug)`** ou basculez **`Full (PBR) / AO Off`** sur l'Arwing, les 9 classes ennemies, les 3 boss et tous les décors.
 >
-> **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (*Ambient Occlusion*, *AO Intensity*, *AO Debug View*), ou lancez directement **`task play:ao`** (`index.html?aoDebug=1`).
+> **Inspecter en jeu local** : lancez `task play` puis ouvrez le tiroir **`F3`** (_Ambient Occlusion_, _AO Intensity_, _AO Debug View_), ou lancez directement **`task play:ao`** (`index.html?aoDebug=1`).
 
 ---
 
@@ -38,13 +38,13 @@ flowchart LR
 
 ### Pourquoi une AO Hybride 3 couches plutôt que SSAO / GTAO ?
 
-| Critère | SSAO / GTAO (Screen-Space) | AO Hybride 3 Couches (Iron Bastion) |
-| :--- | :--- | :--- |
-| **Passes GPU plein écran** | `2–3` passes (Depth prepass + Raymarch + Bilateral Blur) | **`0` passe plein écran** (intégré au forward pass) |
-| **Bande passante TBDR (Mali-G610)** | Très lourde (lectures depth/normal + store tile) | **Nulle** (1 seul fetch `ORMH` partagé avec `roughnessMap` et `POM`) |
-| **Stabilité temporelle en vol rapide** | Halos de désocclusion & scintillement (`72–126 u/s`) | **100 % stable**, zéro ghosting, zéro halo |
-| **Empreinte mémoire (PSS Android)** | `+20..40 Mo` (render targets + buffers) | **`-39.7 Mo` PSS** grâce au compactage `ORMH` (`R/G/B/A` unifié) |
-| **Coût GPU réel (Redmi 120 Hz)** | `-25 % à -45 %` FPS sur mobile | **`+0.48 %`** `gpuTotalMs`, `110–120 FPS` conservés en `MOBILE` |
+| Critère                                | SSAO / GTAO (Screen-Space)                               | AO Hybride 3 Couches (Iron Bastion)                                  |
+| :------------------------------------- | :------------------------------------------------------- | :------------------------------------------------------------------- |
+| **Passes GPU plein écran**             | `2–3` passes (Depth prepass + Raymarch + Bilateral Blur) | **`0` passe plein écran** (intégré au forward pass)                  |
+| **Bande passante TBDR (Mali-G610)**    | Très lourde (lectures depth/normal + store tile)         | **Nulle** (1 seul fetch `ORMH` partagé avec `roughnessMap` et `POM`) |
+| **Stabilité temporelle en vol rapide** | Halos de désocclusion & scintillement (`72–126 u/s`)     | **100 % stable**, zéro ghosting, zéro halo                           |
+| **Empreinte mémoire (PSS Android)**    | `+20..40 Mo` (render targets + buffers)                  | **`-39.7 Mo` PSS** grâce au compactage `ORMH` (`R/G/B/A` unifié)     |
+| **Coût GPU réel (Redmi 120 Hz)**       | `-25 % à -45 %` FPS sur mobile                           | **`+0.48 %`** `gpuTotalMs`, `110–120 FPS` conservés en `MOBILE`      |
 
 ---
 
@@ -64,25 +64,25 @@ Toutes les captures ci-dessous sont issues de la sonde formelle WebGL2 `task pro
 
 ### 3.1 Arwing MK-IV — Creux de voilure, jonctions G-Diffusers & lignes de panneaux
 
-| AO Off (`aoMode = 0`) | AO Full (`aoMode = 2`, PBR) | Carte AO Debug (`?aoDebug=1`) |
-| :---: | :---: | :---: |
+|              AO Off (`aoMode = 0`)              |            AO Full (`aoMode = 2`, PBR)            |            Carte AO Debug (`?aoDebug=1`)            |
+| :---------------------------------------------: | :-----------------------------------------------: | :-------------------------------------------------: |
 | ![Arwing AO Off](/images/ao/arwing-ao-off.webp) | ![Arwing AO Full](/images/ao/arwing-ao-full.webp) | ![Arwing AO Debug](/images/ao/arwing-ao-debug.webp) |
 
 ### 3.2 Secteur 01 — Corridor Offshore, Plateformes & Contact AO sur Océan
 
-| AO Off (`aoMode = 0`) | AO Full (`aoMode = 2`, PBR) | Carte AO Debug (`?aoDebug=1`) |
-| :---: | :---: | :---: |
+|                   AO Off (`aoMode = 0`)                   |                 AO Full (`aoMode = 2`, PBR)                 |                 Carte AO Debug (`?aoDebug=1`)                 |
+| :-------------------------------------------------------: | :---------------------------------------------------------: | :-----------------------------------------------------------: |
 | ![Corridor S1 AO Off](/images/ao/s1-corridor-ao-off.webp) | ![Corridor S1 AO Full](/images/ao/s1-corridor-ao-full.webp) | ![Corridor S1 AO Debug](/images/ao/s1-corridor-ao-debug.webp) |
 
-### 3.3 Bosses Multi-Phases — *Canyon Goliath* (S2) & *Mecha-Boa* articulé (S3)
+### 3.3 Bosses Multi-Phases — _Canyon Goliath_ (S2) & _Mecha-Boa_ articulé (S3)
 
-| Boss S2 *Canyon Goliath* — AO Full | Boss S2 — Carte AO Debug |
-| :---: | :---: |
+|                Boss S2 _Canyon Goliath_ — AO Full                |                      Boss S2 — Carte AO Debug                      |
+| :--------------------------------------------------------------: | :----------------------------------------------------------------: |
 | ![Canyon Goliath AO Full](/images/ao/boss2-goliath-ao-full.webp) | ![Canyon Goliath AO Debug](/images/ao/boss2-goliath-ao-debug.webp) |
 
-| Boss S3 *Mecha-Boa* (ombre directionnelle `uBossShadowMap`, 0 blob Contact AO) — AO Full | Boss S3 — Carte AO Debug |
-| :---: | :---: |
-| ![Mecha-Boa AO Full](/images/ao/boss3-boa-ao-full.webp) | ![Mecha-Boa AO Debug](/images/ao/boss3-boa-ao-debug.webp) |
+| Boss S3 _Mecha-Boa_ (ombre directionnelle `uBossShadowMap`, 0 blob Contact AO) — AO Full |                 Boss S3 — Carte AO Debug                  |
+| :--------------------------------------------------------------------------------------: | :-------------------------------------------------------: |
+|                 ![Mecha-Boa AO Full](/images/ao/boss3-boa-ao-full.webp)                  | ![Mecha-Boa AO Debug](/images/ao/boss3-boa-ao-debug.webp) |
 
 ---
 
@@ -122,12 +122,12 @@ L'AO micro-surface `L1` (`armorOrmh`, joints `2 px` + chanfrein/cavité `5 px` s
   3. **Tablier S2 lofté selon `X` + stations de jonction** dans [src/entities/canyonScenery.js](../../src/entities/canyonScenery.js) : `createCanyonBridge` découpe la portée `[-36..+36]` avec stations autour des piliers (`±17,5`), applique `applyMetricBoxUvs(deckGeo, 9.6, 0.04)` (dalles `1,2 m × 1,2 m`, anisotropie `≤ 1,5 : 1`) et élève `maxOccluders: 96` pour baker une véritable AO de jonction piliers/tablier (`vVertAo = 0,529` aux piliers vs `0,745` en travée libre).
 - **Verrous unitaires** : [tests/loft.test.mjs](../../tests/loft.test.mjs) (aire UV non nulle sur tous les caps + `applyMetricBoxUvs`) et [tests/ao_pipeline.test.mjs](../../tests/ao_pipeline.test.mjs) (`degenerateUvTris === 0`, `maxAnisotropy <= 1.5`, gradient AO pilier > travée centrale).
 
-| Invariant Pont S2 (`createCanyonBridge`) | Avant | Après |
-| :--- | :---: | :---: |
-| Largeur bande sombre sous tablier (WebGL2 `AO Debug`) | `66 px` (`-72,3` luma) | **`7 px`** (joints fins `1,2 m`) |
-| Triangles UV dégénérés / anisotropie max | `16` tris · `37,6 : 1` | **`0` tri · `≤ 1,5 : 1`** |
-| `vVertAo` jonction pilier vs travée centrale | `0,745 / 0,745` (plat) | **`0,529 / 0,745`** |
-| Coût runtime (`DC` / boot CPU / VRAM `aAoOcc`) | `5 DC` · `0,67 ms` · `360 o` | **`5 DC` (`+0`) · `0,95 ms` · `888 o`** |
+| Invariant Pont S2 (`createCanyonBridge`)              |            Avant             |                  Après                  |
+| :---------------------------------------------------- | :--------------------------: | :-------------------------------------: |
+| Largeur bande sombre sous tablier (WebGL2 `AO Debug`) |    `66 px` (`-72,3` luma)    |    **`7 px`** (joints fins `1,2 m`)     |
+| Triangles UV dégénérés / anisotropie max              |    `16` tris · `37,6 : 1`    |        **`0` tri · `≤ 1,5 : 1`**        |
+| `vVertAo` jonction pilier vs travée centrale          |    `0,745 / 0,745` (plat)    |           **`0,529 / 0,745`**           |
+| Coût runtime (`DC` / boot CPU / VRAM `aAoOcc`)        | `5 DC` · `0,67 ms` · `360 o` | **`5 DC` (`+0`) · `0,95 ms` · `888 o`** |
 
 ---
 
@@ -135,32 +135,32 @@ L'AO micro-surface `L1` (`armorOrmh`, joints `2 px` + chanfrein/cavité `5 px` s
 
 ### Coût de Boot & Mémoire Géométrique (`task probe:ao` + `task perf:boot`)
 
-| Métrique | Valeur mesurée |
-| :--- | :---: |
+| Métrique                                                               |              Valeur mesurée               |
+| :--------------------------------------------------------------------- | :---------------------------------------: |
 | Assemblages bakés au boot (Arwing + 9 ennemis + 3 boss + décors S1–S3) | **`100` assemblages (`113 899` sommets)** |
-| Temps total de bake CPU au boot | **`42.4 ms`** |
-| Mémoire GPU Vertex AO (`Uint8` 1 octet/sommet) | **`111.2 Ko`** |
-| Textures GPU totales (`ORMH` unifié) | **`31` textures** (`TTI 1661.8 ms`) |
+| Temps total de bake CPU au boot                                        |               **`42.4 ms`**               |
+| Mémoire GPU Vertex AO (`Uint8` 1 octet/sommet)                         |              **`111.2 Ko`**               |
+| Textures GPU totales (`ORMH` unifié)                                   |    **`31` textures** (`TTI 1661.8 ms`)    |
 
 ### A/B Smartphone Cible : Redmi Note 13 Pro+ 5G (`120 Hz`, `task perf:matrix`)
 
 Comparaison entre la baseline pré-AO (`0fe519c`) et le build AO 3 couches (`2026-11-23T22-54-55-614Z`) :
 
-| Preset / Métrique | Pré-AO (`0fe519c`) | AO 3 Couches | Delta |
-| :--- | :---: | :---: | :---: |
-| **`MOBILE`** (S1–S3 + 3 Boss) | `113.1–119.4 FPS` | **`110.1–120.1 FPS`** | Stable (`120 Hz` tenu) |
-| **`BALANCED`** | `97.3–118.2 FPS` | **`90.2–119.0 FPS`** | Quasi neutre |
-| **`HIGH`** | `89.3–118.4 FPS` | **`86.8–119.1 FPS`** | Quasi neutre |
-| **`ULTRA`** (Boss 3 trace `2500 ms`) — `gpuTotalMs` | `13 044 ms` | **`13 107 ms`** | **`+0.48 %`** |
-| **Mémoire Process Android (`PSS`)** | `299.2 Mo` | **`259.5 Mo`** | **`-39.7 Mo` (`-13.3 %`)** |
+| Preset / Métrique                                   | Pré-AO (`0fe519c`) |     AO 3 Couches      |           Delta            |
+| :-------------------------------------------------- | :----------------: | :-------------------: | :------------------------: |
+| **`MOBILE`** (S1–S3 + 3 Boss)                       | `113.1–119.4 FPS`  | **`110.1–120.1 FPS`** |   Stable (`120 Hz` tenu)   |
+| **`BALANCED`**                                      |  `97.3–118.2 FPS`  | **`90.2–119.0 FPS`**  |        Quasi neutre        |
+| **`HIGH`**                                          |  `89.3–118.4 FPS`  | **`86.8–119.1 FPS`**  |        Quasi neutre        |
+| **`ULTRA`** (Boss 3 trace `2500 ms`) — `gpuTotalMs` |    `13 044 ms`     |    **`13 107 ms`**    |       **`+0.48 %`**        |
+| **Mémoire Process Android (`PSS`)**                 |     `299.2 Mo`     |    **`259.5 Mo`**     | **`-39.7 Mo` (`-13.3 %`)** |
 
 ---
 
 ## 6. Commandes d'Inspection & Débogage
 
-| Action | Commande / Raccourci | Résultat |
-| :--- | :--- | :--- |
-| **Inspecter en Labo 3D (29 modèles)** | [Labo : Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md) | Boutons **`Full (PBR) / Off / Carte AO (Debug)`**, slider `Intensité` et stats `aAoOcc` par modèle |
-| **Jouer et régler l'AO à la volée** | `task play` puis touche **`F3`** | Contrôles *Ambient Occlusion* (`Off / Baked / Full`), *AO Intensity* (`0..1.5`) et *AO Debug View* |
-| **Lancer directement en vue Debug AO** | `task play:ao` | Ouvre le jeu avec `?aoDebug=1` (sortie AO en niveaux de gris purs sur toute la scène) |
-| **Sonde automatisée + 18 captures** | `task probe:ao` | Capture les triples `Off / Full / Debug` sur S1, S2, S3 et les 3 boss dans `/tmp/iron-bastion-ao-probe` |
+| Action                                 | Commande / Raccourci                                            | Résultat                                                                                                |
+| :------------------------------------- | :-------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------ |
+| **Inspecter en Labo 3D (29 modèles)**  | [Labo : Inspecteur 3D](../labo/inspecteur-arwing-et-modeles.md) | Boutons **`Full (PBR) / Off / Carte AO (Debug)`**, slider `Intensité` et stats `aAoOcc` par modèle      |
+| **Jouer et régler l'AO à la volée**    | `task play` puis touche **`F3`**                                | Contrôles _Ambient Occlusion_ (`Off / Baked / Full`), _AO Intensity_ (`0..1.5`) et _AO Debug View_      |
+| **Lancer directement en vue Debug AO** | `task play:ao`                                                  | Ouvre le jeu avec `?aoDebug=1` (sortie AO en niveaux de gris purs sur toute la scène)                   |
+| **Sonde automatisée + 18 captures**    | `task probe:ao`                                                 | Capture les triples `Off / Full / Debug` sur S1, S2, S3 et les 3 boss dans `/tmp/iron-bastion-ao-probe` |
