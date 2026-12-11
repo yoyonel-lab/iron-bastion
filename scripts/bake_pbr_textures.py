@@ -17,7 +17,7 @@ OUT_ROOT = REPO_ROOT / "assets" / "textures"
 TEXTURE_SETS = [
     {
         "out_prefix": "rock_s1",
-        "polyhaven_id": "rock_face_03",
+        "polyhaven_id": "seaside_rock",
         "hi_size": 512,
         "lo_size": 256,
         "quality_albedo": 86,
