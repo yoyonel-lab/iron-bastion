@@ -4,4 +4,4 @@ Sources brutes téléchargées depuis **Poly Haven** (licence **CC0 1.0 Public D
 
 | Set runtime | Asset Poly Haven          | Licence | Canaux packés (`assets/textures/`)                                                                                                                                     |
 | :---------- | :------------------------ | :------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rock_s1`   | `rock_face_03` (`1k` PNG) | CC0 1.0 | `_albedo.webp` (sRGB `512²` / `-lite 256²`) · `_normal.webp` (NormalGL `512²` / `-lite 256²`) · `_ormh-lite.webp` (`256²`, `R=AO, G=Roughness, B=255, A=Displacement`) |
+| `rock_s1`   | `seaside_rock` (`1k` PNG) | CC0 1.0 | `_albedo.webp` (sRGB `512²` / `-lite 256²`) · `_normal.webp` (NormalGL `512²` / `-lite 256²`) · `_ormh-lite.webp` (`256²`, `R=AO, G=Roughness, B=255, A=Displacement`) |
