@@ -20,6 +20,20 @@ TEXTURE_SETS = [
         "polyhaven_id": "seaside_rock",
         "hi_size": 512,
         "lo_size": 256,
+        "albedo_target_luma": 152,
+        "albedo_desaturate": 0.0,
+        "quality_albedo": 86,
+        "quality_normal": 92,
+        "quality_ormh": 88,
+    },
+    {
+        "out_prefix": "oilrig_s1",
+        "polyhaven_id": "rusty_metal_02",
+        "hi_size": 512,
+        "lo_size": 256,
+        "albedo_target_luma": 195,
+        "albedo_desaturate": 0.22,
+        "albedo_blend_white": 0.72,
         "quality_albedo": 86,
         "quality_normal": 92,
         "quality_ormh": 88,
@@ -79,13 +93,35 @@ def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
     return paths
 
 
+def normalize_albedo(
+    img: Image.Image, target_luma: float, desaturate: float = 0.0, blend_white: float = 0.0
+) -> Image.Image:
+    """Lift dark physically-calibrated scans so material.color tinting stays readable under AgX."""
+    from PIL import ImageEnhance, ImageStat
+
+    out = img
+    if desaturate > 0.0:
+        out = ImageEnhance.Color(out).enhance(max(0.0, 1.0 - desaturate))
+    mean_luma = sum(ImageStat.Stat(out.convert("L")).mean) or 128.0
+    gain = min(2.4, max(0.85, target_luma / mean_luma))
+    out = ImageEnhance.Brightness(out).enhance(gain)
+    if blend_white > 0.0:
+        out = Image.blend(out, Image.new("RGB", out.size, (255, 255, 255)), min(0.95, blend_white))
+    return out
+
+
 def pack_set(spec: dict) -> None:
     ph_id = spec["polyhaven_id"]
     prefix = spec["out_prefix"]
     paths = ensure_polyhaven_sources(ph_id)
     OUT_ROOT.mkdir(parents=True, exist_ok=True)
 
-    diff = Image.open(paths["diff"]).convert("RGB")
+    diff = normalize_albedo(
+        Image.open(paths["diff"]).convert("RGB"),
+        spec.get("albedo_target_luma", 160),
+        spec.get("albedo_desaturate", 0.0),
+        spec.get("albedo_blend_white", 0.0),
+    )
     norm = Image.open(paths["nor_gl"]).convert("RGB")
     arm = Image.open(paths["arm"]).convert("RGB")
     disp = Image.open(paths["disp"]).convert("L")
