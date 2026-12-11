@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 export const FIXED_DT = 1 / 60;
-export const SUN_DIR = new THREE.Vector3(-0.58, 0.19, -0.79).normalize();
+export const SUN_DIR = new THREE.Vector3(-0.58, 0.3184, -0.79).normalize();
 
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
