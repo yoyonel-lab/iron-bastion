@@ -67,6 +67,9 @@ export const SHARED_SPECULAR_AA_UNIFORMS = {
 };
 export const SHARED_HORIZON_UNIFORMS = { uHorizonDissolveDisable: { value: 0.0 } };
 export const SHARED_WATERLINE_UNIFORMS = { uWaterlineParams: { value: new THREE.Vector4(0.0, 1.75, 0.56, 0.22) } };
+export const SHARED_RELIEF_UNIFORMS = {
+  uReliefSunDir: { value: new THREE.Vector3(0.44, 0.63, 0.64).normalize() },
+};
 
 export function syncSpecularAaUniforms(settings, aaDebugMode = null, splitPx = null) {
   SHARED_SPECULAR_AA_UNIFORMS.uSpecularAA.value = settings?.specularAA !== false ? 1.0 : 0.0;
@@ -87,11 +90,12 @@ export function syncAoUniforms(settings, aoDebug = null) {
 }
 
 const RELIEF_FRAG_PARS = `#include <common>
-uniform sampler2D uReliefHeightMap;uniform float uParallaxScale;varying vec2 vReliefUv;
+uniform sampler2D uReliefHeightMap;uniform float uParallaxScale,uReliefScaleMult,uReliefDetail;uniform vec3 uReliefSunDir;varying vec2 vReliefUv;
 #ifdef USE_RELIEF
-varying float vReliefFade;
+varying float vReliefFade;varying vec3 vReliefSunView;
 mat3 buildCotangentFrame(vec3 N,vec3 p,vec2 uv){vec3 dp1=dFdx(p),dp2=dFdy(p),dp2p=cross(dp2,N),dp1p=cross(N,dp1);vec2 du1=dFdx(uv),du2=dFdy(uv);vec3 T=dp2p*du1.x+dp1p*du2.x,B=dp2p*du1.y+dp1p*du2.y;float im=inversesqrt(max(dot(T,T),dot(B,B))+1e-6);return mat3(T*im,B*im,N);}
-vec2 traceReliefUv(vec2 baseUv,mat3 TBN,vec3 V,float distFade){if(distFade<=0.001||uParallaxScale<=0.0001)return baseUv;vec3 vn=normalize(V),vt=vec3(dot(TBN[0],vn),dot(TBN[1],vn),dot(TBN[2],vn));vec2 maxOff=-vt.xy/max(abs(vt.z),0.25)*(uParallaxScale*distFade),dUv=maxOff/6.0,cUv=baseUv;float ld=1.0/6.0,cL=0.0,cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).a,pH=cH;for(int i=0;i<6;i++){if(cL>=cH)break;pH=cH;cUv+=dUv;cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).a;cL+=ld;}float aD=cH-cL,bD=pH-(cL-ld);return mix(cUv,cUv-dUv,clamp(aD/(aD-bD+1e-5),0.0,1.0));}
+vec3 traceReliefUv(vec2 baseUv,mat3 TBN,vec3 V,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001)return vec3(baseUv,0.0);vec3 vn=normalize(V),vt=vec3(dot(TBN[0],vn),dot(TBN[1],vn),dot(TBN[2],vn));vec2 maxOff=-vt.xy/max(abs(vt.z),0.28)*(effScale*distFade),dUv=maxOff/10.0,cUv=baseUv;float ld=0.1,cL=0.0,cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).a,pH=cH;for(int i=0;i<10;i++){if(cL>=cH)break;pH=cH;cUv+=dUv;cH=1.0-textureLod(uReliefHeightMap,cUv,0.0).a;cL+=ld;}float aD=cH-cL,bD=pH-(cL-ld),w=clamp(aD/(aD-bD+1e-5),0.0,1.0);return vec3(mix(cUv,cUv-dUv,w),mix(cH,pH,w));}
+float traceReliefShadow(vec2 rUv,float startDepth,mat3 TBN,vec3 Lview,float distFade){float effScale=uParallaxScale*uReliefScaleMult;if(distFade<=0.001||effScale<=0.0001||startDepth<=0.02)return 1.0;vec3 lt=vec3(dot(TBN[0],Lview),dot(TBN[1],Lview),dot(TBN[2],Lview));if(lt.z<=0.05)return 1.0;vec2 stepUv=(lt.xy/max(lt.z,0.32))*(effScale*distFade)*0.25;float occ=0.0;for(int i=1;i<=4;i++){float fi=float(i)*0.25;float sH=1.0-textureLod(uReliefHeightMap,rUv+stepUv*float(i),0.0).a;float diff=(startDepth-fi*startDepth)-sH;if(diff>0.015)occ=max(occ,diff*(1.25-fi*0.6)*3.2);}return mix(1.0,clamp(1.0-occ,0.42,1.0),distFade);}
 #endif`;
 
 const RELIEF_MAP_FRAG = `#ifdef USE_RELIEF
@@ -104,18 +108,20 @@ vec2 reliefBaseUv=vReliefUv;
 #ifdef USE_MAP
 reliefBaseUv=vMapUv;
 #endif
-mat3 reliefTBN=buildCotangentFrame(reliefGeoN,-vViewPosition,reliefBaseUv);vec2 reliefUv=traceReliefUv(reliefBaseUv,reliefTBN,vViewPosition,vReliefFade);
+vec2 _rDdx=dFdx(reliefBaseUv),_rDdy=dFdy(reliefBaseUv);
+mat3 reliefTBN=buildCotangentFrame(reliefGeoN,-vViewPosition,reliefBaseUv);vec3 _rTrace=traceReliefUv(reliefBaseUv,reliefTBN,vViewPosition,vReliefFade);vec2 reliefUv=_rTrace.xy;float reliefSelfShadow=traceReliefShadow(reliefUv,_rTrace.z,reliefTBN,normalize(vReliefSunView),vReliefFade);
 #ifdef USE_MAP
-diffuseColor*=texture2D(map,reliefUv);
+diffuseColor*=textureGrad(map,reliefUv,_rDdx,_rDdy);
 #endif
 #else
+float reliefSelfShadow=1.0;
 #include <map_fragment>
 #endif`;
 
 const RELIEF_ROUGH_FRAG = `#ifdef USE_RELIEF
 float roughnessFactor=roughness;
 #ifdef USE_ROUGHNESSMAP
-roughnessFactor*=texture2D(roughnessMap,reliefUv).g;
+roughnessFactor*=textureGrad(roughnessMap,reliefUv,_rDdx,_rDdy).g;
 #endif
 #else
 #include <roughnessmap_fragment>
@@ -123,9 +129,11 @@ roughnessFactor*=texture2D(roughnessMap,reliefUv).g;
 
 const RELIEF_NORM_FRAG = `#ifdef USE_RELIEF
 #ifdef USE_NORMALMAP_TANGENTSPACE
-vec3 mapN=texture2D(normalMap,reliefUv).xyz*2.0-1.0;mapN.xy*=normalScale;normal=normalize(reliefTBN*mapN);
+vec3 mapN=textureGrad(normalMap,reliefUv,_rDdx,_rDdy).xyz*2.0-1.0;mapN.xy*=normalScale;
+if(uReliefDetail>0.5){float _dFade=(1.0-smoothstep(14.0,44.0,length(vViewPosition)))*0.45;if(_dFade>0.01){vec3 _dN=textureGrad(normalMap,reliefUv*3.1+vec2(0.37,0.71),_rDdx*3.1,_rDdy*3.1).xyz*2.0-1.0;mapN.xy+=_dN.xy*normalScale*_dFade;}}
+normal=normalize(tbn*mapN);
 #elif defined(USE_NORMALMAP_OBJECTSPACE)
-normal=texture2D(normalMap,reliefUv).xyz*2.0-1.0;
+normal=textureGrad(normalMap,reliefUv,_rDdx,_rDdy).xyz*2.0-1.0;
 #ifdef FLIP_SIDED
 normal=-normal;
 #endif
@@ -138,24 +146,35 @@ normal=normalize(normalMatrix*normal);
 #include <normal_fragment_maps>
 #endif`;
 
-export function applyReliefMapping(material, heightMap, sharedScaleUniform) {
+export function applyReliefMapping(
+  material,
+  heightMap,
+  sharedScaleUniform,
+  { scaleMult = 1.0, detailNormal = false } = {}
+) {
   const heightUniform = { value: heightMap };
+  const scaleMultUniform = { value: scaleMult };
+  const detailUniform = { value: detailNormal ? 1.0 : 0.0 };
   material.userData.reliefHeightUniform = heightUniform;
   material.userData.reliefScaleUniform = sharedScaleUniform;
+  material.userData.reliefScaleMultUniform = scaleMultUniform;
   material.defines = material.defines || {};
   toggleDefine(material.defines, 'USE_RELIEF', sharedScaleUniform.value > 0.0001);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uReliefHeightMap = heightUniform;
     shader.uniforms.uParallaxScale = sharedScaleUniform;
+    shader.uniforms.uReliefScaleMult = scaleMultUniform;
+    shader.uniforms.uReliefDetail = detailUniform;
+    shader.uniforms.uReliefSunDir = SHARED_RELIEF_UNIFORMS.uReliefSunDir;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nvarying vec2 vReliefUv;\n#ifdef USE_RELIEF\nvarying float vReliefFade;\n#endif`
+        `#include <common>\nuniform vec3 uReliefSunDir;varying vec2 vReliefUv;\n#ifdef USE_RELIEF\nvarying float vReliefFade;varying vec3 vReliefSunView;\n#endif`
       )
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvReliefUv = uv;')
       .replace(
         '#include <fog_vertex>',
-        `#include <fog_vertex>\n#ifdef USE_RELIEF\nvReliefFade=1.0-smoothstep(55.0,145.0,length(vViewPosition));\n#endif`
+        `#include <fog_vertex>\n#ifdef USE_RELIEF\nvReliefFade=1.0-smoothstep(55.0,145.0,length(vViewPosition));vReliefSunView=(viewMatrix*vec4(uReliefSunDir,0.0)).xyz;\n#endif`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', RELIEF_FRAG_PARS)
@@ -212,10 +231,16 @@ const AO_OPAQUE_FRAG = `if(uSpecularAaDebug>0.5&&uSpecularAaDebug<1.5){float _sv
 
 const buildAoMapFrag = (
   wLit
-) => `float _staticShadow=evalStaticShadowFactor(vStaticShadowPos,vStaticShadowNorm,vStaticShadowDist);float _directSunVis = evalDirectSunVisibility( _staticShadow );float _indirectSpecShadowOcc=mix(${SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor.toFixed(2)},1.0,_directSunVis);reflectedLight.directDiffuse *= _staticShadow;reflectedLight.directSpecular *= _directSunVis;float ambientOcclusion=1.0;
+) => `float _staticShadow=evalStaticShadowFactor(vStaticShadowPos,vStaticShadowNorm,vStaticShadowDist);float _directSunVis = evalDirectSunVisibility( _staticShadow );float _indirectSpecShadowOcc=mix(${SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor.toFixed(2)},1.0,_directSunVis);
+#ifdef USE_RELIEF
+reflectedLight.directDiffuse *= _staticShadow * reliefSelfShadow;reflectedLight.directSpecular *= _directSunVis * reliefSelfShadow;
+#else
+reflectedLight.directDiffuse *= _staticShadow;reflectedLight.directSpecular *= _directSunVis;
+#endif
+float ambientOcclusion=1.0;
 #ifdef USE_AOMAP
 #ifdef USE_RELIEF
-float _aoMapVal=texture2D(aoMap,reliefUv).r;
+float _aoMapVal=textureGrad(aoMap,reliefUv,_rDdx,_rDdy).r;
 #else
 float _aoMapVal=texture2D(aoMap,vAoMapUv).r;
 #endif
@@ -314,7 +339,7 @@ export const createNullTextures = () => Object.fromEntries(NULL_TEX_KEYS.map((k)
 
 // [key, surfaceKey, texSet, roughness, metalness, aoMapIntensity, emissiveKey, relief, wet, giV]
 const PBR_SPECS = [
-  ['reliefRockMat', 'rock', 'rock', 0.96, 0.08, 0.92, null, 1, 1, 0],
+  ['reliefRockMat', 'rock', 'rock', 0.84, 0.04, 0.96, null, 1, 1, 0],
   ['reliefArmorMat', 'armor', 'armor', 0.62, 0.54, 0.92, null, 1, 1, 0],
   ['yellowModuleMat', 'yellowModule', 'armorNoRough', 0.56, 0.38, 0.88, null, 1, 1, 0],
   ['darkDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],
@@ -363,6 +388,17 @@ function createJungleMistMat() {
   };
   mat.customProgramCacheKey = () => 's3-jungle-mist-soft-v1';
   return mat;
+}
+
+const PBR_EXTRAS = {
+  reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
+};
+
+function applyPbrExtras(mat, key) {
+  const ex = PBR_EXTRAS[key];
+  if (!ex) return;
+  if (ex.vertexColors) mat.vertexColors = true;
+  if (ex.normalScale) mat.normalScale = new THREE.Vector2(ex.normalScale[0], ex.normalScale[1]);
 }
 
 export function createMaterialLibrary(t = createNullTextures(), reliefScaleUniform = { value: 0 }) {
@@ -421,7 +457,14 @@ export function createMaterialLibrary(t = createNullTextures(), reliefScaleUnifo
       if (ts.roughnessMap !== undefined) opts.roughnessMap = ts.roughnessMap;
     }
     let mat = new THREE.MeshStandardMaterial(opts);
-    if (relief) mat = applyReliefMapping(mat, ts.h, reliefScaleUniform);
+    applyPbrExtras(mat, key);
+    if (relief) {
+      const ex = PBR_EXTRAS[key];
+      mat = applyReliefMapping(mat, ts.h, reliefScaleUniform, {
+        scaleMult: ex?.pomScaleMult ?? 1.0,
+        detailNormal: Boolean(ex?.detailNormal),
+      });
+    }
     applyAmbientOcclusion(mat, { wetnessWeight: wet ? 1.0 : 0.0, giPreferVertex: Boolean(giV) });
     applyHorizonDissolve(mat);
     lib[key] = mat;
