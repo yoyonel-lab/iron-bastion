@@ -319,7 +319,7 @@ test('shadowDebugger & shadowLixelViz are lazy-allocated, switch 3rd cam, render
   assert.equal(staticShadows.getTuning().sunElevationDeg, 35);
   assert.equal(SHARED_STATIC_SHADOW_UNIFORMS.uStaticShadowDebugOpt.value.y, 1.5);
   staticShadows.resetTuning();
-  assert.equal(staticShadows.getTuning().sunElevationDeg, 26);
+  assert.equal(staticShadows.getTuning().sunElevationDeg, 18);
 
   const dbg = createShadowDebugger({
     scene,

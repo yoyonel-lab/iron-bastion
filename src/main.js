@@ -90,7 +90,14 @@ function tagSceneryOwner(gm, list, owner, scope) {
 function finalizeScenery(target, built, gm, owner, scope) {
   target.length = 0;
   for (let i = 0; i < built.length; i++) target.push(built[i]);
-  for (const k of ['instancedMeshes', 'syncInstances', 'bossBackdrop', 'waterfallRig'])
+  for (const k of [
+    'instancedMeshes',
+    'shadowBatches',
+    'syncInstances',
+    'getLodStats',
+    'bossBackdrop',
+    'waterfallRig',
+  ])
     if (built[k]) target[k] = built[k];
   tagSceneryOwner(gm, target, owner, scope);
   if (target.bossBackdrop) {

@@ -63,11 +63,12 @@ function makeMockRenderer() {
   };
 }
 
-test('computeShadowSunDirection preserves horizontal azimuth at 26 deg elevation and builds orthonormal basis', () => {
+test('computeShadowSunDirection matches SUN_DIR SSOT at 18 deg elevation and builds orthonormal basis', () => {
   const dir = computeShadowSunDirection(SUN_DIR);
   assert.ok(Math.abs(dir.length() - 1) < 1e-6);
   const elevDeg = (Math.asin(dir.y) * 180) / Math.PI;
-  assert.ok(Math.abs(elevDeg - 26) < 0.05, `expected ~26 deg elevation, got ${elevDeg}`);
+  assert.ok(Math.abs(elevDeg - 18) < 0.05, `expected ~18 deg elevation, got ${elevDeg}`);
+  assert.ok(dir.distanceTo(SUN_DIR) < 1e-3, 'shadow sun direction must match SUN_DIR SSOT (0 deg drift)');
 
   const origAz = Math.atan2(SUN_DIR.x, SUN_DIR.z);
   const newAz = Math.atan2(dir.x, dir.z);
