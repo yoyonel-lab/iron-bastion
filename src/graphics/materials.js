@@ -232,11 +232,11 @@ const AO_OPAQUE_FRAG = `if(uSpecularAaDebug>0.5&&uSpecularAaDebug<1.5){float _sv
 
 const buildAoMapFrag = (
   wLit
-) => `float _staticShadow=evalStaticShadowFactor(vStaticShadowPos,vStaticShadowNorm,vStaticShadowDist);float _directSunVis = evalDirectSunVisibility( _staticShadow );float _indirectSpecShadowOcc=mix(${SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor.toFixed(2)},1.0,_directSunVis);
+) => `float _staticShadow=evalStaticShadowFactor(vStaticShadowPos,vStaticShadowNorm,vStaticShadowDist);float _geoSunVis=smoothstep(-0.04,0.14,dot(normalize(vStaticShadowNorm+vec3(0.0,1e-5,0.0)),uStaticShadowSunDir));float _directSunVis=evalDirectSunVisibility( _staticShadow )*_geoSunVis;float _indirectSpecShadowOcc=mix(${SPECULAR_OCCLUSION_SPEC.shadowIndirectSpecFloor.toFixed(2)},1.0,_directSunVis);
 #ifdef USE_RELIEF
-reflectedLight.directDiffuse *= _staticShadow * reliefSelfShadow;reflectedLight.directSpecular *= _directSunVis * reliefSelfShadow;
+reflectedLight.directDiffuse *= _staticShadow * _geoSunVis * reliefSelfShadow;reflectedLight.directSpecular *= _directSunVis * reliefSelfShadow;
 #else
-reflectedLight.directDiffuse *= _staticShadow;reflectedLight.directSpecular *= _directSunVis;
+reflectedLight.directDiffuse *= _staticShadow * _geoSunVis;reflectedLight.directSpecular *= _directSunVis;
 #endif
 float ambientOcclusion=1.0;
 #ifdef USE_AOMAP
@@ -392,9 +392,22 @@ function createJungleMistMat() {
   return mat;
 }
 
+const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.35 };
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
   oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
+  canyonCliffMat: MATTE_ORGANIC_EXTRA,
+  canyonMesaMat: MATTE_ORGANIC_EXTRA,
+  jungleCanopyDeepMat: MATTE_ORGANIC_EXTRA,
+  jungleCanopyMidMat: MATTE_ORGANIC_EXTRA,
+  jungleCanopySunMat: MATTE_ORGANIC_EXTRA,
+  jungleTrunkMat: MATTE_ORGANIC_EXTRA,
+  jungleSnagMat: MATTE_ORGANIC_EXTRA,
+  jungleMossRockMat: MATTE_ORGANIC_EXTRA,
+  jungleEarthMat: MATTE_ORGANIC_EXTRA,
+  jungleGrassMat: MATTE_ORGANIC_EXTRA,
+  woodPlankMat: MATTE_ORGANIC_EXTRA,
+  thatchRoofMat: MATTE_ORGANIC_EXTRA,
 };
 
 function applyPbrExtras(mat, key) {
@@ -402,6 +415,7 @@ function applyPbrExtras(mat, key) {
   if (!ex) return;
   if (ex.vertexColors) mat.vertexColors = true;
   if (ex.normalScale) mat.normalScale = new THREE.Vector2(ex.normalScale[0], ex.normalScale[1]);
+  if (ex.envMapIntensity !== undefined) mat.envMapIntensity = ex.envMapIntensity;
 }
 
 export function createMaterialLibrary(t = createNullTextures(), reliefScaleUniform = { value: 0 }) {
