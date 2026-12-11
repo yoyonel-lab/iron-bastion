@@ -347,6 +347,7 @@ const PBR_SPECS = [
   ['darkDeckMat', 'darkDeck', 'armor', 0.52, 0.55, 0.95, null, 1, 1, 0],
   ['canyonCliffMat', 'canyonCliff', 'rock', 0.98, 0.04, 0.95, null, 1, 1, 0],
   ['canyonMesaMat', 'canyonMesa', 'rock', 0.98, 0.03, 0.95, null, 1, 1, 0],
+  ['canyonRockMat', 'canyonCliff', 'rock', 0.92, 0.04, 0.92, null, 1, 1, 0],
   ['canyonBridgeMat', 'canyonBridge', 'armor', 0.68, 0.36, 0.95, null, 1, 1, 0],
   ['jungleCanopyDeepMat', 'jungleCanopyDeep', 'foliage', 0.92, 0.04, 0.92, 'jungleCanopyDeepEmissive', 1, 0, 1],
   ['jungleCanopyMidMat', 'jungleCanopyMid', 'foliage', 0.86, 0.04, 0.92, 'jungleCanopyMidEmissive', 1, 0, 1],
@@ -396,6 +397,13 @@ const MATTE_ORGANIC_EXTRA = { envMapIntensity: 0.35 };
 const PBR_EXTRAS = {
   reliefRockMat: { vertexColors: true, normalScale: [1.45, 1.45], pomScaleMult: 2.6, detailNormal: true },
   oilRigMat: { vertexColors: true, normalScale: [1.25, 1.25] },
+  canyonRockMat: {
+    vertexColors: true,
+    normalScale: [1.35, 1.35],
+    pomScaleMult: 2.2,
+    detailNormal: true,
+    envMapIntensity: 0.35,
+  },
   canyonCliffMat: MATTE_ORGANIC_EXTRA,
   canyonMesaMat: MATTE_ORGANIC_EXTRA,
   jungleCanopyDeepMat: MATTE_ORGANIC_EXTRA,
