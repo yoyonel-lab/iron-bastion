@@ -278,7 +278,14 @@
   },
   "shipDecomposition": {
     "partCount": 7,
-    "repairOrder": ["gdiff_l", "gdiff_r", "wing_inner_l", "wing_inner_r", "wing_tip_l", "wing_tip_r"],
+    "repairOrder": [
+      "gdiff_l",
+      "gdiff_r",
+      "wing_inner_l",
+      "wing_inner_r",
+      "wing_tip_l",
+      "wing_tip_r"
+    ],
     "parts": {
       "core": {
         "shaderIdx": 0,
@@ -286,7 +293,10 @@
         "parent": "none",
         "side": 0,
         "detachable": false,
-        "hitboxIds": ["nose", "fuselage"]
+        "hitboxIds": [
+          "nose",
+          "fuselage"
+        ]
       },
       "gdiff_l": {
         "shaderIdx": 1,
@@ -294,7 +304,9 @@
         "parent": "core",
         "side": -1,
         "detachable": true,
-        "hitboxIds": ["gdiff_l"]
+        "hitboxIds": [
+          "gdiff_l"
+        ]
       },
       "gdiff_r": {
         "shaderIdx": 2,
@@ -302,7 +314,9 @@
         "parent": "core",
         "side": 1,
         "detachable": true,
-        "hitboxIds": ["gdiff_r"]
+        "hitboxIds": [
+          "gdiff_r"
+        ]
       },
       "wing_inner_l": {
         "shaderIdx": 3,
@@ -310,7 +324,9 @@
         "parent": "gdiff_l",
         "side": -1,
         "detachable": true,
-        "hitboxIds": ["wing_inner_l"]
+        "hitboxIds": [
+          "wing_inner_l"
+        ]
       },
       "wing_inner_r": {
         "shaderIdx": 4,
@@ -318,7 +334,9 @@
         "parent": "gdiff_r",
         "side": 1,
         "detachable": true,
-        "hitboxIds": ["wing_inner_r"]
+        "hitboxIds": [
+          "wing_inner_r"
+        ]
       },
       "wing_tip_l": {
         "shaderIdx": 5,
@@ -326,7 +344,9 @@
         "parent": "wing_inner_l",
         "side": -1,
         "detachable": true,
-        "hitboxIds": ["wing_tip_l"]
+        "hitboxIds": [
+          "wing_tip_l"
+        ]
       },
       "wing_tip_r": {
         "shaderIdx": 6,
@@ -334,7 +354,9 @@
         "parent": "wing_inner_r",
         "side": 1,
         "detachable": true,
-        "hitboxIds": ["wing_tip_r"]
+        "hitboxIds": [
+          "wing_tip_r"
+        ]
       }
     },
     "impactProfiles": {
@@ -586,10 +608,16 @@
     },
     "xfoil/fire": {
       "boltCount": 1,
-      "boltSpeeds": [56],
-      "spreadAnglesDeg": [0],
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
       "cooldown": 1.75,
-      "silentMask": [0],
+      "silentMask": [
+        0
+      ],
       "provenance": "probe"
     },
     "xfoil/meta": {
@@ -697,10 +725,16 @@
     },
     "skimmer/fire": {
       "boltCount": 1,
-      "boltSpeeds": [56],
-      "spreadAnglesDeg": [0],
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
       "cooldown": 1.75,
-      "silentMask": [0],
+      "silentMask": [
+        0
+      ],
       "provenance": "probe"
     },
     "skimmer/meta": {
@@ -808,10 +842,16 @@
     },
     "frigate/fire": {
       "boltCount": 1,
-      "boltSpeeds": [56],
-      "spreadAnglesDeg": [0],
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
       "cooldown": 1.25,
-      "silentMask": [0],
+      "silentMask": [
+        0
+      ],
       "provenance": "probe"
     },
     "frigate/meta": {
@@ -919,10 +959,16 @@
     },
     "crawler/fire": {
       "boltCount": 1,
-      "boltSpeeds": [60],
-      "spreadAnglesDeg": [0],
+      "boltSpeeds": [
+        60
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
       "cooldown": 1.35,
-      "silentMask": [0],
+      "silentMask": [
+        0
+      ],
       "provenance": "probe"
     },
     "crawler/meta": {
@@ -1030,10 +1076,19 @@
     },
     "gunship/fire": {
       "boltCount": 3,
-      "boltSpeeds": [56],
-      "spreadAnglesDeg": [9.1663, 0],
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        9.1663,
+        0
+      ],
       "cooldown": 1.5,
-      "silentMask": [1, 0, 1],
+      "silentMask": [
+        1,
+        0,
+        1
+      ],
       "provenance": "probe"
     },
     "gunship/meta": {
@@ -1141,10 +1196,16 @@
     },
     "interceptor/fire": {
       "boltCount": 1,
-      "boltSpeeds": [56],
-      "spreadAnglesDeg": [0],
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
       "cooldown": 1.45,
-      "silentMask": [0],
+      "silentMask": [
+        0
+      ],
       "provenance": "probe"
     },
     "interceptor/meta": {
@@ -1252,10 +1313,16 @@
     },
     "wasp/fire": {
       "boltCount": 1,
-      "boltSpeeds": [56],
-      "spreadAnglesDeg": [0],
+      "boltSpeeds": [
+        56
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
       "cooldown": 1.35,
-      "silentMask": [0],
+      "silentMask": [
+        0
+      ],
       "provenance": "probe"
     },
     "wasp/meta": {
@@ -1363,10 +1430,16 @@
     },
     "piranha/fire": {
       "boltCount": 1,
-      "boltSpeeds": [60],
-      "spreadAnglesDeg": [0],
+      "boltSpeeds": [
+        60
+      ],
+      "spreadAnglesDeg": [
+        0
+      ],
       "cooldown": 1.35,
-      "silentMask": [0],
+      "silentMask": [
+        0
+      ],
       "provenance": "probe"
     },
     "piranha/meta": {
@@ -1474,10 +1547,22 @@
     },
     "cayman/fire": {
       "boltCount": 4,
-      "boltSpeeds": [58],
-      "spreadAnglesDeg": [8.9311, 8.9667, 7.7676, 7.786],
+      "boltSpeeds": [
+        58
+      ],
+      "spreadAnglesDeg": [
+        8.9311,
+        8.9667,
+        7.7676,
+        7.786
+      ],
       "cooldown": 1.45,
-      "silentMask": [1, 1, 1, 1],
+      "silentMask": [
+        1,
+        1,
+        1,
+        1
+      ],
       "provenance": "probe"
     },
     "cayman/meta": {
@@ -1496,7 +1581,9 @@
       }
     },
     "enemyBolt": {
-      "speeds": [56],
+      "speeds": [
+        56
+      ],
       "damage": 11,
       "life": 3.1833,
       "provenance": "probe",
@@ -1685,9 +1772,27 @@
           }
         ],
         "cycleDurations": {
-          "CHARGE->FIRE": [1.5667, 1.5667, 1.5666, 1.5667, 1.5667],
-          "FIRE->IDLE": [1.05, 1.05, 1.05, 1.05, 1.05],
-          "IDLE->CHARGE": [4.8166, 4.8167, 4.8167, 4.8166, 4.8167]
+          "CHARGE->FIRE": [
+            1.5667,
+            1.5667,
+            1.5666,
+            1.5667,
+            1.5667
+          ],
+          "FIRE->IDLE": [
+            1.05,
+            1.05,
+            1.05,
+            1.05,
+            1.05
+          ],
+          "IDLE->CHARGE": [
+            4.8166,
+            4.8167,
+            4.8167,
+            4.8166,
+            4.8167
+          ]
         },
         "provenance": "probe",
         "src": {
@@ -1786,10 +1891,27 @@
           }
         ],
         "cycleDurations": {
-          "CHARGE->IDLE": [0.3, 0.1167],
-          "IDLE->CHARGE": [6.0333, 6.05, 6.05, 0.85, 6.0333],
-          "CHARGE->FIRE": [1.25, 1.25, 1.25],
-          "FIRE->IDLE": [1, 1, 1]
+          "CHARGE->IDLE": [
+            0.3,
+            0.1167
+          ],
+          "IDLE->CHARGE": [
+            6.0333,
+            6.05,
+            6.05,
+            0.85,
+            6.0333
+          ],
+          "CHARGE->FIRE": [
+            1.25,
+            1.25,
+            1.25
+          ],
+          "FIRE->IDLE": [
+            1,
+            1,
+            1
+          ]
         },
         "provenance": "probe",
         "src": {
@@ -1882,10 +2004,33 @@
           }
         ],
         "cycleDurations": {
-          "WINDUP->LUNGE": [1.05, 1.05, 1.05, 1.05, 1.05],
-          "LUNGE->CONSTRICT": [0.7334, 0.7333, 0.7333, 0.7334, 0.7333],
-          "CONSTRICT->STALK": [3.4166, 3.4167, 3.4167, 3.4166, 3.4167],
-          "STALK->WINDUP": [3.4167, 3.4167, 3.4166, 3.4167]
+          "WINDUP->LUNGE": [
+            1.05,
+            1.05,
+            1.05,
+            1.05,
+            1.05
+          ],
+          "LUNGE->CONSTRICT": [
+            0.7334,
+            0.7333,
+            0.7333,
+            0.7334,
+            0.7333
+          ],
+          "CONSTRICT->STALK": [
+            3.4166,
+            3.4167,
+            3.4167,
+            3.4166,
+            3.4167
+          ],
+          "STALK->WINDUP": [
+            3.4167,
+            3.4167,
+            3.4166,
+            3.4167
+          ]
         },
         "provenance": "probe",
         "src": {
@@ -2865,7 +3010,11 @@
         "line": 15,
         "expr": "const SPREAD_ANGLES = [-0.14, 0, 0.14]"
       },
-      "values": [-0.14, 0, 0.14]
+      "values": [
+        -0.14,
+        0,
+        0.14
+      ]
     },
     "beamHitRadius": {
       "standard": 2.2,
