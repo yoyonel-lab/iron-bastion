@@ -105,6 +105,7 @@ function classifyMaterial(mat) {
     albedo,
     emissive,
     metalness: mat.metalness ?? 0,
+    vertexColors: Boolean(mat.vertexColors),
     matTag: HEX_NAME_MAP.get(hex) || `0x${hex.toString(16)}`,
   };
 }
@@ -143,10 +144,21 @@ const pushEmitterIfValid = (acc, em, m, kindId, matId) => {
   acc.emissiveEmitters.push(e);
 };
 const readIdx = (idx, s) => (idx ? idx.getX(s) : s);
+function pushTriAlbedo(acc, m, col, i0, i1, i2) {
+  if (!col) {
+    acc.albedo.push(m.albedo[0], m.albedo[1], m.albedo[2]);
+    return;
+  }
+  const r = (col.getX(i0) + col.getX(i1) + col.getX(i2)) / 3;
+  const g = (col.getY(i0) + col.getY(i1) + col.getY(i2)) / 3;
+  const b = (col.getZ(i0) + col.getZ(i1) + col.getZ(i2)) / 3;
+  acc.albedo.push(m.albedo[0] * r, m.albedo[1] * g, m.albedo[2] * b);
+}
 function appendMeshTriangles(acc, geo, mat4, m, kindId, matId) {
   const pos = geo.attributes?.position;
   if (!pos || pos.count < 3) return;
   const idx = geo.index;
+  const col = m.vertexColors ? geo.attributes?.color : null;
   const triCount = Math.floor((idx ? idx.count : pos.count) / 3);
   const [o1, o2] = mat4.determinant() < 0 ? [2, 1] : [1, 2];
   const em =
@@ -166,9 +178,10 @@ function appendMeshTriangles(acc, geo, mat4, m, kindId, matId) {
       : null;
   for (let t = 0; t < triCount; t++) {
     const b = t * 3;
-    _va.fromBufferAttribute(pos, readIdx(idx, b)).applyMatrix4(mat4);
-    _vb.fromBufferAttribute(pos, readIdx(idx, b + o1)).applyMatrix4(mat4);
-    _vc.fromBufferAttribute(pos, readIdx(idx, b + o2)).applyMatrix4(mat4);
+    const [i0, i1, i2] = [readIdx(idx, b), readIdx(idx, b + o1), readIdx(idx, b + o2)];
+    _va.fromBufferAttribute(pos, i0).applyMatrix4(mat4);
+    _vb.fromBufferAttribute(pos, i1).applyMatrix4(mat4);
+    _vc.fromBufferAttribute(pos, i2).applyMatrix4(mat4);
     _fn.crossVectors(_e1.subVectors(_vb, _va), _e2.subVectors(_vc, _va));
     const area2 = _fn.length();
     if (area2 < 1e-8) continue;
@@ -177,7 +190,7 @@ function appendMeshTriangles(acc, geo, mat4, m, kindId, matId) {
     acc.v1.push(_vb.x, _vb.y, _vb.z);
     acc.v2.push(_vc.x, _vc.y, _vc.z);
     acc.norm.push(_fn.x, _fn.y, _fn.z);
-    acc.albedo.push(...m.albedo);
+    pushTriAlbedo(acc, m, col, i0, i1, i2);
     acc.emissive.push(...m.emissive);
     acc.metalness.push(m.metalness);
     acc.flags.push(m.flags);
@@ -246,6 +259,14 @@ function appendWrappedParts(acc, parts, mat4, zCanon, o, kindId) {
   }
   return n;
 }
+function resolveSlotParts(batch, slot, m, instParts) {
+  if (batch.mode === 'heroHorizon') return collectHeroSlotParts(m);
+  if (!slot.partMats) return instParts;
+  return [
+    ...instParts.map((p, i) => ({ ...p, localMat: slot.partMats[i] || p.localMat })),
+    ...collectHeroSlotParts(m),
+  ];
+}
 function extractBatchSlots(acc, portals, batch, o) {
   const instParts = batch.mode === 'instanced' ? collectGroupMeshes(batch.templateGroup) : null;
   let meshInstances = 0;
@@ -259,7 +280,7 @@ function extractBatchSlots(acc, portals, batch, o) {
     const mat4 = _mSlot.compose(_tmpPos.set(src.x, yRel, zCanon), m.quaternion, m.scale).clone();
     const kindId = internTag(acc.kindNames, acc.kindMap, slot.kind || 'scenery');
     if (PORTAL_KINDS.has(slot.kind)) portals.push(portalDesc(slot, src.x, zCanon));
-    const parts = batch.mode === 'heroHorizon' ? collectHeroSlotParts(m) : instParts;
+    const parts = resolveSlotParts(batch, slot, m, instParts);
     meshInstances += appendWrappedParts(acc, parts, mat4, zCanon, o, kindId);
   }
   return meshInstances;
