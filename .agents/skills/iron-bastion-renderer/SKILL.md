@@ -43,6 +43,8 @@ Lire les fichiers par tranches ciblées (`rg -n` + lecture partielle) plutôt qu
    - `eslint.config.mjs` : complexité cognitive `<= 15`, zéro fonctions/branches dupliquées (`sonarjs`), couverture `>= 80 %` lignes/branches/fonctions sur les fichiers modifiés.
 5. **Zéro self-occlusion caméra / PiP** :
    - En vue joueur / debug / PiP, masquer tous proxies caméra, frustums et sightlines via un garde partagé.
+6. **Zéro géométrie enfouie / faces internes (topologie propre)** :
+   - Ne jamais empiler ou fusionner des primitives qui s'interpénètrent à l'intérieur d'un volume opaque (triangles invisibles gaspillés). Sculpter **une seule enveloppe manifold** par déplacement directionnel/lobes et **toujours vérifier en mode Wireframe** dans l'inspecteur.
 
 ## 3. Protocole d'amorçage (limiter le scope, itérer vite)
 

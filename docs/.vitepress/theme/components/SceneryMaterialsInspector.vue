@@ -22,12 +22,16 @@ const SCENERY_ITEMS = [
 
 const BIOME_NAMES = { 1: 'S1 Océan', 2: 'S2 Canyon Arizona', 3: 'S3 Jungle Amazonie' };
 
-const selectedId = ref('canyoncliff');
+const initialFromUrl =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('model') : null;
+const selectedId = ref(SCENERY_ITEMS.some((x) => x.id === initialFromUrl) ? initialFromUrl : 'seastack');
 const lightMode = ref('biome'); // 'biome' | 'studio'
 const iblOn = ref(true);
-const pomOn = ref(true);
+const pomOn = ref(typeof window === 'undefined' || new URLSearchParams(window.location.search).get('pom') !== '0');
 const aoView = ref('full'); // 'full' | 'debug' | 'off'
-const wireframe = ref(false);
+const wireframe = ref(
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('wireframe') === '1'
+);
 const autoRotate = ref(true);
 const isolatedMatKey = ref(null);
 const entityMeta = ref({ tris: 0, meshes: 0, size: [0, 0, 0], biome: 2 });
@@ -73,7 +77,25 @@ function drawTexturePreview(canvas, tex, channel = 'rgb') {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   if (!img.data) {
-    ctx.drawImage(img, 0, 0, sz, sz);
+    if (channel === 'rgb') {
+      ctx.drawImage(img, 0, 0, sz, sz);
+      return;
+    }
+    const tmp = document.createElement('canvas');
+    tmp.width = sz;
+    tmp.height = sz;
+    const tctx = tmp.getContext('2d');
+    tctx.drawImage(img, 0, 0, sz, sz);
+    const id = tctx.getImageData(0, 0, sz, sz);
+    const d = id.data;
+    const chIdx = channel === 'r' ? 0 : channel === 'g' ? 1 : 3;
+    for (let i = 0; i < sz * sz; i++) {
+      const p = i * 4;
+      const v = d[p + chIdx];
+      d[p] = d[p + 1] = d[p + 2] = v;
+      d[p + 3] = 255;
+    }
+    ctx.putImageData(id, 0, 0);
     return;
   }
   const tmp = document.createElement('canvas');
@@ -344,20 +366,30 @@ onMounted(async () => {
     hemi: new THREE.HemisphereLight(0x8bb6e0, 0x223a4e, 0.55),
   };
   biomeLights.sun.position.set(60, 85, 50);
+  matMod.SHARED_RELIEF_UNIFORMS.uReliefSunDir.value.copy(biomeLights.sun.position).normalize();
   scene.add(biomeLights.sun, biomeLights.hemi);
 
   const grid = new THREE.GridHelper(90, 30, 0x334155, 0x1e293b);
   grid.position.y = -0.02;
   scene.add(grid);
 
-  textures = texMod.buildTextures({ size: 256, deferSector3: false });
+  textures = texMod.buildTextures({ size: 256, rockSize: 512, deferSector3: false });
+  matMod.setActiveGiShaderMode('off');
+  materials = matMod.createMaterialLibrary(textures, reliefScaleUniform);
+  await texMod.hydratePhotogrammetryRockTextures(textures, materials, {
+    useLite: false,
+    anisotropy: 8,
+    urls: {
+      albedo: new URL('../../../../assets/textures/rock_s1_albedo.webp', import.meta.url).href,
+      normal: new URL('../../../../assets/textures/rock_s1_normal.webp', import.meta.url).href,
+      ormh: new URL('../../../../assets/textures/rock_s1_ormh.webp', import.meta.url).href,
+    },
+  });
   texNameByInstance = new Map(
     Object.entries(textures)
       .filter(([, v]) => v?.isTexture)
       .map(([k, v]) => [v, k])
   );
-  matMod.setActiveGiShaderMode('off');
-  materials = matMod.createMaterialLibrary(textures, reliefScaleUniform);
   matKeyByInstance = new Map(
     Object.entries(materials)
       .filter(([, v]) => v?.isMaterial)
