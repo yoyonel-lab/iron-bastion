@@ -702,7 +702,7 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
     SHARED_RELIEF_UNIFORMS.uReliefSunDir.value.distanceTo(SUN_DIR) < 1e-6,
     'uReliefSunDir must match SUN_DIR SSOT'
   );
-  const textures = buildTextures({ size: 32, deferSector3: true });
+  const textures = buildTextures({ size: 32, rockSize: 64, deferSector3: true });
   const mats = createMaterialLibrary(textures, { value: 0.016 });
 
   // Headless Node (no Image, no loader): safe no-op
