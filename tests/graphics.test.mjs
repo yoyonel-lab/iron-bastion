@@ -10,6 +10,7 @@ import {
   hydrateDeferredTextures,
   hydrateDeferredTextureStep,
   hydratePhotogrammetryRockTextures,
+  hydratePhotogrammetryOilRigTextures,
 } from '../src/graphics/textures.js';
 import {
   applyReliefMapping,
@@ -747,4 +748,27 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   } finally {
     console.warn = origWarn;
   }
+
+  // Oil Rig PBR hydration (oilRigMat): headless no-op, success, and failure paths
+  assert.equal(await hydratePhotogrammetryOilRigTextures(textures, mats), false);
+  const rigUrls = [];
+  const rigLoader = {
+    load(url, onLoad) {
+      rigUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  assert.equal(
+    await hydratePhotogrammetryOilRigTextures(textures, mats, { useLite: true, loader: rigLoader }),
+    true
+  );
+  assert.deepEqual(rigUrls, [
+    'assets/textures/oilrig_s1_albedo-lite.webp',
+    'assets/textures/oilrig_s1_normal-lite.webp',
+    'assets/textures/oilrig_s1_ormh-lite.webp',
+  ]);
+  assert.equal(mats.oilRigMat.map, textures.oilRigS1AlbedoMap);
+  assert.equal(mats.oilRigMat.normalMap, textures.oilRigS1NormalMap);
+  assert.equal(mats.oilRigMat.aoMap, textures.oilRigS1OrmhMap);
+  assert.equal(mats.oilRigMat.userData.reliefHeightUniform.value, textures.oilRigS1OrmhMap);
 });

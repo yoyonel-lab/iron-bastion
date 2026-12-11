@@ -3,9 +3,9 @@ const mk = (keys, vals) => Object.freeze(Object.fromEntries(keys.split(' ').map(
 export const GPU_VRAM_BUDGET_MB = Object.freeze({
   MOBILE: 42,
   PERFORMANCE: 48,
-  BALANCED: 55,
-  HIGH: 72,
-  ULTRA: 130,
+  BALANCED: 60,
+  HIGH: 96,
+  ULTRA: 160,
 });
 export const GPU_SHADER_BUDGET = Object.freeze({
   maxPrograms: 95,
