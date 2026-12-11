@@ -57,10 +57,11 @@ function checkPairIntegrity(nameA, a, nameB, b, opts, violations) {
 }
 
 /**
- * Deterministic 3D scenery geometry integrity verifier:
+ * Deterministic 3D scenery geometry integrity verifier (AABB-level CI tripwire):
  * 1) Zero inter-module AABB penetration (with configurable clearance margin).
  * 2) Zero floating modules (every non-root module must physically contact its support).
  * 3) Zero coplanar parallel faces between distinct modules (Z-fighting guard).
+ * Scope note: checks module-level AABBs (will not detect sub-part intersections inside a single module).
  */
 export function auditModuleBounds(
   moduleBounds,

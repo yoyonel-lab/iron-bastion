@@ -770,5 +770,5 @@ test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydrat
   assert.equal(mats.oilRigMat.map, textures.oilRigS1AlbedoMap);
   assert.equal(mats.oilRigMat.normalMap, textures.oilRigS1NormalMap);
   assert.equal(mats.oilRigMat.aoMap, textures.oilRigS1OrmhMap);
-  assert.equal(mats.oilRigMat.userData.reliefHeightUniform.value, textures.oilRigS1OrmhMap);
+  assert.equal(mats.oilRigMat.roughnessMap, textures.oilRigS1OrmhMap);
 });

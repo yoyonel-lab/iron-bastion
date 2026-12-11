@@ -121,7 +121,7 @@ function rotXZ(lx, lz, rotY) {
 /** Geometry-derived local multi-OBB profiles for all 12 collidable scenery prototypes (auto-synced by `task hitboxes:sync`). */
 export const SCENERY_HITBOX_PROFILES = Object.freeze({
   oilrig: Object.freeze([
-    sb(0, 14.83, 0, 13, 2.63, 9.5, 16, OC.HEAVY_STRUCTURE),
+    sb(0, 13.9, 0, 13, 1.7, 9.5, 16, OC.HEAVY_STRUCTURE),
     sb(-10.5, 1.2, -7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),
     sb(-10.5, 7.28, -7.5, 1.05, 4.88, 1.1, 18, OC.HEAVY_STRUCTURE),
     sb(-10.5, 1.2, 7.5, 1.72, 1.2, 1.81, 18, OC.HEAVY_STRUCTURE),

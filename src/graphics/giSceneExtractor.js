@@ -262,6 +262,11 @@ function appendWrappedParts(acc, parts, mat4, zCanon, o, kindId) {
 function resolveSlotParts(batch, slot, m, instParts) {
   if (batch.mode === 'heroHorizon') return collectHeroSlotParts(m);
   if (!slot.partMats) return instParts;
+  if (slot.partMats.length !== instParts.length) {
+    console.warn(
+      `[giSceneExtractor] partMats length mismatch (${slot.partMats.length} !== ${instParts.length}) on ${slot.kind}`
+    );
+  }
   return [
     ...instParts.map((p, i) => ({ ...p, localMat: slot.partMats[i] || p.localMat })),
     ...collectHeroSlotParts(m),

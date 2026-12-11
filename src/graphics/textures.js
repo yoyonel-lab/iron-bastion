@@ -240,46 +240,26 @@ function buildArmorMaps(sz) {
 }
 
 function buildRockMaps(sz, fbm6_3) {
-  const fbmLow = fbm6_3?.length === sz * sz ? fbm6_3 : buildTileFbm2DField(sz, 6, 3);
-  const fbmMed = buildTileFbm2DField(sz, 12, 4, 0.17, 0.43);
-  const fbmFine = buildTileFbm2DField(sz, 24, 3, 0.61, 0.29);
-  const [ptsCoarse, ptsCrack] = [buildPeriodicCellPoints(5, 2.7), buildPeriodicCellPoints(11, 8.3)];
+  const fbm10_4 = buildTileFbm2DField(sz, 10, 4);
   const inv = 1 / sz;
   const b = buildSurfaceBundle(
     sz,
     (hF, rF, d) => {
       for (let y = 0; y < sz; y++) {
-        const v = y * inv;
+        const vp = y * inv * Math.PI * 16;
         for (let x = 0; x < sz; x++) {
-          const u = x * inv;
           const i = y * sz + x;
-          const nL = fbmLow[i];
-          const nM = fbmMed[i];
-          const nF = fbmFine[i];
-          const wU = (u + (nL - 0.5) * 0.11 + 1) % 1;
-          const wV = (v + (nM - 0.5) * 0.08 + 1) % 1;
-          const crackC = sampleTileableWorleyEdge(wU, wV, 5, ptsCoarse);
-          const crackF = sampleTileableWorleyEdge((wU + 0.13) % 1, (wV + 0.29) % 1, 11, ptsCrack);
-          const strataPhase = (v * 5 + nL * 0.65 + (nM - 0.5) * 0.22) % 1;
-          const ledge = strataPhase < 0.16 ? strataPhase / 0.16 : 1 - (strataPhase - 0.16) * 0.28;
-          const crevice = clamp(crackC * 0.72 + crackF * 0.48, 0, 1);
-          const baseH = 0.42 * ledge + 0.38 * nM + 0.2 * nF;
-          const h = clamp(baseH * (1 - crevice * 0.68) + (1 - crevice) * 0.12, 0, 1);
+          const h = clamp(0.38 * (Math.sin(vp + fbm6_3[i] * 3.5) * 0.5 + 0.5) + 0.62 * fbm10_4[i], 0, 1);
           hF[i] = h;
-          rF[i] = clamp(0.56 + (1 - h) * 0.32 + crevice * 0.18 + (0.5 - nF) * 0.08, 0.52, 0.98);
-          const warm = clamp((nL - 0.46) * 2.2, 0, 1);
-          const shade = (0.34 + h * 0.66) * (1 - crevice * 0.42);
-          const r = u8((114 + warm * 24 + nF * 18) * shade);
-          const g = u8((118 + warm * 16 + nF * 16) * shade);
-          const bl = u8((126 - warm * 10 + nF * 14) * shade);
-          putRgba(d, i * 4, r, g, bl);
+          rF[i] = clamp(0.78 + (1 - h) * 0.2, 0.72, 0.98);
+          putRgba(d, i * 4, Math.round(72 + h * 68), Math.round(78 + h * 64), Math.round(86 + h * 58));
         }
       }
     },
     1,
-    4.2,
+    3.2,
     1,
-    mkAoOpts(2, Math.max(6, Math.round(sz / 36)), 5.0, 0.14)
+    mkAoOpts(2, 6, 4.2, 0.16)
   );
   return { rockMap: b.map, rockNormalMap: b.normalMap, rockOrmhMap: b.ormhMap, rockHeightMap: b.ormhMap };
 }

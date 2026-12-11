@@ -22,8 +22,12 @@ function pushSlotMatrices(batch, slot) {
   slot.mesh.updateMatrix();
   _slotMat4.copy(slot.mesh.matrix);
   const ov = slot.partMats;
+  if (ov && ov.length !== batch.parts.length) {
+    console.warn(`[sceneryLod] partMats length mismatch (${ov.length} !== ${batch.parts.length}) on ${slot.kind}`);
+  }
   for (let i = 0; i < batch.parts.length; i++) {
     const part = batch.parts[i];
+    if (part.inst.count >= batch.capacity) continue;
     _worldMat4.multiplyMatrices(_slotMat4, ov?.[i] || part.localMat);
     part.inst.setMatrixAt(part.inst.count++, _worldMat4);
   }
