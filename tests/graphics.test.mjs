@@ -491,10 +491,18 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
   scene.fog = new THREE.Fog(0x98a6be, 95, 320);
   const renderer = makeMockRenderer();
   const textures = buildTextures();
+  const pmremCallbacks = [];
   const { skyUniforms, skyMat, oceanUniforms, vistaRings, updateBiome, getActivePmremBiome, disposePmrem } =
-    createEnvironment(scene, renderer, textures, {
-      ibl: 0.62,
-    });
+    createEnvironment(
+      scene,
+      renderer,
+      textures,
+      {
+        ibl: 0.62,
+      },
+      null,
+      { onPmremBake: (tex, biome) => pmremCallbacks.push({ tex, biome }) }
+    );
 
   assert.ok(skyUniforms.uCloudTex.value instanceof THREE.DataTexture);
   assert.ok(skyUniforms.uHorizonTex.value instanceof THREE.DataTexture);
@@ -545,10 +553,18 @@ test('createEnvironment sets up sky, PMREM IBL, lights, GGX ocean, and biome ler
 
   assert.equal(getActivePmremBiome(), 1);
   const envTexS1 = scene.environment;
+  updateBiome(0.52, 0.0, 0);
+  assert.equal(getActivePmremBiome(), 1, 'hysteresis must not flip below 0.55');
   updateBiome(1.0, 0.0, 0);
   assert.equal(getActivePmremBiome(), 2);
+  assert.equal(pmremCallbacks.length, 1);
+  assert.equal(pmremCallbacks[0].biome, 2);
+  assert.equal(pmremCallbacks[0].tex, scene.environment);
   assert.notEqual(scene.environment, envTexS1, 'S2 biome switch must re-bake PMREM environment');
   assert.equal(skyUniforms.uSunDiscScale.value, 1.0, 'PMREM re-bake must restore uSunDiscScale');
+  updateBiome(0.48, 0.0, 0);
+  assert.equal(getActivePmremBiome(), 2, 'hysteresis must hold biome 2 down to 0.45');
+  updateBiome(1.0, 0.0, 0);
   assert.equal(skyUniforms.uBiomeMix.value, 1.0);
   assert.equal(oceanUniforms.uBiomeMix.value, 1.0);
   assert.equal(vistaRings[0].visible, false);
