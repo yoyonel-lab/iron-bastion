@@ -135,6 +135,7 @@ export default withMermaid(
             { text: 'Commandes Taskfile (source unique)', link: '/reference/commandes-taskfile' },
             { text: 'Design System & UI (Deep Flight)', link: '/reference/design-system-et-ui' },
             { text: 'Arwing V2 — Design & Géométrie', link: '/reference/arwing-v2-design-et-geometrie' },
+            { text: 'Matériaux, Textures & Éclairage Décors', link: '/reference/materiaux-textures-decors' },
             { text: 'Presets, Pools & Modèles', link: '/reference/presets-et-telemetrie' },
             { text: 'Format Binaire IBR2 (RFC & Kaitai)', link: '/reference/format-binaire-ibr2' },
             { text: 'Benchmarks Multi-Plateformes', link: '/reference/benchmarks-mobiles' },
