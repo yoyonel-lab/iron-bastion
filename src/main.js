@@ -40,7 +40,7 @@ import { createArwingRig } from './entities/ArwingRig.js';
 import { SHIP_HITBOX_PARTS } from './physics/entityHitboxes.js';
 import { ARWING_SCALE } from './core/worldSpecs.js';
 import { createWorldArenas } from './entities/worldArenas.js';
-import { spawnCorridorScenery, createSpeedLines } from './entities/scenery.js';
+import { spawnCorridorScenery, createSpeedLines, getGRingMaterials } from './entities/scenery.js';
 import { spawnCanyonScenery } from './entities/canyonScenery.js';
 import { spawnJungleScenery } from './entities/jungleScenery.js';
 import { createIronBastionBoss } from './entities/IronBastionBoss.js';
@@ -1157,6 +1157,7 @@ async function boot() {
     isProfilerOpen: () => refs.settingsPanel.isProfilerOpen(),
     checkShaderErrors: urlParams.get('shaderDebug') === '1' || urlParams.get('shadowDebug') === '1',
     deferSecondaryBootAssets: !instantMode,
+    gringMats: getGRingMaterials(),
   });
   splash.mark('gfxEndMs');
   dynScale = gfx.applyDynamicResScale;
