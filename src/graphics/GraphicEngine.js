@@ -925,9 +925,14 @@ export function createGraphicEngine(cfg) {
   Mats.syncSpecularAaUniforms(settings);
   Mats.setActiveGiShaderMode(resolveGiShaderMode(settings.giMode ?? 2, settings.giQuality ?? 2, 0));
   const materials = Mats.createMaterialLibrary(textures, reliefSharedScale);
+  const aniso = resolveAnisotropyForProfile(gpuProfile, maxAniso);
   Tex.hydratePhotogrammetryRockTextures(textures, materials, {
     useLite: rockSize <= 256,
-    anisotropy: resolveAnisotropyForProfile(gpuProfile, maxAniso),
+    anisotropy: aniso,
+  });
+  Tex.hydratePhotogrammetryOilRigTextures(textures, materials, {
+    useLite: rockSize <= 256,
+    anisotropy: aniso,
   });
   const env = createEnvironment(scene, renderer, textures, settings, gpuProfile, {
     deferBiomeStrips: deferSecondaryBootAssets,
