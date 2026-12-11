@@ -572,22 +572,25 @@ function loadWebpTexture(loader, url, { srgb = false, anisotropy = 1 } = {}) {
 export async function hydratePhotogrammetryRockTextures(
   textures,
   materials,
-  { useLite = false, urls = null, baseUrl = 'assets/textures/', anisotropy = 4 } = {}
+  { useLite = false, urls = null, baseUrl = 'assets/textures/', anisotropy = 4, loader = null } = {}
 ) {
-  if (typeof Image === 'undefined' || !materials?.reliefRockMat) return false;
+  if ((!loader && typeof Image === 'undefined') || !materials?.reliefRockMat) return false;
   const sfx = useLite ? '-lite' : '';
   const mapUrls = urls || {
     albedo: `${baseUrl}rock_s1_albedo${sfx}.webp`,
     normal: `${baseUrl}rock_s1_normal${sfx}.webp`,
     ormh: `${baseUrl}rock_s1_ormh-lite.webp`,
   };
-  const loader = new THREE.TextureLoader();
+  const texLoader = loader || new THREE.TextureLoader();
   const [albedo, normal, ormh] = await Promise.all([
-    loadWebpTexture(loader, mapUrls.albedo, { srgb: true, anisotropy }),
-    loadWebpTexture(loader, mapUrls.normal, { srgb: false, anisotropy }),
-    loadWebpTexture(loader, mapUrls.ormh, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, mapUrls.albedo, { srgb: true, anisotropy }),
+    loadWebpTexture(texLoader, mapUrls.normal, { srgb: false, anisotropy }),
+    loadWebpTexture(texLoader, mapUrls.ormh, { srgb: false, anisotropy }),
   ]);
-  if (!albedo || !normal || !ormh) return false;
+  if (!albedo || !normal || !ormh) {
+    console.warn('[textures] Photogrammetry rock PBR hydration failed; keeping procedural fallback', mapUrls);
+    return false;
+  }
   const mat = materials.reliefRockMat;
   mat.map = albedo;
   mat.normalMap = normal;

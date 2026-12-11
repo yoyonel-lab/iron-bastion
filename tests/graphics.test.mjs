@@ -3,16 +3,19 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { createDomMock } from './helpers/mocks.mjs';
+import { SUN_DIR } from '../src/core/math.js';
 import {
   buildTextures,
   applyTextureAnisotropy,
   hydrateDeferredTextures,
   hydrateDeferredTextureStep,
+  hydratePhotogrammetryRockTextures,
 } from '../src/graphics/textures.js';
 import {
   applyReliefMapping,
   createMaterialLibrary,
   rebindSector3MaterialTextures,
+  SHARED_RELIEF_UNIFORMS,
 } from '../src/graphics/materials.js';
 import { createGRing } from '../src/entities/scenery.js';
 import { createWorldArenas } from '../src/entities/worldArenas.js';
@@ -691,4 +694,57 @@ test('Boot Perf v2: deferred Sector 3 textures, material rebinding, and deferred
   );
   assert.equal(envMobile.hydrateHorizonStrips(), true);
   assert.equal(envMobile.hydrateHorizonStrips(), false);
+});
+
+test('POM v2 SSOT: SHARED_RELIEF_UNIFORMS.uReliefSunDir matches SUN_DIR & hydratePhotogrammetryRockTextures handles success/failure', async () => {
+  assert.ok(
+    SHARED_RELIEF_UNIFORMS.uReliefSunDir.value.distanceTo(SUN_DIR) < 1e-6,
+    'uReliefSunDir must match SUN_DIR SSOT'
+  );
+  const textures = buildTextures({ size: 32, deferSector3: true });
+  const mats = createMaterialLibrary(textures, { value: 0.016 });
+
+  // Headless Node (no Image, no loader): safe no-op
+  assert.equal(await hydratePhotogrammetryRockTextures(textures, mats), false);
+
+  // Success hydration with mock TextureLoader
+  const loadedUrls = [];
+  const okLoader = {
+    load(url, onLoad) {
+      loadedUrls.push(url);
+      onLoad(new THREE.DataTexture(new Uint8Array(16), 2, 2));
+    },
+  };
+  const ok = await hydratePhotogrammetryRockTextures(textures, mats, {
+    useLite: false,
+    anisotropy: 8,
+    loader: okLoader,
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(loadedUrls, [
+    'assets/textures/rock_s1_albedo.webp',
+    'assets/textures/rock_s1_normal.webp',
+    'assets/textures/rock_s1_ormh-lite.webp',
+  ]);
+  assert.equal(mats.reliefRockMat.map, textures.rockS1AlbedoMap);
+  assert.equal(mats.reliefRockMat.normalMap, textures.rockS1NormalMap);
+  assert.equal(mats.reliefRockMat.aoMap, textures.rockS1OrmhMap);
+  assert.equal(mats.reliefRockMat.userData.reliefHeightUniform.value, textures.rockS1OrmhMap);
+
+  // Failure path logs a warning and returns false without crashing
+  const warns = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warns.push(args);
+  try {
+    const failLoader = {
+      load(_url, _onLoad, _onProg, onErr) {
+        onErr(new Error('404'));
+      },
+    };
+    const failed = await hydratePhotogrammetryRockTextures(textures, mats, { loader: failLoader });
+    assert.equal(failed, false);
+    assert.equal(warns.length, 1);
+  } finally {
+    console.warn = origWarn;
+  }
 });

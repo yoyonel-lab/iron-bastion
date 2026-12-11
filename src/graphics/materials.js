@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SUN_DIR } from '../core/math.js';
 import { FACTION_ENERGY, SURFACE_HEX, hdrColor } from './palette.js';
 import { SHARED_WATER_UNIFORMS, createWaterCollarMaterial } from './waterShaders.js';
 import { STATIC_SHADOW_FRAG_PARS, bindStaticShadowUniforms } from './staticShadows.js';
@@ -68,7 +69,7 @@ export const SHARED_SPECULAR_AA_UNIFORMS = {
 export const SHARED_HORIZON_UNIFORMS = { uHorizonDissolveDisable: { value: 0.0 } };
 export const SHARED_WATERLINE_UNIFORMS = { uWaterlineParams: { value: new THREE.Vector4(0.0, 1.75, 0.56, 0.22) } };
 export const SHARED_RELIEF_UNIFORMS = {
-  uReliefSunDir: { value: new THREE.Vector3(0.44, 0.63, 0.64).normalize() },
+  uReliefSunDir: { value: SUN_DIR.clone() },
 };
 
 export function syncSpecularAaUniforms(settings, aaDebugMode = null, splitPx = null) {

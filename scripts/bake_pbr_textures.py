@@ -39,8 +39,19 @@ def fetch_json(url: str) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _is_valid_image(path: Path) -> bool:
+    if not path.exists() or path.stat().st_size <= 1024:
+        return False
+    try:
+        with Image.open(path) as im:
+            im.verify()
+        return True
+    except OSError:
+        return False
+
+
 def download_file(url: str, dest: Path) -> None:
-    if dest.exists() and dest.stat().st_size > 1024:
+    if _is_valid_image(dest):
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     with _open_https(url, timeout=60) as resp:
@@ -55,7 +66,7 @@ def ensure_polyhaven_sources(ph_id: str) -> dict[str, Path]:
         "arm": src_dir / f"{ph_id}_arm_1k.png",
         "disp": src_dir / f"{ph_id}_disp_1k.png",
     }
-    if all(p.exists() and p.stat().st_size > 1024 for p in paths.values()):
+    if all(_is_valid_image(p) for p in paths.values()):
         return paths
     files = fetch_json(f"https://api.polyhaven.com/files/{ph_id}")
     mapping = {"diff": "Diffuse", "nor_gl": "nor_gl", "arm": "arm", "disp": "Displacement"}
@@ -83,8 +94,8 @@ def pack_set(spec: dict) -> None:
     metal_full = Image.new("L", arm.size, 255)
     ormh = Image.merge("RGBA", (ao_ch, rough_ch, metal_full, disp))
 
+    resample = Image.Resampling.LANCZOS
     for suffix, sz in (("", spec["hi_size"]), ("-lite", spec["lo_size"])):
-        resample = Image.Resampling.LANCZOS
         diff.resize((sz, sz), resample).save(
             OUT_ROOT / f"{prefix}_albedo{suffix}.webp",
             format="WEBP",
@@ -97,12 +108,12 @@ def pack_set(spec: dict) -> None:
             quality=spec["quality_normal"],
             method=6,
         )
-        ormh.resize((sz, sz), resample).save(
-            OUT_ROOT / f"{prefix}_ormh{suffix}.webp",
-            format="WEBP",
-            quality=spec["quality_ormh"],
-            method=6,
-        )
+    ormh.resize((spec["lo_size"], spec["lo_size"]), resample).save(
+        OUT_ROOT / f"{prefix}_ormh-lite.webp",
+        format="WEBP",
+        quality=spec["quality_ormh"],
+        method=6,
+    )
 
     sizes = [f"{p.name}={p.stat().st_size / 1024:.1f}KB" for p in sorted(OUT_ROOT.glob(f"{prefix}_*.webp"))]
     print(f"[textures:bake] {prefix} ({ph_id} CC0): " + ", ".join(sizes))
