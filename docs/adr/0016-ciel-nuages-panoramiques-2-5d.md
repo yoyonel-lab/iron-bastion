@@ -20,7 +20,7 @@ Une étude préliminaire (_Rapport GLM — Ciel & Nuages Volumétriques_) avait 
    - `PMREMGenerator` au boot (IBL `scene.environment`, qui doit rester **100 % invariant**).
      Un historique de reprojection en espace écran/caméra échoue ou corrompt les réflexions planaires et cubemaps multi-vues.
 3. **Bugs structurels relevés dans l'étude GLM initiale** : l'audit des extraits GLSL/JS de référence a identifié 7 défauts bloquants (bruit `perlin3` 2D ignorant `Y`, hash `worley3` biaisé + aliasing `freq²`, dalle plane non bornée à l'horizon, intégration Beer-Lambert sans `dt` + double comptage scattering, reprojection `uViewPrev` inutilisée + clamp historique-contre-historique, boucle de feedback WebGL2 sur 2 RTs au lieu de 3, mot-clé HLSL `saturate()` invalide en GLSL3).
-4. **Budget matériel strict (`task audit:gpu`)** : plafond `<= 95` programmes GLSL, `0` doublon, `0` leak, VRAM `MOBILE <= 42 MB`, `BALANCED <= 55 MB`, `HIGH <= 72 MB`, `ULTRA <= 130 MB`, cible `120 Hz` fluide sur smartphone TBDR sans aucun popping ni vibration.
+4. **Budget matériel strict (`task audit:gpu`)** : plafond `<= 95` programmes GLSL, `0` doublon, `0` leak, VRAM `MOBILE <= 42 MB`, `BALANCED <= 60 MB`, `HIGH <= 96 MB`, `ULTRA <= 160 MB` (rehaussés depuis `55/72/130 MB` pour accueillir les textures PBR photogrammétrie CC0 S1–S3 sans toucher au cap `MOBILE`), cible `120 Hz` fluide sur smartphone TBDR sans aucun popping ni vibration.
 
 ---
 
